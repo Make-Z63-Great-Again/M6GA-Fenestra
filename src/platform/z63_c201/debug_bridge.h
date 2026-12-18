@@ -1,0 +1,17 @@
+#ifndef FENESTRA_Z63_C201_DEBUG_BRIDGE_H
+#define FENESTRA_Z63_C201_DEBUG_BRIDGE_H
+#include "z63_debug_bridge.h"
+#include "port.h"
+#include "fenestra_services.h"
+
+void fx_z63_debug_prepare(FxZ63PortState *);
+void fx_z63_debug_set_preimage(FxZ63PortState *, int ready);
+void fx_z63_debug_session_changed(FxZ63PortState *);
+uint32_t fx_z63_debug_port_request(FxZ63PortState *, const uint8_t *, uint32_t,
+                                   uint8_t *, uint32_t *);
+FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
+                               uint64_t, uint64_t *, const FxServiceRequest *,
+                               FxServiceReply *);
+void fx_z63_debug_revoke(FxZ63PortState *);
+void fx_z63_debug_shutdown(FxZ63PortState *);
+#endif

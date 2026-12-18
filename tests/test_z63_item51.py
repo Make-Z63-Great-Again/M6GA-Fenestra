@@ -1,0 +1,134 @@
+"""Host regressions for the Item 51 video-menu and Desqueeze slice."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "host"))
+import z63_item51_preimages as preimages  # noqa: E402
+
+
+class Item51Tests(unittest.TestCase):
+    def test_desqueeze_master_layout_and_preimage_flags(self):
+        compiler = shutil.which("clang") or shutil.which("gcc")
+        self.assertIsNotNone(compiler, "Clang or GCC is required")
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="z63-item51-", dir=build) as temporary:
+            binary = Path(temporary) / "fixture.exe"
+            command = [
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
+                "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
+                "-DFX_Z63_H265_QUALITY=1", "-DFX_Z63_DESQ_HOST=1",
+                "src/platform/z63_c201/item51.c",
+                "src/platform/z63_c201/desqueeze.c",
+                "src/platform/z63_c201/menu_layout.c",
+                "src/platform/z63_c201/preimage.c",
+                "src/sha256.c",
+                "tests/z63_item51_fixture.c",
+                "-o", str(binary),
+            ]
+            built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_item51_preimage_audit_and_deferred_boundary(self):
+        audit = preimages.audit_ranges()
+        deferred_names = {entry["name"] for entry in audit["windows_deferred"]}
+        expected_deferred = {
+            name for name, addr, size, _digest in preimages.WINDOWS
+            if not preimages.in_stage6_mapped(addr, size) or
+               preimages.is_runtime_mutated_ddr(addr, size)
+        }
+        self.assertEqual(deferred_names, expected_deferred)
+        self.assertIn("nraw.factor", deferred_names)
+        self.assertIn("log.type.pc_id", deferred_names)
+        self.assertIn("bl.registry", deferred_names)
+        self.assertIn("geom.rec6", deferred_names)
+        self.assertIn("video.template", deferred_names)
+        self.assertIn("monitor.template", deferred_names)
+        self.assertIn("menu.page", deferred_names)
+        self.assertIn("photo.page43", deferred_names)
+        self.assertIn("photo.page44", deferred_names)
+        self.assertIn("photo.page45", deferred_names)
+        for name, site, _exp, _tgt, _lnk in preimages.SITES:
+            self.assertEqual(preimages.window_flags(site, 4), 3, name)
+        rows = [(name, addr, size, bytes.fromhex(digest))
+                for name, addr, size, digest in preimages.WINDOWS]
+        asm = "\n".join(preimages.assembly_rows(rows))
+        self.assertIn(".quad 0x452f5f10\n.word 0x60,0x3", asm)
+        self.assertIn(".quad 0x452f9270\n.word 0x60,0x3", asm)
+        self.assertIn(".quad 0x45501514\n.word 0x24,0x3", asm)
+        self.assertIn(".quad 0x403edb18\n.word 0x34,0x3", asm)
+        self.assertIn(".quad 0x44b189a8\n.word 0x20,0x0", asm)
+        self.assertIn(".quad 0x452f0b70\n.word 0x60,0x3", asm)
+        self.assertIn(".quad 0xa028d8560\n.word 0x40,0x0", asm)
+        self.assertIn(".quad 0xa029988f4\n.word 0x8,0x3", asm)
+        self.assertIn(".quad 0xa0284aade\n.word 0x47e,0x3", asm)
+        self.assertIn(".quad 0xa0298eca0\n.word 0x230,0x3", asm)
+        self.assertEqual(preimages.window_flags(0xA0298ECA0, 0x230), 3)
+        self.assertEqual(preimages.window_flags(0xA0298EEBC, 0x230), 0)
+
+    def test_runtime_switch_and_rollback_fixture(self):
+        compiler = shutil.which("clang") or shutil.which("gcc")
+        self.assertIsNotNone(compiler, "Clang or GCC is required")
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="z63-item51-runtime-", dir=build) as temporary:
+            binary = Path(temporary) / "fixture.exe"
+            command = [
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
+                "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
+                "src/platform/z63_c201/item51.c",
+                "src/platform/z63_c201/item51_runtime.c",
+                "src/platform/z63_c201/nlog_nr_runtime.c",
+                "src/platform/z63_c201/view_assist_runtime.c",
+                "src/platform/z63_c201/assets/log_preload.c",
+                "tests/z63_item51_runtime_fixture.c",
+                "-o", str(binary),
+            ]
+            built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_opengate_geometry_and_header_fixture(self):
+        compiler = shutil.which("clang") or shutil.which("gcc")
+        self.assertIsNotNone(compiler, "Clang or GCC is required")
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="z63-opengate-", dir=build) as temporary:
+            binary = Path(temporary) / "fixture.exe"
+            command = [
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
+                "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
+                "src/platform/z63_c201/item51.c",
+                "src/platform/z63_c201/opengate.c",
+                "tests/z63_opengate_fixture.c",
+                "-o", str(binary),
+            ]
+            built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    @unittest.skipUnless(os.environ.get("FENESTRA_Z63_ORIGINAL") or os.environ.get("Z63_STOCK_EG_201"),
+                         "set FENESTRA_Z63_ORIGINAL or Z63_STOCK_EG_201 to a C2.01 EG image")
+    def test_original_image_preimages(self):
+        original = os.environ.get("FENESTRA_Z63_ORIGINAL") or os.environ["Z63_STOCK_EG_201"]
+        report = ROOT / "build" / "item51-preimages.json"
+        report.parent.mkdir(exist_ok=True)
+        result = subprocess.run([sys.executable, "tests/verify_item51_preimages.py",
+                                 "--original", original, "--json", str(report)],
+                                cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('"passed": true', report.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

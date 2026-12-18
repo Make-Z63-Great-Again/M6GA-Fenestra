@@ -1,0 +1,745 @@
+#define _CRT_SECURE_NO_WARNINGS
+#include "catalog.h"
+#include "module_stage.h"
+#include "port.h"
+#include "sdk.h"
+#include "photo_color.h"
+#include "video_controls.h"
+#include "../src/card_boot_native.h"
+#include "fenestra_extensions.h"
+#include "fenestra_hooks.h"
+#include "fenestra_module_bus.h"
+#include "fenestra_resources.h"
+#include "fenestra_z63_raw_quality.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+FxResult fx_z63_record_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                                const FxServiceRequest *q, FxServiceReply *a) {
+    (void)op; (void)owner; (void)token; (void)cookie; (void)q; (void)a;
+    return FX_CAPABILITY;
+}
+
+FxResult fx_z63_nraw_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                              const FxServiceRequest *q, FxServiceReply *a) {
+    (void)op; (void)owner; (void)token; (void)cookie; (void)q; (void)a;
+    return FX_CAPABILITY;
+}
+
+FxResult fx_z63_assets_resource(uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
+    (void)op; (void)q; (void)a;
+    return FX_CAPABILITY;
+}
+
+static uint8_t package[65536];
+static uint32_t package_bytes, offset, cursor, opens, closes, dir_closes;
+static int mounted, aborted, conflict, close_error;
+static uint32_t quality_index = 7u, release_mode, quality_context = 1u, alternate_context;
+static uint32_t quality_writes;
+static int blocked_write, bad_read_preimage, bad_write_preimage, bad_quality_type;
+static FxZ63PortState port_state;
+static const uint8_t sample_config[] = "camera settings";
+static const uint8_t *current;
+static uint32_t current_size;
+
+static uint32_t volume = 12u, sets, monitor_calls, ignore_set, revoking;
+static uint32_t nraw_tier = 1u, nraw_sets, nraw_ignore, nraw_fail, nraw_bad_read;
+uint32_t fx_test_z63_record_active;
+uint32_t fx_test_z63_movie_state, fx_test_z63_monitor_active = 1u, fx_test_z63_monitor_applied;
+int32_t fx_test_z63_monitor_dispatch = 1, fx_test_z63_monitor_ack = 2;
+
+uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *out) {
+    assert(out);
+    if (key == 0x03000f33u) { *out = volume; return 1u; }
+    if (key == 0x05000f55u) {
+        if (nraw_bad_read) return 0u;
+        *out = nraw_tier;
+        return 1u;
+    }
+    return 0u;
+}
+uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value) {
+    if (key == 0x03000f33u) {
+        assert(value <= 30u);
+        ++sets;
+        if (!ignore_set) volume = value;
+        if (revoking) aborted = 1;
+        return 1u;
+    }
+    if (key == 0x05000f55u) {
+        assert(value <= 1u);
+        ++nraw_sets;
+        if (nraw_fail == 1u) return 0u;
+        if (nraw_fail == 2u) { nraw_tier = value; return 0u; }
+        if (!nraw_ignore) nraw_tier = value;
+        if (revoking) aborted = 1;
+        return 1u;
+    }
+    assert(0);
+    return 0u;
+}
+int fx_z63_record_active(void) { return (int)fx_test_z63_record_active; }
+FxZ63RecordSession *fx_z63_record_session_state(void) { return 0; }
+void fx_z63_video_native_monitor(uint32_t active) {
+    assert(active == 1u);
+    ++monitor_calls;
+    fx_test_z63_monitor_applied = volume;
+}
+
+int fx_card_port_boot_aborted(void) { return aborted; }
+int fx_card_port_card_mounted(void) { return mounted; }
+FxZ63PortState *fx_z63_port_state(void) { return &port_state; }
+int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
+int fx_z63_raw_preimage(int write) { return !bad_read_preimage && (!write || !bad_write_preimage); }
+uint32_t fx_z63_raw_index_get(void) { return quality_index; }
+uint32_t fx_z63_raw_setting_get(uint32_t key) {
+    switch (key) {
+    case 0x06000502u:
+        return bad_quality_type ? 2u : quality_index < 6u ? 0u : quality_index == 6u ? 1u : 3u;
+    case 0x2026u: return release_mode;
+    case 0x2100u: return quality_context;
+    case 0x208cu: return alternate_context;
+    default: assert(0); return UINT32_MAX;
+    }
+}
+void fx_z63_raw_index_set(uint32_t index) {
+    assert(index <= FX_Z63_RAW_QUALITY_MAX_INDEX);
+    ++quality_writes;
+    if (!blocked_write) quality_index = index;
+}
+void *fx_card_boot_allocate(void *ctx, uint32_t bytes) { (void)ctx; return malloc(bytes); }
+void fx_card_boot_release(void *ctx, void *p) { (void)ctx; free(p); }
+
+uint32_t fx_z63_directory_open(const char *path, int32_t *fd) {
+    assert(mounted && !aborted && strcmp(path, "A:\\FENESTRA") == 0);
+    *fd = 11;
+    cursor = 0;
+    return 0;
+}
+
+uint32_t fx_z63_directory_next(int32_t fd, void *entry) {
+    assert(fd == 11);
+    if (cursor >= (conflict ? 2u : 1u)) return UINT32_C(0x80000030);
+    uint8_t *raw = entry;
+    const char *name = cursor++ ? "Z63ULTRA.OFF" : "Z63ULTRA.WLM";
+    memcpy(raw, name, strlen(name) + 1u);
+    for (uint32_t i = 0; i < 4u; ++i) raw[0x218u + i] = (uint8_t)(package_bytes >> (8u * i));
+    return 0;
+}
+
+uint32_t fx_z63_directory_close(int32_t fd) {
+    assert(fd == 11);
+    ++dir_closes;
+    return 0;
+}
+
+int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode) {
+    (void)ctx;
+    assert(mode == FX_TEXT_READ);
+    if (strcmp(path, "A:\\FENESTRA\\z63ultra.wlm") == 0) {
+        current = package;
+        current_size = package_bytes;
+    } else {
+        assert(strcmp(path, "A:\\NLOADER\\APPS\\Z63P.CFG") == 0 ||
+               strcmp(path, "A:\\NLOADER\\APPS\\Z63LIVE.CFG") == 0);
+        current = sample_config;
+        current_size = sizeof(sample_config);
+    }
+    ++opens;
+    offset = 0;
+    return 12;
+}
+
+uint32_t fx_card_boot_read_native(void *ctx, int32_t fd, void *out, uint32_t bytes, uint32_t *actual) {
+    (void)ctx;
+    assert(fd == 12);
+    *actual = current_size - offset;
+    if (*actual > 239u) *actual = 239u;
+    if (*actual > bytes) *actual = bytes;
+    memcpy(out, current + offset, *actual);
+    offset += *actual;
+    return 0;
+}
+
+uint32_t fx_card_boot_close(void *ctx, int32_t fd) {
+    (void)ctx;
+    assert(fd == 12);
+    ++closes;
+    return (uint32_t)close_error;
+}
+
+FxExtensionDomain *fx_native_extensions(FxPlatformOwner *owner) { (void)owner; return 0; }
+void fx_native_module_fault(FxPlatformOwner *owner, FxResult r) { (void)owner; (void)r; assert(0); }
+FxHookRegistry *fx_native_hooks(void) { return 0; }
+FxNativeMappingRegistry *fx_native_mappings(void) { return 0; }
+FxModuleBus *fx_native_module_bus(void) { return 0; }
+FxResult fx_native_hook_page(FxPlatformOwner *owner, uint8_t *p, FxHookCell *c, uint32_t *retained) {
+    (void)owner; (void)p; (void)c;
+    *retained = 0u;
+    return FX_CAPABILITY;
+}
+
+static FxResult dispatch(FxPlatformOwner *owner, uint64_t bind_op, uint64_t arg1, uint64_t arg2,
+                         const void *data, uint32_t bytes, FxServiceReply *reply) {
+    FxServiceRequest request = {.operation = FX_S_PLATFORM, .bytes = bytes, .arg = {bind_op, arg1, arg2}};
+    if (bytes) memcpy(request.data, data, bytes);
+    return fx_platform_dispatch(owner, &request, reply);
+}
+
+static Z63VideoStatus video_status(FxPlatformOwner *owner, uint64_t token) {
+    FxServiceReply reply;
+    FxResult status_result = dispatch(owner, FX_BIND_CALL, token, Z63_VIDEO_STATUS, 0, 0, &reply);
+    if (status_result != FX_OK) fprintf(stderr, "video_status failed: %d owner=%u token=%llu phase=%d settings=%u admits=%d aborted=%d\n",
+                                        (int)status_result, owner->owner, (unsigned long long)token,
+                                        (int)atomic_load(&owner->phase),
+                                        atomic_load(&port_state.settings),
+                                        fx_z63_port_admits_modules(), aborted);
+    assert(status_result == FX_OK);
+    Z63VideoStatus status;
+    assert(reply.bytes == sizeof(status));
+    memcpy(&status, reply.data, sizeof(status));
+    return status;
+}
+
+static void test_video(void) {
+    static FxPlatformOwner owner, other;
+    const FxPlatform *platform = fx_z63_sdk_platform();
+    assert(fx_platform_init(&owner, platform, 3u, 1u, FX_SDK_BINDING) == FX_OK);
+    assert(fx_platform_init(&other, platform, 4u, 1u, FX_SDK_QUERY) == FX_OK);
+    FxServiceReply reply;
+    static const char binding_name[64] = Z63_VIDEO_BINDING;
+    assert(dispatch(&other, FX_BIND_OPEN, Z63_VIDEO_BINDING_VERSION, 0, binding_name, sizeof(binding_name), &reply) == FX_CAPABILITY);
+    assert(dispatch(&owner, FX_BIND_OPEN, 1u, 0, binding_name, sizeof(binding_name), &reply) == FX_CAPABILITY);
+    assert(dispatch(&owner, FX_BIND_OPEN, Z63_VIDEO_BINDING_VERSION, 0, binding_name, sizeof(binding_name), &reply) == FX_OK);
+    uint64_t token = reply.value[0];
+    const uint32_t bit = 1u << Z63_VIDEO_MONITOR_VOLUME;
+    const uint32_t nraw_bit = 1u << Z63_VIDEO_NRAW_BITRATE;
+
+    Z63VideoStatus status = video_status(&owner, token);
+    assert(status.revision && status.readable == (bit | nraw_bit) &&
+           status.writable == (bit | nraw_bit));
+    assert(status.value[Z63_VIDEO_MONITOR_VOLUME] == 12u);
+    assert(status.value[Z63_VIDEO_NRAW_BITRATE] == 1u);
+    Z63VideoSet set = {status.revision, Z63_VIDEO_MONITOR_VOLUME, 13u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_OK);
+    assert(sets == 1u && monitor_calls == 1u && fx_test_z63_monitor_applied == 13u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_STALE);
+    status = video_status(&owner, token);
+    assert(status.value[Z63_VIDEO_MONITOR_VOLUME] == 13u);
+    set.expected_revision = status.revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_OK);
+    assert(sets == 1u);
+
+    set.value = 31u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_ARGUMENT);
+    set.control = 0u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_CAPABILITY);
+    set.control = Z63_VIDEO_MONITOR_VOLUME;
+    set.value = 14u;
+    fx_test_z63_movie_state = 2u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_STALE);
+    status = video_status(&owner, token);
+    assert(status.readable == (bit | nraw_bit) && !status.writable);
+    set.expected_revision = status.revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_BUSY);
+    fx_test_z63_movie_state = 0u;
+    fx_test_z63_monitor_ack = 0;
+    assert(!(video_status(&owner, token).writable & bit));
+    fx_test_z63_monitor_ack = 2;
+    assert(sets == 1u);
+
+    set.expected_revision = video_status(&owner, token).revision;
+    ignore_set = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_INTEGRITY);
+    assert(sets == 2u && monitor_calls == 1u);
+    ignore_set = 0u;
+    set.expected_revision = video_status(&owner, token).revision;
+    revoking = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_INTERRUPTED);
+    assert(sets == 3u && monitor_calls == 1u);
+    aborted = 0;
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0, 0, 0, &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_STATUS, 0, 0, &reply) == FX_STALE);
+}
+
+/* G2 stock N-RAW tier: bounded two-value control with the same revision,
+ * admission, readback and restore rules as the volume row. */
+static void test_video_nraw(void) {
+    static FxPlatformOwner owner;
+    const FxPlatform *platform = fx_z63_sdk_platform();
+    assert(fx_platform_init(&owner, platform, 5u, 1u, FX_SDK_BINDING) == FX_OK);
+    FxServiceReply reply;
+    static const char binding_name[64] = Z63_VIDEO_BINDING;
+    assert(dispatch(&owner, FX_BIND_OPEN, Z63_VIDEO_BINDING_VERSION, 0, binding_name,
+                    sizeof(binding_name), &reply) == FX_OK);
+    uint64_t token = reply.value[0];
+    const uint32_t nraw_bit = 1u << Z63_VIDEO_NRAW_BITRATE;
+
+    nraw_tier = 1u;
+    revoking = 0u;
+    aborted = 0;
+    fx_test_z63_record_active = 0u;
+    fx_test_z63_movie_state = 0u;
+    fx_test_z63_monitor_active = 1u;
+    fx_test_z63_monitor_dispatch = 1;
+    fx_test_z63_monitor_ack = 2;
+
+    Z63VideoStatus status = video_status(&owner, token);
+    assert(status.readable & nraw_bit && status.writable & nraw_bit);
+    assert(status.value[Z63_VIDEO_NRAW_BITRATE] == 1u);
+
+    /* Unknown tier values never reach the stock setter. */
+    Z63VideoSet set = {status.revision, Z63_VIDEO_NRAW_BITRATE, 2u};
+    uint32_t before = nraw_sets;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_ARGUMENT);
+    assert(nraw_sets == before && nraw_tier == 1u);
+    /* Crop stays unsupported: only the tier row is enabled. */
+    set.control = Z63_VIDEO_NRAW_CROP;
+    set.value = 0u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_CAPABILITY);
+
+    /* Stale revision is refused before any write. */
+    set.control = Z63_VIDEO_NRAW_BITRATE;
+    set.expected_revision = status.revision - 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_STALE);
+    assert(nraw_sets == before && nraw_tier == 1u);
+
+    /* A real change, then a same-value set that must not touch the setter. */
+    set.expected_revision = video_status(&owner, token).revision;
+    set.value = 0u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_OK);
+    assert(nraw_sets == before + 1u && nraw_tier == 0u);
+    status = video_status(&owner, token);
+    assert(status.value[Z63_VIDEO_NRAW_BITRATE] == 0u);
+    set.expected_revision = status.revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_OK);
+    assert(nraw_sets == before + 1u);
+
+    /* Every non-idle record phase makes the row read-only, not only ACTIVE:
+     * ARMED, STOPPING and FAULT must be refused before the stock write. */
+    static const uint32_t busy_phases[] = {
+        FX_Z63_RECORD_ARMED, FX_Z63_RECORD_ACTIVE, FX_Z63_RECORD_STOPPING, FX_Z63_RECORD_FAULT,
+    };
+    for (unsigned i = 0; i < sizeof(busy_phases) / sizeof(busy_phases[0]); ++i) {
+        atomic_store(&port_state.record.phase, busy_phases[i]);
+        status = video_status(&owner, token);
+        assert(status.readable & nraw_bit && !(status.writable & nraw_bit));
+        set.expected_revision = status.revision;
+        set.value = 1u;
+        assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_BUSY);
+        assert(nraw_tier == 0u);
+    }
+    atomic_store(&port_state.record.phase, FX_Z63_RECORD_IDLE);
+    /* A BEGIN that already asked the stock path, and a still-bound lease,
+     * block the row even while the phase is back to IDLE. */
+    atomic_store(&port_state.record.requested, 1u);
+    status = video_status(&owner, token);
+    assert(!(status.writable & nraw_bit));
+    set.expected_revision = status.revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_BUSY);
+    atomic_store(&port_state.record.requested, 0u);
+    port_state.record.bound = 1u;
+    status = video_status(&owner, token);
+    assert(!(status.writable & nraw_bit));
+    set.expected_revision = status.revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_BUSY);
+    port_state.record.bound = 0u;
+    assert(nraw_tier == 0u);
+    fx_test_z63_movie_state = 2u;
+    status = video_status(&owner, token);
+    assert(!(status.writable & nraw_bit));
+    set.expected_revision = status.revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_BUSY);
+    fx_test_z63_movie_state = 0u;
+
+    /* Read failure hides the row; a failing setter is IO, not a value change. */
+    nraw_bad_read = 1u;
+    status = video_status(&owner, token);
+    assert(!(status.readable & nraw_bit));
+    set.expected_revision = status.revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_IO);
+    nraw_bad_read = 0u;
+    nraw_fail = 1u;
+    set.expected_revision = video_status(&owner, token).revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_IO);
+    assert(nraw_tier == 0u);
+    nraw_fail = 0u;
+
+    /* A failing setter that changed the native value is explicitly rolled
+     * back to the value observed before the operation. */
+    nraw_fail = 2u;
+    set.expected_revision = video_status(&owner, token).revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_IO);
+    assert(nraw_tier == 0u);
+    nraw_fail = 0u;
+
+    /* A setter that reports success without moving the key is integrity and
+     * the original tier is written back. */
+    nraw_ignore = 1u;
+    set.expected_revision = video_status(&owner, token).revision;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_INTEGRITY);
+    assert(nraw_tier == 0u);
+    nraw_ignore = 0u;
+
+    /* Restore the original tier. */
+    set.expected_revision = video_status(&owner, token).revision;
+    set.value = 0u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_OK);
+    assert(nraw_tier == 0u);
+    set.expected_revision = video_status(&owner, token).revision;
+    set.value = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, Z63_VIDEO_SET, &set, sizeof(set), &reply) == FX_OK);
+    assert(nraw_tier == 1u);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0, 0, 0, &reply) == FX_OK);
+}
+
+static void test_sdk(void) {
+    uint32_t count_before = opens;
+    close_error = 0;
+    static FxPlatformOwner owner, ungranted;
+    FxServiceReply reply;
+    static const char binding_name[64] = "card.files";
+    assert(fx_platform_init(&ungranted, fx_z63_sdk_platform(), 1u, 1u, FX_Z63_SDK_CAPS & ~FX_SDK_FILES) == FX_OK);
+    assert(dispatch(&ungranted, FX_BIND_OPEN, 1u, 0, binding_name, sizeof(binding_name), &reply) == FX_CAPABILITY);
+    assert(fx_platform_init(&owner, fx_z63_sdk_platform(), 2u, 1u, FX_Z63_SDK_CAPS) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_OPEN, 1u, 0, binding_name, sizeof(binding_name), &reply) == FX_OK);
+    uint64_t binding = reply.value[0];
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_QUERY, 0, 0, &reply) == FX_OK);
+    FxFileInfo info;
+    memcpy(&info, reply.data, sizeof(info));
+    assert(reply.bytes == sizeof(info) && info.abi == 1u);
+    assert(info.operations == ((1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) | (1u << FX_FILE_CLOSE) | (1u << FX_FILE_QUERY)));
+
+    FxFileRequest file = {.mode = FX_FILE_WRITE_TRUNCATE, .name = "A:/NLOADER/APPS/Z63P.CFG"};
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_OPEN, &file, sizeof(file), &reply) == FX_CAPABILITY);
+    file.mode = FX_FILE_READ_ONLY;
+    file.name[0] = 'B';
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_OPEN, &file, sizeof(file), &reply) == FX_CAPABILITY);
+    file.name[0] = 'A';
+    mounted = 0;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_OPEN, &file, sizeof(file), &reply) == FX_TIMEOUT);
+    assert(opens == count_before);
+    mounted = 1;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_OPEN, &file, sizeof(file), &reply) == FX_OK);
+    file.handle = reply.value[0];
+    file.bytes = sizeof(sample_config) + 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_READ, &file, sizeof(file), &reply) == FX_OK);
+    assert(reply.bytes == sizeof(sample_config) && !memcmp(reply.data, sample_config, reply.bytes));
+    aborted = 1;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_READ, &file, sizeof(file), &reply) == FX_INTERRUPTED);
+    uint32_t closes_before = closes;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_CLOSE, &file, sizeof(file), &reply) == FX_OK);
+    assert(closes == closes_before + 1u);
+    aborted = 0;
+    file = (FxFileRequest){.name = "A:/NLOADER/APPS/Z63LIVE.CFG"};
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_OPEN, &file, sizeof(file), &reply) == FX_OK);
+    file.handle = reply.value[0];
+    close_error = 1;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_CLOSE, &file, sizeof(file), &reply) == FX_CLOSE);
+    file.bytes = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_READ, &file, sizeof(file), &reply) == FX_CLOSE);
+    assert(dispatch(&owner, FX_BIND_CLOSE, binding, 0, 0, 0, &reply) == FX_CLOSE);
+    assert(closes == closes_before + 2u);
+}
+
+static void test_stage(void) {
+    const FxPlatform *platform=fx_z63_sdk_platform();
+    FxModule descriptor;
+    assert(fx_module_inspect(package,package_bytes,platform->module_identity,FX_Z63_SDK_CAPS,
+        FX_MODULE_MEMORY_LIMIT,&descriptor)==FX_OK);
+    uint32_t image_bytes=(descriptor.bytes+4095u)&~4095u;
+    void *allocation=malloc(image_bytes+4095u);
+    uint8_t *image=(uint8_t *)(((uintptr_t)allocation+4095u)&~(uintptr_t)4095u);
+    uint8_t *buffer=malloc(package_bytes+1u);
+    assert(allocation && buffer);
+    close_error=0;
+    uint8_t digest[32];
+    fx_sha256(package,package_bytes,digest);
+    static const char native[]="A:\\FENESTRA\\z63ultra.wlm",logical[]="FENESTRA/z63ultra.wlm";
+    FxZ63ModuleStage stage={0};
+    uint32_t old_opens=opens;
+    assert(fx_z63_module_stage(&stage,native,"FENESTRA/other.wlm",package_bytes,digest,FX_Z63_SDK_CAPS,
+        buffer,package_bytes+1u,buffer,package_bytes,image,image_bytes,1u)==FX_ARGUMENT && opens==old_opens);
+    mounted=0;
+    assert(fx_z63_module_stage(&stage,native,logical,package_bytes,digest,FX_Z63_SDK_CAPS,
+        buffer,package_bytes+1u,buffer,package_bytes,image,image_bytes,1u)==FX_IO && opens==old_opens);
+    mounted=1;
+    stage=(FxZ63ModuleStage){0};
+    assert(fx_z63_module_stage(&stage,native,logical,package_bytes,digest,FX_Z63_SDK_CAPS,
+        buffer,package_bytes+1u,buffer,package_bytes,image,image_bytes,1u)==FX_OK);
+    assert(stage.loader.module.prepared && stage.loader.module.entry_abi==FX_MODULE_ENTRY_SERVICES);
+    stage=(FxZ63ModuleStage){0};
+    digest[0]^=1u;
+    assert(fx_z63_module_stage(&stage,native,logical,package_bytes,digest,FX_Z63_SDK_CAPS,
+        buffer,package_bytes+1u,buffer,package_bytes,image,image_bytes,1u)==FX_INTEGRITY);
+    stage=(FxZ63ModuleStage){0};
+    close_error=1;
+    assert(fx_z63_module_stage(&stage,native,logical,package_bytes,digest,FX_Z63_SDK_CAPS,
+        buffer,package_bytes+1u,buffer,package_bytes,image,image_bytes,1u)==FX_CLOSE);
+    free(buffer);
+    free(allocation);
+}
+
+static void test_raw_quality(void) {
+    static FxPlatformOwner owner, ungranted;
+    FxServiceReply reply;
+    static const char name[64] = FX_Z63_RAW_QUALITY_BINDING;
+    assert(fx_platform_init(&ungranted, fx_z63_sdk_platform(), 3u, 1u, FX_SDK_QUERY) == FX_OK);
+    assert(dispatch(&ungranted, FX_BIND_OPEN, FX_Z63_RAW_QUALITY_VERSION, 0, name, sizeof(name), &reply) == FX_CAPABILITY);
+    assert(fx_platform_init(&owner, fx_z63_sdk_platform(), 4u, 1u, FX_SDK_BINDING) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_OPEN, FX_Z63_RAW_QUALITY_VERSION, 0, name, sizeof(name), &reply) == FX_OK);
+    uint64_t binding = reply.value[0];
+    assert(dispatch(&owner, FX_BIND_DESCRIBE, binding, 0, 0, 0, &reply) == FX_OK);
+    assert(reply.bytes == 16u && reply.value[0] == FX_BIND_DEVICE && reply.value[2] == FX_Z63_RAW_QUALITY_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_GET, 0, 0, &reply) == FX_OK);
+    FxZ63RawQuality status;
+    memcpy(&status, reply.data, sizeof(status));
+    assert(reply.bytes == sizeof(status) && status.index == 7u && status.quality_type == 3u && status.writable == 1u);
+
+    FxZ63RawQualitySet change = {.expected_index = 7u, .index = 6u};
+    assert(dispatch(&owner, FX_BIND_CALL, binding, UINT64_MAX, &change, sizeof(change), &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change) - 1u, &reply) == FX_ARGUMENT);
+    change.index = 13u;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_ARGUMENT);
+    change.index = 6u;
+    bad_read_preimage = 1;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_GET, 0, 0, &reply) == FX_INTEGRITY);
+    bad_read_preimage = 0;
+    bad_write_preimage = 1;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_CAPABILITY);
+    bad_write_preimage = 0;
+    bad_quality_type = 1;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_BUSY);
+    bad_quality_type = 0;
+    atomic_store(&port_state.raw_quality_lock, 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_BUSY);
+    atomic_store(&port_state.raw_quality_lock, 0u);
+    for (release_mode = 3u; release_mode <= 6u; ++release_mode) {
+        assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_GET, 0, 0, &reply) == FX_OK);
+        memcpy(&status, reply.data, sizeof(status));
+        assert(status.release_mode == release_mode && !status.writable);
+        assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_CAPABILITY);
+    }
+    release_mode = 0u;
+    quality_context = 0u;
+    alternate_context = 0u;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_GET, 0, 0, &reply) == FX_OK);
+    memcpy(&status, reply.data, sizeof(status));
+    assert(status.writable == 1u);
+    alternate_context = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_GET, 0, 0, &reply) == FX_OK);
+    memcpy(&status, reply.data, sizeof(status));
+    assert(status.writable == 1u);
+    alternate_context = 0u;
+    {
+        FxZ63RawQualitySet noop = {.expected_index = quality_index, .index = quality_index};
+        assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &noop, sizeof(noop), &reply) == FX_OK);
+        assert(quality_writes == 0u);
+    }
+    quality_context = 1u;
+    aborted = 1;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_INTERRUPTED);
+    aborted = 0;
+    change.expected_index = 0u;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_STALE);
+    assert(quality_writes == 0u);
+    change.expected_index = 7u;
+    blocked_write = 1;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_IO);
+    blocked_write = 0;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_OK);
+    memcpy(&status, reply.data, sizeof(status));
+    assert(status.index == 6u && status.quality_type == 1u && status.writable == 1u);
+    change.expected_index = 6u;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_OK);
+    assert(quality_writes == 2u);
+    change.index = 7u;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_OK);
+    assert(quality_index == 7u && quality_writes == 3u);
+    quality_context = 0u;
+    alternate_context = 1u;
+    change.expected_index = 7u;
+    change.index = 6u;
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_SET, &change, sizeof(change), &reply) == FX_OK);
+    assert(quality_index == 6u && quality_writes == 4u);
+    quality_context = 1u;
+    alternate_context = 0u;
+    assert(dispatch(&owner, FX_BIND_CLOSE, binding, 0, 0, 0, &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CALL, binding, FX_Z63_RAW_QUALITY_GET, 0, 0, &reply) == FX_STALE);
+}
+
+static uint32_t getter_calls, context, picture_control = 1u, mode, auto_type = 2u;
+static uint32_t color_writes, color_write_result = 1u;
+static int ready = 1, unreadable, bad_leaf, bad_setter, ignore_color_write;
+
+int fx_test_z63_color_setting_groups_ready(void) { return ready; }
+uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value) {
+    ++getter_calls;
+    if (unreadable) return 0u;
+    switch (key) {
+    case UINT32_C(0x06000016): *value = context; break;
+    case UINT32_C(0x07000f12): *value = picture_control; break;
+    case UINT32_C(0x07000510): *value = mode; break;
+    case UINT32_C(0x07000f0a): *value = auto_type; break;
+    default: assert(0); return UINT32_MAX;
+    }
+    return 1u;
+}
+uint32_t fx_test_z63_color_movie_state = 0u;
+uint32_t fx_test_z63_color_write_setting(uint32_t key, uint32_t value) {
+    ++color_writes;
+    if (bad_setter || color_write_result != 1u) return 0u;
+    if (ignore_color_write) return 1u;
+    switch (key) {
+    case UINT32_C(0x07000f12): picture_control = value; break;
+    case UINT32_C(0x07000510): mode = value; break;
+    case UINT32_C(0x07000f0a): auto_type = value; break;
+    default: assert(0); return 0u;
+    }
+    return 1u;
+}
+uint32_t fx_test_z63_color_stock_word(uint64_t address) {
+    if (address == UINT64_C(0x41006700)) return bad_leaf ? 0u : UINT32_C(0x2a0003e8);
+    if (address == UINT64_C(0x403ffcd4)) return bad_setter ? 0u : UINT32_C(0x14337dbf);
+    assert(0);
+    return 0u;
+}
+
+static FxResult color_resource(const FxNamedBinding *binding, uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
+    const FxPlatform *platform = fx_z63_sdk_platform();
+    uint64_t cookie = 0u;
+    return platform->io.resource(platform->io.context, op, binding, NULL, 1u, &cookie, q, a);
+}
+
+static void test_photo_color(void) {
+    const FxPlatform *platform = fx_z63_sdk_platform();
+    const FxNamedBinding *color = NULL;
+    for (uint32_t i = 0u; i < platform->count; ++i) {
+        const FxNamedBinding *binding = &platform->bindings[i];
+        if (!strcmp(binding->name, "camera.photo.color")) color = binding;
+    }
+    assert(color && color->version == 1u && color->kind == FX_BIND_DEVICE &&
+           color->abi == FX_CALL_DEVICE && color->capabilities == FX_SDK_BINDING);
+    assert(color_resource(color, FX_RESOURCE_ATTACH, NULL, NULL) == FX_OK);
+    FxServiceRequest q = {.operation = FX_S_PLATFORM, .arg = {FX_BIND_CALL, 1u, 0u, 0u}};
+    FxServiceReply a = {0};
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_OK && a.bytes == 16u);
+    uint32_t result[4];
+    memcpy(result, a.data, sizeof(result));
+    assert(result[0] == 1u && result[1] == 0u && result[2] == 2u && result[3] == 0u);
+    assert(getter_calls == 4u);
+
+    context = 1u;
+    mode = 8u;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_OK && a.bytes == 16u);
+    memcpy(result, a.data, sizeof(result));
+    assert(result[0] == 1u && result[1] == 8u && result[2] == UINT32_MAX && !result[3]);
+    assert(getter_calls == 7u);
+
+    /* Standard Picture Control and WB writes go through the stock setter. */
+    context = 0u;
+    picture_control = 1u;
+    mode = 0u;
+    auto_type = 2u;
+    fx_test_z63_color_movie_state = 0u;
+    q.arg[2] = 1u;
+    q.bytes = 0u;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_OK && a.bytes == 16u);
+    memcpy(result, a.data, sizeof(result));
+    assert(result[0] == 2u && result[1] == 0u && result[2] == 2u && result[3] == 0u);
+    assert(color_writes == 1u);
+    q.arg[2] = 2u;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_OK && a.bytes == 16u);
+    memcpy(result, a.data, sizeof(result));
+    assert(result[0] == 2u && result[1] == 1u && result[2] == UINT32_MAX);
+    q.arg[2] = 3u;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_STATE && !a.bytes);
+    mode = 0u;
+    auto_type = 2u;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_OK && a.bytes == 16u);
+    memcpy(result, a.data, sizeof(result));
+    assert(result[0] == 2u && result[2] == 0u);
+    assert(color_writes == 3u);
+
+    /* Former NEXT_NP3 now fails closed: 0x07000526 is a flash setting. */
+    q.arg[2] = 4u;
+    q.bytes = 4u;
+    uint32_t mask = 1u;
+    memcpy(q.data, &mask, sizeof(mask));
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_CAPABILITY);
+    assert(color_writes == 3u);
+    q.bytes = 0u;
+
+    /* Recording and firmware changes keep the write path closed. */
+    fx_test_z63_color_movie_state = 1u;
+    q.arg[2] = 2u;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_STATE);
+    fx_test_z63_color_movie_state = 0u;
+    bad_setter = 1;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_CAPABILITY);
+    bad_setter = 0;
+    color_write_result = 0u;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_IO);
+    color_write_result = 1u;
+    ignore_color_write = 1;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_INTEGRITY);
+    ignore_color_write = 0;
+    atomic_store(&port_state.color_lock, 1u);
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_BUSY);
+    atomic_store(&port_state.color_lock, 0u);
+
+    q.arg[2] = 0u;
+    q.bytes = 4u;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_ARGUMENT);
+    q.bytes = 0u;
+    bad_leaf = 1;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_INTEGRITY);
+    bad_leaf = 0;
+    ready = 0;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_STATE);
+    ready = 1;
+    aborted = 1;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_INTERRUPTED);
+    aborted = 0;
+    atomic_store(&port_state.settings, FX_Z63_SETTINGS_STOP);
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_INTERRUPTED);
+    atomic_store(&port_state.settings, FX_Z63_SETTINGS_IDLE);
+    unreadable = 1;
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_STATE);
+    unreadable = 0;
+    assert(color_resource(color, FX_RESOURCE_DETACH, NULL, NULL) == FX_OK);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    FILE *file = fopen(argv[1], "rb");
+    assert(file);
+    package_bytes = (uint32_t)fread(package, 1u, sizeof(package), file);
+    assert(package_bytes && package_bytes < sizeof(package) && !ferror(file));
+    assert(fclose(file) == 0);
+    uint32_t count = UINT32_MAX;
+    assert(fx_z63_catalog_scan(&count) == FX_TIMEOUT && count == 0u && opens == 0u);
+    mounted = 1;
+    aborted = 1;
+    assert(fx_z63_catalog_scan(&count) == FX_INTERRUPTED && opens == 0u);
+    aborted = 0;
+    assert(fx_z63_catalog_scan(&count) == FX_OK && count == 1u);
+    /* v1.0 preflights the header before reopening the complete package. */
+    assert(opens == 2u && closes == 2u && dir_closes == 1u && offset == package_bytes);
+    conflict = 1;
+    assert(fx_z63_catalog_scan(&count) == FX_OK && count == 0u);
+    assert(opens == 4u && closes == 4u && dir_closes == 2u);
+    close_error = 1;
+    assert(fx_z63_catalog_scan(&count) == FX_CLOSE && count == 0u);
+    assert(opens == 5u && closes == 5u && dir_closes == 3u && offset == FX_MODULE_HEADER);
+    test_sdk();
+    test_video();
+    test_video_nraw();
+    test_stage();
+    test_raw_quality();
+    test_photo_color();
+    return 0;
+}

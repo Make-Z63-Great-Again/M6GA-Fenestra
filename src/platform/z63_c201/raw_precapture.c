@@ -1,0 +1,405 @@
+/* C15/C30 HE/HE* RAW pre-capture using stock frame and writer objects.
+ *
+ * The stock C15/C30 frame mode is JPEG-only (3).  Around the stock member
+ * tables call it is changed to 0 (RAW+JPEG) or 1 (RAW) for one call, so stock
+ * reserves the RAW member.  The stock TDEC free is skipped and its HE strip is
+ * restored into R+0x6c0 for stock job teardown.  The stock entry builder then
+ * gets the frame's own HE strip and matching JPEG previews.  No card I/O,
+ * allocation, wait or lock is added here.
+ */
+#include "raw_precapture.h"
+#include "fenestra_gate.h"
+#include "port.h"
+
+enum {
+    FX_Z63_PC_C15 = 6u,
+    FX_Z63_PC_C30 = 3u,
+    FX_Z63_PC_TYPE_RAWJPEG = 0u,
+    FX_Z63_PC_TYPE_RAW = 1u,
+    FX_Z63_PC_COMP_HE_STAR = 3u,
+    FX_Z63_PC_COMP_HE = 4u,
+    FX_Z63_PC_FRAME_MODE_RAWJPEG = 0u,
+    FX_Z63_PC_FRAME_MODE_RAW = 1u,
+    FX_Z63_PC_FRAME_MODE_JPEG = 3u,
+};
+
+#define PC_RAM_LO UINT64_C(0xa00000000)
+#define PC_RAM_HI UINT64_C(0xa40000000)
+#define PC_EXT_LO UINT64_C(0x840000000)
+#define PC_EXT_HI UINT64_C(0x900000000)
+#define PC_ALIAS UINT64_C(0x400000000)
+#define PC_DIMS ((UINT32_C(4040) << 16) | UINT32_C(6064))
+/* shortcut: the stock C15/C30 strip is fixed at 3 bpp; HE* stream length is
+ * hardware-unverified, so upgrade here if a real E strip reports another size. */
+#define PC_HE_BYTES UINT32_C(9186816)
+
+#define PC_F_IDS 0x14u
+#define PC_F_Y 0x620u
+#define PC_F_E 0x6c0u
+#define PC_F_M 0x710u
+#define PC_M_SEQ 0x120u
+#define PC_M_MODE 0x294u
+#define PC_M_Q 0x26cu
+#define PC_M_WRITE 0x2498u
+#define PC_E_BLK 0x30u
+#define PC_E_PAY 0x40u
+#define PC_Y_DESC 0x58u
+#define PC_Y_JPEG 0x38u
+#define PC_Y_JFHD 0xa0u
+#define PC_Y_JVGA 0xc0u
+#define PC_Y_PFULL 0x100u
+#define PC_Y_PFHD 0x120u
+#define PC_Y_PVGA 0x140u
+#define PC_ENTRY_WMODE 0x2b8u
+#define PC_PREVIEW_TYPE 1u
+#define PC_ID_RAW_NIBBLE 2u
+#define PC_FRAME_M_KIND 3u
+
+extern uint32_t fx_z63_raw_setting_get(uint32_t key);
+extern uint64_t fx_z63_pc_stock_mark(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_pc_stock_free(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_pc_stock_now(uint64_t, uint64_t, uint64_t, uint64_t,
+                                    uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_pc_stock_fill(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+
+#if !defined(__aarch64__)
+extern int fx_test_z63_pc_window(uint64_t address, uint64_t bytes, uint32_t mode);
+static int pc_test_window(uint64_t address, uint64_t bytes, uint32_t mode) {
+    return fx_test_z63_pc_window(address, bytes, mode);
+}
+#endif
+
+static inline uint32_t pc_ld32(uint64_t address) {
+    return *(const volatile uint32_t *)(uintptr_t)address;
+}
+
+static inline uint64_t pc_ld64(uint64_t address) {
+    return *(const volatile uint64_t *)(uintptr_t)address;
+}
+
+static inline void pc_st32(uint64_t address, uint32_t value) {
+    *(volatile uint32_t *)(uintptr_t)address = value;
+}
+
+static inline void pc_st64(uint64_t address, uint64_t value) {
+    *(volatile uint64_t *)(uintptr_t)address = value;
+}
+
+static inline void pc_barrier(void) {
+#if defined(__aarch64__)
+    __asm__ volatile("dmb ish" ::: "memory");
+#endif
+}
+
+#if defined(__aarch64__)
+static int pc_in(uint64_t address, uint64_t bytes, uint64_t lo, uint64_t hi) {
+    return bytes != 0u && address >= lo && address <= hi && bytes <= hi - address;
+}
+#endif
+
+static int pc_ram_block(uint64_t address, uint64_t bytes) {
+    if (!address || (address & 7u) != 0u)
+        return 0;
+#if defined(__aarch64__)
+    return pc_in(address, bytes, PC_RAM_LO, PC_RAM_HI);
+#else
+    return pc_test_window(address, bytes, 0u);
+#endif
+}
+
+static int pc_win(uint64_t address, uint64_t bytes) {
+    if (!address || (address & 7u) != 0u)
+        return 0;
+#if defined(__aarch64__)
+    return pc_in(address, bytes, PC_RAM_LO, PC_RAM_HI) ||
+           pc_in(address, bytes, PC_EXT_LO, PC_EXT_HI) ||
+           pc_in(address, bytes, PC_EXT_LO + PC_ALIAS, PC_EXT_HI + PC_ALIAS);
+#else
+    return pc_test_window(address, bytes, 2u);
+#endif
+}
+
+static int pc_pay_ok(uint64_t address) {
+    if (!address || (address & UINT64_C(0x1ff)) != 0u)
+        return 0;
+#if defined(__aarch64__)
+    return pc_in(address, PC_HE_BYTES, PC_RAM_LO, PC_RAM_HI) ||
+           pc_in(address, PC_HE_BYTES, PC_EXT_LO, PC_EXT_HI);
+#else
+    return pc_test_window(address, PC_HE_BYTES, 1u);
+#endif
+}
+
+static int pc_buf_ok(uint64_t address, uint32_t bytes) {
+    if (!address || (address & UINT64_C(0x1ff)) != 0u || !bytes)
+        return 0;
+#if defined(__aarch64__)
+    return pc_in(address, bytes, PC_RAM_LO, PC_RAM_HI) ||
+           pc_in(address, bytes, PC_EXT_LO, PC_EXT_HI) ||
+           pc_in(address, bytes, PC_EXT_LO + PC_ALIAS, PC_EXT_HI + PC_ALIAS);
+#else
+    return pc_test_window(address, bytes, 2u);
+#endif
+}
+
+static int pc_m_ok(uint64_t metadata) {
+    return metadata != 0u && pc_win(metadata, UINT64_C(0x2500));
+}
+
+static int pc_ent_ok(uint64_t entry) {
+    return entry != 0u && pc_win(entry, UINT64_C(0x2c0));
+}
+
+static int pc_y_ok(uint64_t y) {
+    return y != 0u && pc_win(y, UINT64_C(PC_Y_PVGA + 0x18));
+}
+
+static int pc_control_on(FxZ63PortState *port) {
+    return port && fx_z63_item51_master(&port->item51) &&
+        fx_z63_fenestra_feature_allowed(port, FX_Z63_RAW_PRECAPTURE_FEATURE_ID);
+}
+
+static int pc_he_release(uint32_t release, uint32_t compression) {
+    return (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30) &&
+        (compression == FX_Z63_PC_COMP_HE_STAR || compression == FX_Z63_PC_COMP_HE);
+}
+
+uint32_t fx_z63_pc_combo(uint32_t hsfc, uint32_t candidate) {
+    return hsfc ? FX_Z63_PC_COMBO_JPEG : candidate;
+}
+
+int fx_z63_pc_exit_restore_needed(uint32_t release, uint32_t effective) {
+    /* Inside HSFC (3..6) the Port may have let a RAW combination
+     * through. Once the release mode leaves that window the stock
+     * predicate turns back on, so a still-RAW combination must go back
+     * to the stock JPEG-only value. */
+    int inside = (release - FX_Z63_PC_C30) < 4u;
+    return !inside && effective != FX_Z63_PC_COMBO_JPEG;
+}
+
+FxZ63PcRing *fx_z63_pc_ring(void) {
+    FxZ63PortState *port = fx_z63_port_state();
+    return port ? &port->precapture : NULL;
+}
+
+int fx_z63_pc_selection(uint32_t release, uint32_t quality,
+                        uint32_t compression, uint32_t *frame_mode) {
+    uint32_t mode;
+    if (!frame_mode || !pc_he_release(release, compression))
+        return 0;
+    if (quality == FX_Z63_PC_TYPE_RAWJPEG)
+        mode = FX_Z63_PC_FRAME_MODE_RAWJPEG;
+    else if (quality == FX_Z63_PC_TYPE_RAW)
+        mode = FX_Z63_PC_FRAME_MODE_RAW;
+    else
+        return 0;
+    *frame_mode = mode;
+    return 1;
+}
+
+static uint32_t pc_stock_hsfc(void) {
+    uint32_t hdr = fx_z63_raw_setting_get(0x2100u);
+    uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
+    uint32_t raw = fx_z63_raw_setting_get(0x208cu);
+    return (hdr == 1u && raw == 0u && (release - FX_Z63_PC_C30) < 4u) ? 1u : 0u;
+}
+
+uint32_t fx_z63_pc_hsfc(void) {
+    FxZ63PortState *port = fx_z63_port_state();
+    if (pc_control_on(port)) {
+        uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
+        uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+        if (pc_he_release(release, compression))
+            return 0u;
+    }
+    return pc_stock_hsfc();
+}
+
+static int pc_has_raw(uint64_t frame) {
+    uint32_t groups = pc_ld32(frame + PC_F_IDS);
+    if (!groups || groups > 4u)
+        return 0;
+    for (uint32_t i = 0u; i < groups; ++i) {
+        uint64_t group = frame + PC_F_IDS + 4u + 12u * i;
+        uint32_t count = pc_ld32(group);
+        if (count > 2u)
+            return 0;
+        for (uint32_t k = 0u; k < count; ++k) {
+            if ((pc_ld32(group + 4u + 4u * k) & 0x0fu) == PC_ID_RAW_NIBBLE)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+static uint64_t pc_marked(uint64_t frame) {
+    if (!pc_ram_block(frame, 0x720u))
+        return 0u;
+    uint64_t metadata = pc_ld64(frame + PC_F_M);
+    if (!pc_m_ok(metadata) || pc_ld32(metadata) != PC_FRAME_M_KIND ||
+        pc_ld32(metadata + PC_M_MODE) != FX_Z63_PC_FRAME_MODE_JPEG ||
+        pc_ld32(metadata + PC_M_WRITE) != 0u)
+        return 0u;
+    return pc_has_raw(frame) ? metadata : 0u;
+}
+
+static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q) {
+    uint64_t metadata = pc_ld64(req + 0x18u);
+    uint64_t frame = ids - PC_F_IDS;
+    if (!pc_m_ok(metadata) || !pc_ram_block(frame, 0x720u) ||
+        pc_ld64(req + 0x20u) != metadata + PC_M_Q || q != frame + 0x38u ||
+        pc_ld64(frame + PC_F_M) != metadata ||
+        pc_ld32(metadata) != PC_FRAME_M_KIND ||
+        pc_ld32(metadata + PC_M_MODE) != FX_Z63_PC_FRAME_MODE_JPEG ||
+        pc_ld32(metadata + PC_M_WRITE) != 0u)
+        return 0u;
+    uint64_t strip = pc_ld64(frame + PC_F_E);
+    if (!pc_ram_block(strip, 0x48u) ||
+        pc_ld32(strip + PC_E_BLK) != 3u ||
+        pc_ld32(strip + PC_E_BLK + 4u) != 5u ||
+        pc_ld32(strip + PC_E_BLK + 8u) != PC_DIMS ||
+        !pc_pay_ok(pc_ld64(strip + PC_E_PAY)))
+        return 0u;
+    uint32_t sequence = pc_ld32(req + 0x30u);
+    if (!sequence || sequence != pc_ld32(metadata + PC_M_SEQ))
+        return 0u;
+    return frame;
+}
+
+static int pc_admit(FxZ63PortState *port, uint64_t req, uint64_t ids,
+                    uint64_t q, uint32_t *mode) {
+    if (!pc_control_on(port))
+        return 0;
+    uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
+    uint32_t quality = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
+    uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+    if (!fx_z63_pc_selection(release, quality, compression, mode))
+        return 0;
+    return pc_frame(req, ids, q) != 0u;
+}
+
+uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
+                        uint64_t a3, uint64_t a4, uint64_t a5,
+                        uint64_t a6, uint64_t a7) {
+    FxZ63PortState *port = fx_z63_port_state();
+    uint32_t mode = FX_Z63_PC_FRAME_MODE_RAWJPEG;
+    if (pc_admit(port, req, ids, q, &mode)) {
+        uint64_t metadata = pc_ld64(req + 0x18u);
+        uint32_t *mode_slot = (uint32_t *)(uintptr_t)(metadata + PC_M_MODE);
+        if (__atomic_load_n(mode_slot, __ATOMIC_ACQUIRE) == FX_Z63_PC_FRAME_MODE_JPEG) {
+            __atomic_store_n(mode_slot, mode, __ATOMIC_RELEASE);
+            uint64_t result = fx_z63_pc_stock_mark(req, ids, q, a3, a4, a5, a6, a7);
+            uint32_t expected = mode;
+            (void)__atomic_compare_exchange_n(mode_slot, &expected,
+                                              FX_Z63_PC_FRAME_MODE_JPEG, 0,
+                                              __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+            return result;
+        }
+    }
+    return fx_z63_pc_stock_mark(req, ids, q, a3, a4, a5, a6, a7);
+}
+
+uint64_t fx_z63_pc_keep(uint64_t strip, uint64_t frame, uint64_t slot) {
+    if (strip && slot && pc_marked(frame) && pc_ld64(frame + PC_F_E) == strip) {
+        FxZ63PcRing *ring = fx_z63_pc_ring();
+        FxZ63PcRingResult pinned = ring
+            ? fx_z63_pc_ring_pin(ring, (uintptr_t)strip, pc_ld64(frame + PC_F_M))
+            : FX_Z63_PC_RING_FULL;
+        if (pinned == FX_Z63_PC_RING_OK || pinned == FX_Z63_PC_RING_DUPLICATE) {
+            pc_st64(slot, strip);
+            pc_barrier();
+            return 0u;
+        }
+        /* Ledger full or Port state unavailable: fall through to the
+         * stock free so the strip is recycled instead of leaking. */
+    }
+    return fx_z63_pc_stock_free(strip, frame, slot, 0u, 0u, 0u, 0u, 0u);
+}
+
+uint64_t fx_z63_pc_restore(uint64_t slot, uint64_t frame) {
+    uint64_t strip = slot ? pc_ld64(slot) : 0u;
+    if (strip && pc_marked(frame) && pc_ld64(frame + PC_F_E) == 0u) {
+        pc_st64(frame + PC_F_E, strip);
+        pc_barrier();
+        /* The pin stays: fill still reads R+0x6c0 to publish the RAW
+         * entry. It is dropped once fill has copied the descriptor. */
+    }
+    return fx_z63_pc_stock_now(slot, frame, 0u, 0u, 0u, 0u, 0u, 0u);
+}
+
+static int pc_preview(uint64_t y, uint32_t source, uint32_t dest) {
+    uint64_t ys = y + source;
+    uint64_t yd = y + dest;
+    if (pc_ld64(yd - 8u) || pc_ld64(yd) || pc_ld64(yd + 8u) ||
+        pc_ld64(yd + 0x10u))
+        return 0;
+    uint32_t dims = pc_ld32(ys + 4u);
+    uint32_t length = pc_ld32(ys + 0x10u);
+    uint32_t capacity = pc_ld32(ys - 8u);
+    uint64_t address = pc_ld64(ys + 8u);
+    if (pc_ld32(ys) != PC_PREVIEW_TYPE || !(dims & 0xffffu) || !(dims >> 16) ||
+        !length || length > capacity || !pc_buf_ok(address, capacity))
+        return 0;
+    pc_st64(yd, pc_ld64(ys));
+    pc_st32(yd - 8u, capacity);
+    pc_st32(yd + 0x10u, length);
+    pc_barrier();
+    pc_st64(yd + 8u, address);
+    return 1;
+}
+
+static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry) {
+    if (pc_ld32(entry + PC_ENTRY_WMODE) != 1u ||
+        pc_ld64(entry) != y + PC_Y_DESC)
+        return;
+    if (!pc_y_ok(y) || pc_ld64(frame + PC_F_Y) != y)
+        return;
+    if (!pc_marked(frame))
+        return;
+    uint64_t desc = y + PC_Y_DESC;
+    if (pc_ld64(desc) || pc_ld64(desc + 8u) || pc_ld64(desc + 0x10u) ||
+        pc_ld64(desc + 0x18u))
+        return;
+    uint64_t strip = pc_ld64(frame + PC_F_E);
+    if (!pc_ram_block(strip, 0x48u) ||
+        pc_ld32(strip + PC_E_BLK) != 3u ||
+        pc_ld32(strip + PC_E_BLK + 4u) != 5u ||
+        pc_ld32(strip + PC_E_BLK + 8u) != PC_DIMS ||
+        !pc_pay_ok(pc_ld64(strip + PC_E_PAY)))
+        return;
+    /* Only a strip the ledger still holds may be published into the
+     * RAW entry; a strip that fell back to the stock free is gone. */
+    FxZ63PcRing *ring = fx_z63_pc_ring();
+    if (!ring || !fx_z63_pc_ring_holds(ring, (uintptr_t)strip))
+        return;
+    pc_st64(desc, pc_ld64(strip + PC_E_BLK));
+    pc_st64(desc + 8u, pc_ld64(strip + PC_E_BLK + 8u));
+    pc_st64(desc + 0x18u, PC_HE_BYTES);
+    pc_barrier();
+    pc_st64(desc + 0x10u, pc_ld64(strip + PC_E_PAY));
+    pc_barrier();
+    if (pc_ld64(entry + 0x20u) != y + PC_Y_PFULL ||
+        pc_ld64(entry + 8u) != y + PC_Y_PFHD ||
+        pc_ld64(entry + 0x10u) != y + PC_Y_PVGA)
+        return;
+    (void)pc_preview(y, PC_Y_JPEG, PC_Y_PFULL);
+    (void)pc_preview(y, PC_Y_JFHD, PC_Y_PFHD);
+    (void)pc_preview(y, PC_Y_JVGA, PC_Y_PVGA);
+    pc_barrier();
+    /* Descriptor is published; stock job teardown (0x40e84c14) now
+     * owns and frees R+0x6c0 exactly once. Drop the pin. */
+    (void)fx_z63_pc_ring_unpin(fx_z63_pc_ring(), (uintptr_t)strip);
+}
+
+uint64_t fx_z63_pc_fill(uint64_t kind, uint64_t frame, uint64_t y,
+                        uint64_t a3, uint64_t a4, uint64_t entry,
+                        uint64_t a6, uint64_t a7) {
+    uint64_t result = fx_z63_pc_stock_fill(kind, frame, y, a3, a4, entry, a6, a7);
+    FxZ63PortState *port = fx_z63_port_state();
+    if (port && pc_ent_ok(entry) && pc_ram_block(frame, 0x720u))
+        pc_fill(frame, y, entry);
+    return result;
+}

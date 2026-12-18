@@ -1,0 +1,297 @@
+#define FX_Z63_RECORD_HOST 1
+#include "../src/platform/z63_c201/record_session.h"
+#include "../src/platform/z63_c201/port.h"
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+
+static FxZ63PortState host_port;
+uint32_t fx_test_z63_movie_state;
+uint8_t fx_record_ram[0x4000];
+uintptr_t fx_z63_record_host_slot_word;
+uintptr_t fx_z63_record_host_base_word;
+uintptr_t fx_z63_record_host_flag;
+uintptr_t fx_z63_record_host_mode;
+uintptr_t fx_z63_record_host_handle;
+uintptr_t fx_z63_record_host_pool50;
+uintptr_t fx_z63_record_host_nctg;
+uintptr_t fx_z63_record_host_file_type;
+uintptr_t fx_z63_record_host_size;
+uintptr_t fx_z63_record_host_rate;
+uintptr_t fx_z63_record_host_movie;
+
+static uint32_t reservations, releases;
+static uint32_t prores_drains;
+/* Strong override of the ProRes weak hook: the record release route must call
+ * it without holding video_lock, and this stub proves the lock is free and
+ * can be taken before it returns. */
+void fx_z63_prores_stop_drained(FxZ63PortState *port, uint32_t movie) {
+    assert(port);
+    assert(atomic_load(&port->video_lock) == 0u);
+    uint32_t expected = 0u;
+    assert(atomic_compare_exchange_strong(&port->video_lock, &expected, 1u));
+    atomic_store(&port->video_lock, 0u);
+    assert(movie == 0u);
+    ++prores_drains;
+}
+static int malformed_open_header;
+static uint16_t pair_stock[2] = {3840u, 2160u};
+static uint8_t descriptor[0x80];
+static uint8_t node[0x20];
+static uint8_t node_table[0x80];
+static FxPlatformOwner owner_a, owner_b;
+
+uint64_t fx_z63_record_resv(uint64_t, uint64_t, uint64_t, uint64_t,
+                            uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_record_pair(uint64_t, uint64_t, uint64_t, uint64_t,
+                            uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_record_reg(uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_record_nctg(uint64_t, uint64_t, uint64_t, uint64_t,
+                            uint64_t, uint64_t, uint64_t, uint64_t);
+
+static uint32_t rd32(uintptr_t address) { uint32_t v; memcpy(&v, (void *)address, 4); return v; }
+static void wr32(uintptr_t address, uint32_t value) { memcpy((void *)address, &value, 4); }
+static uint64_t rd64(uintptr_t address) { uint64_t v; memcpy(&v, (void *)address, 8); return v; }
+static void wr64(uintptr_t address, uint64_t value) { memcpy((void *)address, &value, 8); }
+
+uint64_t fx_z63_record_stock_reserve(uint64_t cfg, uint64_t count, uint64_t a2, uint64_t a3,
+                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)cfg; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++reservations;
+    uint32_t slot = rd32(fx_z63_record_host_slot_word);
+    uint32_t handle = UINT32_C(0x00500001);
+    wr32(fx_z63_record_host_handle, handle);
+    wr32(fx_z63_record_host_flag, 1u);
+    wr32((uintptr_t)node + 0u, handle);
+    wr64((uintptr_t)node + 8u, rd64(fx_z63_record_host_base_word));
+    uint32_t total = slot * (uint32_t)count;
+    if (count == 5u || (count == 4u && malformed_open_header))
+        total += UINT32_C(0x20000);
+    wr32((uintptr_t)node + 0x10u, total);
+    wr32((uintptr_t)node + 0x18u, slot);
+    wr32((uintptr_t)node + 0x1cu, (uint32_t)count);
+    wr64((uintptr_t)node_table + 8u + 8u, (uintptr_t)node);
+    return 1u;
+}
+
+uint64_t fx_z63_record_stock_release(void) {
+    ++releases;
+    wr32(fx_z63_record_host_handle, 0u);
+    wr32(fx_z63_record_host_flag, 0u);
+    return 1u;
+}
+
+uint64_t fx_z63_record_stock_pair(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return a0 == 2u ? (uintptr_t)pair_stock : 0u;
+}
+
+uint64_t fx_z63_record_stock_writer(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 1u;
+}
+
+uint64_t fx_z63_record_stock_stop(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 1u;
+}
+
+uint64_t fx_z63_record_stock_ead0(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 1u;
+}
+
+uint64_t fx_z63_record_stock_eb14(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 1u;
+}
+
+uint64_t fx_z63_record_stock_rate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 1u;
+}
+
+uint64_t fx_z63_record_stock_nctg(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 1u;
+}
+
+int fx_z63_port_admits_modules(void) { return 1; }
+FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
+void *fx_memcpy(void *dst, const void *src, size_t bytes) { return memcpy(dst, src, bytes); }
+
+static void setup(void) {
+    memset(&host_port, 0, sizeof(host_port));
+    fx_z63_record_session_init(&host_port.record);
+    fx_z63_item51_init(&host_port.item51);
+    memset(fx_record_ram, 0, sizeof(fx_record_ram));
+    memset(node, 0, sizeof(node));
+    memset(node_table, 0, sizeof(node_table));
+    reservations = releases = 0u;
+    fx_z63_record_host_slot_word = (uintptr_t)(fx_record_ram + 0x00u);
+    fx_z63_record_host_base_word = (uintptr_t)(fx_record_ram + 0x08u);
+    fx_z63_record_host_flag = (uintptr_t)(fx_record_ram + 0x10u);
+    fx_z63_record_host_mode = (uintptr_t)(fx_record_ram + 0x14u);
+    fx_z63_record_host_handle = (uintptr_t)(fx_record_ram + 0x18u);
+    fx_z63_record_host_pool50 = (uintptr_t)node_table;
+    fx_z63_record_host_nctg = (uintptr_t)(fx_record_ram + 0x20u);
+    fx_z63_record_host_file_type = (uintptr_t)(fx_record_ram + 0x24u);
+    fx_z63_record_host_size = (uintptr_t)(fx_record_ram + 0x28u);
+    fx_z63_record_host_rate = (uintptr_t)(fx_record_ram + 0x2cu);
+    fx_z63_record_host_movie = (uintptr_t)(fx_record_ram + 0x30u);
+    wr64(fx_z63_record_host_base_word, UINT64_C(0xa10000000));
+    wr32(fx_z63_record_host_mode, 2u);
+    wr32(fx_z63_record_host_nctg, UINT32_C(0x40707244));
+    wr32(fx_z63_record_host_file_type, 2u);
+    wr32(fx_z63_record_host_size, 2u);
+    wr32(fx_z63_record_host_rate, 6u);
+    wr32(fx_z63_record_host_movie, 0u);
+    wr32(fx_z63_record_host_slot_word, UINT32_C(0x009f3400));
+    *(uint32_t *)(void *)(descriptor + 0x20u) = UINT32_C(0x7e9000);
+    *(uint16_t *)(void *)(descriptor + 0x24u) = UINT16_C(0xf00);
+    *(uint32_t *)(void *)(descriptor + 0x30u) = UINT32_C(0x870);
+}
+
+int main(void) {
+    owner_a.owner = 0x51u;
+    owner_a.generation = 1u;
+    owner_a.capabilities = FX_SDK_BINDING;
+    owner_b.owner = 0x52u;
+    owner_b.generation = 1u;
+    owner_b.capabilities = FX_SDK_BINDING;
+    const uint64_t token_a = UINT64_C(0x0051000100000001);
+    const uint64_t token_b = UINT64_C(0x0052000100000001);
+
+    setup();
+    assert(fx_z63_record_session_begin(&owner_a, token_a) == FX_OK);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_ARMED);
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(fx_z63_record_active());
+    assert(rd32(fx_z63_record_host_slot_word) == UINT32_C(0x009f3400));
+    assert(rd32(fx_z63_record_host_handle) == UINT32_C(0x00500001));
+    assert(rd32(fx_z63_record_host_nctg) == (uint32_t)(uintptr_t)fx_z63_record_nctg);
+
+    uint64_t pair = fx_z63_record_pair(2u, 0, 0, 0, 0, 0, 0, 0);
+    assert(pair != (uintptr_t)pair_stock);
+    assert(((const uint16_t *)(uintptr_t)pair)[0] == 3840u);
+    assert(((const uint16_t *)(uintptr_t)pair)[1] == 2560u);
+    (void)fx_z63_record_reg(0, (uintptr_t)descriptor, 0, 0, 0, 0, 0, 0);
+    assert(*(uint32_t *)(void *)(descriptor + 0x20u) == UINT32_C(0x960000));
+    assert(*(uint32_t *)(void *)(descriptor + 0x28u) == UINT32_C(0x500000));
+    assert(*(uint32_t *)(void *)(descriptor + 0x30u) == UINT32_C(0xa00));
+
+    wr32(fx_z63_record_host_movie, 1u);
+    assert(fx_z63_record_session_stop(&owner_b, token_b) == FX_STALE);
+    assert(fx_z63_record_session_stop(&owner_a, token_a) == FX_BUSY);
+    wr32(fx_z63_record_host_movie, 0u);
+    assert(fx_z63_record_session_stop(&owner_a, token_a) == FX_OK);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_IDLE);
+    assert(!atomic_load(&host_port.record.token));
+    assert(rd32(fx_z63_record_host_handle) == 0u);
+    assert(rd32(fx_z63_record_host_flag) == 0u);
+    assert(rd32(fx_z63_record_host_nctg) == UINT32_C(0x40707244));
+    assert(reservations == 1u && releases == 1u);
+
+    setup();
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(rd32((uintptr_t)node + 0x10u) ==
+           UINT32_C(0x009f3400) * 5u + UINT32_C(0x20000));
+    assert(fx_z63_record_session_begin(&owner_a, token_a) == FX_OK);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_ACTIVE);
+    assert(fx_z63_record_session_stop(&owner_a, token_a) == FX_OK);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_IDLE);
+
+    setup();
+    assert(fx_z63_record_session_begin(&owner_a, token_a) == FX_OK);
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    uint64_t cookie = 0u;
+    assert(fx_z63_record_resource(FX_RESOURCE_ATTACH, &owner_a, token_a, &cookie, 0, 0) == FX_OK);
+    assert(cookie == token_a);
+    wr32(fx_z63_record_host_movie, 1u);
+    assert(fx_z63_record_resource(FX_RESOURCE_DETACH, &owner_a, token_a, &cookie, 0, 0) == FX_OK);
+    assert(cookie == 0u);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_ACTIVE);
+    assert(rd32(fx_z63_record_host_handle) != 0u);
+    assert(host_port.record.bound == 0u);
+    wr32(fx_z63_record_host_movie, 0u);
+    uint32_t drains_before = prores_drains;
+    assert(fx_z63_record_release(0, 0, 0, 0, 0, 0, 0, 0) == 1u);
+    /* release-first: the ProRes drain hook ran before the session bookkeeping
+     * took video_lock, and the lock is free again afterwards. */
+    assert(prores_drains == drains_before + 1u);
+    assert(atomic_load(&host_port.video_lock) == 0u);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_IDLE);
+
+    setup();
+    assert(fx_z63_record_session_begin(&owner_a, token_a) == FX_OK);
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    cookie = 0u;
+    assert(fx_z63_record_resource(FX_RESOURCE_ATTACH, &owner_a, token_a, &cookie, 0, 0) == FX_OK);
+    uint64_t cookie_b = 0u;
+    assert(fx_z63_record_resource(FX_RESOURCE_ATTACH, &owner_b, token_b, &cookie_b, 0, 0) == FX_OK);
+    assert(fx_z63_record_resource(FX_RESOURCE_DETACH, &owner_b, token_b, &cookie_b, 0, 0) == FX_STALE);
+    assert(fx_z63_record_resource(FX_RESOURCE_DETACH, &owner_a, token_a, &cookie, 0, 0) == FX_OK);
+    assert(cookie == 0u);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_IDLE);
+    assert(rd32(fx_z63_record_host_handle) == 0u);
+    assert(rd32(fx_z63_record_host_flag) == 0u);
+
+    setup();
+    assert(fx_z63_record_session_begin(&owner_a, token_a) == FX_OK);
+    FxServiceRequest request;
+    memset(&request, 0, sizeof(request));
+    FxServiceReply reply;
+    memset(&reply, 0, sizeof(reply));
+    cookie = token_a;
+    request.arg[2] = UINT64_C(0x100000000);
+    assert(fx_z63_record_resource(FX_RESOURCE_CALL, &owner_a, token_a, &cookie, &request, &reply) == FX_ARGUMENT);
+    assert(fx_z63_record_session_stop(&owner_a, token_a) == FX_OK);
+
+    setup();
+    wr32(fx_z63_record_host_file_type, 3u);
+    assert(fx_z63_record_session_begin(&owner_a, token_a) == FX_CAPABILITY);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_IDLE);
+
+    setup();
+    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    assert(fx_z63_item51_select_opengate(&host_port, 6u, 6u));
+    wr32(fx_z63_record_host_file_type, 6u);
+    wr32(fx_z63_record_host_size, 6u);
+    wr32(fx_z63_record_host_rate, 6u);
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(fx_z63_record_active() && !fx_z63_record_h265_active());
+    assert(host_port.record.kind == FX_Z63_RECORD_KIND_NRAW);
+    assert(rd32((uintptr_t)node + 0x18u) == UINT32_C(0x00bb5600));
+    assert(rd32((uintptr_t)node + 0x1cu) == 4u);
+    assert(rd32(fx_z63_record_host_nctg) == UINT32_C(0x40707244));
+    assert(fx_z63_record_pair(2u, 0, 0, 0, 0, 0, 0, 0) == (uintptr_t)pair_stock);
+    wr32(fx_z63_record_host_movie, 0u);
+    assert(fx_z63_record_release(0, 0, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_IDLE);
+    assert(host_port.record.kind == FX_Z63_RECORD_KIND_NONE);
+
+    setup();
+    malformed_open_header = 1;
+    assert(fx_z63_record_session_begin(&owner_a, token_a) == FX_OK);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_ARMED);
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(atomic_load(&host_port.record.phase) == FX_Z63_RECORD_IDLE);
+    assert(host_port.record.result == FX_IO);
+    assert(rd32(fx_z63_record_host_slot_word) == UINT32_C(0x009f3400));
+    assert(rd32(fx_z63_record_host_handle) == UINT32_C(0x00500001));
+    assert(rd32(fx_z63_record_host_flag) == 1u);
+    assert(reservations == 2u && releases == 1u);
+    malformed_open_header = 0;
+    assert(fx_z63_record_stock_release() == 1u);
+    assert(rd32(fx_z63_record_host_handle) == 0u);
+    assert(rd32(fx_z63_record_host_flag) == 0u);
+    return 0;
+}

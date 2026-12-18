@@ -1,0 +1,112 @@
+"""Host regressions for the Z6III C2.01 provider services."""
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from test_multi_camera_card import PORTABLE_IDENTITY, _make_wlm
+from test_native_extensions import COMMON
+from z63_loader_profile import PROFILE
+
+
+class Z63ServiceTests(unittest.TestCase):
+    def build_and_run(self, prefix, sources, defines=()):
+        compiler = shutil.which("clang") or shutil.which("gcc")
+        self.assertIsNotNone(compiler, "Clang or GCC is required")
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=prefix, dir=build) as temporary:
+            binary = Path(temporary) / "fixture.exe"
+            built = subprocess.run([
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow",
+                "-I", "include", "-I", "src/platform/z63_c201", *defines, *sources,
+                "-o", str(binary),
+            ], cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            ran = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_record_session_fixture(self):
+        self.build_and_run("z63-record-", [
+            "src/platform/z63_c201/record_session.c",
+            "src/platform/z63_c201/item51.c",
+            "tests/z63_record_session_fixture.c",
+        ], ["-DFX_Z63_RECORD_HOST=1"])
+
+    def test_nraw_budget_and_tier_fixture(self):
+        self.build_and_run("z63-nraw-", [
+            "src/platform/z63_c201/nraw.c",
+            "src/platform/z63_c201/item51.c",
+            "tests/z63_nraw_tier_fixture.c",
+        ], ["-DFX_Z63_NRAW_HOST=1"])
+
+    def test_assets_log_font_and_model_transactions(self):
+        self.build_and_run("z63-assets-", [
+            "src/platform/z63_c201/resources.c",
+            "src/platform/z63_c201/assets/log_preload.c",
+            "src/platform/z63_c201/assets/font_loader.c",
+            "src/platform/z63_c201/assets/ipu_models.c",
+            "src/platform/z63_c201/ai_models.c",
+            "src/platform/z63_c201/ai_menu.c",
+            "src/native_menu.c",
+            "tests/test_z63_assets.c",
+        ])
+
+    def test_catalog_sdk_video_raw_and_photo_color_fixture(self):
+        compiler = shutil.which("clang") or shutil.which("gcc")
+        self.assertIsNotNone(compiler, "Clang or GCC is required")
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="z63-catalog-", dir=build) as temporary:
+            folder = Path(temporary)
+            identity = ",".join(str(n) for n in bytes.fromhex(PROFILE["sha256"]))
+            (folder / "card_boot_profile.h").write_text(
+                f"#define FX_BOOT_APPLICATION_SHA {{{identity}}}\n", encoding="ascii")
+            package = folder / "z63ultra.wlm"
+            code = struct.pack("<2I", 0xD2800000, 0xD65F03C0) * 64
+            package.write_bytes(_make_wlm(PORTABLE_IDENTITY, code, required=0x310000))
+            binary = folder / "fixture.exe"
+            sources = [
+                "src/platform/z63_c201/catalog.c",
+                "src/platform/z63_c201/sdk.c",
+                "src/platform/z63_c201/module_stage.c",
+                "src/platform/z63_c201/video_controls.c",
+                "src/platform/z63_c201/photo_color.c",
+                "src/platform/z63_c201/prores.c",
+                "src/platform/z63_c201/prores_writer.c",
+                "src/platform/z63_c201/item51.c",
+                "src/card.c",
+                "src/exec.c",
+                "src/file_card.c",
+                "src/loader.c",
+                "src/runtime.c",
+                "src/native_resources.c",
+                "src/native_mmu_engine.c",
+                "src/native_nor_cpu.c",
+                "src/capacity.c",
+                "src/worker_wait.c",
+                "src/slot_pool.c",
+                "src/hooks.c",
+                "src/module_bus.c",
+                "src/machine.c",
+                *COMMON,
+                "tests/z63_catalog_fixture.c",
+            ]
+            built = subprocess.run([
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow",
+                "-I", "include", "-I", str(folder), "-I", "src/platform/z63_c201",
+                *sources, "-o", str(binary),
+            ], cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            ran = subprocess.run([str(binary), str(package)], cwd=ROOT,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

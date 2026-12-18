@@ -1,0 +1,9 @@
+build/
+inputs/
+__pycache__/
+*.pyc
+*.bin
+*.wlm
+*.nor
+*.zplugin
+.venv/

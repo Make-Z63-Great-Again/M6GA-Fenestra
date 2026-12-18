@@ -1,0 +1,172 @@
+#ifndef FENESTRA_Z63_PORT_H
+#define FENESTRA_Z63_PORT_H
+
+#include "fenestra_startup.h"
+#include "module_worker.h"
+#include "record_session.h"
+#include "nraw.h"
+#include "h265_quality.h"
+#include "item51.h"
+#include "movie_trace.h"
+#include "raw_precapture.h"
+#include "wav_shutter.h"
+#include "ai_models.h"
+#include "af_codec_gate_core.h"
+#include "pixel_shift.h"
+#include "photo_tools.h"
+#include "z63_assets.h"
+#include "../../../adapters/fenestra/z63_fenestra_adapter.h"
+#include "fenestra_ptp.h"
+#include "z63_debug_bridge.h"
+#include <stdatomic.h>
+
+enum {
+    FX_Z63_JOURNAL_UNCHECKED, FX_Z63_JOURNAL_OFF, FX_Z63_JOURNAL_ON,
+    FX_Z63_JOURNAL_ABNORMAL, FX_Z63_JOURNAL_INVALID, FX_Z63_JOURNAL_IO, FX_Z63_JOURNAL_CLOSE,
+    FX_Z63_JOURNAL_NEXT_OFF, FX_Z63_JOURNAL_NEXT_ON, FX_Z63_JOURNAL_SAVE_ERROR,
+};
+enum {
+    FX_Z63_SETTINGS_IDLE = 1u, FX_Z63_SETTINGS_TOGGLE, FX_Z63_SETTINGS_RESET,
+    FX_Z63_SETTINGS_NEXT_ON, FX_Z63_SETTINGS_NEXT_OFF,
+    FX_Z63_SETTINGS_BUSY = 8u, FX_Z63_SETTINGS_STOP = 16u, FX_Z63_SETTINGS_STARTING = 32u,
+};
+typedef struct {
+    uint32_t attributes,reserved;
+    uintptr_t context,entry;
+    uint32_t priority,reserved2;
+    uint64_t stack_bytes;
+    uintptr_t stack;
+    uint32_t processor,affinity;
+} FxZ63NativeTask;
+_Static_assert(sizeof(FxZ63NativeTask)==56u && offsetof(FxZ63NativeTask,entry)==16u &&
+    offsetof(FxZ63NativeTask,stack_bytes)==32u && offsetof(FxZ63NativeTask,affinity)==52u,"C2.01 task record");
+int32_t fx_z63_native_task_create(const FxZ63NativeTask *);
+int32_t fx_z63_native_task_resume(int32_t);
+
+#define FX_Z63_PRO_RES_RETIRE_SLOTS 4u
+typedef struct {
+    _Atomic uint32_t state;              /* 0 free, 1 writing, 2 ready */
+    _Atomic uintptr_t owner;
+    _Atomic uint64_t token;
+} FxZ63ProresRetire;
+
+typedef struct {
+    z63_extension_desc_t desc;
+    uint32_t in_use;
+    uint32_t visible;
+    uint32_t dense_text_id;
+    uint32_t setup_bound;
+    uint32_t event_count;
+    uint32_t last_event;
+    uint32_t last_value;
+} FxZ63NativeExtRow;
+
+typedef struct {
+    uint8_t *data;
+    uint32_t size;
+    uint32_t pos;
+    uint32_t used;
+} FxZ63AssetFile;
+
+typedef struct FxZ63PortState {
+    /* The startup journal owns this boot's flag. Settings use a fresh card snapshot. */
+    FxStartup startup;
+    _Atomic uint32_t journal_status,settings;
+    _Atomic uintptr_t menu;
+    _Atomic uint32_t catalog_lock,worker_count,cleanup_claimed;
+    _Atomic uint32_t nvm_guard_latched;
+    _Atomic uint32_t raw_quality_lock;
+    FxZ63ModuleWorker **workers;
+    _Atomic uint32_t video_lock;
+    uint32_t video_revision, video_observed;
+    _Atomic uint32_t color_lock;
+    FxZ63RecordSession record;
+    FxZ63Nraw nraw;
+    FxZ63Item51 item51;
+    FxZ63MovieTrace movie_trace;
+    FxZ63PcRing precapture;
+    FxZ63WavShutter wav_shutter;
+    FxZ63AiModels ai;
+    struct FxZ63AfOverlayMenu *af_overlay_menu;
+    afcg_state af_overlay_state;
+    afcg_reason af_overlay_reason;
+    uint32_t af_overlay_focus_mode;
+    uint32_t af_overlay_af_area;
+    uint32_t af_overlay_subject;
+    FxZ63PixelShift pixel_shift;
+    FxZ63PhotoTools photo;
+#ifdef FX_Z63_H265_QUALITY
+    FxZ63H265Quality h265;
+#endif
+    _Atomic uint32_t assets_lock;
+    struct {
+        uint32_t init;
+        z63_assets_backend_t backend;
+    } assets_backend;
+    FxZ63AssetFile assets_file[4];
+    z63_assets_result_t assets_result;
+    uint32_t assets_selftest;
+    uint32_t assets_diag_mutex_held;
+    /* Port-owned writable diagnostic page. The former fixed W2 address
+     * 0x416f8000 is read-only under the stock C2.01 tables and faults on
+     * write (data abort, permission fault). */
+    uint32_t assets_heartbeat[4];
+    uint32_t assets_last_detail;
+    uint32_t assets_log_reserved;
+    uint64_t assets_log_cave_read;
+    uint64_t assets_log_cave_write;
+    uint32_t prores_grade, prores_saved_type, prores_saved_tone;
+    uint32_t prores_captured, prores_restore;
+    uintptr_t prores_owner;
+    uint64_t prores_token;
+    uint32_t prores_pending;
+    /* Lock-free mirrors for contexts that cannot take video_lock. */
+    _Atomic uint32_t prores_deferred;
+    FxZ63ProresRetire prores_retire[FX_Z63_PRO_RES_RETIRE_SLOTS];
+    uint32_t prores_nctg_installed, prores_writer_ready, prores_writer_active;
+    _Atomic uint32_t r3d_state;
+    _Atomic uint32_t maintenance_ticks;
+    _Atomic uint32_t activation_pending;
+    _Atomic uint32_t font_active;
+    z63_fenestra_adapter_t fenestra_adapter;
+    int (*fenestra_allowed_fn)(const z63_fenestra_adapter_t *, const char *);
+    _Atomic uint32_t fenestra_gate_enforced;
+    _Atomic uint32_t fenestra_booted;
+    _Atomic uint32_t fenestra_master_on;
+    uint32_t fenestra_armed_mask;
+    FxZ63NativeExtRow ext_rows[Z63_GATE_MAX_FEATURES];
+    _Atomic uint32_t ptp_ready;
+    FxPtp ptp;
+    FxZ63DebugState debug;
+    _Atomic uint32_t debug_lock;
+    uintptr_t debug_owner;
+    uint64_t debug_token;
+} FxZ63PortState;
+
+FxZ63PortState *fx_z63_port_state(void);
+int fx_z63_port_admits_modules(void);
+int fx_z63_port_can_start_workers(void);
+int fx_z63_data_service_guard_active(void);
+FxResult fx_z63_card_port_attach(void);
+uint64_t fx_z63_card_port_dispatch(void *, uint32_t);
+void fx_z63_menu_install(FxZ63PortState *);
+FxResult fx_z63_startup_inspect(FxZ63PortState *);
+FxResult fx_z63_startup_arm(FxZ63PortState *);
+FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *);
+void fx_z63_startup_settings_start(FxZ63PortState *);
+FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
+void fx_z63_startup_activate(FxZ63PortState *);
+void fx_z63_startup_stop(FxZ63PortState *);
+int fx_z63_assets_font_boot(FxZ63PortState *);
+z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
+int fx_z63_assets_log_rollback(FxZ63PortState *);
+int fx_z63_assets_models_rollback(FxZ63PortState *);
+void fx_z63_menu_sync_setup(FxZ63PortState *);
+void fx_z63_menu_sync_projection(FxZ63PortState *);
+int fx_z63_menu_ext_register(void *ctx, const z63_extension_desc_t *desc, void **out_handle);
+int fx_z63_menu_ext_show(void *ctx, void *handle, int visible);
+int fx_z63_menu_ext_unregister(void *ctx, void *handle);
+int fx_z63_menu_ext_event(void *ctx, void *handle, uint32_t event, uint32_t value);
+int fx_z63_menu_snapshot(FxZ63DebugMenu *);
+
+#endif
