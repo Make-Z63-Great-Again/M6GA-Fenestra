@@ -38,8 +38,8 @@ Z6III 专用服务。
 
 | 名称 | 用途 |
 | --- | --- |
-| `z63.code.patch` / `z63.code.release` | 在应用代码段 `[0x40200000, 0x41680000)` 写入 1–16 个对齐指令字（同一 64 字节行内），可带前像校验；模块停止或故障时写回原值（只写回仍是本模块数值的字）。代码洞 `[0x416f6000, 0x41700000)` 以 `FX_Z63_PATCH_KEEP` 按页认领，不写回，模块停止后保持认领直至重启。Port 自身路由点与其他模块的字被拒绝。 |
-| `z63.module.rows` | 在 系统与调试 页显示最多 4 行模块自己的文字，按 OK 计数。 |
+| `z63.code.patch` / `z63.code.release` | 在应用代码段 `[0x40200000, 0x41680000)` 写入 1–16 个对齐指令字（同一 64 字节行内），可带前像校验；模块停止或故障时写回原值（只写回仍是本模块数值的字）。代码洞 `[0x416f6000, 0x41800000)`（原厂镜像在此全为零） 以 `FX_Z63_PATCH_KEEP` 按页认领，不写回，模块停止后保持认领直至重启。Port 自身路由点与其他模块的字被拒绝。 |
+| `z63.module.rows` | 在 系统与调试 页显示模块自己的文字行，按 OK 计数。每个模块最多 4 行，最多 6 个模块同时登记，合计最多 16 行，按登记顺序显示。 |
 | `z63.ui.ready` | 相机界面已就绪（APP_READY 之后，Setup 页、字体与文字属性根已存在），模块从此可修改界面表。 |
 | 固件函数 | 与 `z63-c202` profile 同名同 ABI、地址取自 C2.01：`rtos.task.*`、`rtos.mmu.*`、`rtos.mmu.context.*`、`rtos.spinlock.*`、`camera.card.write/seek64/directory.*`。 |
 | 卡路径包装 | `camera.card.open` 写入只允许 `A:\FENESTRA\<名>` 或 `A:\FENESTRA\<目录>\<名>`，不含 PORTS、PLUGINS、FONTS、MODELS、NVM 目录与 `*.BIN`、`*.WLM`、`S_*`、`B_*`、`P_*`、`GATE.CFG`；`camera.card.remove` / `rename` 改为经 Port 包装：`A:\FENESTRA` 之外的规范路径均可，之内只允许可写入的文件。 |

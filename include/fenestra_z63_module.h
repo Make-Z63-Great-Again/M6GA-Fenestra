@@ -17,7 +17,7 @@
  *       recorded and written back when the module stops or faults (only words
  *       that still hold our value). Port route sites and other owners' words
  *       are refused.
- *     - Cave pages [0x416f6000, 0x41700000) with FX_Z63_PATCH_KEEP: the page is
+ *     - Cave pages [0x416f6000, 0x41800000) with FX_Z63_PATCH_KEEP: the page is
  *       claimed by the owner and never written back, because firmware tasks
  *       may still be executing code there after the branch into it is undone.
  *       After the owner stops, the page stays claimed until reboot.
@@ -27,8 +27,12 @@
  *     Returns FX_OK or a negative FxResult.
  * "z63.code.release" int64_t (uint64_t owner)       write back all of owner's words now
  * "z63.module.rows"  int64_t (uint64_t owner, FxZ63ModuleRows *rows)
- *     Shows up to four rows on Fenestra > System & debug. The structure stays
- *     owned by the module and must live as long as the module image.
+ *     Shows up to four rows on Fenestra > System & debug. Up to
+ *     FX_Z63_MODULE_ROW_OWNERS modules may each register rows; they are shown
+ *     in registration order, at most FX_Z63_MODULE_ROWS_TOTAL in all.
+ *     Calling it again replaces the owner's structure. FX_BUDGET when every
+ *     slot is taken. The structure stays owned by the module and must live as
+ *     long as the module image.
  * "z63.ui.ready"     uint64_t (void)
  *     1 once the camera UI is up (after APP_READY: Setup page, fonts and text
  *     attributes exist and the Port's own font has been chosen). From then on
@@ -57,7 +61,9 @@
 #define FX_Z63_PATCH_MAX_WORDS 16u
 
 #define FX_Z63_MODULE_ROWS_ABI 1u
-#define FX_Z63_MODULE_ROWS_MAX 4u
+#define FX_Z63_MODULE_ROWS_MAX 4u      /* per module */
+#define FX_Z63_MODULE_ROW_OWNERS 6u
+#define FX_Z63_MODULE_ROWS_TOTAL 16u
 #define FX_Z63_MODULE_ROW_CHARS 40u
 typedef struct {
     uint32_t abi, count;            /* FX_Z63_MODULE_ROWS_ABI; rows used, 1..4 */

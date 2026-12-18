@@ -9,12 +9,12 @@
 #define TEXT_BEGIN UINT64_C(0x40200000)
 #define TEXT_END   UINT64_C(0x41680000)   /* z63patch's cave starts here */
 #define CAVE_BEGIN UINT64_C(0x416f6000)   /* after the Port's W2 caves 0x416f0000..0x416f5980 */
-#define CAVE_END   UINT64_C(0x41700000)
+#define CAVE_END   UINT64_C(0x41800000)   /* the stock image is zero up to 0x41801000 */
 #define DDR_BEGIN  UINT64_C(0xa00000000)
 #define DDR_END    UINT64_C(0xa80000000)
 #define PAGE_MASK  UINT64_C(0x0000fffffffff000)
 #define WORD_SLOTS 128u
-#define CAVE_SLOTS 16u
+#define CAVE_SLOTS 64u
 #define CAVE_RETIRED UINT32_MAX   /* claimed by a module that has stopped */
 
 typedef struct { uint64_t address; uint32_t owner, original, value, reserved; } PatchWord;
@@ -23,8 +23,9 @@ typedef struct { uint64_t page; uint32_t owner, reserved; } CavePage;
 static PatchWord words_table[WORD_SLOTS];
 static CavePage caves[CAVE_SLOTS];
 static _Atomic uint32_t patch_lock;
-static _Atomic uintptr_t rows_ptr;
-static _Atomic uint32_t rows_owner, rows_generation;
+typedef struct { _Atomic uint32_t owner; uint32_t reserved; _Atomic uintptr_t rows; } RowsSlot;
+static RowsSlot rows_slots[FX_Z63_MODULE_ROW_OWNERS];
+static _Atomic uint32_t rows_generation;
 static _Atomic uint32_t ui_ready;
 
 static int lock_take(uint32_t tries) {
@@ -162,10 +163,10 @@ static int release_locked(uint32_t owner) {
 
 void fx_z63_module_release(uint32_t owner) {
     if (!owner) return;
-    uint32_t expect = owner;
-    if (atomic_compare_exchange_strong_explicit(&rows_owner, &expect, 0u, memory_order_acq_rel,
-                                                memory_order_acquire)) {
-        atomic_store_explicit(&rows_ptr, 0u, memory_order_release);
+    for (uint32_t i = 0u; i < FX_Z63_MODULE_ROW_OWNERS; ++i) {
+        if (atomic_load_explicit(&rows_slots[i].owner, memory_order_acquire) != owner) continue;
+        atomic_store_explicit(&rows_slots[i].rows, 0u, memory_order_release);
+        atomic_store_explicit(&rows_slots[i].owner, 0u, memory_order_release);
         atomic_fetch_add_explicit(&rows_generation, 1u, memory_order_acq_rel);
     }
     int held = 0;
@@ -185,24 +186,48 @@ int64_t fx_z63_code_release(uint64_t owner) {
 }
 
 int64_t fx_z63_module_rows(uint64_t owner, FxZ63ModuleRows *rows) {
-    if (!owner || owner > UINT32_MAX || !rows || rows->abi != FX_Z63_MODULE_ROWS_ABI || !rows->count ||
+    if (!owner || owner >= UINT32_MAX || !rows || rows->abi != FX_Z63_MODULE_ROWS_ABI || !rows->count ||
         rows->count > FX_Z63_MODULE_ROWS_MAX || ((uintptr_t)rows & 7u))
         return FX_ARGUMENT;
     if (!fx_z63_resident_owner_live((uint32_t)owner)) return FX_STATE;
-    uint32_t none = 0u;
-    if (!atomic_compare_exchange_strong_explicit(&rows_owner, &none, (uint32_t)owner, memory_order_acq_rel,
-                                                 memory_order_acquire) && none != (uint32_t)owner)
-        return FX_BUSY;
-    atomic_store_explicit(&rows_ptr, (uintptr_t)rows, memory_order_release);
+    RowsSlot *slot = 0;
+    for (uint32_t i = 0u; i < FX_Z63_MODULE_ROW_OWNERS && !slot; ++i)
+        if (atomic_load_explicit(&rows_slots[i].owner, memory_order_acquire) == (uint32_t)owner) slot = &rows_slots[i];
+    for (uint32_t i = 0u; i < FX_Z63_MODULE_ROW_OWNERS && !slot; ++i) {
+        uint32_t none = 0u;
+        if (atomic_compare_exchange_strong_explicit(&rows_slots[i].owner, &none, (uint32_t)owner,
+                                                    memory_order_acq_rel, memory_order_acquire))
+            slot = &rows_slots[i];
+    }
+    if (!slot) return FX_BUDGET;
+    atomic_store_explicit(&slot->rows, (uintptr_t)rows, memory_order_release);
     atomic_fetch_add_explicit(&rows_generation, 1u, memory_order_acq_rel);
     return FX_OK;
 }
 
+/* The registration holding global row `row` (slots in order, each with up to
+ * four rows, at most FX_Z63_MODULE_ROWS_TOTAL in all), and the row inside it. */
+static FxZ63ModuleRows *locate(uint32_t row, uint32_t *local, uint32_t *total) {
+    uint32_t at = 0u;
+    FxZ63ModuleRows *hit = 0;
+    for (uint32_t i = 0u; i < FX_Z63_MODULE_ROW_OWNERS; ++i) {
+        FxZ63ModuleRows *rows = (FxZ63ModuleRows *)atomic_load_explicit(&rows_slots[i].rows, memory_order_acquire);
+        if (!rows || !fx_z63_resident_owner_live(atomic_load_explicit(&rows_slots[i].owner, memory_order_acquire)))
+            continue;
+        uint32_t n = rows->count;
+        if (n > FX_Z63_MODULE_ROWS_MAX) n = FX_Z63_MODULE_ROWS_MAX;
+        if (n > FX_Z63_MODULE_ROWS_TOTAL - at) n = FX_Z63_MODULE_ROWS_TOTAL - at;
+        if (!hit && row >= at && row < at + n) { hit = rows; if (local) *local = row - at; }
+        at += n;
+    }
+    if (total) *total = at;
+    return hit;
+}
+
 uint32_t fx_z63_module_rows_count(void) {
-    const FxZ63ModuleRows *rows = (const FxZ63ModuleRows *)atomic_load_explicit(&rows_ptr, memory_order_acquire);
-    if (!rows || !fx_z63_resident_owner_live(atomic_load_explicit(&rows_owner, memory_order_acquire))) return 0u;
-    uint32_t n = rows->count;
-    return n > FX_Z63_MODULE_ROWS_MAX ? FX_Z63_MODULE_ROWS_MAX : n;
+    uint32_t total = 0u;
+    (void)locate(UINT32_MAX, 0, &total);
+    return total;
 }
 
 uint32_t fx_z63_module_rows_generation(void) {
@@ -212,15 +237,16 @@ uint32_t fx_z63_module_rows_generation(void) {
 int fx_z63_module_row_text(uint32_t row, uint16_t *out, uint32_t chars) {
     if (!out || chars < 2u) return 0;
     out[0] = 0u;
-    FxZ63ModuleRows *rows = (FxZ63ModuleRows *)atomic_load_explicit(&rows_ptr, memory_order_acquire);
-    if (!rows || row >= fx_z63_module_rows_count()) return 0;
+    uint32_t local = 0u;
+    FxZ63ModuleRows *rows = locate(row, &local, 0);
+    if (!rows) return 0;
     uint32_t limit = chars - 1u < FX_Z63_MODULE_ROW_CHARS - 1u ? chars - 1u : FX_Z63_MODULE_ROW_CHARS - 1u;
     for (uint32_t attempt = 0u; attempt < 8u; ++attempt) {
         uint32_t before = atomic_load_explicit(&rows->seq, memory_order_acquire);
         if (before & 1u) continue;
         uint32_t n = 0u;
         for (; n < limit; ++n) {
-            uint16_t c = ((volatile const uint16_t *)rows->text[row])[n];
+            uint16_t c = ((volatile const uint16_t *)rows->text[local])[n];
             if (!c) break;
             out[n] = c;
         }
@@ -233,9 +259,9 @@ int fx_z63_module_row_text(uint32_t row, uint16_t *out, uint32_t chars) {
 }
 
 void fx_z63_module_row_press(uint32_t row) {
-    FxZ63ModuleRows *rows = (FxZ63ModuleRows *)atomic_load_explicit(&rows_ptr, memory_order_acquire);
-    if (rows && row < fx_z63_module_rows_count())
-        atomic_fetch_add_explicit(&rows->presses[row], 1u, memory_order_acq_rel);
+    uint32_t local = 0u;
+    FxZ63ModuleRows *rows = locate(row, &local, 0);
+    if (rows) atomic_fetch_add_explicit(&rows->presses[local], 1u, memory_order_acq_rel);
 }
 
 uint64_t fx_z63_ui_ready(void) { return atomic_load_explicit(&ui_ready, memory_order_acquire); }
