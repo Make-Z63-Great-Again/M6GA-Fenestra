@@ -6,7 +6,7 @@ from platform_profiles import BASE, read_stock_application
 TARGET = 'z63-c201'
 PROFILE = dict(
     bytes=88830365,
-    sha256='0000000000000000000000000000000000000000000000000000000000000000',
+    sha256=__import__('os').environ.get('FENESTRA_C201_IMAGE_SHA256', '0000000000000000000000000000000000000000000000000000000000000000'),
     functions={
         'rtos.task.delay': 0x4018ddc8,
         'rtos.task.create': 0x4018afb8,
