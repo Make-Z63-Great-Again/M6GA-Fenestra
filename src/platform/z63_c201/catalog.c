@@ -152,9 +152,24 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     Catalog catalog = {.directory = -1};
     const FxModuleDirectory io = {&catalog, open_directory, next_directory, close_directory, read_package};
     uint8_t scratch[FX_MODULE_HEADER + 1u];
-    FxResult result = fx_modules_discover(&io, fx_z63_sdk_platform()->module_identity, FX_Z63_SDK_CAPS,
+    /* Native resident packages are target-pinned to this firmware and may
+     * require FX_SDK_NATIVE; EL0 workers are still limited to FX_Z63_SDK_CAPS
+     * when they start. */
+    FxResult result = fx_modules_discover(&io, fx_z63_sdk_platform()->module_identity,
+                                          FX_Z63_SDK_CAPS | FX_SDK_NATIVE,
                                           scratch, sizeof(scratch), inventory,
                                           (FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release});
+    return catalog.uncertain ? FX_CLOSE : result;
+}
+
+FxResult fx_z63_catalog_start_resident(FxResident **out, const FxDiscoveredModule *entry,
+                                       uint32_t owner, FxResidentHost host) {
+    if (!out || !entry) return FX_ARGUMENT;
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+    if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
+    Catalog catalog = {.directory = -1};
+    const FxModuleDirectory io = {&catalog, open_directory, next_directory, close_directory, read_package};
+    FxResult result = fx_resident_start(out, fx_z63_sdk_platform(), entry, owner, 1u, &io, host);
     return catalog.uncertain ? FX_CLOSE : result;
 }
 

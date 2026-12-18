@@ -141,6 +141,11 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t debug_lock;
     uintptr_t debug_owner;
     uint64_t debug_token;
+    /* Native resident (.wlm v4) modules started at boot. Pointers stay
+     * published for the whole boot; native images are never freed. */
+    struct FxResident **residents;
+    _Atomic uint32_t resident_count;
+    _Atomic uint32_t resident_error;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);
@@ -157,6 +162,7 @@ void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 void fx_z63_startup_activate(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
+void fx_z63_residents_tick(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
 int fx_z63_assets_log_rollback(FxZ63PortState *);

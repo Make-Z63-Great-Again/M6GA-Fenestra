@@ -73,6 +73,7 @@ uint64_t fx_card_boot_translation(uintptr_t address,uint32_t write);
 /* Protect a PIE DDR image across all active MMU roots: [base, base+rx_bytes) RX
  * and [base+rx_bytes, base+rx_bytes+rw_bytes) RW+XN, with full cache/TLB sync. */
 FxResult fx_card_boot_protect_rx(uintptr_t base,uint32_t rx_bytes,uint32_t rw_bytes);
+FxResult fx_card_boot_protect_data(uintptr_t base,uint32_t bytes,uint32_t writable);
 FxResult fx_card_boot_map_alias(uintptr_t address,uintptr_t alias);
 FxResult fx_card_boot_map_alias_raw(uintptr_t address,uintptr_t alias);
 FxResult fx_card_boot_ensure_alias(uintptr_t address,uintptr_t alias);

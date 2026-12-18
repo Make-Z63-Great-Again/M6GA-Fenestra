@@ -458,6 +458,24 @@ FxResult fx_card_boot_protect_rx(uintptr_t base,uint32_t rx_bytes,uint32_t rw_by
     return FX_OK;
 }
 
+/* Non-executable data pages (read-only, or read-write when writable) for
+ * native resident module images. Same verified Loader MMU path as
+ * fx_card_boot_protect_rx(). */
+FxResult fx_card_boot_protect_data(uintptr_t base,uint32_t bytes,uint32_t writable) {
+    if(!base || !bytes || ((base|bytes)&(FX_BOOT_PAGE-1u)) || base>UINTPTR_MAX-bytes)
+        return FX_ARGUMENT;
+    for(uint32_t off=0u;off<bytes;off+=FX_BOOT_PAGE) {
+        uint64_t r=boot_probe(base+off,FX_TRANSLATE_EL1_READ);
+        if((r&1u) || !is_ddr_pa(r&PHYS_MASK))return FX_CAPABILITY;
+    }
+    uint32_t ddr_attr=0u;
+    if(mmu_attr_query(base,&ddr_attr))return FX_CAPABILITY;
+    fx_card_boot_clean(base,bytes);
+    int32_t st=mmu_protect_all(base,bytes,(ddr_attr&~3u)|(writable?0u:1u));
+    fx_card_boot_invalidate_tlb();
+    return st?FX_IO:FX_OK;
+}
+
 FxResult fx_card_boot_map_alias_raw(uintptr_t address,uintptr_t alias) {
     if((address|alias)&(FX_BOOT_PAGE-1u))return FX_ARGUMENT;
     uint64_t read=boot_probe(address,FX_TRANSLATE_EL1_READ);

@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "port.h"
 #include "r3d_ne.h"
+#include "catalog.h"
 
 int fx_z63_r3d_ne_state(void) { return FX_Z63_R3D_STOCK; }
 
@@ -15,12 +16,28 @@ void fx_z63_ptp_init(FxPtp *ptp) { (void)ptp; }
 void fx_z63_ptp_probe(FxZ63PortState *state) { (void)state; }
 void fx_z63_debug_prepare(FxZ63PortState *state) { (void)state; }
 void fx_z63_debug_shutdown(FxZ63PortState *state) { (void)state; }
+void fx_z63_ai_init(FxZ63AiModels *ai) { (void)ai; }
+void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) { (void)photo; }
 #include "card_boot_profile.h"
 #include "fenestra_text.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* Native resident hooks: this fixture's catalog has no native entries. */
+FxResult fx_z63_catalog_start_resident(FxResident **out, const FxDiscoveredModule *entry,
+                                       uint32_t owner, FxResidentHost host) {
+    (void)out; (void)entry; (void)owner; (void)host; assert(0 && "no native entries"); return FX_STATE;
+}
+void fx_resident_request_stop(FxResident *r, uint32_t panic) { (void)r; (void)panic; assert(0 && "no residents"); }
+FxResult fx_resident_poll(FxResident *r) { (void)r; return FX_OK; }
+uint32_t fx_resident_phase(const FxResident *r) { (void)r; return FX_RESIDENT_STOPPED; }
+FxResult fx_resident_error(const FxResident *r) { (void)r; return FX_OK; }
+FxResult fx_card_boot_protect_rx(uintptr_t b, uint32_t rx, uint32_t rw) { (void)b; (void)rx; (void)rw; return FX_CAPABILITY; }
+FxResult fx_card_boot_protect_data(uintptr_t b, uint32_t n, uint32_t w) { (void)b; (void)n; (void)w; return FX_CAPABILITY; }
+FxPlatformOwner *fx_resident_owner(FxResident *r) { (void)r; return 0; }
+void fx_platform_pulse(FxPlatformOwner *o, uint64_t t) { (void)o; (void)t; }
+uint64_t fx_card_boot_translation(uintptr_t a, uint32_t w) { (void)a; (void)w; return 1u; }
 
 static uint8_t records[3][FX_STARTUP_RECORD + 1u];
 static uint32_t sizes[3], opens, closes, reads, menu_calls, cursor;

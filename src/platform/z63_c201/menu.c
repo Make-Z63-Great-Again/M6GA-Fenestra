@@ -102,8 +102,10 @@ enum {
     CAT_SYSTEM_TITLE_TEXT,
     CAT_ROW_TEXT_BASE,
     CAT_ROW_TEXT_END = CAT_ROW_TEXT_BASE + Z63_GATE_MAX_FEATURES,
+    MODULES_ROW_TEXT = CAT_ROW_TEXT_END,
     TEXT_BANK_END = 3660u,
 };
+_Static_assert(MODULES_ROW_TEXT < FX_Z63_PIXEL_TEXT_BASE, "module row text ID is free");
 _Static_assert(OG_OPT_TEXT == DESQ_OPT_TEXT + 8u, "Open Gate text IDs follow Desqueeze");
 _Static_assert(OG_OPT_TEXT + FX_Z63_ITEM51_OG_TEXT_COUNT == WAV_TITLE_TEXT,
                "Open Gate text IDs fit before WAV title");
@@ -485,6 +487,42 @@ FEATURE_TOGGLE(toggle_af_overlay, Z63_FEATURE_AF_SUBJECT_OVERLAY)
 FEATURE_TOGGLE(toggle_pixel_shift, Z63_FEATURE_PIXEL_SHIFT)
 FEATURE_TOGGLE(toggle_photo_tools, Z63_FEATURE_PHOTO_TOOLS)
 
+/* Boot-time .wlm activation (startup journal FX_STARTUP_AUTO). The settings
+ * worker writes S_<tag>.0/1 asynchronously; the change applies next boot. */
+/* Journal status the pending toggle will produce; shown until the settings
+ * worker has saved it, so the row updates as soon as the menu redraws. */
+static _Atomic uint32_t modules_expect;
+
+static uint32_t toggle_modules(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (!state || !state->owner) return 0u;
+    uint32_t status = atomic_load_explicit(&state->owner->journal_status, memory_order_acquire);
+    if (fx_z63_startup_settings_request(state->owner, FX_Z63_SETTINGS_TOGGLE) != FX_OK) return 0u;
+    atomic_store_explicit(&modules_expect,
+        status == FX_Z63_JOURNAL_ON || status == FX_Z63_JOURNAL_NEXT_ON ?
+            (uint32_t)FX_Z63_JOURNAL_NEXT_OFF : (uint32_t)FX_Z63_JOURNAL_NEXT_ON,
+        memory_order_release);
+    return 1u;
+}
+
+static uint32_t modules_row_state(const FxZ63PortState *owner) {
+    uint32_t status = atomic_load_explicit(&owner->journal_status, memory_order_acquire);
+    uint32_t pending = atomic_load_explicit(&owner->settings, memory_order_acquire);
+    uint32_t expect = atomic_load_explicit(&modules_expect, memory_order_acquire);
+    if (expect && (pending == FX_Z63_SETTINGS_NEXT_ON || pending == FX_Z63_SETTINGS_NEXT_OFF ||
+                   (pending & FX_Z63_SETTINGS_BUSY)))
+        status = expect;
+    switch (status) {
+    case FX_Z63_JOURNAL_ON: return 0u;
+    case FX_Z63_JOURNAL_NEXT_ON: return 1u;
+    case FX_Z63_JOURNAL_OFF: return 2u;
+    case FX_Z63_JOURNAL_NEXT_OFF: return 3u;
+    case FX_Z63_JOURNAL_ABNORMAL: return 4u;
+    default: return 5u;
+    }
+}
+
 static uintptr_t feature_toggle_action(uint32_t id_code) {
     switch (id_code) {
     case Z63_FEATURE_BATTERY_GUARD: return (uintptr_t)toggle_battery_guard;
@@ -707,7 +745,7 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
                                uint32_t category,
                                const uintptr_t callbacks[5]) {
     if (!state || !menu || !state->owner || !callbacks) return 0;
-    FxNativeEntry entries[Z63_GATE_MAX_FEATURES + 1u];
+    FxNativeEntry entries[Z63_GATE_MAX_FEATURES + 2u];
     const z63_extension_gate_t *gate = &state->owner->fenestra_adapter.gate;
     uint32_t count = 0u;
     for (uint32_t i = 0u; i < gate->count && i < Z63_GATE_MAX_FEATURES; ++i) {
@@ -720,6 +758,15 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
         entries[count].submenu = 0u;
         entries[count].value = 0u;
         entries[count].action = action;
+        entries[count].next = page_id;
+        ++count;
+    }
+    if (category == Z63_CATEGORY_SYSTEM) {
+        entries[count].text = MODULES_ROW_TEXT;
+        entries[count].row = 0x7fe0u;
+        entries[count].submenu = 0u;
+        entries[count].value = 0u;
+        entries[count].action = (uintptr_t)toggle_modules;
         entries[count].next = page_id;
         ++count;
     }
@@ -1805,7 +1852,21 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         {u"RAW 不裁切: 關閉", u"RAW 不裁切: 開啟"},
     };
 
+    static const uint16_t modules_row[2][6][16] = {
+        {u"外部模块: 开启", u"外部模块: 下次开机开启", u"外部模块: 关闭",
+         u"外部模块: 下次开机关闭", u"外部模块: 上次未正常关机", u"外部模块: 不可用"},
+        {u"外部模組: 開啟", u"外部模組: 下次開機開啟", u"外部模組: 關閉",
+         u"外部模組: 下次開機關閉", u"外部模組: 上次未正常關機", u"外部模組: 無法使用"},
+    };
+
     FxZ63Menu *state = menu_state();
+    if (state && state->owner && id == (int32_t)MODULES_ROW_TEXT) {
+        *text = modules_row[language == 9 ? 1u : 0u][modules_row_state(state->owner)];
+        uint32_t length = 0u;
+        while ((*text)[length]) ++length;
+        *bytes = length * (uint32_t)sizeof(uint16_t);
+        return;
+    }
     if (state && fx_z63_pixel_shift_text(state->owner, language, id, text, bytes))
         return;
     if (state && id >= (int32_t)FX_Z63_AI_TEXT_ROW &&

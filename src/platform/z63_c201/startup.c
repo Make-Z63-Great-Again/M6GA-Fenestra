@@ -12,6 +12,7 @@ extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
  * the whole attach, independent of module workers. */
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
+    fx_z63_residents_tick(state);
 #ifdef FX_Z63_GCSV
     if (state) fx_z63_gyro_tick(state);
 #endif

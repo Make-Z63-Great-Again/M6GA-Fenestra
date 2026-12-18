@@ -2,6 +2,10 @@
 #include "catalog.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
+#include "fenestra_resident.h"
+#include "sdk.h"
+#include "fenestra_resources.h"
+#include "fenestra_card_payload.h"
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -23,6 +27,87 @@ int fx_z63_port_admits_modules(void) {
 static void signal_stop(FxZ63PortState *state) {
     uint32_t n=atomic_load_explicit(&state->worker_count,memory_order_acquire);
     for(uint32_t i=0u;i<n;++i)fx_z63_worker_request_stop(state->workers[i]);
+    uint32_t m=atomic_load_explicit(&state->resident_count,memory_order_acquire);
+    for(uint32_t i=0u;i<m;++i)fx_resident_request_stop(state->residents[i],0u);
+}
+
+/* C2.01 native resident hosting. The Core's generic fx_native_resident_host()
+ * needs MMU-context bindings this Port does not declare, so C2.01 reuses the
+ * Loader's verified page-permission path (the one that maps this Port RX). */
+static FxResult resident_protect(void *context,FxPlatformOwner *owner,uint8_t *memory,uint32_t bytes,
+                                 uint32_t permissions) {
+    (void)context;(void)owner;
+    uintptr_t base=(uintptr_t)memory;
+    if(!memory || (base&4095u) || !bytes || (bytes&4095u) || base>UINTPTR_MAX-bytes ||
+       !(permissions&FX_READ) || (permissions&~7u) ||
+       (permissions&(FX_WRITE|FX_EXECUTE))==(FX_WRITE|FX_EXECUTE))
+        return FX_ARGUMENT;
+    FxResult r=FX_OK;
+    if(permissions&FX_EXECUTE) {
+        /* protect_rx() caps one call at FX_CARD_PIE_MAX_BYTES. */
+        for(uint32_t off=0u;r==FX_OK && off<bytes;) {
+            uint32_t chunk=bytes-off>FX_CARD_PIE_MAX_BYTES?FX_CARD_PIE_MAX_BYTES:bytes-off;
+            r=fx_card_boot_protect_rx(base+off,chunk,0u);
+            off+=chunk;
+        }
+    } else {
+        r=fx_card_boot_protect_data(base,bytes,(permissions&FX_WRITE)?1u:0u);
+    }
+    if(r!=FX_OK)return r;
+    /* Read back: every page readable; writable exactly when FX_WRITE. */
+    for(uint32_t at=0u;at<bytes;at+=4096u) {
+        if(fx_card_boot_translation(base+at,0u)&1u)return FX_CAPABILITY;
+        uint32_t write_fault=(uint32_t)(fx_card_boot_translation(base+at,1u)&1u);
+        if(write_fault!=((permissions&FX_WRITE)?0u:1u))return FX_CAPABILITY;
+    }
+    return FX_OK;
+}
+
+static FxResidentHost resident_host(void) {
+    const FxIndexMemory memory={0,fx_card_boot_allocate,fx_card_boot_release};
+    return (FxResidentHost){.memory=memory,.source_memory=memory,.protect=resident_protect};
+}
+
+/* Periodic resident service, from the settings worker (every ~33 ms) like the
+ * C2.02 management loop: runs pending stop/fault teardown and turns a resident
+ * error into a panic stop. */
+void fx_z63_residents_tick(FxZ63PortState *state) {
+    if(!state)return;
+    uint32_t n=atomic_load_explicit(&state->resident_count,memory_order_acquire);
+    if(!n)return;
+    uint64_t now=fx_card_boot_clock_ms(0);
+    for(uint32_t i=0u;i<n;++i) {
+        FxResident *r=state->residents[i];
+        if(!r)continue;
+        fx_platform_pulse(fx_resident_owner(r),now);
+        FxResult result=fx_resident_poll(r);
+        if(result!=FX_OK && result!=FX_BUSY)fx_resident_request_stop(r,1u);
+    }
+}
+
+/* Notify every resident of shutdown and drive teardown until fx_resident_poll()
+ * stops reporting FX_BUSY (bounded ~0.5 s). A resident that already faulted
+ * still gets its panic teardown here. Returns 1 when any resident did not stop
+ * cleanly, so the boot is not marked clean. */
+static int stop_residents(FxZ63PortState *state) {
+    uint32_t n=atomic_load_explicit(&state->resident_count,memory_order_acquire);
+    if(!n)return 0;
+    for(uint32_t i=0u;i<n;++i)fx_resident_request_stop(state->residents[i],0u);
+    uint32_t pending=0u;
+    for(uint32_t tick=0u;tick<100u;++tick) {
+        pending=0u;
+        for(uint32_t i=0u;i<n;++i) {
+            FxResident *r=state->residents[i];
+            if(r && fx_resident_poll(r)==FX_BUSY)++pending;
+        }
+        if(!pending || fx_card_boot_wait_ms(0,5u)!=FX_OK)break;
+    }
+    if(pending)return 1;
+    for(uint32_t i=0u;i<n;++i) {
+        FxResident *r=state->residents[i];
+        if(r && (fx_resident_phase(r)!=FX_RESIDENT_STOPPED || fx_resident_error(r)!=FX_OK))return 1;
+    }
+    return 0;
 }
 
 static FxResult wait_for_window(void) {
@@ -48,13 +133,30 @@ static FxResult wait_for_entry(FxZ63ModuleWorker *worker) {
     return FX_TIMEOUT;
 }
 
+static int native_entry(const FxDiscoveredModule *entry) {
+    return entry->entry_abi==FX_MODULE_ENTRY_NATIVE && entry->enabled;
+}
+
+static int worker_entry(const FxDiscoveredModule *entry) {
+    /* EL0 workers never receive FX_SDK_NATIVE on C2.01. */
+    return entry->entry_abi==FX_MODULE_ENTRY_SERVICES && !(entry->required&~(uint64_t)FX_Z63_SDK_CAPS);
+}
+
 static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *inventory) {
-    uint32_t count=0u;
-    for(uint32_t i=0u;i<inventory->count;++i)
-        if(inventory->entries[i].entry_abi==FX_MODULE_ENTRY_SERVICES)++count;
-    if(!count)return FX_EMPTY;
-    if(count>FX_MODULE_OWNER_LIMIT)return FX_BUDGET;
-    uint32_t bytes=count*(uint32_t)sizeof(*state->workers);
+    uint32_t count=0u,native=0u;
+    for(uint32_t i=0u;i<inventory->count;++i) {
+        if(worker_entry(&inventory->entries[i]))++count;
+        else if(native_entry(&inventory->entries[i]))++native;
+    }
+    if(!count && !native)return FX_EMPTY;
+    if(count+native>FX_MODULE_OWNER_LIMIT)return FX_BUDGET;
+    if(native) {
+        uint32_t resident_bytes=native*(uint32_t)sizeof(*state->residents);
+        state->residents=fx_card_boot_allocate(0,resident_bytes);
+        if(!state->residents)return FX_BUDGET;
+        memset(state->residents,0,resident_bytes);
+    }
+    uint32_t bytes=(count?count:1u)*(uint32_t)sizeof(*state->workers);
     state->workers=fx_card_boot_allocate(0,bytes);
     if(!state->workers)return FX_BUDGET;
     memset(state->workers,0,bytes);
@@ -63,10 +165,30 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
         /* Keep the protection latched through shutdown after a module can run. */
         atomic_store_explicit(&state->nvm_guard_latched, 1u, memory_order_release);
     }
-    uint32_t started=0u;
+    uint32_t started=0u,residents=0u;
     for(uint32_t i=0u;r==FX_OK && i<inventory->count;++i) {
         const FxDiscoveredModule *entry=&inventory->entries[i];
-        if(entry->entry_abi!=FX_MODULE_ENTRY_SERVICES)continue;
+        if(native_entry(entry)) {
+            /* The entry runs synchronously on this task. A failing native
+             * module is isolated: it is asked to stop and the rest continue. */
+            if(!fx_z63_port_can_start_workers()){r=FX_INTERRUPTED;break;}
+            FxResult nr=fx_z63_catalog_start_resident(&state->residents[residents],entry,
+                                                      count+residents+1u,resident_host());
+            if(state->residents[residents]) {
+                FxResident *resident=state->residents[residents];
+                atomic_store_explicit(&state->resident_count,++residents,memory_order_release);
+                if(nr!=FX_OK)fx_resident_request_stop(resident,1u);
+            }
+            if(nr!=FX_OK) {
+                uint32_t none=0u;
+                (void)atomic_compare_exchange_strong(&state->resident_error,&none,
+                    ((uint32_t)nr&0xffu)|((i+1u)<<8));
+            }
+            /* Card state unknown or boot aborting: stop starting modules. */
+            if(nr==FX_CLOSE || nr==FX_INTERRUPTED){r=nr;break;}
+            continue;
+        }
+        if(!worker_entry(entry))continue;
         r=fx_z63_worker_start(entry,started+1u,1u,&state->workers[started]);
         FxZ63ModuleWorker *worker=state->workers[started];
         if(worker)atomic_store_explicit(&state->worker_count,++started,memory_order_release);
@@ -81,6 +203,7 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
         fx_card_boot_release(0,state->workers);
         state->workers=0;
     }
+    /* state->residents stays allocated once a resident was published. */
     return r;
 }
 
@@ -112,6 +235,9 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
     atomic_fetch_or_explicit(&state->settings,FX_Z63_SETTINGS_STOP,memory_order_acq_rel);
     signal_stop(state);
     if(atomic_exchange_explicit(&state->cleanup_claimed,1u,memory_order_acq_rel))return;
+    /* A faulted native module keeps the startup flag, so the next boot
+     * reports an abnormal shutdown and does not auto-start modules. */
+    if(stop_residents(state))return;
     int confirmed=fx_card_port_workers_confirmed();
     uint32_t count=confirmed?atomic_load_explicit(&state->worker_count,memory_order_acquire):0u;
     for(uint32_t i=0u;i<100u;++i) {

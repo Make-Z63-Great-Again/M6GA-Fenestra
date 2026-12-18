@@ -15,6 +15,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* The catalog fixture has no native resident packages. */
+FxResult fx_resident_start(FxResident **out, const FxPlatform *platform, const FxDiscoveredModule *entry,
+                           uint32_t owner, uint32_t generation, const FxModuleDirectory *io, FxResidentHost host) {
+    (void)out; (void)platform; (void)entry; (void)owner; (void)generation; (void)io; (void)host;
+    return FX_STATE;
+}
 
 FxResult fx_z63_record_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                 const FxServiceRequest *q, FxServiceReply *a) {

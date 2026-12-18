@@ -15,6 +15,13 @@ from platform_profiles import PORTABLE_MODULE_IDENTITY, PROFILES
 from module_header import PORTABLE_IDENTITY, validate_package
 
 ROOT = Path(__file__).resolve().parents[1]
+# Z6III C2.01: target-pinned native modules use the stock application SHA-256
+# as module identity (the C2.01 Port's FX_BOOT_APPLICATION_SHA). The public
+# snapshot does not embed it; supply it locally.
+_C201_SHA = os.environ.get('FENESTRA_C201_IMAGE_SHA256', '')
+TARGETS = dict(PROFILES)
+if len(_C201_SHA) == 64:
+    TARGETS['z63-c201'] = dict(module_identity=_C201_SHA, sha256=_C201_SHA)
 _WINDOWS_RESERVED_IDS = frozenset(
     {'con', 'prn', 'aux', 'nul', *(f'com{i}' for i in range(1, 10)), *(f'lpt{i}' for i in range(1, 10))}
 )
@@ -80,7 +87,7 @@ def main(argv=None):
                    help='v3: owned RTOS task stack, 32768..8388608 bytes, page aligned')
     p.add_argument('--user-stack-bytes', type=lambda x: int(x, 0),
                    help='v3: EL0 module stack, 4096..8388608 bytes, page aligned')
-    p.add_argument('--target', choices=tuple(PROFILES), default='zr-c110')
+    p.add_argument('--target', choices=tuple(TARGETS), default='zr-c110')
     p.add_argument('--portable', action='store_true',
                    help='build a cross-target portable EL0 service-ABI .wlm (forbids --native and FX_SDK_NATIVE; allows multi-target FNOR v2 --nor)')
     p.add_argument('--feature-id', help='logical cross-body feature ID for <id>.manifest.json (ROAD-01 / ROAD-04)')
@@ -179,11 +186,11 @@ def main(argv=None):
         subprocess.run([linker, '-m', 'aarch64elf', '-pie', '--no-dynamic-linker', '-Bsymbolic', '--gc-sections',
                         '-z', 'max-page-size=4096', '-e', 'fenestra_native_entry' if args.native else 'fenestra_module_entry',
                         *map(str, objects), *map(str, libraries), '-o', str(elf)], check=True, timeout=args.timeout)
-        identity = PORTABLE_MODULE_IDENTITY if args.portable else PROFILES[args.target]['module_identity']
+        identity = PORTABLE_MODULE_IDENTITY if args.portable else TARGETS[args.target]['module_identity']
         nor_decls = None
         if args.nor:
             nor_decls = []
-            expected_app_sha = PROFILES[args.target]['sha256']
+            expected_app_sha = TARGETS[args.target]['sha256']
             for idx, rel in enumerate(args.nor):
                 digest = None
                 if args.nor_pin:
@@ -260,6 +267,7 @@ def main(argv=None):
                 provides_services=args.provides,
                 conflicts=args.conflicts,
                 nor_overlays=manifest_nor,
+                allow_unknown_target=not args.portable and args.target not in PROFILES,
             )
             manifest_file = f'{args.id}.manifest.json'
             (stage / manifest_file).write_text(json.dumps(manifest_doc, indent=2) + '\n', encoding='utf-8')
