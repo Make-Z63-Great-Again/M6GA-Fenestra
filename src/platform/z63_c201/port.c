@@ -9,6 +9,7 @@
 #include "prores_writer_routes.h"
 #include "r3d_ne.h"
 #include "fenestra_hooks.h"
+#include "module_api.h"
 #include "fenestra_memory.h"
 #include "fenestra_module_bus.h"
 #include "fenestra_native_apps.h"
@@ -78,6 +79,10 @@ FxResult fx_z63_card_port_attach(void) {
      * swapped while a lease has selected ProRes. */
     fx_z63_prores_writer_probe(state);
 #endif
+    /* The card worker usually attaches after APP_READY has passed: the fonts
+     * above are in place and the menus install on first open, so native
+     * modules may change UI tables from here on. */
+    fx_z63_ui_set_ready();
     return FX_OK;
 }
 
@@ -100,6 +105,9 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
             (void)fx_z63_assets_font_boot(state);
 #endif
             fx_z63_menu_install(state);
+            /* Native modules may now change UI tables (after the Port's own
+             * menu install has checked the stock descriptors). */
+            fx_z63_ui_set_ready();
         }
     }
     return result;

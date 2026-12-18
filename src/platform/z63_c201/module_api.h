@@ -1,0 +1,26 @@
+#ifndef FX_Z63_MODULE_API_H
+#define FX_Z63_MODULE_API_H
+#include "fenestra_z63_module.h"
+#include <stdint.h>
+
+int64_t fx_z63_code_patch(uint64_t owner, uint64_t address, const uint32_t *words, uint64_t count,
+                          const uint32_t *expected, uint64_t flags);
+int64_t fx_z63_code_release(uint64_t owner);
+int64_t fx_z63_module_rows(uint64_t owner, FxZ63ModuleRows *rows);
+uint64_t fx_z63_ui_ready(void);
+void fx_z63_ui_set_ready(void);
+
+/* Port side: drop everything an owner holds (rows hidden, text words written
+ * back). Safe to call repeatedly. */
+void fx_z63_module_release(uint32_t owner);
+/* Menu side. */
+uint32_t fx_z63_module_rows_count(void);
+uint32_t fx_z63_module_rows_generation(void);
+int fx_z63_module_row_text(uint32_t row, uint16_t *out, uint32_t chars);
+void fx_z63_module_row_press(uint32_t row);
+
+/* activation.c: 1 when `owner` names a published resident in LOADING/RUNNING. */
+int fx_z63_resident_owner_live(uint32_t owner);
+/* card_port_install.c: 1 when [address, address+bytes) touches a Port route site. */
+int fx_card_port_route_overlaps(uintptr_t address, uint32_t bytes);
+#endif

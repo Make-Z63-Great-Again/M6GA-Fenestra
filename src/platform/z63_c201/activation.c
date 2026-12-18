@@ -6,6 +6,7 @@
 #include "sdk.h"
 #include "fenestra_resources.h"
 #include "fenestra_card_payload.h"
+#include "module_api.h"
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -82,7 +83,24 @@ void fx_z63_residents_tick(FxZ63PortState *state) {
         fx_platform_pulse(fx_resident_owner(r),now);
         FxResult result=fx_resident_poll(r);
         if(result!=FX_OK && result!=FX_BUSY)fx_resident_request_stop(r,1u);
+        /* A stopped or faulted module loses its rows and code patches. */
+        uint32_t phase=fx_resident_phase(r);
+        if(phase==FX_RESIDENT_STOPPED || phase==FX_RESIDENT_FAULT)
+            fx_z63_module_release(fx_resident_owner(r)->owner);
     }
+}
+
+int fx_z63_resident_owner_live(uint32_t owner) {
+    FxZ63PortState *state=fx_z63_port_state();
+    if(!state || !owner)return 0;
+    uint32_t n=atomic_load_explicit(&state->resident_count,memory_order_acquire);
+    for(uint32_t i=0u;i<n;++i) {
+        FxResident *r=state->residents[i];
+        if(!r || fx_resident_owner(r)->owner!=owner)continue;
+        uint32_t phase=fx_resident_phase(r);
+        return phase==FX_RESIDENT_LOADING || phase==FX_RESIDENT_RUNNING;
+    }
+    return 0;
 }
 
 /* Notify every resident of shutdown and drive teardown until fx_resident_poll()
@@ -102,6 +120,8 @@ static int stop_residents(FxZ63PortState *state) {
         }
         if(!pending || fx_card_boot_wait_ms(0,5u)!=FX_OK)break;
     }
+    for(uint32_t i=0u;i<n;++i)
+        if(state->residents[i])fx_z63_module_release(fx_resident_owner(state->residents[i])->owner);
     if(pending)return 1;
     for(uint32_t i=0u;i<n;++i) {
         FxResident *r=state->residents[i];

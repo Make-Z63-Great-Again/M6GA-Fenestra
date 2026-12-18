@@ -2,6 +2,7 @@
 #include "catalog.h"
 #include "module_stage.h"
 #include "port.h"
+#include "fenestra_z63_module.h"
 #include "sdk.h"
 #include "photo_color.h"
 #include "video_controls.h"
@@ -96,6 +97,18 @@ void fx_z63_video_native_monitor(uint32_t active) {
 
 int fx_card_port_boot_aborted(void) { return aborted; }
 int fx_card_port_card_mounted(void) { return mounted; }
+/* sdk.c's native-module services live in module_api.c and the journal; this
+ * fixture checks only the ordinary bindings. */
+int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t attributes) {
+    (void)path; (void)flags; (void)attributes; return -1;
+}
+int64_t fx_z63_code_patch(uint64_t owner, uint64_t address, const uint32_t *words, uint64_t count,
+                          const uint32_t *expected, uint64_t flags) {
+    (void)owner; (void)address; (void)words; (void)count; (void)expected; (void)flags; return FX_CAPABILITY;
+}
+int64_t fx_z63_code_release(uint64_t owner) { (void)owner; return FX_OK; }
+int64_t fx_z63_module_rows(uint64_t owner, FxZ63ModuleRows *rows) { (void)owner; (void)rows; return FX_CAPABILITY; }
+uint64_t fx_z63_ui_ready(void) { return 0u; }
 FxZ63PortState *fx_z63_port_state(void) { return &port_state; }
 int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
 int fx_z63_raw_preimage(int write) { return !bad_read_preimage && (!write || !bad_write_preimage); }

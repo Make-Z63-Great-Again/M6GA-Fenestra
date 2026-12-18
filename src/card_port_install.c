@@ -309,6 +309,15 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     return result;
 }
 
+/* 1 when [address, address+bytes) touches a route site word (for patch services). */
+int fx_card_port_route_overlaps(uintptr_t address, uint32_t bytes) {
+    for (uint32_t i = 0u; i < ROUTE_COUNT; ++i) {
+        uintptr_t site = FX_ROUTE_SITE_PTR(fx_card_port_routes[i].site);
+        if (site + 4u > address && site < address + bytes) return 1;
+    }
+    return 0;
+}
+
 uintptr_t fx_card_port_state_get(void) {
     return atomic_load_explicit(STATE_R, memory_order_acquire);
 }

@@ -1,0 +1,55 @@
+#ifndef FENESTRA_Z63_MODULE_H
+#define FENESTRA_Z63_MODULE_H
+/* Z6III C2.01 Port services for native resident (.wlm v4) modules.
+ *
+ * Resolve each name through FxNativeBootstrap.resolve() and call the returned
+ * FX_BIND_FUNCTION address directly (AAPCS64, integer/pointer arguments in
+ * x0..x7). All of them are FX_SDK_NATIVE: EL0 service workers never see them.
+ * `owner` is FxNativeBootstrap.owner; the Port only accepts the owner of a
+ * resident that is loaded and running.
+ *
+ * "z63.code.patch"   int64_t (uint64_t owner, uint64_t address, const uint32_t *words,
+ *                             uint64_t count, const uint32_t *expected, uint64_t flags)
+ *     Writes `count` (1..16) aligned instruction words inside one 64-byte line,
+ *     each with one 32-bit store through the DDR identity view, then cleans
+ *     the data cache and invalidates the instruction cache.
+ *     - Application text [0x40200000, 0x41680000): the original words are
+ *       recorded and written back when the module stops or faults (only words
+ *       that still hold our value). Port route sites and other owners' words
+ *       are refused.
+ *     - Cave pages [0x416f6000, 0x41700000) with FX_Z63_PATCH_KEEP: the page is
+ *       claimed by the owner and never written back, because firmware tasks
+ *       may still be executing code there after the branch into it is undone.
+ *     `expected` (may be NULL) must equal the current words, else FX_STALE.
+ *     Returns FX_OK or a negative FxResult.
+ * "z63.code.release" int64_t (uint64_t owner)       write back all of owner's words now
+ * "z63.module.rows"  int64_t (uint64_t owner, FxZ63ModuleRows *rows)
+ *     Shows up to four rows on Fenestra > System & debug. The structure stays
+ *     owned by the module and must live as long as the module image.
+ * "z63.ui.ready"     uint64_t (void)               1 once the camera menus are installed
+ *
+ * Firmware functions at their C2.01 addresses, under the same names and ABIs
+ * the z63-c202 profile uses: rtos.task.create/resume/delay/status,
+ * camera.card.write/seek64/remove/rename/directory.open/next/close,
+ * rtos.mmu.*, rtos.mmu.context.*, rtos.spinlock.*, and the table
+ * "rtos.mmu.context". "camera.card.open" keeps the C2.01 wrapper: flags 0 opens
+ * any A: file read-only; flags 0x101 (write, create) or 0x301 (write, create,
+ * truncate) are accepted only for paths under A:\FENESTRA\.
+ */
+#include <stdatomic.h>
+#include <stdint.h>
+
+#define FX_Z63_PATCH_KEEP 1u
+#define FX_Z63_PATCH_MAX_WORDS 16u
+
+#define FX_Z63_MODULE_ROWS_ABI 1u
+#define FX_Z63_MODULE_ROWS_MAX 4u
+#define FX_Z63_MODULE_ROW_CHARS 40u
+typedef struct {
+    uint32_t abi, count;            /* FX_Z63_MODULE_ROWS_ABI; rows used, 1..4 */
+    _Atomic uint32_t seq;           /* odd while the module rewrites text */
+    uint32_t reserved;
+    uint16_t text[FX_Z63_MODULE_ROWS_MAX][FX_Z63_MODULE_ROW_CHARS]; /* UTF-16, NUL-terminated */
+    _Atomic uint32_t presses[FX_Z63_MODULE_ROWS_MAX];               /* +1 per OK on the row */
+} FxZ63ModuleRows;
+#endif

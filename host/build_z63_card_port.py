@@ -741,6 +741,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/assets/font_loader.c',
         'src/platform/z63_c201/assets/ipu_models.c',
         'src/platform/z63_c201/startup.c', 'src/platform/z63_c201/activation.c',
+        'src/platform/z63_c201/module_api.c',
         'core/extension_gate/z63_extension_gate.c',
         'core/extension_gate/z63_feature_catalog.c',
         'adapters/fenestra/z63_fenestra_adapter.c',
