@@ -170,7 +170,11 @@ typedef struct {
     const uintptr_t *stock_monitor_events;
     FxNativeEvent bl_handlers[BL_EVENT_COUNT];
     FxNativeMenu h265_menu, nraw_menu, desq_menu, nlonr_menu, log_menu, va_menu, bl_menu;
-    FxNativeMenu photo_menu, video_category_menu, focus_menu, system_menu;
+    FxNativeMenu photo_menu, video_category_menu, focus_menu, system_menu, system_spare;
+    /* The System page is rebuilt when module rows come or go. The page the
+     * firmware was last given is never rebuilt in place: the new one is
+     * built into the other buffer and handed out from the next lookup on. */
+    FxNativeMenu *system_current, *system_returned;
     uint32_t system_rows_generation;
     uint32_t video_installed, monitor_installed, bl_installed;
     uint32_t video_feature_mask, monitor_feature_mask;
@@ -234,8 +238,17 @@ static _Atomic uintptr_t *font_root_slot(void) {
 static _Atomic uintptr_t *attribute_root_slot(void) {
     return (_Atomic uintptr_t *)(uintptr_t)ATTRIBUTE_ROOT;
 }
+/* A theme module may point a stock descriptor's layout header at its own
+ * copy of the record array (same size). Accept the stock header or a mapped,
+ * aligned replacement; the page itself is identified by rows/events/count. */
+static int layout_header_ok(uint64_t header, uint64_t stock) {
+    if (header == stock) return 1;
+    return header && !(header & 7u) &&
+           fx_card_boot_translation((uintptr_t)header, 0u) &&
+           fx_card_boot_translation((uintptr_t)header + 339u, 0u);
+}
 static int stock_descriptor_valid(const FxNativeDescriptor *stock) {
-    return stock->count == STOCK_ROWS && stock->header == UINT64_C(0x43e2a5e0) &&
+    return stock->count == STOCK_ROWS && layout_header_ok(stock->header, UINT64_C(0x43e2a5e0)) &&
            stock->rows == UINT64_C(0x43e2a6f0) && stock->events == UINT64_C(0x43e2af88);
 }
 static uint32_t menu_file_type(void) {
@@ -258,6 +271,9 @@ static uintptr_t stock_descriptor_addr(void) { return fx_test_z63_stock_descript
 static const FxNativeEvent *stock_navigation(void) { return fx_test_z63_stock_navigation(); }
 static _Atomic uintptr_t *font_root_slot(void) { return fx_test_z63_font_root(); }
 static _Atomic uintptr_t *attribute_root_slot(void) { return fx_test_z63_attribute_root(); }
+static int layout_header_ok(uint64_t header, uint64_t stock) {
+    return header == stock || header != 0u;
+}
 static int stock_descriptor_valid(const FxNativeDescriptor *stock) {
     return stock && stock->count == STOCK_ROWS && stock->header && stock->rows && stock->events;
 }
@@ -786,7 +802,6 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
         entries[count].action = (uintptr_t)toggle_modules;
         entries[count].next = page_id;
         ++count;
-        state->system_rows_generation = fx_z63_module_rows_generation();
         uint32_t module_rows = fx_z63_module_rows_count();
         for (uint32_t i = 0u; i < module_rows; ++i) {
             entries[count].text = MODULE_ROW_TEXT_BASE + i;
@@ -813,6 +828,24 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
     };
     return fx_native_menu_build(menu, &profile, page_id, title_text,
                                 entries, count, callbacks) == FX_OK;
+}
+
+/* Rebuild the System page into the buffer the firmware does not hold, and
+ * record the module-rows generation only once a build has succeeded. */
+static void refresh_system_menu(FxZ63Menu *state) {
+    uint32_t generation = fx_z63_module_rows_generation();
+    if (state->system_rows_generation == generation) return;
+    FxNativeMenu *spare = state->system_current == &state->system_menu
+                              ? &state->system_spare : &state->system_menu;
+    if (spare == state->system_returned) return;   /* still on screen: next lookup */
+    uintptr_t callbacks[5];
+    memcpy(callbacks, state->system_current->callbacks, sizeof(callbacks));
+    memset(spare, 0, sizeof(*spare));
+    if (!build_category_menu(state, spare, SYSTEM_CATEGORY_PAGE,
+                             CAT_SYSTEM_TITLE_TEXT, Z63_CATEGORY_SYSTEM, callbacks))
+        return;
+    state->system_current = spare;
+    state->system_rows_generation = generation;
 }
 
 static uint32_t nlog_nr_current(const FxZ63Menu *state) {
@@ -1011,6 +1044,17 @@ static uint32_t prores_current(const FxZ63Menu *state) {
     return FX_Z63_PRO_RES_HQ;
 }
 
+/* The camera UI is up once Setup is the stock page and the font and text
+ * attribute roots exist (the same things the menu install needs). */
+int fx_z63_menu_ui_up(void) {
+    const FxNativePage *page = setup();
+    const uintptr_t *attributes = (const uintptr_t *)atomic_load_explicit(
+        attribute_root_slot(), memory_order_acquire);
+    return page && (page->identity >> 16) == SETUP_PAGE &&
+           atomic_load_explicit(font_root_slot(), memory_order_acquire) &&
+           attributes && attributes[1];
+}
+
 void fx_z63_menu_install(FxZ63PortState *owner) {
     if (!owner || atomic_load_explicit(&owner->menu, memory_order_acquire))
         return;
@@ -1049,7 +1093,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     if (video->identity != UINT32_C(0x010a0002) ||
         video->descriptor != VIDEO_DESCRIPTOR || video->callbacks != VIDEO_CALLBACKS ||
         video_descriptor->flags != UINT32_C(0x80001003) ||
-        video_descriptor->header != UINT64_C(0x43cb3758) ||
+        !layout_header_ok(video_descriptor->header, UINT64_C(0x43cb3758)) ||
         video_descriptor->rows != UINT64_C(0x43cb3868) ||
         video_descriptor->events != UINT64_C(0x43cb4028) ||
         video_descriptor->count != FX_Z63_VIDEO_STOCK_ROWS)
@@ -1066,7 +1110,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     if (monitor->identity != UINT32_C(0x01930002) ||
         monitor->descriptor != MONITOR_DESCRIPTOR || monitor->callbacks != MONITOR_CALLBACKS ||
         monitor_descriptor->flags != UINT32_C(0x80001200) ||
-        monitor_descriptor->header != MONITOR_HEADER ||
+        !layout_header_ok(monitor_descriptor->header, MONITOR_HEADER) ||
         monitor_descriptor->rows != MONITOR_ROWS_ADDRESS ||
         monitor_descriptor->events != MONITOR_EVENTS_ADDRESS ||
         monitor_descriptor->count != FX_Z63_MONITOR_STOCK_ROWS)
@@ -1088,7 +1132,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     if (sound && sound->identity == UINT32_C(0x02ef0002) &&
         sound->descriptor == SOUND_DESCRIPTOR &&
         sound_descriptor->flags == UINT32_C(0x80001002) &&
-        sound_descriptor->header == UINT64_C(0x43e36d40) &&
+        layout_header_ok(sound_descriptor->header, UINT64_C(0x43e36d40)) &&
         sound_descriptor->rows == UINT64_C(0x43e36e50) &&
         sound_descriptor->events == UINT64_C(0x43e36f58) &&
         sound_descriptor->count == FX_Z63_SOUND_STOCK_ROWS) {
@@ -1175,11 +1219,13 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                              CAT_VIDEO_TITLE_TEXT, Z63_CATEGORY_VIDEO, callbacks) ||
         !build_category_menu(state, &state->focus_menu, FOCUS_CATEGORY_PAGE,
                              CAT_FOCUS_TITLE_TEXT, Z63_CATEGORY_FOCUS, callbacks) ||
-        !build_category_menu(state, &state->system_menu, SYSTEM_CATEGORY_PAGE,
-                             CAT_SYSTEM_TITLE_TEXT, Z63_CATEGORY_SYSTEM, callbacks)) {
+        !(state->system_rows_generation = fx_z63_module_rows_generation(),
+          build_category_menu(state, &state->system_menu, SYSTEM_CATEGORY_PAGE,
+                              CAT_SYSTEM_TITLE_TEXT, Z63_CATEGORY_SYSTEM, callbacks))) {
         fx_card_boot_release(0, state);
         return;
     }
+    state->system_current = &state->system_menu;
     if (video && video_descriptor && video_rows && video_events) {
         const FxNativeEntry h265_entries[] = {
             {H265_OPT_TEXT, 0x7e00u, 0u, 0u, (uintptr_t)select_h265_100, H265_OPTION_PAGE},
@@ -1440,7 +1486,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         if (frame->identity == UINT32_C(0x01180002) &&
             frame->descriptor == FRAME_DESCRIPTOR && frame->callbacks == FRAME_CALLBACKS &&
             frame_descriptor->flags == UINT32_C(0x80001000) &&
-            frame_descriptor->header == FRAME_HEADER &&
+            layout_header_ok(frame_descriptor->header, FRAME_HEADER) &&
             frame_descriptor->rows == FRAME_ROWS_ADDRESS &&
             frame_descriptor->events == FRAME_EVENTS_ADDRESS &&
             frame_descriptor->count == FX_Z63_FRAME_ROWS) {
@@ -1523,12 +1569,36 @@ static int custom_option_page(uint32_t page) {
            page == BL_OPTION_PAGE;
 }
 
+/* The Port's copies of stock descriptors keep the layout header they had at
+ * install. A theme module may since have pointed the stock descriptor at
+ * another header (or back at the stock one): follow it before a page opens. */
+static void follow_header(FxNativeDescriptor *copy, uint64_t stock_descriptor, uint64_t stock_header) {
+#if defined(__aarch64__)
+    if (!copy->header) return;                       /* this copy was never made */
+    uint64_t now = __atomic_load_n(&((const FxNativeDescriptor *)(uintptr_t)stock_descriptor)->header,
+                                   __ATOMIC_ACQUIRE);
+    if (now != copy->header && layout_header_ok(now, stock_header))
+        __atomic_store_n(&copy->header, (uintptr_t)now, __ATOMIC_RELEASE);
+#else
+    (void)copy; (void)stock_descriptor; (void)stock_header;
+#endif
+}
+static void follow_headers(FxZ63Menu *state) {
+    if (!state) return;
+    follow_header(&state->descriptor, stock_descriptor_addr(), UINT64_C(0x43e2a5e0));
+    if (state->video_installed) follow_header(&state->video_descriptor, VIDEO_DESCRIPTOR, UINT64_C(0x43cb3758));
+    if (state->monitor_installed) follow_header(&state->monitor_descriptor, MONITOR_DESCRIPTOR, MONITOR_HEADER);
+    follow_header(&state->sound_descriptor, SOUND_DESCRIPTOR, UINT64_C(0x43e36d40));
+    follow_header(&state->frame_descriptor, FRAME_DESCRIPTOR, FRAME_HEADER);
+}
+
 FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     if (group != 2u) return fx_z63_page_original(group, id);
     uint32_t page = id & 65535u;
     if (page == SETUP_PAGE) {
         FxZ63PortState *owner = fx_z63_port_state();
         if (owner) fx_z63_menu_install(owner);
+        follow_headers(menu_state());
         return fx_z63_page_original(group, id);
     }
     FxZ63PortState *owner = fx_z63_port_state();
@@ -1549,20 +1619,20 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         fx_z63_menu_install(owner);
     }
     FxZ63Menu *state = menu_state();
+    follow_headers(state);
     if (state) {
-        if (page == FENESTRA_PAGE) return &state->menu.page;
+        if (page == FENESTRA_PAGE) {
+            refresh_system_menu(state);
+            return &state->menu.page;
+        }
         if (page == PHOTO_CATEGORY_PAGE) return &state->photo_menu.page;
         if (page == VIDEO_CATEGORY_PAGE) return &state->video_category_menu.page;
         if (page == FOCUS_CATEGORY_PAGE) return &state->focus_menu.page;
         if (page == SYSTEM_CATEGORY_PAGE) {
-            /* Module rows came or went since the last build: rebuild on open. */
-            if (state->system_rows_generation != fx_z63_module_rows_generation()) {
-                uintptr_t callbacks[5];
-                memcpy(callbacks, state->system_menu.callbacks, sizeof(callbacks));
-                (void)build_category_menu(state, &state->system_menu, SYSTEM_CATEGORY_PAGE,
-                                          CAT_SYSTEM_TITLE_TEXT, Z63_CATEGORY_SYSTEM, callbacks);
-            }
-            return &state->system_menu.page;
+            /* Module rows came or went since the last build. */
+            refresh_system_menu(state);
+            state->system_returned = state->system_current;
+            return &state->system_current->page;
         }
         (void)sync_layouts(state);
         if (state->photo_installed &&

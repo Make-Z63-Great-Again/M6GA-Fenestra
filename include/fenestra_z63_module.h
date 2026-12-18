@@ -20,21 +20,35 @@
  *     - Cave pages [0x416f6000, 0x41700000) with FX_Z63_PATCH_KEEP: the page is
  *       claimed by the owner and never written back, because firmware tasks
  *       may still be executing code there after the branch into it is undone.
+ *       After the owner stops, the page stays claimed until reboot.
  *     `expected` (may be NULL) must equal the current words, else FX_STALE.
+ *     Patching a word the owner already holds is FX_STALE if it no longer
+ *     holds the owner's last value.
  *     Returns FX_OK or a negative FxResult.
  * "z63.code.release" int64_t (uint64_t owner)       write back all of owner's words now
  * "z63.module.rows"  int64_t (uint64_t owner, FxZ63ModuleRows *rows)
  *     Shows up to four rows on Fenestra > System & debug. The structure stays
  *     owned by the module and must live as long as the module image.
- * "z63.ui.ready"     uint64_t (void)               1 once the camera menus are installed
+ * "z63.ui.ready"     uint64_t (void)
+ *     1 once the camera UI is up (after APP_READY: Setup page, fonts and text
+ *     attributes exist and the Port's own font has been chosen). From then on
+ *     a module may change UI tables; the Port's menu install, which may run
+ *     later on first open, accepts layout headers a module has replaced.
  *
  * Firmware functions at their C2.01 addresses, under the same names and ABIs
  * the z63-c202 profile uses: rtos.task.create/resume/delay/status,
- * camera.card.write/seek64/remove/rename/directory.open/next/close,
- * rtos.mmu.*, rtos.mmu.context.*, rtos.spinlock.*, and the table
- * "rtos.mmu.context". "camera.card.open" keeps the C2.01 wrapper: flags 0 opens
- * any A: file read-only; flags 0x101 (write, create) or 0x301 (write, create,
- * truncate) are accepted only for paths under A:\FENESTRA\.
+ * camera.card.write/seek64/directory.open/next/close, rtos.mmu.*,
+ * rtos.mmu.context.*, rtos.spinlock.*, and the table "rtos.mmu.context".
+ * Card paths go through Port wrappers:
+ *  - "camera.card.open": flags 0 opens any file read-only; flags 0x101 (write,
+ *    create) or 0x301 (write, create, truncate) only A:\FENESTRA\<name> or
+ *    A:\FENESTRA\<folder>\<name>, never the PORTS, PLUGINS, FONTS, MODELS or
+ *    NVM folders, *.BIN, *.WLM, S_*, B_*, P_* or GATE.CFG.
+ *  - "camera.card.remove" (path) / "camera.card.rename" (from, to): any A:\ or
+ *    B:\ path outside A:\FENESTRA, and inside it only what open may write.
+ *  Segments must not be empty, ".", "..", start with ' ' or end in '.' / ' ';
+ *  at most 8 segments and 96 characters after the drive. A refused call
+ *  returns -1 (open) or 0xffffffff (remove, rename).
  */
 #include <stdatomic.h>
 #include <stdint.h>

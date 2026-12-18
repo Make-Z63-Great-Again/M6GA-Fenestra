@@ -104,44 +104,93 @@ static void release(void *p) { fx_card_boot_release(0, p); }
 extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
 
 static int upper_ascii(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
-static int same_text(const char *a, const char *b, uint32_t n) {
-    for (uint32_t i = 0u; i < n; ++i) { if (a[i] != b[i]) return 0; if (!a[i]) return 1; }
+
+/* Path rules for the native card bindings. Segments are separated by '\'
+ * or '/', must not be empty, ".", "..", end in '.' or ' ', or hold control or
+ * wildcard characters; at most 8 segments and 96 characters after the drive.
+ *
+ * Writes (open 0x101/0x301) are kept to the module's own files:
+ * A:\FENESTRA\<name> or A:\FENESTRA\<folder>\<name>. Never the PORTS, PLUGINS,
+ * FONTS, MODELS or NVM folders, *.BIN / *.WLM (core payload, Port, modules),
+ * the startup journal and boot flag (S_*, B_*, P_*) or GATE.CFG. */
+static uint32_t path_segments(const char *path, const char *seg[8], uint32_t len[8]) {
+    uint32_t count = 0u, length = 0u;
+    const char *name = path;
+    for (const char *p = path;; ++p) {
+        if (*p == '\\' || *p == '/' || !*p) {
+            uint32_t n = (uint32_t)(p - name);
+            if (!n || name[n - 1u] == '.' || name[n - 1u] == ' ' || name[0] == ' ') return 0u;
+            if (count == 8u) return 0u;
+            seg[count] = name; len[count] = n; ++count;
+            if (!*p) break;
+            name = p + 1;
+        } else if ((unsigned char)*p < 0x20u || *p == ':' || *p == '*' || *p == '?' || *p == '"' ||
+                   *p == '<' || *p == '>' || *p == '|') {
+            return 0u;
+        }
+        if (++length > 96u) return 0u;
+    }
+    return count;
+}
+static int segment_is(const char *seg, uint32_t n, const char *word) {
+    uint32_t i = 0u;
+    for (; i < n; ++i) if (!word[i] || upper_ascii((unsigned char)seg[i]) != word[i]) return 0;
+    return !word[i];
+}
+static int segment_ends(const char *seg, uint32_t n, const char *tail) {
+    uint32_t t = 0u;
+    while (tail[t]) ++t;
+    return n >= t && segment_is(seg + n - t, t, tail);
+}
+static int drive_root(const char *path) {
+    return path && (path[0] == 'A' || path[0] == 'a' || path[0] == 'B' || path[0] == 'b') &&
+           path[1] == ':' && path[2] == '\\';
+}
+static int module_write_path(const char *path) {
+    const char *seg[8]; uint32_t len[8];
+    if (!path || (path[0] != 'A' && path[0] != 'a') || !drive_root(path)) return 0;
+    uint32_t count = path_segments(path + 3, seg, len);
+    if (count < 2u || count > 3u || !segment_is(seg[0], len[0], "FENESTRA")) return 0;
+    if (count == 3u) {
+        static const char *const reserved[] = {"PORTS", "PLUGINS", "FONTS", "MODELS", "NVM"};
+        for (uint32_t k = 0u; k < sizeof(reserved) / sizeof(*reserved); ++k)
+            if (segment_is(seg[1], len[1], reserved[k])) return 0;
+    }
+    const char *name = seg[count - 1u]; uint32_t n = len[count - 1u];
+    if (n >= 2u && name[1] == '_' &&
+        (upper_ascii((unsigned char)name[0]) == 'S' || upper_ascii((unsigned char)name[0]) == 'B' ||
+         upper_ascii((unsigned char)name[0]) == 'P'))
+        return 0;
+    if (segment_is(name, n, "GATE.CFG") || segment_ends(name, n, ".BIN") || segment_ends(name, n, ".WLM"))
+        return 0;
+    return 1;
+}
+/* remove/rename: any well-formed A:\ or B:\ path outside A:\FENESTRA (photos,
+ * videos), and inside it only what module_write_path() allows. */
+static int module_card_path(const char *path) {
+    const char *seg[8]; uint32_t len[8];
+    if (!drive_root(path)) return 0;
+    uint32_t count = path_segments(path + 3, seg, len);
+    if (!count) return 0;
+    if ((path[0] == 'A' || path[0] == 'a') && segment_is(seg[0], len[0], "FENESTRA"))
+        return module_write_path(path);
     return 1;
 }
 
-/* Writes are kept to the module's own files: A:\FENESTRA\<name> or
- * A:\FENESTRA\<folder>\<name>, never PORTS/PLUGINS, the startup journal,
- * the boot flag or GATE.CFG, no "." / ".." segments. */
-static int module_write_path(const char *path) {
-    static const char root[] = "A:\\FENESTRA\\";
-    uint32_t i = 0u;
-    for (; root[i]; ++i) if (!path[i] || upper_ascii((unsigned char)path[i]) != root[i]) return 0;
-    const char *segment = path + i, *name = segment;
-    uint32_t segments = 0u, length = 0u;
-    for (const char *p = segment;; ++p) {
-        if (*p == '\\' || *p == '/' || !*p) {
-            uint32_t n = (uint32_t)(p - name);
-            if (!n || (name[0] == '.' && (n == 1u || (n == 2u && name[1] == '.')))) return 0;
-            ++segments;
-            if (!*p) break;
-            if (segments == 1u) {
-                char folder[9] = {0};
-                if (n > 8u) return 0;
-                for (uint32_t k = 0u; k < n; ++k) folder[k] = (char)upper_ascii((unsigned char)name[k]);
-                if (same_text(folder, "PORTS", 9u) || same_text(folder, "PLUGINS", 9u)) return 0;
-            }
-            name = p + 1;
-        } else if ((unsigned char)*p < 0x20u || *p == ':' || *p == '*' || *p == '?' || *p == '"' ||
-                   *p == '<' || *p == '>' || *p == '|') return 0;
-        if (++length > 96u) return 0;
-    }
-    if (segments > 2u) return 0;
-    char head[9] = {0};
-    for (uint32_t k = 0u; k < 8u && name[k]; ++k) head[k] = (char)upper_ascii((unsigned char)name[k]);
-    if ((head[1] == '_' && (head[0] == 'S' || head[0] == 'B' || head[0] == 'P')) ||
-        same_text(head, "GATE.CFG", 8u))
-        return 0;
-    return 1;
+extern uint32_t fx_z63_journal_native_remove(const char *);
+extern uint32_t fx_z63_pixel_card_rename(const char *, const char *);
+
+static uint32_t remove_file(const char *path) {
+    if (!module_card_path(path) || fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
+        return UINT32_MAX;
+    return fx_z63_journal_native_remove(path);
+}
+
+static uint32_t rename_file(const char *from, const char *to) {
+    if (!module_card_path(from) || !module_card_path(to) ||
+        fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
+        return UINT32_MAX;
+    return fx_z63_pixel_card_rename(from, to);
 }
 
 static int32_t open_read(const char *path, uint32_t flags, uint32_t attributes) {
@@ -370,8 +419,8 @@ static const FxNamedBinding bindings[] = {
     NATIVE_FUNCTION("rtos.task.status", UINT64_C(0x4018c8cc)),
     NATIVE_FUNCTION("camera.card.write", UINT64_C(0x402e37e0)),
     NATIVE_FUNCTION("camera.card.seek64", UINT64_C(0x402e38bc)),
-    NATIVE_FUNCTION("camera.card.remove", UINT64_C(0x402e673c)),
-    NATIVE_FUNCTION("camera.card.rename", UINT64_C(0x402e66ec)),
+    NATIVE_FUNCTION("camera.card.remove", remove_file),
+    NATIVE_FUNCTION("camera.card.rename", rename_file),
     NATIVE_FUNCTION("camera.card.directory.open", UINT64_C(0x402e695c)),
     NATIVE_FUNCTION("camera.card.directory.next", UINT64_C(0x402e6a0c)),
     NATIVE_FUNCTION("camera.card.directory.close", UINT64_C(0x402e6a5c)),

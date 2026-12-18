@@ -155,6 +155,7 @@ int fx_z63_data_service_guard_active(void);
 FxResult fx_z63_card_port_attach(void);
 uint64_t fx_z63_card_port_dispatch(void *, uint32_t);
 void fx_z63_menu_install(FxZ63PortState *);
+int fx_z63_menu_ui_up(void);
 FxResult fx_z63_startup_inspect(FxZ63PortState *);
 FxResult fx_z63_startup_arm(FxZ63PortState *);
 FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *);

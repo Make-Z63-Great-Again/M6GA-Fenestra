@@ -80,9 +80,12 @@ FxResult fx_z63_card_port_attach(void) {
     fx_z63_prores_writer_probe(state);
 #endif
     /* The card worker usually attaches after APP_READY has passed: the fonts
-     * above are in place and the menus install on first open, so native
-     * modules may change UI tables from here on. */
-    fx_z63_ui_set_ready();
+     * above are in place and the menus install on first open (the install
+     * accepts layout headers a theme module has replaced), so native modules
+     * may change UI tables from here on. If APP_READY is still to come, its
+     * dispatch below sets the flag after the menu install. */
+    if (fx_z63_menu_ui_up())
+        fx_z63_ui_set_ready();
     return FX_OK;
 }
 

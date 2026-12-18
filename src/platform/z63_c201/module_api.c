@@ -15,6 +15,7 @@
 #define PAGE_MASK  UINT64_C(0x0000fffffffff000)
 #define WORD_SLOTS 128u
 #define CAVE_SLOTS 16u
+#define CAVE_RETIRED UINT32_MAX   /* claimed by a module that has stopped */
 
 typedef struct { uint64_t address; uint32_t owner, original, value, reserved; } PatchWord;
 typedef struct { uint64_t page; uint32_t owner, reserved; } CavePage;
@@ -62,9 +63,10 @@ static PatchWord *find_word(uint64_t address) {
 
 int64_t fx_z63_code_patch(uint64_t owner, uint64_t address, const uint32_t *words, uint64_t count,
                           const uint32_t *expected, uint64_t flags) {
-    if (!owner || owner > UINT32_MAX || !words || !count || count > FX_Z63_PATCH_MAX_WORDS ||
+    if (!owner || owner >= UINT32_MAX || !words || !count || count > FX_Z63_PATCH_MAX_WORDS ||
         (address & 3u) || (flags & ~(uint64_t)FX_Z63_PATCH_KEEP))
         return FX_ARGUMENT;
+    if (count * 4u > UINT64_MAX - address) return FX_BOUNDS;
     uint64_t end = address + count * 4u;
     if ((address & ~UINT64_C(63)) != ((end - 1u) & ~UINT64_C(63))) return FX_BOUNDS;
     const int keep = (flags & FX_Z63_PATCH_KEEP) != 0u;
@@ -74,11 +76,12 @@ int64_t fx_z63_code_patch(uint64_t owner, uint64_t address, const uint32_t *word
     if (text && fx_card_port_route_overlaps((uintptr_t)address, (uint32_t)(count * 4u))) return FX_CAPABILITY;
     if (!fx_z63_resident_owner_live((uint32_t)owner)) return FX_STATE;
     if (!lock_take(200u)) return FX_BUSY;
-    FxResult result = FX_OK;
+    /* Again under the lock: a release that ran meanwhile must win. */
+    FxResult result = fx_z63_resident_owner_live((uint32_t)owner) ? FX_OK : FX_STATE;
     uintptr_t view = identity_view((uintptr_t)address);
     volatile uint32_t *live = (volatile uint32_t *)view;
     uint32_t current[FX_Z63_PATCH_MAX_WORDS];
-    if (!view) result = FX_CAPABILITY;
+    if (result == FX_OK && !view) result = FX_CAPABILITY;
     for (uint32_t i = 0u; result == FX_OK && i < count; ++i) {
         current[i] = live[i];
         if (expected && current[i] != expected[i]) result = FX_STALE;
@@ -103,6 +106,9 @@ int64_t fx_z63_code_patch(uint64_t owner, uint64_t address, const uint32_t *word
         for (uint32_t i = 0u; result == FX_OK && i < count; ++i) {
             PatchWord *w = find_word(address + 4u * i);
             if (w && w->owner != (uint32_t)owner) result = FX_BUSY;
+            /* Someone else changed our word since: the recorded original
+             * would no longer be right to write back. */
+            else if (w && current[i] != w->value) result = FX_STALE;
             else if (!w && current[i] != words[i]) ++needed;
         }
         if (result == FX_OK && needed > free_slots) result = FX_BUDGET;
@@ -146,8 +152,10 @@ static int release_locked(uint32_t owner) {
         }
         *w = (PatchWord){0};
     }
+    /* Cave pages stay claimed (by no live owner) until reboot: a firmware
+     * task may still be running there, so no other module may reuse them. */
     for (uint32_t i = 0u; i < CAVE_SLOTS; ++i)
-        if (caves[i].owner == owner) caves[i] = (CavePage){0};
+        if (caves[i].owner == owner) caves[i].owner = CAVE_RETIRED;
     (void)touched;
     return clean;
 }
@@ -163,7 +171,7 @@ void fx_z63_module_release(uint32_t owner) {
     int held = 0;
     for (uint32_t i = 0u; i < WORD_SLOTS && !held; ++i) held = words_table[i].owner == owner;
     for (uint32_t i = 0u; i < CAVE_SLOTS && !held; ++i) held = caves[i].owner == owner;
-    if (!held || !lock_take(1u)) return;
+    if (!held || !lock_take(200u)) return;
     (void)release_locked(owner);
     lock_drop();
 }

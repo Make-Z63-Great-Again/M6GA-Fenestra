@@ -102,6 +102,8 @@ int fx_card_port_card_mounted(void) { return mounted; }
 int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t attributes) {
     (void)path; (void)flags; (void)attributes; return -1;
 }
+uint32_t fx_z63_journal_native_remove(const char *path) { (void)path; return 0u; }
+uint32_t fx_z63_pixel_card_rename(const char *from, const char *to) { (void)from; (void)to; return 0u; }
 int64_t fx_z63_code_patch(uint64_t owner, uint64_t address, const uint32_t *words, uint64_t count,
                           const uint32_t *expected, uint64_t flags) {
     (void)owner; (void)address; (void)words; (void)count; (void)expected; (void)flags; return FX_CAPABILITY;
