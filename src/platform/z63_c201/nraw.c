@@ -280,7 +280,7 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     const int menu = fx_z63_item51_nraw_tier(port, &menu_tier);
     const int bound = atomic_load_explicit(&n->bound, memory_order_acquire) != 0u;
     uint32_t tier = atomic_load_explicit(&n->tier, memory_order_acquire);
-    if (!menu && (!bound || tier == FX_Z63_NRAW_NONE))
+    if (!menu && (!bound || tier == (uint32_t)FX_Z63_NRAW_NONE))
         return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
     if (!NRAW_REQUEST_OK(request))
         return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
