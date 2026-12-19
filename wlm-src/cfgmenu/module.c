@@ -106,7 +106,7 @@ static FxResult request_file(const FxServiceModule *api, uint64_t operation)
 static FxResult request_ui(const FxServiceModule *api)
 {
     static const char *const labels[] = {
-        "Z63-Ultra", "Z63P.CFG", "Z63LIVE.CFG", "GCSV 示例（合成）", "读取配置"
+        "Make Z6III Great Again", "Z63P.CFG", "Z63LIVE.CFG", "GCSV 示例（合成）", "读取配置"
     };
     FxUiControl control = {.abi = FX_PLATFORM_ABI, .bytes = sizeof(control),
                            .id = phase + 1u, .parent = phase == PAGE ? 0u : 1u,

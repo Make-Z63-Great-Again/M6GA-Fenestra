@@ -2091,7 +2091,7 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
 }
 
 void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes) {
-    static const uint16_t title[] = u"Fenestra Z63-Ultra";
+    static const uint16_t title[] = u"Make Z6III Great Again";
     static const uint16_t switch_txt[2][2][22] = {
         {u"Fenestra 总开关: 关闭", u"Fenestra 总开关: 开启"},
         {u"Fenestra 總開關: 關閉", u"Fenestra 總開關: 開啟"},
