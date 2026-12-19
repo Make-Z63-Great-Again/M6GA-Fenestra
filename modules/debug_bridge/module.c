@@ -199,14 +199,14 @@ static void take_reply(const FxServiceModule *api, const FxServiceReply *reply) 
         break;
     case PENDING_ENABLE:
         take_port_status(reply);
-        last_result = reply->result;
+        last_result = (FxResult)reply->result;
         local_action = 0u;
         if (reply->result == FX_OK && enabled) turn_poll = 1u;
         ui_dirty = 1u;
         break;
     case PENDING_DISABLE:
         take_port_status(reply);
-        last_result = reply->result;
+        last_result = (FxResult)reply->result;
         local_action = 0u;
         enabled = 0u;
         ui_dirty = 1u;

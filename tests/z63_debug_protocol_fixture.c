@@ -380,7 +380,7 @@ int main(void) {
     assert(status_of(reply) == 0 && r32(reply + 16) == 16u + 24u);
     assert(r32(reply + 32) == 1u && r32(reply + 36) == 0u && r32(reply + 40) == 1u);
     assert(r32(reply + 48 + 4) == FX_Z63_DEBUG_NOT_READY);
-    request(req, FX_Z63_DEBUG_REMOTE_TEST, 25, FX_Z63_DEBUG_TEST_ALL, 0, 0);
+    request(req, FX_Z63_DEBUG_REMOTE_TEST, 25, (uint32_t)FX_Z63_DEBUG_TEST_ALL, 0, 0);
     assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
     assert(status_of(reply) == 0 && r32(reply + 36) == 2u && r32(reply + 40) == 1u);
     request(req, FX_Z63_DEBUG_CONFIG_SET, 26, 3u, 0, 0x12345678u);
