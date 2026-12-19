@@ -258,10 +258,24 @@ int fx_z63_module_row_text(uint32_t row, uint16_t *out, uint32_t chars) {
     return 0;
 }
 
+/* Count the press, then give the module's task (it polls about every 100 ms)
+ * up to ~400 ms to rewrite its text: the firmware redraws the row as soon as
+ * this action returns, and without the wait it showed the old text until the
+ * page was opened again. The registration is looked up again on every step,
+ * so a module that stops meanwhile is never read after its rows are gone. */
 void fx_z63_module_row_press(uint32_t row) {
     uint32_t local = 0u;
     FxZ63ModuleRows *rows = locate(row, &local, 0);
-    if (rows) atomic_fetch_add_explicit(&rows->presses[local], 1u, memory_order_acq_rel);
+    if (!rows) return;
+    uint32_t before = atomic_load_explicit(&rows->seq, memory_order_acquire);
+    atomic_fetch_add_explicit(&rows->presses[local], 1u, memory_order_acq_rel);
+    for (uint32_t step = 0u; step < 40u; ++step) {
+        if (fx_card_boot_wait_ms(0, 10u) != FX_OK) return;
+        uint32_t again = 0u;
+        if (locate(row, &again, 0) != rows || again != local) return;
+        uint32_t now = atomic_load_explicit(&rows->seq, memory_order_acquire);
+        if (now != before && !(now & 1u)) return;
+    }
 }
 
 uint64_t fx_z63_ui_ready(void) { return atomic_load_explicit(&ui_ready, memory_order_acquire); }
