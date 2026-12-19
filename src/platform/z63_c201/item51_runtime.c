@@ -691,6 +691,8 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
                                         had_lut_curve);
         return -1;
     }
+    if (!lut_curve)
+        s_lut_curve_installed = 0;
     if (lut_curve) {
         uint16_t curve[229];
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
@@ -699,6 +701,7 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
                                             had_lut_curve);
             return -1;
         }
+        s_lut_curve_installed = 1;
     }
     if (!fx_z63_item51_select_log_type(port, type)) {
         (void)lut3d_restore_log_backend(port, backend, old_log, strength,
@@ -724,6 +727,7 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
         return -1;
     if (z63_log_type_apply_io(&backend->log, Z63_LOG_TYPE_NLOG) != 0)
         return -1;
+    s_lut_curve_installed = 0;
     uint32_t route = FX_Z63_LUT3D_ROUTE_DUAL;
     uint32_t strength = FX_Z63_LUT3D_STRENGTH_100;
     (void)fx_z63_item51_lut3d_route(port, &route);
@@ -734,6 +738,7 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
             z63_log_type_apply_custom_curve_io(&backend->log, curve) != 0)
             return -1;
+        s_lut_curve_installed = 1;
     }
     fx_z63_view_assist_lut_invalidate();
     return 0;
