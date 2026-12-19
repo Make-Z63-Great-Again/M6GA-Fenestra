@@ -438,8 +438,10 @@ static void make_cfg_record(uint8_t *out, const char *name,
         memcpy(out + 20u + _log * FX_Z63_LUT3D_NAME_MAX, name, len + 1u);
     uint8_t digest[32];
     fx_sha256(out + 20u, FX_Z63_LOG_COUNT * FX_Z63_LUT3D_NAME_MAX, digest);
-    memcpy(out + 116u, digest, sizeof(digest));
-    wr32u(out + 148u, test_crc32(out, 148u));
+    const uint32_t digest_off = 20u + FX_Z63_LOG_COUNT * FX_Z63_LUT3D_NAME_MAX;
+    memcpy(out + digest_off, digest, sizeof(digest));
+    wr32u(out + digest_off + (uint32_t)sizeof(digest),
+          test_crc32(out, digest_off + (uint32_t)sizeof(digest)));
 }
 
 static void make_cfg_v1_record(uint8_t *out, const char *name,
