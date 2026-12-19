@@ -565,6 +565,7 @@ static uint32_t diag_append_save(char *buf, uint32_t cap, uint32_t pos,
 
 static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap) {
     uint32_t pos = 0u;
+    const FxZ63PhotoTools *photo = &state->photo;
     pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\nmaster=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u);
@@ -589,6 +590,57 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                            fx_z63_fenestra_gate_save_diag() : 0);
     pos = diag_append_save(buf, cap, pos, " lut_save",
                            fx_z63_lut3d_save_diag ? fx_z63_lut3d_save_diag() : 0);
+    pos = diag_append_str(buf, cap, pos, "\n");
+    pos = diag_append_str(buf, cap, pos, "photo_preimage=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_photo_tools_sdr_preimage_ok() ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " sdr_wired=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_photo_tools_sdr_heif_wired() ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " sdr_callbacks=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_sdr_callbacks,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " sdr_result=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_sdr_result,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " tone_set_rc=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_tone_set,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " tone_readback=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_tone_readback,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " sdr_heif=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->sdr_heif,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " sdr_route_ready=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_route_ready,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " sdr_effective_mode=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_ctx_effective,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " photo_ctx_hook=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_ctx_callbacks,
+                                               memory_order_relaxed) != 0u ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " ctx_callbacks=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_ctx_callbacks,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " ctx_combo=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_ctx_combo,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " ctx_mode=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_ctx_mode,
+                                               memory_order_relaxed));
     pos = diag_append_str(buf, cap, pos, "\n");
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
         const FxZ63DebugLog *entry =
@@ -1347,6 +1399,12 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
     out->dumped = 1u;
     out->reserved = 0u;
     return FX_Z63_DEBUG_OK;
+}
+
+void fx_z63_diag_dump_now(FxZ63PortState *state) {
+    FxZ63DebugDiagInfo result;
+    memset(&result, 0, sizeof(result));
+    (void)probe_diag_dump(state, 0u, &result);
 }
 
 static uint32_t probe_diag_read(void *context, uint32_t offset, uint32_t length,
