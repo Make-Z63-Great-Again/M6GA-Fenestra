@@ -896,6 +896,26 @@ static uint32_t popcount32(uint32_t mask) {
     return n;
 }
 
+/* Catalog-visible placeholders and dedicated submenu features do not get
+ * duplicate switches on the Fenestra category pages. */
+static int feature_has_category_row(uint32_t id_code)
+{
+    switch (id_code) {
+    case Z63_FEATURE_PAIRED_HDR:
+    case Z63_FEATURE_PHOTO_PRESETS:
+    case Z63_FEATURE_RAW_QUALITY:
+    case Z63_FEATURE_VIDEO_COLOR_LUT:
+    case Z63_FEATURE_R3D_NE:
+    case Z63_FEATURE_PIXEL_SHIFT:
+    case Z63_FEATURE_WAV_SHUTTER:
+    case Z63_FEATURE_BLACKLEVEL:
+    case Z63_FEATURE_PHOTO_ENHANCE:
+        return 0;
+    default:
+        return 1;
+    }
+}
+
 static uint32_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
 {
     uint32_t mask = 0u;
@@ -903,7 +923,8 @@ static uint32_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
     for (uint32_t i = 0u; i < adapter->gate.count && i < Z63_GATE_MAX_FEATURES; ++i) {
         const z63_extension_entry_t *entry = &adapter->gate.entries[i];
         if (entry->registered &&
-            (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u)
+            (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u &&
+            feature_has_category_row(entry->desc.id_code))
             mask |= UINT32_C(1) << i;
     }
     return mask;
@@ -1061,6 +1082,8 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
         const z63_extension_entry_t *entry = &gate->entries[i];
         if (!entry->registered || entry->desc.category != category ||
             (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) != 0u)
+            continue;
+        if (!feature_has_category_row(entry->desc.id_code))
             continue;
         uintptr_t action = feature_toggle_action(entry->desc.id_code);
         if (!action) continue;
@@ -2172,8 +2195,8 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
                                          u"N-RAW錄製檔位越高碼流越大"},
         [Z63_FEATURE_PRO_RES_CTRL]    = {u"ProRes 422录制可选HQ/422/LT/Proxy",
                                          u"ProRes 422錄製可選HQ/422/LT/Proxy"},
-        [Z63_FEATURE_ZH_FONT]         = {u"菜单用中文字体显示，关闭恢复原厂",
-                                         u"選單用中文字体显示，关闭恢复原厂"},
+        [Z63_FEATURE_ZH_FONT]         = {u"菜单用MiSans显示，关闭恢复原厂",
+                                         u"選單用MiSans顯示，關閉恢復原廠"},
         [Z63_FEATURE_RAW_PRECAPTURE]  = {u"C15/C30连拍可选RAW和RAW+JPEG",
                                          u"C15/C30預拍可選RAW和RAW+JPEG"},
         [Z63_FEATURE_WAV_SHUTTER]     = {u"卡内WAV1-4做快门声，音量可选",
@@ -2190,10 +2213,10 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
                                             u"單點AF時疊加主體識別框"},
         [Z63_FEATURE_DESQUEEZE]       = {u"变形镜头时按倍率还原屏幕监看",
                                          u"變形按倍率改變屏幕顯示"},
-        [Z63_FEATURE_DEBUG_BRIDGE]    = {u"USB/PTP只读查看，写入会被拒绝",
-                                         u"USB/PTP只可查看，不改設定"},
-        [Z63_FEATURE_CARD_WRITE]      = {u"Card writes: default OFF",
-                                         u"Card writes: default OFF"},
+        [Z63_FEATURE_DEBUG_BRIDGE]    = {u"USB/PTP调试桥；卡写入单独开关",
+                                         u"USB/PTP偵錯橋；卡寫入單獨開關"},
+        [Z63_FEATURE_CARD_WRITE]      = {u"仅允许写入卡上FENESTRA目录",
+                                         u"僅允許寫入卡上FENESTRA目錄"},
         [Z63_FEATURE_NRAW_OPENGATE]   = {u"启用N-RAW 3:2片门全开录制选项",
                                          u"啟用N-RAW 3:2片門全開選項"},
         [Z63_FEATURE_3D_LUT]          = {u"用卡上LUT给视频监看或录制套色",
