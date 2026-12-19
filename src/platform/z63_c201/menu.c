@@ -285,7 +285,8 @@ static uintptr_t stock_descriptor_addr(void) { return fx_test_z63_stock_descript
 static const FxNativeEvent *stock_navigation(void) { return fx_test_z63_stock_navigation(); }
 static _Atomic uintptr_t *font_root_slot(void) { return fx_test_z63_font_root(); }
 static _Atomic uintptr_t *attribute_root_slot(void) { return fx_test_z63_attribute_root(); }
-static int layout_header_ok(uint64_t header, uint64_t stock) {
+/* Not every host fixture build references this helper. */
+__attribute__((unused)) static int layout_header_ok(uint64_t header, uint64_t stock) {
     return header == stock || header != 0u;
 }
 static int stock_descriptor_valid(const FxNativeDescriptor *stock) {

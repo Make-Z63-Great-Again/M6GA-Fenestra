@@ -166,6 +166,31 @@ uint32_t fx_card_boot_close(void *ctx, int32_t fd) {
     return 0u;
 }
 
+/* Native-module services (module_api.c) and the startup journal are outside
+ * this fixture: no module registers rows or patches, and the settings toggle
+ * is not exercised here. */
+#include "module_api.h"
+uint32_t fx_z63_journal_native_remove(const char *path) { (void)path; return 0u; }
+uint32_t fx_z63_pixel_card_rename(const char *from, const char *to) { (void)from; (void)to; return 0u; }
+FxResult fx_z63_startup_settings_request(FxZ63PortState *state, uint32_t command) {
+    (void)state; (void)command; return FX_STATE;
+}
+int64_t fx_z63_code_patch(uint64_t owner, uint64_t address, const uint32_t *words, uint64_t count,
+                          const uint32_t *expected, uint64_t flags) {
+    (void)owner; (void)address; (void)words; (void)count; (void)expected; (void)flags; return FX_CAPABILITY;
+}
+int64_t fx_z63_code_release(uint64_t owner) { (void)owner; return FX_OK; }
+int64_t fx_z63_module_rows(uint64_t owner, FxZ63ModuleRows *rows) { (void)owner; (void)rows; return FX_CAPABILITY; }
+uint64_t fx_z63_ui_ready(void) { return 0u; }
+void fx_z63_ui_set_ready(void) {}
+uint32_t fx_z63_module_owners(uint32_t first[FX_Z63_MODULE_ROW_OWNERS], uint32_t count[FX_Z63_MODULE_ROW_OWNERS]) {
+    (void)first; (void)count; return 0u;
+}
+int fx_z63_module_title(uint32_t k, uint16_t *out, uint32_t chars) { (void)k; (void)out; (void)chars; return 0; }
+uint32_t fx_z63_module_rows_generation(void) { return 0u; }
+int fx_z63_module_row_text(uint32_t row, uint16_t *out, uint32_t chars) { (void)row; (void)out; (void)chars; return 0; }
+void fx_z63_module_row_press(uint32_t row) { (void)row; }
+
 int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t attr) {
     (void)flags; (void)attr;
     if (path && strcmp(path, "A:\\FENESTRA\\GATE.CFG") == 0) {
@@ -547,7 +572,7 @@ int main(void) {
     FxNativePage *fen_page = fx_z63_menu_page(2u, 0x7000u);
     assert(fen_page != &g_setup_page);
     FxNativeDescriptor *fen_desc = (FxNativeDescriptor *)(uintptr_t)fen_page->descriptor;
-    assert(fen_desc->count == 8u); /* Switch, Status, 4 categories, Restore, Back */
+    assert(fen_desc->count == 9u); /* Switch, Status, 4 categories, External modules, Restore, Back */
     const uint16_t *txt = 0;
     uint32_t txt_bytes = 0u;
     FxNativeRow *fen_rows = (FxNativeRow *)(uintptr_t)fen_desc->rows;
@@ -559,6 +584,8 @@ int main(void) {
     assert(u16_eq(txt, u"对焦与模型 >"));
     fx_z63_menu_text(1, (int32_t)fen_rows[5].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"系统与调试 >"));
+    fx_z63_menu_text(1, (int32_t)fen_rows[6].word[0], &txt, &txt_bytes);
+    assert(u16_eq(txt, u"外部模块 >"));
 
     FxNativePage *photo_page = fx_z63_menu_page(2u, 0x7014u);
     FxNativePage *video_cat_page = fx_z63_menu_page(2u, 0x7015u);
@@ -900,7 +927,7 @@ int main(void) {
     atomic_store(&state2.nraw.tier, FX_Z63_NRAW_HIGH);
     state2.prores_grade = 3u;
     state2.record.cfg_lo = 0x1234u;
-    assert(row_select_cb(fen_menu, 6u)(0) == 1u);
+    assert(row_select_cb(fen_menu, 7u)(0) == 1u); /* Restore: row 6 is External modules */
     assert(state2.fenestra_master_on == 0u);
     assert(fx_z63_item51_master(&state2.item51) == 0);
     assert(fx_z63_item51_desq_ratio(&state2) == FX_Z63_DESQ_OFF);
