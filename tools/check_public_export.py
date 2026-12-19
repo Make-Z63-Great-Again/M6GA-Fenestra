@@ -48,6 +48,8 @@ def files():
     for path in sorted(ROOT.rglob("*")):
         if any(part in {".git", "build", "__pycache__", ".venv"} for part in path.parts):
             continue
+        if path.name == "AGENTS.host.md":  # gitignored host-path sheet, never committed
+            continue
         if path.resolve() == Path(__file__).resolve():
             continue
         yield path
