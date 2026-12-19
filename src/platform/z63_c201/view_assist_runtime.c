@@ -451,9 +451,13 @@ static uint64_t custom_table_ptr(uint64_t tables[2][12], uint32_t type)
 
 static int view_assist_active(const FxZ63PortState *port)
 {
+    int lut_selected = port &&
+        atomic_load_explicit(&port->item51.lut3d_selected, memory_order_acquire) &&
+        fx_z63_lut3d_active();
     if (!port ||
         !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_VIEW_ASSIST) ||
-        !atomic_load_explicit(&port->item51.view_assist_selected, memory_order_acquire))
+        (!atomic_load_explicit(&port->item51.view_assist_selected, memory_order_acquire) &&
+         !lut_selected))
         return 0;
     /* View Assist/LUT is a video live-view path. Never leak it into the
      * photo preview or playback contexts that share the native tables. */

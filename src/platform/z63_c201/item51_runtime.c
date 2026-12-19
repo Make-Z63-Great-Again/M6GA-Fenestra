@@ -5,6 +5,7 @@
 #include "h265_log3g10.h"
 #include "view_assist_runtime.h"
 #include "photo_log.h"
+#include "log_interlock.h"
 #include "fenestra.h"
 #include "fenestra_memory.h"
 #include "save_diag.h"
@@ -12,6 +13,8 @@
 #include <stddef.h>
 
 extern int fx_card_port_card_mounted(void);
+extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value);
+extern uint32_t fx_z63_color_write_setting(uint32_t key, uint32_t value);
 
 #if !defined(__aarch64__)
 __attribute__((weak)) void fx_z63_timing_begin(void) {}
@@ -706,6 +709,15 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
     if (!fx_z63_item51_select_log_type(port, type)) {
         (void)lut3d_restore_log_backend(port, backend, old_log, strength,
                                         had_lut_curve);
+        return -1;
+    }
+    uint32_t file_type = 0u, tone_key = 0u, tone = 0u;
+    if (fx_z63_color_read_setting(FX_Z63_LOG_FILE_TYPE_KEY, &file_type) == 1u &&
+        (tone_key = fx_z63_log_tone_key(file_type)) != 0u &&
+        (fx_z63_color_write_setting(tone_key, FX_Z63_LOG_TONE_NLOG) != 1u ||
+         fx_z63_color_read_setting(tone_key, &tone) != 1u ||
+         tone != FX_Z63_LOG_TONE_NLOG)) {
+        (void)lut3d_restore_log_backend(port, backend, old_log, strength, had_lut_curve);
         return -1;
     }
     if (fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D) &&

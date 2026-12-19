@@ -2349,8 +2349,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         },
     };
     static const uint16_t prores_choice[4][32] = {
-        u"ProRes 422 HQ 10位 (MOV)", u"ProRes 422 10位 (MOV)",
-        u"ProRes 422 LT 10位 (MOV)", u"ProRes 422 Proxy 10位 (MOV)",
+        u"ProRes 422 HQ 10位(MOV)", u"ProRes 422 10位(MOV)",
+        u"ProRes 422 LT 10位(MOV)", u"ProRes 422 Proxy 10位(MOV)",
     };
     static const uint32_t nraw_option_tier[4] = {
         FX_Z63_NRAW_HIGH, FX_Z63_NRAW_FINE, FX_Z63_NRAW_NORMAL, FX_Z63_NRAW_BASIC,
