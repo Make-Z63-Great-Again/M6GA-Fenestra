@@ -1,0 +1,78 @@
+# Fenestra 卡包编译与写卡
+
+`make-card-pkg.ps1` 在一条命令内编译 `card-core`、`card-port`、14 个本地化 WLM 和 `debug_bridge`（共 15 个 WLM），再组装卡包。它不运行 host 测试、`check_zh_ui` 或 QEMU，也不触碰 Flash/NVM。
+
+## 生成卡包
+
+在仓库根目录执行（`<worktree>` 是要出包的源码树）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\make-card-pkg.ps1 `
+  -Worktree <worktree>
+```
+
+可选参数：
+
+```powershell
+-Out <package-dir>        # 默认 <Worktree>\out\card-pkg
+-Luts <cubes-dir>         # 复制到 FENESTRA\LUTS\
+-j 16                     # 并行编译数，默认 CPU 核数
+```
+
+脚本与 `w1-verify.ps1` 使用同一组环境变量，不内置任何本机路径：
+
+| 变量 | 含义 |
+|---|---|
+| `FENESTRA_LLVM_BIN` | 必填。clang、ld.lld、llvm-nm、llvm-objcopy 所在目录，脚本把它和 Python 目录放到 `PATH` 最前，并据此设置 `FENESTRA_CLANG` / `FENESTRA_LLD` |
+| `FENESTRA_Z63_ORIGINAL` | 必填。本地保存的原厂固件镜像；脚本同时写入 `Z63_STOCK_EG_201` / `Z63_STOCK_EG`。固件不进仓库，由主管提供 |
+| `ZFLASHCORE_HOST` | 可选。ZFlashCore 的 `mksappatch.py`，供 `card-port` 生成补丁 |
+| `FENESTRA_W1_HIF` | 可选。中文界面字体 `ZH_CN.HIF`，不进仓库 |
+
+字体查找顺序：`FENESTRA_W1_HIF` → `<Worktree>\out\c201-integrated-20261219\FENESTRA\FONTS\ZH_CN.HIF` → `<Worktree>\fonts\ZH_CN.HIF` → `<Worktree>\out\fonts\ZH_CN.HIF`。
+
+生成的卡包结构：
+
+```text
+<Out>\
+  FENESTRA\
+    BOOT.BIN
+    PORTS\P_236BBD.BIN
+    15 个 *.wlm 和对应 *.manifest.json
+    FONTS\ZH_CN.HIF
+    LUTS\...              # 仅传入 -Luts 时
+  FEATURES.txt             # 30 个条目，状态为 default-on / default-off / hidden
+  SHA256SUMS.txt           # 相对路径、SHA-256，标准 sha256sum 格式
+```
+
+`FEATURES.txt` 直接从 `<Worktree>\core\extension_gate\z63_feature_catalog.c` 解析；带 `Z63_EXT_FLAG_HIDDEN` 记为 `hidden`（隐藏），否则带 `Z63_EXT_FLAG_DEFAULT_OFF` 记为 `default-off`（默认关），其余按 extension gate 注册逻辑记为 `default-on`（默认开）。
+
+## 增量编译
+
+缓存位于 `<Worktree>\build\card-pkg`。脚本用源码、构建脚本和工具链的内容/版本指纹判断 `core`、`port`、15 个 WLM 是否需要重建；命中时直接复用，未命中只重建对应组件，不删除整个 `build` 目录。首次全量编译目标 5 分钟内，无改动或小改动目标 1 分钟内。
+
+`card-core` 和 `card-port` 的 C/汇编对象编译使用 `-j`（默认 `[Environment]::ProcessorCount`，经 `FENESTRA_JOBS` 传入）；14 个 WLM 由 `build_wlm.py` 顺序构建，`-j` 对它不生效。
+
+## 写入卡
+
+写卡只由主管执行。worker/agent 只出包并报包路径，不要调用 `write-card.ps1`。
+
+`write-card.ps1` 只接受包内的 `FENESTRA` 目录，目标限定为驱动器根的 `FENESTRA`：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\write-card.ps1 `
+  -Pkg <package-dir>\FENESTRA -Drive <卡盘符>:
+```
+
+先加 `-WhatIf` 只查看将替换多少文件，不写入：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\write-card.ps1 `
+  -Pkg <package-dir>\FENESTRA -Drive <卡盘符>: -WhatIf
+```
+
+写入规则：
+
+- 仅覆盖 `-Pkg` 中存在的对应文件；不删除卡上 `FENESTRA\` 里多出的文件，也不触碰 `FENESTRA\` 以外的任何文件。
+- 写入前把每个会被覆盖的现有文件备份到 `<repo>\out\backup-<时间>\FENESTRA\...`，并校验备份哈希。
+- 写入后调用 Win32 `FlushFileBuffers` 刷新整个卷，再逐文件比对源文件与卡上文件的 SHA-256；任何不一致都报错。
+- 不格式化、不写 Flash、不写 NVM。卷刷新通常需要管理员权限，失败会直接报错而不是静默跳过。

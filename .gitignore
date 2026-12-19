@@ -7,3 +7,4 @@ __pycache__/
 *.nor
 *.zplugin
 .venv/
+AGENTS.host.md

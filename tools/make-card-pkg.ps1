@@ -1,0 +1,553 @@
+<#
+.SYNOPSIS
+Build the Z6III C2.01 Fenestra card package without tests or QEMU.
+.DESCRIPTION
+Compiles card-core, card-port, 14 localized WLMs and debug_bridge in parallel,
+reusing cached outputs under <Worktree>\build\card-pkg when input fingerprints
+match. The assembled package contains FENESTRA\, FEATURES.txt and
+SHA256SUMS.txt. Supplying -Luts copies that directory to FENESTRA\LUTS\.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true, Position = 0)]
+    [string]$Worktree,
+
+    [string]$Out,
+
+    [string]$Luts,
+
+    [ValidateRange(1, 256)]
+    [int]$Jobs = [Environment]::ProcessorCount
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$totalWatch = [Diagnostics.Stopwatch]::StartNew()
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+function Get-ExistingDirectory {
+    param([string]$Path, [string]$Label)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (-not $item.PSIsContainer) { throw "$Label is not a directory: $($item.FullName)" }
+    return $item.FullName.TrimEnd('\', '/')
+}
+
+function Get-FullOutputPath {
+    param([string]$Path)
+    if ([IO.Path]::IsPathRooted($Path)) {
+        return [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    }
+    return [IO.Path]::GetFullPath((Join-Path (Get-Location).ProviderPath $Path)).TrimEnd('\', '/')
+}
+
+function Assert-NotCardDrive {
+    param([string]$Path, [string]$Label)
+    if ($Path -match '^[Ee]:') {
+        throw "Refusing to access drive E: for ${Label}: $Path"
+    }
+}
+
+function Assert-NoReparse {
+    param([string]$Path, [string]$Label)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    foreach ($item in @(Get-Item -LiteralPath $Path -Force) + @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue)) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "$Label contains a reparse point: $($item.FullName)"
+        }
+    }
+}
+
+function Reset-PathInside {
+    param([string]$Path, [string]$Root)
+    $rootPrefix = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') + '\'
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    if (-not $full.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to remove path outside root: $full"
+    }
+    if (Test-Path -LiteralPath $full) {
+        Remove-Item -LiteralPath $full -Recurse -Force
+    }
+}
+
+function Get-SourceFingerprint {
+    param(
+        [string[]]$Paths,
+        [string[]]$Tokens = @()
+    )
+    $files = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($inputPath in $Paths) {
+        $item = Get-Item -LiteralPath $inputPath -Force -ErrorAction Stop
+        if ($item.PSIsContainer) {
+            $candidates = Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force
+        } else {
+            $candidates = @($item)
+        }
+        foreach ($file in $candidates) {
+            if ($file.FullName -match '\\(build|out|\.git|__pycache__)(\\|$)') { continue }
+            if ($file.Extension -in '.pyc', '.pyo') { continue }
+            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Source tree contains a reparse point: $($file.FullName)"
+            }
+            if ($seen.Add($file.FullName)) { $files.Add($file) }
+        }
+    }
+
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $stream = New-Object System.IO.MemoryStream
+    try {
+        foreach ($token in $Tokens) {
+            $bytes = $utf8NoBom.GetBytes("token:$token`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+        }
+        foreach ($file in ($files | Sort-Object FullName)) {
+            $relative = $file.FullName
+            if ($relative.StartsWith($script:WorktreeFull + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                $relative = $relative.Substring($script:WorktreeFull.Length + 1)
+            }
+            $header = $utf8NoBom.GetBytes("file:$($relative.Replace('\', '/').ToLowerInvariant())`0$($file.Length)`0")
+            $stream.Write($header, 0, $header.Length)
+            $bytes = [IO.File]::ReadAllBytes($file.FullName)
+            $stream.Write($bytes, 0, $bytes.Length)
+        }
+        $digest = $sha.ComputeHash($stream.ToArray())
+        return ([BitConverter]::ToString($digest)).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+}
+
+function Test-CacheMarker {
+    param(
+        [string]$MarkerPath,
+        [string]$Fingerprint,
+        [string]$Root,
+        [string[]]$RequiredFiles
+    )
+    if (-not (Test-Path -LiteralPath $MarkerPath -PathType Leaf)) { return $false }
+    try {
+        $marker = Get-Content -LiteralPath $MarkerPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        return $false
+    }
+    if ($marker.fingerprint -ne $Fingerprint) { return $false }
+    if (-not $RequiredFiles -or $RequiredFiles.Count -eq 0) { return $false }
+
+    $rootPrefix = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') + '\'
+    $seenRequired = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in @($marker.files)) {
+        if (-not $entry.path -or -not $entry.sha256) { return $false }
+        $full = [IO.Path]::GetFullPath((Join-Path $Root $entry.path))
+        if (-not $full.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { return $false }
+        if ((Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.sha256) {
+            return $false
+        }
+        [void]$seenRequired.Add($full)
+    }
+    foreach ($required in $RequiredFiles) {
+        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { return $false }
+        if (-not $seenRequired.Contains([IO.Path]::GetFullPath($required))) { return $false }
+    }
+    return $true
+}
+
+function Write-CacheMarker {
+    param(
+        [string]$MarkerPath,
+        [string]$Fingerprint,
+        [string]$Root,
+        [string[]]$Files
+    )
+    $rows = @()
+    foreach ($file in ($Files | Sort-Object -Unique)) {
+        $full = [IO.Path]::GetFullPath($file)
+        $relative = $full.Substring($Root.Length + 1).Replace('\', '/')
+        $rows += [pscustomobject]@{
+            path = $relative
+            sha256 = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+    }
+    $marker = [pscustomobject]@{
+        fingerprint = $Fingerprint
+        files = @($rows)
+    }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $MarkerPath) -Force | Out-Null
+    [IO.File]::WriteAllText($MarkerPath, ($marker | ConvertTo-Json -Depth 4) + "`n", $utf8NoBom)
+}
+
+function Invoke-NativeLogged {
+    param(
+        [string]$Name,
+        [string]$Exe,
+        [string[]]$Arguments,
+        [string]$LogPath,
+        [string]$Cwd = $null
+    )
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $code = 1
+    try {
+        if ($Cwd) { Push-Location -LiteralPath $Cwd }
+        try {
+            & $Exe @Arguments *> $LogPath
+            $code = $LASTEXITCODE
+            if ($null -eq $code) { $code = 0 }
+        } finally {
+            if ($Cwd) { Pop-Location }
+        }
+    } catch {
+        Add-Content -LiteralPath $LogPath -Value ("ERROR: " + $_.Exception.Message) -Encoding UTF8
+        $code = 1
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+    if ($code -ne 0) {
+        if (Test-Path -LiteralPath $LogPath -PathType Leaf) {
+            Get-Content -LiteralPath $LogPath -Tail 60
+        }
+        throw "$Name failed with exit code $code; log: $LogPath"
+    }
+}
+
+function Get-ToolchainToken {
+    $parts = @()
+    foreach ($tool in @('FENESTRA_CLANG', 'FENESTRA_LLD')) {
+        $path = [Environment]::GetEnvironmentVariable($tool)
+        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+            $item = Get-Item -LiteralPath $path
+            $parts += "$tool=$($item.Length):$($item.LastWriteTimeUtc.Ticks)"
+        } else {
+            $parts += "$tool=missing"
+        }
+    }
+    foreach ($toolName in @('llvm-nm.exe', 'llvm-objcopy.exe')) {
+        $candidate = Join-Path $MingwBin $toolName
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $item = Get-Item -LiteralPath $candidate
+            $parts += "$toolName=$($item.Length):$($item.LastWriteTimeUtc.Ticks)"
+        }
+    }
+    return ($parts -join ';')
+}
+
+function Get-FeatureCatalogLines {
+    param([string]$Root)
+    $sourcePath = Join-Path $Root 'core\extension_gate\z63_feature_catalog.c'
+    $headerPath = Join-Path $Root 'core\extension_gate\z63_feature_catalog.h'
+    if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) { throw "Missing feature catalog: $sourcePath" }
+    if (-not (Test-Path -LiteralPath $headerPath -PathType Leaf)) { throw "Missing feature catalog header: $headerPath" }
+
+    $source = [IO.File]::ReadAllText($sourcePath)
+    $header = [IO.File]::ReadAllText($headerPath)
+    $countMatch = [regex]::Match($header, '#define\s+Z63_FEATURE_CATALOG_COUNT\s+(\d+)u')
+    if (-not $countMatch.Success) { throw "Cannot read Z63_FEATURE_CATALOG_COUNT from $headerPath" }
+    $expected = [int]$countMatch.Groups[1].Value
+
+    # Parse one initializer at a time: entries using MENU_AREA_NONE have a
+    # different trailing-field layout. Keep the exact count and duplicate checks.
+    $blockPattern = '(?ms)\{\s*Z63_FEATURE_[A-Z0-9_]+\s*,.*?\n\s*\}'
+    $catalogMatches = New-Object System.Collections.Generic.List[object]
+    foreach ($block in [regex]::Matches($source, $blockPattern)) {
+        $entry = [regex]::Match($block.Value, '(?ms)\{\s*Z63_FEATURE_[A-Z0-9_]+\s*,\s*"([^"]+)".*?Z63_EXT_KIND_[A-Z0-9_]+\s*,\s*(.*?)\s*,\s*Z63_MENU_AREA_[A-Z0-9_]+')
+        if ($entry.Success) { [void]$catalogMatches.Add($entry) }
+    }
+    if ($catalogMatches.Count -ne $expected) {
+        throw "Feature catalog parse found $($catalogMatches.Count) entries, expected $expected in $sourcePath"
+    }
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    $ids = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($match in $catalogMatches) {
+        $id = $match.Groups[1].Value
+        $flags = $match.Groups[2].Value
+        if (-not $ids.Add($id)) { throw "Duplicate feature catalog id: $id" }
+        if ($flags -match '\bZ63_EXT_FLAG_HIDDEN\b') {
+            $state = 'hidden'
+        } elseif ($flags -match '\bZ63_EXT_FLAG_DEFAULT_OFF\b') {
+            $state = 'default-off'
+        } else {
+            $state = 'default-on'
+        }
+        $lines.Add("$id`t$state")
+    }
+    return $lines.ToArray()
+}
+
+$script:WorktreeFull = Get-ExistingDirectory -Path $Worktree -Label 'Worktree'
+Assert-NotCardDrive -Path $script:WorktreeFull -Label 'Worktree'
+
+$Python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'
+# Host layout comes from the environment; nothing workstation-specific is baked in.
+$MingwBin = if ($env:FENESTRA_LLVM_BIN) { $env:FENESTRA_LLVM_BIN } else { throw 'Set FENESTRA_LLVM_BIN to the clang/ld.lld/llvm-* bin directory.' }
+$StockEg = $env:FENESTRA_Z63_ORIGINAL
+if (-not $StockEg) { throw 'Set FENESTRA_Z63_ORIGINAL to the local stock firmware image used for the port.' }
+
+# Keep the same toolchain PATH and firmware environment as tools\w1-verify.ps1.
+$env:PATH = (@((Split-Path -Parent $Python), $MingwBin, $env:PATH) |
+    Where-Object { $_ -and $_.Trim() }) -join ';'
+$env:FENESTRA_CLANG = Join-Path $MingwBin 'clang.exe'
+$env:FENESTRA_LLD = Join-Path $MingwBin 'ld.lld.exe'
+$env:FENESTRA_Z63_ORIGINAL = $StockEg
+$env:Z63_STOCK_EG_201 = $StockEg
+$env:Z63_STOCK_EG = $StockEg
+$env:PYTHONUTF8 = '1'
+if (-not $env:PYTHONIOENCODING) { $env:PYTHONIOENCODING = 'utf-8' }
+$env:FENESTRA_JOBS = [string]$Jobs
+$zflashHost = $env:ZFLASHCORE_HOST
+if ($zflashHost -and (Test-Path -LiteralPath $zflashHost -PathType Leaf)) { $env:ZFLASHCORE_HOST = $zflashHost }
+
+foreach ($required in @(
+    @{ Path = $Python; Label = 'Python 3.12' },
+    @{ Path = $env:FENESTRA_CLANG; Label = 'clang' },
+    @{ Path = $env:FENESTRA_LLD; Label = 'ld.lld' },
+    @{ Path = (Join-Path $MingwBin 'llvm-nm.exe'); Label = 'llvm-nm' },
+    @{ Path = (Join-Path $MingwBin 'llvm-objcopy.exe'); Label = 'llvm-objcopy' },
+    @{ Path = $StockEg; Label = 'stock firmware image (FENESTRA_Z63_ORIGINAL)' },
+    @{ Path = (Join-Path $script:WorktreeFull 'fenestra.py'); Label = 'fenestra.py' },
+    @{ Path = (Join-Path $script:WorktreeFull 'wlm-src\build_wlm.py'); Label = 'wlm-src\build_wlm.py' }
+)) {
+    if (-not (Test-Path -LiteralPath $required.Path -PathType Leaf)) {
+        throw "Missing $($required.Label): $($required.Path)"
+    }
+}
+
+$hifCandidates = New-Object System.Collections.Generic.List[string]
+if ($env:FENESTRA_W1_HIF) { $hifCandidates.Add($env:FENESTRA_W1_HIF) }
+$hifCandidates.Add((Join-Path $script:WorktreeFull 'out\c201-integrated-20261219\FENESTRA\FONTS\ZH_CN.HIF'))
+$hifCandidates.Add((Join-Path $script:WorktreeFull 'fonts\ZH_CN.HIF'))
+$hifCandidates.Add((Join-Path $script:WorktreeFull 'out\fonts\ZH_CN.HIF'))
+$ResolvedHif = $null
+foreach ($candidate in $hifCandidates) {
+    if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+        $ResolvedHif = (Get-Item -LiteralPath $candidate).FullName
+        break
+    }
+}
+if (-not $ResolvedHif) { throw 'Cannot find FONTS\ZH_CN.HIF; set FENESTRA_W1_HIF to the MiSans HIF path.' }
+$env:FENESTRA_W1_HIF = $ResolvedHif
+
+$lutsFull = $null
+if ($Luts) {
+    $lutsFull = Get-ExistingDirectory -Path $Luts -Label 'Luts'
+    Assert-NotCardDrive -Path $lutsFull -Label 'Luts'
+    Assert-NoReparse -Path $lutsFull -Label 'Luts'
+    if (@(Get-ChildItem -LiteralPath $lutsFull -Recurse -File -Force).Count -eq 0) {
+        throw "LUTS directory contains no files: $lutsFull"
+    }
+}
+
+if (-not $Out) { $Out = Join-Path $script:WorktreeFull 'out\card-pkg' }
+$OutFull = Get-FullOutputPath -Path $Out
+Assert-NotCardDrive -Path $OutFull -Label 'Output'
+$driveRoot = [IO.Path]::GetPathRoot($OutFull).TrimEnd('\', '/')
+if ($OutFull.TrimEnd('\', '/') -ieq $driveRoot) { throw "Refusing to use a drive root as output: $OutFull" }
+if ($OutFull -ieq $script:WorktreeFull) { throw "Refusing to use the worktree root as output: $OutFull" }
+if ($script:WorktreeFull.StartsWith($OutFull + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Output directory contains the worktree: $OutFull"
+}
+$buildRoot = Join-Path $script:WorktreeFull 'build\card-pkg'
+$buildRoot = [IO.Path]::GetFullPath($buildRoot)
+if ($OutFull -ieq $buildRoot -or $OutFull.StartsWith($buildRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Output directory must not overlap the incremental build cache: $OutFull"
+}
+if (Test-Path -LiteralPath $OutFull) {
+    Assert-NoReparse -Path $OutFull -Label 'Output'
+}
+
+$cacheDir = Join-Path $buildRoot 'cache'
+$logDir = Join-Path $buildRoot 'logs'
+New-Item -ItemType Directory -Path $cacheDir, $logDir -Force | Out-Null
+
+$scriptFingerprint = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$toolchainToken = Get-ToolchainToken
+$coreDir = Join-Path $buildRoot 'core'
+$portDir = Join-Path $buildRoot 'port'
+$wlmDir = Join-Path $buildRoot 'wlm'
+$wlmFen = Join-Path $wlmDir 'FENESTRA'
+$debugBridgeOut = Join-Path $buildRoot 'debug_bridge.tmp'
+
+$coreFp = Get-SourceFingerprint -Paths @(
+    (Join-Path $script:WorktreeFull 'include'),
+    (Join-Path $script:WorktreeFull 'src'),
+    (Join-Path $script:WorktreeFull 'core'),
+    (Join-Path $script:WorktreeFull 'host'),
+    (Join-Path $script:WorktreeFull 'fenestra.py')
+) -Tokens @("script=$scriptFingerprint", "toolchain=$toolchainToken")
+$coreRequired = @(
+    (Join-Path $coreDir 'FENESTRA\BOOT.BIN'),
+    (Join-Path $coreDir 'core.json'),
+    (Join-Path $coreDir 'main.bin'),
+    (Join-Path $coreDir 'main.elf')
+)
+
+$buildWatch = [Diagnostics.Stopwatch]::StartNew()
+if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'core.json') -Fingerprint $coreFp -Root $buildRoot -RequiredFiles $coreRequired) {
+    Write-Host "[card-pkg] card-core cache hit"
+} else {
+    Write-Host "[card-pkg] card-core (-j $Jobs)"
+    Invoke-NativeLogged -Name 'card-core' -Exe $Python -Arguments @(
+        '-B', (Join-Path $script:WorktreeFull 'fenestra.py'),
+        'card-core', '--output', $coreDir, '--overwrite'
+    ) -LogPath (Join-Path $logDir 'card-core.log')
+    foreach ($file in $coreRequired) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "card-core did not produce $file" }
+    }
+    Write-CacheMarker -MarkerPath (Join-Path $cacheDir 'core.json') -Fingerprint $coreFp -Root $buildRoot -Files (
+        @(Get-ChildItem -LiteralPath $coreDir -Recurse -File -Force | ForEach-Object { $_.FullName })
+    )
+}
+
+$coreBootSha = (Get-FileHash -LiteralPath (Join-Path $coreDir 'FENESTRA\BOOT.BIN') -Algorithm SHA256).Hash.ToLowerInvariant()
+$stockEgSha = (Get-FileHash -LiteralPath $StockEg -Algorithm SHA256).Hash.ToLowerInvariant()
+$portEnvToken = 'PRORES=' + $env:FENESTRA_Z63_PRO_RES_WRITER +
+    ';OPEN_GATE_50P=' + $env:FENESTRA_Z63_OPEN_GATE_50P +
+    ';ROUTE_SKIP=' + $env:FX_ROUTE_SKIP +
+    ';NO_CODE_ALIAS=' + $env:FX_Z63_NO_CODE_ALIAS
+$portFp = Get-SourceFingerprint -Paths @(
+    (Join-Path $script:WorktreeFull 'include'),
+    (Join-Path $script:WorktreeFull 'src'),
+    (Join-Path $script:WorktreeFull 'core'),
+    (Join-Path $script:WorktreeFull 'host'),
+    (Join-Path $script:WorktreeFull 'fenestra.py')
+) -Tokens @(
+    "script=$scriptFingerprint",
+    "toolchain=$toolchainToken",
+    "core_boot=$coreBootSha",
+    "stock_eg=$stockEgSha",
+    "port_env=$portEnvToken"
+)
+$portRequired = @(
+    (Join-Path $portDir 'FENESTRA\PORTS\P_236BBD.BIN'),
+    (Join-Path $portDir 'build.json')
+)
+if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'port.json') -Fingerprint $portFp -Root $buildRoot -RequiredFiles $portRequired) {
+    Write-Host "[card-pkg] card-port cache hit"
+} else {
+    Write-Host "[card-pkg] card-port (-j $Jobs)"
+    Invoke-NativeLogged -Name 'card-port' -Exe $Python -Arguments @(
+        '-B', (Join-Path $script:WorktreeFull 'fenestra.py'),
+        'card-port', '--target', 'z63-c201', '--firmware', $StockEg,
+        '--core', $coreDir, '--output', $portDir, '--overwrite'
+    ) -LogPath (Join-Path $logDir 'card-port.log')
+    foreach ($file in $portRequired) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "card-port did not produce $file" }
+    }
+    Write-CacheMarker -MarkerPath (Join-Path $cacheDir 'port.json') -Fingerprint $portFp -Root $buildRoot -Files (
+        @(Get-ChildItem -LiteralPath $portDir -Recurse -File -Force | ForEach-Object { $_.FullName })
+    )
+}
+
+$wlmIds = @(
+    'ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
+    'false_color', 'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr',
+    'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut'
+)
+$wlmFp = Get-SourceFingerprint -Paths @(
+    (Join-Path $script:WorktreeFull 'include'),
+    (Join-Path $script:WorktreeFull 'src'),
+    (Join-Path $script:WorktreeFull 'host'),
+    (Join-Path $script:WorktreeFull 'wlm-src'),
+    (Join-Path $script:WorktreeFull 'modules'),
+    (Join-Path $script:WorktreeFull 'fenestra.py')
+) -Tokens @("script=$scriptFingerprint", "toolchain=$toolchainToken")
+$wlmRequired = @()
+foreach ($id in $wlmIds) {
+    $wlmRequired += (Join-Path $wlmFen ($id + '.wlm'))
+    $wlmRequired += (Join-Path $wlmFen ($id + '.manifest.json'))
+}
+if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $wlmFp -Root $buildRoot -RequiredFiles $wlmRequired) {
+    Write-Host "[card-pkg] 15 WLM cache hit"
+} else {
+    Write-Host "[card-pkg] 15 WLM (-j $Jobs)"
+    Reset-PathInside -Path $wlmDir -Root $buildRoot
+    New-Item -ItemType Directory -Path $wlmFen -Force | Out-Null
+
+    Invoke-NativeLogged -Name '14 localized WLM modules' -Exe $Python -Arguments @(
+        '-B', (Join-Path $script:WorktreeFull 'wlm-src\build_wlm.py'),
+        '--fenestra-sdk', $script:WorktreeFull,
+        '--python', $Python,
+        '--output-dir', $wlmFen
+    ) -LogPath (Join-Path $logDir 'wlm-14.log')
+
+    $debugSource = Join-Path $script:WorktreeFull 'modules\debug_bridge\module.c'
+    if (-not (Test-Path -LiteralPath $debugSource -PathType Leaf)) {
+        throw "Missing debug_bridge module source: $debugSource"
+    }
+    Reset-PathInside -Path $debugBridgeOut -Root $buildRoot
+    Invoke-NativeLogged -Name 'debug_bridge WLM' -Exe $Python -Arguments @(
+        '-B', (Join-Path $script:WorktreeFull 'fenestra.py'),
+        'module', $debugSource,
+        '--id', 'debug_bridge', '--portable', '--required', '0x310000',
+        '--emit-manifest', '--output-dir', $debugBridgeOut, '--overwrite'
+    ) -LogPath (Join-Path $logDir 'wlm-debug-bridge.log')
+    foreach ($name in @('debug_bridge.wlm', 'debug_bridge.manifest.json')) {
+        $sourceFile = Join-Path $debugBridgeOut $name
+        if (-not (Test-Path -LiteralPath $sourceFile -PathType Leaf)) {
+            throw "debug_bridge build did not produce $sourceFile"
+        }
+        Copy-Item -LiteralPath $sourceFile -Destination (Join-Path $wlmFen $name) -Force
+    }
+    Reset-PathInside -Path $debugBridgeOut -Root $buildRoot
+
+    foreach ($file in $wlmRequired) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "WLM build did not produce $file" }
+    }
+    Write-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $wlmFp -Root $buildRoot -Files (
+        @(Get-ChildItem -LiteralPath $wlmDir -Recurse -File -Force | ForEach-Object { $_.FullName })
+    )
+}
+$buildWatch.Stop()
+
+$packageWatch = [Diagnostics.Stopwatch]::StartNew()
+if (Test-Path -LiteralPath $OutFull) {
+    Remove-Item -LiteralPath $OutFull -Recurse -Force
+}
+$outFen = Join-Path $OutFull 'FENESTRA'
+New-Item -ItemType Directory -Path (Join-Path $outFen 'PORTS'), (Join-Path $outFen 'FONTS') -Force | Out-Null
+
+Copy-Item -LiteralPath (Join-Path $coreDir 'FENESTRA\BOOT.BIN') -Destination (Join-Path $outFen 'BOOT.BIN') -Force
+foreach ($item in Get-ChildItem -LiteralPath (Join-Path $portDir 'FENESTRA\PORTS') -Force) {
+    Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $outFen 'PORTS') -Recurse -Force
+}
+foreach ($id in $wlmIds) {
+    foreach ($name in @(($id + '.wlm'), ($id + '.manifest.json'))) {
+        Copy-Item -LiteralPath (Join-Path $wlmFen $name) -Destination (Join-Path $outFen $name) -Force
+    }
+}
+Copy-Item -LiteralPath $ResolvedHif -Destination (Join-Path $outFen 'FONTS\ZH_CN.HIF') -Force
+
+if ($lutsFull) {
+    $outLuts = Join-Path $outFen 'LUTS'
+    New-Item -ItemType Directory -Path $outLuts -Force | Out-Null
+    foreach ($item in Get-ChildItem -LiteralPath $lutsFull -Force) {
+        Copy-Item -LiteralPath $item.FullName -Destination $outLuts -Recurse -Force
+    }
+}
+
+$gitHead = (& git -C $script:WorktreeFull rev-parse HEAD 2>$null | Select-Object -First 1)
+if (-not $gitHead) { $gitHead = 'unknown' }
+$featureLines = New-Object System.Collections.Generic.List[string]
+$featureLines.Add("# Generated from core/extension_gate/z63_feature_catalog.c @ $gitHead")
+$featureLines.Add("id`tstate")
+foreach ($line in (Get-FeatureCatalogLines -Root $script:WorktreeFull)) { $featureLines.Add($line) }
+[IO.File]::WriteAllText((Join-Path $OutFull 'FEATURES.txt'), ($featureLines -join "`n") + "`n", $utf8NoBom)
+
+$sumLines = New-Object System.Collections.Generic.List[string]
+$outPrefix = [IO.Path]::GetFullPath($OutFull).TrimEnd('\', '/') + '\'
+foreach ($file in (Get-ChildItem -LiteralPath $OutFull -Recurse -File -Force | Sort-Object FullName)) {
+    $relative = $file.FullName.Substring($outPrefix.Length).Replace('\', '/')
+    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sumLines.Add("$hash  $relative")
+}
+[IO.File]::WriteAllText((Join-Path $OutFull 'SHA256SUMS.txt'), ($sumLines -join "`n") + "`n", $utf8NoBom)
+
+if (@(Get-ChildItem -LiteralPath $outFen -Filter '*.wlm' -File).Count -ne 15) {
+    throw "Assembled package does not contain 15 WLM files under $outFen"
+}
+$packageWatch.Stop()
+$totalWatch.Stop()
+
+Write-Host ("[card-pkg] OK  {0}" -f $OutFull)
+Write-Host ("[card-pkg] elapsed={0:N1}s build={1:N1}s package={2:N1}s" -f $totalWatch.Elapsed.TotalSeconds, $buildWatch.Elapsed.TotalSeconds, $packageWatch.Elapsed.TotalSeconds)
