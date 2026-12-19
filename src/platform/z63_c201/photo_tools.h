@@ -8,9 +8,8 @@
 
 #define FX_Z63_PHOTO_TOOLS_FEATURE "photo_tools"
 
-/* Route B is enabled in the production Port build by default (build script
- * passes FX_Z63_ROUTE_B_PRODUCTION=1). Host fixtures keep the macro off
- * unless explicitly testing the route adapters. */
+/* Route B is opt-in at build time. Host fixtures keep the macro off unless
+ * explicitly testing the route adapters. */
 #ifndef FX_Z63_ROUTE_B_PRODUCTION
 #define FX_Z63_ROUTE_B_PRODUCTION 0
 #endif
@@ -26,6 +25,26 @@ enum {
                                   FX_Z63_ROUTE_B_EVIDENCE_AF,
 };
 
+/* Runtime-only wide-crop checkpoints. The ImageFrame setting remains stock
+ * and the sensor descriptor bit stays clear until a writable, reversible
+ * SNOR adapter is proven. */
+enum {
+    FX_Z63_WIDE_STAGE_IMAGEFRAME_SET = 1u << 0,
+    FX_Z63_WIDE_STAGE_GEOMETRY_RECORD = 1u << 1,
+    FX_Z63_WIDE_STAGE_SHOT_RECORD = 1u << 2,
+    FX_Z63_WIDE_STAGE_ENCODER_CONFIG = 1u << 3,
+    FX_Z63_WIDE_STAGE_LIVEVIEW = 1u << 4,
+    FX_Z63_WIDE_STAGE_AF = 1u << 5,
+    FX_Z63_WIDE_STAGE_SNOR_DESCRIPTOR = 1u << 6,
+    FX_Z63_WIDE_STAGE_ALL = FX_Z63_WIDE_STAGE_IMAGEFRAME_SET |
+                            FX_Z63_WIDE_STAGE_GEOMETRY_RECORD |
+                            FX_Z63_WIDE_STAGE_SHOT_RECORD |
+                            FX_Z63_WIDE_STAGE_ENCODER_CONFIG |
+                            FX_Z63_WIDE_STAGE_LIVEVIEW |
+                            FX_Z63_WIDE_STAGE_AF |
+                            FX_Z63_WIDE_STAGE_SNOR_DESCRIPTOR,
+};
+
 /* C2.01 DSID keys, independently checked in the stock menu callbacks:
  *   0x07000501 ImageFrame  (0 FX, 1 DX, 4 16:9, 8 1:1; 2/3/6 fail-closed)
  *   0x07000593 ToneMode    (0 SDR, 1 HLG)
@@ -34,8 +53,7 @@ enum {
 #define FX_Z63_PHOTO_KEY_TONE_MODE  UINT32_C(0x07000593)
 #define FX_Z63_PHOTO_KEY_RELEASE    UINT32_C(0x00002026)
 
-/* Source: unmodified Nikon Z6III C2.01 <stock-image.bin>
- * (SHA-256 <stock-image-sha256>).
+/* Source: unmodified Nikon Z6III C2.01 stock image.
  * Still-capture combo/mode live at ctx+0x294 / ctx+0x2FC (0 = JPEG,
  * 1 = HEIF); HEIF uses DCF type 1 and container job 3. */
 #define FX_Z63_PHOTO_SDR_MODE_JPEG    UINT32_C(0)
@@ -72,6 +90,22 @@ typedef struct {
     _Atomic uint32_t selected_custom;
     _Atomic uint32_t routeb_evidence;
     _Atomic uintptr_t routeb_buffer; /* low 2 bits: 0 idle, 1 reserved, 2 held */
+    _Atomic uint32_t diag_area_callbacks;
+    _Atomic uint32_t diag_last_area;
+    _Atomic uint32_t diag_last_area_result;
+    _Atomic uint32_t diag_sdr_callbacks;
+    _Atomic uint32_t diag_last_sdr_result;
+    _Atomic uint32_t diag_last_tone_set;
+    _Atomic uint32_t diag_last_tone_readback;
+    _Atomic uint32_t wide_stage;
+    _Atomic uint32_t wide_failed_stage;
+    _Atomic uint32_t wide_rollback;
+    _Atomic uint32_t wide_imageframe_set;
+    _Atomic uint32_t wide_imageframe_readback;
+    _Atomic uint32_t wide_roi_x;
+    _Atomic uint32_t wide_roi_y;
+    _Atomic uint32_t wide_roi_w;
+    _Atomic uint32_t wide_roi_h;
 } FxZ63PhotoTools;
 
 typedef struct {

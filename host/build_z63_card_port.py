@@ -789,7 +789,7 @@ def prores_row_routes(original):
 
 
 def routeb_enabled():
-    return os.environ.get('FENESTRA_Z63_ROUTE_B', '1') != '0'
+    return os.environ.get('FENESTRA_Z63_ROUTE_B', '0') == '1'
 
 
 def routeb_routes(original):
