@@ -493,7 +493,7 @@ static FxResult model_state(FxZ63PortState *port, uint32_t slot, z63_assets_stat
     out->a = pool;
     out->b = desc;
     if (slot == Z63_ASSETS_SLOT_ANY) {
-        out->state = load < Z63_IPU_MIN_LOAD_COUNT ? Z63_ASSETS_STATE_ERR : 0u;
+        out->state = load < Z63_IPU_MIN_LOAD_COUNT ? (uint32_t)Z63_ASSETS_STATE_ERR : 0u;
         return load < Z63_IPU_MIN_LOAD_COUNT ? FX_STATE : FX_OK;
     }
     if (slot >= Z63_IPU_SLOT_COUNT)
@@ -502,7 +502,7 @@ static FxResult model_state(FxZ63PortState *port, uint32_t slot, z63_assets_stat
     int state = z63_ipu_detect_slot(&b->model, (z63_ipu_slot_t)slot, &crc);
     uint64_t slot_va = 0u;
     int resolved = z63_ipu_resolve_slot(&b->model, (z63_ipu_slot_t)slot, &slot_va);
-    out->state = state < 0 ? Z63_ASSETS_STATE_ERR : (uint32_t)state;
+    out->state = state < 0 ? (uint32_t)Z63_ASSETS_STATE_ERR : (uint32_t)state;
     out->c = resolved == Z63_IPU_OK ? slot_va : 0u;
     out->d = crc;
     return resolved == Z63_IPU_OK ? FX_OK : FX_CAPABILITY;
@@ -722,7 +722,7 @@ static void record(FxZ63PortState *port, uint32_t group, uint32_t action, uint32
     step->action = action;
     step->slot = slot;
     step->result = (uint32_t)result;
-    step->state = state ? state->state : Z63_ASSETS_STATE_ERR;
+    step->state = state ? state->state : (uint32_t)Z63_ASSETS_STATE_ERR;
     step->detail = state ? state->detail : 0u;
     port->assets_result.count++;
 }

@@ -296,13 +296,13 @@ static uint32_t handle_remote_test(FxZ63DebugState *state, const FxZ63DebugBacke
     if (!mutation_allowed(state)) return FX_Z63_DEBUG_NOT_READY;
     if (!backend || !backend->remote_test) return FX_Z63_DEBUG_UNSUPPORTED;
     const uint32_t total = module_count(backend);
-    if (target == FX_Z63_DEBUG_TEST_ALL) {
+    if (target == (uint32_t)FX_Z63_DEBUG_TEST_ALL) {
         if (total > FX_Z63_DEBUG_TEST_PAGE) return FX_Z63_DEBUG_BOUNDS;
     } else if (target >= total) {
         return FX_Z63_DEBUG_BOUNDS;
     }
-    uint32_t first = target == FX_Z63_DEBUG_TEST_ALL ? 0u : target;
-    uint32_t count = target == FX_Z63_DEBUG_TEST_ALL ? total : 1u;
+    uint32_t first = target == (uint32_t)FX_Z63_DEBUG_TEST_ALL ? 0u : target;
+    uint32_t count = target == (uint32_t)FX_Z63_DEBUG_TEST_ALL ? total : 1u;
     if (count == 0u) return FX_Z63_DEBUG_NOT_READY;
     put32(out, count);
     put32(out + 4, 0u);

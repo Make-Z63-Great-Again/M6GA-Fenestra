@@ -106,7 +106,7 @@ int main(void) {
     assert(capped == 0);
     assert(fx_z63_nraw_plan(3u, open6k, 8u, FX_Z63_NRAW_HIGH, &capped) == 8u);
     assert(capped == 0);
-    assert(fx_z63_nraw_plan(10u, open6k, 8u, FX_Z63_NRAW_NONE, &capped) == 8u);
+    assert(fx_z63_nraw_plan(10u, open6k, 8u, (uint32_t)FX_Z63_NRAW_NONE, &capped) == 8u);
     assert(capped == 0);
     assert(fx_z63_nraw_menu_plan(10u, uhd, FX_Z63_NRAW_HIGH, &capped) == 2u);
     assert(fx_z63_nraw_menu_plan(10u, uhd, FX_Z63_NRAW_FINE, &capped) == 1u);
@@ -258,7 +258,7 @@ int main(void) {
     request.arg[2] = Z63_NRAW_STATUS;
     assert(fx_z63_nraw_resource(FX_RESOURCE_CALL, &owner_a, token, &cookie, &request, &reply) == FX_OK);
     memcpy(&status, reply.data, sizeof(status));
-    assert(status.tier == FX_Z63_NRAW_NONE);
+    assert(status.tier == (uint32_t)FX_Z63_NRAW_NONE);
 
     assert(fx_z63_nraw_budget((uintptr_t)request_buffer, 0, 0, 0, 0, 0, 0, 0) == (uint64_t)(uintptr_t)request_buffer);
     assert(host_stock_index == 8u);
@@ -294,7 +294,7 @@ int main(void) {
     assert(fx_z63_nraw_resource(FX_RESOURCE_PANIC, &owner_b, other, &cookie_b, 0, 0) == FX_OK);
     assert(cookie_b == other);
     assert(atomic_load(&host_port.nraw.bound) == 0u);
-    assert(atomic_load(&host_port.nraw.tier) == FX_Z63_NRAW_NONE);
+    assert(atomic_load(&host_port.nraw.tier) == (uint32_t)FX_Z63_NRAW_NONE);
     assert(fx_z63_nraw_budget((uintptr_t)request_buffer, 0, 0, 0, 0, 0, 0, 0) == (uint64_t)(uintptr_t)request_buffer);
     assert(host_stock_index == 8u);
     assert(fx_z63_nraw_resource(FX_RESOURCE_DETACH, &owner_b, other, &cookie_b, 0, 0) == FX_OK);
@@ -345,7 +345,7 @@ int main(void) {
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
     atomic_store_explicit(&host_port.item51.nraw_selected, 0u, memory_order_release);
     atomic_store_explicit(&host_port.nraw.bound, 0u, memory_order_release);
-    atomic_store_explicit(&host_port.nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    atomic_store_explicit(&host_port.nraw.tier, (uint32_t)FX_Z63_NRAW_NONE, memory_order_release);
     assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
     assert(fx_z63_r3d_nraw_row_bps(27u, UINT64_C(778000000)) == UINT64_C(778000000));
     assert(fx_z63_r3d_nraw_row_bps(46u, UINT64_C(1518000000)) == UINT64_C(1518000000));
@@ -434,11 +434,11 @@ int main(void) {
     atomic_store_explicit(&host_port.nraw.tier, FX_Z63_NRAW_BASIC, memory_order_release);
     assert(fx_z63_r3d_nraw_row_bps(20u, UINT64_C(1800000000)) == cap_high);
     assert(fx_z63_r3d_nraw_row_bps(43u, UINT64_C(900000000)) == basic);
-    atomic_store_explicit(&host_port.nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    atomic_store_explicit(&host_port.nraw.tier, (uint32_t)FX_Z63_NRAW_NONE, memory_order_release);
     assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
     atomic_store_explicit(&host_port.nraw.tier, 9u, memory_order_release);
     assert(fx_z63_r3d_nraw_row_bps(43u, UINT64_C(900000000)) == UINT64_C(900000000));
     atomic_store_explicit(&host_port.nraw.bound, 0u, memory_order_release);
-    atomic_store_explicit(&host_port.nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    atomic_store_explicit(&host_port.nraw.tier, (uint32_t)FX_Z63_NRAW_NONE, memory_order_release);
     return 0;
 }

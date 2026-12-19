@@ -1519,7 +1519,7 @@ int main(void) {
     assert(fx_z63_item51_desq_ratio(&state2) == FX_Z63_DESQ_OFF);
     assert(state2.font_active == 0u);
     assert(setup_desc->count == 51u);
-    assert(atomic_load(&state2.nraw.tier) == FX_Z63_NRAW_NONE);
+    assert(atomic_load(&state2.nraw.tier) == (uint32_t)FX_Z63_NRAW_NONE);
     assert(state2.prores_grade == 0u);
     assert(state2.record.cfg_lo == 0u);
 
