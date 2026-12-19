@@ -73,3 +73,14 @@ python -B tools\check_public_export.py
 
 - 中文文案：`menu-lint.py` 目前在主线上有未清的缺字形项（`烧`、`項` 等），这是全线已知状态；改文案时不要新增缺字形，也不要把 lint 结果写成已通过。
 - `debug_bridge` 在当前 catalog 里是 `default-on`，与"新功能默认关"不一致，是历史遗留，改动前先问主管。
+
+## Collaboration rules
+
+- Use a branch named `<topic>-<yyyymmdd>` from the current `main` or the explicitly documented dependency branch. Keep one theme per pull request.
+- PR descriptions must include background, changed files and behavior, validation (QEMU and/or real camera), and known limitations.
+- Run `tools/check_public_export.py` or this repository's documented public sanitization check before pushing, and require zero findings. Never include `out/`, logs, local absolute paths, private keys, or factory images.
+- Never push `main`, force-push another developer's branch, or merge a pull request. Maintainers decide review and merge.
+- Commit messages use `<type>(<scope>): <imperative summary>`, for example `fix(port): bound APP_READY retry`.
+- Safety rules are mandatory: never write camera Flash, NOR, NAND, or NVM. No card I/O before APP_READY. New features default off. QEMU and host evidence must be labeled separately from real-camera acceptance.
+- Repository roles are separate. `fenestra-z6iii` contains source, Port, Core, and WLM modules. `fenestra-devtools` contains the host debug bridge and deployment tooling. `qemu-z63` contains the offline emulator and fixtures. `Z63-Ultra` contains the public project portal and status documents.
+- Machine-specific paths and credentials belong in the gitignored `AGENTS.host.md`, never in tracked files.
