@@ -7,7 +7,9 @@
 #include "nraw.h"
 #include "h265_quality.h"
 #include "item51.h"
+#include "photo_enhance.h"
 #include "movie_trace.h"
+#include "gyro_sidecar.h"
 #include "raw_precapture.h"
 #include "wav_shutter.h"
 #include "ai_models.h"
@@ -83,7 +85,9 @@ typedef struct FxZ63PortState {
     FxZ63RecordSession record;
     FxZ63Nraw nraw;
     FxZ63Item51 item51;
+    FxZ63PhotoEnhance photo_enhance;
     FxZ63MovieTrace movie_trace;
+    FxZ63GyroSidecar gyro;
     FxZ63PcRing precapture;
     FxZ63WavShutter wav_shutter;
     FxZ63AiModels ai;
@@ -142,6 +146,10 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t debug_lock;
     uintptr_t debug_owner;
     uint64_t debug_token;
+    /* Fn3: cave-adjacent state read by the switch-report filter at EL1. */
+    uint32_t fn3_report[2];
+    _Atomic uint32_t fn3_state;
+    uint32_t fn3_applied;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);

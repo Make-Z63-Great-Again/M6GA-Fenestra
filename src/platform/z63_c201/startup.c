@@ -4,6 +4,10 @@
 #include "card_boot_profile.h"
 #include "fenestra_startup_files.h"
 #include "fenestra_memory.h"
+#include "movie_trace.h"
+#include "fenestra_gate.h"
+#include "z63_feature_catalog.h"
+#include "boot_timing.h"
 
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
@@ -13,9 +17,11 @@ extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
 #ifdef FX_Z63_GCSV
-    if (state) fx_z63_gyro_tick(state);
+    if (state && fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
+        fx_z63_gyro_tick(state);
 #endif
     if (fx_z63_prores_service) fx_z63_prores_service(state);
+    fx_z63_movie_trace_tick(state);
 }
 
 extern int fx_card_port_boot_aborted(void);
@@ -32,6 +38,10 @@ extern uint32_t fx_z63_journal_native_remove(const char *);
 #define JOURNAL_PATHS {FLAG_PATH, CFG0_PATH, CFG1_PATH}
 static int ready(void) { return !fx_card_port_boot_aborted() && fx_card_port_card_mounted(); }
 
+static void bootdiag(const char *stage, FxResult result) {
+    (void)result;
+    fx_z63_bootdiag_write(stage);
+}
 static int32_t open_record(const char *path, uint32_t flags, uint32_t attributes) {
     if (flags || attributes || !ready()) return (int32_t)INTERRUPTED;
     return fx_card_boot_open(0, path, FX_TEXT_READ);
@@ -96,6 +106,7 @@ FxResult fx_z63_startup_inspect(FxZ63PortState *state) {
     FxStartupFiles files = {.profile = &profile, .shutdown = &disabled, .cleanup_window = &disabled};
     FxStartupIO io;
     FxResult r = fx_startup_files(&io, &files);
+    bootdiag("startup_files", r);
     if (r != FX_OK) return r;
     fx_startup_init_profile(&state->startup, 0, 630201u);
     r = fx_startup_inspect(&state->startup, &io);
@@ -207,7 +218,8 @@ static uint32_t save_settings(FxZ63PortState *state, uint32_t command) {
 static void settings_worker(void *context) {
     FxZ63PortState *state = context;
 #ifdef FX_Z63_GCSV
-    fx_z63_gyro_enable(state);
+    if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
+        fx_z63_gyro_enable(state);
 #endif
     for (;;) {
         uint32_t command = atomic_load_explicit(&state->settings, memory_order_acquire);
@@ -233,9 +245,7 @@ static void settings_worker(void *context) {
         fx_z63_startup_maintenance(state);
         if (fx_card_boot_wait_ms(0, 33u) != FX_OK) break;
     }
-#ifdef FX_Z63_GCSV
     fx_z63_gyro_finish(state);
-#endif
     atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_release);
 }
 

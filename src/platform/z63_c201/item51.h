@@ -8,6 +8,12 @@
 struct FxZ63PortState;
 
 enum {
+    FX_Z63_THERMAL_POLICY_STOCK = 0u,
+    FX_Z63_THERMAL_POLICY_WARN_ONLY = 1u,
+    FX_Z63_THERMAL_POLICY_SAFE_STOP = 2u,
+    FX_Z63_THERMAL_POLICY_COUNT = 3u,
+};
+enum {
     FX_Z63_MASTER_OFF = 0u,
     FX_Z63_MASTER_ON = 1u,
 };
@@ -75,6 +81,7 @@ typedef struct {
     _Atomic uint32_t desqueeze;
     _Atomic uint32_t h265_tier, h265_selected;
     _Atomic uint32_t nraw_tier, nraw_selected;
+    _Atomic uint32_t thermal_policy;
     _Atomic uint32_t allowed;
     _Atomic uint32_t nlog_nr, nlog_nr_selected;
     _Atomic uint32_t nlog_nr_saved, nlog_nr_saved_valid;
@@ -82,10 +89,15 @@ typedef struct {
     _Atomic uint32_t view_assist, view_assist_selected;
     _Atomic uint32_t view_assist_saved, view_assist_saved_valid;
     _Atomic uint32_t lut3d_slot, lut3d_selected, lut3d_name_count;
+    _Atomic uint32_t lut3d_file_count, lut3d_page;
     _Atomic uint32_t lut3d_slots[FX_Z63_LOG_COUNT];
+    _Atomic uint32_t lut3d_file_idx[FX_Z63_LOG_COUNT];
     _Atomic uint32_t lut3d_kind_mask;
     _Atomic uint32_t lut3d_strength, lut3d_route;
+    _Atomic uint32_t lut3d_photo_log;
     char lut3d_name[FX_Z63_LUT3D_SLOTS][FX_Z63_LUT3D_NAME_MAX];
+    uint8_t lut3d_file_src[FX_Z63_LUT3D_MAX_FILES];
+    char lut3d_file_name[FX_Z63_LUT3D_MAX_FILES][FX_Z63_LUT3D_FILE_NAME_MAX];
     _Atomic uint32_t last_mask_ratio;
     _Atomic uint64_t window_rows;
     _Atomic uint32_t blacklevel_stills;
@@ -116,6 +128,7 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     atomic_init(&state->h265_selected, 0u);
     atomic_init(&state->nraw_tier, 3u);
     atomic_init(&state->nraw_selected, 0u);
+    atomic_init(&state->thermal_policy, FX_Z63_THERMAL_POLICY_STOCK);
     atomic_init(&state->allowed, 0u);
     atomic_init(&state->nlog_nr, FX_Z63_NLOG_NR_OFF);
     atomic_init(&state->nlog_nr_selected, 0u);
@@ -130,14 +143,23 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     atomic_init(&state->lut3d_slot, FX_Z63_LUT3D_OFF);
     atomic_init(&state->lut3d_selected, 0u);
     atomic_init(&state->lut3d_name_count, 0u);
-    for (uint32_t i = 0u; i < FX_Z63_LOG_COUNT; i++)
+    atomic_init(&state->lut3d_file_count, 0u);
+    atomic_init(&state->lut3d_page, 0u);
+    for (uint32_t i = 0u; i < FX_Z63_LOG_COUNT; i++) {
         atomic_init(&state->lut3d_slots[i], FX_Z63_LUT3D_OFF);
+        atomic_init(&state->lut3d_file_idx[i], FX_Z63_LUT3D_FILE_OFF);
+    }
     atomic_init(&state->lut3d_kind_mask, 0u);
     atomic_init(&state->lut3d_strength, FX_Z63_LUT3D_STRENGTH_DEFAULT);
     atomic_init(&state->lut3d_route, FX_Z63_LUT3D_ROUTE_DEFAULT);
+    atomic_init(&state->lut3d_photo_log, 0u);
     for (uint32_t i = 0u; i < FX_Z63_LUT3D_SLOTS; i++)
         for (uint32_t j = 0u; j < FX_Z63_LUT3D_NAME_MAX; j++)
             state->lut3d_name[i][j] = '\0';
+    for (uint32_t i = 0u; i < FX_Z63_LUT3D_MAX_FILES; i++) {
+        state->lut3d_file_src[i] = 0u;
+        state->lut3d_file_name[i][0] = '\0';
+    }
     atomic_init(&state->last_mask_ratio, FX_Z63_DESQ_OFF);
     atomic_init(&state->window_rows, 0u);
     atomic_init(&state->blacklevel_stills, 0u);
@@ -164,7 +186,12 @@ int fx_z63_item51_select_lut3d_for_log(struct FxZ63PortState *, uint32_t, uint32
 int fx_z63_item51_select_lut3d_strength(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_lut3d_route(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_lut3d_kind(struct FxZ63PortState *, uint32_t);
+int fx_z63_item51_select_lut3d_photo_log(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_blacklevel(struct FxZ63PortState *, uint32_t);
+uint32_t fx_z63_item51_thermal_policy(const struct FxZ63PortState *);
+int fx_z63_item51_set_thermal_policy(struct FxZ63PortState *, uint32_t);
+int fx_z63_item51_cycle_thermal_policy(struct FxZ63PortState *);
+void fx_z63_item51_reset_thermal_policy(struct FxZ63PortState *);
 int fx_z63_item51_select_af_overlay(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_qualify_opengate_50p(struct FxZ63PortState *, int);
 int fx_z63_item51_opengate_available(const struct FxZ63PortState *, uint32_t file_type);
@@ -181,6 +208,8 @@ int fx_z63_item51_lut3d_slot_for_log(const struct FxZ63PortState *, uint32_t, ui
 int fx_z63_item51_lut3d_strength(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_lut3d_route(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_lut3d_kind(const struct FxZ63PortState *, uint32_t *);
+int fx_z63_item51_lut3d_kind_for_log(const struct FxZ63PortState *, uint32_t, uint32_t *);
+int fx_z63_item51_lut3d_photo_log(const struct FxZ63PortState *, uint32_t *);
 uint32_t fx_z63_item51_desq_ratio(const struct FxZ63PortState *);
 uint32_t fx_z63_item51_blacklevel_stills(const struct FxZ63PortState *);
 uint32_t fx_z63_item51_af_overlay(const struct FxZ63PortState *);

@@ -398,6 +398,7 @@ int main(void) {{
                 "core/extension_gate/z63_extension_gate.c",
                 "adapters/fenestra/z63_fenestra_adapter.c",
                 "src/platform/z63_c201/sdk.c",
+                "src/platform/z63_c201/gyro_sidecar.c",
                 "src/platform/z63_c201/assets/font_loader.c",
                 "src/memory.c",
                 str(fixture),

@@ -13,6 +13,8 @@ void fx_z63_worker_request_stop(FxZ63ModuleWorker *);
 uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *);
 int fx_z63_worker_entered(const FxZ63ModuleWorker *);
 uint32_t fx_z63_worker_ui_receipts(const FxZ63ModuleWorker *);
+/* Milliseconds the worker spent reading, hashing and mapping its package. */
+uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *);
 int fx_z63_worker_snapshot(const FxZ63ModuleWorker *, FxZ63DebugModule *);
 int fx_z63_worker_set_runtime_enabled(FxZ63ModuleWorker *, uint32_t enabled);
 uint32_t fx_z63_worker_runtime_enabled(const FxZ63ModuleWorker *);

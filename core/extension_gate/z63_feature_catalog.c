@@ -60,14 +60,14 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_PAIRED_HDR, "paired_hdr", "camera.video.paired_exposure",
         "photo.shoot.exposure.paired_hdr", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_PHOTO, 0u, 30, 0x4909u, 0x4a09u, 0x4b09u,
         Z63_CATEGORY_PHOTO
     },
     {
         Z63_FEATURE_PHOTO_PRESETS, "photo_presets", "camera.photo.color",
         "photo.shoot.color.presets", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_PHOTO, 0u, 20, 0x490au, 0x4a0au, 0x4b0au,
         Z63_CATEGORY_PHOTO
     },
@@ -81,21 +81,21 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_R3D_NE, "r3d_ne", "camera.video.r3d_ne",
         "video.record.quality.r3d_ne", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_VIDEO, 0u, 50, 0x490cu, 0x4a0cu, 0x4b0cu,
         Z63_CATEGORY_VIDEO
     },
     {
         Z63_FEATURE_RAW_QUALITY, "raw_quality", "camera.photo.raw_quality",
         "photo.shoot.quality.raw", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_PHOTO, 0u, 10, 0x490du, 0x4a0du, 0x4b0du,
         Z63_CATEGORY_PHOTO
     },
     {
         Z63_FEATURE_VIDEO_COLOR_LUT, "video_color_lut", "camera.video.color",
         "video.record.color.log_lut", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_VIDEO, 0u, 40, 0x490eu, 0x4a0eu, 0x4b0eu,
         Z63_CATEGORY_VIDEO
     },
@@ -116,7 +116,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_WAV_SHUTTER, "wav_shutter", "camera.photo.wav_shutter",
         "shooting.custom.camera_sounds.shutter_sound", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_SYSTEM
     },
@@ -165,7 +165,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_PIXEL_SHIFT, "pixel_shift_merge", "camera.photo.pixel_shift",
         "photo.retouch.pixel_shift_merge", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_PHOTO, 0u, 40, 0x4910u, 0x4a10u, 0x4b10u,
         Z63_CATEGORY_PHOTO
     },
@@ -186,9 +186,30 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_NRAW_OPENGATE, "nraw_opengate", "camera.video.codec_nraw.opengate",
         "video.record.geometry.opengate_3_2", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_VIDEO
+    },
+    {
+        Z63_FEATURE_BLACKLEVEL, "black_level", "z63.c201.blacklevel",
+        "shooting.custom.black_level", Z63_EXT_KIND_PROVIDER,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_SHOOTING, 0x193u, 130, 0x3487u, 0u, 0x4dc0u,
+        Z63_CATEGORY_PHOTO
+    },
+    {
+        Z63_FEATURE_THERMAL_STOP, "thermal_stop", "z63.c201.thermal_stop",
+        "video.record.thermal_stop", Z63_EXT_KIND_STATUS,
+        Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_VIDEO, 0u, 0, 0u, 0u, 0u,
+        Z63_CATEGORY_VIDEO
+    },
+    {
+        Z63_FEATURE_PHOTO_ENHANCE, "photo_enhance", "z63.c201.photo_enhance",
+        "photo.shoot.enhance", Z63_EXT_KIND_PROVIDER,
+        Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_PHOTO, 0u, 0, 0u, 0u, 0u,
+        Z63_CATEGORY_PHOTO
     },
     {
         Z63_FEATURE_CARD_WRITE, "card_write", "z63.debug.bridge",

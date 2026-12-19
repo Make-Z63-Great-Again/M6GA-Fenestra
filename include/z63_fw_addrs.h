@@ -193,7 +193,11 @@
 #define Z63_VA_OS_MTX_UNLOCK       0x40D32F60ULL
 #define Z63_VA_OS_MTX_LOCK         0x40D32F74ULL
 #define Z63_VA_OS_MTX_TRYLOCK      0x40D32F98ULL
-#define Z63_IPU_POOL_MAX_BYTES     0x01220000U
+/*
+ * Stock 0x40c9a708 lays out the ten model spans through pool+0x134c000,
+ * and stock loader state 0x0e copies model 754 over the full span.
+ */
+#define Z63_IPU_POOL_MAX_BYTES     0x0134C000U
 #define Z63_IPU_POOL_LO            0x0A00000000ULL
 #define Z63_IPU_POOL_HI            0x0A20000000ULL
 

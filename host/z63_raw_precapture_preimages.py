@@ -61,6 +61,13 @@ SITES = (
     ("pc.keep", 0x40E89878, 0x9406F0E7, 0x41045C14, True),
     ("pc.restore", 0x40E89884, 0x97F7C35B, 0x40C7A5F0, True),
     ("pc.fill", 0x40E91DE0, 0x94000019, 0x40E91E44, True),
+    # UI effective-quality (0x2403) readers. The stock producer derives the
+    # i-menu/LiveView enum from the HSFC-forced combination and grade, so these
+    # four call sites are re-routed to the Port's ordinary-key mirror.
+    ("pc.qmenu_icon_read", 0x404FE6D0, 0x97FC0580, 0x403FFCD0, True),
+    ("pc.view_q_read_a", 0x404EDFCC, 0x97FC4741, 0x403FFCD0, True),
+    ("pc.view_q_read_b", 0x404EE0BC, 0x97FC4705, 0x403FFCD0, True),
+    ("pc.ui_batch_get", 0x406E8978, 0x97FFC486, 0x406D9B90, True),
 )
 
 # Function-entry replacement: the gate replays this first instruction when the

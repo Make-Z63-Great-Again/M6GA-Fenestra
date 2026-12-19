@@ -66,7 +66,7 @@ static const char *font_text(void)
     if (!(available & (1u << Z63_ASSETS_FONT)))
         return "字体服务不可用";
     if (state[Z63_ASSETS_FONT].state)
-        return "字体：ZH_CN 已激活（fid 2）";
+        return "字体：ZH_CN 已激活 (fid 2)";
     return "字体：默认 fid 2 表";
 }
 

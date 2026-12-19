@@ -1,4 +1,5 @@
 #include "pixel_shift_file.h"
+#include "save_diag.h"
 #include "fenestra_memory.h"
 
 _Static_assert(FX_Z63_NEFX_TEMP_OPEN_FLAGS == 0x301u,

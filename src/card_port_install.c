@@ -207,7 +207,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 #ifndef FX_PORT_INSTALL_TEST
     if (result == FX_OK && committing) {
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
-            if ((FX_ROUTE_SKIP >> i) & 1u) continue;
+            if (i < 64u && (((uint64_t)FX_ROUTE_SKIP >> i) & 1u)) continue;
             uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]);
             if (fx_card_boot_translation(dst & ~(uintptr_t)(FX_BOOT_PAGE - 1u), 1u) & 1u) {
                 result = FX_INTEGRITY;
@@ -219,7 +219,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     if (result == FX_OK && committing) {
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
 #ifndef FX_PORT_INSTALL_TEST
-            if ((FX_ROUTE_SKIP >> i) & 1u) continue; /* diagnostic: leave this site stock */
+            if (i < 64u && (((uint64_t)FX_ROUTE_SKIP >> i) & 1u)) continue; /* diagnostic: leave this site stock */
 #endif
             uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]);
             atomic_store_explicit((_Atomic uint32_t *)dst, branches[i], memory_order_relaxed);

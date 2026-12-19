@@ -171,7 +171,7 @@ static void publish(FxModuleManager *m) {
         char label[FX_UI_TEXT]={0};copy_text(label,e->id,sizeof(label));
         if(e->error) {
             uint32_t n=0;while(label[n])++n;
-            copy_text(label+n,e->error==FX_CAPABILITY?"（不兼容）":"（无效）",sizeof(label)-n);
+            copy_text(label+n,e->error==FX_CAPABILITY?"(不兼容)":"(无效)",sizeof(label)-n);
         }
         if(!label[0])copy_text(label," ",sizeof(label));
         int remapped=!m->rows[i].revision || memcmp(m->rows[i].id,e->id,FX_MODULE_ID_BYTES)!=0;

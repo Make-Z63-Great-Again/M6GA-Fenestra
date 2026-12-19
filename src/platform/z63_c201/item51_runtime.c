@@ -1,12 +1,39 @@
 #include "item51_runtime.h"
 #include "item51.h"
 #include "port.h"
+#include "boot_timing.h"
 #include "h265_log3g10.h"
 #include "view_assist_runtime.h"
+#include "photo_log.h"
 #include "fenestra.h"
 #include "fenestra_memory.h"
+#include "save_diag.h"
 #include "../../card_boot_native.h"
 #include <stddef.h>
+
+extern int fx_card_port_card_mounted(void);
+
+#if !defined(__aarch64__)
+__attribute__((weak)) void fx_z63_timing_begin(void) {}
+__attribute__((weak)) void fx_z63_timing_end(uint32_t slot) { (void)slot; }
+__attribute__((weak)) void fx_z63_timing_set(uint32_t slot, uint32_t ms)
+{
+    (void)slot;
+    (void)ms;
+}
+__attribute__((weak)) void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count)
+{
+    (void)worker_ms;
+    (void)count;
+}
+__attribute__((weak)) void fx_z63_bootdiag_enable(void) {}
+__attribute__((weak)) void fx_z63_bootdiag_write(const char *stage) { (void)stage; }
+__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
+{
+    (void)context;
+    return 0u;
+}
+#endif
 
 extern uint32_t fx_z63_directory_open(const char *, int32_t *);
 extern uint32_t fx_z63_directory_next(int32_t, void *);
@@ -16,11 +43,26 @@ extern uint32_t fx_z63_journal_native_write(int32_t, const void *,
                                             uint32_t, uint32_t *, void *);
 
 static const uint8_t k_lut_cfg_magic[8] = {
-    'F', 'X', 'L', 'U', 'T', '2', 0u, 0u,
+    'F', 'X', 'L', 'U', 'T', '3', 0u, 0u,
 };
 static const uint8_t k_lut_cfg_magic_v1[8] = {
     'F', 'X', 'L', 'U', 'T', '1', 0u, 0u,
 };
+static const uint8_t k_lut_cfg_magic_v2[8] = {
+    'F', 'X', 'L', 'U', 'T', '2', 0u, 0u,
+};
+
+typedef struct {
+    char magic[8];
+    uint32_t strength;
+    uint32_t route;
+    uint32_t reserved;
+    char names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_CFG_NAME_MAX];
+    uint8_t name_sha256[32];
+    uint32_t crc32;
+} LutCfgRecord;
+_Static_assert(sizeof(LutCfgRecord) == FX_Z63_LUT3D_CFG_BYTES,
+               "LUT.CFG record layout");
 
 typedef struct {
     char magic[8];
@@ -30,9 +72,9 @@ typedef struct {
     char names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_NAME_MAX];
     uint8_t name_sha256[32];
     uint32_t crc32;
-} LutCfgRecord;
-_Static_assert(sizeof(LutCfgRecord) == FX_Z63_LUT3D_CFG_BYTES,
-               "LUT.CFG record layout");
+} LutCfgRecordV2;
+_Static_assert(sizeof(LutCfgRecordV2) == FX_Z63_LUT3D_CFG_V2_BYTES,
+               "legacy FXLUT2 record layout");
 
 typedef struct {
     char magic[8];
@@ -47,9 +89,36 @@ _Static_assert(sizeof(LutCfgRecordV1) == FX_Z63_LUT3D_CFG_V1_BYTES,
                "legacy LUT.CFG record layout");
 
 static int s_lut_cfg_loading;
+static int s_lut_curve_installed;
+/* Same step codes as gate_diag_set so one debug-bridge diag line shows whether
+ * GATE.CFG and LUT.CFG fail at the same step of the shared journal path:
+ * 1 not mounted, 2 open, 3 write, 4 close, 0 ok. */
+static FxZ63SaveDiag s_lut3d_save_diag;
+
+const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void)
+{
+    return &s_lut3d_save_diag;
+}
+
+/* Last 3D LUT load/install failure, shown on the 0x7019 title row so a
+ * real-camera failure is visible instead of silently falling back to Off. */
+static int s_lut3d_error;
+
+int fx_z63_lut3d_error(void)
+{
+    return s_lut3d_error;
+}
+
+static void lut3d_set_error(int err)
+{
+    s_lut3d_error = err;
+}
 
 static int lut3d_record_refresh(FxZ63PortState *port);
-static int lut_cfg_name_valid(const char *name, size_t *out_len);
+static int lut_cfg_name_valid(const char *name, size_t max, size_t *out_len);
+static int lut3d_file_path(const FxZ63PortState *port, uint32_t index,
+                           char path[FX_Z63_LUT3D_PATH_MAX]);
+static const char *lut3d_log_prefix(uint32_t log);
 
 static size_t text_len(const char *s)
 {
@@ -80,22 +149,23 @@ static uint32_t lut_cfg_crc32(const void *data, size_t bytes)
 
 static int lut_cfg_build_record(
     LutCfgRecord *rec,
-    const char names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_NAME_MAX],
-    uint32_t strength, uint32_t route, uint32_t kind_mask)
+    const char names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_CFG_NAME_MAX],
+    uint32_t strength, uint32_t route, uint32_t flags)
 {
-    if (!rec || !names || (kind_mask & ~UINT32_C(0x7)) != 0u ||
+    /* reserved: bits 0-2 = per-log curve kind, bit 3 = photo N-Log. */
+    if (!rec || !names || (flags & ~UINT32_C(0xf)) != 0u ||
         route >= FX_Z63_VA_MODE_COUNT)
         return -1;
     for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++) {
         size_t len = 0u;
-        if (!lut_cfg_name_valid(names[log], &len))
+        if (!lut_cfg_name_valid(names[log], FX_Z63_LUT3D_CFG_NAME_MAX, &len))
             return -1;
     }
     memset(rec, 0, sizeof(*rec));
     memcpy(rec->magic, k_lut_cfg_magic, sizeof(rec->magic));
     rec->strength = strength;
     rec->route = route;
-    rec->reserved = kind_mask;
+    rec->reserved = flags;
     memcpy(rec->names, names,
            sizeof(rec->names));
     fx_sha256(rec->names, sizeof(rec->names), rec->name_sha256);
@@ -107,26 +177,13 @@ static int lut_cfg_write_record(const LutCfgRecord *rec)
 {
     if (!rec)
         return -1;
-    int32_t fd = fx_z63_journal_native_open(FX_Z63_LUT3D_CFG_PATH, 0x301u, 0u);
-    if (fd < 0)
+    if (fx_card_port_card_mounted() == 0) {
+        s_lut3d_save_diag.step = 1u;
+        s_lut3d_save_diag.rc = 0u;
         return -1;
-    uint32_t written = 0u;
-    uint32_t rc = fx_z63_journal_native_write(fd, rec,
-                                              (uint32_t)sizeof(*rec),
-                                              &written, 0);
-    (void)fx_card_boot_close(0, fd);
-    return (rc == 0u && written == sizeof(*rec)) ? 0 : -1;
-}
-
-static int lut_cfg_write_off(void)
-{
-    LutCfgRecord rec;
-    char names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_NAME_MAX];
-    memset(names, 0, sizeof(names));
-    if (lut_cfg_build_record(&rec, names, FX_Z63_LUT3D_STRENGTH_DEFAULT,
-                             FX_Z63_LUT3D_ROUTE_DEFAULT, 0u) != 0)
-        return -1;
-    return lut_cfg_write_record(&rec);
+    }
+    return fx_z63_cfg_store(FX_Z63_LUT3D_CFG_PATH, rec, (uint32_t)sizeof(*rec),
+                            &s_lut3d_save_diag);
 }
 
 static int lut3d_name_suffix_ok(const char *name, size_t len)
@@ -138,21 +195,21 @@ static int lut3d_name_suffix_ok(const char *name, size_t len)
     return memcmp(name + len - 4u, ".cub", 4u) == 0;
 }
 
-static int lut_cfg_name_valid(const char *name, size_t *out_len)
+static int lut_cfg_name_valid(const char *name, size_t max, size_t *out_len)
 {
     if (!name || !out_len)
         return 0;
     size_t len = 0u;
-    while (len < FX_Z63_LUT3D_NAME_MAX && name[len]) {
+    while (len < max && name[len]) {
         unsigned char ch = (unsigned char)name[len];
         if (ch < 0x20u || ch > 0x7eu || ch == '\\' || ch == '/' || ch == ':' ||
             (ch >= 'A' && ch <= 'Z'))
             return 0;
         len++;
     }
-    if (len >= FX_Z63_LUT3D_NAME_MAX)
+    if (len >= max)
         return 0;
-    for (size_t i = len; i < FX_Z63_LUT3D_NAME_MAX; i++)
+    for (size_t i = len; i < max; i++)
         if (name[i] != '\0')
             return 0;
     if (len > 0u && !lut3d_name_suffix_ok(name, len))
@@ -203,7 +260,7 @@ static int lut_cfg_read_record(LutCfgRecord *rec, int *legacy)
              old.strength != FX_Z63_LUT3D_STRENGTH_50 &&
              old.strength != FX_Z63_LUT3D_STRENGTH_25) ||
             old.crc32 != lut_cfg_crc32(&old, offsetof(LutCfgRecordV1, crc32)) ||
-            !lut_cfg_name_valid(old.name, &name_len))
+            !lut_cfg_name_valid(old.name, FX_Z63_LUT3D_NAME_MAX, &name_len))
             return -1;
         fx_sha256(old.name, name_len, digest);
         if (memcmp(digest, old.name_sha256, sizeof(digest)) != 0)
@@ -217,6 +274,33 @@ static int lut_cfg_read_record(LutCfgRecord *rec, int *legacy)
         *legacy = 1;
         return 1;
     }
+    if (total == FX_Z63_LUT3D_CFG_V2_BYTES &&
+        memcmp(raw, k_lut_cfg_magic_v2, 8u) == 0) {
+        LutCfgRecordV2 old;
+        memcpy(&old, raw, sizeof(old));
+        uint8_t digest[32];
+        if ((old.reserved & ~UINT32_C(0x7)) != 0u ||
+            old.route >= FX_Z63_VA_MODE_COUNT ||
+            old.crc32 != lut_cfg_crc32(&old, offsetof(LutCfgRecordV2, crc32)))
+            return -1;
+        for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++) {
+            size_t len = 0u;
+            if (!lut_cfg_name_valid(old.names[log], FX_Z63_LUT3D_NAME_MAX, &len))
+                return -1;
+        }
+        fx_sha256(old.names, sizeof(old.names), digest);
+        if (memcmp(digest, old.name_sha256, sizeof(digest)) != 0)
+            return -1;
+        memset(rec, 0, sizeof(*rec));
+        memcpy(rec->magic, k_lut_cfg_magic, sizeof(rec->magic));
+        rec->strength = old.strength;
+        rec->route = old.route;
+        rec->reserved = old.reserved;
+        for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++)
+            memcpy(rec->names[log], old.names[log], FX_Z63_LUT3D_NAME_MAX);
+        *legacy = 2;
+        return 1;
+    }
     if (total != FX_Z63_LUT3D_CFG_BYTES)
         return -1;
     memcpy(rec, raw, sizeof(*rec));
@@ -225,6 +309,10 @@ static int lut_cfg_read_record(LutCfgRecord *rec, int *legacy)
 
 static int lut_cfg_fail_closed(FxZ63PortState *port)
 {
+    /* Report the cause on the menu row; never overwrite the owner's saved
+     * selection with a silent Off record. */
+    lut3d_set_error(fx_z63_lut3d_error() ? fx_z63_lut3d_error()
+                                        : FX_Z63_LUT3D_ERR_IO);
     fx_z63_lut3d_clear();
     if (port) {
         atomic_store_explicit(&port->item51.lut3d_slot, FX_Z63_LUT3D_OFF,
@@ -240,13 +328,14 @@ static int lut_cfg_fail_closed(FxZ63PortState *port)
                               FX_Z63_LUT3D_STRENGTH_DEFAULT, memory_order_release);
         atomic_store_explicit(&port->item51.lut3d_route,
                               FX_Z63_LUT3D_ROUTE_DEFAULT, memory_order_release);
+        atomic_store_explicit(&port->item51.lut3d_photo_log, 0u,
+                              memory_order_release);
         z63_assets_backend_t *backend = fx_z63_assets_backend(port);
         if (backend)
             (void)z63_log_type_restore_custom_io(&backend->log,
                                                  Z63_LOG_TYPE_NLOG);
     }
     fx_z63_view_assist_lut_invalidate();
-    (void)lut_cfg_write_off();
     return -1;
 }
 
@@ -258,22 +347,35 @@ int fx_z63_lut3d_config_save(FxZ63PortState *port)
     uint32_t route = FX_Z63_LUT3D_ROUTE_DEFAULT;
     (void)fx_z63_item51_lut3d_strength(port, &strength);
     (void)fx_z63_item51_lut3d_route(port, &route);
-    char names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_NAME_MAX];
+    char names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_CFG_NAME_MAX];
     memset(names, 0, sizeof(names));
     for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++) {
+        uint32_t fcount = fx_z63_lut3d_file_count(port);
+        uint32_t fidx = atomic_load_explicit(&port->item51.lut3d_file_idx[log],
+                                             memory_order_acquire);
+        if (fidx < fcount) {
+            const char *fname = port->item51.lut3d_file_name[fidx];
+            size_t flen = text_len(fname);
+            if (flen > 0u && flen < FX_Z63_LUT3D_CFG_NAME_MAX)
+                memcpy(names[log], fname, flen + 1u);
+            continue;
+        }
         uint32_t slot = FX_Z63_LUT3D_OFF;
         if (fx_z63_item51_lut3d_slot_for_log(port, log, &slot) &&
             slot < FX_Z63_LUT3D_SLOTS) {
             const char *name = fx_z63_lut3d_slot_name(port, slot);
             size_t len = text_len(name);
-            if (len < FX_Z63_LUT3D_NAME_MAX)
+            if (len < FX_Z63_LUT3D_CFG_NAME_MAX)
                 memcpy(names[log], name, len + 1u);
         }
     }
     uint32_t kinds = atomic_load_explicit(&port->item51.lut3d_kind_mask,
                                           memory_order_acquire);
+    uint32_t photo_log = 0u;
+    (void)fx_z63_item51_lut3d_photo_log(port, &photo_log);
     LutCfgRecord rec;
-    if (lut_cfg_build_record(&rec, names, strength, route, kinds) != 0)
+    if (lut_cfg_build_record(&rec, names, strength, route,
+                             kinds | (photo_log << 3)) != 0)
         return -1;
     return lut_cfg_write_record(&rec);
 }
@@ -284,6 +386,7 @@ int fx_z63_lut3d_config_boot(FxZ63PortState *port)
         return -1;
     if (!fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D))
         return 0;
+    fx_z63_timing_begin();
     LutCfgRecord rec;
     int legacy = 0;
     int got = lut_cfg_read_record(&rec, &legacy);
@@ -292,21 +395,27 @@ int fx_z63_lut3d_config_boot(FxZ63PortState *port)
     if (got < 0)
         return lut_cfg_fail_closed(port);
     if (legacy) {
-        uint32_t current_log = FX_Z63_LOG_NLOG;
-        (void)fx_z63_item51_log_type(port, &current_log);
-        if (current_log >= FX_Z63_LOG_COUNT)
-            current_log = FX_Z63_LOG_NLOG;
         LutCfgRecord migrated;
-        char names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_NAME_MAX];
+        char names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_CFG_NAME_MAX];
         memset(names, 0, sizeof(names));
-        memcpy(names[current_log], rec.names[0], FX_Z63_LUT3D_NAME_MAX);
-        if (lut_cfg_build_record(&migrated, names, rec.strength, rec.route, 0u) != 0 ||
+        if (legacy == 1) {
+            /* FXLUT1 held one name; it belongs to the Log selected at boot. */
+            uint32_t current_log = FX_Z63_LOG_NLOG;
+            (void)fx_z63_item51_log_type(port, &current_log);
+            if (current_log >= FX_Z63_LOG_COUNT)
+                current_log = FX_Z63_LOG_NLOG;
+            memcpy(names[current_log], rec.names[0], FX_Z63_LUT3D_NAME_MAX);
+        } else {
+            memcpy(names, rec.names, sizeof(names));
+        }
+        if (lut_cfg_build_record(&migrated, names, rec.strength, rec.route,
+                                 rec.reserved) != 0 ||
             lut_cfg_write_record(&migrated) != 0)
             return lut_cfg_fail_closed(port);
         rec = migrated;
     }
     if (memcmp(rec.magic, k_lut_cfg_magic, sizeof(rec.magic)) != 0 ||
-        (rec.reserved & ~UINT32_C(0x7)) != 0u ||
+        (rec.reserved & ~UINT32_C(0xf)) != 0u ||
         (rec.strength != FX_Z63_LUT3D_STRENGTH_100 &&
          rec.strength != FX_Z63_LUT3D_STRENGTH_75 &&
          rec.strength != FX_Z63_LUT3D_STRENGTH_50 &&
@@ -317,20 +426,23 @@ int fx_z63_lut3d_config_boot(FxZ63PortState *port)
     uint8_t digest[32];
     for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++) {
         size_t len = 0u;
-        if (!lut_cfg_name_valid(rec.names[log], &len))
+        if (!lut_cfg_name_valid(rec.names[log], FX_Z63_LUT3D_CFG_NAME_MAX, &len))
             return lut_cfg_fail_closed(port);
     }
     fx_sha256(rec.names, sizeof(rec.names), digest);
     if (memcmp(digest, rec.name_sha256, sizeof(digest)) != 0)
         return lut_cfg_fail_closed(port);
+    fx_z63_timing_end(FX_T_LUT_CFG);
 
     s_lut_cfg_loading = 1;
     atomic_store_explicit(&port->item51.lut3d_strength, rec.strength,
                           memory_order_release);
     atomic_store_explicit(&port->item51.lut3d_route, rec.route,
                           memory_order_release);
-    atomic_store_explicit(&port->item51.lut3d_kind_mask, rec.reserved,
+    atomic_store_explicit(&port->item51.lut3d_kind_mask, rec.reserved & UINT32_C(0x7),
                           memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_photo_log,
+                          (rec.reserved >> 3) & 1u, memory_order_release);
     int have_name = 0;
     for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++)
         if (rec.names[log][0] != '\0')
@@ -341,9 +453,19 @@ int fx_z63_lut3d_config_boot(FxZ63PortState *port)
     }
     uint32_t count = atomic_load_explicit(&port->item51.lut3d_name_count,
                                           memory_order_acquire);
+    uint32_t fcount = fx_z63_lut3d_file_count(port);
+    uint32_t matched_file[FX_Z63_LOG_COUNT];
     for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++) {
         uint32_t slot = FX_Z63_LUT3D_OFF;
+        uint32_t fidx = FX_Z63_LUT3D_FILE_OFF;
         if (rec.names[log][0] != '\0') {
+            for (uint32_t i = 0u; i < fcount; i++) {
+                if (text_cmp(fx_z63_lut3d_file_name(port, i),
+                             rec.names[log]) == 0) {
+                    fidx = i;
+                    break;
+                }
+            }
             for (uint32_t i = 0u; i < FX_Z63_LUT3D_SLOTS && i < count; i++) {
                 if (text_cmp(fx_z63_lut3d_slot_name(port, i),
                              rec.names[log]) == 0) {
@@ -351,11 +473,16 @@ int fx_z63_lut3d_config_boot(FxZ63PortState *port)
                     break;
                 }
             }
-            if (slot == FX_Z63_LUT3D_OFF) {
+            if (fidx == FX_Z63_LUT3D_FILE_OFF && slot == FX_Z63_LUT3D_OFF) {
                 s_lut_cfg_loading = 0;
                 return lut_cfg_fail_closed(port);
             }
+            if (slot == FX_Z63_LUT3D_OFF)
+                slot = 0u;
         }
+        matched_file[log] = fidx;
+        atomic_store_explicit(&port->item51.lut3d_file_idx[log], fidx,
+                              memory_order_release);
         atomic_store_explicit(&port->item51.lut3d_slots[log], slot,
                               memory_order_release);
     }
@@ -363,12 +490,30 @@ int fx_z63_lut3d_config_boot(FxZ63PortState *port)
     (void)fx_z63_item51_log_type(port, &current_log);
     if (current_log >= FX_Z63_LOG_COUNT)
         current_log = FX_Z63_LOG_NLOG;
-    uint32_t slot = atomic_load_explicit(&port->item51.lut3d_slots[current_log],
-                                         memory_order_acquire);
-    int rc = fx_z63_lut3d_apply(port, slot);
+    int rc = 0;
+    if (matched_file[current_log] < fcount) {
+        rc = fx_z63_lut3d_apply_file(port, matched_file[current_log]);
+    } else {
+        uint32_t slot = atomic_load_explicit(&port->item51.lut3d_slots[current_log],
+                                             memory_order_acquire);
+        rc = fx_z63_lut3d_apply(port, slot);
+    }
     s_lut_cfg_loading = 0;
+    if (fx_z63_lut3d_error() == FX_Z63_LUT3D_ERR_INPUT) {
+        /* The saved cube targets another input log; keep it selected and show
+         * the reason instead of wiping the owner's record. */
+        fx_z63_lut3d_clear();
+        fx_z63_view_assist_lut_invalidate();
+        return 0;
+    }
     if (rc != 0)
         return lut_cfg_fail_closed(port);
+    if (((rec.reserved >> 3) & 1u) != 0u &&
+        fx_z63_lut3d_apply_photo_log(port, 1u) != 0) {
+        atomic_store_explicit(&port->item51.lut3d_photo_log, 0u,
+                              memory_order_release);
+        (void)fx_z63_lut3d_config_save(port);
+    }
     return 0;
 }
 
@@ -395,12 +540,17 @@ static int lut3d_path(FxZ63PortState *port, uint32_t slot, char path[FX_Z63_LUT3
     uint32_t count = atomic_load_explicit(&port->item51.lut3d_name_count,
                                           memory_order_acquire);
     const char *name = slot < count ? port->item51.lut3d_name[slot] : "";
-    size_t plen = sizeof(FX_Z63_LUT3D_PREFIX) - 1u;
+    uint32_t log = 0u;
+    (void)fx_z63_item51_log_type(port, &log);
+    if (log >= FX_Z63_LOG_COUNT)
+        log = FX_Z63_LOG_NLOG;
+    const char *prefix = lut3d_log_prefix(log);
+    size_t plen = text_len(prefix);
     size_t nlen = text_len(name);
     if (slot >= FX_Z63_LUT3D_SLOTS || nlen == 0u ||
         plen + nlen >= FX_Z63_LUT3D_PATH_MAX)
         return -1;
-    memcpy(path, FX_Z63_LUT3D_PREFIX, plen);
+    memcpy(path, prefix, plen);
     memcpy(path + plen, name, nlen + 1u);
     return 0;
 }
@@ -412,6 +562,19 @@ static int lut3d_load_for_log(FxZ63PortState *port, uint32_t log)
         fx_z63_lut3d_clear();
         return 0;
     }
+    char path[FX_Z63_LUT3D_PATH_MAX];
+    if (log < FX_Z63_LOG_COUNT) {
+        uint32_t fidx = atomic_load_explicit(&port->item51.lut3d_file_idx[log],
+                                             memory_order_acquire);
+        if (fidx < fx_z63_lut3d_file_count(port)) {
+            if (lut3d_file_path(port, fidx, path) != 0 ||
+                fx_z63_lut3d_load_card(path) != 0) {
+                fx_z63_lut3d_clear();
+                return -1;
+            }
+            return 1;
+        }
+    }
     uint32_t slot = FX_Z63_LUT3D_OFF;
     if (!fx_z63_item51_lut3d_slot_for_log(port, log, &slot))
         return -1;
@@ -419,7 +582,6 @@ static int lut3d_load_for_log(FxZ63PortState *port, uint32_t log)
         fx_z63_lut3d_clear();
         return 0;
     }
-    char path[FX_Z63_LUT3D_PATH_MAX];
     if (lut3d_path(port, slot, path) != 0 ||
         fx_z63_lut3d_load_card(path) != 0) {
         fx_z63_lut3d_clear();
@@ -432,8 +594,12 @@ static int lut3d_sync_native(FxZ63PortState *port, uint32_t mode)
 {
     if (!fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_VIEW_ASSIST))
         return 0;
+    /* Burn-only keeps the user's monitor setting; only a monitor route needs
+     * View Assist On so the custom table reaches the display path. */
+    if (!route_is_monitor(mode))
+        return 0;
     return fx_z63_item51_apply_view_assist(
-        port, route_is_monitor(mode) ? FX_Z63_VIEW_ASSIST_ON : FX_Z63_VIEW_ASSIST_OFF);
+        port, FX_Z63_VIEW_ASSIST_ON);
 }
 
 static int lut3d_restore_log_backend(FxZ63PortState *port,
@@ -445,10 +611,15 @@ static int lut3d_restore_log_backend(FxZ63PortState *port,
     if (had_lut_curve && loaded > 0 && fx_z63_lut3d_active()) {
         uint16_t curve[229];
         if (fx_z63_lut3d_resample_curve229_q15(strength, curve) &&
-            z63_log_type_apply_custom_curve_io(&backend->log, curve) == 0)
+            z63_log_type_apply_custom_curve_io(&backend->log, curve) == 0) {
+            s_lut_curve_installed = 1;
             return 0;
+        }
     }
-    return z63_log_type_restore_custom_io(&backend->log, log);
+    int rc = z63_log_type_restore_custom_io(&backend->log, log);
+    if (rc == 0)
+        s_lut_curve_installed = 0;
+    return rc;
 }
 
 static int lut3d_record_refresh(FxZ63PortState *port)
@@ -473,9 +644,17 @@ static int lut3d_record_refresh(FxZ63PortState *port)
         uint16_t curve[229];
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve))
             return -1;
-        return z63_log_type_apply_custom_curve_io(&backend->log, curve);
+        int rc = z63_log_type_apply_custom_curve_io(&backend->log, curve);
+        if (rc == 0)
+            s_lut_curve_installed = 1;
+        return rc;
     }
-    return z63_log_type_restore_custom_io(&backend->log, type);
+    if (!s_lut_curve_installed)
+        return 0;
+    int rc = z63_log_type_restore_custom_io(&backend->log, type);
+    if (rc == 0)
+        s_lut_curve_installed = 0;
+    return rc;
 }
 
 int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
@@ -512,6 +691,8 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
                                         had_lut_curve);
         return -1;
     }
+    if (!lut_curve)
+        s_lut_curve_installed = 0;
     if (lut_curve) {
         uint16_t curve[229];
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
@@ -520,6 +701,7 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
                                             had_lut_curve);
             return -1;
         }
+        s_lut_curve_installed = 1;
     }
     if (!fx_z63_item51_select_log_type(port, type)) {
         (void)lut3d_restore_log_backend(port, backend, old_log, strength,
@@ -545,6 +727,7 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
         return -1;
     if (z63_log_type_apply_io(&backend->log, Z63_LOG_TYPE_NLOG) != 0)
         return -1;
+    s_lut_curve_installed = 0;
     uint32_t route = FX_Z63_LUT3D_ROUTE_DUAL;
     uint32_t strength = FX_Z63_LUT3D_STRENGTH_100;
     (void)fx_z63_item51_lut3d_route(port, &route);
@@ -555,6 +738,7 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
             z63_log_type_apply_custom_curve_io(&backend->log, curve) != 0)
             return -1;
+        s_lut_curve_installed = 1;
     }
     fx_z63_view_assist_lut_invalidate();
     return 0;
@@ -562,60 +746,93 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
 
 static int scan_name_ok(const char *name, uint32_t len)
 {
-    if (len < 5u || len >= FX_Z63_LUT3D_NAME_MAX)
+    if (len < 5u || len >= FX_Z63_LUT3D_FILE_NAME_MAX || name[0] == '.')
         return 0;
     return lut3d_name_suffix_ok(name, len);
 }
 
-int fx_z63_lut3d_scan(FxZ63PortState *port)
+/* Folder of the Log being shot; a cube is listed and read only from there. */
+static const char *lut3d_log_dir(uint32_t log)
 {
-    if (!port)
+    if (log == FX_Z63_LOG_SLOG3)
+        return FX_Z63_LUT3D_SLOG3_DIR;
+    if (log == FX_Z63_LOG_LOG3G10)
+        return FX_Z63_LUT3D_LOG3G10_DIR;
+    return FX_Z63_LUT3D_NLOG_DIR;
+}
+
+static const char *lut3d_log_prefix(uint32_t log)
+{
+    if (log == FX_Z63_LOG_SLOG3)
+        return FX_Z63_LUT3D_SLOG3_PREFIX;
+    if (log == FX_Z63_LOG_LOG3G10)
+        return FX_Z63_LUT3D_LOG3G10_PREFIX;
+    return FX_Z63_LUT3D_NLOG_PREFIX;
+}
+
+static int lut3d_file_path(const FxZ63PortState *port, uint32_t index,
+                           char path[FX_Z63_LUT3D_PATH_MAX])
+{
+    uint32_t count = atomic_load_explicit(&port->item51.lut3d_file_count,
+                                          memory_order_acquire);
+    if (index >= count || index >= FX_Z63_LUT3D_MAX_FILES)
         return -1;
-    uint32_t prev_slots[FX_Z63_LOG_COUNT];
-    char prev_names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_NAME_MAX];
-    memset(prev_names, 0, sizeof(prev_names));
-    uint32_t current_log = 0u;
-    (void)fx_z63_item51_log_type(port, &current_log);
-    if (current_log >= FX_Z63_LOG_COUNT)
-        current_log = FX_Z63_LOG_NLOG;
-    int had_selection = 0;
-    for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++) {
-        uint32_t slot = FX_Z63_LUT3D_OFF;
-        (void)fx_z63_item51_lut3d_slot_for_log(port, log, &slot);
-        prev_slots[log] = slot;
-        if (slot < FX_Z63_LUT3D_SLOTS) {
-            memcpy(prev_names[log], port->item51.lut3d_name[slot],
-                   FX_Z63_LUT3D_NAME_MAX);
-            if (log == current_log)
-                had_selection = 1;
-        }
+    uint32_t log = 0u;
+    (void)fx_z63_item51_log_type(port, &log);
+    if (log >= FX_Z63_LOG_COUNT)
+        log = FX_Z63_LOG_NLOG;
+    const char *prefix = lut3d_log_prefix(log);
+    const char *name = port->item51.lut3d_file_name[index];
+    size_t plen = text_len(prefix);
+    size_t nlen = text_len(name);
+    if (nlen == 0u || plen + nlen >= FX_Z63_LUT3D_PATH_MAX)
+        return -1;
+    memcpy(path, prefix, plen);
+    memcpy(path + plen, name, nlen + 1u);
+    return 0;
+}
+
+static void lut3d_scan_insert(FxZ63PortState *port, uint32_t *found,
+                              uint32_t src, const char *name, uint32_t len)
+{
+    uint32_t pos = 0u;
+    if (*found < FX_Z63_LUT3D_MAX_FILES) {
+        pos = (*found)++;
+    } else {
+        uint32_t last = FX_Z63_LUT3D_MAX_FILES - 1u;
+        if (text_cmp(name, port->item51.lut3d_file_name[last]) >= 0)
+            return;
+        pos = last;
     }
-    atomic_store_explicit(&port->item51.lut3d_name_count, 0u, memory_order_release);
-    for (uint32_t i = 0u; i < FX_Z63_LUT3D_SLOTS; i++)
-        port->item51.lut3d_name[i][0] = '\0';
+    while (pos > 0u) {
+        if (text_cmp(name, port->item51.lut3d_file_name[pos - 1u]) >= 0)
+            break;
+        memcpy(port->item51.lut3d_file_name[pos],
+               port->item51.lut3d_file_name[pos - 1u],
+               FX_Z63_LUT3D_FILE_NAME_MAX);
+        pos--;
+    }
+    port->item51.lut3d_file_src[pos] = (uint8_t)src;
+    memcpy(port->item51.lut3d_file_name[pos], name, len + 1u);
+}
+
+static void lut3d_scan_dir(FxZ63PortState *port, const char *dir,
+                           uint32_t src, uint32_t *found)
+{
     int32_t fd = -1;
-    if (fx_z63_directory_open(FX_Z63_LUT3D_DIR, &fd) != 0u || fd < 0) {
-        if (had_selection)
-            (void)fx_z63_lut3d_restore(port);
-        for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++)
-            atomic_store_explicit(&port->item51.lut3d_slots[log],
-                                  FX_Z63_LUT3D_OFF, memory_order_release);
-        return 0;
-    }
-    uint32_t found = 0u;
-    for (uint32_t entries = 0u; entries < 64u; entries++) {
+    if (fx_z63_directory_open(dir, &fd) != 0u || fd < 0)
+        return;
+    for (uint32_t entries = 0u; entries < 128u; entries++) {
         uint8_t raw[0x220] __attribute__((aligned(8)));
         memset(raw, 0, sizeof(raw));
         uint32_t status = fx_z63_directory_next(fd, raw);
-        if (status == UINT32_C(0x80000030))
-            break;
-        if (status != 0u)
+        if (status == UINT32_C(0x80000030) || status != 0u)
             break;
         if ((raw[0x20e] & 0x10u) != 0u)
             continue;
         int long_name = raw[14] != 0u || raw[15] != 0u;
-        uint32_t limit = long_name ? FX_Z63_LUT3D_NAME_MAX : 13u;
-        char name[FX_Z63_LUT3D_NAME_MAX];
+        uint32_t limit = long_name ? FX_Z63_LUT3D_FILE_NAME_MAX : 13u;
+        char name[FX_Z63_LUT3D_FILE_NAME_MAX];
         uint32_t len = 0u;
         int terminated = 0;
         for (uint32_t i = 0u; i < limit; i++) {
@@ -637,41 +854,248 @@ int fx_z63_lut3d_scan(FxZ63PortState *port)
         name[len] = '\0';
         if (!scan_name_ok(name, len))
             continue;
-        uint32_t pos;
-        if (found < FX_Z63_LUT3D_SLOTS) {
-            pos = found++;
-        } else if (text_cmp(name, port->item51.lut3d_name[FX_Z63_LUT3D_SLOTS - 1u]) < 0) {
-            pos = FX_Z63_LUT3D_SLOTS - 1u;
-        } else {
-            continue;
-        }
-        while (pos > 0u &&
-               text_cmp(name, port->item51.lut3d_name[pos - 1u]) < 0) {
-            memcpy(port->item51.lut3d_name[pos],
-                   port->item51.lut3d_name[pos - 1u], FX_Z63_LUT3D_NAME_MAX);
-            pos--;
-        }
-        memcpy(port->item51.lut3d_name[pos], name, len + 1u);
+        lut3d_scan_insert(port, found, src, name, len);
     }
     (void)fx_z63_directory_close(fd);
-    atomic_store_explicit(&port->item51.lut3d_name_count, found, memory_order_release);
+}
+
+int fx_z63_lut3d_scan(FxZ63PortState *port)
+{
+    if (!port)
+        return -1;
+    fx_z63_timing_begin();
+    uint32_t prev_slots[FX_Z63_LOG_COUNT];
+    char prev_names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_NAME_MAX];
+    uint32_t prev_file_idx[FX_Z63_LOG_COUNT];
+    char prev_file_names[FX_Z63_LOG_COUNT][FX_Z63_LUT3D_FILE_NAME_MAX];
+    memset(prev_names, 0, sizeof(prev_names));
+    memset(prev_file_names, 0, sizeof(prev_file_names));
+    uint32_t current_log = 0u;
+    (void)fx_z63_item51_log_type(port, &current_log);
+    if (current_log >= FX_Z63_LOG_COUNT)
+        current_log = FX_Z63_LOG_NLOG;
+    int had_selection = 0;
+    for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++) {
+        uint32_t slot = FX_Z63_LUT3D_OFF;
+        (void)fx_z63_item51_lut3d_slot_for_log(port, log, &slot);
+        prev_slots[log] = slot;
+        if (slot < FX_Z63_LUT3D_SLOTS) {
+            memcpy(prev_names[log], port->item51.lut3d_name[slot],
+                   FX_Z63_LUT3D_NAME_MAX);
+            if (log == current_log)
+                had_selection = 1;
+        }
+        uint32_t fidx = atomic_load_explicit(&port->item51.lut3d_file_idx[log],
+                                             memory_order_acquire);
+        prev_file_idx[log] = fidx;
+        if (fidx < FX_Z63_LUT3D_MAX_FILES) {
+            memcpy(prev_file_names[log], port->item51.lut3d_file_name[fidx],
+                   FX_Z63_LUT3D_FILE_NAME_MAX);
+            if (log == current_log)
+                had_selection = 1;
+        }
+    }
+    atomic_store_explicit(&port->item51.lut3d_name_count, 0u, memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_file_count, 0u, memory_order_release);
+    for (uint32_t i = 0u; i < FX_Z63_LUT3D_SLOTS; i++)
+        port->item51.lut3d_name[i][0] = '\0';
+    for (uint32_t i = 0u; i < FX_Z63_LUT3D_MAX_FILES; i++) {
+        port->item51.lut3d_file_src[i] = 0u;
+        port->item51.lut3d_file_name[i][0] = '\0';
+    }
+    uint32_t found = 0u;
+    /* Only the folder of the Log being shot; files keep name order. */
+    lut3d_scan_dir(port, lut3d_log_dir(current_log), FX_Z63_LUT3D_SRC_USER, &found);
+    if (found == 0u) {
+        if (had_selection)
+            (void)fx_z63_lut3d_restore(port);
+        fx_z63_timing_end(FX_T_LUT_SCAN);
+        for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++) {
+            atomic_store_explicit(&port->item51.lut3d_slots[log],
+                                  FX_Z63_LUT3D_OFF, memory_order_release);
+            atomic_store_explicit(&port->item51.lut3d_file_idx[log],
+                                  FX_Z63_LUT3D_FILE_OFF, memory_order_release);
+        }
+        atomic_store_explicit(&port->item51.lut3d_page, 0u, memory_order_release);
+        lut3d_set_error(FX_Z63_LUT3D_ERR_INPUT);
+        return 0;
+    }
+    if (fx_z63_lut3d_error() == FX_Z63_LUT3D_ERR_INPUT)
+        lut3d_set_error(0);
+    lut3d_set_error(0);
+    atomic_store_explicit(&port->item51.lut3d_file_count, found, memory_order_release);
+    uint32_t short_count = 0u;
+    for (uint32_t i = 0u; i < found && short_count < FX_Z63_LUT3D_SLOTS; i++) {
+        size_t nlen = text_len(port->item51.lut3d_file_name[i]);
+        if (nlen > 0u && nlen < FX_Z63_LUT3D_NAME_MAX) {
+            memcpy(port->item51.lut3d_name[short_count],
+                   port->item51.lut3d_file_name[i], nlen + 1u);
+            short_count++;
+        }
+    }
+    atomic_store_explicit(&port->item51.lut3d_name_count, short_count, memory_order_release);
+    uint32_t pages = (found + FX_Z63_LUT3D_PAGE_SLOTS - 1u) / FX_Z63_LUT3D_PAGE_SLOTS;
+    uint32_t cur_page = atomic_load_explicit(&port->item51.lut3d_page, memory_order_acquire);
+    if (cur_page >= pages)
+        atomic_store_explicit(&port->item51.lut3d_page, 0u, memory_order_release);
     int current_changed = 0;
     for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++) {
         uint32_t slot = prev_slots[log];
-        if (slot >= FX_Z63_LUT3D_SLOTS)
-            continue;
-        int changed = slot >= found ||
-            text_cmp(prev_names[log], port->item51.lut3d_name[slot]) != 0;
-        if (changed) {
-            atomic_store_explicit(&port->item51.lut3d_slots[log],
-                                  FX_Z63_LUT3D_OFF, memory_order_release);
-            if (log == current_log)
-                current_changed = 1;
+        if (slot < FX_Z63_LUT3D_SLOTS) {
+            int changed = slot >= short_count ||
+                text_cmp(prev_names[log], port->item51.lut3d_name[slot]) != 0;
+            if (changed) {
+                atomic_store_explicit(&port->item51.lut3d_slots[log],
+                                      FX_Z63_LUT3D_OFF, memory_order_release);
+                if (log == current_log)
+                    current_changed = 1;
+            }
+        }
+        uint32_t fidx = prev_file_idx[log];
+        if (fidx < FX_Z63_LUT3D_MAX_FILES) {
+            int changed = fidx >= found ||
+                text_cmp(prev_file_names[log], port->item51.lut3d_file_name[fidx]) != 0;
+            if (changed) {
+                atomic_store_explicit(&port->item51.lut3d_file_idx[log],
+                                      FX_Z63_LUT3D_FILE_OFF, memory_order_release);
+                if (log == current_log)
+                    current_changed = 1;
+            }
         }
     }
     if (had_selection && current_changed)
         (void)fx_z63_lut3d_restore(port);
+    fx_z63_timing_end(FX_T_LUT_SCAN);
     return (int)found;
+}
+
+uint32_t fx_z63_lut3d_file_count(const FxZ63PortState *port)
+{
+    if (!port)
+        return 0u;
+    return atomic_load_explicit(&port->item51.lut3d_file_count, memory_order_acquire);
+}
+
+uint32_t fx_z63_lut3d_file_selected(const FxZ63PortState *port)
+{
+    if (!port)
+        return FX_Z63_LUT3D_FILE_OFF;
+    uint32_t log = 0u;
+    (void)fx_z63_item51_log_type(port, &log);
+    if (log >= FX_Z63_LOG_COUNT)
+        log = FX_Z63_LOG_NLOG;
+    return atomic_load_explicit(&port->item51.lut3d_file_idx[log], memory_order_acquire);
+}
+
+uint32_t fx_z63_lut3d_file_src(const FxZ63PortState *port, uint32_t index)
+{
+    if (!port || index >= fx_z63_lut3d_file_count(port))
+        return FX_Z63_LUT3D_SRC_USER;
+    return port->item51.lut3d_file_src[index];
+}
+
+const char *fx_z63_lut3d_file_name(const FxZ63PortState *port, uint32_t index)
+{
+    if (!port || index >= fx_z63_lut3d_file_count(port))
+        return "";
+    return port->item51.lut3d_file_name[index];
+}
+
+uint32_t fx_z63_lut3d_page(const FxZ63PortState *port)
+{
+    if (!port)
+        return 0u;
+    uint32_t pages = fx_z63_lut3d_page_count(port);
+    uint32_t page = atomic_load_explicit(&port->item51.lut3d_page, memory_order_acquire);
+    return page < pages ? page : 0u;
+}
+
+uint32_t fx_z63_lut3d_page_count(const FxZ63PortState *port)
+{
+    uint32_t count = fx_z63_lut3d_file_count(port);
+    if (count == 0u)
+        return 1u;
+    return (count + FX_Z63_LUT3D_PAGE_SLOTS - 1u) / FX_Z63_LUT3D_PAGE_SLOTS;
+}
+
+void fx_z63_lut3d_page_step(FxZ63PortState *port, int delta)
+{
+    if (!port)
+        return;
+    uint32_t pages = fx_z63_lut3d_page_count(port);
+    if (pages <= 1u) {
+        atomic_store_explicit(&port->item51.lut3d_page, 0u, memory_order_release);
+        return;
+    }
+    uint32_t cur = fx_z63_lut3d_page(port);
+    uint32_t next = delta < 0 ? (cur == 0u ? pages - 1u : cur - 1u)
+                              : (cur + 1u >= pages ? 0u : cur + 1u);
+    atomic_store_explicit(&port->item51.lut3d_page, next, memory_order_release);
+}
+
+int fx_z63_lut3d_apply_file(FxZ63PortState *port, uint32_t index)
+{
+    if (!port ||
+        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D) ||
+        fx_z63_item51_record_busy())
+        return -1;
+    uint32_t log = 0u;
+    (void)fx_z63_item51_log_type(port, &log);
+    if (log >= FX_Z63_LOG_COUNT)
+        log = FX_Z63_LOG_NLOG;
+    if (index == FX_Z63_LUT3D_FILE_OFF) {
+        atomic_store_explicit(&port->item51.lut3d_file_idx[log],
+                              FX_Z63_LUT3D_FILE_OFF, memory_order_release);
+        lut3d_set_error(0);
+        return fx_z63_lut3d_apply(port, FX_Z63_LUT3D_OFF);
+    }
+    int was_active = fx_z63_lut3d_active();
+    char path[FX_Z63_LUT3D_PATH_MAX];
+    if (index >= fx_z63_lut3d_file_count(port)) {
+        lut3d_set_error(FX_Z63_LUT3D_ERR_IO);
+        return -1;
+    }
+    int lerr = lut3d_file_path(port, index, path);
+    if (lerr != 0)
+        lerr = FX_Z63_LUT3D_ERR_IO;
+    else
+        lerr = fx_z63_lut3d_load_card(path);
+    if (lerr != 0) {
+        /* Keep the row selected so the menu can show why it failed instead of
+         * silently dropping back to Off.  The previous LUT stays installed. */
+        atomic_store_explicit(&port->item51.lut3d_file_idx[log], index,
+                              memory_order_release);
+        lut3d_set_error(lerr);
+        fx_z63_lut3d_clear();
+        (void)fx_z63_item51_select_lut3d_photo_log(port, 0u);
+        fx_z63_view_assist_lut_invalidate();
+        if (was_active)
+            (void)lut3d_record_refresh(port);
+        return -1;
+    }
+    lut3d_set_error(0);
+    atomic_store_explicit(&port->item51.lut3d_file_idx[log], index,
+                          memory_order_release);
+    /* A LOG3G10-folder cube is the decoder itself: curve A must be identity or
+     * the stock Log->709 decode runs twice and the image goes grey.  Creative
+     * folders (NLOG/SLOG3) keep stock decode then LUT. */
+    (void)fx_z63_item51_select_lut3d_kind(port, log == FX_Z63_LOG_LOG3G10
+        ? FX_Z63_LUT3D_KIND_PASSTHROUGH : FX_Z63_LUT3D_KIND_CREATIVE);
+    /* Mirror into legacy slot index when it fits the short-name FXLUT2 slots. */
+    uint32_t mirror_slot = index < FX_Z63_LUT3D_SLOTS &&
+        text_cmp(port->item51.lut3d_file_name[index],
+                 port->item51.lut3d_name[index]) == 0
+        ? index : 0u;
+    (void)fx_z63_item51_select_lut3d(port, mirror_slot);
+    /* Keep the parsed LUT active for monitor/menu even if optional native sync or
+     * record-curve cave write reports failure on hardware. */
+    (void)lut3d_sync_native(port, lut3d_mode(port));
+    if (lut3d_record_refresh(port) != 0)
+        lut3d_set_error(FX_Z63_LUT3D_ERR_INSTALL);
+    fx_z63_view_assist_lut_invalidate();
+    if (fx_z63_lut3d_config_save(port) != 0 && fx_z63_lut3d_error() == 0)
+        lut3d_set_error(FX_Z63_LUT3D_ERR_SAVE);
+    return 0;
 }
 
 const char *fx_z63_lut3d_slot_name(const FxZ63PortState *port, uint32_t slot)
@@ -690,59 +1114,53 @@ int fx_z63_lut3d_apply(FxZ63PortState *port, uint32_t slot)
         return -1;
     int was_active = fx_z63_lut3d_active();
     if (slot == FX_Z63_LUT3D_OFF) {
+        uint32_t log = FX_Z63_LOG_NLOG;
+        (void)fx_z63_item51_log_type(port, &log);
+        if (log >= FX_Z63_LOG_COUNT)
+            log = FX_Z63_LOG_NLOG;
+        lut3d_set_error(0);
         fx_z63_lut3d_clear();
+        atomic_store_explicit(&port->item51.lut3d_file_idx[log],
+                              FX_Z63_LUT3D_FILE_OFF, memory_order_release);
         (void)fx_z63_item51_select_lut3d(port, FX_Z63_LUT3D_OFF);
+        (void)fx_z63_item51_select_lut3d_photo_log(port, 0u);
         fx_z63_view_assist_lut_invalidate();
         int rc = was_active ? lut3d_record_refresh(port) : 0;
         (void)fx_z63_lut3d_config_save(port);
         return rc;
     }
     char path[FX_Z63_LUT3D_PATH_MAX];
-    if (lut3d_path(port, slot, path) != 0) {
+    int lerr = lut3d_path(port, slot, path);
+    if (lerr != 0)
+        lerr = FX_Z63_LUT3D_ERR_IO;
+    else
+        lerr = fx_z63_lut3d_load_card(path);
+    if (lerr != 0) {
+        lut3d_set_error(lerr);
         fx_z63_lut3d_clear();
-        (void)fx_z63_item51_select_lut3d(port, FX_Z63_LUT3D_OFF);
+        (void)fx_z63_item51_select_lut3d_photo_log(port, 0u);
         fx_z63_view_assist_lut_invalidate();
         if (was_active)
             (void)lut3d_record_refresh(port);
-        (void)fx_z63_lut3d_config_save(port);
         return -1;
     }
-    if (fx_z63_lut3d_load_card(path) != 0) {
-        fx_z63_lut3d_clear();
-        (void)fx_z63_item51_select_lut3d(port, FX_Z63_LUT3D_OFF);
-        fx_z63_view_assist_lut_invalidate();
-        if (was_active)
-            (void)lut3d_record_refresh(port);
-        (void)fx_z63_lut3d_config_save(port);
-        return -1;
-    }
+    lut3d_set_error(0);
     if (!fx_z63_item51_select_lut3d(port, slot)) {
+        lut3d_set_error(FX_Z63_LUT3D_ERR_INSTALL);
         fx_z63_lut3d_clear();
+        (void)fx_z63_item51_select_lut3d_photo_log(port, 0u);
         fx_z63_view_assist_lut_invalidate();
         if (was_active)
             (void)lut3d_record_refresh(port);
-        (void)fx_z63_lut3d_config_save(port);
         return -1;
     }
-    if (lut3d_sync_native(port, lut3d_mode(port)) != 0) {
-        fx_z63_lut3d_clear();
-        (void)fx_z63_item51_select_lut3d(port, FX_Z63_LUT3D_OFF);
-        fx_z63_view_assist_lut_invalidate();
-        if (was_active)
-            (void)lut3d_record_refresh(port);
-        (void)fx_z63_lut3d_config_save(port);
-        return -1;
-    }
-    if (lut3d_record_refresh(port) != 0) {
-        fx_z63_lut3d_clear();
-        (void)fx_z63_item51_select_lut3d(port, FX_Z63_LUT3D_OFF);
-        (void)lut3d_record_refresh(port);
-        fx_z63_view_assist_lut_invalidate();
-        (void)fx_z63_lut3d_config_save(port);
-        return -1;
-    }
+    /* Keep the loaded LUT active even if optional native sync or burn curve fails. */
+    (void)lut3d_sync_native(port, lut3d_mode(port));
+    if (lut3d_record_refresh(port) != 0)
+        lut3d_set_error(FX_Z63_LUT3D_ERR_INSTALL);
     fx_z63_view_assist_lut_invalidate();
-    (void)fx_z63_lut3d_config_save(port);
+    if (fx_z63_lut3d_config_save(port) != 0 && fx_z63_lut3d_error() == 0)
+        lut3d_set_error(FX_Z63_LUT3D_ERR_SAVE);
     return 0;
 }
 
@@ -758,9 +1176,12 @@ int fx_z63_lut3d_restore(FxZ63PortState *port)
         log = FX_Z63_LOG_NLOG;
     atomic_store_explicit(&port->item51.lut3d_slots[log], FX_Z63_LUT3D_OFF,
                           memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_file_idx[log], FX_Z63_LUT3D_FILE_OFF,
+                          memory_order_release);
     atomic_store_explicit(&port->item51.lut3d_slot, FX_Z63_LUT3D_OFF,
                           memory_order_release);
     atomic_store_explicit(&port->item51.lut3d_selected, 0u, memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_photo_log, 0u, memory_order_release);
     int refreshed = was_active ? lut3d_record_refresh(port) : 0;
     fx_z63_view_assist_lut_invalidate();
     return refreshed;
@@ -788,20 +1209,46 @@ int fx_z63_lut3d_apply_route(FxZ63PortState *port, uint32_t route)
     uint32_t previous = lut3d_mode(port);
     if (!fx_z63_item51_select_lut3d_route(port, route))
         return -1;
-    if (lut3d_sync_native(port, route) != 0) {
+    int custom = fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D);
+    if (lut3d_sync_native(port, route) != 0 ||
+        (custom && fx_z63_lut3d_active() && lut3d_record_refresh(port) != 0)) {
         (void)fx_z63_item51_select_lut3d_route(port, previous);
         (void)lut3d_sync_native(port, previous);
+        fx_z63_view_assist_lut_invalidate();
         return -1;
     }
+    if (!route_is_monitor(route))
+        (void)fx_z63_item51_select_lut3d_photo_log(port, 0u);
     fx_z63_view_assist_lut_invalidate();
-    int rc = fx_z63_lut3d_active() ? lut3d_record_refresh(port) : 0;
-    (void)fx_z63_lut3d_config_save(port);
-    return rc;
+    if (custom)
+        (void)fx_z63_lut3d_config_save(port);
+    return 0;
 }
 
 int fx_z63_lut3d_apply_kind(FxZ63PortState *port, uint32_t kind)
 {
     if (!port || !fx_z63_item51_select_lut3d_kind(port, kind))
+        return -1;
+    fx_z63_view_assist_lut_invalidate();
+    (void)fx_z63_lut3d_config_save(port);
+    return 0;
+}
+
+int fx_z63_lut3d_apply_photo_log(FxZ63PortState *port, uint32_t on)
+{
+    if (!port || on > 1u ||
+        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D) ||
+        fx_z63_item51_record_busy())
+        return -1;
+    if (on != 0u) {
+        uint32_t route = lut3d_mode(port);
+        if (!fx_z63_lut3d_active() || !route_is_monitor(route) ||
+            !fx_z63_item51_feature_allowed(&port->item51,
+                                           FX_Z63_ITEM51_ALLOW_VIEW_ASSIST) ||
+            fx_z63_item51_apply_view_assist(port, FX_Z63_VIEW_ASSIST_ON) != 0)
+            return -1;
+    }
+    if (!fx_z63_item51_select_lut3d_photo_log(port, on))
         return -1;
     fx_z63_view_assist_lut_invalidate();
     (void)fx_z63_lut3d_config_save(port);

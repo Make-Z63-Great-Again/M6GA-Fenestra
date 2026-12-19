@@ -385,7 +385,7 @@ int z63_ipu_resolve_slot(const z63_ipu_ops_t *ops,
                          uint64_t *out_slot_va)
 {
     const z63_ipu_spec_t *spec = z63_ipu_get_spec(slot);
-    uint32_t load_cnt, pcnnp_off, entry_cnt;
+    uint32_t load_cnt, pcnnp_off, entry_cnt, layout_end;
     uint64_t pool_base, desc, entry_tbl, pool_end;
     uint8_t rom_hdr[Z63_IPU_PCNNP_MIN_BYTES];
     uint8_t ram_hdr[Z63_IPU_PCNNP_MIN_BYTES];
@@ -413,11 +413,14 @@ int z63_ipu_resolve_slot(const z63_ipu_ops_t *ops,
     entry_tbl = ops->read_u64(ops->ctx, desc + 0x78ULL);
     pcnnp_off = ops->read_u32(ops->ctx, desc + 0x80ULL);
     entry_cnt = ops->read_u32(ops->ctx, desc + 0x88ULL);
+    layout_end = ops->read_u32(ops->ctx, desc + 0x98ULL);
 
     if (entry_cnt < Z63_IPU_MIN_ENTRIES || entry_cnt > Z63_IPU_MAX_ENTRIES)
         return Z63_IPU_ERR_ENTRY_COUNT;
     if (pcnnp_off >= ops->pool_bytes)
         return Z63_IPU_ERR_PCNNP_OFF;
+    if (layout_end < pcnnp_off || layout_end > ops->pool_bytes)
+        return Z63_IPU_ERR_SLOT_RANGE;
     if (!va_range_ok(entry_tbl, (uint64_t)entry_cnt * 16ULL, pool_base, pool_end))
         return Z63_IPU_ERR_ENTRY_TABLE;
 
@@ -442,7 +445,8 @@ int z63_ipu_resolve_slot(const z63_ipu_ops_t *ops,
                 return Z63_IPU_ERR_SLOT_RANGE;
             if ((uint64_t)spec->hoff + (uint64_t)spec->plen > (uint64_t)span)
                 return Z63_IPU_ERR_SLOT_RANGE;
-            if (!va_range_ok(slot_va, (uint64_t)span, pool_base, pool_end))
+            if (!va_range_ok(slot_va, (uint64_t)span, pcnnp_base,
+                             pool_base + (uint64_t)layout_end))
                 return Z63_IPU_ERR_SLOT_RANGE;
 
             ops->read_bytes(ops->ctx, slot_va, ram_hdr, sizeof(ram_hdr));

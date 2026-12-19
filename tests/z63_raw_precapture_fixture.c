@@ -21,7 +21,9 @@ static _Alignas(512) uint8_t meta[META_BYTES];
 static _Alignas(512) uint8_t payload[PAYLOAD_BYTES];
 static FxZ63PortState host_port;
 static int host_master, host_gate;
-static uint32_t key_hdr, key_release, key_raw, key_quality, key_compression;
+static uint32_t key_hdr, key_release, key_raw, key_quality, key_compression, key_tier;
+/* Stock UI readers: 0x2403 always yields the HSFC-polluted JPEG Fine enum (5). */
+static int32_t stock_setting_value = 5, stock_batch_value = 5, stock_batch_result;
 static uint64_t g_r, g_m, g_e, g_y, g_entry;
 static uint32_t stock_mark_calls, stock_free_calls, stock_now_calls, stock_fill_calls;
 static uint32_t stock_mark_seen_mode;
@@ -83,8 +85,19 @@ uint32_t fx_z63_raw_setting_get(uint32_t key) {
     case 0x208cu: return key_raw;
     case FX_Z63_PC_KEY_QUALITY: return key_quality;
     case FX_Z63_PC_KEY_COMPRESSION: return key_compression;
+    case FX_Z63_PC_KEY_JPEG_TIER: return key_tier;
     default: return 0xffffffffu;
     }
+}
+
+uint32_t fx_z63_pc_stock_setting_get(uint32_t key) {
+    return key == 0x2403u ? (uint32_t)stock_setting_value : 0x77u;
+}
+
+int32_t fx_z63_pc_stock_batch_get(const uint32_t *keys, int32_t *values, uint32_t count) {
+    for (uint32_t i = 0u; i < count; ++i)
+        values[i] = keys[i] == 0x2403u ? stock_batch_value : 0x11;
+    return stock_batch_result;
 }
 
 static void set_ids(uint32_t count, uint32_t first, uint32_t second) {
@@ -227,8 +240,8 @@ static void test_selection(void) {
     uint32_t mode = 99u;
     assert(fx_z63_pc_selection(6u, 0u, 4u, &mode) == 1 && mode == 0u);
     assert(fx_z63_pc_selection(3u, 1u, 3u, &mode) == 1 && mode == 1u);
-    assert(fx_z63_pc_selection(5u, 0u, 4u, &mode) == 0);
-    assert(fx_z63_pc_selection(4u, 0u, 4u, &mode) == 0);
+    assert(fx_z63_pc_selection(5u, 0u, 4u, &mode) == 1 && mode == 0u);
+    assert(fx_z63_pc_selection(4u, 0u, 4u, &mode) == 1 && mode == 0u);
     assert(fx_z63_pc_selection(6u, 3u, 4u, &mode) == 0);
     assert(fx_z63_pc_selection(6u, 0u, 0u, &mode) == 0);
     assert(fx_z63_pc_selection(6u, 0u, 2u, &mode) == 0);
@@ -312,6 +325,59 @@ static void test_hsfc_menu(void) {
     key_raw = 1u;
     assert(fx_z63_pc_hsfc() == 0u);
     key_raw = 0u;
+}
+
+/* Owner report (v3b, C15/C30): the i-menu tile showed RAW as "Fine", RAW+Basic
+ * as "Basic", RAW+Normal as "Normal" and every JPEG tier as "Fine". The stock
+ * 0x2403 producer is fed the HSFC-forced combination/grade, so the Port mirrors
+ * the ordinary keys for every UI reader instead. */
+static void test_quality_display(void) {
+    static const uint32_t keys[6] = {0x2400u, 0x2401u, 0x2402u, 0x2403u, 0x2404u, 0x2405u};
+    int32_t values[6];
+    key_release = 6u; /* C15 */
+    key_compression = 3u; /* HE* */
+    key_hdr = 1u;
+    key_raw = 0u;
+    host_master = 1u;
+    host_gate = 1u;
+    for (uint32_t index = 0u; index <= 12u; ++index) {
+        key_quality = index < 6u ? 0u : index == 6u ? 1u : 3u;
+        key_tier = index < 6u ? index / 2u : index == 6u ? 2u : (index - 7u) / 2u;
+        /* Mirror of the stock non-HSFC producer 0x406DB6C8. */
+        uint32_t expect = index == 6u ? 3u : index < 6u ? key_tier : 5u + key_tier;
+        assert(fx_z63_pc_hsfc() == 0u);
+        assert(fx_z63_pc_quality_read(0x2403u) == expect);
+        assert(fx_z63_pc_quality_read(0x2404u) == 0x77u);
+        memset(values, 0x5a, sizeof(values));
+        assert(fx_z63_pc_quality_batch(keys, values, 6u) == stock_batch_result);
+        assert(values[3] == (int32_t)expect && values[0] == 0x11 && values[4] == 0x11);
+        /* i-menu list puts 0x2403 at index 3, LiveView/Info at index 4. */
+        assert(fx_z63_pc_quality_batch(keys + 1u, values, 5u) == stock_batch_result);
+        assert(values[2] == (int32_t)expect);
+    }
+    /* Outside the RAW admission window the stock value passes untouched. */
+    key_release = 5u; /* C60 */
+    assert(fx_z63_pc_hsfc() == 1u);
+    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
+    key_release = 3u; /* C30 */
+    key_compression = 2u; /* lossless */
+    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
+    key_compression = 4u; /* HE */
+    host_gate = 0u;
+    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
+    host_gate = 1u;
+    key_tier = 3u; /* unreadable tier: keep the stock enum */
+    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
+    key_tier = 0u;
+    /* A failed stock snapshot is returned as-is. */
+    stock_batch_result = -1;
+    memset(values, 0x5a, sizeof(values));
+    assert(fx_z63_pc_quality_batch(keys, values, 6u) == -1);
+    assert(values[3] == stock_batch_value);
+    stock_batch_result = 0;
+    assert(fx_z63_pc_quality_batch(NULL, NULL, 0u) == 0);
+    key_release = 6u; /* C15 */
+    key_quality = 1u;
 }
 
 static void test_mark_admission(void) {
@@ -513,6 +579,7 @@ int main(void) {
     test_selection();
     test_quality_matrix();
     test_hsfc_menu();
+    test_quality_display();
     test_mark_admission();
     test_keep_restore_and_disable();
     test_fill();

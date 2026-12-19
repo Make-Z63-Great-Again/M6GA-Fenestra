@@ -11,6 +11,7 @@
 #include "fenestra_ptp.h"
 #include "fenestra_services.h"
 #include "fenestra_sha256.h"
+#include "save_diag.h"
 #include "z63_debug_card_fs.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
@@ -21,6 +22,8 @@ extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
 extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
 extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint64_t fx_z63_menu_navigate(uint32_t page);
+extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void) __attribute__((weak));
+extern const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void) __attribute__((weak));
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
 extern uint32_t fx_z63_pixel_card_rename(const char *, const char *) __attribute__((weak));
 extern uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *) __attribute__((weak));
@@ -536,6 +539,30 @@ static uint32_t diag_append_u32(char *buf, uint32_t cap, uint32_t pos, uint32_t 
     return pos;
 }
 
+static uint32_t diag_append_hex32(char *buf, uint32_t cap, uint32_t pos, uint32_t value) {
+    static const char hex[] = "0123456789ABCDEF";
+    char tmp[8];
+    for (uint32_t i = 0u; i < sizeof(tmp); ++i) {
+        tmp[sizeof(tmp) - 1u - i] = hex[value & 15u];
+        value >>= 4;
+    }
+    for (uint32_t i = 0u; i < sizeof(tmp) && pos + 1u < cap; ++i)
+        buf[pos++] = tmp[i];
+    return pos;
+}
+
+static uint32_t diag_append_save(char *buf, uint32_t cap, uint32_t pos,
+                                 const char *name, const FxZ63SaveDiag *diag) {
+    pos = diag_append_str(buf, cap, pos, name);
+    if (!diag) return diag_append_str(buf, cap, pos, "=none");
+    pos = diag_append_str(buf, cap, pos, "=");
+    pos = diag_append_u32(buf, cap, pos, diag->step);
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_hex32(buf, cap, pos, diag->rc);
+    pos = diag_append_str(buf, cap, pos, ":");
+    return diag_append_u32(buf, cap, pos, diag->bytes);
+}
+
 static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap) {
     uint32_t pos = 0u;
     pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\nmaster=");
@@ -556,6 +583,12 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                           atomic_load_explicit(&state->ptp_route, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
+    pos = diag_append_str(buf, cap, pos, "\n");
+    pos = diag_append_save(buf, cap, pos, "gate_save",
+                           fx_z63_fenestra_gate_save_diag ?
+                           fx_z63_fenestra_gate_save_diag() : 0);
+    pos = diag_append_save(buf, cap, pos, " lut_save",
+                           fx_z63_lut3d_save_diag ? fx_z63_lut3d_save_diag() : 0);
     pos = diag_append_str(buf, cap, pos, "\n");
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
         const FxZ63DebugLog *entry =
@@ -753,7 +786,7 @@ static int native_write_begin(void *ctx, const char *rel, uint64_t total) {
     if (debug_fs_write_fd >= 0) return 1;
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(rel, path, sizeof(path))) return 1;
-    const int32_t fd = fx_z63_journal_native_open(path, DEBUG_FS_OPEN_WRITE, 0u);
+    const int32_t fd = fx_z63_journal_native_open(path, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
     if (fd < 0) return 1;
     debug_fs_write_fd = fd;
     return 0;
@@ -901,7 +934,7 @@ static int native_audit_append(void *ctx, const char *line, uint32_t length) {
     }
     memcpy(debug_fs_audit_buf + have, line, length);
     have += length;
-    fd = fx_z63_journal_native_open(audit_path, DEBUG_FS_OPEN_WRITE, 0u);
+    fd = fx_z63_journal_native_open(audit_path, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
     if (fd < 0) return -1;
     uint32_t written = 0u;
     const uint32_t rc = fx_z63_journal_native_write(
@@ -1302,7 +1335,7 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
         return FX_Z63_DEBUG_NOT_READY;
     char text[1024];
     const uint32_t len = diag_build(state, text, sizeof(text));
-    int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_PATH, DEBUG_FS_OPEN_WRITE, 0u);
+    int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_PATH, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
     if (fd < 0) return FX_Z63_DEBUG_NOT_READY;
     uint32_t written = 0u;
     uint32_t rc = fx_z63_journal_native_write(fd, text, len, &written, 0);
@@ -1341,7 +1374,7 @@ static uint32_t probe_flag_clear(void *context, uint32_t flags, FxZ63DebugFlagRe
     (void)fx_card_boot_read_native(0, fd, buf, sizeof(buf), &got);
     (void)fx_card_boot_close(0, fd);
     if (flags & FX_Z63_DEBUG_FLAG_CLEAR_BACKUP) {
-        int32_t bak = fx_z63_journal_native_open(DEBUG_FLAG_BAK_PATH, DEBUG_FS_OPEN_WRITE, 0u);
+        int32_t bak = fx_z63_journal_native_open(DEBUG_FLAG_BAK_PATH, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
         if (bak < 0) return FX_Z63_DEBUG_NOT_READY;
         uint32_t written = 0u;
         uint32_t wrc = fx_z63_journal_native_write(bak, buf, got, &written, 0);

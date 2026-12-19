@@ -7,6 +7,7 @@
 #include "menu_layout.h"
 #include "photo_menu.h"
 #include "photo_tools.h"
+#include "photo_enhance_menu.h"
 #include "nraw.h"
 #include "h265_quality.h"
 #include "wav_shutter.h"
@@ -23,7 +24,10 @@
 #include "zh_font_loader.h"
 #include "af_overlay.h"
 #include "af_overlay_menu.h"
+#include "save_diag.h"
 #include "../../card_boot_native.h"
+
+extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
 
 enum {
     SETUP_PAGE = 690u,
@@ -44,9 +48,7 @@ enum {
     BL_OPTION_PAGE = 0x700Cu,
     PRORES_OPTION_PAGE = 0x7007u,
     LUT_OPTION_PAGE = 0x7019u,
-    VA_LUT_OPTION_PAGE = 0x701Au,
     LUT_SETTINGS_PAGE = 0x701Bu,
-    VA_LUT_SETTINGS_PAGE = 0x701Cu,
     STOCK_ROWS = 50u,
     MONITOR_STOCK_ROWS = FX_Z63_MONITOR_STOCK_ROWS,
     MONITOR_BL_ROW = 29u,
@@ -108,6 +110,7 @@ enum {
     CAT_ROW_TEXT_END = CAT_ROW_TEXT_BASE + Z63_GATE_MAX_FEATURES,
     VIDEO_HELP = CAT_ROW_TEXT_END,
     VIDEO_HELP_END = VIDEO_HELP + 5u,
+    THERMAL_SWITCH_TEXT = 3480u,
     LUT_ROW_TEXT = 3482u,
     LUT_TITLE_TEXT,
     LUT_OFF_TEXT,
@@ -117,11 +120,16 @@ enum {
     LUT_STRENGTH_OPT_TEXT,
     LUT_KIND_OPT_TEXT = LUT_STRENGTH_OPT_TEXT + 4u,
     LUT_MODE_OPT_TEXT = LUT_KIND_OPT_TEXT + FX_Z63_LUT3D_KIND_COUNT,
-    LUT_TEXT_END = LUT_MODE_OPT_TEXT + FX_Z63_VA_MODE_COUNT,
-    TEXT_BANK_END = 3660u,
+    LUT_PHOTO_LOG_TEXT = LUT_MODE_OPT_TEXT + FX_Z63_VA_MODE_COUNT,
+    LUT_TEXT_END = LUT_PHOTO_LOG_TEXT + 2u,
+    ONE_CLICK_TEXT = 3478u,
+    THANKS_TEXT = 3479u,
+    TEXT_BANK_END = 3670u,
 };
 _Static_assert(LUT_ROW_TEXT == 3482u && LUT_TEXT_END <= TEXT_BANK_END,
                "LUT texts must use the reserved tail of the menu bank");
+_Static_assert(THERMAL_SWITCH_TEXT == 3480u && THERMAL_SWITCH_TEXT < LUT_ROW_TEXT,
+               "thermal text must follow the reserved C4 WAV text block");
 _Static_assert(OG_OPT_TEXT == DESQ_OPT_TEXT + 8u, "Open Gate text IDs follow Desqueeze");
 _Static_assert(OG_OPT_TEXT + FX_Z63_ITEM51_OG_TEXT_COUNT == WAV_TITLE_TEXT,
                "Open Gate text IDs fit before WAV title");
@@ -134,9 +142,11 @@ _Static_assert(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT == CAT
 #define FEATURE_HELP_TEXT_BASE LUT_TEXT_END
 #define FEATURE_HELP_TEXT_END (FEATURE_HELP_TEXT_BASE + 32u)
 #define MAIN_HELP_TEXT_BASE FEATURE_HELP_TEXT_END
-#define MAIN_HELP_TEXT_END (MAIN_HELP_TEXT_BASE + 8u)
-_Static_assert(MAIN_HELP_TEXT_END <= TEXT_BANK_END,
-               "Fenestra help text IDs fit before text bank end");
+#define MAIN_HELP_TEXT_END (MAIN_HELP_TEXT_BASE + 10u)
+#define LUT_PREV_TEXT MAIN_HELP_TEXT_END
+#define LUT_NEXT_TEXT (MAIN_HELP_TEXT_END + 1u)
+_Static_assert(LUT_NEXT_TEXT + 1u <= TEXT_BANK_END,
+               "Fenestra help and LUT paging text IDs fit before text bank end");
 
 #include "video_native_menu.h"
 
@@ -191,7 +201,8 @@ typedef struct {
     const uintptr_t *stock_monitor_events;
     FxNativeEvent bl_handlers[BL_EVENT_COUNT];
     FxNativeMenu h265_menu, nraw_menu, desq_menu, nlonr_menu, va_menu, bl_menu;
-    FxNativeMenu lut_menu, va_lut_menu, lut_settings_menu, va_lut_settings_menu;
+    FxNativeMenu lut_menu, lut_settings_menu;
+    uint32_t lut_scanned_log;
     FxNativeMenu photo_menu, video_category_menu, focus_menu, system_menu;
     uint32_t video_installed, monitor_installed, bl_installed;
     uint32_t video_feature_mask, monitor_feature_mask;
@@ -236,6 +247,7 @@ extern int fx_card_port_boot_aborted(void);
 extern FxNativePage *fx_z63_page_original(uint32_t, uint32_t);
 extern void fx_z63_text_original(int32_t, int32_t, const uint16_t **, uint32_t *);
 extern int fx_z63_font_original(int32_t, int32_t);
+extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
 extern uint64_t fx_z63_navigate_original(uint32_t);
 extern uint64_t fx_z63_bl_stock_row_state(uint64_t, uint32_t, uint32_t);
 extern void *fx_z63_bl_stock_row_value(uint64_t, uint32_t, uint32_t);
@@ -423,6 +435,10 @@ static void video_pick(FxNativePage **nav) {
         !fx_z63_item51_master(&s->owner->item51) ||
         atomic_load(&s->owner->record.requested) || atomic_load(&s->owner->record.bound)) return;
     uint32_t parent = video_parent(), row = fx_native_page_row_index(*nav);
+    if (video_stock_fallback(parent, row)) {
+        VIDEO_FN(0x40590fc0u, void (*)(FxNativePage **))(nav);
+        return;
+    }
     int grade = video_grade(parent), logs = video_logs(s->owner), grades = video_grades(s->owner);
     if (!video_admit(parent, row, logs, grades, fx_z63_item51_record_busy())) return;
     if (video_raw(parent)) {
@@ -432,8 +448,8 @@ static void video_pick(FxNativePage **nav) {
     }
     uint32_t key = parent == HV10 ? FX_Z63_NLOG_NR_TONE_H265 : FX_Z63_PRO_RES_TONE_KEY;
     uint32_t type = parent == HV10 ? 3u : 4u;
-    uint32_t tone = row == 4u || row == 6u ? 0u : row == 7u ? 1u : 2u;
-    uint32_t log = row >= 9u ? 1u + (row - 9u) % 2u : 0u;
+    uint32_t tone = video_row_tone(row);
+    uint32_t log = video_row_log(row);
     uint32_t prior = video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY), before = video_get(key), old = 0;
     if (prior < 1u || prior > 6u || before > 2u) return;
     if (logs) (void)fx_z63_item51_log_type(s->owner, &old);
@@ -597,9 +613,30 @@ static uint32_t handled(void *context) {
     static uint32_t name(void *context) { \
         (void)context; \
         FxZ63Menu *state = menu_state(); \
-        if (state) (void)fx_z63_lut3d_apply(state->owner, (value)); \
+        if (!state) return 1u; \
+        if ((value) == FX_Z63_LUT3D_OFF) { \
+            (void)fx_z63_lut3d_apply_file(state->owner, FX_Z63_LUT3D_FILE_OFF); \
+        } else if (fx_z63_lut3d_file_count(state->owner) > 0u) { \
+            uint32_t idx = fx_z63_lut3d_page(state->owner) * FX_Z63_LUT3D_PAGE_SLOTS + (value); \
+            if (idx < fx_z63_lut3d_file_count(state->owner)) \
+                (void)fx_z63_lut3d_apply_file(state->owner, idx); \
+        } else { \
+            (void)fx_z63_lut3d_apply(state->owner, (value)); \
+        } \
         return 1u; \
     }
+static uint32_t select_lut_prev_page(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (state) fx_z63_lut3d_page_step(state->owner, -1);
+    return 1u;
+}
+static uint32_t select_lut_next_page(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (state) fx_z63_lut3d_page_step(state->owner, 1);
+    return 1u;
+}
 #define LUT_STRENGTH_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
@@ -612,6 +649,13 @@ static uint32_t handled(void *context) {
         (void)context; \
         FxZ63Menu *state = menu_state(); \
         if (state) (void)fx_z63_lut3d_apply_kind(state->owner, (value)); \
+        return 1u; \
+    }
+#define LUT_PHOTO_LOG_CHOICE(name, value) \
+    static uint32_t name(void *context) { \
+        (void)context; \
+        FxZ63Menu *state = menu_state(); \
+        if (state) (void)fx_z63_lut3d_apply_photo_log(state->owner, (value)); \
         return 1u; \
     }
 H265_CHOICE(select_h265_100, Z63_H265_TIER_100)
@@ -640,8 +684,6 @@ NLONR_CHOICE(select_nlog_nr_high, FX_Z63_NLOG_NR_HIGH)
 NLONR_CHOICE(select_nlog_nr_normal, FX_Z63_NLOG_NR_NORMAL)
 NLONR_CHOICE(select_nlog_nr_low, FX_Z63_NLOG_NR_LOW)
 NLONR_CHOICE(select_nlog_nr_off, FX_Z63_NLOG_NR_OFF)
-VA_CHOICE(select_va_off, FX_Z63_VIEW_ASSIST_OFF)
-VA_CHOICE(select_va_on, FX_Z63_VIEW_ASSIST_ON)
 VA_MODE_CHOICE(select_va_mode_off, FX_Z63_VA_MODE_OFF)
 VA_MODE_CHOICE(select_va_mode_monitor, FX_Z63_VA_MODE_MONITOR)
 VA_MODE_CHOICE(select_va_mode_burn, FX_Z63_VA_MODE_BURN)
@@ -657,6 +699,8 @@ LUT_STRENGTH_CHOICE(select_lut_strength_50, FX_Z63_LUT3D_STRENGTH_50)
 LUT_STRENGTH_CHOICE(select_lut_strength_25, FX_Z63_LUT3D_STRENGTH_25)
 LUT_KIND_CHOICE(select_lut_kind_creative, FX_Z63_LUT3D_KIND_CREATIVE)
 LUT_KIND_CHOICE(select_lut_kind_passthrough, FX_Z63_LUT3D_KIND_PASSTHROUGH)
+LUT_PHOTO_LOG_CHOICE(select_lut_photo_log_off, 0u)
+LUT_PHOTO_LOG_CHOICE(select_lut_photo_log_on, 1u)
 BL_CHOICE(select_blacklevel_off, 0u)
 BL_CHOICE(select_blacklevel_on, 1u)
 
@@ -669,11 +713,50 @@ static uint32_t toggle_master(void *context) {
         ? 1u : 0u;
 }
 
+static uint32_t one_click_all(void *context) __attribute__((unused));
+static uint32_t one_click_all(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (!state || !state->owner || fx_z63_item51_record_busy()) return 0u;
+    /* set_feature is GATED while master is off, so a one-click on a fresh
+     * card must open the master switch first or the loop below does nothing. */
+    if (!fx_z63_item51_master(&state->owner->item51) &&
+        fx_z63_fenestra_gate_set_master(state->owner, 1) != Z63_GATE_OK)
+        return 0u;
+    const z63_extension_gate_t *gate = &state->owner->fenestra_adapter.gate;
+    for (uint32_t i = 0u; i < gate->count && i < Z63_GATE_MAX_FEATURES; ++i) {
+        const z63_extension_entry_t *entry = &gate->entries[i];
+        /* Never auto-open the card-write switch; it stays an explicit choice. */
+        if (entry->registered && entry->desc.id_code != Z63_FEATURE_NRAW_OPENGATE &&
+            entry->desc.id_code != Z63_FEATURE_CARD_WRITE &&
+            (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u)
+            (void)fx_z63_fenestra_gate_set_feature(state->owner, entry->desc.id_code, 1);
+    }
+    return 1u;
+}
+
 static uint32_t restore_factory(void *context) {
     (void)context;
     FxZ63Menu *state = menu_state();
     if (!state || !state->owner) return 0u;
-    return fx_z63_fenestra_gate_restore_factory(state->owner) == Z63_GATE_OK ? 1u : 0u;
+    (void)fx_z63_fenestra_gate_restore_factory(state->owner);
+    return 1u;
+}
+
+static uint32_t cycle_thermal_policy(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (!state || !state->owner ||
+        !fx_z63_item51_master(&state->owner->item51))
+        return 0u;
+    uint32_t current = FX_Z63_THERMAL_POLICY_STOCK;
+    if (fx_z63_fenestra_gate_feature_enabled(state->owner, Z63_FEATURE_THERMAL_STOP))
+        current = fx_z63_item51_thermal_policy(state->owner);
+    uint32_t next = (current + 1u) % FX_Z63_THERMAL_POLICY_COUNT;
+    if (fx_z63_fenestra_gate_set_feature(state->owner, Z63_FEATURE_THERMAL_STOP,
+                                         next != FX_Z63_THERMAL_POLICY_STOCK) != Z63_GATE_OK)
+        return 0u;
+    return fx_z63_item51_set_thermal_policy(state->owner, next) ? 1u : 0u;
 }
 
 static uint32_t toggle_feature_code(FxZ63PortState *owner, uint32_t id_code) {
@@ -698,7 +781,6 @@ FEATURE_TOGGLE(toggle_gyro_gcsv, Z63_FEATURE_GYRO_GCSV)
 FEATURE_TOGGLE(toggle_h265_quality, Z63_FEATURE_H265_QUALITY)
 FEATURE_TOGGLE(toggle_ai_model_switch, Z63_FEATURE_AI_MODEL_SWITCH)
 FEATURE_TOGGLE(toggle_nraw_tier, Z63_FEATURE_NRAW_TIER)
-FEATURE_TOGGLE(toggle_nraw_opengate, Z63_FEATURE_NRAW_OPENGATE)
 FEATURE_TOGGLE(toggle_paired_hdr, Z63_FEATURE_PAIRED_HDR)
 FEATURE_TOGGLE(toggle_photo_presets, Z63_FEATURE_PHOTO_PRESETS)
 FEATURE_TOGGLE(toggle_prores_ctrl, Z63_FEATURE_PRO_RES_CTRL)
@@ -718,6 +800,9 @@ FEATURE_TOGGLE(toggle_af_overlay, Z63_FEATURE_AF_SUBJECT_OVERLAY)
 FEATURE_TOGGLE(toggle_pixel_shift, Z63_FEATURE_PIXEL_SHIFT)
 FEATURE_TOGGLE(toggle_photo_tools, Z63_FEATURE_PHOTO_TOOLS)
 FEATURE_TOGGLE(toggle_3d_lut, Z63_FEATURE_3D_LUT)
+FEATURE_TOGGLE(toggle_blacklevel, Z63_FEATURE_BLACKLEVEL)
+FEATURE_TOGGLE(toggle_thermal_stop, Z63_FEATURE_THERMAL_STOP)
+FEATURE_TOGGLE(toggle_photo_enhance, Z63_FEATURE_PHOTO_ENHANCE)
 
 static uintptr_t feature_toggle_action(uint32_t id_code) {
     switch (id_code) {
@@ -729,7 +814,6 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     case Z63_FEATURE_H265_QUALITY: return (uintptr_t)toggle_h265_quality;
     case Z63_FEATURE_AI_MODEL_SWITCH: return (uintptr_t)toggle_ai_model_switch;
     case Z63_FEATURE_NRAW_TIER: return (uintptr_t)toggle_nraw_tier;
-    case Z63_FEATURE_NRAW_OPENGATE: return (uintptr_t)toggle_nraw_opengate;
     case Z63_FEATURE_PAIRED_HDR: return (uintptr_t)toggle_paired_hdr;
     case Z63_FEATURE_PHOTO_PRESETS: return (uintptr_t)toggle_photo_presets;
     case Z63_FEATURE_PRO_RES_CTRL: return (uintptr_t)toggle_prores_ctrl;
@@ -749,6 +833,9 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     case Z63_FEATURE_PIXEL_SHIFT: return (uintptr_t)toggle_pixel_shift;
     case Z63_FEATURE_PHOTO_TOOLS: return (uintptr_t)toggle_photo_tools;
     case Z63_FEATURE_3D_LUT: return (uintptr_t)toggle_3d_lut;
+    case Z63_FEATURE_BLACKLEVEL: return (uintptr_t)toggle_blacklevel;
+    case Z63_FEATURE_THERMAL_STOP: return (uintptr_t)toggle_thermal_stop;
+    case Z63_FEATURE_PHOTO_ENHANCE: return (uintptr_t)toggle_photo_enhance;
     default: return 0u;
     }
 }
@@ -792,6 +879,14 @@ static uint32_t append_u32(uint16_t *dst, uint32_t cap, uint32_t pos, uint32_t v
     return pos;
 }
 
+static uint32_t append_hex32(uint16_t *dst, uint32_t cap, uint32_t pos, uint32_t val) {
+    static const char hex[] = "0123456789ABCDEF";
+    for (uint32_t shift = 28u; shift < 32u && pos + 1u < cap; shift -= 4u)
+        dst[pos++] = (uint16_t)hex[(val >> shift) & 0xfu];
+    dst[pos] = 0u;
+    return pos;
+}
+
 static uint32_t popcount32(uint32_t mask) {
     uint32_t n = 0u;
     while (mask) {
@@ -801,6 +896,26 @@ static uint32_t popcount32(uint32_t mask) {
     return n;
 }
 
+/* Catalog-visible placeholders and dedicated submenu features do not get
+ * duplicate switches on the Fenestra category pages. */
+static int feature_has_category_row(uint32_t id_code)
+{
+    switch (id_code) {
+    case Z63_FEATURE_PAIRED_HDR:
+    case Z63_FEATURE_PHOTO_PRESETS:
+    case Z63_FEATURE_RAW_QUALITY:
+    case Z63_FEATURE_VIDEO_COLOR_LUT:
+    case Z63_FEATURE_R3D_NE:
+    case Z63_FEATURE_PIXEL_SHIFT:
+    case Z63_FEATURE_WAV_SHUTTER:
+    case Z63_FEATURE_BLACKLEVEL:
+    case Z63_FEATURE_PHOTO_ENHANCE:
+        return 0;
+    default:
+        return 1;
+    }
+}
+
 static uint32_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
 {
     uint32_t mask = 0u;
@@ -808,7 +923,8 @@ static uint32_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
     for (uint32_t i = 0u; i < adapter->gate.count && i < Z63_GATE_MAX_FEATURES; ++i) {
         const z63_extension_entry_t *entry = &adapter->gate.entries[i];
         if (entry->registered &&
-            (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u)
+            (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u &&
+            feature_has_category_row(entry->desc.id_code))
             mask |= UINT32_C(1) << i;
     }
     return mask;
@@ -967,6 +1083,8 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
         if (!entry->registered || entry->desc.category != category ||
             (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) != 0u)
             continue;
+        if (!feature_has_category_row(entry->desc.id_code))
+            continue;
         uintptr_t action = feature_toggle_action(entry->desc.id_code);
         if (!action) continue;
         entries[count].text = CAT_ROW_TEXT_BASE + i;
@@ -1004,6 +1122,21 @@ static uint32_t log_current(const FxZ63Menu *state) {
     return type < FX_Z63_LOG_COUNT ? type : FX_Z63_LOG_NLOG;
 }
 
+/* Stock 0x30fc/0x30ff are the ProRes/H.265 N-Log value labels. */
+static uint32_t log_label_type(const FxZ63PortState *owner, int32_t id)
+{
+    if (!owner || (id != 0x30fc && id != 0x30ff))
+        return FX_Z63_LOG_COUNT;
+    uint32_t type = 0u, tone = 0u;
+    uint32_t key = id == 0x30fc ? FX_Z63_PRO_RES_TONE_KEY
+                                : FX_Z63_NLOG_NR_TONE_H265;
+    if (!fx_z63_item51_log_type(owner, &type) ||
+        type == FX_Z63_LOG_NLOG || type >= FX_Z63_LOG_COUNT)
+        return FX_Z63_LOG_COUNT;
+    return fx_z63_video_native_get(key, &tone) == 1u &&
+           tone == 2u ? type : FX_Z63_LOG_COUNT;
+}
+
 static uint32_t va_current(const FxZ63Menu *state) {
     uint32_t enabled = FX_Z63_VIEW_ASSIST_OFF;
     (void)fx_z63_item51_view_assist(state->owner, &enabled);
@@ -1034,28 +1167,25 @@ static uint32_t lut_kind_current(const FxZ63Menu *state) {
     return kind < FX_Z63_LUT3D_KIND_COUNT ? kind : FX_Z63_LUT3D_KIND_CREATIVE;
 }
 
-static int build_va_option_menu(FxZ63Menu *state, int include_lut) {
+static uint32_t lut_photo_log_current(const FxZ63Menu *state) {
+    uint32_t enabled = 0u;
+    (void)fx_z63_item51_lut3d_photo_log(state->owner, &enabled);
+    return enabled <= 1u ? enabled : 0u;
+}
+
+static int build_va_option_menu(FxZ63Menu *state) {
     if (!state || !state->monitor_installed) return 0;
     const uintptr_t callbacks[5] = {
         (uintptr_t)handled, (uintptr_t)handled, 0x403c32c8u,
         (uintptr_t)handled, (uintptr_t)handled,
     };
     FxNativeEntry entries[4] = {
-        {VA_OPT_TEXT, 0x7e50u, 0u, 0u, (uintptr_t)select_va_off, VA_OPTION_PAGE},
-        {VA_OPT_TEXT + 1u, 0x7e51u, 0u, 0u, (uintptr_t)select_va_on, VA_OPTION_PAGE},
+        {LUT_MODE_OPT_TEXT, 0x7e50u, 0u, 0u, (uintptr_t)select_va_mode_off, VA_OPTION_PAGE},
+        {LUT_MODE_OPT_TEXT + 1u, 0x7e51u, 0u, 0u, (uintptr_t)select_va_mode_monitor, VA_OPTION_PAGE},
+        {LUT_MODE_OPT_TEXT + 2u, 0x7e52u, 0u, 0u, (uintptr_t)select_va_mode_burn, VA_OPTION_PAGE},
+        {LUT_MODE_OPT_TEXT + 3u, 0x7e53u, 0u, 0u, (uintptr_t)select_va_mode_both, VA_OPTION_PAGE},
     };
-    uint32_t count = 2u;
-    if (include_lut) {
-        entries[0] = (FxNativeEntry){LUT_MODE_OPT_TEXT, 0x7e50u, 0u, 0u,
-                                     (uintptr_t)select_va_mode_off, VA_OPTION_PAGE};
-        entries[1] = (FxNativeEntry){LUT_MODE_OPT_TEXT + 1u, 0x7e51u, 0u, 0u,
-                                     (uintptr_t)select_va_mode_monitor, VA_OPTION_PAGE};
-        entries[2] = (FxNativeEntry){LUT_MODE_OPT_TEXT + 2u, 0x7e52u, 0u, 0u,
-                                     (uintptr_t)select_va_mode_burn, VA_OPTION_PAGE};
-        entries[3] = (FxNativeEntry){LUT_MODE_OPT_TEXT + 3u, 0x7e53u, 0u, 0u,
-                                     (uintptr_t)select_va_mode_both, VA_OPTION_PAGE};
-        count = 4u;
-    }
+    uint32_t count = 4u;
     const FxNativeMenuProfile profile = {
         &state->monitor_page, &state->monitor_rows[MONITOR_VIEW_ASSIST_ROW],
         state->navigation, state->nav_terminal, 0x2abu,
@@ -1088,7 +1218,8 @@ static int sync_layouts(FxZ63Menu *state) {
     if (enable_lut)
         feature_mask |= FX_Z63_VIDEO_FEATURE_LUT3D;
     const int enable_bl =
-        state->bl_installed && fx_z63_item51_master(&state->owner->item51);
+        state->bl_installed &&
+        fx_z63_fenestra_feature_allowed(state->owner, "black_level") != 0;
     const uint32_t combined = feature_mask |
                               (enable_va ? UINT32_C(0x100) : 0u) |
                               (enable_bl ? UINT32_C(0x200) : 0u) |
@@ -1109,7 +1240,7 @@ static int sync_layouts(FxZ63Menu *state) {
             .lut_page = LUT_OPTION_PAGE,
             .action = (uintptr_t)handled,
             .enable_nlog_nr = (feature_mask & FX_Z63_VIDEO_FEATURE_NLOG_NR) != 0u,
-            .include_lut = enable_lut,
+            .include_lut = 0,
         };
         uint32_t row_count = 0u;
         if (fx_z63_video_layout_filtered(state->video_rows, state->video_events,
@@ -1150,7 +1281,7 @@ static int sync_layouts(FxZ63Menu *state) {
             state->monitor_events[MONITOR_BL_ROW] = state->stock_monitor_events[MONITOR_BL_ROW];
         }
         state->monitor_feature_mask = enable_va ? 1u : 0u;
-        if (!build_va_option_menu(state, enable_lut))
+        if (!build_va_option_menu(state))
             return 0;
     }
     if (atomic_load_explicit(&state->ready, memory_order_acquire) &&
@@ -1269,28 +1400,15 @@ static int install_lut_menus(FxZ63Menu *state,
          state->select_events[2], state->select_events[3]},
         0x712u, VIDEO_PAGE,
     };
-    const FxNativeMenuProfile monitor_profile = {
-        monitor, &monitor_rows[MONITOR_VIEW_ASSIST_ROW], state->navigation,
-        state->nav_terminal, 0x2abu,
-        {state->select_events[0], state->select_events[1],
-         state->select_events[2], state->select_events[3]},
-        0x712u, MONITOR_PAGE,
-    };
     const FxNativeEntry lut_entries[] = {
         {LUT_OFF_TEXT, 0x7e70u, 0u, 0u, (uintptr_t)select_lut_off, LUT_OPTION_PAGE},
         {LUT_OPT_TEXT, 0x7e71u, 0u, 0u, (uintptr_t)select_lut_slot0, LUT_OPTION_PAGE},
         {LUT_OPT_TEXT + 1u, 0x7e72u, 0u, 0u, (uintptr_t)select_lut_slot1, LUT_OPTION_PAGE},
         {LUT_OPT_TEXT + 2u, 0x7e73u, 0u, 0u, (uintptr_t)select_lut_slot2, LUT_OPTION_PAGE},
         {LUT_OPT_TEXT + 3u, 0x7e74u, 0u, 0u, (uintptr_t)select_lut_slot3, LUT_OPTION_PAGE},
+        {LUT_PREV_TEXT, 0x7e7au, 0u, 0u, (uintptr_t)select_lut_prev_page, LUT_OPTION_PAGE},
+        {LUT_NEXT_TEXT, 0x7e7bu, 0u, 0u, (uintptr_t)select_lut_next_page, LUT_OPTION_PAGE},
         {LUT_SETTINGS_TEXT, 0x7e79u, 0u, 0u, (uintptr_t)handled, LUT_SETTINGS_PAGE},
-    };
-    const FxNativeEntry va_lut_entries[] = {
-        {LUT_OFF_TEXT, 0x7ea0u, 0u, 0u, (uintptr_t)select_lut_off, VA_LUT_OPTION_PAGE},
-        {LUT_OPT_TEXT, 0x7ea1u, 0u, 0u, (uintptr_t)select_lut_slot0, VA_LUT_OPTION_PAGE},
-        {LUT_OPT_TEXT + 1u, 0x7ea2u, 0u, 0u, (uintptr_t)select_lut_slot1, VA_LUT_OPTION_PAGE},
-        {LUT_OPT_TEXT + 2u, 0x7ea3u, 0u, 0u, (uintptr_t)select_lut_slot2, VA_LUT_OPTION_PAGE},
-        {LUT_OPT_TEXT + 3u, 0x7ea4u, 0u, 0u, (uintptr_t)select_lut_slot3, VA_LUT_OPTION_PAGE},
-        {LUT_SETTINGS_TEXT, 0x7ea9u, 0u, 0u, (uintptr_t)handled, VA_LUT_SETTINGS_PAGE},
     };
     const FxNativeEntry lut_settings_entries[] = {
         {LUT_STRENGTH_OPT_TEXT, 0x7e80u, 0u, 0u, (uintptr_t)select_lut_strength_100, LUT_SETTINGS_PAGE},
@@ -1299,36 +1417,19 @@ static int install_lut_menus(FxZ63Menu *state,
         {LUT_STRENGTH_OPT_TEXT + 3u, 0x7e83u, 0u, 0u, (uintptr_t)select_lut_strength_25, LUT_SETTINGS_PAGE},
         {LUT_KIND_OPT_TEXT, 0x7e84u, 0u, 0u, (uintptr_t)select_lut_kind_creative, LUT_SETTINGS_PAGE},
         {LUT_KIND_OPT_TEXT + 1u, 0x7e85u, 0u, 0u, (uintptr_t)select_lut_kind_passthrough, LUT_SETTINGS_PAGE},
-    };
-    const FxNativeEntry va_lut_settings_entries[] = {
-        {LUT_STRENGTH_OPT_TEXT, 0x7eb0u, 0u, 0u, (uintptr_t)select_lut_strength_100, VA_LUT_SETTINGS_PAGE},
-        {LUT_STRENGTH_OPT_TEXT + 1u, 0x7eb1u, 0u, 0u, (uintptr_t)select_lut_strength_75, VA_LUT_SETTINGS_PAGE},
-        {LUT_STRENGTH_OPT_TEXT + 2u, 0x7eb2u, 0u, 0u, (uintptr_t)select_lut_strength_50, VA_LUT_SETTINGS_PAGE},
-        {LUT_STRENGTH_OPT_TEXT + 3u, 0x7eb3u, 0u, 0u, (uintptr_t)select_lut_strength_25, VA_LUT_SETTINGS_PAGE},
-        {LUT_KIND_OPT_TEXT, 0x7eb4u, 0u, 0u, (uintptr_t)select_lut_kind_creative, VA_LUT_SETTINGS_PAGE},
-        {LUT_KIND_OPT_TEXT + 1u, 0x7eb5u, 0u, 0u, (uintptr_t)select_lut_kind_passthrough, VA_LUT_SETTINGS_PAGE},
+        {LUT_PHOTO_LOG_TEXT, 0x7e86u, 0u, 0u, (uintptr_t)select_lut_photo_log_off, LUT_SETTINGS_PAGE},
+        {LUT_PHOTO_LOG_TEXT + 1u, 0x7e87u, 0u, 0u, (uintptr_t)select_lut_photo_log_on, LUT_SETTINGS_PAGE},
     };
     return fx_native_menu_build(&state->lut_menu, &video_profile,
                                 LUT_OPTION_PAGE, LUT_TITLE_TEXT,
                                 lut_entries,
                                 (uint32_t)(sizeof(lut_entries) / sizeof(*lut_entries)),
                                 callbacks) == FX_OK &&
-           fx_native_menu_build(&state->va_lut_menu, &monitor_profile,
-                                VA_LUT_OPTION_PAGE, LUT_TITLE_TEXT,
-                                va_lut_entries,
-                                (uint32_t)(sizeof(va_lut_entries) / sizeof(*va_lut_entries)),
-                                callbacks) == FX_OK &&
            fx_native_menu_build(&state->lut_settings_menu, &video_profile,
                                 LUT_SETTINGS_PAGE, LUT_SETTINGS_TITLE_TEXT,
                                 lut_settings_entries,
                                 (uint32_t)(sizeof(lut_settings_entries) /
                                            sizeof(*lut_settings_entries)),
-                                callbacks) == FX_OK &&
-           fx_native_menu_build(&state->va_lut_settings_menu, &monitor_profile,
-                                VA_LUT_SETTINGS_PAGE, LUT_SETTINGS_TITLE_TEXT,
-                                va_lut_settings_entries,
-                                (uint32_t)(sizeof(va_lut_settings_entries) /
-                                           sizeof(*va_lut_settings_entries)),
                                 callbacks) == FX_OK;
 }
 
@@ -1454,7 +1555,12 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         return;
     memset(state, 0, sizeof(*state));
     state->owner = owner;
-    (void)fx_z63_lut3d_scan(owner);
+    state->lut_scanned_log = UINT32_MAX;
+    if (fx_z63_lut3d_scan(owner) > 0) {
+        uint32_t init_log = FX_Z63_LOG_NLOG;
+        (void)fx_z63_item51_log_type(owner, &init_log);
+        state->lut_scanned_log = init_log < FX_Z63_LOG_COUNT ? init_log : FX_Z63_LOG_NLOG;
+    }
     state->layout_mask = UINT32_MAX;
     state->donor_row = &rows[DONOR_ROW];
     state->nav_terminal = 0x3f2u;
@@ -1477,17 +1583,18 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     const FxNativeEntry main_entries[] = {
         {MASTER_SWITCH_TEXT, 0x7ff1u, 0u, 0u, (uintptr_t)toggle_master, FENESTRA_PAGE},
         {MASTER_STATUS_TEXT, 0x7ff2u, 0u, 0u, (uintptr_t)handled, FENESTRA_PAGE},
-        {CAT_PHOTO_TEXT, 0x7ff3u, 0u, 0u, (uintptr_t)handled, PHOTO_CATEGORY_PAGE},
-        {CAT_VIDEO_TEXT, 0x7ff4u, 0u, 0u, (uintptr_t)handled, VIDEO_CATEGORY_PAGE},
-        {CAT_FOCUS_TEXT, 0x7ff5u, 0u, 0u, (uintptr_t)handled, FOCUS_CATEGORY_PAGE},
-        {CAT_SYSTEM_TEXT, 0x7ff6u, 0u, 0u, (uintptr_t)handled, SYSTEM_CATEGORY_PAGE},
+        {THERMAL_SWITCH_TEXT, 0x7ff9u, 0u, 0u, (uintptr_t)cycle_thermal_policy, FENESTRA_PAGE},
+        {CAT_PHOTO_TEXT, 0x7ff3u, 1u, 0u, (uintptr_t)handled, PHOTO_CATEGORY_PAGE},
+        {CAT_VIDEO_TEXT, 0x7ff4u, 1u, 0u, (uintptr_t)handled, VIDEO_CATEGORY_PAGE},
+        {CAT_FOCUS_TEXT, 0x7ff5u, 1u, 0u, (uintptr_t)handled, FOCUS_CATEGORY_PAGE},
+        {CAT_SYSTEM_TEXT, 0x7ff6u, 1u, 0u, (uintptr_t)handled, SYSTEM_CATEGORY_PAGE},
         {RESTORE_FACTORY_TEXT, 0x7ff7u, 0u, 0u, (uintptr_t)restore_factory, FENESTRA_PAGE},
     };
-    const uint32_t main_help[7] = {
-        MAIN_HELP_TEXT_BASE, MAIN_HELP_TEXT_BASE + 1u,
-        MAIN_HELP_TEXT_BASE + 2u, MAIN_HELP_TEXT_BASE + 3u,
+    static const uint16_t main_help[8u] = {
+        MAIN_HELP_TEXT_BASE, MAIN_HELP_TEXT_BASE + 7u,
+        MAIN_HELP_TEXT_BASE + 1u, MAIN_HELP_TEXT_BASE + 3u,
         MAIN_HELP_TEXT_BASE + 4u, MAIN_HELP_TEXT_BASE + 5u,
-        MAIN_HELP_TEXT_BASE + 6u,
+        MAIN_HELP_TEXT_BASE + 6u, MAIN_HELP_TEXT_BASE + 9u,
     };
     if (fx_native_menu_build(&state->menu, &main_profile, FENESTRA_PAGE, FENESTRA_TEXT,
                              main_entries, (uint32_t)(sizeof(main_entries) / sizeof(*main_entries)), callbacks) != FX_OK ||
@@ -1496,7 +1603,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         fx_card_boot_release(0, state);
         return;
     }
-    for (uint32_t i = 0u; i < 7u; ++i)
+    for (uint32_t i = 0u; i < 8u; ++i)
         state->menu.rows[i].word[1] = main_help[i];
     if (!build_category_menu(state, &state->photo_menu, PHOTO_CATEGORY_PAGE,
                              CAT_PHOTO_TITLE_TEXT, Z63_CATEGORY_PHOTO, callbacks) ||
@@ -1583,8 +1690,10 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     }
     if (monitor && monitor_descriptor && monitor_rows && monitor_events) {
         const FxNativeEntry va_entries[] = {
-            {VA_OPT_TEXT, 0x7e50u, 0u, 0u, (uintptr_t)select_va_off, VA_OPTION_PAGE},
-            {VA_OPT_TEXT + 1u, 0x7e51u, 0u, 0u, (uintptr_t)select_va_on, VA_OPTION_PAGE},
+            {LUT_MODE_OPT_TEXT, 0x7e50u, 0u, 0u, (uintptr_t)select_va_mode_off, VA_OPTION_PAGE},
+            {LUT_MODE_OPT_TEXT + 1u, 0x7e51u, 0u, 0u, (uintptr_t)select_va_mode_monitor, VA_OPTION_PAGE},
+            {LUT_MODE_OPT_TEXT + 2u, 0x7e52u, 0u, 0u, (uintptr_t)select_va_mode_burn, VA_OPTION_PAGE},
+            {LUT_MODE_OPT_TEXT + 3u, 0x7e53u, 0u, 0u, (uintptr_t)select_va_mode_both, VA_OPTION_PAGE},
         };
         const FxNativeMenuProfile monitor_option_profile = {
             monitor, &monitor_rows[MONITOR_VIEW_ASSIST_ROW], state->navigation,
@@ -1731,6 +1840,23 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
             fx_card_boot_release(0, state);
             return;
         }
+        const FxNativeEntry sdr_entries[] = {
+            {SDR_OPT_TEXT, 0x7f73u, 0u, 0u,
+             (uintptr_t)fx_z63_photo_select_jpeg, FX_Z63_PHOTO_SDR_PAGE},
+            {SDR_OPT_TEXT + 1u, 0x7f74u, 0u, 0u,
+             (uintptr_t)fx_z63_photo_select_heif, FX_Z63_PHOTO_SDR_PAGE},
+        };
+        const FxNativeMenuProfile sdr_profile = {
+            page_tone, &rows_tone[0], state->navigation,
+            0x3f2u, 0x2abu, {0x2b3u, 0x2b8u, 0x2ccu, 0x2dbu},
+            FX_Z63_PHOTO_SDR_PAGE, FX_Z63_PHOTO_TONE_PAGE,
+        };
+        if (fx_native_menu_build(
+                &state->sdr_menu, &sdr_profile, FX_Z63_PHOTO_SDR_PAGE,
+                SDR_TITLE_TEXT, sdr_entries, 2u, callbacks) != FX_OK) {
+            fx_card_boot_release(0, state);
+            return;
+        }
         state->photo_stock_image = page_image;
         state->photo_stock_area = page_area;
         state->photo_stock_tone = page_tone;
@@ -1824,13 +1950,14 @@ static int custom_option_page(uint32_t page) {
            page == NLONR_OPTION_PAGE ||
            page == LOG_OPTION_PAGE || page == VA_OPTION_PAGE ||
            page == BL_OPTION_PAGE || page == LUT_OPTION_PAGE ||
-           page == VA_LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE ||
-           page == VA_LUT_SETTINGS_PAGE;
+           0 || page == LUT_SETTINGS_PAGE ||
+           0;
 }
 
 FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     if (group != 2u) return fx_z63_page_original(group, id);
     uint32_t page = id & 65535u;
+    if (page == 0x701au || page == 0x701cu) return 0;
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0;
     if (page == SETUP_PAGE) {
         FxZ63PortState *owner = fx_z63_port_state();
@@ -1844,14 +1971,14 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
          page == DESQ_OPTION_PAGE || page == VIDEO_FILE || page == VIDEO_TONE ||
          page == NLONR_OPTION_PAGE || page == VA_OPTION_PAGE ||
          page == BL_OPTION_PAGE || page == FRAME_PAGE_ID ||
-         page == LUT_OPTION_PAGE || page == VA_LUT_OPTION_PAGE ||
-         page == LUT_SETTINGS_PAGE || page == VA_LUT_SETTINGS_PAGE ||
+         page == LUT_OPTION_PAGE || 0 ||
+         page == LUT_SETTINGS_PAGE || 0 ||
          page == FX_Z63_AI_MODEL_PAGE ||
          page == FX_Z63_AF_OVERLAY_PAGE ||
          page == FX_Z63_PIXEL_RETOUCH_PAGE || page == FX_Z63_PIXEL_PAGE ||
          page == FX_Z63_PIXEL_FRAMES_PAGE ||
          page == FX_Z63_PHOTO_IMAGE_PAGE || page == FX_Z63_PHOTO_AREA_PAGE ||
-         page == FX_Z63_PHOTO_TONE_PAGE ||
+         page == FX_Z63_PHOTO_TONE_PAGE || page == FX_Z63_PHOTO_SDR_PAGE ||
          page == 0x92u || page == 0x266u || page == 0x169u || page == 0x16au)) {
         fx_z63_menu_install(owner);
     }
@@ -1878,8 +2005,15 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
             }
             if (page == FX_Z63_PHOTO_TONE_PAGE &&
                 state->photo_stock_tone &&
-                state->photo_stock_tone->descriptor == UINT64_C(0xa028d8600))
-                return &state->tone_menu.page;
+                state->photo_stock_tone->descriptor == UINT64_C(0xa028d8600)) {
+                return fx_z63_photo_tools_sdr_menu_allowed(state->owner)
+                    ? &state->tone_menu.page
+                    : (FxNativePage *)state->photo_stock_tone;
+            }
+            if (page == FX_Z63_PHOTO_SDR_PAGE &&
+                fx_z63_photo_tools_sdr_menu_allowed(state->owner) &&
+                state->sdr_menu.page.identity != 0u)
+                return &state->sdr_menu.page;
         }
         if (state->frame_installed && page == FRAME_PAGE_ID &&
             fx_z63_item51_master(&state->owner->item51) &&
@@ -1901,11 +2035,10 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         if (fx_z63_item51_master(&state->owner->item51)) {
             if (state->video_installed) {
 #if defined(__aarch64__)
-                if (state->video_ready && !state->video_fault) {
-                    if (page == VIDEO_FILE && video_grades(owner)) return &state->files.page;
-                    if (page == VIDEO_TONE && (video_grades(owner) || video_logs(owner)))
-                        return &state->tones.page;
-                }
+                if (video_custom_page(page, fx_z63_item51_master(&state->owner->item51),
+                                      (int)state->video_ready, (int)state->video_fault,
+                                      video_grades(owner), video_logs(owner)))
+                    return page == VIDEO_FILE ? &state->files.page : &state->tones.page;
 #endif
                 if (page == VIDEO_PAGE && state->video_feature_mask != 0u)
                     return &state->video_page;
@@ -1922,8 +2055,18 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
                     fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
                     return &state->nlonr_menu.page;
                 if (page == LUT_OPTION_PAGE &&
-                    fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut"))
+                    fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut")) {
+                    uint32_t cur_log = FX_Z63_LOG_NLOG;
+                    (void)fx_z63_item51_log_type(state->owner, &cur_log);
+                    if (cur_log >= FX_Z63_LOG_COUNT)
+                        cur_log = FX_Z63_LOG_NLOG;
+                    if (fx_z63_lut3d_file_count(state->owner) == 0u ||
+                        state->lut_scanned_log != cur_log) {
+                        if (fx_z63_lut3d_scan(state->owner) > 0)
+                            state->lut_scanned_log = cur_log;
+                    }
                     return &state->lut_menu.page;
+                }
                 if (page == LUT_SETTINGS_PAGE &&
                     fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut"))
                     return &state->lut_settings_menu.page;
@@ -1935,14 +2078,6 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
                 if (page == VA_OPTION_PAGE &&
                     fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist"))
                     return &state->va_menu.page;
-                if (page == VA_LUT_OPTION_PAGE &&
-                    fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut") &&
-                    fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist"))
-                    return &state->va_lut_menu.page;
-                if (page == VA_LUT_SETTINGS_PAGE &&
-                    fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut") &&
-                    fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist"))
-                    return &state->va_lut_settings_menu.page;
                 if (page == BL_OPTION_PAGE && state->bl_installed)
                     return &state->bl_menu.page;
             }
@@ -2012,14 +2147,13 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_H265_QUALITY]    = {u"H.265 码率",   u"H.265 碼率"},
         [Z63_FEATURE_AI_MODEL_SWITCH] = {u"AI 对焦模型",  u"AI 對焦模型"},
         [Z63_FEATURE_NRAW_TIER]       = {u"N-RAW 画质",   u"N-RAW 畫質"},
-        [Z63_FEATURE_NRAW_OPENGATE]   = {u"N-RAW Open Gate", u"N-RAW Open Gate"},
         [Z63_FEATURE_PAIRED_HDR]      = {u"HDR 配对曝光", u"HDR 配對曝光"},
         [Z63_FEATURE_PHOTO_PRESETS]   = {u"照片工具",     u"相片工具"},
         [Z63_FEATURE_PRO_RES_CTRL]    = {u"ProRes 422 档位", u"ProRes 422 檔位"},
         [Z63_FEATURE_R3D_NE]          = {u"R3D NE 录制",  u"R3D NE 錄製"},
         [Z63_FEATURE_RAW_QUALITY]     = {u"RAW 画质",     u"RAW 畫質"},
         [Z63_FEATURE_VIDEO_COLOR_LUT] = {u"Log/View Assist", u"Log/View Assist"},
-        [Z63_FEATURE_ZH_FONT]         = {u"MiSans 中文字体", u"MiSans 中文字體"},
+        [Z63_FEATURE_ZH_FONT]         = {u"MiSans 中文字体", u"MiSans 中文字体"},
         [Z63_FEATURE_RAW_PRECAPTURE]  = {u"高速连拍 RAW",   u"高速預拍 RAW"},
         [Z63_FEATURE_WAV_SHUTTER]     = {u"自定义快门声",   u"自定快門聲"},
         [Z63_FEATURE_NLOG_NR]         = {u"N-Log 高 ISO 降噪", u"N-Log 高 ISO 降噪"},
@@ -2032,6 +2166,9 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_PIXEL_SHIFT]     = {u"像素位移合成",   u"像素位移合成"},
         [Z63_FEATURE_PHOTO_TOOLS]     = {u"照片画幅与格式", u"相片畫幅與格式"},
         [Z63_FEATURE_3D_LUT]          = {u"自定义 3D LUT",  u"卡上 3D LUT"},
+        [Z63_FEATURE_BLACKLEVEL]      = {u"黑电平闪烁修复", u"黑電平閃爍修復"},
+        [Z63_FEATURE_THERMAL_STOP]    = {u"热保护停止", u"熱保護停止"},
+        [Z63_FEATURE_PHOTO_ENHANCE]   = {u"照片增强", u"相片增強"},
     };
     if (id_code >= 1u && id_code < 32u && labels[id_code][li][0])
         return labels[id_code][li];
@@ -2100,14 +2237,18 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     static const uint16_t status_warn_prefix[2][14] = {u"状态: 部分失败 ", u"狀態: 部分異常 "};
     static const uint16_t status_store_error[2][12] = {u"状态: 保存失败", u"狀態: 儲存失敗"};
     static const uint16_t status_slash[] = u"/";
-    static const uint16_t status_misans[] = u" · MiSans";
+    static const uint16_t status_misans[] = u"";
     static const uint16_t status_stock_font[2][10] = {u" / 默认字体", u" / 預設字體"};
     static const uint16_t status_off[2][2][24] = {
         {u"状态: 已关闭 (默认模式)", u"状态: 已关闭 (回滚失败)"},
         {u"狀態: 已關閉 (預設模式)", u"狀態: 已關閉 (回滾異常)"},
     };
     static const uint16_t restore_txt[2][12] = {u"恢复默认设置", u"恢復預設設定"};
-    static const uint16_t back[2][8] = {u"返回", u"返回"};
+    static const uint16_t thermal_switch_txt[2][3][24] = {
+        {u"高码率温控: 原厂默认", u"高码率温控: 仅预警", u"高码率温控: 安全停录"},
+        {u"高码率温控: 原厂默认", u"高码率温控: 只预警", u"高码率温控: 安全停录"},
+    };
+    static const uint16_t back[2][8] = {u"", u""};
     static const uint16_t category_entry[4][2][16] = {
         {u"照片功能 >", u"相片功能 >"},
         {u"视频功能 >", u"短片功能 >"},
@@ -2208,8 +2349,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         },
     };
     static const uint16_t prores_choice[4][32] = {
-        u"ProRes 422 HQ 10-bit (MOV)", u"ProRes 422 10-bit (MOV)",
-        u"ProRes 422 LT 10-bit (MOV)", u"ProRes 422 Proxy 10-bit (MOV)",
+        u"ProRes 422 HQ 10位 (MOV)", u"ProRes 422 10位 (MOV)",
+        u"ProRes 422 LT 10位 (MOV)", u"ProRes 422 Proxy 10位 (MOV)",
     };
     static const uint32_t nraw_option_tier[4] = {
         FX_Z63_NRAW_HIGH, FX_Z63_NRAW_FINE, FX_Z63_NRAW_NORMAL, FX_Z63_NRAW_BASIC,
@@ -2255,8 +2396,9 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     };
 
     FxZ63Menu *state = menu_state();
-    if (state && id >= (int32_t)LUT_ROW_TEXT && id < (int32_t)LUT_TEXT_END) {
-        static uint16_t lut_dyn[1u + FX_Z63_LUT3D_SLOTS][48];
+    if (state && ((id >= (int32_t)LUT_ROW_TEXT && id < (int32_t)LUT_TEXT_END) ||
+                  id == (int32_t)LUT_PREV_TEXT || id == (int32_t)LUT_NEXT_TEXT)) {
+        static uint16_t lut_dyn[3u + FX_Z63_LUT3D_SLOTS][72];
         static const uint16_t lut_title[] = u"Log 还原 LUT";
         static const uint16_t lut_off_txt[2][8] = {
             {u"关闭"}, {u"關閉"},
@@ -2272,14 +2414,14 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             {u"LUT 强度 / 类型"}, {u"LUT 強度 / 類型"},
         };
         static const uint16_t lut_back[2][8] = {
-            {u"返回"}, {u"返回"},
+            {u""}, {u""},
         };
         static const uint16_t lut_strength_choice[4][2][12] = {
             {u"✓ 100%", u"100%"}, {u"✓ 75%", u"75%"},
             {u"✓ 50%", u"50%"}, {u"✓ 25%", u"25%"},
         };
         static const uint16_t lut_kind_choice[2][2][24] = {
-            {u"✓ 创意 LUT（解码后）", u"创意 LUT（解码后）"},
+            {u"✓ 创意 LUT (解码后)", u"创意 LUT (解码后)"},
             {u"✓ Log 直通 LUT", u"Log 直通 LUT"},
         };
         static const uint16_t lut_mode_choice[4][2][16] = {
@@ -2287,6 +2429,38 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             {u"✓ 仅监看", u"仅监看"},
             {u"✓ 仅烧录", u"仅烧录"},
             {u"✓ 监看+烧录", u"监看+烧录"},
+        };
+        /* A failed load keeps its row selected and names the cause here so a
+         * real-camera test shows where the chain broke instead of "Off". */
+        static const uint16_t lut_err_io[2][16] = {
+            {u"! 读不到文件: "}, {u"! 讀不到檔案: "},
+        };
+        static const uint16_t lut_err_format[2][16] = {
+            {u"! 格式错: "}, {u"! 格式錯: "},
+        };
+        static const uint16_t lut_err_install[2][16] = {
+            {u"! 安装失败: "}, {u"! 安裝失敗: "},
+        };
+        static const uint16_t lut_err_save[2][16] = {
+            {u"! 保存失败: "}, {u"! 儲存失敗: "},
+        };
+        static const uint16_t lut_err_range[2][16] = {
+            {u"! 数值越界: "}, {u"! 數值越界: "},
+        };
+        static const uint16_t lut_err_limit[2][24] = {
+            {u"! 文件过大: "}, {u"! 檔案過大: "},
+        };
+        static const uint16_t lut_err_input[2][48] = {
+            {u"! 本模式 LUT 文件夹为空 (NLOG/SLOG3/LOG3G10): "},
+            {u"! 本模式 LUT 資料夾為空 (NLOG/SLOG3/LOG3G10): "},
+        };
+        static const uint16_t lut_photo_log_off[2][2][24] = {
+            {u"✓ 照片 N-Log 关", u"照片 N-Log 关"},
+            {u"✓ 照片 N-Log 關", u"照片 N-Log 關"},
+        };
+        static const uint16_t lut_photo_log_on[2][2][24] = {
+            {u"✓ 照片 N-Log 开", u"照片 N-Log 开"},
+            {u"✓ 照片 N-Log 開", u"照片 N-Log 開"},
         };
         static const uint32_t lut_strength_values[4] = {
             FX_Z63_LUT3D_STRENGTH_100, FX_Z63_LUT3D_STRENGTH_75,
@@ -2296,15 +2470,43 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         if (id == LUT_ROW_TEXT) {
             uint16_t *row = lut_dyn[0];
             uint32_t pos = 0u;
-            for (uint32_t i = 0u; i < 8u && pos < 46u; i++)
-                row[pos++] = lut_row_prefix[i];
-            uint32_t slot = lut_current(state);
-            if (slot < FX_Z63_LUT3D_SLOTS) {
-                const char *name = fx_z63_lut3d_slot_name(state->owner, slot);
-                for (uint32_t i = 0u; name[i] && pos < 47u; i++)
-                    row[pos++] = (uint16_t)(uint8_t)name[i];
+            int lerr = fx_z63_lut3d_error();
+            const uint16_t *err_prefix = NULL;
+            if (lerr == FX_Z63_LUT3D_ERR_IO)
+                err_prefix = lut_err_io[li];
+            else if (lerr == FX_Z63_LUT3D_ERR_FORMAT)
+                err_prefix = lut_err_format[li];
+            else if (lerr == FX_Z63_LUT3D_ERR_INSTALL)
+                err_prefix = lut_err_install[li];
+            else if (lerr == FX_Z63_LUT3D_ERR_SAVE)
+                err_prefix = lut_err_save[li];
+            else if (lerr == FX_Z63_LUT3D_ERR_RANGE)
+                err_prefix = lut_err_range[li];
+            else if (lerr == FX_Z63_LUT3D_ERR_LIMIT)
+                err_prefix = lut_err_limit[li];
+            else if (lerr == FX_Z63_LUT3D_ERR_INPUT)
+                err_prefix = lut_err_input[li];
+            if (err_prefix) {
+                for (uint32_t i = 0u; err_prefix[i] && pos < 70u; i++)
+                    row[pos++] = err_prefix[i];
             } else {
-                for (uint32_t i = 0u; lut_off_txt[li][i] && pos < 47u; i++)
+                for (uint32_t i = 0u; i < 8u && pos < 70u; i++)
+                    row[pos++] = lut_row_prefix[i];
+            }
+            uint32_t fcount = fx_z63_lut3d_file_count(state->owner);
+            uint32_t fidx = fx_z63_lut3d_file_selected(state->owner);
+            uint32_t slot = lut_current(state);
+            const char *active_name = "";
+            if (fcount > 0u && fidx < fcount) {
+                active_name = fx_z63_lut3d_file_name(state->owner, fidx);
+            } else if (slot < FX_Z63_LUT3D_SLOTS) {
+                active_name = fx_z63_lut3d_slot_name(state->owner, slot);
+            }
+            if (active_name[0]) {
+                for (uint32_t i = 0u; active_name[i] && pos < 71u; i++)
+                    row[pos++] = (uint16_t)(uint8_t)active_name[i];
+            } else {
+                for (uint32_t i = 0u; lut_off_txt[li][i] && pos < 71u; i++)
                     row[pos++] = lut_off_txt[li][i];
             }
             row[pos] = 0u;
@@ -2312,7 +2514,11 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id == LUT_TITLE_TEXT) {
             *text = lut_title;
         } else if (id == LUT_OFF_TEXT) {
-            *text = lut_current(state) == FX_Z63_LUT3D_OFF
+            uint32_t fcount = fx_z63_lut3d_file_count(state->owner);
+            int file_active = fcount > 0u &&
+                              fx_z63_lut3d_file_selected(state->owner) < fcount;
+            int slot_active = lut_current(state) != FX_Z63_LUT3D_OFF;
+            *text = (!file_active && !slot_active)
                         ? lut_off_sel[li] : lut_off_txt[li];
         } else if (id == LUT_SETTINGS_TEXT) {
             *text = lut_settings_txt[li];
@@ -2323,21 +2529,52 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             uint32_t index = (uint32_t)id - LUT_OPT_TEXT;
             uint16_t *row = lut_dyn[1u + index];
             uint32_t pos = 0u;
-            if (lut_current(state) == index) {
+            uint32_t fcount = fx_z63_lut3d_file_count(state->owner);
+            const char *name = "";
+            int selected = 0;
+            if (fcount > 0u) {
+                uint32_t fidx = fx_z63_lut3d_page(state->owner) * FX_Z63_LUT3D_PAGE_SLOTS + index;
+                if (fidx < fcount) {
+                    name = fx_z63_lut3d_file_name(state->owner, fidx);
+                    selected = fx_z63_lut3d_file_selected(state->owner) == fidx;
+                }
+            } else {
+                name = fx_z63_lut3d_slot_name(state->owner, index);
+                selected = lut_current(state) == index;
+            }
+            if (selected) {
                 row[pos++] = 0x2713u;
                 row[pos++] = 0x20u;
             }
-            const char *name = fx_z63_lut3d_slot_name(state->owner, index);
             if (name[0]) {
-                for (uint32_t i = 0u; name[i] && pos < 47u; i++)
+                for (uint32_t i = 0u; name[i] && pos < 71u; i++)
                     row[pos++] = (uint16_t)(uint8_t)name[i];
-            } else {
+            } else if (fcount == 0u) {
                 row[pos++] = (uint16_t)('L');
                 row[pos++] = (uint16_t)('U');
                 row[pos++] = (uint16_t)('T');
                 row[pos++] = (uint16_t)(' ');
                 row[pos++] = (uint16_t)('1' + index);
+            } else {
+                row[pos++] = (uint16_t)'-';
             }
+            row[pos] = 0u;
+            *text = row;
+        } else if (id == (int32_t)LUT_PREV_TEXT || id == (int32_t)LUT_NEXT_TEXT) {
+            static const uint16_t prev_prefix[2][8] = {{u"上一页 ("}, {u"上一頁 ("}};
+            static const uint16_t next_prefix[2][8] = {{u"下一页 ("}, {u"下一頁 ("}};
+            uint32_t buf_idx = id == (int32_t)LUT_PREV_TEXT
+                ? (1u + FX_Z63_LUT3D_SLOTS) : (2u + FX_Z63_LUT3D_SLOTS);
+            uint16_t *row = lut_dyn[buf_idx];
+            uint32_t pos = append_u16(row, 72u, 0u,
+                                      id == (int32_t)LUT_PREV_TEXT
+                                          ? prev_prefix[li] : next_prefix[li]);
+            uint32_t p = fx_z63_lut3d_page(state->owner) + 1u;
+            uint32_t total = fx_z63_lut3d_page_count(state->owner);
+            pos = append_u32(row, 72u, pos, p);
+            if (pos + 1u < 72u) row[pos++] = (uint16_t)'/';
+            pos = append_u32(row, 72u, pos, total);
+            if (pos + 1u < 72u) row[pos++] = (uint16_t)')';
             row[pos] = 0u;
             *text = row;
         } else if (id >= (int32_t)LUT_STRENGTH_OPT_TEXT &&
@@ -2355,6 +2592,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             uint32_t index = (uint32_t)id - LUT_MODE_OPT_TEXT;
             *text = lut_mode_choice[index][
                 lut_route_current(state) == index ? 0u : 1u];
+        } else if (id == (int32_t)LUT_PHOTO_LOG_TEXT ||
+                   id == (int32_t)LUT_PHOTO_LOG_TEXT + 1) {
+            uint32_t index = (uint32_t)id - LUT_PHOTO_LOG_TEXT;
+            uint32_t enabled = lut_photo_log_current(state);
+            *text = (index == 0u ? lut_photo_log_off[li]
+                                 : lut_photo_log_on[li])[enabled == index ? 0u : 1u];
         } else {
             *text = lut_back[li];
         }
@@ -2423,9 +2666,16 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         return;
     }
     if (state && ((id >= (int32_t)FENESTRA_TEXT && id < (int32_t)VIDEO_HELP_END) ||
+                  id == (int32_t)THERMAL_SWITCH_TEXT ||
                   (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END))) {
         uint32_t li = language == 9 ? 1u : 0u;
-        if (id >= (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE &&
+        if (id == (int32_t)THERMAL_SWITCH_TEXT) {
+            uint32_t policy = FX_Z63_THERMAL_POLICY_STOCK;
+            if (fx_z63_fenestra_gate_feature_enabled(state->owner, Z63_FEATURE_THERMAL_STOP))
+                policy = fx_z63_item51_thermal_policy(state->owner);
+            if (policy >= FX_Z63_THERMAL_POLICY_COUNT) policy = FX_Z63_THERMAL_POLICY_STOCK;
+            *text = thermal_switch_txt[li][policy];
+        } else if (id >= (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE &&
             id < (int32_t)(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT)) {
             (void)fx_z63_af_overlay_menu_text(language, id, text, bytes);
             return;
@@ -2446,18 +2696,22 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             *text = help[(uint32_t)id - VIDEO_HELP];
         } else if (id >= (int32_t)FEATURE_HELP_TEXT_BASE &&
                    id < (int32_t)MAIN_HELP_TEXT_END) {
-            static const uint16_t main_help[8u][2u][32u] = {
+            /* Row order of the Fenestra page, index 0 = master switch. */
+            static const uint16_t main_help[10u][2u][32u] = {
                 {u"关闭会隐藏扩展并恢复原厂行为", u"關閉即停用擴展，回到原廠"},
-                {u"显示启用数量、失败项和字体状态", u"顯示啟用數、失敗及字體"},
+                {u"高码率温控：原厂、预警或停录", u"高碼率溫控：原廠、預警或停錄"},
+                {u"一键开启全部可用的扩展功能", u"一鍵開啟全部可用的擴展功能"},
                 {u"管理RAW预存、照片画幅和曝光增强", u"管理RAW預存、相片畫幅和曝光增強"},
                 {u"管理视频编码、Log、LUT与反挤压", u"管理短片畫質、Log、LUT與反擠壓"},
                 {u"管理AF主体识别与AI模型切换", u"管理AF主體及AI模型"},
                 {u"管理快门声、调试桥与中文字体", u"管理快門聲、偵錯橋及字體"},
+                {u"显示启用数量、失败项和字体状态", u"顯示啟用數、失敗及字體"},
+                {u"查看项目鸣谢", u"查看項目鳴謝"},
                 {u"关闭全部扩展并恢复默认设置", u"關閉全部擴展，恢復預設設定"},
             };
             uint32_t hid = (uint32_t)id - (uint32_t)FEATURE_HELP_TEXT_BASE;
             *text = hid < 32u ? ext_feature_help(hid, li)
-                              : main_help[hid - 32u][li];
+                : hid - 32u < 10u ? main_help[hid - 32u][li] : u"";
         } else if (id >= (int32_t)CAT_ROW_TEXT_BASE && id < (int32_t)CAT_ROW_TEXT_END) {
             uint32_t slot_idx = (uint32_t)id - CAT_ROW_TEXT_BASE;
             const z63_fenestra_adapter_t *ad = &state->owner->fenestra_adapter;
@@ -2561,10 +2815,10 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                 fx_z63_photo_tools_image_area(state->owner) == FX_Z63_PHOTO_AREA_43 ? 0u : 1u];
         } else if (id == AREA_239_TEXT) {
             *text = area_239_choice[
-                fx_z63_photo_tools_image_area(state->owner) == FX_Z63_PHOTO_AREA_239 ? 0u : 1u];
+                fx_z63_photo_tools_display_area(state->owner) == FX_Z63_PHOTO_AREA_239 ? 0u : 1u];
         } else if (id == AREA_XPAN_TEXT) {
             *text = area_xpan_choice[
-                fx_z63_photo_tools_image_area(state->owner) == FX_Z63_PHOTO_AREA_6524 ? 0u : 1u];
+                fx_z63_photo_tools_display_area(state->owner) == FX_Z63_PHOTO_AREA_6524 ? 0u : 1u];
         } else if (id == RAW_UNCROP_ROW_TEXT) {
             *text = raw_uncropped_row[li][
                 fx_z63_photo_tools_raw_uncropped(state->owner) ? 1u : 0u];
@@ -2585,8 +2839,26 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             }
             case MASTER_STATUS_TEXT: {
                 const z63_fenestra_adapter_t *ad = &state->owner->fenestra_adapter;
+                if (!atomic_load_explicit(&state->owner->fenestra_booted, memory_order_acquire)) {
+                    const FxZ63SaveDiag *save = fx_z63_fenestra_gate_save_diag();
+                    uint32_t pos = append_u16(state->status_buf, 64u, 0u, u"booted=");
+                    pos = append_u32(state->status_buf, 64u, pos, 0u);
+                    pos = append_u16(state->status_buf, 64u, pos, u" init=");
+                    pos = append_hex32(state->status_buf, 64u, pos, (uint32_t)ad->init_result);
+                    pos = append_u16(state->status_buf, 64u, pos, u" write=");
+                    (void)append_hex32(state->status_buf, 64u, pos, save ? save->rc : 0u);
+                    *text = state->status_buf;
+                    break;
+                }
                 if (ad->gate.last_result == Z63_GATE_ERR_STORE) {
-                    *text = status_store_error[li];
+                    const FxZ63SaveDiag *save = fx_z63_fenestra_gate_save_diag();
+                    uint32_t pos = append_u16(state->status_buf, 64u, 0u,
+                                              status_store_error[li]);
+                    pos = append_u16(state->status_buf, 64u, pos, u" s");
+                    pos = append_u32(state->status_buf, 64u, pos, save->step);
+                    pos = append_u16(state->status_buf, 64u, pos, u" r");
+                    (void)append_hex32(state->status_buf, 64u, pos, save->rc);
+                    *text = state->status_buf;
                     break;
                 }
                 if (!ad->gate.master_on) {
@@ -2604,12 +2876,26 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                     pos = append_u32(state->status_buf, 64u, pos, armed);
                     pos = append_u16(state->status_buf, 64u, pos, status_slash);
                     pos = append_u32(state->status_buf, 64u, pos, total);
+                    const FxZ63SaveDiag *save = fx_z63_fenestra_gate_save_diag();
+                    uint64_t now = fx_card_boot_clock_ms(0);
+                    if (save->age_ms && now >= save->age_ms) {
+                        pos = append_u16(state->status_buf, 64u, pos, u" \u5df2\u5b58");
+                        pos = append_u32(state->status_buf, 64u, pos,
+                                         (uint32_t)((now - save->age_ms) / 60000u));
+                        pos = append_u16(state->status_buf, 64u, pos, u"m");
+                    }
                     (void)append_u16(state->status_buf, 64u, pos,
                                      ad->font_armed ? status_misans : status_stock_font[li]);
                     *text = state->status_buf;
                 }
                 break;
             }
+            case ONE_CLICK_TEXT:
+                *text = language == 9 ? u"一鍵全開" : u"一键全开";
+                break;
+            case THANKS_TEXT:
+                *text = language == 9 ? u"鳴謝" : u"鸣谢";
+                break;
             case RESTORE_FACTORY_TEXT:
                 *text = restore_txt[li];
                 break;
@@ -2648,6 +2934,26 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         *bytes = length * (uint32_t)sizeof(uint16_t);
         return;
     }
+    uint32_t log = log_label_type(state ? state->owner : 0, id);
+    if (log < FX_Z63_LOG_COUNT) {
+        *text = log_choice[log][1];
+        uint32_t length = 0u;
+        while ((*text)[length]) ++length;
+        *bytes = length * (uint32_t)sizeof(uint16_t);
+        return;
+    }
+    if (state && id == (int32_t)THERMAL_SWITCH_TEXT) {
+        uint32_t li = language == 9 ? 1u : 0u;
+        uint32_t policy = FX_Z63_THERMAL_POLICY_STOCK;
+        if (fx_z63_fenestra_gate_feature_enabled(state->owner, Z63_FEATURE_THERMAL_STOP))
+            policy = fx_z63_item51_thermal_policy(state->owner);
+        if (policy >= FX_Z63_THERMAL_POLICY_COUNT) policy = FX_Z63_THERMAL_POLICY_STOCK;
+        *text = thermal_switch_txt[li][policy];
+        uint32_t length = 0u;
+        while ((*text)[length]) ++length;
+        *bytes = length * (uint32_t)sizeof(uint16_t);
+        return;
+    }
     fx_z63_text_original(language, id, text, bytes);
 }
 
@@ -2667,8 +2973,8 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     FxZ63Menu *state = menu_state();
     if (state && (page == SETUP_PAGE || page == LUT_OPTION_PAGE ||
                   page == VA_OPTION_PAGE ||
-                  page == VA_LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE ||
-                  page == VA_LUT_SETTINGS_PAGE))
+                  0 || page == LUT_SETTINGS_PAGE ||
+                  0))
         (void)fx_z63_lut3d_scan(state->owner);
     if (state && page == VA_OPTION_PAGE &&
         fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist")) {
@@ -2703,7 +3009,7 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
             enabled = (page == VA_OPTION_PAGE &&
                        fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist")) ||
                       (page == BL_OPTION_PAGE && state->bl_installed) ||
-                      ((page == VA_LUT_OPTION_PAGE || page == VA_LUT_SETTINGS_PAGE) &&
+                      ((0) &&
                        fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut") &&
                        fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist"));
         }

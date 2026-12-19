@@ -7,6 +7,35 @@
 
 static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
+uint32_t fx_test_z63_rec_file_type, fx_test_z63_rec_size;
+
+uint64_t fx_z63_movie_stock_open(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
+    (void)a0; (void)a1; (void)a2; (void)a3;
+    return UINT64_MAX;
+}
+uint64_t fx_z63_movie_stock_stop(void) { return 0u; }
+uint32_t fx_z63_movie_stock_flush(uint32_t handle) { (void)handle; return 0u; }
+uint64_t fx_z63_movie_stock_close(uint64_t handle) { (void)handle; return 0u; }
+uint64_t fx_z63_movie_stock_write(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 0u;
+}
+uint64_t fx_z63_media_stock_xlate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 0u;
+}
+uint64_t fx_z63_thermal_stock_sample(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 0u;
+}
+uint64_t fx_z63_thermal_stock_event(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return 0u;
+}
 
 static int allow_opengate(const z63_fenestra_adapter_t *adapter, const char *id) {
     (void)adapter;
@@ -269,15 +298,15 @@ int main(void) {
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
     host_port.fenestra_allowed_fn = allow_opengate;
     atomic_store_explicit(&host_port.fenestra_gate_enforced, 1u, memory_order_release);
-    assert(fx_z63_item51_select_opengate(&host_port, 6u, 6u));
+    assert(!fx_z63_item51_select_opengate(&host_port, 6u, 6u));
     wr32(fx_z63_record_host_file_type, 6u);
     wr32(fx_z63_record_host_size, 6u);
     wr32(fx_z63_record_host_rate, 6u);
     assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
-    assert(fx_z63_record_active() && !fx_z63_record_h265_active());
-    assert(host_port.record.kind == FX_Z63_RECORD_KIND_NRAW);
-    assert(rd32((uintptr_t)node + 0x18u) == UINT32_C(0x00bb5600));
-    assert(rd32((uintptr_t)node + 0x1cu) == 4u);
+    assert(!fx_z63_record_active() && !fx_z63_record_h265_active());
+    assert(host_port.record.kind == FX_Z63_RECORD_KIND_NONE);
+    assert(rd32((uintptr_t)node + 0x18u) == UINT32_C(0x009f3400));
+    assert(rd32((uintptr_t)node + 0x1cu) == 5u);
     assert(rd32(fx_z63_record_host_nctg) == UINT32_C(0x40707244));
     assert(fx_z63_record_pair(2u, 0, 0, 0, 0, 0, 0, 0) == (uintptr_t)pair_stock);
     wr32(fx_z63_record_host_movie, 0u);

@@ -152,6 +152,9 @@ static void test_core_policy(void) {
     afcg_budget budget[AFCG_RAIL_COUNT];
     afcg_evidence evidence;
     afcg_state state;
+    static const afcg_reason limits[AFCG_RAIL_COUNT] = {
+        AFCG_SENSOR_LIMIT, AFCG_ENCODER_LIMIT, AFCG_MEDIA_LIMIT
+    };
     make_valid(&request, &profile, budget, &evidence);
     afcg_init(&state);
     assert(afcg_apply(&state, false, &request, &evidence).request_reason == AFCG_OK);
@@ -188,6 +191,103 @@ static void test_core_policy(void) {
     evidence.context_id = 43u;
     assert(afcg_refresh(&state, &evidence).fallback_reason == AFCG_EVIDENCE_UNKNOWN);
     assert(!state.custom_active && state.master_enabled);
+
+    /* Exact profile, evidence, capability and budget boundaries stay fail-closed. */
+    make_valid(&request, &profile, budget, &evidence);
+    afcg_init(&state);
+    request.codec = AFCG_H265_OPEN_GATE;
+    request.readout = AFCG_STOCK_READOUT;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason ==
+           AFCG_MODE_CONFLICT);
+    request.readout = AFCG_OPEN_GATE;
+    profile.mode = request;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason == AFCG_OK);
+    assert(state.custom_active);
+    assert(afcg_refresh(&state, NULL).fallback_reason == AFCG_EVIDENCE_UNKNOWN);
+    assert(!state.custom_active && state.master_enabled);
+    assert(afcg_refresh(&state, &evidence).fallback_reason == AFCG_OK);
+    assert(!state.custom_active);
+
+    make_valid(&request, &profile, budget, &evidence);
+    request.readout = (afcg_readout)9;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason == AFCG_BAD_MODE);
+    request.readout = AFCG_STOCK_READOUT;
+    request.af = AFCG_AF_UNSPECIFIED;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason ==
+           AFCG_AF_NOT_SINGLE_POINT);
+    request.af = AFCG_AF_SINGLE_POINT;
+    request.width = 0u;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason == AFCG_BAD_MODE);
+    make_valid(&request, &profile, budget, &evidence);
+    assert(afcg_apply(&state, true, &request, NULL).request_reason == AFCG_EVIDENCE_UNKNOWN);
+    evidence.fresh = AFCG_NO;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason == AFCG_EVIDENCE_UNKNOWN);
+    evidence.fresh = AFCG_YES;
+    evidence.context_id = 41u;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason == AFCG_EVIDENCE_UNKNOWN);
+    evidence.context_id = 42u;
+    evidence.subject_overlay_capability = AFCG_NO;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason ==
+           AFCG_OVERLAY_UNSUPPORTED);
+    evidence.subject_overlay_capability = AFCG_YES;
+    evidence.profile_count = 0u;
+    evidence.profiles = 0;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason == AFCG_PROFILE_UNKNOWN);
+    evidence.profiles = &profile;
+    evidence.profile_count = 1u;
+    profile.supported = AFCG_NO;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason ==
+           AFCG_PROFILE_UNSUPPORTED);
+    profile.supported = AFCG_YES;
+    profile.mode.width = 6047u;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason == AFCG_PROFILE_UNKNOWN);
+    profile.mode.width = request.width;
+    afcg_profile duplicate[2] = { profile, profile };
+    evidence.profiles = duplicate;
+    evidence.profile_count = 2u;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason ==
+           AFCG_PROFILE_AMBIGUOUS);
+    evidence.profiles = &profile;
+    evidence.profile_count = 1u;
+    profile.minimum_thermal = AFCG_THERMAL_HOT;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason ==
+           AFCG_PROFILE_INVALID);
+    profile.minimum_thermal = AFCG_THERMAL_WARM;
+    evidence.thermal = AFCG_THERMAL_WARM;
+    assert(afcg_apply(&state, true, &request, &evidence).request_reason == AFCG_OK);
+    assert(state.custom_active);
+    evidence.thermal = AFCG_THERMAL_UNKNOWN;
+    assert(afcg_refresh(&state, &evidence).fallback_reason ==
+           AFCG_THERMAL_UNKNOWN_REASON);
+    assert(!state.custom_active);
+    evidence.thermal = AFCG_THERMAL_COOL;
+    assert(afcg_refresh(&state, &evidence).fallback_reason == AFCG_OK);
+    assert(!state.custom_active);
+
+    for (uint32_t rail = 0u; rail < AFCG_RAIL_COUNT; ++rail) {
+        make_valid(&request, &profile, budget, &evidence);
+        evidence.budget[rail].available = AFCG_NO;
+        assert(afcg_apply(&state, true, &request, &evidence).request_reason == limits[rail]);
+        evidence.budget[rail].available = AFCG_UNKNOWN;
+        assert(afcg_apply(&state, true, &request, &evidence).request_reason ==
+               AFCG_BANDWIDTH_UNKNOWN);
+        evidence.budget[rail].available = AFCG_YES;
+        evidence.budget[rail].reserved_bps = evidence.budget[rail].sustainable_bps + 1u;
+        assert(afcg_apply(&state, true, &request, &evidence).request_reason == limits[rail]);
+        evidence.budget[rail].reserved_bps = evidence.budget[rail].sustainable_bps - 99u;
+        assert(afcg_apply(&state, true, &request, &evidence).request_reason == limits[rail]);
+        evidence.budget[rail].reserved_bps = evidence.budget[rail].sustainable_bps - 100u;
+        assert(afcg_apply(&state, true, &request, &evidence).request_reason == AFCG_OK);
+        profile.required_bps[rail] = 0u;
+        assert(afcg_apply(&state, true, &request, &evidence).request_reason ==
+               AFCG_PROFILE_INVALID);
+    }
+
+    make_valid(&request, &profile, budget, &evidence);
+    request.subject_overlay = false;
+    request.af = AFCG_AF_UNSPECIFIED;
+    assert(afcg_apply(&state, true, &request, NULL).request_reason == AFCG_OK);
+    assert(state.master_enabled && !state.custom_active);
 }
 
 static void test_port_policy_and_gate(void) {
@@ -251,6 +351,48 @@ static void test_port_policy_and_gate(void) {
     atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
     assert(fx_z63_af_overlay_select(&host_port, 0u) == 0);
     assert(fx_z63_item51_af_overlay(&host_port) == 1u);
+
+    /* NULL port, master-off gate context, movie busy and reason transitions. */
+    assert(fx_z63_af_overlay_allowed(0) == 0);
+    assert(fx_z63_af_overlay_active(0) == 0);
+    assert(fx_z63_af_overlay_reason(0) == AFCG_BAD_ARGUMENT);
+    assert(fx_z63_af_overlay_apply(0, &request, &evidence).request_reason ==
+           AFCG_BAD_ARGUMENT);
+    assert(fx_z63_af_overlay_refresh(0, &evidence).request_reason == AFCG_BAD_ARGUMENT);
+    fx_z63_af_overlay_rollback(0);
+
+    reset_host(0);
+    assert(fx_z63_af_overlay_gate_context(2u, &out) == 77u);
+    assert(out == 0x5au && stock_context_calls == 1u && stock_context_mode == 2u);
+    assert(stock_get_count == 0u);
+    assert(!host_port.af_overlay_state.master_enabled);
+
+    reset_host(1);
+    assert(fx_z63_item51_select_af_overlay(&host_port, 3u) == 0);
+    assert(fx_z63_item51_select_af_overlay(&host_port, 1u) == 1);
+    fx_test_z63_movie_state = 1u;
+    assert(fx_z63_item51_select_af_overlay(&host_port, 0u) == 0);
+    assert(fx_z63_af_overlay_select(&host_port, 0u) == 0);
+    assert(fx_z63_item51_af_overlay(&host_port) == 1u);
+    fx_test_z63_movie_state = 0u;
+
+    assert(fx_z63_af_overlay_apply(&host_port, &request, &evidence).request_reason == AFCG_OK);
+    assert(fx_z63_af_overlay_active(&host_port) == 1);
+    request.width = 0u;
+    assert(fx_z63_af_overlay_apply(&host_port, &request, &evidence).request_reason ==
+           AFCG_BAD_MODE);
+    assert(fx_z63_af_overlay_reason(&host_port) == AFCG_BAD_MODE);
+    assert(fx_z63_af_overlay_active(&host_port) == 1);
+    evidence.context_id = 43u;
+    assert(fx_z63_af_overlay_refresh(&host_port, &evidence).fallback_reason ==
+           AFCG_EVIDENCE_UNKNOWN);
+    assert(fx_z63_af_overlay_reason(&host_port) == AFCG_EVIDENCE_UNKNOWN);
+    assert(fx_z63_af_overlay_active(&host_port) == 0);
+    host_feature_allowed = 0;
+    assert(fx_z63_af_overlay_apply(&host_port, &request, &evidence).request_reason == AFCG_OK);
+    assert(!host_port.af_overlay_state.master_enabled);
+    assert(!host_port.af_overlay_state.custom_active);
+    host_feature_allowed = 1;
 }
 
 static int u16_eq(const uint16_t *a, const uint16_t *b) {
@@ -274,6 +416,8 @@ static void test_menu_projection(void) {
     FxNativePage *stock = &g_subject_page;
     FxNativePage *page = fx_z63_af_overlay_menu_page(&host_port, 0x92u);
     assert(page && page != stock);
+    assert(fx_z63_af_overlay_menu_page(&host_port, 0x92u) == page);
+    assert(fx_z63_af_overlay_menu_page(&host_port, 0x93u) == 0);
     FxNativeDescriptor *desc = (FxNativeDescriptor *)(uintptr_t)page->descriptor;
     assert(desc && desc->count == 8u);
     FxNativeRow *rows = (FxNativeRow *)(uintptr_t)desc->rows;
@@ -290,20 +434,37 @@ static void test_menu_projection(void) {
     assert(events[6].next == FX_Z63_AF_OVERLAY_PAGE);
     assert(events[9].next == FX_Z63_AF_OVERLAY_PAGE);
     assert(events[11].next == FX_Z63_AF_OVERLAY_PAGE);
+    assert(events[0].event == 0x2abu && events[5].callback != 0u);
+    assert(events[6].callback != 0u && events[9].callback != 0u &&
+           events[11].callback != 0u);
+    assert((events[14].event & 0xffffu) == 0x3f2u);
 
     FxNativePage *option = fx_z63_af_overlay_menu_page(&host_port, FX_Z63_AF_OVERLAY_PAGE);
     assert(option && (option->identity >> 16) == FX_Z63_AF_OVERLAY_PAGE);
+    assert(fx_z63_af_overlay_menu_page(&host_port, FX_Z63_AF_OVERLAY_PAGE) == option);
     FxNativeDescriptor *option_desc = (FxNativeDescriptor *)(uintptr_t)option->descriptor;
     assert(option_desc && option_desc->count == 2u);
     const FxNativeRow *option_rows = (const FxNativeRow *)(uintptr_t)option_desc->rows;
     assert(option_rows[0].word[0] == FX_Z63_AF_OVERLAY_TEXT_BASE + 2u);
+    assert(option_rows[0].word[6] == 0x7f89u);
     assert(option_rows[1].word[0] == FX_Z63_AF_OVERLAY_TEXT_BASE + 3u);
+    assert(option_rows[1].word[6] == 0x7f8au);
     FxNativeMenu *option_menu = (FxNativeMenu *)option;
     uint32_t (*on_cb)(void *) = find_select_cb(option_menu, 1u);
     uint32_t (*off_cb)(void *) = find_select_cb(option_menu, 0u);
     assert(on_cb && off_cb);
     const uint16_t *text = 0;
     uint32_t bytes = 0u;
+    assert(!fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE - 1,
+                                        &text, &bytes));
+    assert(!fx_z63_af_overlay_menu_text(1, (int32_t)(FX_Z63_AF_OVERLAY_TEXT_BASE +
+                                                     FX_Z63_AF_OVERLAY_TEXT_COUNT),
+                                        &text, &bytes));
+    assert(!fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, 0, &bytes));
+    assert(!fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &text, 0));
+    assert(fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE + 4u,
+                                       &text, &bytes));
+    assert(u16_eq(text, u"返回") && bytes == 4u);
     assert(fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &text, &bytes));
     assert(u16_eq(text, u"单点 AF 主体叠加: 关闭"));
     assert(on_cb(0) == 1u);
@@ -320,6 +481,14 @@ static void test_menu_projection(void) {
     assert(u16_eq(text, u"✓ 开启"));
     assert(off_cb(0) == 1u);
     assert(fx_z63_item51_af_overlay(&host_port) == 0u);
+    assert(fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &text, &bytes));
+    assert(u16_eq(text, u"单点 AF 主体叠加: 关闭"));
+    assert(fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE + 2u,
+                                       &text, &bytes));
+    assert(u16_eq(text, u"✓ 关闭"));
+    assert(fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE + 3u,
+                                       &text, &bytes));
+    assert(u16_eq(text, u"开启"));
 
     host_feature_allowed = 0;
     assert(fx_z63_af_overlay_menu_page(&host_port, 0x92u) == 0);
@@ -328,6 +497,23 @@ static void test_menu_projection(void) {
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_OFF, memory_order_release);
     assert(fx_z63_af_overlay_menu_page(&host_port, 0x92u) == 0);
     assert(fx_z63_af_overlay_menu_page(&host_port, FX_Z63_AF_OVERLAY_PAGE) == 0);
+
+    /* Stock-page mismatches fail closed instead of projecting a partial copy. */
+    reset_host(1);
+    g_subject_page.identity = (0x93u << 16) | 2u;
+    assert(fx_z63_af_overlay_menu_page(&host_port, 0x92u) == 0);
+    reset_host(1);
+    g_subject_rows[3].word[6] = 0x2e74u;
+    assert(fx_z63_af_overlay_menu_page(&host_port, 0x92u) == 0);
+    reset_host(1);
+    g_subject_desc.count = 6u;
+    assert(fx_z63_af_overlay_menu_page(&host_port, 0x92u) == 0);
+    reset_host(1);
+    g_subject_events[0] = 0u;
+    assert(fx_z63_af_overlay_menu_page(&host_port, 0x92u) == 0);
+    reset_host(1);
+    g_subject_template[14].event = 0u;
+    assert(fx_z63_af_overlay_menu_page(&host_port, 0x92u) == 0);
 }
 
 int main(void) {

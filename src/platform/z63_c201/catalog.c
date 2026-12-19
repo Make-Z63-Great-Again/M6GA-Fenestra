@@ -152,9 +152,11 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     Catalog catalog = {.directory = -1};
     const FxModuleDirectory io = {&catalog, open_directory, next_directory, close_directory, read_package};
     uint8_t scratch[FX_MODULE_HEADER + 1u];
-    FxResult result = fx_modules_discover(&io, fx_z63_sdk_platform()->module_identity, FX_Z63_SDK_CAPS,
-                                          scratch, sizeof(scratch), inventory,
-                                          (FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release});
+    /* Header-only preflight per package; the worker's single-pass load still
+     * verifies the embedded body SHA-256 before anything executes. */
+    FxResult result = fx_modules_discover_preflight(&io, fx_z63_sdk_platform()->module_identity, FX_Z63_SDK_CAPS,
+                                                    scratch, sizeof(scratch), inventory,
+                                                    (FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release});
     return catalog.uncertain ? FX_CLOSE : result;
 }
 

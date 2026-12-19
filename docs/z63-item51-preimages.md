@@ -74,8 +74,8 @@ re-disassembles the sites against the same image.
 | log.type.hlg_template | `0x441d4574` | 272 | `6610a2af6e9813d7e29758966d9c609747342963f2f60b89f9120e7d49d889eb` |
 | log.type.cave_log3g10 | `0x416f1000` | 2048 | `e5a00aa9991ac8a5ee3109844d84a55583bd20572ad3ffcd42792f3c36b183ad` |
 | log.type.cave_slog3 | `0x416f1800` | 2048 | `e5a00aa9991ac8a5ee3109844d84a55583bd20572ad3ffcd42792f3c36b183ad` |
-| viewassist.matrix_site | `0x402d8f7c` | 16 | `0a50f1a99fc569f9f6bdf674ce2ab103a0c7c5ed9a2aeacbe4cc1d413d97b495` |
-| viewassist.curve_site | `0x402d91d0` | 16 | `ff0de6cf1c65e1e407887787fe1b90ac1b6c4fd809bc59c322beb2d3274ab220` |
+| viewassist.matrix_site | `0x402d8ee4` | 16 | `021edf9958ad9927f278a0a6b777f7c5c3d02d046232e46745055996f12ea3b5` |
+| viewassist.curve_site | `0x402d9078` | 16 | `4a9c5bef21e10616286d2d173b0b43dd48b2be5f05ed3468be0fedcd9110f7f3` |
 | viewassist.key_consumer_a | `0x406651dc` | 96 | `0c8f5e6294b8201a593030ef01b8d56f92e0ff580bfa5418378340091a4b57a0` |
 | viewassist.key_consumer_b | `0x40665e58` | 80 | `282543ebbb6d1df1cbc972794cdb3ef1b1c214d3778b61beb2bfbd68500af3f5` |
 | viewassist.key_consumer_c | `0x40671004` | 80 | `db5cef01e51d1917b4341d9061f506ba389850f27edef82282d34c07e642f8da` |

@@ -4,16 +4,39 @@
 #include <stdint.h>
 
 #define FX_Z63_LUT3D_SLOTS 4u
+#define FX_Z63_LUT3D_PAGE_SLOTS FX_Z63_LUT3D_SLOTS
+#define FX_Z63_LUT3D_MAX_FILES 64u
 #define FX_Z63_LUT3D_OFF FX_Z63_LUT3D_SLOTS
+#define FX_Z63_LUT3D_FILE_OFF FX_Z63_LUT3D_MAX_FILES
 #define FX_Z63_LUT3D_SLOT_COUNT (FX_Z63_LUT3D_SLOTS + 1u)
-#define FX_Z63_LUT3D_DIR "A:\\FENESTRA\\LUT"
+#define FX_Z63_LUT3D_DIR "A:\\FENESTRA\\LUTS"
 #define FX_Z63_LUT3D_PREFIX FX_Z63_LUT3D_DIR "\\"
+/* One folder per in-camera Log tone mode (index = FX_Z63_LOG_*); a cube is
+ * only listed and read from the folder of the mode being shot. */
+#define FX_Z63_LUT3D_NLOG_DIR "A:\\FENESTRA\\LUTS\\NLOG"
+#define FX_Z63_LUT3D_NLOG_PREFIX FX_Z63_LUT3D_NLOG_DIR "\\"
+#define FX_Z63_LUT3D_SLOG3_DIR "A:\\FENESTRA\\LUTS\\SLOG3"
+#define FX_Z63_LUT3D_SLOG3_PREFIX FX_Z63_LUT3D_SLOG3_DIR "\\"
+#define FX_Z63_LUT3D_LOG3G10_DIR "A:\\FENESTRA\\LUTS\\LOG3G10"
+#define FX_Z63_LUT3D_LOG3G10_PREFIX FX_Z63_LUT3D_LOG3G10_DIR "\\"
 #define FX_Z63_LUT3D_PATH_MAX 128u
 #define FX_Z63_LUT3D_NAME_MAX 32u
+#define FX_Z63_LUT3D_FILE_NAME_MAX 64u
+#define FX_Z63_LUT3D_FILE_MAX (16u * 1024u * 1024u)
+
+enum {
+    FX_Z63_LUT3D_SRC_USER = 0u,
+    FX_Z63_LUT3D_SRC_COUNT = 1u,
+};
 
 #define FX_Z63_LUT3D_ERR_FORMAT (-1)
 #define FX_Z63_LUT3D_ERR_IO (-2)
 #define FX_Z63_LUT3D_ERR_RANGE (-3)
+#define FX_Z63_LUT3D_ERR_LIMIT (-4)
+#define FX_Z63_LUT3D_ERR_INSTALL (-5)
+#define FX_Z63_LUT3D_ERR_SAVE (-6)
+/* The folder of the Log being shot holds no cube. */
+#define FX_Z63_LUT3D_ERR_INPUT (-7)
 
 enum {
     FX_Z63_LUT3D_STRENGTH_100 = 100u,
@@ -46,6 +69,8 @@ typedef int (*fx_z63_lut3d_read_fn)(void *ctx, uint8_t *dst, uint32_t cap);
 
 int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *out_size);
 int fx_z63_lut3d_load_card(const char *path);
+/* Last load/install failure (FX_Z63_LUT3D_ERR_*) or 0; shown on the LUT menu. */
+int fx_z63_lut3d_error(void);
 void fx_z63_lut3d_clear(void);
 int fx_z63_lut3d_active(void);
 uint32_t fx_z63_lut3d_size(void);

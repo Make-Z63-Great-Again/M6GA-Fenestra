@@ -1,7 +1,9 @@
 #include "view_assist_runtime.h"
 #include "item51.h"
+#include "item51_runtime.h"
 #include "port.h"
 #include "lut3d.h"
+#include "photo_log.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
@@ -10,6 +12,15 @@ extern const uint16_t fx_z63_log3g10_curve[229];
 
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 extern uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value);
+
+#if !defined(__aarch64__)
+__attribute__((weak)) int fx_z63_photo_log_context_is_photo(void) { return 0; }
+__attribute__((weak)) int fx_z63_photo_log_effective(const FxZ63PortState *port)
+{
+    (void)port;
+    return 0;
+}
+#endif
 
 #if defined(__aarch64__)
 /* Stock LUT cache state read at 0x402D50B4 and updated at 0x402D5154:
@@ -403,18 +414,13 @@ static void va_custom_sync(uint32_t strength, uint32_t log_type, uint32_t kind)
     uint64_t bptr = aptr + 0x80u;
     for (uint32_t g = 0u; g < 3u; g++) {
         uint32_t base = 4u * g;
-        va_custom_matrix_ptrs[target][base + 0u] = mptr;
-        va_custom_matrix_ptrs[target][base + 1u] = mptr;
-        va_custom_matrix_ptrs[target][base + 2u] = (uint64_t)(uintptr_t)stock_m0_rear;
-        va_custom_matrix_ptrs[target][base + 3u] = (uint64_t)(uintptr_t)stock_m0_evf;
-        va_custom_curve_a_ptrs[target][base + 0u] = aptr;
-        va_custom_curve_a_ptrs[target][base + 1u] = aptr;
-        va_custom_curve_a_ptrs[target][base + 2u] = UINT64_C(0xa02811448);
-        va_custom_curve_a_ptrs[target][base + 3u] = UINT64_C(0xa028114c8);
-        va_custom_curve_b_ptrs[target][base + 0u] = bptr;
-        va_custom_curve_b_ptrs[target][base + 1u] = bptr;
-        va_custom_curve_b_ptrs[target][base + 2u] = (uint64_t)(uintptr_t)stock_b0_rear;
-        va_custom_curve_b_ptrs[target][base + 3u] = (uint64_t)(uintptr_t)stock_b0_evf;
+        /* Every variant slot carries the custom record so either stock select
+         * family (dev 0/1 IX table, dev 2/3 variant table) lands on it. */
+        for (uint32_t v = 0u; v < 4u; v++) {
+            va_custom_matrix_ptrs[target][base + v] = mptr;
+            va_custom_curve_a_ptrs[target][base + v] = aptr;
+            va_custom_curve_b_ptrs[target][base + v] = bptr;
+        }
     }
     atomic_store_explicit(&va_custom_strength, strength, memory_order_release);
     atomic_store_explicit(&va_custom_log, log_type, memory_order_release);
@@ -430,20 +436,28 @@ static uint64_t custom_table_ptr(uint64_t tables[2][12], uint32_t type)
     FxZ63PortState *port = fx_z63_port_state();
     if (port) {
         (void)fx_z63_item51_lut3d_strength(port, &strength);
-        (void)fx_z63_item51_lut3d_kind(port, &kind);
+        (void)fx_z63_item51_lut3d_kind_for_log(port, type, &kind);
     }
     va_custom_sync(strength, type, kind);
     uint32_t act = atomic_load_explicit(&va_custom_active, memory_order_acquire);
     if (act > 1u)
         return 0u;
     uint32_t group = type < 3u ? type : 0u;
-    return (uint64_t)(uintptr_t)&tables[act][4u * group];
+    /* The join hook replaces one already-selected stock slot, so hand back
+     * one slot rather than the head of a table. */
+    uint32_t variant = FX_Z63_VA_VARIANT < 4u ? FX_Z63_VA_VARIANT : 0u;
+    return (uint64_t)(uintptr_t)&tables[act][4u * group + variant];
 }
 
 static int view_assist_active(const FxZ63PortState *port)
 {
     if (!port ||
-        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_VIEW_ASSIST))
+        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_VIEW_ASSIST) ||
+        !atomic_load_explicit(&port->item51.view_assist_selected, memory_order_acquire))
+        return 0;
+    /* View Assist/LUT is a video live-view path. Never leak it into the
+     * photo preview or playback contexts that share the native tables. */
+    if (fx_z63_photo_log_context_is_photo())
         return 0;
     /* The stock key is the single source of truth; the mirror is only a cache. */
     uint32_t native = 0u;
@@ -466,7 +480,11 @@ static int view_assist_custom_lut_allowed(const FxZ63PortState *port)
     uint32_t mode = FX_Z63_VA_MODE_OFF;
     if (!fx_z63_item51_lut3d_route(port, &mode))
         return 0;
-    return mode == FX_Z63_VA_MODE_MONITOR || mode == FX_Z63_VA_MODE_BOTH;
+    if (mode != FX_Z63_VA_MODE_MONITOR && mode != FX_Z63_VA_MODE_BOTH)
+        return 0;
+    if (fx_z63_photo_log_context_is_photo())
+        return fx_z63_photo_log_effective(port);
+    return 1;
 }
 
 uint64_t fx_z63_view_assist_matrix_table(void)
@@ -475,7 +493,8 @@ uint64_t fx_z63_view_assist_matrix_table(void)
     if (!port || !view_assist_active(port) ||
         FX_Z63_VA_INDEX > 1u || FX_Z63_VA_VARIANT > 1u)
         return 0u;
-    uint32_t type = view_assist_log_type(port);
+    uint32_t type = fx_z63_photo_log_effective(port)
+        ? FX_Z63_LOG_NLOG : view_assist_log_type(port);
     if (view_assist_custom_lut_allowed(port)) {
         uint64_t p = custom_table_ptr(va_custom_matrix_ptrs, type);
         if (p) return p;
@@ -491,7 +510,8 @@ uint64_t fx_z63_view_assist_curve_table(void)
     if (!port || !view_assist_active(port) ||
         FX_Z63_VA_INDEX > 1u || FX_Z63_VA_VARIANT > 1u)
         return 0u;
-    uint32_t type = view_assist_log_type(port);
+    uint32_t type = fx_z63_photo_log_effective(port)
+        ? FX_Z63_LOG_NLOG : view_assist_log_type(port);
     if (view_assist_custom_lut_allowed(port)) {
         uint64_t p = custom_table_ptr(va_custom_curve_b_ptrs, type);
         if (p) return p;
@@ -508,7 +528,9 @@ uint64_t fx_z63_view_assist_curve_a_table(void)
         FX_Z63_VA_INDEX > 1u || FX_Z63_VA_VARIANT > 1u ||
         !view_assist_custom_lut_allowed(port))
         return 0u;
-    return custom_table_ptr(va_custom_curve_a_ptrs, view_assist_log_type(port));
+    uint32_t type = fx_z63_photo_log_effective(port)
+        ? FX_Z63_LOG_NLOG : view_assist_log_type(port);
+    return custom_table_ptr(va_custom_curve_a_ptrs, type);
 }
 
 void fx_z63_view_assist_lut_invalidate(void)

@@ -88,7 +88,8 @@ static const uint32_t im_slots[FX_Z63_ITEM51_OG_TEXT_COUNT] = {
 };
 
 void fx_z63_imenu_prepare(FxZ63PortState *port) {
-    if (!port || !fx_z63_item51_master(&port->item51)) return;
+    if (!port || !fx_z63_item51_master(&port->item51) ||
+        !fx_z63_item51_opengate_available(port, 6u)) return;
     uint16_t high[FX_Z63_IMENU_STOCK], normal[FX_Z63_IMENU_STOCK];
     uint32_t conditions[FX_Z63_IMENU_STOCK], labels[FX_Z63_IMENU_STOCK];
     for (uint32_t i = 0u; i < FX_Z63_IMENU_STOCK; ++i) {

@@ -16,11 +16,15 @@
 #define MOCK_POOL_BASE 0x0A00200000ULL
 #define MOCK_DESC_VA   (MOCK_POOL_BASE + 0x007E0000ULL)
 #define MOCK_TBL_VA    (MOCK_POOL_BASE + 0x007E89D0ULL)
-#define MOCK_PCNNP_OFF 0x00800000U
+#define MOCK_PCNNP_OFF 0x00AEC000U
+#define MOCK_SPAN_TOTAL 0x00860000U
 #define MOCK_ROM_BASE  0x42230000ULL
 #define MOCK_ROM_END   0x42960000ULL
 #define MOCK_ROM_SIZE  ((uint32_t)(MOCK_ROM_END - MOCK_ROM_BASE))
 #define MAX_VFILES     16
+
+_Static_assert(MOCK_PCNNP_OFF + MOCK_SPAN_TOTAL == Z63_IPU_POOL_MAX_BYTES,
+               "C2.01 stock IPU pool extent");
 
 typedef struct mock_file {
     char path[64];
@@ -385,6 +389,18 @@ static uint32_t add_vfile(const char *path, const uint8_t *data, uint32_t size)
     return idx;
 }
 
+static void set_airplane_span(uint32_t span)
+{
+    uint8_t *tbl = g_env.pool + (MOCK_TBL_VA - MOCK_POOL_BASE);
+    for (uint32_t i = 0u; i < 10u; ++i) {
+        if (rd32(tbl + i * 16u) == 754u) {
+            wr32(tbl + i * 16u + 0x0Cu, span);
+            return;
+        }
+    }
+    assert(0);
+}
+
 static void setup_model(void)
 {
     memset(&g_env, 0, sizeof(g_env));
@@ -399,6 +415,7 @@ static void setup_model(void)
     wr64(desc + 0x78u, MOCK_TBL_VA);
     wr32(desc + 0x80u, MOCK_PCNNP_OFF);
     wr32(desc + 0x88u, 10u);
+    wr32(desc + 0x98u, MOCK_PCNNP_OFF + MOCK_SPAN_TOTAL);
     uint8_t *tbl = g_env.pool + (MOCK_TBL_VA - MOCK_POOL_BASE);
     for (int i = 0; i < 10; i++) {
         wr32(tbl + i * 16 + 0x0u, k_layout[i].id);
@@ -430,13 +447,8 @@ static void setup_model(void)
             memcpy(ram_slot + k_layout[i].hoff, rp, k_layout[i].plen);
         }
     }
-    /* Make the airplane span exceed the authorised pool end. */
-    for (int i = 0; i < 10; i++) {
-        if (k_layout[i].id == 754u) {
-            wr32(tbl + i * 16 + 0xCu, 0x02000000u);
-            break;
-        }
-    }
+    /* Start with an overlong airplane span for the boundary checks. */
+    set_airplane_span(0x02000000u);
 }
 
 static void add_model_file(void)
@@ -665,6 +677,29 @@ static void test_ai_models(void)
            Z63_IPU_VARIANT_STOCK);
     assert(z63_ipu_resolve_slot(&b->model, Z63_IPU_SLOT_AIRPLANE, 0) ==
            Z63_IPU_ERR_SLOT_RANGE);
+    uint8_t *desc = g_env.pool + (MOCK_DESC_VA - MOCK_POOL_BASE);
+    wr32(desc + 0x98u, Z63_IPU_POOL_MAX_BYTES + 0x1000u);
+    set_airplane_span(k_layout[9].span);
+    assert(z63_ipu_resolve_slot(&b->model, Z63_IPU_SLOT_AIRPLANE, 0) ==
+           Z63_IPU_ERR_SLOT_RANGE);
+    wr32(desc + 0x98u, MOCK_PCNNP_OFF + MOCK_SPAN_TOTAL);
+    uint64_t air_slot_va = 0u;
+    assert(z63_ipu_resolve_slot(&b->model, Z63_IPU_SLOT_AIRPLANE,
+                                &air_slot_va) == Z63_IPU_OK);
+    assert(air_slot_va == MOCK_POOL_BASE + MOCK_PCNNP_OFF + 0x6E0000u);
+    assert(air_slot_va + 0x180000u ==
+           MOCK_POOL_BASE + Z63_IPU_POOL_MAX_BYTES);
+    assert(fx_z63_ai_select_variant(&g_port, Z63_IPU_SLOT_AIRPLANE,
+                                    Z63_IPU_VARIANT_OPT) == FX_OK);
+    assert(z63_ipu_detect_slot(&b->model, Z63_IPU_SLOT_AIRPLANE, &crc) ==
+           Z63_IPU_STATE_OPT);
+    assert(crc == z63_ipu_get_spec(Z63_IPU_SLOT_AIRPLANE)->opt_crc32);
+    assert(fx_z63_ai_variant(&g_port, Z63_IPU_SLOT_AIRPLANE) ==
+           Z63_IPU_VARIANT_OPT);
+    assert(fx_z63_ai_select_variant(&g_port, Z63_IPU_SLOT_AIRPLANE,
+                                    Z63_IPU_VARIANT_STOCK) == FX_OK);
+    assert(z63_ipu_detect_slot(&b->model, Z63_IPU_SLOT_AIRPLANE, &crc) ==
+           Z63_IPU_STATE_STOCK);
     assert(z63_ipu_apply_variant_file(
                &b->model, Z63_IPU_SLOT_BIRD, Z63_IPU_VARIANT_BIRD_V3,
                "A:\\FENESTRA\\MODELS\\PCNNP744_V4.BIN") == Z63_IPU_ERR_BAD_HDR);
@@ -674,7 +709,14 @@ static void test_ai_models(void)
     assert(z63_ipu_detect_slot(&b->model, Z63_IPU_SLOT_BIRD, &crc) ==
            Z63_IPU_STATE_STOCK);
 
+    assert(fx_z63_ai_select_subject(&g_port, FX_Z63_AI_AIRPLANE) == FX_OK);
+    assert(fx_z63_ai_select_variant(&g_port, Z63_IPU_SLOT_AIRPLANE,
+                                    Z63_IPU_VARIANT_OPT) == FX_OK);
+    assert(z63_ipu_detect_slot(&b->model, Z63_IPU_SLOT_AIRPLANE, &crc) ==
+           Z63_IPU_STATE_OPT);
     assert(fx_z63_ai_select_subject(&g_port, FX_Z63_AI_BIRD) == FX_OK);
+    assert(z63_ipu_detect_slot(&b->model, Z63_IPU_SLOT_AIRPLANE, &crc) ==
+           Z63_IPU_STATE_STOCK);
     assert(fx_z63_ai_select_variant(&g_port, Z63_IPU_SLOT_BIRD,
                                     Z63_IPU_VARIANT_BIRD_V4) == FX_OK);
     assert(z63_ipu_detect_slot(&b->model, Z63_IPU_SLOT_BIRD, &crc) ==
@@ -686,7 +728,7 @@ static void test_ai_models(void)
            Z63_IPU_STATE_STOCK);
     fx_z63_ai_reset(&g_port);
     g_port.fenestra_master_on = 1u;
-    printf("  [OK] C6 YCX81 model variants, subject mapping, fail-closed\n");
+    printf("  [OK] C6 YCX81 variants, 754 pool round-trip, fail-closed\n");
 }
 
 static void test_ai_menu(void)
@@ -774,6 +816,23 @@ static void test_ai_menu(void)
     assert(opt_cb != 0 && next == 0x712u && opt_cb(0) == 1u);
     assert(z63_ipu_detect_slot(&b->model, Z63_IPU_SLOT_PEOPLE, &crc) ==
            Z63_IPU_STATE_OPT);
+
+    assert(fx_z63_ai_select_subject(&g_port, FX_Z63_AI_AIRPLANE) == FX_OK);
+    m = fx_z63_ai_menu_page(&menu, &g_port, FX_Z63_AI_MODEL_PAGE);
+    md = (FxNativeDescriptor *)(uintptr_t)m->descriptor;
+    assert(md->count == 2u);
+    mrows = (FxNativeRow *)(uintptr_t)md->rows;
+    assert(mrows[0].word[0] == FX_Z63_AI_TEXT_STOCK);
+    assert(mrows[1].word[0] == FX_Z63_AI_TEXT_OPT);
+    mevs = (uintptr_t *)(uintptr_t)md->events;
+    uint32_t (*air_opt_cb)(void *) = (uint32_t (*)(void *))
+        event_cb((const FxNativeEvent *)(uintptr_t)mevs[1], 0x2b3u, &next);
+    assert(air_opt_cb != 0 && next == 0x712u && air_opt_cb(0) == 1u);
+    assert(z63_ipu_detect_slot(&b->model, Z63_IPU_SLOT_AIRPLANE, &crc) ==
+           Z63_IPU_STATE_OPT);
+    assert(fx_z63_ai_select_subject(&g_port, FX_Z63_AI_BIRD) == FX_OK);
+    assert(z63_ipu_detect_slot(&b->model, Z63_IPU_SLOT_AIRPLANE, &crc) ==
+           Z63_IPU_STATE_STOCK);
 
     assert(fx_z63_ai_select_subject(&g_port, FX_Z63_AI_AUTO) == FX_OK);
     m = fx_z63_ai_menu_page(&menu, &g_port, FX_Z63_AI_MODEL_PAGE);

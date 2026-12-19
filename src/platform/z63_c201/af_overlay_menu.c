@@ -201,7 +201,7 @@ int fx_z63_af_overlay_menu_text(int32_t language, int32_t id,
         {{u"✓ 关闭", u"关闭"}, {u"✓ 开启", u"开启"}},
         {{u"✓ 關閉", u"關閉"}, {u"✓ 開啟", u"開啟"}},
     };
-    static const uint16_t back[2][4] = {u"返回", u"返回"};
+    static const uint16_t back[2][4] = {u"", u""};
     if (!text || !bytes || id < (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE ||
         id >= (int32_t)(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT))
         return 0;
