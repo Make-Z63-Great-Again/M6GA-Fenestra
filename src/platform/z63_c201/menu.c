@@ -38,6 +38,8 @@ enum {
     VIDEO_CATEGORY_PAGE = 0x7015u,
     FOCUS_CATEGORY_PAGE = 0x7016u,
     SYSTEM_CATEGORY_PAGE = 0x7017u,
+    MODULES_PAGE = 0x7018u,            /* Fenestra > External modules: one row per module */
+    MODULE_PAGE_BASE = 0x7019u,        /* + k: module k's own rows (k < FX_Z63_MODULE_ROW_OWNERS) */
     WAV_OPTION_PAGE = 0x7008u,
     NLONR_OPTION_PAGE = 0x7009u,
     LOG_OPTION_PAGE = 0x700Au,
@@ -106,9 +108,14 @@ enum {
     MODULES_ROW_TEXT = CAT_ROW_TEXT_END,
     MODULE_ROW_TEXT_BASE,
     MODULE_ROW_TEXT_END = MODULE_ROW_TEXT_BASE + FX_Z63_MODULE_ROWS_TOTAL,
+    CAT_MODULES_TEXT = MODULE_ROW_TEXT_END,
+    MODULES_TITLE_TEXT,
+    MODULE_TITLE_TEXT_BASE,
+    MODULE_TITLE_TEXT_END = MODULE_TITLE_TEXT_BASE + FX_Z63_MODULE_ROW_OWNERS,
     TEXT_BANK_END = 3660u,
 };
-_Static_assert(MODULE_ROW_TEXT_END <= FX_Z63_PIXEL_TEXT_BASE, "module row text IDs are free");
+_Static_assert(MODULE_TITLE_TEXT_END <= FX_Z63_PIXEL_TEXT_BASE, "module row text IDs are free");
+_Static_assert(MODULE_PAGE_BASE + FX_Z63_MODULE_ROW_OWNERS <= 0x7020u, "module page IDs are free");
 _Static_assert(OG_OPT_TEXT == DESQ_OPT_TEXT + 8u, "Open Gate text IDs follow Desqueeze");
 _Static_assert(OG_OPT_TEXT + FX_Z63_ITEM51_OG_TEXT_COUNT == WAV_TITLE_TEXT,
                "Open Gate text IDs fit before WAV title");
@@ -176,6 +183,13 @@ typedef struct {
      * built into the other buffer and handed out from the next lookup on. */
     FxNativeMenu *system_current, *system_returned;
     uint32_t system_rows_generation;
+    /* External modules: the list page and the page of one module, each in
+     * two buffers for the same reason as the System page. */
+    FxNativeMenu modules_menu[2], module_menu[2];
+    FxNativeMenu *modules_returned, *module_returned;
+    uint32_t modules_built[2], module_built[2];   /* generation + 1 of the build, 0 never */
+    uint32_t module_page[2];
+    uintptr_t page_callbacks[5];
     uint32_t video_installed, monitor_installed, bl_installed;
     uint32_t video_feature_mask, monitor_feature_mask;
     uint32_t layout_mask, video_row_count;
@@ -809,26 +823,6 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
         entries[count].next = page_id;
         ++count;
     }
-    if (category == Z63_CATEGORY_SYSTEM) {
-        entries[count].text = MODULES_ROW_TEXT;
-        entries[count].row = 0x7fe0u;
-        entries[count].submenu = 0u;
-        entries[count].value = 0u;
-        entries[count].action = (uintptr_t)toggle_modules;
-        entries[count].next = page_id;
-        ++count;
-        uint32_t module_rows = fx_z63_module_rows_count();
-        for (uint32_t i = 0u; i < module_rows && i < FX_Z63_MODULE_ROWS_TOTAL &&
-                              count + 2u <= FX_NATIVE_ROWS; ++i) {
-            entries[count].text = MODULE_ROW_TEXT_BASE + i;
-            entries[count].row = 0x7fe1u + i;
-            entries[count].submenu = 0u;
-            entries[count].value = 0u;
-            entries[count].action = module_row_actions[i];
-            entries[count].next = page_id;
-            ++count;
-        }
-    }
     entries[count].text = BACK_TEXT;
     entries[count].row = 0x7fffu;
     entries[count].submenu = 0u;
@@ -844,6 +838,86 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
     };
     return fx_native_menu_build(menu, &profile, page_id, title_text,
                                 entries, count, callbacks) == FX_OK;
+}
+
+static int build_entries(FxZ63Menu *state, FxNativeMenu *menu, uint32_t page_id, uint32_t title_text,
+                         FxNativeEntry *entries, uint32_t count, uint64_t back) {
+    const FxNativeMenuProfile profile = {
+        setup(), state->donor_row, state->navigation, state->nav_terminal,
+        0x2abu, {state->select_events[0], state->select_events[1],
+                 state->select_events[2], state->select_events[3]},
+        0x712u, back,
+    };
+    return fx_native_menu_build(menu, &profile, page_id, title_text,
+                                entries, count, state->page_callbacks) == FX_OK;
+}
+
+/* Fenestra > External modules: the switch, then one row per module that
+ * opens the module's own page. */
+static int build_modules_menu(FxZ63Menu *state, FxNativeMenu *menu) {
+    FxNativeEntry entries[FX_Z63_MODULE_ROW_OWNERS + 2u];
+    uint32_t first[FX_Z63_MODULE_ROW_OWNERS], rows[FX_Z63_MODULE_ROW_OWNERS];
+    uint32_t modules = fx_z63_module_owners(first, rows), count = 0u;
+    entries[count++] = (FxNativeEntry){MODULES_ROW_TEXT, 0x7fe0u, 0u, 0u, (uintptr_t)toggle_modules, MODULES_PAGE};
+    for (uint32_t k = 0u; k < modules && k < FX_Z63_MODULE_ROW_OWNERS; ++k)
+        entries[count++] = (FxNativeEntry){MODULE_TITLE_TEXT_BASE + k, 0x7fd0u + k, 0u, 0u,
+                                           (uintptr_t)handled, MODULE_PAGE_BASE + k};
+    entries[count++] = (FxNativeEntry){BACK_TEXT, 0x7fdfu, 0u, 0u, (uintptr_t)handled, FENESTRA_PAGE};
+    memset(menu, 0, sizeof(*menu));
+    return build_entries(state, menu, MODULES_PAGE, MODULES_TITLE_TEXT, entries, count, FENESTRA_PAGE);
+}
+
+/* Module k's page: its rows, then Back to the list (only Back once the module is gone). */
+static int build_module_menu(FxZ63Menu *state, FxNativeMenu *menu, uint32_t k) {
+    FxNativeEntry entries[FX_Z63_MODULE_ROWS_MAX + 1u];
+    uint32_t first[FX_Z63_MODULE_ROW_OWNERS], rows[FX_Z63_MODULE_ROW_OWNERS];
+    uint32_t modules = fx_z63_module_owners(first, rows), count = 0u;
+    for (uint32_t i = 0u; k < modules && i < rows[k] && i < FX_Z63_MODULE_ROWS_MAX; ++i) {
+        uint32_t row = first[k] + i;
+        entries[count++] = (FxNativeEntry){MODULE_ROW_TEXT_BASE + row, 0x7fe1u + row, 0u, 0u,
+                                           module_row_actions[row], MODULE_PAGE_BASE + k};
+    }
+    entries[count++] = (FxNativeEntry){BACK_TEXT, 0x7fcfu, 0u, 0u, (uintptr_t)handled, MODULES_PAGE};
+    memset(menu, 0, sizeof(*menu));
+    return build_entries(state, menu, MODULE_PAGE_BASE + k, MODULE_TITLE_TEXT_BASE + k, entries, count, MODULES_PAGE);
+}
+
+/* A page built for the current module generation, never rebuilding the buffer
+ * the firmware was handed last (it may still be on screen). */
+static FxNativePage *modules_page_lookup(FxZ63Menu *state, uint32_t page) {
+    uint32_t generation = fx_z63_module_rows_generation() + 1u;
+    if (!generation) generation = 1u;
+    if (page == MODULES_PAGE) {
+        for (uint32_t b = 0u; b < 2u; ++b)
+            if (state->modules_built[b] == generation) {
+                state->modules_returned = &state->modules_menu[b];
+                return &state->modules_menu[b].page;
+            }
+        uint32_t b = state->modules_returned == &state->modules_menu[0] ? 1u : 0u;
+        state->modules_built[b] = 0u;
+        if (!build_modules_menu(state, &state->modules_menu[b]))
+            return state->modules_returned ? &state->modules_returned->page : 0;
+        state->modules_built[b] = generation;
+        state->modules_returned = &state->modules_menu[b];
+        return &state->modules_menu[b].page;
+    }
+    for (uint32_t b = 0u; b < 2u; ++b)
+        if (state->module_page[b] == page && state->module_built[b] == generation) {
+            state->module_returned = &state->module_menu[b];
+            return &state->module_menu[b].page;
+        }
+    uint32_t b = state->module_returned == &state->module_menu[0] ? 1u : 0u;
+    state->module_built[b] = 0u;
+    if (!build_module_menu(state, &state->module_menu[b], page - MODULE_PAGE_BASE))
+        return state->module_returned ? &state->module_returned->page : 0;
+    state->module_page[b] = page;
+    state->module_built[b] = generation;
+    state->module_returned = &state->module_menu[b];
+    return &state->module_menu[b].page;
+}
+
+static int modules_page(uint32_t page) {
+    return page == MODULES_PAGE || (page >= MODULE_PAGE_BASE && page < MODULE_PAGE_BASE + FX_Z63_MODULE_ROW_OWNERS);
 }
 
 /* Rebuild the System page into the buffer the firmware does not hold, and
@@ -1219,6 +1293,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         {CAT_VIDEO_TEXT, 0x7ff4u, 0u, 0u, (uintptr_t)handled, VIDEO_CATEGORY_PAGE},
         {CAT_FOCUS_TEXT, 0x7ff5u, 0u, 0u, (uintptr_t)handled, FOCUS_CATEGORY_PAGE},
         {CAT_SYSTEM_TEXT, 0x7ff6u, 0u, 0u, (uintptr_t)handled, SYSTEM_CATEGORY_PAGE},
+        {CAT_MODULES_TEXT, 0x7ff9u, 0u, 0u, (uintptr_t)handled, MODULES_PAGE},
         {RESTORE_FACTORY_TEXT, 0x7ff7u, 0u, 0u, (uintptr_t)restore_factory, FENESTRA_PAGE},
         {BACK_TEXT, 0x7ff8u, 0u, 0u, (uintptr_t)handled, SETUP_PAGE},
     };
@@ -1229,6 +1304,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         fx_card_boot_release(0, state);
         return;
     }
+    memcpy(state->page_callbacks, callbacks, sizeof(state->page_callbacks));
     if (!build_category_menu(state, &state->photo_menu, PHOTO_CATEGORY_PAGE,
                              CAT_PHOTO_TITLE_TEXT, Z63_CATEGORY_PHOTO, callbacks) ||
         !build_category_menu(state, &state->video_category_menu, VIDEO_CATEGORY_PAGE,
@@ -1624,7 +1700,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
          page == DESQ_OPTION_PAGE || page == PRORES_OPTION_PAGE ||
          page == NLONR_OPTION_PAGE ||
          page == LOG_OPTION_PAGE || page == VA_OPTION_PAGE ||
-         page == BL_OPTION_PAGE || page == FRAME_PAGE_ID ||
+         page == BL_OPTION_PAGE || page == FRAME_PAGE_ID || modules_page(page) ||
          page == FX_Z63_AI_MODEL_PAGE ||
          page == FX_Z63_AF_OVERLAY_PAGE ||
          page == FX_Z63_PIXEL_RETOUCH_PAGE || page == FX_Z63_PIXEL_PAGE ||
@@ -1644,6 +1720,10 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         if (page == PHOTO_CATEGORY_PAGE) return &state->photo_menu.page;
         if (page == VIDEO_CATEGORY_PAGE) return &state->video_category_menu.page;
         if (page == FOCUS_CATEGORY_PAGE) return &state->focus_menu.page;
+        if (modules_page(page)) {
+            FxNativePage *built = modules_page_lookup(state, page);
+            if (built) return built;
+        }
         if (page == SYSTEM_CATEGORY_PAGE) {
             /* Module rows came or went since the last build. */
             refresh_system_menu(state);
@@ -1997,6 +2077,30 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         *bytes = length * (uint32_t)sizeof(uint16_t);
         return;
     }
+    if (state && id >= (int32_t)MODULE_TITLE_TEXT_BASE && id < (int32_t)MODULE_TITLE_TEXT_END) {
+        static uint16_t title_text[FX_Z63_MODULE_ROW_OWNERS][FX_Z63_MODULE_TITLE_CHARS + 4u];
+        uint16_t *out = title_text[id - (int32_t)MODULE_TITLE_TEXT_BASE];
+        if (!fx_z63_module_title((uint32_t)(id - (int32_t)MODULE_TITLE_TEXT_BASE), out, FX_Z63_MODULE_TITLE_CHARS + 4u) ||
+            !out[0]) {
+            out[0] = u'-';
+            out[1] = 0u;
+        }
+        uint32_t length = 0u;
+        while (out[length]) ++length;
+        *text = out;
+        *bytes = length * (uint32_t)sizeof(uint16_t);
+        return;
+    }
+    if (state && (id == (int32_t)CAT_MODULES_TEXT || id == (int32_t)MODULES_TITLE_TEXT)) {
+        static const uint16_t modules_entry[2][2][12] = {
+            {u"外部模块 >", u"外部模組 >"}, {u"外部模块", u"外部模組"},
+        };
+        *text = modules_entry[id == (int32_t)MODULES_TITLE_TEXT ? 1u : 0u][language == 9 ? 1u : 0u];
+        uint32_t length = 0u;
+        while ((*text)[length]) ++length;
+        *bytes = length * (uint32_t)sizeof(uint16_t);
+        return;
+    }
     if (state && state->owner && id == (int32_t)MODULES_ROW_TEXT) {
         *text = modules_row[language == 9 ? 1u : 0u][modules_row_state(state->owner)];
         uint32_t length = 0u;
@@ -2280,7 +2384,7 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     FxZ63Menu *state = menu_state();
     if (state && (page == FENESTRA_PAGE || page == PHOTO_CATEGORY_PAGE ||
                   page == VIDEO_CATEGORY_PAGE || page == FOCUS_CATEGORY_PAGE ||
-                  page == SYSTEM_CATEGORY_PAGE))
+                  page == SYSTEM_CATEGORY_PAGE || modules_page(page)))
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (state && fx_z63_item51_master(&state->owner->item51)) {
         int enabled = 0;
@@ -2327,7 +2431,7 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE ||
         page == FX_Z63_PIXEL_PAGE || page == FX_Z63_PIXEL_FRAMES_PAGE ||
         page == PHOTO_CATEGORY_PAGE || page == VIDEO_CATEGORY_PAGE ||
-        page == FOCUS_CATEGORY_PAGE || page == SYSTEM_CATEGORY_PAGE)
+        page == FOCUS_CATEGORY_PAGE || page == SYSTEM_CATEGORY_PAGE || modules_page(page))
         return 0u;
 #else
     if (page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE ||

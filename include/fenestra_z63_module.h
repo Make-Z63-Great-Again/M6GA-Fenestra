@@ -27,7 +27,11 @@
  *     Returns FX_OK or a negative FxResult.
  * "z63.code.release" int64_t (uint64_t owner)       write back all of owner's words now
  * "z63.module.rows"  int64_t (uint64_t owner, FxZ63ModuleRows *rows)
- *     Shows up to four rows on Fenestra > System & debug. Up to
+ *     Shows up to four rows on the module's own page, which Fenestra >
+ *     External modules lists under the module's title (abi 2; an abi 1
+ *     structure has no title and is listed as "模块 <n>"). Give a module at
+ *     least two rows: Nikon's list draws a page of two rows (one row plus
+ *     Back) one row too low. Up to
  *     FX_Z63_MODULE_ROW_OWNERS modules may each register rows; they are shown
  *     in registration order, at most FX_Z63_MODULE_ROWS_TOTAL in all.
  *     Calling it again replaces the owner's structure. FX_BUDGET when every
@@ -60,16 +64,18 @@
 #define FX_Z63_PATCH_KEEP 1u
 #define FX_Z63_PATCH_MAX_WORDS 16u
 
-#define FX_Z63_MODULE_ROWS_ABI 1u
+#define FX_Z63_MODULE_ROWS_ABI 2u      /* 1: the same without title */
 #define FX_Z63_MODULE_ROWS_MAX 4u      /* per module */
 #define FX_Z63_MODULE_ROW_OWNERS 6u
 #define FX_Z63_MODULE_ROWS_TOTAL 16u
 #define FX_Z63_MODULE_ROW_CHARS 40u
+#define FX_Z63_MODULE_TITLE_CHARS 16u
 typedef struct {
     uint32_t abi, count;            /* FX_Z63_MODULE_ROWS_ABI; rows used, 1..4 */
     _Atomic uint32_t seq;           /* odd while the module rewrites text */
     uint32_t reserved;
     uint16_t text[FX_Z63_MODULE_ROWS_MAX][FX_Z63_MODULE_ROW_CHARS]; /* UTF-16, NUL-terminated */
     _Atomic uint32_t presses[FX_Z63_MODULE_ROWS_MAX];               /* +1 per OK on the row */
+    uint16_t title[FX_Z63_MODULE_TITLE_CHARS];  /* abi 2: UTF-16 page title, NUL-terminated */
 } FxZ63ModuleRows;
 #endif

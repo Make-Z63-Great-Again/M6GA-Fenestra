@@ -15,6 +15,8 @@ void fx_z63_ui_set_ready(void);
 void fx_z63_module_release(uint32_t owner);
 /* Menu side. */
 uint32_t fx_z63_module_rows_count(void);
+uint32_t fx_z63_module_owners(uint32_t first[FX_Z63_MODULE_ROW_OWNERS], uint32_t count[FX_Z63_MODULE_ROW_OWNERS]);
+int fx_z63_module_title(uint32_t k, uint16_t *out, uint32_t chars);
 uint32_t fx_z63_module_rows_generation(void);
 int fx_z63_module_row_text(uint32_t row, uint16_t *out, uint32_t chars);
 void fx_z63_module_row_press(uint32_t row);

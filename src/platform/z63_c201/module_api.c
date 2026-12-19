@@ -186,7 +186,7 @@ int64_t fx_z63_code_release(uint64_t owner) {
 }
 
 int64_t fx_z63_module_rows(uint64_t owner, FxZ63ModuleRows *rows) {
-    if (!owner || owner >= UINT32_MAX || !rows || rows->abi != FX_Z63_MODULE_ROWS_ABI || !rows->count ||
+    if (!owner || owner >= UINT32_MAX || !rows || (rows->abi != 1u && rows->abi != FX_Z63_MODULE_ROWS_ABI) || !rows->count ||
         rows->count > FX_Z63_MODULE_ROWS_MAX || ((uintptr_t)rows & 7u))
         return FX_ARGUMENT;
     if (!fx_z63_resident_owner_live((uint32_t)owner)) return FX_STATE;
@@ -222,6 +222,71 @@ static FxZ63ModuleRows *locate(uint32_t row, uint32_t *local, uint32_t *total) {
     }
     if (total) *total = at;
     return hit;
+}
+
+/* Sort key of a registration: its title's first characters (an abi 1
+ * registration has none and sorts last), so the list keeps one order
+ * whatever order the modules happened to start in. */
+static uint64_t title_key(const FxZ63ModuleRows *rows) {
+    uint64_t key = 0u;
+    for (uint32_t n = 0u; n < 4u; ++n) {
+        uint16_t c = rows->abi >= 2u ? ((volatile const uint16_t *)rows->title)[n] : 0xffffu;
+        key = key << 16 | c;
+        if (!c) { key <<= 16u * (3u - n); break; }
+    }
+    return key;
+}
+
+/* The modules that show rows, sorted by title: for module k its first global
+ * row and how many rows it has. Returns how many modules. */
+uint32_t fx_z63_module_owners(uint32_t first[FX_Z63_MODULE_ROW_OWNERS], uint32_t count[FX_Z63_MODULE_ROW_OWNERS]) {
+    uint32_t at = 0u, k = 0u;
+    uint64_t key[FX_Z63_MODULE_ROW_OWNERS];
+    for (uint32_t i = 0u; i < FX_Z63_MODULE_ROW_OWNERS; ++i) {
+        FxZ63ModuleRows *rows = (FxZ63ModuleRows *)atomic_load_explicit(&rows_slots[i].rows, memory_order_acquire);
+        if (!rows || !fx_z63_resident_owner_live(atomic_load_explicit(&rows_slots[i].owner, memory_order_acquire)))
+            continue;
+        uint32_t n = rows->count;
+        if (n > FX_Z63_MODULE_ROWS_MAX) n = FX_Z63_MODULE_ROWS_MAX;
+        if (n > FX_Z63_MODULE_ROWS_TOTAL - at) n = FX_Z63_MODULE_ROWS_TOTAL - at;
+        if (!n) break;
+        /* insertion by key; equal keys keep slot order */
+        uint64_t mine = title_key(rows);
+        uint32_t j = k;
+        while (j && key[j - 1u] > mine) { key[j] = key[j - 1u]; first[j] = first[j - 1u]; count[j] = count[j - 1u]; --j; }
+        key[j] = mine; first[j] = at; count[j] = n; ++k;
+        at += n;
+    }
+    return k;
+}
+
+/* Title of module k (as fx_z63_module_owners counts): an abi 2 title, else
+ * "模块 <k + 1>". 0 when there is no module k. */
+int fx_z63_module_title(uint32_t k, uint16_t *out, uint32_t chars) {
+    if (!out || chars < 8u) return 0;
+    out[0] = 0u;
+    uint32_t first[FX_Z63_MODULE_ROW_OWNERS], count[FX_Z63_MODULE_ROW_OWNERS];
+    if (k >= fx_z63_module_owners(first, count)) return 0;
+    uint32_t local = 0u;
+    FxZ63ModuleRows *rows = locate(first[k], &local, 0);
+    if (!rows) return 0;
+    uint32_t n = 0u;
+    if (rows->abi >= 2u) {
+        uint32_t limit = chars - 1u < FX_Z63_MODULE_TITLE_CHARS - 1u ? chars - 1u : FX_Z63_MODULE_TITLE_CHARS - 1u;
+        for (; n < limit; ++n) {
+            uint16_t c = ((volatile const uint16_t *)rows->title)[n];
+            if (!c) break;
+            out[n] = c;
+        }
+    }
+    if (!n) {
+        out[n++] = 0x6a21u;  /* 模 */
+        out[n++] = 0x5757u;  /* 块 */
+        out[n++] = u' ';
+        out[n++] = (uint16_t)(u'1' + k);
+    }
+    out[n] = 0u;
+    return 1;
 }
 
 uint32_t fx_z63_module_rows_count(void) {
