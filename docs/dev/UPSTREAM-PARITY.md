@@ -4,7 +4,7 @@
 
 | 上游特性 | 状态 | 证据 | 结论与缺口 |
 |---|---|---|---|
-| AnyZCam `.zplugin` 免密钥安装 | 部分 | `host/` 有 zplugin/card 构建入口，`docs/anyzcam.md` 描述 SAPLUGIN 与前像校验 | 有生成链但须用 C2.01 原厂 eg.bi 复跑，确认 loader 产物与离线 replay。禁止真机写入。 |
+| AnyZCam `.zplugin` 免密钥安装 | 部分 | `host/` 有 zplugin/card 构建入口，`docs/anyzcam.md` 描述 SAPLUGIN 与前像校验 | 有生成链但须用 C2.01 原厂固件夹具 复跑，确认 loader 产物与离线 replay。禁止真机写入。 |
 | FNB3+FPI1 PIE DDR Core & Ports | 部分 | `host/build_z63_card_port.py`、`host/card_payload.py`、`src/card_boot_entry.c`、`src/core_port.c` | 代码存在，需针对 C2.01 原厂镜像完成前像校验、包构建与 phase=4 验证。 |
 | FNOR v1/v2 叠加（SOLID、SNOR_USER、Live DDR） | 部分 | `host/nor_file.py`、`docs/nor-porting.md`、`src/nor_overlay.c` | 具备格式/解析基础，需核实 Z6III profile 的 SOLID/SNOR_USER/Live DDR 路径。机身 NOR 写擦保持禁用，只做内存/卡上叠加。 |
 | 槽 0 独占的多机单卡 | 部分 | `src/card_boot_entry.c`、`src/storage_paths.h`、`docs/anyzcam.md` | 已有 A: 路径与 Port 选择逻辑，需补齐 slot 1 不探测、TAG6 选择和无匹配 stock fallback 的独立测试证据。 |
@@ -20,7 +20,7 @@
 ## 实施与证据边界
 
 1. 复用 `w1-v4-features` 与组织仓 `fenestra-z6iii` PR #1 的代码，不另写平行实现。
-2. 以 `C:\WorkSpace\Z63-Ultra\out\fenestra-c201-takeover\c201-eg-li\eg.bi` 做 C2.01 静态前像分析，构建失败即停止。
+2. 以 `本地配置的 C2.01 原厂固件夹具` 做 C2.01 静态前像分析，构建失败即停止。
 3. Safe Format 由 `w1-safefmt` 负责，本表只跟踪依赖。
 4. NVM 只允许卡上 A/B CRC-32 虚拟存储，任何必须写机身 Flash/NOR/NAND/NVM 的项标为需主人决定，不实现。
 5. 每组完成后运行 `tools/hook-audit.py` 与 `tools/qemu-coldboot.ps1`，要求 phase=4。

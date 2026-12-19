@@ -12,4 +12,4 @@ Depends on V4 source PR from session ctx_2c04714e4f80 and PR #1 c201-native revi
 
 ## Package gate
 
-Package: C:/WorkSpace/Z63-Ultra/out/w1-upstream-parity-card. hook-audit PASS. qemu-coldboot PASS with phase=4, stage=8, result=0, ready=4.52s, worker_count=3, journal=2. BOOTDIAG was not written. No physical camera, card, Flash, NOR, NAND, or NVM write was performed.
+Package: local parity card package. hook-audit PASS. qemu-coldboot PASS with phase=4, stage=8, result=0, ready=4.52s, worker_count=3, journal=2. BOOTDIAG was not written. No physical camera, card, Flash, NOR, NAND, or NVM write was performed.
