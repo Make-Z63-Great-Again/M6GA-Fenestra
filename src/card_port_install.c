@@ -42,6 +42,7 @@ enum { FX_VENEER_WORDS = 6u, FX_VENEER_BYTES = 24u };
 extern _Atomic uint32_t fx_card_port_phase;
 #ifndef FX_PORT_INSTALL_TEST
 static int fx_diag_armed;
+static uintptr_t fx_diag_alias;
 #endif
 #ifndef FX_ROUTE_SKIP
 #define FX_ROUTE_SKIP 0u
@@ -197,6 +198,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
                 committing = 1;
 #ifndef FX_PORT_INSTALL_TEST
                 fx_diag_armed = 1;
+                fx_diag_alias = ctrl_alias;
 #endif
                 break;
             }
@@ -332,7 +334,8 @@ uintptr_t fx_card_port_state_get(void) {
 /* Boot-diagnostic mirrors at control-page +64..+124 (unused by the protocol). */
 void fx_card_port_diag(uint32_t slot, uint32_t value) {
     if (!fx_diag_armed || slot >= 16u) return;
-    *(volatile uint32_t *)(FX_ACTIVE_ALIAS() + 64u + slot * 4u) = value;
+    if (!fx_diag_alias) return;
+    *(volatile uint32_t *)(fx_diag_alias + 64u + slot * 4u) = value;
 }
 #endif
 
