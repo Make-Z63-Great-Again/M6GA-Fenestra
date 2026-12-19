@@ -24,6 +24,7 @@ extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint64_t fx_z63_menu_navigate(uint32_t page);
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void) __attribute__((weak));
 extern const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void) __attribute__((weak));
+extern const FxZ63SaveDiag *fx_z63_fn3_save_diag(void) __attribute__((weak));
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
 extern uint32_t fx_z63_pixel_card_rename(const char *, const char *) __attribute__((weak));
 extern uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *) __attribute__((weak));
@@ -581,6 +582,19 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " ptp_route=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->ptp_route, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " fn3_state=");
+    pos = diag_append_hex32(buf, cap, pos,
+                            atomic_load_explicit(&state->fn3_state, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " fn3_applied=");
+    pos = diag_append_u32(buf, cap, pos, state->fn3_applied);
+    pos = diag_append_str(buf, cap, pos, " fn3_cfg=");
+    pos = diag_append_u32(buf, cap, pos, state->fn3_cfg_enabled ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " fn3_cfg_valid_mask=");
+    pos = diag_append_u32(buf, cap, pos, state->fn3_cfg_valid_mask);
+    pos = diag_append_str(buf, cap, pos, " fn3_save_count=");
+    pos = diag_append_u32(buf, cap, pos, state->fn3_cfg_save_count);
+    pos = diag_append_str(buf, cap, pos, " fn3_save_rc=");
+    pos = diag_append_hex32(buf, cap, pos, state->fn3_cfg_save_rc);
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
     pos = diag_append_str(buf, cap, pos, "\n");
@@ -589,6 +603,8 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                            fx_z63_fenestra_gate_save_diag() : 0);
     pos = diag_append_save(buf, cap, pos, " lut_save",
                            fx_z63_lut3d_save_diag ? fx_z63_lut3d_save_diag() : 0);
+    pos = diag_append_save(buf, cap, pos, " fn3_save",
+                           fx_z63_fn3_save_diag ? fx_z63_fn3_save_diag() : 0);
     pos = diag_append_str(buf, cap, pos, "\n");
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
         const FxZ63DebugLog *entry =

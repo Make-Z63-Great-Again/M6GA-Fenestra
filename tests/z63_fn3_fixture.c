@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+void *fx_memset(void *dst, int value, size_t bytes) { return __builtin_memset(dst, value, bytes); }
+void *fx_memcpy(void *dst, const void *src, size_t bytes) { return __builtin_memcpy(dst, src, bytes); }
+int fx_memcmp(const void *left, const void *right, size_t bytes) {
+    return __builtin_memcmp(left, right, bytes);
+}
 
 /* Sparse firmware word map: stock value -> patched value. A word is "known"
  * once seeded; code pages read back what was written through the alias. */
@@ -17,6 +22,12 @@ static int64_t fail_write_at = -1;
 static uint8_t cave[0x2100];
 static int cave_writable = 1;
 int fx_test_fn3_cfg;
+static uint8_t cfg_file[64];
+static uint32_t cfg_bytes;
+static int cfg_write_fail;
+static uint32_t photo_set_calls;
+static uint32_t photo_set_keys[3];
+static uint32_t photo_set_values[3];
 
 /* The real filter is AArch64 assembly; the host build only needs a blob of
  * the same shape (multiple of 8, trailing 8-byte state literal). */
@@ -81,6 +92,30 @@ int fx_test_fn3_code_write(uint64_t va, const void *bytes, uint32_t size) {
 
 static FxZ63PortState port;
 
+uint32_t fx_test_fn3_cfg_read(uint8_t *out, uint32_t capacity) {
+    if (!out || cfg_bytes == 0u || capacity < cfg_bytes) return 0u;
+    memcpy(out, cfg_file, cfg_bytes);
+    return cfg_bytes;
+}
+
+int fx_test_fn3_cfg_write(const uint8_t *data, uint32_t bytes) {
+    if (cfg_write_fail || !data || bytes > sizeof(cfg_file)) return -1;
+    memcpy(cfg_file, data, bytes);
+    cfg_bytes = bytes;
+    return 0;
+}
+
+FxZ63PortState *fx_test_fn3_port_state(void) { return &port; }
+
+uint32_t fx_test_fn3_photo_setting_set(uint32_t key, uint32_t value) {
+    if (photo_set_calls < 3u) {
+        photo_set_keys[photo_set_calls] = key;
+        photo_set_values[photo_set_calls] = value;
+    }
+    ++photo_set_calls;
+    return 1u;
+}
+
 static int state_now(void) {
     return (int32_t)atomic_load_explicit(&port.fn3_state, memory_order_acquire);
 }
@@ -92,6 +127,12 @@ static void seed_stock(void) {
     writes = 0u;
     fail_write_at = -1;
     cave_writable = 1;
+    memset(&port, 0, sizeof(port));
+    atomic_init(&port.fn3_state, FX_Z63_FN3_OFF);
+    atomic_init(&port.fn3_cfg_lock, 0u);
+    photo_set_calls = 0u;
+    memset(photo_set_keys, 0, sizeof(photo_set_keys));
+    memset(photo_set_values, 0, sizeof(photo_set_values));
     for (uint32_t i = 0u; i < COUNT(fn3_native_patches); ++i)
         fx_test_fn3_seed(fn3_native_patches[i].va, fn3_native_patches[i].stock);
     for (uint32_t i = 0u; i < COUNT(fn3_native_entry); ++i)
@@ -144,15 +185,22 @@ int main(void) {
     uint8_t report[0x100];
     uint32_t report_size = fx_test_fn3_report_size();
 
-    /* Disabled by config: nothing is written. */
+    /* Disabled by config: the menu projection is live, but the report hook is disarmed. */
     seed_stock();
     fx_test_fn3_cfg = 0;
+    cfg_file[0] = (uint8_t)'0';
+    cfg_bytes = 1u;
+    /* APP_READY is required before assignments may touch the card. */
+    fx_z63_fn3_setting_observe(FN3_KEY_F2, 0x1234u);
+    assert(cfg_bytes == 1u && cfg_file[0] == (uint8_t)'0' &&
+           port.fn3_cfg_save_count == 0u && port.fn3_cfg_ready == 0u);
     fx_z63_fn3_boot(&port);
     assert(state_now() == FX_Z63_FN3_OFF && port.fn3_applied == 0u);
-    assert(all(fn3_native_patches, COUNT(fn3_native_patches), 0));
-    assert(all(fn3_native_entry, COUNT(fn3_native_entry), 0) && pages_are(0));
-    assert(fx_test_fn3_word(0x40D2BD94ULL) == FN3_HOOK_STOCK && writes == 0u);
-
+    assert(all(fn3_native_patches, COUNT(fn3_native_patches), 1));
+    assert(all(fn3_native_entry, COUNT(fn3_native_entry), 1) && pages_are(1));
+    assert(fx_test_fn3_word(0x40D2BD94ULL) == branch_to(0x40D2BD94ULL, FN3_CAVE));
+    assert(port.fn3_report[0] == 0u && port.fn3_applied == 0u && writes != 0u);
+    cfg_bytes = 0u;
     /* Enabled: report filter, blobs, tables, then the entry hooks last. */
     seed_stock();
     fx_test_fn3_cfg = 1;
@@ -162,6 +210,36 @@ int main(void) {
     assert(all(fn3_native_patches, COUNT(fn3_native_patches), 1));
     assert(all(fn3_native_entry, COUNT(fn3_native_entry), 1) && pages_are(1));
     assert(fx_test_fn3_word(0x40D2BD94ULL) == branch_to(0x40D2BD94ULL, FN3_CAVE));
+    fx_z63_fn3_setting_observe(FN3_KEY_F2, 0x1234u);
+    fx_z63_fn3_setting_observe(FN3_KEY_F3, 0x5678u);
+    fx_z63_fn3_setting_observe(FN3_KEY_G2, 0x9abcu);
+    assert(cfg_bytes == 28u && port.fn3_cfg_save_count == 3u && port.fn3_cfg_save_rc == 0u);
+    assert(port.fn3_cfg_enabled == 1u && port.fn3_cfg_valid_mask == 7u);
+    /* Power cycle reloads all three assignments and re-applies the saved values. */
+    seed_stock();
+    fx_test_fn3_cfg = 0;
+    fx_z63_fn3_boot(&port);
+    assert(state_now() == FX_Z63_FN3_ON && port.fn3_applied == 1u);
+    assert(port.fn3_cfg_enabled == 1u && port.fn3_cfg_valid_mask == 7u);
+    assert(port.fn3_cfg_values[0] == 0x1234u && port.fn3_cfg_values[1] == 0x5678u &&
+           port.fn3_cfg_values[2] == 0x9abcu);
+    assert(photo_set_calls == 3u && photo_set_keys[0] == FN3_KEY_F2 &&
+           photo_set_keys[1] == FN3_KEY_F3 && photo_set_keys[2] == FN3_KEY_G2);
+    assert(photo_set_values[0] == 0x1234u && photo_set_values[1] == 0x5678u &&
+           photo_set_values[2] == 0x9abcu);
+    /* A failed store reports the error and never pretends it was persisted. */
+    seed_stock();
+    fx_test_fn3_cfg = 0;
+    fx_z63_fn3_boot(&port);
+    cfg_write_fail = 1;
+    fx_z63_fn3_setting_observe(FN3_KEY_F2, 0x4321u);
+    assert(port.fn3_cfg_save_count == 0u && port.fn3_cfg_save_rc == 1u);
+    assert(fx_z63_fn3_save_diag()->step == 3u && fx_z63_fn3_save_diag()->rc == 1u);
+    assert(cfg_bytes == 28u && memcmp(cfg_file, "FXF31", 5u) == 0);
+    assert(port.fn3_cfg_enabled == 1u && port.fn3_cfg_valid_mask == 7u &&
+           port.fn3_cfg_values[0] == 0x1234u && port.fn3_report[0] == 1u &&
+           state_now() == FX_Z63_FN3_ON);
+    cfg_write_fail = 0;
     cave_report(report);
     assert(memcmp(report, fx_test_fn3_report(), report_size - 8u) == 0);
     uint64_t literal;

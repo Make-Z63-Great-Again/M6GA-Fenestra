@@ -1,4 +1,5 @@
 #include "photo_enhance.h"
+#include "fn3.h"
 #include "fenestra_gate.h"
 #include "item51.h"
 #include "port.h"
@@ -449,6 +450,8 @@ static int exposure_track_index(uint32_t key) {
  * our smoothing level is active are delayed; every other key, and the whole
  * feature when Off, returns the original value for the stock leaf. */
 uint32_t fx_z63_photo_exposure_filter(uint32_t key, uint32_t value) {
+    /* The common setting route also carries Fn3's native assignment keys. */
+    fx_z63_fn3_setting_observe(key, value);
     int index = exposure_track_index(key);
     if (index < 0) return value;
     FxZ63PortState *port = fx_z63_port_state();

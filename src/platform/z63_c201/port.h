@@ -150,6 +150,15 @@ typedef struct FxZ63PortState {
     uint32_t fn3_report[2];
     _Atomic uint32_t fn3_state;
     uint32_t fn3_applied;
+    /* Fn3 assignment persistence. Card I/O is admitted only after APP_READY. */
+    _Atomic uint32_t fn3_cfg_lock;
+    uint32_t fn3_cfg_enabled;
+    uint32_t fn3_cfg_valid_mask;
+    uint32_t fn3_cfg_values[3];
+    uint32_t fn3_cfg_save_rc;
+    uint32_t fn3_cfg_save_count;
+    uint32_t fn3_cfg_ready;
+    uint32_t fn3_cfg_restoring;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);

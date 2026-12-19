@@ -395,9 +395,10 @@ static int host_state_load(void *ctx, int *out_master_on,
         return Z63_GATE_ERR_INVALID;
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return Z63_GATE_ERR_STATE;
-    /* V4 module switches are keyed by manifest id. Read this catalog before
-     * falling back to the legacy bitmask file. */
-    int32_t mfd = fx_card_boot_open(0, MODULES_CFG_PATH, FX_TEXT_READ);
+    /* A persisted GATE.CFG is authoritative. MODULES.CFG is only a package-era fallback. */
+    int32_t gate_probe = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
+    if (gate_probe >= 0) (void)fx_card_boot_close(0, gate_probe);
+    int32_t mfd = gate_probe < 0 ? fx_card_boot_open(0, MODULES_CFG_PATH, FX_TEXT_READ) : -1;
     if (mfd >= 0) {
         char text[2049]; uint32_t total = 0u;
         while (total + 1u < sizeof(text)) {
