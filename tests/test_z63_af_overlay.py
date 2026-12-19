@@ -76,7 +76,7 @@ class AfOverlayTests(unittest.TestCase):
         self.assertRegex(
             catalog,
             re.compile(r"Z63_FEATURE_AF_SUBJECT_OVERLAY,[\s\S]*?"
-                       r"Z63_EXT_FLAG_UI_ROW \| Z63_EXT_FLAG_HIDDEN,[\s\S]*?"
+                       r"Z63_EXT_FLAG_UI_ROW \| Z63_EXT_FLAG_DEFAULT_OFF,[\s\S]*?"
                        r"Z63_MENU_AREA_AF, 0x92u, 30, 0x7f88u"))
         builder = (ROOT / "host" / "build_z63_card_port.py").read_text(encoding="utf-8")
         for needle in (

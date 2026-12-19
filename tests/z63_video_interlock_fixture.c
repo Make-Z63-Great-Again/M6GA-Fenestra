@@ -126,13 +126,13 @@ static void test_catalog_and_hidden_gate(void) {
     assert(r3d->id_code == Z63_FEATURE_R3D_NE);
     assert(r3d->kind == Z63_EXT_KIND_PROVIDER && r3d->category == Z63_CATEGORY_VIDEO);
     assert((r3d->flags & Z63_EXT_FLAG_UI_ROW) != 0u);
-    assert((r3d->flags & Z63_EXT_FLAG_HIDDEN) != 0u);
+    assert((r3d->flags & Z63_EXT_FLAG_HIDDEN) == 0u);
     assert(strcmp(r3d->provider, "camera.video.r3d_ne") == 0);
 
     assert(color->id_code == Z63_FEATURE_VIDEO_COLOR_LUT);
     assert(color->kind == Z63_EXT_KIND_PROVIDER && color->category == Z63_CATEGORY_VIDEO);
     assert((color->flags & Z63_EXT_FLAG_UI_ROW) != 0u);
-    assert((color->flags & Z63_EXT_FLAG_HIDDEN) != 0u);
+    assert((color->flags & Z63_EXT_FLAG_HIDDEN) == 0u);
     assert(strcmp(color->provider, "camera.video.color") == 0);
 
     MockHost mock;

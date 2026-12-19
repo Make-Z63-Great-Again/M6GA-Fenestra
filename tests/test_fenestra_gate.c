@@ -418,7 +418,7 @@ static void test_catalog(void)
             assert(catalog[i].kind == Z63_EXT_KIND_PROVIDER);
             assert(catalog[i].category == Z63_CATEGORY_SYSTEM);
             assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
-            assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) != 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
             assert(strcmp(catalog[i].id, "wav_shutter") == 0);
             assert(catalog[i].native_location != NULL);
         }
@@ -435,16 +435,15 @@ static void test_catalog(void)
     for (size_t i = 0u; i < count; ++i) {
         if (strcmp(catalog[i].id, "pixel_shift_merge") == 0) {
             assert(catalog[i].id_code == Z63_FEATURE_PIXEL_SHIFT);
-            assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
-            assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) != 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) != 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) == 0u);
             assert(strcmp(catalog[i].provider, "camera.photo.pixel_shift") == 0);
             pixel_shift = 1;
         }
     }
     assert(pixel_shift);
     static const char *const hidden_ids[] = {
-        "paired_hdr", "photo_presets", "r3d_ne", "raw_quality",
-        "video_color_lut", "wav_shutter", "pixel_shift_merge", "nraw_opengate"
+        "nraw_opengate"
     };
     for (size_t k = 0u; k < sizeof(hidden_ids) / sizeof(hidden_ids[0]); ++k) {
         int found = 0;
@@ -459,9 +458,12 @@ static void test_catalog(void)
     static const char *const visible_ids[] = {
         "battery_guard", "cfgmenu", "compose", "false_color", "gyro_gcsv",
         "h265_quality", "ai_model_switch", "nraw_tier", "prores_ctrl",
-        "zh_font", "raw_precapture", "item51.nlog_nr", "item51.log_type",
+        "paired_hdr", "photo_presets", "r3d_ne", "raw_quality",
+        "video_color_lut", "zh_font", "raw_precapture", "wav_shutter",
+        "item51.nlog_nr", "item51.log_type",
         "item51.view_assist", "desqueeze", "debug_bridge", "af_subject_overlay",
-        "photo_tools", "item51.custom_lut", "black_level"
+        "photo_tools", "item51.custom_lut", "pixel_shift_merge", "black_level",
+        "thermal_stop", "photo_enhance", "card_write"
     };
     for (size_t k = 0u; k < sizeof(visible_ids) / sizeof(visible_ids[0]); ++k) {
         int found = 0;
@@ -489,8 +491,8 @@ static void test_catalog(void)
         }
         assert(found);
     }
-    assert(catalog_mask(0) == UINT32_C(0x3b7ec4ff));
-    assert(catalog_mask(1) == UINT32_C(0x04813b00));
+    assert(catalog_mask(0) == UINT32_C(0x7bffffff));
+    assert(catalog_mask(1) == UINT32_C(0x04000000));
     assert(catalog[26].id_code == Z63_FEATURE_NRAW_OPENGATE);
     assert((catalog[26].flags & Z63_EXT_FLAG_HIDDEN) != 0u);
     assert((catalog[26].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
