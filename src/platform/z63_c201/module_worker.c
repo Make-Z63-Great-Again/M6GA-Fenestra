@@ -14,6 +14,7 @@ struct FxZ63ModuleWorker {
     _Atomic uint32_t phase,stop,entered,ui_puts,resume_uncertain,runtime_enabled;
     FxResult result;
     int32_t task;
+    _Atomic uint32_t load_ms;
     FxPlatformOwner platform;
     FxServiceOwner service;
     FxZ63ModuleSession *session;
@@ -71,7 +72,16 @@ static void run(void *context) {
         memcpy(fallback+FX_Z63_FALLBACK_NAME_OFFSET,w->entry.file,NAME_BYTES);
         memcpy(native,fallback,sizeof(fallback));
     }
-    FxResult r=fx_z63_session_load(w->session,native,logical,w->entry.bytes,w->entry.digest,w->service.capabilities);
+    uint64_t load_began=fx_card_boot_clock_ms(0);
+    /* Preflighted entries carry no boot-time pin; the session verifies the
+     * embedded body SHA-256 on the single pass that reads the package. */
+    const uint8_t *pin=w->entry.preflight_only?NULL:w->entry.digest;
+    FxResult r=fx_z63_session_load(w->session,native,logical,w->entry.bytes,pin,w->service.capabilities);
+    if(r==FX_OK) {
+        const uint8_t *digest=fx_z63_session_package_digest(w->session);
+        if(digest)memcpy(w->entry.digest,digest,sizeof(w->entry.digest));
+        atomic_store_explicit(&w->load_ms,(uint32_t)(fx_card_boot_clock_ms(0)-load_began),memory_order_release);
+    }
     if(r==FX_OK)r=fx_platform_bind_module(&w->platform,w->buffers.module,w->buffers.image,w->buffers.image_bytes);
     if(r==FX_OK)r=fx_service_event(&w->service,FX_EVENT_INIT,0u);
     if(r!=FX_OK){finish(w,r); park_on_target(); return;}
@@ -188,6 +198,10 @@ uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *w) {
 
 uint32_t fx_z63_worker_ui_receipts(const FxZ63ModuleWorker *w) {
     return w?atomic_load_explicit(&w->ui_puts,memory_order_acquire):0u;
+}
+
+uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *w) {
+    return w?atomic_load_explicit(&w->load_ms,memory_order_acquire):0u;
 }
 
 int fx_z63_worker_entered(const FxZ63ModuleWorker *w) {

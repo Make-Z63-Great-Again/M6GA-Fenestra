@@ -154,6 +154,7 @@ int z63_fenestra_adapter_init(z63_fenestra_adapter_t *adapter,
     adapter->font = font;
     adapter->font_path = font_path ? font_path : Z63_FENESTRA_FONT_PATH;
     adapter->font_last_result = Z63_FONT_ERR_NOT_ACTIVE;
+    adapter->init_result = Z63_GATE_OK;
 
     port.ctx = adapter;
     port.feature_arm = adapter_feature_arm;
@@ -167,13 +168,14 @@ int z63_fenestra_adapter_init(z63_fenestra_adapter_t *adapter,
     port.state_save = adapter_state_save;
 
     if (z63_extension_gate_init(&adapter->gate, &port, 1) != Z63_GATE_OK) {
+        adapter->init_result = Z63_GATE_ERR_INVALID;
         return Z63_GATE_ERR_INVALID;
     }
     catalog = z63_feature_catalog(&count);
     for (size_t i = 0u; i < count; ++i) {
         if (z63_extension_gate_register(&adapter->gate, &catalog[i]) < 0) {
             adapter->last_result = Z63_GATE_ERR_INVALID;
-            return adapter->last_result;
+            continue;
         }
     }
     adapter->initialized = 1;

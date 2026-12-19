@@ -45,7 +45,7 @@ FxResult fx_z63_module_stage(FxZ63ModuleStage *s,const char *native_path,const c
                           uint8_t *file_buffer,uint32_t file_capacity,
                           uint8_t *package,uint32_t package_capacity,
                           uint8_t *image,uint32_t image_capacity,uint64_t now) {
-    if(!s || !native_path || !module_path || !digest || !bytes || bytes>FX_CARD_LIMIT ||
+    if(!s || !native_path || !module_path || !bytes || bytes>FX_CARD_LIMIT ||
        !file_buffer || file_capacity<=bytes || file_capacity>FX_CARD_LIMIT+1u ||
        !package || package_capacity<bytes || package_capacity>FX_CARD_LIMIT ||
        !image || !image_capacity || image_capacity>FX_MODULE_MEMORY_LIMIT ||
@@ -65,7 +65,10 @@ FxResult fx_z63_module_stage(FxZ63ModuleStage *s,const char *native_path,const c
     while(plen<sizeof(native) && native_path[plen])++plen;
     if(plen>=sizeof(native))return FX_ARGUMENT;
     memcpy(native,native_path,plen+1u);
-    memcpy(pin,digest,sizeof(pin));
+    /* digest==NULL: header-preflighted discovery, so verify the embedded body
+     * SHA-256 once on this private buffer instead of against a boot-time pin. */
+    int pinned=digest!=NULL;
+    if(pinned)memcpy(pin,digest,sizeof(pin));
     s->attempted=1u;
     const FxTextFiles files={0,open_module,0,read_module,fx_card_boot_close};
     FxCardIO io;
@@ -76,8 +79,12 @@ FxResult fx_z63_module_stage(FxZ63ModuleStage *s,const char *native_path,const c
         fx_file_card_io(&s->file,&io);
         uint64_t budget=(uint64_t)package_capacity+image_capacity;
         fx_loader_init(&s->loader,capabilities,budget);
-        r=fx_loader_prepare(&s->loader,&io,s->module_path,bytes,pin,fx_z63_sdk_platform()->module_identity,package,package_capacity,
-                            image,image_capacity,now,10000u);
+        r=pinned
+            ? fx_loader_prepare(&s->loader,&io,s->module_path,bytes,pin,fx_z63_sdk_platform()->module_identity,package,package_capacity,
+                                image,image_capacity,now,10000u)
+            : fx_loader_prepare_self_verified(&s->loader,&io,s->module_path,bytes,fx_z63_sdk_platform()->module_identity,package,package_capacity,
+                                              image,image_capacity,now,10000u);
+        if(r==FX_OK)memcpy(s->digest,s->loader.package_sha256,sizeof(s->digest));
     }
     return r;
 }

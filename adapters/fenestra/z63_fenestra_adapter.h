@@ -38,6 +38,7 @@ typedef struct z63_fenestra_adapter {
     int initialized;
     int font_armed;
     int font_last_result;
+    int init_result;
     int last_result;
 } z63_fenestra_adapter_t;
 

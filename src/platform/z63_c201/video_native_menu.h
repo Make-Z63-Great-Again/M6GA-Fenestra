@@ -65,7 +65,8 @@ static inline void video_build(VideoList *v, const FxNativePage *p, uintptr_t en
     if (tone) {
         for (unsigned i = 0; i < 16; i++) {
             uint32_t event = (uint32_t)v->log_events[i].event & 0xffffu;
-            if (event == 0x2ccu || event == 0x2dbu) {
+            /* Stock 0x116 maps Right (0x2b3/0x2cc) to submenu and OK (0x2b8/0x2db) to confirm. */
+            if (event == 0x2b3u || event == 0x2ccu) {
                 v->log_events[i].callback = pick;
                 v->log_events[i].condition = 0u;
                 v->log_events[i].next = 0x7019u; /* LUT_OPTION_PAGE */
@@ -141,6 +142,28 @@ static inline int video_grade(uint32_t id) {
     if (id == PR_HQ) return 0;
     if (id >= PR_STD && id < PR_STD + 3u) return (int)(id - PR_STD + 1u);
     return -1;
+}
+
+/* The custom 0x116/0x117 copies are only served while the master and at
+ * least one owning video feature are live. */
+static inline int video_custom_page(uint32_t page, int master, int ready, int fault,
+                                    int grades, int logs) {
+    if (!master || !ready || fault || (page != VIDEO_FILE && page != VIDEO_TONE))
+        return 0;
+    return page == VIDEO_FILE ? grades != 0 : (grades != 0 || logs != 0);
+}
+
+/* Non-ProRes / non-H.265-10-bit file rows keep the stock tone confirm path. */
+static inline int video_stock_fallback(uint32_t parent, unsigned row) {
+    return row < 9u && video_grade(parent) < 0 && parent != HV10;
+}
+
+static inline uint32_t video_row_tone(unsigned row) {
+    return row == 4u || row == 6u ? 0u : row == 7u ? 1u : 2u;
+}
+
+static inline uint32_t video_row_log(unsigned row) {
+    return row >= 9u ? 1u + (row - 9u) % 2u : 0u;
 }
 
 /* Stock 0x117 exposes only SDR/N-Log for the two RAW file types. */

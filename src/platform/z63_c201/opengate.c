@@ -233,9 +233,12 @@ int fx_z63_opengate_fix_nraw_header(uintptr_t address, uint32_t kind) {
 }
 
 static int og_active(uint32_t *kind) {
-    FxZ63PortState *port = fx_z63_port_state();
-    uint32_t rate = 0u;
-    return port && fx_z63_item51_opengate(port, fx_z63_menu_file_type(), kind, &rate);
+    /*
+     * shortcut: no C2.01 LV consumer trace proves these fixed record/header
+     * writes safe; keep access to them disabled until that trace exists.
+     */
+    if (kind) *kind = 0u;
+    return 0;
 }
 
 uint64_t fx_z63_frame_row_state(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -269,10 +272,10 @@ uint64_t fx_z63_frame_select(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 
 uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    uint32_t path = og_plan_path((uintptr_t)a2), kind = 0u;
-    int active = og_active(&kind);
+    uint32_t kind = 0u;
+    int active = og_active(&kind) && og_plan_path((uintptr_t)a2) == kind;
     uint64_t result = fx_z63_og_stock_plan(a0, a1, a2, a3, a4, a5, a6, a7);
-    if (active && path == kind) {
+    if (active) {
         uintptr_t record = kind == 6u ? OG_REC6 : OG_REC4;
         if (result == (uint64_t)record)
             (void)fx_z63_opengate_fix_plan_record(record, OG_BLOCK_STOCK,

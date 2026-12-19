@@ -5,6 +5,22 @@
 
 extern uint32_t fx_z63_photo_ui_stock_enter(FxNativePage *);
 
+static int commit_event(uint32_t event) {
+    return event == 0x2b3u || event == 0x2b8u || event == 0x2dbu;
+}
+
+static void clone_handlers(FxNativeEvent out[FX_Z63_PHOTO_HANDLER_EVENTS],
+                           const FxNativeEvent original[FX_Z63_PHOTO_HANDLER_EVENTS],
+                           uintptr_t action) {
+    for (uint32_t i = 0u; i < FX_Z63_PHOTO_HANDLER_EVENTS; ++i) {
+        out[i] = original[i];
+        if (commit_event((uint32_t)original[i].event & 0xffffu)) {
+            out[i].callback = action;
+            out[i].condition = 0u;
+        }
+    }
+}
+
 uint64_t fx_z63_photo_area_item(uint32_t setting) {
     switch (setting) {
     case FX_Z63_PHOTO_AREA_DX: return 0x2a28u;
@@ -18,12 +34,18 @@ uint64_t fx_z63_photo_area_item(uint32_t setting) {
 uint32_t fx_z63_photo_sdr_open(void *context) {
     (void)context;
     FxZ63PortState *port = fx_z63_port_state();
-    return fx_z63_photo_tools_menu_allowed(port) ? 1u : 0u;
+    return fx_z63_photo_tools_sdr_menu_allowed(port) ? 1u : 0u;
 }
 
 static uint32_t photo_sdr_choice(int heif) {
     FxZ63PortState *port = fx_z63_port_state();
     return fx_z63_photo_tools_select_sdr(port, heif) == FX_OK ? 1u : 0u;
+}
+
+static uint32_t photo_toggle_raw(void *context) {
+    (void)context;
+    FxZ63PortState *port = fx_z63_port_state();
+    return fx_z63_photo_tools_toggle_raw(port) == FX_OK ? 1u : 0u;
 }
 
 uint32_t fx_z63_photo_select_jpeg(void *context) {
@@ -35,6 +57,26 @@ uint32_t fx_z63_photo_select_heif(void *context) {
     (void)context;
     return photo_sdr_choice(1);
 }
+
+#if FX_Z63_ROUTE_B_PRODUCTION
+static uint32_t photo_area_choice(uint32_t area) {
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port) return 0u;
+    if (fx_z63_photo_tools_display_area(port) == area)
+        area = FX_Z63_PHOTO_AREA_FX;
+    return fx_z63_photo_tools_routeb_select(port, area) == FX_OK ? 1u : 0u;
+}
+
+static uint32_t photo_select_239(void *context) {
+    (void)context;
+    return photo_area_choice(FX_Z63_PHOTO_AREA_239);
+}
+
+static uint32_t photo_select_6524(void *context) {
+    (void)context;
+    return photo_area_choice(FX_Z63_PHOTO_AREA_6524);
+}
+#endif
 
 uint32_t fx_z63_photo_area_enter(void *handle) {
     FxNativePage *page = (FxNativePage *)handle;
@@ -52,10 +94,8 @@ FxResult fx_z63_photo_image_area_layout(
     const uintptr_t *stock_events, const FxNativeEvent *stock_alert_handlers,
     const uintptr_t *stock_callbacks, uint32_t raw_text, uint32_t raw_row) {
     (void)stock_callbacks;
-    (void)raw_text;
-    (void)raw_row;
     if (!out || !stock_page || !stock_desc || !stock_rows || !stock_events ||
-        !stock_alert_handlers)
+        !stock_alert_handlers || !raw_text || !raw_row)
         return FX_ARGUMENT;
     if (stock_page->identity != UINT32_C(0x002b0002) ||
         stock_page->descriptor != (uintptr_t)stock_desc ||
@@ -68,12 +108,18 @@ FxResult fx_z63_photo_image_area_layout(
     out->descriptor = *stock_desc;
     out->rows[0] = stock_rows[0];
     out->rows[1] = stock_rows[1];
+    out->rows[2] = stock_rows[1];
+    out->rows[2].word[0] = raw_text;
+    out->rows[2].word[2] = 0xffffu;
+    out->rows[2].word[6] = raw_row;
     out->events[0] = stock_events[0];
     out->events[1] = stock_events[1];
-    /* RAW uncropped has no native writer yet; keep the stock two-row page. */
+    clone_handlers(out->handlers[0], stock_alert_handlers,
+                   (uintptr_t)photo_toggle_raw);
+    out->events[2] = (uintptr_t)out->handlers[0];
     out->descriptor.rows = (uintptr_t)out->rows;
     out->descriptor.events = (uintptr_t)out->events;
-    out->descriptor.count = 2u;
+    out->descriptor.count = 3u;
     out->page.descriptor = (uintptr_t)&out->descriptor;
     return FX_OK;
 }
@@ -108,7 +154,27 @@ FxResult fx_z63_photo_area_layout(
     memcpy(out->events, stock_events, 5u * sizeof(out->events[0]));
     out->descriptor.rows = (uintptr_t)out->rows;
     out->descriptor.events = (uintptr_t)out->events;
+#if FX_Z63_ROUTE_B_PRODUCTION
+    out->rows[5] = stock_rows[4];
+    out->rows[5].word[0] = text_239;
+    out->rows[5].word[2] = 0xffffu;
+    out->rows[5].word[6] = FX_Z63_PHOTO_AREA_239_ROW_ID;
+    out->rows[6] = stock_rows[4];
+    out->rows[6].word[0] = text_xpan;
+    out->rows[6].word[2] = 0xffffu;
+    out->rows[6].word[6] = FX_Z63_PHOTO_AREA_6524_ROW_ID;
+    {
+        const FxNativeEvent *donor =
+            (const FxNativeEvent *)(uintptr_t)stock_events[4];
+        clone_handlers(out->handlers[0], donor, (uintptr_t)photo_select_239);
+        clone_handlers(out->handlers[1], donor, (uintptr_t)photo_select_6524);
+    }
+    out->events[5] = (uintptr_t)out->handlers[0];
+    out->events[6] = (uintptr_t)out->handlers[1];
+    out->descriptor.count = 7u;
+#else
     out->descriptor.count = 5u;
+#endif
     out->page.descriptor = (uintptr_t)&out->descriptor;
     out->page.callbacks = (uintptr_t)stock_callbacks;
     return FX_OK;
@@ -119,11 +185,8 @@ FxResult fx_z63_photo_tone_layout(
     const FxNativeDescriptor *stock_desc, const FxNativeRow *stock_rows,
     const uintptr_t *stock_events, const FxNativeEvent *stock_sdr_handlers,
     uint32_t sdr_text, uint32_t sdr_page) {
-    (void)stock_sdr_handlers;
-    (void)sdr_text;
-    (void)sdr_page;
     if (!out || !stock_page || !stock_desc || !stock_rows || !stock_events ||
-        !stock_sdr_handlers)
+        !stock_sdr_handlers || !sdr_text || !sdr_page)
         return FX_ARGUMENT;
     if (stock_page->identity != UINT32_C(0x002d0002) ||
         stock_page->descriptor != (uintptr_t)stock_desc ||
@@ -135,9 +198,26 @@ FxResult fx_z63_photo_tone_layout(
     out->descriptor = *stock_desc;
     out->rows[0] = stock_rows[0];
     out->rows[1] = stock_rows[1];
-    /* SDR HEIF has no encoder/file-route write; keep the stock tone page. */
-    out->events[0] = stock_events[0];
+    out->rows[0].word[0] = sdr_text;
+    out->rows[0].word[2] = 0xffffu;
     out->events[1] = stock_events[1];
+    uint32_t handler_count = 0u;
+    while (handler_count < FX_Z63_PHOTO_HANDLER_EVENTS &&
+           (stock_sdr_handlers[handler_count].event & 0xffffu) != 0x3f2u)
+        ++handler_count;
+    if (handler_count == FX_Z63_PHOTO_HANDLER_EVENTS)
+        return FX_INTEGRITY;
+    memcpy(out->handlers[0], stock_sdr_handlers,
+           (handler_count + 1u) * sizeof(out->handlers[0][0]));
+    for (uint32_t i = 0u; i <= handler_count; ++i) {
+        uint32_t event = (uint32_t)out->handlers[0][i].event & 0xffffu;
+        if (event == 0x2b3u || event == 0x2b8u || event == 0x2dbu) {
+            out->handlers[0][i].callback = (uintptr_t)fx_z63_photo_sdr_open;
+            out->handlers[0][i].condition = 0u;
+            out->handlers[0][i].next = sdr_page;
+        }
+    }
+    out->events[0] = (uintptr_t)out->handlers[0];
     out->descriptor.rows = (uintptr_t)out->rows;
     out->descriptor.events = (uintptr_t)out->events;
     out->descriptor.count = 2u;

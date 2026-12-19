@@ -2,6 +2,9 @@
 #include "item51.h"
 #include "port.h"
 
+/* C2.01 port of RdWing/z63patch G13 s7-blackseq (AGPL-3.0-only),
+ * adapted from the ZR 2.00 sensor fast/slow steady-state sequence. */
+
 /* C2.01 sensor state, verified against the pinned stock image by the host
  * preimage audit. The dispatcher encodes the type-9 table offsets +0x11f6d0
  * and +0x11f810 from the sensor block pointer at 0xa04ce57f0. */
@@ -23,6 +26,7 @@ extern uint32_t fx_z63_bl_stock_publish(uint32_t sel, uint32_t flags);
 extern uint32_t fx_z63_bl_stock_pass(void);
 extern uint32_t fx_z63_bl_stock_dispatch(uint32_t type, uint64_t ctx);
 extern uint32_t fx_z63_bl_stock_send(uint64_t bytes, uint64_t lens);
+extern int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id);
 
 #if defined(FX_Z63_BLACKLEVEL_HOST)
 extern uint8_t *fx_test_bl_context;
@@ -41,9 +45,10 @@ static volatile uint8_t *bl_skip(void) {
 }
 #endif
 
-static int blacklevel_master(void) {
+static int blacklevel_enabled(void) {
     FxZ63PortState *port = fx_z63_port_state();
-    return port && fx_z63_item51_master(&port->item51);
+    return port && fx_z63_item51_master(&port->item51) &&
+        fx_z63_fenestra_feature_allowed(port, "black_level");
 }
 
 static int mode_ok(uint64_t ctx) {
@@ -63,14 +68,14 @@ static void send_packet(uint32_t packet) {
 
 uint32_t fx_z63_blacklevel_gain(uint32_t type, uint64_t ctx) {
     uint32_t result = fx_z63_bl_stock_gain(type, ctx);
-    if (result == 0u && blacklevel_master())
+    if (result == 0u && blacklevel_enabled())
         send_packet(FX_BL_PACKET_FAST);
     return result;
 }
 
 uint32_t fx_z63_blacklevel_publish(uint32_t sel, uint32_t flags) {
     uint32_t result = fx_z63_bl_stock_publish(sel, flags);
-    if (result != 0u || !blacklevel_master() || sel != 1u || (flags & 4u) != 0u)
+    if (result != 0u || !blacklevel_enabled() || sel != 1u || (flags & 4u) != 0u)
         return result;
     uint64_t ctx = bl_ctx_address();
     if (!mode_ok(ctx) ||
@@ -85,7 +90,7 @@ uint32_t fx_z63_blacklevel_publish(uint32_t sel, uint32_t flags) {
 uint32_t fx_z63_blacklevel_pass(void) {
     uint32_t was = *bl_step();
     uint32_t result = fx_z63_bl_stock_pass();
-    if (result != 0u || !blacklevel_master() || was != 2u ||
+    if (result != 0u || !blacklevel_enabled() || was != 2u ||
         *bl_step() != 0u || !mode_ok(bl_ctx_address()))
         return result;
     send_packet(FX_BL_PACKET_SLOW);
@@ -94,14 +99,14 @@ uint32_t fx_z63_blacklevel_pass(void) {
 
 uint32_t fx_z63_blacklevel_start(uint32_t type, uint64_t ctx) {
     uint32_t result = fx_z63_bl_stock_dispatch(type, ctx);
-    if (result == 0u && blacklevel_master() && mode_ok(ctx))
+    if (result == 0u && blacklevel_enabled() && mode_ok(ctx))
         send_packet(FX_BL_PACKET_SLOW);
     return result;
 }
 
 uint32_t fx_z63_blacklevel_capture(uint32_t type, uint64_t ctx) {
     uint32_t result = fx_z63_bl_stock_dispatch(type, ctx);
-    if (result != 0u || !blacklevel_master() || !ctx)
+    if (result != 0u || !blacklevel_enabled() || !ctx)
         return result;
     FxZ63PortState *port = fx_z63_port_state();
     if (!fx_z63_item51_blacklevel_stills(port))

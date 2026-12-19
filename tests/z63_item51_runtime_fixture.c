@@ -2,6 +2,7 @@
 #include "../src/platform/z63_c201/item51_runtime.h"
 #include "../src/platform/z63_c201/nlog_nr_runtime.h"
 #include "../src/platform/z63_c201/view_assist_runtime.h"
+#include "../src/platform/z63_c201/save_diag.h"
 #include "h265_log3g10.h"
 #include "fenestra.h"
 #include "fenestra_text.h"
@@ -30,6 +31,10 @@ uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value)
     if (!value) return 0u;
     if (key == FX_Z63_NLOG_NR_LEVEL_KEY) { *value = settings[0]; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { *value = settings[1]; return 1u; }
+    if (key == FX_Z63_NLOG_NR_FILE_TYPE_KEY) {
+        *value = FX_Z63_NLOG_NR_FILE_H265;
+        return 1u;
+    }
     return 0u;
 }
 
@@ -65,7 +70,7 @@ static uint32_t g_cfg_present;
 static uint32_t g_cfg_writes;
 static uint32_t g_cfg_open_flags;
 static char g_lut_open_path[FX_Z63_LUT3D_PATH_MAX] =
-    "A:\\FENESTRA\\LUT\\film.cube";
+    "A:\\FENESTRA\\LUTS\\film.cube";
 
 int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode)
 {
@@ -112,10 +117,12 @@ uint32_t fx_card_boot_close(void *ctx, int32_t fd)
     return (fd == 7 || fd == 9) ? 0u : 1u;
 }
 
+int fx_card_port_card_mounted(void) { return 1; }
+
 int32_t fx_z63_journal_native_open(const char *path, uint32_t flags,
                                    uint32_t attributes)
 {
-    if (!path || (flags != 0x101u && flags != 0x301u) || attributes != 0u ||
+    if (!path || (flags != 0x101u && flags != 0x301u) || attributes != FX_Z63_WRITE_ATTR ||
         strcmp(path, FX_Z63_LUT3D_CFG_PATH) != 0)
         return -1;
     g_cfg_open_flags = flags;
@@ -808,6 +815,10 @@ static void check_route1_decode_and_lut(void)
                           memory_order_release);
     settings[1] = FX_Z63_VIEW_ASSIST_ON;
     reset_va_cache();
+    /* Native View Assist may be ON by default. It must not redirect LV until
+     * the user has explicitly selected the extension row. */
+    assert(fx_z63_view_assist_matrix_table() == 0u);
+    assert(fx_z63_item51_select_view_assist(&host_port, FX_Z63_VIEW_ASSIST_ON));
     uint32_t len = 0u;
     char *cube = build_cube_text(17u, 5u, &len);
     assert(parse_mem(cube, len) == 0);
@@ -889,8 +900,8 @@ static void check_va_four_modes(void)
     reset_mock_log();
     reset_va_cache();
     g_dir_mode = 0u;
-    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUT\\film.cube",
-           sizeof("A:\\FENESTRA\\LUT\\film.cube"));
+    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUTS\\film.cube",
+           sizeof("A:\\FENESTRA\\LUTS\\film.cube"));
     g_card_buf = build_cube_text(17u, 0u, &g_card_len);
     assert(fx_z63_lut3d_scan(&host_port) == 2);
     assert(fx_z63_lut3d_apply(&host_port, 0u) == 0);
@@ -1062,9 +1073,12 @@ int main(void)
     /* Master OFF: every runtime hook must fall back to the stock path at
      * once, even if selection/allowed bits are still set. */
     assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_SLOG3) == 1);
-    assert(fx_z63_nlog_nr_apply(&host_port, FX_Z63_NLOG_NR_HIGH) == 0);
+    assert(fx_z63_nlog_nr_apply(&host_port, FX_Z63_NLOG_NR_HIGH) == -1);
+    assert(fx_z63_nlog_nr_r115(FX_Z63_NLOG_NR_TONE_H265) == 2u);
     assert(fx_z63_item51_apply_view_assist(&host_port, FX_Z63_VIEW_ASSIST_ON) == 0);
     assert(fx_z63_view_assist_matrix_table() != 0u);
+    assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_NLOG) == 1);
+    assert(fx_z63_nlog_nr_apply(&host_port, FX_Z63_NLOG_NR_HIGH) == 0);
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_OFF,
                           memory_order_release);
     assert(fx_z63_nlog_nr_r115(FX_Z63_NLOG_NR_TONE_H265) == 2u);
@@ -1496,16 +1510,28 @@ int main(void)
                           memory_order_release);
     atomic_store_explicit(&host_port.item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_ALL,
                           memory_order_release);
-    assert(fx_z63_lut3d_scan(&host_port) == 4);
+    assert(fx_z63_lut3d_scan(&host_port) == 6);
+    assert(fx_z63_lut3d_page_count(&host_port) == 2u);
+    assert(strcmp(fx_z63_lut3d_file_name(&host_port, 4u), "teal_orange.cube") == 0);
+    assert(strcmp(fx_z63_lut3d_file_name(&host_port, 5u), "warm_film.cube") == 0);
     assert(strcmp(fx_z63_lut3d_slot_name(&host_port, 0u), "bw_contrast.cube") == 0);
     assert(strcmp(fx_z63_lut3d_slot_name(&host_port, 1u), "hncs_natural.cube") == 0);
     assert(strcmp(fx_z63_lut3d_slot_name(&host_port, 2u), "jp_teal_gray.cube") == 0);
     assert(strcmp(fx_z63_lut3d_slot_name(&host_port, 3u), "retro_nc_film.cube") == 0);
     assert(fx_z63_lut3d_slot_name(&host_port, 4u)[0] == '\0');
+    fx_z63_lut3d_page_step(&host_port, 1);
+    assert(fx_z63_lut3d_page(&host_port) == 1u);
+    fx_z63_lut3d_page_step(&host_port, 1);
+    assert(fx_z63_lut3d_page(&host_port) == 0u);
+    fx_z63_lut3d_page_step(&host_port, -1);
+    assert(fx_z63_lut3d_page(&host_port) == 1u);
+    fx_z63_lut3d_page_step(&host_port, -1);
+    assert(fx_z63_lut3d_page(&host_port) == 0u);
 
-    /* Four slots sort/truncate deterministically; the fifth name is dropped. */
+    /* All 9 sorted names are retained across pages; legacy slot_name keeps first 4. */
     g_dir_mode = 4u;
-    assert(fx_z63_lut3d_scan(&host_port) == 4);
+    assert(fx_z63_lut3d_scan(&host_port) == 9);
+    assert(fx_z63_lut3d_page_count(&host_port) == 3u);
     for (uint32_t i = 0u; i < 4u; i++) {
         char want[8];
         want[0] = 's';
@@ -1526,7 +1552,7 @@ int main(void)
                           memory_order_release);
     atomic_store_explicit(&host_port.item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_ALL,
                           memory_order_release);
-    assert(fx_z63_lut3d_scan(&host_port) == 4);
+    assert(fx_z63_lut3d_scan(&host_port) == 7);
     static const char *const cub_names[4] = {
         "bwctrst.cub", "hncsnat.cub", "jpteal.cub", "my_look.cub",
     };
@@ -1534,8 +1560,8 @@ int main(void)
         assert(strcmp(fx_z63_lut3d_slot_name(&host_port, i), cub_names[i]) == 0);
     assert(fx_z63_lut3d_slot_name(&host_port, 4u)[0] == '\0');
     g_card_buf = build_cube_text(17u, 0u, &g_card_len);
-    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUT\\my_look.cub",
-           sizeof("A:\\FENESTRA\\LUT\\my_look.cub"));
+    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUTS\\my_look.cub",
+           sizeof("A:\\FENESTRA\\LUTS\\my_look.cub"));
     reset_mock_log();
     reset_va_cache();
     uint32_t cub_slot = FX_Z63_LUT3D_OFF;
@@ -1562,8 +1588,8 @@ int main(void)
     assert(fx_z63_lut3d_active());
     assert(fx_z63_item51_lut3d_slot(&host_port, &cub_slot) == 1 && cub_slot == 3u);
     assert(strcmp(fx_z63_lut3d_slot_name(&host_port, 3u), "my_look.cub") == 0);
-    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUT\\film.cube",
-           sizeof("A:\\FENESTRA\\LUT\\film.cube"));
+    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUTS\\film.cube",
+           sizeof("A:\\FENESTRA\\LUTS\\film.cube"));
     free(g_card_buf);
     g_card_buf = NULL;
     g_card_len = 0u;
@@ -1580,7 +1606,7 @@ int main(void)
                           memory_order_release);
     atomic_store_explicit(&host_port.item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_ALL,
                           memory_order_release);
-    assert(fx_z63_lut3d_scan(&host_port) == 4);
+    assert(fx_z63_lut3d_scan(&host_port) == 9);
     static const char *const short_cub_names[4] = {
         "a.cub", "abcdefgh.cub", "b1.cub", "b2.cub",
     };
@@ -1589,16 +1615,16 @@ int main(void)
                       short_cub_names[i]) == 0);
     assert(fx_z63_lut3d_slot_name(&host_port, 4u)[0] == '\0');
     g_card_buf = build_cube_text(17u, 0u, &g_card_len);
-    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUT\\abcdefgh.cub",
-           sizeof("A:\\FENESTRA\\LUT\\abcdefgh.cub"));
+    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUTS\\abcdefgh.cub",
+           sizeof("A:\\FENESTRA\\LUTS\\abcdefgh.cub"));
     reset_mock_log();
     reset_va_cache();
     assert(fx_z63_lut3d_apply(&host_port, 1u) == 0);
     assert(fx_z63_lut3d_active());
     assert(strcmp((const char *)(g_cfg_buf + 20u), "abcdefgh.cub") == 0);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
-    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUT\\film.cube",
-           sizeof("A:\\FENESTRA\\LUT\\film.cube"));
+    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUTS\\film.cube",
+           sizeof("A:\\FENESTRA\\LUTS\\film.cube"));
     free(g_card_buf);
     g_card_buf = NULL;
     g_card_len = 0u;
@@ -1703,8 +1729,8 @@ int main(void)
                           memory_order_release);
     atomic_store_explicit(&host_port.item51.log_type_selected, 1u,
                           memory_order_release);
-    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUT\\my look.cube",
-           sizeof("A:\\FENESTRA\\LUT\\my look.cube"));
+    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUTS\\my look.cube",
+           sizeof("A:\\FENESTRA\\LUTS\\my look.cube"));
     reset_mock_log();
     reset_va_cache();
     assert(fx_z63_lut3d_config_boot(&host_port) == 0);
@@ -1722,8 +1748,8 @@ int main(void)
     assert(fx_z63_item51_lut3d_slot(&host_port, &value) == 1 && value == 1u);
     assert(fx_z63_item51_lut3d_route(&host_port, &value) == 1 &&
            value == FX_Z63_VA_MODE_MONITOR);
-    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUT\\film.cube",
-           sizeof("A:\\FENESTRA\\LUT\\film.cube"));
+    memcpy(g_lut_open_path, "A:\\FENESTRA\\LUTS\\film.cube",
+           sizeof("A:\\FENESTRA\\LUTS\\film.cube"));
 
     /* Boot restore in dual mode: reload LUT, apply strength/route, rebuild
      * the record cave. */
@@ -2043,6 +2069,18 @@ int main(void)
         assert(z63_log_type_detect_io(&mock_backend.log) == -1);
         assert(fx_z63_lut3d_restore(&host_port) == 0);
         assert(z63_log_type_detect_io(&mock_backend.log) == 0);
+
+        /* Picking a cube from the menu follows the folder's Log mode: the
+         * LOG3G10 folder holds decoders, so curve A goes identity; N-Log and
+         * S-Log3 cubes keep the stock decode. */
+        assert(fx_z63_item51_apply_log_type(&host_port, log) == 0);
+        assert(fx_z63_lut3d_scan(&host_port) == 2);
+        assert(fx_z63_lut3d_apply_file(&host_port, 0u) == 0);
+        assert(fx_z63_item51_lut3d_kind(&host_port, &value) == 1);
+        assert(value == (log == FX_Z63_LOG_LOG3G10
+            ? FX_Z63_LUT3D_KIND_PASSTHROUGH : FX_Z63_LUT3D_KIND_CREATIVE));
+        assert(fx_z63_lut3d_apply_file(&host_port, FX_Z63_LUT3D_FILE_OFF) == 0);
+        assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_NLOG) == 0);
     }
     free(g_card_buf);
     g_card_buf = NULL;

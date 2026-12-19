@@ -15,9 +15,11 @@
 #include "z63_feature_catalog.h"
 #include "nlog_nr_runtime.h"
 #include "view_assist_runtime.h"
+#include "log_interlock.h"
 #include "af_overlay_menu.h"
 #include "photo_menu.h"
 #include "card_boot_native.h"
+#include "save_diag.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,12 +34,16 @@ static uint32_t g_gate_cfg_len;
 static int g_gate_cfg_present;
 static uint32_t g_gate_cfg_pos;
 static uint32_t g_gate_open_flags;
+static int32_t g_gate_open_error;
 static uint32_t g_gate_write_short;
 static uint32_t g_gate_write_error;
 static uint32_t g_gate_close_error;
 static uint32_t g_gate_read_extra;
 static int32_t g_gate_read_mutate = -1;
 static uint8_t g_gate_read_xor;
+static uint8_t g_diag_cfg[4096];
+static uint32_t g_diag_cfg_len;
+static uint32_t g_diag_cfg_pos;
 static uint8_t g_hif[256];
 static uint32_t g_hif_len;
 static uint32_t g_hif_pos;
@@ -91,6 +97,7 @@ static z63_assets_backend_t g_backend;
 static uint32_t g_log_words[4];
 static uint32_t g_prores_restore_calls;
 static uint32_t g_video_settings[2];
+static uint32_t g_tone_prores, g_tone_h265;
 uint8_t fx_test_z63_va_index;
 uint32_t fx_test_z63_va_variant;
 uint8_t fx_test_z63_va_cache_byte;
@@ -143,6 +150,9 @@ uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *out) {
     if (!out) return 0u;
     if (key == FX_Z63_NLOG_NR_LEVEL_KEY) { *out = g_video_settings[0]; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { *out = g_video_settings[1]; return 1u; }
+    if (key == FX_Z63_LOG_FILE_TYPE_KEY) { *out = fx_test_z63_file_type; return 1u; }
+    if (key == FX_Z63_PRO_RES_TONE_KEY) { *out = g_tone_prores; return 1u; }
+    if (key == FX_Z63_NLOG_NR_TONE_H265) { *out = g_tone_h265; return 1u; }
     return 0u;
 }
 uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value) {
@@ -170,6 +180,11 @@ int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode) {
         ++g_hif_opens;
         g_hif_pos = 0u;
         return 12;
+    }
+    if (strcmp(path, "A:\\FENESTRA\\DIAG.TXT") == 0) {
+        if (g_diag_cfg_len == 0u) return -1;
+        g_diag_cfg_pos = 0u;
+        return 13;
     }
     return -1;
 }
@@ -199,6 +214,14 @@ uint32_t fx_card_boot_read_native(void *ctx, int32_t fd, void *buf, uint32_t len
         if (actual) *actual = n;
         return 0u;
     }
+    if (fd == 13) {
+        uint32_t avail = g_diag_cfg_pos < g_diag_cfg_len ? g_diag_cfg_len - g_diag_cfg_pos : 0u;
+        uint32_t n = len < avail ? len : avail;
+        if (n) memcpy(buf, g_diag_cfg + g_diag_cfg_pos, n);
+        g_diag_cfg_pos += n;
+        if (actual) *actual = n;
+        return 0u;
+    }
     return 1u;
 }
 
@@ -217,16 +240,31 @@ int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t at
     (void)attr;
     if (path && strcmp(path, "A:\\FENESTRA\\GATE.CFG") == 0) {
         g_gate_open_flags = flags;
+        if (g_gate_open_error != 0) return g_gate_open_error;
         if (g_gate_cfg_present && (flags & 0x200u) == 0u) return -1;
         g_gate_cfg_len = 0u;
         g_gate_cfg_pos = 0u;
         return 21;
+    }
+    if (path && strcmp(path, "A:\\FENESTRA\\DIAG.TXT") == 0) {
+        if ((flags & 0x300u) != 0x300u) return -1;
+        g_diag_cfg_len = 0u;
+        g_diag_cfg_pos = 0u;
+        return 23;
     }
     return -1;
 }
 
 uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes, uint32_t *done, void *arg) {
     (void)arg;
+    if (fd == 23) {
+        if (!data || !bytes || bytes > sizeof(g_diag_cfg)) return 1u;
+        memcpy(g_diag_cfg, data, bytes);
+        g_diag_cfg_len = bytes;
+        g_diag_cfg_pos = 0u;
+        if (done) *done = bytes;
+        return 0u;
+    }
     if (fd != 21 || bytes > sizeof(g_gate_cfg)) return 1u;
     uint32_t stored = bytes > g_gate_write_short ? bytes - g_gate_write_short : 0u;
     if (stored) memcpy(g_gate_cfg, data, stored);
@@ -564,6 +602,7 @@ static uint32_t fixture_crc32(const uint8_t *data, uint32_t bytes) {
 }
 
 static void reset_gate_faults(void) {
+    g_gate_open_error = 0;
     g_gate_write_short = 0u;
     g_gate_write_error = 0u;
     g_gate_close_error = 0u;
@@ -688,12 +727,59 @@ static void native_video_test(void) {
     assert(!video_admit(NRAW_FILE, 0, 1, 1, 1));
 }
 
+extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
+
+static void debug_request(uint16_t op, uint32_t id, uint32_t arg0, uint64_t address,
+                          uint32_t arg1, uint8_t *reply, uint32_t *reply_bytes) {
+    uint8_t raw[32];
+    memset(raw, 0, sizeof(raw));
+    memcpy(raw, "FDBG", 4u);
+    raw[4] = 2u;
+    raw[6] = (uint8_t)op;
+    raw[7] = (uint8_t)(op >> 8);
+    debug_put32(raw + 8, id);
+    debug_put32(raw + 12, arg0);
+    debug_put32(raw + 16, (uint32_t)address);
+    debug_put32(raw + 20, (uint32_t)(address >> 32));
+    debug_put32(raw + 24, arg1);
+    *reply_bytes = 1024u;
+    assert(fx_z63_debug_port_request(g_port, raw, sizeof(raw), reply, reply_bytes) == FX_PTP_OK);
+    assert(*reply_bytes >= 32u && memcmp(reply, "FDBR", 4u) == 0);
+    uint32_t status = 0u;
+    memcpy(&status, reply + 12, sizeof(status));
+    assert(status == FX_Z63_DEBUG_OK);
+}
+
+static void assert_diag_contains(const char *needle) {
+    assert(g_port->fenestra_master_on == 1u);
+    g_port->debug.attached = 1u;
+    g_port->debug.enabled = 1u;
+    g_port->debug.preimage_ok = 1u;
+    uint8_t reply[1024];
+    uint32_t bytes = 0u;
+    debug_request(FX_Z63_DEBUG_DIAG_DUMP, 900u, 0u, 0u, 0u, reply, &bytes);
+    assert(bytes == 32u + 16u);
+    debug_request(FX_Z63_DEBUG_DIAG_READ, 901u, 0u, 0u, 512u, reply, &bytes);
+    assert(bytes >= 32u + 16u);
+    uint32_t actual = 0u;
+    memcpy(&actual, reply + 32u + 4u, sizeof(actual));
+    assert(actual == bytes - 32u - 16u && actual <= 512u);
+    char text[513];
+    memcpy(text, reply + 32u + 16u, actual);
+    text[actual] = 0;
+    assert(strstr(text, needle) != 0);
+}
+
 int main(void) {
     native_video_test();
     init_stock_menu_fixture();
     FxZ63PortState state1;
     memset(&state1, 0, sizeof(state1));
+    fx_z63_item51_init(&state1.item51);
     g_port = &state1;
+    fx_test_z63_file_type = FX_Z63_LOG_FILE_H265_10;
+    g_tone_h265 = FX_Z63_LOG_TONE_NLOG;
+    g_tone_prores = FX_Z63_LOG_TONE_NLOG;
     g_gate_cfg_present = 0;
     g_hif_opens = 0u;
     /* Port attach probes PTP before the gate boots, so the saved debug bridge arms. */
@@ -707,18 +793,18 @@ int main(void) {
     assert(fx_z63_item51_master(&state1.item51) == 1);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_NRAW_OPENGATE));
     assert(!fx_z63_item51_opengate_available(&state1, 6u));
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_OK);
-    assert(fx_z63_item51_choose_opengate_row(&state1, 6u, 0x319bu));
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_ERR_GATED);
+    assert(!fx_z63_item51_choose_opengate_row(&state1, 6u, 0x319bu));
     fx_test_z63_movie_state = 1u;
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_ERR_STATE);
     assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_ERR_STATE);
     assert(fx_z63_fenestra_gate_restore_factory(&state1) == Z63_GATE_ERR_STATE);
-    assert(fx_z63_item51_opengate(&state1, 6u, 0, 0));
-    fx_test_z63_movie_state = 0u;
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_OK);
     assert(!fx_z63_item51_opengate(&state1, 6u, 0, 0));
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_OK);
+    fx_test_z63_movie_state = 0u;
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_ERR_GATED);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_ERR_GATED);
+    assert(!fx_z63_item51_opengate(&state1, 6u, 0, 0));
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_ERR_GATED);
     /* Bug C: first boot arms the debug bridge and opens the PTP endpoint. */
     assert(fx_z63_fenestra_feature_allowed(&state1, "debug_bridge") == 1);
     assert(state1.debug.enabled == 1u);
@@ -743,20 +829,48 @@ int main(void) {
     FxNativePage *fen_page = fx_z63_menu_page(2u, 0x7000u);
     assert(fen_page != &g_setup_page);
     FxNativeDescriptor *fen_desc = (FxNativeDescriptor *)(uintptr_t)fen_page->descriptor;
-    assert(fen_desc->count == 7u); /* Switch, Status, 4 categories, Restore (no Back row) */
+    assert(fen_desc->count == 8u); /* Switch, Status, Thermal, 4 categories, Restore */
     const uint16_t *txt = 0;
     uint32_t txt_bytes = 0u;
     FxNativeRow *fen_rows = (FxNativeRow *)(uintptr_t)fen_desc->rows;
+    assert(fen_rows[2].word[6] == 0x7ff9u && fen_rows[2].word[0] == 3480u);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_THERMAL_STOP));
     fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"照片功能 >"));
+    assert(u16_eq(txt, u"高码率温控: 原厂默认"));
+    FxNativeMenu *thermal_menu = (FxNativeMenu *)fen_page;
+    assert(row_select_cb(thermal_menu, 2u)(0) == 1u);
+    fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
+    assert(u16_eq(txt, u"高码率温控: 仅预警"));
+    assert(fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_THERMAL_STOP) == 1);
+    assert(fx_z63_item51_thermal_policy(&state1) == FX_Z63_THERMAL_POLICY_WARN_ONLY);
+    assert(row_select_cb(thermal_menu, 2u)(0) == 1u);
+    fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
+    assert(u16_eq(txt, u"高码率温控: 安全停录"));
+    assert(fx_z63_item51_thermal_policy(&state1) == FX_Z63_THERMAL_POLICY_SAFE_STOP);
+    assert(row_select_cb(thermal_menu, 2u)(0) == 1u);
+    fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
+    assert(u16_eq(txt, u"高码率温控: 原厂默认"));
+    assert(fx_z63_item51_thermal_policy(&state1) == FX_Z63_THERMAL_POLICY_STOCK);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_THERMAL_STOP));
+    fx_z63_menu_text(1, 3474, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"stock"));
+    fx_z63_menu_text(1, 3481, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"stock"));
+    fx_z63_menu_text(1, 3480, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"高码率温控: 原厂默认"));
+    fx_z63_menu_text(9, 3480, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"高码率温控: 原厂默认"));
     fx_z63_menu_text(1, (int32_t)fen_rows[3].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"视频功能 >"));
+    assert(u16_eq(txt, u"照片功能 >"));
     fx_z63_menu_text(1, (int32_t)fen_rows[4].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"对焦与模型 >"));
+    assert(u16_eq(txt, u"视频功能 >"));
     fx_z63_menu_text(1, (int32_t)fen_rows[5].word[0], &txt, &txt_bytes);
+    assert(u16_eq(txt, u"对焦与模型 >"));
+    fx_z63_menu_text(1, (int32_t)fen_rows[6].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"系统与调试 >"));
     static const uint16_t *const main_help[] = {
         u"关闭会隐藏扩展并恢复原厂行为", u"显示启用数量、失败项和字体状态",
+        u"高码率温控：原厂、预警或停录",
         u"管理RAW预存、照片画幅和曝光增强", u"管理视频编码、Log、LUT与反挤压",
         u"管理AF主体识别与AI模型切换", u"管理快门声、调试桥与中文字体",
         u"关闭全部扩展并恢复默认设置",
@@ -778,10 +892,7 @@ int main(void) {
     assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 11u);
     FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;
     uint32_t og_row = category_row(video_cat, u"N-RAW Open Gate");
-    assert(og_row != 0xffffffffu);
-    assert(row_select_cb(video_cat, og_row)(0) == 1u);
-    assert(fx_z63_item51_opengate_available(&state1, 6u));
-    assert(row_select_cb(video_cat, og_row)(0) == 1u);
+    assert(og_row == 0xffffffffu);
     assert(!fx_z63_item51_opengate_available(&state1, 6u));
     assert(((FxNativeDescriptor *)(uintptr_t)focus_page->descriptor)->count == 2u);
     assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 6u);
@@ -881,7 +992,7 @@ int main(void) {
     FxNativePage *vid_page = fx_z63_menu_page(2u, 0x010au);
     assert(vid_page && vid_page != &g_video_page);
     const FxNativeDescriptor *vid_desc = (const FxNativeDescriptor *)(uintptr_t)vid_page->descriptor;
-    assert(vid_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 3u);
+    assert(vid_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 2u);
     const FxNativeRow *vrows = (const FxNativeRow *)(uintptr_t)vid_desc->rows;
     assert(vrows[9].word[0] == 3291u && vrows[10].word[0] == 3290u &&
            vrows[11].word[0] == 3292u);
@@ -901,39 +1012,197 @@ int main(void) {
     assert(fx_z63_menu_font(1, (int32_t)vrows[11].word[0]) == Z63_FONT_FID_ZH_CN);
     assert(!fx_z63_menu_page(2u, 0x7007u) && !fx_z63_menu_page(2u, 0x700au));
     fx_z63_menu_text(1, 3305, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"ProRes 422 LT 10-bit (MOV)"));
+    assert(u16_eq(txt, u"ProRes 422 LT 10位 (MOV)"));
     fx_z63_menu_text(1, 3344, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Log3G10"));
+    /* Stock N-Log value labels only change under tone==2. */
+    fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"Log3G10"));
+    fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"Log3G10"));
+    assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_SLOG3));
+    fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"S-Log3"));
+    fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"S-Log3"));
+    g_tone_prores = FX_Z63_LOG_TONE_SDR;
+    g_tone_h265 = FX_Z63_LOG_TONE_HLG;
+    fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"stock"));
+    fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"stock"));
+    assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_LOG3G10));
+    g_tone_prores = g_tone_h265 = FX_Z63_LOG_TONE_NLOG;
+    atomic_store(&state1.item51.master, FX_Z63_MASTER_OFF);
+    fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"stock"));
+    atomic_store(&state1.item51.master, FX_Z63_MASTER_ON);
+    assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_NLOG));
+    fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"stock"));
+    assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_LOG3G10));
+    g_tone_prores = g_tone_h265 = 0u;
     FxNativePage *h265_opt_page = fx_z63_menu_page(2u, 0x7004u);
     assert(h265_opt_page != 0);
     fx_z63_menu_text(1, 3298, &txt, &txt_bytes);
     assert(u16_eq(txt, u"✓ 100%"));
     g_setup_page.descriptor = saved_setup_desc;
 
+    /* LUT pages live under 0x117 only. */
+    FxNativePage *lut_page = fx_z63_menu_page(2u, 0x7019u);
+    FxNativePage *lut_settings = fx_z63_menu_page(2u, 0x701bu);
+    assert(lut_page && lut_settings);
+    assert(!fx_z63_menu_page(2u, 0x701au) && !fx_z63_menu_page(2u, 0x701cu));
+    FxNativeDescriptor *lut_desc = (FxNativeDescriptor *)(uintptr_t)lut_page->descriptor;
+    FxNativeDescriptor *lut_set_desc = (FxNativeDescriptor *)(uintptr_t)lut_settings->descriptor;
+    assert(lut_desc->count == 8u && lut_set_desc->count == 6u);
+    const FxNativeRow *lut_rows = (const FxNativeRow *)(uintptr_t)lut_desc->rows;
+    const FxNativeRow *lut_set_rows = (const FxNativeRow *)(uintptr_t)lut_set_desc->rows;
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        assert(lut_rows[1u + i].word[0] == 3485u + i);
+        assert(lut_rows[1u + i].word[6] == 0x7e71u + i);
+    }
+    assert(lut_rows[0].word[0] == 3484u && lut_rows[0].word[6] == 0x7e70u);
+    assert(lut_rows[5].word[6] == 0x7e7au && lut_rows[6].word[6] == 0x7e7bu);
+    assert(lut_rows[7].word[0] == 3489u && lut_rows[7].word[6] == 0x7e79u);
+    assert(lut_set_rows[5].word[6] == 0x7e85u);
+    FxNativePage *va_page = fx_z63_menu_page(2u, 0x700bu);
+    assert(va_page != 0);
+    FxNativeDescriptor *va_desc = (FxNativeDescriptor *)(uintptr_t)va_page->descriptor;
+    assert(va_desc->count == 4u);
+    const FxNativeRow *va_rows = (const FxNativeRow *)(uintptr_t)va_desc->rows;
+    assert(va_rows[0].word[6] == 0x7e50u && va_rows[1].word[6] == 0x7e51u &&
+           va_rows[2].word[6] == 0x7e52u && va_rows[3].word[6] == 0x7e53u);
+    assert(va_rows[0].word[0] == 3497u && va_rows[3].word[0] == 3500u);
+    const uint16_t *lut_a = 0;
+    const uint16_t *lut_b = 0;
+    uint32_t dyn_bytes = 0u;
+    fx_z63_menu_text(1, 3482, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"3D LUT: 关闭"));
+    lut_a = txt;
+    fx_z63_menu_text(1, 3483, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"Log 还原 LUT"));
+    fx_z63_menu_text(1, 3485, &txt, &txt_bytes);
+    lut_b = txt;
+    assert(lut_a != lut_b);
+    fx_z63_menu_text(1, 3486, &txt, &dyn_bytes);
+    assert(lut_a != lut_b);
+    static const char last_name[] = "abcdefghijklmnopqrstuvwxyz.cube";
+    memcpy(state1.item51.lut3d_name[3], last_name, sizeof(last_name));
+    atomic_store(&state1.item51.lut3d_name_count, FX_Z63_LUT3D_SLOTS);
+    fx_z63_menu_text(1, 3488, &txt, &dyn_bytes);
+    assert(u16_eq(txt, u"abcdefghijklmnopqrstuvwxyz.cube"));
+    assert(u16_eq(lut_b, u"LUT 1"));
+    atomic_store(&state1.item51.lut3d_name_count, 0u);
+    fx_z63_menu_text(1, 3491, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"✓ 100%"));
+    fx_z63_menu_text(1, 3496, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"Log 直通 LUT"));
+    fx_z63_menu_text(1, 3497, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"关闭"));
+    fx_z63_menu_text(1, 3500, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"✓ 监看+烧录"));
+    FxNativeMenu *va_menu = (FxNativeMenu *)va_page;
+    assert(row_select_cb(va_menu, 0u)(0) == 1u);
+    assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_OFF);
+    assert(row_select_cb(va_menu, 1u)(0) == 1u);
+    assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
+    assert(row_select_cb(va_menu, 2u)(0) == 1u);
+    assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_OFF);
+    assert(row_select_cb(va_menu, 3u)(0) == 1u);
+    assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
     /* Per-feature switches: H.265 off hides its native row/option page and hook. */
     FxNativePage *video_page = fx_z63_menu_page(2u, 0x10au);
     assert(video_page && video_page != &g_video_page);
     FxNativeDescriptor *video_desc = (FxNativeDescriptor *)(uintptr_t)video_page->descriptor;
-    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 3u);
+    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 2u);
     FxNativeRow *video_rows = (FxNativeRow *)(uintptr_t)video_desc->rows;
     assert(video_rows[9].word[6] == 0x7f40u);
     assert(video_rows[10].word[6] == 0x7f41u);
     assert(video_rows[11].word[6] == 0x7f42u);
-    assert(video_rows[12].word[6] == 0x7f45u);
-    assert(video_rows[13].word[0] == g_video_rows[10].word[0]);
+    assert(video_rows[12].word[0] == g_video_rows[10].word[0]);
     FxNativeMenu *video_cat_menu = (FxNativeMenu *)video_cat_page;
     uint32_t h265_row = category_row(video_cat_menu, u"H.265 码率");
     assert(h265_row != 0xffffffffu);
+
+    /* Video interlock: visible ProRes/Log toggles, hidden R3D NE and LUT,
+     * and SDK bindings that follow the same gate. */
+    {
+        uint32_t prores_row = category_row(video_cat_menu, u"ProRes 质量");
+        uint32_t log_row = category_row(video_cat_menu, u"Log 类型");
+        assert(prores_row != 0xffffffffu && log_row != 0xffffffffu);
+        assert(category_row(video_cat_menu, u"View Assist") != 0xffffffffu);
+        assert(category_row(video_cat_menu, u"R3D NE 录制") == 0xffffffffu);
+        assert(category_row(video_cat_menu, u"Log/View Assist") == 0xffffffffu);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 1) ==
+               Z63_GATE_ERR_GATED);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIDEO_COLOR_LUT, 1) ==
+               Z63_GATE_ERR_GATED);
+        assert(fx_z63_fenestra_feature_allowed(&state1, "r3d_ne") == 0);
+        assert(fx_z63_fenestra_feature_allowed(&state1, "video_color_lut") == 0);
+        assert(z63_fenestra_adapter_feature_enabled(&state1.fenestra_adapter,
+                                                    Z63_FEATURE_R3D_NE) == 0);
+        assert(z63_fenestra_adapter_feature_enabled(&state1.fenestra_adapter,
+                                                    Z63_FEATURE_VIDEO_COLOR_LUT) == 0);
+
+        fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[prores_row].word[0],
+                         &txt, &txt_bytes);
+        assert(u16_eq(txt, u"ProRes 质量: 开启"));
+        uint32_t restores = g_prores_restore_calls;
+        assert(row_select_cb(video_cat_menu, prores_row)(0) == 1u);
+        assert(fx_z63_fenestra_feature_allowed(&state1, "prores_ctrl") == 0);
+        assert(g_prores_restore_calls > restores);
+        fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[prores_row].word[0],
+                         &txt, &txt_bytes);
+        assert(u16_eq(txt, u"ProRes 质量: 关闭"));
+        assert(row_select_cb(video_cat_menu, prores_row)(0) == 1u);
+        assert(fx_z63_fenestra_feature_allowed(&state1, "prores_ctrl") == 1);
+
+        uint32_t item_value = 0u;
+        assert(fx_z63_item51_log_type(&state1, &item_value) == 1 &&
+               item_value == FX_Z63_LOG_LOG3G10);
+        assert(row_select_cb(video_cat_menu, log_row)(0) == 1u);
+        assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 0);
+        assert(fx_z63_item51_log_type(&state1, &item_value) == 0);
+        assert(row_select_cb(video_cat_menu, log_row)(0) == 1u);
+        assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 1);
+        assert(fx_z63_item51_log_type(&state1, &item_value) == 0);
+
+        const FxPlatform *platform = fx_z63_sdk_platform();
+        const FxNamedBinding *r3d = find_binding(platform, "camera.video.r3d_ne");
+        const FxNamedBinding *color = find_binding(platform, "camera.video.color");
+        const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
+        const FxNamedBinding *prores = find_binding(platform, "camera.video.codec_prores");
+        const FxNamedBinding *session = find_binding(platform, "camera.video.record_session");
+        FxPlatformOwner owner = {0};
+        uint64_t cookie = 0u;
+        assert(r3d && color && desq && prores && session);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     r3d, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     color, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     desq, &owner, 1u, &cookie, 0, 0) == FX_OK);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     prores, &owner, 1u, &cookie, 0, 0) == FX_OK);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     session, &owner, 1u, &cookie, 0, 0) == FX_OK);
+        assert(row_select_cb(video_cat_menu, prores_row)(0) == 1u);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     prores, &owner, 2u, &cookie, 0, 0) == FX_CAPABILITY);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     session, &owner, 2u, &cookie, 0, 0) == FX_CAPABILITY);
+        assert(row_select_cb(video_cat_menu, prores_row)(0) == 1u);
+    }
     assert(row_select_cb(video_cat_menu, h265_row)(0) == 1u);
     assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 0);
     assert(fx_z63_item51_select_h265(&state1, Z63_H265_TIER_60) == 0);
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
-    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 2u);
+    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 1u);
     video_rows = (FxNativeRow *)(uintptr_t)video_desc->rows;
     assert(video_rows[9].word[6] == 0x7f40u);
     assert(video_rows[10].word[6] == 0x7f42u);
-    assert(video_rows[11].word[6] == 0x7f45u);
     fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[h265_row].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"H.265 码率: 关闭"));
     {
@@ -953,7 +1222,7 @@ int main(void) {
     assert(fx_z63_item51_select_h265(&state1, Z63_H265_TIER_60) == 1);
     assert(fx_z63_menu_page(2u, 0x7004u) != 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
-    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 3u);
+    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 2u);
 
     /* Disabling all video features removes those rows and restores stock video page. */
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 0) == Z63_GATE_OK);
@@ -970,6 +1239,13 @@ int main(void) {
     assert(fx_z63_menu_page(2u, 0x7007u) == 0);
     assert(fx_z63_menu_page(2u, 0x7009u) == 0);
     assert(fx_z63_menu_page(2u, 0x700au) == 0);
+    assert(fx_z63_menu_page(2u, 0x7019u) == 0);
+    assert(fx_z63_menu_page(2u, 0x701au) == 0);
+    assert(fx_z63_menu_page(2u, 0x701bu) == 0);
+    assert(fx_z63_menu_page(2u, 0x701cu) == 0);
+    FxNativeDescriptor *va_off_desc = (FxNativeDescriptor *)(uintptr_t)
+        fx_z63_menu_page(2u, 0x700bu)->descriptor;
+    assert(va_off_desc->count == 4u);
     assert(fx_z63_item51_select_nraw(&state1, FX_Z63_NRAW_BASIC) == 0);
     assert(fx_z63_item51_select_desqueeze(&state1, FX_Z63_DESQ_150) == 0);
     {
@@ -1237,7 +1513,7 @@ int main(void) {
     atomic_store(&state2.nraw.tier, FX_Z63_NRAW_HIGH);
     state2.prores_grade = 3u;
     state2.record.cfg_lo = 0x1234u;
-    assert(row_select_cb(fen_menu, 6u)(0) == 1u);
+    assert(row_select_cb(fen_menu, 7u)(0) == 1u);
     assert(state2.fenestra_master_on == 0u);
     assert(fx_z63_item51_master(&state2.item51) == 0);
     assert(fx_z63_item51_desq_ratio(&state2) == FX_Z63_DESQ_OFF);
@@ -1303,6 +1579,8 @@ int main(void) {
     assert(fx_z63_fenestra_gate_boot(&state4) == Z63_GATE_OK);
     assert(state4.fenestra_adapter.gate.last_result == Z63_GATE_OK);
     assert(state4.fenestra_adapter.last_result == Z63_GATE_OK);
+    const FxZ63SaveDiag *save_diag = fx_z63_fenestra_gate_save_diag();
+    assert(save_diag->step == 0u && save_diag->rc == 0u && save_diag->bytes == 0u);
     assert(g_gate_cfg_len == 20u);
     assert(memcmp(g_gate_cfg, "FXGT2\0\0", 8u) == 0);
     uint32_t saved_master = 0u;
@@ -1324,6 +1602,7 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
     assert(state4.fenestra_master_on == 1u);
     assert(state4.fenestra_adapter.gate.last_result == Z63_GATE_ERR_STORE);
+    assert(save_diag->step == 3u && save_diag->rc == 0u && save_diag->bytes == 16u);
     assert(g_gate_cfg_len == 16u);
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     assert(u16_eq(txt, u"状态: 保存失败"));
@@ -1333,19 +1612,37 @@ int main(void) {
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
     assert(state4.fenestra_adapter.last_result == Z63_GATE_OK);
+    assert(save_diag->step == 0u && save_diag->rc == 0u);
 
     /* Write call error must fail. */
     g_gate_write_error = 1u;
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
+    assert(save_diag->step == 3u && save_diag->rc == 1u && save_diag->bytes == 20u);
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
+    assert(save_diag->step == 0u);
 
     /* Close error after a full write must fail. */
     g_gate_close_error = 1u;
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
+    assert(save_diag->step == 4u && save_diag->rc == 1u && save_diag->bytes == 20u);
     assert(g_gate_cfg_len == 20u);
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
+    assert(save_diag->step == 0u);
+
+    /* Open failure and aborted guard surface their precise step/code. */
+    g_gate_open_error = -7;
+    assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
+    assert(save_diag->step == 2u && save_diag->rc == (uint32_t)-7 && save_diag->bytes == 0u);
+    reset_gate_faults();
+    g_aborted = 1;
+    assert(fx_z63_fenestra_gate_set_master(&state4, 1) < 0);
+    assert(save_diag->step == 1u && save_diag->rc == 0u && save_diag->bytes == 0u);
+    g_aborted = 0;
+    reset_gate_faults();
+    assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
+    assert(save_diag->step == 0u && save_diag->rc == 0u && save_diag->bytes == 0u);
 
     /* Readback must match magic/version, master, mask and CRC byte for byte. */
     static const uint32_t mismatch_offsets[] = {0u, 4u, 8u, 12u, 16u, 19u};
@@ -1353,16 +1650,23 @@ int main(void) {
         g_gate_read_mutate = (int32_t)mismatch_offsets[i];
         g_gate_read_xor = 1u;
         assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
+        assert(save_diag->step == 8u && save_diag->rc == 0u && save_diag->bytes == 20u);
         assert(state4.fenestra_adapter.last_result == Z63_GATE_ERR_STORE);
         reset_gate_faults();
         assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
+        assert(save_diag->step == 0u);
     }
 
     /* Extra trailing data is not an exact 20-byte readback. */
     g_gate_read_extra = 1u;
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
+    assert(save_diag->step == 8u && save_diag->rc == 0u && save_diag->bytes == 21u);
+    assert_diag_contains("gate_save=8:00000000:21");
+    assert_diag_contains(" lut_save=none");
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
+    assert(save_diag->step == 0u && save_diag->rc == 0u && save_diag->bytes == 0u);
+    assert_diag_contains("gate_save=0:00000000:0");
     assert(state4.fenestra_adapter.gate.last_result == Z63_GATE_OK);
     assert(state4.fenestra_adapter.last_result == Z63_GATE_OK);
     assert(g_gate_cfg_len == 20u);

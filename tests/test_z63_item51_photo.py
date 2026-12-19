@@ -28,6 +28,31 @@ class Item51PhotoTests(unittest.TestCase):
         self.assertEqual(preimages.window_flags(0x43F0AB20, 0xB40), 0)
         self.assertEqual(preimages.window_flags(0x452F0B70, 0x60), 3)
 
+    def test_sdr_heif_route_and_encode_chain_preimages(self):
+        names = {name for name, *_ in preimages.WINDOWS}
+        for name in ("sdr.descriptor", "sdr.capacity", "sdr.admission",
+                     "sdr.ctx_copy", "sdr.dcf_type", "sdr.naming",
+                     "sdr.hif_suffix", "sdr.dispatch",
+                     "sdr.job_entry", "sdr.job_dispatch", "sdr.worker_loop",
+                     "sdr.encoder_step", "sdr.submit_dispatch", "sdr.submit",
+                     "sdr.stream_copy", "sdr.copy_wrapper", "sdr.bmff_init",
+                     "sdr.bmff_add"):
+            self.assertIn(name, names)
+        tools = (ROOT / "src/platform/z63_c201/photo_tools.c").read_text(
+            encoding="utf-8")
+        self.assertIn("FX_Z63_PHOTO_SDR_MODE_HEIF", tools)
+        self.assertIn("0xb942fd08", tools)
+        self.assertIn("0x97ff2e42", tools)
+        self.assertIn("0x140046d6", tools)
+        self.assertIn("0x94175f63", tools)
+        self.assertIn("fx_z63_photo_tools_sdr_route_ready", tools)
+        self.assertIn("fx_z63_photo_tools_sdr_effective_mode", tools)
+        self.assertIn("fx_z63_photo_tools_sdr_chain_mode", tools)
+        fixture = (ROOT / "tests/z63_item51_photo_fixture.c").read_text(
+            encoding="utf-8")
+        self.assertIn("test_sdr_route_gate", fixture)
+        self.assertIn("test_sdr_chain_mode", fixture)
+
     def test_photo_tools_state_and_menu_fixture(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
@@ -37,7 +62,7 @@ class Item51PhotoTests(unittest.TestCase):
             binary = Path(temporary) / "fixture.exe"
             command = [
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                "-Wshadow", "-I", "include", "-I", "src", "-I",
+                "-Wshadow", "-DFENESTRA_PHOTO_TOOLS_TEST", "-I", "include", "-I", "src", "-I",
                 "src/platform/z63_c201", "-I", "core/extension_gate", "-I",
                 "adapters/fenestra",
                 "src/platform/z63_c201/item51.c",

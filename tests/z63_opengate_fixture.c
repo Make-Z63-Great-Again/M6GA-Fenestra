@@ -187,8 +187,20 @@ static void test_frame_adapters(void) {
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
     assert(fx_z63_frame_select(0u, 127u, 24u, 0x3192u, ~0u, 0u, 0u, 0u) == 69u);
     uint32_t kind = 0u, rate = 0u;
-    assert(fx_z63_item51_opengate(&host_port, 6u, &kind, &rate) &&
-           kind == 6u && rate == 6u);
+    assert(!fx_z63_item51_opengate(&host_port, 6u, &kind, &rate));
+
+    uint8_t header[0x400], before[0x400], out[0x30];
+    make_header(header, 6u, 0);
+    memcpy(before, header, sizeof(header));
+    memset(out, 0, sizeof(out));
+    *(uint64_t *)(void *)(out + 0x18u) = (uintptr_t)header;
+    *(uint32_t *)(void *)(out + 0x20u) = 0x400u;
+    atomic_store_explicit(&host_port.item51.opengate_kind,
+                          FX_Z63_NRAW_OPENGATE_6K, memory_order_release);
+    atomic_store_explicit(&host_port.item51.opengate_rate, 6u, memory_order_release);
+    assert(fx_z63_opengate_nraw_header(4u, 0u, 0u, (uintptr_t)out,
+                                       0u, 0u, 0u, 0u) == 9u);
+    assert(memcmp(header, before, sizeof(header)) == 0);
 
     opengate_enabled = 0;
     assert(!fx_z63_item51_opengate_row_allowed(&host_port, 6u, 0x3192u));

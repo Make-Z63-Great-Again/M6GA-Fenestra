@@ -45,7 +45,10 @@ def build_one(fenestra_sdk: Path, python: str, out_dir: Path, spec: dict) -> dic
         manifest = work / f"{spec['id']}.manifest.json"
         shutil.copy2(wlm, out_dir / wlm.name)
         if manifest.exists():
-            shutil.copy2(manifest, out_dir / manifest.name)
+            doc = json.loads(manifest.read_text(encoding="utf-8"))
+            if spec.get("switch"):
+                doc["switch"] = spec["switch"]
+            (out_dir / manifest.name).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
         data = json.loads((work / "module.json").read_text(encoding="utf-8"))
     return {
         "id": spec["id"],
@@ -61,6 +64,8 @@ def main() -> int:
     ap.add_argument("--python", default=sys.executable)
     ap.add_argument("--output-dir", type=Path,
                     default=REPO / "build" / "c201-integrated" / "card" / "FENESTRA")
+    ap.add_argument("--jobs", type=int, default=1,
+                    help="accepted for make-card-pkg compatibility")
     args = ap.parse_args()
     sdk = args.fenestra_sdk.resolve(strict=True)
     out_dir = args.output_dir
@@ -68,11 +73,13 @@ def main() -> int:
     specs = [{
         "id": pid, "source": HERE / f"{pid}.c", "required": "0x370000",
         "includes": (HERE,),
+        "switch": {"id": pid, "name_zh": pid, "description": "Fenestra extension", "default": False, "group": "general"},
     } for pid in BCLASS]
     specs += [
         {
             "id": "battery_guard", "source": HERE / "battery_guard" / "module.c",
             "required": "0x370000",
+            "switch": {"id": "battery_guard", "name_zh": "电池保护", "description": "电池状态保护", "default": False, "group": "system"},
         },
         {
             "id": "cfgmenu", "source": HERE / "cfgmenu" / "module.c",
@@ -80,6 +87,7 @@ def main() -> int:
             "includes": (HERE / "cfgmenu",),
             "supports": (HERE / "cfgmenu" / "config_codec.c",
                          HERE / "cfgmenu" / "gcsv_codec.c"),
+            "switch": {"id": "cfgmenu", "name_zh": "配置菜单", "description": "查看扩展配置", "default": False, "group": "system"},
         },
         {
             "id": "compose", "source": HERE / "compose" / "module.c",
@@ -89,6 +97,7 @@ def main() -> int:
                          sdk / "src" / "hud.c"),
             "feature_id": "org.fenestra.composition_guide",
             "provides": ("fenestra.compose.guide.v1",),
+            "switch": {"id": "compose", "name_zh": "构图辅助", "description": "显示构图参考线", "default": False, "group": "photo"},
         },
     ]
     results = []

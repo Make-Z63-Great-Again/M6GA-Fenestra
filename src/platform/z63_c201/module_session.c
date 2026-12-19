@@ -258,6 +258,9 @@ FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result
     s->busy=0u;return r;
 }
 int fx_z63_session_pending(const FxZ63ModuleSession *s){return s && s->exec.continuation[34]!=0;}
+const uint8_t *fx_z63_session_package_digest(const FxZ63ModuleSession *s) {
+    return s && s->phase>=READY?s->stage.digest:0;
+}
 FxResult fx_z63_session_close(FxZ63ModuleSession *s) {
     if(!s)return FX_ARGUMENT;
     if(s->busy)return FX_BUSY;

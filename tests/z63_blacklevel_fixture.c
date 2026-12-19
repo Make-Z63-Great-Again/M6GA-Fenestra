@@ -15,6 +15,7 @@ uint8_t *fx_test_bl_skip = &bl_skip_value;
 static FxZ63PortState host_port;
 static FxZ63RecordSession host_record;
 uint32_t fx_test_z63_movie_state;
+static int bl_feature_enabled;
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return &host_record; }
@@ -23,6 +24,13 @@ void *fx_memcpy(void *dst, const void *src, size_t bytes) { return memcpy(dst, s
 void *fx_memmove(void *dst, const void *src, size_t bytes) { return memmove(dst, src, bytes); }
 int fx_memcmp(const void *left, const void *right, size_t bytes) {
     return memcmp(left, right, bytes);
+}
+static int host_feature_allowed(const z63_fenestra_adapter_t *adapter, const char *id) {
+    (void)adapter;
+    return bl_feature_enabled && id && strcmp(id, "black_level") == 0;
+}
+int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id) {
+    return port == &host_port && host_feature_allowed(&port->fenestra_adapter, id);
 }
 
 static uint32_t stock_gain_result, stock_publish_result;
@@ -80,6 +88,9 @@ static void reset_all(int master_on) {
     memset(&host_port, 0, sizeof(host_port));
     memset(&host_record, 0, sizeof(host_record));
     fx_test_z63_movie_state = 0u;
+    bl_feature_enabled = master_on;
+    host_port.fenestra_gate_enforced = 1u;
+    host_port.fenestra_allowed_fn = host_feature_allowed;
     fx_z63_item51_init(&host_port.item51);
     if (master_on)
         atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
@@ -122,6 +133,35 @@ static void test_master_and_stills(void) {
     assert(fx_z63_item51_toggle_master(&host_port) == 1);
     assert(fx_z63_item51_master(&host_port.item51) == 0);
     assert(fx_z63_item51_blacklevel_stills(&host_port) == 0u);
+}
+
+static void test_feature_gate_default_off(void) {
+    reset_all(1);
+    bl_feature_enabled = 0;
+    bl_step_value = 2u;
+    pass_changes_step = 1;
+    pass_new_step = 0u;
+    const uint64_t ctx = (uint64_t)(uintptr_t)bl_context;
+    assert(fx_z63_item51_select_blacklevel(&host_port, 1u) == 0);
+    assert(fx_z63_item51_blacklevel_stills(&host_port) == 0u);
+    assert(fx_z63_blacklevel_gain(7u, ctx) == 0u);
+    assert(fx_z63_blacklevel_publish(1u, 0u) == 0u);
+    assert(fx_z63_blacklevel_pass() == 0u);
+    assert(fx_z63_blacklevel_start(9u, ctx) == 0u);
+    assert(fx_z63_blacklevel_capture(9u, ctx) == 0u);
+    assert(gain_calls == 1u && publish_calls == 1u && pass_calls == 1u);
+    assert(dispatch_calls == 2u && send_calls == 0u);
+
+    reset_all(1);
+    assert(fx_z63_item51_select_blacklevel(&host_port, 1u) == 1);
+    assert(fx_z63_item51_blacklevel_stills(&host_port) == 1u);
+    assert(fx_z63_blacklevel_capture(9u, ctx) == 0u);
+    expect_one_send(UINT32_C(0x01302881));
+    reset_stock();
+    bl_feature_enabled = 0;
+    assert(fx_z63_item51_blacklevel_stills(&host_port) == 0u);
+    assert(fx_z63_blacklevel_capture(9u, ctx) == 0u);
+    assert(send_calls == 0u);
 }
 
 static void test_gain_fast_packet(void) {
@@ -223,6 +263,15 @@ static void test_pass_and_start_sequence(void) {
     stock_dispatch_result = 7u;
     assert(fx_z63_blacklevel_start(9u, ctx) == 7u);
     assert(send_calls == 0u);
+    reset_stock();
+    stock_dispatch_result = 0u;
+    *(uint32_t *)(void *)(bl_context + 0x0) = 8u;
+    assert(fx_z63_blacklevel_start(9u, ctx) == 0u);
+    expect_one_send(UINT32_C(0x01302881));
+    reset_stock();
+    *(uint32_t *)(void *)(bl_context + 0x0) = 16u;
+    assert(fx_z63_blacklevel_start(9u, ctx) == 0u);
+    expect_one_send(UINT32_C(0x01302881));
 }
 
 static void test_capture_optin(void) {
@@ -255,6 +304,7 @@ static void test_capture_optin(void) {
 
 int main(void) {
     test_master_and_stills();
+    test_feature_gate_default_off();
     test_gain_fast_packet();
     test_publish_slow_packet();
     test_pass_and_start_sequence();

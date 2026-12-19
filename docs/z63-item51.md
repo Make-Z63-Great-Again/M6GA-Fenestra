@@ -4,6 +4,8 @@ Status: C2.01 Port compiles and host tests pass; no QEMU, real camera,
 recording, playback, or NLE validation has been run. 第二批 N-RAW Open Gate
 与 ProRes 422 档位的实现和前像表见
 [z63-item51-open-gate-prores.md](z63-item51-open-gate-prores.md)。
+Log 类型 × View Assist 的互锁与图标门控见
+[z63-log-view-assist.md](z63-log-view-assist.md)。
 
 The C2-4 pixel-shift group-browser and FNX1 merge foundation is documented in
 `docs/z63-item51-pixel-shift.md`.
@@ -43,12 +45,15 @@ is busy.
 
 The black-level row reuses the native Custom Settings page
 `group=2, page=0x193` (`0xA0290C270`, descriptor `0xA028C1F40`, 97 rows) and
-its hidden row 29 (`0x3487`) in the Shooting/display group. While the master
-switch is On, the copied page shows the row with dynamic Off / On text and a
-dedicated Off / On subpage (`0x7007`). Turning the master Off returns the
-stock page and descriptor, hides the row, resets the stills opt-in to Off and
-stops all injected sensor packets. Recent-settings registration for the
-hidden stock row is suppressed while the row is projected.
+its hidden row 29 (`0x3487`) in the Shooting/display group. `black_level` is
+catalog slot 26 with `Z63_EXT_FLAG_DEFAULT_OFF`: fresh configuration and the
+pre-blacklevel 25-slot `FXGT1` migration both leave it off. Only while the
+master switch and `black_level` are On does the copied page show the row with
+dynamic Off / On text and a dedicated Off / On subpage (`0x700C`). Turning
+`black_level` or the master Off restores the stock row/events, hides the row,
+resets the stills opt-in to Off and makes every sensor route pass through the
+stock call. Recent-settings registration for the hidden stock row is
+suppressed only while the projected row is allowed.
 
 ## Feature behavior
 
@@ -66,12 +71,52 @@ hidden stock row is suppressed while the row is projected.
   paused preview deliberately stay on the stock path.  The view mask is
   nudged only when the effective ratio changes.
 - N-Log High ISO NR redirects the reason-115 tone read (`0x403B0394`) and the
-  movie frame builder (`0x40F10F10`): with Fenestra active, N-Log exposes the
-  stock NR row and writes the selected `0x40000301` level into frame
-  `+0x5C0/+0x5BC` from the stock level getter (`0x40F0C1D8`) with the stock
-  C2.01 TDNR table (`0x4427ABE8`).
+  movie frame builder (`0x40F10F10`): while `item51.nlog_nr` is armed and the
+  selected Log type is N-Log (S-Log3/Log3G10 keep the stock block), the H.265
+  and ProRes N-Log tone reads return 0 so the stock NR row is available before
+  any menu pick.  The frame hook only rewrites `+0x5C0/+0x5BC` for
+  MovieFileType 3 (H.265) or 4 (ProRes), reads the stock `0x40000301` level
+  from the stock getter (`0x40F0C1D8`), clamps out-of-range levels to Off, and
+  uses the stock C2.01 TDNR table (`0x4427ABE8`).  N-RAW/R3D NE (file type 6
+  and the `0x40000f4c/0x40000f4d` reason-115 keys) are left untouched.
+  Enabling the feature seeds the menu selection from the stock setting; apply
+  saves the first pre-feature value and restores it on rollback.
 - Log type writes the generalized H.265 Log cave and View Assist writes `0x06001862`.
-- Black-level video fix follows the Fenestra master switch and Stills black level option (`81 28 30 08` / `81 28 30 01`).
+- Black-level video fix requires both the Fenestra master switch and the
+  independent `black_level` feature; Stills black level (`81 28 30 08` /
+  `81 28 30 01`) remains a separate Off-by-default opt-in.
+  Source: RdWing/z63patch G13 `s7-blackseq` (ZR 2.00 sensor sequence),
+  AGPL-3.0-only; this port checks the C2.01 preimage sites and adds the
+  default-off feature gate.
+
+## Black-level real-camera dark-field check
+
+This is the pending hardware acceptance procedure; it has not been run by the
+host/QEMU work.
+
+1. Start with no `GATE.CFG` (or `black_level` disabled) and confirm that
+   `Settings > Fenestra > Video features > black level` is Off, the native
+   `Custom Settings > Shooting/display > Stills black level` row is absent,
+   and no sensor packet is injected. Enable only the feature under test.
+2. Use a lens cap in a dark room. Set 6K N-Log H.265 59.94p, manual focus,
+   manual exposure, fixed WB, electronic shutter and IBIS off. Record three
+   clips of at least 10 s at ISO 800, 1600, 2500, 3200, 4000, 4500, 5600,
+   6400, 8000, 12800, 25600 and 51200 for both feature-off and feature-on.
+3. Decode without tone mapping. For each clip exclude hot pixels and
+   vignetting edges; report per-frame whole-frame black mean, temporal
+   standard deviation and peak-to-peak level, plus R-G and G-B tint drift.
+   Compare feature-on against feature-off at the same ISO, exposure and clip
+   position; do not pool different ISO or WB runs.
+4. Repeat the menu checks with the master On and `black_level` On/Off/On:
+   the native row appears only when On, its subpage shows Off by default,
+   toggling Stills black level changes only the explicit stills opt-in, and
+   disabling the feature clears that opt-in and restores stock behavior.
+5. Treat a pass as no crash/hang, exact default-off visibility, and a
+   reproducible reduction of dark-scene black/tint flicker without changing
+   normal photo output when Stills black level is Off. Record any ISO where
+   the result is neutral or worse (the upstream measurement reports neutral
+   behavior around ISO 4500-5600). This remains a hardware result, not QEMU or
+   host-test evidence.
 
 ## C5 single-point AF subject overlay
 
@@ -128,8 +173,8 @@ python -B -m unittest tests.test_z63_blacklevel tests.test_z63_item51 `
 ## Still open
 
 - No cold-boot persistence for the Fenestra master or native menu selections;
-  they reset to the stock-safe defaults on reboot (including the stills
-  black-level option).
+  they reset to the stock-safe defaults on reboot; `black_level` remains
+  default-off until explicitly enabled.
 - No real H.265 bitrate/file-size, N-RAW encoder/NLE, or AF/touch/lit-point
   screen-position check.  The native menu rows are visible regardless of the
   current movie file type.

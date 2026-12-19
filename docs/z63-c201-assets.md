@@ -6,7 +6,7 @@ This branch adds `z63.c201.assets` v1 to the isolated C2.01 Port and an EL0 menu
 
 - Log preload: stock N-Log tag/template and curve-index validation, guarded RWGLOG3G10 alias/curve cave, apply/restore.
 - HIF font: fid-2 table pointer/size publication, HIF loading, cache-aware restore.
-- IPU models: live pool/descriptor/load-count checks, Z8M1 validation, MTX_IPUSVC serialization, per-slot apply/restore, all-stock unload, 754 fail-closed boundary.
+- IPU models: live pool/descriptor/load-count checks, Z8M1 validation, MTX_IPUSVC serialization, per-slot apply/restore, all-stock unload, including the stock 754 airplane span.
 
 GET returns a 56-byte `z63_assets_state_t`; SET takes a 16-byte `z63_assets_change_t`. The optional `A:\FENESTRA\ASSETS.SELFTEST` file triggers a diagnostic result in `FxZ63PortState.assets_result`; the heartbeat lives in `FxZ63PortState.assets_heartbeat`. The product menu does not create that file. Diagnostic writes must use Port-owned state: the former fixed W2 diagnostic pages `0x416F7E00`/`0x416F8000` are not writable under the stock C2.01 EL1 translation used by the Port.
 

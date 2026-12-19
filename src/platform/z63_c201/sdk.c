@@ -2,6 +2,7 @@
 #include "port.h"
 #include "video_controls.h"
 #include "record_session.h"
+#include "gyro_sidecar.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "fenestra_memory.h"
@@ -198,10 +199,25 @@ static const struct {
 } readonly_bindings[] = {
     {AI_MODEL, "ai_model_switch"},
     {PREVIEW_FRAME, "false_color"},
-    {MOTION_GYRO, "gyro_gcsv"},
     {R3D_NE, "r3d_ne"},
     {SENSOR_WINDOW, "nraw_tier"},
 };
+
+static FxResult gyro_resource(uint32_t op, FxZ63PortState *port,
+                              const FxServiceRequest *q, FxServiceReply *a)
+{
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+    if (!gate_allows("gyro_gcsv")) return FX_CAPABILITY;
+    if (op == FX_RESOURCE_ATTACH)
+        return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+    if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+    if (!q || !a || q->arg[3] || q->arg[2] != 0u || q->bytes) return FX_ARGUMENT;
+    uint32_t status[4];
+    fx_z63_gyro_status(port, status);
+    memcpy(a->data, status, sizeof(status));
+    a->bytes = sizeof(status);
+    return FX_OK;
+}
 
 static int text_equal(const char *a, const char *b) {
     if (!a || !b) return 0;
@@ -292,6 +308,8 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == VIDEO_COLOR)
         return readonly_extension(video_color_feature(binding), op);
+    if (binding->address == MOTION_GYRO)
+        return gyro_resource(op, fx_z63_port_state(), q, a);
     for (size_t i = 0u; i < sizeof(readonly_bindings) / sizeof(readonly_bindings[0]); ++i) {
         if (binding->address == readonly_bindings[i].address)
             return readonly_extension(readonly_bindings[i].feature, op);

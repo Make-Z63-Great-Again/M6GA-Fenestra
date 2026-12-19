@@ -1,5 +1,6 @@
 #include "port.h"
 #include "catalog.h"
+#include "boot_timing.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 
@@ -18,6 +19,13 @@ int fx_z63_port_can_start_workers(void) {
 
 int fx_z63_port_admits_modules(void) {
     return fx_z63_data_service_guard_active() && fx_card_port_workers_can_run() && fx_card_port_card_mounted();
+}
+
+static int safe_mode_requested(void) {
+    /* The dedicated DISP/BACK key is sampled by the stock early input path and
+     * is not used by card mount. Platform-specific builds may override this. */
+    extern int fx_card_boot_safe_key_held(void) __attribute__((weak));
+    return fx_card_boot_safe_key_held && fx_card_boot_safe_key_held();
 }
 
 static void signal_stop(FxZ63PortState *state) {
@@ -48,6 +56,28 @@ static FxResult wait_for_entry(FxZ63ModuleWorker *worker) {
     return FX_TIMEOUT;
 }
 
+/* Each worker loads its package on its own task; starting them all before
+ * waiting overlaps the per-module card reads instead of serialising them. */
+static FxResult start_workers(FxZ63PortState *state,const FxModuleInventory *inventory,uint32_t *started) {
+    FxResult r=FX_OK;
+    for(uint32_t i=0u;r==FX_OK && i<inventory->count;++i) {
+        const FxDiscoveredModule *entry=&inventory->entries[i];
+        if(entry->entry_abi!=FX_MODULE_ENTRY_SERVICES)continue;
+        r=fx_z63_worker_start(entry,*started+1u,1u,&state->workers[*started]);
+        FxZ63ModuleWorker *worker=state->workers[*started];
+        if(worker)atomic_store_explicit(&state->worker_count,++*started,memory_order_release);
+    }
+    return r;
+}
+
+static FxResult wait_entries(FxZ63PortState *state,uint32_t started) {
+    for(uint32_t i=0u;i<started;++i) {
+        FxResult r=wait_for_entry(state->workers[i]);
+        if(r!=FX_OK)return r;
+    }
+    return FX_OK;
+}
+
 static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *inventory) {
     uint32_t count=0u;
     for(uint32_t i=0u;i<inventory->count;++i)
@@ -59,19 +89,18 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
     if(!state->workers)return FX_BUDGET;
     memset(state->workers,0,bytes);
     FxResult r=fx_z63_startup_arm(state);
-    if (r == FX_OK && fx_z63_port_can_start_workers()) {
-        /* Keep the protection latched through shutdown after a module can run. */
+    if(r!=FX_OK) {
+        fx_card_boot_release(0,state->workers);
+        state->workers=0;
+        return r;
+    }
+    if (fx_z63_port_can_start_workers()) {
+        /* Admit the first worker before run() checks module admission. */
         atomic_store_explicit(&state->nvm_guard_latched, 1u, memory_order_release);
     }
     uint32_t started=0u;
-    for(uint32_t i=0u;r==FX_OK && i<inventory->count;++i) {
-        const FxDiscoveredModule *entry=&inventory->entries[i];
-        if(entry->entry_abi!=FX_MODULE_ENTRY_SERVICES)continue;
-        r=fx_z63_worker_start(entry,started+1u,1u,&state->workers[started]);
-        FxZ63ModuleWorker *worker=state->workers[started];
-        if(worker)atomic_store_explicit(&state->worker_count,++started,memory_order_release);
-        if(r==FX_OK)r=wait_for_entry(worker);
-    }
+    r=start_workers(state,inventory,&started);
+    if(r==FX_OK)r=wait_entries(state,started);
     if(r==FX_OK) {
         /* Publish the journal state before the gate can hand it to shutdown. */
         fx_startup_running(&state->startup);
@@ -85,19 +114,30 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
 }
 
 void fx_z63_startup_activate(FxZ63PortState *state) {
+    if (safe_mode_requested()) {
+        atomic_store_explicit(&state->journal_status, FX_Z63_JOURNAL_OFF, memory_order_release);
+        atomic_store_explicit(&state->maintenance_ticks, 0x0f0u, memory_order_release);
+        return;
+    }
     if(atomic_load_explicit(&state->journal_status,memory_order_acquire)!=FX_Z63_JOURNAL_ON)
         return;
     atomic_store_explicit(&state->maintenance_ticks, 0x110u, memory_order_release);
+    fx_z63_timing_begin();
     FxResult window = wait_for_window();
+    fx_z63_timing_end(FX_T_WAIT_WINDOW);
     atomic_store_explicit(&state->maintenance_ticks, 0x120u | (uint32_t)window, memory_order_release);
     if(window!=FX_OK)return;
     FxModuleInventory inventory={0};
     atomic_store_explicit(&state->maintenance_ticks, 0x130u, memory_order_release);
+    fx_z63_timing_begin();
     FxResult r=fx_z63_catalog_collect(&inventory);
+    fx_z63_timing_end(FX_T_CATALOG);
     atomic_store_explicit(&state->maintenance_ticks, 0x140u | (uint32_t)r, memory_order_release);
     if(r==FX_OK) {
         atomic_store_explicit(&state->maintenance_ticks, 0x150u, memory_order_release);
+        fx_z63_timing_begin();
         r=start_inventory(state,&inventory);
+        fx_z63_timing_end(FX_T_WORKERS);
         atomic_store_explicit(&state->maintenance_ticks, 0x160u | (uint32_t)r, memory_order_release);
     }
     fx_modules_destroy(&inventory);

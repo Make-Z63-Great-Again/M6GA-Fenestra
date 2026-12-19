@@ -234,6 +234,7 @@ static FxResult rec_reserve(uintptr_t cfg, uint32_t slot, uint32_t count, int la
         atomic_store_explicit(&s->phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
         s->kind = FX_Z63_RECORD_KIND_H265;
         rec_install_nctg();
+        fx_z63_movie_record_started(fx_z63_port_state());
     }
     return FX_OK;
 }
@@ -253,6 +254,8 @@ static int rec_video_take(FxZ63PortState *port) {
 }
 
 static void rec_video_give(FxZ63PortState *port) {
+    if (atomic_load_explicit(&port->record.phase, memory_order_acquire) == FX_Z63_RECORD_IDLE)
+        fx_z63_movie_record_stopped(port);
     atomic_store_explicit(&port->video_lock, 0u, memory_order_release);
 }
 
@@ -569,6 +572,7 @@ uint64_t fx_z63_record_resv(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                 atomic_store_explicit(&s->phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
                 s->kind = FX_Z63_RECORD_KIND_H265;
                 rec_install_nctg();
+                fx_z63_movie_record_started(fx_z63_port_state());
                 return result;
             }
             if (rec_ld32((uintptr_t)REC_FLAG) == 1u) (void)fx_z63_record_stock_release();

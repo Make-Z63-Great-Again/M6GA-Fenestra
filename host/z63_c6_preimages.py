@@ -78,6 +78,8 @@ WORDS = (
     ("ipu.dcache_cache_hi", 0x40d322e4, 0x72a00102),   # movk w2, #8, lsl 16
     ("ipu.dcache_call", 0x40d322e8, 0x94000004),       # bl 0x40d322f8
     ("ipu.mutex_trylock_begin", 0x40d32f98, 0xa9bf4ffe),
+    ("ipu.airplane_copy_index", 0x40cc879c, 0x52800120), # mov w0, #9
+    ("ipu.airplane_copy_call", 0x40cc87cc, 0x97ff46f7),  # bl 0x40c9a3a8
 )
 
 # (slot, model_id, hoff, plen, stock_crc32, rom_va)
@@ -250,9 +252,10 @@ def validate(original):
         (760, 5), (1100, 6), (1104, 7), (744, 8), (754, 9),
     ]:
         raise ValueError("IPU model id map differs")
-    # Stock descriptor init computes pcnnp_off 0xAEC000 and table end 0x134C000,
-    # beyond the 0x1220000 stock limit; 754 therefore remains fail-closed.
-    if 0xAEC000 + 0x860000 != 0x134C000 or not (0x134C000 > 0x1220000):
+    # Stock descriptor init computes pcnnp_off 0xAEC000 and total span end
+    # 0x134C000. State 14 copies model-map index 9 (754) to the full span;
+    # 0x1220000 is an EXS15D8 configuration value, not the pool allocation.
+    if 0xAEC000 + 0x860000 != 0x134C000:
         raise ValueError("IPU 754 boundary assumption differs")
 
     # Native photo / video / i-menu AF subject-detection pages.
@@ -314,6 +317,9 @@ def validate(original):
             raise ValueError("OS mutex disassembly differs")
         if "mov w0, #0x1220000" not in text(0x40C99E48, 8):
             raise ValueError("IPU pool limit instruction differs")
+        copy_site = text(0x40CC879C, 0x34)
+        if "mov w0, #9" not in copy_site or "bl #0x40c9a3a8" not in copy_site:
+            raise ValueError("IPU 754 stock copy path differs")
     except ImportError:
         pass
 

@@ -511,7 +511,7 @@ int fx_z63_pixel_shift_text(FxZ63PortState *port, int32_t language,
     static const uint16_t row[2][12] = {
         u"像素变化合成", u"像素變化合成"
     };
-    static const uint16_t back[2][4] = {u"返回", u"返回"};
+    static const uint16_t back[2][4] = {u"", u""};
     static const uint16_t empty[2][10] = {u"无可用帧", u"無可用影格"};
     static const uint16_t rescan[2][20] = {
         u"重新扫描 NEF", u"重新掃描 NEF"

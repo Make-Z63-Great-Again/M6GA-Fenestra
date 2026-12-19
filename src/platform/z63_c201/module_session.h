@@ -42,6 +42,8 @@ FxResult fx_z63_session_load(FxZ63ModuleSession *,const char *native_path,const 
  * tables, after validating/copying fixed exchange storage. */
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *,uint32_t budget_ms,int *module_result);
 int fx_z63_session_pending(const FxZ63ModuleSession *);
+/* Whole-package SHA-256 verified by the last successful load; NULL before one. */
+const uint8_t *fx_z63_session_package_digest(const FxZ63ModuleSession *);
 FxResult fx_z63_session_close(FxZ63ModuleSession *);
 const FxZ63ExecDiagnostics *fx_z63_session_diagnostics(const FxZ63ModuleSession *);
 /* Read-only bring-up diagnostics; no retirement or success inference. */

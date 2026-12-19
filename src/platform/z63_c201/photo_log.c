@@ -1,0 +1,75 @@
+#include "photo_log.h"
+#include "item51.h"
+#include "item51_runtime.h"
+#include "lut3d.h"
+#include "port.h"
+#include "view_assist_runtime.h"
+
+extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value);
+
+#if defined(__aarch64__)
+/* Stock C2.01 image-pipeline N-Log curve (229 u16, file source 0x52763CC). */
+#define Z63_VA_NLOG_CURVE UINT64_C(0x0A029E93CC)
+#else
+#define Z63_VA_NLOG_CURVE UINT64_C(0)
+#endif
+
+int fx_z63_photo_log_context_is_photo(void)
+{
+    uint32_t context = UINT32_MAX;
+    return fx_z63_color_read_setting(FX_Z63_PHOTO_CONTEXT_KEY, &context) == 1u &&
+           context == 0u;
+}
+
+int fx_z63_photo_log_effective(const FxZ63PortState *port)
+{
+    if (!port ||
+        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D))
+        return 0;
+    uint32_t enabled = 0u, route = FX_Z63_LUT3D_ROUTE_DEFAULT;
+    uint32_t tone = UINT32_MAX;
+    if (!fx_z63_item51_lut3d_photo_log(port, &enabled) || enabled != 1u ||
+        !fx_z63_lut3d_active() ||
+        !fx_z63_item51_lut3d_route(port, &route) ||
+        (route != FX_Z63_LUT3D_ROUTE_MONITOR && route != FX_Z63_LUT3D_ROUTE_DUAL) ||
+        !fx_z63_item51_feature_allowed(&port->item51,
+                                       FX_Z63_ITEM51_ALLOW_VIEW_ASSIST) ||
+        fx_z63_item51_record_busy() ||
+        fx_z63_color_read_setting(FX_Z63_PHOTO_TONE_KEY, &tone) != 1u ||
+        tone != 0u ||
+        !fx_z63_photo_log_context_is_photo())
+        return 0;
+    uint32_t view_assist = FX_Z63_VIEW_ASSIST_OFF;
+    if (!fx_z63_item51_view_assist(port, &view_assist) ||
+        view_assist != FX_Z63_VIEW_ASSIST_ON)
+        return 0;
+    return 1;
+}
+
+void fx_z63_photo_log_curve_c(void *ctx)
+{
+    FxZ63PortState *port = fx_z63_port_state();
+#if defined(__aarch64__)
+    const volatile uint16_t *src =
+        (const volatile uint16_t *)(uintptr_t)Z63_VA_NLOG_CURVE;
+    if (!ctx || !fx_z63_photo_log_effective(port) ||
+        *(const volatile uint8_t *)((const uint8_t *)ctx + 0x29u) == 0u ||
+        src[0] != UINT16_C(0x1000) || src[228] != UINT16_C(0x7FE0))
+        return;
+    uintptr_t dst = *(const volatile uintptr_t *)((const uint8_t *)ctx + 0x50u);
+    if (!dst)
+        return;
+    static const uint32_t slots[6] = {
+        0xbe6u, 0xdb0u, 0xf7au, 0x1144u, 0x130eu, 0x14d8u,
+    };
+    for (uint32_t slot = 0u; slot < 6u; slot++) {
+        volatile uint16_t *out =
+            (volatile uint16_t *)(uintptr_t)(dst + slots[slot]);
+        for (uint32_t i = 0u; i < 229u; i++)
+            out[i] = src[i];
+    }
+#else
+    (void)port;
+    (void)ctx;
+#endif
+}

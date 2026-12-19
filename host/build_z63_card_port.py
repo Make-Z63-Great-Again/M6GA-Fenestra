@@ -53,6 +53,7 @@ from z63_wav_shutter_preimages import assembly_rows as wav_assembly_rows
 from z63_wav_shutter_preimages import validate as validate_wav_shutter
 import z63_c6_preimages as c6_preimages_mod
 import z63_c24_preimages as c24_preimages_mod
+import z63_fn3_layout
 
 
 MENU_ROUTES = (
@@ -109,6 +110,34 @@ VIDEO_CALLS = (
     (None, 0x4059d1b4, 48, '61951778c4e2bf076afc998200b417d08fb24a11a50fe798b973385a139406ae'),
 )
 
+LOG_DISPLAY_ROUTES = (
+    (0x402f844c, 0x9400033d, 1, 'fx_log_value1'),
+    (0x402f87dc, 0x940002c7, 1, 'fx_log_value2'),
+    (0x40329cb4, 0x94003f6b, 1, 'fx_log_index'),
+    (0x40336db4, 0x94000b2b, 1, 'fx_log_index'),
+    (0x40336f3c, 0x94000ac9, 1, 'fx_log_index'),
+    (0x4034eaec, 0x97ffabdd, 1, 'fx_log_index'),
+    (0x4059037c, 0x97f9d8d3, 1, 'fx_log_label'),
+    (0x4059043c, 0x97f9d8a3, 1, 'fx_log_label'),
+    (0x404310a8, 0x14000040, 0, 'fx_log_lv'),
+)
+LOG_DISPLAY_FLAGS = (
+    '--defsym=fx_log_stock_label=0x404066c8',
+    '--defsym=fx_log_stock_lv=0x404311a8',
+    '--defsym=fx_log_stock_index=0x40339a60',
+    '--defsym=fx_log_stock_value1=0x402f9140',
+    '--defsym=fx_log_stock_value2=0x402f92f8',
+)
+PHOTO_ENHANCE_ROUTES = (
+    (0x403ffcd4, 0x14337dbf, 0, 'fx_z63_photo_exposure_gate'),
+    (0x406294a8, 0x34000080, 0, 'fx_z63_photo_lenr_gate'),
+)
+PHOTO_ENHANCE_FLAGS = (
+    '--defsym=fx_z63_photo_stock_set=0x410df3d0',
+    '--defsym=fx_z63_photo_stock_lenr_run=0x406294ac',
+    '--defsym=fx_z63_photo_stock_lenr_skip=0x406294b8',
+)
+
 RECORD_ROUTES = (
     (0x40e705bc, 0x9407592c, 1, 'fx_z63_record_resv_gate'),
     (0x40e709f0, 0x9407586c, 1, 'fx_z63_record_release_gate'),
@@ -148,13 +177,56 @@ NRAW_FLAGS = (
     '--defsym=fx_z63_r3d_row_epilog=0x40d22260',
 )
 
+PHOTO_ENTRY_ROUTES = (
+    ('nef45', 0x4071D868, 0xD10103FF, 'fx_z63_photo_nef45_hook'),
+    ('nef0b', 0x4071B0C0, 0xD10103FF, 'fx_z63_photo_nef0b_hook'),
+    ('nefxmp', 0x40718C3C, 0xF81D0FFE, 'fx_z63_photo_nefxmp_hook'),
+)
+
+# Write the effective SDR HEIF mode after the stock snapshot -> ctx copy.
+# The site is the BL immediately following the ctx+0x2FC mode store.
+PHOTO_SDR_ROUTES = (
+    (0x41051CDC, 0x940000F5, 1, 'fx_z63_photo_sdr_ctx_gate'),
+)
+PHOTO_SDR_FLAGS = (
+    '--defsym=fx_z63_photo_sdr_stock_ctx=0x410520B0',
+)
+
+PHOTO_LOG_ROUTES = (
+    (0x41121670, 0x940016F8, 1, 'fx_z63_photo_log_curve'),
+    (0x41125890, 0x94000670, 1, 'fx_z63_photo_log_curve'),
+)
+PHOTO_LOG_FLAGS = (
+    '--defsym=fx_z63_photo_log_stock_curve=0x41127250',
+)
+
 # Card-slot task op-8 arm: the one BL 0x402E6474 every recorded byte goes
 # through. The gate only counts when the Fenestra master switch is On.
+# e-VR msg10 gyro hook. Keep the route gated until the Port is admitted.
+GYRO_ROUTES = (
+    (0x41025464, 0x14000009, 0, "fx_z63_gyro_evr_gate"),
+)
+
 MOVIE_TRACE_ROUTES = (
     (0x402e2704, 0x94000f5c, 1, 'fx_z63_movie_write_trace_gate'),
+    # exFAT open/create thunks: track only .MOV/.NEV handles opened while recording.
+    (0x40905b48, 0x2a1f03e3, 0, 'fx_z63_movie_open_trace_gate'),
+    (0x40905de0, 0x52800023, 0, 'fx_z63_movie_create_trace_gate'),
+    # Card-slot close wrapper: flush tracked movie handles before Safe Stop closes them.
+    (0x402e6240, 0xf81e0ffe, 0, 'fx_z63_movie_close_trace_gate'),
+    # Card guard result translation after media change or failed remount.
+    (0x402e4168, 0x94000287, 1, 'fx_z63_media_suspend_trace_gate'),
+    # Periodic temperature sampler and over-temperature event dispatch.
+    (0x4042892c, 0x97ffa694, 1, 'fx_z63_thermal_sample_trace_gate'),
+    (0x40f5c764, 0x94001c58, 1, 'fx_z63_thermal_event_trace_gate'),
 )
 MOVIE_TRACE_FLAGS = (
     '--defsym=fx_z63_movie_stock_write=0x402e6474',
+    '--defsym=fx_z63_media_stock_xlate=0x402e4b84',
+    '--defsym=fx_z63_thermal_stock_sample=0x4041237c',
+    '--defsym=fx_z63_thermal_stock_event=0x40f638c4',
+    '--defsym=fx_z63_movie_stock_stop=0x40f8e518',
+    '--defsym=fx_z63_movie_stock_flush=0x402e6318',
 )
 
 H265_SITES = (
@@ -166,12 +238,18 @@ PC_TARGETS = {
     'pc.keep': 'fx_z63_pc_keep_gate',
     'pc.restore': 'fx_z63_pc_restore_gate',
     'pc.fill': 'fx_z63_pc_fill',
+    'pc.qmenu_icon_read': 'fx_z63_pc_quality_read',
+    'pc.view_q_read_a': 'fx_z63_pc_quality_read',
+    'pc.view_q_read_b': 'fx_z63_pc_quality_read',
+    'pc.ui_batch_get': 'fx_z63_pc_quality_batch',
 }
 PC_FLAGS = (
     '--defsym=fx_z63_pc_stock_mark=0x40f703d4',
     '--defsym=fx_z63_pc_stock_free=0x41045c14',
     '--defsym=fx_z63_pc_stock_now=0x40c7a5f0',
     '--defsym=fx_z63_pc_stock_fill=0x40e91e44',
+    '--defsym=fx_z63_pc_stock_setting_get=0x403ffcd0',
+    '--defsym=fx_z63_pc_stock_batch_get=0x406d9b90',
 )
 PC_ENTRY_GATES = {
     'pc.hsfc_entry': ('pc_hsfc', 'fx_z63_pc_hsfc'),
@@ -212,8 +290,8 @@ ITEM51_RUNTIME_FLAGS = (
     '--defsym=fx_z63_nlog_nr_stock_r115=0x403ffcd0',
     '--defsym=fx_z63_nlog_nr_stock_level=0x40f0c1d8',
     '--defsym=fx_z63_nlog_nr_stock_frame=0x40f1d988',
-    '--defsym=fx_z63_view_assist_matrix_resume=0x402d8ed0',
-    '--defsym=fx_z63_view_assist_curve_resume=0x402d9060',
+    '--defsym=fx_z63_view_assist_matrix_resume=0x402d8ee8',
+    '--defsym=fx_z63_view_assist_curve_resume=0x402d907c',
 )
 BL_TARGETS = {
     'bl.gain': ('fx_z63_blacklevel_gain', False),
@@ -331,6 +409,25 @@ PRORES_ROW_ROUTES = (
 )
 PRORES_ROW_FLAGS = (
     '--defsym=fx_z63_prores_row_epilog=0x40d223f4',
+)
+
+# Route B (2.39:1 / 65:24 still crop). Default off: routes are installed only
+# when FENESTRA_Z63_ROUTE_B=1, and the C compile/runtime/evidence gates remain
+# fail-closed. Only the four verified private consumption BL sites are listed;
+# the shared getters, S+0x390/C+0x26C and P+0x30 are never patched in place.
+ROUTE_B_SITES = (
+    (0x40e8f278, 0x40e60064, 'fx_z63_photo_routeb_jpeg_gate'),
+    (0x40e8f764, 0x40e5fd64, 'fx_z63_photo_routeb_heif_gate'),
+    (0x40e7a570, 0x41058664, 'fx_z63_photo_routeb_lv_gate'),
+    (0x40fdd540, 0x41050128, 'fx_z63_photo_routeb_af_gate'),
+)
+ROUTE_B_FLAGS = (
+    '--defsym=fx_z63_photo_routeb_stock_jpeg=0x40e60064',
+    '--defsym=fx_z63_photo_routeb_stock_heif=0x40e5fd64',
+    '--defsym=fx_z63_photo_routeb_stock_lv=0x41058664',
+    '--defsym=fx_z63_photo_routeb_stock_af=0x41050128',
+    '--defsym=fx_z63_photo_routeb_alloc=0x40d32d00',
+    '--defsym=fx_z63_photo_routeb_release=0x40d32d40',
 )
 
 
@@ -467,9 +564,17 @@ def nvm_routes(original, out):
 
 def record_routes(original):
     routes = []
-    for site, before, link, gate in RECORD_ROUTES:
+    for site, before, link, gate in RECORD_ROUTES + LOG_DISPLAY_ROUTES:
         if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
             raise ValueError(f'Z6III C2.01 recording preimage differs at {site:#x}')
+        routes.append((site, before, link, gate, False))
+    return routes
+
+def photo_enhance_routes(original):
+    routes = []
+    for site, before, link, gate in PHOTO_ENHANCE_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 photo-enhance preimage differs at {site:#x}')
         routes.append((site, before, link, gate, False))
     return routes
 
@@ -481,6 +586,76 @@ def nraw_routes(original):
             raise ValueError(f'Z6III C2.01 N-RAW preimage differs at {site:#x}')
         routes.append((site, before, link, gate, False))
     return routes
+
+
+def photo_routes(original):
+    routes = []
+    code = []
+    for name, site, before, target in PHOTO_ENTRY_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 photo writer preimage differs at {site:#x}')
+        fallback = f'fx_z63_photo_{name}_original'
+        resume = f'fx_z63_photo_{name}_resume'
+        code.extend((*gate('photo_' + name, target, fallback),
+                     f'.global {fallback}', f'{fallback}:',
+                     f'.inst {before:#x}', f'b {resume}',
+                     *abs_stub(resume, site + 4)))
+        routes.append((site, before, 0, f'z63_photo_{name}_gate', True))
+    return code, routes
+
+def photo_sdr_routes(original):
+    code, routes = [], []
+    for site, before, link, target in PHOTO_SDR_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 SDR HEIF preimage differs at {site:#x}')
+        routes.append((site, before, link, target, False))
+    code.extend((
+        '.p2align 2',
+        '.global fx_z63_photo_sdr_ctx_gate',
+        '.type fx_z63_photo_sdr_ctx_gate,%function',
+        'fx_z63_photo_sdr_ctx_gate:',
+        'stp x29,x30,[sp,#-32]!',
+        'stp x0,x1,[sp,#16]',
+        'mov x0,x19',
+        'bl fx_z63_photo_tools_sdr_apply_ctx',
+        'ldp x0,x1,[sp,#16]',
+        'ldp x29,x30,[sp],#32',
+        'b fx_z63_photo_sdr_stock_ctx',
+        '.size fx_z63_photo_sdr_ctx_gate,.-fx_z63_photo_sdr_ctx_gate',
+    ))
+    return code, routes
+
+
+def photo_log_routes(original):
+    routes = []
+    for site, before, link, target in PHOTO_LOG_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 photo Log preimage differs at {site:#x}')
+        routes.append((site, before, link, target, False))
+    return routes
+
+
+def gyro_routes(original):
+    code, routes = [], []
+    for site, before, _link, gate_name in GYRO_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], "little") != before:
+            raise ValueError(f"Z6III C2.01 e-VR msg10 preimage differs at {site:#x}")
+        code.extend((
+            ".p2align 2", f".global {gate_name}", f".type {gate_name},%function",
+            f"{gate_name}:",
+            "adrp x16,fx_card_port_phase",
+            "add x16,x16,:lo12:fx_card_port_phase",
+            "ldar w17,[x16]",
+            "cbz w17,1f",
+            "mov x0,x19",
+            "bl fx_z63_gyro_evr_hook",
+            "br x0",
+            "1:",
+            ".inst 0x14000009",
+            f".size {gate_name},.-{gate_name}",
+        ))
+        # Installed after APP_READY by gyro_sidecar, never during boot.
+    return code, routes
 
 
 def movie_trace_routes(original):
@@ -613,6 +788,20 @@ def prores_row_routes(original):
     return routes
 
 
+def routeb_enabled():
+    return os.environ.get('FENESTRA_Z63_ROUTE_B', '1') != '0'
+
+
+def routeb_routes(original):
+    routes = []
+    for site, target, gate in ROUTE_B_SITES:
+        word = int.from_bytes(original[site-BASE:site-BASE+4], 'little')
+        if word >> 26 != 0x25 or bl_word_target(word, site) != target:
+            raise ValueError(f'Z6III C2.01 Route B preimage differs at {site:#x}')
+        routes.append((site, word, 1, gate, False))
+    return routes
+
+
 def h265_routes(original):
     routes = []
     for site, target, link, gate in H265_SITES:
@@ -645,6 +834,10 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
             raise ValueError(f'Z6III C2.01 photo color preimage differs at {address:#x}')
     core, payload = read_core(core_dir)
     out = new_output(destination, overwrite=overwrite)
+    # Fn3: every redirected stock word is carried with its preimage; the
+    # generator refuses any EG whose bytes differ from the pinned C2.01 image.
+    z63_fn3_layout.write_header(out / 'fn3_layout.h', original,
+                                z63_fn3_layout.build_candidate(original))
     site, _ = native_inputs(TARGET, profile, original, out)
     boot_before = int.from_bytes(branch(site, LOADER), 'little')
     dispatch = 'fx_z63_card_port_dispatch'
@@ -661,10 +854,22 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(nvm_flags)
     routes.extend(record_routes(original))
     flags.extend(RECORD_FLAGS)
+    flags.extend(LOG_DISPLAY_FLAGS)
     routes.extend(movie_trace_routes(original))
     flags.extend(MOVIE_TRACE_FLAGS)
+    gyro_code, gyro_route_words = gyro_routes(original)
+    routes.extend(gyro_route_words)
     routes.extend(nraw_routes(original))
     flags.extend(NRAW_FLAGS)
+    routes.extend(photo_enhance_routes(original))
+    flags.extend(PHOTO_ENHANCE_FLAGS)
+    photo_code, photo_route_words = photo_routes(original)
+    routes.extend(photo_route_words)
+    sdr_code, sdr_route_words = photo_sdr_routes(original)
+    routes.extend(sdr_route_words)
+    flags.extend(PHOTO_SDR_FLAGS)
+    routes.extend(photo_log_routes(original))
+    flags.extend(PHOTO_LOG_FLAGS)
     if h265_quality:
         routes.extend(h265_routes(original))
         flags.extend(H265_FLAGS)
@@ -680,16 +885,22 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(BL_FLAGS)
     routes.extend(af_overlay_routes())
     flags.extend(AF_OVERLAY_FLAGS)
-    routes.extend(opengate_routes(original))
+    # Keep C2.01 Open Gate call sites stock, including frame and i-menu hooks.
+    reserved = {row[0] for row in opengate_routes(original)}
     flags.extend(OPENGATE_FLAGS)
     if prores_writer:
         routes.extend(prores_routes(original))
         flags.extend(PRO_RES_FLAGS)
         routes.extend(prores_row_routes(original))
         flags.extend(PRORES_ROW_FLAGS)
+    if routeb_enabled():
+        routes.extend(routeb_routes(original))
+        flags.extend(ROUTE_B_FLAGS)
     routes.insert(0, (site, boot_before, 0, 'z63_port_gate', True))
     route_rows, wrappers = [], []
     for index, (site_address, before, link, target, checked) in enumerate(routes):
+        if site_address in reserved:
+            raise ValueError(f'Open Gate site must remain stock at {site_address:#x}')
         route_target = target
         if not checked:
             wrapper = f'z63_route_wrap_{index}'
@@ -757,7 +968,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *c24_preimages_mod.assembly_rows(c24_preimages),
         '.section .text.z63_port_gate,"ax",%progbits',
         *gate('port', dispatch, 'fx_z63_bootstrap_dispatch'),
-        *stub_code, *menu_code, *ptp_code, *nvm_code, *pc_code, *wrappers,
+        *stub_code, *menu_code, *ptp_code, *nvm_code, *photo_code, *sdr_code,
+        *pc_code, *gyro_code, *wrappers,
         '.section .data.rel.ro.card_port_routes,"aw",%progbits', '.p2align 3',
         '.global fx_card_port_routes', 'fx_card_port_routes:',
         *route_rows, '',
@@ -776,6 +988,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/ptp_trampoline.S', 'src/platform/z63_c201/debug_bridge.c',
         'src/platform/z63_c201/record_session.c', 'src/platform/z63_c201/record_routes.S',
         'src/platform/z63_c201/movie_trace.c', 'src/platform/z63_c201/movie_trace_routes.S',
+        'src/platform/z63_c201/gyro_sidecar.c',
+        'src/platform/z63_c201/write_watermark.c', 'src/platform/z63_c201/thermal_guard.c',
         'src/platform/z63_c201/nraw.c', 'src/platform/z63_c201/nraw_routes.S',
         'src/platform/z63_c201/item51.c', 'src/platform/z63_c201/menu_layout.c',
         'src/platform/z63_c201/raw_precapture.c',
@@ -783,6 +997,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/wav_shutter_core.c',
         'src/platform/z63_c201/wav_shutter.c',
         'src/platform/z63_c201/sound_layout.c',
+        'src/platform/z63_c201/fn3.c', 'src/platform/z63_c201/fn3_report.S',
         'src/platform/z63_c201/item51_runtime.c',
         'src/platform/z63_c201/lut3d.c',
         'src/platform/z63_c201/nlog_nr_runtime.c', 'src/platform/z63_c201/nlog_nr_routes.S',
@@ -793,6 +1008,16 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/pixel_shift_file.c',
         'src/platform/z63_c201/pixel_shift_menu.c',
         'src/platform/z63_c201/photo_tools.c', 'src/platform/z63_c201/photo_menu.c',
+        'src/platform/z63_c201/photo_crop.c', 'src/platform/z63_c201/photo_raw.c',
+        'src/platform/z63_c201/photo_nef_writer.c',
+        'src/platform/z63_c201/xmp_meta_core.c',
+        'src/platform/z63_c201/photo_enhance.c',
+        'src/platform/z63_c201/photo_enhance_routes.S',
+        'src/platform/z63_c201/photo_enhance_menu.c',
+        'src/platform/z63_c201/photo_log.c', 'src/platform/z63_c201/photo_log_routes.S',
+        'src/platform/z63_c201/photo_roi.c',
+        *(('src/platform/z63_c201/photo_routeb_routes.S',)
+          if routeb_enabled() else ()),
         'src/platform/z63_c201/opengate.c', 'src/platform/z63_c201/opengate_routes.S',
         'src/platform/z63_c201/imenu.c',
         'src/platform/z63_c201/desqueeze.c', 'src/platform/z63_c201/desqueeze_routes.S',
@@ -810,12 +1035,15 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/prores_writer_routes.S',
         'src/platform/z63_c201/prores_row_routes.S',
         'src/platform/z63_c201/r3d_ne.c',
+        'src/platform/z63_c201/log_display.c',
+        'src/platform/z63_c201/log_display_gate.S',
         'src/platform/z63_c201/photo_color.c',
         'src/platform/z63_c201/resources.c',
         'src/platform/z63_c201/assets/log_preload.c',
         'src/platform/z63_c201/assets/font_loader.c',
         'src/platform/z63_c201/assets/ipu_models.c',
         'src/platform/z63_c201/startup.c', 'src/platform/z63_c201/activation.c',
+        'src/platform/z63_c201/boot_timing.c',
         'core/extension_gate/z63_extension_gate.c',
         'core/extension_gate/z63_feature_catalog.c',
         'adapters/fenestra/z63_fenestra_adapter.c',
@@ -831,10 +1059,11 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                  *(('FX_ROUTE_SKIP=' + os.environ['FX_ROUTE_SKIP'],)
                    if os.environ.get('FX_ROUTE_SKIP') else ()),
                  *(('FX_Z63_PRO_RES_WRITER=1',) if prores_writer else ()),
+                 *(('FX_Z63_ROUTE_B_PRODUCTION=1',) if routeb_enabled() else ()),
                  *(('FX_Z63_OPEN_GATE_50P=1',)
                    if os.environ.get('FENESTRA_Z63_OPEN_GATE_50P') == '1' else ()),
                  *(('FX_Z63_H265_QUALITY=1',) if h265_quality else ())),
-        include_dirs=(ROOT / 'core' / 'extension_gate', ROOT / 'adapters' / 'fenestra'),
+        include_dirs=(ROOT / 'core' / 'extension_gate', ROOT / 'adapters' / 'fenestra', out),
         timeout=timeout)
     iat_source, imported_core_syms = build_port_iat_source(out, core['exports'], port_objects)
     iat_objects = compile_pie_sources(out, 'iat', (iat_source,), timeout=timeout)

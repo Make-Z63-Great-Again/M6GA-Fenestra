@@ -31,6 +31,7 @@ class StartupJournalTests(unittest.TestCase):
                 compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
                 '-I', 'include', '-I', 'src/platform/z63_c201', '-I', str(folder),
                 'src/platform/z63_c201/startup.c', 'src/platform/z63_c201/port.c', 'src/platform/z63_c201/activation.c',
+                'src/platform/z63_c201/gyro_sidecar.c',
                 'src/startup_files.c', 'src/startup.c', 'src/memory.c', 'tests/z63_startup_fixture.c', '-o', str(binary),
             ], cwd=ROOT, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

@@ -1,4 +1,5 @@
 #include "lut3d.h"
+#include "boot_timing.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
@@ -6,7 +7,9 @@
 #define LUT_MAX_SIZE 33u
 #define LUT_MAX_ENTRIES (LUT_MAX_SIZE * LUT_MAX_SIZE * LUT_MAX_SIZE)
 #define LUT_LINE_MAX 255u
-#define LUT_READ_BUF 512u
+/* A 1 MB RED cube needed ~2000 card reads at 512 B; 8 KB cuts that ~16x while
+ * staying inside a native task stack (LutStream lives on the caller's stack). */
+#define LUT_READ_BUF 8192u
 
 static uint16_t s_table[2][LUT_MAX_ENTRIES * 3u];
 static _Atomic uint32_t s_active = UINT32_C(0xffffffff);
@@ -19,8 +22,10 @@ typedef struct {
     uint8_t buf[LUT_READ_BUF];
     uint32_t pos;
     uint32_t len;
+    uint32_t total;
     int eof;
     int failed;
+    int limited;
 } LutStream;
 
 static size_t text_len(const char *s)
@@ -51,6 +56,12 @@ static int stream_byte(LutStream *s)
             s->eof = 1;
             return -1;
         }
+        if ((uint64_t)s->total + (uint32_t)got > FX_Z63_LUT3D_FILE_MAX) {
+            s->failed = 1;
+            s->limited = 1;
+            return -1;
+        }
+        s->total += (uint32_t)got;
         s->pos = 0u;
         s->len = (uint32_t)got;
     }
@@ -93,7 +104,21 @@ static int ascii_ieq(const char *a, const char *b)
     return *a == '\0' && *b == '\0';
 }
 
-/* Strict non-negative decimal in [0,1] as num/den.  No exponent/NaN/Inf. */
+static int word_is(const char *line, const char *word)
+{
+    while (*line == ' ' || *line == '\t') line++;
+    while (*word) {
+        char ca = *line++;
+        char cb = *word++;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + 32);
+        if (ca != cb) return 0;
+    }
+    return *line == '\0' || *line == ' ' || *line == '\t';
+}
+
+/* Strict non-negative decimal in [0,1] as num/den.
+ * Allows tiny negative exponents (e.g. 1.5259e-05 in RED cubes); rejects NaN/Inf/overflow. */
 static int parse_decimal(const char *tok, uint64_t *out_num, uint64_t *out_den)
 {
     if (!tok || !*tok || !out_num || !out_den)
@@ -108,7 +133,7 @@ static int parse_decimal(const char *tok, uint64_t *out_num, uint64_t *out_den)
     uint32_t ip_digits = 0u;
     while (*p >= '0' && *p <= '9') {
         ip = ip * 10u + (uint64_t)(*p - '0');
-        if (++ip_digits > 3u || ip > 1u)
+        if (++ip_digits > 3u || ip > 999u)
             return -1;
         p++;
     }
@@ -129,11 +154,48 @@ static int parse_decimal(const char *tok, uint64_t *out_num, uint64_t *out_den)
     } else if (ip_digits == 0u) {
         return -1;
     }
+    int32_t exp = 0;
+    if (*p == 'e' || *p == 'E') {
+        p++;
+        int eneg = 0;
+        if (*p == '-') {
+            eneg = 1;
+            p++;
+        } else if (*p == '+') {
+            p++;
+        }
+        uint32_t ed = 0u;
+        uint32_t eval = 0u;
+        while (*p >= '0' && *p <= '9') {
+            if (++ed > 2u)
+                return -1;
+            eval = eval * 10u + (uint32_t)(*p - '0');
+            p++;
+        }
+        if (ed == 0u || (!eneg && eval != 0u) || eval > 12u)
+            return -1;
+        exp = eneg ? -(int32_t)eval : (int32_t)eval;
+    }
     if (*p != '\0')
         return -1;
     uint64_t num = ip * den + fp;
-    if (num > den)
-        return -1;
+    if (exp == 0) {
+        if (num > den)
+            return -1;
+    } else {
+        /* Safe negative exponent scaling without overflow: shift denominator or divide numerator. */
+        uint32_t rem = (uint32_t)(-exp);
+        while (rem > 0u) {
+            if (den <= UINT64_C(1000000000000)) {
+                den *= 10u;
+            } else {
+                num = (num + 5u) / 10u;
+            }
+            rem--;
+        }
+        if (num > den)
+            return -1;
+    }
     if (neg && num != 0u)
         return -1;
     *out_num = num;
@@ -206,15 +268,24 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
     memset(table, 0, sizeof(s_table[0]));
     char line[LUT_LINE_MAX + 1u];
     uint32_t size = 0u;
+    uint32_t target_grid = 0u;
     uint32_t total = 0u;
     uint32_t entries = 0u;
-    int seen_size = 0, seen_dmin = 0, seen_dmax = 0, seen_range = 0, started = 0;
+    int seen_size = 0, seen_dmin = 0, seen_dmax = 0, seen_range = 0, seen_title = 0, started = 0;
+    int err = FX_Z63_LUT3D_ERR_FORMAT;
     int rc;
     while ((rc = next_line(&s, line, (uint32_t)sizeof(line))) > 0) {
         char *p = line;
         while (*p == ' ' || *p == '\t') p++;
         if (*p == '\0' || *p == '#')
             continue;
+        if (word_is(p, "TITLE")) {
+            if (started || seen_title || p[5] == '\0' ||
+                (p[5] != ' ' && p[5] != '\t'))
+                goto bad;
+            seen_title = 1;
+            continue;
+        }
         char *tok[5] = {0};
         uint32_t nt = 0u;
         while (*p && nt < 5u) {
@@ -225,13 +296,15 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
         }
         if (*p != '\0')
             goto bad;
-        if (ascii_ieq(tok[0], "TITLE"))
-            continue;
         if (ascii_ieq(tok[0], "LUT_3D_SIZE")) {
-            if (started || seen_size || nt != 2u || parse_small_int(tok[1], &size) != 0 ||
-                (size != 17u && size != 33u))
+            if (started || seen_size || nt != 2u || parse_small_int(tok[1], &size) != 0)
                 goto bad;
+            if (size != 17u && size != 33u && size != 65u) {
+                err = FX_Z63_LUT3D_ERR_RANGE;
+                goto bad;
+            }
             total = size * size * size;
+            target_grid = size == 17u ? 17u : 33u;
             seen_size = 1;
             continue;
         }
@@ -242,8 +315,10 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
                 goto bad;
             for (uint32_t i = 1u; i < 4u; i++) {
                 uint64_t num, den;
-                if (parse_decimal(tok[i], &num, &den) != 0 || num != (is_max ? den : 0u))
+                if (parse_decimal(tok[i], &num, &den) != 0 || num != (is_max ? den : 0u)) {
+                    err = FX_Z63_LUT3D_ERR_RANGE;
                     goto bad;
+                }
             }
             *seen = 1;
             continue;
@@ -253,8 +328,10 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
             if (started || seen_range || seen_dmin || seen_dmax || nt != 3u ||
                 parse_decimal(tok[1], &lo_n, &lo_d) != 0 ||
                 parse_decimal(tok[2], &hi_n, &hi_d) != 0 ||
-                lo_n != 0u || hi_n != hi_d)
+                lo_n != 0u || hi_n != hi_d) {
+                err = FX_Z63_LUT3D_ERR_RANGE;
                 goto bad;
+            }
             seen_range = 1;
             continue;
         }
@@ -263,30 +340,43 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
         started = 1;
         if (entries >= total)
             goto bad;
+        uint16_t rgb[3];
         for (uint32_t ch = 0u; ch < 3u; ch++) {
             uint64_t num, den;
-            if (parse_decimal(tok[ch], &num, &den) != 0)
+            if (parse_decimal(tok[ch], &num, &den) != 0) {
+                err = FX_Z63_LUT3D_ERR_RANGE;
                 goto bad;
-            uint16_t q;
-            (void)to_q16(num, den, &q);
-            table[entries * 3u + ch] = q;
+            }
+            (void)to_q16(num, den, &rgb[ch]);
+        }
+        /* For 65^3 cubes, keep every even sample to downsample directly to 33^3 in place. */
+        uint32_t red = entries % size;
+        uint32_t green = (entries / size) % size;
+        uint32_t blue = entries / (size * size);
+        if (size != 65u || ((red | green | blue) & 1u) == 0u) {
+            uint32_t index = size == 65u
+                ? (((blue >> 1) * 33u + (green >> 1)) * 33u + (red >> 1))
+                : entries;
+            table[index * 3u + 0u] = rgb[0];
+            table[index * 3u + 1u] = rgb[1];
+            table[index * 3u + 2u] = rgb[2];
         }
         entries++;
     }
     if (rc < 0 || s.failed) {
         fx_z63_lut3d_clear();
-        return FX_Z63_LUT3D_ERR_IO;
+        return s.limited ? FX_Z63_LUT3D_ERR_LIMIT : FX_Z63_LUT3D_ERR_IO;
     }
     if (!seen_size || entries != total)
         goto bad;
-    atomic_store_explicit(&s_size, size, memory_order_release);
+    atomic_store_explicit(&s_size, target_grid, memory_order_release);
     atomic_store_explicit(&s_active, target, memory_order_release);
     (void)atomic_fetch_add_explicit(&s_generation, 1u, memory_order_release);
-    if (out_size) *out_size = size;
+    if (out_size) *out_size = target_grid;
     return 0;
 bad:
     fx_z63_lut3d_clear();
-    return FX_Z63_LUT3D_ERR_FORMAT;
+    return err;
 }
 
 typedef struct {
@@ -305,11 +395,27 @@ static int card_read(void *ctx, uint8_t *dst, uint32_t cap)
 
 int fx_z63_lut3d_load_card(const char *path)
 {
-    size_t plen = sizeof(FX_Z63_LUT3D_PREFIX) - 1u;
-    if (!path || !text_starts(path, FX_Z63_LUT3D_PREFIX, plen))
+    static const char *const prefixes[] = {
+        FX_Z63_LUT3D_NLOG_PREFIX,
+        FX_Z63_LUT3D_SLOG3_PREFIX,
+        FX_Z63_LUT3D_LOG3G10_PREFIX,
+    };
+    if (!path)
+        return FX_Z63_LUT3D_ERR_FORMAT;
+    size_t plen = 0u;
+    for (size_t k = 0u; k < sizeof(prefixes) / sizeof(prefixes[0]); k++) {
+        size_t candidate = text_len(prefixes[k]);
+        if (text_starts(path, prefixes[k], candidate)) {
+            plen = candidate;
+            break;
+        }
+    }
+    if (plen == 0u)
         return FX_Z63_LUT3D_ERR_FORMAT;
     size_t len = text_len(path);
-    if (len >= FX_Z63_LUT3D_PATH_MAX)
+    if (len <= plen || len >= FX_Z63_LUT3D_PATH_MAX)
+        return FX_Z63_LUT3D_ERR_FORMAT;
+    if (path[plen] == '.' && (path[plen + 1u] == '\0' || path[plen + 1u] == '.'))
         return FX_Z63_LUT3D_ERR_FORMAT;
     for (size_t i = plen; i < len; i++)
         if (path[i] == '\\' || path[i] == '/' || path[i] == ':')
@@ -321,7 +427,9 @@ int fx_z63_lut3d_load_card(const char *path)
     }
     CardLut c = {fd};
     uint32_t size = 0u;
+    fx_z63_timing_begin();
     int rc = fx_z63_lut3d_parse_stream(card_read, &c, &size);
+    fx_z63_timing_end(FX_T_LUT_CUBE);
     if (fx_card_boot_close(0, fd) != 0u) {
         fx_z63_lut3d_clear();
         return FX_Z63_LUT3D_ERR_IO;

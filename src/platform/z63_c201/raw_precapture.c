@@ -16,12 +16,20 @@ enum {
     FX_Z63_PC_C30 = 3u,
     FX_Z63_PC_TYPE_RAWJPEG = 0u,
     FX_Z63_PC_TYPE_RAW = 1u,
+    FX_Z63_PC_TYPE_JPEG = 3u,
     FX_Z63_PC_COMP_HE_STAR = 3u,
     FX_Z63_PC_COMP_HE = 4u,
     FX_Z63_PC_FRAME_MODE_RAWJPEG = 0u,
     FX_Z63_PC_FRAME_MODE_RAW = 1u,
     FX_Z63_PC_FRAME_MODE_JPEG = 3u,
 };
+
+/* UI effective-quality shadow key and its ordinary-key mirror. */
+#define FX_Z63_PC_KEY_EFF_QUALITY 0x2403u
+#define FX_Z63_PC_EFF_RAW 3u
+#define FX_Z63_PC_EFF_JPEG_BASE 5u
+/* 0x2403 sits at list index 3 (i-menu) or 4 (LiveView/Info). */
+#define FX_Z63_PC_BATCH_SCAN 8u
 
 #define PC_RAM_LO UINT64_C(0xa00000000)
 #define PC_RAM_HI UINT64_C(0xa40000000)
@@ -56,6 +64,8 @@ enum {
 #define PC_FRAME_M_KIND 3u
 
 extern uint32_t fx_z63_raw_setting_get(uint32_t key);
+extern uint32_t fx_z63_pc_stock_setting_get(uint32_t key);
+extern int32_t fx_z63_pc_stock_batch_get(const uint32_t *keys, int32_t *values, uint32_t count);
 extern uint64_t fx_z63_pc_stock_mark(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t fx_z63_pc_stock_free(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -163,12 +173,14 @@ static int pc_control_on(FxZ63PortState *port) {
 }
 
 static int pc_he_release(uint32_t release, uint32_t compression) {
-    return (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30) &&
+    return (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30 ||
+            release == 5u || release == 4u) &&
         (compression == FX_Z63_PC_COMP_HE_STAR || compression == FX_Z63_PC_COMP_HE);
 }
 
 int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow) {
-    return shadow && (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30) &&
+    return shadow && (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30 ||
+                      release == 5u || release == 4u) &&
         pc_control_on(fx_z63_port_state()) &&
         shadow[0x0cu / 4u] == FX_Z63_PC_TYPE_RAWJPEG &&
         pc_he_release(release, shadow[0xdcu / 4u]) &&
@@ -224,6 +236,56 @@ uint32_t fx_z63_pc_hsfc(void) {
             return 0u;
     }
     return pc_stock_hsfc();
+}
+
+/* Mirror the stock non-HSFC effective-quality producer 0x406DB6C8 from the
+ * ordinary quality keys: RAW -> 3, RAW+JPEG -> tier (0..2), JPEG -> tier+5.
+ * Returns UINT32_MAX when the Port is not holding the HSFC predicate open. */
+static uint32_t pc_display_quality(void) {
+    if (!pc_control_on(fx_z63_port_state()))
+        return UINT32_MAX;
+    uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
+    uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+    if (!pc_he_release(release, compression))
+        return UINT32_MAX;
+    uint32_t type = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
+    uint32_t tier = fx_z63_raw_setting_get(FX_Z63_PC_KEY_JPEG_TIER);
+    if (tier > 2u)
+        return UINT32_MAX;
+    if (type == FX_Z63_PC_TYPE_RAW)
+        return FX_Z63_PC_EFF_RAW;
+    if (type == FX_Z63_PC_TYPE_JPEG)
+        return FX_Z63_PC_EFF_JPEG_BASE + tier;
+    if (type == FX_Z63_PC_TYPE_RAWJPEG)
+        return tier;
+    return UINT32_MAX;
+}
+
+/* UI single-key read of 0x2403 (i-menu tile icon, LiveView/Info view helpers). */
+uint32_t fx_z63_pc_quality_read(uint32_t key) {
+    uint32_t stock = fx_z63_pc_stock_setting_get(key);
+    if (key != FX_Z63_PC_KEY_EFF_QUALITY)
+        return stock;
+    uint32_t display = pc_display_quality();
+    return display == UINT32_MAX ? stock : display;
+}
+
+/* UI batch snapshot (LiveView/Info/i-menu shadow refreshers). */
+int32_t fx_z63_pc_quality_batch(const uint32_t *keys, int32_t *values, uint32_t count) {
+    int32_t result = fx_z63_pc_stock_batch_get(keys, values, count);
+    if (result != 0 || !keys || !values)
+        return result;
+    uint32_t display = pc_display_quality();
+    if (display == UINT32_MAX)
+        return result;
+    uint32_t limit = count < FX_Z63_PC_BATCH_SCAN ? count : FX_Z63_PC_BATCH_SCAN;
+    for (uint32_t i = 0u; i < limit; ++i) {
+        if (keys[i] != FX_Z63_PC_KEY_EFF_QUALITY)
+            continue;
+        values[i] = (int32_t)display;
+        break;
+    }
+    return result;
 }
 
 static int pc_has_raw(uint64_t frame) {

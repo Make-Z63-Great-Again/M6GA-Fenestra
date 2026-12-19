@@ -111,18 +111,43 @@ def main():
             if "bl #0x403ffcd0" not in r115 or "cmp w0, #2" not in r115 or \
                     "cset w0, eq" not in r115:
                 errors.append("N-Log NR reason-115 gate changed")
+            reason115 = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x403B0328, 0x80))
+            for fragment in ("#0xf06", "#0x600", "orr w0, w19, #0x38",
+                             "add w0, w19, #0x37", "#0xf4c", "orr w0, w8, #1"):
+                if fragment not in reason115:
+                    errors.append(f"N-Log NR reason-115 file-type interlock changed: {fragment}")
+            if original[item51.offset(0x42B7E774):item51.offset(0x42B7E774) + 4] != bytes((10, 0, 4, 8)):
+                errors.append("N-Log NR reason-115 N-RAW/R3D dispatch table changed")
+            stock_level = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x40F0C1D8, 8))
+            if "b #0x40f0bc8c" not in stock_level:
+                errors.append("N-Log NR stock level getter target changed")
+            stock_frame = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x40F1D988, 0x30))
+            if "cbz x0" not in stock_frame or "str x30, [sp, #-0x30]!" not in stock_frame:
+                errors.append("N-Log NR stock frame builder prologue changed")
             level = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x40F10EC8, 0x4C))
             if "add w8, w21, #0x201" not in level or \
                     level.count("bl #0x40f0c1d8") != 2 or "[x20, #0x70]" not in level:
                 errors.append("N-Log NR level key derivation changed")
-            va_matrix = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D8ED0, 0x10))
-            if "add x8, x10, x8, lsl #4" not in va_matrix or \
-                    "add x19, x8, x9, lsl #3" not in va_matrix:
-                errors.append("View Assist matrix table index layout changed")
-            va_curve = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D9060, 0x18))
-            if "add x9, x10, x8, lsl #4" not in va_curve or \
-                    "add x8, x12, x8, lsl #4" not in va_curve:
-                errors.append("View Assist curve table index layout changed")
+            va_matrix = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D8EE4, 0x10))
+            if "mov x8, #0x4e28" not in va_matrix or "ldr x9, [x19]" not in va_matrix:
+                errors.append("View Assist matrix join point layout changed")
+            # Both stock families must converge on the hooked join: dev 0/1
+            # via 0x402D8E90 and dev 2/3 via 0x402D8F7C.
+            va_dev01 = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D8E90, 0x4))
+            if "b #0x402d8edc" not in va_dev01:
+                errors.append("View Assist matrix dev-0/1 path no longer joins the hook")
+            va_dev23 = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D8F7C, 0x4))
+            if "b #0x402d8ed0" not in va_dev23:
+                errors.append("View Assist matrix dev-2/3 path no longer joins the hook")
+            va_curve = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D9078, 0x10))
+            if "ldr x21, [x9]" not in va_curve:
+                errors.append("View Assist curve join point layout changed")
+            va_curve01 = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D9000, 0x4))
+            if "b #0x402d9078" not in va_curve01:
+                errors.append("View Assist curve dev-0/1 path no longer joins the hook")
+            va_curve23 = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D91D0, 0x4))
+            if "b #0x402d9060" not in va_curve23:
+                errors.append("View Assist curve dev-2/3 path no longer joins the hook")
             va_cache = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D50B4, 0x24))
             if "ldrb w10, [x9, #3]" not in va_cache or \
                     "ldrb w9, [x9]" not in va_cache or "cmp w10, w9" not in va_cache:

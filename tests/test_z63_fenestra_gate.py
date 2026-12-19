@@ -18,7 +18,7 @@ class Z63FenestraGateTests(unittest.TestCase):
     def test_cfg_overwrite_flags_and_journal_exclusive(self):
         expected = {
             "src/platform/z63_c201/fenestra_gate.c":
-                "fx_z63_journal_native_open(GATE_CFG_PATH, 0x301u, 0u)",
+                "fx_z63_cfg_store(GATE_CFG_PATH, &rec, (uint32_t)sizeof(rec),",
             "src/platform/z63_c201/pixel_shift_file.c":
                 "fx_z63_journal_native_open(path, FX_Z63_NEFX_TEMP_OPEN_FLAGS, 0u)",
             "src/platform/z63_c201/debug_bridge.c":
@@ -26,6 +26,13 @@ class Z63FenestraGateTests(unittest.TestCase):
         }
         for rel, needle in expected.items():
             self.assertIn(needle, (ROOT / rel).read_text(encoding="utf-8"), rel)
+        # Stock never rewrites a config in place: delete, create (0x302), then
+        # rename over the old name so the create-commit path flushes the card.
+        store = (ROOT / "src/platform/z63_c201/save_diag.h").read_text(encoding="utf-8")
+        self.assertIn("fx_z63_journal_native_open(temp, 0x302u, 0u)", store)
+        self.assertIn("fx_z63_journal_native_remove(path)", store)
+        self.assertIn("fx_z63_pixel_card_rename(temp, path)", store)
+        self.assertNotIn("fx_z63_journal_native_open(path, 0x301u", store.split("#else")[0])
         self.assertIn(
             "#define FX_Z63_NEFX_TEMP_OPEN_FLAGS 0x301u",
             (ROOT / "src/platform/z63_c201/pixel_shift_file.h").read_text(encoding="utf-8"),
@@ -75,6 +82,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "core/extension_gate/z63_extension_gate.c",
             "adapters/fenestra/z63_fenestra_adapter.c",
             "src/platform/z63_c201/fenestra_gate.c",
+            "src/platform/z63_c201/gyro_sidecar.c",
             "src/platform/z63_c201/catalog.c",
             "src/platform/z63_c201/item51.c",
             "src/platform/z63_c201/item51_runtime.c",
@@ -92,7 +100,10 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/pixel_shift_file.c",
             "src/platform/z63_c201/pixel_shift_menu.c",
             "src/platform/z63_c201/photo_tools.c",
+            "src/platform/z63_c201/photo_roi.c",
             "src/platform/z63_c201/photo_menu.c",
+            "src/platform/z63_c201/photo_enhance.c",
+            "src/platform/z63_c201/photo_enhance_menu.c",
             "src/platform/z63_c201/menu.c",
             "src/platform/z63_c201/af_codec_gate_core.c",
             "src/platform/z63_c201/af_overlay.c",
@@ -184,10 +195,9 @@ class Z63FenestraGateTests(unittest.TestCase):
                          for suffix in (": 关闭", ": 關閉")]
         checked = rows + helps + main_help
 
-        hif = Path(os.environ.get(
-            "FENESTRA_Z63_R5_HIF",
-            ROOT / "build" / "c201-integrated" / "card" / "FENESTRA" / "FONTS" / "ZH_CN.HIF",
-        ))
+        hif = Path(os.environ.get("FENESTRA_W1_HIF") or
+                   os.environ.get("FENESTRA_Z63_R5_HIF") or
+                   ROOT.parent / "brant" / "out" / "brant-r5.hif")
         if hif.is_file():
             from check_zh_ui import hif_codepoints
             cmap = hif_codepoints(hif.read_bytes())

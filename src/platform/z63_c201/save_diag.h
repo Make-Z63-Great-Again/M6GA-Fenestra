@@ -1,0 +1,163 @@
+#ifndef FENESTRA_Z63_SAVE_DIAG_H
+#define FENESTRA_Z63_SAVE_DIAG_H
+
+#include <stdint.h>
+#if defined(__aarch64__)
+#include "fenestra_memory.h"
+#include "../../card_boot_native.h"
+
+extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
+extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
+extern uint32_t fx_z63_journal_native_remove(const char *);
+extern uint32_t fx_z63_pixel_card_rename(const char *, const char *);
+#endif
+
+#define FX_Z63_WRITE_ATTR 0x20u
+
+typedef struct {
+    uint32_t step;
+    uint32_t rc;
+    uint32_t bytes;
+    uint32_t age_ms; /* ms since boot at the last successful store */
+} FxZ63SaveDiag;
+
+/* Stock never rewrites a config file in place: it deletes the old entry and
+ * creates a new one (open 0x302), so the directory entry and clusters go
+ * through the create-commit path on close. Opening an existing file with
+ * 0x301 and overwriting it left the data in the file-service cache only, so
+ * the readback passed and the card kept the old bytes after a power cycle.
+ * diag steps: 1 not mounted, 2 open, 3 write, 4 close, 5 readback,
+ * 9 remove old, 10 rename, 0 ok. */
+#if defined(__aarch64__)
+static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t bytes,
+                            FxZ63SaveDiag *diag)
+{
+    char temp[160];
+    size_t length = 0u;
+    while (path[length] && length < sizeof(temp) - 5u)
+        ++length;
+    if (bytes > 256u) {
+        diag->step = 3u;
+        diag->rc = 0u;
+        diag->bytes = bytes;
+        return -1;
+    }
+    if (length == 0u || path[length]) {
+        diag->step = 2u;
+        diag->rc = 0u;
+        return -1;
+    }
+    memcpy(temp, path, length);
+    memcpy(temp + length, ".NEW", 5u);
+    diag->rc = 0u;
+    diag->bytes = 0u;
+    /* A leftover temp means an earlier save died between create and rename. */
+    (void)fx_z63_journal_native_remove(temp);
+    diag->step = 2u;
+    int32_t fd = fx_z63_journal_native_open(temp, 0x302u, FX_Z63_WRITE_ATTR);
+    if (fd < 0) {
+        diag->rc = (uint32_t)fd;
+        return -1;
+    }
+    uint32_t written = 0u;
+    uint32_t rc = fx_z63_journal_native_write(fd, data, bytes, &written, 0);
+    uint32_t closed = fx_card_boot_close(0, fd);
+    diag->bytes = written;
+    if (rc != 0u || written != bytes) {
+        diag->step = 3u;
+        diag->rc = rc;
+        (void)fx_z63_journal_native_remove(temp);
+        return -1;
+    }
+    if (closed != 0u) {
+        diag->step = 4u;
+        diag->rc = closed;
+        (void)fx_z63_journal_native_remove(temp);
+        return -1;
+    }
+    /* Verify the temp from the card before it replaces the live config. */
+    diag->step = 5u;
+    fd = fx_card_boot_open(0, temp, FX_TEXT_READ);
+    if (fd < 0) {
+        diag->rc = (uint32_t)fd;
+        (void)fx_z63_journal_native_remove(temp);
+        return -1;
+    }
+    static uint8_t verify[256];
+    uint32_t total = 0u;
+    /* One extra byte proves the temp holds exactly the record. */
+    while (total < bytes + 1u) {
+        uint32_t chunk = 0u;
+        rc = fx_card_boot_read_native(0, fd, verify + total,
+                                      bytes + 1u - total, &chunk);
+        if (rc != 0u || chunk == 0u)
+            break;
+        total += chunk;
+    }
+    closed = fx_card_boot_close(0, fd);
+    int exact = total == bytes && memcmp(verify, data, bytes) == 0;
+    if (rc != 0u || closed != 0u || !exact) {
+        diag->rc = rc ? rc : closed;
+        diag->bytes = total;
+        (void)fx_z63_journal_native_remove(temp);
+        return -1;
+    }
+    diag->step = 9u;
+    rc = fx_z63_journal_native_remove(path);
+    if (rc != 0u) {
+        diag->rc = rc;
+        (void)fx_z63_journal_native_remove(temp);
+        return -1;
+    }
+    diag->step = 10u;
+    rc = fx_z63_pixel_card_rename(temp, path);
+    if (rc != 0u) {
+        diag->rc = rc;
+        /* The live config is gone; put the verified temp back under its name. */
+        (void)fx_z63_pixel_card_rename(temp, path);
+        return -1;
+    }
+    diag->step = 0u;
+    diag->rc = 0u;
+    diag->age_ms = (uint32_t)fx_card_boot_clock_ms(0);
+    return 0;
+}
+#else
+/* Host fixtures model one flat file and no rename; keep the plain
+ * open/write/close path there so the existing step 1-8 fault cases hold. */
+static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t bytes,
+                            FxZ63SaveDiag *diag)
+{
+    extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
+    extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
+    extern uint32_t fx_card_boot_close(void *, int32_t);
+    extern uint64_t fx_card_boot_clock_ms(void *);
+    diag->rc = 0u;
+    diag->bytes = 0u;
+    diag->step = 2u;
+    int32_t fd = fx_z63_journal_native_open(path, 0x301u, FX_Z63_WRITE_ATTR);
+    if (fd < 0) {
+        diag->rc = (uint32_t)fd;
+        return -1;
+    }
+    uint32_t written = 0u;
+    uint32_t rc = fx_z63_journal_native_write(fd, data, bytes, &written, 0);
+    uint32_t closed = fx_card_boot_close(0, fd);
+    diag->bytes = written;
+    if (rc != 0u || written != bytes) {
+        diag->step = 3u;
+        diag->rc = rc;
+        return -1;
+    }
+    if (closed != 0u) {
+        diag->step = 4u;
+        diag->rc = closed;
+        return -1;
+    }
+    diag->step = 0u;
+    diag->age_ms = (uint32_t)fx_card_boot_clock_ms(0);
+    return 0;
+}
+#endif
+
+#endif

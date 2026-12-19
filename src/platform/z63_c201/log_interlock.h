@@ -1,0 +1,42 @@
+#ifndef FENESTRA_Z63_LOG_INTERLOCK_H
+#define FENESTRA_Z63_LOG_INTERLOCK_H
+
+#include <stdint.h>
+
+#define FX_Z63_LOG_FILE_TYPE_KEY UINT32_C(0x06000f06)
+#define FX_Z63_LOG_TONE_KEY_H265 UINT32_C(0x06000f3e)
+#define FX_Z63_LOG_TONE_KEY_PRORES UINT32_C(0x06000f3d)
+#define FX_Z63_LOG_FILE_H265_10 UINT32_C(3)
+#define FX_Z63_LOG_FILE_PRORES UINT32_C(4)
+#define FX_Z63_LOG_TONE_SDR UINT32_C(0)
+#define FX_Z63_LOG_TONE_HLG UINT32_C(1)
+#define FX_Z63_LOG_TONE_NLOG UINT32_C(2)
+
+/* Interlock matrix:
+ *   SDR / HLG / other codecs : custom Log off, custom View Assist off, Log icon off.
+ *   tone 2 + N-Log           : stock N-Log View Assist (no custom table).
+ *   tone 2 + S-Log3/Log3G10  : custom curves; View Assist tables only when VA is On.
+ */
+static inline uint32_t fx_z63_log_tone_key(uint32_t file_type)
+{
+    if (file_type == FX_Z63_LOG_FILE_H265_10)
+        return FX_Z63_LOG_TONE_KEY_H265;
+    if (file_type == FX_Z63_LOG_FILE_PRORES)
+        return FX_Z63_LOG_TONE_KEY_PRORES;
+    return 0u;
+}
+
+static inline int fx_z63_log_tone_gate(uint32_t file_type, uint32_t tone)
+{
+    return fx_z63_log_tone_key(file_type) != 0u &&
+           tone == FX_Z63_LOG_TONE_NLOG;
+}
+
+static inline int fx_z63_log_custom_allowed(uint32_t file_type, uint32_t tone,
+                                             uint32_t log_type)
+{
+    return fx_z63_log_tone_gate(file_type, tone) &&
+           (log_type == 1u || log_type == 2u);
+}
+
+#endif
