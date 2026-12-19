@@ -73,6 +73,17 @@ static uint32_t g_cfg_open_flags;
 static char g_lut_open_path[FX_Z63_LUT3D_PATH_MAX] =
     "A:\\FENESTRA\\LUTS\\film.cube";
 
+static int lut_path_in_log_dir(const char *path)
+{
+    return path &&
+        (strncmp(path, FX_Z63_LUT3D_NLOG_PREFIX,
+                 sizeof(FX_Z63_LUT3D_NLOG_PREFIX) - 1u) == 0 ||
+         strncmp(path, FX_Z63_LUT3D_SLOG3_PREFIX,
+                 sizeof(FX_Z63_LUT3D_SLOG3_PREFIX) - 1u) == 0 ||
+         strncmp(path, FX_Z63_LUT3D_LOG3G10_PREFIX,
+                 sizeof(FX_Z63_LUT3D_LOG3G10_PREFIX) - 1u) == 0);
+}
+
 int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode)
 {
     (void)ctx;
@@ -81,8 +92,11 @@ int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode)
         g_cfg_pos = 0u;
         return 9;
     }
-    if (mode != FX_TEXT_READ || !g_card_buf ||
-        strcmp(path, g_lut_open_path) != 0)
+    const char *expected_name = strrchr(g_lut_open_path, '\\');
+    const char *actual_name = path ? strrchr(path, '\\') : NULL;
+    if (mode != FX_TEXT_READ || !g_card_buf || !lut_path_in_log_dir(path) ||
+        !expected_name ||
+        !actual_name || strcmp(actual_name, expected_name) != 0)
         return -1;
     g_card_pos = 0u;
     return 7;
@@ -148,7 +162,10 @@ uint32_t fx_z63_journal_native_write(int32_t fd, const void *data,
 
 uint32_t fx_z63_directory_open(const char *path, int32_t *fd)
 {
-    if (!fd || strcmp(path, FX_Z63_LUT3D_DIR) != 0 || g_dir_open_fail) {
+    int valid_dir = path && (strcmp(path, FX_Z63_LUT3D_NLOG_DIR) == 0 ||
+                            strcmp(path, FX_Z63_LUT3D_SLOG3_DIR) == 0 ||
+                            strcmp(path, FX_Z63_LUT3D_LOG3G10_DIR) == 0);
+    if (!fd || !valid_dir || g_dir_open_fail) {
         if (fd) *fd = -1;
         return UINT32_C(0x80000010);
     }
@@ -412,12 +429,13 @@ static void make_cfg_record(uint8_t *out, const char *name,
                             uint32_t strength, uint32_t route)
 {
     memset(out, 0, FX_Z63_LUT3D_CFG_BYTES);
-    memcpy(out, "FXLUT2\0\0", 8u);
+    memcpy(out, "FXLUT3\0\0", 8u);
     wr32u(out + 8u, strength);
     wr32u(out + 12u, route);
     size_t len = strlen(name);
     assert(len < FX_Z63_LUT3D_NAME_MAX);
-    memcpy(out + 20u, name, len + 1u);
+    for (uint32_t _log = 0u; _log < FX_Z63_LOG_COUNT; ++_log)
+        memcpy(out + 20u + _log * FX_Z63_LUT3D_NAME_MAX, name, len + 1u);
     uint8_t digest[32];
     fx_sha256(out + 20u, FX_Z63_LOG_COUNT * FX_Z63_LUT3D_NAME_MAX, digest);
     memcpy(out + 116u, digest, sizeof(digest));
@@ -909,7 +927,9 @@ static void check_va_four_modes(void)
 
     uint16_t rgb[3];
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_OFF) == 0);
-    assert(settings[1] == FX_Z63_VIEW_ASSIST_OFF);
+    /* A burn-only or off route keeps the user's View Assist monitor setting. */
+    assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
+    assert(fx_z63_view_assist_curve_a_table() == 0u);
     assert(fx_z63_lut3d_preview_sample_q16(&host_port, 16384u, 16384u,
                                            16384u, rgb) == 0);
     assert(fx_z63_lut3d_record_sample_q16(&host_port, 16384u, 16384u,
@@ -926,7 +946,7 @@ static void check_va_four_modes(void)
     assert(mock_slots[0] == mock_slot_stock[0]);
 
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_BURN) == 0);
-    assert(settings[1] == FX_Z63_VIEW_ASSIST_OFF);
+    assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
     assert(fx_z63_view_assist_curve_a_table() == 0u);
     assert(fx_z63_lut3d_preview_sample_q16(&host_port, 16384u, 16384u,
                                            16384u, rgb) == 0);
@@ -1111,13 +1131,15 @@ int main(void)
     assert(fx_z63_item51_apply_view_assist(&host_port, FX_Z63_VIEW_ASSIST_OFF) == -1);
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
 
-    /* Uninitialised menu state still follows the native View Assist key. */
+    /* View Assist follows the native key only after an explicit selection. */
     atomic_store_explicit(&host_port.item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_ALL,
                           memory_order_release);
     assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_SLOG3) == 1);
     atomic_store_explicit(&host_port.item51.view_assist_selected, 0u,
                           memory_order_release);
     settings[1] = FX_Z63_VIEW_ASSIST_ON;
+    assert(fx_z63_view_assist_matrix_table() == 0u);
+    assert(fx_z63_item51_apply_view_assist(&host_port, FX_Z63_VIEW_ASSIST_ON) == 0);
     assert(fx_z63_view_assist_matrix_table() != 0u);
     settings[1] = FX_Z63_VIEW_ASSIST_OFF;
     assert(fx_z63_view_assist_matrix_table() == 0u);
@@ -1474,7 +1496,7 @@ int main(void)
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     assert(!fx_z63_lut3d_active());
     assert(fx_z63_item51_lut3d_slot(&host_port, &lut_slot) == 1 &&
-           lut_slot == FX_Z63_LUT3D_OFF);
+           lut_slot == 0u);
     fx_test_z63_va_cache_byte = 0u;
     assert(fx_z63_lut3d_apply(&host_port, FX_Z63_LUT3D_OFF) == 0);
     assert(fx_test_z63_va_cache_byte == 0xFFu);

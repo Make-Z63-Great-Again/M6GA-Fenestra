@@ -727,14 +727,17 @@ int main(int argc, char **argv) {
     assert(fx_z63_catalog_scan(&count) == FX_INTERRUPTED && opens == 0u);
     aborted = 0;
     assert(fx_z63_catalog_scan(&count) == FX_OK && count == 1u);
-    /* v1.0 preflights the header before reopening the complete package. */
-    assert(opens == 2u && closes == 2u && dir_closes == 1u && offset == package_bytes);
+    /* V4 preflights the extensible header (up to 256 bytes); the worker
+     * verifies the full package digest in one pass when loading it. */
+    assert(opens == 1u && closes == 1u && dir_closes == 1u &&
+           offset == FX_MODULE_HEADER_MAX);
     conflict = 1;
     assert(fx_z63_catalog_scan(&count) == FX_OK && count == 0u);
-    assert(opens == 4u && closes == 4u && dir_closes == 2u);
+    assert(opens == 2u && closes == 2u && dir_closes == 2u);
     close_error = 1;
     assert(fx_z63_catalog_scan(&count) == FX_CLOSE && count == 0u);
-    assert(opens == 5u && closes == 5u && dir_closes == 3u && offset == FX_MODULE_HEADER);
+    assert(opens == 3u && closes == 3u && dir_closes == 3u &&
+           offset == FX_MODULE_HEADER_MAX);
     test_sdk();
     test_video();
     test_video_nraw();
