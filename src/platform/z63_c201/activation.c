@@ -69,8 +69,13 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
         if(entry->entry_abi!=FX_MODULE_ENTRY_SERVICES)continue;
         r=fx_z63_worker_start(entry,started+1u,1u,&state->workers[started]);
         FxZ63ModuleWorker *worker=state->workers[started];
-        if(worker)atomic_store_explicit(&state->worker_count,++started,memory_order_release);
-        if(r==FX_OK)r=wait_for_entry(worker);
+        /* Only count a worker once its start succeeded: a failed start may leave
+         * the slot's phase fields uninitialized, and startup_stop() walks exactly
+         * worker_count entries waiting for FAULT/STOPPED (issue #5). */
+        if(r==FX_OK){
+            atomic_store_explicit(&state->worker_count,++started,memory_order_release);
+            r=wait_for_entry(worker);
+        }
     }
     if(r==FX_OK) {
         /* Publish the journal state before the gate can hand it to shutdown. */
