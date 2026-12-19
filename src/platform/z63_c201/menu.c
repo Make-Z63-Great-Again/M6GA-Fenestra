@@ -1559,12 +1559,12 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     /* Fenestra page owns the master switch, status, category entries, restore, and Back. */
     const FxNativeEntry main_entries[] = {
         {MASTER_SWITCH_TEXT, 0x7ff1u, 0u, 0u, (uintptr_t)toggle_master, FENESTRA_PAGE},
+        {MASTER_STATUS_TEXT, 0x7ff2u, 0u, 0u, (uintptr_t)handled, FENESTRA_PAGE},
         {THERMAL_SWITCH_TEXT, 0x7ff9u, 0u, 0u, (uintptr_t)cycle_thermal_policy, FENESTRA_PAGE},
         {CAT_PHOTO_TEXT, 0x7ff3u, 1u, 0u, (uintptr_t)handled, PHOTO_CATEGORY_PAGE},
         {CAT_VIDEO_TEXT, 0x7ff4u, 1u, 0u, (uintptr_t)handled, VIDEO_CATEGORY_PAGE},
         {CAT_FOCUS_TEXT, 0x7ff5u, 1u, 0u, (uintptr_t)handled, FOCUS_CATEGORY_PAGE},
         {CAT_SYSTEM_TEXT, 0x7ff6u, 1u, 0u, (uintptr_t)handled, SYSTEM_CATEGORY_PAGE},
-        {MASTER_STATUS_TEXT, 0x7ff2u, 0u, 0u, (uintptr_t)handled, FENESTRA_PAGE},
         {RESTORE_FACTORY_TEXT, 0x7ff7u, 0u, 0u, (uintptr_t)restore_factory, FENESTRA_PAGE},
     };
     const uint32_t main_help[8] = {
