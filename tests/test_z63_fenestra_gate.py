@@ -145,7 +145,6 @@ class Z63FenestraGateTests(unittest.TestCase):
             "status_off_err": r'u"(状态: 已关闭 \(回滚[^"]+\))"',
             "status_store_error": r'u"(状态: 保存失败)"',
             "restore": r'u"(恢复[^"]+设置)"',
-            "back": r'u"(返回)"',
             "stock_font": r'u"( / 默认字体)"',
         }
         literals = []
@@ -155,6 +154,10 @@ class Z63FenestraGateTests(unittest.TestCase):
             lit = m.group(1)
             self.assertNotIn("厂", lit, f"stock font missing glyph '厂' in {name}: {lit}")
             literals.append((name, lit))
+        self.assertIn(
+            'static const uint16_t back[2][8] = {u"", u""};',
+            menu_src,
+        )
 
         fw_path = os.environ.get("FENESTRA_Z63_ORIGINAL") or os.environ.get("Z63_STOCK_EG_201")
         if not fw_path:
@@ -185,7 +188,7 @@ class Z63FenestraGateTests(unittest.TestCase):
                           "static const uint16_t *ext_feature_help")
         helps = literals("static const uint16_t help[32u]",
                          "void fx_z63_menu_text")
-        main_help = literals("static const uint16_t main_help[8u]",
+        main_help = literals("static const uint16_t main_help[10u]",
                              "uint32_t hid =")
         self.assertTrue(labels and helps and main_help)
         self.assertTrue(all(len(text) < 16 for text in labels))
