@@ -11,6 +11,8 @@ int fx_z63_item51_apply_view_assist(struct FxZ63PortState *port, uint32_t enable
 int fx_z63_view_assist_restore(struct FxZ63PortState *port);
 uint64_t fx_z63_view_assist_matrix_table(void);
 uint64_t fx_z63_view_assist_curve_table(void);
+uint64_t fx_z63_view_assist_curve_a_table(void);
+int fx_z63_view_assist_decode_curve33(uint32_t log_type, uint16_t out[33]);
 void fx_z63_view_assist_lut_invalidate(void);
 
 #endif

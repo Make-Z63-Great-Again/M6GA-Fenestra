@@ -53,5 +53,10 @@ uint32_t fx_z63_nraw_menu_plan(uint32_t type, uint32_t dims, uint32_t tier, int 
 uint32_t fx_z63_nraw_bytes(uint32_t index, uint32_t dims);
 uint64_t fx_z63_nraw_budget(uint64_t, uint64_t, uint64_t, uint64_t,
                             uint64_t, uint64_t, uint64_t, uint64_t);
+/* Remaining-time row store (stock 0x40D2225C): scale the stock 46-row
+ * High/Normal bitrate pairs only for MovieFileType 6 under the active N-RAW
+ * menu or WLM tier. Master off, invalid rows and every other codec keep the
+ * caller's stock bps unchanged. */
+uint64_t fx_z63_r3d_nraw_row_bps(uint32_t row_index, uint64_t stock_bps);
 
 #endif

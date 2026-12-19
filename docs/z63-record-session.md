@@ -160,7 +160,7 @@ reservation call then produces the open node
 stock reservation is `0x31C0400 / 0x9F3400 / 5`. The run records 465
 `fx_z63_session_invoke`, 449 `fx_service_dispatch` and 104 running QMP
 samples, so the BEGIN/STOP are worker-driven rather than debugger calls.
-Evidence: `<local-path>`
+Evidence: `<local-root>/out/fenestra-v1-next/video/REPORT-open-gate.md`
 (outside this repository).
 
 One non-blocking detail: `FxZ63RecordSession.handle` keeps the last handle

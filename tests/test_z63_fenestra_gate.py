@@ -15,6 +15,24 @@ from test_native_extensions import COMMON
 
 
 class Z63FenestraGateTests(unittest.TestCase):
+    def test_cfg_overwrite_flags_and_journal_exclusive(self):
+        expected = {
+            "src/platform/z63_c201/fenestra_gate.c":
+                "fx_z63_journal_native_open(GATE_CFG_PATH, 0x301u, 0u)",
+            "src/platform/z63_c201/pixel_shift_file.c":
+                "fx_z63_journal_native_open(path, FX_Z63_NEFX_TEMP_OPEN_FLAGS, 0u)",
+            "src/platform/z63_c201/debug_bridge.c":
+                "#define DEBUG_FS_OPEN_WRITE 0x301u",
+        }
+        for rel, needle in expected.items():
+            self.assertIn(needle, (ROOT / rel).read_text(encoding="utf-8"), rel)
+        self.assertIn(
+            "#define FX_Z63_NEFX_TEMP_OPEN_FLAGS 0x301u",
+            (ROOT / "src/platform/z63_c201/pixel_shift_file.h").read_text(encoding="utf-8"),
+        )
+        self.assertIn("flags==0x101u",
+                      (ROOT / "src/platform/z63_c201/startup.c").read_text(encoding="utf-8"))
+
     def compile_and_run(self, prefix, sources, *, profile_header=False):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
@@ -57,8 +75,10 @@ class Z63FenestraGateTests(unittest.TestCase):
             "core/extension_gate/z63_extension_gate.c",
             "adapters/fenestra/z63_fenestra_adapter.c",
             "src/platform/z63_c201/fenestra_gate.c",
+            "src/platform/z63_c201/catalog.c",
             "src/platform/z63_c201/item51.c",
             "src/platform/z63_c201/item51_runtime.c",
+            "src/platform/z63_c201/lut3d.c",
             "src/platform/z63_c201/nlog_nr_runtime.c",
             "src/platform/z63_c201/view_assist_runtime.c",
             "src/platform/z63_c201/menu_layout.c",
@@ -79,6 +99,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/af_overlay_menu.c",
             "src/platform/z63_c201/port.c",
             "src/platform/z63_c201/debug_bridge.c",
+            "src/z63_debug_card_fs.c",
             "src/platform/z63_c201/resources.c",
             "src/platform/z63_c201/sdk.c",
             "src/platform/z63_c201/assets/font_loader.c",
@@ -111,6 +132,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "switch_on": r'u"(Fenestra 总开关: 开启)"',
             "status_off_ok": r'u"(状态: 已关闭 \([^"]+\))"',
             "status_off_err": r'u"(状态: 已关闭 \(回滚[^"]+\))"',
+            "status_store_error": r'u"(状态: 保存失败)"',
             "restore": r'u"(恢复[^"]+设置)"',
             "back": r'u"(返回)"',
             "stock_font": r'u"( / 默认字体)"',
@@ -140,6 +162,49 @@ class Z63FenestraGateTests(unittest.TestCase):
         for name, lit in literals:
             missing = [ch for ch in lit if ord(ch) >= 0x80 and ord(ch) not in sub0]
             self.assertEqual(missing, [], f"stock fid=2 missing glyph(s) for {name}: {lit}")
+
+    def test_fenestra_switch_labels_and_help_fit_misans_rows(self):
+        menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
+
+        def literals(start, end):
+            block = menu[menu.index(start):menu.index(end, menu.index(start))]
+            return re.findall(r'u"([^"]*)"', block)
+
+        labels = literals("static const uint16_t labels[32u]",
+                          "static const uint16_t *ext_feature_help")
+        helps = literals("static const uint16_t help[32u]",
+                         "void fx_z63_menu_text")
+        main_help = literals("static const uint16_t main_help[8u]",
+                             "uint32_t hid =")
+        self.assertTrue(labels and helps and main_help)
+        self.assertTrue(all(len(text) < 16 for text in labels))
+        self.assertTrue(all(len(text) < 32 for text in helps + main_help))
+
+        rows = labels + [text + suffix for text in labels
+                         for suffix in (": 关闭", ": 關閉")]
+        checked = rows + helps + main_help
+
+        hif = Path(os.environ.get(
+            "FENESTRA_Z63_R5_HIF",
+            ROOT / "build" / "c201-integrated" / "card" / "FENESTRA" / "FONTS" / "ZH_CN.HIF",
+        ))
+        if hif.is_file():
+            from check_zh_ui import hif_codepoints
+            cmap = hif_codepoints(hif.read_bytes())
+            missing = sorted({ch for text in checked for ch in text
+                              if ord(ch) >= 0x80 and ord(ch) not in cmap})
+            self.assertEqual(missing, [],
+                             f"Round 5 HIF missing menu UX glyphs: {''.join(missing)}")
+
+        from check_z63_wav_shutter_font import advances, find_ttf, MAX_LABEL_PX
+        ttf = find_ttf()
+        if ttf is None:
+            self.skipTest("MiSans TTF not found; set FENESTRA_MISANS_TTF")
+        missing, widths = advances(ttf, checked)
+        self.assertEqual(missing, [])
+        over = [(text, pixels) for text, _units, pixels in widths
+                if pixels > MAX_LABEL_PX]
+        self.assertEqual(over, [], f"menu UX text exceeds {MAX_LABEL_PX}px: {over}")
 
 
 if __name__ == "__main__":

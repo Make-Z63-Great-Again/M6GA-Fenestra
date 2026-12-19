@@ -237,10 +237,8 @@ static int build_pages(FxZ63PixelShiftMenu *menu)
           (uintptr_t)run_merge, FX_Z63_PIXEL_PAGE },
         { FX_Z63_PIXEL_TEXT_STATUS, FX_Z63_PIXEL_GROUP_ROW_BASE + 4u, 0u, 0u,
           (uintptr_t)handled, FX_Z63_PIXEL_PAGE },
-        { FX_Z63_PIXEL_TEXT_BACK, FX_Z63_PIXEL_GROUP_ROW_BASE + 5u, 0u, 0u,
-          (uintptr_t)handled, PIXEL_BACK_HISTORY },
     };
-    FxNativeEntry frame_entries[FX_Z63_PIXEL_MAX_FRAMES + 1u];
+    FxNativeEntry frame_entries[FX_Z63_PIXEL_MAX_FRAMES];
     for (uint32_t i = 0u; i < FX_Z63_PIXEL_MAX_FRAMES; ++i) {
         frame_entries[i].text = FX_Z63_PIXEL_TEXT_FRAME_BASE + i;
         frame_entries[i].row = FX_Z63_PIXEL_FRAME_ROW_BASE + i;
@@ -249,12 +247,6 @@ static int build_pages(FxZ63PixelShiftMenu *menu)
         frame_entries[i].action = k_toggle[i];
         frame_entries[i].next = FX_Z63_PIXEL_FRAMES_PAGE;
     }
-    frame_entries[FX_Z63_PIXEL_MAX_FRAMES].text = FX_Z63_PIXEL_TEXT_BACK;
-    frame_entries[FX_Z63_PIXEL_MAX_FRAMES].row = FX_Z63_PIXEL_FRAME_ROW_BASE + 32u;
-    frame_entries[FX_Z63_PIXEL_MAX_FRAMES].submenu = 0u;
-    frame_entries[FX_Z63_PIXEL_MAX_FRAMES].value = 0u;
-    frame_entries[FX_Z63_PIXEL_MAX_FRAMES].action = (uintptr_t)handled;
-    frame_entries[FX_Z63_PIXEL_MAX_FRAMES].next = PIXEL_BACK_HISTORY;
     if (fx_native_menu_build(&menu->group, &profile, FX_Z63_PIXEL_PAGE,
                              FX_Z63_PIXEL_TEXT_TITLE,
                              group_entries,

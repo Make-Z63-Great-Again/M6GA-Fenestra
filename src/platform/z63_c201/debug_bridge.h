@@ -12,6 +12,7 @@ uint32_t fx_z63_debug_port_request(FxZ63PortState *, const uint8_t *, uint32_t,
 FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                uint64_t, uint64_t *, const FxServiceRequest *,
                                FxServiceReply *);
+int fx_z63_debug_arm(FxZ63PortState *);
 void fx_z63_debug_revoke(FxZ63PortState *);
 void fx_z63_debug_shutdown(FxZ63PortState *);
 #endif

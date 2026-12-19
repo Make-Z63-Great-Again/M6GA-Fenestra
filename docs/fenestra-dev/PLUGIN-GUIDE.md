@@ -12,11 +12,11 @@
 
 从 `examples/hello/module.c` 开始；它展示 `fenestra_module_entry()`、`FxSdkClient`、PAGE/ACTION 和输入事件（`examples/hello/module.c:1-36`）。模块入口会被反复调用，禁止把状态放在栈上并在返回后保留指针；用静态状态、卡文件或显式分配，并按 `FX_BUSY`/`FX_EMPTY` 重试（`docs/module-development.md:19-43`）。
 
-纯 EL0、使用命名服务的插件在当前树用 `--portable` 编译。`host/build_sdk_module.py:83` 的 `--target` 列表不包含 `z63-c201`，不要伪造 `z63-c202` 身份；目标锁定包需要先给 C2.01 注册 profile，或在独立构建流程中用 C2.01 SHA-256 `236bbd...` 作为 `module_identity`。可复用的 C2.01 provider 绑定在 `src/platform/z63_c201/sdk.c:173-196`，例如 `z63.video.controls`、`z63.nraw.tier`、`z63.c201.assets`、`z63.photo.color`、`z63.record.session`。
+纯 EL0、使用命名服务的插件在当前树用 `--portable` 编译。`host/build_sdk_module.py:83` 的 `--target` 列表不包含 `z63-c201`，不要伪造 `z63-c202` 身份；目标锁定包需要先给 C2.01 注册 profile，或在独立构建流程中用 C2.01 整机 SHA-256（`<stock-image-sha256>`，本地提供）作为 `module_identity`。可复用的 C2.01 provider 绑定在 `src/platform/z63_c201/sdk.c:173-196`，例如 `z63.video.controls`、`z63.nraw.tier`、`z63.c201.assets`、`z63.photo.color`、`z63.record.session`。
 
 ```powershell
-$py = '<local-path>'
-$env:PATH = '<local-path>;<local-path>;' + $env:PATH
+$py = '<python>'
+$env:PATH = '<toolchain-bin>;<python-dir>;' + $env:PATH
 
 & $py -B fenestra.py module .\examples\hello\module.c `
   --id hello --portable --output-dir build\hello-z63 --overwrite
@@ -28,12 +28,12 @@ $env:PATH = '<local-path>;<local-path>;' + $env:PATH
 
 当功能需要用户修改参数时，先在对应 Nikon 原生页面确定落点，再新增 Port 侧原生菜单路由。流程如下：
 
-1. 记录目标页面的 `page id`、descriptor、rows、events、导航表、终止事件和 enter/select 事件；用 C2.01 EG 的原始字节/哈希核对，参考 `src/platform/z63_c201/menu.c:109-140` 和 `<local-path>`。C2.01 既有页面/文本/导航门禁是 `0x403edb18`、`0x40339f30`、`0x403c0464`（见地址表与 `host/build_z63_card_port.py:28-32`）。
+1. 记录目标页面的 `page id`、descriptor、rows、events、导航表、终止事件和 enter/select 事件；用 C2.01 EG 的原始字节/哈希核对，参考 `src/platform/z63_c201/menu.c:109-140` 和 `<local-root>\out\fenestra-c201-takeover\work\agents\menu-analysis.md:81-130`。C2.01 既有页面/文本/导航门禁是 `0x403edb18`、`0x40339f30`、`0x403c0464`（见地址表与 `host/build_z63_card_port.py:28-32`）。
 2. 用 `fx_native_menu_build()` 构造复制页，用 `fx_native_menu_link()` 把新行接入现有导航；保留 Back、Menu、滚动和条件事件，只替换四个 enter 动作（`include/fenestra_native_menu.h:37-52`，`src/native_menu.c:5-97`）。不要原地改 stock 数组，也不要把子页已经改写的 handlers 再当源表。
 3. 在 Port 中为页面 getter、文本 getter、导航或动作回调增加路由；每个新增 site 都要在 `host/build_z63_card_port.py` 或 C2.01 profile 中固定 `address + length + SHA-256/原字节`，构建时 fail closed。新增参数的控制 ID、父子关系、revision 和回调所有权要稳定，避免误触旧控件。
 4. Fenestra 页面只保留管理入口（状态、Enable/禁用、Reset/Back）。参数行调用你的 provider，并由你的模块保存/恢复 stock 值；不要创建第二个重复的参数菜单。
 
-改完菜单后至少验证：Fenestra 行数/顺序、进入目标原生菜单的 page identity、select/back/scroll 事件、控制值和复现性；QEMU 没有扫描输出像素，菜单可见性用已发布 descriptor 的 count/row/control 数量和 UI 事件回执证明（`<local-path>`）。
+改完菜单后至少验证：Fenestra 行数/顺序、进入目标原生菜单的 page identity、select/back/scroll 事件、控制值和复现性；QEMU 没有扫描输出像素，菜单可见性用已发布 descriptor 的 count/row/control 数量和 UI 事件回执证明（`<local-root>\out\fenestra-v1-next\ALL-WLM-QEMU-BOARD.md:16-19`）。
 
 ## 3. 中文字库与文案
 
@@ -44,7 +44,7 @@ $env:PATH = '<local-path>;<local-path>;' + $env:PATH
 ## 4. 编译 Core、Loader、Port 与检查包
 
 ```powershell
-$eg = '<local-path><stock-image.bin>'
+$eg = '<local-root>\out\fenestra-c201-followup\known-control-c201\<stock-image.bin>'
 
 & $py -B fenestra.py card-loader --target z63-c201 --firmware $eg --output build\loader-z63 --overwrite
 & $py -B fenestra.py card-core --output build\core-z63 --overwrite
@@ -75,14 +75,14 @@ $env:Z63_STOCK_EG_201 = $eg
 
 ## 6. QEMU 验证流程
 
-本轮文档任务不启动 QEMU；需要运行时，每次只允许一个 QEMU 实例，并在启动前确认没有遗留实例。**不要使用 QEMU gdbstub**（`-s`/`-gdb`）；C2.01 交接记录说明 TCG 多核下 gdbstub 不可靠，使用 QMP 的 `x/` 内存读取，单次读并按返回格式复核（`<local-path>`）。
+本轮文档任务不启动 QEMU；需要运行时，每次只允许一个 QEMU 实例，并在启动前确认没有遗留实例。**不要使用 QEMU gdbstub**（`-s`/`-gdb`）；C2.01 交接记录说明 TCG 多核下 gdbstub 不可靠，使用 QMP 的 `x/` 内存读取，单次读并按返回格式复核（`<local-root>\ext\fenestra-takeover-20261217\Z63-Fenestra-Takeover-2026-12-17\00-handoff\HANDOFF.md:97-99`）。
 
 建议按以下顺序收集一份可复现证据：
 
 1. 固定并记录 `BOOT.BIN`、`P_236BBD.BIN`、`.wlm`、字体文件和卡配置的 SHA-256。
 2. 启动后从控制页读取 `phase=4`、`gate READY`、`core_stage=8`、`core_result=0`；再确认 worker 入口、UI descriptor/control 数量、provider 读回和事件注入结果。
 3. 若涉及持久配置，做 Boot 1 注入 + Boot 2 冷启动；C2.01 本分支没有 virtual NVM，持久化必须来自插件卡文件或明确的启动配置路径。
-4. 把 QEMU 注入、模拟输入和硬件结果分开记录。QEMU 无扫描像素，不能证明真实显示/字体像素；模拟 NV12、EVR 或 gyro 输入不能证明真实传感器、录像或机身硬件行为（`<local-path>`）。
+4. 把 QEMU 注入、模拟输入和硬件结果分开记录。QEMU 无扫描像素，不能证明真实显示/字体像素；模拟 NV12、EVR 或 gyro 输入不能证明真实传感器、录像或机身硬件行为（`<local-root>\out\fenestra-v1-next\ALL-WLM-QEMU-BOARD.md:48-62`）。
 
 ## 7. 真机安全红线
 

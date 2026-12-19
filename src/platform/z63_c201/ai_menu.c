@@ -481,10 +481,6 @@ static int model_refresh(FxZ63AiMenu *menu)
         text[count] = FX_Z63_AI_TEXT_OPT;
         action[count++] = (uintptr_t)pick_optimized_or_v2;
     }
-    uint32_t back_row = count;
-    text[count] = FX_Z63_AI_TEXT_BACK;
-    action[count++] = (uintptr_t)action_handled;
-
     memset(dst->rows, 0, sizeof(dst->rows));
     memset(dst->events, 0, sizeof(dst->events));
     for (uint32_t i = 0u; i < count; ++i) {
@@ -494,8 +490,7 @@ static int model_refresh(FxZ63AiMenu *menu)
         dst->rows[i].word[4] = (dst->rows[i].word[4] & ~UINT32_C(0x225d)) | UINT32_C(0);
         dst->rows[i].word[5] = 0xffffu;
         dst->rows[i].word[6] = FX_Z63_AI_ROW_BASE + i;
-        uint64_t next = i == back_row ? (uint64_t)AF_BACK_HISTORY
-                                      : (uint64_t)AF_STAY;
+        uint64_t next = (uint64_t)AF_STAY;
         if (!make_custom_handlers(dst->handlers[i], menu->nav_template,
                                   menu->nav_count, action[i], next,
                                   (uint64_t)AF_BACK_HISTORY))

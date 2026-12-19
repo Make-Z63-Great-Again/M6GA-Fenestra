@@ -4,5 +4,13 @@
   "firmware_included": false,
   "keys_included": false,
   "generated_private_outputs_included": false,
-  "additional_permission": "EXCEPTIONS.md"
+  "additional_permission": "EXCEPTIONS.md",
+  "source_branch": "J-X-C-Z/w1-owner-decisions",
+  "source_commit": "0b6c4a9bbc845b2ecbd75943701cbe761f0c74a2",
+  "merged_source_commits": [
+    {
+      "branch": "J-X-C-Z/devtools-cardio-20261219",
+      "commit": "37f5d30422b18dbaa1feaaeab8c57903643dba6e"
+    }
+  ]
 }

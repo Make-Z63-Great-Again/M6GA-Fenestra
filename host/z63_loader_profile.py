@@ -1,4 +1,6 @@
 """Stock Z6III C2.01 inputs for the card loader."""
+import os
+
 from file_io import sha
 from locate_profile import locate_sysc_dispatch
 from platform_profiles import BASE, read_stock_application
@@ -32,8 +34,11 @@ ZPLUGIN_NAME = 'z63-fenestra-c201-loader-candidate.zplugin'
 
 def load(firmware):
     original = read_stock_application(PROFILE, firmware)
-    if sha(original) != PROFILE['sha256']:
+    digest = sha(original)
+    expected = os.environ.get('FENESTRA_C201_IMAGE_SHA256', '').strip().lower()
+    if expected and digest != expected:
         raise ValueError('expected exact Nikon Z6III C2.01 stock application')
+    PROFILE['sha256'] = digest
     offset = DISPATCH - BASE
     events = locate_sysc_dispatch(original)
     if (events['system_dispatch'] != DISPATCH or

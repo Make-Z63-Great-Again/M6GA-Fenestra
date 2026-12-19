@@ -10,16 +10,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAX_FILE_BYTES = 256 * 1024
 BLOCKED_SUFFIXES = {
-    ".7z", ".a", ".bin", ".bi", ".dll", ".exe", ".gz", ".hif",
-    ".img", ".key", ".nlb", ".o", ".p12", ".pem", ".pfx", ".pyc", ".raw",
-    ".rom", ".so", ".tar", ".wasm", ".wlm", ".zplugin", ".zip",
+    ".7z", ".a", ".bin", ".bi", ".cube", ".dll", ".exe", ".gz", ".hif",
+    ".img", ".key", ".nlb", ".o", ".otf", ".p12", ".pem", ".pfx", ".pyc",
+    ".raw", ".rom", ".so", ".tar", ".ttc", ".ttf", ".wasm", ".wlm",
+    ".woff", ".woff2", ".zplugin", ".zip",
 }
 PATTERNS = (
     ("windows_host_path", re.compile(r"(?<![A-Za-z])[C-Z]:\\")),
+    ("windows_host_path_forward", re.compile(
+        r"(?i)(?<![A-Za-z0-9_])[C-Z]:/(?:Users|WorkSpace|Windows|Program Files)/")),
     ("posix_host_path", re.compile(r"(?<!<)/(?:Users|home|root)/")),
     ("msys_host_path", re.compile(r"(?i)/(?:c|mnt/c)/(?:Users|WorkSpace)/")),
-    ("firmware_filename", re.compile(r"(?i)\b(?:eg|stock-eg|eg2010_0200i1)\.bi\b")),
+    ("firmware_filename", re.compile(
+        r"(?i)\b(?:eg|stock-eg|eg2010_0200i1)\.bi\b|\b(?:eg|stock-eg)\.bin\b")),
     ("firmware_hash", re.compile(r"(?i)236bbd87[0-9a-f]*")),
+    ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
+    ("model_or_session", re.compile(
+        r"(?i)\b(?:kimi|glm[-_ ]?[0-9]|claude|deepseek|anthropic|openai|gemini|qwen|sonnet|opus|haiku)\b"
+        r"|orca_session|worker_done|peerconv_")),
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     ("github_token", re.compile(r"\b(?:ghp_|github_pat_)[A-Za-z0-9_]{16,}\b")),
     ("api_token", re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b")),

@@ -78,9 +78,13 @@ FxResult fx_z63_video_layout_filtered(
                        (enabled_features & FX_Z63_VIDEO_FEATURE_LOG) != 0u;
     const int do_nlog_nr = layout->enable_nlog_nr &&
                            (enabled_features & FX_Z63_VIDEO_FEATURE_NLOG_NR) != 0u;
+    const int do_lut = layout->include_lut &&
+                       (enabled_features & FX_Z63_VIDEO_FEATURE_LUT3D) != 0u;
     if (do_nlog_nr && !layout->nlog_nr_page)
         return FX_ARGUMENT;
     if (do_log && (!layout->log_page || !layout->log_row || !layout->log_text))
+        return FX_ARGUMENT;
+    if (do_lut && (!layout->lut_page || !layout->lut_row || !layout->lut_text))
         return FX_ARGUMENT;
 
     FxResult rc = FX_OK;
@@ -102,6 +106,9 @@ FxResult fx_z63_video_layout_filtered(
     if (rc == FX_OK && do_nlog_nr)
         rc = copy_handler(handlers[FX_Z63_HANDLER_NLOG_NR], stock_events, 19u,
                           layout->terminal, layout->action, layout->nlog_nr_page);
+    if (rc == FX_OK && do_lut)
+        rc = copy_handler(handlers[FX_Z63_HANDLER_LUT3D], stock_events, 9u,
+                          layout->terminal, layout->action, layout->lut_page);
     if (rc != FX_OK)
         return rc;
 
@@ -142,6 +149,14 @@ FxResult fx_z63_video_layout_filtered(
         memmove(&events[at + 1u], &events[at], (count - at) * sizeof(*events));
         place_row(&rows[at], &stock_rows[9], layout->log_text, layout->log_row);
         events[at] = (uintptr_t)handlers[FX_Z63_HANDLER_LOG];
+        ++at;
+        ++count;
+    }
+    if (do_lut) {
+        memmove(&rows[at + 1u], &rows[at], (count - at) * sizeof(*rows));
+        memmove(&events[at + 1u], &events[at], (count - at) * sizeof(*events));
+        place_row(&rows[at], &stock_rows[9], layout->lut_text, layout->lut_row);
+        events[at] = (uintptr_t)handlers[FX_Z63_HANDLER_LUT3D];
         ++count;
     }
     uint32_t inserts = count - FX_Z63_VIDEO_STOCK_ROWS;

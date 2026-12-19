@@ -39,21 +39,19 @@ extern int fx_test_z63_photo_preimage_ok;
 #define photo_preimage_ok() (fx_test_z63_photo_preimage_ok != 0)
 #endif
 
-static int valid_area(uint32_t area) {
-    return area == FX_Z63_PHOTO_AREA_FX || area == FX_Z63_PHOTO_AREA_DX ||
-        area == FX_Z63_PHOTO_AREA_43 || area == FX_Z63_PHOTO_AREA_239 ||
-        area == FX_Z63_PHOTO_AREA_169 || area == FX_Z63_PHOTO_AREA_6524 ||
-        area == FX_Z63_PHOTO_AREA_11;
-}
-
 static int stock_area(uint32_t area) {
     return area == FX_Z63_PHOTO_AREA_FX || area == FX_Z63_PHOTO_AREA_DX ||
         area == FX_Z63_PHOTO_AREA_169 || area == FX_Z63_PHOTO_AREA_11;
 }
 
-static int custom_area(uint32_t area) {
+static int retired_area(uint32_t area) {
     return area == FX_Z63_PHOTO_AREA_43 || area == FX_Z63_PHOTO_AREA_239 ||
         area == FX_Z63_PHOTO_AREA_6524;
+}
+
+static uint32_t stored_stock(FxZ63PhotoTools *photo) {
+    uint32_t stock = atomic_load_explicit(&photo->stock_area, memory_order_acquire);
+    return stock_area(stock) ? stock : FX_Z63_PHOTO_AREA_FX;
 }
 
 static int photo_take(FxZ63PhotoTools *photo) {
@@ -103,7 +101,7 @@ int fx_z63_photo_tools_raw_uncropped(const FxZ63PortState *port) {
 uint32_t fx_z63_photo_tools_image_area(const FxZ63PortState *port) {
     if (!port || !photo_admitted(port)) return FX_Z63_PHOTO_AREA_FX;
     uint32_t area = atomic_load_explicit(&port->photo.image_area, memory_order_acquire);
-    return valid_area(area) ? area : FX_Z63_PHOTO_AREA_FX;
+    return stock_area(area) ? area : FX_Z63_PHOTO_AREA_FX;
 }
 
 static int ordinary_photo_mode(void) {
@@ -119,21 +117,32 @@ static int photo_selectable(FxZ63PortState *port) {
 }
 
 static void sync_state(FxZ63PhotoTools *photo, uint32_t area) {
+    if (!stock_area(area)) area = stored_stock(photo);
     atomic_store_explicit(&photo->image_area, area, memory_order_release);
-    atomic_store_explicit(&photo->selected_custom,
-                          custom_area(area) ? 1u : 0u, memory_order_release);
-    if (stock_area(area))
-        atomic_store_explicit(&photo->stock_area, area, memory_order_release);
-    else if (!valid_area(atomic_load_explicit(&photo->stock_area, memory_order_acquire)))
-        atomic_store_explicit(&photo->stock_area, FX_Z63_PHOTO_AREA_FX, memory_order_release);
+    atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
+    atomic_store_explicit(&photo->stock_area, area, memory_order_release);
+}
+
+static FxResult write_stock_only(uint32_t stock) {
+    if (!stock_area(stock)) stock = FX_Z63_PHOTO_AREA_FX;
+    if (fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_IMAGE_AREA, stock) == 1u &&
+        fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA) == stock)
+        return FX_OK;
+    return FX_INTEGRITY;
 }
 
 void fx_z63_photo_tools_arm(FxZ63PortState *port) {
     if (!port) return;
     FxZ63PhotoTools *photo = &port->photo;
     if (!photo_take(photo)) return;
-    uint32_t area = atomic_load_explicit(&photo->image_area, memory_order_acquire);
-    if (!valid_area(area)) area = FX_Z63_PHOTO_AREA_FX;
+    uint32_t area = stored_stock(photo);
+    if (photo_preimage_ok()) {
+        uint32_t persisted = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
+        if (stock_area(persisted))
+            area = persisted;
+        else
+            (void)write_stock_only(area);
+    }
     atomic_store_explicit(&photo->sdr_heif, 0u, memory_order_release);
     atomic_store_explicit(&photo->raw_uncropped, 0u, memory_order_release);
     sync_state(photo, area);
@@ -173,22 +182,18 @@ FxResult fx_z63_photo_tools_rollback(FxZ63PortState *port) {
     FxZ63PhotoTools *photo = &port->photo;
     if (!photo_take(photo)) return FX_BUSY;
     uint32_t current = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-    uint32_t stock = atomic_load_explicit(&photo->stock_area, memory_order_acquire);
-    if (!stock_area(stock)) stock = FX_Z63_PHOTO_AREA_FX;
+    uint32_t stock = stored_stock(photo);
     FxResult result = FX_OK;
-    if (custom_area(current) || atomic_load_explicit(&photo->selected_custom, memory_order_acquire)) {
-        if (current != stock)
-            result = write_verify_area(current, stock);
-    } else if (stock_area(current)) {
+    if (!stock_area(current)) {
+        result = write_stock_only(stock);
+    } else {
         stock = current;
     }
     atomic_store_explicit(&photo->sdr_heif, 0u, memory_order_release);
     atomic_store_explicit(&photo->raw_uncropped, 0u, memory_order_release);
     atomic_store_explicit(&photo->stock_area, stock, memory_order_release);
-    atomic_store_explicit(&photo->image_area, result == FX_OK ? stock : current, memory_order_release);
-    atomic_store_explicit(&photo->selected_custom,
-                          result == FX_OK ? 0u : (uint32_t)custom_area(current),
-                          memory_order_release);
+    atomic_store_explicit(&photo->image_area, stock, memory_order_release);
+    atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
     photo_give(photo);
     return result;
 }
@@ -216,25 +221,20 @@ FxResult fx_z63_photo_tools_select_sdr(FxZ63PortState *port, int heif) {
 }
 
 FxResult fx_z63_photo_tools_select_area(FxZ63PortState *port, uint32_t area) {
-    if (!port || !valid_area(area)) return FX_ARGUMENT;
-    if (!photo_common_selectable(port) ||
-        (!stock_area(area) && !ordinary_photo_mode()))
-        return FX_CAPABILITY;
+    if (!port) return FX_ARGUMENT;
+    if (retired_area(area)) return FX_CAPABILITY;
+    if (!stock_area(area)) return FX_ARGUMENT;
+    if (!photo_common_selectable(port)) return FX_CAPABILITY;
     FxZ63PhotoTools *photo = &port->photo;
     if (!photo_take(photo)) return FX_BUSY;
     uint32_t current = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-    uint32_t stock = atomic_load_explicit(&photo->stock_area, memory_order_acquire);
-    if (!valid_area(current)) current = FX_Z63_PHOTO_AREA_FX;
-    if (!stock_area(stock)) stock = FX_Z63_PHOTO_AREA_FX;
-    if (custom_area(area) && stock_area(current)) stock = current;
-    if (stock_area(area)) stock = area;
+    uint32_t expected = stock_area(current) ? current : FX_Z63_PHOTO_AREA_FX;
     FxResult result = FX_OK;
-    if (current != area) result = write_verify_area(current, area);
+    if (current != area) result = write_verify_area(expected, area);
     if (result == FX_OK) {
-        atomic_store_explicit(&photo->stock_area, stock, memory_order_release);
+        atomic_store_explicit(&photo->stock_area, area, memory_order_release);
         atomic_store_explicit(&photo->image_area, area, memory_order_release);
-        atomic_store_explicit(&photo->selected_custom,
-                              custom_area(area) ? 1u : 0u, memory_order_release);
+        atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
     }
     photo_give(photo);
     return result;
@@ -254,11 +254,15 @@ FxResult fx_z63_photo_tools_toggle_raw(FxZ63PortState *port) {
 int fx_z63_photo_tools_sync_area(FxZ63PortState *port, uint32_t *area) {
     if (!port || !area || !photo_preimage_ok()) return 0;
     uint32_t value = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-    if (!valid_area(value)) return 0;
     FxZ63PhotoTools *photo = &port->photo;
     if (!photo_take(photo)) return 0;
+    FxResult result = FX_OK;
+    if (!stock_area(value)) {
+        value = stored_stock(photo);
+        result = write_stock_only(value);
+    }
     sync_state(photo, value);
     photo_give(photo);
     *area = value;
-    return 1;
+    return result == FX_OK ? 1 : 0;
 }

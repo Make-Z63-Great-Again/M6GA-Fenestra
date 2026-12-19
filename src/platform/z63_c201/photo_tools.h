@@ -8,7 +8,7 @@
 #define FX_Z63_PHOTO_TOOLS_FEATURE "photo_tools"
 
 /* C2.01 DSID keys, independently checked in the stock menu callbacks:
- *   0x07000501 ImageFrame  (0 FX, 1 DX, 2 5:4 slot, 4 16:9, 8 1:1)
+ *   0x07000501 ImageFrame  (0 FX, 1 DX, 4 16:9, 8 1:1; 2/3/6 fail-closed)
  *   0x07000593 ToneMode    (0 SDR, 1 HLG)
  * The Stock release-mode reader in sdk.c already uses 0x2026. */
 #define FX_Z63_PHOTO_KEY_IMAGE_AREA UINT32_C(0x07000501)
@@ -18,10 +18,10 @@
 enum {
     FX_Z63_PHOTO_AREA_FX = 0u,
     FX_Z63_PHOTO_AREA_DX = 1u,
-    FX_Z63_PHOTO_AREA_43 = 2u,
-    FX_Z63_PHOTO_AREA_239 = 3u,
+    FX_Z63_PHOTO_AREA_43 = 2u,    /* retired: never written */
+    FX_Z63_PHOTO_AREA_239 = 3u,   /* retired: never written */
     FX_Z63_PHOTO_AREA_169 = 4u,
-    FX_Z63_PHOTO_AREA_6524 = 6u,
+    FX_Z63_PHOTO_AREA_6524 = 6u,  /* retired: never written */
     FX_Z63_PHOTO_AREA_11 = 8u,
 };
 

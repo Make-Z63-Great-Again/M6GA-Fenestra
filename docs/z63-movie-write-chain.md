@@ -1,6 +1,6 @@
 # C2.01 卡槽写盘链与录像落卡断点
 
-静态反汇编对象：原版 C2.01 EG `<stock-image.bin>`，SHA-256 `<stock-image-sha256>…9fe87`，88,830,365 B，文件偏移 = VA − `0x40160000`。
+静态反汇编对象：原版 C2.01 EG `<stock-image.bin>`，SHA-256 `<stock-image-sha256>`，88,830,365 B，文件偏移 = VA − `0x40160000`。
 工具：`tools/z63dis/z63dis.py`（capstone；`movk_refs_to` 是为本镜像补的 MOVZ+MOVK 绝对地址扫描，ADRP 扫描在这个 BSS 上零命中）。
 本轮没有起 QEMU、没有真机、没有刷写；"QEMU 边界"一节引自模型源自述与既有 qemu.log。
 

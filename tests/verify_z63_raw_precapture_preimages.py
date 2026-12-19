@@ -52,6 +52,14 @@ def main():
                             site) != target):
                     errors.append(f"{name}: unexpected BL at {site:#x}")
             for name, site, _word, _resume in preimages.ENTRY_SITES:
+                if name in ("pc.tier", "pc.star"):
+                    items = disasm(site, 20)
+                    if ([item.mnemonic for item in items] !=
+                            ["sub", "cmp", "ccmp", "ldr", "csel"] or
+                            struct.unpack_from(
+                                "<I", original, preimages.offset(site))[0] != _word):
+                        errors.append(f"{name}: HSFC quality selector changed")
+                    continue
                 items = disasm(site, 4)
                 if (not items or items[0].mnemonic != "str" or
                         items[0].op_str != "x30, [sp, #-0x20]!"):

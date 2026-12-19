@@ -13,6 +13,10 @@
 
 int fx_z63_pc_selection(uint32_t release, uint32_t quality,
                         uint32_t compression, uint32_t *frame_mode);
+/* The stock C15/C30 quality callbacks otherwise discard the RAW+JPEG tier
+ * and star inputs. Read their saved setting shadow while they hold the
+ * property lock. */
+int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow);
 uint32_t fx_z63_pc_hsfc(void);
 /* Pure quality-combination state machine mirroring the stock effective
  * value callback at 0x40ec1dbc: an active HSFC forces combination 3,

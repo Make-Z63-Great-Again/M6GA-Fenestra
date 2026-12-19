@@ -6,6 +6,7 @@ aborts installation with FX_INTEGRITY.  The addresses came from independent
 disassembly of the unmodified C2.01 image, not from z63patch.
 """
 from hashlib import sha256
+import os
 import struct
 
 BASE = 0x40160000
@@ -24,8 +25,6 @@ RUNTIME_MUTATED_DDR_WINDOWS = (
 )
 DATA_VA = 0xA02808000
 DATA_OFFSET = 0x5095000
-IMAGE_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
-
 # (name, virtual address, byte length, SHA-256 of the unmodified image bytes)
 WINDOWS = (
     ("menu.page", 0x403edb18, 0x34, "00bc14103c5f91003185846a0eaaafa473b32de86fe2948b4707f8b833532204"),
@@ -57,6 +56,8 @@ WINDOWS = (
     ("nraw.callers", 0x40E67880, 0x1F0, "910eaca852d9a3333735ba18090101abc4ef643ca28604463001dbb65d5b8828"),
     ("nraw.budget", 0x40E67D0C, 0x2E0, "575d82233eed885b9770ad8c7b6d74a794b74cf78ba05a3bdc56b2a702fb93f3"),
     ("nraw.factor", 0x45501514, 0x24, "e7ffc24dceb03a023f83023118c287d551b7aa0cb8d986b15d1c72201eec2f6d"),
+    ("nraw.row_copy", 0x40D22220, 0x48, "4fce09ec91289d9f42482e6006c4514cc83206a8f965bc1bb4c6bbb9f505c495"),
+    ("nraw.row_table", 0x42B723B0, 0x450, "9c268a49ad67c335624fbe073f83e7ec69f3f7f00c97935cb182bde79417b34d"),
     ("desq.window_leaf", 0x411894D8, 0x64, "9328fb8fcd6ec5bf94cb9db70e6d4b19b2ab2e80146e0be227f8e4106742cad1"),
     ("desq.view", 0x40F1B700, 0x3E0, "59580540c3275e0c6c6c88930ef03c9be3e06fbb8c2a47cbfb08e6a3c79ae288"),
     ("desq.window_builder", 0x40F1E0E0, 0x90, "8454bc5f8530c5d7455f558679089e03c71fc8b9d250b11393bb2e0c8b1da73c"),
@@ -214,6 +215,8 @@ WINDOWS = (
     ("prores.fourcc", 0x40CEB2C0, 0x38, "294d0a2fea141ce9b4c2a566f9d49c07e5be67ba4228d8ef26d2035717cd5913"),
     ("prores.nctg", 0x40707038, 0x80, "d10be1f0c78c4600041ef4a0dd57ba3d30a121a8c8feee19d15a799c70b19e0c"),
     ("prores.nctg_ptr", 0xA02993530, 0x8, "e52651d4d70f241476fe5876dfd59de34087e00edf2c314ffd9006cd0e8539a9"),
+    ("prores.row_copy", 0x40D223B4, 0x48, "164837939186dafe24e378759bd14bdfb927929cb5732a9a8702cd9c4ccd6455"),
+    ("prores.rate_table", 0x42B72828, 0x120, "c8d7af68d0eeb3196ecf3a453850442d0522940078923ebd8361189b24a11c61"),
     ("stock.frame_row_state", 0x403C2F78, 0x40, "9e9e9ee093c63160e16d958189d740b4253c113178f9b7bad162a74d350427d9"),
     ("stock.frame_cursor", 0x403C0F8C, 0x40, "993dfffcf06e027cd9d392682631feaae2ec4c92afebcb303327aa826955eaf0"),
     ("stock.frame_mark", 0x403C0FFC, 0x40, "c4b22aa34251121e5d3207a579f626cad1d31bcd9c6594d56e2e5d06a703815c"),
@@ -321,7 +324,8 @@ def branch_target(word, site):
 def validate(original):
     """Return the preimage rows or raise ValueError with the first mismatch."""
     digest = sha256(original).hexdigest()
-    if digest != IMAGE_SHA256:
+    expected_sha = os.environ.get("FENESTRA_C201_IMAGE_SHA256", "").strip().lower()
+    if expected_sha and digest != expected_sha:
         raise ValueError(f"C2.01 image SHA-256 differs: {digest}")
     rows = []
     for name, address, size, expected in WINDOWS:

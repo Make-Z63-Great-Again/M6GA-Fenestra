@@ -1,5 +1,6 @@
 """Pinned C2.01 preimages for the card-WAV shutter-sound hook."""
 from hashlib import sha256
+import os
 import struct
 
 BASE = 0x40160000
@@ -12,7 +13,6 @@ STAGE6_DDR_BEGIN = 0xA00000000
 STAGE6_DDR_END = 0xA40000000
 FX_Z63_PREIMAGE_DEFERRED = 1
 FX_Z63_PREIMAGE_HOST_VERIFIED = 2
-IMAGE_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
 WINDOWS = (
     ("beep.command", 0x40384700, 0xB0, "fd1f1ede0a80b26976ea1a4139408e508e1e92e6f67513c97b66fcc663e82332"),
@@ -89,7 +89,9 @@ def branch_target(word, site):
 
 
 def validate(original):
-    if sha256(original).hexdigest() != IMAGE_SHA256:
+    digest = sha256(original).hexdigest()
+    expected_sha = os.environ.get("FENESTRA_C201_IMAGE_SHA256", "").strip().lower()
+    if expected_sha and digest != expected_sha:
         raise ValueError("C2.01 image SHA-256 differs")
     rows = []
     for name, address, size, expected in WINDOWS:

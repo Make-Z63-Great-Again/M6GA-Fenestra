@@ -9,4 +9,4 @@
 | 模型与显示 | YCX81 模型 `ba7270a`、fw-E `4448831`、fw-G `9060683`、方向 `e1150e8`、监看 `2e05b9d` | 高 | 资源读取与退出，实际识别及机背显示上机 |
 | 颜色与陀螺仪 | fw-F `d4ea79d`、fw-H `1c4c5a8`、Fenestra C2.01 `91a3873`、NP3 `a9329ab`、Z-Firmware-Analysis | 很高 | 选槽、事件及侧车回放，色彩、实录和实际传感器采样上机 |
 
-先对齐 C2.01 Loader、FNB3、Port 和 SDK，再接入原厂服务。最多四个功能子会话。逐项记录来源、版本、许可和实际验收层。z63patch 的 AGPL/GPL 与 Fenestra 的 CC BY-NC-SA 都按其许可约束处理。模型权重、字体与原厂材料由使用者在本地准备并核验。 [来源与发行边界](<local-path>)
+先对齐 C2.01 Loader、FNB3、Port 和 SDK，再接入原厂服务。最多四个功能子会话。逐项记录来源、版本、许可和实际验收层。z63patch 的 AGPL/GPL 与 Fenestra 的 CC BY-NC-SA 都按其许可约束处理。模型权重、字体与原厂材料由使用者在本地准备并核验。 [来源与发行边界](<local-root>/z63-sources/SOURCES.md)

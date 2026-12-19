@@ -21,8 +21,12 @@
 #define FX_Z63_DEBUG_FS_CHUNK 512u
 #define FX_Z63_DEBUG_FS_MAX_NAME 48u
 #define FX_Z63_DEBUG_FS_MAX_FILE_BYTES (16u * 1024u * 1024u)
+#define FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES (64u * 1024u * 1024u)
+#define FX_Z63_DEBUG_FS_LIST_PAGE 8u
+#define FX_Z63_DEBUG_FS_PATH_MAX 128u
 #define FX_Z63_DEBUG_MAX_REQ_PAYLOAD FX_Z63_DEBUG_FS_CHUNK
 #define FX_Z63_DEBUG_GATE_MASTER UINT32_MAX
+#define FX_Z63_DEBUG_FEATURE_CARD_WRITE 28u
 #define FX_Z63_DEBUG_GATE_FLAG_ENABLE 1u
 #define FX_Z63_DEBUG_GATE_FLAG_PERSIST 2u
 #define FX_Z63_DEBUG_FLAG_CLEAR_BACKUP 1u
@@ -83,6 +87,11 @@ enum {
     FX_Z63_DEBUG_UI_TAP,
     FX_Z63_DEBUG_UI_GOTO,
     FX_Z63_DEBUG_UI_STATE,
+    FX_Z63_DEBUG_FS_LIST,
+    FX_Z63_DEBUG_FS_DELETE,
+    FX_Z63_DEBUG_FS_BACKUPS,
+    FX_Z63_DEBUG_FS_ROLLBACK,
+    FX_Z63_DEBUG_FS_AUDIT,
 };
 enum {
     FX_Z63_DEBUG_OK = 0u,
@@ -94,6 +103,10 @@ enum {
     FX_Z63_DEBUG_BOUNDS,
     FX_Z63_DEBUG_STALE,
     FX_Z63_DEBUG_NOT_READY,
+    FX_Z63_DEBUG_NO_SPACE,
+    FX_Z63_DEBUG_LOW_POWER,
+    FX_Z63_DEBUG_ROLLBACK_FAILED,
+    FX_Z63_DEBUG_NOT_FOUND,
 };
 enum {
     FX_Z63_DEBUG_TRIGGER_SELFTEST = 1u,
@@ -225,6 +238,29 @@ typedef struct {
 } FxZ63DebugFsWriteState;
 
 typedef struct {
+    char name[FX_Z63_DEBUG_FS_MAX_NAME];
+    uint64_t size;
+    uint32_t flags, reserved;
+} FxZ63DebugFsListEntry;
+_Static_assert(sizeof(FxZ63DebugFsListEntry) == 64u, "Z63 debug fs list entry ABI");
+
+typedef struct {
+    char target[FX_Z63_DEBUG_FS_MAX_NAME];
+    uint32_t sequence, flags;
+    uint64_t size;
+} FxZ63DebugBackupRecord;
+_Static_assert(sizeof(FxZ63DebugBackupRecord) == 64u, "Z63 debug backup record ABI");
+
+typedef struct {
+    uint32_t active, session_id;
+    uint64_t total, received;
+    uint32_t expected_crc32, check_mode;
+    uint8_t expected_sha256[32];
+    char target[FX_Z63_DEBUG_FS_MAX_NAME];
+    char tmp[FX_Z63_DEBUG_FS_PATH_MAX];
+} FxZ63CardFs;
+
+typedef struct {
     uint32_t sequence, time_ms, level, bytes;
     char text[FX_Z63_DEBUG_LOG_BYTES];
 } FxZ63DebugLog;
@@ -236,10 +272,12 @@ typedef struct {
     uint32_t trigger_sequence, trigger_pending, trigger_action;
     uint32_t trigger_completed, trigger_result;
     uint32_t enabled, attached, preimage_ok, menu_ready;
+    uint32_t write_enabled;
     uint32_t config[FX_Z63_DEBUG_CONFIG_SLOTS];
     uint8_t probe[FX_Z63_DEBUG_PROBE_BYTES];
     uint32_t next_fs_session;
     FxZ63DebugFsWriteState fs_write;
+    FxZ63CardFs card_fs;
 } FxZ63DebugState;
 
 typedef struct {
@@ -273,6 +311,14 @@ typedef struct {
                        FxZ63DebugUiTap *out);
     uint32_t (*ui_goto)(void *, uint32_t page_id, FxZ63DebugUiGoto *out);
     uint32_t (*ui_state)(void *, FxZ63DebugUiState *out);
+    uint32_t (*fs_list)(void *, const char *dir, uint32_t cursor, uint32_t limit,
+                        FxZ63DebugFsListEntry *entries, uint32_t *count, uint32_t *total);
+    uint32_t (*fs_delete)(void *, const char *name, FxZ63DebugFlagResult *out);
+    uint32_t (*fs_backups)(void *, const char *filter, uint32_t cursor, uint32_t limit,
+                           FxZ63DebugBackupRecord *entries, uint32_t *count, uint32_t *total);
+    uint32_t (*fs_rollback)(void *, const char *name, FxZ63DebugFsStat *out);
+    uint32_t (*fs_audit_read)(void *, uint64_t offset, uint32_t length, uint8_t *out,
+                              uint32_t *actual, uint64_t *total_bytes);
 } FxZ63DebugBackend;
 
 void fx_z63_debug_init(FxZ63DebugState *);
@@ -281,6 +327,10 @@ void fx_z63_debug_binding_status(const FxZ63DebugState *, FxZ63DebugBindingStatu
 uint32_t fx_z63_debug_queue_trigger(FxZ63DebugState *, uint32_t action);
 uint32_t fx_z63_debug_ack_trigger(FxZ63DebugState *, uint32_t sequence, uint32_t result);
 int fx_z63_debug_fs_valid_name(const char *name, uint32_t length);
+int fx_z63_debug_fs_valid_path(const char *name, uint32_t length, int write);
+int fx_z63_debug_fs_valid_dir(const char *name, uint32_t length, int write);
+int fx_z63_debug_fs_is_backup_path(const char *name);
+int fx_z63_debug_fs_backup_encode(const char *path, char *out, uint32_t capacity);
 uint32_t fx_z63_debug_crc32_update(uint32_t crc, const uint8_t *data, uint32_t bytes);
 uint32_t fx_z63_debug_crc32_final(uint32_t crc);
 uint32_t fx_z63_debug_request(FxZ63DebugState *, const FxZ63DebugBackend *, const uint8_t *input,

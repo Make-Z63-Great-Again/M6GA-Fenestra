@@ -58,6 +58,25 @@ uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value)
     return 0u;
 }
 
+uint64_t fx_test_z63_prores_rate_word(uint32_t row, uint32_t word)
+{
+    static const uint64_t table[12][3] = {
+        {UINT64_C(0x75300bd01500), UINT64_C(0x1000003e9), UINT64_C(0x78000000)},
+        {UINT64_C(0x61a80bd01500), UINT64_C(0x1000003e8), UINT64_C(0x64000000)},
+        {UINT64_C(0x5dc00bd01500), UINT64_C(0x1000003e9), UINT64_C(0x60400000)},
+        {UINT64_C(0xea6008700f00), UINT64_C(0x1000003e9), UINT64_C(0x7a800000)},
+        {UINT64_C(0xc35008700f00), UINT64_C(0x1000003e8), UINT64_C(0x66800000)},
+        {UINT64_C(0x753008700f00), UINT64_C(0x1000003e9), UINT64_C(0x3d400000)},
+        {UINT64_C(0x61a808700f00), UINT64_C(0x1000003e8), UINT64_C(0x33400000)},
+        {UINT64_C(0x5dc008700f00), UINT64_C(0x1000003e9), UINT64_C(0x31600000)},
+        {UINT64_C(0xea6004380780), UINT64_C(0x1000003e9), UINT64_C(0x1ea00000)},
+        {UINT64_C(0xc35004380780), UINT64_C(0x1000003e8), UINT64_C(0x19a00000)},
+        {UINT64_C(0x1d4c004380780), UINT64_C(0x1000003e9), UINT64_C(0x3d400000)},
+        {UINT64_C(0x186a004380780), UINT64_C(0x1000003e8), UINT64_C(0x33400000)},
+    };
+    return row < 12u && word < 3u ? table[row][word] : 0u;
+}
+
 void fx_z63_video_native_monitor(uint32_t active)
 {
     if (active) fx_test_z63_monitor_applied = native_volume;
@@ -441,6 +460,91 @@ int main(void)
     assert(native_type == 2u && host_port.prores_captured == 0u &&
            host_port.prores_writer_ready == 0u && host_port.prores_writer_active == 0u);
 #endif
+
+    /* ProRes remaining-time rows: HQ stays the 1.0 stock baseline, 422/LT/
+     * Proxy scale by 147/102/45 over 220 and round to 0x100000 bps. */
+    setup();
+#if FX_Z63_PRO_RES_WRITER
+    fx_test_z63_prores_nctg_pointer = 0x40707038u;
+    fx_z63_prores_writer_probe(&host_port);
+#endif
+    s = status();
+    assert(set_control(s.revision, Z63_VIDEO_PRORES_422, FX_Z63_PRO_RES_HQ) == FX_OK);
+    uint64_t row[3] = {
+        fx_test_z63_prores_rate_word(0u, 0u),
+        fx_test_z63_prores_rate_word(0u, 1u),
+        fx_test_z63_prores_rate_word(0u, 2u),
+    };
+#if FX_Z63_PRO_RES_WRITER
+    assert(fx_z63_prores_row_bps(row, row[2]) == UINT64_C(0x78000000));
+    s = status();
+    assert(set_control(s.revision, Z63_VIDEO_PRORES_422, FX_Z63_PRO_RES_422) == FX_OK);
+    assert(fx_z63_prores_row_bps(row, row[2]) == UINT64_C(0x50300000));
+    s = status();
+    assert(set_control(s.revision, Z63_VIDEO_PRORES_422, FX_Z63_PRO_RES_LT) == FX_OK);
+    assert(fx_z63_prores_row_bps(row, row[2]) == UINT64_C(0x37a00000));
+    s = status();
+    assert(set_control(s.revision, Z63_VIDEO_PRORES_422, FX_Z63_PRO_RES_PROXY) == FX_OK);
+    assert(fx_z63_prores_row_bps(row, row[2]) == UINT64_C(0x18900000));
+    row[0] = fx_test_z63_prores_rate_word(8u, 0u);
+    row[1] = fx_test_z63_prores_rate_word(8u, 1u);
+    row[2] = fx_test_z63_prores_rate_word(8u, 2u);
+    assert(fx_z63_prores_row_bps(row, row[2]) == UINT64_C(0x6400000));
+    s = status();
+    assert(set_control(s.revision, Z63_VIDEO_PRORES_422, FX_Z63_PRO_RES_LT) == FX_OK);
+    assert(fx_z63_prores_row_bps(row, row[2]) == UINT64_C(0xe300000));
+    s = status();
+    assert(set_control(s.revision, Z63_VIDEO_PRORES_422, FX_Z63_PRO_RES_422) == FX_OK);
+    assert(fx_z63_prores_row_bps(row, row[2]) == UINT64_C(0x14700000));
+    for (uint32_t k = 0u; k < 12u; ++k) {
+        row[0] = fx_test_z63_prores_rate_word(k, 0u);
+        row[1] = fx_test_z63_prores_rate_word(k, 1u);
+        row[2] = fx_test_z63_prores_rate_word(k, 2u);
+        const uint64_t stock = row[2];
+        s = status();
+        assert(set_control(s.revision, Z63_VIDEO_PRORES_422, FX_Z63_PRO_RES_422) == FX_OK);
+        const uint64_t g1 = fx_z63_prores_row_bps(row, stock);
+        s = status();
+        assert(set_control(s.revision, Z63_VIDEO_PRORES_422, FX_Z63_PRO_RES_LT) == FX_OK);
+        const uint64_t g2 = fx_z63_prores_row_bps(row, stock);
+        s = status();
+        assert(set_control(s.revision, Z63_VIDEO_PRORES_422, FX_Z63_PRO_RES_PROXY) == FX_OK);
+        const uint64_t g3 = fx_z63_prores_row_bps(row, stock);
+        assert(stock > g1 && g1 > g2 && g2 > g3);
+    }
+    /* Foreign row, non-ProRes, invalid tone, inactive writer and master off
+     * all fall back to the stock bps. */
+    row[0] = fx_test_z63_prores_rate_word(0u, 0u);
+    row[1] = fx_test_z63_prores_rate_word(0u, 1u);
+    row[2] = fx_test_z63_prores_rate_word(0u, 2u);
+    const uint64_t base_stock = row[2];
+    row[0] = UINT64_C(0x1234);
+    assert(fx_z63_prores_row_bps(row, base_stock) == base_stock);
+    row[0] = fx_test_z63_prores_rate_word(0u, 0u);
+    native_type = 2u;
+    assert(fx_z63_prores_row_bps(row, base_stock) == base_stock);
+    native_type = 4u;
+    native_tone = 3u;
+    assert(fx_z63_prores_row_bps(row, base_stock) == base_stock);
+    native_tone = 0u;
+    host_port.prores_writer_active = 0u;
+    assert(fx_z63_prores_row_bps(row, base_stock) == base_stock);
+    host_port.prores_writer_active = 1u;
+    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_OFF, memory_order_release);
+    assert(fx_z63_prores_row_bps(row, base_stock) == base_stock);
+    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
+#else
+    (void)row;
+#endif
+
+    /* Without the writer hooks, the ProRes rate row stays stock. */
+    setup();
+    {
+        const uint64_t stock = fx_test_z63_prores_rate_word(0u, 2u);
+        uint64_t fallback_row[3] = {fx_test_z63_prores_rate_word(0u, 0u),
+                                    fx_test_z63_prores_rate_word(0u, 1u), stock};
+        assert(fx_z63_prores_row_bps(fallback_row, stock) == stock);
+    }
 
     /* Fenestra master switch Off: the grade row is read-only at the stock HQ
      * value, SET is refused, and a captured grade is released to stock. */

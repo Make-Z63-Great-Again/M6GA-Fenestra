@@ -56,13 +56,15 @@ FxResult fx_z63_card_port_attach(void) {
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
     FxZ63PortState *state = ensure_state();
     if (!state) return FX_BUDGET;
+    /* Probe before the gate arms features: arming the debug bridge opens the
+     * PTP endpoint only when the preimage check has passed. */
+    fx_z63_ptp_probe(state);
 #if defined(__aarch64__)
     /* Boot Fenestra gate (first boot defaults ON -> auto-enables MiSans ZH_CN.HIF
      * as fid 2; saved OFF keeps stock font). APP_READY retries if early FS fails. */
     (void)fx_z63_fenestra_gate_boot(state);
     (void)fx_z63_assets_font_boot(state);
 #endif
-    fx_z63_ptp_probe(state);
     /* The Loader already runs on a card worker. Keep Setup available if the
      * startup journal is corrupt or unreadable. */
     if (fx_z63_startup_inspect(state) == FX_OK)

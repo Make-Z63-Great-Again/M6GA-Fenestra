@@ -57,7 +57,7 @@ int fx_z63_pixel_shift_allowed(const FxZ63PortState *port)
 {
     if (!port || !fx_z63_item51_master(&port->item51))
         return 0;
-    return fx_z63_fenestra_feature_allowed(port, FX_Z63_PIXEL_BINDING);
+    return fx_z63_fenestra_feature_allowed(port, FX_Z63_PIXEL_FEATURE_ID);
 }
 
 void fx_z63_pixel_shift_reset(FxZ63PortState *port)

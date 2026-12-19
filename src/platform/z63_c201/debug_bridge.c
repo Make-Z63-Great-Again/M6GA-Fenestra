@@ -11,6 +11,7 @@
 #include "fenestra_ptp.h"
 #include "fenestra_services.h"
 #include "fenestra_sha256.h"
+#include "z63_debug_card_fs.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
 #endif
@@ -21,7 +22,13 @@ extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uin
 extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint64_t fx_z63_menu_navigate(uint32_t page);
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
-extern int fx_z63_card_native_rename(const char *src, const char *dst) __attribute__((weak));
+extern uint32_t fx_z63_pixel_card_rename(const char *, const char *) __attribute__((weak));
+extern uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *) __attribute__((weak));
+extern uint32_t fx_z63_card_mkdir(const char *) __attribute__((weak));
+extern uint32_t fx_z63_directory_open(const char *, int32_t *) __attribute__((weak));
+extern uint32_t fx_z63_directory_next(int32_t, void *) __attribute__((weak));
+extern uint32_t fx_z63_directory_close(int32_t) __attribute__((weak));
+extern int fx_z63_card_write_power_ok(void) __attribute__((weak));
 extern int fx_z63_ui_tap_preimage_ok(void) __attribute__((weak));
 extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t action) __attribute__((weak));
 
@@ -29,10 +36,10 @@ extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t actio
 #define DEBUG_FLAG_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".FLG"
 #define DEBUG_FLAG_BAK_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".BAK"
 #define DEBUG_CARD_PREFIX FX_Z63_CONFIG_DIR "\\"
-#define DEBUG_FS_OPEN_WRITE 0x101u
+#define DEBUG_FS_OPEN_WRITE 0x301u
 
 static int32_t debug_fs_write_fd = -1;
-static char debug_fs_active_tmp[FX_Z63_DEBUG_FS_MAX_NAME + 24u];
+static uint8_t debug_fs_audit_buf[4096];
 static uint32_t debug_last_page_id = 690u;
 
 enum { FX_Z63_LOG_INFO = 1u, FX_Z63_LOG_WARNING = 2u, FX_Z63_LOG_ERROR = 3u };
@@ -41,6 +48,17 @@ extern int fx_card_port_boot_aborted(void);
 static uint32_t now_ms(void) {
     return (uint32_t)fx_card_boot_clock_ms(0);
 }
+
+static uint32_t text_len(const char *text) {
+    uint32_t n = 0u;
+    if (text) while (text[n]) ++n;
+    return n;
+}
+
+static void debug_fs_abort_locked(FxZ63PortState *state);
+#ifdef FX_Z63_QEMU_CARD_FS_TEST
+static void fx_z63_qemu_card_fs_test(FxZ63PortState *state);
+#endif
 
 static void lock(FxZ63PortState *state) {
     while (atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) {
@@ -87,10 +105,27 @@ static void resume_workers(FxZ63PortState *state) {
 static void disable_locked(FxZ63PortState *state, const char *reason) {
     fx_ptp_enable(&state->ptp, 0);
     state->debug.enabled = 0u;
+    state->debug.write_enabled = 0u;
     state->debug.trigger_pending = 0u;
     state->debug.trigger_action = 0u;
+    debug_fs_abort_locked(state);
     resume_workers(state);
     fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(), reason);
+}
+
+/* Shared by BIND_ENABLE and the menu arm path; caller holds debug_lock. */
+static int enable_locked(FxZ63PortState *state) {
+    if (!state->debug.enabled) {
+        fx_ptp_enable(&state->ptp, 1);
+        state->debug.enabled =
+            atomic_load_explicit(&state->ptp.enabled, memory_order_acquire) ? 1u : 0u;
+        state->debug.trigger_pending = 0u;
+        state->debug.trigger_action = 0u;
+        if (state->debug.enabled)
+            fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
+                             "USB debug enabled; Flash/NVM writes prohibited");
+    }
+    return state->debug.enabled != 0u;
 }
 
 static FxResult copy_status(FxZ63PortState *state, FxServiceReply *reply) {
@@ -105,6 +140,7 @@ static FxResult copy_status(FxZ63PortState *state, FxServiceReply *reply) {
 void fx_z63_debug_prepare(FxZ63PortState *state) {
     if (!state) return;
     fx_z63_debug_init(&state->debug);
+    debug_fs_write_fd = -1;
     atomic_store_explicit(&state->debug_lock, 0u, memory_order_relaxed);
     state->debug_owner = 0u;
     state->debug_token = 0u;
@@ -116,9 +152,12 @@ void fx_z63_debug_set_preimage(FxZ63PortState *state, int ready) {
     if (!state) return;
     lock(state);
     state->debug.preimage_ok = ready && debug_runtime_words_ok() ? 1u : 0u;
-    if (!state->debug.preimage_ok)
+    if (!state->debug.preimage_ok) {
+        state->debug.write_enabled = 0u;
+        debug_fs_abort_locked(state);
         fx_z63_debug_log(&state->debug, FX_Z63_LOG_ERROR, now_ms(),
                          "stock preimage mismatch; bridge disabled");
+    }
     unlock(state);
 }
 
@@ -127,6 +166,8 @@ void fx_z63_debug_session_changed(FxZ63PortState *state) {
     lock(state);
     state->debug.trigger_pending = 0u;
     state->debug.trigger_action = 0u;
+    state->debug.write_enabled = 0u;
+    debug_fs_abort_locked(state);
     resume_workers(state);
     fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
                      "PTP session changed; pending job dropped");
@@ -140,16 +181,65 @@ void fx_z63_debug_revoke(FxZ63PortState *state) {
     unlock(state);
 }
 
+/* C2.01 renders no module UI, so the menu's "debug bridge" feature arm is the
+ * explicit ENABLE. The gate arms features only while its master is on; the
+ * master mirror is still stale on the first boot pass, so require the probed
+ * preimage state here instead of fx_z63_ptp_ready(). */
+int fx_z63_debug_arm(FxZ63PortState *state) {
+    if (!state || fx_card_port_boot_aborted()) return 0;
+    lock(state);
+    const int ready = atomic_load_explicit(&state->ptp_ready, memory_order_acquire) != 0u &&
+                      state->debug.preimage_ok && debug_runtime_words_ok();
+    int ok = 0;
+    if (ready) {
+        ok = enable_locked(state);
+    } else {
+        fx_z63_debug_log(&state->debug, FX_Z63_LOG_WARNING, now_ms(),
+                         "USB debug arm refused: PTP not ready");
+    }
+    unlock(state);
+    return ok;
+}
+
+/* Card write permission is armed only by the Fenestra menu feature, never by
+ * a host request. It is revoked with the debug bridge and defaults OFF. */
+int fx_z63_debug_write_arm(FxZ63PortState *state, int enable) {
+    if (!state) return 0;
+    lock(state);
+    int ok = 0;
+    if (enable) {
+        ok = state->debug.enabled && state->debug.preimage_ok &&
+             debug_runtime_words_ok();
+        state->debug.write_enabled = ok ? 1u : 0u;
+    } else {
+        state->debug.write_enabled = 0u;
+        debug_fs_abort_locked(state);
+        ok = 1;
+    }
+    fx_z63_debug_log(&state->debug, ok ? FX_Z63_LOG_INFO : FX_Z63_LOG_WARNING,
+                     now_ms(), enable
+                         ? (ok ? "card write permission enabled by menu"
+                               : "card write permission refused")
+                         : "card write permission disabled");
+    unlock(state);
+#ifdef FX_Z63_QEMU_CARD_FS_TEST
+    if (enable && ok) fx_z63_qemu_card_fs_test(state);
+#endif
+    return ok;
+}
+
 void fx_z63_debug_shutdown(FxZ63PortState *state) {
     if (!state) return;
     lock(state);
     fx_ptp_enable(&state->ptp, 0);
     state->debug.enabled = 0u;
+    state->debug.write_enabled = 0u;
     state->debug.attached = 0u;
     state->debug.trigger_pending = 0u;
     state->debug.trigger_action = 0u;
     state->debug_owner = 0u;
     state->debug_token = 0u;
+    debug_fs_abort_locked(state);
     resume_workers(state);
     fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
                      "shutdown revoked debug bridge and resumed workers");
@@ -455,6 +545,15 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, state->fenestra_armed_mask);
     pos = diag_append_str(buf, cap, pos, " preimage=");
     pos = diag_append_u32(buf, cap, pos, state->debug.preimage_ok);
+    pos = diag_append_str(buf, cap, pos, " ptp_ready=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->ptp_ready, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " ptp_enabled=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->ptp.enabled, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " ptp_route=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->ptp_route, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
     pos = diag_append_str(buf, cap, pos, "\n");
@@ -469,21 +568,6 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     }
     if (pos < cap) buf[pos] = 0;
     return pos;
-}
-
-static int build_card_path(const char *name, const char *suffix, char *out, uint32_t cap) {
-    const uint32_t pfx_len = (uint32_t)(sizeof(DEBUG_CARD_PREFIX) - 1u);
-    uint32_t name_len = 0u;
-    while (name && name[name_len]) ++name_len;
-    if (!fx_z63_debug_fs_valid_name(name, name_len)) return 0;
-    uint32_t sfx_len = 0u;
-    while (suffix && suffix[sfx_len]) ++sfx_len;
-    if (pfx_len + name_len + sfx_len + 1u > cap) return 0;
-    memcpy(out, DEBUG_CARD_PREFIX, pfx_len);
-    memcpy(out + pfx_len, name, name_len);
-    if (sfx_len) memcpy(out + pfx_len + name_len, suffix, sfx_len);
-    out[pfx_len + name_len + sfx_len] = 0;
-    return 1;
 }
 
 static uint32_t read_path_chunk(const char *path, uint64_t offset, uint32_t length,
@@ -522,6 +606,693 @@ static uint32_t read_path_chunk(const char *path, uint64_t offset, uint32_t leng
     if (sha_out) fx_sha256_final(&sha, sha_out);
     return FX_Z63_DEBUG_OK;
 }
+
+static int native_cards_path(const char *rel, char *out, uint32_t cap) {
+    if (!out || cap < sizeof(DEBUG_CARD_PREFIX)) return 0;
+    static const char prefix[] = DEBUG_CARD_PREFIX;
+    const uint32_t pfx = (uint32_t)(sizeof(prefix) - 1u);
+    uint32_t n = 0u;
+    if (rel) while (rel[n]) ++n;
+    if (pfx + n + 1u > cap) return 0;
+    memcpy(out, prefix, pfx);
+    for (uint32_t i = 0u; i < n; ++i) {
+        const char ch = rel[i];
+        if (ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' ||
+            ch == '>' || ch == '|' || (unsigned char)ch <= 0x20u ||
+            (unsigned char)ch >= 0x7fu)
+            return 0;
+        out[pfx + i] = ch == '/' ? '\\' : ch;
+    }
+    out[pfx + n] = 0;
+    return 1;
+}
+
+static uint32_t read_u32_le_(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+           (uint32_t)p[3] << 24;
+}
+
+static uint64_t read_u64_le(const uint8_t *p) {
+    return (uint64_t)read_u32_le_(p) | (uint64_t)read_u32_le_(p + 4) << 32;
+}
+
+static int native_dirent_name(const uint8_t *raw, char *name, uint32_t cap) {
+    if (!raw || !name || cap < 2u) return 0;
+    if (raw[14] || raw[15]) {
+        for (uint32_t i = 0u; i + 1u < cap; ++i) {
+            const uint32_t ch = (uint32_t)raw[14u + 2u * i] |
+                                (uint32_t)raw[15u + 2u * i] << 8;
+            if (!ch) { name[i] = 0; return i != 0u; }
+            if (ch <= 0x20u || ch >= 0x7fu) return 0;
+            name[i] = (char)ch;
+        }
+        return 0;
+    }
+    uint32_t n = 0u;
+    for (; n < 12u && n + 1u < cap && raw[n]; ++n) {
+        if (raw[n] <= 0x20u || raw[n] >= 0x7fu) return 0;
+        name[n] = (char)raw[n];
+    }
+    while (n && name[n - 1u] == ' ') --n;
+    name[n] = 0;
+    return n != 0u;
+}
+
+static int native_stat(void *ctx, const char *rel, uint64_t *size) {
+    (void)ctx;
+    char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    if (!native_cards_path(rel, path, sizeof(path))) return -1;
+    int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+    if (fd < 0) return 1;
+    uint64_t total = 0u;
+    if (fx_z63_card_seek64) {
+        if (!fx_z63_card_seek64(fd, 0, 2u, &total)) {
+            (void)fx_card_boot_close(0, fd);
+            return -1;
+        }
+    } else {
+        uint8_t scratch[FX_Z63_DEBUG_FS_CHUNK];
+        for (;;) {
+            uint32_t got = 0u;
+            if (fx_card_boot_read_native(0, fd, scratch, sizeof(scratch), &got) != 0u)
+                break;
+            if (!got) break;
+            total += got;
+        }
+    }
+    (void)fx_card_boot_close(0, fd);
+    if (size) *size = total;
+    return 0;
+}
+
+static int native_read_at(void *ctx, const char *rel, uint64_t offset, uint8_t *out,
+                          uint32_t length, uint32_t *actual, uint64_t *total) {
+    (void)ctx;
+    if (!actual || !total) return -1;
+    *actual = 0u;
+    *total = 0u;
+    char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    if (!native_cards_path(rel, path, sizeof(path))) return -1;
+    int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+    if (fd < 0) return 1;
+    uint64_t size = 0u;
+    uint32_t copied = 0u;
+    int result = 0;
+    if (fx_z63_card_seek64) {
+        if (!fx_z63_card_seek64(fd, 0, 2u, &size)) { result = -1; }
+        else if (length && offset < size) {
+            uint64_t pos = 0u;
+            if (offset > (uint64_t)INT64_MAX ||
+                !fx_z63_card_seek64(fd, (int64_t)offset, 0u, &pos)) {
+                result = -1;
+            } else {
+                while (copied < length) {
+                    uint32_t got = 0u;
+                    const uint32_t want = length - copied;
+                    const uint32_t rc = fx_card_boot_read_native(
+                        0, fd, out + copied, want, &got);
+                    if (rc != 0u) { result = -1; break; }
+                    if (!got || got > want) break;
+                    copied += got;
+                }
+            }
+        }
+    } else {
+        uint8_t scratch[FX_Z63_DEBUG_FS_CHUNK];
+        uint64_t pos = 0u;
+        for (;;) {
+            uint32_t got = 0u;
+            if (fx_card_boot_read_native(0, fd, scratch, sizeof(scratch), &got) != 0u) {
+                result = -1;
+                break;
+            }
+            if (!got) break;
+            if (out && copied < length && pos + got > offset) {
+                const uint64_t start = offset > pos ? offset - pos : 0u;
+                const uint32_t avail = got - (uint32_t)start;
+                uint32_t take = length - copied;
+                if (take > avail) take = avail;
+                memcpy(out + copied, scratch + start, take);
+                copied += take;
+            }
+            pos += got;
+        }
+        size = pos;
+    }
+    (void)fx_card_boot_close(0, fd);
+    if (result == 0) {
+        *actual = copied;
+        *total = size;
+    }
+    return result;
+}
+
+static int native_write_begin(void *ctx, const char *rel, uint64_t total) {
+    (void)ctx;
+    (void)total;
+    if (debug_fs_write_fd >= 0) return 1;
+    char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    if (!native_cards_path(rel, path, sizeof(path))) return 1;
+    const int32_t fd = fx_z63_journal_native_open(path, DEBUG_FS_OPEN_WRITE, 0u);
+    if (fd < 0) return 1;
+    debug_fs_write_fd = fd;
+    return 0;
+}
+
+static int native_write_chunk(void *ctx, const uint8_t *data, uint32_t length) {
+    (void)ctx;
+    if (debug_fs_write_fd < 0) return 1;
+    uint32_t done = 0u;
+    const uint32_t rc = fx_z63_journal_native_write(
+        debug_fs_write_fd, data, length, &done, 0);
+    return (rc == 0u && done == length) ? 0 : 2;
+}
+
+static int native_write_finish(void *ctx, const char *rel) {
+    (void)ctx;
+    (void)rel;
+    if (debug_fs_write_fd < 0) return 1;
+    const uint32_t closed = fx_card_boot_close(0, debug_fs_write_fd);
+    debug_fs_write_fd = -1;
+    return closed == 0u ? 0 : 1;
+}
+
+static int native_abort_write(void *ctx, const char *rel) {
+    (void)ctx;
+    if (debug_fs_write_fd >= 0) {
+        (void)fx_card_boot_close(0, debug_fs_write_fd);
+        debug_fs_write_fd = -1;
+    }
+    char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    if (native_cards_path(rel, path, sizeof(path)))
+        (void)fx_z63_journal_native_remove(path);
+    return 0;
+}
+
+static int native_rename_path(void *ctx, const char *from, const char *to) {
+    (void)ctx;
+    if (!fx_z63_pixel_card_rename) return -1;
+    char src[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    char dst[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    if (!native_cards_path(from, src, sizeof(src)) ||
+        !native_cards_path(to, dst, sizeof(dst)))
+        return -1;
+    return fx_z63_pixel_card_rename(src, dst) == 0u ? 0 : -1;
+}
+
+static int native_remove_path(void *ctx, const char *rel) {
+    (void)ctx;
+    char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    if (!native_cards_path(rel, path, sizeof(path))) return -1;
+    return fx_z63_journal_native_remove(path) == 0u ? 0 : -1;
+}
+
+static int native_ensure_dir(void *ctx, const char *rel) {
+    (void)ctx;
+    char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    if (!native_cards_path(rel, path, sizeof(path))) return -1;
+    if (fx_z63_directory_open && fx_z63_directory_close) {
+        int32_t directory = -1;
+        if (fx_z63_directory_open(path, &directory) == 0u && directory >= 0) {
+            (void)fx_z63_directory_close(directory);
+            return 0;
+        }
+    }
+    if (fx_z63_card_mkdir) (void)fx_z63_card_mkdir(path);
+    if (fx_z63_directory_open && fx_z63_directory_close) {
+        int32_t directory = -1;
+        if (fx_z63_directory_open(path, &directory) == 0u && directory >= 0) {
+            (void)fx_z63_directory_close(directory);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int native_list_dir(void *ctx, const char *dir, uint32_t index,
+                           char *name, uint32_t name_capacity, uint64_t *size,
+                           uint32_t *is_dir) {
+    (void)ctx;
+    if (!fx_z63_directory_open || !fx_z63_directory_next || !fx_z63_directory_close)
+        return -1;
+    char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    if (!native_cards_path(dir && dir[0] ? dir : "", path, sizeof(path))) return -1;
+    int32_t directory = -1;
+    const uint32_t opened = fx_z63_directory_open(path, &directory);
+    if (opened != 0u || directory < 0) return 1;
+    uint8_t raw[0x220] __attribute__((aligned(8)));
+    uint32_t seen = 0u;
+    int result = 1;
+    for (;;) {
+        memset(raw, 0, sizeof(raw));
+        const uint32_t status = fx_z63_directory_next(directory, raw);
+        if (status == UINT32_C(0x80000030)) break;
+        if (status != 0u) { result = -1; break; }
+        const uint8_t attr = raw[0x20e];
+        if (attr & 0x08u) continue;
+        char entry[64];
+        if (!native_dirent_name(raw, entry, sizeof(entry))) continue;
+        if ((entry[0] == '.' && entry[1] == 0) ||
+            (entry[0] == '.' && entry[1] == '.' && entry[2] == 0))
+            continue;
+        if (seen == index) {
+            uint32_t n = 0u;
+            while (entry[n] && n + 1u < name_capacity) {
+                name[n] = entry[n];
+                ++n;
+            }
+            if (entry[n]) { result = 1; break; }
+            name[n] = 0;
+            if (size) *size = read_u64_le(raw + 0x218);
+            if (is_dir) *is_dir = (attr & 0x10u) ? 1u : 0u;
+            result = 0;
+            break;
+        }
+        ++seen;
+    }
+    (void)fx_z63_directory_close(directory);
+    return result;
+}
+
+static int native_audit_append(void *ctx, const char *line, uint32_t length) {
+    (void)ctx;
+    if (!line || !length || length > 256u) return -1;
+    const uint32_t cap = (uint32_t)sizeof(debug_fs_audit_buf);
+    uint32_t have = 0u;
+    const char audit_path[] = DEBUG_CARD_PREFIX "AUDIT.LOG";
+    int32_t fd = fx_card_boot_open(0, audit_path, FX_TEXT_READ);
+    if (fd >= 0) {
+        while (have < cap) {
+            uint32_t got = 0u;
+            if (fx_card_boot_read_native(0, fd, debug_fs_audit_buf + have,
+                                         cap - have, &got) != 0u || !got)
+                break;
+            have += got;
+        }
+        (void)fx_card_boot_close(0, fd);
+    }
+    if (have + length > cap) {
+        uint32_t drop = have + length - cap;
+        while (drop < have && debug_fs_audit_buf[drop] != '\n') ++drop;
+        if (drop < have) ++drop;
+        const uint32_t keep = have - drop;
+        memmove(debug_fs_audit_buf, debug_fs_audit_buf + drop, keep);
+        have = keep;
+    }
+    memcpy(debug_fs_audit_buf + have, line, length);
+    have += length;
+    fd = fx_z63_journal_native_open(audit_path, DEBUG_FS_OPEN_WRITE, 0u);
+    if (fd < 0) return -1;
+    uint32_t written = 0u;
+    const uint32_t rc = fx_z63_journal_native_write(
+        fd, debug_fs_audit_buf, have, &written, 0);
+    (void)fx_card_boot_close(0, fd);
+    return (rc == 0u && written == have) ? 0 : -1;
+}
+
+static uint32_t native_now_ms(void *ctx) {
+    (void)ctx;
+    return now_ms();
+}
+
+static uint32_t native_mutation_gate(void *ctx) {
+    FxZ63PortState *state = (FxZ63PortState *)ctx;
+    if (!state || fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
+        return FX_Z63_DEBUG_NOT_READY;
+    if (fx_z63_item51_record_busy()) return FX_Z63_DEBUG_BUSY;
+    if (fx_z63_card_write_power_ok && !fx_z63_card_write_power_ok())
+        return FX_Z63_DEBUG_LOW_POWER;
+    return FX_Z63_DEBUG_OK;
+}
+
+static uint32_t native_scan_total(const char *dir, uint32_t depth,
+                                  uint64_t *sum, uint32_t *seen_entries) {
+    for (uint32_t index = 0u; ; ++index) {
+        char name[64];
+        uint64_t size = 0u;
+        uint32_t is_dir = 0u;
+        const int rc = native_list_dir(0, dir, index, name, sizeof(name), &size, &is_dir);
+        if (rc == 1) return FX_Z63_DEBUG_OK;
+        if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
+        if (++*seen_entries > 512u) return FX_Z63_DEBUG_BOUNDS;
+        if (is_dir) {
+            if (depth >= 2u) continue;
+            char child[FX_Z63_DEBUG_FS_PATH_MAX];
+            uint32_t dlen = 0u;
+            while (dir && dir[dlen]) ++dlen;
+            uint32_t nlen = 0u;
+            while (name[nlen]) ++nlen;
+            if (dlen + 1u + nlen >= sizeof(child)) return FX_Z63_DEBUG_BOUNDS;
+            if (dlen) {
+                memcpy(child, dir, dlen);
+                child[dlen] = '/';
+                memcpy(child + dlen + 1u, name, nlen + 1u);
+            } else {
+                memcpy(child, name, nlen + 1u);
+            }
+            const uint32_t rc2 = native_scan_total(child, depth + 1u, sum, seen_entries);
+            if (rc2 != FX_Z63_DEBUG_OK) return rc2;
+        } else {
+            if (size > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES ||
+                *sum > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - size)
+                return FX_Z63_DEBUG_NO_SPACE;
+            *sum += size;
+        }
+    }
+}
+
+static uint64_t native_total_bytes(void *ctx) {
+    (void)ctx;
+    uint64_t sum = 0u;
+    uint32_t seen = 0u;
+    if (native_scan_total("", 0u, &sum, &seen) != FX_Z63_DEBUG_OK)
+        return UINT64_MAX; /* unknown/oversized fails closed as no space */
+    return sum;
+}
+
+static FxZ63CardFsIo debug_cardfs_io(FxZ63PortState *state) {
+    FxZ63CardFsIo io;
+    io.ctx = state;
+    io.stat = native_stat;
+    io.read_at = native_read_at;
+    io.write_begin = native_write_begin;
+    io.write_chunk = native_write_chunk;
+    io.write_finish = native_write_finish;
+    io.abort_write = native_abort_write;
+    io.rename_path = native_rename_path;
+    io.remove_path = native_remove_path;
+    io.ensure_dir = native_ensure_dir;
+    io.list_dir = native_list_dir;
+    io.audit_append = native_audit_append;
+    io.now_ms = native_now_ms;
+    io.mutation_gate = native_mutation_gate;
+    io.total_bytes = native_total_bytes;
+    return io;
+}
+
+static void debug_fs_abort_locked(FxZ63PortState *state) {
+    if (!state || !state->debug.card_fs.active) return;
+    FxZ63CardFsIo io = debug_cardfs_io(state);
+    (void)fx_z63_cardfs_write_abort(&state->debug.card_fs, &io);
+}
+
+#ifdef FX_Z63_QEMU_CARD_FS_TEST
+static char qtest_result[2048];
+static uint32_t qtest_result_len;
+
+static void qt_add(const char *text) {
+    while (text && *text && qtest_result_len + 1u < sizeof(qtest_result))
+        qtest_result[qtest_result_len++] = *text++;
+    qtest_result[qtest_result_len] = 0;
+}
+
+static void qt_add_u32(uint32_t value) {
+    char digits[10];
+    uint32_t n = 0u;
+    do { digits[n++] = (char)('0' + (value % 10u)); value /= 10u; } while (value && n < 10u);
+    while (n && qtest_result_len + 1u < sizeof(qtest_result))
+        qtest_result[qtest_result_len++] = digits[--n];
+    qtest_result[qtest_result_len] = 0;
+}
+
+static void qt_add_hex(const uint8_t *bytes, uint32_t count) {
+    static const char hex[] = "0123456789abcdef";
+    for (uint32_t i = 0u; i < count && qtest_result_len + 3u < sizeof(qtest_result); ++i) {
+        qtest_result[qtest_result_len++] = hex[(bytes[i] >> 4) & 0xfu];
+        qtest_result[qtest_result_len++] = hex[bytes[i] & 0xfu];
+    }
+    qtest_result[qtest_result_len] = 0;
+}
+
+static uint32_t qt_write(FxZ63CardFsIo *io, FxZ63CardFs *fs, const char *rel,
+                         const uint8_t *data, uint32_t length, FxZ63DebugFsStat *out) {
+    const uint32_t crc = fx_z63_debug_crc32_final(
+        fx_z63_debug_crc32_update(UINT32_C(0xffffffff), data, length));
+    FxSha256 sha;
+    uint8_t digest[32];
+    fx_sha256_init(&sha);
+    (void)fx_sha256_update(&sha, data, length);
+    fx_sha256_final(&sha, digest);
+    uint32_t rc = fx_z63_cardfs_write_begin(fs, io, rel, length);
+    if (rc != FX_Z63_DEBUG_OK) return rc;
+    rc = fx_z63_cardfs_write_chunk(fs, io, data, length);
+    if (rc != FX_Z63_DEBUG_OK) return rc;
+    return fx_z63_cardfs_write_commit(fs, io, crc,
+        FX_Z63_DEBUG_FS_CHECK_CRC32 | FX_Z63_DEBUG_FS_CHECK_SHA256, digest, out);
+}
+
+static int qt_bytes_equal(const FxZ63CardFsIo *io, const char *rel,
+                          const uint8_t *expected, uint32_t length) {
+    uint8_t buf[64];
+    uint32_t actual = 0u;
+    uint64_t total = 0u;
+    if (fx_z63_cardfs_read_chunk(io, rel, 0u, length, buf, &actual, &total)
+        != FX_Z63_DEBUG_OK)
+        return 0;
+    return actual == length && total == length && memcmp(buf, expected, length) == 0;
+}
+
+static uint32_t qt_gate(void *ctx) {
+    FxZ63PortState *state = (FxZ63PortState *)ctx;
+    if (state && atomic_load_explicit(&state->record.phase, memory_order_acquire) !=
+                     FX_Z63_RECORD_IDLE)
+        return FX_Z63_DEBUG_BUSY;
+    return FX_Z63_DEBUG_OK;
+}
+
+static uint32_t qt_read_dcim(FxZ63CardFsIo *io, char *out_hash, uint32_t cap,
+                             uint32_t *count_out, uint32_t *bytes_out) {
+    (void)io;
+    if (!fx_z63_directory_open || !fx_z63_directory_next || !fx_z63_directory_close)
+        return FX_Z63_DEBUG_UNSUPPORTED;
+    const char dir_path[] = "A:\\DCIM\\100NCZ63";
+    int32_t directory = -1;
+    if (fx_z63_directory_open(dir_path, &directory) != 0u || directory < 0)
+        return FX_Z63_DEBUG_NOT_READY;
+    uint8_t raw[0x220] __attribute__((aligned(8)));
+    uint32_t files = 0u;
+    uint32_t total_bytes = 0u;
+    uint32_t rc = FX_Z63_DEBUG_OK;
+    for (;;) {
+        memset(raw, 0, sizeof(raw));
+        const uint32_t status = fx_z63_directory_next(directory, raw);
+        if (status == UINT32_C(0x80000030)) break;
+        if (status != 0u) { rc = FX_Z63_DEBUG_NOT_READY; break; }
+        if (raw[0x20e] & 0x10u) continue;
+        char name[48];
+        if (!native_dirent_name(raw, name, sizeof(name))) continue;
+        char path[96];
+        uint32_t pos = 0u;
+        while (dir_path[pos]) { path[pos] = dir_path[pos]; ++pos; }
+        path[pos++] = '\\';
+        uint32_t ni = 0u;
+        while (name[ni] && pos + 1u < sizeof(path)) path[pos++] = name[ni++];
+        path[pos] = 0;
+        const int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+        if (fd < 0) { rc = FX_Z63_DEBUG_NOT_READY; break; }
+        FxSha256 sha;
+        fx_sha256_init(&sha);
+        uint32_t size = 0u;
+        for (;;) {
+            uint8_t chunk[FX_Z63_DEBUG_FS_CHUNK];
+            uint32_t got = 0u;
+            if (fx_card_boot_read_native(0, fd, chunk, sizeof(chunk), &got) != 0u) {
+                rc = FX_Z63_DEBUG_NOT_READY;
+                break;
+            }
+            if (!got) break;
+            (void)fx_sha256_update(&sha, chunk, got);
+            size += got;
+            if (size > FX_Z63_DEBUG_FS_MAX_FILE_BYTES) {
+                rc = FX_Z63_DEBUG_BOUNDS;
+                break;
+            }
+        }
+        (void)fx_card_boot_close(0, fd);
+        if (rc != FX_Z63_DEBUG_OK) break;
+        uint8_t digest[32];
+        fx_sha256_final(&sha, digest);
+        qt_add("DCIM_FILE ");
+        qt_add(name);
+        qt_add(" ");
+        qt_add_u32(size);
+        qt_add(" ");
+        qt_add_hex(digest, 32u);
+        qt_add("\n");
+        ++files;
+        total_bytes += size;
+        if (files > 16u) { rc = FX_Z63_DEBUG_BOUNDS; break; }
+    }
+    (void)fx_z63_directory_close(directory);
+    if (out_hash && cap) out_hash[0] = 0;
+    if (count_out) *count_out = files;
+    if (bytes_out) *bytes_out = total_bytes;
+    return rc;
+}
+
+static void fx_z63_qemu_card_fs_test(FxZ63PortState *state) {
+    if (!state) return;
+    FxZ63CardFsIo io = debug_cardfs_io(state);
+    io.mutation_gate = qt_gate;
+    if (native_stat(0, "ZQ_RESULT.TXT", 0) == 0) return;
+    qtest_result_len = 0u;
+    qtest_result[0] = 0;
+    qt_add("QEMU_CARD_FS_TEST v1\n");
+    uint32_t error = 0u;
+    FxZ63CardFs fs;
+    fx_z63_cardfs_reset(&fs);
+
+    /* Read every FENESTRA file through the same cardfs path as FDBG. */
+    char dirs[8][16];
+    uint32_t dir_count = 1u;
+    memset(dirs, 0, sizeof(dirs));
+    uint32_t files_read = 0u;
+    uint32_t list_total = 0u;
+    for (uint32_t d = 0u; d < dir_count && !error; ++d) {
+        uint32_t cursor = 0u;
+        for (;;) {
+            FxZ63DebugFsListEntry entries[FX_Z63_DEBUG_FS_LIST_PAGE];
+            uint32_t count = 0u, total = 0u;
+            const uint32_t rc = fx_z63_cardfs_list(
+                &io, dirs[d], cursor, FX_Z63_DEBUG_FS_LIST_PAGE, entries, &count, &total);
+            if (rc != FX_Z63_DEBUG_OK) { error = 0x101u; break; }
+            if (cursor == 0u) list_total += total;
+            for (uint32_t i = 0u; i < count; ++i) {
+                if (entries[i].flags & 1u) {
+                    if (dir_count < (uint32_t)(sizeof(dirs) / sizeof(dirs[0]))) {
+                        uint32_t k = 0u;
+                        while (entries[i].name[k] && k + 1u < sizeof(dirs[0])) {
+                            dirs[dir_count][k] = entries[i].name[k];
+                            ++k;
+                        }
+                        dirs[dir_count][k] = 0;
+                        ++dir_count;
+                    }
+                    continue;
+                }
+                FxZ63DebugFsStat st;
+                if (fx_z63_cardfs_stat(&io, entries[i].name, &st) != FX_Z63_DEBUG_OK ||
+                    !st.exists) {
+                    error = 0x102u;
+                    break;
+                }
+                ++files_read;
+            }
+            if (error) break;
+            cursor += count;
+            if (!count || cursor >= total) break;
+        }
+    }
+    qt_add("FENESTRA_LIST_TOTAL="); qt_add_u32(list_total); qt_add("\n");
+    qt_add("FENESTRA_FILES_READ="); qt_add_u32(files_read); qt_add("\n");
+
+    /* Read every file in DCIM through the native card API. */
+    if (!error) {
+        uint32_t dcim_count = 0u, dcim_bytes = 0u;
+        const uint32_t rc = qt_read_dcim(&io, 0, 0u, &dcim_count, &dcim_bytes);
+        if (rc != FX_Z63_DEBUG_OK || dcim_count == 0u) error = 0x200u;
+        qt_add("DCIM_FILES_READ="); qt_add_u32(dcim_count); qt_add("\n");
+        qt_add("DCIM_BYTES="); qt_add_u32(dcim_bytes); qt_add("\n");
+    }
+
+    /* Traversal/escape must be refused before creating any temp file. */
+    if (!error) {
+        const uint32_t rc = fx_z63_cardfs_write_begin(&fs, &io, "../ESCAPE.TXT", 4u);
+        if (rc != FX_Z63_DEBUG_DENIED) error = 0x300u;
+        qt_add("WHITELIST_ESCAPE_DENIED="); qt_add(error ? "0\n" : "1\n");
+    }
+
+    /* Replace, backup, verify and rollback TEST.TXT. */
+    static const uint8_t old_test[] = "qtest-old-v1";
+    static const uint8_t new_test[] = "qtest-new-v2";
+    if (!error) {
+        FxZ63DebugFsStat st;
+        uint32_t rc = qt_write(&io, &fs, "TEST.TXT", new_test,
+                               (uint32_t)(sizeof(new_test) - 1u), &st);
+        if (rc != FX_Z63_DEBUG_OK ||
+            !qt_bytes_equal(&io, "TEST.TXT", new_test,
+                            (uint32_t)(sizeof(new_test) - 1u)))
+            error = 0x401u;
+        FxZ63DebugBackupRecord backups[8];
+        uint32_t count = 0u, total = 0u;
+        if (!error &&
+            fx_z63_cardfs_backups(&io, "TEST.TXT", 0u, 8u, backups, &count, &total)
+                != FX_Z63_DEBUG_OK)
+            error = 0x402u;
+        qt_add("BACKUPS_AFTER_REPLACE="); qt_add_u32(error ? 0u : total); qt_add("\n");
+        if (!error) {
+            rc = fx_z63_cardfs_rollback(&fs, &io, "TEST.TXT", &st);
+            if (rc != FX_Z63_DEBUG_OK ||
+                !qt_bytes_equal(&io, "TEST.TXT", old_test,
+                                (uint32_t)(sizeof(old_test) - 1u)))
+                error = 0x403u;
+        }
+        qt_add("WRITE_REPLACE_ROLLBACK="); qt_add(error ? "0\n" : "1\n");
+    }
+
+    /* Nested write, delete with backup, and rollback. */
+    static const uint8_t nested[] = "qtest-nested-bytes";
+    if (!error) {
+        FxZ63DebugFsStat st;
+        FxZ63DebugFlagResult del;
+        uint32_t rc = qt_write(&io, &fs, "PORTS/QTEST.BIN", nested,
+                               (uint32_t)(sizeof(nested) - 1u), &st);
+        if (rc != FX_Z63_DEBUG_OK) error = 0x501u;
+        if (!error && fx_z63_cardfs_delete(&fs, &io, "PORTS/QTEST.BIN", &del)
+                != FX_Z63_DEBUG_OK)
+            error = 0x502u;
+        if (!error && native_stat(0, "PORTS/QTEST.BIN", 0) != 1) error = 0x503u;
+        if (!error) {
+            rc = fx_z63_cardfs_rollback(&fs, &io, "PORTS/QTEST.BIN", &st);
+            if (rc != FX_Z63_DEBUG_OK ||
+                !qt_bytes_equal(&io, "PORTS/QTEST.BIN", nested,
+                                (uint32_t)(sizeof(nested) - 1u)))
+                error = 0x504u;
+        }
+        qt_add("NESTED_DELETE_ROLLBACK="); qt_add(error ? "0\n" : "1\n");
+    }
+
+    /* Recording/busy gate is checked by the shared cardfs path. */
+    if (!error) {
+        FxZ63CardFsIo busy_io = io;
+        busy_io.ctx = state;
+        const uint32_t saved = state->record.phase;
+        atomic_store_explicit(&state->record.phase, FX_Z63_RECORD_ACTIVE,
+                              memory_order_release);
+        const uint32_t rc = fx_z63_cardfs_write_begin(&fs, &busy_io, "BUSY.TXT", 4u);
+        atomic_store_explicit(&state->record.phase, saved, memory_order_release);
+        if (rc != FX_Z63_DEBUG_BUSY) error = 0x600u;
+        qt_add("RECORDING_REFUSED="); qt_add(error ? "0\n" : "1\n");
+    }
+
+    /* Audit log surfaced through the same read path as FDBG FS_AUDIT. */
+    if (!error) {
+        uint8_t audit[256];
+        uint32_t actual = 0u;
+        uint64_t total = 0u;
+        if (fx_z63_cardfs_audit_read(&io, 0u, sizeof(audit), audit, &actual, &total)
+                != FX_Z63_DEBUG_OK || !actual)
+            error = 0x700u;
+        int saw_rollback = 0;
+        for (uint32_t i = 0u; i + 8u <= actual; ++i) {
+            if (memcmp(audit + i, "rollback", 8u) == 0) { saw_rollback = 1; break; }
+        }
+        if (!error && !saw_rollback) error = 0x701u;
+        qt_add("AUDIT_BYTES="); qt_add_u32((uint32_t)total); qt_add("\n");
+    }
+
+    if (error) {
+        qt_add("RESULT=FAIL:");
+        qt_add_hex((const uint8_t *)&error, 4u);
+        qt_add("\n");
+    } else {
+        qt_add("RESULT=OK\n");
+    }
+    FxZ63DebugFsStat result_stat;
+    (void)qt_write(&io, &fs, "ZQ_RESULT.TXT",
+                   (const uint8_t *)qtest_result, qtest_result_len, &result_stat);
+}
+#endif
 
 static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInfo *out) {
     FxZ63PortState *state = context;
@@ -585,89 +1356,141 @@ static uint32_t probe_flag_clear(void *context, uint32_t flags, FxZ63DebugFlagRe
 }
 
 static uint32_t probe_fs_stat(void *context, const char *name, FxZ63DebugFsStat *out) {
-    (void)context;
-    char path[FX_Z63_DEBUG_FS_MAX_NAME + 24u];
-    if (!out || !build_card_path(name, 0, path, sizeof(path))) return FX_Z63_DEBUG_DENIED;
-    memset(out, 0, sizeof(*out));
-    uint64_t total = 0u;
-    uint32_t crc = 0u;
-    uint8_t sha[32];
-    uint32_t rc = read_path_chunk(path, 0u, 0u, 0, 0, &total, &crc, sha);
-    if (rc != FX_Z63_DEBUG_OK) return FX_Z63_DEBUG_OK; /* exists=0 */
-    out->size = total;
-    out->exists = 1u;
-    out->crc32 = crc;
-    memcpy(out->sha256, sha, 32u);
-    return FX_Z63_DEBUG_OK;
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !name || !out) return FX_Z63_DEBUG_ARGUMENT;
+    const uint32_t len = (uint32_t)text_len(name);
+    if (!fx_z63_debug_fs_valid_path(name, len, 0)) return FX_Z63_DEBUG_DENIED;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_stat(&io, name, out);
+    unlock(state);
+    return result;
 }
 
 static uint32_t probe_fs_read_chunk(void *context, const char *name, uint64_t offset,
                                     uint32_t length, uint8_t *out, uint32_t *actual,
                                     uint64_t *total_bytes) {
-    (void)context;
-    char path[FX_Z63_DEBUG_FS_MAX_NAME + 24u];
-    if (!build_card_path(name, 0, path, sizeof(path))) return FX_Z63_DEBUG_DENIED;
-    return read_path_chunk(path, offset, length, out, actual, total_bytes, 0, 0);
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !name || !out || !actual || !total_bytes) return FX_Z63_DEBUG_ARGUMENT;
+    const uint32_t len = (uint32_t)text_len(name);
+    if (!fx_z63_debug_fs_valid_path(name, len, 0)) return FX_Z63_DEBUG_DENIED;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_read_chunk(
+        &io, name, offset, length, out, actual, total_bytes);
+    unlock(state);
+    return result;
 }
 
 static uint32_t probe_fs_write_begin(void *context, const char *name, uint64_t total_bytes) {
-    (void)context;
-    (void)total_bytes;
-    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
-        return FX_Z63_DEBUG_NOT_READY;
-    if (!build_card_path(name, ".TMP", debug_fs_active_tmp, sizeof(debug_fs_active_tmp)))
-        return FX_Z63_DEBUG_DENIED;
-    if (debug_fs_write_fd >= 0) return FX_Z63_DEBUG_BUSY;
-    int32_t fd = fx_z63_journal_native_open(debug_fs_active_tmp, DEBUG_FS_OPEN_WRITE, 0u);
-    if (fd < 0) return FX_Z63_DEBUG_NOT_READY;
-    debug_fs_write_fd = fd;
-    return FX_Z63_DEBUG_OK;
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !name) return FX_Z63_DEBUG_ARGUMENT;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_write_begin(
+        &state->debug.card_fs, &io, name, total_bytes);
+    unlock(state);
+    return result;
 }
 
 static uint32_t probe_fs_write_chunk(void *context, const char *name, const uint8_t *data,
                                      uint32_t bytes) {
-    (void)context;
     (void)name;
-    if (debug_fs_write_fd < 0 || !data || !bytes) return FX_Z63_DEBUG_NOT_READY;
-    uint32_t written = 0u;
-    uint32_t rc = fx_z63_journal_native_write(debug_fs_write_fd, data, bytes, &written, 0);
-    return (rc == 0u && written == bytes) ? FX_Z63_DEBUG_OK : FX_Z63_DEBUG_NOT_READY;
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !data || !bytes) return FX_Z63_DEBUG_ARGUMENT;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_write_chunk(
+        &state->debug.card_fs, &io, data, bytes);
+    unlock(state);
+    return result;
 }
 
 static uint32_t probe_fs_write_abort(void *context, const char *name) {
-    (void)context;
     (void)name;
-    if (debug_fs_write_fd >= 0) {
-        (void)fx_card_boot_close(0, debug_fs_write_fd);
-        debug_fs_write_fd = -1;
-    }
-    if (debug_fs_active_tmp[0]) {
-        (void)fx_z63_journal_native_remove(debug_fs_active_tmp);
-        debug_fs_active_tmp[0] = 0;
-    }
-    return FX_Z63_DEBUG_OK;
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state) return FX_Z63_DEBUG_ARGUMENT;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_write_abort(&state->debug.card_fs, &io);
+    unlock(state);
+    return result;
 }
 
 static uint32_t probe_fs_write_commit(void *context, const char *name, FxZ63DebugFsStat *out) {
-    (void)context;
-    (void)out;
-    char dst[FX_Z63_DEBUG_FS_MAX_NAME + 24u];
-    if (!build_card_path(name, 0, dst, sizeof(dst))) {
-        (void)probe_fs_write_abort(context, name);
-        return FX_Z63_DEBUG_DENIED;
-    }
-    if (debug_fs_write_fd >= 0) {
-        (void)fx_card_boot_close(0, debug_fs_write_fd);
-        debug_fs_write_fd = -1;
-    }
-    /* Atomic rename requires a verified C2.01 native rename binding. Fail closed
-     * and delete .TMP until that address has a pinned preimage in C2.01. */
-    if (!fx_z63_card_native_rename || fx_z63_card_native_rename(debug_fs_active_tmp, dst) != 0) {
-        (void)probe_fs_write_abort(context, name);
-        return FX_Z63_DEBUG_UNSUPPORTED;
-    }
-    debug_fs_active_tmp[0] = 0;
-    return FX_Z63_DEBUG_OK;
+    (void)name;
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const FxZ63DebugFsWriteState *ws = &state->debug.fs_write;
+    const uint32_t result = fx_z63_cardfs_write_commit(
+        &state->debug.card_fs, &io, ws->expected_crc32, ws->check_mode,
+        ws->expected_sha256, out);
+    unlock(state);
+    return result;
+}
+
+static uint32_t probe_fs_list(void *context, const char *dir, uint32_t cursor,
+                              uint32_t limit, FxZ63DebugFsListEntry *entries,
+                              uint32_t *count, uint32_t *total) {
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !entries || !count || !total) return FX_Z63_DEBUG_ARGUMENT;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_list(&io, dir ? dir : "", cursor, limit,
+                                               entries, count, total);
+    unlock(state);
+    return result;
+}
+
+static uint32_t probe_fs_delete(void *context, const char *name,
+                                FxZ63DebugFlagResult *out) {
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !name || !out) return FX_Z63_DEBUG_ARGUMENT;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_delete(
+        &state->debug.card_fs, &io, name, out);
+    unlock(state);
+    return result;
+}
+
+static uint32_t probe_fs_backups(void *context, const char *filter, uint32_t cursor,
+                                 uint32_t limit, FxZ63DebugBackupRecord *entries,
+                                 uint32_t *count, uint32_t *total) {
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !entries || !count || !total) return FX_Z63_DEBUG_ARGUMENT;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_backups(&io, filter, cursor, limit,
+                                                  entries, count, total);
+    unlock(state);
+    return result;
+}
+
+static uint32_t probe_fs_rollback(void *context, const char *name,
+                                  FxZ63DebugFsStat *out) {
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !name || !out) return FX_Z63_DEBUG_ARGUMENT;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_rollback(
+        &state->debug.card_fs, &io, name, out);
+    unlock(state);
+    return result;
+}
+
+static uint32_t probe_fs_audit_read(void *context, uint64_t offset, uint32_t length,
+                                    uint8_t *out, uint32_t *actual, uint64_t *total) {
+    FxZ63PortState *state = (FxZ63PortState *)context;
+    if (!state || !out || !actual || !total) return FX_Z63_DEBUG_ARGUMENT;
+    lock(state);
+    const FxZ63CardFsIo io = debug_cardfs_io(state);
+    const uint32_t result = fx_z63_cardfs_audit_read(
+        &io, offset, length, out, actual, total);
+    unlock(state);
+    return result;
 }
 
 static uint32_t probe_ui_tap(void *context, uint32_t norm_x, uint32_t norm_y,
@@ -735,6 +1558,7 @@ uint32_t fx_z63_debug_port_request(FxZ63PortState *state, const uint8_t *input,
     if (!debug_runtime_words_ok() || !fx_z63_ptp_ready()) {
         fx_ptp_enable(&state->ptp, 0);
         state->debug.enabled = 0u;
+        state->debug.write_enabled = 0u;
         state->debug.preimage_ok = 0u;
         return FX_PTP_CLOSED;
     }
@@ -748,6 +1572,8 @@ uint32_t fx_z63_debug_port_request(FxZ63PortState *state, const uint8_t *input,
         probe_fs_stat, probe_fs_read_chunk,
         probe_fs_write_begin, probe_fs_write_chunk, probe_fs_write_commit, probe_fs_write_abort,
         probe_ui_tap, probe_ui_goto, probe_ui_state,
+        probe_fs_list, probe_fs_delete, probe_fs_backups, probe_fs_rollback,
+        probe_fs_audit_read,
     };
     FxZ63DebugMenu menu;
     state->debug.menu_ready =
@@ -780,6 +1606,7 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
             state->debug_token = token;
             state->debug.attached = 1u;
             state->debug.enabled = 0u;
+            state->debug.write_enabled = 0u;
             state->debug.trigger_pending = 0u;
             state->debug.trigger_action = 0u;
             *cookie = token;
@@ -792,11 +1619,13 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
         } else {
             fx_ptp_enable(&state->ptp, 0);
             state->debug.enabled = 0u;
+            state->debug.write_enabled = 0u;
             state->debug.attached = 0u;
             state->debug.trigger_pending = 0u;
             state->debug.trigger_action = 0u;
             state->debug_owner = 0u;
             state->debug_token = 0u;
+            debug_fs_abort_locked(state);
             resume_workers(state);
             if (operation == FX_RESOURCE_DETACH) *cookie = 0u;
             fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
@@ -817,27 +1646,17 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
             else if (!master_allowed(state)) result = FX_CAPABILITY;
             else if (!fx_z63_ptp_ready() || fx_card_port_boot_aborted())
                 result = FX_INTEGRITY;
-            else {
-                if (!state->debug.enabled) {
-                    fx_ptp_enable(&state->ptp, 1);
-                    state->debug.enabled =
-                        atomic_load_explicit(&state->ptp.enabled,
-                                             memory_order_acquire) ? 1u : 0u;
-                    state->debug.trigger_pending = 0u;
-                    state->debug.trigger_action = 0u;
-                    if (state->debug.enabled)
-                        fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                                         "USB debug enabled; Flash/NVM writes prohibited");
-                }
-                result = state->debug.enabled ? copy_status(state, reply) : FX_STATE;
-            }
+            else
+                result = enable_locked(state) ? copy_status(state, reply) : FX_STATE;
         } else if (command == FX_Z63_DEBUG_BIND_DISABLE) {
             if (request->bytes || request->arg[3]) result = FX_ARGUMENT;
             else {
                 fx_ptp_enable(&state->ptp, 0);
                 state->debug.enabled = 0u;
+                state->debug.write_enabled = 0u;
                 state->debug.trigger_pending = 0u;
                 state->debug.trigger_action = 0u;
+                debug_fs_abort_locked(state);
                 resume_workers(state);
                 result = copy_status(state, reply);
                 fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),

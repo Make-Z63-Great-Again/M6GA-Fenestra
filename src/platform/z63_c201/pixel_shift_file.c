@@ -1,6 +1,9 @@
 #include "pixel_shift_file.h"
 #include "fenestra_memory.h"
 
+_Static_assert(FX_Z63_NEFX_TEMP_OPEN_FLAGS == 0x301u,
+               "stale NEFX temp requires C2.01 truncate-create");
+
 static size_t text_len(const char *text)
 {
     size_t length = 0u;
@@ -194,7 +197,7 @@ void fx_z63_nefx_file_sink_bind(FxZ63NefxFileSink *sink, nefx_sink *out)
 static int card_open_write(void *ctx, const char *path)
 {
     (void)ctx;
-    return fx_z63_journal_native_open(path, 0x101u, 0u);
+    return fx_z63_journal_native_open(path, FX_Z63_NEFX_TEMP_OPEN_FLAGS, 0u);
 }
 
 static int card_write(void *ctx, int fd, const uint8_t *bytes, uint32_t length)

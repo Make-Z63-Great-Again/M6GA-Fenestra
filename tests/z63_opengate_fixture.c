@@ -10,6 +10,12 @@ uint32_t fx_test_z63_movie_state;
 static uint32_t file_type = 6u;
 static int allow_row, map_called, row_state_called;
 static uint32_t got_row_state, got_cursor_id;
+static int opengate_enabled;
+
+static int gate_feature(const z63_fenestra_adapter_t *adapter, const char *feature) {
+    (void)adapter;
+    return strcmp(feature, "nraw_opengate") != 0 || opengate_enabled;
+}
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return 0; }
@@ -174,12 +180,21 @@ static void test_frame_adapters(void) {
     assert(map_called == 1 && got_cursor_id == 0x3192u);
 
     memset(&host_port, 0, sizeof(host_port));
+    host_port.fenestra_allowed_fn = gate_feature;
+    atomic_store_explicit(&host_port.fenestra_gate_enforced, 1u, memory_order_release);
+    opengate_enabled = 1;
     fx_z63_item51_init(&host_port.item51);
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
     assert(fx_z63_frame_select(0u, 127u, 24u, 0x3192u, ~0u, 0u, 0u, 0u) == 69u);
     uint32_t kind = 0u, rate = 0u;
     assert(fx_z63_item51_opengate(&host_port, 6u, &kind, &rate) &&
            kind == 6u && rate == 6u);
+
+    opengate_enabled = 0;
+    assert(!fx_z63_item51_opengate_row_allowed(&host_port, 6u, 0x3192u));
+    assert(!fx_z63_item51_choose_opengate_row(&host_port, 6u, 0x3192u));
+    assert(!fx_z63_item51_opengate(&host_port, 6u, &kind, &rate));
+    assert(fx_z63_item51_select_nraw(&host_port, FX_Z63_NRAW_HIGH));
 }
 
 int main(void) {

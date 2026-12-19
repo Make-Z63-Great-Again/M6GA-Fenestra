@@ -1,16 +1,24 @@
-# Z6III C2.01 read-only debug bridge
+# Z6III C2.01 debug bridge and card IO devtools
 
 `debug_bridge.wlm` is a portable EL0 menu module. The C2.01 Port owns the
 USB/PTP endpoint and the privileged probes; the module only presents an
 explicit `Enable USB debug` / `Disable USB debug` switch and polls the bound
 `z63.debug.bridge` provider. Default state after every boot is **disabled**.
+The FDBG v2 protocol also exposes the controlled card IO devtools described in
+[卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md); card write permission is a
+separate menu feature (`Fenestra -> System -> 卡写入 Card write`, feature id
+28) and defaults **OFF**.
 
 ## Safety boundary
 
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.
-- No arbitrary native-call, shell, module upload, binary loader or Flash
-  install path exists through this protocol. `WRITE_MEMORY` is a deliberately
-  rejected wire opcode for fail-closed testing.
+- Card writes are restricted to `A:\FENESTRA\` and require the on-camera menu
+  toggle. `GATE_SET` rejects feature ids `>= 24`, so the host cannot enable
+  card write remotely. Path traversal, absolute paths, wildcards, `BACKUP/`
+  and `AUDIT.LOG` are rejected; per-file 16 MiB and managed total 64 MiB.
+- No arbitrary native-call, shell, binary loader or Flash install path exists
+  through this protocol. `WRITE_MEMORY` is a deliberately rejected wire opcode
+  for fail-closed testing.
 - Memory reads are restricted to the C2.01 DDR window
   `0xa00000000..0xa40000000`, length `1..512`, and every touched 4 KiB page is
   translation-probed before a volatile byte read. Device/MMIO is outside the
@@ -27,8 +35,11 @@ explicit `Enable USB debug` / `Disable USB debug` switch and polls the bound
 
 ## C2.01 stock preimages
 
-The exact 88,830,365-byte C2.01 EG (`SHA-256 <stock-image-sha256>...`) is checked by
-`host/z63_ptp_profile.py`; mismatches abort Port generation before output.
+The exact 88,830,365-byte C2.01 EG (`SHA-256 <stock-image-sha256>`) is checked by
+`host/z63_ptp_profile.py` and the card FS routes in `host/build_z63_card_port.py`;
+mismatches abort Port generation before output. The whole-image digest may be
+pinned locally with `FENESTRA_C201_IMAGE_SHA256`; per-window and per-site
+preimages are always verified byte-for-byte.
 
 | Item | Address | Length | SHA-256 |
 | --- | ---: | ---: | --- |
@@ -51,34 +62,38 @@ binding attach fail with `FX_INTEGRITY`.
 ## Wire protocol
 
 USB uses the existing Fenestra `FXP2` vendor operations `0x95e0..0x95e3` on
-Windows WPD or Linux/macOS PyUSB. The debug backend operation is `10`.
-Requests are 32 bytes: `FDBG`, version `1`, operation, nonzero request id,
-arg0, address/u64, arg1 and reserved zero. Replies are `FDBR` with status,
-length, read-only flag bit 0 set, completed trigger sequence and reserved zero.
-Payloads are bounded to 768 bytes.
+Windows WPD/WinUSB, Linux/macOS PyUSB, or the pure-Python USB/IP transport
+(`host/ptp_usbip.py`). The debug backend operation is `10`. Requests are 32
+bytes: `FDBG`, protocol version `2`, operation, nonzero request id, arg0,
+address/u64, arg1 and reserved zero. Replies are `FDBR` with status, length,
+flags (including `write_enabled` for v2 status), completed trigger sequence and
+reserved zero. Payloads are bounded to 768 bytes; card FS chunks are 512 bytes.
 
-Operations: `STATUS(1)`, `REGISTERS(2)`, `READ_MEMORY(3)`, `MODULES(4)`,
-`LOGS(5)`, `MENU(6)`, `TRIGGER(7)` and explicitly denied `WRITE_MEMORY(9)`.
-Each call is an independent `FXP2` query; memory and log/module pagination are
-host-side loops. Logs are the bridge's 16-record in-memory lifecycle/trigger
-ring, not a full firmware log export. Module records describe active C2.01
-workers.
+Core operations: `STATUS(1)`, `REGISTERS(2)`, `READ_MEMORY(3)`, `MODULES(4)`,
+`LOGS(5)`, `MENU(6)`, `TRIGGER(7)`, `GATE_GET/SET`, `DIAG_DUMP/READ`,
+`FS_STAT`, `FS_LIST`, `FS_READ_CHUNK`, `FS_WRITE_BEGIN/CHUNK/COMMIT/ABORT`,
+`FS_DELETE`, `FS_BACKUPS`, `FS_ROLLBACK`, `FS_AUDIT` and explicitly denied
+`WRITE_MEMORY(9)`. Reads and mutations require the bridge to be enabled and
+the preimage check to pass; mutations additionally require `write_enabled`.
+Logs are the bridge's 16-record in-memory lifecycle/trigger ring, not a full
+firmware log export. Module records describe active C2.01 workers.
 
 ## Build and test
 
 ```powershell
-$env:PATH = '<local-path>;<local-path>;' + $env:PATH
+$env:PATH = '<toolchain-bin>;<python-dir>;' + $env:PATH
 python -B fenestra.py module modules\debug_bridge\module.c --id debug_bridge --portable --required 0x310000 --output-dir build\debug_bridge --overwrite
-$env:Z63_STOCK_EG_201 = '<local-path><stock-image.bin>'
+$env:Z63_STOCK_EG_201 = '<local-root>\out\fenestra-c201-followup\known-control-c201\<stock-image.bin>'
 python -B tools\verify_c201_ptp_preimages.py $env:Z63_STOCK_EG_201
-python -B -m unittest tests.test_z63_debug_bridge tests.test_z63_boot -v
+python -B -m unittest tests.test_z63_debug_bridge tests.test_fenestra_devtools tests.test_z63_boot -v
 ```
 
 Copy `debug_bridge.wlm` to `A:\FENESTRA\` through the normal authorized card
 workflow; this repository's build and tests never write a card, run QEMU or
 claim physical-camera acceptance.
 
-CLI (explicit invocation opens USB; import does not):
+Control CLI (`z63_debug_cli.py`) and card IO CLI (`fenestra_devtools.py`) both
+open USB only on explicit invocation; importing them does not:
 
 ```powershell
 python -B host\z63_debug_cli.py status
@@ -88,16 +103,22 @@ python -B host\z63_debug_cli.py logs --all
 python -B host\z63_debug_cli.py menu
 python -B host\z63_debug_cli.py read --address 0xa00000000 --length 256
 python -B host\z63_debug_cli.py trigger --action selftest
+python -B host\fenestra_devtools.py doctor --require-write
+python -B host\fenestra_devtools.py read-all --output out\card-read
 ```
 
-All commands emit JSON with `read_only: true`. There is no write command.
+`z63_debug_cli.py` never mutates the camera or card. `fenestra_devtools.py`
+supports guarded `A:\FENESTRA\` writes only after the menu toggle; see
+[卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md).
 
 ## Verification boundary
 
-Host tests compile and run the protocol fixture, the module state-machine
-fixture, a fake FXP2/WPD-style transport and the real portable `.wlm` compiler
-path. Static preimage verification uses the pinned stock EG when
-`Z63_STOCK_EG_201` is set. QEMU, card writes, physical USB/PTP enumeration,
-real menu rendering and runtime acceptance are intentionally unverified here.
+Host tests compile and run the protocol fixture, the card FS fixture
+(`tests/z63_card_fs_fixture.c`), the module state-machine fixture, fake
+FXP2/WPD-style transports and the real portable `.wlm` compiler path. Static
+preimage verification uses the pinned stock EG when `Z63_STOCK_EG_201` is set.
+Physical USB/PTP enumeration, real menu rendering, actual card read/write,
+low-battery threshold binding and runtime acceptance are intentionally
+unverified here. QEMU USB/IP bulk PTP full-card read was not completed.
 Concurrent page unmapping while a memory read is in progress is not an atomic
 snapshot; reads are best-effort and report `atomic_snapshot: false`.

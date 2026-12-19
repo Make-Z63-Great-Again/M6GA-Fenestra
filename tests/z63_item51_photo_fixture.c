@@ -54,40 +54,7 @@ uint32_t fx_z63_photo_setting_set(uint32_t key, uint32_t value) {
     return 1u;
 }
 
-static int ui_find_calls, ui_select_calls, ui_item_calls, ui_focus_calls, ui_stock_enter_calls;
-static uint32_t ui_find_arg, ui_select_arg, ui_item_arg, ui_focus_arg, ui_state_value;
-
-uint32_t fx_z63_photo_ui_find(FxNativePage *page, uint32_t item) {
-    (void)page;
-    ++ui_find_calls;
-    ui_find_arg = item;
-    return 2u;
-}
-
-uint32_t fx_z63_photo_ui_select(FxNativePage *page, uint32_t index, uint32_t value) {
-    (void)page;
-    ++ui_select_calls;
-    ui_select_arg = index;
-    (void)value;
-    return 1u;
-}
-
-uint32_t fx_z63_photo_ui_state(void) { return ui_state_value; }
-
-uint32_t fx_z63_photo_ui_item(FxNativePage *page, uint32_t item) {
-    (void)page;
-    ++ui_item_calls;
-    ui_item_arg = item;
-    return 1u;
-}
-
-uint32_t fx_z63_photo_ui_focus(FxNativePage *page, uint32_t item, uint32_t value) {
-    (void)page;
-    (void)value;
-    ++ui_focus_calls;
-    ui_focus_arg = item;
-    return 1u;
-}
+static int ui_stock_enter_calls;
 
 uint32_t fx_z63_photo_ui_stock_enter(FxNativePage *page) {
     (void)page;
@@ -110,8 +77,7 @@ static void init_port(void) {
     mismatch_area_readback = 0;
     mismatch_after_area_write = 0;
     setting_writes = 0u;
-    ui_find_calls = ui_select_calls = ui_item_calls = ui_focus_calls = ui_stock_enter_calls = 0;
-    ui_state_value = 0u;
+    ui_stock_enter_calls = 0;
 }
 
 static void test_photo_tools_state(void) {
@@ -124,17 +90,14 @@ static void test_photo_tools_state(void) {
     assert(fx_z63_photo_tools_select_sdr(p, 0) == FX_OK);
     assert(!fx_z63_photo_tools_sdr_heif(p));
 
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_43) == FX_OK);
-    assert(setting_area == FX_Z63_PHOTO_AREA_43);
-    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_43);
-    assert(atomic_load_explicit(&p->photo.stock_area, memory_order_acquire) ==
-           FX_Z63_PHOTO_AREA_FX);
+    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_FX) == FX_OK);
+    assert(setting_area == FX_Z63_PHOTO_AREA_FX);
+    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_DX) == FX_OK);
+    assert(setting_area == FX_Z63_PHOTO_AREA_DX);
+    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_DX);
     assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_OK);
     assert(setting_area == FX_Z63_PHOTO_AREA_11);
     assert(!atomic_load_explicit(&p->photo.selected_custom, memory_order_acquire));
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_239) == FX_OK);
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_6524) == FX_OK);
-    assert(setting_area == FX_Z63_PHOTO_AREA_6524);
     assert(atomic_load_explicit(&p->photo.stock_area, memory_order_acquire) ==
            FX_Z63_PHOTO_AREA_11);
     assert(fx_z63_photo_tools_toggle_raw(p) == FX_OK);
@@ -146,10 +109,23 @@ static void test_photo_tools_state(void) {
     assert(!fx_z63_photo_tools_sdr_heif(p));
     assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_11);
 
+    const uint32_t retired[3] = {
+        FX_Z63_PHOTO_AREA_43, FX_Z63_PHOTO_AREA_239, FX_Z63_PHOTO_AREA_6524
+    };
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        init_port();
+        assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_OK);
+        setting_writes = 0u;
+        assert(fx_z63_photo_tools_select_area(p, retired[i]) == FX_CAPABILITY);
+        assert(setting_writes == 0u);
+        assert(setting_area == FX_Z63_PHOTO_AREA_11);
+        assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_11);
+    }
+
     init_port();
     mismatch_after_area_write = 1;
     mismatch_value = FX_Z63_PHOTO_AREA_DX;
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_43) == FX_INTEGRITY);
+    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_INTEGRITY);
     assert(setting_area == FX_Z63_PHOTO_AREA_FX);
     assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
 
@@ -159,6 +135,8 @@ static void test_photo_tools_state(void) {
     assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_OK);
     assert(setting_area == FX_Z63_PHOTO_AREA_11);
     assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_43) == FX_CAPABILITY);
+    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_239) == FX_CAPABILITY);
+    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_6524) == FX_CAPABILITY);
     assert(fx_z63_photo_tools_toggle_raw(p) == FX_CAPABILITY);
     assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_CAPABILITY);
     assert(fx_z63_photo_tools_select_sdr(p, 0) == FX_OK);
@@ -166,26 +144,78 @@ static void test_photo_tools_state(void) {
 
     init_port();
     atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_43) == FX_CAPABILITY);
+    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_CAPABILITY);
     atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
     feature_allowed = 0;
     assert(!fx_z63_photo_tools_menu_allowed(p));
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_43) == FX_CAPABILITY);
+    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_CAPABILITY);
     assert(fx_z63_photo_tools_toggle_raw(p) == FX_CAPABILITY);
     assert(setting_writes == 0u);
     feature_allowed = 1;
     fx_test_z63_photo_preimage_ok = 0;
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_43) == FX_CAPABILITY);
+    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_CAPABILITY);
     assert(fx_z63_photo_tools_rollback(p) == FX_INTEGRITY);
     assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
 
     init_port();
     atomic_store_explicit(&p->fenestra_booted, 0u, memory_order_release);
-    setting_area = FX_Z63_PHOTO_AREA_43;
+    setting_area = FX_Z63_PHOTO_AREA_239;
     setting_writes = 0u;
     assert(fx_z63_photo_tools_rollback(p) == FX_OK);
     assert(setting_writes == 0u);
-    assert(setting_area == FX_Z63_PHOTO_AREA_43);
+    assert(setting_area == FX_Z63_PHOTO_AREA_239);
+
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        init_port();
+        setting_area = retired[i];
+        setting_writes = 0u;
+        assert(fx_z63_photo_tools_rollback(p) == FX_OK);
+        assert(setting_writes == 1u);
+        assert(setting_area == FX_Z63_PHOTO_AREA_FX);
+        assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
+        assert(!atomic_load_explicit(&p->photo.selected_custom, memory_order_acquire));
+
+        init_port();
+        setting_area = retired[i];
+        setting_writes = 0u;
+        fx_z63_photo_tools_arm(p);
+        assert(setting_writes == 1u);
+        assert(setting_area == FX_Z63_PHOTO_AREA_FX);
+        assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
+
+        init_port();
+        setting_area = retired[i];
+        setting_writes = 0u;
+        uint32_t area = retired[i];
+        assert(fx_z63_photo_tools_sync_area(p, &area) == 1);
+        assert(setting_writes == 1u);
+        assert(area == FX_Z63_PHOTO_AREA_FX);
+        assert(setting_area == FX_Z63_PHOTO_AREA_FX);
+        assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
+    }
+
+    init_port();
+    atomic_store_explicit(&p->photo.stock_area, FX_Z63_PHOTO_AREA_11, memory_order_release);
+    setting_area = FX_Z63_PHOTO_AREA_239;
+    assert(fx_z63_photo_tools_rollback(p) == FX_OK);
+    assert(setting_area == FX_Z63_PHOTO_AREA_11);
+    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_11);
+
+    init_port();
+    setting_area = FX_Z63_PHOTO_AREA_DX;
+    setting_writes = 0u;
+    fx_z63_photo_tools_arm(p);
+    assert(setting_writes == 0u);
+    assert(setting_area == FX_Z63_PHOTO_AREA_DX);
+    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_DX);
+
+    init_port();
+    setting_area = FX_Z63_PHOTO_AREA_239;
+    allow_write = 0;
+    setting_writes = 0u;
+    assert(fx_z63_photo_tools_rollback(p) == FX_INTEGRITY);
+    assert(setting_writes == 1u);
+    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
 }
 
 static void test_image_area_layout(void) {
@@ -247,6 +277,7 @@ static void test_area_layout(void) {
     memset(&out, 0, sizeof(out));
     page.identity = UINT32_C(0x002c0002);
     page.descriptor = (uintptr_t)&desc;
+    page.callbacks = (uintptr_t)callbacks;
     desc.flags = UINT32_C(0x80001008);
     desc.rows = (uintptr_t)rows;
     desc.events = (uintptr_t)events;
@@ -265,30 +296,35 @@ static void test_area_layout(void) {
     rows[2].word[4] = UINT32_C(0x101000);
     assert(fx_z63_photo_area_layout(&out, &page, &desc, rows, events, &handlers[0][0],
                                     callbacks, 3317u, 3318u, 3319u) == FX_OK);
-    assert(out.descriptor.count == 7u);
-    assert(out.callbacks[0] == (uintptr_t)fx_z63_photo_area_enter);
-    assert(out.page.callbacks == (uintptr_t)out.callbacks);
-    assert(out.rows[2].word[0] == 3317u && out.rows[2].word[6] == FX_Z63_PHOTO_AREA_43_ROW_ID);
-    assert(out.rows[5].word[0] == 3318u && out.rows[5].word[6] == FX_Z63_PHOTO_AREA_239_ROW_ID);
-    assert(out.rows[6].word[0] == 3319u && out.rows[6].word[6] == FX_Z63_PHOTO_AREA_6524_ROW_ID);
-    assert(out.handlers[2][5].next == 0x714u);
-    assert(out.handlers[2][5].callback != (uintptr_t)handlers[2][5].callback);
-    assert(out.handlers[6][5].callback != (uintptr_t)handlers[4][5].callback);
+    assert(out.descriptor.count == 5u);
+    assert(out.page.callbacks == (uintptr_t)callbacks);
+    assert(out.rows[2].word[0] == 1096u);
+    assert(out.rows[2].word[4] == UINT32_C(0x101000));
+    assert(out.rows[2].word[6] == 0x2c59u);
+    assert(out.rows[5].word[0] == 0u && out.rows[6].word[0] == 0u);
+    for (uint32_t i = 0u; i < 5u; ++i) {
+        assert(memcmp(&out.rows[i], &rows[i], sizeof(rows[i])) == 0);
+        assert(out.events[i] == events[i]);
+    }
+    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_FX) == 0x2c5bu);
+    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_DX) == 0x2a28u);
+    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_169) == 0x2ccfu);
+    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_11) == 0x2c5au);
+    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_43) == 0x2c5bu);
+    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_239) == 0x2c5bu);
+    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_6524) == 0x2c5bu);
+
     init_port();
-    uint32_t (*select_239)(void *) = (uint32_t (*)(void *))out.handlers[5][5].callback;
-    assert(select_239(NULL) == 1u);
-    assert(setting_area == FX_Z63_PHOTO_AREA_239);
-    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_239) == FX_Z63_PHOTO_AREA_239_ROW_ID);
-    uint32_t (*enter)(void *) = (uint32_t (*)(void *))out.callbacks[0];
-    ui_state_value = 0u;
+    uint32_t (*enter)(void *) = (uint32_t (*)(void *))fx_z63_photo_area_enter;
     assert(enter(&page) == 1u);
-    assert(ui_find_calls == 1);
-    assert(ui_find_arg == FX_Z63_PHOTO_AREA_43_ROW_ID);
-    assert(ui_select_calls == 1 && ui_item_calls == 1 && ui_item_arg == FX_Z63_PHOTO_AREA_239_ROW_ID);
-    assert(ui_select_arg == 2u);
-    assert(ui_focus_calls == 1 && ui_focus_arg == FX_Z63_PHOTO_AREA_239_ROW_ID);
-    setting_area = FX_Z63_PHOTO_AREA_11;
+    assert(ui_stock_enter_calls == 1);
+
+    init_port();
+    setting_area = FX_Z63_PHOTO_AREA_239;
+    setting_writes = 0u;
     assert(enter(&page) == 1u);
+    assert(setting_writes == 1u);
+    assert(setting_area == FX_Z63_PHOTO_AREA_FX);
     assert(ui_stock_enter_calls == 1);
 }
 

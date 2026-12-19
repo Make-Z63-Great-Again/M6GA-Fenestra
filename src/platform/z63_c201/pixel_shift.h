@@ -10,6 +10,7 @@ struct FxZ63PortState;
 #define FX_Z63_PIXEL_MAX_FRAMES 32u
 #define FX_Z63_PIXEL_PATH_BYTES 128u
 #define FX_Z63_PIXEL_BINDING "camera.photo.pixel_shift"
+#define FX_Z63_PIXEL_FEATURE_ID "pixel_shift_merge"
 
 enum {
     FX_Z63_PIXEL_TEXT_BASE = 3600u,

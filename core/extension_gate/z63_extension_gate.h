@@ -13,6 +13,8 @@ extern "C" {
 #define Z63_EXT_FLAG_DEFAULT_ON          (1u << 1)
 /* Keep the catalog slot for GATE.CFG bit stability, but never arm or show it. */
 #define Z63_EXT_FLAG_HIDDEN              (1u << 2)
+/* Present in the menu but excluded from first-boot and factory-restore defaults. */
+#define Z63_EXT_FLAG_DEFAULT_OFF         (1u << 3)
 
 enum z63_native_menu_area {
     Z63_MENU_AREA_NONE = 0,

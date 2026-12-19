@@ -13,10 +13,42 @@ static int host_reenter;
 static int host_reenter_failed;
 static int host_skip_store;
 static FxZ63RecordSession host_record;
+static uint32_t host_file_type = 6u;
+static int host_get_file_type_ok = 1;
+static uint32_t host_row_table[46][6];
 uint32_t fx_test_z63_movie_state;
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return &host_record; }
+uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value) {
+    if (!value || !host_get_file_type_ok) return 0u;
+    if (key == UINT32_C(0x06000f06)) {
+        *value = host_file_type;
+        return 1u;
+    }
+    return 0u;
+}
+uint32_t fx_test_z63_r3d_table_word(uint32_t row, uint32_t word) {
+    return row < 46u && word < 6u ? host_row_table[row][word] : 0u;
+}
+static void set_row(uint32_t row, uint32_t width, uint32_t height, uint64_t bps) {
+    host_row_table[row][0] = width | (height << 16);
+    host_row_table[row][1] = 0u;
+    host_row_table[row][2] = 0u;
+    host_row_table[row][3] = 0u;
+    host_row_table[row][4] = (uint32_t)bps;
+    host_row_table[row][5] = (uint32_t)(bps >> 32);
+}
+static void set_pair(uint32_t index, uint32_t width, uint32_t height,
+                     uint64_t high, uint64_t norm) {
+    set_row(index, width, height, high);
+    set_row(index + 23u, width, height, norm);
+}
+static uint64_t scale_expected(uint64_t high, uint64_t norm, uint32_t factor) {
+    int64_t delta = (int64_t)high - (int64_t)norm;
+    int64_t scaled = delta * ((int64_t)factor - 15) / 15;
+    return (uint64_t)((int64_t)norm + scaled);
+}
 uint64_t fx_z63_nraw_host_stock(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     if (a0) memcpy(&host_stock_index, (const void *)(uintptr_t)(a0 + 0xb8u), sizeof(host_stock_index));
@@ -300,5 +332,113 @@ int main(void) {
     assert(fx_z63_nraw_budget((uintptr_t)request_buffer, 0, 0, 0, 0, 0, 0, 0) ==
            (uint64_t)(uintptr_t)request_buffer);
     assert(host_stock_index == 2u);
+
+    /* MovieFileType 6 remaining-time rows: High/Fine/Normal/Basic scale the
+     * stock High/Normal row pair with the cap and restore stock on fallback. */
+    memset(host_row_table, 0, sizeof(host_row_table));
+    set_pair(4u, 6060u, 3410u, UINT64_C(1518000000), UINT64_C(778000000));
+    set_pair(18u, 3996u, 2248u, UINT64_C(678000000), UINT64_C(358000000));
+    set_pair(20u, 6060u, 4040u, UINT64_C(1800000000), UINT64_C(900000000));
+    set_pair(22u, 3840u, 2160u, UINT64_C(9000000), UINT64_C(5000000));
+    host_file_type = 6u;
+    host_get_file_type_ok = 1;
+    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    atomic_store_explicit(&host_port.item51.nraw_selected, 0u, memory_order_release);
+    atomic_store_explicit(&host_port.nraw.bound, 0u, memory_order_release);
+    atomic_store_explicit(&host_port.nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
+    assert(fx_z63_r3d_nraw_row_bps(27u, UINT64_C(778000000)) == UINT64_C(778000000));
+    assert(fx_z63_r3d_nraw_row_bps(46u, UINT64_C(1518000000)) == UINT64_C(1518000000));
+
+    {
+        const struct { uint32_t tier, factor; } menu_tiers[] = {
+            {FX_Z63_NRAW_HIGH, 30u},
+            {FX_Z63_NRAW_FINE, 20u},
+            {FX_Z63_NRAW_NORMAL, 15u},
+            {FX_Z63_NRAW_BASIC, 10u},
+        };
+        uint64_t previous_bps = UINT64_MAX;
+        for (unsigned i = 0u; i < sizeof(menu_tiers) / sizeof(menu_tiers[0]); ++i) {
+            uint32_t tier = menu_tiers[i].tier;
+            uint32_t factor = menu_tiers[i].factor;
+            assert(fx_z63_item51_select_nraw(&host_port, tier) == 1);
+            uint64_t high = fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000));
+            uint64_t norm = fx_z63_r3d_nraw_row_bps(27u, UINT64_C(778000000));
+            assert(high == scale_expected(1518000000, 778000000, factor));
+            assert(norm == high);
+            /* Higher bitrate means shorter remaining time: High <= Fine <=
+             * Normal <= Basic when expressed as remaining-time duration. */
+            assert(high <= previous_bps);
+            previous_bps = high;
+            assert(fx_z63_r3d_nraw_row_bps(18u, UINT64_C(678000000)) ==
+                   scale_expected(678000000, 358000000, factor));
+            assert(fx_z63_r3d_nraw_row_bps(41u, UINT64_C(358000000)) ==
+                   scale_expected(678000000, 358000000, factor));
+            assert(fx_z63_r3d_nraw_row_bps(5u, UINT64_C(12345)) == UINT64_C(12345));
+        }
+    }
+
+    /* 6K open-gate High caps 8(2.5) -> 1(2.0), equal to Fine; Normal and
+     * Basic continue the same duration ordering. */
+    assert(fx_z63_item51_select_nraw(&host_port, FX_Z63_NRAW_HIGH) == 1);
+    uint64_t cap_high = fx_z63_r3d_nraw_row_bps(20u, UINT64_C(1800000000));
+    uint64_t cap_norm = fx_z63_r3d_nraw_row_bps(43u, UINT64_C(900000000));
+    assert(cap_high == scale_expected(1800000000, 900000000, 20u));
+    assert(cap_norm == cap_high);
+    assert(fx_z63_item51_select_nraw(&host_port, FX_Z63_NRAW_FINE) == 1);
+    assert(fx_z63_r3d_nraw_row_bps(20u, UINT64_C(1800000000)) == cap_high);
+    assert(fx_z63_r3d_nraw_row_bps(43u, UINT64_C(900000000)) == cap_norm);
+    assert(fx_z63_item51_select_nraw(&host_port, FX_Z63_NRAW_NORMAL) == 1);
+    uint64_t normal = fx_z63_r3d_nraw_row_bps(20u, UINT64_C(1800000000));
+    assert(normal == UINT64_C(900000000));
+    assert(fx_z63_item51_select_nraw(&host_port, FX_Z63_NRAW_BASIC) == 1);
+    uint64_t basic = fx_z63_r3d_nraw_row_bps(20u, UINT64_C(1800000000));
+    assert(basic == UINT64_C(600000000));
+    assert(cap_high >= normal && normal >= basic);
+
+    /* Last valid row 45 scales; row 46 and malformed/empty rows fall back. */
+    assert(fx_z63_item51_select_nraw(&host_port, FX_Z63_NRAW_FINE) == 1);
+    assert(fx_z63_r3d_nraw_row_bps(45u, UINT64_C(5000000)) ==
+           scale_expected(9000000, 5000000, 20u));
+    assert(fx_z63_r3d_nraw_row_bps(46u, UINT64_C(5000000)) == UINT64_C(5000000));
+    assert(fx_z63_r3d_nraw_row_bps(4u, 0u) == 0u);
+    set_pair(6u, 3840u, 2160u, UINT64_C(1000), UINT64_C(1000));
+    assert(fx_z63_r3d_nraw_row_bps(6u, UINT64_C(1000)) == UINT64_C(1000));
+
+    /* Other MovieFileType values, getter failure and master off stay stock. */
+    assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1024666666));
+    for (uint32_t file_type = 0u; file_type <= 8u; ++file_type) {
+        if (file_type == 6u) continue;
+        host_file_type = file_type;
+        assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
+        assert(fx_z63_r3d_nraw_row_bps(27u, UINT64_C(778000000)) == UINT64_C(778000000));
+    }
+    host_get_file_type_ok = 0;
+    assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
+    host_get_file_type_ok = 1;
+    host_file_type = 6u;
+    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_OFF, memory_order_release);
+    assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
+    assert(fx_z63_r3d_nraw_row_bps(27u, UINT64_C(778000000)) == UINT64_C(778000000));
+    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1024666666));
+    atomic_store_explicit(&host_port.item51.nraw_selected, 0u, memory_order_release);
+    assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
+
+    /* WLM lease rows are relative to the stock High/Normal pairs and keep
+     * their own ordering; CLEAR/invalid/unbound restore stock. */
+    atomic_store_explicit(&host_port.nraw.bound, 1u, memory_order_release);
+    atomic_store_explicit(&host_port.nraw.tier, FX_Z63_NRAW_FINE, memory_order_release);
+    assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1024666666));
+    assert(fx_z63_r3d_nraw_row_bps(27u, UINT64_C(778000000)) == UINT64_C(778000000));
+    atomic_store_explicit(&host_port.nraw.tier, FX_Z63_NRAW_BASIC, memory_order_release);
+    assert(fx_z63_r3d_nraw_row_bps(20u, UINT64_C(1800000000)) == cap_high);
+    assert(fx_z63_r3d_nraw_row_bps(43u, UINT64_C(900000000)) == basic);
+    atomic_store_explicit(&host_port.nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
+    atomic_store_explicit(&host_port.nraw.tier, 9u, memory_order_release);
+    assert(fx_z63_r3d_nraw_row_bps(43u, UINT64_C(900000000)) == UINT64_C(900000000));
+    atomic_store_explicit(&host_port.nraw.bound, 0u, memory_order_release);
+    atomic_store_explicit(&host_port.nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
     return 0;
 }

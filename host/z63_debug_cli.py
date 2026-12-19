@@ -56,6 +56,11 @@ FS_WRITE_ABORT = 27
 UI_TAP = 28
 UI_GOTO = 29
 UI_STATE = 30
+FS_LIST = 31
+FS_DELETE = 32
+FS_BACKUPS = 33
+FS_ROLLBACK = 34
+FS_AUDIT = 35
 V1_OPERATIONS = frozenset((STATUS, REGISTERS, READ_MEMORY, MODULES, LOGS, MENU, TRIGGER))
 
 GATE_MASTER = 0xFFFFFFFF
@@ -65,10 +70,16 @@ FLAG_CLEAR_BACKUP = 1
 FS_CHUNK = 512
 FS_MAX_NAME = 48
 FS_MAX_FILE_BYTES = 16 * 1024 * 1024
+FS_MAX_TOTAL_BYTES = 64 * 1024 * 1024
+FS_LIST_PAGE = 8
 MAX_REQ_PAYLOAD = FS_CHUNK
 FS_CHECK_CRC32 = 1
 FS_CHECK_SHA256 = 2
-CARD_ALLOWED_EXTS = (".cfg", ".txt", ".log", ".bin", ".wlm", ".hif", ".json", ".0")
+CARD_ALLOWED_DIRS = ("FONTS", "PORTS", "SND", "PLUGINS")
+CARD_ALLOWED_EXTS = (
+    ".cfg", ".txt", ".log", ".bin", ".wlm", ".hif", ".jsn", ".json",
+    ".nor", ".0", ".1", ".wav",
+)
 UI_NORM_MAX = 10000
 UI_ACTIONS = {"tap": 0, "press": 1, "release": 2}
 UI_PAGE_ALIASES = {
@@ -86,18 +97,60 @@ def validate_card_name(name):
     raw = name.encode("ascii")
     if len(raw) >= FS_MAX_NAME:
         raise ValueError(f"card filename must be < {FS_MAX_NAME} bytes")
-    if name.startswith(".") or name.endswith(".") or ".." in name:
+    parts = name.split("/")
+    if len(parts) > 2 or any(not part for part in parts):
+        raise ValueError(f"invalid card path: {name!r}")
+    if len(parts) == 2 and parts[0].upper() not in CARD_ALLOWED_DIRS:
+        raise ValueError(f"directory {parts[0]!r} not in A:\\FENESTRA\\ allowlist")
+    filename = parts[-1]
+    if (filename.startswith(".") or filename.endswith(".") or ".." in filename or
+            ".." in name):
         raise ValueError(f"invalid card filename: {name!r}")
     for ch in name:
         code = ord(ch)
-        if code <= 0x20 or code >= 0x7F or ch in '/\\:*?"<>|':
+        if code <= 0x20 or code >= 0x7F or ch in '\\:*?"<>|~':
             raise ValueError(f"forbidden character in card filename: {name!r}")
-    dot = name.rfind(".")
-    if dot <= 0 or dot == len(name) - 1:
+    for part in parts:
+        if part.endswith(".") or part.startswith(".") or len(part) > 31:
+            raise ValueError(f"invalid card path segment: {part!r}")
+    base = filename.split(".", 1)[0].upper()
+    if base in ("CON", "PRN", "AUX", "NUL") or (
+            len(base) == 4 and base[:3] in ("COM", "LPT") and base[3] in "123456789"):
+        raise ValueError(f"reserved device name in card path: {name!r}")
+    dot = filename.rfind(".")
+    if dot <= 0 or dot == len(filename) - 1:
         raise ValueError(f"card filename missing extension: {name!r}")
-    ext = name[dot:].lower()
+    ext = filename[dot:].lower()
     if ext not in CARD_ALLOWED_EXTS:
         raise ValueError(f"extension {ext!r} not in A:\\FENESTRA\\ allowlist")
+    if name.upper() == "AUDIT.LOG":
+        raise ValueError("AUDIT.LOG is moved only by the camera audit path")
+    return raw
+
+
+def validate_card_read_path(name):
+    if not isinstance(name, str) or not name:
+        raise ValueError("card path must be a non-empty string")
+    raw = name.encode("ascii")
+    if len(raw) >= FS_MAX_NAME:
+        raise ValueError(f"card path must be < {FS_MAX_NAME} bytes")
+    parts = name.split("/")
+    if len(parts) > 2 or any(not p or p in (".", "..") for p in parts):
+        raise ValueError(f"invalid card path: {name!r}")
+    if len(parts) == 2:
+        if parts[0].upper() not in (*CARD_ALLOWED_DIRS, "BACKUP"):
+            raise ValueError(f"directory {parts[0]!r} not in A:\\FENESTRA\\ read allowlist")
+        if parts[0].upper() == "BACKUP":
+            if parts[1].startswith(".") or parts[1].endswith(".") or ".." in parts[1]:
+                raise ValueError(f"invalid backup path: {name!r}")
+        elif not parts[1] or parts[1].startswith(".") or parts[1].endswith("."):
+            raise ValueError(f"invalid card path: {name!r}")
+    for ch in name:
+        code = ord(ch)
+        allowed_tilde = len(parts) == 2 and parts[0].upper() == "BACKUP"
+        if (code <= 0x20 or code >= 0x7F or ch in '\\:*?"<>|' or
+                (ch == "~" and not allowed_tilde)):
+            raise ValueError(f"forbidden character in card path: {name!r}")
     return raw
 
 
@@ -117,6 +170,10 @@ STATUS_NAMES = {
     6: "bounds",
     7: "stale",
     8: "not_ready",
+    9: "no_space",
+    10: "low_power",
+    11: "rollback_failed",
+    12: "not_found",
 }
 REGISTER_NAMES = (
     "CurrentEL", "DAIF", "TTBR0_EL1", "TTBR1_EL1", "TCR_EL1",
@@ -196,6 +253,18 @@ class DebugBridgeClient:
         elif operation == FS_WRITE_CHUNK:
             if not data or arg1 != len(data) or len(data) > FS_CHUNK:
                 raise ValueError("fs write chunk requires 1..512 byte payload matching arg1")
+        elif operation == FS_LIST:
+            if arg1 != len(data) or len(data) > 12:
+                raise ValueError("fs list directory payload length mismatch")
+        elif operation == FS_BACKUPS:
+            if arg1 != len(data) or len(data) >= FS_MAX_NAME:
+                raise ValueError("fs backups filter payload length mismatch")
+        elif operation in (FS_DELETE, FS_ROLLBACK):
+            if not data or arg1 != len(data) or len(data) >= FS_MAX_NAME:
+                raise ValueError("fs path payload length mismatch")
+        elif operation == FS_AUDIT:
+            if data or arg1 > FS_CHUNK:
+                raise ValueError("fs audit read requires a bounded empty-payload chunk")
         elif data:
             raise ValueError("unexpected payload for debug bridge operation")
         if self.protocol_version == PROTOCOL_VERSION_V1 and operation not in V1_OPERATIONS:
@@ -269,6 +338,8 @@ class DebugBridgeClient:
             "capabilities": [
                 "registers", "read-memory", "modules", "logs", "menu", "trigger",
                 "remote-key", "remote-toggle", "remote-test", "debug-config", "debug-probe",
+                "card-list", "card-stat", "card-read", "card-write", "card-delete",
+                "card-backups", "card-rollback", "card-audit",
             ],
             "enabled": bool(values[3]),
             "attached": bool(values[4]),
@@ -548,8 +619,9 @@ class DebugBridgeClient:
         return bytes(output)
 
     def gate_get(self, feature_id=GATE_MASTER):
-        if type(feature_id) is not int or (feature_id != GATE_MASTER and not 0 <= feature_id < 24):
-            raise ValueError("gate feature_id must be 0..23 or master (0xffffffff)")
+        if type(feature_id) is not int or (feature_id != GATE_MASTER and
+                                           not 1 <= feature_id <= 26):
+            raise ValueError("gate feature_id must be 1..26 or master (0xffffffff)")
         data, _ = self._request(GATE_GET, arg0=feature_id)
         if len(data) != 24:
             raise ValueError("debug gate reply length differs")
@@ -565,8 +637,9 @@ class DebugBridgeClient:
         }
 
     def gate_set(self, feature_id, enabled, persist=False):
-        if type(feature_id) is not int or (feature_id != GATE_MASTER and not 0 <= feature_id < 24):
-            raise ValueError("gate feature_id must be 0..23 or master (0xffffffff)")
+        if type(feature_id) is not int or (feature_id != GATE_MASTER and
+                                           not 1 <= feature_id <= 23):
+            raise ValueError("host gate_set is limited to feature_id 1..23 or master")
         flags = (GATE_FLAG_ENABLE if enabled else 0) | (GATE_FLAG_PERSIST if persist else 0)
         data, _ = self._request(GATE_SET, arg0=feature_id, arg1=flags)
         if len(data) != 24:
@@ -632,7 +705,7 @@ class DebugBridgeClient:
         return {"existed": bool(existed), "backed_up": bool(backed_up), "cleared": bool(cleared)}
 
     def card_stat(self, name):
-        raw_name = validate_card_name(name)
+        raw_name = validate_card_read_path(name)
         data, _ = self._request(FS_STAT, arg1=len(raw_name), data=raw_name)
         if len(data) != 56:
             raise ValueError("debug fs stat reply length differs")
@@ -650,15 +723,17 @@ class DebugBridgeClient:
             "sha256": sha,
         }
 
-    def card_read(self, name, max_bytes=FS_MAX_FILE_BYTES):
-        raw_name = validate_card_name(name)
+    def card_read_range(self, name, offset=0, max_bytes=FS_MAX_FILE_BYTES):
+        raw_name = validate_card_read_path(name)
+        if type(offset) is not int or offset < 0 or offset > FS_MAX_FILE_BYTES:
+            raise ValueError("card read offset out of bounds")
         if max_bytes < 0 or max_bytes > FS_MAX_FILE_BYTES:
             raise ValueError("card read max_bytes out of bounds")
         out = bytearray()
-        offset = 0
+        end = offset + max_bytes
         total = None
-        while offset < max_bytes:
-            want = min(FS_CHUNK, max_bytes - offset)
+        while offset < end:
+            want = min(FS_CHUNK, end - offset)
             data, _ = self._request(
                 FS_READ_CHUNK, arg0=want, address=offset, arg1=len(raw_name), data=raw_name)
             if len(data) < 16:
@@ -675,6 +750,136 @@ class DebugBridgeClient:
             if r_len == 0 or offset >= r_total:
                 break
         return bytes(out), total if total is not None else len(out)
+
+    def card_read(self, name, max_bytes=FS_MAX_FILE_BYTES):
+        return self.card_read_range(name, 0, max_bytes)
+
+    def card_list(self, dir_name=""):
+        if dir_name:
+            if "/" in dir_name or "\\" in dir_name or dir_name.upper() not in (
+                    *CARD_ALLOWED_DIRS, "BACKUP"):
+                raise ValueError(f"invalid card directory: {dir_name!r}")
+        raw_dir = dir_name.encode("ascii")
+        cursor = 0
+        entries = []
+        total = None
+        while True:
+            data, _ = self._request(FS_LIST, arg0=cursor, arg1=len(raw_dir), data=raw_dir)
+            if len(data) < 8:
+                raise ValueError("short fs list page")
+            page_total, count = struct.unpack_from("<II", data, 0)
+            if total is None:
+                total = page_total
+            if (page_total != total or count > FS_LIST_PAGE or
+                    len(data) != 8 + count * 64):
+                raise ValueError("fs list page geometry differs")
+            for index in range(count):
+                record = data[8 + index * 64:8 + (index + 1) * 64]
+                name = record[:48].split(b"\0", 1)[0].decode("ascii", "replace")
+                size, flags, reserved = struct.unpack_from("<QII", record, 48)
+                if reserved:
+                    raise ValueError("fs list record reserved non-zero")
+                entries.append({
+                    "name": name,
+                    "size": size,
+                    "is_dir": bool(flags & 1),
+                    "is_backup": bool(flags & 2),
+                })
+            cursor += count
+            if not count or cursor >= total:
+                break
+        return {"dir": dir_name, "total": total or 0, "entries": entries}
+
+    def card_backups(self, name=None):
+        raw_filter = validate_card_name(name) if name else b""
+        cursor = 0
+        entries = []
+        total = None
+        while True:
+            data, _ = self._request(FS_BACKUPS, arg0=cursor, arg1=len(raw_filter), data=raw_filter)
+            if len(data) < 8:
+                raise ValueError("short fs backups page")
+            page_total, count = struct.unpack_from("<II", data, 0)
+            if total is None:
+                total = page_total
+            if page_total != total or count > FS_LIST_PAGE or len(data) != 8 + count * 64:
+                raise ValueError("fs backups page geometry differs")
+            for index in range(count):
+                record = data[8 + index * 64:8 + (index + 1) * 64]
+                target = record[:48].split(b"\0", 1)[0].decode("ascii", "replace")
+                sequence, flags = struct.unpack_from("<II", record, 48)
+                size = struct.unpack_from("<Q", record, 56)[0]
+                entries.append({
+                    "target": target,
+                    "sequence": sequence,
+                    "flags": flags,
+                    "size": size,
+                })
+            cursor += count
+            if not count or cursor >= total:
+                break
+        return {"filter": name or "", "total": total or 0, "backups": entries}
+
+    def card_delete(self, name):
+        raw_name = validate_card_name(name)
+        data, _ = self._request(FS_DELETE, arg1=len(raw_name), data=raw_name)
+        if len(data) != 16:
+            raise ValueError("debug fs delete reply length differs")
+        existed, backed_up, removed, reserved = struct.unpack("<4I", data)
+        if reserved:
+            raise ValueError("debug fs delete reserved non-zero")
+        return {
+            "name": name,
+            "existed": bool(existed),
+            "backed_up": bool(backed_up),
+            "removed": bool(removed),
+        }
+
+    def card_rollback(self, name):
+        raw_name = validate_card_name(name)
+        data, _ = self._request(FS_ROLLBACK, arg1=len(raw_name), data=raw_name)
+        if len(data) != 56:
+            raise ValueError("debug fs rollback reply length differs")
+        size, exists, flags, crc, reserved = struct.unpack_from("<QIIII", data)
+        if reserved:
+            raise ValueError("debug fs rollback reserved non-zero")
+        return {
+            "name": name,
+            "exists": bool(exists),
+            "size": size,
+            "flags": flags,
+            "crc32": f"0x{crc:08x}",
+            "sha256": data[24:56].hex(),
+        }
+
+    def card_audit(self, max_bytes=65536):
+        if max_bytes < 0 or max_bytes > FS_MAX_FILE_BYTES:
+            raise ValueError("audit read bounds differ")
+        out = bytearray()
+        offset = 0
+        total = None
+        while offset < max_bytes:
+            want = min(FS_CHUNK, max_bytes - offset)
+            data, _ = self._request(FS_AUDIT, address=offset, arg1=want)
+            if len(data) < 16:
+                raise ValueError("short fs audit reply")
+            r_off, r_len, r_total, r_crc = struct.unpack_from("<4I", data)
+            chunk = data[16:]
+            if r_off != (offset & 0xFFFFFFFF) or r_len != len(chunk):
+                raise ValueError("fs audit chunk bounds differ")
+            if (zlib.crc32(chunk) & 0xFFFFFFFF) != r_crc:
+                raise ValueError("fs audit chunk crc32 mismatch")
+            total = r_total
+            out.extend(chunk)
+            offset += r_len
+            if r_len == 0 or offset >= r_total:
+                break
+        return {
+            "total_bytes": total if total is not None else len(out),
+            "bytes": len(out),
+            "sha256": hashlib.sha256(out).hexdigest(),
+            "text": out.decode("utf-8", errors="replace"),
+        }
 
     def card_abort(self, session_id):
         data, _ = self._request(FS_WRITE_ABORT, arg0=session_id)
@@ -720,6 +925,12 @@ class DebugBridgeClient:
         if len(commit) != 56:
             raise ValueError("debug fs commit reply length differs")
         size, exists, flags, crc, reserved = struct.unpack_from("<QIIII", commit)
+        if reserved or not exists or size != len(payload) or commit[24:56] != expected_sha:
+            try:
+                self.card_rollback(name)
+            except Exception:
+                pass
+            raise ValueError("debug fs commit readback verification failed")
         return {
             "name": name,
             "path": f"A:\\FENESTRA\\{name}",
@@ -815,7 +1026,7 @@ def _open_transport(args):
 READ_ONLY_COMMANDS = {
     "status", "registers", "read", "modules", "logs", "menu",
     "gate-get", "card-stat", "card-get", "ui-state",
-    "config-get", "probe-read",
+    "config-get", "probe-read", "card-list", "card-backups", "card-audit",
 }
 
 
@@ -826,7 +1037,8 @@ def main(argv=None):
         "key", "toggle", "run-test", "config-get", "config-set",
         "probe-read", "probe-write",
         "gate-get", "gate-set", "diag-read", "flag-clear",
-        "card-stat", "card-get", "card-put",
+        "card-stat", "card-get", "card-put", "card-list", "card-delete",
+        "card-backups", "card-rollback", "card-audit",
         "ui-key", "ui-tap", "ui-goto", "ui-state"))
     parser.add_argument("--address", type=lambda value: int(value, 0))
     parser.add_argument("--length", type=lambda value: int(value, 0), default=256)
@@ -879,6 +1091,18 @@ def main(argv=None):
             parser.error("card-get requires --name")
         if args.output is not None and (args.output.exists() or args.output.is_symlink()):
             parser.error("--output must not already exist")
+    elif args.command == "card-list":
+        if args.name is not None and ("/" in args.name or "\\" in args.name):
+            parser.error("card-list --name is a single directory name")
+    elif args.command == "card-delete":
+        if not args.name:
+            parser.error("card-delete requires --name")
+    elif args.command == "card-backups":
+        if args.output is not None:
+            parser.error("--output is not valid with card-backups")
+    elif args.command == "card-rollback":
+        if not args.name:
+            parser.error("card-rollback requires --name")
     elif args.address is not None or args.output is not None:
         parser.error("--address/--output are only valid with read (or --output with card-get)")
     if args.command != "modules" and args.page_size != 8:
@@ -1025,6 +1249,16 @@ def main(argv=None):
         elif args.command == "card-put":
             payload = args.input_path.read_bytes()
             result = bridge.card_write(args.name, payload)
+        elif args.command == "card-list":
+            result = bridge.card_list(args.name or "")
+        elif args.command == "card-delete":
+            result = bridge.card_delete(args.name)
+        elif args.command == "card-backups":
+            result = bridge.card_backups(args.name)
+        elif args.command == "card-rollback":
+            result = bridge.card_rollback(args.name)
+        elif args.command == "card-audit":
+            result = bridge.card_audit()
         elif args.command == "ui-key":
             result = bridge.ui_key(args.code)
         elif args.command == "ui-tap":

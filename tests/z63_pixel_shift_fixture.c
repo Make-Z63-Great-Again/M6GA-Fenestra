@@ -44,8 +44,8 @@ FxZ63PortState *fx_z63_port_state(void)
 int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id)
 {
     (void)port;
-    (void)id;
-    return gate_allowed;
+    /* Match the real gate's catalog-id lookup, not the provider binding name. */
+    return gate_allowed && id && strcmp(id, "pixel_shift_merge") == 0;
 }
 
 FxZ63RecordSession *fx_z63_record_session_state(void)
@@ -447,6 +447,15 @@ static int memfs_remove(void *ctx, const char *path)
     return 0;
 }
 
+static void memfs_put(MemFs *fs, const char *name, const uint8_t *data,
+                      uint32_t length)
+{
+    int fd = memfs_open_write(fs, name);
+    assert(fd >= 0);
+    assert(memfs_write(fs, fd, data, length) == 0);
+    assert(memfs_close(fs, fd) == 0);
+}
+
 static void test_file_sink(void)
 {
     char output[FX_Z63_PIXEL_PATH_BYTES];
@@ -470,6 +479,11 @@ static void test_file_sink(void)
         &fs, memfs_open_write, memfs_write, memfs_close,
         memfs_exists, memfs_rename, memfs_remove
     };
+    static const char temp_name[] = "A:\\DCIM\\100NIKON\\DSC_0001_MERGED.NEFX.TMP";
+    uint8_t stale[200];
+    memset(stale, 0xa5, sizeof(stale));
+    memfs_put(&fs, temp_name, stale, (uint32_t)sizeof(stale));
+    assert(memfile_find(&fs, temp_name) != NULL);
     FxZ63NefxFileSink file_sink;
     assert(fx_z63_nefx_file_sink_prepare(&file_sink, &ops, output, 8u) == 1);
     nefx_sink sink;
@@ -479,7 +493,7 @@ static void test_file_sink(void)
     MemFile *merged = memfile_find(&fs, output);
     assert(merged != NULL);
     assert(fs.files[0].used == 1 && strcmp(fs.files[0].name, output) == 0);
-    assert(memfile_find(&fs, "A:\\DCIM\\100NIKON\\DSC_0001_MERGED.NEFX.TMP") == NULL);
+    assert(memfile_find(&fs, temp_name) == NULL);
     assert(merged->length == FX_Z63_NEFX_HEADER_BYTES + 4196u * 5u * 2u);
     assert(memcmp(merged->data, "FNX1", 4u) == 0);
     assert(merged->data[16] == (uint8_t)(4196u & 0xffu));
@@ -505,11 +519,14 @@ static void test_file_sink(void)
                "A:\\DCIM\\100NIKON\\DSC_0002.NEF", second, sizeof(second)) == 1);
     FxZ63NefxFileSink second_sink;
     assert(fx_z63_nefx_file_sink_prepare(&second_sink, &ops, second, 8u) == 1);
+    static const char second_temp[] = "A:\\DCIM\\100NIKON\\DSC_0002_MERGED.NEFX.TMP";
+    memfs_put(&fs, second_temp, stale, (uint32_t)sizeof(stale));
+    assert(memfile_find(&fs, second_temp) != NULL);
     fx_z63_nefx_file_sink_bind(&second_sink, &sink);
     assert(fx_z63_pixel_shift_merge(&host_port, &job, &reader, &sink, NULL) ==
            NEFX_COMMIT_FAILED);
     assert(memfile_find(&fs, second) == NULL);
-    assert(memfile_find(&fs, "A:\\DCIM\\100NIKON\\DSC_0002_MERGED.NEFX.TMP") == NULL);
+    assert(memfile_find(&fs, second_temp) == NULL);
 }
 
 static void test_menu_layout(void)
@@ -527,13 +544,13 @@ static void test_menu_layout(void)
     assert(((const FxNativeRow *)(uintptr_t)desc->rows)[11].word[6] ==
            FX_Z63_PIXEL_ROW_ID);
     page = fx_z63_pixel_menu_page(&menu, &host_port, FX_Z63_PIXEL_PAGE);
-    assert(page != NULL && ((const FxNativeDescriptor *)(uintptr_t)page->descriptor)->count == 6u);
+    assert(page != NULL && ((const FxNativeDescriptor *)(uintptr_t)page->descriptor)->count == 5u);
     page = fx_z63_pixel_menu_page(&menu, &host_port, FX_Z63_PIXEL_FRAMES_PAGE);
     assert(page != NULL);
     desc = (const FxNativeDescriptor *)(uintptr_t)page->descriptor;
-    assert(desc && desc->count == 33u);
-    assert(((const FxNativeRow *)(uintptr_t)desc->rows)[32].word[0] ==
-           FX_Z63_PIXEL_TEXT_BACK);
+    assert(desc && desc->count == 32u);
+    assert(((const FxNativeRow *)(uintptr_t)desc->rows)[31].word[0] ==
+           FX_Z63_PIXEL_TEXT_FRAME_BASE + 31u);
     free(menu);
 }
 

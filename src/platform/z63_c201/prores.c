@@ -267,3 +267,59 @@ void fx_z63_prores_stop_drained(FxZ63PortState *port, uint32_t movie)
     fx_z63_prores_service_locked(port);
     prores_unlock(port);
 }
+
+/* Stock 0x40D223B4 copies one of the first 12 rows of 0x42B72828, then
+ * 0x40D223F0 stores its bps word. Grade rates share the writer's
+ * 220/147/102/45 table and round to the stock 0x100000 bps unit. */
+#define PRORES_RATE_ROWS 12u
+
+static uint64_t prores_rate_word(uint32_t row, uint32_t word)
+{
+#if defined(__aarch64__)
+    const volatile uint64_t *table =
+        (const volatile uint64_t *)(uintptr_t)UINT64_C(0x42b72828);
+    return table[row * 3u + word];
+#else
+    extern uint64_t fx_test_z63_prores_rate_word(uint32_t, uint32_t)
+        __attribute__((weak));
+    if (!fx_test_z63_prores_rate_word) return 0u;
+    return fx_test_z63_prores_rate_word(row, word);
+#endif
+}
+
+uint64_t fx_z63_prores_row_bps(const volatile uint64_t *row, uint64_t stock_bps)
+{
+    static const uint32_t rate_num[4] = {220u, 147u, 102u, 45u};
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !row || !stock_bps || !fx_z63_item51_master(&port->item51))
+        return stock_bps;
+#if FX_Z63_PRO_RES_WRITER
+    if (!port->prores_writer_active ||
+        !fx_z63_prores_writer_route_available(port))
+        return stock_bps;
+#else
+    return stock_bps;
+#endif
+    uint32_t type = 0u, tone = 0u;
+    if (!native_get(FX_Z63_PRO_RES_FILE_TYPE_KEY, &type) ||
+        type != FX_Z63_PRO_RES_TYPE ||
+        !native_get(FX_Z63_PRO_RES_TONE_KEY, &tone) || tone > 2u)
+        return stock_bps;
+    const uint32_t grade = port->prores_grade & 3u;
+    if (grade == FX_Z63_PRO_RES_HQ || grade > FX_Z63_PRO_RES_PROXY)
+        return stock_bps;
+    uint32_t hit = 0u;
+    for (uint32_t k = 0u; k < PRORES_RATE_ROWS; ++k) {
+        if (prores_rate_word(k, 0u) == row[0] &&
+            prores_rate_word(k, 1u) == row[1] &&
+            prores_rate_word(k, 2u) == stock_bps) {
+            hit = 1u;
+            break;
+        }
+    }
+    if (!hit) return stock_bps;
+    const uint64_t den = 220u;
+    const uint64_t scaled =
+        ((stock_bps * (uint64_t)rate_num[grade] + (den << 19)) / (den << 20)) << 20;
+    return scaled ? scaled : stock_bps;
+}

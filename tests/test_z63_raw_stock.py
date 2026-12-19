@@ -62,5 +62,30 @@ class Z63RawStockTests(unittest.TestCase):
                 call(0x404fc5b8, index)
                 self.assertEqual(call(0x40505ac0), index)
                 self.assertEqual(settings[keys[1]], 0 if index < 6 else 1 if index == 6 else 3)
+                if index < 6:
+                    self.assertEqual((settings[keys[0]], settings[keys[2]]),
+                                     (index // 2, 1 - index % 2))
                 if index == 6:
                     self.assertEqual((settings[keys[0]], settings[keys[2]]), (2, 0))
+
+    @unittest.skipUnless(os.environ.get('Z63_STOCK_EG_201'), 'requires stock C2.01 EG')
+    def test_hsfc_selectors(self):
+        from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_LITTLE_ENDIAN
+        from unicorn import arm64_const as reg
+        _, stock = load(Path(os.environ['Z63_STOCK_EG_201']))
+        u = Uc(UC_ARCH_ARM64, UC_MODE_LITTLE_ENDIAN)
+        u.mem_map(0x80000000, 0x2000)
+        u.reg_write(reg.UC_ARM64_REG_SP, 0x80001000)
+        for addr, slot, flag, delta in ((0x40ec13ac, 0x5c, 19, 10),
+                                        (0x40ec2ed4, 0x50, 24, 9)):
+            u.mem_write(0x80000000, stock[addr-BASE:addr-BASE+20])
+            for i in range(6):
+                value = i // 2 if flag == 19 else 1 - i % 2
+                u.mem_write(0x80001000 + slot, struct.pack('<I', value))
+                for enabled in (False, True):
+                    u.reg_write(reg.UC_ARM64_REG_W0 + flag, 1)
+                    u.reg_write(reg.UC_ARM64_REG_W9, 0)
+                    u.reg_write(reg.UC_ARM64_REG_W0 + delta, 4 if enabled else 0)
+                    u.emu_start(0x80000004, 0x80000014, count=4)
+                    self.assertEqual(u.reg_read(reg.UC_ARM64_REG_W9),
+                                     value if enabled else 0)

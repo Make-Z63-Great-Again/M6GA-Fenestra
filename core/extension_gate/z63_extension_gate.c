@@ -39,6 +39,17 @@ static uint32_t registered_mask(const z63_extension_gate_t *gate)
                               : ((UINT32_C(1) << gate->count) - 1u);
 }
 
+static uint32_t default_enabled_mask(const z63_extension_gate_t *gate)
+{
+    uint32_t mask = 0u;
+    for (uint32_t i = 0u; i < gate->count; ++i) {
+        if (gate->entries[i].registered &&
+            (gate->entries[i].desc.flags & Z63_EXT_FLAG_DEFAULT_OFF) == 0u)
+            mask |= feature_bit(i);
+    }
+    return mask;
+}
+
 static int find_code(const z63_extension_gate_t *gate, uint32_t id_code)
 {
     for (uint32_t i = 0u; i < gate->count; ++i) {
@@ -309,7 +320,8 @@ int z63_extension_gate_register(z63_extension_gate_t *gate,
     zero_bytes(entry, (uint32_t)sizeof(*entry));
     entry->desc = *desc;
     entry->registered = 1u;
-    gate->enabled_mask |= feature_bit(index);
+    if ((desc->flags & Z63_EXT_FLAG_DEFAULT_OFF) == 0u)
+        gate->enabled_mask |= feature_bit(index);
 
     if (gate->booted) {
         gate->last_result = 0;
@@ -441,7 +453,7 @@ int z63_extension_gate_restore_factory(z63_extension_gate_t *gate)
         entry->armed = 0u;
     }
     gate->armed_mask = 0u;
-    gate->enabled_mask = registered_mask(gate);
+    gate->enabled_mask = default_enabled_mask(gate);
     gate->master_on = 0;
     gate->booted = 1;
     (void)save_state(gate);

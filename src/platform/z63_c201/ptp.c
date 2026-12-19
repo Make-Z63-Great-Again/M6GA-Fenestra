@@ -59,9 +59,28 @@ void fx_z63_ptp_poll(void) {
     (void)fx_ptp_poll(&state->ptp, backend, 0);
 }
 
+static void note_route(FxZ63PortState *state, uint32_t route) {
+    if (atomic_exchange_explicit(&state->ptp_route, route, memory_order_acq_rel) == route)
+        return;
+    const char *text = route == FX_Z63_PTP_ROUTE_STOCK
+        ? "0x95Ex: stock fallback (not ready)"
+        : route == FX_Z63_PTP_ROUTE_NATIVE_CLOSED
+            ? "0x95Ex: native closed (disabled)"
+            : "0x95Ex: native endpoint open";
+    fx_z63_debug_log(&state->debug, route == FX_Z63_PTP_ROUTE_NATIVE_OPEN ? 1u : 2u,
+                     (uint32_t)fx_card_boot_clock_ms(0), text);
+}
+
 const FxNativePtpDescriptor *fx_z63_ptp_lookup(uint32_t opcode) {
-    if (!fx_z63_ptp_ready())
+    FxZ63PortState *state = fx_z63_port_state();
+    const int vendor = opcode >= FX_PTP_HELLO && opcode <= FX_PTP_CONTROL;
+    if (!fx_z63_ptp_ready()) {
+        if (vendor && state) note_route(state, FX_Z63_PTP_ROUTE_STOCK);
         return fx_native_ptp_profile.original_lookup(opcode);
+    }
+    if (vendor && state)
+        note_route(state, atomic_load_explicit(&state->ptp.enabled, memory_order_acquire)
+            ? FX_Z63_PTP_ROUTE_NATIVE_OPEN : FX_Z63_PTP_ROUTE_NATIVE_CLOSED);
     return fx_native_ptp_lookup(opcode);
 }
 

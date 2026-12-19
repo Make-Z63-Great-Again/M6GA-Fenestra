@@ -55,8 +55,8 @@ static void im_st64(uintptr_t address, uint64_t value) {
 }
 
 static int im_enabled(const FxZ63PortState *port) {
-    return port && port->item51.imenu_ready && fx_z63_item51_master(&port->item51) &&
-           fx_z63_menu_file_type() == 6u;
+    return port && port->item51.imenu_ready &&
+           fx_z63_item51_opengate_available(port, fx_z63_menu_file_type());
 }
 
 static int im_strip_ours(const FxZ63PortState *port) {
@@ -219,7 +219,8 @@ uint64_t fx_z63_imenu_apply(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     FxZ63PortState *port = fx_z63_port_state();
     uint32_t target = port
         ? atomic_load_explicit(&port->item51.imenu_next, memory_order_acquire) : UINT32_MAX;
-    if (port && im_enabled(port) && im_strip_ours(port) && target != UINT32_MAX) {
+    if (port && im_enabled(port) && im_strip_ours(port) && target != UINT32_MAX &&
+        !fx_z63_item51_record_busy()) {
         if (target >= FX_Z63_IMENU_STOCK && target < im_count(port)) {
             uint32_t kind = 0u, rate = 0u;
             if (fx_z63_item51_opengate_from_imenu(target - FX_Z63_IMENU_STOCK, &kind, &rate))

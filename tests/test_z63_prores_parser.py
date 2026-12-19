@@ -7,8 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_FIRMWARE = Path(
-    r"<local-path><stock-image.bin>")
+DEFAULT_FIRMWARE = ROOT / "out" / "missing" / "stock-image.bin"
 
 
 class ProResParserTests(unittest.TestCase):

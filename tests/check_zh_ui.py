@@ -60,6 +60,49 @@ def hif_codepoints(data: bytes) -> set[int]:
     return cps
 
 
+def hif_advances(data: bytes) -> dict[int, int]:
+    """Return codepoint -> horizontal advance (HIF units, 2048 = one em)."""
+    if data[:4] != b"hif\x01":
+        raise ValueError("bad HIF magic")
+    cmap, loca, glyf = struct.unpack_from("<III", data, 0x28)
+    if not (0x34 <= cmap < loca < glyf < len(data)):
+        raise ValueError("bad HIF table offsets")
+    defaults = struct.unpack_from("<HHH", data, 24)
+    count = struct.unpack_from("<H", data, cmap)[0]
+    cp_gid: dict[int, int] = {}
+    for i in range(count):
+        cp, gid, n = struct.unpack_from("<HHH", data, cmap + 2 + i * 6)
+        for k in range(n):
+            cp_gid[cp + k] = gid + k
+    chunks: list[tuple[int, int, tuple[int, ...]]] = []
+    nchunks = struct.unpack_from("<H", data, loca)[0]
+    off = loca + 2
+    for _ in range(nchunks):
+        first, base, n = struct.unpack_from("<HIH", data, off)
+        off += 8
+        rels = struct.unpack_from(f"<{n}H", data, off)
+        off += 2 * n
+        chunks.append((first, base, rels))
+    advances: dict[int, int] = {}
+    for cp, gid in cp_gid.items():
+        goff = None
+        for first, base, rels in chunks:
+            if first <= gid < first + len(rels):
+                goff = glyf + base + rels[gid - first]
+                break
+        if goff is None or goff + 2 > len(data):
+            advances[cp] = 0
+            continue
+        flags = struct.unpack_from("<H", data, goff)[0]
+        mode = (flags >> 7) & 3
+        if mode == 3:
+            explicit = goff + 2 + (2 if (flags & 2) else 0)
+            advances[cp] = struct.unpack_from("<h", data, explicit)[0]
+        else:
+            advances[cp] = defaults[mode]
+    return advances
+
+
 def string_literals(text: str) -> list[str]:
     return re.findall(r'"((?:[^"\\]|\\.)*)"', text)
 

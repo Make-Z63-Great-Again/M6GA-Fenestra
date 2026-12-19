@@ -43,7 +43,7 @@ class RawPrecaptureTests(unittest.TestCase):
                     address + size <= preimages.STAGE6_SAFE_END)
         }
         self.assertEqual(deferred_names, expected_deferred)
-        self.assertEqual(len(audit["windows_deferred"]), 22)
+        self.assertEqual(len(audit["windows_deferred"]), 24)
         for name, site, _exp, _target, _link in preimages.SITES:
             self.assertEqual(preimages.window_flags(site, 4), 3, name)
         for name, site, _word, _resume in preimages.ENTRY_SITES:

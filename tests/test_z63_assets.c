@@ -747,14 +747,13 @@ static void test_ai_menu(void)
                                           FX_Z63_AI_MODEL_PAGE);
     assert(m && m->identity == ((FX_Z63_AI_MODEL_PAGE << 16) | 2u));
     FxNativeDescriptor *md = (FxNativeDescriptor *)(uintptr_t)m->descriptor;
-    assert(md->count == 6u);
+    assert(md->count == 5u);
     FxNativeRow *mrows = (FxNativeRow *)(uintptr_t)md->rows;
     assert(mrows[0].word[0] == FX_Z63_AI_TEXT_STOCK);
     assert(mrows[1].word[0] == FX_Z63_AI_TEXT_BIRD_V2);
     assert(mrows[2].word[0] == FX_Z63_AI_TEXT_BIRD_V3);
     assert(mrows[3].word[0] == FX_Z63_AI_TEXT_BIRD_V3_CAL);
     assert(mrows[4].word[0] == FX_Z63_AI_TEXT_BIRD_V4);
-    assert(mrows[5].word[0] == FX_Z63_AI_TEXT_BACK);
     uintptr_t *mevs = (uintptr_t *)(uintptr_t)md->events;
     uint32_t (*v4_cb)(void *) = (uint32_t (*)(void *))
         event_cb((const FxNativeEvent *)(uintptr_t)mevs[4], 0x2b3u, &next);
@@ -765,11 +764,10 @@ static void test_ai_menu(void)
     assert(fx_z63_ai_select_subject(&g_port, FX_Z63_AI_PEOPLE) == FX_OK);
     m = fx_z63_ai_menu_page(&menu, &g_port, FX_Z63_AI_MODEL_PAGE);
     md = (FxNativeDescriptor *)(uintptr_t)m->descriptor;
-    assert(md->count == 3u);
+    assert(md->count == 2u);
     mrows = (FxNativeRow *)(uintptr_t)md->rows;
     assert(mrows[0].word[0] == FX_Z63_AI_TEXT_STOCK);
     assert(mrows[1].word[0] == FX_Z63_AI_TEXT_OPT);
-    assert(mrows[2].word[0] == FX_Z63_AI_TEXT_BACK);
     mevs = (uintptr_t *)(uintptr_t)md->events;
     uint32_t (*opt_cb)(void *) = (uint32_t (*)(void *))
         event_cb((const FxNativeEvent *)(uintptr_t)mevs[1], 0x2b3u, &next);
@@ -779,7 +777,7 @@ static void test_ai_menu(void)
 
     assert(fx_z63_ai_select_subject(&g_port, FX_Z63_AI_AUTO) == FX_OK);
     m = fx_z63_ai_menu_page(&menu, &g_port, FX_Z63_AI_MODEL_PAGE);
-    assert(((FxNativeDescriptor *)(uintptr_t)m->descriptor)->count == 2u);
+    assert(((FxNativeDescriptor *)(uintptr_t)m->descriptor)->count == 1u);
 
     assert(fx_z63_ai_select_subject(&g_port, FX_Z63_AI_BIRD) == FX_OK);
     assert(fx_z63_ai_select_variant(&g_port, Z63_IPU_SLOT_BIRD,

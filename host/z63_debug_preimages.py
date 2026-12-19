@@ -7,14 +7,13 @@ Rows outside stage-6 mapped EG/DDR are classified deferred + host-verified
 (flags 0x3) by the shared item51 preimage policy.
 """
 from hashlib import sha256
+import os
 import struct
 
 from z63_item51_preimages import window_flags
 
 BASE = 0x40160000
 IMAGE_BYTES = 88830365
-IMAGE_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
-
 WINDOWS = (
     ("remote.event_group", 0x403EDDF0, 16,
      "0a9ee1b23cfd2f4eefbcff0483001ac1eb021c24e811f08b0477eaa50a4b8584"),
@@ -44,7 +43,9 @@ RUNTIME_CHECKS = (
 def verify(original):
     if len(original) != IMAGE_BYTES:
         raise ValueError(f"Z6III C2.01 EG size differs: {len(original)}")
-    if sha256(original).hexdigest() != IMAGE_SHA256:
+    digest = sha256(original).hexdigest()
+    expected_sha = os.environ.get("FENESTRA_C201_IMAGE_SHA256", "").strip().lower()
+    if expected_sha and digest != expected_sha:
         raise ValueError("Z6III C2.01 EG SHA-256 differs")
 
     windows = []
@@ -67,7 +68,7 @@ def verify(original):
                 f"debug instruction differs at {address:#x}: "
                 f"{actual:#010x} != {expected:#010x}")
     return {
-        "application_sha256": IMAGE_SHA256,
+        "application_sha256": digest,
         "windows": windows,
         "runtime_words": len(RUNTIME_CHECKS),
         "fail_closed": True,

@@ -111,6 +111,59 @@ int fx_z63_item51_select_view_assist(FxZ63PortState *port, uint32_t state) {
     return 1;
 }
 
+static uint32_t lut3d_current_log(const FxZ63PortState *port) {
+    uint32_t type = FX_Z63_LOG_NLOG;
+    if (port && fx_z63_item51_log_type(port, &type) && type < FX_Z63_LOG_COUNT)
+        return type;
+    return FX_Z63_LOG_NLOG;
+}
+
+int fx_z63_item51_select_lut3d_for_log(FxZ63PortState *port, uint32_t log,
+                                       uint32_t slot) {
+    if (!feature_selectable(port, FX_Z63_ITEM51_ALLOW_LUT3D) ||
+        log >= FX_Z63_LOG_COUNT || slot > FX_Z63_LUT3D_OFF) return 0;
+    atomic_store_explicit(&port->item51.lut3d_slots[log], slot, memory_order_release);
+    if (log == lut3d_current_log(port))
+        atomic_store_explicit(&port->item51.lut3d_slot, slot, memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_selected, 1u, memory_order_release);
+    return 1;
+}
+
+int fx_z63_item51_select_lut3d(FxZ63PortState *port, uint32_t slot) {
+    return fx_z63_item51_select_lut3d_for_log(port, lut3d_current_log(port), slot);
+}
+
+int fx_z63_item51_select_lut3d_strength(FxZ63PortState *port, uint32_t strength) {
+    if (!feature_selectable(port, FX_Z63_ITEM51_ALLOW_LUT3D) ||
+        (strength != FX_Z63_LUT3D_STRENGTH_100 &&
+         strength != FX_Z63_LUT3D_STRENGTH_75 &&
+         strength != FX_Z63_LUT3D_STRENGTH_50 &&
+         strength != FX_Z63_LUT3D_STRENGTH_25))
+        return 0;
+    atomic_store_explicit(&port->item51.lut3d_strength, strength, memory_order_release);
+    return 1;
+}
+
+int fx_z63_item51_select_lut3d_route(FxZ63PortState *port, uint32_t route) {
+    if (!feature_selectable(port, FX_Z63_ITEM51_ALLOW_LUT3D) ||
+        route >= FX_Z63_LUT3D_ROUTE_COUNT) return 0;
+    atomic_store_explicit(&port->item51.lut3d_route, route, memory_order_release);
+    return 1;
+}
+
+int fx_z63_item51_select_lut3d_kind(FxZ63PortState *port, uint32_t kind) {
+    if (!feature_selectable(port, FX_Z63_ITEM51_ALLOW_LUT3D) ||
+        kind >= FX_Z63_LUT3D_KIND_COUNT) return 0;
+    uint32_t log = lut3d_current_log(port);
+    uint32_t mask = atomic_load_explicit(&port->item51.lut3d_kind_mask,
+                                         memory_order_acquire);
+    mask &= ~(UINT32_C(1) << log);
+    if (kind == FX_Z63_LUT3D_KIND_PASSTHROUGH)
+        mask |= UINT32_C(1) << log;
+    atomic_store_explicit(&port->item51.lut3d_kind_mask, mask, memory_order_release);
+    return 1;
+}
+
 int fx_z63_item51_select_blacklevel(FxZ63PortState *port, uint32_t on) {
     if (!port || !fx_z63_item51_master(&port->item51) ||
         fx_z63_item51_record_busy() || on > 1u)
@@ -144,6 +197,12 @@ static uint32_t row_kind(uint32_t row) {
     return 0u;
 }
 
+int fx_z63_item51_opengate_available(const FxZ63PortState *port, uint32_t file_type) {
+    return port && file_type == 6u && fx_z63_item51_master(&port->item51) &&
+        atomic_load_explicit(&port->fenestra_gate_enforced, memory_order_acquire) &&
+        feature_allowed(port, "nraw_opengate");
+}
+
 int fx_z63_item51_qualify_opengate_50p(FxZ63PortState *port, int allowed) {
     if (!port) return 0;
     atomic_store_explicit(&port->item51.opengate_50p_qualified,
@@ -157,7 +216,7 @@ int fx_z63_item51_qualify_opengate_50p(FxZ63PortState *port, int allowed) {
 }
 
 int fx_z63_item51_select_opengate(FxZ63PortState *port, uint32_t kind, uint32_t rate) {
-    if (!selectable(port, "nraw_tier") ||
+    if (!fx_z63_item51_opengate_available(port, 6u) || fx_z63_item51_record_busy() ||
         (kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) ||
         !opengate_rate_allowed(&port->item51, rate))
         return 0;
@@ -175,8 +234,7 @@ void fx_z63_item51_clear_opengate(FxZ63PortState *port) {
 
 int fx_z63_item51_choose_opengate_row(FxZ63PortState *port, uint32_t file_type,
                                       uint32_t row) {
-    if (!port || !fx_z63_item51_master(&port->item51) ||
-        file_type != 6u || fx_z63_item51_record_busy())
+    if (!fx_z63_item51_opengate_available(port, file_type) || fx_z63_item51_record_busy())
         return 0;
     uint32_t kind = row_kind(row), rate = row_rate(row);
     if (!kind || !opengate_rate_allowed(&port->item51, rate)) {
@@ -188,7 +246,7 @@ int fx_z63_item51_choose_opengate_row(FxZ63PortState *port, uint32_t file_type,
 
 int fx_z63_item51_opengate(const FxZ63PortState *port, uint32_t file_type,
                            uint32_t *kind, uint32_t *rate) {
-    if (!port || file_type != 6u || !fx_z63_item51_master(&port->item51))
+    if (!fx_z63_item51_opengate_available(port, file_type))
         return 0;
     uint32_t k = atomic_load_explicit(&port->item51.opengate_kind, memory_order_acquire);
     uint32_t r = atomic_load_explicit(&port->item51.opengate_rate, memory_order_acquire);
@@ -202,7 +260,7 @@ int fx_z63_item51_opengate(const FxZ63PortState *port, uint32_t file_type,
 
 int fx_z63_item51_opengate_row_allowed(const FxZ63PortState *port, uint32_t file_type,
                                        uint32_t row) {
-    if (!port || file_type != 6u || !fx_z63_item51_master(&port->item51))
+    if (!fx_z63_item51_opengate_available(port, file_type))
         return 0;
     uint32_t kind = row_kind(row), rate = row_rate(row);
     return kind && opengate_rate_allowed(&port->item51, rate);
@@ -329,6 +387,61 @@ int fx_z63_item51_view_assist(const FxZ63PortState *port, uint32_t *state) {
     uint32_t value = atomic_load_explicit(&port->item51.view_assist, memory_order_acquire);
     if (value >= FX_Z63_VIEW_ASSIST_COUNT) return 0;
     *state = value;
+    return 1;
+}
+
+int fx_z63_item51_lut3d_slot_for_log(const FxZ63PortState *port, uint32_t log,
+                                     uint32_t *slot) {
+    if (!port || !slot || log >= FX_Z63_LOG_COUNT ||
+        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D))
+        return 0;
+    uint32_t value = atomic_load_explicit(&port->item51.lut3d_slots[log],
+                                          memory_order_acquire);
+    if (value > FX_Z63_LUT3D_OFF) return 0;
+    *slot = value;
+    return 1;
+}
+
+int fx_z63_item51_lut3d_slot(const FxZ63PortState *port, uint32_t *slot) {
+    if (!port || !slot ||
+        !atomic_load_explicit(&port->item51.lut3d_selected, memory_order_acquire))
+        return 0;
+    return fx_z63_item51_lut3d_slot_for_log(port, lut3d_current_log(port), slot);
+}
+
+int fx_z63_item51_lut3d_strength(const FxZ63PortState *port, uint32_t *strength) {
+    if (!port || !strength ||
+        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D))
+        return 0;
+    uint32_t value = atomic_load_explicit(&port->item51.lut3d_strength, memory_order_acquire);
+    if (value != FX_Z63_LUT3D_STRENGTH_100 &&
+        value != FX_Z63_LUT3D_STRENGTH_75 &&
+        value != FX_Z63_LUT3D_STRENGTH_50 &&
+        value != FX_Z63_LUT3D_STRENGTH_25)
+        return 0;
+    *strength = value;
+    return 1;
+}
+
+int fx_z63_item51_lut3d_route(const FxZ63PortState *port, uint32_t *route) {
+    if (!port || !route ||
+        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D))
+        return 0;
+    uint32_t value = atomic_load_explicit(&port->item51.lut3d_route, memory_order_acquire);
+    if (value >= FX_Z63_LUT3D_ROUTE_COUNT) return 0;
+    *route = value;
+    return 1;
+}
+
+int fx_z63_item51_lut3d_kind(const FxZ63PortState *port, uint32_t *kind) {
+    if (!port || !kind ||
+        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D))
+        return 0;
+    uint32_t log = lut3d_current_log(port);
+    uint32_t mask = atomic_load_explicit(&port->item51.lut3d_kind_mask,
+                                         memory_order_acquire);
+    *kind = (mask & (UINT32_C(1) << log)) ? FX_Z63_LUT3D_KIND_PASSTHROUGH :
+                                            FX_Z63_LUT3D_KIND_CREATIVE;
     return 1;
 }
 

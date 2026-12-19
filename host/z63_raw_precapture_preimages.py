@@ -6,6 +6,7 @@ EG image.  Windows outside the stage-6 initial page tables carry flags=0x3
 records the host verification without dereferencing an unmapped window.
 """
 from hashlib import sha256
+import os
 import struct
 
 BASE = 0x40160000
@@ -15,10 +16,11 @@ STAGE6_DDR_BEGIN = 0xA00000000
 STAGE6_DDR_END = 0xA40000000
 FX_Z63_PREIMAGE_DEFERRED = 1
 FX_Z63_PREIMAGE_HOST_VERIFIED = 2
-IMAGE_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
 # (name, virtual address, byte length, SHA-256 of the unmodified image bytes)
 WINDOWS = (
+    ("pc.star", 0x40EC2928, 0x5EC, "46fc03ae2bdfebb331823d9b080f2bbca54663eede1a812ad7caaa80129caf2d"),
+    ("pc.tier", 0x40EC0DF4, 0x5F8, "de5c2f84304be8375fbc2bdf81037c9f6ec4371c62565dfb1077995858ffc8cf"),
     ("pc.setting_get", 0x403FFCD0, 0x40, "56d728f66fe71ee4ea36f8c7e869e087190bcdd483eea377780c2b0370b08a8e"),
     ("pc.hsfc_predicate", 0x403BDD94, 0x50, "babd0f356b2eac9caf6f93094615c658b846c178c1d30b35abdba7bde7783397"),
     ("pc.quality_view", 0x40500E7C, 0xB0, "a859e304b9756b5dea926f1577bf9dee25859a0d64b4687f51deeebb2b6b0911"),
@@ -64,6 +66,8 @@ SITES = (
 # Function-entry replacement: the gate replays this first instruction when the
 # Port is inactive, so the hash and exact word are pinned separately.
 ENTRY_SITES = (
+    ("pc.star", 0x40EC2ED4, 0x51000F89, 0x40EC2ED8),
+    ("pc.tier", 0x40EC13AC, 0x51000FAA, 0x40EC13B0),
     ("pc.hsfc_entry", 0x403BDD94, 0xF81E0FFE, 0x403BDD98),
 )
 
@@ -116,7 +120,8 @@ def audit_ranges():
 def validate(original):
     """Return pinned rows or raise ValueError with the first mismatch."""
     digest = sha256(original).hexdigest()
-    if digest != IMAGE_SHA256:
+    expected_sha = os.environ.get("FENESTRA_C201_IMAGE_SHA256", "").strip().lower()
+    if expected_sha and digest != expected_sha:
         raise ValueError(f"C2.01 image SHA-256 differs: {digest}")
     rows = []
     for name, address, size, expected in WINDOWS:

@@ -2,7 +2,9 @@
  *
  * Only the 1024x682 output-0 window with class 1 and stock rows 54..630 is
  * changed.  That keeps photo live view (class 0 / rows 0..682), EVF and HDMI
- * on the stock path.  The recorded file is never touched. */
+ * on the stock path.  The recorded file is never touched.  Photo tools/wide
+ * crop must chain its mapping after this movie branch in the shared AF/touch
+ * wrappers and reuse these route sites instead of adding duplicate routes. */
 #include "desqueeze.h"
 #include "item51.h"
 #include "port.h"
@@ -98,7 +100,11 @@ void *fx_z63_desq_window(uint64_t output, uint64_t window_class, uint64_t flags,
     void *result = fx_z63_desq_stock_window(output, window_class, flags, rect_pointer,
                                             a4, a5, a6, a7);
     FxZ63PortState *port = fx_z63_port_state();
-    if (!port || !rect_pointer || !result || output != 0u) return result;
+    if (!port || output != 0u) return result;
+    if (!rect_pointer || !result) {
+        atomic_store_explicit(&port->item51.window_rows, 0u, memory_order_release);
+        return result;
+    }
     FxZ63DesqRect *rect = (FxZ63DesqRect *)(uintptr_t)rect_pointer;
     if (window_class != 1u || rect->x0 != 0u || rect->x1 != FX_Z63_MOVIE_X1 ||
         rect->y0 != FX_Z63_MOVIE_Y0 || rect->y1 != FX_Z63_MOVIE_Y1) {
@@ -112,7 +118,7 @@ void *fx_z63_desq_window(uint64_t output, uint64_t window_class, uint64_t flags,
         rect->y0 = y0;
         rect->y1 = y1;
     }
-    uint64_t map = (uint64_t)native << 32 | pack_rows(rect->y0, rect->y1);
+    uint64_t map = ((uint64_t)native << 32) | pack_rows(rect->y0, rect->y1);
     atomic_store_explicit(&port->item51.window_rows, map, memory_order_release);
     return result;
 }
@@ -160,10 +166,9 @@ void *fx_z63_desq_lit(uint64_t bits, uint64_t record, uint64_t count, uint64_t o
     const volatile uint32_t *state = (const volatile uint32_t *)(uintptr_t)record;
     uint32_t output = state[0];
     uint32_t points = (uint32_t)count;
-    if (output > 2u || !points) return result;
+    if (output != 0u || !points) return result;
     if (points > 0x12bu) points = 0x12bu;
-    uint32_t grid = output == 1u ? 1280u : 1024u;
-    uint32_t base_height = grid * 9u / 16u;
+    uint32_t base_height = 1024u * 9u / 16u;
     uint32_t shown_height = (uint32_t)sy1 - sy0;
     uint32_t gap = shown_height > base_height ? shown_height - base_height :
                                                   base_height - shown_height;

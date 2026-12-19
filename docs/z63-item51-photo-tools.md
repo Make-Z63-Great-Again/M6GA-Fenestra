@@ -19,17 +19,16 @@ When active:
   preference in Port state.
 - Photo shooting > Image area (page 43) gains a `RAW 不裁切` / `關閉·開啟`
   toggle row backed by Port state.  No stock setting is changed by that toggle.
-- Choose image area (page 44) has seven rows in this order:
-  FX, DX, 4:3, 1:1, 16:9, 2.39:1, 65:24 (XPan).  Row 2 replaces the stock
-  disabled 5:4 placeholder.  Selections write and read back stock key
-  `0x07000501` with values `0, 1, 2, 8, 4, 3, 6`.  The page-enter callback
-  highlights the row matching the read-back value, including the three added
-  values.
+- Choose image area (page 44) keeps the stock five-row page unchanged and
+  never writes the non-stock values `2`, `3`, or `6` to `0x07000501`.  Those
+  retired values return `FX_CAPABILITY`; only stock areas `0, 1, 4, 8` are
+  writable.  Persisted non-stock values are normalized back to the last stock
+  area (FX by default) on arm, page sync, and rollback.
 
 All selections are refused while recording, when the feature gate is off, or
 when the runtime preimage words fail.  In high-speed release modes (stock key
-`0x2026 > 2`) the three added crops, HEIF and RAW uncropped are refused while
-the stock FX/DX/1:1/16:9 rows and SDR/JPEG choice keep their stock behavior.
+`0x2026 > 2`) retired crops, HEIF and RAW uncropped are refused while the
+stock FX/DX/1:1/16:9 rows and SDR/JPEG choice keep their stock behavior.
 A failed write/read-back restores the previous image-area value.  Turning the
 master switch off runs the feature rollback: it restores the last stock image
 area (FX if unknown), clears `sdr_heif` and `raw_uncropped`, and returns every
@@ -50,12 +49,8 @@ expected keys/values.
 ## Still open
 
 - The C2.01 sensor-window, JPEG/HEIF size, crop-edge, preview, AF and touch
-  geometry for the three added area values has not been hooked.  This slice
-  writes the selected value to the stock setting and exposes it through Port
-  state; stock geometry and downstream pixel behavior must be verified and
-  handled by a later capture-pipeline change.  Do not deploy the three added
-  crop values to a physical camera until that pipeline lands, and return to
-  FX before flashing any other firmware.
+  geometry for 4:3, 2.39:1 and 65:24 has not been implemented.  The three
+  values remain fail-closed and are never written to the stock setting.
 - SDR HEIF is a format preference in Port state; the HEIF encoder/file-route
   and its metadata ordering/colour tags are not changed here.
 - RAW uncropped is a Port-state toggle only; full-FX NEF storage and XMP crop

@@ -3,7 +3,7 @@
 ## 结论
 
 - **A｜来源与许可**：R3D NE 是 Z63-Ultra 自有原生功能（基线 `73f9c74`，`core/r3d_ne/r3d_ne.c`，`FEATURES.md` 第 12 项），不是 `z63patch` 的 AGPL 代码；Ultra 仓库 README 的“版权与开源许可边界”说明项目自有源码尚未声明通用开源许可证。本树只编码地址与 stock 字（事实数据）并注明来源，没有复制代码。
-- **A｜25 站点**：`tests/verify_z63_r3d_ne.py` 在精确 C2.01 EG（`<stock-image-sha256>…`）上逐项核验 25 个入口的 stock 前像、W2 零洞 `0x416F0000..+0x400` 全零、`NRAW` 模板魔数、7×16 名称表可读；全部通过（`r3d-ne-sites-73f9c74.json`）。
+- **A｜25 站点**：`tests/verify_z63_r3d_ne.py` 在精确 C2.01 EG（`<stock-image-sha256>`）上逐项核验 25 个入口的 stock 前像、W2 零洞 `0x416F0000..+0x400` 全零、`NRAW` 模板魔数、7×16 名称表可读；全部通过（`r3d-ne-sites-73f9c74.json`）。
 - **A｜回退契约**：写入集只有 25 个字加 0x400 字节零洞；关闭时写回 25 个 stock 字并清零零洞，镜像逐字节复原。因为记录的 stock 字与实况前像相等且零洞本来为零，回退由构造保证。
 - **A｜N-RAW 组合**：R3D 站点与 N-RAW 高码率 hook `0x40E99378`、裁切 hook `0x40D22258`、TENC `fmt==6` 续点 `0x40E99374` 无重叠；TENC stub 在 `fmt==6` 时回到 `0x40E99374`，可与 N-RAW 档位共存。
 - **B｜运行时未启用**：菜单条件、9 段 cave stub、文件名/描述符 writer 与码流兼容性仍按录像线验证；本线只把可离线验证的站点/回退/组合接入回归，不在 Port 运行时打补丁。

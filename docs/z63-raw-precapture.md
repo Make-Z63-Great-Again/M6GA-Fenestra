@@ -58,6 +58,15 @@
 档位回到 3..6 之外时原厂谓词自动恢复为真，组合随之回到 3；状态机只判定
 “是否需要恢复”，不自行改写设置键。
 
+### RAW+JPEG 档位与星标
+
+C15/C30 + HE/HE★ 放开 HSFC 后，原厂 `0x40ec13ac`（JPEG 档位）与
+`0x40ec2ed4`（星标）两段质量回调会丢掉栈上的原厂输入，把 RAW+Normal /
+RAW+Basic 回落成 RAW+Fine，并把星标清零。Port 只在总开关与 `raw_precapture`
+同时开启、释放档为 C15/C30、压缩为 HE/HE★、画质类型为 RAW+JPEG 且
+`0x06000503 <= 2`、`0x06000504 <= 1` 时，把这两段回调的范围判断临时值
+改为 4，让后续 CSEL 保留原厂栈输入；不直接写设置键。其余组合继续走原厂路径。
+
 当前 strip 是原厂 C15/C30 池 63 的 HE strip（格式 3/5，6064×4040，
 长度 `9186816 = 6064*4040*3/8 - 144`）。HE 与 HE★
 共用原厂选取的 E strip 与描述符回填路径；HE★ 的实际码流是否由原厂在该
@@ -72,6 +81,8 @@
 
 | Window | VA | Bytes | Flags | SHA-256 |
 | --- | ---: | ---: | ---: | --- |
+| `pc.star` | `0x40ec2928` | 1516 | **3** | `46fc03ae2bdfebb331823d9b080f2bbca54663eede1a812ad7caaa80129caf2d` |
+| `pc.tier` | `0x40ec0df4` | 1528 | **3** | `de5c2f84304be8375fbc2bdf81037c9f6ec4371c62565dfb1077995858ffc8cf` |
 | `pc.setting_get` | `0x403ffcd0` | 64 | 0 | `56d728f66fe71ee4ea36f8c7e869e087190bcdd483eea377780c2b0370b08a8e` |
 | `pc.hsfc_predicate` | `0x403bdd94` | 80 | 0 | `babd0f356b2eac9caf6f93094615c658b846c178c1d30b35abdba7bde7783397` |
 | `pc.quality_view` | `0x40500e7c` | 176 | 0 | `a859e304b9756b5dea926f1577bf9dee25859a0d64b4687f51deeebb2b6b0911` |
@@ -109,16 +120,18 @@
 
 | Entry | VA | Original word | Resume |
 | --- | ---: | ---: | ---: |
+| `pc.star` | `0x40ec2ed4` | `0x51000f89` | `0x40ec2ed8` |
+| `pc.tier` | `0x40ec13ac` | `0x51000faa` | `0x40ec13b0` |
 | `pc.hsfc_entry` | `0x403bdd94` | `0xf81e0ffe` | `0x403bdd98` |
 
 复核命令：
 
 ```powershell
-$py = '<local-path>'
+$py = '<python>'
 & $py -B tests\verify_z63_raw_precapture_preimages.py `
-  --original '<local-path><stock-image.bin>'
-$env:FENESTRA_Z63_ORIGINAL = '<local-path><stock-image.bin>'
-$env:PATH = "<local-path>;<local-path>;$env:PATH"
+  --original '<local-root>\out\fenestra-c201-followup\known-control-c201\<stock-image.bin>'
+$env:FENESTRA_Z63_ORIGINAL = '<local-root>\out\fenestra-c201-followup\known-control-c201\<stock-image.bin>'
+$env:PATH = "<toolchain-bin>;<toolchain-bin>;$env:PATH"
 & $py -B -m unittest tests.test_z63_raw_precapture tests.test_z63_fenestra_gate `
     tests.test_z63_item51 -v
 ```

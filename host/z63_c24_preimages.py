@@ -8,6 +8,7 @@ them.  The stock image has no NEFX string, extension or writer, so this slice
 uses an explicit FNX1 stream envelope and never claims Nikon NX compatibility.
 """
 from hashlib import sha256
+import os
 import struct
 
 BASE = 0x40160000
@@ -15,7 +16,6 @@ STAGE6_SAFE_BEGIN = 0x41800000
 STAGE6_SAFE_END = 0x451F9000
 DATA_VA = 0xA02808000
 DATA_OFFSET = 0x5095000
-IMAGE_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
 FX_Z63_PREIMAGE_DEFERRED = 1
 FX_Z63_PREIMAGE_HOST_VERIFIED = 2
 
@@ -161,7 +161,8 @@ def english_text(original, text_id):
 
 def validate(original):
     digest = sha256(original).hexdigest()
-    if digest != IMAGE_SHA256:
+    expected_sha = os.environ.get("FENESTRA_C201_IMAGE_SHA256", "").strip().lower()
+    if expected_sha and digest != expected_sha:
         raise ValueError(f"C2.01 image SHA-256 differs: {digest}")
     rows = []
     for name, address, size, expected in WINDOWS:

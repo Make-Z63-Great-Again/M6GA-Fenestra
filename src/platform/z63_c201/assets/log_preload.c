@@ -18,7 +18,7 @@
 #define LOG3G10_SLOT_COUNT 10u
 
 /* Exact 229-point RED Log3G10 positive Q15 LUT (SHA-256 eead1a55...) */
-static const uint16_t k_log3g10_q15[229] = {
+const uint16_t fx_z63_log3g10_curve[229] = {
     0x0BB8u, 0x0EACu, 0x110Fu, 0x130Fu, 0x14C9u, 0x164Cu, 0x17A6u, 0x18DEu, 0x19FAu, 0x1AFFu, 0x1BF0u, 0x1CD0u,
     0x1DA2u, 0x1E66u, 0x1F1Fu, 0x1FCEu, 0x2074u, 0x2112u, 0x21A8u, 0x2238u, 0x22C1u, 0x2345u, 0x23C3u, 0x243Du,
     0x24B2u, 0x2523u, 0x2590u, 0x25FAu, 0x2660u, 0x26C3u, 0x2723u, 0x2780u, 0x27DBu, 0x2833u, 0x2889u, 0x28DCu,
@@ -42,7 +42,7 @@ static const uint16_t k_log3g10_q15[229] = {
 };
 
 /* Z6III M1-base S-Log3 curve row (229 u16, monotonic). */
-static const uint16_t k_slog3_curve[229] = {
+const uint16_t fx_z63_slog3_curve[229] = {
     0x017Cu, 0x0188u, 0x0194u, 0x01A1u, 0x01ADu, 0x01B9u, 0x01C5u, 0x01D1u, 0x01DEu, 0x01F6u,
     0x020Eu, 0x0227u, 0x023Fu, 0x0270u, 0x02A1u, 0x02C9u, 0x02ECu, 0x032Au, 0x0361u, 0x0392u,
     0x03BEu, 0x03E7u, 0x040Cu, 0x042Eu, 0x044Eu, 0x046Cu, 0x0487u, 0x04A2u, 0x04BBu, 0x04E9u,
@@ -86,7 +86,9 @@ static void fill_log_type_slots(z63_a64_word_slot_t s[LOG3G10_SLOT_COUNT],
 #undef LOG3G10_CAVE_BASE
 #define LOG3G10_CAVE_BASE cave_base
 static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t cave_base,
-                               uint8_t cave[Z63_LOG3G10_CAVE_SIZE])
+                               uint8_t cave[Z63_LOG3G10_CAVE_SIZE],
+                               const uint16_t *curve_override,
+                               const char *name_override)
 {
     uint32_t w[64];
     a64_buf_t b;
@@ -97,8 +99,10 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
     };
     const uint32_t type_enum = type == 1u ? 0x8004u : 0x8003u;
     const uint32_t pcid = type == 1u ? 0x1F7u : 0x1F6u;
-    const char *name = type == 1u ? "S-LOG3" : "RWGLOG3G10";
-    const uint16_t *curve = type == 1u ? k_slog3_curve : k_log3g10_q15;
+    const char *name = name_override ? name_override :
+                       (type == 1u ? "S-LOG3" : "RWGLOG3G10");
+    const uint16_t *curve = curve_override ? curve_override :
+                            (type == 1u ? fx_z63_slog3_curve : fx_z63_log3g10_curve);
     if (type != 1u && type != 2u)
         return -1;
 
@@ -112,7 +116,7 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         return -1;
     nlog_tpl[0] = (uint8_t)type_enum;
     nlog_tpl[1] = 0x80u;
-    for (i = 0u; i < 11u; i++)
+    for (i = 0u; i < 11u && name[i]; i++)
         nlog_tpl[8u + i] = (uint8_t)name[i];
     for (; i < 16u; i++)
         nlog_tpl[8u + i] = 0u;
@@ -386,13 +390,15 @@ int z63_log_type_detect_io(const z63_mem_io_t *io)
     int state = inspect_log_slots(io, &type, &base);
     if (state <= 0)
         return state;
-    if (build_log_type_cave(io, type, base, cave) != 0 ||
+    if (build_log_type_cave(io, type, base, cave, NULL, NULL) != 0 ||
         !cave_matches_at(io, base, cave))
         return -1;
     return (int)type;
 }
 
-int z63_log_type_apply_io(const z63_mem_io_t *io, uint32_t type)
+static int apply_log_type_io(const z63_mem_io_t *io, uint32_t type,
+                             const uint16_t *curve_override,
+                             const char *name_override, int force)
 {
     z63_a64_word_slot_t slots[LOG3G10_SLOT_COUNT];
     uint8_t cave[Z63_LOG3G10_CAVE_SIZE];
@@ -408,6 +414,19 @@ int z63_log_type_apply_io(const z63_mem_io_t *io, uint32_t type)
     int slot_state = inspect_log_slots(io, &active_type, &active_base);
     if (slot_state < 0)
         return Z63_LOG3G10_ERR_PREIMAGE;
+    if (type == Z63_LOG_TYPE_NLOG && slot_state == 0) {
+        if (!force)
+            return 0;
+        if (io->writable &&
+            (!io->writable(io->ctx, LOG3G10_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE) ||
+             !io->writable(io->ctx, SLOG3_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE)))
+            return Z63_LOG3G10_ERR_MAPPING;
+        int zero0 = z63_a64_zero_range(io, LOG3G10_CAVE_BASE,
+                                       Z63_LOG3G10_CAVE_SIZE) == 0;
+        int zero1 = z63_a64_zero_range(io, SLOG3_CAVE_BASE,
+                                       Z63_LOG3G10_CAVE_SIZE) == 0;
+        return (zero0 && zero1) ? 0 : Z63_LOG3G10_ERR_IO;
+    }
     fill_log_type_slots(slots, slot_state ? active_base : LOG3G10_CAVE_BASE);
     if (type == Z63_LOG_TYPE_NLOG && slot_state == 0)
         return 0;
@@ -426,8 +445,9 @@ int z63_log_type_apply_io(const z63_mem_io_t *io, uint32_t type)
         }
     }
 
-    if (type != Z63_LOG_TYPE_NLOG && slot_state == 1 && active_type == type) {
-        if (build_log_type_cave(io, type, active_base, cave) != 0)
+    if (!force && type != Z63_LOG_TYPE_NLOG && slot_state == 1 &&
+        active_type == type) {
+        if (build_log_type_cave(io, type, active_base, cave, NULL, NULL) != 0)
             return Z63_LOG3G10_ERR_PREIMAGE;
         return cave_matches_at(io, active_base, cave) ? 0 : Z63_LOG3G10_ERR_PREIMAGE;
     }
@@ -466,7 +486,8 @@ int z63_log_type_apply_io(const z63_mem_io_t *io, uint32_t type)
     uint64_t target = cave_for_type(type);
     if (z63_a64_read_bytes(io, target, original_cave,
                            Z63_LOG3G10_CAVE_SIZE) != 0 ||
-        build_log_type_cave(io, type, target, cave) != 0)
+        build_log_type_cave(io, type, target, cave, curve_override,
+                            name_override) != 0)
         return Z63_LOG3G10_ERR_PREIMAGE;
     if (!cave_matches_at(io, target, cave) &&
         write_cave_at(io, target, cave) != 0) {
@@ -480,6 +501,23 @@ int z63_log_type_apply_io(const z63_mem_io_t *io, uint32_t type)
         return Z63_LOG3G10_ERR_ROLLBACK;
     (void)write_cave_at(io, target, original_cave);
     return Z63_LOG3G10_ERR_IO;
+}
+
+int z63_log_type_apply_io(const z63_mem_io_t *io, uint32_t type)
+{
+    return apply_log_type_io(io, type, NULL, NULL, 0);
+}
+
+int z63_log_type_apply_custom_curve_io(const z63_mem_io_t *io,
+                                       const uint16_t curve[229])
+{
+    static const char k_custom_name[11] = "3D LUT";
+    return apply_log_type_io(io, Z63_LOG_TYPE_SLOG3, curve, k_custom_name, 1);
+}
+
+int z63_log_type_restore_custom_io(const z63_mem_io_t *io, uint32_t type)
+{
+    return apply_log_type_io(io, type, NULL, NULL, 1);
 }
 
 int z63_log3g10_detect_io(const z63_mem_io_t *io)

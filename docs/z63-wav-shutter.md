@@ -70,9 +70,9 @@ stage-6 初始映射区，标 `flags=3` 延迟校验。
 复核命令：
 
 ```powershell
-$py = '<local-path>'
+$py = '<python>'
 & $py -B tests\verify_z63_wav_shutter_preimages.py `
-  --original '<local-path><stock-image.bin>'
+  --original '<local-root>\out\fenestra-c201-followup\known-control-c201\<stock-image.bin>'
 & $py -B -m unittest tests.test_z63_wav_shutter tests.test_z63_item51 tests.test_z63_fenestra_gate -v
 ```
 

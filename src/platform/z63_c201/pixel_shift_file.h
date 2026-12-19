@@ -6,6 +6,8 @@
 
 #define FX_Z63_NEFX_HEADER_BYTES 64u
 #define FX_Z63_NEFX_TEMP_SUFFIX ".TMP"
+/* C2.01 write|create|truncate: a stale .TMP from an interrupted merge is reusable. */
+#define FX_Z63_NEFX_TEMP_OPEN_FLAGS 0x301u
 
 typedef struct {
     void *ctx;

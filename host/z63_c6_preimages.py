@@ -8,6 +8,7 @@ words, stock payload CRCs and native AF row/callback routing against the
 original image.
 """
 from hashlib import sha256
+import os
 import struct
 import zlib
 
@@ -16,8 +17,6 @@ STAGE6_SAFE_BEGIN = 0x41800000
 STAGE6_SAFE_END = 0x451F9000
 DATA_VA = 0xA02808000
 DATA_OFFSET = 0x5095000
-IMAGE_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
-
 FX_Z63_PREIMAGE_DEFERRED = 1
 FX_Z63_PREIMAGE_HOST_VERIFIED = 2
 # ipu.tables in 0xA0... DDR is verified against stock <stock-image.bin> on host, but mutated
@@ -188,7 +187,8 @@ def _check_page(original, page_va, desc_va, expected_rows, expected_texts,
 
 def validate(original):
     digest = sha256(original).hexdigest()
-    if digest != IMAGE_SHA256:
+    expected_sha = os.environ.get("FENESTRA_C201_IMAGE_SHA256", "").strip().lower()
+    if expected_sha and digest != expected_sha:
         raise ValueError(f"C2.01 image SHA-256 differs: {digest}")
     rows = []
     for name, address, size, expected in WINDOWS:

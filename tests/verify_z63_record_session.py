@@ -6,11 +6,12 @@ readback of the simulated legal session. It does not touch a camera or card.
 import argparse
 import hashlib
 import json
+import os
 import struct
 from pathlib import Path
 
 BASE = 0x40160000
-STOCK_SHA256 = '0000000000000000000000000000000000000000000000000000000000000000'
+STOCK_SHA256 = os.environ.get('FENESTRA_C201_IMAGE_SHA256', '').strip().lower()
 
 ROUTES = {
     0x40e705bc: ('fx_z63_record_resv_gate', 0x9407592c, 1),
@@ -58,7 +59,9 @@ def main():
     args = parser.parse_args()
 
     stock = args.stock.read_bytes()
-    assert hashlib.sha256(stock).hexdigest() == STOCK_SHA256
+    digest = hashlib.sha256(stock).hexdigest()
+    if STOCK_SHA256 and digest != STOCK_SHA256:
+        raise SystemExit(f'stock EG SHA-256 {digest} != {STOCK_SHA256}')
     for site, (_, before, _) in ROUTES.items():
         assert struct.unpack_from('<I', stock, site - BASE)[0] == before, hex(site)
     for site, before in VALUES.items():

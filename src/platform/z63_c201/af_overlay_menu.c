@@ -163,8 +163,6 @@ static int build_overlay_menu(FxZ63PortState *owner, FxZ63AfOverlayMenu *state)
          (uintptr_t)select_overlay_off, AF_STAY},
         {FX_Z63_AF_OVERLAY_TEXT_BASE + 3u, 0x7f8au, 0u, 0u,
          (uintptr_t)select_overlay_on, AF_STAY},
-        {FX_Z63_AF_OVERLAY_TEXT_BASE + 4u, 0x7f8fu, 0u, 0u,
-         (uintptr_t)handled, AF_BACK_HISTORY},
     };
     if (fx_native_menu_build(&state->option_menu, &profile,
                              FX_Z63_AF_OVERLAY_PAGE,

@@ -53,9 +53,12 @@ int fx_z63_test_preimage_mapped(uint64_t address, uint32_t bytes) {
 static FxZ63PortState host_port;
 static FxZ63RecordSession host_record;
 uint32_t fx_test_z63_movie_state;
-static int af_calls, touch_calls, lit_calls;
+static int af_calls, touch_calls, lit_calls, window_fail;
 static uintptr_t got_af_centre, got_af_size;
-static uint16_t got_af_y, got_af_h, got_touch_y;
+static uintptr_t got_touch_ptr;
+static uint16_t got_af_x, got_af_c2, got_af_sx, got_af_s2;
+static uint16_t got_af_y, got_af_h, got_touch_x, got_touch_y;
+static uint64_t got_af_a7, got_touch_a7;
 static uint64_t got_window_a4, got_touch_a4, got_lit_a4;
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
@@ -74,38 +77,48 @@ int16_t fx_z63_desq_host_inset(uint32_t output) {
 void *fx_z63_desq_stock_window(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a1; (void)a2; (void)a3; (void)a5; (void)a6; (void)a7;
+    if (window_fail) return 0;
     got_window_a4 = a4;
     return (void *)(uintptr_t)1u;
 }
 
 void *fx_z63_desq_stock_af(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                            uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    (void)a0; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    (void)a0; (void)a3; (void)a4; (void)a5; (void)a6;
     ++af_calls;
     got_af_centre = (uintptr_t)a1;
     got_af_size = (uintptr_t)a2;
+    got_af_a7 = a7;
     const volatile uint16_t *c = (const volatile uint16_t *)got_af_centre;
     const volatile uint16_t *s = (const volatile uint16_t *)got_af_size;
+    got_af_x = c[0];
+    got_af_c2 = c[2];
     got_af_y = c[1];
+    got_af_sx = s[0];
+    got_af_s2 = s[2];
     got_af_h = s[1];
     return (void *)(uintptr_t)1u;
 }
 
 void *fx_z63_desq_stock_touch(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    (void)a1; (void)a2; (void)a3; (void)a5; (void)a6; (void)a7;
+    (void)a1; (void)a2; (void)a3; (void)a5; (void)a6;
     ++touch_calls;
+    got_touch_ptr = (uintptr_t)a0;
     got_touch_a4 = a4;
-    if (a0) got_touch_y = ((const volatile uint16_t *)(uintptr_t)a0)[1];
+    got_touch_a7 = a7;
+    if (a0) {
+        got_touch_x = ((const volatile uint16_t *)(uintptr_t)a0)[0];
+        got_touch_y = ((const volatile uint16_t *)(uintptr_t)a0)[1];
+    }
     return (void *)(uintptr_t)1u;
 }
 
 void *fx_z63_desq_stock_lit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                             uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    (void)a0; (void)a2; (void)a4; (void)a5; (void)a6; (void)a7;
+    (void)a0; (void)a1; (void)a2; (void)a4; (void)a5; (void)a6; (void)a7;
     ++lit_calls;
     got_lit_a4 = a4;
-    *(uint32_t *)(uintptr_t)a1 = 0u;
     volatile int16_t *rects = (volatile int16_t *)(uintptr_t)a3;
     rects[0] = 100; rects[1] = 100; rects[2] = 200; rects[3] = 200;
     rects[4] = 300; rects[5] = 200; rects[6] = 400; rects[7] = 300;
@@ -217,6 +230,203 @@ static void test_desqueeze(void) {
     atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
 }
 
+static void test_desq_geometry(void) {
+    static const uint16_t expected[7][2] = {
+        {112u, 572u}, {120u, 564u}, {124u, 558u}, {150u, 534u},
+        {162u, 522u}, {182u, 502u}, {198u, 486u},
+    };
+    for (uint32_t ratio = FX_Z63_DESQ_125; ratio <= FX_Z63_DESQ_200; ++ratio) {
+        uint16_t y0 = 54u, y1 = 630u;
+        assert(fx_z63_desq_fit_height(&y0, &y1, ratio) == 1);
+        assert(y0 == expected[ratio - 1u][0] && y1 == expected[ratio - 1u][1]);
+    }
+
+    uint16_t y0 = 54u, y1 = 630u;
+    assert(fx_z63_desq_fit_height(&y0, &y1, FX_Z63_DESQ_OFF) == 0);
+    assert(y0 == 54u && y1 == 630u);
+    assert(fx_z63_desq_fit_height(&y0, &y1, FX_Z63_DESQ_COUNT) == 0);
+    assert(y0 == 54u && y1 == 630u);
+    assert(fx_z63_desq_fit_height(&y0, 0u, FX_Z63_DESQ_200) == 0);
+    assert(y0 == 54u);
+    assert(fx_z63_desq_fit_height(0u, &y1, FX_Z63_DESQ_200) == 0);
+    assert(y1 == 630u);
+    y0 = 630u; y1 = 54u;
+    assert(fx_z63_desq_fit_height(&y0, &y1, FX_Z63_DESQ_200) == 0);
+    assert(y0 == 630u && y1 == 54u);
+    y0 = 0u; y1 = 1u;
+    assert(fx_z63_desq_fit_height(&y0, &y1, FX_Z63_DESQ_200) == 0);
+    assert(y0 == 0u && y1 == 1u);
+
+    assert(fx_z63_desq_map_y(198u, 198u, 486u, 54u, 630u) == 54u);
+    assert(fx_z63_desq_map_y(342u, 198u, 486u, 54u, 630u) == 342u);
+    assert(fx_z63_desq_map_y(486u, 198u, 486u, 54u, 630u) == 629u);
+    assert(fx_z63_desq_map_y(0u, 198u, 486u, 54u, 630u) == 54u);
+    assert(fx_z63_desq_map_y(65535u, 198u, 486u, 54u, 630u) == 629u);
+    assert(fx_z63_desq_map_y(342u, 198u, 198u, 54u, 630u) == 342u);
+    assert(fx_z63_desq_map_y(342u, 486u, 198u, 630u, 54u) == 342u);
+
+    assert(fx_z63_desq_scale_height(100u, 288u, 576u) == 200u);
+    assert(fx_z63_desq_scale_height(1u, 288u, 576u) == 2u);
+    assert(fx_z63_desq_scale_height(1u, 500u, 100u) == 2u);
+    assert(fx_z63_desq_scale_height(0u, 288u, 576u) == 0u);
+    assert(fx_z63_desq_scale_height(100u, 0u, 576u) == 100u);
+    assert(fx_z63_desq_scale_height(100u, 288u, 0u) == 100u);
+}
+
+static int deny_feature(const z63_fenestra_adapter_t *adapter, const char *feature) {
+    (void)adapter;
+    (void)feature;
+    return 0;
+}
+
+static void test_desq_scope_and_fail_closed(void) {
+    FxZ63PortState *p = &host_port;
+    FxZ63DesqRect rect;
+    uint16_t centre[4] = {500u, 342u, 77u, 88u};
+    uint16_t size[4] = {100u, 100u, 21u, 22u};
+    uint16_t point[2] = {500u, 342u};
+    int16_t points[8] = {100, 100, 200, 200, 300, 200, 400, 300};
+    uint32_t record = 0u;
+    uint64_t lcd_map;
+
+    memset(p, 0, sizeof(*p));
+    memset(&host_record, 0, sizeof(host_record));
+    fx_test_z63_movie_state = 0u;
+    fx_z63_item51_init(&p->item51);
+    atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    assert(fx_z63_item51_select_desqueeze(p, FX_Z63_DESQ_200) == 1);
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+
+    af_calls = touch_calls = lit_calls = 0;
+    assert(fx_z63_desq_af(1u, (uint64_t)(uintptr_t)centre,
+                          (uint64_t)(uintptr_t)size, 0u, 0u, 0u, 0u, 0x15u) ==
+           (void *)(uintptr_t)1u);
+    assert(af_calls == 1 && got_af_centre == (uintptr_t)centre &&
+           got_af_size == (uintptr_t)size && got_af_a7 == 0x15u &&
+           got_af_y == 342u && got_af_h == 100u);
+    assert(fx_z63_desq_touch((uint64_t)(uintptr_t)point, 0u, 0u, 0u,
+                             0u, 0u, 0u, 0x25u) == (void *)(uintptr_t)1u);
+    assert(touch_calls == 1 && got_touch_ptr == (uintptr_t)point &&
+           got_touch_y == 342u && got_touch_a7 == 0x25u);
+    assert(fx_z63_desq_lit(1u, (uint64_t)(uintptr_t)&record, 2u,
+                           (uint64_t)(uintptr_t)points, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(lit_calls == 1 && points[1] == 100 && points[3] == 200);
+
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0x44u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(got_window_a4 == 0x44u && rect.y0 == 198u && rect.y1 == 486u);
+
+    centre[1] = 0u;
+    assert(fx_z63_desq_af(1u, (uint64_t)(uintptr_t)centre,
+                          (uint64_t)(uintptr_t)size, 0u, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(got_af_centre != (uintptr_t)centre && got_af_size != (uintptr_t)size);
+    assert(got_af_x == 500u && got_af_y == 54u && got_af_c2 == 77u);
+    assert(got_af_sx == 100u && got_af_h == 200u && got_af_s2 == 21u);
+    assert(centre[1] == 0u && centre[2] == 77u && size[2] == 21u);
+
+    point[1] = 486u;
+    assert(fx_z63_desq_touch((uint64_t)(uintptr_t)point, 0u, 0u, 0u,
+                             0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(got_touch_ptr != (uintptr_t)point && got_touch_x == 500u &&
+           got_touch_y == 629u);
+    assert(point[0] == 500u && point[1] == 486u);
+
+    record = 1u;
+    assert(fx_z63_desq_lit(1u, (uint64_t)(uintptr_t)&record, 2u,
+                           (uint64_t)(uintptr_t)points, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(points[1] == 100 && points[3] == 200 &&
+           points[5] == 200 && points[7] == 300);
+    record = 0u;
+    assert(fx_z63_desq_lit(1u, (uint64_t)(uintptr_t)&record, 2u,
+                           (uint64_t)(uintptr_t)points, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(points[1] == 51 && points[3] == 100 &&
+           points[5] == 101 && points[7] == 150);
+
+    FxZ63DesqRect photo = {0u, 0u, 1024u, 682u};
+    assert(fx_z63_desq_window(0u, 0u, 0u, (uint64_t)(uintptr_t)&photo,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(photo.y0 == 0u && photo.y1 == 682u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
+    centre[1] = 342u; size[1] = 100u; point[1] = 342u;
+    assert(fx_z63_desq_af(1u, (uint64_t)(uintptr_t)centre,
+                          (uint64_t)(uintptr_t)size, 0u, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(got_af_centre == (uintptr_t)centre && got_af_size == (uintptr_t)size &&
+           got_af_y == 342u && got_af_h == 100u);
+    assert(fx_z63_desq_touch((uint64_t)(uintptr_t)point, 0u, 0u, 0u,
+                             0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(got_touch_ptr == (uintptr_t)point && got_touch_y == 342u);
+
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(fx_z63_desq_window(0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
+    assert(fx_z63_desq_af(1u, (uint64_t)(uintptr_t)centre,
+                          (uint64_t)(uintptr_t)size, 0u, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(got_af_centre == (uintptr_t)centre && got_af_size == (uintptr_t)size);
+    assert(fx_z63_desq_touch((uint64_t)(uintptr_t)point, 0u, 0u, 0u,
+                             0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(got_touch_ptr == (uintptr_t)point && got_touch_y == 342u);
+
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    window_fail = 1;
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == 0);
+    window_fail = 0;
+    assert(rect.y0 == 54u && rect.y1 == 630u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
+
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    lcd_map = atomic_load_explicit(&p->item51.window_rows, memory_order_acquire);
+    FxZ63DesqRect evf = {0u, 150u, 1600u, 1050u};
+    assert(fx_z63_desq_window(1u, 1u, 0u, (uint64_t)(uintptr_t)&evf,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(evf.y0 == 150u && evf.y1 == 1050u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) ==
+           lcd_map);
+    FxZ63DesqRect bad = {1u, 54u, 1024u, 630u};
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&bad,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(bad.y0 == 54u && bad.y1 == 630u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
+
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    p->fenestra_allowed_fn = deny_feature;
+    atomic_store_explicit(&p->fenestra_gate_enforced, 1u, memory_order_release);
+    assert(fx_z63_item51_desq_ratio(p) == FX_Z63_DESQ_OFF);
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 54u && rect.y1 == 630u);
+    assert(fx_z63_desq_af(1u, (uint64_t)(uintptr_t)centre,
+                          (uint64_t)(uintptr_t)size, 0u, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(got_af_centre == (uintptr_t)centre && got_af_size == (uintptr_t)size);
+    assert(fx_z63_desq_touch((uint64_t)(uintptr_t)point, 0u, 0u, 0u,
+                             0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(got_touch_ptr == (uintptr_t)point && got_touch_y == 342u);
+    p->fenestra_allowed_fn = 0;
+    atomic_store_explicit(&p->fenestra_gate_enforced, 0u, memory_order_release);
+}
+
 static void test_feature_state(void) {
     FxZ63PortState *p = &host_port;
     memset(p, 0, sizeof(*p));
@@ -287,15 +497,18 @@ static void test_layout(void) {
         .nraw_row = 0x7f40u, .h265_row = 0x7f41u, .desq_row = 0x7f42u,
         .prores_row = 0x7f43u,
         .log_row = 0x7f44u,
+        .lut_row = 0x7f45u,
         .nraw_text = 1000u, .h265_text = 1001u, .desq_text = 1002u,
         .prores_text = 1004u,
         .log_text = 1003u,
+        .lut_text = 1005u,
         .terminal = 0x3f2u, .nraw_page = 0x7005u,
         .h265_page = 0x7004u, .desq_page = 0x7006u,
         .prores_page = 0x7007u,
         .log_page = 0x700au, .nlog_nr_page = 0x7009u,
+        .lut_page = 0x7019u,
         .action = (uintptr_t)dummy_action,
-        .include_log = 1, .enable_nlog_nr = 1,
+        .include_log = 1, .enable_nlog_nr = 1, .include_lut = 1,
     };
     uint32_t count = 0u;
     assert(fx_z63_video_layout(rows, events, handlers, stock_rows, stock_events,
@@ -304,27 +517,30 @@ static void test_layout(void) {
     assert(rows[9].word[0] == 1000u && rows[9].word[6] == 0x7f40u);
     assert(rows[10].word[0] == 1001u && rows[11].word[0] == 1002u &&
            rows[12].word[0] == 1004u && rows[12].word[6] == 0x7f43u &&
-           rows[13].word[0] == 1003u && rows[13].word[6] == 0x7f44u);
-    for (uint32_t r = 9u; r <= 13u; ++r) {
+           rows[13].word[0] == 1003u && rows[13].word[6] == 0x7f44u &&
+           rows[14].word[0] == 1005u && rows[14].word[6] == 0x7f45u);
+    for (uint32_t r = 9u; r <= 14u; ++r) {
         assert((rows[r].word[4] & UINT32_C(0x221d)) == 0u);
         assert((rows[r].word[4] & UINT32_C(0x40)) == UINT32_C(0x40));
         assert(rows[r].word[4] == UINT32_C(0x00101040));
         assert(rows[r].word[5] == 0xffffu);
     }
-    assert(rows[14].word[0] == stock_rows[10].word[0]);
+    assert(rows[15].word[0] == stock_rows[10].word[0]);
     assert(events[9] == (uintptr_t)handlers[FX_Z63_HANDLER_NRAW]);
     assert(events[10] == (uintptr_t)handlers[FX_Z63_HANDLER_H265]);
     assert(events[11] == (uintptr_t)handlers[FX_Z63_HANDLER_DESQ]);
     assert(events[12] == (uintptr_t)handlers[FX_Z63_HANDLER_PRORES]);
     assert(events[13] == (uintptr_t)handlers[FX_Z63_HANDLER_LOG]);
-    assert(events[14] == stock_events[10]);
-    assert(events[23] == (uintptr_t)handlers[FX_Z63_HANDLER_NLOG_NR]);
+    assert(events[14] == (uintptr_t)handlers[FX_Z63_HANDLER_LUT3D]);
+    assert(events[15] == stock_events[10]);
+    assert(events[24] == (uintptr_t)handlers[FX_Z63_HANDLER_NLOG_NR]);
     assert(handlers[0][0].callback == (uintptr_t)dummy_action);
     assert(handlers[0][0].next == 0x7005u);
     assert(handlers[1][0].next == 0x7004u);
     assert(handlers[2][0].next == 0x7006u);
     assert(handlers[FX_Z63_HANDLER_PRORES][0].next == 0x7007u);
     assert(handlers[FX_Z63_HANDLER_LOG][0].next == 0x700au);
+    assert(handlers[FX_Z63_HANDLER_LUT3D][0].next == 0x7019u);
     assert(handlers[FX_Z63_HANDLER_NLOG_NR][3].next == 0x7009u);
     {
         uint32_t fcount = 0u;
@@ -345,6 +561,7 @@ static void test_layout(void) {
     }
     layout.include_log = 0;
     layout.enable_nlog_nr = 0;
+    layout.include_lut = 0;
     layout.prores_row = 0u;
     assert(fx_z63_video_layout(rows, events, handlers, stock_rows, stock_events,
                                FX_Z63_VIDEO_STOCK_ROWS, &layout, &count) == FX_OK);
@@ -354,6 +571,7 @@ static void test_layout(void) {
     layout.prores_row = 0x7f43u;
     layout.include_log = 1;
     layout.enable_nlog_nr = 1;
+    layout.include_lut = 1;
     iso_source[FX_Z63_MENU_HANDLER_EVENTS - 1u].event = 0u;
     assert(fx_z63_video_layout(rows, events, handlers, stock_rows, stock_events,
                                FX_Z63_VIDEO_STOCK_ROWS, &layout, &count) == FX_INTEGRITY);
@@ -427,6 +645,11 @@ static void test_preimage(void) {
     assert(fx_card_port_preimage_check() == FX_OK);
 }
 
+static int allow_opengate(const z63_fenestra_adapter_t *adapter, const char *id) {
+    (void)adapter;
+    return strcmp(id, "nraw_opengate") == 0;
+}
+
 static void test_opengate_state(void) {
     FxZ63PortState *p = &host_port;
     memset(p, 0, sizeof(*p));
@@ -435,7 +658,12 @@ static void test_opengate_state(void) {
     fx_z63_item51_init(&p->item51);
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
 
+    assert(!fx_z63_item51_opengate_available(p, 6u));
+    atomic_store_explicit(&p->fenestra_gate_enforced, 1u, memory_order_release);
+    assert(!fx_z63_item51_opengate_available(p, 6u));
+    p->fenestra_allowed_fn = allow_opengate;
     assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x3192u));
+    assert(!fx_z63_item51_select_nraw(p, FX_Z63_NRAW_HIGH));
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3190u));
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3191u));
     assert(!fx_z63_item51_opengate_row_allowed(p, 2u, 0x3192u));
@@ -517,6 +745,8 @@ static void test_frame_layout_prepare(void) {
 
 int main(void) {
     test_desqueeze();
+    test_desq_geometry();
+    test_desq_scope_and_fail_closed();
     test_feature_state();
     test_layout();
     test_preimage();

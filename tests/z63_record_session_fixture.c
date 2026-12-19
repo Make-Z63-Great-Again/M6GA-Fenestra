@@ -7,6 +7,11 @@
 
 static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
+
+static int allow_opengate(const z63_fenestra_adapter_t *adapter, const char *id) {
+    (void)adapter;
+    return strcmp(id, "nraw_opengate") == 0;
+}
 uint8_t fx_record_ram[0x4000];
 uintptr_t fx_z63_record_host_slot_word;
 uintptr_t fx_z63_record_host_base_word;
@@ -262,6 +267,8 @@ int main(void) {
 
     setup();
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    host_port.fenestra_allowed_fn = allow_opengate;
+    atomic_store_explicit(&host_port.fenestra_gate_enforced, 1u, memory_order_release);
     assert(fx_z63_item51_select_opengate(&host_port, 6u, 6u));
     wr32(fx_z63_record_host_file_type, 6u);
     wr32(fx_z63_record_host_size, 6u);

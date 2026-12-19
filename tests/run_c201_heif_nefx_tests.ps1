@@ -1,10 +1,10 @@
 param(
-    [string]$Gcc = "<local-path>",
-    [string]$FixtureDir = "<local-path>"
+    [string]$Gcc = "gcc.exe",
+    [string]$FixtureDir = "fixtures/heif"
 )
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
-$OutDir = Join-Path $Repo "out\kimi-k3-heif"
+$OutDir = Join-Path $Repo "out\c201-heif-nefx"
 $env:Path = (Split-Path -Parent $Gcc) + ";" + $env:Path
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 

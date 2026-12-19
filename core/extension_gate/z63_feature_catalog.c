@@ -4,35 +4,35 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_BATTERY_GUARD, "battery_guard", 0,
         "setup.status.battery_guard", Z63_EXT_KIND_STATUS,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_SETUP, 690u, 110, 0x4901u, 0x4a01u, 0x4b01u,
         Z63_CATEGORY_SYSTEM
     },
     {
         Z63_FEATURE_CFGMENU, "cfgmenu", "card.files",
         "setup.status.z63_config", Z63_EXT_KIND_DIAGNOSTIC,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_SETUP, 690u, 120, 0x4902u, 0x4a02u, 0x4b02u,
         Z63_CATEGORY_SYSTEM
     },
     {
         Z63_FEATURE_COMPOSE, "compose", "camera.display.scene",
         "shooting.display.composition_guide", Z63_EXT_KIND_OVERLAY,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_DISPLAY, 0u, 20, 0x4903u, 0x4a03u, 0x4b03u,
         Z63_CATEGORY_VIDEO
     },
     {
         Z63_FEATURE_FALSE_COLOR, "false_color", "camera.video.preview_frame",
         "shooting.display.false_color", Z63_EXT_KIND_OVERLAY,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_DISPLAY, 0u, 30, 0x4904u, 0x4a04u, 0x4b04u,
         Z63_CATEGORY_VIDEO
     },
     {
         Z63_FEATURE_GYRO_GCSV, "gyro_gcsv", "camera.motion.gyro",
         "shooting.display.gyro_gcsv", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_SHOOTING, 0u, 40, 0x4905u, 0x4a05u, 0x4b05u,
         Z63_CATEGORY_SYSTEM
     },
@@ -158,7 +158,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_AF_SUBJECT_OVERLAY, "af_subject_overlay", "camera.af.subject_overlay",
         "af.subject_detection.single_point_overlay", Z63_EXT_KIND_OVERLAY,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_AF, 0x92u, 30, 0x7f88u, 0x4c10u, 0x4b10u,
         Z63_CATEGORY_FOCUS
     },
@@ -175,6 +175,27 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         0u,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_PHOTO
+    },
+    {
+        Z63_FEATURE_3D_LUT, "item51.custom_lut", "camera.video.lut3d",
+        "video.record.view_assist_lut3d", Z63_EXT_KIND_PROVIDER,
+        0u,
+        Z63_MENU_AREA_VIDEO, 0x10au, 130, 0x7f45u, 0u, 0u,
+        Z63_CATEGORY_VIDEO
+    },
+    {
+        Z63_FEATURE_NRAW_OPENGATE, "nraw_opengate", "camera.video.codec_nraw.opengate",
+        "video.record.geometry.opengate_3_2", Z63_EXT_KIND_PROVIDER,
+        Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
+        Z63_CATEGORY_VIDEO
+    },
+    {
+        Z63_FEATURE_CARD_WRITE, "card_write", "z63.debug.bridge",
+        "system.debug.bridge.card_write", Z63_EXT_KIND_DIAGNOSTIC,
+        Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
+        Z63_CATEGORY_SYSTEM
     }
 };
 

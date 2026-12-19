@@ -13,6 +13,25 @@ import z63_item51_preimages as preimages  # noqa: E402
 
 
 class Item51Tests(unittest.TestCase):
+    def test_nraw_remaining_time_row_preimage_and_route(self):
+        windows = {name: (address, size, digest)
+                   for name, address, size, digest in preimages.WINDOWS}
+        self.assertEqual(windows["nraw.row_copy"], (
+            0x40D22220, 0x48,
+            "4fce09ec91289d9f42482e6006c4514cc83206a8f965bc1bb4c6bbb9f505c495",
+        ))
+        self.assertEqual(windows["nraw.row_table"], (
+            0x42B723B0, 0x450,
+            "9c268a49ad67c335624fbe073f83e7ec69f3f7f00c97935cb182bde79417b34d",
+        ))
+        sys.path.insert(0, str(ROOT / "host"))
+        from build_z63_card_port import NRAW_FLAGS, NRAW_ROUTES
+        self.assertIn(
+            (0x40D2225C, 0xF9000A68, 0, "fx_z63_nraw_row_store_gate"),
+            NRAW_ROUTES,
+        )
+        self.assertIn("--defsym=fx_z63_r3d_row_epilog=0x40d22260", NRAW_FLAGS)
+
     def test_desqueeze_master_layout_and_preimage_flags(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
@@ -36,6 +55,20 @@ class Item51Tests(unittest.TestCase):
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_desqueeze_routes_are_unique_and_share_af_touch_wrappers(self):
+        sys.path.insert(0, str(ROOT / "host"))
+        from build_z63_card_port import DESQ_TARGETS, desqueeze_routes
+
+        routes = desqueeze_routes()
+        self.assertEqual(len(routes), len(DESQ_TARGETS))
+        self.assertEqual(len({site for site, _before, _link, _target, _checked in routes}),
+                         len(routes))
+        for index in range(4):
+            self.assertEqual(DESQ_TARGETS[f"desq.af.{index}"], "fx_z63_desq_af")
+        for index in range(5):
+            self.assertEqual(DESQ_TARGETS[f"desq.touch.{index}"], "fx_z63_desq_touch")
+        self.assertEqual(DESQ_TARGETS["desq.lit"], "fx_z63_desq_lit")
 
     def test_item51_preimage_audit_and_deferred_boundary(self):
         audit = preimages.audit_ranges()
@@ -86,9 +119,12 @@ class Item51Tests(unittest.TestCase):
                 "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
                 "src/platform/z63_c201/item51.c",
                 "src/platform/z63_c201/item51_runtime.c",
+                "src/platform/z63_c201/lut3d.c",
                 "src/platform/z63_c201/nlog_nr_runtime.c",
                 "src/platform/z63_c201/view_assist_runtime.c",
                 "src/platform/z63_c201/assets/log_preload.c",
+                "src/sha256.c",
+                "src/memory.c",
                 "tests/z63_item51_runtime_fixture.c",
                 "-o", str(binary),
             ]

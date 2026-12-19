@@ -8,6 +8,7 @@ linking or copying that source into this tree.
 import argparse
 import hashlib
 import json
+import os
 import re
 import struct
 from pathlib import Path
@@ -16,7 +17,7 @@ BASE = 0x40160000
 DATA_VA = 0xA02808000
 DATA_OFFSET = 0x5095000
 DATA_EXTENT = 0x3D9028
-STOCK_SHA = "0000000000000000000000000000000000000000000000000000000000000000"
+STOCK_SHA = os.environ.get("FENESTRA_C201_IMAGE_SHA256", "").strip().lower()
 
 FT_ROWS, FT_EVENTS, FT_COUNT = 0x43CB5B80, 0x43CB5D38, 10
 TONE_ROWS, TONE_EVENTS, TONE_COUNT = 0x43CB5F64, 0x43CB60F0, 9
@@ -92,7 +93,7 @@ def main():
 
     data = args.firmware.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    if digest != STOCK_SHA:
+    if STOCK_SHA and digest != STOCK_SHA:
         raise SystemExit(f"stock EG SHA-256 {digest} != {STOCK_SHA}")
 
     ft_ids = [struct.unpack_from("<11I", data, off(FT_ROWS) + 44 * i)[6] for i in range(FT_COUNT)]

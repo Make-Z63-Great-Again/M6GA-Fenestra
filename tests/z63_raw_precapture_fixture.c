@@ -235,6 +235,59 @@ static void test_selection(void) {
     assert(fx_z63_pc_selection(6u, 0u, 4u, NULL) == 0);
 }
 
+static void test_quality_matrix(void) {
+    static const uint32_t compressions[] = {0u, 2u, 3u, 4u};
+    uint32_t shadow[0x3acu / 4u] = {0};
+    reset_frame(1u);
+    for (uint32_t index = 0u; index <= 12u; ++index) {
+        uint32_t type = index < 6u ? 0u : index == 6u ? 1u : 3u;
+        uint32_t tier = index < 6u ? index / 2u : index == 6u ? 2u : 0u;
+        uint32_t star = index < 6u ? 1u - index % 2u : 0u;
+        shadow[0x0cu / 4u] = type;
+        shadow[0x37cu / 4u] = tier;
+        shadow[0x3a8u / 4u] = star;
+        for (uint32_t release = 0u; release <= 7u; ++release) {
+            key_release = release;
+            key_quality = type;
+            for (uint32_t c = 0u; c < sizeof(compressions) / sizeof(compressions[0]); ++c) {
+                uint32_t compression = compressions[c];
+                shadow[0xdcu / 4u] = compression;
+                key_compression = compression;
+                uint32_t mode = 99u;
+                int he_release = (release == 3u || release == 6u) &&
+                    (compression == 3u || compression == 4u);
+                int selected = he_release && (type == 0u || type == 1u);
+                assert(fx_z63_pc_selection(release, type, compression, &mode) == selected);
+                if (selected)
+                    assert(mode == type);
+                uint32_t stock_hsfc =
+                    key_hdr == 1u && key_raw == 0u && (release - 3u) < 4u;
+                for (uint32_t control = 0u; control <= 1u; ++control) {
+                    host_master = (int)control;
+                    host_gate = (int)control;
+                    int combo = control && he_release && type == 0u &&
+                        tier <= 2u && star <= 1u;
+                    assert(fx_z63_pc_combo_enabled(release, shadow) == combo);
+                    uint32_t override_hsfc = control && he_release;
+                    assert(fx_z63_pc_hsfc() == (override_hsfc ? 0u : stock_hsfc));
+                }
+                host_master = 1;
+                host_gate = 1;
+            }
+        }
+    }
+    shadow[0x0cu / 4u] = 0u;
+    shadow[0xdcu / 4u] = 4u;
+    shadow[0x37cu / 4u] = 3u;
+    shadow[0x3a8u / 4u] = 0u;
+    assert(!fx_z63_pc_combo_enabled(6u, shadow));
+    shadow[0x37cu / 4u] = 0u;
+    shadow[0x3a8u / 4u] = 2u;
+    assert(!fx_z63_pc_combo_enabled(6u, shadow));
+    assert(!fx_z63_pc_combo_enabled(6u, NULL));
+    reset_frame(1u);
+}
+
 static void test_hsfc_menu(void) {
     reset_frame(1u);
     key_quality = 3u;
@@ -458,6 +511,7 @@ static void test_combo_and_exit_restore(void) {
 
 int main(void) {
     test_selection();
+    test_quality_matrix();
     test_hsfc_menu();
     test_mark_admission();
     test_keep_restore_and_disable();

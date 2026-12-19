@@ -2,7 +2,7 @@
 
 ## 结论
 
-本批次在 C2.01 原版 `<stock-image.bin>` 上独立反汇编并固定了“润饰 > 像素变化合成”的原生落点、四组像素位移设置键与 `0x040E0009` 完成事件。功能接入 Fenestra 总开关和 `extension_gate`（`camera.photo.pixel_shift`），总开关/功能关闭时直接返回原厂润饰页和原厂模型，不发布自定义行。
+本批次在 C2.01 原版 `<stock-image.bin>` 上独立反汇编并固定了“润饰 > 像素变化合成”的原生落点、四组像素位移设置键与 `0x040E0009` 完成事件。功能接入 Fenestra 总开关和 `extension_gate`：provider 绑定为 `camera.photo.pixel_shift`，门控查询使用 catalog id `pixel_shift_merge`。对应条目保持 `Z63_EXT_FLAG_HIDDEN`，不发布菜单行、不能由菜单启用，总开关/功能关闭时直接返回原厂润饰页和原厂模型。
 
 实现已包含：
 
@@ -10,7 +10,7 @@
 - 4/8/16/32 张组档位切换、NEF 组扫描（最多 32 帧）及逐帧勾选；
 - 直接复用 `nefx_merge_core.h/.c` 的纯 C99、零堆分配、72 KiB 固定工作区流式核心；
 - 固定的 4096 样本分块、4/8/16/32 帧、14/16-bit Bayer/RGB、取消与失败回滚事务；
-- `FNX1` 64 B 头 + 原始小端样本的流式文件 sink：仅写 `_MERGED.NEFX.TMP`，完整提交后重命名为 `_MERGED.NEFX`，失败/取消删除临时文件，拒绝覆盖既有成品，绝不改原片；
+- `FNX1` 64 B 头 + 原始小端样本的流式文件 sink：仅写 `_MERGED.NEFX.TMP`，以 C2.01 `0x301`（write|create|truncate）打开，因此中断遗留的同名临时文件会被截断复用；完整提交后重命名为 `_MERGED.NEFX`，失败/取消删除临时文件，拒绝覆盖既有成品，绝不改原片；
 - 新前像表与 fail-closed 校验：映射区 `flags=0`，超界 `pixel.retouch_registry`（`0x45303170`）标记 `flags=0x3` 由宿主验证，运行时不越界访问。
 
 **边界**：C2.01 原版没有任何 `NEFX` 字符串/UTF-16、扩展名或 NEFX writer（本轮已复核为 0），`FNX1` 是本项目的基础流式容器，不是 Nikon/NX Studio 兼容 `.NEFX`。本轮也没有接入 NEF RAW 解码器，因此设备端菜单的“合成”动作在未安装解码 runner 时明确返回 `FX_CAPABILITY`（“缺少 RAW 解码后端”）；宿主夹具提供原始采样 reader/sink 完成闭环验证。没有伪称机内已能生成可被 NX Studio 打开的 `.NEFX`。
@@ -41,7 +41,7 @@
 
 - `src/platform/z63_c201/nefx_merge_core.h/.c`：逐字节复用已校验的固定工作区合并核心（仅增加 `FX_FREESTANDING` 下的 `fenestra_memory.h` 适配）。
 - `src/platform/z63_c201/pixel_shift.c/.h`：组扫描/勾选/档位/门控/进度/取消/文本与核心调用。
-- `src/platform/z63_c201/pixel_shift_file.c/.h`：`FNX1` 流式临时文件 sink、提交/回滚与卡文件 ABI 绑定。
+- `src/platform/z63_c201/pixel_shift_file.c/.h`：`FNX1` 流式临时文件 sink、`0x301` 临时文件覆盖语义、提交/回滚与卡文件 ABI 绑定。
 - `src/platform/z63_c201/pixel_shift_menu.c/.h`：原生润饰页复制追加、组页与 32 帧勾选页。
 - `src/platform/z63_c201/menu.c`：按 gate 路由润饰页与两个子页；关闭时回退原厂页。
 - `src/platform/z63_c201/fenestra_gate.c` + `core/extension_gate/z63_feature_catalog.c/.h`：`pixel_shift_merge` provider 注册、回滚与 reset。
@@ -49,7 +49,7 @@
 
 ## 已执行验证
 
-- `tests.test_z63_pixel_shift`：通过；覆盖 4/8/16/32 张、14/16-bit、多 span、取消、commit 失败/重命名失败回滚、既有成品不覆盖、组页/32 帧页/润饰行、动态文本。
+- `tests.test_z63_pixel_shift`：通过；覆盖 4/8/16/32 张、14/16-bit、多 span、取消、commit 失败/重命名失败回滚、既有成品不覆盖、残留 `.TMP` 截断复用与清理、catalog id 门控、组页/32 帧页/润饰行、动态文本。
 - `tests.test_z63_c24_preimages`（含原版镜像）：通过；30 个窗口、16 个分支/指令站点、结构断言与 flags=3 边界。
 - `tests/verify_c24_preimages.py --original .../<stock-image.bin>`：`passed=true`，镜像 SHA-256 匹配。
 - `tests.test_z63_fenestra_gate`、`tests.test_z63_services`、`tests.test_z63_item51`、`tests.test_startup_journal`：通过。
@@ -57,7 +57,7 @@
 
 ## 未验证 / 未完成
 
-- 未启动 QEMU，未做真机菜单显示、真实卡目录/写入、NEF 解码、真实像素位移组与成片回放验证。
+- 按主管决定跳过 QEMU，未做真机菜单显示、真实卡目录/写入、NEF 解码、真实像素位移组与成片回放验证。
 - 原厂没有 NEFX writer/扩展名；`FNX1` 不等同于 Nikon `.NEFX`，NX Studio/Nikon 兼容性未验证。
 - 真实拍摄后自动收集该组文件的策略仍需 NEF 标签/解码证据；当前扫描按 `A:\DCIM` 下两层目录收集最多 32 个 `.NEF` 并让用户手工勾选，顺序按路径字典序。
 - `0x040E0009` 完成事件只读核实并固定，未安装自动合成 hook。

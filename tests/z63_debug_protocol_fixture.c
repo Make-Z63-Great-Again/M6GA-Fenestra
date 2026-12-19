@@ -282,6 +282,7 @@ int main(void) {
         fake_fs_stat, fake_fs_read_chunk,
         fake_fs_write_begin, fake_fs_write_chunk, fake_fs_write_commit, fake_fs_write_abort,
         fake_ui_tap, fake_ui_goto, fake_ui_state,
+        0, 0, 0, 0, 0,
     };
     uint8_t req[600], reply[801];
     uint32_t bytes = 0;
@@ -358,7 +359,8 @@ int main(void) {
     state.attached = state.enabled = state.preimage_ok = 1u;
     request(req, FX_Z63_DEBUG_STATUS, 15, 0, 0, 0);
     assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
-    assert(r32(reply + 32 + 4) == 0u && r32(reply + 32 + 8) == 1u);
+    assert(r32(reply + 32 + 4) == 0u && r32(reply + 32 + 8) == 0u);
+    state.write_enabled = 1u;
     request(req, FX_Z63_DEBUG_REMOTE_KEY, 20, FX_Z63_DEBUG_KEY_OK, 0, 0);
     assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
     assert(status_of(reply) == 0 && r32(reply + 16) == 16u && fake.keys == 1u);

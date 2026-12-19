@@ -9,6 +9,16 @@ typedef struct {
     uint32_t site,before,link,reserved;
 } FxPortRoute;
 
+/* log.type 8 code sites + 2 caves; same copy-on-remap rule as route pages. */
+static const uintptr_t k_log_pages[] = {
+    0x410a1000u, /* 0x410A1BE4 tpl */
+    0x410a2000u, /* 0x410A248C tone, 0x410A2BE8 e2be8 */
+    0x410a4000u, /* 0x410A4084 e4084, 0x410A47A0 map */
+    0x41127000u, /* 0x41127250 curve */
+    0x40ce9000u, /* 0x40CE9238 colr_pay, 0x40CE95BC colr_len */
+    0x416f1000u, /* 0x416F1000 log3g10 cave, 0x416F1800 slog3 cave */
+};
+
 enum { FX_VENEER_WORDS = 6u, FX_VENEER_BYTES = 24u };
 
 #ifndef FX_PORT_INSTALL_TEST
@@ -101,6 +111,11 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     uint32_t branches[ROUTE_COUNT];
     size_t mapped = 0u;
     const uintptr_t route_aliases_base = FX_ROUTE_ALIASES_BASE(ctrl_alias);
+
+    for (size_t i = 0u; i < sizeof(k_log_pages)/sizeof(k_log_pages[0]); ++i) {
+        result = fx_card_boot_ensure_ddr_copy(k_log_pages[i], FX_BOOT_PAGE, 1u);
+        if (result != FX_OK) return result;
+    }
 
     /* Batch raw alias mappings and perform ONE TLB invalidation before verifying preimages (P1-03). */
     for (size_t i = 0u; i < ROUTE_COUNT; ++i) {

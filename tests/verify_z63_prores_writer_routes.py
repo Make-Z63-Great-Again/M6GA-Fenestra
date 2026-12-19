@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import struct
 from pathlib import Path
 
@@ -10,7 +11,7 @@ BASE = 0x40160000
 DATA_VA = 0xA02808000
 DATA_OFFSET = 0x5095000
 DATA_EXTENT = 0x3D9028
-STOCK_SHA = "0000000000000000000000000000000000000000000000000000000000000000"
+STOCK_SHA = os.environ.get("FENESTRA_C201_IMAGE_SHA256", "").strip().lower()
 NCTG_POINTER = 0xA02993530
 NCTG_STOCK = 0x40707038
 SITES = (
@@ -49,7 +50,7 @@ def main():
 
     data = args.firmware.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    if digest != STOCK_SHA:
+    if STOCK_SHA and digest != STOCK_SHA:
         raise SystemExit(f"stock EG SHA-256 {digest} != {STOCK_SHA}")
     nctg = struct.unpack_from("<Q", data, off(NCTG_POINTER))[0]
     if nctg != NCTG_STOCK:

@@ -59,6 +59,10 @@ fx_z63_view_assist_curves:
     bl fx_z63_view_assist_matrix_table
     cbz x0, 1f
     str x0, [sp, #0x50]
+    bl fx_z63_view_assist_curve_a_table
+    cbz x0, 2f
+    str x0, [sp, #0x58]
+2:
     bl fx_z63_view_assist_curve_table
     cbz x0, 1f
     str x0, [sp, #0x60]

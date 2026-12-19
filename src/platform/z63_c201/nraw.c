@@ -21,6 +21,14 @@
 #define NRAW_REQUEST_SPAN UINT32_C(0xC0)
 #define NRAW_REQUEST_BUDGET UINT32_C(0x88)
 #define NRAW_REQUEST_FACTOR UINT32_C(0xB8)
+#define NRAW_FILE_TYPE_KEY UINT32_C(0x06000f06)
+#define NRAW_FILE_TYPE UINT32_C(6)
+#define NRAW_ROW_TABLE_VA UINT64_C(0x42b723b0)
+#define NRAW_ROW_BYTES 24u
+#define NRAW_ROW_COUNT 46u
+#define NRAW_ROW_PAIR 23u
+
+extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 
 /* ISO C view of the request copy: the union keeps the buffer 8-byte aligned
  * (stock reads `x8`, `u32`, `u16` and `s0` at their natural offsets) and every
@@ -328,4 +336,79 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     atomic_store_explicit(&n->capped, (uint32_t)(capped != 0), memory_order_release);
     atomic_store_explicit(&n->source_index, index, memory_order_release);
     return result;
+}
+
+static uint32_t nraw_row_word(uint32_t row, uint32_t word_index) {
+#if defined(__aarch64__)
+    const volatile uint32_t *table =
+        (const volatile uint32_t *)(uintptr_t)NRAW_ROW_TABLE_VA;
+    return table[row * (NRAW_ROW_BYTES / 4u) + word_index];
+#else
+    extern uint32_t fx_test_z63_r3d_table_word(uint32_t, uint32_t)
+        __attribute__((weak));
+    return fx_test_z63_r3d_table_word ?
+        fx_test_z63_r3d_table_word(row, word_index) : 0u;
+#endif
+}
+
+static uint64_t nraw_row_qword(uint32_t row, uint32_t index) {
+    return (uint64_t)nraw_row_word(row, index * 2u) |
+           ((uint64_t)nraw_row_word(row, index * 2u + 1u) << 32);
+}
+
+static uint32_t nraw_factor10_for_index(uint32_t index) {
+    switch (index) {
+    case 8u: return 25u;
+    case 2u: return 30u;
+    case 1u: return 20u;
+    case 7u: return 15u;
+    case 0u: return 10u;
+    default: return 0u;
+    }
+}
+
+static uint64_t nraw_scale_row_bps(uint64_t stock_bps, uint64_t high_bps,
+                                   uint64_t norm_bps, uint32_t factor) {
+    if (!stock_bps || !high_bps || !norm_bps || high_bps <= norm_bps || !factor)
+        return stock_bps;
+    int64_t delta = (int64_t)high_bps - (int64_t)norm_bps;
+    int64_t scaled = delta * ((int64_t)factor - 15) / 15;
+    int64_t result = (int64_t)norm_bps + scaled;
+    return result > 0 ? (uint64_t)result : stock_bps;
+}
+
+uint64_t fx_z63_r3d_nraw_row_bps(uint32_t row_index, uint64_t stock_bps) {
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || row_index >= NRAW_ROW_COUNT ||
+        !fx_z63_item51_master(&port->item51) || !nraw_feature_allowed(port))
+        return stock_bps;
+    uint32_t file_type = 0u;
+    if (fx_z63_video_native_get(NRAW_FILE_TYPE_KEY, &file_type) != 1u ||
+        file_type != NRAW_FILE_TYPE)
+        return stock_bps;
+    uint32_t menu_tier = 0u;
+    const int menu = fx_z63_item51_nraw_tier(port, &menu_tier);
+    FxZ63Nraw *n = &port->nraw;
+    const int bound = atomic_load_explicit(&n->bound, memory_order_acquire) != 0u;
+    const uint32_t lease = atomic_load_explicit(&n->tier, memory_order_acquire);
+    if (!menu && (!bound || lease > FX_Z63_NRAW_HIGH)) return stock_bps;
+    uint32_t base = row_index < NRAW_ROW_PAIR ? row_index : row_index - NRAW_ROW_PAIR;
+    uint64_t hdr0 = nraw_row_qword(row_index, 0u);
+    uint64_t high_bps = nraw_row_qword(base, 2u);
+    uint64_t norm_bps = nraw_row_qword(base + NRAW_ROW_PAIR, 2u);
+    uint32_t dims = (uint32_t)(hdr0 & UINT64_C(0xffffffff));
+    if ((dims & 0xffffu) == 0u || (dims >> 16) == 0u) return stock_bps;
+    int capped = 0;
+    uint32_t next;
+    if (menu) {
+        next = fx_z63_nraw_menu_plan(NRAW_TYPE, dims, menu_tier, &capped);
+    } else {
+        uint32_t base_index = row_index < NRAW_ROW_PAIR ? 2u : 7u;
+        next = fx_z63_nraw_plan(NRAW_TYPE, dims, base_index, lease, &capped);
+    }
+    (void)capped;
+    if (next == UINT32_MAX) return stock_bps;
+    uint32_t factor = nraw_factor10_for_index(next);
+    if (!factor) return stock_bps;
+    return nraw_scale_row_bps(stock_bps, high_bps, norm_bps, factor);
 }

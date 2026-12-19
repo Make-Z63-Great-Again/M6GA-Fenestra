@@ -69,6 +69,14 @@ JOURNAL_CALLS = (
     ('write', 0x402e37e0, 108, 'e8e49a316f3abbed4a947956b84e085a1b2e1509a9fbe8dca0484204b8e77d13'),
     ('remove', 0x402e673c, 72, '26cd8246cea1c8210cf8cf032804c52086f088f946a0f5f7e75492cbd3753beb'),
 )
+CARD_FS_CALLS = (
+    ('fx_z63_pixel_card_rename', 0x402e66ec, 80, '86b493d0628fd8bd3ba8d5849828408fd30595d5eda7bf5babc774630032ce56'),
+    ('fx_z63_card_mkdir', 0x402e68cc, 72, 'b448e77f4f4da4a5b3b5ef58d40d87897a81c13fd61fe439fa3538a585778828'),
+    ('fx_z63_card_seek64', 0x402e38bc, 112, '560b6277f021162c9d7e403f5e965a8669b9c0fdc8cd9ad29d4dcb6d33446f78'),
+    ('directory_open', 0x402e695c, 80, 'c90d4e109d475c9a51ae5247599d96fab8a105b448b7a07726df4744ec72722c'),
+    ('directory_next', 0x402e6a0c, 80, '201f324f80a8ab463984db55c5fea5a0c0224070124917fa85a012a39d848d15'),
+    ('directory_close', 0x402e6a5c, 72, 'dc2d6f82e165d89e8ea2c5249058c7ed9fa04b7d1a1e28586d7611ba9d5e511c'),
+)
 RAW_CALLS = (
     ('setting_get', 0x403ffcd0, 4, '46ddad87c3894407756c6f2563431fa6563d5a8dad4e12ec7dce2b0c04c308a8'),
     ('index_get', 0x40505ac0, 268, '057774775ba5745c7c77639e95325be38d120b87e448ed56b824de112557f1c6'),
@@ -134,6 +142,10 @@ RECORD_ROUTES = (
 NRAW_ROUTES = (
     (0x40e678c4, 0x94000112, 1, 'fx_z63_nraw_budget_gate'),
     (0x40e67a4c, 0x940000b0, 1, 'fx_z63_nraw_budget_gate'),
+    (0x40d2225c, 0xf9000a68, 0, 'fx_z63_nraw_row_store_gate'),
+)
+NRAW_FLAGS = (
+    '--defsym=fx_z63_r3d_row_epilog=0x40d22260',
 )
 
 # Card-slot task op-8 arm: the one BL 0x402E6474 every recorded byte goes
@@ -161,6 +173,11 @@ PC_FLAGS = (
     '--defsym=fx_z63_pc_stock_now=0x40c7a5f0',
     '--defsym=fx_z63_pc_stock_fill=0x40e91e44',
 )
+PC_ENTRY_GATES = {
+    'pc.hsfc_entry': ('pc_hsfc', 'fx_z63_pc_hsfc'),
+    'pc.star': ('pc_star', 'fx_z63_pc_star_gate'),
+    'pc.tier': ('pc_tier', 'fx_z63_pc_tier_gate'),
+}
 
 DESQ_TARGETS = {
     'desq.window.view': 'fx_z63_desq_window',
@@ -309,6 +326,12 @@ PRO_RES_FLAGS = (
     '--defsym=fx_z63_prores_stock_fourcc=0x40ce5e04',
     '--defsym=fx_z63_prores_stock_nctg=0x40707038',
 )
+PRORES_ROW_ROUTES = (
+    (0x40d223f0, 0xf9000a68, 0, 'fx_z63_prores_row_store_gate'),
+)
+PRORES_ROW_FLAGS = (
+    '--defsym=fx_z63_prores_row_epilog=0x40d223f4',
+)
 
 
 def video_flags(original):
@@ -455,7 +478,7 @@ def nraw_routes(original):
     routes = []
     for site, before, link, gate in NRAW_ROUTES:
         if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
-            raise ValueError(f'Z6III C2.01 N-RAW budget preimage differs at {site:#x}')
+            raise ValueError(f'Z6III C2.01 N-RAW preimage differs at {site:#x}')
         routes.append((site, before, link, gate, False))
     return routes
 
@@ -472,10 +495,14 @@ def movie_trace_routes(original):
 def desqueeze_routes():
     words = {name: (site, before, link) for name, site, before, _target, link in ITEM51_SITES}
     routes = []
+    seen = set()
     for name, target in DESQ_TARGETS.items():
         site, before, link = words[name]
         if not link:
             raise ValueError(f'{name} is not a BL site')
+        if site in seen:
+            raise ValueError(f'{name} duplicates Desqueeze route {site:#x}')
+        seen.add(site)
         routes.append((site, before, 1, target, False))
     return routes
 
@@ -486,16 +513,20 @@ def raw_precapture_routes(original):
         if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
             raise ValueError(f'Z6III C2.01 RAW pre-capture preimage differs at {site:#x}')
         routes.append((site, before, 1 if link else 0, PC_TARGETS[name], False))
-    name, site, first, resume = PC_ENTRY_SITES[0]
-    if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != first:
-        raise ValueError(f'Z6III C2.01 RAW pre-capture entry differs at {site:#x}')
-    code = [
-        *gate('pc_hsfc', 'fx_z63_pc_hsfc', 'fx_z63_pc_hsfc_original'),
-        '.global fx_z63_pc_hsfc_original', 'fx_z63_pc_hsfc_original:',
-        f'.inst {first:#x}', 'b fx_z63_pc_hsfc_resume',
-        *abs_stub('fx_z63_pc_hsfc_resume', resume),
-    ]
-    routes.append((site, first, 0, 'z63_pc_hsfc_gate', True))
+    code = []
+    for name, site, first, resume in PC_ENTRY_SITES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != first:
+            raise ValueError(f'Z6III C2.01 RAW pre-capture entry differs at {site:#x}')
+        gate_name, target = PC_ENTRY_GATES[name]
+        original_name = f'fx_z63_{gate_name}_original'
+        resume_name = f'fx_z63_{gate_name}_resume'
+        code.extend((
+            *gate(gate_name, target, original_name),
+            f'.global {original_name}', f'{original_name}:',
+            f'.inst {first:#x}', f'b {resume_name}',
+            *abs_stub(resume_name, resume),
+        ))
+        routes.append((site, first, 0, f'z63_{gate_name}_gate', True))
     return code, routes
 
 
@@ -573,6 +604,15 @@ def prores_routes(original):
     return routes
 
 
+def prores_row_routes(original):
+    routes = []
+    for site, before, link, gate in PRORES_ROW_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 ProRes row preimage differs at {site:#x}')
+        routes.append((site, before, link, gate, False))
+    return routes
+
+
 def h265_routes(original):
     routes = []
     for site, target, link, gate in H265_SITES:
@@ -624,6 +664,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     routes.extend(movie_trace_routes(original))
     flags.extend(MOVIE_TRACE_FLAGS)
     routes.extend(nraw_routes(original))
+    flags.extend(NRAW_FLAGS)
     if h265_quality:
         routes.extend(h265_routes(original))
         flags.extend(H265_FLAGS)
@@ -644,6 +685,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     if prores_writer:
         routes.extend(prores_routes(original))
         flags.extend(PRO_RES_FLAGS)
+        routes.extend(prores_row_routes(original))
+        flags.extend(PRORES_ROW_FLAGS)
     routes.insert(0, (site, boot_before, 0, 'z63_port_gate', True))
     route_rows, wrappers = [], []
     for index, (site_address, before, link, target, checked) in enumerate(routes):
@@ -662,6 +705,13 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         if sha(original[addr-BASE:addr-BASE+size]) != digest:
             raise ValueError(f'Z6III C2.01 journal {name} preimage differs')
         journal_flags.append(f'--defsym=fx_z63_journal_native_{name}={addr:#x}')
+    card_fs_flags = []
+    for symbol, addr, size, digest in CARD_FS_CALLS:
+        if sha(original[addr-BASE:addr-BASE+size]) != digest:
+            raise ValueError(f'Z6III C2.01 card fs {symbol} preimage differs')
+        if symbol not in ('fx_z63_directory_open', 'fx_z63_directory_next',
+                          'fx_z63_directory_close'):
+            card_fs_flags.append(f'--defsym={symbol}={addr:#x}')
     raw_flags = []
     for name, addr, size, digest in RAW_CALLS:
         if sha(original[addr-BASE:addr-BASE+size]) != digest:
@@ -685,8 +735,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         '--defsym=fx_z63_photo_ui_focus=0x403c0ffc',
         '--defsym=fx_z63_photo_ui_stock_enter=0x406087a0',
         '--defsym=fx_z63_nraw_stock_budget=0x40e67d0c',
-        '--defsym=fx_z63_pixel_card_rename=0x402e66ec',
-        *task_flags, *journal_flags, *raw_flags, *video_flags(original),
+        *task_flags, *journal_flags, *card_fs_flags, *raw_flags, *video_flags(original),
     )
     stub_code, link_flags = defsym_stubs(abs_flags)
     source.write_text('\n'.join((
@@ -723,7 +772,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/port.c', 'src/platform/z63_c201/menu.c', 'src/platform/z63_c201/catalog.c',
         'src/platform/z63_c201/sdk.c', 'src/platform/z63_c201/video_controls.c',
         'src/ptp.c', 'src/ptp_device_info.c', 'src/native_ptp.c',
-        'src/z63_debug_protocol.c', 'src/platform/z63_c201/ptp.c',
+        'src/z63_debug_protocol.c', 'src/z63_debug_card_fs.c', 'src/platform/z63_c201/ptp.c',
         'src/platform/z63_c201/ptp_trampoline.S', 'src/platform/z63_c201/debug_bridge.c',
         'src/platform/z63_c201/record_session.c', 'src/platform/z63_c201/record_routes.S',
         'src/platform/z63_c201/movie_trace.c', 'src/platform/z63_c201/movie_trace_routes.S',
@@ -735,6 +784,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/wav_shutter.c',
         'src/platform/z63_c201/sound_layout.c',
         'src/platform/z63_c201/item51_runtime.c',
+        'src/platform/z63_c201/lut3d.c',
         'src/platform/z63_c201/nlog_nr_runtime.c', 'src/platform/z63_c201/nlog_nr_routes.S',
         'src/platform/z63_c201/view_assist_runtime.c', 'src/platform/z63_c201/view_assist_routes.S',
         'src/platform/z63_c201/ai_models.c', 'src/platform/z63_c201/ai_menu.c',
@@ -758,6 +808,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/prores_writer.c',
         'src/platform/z63_c201/prores_writer_routes.c',
         'src/platform/z63_c201/prores_writer_routes.S',
+        'src/platform/z63_c201/prores_row_routes.S',
         'src/platform/z63_c201/r3d_ne.c',
         'src/platform/z63_c201/photo_color.c',
         'src/platform/z63_c201/resources.c',
@@ -775,6 +826,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         out, 'port', sources,
         defines=('FX_CARD_PORT_INPUTS=1', 'FX_CARD_PORT_ATTACH=fx_z63_card_port_attach',
                  'FX_Z63_EMBEDDED=1', 'FX_PORT_HAS_PREIMAGE_CHECK=1', *no_alias,
+                 *(('FX_Z63_QEMU_CARD_FS_TEST=1',)
+                   if os.environ.get('FX_Z63_QEMU_CARD_FS_TEST') == '1' else ()),
                  *(('FX_ROUTE_SKIP=' + os.environ['FX_ROUTE_SKIP'],)
                    if os.environ.get('FX_ROUTE_SKIP') else ()),
                  *(('FX_Z63_PRO_RES_WRITER=1',) if prores_writer else ()),
