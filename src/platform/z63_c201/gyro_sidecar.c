@@ -30,6 +30,13 @@ __attribute__((weak)) uint32_t fx_card_boot_close(void *context, int32_t fd)
     (void)context; (void)fd;
     return UINT32_C(0x80000001);
 }
+__attribute__((weak)) FxResult fx_card_boot_code_write(uintptr_t address,
+                                                        const void *bytes,
+                                                        uint32_t length)
+{
+    (void)address; (void)bytes; (void)length;
+    return (FxResult)-1;
+}
 #endif
 
 /* Stock movie state: 0 idle, 1 starting, 2 live, 3 stopping. */
@@ -72,7 +79,14 @@ static uint64_t tick_rate(void)
 
 #define FX_Z63_GYRO_ROUTE_SITE ((uintptr_t)0x41025464u)
 #define FX_Z63_GYRO_ROUTE_STOCK UINT32_C(0x14000009)
-extern uint64_t fx_z63_gyro_evr_gate(uint64_t);
+extern uint64_t fx_z63_gyro_evr_hook(uint64_t);
+
+#if !defined(__aarch64__)
+__attribute__((weak)) uint64_t fx_z63_gyro_evr_gate(uint64_t evr_obj)
+{
+    return fx_z63_gyro_evr_hook(evr_obj);
+}
+#endif
 
 int fx_z63_gyro_route_set(FxZ63PortState *port, int on)
 {
@@ -81,7 +95,7 @@ int fx_z63_gyro_route_set(FxZ63PortState *port, int on)
     if (!!installed == !!on) return 0;
     uint32_t word = FX_Z63_GYRO_ROUTE_STOCK;
     if (on) {
-        intptr_t delta = (intptr_t)(uintptr_t)&fx_z63_gyro_evr_gate - (intptr_t)FX_Z63_GYRO_ROUTE_SITE;
+        intptr_t delta = (intptr_t)(uintptr_t)&fx_z63_gyro_evr_hook - (intptr_t)FX_Z63_GYRO_ROUTE_SITE;
         if ((delta & 3) || delta < -((intptr_t)1 << 27) || delta >= ((intptr_t)1 << 27)) return -1;
         word = UINT32_C(0x14000000) | ((uint32_t)(delta / 4) & UINT32_C(0x03ffffff));
     }

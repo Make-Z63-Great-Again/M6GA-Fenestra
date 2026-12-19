@@ -595,8 +595,7 @@ int fx_z63_fenestra_gate_set_master(FxZ63PortState *port, int on)
 {
     if (!port || !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire))
         return Z63_GATE_ERR_INVALID;
-    if (fx_z63_item51_record_busy() &&
-        z63_fenestra_adapter_feature_allowed(&port->fenestra_adapter, "nraw_opengate"))
+    if (fx_z63_item51_record_busy())
         return Z63_GATE_ERR_STATE;
     int rc = z63_fenestra_adapter_set_master(&port->fenestra_adapter, on);
     sync_port_mirrors(port);
@@ -636,8 +635,7 @@ int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
 {
     if (!port || !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire))
         return Z63_GATE_ERR_INVALID;
-    if (fx_z63_item51_record_busy() &&
-        z63_fenestra_adapter_feature_allowed(&port->fenestra_adapter, "nraw_opengate"))
+    if (fx_z63_item51_record_busy())
         return Z63_GATE_ERR_STATE;
     int rc = z63_fenestra_adapter_restore_factory(&port->fenestra_adapter);
     fx_z63_item51_clear_opengate(port);

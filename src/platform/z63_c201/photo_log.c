@@ -6,6 +6,13 @@
 #include "view_assist_runtime.h"
 
 extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value);
+#if !defined(__aarch64__)
+__attribute__((weak)) uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value)
+{
+    (void)key; (void)value;
+    return 0u;
+}
+#endif
 
 #if defined(__aarch64__)
 /* Stock C2.01 image-pipeline N-Log curve (229 u16, file source 0x52763CC). */

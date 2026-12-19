@@ -7,6 +7,14 @@
 #include "fenestra_memory.h"
 #include "fenestra_worker_pace.h"
 
+#if !defined(__aarch64__)
+__attribute__((weak)) const uint8_t *fx_z63_session_package_digest(const FxZ63ModuleSession *session)
+{
+    (void)session;
+    return 0;
+}
+#endif
+
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
 

@@ -202,10 +202,18 @@ FxResult fx_z63_photo_tone_layout(
     out->rows[0].word[2] = 0xffffu;
     out->events[1] = stock_events[1];
     uint32_t handler_count = 0u;
-    while (handler_count < FX_Z63_PHOTO_HANDLER_EVENTS &&
-           (stock_sdr_handlers[handler_count].event & 0xffffu) != 0x3f2u)
-        ++handler_count;
-    if (handler_count == FX_Z63_PHOTO_HANDLER_EVENTS)
+    uint32_t found_end = 0u;
+    for (uint32_t i = 0u; i < FX_Z63_PHOTO_HANDLER_EVENTS; ++i) {
+        uint32_t event = (uint32_t)stock_sdr_handlers[i].event & 0xffffu;
+        if (event == 0x3f2u) {
+            handler_count = i;
+            found_end = 1u;
+            break;
+        }
+        if (event != 0u)
+            handler_count = i + 1u;
+    }
+    if (!found_end && handler_count == 0u)
         return FX_INTEGRITY;
     memcpy(out->handlers[0], stock_sdr_handlers,
            (handler_count + 1u) * sizeof(out->handlers[0][0]));

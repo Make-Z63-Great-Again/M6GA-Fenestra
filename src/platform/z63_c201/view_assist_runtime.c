@@ -13,6 +13,15 @@ extern const uint16_t fx_z63_log3g10_curve[229];
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 extern uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value);
 
+#if !defined(__aarch64__)
+__attribute__((weak)) int fx_z63_photo_log_context_is_photo(void) { return 0; }
+__attribute__((weak)) int fx_z63_photo_log_effective(const FxZ63PortState *port)
+{
+    (void)port;
+    return 0;
+}
+#endif
+
 #if defined(__aarch64__)
 /* Stock LUT cache state read at 0x402D50B4 and updated at 0x402D5154:
  * IX (byte) 0xA02FA4F9E, CB (byte) 0xA02FA4FA1, variant word 0xA028104D0. */

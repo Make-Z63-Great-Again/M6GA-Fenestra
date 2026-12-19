@@ -13,6 +13,28 @@
 
 extern int fx_card_port_card_mounted(void);
 
+#if !defined(__aarch64__)
+__attribute__((weak)) void fx_z63_timing_begin(void) {}
+__attribute__((weak)) void fx_z63_timing_end(uint32_t slot) { (void)slot; }
+__attribute__((weak)) void fx_z63_timing_set(uint32_t slot, uint32_t ms)
+{
+    (void)slot;
+    (void)ms;
+}
+__attribute__((weak)) void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count)
+{
+    (void)worker_ms;
+    (void)count;
+}
+__attribute__((weak)) void fx_z63_bootdiag_enable(void) {}
+__attribute__((weak)) void fx_z63_bootdiag_write(const char *stage) { (void)stage; }
+__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
+{
+    (void)context;
+    return 0u;
+}
+#endif
+
 extern uint32_t fx_z63_directory_open(const char *, int32_t *);
 extern uint32_t fx_z63_directory_next(int32_t, void *);
 extern uint32_t fx_z63_directory_close(int32_t);

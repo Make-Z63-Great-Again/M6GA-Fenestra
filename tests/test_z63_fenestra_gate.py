@@ -83,6 +83,8 @@ class Z63FenestraGateTests(unittest.TestCase):
             "adapters/fenestra/z63_fenestra_adapter.c",
             "src/platform/z63_c201/fenestra_gate.c",
             "src/platform/z63_c201/gyro_sidecar.c",
+            "src/platform/z63_c201/boot_timing.c",
+            "src/platform/z63_c201/photo_log.c",
             "src/platform/z63_c201/catalog.c",
             "src/platform/z63_c201/item51.c",
             "src/platform/z63_c201/item51_runtime.c",
@@ -185,8 +187,10 @@ class Z63FenestraGateTests(unittest.TestCase):
                           "static const uint16_t *ext_feature_help")
         helps = literals("static const uint16_t help[32u]",
                          "void fx_z63_menu_text")
-        main_help = literals("static const uint16_t main_help[8u]",
-                             "uint32_t hid =")
+        main_help_start = menu.index("static const uint16_t main_help[8u]")
+        main_help_end = menu.index("};", main_help_start) + 2
+        main_help = re.findall(r'MAIN_HELP_TEXT_BASE(?: \+ \d+u)?',
+                               menu[main_help_start:main_help_end])
         self.assertTrue(labels and helps and main_help)
         self.assertTrue(all(len(text) < 16 for text in labels))
         self.assertTrue(all(len(text) < 32 for text in helps + main_help))

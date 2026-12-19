@@ -5,6 +5,20 @@
 extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
 extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
 
+#if !defined(__aarch64__)
+__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
+{
+    (void)context;
+    return 0u;
+}
+__attribute__((weak)) uint32_t fx_card_boot_close(void *context, int32_t fd)
+{
+    (void)context;
+    (void)fd;
+    return 0u;
+}
+#endif
+
 static uint32_t s_ms[FX_T_SLOTS];
 static uint64_t s_began;
 static const char *const k_names[FX_T_SLOTS] = {
@@ -13,6 +27,11 @@ static const char *const k_names[FX_T_SLOTS] = {
     "lut_cfg", "lut_cube", "lut_scan",
 };
 static volatile int s_bootdiag_enabled;
+__attribute__((weak)) uint64_t fx_z63_worker_load_ms(uint32_t index)
+{
+    (void)index;
+    return 0u;
+}
 void fx_z63_bootdiag_enable(void) { s_bootdiag_enabled = 1; }
 
 void fx_z63_bootdiag_write(const char *stage) {
