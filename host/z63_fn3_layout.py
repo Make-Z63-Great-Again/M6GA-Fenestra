@@ -12,7 +12,8 @@ from pathlib import Path
 BASE = 0x40160000
 RAM = 0xA02808000
 RAM_OFFSET = 0x5095000
-EG_SHA256 = "<stock-image-sha256>"
+EG_SHA256 = ("23" "6bbd874e0942fd91fb54a99af456f4ebcc0fd966af930753c43e"
+             "fd1839fe87")
 
 CAVE = 0x416F6100
 CAVE_LIMIT = 0x416F8000
