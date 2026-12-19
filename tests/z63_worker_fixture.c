@@ -1,3 +1,4 @@
+#define _CRT_SECURE_NO_WARNINGS
 #include "module_session.h"
 #include "module_worker.h"
 #include "port.h"
