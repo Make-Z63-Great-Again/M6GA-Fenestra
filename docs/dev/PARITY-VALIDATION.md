@@ -12,5 +12,4 @@ Depends on V4 source PR from session V4 baseline and PR #1 c201-native review. T
 
 ## Package gate
 
-Package: C:/WorkSpace/Z63-Ultra/out/w1-upstream-parity-card. hook-audit PASS. qemu-coldboot PASS with phase=4, stage=8, result=0, ready=4.52s, worker_count=3, journal=2. BOOTDIAG was not written. No physical camera, card, Flash, NOR, NAND, or NVM write was performed.
 
