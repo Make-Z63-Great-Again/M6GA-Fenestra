@@ -888,25 +888,24 @@ int main(void) {
     assert(video_cat_page && video_cat_page != &g_setup_page);
     assert(focus_page && focus_page != &g_setup_page);
     assert(system_page && system_page != &g_setup_page);
-    /* V4 exposes the catalog's visible photo/video rows, including default-off
-     * switches; only N-RAW Open Gate remains hidden in the video category. */
-    assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 8u);
-    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 13u);
+    /* V4 keeps dedicated submenu entries off the category switch pages. */
+    assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 2u);
+    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 11u);
     FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;
     uint32_t og_row = category_row(video_cat, u"N-RAW Open Gate");
     assert(og_row == 0xffffffffu);
     assert(!fx_z63_item51_opengate_available(&state1, 6u));
     assert(((FxNativeDescriptor *)(uintptr_t)focus_page->descriptor)->count == 2u);
-    assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 7u);
-    assert(category_row((FxNativeMenu *)photo_page, u"RAW 画质") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)photo_page, u"像素位移合成") != 0xffffffffu);
+    assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 6u);
+    assert(category_row((FxNativeMenu *)photo_page, u"RAW 画质") == 0xffffffffu);
+    assert(category_row((FxNativeMenu *)photo_page, u"像素位移合成") == 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"高速连拍 RAW") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"照片画幅与格式") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)video_cat_page, u"R3D NE 录制") != 0xffffffffu);
+    assert(category_row((FxNativeMenu *)video_cat_page, u"R3D NE 录制") == 0xffffffffu);
     assert(category_row((FxNativeMenu *)video_cat_page, u"H.265 码率") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)video_cat_page, u"自定义 3D LUT") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)focus_page, u"单点 AF 主体叠加") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)system_page, u"自定义快门声") != 0xffffffffu);
+    assert(category_row((FxNativeMenu *)system_page, u"自定义快门声") == 0xffffffffu);
     assert(category_row((FxNativeMenu *)system_page, u"只读调试桥") != 0xffffffffu);
     {
         FxNativeMenu *sys_menu = (FxNativeMenu *)system_page;
@@ -944,9 +943,9 @@ int main(void) {
         { video_cat_page, u"变形反挤压监看", u"变形镜头时按倍率还原屏幕监看" },
         { video_cat_page, u"自定义 3D LUT", u"用卡上LUT给视频监看或录制套色" },
         { focus_page, u"AI 对焦模型", u"对焦时可切原厂或鸟类AI模型" },
-        { system_page, u"只读调试桥", u"USB/PTP只读查看，写入会被拒绝" },
-        { system_page, u"卡写入 Card write", u"Card writes: default OFF" },
-        { system_page, u"MiSans 中文字体", u"菜单用中文字体显示，关闭恢复原厂" },
+        { system_page, u"只读调试桥", u"USB/PTP调试桥；卡写入单独开关" },
+        { system_page, u"卡写入 Card write", u"仅允许写入卡上FENESTRA目录" },
+        { system_page, u"MiSans 中文字体", u"菜单用MiSans显示，关闭恢复原厂" },
     };
     for (uint32_t i = 0u; i < sizeof(help_rows) / sizeof(help_rows[0]); ++i)
         assert(u16_eq(category_help((FxNativeMenu *)help_rows[i].page,
@@ -960,7 +959,7 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"状态: 已启用 13/30 已存0m"));
+    assert(u16_eq(txt, u"状态: 已启用 13/21 已存0m"));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);

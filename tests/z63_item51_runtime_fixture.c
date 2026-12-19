@@ -433,12 +433,12 @@ static void make_cfg_record(uint8_t *out, const char *name,
     wr32u(out + 8u, strength);
     wr32u(out + 12u, route);
     size_t len = strlen(name);
-    assert(len < FX_Z63_LUT3D_NAME_MAX);
+    assert(len < FX_Z63_LUT3D_CFG_NAME_MAX);
     for (uint32_t _log = 0u; _log < FX_Z63_LOG_COUNT; ++_log)
-        memcpy(out + 20u + _log * FX_Z63_LUT3D_NAME_MAX, name, len + 1u);
+        memcpy(out + 20u + _log * FX_Z63_LUT3D_CFG_NAME_MAX, name, len + 1u);
     uint8_t digest[32];
-    fx_sha256(out + 20u, FX_Z63_LOG_COUNT * FX_Z63_LUT3D_NAME_MAX, digest);
-    const uint32_t digest_off = 20u + FX_Z63_LOG_COUNT * FX_Z63_LUT3D_NAME_MAX;
+    fx_sha256(out + 20u, FX_Z63_LOG_COUNT * FX_Z63_LUT3D_CFG_NAME_MAX, digest);
+    const uint32_t digest_off = 20u + FX_Z63_LOG_COUNT * FX_Z63_LUT3D_CFG_NAME_MAX;
     memcpy(out + digest_off, digest, sizeof(digest));
     wr32u(out + digest_off + (uint32_t)sizeof(digest),
           test_crc32(out, digest_off + (uint32_t)sizeof(digest)));
@@ -1678,15 +1678,19 @@ int main(void)
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     assert(g_cfg_present && g_cfg_len == FX_Z63_LUT3D_CFG_BYTES);
     assert(g_cfg_open_flags == 0x301u);
-    assert(memcmp(g_cfg_buf, "FXLUT2\0\0", 8u) == 0);
+    assert(memcmp(g_cfg_buf, "FXLUT3\0\0", 8u) == 0);
     assert(rd32u(g_cfg_buf + 8u) == FX_Z63_LUT3D_STRENGTH_100);
     assert(rd32u(g_cfg_buf + 12u) == FX_Z63_LUT3D_ROUTE_DUAL);
     assert(strcmp((const char *)(g_cfg_buf + 20u), "film.cube") == 0);
     uint8_t name_digest[32];
     fx_sha256(g_cfg_buf + 20u,
-              FX_Z63_LOG_COUNT * FX_Z63_LUT3D_NAME_MAX, name_digest);
-    assert(memcmp(g_cfg_buf + 116u, name_digest, sizeof(name_digest)) == 0);
-    assert(rd32u(g_cfg_buf + 148u) == test_crc32(g_cfg_buf, 148u));
+              FX_Z63_LOG_COUNT * FX_Z63_LUT3D_CFG_NAME_MAX, name_digest);
+    const uint32_t digest_off =
+        20u + FX_Z63_LOG_COUNT * FX_Z63_LUT3D_CFG_NAME_MAX;
+    assert(memcmp(g_cfg_buf + digest_off, name_digest,
+                  sizeof(name_digest)) == 0);
+    assert(rd32u(g_cfg_buf + digest_off + 32u) ==
+           test_crc32(g_cfg_buf, digest_off + 32u));
     fx_test_z63_va_cache_byte = 0u;
     assert(fx_z63_lut3d_apply_strength(&host_port,
                                        FX_Z63_LUT3D_STRENGTH_75) == 0);
@@ -1697,18 +1701,19 @@ int main(void)
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     assert(rd32u(g_cfg_buf + 8u) == FX_Z63_LUT3D_STRENGTH_75);
     assert(rd32u(g_cfg_buf + 12u) == FX_Z63_LUT3D_ROUTE_MONITOR);
-    assert(rd32u(g_cfg_buf + 148u) == test_crc32(g_cfg_buf, 148u));
+    assert(rd32u(g_cfg_buf + digest_off + 32u) ==
+           test_crc32(g_cfg_buf, digest_off + 32u));
 
-    /* FXLUT2 round-trip carries three Log names and a per-Log passthrough
-     * bitmap in the reserved word, without changing the 152-byte size. */
+    /* FXLUT3 round-trip carries three 64-byte Log names and a per-Log
+     * passthrough bitmap in the reserved word. */
     assert(fx_z63_item51_select_lut3d_for_log(&host_port, FX_Z63_LOG_SLOG3, 1u) == 1);
     assert(fx_z63_item51_select_lut3d_for_log(&host_port, FX_Z63_LOG_LOG3G10, 1u) == 1);
     atomic_store_explicit(&host_port.item51.lut3d_kind_mask, UINT32_C(2),
                           memory_order_release);
     assert(fx_z63_lut3d_config_save(&host_port) == 0);
     assert(strcmp((const char *)(g_cfg_buf + 20u), "film.cube") == 0);
-    assert(strcmp((const char *)(g_cfg_buf + 52u), "my look.cube") == 0);
     assert(strcmp((const char *)(g_cfg_buf + 84u), "my look.cube") == 0);
+    assert(strcmp((const char *)(g_cfg_buf + 148u), "my look.cube") == 0);
     assert(rd32u(g_cfg_buf + 16u) == 2u);
     uint32_t multi_writes = g_cfg_writes;
     memset(&host_port, 0, sizeof(host_port));
@@ -1737,7 +1742,7 @@ int main(void)
            value == FX_Z63_LUT3D_KIND_PASSTHROUGH);
 
     /* Legacy FXLUT1 (88 B) migrates into the currently selected Log slot,
-     * maps legacy route 0 -> MONITOR, and is overwritten as 152 B FXLUT2. */
+     * maps legacy route 0 -> MONITOR, and is overwritten as 248 B FXLUT3. */
     make_cfg_v1_record(g_cfg_buf, "my look.cube", FX_Z63_LUT3D_STRENGTH_75,
                        0u);
     g_cfg_len = FX_Z63_LUT3D_CFG_V1_BYTES;
@@ -1762,12 +1767,13 @@ int main(void)
     assert(g_cfg_writes == legacy_writes + 1u);
     assert(g_cfg_open_flags == 0x301u);
     assert(g_cfg_len == FX_Z63_LUT3D_CFG_BYTES);
-    assert(memcmp(g_cfg_buf, "FXLUT2\0\0", 8u) == 0);
+    assert(memcmp(g_cfg_buf, "FXLUT3\0\0", 8u) == 0);
     assert(rd32u(g_cfg_buf + 12u) == FX_Z63_VA_MODE_MONITOR);
     assert(g_cfg_buf[20] == 0u);
-    assert(strcmp((const char *)(g_cfg_buf + 52u), "my look.cube") == 0);
-    assert(g_cfg_buf[84] == 0u);
-    assert(rd32u(g_cfg_buf + 148u) == test_crc32(g_cfg_buf, 148u));
+    assert(strcmp((const char *)(g_cfg_buf + 84u), "my look.cube") == 0);
+    assert(g_cfg_buf[148] == 0u);
+    assert(rd32u(g_cfg_buf + digest_off + 32u) ==
+           test_crc32(g_cfg_buf, digest_off + 32u));
     assert(fx_z63_lut3d_active());
     value = 0u;
     assert(fx_z63_item51_lut3d_slot(&host_port, &value) == 1 && value == 1u);
@@ -1850,10 +1856,10 @@ int main(void)
             assert(mock_cave[i][j] == 0u);
 
     /* Corrupt CRC: fail closed, restore stock slots, zero both dirty caves,
-     * reset settings, and heal the card file to a valid OFF record. */
+     * and reset settings without overwriting the owner's saved selection. */
     make_cfg_record(g_cfg_buf, "film.cube", FX_Z63_LUT3D_STRENGTH_75,
                     FX_Z63_LUT3D_ROUTE_DUAL);
-    g_cfg_buf[148] ^= 0x01u;
+    g_cfg_buf[digest_off + 32u] ^= 0x01u;
     g_cfg_len = FX_Z63_LUT3D_CFG_BYTES;
     g_cfg_present = 1u;
     memset(&host_port, 0, sizeof(host_port));
@@ -1867,7 +1873,9 @@ int main(void)
     reset_va_cache();
     mock_cave[0][0x10] = 0xAAu;
     mock_cave[1][0x20] = 0x55u;
+    uint32_t writes_before_corrupt = g_cfg_writes;
     assert(fx_z63_lut3d_config_boot(&host_port) == -1);
+    assert(g_cfg_writes == writes_before_corrupt);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     assert(!fx_z63_lut3d_active());
     assert(fx_z63_item51_lut3d_slot(&host_port, &value) == 0);
@@ -1883,9 +1891,10 @@ int main(void)
         for (uint32_t j = 0u; j < MOCK_CAVE_SIZE; j++)
             assert(mock_cave[i][j] == 0u);
     assert(g_cfg_len == FX_Z63_LUT3D_CFG_BYTES);
-    assert(memcmp(g_cfg_buf, "FXLUT2\0\0", 8u) == 0);
-    assert(g_cfg_buf[20] == 0u);
-    assert(rd32u(g_cfg_buf + 148u) == test_crc32(g_cfg_buf, 148u));
+    assert(memcmp(g_cfg_buf, "FXLUT3\0\0", 8u) == 0);
+    assert(strcmp((const char *)(g_cfg_buf + 20u), "film.cube") == 0);
+    assert(rd32u(g_cfg_buf + digest_off + 32u) !=
+           test_crc32(g_cfg_buf, digest_off + 32u));
 
     /* A fixed-size record must not accept trailing bytes. */
     make_cfg_record(g_cfg_buf, "film.cube", FX_Z63_LUT3D_STRENGTH_75,
@@ -1916,8 +1925,9 @@ int main(void)
     /* Filename SHA-256 mismatch with a valid CRC also fails closed. */
     make_cfg_record(g_cfg_buf, "film.cube", FX_Z63_LUT3D_STRENGTH_100,
                     FX_Z63_LUT3D_ROUTE_DUAL);
-    g_cfg_buf[116] ^= 0x80u;
-    wr32u(g_cfg_buf + 148u, test_crc32(g_cfg_buf, 148u));
+    g_cfg_buf[digest_off] ^= 0x80u;
+    wr32u(g_cfg_buf + digest_off + 32u,
+          test_crc32(g_cfg_buf, digest_off + 32u));
     g_cfg_len = FX_Z63_LUT3D_CFG_BYTES;
     g_cfg_present = 1u;
     memset(&host_port, 0, sizeof(host_port));
