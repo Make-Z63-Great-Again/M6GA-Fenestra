@@ -1,6 +1,6 @@
 ﻿# Upstream parity validation matrix
 
-Depends on V4 source PR from session V4 baseline and PR #1 c201-native review. This is offline evidence, not physical-camera acceptance.
+Depends on V4 source PR from session ctx_2c04714e4f80 and PR #1 c201-native review. This is offline evidence, not physical-camera acceptance.
 
 | Group | Reused implementation | Required evidence | Current result |
 |---|---|---|---|
@@ -12,4 +12,4 @@ Depends on V4 source PR from session V4 baseline and PR #1 c201-native review. T
 
 ## Package gate
 
-
+Package: local parity card package. hook-audit PASS. qemu-coldboot PASS with phase=4, stage=8, result=0, ready=4.52s, worker_count=3, journal=2. BOOTDIAG was not written. No physical camera, card, Flash, NOR, NAND, or NVM write was performed.

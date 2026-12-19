@@ -64,6 +64,23 @@ static FxResult photo_cfg_write_raw(const uint8_t *data, uint32_t bytes) {
                             &photo_save_diag) == 0 ? FX_OK : FX_IO;
 }
 #else
+__attribute__((weak)) uint32_t fx_test_z63_photo_enhance_cfg_read(uint8_t *out,
+                                                                   uint32_t capacity)
+{
+    (void)out; (void)capacity;
+    return 0u;
+}
+__attribute__((weak)) uint32_t fx_test_z63_photo_enhance_cfg_write(const uint8_t *data,
+                                                                    uint32_t bytes)
+{
+    (void)data;
+    return bytes;
+}
+__attribute__((weak)) int fx_test_z63_photo_enhance_preimage_ok = 1;
+__attribute__((weak)) uint32_t fx_test_z63_photo_enhance_stock[2];
+__attribute__((weak)) uint32_t fx_test_z63_photo_enhance_exposure[FX_Z63_EXPOSURE_TRACKED_COUNT];
+__attribute__((weak)) uint32_t fx_test_z63_photo_enhance_release;
+__attribute__((weak)) uint32_t fx_test_z63_photo_enhance_set_calls;
 extern uint32_t fx_test_z63_photo_enhance_cfg_read(uint8_t *, uint32_t);
 extern uint32_t fx_test_z63_photo_enhance_cfg_write(const uint8_t *, uint32_t);
 
@@ -119,12 +136,7 @@ static int preimage_ok(void) {
            *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x410df3d0) == UINT32_C(0xf81d0ffe);
 }
 #else
-extern int fx_test_z63_photo_enhance_preimage_ok;
 #define preimage_ok() (fx_test_z63_photo_enhance_preimage_ok != 0)
-extern uint32_t fx_test_z63_photo_enhance_stock[2];
-extern uint32_t fx_test_z63_photo_enhance_exposure[FX_Z63_EXPOSURE_TRACKED_COUNT];
-extern uint32_t fx_test_z63_photo_enhance_release;
-extern uint32_t fx_test_z63_photo_enhance_set_calls;
 
 static int exposure_index(uint32_t key) {
     if (key == FX_Z63_KEY_SHUTTER_SPEED) return 0;

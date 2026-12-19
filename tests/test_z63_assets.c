@@ -820,11 +820,10 @@ static void test_ai_menu(void)
     assert(fx_z63_ai_select_subject(&g_port, FX_Z63_AI_AIRPLANE) == FX_OK);
     m = fx_z63_ai_menu_page(&menu, &g_port, FX_Z63_AI_MODEL_PAGE);
     md = (FxNativeDescriptor *)(uintptr_t)m->descriptor;
-    assert(md->count == 3u);
+    assert(md->count == 2u);
     mrows = (FxNativeRow *)(uintptr_t)md->rows;
     assert(mrows[0].word[0] == FX_Z63_AI_TEXT_STOCK);
     assert(mrows[1].word[0] == FX_Z63_AI_TEXT_OPT);
-    assert(mrows[2].word[0] == FX_Z63_AI_TEXT_BACK);
     mevs = (uintptr_t *)(uintptr_t)md->events;
     uint32_t (*air_opt_cb)(void *) = (uint32_t (*)(void *))
         event_cb((const FxNativeEvent *)(uintptr_t)mevs[1], 0x2b3u, &next);

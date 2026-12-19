@@ -20,7 +20,7 @@
 ## 实施与证据边界
 
 1. 复用 `w1-v4-features` 与组织仓 `fenestra-z6iii` PR #1 的代码，不另写平行实现。
-2. 使用本机受控的 C2.01 原厂镜像做静态前像分析，构建失败即停止。
+2. 以本地配置的 C2.01 原厂固件夹具做 C2.01 静态前像分析，构建失败即停止。
 3. Safe Format 由 `w1-safefmt` 负责，本表只跟踪依赖。
 4. NVM 只允许卡上 A/B CRC-32 虚拟存储，任何必须写机身 Flash/NOR/NAND/NVM 的项标为需主人决定，不实现。
 5. 每组完成后运行 `tools/hook-audit.py` 与 `tools/qemu-coldboot.ps1`，要求 phase=4。
