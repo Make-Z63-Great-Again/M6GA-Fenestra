@@ -153,10 +153,12 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     const FxModuleDirectory io = {&catalog, open_directory, next_directory, close_directory, read_package};
     uint8_t scratch[FX_MODULE_HEADER + 1u];
     /* Native resident packages are target-pinned to this firmware and may
-     * require FX_SDK_NATIVE; EL0 workers are still limited to FX_Z63_SDK_CAPS
-     * when they start. */
+     * require FX_SDK_NATIVE and FX_SDK_SIMD: they run on their own RTOS tasks,
+     * and the C2.01 exception entry saves Q0..Q31, FPCR and FPSR (0x4016901c)
+     * before anything else runs on the core. EL0 workers are still limited to
+     * FX_Z63_SDK_CAPS when they start. */
     FxResult result = fx_modules_discover(&io, fx_z63_sdk_platform()->module_identity,
-                                          FX_Z63_SDK_CAPS | FX_SDK_NATIVE,
+                                          FX_Z63_SDK_CAPS | FX_SDK_NATIVE | FX_SDK_SIMD,
                                           scratch, sizeof(scratch), inventory,
                                           (FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release});
     return catalog.uncertain ? FX_CLOSE : result;
