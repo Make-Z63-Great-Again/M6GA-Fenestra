@@ -515,7 +515,7 @@ static void test_first_boot_and_gate(void)
     assert(h.opened_path[0] == 'A');
     assert(strcmp(h.opened_path, Z63_FENESTRA_FONT_PATH) == 0);
     assert(adapter.gate.count == Z63_FEATURE_CATALOG_COUNT);
-    const uint32_t default_mask = UINT32_C(0x00bec4e0);
+    const uint32_t default_mask = UINT32_C(0x033ec4e0);
     const uint32_t visible_mask = catalog_mask(0) & default_mask;
     assert(adapter.gate.enabled_mask == default_mask);
     assert(adapter.gate.armed_mask == visible_mask);
@@ -665,7 +665,7 @@ static void test_feature_toggle_and_persistence(void)
     struct mock_host h;
     z63_fenestra_host_t host;
     z63_fenestra_adapter_t adapter;
-    const uint32_t all = UINT32_C(0x00bec4e0);
+    const uint32_t all = UINT32_C(0x033ec4e0);
     const uint32_t h265 = UINT32_C(1) << (Z63_FEATURE_H265_QUALITY - 1u);
 
     init_mock(&h, &host);
