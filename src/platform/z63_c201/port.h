@@ -181,6 +181,7 @@ void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 void fx_z63_startup_activate(FxZ63PortState *);
 FxResult fx_z63_startup_after_app_ready(FxZ63PortState *);
+FxResult fx_z63_startup_run_pending(FxZ63PortState *);
 void fx_z63_startup_maintenance(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
 void fx_z63_residents_tick(FxZ63PortState *);

@@ -263,7 +263,11 @@ static void run_settings(void) {
 
 static FxResult attach(void) {
     FxResult result = fx_z63_card_port_attach();
-    if (result == FX_OK) attached = 1;
+    if (result == FX_OK) {
+        attached = 1;
+        if (atomic_load_explicit(&port->activation_pending, memory_order_acquire))
+            result = fx_z63_startup_run_pending(port);
+    }
     return result;
 }
 
@@ -390,9 +394,10 @@ int main(int argc, char **argv) {
     assert(fx_z63_card_port_attach() == FX_OK);
     FxZ63PortState *initial = port;
     assert(initial && status() == FX_Z63_JOURNAL_UNCHECKED && opens == 0u &&
-           reads == 0u && settings_resumes == 0u && menu_calls == 0u && !claimed && !writes);
+           reads == 0u && settings_resumes == 1u && menu_calls == 0u && !claimed && !writes);
     assert(fx_z63_startup_settings_request(port, FX_Z63_SETTINGS_TOGGLE) == FX_STATE);
     event(FX_BOOT_APP_READY);
+    assert(fx_z63_startup_run_pending(port) == FX_OK);
     assert(port == initial && status() == FX_Z63_JOURNAL_ON);
     assert(port->startup.slot == 1u && closes == 2u && reads == 10u);
 
@@ -476,9 +481,10 @@ int main(int argc, char **argv) {
     assert(removes==1u);
 
     reset();
-    assert(fx_z63_card_port_attach()==FX_OK && status()==FX_Z63_JOURNAL_UNCHECKED && settings_resumes==0u);
+    assert(fx_z63_card_port_attach()==FX_OK && status()==FX_Z63_JOURNAL_UNCHECKED && settings_resumes==1u);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
     event(FX_BOOT_APP_READY);
+    assert(fx_z63_startup_run_pending(port)==FX_OK);
     assert(status()==FX_Z63_JOURNAL_OFF && settings_resumes==1u);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
     attached=1;
@@ -561,6 +567,7 @@ int main(int argc, char **argv) {
     assert(fx_z63_card_port_attach()==FX_OK);
     assert(!resident_starts && !atomic_load(&port->resident_count) && !claimed);
     event(FX_BOOT_APP_READY);
+    assert(fx_z63_startup_run_pending(port)==FX_OK);
     assert(resident_starts==1u && atomic_load(&port->resident_count)==1u);
 
     reset();native_catalog=1;resident_check_protect=1;

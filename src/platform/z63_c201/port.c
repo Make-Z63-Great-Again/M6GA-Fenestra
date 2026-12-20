@@ -91,9 +91,11 @@ FxResult fx_z63_card_port_attach(void) {
     fx_z63_prores_writer_probe(state);
 #endif
     fx_z63_timing_end(FX_T_SETTINGS);
+    /* Create the persistent worker after mount; it does no card I/O or
+     * maintenance until APP_READY releases the deferred startup. */
+    fx_z63_startup_settings_start(state);
     if (fx_card_port_app_ready && fx_card_port_app_ready() && !fx_card_port_boot_aborted()) {
-        FxResult ready = fx_z63_startup_after_app_ready(state);
-        if (ready != FX_OK) return ready;
+        (void)fx_z63_startup_after_app_ready(state);
     }
     fx_z63_timing_set(FX_T_ATTACH_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - attach_began));
     return FX_OK;
