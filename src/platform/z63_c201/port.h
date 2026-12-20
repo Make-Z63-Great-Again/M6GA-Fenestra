@@ -137,6 +137,8 @@ typedef struct FxZ63PortState {
     int (*fenestra_allowed_fn)(const z63_fenestra_adapter_t *, const char *);
     _Atomic uint32_t fenestra_gate_enforced;
     _Atomic uint32_t fenestra_booted;
+    /* 0: no saved gate config yet, 1: loaded, 2: corrupt/unreadable. */
+    _Atomic uint32_t fenestra_config_loaded;
     _Atomic uint32_t fenestra_master_on;
     uint64_t fenestra_armed_mask;
     FxZ63NativeExtRow ext_rows[Z63_GATE_MAX_FEATURES];

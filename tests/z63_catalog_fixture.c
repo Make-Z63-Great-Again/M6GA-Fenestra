@@ -3,6 +3,7 @@
 #include "module_stage.h"
 #include "port.h"
 #include "sdk.h"
+#include "z63_feature_catalog.h"
 #include "photo_color.h"
 #include "video_controls.h"
 #include "../src/card_boot_native.h"
@@ -33,9 +34,16 @@ FxResult fx_z63_assets_resource(uint32_t op, const FxServiceRequest *q, FxServic
     return FX_CAPABILITY;
 }
 
+FxResult fx_z63_r3d_ne_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token,
+                                uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
+    (void)op; (void)owner; (void)token; (void)cookie; (void)q; (void)a;
+    return FX_CAPABILITY;
+}
+
 static uint8_t package[65536];
 static uint32_t package_bytes, offset, cursor, opens, closes, dir_closes;
 static int mounted, aborted, conflict, close_error;
+static int module_enabled = 1, unknown_module;
 static uint32_t quality_index = 7u, release_mode, quality_context = 1u, alternate_context;
 static uint32_t quality_writes;
 static int blocked_write, bad_read_preimage, bad_write_preimage, bad_quality_type;
@@ -91,6 +99,11 @@ void fx_z63_video_native_monitor(uint32_t active) {
 int fx_card_port_boot_aborted(void) { return aborted; }
 int fx_card_port_card_mounted(void) { return mounted; }
 FxZ63PortState *fx_z63_port_state(void) { return &port_state; }
+int fx_z63_fenestra_gate_module_eligible(const FxZ63PortState *port, uint32_t id_code) {
+    (void)port;
+    assert(id_code == Z63_FEATURE_COMPOSE);
+    return module_enabled;
+}
 int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
 int fx_z63_raw_preimage(int write) { return !bad_read_preimage && (!write || !bad_write_preimage); }
 uint32_t fx_z63_raw_index_get(void) { return quality_index; }
@@ -123,7 +136,9 @@ uint32_t fx_z63_directory_next(int32_t fd, void *entry) {
     assert(fd == 11);
     if (cursor >= (conflict ? 2u : 1u)) return UINT32_C(0x80000030);
     uint8_t *raw = entry;
-    const char *name = cursor++ ? "Z63ULTRA.OFF" : "Z63ULTRA.WLM";
+    const char *name = cursor ? "COMPOSE.OFF" :
+        (unknown_module ? "UNKNOWN.WLM" : "COMPOSE.WLM");
+    ++cursor;
     memcpy(raw, name, strlen(name) + 1u);
     for (uint32_t i = 0; i < 4u; ++i) raw[0x218u + i] = (uint8_t)(package_bytes >> (8u * i));
     return 0;
@@ -138,7 +153,7 @@ uint32_t fx_z63_directory_close(int32_t fd) {
 int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode) {
     (void)ctx;
     assert(mode == FX_TEXT_READ);
-    if (strcmp(path, "A:\\FENESTRA\\z63ultra.wlm") == 0) {
+    if (strcmp(path, "A:\\FENESTRA\\compose.wlm") == 0) {
         current = package;
         current_size = package_bytes;
     } else {
@@ -458,7 +473,7 @@ static void test_stage(void) {
     close_error=0;
     uint8_t digest[32];
     fx_sha256(package,package_bytes,digest);
-    static const char native[]="A:\\FENESTRA\\z63ultra.wlm",logical[]="FENESTRA/z63ultra.wlm";
+    static const char native[]="A:\\FENESTRA\\compose.wlm",logical[]="FENESTRA/compose.wlm";
     FxZ63ModuleStage stage={0};
     uint32_t old_opens=opens;
     assert(fx_z63_module_stage(&stage,native,"FENESTRA/other.wlm",package_bytes,digest,FX_Z63_SDK_CAPS,
@@ -726,6 +741,13 @@ int main(int argc, char **argv) {
     aborted = 1;
     assert(fx_z63_catalog_scan(&count) == FX_INTERRUPTED && opens == 0u);
     aborted = 0;
+    module_enabled = 0;
+    assert(fx_z63_catalog_scan(&count) == FX_OK && count == 0u && opens == 0u);
+    module_enabled = 1;
+    unknown_module = 1;
+    assert(fx_z63_catalog_scan(&count) == FX_OK && count == 0u && opens == 0u);
+    unknown_module = 0;
+    opens = closes = dir_closes = 0u;
     assert(fx_z63_catalog_scan(&count) == FX_OK && count == 1u);
     /* V4 preflights the extensible header (up to 256 bytes); the worker
      * verifies the full package digest in one pass when loading it. */

@@ -123,6 +123,34 @@ void fx_z63_r3d_ne_record_result(uint32_t result)
         atomic_store_explicit(&port->r3d_last_result, result, memory_order_release);
 }
 
+static int r3d_type_get(uint32_t *type)
+{
+    return type && fx_z63_video_native_get(UINT32_C(0x06000f06), type) == 1u &&
+           *type <= 15u;
+}
+
+static int r3d_restore_selector(FxZ63PortState *port)
+{
+    if (!port) return -1;
+    uint32_t current = 0u;
+    if (!r3d_type_get(&current)) {
+        atomic_store_explicit(&port->r3d_last_result, FX_IO, memory_order_release);
+        return -1;
+    }
+    uint32_t saved = atomic_load_explicit(&port->r3d_saved_type, memory_order_acquire);
+    int have_saved = atomic_load_explicit(&port->r3d_saved_valid, memory_order_acquire) != 0u;
+    if (!have_saved && current != 7u) return 0;
+    if (!have_saved) saved = 6u;
+    uint32_t observed = 0u;
+    if (fx_z63_video_native_set(UINT32_C(0x06000f06), saved) != 1u ||
+        fx_z63_video_native_get(UINT32_C(0x06000f06), &observed) != 1u ||
+        observed != saved) {
+        atomic_store_explicit(&port->r3d_last_result, FX_IO, memory_order_release);
+        return -1;
+    }
+    return 0;
+}
+
 static int r3d_set(FxZ63PortState *port, int enable)
 {
     if (!port) return -1;
@@ -141,10 +169,11 @@ static int r3d_set(FxZ63PortState *port, int enable)
     }
     if (enable && !atomic_load_explicit(&port->r3d_saved_valid, memory_order_acquire)) {
         uint32_t type = 0u;
-        if (fx_z63_video_native_get(UINT32_C(0x06000f06), &type) != 1u || type > 15u) {
+        if (!r3d_type_get(&type)) {
             atomic_store_explicit(&port->r3d_last_result, FX_STATE, memory_order_release);
             return -1;
         }
+        if (type > 6u) type = 6u;
         atomic_store_explicit(&port->r3d_saved_type, type, memory_order_release);
         atomic_store_explicit(&port->r3d_saved_valid, 1u, memory_order_release);
     }
@@ -155,20 +184,11 @@ static int r3d_set(FxZ63PortState *port, int enable)
         atomic_store_explicit(&port->r3d_last_result, FX_OK, memory_order_release);
         return 0;
     }
+    if (!enable && r3d_restore_selector(port) != 0) return -1;
     int rc = fx_z63_r3d_ne_apply(&io, enable);
     int state = fx_z63_r3d_ne_detect(&io);
     atomic_store_explicit(&port->r3d_state, (uint32_t)state, memory_order_release);
     if (rc == 0) {
-        if (!enable && atomic_load_explicit(&port->r3d_saved_valid, memory_order_acquire)) {
-            uint32_t saved = atomic_load_explicit(&port->r3d_saved_type, memory_order_acquire);
-            uint32_t observed = 0u;
-            if (fx_z63_video_native_set(UINT32_C(0x06000f06), saved) != 1u ||
-                fx_z63_video_native_get(UINT32_C(0x06000f06), &observed) != 1u ||
-                observed != saved) {
-                atomic_store_explicit(&port->r3d_last_result, FX_IO, memory_order_release);
-                return -1;
-            }
-        }
         atomic_store_explicit(&port->r3d_written, enable ? 1u : 0u, memory_order_release);
         atomic_store_explicit(&port->r3d_pending, 0u, memory_order_release);
         if (!enable) atomic_store_explicit(&port->r3d_saved_valid, 0u, memory_order_release);
@@ -520,11 +540,16 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
 static int host_state_load(void *ctx, int *out_master_on,
                            uint64_t *out_enabled_mask)
 {
-    (void)ctx;
+    FxZ63PortState *port = (FxZ63PortState *)ctx;
     if (!out_master_on || !out_enabled_mask)
         return Z63_GATE_ERR_INVALID;
-    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
+    if (port)
+        atomic_store_explicit(&port->fenestra_config_loaded, 0u, memory_order_release);
+    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) {
+        if (port)
+            atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
         return Z63_GATE_ERR_STATE;
+    }
     /* A persisted GATE.CFG is authoritative. MODULES.CFG is only a package-era fallback. */
     int32_t gate_probe = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
     if (gate_probe >= 0) (void)fx_card_boot_close(0, gate_probe);
@@ -555,6 +580,8 @@ static int host_state_load(void *ctx, int *out_master_on,
             }
             line = end ? end + 1 : 0;
         }
+        if (port)
+            atomic_store_explicit(&port->fenestra_config_loaded, 1u, memory_order_release);
         *out_master_on = master; *out_enabled_mask = mask; return 1;
     }
     int32_t fd = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
@@ -575,11 +602,19 @@ static int host_state_load(void *ctx, int *out_master_on,
     if (total == sizeof(GateCfgRecord)) {
         GateCfgRecord rec;
         memcpy(&rec, raw, sizeof(rec));
-        if (memcmp(rec.magic, GATE_CFG_MAGIC, sizeof(rec.magic)) != 0)
+        if (memcmp(rec.magic, GATE_CFG_MAGIC, sizeof(rec.magic)) != 0) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
         uint32_t expected_crc = gate_crc32(&rec, offsetof(GateCfgRecord, crc32));
-        if (rec.crc32 != expected_crc)
+        if (rec.crc32 != expected_crc) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
+        if (port)
+            atomic_store_explicit(&port->fenestra_config_loaded, 1u, memory_order_release);
         *out_master_on = rec.master_on != 0u ? 1 : 0;
         *out_enabled_mask = (uint64_t)rec.enabled_mask |
                             ((uint64_t)rec.enabled_mask_high << 32);
@@ -588,11 +623,19 @@ static int host_state_load(void *ctx, int *out_master_on,
     if (total == sizeof(GateCfgRecordV2)) {
         GateCfgRecordV2 rec;
         memcpy(&rec, raw, sizeof(rec));
-        if (memcmp(rec.magic, GATE_CFG_MAGIC_V2, sizeof(rec.magic)) != 0)
+        if (memcmp(rec.magic, GATE_CFG_MAGIC_V2, sizeof(rec.magic)) != 0) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
         uint32_t expected_crc = gate_crc32(&rec, offsetof(GateCfgRecordV2, crc32));
-        if (rec.crc32 != expected_crc)
+        if (rec.crc32 != expected_crc) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
+        if (port)
+            atomic_store_explicit(&port->fenestra_config_loaded, 1u, memory_order_release);
         *out_master_on = rec.master_on != 0u ? 1 : 0;
         *out_enabled_mask = rec.enabled_mask;
         return 1;
@@ -600,16 +643,26 @@ static int host_state_load(void *ctx, int *out_master_on,
     if (total == sizeof(GateCfgRecordV1)) {
         GateCfgRecordV1 rec;
         memcpy(&rec, raw, sizeof(rec));
-        if (memcmp(rec.magic, GATE_CFG_MAGIC_V1, sizeof(rec.magic)) != 0)
+        if (memcmp(rec.magic, GATE_CFG_MAGIC_V1, sizeof(rec.magic)) != 0) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
         uint32_t expected_crc = gate_crc32(&rec, offsetof(GateCfgRecordV1, crc32));
-        if (rec.crc32 != expected_crc)
+        if (rec.crc32 != expected_crc) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
+        if (port)
+            atomic_store_explicit(&port->fenestra_config_loaded, 1u, memory_order_release);
         *out_master_on = rec.master_on != 0u ? 1 : 0;
         /* FXGT1 predates the independently opt-in LUT, Open Gate and card-write bits. */
         *out_enabled_mask = UINT64_C(0x01ffffff);
         return 1;
     }
+    if (port)
+        atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
     return Z63_GATE_ERR_STATE;
 }
 
@@ -752,6 +805,18 @@ int fx_z63_fenestra_gate_r3d_clear(FxZ63PortState *port)
     return r3d_set(port, 0) == 0 ? Z63_GATE_OK : Z63_GATE_ERR_ROLLBACK;
 }
 
+int fx_z63_fenestra_gate_r3d_restore(FxZ63PortState *port)
+{
+    if (!port) return Z63_GATE_ERR_INVALID;
+    if (fx_z63_item51_record_busy()) {
+        atomic_store_explicit(&port->r3d_last_result, FX_BUSY, memory_order_release);
+        return Z63_GATE_ERR_STATE;
+    }
+    if (r3d_restore_selector(port) != 0) return Z63_GATE_ERR_ROLLBACK;
+    atomic_store_explicit(&port->r3d_last_result, FX_OK, memory_order_release);
+    return Z63_GATE_OK;
+}
+
 int fx_z63_fenestra_gate_set_master(FxZ63PortState *port, int on)
 {
     if (!port || !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire))
@@ -794,6 +859,18 @@ int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *port, uint32_t id
     if (!port)
         return 0;
     return z63_fenestra_adapter_feature_enabled(&port->fenestra_adapter, id_code);
+}
+
+int fx_z63_fenestra_gate_module_eligible(const FxZ63PortState *port, uint32_t id_code)
+{
+    if (!port)
+        return 0;
+    uint32_t state = atomic_load_explicit(&port->fenestra_config_loaded, memory_order_acquire);
+    if (state == 2u)
+        return 0;
+    if (state == 0u)
+        return 1;
+    return fx_z63_fenestra_gate_feature_enabled(port, id_code);
 }
 
 int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)

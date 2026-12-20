@@ -154,6 +154,10 @@ _Static_assert(LUT_NEXT_TEXT + 1u <= TEXT_BANK_END,
 
 #include "video_native_menu.h"
 
+enum { R3D_FILE_TEXT = 3669u };
+_Static_assert(R3D_FILE_TEXT > LUT_NEXT_TEXT && R3D_FILE_TEXT < TEXT_BANK_END,
+               "R3D file text ID must use the free tail of the menu text bank");
+
 #define CATEGORY_BUF_CHARS 48u
 
 #define SETUP_ADDRESS UINT64_C(0xa02912e10)
@@ -252,6 +256,7 @@ extern FxNativePage *fx_z63_page_original(uint32_t, uint32_t);
 extern void fx_z63_text_original(int32_t, int32_t, const uint16_t **, uint32_t *);
 extern int fx_z63_font_original(int32_t, int32_t);
 extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
+extern uint32_t fx_z63_video_native_set(uint32_t, uint32_t);
 extern uint64_t fx_z63_navigate_original(uint32_t);
 extern uint64_t fx_z63_bl_stock_row_state(uint64_t, uint32_t, uint32_t);
 extern void *fx_z63_bl_stock_row_value(uint64_t, uint32_t, uint32_t);
@@ -350,6 +355,11 @@ static int video_logs(FxZ63PortState *owner) {
     return fx_z63_fenestra_feature_allowed(owner, "item51.log_type");
 }
 
+static int video_r3d(FxZ63PortState *owner) {
+    return owner && fx_z63_fenestra_feature_allowed(owner, "r3d_ne") &&
+           atomic_load_explicit(&owner->r3d_written, memory_order_acquire) != 0u;
+}
+
 static uint64_t video_mark(FxNativePage *p, uint32_t id, uint32_t on) {
     if (on && VIDEO_FN(0x403bf168u, uint32_t (*)(void))() != 1u)
         VIDEO_FN(0x403c0f8cu, void (*)(FxNativePage *, uint32_t))(p, id);
@@ -391,6 +401,13 @@ static void video_move(FxNativePage **nav) {
 static uint64_t video_file_entry(FxNativePage *p) {
     uint64_t r = VIDEO_FN(0x4058fe68u, uint64_t (*)(FxNativePage *))(p);
     FxZ63Menu *s = menu_state();
+    if (s) {
+        int grades = video_grades(s->owner);
+        int r3d = video_r3d(s->owner);
+        for (unsigned i = 4u; i <= 6u; i++)
+            fx_z63_bl_stock_row_state((uintptr_t)p, i, !grades);
+        fx_z63_bl_stock_row_state((uintptr_t)p, 13u, !r3d);
+    }
     if (s && video_grades(s->owner) && menu_file_type() == 4u) {
         uint32_t grade = s->owner->prores_grade;
         if (grade && grade <= 3u) {
@@ -406,6 +423,15 @@ static uint64_t video_tone_entry(FxNativePage *p) {
     FxZ63Menu *s = menu_state();
     if (!s || p != &s->tones.page) return 0;
     uint32_t parent = video_parent();
+    if (parent == R3D_NE_FILE) {
+        uint64_t r = VIDEO_FN(0x405907dcu, uint64_t (*)(FxNativePage *))(p);
+        for (unsigned i = 1u; i < 13u; i++)
+            fx_z63_bl_stock_row_state((uintptr_t)p, i, 1u);
+        fx_z63_bl_stock_row_state((uintptr_t)p, 0u, 0u);
+        video_mark(p, s->tones.rows[0].word[6], 1u);
+        video_help(p);
+        return r;
+    }
     if (video_grade(parent) < 0 && parent != HV10) {
         uint64_t r = VIDEO_FN(0x405907dcu, uint64_t (*)(FxNativePage *))(p);
         for (unsigned i = 9u; i < 13u; i++) fx_z63_bl_stock_row_state((uintptr_t)p, i, 1u);
@@ -439,6 +465,18 @@ static void video_pick(FxNativePage **nav) {
         !fx_z63_item51_master(&s->owner->item51) ||
         atomic_load(&s->owner->record.requested) || atomic_load(&s->owner->record.bound)) return;
     uint32_t parent = video_parent(), row = fx_native_page_row_index(*nav);
+    if (parent == R3D_NE_FILE) {
+        if (row != 0u || !video_r3d(s->owner) ||
+            fx_z63_item51_record_busy()) return;
+        uint32_t before = 0u, after = 0u;
+        if (fx_z63_video_native_get(0x06000f06u, &before) != 1u) return;
+        if (fx_z63_video_native_set(0x06000f06u, 7u) != 1u ||
+            fx_z63_video_native_get(0x06000f06u, &after) != 1u || after != 7u) {
+            (void)fx_z63_video_native_set(0x06000f06u, before);
+            return;
+        }
+        return;
+    }
     if (video_stock_fallback(parent, row)) {
         VIDEO_FN(0x40590fc0u, void (*)(FxNativePage **))(nav);
         return;
@@ -488,6 +526,13 @@ static uint64_t video_file_refresh(FxNativePage *p) {
     uint64_t r = VIDEO_FN(0x40590218u, uint64_t (*)(FxNativePage *))(p);
     FxZ63Menu *s = menu_state();
     if (!s || !s->owner || p != &s->files.page) return r;
+    {
+        int grades = video_grades(s->owner);
+        int r3d = video_r3d(s->owner);
+        for (unsigned i = 4u; i <= 6u; i++)
+            fx_z63_bl_stock_row_state((uintptr_t)p, i, !grades);
+        fx_z63_bl_stock_row_state((uintptr_t)p, 13u, !r3d);
+    }
     uint32_t log = 0u;
     int log_ok = fx_z63_item51_log_type(s->owner, &log);
     const char *badge = video_tone_badge(video_get(FX_Z63_PRO_RES_TONE_KEY), log_ok, log);
@@ -928,7 +973,6 @@ static int feature_has_category_row(uint32_t id_code)
     case Z63_FEATURE_PHOTO_PRESETS:
     case Z63_FEATURE_RAW_QUALITY:
     case Z63_FEATURE_VIDEO_COLOR_LUT:
-    case Z63_FEATURE_R3D_NE:
     case Z63_FEATURE_PIXEL_SHIFT:
     case Z63_FEATURE_WAV_SHUTTER:
     case Z63_FEATURE_BLACKLEVEL:
@@ -1704,6 +1748,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         const FxNativePage *tn = fx_z63_page_original(2u, VIDEO_TONE);
         if (video_original(ft, 0) && video_original(tn, 1)) {
             video_build(&state->files, ft, (uintptr_t)video_file_entry, 0, PRORES_OPT_TEXT);
+            state->files.rows[13].word[0] = R3D_FILE_TEXT;
             video_build(&state->tones, tn, (uintptr_t)video_tone_entry, (uintptr_t)video_pick, LOG_OPT_TEXT);
             state->files.callbacks[4] = (uintptr_t)video_file_refresh;
             video_bind_moves(&state->files, 0, (uintptr_t)video_move);
@@ -2061,7 +2106,8 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
 #if defined(__aarch64__)
                 if (video_custom_page(page, fx_z63_item51_master(&state->owner->item51),
                                       (int)state->video_ready, (int)state->video_fault,
-                                      video_grades(owner), video_logs(owner)))
+                                      video_grades(owner), video_logs(owner),
+                                      video_r3d(owner)))
                     return page == VIDEO_FILE ? &state->files.page : &state->tones.page;
 #endif
                 if (page == VIDEO_PAGE && state->video_feature_mask != 0u)
@@ -2698,9 +2744,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     if (state && ((id >= (int32_t)FENESTRA_TEXT && id < (int32_t)VIDEO_HELP_END) ||
                   id == (int32_t)CAT_ROW_TEXT_EXTRA ||
                   id == (int32_t)THERMAL_SWITCH_TEXT ||
+                  id == (int32_t)R3D_FILE_TEXT ||
                   (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END))) {
         uint32_t li = language == 9 ? 1u : 0u;
-        if (id == (int32_t)THERMAL_SWITCH_TEXT) {
+        if (id == (int32_t)R3D_FILE_TEXT) {
+            *text = u"R3D NE";
+        } else if (id == (int32_t)THERMAL_SWITCH_TEXT) {
             uint32_t policy = FX_Z63_THERMAL_POLICY_STOCK;
             if (fx_z63_fenestra_gate_feature_enabled(state->owner, Z63_FEATURE_THERMAL_STOP))
                 policy = fx_z63_item51_thermal_policy(state->owner);

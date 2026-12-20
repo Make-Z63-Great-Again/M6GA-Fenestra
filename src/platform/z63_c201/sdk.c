@@ -14,6 +14,7 @@
 #include "h265_quality.h"
 #endif
 #include "resources.h"
+#include "r3d_ne.h"
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -222,9 +223,17 @@ static const struct {
 } readonly_bindings[] = {
     {AI_MODEL, "ai_model_switch"},
     {PREVIEW_FRAME, "false_color"},
-    {R3D_NE, "r3d_ne"},
     {SENSOR_WINDOW, "nraw_tier"},
 };
+
+static FxResult r3d_resource(uint32_t op, FxPlatformOwner *owner,
+                             uint64_t token, uint64_t *cookie,
+                             const FxServiceRequest *q, FxServiceReply *a)
+{
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+    if (!gate_allows("r3d_ne")) return FX_CAPABILITY;
+    return fx_z63_r3d_ne_resource(op, owner, token, cookie, q, a);
+}
 
 static FxResult gyro_resource(uint32_t op, FxZ63PortState *port,
                               const FxServiceRequest *q, FxServiceReply *a)
@@ -333,6 +342,8 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         return readonly_extension(video_color_feature(binding), op);
     if (binding->address == MOTION_GYRO)
         return gyro_resource(op, fx_z63_port_state(), q, a);
+    if (binding->address == R3D_NE)
+        return r3d_resource(op, owner, token, cookie, q, a);
     for (size_t i = 0u; i < sizeof(readonly_bindings) / sizeof(readonly_bindings[0]); ++i) {
         if (binding->address == readonly_bindings[i].address)
             return readonly_extension(readonly_bindings[i].feature, op);

@@ -112,6 +112,11 @@ int fx_z63_fenestra_gate_r3d_clear(struct FxZ63PortState *port)
     (void)port;
     return -1;
 }
+int fx_z63_fenestra_gate_r3d_restore(struct FxZ63PortState *port)
+{
+    (void)port;
+    return -1;
+}
 uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value)
 {
     (void)key;

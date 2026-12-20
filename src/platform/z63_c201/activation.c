@@ -128,12 +128,13 @@ static FxResult wait_for_window(void) {
 }
 
 static FxResult wait_for_entry(FxZ63ModuleWorker *worker) {
-    for(uint32_t i=0u;i<400u;++i) {
+    /* 2000 x 1 ms keeps the 2 s ceiling while cutting the worst polling lag to 1 ms. */
+    for(uint32_t i=0u;i<2000u;++i) {
         if(!fx_z63_port_can_start_workers())return FX_INTERRUPTED;
         uint32_t phase=fx_z63_worker_phase(worker);
         if(phase==FX_Z63_WORKER_FAULT || phase==FX_Z63_WORKER_STOPPED)return FX_IO;
         if(fx_z63_worker_entered(worker))return FX_OK;
-        FxResult r=fx_card_boot_wait_ms(0,5u);
+        FxResult r=fx_card_boot_wait_ms(0,1u);
         if(r!=FX_OK)return r;
     }
     return FX_TIMEOUT;

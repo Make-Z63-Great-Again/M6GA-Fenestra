@@ -104,13 +104,54 @@ python -B host\z63_debug_cli.py logs --all
 python -B host\z63_debug_cli.py menu
 python -B host\z63_debug_cli.py read --address 0xa00000000 --length 256
 python -B host\z63_debug_cli.py trigger --action selftest
+python -B host\z63_debug_cli.py deploy --name debug_bridge.wlm --input build\debug_bridge.wlm --backup
+python -B host\z63_debug_cli.py deploy-batch --pair build\debug_br.wlm build\debug_br.jsn --backup
 python -B host\fenestra_devtools.py doctor --require-write
 python -B host\fenestra_devtools.py read-all --output out\card-read
 ```
 
-`z63_debug_cli.py` never mutates the camera or card. `fenestra_devtools.py`
-supports guarded `A:\FENESTRA\` writes only after the menu toggle; see
-[卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md).
+`z63_debug_cli.py` exposes guarded `A:\FENESTRA\` card operations only over a
+protocol-v2 bridge whose attached, enabled and preimage checks pass. Importing
+the module opens no transport. Flash, NOR, NAND, NVM and firmware writes remain
+unavailable. `fenestra_devtools.py` supports the separate guarded card IO
+workflow; see [卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md).
+
+## Batch card deployment
+
+`deploy` and `deploy-batch` run over USB/PTP without using a card reader and
+never target camera Flash, NAND, NVM or firmware:
+
+- `deploy --name <file> --input <local>` validates the destination before USB
+  open, snapshots an existing file, uploads with SHA-256, reads the whole file
+  back, clears `B_236BBD.FLG`, and dumps then reads `DIAG.TXT`.
+- `deploy-batch --pair <wlm> <jsn>` accepts one or more local pairs. The local
+  manifest may end in `.jsn` or `.json`; the card destination is always
+  `<wlm-stem>.jsn`. Every pair is parsed and checked before USB open:
+  `fenestra.module-manifest/v1` is validated when `schema` is present, and
+  `sha256`, `bytes`, `package_id` and optional `file` must match the WLM. One
+  bad pair rejects the whole batch before any card write.
+- All batch destinations are snapshotted before the first write. Each upload
+  is verified by whole-file readback; failure clears the residual flag only
+  after all uploads succeed. A runtime failure restores prior files and
+  deletes newly created files through `FS_DELETE`, reporting per-file status in
+  `rollback.items` and the aggregate in `rollback.all_restored`.
+- `--retries N` (default 2) restarts a failed transfer from a fresh staged
+  `.TMP` session. `--reconnects N` (default 2) reopens the transport while
+  retaining the original pre-deploy snapshot. Both accept `0..10`.
+- `--backup` keeps the residuals flag backup `B_236BBD.BAK`. Without it, the
+  flag is cleared without a backup.
+
+On physical C2.01 hardware, inspect the returned `diag-read` content and the
+on-card `DIAG.TXT` fields `master=1`, `preimage=1`, `ptp_ready=1`,
+`ptp_enabled=1`, `ptp_route`, `armed_mask`, `logs`, and
+`gate_save=step:rc:bytes`. In `armed_mask`, `id_code` is the bit index: bit 24
+(`0x01000000`) is the debug bridge and bit 31 (`0x80000000`) is card write.
+Host `GATE_SET` rejects ids `>= 24`, so these two switches are enabled only on
+the camera menu. After upload, the numbered debug log lines show the current
+session; a successful deployment only proves the card files and bridge
+session. Module loading and behavior must be checked after the next boot.
+Host mock tests do not establish physical-card rename atomicity or real-camera
+acceptance.
 
 ## Verification boundary
 

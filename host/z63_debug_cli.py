@@ -154,6 +154,66 @@ def validate_card_read_path(name):
     return raw
 
 
+def load_wlm_jsn_pair(wlm_path, jsn_path):
+    """Validate a local WLM + manifest pair before any transport is opened."""
+    wlm_path = Path(wlm_path)
+    jsn_path = Path(jsn_path)
+    wlm_name = wlm_path.name
+    if not wlm_name.lower().endswith(".wlm"):
+        raise ValueError(f"WLM pair source must end with .wlm: {wlm_name!r}")
+    if not jsn_path.name.lower().endswith((".jsn", ".json")):
+        raise ValueError(f"JSN source must end with .jsn or .json: {jsn_path.name!r}")
+    validate_card_name(wlm_name)
+    stem = wlm_name[:-4]
+    jsn_name = f"{stem}.jsn"
+    validate_card_name(jsn_name)
+    if not wlm_path.is_file() or not jsn_path.is_file():
+        raise ValueError("both WLM and JSN sources must be existing files")
+    wlm = wlm_path.read_bytes()
+    jsn = jsn_path.read_bytes()
+    if len(wlm) > FS_MAX_FILE_BYTES or len(jsn) > FS_MAX_FILE_BYTES:
+        raise ValueError("card write payload exceeds 16 MiB limit")
+    try:
+        doc = json.loads(jsn.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"JSN is not valid UTF-8 JSON: {error}") from error
+    if not isinstance(doc, dict):
+        raise ValueError("JSN must be a JSON object")
+    try:
+        if "schema" in doc:
+            from module_manifest import validate_manifest
+            manifest = validate_manifest(doc)
+        else:
+            manifest = doc
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"invalid JSN module manifest: {error}") from error
+    wlm_sha = hashlib.sha256(wlm).hexdigest()
+    sha = manifest.get("sha256")
+    if not isinstance(sha, str) or len(sha) != 64 or \
+            any(ch not in "0123456789abcdefABCDEF" for ch in sha) or \
+            sha.lower() != wlm_sha:
+        raise ValueError("JSN sha256 differs from WLM")
+    size = manifest.get("bytes")
+    if isinstance(size, bool) or not isinstance(size, int) or size != len(wlm):
+        raise ValueError("JSN bytes differs from WLM")
+    package_id = manifest.get("package_id")
+    if not isinstance(package_id, str) or package_id.lower() != stem.lower():
+        raise ValueError("JSN package_id differs from WLM filename stem")
+    file_name = manifest.get("file")
+    if file_name is not None and (
+            not isinstance(file_name, str) or file_name.lower() != wlm_name.lower()):
+        raise ValueError("JSN file differs from WLM filename")
+    return {
+        "wlm_name": wlm_name,
+        "jsn_name": jsn_name,
+        "wlm": wlm,
+        "jsn": jsn,
+        "package_id": package_id,
+        "wlm_sha256": wlm_sha,
+        "jsn_sha256": hashlib.sha256(jsn).hexdigest(),
+    }
+
+
 def parse_ui_page(text):
     key = str(text).strip().lower()
     if key in UI_PAGE_ALIASES:
@@ -886,13 +946,21 @@ class DebugBridgeClient:
         if len(data) != 16:
             raise ValueError("debug fs abort reply length differs")
         sid, max_chunk, active, cleaned = struct.unpack("<4I", data)
+        if sid != session_id or max_chunk or active or cleaned != 1:
+            raise ValueError("debug fs abort readback differs")
         return {"session_id": sid, "active": bool(active), "cleaned": bool(cleaned)}
 
-    def card_write(self, name, payload, *, check_mode=FS_CHECK_CRC32 | FS_CHECK_SHA256):
+    def card_write(self, name, payload, *, check_mode=FS_CHECK_CRC32 | FS_CHECK_SHA256,
+                   retries=0):
         raw_name = validate_card_name(name)
         payload = bytes(payload)
         if len(payload) > FS_MAX_FILE_BYTES:
             raise ValueError("card write payload exceeds 16 MiB limit")
+        if type(check_mode) is not int or not check_mode & FS_CHECK_SHA256 or \
+                check_mode & ~(FS_CHECK_CRC32 | FS_CHECK_SHA256):
+            raise ValueError("card write requires SHA-256 and no unknown check modes")
+        if type(retries) is not int or not 0 <= retries <= 10:
+            raise ValueError("card write retries must be 0..10")
         expected_crc = zlib.crc32(payload) & 0xFFFFFFFF
         expected_sha = hashlib.sha256(payload).digest()
         desc = struct.pack(
@@ -900,46 +968,324 @@ class DebugBridgeClient:
             len(payload), expected_crc, check_mode, len(raw_name), 0,
             expected_sha, raw_name.ljust(FS_MAX_NAME, b"\0"),
         )
-        data, _ = self._request(FS_WRITE_BEGIN, arg1=len(desc), data=desc)
-        if len(data) != 16:
-            raise ValueError("debug fs begin reply length differs")
-        sid, max_chunk, active, _ = struct.unpack("<4I", data)
-        if not active or max_chunk == 0 or max_chunk > FS_CHUNK:
-            raise ValueError("invalid fs write session")
+        last_error = None
+        for attempt in range(retries + 1):
+            sid = None
+            try:
+                data, _ = self._request(FS_WRITE_BEGIN, arg1=len(desc), data=desc)
+                if len(data) != 16:
+                    raise ValueError("debug fs begin reply length differs")
+                sid, max_chunk, active, _ = struct.unpack("<4I", data)
+                if not sid or active != 1 or max_chunk == 0 or max_chunk > FS_CHUNK:
+                    raise ValueError("invalid fs write session")
+                offset = 0
+                while offset < len(payload):
+                    chunk = payload[offset:offset + max_chunk]
+                    resp, _ = self._request(
+                        FS_WRITE_CHUNK, arg0=sid, address=offset, arg1=len(chunk),
+                        data=chunk)
+                    if len(resp) != 16:
+                        raise ValueError("debug fs chunk reply length differs")
+                    r_sid, received_lo, received_hi, progress_crc = struct.unpack("<4I", resp)
+                    new_offset = offset + len(chunk)
+                    if r_sid != sid or received_hi or received_lo != new_offset or \
+                            progress_crc != (zlib.crc32(payload[:new_offset]) & 0xFFFFFFFF):
+                        raise ValueError("debug fs chunk progress differs")
+                    offset += len(chunk)
+                commit, _ = self._request(FS_WRITE_COMMIT, arg0=sid)
+                if len(commit) != 56:
+                    raise ValueError("debug fs commit reply length differs")
+                size, exists, flags, crc, reserved = struct.unpack_from("<QIIII", commit)
+                if size != len(payload) or exists != 1 or flags or reserved or \
+                        crc != expected_crc or commit[24:56] != expected_sha:
+                    try:
+                        self.card_rollback(name)
+                    except Exception:
+                        pass
+                    raise ValueError("debug fs commit readback differs")
+                return {
+                    "name": name,
+                    "path": f"A:\\FENESTRA\\{name}",
+                    "session_id": sid,
+                    "exists": bool(exists),
+                    "size": size,
+                    "crc32": f"0x{crc:08x}",
+                    "sha256": commit[24:56].hex(),
+                    "attempts": attempt + 1,
+                    "retried": attempt > 0,
+                }
+            except OSError:
+                raise
+            except Exception as error:
+                last_error = error
+                if sid is not None:
+                    try:
+                        self.card_abort(sid)
+                    except Exception:
+                        pass
+                if attempt >= retries:
+                    raise
+        raise last_error
+
+    def _card_snapshot(self, names, baseline=None):
+        snapshot = {} if baseline is None else baseline
+        for name in names:
+            validate_card_name(name)
+            if name in snapshot:
+                continue
+            prior = self.card_stat(name)
+            payload = None
+            if prior["exists"]:
+                payload, total = self.card_read(name)
+                if total != prior["size"] or len(payload) != prior["size"] or \
+                        hashlib.sha256(payload).hexdigest() != prior["sha256"]:
+                    raise ValueError(f"existing card file backup readback differs: {name}")
+            snapshot[name] = {
+                "exists": bool(prior["exists"]),
+                "size": prior["size"],
+                "sha256": prior["sha256"],
+                "payload": payload,
+            }
+        return snapshot
+
+    def _card_restore_one(self, name, snapshot, *, retries=0):
+        rollback = {
+            "attempted": False,
+            "restored": False,
+            "previous_existed": bool(snapshot["exists"]),
+        }
         try:
-            offset = 0
-            while offset < len(payload):
-                chunk = payload[offset:offset + max_chunk]
-                resp, _ = self._request(
-                    FS_WRITE_CHUNK, arg0=sid, address=offset, arg1=len(chunk), data=chunk)
-                if len(resp) != 16:
-                    raise ValueError("debug fs chunk reply length differs")
-                offset += len(chunk)
-            commit, _ = self._request(FS_WRITE_COMMIT, arg0=sid)
-        except Exception:
-            try:
-                self.card_abort(sid)
-            except Exception:
-                pass
+            current = self.card_stat(name)
+        except OSError:
             raise
-        if len(commit) != 56:
-            raise ValueError("debug fs commit reply length differs")
-        size, exists, flags, crc, reserved = struct.unpack_from("<QIIII", commit)
-        if reserved or not exists or size != len(payload) or commit[24:56] != expected_sha:
-            try:
-                self.card_rollback(name)
-            except Exception:
-                pass
-            raise ValueError("debug fs commit readback verification failed")
-        return {
+        except Exception:
+            current = None
+        try:
+            if snapshot["exists"]:
+                unchanged = (
+                    current is not None and current["exists"] and
+                    current["size"] == snapshot["size"] and
+                    current["sha256"] == snapshot["sha256"]
+                )
+                if unchanged:
+                    rollback["restored"] = True
+                else:
+                    rollback["attempted"] = True
+                    self.card_write(name, snapshot["payload"], retries=retries)
+                    restored = self.card_stat(name)
+                    data, total = self.card_read(name)
+                    if restored["exists"] and restored["size"] == snapshot["size"] and \
+                            restored["sha256"] == snapshot["sha256"] and \
+                            total == snapshot["size"] and data == snapshot["payload"]:
+                        rollback["restored"] = True
+                    else:
+                        rollback["error"] = "rollback readback differs"
+            elif current is not None and not current["exists"]:
+                rollback["restored"] = True
+            else:
+                rollback["attempted"] = True
+                self.card_delete(name)
+                after = self.card_stat(name)
+                if not after["exists"]:
+                    rollback["restored"] = True
+                else:
+                    rollback["error"] = "rollback delete readback differs"
+        except OSError:
+            raise
+        except Exception as error:
+            rollback["error"] = f"{type(error).__name__}: {error}"
+        return rollback
+
+    def card_deploy(self, name, payload, *, backup_flag=False, retries=0, baseline=None):
+        """Upload one file, read it back, clear the residual flag, and dump DIAG.TXT."""
+        validate_card_name(name)
+        if type(retries) is not int or not 0 <= retries <= 10:
+            raise ValueError("card deploy retries must be 0..10")
+        payload = bytes(payload)
+        if len(payload) > FS_MAX_FILE_BYTES:
+            raise ValueError("card write payload exceeds 16 MiB limit")
+        expected_crc = f"0x{(zlib.crc32(payload) & 0xFFFFFFFF):08x}"
+        expected_sha = hashlib.sha256(payload).hexdigest()
+        report = {
+            "deploy": "z63-c201-card-deploy/v1",
+            "ok": False,
             "name": name,
             "path": f"A:\\FENESTRA\\{name}",
-            "session_id": sid,
-            "exists": bool(exists),
-            "size": size,
-            "crc32": f"0x{crc:08x}",
-            "sha256": commit[24:56].hex(),
+            "steps": [],
+            "rollback": {
+                "attempted": False,
+                "restored": False,
+                "previous_existed": False,
+            },
         }
+
+        snapshot = self._card_snapshot([name], baseline)[name]
+        if snapshot["exists"]:
+            report["previous"] = {
+                "size": snapshot["size"],
+                "sha256": snapshot["sha256"],
+            }
+        report["rollback"]["previous_existed"] = bool(snapshot["exists"])
+
+        def record(step_name, action):
+            try:
+                detail = action()
+            except Exception as error:
+                report["steps"].append({
+                    "name": step_name,
+                    "passed": False,
+                    "error": {"type": type(error).__name__, "message": str(error)},
+                })
+                raise
+            report["steps"].append({"name": step_name, "passed": True, "detail": detail})
+            return detail
+
+        def readback():
+            stat = self.card_stat(name)
+            data, total = self.card_read(name)
+            if not stat["exists"] or stat["size"] != len(payload) or \
+                    stat["crc32"] != expected_crc or stat["sha256"] != expected_sha or \
+                    total != len(payload) or data != payload:
+                raise ValueError("card readback content or digest differs")
+            return {
+                "name": name,
+                "path": report["path"],
+                "size": len(data),
+                "crc32": expected_crc,
+                "sha256": expected_sha,
+                "verified": True,
+            }
+
+        try:
+            record("upload", lambda: self.card_write(name, payload, retries=retries))
+            record("readback", readback)
+            record("flag-clear", lambda: self.flag_clear(backup=backup_flag))
+            record("diag-read", lambda: self.diag_read(dump=True))
+            report["ok"] = True
+            return report
+        except OSError:
+            raise
+        except Exception as error:
+            report["error"] = {"type": type(error).__name__, "message": str(error)}
+            report["rollback"] = self._card_restore_one(
+                name, snapshot, retries=retries)
+            return report
+
+    def card_deploy_batch(self, pairs, *, backup_flag=False, retries=0, baseline=None):
+        """Snapshot WLM/JSN pairs, upload with readback, then roll back as a group."""
+        if not pairs:
+            raise ValueError("batch deploy requires at least one WLM/JSN pair")
+        if type(retries) is not int or not 0 <= retries <= 10:
+            raise ValueError("batch deploy retries must be 0..10")
+        uploads = []
+        pair_report = []
+        seen = set()
+        for pair in pairs:
+            wlm_name = pair["wlm_name"]
+            jsn_name = pair["jsn_name"]
+            wlm = bytes(pair["wlm"])
+            jsn = bytes(pair["jsn"])
+            folded = {wlm_name.casefold(), jsn_name.casefold()}
+            if len(folded) != 2 or seen & folded:
+                raise ValueError("duplicate card filename in batch deploy")
+            seen.update(folded)
+            validate_card_name(wlm_name)
+            validate_card_name(jsn_name)
+            if len(wlm) > FS_MAX_FILE_BYTES or len(jsn) > FS_MAX_FILE_BYTES:
+                raise ValueError("card write payload exceeds 16 MiB limit")
+            uploads.extend(((wlm_name, wlm, "wlm"), (jsn_name, jsn, "jsn")))
+            pair_report.append({
+                "package_id": pair["package_id"],
+                "wlm": wlm_name,
+                "jsn": jsn_name,
+                "wlm_sha256": pair["wlm_sha256"],
+                "jsn_sha256": pair["jsn_sha256"],
+            })
+
+        report = {
+            "deploy": "z63-c201-card-deploy-batch/v1",
+            "ok": False,
+            "pairs": pair_report,
+            "steps": [],
+            "rollback": {
+                "attempted": False,
+                "restored": False,
+                "all_restored": False,
+                "items": {},
+            },
+        }
+
+        def record(step_name, action):
+            try:
+                detail = action()
+            except Exception as error:
+                report["steps"].append({
+                    "name": step_name,
+                    "passed": False,
+                    "error": {"type": type(error).__name__, "message": str(error)},
+                })
+                raise
+            report["steps"].append({"name": step_name, "passed": True, "detail": detail})
+            return detail
+
+        try:
+            snapshots = self._card_snapshot(
+                [name for name, _, _ in uploads], baseline)
+        except OSError:
+            raise
+        except Exception as error:
+            report["error"] = {"type": type(error).__name__, "message": str(error)}
+            report["steps"].append({
+                "name": "preflight",
+                "passed": False,
+                "error": {"type": type(error).__name__, "message": str(error)},
+            })
+            return report
+
+        report["rollback"]["previous_existed"] = sorted(
+            name for name in snapshots if snapshots[name]["exists"])
+
+        def upload_one(name, payload, kind, expected_sha, expected_crc):
+            result = self.card_write(name, payload, retries=retries)
+            stat = self.card_stat(name)
+            data, total = self.card_read(name)
+            if not stat["exists"] or stat["size"] != len(payload) or \
+                    stat["crc32"] != expected_crc or stat["sha256"] != expected_sha or \
+                    total != len(payload) or data != payload:
+                raise ValueError(f"card readback differs: {name}")
+            result["kind"] = kind
+            result["verified"] = True
+            result["readback_sha256"] = expected_sha
+            return result
+
+        try:
+            for name, payload, kind in uploads:
+                expected_sha = hashlib.sha256(payload).hexdigest()
+                expected_crc = f"0x{(zlib.crc32(payload) & 0xFFFFFFFF):08x}"
+                record(
+                    f"upload-readback:{name}",
+                    lambda name=name, payload=payload, kind=kind, \
+                        expected_sha=expected_sha, expected_crc=expected_crc:
+                    upload_one(name, payload, kind, expected_sha, expected_crc),
+                )
+            record("flag-clear", lambda: self.flag_clear(backup=backup_flag))
+            record("diag-read", lambda: self.diag_read(dump=True))
+            report["ok"] = True
+            return report
+        except OSError:
+            raise
+        except Exception as error:
+            report["error"] = {"type": type(error).__name__, "message": str(error)}
+            rollback = report["rollback"]
+            for name in reversed([name for name, _, _ in uploads]):
+                item = self._card_restore_one(name, snapshots[name], retries=retries)
+                rollback["items"][name] = item
+                if item["attempted"]:
+                    rollback["attempted"] = True
+            rollback["all_restored"] = all(
+                item["restored"] for item in rollback["items"].values())
+            rollback["restored"] = rollback["all_restored"]
+            return report
 
     def ui_key(self, code):
         return self.key(code)
@@ -1023,6 +1369,96 @@ def _open_transport(args):
     )
 
 
+def _print_upload_error(args, error, reconnects_used):
+    summary = {
+        "command": args.command,
+        "ok": False,
+        "read_only": False,
+        "protocol": None,
+        "command_is_read_only": False,
+        "flash_write": False,
+        "nvm_write": False,
+        "firmware_write": False,
+        "arbitrary_memory_write": False,
+        "transport_reconnects": reconnects_used,
+        "error": {"type": type(error).__name__, "message": str(error)},
+    }
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    return 2
+
+
+def _run_upload_command(args):
+    try:
+        payload = None
+        batch_items = None
+        if args.command in ("card-put", "deploy"):
+            validate_card_name(args.name)
+            payload = args.input_path.read_bytes()
+            if len(payload) > FS_MAX_FILE_BYTES:
+                raise ValueError("card write payload exceeds 16 MiB limit")
+        else:
+            batch_items = []
+            seen_names = set()
+            for wlm_path, jsn_path in args.pair:
+                item = load_wlm_jsn_pair(wlm_path, jsn_path)
+                folded = {item["wlm_name"].casefold(), item["jsn_name"].casefold()}
+                if len(folded) != 2 or seen_names & folded:
+                    raise ValueError("duplicate card filename in batch deploy")
+                seen_names.update(folded)
+                batch_items.append(item)
+    except Exception as error:
+        return _print_upload_error(args, error, 0)
+
+    baseline = {}
+    reconnects_used = 0
+    for attempt in range(args.reconnects + 1):
+        try:
+            with _open_transport(args) as transport:
+                client = Client(transport, timeout=min(30.0, max(3.0, args.timeout)))
+                bridge = DebugBridgeClient(client)
+                hello = bridge.hello()
+                if args.command == "card-put":
+                    result = bridge.card_write(
+                        args.name, payload, retries=args.retries)
+                elif args.command == "deploy":
+                    result = bridge.card_deploy(
+                        args.name, payload, backup_flag=args.backup,
+                        retries=args.retries, baseline=baseline)
+                else:
+                    result = bridge.card_deploy_batch(
+                        batch_items, backup_flag=args.backup,
+                        retries=args.retries, baseline=baseline)
+                summary = {
+                    "command": args.command,
+                    "ok": (bool(result.get("ok", True))
+                           if args.command in ("deploy", "deploy-batch") else True),
+                    "read_only": bridge.protocol_version == PROTOCOL_VERSION_V1,
+                    "protocol": bridge.protocol_version,
+                    "command_is_read_only": False,
+                    "flash_write": False,
+                    "nvm_write": False,
+                    "firmware_write": False,
+                    "arbitrary_memory_write": False,
+                    "firmware": hello.get("firmware"),
+                    "payload_limit": hello.get("payload_limit"),
+                    "transport_reconnects": reconnects_used,
+                    "result": result,
+                }
+                if hello.get("model"):
+                    summary["model"] = hello["model"]
+                print(json.dumps(summary, indent=2, ensure_ascii=False))
+                if args.command in ("deploy", "deploy-batch") and not summary["ok"]:
+                    return 2
+                return 0
+        except OSError as error:
+            if attempt >= args.reconnects:
+                return _print_upload_error(args, error, reconnects_used)
+            reconnects_used += 1
+            time.sleep(min(0.1 * (attempt + 1), 0.5))
+        except Exception as error:
+            return _print_upload_error(args, error, reconnects_used)
+
+
 READ_ONLY_COMMANDS = {
     "status", "registers", "read", "modules", "logs", "menu",
     "gate-get", "card-stat", "card-get", "ui-state",
@@ -1037,7 +1473,8 @@ def main(argv=None):
         "key", "toggle", "run-test", "config-get", "config-set",
         "probe-read", "probe-write",
         "gate-get", "gate-set", "diag-read", "flag-clear",
-        "card-stat", "card-get", "card-put", "card-list", "card-delete",
+        "card-stat", "card-get", "card-put", "deploy", "deploy-batch",
+        "card-list", "card-delete",
         "card-backups", "card-rollback", "card-audit",
         "ui-key", "ui-tap", "ui-goto", "ui-state"))
     parser.add_argument("--address", type=lambda value: int(value, 0))
@@ -1065,10 +1502,18 @@ def main(argv=None):
     parser.add_argument("--dump", action="store_true",
                         help="diag-read: trigger DIAG.TXT export before reading")
     parser.add_argument("--backup", action="store_true",
-                        help="flag-clear: back up B_236BBD.FLG to .BAK before delete")
-    parser.add_argument("--name", help="card-stat/card-get/card-put: filename inside A:\\FENESTRA\\")
+                        help="flag-clear/deploy/deploy-batch: back up B_236BBD.FLG to .BAK")
+    parser.add_argument("--name",
+                        help="card command: filename inside A:\\FENESTRA\\")
     parser.add_argument("--input", dest="input_path", type=Path,
-                        help="card-put: local source file path")
+                        help="card-put/deploy: local source file path")
+    parser.add_argument("--pair", nargs=2, action="append", type=Path,
+                        metavar=("WLM", "JSN"),
+                        help="deploy-batch: local WLM and matching JSN manifest pair")
+    parser.add_argument("--retries", type=int, default=None,
+                        help="card-put/deploy/deploy-batch: idempotent transfer retries")
+    parser.add_argument("--reconnects", type=int, default=None,
+                        help="card-put/deploy/deploy-batch: transport reconnect retries")
     parser.add_argument("--x", type=int, help="ui-tap: normalized X (0..10000)")
     parser.add_argument("--y", type=int, help="ui-tap: normalized Y (0..10000)")
     parser.add_argument("--tap-action", choices=sorted(UI_ACTIONS), default="tap",
@@ -1130,10 +1575,38 @@ def main(argv=None):
             parser.error("--state is only valid with toggle/gate-set")
     elif args.module is not None or args.state is not None:
         parser.error("--module/--state are only valid with toggle/gate-set")
-    if args.command in ("card-stat", "card-get", "card-put") and not args.name:
+    if args.command in ("card-stat", "card-get", "card-put", "deploy") and not args.name:
         parser.error(f"{args.command} requires --name")
-    if args.command == "card-put" and (args.input_path is None or not args.input_path.is_file()):
-        parser.error("card-put requires an existing --input file")
+    if args.command in ("card-put", "deploy") and (
+            args.input_path is None or not args.input_path.is_file()):
+        parser.error(f"{args.command} requires an existing --input file")
+    if args.command not in ("card-put", "deploy") and args.input_path is not None:
+        parser.error("--input is only valid with card-put or deploy")
+    if args.command == "deploy-batch":
+        if not args.pair:
+            parser.error("deploy-batch requires at least one --pair WLM JSN")
+        for wlm_path, jsn_path in args.pair:
+            if not wlm_path.is_file() or not jsn_path.is_file():
+                parser.error("deploy-batch --pair requires existing WLM and JSN files")
+    elif args.pair is not None:
+        parser.error("--pair is only valid with deploy-batch")
+    if args.name is not None and args.command not in (
+            "card-stat", "card-get", "card-put", "deploy",
+            "card-list", "card-delete", "card-backups", "card-rollback"):
+        parser.error("--name is not valid with this command")
+    if args.backup and args.command not in ("flag-clear", "deploy", "deploy-batch"):
+        parser.error("--backup is only valid with flag-clear/deploy/deploy-batch")
+    upload_commands = ("card-put", "deploy", "deploy-batch")
+    if args.command not in upload_commands:
+        if args.retries is not None:
+            parser.error("--retries is only valid with card-put/deploy/deploy-batch")
+        if args.reconnects is not None:
+            parser.error("--reconnects is only valid with card-put/deploy/deploy-batch")
+    else:
+        args.retries = 2 if args.retries is None else args.retries
+        args.reconnects = 2 if args.reconnects is None else args.reconnects
+        if not 0 <= args.retries <= 10 or not 0 <= args.reconnects <= 10:
+            parser.error("--retries/--reconnects must be 0..10")
     if args.command == "ui-tap" and (args.x is None or args.y is None):
         parser.error("ui-tap requires --x and --y")
     if args.command == "ui-goto" and not args.page:
@@ -1167,6 +1640,9 @@ def main(argv=None):
         probe_data = b""
     if not 0 < args.timeout <= 300:
         parser.error("--timeout must be 0..300 seconds")
+
+    if args.command in upload_commands:
+        return _run_upload_command(args)
 
     with _open_transport(args) as transport:
         client = Client(transport, timeout=min(30.0, max(3.0, args.timeout)))
@@ -1246,9 +1722,6 @@ def main(argv=None):
                 result["output"] = str(args.output.resolve())
             else:
                 result["hex"] = data.hex()
-        elif args.command == "card-put":
-            payload = args.input_path.read_bytes()
-            result = bridge.card_write(args.name, payload)
         elif args.command == "card-list":
             result = bridge.card_list(args.name or "")
         elif args.command == "card-delete":
