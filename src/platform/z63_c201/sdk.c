@@ -153,7 +153,13 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        RECORD_SESSION = 6u, NRAW_TIER = 7u, ASSETS = 8u, H265_QUALITY = 9u,
        DEBUG_BRIDGE = 10u, DISPLAY_SCENE = 11u, AI_MODEL = 12u,
        PREVIEW_FRAME = 13u, MOTION_GYRO = 14u, R3D_NE = 15u,
-       SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u };
+       SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, NOR_DEVICE = 18u, NOR_REDIRECT = 19u };
+extern FxResult fx_z63_nor_resource(void *, uint32_t, const FxNamedBinding *,
+    FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *)
+    __attribute__((weak));
+extern FxResult fx_z63_nor_redirect_resource(void *, uint32_t, const FxNamedBinding *,
+    FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *)
+    __attribute__((weak));
 extern FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *) __attribute__((weak));
@@ -392,10 +398,20 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_DEBUG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_DEBUG_BINDING_VERSION, .capabilities = FX_SDK_BINDING,
      .address = DEBUG_BRIDGE},
+    {.name = "camera.nor", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
+     .flags = FX_BIND_PROVIDER, .capabilities = FX_SDK_BINDING, .address = NOR_DEVICE},
+    {.name = "camera.nor.redirect", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
+     .flags = FX_BIND_PROVIDER, .capabilities = FX_SDK_BINDING, .address = NOR_REDIRECT},
 };
 
 static FxResult sdk_resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,
                              uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
+    if (binding->address == NOR_REDIRECT)
+        return fx_z63_nor_redirect_resource
+            ? fx_z63_nor_redirect_resource(context, op, binding, owner, token, cookie, q, a) : FX_CAPABILITY;
+    if (binding->address == NOR_DEVICE)
+        return fx_z63_nor_resource
+            ? fx_z63_nor_resource(context, op, binding, owner, token, cookie, q, a) : FX_CAPABILITY;
     if (binding->address != RAW_QUALITY) return resource(context, op, binding, owner, token, cookie, q, a);
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
     if (!gate_allows("raw_quality")) return FX_CAPABILITY;

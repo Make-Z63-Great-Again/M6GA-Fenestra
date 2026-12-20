@@ -8,13 +8,24 @@ import struct
 
 BASE = 0x40160000
 PROFILES = {
+    'z63-c201': dict(synchronous=True,
+                     getter=0x40d71858, getter2=0x40d7186c, getter2_check=0x40d750ac,
+                     getter2_rom=0x40d72fa4, inner=0x40d72f7c, descriptor=0x40d7782c,
+                     describe=0x40d717dc, describe_inner=0x40d72868,
+                     group=0x40d77810, bank_select=0x40d76144, limit=0x63, table=0xa0292da40,
+                     mapper=0x40cb8098,
+                     latched=[
+                         (0x1f, 0x40d7b680, None, False, None, None, 0xa0362d8a8),
+                         (0x24, 0x40d7b704, None, False, None, None, 0xa0362d878),
+                         (0x23, 0x40d7b808, None, False, None, None, 0xa0362d888),
+                         (0x27, 0x40d7b888, None, False, None, None, 0xa0362d898),
+                     ]),
     'z63-c202': dict(synchronous=True,
                      getter=0x40d71858, getter2=0x40d7186c, getter2_check=0x40d750ac,
                      getter2_rom=0x40d72fa4, inner=0x40d72f7c, descriptor=0x40d7782c,
                      describe=0x40d717dc, describe_inner=0x40d72868,
                      group=0x40d77810, bank_select=0x40d76144, limit=0x63, table=0xa0292da40,
-                     copy=0x40cb8098, copy_submit=0x40cb8098, copy_xlate=0x40cb8098,
-                     copy_wait=0x40cb8098, copy_event_wait=0x40cb8098,
+                     mapper=0x40cb8098,
                      latched=[
                          (0x1f, 0x40d7b680, None, False, None, None, 0xa0362d8a8),
                          (0x24, 0x40d7b704, None, False, None, None, 0xa0362d878),
@@ -277,10 +288,10 @@ def verify_nor_resource_z63(target, data):
     branch(helper+0x30, desc, True)
     branch(helper+0x4c, p['group'], True)
     branch(helper+0xa4, p['bank_select'], True)
-    # Z6III reads resources synchronously: the 'copy' gate anchors on the common
-    # register-window wrapper instead of an async DMA submit chain.
-    copy = p['copy']
-    exact(copy, 0xa9bd5ffe)
+    # C2.01 has a synchronous cache mapper, not the upstream async DMA
+    # copy_submit ABI. Pin its entry separately and never expose it as copy_submit.
+    mapper = p['mapper']
+    exact(mapper, 0xa9bd5ffe)
     callers = []
     code_end = struct.unpack_from('<Q', data, 0x8148)[0]
     if not getter-BASE < code_end <= len(data):
@@ -306,13 +317,8 @@ def verify_nor_resource_z63(target, data):
                 site3=getter2+0x3c,
                 before3=data[getter2+0x3c-BASE:getter2+0x40-BASE].hex(),
                 callers=callers,
-                copy_before=data[copy-BASE:copy+4-BASE].hex(),
-                copy_submit_before=data[copy-BASE:copy+4-BASE].hex(),
-                copy_callers=[],
-                copy_sha256=hashlib.sha256(data[copy-BASE:copy-BASE+0x40]).hexdigest(),
-                copy_submit_sha256=hashlib.sha256(data[copy-BASE:copy-BASE+0x40]).hexdigest(),
-                copy_ram=[0xa00000000, 0xa40000000],
-                copy_alt_ram=[0x880000000, 0x8c0000000],
+                mapper_before=data[mapper-BASE:mapper+4-BASE].hex(),
+                mapper_sha256=hashlib.sha256(data[mapper-BASE:mapper-BASE+0x40]).hexdigest(),
                 reader_sha256=hashlib.sha256(data[inner-BASE:inner-BASE+40]).hexdigest(),
                 descriptor_sha256=hashlib.sha256(data[describe-BASE:describe-BASE+128]).hexdigest(),
                 descriptor_helper_sha256=hashlib.sha256(data[helper-BASE:helper-BASE+236]).hexdigest(),

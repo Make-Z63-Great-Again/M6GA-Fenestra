@@ -58,7 +58,7 @@ persistence and updater consumers never observe overlaid bytes as stock flash.
 
 ## Installed routes and unified SOLID + SNOR_USER coverage
 
-Card Ports install **eight** NOR-substitution routes per target, each
+ZR C1.10 and Z9 C5.32 Card Ports install **eight** NOR-substitution routes per target, each
 independently checked against the complete pinned application image:
 
 1. **Public resource-pointer routes (3 sites)**: routes all three public
@@ -155,3 +155,29 @@ bytes transparently across both DDR in-place spans and SPI NOR shadow pages.
 - Host fixtures, unit tests, and dual-target Core/Port ELF builds verify code
   structure, transaction state machines, and firmware bindings offline. They do
   **not** constitute physical camera testing or flashable safety approval.
+
+## Z6III C2.01 synchronous profile
+
+C2.01 uses a different resource-cache path from the ZR/Z9 async DMA engine.
+`0x40cb8098` is a synchronous cache mapping/window helper
+(`w0=channel, x1=source, w2=bytes, x3=offset_out`), not the upstream
+`copy_submit(w0=channel, x1=dst, x2=src, w3=bytes, x4=desc)` ABI. It is pinned
+only as a preimage reference and is deliberately **not** routed through
+`fx_native_nor_copy_submit`.
+
+The C2.01 Port therefore installs seven independently preimage-checked,
+default-off routes:
+
+- three public resource-pointer tails (`0x40d71868`, `0x40d7189c`,
+  `0x40d718a8`) covering `SOLID` and `SNOR_USER` resource overrides;
+- the NOR callback wrapper (`0x40ca86fc`);
+- the three MMU mutator gates (`0x401701cc`, `0x40170194`, `0x40170138`) used
+  by `SOLID` XIP shadow pages and live DDR handling.
+
+`host/inspect_nor_resource.py`, `host/inspect_nor_cpu.py` and
+`host/inspect_nor_access.py` verify the complete original instruction
+windows before the Port is emitted; `tests/test_z63_nor_overlay.py` checks the
+seven route front-images, default-off build report and the FNB3/FPI1 package.
+Because C2.01 has no verified async `copy_submit` ABI, a consumer that loads
+resource bytes exclusively through `0x40cb8098` is not transparently overlaid
+by this Port; use the public resource getters or a consumer-scoped `FxNorReadLease`.

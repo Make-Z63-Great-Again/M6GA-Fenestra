@@ -169,7 +169,13 @@ const FxNativeLinuxProfile fx_native_linux_profile = {0};
 const FxNativeRtosProfile fx_native_rtos_profile = {0};
 const FxNativeUiDispatchProfile fx_native_ui_dispatch_profile = {0};
 
-FxHookRegistry *fx_native_hooks(void) { return 0; }
+extern const FxNorCpuNativeProfile fx_z63_nor_cpu_profile __attribute__((weak));
+static FxHookRegistry fx_z63_hooks;
+FxHookRegistry *fx_native_hooks(void) {
+    if (!fx_z63_hooks.nor_cpu.profile)
+        fx_z63_hooks.nor_cpu.profile = &fx_z63_nor_cpu_profile;
+    return &fx_z63_hooks;
+}
 FxNativeApps *fx_native_apps_domain(void) { return 0; }
 FxNativeMappingRegistry *fx_native_mappings(void) { return 0; }
 FxModuleBus *fx_native_module_bus(void) { return 0; }

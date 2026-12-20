@@ -21,6 +21,10 @@ from build_card_fenestra import (
 from build_card_loader import LOADER, branch, native_inputs
 from file_io import sha
 from inspect_nvm_guard import inspect_nvm_guard
+from inspect_nor_access import verify_nor_access
+from inspect_nor_cpu import merge_byte_ranges, verify_nor_cpu
+from inspect_nor_layout import decode_layout
+from inspect_nor_resource import verify_nor_resource
 from platform_profiles import BASE, ROOT, firmware_tag, port_target_tag
 from z63_loader_profile import TARGET, load
 from z63_ptp_profile import (
@@ -61,6 +65,11 @@ MENU_ROUTES = (
     ('text', 0x40339f30, 108, '366c1a304e32e745c6f2641d084d2c334960f26e895eb9b35d98a02f863af2ce'),
     ('font', 0x40339f9c, 200, '0c1592ce35acd62495eb0db2855bdbc463db8e173f39c63e71f55a7a570ec5e9'),
     ('navigate', 0x403c0464, 16, 'f6cefc70ffdb159bac2c5e629dd86637f8fb701a59dc51f827ffd429a3ba3d31'),
+)
+
+NOR_SITES = (
+    0x40d71868, 0x40d7189c, 0x40d718a8,
+    0x40ca86fc, 0x401701cc, 0x40170194, 0x40170138,
 )
 
 # C2.01 directory wrappers from the previous Z63 port's serialized read path.
@@ -592,6 +601,147 @@ def nvm_routes(original, out):
     return code, routes, flags
 
 
+def nor_routes(original, out):
+    """C2.01 FNOR v1/v2 SOLID/SNOR_USER/Live-DDR routes (all default off)."""
+    access = verify_nor_access(TARGET, original)
+    resource = verify_nor_resource(TARGET, original)
+    cpu = verify_nor_cpu(TARGET, original)
+    layout = decode_layout(original, 0x5464268, BASE)
+    solid_end = next(row['mapped_end'] for row in layout if row['name'] == 'SOLID')
+    sites = (resource['site'], resource['site2'], resource['site3'],
+             cpu['callback_wrapper'], cpu['mmu_unmap'], cpu['mmu_map'], cpu['mmu_protect'])
+    befores = (resource['before'], resource['before2'], resource['before3'],
+               cpu['callback_wrapper_before'], cpu['mmu_unmap_before'],
+               cpu['mmu_map_before'], cpu['mmu_protect_before'])
+    routes = [(site, int.from_bytes(bytes.fromhex(before), 'little'), 0, f'z63_nor_gate_{i}', False)
+              for i, (site, before) in enumerate(zip(sites, befores))]
+    code = []
+    for i, target in enumerate(('fx_card_nor_0_redirect', 'fx_card_nor_1_redirect',
+                                'fx_card_nor_rom_redirect')):
+        code.extend((
+            '.p2align 2', f'z63_nor_gate_{i}:',
+            'adrp x16,fx_card_port_phase', 'add x16,x16,:lo12:fx_card_port_phase',
+            'ldar w17,[x16]', 'cbz w17,1f', f'b {target}',
+            '1:', f'.inst {int.from_bytes(bytes.fromhex(befores[i]), "little"):#x}',
+            'ldr x16,2f', 'br x16', '.balign 8', f'2: .quad {sites[i] + 4:#x}',
+        ))
+    for gate in ('fx_card_nor_0_redirect', 'fx_card_nor_1_redirect'):
+        inner = resource['inner']
+        code.extend((
+            '.p2align 2', f'.global {gate}', f'{gate}:',
+            'stp x19,x30,[sp,#-16]!', 'mov w19,w0',
+            'ldr x16,1f', 'blr x16',
+            'sub sp,sp,#160',
+        ))
+        for reg in range(1, 19, 2):
+            code.append(f'stp x{reg},x{reg + 1},[sp,#{(reg - 1) * 8}]')
+        code.extend((
+            'mrs x16,nzcv', 'str x16,[sp,#144]',
+            'mov x1,x0', 'mov w0,w19', 'bl fx_native_nor_redirect_pointer',
+            'ldr x16,[sp,#144]', 'msr nzcv,x16',
+        ))
+        for reg in range(1, 19, 2):
+            code.append(f'ldp x{reg},x{reg + 1},[sp,#{(reg - 1) * 8}]')
+        code.extend(('add sp,sp,#160', 'ldp x19,x30,[sp],#16', 'ret',
+                     '.balign 8', f'1: .quad {inner:#x}'))
+    rom_reader = resource['getter2_rom']
+    code.extend((
+        '.p2align 2', '.global fx_card_nor_rom_redirect', 'fx_card_nor_rom_redirect:',
+        'stp x19,x30,[sp,#-16]!', 'mov w19,w0',
+        'ldr x16,1f', 'blr x16',
+        'sub sp,sp,#160',
+    ))
+    for reg in range(1, 19, 2):
+        code.append(f'stp x{reg},x{reg + 1},[sp,#{(reg - 1) * 8}]')
+    code.extend((
+        'mrs x16,nzcv', 'str x16,[sp,#144]',
+        'mov x1,x0', 'mov w0,w19', 'bl fx_native_nor_redirect_pointer',
+        'ldr x16,[sp,#144]', 'msr nzcv,x16',
+    ))
+    for reg in range(1, 19, 2):
+        code.append(f'ldp x{reg},x{reg + 1},[sp,#{(reg - 1) * 8}]')
+    code.extend(('add sp,sp,#160', 'ldp x19,x30,[sp],#16', 'ret',
+                 '.balign 8', f'1: .quad {rom_reader:#x}'))
+    code.extend((
+        '.p2align 2', 'z63_nor_callback_redirect:',
+        'adrp x1,fx_z63_nor_cpu_profile', 'add x1,x1,:lo12:fx_z63_nor_cpu_profile',
+        'b fx_native_nor_callback_wrapper',
+        '.p2align 2', 'z63_nor_gate_3:',
+        'adrp x16,fx_card_port_phase', 'add x16,x16,:lo12:fx_card_port_phase',
+        'ldar w17,[x16]', 'cbz w17,1f', 'b z63_nor_callback_redirect',
+        '1:', f'.inst {int.from_bytes(bytes.fromhex(cpu["callback_wrapper_before"]), "little"):#x}',
+        'ldr x16,2f', 'br x16', '.balign 8', f'2: .quad {cpu["callback_wrapper"] + 4:#x}',
+    ))
+    for kind, site, before in (
+        ('unmap', cpu['mmu_unmap'], cpu['mmu_unmap_before']),
+        ('map', cpu['mmu_map'], cpu['mmu_map_before']),
+        ('protect', cpu['mmu_protect'], cpu['mmu_protect_before']),
+    ):
+        index = {'unmap': 4, 'map': 5, 'protect': 6}[kind]
+        gate, orig = f'z63_nor_gate_{index}', f'z63_nor_mmu_{kind}_orig'
+        code.extend((
+            '.p2align 2', f'{gate}:',
+            'adrp x16,fx_card_port_phase', 'add x16,x16,:lo12:fx_card_port_phase',
+            'ldar w17,[x16]', 'cbz w17,2f', f'b {gate}_on',
+            '2:',
+            f'.inst {int.from_bytes(bytes.fromhex(before), "little"):#x}',
+            'ldr x16,1f', 'br x16', '.balign 8', f'1: .quad {site + 4:#x}',
+            f'{gate}_on:',
+            'stp x29,x30,[sp,#-96]!', 'stp x19,x20,[sp,#16]',
+            'stp x0,x1,[sp,#32]', 'stp x2,x3,[sp,#48]', 'stp x4,x5,[sp,#64]', 'stp x6,x7,[sp,#80]',
+            'mov x1,x0', 'adrp x0,fx_z63_nor_cpu_profile', 'add x0,x0,:lo12:fx_z63_nor_cpu_profile',
+            'bl fx_native_nor_mmu_enter', 'mov x19,x0',
+            f'tbnz x19,#63,{gate}_fail',
+            'ldp x0,x1,[sp,#32]', 'ldp x2,x3,[sp,#48]', 'ldp x4,x5,[sp,#64]', 'ldp x6,x7,[sp,#80]',
+            f'bl {orig}', 'mov x20,x0',
+            'mov x0,x19', 'adrp x1,fx_z63_nor_cpu_profile', 'add x1,x1,:lo12:fx_z63_nor_cpu_profile',
+            'ldr x2,[sp,#32]', 'bl fx_native_nor_mmu_leave',
+            'cmp x0,#0', 'csel x0,x20,x0,eq',
+            'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#96', 'ret',
+            f'{gate}_fail:', 'mov x0,x19', 'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#96', 'ret',
+            '.p2align 2', f'.global {orig}', f'{orig}:',
+            f'.inst {int.from_bytes(bytes.fromhex(before), "little"):#x}',
+            'ldr x16,1f', 'br x16', '.balign 8', f'1: .quad {site + 4:#x}',
+        ))
+    resource_ranges = [
+        (resource['getter'], resource['getter'] + 20),
+        (resource['getter2'], resource['getter2'] + 0x44),
+        (resource['inner'], resource['inner'] + 40),
+        (resource['describe'], resource['describe'] + 128),
+        (resource['describe_inner'], resource['describe_inner'] + 236),
+        (resource['descriptor'], resource['descriptor'] + 56),
+        (resource['group'], resource['group'] + 64),
+        (resource['bank_select'], resource['bank_select'] + 128),
+    ]
+    protected = merge_byte_ranges([
+        *cpu['protected_ranges'], *resource_ranges,
+        *[(site, site + 4) for site in sites],
+    ])
+    ctx = 0xa053e3648
+    cpu_ptrs = (
+        f'{ctx:#x}', f'{cpu["mmu_translate"]:#x}', f'{cpu["mmu_attributes"]:#x}',
+        'z63_nor_mmu_map_orig', 'z63_nor_mmu_unmap_orig', f'{cpu["mmu_invalidate"]:#x}',
+        f'{cpu["spin_init"]:#x}', f'{cpu["spin_try"]:#x}', f'{cpu["spin_unlock"]:#x}',
+        f'{cpu["mutex"]:#x}', f'{cpu["event"]:#x}', f'{cpu["callback"]:#x}',
+        f'{cpu["mutex_lock"]:#x}', f'{cpu["mutex_try_lock"]:#x}', f'{cpu["mutex_unlock"]:#x}',
+        f'{cpu["post"]:#x}', f'{cpu["clear"]:#x}', f'{cpu["event_wait"]:#x}',
+    )
+    code.extend((
+        '.section .rodata.z63_nor_protected,"a",%progbits', '.p2align 3',
+        'fx_z63_nor_protected:',
+        *(f'.quad {begin:#x},{end:#x}' for begin, end in protected),
+        '.section .data.rel.ro.z63_nor_cpu,"aw",%progbits', '.p2align 3',
+        '.global fx_z63_nor_cpu_profile', 'fx_z63_nor_cpu_profile:',
+        '.quad ' + ','.join(cpu_ptrs),
+        f'.quad {cpu["ram_range"][0]:#x},{cpu["ram_range"][1]:#x},{cpu["code_begin"]:#x},{solid_end:#x}',
+        '.quad fx_z63_nor_protected',
+        f'.word {len(protected)},0',
+        '.section .text.card_port_routes,"ax",%progbits',
+    ))
+    return code, routes, access, resource, cpu
+
+
+
 def record_routes(original):
     routes = []
     for site, before, link, gate in RECORD_ROUTES + LOG_DISPLAY_ROUTES:
@@ -878,10 +1028,12 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     debug_profile(out)
     ptp_code, ptp_route_words, ptp_flags, ptp_report = ptp_routes(original, out)
     nvm_code, nvm_route_words, nvm_flags = nvm_routes(original, out)
+    nor_code, nor_route_words, nor_access, nor_resource, nor_cpu = nor_routes(original, out)
     routes.extend(ptp_route_words)
     flags.extend(ptp_flags)
     routes.extend(nvm_route_words)
     flags.extend(nvm_flags)
+    routes.extend(nor_route_words)
     routes.extend(record_routes(original))
     flags.extend(RECORD_FLAGS)
     flags.extend(LOG_DISPLAY_FLAGS)
@@ -999,7 +1151,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *c24_preimages_mod.assembly_rows(c24_preimages),
         '.section .text.z63_port_gate,"ax",%progbits',
         *gate('port', dispatch, 'fx_z63_bootstrap_dispatch'),
-        *stub_code, *menu_code, *ptp_code, *nvm_code, *photo_code, *sdr_code,
+        *stub_code, *menu_code, *ptp_code, *nvm_code, *nor_code, *photo_code, *sdr_code,
         *pc_code, *gyro_code, *wrappers,
         '.section .data.rel.ro.card_port_routes,"aw",%progbits', '.p2align 3',
         '.global fx_card_port_routes', 'fx_card_port_routes:',
@@ -1096,6 +1248,51 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                  *(('FX_Z63_H265_QUALITY=1',) if h265_quality else ())),
         include_dirs=(ROOT / 'core' / 'extension_gate', ROOT / 'adapters' / 'fenestra', out),
         timeout=timeout)
+    nor_latched = ','.join(
+        f'{{{row["resource"]}u,0u,(uintptr_t)UINT64_C({row["slot"]:#x})}}'
+        for row in nor_resource['latched_slots'])
+    nor_origin = 0x40000000
+    nor_length = 0x48000000 - nor_origin
+    (out / 'z63_nor_port.c').write_text(
+        '#include "fenestra_hooks.h"\n'
+        '#include "fenestra_nor_cpu_native.h"\n'
+        '#include "fenestra_nor_redirect.h"\n'
+        '#include "fenestra_nor_sdk.h"\n'
+        'extern const FxNorCpuNativeProfile fx_z63_nor_cpu_profile;\n'
+        'static const FxNorNative fx_z63_nor = {\n'
+        f'    .window = {{.geometry = {{UINT64_C({nor_origin:#x}),UINT64_C({nor_origin:#x}),0u,UINT64_C({nor_length:#x})}}, '
+        '.access = {(void *)&fx_z63_nor.guard, fx_nor_guarded_words}},\n'
+        f'    .guard = {{(const volatile int32_t *)UINT64_C({nor_access["request_mutex"]}), '
+        f'(int32_t (*)(int32_t))UINT64_C({nor_access["try_lock"]}), '
+        f'(int32_t (*)(int32_t))UINT64_C({nor_access["unlock"]}), {{NULL, fx_native_nor_read_words}}}},\n'
+        '};\n'
+        f'static const FxNorLatchedSlot fx_z63_nor_latched[] = {{{nor_latched}}};\n'
+        'static const FxNorRedirectPort fx_z63_nor_redirect = {\n'
+        '    &fx_z63_nor.window,\n'
+        f'    (uint32_t (*)(uint32_t, FxNorResourceInfo *))UINT64_C({nor_resource["describe"]:#x}),\n'
+        f'    {nor_resource["limit"]}u,\n'
+        '    fx_native_nor_cpu_make_port,\n'
+        '    &fx_z63_nor_cpu_profile,\n'
+        f'    UINT64_C({nor_cpu["code_begin"]:#x}), UINT64_C(0x45980000),\n'
+        f'    fx_z63_nor_latched, {len(nor_resource["latched_slots"])}u,\n'
+        '    fx_native_nor_bulk_read,\n'
+        '    &fx_z63_nor,\n'
+        '};\n'
+        'FxResult fx_z63_nor_resource(void *context, uint32_t op, const FxNamedBinding *binding,\n'
+        '    FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,\n'
+        '    const FxServiceRequest *q, FxServiceReply *a) {\n'
+        '    (void)context;\n'
+        '    return fx_native_nor_resource(&fx_z63_nor, op, binding, owner, token, cookie, q, a);\n'
+        '}\n'
+        'FxResult fx_z63_nor_redirect_resource(void *context, uint32_t op, const FxNamedBinding *binding,\n'
+        '    FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,\n'
+        '    const FxServiceRequest *q, FxServiceReply *a) {\n'
+        '    (void)context; (void)binding;\n'
+        '    return fx_native_nor_redirect_resource(&fx_z63_nor_redirect, op, owner, token, cookie, q, a);\n'
+        '}\n',
+        encoding='ascii')
+    nor_port_obj = compile_pie_sources(out, 'nor_port', (out / 'z63_nor_port.c',), timeout=timeout)
+    port_objects.extend(nor_port_obj)
     iat_source, imported_core_syms = build_port_iat_source(out, core['exports'], port_objects)
     iat_objects = compile_pie_sources(out, 'iat', (iat_source,), timeout=timeout)
     elf, pie, table = link_pie(
@@ -1153,6 +1350,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                   ptp_hook_version=1, ptp_capabilities=515,
                   ptp_preimages=ptp_report,
                   safe_format_protection=False, nvm_persistence_guard=True,
+                  nor_overlay_routes=True, nor_overlay_default_on=False,
+                  nor_routes=[row[3] for row in nor_route_words],
+                  nor_solid_end=0x45980000, nor_snor_user_end=0x48000000,
                   nvm_virtual_persistence=False, module_activation=False, runtime_verified=False)
     result["debug_preimages"] = debug_report
     (out/'build.json').write_text(json.dumps(result, indent=2)+'\n', encoding='ascii')

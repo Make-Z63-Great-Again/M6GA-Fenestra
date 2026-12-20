@@ -5,6 +5,19 @@ from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 
 BASE = 0x40160000
 PROFILES = {
+    'z63-c201': dict(synchronous=True,
+        mmu_unmap=0x401701cc, mmu_map=0x40170194, mmu_protect=0x40170138,
+        mmu_translate=0x40170498, mmu_attributes=0x401706ac, mmu_invalidate=0x401707c8,
+        spin_init=0x40176b50, spin_try=0x40176c18, spin_unlock=0x40176cc0,
+        mutex=0xa03054d58, callback=0xa03054d50, event=0xa03054d48,
+        mutex_lock=0x401854ac, mutex_try_lock=0x40185788, mutex_unlock=0x40185d18,
+        event_wait=0x401809e8, event_set=0x4017ffc4, event_set_irq=0x40180184,
+        event_clear=0x40180344, event_clear_irq=0x4018045c, is_irq=0x40189440,
+        post=0x40ca831c, clear=0x40ca835c, callback_wrapper=0x40ca86fc,
+        worker=0x40ca8a0c, worker_callback_branch=0x40ca89fc,
+        worker_cache_fn=0x40c0a108, irq_disable=0x4016da34, irq_enable=0x4016da4c,
+        peer_park_end=0x40ca8c00, alloc=0x40d32d00, free=0x40d32d40,
+        thunk_cache_1=None, thunk_cache_2=None),
     'z63-c202': dict(synchronous=True,
         mmu_unmap=0x401701cc, mmu_map=0x40170194, mmu_protect=0x40170138,
         mmu_translate=0x40170498, mmu_attributes=0x401706ac, mmu_invalidate=0x401707c8,
