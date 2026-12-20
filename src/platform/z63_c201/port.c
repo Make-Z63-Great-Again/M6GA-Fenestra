@@ -157,7 +157,8 @@ static void trace_attach(FxZ63PortState *s) {
     const uint32_t pass = 0u;
 #endif
     const char *keys[] = {"base","menu_pass","owner_cached","ui_routes","loader_sysc","watch_only","no_hif","hif_active","journal","installed","started","disabled","skipped","workers","error","menu","fn3",
-        "step","mode","rows","headers","files","body_ok","scan_rc","found","io","size","font_rc","font_armed","font_bytes"};
+        "step","mode","rows","headers","files","body_ok","scan_rc","found","io","size","font_rc","font_armed","font_bytes",
+        "armed","arm_fail","row_fail","ptp_ready"};
     uint64_t values[] = {s->base_only, pass, (pass == 0u || pass == 8u) && fx_z63_cached_menu_owner() == s, atomic_load(&fx_z63_ui_routes), 1u, s->watch_only, s->no_hif,
         !!atomic_load(&s->hif_ptrs), atomic_load(&s->journal_status), s->installed_wlm,
         s->started_wlm, s->disabled_wlm, s->skipped_wlm, atomic_load(&s->worker_count),
@@ -165,7 +166,9 @@ static void trace_attach(FxZ63PortState *s) {
         s->scan_step,s->scan_mode,s->scan_rows,s->scan_headers,s->scan_files,s->scan_valid,
         s->scan_rc,s->scan_count,s->scan_io,s->scan_size,
         (uint32_t)s->fenestra_adapter.font_last_result, !!s->fenestra_adapter.font_armed,
-        s->font_read_bytes};
+        s->font_read_bytes, s->fenestra_adapter.gate.armed_mask,
+        s->fenestra_adapter.gate.failed_arm_mask, s->fenestra_adapter.gate.failed_row_mask,
+        atomic_load(&s->ptp_ready)};
     for (const char *p = "drive="; *p; ++p) buf[n++] = *p;
     buf[n++] = z63_port_drive();
     buf[n++] = '\n';
@@ -325,6 +328,9 @@ FxResult fx_z63_card_port_attach(void) {
         trace_attach(state);
         return fx_card_port_boot_aborted() ? FX_INTERRUPTED : FX_OK;
     }
+    /* Probe before the gate tries to arm the installed debug bridge. */
+    if (state->installed_wlm & z63_wlm_bit(Z63_FEATURE_DEBUG_BRIDGE))
+        fx_z63_ptp_probe(state);
     /* Boot Fenestra gate (first boot defaults ON -> auto-enables MiSans ZH_CN.HIF
      * as fid 2; saved OFF keeps stock font). */
     (void)fx_z63_fenestra_gate_boot(state);
