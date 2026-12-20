@@ -5,7 +5,7 @@
 | 上游特性 | 状态 | 证据 | 结论与缺口 |
 |---|---|---|---|
 | AnyZCam `.zplugin` 免密钥安装 | 已支持（离线，默认关） | `host/z63_loader_profile.py`、`host/build_card_loader.py`、`host/zplugin.py`、`tests/test_z63_zplugin_loader.py` | C2.01 loader 生成 7056 B SAPLUGIN v6（679 条记录，仅触及 unit 15/107，LOADER 分区零改动），`zplugin-inspect` 离线 replay 与错误前像拒绝通过；真机安装未做。 |
-| FNB3+FPI1 PIE DDR Core & Ports | 部分 | `host/build_z63_card_port.py`、`host/card_payload.py`、`src/card_boot_entry.c`、`src/core_port.c` | 代码存在，需针对 C2.01 原厂镜像完成前像校验、包构建与 phase=4 验证。 |
+| FNB3+FPI1 PIE DDR Core & Ports | 已支持（离线，默认关） | `host/build_z63_card_port.py`、`host/card_payload.py`、`src/card_boot_entry.c`、`src/core_port.c`、`tests/test_card_payload.py`、`tests/test_z63_boot.py` | C2.01 共享 Core（311300 B，655 个 RELATIVE 重定位，582 个导出）与 PIE Port（309256 B，749568 B 总内存，117 条 veneer 路由）通过 FNB3/FPI1 头、CRC-32、语义 ABI 与 PIE 重定位校验；phase=4 见每轮 `w1-verify` 记录。 |
 | FNOR v1/v2 叠加（SOLID、SNOR_USER、Live DDR） | 部分 | `host/nor_file.py`、`docs/nor-porting.md`、`src/nor_overlay.c` | 具备格式/解析基础，需核实 Z6III profile 的 SOLID/SNOR_USER/Live DDR 路径。机身 NOR 写擦保持禁用，只做内存/卡上叠加。 |
 | 槽 0 独占的多机单卡 | 部分 | `src/card_boot_entry.c`、`src/storage_paths.h`、`docs/anyzcam.md` | 已有 A: 路径与 Port 选择逻辑，需补齐 slot 1 不探测、TAG6 选择和无匹配 stock fallback 的独立测试证据。 |
 | Safe Format 格卡保护 | 部分（外部会话） | `docs/anyzcam.md`；实现由 `w1-safefmt` 会话 `ctx_bca6a1366189` 负责 | 本任务只登记依赖，不重复改动。验收须确认 fail-closed、仅清理媒体目录并保留 FENESTRA/SAPPLED.BIN。 |
