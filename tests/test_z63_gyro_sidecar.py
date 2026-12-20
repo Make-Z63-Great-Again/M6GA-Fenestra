@@ -41,6 +41,8 @@ class GyroSidecarTests(unittest.TestCase):
         self.assertNotIn("fx_card_boot_code_write", source)
         self.assertIn("fx_z63_gyro_hook_armed", source)
         self.assertIn("FX_Z63_GYRO_VENEER_BEGIN", source)
+        build = (ROOT / "host/build_z63_card_port.py").read_text(encoding="utf-8")
+        self.assertIn("--undefined=fx_z63_gyro_debug_snapshot", build)
 
     def test_phase_gate_fallback_returns_to_stock_continuation(self):
         import sys
