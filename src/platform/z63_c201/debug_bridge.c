@@ -5,6 +5,7 @@
 #include "module_worker.h"
 #include "storage_paths.h"
 #include "fenestra_gate.h"
+#include "z63_feature_catalog.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "fenestra_memory.h"
@@ -36,10 +37,12 @@ extern int fx_z63_ui_tap_preimage_ok(void) __attribute__((weak));
 extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t action) __attribute__((weak));
 
 #define DEBUG_DIAG_PATH FX_Z63_CONFIG_DIR "\\DIAG.TXT"
+#define DEBUG_DIAG_TEMP_PATH DEBUG_DIAG_PATH ".NEW"
 #define DEBUG_FLAG_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".FLG"
 #define DEBUG_FLAG_BAK_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".BAK"
 #define DEBUG_CARD_PREFIX FX_Z63_CONFIG_DIR "\\"
 #define DEBUG_FS_OPEN_WRITE 0x301u
+#define DEBUG_DIAG_OPEN_CREATE 0x302u
 
 static int32_t debug_fs_write_fd = -1;
 static uint8_t debug_fs_audit_buf[4096];
@@ -563,7 +566,29 @@ static uint32_t diag_append_save(char *buf, uint32_t cap, uint32_t pos,
     return diag_append_u32(buf, cap, pos, diag->bytes);
 }
 
+static void diag_debug_module(const FxZ63PortState *state, uint32_t *loaded,
+                              uint32_t *phase, uint32_t *entered) {
+    if (loaded) *loaded = 0u;
+    if (phase) *phase = 0u;
+    if (entered) *entered = 0u;
+    if (!state || !state->workers) return;
+    const uint32_t count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
+    for (uint32_t i = 0u; i < count; ++i) {
+        FxZ63DebugModule module;
+        if (!fx_z63_worker_snapshot(state->workers[i], &module)) continue;
+        /* FxZ63DebugModule.name is a 16-byte wire field, so the .wlm suffix
+         * may be truncated. The stable debug_bridge stem is sufficient. */
+        if (memcmp(module.name, "debug_bridge", 12u) != 0) continue;
+        if (loaded) *loaded = 1u;
+        if (phase) *phase = module.phase;
+        if (entered) *entered = module.entered;
+        return;
+    }
+}
+
 static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap) {
+    uint32_t debug_loaded = 0u, debug_phase = 0u, debug_entered = 0u;
+    diag_debug_module(state, &debug_loaded, &debug_phase, &debug_entered);
     uint32_t pos = 0u;
     pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\nmaster=");
     pos = diag_append_u32(buf, cap, pos,
@@ -581,6 +606,30 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " ptp_route=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->ptp_route, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " debug_loaded=");
+    pos = diag_append_u32(buf, cap, pos, debug_loaded);
+    pos = diag_append_str(buf, cap, pos, " debug_phase=");
+    pos = diag_append_u32(buf, cap, pos, debug_phase);
+    pos = diag_append_str(buf, cap, pos, " debug_entered=");
+    pos = diag_append_u32(buf, cap, pos, debug_entered);
+    pos = diag_append_str(buf, cap, pos, " debug_attached=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.attached);
+    pos = diag_append_str(buf, cap, pos, " debug_enabled=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.enabled);
+    pos = diag_append_str(buf, cap, pos, " fdbg_protocol=");
+    pos = diag_append_u32(buf, cap, pos, FX_Z63_DEBUG_PROTOCOL_VERSION);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_sequence=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.trigger_sequence);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_pending=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.trigger_pending);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_completed=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.trigger_completed);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_result=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.trigger_result);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_ready=");
+    pos = diag_append_u32(buf, cap, pos,
+                          state->debug.attached && state->debug.enabled &&
+                          !state->debug.trigger_pending);
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
     pos = diag_append_str(buf, cap, pos, "\n");
@@ -1333,20 +1382,77 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
     if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return FX_Z63_DEBUG_NOT_READY;
-    char text[1024];
+    if (!fx_z63_pixel_card_rename) return FX_Z63_DEBUG_NOT_READY;
+    char text[2048];
     const uint32_t len = diag_build(state, text, sizeof(text));
-    int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_PATH, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
+    if (len == 0u || len + 1u >= sizeof(text)) return FX_Z63_DEBUG_NOT_READY;
+    /* Stock never rewrites DIAG.TXT in place: create a fresh .NEW entry so the
+     * create-commit path flushes on close, verify it from the card and only
+     * then replace the live diagnostic with a rename. A failure leaves the
+     * previous DIAG.TXT untouched. */
+    (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+    int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_TEMP_PATH, DEBUG_DIAG_OPEN_CREATE, 0u);
     if (fd < 0) return FX_Z63_DEBUG_NOT_READY;
     uint32_t written = 0u;
     uint32_t rc = fx_z63_journal_native_write(fd, text, len, &written, 0);
-    (void)fx_card_boot_close(0, fd);
-    if (rc != 0u || written != len) return FX_Z63_DEBUG_NOT_READY;
+    uint32_t closed = fx_card_boot_close(0, fd);
+    if (rc != 0u || written != len || closed != 0u) {
+        (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    fd = fx_card_boot_open(0, DEBUG_DIAG_TEMP_PATH, FX_TEXT_READ);
+    if (fd < 0) {
+        (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    char verify[64];
+    uint32_t checked = 0u;
+    int exact = 1;
+    for (;;) {
+        uint32_t got = 0u;
+        rc = fx_card_boot_read_native(0, fd, verify, (uint32_t)sizeof(verify), &got);
+        if (rc != 0u) { exact = 0; break; }
+        if (got == 0u) break;
+        if (got > sizeof(verify) || got > len - checked ||
+            memcmp(verify, text + checked, got) != 0) {
+            exact = 0;
+            break;
+        }
+        checked += got;
+    }
+    closed = fx_card_boot_close(0, fd);
+    if (rc != 0u || closed != 0u || !exact || checked != len) {
+        (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    int old_exists = 0;
+    fd = fx_card_boot_open(0, DEBUG_DIAG_PATH, FX_TEXT_READ);
+    if (fd >= 0) {
+        (void)fx_card_boot_close(0, fd);
+        old_exists = 1;
+    }
+    if (old_exists && fx_z63_journal_native_remove(DEBUG_DIAG_PATH) != 0u) {
+        (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    rc = fx_z63_pixel_card_rename(DEBUG_DIAG_TEMP_PATH, DEBUG_DIAG_PATH);
+    if (rc != 0u) {
+        /* The live name is free; put the verified temp back under its name. */
+        if (fx_z63_pixel_card_rename(DEBUG_DIAG_TEMP_PATH, DEBUG_DIAG_PATH) != 0u)
+            return FX_Z63_DEBUG_NOT_READY;
+    }
     out->total_bytes = len;
     out->crc32 = fx_z63_debug_crc32_final(
         fx_z63_debug_crc32_update(UINT32_C(0xffffffff), (const uint8_t *)text, len));
     out->dumped = 1u;
     out->reserved = 0u;
     return FX_Z63_DEBUG_OK;
+}
+
+uint32_t fx_z63_diag_dump_now(void *context) {
+    FxZ63DebugDiagInfo out;
+    memset(&out, 0, sizeof(out));
+    return probe_diag_dump(context, 0u, &out);
 }
 
 static uint32_t probe_diag_read(void *context, uint32_t offset, uint32_t length,
@@ -1635,16 +1741,45 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
         else if (!fx_z63_ptp_ready()) result = FX_INTEGRITY;
         else if (!fx_z63_port_admits_modules()) result = FX_INTERRUPTED;
         else {
+            const int enforced = atomic_load_explicit(
+                &state->fenestra_gate_enforced, memory_order_acquire) != 0u;
+            const int debug_feature = fx_z63_fenestra_gate_feature_enabled(
+                state, Z63_FEATURE_DEBUG_BRIDGE) != 0;
+            const int write_feature = fx_z63_fenestra_gate_feature_enabled(
+                state, Z63_FEATURE_CARD_WRITE) != 0;
+            const int bridge_ready = master_allowed(state) &&
+                debug_runtime_words_ok() && fx_z63_ptp_ready() &&
+                state->debug.preimage_ok;
+            /* With the gate booted, its menu entries are the operator's
+             * explicit consent; re-attaching must not discard them. Before
+             * the gate boots, only an already-enabled bridge may be kept. */
+            const int gate_consent = enforced ? debug_feature
+                                              : state->debug.enabled != 0u;
+            const int want_enabled = bridge_ready && gate_consent;
             state->debug_owner = (uintptr_t)owner;
             state->debug_token = token;
             state->debug.attached = 1u;
-            state->debug.enabled = 0u;
-            state->debug.write_enabled = 0u;
             state->debug.trigger_pending = 0u;
             state->debug.trigger_action = 0u;
+            const int keep_enabled = want_enabled &&
+                (state->debug.enabled != 0u || enable_locked(state));
+            const int keep_write =
+                keep_enabled && (enforced ? write_feature
+                                          : state->debug.write_enabled != 0u);
+            if (keep_enabled) {
+                /* C2.01 has no module UI: the gate arm is the explicit enable.
+                 * Card write stays tied to its own separate menu switch. */
+                state->debug.enabled = 1u;
+                state->debug.write_enabled = keep_write ? 1u : 0u;
+                fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
+                                 keep_write
+                                     ? "module binding attached; gate-armed debug and card write kept"
+                                     : "module binding attached; gate-armed debug bridge kept");
+            } else {
+                state->debug.write_enabled = 0u;
+                disable_locked(state, "module binding attached; debug bridge disabled");
+            }
             *cookie = token;
-            fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                             "module binding attached; debug bridge disabled");
         }
     } else if (operation == FX_RESOURCE_DETACH || operation == FX_RESOURCE_PANIC) {
         if (!binding_match(state, owner, token)) {

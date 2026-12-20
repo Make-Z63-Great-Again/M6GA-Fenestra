@@ -7,13 +7,14 @@ explicit `Enable USB debug` / `Disable USB debug` switch and polls the bound
 The FDBG v2 protocol also exposes the controlled card IO devtools described in
 [卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md); card write permission is a
 separate menu feature (`Fenestra -> System -> 卡写入 Card write`, feature id
-28) and defaults **OFF**.
+31) and defaults **OFF**.
 
 ## Safety boundary
 
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.
 - Card writes are restricted to `A:\FENESTRA\` and require the on-camera menu
-  toggle. `GATE_SET` rejects feature ids `>= 24`, so the host cannot enable
+  toggle. `GATE_GET` accepts the Card write feature id 31, while `GATE_SET`
+  rejects feature ids `>= 24`, so the host cannot enable
   card write remotely. Path traversal, absolute paths, wildcards, `BACKUP/`
   and `AUDIT.LOG` are rejected; per-file 16 MiB and managed total 64 MiB.
 - No arbitrary native-call, shell, binary loader or Flash install path exists

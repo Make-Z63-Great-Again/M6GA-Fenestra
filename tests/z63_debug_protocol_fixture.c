@@ -455,6 +455,23 @@ int main(void) {
     request(req, FX_Z63_DEBUG_GATE_GET, 41, 2u, 0, 0);
     assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
     assert(status_of(reply) == FX_Z63_DEBUG_OK && r32(reply + 40) == 1u);
+    /* Catalog id 31 is Card write: readable through GATE_GET, still closed to
+     * remote GATE_SET alongside the debug bridge and every later feature. */
+    request(req, FX_Z63_DEBUG_GATE_GET, 42, 31u, 0, 0);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(status_of(reply) == FX_Z63_DEBUG_OK && r32(reply + 32) == 31u);
+    request(req, FX_Z63_DEBUG_GATE_GET, 43, 32u, 0, 0);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(status_of(reply) == FX_Z63_DEBUG_BOUNDS);
+    request(req, FX_Z63_DEBUG_GATE_SET, 44, 24u, 0, FX_Z63_DEBUG_GATE_FLAG_ENABLE);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(status_of(reply) == FX_Z63_DEBUG_BOUNDS);
+    request(req, FX_Z63_DEBUG_GATE_SET, 45, 31u, 0, FX_Z63_DEBUG_GATE_FLAG_ENABLE);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(status_of(reply) == FX_Z63_DEBUG_BOUNDS);
+    request(req, FX_Z63_DEBUG_GATE_SET, 46, 23u, 0, FX_Z63_DEBUG_GATE_FLAG_ENABLE);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(status_of(reply) == FX_Z63_DEBUG_OK && r32(reply + 40) == 1u);
 
     /* Diag dump/read & flag clear with backup */
     request(req, FX_Z63_DEBUG_DIAG_DUMP, 42, 0, 0, 0);
