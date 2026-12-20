@@ -24,7 +24,9 @@ extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint64_t fx_z63_menu_navigate(uint32_t page);
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void) __attribute__((weak));
 extern const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void) __attribute__((weak));
-extern void fx_z63_dehaze_diag(int *preimage, int *provider, int *error) __attribute__((weak));
+extern void fx_z63_dehaze_diag(int *preimage, int *provider, int *error,
+                               uint32_t *strength, const char **route)
+    __attribute__((weak));
 extern int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t) __attribute__((weak));
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
 extern uint32_t fx_z63_pixel_card_rename(const char *, const char *) __attribute__((weak));
@@ -594,7 +596,11 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, "\n");
     {
         int dehaze_preimage = 0, dehaze_provider = 0, dehaze_error = 0;
-        if (fx_z63_dehaze_diag) fx_z63_dehaze_diag(&dehaze_preimage, &dehaze_provider, &dehaze_error);
+        uint32_t dehaze_strength = 0u;
+        const char *dehaze_route = "unknown";
+        if (fx_z63_dehaze_diag)
+            fx_z63_dehaze_diag(&dehaze_preimage, &dehaze_provider, &dehaze_error,
+                               &dehaze_strength, &dehaze_route);
         pos = diag_append_str(buf, cap, pos, "dehaze=");
         pos = diag_append_str(buf, cap, pos,
                               fx_z63_fenestra_gate_feature_enabled &&
@@ -612,6 +618,10 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                               dehaze_error == (int)FX_CAPABILITY ? "capability" :
                               dehaze_error == (int)FX_INTEGRITY ? "integrity" :
                               dehaze_error == (int)FX_ARGUMENT ? "argument" : "error");
+        pos = diag_append_str(buf, cap, pos, " dehaze_route=");
+        pos = diag_append_str(buf, cap, pos, dehaze_route ? dehaze_route : "unknown");
+        pos = diag_append_str(buf, cap, pos, " dehaze_strength=");
+        pos = diag_append_u32(buf, cap, pos, dehaze_strength);
         pos = diag_append_str(buf, cap, pos, "\n");
     }
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {

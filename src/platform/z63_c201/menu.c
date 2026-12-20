@@ -24,6 +24,7 @@
 #include "zh_font_loader.h"
 #include "af_overlay.h"
 #include "af_overlay_menu.h"
+#include "dehaze.h"
 #include "save_diag.h"
 #include "../../card_boot_native.h"
 
@@ -804,7 +805,20 @@ FEATURE_TOGGLE(toggle_3d_lut, Z63_FEATURE_3D_LUT)
 FEATURE_TOGGLE(toggle_blacklevel, Z63_FEATURE_BLACKLEVEL)
 FEATURE_TOGGLE(toggle_thermal_stop, Z63_FEATURE_THERMAL_STOP)
 FEATURE_TOGGLE(toggle_photo_enhance, Z63_FEATURE_PHOTO_ENHANCE)
-FEATURE_TOGGLE(toggle_dehaze, Z63_FEATURE_DEHAZE)
+static uint32_t toggle_dehaze(void *context)
+{
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (!state || !state->owner) return 0u;
+    if (!fx_z63_fenestra_gate_feature_enabled(state->owner, Z63_FEATURE_DEHAZE))
+        return fx_z63_fenestra_gate_set_feature(state->owner, Z63_FEATURE_DEHAZE, 1) ==
+                   Z63_GATE_OK ? 1u : 0u;
+    uint32_t strength = fx_z63_dehaze_strength();
+    if (strength < FX_Z63_DEHAZE_STRENGTH_HIGH)
+        return fx_z63_dehaze_select(state->owner, strength + 1u) == FX_OK ? 1u : 0u;
+    return fx_z63_fenestra_gate_set_feature(state->owner, Z63_FEATURE_DEHAZE, 0) ==
+               Z63_GATE_OK ? 1u : 0u;
+}
 
 static uintptr_t feature_toggle_action(uint32_t id_code) {
     switch (id_code) {
@@ -2729,8 +2743,20 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                                               ad->gate.entries[slot_idx].desc.id_code, li));
                 int on = z63_fenestra_adapter_feature_enabled(
                     ad, ad->gate.entries[slot_idx].desc.id_code);
-                (void)append_u16(buf, CATEGORY_BUF_CHARS, pos,
-                                 feature_onoff[li][on ? 1u : 0u]);
+                if (ad->gate.entries[slot_idx].desc.id_code == Z63_FEATURE_DEHAZE) {
+                    static const uint16_t level[2][4][8] = {
+                        {{u": 关闭"}, {u": 低"}, {u": 中"}, {u": 高"}},
+                        {{u": 關閉"}, {u": 低"}, {u": 中"}, {u": 高"}},
+                    };
+                    uint32_t strength = on ? fx_z63_dehaze_strength()
+                                           : FX_Z63_DEHAZE_STRENGTH_OFF;
+                    if (strength >= FX_Z63_DEHAZE_STRENGTH_COUNT)
+                        strength = FX_Z63_DEHAZE_STRENGTH_OFF;
+                    (void)append_u16(buf, CATEGORY_BUF_CHARS, pos, level[li][strength]);
+                } else {
+                    (void)append_u16(buf, CATEGORY_BUF_CHARS, pos,
+                                     feature_onoff[li][on ? 1u : 0u]);
+                }
                 *text = buf;
             } else {
                 *text = u"";

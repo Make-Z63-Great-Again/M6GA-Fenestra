@@ -281,6 +281,10 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         if (fx_z63_debug_write_arm)
             (void)fx_z63_debug_write_arm(port, 0);
         break;
+    case Z63_FEATURE_DEHAZE:
+        if (fx_z63_dehaze_rollback(port) != FX_OK)
+            return Z63_GATE_ERR_ROLLBACK;
+        break;
     case Z63_FEATURE_WAV_SHUTTER:
         fx_z63_wav_shutter_rollback(port);
         break;

@@ -39,6 +39,12 @@ class Z63DehazeTests(unittest.TestCase):
         self.assertIn("src/platform/z63_c201/dehaze_preimage.c", build)
         self.assertIn("dehaze_preimage=", diag)
         self.assertIn("dehaze_provider=", diag)
+        self.assertIn("dehaze_route=", diag)
+        self.assertIn("dehaze_strength=", diag)
+        dehaze = (ROOT / "src/platform/z63_c201/dehaze.c").read_text(encoding="utf-8")
+        self.assertIn("FX_Z63_DEHAZE_PICTURE_CONTROL_KEY", dehaze)
+        self.assertIn("0x05000590", (ROOT / "src/platform/z63_c201/dehaze.h").read_text(encoding="utf-8"))
+        self.assertIn("fx_z63_dehaze_rollback(port)", gate)
 
     def test_preimage_fixture_checks_every_window_and_fails_closed(self):
         compiler = shutil.which("clang") or shutil.which("gcc")

@@ -12,6 +12,22 @@ struct FxZ63PortState;
 
 static int provider_allowed;
 static int mapped = 1;
+static uint32_t setting_value;
+static int setting_writes;
+int fx_test_z63_dehaze_setting_preimage_ok = 1;
+
+uint32_t fx_z63_photo_setting_get(uint32_t key)
+{
+    return key == FX_Z63_DEHAZE_PICTURE_CONTROL_KEY ? setting_value : 0u;
+}
+
+uint32_t fx_z63_photo_setting_set(uint32_t key, uint32_t value)
+{
+    if (key != FX_Z63_DEHAZE_PICTURE_CONTROL_KEY) return 0u;
+    ++setting_writes;
+    setting_value = value;
+    return 1u;
+}
 
 int fx_z63_fenestra_feature_allowed(const struct FxZ63PortState *port,
                                     const char *id)
@@ -98,8 +114,17 @@ int main(int argc, char **argv)
     load_windows(argv[1]);
     assert(fx_z63_dehaze_preimage_check() == FX_OK);
     assert(fx_z63_dehaze_arm(NULL) == FX_ARGUMENT);
+    setting_value = 0u;
     assert(fx_z63_dehaze_arm((struct FxZ63PortState *)(uintptr_t)1u) ==
-           FX_CAPABILITY);
+           FX_OK);
+    assert(setting_value == FX_Z63_DEHAZE_STRENGTH_LOW);
+    assert(fx_z63_dehaze_strength() == FX_Z63_DEHAZE_STRENGTH_LOW);
+    assert(fx_z63_dehaze_select((struct FxZ63PortState *)(uintptr_t)1u,
+                                FX_Z63_DEHAZE_STRENGTH_HIGH) == FX_OK);
+    assert(setting_value == FX_Z63_DEHAZE_STRENGTH_HIGH);
+    assert(fx_z63_dehaze_rollback((struct FxZ63PortState *)(uintptr_t)1u) == FX_OK);
+    assert(setting_value == 0u);
+    assert(fx_z63_dehaze_strength() == FX_Z63_DEHAZE_STRENGTH_OFF);
     assert(fx_z63_dehaze_allowed(NULL) == 0);
     provider_allowed = 1;
     assert(fx_z63_dehaze_allowed(
@@ -107,6 +132,10 @@ int main(int argc, char **argv)
     provider_allowed = 0;
     assert(fx_z63_dehaze_allowed(
                (const struct FxZ63PortState *)(uintptr_t)1u) == 0);
+    fx_z63_dehaze_reset();
+    fx_test_z63_dehaze_setting_preimage_ok = 0;
+    assert(fx_z63_dehaze_arm((struct FxZ63PortState *)(uintptr_t)1u) == FX_INTEGRITY);
+    fx_test_z63_dehaze_setting_preimage_ok = 1;
 
     for (unsigned i = 0u; i < sizeof(k_windows) / sizeof(k_windows[0]); ++i) {
         uint8_t old = *k_windows[i].buf;
