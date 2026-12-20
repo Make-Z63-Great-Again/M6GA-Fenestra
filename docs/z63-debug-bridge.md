@@ -158,6 +158,26 @@ Host tests compile and run the protocol fixture, the card FS fixture
 (`tests/z63_card_fs_fixture.c`), the module state-machine fixture, fake
 FXP2/WPD-style transports and the real portable `.wlm` compiler path. Static
 preimage verification uses the pinned stock EG when `Z63_STOCK_EG_201` is set.
+Detailed contract coverage in `tests/test_batch_c_debug_usb_linux_tools.py`:
+FXP2 operations `9` (`WRITE_MEMORY`, rejected), `10` (debug backend) and `11`
+(`CALL_EXT`); the 16-slot x 16 MiB loader ring (`BIN_MAX_BYTES = 16 MiB`);
+256 KiB PTP buffers; and the 128 KiB FXL3 Linux binary staging path. The
+host-side Windows WPD/WinUSB, Linux/macOS PyUSB and FXL3 checks are offline
+contract tests only. None of the three host platforms (Windows, Linux, macOS)
+has been exercised against a physical Z6III over USB, and QEMU USB/IP bulk
+PTP full-card read was not completed.
+
+When the first physical-camera run is performed, read `A:\FENESTRA\DIAG.TXT`
+before and after toggling `Enable USB debug` in the menu. The first line carries
+`master=`, `armed_mask=` (bit `id_code`, so bit 24 = `0x01000000` for the debug
+bridge and bit 31 = `0x80000000` for card write), `preimage=` (debug preimage
+check), `ptp_ready=`, `ptp_enabled=`, `ptp_route=` and `logs=`; the second line
+is `gate_save=step:rc:bytes` for the last gate/`MODULES.CFG` store. Host
+`GATE_SET` rejects feature ids `>= 24`, so debug bridge (24) and card write (31)
+must be toggled on the camera menu. The FDBG `STATUS` reply exposes the module
+binding, PTP endpoint and runtime preimage recheck state; a runtime preimage
+mismatch disables the bridge and forces `FX_INTEGRITY`.
+
 Physical USB/PTP enumeration, real menu rendering, actual card read/write,
 low-battery threshold binding and runtime acceptance are intentionally
 unverified here. QEMU USB/IP bulk PTP full-card read was not completed.
