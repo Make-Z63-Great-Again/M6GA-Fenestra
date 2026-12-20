@@ -33,6 +33,9 @@ int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *state, uint32_t i
 int fx_z63_fenestra_gate_set_feature(FxZ63PortState *state, uint32_t id_code, int on) {
     (void)state; (void)id_code; (void)on; return 0;
 }
+int fx_z63_fenestra_gate_r3d_retry(FxZ63PortState *state) {
+    (void)state; return 0;
+}
 void fx_z63_ai_init(FxZ63AiModels *state) { (void)state; }
 void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) { (void)photo; }
 void fx_z63_movie_trace_tick(FxZ63PortState *state) { (void)state; }
