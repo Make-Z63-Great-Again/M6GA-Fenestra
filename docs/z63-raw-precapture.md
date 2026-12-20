@@ -1,13 +1,15 @@
-# Z6III C2.01 Item 51：C15/C30 RAW 预拍（HE/HE★）
+# Z6III C2.01 Item 51：C15/C30/C60/C120 RAW 预拍（HE/HE★）
 
-状态：宿主实现与单测通过；未启动 QEMU，未上真机，HE/HE★ 实际写卡码流未验收。
+状态：C15/C30 已由主人真机确认可用；C60/C120 为同钩子扩展，默认关闭，真机待验
+（见 `z63-c60-c120-precapture.md`）。HE/HE★ 实际写卡码流未做兼容性验收。
 
 ## 行为与原生落点
 
 不新增任何 Fenestra 菜单行。功能只读原生设置与帧对象：
 
-- `释放模式`：只准入 C15（`0x0600020b = 6`）与 C30（`3`）。C60（`5`）与
-  C120（`4`）永不进入准入，保持原厂硬件门控。
+- `释放模式`：准入 C15（`0x0600020b = 6`）、C30（`3`）、C60（`5`）与 C120（`4`）。
+  四档在原厂里共用同一 HSFC 谓词、强制组合门与释放动作形状；C60/C120 的
+  strip 几何逐帧从编码器产出读取并校验，越界即回落原厂 JPEG 路径。
 - `图像品质`：当 Fenestra 总开关与 `raw_precapture` extension gate 同时允许、
   当前为 C15/C30 且 RAW 记录选择为 HE★（`0x06000507 = 3`）或 HE（`4`）时，
   原生 HSFC 谓词返回 0，使原厂 `0x06000502` 的 RAW / RAW+JPEG / JPEG 选项
@@ -67,10 +69,13 @@ RAW+Basic 回落成 RAW+Fine，并把星标清零。Port 只在总开关与 `raw
 `0x06000503 <= 2`、`0x06000504 <= 1` 时，把这两段回调的范围判断临时值
 改为 4，让后续 CSEL 保留原厂栈输入；不直接写设置键。其余组合继续走原厂路径。
 
-当前 strip 是原厂 C15/C30 池 63 的 HE strip（格式 3/5，6064×4040，
-长度 `9186816 = 6064*4040*3/8 - 144`）。HE 与 HE★
-共用原厂选取的 E strip 与描述符回填路径；HE★ 的实际码流是否由原厂在该
-高速缓冲中生成，必须在真机验收，宿主测试不能证明。
+当前 strip 是原厂池 63 的 HE strip（格式 3/5）。C15/C30 为 6064×4040、
+长度 `9186816 = 6064*4040*3/8 - 144`；C60/C120 的窗口可能为 DX 4000×2664，
+因此 Port 不再写死几何，而是读 `E+0x38`（dims）与 `E+0x48`（编码长度，
+原厂 `0x40E5D998` 写入、TDEC 提交 `0x40E89784` 原样使用），并要求
+`0 < 长度 ≤ w*h*3/8`、payload 512 对齐且在窗口内。HE 与 HE★ 共用原厂选取的
+E strip 与描述符回填路径；HE★ 的实际码流是否由原厂在该高速缓冲中生成，
+必须在真机验收，宿主测试不能证明。
 
 ## 前像与 fail-closed
 
@@ -100,6 +105,8 @@ RAW+Basic 回落成 RAW+Fine，并把星标清零。Port 只在总开关与 `raw
 | `release.callback_020b` | `0x40ec8ae4` | 256 | 0 | `ea3ee09e26022b8c4319eb336420a449bbff86c9f55ea3cc70d82d55150c8b20` |
 | `release.c15_c30_keys` | `0x42bd9a48` | 12 | 0 | `0a0cfd9024fb50b4a9eaa45d5b765237e1aeafda5023d537c7d5e1c0f3fc6554` |
 | `release.c15_c30_values` | `0x42bd9a24` | 24 | 0 | `d10b64c36bc70e06a9df0776bec4755ec50455a5881a9c76ace15edf06d3cafd` |
+| `release.c60_c120_actions` | `0x4061d0e0` | 224 | **3** | `c97b579276b086ec7d4af6c052953cfcfc3cc3e2a796c3482919643788cd9a95` |
+| `release.c60_c120_values` | `0x42bd9a3c` | 48 | 0 | `38dd2bb965cfaec63472515340dd10f80969ab0bc423daf05f1bc0f617160846` |
 | `release.mode_table` | `0x42bdb528` | 28 | 0 | `b6288270c3487aee58d9df63e76f19a0d0a3fc7b73722666c860c6966031d861` |
 | `release.menu_rows` | `0x43ec8c20` | 176 | 0 | `6ef5cd03cfca12887077148b777d45db7eb66cbbe815465d67482a841a2bf354` |
 | `raw.compression_rows` | `0x43ead788` | 132 | 0 | `6a50cd6a83343a92f01e203a547897b012d0458f5626cbae8ee6d1b1e0e58508` |
@@ -144,4 +151,5 @@ $env:PATH = "<toolchain-bin>;<toolchain-bin>;$env:PATH"
   Adobe 兼容性。
 - 真实 C15/C30 的 RAW 帧数、HE 写卡速度、RAW+JPEG 配对、副卡回退、机内回放、
   热与电池。
-- C60/C120 的真实 RAW 硬件能力；当前代码只拒绝准入，不做硬件放开。
+- C60/C120 真机：`E+0x48` 实际长度、DX/FX 窗口归属、HE★ 码流、写卡与热；
+  用 DIAG.TXT 的 `raw_pc` 行判断（`pc_refuse_why` 4/5 表示几何假设不符）。

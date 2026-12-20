@@ -87,6 +87,18 @@ fx_z63_media_suspend_trace_gate:
     ret
 .size fx_z63_media_suspend_trace_gate, .-fx_z63_media_suspend_trace_gate
 
+/* CardService remount check. The C adapter observes a successful remount and
+ * releases the Fenestra media latch only after stock storage accepts it. */
+.p2align 2
+.global fx_z63_media_remount_trace_gate
+.type fx_z63_media_remount_trace_gate,%function
+fx_z63_media_remount_trace_gate:
+    str x30, [sp, #-16]!
+    bl fx_z63_media_remount_gate
+    ldr x30, [sp], #16
+    ret
+.size fx_z63_media_remount_trace_gate, .-fx_z63_media_remount_trace_gate
+
 /* Thermal sampler observe gate: site 0x4042892C (BL 0x4041237C) in the
  * periodic temperature display/log function 0x40428738. Run the stock
  * sampler, then read the SZ/MAIN/WiFi/CFX out array only while armed. */

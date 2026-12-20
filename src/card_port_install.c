@@ -40,6 +40,14 @@ enum { FX_VENEER_WORDS = 6u, FX_VENEER_BYTES = 24u };
 #endif
 
 extern _Atomic uint32_t fx_card_port_phase;
+#ifdef FX_BOOT_Z63
+extern int fx_z63_port_media_removed(void) __attribute__((weak));
+static int fx_card_port_runtime_media_removed(void) {
+    return fx_z63_port_media_removed && fx_z63_port_media_removed();
+}
+#else
+static int fx_card_port_runtime_media_removed(void) { return 0; }
+#endif
 #ifndef FX_PORT_INSTALL_TEST
 static int fx_diag_armed;
 #endif
@@ -363,7 +371,8 @@ int fx_card_port_boot_aborted(void) {
 }
 
 int fx_card_port_card_mounted(void) {
-    return fx_card_boot_mount_state(0) == FX_CARD_MOUNT_READY;
+    return !fx_card_port_runtime_media_removed() &&
+        fx_card_boot_mount_state(0) == FX_CARD_MOUNT_READY;
 }
 
 #ifdef FX_BOOT_Z63

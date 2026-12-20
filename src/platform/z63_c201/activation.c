@@ -13,6 +13,12 @@ extern int fx_card_port_can_start_workers(void);
 extern int fx_card_port_workers_confirmed(void);
 extern int fx_card_port_workers_can_run(void);
 
+static _Atomic uint32_t media_removed_early;
+static _Atomic uint32_t media_epoch_early;
+static _Atomic uint32_t card_io_rejected_early;
+static _Atomic uint32_t media_first_error_early;
+static _Atomic uint32_t media_stop_early;
+
 int fx_z63_port_can_start_workers(void) {
     return fx_card_port_can_start_workers() && fx_card_port_card_mounted();
 }
@@ -30,7 +36,84 @@ static int safe_mode_requested(void) {
 
 static void signal_stop(FxZ63PortState *state) {
     uint32_t n=atomic_load_explicit(&state->worker_count,memory_order_acquire);
+    if (!state->workers) return;
     for(uint32_t i=0u;i<n;++i)fx_z63_worker_request_stop(state->workers[i]);
+}
+
+void fx_z63_port_merge_early_media(FxZ63PortState *state) {
+    if (!state) return;
+    const uint32_t epoch = atomic_exchange_explicit(&media_epoch_early, 0u, memory_order_acq_rel);
+    const uint32_t rejected = atomic_exchange_explicit(&card_io_rejected_early, 0u, memory_order_acq_rel);
+    const uint32_t first_error = atomic_exchange_explicit(&media_first_error_early, 0u, memory_order_acq_rel);
+    const uint32_t removed = atomic_exchange_explicit(&media_removed_early, 0u, memory_order_acq_rel);
+    const uint32_t stop = atomic_exchange_explicit(&media_stop_early, 0u, memory_order_acq_rel);
+    if (epoch) atomic_fetch_add_explicit(&state->media_epoch, epoch, memory_order_acq_rel);
+    if (rejected) atomic_fetch_add_explicit(&state->card_io_rejected, rejected, memory_order_relaxed);
+    if (first_error) {
+        uint32_t empty = 0u;
+        (void)atomic_compare_exchange_strong_explicit(&state->media_first_error, &empty, first_error,
+                                                      memory_order_release, memory_order_relaxed);
+        atomic_store_explicit(&state->media_error_observed, first_error, memory_order_release);
+    }
+    if (removed || stop) {
+        atomic_store_explicit(&state->media_removed, 1u, memory_order_release);
+        atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_acq_rel);
+        signal_stop(state);
+    }
+}
+
+int fx_z63_port_media_removed(void) {
+    FxZ63PortState *state = fx_z63_port_state();
+    return state ? atomic_load_explicit(&state->media_removed, memory_order_acquire) != 0u :
+        atomic_load_explicit(&media_removed_early, memory_order_acquire) != 0u;
+}
+
+void fx_z63_port_media_latch(FxZ63PortState *state, uint32_t error) {
+    if (!state) state = fx_z63_port_state();
+    if (!state) {
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(&media_removed_early, &expected, 1u,
+                                                   memory_order_acq_rel, memory_order_acquire)) {
+            atomic_fetch_add_explicit(&media_epoch_early, 1u, memory_order_acq_rel);
+            atomic_store_explicit(&media_first_error_early, error, memory_order_release);
+        }
+        atomic_store_explicit(&media_stop_early, 1u, memory_order_release);
+        return;
+    }
+    uint32_t expected = 0u;
+    if (atomic_compare_exchange_strong_explicit(&state->media_removed, &expected, 1u,
+                                               memory_order_acq_rel,
+                                               memory_order_acquire)) {
+        atomic_fetch_add_explicit(&state->media_epoch, 1u, memory_order_acq_rel);
+        atomic_store_explicit(&state->media_first_error, error, memory_order_release);
+    }
+    atomic_store_explicit(&state->media_error_observed, error, memory_order_release);
+    atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_acq_rel);
+    signal_stop(state);
+}
+
+void fx_z63_port_media_reinsert(FxZ63PortState *state) {
+    if (!state) state = fx_z63_port_state();
+    if (!state) {
+        if (atomic_exchange_explicit(&media_removed_early, 0u, memory_order_acq_rel))
+            atomic_fetch_add_explicit(&media_epoch_early, 1u, memory_order_acq_rel);
+        atomic_store_explicit(&media_stop_early, 0u, memory_order_release);
+        return;
+    }
+    if (atomic_exchange_explicit(&state->media_removed, 0u, memory_order_acq_rel))
+        atomic_fetch_add_explicit(&state->media_epoch, 1u, memory_order_acq_rel);
+    /* The stock error word may be sticky across a successful mount. Treat the
+     * current first error as already observed so a stale value cannot relatch
+     * the Port before a later CardRemove event arrives. */
+    atomic_store_explicit(&state->media_error_observed,
+                          atomic_load_explicit(&state->media_first_error, memory_order_acquire),
+                          memory_order_release);
+}
+
+void fx_z63_port_card_io_rejected(void) {
+    FxZ63PortState *state = fx_z63_port_state();
+    if (state) atomic_fetch_add_explicit(&state->card_io_rejected, 1u, memory_order_relaxed);
+    else atomic_fetch_add_explicit(&card_io_rejected_early, 1u, memory_order_relaxed);
 }
 
 static FxResult wait_for_window(void) {

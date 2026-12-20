@@ -115,7 +115,7 @@ static int adapter_menu_event(void *ctx, void *handle, uint32_t event,
 }
 
 static int adapter_state_load(void *ctx, int *out_master_on,
-                              uint32_t *out_enabled_mask)
+                              uint64_t *out_enabled_mask)
 {
     z63_fenestra_adapter_t *adapter = (z63_fenestra_adapter_t *)ctx;
     if (!adapter->host.state_load) {
@@ -125,7 +125,7 @@ static int adapter_state_load(void *ctx, int *out_master_on,
                                     out_enabled_mask);
 }
 
-static int adapter_state_save(void *ctx, int master_on, uint32_t enabled_mask)
+static int adapter_state_save(void *ctx, int master_on, uint64_t enabled_mask)
 {
     z63_fenestra_adapter_t *adapter = (z63_fenestra_adapter_t *)ctx;
     if (!adapter->host.state_save) {

@@ -18,7 +18,7 @@ from unicorn.arm64_const import (
 )
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "host"))
-from z63_fn3_layout import EG_SHA256, FN3_ID, TEXT_SLOT, TITLE_TOKEN, VISIBLE_ROLES, build_candidate  # noqa: E402
+from z63_fn3_layout import FN3_ID, TEXT_SLOT, TITLE_TOKEN, VISIBLE_ROLES, build_candidate, stock_sha256  # noqa: E402
 
 BASE = 0x40160000
 DATA_BASE = 0xA02808000
@@ -216,7 +216,7 @@ def main():
     parser.add_argument("eg", type=Path)
     args = parser.parse_args()
     image = args.eg.read_bytes()
-    if hashlib.sha256(image).hexdigest() != EG_SHA256:
+    if hashlib.sha256(image).hexdigest() != stock_sha256(image):
         parser.error("expected the original Z6III C2.01 EG image")
     verified = []
     unverified = []

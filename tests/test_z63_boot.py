@@ -13,6 +13,20 @@ sys.path.insert(0, str(ROOT / "host"))
 
 
 class Z63BootTests(unittest.TestCase):
+    def test_media_guard_routes_and_defsyms_are_unique(self):
+        from build_z63_card_port import (
+            MEDIA_GUARD_FLAGS, MEDIA_GUARD_ROUTES, MOVIE_TRACE_FLAGS,
+            MOVIE_TRACE_ROUTES, validate_route_and_defsym_uniqueness,
+        )
+        routes = (*MOVIE_TRACE_ROUTES, *MEDIA_GUARD_ROUTES)
+        flags = (*MOVIE_TRACE_FLAGS, *MEDIA_GUARD_FLAGS)
+        validate_route_and_defsym_uniqueness(
+            [(site, before, link, gate, False) for site, before, link, gate in routes], flags)
+        self.assertEqual(len({row[0] for row in routes}), len(routes))
+        names = [flag.split('=', 1)[1].split('=', 1)[0] for flag in flags if flag.startswith('--defsym=')]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn('--defsym=fx_z63_media_stock_xlate=0x402e4b84', MEDIA_GUARD_FLAGS)
+
     def test_boot_catalog_filters_closed_modules_before_card_open(self):
         source = (ROOT / "src/platform/z63_c201/catalog.c").read_text(encoding="utf-8")
         self.assertIn("static int module_boot_enabled", source)

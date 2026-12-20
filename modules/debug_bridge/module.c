@@ -18,6 +18,7 @@ enum {
     PENDING_DISABLE,
     PENDING_POLL,
     PENDING_ACK,
+    PENDING_STATUS,
 };
 
 static FxSdkClient client;
@@ -36,6 +37,7 @@ static uint32_t handled_trigger;
 static uint32_t ack_sequence;
 static uint32_t ack_result;
 static uint32_t open_failed;
+static uint32_t status_dirty;
 static FxZ63DebugBindingStatus bridge;
 static FxResult last_result;
 
@@ -164,6 +166,9 @@ static void take_reply(const FxServiceModule *api, const FxServiceReply *reply) 
             reply->value[1] == FX_BIND_DEVICE && reply->value[2] == FX_CALL_DEVICE) {
             binding = reply->value[0];
             open_failed = 0u;
+            /* C2.01 has no module UI: read the Port's armed state once after
+             * binding so an already-enabled bridge starts polling jobs. */
+            status_dirty = 1u;
             ui_dirty = 1u;
         } else {
             binding = 0u;
@@ -221,6 +226,13 @@ static void take_reply(const FxServiceModule *api, const FxServiceReply *reply) 
         ack_result = 0u;
         ui_dirty = 1u;
         break;
+    case PENDING_STATUS:
+        take_port_status(reply);
+        last_result = (FxResult)reply->result;
+        status_dirty = 0u;
+        if (reply->result == FX_OK && enabled) turn_poll = 1u;
+        ui_dirty = 1u;
+        break;
     default:
         break;
     }
@@ -249,6 +261,11 @@ int fenestra_module_entry(const FxModuleServices *base) {
                         FX_Z63_DEBUG_BINDING_VERSION) != FX_OK)
             return 0;
         pending_action = PENDING_OPEN;
+        return 0;
+    }
+    if (status_dirty) {
+        if (submit_enable(api, FX_Z63_DEBUG_BIND_STATUS) != FX_OK) return 0;
+        pending_action = PENDING_STATUS;
         return 0;
     }
     if (ack_sequence) {

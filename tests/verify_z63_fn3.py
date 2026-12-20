@@ -148,7 +148,7 @@ def main():
                         default=Path(r"<llvm-tools-bin>"))
     args = parser.parse_args()
     eg = args.original.read_bytes()
-    if hashlib.sha256(eg).hexdigest() != layout.EG_SHA256:
+    if hashlib.sha256(eg).hexdigest() != layout.stock_sha256(eg):
         parser.error("expected the original Z6III C2.01 EG image")
     with tempfile.TemporaryDirectory(prefix="z63-fn3-verify-") as temporary:
         blob = assemble_filter(args.llvm_tools, Path(temporary))

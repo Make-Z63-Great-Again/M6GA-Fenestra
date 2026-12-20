@@ -28,20 +28,20 @@ static int note_error(z63_extension_gate_t *gate, int error)
     return error;
 }
 
-static uint32_t feature_bit(uint32_t index)
+static uint64_t feature_bit(uint32_t index)
 {
-    return UINT32_C(1) << index;
+    return UINT64_C(1) << index;
 }
 
-static uint32_t registered_mask(const z63_extension_gate_t *gate)
+static uint64_t registered_mask(const z63_extension_gate_t *gate)
 {
-    return gate->count >= 32u ? UINT32_MAX
-                              : ((UINT32_C(1) << gate->count) - 1u);
+    return gate->count >= 64u ? UINT64_MAX
+                              : ((UINT64_C(1) << gate->count) - 1u);
 }
 
-static uint32_t default_enabled_mask(const z63_extension_gate_t *gate)
+static uint64_t default_enabled_mask(const z63_extension_gate_t *gate)
 {
-    uint32_t mask = 0u;
+    uint64_t mask = 0u;
     for (uint32_t i = 0u; i < gate->count; ++i) {
         if (gate->entries[i].registered &&
             (gate->entries[i].desc.flags & Z63_EXT_FLAG_DEFAULT_OFF) == 0u)
@@ -336,7 +336,7 @@ int z63_extension_gate_register(z63_extension_gate_t *gate,
 int z63_extension_gate_boot(z63_extension_gate_t *gate)
 {
     int master = 0;
-    uint32_t enabled = 0u;
+    uint64_t enabled = 0u;
     int state_error = 0;
     int result;
 
@@ -382,7 +382,7 @@ int z63_extension_gate_set_feature(z63_extension_gate_t *gate,
 {
     int index;
     int want = on ? 1 : 0;
-    uint32_t bit;
+    uint64_t bit;
     int result;
 
     if (!gate || !gate->initialized) {

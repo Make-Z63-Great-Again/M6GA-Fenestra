@@ -15,5 +15,6 @@ FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
 int fx_z63_debug_arm(FxZ63PortState *);
 void fx_z63_debug_revoke(FxZ63PortState *);
 void fx_z63_debug_shutdown(FxZ63PortState *);
+/* Best-effort APP_READY diagnostic export to FENESTRA\DIAG.TXT. */
 uint32_t fx_z63_diag_dump_now(void *context);
 #endif

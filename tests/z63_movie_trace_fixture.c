@@ -14,6 +14,7 @@
 static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
 uint32_t fx_test_z63_rec_file_type, fx_test_z63_rec_size;
+uint32_t fx_test_z63_media_error;
 static uint64_t stock_calls, stock_arg[5], stock_result;
 static uint64_t xlate_calls, xlate_result;
 static uint64_t thermal_calls, thermal_result;
@@ -23,6 +24,9 @@ static uint64_t flush_calls, flush_arg, flush_result;
 static uint32_t flush_log[64];
 static uint32_t flush_log_count;
 static uint64_t open_calls, open_result;
+static uint64_t remount_calls;
+static uint32_t remount_result;
+static uint32_t media_io_calls;
 static uint64_t open_path_seen, open_flags_seen, open_mode_seen, open_create_seen;
 static uint64_t close_calls, close_arg, close_result;
 static _Atomic uint32_t stress_mode, stress_open_calls, stress_close_calls;
@@ -37,6 +41,37 @@ static const char other_path[] = "D:/DCIM/100NCZ6/DSC_0001.THM";
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return &host_port.record; }
+
+int fx_z63_port_media_removed(void)
+{
+    return atomic_load_explicit(&host_port.media_removed, memory_order_acquire) != 0u;
+}
+
+void fx_z63_port_media_latch(FxZ63PortState *state, uint32_t error)
+{
+    uint32_t expected = 0u;
+    if (atomic_compare_exchange_strong_explicit(&state->media_removed, &expected, 1u,
+                                               memory_order_acq_rel, memory_order_acquire)) {
+        atomic_fetch_add_explicit(&state->media_epoch, 1u, memory_order_acq_rel);
+        atomic_store_explicit(&state->media_first_error, error, memory_order_release);
+    }
+    atomic_store_explicit(&state->media_error_observed, error, memory_order_release);
+    atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_acq_rel);
+}
+
+void fx_z63_port_media_reinsert(FxZ63PortState *state)
+{
+    if (atomic_exchange_explicit(&state->media_removed, 0u, memory_order_acq_rel))
+        atomic_fetch_add_explicit(&state->media_epoch, 1u, memory_order_acq_rel);
+    atomic_store_explicit(&state->media_error_observed,
+                          atomic_load_explicit(&state->media_first_error, memory_order_acquire),
+                          memory_order_release);
+}
+
+void fx_z63_port_card_io_rejected(void)
+{
+    atomic_fetch_add_explicit(&host_port.card_io_rejected, 1u, memory_order_relaxed);
+}
 
 uint64_t fx_z63_movie_stock_write(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
@@ -63,6 +98,81 @@ uint64_t fx_z63_media_stock_xlate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
     ++xlate_calls;
     assert(a0 == 7u);
     return xlate_result;
+}
+
+uint32_t fx_z63_media_stock_remount(const void *context)
+{
+    (void)context;
+    ++remount_calls;
+    return remount_result;
+}
+
+int32_t fx_z63_stock_journal_native_open(const char *path, uint32_t flags, uint32_t attributes)
+{
+    (void)path; (void)flags; (void)attributes;
+    ++media_io_calls;
+    return 7;
+}
+
+uint32_t fx_z63_stock_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
+                                           uint32_t *done, void *arg)
+{
+    (void)fd; (void)data; (void)arg;
+    ++media_io_calls;
+    if (done) *done = bytes;
+    return 0u;
+}
+
+uint32_t fx_z63_stock_journal_native_remove(const char *path)
+{
+    (void)path;
+    ++media_io_calls;
+    return 0u;
+}
+
+uint32_t fx_z63_stock_directory_open(const char *path, int32_t *directory)
+{
+    (void)path;
+    ++media_io_calls;
+    if (directory) *directory = 9;
+    return 0u;
+}
+
+uint32_t fx_z63_stock_directory_next(int32_t directory, void *entry)
+{
+    (void)directory; (void)entry;
+    ++media_io_calls;
+    return 0u;
+}
+
+uint32_t fx_z63_stock_directory_close(int32_t directory)
+{
+    (void)directory;
+    ++media_io_calls;
+    return 0u;
+}
+
+uint32_t fx_z63_stock_pixel_card_rename(const char *from, const char *to)
+{
+    (void)from; (void)to;
+    ++media_io_calls;
+    return 0u;
+}
+
+uint32_t fx_z63_stock_card_mkdir(const char *path)
+{
+    (void)path;
+    ++media_io_calls;
+    return 0u;
+}
+
+uint32_t fx_z63_stock_card_seek64(int32_t fd, int64_t offset, uint32_t whence,
+                                  uint64_t *position)
+{
+    (void)fd; (void)offset; (void)whence;
+    ++media_io_calls;
+    if (position) *position = 123u;
+    return 0u;
 }
 
 uint64_t fx_z63_thermal_stock_sample(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -681,23 +791,81 @@ static void thermal_graceful_stop_tests(void)
 static void suspend_gate_tests(void)
 {
     memset(&host_port, 0, sizeof(host_port));
+    fx_test_z63_media_error = 0u;
     xlate_calls = 0u;
-    /* Master Off: transparent pass-through, nothing latched. */
+    /* A suspend return alone is advisory. The stock error latch is the
+     * removal evidence and must remain clear until CardService updates it. */
     xlate_result = FX_Z63_MEDIA_SUSPENDED;
     assert(fx_z63_media_suspend_gate(7u, 0, 0, 0, 0, 0, 0, 0) == FX_Z63_MEDIA_SUSPENDED);
-    assert(xlate_calls == 1u && atomic_load(&host_port.movie_trace.suspended) == 0u);
-    /* Master On, slot 1 media change: the slot code is latched. */
+    assert(xlate_calls == 1u && fx_z63_port_media_removed() == 0 &&
+           atomic_load(&host_port.movie_trace.suspended) == 0u);
+    /* The error latch is observed independently of the translation return. */
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    fx_test_z63_media_error = FX_Z63_MEDIA_SUSPENDED;
     (void)fx_z63_media_suspend_gate(7u, 0, 0, 0, 0, 0, 0, 0);
+    assert(fx_z63_port_media_removed() == 1);
     assert(atomic_load(&host_port.movie_trace.suspended) == FX_Z63_MEDIA_SUSPENDED);
-    /* Slot 2 variant and a non-suspend result. */
+    /* Once removed, the gate fails closed before re-entering stock CardService. */
     xlate_result = FX_Z63_MEDIA_SUSPENDED | 1u;
-    (void)fx_z63_media_suspend_gate(7u, 0, 0, 0, 0, 0, 0, 0);
-    assert(atomic_load(&host_port.movie_trace.suspended) == (FX_Z63_MEDIA_SUSPENDED | 1u));
+    assert(fx_z63_media_suspend_gate(7u, 0, 0, 0, 0, 0, 0, 0) == FX_Z63_MEDIA_SUSPENDED);
+    assert(atomic_load(&host_port.movie_trace.suspended) == FX_Z63_MEDIA_SUSPENDED);
     xlate_result = 0x80002002u;
-    assert(fx_z63_media_suspend_gate(7u, 0, 0, 0, 0, 0, 0, 0) == 0x80002002u);
-    assert(atomic_load(&host_port.movie_trace.suspended) == (FX_Z63_MEDIA_SUSPENDED | 1u));
-    assert(xlate_calls == 4u);
+    assert(fx_z63_media_suspend_gate(7u, 0, 0, 0, 0, 0, 0, 0) == FX_Z63_MEDIA_SUSPENDED);
+    assert(atomic_load(&host_port.movie_trace.suspended) == FX_Z63_MEDIA_SUSPENDED);
+    assert(xlate_calls == 2u);
+
+    /* Stock removal keeps media state latched and every Port-owned card wrapper
+     * fails immediately without entering its stock file-service call. */
+    media_io_calls = 0u;
+    assert(fx_z63_port_media_removed() == 1);
+    assert(atomic_load(&host_port.media_epoch) == 1u);
+    assert(atomic_load(&host_port.media_first_error) == FX_Z63_MEDIA_SUSPENDED);
+    assert((atomic_load(&host_port.settings) & FX_Z63_SETTINGS_STOP) != 0u);
+    assert(fx_z63_journal_native_open("A:\\FENESTRA\\X", 0u, 0u) < 0);
+    uint32_t done = 99u;
+    assert(fx_z63_journal_native_write(7, 0, 12u, &done, 0) == 0x80000001u && done == 0u);
+    assert(fx_z63_journal_native_remove("A:\\FENESTRA\\X") == 0x80000001u);
+    int32_t directory = 9;
+    assert(fx_z63_directory_open("A:\\FENESTRA", &directory) == 0x80000001u && directory == -1);
+    assert(fx_z63_directory_next(9, 0) == 0x80000001u);
+    assert(fx_z63_directory_close(9) == 0x80000001u);
+    assert(fx_z63_pixel_card_rename("A", "B") == 0x80000001u);
+    assert(fx_z63_card_mkdir("A") == 0x80000001u);
+    uint64_t position = 99u;
+    assert(fx_z63_card_seek64(7, 0, 0u, &position) == 0x80000001u && position == 0u);
+    assert(media_io_calls == 0u);
+    assert(atomic_load(&host_port.card_io_rejected) == 11u);
+    assert(fx_z63_media_remount_gate(0u, 0, 0, 0, 0, 0, 0, 0) == 0x80001003u);
+    assert(remount_calls == 0u && atomic_load(&host_port.card_io_rejected) == 12u);
+
+    /* Reinsertion is owned by CardMountComplete. A stock remount call never
+     * clears the media latch or starts workers by itself. */
+    fx_test_z63_media_error = 0u;
+    fx_z63_port_media_reinsert(&host_port);
+    assert(fx_z63_port_media_removed() == 0 && atomic_load(&host_port.media_epoch) == 2u);
+    remount_result = 0u;
+    assert(fx_z63_media_remount_gate(0u, 0, 0, 0, 0, 0, 0, 0) == 0u);
+    assert(remount_calls == 1u && fx_z63_port_media_removed() == 0);
+    assert(fx_z63_journal_native_open("A:\\FENESTRA\\X", 0u, 0u) == 7);
+    assert(media_io_calls == 1u);
+
+    /* Movie and thermal paths also fail closed before their stock calls. */
+    fx_z63_port_media_latch(&host_port, FX_Z63_MEDIA_SUSPENDED);
+    const uint64_t writes_before = stock_calls;
+    const uint64_t opens_before = open_calls;
+    const uint64_t closes_before = close_calls;
+    assert(fx_z63_movie_write_gate(1u, 0u, 1u, 0u, 0u, 0u, 0u, 0u) == 0x80000001u);
+    assert(fx_z63_movie_open_gate((uint64_t)(uintptr_t)movie_path, 0u, 0u, 0u) == 0x80000001u);
+    assert(fx_z63_movie_close_gate(1u) == 0x80000001u);
+    assert(stock_calls == writes_before && open_calls == opens_before && close_calls == closes_before);
+    memset(&host_port.movie_trace, 0, sizeof(host_port.movie_trace));
+    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    assert(fx_z63_item51_set_thermal_policy(&host_port, FX_Z63_THERMAL_POLICY_SAFE_STOP) == 1);
+    fx_z63_movie_record_started(&host_port);
+    host_port.movie_trace.thermal.state = FX_Z63_THERMAL_CRITICAL;
+    timer_tick();
+    assert(stop_calls == 0u && atomic_load(&host_port.movie_trace.thermal_stop_started) == 1u &&
+           atomic_load(&host_port.movie_trace.thermal_stop_result) == 0x80000001u);
 }
 
 static void record_hook_tests(void)

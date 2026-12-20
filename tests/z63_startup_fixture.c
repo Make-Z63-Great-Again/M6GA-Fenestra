@@ -15,6 +15,31 @@ void fx_z63_ptp_init(FxPtp *ptp) { (void)ptp; }
 void fx_z63_ptp_probe(FxZ63PortState *state) { (void)state; }
 void fx_z63_debug_prepare(FxZ63PortState *state) { (void)state; }
 void fx_z63_debug_shutdown(FxZ63PortState *state) { (void)state; }
+void fx_z63_bootdiag_enable(void) {}
+void fx_z63_bootdiag_write(const char *stage) { (void)stage; }
+void fx_z63_timing_begin(void) {}
+void fx_z63_timing_end(uint32_t slot) { (void)slot; }
+void fx_z63_timing_set(uint32_t slot, uint32_t ms) { (void)slot; (void)ms; }
+uint32_t fx_z63_timing_get(uint32_t slot) { (void)slot; return 0u; }
+void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
+    (void)worker_ms; (void)count;
+}
+uint32_t fx_z63_diag_dump_now(void *context) { (void)context; return 0u; }
+uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker) {
+    (void)worker; return 0u;
+}
+int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *state, uint32_t feature)
+{
+    (void)feature;
+    if (state) atomic_store_explicit((_Atomic uint32_t *)&state->fenestra_master_on, 1u, memory_order_release);
+    return 0;
+}
+int fx_z63_fenestra_gate_set_feature(FxZ63PortState *state, uint32_t id_code, int on) {
+    (void)state; (void)id_code; (void)on; return 0;
+}
+int fx_z63_fenestra_gate_r3d_retry(FxZ63PortState *state) {
+    (void)state; return 0;
+}
 void fx_z63_ai_init(FxZ63AiModels *state) { (void)state; }
 void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) { (void)photo; }
 void fx_z63_movie_trace_tick(FxZ63PortState *state) { (void)state; }
@@ -35,11 +60,13 @@ static void *settings_stack;
 static FxZ63NativeTask settings_task;
 static uint32_t settings_resumes,shutdown_waits,release_catalog_after;
 static int shutdown_on_create,attached;
+static uint32_t dispatch_calls;
 static const char *const paths[] = {
     "A:\\FENESTRA\\B_236BBD.FLG", "A:\\FENESTRA\\S_236BBD.0", "A:\\FENESTRA\\S_236BBD.1",
 };
 struct FxZ63ModuleWorker { uint32_t phase, entered; };
 static FxZ63ModuleWorker mock_worker;
+static FxZ63ModuleWorker *mock_workers[1];
 static void event(uint32_t id);
 
 int fx_card_port_boot_aborted(void) { return aborted; }
@@ -74,6 +101,7 @@ int32_t fx_z63_native_task_resume(int32_t task) {
 uintptr_t fx_card_port_state_get(void) { return (uintptr_t)port; }
 uintptr_t fx_card_port_state_publish(uintptr_t candidate) {
     if (!port) port = (FxZ63PortState *)candidate;
+    atomic_store(&port->fenestra_master_on, 1u);
     return (uintptr_t)port;
 }
 void fx_z63_menu_install(FxZ63PortState *p) { assert(port && p == port); ++menu_calls; }
@@ -117,13 +145,27 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
 void fx_z63_worker_request_stop(FxZ63ModuleWorker *w) { assert(w==&mock_worker); w->phase=FX_Z63_WORKER_STOPPED; }
 uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *w) { return w->phase; }
 int fx_z63_worker_entered(const FxZ63ModuleWorker *w) { return w->entered!=0u; }
-uint64_t fx_z63_bootstrap_dispatch(void *message, uint32_t sync) { assert(message); return 42u + sync; }
+uint64_t fx_z63_bootstrap_dispatch(void *message, uint32_t sync)
+{
+    (void)message;
+    ++dispatch_calls;
+    return 42u + sync;
+}
 
-static void event(uint32_t id) {
+static void event_slot(uint32_t id, uint32_t slot) {
+    uint32_t message[11] = {0};
+    message[8] = id;
+    message[10] = slot;
+    assert(fx_z63_card_port_dispatch(message, 1u) == 43u);
+}
+
+static void short_event(uint32_t id) {
     uint32_t message[9] = {0};
     message[8] = id;
     assert(fx_z63_card_port_dispatch(message, 1u) == 43u);
 }
+
+static void event(uint32_t id) { event_slot(id, 0u); }
 
 static void run_settings(void) {
     assert(settings_resumes == 1u);
@@ -403,6 +445,47 @@ int main(int argc, char **argv) {
     mounted=0;
     run_settings();
     assert(status()==FX_Z63_JOURNAL_IO && opens==3u && !writes && !removes && !closes);
+
+    /* Media events are forwarded exactly once, slot-qualified, and remain
+     * fail-closed across the interval before Port state exists. */
+    reset();
+    dispatch_calls = 0u;
+    short_event(1u);
+    assert(dispatch_calls == 1u && !fx_z63_port_media_removed());
+    dispatch_calls = 0u;
+    assert(fx_z63_card_port_dispatch(0, 1u) == 43u && dispatch_calls == 1u);
+    event_slot(24u, 0u);
+    assert(!port && fx_z63_port_media_removed());
+    event_slot(23u, 1u);
+    assert(fx_z63_port_media_removed());
+    event_slot(25u, 1u);
+    assert(fx_z63_port_media_removed());
+    event(FX_BOOT_APP_READY);
+    assert(port && fx_z63_port_media_removed() &&
+           atomic_load(&port->media_epoch) == 1u &&
+           atomic_load(&port->media_first_error) == UINT32_C(0x80005010));
+    mock_worker = (FxZ63ModuleWorker){FX_Z63_WORKER_ACTIVE, 1u};
+    mock_workers[0] = &mock_worker;
+    port->workers = mock_workers;
+    atomic_store(&port->worker_count, 1u);
+    const uint32_t forwarded = dispatch_calls;
+    event_slot(25u, 0u);
+    assert(dispatch_calls == forwarded + 1u && !fx_z63_port_media_removed() &&
+           atomic_load(&port->media_epoch) == 2u &&
+           mock_worker.phase == FX_Z63_WORKER_ACTIVE);
+    event_slot(24u, 1u);
+    assert(!fx_z63_port_media_removed());
+    event_slot(26u, 0u);
+    assert(fx_z63_port_media_removed() && mock_worker.phase == FX_Z63_WORKER_STOPPED);
+    event_slot(28u, 0u);
+    assert(fx_z63_port_media_removed() && mock_worker.phase == FX_Z63_WORKER_STOPPED);
+    event_slot(25u, 0u);
+    assert(!fx_z63_port_media_removed() && atomic_load(&port->media_epoch) == 4u);
+    event_slot(27u, 0u);
+    assert(fx_z63_port_media_removed() && atomic_load(&port->media_epoch) == 5u);
+    event_slot(25u, 0u);
+    assert(!fx_z63_port_media_removed() && atomic_load(&port->media_epoch) == 6u);
+    port->workers = 0;
     reset();
     return 0;
 }

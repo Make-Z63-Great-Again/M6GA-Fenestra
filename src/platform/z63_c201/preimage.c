@@ -2,6 +2,7 @@
 #include "fenestra.h"
 #include "fenestra_memory.h"
 #include "fenestra_platform.h"
+#include "preimage.h"
 #include <stdint.h>
 
 enum {
@@ -11,30 +12,29 @@ enum {
 
 #define FX_Z63_STAGE6_SAFE_BEGIN UINT64_C(0x41800000)
 #define FX_Z63_STAGE6_SAFE_END   UINT64_C(0x451f9000)
+#define FX_Z63_FIRMWARE_BEGIN    UINT64_C(0x40160000)
+#define FX_Z63_FIRMWARE_END      UINT64_C(0x451f9000)
 #define FX_Z63_STAGE6_DDR_BEGIN  UINT64_C(0xa00000000)
 #define FX_Z63_STAGE6_DDR_END    UINT64_C(0xa40000000)
 
-typedef struct {
-    uint64_t address;
-    uint32_t bytes, flags;
-    uint8_t digest[32];
-} FxZ63Item51Preimage;
-
-extern const FxZ63Item51Preimage fx_z63_item51_preimages[];
-extern const FxZ63Item51Preimage fx_z63_raw_precapture_preimages[];
-extern const FxZ63Item51Preimage fx_z63_wav_shutter_preimages[];
-extern const FxZ63Item51Preimage fx_z63_c6_preimages[];
-extern const FxZ63Item51Preimage fx_z63_c24_preimages[];
+extern const FxZ63Preimage fx_z63_item51_preimages[];
+extern const FxZ63Preimage fx_z63_raw_precapture_preimages[];
+extern const FxZ63Preimage fx_z63_wav_shutter_preimages[];
+extern const FxZ63Preimage fx_z63_c6_preimages[];
+extern const FxZ63Preimage fx_z63_c24_preimages[];
 
 #if defined(__aarch64__)
 extern uint64_t fx_card_boot_translation(uintptr_t address, uint32_t write);
 
-static int preimage_range_mapped(uint64_t address, uint32_t bytes) {
+static int preimage_range_mapped(uint64_t address, uint32_t bytes,
+                                 int allow_firmware_text) {
     if (!bytes || bytes > UINT32_C(0x100000) || address > UINT64_MAX - bytes)
         return 0;
     uint64_t end = address + bytes;
     int in_range =
-        (address >= FX_Z63_STAGE6_SAFE_BEGIN && end <= FX_Z63_STAGE6_SAFE_END) ||
+        (allow_firmware_text
+             ? (address >= FX_Z63_FIRMWARE_BEGIN && end <= FX_Z63_FIRMWARE_END)
+             : (address >= FX_Z63_STAGE6_SAFE_BEGIN && end <= FX_Z63_STAGE6_SAFE_END)) ||
         (address >= FX_Z63_STAGE6_DDR_BEGIN && end <= FX_Z63_STAGE6_DDR_END);
     if (!in_range)
         return 0;
@@ -50,7 +50,9 @@ static int preimage_range_mapped(uint64_t address, uint32_t bytes) {
 #else
 int fx_z63_test_preimage_mapped(uint64_t address, uint32_t bytes) __attribute__((weak));
 
-static int preimage_range_mapped(uint64_t address, uint32_t bytes) {
+static int preimage_range_mapped(uint64_t address, uint32_t bytes,
+                                 int allow_firmware_text) {
+    (void)allow_firmware_text;
     if (!bytes || bytes > UINT32_C(0x100000) || address > UINT64_MAX - bytes)
         return 0;
     if (fx_z63_test_preimage_mapped)
@@ -59,7 +61,8 @@ static int preimage_range_mapped(uint64_t address, uint32_t bytes) {
 }
 #endif
 
-static FxResult check_preimages(const FxZ63Item51Preimage *item) {
+FxResult fx_z63_preimage_check_table(const FxZ63Preimage *item,
+                                     int allow_firmware_text) {
     if (!item) return FX_INTEGRITY;
     for (; item->address != 0u; ++item) {
         if (!item->bytes || item->bytes > UINT32_C(0x100000)) return FX_INTEGRITY;
@@ -68,7 +71,8 @@ static FxResult check_preimages(const FxZ63Item51Preimage *item) {
                 return FX_INTEGRITY;
             continue;
         }
-        if (!preimage_range_mapped(item->address, item->bytes))
+        if (!preimage_range_mapped(item->address, item->bytes,
+                                   allow_firmware_text))
             return FX_INTEGRITY;
         uint8_t digest[32];
         fx_sha256((const void *)(uintptr_t)item->address, item->bytes, digest);
@@ -77,8 +81,12 @@ static FxResult check_preimages(const FxZ63Item51Preimage *item) {
     return FX_OK;
 }
 
+static FxResult check_preimages(const FxZ63Preimage *item) {
+    return fx_z63_preimage_check_table(item, 0);
+}
+
 FxResult fx_card_port_preimage_check(void) {
-    static const FxZ63Item51Preimage * const tables[] = {
+    static const FxZ63Preimage * const tables[] = {
         fx_z63_item51_preimages,
         fx_z63_raw_precapture_preimages,
         fx_z63_wav_shutter_preimages,

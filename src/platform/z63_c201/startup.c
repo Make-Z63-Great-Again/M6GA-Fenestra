@@ -6,7 +6,7 @@
 #include "fenestra_memory.h"
 #include "movie_trace.h"
 #include "fenestra_gate.h"
-#include "z63_feature_catalog.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "boot_timing.h"
 
 /* Present only in the ProRes-enabled Port build. */
@@ -16,10 +16,8 @@ extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
  * the whole attach, independent of module workers. */
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
-#ifdef FX_Z63_GCSV
-    if (state && fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
+    if (state)
         fx_z63_gyro_tick(state);
-#endif
     if (fx_z63_prores_service) fx_z63_prores_service(state);
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     fx_z63_movie_trace_tick(state);
@@ -218,10 +216,6 @@ static uint32_t save_settings(FxZ63PortState *state, uint32_t command) {
 
 static void settings_worker(void *context) {
     FxZ63PortState *state = context;
-#ifdef FX_Z63_GCSV
-    if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
-        fx_z63_gyro_enable(state);
-#endif
     for (;;) {
         uint32_t command = atomic_load_explicit(&state->settings, memory_order_acquire);
         if (command & FX_Z63_SETTINGS_STOP) break;

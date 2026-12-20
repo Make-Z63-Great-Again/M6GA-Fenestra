@@ -17,7 +17,7 @@
   状态机（路径白名单、临时文件、CRC32/SHA-256 校验、备份、替换/删除/回滚）。
 - `src/z63_debug_protocol.c`、`include/z63_debug_bridge.h`：FDBG v2 卡 FS
   协议操作；`Audio/Flash/NVM/固件写` 仍不存在或拒绝。
-- 菜单项：`Fenestra -> System -> 卡写入 Card write`（catalog id 28，
+- 菜单项：`Fenestra -> System -> 卡写入 Card write`（catalog id 31，
   `Z63_EXT_FLAG_DEFAULT_OFF`；FDBG `GATE_SET` 拒绝 feature >= 24，主机无法
   远程开启）。
 

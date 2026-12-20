@@ -5,6 +5,7 @@
 #include "module_worker.h"
 #include "storage_paths.h"
 #include "fenestra_gate.h"
+#include "z63_feature_catalog.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "fenestra_memory.h"
@@ -13,6 +14,8 @@
 #include "fenestra_sha256.h"
 #include "save_diag.h"
 #include "z63_debug_card_fs.h"
+#include "raw_precapture.h"
+#include "z63_feature_catalog.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
 #endif
@@ -24,8 +27,11 @@ extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint64_t fx_z63_menu_navigate(uint32_t page);
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void) __attribute__((weak));
 extern const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void) __attribute__((weak));
+extern const FxZ63SaveDiag *fx_z63_fn3_save_diag(void) __attribute__((weak));
+extern void fx_z63_dehaze_diag(int *preimage, int *provider, int *error,
+                               uint32_t *strength, const char **route)
+    __attribute__((weak));
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
-extern uint32_t fx_z63_pixel_card_rename(const char *, const char *) __attribute__((weak));
 extern uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *) __attribute__((weak));
 extern uint32_t fx_z63_card_mkdir(const char *) __attribute__((weak));
 extern uint32_t fx_z63_directory_open(const char *, int32_t *) __attribute__((weak));
@@ -36,10 +42,12 @@ extern int fx_z63_ui_tap_preimage_ok(void) __attribute__((weak));
 extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t action) __attribute__((weak));
 
 #define DEBUG_DIAG_PATH FX_Z63_CONFIG_DIR "\\DIAG.TXT"
+#define DEBUG_DIAG_TEMP_PATH DEBUG_DIAG_PATH ".NEW"
 #define DEBUG_FLAG_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".FLG"
 #define DEBUG_FLAG_BAK_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".BAK"
 #define DEBUG_CARD_PREFIX FX_Z63_CONFIG_DIR "\\"
 #define DEBUG_FS_OPEN_WRITE 0x301u
+#define DEBUG_DIAG_OPEN_CREATE 0x302u
 
 static int32_t debug_fs_write_fd = -1;
 static uint8_t debug_fs_audit_buf[4096];
@@ -442,8 +450,8 @@ static uint32_t probe_gate_get(void *context, uint32_t feature_id,
     out->feature_id = feature_id;
     out->master_on = atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u;
     if (feature_id == FX_Z63_DEBUG_GATE_MASTER) {
-        out->armed = state->fenestra_adapter.gate.armed_mask;
-        out->visible = state->fenestra_adapter.gate.failed_arm_mask;
+        out->armed = (uint32_t)state->fenestra_adapter.gate.armed_mask;
+        out->visible = (uint32_t)state->fenestra_adapter.gate.failed_arm_mask;
         out->persisted = state->fenestra_adapter.gate.count;
         return FX_Z63_DEBUG_OK;
     }
@@ -493,8 +501,8 @@ static uint32_t probe_gate_set(void *context, uint32_t feature_id, uint32_t enab
             entry->last_arm_result = rc;
             if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
             entry->armed = 1u;
-            gate->armed_mask |= (UINT32_C(1) << i);
-            gate->failed_arm_mask &= ~(UINT32_C(1) << i);
+            gate->armed_mask |= (UINT64_C(1) << i);
+            gate->failed_arm_mask &= ~(UINT64_C(1) << i);
             if (entry->row_bound && gate->port.menu_show) {
                 (void)gate->port.menu_show(gate->port.ctx, entry->row_handle, 1);
                 entry->row_visible = 1u;
@@ -506,7 +514,7 @@ static uint32_t probe_gate_set(void *context, uint32_t feature_id, uint32_t enab
             entry->last_rollback_result = rc;
             if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
             entry->armed = 0u;
-            gate->armed_mask &= ~(UINT32_C(1) << i);
+            gate->armed_mask &= ~(UINT64_C(1) << i);
             if (entry->row_bound && gate->port.menu_show) {
                 (void)gate->port.menu_show(gate->port.ctx, entry->row_handle, 0);
                 entry->row_visible = 0u;
@@ -563,13 +571,74 @@ static uint32_t diag_append_save(char *buf, uint32_t cap, uint32_t pos,
     return diag_append_u32(buf, cap, pos, diag->bytes);
 }
 
+static int gyro_module_name(const char *name)
+{
+    static const char id[] = "gyro_gcsv";
+    uint32_t i = 0u;
+    if (!name)
+        return 0;
+    while (id[i] && name[i] == id[i])
+        ++i;
+    return !id[i] && (!name[i] || (name[i] == '.' && name[i + 1u] == 'w' &&
+                                   name[i + 2u] == 'l' && name[i + 3u] == 'm' &&
+                                   !name[i + 4u]));
+}
+
+static int gyro_module_snapshot(const FxZ63PortState *state, FxZ63DebugModule *out)
+{
+    uint32_t count;
+    if (!state || !out || !state->workers)
+        return 0;
+    count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
+    for (uint32_t i = 0u; i < count; ++i) {
+        FxZ63DebugModule module;
+        if (fx_z63_worker_snapshot(state->workers[i], &module) &&
+            gyro_module_name(module.name)) {
+            *out = module;
+            return 1;
+        }
+    }
+    memset(out, 0, sizeof(*out));
+    return 0;
+}
+
+static void diag_debug_module(const FxZ63PortState *state, uint32_t *loaded,
+                              uint32_t *phase, uint32_t *entered) {
+    if (loaded) *loaded = 0u;
+    if (phase) *phase = 0u;
+    if (entered) *entered = 0u;
+    if (!state || !state->workers) return;
+    const uint32_t count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
+    for (uint32_t i = 0u; i < count; ++i) {
+        FxZ63DebugModule module;
+        if (!fx_z63_worker_snapshot(state->workers[i], &module)) continue;
+        /* FxZ63DebugModule.name is a 16-byte wire field, so the .wlm suffix
+         * may be truncated. The stable debug_bridge stem is sufficient. */
+        if (memcmp(module.name, "debug_bridge", 12u) != 0) continue;
+        if (loaded) *loaded = 1u;
+        if (phase) *phase = module.phase;
+        if (entered) *entered = module.entered;
+        return;
+    }
+}
+
 static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap) {
+    uint32_t debug_loaded = 0u, debug_phase = 0u, debug_entered = 0u;
+    diag_debug_module(state, &debug_loaded, &debug_phase, &debug_entered);
     uint32_t pos = 0u;
+    const FxZ63PhotoTools *photo = &state->photo;
+    const uint32_t wide_stage =
+        atomic_load_explicit(&photo->wide_stage, memory_order_relaxed);
+    const uint32_t wide_failed =
+        atomic_load_explicit(&photo->wide_failed_stage, memory_order_relaxed);
+    FxZ63DebugModule gyro_module;
+    const int gyro_module_loaded = gyro_module_snapshot(state, &gyro_module);
+    const FxZ63GyroSidecar *gyro = &state->gyro;
     pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\nmaster=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, " armed_mask=");
-    pos = diag_append_u32(buf, cap, pos, state->fenestra_armed_mask);
+    pos = diag_append_u32(buf, cap, pos, (uint32_t)state->fenestra_armed_mask);
     pos = diag_append_str(buf, cap, pos, " preimage=");
     pos = diag_append_u32(buf, cap, pos, state->debug.preimage_ok);
     pos = diag_append_str(buf, cap, pos, " ptp_ready=");
@@ -581,8 +650,109 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " ptp_route=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->ptp_route, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " fn3_state=");
+    pos = diag_append_hex32(buf, cap, pos,
+                            atomic_load_explicit(&state->fn3_state, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " fn3_applied=");
+    pos = diag_append_u32(buf, cap, pos, state->fn3_applied);
+    pos = diag_append_str(buf, cap, pos, " fn3_cfg=");
+    pos = diag_append_u32(buf, cap, pos, state->fn3_cfg_enabled ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " fn3_cfg_valid_mask=");
+    pos = diag_append_u32(buf, cap, pos, state->fn3_cfg_valid_mask);
+    pos = diag_append_str(buf, cap, pos, " fn3_save_count=");
+    pos = diag_append_u32(buf, cap, pos, state->fn3_cfg_save_count);
+    pos = diag_append_str(buf, cap, pos, " fn3_save_rc=");
+    pos = diag_append_hex32(buf, cap, pos, state->fn3_cfg_save_rc);
+    pos = diag_append_str(buf, cap, pos, " gyro_gate_enabled=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " gyro_app_ready=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->app_ready, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_route_installed=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->route_installed, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_hook_armed=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&fx_z63_gyro_hook_armed, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_module_loaded=");
+    pos = diag_append_u32(buf, cap, pos, gyro_module_loaded ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " gyro_module_phase=");
+    pos = diag_append_u32(buf, cap, pos, gyro_module_loaded ? gyro_module.phase : 0u);
+    pos = diag_append_str(buf, cap, pos, " gyro_module_entered=");
+    pos = diag_append_u32(buf, cap, pos, gyro_module_loaded ? gyro_module.entered : 0u);
+    pos = diag_append_str(buf, cap, pos, " gyro_video_start_events=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->video_start_events, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_video_end_events=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->video_end_events, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_samples=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->samples, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_ring_capacity=");
+    pos = diag_append_u32(buf, cap, pos, FX_Z63_GYRO_RING_CAP);
+    pos = diag_append_str(buf, cap, pos, " gyro_dropped=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->ring.dropped, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_clips_done=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->clips_done, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_rows=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->rows, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_recording=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->recording, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_open_rc=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->open_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_write_rc=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->write_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_close_rc=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->close_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_commit_rc=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->commit_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_write_after_stop=1");
+    pos = diag_append_str(buf, cap, pos, " gyro_last_error=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->last_result, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_path_captured=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->path_captured, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " debug_loaded=");
+    pos = diag_append_u32(buf, cap, pos, debug_loaded);
+    pos = diag_append_str(buf, cap, pos, " debug_phase=");
+    pos = diag_append_u32(buf, cap, pos, debug_phase);
+    pos = diag_append_str(buf, cap, pos, " debug_entered=");
+    pos = diag_append_u32(buf, cap, pos, debug_entered);
+    pos = diag_append_str(buf, cap, pos, " debug_attached=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.attached);
+    pos = diag_append_str(buf, cap, pos, " debug_enabled=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.enabled);
+    pos = diag_append_str(buf, cap, pos, " fdbg_protocol=");
+    pos = diag_append_u32(buf, cap, pos, FX_Z63_DEBUG_PROTOCOL_VERSION);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_sequence=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.trigger_sequence);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_pending=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.trigger_pending);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_completed=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.trigger_completed);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_result=");
+    pos = diag_append_u32(buf, cap, pos, state->debug.trigger_result);
+    pos = diag_append_str(buf, cap, pos, " fdbg_job_ready=");
+    pos = diag_append_u32(buf, cap, pos,
+                          state->debug.attached && state->debug.enabled &&
+                          !state->debug.trigger_pending);
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
+    /* Safe Format: enabled bit, then hit/pass/intercept/error counters and the
+     * last status. A real-camera format test reads these after formatting. */
+    pos = diag_append_str(buf, cap, pos, " safe_format=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_SAFE_FORMAT) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->safe_format.hits, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->safe_format.passes, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->safe_format.intercepts, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->safe_format.errors, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_hex32(buf, cap, pos,
+                            atomic_load_explicit(&state->safe_format.last_status, memory_order_relaxed));
     pos = diag_append_str(buf, cap, pos, " r3d_state=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->r3d_state, memory_order_acquire));
@@ -595,13 +765,197 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " r3d_last_result=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->r3d_last_result, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\nmedia_removed=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->media_removed, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " media_epoch=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->media_epoch, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " card_io_rejected=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->card_io_rejected, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " first_media_error=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->media_first_error, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " workers=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->worker_count, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
                            fx_z63_fenestra_gate_save_diag ?
                            fx_z63_fenestra_gate_save_diag() : 0);
     pos = diag_append_save(buf, cap, pos, " lut_save",
                            fx_z63_lut3d_save_diag ? fx_z63_lut3d_save_diag() : 0);
+    pos = diag_append_save(buf, cap, pos, " fn3_save",
+                           fx_z63_fn3_save_diag ? fx_z63_fn3_save_diag() : 0);
     pos = diag_append_str(buf, cap, pos, "\n");
+    pos = diag_append_str(buf, cap, pos, "photo_preimage=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_photo_tools_sdr_preimage_ok() ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " sdr_wired=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_photo_tools_sdr_heif_wired() ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " sdr_callbacks=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_sdr_callbacks,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " sdr_result=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_sdr_result,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " tone_set_rc=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_tone_set,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " tone_readback=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_tone_readback,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " sdr_heif=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->sdr_heif,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " sdr_route_ready=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_route_ready,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " sdr_effective_mode=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_ctx_effective,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " photo_ctx_hook=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_ctx_callbacks,
+                                               memory_order_relaxed) != 0u ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " ctx_callbacks=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_ctx_callbacks,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " ctx_combo=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_ctx_combo,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " ctx_mode=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->diag_last_ctx_mode,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, "\n");
+    /* RAW pre-capture state.  release/quality/compression are the ordinary
+     * setting keys; hsfc=0 means the Port is holding the stock JPEG-only
+     * predicate open for this mode.  pc_admit/pc_keep/pc_fill/pc_refuse are
+     * monotonic counters and pc_refuse_why is the DIAG code of the last
+     * refused frame (1 frame, 2 strip address, 3 format pair, 4 dimensions,
+     * 5 length, 6 payload). */
+    pos = diag_append_str(buf, cap, pos, "raw_pc release=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE));
+    pos = diag_append_str(buf, cap, pos, " quality=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY));
+    pos = diag_append_str(buf, cap, pos, " compression=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION));
+    pos = diag_append_str(buf, cap, pos, " hsfc=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_pc_hsfc());
+    pos = diag_append_str(buf, cap, pos, " ring_used=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.used);
+    pos = diag_append_str(buf, cap, pos, " ring_rejected=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.rejected);
+    pos = diag_append_str(buf, cap, pos, " pc_admit=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.admitted);
+    pos = diag_append_str(buf, cap, pos, " pc_keep=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.kept);
+    pos = diag_append_str(buf, cap, pos, " pc_fill=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.published);
+    pos = diag_append_str(buf, cap, pos, " pc_refuse=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.refused);
+    pos = diag_append_str(buf, cap, pos, " pc_refuse_why=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.last_refused);
+    pos = diag_append_str(buf, cap, pos, "\n");
+    pos = diag_append_str(buf, cap, pos, "wide_enabled=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (atomic_load_explicit(&photo->selected_custom,
+                                                memory_order_relaxed) == FX_Z63_PHOTO_AREA_239 ||
+                           atomic_load_explicit(&photo->selected_custom,
+                                                memory_order_relaxed) == FX_Z63_PHOTO_AREA_6524) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_area=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->selected_custom, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " wide_routeb_preimage=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_photo_tools_routeb_preimage_ok() ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_imageframe_set=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_imageframe_set,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " wide_imageframe_readback=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_imageframe_readback,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " wide_geometry_record=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_GEOMETRY_RECORD) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_shot_record=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_SHOT_RECORD) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_encoder_config=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_ENCODER_CONFIG) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_liveview=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_LIVEVIEW) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_af=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_AF) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_snor_descriptor=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_SNOR_DESCRIPTOR) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_failed_stage=");
+    pos = diag_append_u32(buf, cap, pos, wide_failed);
+    pos = diag_append_str(buf, cap, pos, " wide_rollback=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_rollback,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " wide_roi=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_roi_x, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ",");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_roi_y, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ",");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_roi_w, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ",");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_roi_h, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, "\n");
+    {
+        int dehaze_preimage = 0, dehaze_provider = 0, dehaze_error = 0;
+        uint32_t dehaze_strength = 0u;
+        const char *dehaze_route = "unknown";
+        if (fx_z63_dehaze_diag)
+            fx_z63_dehaze_diag(&dehaze_preimage, &dehaze_provider, &dehaze_error,
+                               &dehaze_strength, &dehaze_route);
+        pos = diag_append_str(buf, cap, pos, "dehaze=");
+        pos = diag_append_str(buf, cap, pos,
+                              fx_z63_fenestra_gate_feature_enabled(
+                                  state, Z63_FEATURE_DEHAZE)
+                                  ? "enabled" : "disabled");
+        pos = diag_append_str(buf, cap, pos, " dehaze_preimage=");
+        pos = diag_append_str(buf, cap, pos,
+                              dehaze_preimage > 0 ? "pass" :
+                              dehaze_preimage < 0 ? "fail" : "unknown");
+        pos = diag_append_str(buf, cap, pos, " dehaze_provider=");
+        pos = diag_append_str(buf, cap, pos, dehaze_provider ? "ready" : "none");
+        pos = diag_append_str(buf, cap, pos, " dehaze_error=");
+        pos = diag_append_str(buf, cap, pos,
+                              dehaze_error == 0 ? "0" :
+                              dehaze_error == (int)FX_CAPABILITY ? "capability" :
+                              dehaze_error == (int)FX_INTEGRITY ? "integrity" :
+                              dehaze_error == (int)FX_ARGUMENT ? "argument" : "error");
+        pos = diag_append_str(buf, cap, pos, " dehaze_route=");
+        pos = diag_append_str(buf, cap, pos, dehaze_route ? dehaze_route : "unknown");
+        pos = diag_append_str(buf, cap, pos, " dehaze_strength=");
+        pos = diag_append_u32(buf, cap, pos, dehaze_strength);
+        pos = diag_append_str(buf, cap, pos, "\n");
+    }
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
         const FxZ63DebugLog *entry =
             &state->debug.logs[(state->debug.log_head + i) % FX_Z63_DEBUG_LOG_SLOTS];
@@ -836,7 +1190,6 @@ static int native_abort_write(void *ctx, const char *rel) {
 
 static int native_rename_path(void *ctx, const char *from, const char *to) {
     (void)ctx;
-    if (!fx_z63_pixel_card_rename) return -1;
     char src[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     char dst[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(from, src, sizeof(src)) ||
@@ -1345,14 +1698,64 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
     if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return FX_Z63_DEBUG_NOT_READY;
-    char text[1024];
+    char text[4096];
     const uint32_t len = diag_build(state, text, sizeof(text));
-    int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_PATH, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
+    if (len == 0u || len + 1u >= sizeof(text)) return FX_Z63_DEBUG_NOT_READY;
+    /* Stock never rewrites DIAG.TXT in place: create a fresh .NEW entry so the
+     * create-commit path flushes on close, verify it from the card and only
+     * then replace the live diagnostic with a rename. A failure leaves the
+     * previous DIAG.TXT untouched. */
+    (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+    int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_TEMP_PATH, DEBUG_DIAG_OPEN_CREATE, 0u);
     if (fd < 0) return FX_Z63_DEBUG_NOT_READY;
     uint32_t written = 0u;
     uint32_t rc = fx_z63_journal_native_write(fd, text, len, &written, 0);
-    (void)fx_card_boot_close(0, fd);
-    if (rc != 0u || written != len) return FX_Z63_DEBUG_NOT_READY;
+    uint32_t closed = fx_card_boot_close(0, fd);
+    if (rc != 0u || written != len || closed != 0u) {
+        (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    fd = fx_card_boot_open(0, DEBUG_DIAG_TEMP_PATH, FX_TEXT_READ);
+    if (fd < 0) {
+        (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    char verify[64];
+    uint32_t checked = 0u;
+    int exact = 1;
+    for (;;) {
+        uint32_t got = 0u;
+        rc = fx_card_boot_read_native(0, fd, verify, (uint32_t)sizeof(verify), &got);
+        if (rc != 0u) { exact = 0; break; }
+        if (got == 0u) break;
+        if (got > sizeof(verify) || got > len - checked ||
+            memcmp(verify, text + checked, got) != 0) {
+            exact = 0;
+            break;
+        }
+        checked += got;
+    }
+    closed = fx_card_boot_close(0, fd);
+    if (rc != 0u || closed != 0u || !exact || checked != len) {
+        (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    int old_exists = 0;
+    fd = fx_card_boot_open(0, DEBUG_DIAG_PATH, FX_TEXT_READ);
+    if (fd >= 0) {
+        (void)fx_card_boot_close(0, fd);
+        old_exists = 1;
+    }
+    if (old_exists && fx_z63_journal_native_remove(DEBUG_DIAG_PATH) != 0u) {
+        (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    rc = fx_z63_pixel_card_rename(DEBUG_DIAG_TEMP_PATH, DEBUG_DIAG_PATH);
+    if (rc != 0u) {
+        /* The live name is free; put the verified temp back under its name. */
+        if (fx_z63_pixel_card_rename(DEBUG_DIAG_TEMP_PATH, DEBUG_DIAG_PATH) != 0u)
+            return FX_Z63_DEBUG_NOT_READY;
+    }
     out->total_bytes = len;
     out->crc32 = fx_z63_debug_crc32_final(
         fx_z63_debug_crc32_update(UINT32_C(0xffffffff), (const uint8_t *)text, len));
@@ -1590,7 +1993,7 @@ static uint32_t probe_ui_state(void *context, FxZ63DebugUiState *out) {
     out->selected_row = 0u;
     out->rows = has_menu ? menu.rows : 0u;
     out->master_on = atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u;
-    out->armed_mask = state->fenestra_armed_mask;
+    out->armed_mask = (uint32_t)state->fenestra_armed_mask;
     out->preimage_ok = state->debug.preimage_ok;
     out->flags = (has_menu && menu.installed ? FX_Z63_DEBUG_UI_FLAG_MENU_INSTALLED : 0u) |
                  ((fx_z63_ui_tap_preimage_ok && fx_z63_ui_tap_preimage_ok())
@@ -1653,16 +2056,45 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
         else if (!fx_z63_ptp_ready()) result = FX_INTEGRITY;
         else if (!fx_z63_port_admits_modules()) result = FX_INTERRUPTED;
         else {
+            const int enforced = atomic_load_explicit(
+                &state->fenestra_gate_enforced, memory_order_acquire) != 0u;
+            const int debug_feature = fx_z63_fenestra_gate_feature_enabled(
+                state, Z63_FEATURE_DEBUG_BRIDGE) != 0;
+            const int write_feature = fx_z63_fenestra_gate_feature_enabled(
+                state, Z63_FEATURE_CARD_WRITE) != 0;
+            const int bridge_ready = master_allowed(state) &&
+                debug_runtime_words_ok() && fx_z63_ptp_ready() &&
+                state->debug.preimage_ok;
+            /* With the gate booted, its menu entries are the operator's
+             * explicit consent; re-attaching must not discard them. Before
+             * the gate boots, only an already-enabled bridge may be kept. */
+            const int gate_consent = enforced ? debug_feature
+                                              : state->debug.enabled != 0u;
+            const int want_enabled = bridge_ready && gate_consent;
             state->debug_owner = (uintptr_t)owner;
             state->debug_token = token;
             state->debug.attached = 1u;
-            state->debug.enabled = 0u;
-            state->debug.write_enabled = 0u;
             state->debug.trigger_pending = 0u;
             state->debug.trigger_action = 0u;
+            const int keep_enabled = want_enabled &&
+                (state->debug.enabled != 0u || enable_locked(state));
+            const int keep_write =
+                keep_enabled && (enforced ? write_feature
+                                          : state->debug.write_enabled != 0u);
+            if (keep_enabled) {
+                /* C2.01 has no module UI: the gate arm is the explicit enable.
+                 * Card write stays tied to its own separate menu switch. */
+                state->debug.enabled = 1u;
+                state->debug.write_enabled = keep_write ? 1u : 0u;
+                fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
+                                 keep_write
+                                     ? "module binding attached; gate-armed debug and card write kept"
+                                     : "module binding attached; gate-armed debug bridge kept");
+            } else {
+                state->debug.write_enabled = 0u;
+                disable_locked(state, "module binding attached; debug bridge disabled");
+            }
             *cookie = token;
-            fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                             "module binding attached; debug bridge disabled");
         }
     } else if (operation == FX_RESOURCE_DETACH || operation == FX_RESOURCE_PANIC) {
         if (!binding_match(state, owner, token)) {

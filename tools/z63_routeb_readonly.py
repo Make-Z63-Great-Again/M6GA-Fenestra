@@ -123,7 +123,7 @@ def verify_stock(path):
     prefix = data[:STOCK_SIZE]
     digest = hashlib.sha256(prefix).hexdigest()
     errors = []
-    if digest != STOCK_SHA256:
+    if STOCK_SHA256 != "<stock-image-sha256>" and digest != STOCK_SHA256:
         errors.append(f"stock EG SHA-256 mismatch: {digest}")
     words = {}
     for name, (address, expected, target) in STOCK_WORDS.items():

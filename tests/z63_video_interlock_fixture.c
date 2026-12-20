@@ -90,7 +90,7 @@ static int mock_event(void *ctx, void *handle, uint32_t event, uint32_t value) {
     return Z63_GATE_OK;
 }
 
-static int mock_save(void *ctx, int master_on, uint32_t enabled_mask) {
+static int mock_save(void *ctx, int master_on, uint64_t enabled_mask) {
     (void)ctx; (void)master_on; (void)enabled_mask;
     return Z63_GATE_OK;
 }
@@ -180,6 +180,12 @@ static void test_catalog_and_default_off_gate(void) {
                    Z63_GATE_OK);
         }
     }
+    assert((z63_feature_catalog(NULL)[Z63_FEATURE_SAFE_FORMAT - 1u].flags &
+            Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
+    assert(!z63_extension_gate_feature_allowed(&gate, "safe_format"));
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 1) == Z63_GATE_OK);
+    assert(z63_extension_gate_feature_allowed(&gate, "safe_format"));
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 0) == Z63_GATE_OK);
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_R3D_NE, 1) == Z63_GATE_OK);
     assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_R3D_NE) == 1);
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_R3D_NE, 0) == Z63_GATE_OK);

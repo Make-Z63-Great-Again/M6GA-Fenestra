@@ -6,6 +6,8 @@
 #include "fn3.h"
 #include "storage_paths.h"
 #include "../../card_boot_native.h"
+#include "save_diag.h"
+#include "fenestra_memory.h"
 
 #define FN3_CFG_PATH FX_Z63_CONFIG_DIR "\\FN3.CFG"
 
@@ -20,6 +22,41 @@ struct fn3_native_window { uint64_t address, descriptor; uint32_t identity; };
 struct fn3_patch { uint64_t va; uint32_t stock, target; };
 #include "fn3_layout.h"
 
+#define FN3_CFG_MAGIC "FXF31\0\0\0"
+#define FN3_KEY_F2 UINT32_C(0x020015BF)
+#define FN3_KEY_F3 UINT32_C(0x0200182D)
+#define FN3_KEY_G2 UINT32_C(0x020015CA)
+
+typedef struct {
+    char magic[8];
+    uint8_t enabled;
+    uint8_t valid_mask;
+    uint8_t reserved[2];
+    uint32_t values[3];
+    uint32_t crc32;
+} Fn3Cfg;
+_Static_assert(sizeof(Fn3Cfg) == 28u, "FN3.CFG record layout");
+
+static FxZ63SaveDiag s_fn3_save_diag;
+
+const FxZ63SaveDiag *fx_z63_fn3_save_diag(void)
+{
+    return &s_fn3_save_diag;
+}
+
+static uint32_t fn3_cfg_crc32(const void *data, size_t bytes)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t crc = UINT32_C(0xffffffff);
+    for (size_t i = 0u; i < bytes; ++i) {
+        crc ^= p[i];
+        for (uint32_t bit = 0u; bit < 8u; ++bit) {
+            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
+            crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & mask);
+        }
+    }
+    return ~crc;
+}
 #if !defined(FX_Z63_FN3_HOST)
 extern const uint8_t fx_z63_fn3_report[] __attribute__((visibility("hidden")));
 extern const uint8_t fx_z63_fn3_report_end[] __attribute__((visibility("hidden")));
@@ -73,20 +110,142 @@ static FxResult fn3_code_write(uint64_t va, const void *bytes, uint32_t size) {
 #endif
 }
 
-static int cfg_enabled(void) {
+static int cfg_load(Fn3Cfg *out)
+{
+    if (!out) return 0;
+    memset(out, 0, sizeof(*out));
 #if defined(FX_Z63_FN3_HOST)
-    return fx_test_fn3_cfg;
+    uint8_t raw[sizeof(Fn3Cfg) + 1u];
+    uint32_t actual = fx_test_fn3_cfg_read(raw, (uint32_t)sizeof(raw));
+    if (actual == 0u) {
+        out->enabled = fx_test_fn3_cfg ? 1u : 0u;
+        return 1;
+    }
 #else
-    uint8_t flag = 0u;
+    uint8_t raw[sizeof(Fn3Cfg) + 1u];
     uint32_t actual = 0u;
     int32_t fd = fx_card_boot_open(0, FN3_CFG_PATH, FX_TEXT_READ);
-    if (fd < 0)
-        return 0;
-    (void)fx_card_boot_read_native(0, fd, &flag, 1u, &actual);
+    if (fd < 0) return 0;
+    while (actual < sizeof(raw)) {
+        uint32_t chunk = 0u;
+        uint32_t rc = fx_card_boot_read_native(0, fd, raw + actual,
+                                               (uint32_t)sizeof(raw) - actual, &chunk);
+        if (rc != 0u || chunk == 0u) break;
+        if (chunk > sizeof(raw) - actual) chunk = (uint32_t)sizeof(raw) - actual;
+        actual += chunk;
+    }
     (void)fx_card_boot_close(0, fd);
-    return actual == 1u && flag == (uint8_t)'1';
+#endif
+    if (actual == 1u && raw[0] == (uint8_t)'1') {
+        out->enabled = 1u;
+        return 1;
+    }
+    if (actual != sizeof(Fn3Cfg)) return 0;
+    memcpy(out, raw, sizeof(*out));
+    if (memcmp(out->magic, FN3_CFG_MAGIC, sizeof(out->magic)) != 0 ||
+        out->reserved[0] || out->reserved[1] || out->valid_mask > 7u ||
+        out->crc32 != fn3_cfg_crc32(out, offsetof(Fn3Cfg, crc32)))
+        return 0;
+    return 1;
+}
+
+static int key_index(uint32_t key)
+{
+    if (key == FN3_KEY_F2) return 0;
+    if (key == FN3_KEY_F3) return 1;
+    if (key == FN3_KEY_G2) return 2;
+    return -1;
+}
+
+static int cfg_save(FxZ63PortState *port)
+{
+    Fn3Cfg cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    memcpy(cfg.magic, FN3_CFG_MAGIC, sizeof(cfg.magic));
+    cfg.enabled = port->fn3_cfg_enabled ? 1u : 0u;
+    cfg.valid_mask = (uint8_t)(port->fn3_cfg_valid_mask & 7u);
+    for (uint32_t i = 0u; i < 3u; ++i) cfg.values[i] = port->fn3_cfg_values[i];
+    cfg.crc32 = fn3_cfg_crc32(&cfg, offsetof(Fn3Cfg, crc32));
+#if defined(FX_Z63_FN3_HOST)
+    int rc = fx_test_fn3_cfg_write((const uint8_t *)&cfg, (uint32_t)sizeof(cfg));
+    s_fn3_save_diag.step = rc == 0 ? 0u : 3u;
+    s_fn3_save_diag.rc = rc == 0 ? 0u : (uint32_t)(-rc);
+    s_fn3_save_diag.bytes = rc == 0 ? (uint32_t)sizeof(cfg) : 0u;
+    return rc == 0 ? 0 : -1;
+#else
+    return fx_z63_cfg_store(FN3_CFG_PATH, &cfg, (uint32_t)sizeof(cfg),
+                            &s_fn3_save_diag);
 #endif
 }
+
+static void set_state(FxZ63PortState *port, int state);
+
+void fx_z63_fn3_setting_observe(uint32_t key, uint32_t value)
+{
+#if defined(FX_Z63_FN3_HOST)
+    FxZ63PortState *port = fx_test_fn3_port_state();
+#else
+    FxZ63PortState *port = fx_z63_port_state();
+#endif
+    int index;
+    if (!port || !port->fn3_cfg_ready || port->fn3_cfg_restoring ||
+        (index = key_index(key)) < 0)
+        return;
+    uint32_t expected = 0u;
+    if (!atomic_compare_exchange_strong_explicit(&port->fn3_cfg_lock, &expected, 1u,
+                                                 memory_order_acquire,
+                                                 memory_order_relaxed))
+        return;
+    const uint32_t old_enabled = port->fn3_cfg_enabled;
+    const uint32_t old_valid_mask = port->fn3_cfg_valid_mask;
+    uint32_t old_values[3];
+    for (uint32_t i = 0u; i < 3u; ++i) old_values[i] = port->fn3_cfg_values[i];
+    const uint32_t old_report = port->fn3_report[0];
+    port->fn3_cfg_enabled = 1u;
+    port->fn3_cfg_values[index] = value;
+    port->fn3_cfg_valid_mask |= UINT32_C(1) << index;
+    int rc = cfg_save(port);
+    port->fn3_cfg_save_rc = rc == 0 ? 0u : (uint32_t)(-rc);
+    if (rc == 0) {
+        ++port->fn3_cfg_save_count;
+        port->fn3_report[0] = 1u;
+        set_state(port, FX_Z63_FN3_ON);
+    } else {
+        port->fn3_cfg_enabled = old_enabled;
+        port->fn3_cfg_valid_mask = old_valid_mask;
+        for (uint32_t i = 0u; i < 3u; ++i) port->fn3_cfg_values[i] = old_values[i];
+        port->fn3_report[0] = old_report;
+        set_state(port, old_report ? FX_Z63_FN3_ON : FX_Z63_FN3_OFF);
+    }
+    atomic_store_explicit(&port->fn3_cfg_lock, 0u, memory_order_release);
+}
+
+#if defined(__aarch64__) || defined(FX_Z63_FN3_HOST)
+#if defined(FX_Z63_FN3_HOST)
+extern uint32_t fx_test_fn3_photo_setting_set(uint32_t key, uint32_t value);
+#define fx_z63_fn3_photo_setting_set fx_test_fn3_photo_setting_set
+#else
+extern uint32_t fx_z63_photo_setting_set(uint32_t key, uint32_t value);
+#define fx_z63_fn3_photo_setting_set fx_z63_photo_setting_set
+#endif
+
+static int cfg_restore(FxZ63PortState *port)
+{
+    static const uint32_t keys[3] = {FN3_KEY_F2, FN3_KEY_F3, FN3_KEY_G2};
+    int ok = 1;
+    port->fn3_cfg_restoring = 1u;
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        if (!(port->fn3_cfg_valid_mask & (UINT32_C(1) << i))) continue;
+        if (fx_z63_fn3_photo_setting_set(keys[i], port->fn3_cfg_values[i]) != 1u) {
+            port->fn3_cfg_save_rc = UINT32_C(0xffffffff);
+            ok = 0;
+        }
+    }
+    port->fn3_cfg_restoring = 0u;
+    return ok;
+}
+#undef fx_z63_fn3_photo_setting_set
+#endif
 
 static uint64_t rd64(uint64_t va) {
     return (uint64_t)rd32(va) | ((uint64_t)rd32(va + 4u) << 32);
@@ -229,7 +388,7 @@ static void set_state(FxZ63PortState *port, int state) {
     port->fn3_applied = state == 1u;
 }
 
-static void apply(FxZ63PortState *port, int enable) {
+static void apply(FxZ63PortState *port, int install, int action_enabled) {
     int hooks_live = 0;
     int tables_stock = 1;
     int state = inspect(&hooks_live, &tables_stock);
@@ -237,7 +396,7 @@ static void apply(FxZ63PortState *port, int enable) {
         set_state(port, FX_Z63_FN3_ERR_PREIMAGE);
         return;
     }
-    if (!enable) {
+    if (!install) {
         if (state == 0 && !hooks_live) {
             port->fn3_report[0] = 0u;
             port->fn3_report[1] = 0u;
@@ -262,8 +421,8 @@ static void apply(FxZ63PortState *port, int enable) {
         return;
     }
     if (state == 1) {
-        port->fn3_report[0] = 1u;
-        set_state(port, FX_Z63_FN3_ON);
+        port->fn3_report[0] = action_enabled ? 1u : 0u;
+        set_state(port, action_enabled ? FX_Z63_FN3_ON : FX_Z63_FN3_OFF);
         return;
     }
     /* A leftover report blob or cave is harmless while the entry hooks are
@@ -303,7 +462,7 @@ static void apply(FxZ63PortState *port, int enable) {
         set_state(port, FX_Z63_FN3_ERR_WRITE);
         return;
     }
-    port->fn3_report[0] = 1u;
+    port->fn3_report[0] = action_enabled ? 1u : 0u;
     port->fn3_report[1] = 0u;
     if (wr32(FN3_HOOK, branch_to(FN3_HOOK, FN3_CAVE)) != 0) {
         port->fn3_report[0] = 0u;
@@ -313,15 +472,33 @@ static void apply(FxZ63PortState *port, int enable) {
         return;
     }
     publish_pages(1);
-    set_state(port, FX_Z63_FN3_ON);
+    set_state(port, action_enabled ? FX_Z63_FN3_ON : FX_Z63_FN3_OFF);
 }
 
 void fx_z63_fn3_boot(FxZ63PortState *port) {
     if (!port) return;
-    apply(port, cfg_enabled());
+    Fn3Cfg cfg;
+    const int valid = cfg_load(&cfg);
+    port->fn3_cfg_enabled = valid && cfg.enabled ? 1u : 0u;
+    port->fn3_cfg_valid_mask = valid ? cfg.valid_mask : 0u;
+    for (uint32_t i = 0u; i < 3u; ++i)
+        port->fn3_cfg_values[i] = valid ? cfg.values[i] : 0u;
+    port->fn3_cfg_save_rc = 0u;
+    port->fn3_cfg_save_count = 0u;
+    apply(port, 1, port->fn3_cfg_enabled != 0u);
+#if defined(__aarch64__) || defined(FX_Z63_FN3_HOST)
+    if (port->fn3_cfg_enabled && valid && port->fn3_cfg_valid_mask)
+        if (!cfg_restore(port)) {
+            port->fn3_report[0] = 0u;
+            set_state(port, FX_Z63_FN3_OFF);
+        }
+#endif
+    port->fn3_cfg_ready = (int32_t)atomic_load_explicit(&port->fn3_state,
+                                                        memory_order_acquire) >= 0;
 }
 
 void fx_z63_fn3_restore(FxZ63PortState *port) {
     if (!port) return;
-    apply(port, 0);
+    port->fn3_cfg_ready = 0u;
+    apply(port, 0, 0);
 }
