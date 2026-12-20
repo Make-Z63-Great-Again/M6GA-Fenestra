@@ -442,19 +442,6 @@ static void test_catalog(void)
         }
     }
     assert(pixel_shift);
-    static const char *const hidden_ids[] = {
-        "nraw_opengate"
-    };
-    for (size_t k = 0u; k < sizeof(hidden_ids) / sizeof(hidden_ids[0]); ++k) {
-        int found = 0;
-        for (size_t i = 0u; i < count; ++i) {
-            if (strcmp(catalog[i].id, hidden_ids[k]) == 0) {
-                assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) != 0u);
-                found = 1;
-            }
-        }
-        assert(found);
-    }
     static const char *const visible_ids[] = {
         "battery_guard", "cfgmenu", "compose", "false_color", "gyro_gcsv",
         "h265_quality", "ai_model_switch", "nraw_tier", "prores_ctrl",
@@ -463,7 +450,7 @@ static void test_catalog(void)
         "item51.nlog_nr", "item51.log_type",
         "item51.view_assist", "desqueeze", "debug_bridge", "af_subject_overlay",
         "photo_tools", "item51.custom_lut", "pixel_shift_merge", "black_level",
-        "thermal_stop", "photo_enhance", "card_write"
+        "thermal_stop", "photo_enhance", "card_write", "nraw_opengate"
     };
     for (size_t k = 0u; k < sizeof(visible_ids) / sizeof(visible_ids[0]); ++k) {
         int found = 0;
@@ -491,10 +478,10 @@ static void test_catalog(void)
         }
         assert(found);
     }
-    assert(catalog_mask(0) == UINT32_C(0x7bffffff));
-    assert(catalog_mask(1) == UINT32_C(0x04000000));
+    assert(catalog_mask(0) == UINT32_C(0x7fffffff));
+    assert(catalog_mask(1) == UINT32_C(0x00000000));
     assert(catalog[26].id_code == Z63_FEATURE_NRAW_OPENGATE);
-    assert((catalog[26].flags & Z63_EXT_FLAG_HIDDEN) != 0u);
+    assert((catalog[26].flags & Z63_EXT_FLAG_HIDDEN) == 0u);
     assert((catalog[26].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
     printf("PASS catalog: stable IDs, hidden shells and confirmed menu entries\n");
 }
@@ -599,8 +586,8 @@ static void test_first_boot_and_gate(void)
     assert(h.font_open_count == 2);
 
     int resets_before = h.reset_calls;
-    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_ERR_GATED);
-    assert(!z63_fenestra_adapter_feature_allowed(&adapter, "nraw_opengate"));
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_NRAW_OPENGATE, 1) == 0);
+    assert(z63_fenestra_adapter_feature_allowed(&adapter, "nraw_opengate"));
     int rollbacks_before = h.rollback_calls;
     assert(z63_fenestra_adapter_restore_factory(&adapter) == 0);
     assert(adapter.gate.master_on == 0 && adapter.font_armed == 0);

@@ -186,7 +186,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_NRAW_OPENGATE, "nraw_opengate", "camera.video.codec_nraw.opengate",
         "video.record.geometry.opengate_3_2", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_VIDEO
     },

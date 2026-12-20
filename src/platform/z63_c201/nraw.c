@@ -273,19 +273,25 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     FxZ63PortState *port = fx_z63_port_state();
     FxZ63Nraw *n = port ? &port->nraw : 0;
     uintptr_t request = (uintptr_t)a0;
-    if (!port || !n || !fx_z63_item51_master(&port->item51) ||
-        !nraw_feature_allowed(port))
-        return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
-    uint32_t menu_tier = 0u;
-    const int menu = fx_z63_item51_nraw_tier(port, &menu_tier);
-    const int bound = atomic_load_explicit(&n->bound, memory_order_acquire) != 0u;
-    uint32_t tier = atomic_load_explicit(&n->tier, memory_order_acquire);
-    if (!menu && (!bound || tier == (uint32_t)FX_Z63_NRAW_NONE))
+    if (!port || !n || !fx_z63_item51_master(&port->item51))
         return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
     if (!NRAW_REQUEST_OK(request))
         return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
     uint32_t type = nraw_ld32(request);
     if (type != NRAW_TYPE)
+        return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
+    uint32_t menu_tier = 0u;
+    const int menu = fx_z63_item51_nraw_tier(port, &menu_tier);
+    const int bound = atomic_load_explicit(&n->bound, memory_order_acquire) != 0u;
+    uint32_t tier = atomic_load_explicit(&n->tier, memory_order_acquire);
+    const int tier_active = nraw_feature_allowed(port) &&
+        (menu || (bound && tier != (uint32_t)FX_Z63_NRAW_NONE));
+    /* Open gate records 4040 rows: the stock High factor (2.5 bit/px,
+     * 7,638,000 B) would write past the 6,753,792 usable bytes of a stock
+     * 0x9F3400 slot. Cap it whenever open gate is the active mode, even if
+     * the user never selected an N-RAW tier. */
+    const int open_gate = fx_z63_item51_opengate(port, 6u, 0, 0);
+    if (!tier_active && !open_gate)
         return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
     uint32_t primary = nraw_ld32(request + 0x30u) | nraw_ld32(request + 0x34u);
     uint32_t secondary = nraw_ld32(request + 0x80u) | nraw_ld32(request + 0x84u);
@@ -295,10 +301,18 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                     secondary ? nraw_ld32(request + 0x78u) : 0u;
     uint32_t index = nraw_ld32(request + NRAW_REQUEST_FACTOR);
     int capped = 0;
-    uint32_t next = menu ? fx_z63_nraw_menu_plan(type, dims, menu_tier, &capped) :
-                           fx_z63_nraw_plan(type, dims, index, tier, &capped);
+    uint32_t next = index;
+    if (tier_active) {
+        next = menu ? fx_z63_nraw_menu_plan(type, dims, menu_tier, &capped) :
+                      fx_z63_nraw_plan(type, dims, index, tier, &capped);
+    }
     if (next == UINT32_MAX)
         return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
+    if (open_gate && nraw_open_6k(dims) && next <= NRAW_INDEX_MAX &&
+        fx_z63_nraw_bytes(next, dims) > NRAW_OPEN_USABLE) {
+        next = 1u;
+        capped = 1;
+    }
     uint64_t result;
     if (next == index) {
         /* Nothing to lower: stock sees the caller's own request unchanged. */
@@ -328,13 +342,15 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
         if (result == (uint64_t)(uintptr_t)copy.bytes) result = (uint64_t)request;
         atomic_fetch_add_explicit(&n->gate_copies, 1u, memory_order_relaxed);
     }
-    atomic_store_explicit(&n->last_type, type, memory_order_release);
-    atomic_store_explicit(&n->last_dims, dims, memory_order_release);
-    atomic_store_explicit(&n->last_index, next, memory_order_release);
-    atomic_store_explicit(&n->last_bytes, fx_z63_nraw_bytes(next, dims), memory_order_release);
-    atomic_store_explicit(&n->last_result, (uint32_t)result, memory_order_release);
-    atomic_store_explicit(&n->capped, (uint32_t)(capped != 0), memory_order_release);
-    atomic_store_explicit(&n->source_index, index, memory_order_release);
+    if (tier_active || next != index) {
+        atomic_store_explicit(&n->last_type, type, memory_order_release);
+        atomic_store_explicit(&n->last_dims, dims, memory_order_release);
+        atomic_store_explicit(&n->last_index, next, memory_order_release);
+        atomic_store_explicit(&n->last_bytes, fx_z63_nraw_bytes(next, dims), memory_order_release);
+        atomic_store_explicit(&n->last_result, (uint32_t)result, memory_order_release);
+        atomic_store_explicit(&n->capped, (uint32_t)(capped != 0), memory_order_release);
+        atomic_store_explicit(&n->source_index, index, memory_order_release);
+    }
     return result;
 }
 

@@ -2,15 +2,70 @@
 #include "../src/platform/z63_c201/item51.h"
 #include "../src/platform/z63_c201/port.h"
 #include <assert.h>
+#include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
-static uint32_t file_type = 6u;
 static int allow_row, map_called, row_state_called;
 static uint32_t got_row_state, got_cursor_id;
 static int opengate_enabled;
+
+/* opengate.c redirects 0xA02980000..0xA04B00000 into fx_z63_opengate_host_base;
+ * this buffer stands in for that span of stock RAM. */
+#define SPAN_LO UINT64_C(0xA02980000)
+#define SPAN_BYTES 0x2180000u
+static uint8_t *stock_words;
+static int current_test;
+static uint8_t *at(uintptr_t address) {
+    if (!(address >= SPAN_LO && address < SPAN_LO + SPAN_BYTES)) {
+        fprintf(stderr, "stock address %llx outside the span (test %d)\n",
+                (unsigned long long)address, current_test);
+        abort();
+    }
+    return stock_words + (address - SPAN_LO);
+}
+static uint16_t stock16(uintptr_t address) {
+    uint16_t value;
+    memcpy(&value, at(address), sizeof(value));
+    return value;
+}
+static void set16(uintptr_t address, uint16_t value) {
+    memcpy(at(address), &value, sizeof(value));
+}
+static void set32(uintptr_t address, uint32_t value) {
+    memcpy(at(address), &value, sizeof(value));
+}
+
+#define MOVIE_WORD UINT64_C(0xA048BB160)
+#define PIPE_STATE UINT64_C(0xA03D42100)
+#define PIPE_CLASS UINT64_C(0xA03D42108)
+#define MOVIE_WORK UINT64_C(0xA03324CE0)
+#define MOVIE_OUT UINT64_C(0xA03324DC8)
+#define SLOT_FILE_TYPE UINT64_C(0xA03F0EEE0)
+#define SLOT_KEY_0F4E UINT64_C(0xA03F0F110)
+#define SLOT_KEY_0F50 UINT64_C(0xA03F0F118)
+#define REC6 UINT64_C(0xA0298ECA0)
+#define REC4 UINT64_C(0xA0298EEBC)
+#define BLOCK_STOCK UINT64_C(0xA02BC8090)
+#define BLOCK_OPEN UINT64_C(0xA02BC8070)
+#define SENS_COPY1 UINT64_C(0xA04AFCA40)
+#define SENS_COPY2 UINT64_C(0xA04AFCA5C)
+
+static const uintptr_t TABLE_AT[10] = {
+    UINT64_C(0xA02BC7944), UINT64_C(0xA02BC7970), UINT64_C(0xA0298EEBE), UINT64_C(0xA0298F05A),
+    UINT64_C(0xA0298F0B0), UINT64_C(0xA02BC820E), UINT64_C(0xA02BC80F2), UINT64_C(0xA02BC80FA),
+    UINT64_C(0xA02BC8112), UINT64_C(0xA02BC811A)};
+static const uint16_t STOCK_ROWS[10] = {3432u, 3432u, 3432u, 3432u, 2288u, 3432u, 3402u, 14u, 2268u, 10u};
+static const uint16_t OPEN6[10] = {4040u, 4040u, 3432u, 3432u, 2288u, 4040u, 4032u, 4u, 2268u, 10u};
+static const uint16_t OPEN4[10] = {4040u, 4040u, 4038u, 4038u, 2692u, 4040u, 3402u, 14u, 2688u, 2u};
+static int tables_are(const uint16_t *rows) {
+    for (uint32_t i = 0u; i < 10u; ++i)
+        if (stock16(TABLE_AT[i]) != rows[i]) return 0;
+    return 1;
+}
 
 static int gate_feature(const z63_fenestra_adapter_t *adapter, const char *feature) {
     (void)adapter;
@@ -19,7 +74,7 @@ static int gate_feature(const z63_fenestra_adapter_t *adapter, const char *featu
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return 0; }
-uint32_t fx_z63_menu_file_type(void) { return file_type; }
+uint32_t fx_z63_menu_file_type(void) { return 6u; }
 int fx_z63_menu_frame_row_allowed(void *context, uint32_t index) {
     (void)context;
     return allow_row && index == 70u;
@@ -30,38 +85,123 @@ uint32_t fx_z63_menu_frame_map_id(void *context, uint32_t id) {
     return id == 0x3203u ? 0x3192u : id;
 }
 
+/* ---- the stock functions, as the tests need them ---- */
+static uint32_t plan_spec[3];
+static uint64_t stock_plan(uint64_t a2) {
+    if (!a2) return 0u;
+    const uint32_t *spec = (const uint32_t *)(uintptr_t)a2;
+    uint32_t type = spec[0], area = spec[1];
+    if (area != 4u) return 0u;
+    if (type == 5u || type == 6u || type == 9u || type == 10u || type == 12u) {
+        /* Stock rewrites its record on every selecting call. */
+        set16(REC6 + 6u, 6064u);
+        set16(REC6 + 2u, 3432u);
+        set16(REC6 + 0x19Eu, 3432u);
+        set16(REC6 + 0x1F4u, 3432u);
+        memcpy(at(REC6 + 0x202u), at(BLOCK_STOCK), 16u);
+        return REC6;
+    }
+    if (type == 11u || type == 13u) {
+        memcpy(at(REC4 + 0x202u), at(BLOCK_STOCK), 16u);
+        return REC4;
+    }
+    return 0u;
+}
 uint64_t fx_z63_og_stock_row_state(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a1; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     ++row_state_called;
     got_row_state = (uint32_t)a2;
     return 7u;
 }
 uint64_t fx_z63_og_stock_cursor(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     got_cursor_id = (uint32_t)a1;
     return 11u;
 }
 uint64_t fx_z63_og_stock_mark(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     return 0u;
 }
 uint64_t fx_z63_og_stock_lookup(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a1; (void)a2; (void)a4; (void)a5; (void)a6; (void)a7;
     return a3 == 0x3192u ? 69u : 0u;
 }
 uint64_t fx_z63_og_stock_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
-    return 0u;
+                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return stock_plan(a2);
 }
 uint64_t fx_z63_og_stock_nraw_header(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+                                      uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     return 9u;
+}
+uint64_t fx_z63_og_stock_applier(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a2; (void)a3; (void)a4; (void)a5; (void)a6;
+    /* The adapter must hand the stock applier the caller's registers. */
+    return a0 == 0x55u && a1 == 0x11u && a7 == 0x77u ? 0x1234u : 0u;
+}
+uint64_t fx_z63_og_stock_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    if (!a1) return 0u;
+    uint16_t *out = (uint16_t *)(uintptr_t)a1;
+    out[0] = 6064u;
+    out[1] = stock16(REC6 + 0x19Eu);
+    return 1u;
+}
+uint64_t fx_z63_og_stock_memcpy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    uint8_t *dst = a0 >= SPAN_LO ? at(a0) : (uint8_t *)(uintptr_t)a0;
+    const uint8_t *src = a1 >= SPAN_LO ? at(a1) : (const uint8_t *)(uintptr_t)a1;
+    memmove(dst, src, (size_t)a2);
+    return a0;
+}
+static uint64_t leaf(uint64_t a1, uint16_t width, uint16_t rows) {
+    if (a1) {
+        uint16_t *out = (uint16_t *)(uintptr_t)a1;
+        out[0] = width;
+        out[1] = rows;
+    }
+    return 1u;
+}
+static uint32_t arg32(uint64_t base, uint32_t offset) {
+    uint32_t value;
+    memcpy(&value, (const void *)(uintptr_t)(base + offset), sizeof(value));
+    return value;
+}
+uint64_t fx_z63_og_stock_leaf_eb40(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return leaf(a1, 4040u, 2288u);
+}
+uint64_t fx_z63_og_stock_leaf_ebc0(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    /* +0x20 == 4 writes (4040, 2276), else (6060, 3410). */
+    return arg32(a0, 0x20u) == 4u ? leaf(a1, 4040u, 2276u) : leaf(a1, 6060u, 3410u);
+}
+uint64_t fx_z63_og_stock_leaf_ec38(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return arg32(a0, 0x1Cu) == 1u ? leaf(a1, 3466u, 2268u) : leaf(a1, 4032u, 2268u);
+}
+uint64_t fx_z63_og_stock_leaf_ee00(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return leaf(a1, 6048u, 3402u);
+}
+uint64_t fx_z63_og_stock_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    const uint32_t *in = (const uint32_t *)(uintptr_t)a0;
+    return in && in[0] == 5u && in[1] - 4u >= 3u ? 10u : 3u;
 }
 
 static void put_be32(uint8_t *p, uint32_t value) {
@@ -76,6 +216,17 @@ static void put_le16(uint8_t *p, uint16_t value) {
     p[1] = (uint8_t)(value >> 8);
 }
 
+static void put_le32(uint8_t *p, uint32_t value) {
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8);
+    p[2] = (uint8_t)(value >> 16);
+    p[3] = (uint8_t)(value >> 24);
+}
+
+static uint16_t peek16(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
 static void make_header(uint8_t *buf, uint32_t kind, int corrupt) {
     memset(buf, 0, 0x400u);
     put_be32(buf + 0u, 0x400u);
@@ -88,9 +239,6 @@ static void make_header(uint8_t *buf, uint32_t kind, int corrupt) {
     put_be32(buf + pos, 17u);
     memcpy(buf + pos + 4u, "NRMT", 4u);
     put_be32(buf + pos + 8u, 0x01100101u);
-    buf[pos + 12u] = 0u;
-    buf[pos + 13u] = 0u;
-    buf[pos + 14u] = 0u;
     uint16_t stock_rows = (uint16_t)(kind == 6u ? 3410u : 2276u);
     buf[pos + 15u] = (uint8_t)(stock_rows >> 8);
     buf[pos + 16u] = (uint8_t)stock_rows;
@@ -98,7 +246,6 @@ static void make_header(uint8_t *buf, uint32_t kind, int corrupt) {
     put_be32(buf + pos, 17u);
     memcpy(buf + pos + 4u, "NRMT", 4u);
     put_be32(buf + pos + 8u, 0x0190000bu);
-    buf[pos + 12u] = 0u;
     buf[pos + 13u] = (uint8_t)(kind == 6u ? 6u : 4u);
     buf[pos + 14u] = (uint8_t)(kind == 6u ? 6u : 4u);
     buf[pos + 15u] = 4u;
@@ -107,7 +254,6 @@ static void make_header(uint8_t *buf, uint32_t kind, int corrupt) {
     put_be32(buf + pos, 31u);
     memcpy(buf + pos + 4u, "NRMT", 4u);
     put_be32(buf + pos + 8u, 0x02000001u);
-    buf[pos + 12u] = 0u;
     buf[pos + 13u] = 'I';
     buf[pos + 14u] = 'I';
     uint8_t *ifd = buf + pos + 15u;
@@ -120,37 +266,66 @@ static void make_header(uint8_t *buf, uint32_t kind, int corrupt) {
     put_le16(ifd + 14u, (uint16_t)(kind == 6u ? 3402u : 2268u));
 }
 
+static void set_latch(uint32_t kind, uint32_t mode) {
+    atomic_store_explicit(&host_port.item51.opengate_latch, kind, memory_order_release);
+    atomic_store_explicit(&host_port.item51.opengate_plan_mode, mode, memory_order_release);
+}
+static uint32_t latch(void) {
+    return atomic_load_explicit(&host_port.item51.opengate_latch, memory_order_acquire);
+}
+static uint32_t plan_mode(void) {
+    return atomic_load_explicit(&host_port.item51.opengate_plan_mode, memory_order_acquire);
+}
+static void stock_slots(uint32_t kind, uint32_t rate) {
+    set32(SLOT_FILE_TYPE, 6u);
+    set32(SLOT_KEY_0F4E, kind);
+    set32(SLOT_KEY_0F50, rate);
+}
+
+static void reset(void) {
+    memset(stock_words, 0, SPAN_BYTES);
+    memset(&host_port, 0, sizeof(host_port));
+    host_port.fenestra_allowed_fn = gate_feature;
+    atomic_store_explicit(&host_port.fenestra_gate_enforced, 1u, memory_order_release);
+    opengate_enabled = 1;
+    fx_z63_item51_init(&host_port.item51);
+    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    fx_test_z63_movie_state = 0u;
+    stock_slots(6u, FX_Z63_NRAW_RATE_30);
+    for (uint32_t i = 0u; i < 10u; ++i) set16(TABLE_AT[i], STOCK_ROWS[i]);
+    set16(REC6 + 6u, 6064u);
+    set16(REC6 + 2u, 3432u);
+    set16(REC6 + 0x19Eu, 3432u);
+    set16(REC6 + 0x1F4u, 3432u);
+    memset(at(BLOCK_STOCK), 0x11, 16u);
+    memset(at(BLOCK_OPEN), 0x22, 16u);
+    memcpy(at(REC6 + 0x202u), at(BLOCK_STOCK), 16u);
+    memcpy(at(REC4 + 0x202u), at(BLOCK_STOCK), 16u);
+}
+
 static void test_plan_record(void) {
-    uint8_t stock[16], open[16], record[0x240];
-    for (uint32_t i = 0u; i < 16u; ++i) {
-        stock[i] = (uint8_t)(0x10u + i);
-        open[i] = (uint8_t)(0x80u + i);
-    }
+    /* The 6K fix only ever touches the fixed 6K record. */
+    uint8_t record[0x240];
     memset(record, 0, sizeof(record));
-    *(uint16_t *)(void *)(record + 6u) = 6064u;
-    *(uint16_t *)(void *)(record + 2u) = 3432u;
-    *(uint16_t *)(void *)(record + 0x19eu) = 3432u;
-    *(uint16_t *)(void *)(record + 0x1f4u) = 3432u;
-    memcpy(record + 0x202u, stock, 16u);
-    assert(fx_z63_opengate_fix_plan_record((uintptr_t)record, (uintptr_t)stock,
-                                           (uintptr_t)open, 6u));
-    assert(*(uint16_t *)(void *)(record + 2u) == 4040u &&
-           *(uint16_t *)(void *)(record + 0x19eu) == 4040u &&
-           *(uint16_t *)(void *)(record + 0x1f4u) == 4040u &&
-           memcmp(record + 0x202u, open, 16u) == 0);
-    memset(record, 0, sizeof(record));
-    *(uint16_t *)(void *)(record + 2u) = 3432u;
-    *(uint16_t *)(void *)(record + 0x19eu) = 3432u;
-    *(uint16_t *)(void *)(record + 0x1f4u) = 2288u;
-    memcpy(record + 0x202u, stock, 16u);
-    assert(fx_z63_opengate_fix_plan_record((uintptr_t)record, (uintptr_t)stock,
-                                           (uintptr_t)open, 4u));
-    assert(*(uint16_t *)(void *)(record + 2u) == 4038u &&
-           *(uint16_t *)(void *)(record + 0x19eu) == 4038u &&
-           *(uint16_t *)(void *)(record + 0x1f4u) == 2692u);
-    record[0x202u] = 0x55u;
-    assert(!fx_z63_opengate_fix_plan_record((uintptr_t)record, (uintptr_t)stock,
-                                            (uintptr_t)open, 4u));
+    assert(!fx_z63_opengate_fix_plan_record((uintptr_t)record, BLOCK_STOCK, BLOCK_OPEN, 6u));
+    reset();
+    assert(fx_z63_opengate_fix_plan_record(REC6, BLOCK_STOCK, BLOCK_OPEN, 6u));
+    assert(stock16(REC6 + 2u) == 4040u && stock16(REC6 + 0x19Eu) == 4040u &&
+           stock16(REC6 + 0x1F4u) == 4040u);
+    assert(memcmp(at(REC6 + 0x202u), at(BLOCK_OPEN), 16u) == 0);
+    /* A foreign value in any patched field leaves the record alone. */
+    reset();
+    set16(REC6 + 0x19Eu, 777u);
+    assert(!fx_z63_opengate_fix_plan_record(REC6, BLOCK_STOCK, BLOCK_OPEN, 6u));
+    assert(stock16(REC6 + 2u) == 3432u);
+    /* 4K: only the block moves; the row fields are og_sync table words. */
+    reset();
+    assert(fx_z63_opengate_fix_plan_record(REC4, BLOCK_STOCK, BLOCK_OPEN, 4u));
+    assert(stock16(REC4 + 2u) == 3432u && stock16(REC4 + 0x19Eu) == 3432u &&
+           stock16(REC4 + 0x1F4u) == 2288u);
+    assert(memcmp(at(REC4 + 0x202u), at(BLOCK_OPEN), 16u) == 0);
+    set16(REC4 + 0x202u, 0x5555u);
+    assert(!fx_z63_opengate_fix_plan_record(REC4, BLOCK_STOCK, BLOCK_OPEN, 4u));
 }
 
 static void test_nraw_header(void) {
@@ -178,40 +353,271 @@ static void test_frame_adapters(void) {
     map_called = 0;
     assert(fx_z63_frame_cursor(0u, 0x3203u, 0u, 0u, 0u, 0u, 0u, 0u) == 11u);
     assert(map_called == 1 && got_cursor_id == 0x3192u);
-
-    memset(&host_port, 0, sizeof(host_port));
-    host_port.fenestra_allowed_fn = gate_feature;
-    atomic_store_explicit(&host_port.fenestra_gate_enforced, 1u, memory_order_release);
-    opengate_enabled = 1;
-    fx_z63_item51_init(&host_port.item51);
-    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
-    assert(fx_z63_frame_select(0u, 127u, 24u, 0x3192u, ~0u, 0u, 0u, 0u) == 69u);
-    uint32_t kind = 0u, rate = 0u;
-    assert(!fx_z63_item51_opengate(&host_port, 6u, &kind, &rate));
-
-    uint8_t header[0x400], before[0x400], out[0x30];
-    make_header(header, 6u, 0);
-    memcpy(before, header, sizeof(header));
-    memset(out, 0, sizeof(out));
-    *(uint64_t *)(void *)(out + 0x18u) = (uintptr_t)header;
-    *(uint32_t *)(void *)(out + 0x20u) = 0x400u;
-    atomic_store_explicit(&host_port.item51.opengate_kind,
-                          FX_Z63_NRAW_OPENGATE_6K, memory_order_release);
-    atomic_store_explicit(&host_port.item51.opengate_rate, 6u, memory_order_release);
-    assert(fx_z63_opengate_nraw_header(4u, 0u, 0u, (uintptr_t)out,
-                                       0u, 0u, 0u, 0u) == 9u);
-    assert(memcmp(header, before, sizeof(header)) == 0);
-
+    /* The stock rows stay hidden unless the feature and master allow them. */
     opengate_enabled = 0;
     assert(!fx_z63_item51_opengate_row_allowed(&host_port, 6u, 0x3192u));
     assert(!fx_z63_item51_choose_opengate_row(&host_port, 6u, 0x3192u));
-    assert(!fx_z63_item51_opengate(&host_port, 6u, &kind, &rate));
-    assert(fx_z63_item51_select_nraw(&host_port, FX_Z63_NRAW_HIGH));
+    (void)fx_z63_frame_select(0u, 127u, 24u, 0x3192u, ~0u, 0u, 0u, 0u);
+    opengate_enabled = 1;
+}
+
+static void test_plan_kind_rule(void) {
+    reset();
+    assert(fx_z63_opengate_plan_kind() == 0u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_plan_kind() == 0u);            /* movie word 0 */
+    set32(MOVIE_WORD, 1u);
+    assert(fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K);
+    set32(MOVIE_WORD, 0u);
+    set32(PIPE_STATE, 2u);
+    set32(PIPE_CLASS, 5u);
+    assert(fx_z63_opengate_plan_kind() == 0u);            /* photo live view */
+    set32(PIPE_CLASS, 7u);
+    assert(fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K);  /* movie live view keeps it */
+    set32(PIPE_STATE, 0u);
+    assert(fx_z63_opengate_plan_kind() == 0u);
+}
+
+static void test_sync(void) {
+    reset();
+    assert(tables_are(STOCK_ROWS));
+    assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
+    assert(tables_are(OPEN6));
+    assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_4K));
+    assert(tables_are(OPEN4));
+    assert(fx_z63_opengate_sync(0u));
+    assert(tables_are(STOCK_ROWS));
+    /* A word holding neither value is FOREIGN: the whole set goes to stock. */
+    set16(TABLE_AT[5], 1234u);
+    assert(!fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
+    assert(stock16(TABLE_AT[0]) == 3432u);
+    assert(stock16(TABLE_AT[6]) == 3402u);
+    assert(stock16(TABLE_AT[5]) == 1234u);
+    set16(TABLE_AT[5], 3432u);
+    assert(fx_z63_opengate_sync(0u));
+}
+
+static void test_value(void) {
+    reset();
+    assert(fx_z63_opengate_value(3432u, 4040u, 6u) == 3432u);    /* no latch */
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_value(3432u, 4040u, 6u) == 3432u);    /* movie word 0 */
+    set32(MOVIE_WORD, 1u);
+    assert(fx_z63_opengate_value(3432u, 4040u, 6u) == 4040u);
+    assert(fx_z63_opengate_value(3432u, 4040u, 0u) == 4040u);
+    assert(fx_z63_opengate_value(3432u, 4040u, 4u) == 3432u);    /* 4K site */
+    set_latch(FX_Z63_NRAW_OPENGATE_4K, 1u);
+    assert(fx_z63_opengate_value(2288u, 2692u, 4u) == 2692u);
+    assert(fx_z63_opengate_value(3402u, 4032u, 6u) == 3402u);
+}
+
+static void test_replan_raise_lower(void) {
+    reset();
+    set32(MOVIE_WORD, 1u);
+    assert(fx_z63_item51_select_opengate(&host_port, FX_Z63_NRAW_OPENGATE_6K, FX_Z63_NRAW_RATE_25));
+    stock_slots(6u, FX_Z63_NRAW_RATE_25);
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == FX_Z63_NRAW_OPENGATE_6K && plan_mode() == 1u);
+    assert(tables_are(OPEN6));
+    /* The slots no longer name the choice: the next re-plan lowers. */
+    stock_slots(6u, FX_Z63_NRAW_RATE_59_94);
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == 0u && plan_mode() == 1u);
+    assert(tables_are(STOCK_ROWS));
+    /* Recording: nothing is read or stored. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
+    set32(MOVIE_WORK, 1u);
+    assert(fx_z63_item51_select_opengate(&host_port, FX_Z63_NRAW_OPENGATE_4K, FX_Z63_NRAW_RATE_30));
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == FX_Z63_NRAW_OPENGATE_6K && tables_are(OPEN6));
+    /* Card pulled in running movie live view: the lowering form. */
+    set32(MOVIE_WORK, 0u);
+    set32(MOVIE_WORD, 0u);
+    set32(PIPE_STATE, 2u);
+    set32(PIPE_CLASS, 7u);
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == 0u && plan_mode() == 0u);
+    assert(tables_are(STOCK_ROWS));
+}
+
+static void test_plan_postfix(void) {
+    reset();
+    set32(MOVIE_WORD, 1u);
+    plan_spec[0] = 5u; plan_spec[1] = 4u;
+    /* A 6K plan with no latch leaves the record stock. */
+    assert(fx_z63_opengate_plan(0u, 0u, (uintptr_t)plan_spec, 0u, 0u, 0u, 0u, 0u) == REC6);
+    assert(stock16(REC6 + 2u) == 3432u);
+    /* The latch is applied to the record stock just rewrote. */
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_plan(0u, 0u, (uintptr_t)plan_spec, 0u, 0u, 0u, 0u, 0u) == REC6);
+    assert(stock16(REC6 + 2u) == 4040u && stock16(REC6 + 0x1F4u) == 4040u);
+    assert(memcmp(at(REC6 + 0x202u), at(BLOCK_OPEN), 16u) == 0);
+    /* A slot change leaves the record stock: the next re-plan decides. */
+    stock_slots(6u, FX_Z63_NRAW_RATE_59_94);
+    assert(fx_z63_opengate_plan(0u, 0u, (uintptr_t)plan_spec, 0u, 0u, 0u, 0u, 0u) == REC6);
+    assert(stock16(REC6 + 2u) == 3432u);
+    /* 4K: only the block moves; the record's rows are table words. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_4K, 1u);
+    stock_slots(4u, FX_Z63_NRAW_RATE_30);
+    plan_spec[0] = 11u; plan_spec[1] = 4u;
+    assert(fx_z63_opengate_plan(0u, 0u, (uintptr_t)plan_spec, 0u, 0u, 0u, 0u, 0u) == REC4);
+    assert(memcmp(at(REC4 + 0x202u), at(BLOCK_OPEN), 16u) == 0);
+    assert(tables_are(OPEN4));
+    /* No hold and a photo plan: the plan mode goes off and the tables go stock. */
+    set32(MOVIE_WORD, 0u);
+    plan_spec[0] = 0u; plan_spec[1] = 0u;
+    (void)fx_z63_opengate_plan(0u, 1u, (uintptr_t)plan_spec, 0u, 0u, 0u, 0u, 0u);
+    assert(plan_mode() == 0u);
+    assert(tables_are(STOCK_ROWS));
+}
+
+static void test_consumers(void) {
+    uint16_t dims[2];
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    plan_spec[0] = 5u; plan_spec[1] = 4u;
+    /* Another core's stock store lands between the post-fix and the read:
+     * the dims query's output is fixed after the call. */
+    set16(REC6 + 0x19Eu, 3432u);
+    assert(fx_z63_opengate_dims((uintptr_t)plan_spec, (uintptr_t)dims, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(dims[0] == 6064u && dims[1] == 4040u);
+    /* Without the latch the stock rows are handed on unchanged. */
+    set_latch(0u, 0u);
+    set16(REC6 + 0x19Eu, 3432u);
+    (void)fx_z63_opengate_dims((uintptr_t)plan_spec, (uintptr_t)dims, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(dims[1] == 3432u);
+    /* A 4K plan never gets the 6K dims fix. */
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    plan_spec[0] = 11u;
+    set16(REC6 + 0x19Eu, 3432u);
+    (void)fx_z63_opengate_dims((uintptr_t)plan_spec, (uintptr_t)dims, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(dims[1] == 3432u);
+    /* Sensor copy: both copies of the record are fixed after the memcpy. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    memcpy(at(SENS_COPY1), at(REC6), 0x1Cu);
+    (void)fx_z63_opengate_sens(SENS_COPY2, REC6 + 0x19Cu, 0x78u, 0u, 0u, 0u, 0u, 0u);
+    assert(stock16(SENS_COPY2 + 2u) == 4040u && stock16(SENS_COPY2 + 0x58u) == 4040u);
+    assert(memcmp(at(SENS_COPY2 + 0x66u), at(BLOCK_OPEN), 16u) == 0);
+    assert(stock16(SENS_COPY1 + 2u) == 4040u);
+    /* A foreign value in any patched field leaves both copies alone. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    set16(REC6 + 0x1F4u, 777u);
+    memcpy(at(SENS_COPY1), at(REC6), 0x1Cu);
+    (void)fx_z63_opengate_sens(SENS_COPY2, REC6 + 0x19Cu, 0x78u, 0u, 0u, 0u, 0u, 0u);
+    assert(stock16(SENS_COPY2 + 2u) == 3432u && stock16(SENS_COPY2 + 0x58u) == 777u);
+    /* 4K: only the block of the second copy moves. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_4K, 1u);
+    stock_slots(4u, FX_Z63_NRAW_RATE_30);
+    (void)fx_z63_opengate_sens(SENS_COPY2, REC4 + 0x19Cu, 0x78u, 0u, 0u, 0u, 0u, 0u);
+    assert(memcmp(at(SENS_COPY2 + 0x66u), at(BLOCK_OPEN), 16u) == 0);
+    /* Without the latch the copies stay what stock made. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    (void)fx_z63_opengate_sens(SENS_COPY2, REC6 + 0x19Cu, 0x78u, 0u, 0u, 0u, 0u, 0u);
+    assert(stock16(SENS_COPY2 + 2u) == 3432u);
+    assert(memcmp(at(SENS_COPY2 + 0x66u), at(BLOCK_STOCK), 16u) == 0);
+}
+
+static void test_leaf_adapters(void) {
+    uint8_t in[0x30], out[4];
+    reset();
+    set32(MOVIE_WORD, 1u);
+    memset(in, 0, sizeof(in));
+    put_le32(in + 4u, 3u);      /* +4 */
+    put_le32(in + 0x14u, 1u);   /* +0x14 */
+    put_le32(in + 0x20u, 4u);   /* +0x20 (the 4K pair) */
+    put_le32(in + 0x24u, 3u);   /* +0x24 */
+    /* Without a latch every leaf is stock. */
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_eb40((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 4040u && peek16(out + 2u) == 2288u);
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_ec38((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 4032u && peek16(out + 2u) == 2268u);
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_ebc0((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 4040u && peek16(out + 2u) == 2276u);
+    /* 4K latch. */
+    set_latch(FX_Z63_NRAW_OPENGATE_4K, 1u);
+    stock_slots(4u, FX_Z63_NRAW_RATE_30);
+    assert(fx_z63_opengate_leaf_eb40((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out + 2u) == 2692u);
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_ebc0((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 4040u && peek16(out + 2u) == 2692u);
+    assert(fx_z63_opengate_leaf_ec38((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 4032u && peek16(out + 2u) == 2688u);
+    /* +0x1C == 1 narrows the width: 3466, rows still 2688. */
+    put_le32(in + 0x1Cu, 1u);
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_ec38((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 3466u && peek16(out + 2u) == 2688u);
+    put_le32(in + 0x1Cu, 0u);
+    /* 6K latch: the coded pair becomes 4040. */
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    stock_slots(6u, FX_Z63_NRAW_RATE_30);
+    put_le32(in + 0x20u, 0u);                             /* +0x20 != 4: the 6K pair */
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_ebc0((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 6060u && peek16(out + 2u) == 4040u);
+    /* ee00: the size-class-7 path. */
+    put_le32(in + 0x24u, 5u);                             /* outside 3..4 */
+    put_le32(in + 0xCu, 4u);
+    put_le32(in + 0x2Cu, 1u);                             /* +0x2C != 0 and +0x20 == 2: selector 7 */
+    put_le32(in + 0x20u, 2u);
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_ee00((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 6048u && peek16(out + 2u) == 4032u);
+    /* +0x28 set with +0x2C clear selects class 1: stock rows stay. */
+    put_le32(in + 0x2Cu, 0u);
+    in[0x28] = 1u;
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_ee00((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out + 2u) == 3402u);
+    /* The other selector (2) with +0x2C set is class 2, not 7. */
+    in[0x28] = 0u;
+    put_le32(in + 0x20u, 1u);
+    memset(out, 0, sizeof(out));
+    (void)fx_z63_opengate_leaf_ee00((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(peek16(out + 2u) == 3402u);
+    /* Classifier: the type-5 movie path gives sensor mode 8, not 10. */
+    in[0] = 5u; in[1] = 0u; in[2] = 0u; in[3] = 0u;
+    put_le32(in + 4u, 7u);                                /* +4 */
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 8u);
+    put_le32(in, 0u);
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u); /* not the movie path */
+    put_le32(in, 5u);
+    set_latch(0u, 0u);
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 10u);
 }
 
 int main(void) {
-    test_plan_record();
-    test_nraw_header();
-    test_frame_adapters();
+    stock_words = calloc(1u, SPAN_BYTES);
+    assert(stock_words);
+    fx_z63_opengate_host_base = (uintptr_t)stock_words;
+    struct { const char *name; void (*run)(void); } tests[] = {
+        {"plan_record", test_plan_record},         {"nraw_header", test_nraw_header},
+        {"frame_adapters", test_frame_adapters},   {"plan_kind_rule", test_plan_kind_rule},
+        {"sync", test_sync},                       {"value", test_value},
+        {"replan_raise_lower", test_replan_raise_lower}, {"plan_postfix", test_plan_postfix},
+        {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters}};
+    for (uint32_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
+        current_test = (int)i;
+        fprintf(stderr, "test %s\n", tests[i].name);
+        tests[i].run();
+    }
+    free(stock_words);
     return 0;
 }

@@ -86,10 +86,13 @@ const OgSyncWord *fx_z63_opengate_sync_table = OG_SYNC;
 static atomic_flag og_fix_lock = ATOMIC_FLAG_INIT;
 
 static uintptr_t og_addr(uintptr_t address) {
-    /* Only the fixed stock words are redirected; pointers a caller or a test
-     * hands in (spec, records, header buffer) are used as they are. */
-    return fx_z63_opengate_host_base && address >= UINT64_C(0xA00000000)
-               ? fx_z63_opengate_host_base + (address & UINT64_C(0xFFFFF))
+    /* Host fixtures only: the fixed stock words this file names all lie in
+     * 0xA02980000..0xA04B00000 (records, geometry tables, slot keys, movie
+     * words, sensor copies), so that span is redirected into the fixture
+     * buffer; pointers a caller hands in are used as they are. */
+    return fx_z63_opengate_host_base && address >= UINT64_C(0xA02980000) &&
+                   address < UINT64_C(0xA04B00000)
+               ? fx_z63_opengate_host_base + (address - UINT64_C(0xA02980000))
                : address;
 }
 

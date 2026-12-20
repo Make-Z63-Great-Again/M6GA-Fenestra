@@ -793,18 +793,18 @@ int main(void) {
     assert(fx_z63_item51_master(&state1.item51) == 1);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_NRAW_OPENGATE));
     assert(!fx_z63_item51_opengate_available(&state1, 6u));
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_ERR_GATED);
-    assert(!fx_z63_item51_choose_opengate_row(&state1, 6u, 0x319bu));
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_OK);
+    assert(fx_z63_item51_choose_opengate_row(&state1, 6u, 0x319bu));
     fx_test_z63_movie_state = 1u;
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_ERR_STATE);
     assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_ERR_STATE);
     assert(fx_z63_fenestra_gate_restore_factory(&state1) == Z63_GATE_ERR_STATE);
-    assert(!fx_z63_item51_opengate(&state1, 6u, 0, 0));
+    assert(fx_z63_item51_opengate(&state1, 6u, 0, 0));
     fx_test_z63_movie_state = 0u;
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_ERR_GATED);
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_ERR_GATED);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_OK);
     assert(!fx_z63_item51_opengate(&state1, 6u, 0, 0));
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_ERR_GATED);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_OK);
     /* Bug C: first boot arms the debug bridge and opens the PTP endpoint. */
     assert(fx_z63_fenestra_feature_allowed(&state1, "debug_bridge") == 1);
     assert(state1.debug.enabled == 1u);
@@ -890,10 +890,13 @@ int main(void) {
     assert(system_page && system_page != &g_setup_page);
     /* V4 keeps dedicated submenu entries off the category switch pages. */
     assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 2u);
-    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 11u);
+    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 12u);
     FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;
     uint32_t og_row = category_row(video_cat, u"N-RAW Open Gate");
-    assert(og_row == 0xffffffffu);
+    assert(og_row != 0xffffffffu);
+    assert(row_select_cb(video_cat, og_row)(0) == 1u);
+    assert(fx_z63_item51_opengate_available(&state1, 6u));
+    assert(row_select_cb(video_cat, og_row)(0) == 1u);
     assert(!fx_z63_item51_opengate_available(&state1, 6u));
     assert(((FxNativeDescriptor *)(uintptr_t)focus_page->descriptor)->count == 2u);
     assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 6u);
@@ -959,7 +962,7 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"状态: 已启用 13/21 已存0m"));
+    assert(u16_eq(txt, u"状态: 已启用 13/22 已存0m"));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);

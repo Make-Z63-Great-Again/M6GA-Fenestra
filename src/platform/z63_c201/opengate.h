@@ -38,5 +38,9 @@ int fx_z63_opengate_fix_nraw_header(uintptr_t buffer, uint32_t kind);
 int fx_z63_opengate_sync(uint32_t kind);
 uint32_t fx_z63_opengate_plan_kind(void);
 uint64_t fx_z63_opengate_value(uint32_t stock, uint32_t open, uint32_t size);
+/* Non-zero only in host fixtures: redirects the fixed stock span
+ * 0xA02980000..0xA04B00000 into a private buffer at
+ * base + (address - 0xA02980000). */
+extern uintptr_t fx_z63_opengate_host_base;
 
 #endif
