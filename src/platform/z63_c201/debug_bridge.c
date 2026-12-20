@@ -569,6 +569,10 @@ static uint32_t diag_append_save(char *buf, uint32_t cap, uint32_t pos,
 static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap) {
     uint32_t pos = 0u;
     const FxZ63PhotoTools *photo = &state->photo;
+    const uint32_t wide_stage =
+        atomic_load_explicit(&photo->wide_stage, memory_order_relaxed);
+    const uint32_t wide_failed =
+        atomic_load_explicit(&photo->wide_failed_stage, memory_order_relaxed);
     pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\nmaster=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u);
@@ -708,6 +712,63 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, state->precapture.refused);
     pos = diag_append_str(buf, cap, pos, " pc_refuse_why=");
     pos = diag_append_u32(buf, cap, pos, state->precapture.last_refused);
+    pos = diag_append_str(buf, cap, pos, "\n");
+    pos = diag_append_str(buf, cap, pos, "wide_enabled=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (atomic_load_explicit(&photo->selected_custom,
+                                                memory_order_relaxed) == FX_Z63_PHOTO_AREA_239 ||
+                           atomic_load_explicit(&photo->selected_custom,
+                                                memory_order_relaxed) == FX_Z63_PHOTO_AREA_6524) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_area=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->selected_custom, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " wide_routeb_preimage=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_photo_tools_routeb_preimage_ok() ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_imageframe_set=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_imageframe_set,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " wide_imageframe_readback=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_imageframe_readback,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " wide_geometry_record=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_GEOMETRY_RECORD) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_shot_record=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_SHOT_RECORD) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_encoder_config=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_ENCODER_CONFIG) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_liveview=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_LIVEVIEW) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_af=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_AF) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_snor_descriptor=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (wide_stage & FX_Z63_WIDE_STAGE_SNOR_DESCRIPTOR) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " wide_failed_stage=");
+    pos = diag_append_u32(buf, cap, pos, wide_failed);
+    pos = diag_append_str(buf, cap, pos, " wide_rollback=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_rollback,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " wide_roi=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_roi_x, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ",");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_roi_y, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ",");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_roi_w, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ",");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&photo->wide_roi_h, memory_order_relaxed));
     pos = diag_append_str(buf, cap, pos, "\n");
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
         const FxZ63DebugLog *entry =

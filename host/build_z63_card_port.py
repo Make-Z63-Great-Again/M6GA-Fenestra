@@ -438,10 +438,11 @@ PRORES_ROW_FLAGS = (
     '--defsym=fx_z63_prores_row_epilog=0x40d223f4',
 )
 
-# Route B (2.39:1 / 65:24 still crop). Default off: routes are installed only
-# when FENESTRA_Z63_ROUTE_B=1, and the C compile/runtime/evidence gates remain
-# fail-closed. Only the four verified private consumption BL sites are listed;
-# the shared getters, S+0x390/C+0x26C and P+0x30 are never patched in place.
+# Route B (2.39:1 / 65:24 still crop). The code ships in every package so the
+# default-off `photo_tools` catalog feature has something to arm; setting
+# FENESTRA_Z63_ROUTE_B=0 compiles it out. Only the four verified private
+# consumption BL sites are listed; the shared getters, S+0x390/C+0x26C and
+# P+0x30 are never patched in place.
 ROUTE_B_SITES = (
     (0x40e8f278, 0x40e60064, 'fx_z63_photo_routeb_jpeg_gate'),
     (0x40e8f764, 0x40e5fd64, 'fx_z63_photo_routeb_heif_gate'),

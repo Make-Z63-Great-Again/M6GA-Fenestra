@@ -130,7 +130,7 @@ static uint32_t read_stock(uint32_t key) {
 }
 
 static FxResult write_verified(uint32_t key, uint32_t value) {
-    if (fx_z63_photo_setting_set(key, value) != 1u) return FX_IO;
+    if ((fx_z63_photo_setting_set(key, value) & 1u) == 0u) return FX_IO;
     return fx_z63_photo_setting_get(key) == value ? FX_OK : FX_INTEGRITY;
 }
 
