@@ -90,6 +90,18 @@ uint64_t fx_z63_movie_close_gate(uint64_t handle);
  * BL 0x402E4B84, reached only after a media change or a failed remount). */
 uint64_t fx_z63_media_suspend_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7);
+uint64_t fx_z63_media_remount_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7);
+/* Runtime media fail-closed wrappers for C2.01 card/journal calls. */
+int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
+uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
+uint32_t fx_z63_journal_native_remove(const char *);
+uint32_t fx_z63_directory_open(const char *, int32_t *);
+uint32_t fx_z63_directory_next(int32_t, void *);
+uint32_t fx_z63_directory_close(int32_t);
+uint32_t fx_z63_pixel_card_rename(const char *, const char *);
+uint32_t fx_z63_card_mkdir(const char *);
+uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *);
 /* Sustained write limit for one recording tier. `file_type` is the stock
  * REC_FILE_TYPE word (2 H.265, 4 ProRes), `size` the stock REC_SIZE word
  * (2 UHD) and `tier` the selected N-RAW tier or ProRes grade. Returns 0 when

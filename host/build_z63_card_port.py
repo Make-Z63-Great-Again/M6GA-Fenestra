@@ -214,19 +214,35 @@ MOVIE_TRACE_ROUTES = (
     (0x40905de0, 0x52800023, 0, 'fx_z63_movie_create_trace_gate'),
     # Card-slot close wrapper: flush tracked movie handles before Safe Stop closes them.
     (0x402e6240, 0xf81e0ffe, 0, 'fx_z63_movie_close_trace_gate'),
-    # Card guard result translation after media change or failed remount.
-    (0x402e4168, 0x94000287, 1, 'fx_z63_media_suspend_trace_gate'),
     # Periodic temperature sampler and over-temperature event dispatch.
     (0x4042892c, 0x97ffa694, 1, 'fx_z63_thermal_sample_trace_gate'),
     (0x40f5c764, 0x94001c58, 1, 'fx_z63_thermal_event_trace_gate'),
 )
 MOVIE_TRACE_FLAGS = (
     '--defsym=fx_z63_movie_stock_write=0x402e6474',
-    '--defsym=fx_z63_media_stock_xlate=0x402e4b84',
     '--defsym=fx_z63_thermal_stock_sample=0x4041237c',
     '--defsym=fx_z63_thermal_stock_event=0x40f638c4',
     '--defsym=fx_z63_movie_stock_stop=0x40f8e518',
     '--defsym=fx_z63_movie_stock_flush=0x402e6318',
+)
+
+# CardService media-removal paths in C2.01. The remount call is observed before
+# the shared error translator, whose eight callers all receive the same
+# transparent wrapper. No stock return value or argument is changed.
+MEDIA_GUARD_ROUTES = (
+    (0x402e40f8, 0x94000876, 1, 'fx_z63_media_remount_trace_gate'),
+    (0x402e2df0, 0x94000765, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e2fec, 0x940006e6, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e3120, 0x94000699, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e4168, 0x94000287, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e44dc, 0x940001aa, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e466c, 0x94000146, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e487c, 0x940000c2, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e4b40, 0x94000011, 1, 'fx_z63_media_suspend_trace_gate'),
+)
+MEDIA_GUARD_FLAGS = (
+    '--defsym=fx_z63_media_stock_xlate=0x402e4b84',
+    '--defsym=fx_z63_media_stock_remount=0x402e62d0',
 )
 
 H265_SITES = (
@@ -667,6 +683,33 @@ def movie_trace_routes(original):
     return routes
 
 
+def media_guard_routes(original):
+    routes = []
+    for site, before, link, gate in MEDIA_GUARD_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 media guard preimage differs at {site:#x}')
+        routes.append((site, before, link, gate, False))
+    return routes
+
+
+def validate_route_and_defsym_uniqueness(routes, flags):
+    seen_sites = {}
+    for row in routes:
+        site = row[0]
+        if site in seen_sites:
+            raise ValueError(f'duplicate Port route site {site:#x}: {seen_sites[site]} and {row[3]}')
+        seen_sites[site] = row[3]
+    seen_symbols = {}
+    for flag in flags:
+        if not flag.startswith('--defsym='):
+            continue
+        assignment = flag[len('--defsym='):]
+        name = assignment.split('=', 1)[0]
+        if name in seen_symbols:
+            raise ValueError(f'duplicate Port defsym {name}: {seen_symbols[name]} and {flag}')
+        seen_symbols[name] = flag
+
+
 def desqueeze_routes():
     words = {name: (site, before, link) for name, site, before, _target, link in ITEM51_SITES}
     routes = []
@@ -857,6 +900,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(LOG_DISPLAY_FLAGS)
     routes.extend(movie_trace_routes(original))
     flags.extend(MOVIE_TRACE_FLAGS)
+    routes.extend(media_guard_routes(original))
+    flags.extend(MEDIA_GUARD_FLAGS)
     gyro_code, gyro_route_words = gyro_routes(original)
     routes.extend(gyro_route_words)
     routes.extend(nraw_routes(original))
@@ -897,6 +942,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         routes.extend(routeb_routes(original))
         flags.extend(ROUTE_B_FLAGS)
     routes.insert(0, (site, boot_before, 0, 'z63_port_gate', True))
+    validate_route_and_defsym_uniqueness(routes, flags)
     route_rows, wrappers = [], []
     for index, (site_address, before, link, target, checked) in enumerate(routes):
         if site_address in reserved:
@@ -909,20 +955,20 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         route_rows.extend((f'.quad {route_target}',
                            f'.word {site_address:#x},{before:#x},{link},0'))
     source = out/'z63_port.S'
-    directory_flags = tuple(f'--defsym=fx_z63_directory_{name}={addr:#x}'
+    directory_flags = tuple(f'--defsym=fx_z63_stock_directory_{name}={addr:#x}'
                             for name, addr in DIRECTORY_CALLS.items())
     journal_flags = []
     for name, addr, size, digest in JOURNAL_CALLS:
         if sha(original[addr-BASE:addr-BASE+size]) != digest:
             raise ValueError(f'Z6III C2.01 journal {name} preimage differs')
-        journal_flags.append(f'--defsym=fx_z63_journal_native_{name}={addr:#x}')
+        journal_flags.append(f'--defsym=fx_z63_stock_journal_native_{name}={addr:#x}')
     card_fs_flags = []
     for symbol, addr, size, digest in CARD_FS_CALLS:
         if sha(original[addr-BASE:addr-BASE+size]) != digest:
             raise ValueError(f'Z6III C2.01 card fs {symbol} preimage differs')
         if symbol not in ('fx_z63_directory_open', 'fx_z63_directory_next',
                           'fx_z63_directory_close'):
-            card_fs_flags.append(f'--defsym={symbol}={addr:#x}')
+            card_fs_flags.append(f'--defsym=fx_z63_stock_{symbol[7:]}={addr:#x}')
     raw_flags = []
     for name, addr, size, digest in RAW_CALLS:
         if sha(original[addr-BASE:addr-BASE+size]) != digest:
@@ -948,6 +994,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         '--defsym=fx_z63_nraw_stock_budget=0x40e67d0c',
         *task_flags, *journal_flags, *card_fs_flags, *raw_flags, *video_flags(original),
     )
+    validate_route_and_defsym_uniqueness(routes, abs_flags)
     stub_code, link_flags = defsym_stubs(abs_flags)
     source.write_text('\n'.join((
         '.section .fx_card_header,"aw",%progbits', '.p2align 3',

@@ -22,6 +22,8 @@
 #define REC_UHD_SIZE 2u
 #define FX_Z63_STOCK_HANDLE_SENTINEL UINT32_C(0x7fff0000)
 #define FX_Z63_EXFAT_MAX_HANDLE 29u
+#define FX_Z63_MEDIA_IO_INTERRUPTED UINT32_C(0x80000001)
+#define FX_Z63_MEDIA_REMOUNT_REJECTED UINT32_C(0x80001003)
 
 extern uint64_t fx_z63_thermal_stock_sample(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t);
@@ -31,6 +33,33 @@ extern uint64_t fx_z63_movie_stock_stop(void);
 extern uint32_t fx_z63_movie_stock_flush(uint32_t);
 extern uint64_t fx_z63_movie_stock_open(uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t fx_z63_movie_stock_close(uint64_t);
+extern uint32_t fx_z63_media_stock_remount(const void *);
+extern int32_t fx_z63_stock_journal_native_open(const char *, uint32_t, uint32_t);
+extern uint32_t fx_z63_stock_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
+extern uint32_t fx_z63_stock_journal_native_remove(const char *);
+extern uint32_t fx_z63_stock_directory_open(const char *, int32_t *);
+extern uint32_t fx_z63_stock_directory_next(int32_t, void *);
+extern uint32_t fx_z63_stock_directory_close(int32_t);
+extern uint32_t fx_z63_stock_pixel_card_rename(const char *, const char *);
+extern uint32_t fx_z63_stock_card_mkdir(const char *);
+extern uint32_t fx_z63_stock_card_seek64(int32_t, int64_t, uint32_t, uint64_t *);
+
+static int media_status(uint32_t code)
+{
+    return (code & ~UINT32_C(1)) == FX_Z63_MEDIA_SUSPENDED;
+}
+static int media_io_blocked(void);
+static void media_io_rejected(void);
+
+#if defined(__aarch64__)
+static uint32_t media_error_latch(void)
+{
+    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa02fb6018);
+}
+#else
+extern uint32_t fx_test_z63_media_error;
+static uint32_t media_error_latch(void) { return fx_test_z63_media_error; }
+#endif
 
 #if defined(__aarch64__)
 extern uint64_t fx_z63_movie_stock_write(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -185,6 +214,10 @@ static int movie_recording_context(void)
 uint64_t fx_z63_movie_open_gate(uint64_t path, uint64_t flags, uint64_t mode,
                                 uint64_t create_flag)
 {
+    if (fx_z63_port_media_removed()) {
+        fx_z63_port_card_io_rejected();
+        return FX_Z63_MEDIA_IO_INTERRUPTED;
+    }
     FxZ63PortState *port = fx_z63_port_state();
     uint32_t epoch = port ? atomic_load_explicit(&port->movie_trace.session_epoch,
                                                  memory_order_acquire) : 0u;
@@ -210,6 +243,10 @@ uint64_t fx_z63_movie_open_gate(uint64_t path, uint64_t flags, uint64_t mode,
 
 uint64_t fx_z63_movie_close_gate(uint64_t handle64)
 {
+    if (fx_z63_port_media_removed()) {
+        fx_z63_port_card_io_rejected();
+        return FX_Z63_MEDIA_IO_INTERRUPTED;
+    }
     FxZ63PortState *port = fx_z63_port_state();
     uint32_t handle = (uint32_t)handle64;
     if (port) {
@@ -247,6 +284,10 @@ uint64_t fx_z63_movie_close_gate(uint64_t handle64)
 uint64_t fx_z63_movie_write_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
 {
+    if (fx_z63_port_media_removed()) {
+        fx_z63_port_card_io_rejected();
+        return FX_Z63_MEDIA_IO_INTERRUPTED;
+    }
     FxZ63PortState *port = fx_z63_port_state();
     uint64_t result = fx_z63_movie_stock_write(a0, a1, a2, a3, a4, a5, a6, a7);
     if (port && fx_z63_item51_master(&port->item51)) {
@@ -313,6 +354,16 @@ static void thermal_safe_stop_step(FxZ63PortState *port)
     if (fx_z63_item51_thermal_policy(port) != FX_Z63_THERMAL_POLICY_SAFE_STOP ||
         !trace->thermal.armed || trace->thermal.state != FX_Z63_THERMAL_CRITICAL)
         return;
+    if (fx_z63_port_media_removed()) {
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(&trace->thermal_stop_started, &expected, 1u,
+                                                    memory_order_acq_rel, memory_order_relaxed)) {
+            media_io_rejected();
+            atomic_store_explicit(&trace->thermal_stop_result, FX_Z63_MEDIA_IO_INTERRUPTED,
+                                  memory_order_release);
+        }
+        return;
+    }
     if (atomic_load_explicit(&trace->thermal_stop_started, memory_order_acquire))
         return;
     if (atomic_load_explicit(&trace->thermal_stop_pending, memory_order_acquire)) {
@@ -362,20 +413,120 @@ void fx_z63_movie_trace_tick(FxZ63PortState *port)
     thermal_safe_stop_step(port);
 }
 
-/* The translation call returns the slot result and, for an exFAT media
- * change, latches the slot suspend word. The gate runs it exactly as stock
- * and only observes: with the master switch On it records which slot was
- * suspended so the stop path can report the abort. */
+/* Preserve the stock translation result. A CardRemove event is the primary
+ * media latch, while the stock error word supplies a fallback when that event
+ * reaches this hook first. The movie trace keeps the slot result advisory. */
 uint64_t fx_z63_media_suspend_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
 {
+    if (fx_z63_port_media_removed()) {
+        fx_z63_port_card_io_rejected();
+        return FX_Z63_MEDIA_SUSPENDED;
+    }
     FxZ63PortState *port = fx_z63_port_state();
     uint64_t result = fx_z63_media_stock_xlate(a0, a1, a2, a3, a4, a5, a6, a7);
     uint32_t code = (uint32_t)result;
+    const uint32_t error = media_error_latch();
+    if (media_status(error)) {
+        if (!port) {
+            fx_z63_port_media_latch(0, error);
+        } else {
+            const uint32_t previous = atomic_exchange_explicit(&port->media_error_observed, error,
+                                                                memory_order_acq_rel);
+            if (!media_status(previous)) fx_z63_port_media_latch(port, error);
+        }
+    }
     if (port && (code == FX_Z63_MEDIA_SUSPENDED || code == (FX_Z63_MEDIA_SUSPENDED | 1u)) &&
         fx_z63_item51_master(&port->item51))
         atomic_store_explicit(&port->movie_trace.suspended, code, memory_order_relaxed);
     return result;
+}
+
+static int media_io_blocked(void) {
+    return fx_z63_port_media_removed();
+}
+
+static void media_io_rejected(void) {
+    fx_z63_port_card_io_rejected();
+}
+
+uint64_t fx_z63_media_remount_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
+{
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    if (media_io_blocked()) {
+        media_io_rejected();
+        return FX_Z63_MEDIA_REMOUNT_REJECTED;
+    }
+    uint32_t result = fx_z63_media_stock_remount((const void *)(uintptr_t)a0);
+    return result;
+}
+
+int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t attributes)
+{
+    if (media_io_blocked()) { media_io_rejected(); return -1; }
+    return fx_z63_stock_journal_native_open(path, flags, attributes);
+}
+
+uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
+                                     uint32_t *done, void *arg)
+{
+    if (media_io_blocked()) {
+        media_io_rejected();
+        if (done) *done = 0u;
+        return FX_Z63_MEDIA_IO_INTERRUPTED;
+    }
+    return fx_z63_stock_journal_native_write(fd, data, bytes, done, arg);
+}
+
+uint32_t fx_z63_journal_native_remove(const char *path)
+{
+    if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    return fx_z63_stock_journal_native_remove(path);
+}
+
+uint32_t fx_z63_directory_open(const char *path, int32_t *directory)
+{
+    if (media_io_blocked()) {
+        media_io_rejected();
+        if (directory) *directory = -1;
+        return FX_Z63_MEDIA_IO_INTERRUPTED;
+    }
+    return fx_z63_stock_directory_open(path, directory);
+}
+
+uint32_t fx_z63_directory_next(int32_t directory, void *entry)
+{
+    if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    return fx_z63_stock_directory_next(directory, entry);
+}
+
+uint32_t fx_z63_directory_close(int32_t directory)
+{
+    if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    return fx_z63_stock_directory_close(directory);
+}
+
+uint32_t fx_z63_pixel_card_rename(const char *from, const char *to)
+{
+    if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    return fx_z63_stock_pixel_card_rename(from, to);
+}
+
+uint32_t fx_z63_card_mkdir(const char *path)
+{
+    if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    return fx_z63_stock_card_mkdir(path);
+}
+
+uint32_t fx_z63_card_seek64(int32_t fd, int64_t offset, uint32_t whence, uint64_t *position)
+{
+    if (media_io_blocked()) {
+        media_io_rejected();
+        if (position) *position = 0u;
+        return FX_Z63_MEDIA_IO_INTERRUPTED;
+    }
+    return fx_z63_stock_card_seek64(fd, offset, whence, position);
 }
 
 uint32_t fx_z63_movie_watermark_limit(uint32_t file_type, uint32_t size, uint32_t tier)

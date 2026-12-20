@@ -583,6 +583,21 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                           atomic_load_explicit(&state->ptp_route, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
+    pos = diag_append_str(buf, cap, pos, "\nmedia_removed=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->media_removed, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " media_epoch=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->media_epoch, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " card_io_rejected=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->card_io_rejected, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " first_media_error=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->media_first_error, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " workers=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->worker_count, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
                            fx_z63_fenestra_gate_save_diag ?
@@ -1347,6 +1362,17 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
     out->dumped = 1u;
     out->reserved = 0u;
     return FX_Z63_DEBUG_OK;
+}
+
+void fx_z63_diag_dump_now(FxZ63PortState *state) {
+    if (!state || fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) return;
+    char text[1024];
+    const uint32_t len = diag_build(state, text, sizeof(text));
+    int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_PATH, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
+    if (fd < 0) return;
+    uint32_t written = 0u;
+    (void)fx_z63_journal_native_write(fd, text, len, &written, 0);
+    (void)fx_card_boot_close(0, fd);
 }
 
 static uint32_t probe_diag_read(void *context, uint32_t offset, uint32_t length,

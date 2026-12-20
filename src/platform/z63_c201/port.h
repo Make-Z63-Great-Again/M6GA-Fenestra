@@ -150,12 +150,21 @@ typedef struct FxZ63PortState {
     uint32_t fn3_report[2];
     _Atomic uint32_t fn3_state;
     uint32_t fn3_applied;
+    /* Runtime media state is separate from the boot mount latch. Keep these
+     * fields at the end so existing V4 state offsets remain unchanged. */
+    _Atomic uint32_t media_removed, media_epoch, card_io_rejected, media_first_error;
+    _Atomic uint32_t media_error_observed;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);
 int fx_z63_port_admits_modules(void);
 int fx_z63_port_can_start_workers(void);
 int fx_z63_data_service_guard_active(void);
+int fx_z63_port_media_removed(void);
+void fx_z63_port_media_latch(FxZ63PortState *, uint32_t);
+void fx_z63_port_media_reinsert(FxZ63PortState *);
+void fx_z63_port_card_io_rejected(void);
+void fx_z63_port_merge_early_media(FxZ63PortState *);
 FxResult fx_z63_card_port_attach(void);
 uint64_t fx_z63_card_port_dispatch(void *, uint32_t);
 void fx_z63_menu_install(FxZ63PortState *);
@@ -166,6 +175,7 @@ void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 void fx_z63_startup_activate(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
+void fx_z63_diag_dump_now(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
 int fx_z63_assets_log_rollback(FxZ63PortState *);

@@ -17,6 +17,10 @@
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
+extern int fx_z63_port_media_removed(void) __attribute__((weak));
+static int runtime_media_removed(void) {
+    return fx_z63_port_media_removed && fx_z63_port_media_removed();
+}
 extern uint32_t fx_z63_raw_setting_get(uint32_t key);
 extern uint32_t fx_z63_raw_index_get(void);
 extern void fx_z63_raw_index_set(uint32_t index);
@@ -129,8 +133,14 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
         case FX_FILE_READ:
             break;
         case FX_FILE_CLOSE:
+            /* Boot abort keeps the stock close path available to release a
+             * live handle. Physical media removal fails closed and never
+             * re-enters the card service. */
+            if (runtime_media_removed()) return FX_INTERRUPTED;
             return fx_native_resource(context, op, binding, owner, token, cookie, q, a);
         case FX_FILE_QUERY: {
+            if (fx_card_port_boot_aborted() || runtime_media_removed()) return FX_INTERRUPTED;
+            if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
             FxResult result = fx_native_resource(context, op, binding, owner, token, cookie, q, a);
             if (result != FX_OK) return result;
             if (a->bytes != sizeof(FxFileInfo)) return FX_INTEGRITY;
@@ -143,7 +153,10 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
         default:
             return FX_CAPABILITY;
     }
+    /* Recheck immediately before every card.files call so a media event
+     * cannot race the validation above into the native file service. */
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+    if (runtime_media_removed()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
     return fx_native_resource(context, op, binding, owner, token, cookie, q, a);
 }

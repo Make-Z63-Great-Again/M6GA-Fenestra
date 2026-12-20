@@ -6,7 +6,7 @@
 #include "fenestra_memory.h"
 #include "movie_trace.h"
 #include "fenestra_gate.h"
-#include "z63_feature_catalog.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "boot_timing.h"
 
 /* Present only in the ProRes-enabled Port build. */
