@@ -623,6 +623,8 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->app_ready, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " gyro_route_installed=");
     pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->route_installed, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_hook_armed=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&fx_z63_gyro_hook_armed, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " gyro_module_loaded=");
     pos = diag_append_u32(buf, cap, pos, gyro_module_loaded ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, " gyro_module_phase=");
@@ -635,6 +637,8 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->video_end_events, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " gyro_samples=");
     pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->samples, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_ring_capacity=");
+    pos = diag_append_u32(buf, cap, pos, FX_Z63_GYRO_RING_CAP);
     pos = diag_append_str(buf, cap, pos, " gyro_dropped=");
     pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->ring.dropped, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " gyro_clips_done=");
@@ -649,6 +653,9 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->write_rc, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " gyro_close_rc=");
     pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->close_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_commit_rc=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->commit_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_write_after_stop=1");
     pos = diag_append_str(buf, cap, pos, " gyro_last_error=");
     pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->last_result, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " gyro_path_captured=");

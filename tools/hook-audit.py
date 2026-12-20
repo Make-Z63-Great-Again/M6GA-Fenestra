@@ -6,12 +6,18 @@ def audit(a):
  for p in files:
   if not p.exists(): continue
   s=p.read_text(errors='replace'); dec=len(re.findall(r'\b(?:sub|stp)\s+[^\r\n]*\[sp,\s*#-([0-9a-fx]+)\]',s,re.I)); inc=len(re.findall(r'\b(?:add|ldp)\s+[^\r\n]*\[sp\],\s*#([0-9a-fx]+)',s,re.I))
+  # Generated route wrappers consume the x16/x17 pair pushed by their
+  # runtime veneer in card_port_install.c, outside this source file.
+  if p.name == 'z63_port.S':
+   inc -= len(re.findall(r'^z63_route_wrap_[0-9]+:\s*$[\s\S]*?^ldp x16,x17,\[sp\],#16$', s, re.M))
   # These veneers use fixed-offset save/restore pairs and the private call
   # switches SP_EL1. A textual push/pop count cannot model either layout.
   if p.name in {'private_call.S','user_call.S','record_routes.S'}:
    continue
   if dec!=inc:e.append(f'{p}: stack entry/exit count {dec}/{inc}')
- if 'z63_gyro_evr_gate' in text or '41025464' in text:e.append('gyro e-VR hook is installed before admission')
+ if 'z63_gyro_evr_gate' in text or '41025464' in text:
+  required=('adrp x16,fx_z63_gyro_hook_armed','ldar w17,[x16]','cbz w17,1f','movz x16,#0x5488','movk x16,#0x4102,lsl #16')
+  if any(item not in text for item in required):e.append('gyro e-VR hook lacks APP_READY armed guard and stock fallback')
  if (port/'build.json').exists():
   b=json.loads((port/'build.json').read_text())
   if b.get('routes') is not None and b['routes']<1:e.append('empty route table')

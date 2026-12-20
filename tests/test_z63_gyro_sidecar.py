@@ -38,8 +38,9 @@ class GyroSidecarTests(unittest.TestCase):
     def test_route_targets_phase_gate_not_raw_hook(self):
         source = (ROOT / "src/platform/z63_c201/gyro_sidecar.c").read_text(encoding="utf-8")
         self.assertIn("extern uint64_t fx_z63_gyro_evr_gate(uint64_t);", source)
-        self.assertIn("&fx_z63_gyro_evr_gate - (intptr_t)FX_Z63_GYRO_ROUTE_SITE", source)
-        self.assertNotIn("&fx_z63_gyro_evr_hook - (intptr_t)FX_Z63_GYRO_ROUTE_SITE", source)
+        self.assertNotIn("fx_card_boot_code_write", source)
+        self.assertIn("fx_z63_gyro_hook_armed", source)
+        self.assertIn("FX_Z63_GYRO_VENEER_BEGIN", source)
 
     def test_phase_gate_fallback_returns_to_stock_continuation(self):
         import sys
@@ -50,7 +51,10 @@ class GyroSidecarTests(unittest.TestCase):
         offset = site - card_port.BASE
         original[offset:offset + 4] = before.to_bytes(4, "little")
         code, routes = card_port.gyro_routes(bytes(original))
-        self.assertEqual(routes, [])
+        self.assertEqual(len(routes), 1)
+        self.assertEqual(routes[0][0], site)
+        self.assertEqual(routes[0][1], before)
+        self.assertEqual(routes[0][3], "fx_z63_gyro_evr_gate")
         text = "\n".join(code)
         self.assertNotIn(".inst 0x14000009", text)
         self.assertIn("movz x16,#0x5488", text)

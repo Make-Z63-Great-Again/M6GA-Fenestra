@@ -643,12 +643,14 @@ def gyro_routes(original):
         code.extend((
             ".p2align 2", f".global {gate_name}", f".type {gate_name},%function",
             f"{gate_name}:",
-            "adrp x16,fx_card_port_phase",
-            "add x16,x16,:lo12:fx_card_port_phase",
+            "adrp x16,fx_z63_gyro_hook_armed",
+            "add x16,x16,:lo12:fx_z63_gyro_hook_armed",
             "ldar w17,[x16]",
             "cbz w17,1f",
+            "str x30,[sp,#-16]!",
             "mov x0,x19",
             "bl fx_z63_gyro_evr_hook",
+            "ldr x30,[sp],#16",
             "br x0",
             "1:",
             "movz x16,#0x5488",
@@ -656,7 +658,9 @@ def gyro_routes(original):
             "br x16",
             f".size {gate_name},.-{gate_name}",
         ))
-        # Installed after APP_READY by gyro_sidecar, never during boot.
+        # The boot veneer makes the PIE gate reachable; phase 0 and the hook's
+        # APP_READY/enabled checks keep pre-admission execution byte-identical.
+        routes.append((site, before, 0, gate_name, False))
     return code, routes
 
 
@@ -958,6 +962,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         '.quad '+','.join(entries),
         '.section .data.fx_card_port_phase,"aw",%progbits', '.p2align 2',
         '.global fx_card_port_phase', 'fx_card_port_phase:', '.word 0',
+        '.section .data.fx_z63_gyro_hook_armed,"aw",%progbits', '.p2align 2',
+        '.global fx_z63_gyro_hook_armed', '.hidden fx_z63_gyro_hook_armed',
+        'fx_z63_gyro_hook_armed:', '.word 0',
         '.section .rodata.z63_item51_preimages,"a",%progbits',
         *item51_assembly_rows(item51_preimages + debug_preimages),
         '.section .rodata.z63_raw_precapture_preimages,"a",%progbits',

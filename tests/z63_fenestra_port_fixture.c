@@ -1817,6 +1817,7 @@ int main(void) {
     assert_diag_contains("gyro_gate_enabled=1");
     assert_diag_contains("gyro_app_ready=0");
     assert_diag_contains("gyro_route_installed=0");
+    assert_diag_contains("gyro_hook_armed=0");
     assert_diag_contains("gyro_module_loaded=1");
     assert_diag_contains("gyro_module_phase=3");
     assert_diag_contains("gyro_module_entered=1");
@@ -1830,6 +1831,7 @@ int main(void) {
     assert_diag_contains("gyro_open_rc=0");
     assert_diag_contains("gyro_write_rc=0");
     assert_diag_contains("gyro_close_rc=0");
+    assert_diag_contains("gyro_commit_rc=0");
     assert_diag_contains("gyro_last_error=0");
     assert_diag_contains("gyro_path_captured=1");
     assert(fx_z63_fenestra_gate_set_feature(&state4, Z63_FEATURE_GYRO_GCSV, 0) == Z63_GATE_OK);
@@ -1843,6 +1845,7 @@ int main(void) {
     assert_diag_contains("gyro_gate_enabled=0");
     assert_diag_contains("gyro_app_ready=1");
     assert_diag_contains("gyro_route_installed=0");
+    assert_diag_contains("gyro_hook_armed=0");
 
     printf("ALL C2.01 PORT FENESTRA GATE INTEGRATION TESTS PASSED!\n");
     return 0;
