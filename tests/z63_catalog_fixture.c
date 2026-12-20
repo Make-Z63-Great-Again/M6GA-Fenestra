@@ -17,6 +17,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* This service-module fixture never starts a native resident package. */
+FxResult fx_resident_start(FxResident **out, const FxPlatform *platform, const FxDiscoveredModule *entry,
+                           uint32_t owner, uint32_t generation, const FxModuleDirectory *io, FxResidentHost host) {
+    (void)out; (void)platform; (void)entry; (void)owner; (void)generation; (void)io; (void)host;
+    return FX_CAPABILITY;
+}
+
 FxResult fx_z63_record_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                 const FxServiceRequest *q, FxServiceReply *a) {
     (void)op; (void)owner; (void)token; (void)cookie; (void)q; (void)a;

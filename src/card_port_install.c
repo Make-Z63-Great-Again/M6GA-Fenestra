@@ -380,6 +380,10 @@ int fx_card_port_attachment_ready(void) {
     return (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_READY) != 0u;
 }
 
+int fx_card_port_app_ready(void) {
+    return (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_APP_READY) != 0u;
+}
+
 static FxResult change_worker_gate(uint32_t bit, uint32_t required) {
     uintptr_t alias = FX_ACTIVE_ALIAS();
     if (fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias) != FX_OK) return FX_IO;

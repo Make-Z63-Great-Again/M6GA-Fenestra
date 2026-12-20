@@ -12,6 +12,7 @@
 #include "fenestra_ptp.h"
 #include "fenestra_services.h"
 #include "fenestra_sha256.h"
+#include "fenestra_resident.h"
 #include "save_diag.h"
 #include "z63_debug_card_fs.h"
 #include "raw_precapture.h"
@@ -40,6 +41,8 @@ extern uint32_t fx_z63_directory_close(int32_t) __attribute__((weak));
 extern int fx_z63_card_write_power_ok(void) __attribute__((weak));
 extern int fx_z63_ui_tap_preimage_ok(void) __attribute__((weak));
 extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t action) __attribute__((weak));
+extern uint32_t fx_z63_nvm_metric(uint32_t) __attribute__((weak));
+extern uint32_t fx_z63_nvm_status(int) __attribute__((weak));
 
 #define DEBUG_DIAG_PATH FX_Z63_CONFIG_DIR "\\DIAG.TXT"
 #define DEBUG_DIAG_TEMP_PATH DEBUG_DIAG_PATH ".NEW"
@@ -300,16 +303,35 @@ static uint32_t probe_read_memory(void *context, uint64_t address, uint8_t *outp
 
 static uint32_t probe_module_count(void *context) {
     const FxZ63PortState *state = context;
-    return state ? atomic_load_explicit(&state->worker_count, memory_order_acquire) : 0u;
+    if (!state) return 0u;
+    return atomic_load_explicit(&state->worker_count, memory_order_acquire) +
+           atomic_load_explicit(&state->resident_count, memory_order_acquire);
 }
 
 static uint32_t probe_module_get(void *context, uint32_t index, FxZ63DebugModule *output) {
     const FxZ63PortState *state = context;
     if (!state || !output) return FX_Z63_DEBUG_ARGUMENT;
     const uint32_t count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
-    if (index >= count || !state->workers) return FX_Z63_DEBUG_BOUNDS;
-    if (!fx_z63_worker_snapshot(state->workers[index], output))
-        return FX_Z63_DEBUG_NOT_READY;
+    if (index < count) {
+        if (!state->workers) return FX_Z63_DEBUG_BOUNDS;
+        if (!fx_z63_worker_snapshot(state->workers[index], output))
+            return FX_Z63_DEBUG_NOT_READY;
+        return FX_Z63_DEBUG_OK;
+    }
+    const uint32_t resident_index = index - count;
+    const uint32_t residents = atomic_load_explicit(&state->resident_count, memory_order_acquire);
+    if (resident_index >= residents || !state->residents) return FX_Z63_DEBUG_BOUNDS;
+    FxResident *resident = state->residents[resident_index];
+    if (!resident) return FX_Z63_DEBUG_NOT_READY;
+    memset(output, 0, sizeof(*output));
+    const char *identity = fx_resident_identity(resident);
+    for (uint32_t i = 0u; identity && i + 1u < sizeof(output->name) && identity[i]; ++i)
+        output->name[i] = identity[i];
+    const uint32_t phase = fx_resident_phase(resident);
+    output->phase = phase == FX_RESIDENT_RUNNING ? 1u :
+                    phase == FX_RESIDENT_FAULT ? 4u :
+                    phase == FX_RESIDENT_STOPPING || phase == FX_RESIDENT_STOPPED ? 3u : 0u;
+    output->entered = phase == FX_RESIDENT_RUNNING ? 1u : 0u;
     return FX_Z63_DEBUG_OK;
 }
 
@@ -765,6 +787,41 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " r3d_last_result=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->r3d_last_result, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " workers=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->worker_count, memory_order_acquire));
+    const uint32_t residents = atomic_load_explicit(&state->resident_count, memory_order_acquire);
+    uint32_t resident_running = 0u, resident_fault = 0u;
+    for (uint32_t i = 0u; i < residents; ++i) {
+        FxResident *resident = state->residents ? state->residents[i] : 0;
+        if (!resident) continue;
+        const uint32_t phase = fx_resident_phase(resident);
+        if (phase == FX_RESIDENT_RUNNING) ++resident_running;
+        else if (phase == FX_RESIDENT_FAULT) ++resident_fault;
+    }
+    pos = diag_append_str(buf, cap, pos, " native=");
+    pos = diag_append_u32(buf, cap, pos, residents);
+    pos = diag_append_str(buf, cap, pos, " native_running=");
+    pos = diag_append_u32(buf, cap, pos, resident_running);
+    pos = diag_append_str(buf, cap, pos, " native_fault=");
+    pos = diag_append_u32(buf, cap, pos, resident_fault);
+    pos = diag_append_str(buf, cap, pos, " native_error=");
+    pos = diag_append_hex32(buf, cap, pos,
+                            atomic_load_explicit(&state->resident_error, memory_order_acquire));
+    if (fx_z63_nvm_metric) {
+        static const char *const names[8] = {
+            " nvm_guard=", " nvm_virtual=", " nvm_healthy=", " nvm_dirty=",
+            " nvm_errors=", " nvm_flush=", " nvm_writes=", " nvm_erases=",
+        };
+        for (uint32_t i = 0u; i < 8u && pos + 1u < cap; ++i) {
+            pos = diag_append_str(buf, cap, pos, names[i]);
+            pos = diag_append_u32(buf, cap, pos, fx_z63_nvm_metric(i));
+        }
+        if (fx_z63_nvm_status) {
+            pos = diag_append_str(buf, cap, pos, " nvm_status=");
+            pos = diag_append_u32(buf, cap, pos, fx_z63_nvm_status(0));
+        }
+    }
     pos = diag_append_str(buf, cap, pos, "\nmedia_removed=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->media_removed, memory_order_acquire));
@@ -777,9 +834,6 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " first_media_error=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->media_first_error, memory_order_acquire));
-    pos = diag_append_str(buf, cap, pos, " workers=");
-    pos = diag_append_u32(buf, cap, pos,
-                          atomic_load_explicit(&state->worker_count, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
                            fx_z63_fenestra_gate_save_diag ?

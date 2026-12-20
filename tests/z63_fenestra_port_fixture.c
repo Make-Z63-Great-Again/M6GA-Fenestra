@@ -1,4 +1,4 @@
-#define _CRT_SECURE_NO_WARNINGS
+﻿#define _CRT_SECURE_NO_WARNINGS
 #include "port.h"
 #include "sdk.h"
 #include "fenestra_gate.h"
@@ -19,6 +19,7 @@
 #include "af_overlay_menu.h"
 #include "photo_menu.h"
 #include "card_boot_native.h"
+#include "fenestra_resident.h"
 #include "save_diag.h"
 #include <assert.h>
 #include <stdio.h>
@@ -41,11 +42,14 @@ static uint32_t g_gate_close_error;
 static uint32_t g_gate_read_extra;
 static int32_t g_gate_read_mutate = -1;
 static uint8_t g_gate_read_xor;
-static char g_modules_cfg[2048];
+static uint8_t g_modules_cfg[FX_Z63_CFG_MAX_BYTES];
 static uint32_t g_modules_cfg_len;
-static uint32_t g_modules_cfg_pos;
 static int g_modules_cfg_present;
+static uint32_t g_modules_cfg_pos;
 static uint32_t g_modules_cfg_opens;
+static uint32_t g_modules_write_short;
+static uint32_t g_modules_write_error;
+static uint32_t g_modules_close_error;
 static uint8_t g_diag_cfg[4096];
 static uint32_t g_diag_cfg_len;
 static uint32_t g_diag_cfg_pos;
@@ -233,6 +237,16 @@ uint32_t fx_z63_directory_close(int32_t fd) {
 int fx_card_port_boot_aborted(void) { return g_aborted; }
 int fx_card_port_card_mounted(void) { return g_mounted; }
 int fx_card_port_attachment_ready(void) { return 1; }
+FxResult fx_resident_start(FxResident **out, const FxPlatform *platform,
+                           const FxDiscoveredModule *entry, uint32_t owner,
+                           uint32_t generation, const FxModuleDirectory *io,
+                           FxResidentHost host) {
+    (void)platform; (void)entry; (void)owner; (void)generation; (void)io; (void)host;
+    if (out) *out = 0;
+    return FX_CAPABILITY;
+}
+const char *fx_resident_identity(const FxResident *resident) { (void)resident; return 0; }
+uint32_t fx_resident_phase(const FxResident *resident) { (void)resident; return 0u; }
 int fx_z63_port_admits_modules(void) { return g_mounted && !g_aborted; }
 void fx_card_port_notify_shutdown(void) { g_aborted = 1; }
 FxResult fx_card_port_close_start_window(void) { return FX_OK; }
@@ -386,6 +400,8 @@ uint32_t fx_card_boot_close(void *ctx, int32_t fd) {
     (void)ctx;
     if ((fd == 11 || fd == 21) && g_gate_close_error != 0u)
         return g_gate_close_error;
+    if (fd == 22 && g_modules_close_error != 0u)
+        return g_modules_close_error;
     if (fd == 24 && g_diag_close_error != 0u)
         return g_diag_close_error;
     return 0u;
@@ -440,6 +456,12 @@ int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t at
         g_gate_cfg_pos = 0u;
         return 21;
     }
+    if (path && strcmp(path, "A:\\FENESTRA\\MODULES.CFG") == 0) {
+        if (g_modules_cfg_present && (flags & 0x200u) == 0u) return -1;
+        g_modules_cfg_len = 0u;
+        g_modules_cfg_pos = 0u;
+        return 22;
+    }
     if (path && strcmp(path, "A:\\FENESTRA\\DIAG.TXT") == 0) {
         /* DIAG.TXT is never rewritten in place: the dump uses DIAG.TXT.NEW. */
         ++g_diag_live_write_opens;
@@ -476,6 +498,16 @@ uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t byte
         if (done) *done = stored;
         return 0u;
     }
+    if (fd == 22) {
+        if (!data || bytes > sizeof(g_modules_cfg)) return 1u;
+        uint32_t stored = bytes > g_modules_write_short ? bytes - g_modules_write_short : 0u;
+        if (stored) memcpy(g_modules_cfg, data, stored);
+        g_modules_cfg_len = stored;
+        g_modules_cfg_pos = 0u;
+        g_modules_cfg_present = 1;
+        if (done) *done = stored;
+        return g_modules_write_error;
+    }
     if (fd != 21 || bytes > sizeof(g_gate_cfg)) return 1u;
     uint32_t stored = bytes > g_gate_write_short ? bytes - g_gate_write_short : 0u;
     if (stored) memcpy(g_gate_cfg, data, stored);
@@ -489,6 +521,7 @@ uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t byte
 /* Stubs for other Port modules not under menu/gate test. */
 FxResult fx_z63_startup_inspect(FxZ63PortState *p) { (void)p; return FX_OK; }
 void fx_z63_startup_activate(FxZ63PortState *p) { (void)p; }
+FxResult fx_z63_startup_after_app_ready(FxZ63PortState *p) { (void)p; return FX_OK; }
 void fx_z63_startup_settings_start(FxZ63PortState *p) { (void)p; }
 void fx_z63_startup_stop(FxZ63PortState *p) { (void)p; }
 void fx_z63_record_session_init(FxZ63RecordSession *r) { memset(r, 0, sizeof(*r)); }
@@ -1022,7 +1055,179 @@ static void assert_diag_contains(const char *needle) {
     assert(strstr(text, needle) != 0);
 }
 
+static int modules_cfg_contains(const char *needle) {
+    char text[FX_Z63_CFG_MAX_BYTES + 1u];
+    uint32_t start = g_modules_cfg_len > FX_Z63_MODULES_CFG_HEADER_BYTES ? FX_Z63_MODULES_CFG_HEADER_BYTES : g_modules_cfg_len;
+    uint32_t n = g_modules_cfg_len <= FX_Z63_CFG_MAX_BYTES ? g_modules_cfg_len - start : FX_Z63_CFG_MAX_BYTES - start;
+    memcpy(text, g_modules_cfg + start, n);
+    text[n] = 0;
+    return strstr(text, needle) != 0;
+}
+
+static uint32_t modules_cfg_lines(void) {
+    uint32_t n = 0u;
+    for (uint32_t i = FX_Z63_MODULES_CFG_HEADER_BYTES; i < g_modules_cfg_len; ++i)
+        if (g_modules_cfg[i] == '\n') ++n;
+    return n;
+}
+
+static void set_modules_body(const char *body) {
+    uint32_t n = (uint32_t)strlen(body);
+    assert(FX_Z63_MODULES_CFG_HEADER_BYTES + n <= sizeof(g_modules_cfg));
+    uint32_t lines = 0u;
+    for (uint32_t i = 0u; i < n; ++i)
+        if (body[i] == '\n') ++lines;
+    memset(g_modules_cfg, 0, sizeof(g_modules_cfg));
+    memcpy(g_modules_cfg, FX_Z63_MODULES_CFG_MAGIC, 4u);
+    uint32_t version = FX_Z63_MODULES_CFG_VERSION;
+    uint32_t bytes = n;
+    memcpy(g_modules_cfg + 4u, &version, 4u);
+    memcpy(g_modules_cfg + 8u, &lines, 4u);
+    memcpy(g_modules_cfg + 12u, &bytes, 4u);
+    memcpy(g_modules_cfg + FX_Z63_MODULES_CFG_HEADER_BYTES, body, n);
+    uint32_t crc = fixture_crc32(g_modules_cfg, 16u);
+    /* fixture_crc32 is one-shot; chain the body CRC manually. */
+    uint32_t state = ~crc;
+    for (uint32_t i = 0u; i < n; ++i) {
+        state ^= (uint8_t)body[i];
+        for (uint32_t bit = 0u; bit < 8u; ++bit) {
+            uint32_t mask = (uint32_t)(-(int32_t)(state & 1u));
+            state = (state >> 1u) ^ (UINT32_C(0xedb88320) & mask);
+        }
+    }
+    crc = ~state;
+    memcpy(g_modules_cfg + 16u, &crc, 4u);
+    g_modules_cfg_len = FX_Z63_MODULES_CFG_HEADER_BYTES + n;
+    g_modules_cfg_pos = 0u;
+    g_modules_cfg_present = 1;
+}
+
+static void set_gate_cfg_valid(uint32_t master, uint32_t mask) {
+    g_gate_cfg_present = 1;
+    g_gate_cfg_len = 20u;
+    memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
+    memcpy(g_gate_cfg, "FXGT2\0\0", 8u);
+    memcpy(g_gate_cfg + 8u, &master, sizeof(master));
+    memcpy(g_gate_cfg + 12u, &mask, sizeof(mask));
+    uint32_t crc = fixture_crc32(g_gate_cfg, 16u);
+    memcpy(g_gate_cfg + 16u, &crc, sizeof(crc));
+}
+
+static void reset_modules_faults(void) {
+    g_modules_write_short = 0u;
+    g_modules_write_error = 0u;
+    g_modules_close_error = 0u;
+    reset_gate_faults();
+}
+
+static void modules_fixture_boot(FxZ63PortState *state) {
+    memset(state, 0, sizeof(*state));
+    r3d_fixture_init();
+    g_port = state;
+    g_mounted = 1;
+    g_aborted = 0;
+    init_stock_menu_fixture();
+    fx_z63_ptp_init(&state->ptp);
+    fx_z63_debug_prepare(state);
+    fx_z63_ptp_probe(state);
+    assert(fx_z63_fenestra_gate_boot(state) == Z63_GATE_OK);
+}
+
+static int modules_cfg_only_main(void) {
+    FxZ63PortState state;
+    const FxZ63SaveDiag *diag = fx_z63_fenestra_gate_save_diag();
+    reset_modules_faults();
+    reset_gate_faults();
+
+    /* 1. Empty MODULES.CFG is ignored; with no GATE.CFG the adapter defaults apply
+     * and the first save writes the complete catalog keyed by module id. */
+    g_gate_cfg_present = 0;
+    set_modules_body("");
+    modules_fixture_boot(&state);
+    assert(state.fenestra_master_on == 1u);
+    assert(modules_cfg_contains("master=1\n"));
+    assert(modules_cfg_contains("h265_quality=1\n"));
+    assert(modules_cfg_contains("nraw_opengate=0\n"));
+    assert(modules_cfg_contains("photo_enhance=0\n"));
+    assert(modules_cfg_contains("card_write=0\n"));
+    assert(modules_cfg_lines() == Z63_FEATURE_CATALOG_COUNT + 1u);
+    assert(diag->step == 0u && diag->rc == 0u && diag->bytes == 24u);
+
+    /* 2. Garbage or unknown-only MODULES.CFG fails closed to GATE.CFG. */
+    reset_modules_faults();
+    set_gate_cfg_valid(0u, 0u);
+    set_modules_body("garbage\nunknown_module=1\n");
+    modules_fixture_boot(&state);
+    assert(state.fenestra_master_on == 0u);
+    assert(modules_cfg_contains("master=0\n"));
+    assert(modules_cfg_contains("h265_quality=0\n"));
+
+    /* 3. Corrupt MODULES.CFG with no GATE.CFG falls back to adapter defaults. */
+    reset_modules_faults();
+    g_gate_cfg_present = 0;
+    set_modules_body("garbage\n");
+    modules_fixture_boot(&state);
+    assert(state.fenestra_master_on == 1u);
+
+    /* 4. MODULES.CFG without an explicit master line must not enable the master. */
+    reset_modules_faults();
+    g_gate_cfg_present = 0;
+    set_modules_body("h265_quality=1\n");
+    modules_fixture_boot(&state);
+    assert(state.fenestra_master_on == 0u);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state, Z63_FEATURE_H265_QUALITY));
+    assert(modules_cfg_contains("master=0\n"));
+    assert(modules_cfg_contains("h265_quality=1\n"));
+
+    /* 5. Valid keyed file loads exact feature bits and round-trips toggles. */
+    reset_modules_faults();
+    g_gate_cfg_present = 0;
+    set_modules_body("master=1\ndesqueeze=1\nh265_quality=0\n");
+    modules_fixture_boot(&state);
+    assert(state.fenestra_master_on == 1u);
+    assert(fx_z63_fenestra_gate_feature_enabled(&state, Z63_FEATURE_DESQUEEZE) == 1);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state, Z63_FEATURE_H265_QUALITY));
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state, Z63_FEATURE_NRAW_TIER));
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state, Z63_FEATURE_PHOTO_ENHANCE));
+    assert(fx_z63_fenestra_gate_set_feature(&state, Z63_FEATURE_H265_QUALITY, 1) == Z63_GATE_OK);
+    assert(modules_cfg_contains("h265_quality=1\n"));
+    assert(modules_cfg_contains("desqueeze=1\n"));
+    assert(fx_z63_fenestra_gate_set_master(&state, 0) == Z63_GATE_OK);
+    assert(modules_cfg_contains("master=0\n"));
+    assert(modules_cfg_contains("desqueeze=1\n"));
+    assert(modules_cfg_lines() == Z63_FEATURE_CATALOG_COUNT + 1u);
+
+    /* 6. A corrupted MODULES.CFG body fails its CRC and rejects the whole file. */
+    reset_modules_faults();
+    set_gate_cfg_valid(0u, 0u);
+    set_modules_body("master=1\ndesqueeze=1\n");
+    g_modules_cfg[FX_Z63_MODULES_CFG_HEADER_BYTES + 7u] ^= 1u;
+    modules_fixture_boot(&state);
+    assert(state.fenestra_master_on == 0u);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state, Z63_FEATURE_DESQUEEZE));
+
+    /* 7. A failed MODULES.CFG write fails the save even when GATE.CFG succeeded. */
+    reset_modules_faults();
+    g_modules_write_error = 1u;
+    assert(fx_z63_fenestra_gate_set_master(&state, 1) == Z63_GATE_ERR_STORE);
+    assert(state.fenestra_adapter.last_result == Z63_GATE_ERR_STORE);
+    assert(diag->step == 3u && diag->rc == 1u);
+    reset_modules_faults();
+    assert(fx_z63_fenestra_gate_set_master(&state, 1) == Z63_GATE_OK);
+    assert(modules_cfg_contains("master=1\n"));
+    assert(diag->step == 0u && diag->bytes == 24u);
+    g_modules_cfg_present = 0;
+    g_modules_cfg_len = 0u;
+    g_gate_cfg_present = 0;
+    g_port = 0;
+    return 0;
+}
+
 int main(void) {
+    (void)modules_cfg_only_main();
+#ifdef FX_TEST_MODULES_CFG_ONLY
+    return 0;
+#endif
     native_video_test();
     r3d_fixture_init();
     init_stock_menu_fixture();
@@ -1034,6 +1239,8 @@ int main(void) {
     g_tone_h265 = FX_Z63_LOG_TONE_NLOG;
     g_tone_prores = FX_Z63_LOG_TONE_NLOG;
     g_gate_cfg_present = 0;
+    g_modules_cfg_present = 0;
+    g_modules_cfg_len = 0u;
     g_hif_opens = 0u;
     /* Port attach probes PTP before the gate boots, so the saved debug bridge arms. */
     fx_z63_ptp_init(&state1.ptp);
@@ -1945,6 +2152,8 @@ int main(void) {
     /* 5. Direct Video page open before visiting Setup still installs menu & resolves row texts. */
     init_stock_menu_fixture();
     g_gate_cfg_present = 0;
+    g_modules_cfg_present = 0;
+    g_modules_cfg_len = 0u;
     static FxZ63PortState state3;
     memset(&state3, 0, sizeof(state3));
     g_port = &state3;
@@ -1963,6 +2172,8 @@ int main(void) {
 
     /* 6. Legacy FXGT1 record migrates master and keeps all features enabled. */
     g_gate_cfg_present = 1;
+    g_modules_cfg_present = 0;
+    g_modules_cfg_len = 0u;
     g_gate_cfg_len = 16u;
     memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
     memcpy(g_gate_cfg, "FXGT1\0\0", 8u);
@@ -2026,6 +2237,8 @@ int main(void) {
     memcpy(g_gate_cfg + 12u, &compose_mask, sizeof(compose_mask));
     uint32_t compose_crc = fixture_crc32(g_gate_cfg, 16u);
     memcpy(g_gate_cfg + 16u, &compose_crc, sizeof(compose_crc));
+    g_modules_cfg_present = 0;
+    g_modules_cfg_len = 0u;
     static FxZ63PortState masked;
     memset(&masked, 0, sizeof(masked));
     g_port = &masked;
@@ -2037,6 +2250,8 @@ int main(void) {
     assert(fx_z63_fenestra_gate_module_eligible(&masked, Z63_FEATURE_CFGMENU) == 0);
     assert(fx_z63_fenestra_gate_module_eligible(&masked, Z63_FEATURE_R3D_NE) == 0);
 
+    g_modules_cfg_present = 0;
+    g_modules_cfg_len = 0u;
     g_gate_cfg_len = 20u;
     memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
     memcpy(g_gate_cfg, "FXGT2\0\0", 8u);
@@ -2058,6 +2273,8 @@ int main(void) {
     init_stock_menu_fixture();
     reset_gate_faults();
     g_gate_cfg_present = 0;
+    g_modules_cfg_present = 0;
+    g_modules_cfg_len = 0u;
     static FxZ63PortState state4;
     memset(&state4, 0, sizeof(state4));
     g_port = &state4;
@@ -2224,10 +2441,7 @@ int main(void) {
     memcpy(g_gate_cfg + 16u, &gate_crc, sizeof(gate_crc));
     g_gate_cfg_len = 20u;
     g_gate_cfg_present = 1;
-    const char modules_off[] = "master=0\ngyro_gcsv=0\n";
-    memcpy(g_modules_cfg, modules_off, sizeof(modules_off) - 1u);
-    g_modules_cfg_len = (uint32_t)(sizeof(modules_off) - 1u);
-    g_modules_cfg_present = 1;
+    set_modules_body("master=0\ngyro_gcsv=0\n");
 
     static FxZ63PortState state5;
     memset(&state5, 0, sizeof(state5));
@@ -2241,10 +2455,7 @@ int main(void) {
 
     g_gate_cfg_present = 0;
     g_gate_cfg_len = 0u;
-    const char modules_on[] = "master=1\ngyro_gcsv=1\n";
-    memcpy(g_modules_cfg, modules_on, sizeof(modules_on) - 1u);
-    g_modules_cfg_len = (uint32_t)(sizeof(modules_on) - 1u);
-    g_modules_cfg_present = 1;
+    set_modules_body("master=1\ngyro_gcsv=1\n");
     static FxZ63PortState state6;
     memset(&state6, 0, sizeof(state6));
     g_port = &state6;
