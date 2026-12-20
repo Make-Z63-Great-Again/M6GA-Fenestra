@@ -418,6 +418,7 @@ static void test_catalog(void)
             assert(catalog[i].kind == Z63_EXT_KIND_PROVIDER);
             assert(catalog[i].category == Z63_CATEGORY_SYSTEM);
             assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) == 0u);
             assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
             assert(strcmp(catalog[i].id, "wav_shutter") == 0);
             assert(catalog[i].native_location != NULL);
@@ -437,6 +438,7 @@ static void test_catalog(void)
             assert(catalog[i].id_code == Z63_FEATURE_PIXEL_SHIFT);
             assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) != 0u);
             assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) == 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
             assert(strcmp(catalog[i].provider, "camera.photo.pixel_shift") == 0);
             pixel_shift = 1;
         }
@@ -535,7 +537,7 @@ static void test_first_boot_and_gate(void)
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "camera.photo.pixel_shift"));
     assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_PIXEL_SHIFT));
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_PIXEL_SHIFT, 1) == 0);
-    assert(z63_fenestra_adapter_feature_allowed(&adapter, "pixel_shift_merge"));
+    assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_PIXEL_SHIFT));
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_PIXEL_SHIFT, 0) == 0);
     assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_RAW_QUALITY));
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_RAW_QUALITY, 1) == 0);

@@ -1,17 +1,62 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 import argparse,json,re,sys
 from pathlib import Path
+
+def _audit_port_veneers(root, port):
+ # The generated Port image restores registers in each route wrapper. Its
+ # matching save is the runtime veneer emitted by card_port_install.c.
+ e=[]
+ text=port.read_text(errors='replace')
+ wrappers=re.findall(
+  r'(?ms)^z63_route_wrap_\d+:\r?\n'
+  r'((?:(?!^z63_route_wrap_\d+:|^\.(?:section|p2align|global|type|size)).*(?:\r?\n|$))*)',
+  text)
+ if not wrappers:
+  return ['generated Port image has no route veneers']
+ for i,body in enumerate(wrappers):
+  lines=[line.strip() for line in body.splitlines() if line.strip()]
+  if not lines or lines[0] != 'ldp x16,x17,[sp],#16':
+   e.append(f'generated Port veneer {i} does not restore x16/x17')
+  elif len(lines) < 2 or not re.fullmatch(r'b\s+\S+',lines[1]):
+   e.append(f'generated Port veneer {i} has no direct gate branch')
+ installer=(root/'src'/'card_port_install.c')
+ source=installer.read_text(errors='replace') if installer.exists() else ''
+ if not re.search(r'FX_VENEER_WORDS\s*=\s*6u',source) or not re.search(
+     r'v\[0\]\s*=\s*UINT32_C\(0xa9bf47f0\)',source):
+  e.append('generated Port veneer save model is missing')
+ return e
+
+def _audit_gyro_admission(root, text):
+ e=[]
+ match=re.search(r'(?ms)^fx_z63_gyro_evr_gate:\s*(.*?)(?=^\.size\s+fx_z63_gyro_evr_gate|\Z)',text)
+ if match:
+  body=match.group(1)
+  if not re.search(r'ldar w17,\[x16\].*?cbz w17,1f',body,re.S):
+   e.append('gyro e-VR gate has no Port admission guard')
+  if 'bl fx_z63_gyro_evr_hook' not in body:
+   e.append('gyro e-VR gate does not call the hook')
+ elif 'z63_gyro_evr_gate' in text or '41025464' in text:
+  e.append('gyro e-VR gate is present but its body is missing')
+ port=(root/'src'/'platform'/'z63_c201'/'port.c')
+ source=port.read_text(errors='replace') if port.exists() else ''
+ if not re.search(r'FX_BOOT_APP_READY.*?fx_z63_gyro_route_set',source,re.S):
+  e.append('gyro e-VR route is not installed from APP_READY')
+ return e
+
 def audit(a):
- e=[]; root=Path(a.root); port=Path(a.port) if a.port else root/'build/port'; files=list(root.glob('src/platform/z63_c201/*.S'))+[port/'z63_port.S']; text=chr(10).join(p.read_text(errors='replace') for p in files if p.exists())
+ e=[]; root=Path(a.root); port=Path(a.port) if a.port else root/'build/port'; generated=port/'z63_port.S'; files=list(root.glob('src/platform/z63_c201/*.S'))+[generated]; text=chr(10).join(p.read_text(errors='replace') for p in files if p.exists())
  for p in files:
   if not p.exists(): continue
+  if p == generated:
+   e.extend(_audit_port_veneers(root,p))
+   continue
   s=p.read_text(errors='replace'); dec=len(re.findall(r'\b(?:sub|stp)\s+[^\r\n]*\[sp,\s*#-([0-9a-fx]+)\]',s,re.I)); inc=len(re.findall(r'\b(?:add|ldp)\s+[^\r\n]*\[sp\],\s*#([0-9a-fx]+)',s,re.I))
   # These veneers use fixed-offset save/restore pairs and the private call
   # switches SP_EL1. A textual push/pop count cannot model either layout.
   if p.name in {'private_call.S','user_call.S','record_routes.S'}:
    continue
   if dec!=inc:e.append(f'{p}: stack entry/exit count {dec}/{inc}')
- if 'z63_gyro_evr_gate' in text or '41025464' in text:e.append('gyro e-VR hook is installed before admission')
+ e.extend(_audit_gyro_admission(root,text))
  if (port/'build.json').exists():
   b=json.loads((port/'build.json').read_text())
   if b.get('routes') is not None and b['routes']<1:e.append('empty route table')

@@ -133,6 +133,8 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
             (void)fx_z63_fenestra_gate_boot(state);
             (void)fx_z63_assets_font_boot(state);
 #endif
+            atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
+            (void)fx_z63_fenestra_gate_r3d_retry(state);
             if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
                 (void)fx_z63_gyro_route_set(state, 1);
             fx_z63_timing_end(FX_T_APP_GATE);
@@ -142,6 +144,7 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
             if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
                 fx_z63_menu_install(state);
             fx_z63_bootdiag_write("menu_install");
+            (void)fx_z63_diag_dump_now(state);
 #if defined(__aarch64__)
             /* After the Port menu: Fn3 touches only stock sites it does not use. */
             fx_z63_fn3_boot(state);

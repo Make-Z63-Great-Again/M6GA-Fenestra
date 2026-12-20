@@ -517,6 +517,11 @@ foreach ($id in $wlmIds) {
     }
 }
 Copy-Item -LiteralPath $ResolvedHif -Destination (Join-Path $outFen 'FONTS\ZH_CN.HIF') -Force
+$lintTool = Join-Path $script:WorktreeFull 'tools\menu-lint.py'
+Invoke-NativeLogged -Name 'menu-lint' -Exe $Python -Arguments @(
+    $lintTool, '--package', $outFen, '--source', $script:WorktreeFull,
+    '--hif', (Join-Path $outFen 'FONTS\ZH_CN.HIF')
+) -LogPath (Join-Path $logDir 'menu-lint.log')
 
 if ($lutsFull) {
     $outLuts = Join-Path $outFen 'LUTS'

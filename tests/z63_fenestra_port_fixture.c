@@ -107,6 +107,91 @@ static uint32_t g_offset_calls, g_offset_group, g_offset_value;
 static uint32_t g_addable_calls, g_addable_code;
 uint32_t fx_test_z63_file_type = 0u;
 
+static const uintptr_t g_r3d_sites[26] = {
+    0x40519a20u, 0x40519a28u, 0x40519a30u, 0x40519a38u, 0x40519a44u,
+    0x403b3d0cu, 0x406ddc14u, 0x406ddc38u, 0x40e99364u, 0x40761cd0u,
+    0x40761d14u, 0x407618ecu, 0x40761944u, 0x40762658u, 0x40762674u,
+    0x40d1b764u, 0x40cf003cu, 0x40cf007cu, 0x40cf0080u, 0x40cf0084u,
+    0x40cf0088u, 0x4035268cu, 0x403526a8u, 0x408bc518u, 0x40ceb32cu,
+    0x408bc4b0u,
+};
+static const uint32_t g_r3d_stock[26] = {
+    0xd2940c15u, 0xf2a88115u, 0xf2c00015u, 0xf2e00015u, 0x528000e1u,
+    0x7100091fu, 0x7100181fu, 0x71001c1fu, 0xf9452c08u, 0x71001adfu,
+    0xb876d908u, 0x71001d1fu, 0xb8687939u, 0x7100191fu, 0x3868692bu,
+    0x350015c8u, 0x7100093fu, 0xd282b201u, 0xf2a856e1u, 0xf2c00001u,
+    0xf2e00001u, 0x7100111fu, 0x3868692bu, 0x7100301fu, 0x54000220u,
+    0x7100329fu,
+};
+static uint32_t g_r3d_words[26];
+static uint32_t g_r3d_cave[0x400u / 4u];
+static uint32_t g_r3d_template[(0x56u + 3u) / 4u];
+static uint32_t g_r3d_name_table[7u * 16u / 4u];
+static uint32_t g_r3d_native_get_fail;
+static uint32_t g_r3d_native_set_fail;
+
+static int r3d_range(uintptr_t address, uintptr_t base, uintptr_t bytes)
+{
+    return address >= base && address < base + bytes;
+}
+
+static int r3d_site_index(uintptr_t address)
+{
+    for (int i = 0; i < 26; ++i)
+        if (address == g_r3d_sites[i]) return i;
+    return -1;
+}
+
+static void r3d_fixture_init(void)
+{
+    memcpy(g_r3d_words, g_r3d_stock, sizeof(g_r3d_words));
+    memset(g_r3d_cave, 0, sizeof(g_r3d_cave));
+    memset(g_r3d_template, 0, sizeof(g_r3d_template));
+    memset(g_r3d_name_table, 0, sizeof(g_r3d_name_table));
+    ((uint8_t *)g_r3d_template)[4] = 'N';
+    ((uint8_t *)g_r3d_template)[5] = 'R';
+    ((uint8_t *)g_r3d_template)[6] = 'A';
+    ((uint8_t *)g_r3d_template)[7] = 'W';
+}
+
+uint32_t fx_test_z63_r3d_word(uintptr_t address)
+{
+    int index = r3d_site_index(address);
+    if (index >= 0) return g_r3d_words[index];
+    if (r3d_range(address, 0x416f0000u, 0x400u))
+        return g_r3d_cave[(address - 0x416f0000u) / 4u];
+    if (r3d_range(address, 0x42b71590u, 0x56u))
+        return g_r3d_template[(address - 0x42b71590u) / 4u];
+    if (r3d_range(address, 0x4408a060u, 7u * 16u))
+        return g_r3d_name_table[(address - 0x4408a060u) / 4u];
+    return 0u;
+}
+
+int32_t fx_test_z63_r3d_patch32(uintptr_t address, uint32_t value)
+{
+    int index = r3d_site_index(address);
+    if (index < 0) return -1;
+    g_r3d_words[index] = value;
+    return 0;
+}
+
+int32_t fx_test_z63_r3d_patch_block(uintptr_t address, const void *bytes, uint32_t len)
+{
+    if (!bytes || len == 0u || (len & 3u) != 0u ||
+        !r3d_range(address, 0x416f0000u, 0x400u) ||
+        !r3d_range(address + len - 1u, 0x416f0000u, 0x400u)) return -1;
+    memcpy((uint8_t *)g_r3d_cave + (address - 0x416f0000u), bytes, len);
+    return 0;
+}
+
+int fx_test_z63_r3d_writable(uintptr_t address, uint32_t bytes)
+{
+    if (!bytes) return 0;
+    if (r3d_range(address, 0x416f0000u, 0x400u) &&
+        r3d_range(address + bytes - 1u, 0x416f0000u, 0x400u)) return 1;
+    return r3d_site_index(address) >= 0 && bytes == 4u;
+}
+
 /* Satisfy port.c / menu.c / resources.c / fenestra_gate.c externs. */
 uint32_t fx_z63_directory_open(const char *path, int32_t *fd) {
     (void)path;
@@ -148,14 +233,23 @@ int fx_test_z63_wav_read(uint32_t preset, uint8_t *buffer, uint32_t capacity,
 }
 uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *out) {
     if (!out) return 0u;
+    if (key == FX_Z63_LOG_FILE_TYPE_KEY) {
+        if (g_r3d_native_get_fail) return 0u;
+        *out = fx_test_z63_file_type;
+        return 1u;
+    }
     if (key == FX_Z63_NLOG_NR_LEVEL_KEY) { *out = g_video_settings[0]; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { *out = g_video_settings[1]; return 1u; }
-    if (key == FX_Z63_LOG_FILE_TYPE_KEY) { *out = fx_test_z63_file_type; return 1u; }
     if (key == FX_Z63_PRO_RES_TONE_KEY) { *out = g_tone_prores; return 1u; }
     if (key == FX_Z63_NLOG_NR_TONE_H265) { *out = g_tone_h265; return 1u; }
     return 0u;
 }
 uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value) {
+    if (key == FX_Z63_LOG_FILE_TYPE_KEY) {
+        if (g_r3d_native_set_fail) return 0u;
+        fx_test_z63_file_type = value;
+        return 1u;
+    }
     if (key == FX_Z63_NLOG_NR_LEVEL_KEY) { g_video_settings[0] = value & 3u; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { g_video_settings[1] = value & 1u; return 1u; }
     return 0u;
@@ -282,7 +376,6 @@ void fx_z63_startup_settings_start(FxZ63PortState *p) { (void)p; }
 void fx_z63_startup_stop(FxZ63PortState *p) { (void)p; }
 void fx_z63_record_session_init(FxZ63RecordSession *r) { memset(r, 0, sizeof(*r)); }
 void fx_z63_nraw_init(FxZ63Nraw *n) { memset(n, 0, sizeof(*n)); }
-int fx_z63_r3d_ne_state(void) { return FX_Z63_R3D_STOCK; }
 FxResult fx_z63_prores_restore(FxZ63PortState *p, uint32_t m) { (void)m; ++g_prores_restore_calls; if (p) p->prores_captured = 0u; return FX_OK; }
 int fx_z63_prores_read(FxZ63PortState *p, uint32_t *v, uint32_t *r, uint32_t *w,
                        uint32_t movie, int admitted) {
@@ -772,6 +865,7 @@ static void assert_diag_contains(const char *needle) {
 
 int main(void) {
     native_video_test();
+    r3d_fixture_init();
     init_stock_menu_fixture();
     FxZ63PortState state1;
     memset(&state1, 0, sizeof(state1));
@@ -1138,7 +1232,7 @@ int main(void) {
     uint32_t h265_row = category_row(video_cat_menu, u"H.265 码率");
     assert(h265_row != 0xffffffffu);
 
-    /* Video interlock: visible ProRes/Log toggles, hidden R3D NE and LUT rows,
+    /* Video interlock: visible ProRes/Log toggles, default-off R3D NE and LUT,
      * and SDK bindings that follow the same gate. */
     {
         uint32_t prores_row = category_row(video_cat_menu, u"ProRes 422 档位");
@@ -1149,9 +1243,11 @@ int main(void) {
         assert(category_row(video_cat_menu, u"Log/View Assist") == 0xffffffffu);
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 1) ==
                Z63_GATE_OK);
+        assert(fx_z63_fenestra_feature_allowed(&state1, "r3d_ne") == 1);
+        assert(z63_fenestra_adapter_feature_enabled(&state1.fenestra_adapter,
+                                                    Z63_FEATURE_R3D_NE) == 1);
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIDEO_COLOR_LUT, 1) ==
                Z63_GATE_OK);
-        assert(fx_z63_fenestra_feature_allowed(&state1, "r3d_ne") == 1);
         assert(fx_z63_fenestra_feature_allowed(&state1, "video_color_lut") == 1);
         assert(z63_fenestra_adapter_feature_enabled(&state1.fenestra_adapter,
                                                     Z63_FEATURE_R3D_NE) == 1);
@@ -1163,6 +1259,36 @@ int main(void) {
                Z63_GATE_OK);
         assert(fx_z63_fenestra_feature_allowed(&state1, "r3d_ne") == 0);
         assert(fx_z63_fenestra_feature_allowed(&state1, "video_color_lut") == 0);
+
+        /* APP_READY install, resource CLEAR, and selector readback restore. */
+        atomic_store(&state1.app_ready, 1u);
+        uint32_t saved_r3d_type = fx_test_z63_file_type;
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 1) ==
+               Z63_GATE_OK);
+        assert(atomic_load(&state1.r3d_written) == 1u);
+        assert(atomic_load(&state1.r3d_state) == FX_Z63_R3D_ARMED);
+        FxServiceRequest r3d_clear = {0};
+        FxServiceReply r3d_reply = {0};
+        r3d_clear.arg[2] = 2u;
+        assert(fx_z63_r3d_ne_resource(FX_RESOURCE_CALL, 0, 0u, 0,
+                                      &r3d_clear, &r3d_reply) == FX_OK);
+        assert(fx_test_z63_file_type == saved_r3d_type);
+        assert(atomic_load(&state1.r3d_written) == 0u);
+        assert(fx_z63_r3d_ne_state() == FX_Z63_R3D_STOCK);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 0) ==
+               Z63_GATE_OK);
+
+        /* A failed native GET keeps the restore visible and retryable. */
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 1) ==
+               Z63_GATE_OK);
+        g_r3d_native_get_fail = 1u;
+        assert(fx_z63_fenestra_gate_r3d_clear(&state1) == Z63_GATE_ERR_ROLLBACK);
+        assert(atomic_load(&state1.r3d_last_result) == FX_IO);
+        g_r3d_native_get_fail = 0u;
+        assert(fx_z63_fenestra_gate_r3d_clear(&state1) == Z63_GATE_OK);
+        assert(atomic_load(&state1.r3d_written) == 0u);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 0) ==
+               Z63_GATE_OK);
 
         fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[prores_row].word[0],
                          &txt, &txt_bytes);

@@ -431,6 +431,36 @@ ROUTE_B_FLAGS = (
 )
 
 
+# R3D NE is applied/restored at runtime (extension gate), never as a route-table
+# entry.  These 26 sites and the 0x400-byte W2 cave must stay disjoint from
+# every link-time route (record/OpenGate, N-RAW, H.265, ProRes, Desqueeze, PTP).
+R3D_NE_SITES = (
+    0x40519a20, 0x40519a28, 0x40519a30, 0x40519a38, 0x40519a44,
+    0x403b3d0c, 0x406ddc14, 0x406ddc38, 0x40e99364, 0x40761cd0,
+    0x40761d14, 0x407618ec, 0x40761944, 0x40762658, 0x40762674,
+    0x40d1b764, 0x40cf003c, 0x40cf007c, 0x40cf0080, 0x40cf0084,
+    0x40cf0088, 0x4035268c, 0x403526a8, 0x408bc518, 0x40ceb32c,
+    0x408bc4b0,
+)
+R3D_NE_CAVE = (0x416f0000, 0x400)
+
+def r3d_ne_conflict_check(routes):
+    cave_lo, cave_size = R3D_NE_CAVE
+    if len(set(R3D_NE_SITES)) != len(R3D_NE_SITES):
+        raise ValueError('duplicate R3D NE site')
+    for site in R3D_NE_SITES:
+        if cave_lo <= site < cave_lo + cave_size:
+            raise ValueError(f'R3D NE site {site:#x} lies inside the W2 cave')
+    for row in routes:
+        site = row[0]
+        if site in R3D_NE_SITES:
+            raise ValueError(f'route {site:#x} collides with a runtime R3D NE site')
+        if cave_lo <= site < cave_lo + cave_size:
+            raise ValueError(f'route {site:#x} collides with the R3D NE cave')
+    if not (cave_lo + cave_size <= 0x416f1000 or cave_lo >= 0x416f1800):
+        raise ValueError('R3D NE cave overlaps the Log3G10 cave')
+
+
 def video_flags(original):
     flags = []
     for name, address, size, digest in VIDEO_CALLS:
@@ -897,6 +927,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         routes.extend(routeb_routes(original))
         flags.extend(ROUTE_B_FLAGS)
     routes.insert(0, (site, boot_before, 0, 'z63_port_gate', True))
+    r3d_ne_conflict_check(routes)
     route_rows, wrappers = [], []
     for index, (site_address, before, link, target, checked) in enumerate(routes):
         if site_address in reserved:
