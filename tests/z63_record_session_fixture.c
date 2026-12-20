@@ -161,6 +161,7 @@ uint64_t fx_z63_record_stock_nctg(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
 int fx_z63_port_admits_modules(void) { return 1; }
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 void *fx_memcpy(void *dst, const void *src, size_t bytes) { return memcpy(dst, src, bytes); }
+void *fx_memset(void *dst, int value, size_t bytes) { return memset(dst, value, bytes); }
 
 static void setup(void) {
     memset(&host_port, 0, sizeof(host_port));
