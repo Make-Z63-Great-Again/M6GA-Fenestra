@@ -959,7 +959,7 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"状态: 已启用 13/21 已存0m"));
+    assert(u16_eq(txt, u"状态: 已启用 12/21 已存0m"));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);

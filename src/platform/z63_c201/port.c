@@ -2,6 +2,14 @@
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "port.h"
+
+#if !defined(__aarch64__)
+__attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker)
+{
+    (void)worker;
+    return 0u;
+}
+#endif
 #include "z63_feature_catalog.h"
 #include "fenestra_gate.h"
 #include "ptp.h"
