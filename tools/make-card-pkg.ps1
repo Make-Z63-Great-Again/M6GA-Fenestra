@@ -517,6 +517,9 @@ foreach ($id in $wlmIds) {
     }
 }
 Copy-Item -LiteralPath $ResolvedHif -Destination (Join-Path $outFen 'FONTS\ZH_CN.HIF') -Force
+# Fn3 is opt-in. A valid assignment record is written by the camera after the
+# user enables the feature and chooses a function from the native menu.
+[IO.File]::WriteAllBytes((Join-Path $outFen 'FN3.CFG'), [byte[]][char]'0')
 
 if ($lutsFull) {
     $outLuts = Join-Path $outFen 'LUTS'
