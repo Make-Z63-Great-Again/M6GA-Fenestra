@@ -45,6 +45,7 @@ C201_PORT_GATE_SOURCES = [
     "src/platform/z63_c201/af_overlay.c",
     "src/platform/z63_c201/af_overlay_menu.c",
     "src/platform/z63_c201/port.c",
+    "src/platform/z63_c201/r3d_ne.c",
     "src/platform/z63_c201/debug_bridge.c",
     "src/z63_debug_card_fs.c",
     "src/platform/z63_c201/resources.c",

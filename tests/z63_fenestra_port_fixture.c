@@ -985,6 +985,7 @@ static void reset_modules_faults(void) {
 
 static void modules_fixture_boot(FxZ63PortState *state) {
     memset(state, 0, sizeof(*state));
+    r3d_fixture_init();
     g_port = state;
     g_mounted = 1;
     g_aborted = 0;
@@ -2037,6 +2038,8 @@ int main(void) {
     memcpy(g_gate_cfg + 12u, &compose_mask, sizeof(compose_mask));
     uint32_t compose_crc = fixture_crc32(g_gate_cfg, 16u);
     memcpy(g_gate_cfg + 16u, &compose_crc, sizeof(compose_crc));
+    g_modules_cfg_present = 0;
+    g_modules_cfg_len = 0u;
     FxZ63PortState masked;
     memset(&masked, 0, sizeof(masked));
     g_port = &masked;
@@ -2048,6 +2051,8 @@ int main(void) {
     assert(fx_z63_fenestra_gate_module_eligible(&masked, Z63_FEATURE_CFGMENU) == 0);
     assert(fx_z63_fenestra_gate_module_eligible(&masked, Z63_FEATURE_R3D_NE) == 0);
 
+    g_modules_cfg_present = 0;
+    g_modules_cfg_len = 0u;
     g_gate_cfg_len = 20u;
     memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
     memcpy(g_gate_cfg, "FXGT2\0\0", 8u);

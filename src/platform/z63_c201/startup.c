@@ -14,6 +14,7 @@
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_nvm_poll(uint64_t, int) __attribute__((weak));
 extern void fx_z63_nvm_on_app_ready(void) __attribute__((weak));
+extern uint32_t fx_z63_diag_dump_now(void *) __attribute__((weak));
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
@@ -197,7 +198,7 @@ FxResult fx_z63_startup_run_pending(FxZ63PortState *state) {
     if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
         fx_z63_menu_install(state);
     fx_z63_bootdiag_write("menu_install");
-    (void)fx_z63_diag_dump_now(state);
+    if (fx_z63_diag_dump_now) (void)fx_z63_diag_dump_now(state);
 #if defined(__aarch64__)
     /* After the Port menu: Fn3 touches only stock sites it does not use. */
     fx_z63_fn3_boot(state);

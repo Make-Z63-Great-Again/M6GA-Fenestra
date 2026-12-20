@@ -28,6 +28,7 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *state) {
     atomic_store_explicit(&state->fenestra_master_on, 1u, memory_order_release);
     return 0;
 }
+int fx_z63_fenestra_gate_r3d_retry(FxZ63PortState *state) { (void)state; return 0; }
 int fx_z63_assets_font_boot(FxZ63PortState *state) { (void)state; return 0; }
 #include "card_boot_profile.h"
 #include "../src/card_boot_native.h"
