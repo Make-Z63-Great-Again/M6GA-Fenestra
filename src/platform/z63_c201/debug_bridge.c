@@ -15,6 +15,7 @@
 #include "save_diag.h"
 #include "z63_debug_card_fs.h"
 #include "raw_precapture.h"
+#include "z63_feature_catalog.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
 #endif
@@ -566,6 +567,37 @@ static uint32_t diag_append_save(char *buf, uint32_t cap, uint32_t pos,
     return diag_append_u32(buf, cap, pos, diag->bytes);
 }
 
+static int gyro_module_name(const char *name)
+{
+    static const char id[] = "gyro_gcsv";
+    uint32_t i = 0u;
+    if (!name)
+        return 0;
+    while (id[i] && name[i] == id[i])
+        ++i;
+    return !id[i] && (!name[i] || (name[i] == '.' && name[i + 1u] == 'w' &&
+                                   name[i + 2u] == 'l' && name[i + 3u] == 'm' &&
+                                   !name[i + 4u]));
+}
+
+static int gyro_module_snapshot(const FxZ63PortState *state, FxZ63DebugModule *out)
+{
+    uint32_t count;
+    if (!state || !out || !state->workers)
+        return 0;
+    count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
+    for (uint32_t i = 0u; i < count; ++i) {
+        FxZ63DebugModule module;
+        if (fx_z63_worker_snapshot(state->workers[i], &module) &&
+            gyro_module_name(module.name)) {
+            *out = module;
+            return 1;
+        }
+    }
+    memset(out, 0, sizeof(*out));
+    return 0;
+}
+
 static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap) {
     uint32_t pos = 0u;
     const FxZ63PhotoTools *photo = &state->photo;
@@ -573,6 +605,9 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         atomic_load_explicit(&photo->wide_stage, memory_order_relaxed);
     const uint32_t wide_failed =
         atomic_load_explicit(&photo->wide_failed_stage, memory_order_relaxed);
+    FxZ63DebugModule gyro_module;
+    const int gyro_module_loaded = gyro_module_snapshot(state, &gyro_module);
+    const FxZ63GyroSidecar *gyro = &state->gyro;
     pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\nmaster=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u);
@@ -602,6 +637,50 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, state->fn3_cfg_save_count);
     pos = diag_append_str(buf, cap, pos, " fn3_save_rc=");
     pos = diag_append_hex32(buf, cap, pos, state->fn3_cfg_save_rc);
+    pos = diag_append_str(buf, cap, pos, " gyro_gate_enabled=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " gyro_app_ready=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->app_ready, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_route_installed=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->route_installed, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_hook_armed=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&fx_z63_gyro_hook_armed, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_module_loaded=");
+    pos = diag_append_u32(buf, cap, pos, gyro_module_loaded ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " gyro_module_phase=");
+    pos = diag_append_u32(buf, cap, pos, gyro_module_loaded ? gyro_module.phase : 0u);
+    pos = diag_append_str(buf, cap, pos, " gyro_module_entered=");
+    pos = diag_append_u32(buf, cap, pos, gyro_module_loaded ? gyro_module.entered : 0u);
+    pos = diag_append_str(buf, cap, pos, " gyro_video_start_events=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->video_start_events, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_video_end_events=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->video_end_events, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_samples=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->samples, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_ring_capacity=");
+    pos = diag_append_u32(buf, cap, pos, FX_Z63_GYRO_RING_CAP);
+    pos = diag_append_str(buf, cap, pos, " gyro_dropped=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->ring.dropped, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_clips_done=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->clips_done, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_rows=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->rows, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_recording=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->recording, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_open_rc=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->open_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_write_rc=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->write_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_close_rc=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->close_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_commit_rc=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->commit_rc, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_write_after_stop=1");
+    pos = diag_append_str(buf, cap, pos, " gyro_last_error=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->last_result, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " gyro_path_captured=");
+    pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&gyro->path_captured, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
     /* Safe Format: enabled bit, then hit/pass/intercept/error counters and the
@@ -1513,7 +1592,7 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
     if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return FX_Z63_DEBUG_NOT_READY;
-    char text[2048];
+    char text[4096];
     const uint32_t len = diag_build(state, text, sizeof(text));
     int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_PATH, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
     if (fd < 0) return FX_Z63_DEBUG_NOT_READY;
@@ -1530,9 +1609,9 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
 }
 
 uint32_t fx_z63_diag_dump_now(void *context) {
-    FxZ63DebugDiagInfo result;
-    memset(&result, 0, sizeof(result));
-    return probe_diag_dump(context, 0u, &result);
+    FxZ63DebugDiagInfo out;
+    memset(&out, 0, sizeof(out));
+    return probe_diag_dump(context, 0u, &out);
 }
 
 static uint32_t probe_diag_read(void *context, uint32_t offset, uint32_t length,

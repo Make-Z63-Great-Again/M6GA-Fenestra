@@ -119,6 +119,11 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
     switch (desc->id_code) {
     case Z63_FEATURE_GYRO_GCSV:
         fx_z63_gyro_set_enabled(port, 1);
+        if (atomic_load_explicit(&port->gyro.app_ready, memory_order_acquire) &&
+            fx_z63_gyro_route_set(port, 1) < 0) {
+            fx_z63_gyro_set_enabled(port, 0);
+            return Z63_GATE_ERR_ARM;
+        }
         break;
     case Z63_FEATURE_NLOG_NR:
         {
@@ -219,8 +224,8 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         return Z63_GATE_ERR_INVALID;
     switch (desc->id_code) {
     case Z63_FEATURE_GYRO_GCSV:
-        (void)fx_z63_gyro_route_set(port, 0);
         fx_z63_gyro_set_enabled(port, 0);
+        (void)fx_z63_gyro_route_set(port, 0);
         break;
     case Z63_FEATURE_NRAW_TIER:
         atomic_store_explicit(&port->nraw.bound, 0u, memory_order_release);
