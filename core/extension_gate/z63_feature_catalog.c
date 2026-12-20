@@ -109,7 +109,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_RAW_PRECAPTURE, "raw_precapture", "camera.photo.raw_precapture",
         "photo.shoot.release_c15_c30.quality.raw_he", Z63_EXT_KIND_PROVIDER,
-        0u,
+        Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_PHOTO
     },
@@ -172,7 +172,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_PHOTO_TOOLS, "photo_tools", "camera.photo.tools",
         "photo.shoot.tone.image_area", Z63_EXT_KIND_PROVIDER,
-        0u,
+        Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_PHOTO
     },
@@ -217,6 +217,22 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_SYSTEM
+    },
+    /* Last 32-bit GATE.CFG slot (bit 31). Default Off: an explicit
+     * operator choice before the first real-camera format test. */
+    {
+        Z63_FEATURE_SAFE_FORMAT, "safe_format", "z63.c201.safe_format",
+        "setup.status.safe_format", Z63_EXT_KIND_STATUS,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_SETUP, 690u, 140, 0x4911u, 0x4a11u, 0x4b11u,
+        Z63_CATEGORY_SYSTEM
+    },
+    {
+        Z63_FEATURE_DEHAZE, "dehaze", "z63.c201.dehaze",
+        "photo.retouch.dehaze", Z63_EXT_KIND_PROVIDER,
+        Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_PHOTO, 0u, 0, 0u, 0u, 0u,
+        Z63_CATEGORY_PHOTO
     }
 };
 

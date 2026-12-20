@@ -6,7 +6,7 @@
 #include "fenestra_memory.h"
 #include "movie_trace.h"
 #include "fenestra_gate.h"
-#include "z63_feature_catalog.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "boot_timing.h"
 #include "fn3.h"
 
@@ -21,10 +21,7 @@ extern uint32_t fx_z63_diag_dump_now(void *) __attribute__((weak));
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
     fx_z63_residents_tick(state);
-#ifdef FX_Z63_GCSV
-    if (state && fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
-        fx_z63_gyro_tick(state);
-#endif
+    if (state) fx_z63_gyro_tick(state);
     if (fx_z63_prores_service) fx_z63_prores_service(state);
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     fx_z63_movie_trace_tick(state);
@@ -187,8 +184,14 @@ FxResult fx_z63_startup_run_pending(FxZ63PortState *state) {
     fx_z63_timing_end(FX_T_SETTINGS);
     fx_z63_timing_begin();
 #if defined(__aarch64__)
-    if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
-        (void)fx_z63_gyro_route_set(state, 1);
+    fx_z63_gyro_mark_app_ready(state);
+    if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV)) {
+        fx_z63_gyro_set_enabled(state, 1);
+        if (fx_z63_gyro_route_set(state, 1) < 0) {
+            fx_z63_gyro_set_enabled(state, 0);
+            (void)fx_z63_fenestra_gate_set_feature(state, Z63_FEATURE_GYRO_GCSV, 0);
+        }
+    }
 #endif
     if (fx_z63_photo_enhance_menu_allowed(state))
         fx_z63_photo_enhance_arm(state);
@@ -211,6 +214,7 @@ FxResult fx_z63_startup_run_pending(FxZ63PortState *state) {
     for (uint32_t i = 0u; i < workers; ++i)
         worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
     fx_z63_timing_write(worker_ms, workers);
+    if (fx_z63_diag_dump_now) (void)fx_z63_diag_dump_now(state);
     atomic_store_explicit(&state->activation_pending, 0u, memory_order_release);
     return FX_OK;
 }

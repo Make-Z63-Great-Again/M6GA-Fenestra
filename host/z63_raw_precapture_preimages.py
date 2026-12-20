@@ -1,4 +1,4 @@
-"""Pinned C2.01 preimages for Item 51 C15/C30 RAW pre-capture.
+"""Pinned C2.01 preimages for Item 51 C15/C30/C60/C120 RAW pre-capture.
 
 The addresses below were checked independently against the unmodified C2.01
 EG image.  Windows outside the stage-6 initial page tables carry flags=0x3
@@ -35,9 +35,15 @@ WINDOWS = (
     ("pc.fill_call", 0x40E91DA0, 0x48, "f2cdfe3330b32eebde036742ce5666baf1cd354aba818e19e02eaf330f933895"),
     ("pc.fill_impl", 0x40E91E44, 0x100, "85a814f989771dcc8bb614822d3d0daaa2ee01807c511d3e8b7f634f352234cd"),
     ("release.c15_c30_actions", 0x4061D000, 0xE0, "9e6b153e7dcd6074d65675d72409c1901873001fd94964e6dc2e0411705badfd"),
+    # C60/C120 run the same release-action shape as C15/C30 (key vector
+    # 0x42BD9A48, value triple, stock batch setter 0x403FFCEC).  Their two
+    # action bodies and value triples are pinned separately so the high-speed
+    # modes cannot drift out of the C2.01 source image unnoticed.
+    ("release.c60_c120_actions", 0x4061D0E0, 0xE0, "c97b579276b086ec7d4af6c052953cfcfc3cc3e2a796c3482919643788cd9a95"),
     ("release.callback_020b", 0x40EC8AE4, 0x100, "ea3ee09e26022b8c4319eb336420a449bbff86c9f55ea3cc70d82d55150c8b20"),
     ("release.c15_c30_keys", 0x42BD9A48, 0xC, "0a0cfd9024fb50b4a9eaa45d5b765237e1aeafda5023d537c7d5e1c0f3fc6554"),
     ("release.c15_c30_values", 0x42BD9A24, 0x18, "d10b64c36bc70e06a9df0776bec4755ec50455a5881a9c76ace15edf06d3cafd"),
+    ("release.c60_c120_values", 0x42BD9A3C, 0x30, "38dd2bb965cfaec63472515340dd10f80969ab0bc423daf05f1bc0f617160846"),
     ("release.mode_table", 0x42BDB528, 0x1C, "b6288270c3487aee58d9df63e76f19a0d0a3fc7b73722666c860c6966031d861"),
     ("release.menu_rows", 0x43EC8C20, 0xB0, "6ef5cd03cfca12887077148b777d45db7eb66cbbe815465d67482a841a2bf354"),
     ("raw.compression_rows", 0x43EAD788, 0x84, "6a50cd6a83343a92f01e203a547897b012d0458f5626cbae8ee6d1b1e0e58508"),
@@ -155,6 +161,10 @@ def validate(original):
     values = struct.unpack_from("<6I", original, offset(0x42BD9A24))
     if values != (0, 1, 6, 0, 1, 3):
         raise ValueError("C15/C30 release value vectors differ")
+    c60_values = struct.unpack_from("<3I", original, offset(0x42BD9A3C))
+    c120_values = struct.unpack_from("<3I", original, offset(0x42BD9A54))
+    if c60_values != (0, 1, 5) or c120_values != (0, 1, 4):
+        raise ValueError("C60/C120 release value vectors differ")
     keys = struct.unpack_from("<3I", original, offset(0x42BD9A48))
     if keys != (0x0600020A, 0x06000209, 0x0600020B):
         raise ValueError("C15/C30 release key vector differs")

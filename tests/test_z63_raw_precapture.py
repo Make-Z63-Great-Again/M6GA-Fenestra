@@ -1,4 +1,4 @@
-"""Host regressions for Item 51 C15/C30 HE/HE* RAW pre-capture."""
+"""Host regressions for Item 51 C15/C30/C60/C120 HE/HE* RAW pre-capture."""
 import os
 from pathlib import Path
 import shutil
@@ -43,11 +43,16 @@ class RawPrecaptureTests(unittest.TestCase):
                     address + size <= preimages.STAGE6_SAFE_END)
         }
         self.assertEqual(deferred_names, expected_deferred)
-        self.assertEqual(len(audit["windows_deferred"]), 24)
+        self.assertEqual(len(audit["windows_deferred"]), 25)
         for name, site, _exp, _target, _link in preimages.SITES:
             self.assertEqual(preimages.window_flags(site, 4), 3, name)
         for name, site, _word, _resume in preimages.ENTRY_SITES:
             self.assertEqual(preimages.window_flags(site, 4), 3, name)
+        # The C60/C120 action bodies sit below the stage-6 safe window and are
+        # host-verified only; their value triples live in safe rodata.
+        self.assertIn(
+            {"name": "release.c60_c120_actions", "address": "0x4061d0e0",
+             "bytes": 0xE0, "flags": 3}, audit["windows_deferred"])
         rows = [(name, address, size, bytes.fromhex(digest))
                 for name, address, size, digest in preimages.WINDOWS]
         asm = "\n".join(preimages.assembly_rows(rows))
@@ -55,6 +60,8 @@ class RawPrecaptureTests(unittest.TestCase):
         self.assertIn(".quad 0x4554e9a0\n.word 0x30,0x3", asm)
         self.assertIn(".quad 0x403bdd94\n.word 0x50,0x3", asm)
         self.assertIn(".quad 0x42bd9a48\n.word 0xc,0x0", asm)
+        self.assertIn(".quad 0x42bd9a3c\n.word 0x30,0x0", asm)
+        self.assertIn(".quad 0x4061d0e0\n.word 0xe0,0x3", asm)
 
     @unittest.skipUnless(
         os.environ.get("FENESTRA_Z63_ORIGINAL") or os.environ.get("Z63_STOCK_EG_201"),

@@ -387,7 +387,9 @@ static void test_tone_layout(void) {
     handlers[5].callback = 0x55u;
     handlers[5].next = 0x713u;
     handlers[6].event = 0x2b8u;
+    handlers[8].event = 0x2ccu;
     handlers[10].event = 0x2dbu;
+    handlers[11].event = 0x3f2u;
     assert(fx_z63_photo_tone_layout(&out, &page, &desc, rows, events, handlers,
                                     3313u, FX_Z63_PHOTO_SDR_PAGE) == FX_OK);
     assert(out.rows[0].word[0] == 3313u && out.rows[0].word[6] == 0x2e18u);
@@ -395,14 +397,33 @@ static void test_tone_layout(void) {
     assert(out.events[0] == (uintptr_t)out.handlers[0]);
     assert(out.events[1] == (uintptr_t)second);
     assert(out.handlers[0][5].callback == (uintptr_t)fx_z63_photo_sdr_open);
+    assert(out.handlers[0][8].callback == (uintptr_t)fx_z63_photo_sdr_open);
+    assert(out.handlers[0][8].next == FX_Z63_PHOTO_SDR_PAGE);
     assert(out.handlers[0][5].next == FX_Z63_PHOTO_SDR_PAGE);
     init_port();
     assert(fx_z63_photo_sdr_open(NULL) == 0u);
     assert(fx_z63_photo_select_heif(NULL) == 0u);
     fx_test_z63_photo_tools_sdr_wired = 1;
+    setting_tone = 1u;
+    const uint32_t callbacks_before =
+        atomic_load_explicit(&host_port.photo.diag_sdr_callbacks, memory_order_relaxed);
     assert(fx_z63_photo_sdr_open(NULL) == 1u);
+    assert(setting_tone == 0u);
+    assert(atomic_load_explicit(&host_port.photo.diag_sdr_callbacks,
+                                memory_order_relaxed) == callbacks_before + 1u);
+    assert(atomic_load_explicit(&host_port.photo.diag_last_tone_set,
+                                memory_order_relaxed) == 1u);
+    assert(atomic_load_explicit(&host_port.photo.diag_last_tone_readback,
+                                memory_order_relaxed) == 0u);
     assert(fx_z63_photo_select_heif(NULL) == 1u);
     assert(fx_z63_photo_tools_sdr_heif(&host_port));
+    uint32_t ctx_words[0x300u / sizeof(uint32_t)] = {0};
+    ctx_words[FX_Z63_PHOTO_CTX_COMBO_OFFSET / sizeof(uint32_t)] = 0u;
+    ctx_words[FX_Z63_PHOTO_CTX_MODE_OFFSET / sizeof(uint32_t)] = 0u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u);
+    assert(ctx_words[FX_Z63_PHOTO_CTX_MODE_OFFSET / sizeof(uint32_t)] == 1u);
+    assert(atomic_load_explicit(&host_port.photo.diag_ctx_callbacks,
+                                memory_order_relaxed) == 1u);
     assert(fx_z63_photo_select_jpeg(NULL) == 1u);
     assert(!fx_z63_photo_tools_sdr_heif(&host_port));
     fx_test_z63_photo_tools_sdr_preimage_ok = 0;
@@ -432,6 +453,8 @@ static void test_sdr_route_gate(void) {
     assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_OK);
     assert(fx_z63_photo_tools_sdr_heif(p));
     assert(fx_z63_photo_tools_sdr_route_ready(p));
+    assert(atomic_load_explicit(&p->photo.diag_last_route_ready,
+                                memory_order_relaxed) == 1u);
     assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 1u);
     assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 3u) == 1u);
     assert(fx_z63_photo_tools_sdr_effective_mode(p, 1u, 0u) == 1u);
@@ -443,6 +466,8 @@ static void test_sdr_route_gate(void) {
     assert(!fx_z63_photo_tools_sdr_menu_allowed(p));
     assert(!fx_z63_photo_tools_sdr_heif(p));
     assert(!fx_z63_photo_tools_sdr_route_ready(p));
+    assert(atomic_load_explicit(&p->photo.diag_last_route_ready,
+                                memory_order_relaxed) == 0u);
     assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
     assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 1u, 3u) == 0u);
     fx_test_z63_photo_tools_sdr_preimage_ok = 1;

@@ -22,7 +22,6 @@ from build_card_loader import LOADER, branch, native_inputs
 from file_io import sha
 from inspect_nvm_guard import inspect_nvm_guard
 from inspect_nor_access import verify_nor_access
-from inspect_nor_cpu import merge_byte_ranges, verify_nor_cpu
 from inspect_nor_layout import decode_layout
 from inspect_nor_resource import verify_nor_resource
 from platform_profiles import BASE, ROOT, firmware_tag, port_target_tag
@@ -55,8 +54,10 @@ from z63_raw_precapture_preimages import validate as validate_raw_precapture
 from z63_wav_shutter_preimages import SITES as WAV_SITES
 from z63_wav_shutter_preimages import assembly_rows as wav_assembly_rows
 from z63_wav_shutter_preimages import validate as validate_wav_shutter
+import z63_safe_format_preimages as safe_format_preimages
 import z63_c6_preimages as c6_preimages_mod
 import z63_c24_preimages as c24_preimages_mod
+import z63_dehaze_preimages as dehaze_preimages_mod
 import z63_fn3_layout
 
 
@@ -223,19 +224,61 @@ MOVIE_TRACE_ROUTES = (
     (0x40905de0, 0x52800023, 0, 'fx_z63_movie_create_trace_gate'),
     # Card-slot close wrapper: flush tracked movie handles before Safe Stop closes them.
     (0x402e6240, 0xf81e0ffe, 0, 'fx_z63_movie_close_trace_gate'),
-    # Card guard result translation after media change or failed remount.
-    (0x402e4168, 0x94000287, 1, 'fx_z63_media_suspend_trace_gate'),
     # Periodic temperature sampler and over-temperature event dispatch.
     (0x4042892c, 0x97ffa694, 1, 'fx_z63_thermal_sample_trace_gate'),
     (0x40f5c764, 0x94001c58, 1, 'fx_z63_thermal_event_trace_gate'),
 )
 MOVIE_TRACE_FLAGS = (
     '--defsym=fx_z63_movie_stock_write=0x402e6474',
-    '--defsym=fx_z63_media_stock_xlate=0x402e4b84',
     '--defsym=fx_z63_thermal_stock_sample=0x4041237c',
     '--defsym=fx_z63_thermal_stock_event=0x40f638c4',
     '--defsym=fx_z63_movie_stock_stop=0x40f8e518',
     '--defsym=fx_z63_movie_stock_flush=0x402e6318',
+)
+
+# In-camera Safe Format: the A:/SD storage class dispatches its format through
+# the single BL 0x40328388 -> 0x402e428c (file-service opcode 0x1e). Slot 1
+# (B:/XQD, opcode 0x18 at 0x403284f4) is never routed and stays stock.
+SAFE_FORMAT_GATE = 'fx_z63_safe_format_gate_thunk'
+SAFE_FORMAT_SYMBOLS = {'rmdir': 'fx_z63_safe_format_rmdir',
+                       'setattr': 'fx_z63_safe_format_setattr'}
+
+def safe_format_routes(original):
+    sites = safe_format_preimages.validate(original)
+    # Only the slot-0 site is routed; format.slot1 stays stock by design.
+    _name, site, _target, word, _function, _digest = sites[0]
+    routes = [(site, word, 1, SAFE_FORMAT_GATE, False)]
+    flags = []
+    table = safe_format_preimages.SLOT_CONTEXT_TABLE
+    stride = safe_format_preimages.SLOT_CONTEXT_STRIDE
+    route_source = (ROOT / 'src/platform/z63_c201/safe_format_routes.S').read_text(encoding='ascii')
+    if f'.quad {table:#x}, {table + stride:#x}' not in route_source:
+        raise ValueError('safe_format_routes.S slot rows drifted from the pinned getter')
+    for name, address, size, digest in safe_format_preimages.FS_CALLS:
+        if sha(original[address - BASE:address - BASE + size]) != digest:
+            raise ValueError(f'Z6III C2.01 safe-format {name} preimage differs')
+        symbol = SAFE_FORMAT_SYMBOLS.get(name)
+        if symbol:
+            flags.append(f'--defsym={symbol}={address:#x}')
+    return routes, flags
+
+# CardService media-removal paths in C2.01. The remount call is observed before
+# the shared error translator, whose eight callers all receive the same
+# transparent wrapper. No stock return value or argument is changed.
+MEDIA_GUARD_ROUTES = (
+    (0x402e40f8, 0x94000876, 1, 'fx_z63_media_remount_trace_gate'),
+    (0x402e2df0, 0x94000765, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e2fec, 0x940006e6, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e3120, 0x94000699, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e4168, 0x94000287, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e44dc, 0x940001aa, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e466c, 0x94000146, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e487c, 0x940000c2, 1, 'fx_z63_media_suspend_trace_gate'),
+    (0x402e4b40, 0x94000011, 1, 'fx_z63_media_suspend_trace_gate'),
+)
+MEDIA_GUARD_FLAGS = (
+    '--defsym=fx_z63_media_stock_xlate=0x402e4b84',
+    '--defsym=fx_z63_media_stock_remount=0x402e62d0',
 )
 
 H265_SITES = (
@@ -420,10 +463,11 @@ PRORES_ROW_FLAGS = (
     '--defsym=fx_z63_prores_row_epilog=0x40d223f4',
 )
 
-# Route B (2.39:1 / 65:24 still crop). Default off: routes are installed only
-# when FENESTRA_Z63_ROUTE_B=1, and the C compile/runtime/evidence gates remain
-# fail-closed. Only the four verified private consumption BL sites are listed;
-# the shared getters, S+0x390/C+0x26C and P+0x30 are never patched in place.
+# Route B (2.39:1 / 65:24 still crop). The code ships in every package so the
+# default-off `photo_tools` catalog feature has something to arm; setting
+# FENESTRA_Z63_ROUTE_B=0 compiles it out. Only the four verified private
+# consumption BL sites are listed; the shared getters, S+0x390/C+0x26C and
+# P+0x30 are never patched in place.
 ROUTE_B_SITES = (
     (0x40e8f278, 0x40e60064, 'fx_z63_photo_routeb_jpeg_gate'),
     (0x40e8f764, 0x40e5fd64, 'fx_z63_photo_routeb_heif_gate'),
@@ -721,6 +765,8 @@ def nvm_routes(original, out, profile):
 
 def nor_routes(original, out):
     """C2.01 FNOR v1/v2 SOLID/SNOR_USER/Live-DDR routes (all default off)."""
+    from inspect_nor_cpu import merge_byte_ranges, verify_nor_cpu
+
     access = verify_nor_access(TARGET, original)
     resource = verify_nor_resource(TARGET, original)
     cpu = verify_nor_cpu(TARGET, original)
@@ -940,18 +986,24 @@ def gyro_routes(original):
         code.extend((
             ".p2align 2", f".global {gate_name}", f".type {gate_name},%function",
             f"{gate_name}:",
-            "adrp x16,fx_card_port_phase",
-            "add x16,x16,:lo12:fx_card_port_phase",
+            "adrp x16,fx_z63_gyro_hook_armed",
+            "add x16,x16,:lo12:fx_z63_gyro_hook_armed",
             "ldar w17,[x16]",
             "cbz w17,1f",
+            "str x30,[sp,#-16]!",
             "mov x0,x19",
             "bl fx_z63_gyro_evr_hook",
+            "ldr x30,[sp],#16",
             "br x0",
             "1:",
-            ".inst 0x14000009",
+            "movz x16,#0x5488",
+            "movk x16,#0x4102,lsl #16",
+            "br x16",
             f".size {gate_name},.-{gate_name}",
         ))
-        # Installed after APP_READY by gyro_sidecar, never during boot.
+        # The boot veneer makes the PIE gate reachable; phase 0 and the hook's
+        # APP_READY/enabled checks keep pre-admission execution byte-identical.
+        routes.append((site, before, 0, gate_name, False))
     return code, routes
 
 
@@ -962,6 +1014,33 @@ def movie_trace_routes(original):
             raise ValueError(f'Z6III C2.01 card-slot write preimage differs at {site:#x}')
         routes.append((site, before, link, gate, False))
     return routes
+
+
+def media_guard_routes(original):
+    routes = []
+    for site, before, link, gate in MEDIA_GUARD_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 media guard preimage differs at {site:#x}')
+        routes.append((site, before, link, gate, False))
+    return routes
+
+
+def validate_route_and_defsym_uniqueness(routes, flags):
+    seen_sites = {}
+    for row in routes:
+        site = row[0]
+        if site in seen_sites:
+            raise ValueError(f'duplicate Port route site {site:#x}: {seen_sites[site]} and {row[3]}')
+        seen_sites[site] = row[3]
+    seen_symbols = {}
+    for flag in flags:
+        if not flag.startswith('--defsym='):
+            continue
+        assignment = flag[len('--defsym='):]
+        name = assignment.split('=', 1)[0]
+        if name in seen_symbols:
+            raise ValueError(f'duplicate Port defsym {name}: {seen_symbols[name]} and {flag}')
+        seen_symbols[name] = flag
 
 
 def desqueeze_routes():
@@ -1126,6 +1205,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     wav_preimages = validate_wav_shutter(original)
     c6_preimages = c6_preimages_mod.validate(original)
     c24_preimages = c24_preimages_mod.validate(original)
+    dehaze_preimages = dehaze_preimages_mod.validate(original)
     for address, size, digest in COLOR_WINDOWS:
         if sha(original[address-BASE:address-BASE+size]) != digest:
             raise ValueError(f'Z6III C2.01 photo color preimage differs at {address:#x}')
@@ -1156,6 +1236,11 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(LOG_DISPLAY_FLAGS)
     routes.extend(movie_trace_routes(original))
     flags.extend(MOVIE_TRACE_FLAGS)
+    safe_format_route_words, safe_format_flag_words = safe_format_routes(original)
+    routes.extend(safe_format_route_words)
+    flags.extend(safe_format_flag_words)
+    routes.extend(media_guard_routes(original))
+    flags.extend(MEDIA_GUARD_FLAGS)
     gyro_code, gyro_route_words = gyro_routes(original)
     routes.extend(gyro_route_words)
     routes.extend(nraw_routes(original))
@@ -1197,6 +1282,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         flags.extend(ROUTE_B_FLAGS)
     routes.insert(0, (site, boot_before, 0, 'z63_port_gate', True))
     r3d_ne_conflict_check(routes)
+    validate_route_and_defsym_uniqueness(routes, flags)
     route_rows, wrappers = [], []
     for index, (site_address, before, link, target, checked) in enumerate(routes):
         if site_address in reserved:
@@ -1209,20 +1295,20 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         route_rows.extend((f'.quad {route_target}',
                            f'.word {site_address:#x},{before:#x},{link},0'))
     source = out/'z63_port.S'
-    directory_flags = tuple(f'--defsym=fx_z63_directory_{name}={addr:#x}'
+    directory_flags = tuple(f'--defsym=fx_z63_stock_directory_{name}={addr:#x}'
                             for name, addr in DIRECTORY_CALLS.items())
     journal_flags = []
     for name, addr, size, digest in JOURNAL_CALLS:
         if sha(original[addr-BASE:addr-BASE+size]) != digest:
             raise ValueError(f'Z6III C2.01 journal {name} preimage differs')
-        journal_flags.append(f'--defsym=fx_z63_journal_native_{name}={addr:#x}')
+        journal_flags.append(f'--defsym=fx_z63_stock_journal_native_{name}={addr:#x}')
     card_fs_flags = []
     for symbol, addr, size, digest in CARD_FS_CALLS:
         if sha(original[addr-BASE:addr-BASE+size]) != digest:
             raise ValueError(f'Z6III C2.01 card fs {symbol} preimage differs')
         if symbol not in ('fx_z63_directory_open', 'fx_z63_directory_next',
                           'fx_z63_directory_close'):
-            card_fs_flags.append(f'--defsym={symbol}={addr:#x}')
+            card_fs_flags.append(f'--defsym=fx_z63_stock_{symbol[7:]}={addr:#x}')
     raw_flags = []
     for name, addr, size, digest in RAW_CALLS:
         if sha(original[addr-BASE:addr-BASE+size]) != digest:
@@ -1248,6 +1334,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         '--defsym=fx_z63_nraw_stock_budget=0x40e67d0c',
         *task_flags, *journal_flags, *card_fs_flags, *raw_flags, *video_flags(original),
     )
+    validate_route_and_defsym_uniqueness(routes, abs_flags)
     stub_code, link_flags = defsym_stubs(abs_flags)
     source.write_text('\n'.join((
         '.section .fx_card_header,"aw",%progbits', '.p2align 3',
@@ -1256,6 +1343,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         '.quad '+','.join(entries),
         '.section .data.fx_card_port_phase,"aw",%progbits', '.p2align 2',
         '.global fx_card_port_phase', 'fx_card_port_phase:', '.word 0',
+        '.section .data.fx_z63_gyro_hook_armed,"aw",%progbits', '.p2align 2',
+        '.global fx_z63_gyro_hook_armed', '.hidden fx_z63_gyro_hook_armed',
+        'fx_z63_gyro_hook_armed:', '.word 0',
         '.section .rodata.z63_item51_preimages,"a",%progbits',
         *item51_assembly_rows(item51_preimages + debug_preimages),
         '.section .rodata.z63_raw_precapture_preimages,"a",%progbits',
@@ -1266,6 +1356,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *c6_preimages_mod.assembly_rows(c6_preimages),
         '.section .rodata.z63_c24_preimages,"a",%progbits',
         *c24_preimages_mod.assembly_rows(c24_preimages),
+        '.section .rodata.z63_dehaze_preimages,"a",%progbits',
+        *dehaze_preimages_mod.assembly_rows(dehaze_preimages),
         '.section .text.z63_port_gate,"ax",%progbits',
         *gate('port', dispatch, 'fx_z63_bootstrap_dispatch'),
         *stub_code, *menu_code, *ptp_code, *nvm_code, *nor_code, *photo_code, *sdr_code,
@@ -1289,6 +1381,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/ptp_trampoline.S', 'src/platform/z63_c201/debug_bridge.c',
         'src/platform/z63_c201/record_session.c', 'src/platform/z63_c201/record_routes.S',
         'src/platform/z63_c201/movie_trace.c', 'src/platform/z63_c201/movie_trace_routes.S',
+        'src/platform/z63_c201/safe_format.c', 'src/platform/z63_c201/safe_format_routes.S',
+        'src/card_safe_format.c', 'src/memory.c',
         'src/platform/z63_c201/gyro_sidecar.c',
         'src/platform/z63_c201/write_watermark.c', 'src/platform/z63_c201/thermal_guard.c',
         'src/platform/z63_c201/nraw.c', 'src/platform/z63_c201/nraw_routes.S',
@@ -1327,6 +1421,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/af_overlay.c',
         'src/platform/z63_c201/af_overlay_menu.c',
         'src/platform/z63_c201/preimage.c',
+        'src/platform/z63_c201/dehaze.c',
+        'src/platform/z63_c201/dehaze_preimage.c',
         *(('src/platform/z63_c201/h265_quality.c',
            'src/platform/z63_c201/h265_quality_service.c',
            'src/platform/z63_c201/h265_routes.S') if h265_quality else ()),
@@ -1417,7 +1513,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     iat_objects = compile_pie_sources(out, 'iat', (iat_source,), timeout=timeout)
     elf, pie, table = link_pie(
         out, 'port', (*port_objects, *iat_objects), 'fx_card_port_install',
-        flags=(*link_flags, *worker_flags,
+        flags=(*link_flags, *worker_flags, '--undefined=fx_z63_gyro_debug_snapshot',
                '--undefined=fx_core_import_hashes', '--undefined=fx_core_iat'),
         tail_rx='__fx_z63_exec_end = ALIGN(., 4096);', timeout=timeout)
     trampoline = table['fx_z63_user_return'][0]
@@ -1469,7 +1565,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                   routes=len(routes), veneer_island_bytes=len(routes) * 24,
                   ptp_hook_version=1, ptp_capabilities=515,
                   ptp_preimages=ptp_report,
-                  safe_format_protection=False, nvm_persistence_guard=True,
+                  safe_format_protection=True, nvm_persistence_guard=True,
                   nor_overlay_routes=True, nor_overlay_default_on=False,
                   nor_routes=[row[3] for row in nor_route_words],
                   nor_solid_end=0x45980000, nor_snor_user_end=0x48000000,

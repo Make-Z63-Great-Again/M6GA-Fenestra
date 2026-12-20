@@ -13,7 +13,8 @@ separate menu feature (`Fenestra -> System -> 卡写入 Card write`, feature id
 
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.
 - Card writes are restricted to `A:\FENESTRA\` and require the on-camera menu
-  toggle. `GATE_SET` rejects feature ids `>= 24`, so the host cannot enable
+  toggle. `GATE_GET` accepts the Card write feature id 31, while `GATE_SET`
+  rejects feature ids `>= 24`, so the host cannot enable
   card write remotely. Path traversal, absolute paths, wildcards, `BACKUP/`
   and `AUDIT.LOG` are rejected; per-file 16 MiB and managed total 64 MiB.
 - No arbitrary native-call, shell, binary loader or Flash install path exists

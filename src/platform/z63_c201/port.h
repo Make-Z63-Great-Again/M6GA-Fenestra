@@ -16,6 +16,7 @@
 #include "af_codec_gate_core.h"
 #include "pixel_shift.h"
 #include "photo_tools.h"
+#include "safe_format.h"
 #include "z63_assets.h"
 #include "../../../adapters/fenestra/z63_fenestra_adapter.h"
 #include "fenestra_ptp.h"
@@ -145,12 +146,13 @@ typedef struct FxZ63PortState {
     /* 0: no saved gate config yet, 1: loaded, 2: corrupt/unreadable. */
     _Atomic uint32_t fenestra_config_loaded;
     _Atomic uint32_t fenestra_master_on;
-    uint32_t fenestra_armed_mask;
+    uint64_t fenestra_armed_mask;
     FxZ63NativeExtRow ext_rows[Z63_GATE_MAX_FEATURES];
     _Atomic uint32_t ptp_ready;
     _Atomic uint32_t ptp_route; /* FX_Z63_PTP_ROUTE_*: last 0x95Ex lookup owner. */
     FxPtp ptp;
     FxZ63DebugState debug;
+    FxZ63SafeFormat safe_format;
     _Atomic uint32_t debug_lock;
     uintptr_t debug_owner;
     uint64_t debug_token;
@@ -158,18 +160,36 @@ typedef struct FxZ63PortState {
     uint32_t fn3_report[2];
     _Atomic uint32_t fn3_state;
     uint32_t fn3_applied;
+    /* Fn3 assignment persistence. Card I/O is admitted only after APP_READY. */
+    _Atomic uint32_t fn3_cfg_lock;
+    uint32_t fn3_cfg_enabled;
+    uint32_t fn3_cfg_valid_mask;
+    uint32_t fn3_cfg_values[3];
+    uint32_t fn3_cfg_save_rc;
+    uint32_t fn3_cfg_save_count;
+    uint32_t fn3_cfg_ready;
+    uint32_t fn3_cfg_restoring;
     /* Keep appended fields at the tail so earlier state offsets stay stable. */
     _Atomic uint32_t r3d_written;
     _Atomic uint32_t r3d_saved_type;
     _Atomic uint32_t r3d_saved_valid;
     _Atomic uint32_t r3d_pending;
     _Atomic uint32_t r3d_last_result;
+    /* Runtime media state is separate from the boot mount latch. Keep these
+     * fields at the end so existing V4 state offsets remain unchanged. */
+    _Atomic uint32_t media_removed, media_epoch, card_io_rejected, media_first_error;
+    _Atomic uint32_t media_error_observed;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);
 int fx_z63_port_admits_modules(void);
 int fx_z63_port_can_start_workers(void);
 int fx_z63_data_service_guard_active(void);
+int fx_z63_port_media_removed(void);
+void fx_z63_port_media_latch(FxZ63PortState *, uint32_t);
+void fx_z63_port_media_reinsert(FxZ63PortState *);
+void fx_z63_port_card_io_rejected(void);
+void fx_z63_port_merge_early_media(FxZ63PortState *);
 FxResult fx_z63_card_port_attach(void);
 uint64_t fx_z63_card_port_dispatch(void *, uint32_t);
 void fx_z63_menu_install(FxZ63PortState *);

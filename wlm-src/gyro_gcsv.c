@@ -102,9 +102,9 @@ int fenestra_module_entry(const FxModuleServices *base) {
     }
 
     if (phase == PH_START) {
+        static const char *const options[] = {"开"};
         b_ui_init(&ui, "陀螺仪导出", FX_UI_SWITCH, "自动导出",
-                  0, 0u, 0u, "立即刷新");
-        ui.option_value = 1u;
+                  options, 1u, 1u, "立即刷新");
         phase = PH_OPEN_WAIT;
         if (fx_sdk_open(&client, api, GYRO_BINDING, 1u) != FX_OK) return 10;
         return 0;

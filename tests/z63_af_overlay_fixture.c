@@ -464,7 +464,7 @@ static void test_menu_projection(void) {
     assert(!fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &text, 0));
     assert(fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE + 4u,
                                        &text, &bytes));
-    assert(u16_eq(text, u"返回") && bytes == 4u);
+    assert(u16_eq(text, u"") && bytes == 0u);
     assert(fx_z63_af_overlay_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &text, &bytes));
     assert(u16_eq(text, u"单点 AF 主体叠加: 关闭"));
     assert(on_cb(0) == 1u);

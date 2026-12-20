@@ -18,6 +18,7 @@ C201_PORT_GATE_SOURCES = [
     "core/extension_gate/z63_extension_gate.c",
     "adapters/fenestra/z63_fenestra_adapter.c",
     "src/platform/z63_c201/fenestra_gate.c",
+    "src/platform/z63_c201/dehaze.c",
     "src/platform/z63_c201/gyro_sidecar.c",
     "src/platform/z63_c201/catalog.c",
     "src/platform/z63_c201/item51.c",
@@ -149,7 +150,7 @@ class Z63FenestraGateTests(unittest.TestCase):
         ids = re.findall(r'Z63_FEATURE_[A-Z0-9_]+,\s*"([^"]+)"', catalog)
         save_diag = (ROOT / "src/platform/z63_c201/save_diag.h").read_text(encoding="utf-8")
         limit = int(re.search(r"#define FX_Z63_CFG_MAX_BYTES (\d+)u", save_diag).group(1))
-        self.assertEqual(len(ids), 31)
+        self.assertEqual(len(ids), 33)
         serialized = 20 + len("master=1\n") + sum(len(i) + 3 for i in ids)
         self.assertLessEqual(serialized, limit)
         self.assertIn("if (bytes > FX_Z63_CFG_MAX_BYTES)", save_diag)
@@ -170,7 +171,6 @@ class Z63FenestraGateTests(unittest.TestCase):
         self.assertEqual(sorted(explicit_switches), ["battery_guard", "cfgmenu", "compose"])
         for module_id in sorted(explicit_switches):
             self.assertRegex(build, rf'"switch": \{{"id": "{module_id}".*?"default": False')
-
     def test_off_mode_zh_strings_supported_by_stock_font(self):
         menu_src = (ROOT / "src" / "platform" / "z63_c201" / "menu.c").read_text(encoding="utf-8")
         # Extract Simplified Chinese OFF-mode literals from menu.c (index 0 rows).
@@ -220,9 +220,11 @@ class Z63FenestraGateTests(unittest.TestCase):
             block = menu[menu.index(start):menu.index(end, menu.index(start))]
             return re.findall(r'u"([^"]*)"', block)
 
-        labels = literals("static const uint16_t labels[32u]",
+        # The table extent follows the last feature code (FEATURE_HELP_TEXT_COUNT),
+        # so anchor on the declaration and not on a dimension literal.
+        labels = literals("static const uint16_t labels[",
                           "static const uint16_t *ext_feature_help")
-        helps = literals("static const uint16_t help[32u]",
+        helps = literals("static const uint16_t help[",
                          "void fx_z63_menu_text")
         main_help = literals("static const uint16_t main_help[10u]",
                              "uint32_t hid =")

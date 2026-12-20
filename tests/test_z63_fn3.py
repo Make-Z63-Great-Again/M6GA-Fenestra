@@ -18,8 +18,11 @@ def stock_eg():
         path = os.environ.get(name)
         if path and Path(path).is_file():
             data = Path(path).read_bytes()
-            if hashlib.sha256(data).hexdigest() == layout.EG_SHA256:
-                return data
+            try:
+                layout.stock_sha256(data)
+            except ValueError:
+                continue
+            return data
     return None
 
 
@@ -76,7 +79,7 @@ class Fn3Tests(unittest.TestCase):
             import unicorn  # noqa: F401
         except ImportError:
             self.skipTest("Unicorn is required")
-        llvm = Path(r"<llvm-tools-bin>")
+        llvm = Path(os.environ.get("FENESTRA_LLVM_BIN", ""))
         if not (llvm / "clang").is_file() and not (llvm / "clang.exe").is_file():
             self.skipTest("clang is required")
         result = subprocess.run(

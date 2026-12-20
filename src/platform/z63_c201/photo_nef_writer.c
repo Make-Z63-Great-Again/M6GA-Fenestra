@@ -98,7 +98,7 @@ static xmp_meta_status nef_xmp_request(struct FxZ63PortState *port,
     if (!port || !request || !fx_z63_photo_raw_admitted(port))
         return XMP_META_INVALID;
     xmp_meta_aspect aspect;
-    if (!fx_z63_photo_crop_xmp_aspect(fx_z63_photo_tools_image_area(port),
+    if (!fx_z63_photo_crop_xmp_aspect(fx_z63_photo_tools_display_area(port),
                                       &aspect))
         return XMP_META_INVALID;
     *request = (xmp_meta_crop_request){
