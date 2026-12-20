@@ -889,6 +889,8 @@ int main(void) {
 
     /* 1. First boot defaults master ON, enables ZH_CN.HIF, projects Setup rows. */
     assert(fx_z63_fenestra_gate_boot(&state1) == Z63_GATE_OK);
+    /* No saved config yet: keep loading known modules on the first boot. */
+    assert(fx_z63_fenestra_gate_module_eligible(&state1, Z63_FEATURE_COMPOSE) == 1);
     assert(state1.fenestra_master_on == 1u);
     assert(fx_z63_item51_master(&state1.item51) == 1);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_NRAW_OPENGATE));
@@ -1782,7 +1784,9 @@ int main(void) {
     fx_z63_ptp_probe(&legacy);
     assert(fx_z63_fenestra_gate_boot(&legacy) == Z63_GATE_OK);
     assert(legacy.fenestra_master_on == 0u);
+    assert(fx_z63_fenestra_gate_module_eligible(&legacy, Z63_FEATURE_COMPOSE) == 0);
     assert(fx_z63_fenestra_gate_set_master(&legacy, 1) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_module_eligible(&legacy, Z63_FEATURE_COMPOSE) == 1);
     assert(g_gate_open_flags == 0x301u);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "h265_quality") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "nraw_tier") == 1);
@@ -1790,6 +1794,51 @@ int main(void) {
     assert(fx_z63_fenestra_feature_allowed(&legacy, "debug_bridge") == 1);
     assert(!fx_z63_fenestra_gate_feature_enabled(&legacy, Z63_FEATURE_NRAW_OPENGATE));
     assert(g_gate_cfg_len == 20u && memcmp(g_gate_cfg, "FXGT2\0\0", 8u) == 0);
+
+    /* 6b. An explicit saved gate config filters closed modules; corrupt configs
+     * fail closed and never put unknown or disabled packages on the allowlist. */
+    size_t catalog_count = 0u;
+    const z63_extension_desc_t *catalog = z63_feature_catalog(&catalog_count);
+    uint32_t compose_mask = 0u;
+    for (size_t i = 0u; i < catalog_count; ++i)
+        if (catalog[i].id_code == Z63_FEATURE_COMPOSE) compose_mask = UINT32_C(1) << i;
+    assert(compose_mask != 0u);
+    g_gate_cfg_present = 1;
+    g_gate_cfg_len = 20u;
+    memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
+    memcpy(g_gate_cfg, "FXGT2\0\0", 8u);
+    uint32_t enabled_master = 1u;
+    memcpy(g_gate_cfg + 8u, &enabled_master, sizeof(enabled_master));
+    memcpy(g_gate_cfg + 12u, &compose_mask, sizeof(compose_mask));
+    uint32_t compose_crc = fixture_crc32(g_gate_cfg, 16u);
+    memcpy(g_gate_cfg + 16u, &compose_crc, sizeof(compose_crc));
+    FxZ63PortState masked;
+    memset(&masked, 0, sizeof(masked));
+    g_port = &masked;
+    fx_z63_ptp_init(&masked.ptp);
+    fx_z63_debug_prepare(&masked);
+    fx_z63_ptp_probe(&masked);
+    assert(fx_z63_fenestra_gate_boot(&masked) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_module_eligible(&masked, Z63_FEATURE_COMPOSE) == 1);
+    assert(fx_z63_fenestra_gate_module_eligible(&masked, Z63_FEATURE_CFGMENU) == 0);
+    assert(fx_z63_fenestra_gate_module_eligible(&masked, Z63_FEATURE_R3D_NE) == 0);
+
+    g_gate_cfg_len = 20u;
+    memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
+    memcpy(g_gate_cfg, "FXGT2\0\0", 8u);
+    memcpy(g_gate_cfg + 8u, &enabled_master, sizeof(enabled_master));
+    memcpy(g_gate_cfg + 12u, &compose_mask, sizeof(compose_mask));
+    memcpy(g_gate_cfg + 16u, &compose_crc, sizeof(compose_crc));
+    g_gate_cfg[16] ^= 1u;
+    FxZ63PortState corrupt;
+    memset(&corrupt, 0, sizeof(corrupt));
+    g_port = &corrupt;
+    fx_z63_ptp_init(&corrupt.ptp);
+    fx_z63_debug_prepare(&corrupt);
+    fx_z63_ptp_probe(&corrupt);
+    assert(fx_z63_fenestra_gate_boot(&corrupt) == Z63_GATE_OK);
+    assert(corrupt.fenestra_adapter.gate.last_result == Z63_GATE_ERR_STATE);
+    assert(fx_z63_fenestra_gate_module_eligible(&corrupt, Z63_FEATURE_COMPOSE) == 0);
 
     /* 7. Persistence save/readback host negative cases and normal round trip. */
     init_stock_menu_fixture();
