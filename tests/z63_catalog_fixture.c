@@ -756,17 +756,21 @@ int main(int argc, char **argv) {
     unknown_module = 0;
     opens = closes = dir_closes = 0u;
     assert(fx_z63_catalog_scan(&count) == FX_OK && count == 1u);
-    /* V4 preflights the extensible header (up to 256 bytes); the worker
-     * verifies the full package digest in one pass when loading it. */
-    assert(opens == 1u && closes == 1u && dir_closes == 1u &&
-           offset == FX_MODULE_HEADER_MAX);
+    /* An intact header with a corrupted payload must never enable a route. */
+    package[package_bytes - 1u] ^= 1u;
+    assert(fx_z63_catalog_scan(&count) == FX_OK && count == 0u);
+    package[package_bytes - 1u] ^= 1u;
+    opens = closes = dir_closes = 0u;
+    assert(fx_z63_catalog_scan(&count) == FX_OK && count == 1u);
+    assert(opens == 2u && closes == 2u && dir_closes == 1u &&
+           offset == package_bytes);
     conflict = 1;
     assert(fx_z63_catalog_scan(&count) == FX_OK && count == 0u);
-    assert(opens == 2u && closes == 2u && dir_closes == 2u);
+    assert(opens == 4u && closes == 4u && dir_closes == 2u);
     close_error = 1;
     assert(fx_z63_catalog_scan(&count) == FX_CLOSE && count == 0u);
-    assert(opens == 3u && closes == 3u && dir_closes == 3u &&
-           offset == FX_MODULE_HEADER_MAX);
+    assert(opens == 5u && closes == 5u && dir_closes == 3u &&
+           offset == FX_MODULE_HEADER);
     test_sdk();
     test_video();
     test_video_nraw();

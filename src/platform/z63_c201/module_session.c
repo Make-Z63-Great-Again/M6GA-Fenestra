@@ -86,7 +86,34 @@ FxResult fx_z63_session_layout(uint32_t package,uint32_t image,FxExecLayout *lay
 }
 FxResult fx_z63_session_layout_stacks(uint32_t package,uint32_t image,FxModuleStacks stacks,FxExecLayout *layout) {
     if(package>PACKAGE || image>IMAGE)return FX_BOUNDS;
-    return fx_exec_layout_stacks((uint32_t)sizeof(FxZ63ModuleSession),package,image,EXCHANGE,0u,stacks,layout);
+    FxResult r=fx_exec_layout_stacks((uint32_t)sizeof(FxZ63ModuleSession),package,image,EXCHANGE,0u,stacks,layout);
+#ifdef FX_Z63_EMBEDDED
+    if(r==FX_OK) {
+        /* All session pages lie inside a single 1 GiB window. Count the
+         * actual Core/Port ranges, conservatively counting overlaps twice.
+         * Both views retain independent tables and unchanged guard pages. */
+        FxImageBounds b={0};
+        fx_core_image_bounds(&b);
+        uintptr_t lo[]={b.core_rx_begin,b.port_rx_begin,b.core_rw_begin,b.port_rw_begin};
+        uintptr_t hi[]={b.core_rx_end,b.port_rx_end,b.core_rw_end,b.port_rw_end};
+        uint64_t pages=3u+((layout->bytes+2097151u)>>21);
+        for(unsigned i=0;i<4;i++){
+            if(hi[i]<lo[i])return FX_BOUNDS;
+            if(hi[i]==lo[i])continue;
+            pages+=2u+((hi[i]-1u)>>30)-(lo[i]>>30)+((hi[i]-1u)>>21)-(lo[i]>>21);
+        }
+        if(pages<layout->tables){
+            uint32_t delta=(layout->tables-(uint32_t)pages)*4096u;
+            layout->tables=(uint32_t)pages;
+            layout->user_tables-=delta;
+            delta*=2u;
+            layout->native_stack-=delta; layout->api-=delta; layout->exchange-=delta;
+            layout->extra-=delta; layout->user_stack-=delta; layout->expected-=delta;
+            layout->staging-=delta; layout->image-=delta; layout->bytes-=delta;
+        }
+    }
+#endif
+    return r;
 }
 FxResult fx_z63_session_init(void *allocation,uint32_t bytes,uint32_t package,uint32_t image,
                              FxZ63ModuleSession **out,FxZ63SessionBuffers *buffers) {

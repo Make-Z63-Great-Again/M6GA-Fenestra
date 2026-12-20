@@ -1,4 +1,8 @@
 #include "movie_trace.h"
+#include "port_drive.h"
+#ifdef FX_Z63_EMBEDDED
+#include "card_boot_profile.h"
+#endif
 #include "item51.h"
 #include "port.h"
 #include "prores.h"
@@ -462,9 +466,28 @@ uint64_t fx_z63_media_remount_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64
     return result;
 }
 
+#ifdef FX_Z63_EMBEDDED
+/* Only this Port links with --wrap. BOOT and the loader retain their own
+ * read adapter. Keep the same read-only mode and media guard. */
+int32_t __wrap_fx_card_boot_open(void *context, const char *path, uint32_t mode)
+{
+    (void)context;
+    if (media_io_blocked()) { media_io_rejected(); return -1; }
+    if (mode != FX_TEXT_READ || !path || path[0] != 'A' || path[1] != ':') return -1;
+    char routed[Z63_PATH_SIZE];
+    path = z63_route_path(z63_port_drive(), path, routed);
+    if (!path) return -1;
+    return ((int32_t (*)(const char *, uint32_t, uint32_t))(uintptr_t)FX_BOOT_OPEN)(path, 0u, 0u);
+}
+#endif
+
 int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t attributes)
 {
     if (media_io_blocked()) { media_io_rejected(); return -1; }
+    const char drive = z63_port_drive();
+    char routed_path[Z63_PATH_SIZE];
+    path = z63_route_path(drive, path, routed_path);
+    if (!path) return -1;
     return fx_z63_stock_journal_native_open(path, flags, attributes);
 }
 
@@ -482,6 +505,10 @@ uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t byte
 uint32_t fx_z63_journal_native_remove(const char *path)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    const char drive = z63_port_drive();
+    char routed_path[Z63_PATH_SIZE];
+    path = z63_route_path(drive, path, routed_path);
+    if (!path) return FX_Z63_MEDIA_IO_INTERRUPTED;
     return fx_z63_stock_journal_native_remove(path);
 }
 
@@ -492,6 +519,10 @@ uint32_t fx_z63_directory_open(const char *path, int32_t *directory)
         if (directory) *directory = -1;
         return FX_Z63_MEDIA_IO_INTERRUPTED;
     }
+    const char drive = z63_port_drive();
+    char routed_path[Z63_PATH_SIZE];
+    path = z63_route_path(drive, path, routed_path);
+    if (!path) return FX_Z63_MEDIA_IO_INTERRUPTED;
     return fx_z63_stock_directory_open(path, directory);
 }
 
@@ -510,12 +541,22 @@ uint32_t fx_z63_directory_close(int32_t directory)
 uint32_t fx_z63_pixel_card_rename(const char *from, const char *to)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    const char drive = z63_port_drive();
+    char routed_from[Z63_PATH_SIZE];
+    from = z63_route_path(drive, from, routed_from);
+    char routed_to[Z63_PATH_SIZE];
+    to = z63_route_path(drive, to, routed_to);
+    if (!from || !to) return FX_Z63_MEDIA_IO_INTERRUPTED;
     return fx_z63_stock_pixel_card_rename(from, to);
 }
 
 uint32_t fx_z63_card_mkdir(const char *path)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    const char drive = z63_port_drive();
+    char routed_path[Z63_PATH_SIZE];
+    path = z63_route_path(drive, path, routed_path);
+    if (!path) return FX_Z63_MEDIA_IO_INTERRUPTED;
     return fx_z63_stock_card_mkdir(path);
 }
 

@@ -5,12 +5,10 @@
 #include "sdk.h"
 #include "storage_paths.h"
 #include <assert.h>
-#include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
 
 static FxZ63NativeTask task;
-static jmp_buf parked;
 static FxServiceExchange exchange;
 static void *allocated[2];
 static uint32_t allocations,releases,creates,resumes,invocations,stops;
@@ -35,14 +33,11 @@ void fx_card_boot_release(void *ctx,void *p) {
 uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return 1u; }
 FxResult fx_card_boot_wait_ms(void *ctx,uint32_t n) {
     (void)ctx;
-    if(n==100u)longjmp(parked,1);
+    assert(n!=100u);
     return FX_OK;
 }
-static void run_until_park(void) {
-    if(setjmp(parked)==0) {
-        ((void (*)(void *))task.entry)((void *)task.context);
-        assert(0 && "native worker returned instead of parking");
-    }
+static void run_until_return(void) {
+    ((void (*)(void *))task.entry)((void *)task.context);
 }
 int fx_z63_catalog_used_fallback(void) { return !primary; }
 int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
@@ -134,7 +129,7 @@ int main(void) {
     reset();admitted=resume_failure=1;worker=0;
     assert(fx_z63_worker_start(&entry,1u,1u,&worker)==FX_IO && worker);
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_FAULT && !releases && resumes==1u);
-    run_until_park();
+    run_until_return();
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_FAULT && stops==1u && !invocations);
 
     reset();admitted=1;worker=0;
@@ -144,7 +139,7 @@ int main(void) {
     assert(fx_z63_worker_runtime_enabled(worker)==0u);
     assert(fx_z63_worker_set_runtime_enabled(worker,1u)==1);
     fx_z63_worker_request_stop(worker);
-    run_until_park();
+    run_until_return();
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u && !invocations);
 
     FxDiscoveredModule compose=entry;
@@ -156,7 +151,7 @@ int main(void) {
     for(primary=0;primary<=1;++primary) {
         reset();admitted=1;worker=0;
         assert(fx_z63_worker_start(&compose,4u,1u,&worker)==FX_OK && worker);
-        run_until_park();
+        run_until_return();
         assert(invocations==4u && fx_z63_worker_entered(worker));
         assert(fx_z63_worker_ui_receipts(worker)==3u);
         assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_FAULT && !stops);

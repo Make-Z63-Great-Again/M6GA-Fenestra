@@ -185,7 +185,7 @@ int main(void) {
     uint8_t report[0x100];
     uint32_t report_size = fx_test_fn3_report_size();
 
-    /* Disabled by config: the menu projection is live, but the report hook is disarmed. */
+    /* Disabled by config: leave all stock key paths intact. */
     seed_stock();
     fx_test_fn3_cfg = 0;
     cfg_file[0] = (uint8_t)'0';
@@ -196,10 +196,10 @@ int main(void) {
            port.fn3_cfg_save_count == 0u && port.fn3_cfg_ready == 0u);
     fx_z63_fn3_boot(&port);
     assert(state_now() == FX_Z63_FN3_OFF && port.fn3_applied == 0u);
-    assert(all(fn3_native_patches, COUNT(fn3_native_patches), 1));
-    assert(all(fn3_native_entry, COUNT(fn3_native_entry), 1) && pages_are(1));
-    assert(fx_test_fn3_word(0x40D2BD94ULL) == branch_to(0x40D2BD94ULL, FN3_CAVE));
-    assert(port.fn3_report[0] == 0u && port.fn3_applied == 0u && writes != 0u);
+    assert(all(fn3_native_patches, COUNT(fn3_native_patches), 0));
+    assert(all(fn3_native_entry, COUNT(fn3_native_entry), 0) && pages_are(0));
+    assert(fx_test_fn3_word(FN3_HOOK) == FN3_HOOK_STOCK);
+    assert(port.fn3_report[0] == 0u && !port.fn3_cfg_ready && writes == 0u);
     cfg_bytes = 0u;
     /* Enabled: report filter, blobs, tables, then the entry hooks last. */
     seed_stock();

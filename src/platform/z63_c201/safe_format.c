@@ -1,4 +1,5 @@
 #include "safe_format.h"
+#include "port_drive.h"
 #include "port.h"
 #include "item51.h"
 #include "z63_feature_catalog.h"
@@ -93,7 +94,7 @@ uint64_t fx_z63_safe_format_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t
                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
 {
     FxZ63PortState *port = fx_z63_port_state();
-    if (!port || !sf_enabled() || !fx_z63_safe_format_is_slot0(a0))
+    if (z63_port_drive() != 'A' || !port || !sf_enabled() || !fx_z63_safe_format_is_slot0(a0))
         return fx_z63_safe_format_stock(a0, a1, a2, a3, a4, a5, a6, a7);
     uint32_t status = 0u;
     if (!run_safe_format(port, &status))

@@ -248,6 +248,8 @@ typedef struct {
     uint32_t select_events[4];
     uint16_t status_buf[64];
     uint16_t category_buf[Z63_GATE_MAX_FEATURES][CATEGORY_BUF_CHARS];
+    uintptr_t previous_fonts, previous_attributes;
+    uintptr_t published_fonts, published_attributes;
 } FxZ63Menu;
 _Static_assert(offsetof(FxZ63Menu, descriptor) == 0u, "published state starts with the descriptor");
 
@@ -316,7 +318,7 @@ static _Atomic uintptr_t *descriptor(void) {
  * to Setup's current descriptor pointer (which changes or stays stock outside Setup).
  */
 static FxZ63Menu *menu_state(void) {
-    FxZ63PortState *owner = fx_z63_port_state();
+    FxZ63PortState *owner = fx_z63_cached_menu_owner();
     if (!owner) return 0;
     uintptr_t menu = atomic_load_explicit(&owner->menu, memory_order_acquire);
     if (!menu) return 0;
@@ -980,6 +982,9 @@ static uint32_t popcount64(uint64_t mask) {
  * duplicate switches on the Fenestra category pages. */
 static int feature_has_category_row(uint32_t id_code)
 {
+#ifdef FX_Z63_EMBEDDED
+    return id_code != Z63_FEATURE_ZH_FONT && id_code != Z63_FEATURE_THERMAL_STOP;
+#else
     switch (id_code) {
     case Z63_FEATURE_PAIRED_HDR:
     case Z63_FEATURE_PHOTO_PRESETS:
@@ -993,14 +998,18 @@ static int feature_has_category_row(uint32_t id_code)
     default:
         return 1;
     }
+#endif
 }
 
-static uint64_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
+static uint64_t visible_feature_mask(const FxZ63PortState *owner)
 {
+    const z63_fenestra_adapter_t *adapter = &owner->fenestra_adapter;
     uint64_t mask = 0u;
-    if (!adapter) return 0u;
     for (uint32_t i = 0u; i < adapter->gate.count && i < Z63_GATE_MAX_FEATURES; ++i) {
         const z63_extension_entry_t *entry = &adapter->gate.entries[i];
+#ifdef FX_Z63_EMBEDDED
+        if (!((owner->installed_wlm) & z63_wlm_bit(entry->desc.id_code))) continue;
+#endif
         if (entry->registered &&
             (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u &&
             feature_has_category_row(entry->desc.id_code))
@@ -1016,6 +1025,9 @@ static void sync_setup_rows(FxZ63Menu *state) {
     for (uint32_t i = 0u; i < Z63_GATE_MAX_FEATURES; ++i) {
         FxZ63NativeExtRow *slot = &state->owner->ext_rows[i];
         slot->setup_bound = 0u;
+#ifdef FX_Z63_EMBEDDED
+        if (!(state->owner->started_wlm & z63_wlm_bit(slot->desc.id_code))) continue;
+#endif
         if (slot->in_use && slot->visible &&
             (slot->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u &&
             slot->desc.native_area == Z63_MENU_AREA_SETUP &&
@@ -1162,6 +1174,9 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
         if (!entry->registered || entry->desc.category != category ||
             (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) != 0u)
             continue;
+#ifdef FX_Z63_EMBEDDED
+        if (!((state->owner->started_wlm | state->owner->disabled_wlm) & z63_wlm_bit(entry->desc.id_code))) continue;
+#endif
         if (!feature_has_category_row(entry->desc.id_code))
             continue;
         uintptr_t action = feature_toggle_action(entry->desc.id_code);
@@ -1176,6 +1191,7 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
         help[count] = FEATURE_HELP_TEXT_BASE + entry->desc.id_code;
         ++count;
     }
+    if (!count) return 1; /* empty categories have no parent link */
     const FxNativeMenuProfile profile = {
         setup(), state->donor_row, state->navigation, state->nav_terminal,
         0x2abu, {state->select_events[0], state->select_events[1],
@@ -1440,7 +1456,7 @@ void *fx_z63_bl_menu_row_value(uint64_t window, uint32_t id, uint32_t widget) {
 }
 
 void fx_z63_bl_menu_offset(uint32_t group, uint32_t offset) {
-    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63PortState *port = fx_z63_cached_menu_owner();
     if (port && fx_z63_item51_master(&port->item51) &&
         group == 3u && offset == 2u)
         offset = 1u;
@@ -1448,7 +1464,7 @@ void fx_z63_bl_menu_offset(uint32_t group, uint32_t offset) {
 }
 
 uint32_t fx_z63_bl_menu_addable(uint32_t code) {
-    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63PortState *port = fx_z63_cached_menu_owner();
     if (port && fx_z63_item51_master(&port->item51) && code == UINT32_C(0x4033))
         return 0u;
     return fx_z63_bl_stock_addable(code);
@@ -1513,7 +1529,40 @@ static int install_lut_menus(FxZ63Menu *state,
                                 callbacks) == FX_OK;
 }
 
+#ifdef FX_Z63_EMBEDDED
+extern _Atomic uint32_t fx_z63_ui_routes;
+_Static_assert(FENESTRA_TEXT == 3285, "keep menu_filter text limit in sync");
+#endif
+
+void fx_z63_menu_detach(FxZ63PortState *owner) {
+#ifdef FX_Z63_EMBEDDED
+    atomic_store_explicit(&fx_z63_ui_routes, 0u, memory_order_release);
+#endif
+    if (!owner) return;
+    uintptr_t active = atomic_load_explicit(&owner->menu, memory_order_acquire);
+    if (!active) return;
+    /* descriptor is the first member. Never overwrite a newer stock page. */
+    FxZ63Menu *menu = (FxZ63Menu *)active;
+    if (atomic_compare_exchange_strong(descriptor(), &active, stock_descriptor_addr())) {
+        atomic_store_explicit(&menu->ready, 0u, memory_order_release);
+        uintptr_t attributes = menu->published_attributes;
+        uintptr_t fonts = menu->published_fonts;
+        (void)atomic_compare_exchange_strong(attribute_root_slot(), &attributes, menu->previous_attributes);
+        (void)atomic_compare_exchange_strong(font_root_slot(), &fonts, menu->previous_fonts);
+    }
+}
+
+/* Keep room for Setup and the 29-language text bank while workers acquire
+ * their private stacks. Release immediately before building the menu. */
+void *fx_z63_menu_reserve(void) {
+    return fx_card_boot_allocate(0, (uint32_t)sizeof(FxZ63Menu) + 128u * 1024u);
+}
+
 void fx_z63_menu_install(FxZ63PortState *owner) {
+#ifdef FX_Z63_EMBEDDED
+    if (!owner || !atomic_load_explicit(&owner->app_ready, memory_order_acquire) ||
+        fx_card_port_boot_aborted()) return;
+#endif
     if (!owner || atomic_load_explicit(&owner->menu, memory_order_acquire))
         return;
     FxNativePage *page = setup();
@@ -1636,7 +1685,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     memset(state, 0, sizeof(*state));
     state->owner = owner;
     state->lut_scanned_log = UINT32_MAX;
-    if (fx_z63_lut3d_scan(owner) > 0) {
+    if (fx_z63_fenestra_gate_feature_enabled(owner, Z63_FEATURE_3D_LUT) && fx_z63_lut3d_scan(owner) > 0) {
         uint32_t init_log = FX_Z63_LOG_NLOG;
         (void)fx_z63_item51_log_type(owner, &init_log);
         state->lut_scanned_log = init_log < FX_Z63_LOG_COUNT ? init_log : FX_Z63_LOG_NLOG;
@@ -1676,15 +1725,6 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         MAIN_HELP_TEXT_BASE + 4u, MAIN_HELP_TEXT_BASE + 5u,
         MAIN_HELP_TEXT_BASE + 6u, MAIN_HELP_TEXT_BASE + 9u,
     };
-    if (fx_native_menu_build(&state->menu, &main_profile, FENESTRA_PAGE, FENESTRA_TEXT,
-                             main_entries, (uint32_t)(sizeof(main_entries) / sizeof(*main_entries)), callbacks) != FX_OK ||
-        fx_native_menu_link(state->entry, state->navigation, main_profile.terminal, main_profile.select_events,
-                            (uintptr_t)handled, FENESTRA_PAGE) != FX_OK) {
-        fx_card_boot_release(0, state);
-        return;
-    }
-    for (uint32_t i = 0u; i < 8u; ++i)
-        state->menu.rows[i].word[1] = main_help[i];
     if (!build_category_menu(state, &state->photo_menu, PHOTO_CATEGORY_PAGE,
                              CAT_PHOTO_TITLE_TEXT, Z63_CATEGORY_PHOTO, callbacks) ||
         !build_category_menu(state, &state->video_category_menu, VIDEO_CATEGORY_PAGE,
@@ -1696,6 +1736,43 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         fx_card_boot_release(0, state);
         return;
     }
+    /* Compact entries and their help IDs together. Do not link empty pages. */
+    const FxNativeMenu *categories[] = {
+        &state->photo_menu, &state->video_category_menu, &state->focus_menu, &state->system_menu,
+    };
+    FxNativeEntry selected[FX_NATIVE_ROWS];
+    uint16_t help_ids[FX_NATIVE_ROWS];
+    uint32_t main_count = 0;
+    for (uint32_t i = 0; i < 8u; ++i) {
+#ifdef FX_Z63_EMBEDDED
+        if (i == 2u) {
+            const z63_extension_gate_t *g = &owner->fenestra_adapter.gate;
+            for (uint32_t j=0; j<g->count && j<CAT_ROW_TEXT_SLOTS; ++j) {
+                const z63_extension_entry_t *e=&g->entries[j];
+                uint32_t id=e->desc.id_code;
+                if (!(owner->installed_wlm & z63_wlm_bit(id)) || !e->registered ||
+                    (e->desc.flags & Z63_EXT_FLAG_HIDDEN)) continue;
+                uintptr_t action=feature_toggle_action(id);
+                if (!action || main_count >= FX_NATIVE_ROWS-1u) continue;
+                selected[main_count]=(FxNativeEntry){CAT_ROW_TEXT_BASE+j,0x7fa0u+j,0u,0u,action,FENESTRA_PAGE};
+                help_ids[main_count++]=(uint16_t)(FEATURE_HELP_TEXT_BASE+id);
+            }
+        }
+        if (i >= 2u && i <= 6u) continue;
+#endif
+        if (i >= 3u && i <= 6u && !categories[i-3u]->descriptor.count) continue;
+        selected[main_count] = main_entries[i];
+        help_ids[main_count++] = main_help[i];
+    }
+    if (fx_native_menu_build(&state->menu, &main_profile, FENESTRA_PAGE, FENESTRA_TEXT,
+                             selected, main_count, callbacks) != FX_OK ||
+        fx_native_menu_link(state->entry, state->navigation, main_profile.terminal, main_profile.select_events,
+                            (uintptr_t)handled, FENESTRA_PAGE) != FX_OK) {
+        fx_card_boot_release(0, state);
+        return;
+    }
+    for (uint32_t i = 0; i < main_count; ++i)
+        state->menu.rows[i].word[1] = help_ids[i];
     if (video && video_descriptor && video_rows && video_events) {
         const FxNativeEntry h265_entries[] = {
             {H265_OPT_TEXT, 0x7e00u, 0u, 0u, (uintptr_t)select_h265_100, H265_OPTION_PAGE},
@@ -1995,6 +2072,10 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         fx_card_boot_release(0, state);
         return;
     }
+    state->previous_fonts = (uintptr_t)fonts;
+    state->previous_attributes = (uintptr_t)attributes;
+    state->published_fonts = (uintptr_t)bank->fonts;
+    state->published_attributes = (uintptr_t)bank->attributes;
     uintptr_t stock_font = (uintptr_t)fonts;
     uintptr_t stock_attributes = (uintptr_t)attributes;
     /* Stock widgets can retain either generation of the resource roots. */
@@ -2008,11 +2089,19 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         uintptr_t stock_descriptor = stock_addr;
         if (!fx_card_port_boot_aborted()) {
             atomic_store_explicit(&state->ready, 1u, memory_order_release);
+#ifdef FX_Z63_EMBEDDED
+            /* Publish callbacks before any widget can observe the new row. */
+            atomic_store_explicit(&fx_z63_ui_routes, owner->installed_wlm ? 3u : 1u, memory_order_release);
+#endif
             if (atomic_compare_exchange_strong(descriptor(), &stock_descriptor, (uintptr_t)&state->descriptor)) {
-                if (fx_z63_item51_master(&owner->item51))
+                if (fx_card_port_boot_aborted()) fx_z63_menu_detach(owner);
+                else if (fx_z63_item51_master(&owner->item51))
                     fx_z63_imenu_prepare(owner);
                 return;
             }
+#ifdef FX_Z63_EMBEDDED
+            atomic_store_explicit(&fx_z63_ui_routes, 0u, memory_order_release);
+#endif
             atomic_store_explicit(&state->ready, 0u, memory_order_release);
         }
         uintptr_t new_attributes = (uintptr_t)bank->attributes;
@@ -2040,29 +2129,8 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     uint32_t page = id & 65535u;
     if (page == 0x701au || page == 0x701cu) return 0;
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0;
-    if (page == SETUP_PAGE) {
-        FxZ63PortState *owner = fx_z63_port_state();
-        if (owner) fx_z63_menu_install(owner);
-        return fx_z63_page_original(group, id);
-    }
-    FxZ63PortState *owner = fx_z63_port_state();
-    if (owner && !menu_state() &&
-        (page == FENESTRA_PAGE || page == VIDEO_PAGE || page == MONITOR_PAGE ||
-         page == H265_OPTION_PAGE || page == NRAW_OPTION_PAGE ||
-         page == DESQ_OPTION_PAGE || page == VIDEO_FILE || page == VIDEO_TONE ||
-         page == NLONR_OPTION_PAGE || page == VA_OPTION_PAGE ||
-         page == BL_OPTION_PAGE || page == FRAME_PAGE_ID ||
-         page == LUT_OPTION_PAGE || 0 ||
-         page == LUT_SETTINGS_PAGE || 0 ||
-         page == FX_Z63_AI_MODEL_PAGE ||
-         page == FX_Z63_AF_OVERLAY_PAGE ||
-         page == FX_Z63_PIXEL_RETOUCH_PAGE || page == FX_Z63_PIXEL_PAGE ||
-         page == FX_Z63_PIXEL_FRAMES_PAGE ||
-         page == FX_Z63_PHOTO_IMAGE_PAGE || page == FX_Z63_PHOTO_AREA_PAGE ||
-         page == FX_Z63_PHOTO_TONE_PAGE || page == FX_Z63_PHOTO_SDR_PAGE ||
-         page == 0x92u || page == 0x266u || page == 0x169u || page == 0x16au)) {
-        fx_z63_menu_install(owner);
-    }
+    /* No lazy allocation or publication on the caller's stack. */
+    if (page == SETUP_PAGE) return fx_z63_page_original(group, id);
     FxZ63Menu *state = menu_state();
     if (state) {
         if (page == FENESTRA_PAGE) return &state->menu.page;
@@ -2117,6 +2185,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         if (fx_z63_item51_master(&state->owner->item51)) {
             if (state->video_installed) {
 #if defined(__aarch64__)
+                FxZ63PortState *owner = state->owner;
                 if (video_custom_page(page, fx_z63_item51_master(&state->owner->item51),
                                       (int)state->video_ready, (int)state->video_fault,
                                       video_grades(owner), video_logs(owner),
@@ -2139,15 +2208,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
                     return &state->nlonr_menu.page;
                 if (page == LUT_OPTION_PAGE &&
                     fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut")) {
-                    uint32_t cur_log = FX_Z63_LOG_NLOG;
-                    (void)fx_z63_item51_log_type(state->owner, &cur_log);
-                    if (cur_log >= FX_Z63_LOG_COUNT)
-                        cur_log = FX_Z63_LOG_NLOG;
-                    if (fx_z63_lut3d_file_count(state->owner) == 0u ||
-                        state->lut_scanned_log != cur_log) {
-                        if (fx_z63_lut3d_scan(state->owner) > 0)
-                            state->lut_scanned_log = cur_log;
-                    }
+                    /* Use the catalog built by the attach worker. */
                     return &state->lut_menu.page;
                 }
                 if (page == LUT_SETTINGS_PAGE &&
@@ -2984,7 +3045,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                     uint32_t bad = ad->gate.failed_rollback_mask != 0u ? 1u : 0u;
                     *text = status_off[li][bad];
                 } else {
-                    uint64_t visible = visible_feature_mask(ad);
+                    uint64_t visible = visible_feature_mask(state->owner);
                     uint32_t armed = popcount64(ad->gate.armed_mask & visible);
                     uint32_t total = popcount64(visible);
                     uint32_t warn = ((ad->gate.failed_arm_mask | ad->gate.failed_row_mask) &
@@ -3079,7 +3140,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
 /* All Fenestra-added text IDs (>= stock text count) use fid 2 (ZH_CN), which
  * the C2.01 Port replaces with the MiSans HIF when master switch is on. */
 int fx_z63_menu_font(int32_t language, int32_t id) {
-    FxZ63PortState *owner = fx_z63_port_state();
+    FxZ63PortState *owner = fx_z63_cached_menu_owner();
     if (owner && id >= (int32_t)FENESTRA_TEXT &&
         atomic_load_explicit(&owner->font_active, memory_order_acquire))
         return (int)Z63_FONT_FID_ZH_CN;
@@ -3090,11 +3151,6 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0u;
 #if defined(__aarch64__)
     FxZ63Menu *state = menu_state();
-    if (state && (page == SETUP_PAGE || page == LUT_OPTION_PAGE ||
-                  page == VA_OPTION_PAGE ||
-                  0 || page == LUT_SETTINGS_PAGE ||
-                  0))
-        (void)fx_z63_lut3d_scan(state->owner);
     if (state && page == VA_OPTION_PAGE &&
         fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist")) {
         uint32_t native = 0u;

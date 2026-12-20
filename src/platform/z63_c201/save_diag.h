@@ -84,7 +84,7 @@ static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t 
         (void)fx_z63_journal_native_remove(temp);
         return -1;
     }
-    static uint8_t verify[FX_Z63_CFG_MAX_BYTES + 1u];
+    uint8_t verify[FX_Z63_CFG_MAX_BYTES + 1u];
     uint32_t total = 0u;
     /* One extra byte proves the temp holds exactly the record. */
     while (total < bytes + 1u) {
@@ -105,7 +105,9 @@ static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t 
     }
     diag->step = 9u;
     rc = fx_z63_journal_native_remove(path);
-    if (rc != 0u) {
+    /* First save has no old record. Only tolerate Nikon's missing-file
+     * status here. Write, readback, close and rename errors stay fatal. */
+    if (rc != 0u && rc != UINT32_C(0x80000010)) {
         diag->rc = rc;
         (void)fx_z63_journal_native_remove(temp);
         return -1;

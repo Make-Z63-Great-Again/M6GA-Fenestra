@@ -2,6 +2,14 @@
 #include "port.h"
 #include "r3d_ne.h"
 
+int fx_card_boot_safe_key_held(void) { return 0; }
+void fx_z63_prores_service(FxZ63PortState *state) { (void)state; }
+#if defined(__aarch64__)
+_Atomic uint32_t fx_z63_gyro_hook_armed;
+uint32_t fx_z63_pixel_card_rename(const char *a, const char *b) {
+    (void)a; (void)b; return 1u;
+}
+#endif
 int fx_z63_r3d_ne_state(void) { return FX_Z63_R3D_STOCK; }
 
 void fx_z63_record_session_init(FxZ63RecordSession *record) {
@@ -491,6 +499,8 @@ int main(int argc, char **argv) {
     closing=1;
     assert(!fx_z63_port_can_start_workers() && fx_z63_port_admits_modules());
     event(FX_BOOT_SHUTDOWN);
+    assert(!shutdown_waits && !removes && sizes[0]==FX_STARTUP_RECORD);
+    run_settings();
     assert(!fx_z63_port_admits_modules() && removes==1u && !sizes[0]);
     assert(fx_z63_data_service_guard_active());
 
@@ -499,6 +509,8 @@ int main(int argc, char **argv) {
     atomic_store(&port->catalog_lock,1u);
     release_catalog_after=2u;
     event(FX_BOOT_SHUTDOWN);
+    assert(!shutdown_waits && !removes);
+    run_settings();
     assert(shutdown_waits==2u && removes==1u && !sizes[0]);
     release_catalog_after=0u;
 
@@ -506,13 +518,17 @@ int main(int argc, char **argv) {
     assert(attach_after_app_ready()==FX_OK && confirmed);
     atomic_store(&port->catalog_lock,1u);
     event(FX_BOOT_SHUTDOWN);
-    assert(shutdown_waits==100u && !removes && sizes[0]==FX_STARTUP_RECORD);
+    assert(!shutdown_waits && !removes);
+    run_settings();
+    assert(shutdown_waits==20u && !removes && sizes[0]==FX_STARTUP_RECORD);
 
     reset();guard=window=catalog=shutdown_during_confirm=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach_after_app_ready()==FX_INTERRUPTED && confirmed);
-    assert(removes==1u && !sizes[0]);
+    assert(!removes && sizes[0]==FX_STARTUP_RECORD);
     event(FX_BOOT_SHUTDOWN);
-    assert(removes==1u);
+    assert(!removes && !shutdown_waits);
+    run_settings();
+    assert(removes==1u && !sizes[0]);
 
     reset();
     assert(fx_z63_card_port_attach()==FX_OK && status()==FX_Z63_JOURNAL_UNCHECKED && settings_resumes==1u);
@@ -538,6 +554,8 @@ int main(int argc, char **argv) {
     assert(status()==FX_Z63_JOURNAL_NEXT_OFF && writes==2u && !removes && sizes[2]==FX_STARTUP_RECORD);
     assert(!memcmp(current_flag,records[0],sizeof(current_flag)));
     event(FX_BOOT_SHUTDOWN);
+    assert(!removes && !shutdown_waits);
+    fx_z63_startup_finish(port);
     assert(removes==1u && !sizes[0]);
     reset();guard=window=catalog=1;sizes[1]=sizes[2]=FX_STARTUP_RECORD;
     assert(attach_after_app_ready()==FX_OK && status()==FX_Z63_JOURNAL_OFF && !starts);
@@ -577,7 +595,7 @@ int main(int argc, char **argv) {
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
     shutdown_on_create=1;
     run_settings();
-    assert(aborted && shutdown_waits==100u && !writes && !removes && closes==1u && current<0);
+    assert(aborted && !shutdown_waits && !writes && !removes && closes==1u && current<0);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
     reset();
     assert(attach_after_app_ready()==FX_OK);
@@ -615,6 +633,8 @@ int main(int argc, char **argv) {
     fx_z63_startup_maintenance(port);
     assert(resident_pulses==1u && resident_polls>=1u);
     event(FX_BOOT_SHUTDOWN);
+    assert(!removes);
+    run_settings();
     assert(mock_resident.phase==FX_RESIDENT_STOPPED && removes==1u && !sizes[0]);
 
     reset();native_catalog=2;native_fail_first=1;
@@ -627,6 +647,7 @@ int main(int argc, char **argv) {
     assert(fx_native_module_loaded("znative")==0u && fx_native_module_loaded("znative2")==1u);
     assert(mock_resident.owner==2u);
     event(FX_BOOT_SHUTDOWN);
+    run_settings();
     assert(removes==1u && !sizes[0]);
 
     reset();native_catalog=1;native_fail_first=1;native_publish_failure=1;
@@ -635,6 +656,7 @@ int main(int argc, char **argv) {
     assert(resident_starts==1u && atomic_load(&port->resident_count)==1u &&
            mock_resident.phase==FX_RESIDENT_FAULT);
     event(FX_BOOT_SHUTDOWN);
+    run_settings();
     assert(!removes && sizes[0]==FX_STARTUP_RECORD);
 
     reset();native_catalog=1;sizes[2]=FX_STARTUP_RECORD;guard=window=1;
@@ -644,11 +666,13 @@ int main(int argc, char **argv) {
     assert(resident_pulses==1u && mock_resident.phase==FX_RESIDENT_FAULT &&
            mock_resident.stop==2u && resident_requests>=1u);
     event(FX_BOOT_SHUTDOWN);
+    run_settings();
     assert(!removes && sizes[0]==FX_STARTUP_RECORD);
 
     reset();native_catalog=1;native_stuck=1;sizes[2]=FX_STARTUP_RECORD;guard=window=1;
     assert(attach_after_app_ready()==FX_OK);
     event(FX_BOOT_SHUTDOWN);
+    run_settings();
     assert(resident_polls>=1u && mock_resident.phase==FX_RESIDENT_RUNNING);
     assert(!removes && sizes[0]==FX_STARTUP_RECORD);
     /* Media events are forwarded exactly once, slot-qualified, and remain
@@ -665,8 +689,9 @@ int main(int argc, char **argv) {
     assert(fx_z63_port_media_removed());
     event_slot(25u, 1u);
     assert(fx_z63_port_media_removed());
-    assert(fx_z63_card_port_attach() == FX_OK);
     event(FX_BOOT_APP_READY);
+    assert(!port && fx_z63_port_media_removed());
+    assert(fx_z63_card_port_attach() == FX_OK);
     assert(port && fx_z63_port_media_removed() &&
            atomic_load(&port->media_epoch) == 1u &&
            atomic_load(&port->media_first_error) == UINT32_C(0x80005010));
