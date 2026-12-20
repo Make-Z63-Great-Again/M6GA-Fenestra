@@ -16,6 +16,7 @@
 #include "af_codec_gate_core.h"
 #include "pixel_shift.h"
 #include "photo_tools.h"
+#include "safe_format.h"
 #include "z63_assets.h"
 #include "../../../adapters/fenestra/z63_fenestra_adapter.h"
 #include "fenestra_ptp.h"
@@ -70,6 +71,7 @@ typedef struct {
     uint32_t used;
 } FxZ63AssetFile;
 
+struct FxResident;
 typedef struct FxZ63PortState {
     /* The startup journal owns this boot's flag. Settings use a fresh card snapshot. */
     FxStartup startup;
@@ -77,8 +79,13 @@ typedef struct FxZ63PortState {
     _Atomic uintptr_t menu;
     _Atomic uint32_t catalog_lock,worker_count,cleanup_claimed;
     _Atomic uint32_t nvm_guard_latched;
+    _Atomic uint32_t app_ready;
+    _Atomic uint32_t app_ready_claimed;
     _Atomic uint32_t raw_quality_lock;
     FxZ63ModuleWorker **workers;
+    struct FxResident **residents;
+    _Atomic uint32_t resident_count;
+    _Atomic uint32_t resident_error;
     _Atomic uint32_t video_lock;
     uint32_t video_revision, video_observed;
     _Atomic uint32_t color_lock;
@@ -136,14 +143,17 @@ typedef struct FxZ63PortState {
     int (*fenestra_allowed_fn)(const z63_fenestra_adapter_t *, const char *);
     _Atomic uint32_t fenestra_gate_enforced;
     _Atomic uint32_t fenestra_booted;
+    /* 0: no saved gate config yet, 1: loaded, 2: corrupt/unreadable. */
+    _Atomic uint32_t fenestra_config_loaded;
     _Atomic uint32_t fenestra_master_on;
     _Atomic uint32_t lut_config_restored;
-    uint32_t fenestra_armed_mask;
+    uint64_t fenestra_armed_mask;
     FxZ63NativeExtRow ext_rows[Z63_GATE_MAX_FEATURES];
     _Atomic uint32_t ptp_ready;
     _Atomic uint32_t ptp_route; /* FX_Z63_PTP_ROUTE_*: last 0x95Ex lookup owner. */
     FxPtp ptp;
     FxZ63DebugState debug;
+    FxZ63SafeFormat safe_format;
     _Atomic uint32_t debug_lock;
     uintptr_t debug_owner;
     uint64_t debug_token;
@@ -151,12 +161,36 @@ typedef struct FxZ63PortState {
     uint32_t fn3_report[2];
     _Atomic uint32_t fn3_state;
     uint32_t fn3_applied;
+    /* Fn3 assignment persistence. Card I/O is admitted only after APP_READY. */
+    _Atomic uint32_t fn3_cfg_lock;
+    uint32_t fn3_cfg_enabled;
+    uint32_t fn3_cfg_valid_mask;
+    uint32_t fn3_cfg_values[3];
+    uint32_t fn3_cfg_save_rc;
+    uint32_t fn3_cfg_save_count;
+    uint32_t fn3_cfg_ready;
+    uint32_t fn3_cfg_restoring;
+    /* Keep appended fields at the tail so earlier state offsets stay stable. */
+    _Atomic uint32_t r3d_written;
+    _Atomic uint32_t r3d_saved_type;
+    _Atomic uint32_t r3d_saved_valid;
+    _Atomic uint32_t r3d_pending;
+    _Atomic uint32_t r3d_last_result;
+    /* Runtime media state is separate from the boot mount latch. Keep these
+     * fields at the end so existing V4 state offsets remain unchanged. */
+    _Atomic uint32_t media_removed, media_epoch, card_io_rejected, media_first_error;
+    _Atomic uint32_t media_error_observed;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);
 int fx_z63_port_admits_modules(void);
 int fx_z63_port_can_start_workers(void);
 int fx_z63_data_service_guard_active(void);
+int fx_z63_port_media_removed(void);
+void fx_z63_port_media_latch(FxZ63PortState *, uint32_t);
+void fx_z63_port_media_reinsert(FxZ63PortState *);
+void fx_z63_port_card_io_rejected(void);
+void fx_z63_port_merge_early_media(FxZ63PortState *);
 FxResult fx_z63_card_port_attach(void);
 uint64_t fx_z63_card_port_dispatch(void *, uint32_t);
 void fx_z63_menu_install(FxZ63PortState *);
@@ -166,7 +200,13 @@ FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *);
 void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 void fx_z63_startup_activate(FxZ63PortState *);
+FxResult fx_z63_startup_after_app_ready(FxZ63PortState *);
+FxResult fx_z63_startup_run_pending(FxZ63PortState *);
+void fx_z63_startup_maintenance(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
+void fx_z63_residents_tick(FxZ63PortState *);
+/* Port-owned, XN data-page protection for native resident images. */
+FxResult fx_z63_resident_protect_data(uintptr_t base, uint32_t bytes, uint32_t writable);
 int fx_z63_assets_font_boot(FxZ63PortState *);
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
 int fx_z63_assets_log_rollback(FxZ63PortState *);

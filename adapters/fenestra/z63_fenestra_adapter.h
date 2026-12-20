@@ -26,8 +26,8 @@ typedef struct z63_fenestra_host {
     int (*menu_show)(void *ctx, void *handle, int visible);
     int (*menu_unregister)(void *ctx, void *handle);
     int (*menu_event)(void *ctx, void *handle, uint32_t event, uint32_t value);
-    int (*state_load)(void *ctx, int *out_master_on, uint32_t *out_enabled_mask);
-    int (*state_save)(void *ctx, int master_on, uint32_t enabled_mask);
+    int (*state_load)(void *ctx, int *out_master_on, uint64_t *out_enabled_mask);
+    int (*state_save)(void *ctx, int master_on, uint64_t enabled_mask);
 } z63_fenestra_host_t;
 
 typedef struct z63_fenestra_adapter {

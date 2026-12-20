@@ -403,6 +403,7 @@ $coreBootSha = (Get-FileHash -LiteralPath (Join-Path $coreDir 'FENESTRA\BOOT.BIN
 $stockEgSha = (Get-FileHash -LiteralPath $StockEg -Algorithm SHA256).Hash.ToLowerInvariant()
 $portEnvToken = 'PRORES=' + $env:FENESTRA_Z63_PRO_RES_WRITER +
     ';OPEN_GATE_50P=' + $env:FENESTRA_Z63_OPEN_GATE_50P +
+    ';ROUTE_B=' + $env:FENESTRA_Z63_ROUTE_B +
     ';ROUTE_SKIP=' + $env:FX_ROUTE_SKIP +
     ';NO_CODE_ALIAS=' + $env:FX_Z63_NO_CODE_ALIAS
 $portFp = Get-SourceFingerprint -Paths @(
@@ -517,6 +518,9 @@ foreach ($id in $wlmIds) {
     }
 }
 Copy-Item -LiteralPath $ResolvedHif -Destination (Join-Path $outFen 'FONTS\ZH_CN.HIF') -Force
+# Fn3 is opt-in. A valid assignment record is written by the camera after the
+# user enables the feature and chooses a function from the native menu.
+[IO.File]::WriteAllBytes((Join-Path $outFen 'FN3.CFG'), [byte[]][char]'0')
 
 if ($lutsFull) {
     $outLuts = Join-Path $outFen 'LUTS'
@@ -525,6 +529,12 @@ if ($lutsFull) {
         Copy-Item -LiteralPath $item.FullName -Destination $outLuts -Recurse -Force
     }
 }
+
+$testingSource = Join-Path $script:WorktreeFull 'TESTING.md'
+if (-not (Test-Path -LiteralPath $testingSource -PathType Leaf)) {
+    throw "Missing TESTING.md in worktree: $testingSource"
+}
+Copy-Item -LiteralPath $testingSource -Destination (Join-Path $OutFull 'TESTING.md') -Force
 
 $gitHead = (& git -C $script:WorktreeFull rev-parse HEAD 2>$null | Select-Object -First 1)
 if (-not $gitHead) { $gitHead = 'unknown' }

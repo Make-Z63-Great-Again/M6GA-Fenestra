@@ -1,11 +1,17 @@
-/* C15/C30 HE/HE* RAW pre-capture using stock frame and writer objects.
+/* C15/C30/C60/C120 HE/HE* RAW pre-capture using stock frame and writer objects.
  *
- * The stock C15/C30 frame mode is JPEG-only (3).  Around the stock member
+ * The stock high-speed frame mode is JPEG-only (3).  Around the stock member
  * tables call it is changed to 0 (RAW+JPEG) or 1 (RAW) for one call, so stock
  * reserves the RAW member.  The stock TDEC free is skipped and its HE strip is
  * restored into R+0x6c0 for stock job teardown.  The stock entry builder then
  * gets the frame's own HE strip and matching JPEG previews.  No card I/O,
  * allocation, wait or lock is added here.
+ *
+ * The four modes share one stock code path (HSFC predicate 0x403BDD94,
+ * forced combination 3 at 0x40EC1DBC, RAW predicate 0x41051880), so the same
+ * mark/keep/restore/fill hooks serve all of them.  What differs per mode is
+ * the sensor window and therefore the strip geometry, so every geometry value
+ * is read from the strip the encoder actually produced instead of assumed.
  */
 #include "raw_precapture.h"
 #include "fenestra_gate.h"
@@ -14,6 +20,8 @@
 enum {
     FX_Z63_PC_C15 = 6u,
     FX_Z63_PC_C30 = 3u,
+    FX_Z63_PC_C60 = 5u,
+    FX_Z63_PC_C120 = 4u,
     FX_Z63_PC_TYPE_RAWJPEG = 0u,
     FX_Z63_PC_TYPE_RAW = 1u,
     FX_Z63_PC_TYPE_JPEG = 3u,
@@ -36,10 +44,11 @@ enum {
 #define PC_EXT_LO UINT64_C(0x840000000)
 #define PC_EXT_HI UINT64_C(0x900000000)
 #define PC_ALIAS UINT64_C(0x400000000)
+/* The stock HE strip is a packed 3 bpp stream.  FX 6064x4040 is the largest
+ * window any of the four high-speed modes reads, so its packed size bounds
+ * every strip the encoder can hand over. */
 #define PC_DIMS ((UINT32_C(4040) << 16) | UINT32_C(6064))
-/* shortcut: the stock C15/C30 strip is fixed at 3 bpp; HE* stream length is
- * hardware-unverified, so upgrade here if a real E strip reports another size. */
-#define PC_HE_BYTES UINT32_C(9186816)
+#define PC_HE_MAX_BYTES (UINT32_C(6064) * UINT32_C(4040) * UINT32_C(3) / UINT32_C(8))
 
 #define PC_F_IDS 0x14u
 #define PC_F_Y 0x620u
@@ -62,6 +71,7 @@ enum {
 #define PC_PREVIEW_TYPE 1u
 #define PC_ID_RAW_NIBBLE 2u
 #define PC_FRAME_M_KIND 3u
+#define PC_E_LEN 0x48u
 
 extern uint32_t fx_z63_raw_setting_get(uint32_t key);
 extern uint32_t fx_z63_pc_stock_setting_get(uint32_t key);
@@ -132,14 +142,14 @@ static int pc_win(uint64_t address, uint64_t bytes) {
 #endif
 }
 
-static int pc_pay_ok(uint64_t address) {
+static int pc_pay_ok(uint64_t address, uint32_t bytes) {
     if (!address || (address & UINT64_C(0x1ff)) != 0u)
         return 0;
 #if defined(__aarch64__)
-    return pc_in(address, PC_HE_BYTES, PC_RAM_LO, PC_RAM_HI) ||
-           pc_in(address, PC_HE_BYTES, PC_EXT_LO, PC_EXT_HI);
+    return pc_in(address, bytes, PC_RAM_LO, PC_RAM_HI) ||
+           pc_in(address, bytes, PC_EXT_LO, PC_EXT_HI);
 #else
-    return pc_test_window(address, PC_HE_BYTES, 1u);
+    return pc_test_window(address, bytes, 1u);
 #endif
 }
 
@@ -159,6 +169,55 @@ static int pc_m_ok(uint64_t metadata) {
     return metadata != 0u && pc_win(metadata, UINT64_C(0x2500));
 }
 
+/* Validate the stock HE strip the encoder produced and return its real byte
+ * length, or 0 when anything is outside what this Port has evidence for.
+ * Header layout is the one stock writes at 0x40E5D85C: +0x30 format pair,
+ * +0x38 (height << 16 | width), +0x40 payload, +0x48 encoded length.
+ * reason, when given, receives a small DIAG code for the failed field. */
+enum {
+    PC_REFUSE_FRAME = 1u,
+    PC_REFUSE_STRIP_ADDRESS,
+    PC_REFUSE_STRIP_FORMAT,
+    PC_REFUSE_STRIP_DIMS,
+    PC_REFUSE_STRIP_LENGTH,
+    PC_REFUSE_STRIP_PAYLOAD,
+};
+static uint32_t pc_strip_ok(uint64_t strip, uint32_t *reason) {
+    if (!pc_ram_block(strip, PC_E_LEN + 4u)) {
+        if (reason) *reason = PC_REFUSE_STRIP_ADDRESS;
+        return 0u;
+    }
+    if (pc_ld32(strip + PC_E_BLK) != 3u ||
+        pc_ld32(strip + PC_E_BLK + 4u) != 5u) {
+        if (reason) *reason = PC_REFUSE_STRIP_FORMAT;
+        return 0u;
+    }
+    uint32_t dims = pc_ld32(strip + PC_E_BLK + 8u);
+    uint32_t width = dims & 0xffffu, height = dims >> 16;
+    if (!width || !height || width > (PC_DIMS & 0xffffu) ||
+        height > (PC_DIMS >> 16)) {
+        if (reason) *reason = PC_REFUSE_STRIP_DIMS;
+        return 0u;
+    }
+    uint32_t bytes = pc_ld32(strip + PC_E_LEN);
+    if (!bytes || bytes > PC_HE_MAX_BYTES) {
+        if (reason) *reason = PC_REFUSE_STRIP_LENGTH;
+        return 0u;
+    }
+    /* The stream cannot exceed its own window packed at 3 bpp. */
+    uint64_t bound = (uint64_t)width * height * 3u / 8u;
+    if (bytes > bound) {
+        if (reason) *reason = PC_REFUSE_STRIP_LENGTH;
+        return 0u;
+    }
+    if (!pc_pay_ok(pc_ld64(strip + PC_E_PAY), bytes)) {
+        if (reason) *reason = PC_REFUSE_STRIP_PAYLOAD;
+        return 0u;
+    }
+    if (reason) *reason = 0u;
+    return bytes;
+}
+
 static int pc_ent_ok(uint64_t entry) {
     return entry != 0u && pc_win(entry, UINT64_C(0x2c0));
 }
@@ -173,14 +232,17 @@ static int pc_control_on(FxZ63PortState *port) {
 }
 
 static int pc_he_release(uint32_t release, uint32_t compression) {
+    /* All four modes run the same stock mark/keep/restore/fill code and
+     * the same HSFC forced-combination gate; only the sensor window
+     * differs, and that is validated per strip by pc_strip_ok(). */
     return (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30 ||
-            release == 5u || release == 4u) &&
+            release == FX_Z63_PC_C60 || release == FX_Z63_PC_C120) &&
         (compression == FX_Z63_PC_COMP_HE_STAR || compression == FX_Z63_PC_COMP_HE);
 }
 
 int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow) {
     return shadow && (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30 ||
-                      release == 5u || release == 4u) &&
+                      release == FX_Z63_PC_C60 || release == FX_Z63_PC_C120) &&
         pc_control_on(fx_z63_port_state()) &&
         shadow[0x0cu / 4u] == FX_Z63_PC_TYPE_RAWJPEG &&
         pc_he_release(release, shadow[0xdcu / 4u]) &&
@@ -316,7 +378,7 @@ static uint64_t pc_marked(uint64_t frame) {
     return pc_has_raw(frame) ? metadata : 0u;
 }
 
-static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q) {
+static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t *reason) {
     uint64_t metadata = pc_ld64(req + 0x18u);
     uint64_t frame = ids - PC_F_IDS;
     if (!pc_m_ok(metadata) || !pc_ram_block(frame, 0x720u) ||
@@ -324,18 +386,17 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q) {
         pc_ld64(frame + PC_F_M) != metadata ||
         pc_ld32(metadata) != PC_FRAME_M_KIND ||
         pc_ld32(metadata + PC_M_MODE) != FX_Z63_PC_FRAME_MODE_JPEG ||
-        pc_ld32(metadata + PC_M_WRITE) != 0u)
+        pc_ld32(metadata + PC_M_WRITE) != 0u) {
+        if (reason) *reason = PC_REFUSE_FRAME;
         return 0u;
-    uint64_t strip = pc_ld64(frame + PC_F_E);
-    if (!pc_ram_block(strip, 0x48u) ||
-        pc_ld32(strip + PC_E_BLK) != 3u ||
-        pc_ld32(strip + PC_E_BLK + 4u) != 5u ||
-        pc_ld32(strip + PC_E_BLK + 8u) != PC_DIMS ||
-        !pc_pay_ok(pc_ld64(strip + PC_E_PAY)))
+    }
+    if (!pc_strip_ok(pc_ld64(frame + PC_F_E), reason))
         return 0u;
     uint32_t sequence = pc_ld32(req + 0x30u);
-    if (!sequence || sequence != pc_ld32(metadata + PC_M_SEQ))
+    if (!sequence || sequence != pc_ld32(metadata + PC_M_SEQ)) {
+        if (reason) *reason = PC_REFUSE_FRAME;
         return 0u;
+    }
     return frame;
 }
 
@@ -348,7 +409,19 @@ static int pc_admit(FxZ63PortState *port, uint64_t req, uint64_t ids,
     uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
     if (!fx_z63_pc_selection(release, quality, compression, mode))
         return 0;
-    return pc_frame(req, ids, q) != 0u;
+    uint32_t reason = 0u;
+    if (pc_frame(req, ids, q, &reason) != 0u)
+        return 1;
+    /* Selected for RAW but the frame or strip failed validation: this is
+     * the fail-closed exit, and the counter is what DIAG uses to tell a
+     * C60/C120 geometry mismatch from a working capture. */
+    FxZ63PcRing *ring = fx_z63_pc_ring();
+    if (ring) {
+        if (ring->refused != UINT32_MAX)
+            ++ring->refused;
+        ring->last_refused = reason;
+    }
+    return 0;
 }
 
 uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
@@ -362,6 +435,12 @@ uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
         if (__atomic_load_n(mode_slot, __ATOMIC_ACQUIRE) == FX_Z63_PC_FRAME_MODE_JPEG) {
             __atomic_store_n(mode_slot, mode, __ATOMIC_RELEASE);
             uint64_t result = fx_z63_pc_stock_mark(req, ids, q, a3, a4, a5, a6, a7);
+            uint64_t frame = ids - PC_F_IDS;
+            if (pc_ram_block(frame, 0x720u) && pc_has_raw(frame)) {
+                FxZ63PcRing *ring = fx_z63_pc_ring();
+                if (ring && ring->admitted != UINT32_MAX)
+                    ++ring->admitted;
+            }
             uint32_t expected = mode;
             (void)__atomic_compare_exchange_n(mode_slot, &expected,
                                               FX_Z63_PC_FRAME_MODE_JPEG, 0,
@@ -379,6 +458,8 @@ uint64_t fx_z63_pc_keep(uint64_t strip, uint64_t frame, uint64_t slot) {
             ? fx_z63_pc_ring_pin(ring, (uintptr_t)strip, pc_ld64(frame + PC_F_M))
             : FX_Z63_PC_RING_FULL;
         if (pinned == FX_Z63_PC_RING_OK || pinned == FX_Z63_PC_RING_DUPLICATE) {
+            if (ring->kept != UINT32_MAX)
+                ++ring->kept;
             pc_st64(slot, strip);
             pc_barrier();
             return 0u;
@@ -434,11 +515,8 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry) {
         pc_ld64(desc + 0x18u))
         return;
     uint64_t strip = pc_ld64(frame + PC_F_E);
-    if (!pc_ram_block(strip, 0x48u) ||
-        pc_ld32(strip + PC_E_BLK) != 3u ||
-        pc_ld32(strip + PC_E_BLK + 4u) != 5u ||
-        pc_ld32(strip + PC_E_BLK + 8u) != PC_DIMS ||
-        !pc_pay_ok(pc_ld64(strip + PC_E_PAY)))
+    uint32_t bytes = pc_strip_ok(strip, NULL);
+    if (!bytes)
         return;
     /* Only a strip the ledger still holds may be published into the
      * RAW entry; a strip that fell back to the stock free is gone. */
@@ -447,10 +525,12 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry) {
         return;
     pc_st64(desc, pc_ld64(strip + PC_E_BLK));
     pc_st64(desc + 8u, pc_ld64(strip + PC_E_BLK + 8u));
-    pc_st64(desc + 0x18u, PC_HE_BYTES);
+    pc_st64(desc + 0x18u, bytes);
     pc_barrier();
     pc_st64(desc + 0x10u, pc_ld64(strip + PC_E_PAY));
     pc_barrier();
+    if (ring->published != UINT32_MAX)
+        ++ring->published;
     if (pc_ld64(entry + 0x20u) != y + PC_Y_PFULL ||
         pc_ld64(entry + 8u) != y + PC_Y_PFHD ||
         pc_ld64(entry + 0x10u) != y + PC_Y_PVGA)

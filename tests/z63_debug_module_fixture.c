@@ -13,6 +13,7 @@ static int server_completed;
 static int server_result;
 static int enable_calls;
 static int disable_calls;
+static int status_calls;
 static int poll_calls;
 static int ack_calls;
 static int last_ack_sequence;
@@ -55,6 +56,12 @@ static void handle_request(const FxServiceRequest *q, FxServiceReply *reply) {
             return;
         }
         const uint32_t command = (uint32_t)q->arg[2];
+        if (command == FX_Z63_DEBUG_BIND_STATUS) {
+            assert(q->bytes == 0u);
+            ++status_calls;
+            fill_binding(reply);
+            return;
+        }
         if (command == FX_Z63_DEBUG_BIND_ENABLE) {
             assert(q->bytes == 0u);
             ++enable_calls;
@@ -195,6 +202,49 @@ int main(void) {
     pump(20u);
     assert(disable_calls == 1 && enabled == 0u);
     assert(submit_count >= 20);
+
+    /* Fresh module against an already-armed Port: the first status sync keeps
+     * the bridge enabled, starts polling without a UI event and completes a
+     * host trigger. This is the C2.01 path where the menu, not the module UI,
+     * is the explicit enable. */
+    memset(&client, 0, sizeof(client));
+    memset(revision, 0, sizeof(revision));
+    memset(&bridge, 0, sizeof(bridge));
+    pending_action = PENDING_NONE;
+    ui_row = UI_PAGE;
+    ui_dirty = 1u;
+    binding = 0u;
+    local_action = 0u;
+    turn_poll = 0u;
+    enabled = 0u;
+    selftest_runs = 0u;
+    ui_refreshes = 0u;
+    trigger_failures = 0u;
+    handled_trigger = 0u;
+    ack_sequence = 0u;
+    ack_result = 0u;
+    open_failed = 0u;
+    status_dirty = 0u;
+    last_result = FX_OK;
+    event_sent = 0;
+    inject_enable_event = 0;
+    inject_disable_event = 0;
+    server_enabled = 1;
+    server_pending = 3;
+    server_action = FX_Z63_DEBUG_TRIGGER_SELFTEST;
+    server_completed = 0;
+    server_result = 0;
+    const int enables_before = enable_calls;
+    const int polls_before_reopen = poll_calls;
+    const int acks_before = ack_calls;
+    const int statuses_before = status_calls;
+    pump(40u);
+    assert(binding == 7u && enabled == 1u && open_failed == 0u);
+    assert(status_calls == statuses_before + 1);
+    assert(enable_calls == enables_before);
+    assert(poll_calls > polls_before_reopen);
+    assert(ack_calls == acks_before + 1 && last_ack_sequence == 3 && last_ack_result == 0);
+    assert(selftest_runs == 1u && trigger_failures == 0u);
 
     printf("Z63_DEBUG_MODULE_OK\n");
     return 0;

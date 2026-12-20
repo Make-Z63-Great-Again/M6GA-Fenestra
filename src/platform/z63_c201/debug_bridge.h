@@ -5,7 +5,6 @@
 #include "fenestra_services.h"
 
 void fx_z63_debug_prepare(FxZ63PortState *);
-int fx_z63_diag_dump_now(FxZ63PortState *);
 void fx_z63_debug_set_preimage(FxZ63PortState *, int ready);
 void fx_z63_debug_session_changed(FxZ63PortState *);
 uint32_t fx_z63_debug_port_request(FxZ63PortState *, const uint8_t *, uint32_t,
@@ -16,4 +15,6 @@ FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
 int fx_z63_debug_arm(FxZ63PortState *);
 void fx_z63_debug_revoke(FxZ63PortState *);
 void fx_z63_debug_shutdown(FxZ63PortState *);
+/* Best-effort APP_READY diagnostic export to FENESTRA\DIAG.TXT. */
+uint32_t fx_z63_diag_dump_now(void *context);
 #endif

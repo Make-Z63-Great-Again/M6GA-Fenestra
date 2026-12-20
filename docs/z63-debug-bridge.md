@@ -7,13 +7,14 @@ explicit `Enable USB debug` / `Disable USB debug` switch and polls the bound
 The FDBG v2 protocol also exposes the controlled card IO devtools described in
 [卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md); card write permission is a
 separate menu feature (`Fenestra -> System -> 卡写入 Card write`, feature id
-28) and defaults **OFF**.
+31) and defaults **OFF**.
 
 ## Safety boundary
 
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.
 - Card writes are restricted to `A:\FENESTRA\` and require the on-camera menu
-  toggle. `GATE_SET` rejects feature ids `>= 24`, so the host cannot enable
+  toggle. `GATE_GET` accepts the Card write feature id 31, while `GATE_SET`
+  rejects feature ids `>= 24`, so the host cannot enable
   card write remotely. Path traversal, absolute paths, wildcards, `BACKUP/`
   and `AUDIT.LOG` are rejected; per-file 16 MiB and managed total 64 MiB.
 - No arbitrary native-call, shell, binary loader or Flash install path exists
@@ -76,7 +77,8 @@ Core operations: `STATUS(1)`, `REGISTERS(2)`, `READ_MEMORY(3)`, `MODULES(4)`,
 `WRITE_MEMORY(9)`. Reads and mutations require the bridge to be enabled and
 the preimage check to pass; mutations additionally require `write_enabled`.
 Logs are the bridge's 16-record in-memory lifecycle/trigger ring, not a full
-firmware log export. Module records describe active C2.01 workers.
+firmware log export. Module records describe active C2.01 workers and native
+residents (`phase` 1 = running, 4 = fault, 3 = stopping/stopped).
 
 ## Build and test
 
@@ -103,13 +105,54 @@ python -B host\z63_debug_cli.py logs --all
 python -B host\z63_debug_cli.py menu
 python -B host\z63_debug_cli.py read --address 0xa00000000 --length 256
 python -B host\z63_debug_cli.py trigger --action selftest
+python -B host\z63_debug_cli.py deploy --name debug_bridge.wlm --input build\debug_bridge.wlm --backup
+python -B host\z63_debug_cli.py deploy-batch --pair build\debug_br.wlm build\debug_br.jsn --backup
 python -B host\fenestra_devtools.py doctor --require-write
 python -B host\fenestra_devtools.py read-all --output out\card-read
 ```
 
-`z63_debug_cli.py` never mutates the camera or card. `fenestra_devtools.py`
-supports guarded `A:\FENESTRA\` writes only after the menu toggle; see
-[卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md).
+`z63_debug_cli.py` exposes guarded `A:\FENESTRA\` card operations only over a
+protocol-v2 bridge whose attached, enabled and preimage checks pass. Importing
+the module opens no transport. Flash, NOR, NAND, NVM and firmware writes remain
+unavailable. `fenestra_devtools.py` supports the separate guarded card IO
+workflow; see [卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md).
+
+## Batch card deployment
+
+`deploy` and `deploy-batch` run over USB/PTP without using a card reader and
+never target camera Flash, NAND, NVM or firmware:
+
+- `deploy --name <file> --input <local>` validates the destination before USB
+  open, snapshots an existing file, uploads with SHA-256, reads the whole file
+  back, clears `B_236BBD.FLG`, and dumps then reads `DIAG.TXT`.
+- `deploy-batch --pair <wlm> <jsn>` accepts one or more local pairs. The local
+  manifest may end in `.jsn` or `.json`; the card destination is always
+  `<wlm-stem>.jsn`. Every pair is parsed and checked before USB open:
+  `fenestra.module-manifest/v1` is validated when `schema` is present, and
+  `sha256`, `bytes`, `package_id` and optional `file` must match the WLM. One
+  bad pair rejects the whole batch before any card write.
+- All batch destinations are snapshotted before the first write. Each upload
+  is verified by whole-file readback; failure clears the residual flag only
+  after all uploads succeed. A runtime failure restores prior files and
+  deletes newly created files through `FS_DELETE`, reporting per-file status in
+  `rollback.items` and the aggregate in `rollback.all_restored`.
+- `--retries N` (default 2) restarts a failed transfer from a fresh staged
+  `.TMP` session. `--reconnects N` (default 2) reopens the transport while
+  retaining the original pre-deploy snapshot. Both accept `0..10`.
+- `--backup` keeps the residuals flag backup `B_236BBD.BAK`. Without it, the
+  flag is cleared without a backup.
+
+On physical C2.01 hardware, inspect the returned `diag-read` content and the
+on-card `DIAG.TXT` fields `master=1`, `preimage=1`, `ptp_ready=1`,
+`ptp_enabled=1`, `ptp_route`, `armed_mask`, `logs`, and
+`gate_save=step:rc:bytes`. In `armed_mask`, `id_code` is the bit index: bit 24
+(`0x01000000`) is the debug bridge and bit 31 (`0x80000000`) is card write.
+Host `GATE_SET` rejects ids `>= 24`, so these two switches are enabled only on
+the camera menu. After upload, the numbered debug log lines show the current
+session; a successful deployment only proves the card files and bridge
+session. Module loading and behavior must be checked after the next boot.
+Host mock tests do not establish physical-card rename atomicity or real-camera
+acceptance.
 
 ## Verification boundary
 
@@ -117,6 +160,28 @@ Host tests compile and run the protocol fixture, the card FS fixture
 (`tests/z63_card_fs_fixture.c`), the module state-machine fixture, fake
 FXP2/WPD-style transports and the real portable `.wlm` compiler path. Static
 preimage verification uses the pinned stock EG when `Z63_STOCK_EG_201` is set.
+Detailed contract coverage in `tests/test_batch_c_debug_usb_linux_tools.py`:
+FXP2 operations `9` (`WRITE_MEMORY`, rejected), `10` (debug backend) and `11`
+(`CALL_EXT`); the 16-slot x 16 MiB loader ring (`BIN_MAX_BYTES = 16 MiB`);
+256 KiB PTP buffers; and the 128 KiB FXL3 Linux binary staging path. The
+host-side Windows WPD/WinUSB, Linux/macOS PyUSB and FXL3 checks are offline
+contract tests only. None of the three host platforms (Windows, Linux, macOS)
+has been exercised against a physical Z6III over USB, and QEMU USB/IP bulk
+PTP full-card read was not completed.
+
+When the first physical-camera run is performed, read `A:\FENESTRA\DIAG.TXT`
+before and after toggling `Enable USB debug` in the menu. The first line carries
+`master=`, `armed_mask=` (bit `id_code`, so bit 24 = `0x01000000` for the debug
+bridge and bit 31 = `0x80000000` for card write), `preimage=` (debug preimage
+check), `ptp_ready=`, `ptp_enabled=`, `ptp_route=`, `logs=`, `workers=`,
+`native=`, `native_running=`, `native_fault=` and `native_error=` (first
+module index and `FxResult` in hex; zero when no native start failed); the second line
+is `gate_save=step:rc:bytes` for the last gate/`MODULES.CFG` store. Host
+`GATE_SET` rejects feature ids `>= 24`, so debug bridge (24) and card write (31)
+must be toggled on the camera menu. The FDBG `STATUS` reply exposes the module
+binding, PTP endpoint and runtime preimage recheck state; a runtime preimage
+mismatch disables the bridge and forces `FX_INTEGRITY`.
+
 Physical USB/PTP enumeration, real menu rendering, actual card read/write,
 low-battery threshold binding and runtime acceptance are intentionally
 unverified here. QEMU USB/IP bulk PTP full-card read was not completed.

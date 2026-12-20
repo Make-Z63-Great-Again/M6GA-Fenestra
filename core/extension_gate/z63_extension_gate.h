@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define Z63_GATE_MAX_FEATURES 32u
+#define Z63_GATE_MAX_FEATURES 33u
 
 #define Z63_EXT_FLAG_UI_ROW              (1u << 0)
 #define Z63_EXT_FLAG_DEFAULT_ON          (1u << 1)
@@ -92,8 +92,8 @@ typedef struct z63_extension_port_ops {
     int (*menu_show)(void *ctx, void *handle, int visible);
     int (*menu_unregister)(void *ctx, void *handle);
     int (*menu_event)(void *ctx, void *handle, uint32_t event, uint32_t value);
-    int (*state_load)(void *ctx, int *out_master_on, uint32_t *out_enabled_mask);
-    int (*state_save)(void *ctx, int master_on, uint32_t enabled_mask);
+    int (*state_load)(void *ctx, int *out_master_on, uint64_t *out_enabled_mask);
+    int (*state_save)(void *ctx, int master_on, uint64_t enabled_mask);
 } z63_extension_port_ops_t;
 
 typedef struct z63_extension_entry {
@@ -116,11 +116,11 @@ typedef struct z63_extension_gate {
     z63_extension_port_ops_t port;
     z63_extension_entry_t entries[Z63_GATE_MAX_FEATURES];
     uint32_t count;
-    uint32_t enabled_mask;
-    uint32_t armed_mask;
-    uint32_t failed_arm_mask;
-    uint32_t failed_rollback_mask;
-    uint32_t failed_row_mask;
+    uint64_t enabled_mask;
+    uint64_t armed_mask;
+    uint64_t failed_arm_mask;
+    uint64_t failed_rollback_mask;
+    uint64_t failed_row_mask;
     int master_on;
     int default_master_on;
     int initialized;

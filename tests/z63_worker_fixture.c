@@ -44,10 +44,11 @@ static void run_until_park(void) {
         assert(0 && "native worker returned instead of parking");
     }
 }
+int fx_z63_catalog_used_fallback(void) { return !primary; }
 int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
-    (void)ctx; (void)mode;
-    assert(!strcmp(path,FX_Z63_PLUGIN_PREFIX "compose.wlm"));
-    return primary?1:-1;
+    (void)ctx; (void)path; (void)mode;
+    assert(0 && "worker must not probe-open a module before loading it");
+    return -1;
 }
 uint32_t fx_card_boot_close(void *ctx,int32_t fd) { (void)ctx; (void)fd; return 0u; }
 int32_t fx_z63_native_task_create(const FxZ63NativeTask *args) {

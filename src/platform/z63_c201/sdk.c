@@ -14,9 +14,24 @@
 #include "h265_quality.h"
 #endif
 #include "resources.h"
+#include "r3d_ne.h"
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
+#if defined(__aarch64__)
+extern int fx_z63_port_media_removed(void);
+#else
+/* Keep standalone host fixtures linkable. The Port's AArch64 implementation
+ * in activation.c is the only runtime implementation. */
+__attribute__((weak)) int fx_z63_port_media_removed(void) { return 0; }
+__attribute__((weak)) void fx_z63_port_media_latch(FxZ63PortState *state, uint32_t error)
+{ (void)state; (void)error; }
+__attribute__((weak)) void fx_z63_port_media_reinsert(FxZ63PortState *state) { (void)state; }
+__attribute__((weak)) void fx_z63_port_merge_early_media(FxZ63PortState *state) { (void)state; }
+#endif
+static int runtime_media_removed(void) {
+    return fx_z63_port_media_removed();
+}
 extern uint32_t fx_z63_raw_setting_get(uint32_t key);
 extern uint32_t fx_z63_raw_index_get(void);
 extern void fx_z63_raw_index_set(uint32_t index);
@@ -129,8 +144,14 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
         case FX_FILE_READ:
             break;
         case FX_FILE_CLOSE:
+            /* Boot abort keeps the stock close path available to release a
+             * live handle. Physical media removal fails closed and never
+             * re-enters the card service. */
+            if (runtime_media_removed()) return FX_INTERRUPTED;
             return fx_native_resource(context, op, binding, owner, token, cookie, q, a);
         case FX_FILE_QUERY: {
+            if (fx_card_port_boot_aborted() || runtime_media_removed()) return FX_INTERRUPTED;
+            if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
             FxResult result = fx_native_resource(context, op, binding, owner, token, cookie, q, a);
             if (result != FX_OK) return result;
             if (a->bytes != sizeof(FxFileInfo)) return FX_INTEGRITY;
@@ -143,7 +164,10 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
         default:
             return FX_CAPABILITY;
     }
+    /* Recheck immediately before every card.files call so a media event
+     * cannot race the validation above into the native file service. */
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+    if (runtime_media_removed()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
     return fx_native_resource(context, op, binding, owner, token, cookie, q, a);
 }
@@ -152,7 +176,13 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        RECORD_SESSION = 6u, NRAW_TIER = 7u, ASSETS = 8u, H265_QUALITY = 9u,
        DEBUG_BRIDGE = 10u, DISPLAY_SCENE = 11u, AI_MODEL = 12u,
        PREVIEW_FRAME = 13u, MOTION_GYRO = 14u, R3D_NE = 15u,
-       SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u };
+       SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, NOR_DEVICE = 18u, NOR_REDIRECT = 19u };
+extern FxResult fx_z63_nor_resource(void *, uint32_t, const FxNamedBinding *,
+    FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *)
+    __attribute__((weak));
+extern FxResult fx_z63_nor_redirect_resource(void *, uint32_t, const FxNamedBinding *,
+    FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *)
+    __attribute__((weak));
 extern FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *) __attribute__((weak));
@@ -199,9 +229,17 @@ static const struct {
 } readonly_bindings[] = {
     {AI_MODEL, "ai_model_switch"},
     {PREVIEW_FRAME, "false_color"},
-    {R3D_NE, "r3d_ne"},
     {SENSOR_WINDOW, "nraw_tier"},
 };
+
+static FxResult r3d_resource(uint32_t op, FxPlatformOwner *owner,
+                             uint64_t token, uint64_t *cookie,
+                             const FxServiceRequest *q, FxServiceReply *a)
+{
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+    if (!gate_allows("r3d_ne")) return FX_CAPABILITY;
+    return fx_z63_r3d_ne_resource(op, owner, token, cookie, q, a);
+}
 
 static FxResult gyro_resource(uint32_t op, FxZ63PortState *port,
                               const FxServiceRequest *q, FxServiceReply *a)
@@ -310,6 +348,8 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         return readonly_extension(video_color_feature(binding), op);
     if (binding->address == MOTION_GYRO)
         return gyro_resource(op, fx_z63_port_state(), q, a);
+    if (binding->address == R3D_NE)
+        return r3d_resource(op, owner, token, cookie, q, a);
     for (size_t i = 0u; i < sizeof(readonly_bindings) / sizeof(readonly_bindings[0]); ++i) {
         if (binding->address == readonly_bindings[i].address)
             return readonly_extension(readonly_bindings[i].feature, op);
@@ -381,10 +421,20 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_DEBUG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_DEBUG_BINDING_VERSION, .capabilities = FX_SDK_BINDING,
      .address = DEBUG_BRIDGE},
+    {.name = "camera.nor", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
+     .flags = FX_BIND_PROVIDER, .capabilities = FX_SDK_BINDING, .address = NOR_DEVICE},
+    {.name = "camera.nor.redirect", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
+     .flags = FX_BIND_PROVIDER, .capabilities = FX_SDK_BINDING, .address = NOR_REDIRECT},
 };
 
 static FxResult sdk_resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,
                              uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
+    if (binding->address == NOR_REDIRECT)
+        return fx_z63_nor_redirect_resource
+            ? fx_z63_nor_redirect_resource(context, op, binding, owner, token, cookie, q, a) : FX_CAPABILITY;
+    if (binding->address == NOR_DEVICE)
+        return fx_z63_nor_resource
+            ? fx_z63_nor_resource(context, op, binding, owner, token, cookie, q, a) : FX_CAPABILITY;
     if (binding->address != RAW_QUALITY) return resource(context, op, binding, owner, token, cookie, q, a);
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
     if (!gate_allows("raw_quality")) return FX_CAPABILITY;

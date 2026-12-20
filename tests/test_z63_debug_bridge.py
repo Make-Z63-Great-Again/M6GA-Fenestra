@@ -34,6 +34,7 @@ def _compiler():
 class BridgeServer:
     def __init__(self, *, auto_ack=True):
         self.auto_ack = auto_ack
+        self.on_hello = None
         self.submitted = None
         self.issue_count = 0
         self.completed_sequence = 0
@@ -63,6 +64,8 @@ class BridgeServer:
         self.log_dropped = 2
 
     def hello(self):
+        if self.on_hello is not None:
+            self.on_hello()
         return (
             struct.pack("<4sIQ4I", b"FXP2", 2, 0x123456789, 1024, 515, 201, 1)
             + struct.pack("<I", 0) + struct.pack("<I", 4)
@@ -219,6 +222,24 @@ class BridgeServer:
             self.probe[arg0:arg0 + arg1] = payload
             return self._reply(operation, request_id, 0, struct.pack("<II", arg0, arg1))
         return self._reply(operation, request_id, 3)
+
+
+class DropOnceTransport:
+    def __init__(self, inner):
+        self.inner = inner
+        self.dropped = False
+
+    def write(self, opcode, params, payload):
+        return self.inner.write(opcode, params, payload)
+
+    def read(self, opcode, params, maximum):
+        if opcode == 0x95E2 and not self.dropped and self.inner.submitted is not None:
+            magic, version, operation, req_id, arg0, address, arg1, reserved = \
+                struct.unpack_from("<4sHHIIQII", self.inner.submitted, 32)
+            if magic == b"FDBG" and operation == cli.FS_WRITE_CHUNK and address > 0:
+                self.dropped = True
+                raise ConnectionError("USB disconnected")
+        return self.inner.read(opcode, params, maximum)
 
 
 class DebugProtocolTests(unittest.TestCase):
@@ -532,6 +553,18 @@ class DebugExtendedOpsTests(unittest.TestCase):
         self.tmp_aborted = 0
         self.next_sid = 0
         self.ui_page = 690
+        self.bad_progress = False
+        self.bad_commit = False
+        self.fail_chunk = False
+        self.fail_chunk_once = False
+        self.fail_chunk_name = None
+        self.fail_flag_clear = False
+        self.fail_diag_read = False
+        self.corrupt_read_after_commit = False
+        self.commit_count = 0
+        self.read_corrupted = False
+        self.session_changes = 0
+        self.hello_hook_ready = False
         base_handler = self.server.debug_reply
 
         def ext_reply(request):
@@ -554,6 +587,8 @@ class DebugExtendedOpsTests(unittest.TestCase):
                 return self.server._reply(op, req_id, 0, struct.pack(
                     "<6I", arg0, self.gate_master, armed, armed, self.gate_persisted, 0))
             if op == cli.DIAG_DUMP:
+                if self.fail_diag_read:
+                    return self.server._reply(op, req_id, 4)
                 self.diag_data = b"FENESTRA_DIAG v1\n" * 40
                 crc = self.zlib.crc32(self.diag_data) & 0xFFFFFFFF
                 return self.server._reply(op, req_id, 0, struct.pack(
@@ -564,6 +599,8 @@ class DebugExtendedOpsTests(unittest.TestCase):
                 return self.server._reply(op, req_id, 0, struct.pack(
                     "<4I", arg0, len(chunk), len(self.diag_data), crc) + chunk)
             if op == cli.FLAG_CLEAR:
+                if self.fail_flag_clear:
+                    return self.server._reply(op, req_id, 4)
                 existed = 1 if self.flag_exists else 0
                 backed = 1 if (self.flag_exists and (arg0 & 1)) else 0
                 if backed:
@@ -592,6 +629,10 @@ class DebugExtendedOpsTests(unittest.TestCase):
                 if blob is None:
                     return self.server._reply(op, req_id, 8)
                 chunk = blob[address:address + arg0]
+                if self.corrupt_read_after_commit and self.commit_count == 1 and \
+                        not self.read_corrupted and chunk:
+                    chunk = bytes((chunk[0] ^ 1,)) + chunk[1:]
+                    self.read_corrupted = True
                 return self.server._reply(op, req_id, 0, struct.pack(
                     "<4I", address, len(chunk), len(blob),
                     self.zlib.crc32(chunk) & 0xFFFFFFFF) + chunk)
@@ -608,8 +649,16 @@ class DebugExtendedOpsTests(unittest.TestCase):
             if op == cli.FS_WRITE_CHUNK:
                 if self.tmp is None or arg0 != self.tmp_meta[0]:
                     return self.server._reply(op, req_id, 7)
+                if self.fail_chunk_once and address > 0:
+                    self.fail_chunk_once = False
+                    return self.server._reply(op, req_id, 4)
+                if (self.fail_chunk or self.fail_chunk_name == self.tmp_name) and \
+                        address > 0:
+                    return self.server._reply(op, req_id, 4)
                 self.tmp.extend(payload)
                 crc = self.zlib.crc32(self.tmp) & 0xFFFFFFFF
+                if self.bad_progress:
+                    crc ^= 1
                 return self.server._reply(op, req_id, 0, struct.pack(
                     "<4I", arg0, len(self.tmp), 0, crc))
             if op == cli.FS_WRITE_COMMIT:
@@ -623,14 +672,31 @@ class DebugExtendedOpsTests(unittest.TestCase):
                     self.tmp = None
                     self.tmp_aborted += 1
                     return self.server._reply(op, req_id, 4)
+                if self.bad_commit:
+                    self.tmp = None
+                    return self.server._reply(op, req_id, 0, struct.pack(
+                        "<QIIII32s", total, 1, 0, acrc, 0, b"\0" * 32))
                 self.files[self.tmp_name] = bytes(self.tmp)
                 self.tmp = None
+                self.commit_count += 1
                 return self.server._reply(op, req_id, 0, struct.pack(
                     "<QIIII32s", total, 1, 0, acrc, 0, asha))
             if op == cli.FS_WRITE_ABORT:
                 self.tmp = None
                 self.tmp_aborted += 1
                 return self.server._reply(op, req_id, 0, struct.pack("<4I", arg0, 0, 0, 1))
+            if op == cli.FS_DELETE:
+                name = payload.decode("ascii")
+                try:
+                    cli.validate_card_name(name)
+                except ValueError:
+                    return self.server._reply(op, req_id, 5)
+                existed = 1 if name in self.files else 0
+                backed = existed
+                removed = existed
+                self.files.pop(name, None)
+                return self.server._reply(op, req_id, 0, struct.pack(
+                    "<4I", existed, backed, removed, 0))
             if op == cli.UI_TAP:
                 return self.server._reply(op, req_id, 3)
             if op == cli.UI_GOTO:
@@ -646,6 +712,16 @@ class DebugExtendedOpsTests(unittest.TestCase):
         self.server.debug_reply = ext_reply
         self.bridge = cli.DebugBridgeClient(Client(self.server))
         self.bridge.hello()
+        self.hello_hook_ready = True
+        self.server.on_hello = self._session_changed
+
+    def _session_changed(self):
+        if not self.hello_hook_ready:
+            return
+        self.session_changes += 1
+        if self.tmp is not None:
+            self.tmp = None
+            self.tmp_aborted += 1
 
     def test_validate_card_name_allowlist_and_rejections(self):
         for good in ("GATE.CFG", "DIAG.TXT", "run.LOG", "data.BIN",
@@ -700,6 +776,232 @@ class DebugExtendedOpsTests(unittest.TestCase):
             self.bridge.card_write("FAIL.BIN", blob)
         self.assertIsNone(self.tmp)
         self.assertEqual(self.tmp_aborted, 1)
+
+    def test_card_write_rejects_progress_and_commit_mismatch(self):
+        blob = bytes(range(256)) * 6
+        self.files["TEST.BIN"] = b"preserved"
+        self.bad_progress = True
+        with self.assertRaises(ValueError):
+            self.bridge.card_write("TEST.BIN", blob)
+        self.bad_progress = False
+        self.assertIsNone(self.tmp)
+        self.assertEqual(self.files["TEST.BIN"], b"preserved")
+
+        self.bad_commit = True
+        with self.assertRaises(ValueError):
+            self.bridge.card_write("TEST.BIN", blob)
+        self.bad_commit = False
+        self.assertIsNone(self.tmp)
+        self.assertEqual(self.files["TEST.BIN"], b"preserved")
+
+    def _run_cli(self, argv, *, open_transport=None):
+        output = io.StringIO()
+        opener = open_transport or mock.patch.object(
+            cli, "_open_transport",
+            return_value=contextlib.nullcontext(self.server))
+        with opener, contextlib.redirect_stdout(output):
+            code = cli.main(argv)
+        return code, json.loads(output.getvalue())
+
+    def _manifest_bytes(self, wlm_name, blob, **overrides):
+        stem = wlm_name[:-4]
+        doc = {
+            "schema": "fenestra.module-manifest/v1",
+            "feature_id": stem,
+            "package_id": stem,
+            "file": wlm_name,
+            "version": "1.0.0",
+            "target": "portable",
+            "portable": True,
+            "entry_abi": 1,
+            "sha256": hashlib.sha256(blob).hexdigest(),
+            "bytes": len(blob),
+            "sdk_min": "1.0.0",
+            "sdk_max": None,
+            "required_capabilities": 0x310000,
+            "optional_capabilities": 0,
+            "requires": [],
+            "provides_services": [],
+            "conflicts": [],
+            "nor_overlays": [],
+        }
+        doc.update(overrides)
+        return (json.dumps(doc, indent=2) + "\n").encode("utf-8")
+
+    def test_load_wlm_jsn_pair_accepts_plain_json(self):
+        blob = b"plain-pair"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            wlm = tmp / "plain_mod.wlm"
+            jsn = tmp / "plain_mod.json"
+            wlm.write_bytes(blob)
+            jsn.write_text(json.dumps({
+                "sha256": hashlib.sha256(blob).hexdigest(),
+                "bytes": len(blob),
+                "package_id": "plain_mod",
+            }), encoding="utf-8")
+            pair = cli.load_wlm_jsn_pair(wlm, jsn)
+        self.assertEqual(pair["wlm_name"], "plain_mod.wlm")
+        self.assertEqual(pair["jsn_name"], "plain_mod.jsn")
+        self.assertEqual(pair["wlm"], blob)
+
+    def test_cli_deploy_batch_prevalidates_pairs_before_transport(self):
+        blob_a = bytes(range(256)) * 6
+        blob_b = bytes(reversed(range(256))) * 4
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            wlm_a = tmp / "debug_br.wlm"
+            jsn_a = tmp / "debug_br.jsn"
+            wlm_b = tmp / "cfgmenu.wlm"
+            wlm_a.write_bytes(blob_a)
+            jsn_a.write_bytes(self._manifest_bytes("debug_br.wlm", blob_a))
+            wlm_b.write_bytes(blob_b)
+            cases = (
+                {"sha256": "0" * 64},
+                {"bytes": len(blob_b) - 1},
+                {"package_id": "wrong_id"},
+            )
+            for override in cases:
+                jsn_b = tmp / f"cfgmenu-{next(iter(override))}.json"
+                jsn_b.write_bytes(self._manifest_bytes(
+                    "cfgmenu.wlm", blob_b, **override))
+                opener = mock.patch.object(
+                    cli, "_open_transport",
+                    side_effect=AssertionError("transport must not open"))
+                code, summary = self._run_cli([
+                    "deploy-batch",
+                    "--pair", str(wlm_a), str(jsn_a),
+                    "--pair", str(wlm_b), str(jsn_b),
+                ], open_transport=opener)
+                self.assertEqual(code, 2, msg=override)
+                self.assertFalse(summary["ok"])
+                self.assertEqual(summary["error"]["type"], "ValueError")
+                self.assertEqual(self.files, {"GATE.CFG": b"orig"})
+                self.assertIsNone(self.tmp)
+        self.assertTrue(self.flag_exists)
+        self.assertEqual(self.diag_data, b"")
+
+    def test_cli_deploy_batch_uploads_pairs_readback_flag_and_diag(self):
+        blob_a = bytes(range(256)) * 6
+        blob_b = bytes(reversed(range(256))) * 4
+        self.files["debug_br.wlm"] = b"older firmware"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            wlm_a = tmp / "debug_br.wlm"
+            jsn_a = tmp / "debug_br.jsn"
+            wlm_b = tmp / "cfgmenu.wlm"
+            jsn_b = tmp / "cfgmenu.manifest.json"
+            wlm_a.write_bytes(blob_a)
+            jsn_a.write_bytes(self._manifest_bytes("debug_br.wlm", blob_a))
+            wlm_b.write_bytes(blob_b)
+            jsn_b.write_bytes(self._manifest_bytes("cfgmenu.wlm", blob_b))
+            code, summary = self._run_cli([
+                "deploy-batch",
+                "--pair", str(wlm_a), str(jsn_a),
+                "--pair", str(wlm_b), str(jsn_b),
+                "--backup",
+            ])
+        self.assertEqual(code, 0)
+        self.assertTrue(summary["ok"])
+        self.assertEqual(summary["command"], "deploy-batch")
+        self.assertEqual(summary["transport_reconnects"], 0)
+        result = summary["result"]
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["deploy"], "z63-c201-card-deploy-batch/v1")
+        self.assertEqual(
+            [step["name"] for step in result["steps"]],
+            ["upload-readback:debug_br.wlm", "upload-readback:debug_br.jsn",
+             "upload-readback:cfgmenu.wlm", "upload-readback:cfgmenu.jsn",
+             "flag-clear", "diag-read"])
+        self.assertTrue(all(step["passed"] for step in result["steps"]))
+        self.assertEqual(self.files["debug_br.wlm"], blob_a)
+        self.assertEqual(self.files["debug_br.jsn"],
+                         self._manifest_bytes("debug_br.wlm", blob_a))
+        self.assertEqual(self.files["cfgmenu.wlm"], blob_b)
+        self.assertEqual(self.files["cfgmenu.jsn"],
+                         self._manifest_bytes("cfgmenu.wlm", blob_b))
+        self.assertFalse(self.flag_exists)
+        self.assertTrue(self.flag_backed_up)
+        self.assertIsNone(self.tmp)
+
+    def test_cli_deploy_batch_rolls_back_old_and_new_files(self):
+        blob_a = bytes(range(256)) * 6
+        blob_b = bytes(reversed(range(256))) * 4
+        previous = {
+            "debug_br.wlm": b"old wlm a",
+            "cfgmenu.jsn": b"old jsn b",
+        }
+        self.files = dict(previous)
+        self.fail_chunk_name = "cfgmenu.wlm"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            wlm_a = tmp / "debug_br.wlm"
+            jsn_a = tmp / "debug_br.jsn"
+            wlm_b = tmp / "cfgmenu.wlm"
+            jsn_b = tmp / "cfgmenu.jsn"
+            wlm_a.write_bytes(blob_a)
+            jsn_a.write_bytes(self._manifest_bytes("debug_br.wlm", blob_a))
+            wlm_b.write_bytes(blob_b)
+            jsn_b.write_bytes(self._manifest_bytes("cfgmenu.wlm", blob_b))
+            code, summary = self._run_cli([
+                "deploy-batch",
+                "--pair", str(wlm_a), str(jsn_a),
+                "--pair", str(wlm_b), str(jsn_b),
+                "--retries", "0",
+            ])
+        self.assertEqual(code, 2)
+        self.assertFalse(summary["ok"])
+        result = summary["result"]
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["rollback"]["all_restored"])
+        self.assertTrue(result["rollback"]["attempted"])
+        self.assertEqual(self.files, previous)
+        self.assertFalse(result["rollback"]["items"]["debug_br.jsn"]["previous_existed"])
+        self.assertTrue(result["rollback"]["items"]["debug_br.jsn"]["restored"])
+        self.assertIsNone(self.tmp)
+        self.assertTrue(self.flag_exists)
+
+    def test_cli_deploy_chunk_interruption_retries_idempotently(self):
+        blob = bytes(range(256)) * 6
+        self.files["debug_br.wlm"] = b"older firmware"
+        self.fail_chunk_once = True
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "debug_br.wlm"
+            source.write_bytes(blob)
+            code, summary = self._run_cli([
+                "deploy", "--name", "debug_br.wlm", "--input", str(source)])
+        self.assertEqual(code, 0)
+        self.assertTrue(summary["ok"])
+        upload = summary["result"]["steps"][0]["detail"]
+        self.assertEqual(upload["attempts"], 2)
+        self.assertTrue(upload["retried"])
+        self.assertEqual(self.files["debug_br.wlm"], blob)
+        self.assertIsNone(self.tmp)
+        self.assertGreaterEqual(self.tmp_aborted, 1)
+        self.assertFalse(self.flag_exists)
+
+    def test_cli_deploy_recovers_after_transport_disconnect(self):
+        blob = bytes(range(256)) * 6
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "debug_br.wlm"
+            source.write_bytes(blob)
+            drop = DropOnceTransport(self.server)
+            opener = mock.patch.object(
+                cli, "_open_transport",
+                side_effect=[contextlib.nullcontext(drop),
+                             contextlib.nullcontext(self.server)])
+            code, summary = self._run_cli([
+                "deploy", "--name", "debug_br.wlm",
+                "--input", str(source), "--retries", "0"],
+                open_transport=opener)
+        self.assertEqual(code, 0)
+        self.assertTrue(summary["ok"])
+        self.assertTrue(drop.dropped)
+        self.assertEqual(summary["transport_reconnects"], 1)
+        self.assertGreaterEqual(self.session_changes, 1)
+        self.assertEqual(self.files["debug_br.wlm"], blob)
+        self.assertIsNone(self.tmp)
+        self.assertFalse(self.flag_exists)
 
 
 if __name__ == "__main__":

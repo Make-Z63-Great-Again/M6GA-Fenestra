@@ -22,7 +22,7 @@ class R3DNeTests(unittest.TestCase):
                  "--firmware", str(firmware), "--output", str(output)],
                 cwd=ROOT, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("PASS R3D NE 25/25", result.stdout)
+            self.assertIn("PASS R3D NE 26/26", result.stdout)
 
 
 if __name__ == "__main__":

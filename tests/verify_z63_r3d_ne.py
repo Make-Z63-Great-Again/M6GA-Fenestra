@@ -54,6 +54,7 @@ SLOTS = (
     (0x403526A8, 0x3868692B, "container load byte"),
     (0x408BC518, 0x7100301F, "DCF entry"),
     (0x40CEB32C, 0x54000220, "FourCC compare"),
+    (0x408BC4B0, 0x7100329F, "DCF filename type upper bound"),
 )
 
 
@@ -113,7 +114,7 @@ def main():
                     license="project-own source with no general OSS license declared "
                             "(README 版权与开源许可边界); only address/stock-word facts "
                             "are encoded here, no code is copied"),
-        slots=dict(count=len(SLOTS), total=25, entries=sites),
+        slots=dict(count=len(SLOTS), total=26, entries=sites),
         cave=dict(base=f"{CAVE_BASE:#x}", size=CAVE_SIZE, all_zero=True),
         nraw_combination=dict(
             tenc_fmt6_resume=f"{TENC_NRAW_CONT:#x}",
@@ -124,7 +125,7 @@ def main():
             crop_hook_word=f"{u32(data, NRAW_CROP_HOOK):#x}",
             overlap="none"),
         rollback=dict(
-            write_set="25 words plus the 0x400-byte W2 cave",
+            write_set="26 words plus the 0x400-byte W2 cave",
             stock_words_captured=True,
             cave_all_zero=True,
             revert="write every stock word back, then zero the cave; the file is byte-identical again",
@@ -134,7 +135,7 @@ def main():
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"PASS R3D NE {len(SLOTS)}/25 sites, cave zero, N-RAW hooks disjoint")
+    print(f"PASS R3D NE {len(SLOTS)}/26 sites, cave zero, N-RAW hooks disjoint")
 
 
 if __name__ == "__main__":

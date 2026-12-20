@@ -90,7 +90,7 @@ static int mock_event(void *ctx, void *handle, uint32_t event, uint32_t value) {
     return Z63_GATE_OK;
 }
 
-static int mock_save(void *ctx, int master_on, uint32_t enabled_mask) {
+static int mock_save(void *ctx, int master_on, uint64_t enabled_mask) {
     (void)ctx; (void)master_on; (void)enabled_mask;
     return Z63_GATE_OK;
 }
@@ -103,7 +103,7 @@ static const z63_extension_desc_t *find_desc(const char *id) {
     return 0;
 }
 
-static void test_catalog_and_hidden_gate(void) {
+static void test_catalog_and_default_off_gate(void) {
     const z63_extension_desc_t *prores = find_desc("prores_ctrl");
     const z63_extension_desc_t *log_type = find_desc("item51.log_type");
     const z63_extension_desc_t *r3d = find_desc("r3d_ne");
@@ -127,12 +127,14 @@ static void test_catalog_and_hidden_gate(void) {
     assert(r3d->kind == Z63_EXT_KIND_PROVIDER && r3d->category == Z63_CATEGORY_VIDEO);
     assert((r3d->flags & Z63_EXT_FLAG_UI_ROW) != 0u);
     assert((r3d->flags & Z63_EXT_FLAG_HIDDEN) == 0u);
+    assert((r3d->flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
     assert(strcmp(r3d->provider, "camera.video.r3d_ne") == 0);
 
     assert(color->id_code == Z63_FEATURE_VIDEO_COLOR_LUT);
     assert(color->kind == Z63_EXT_KIND_PROVIDER && color->category == Z63_CATEGORY_VIDEO);
     assert((color->flags & Z63_EXT_FLAG_UI_ROW) != 0u);
     assert((color->flags & Z63_EXT_FLAG_HIDDEN) == 0u);
+    assert((color->flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
     assert(strcmp(color->provider, "camera.video.color") == 0);
 
     MockHost mock;
@@ -168,8 +170,7 @@ static void test_catalog_and_hidden_gate(void) {
     assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_VIDEO_COLOR_LUT) == 0);
 
     for (size_t i = 0u; i < count; ++i) {
-        if (catalog[i].id_code == Z63_FEATURE_R3D_NE ||
-            catalog[i].id_code == Z63_FEATURE_VIDEO_COLOR_LUT) {
+        if (catalog[i].id_code == Z63_FEATURE_VIDEO_COLOR_LUT) {
             assert(gate.entries[i].registered == 1u);
             assert(gate.entries[i].armed == 0u && gate.entries[i].row_bound == 0u);
             assert(z63_extension_gate_set_feature(&gate, catalog[i].id_code, 1) ==
@@ -179,6 +180,15 @@ static void test_catalog_and_hidden_gate(void) {
                    Z63_GATE_OK);
         }
     }
+    assert((z63_feature_catalog(NULL)[Z63_FEATURE_SAFE_FORMAT - 1u].flags &
+            Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
+    assert(!z63_extension_gate_feature_allowed(&gate, "safe_format"));
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 1) == Z63_GATE_OK);
+    assert(z63_extension_gate_feature_allowed(&gate, "safe_format"));
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 0) == Z63_GATE_OK);
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_R3D_NE, 1) == Z63_GATE_OK);
+    assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_R3D_NE) == 1);
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_R3D_NE, 0) == Z63_GATE_OK);
     assert(gate.last_result == 0);
 
     int rollbacks = mock.rollback_calls;
@@ -203,13 +213,13 @@ static void test_catalog_and_hidden_gate(void) {
     assert(z63_extension_gate_feature_allowed(&gate, "item51.log_type") == 1);
     assert(z63_extension_gate_feature_allowed(&gate, "r3d_ne") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "video_color_lut") == 0);
-    puts("fixture: video catalog visibility and hidden gate rules");
+    puts("fixture: video catalog visibility and default-off gate rules");
 }
 
 static void test_visible_admit_matrix(void) {
     static const uint32_t parents[] = {
         PR_HQ, PR_STD, PR_STD + 1u, PR_STD + 2u, HV10,
-        0x3184u, 0x3185u, 0x30f7u, 0x30f8u, 0x30f9u,
+        R3D_NE_FILE, 0x3184u, 0x3185u, 0x30f7u, 0x30f8u, 0x30f9u,
         0x30fau, 0x31bbu, 0x31bcu, 0u, UINT32_MAX,
     };
     assert(video_grade(PR_HQ) == 0);
@@ -228,6 +238,8 @@ static void test_visible_admit_matrix(void) {
                 if (video_raw(parent))
                     visible = parent == NRAW_FILE ? (row == 0u || row == 1u)
                                                   : (row == 2u || row == 3u);
+                else if (parent == R3D_NE_FILE)
+                    visible = row == 0u;
                 else if (grade >= 0)
                     visible = row == 4u || row == 5u ||
                               (logs && (row == 9u || row == 10u));
@@ -238,7 +250,8 @@ static void test_visible_admit_matrix(void) {
                     visible = 0;
                 assert(video_visible(parent, row, logs) == visible);
                 assert(video_stock_fallback(parent, row) ==
-                       (row < 9u && grade < 0 && parent != HV10));
+                       (row < 9u && grade < 0 && parent != HV10 &&
+                        parent != R3D_NE_FILE));
                 for (int grades = 0; grades <= 1; ++grades) {
                     int admit = visible && (grades || grade <= 0);
                     for (int busy = 0; busy <= 1; ++busy)
@@ -264,11 +277,14 @@ static void test_visible_admit_matrix(void) {
                 for (int fault = 0; fault <= 1; ++fault) {
                     for (int grades = 0; grades <= 1; ++grades) {
                         for (int logs = 0; logs <= 1; ++logs) {
-                            int expected = master && ready && !fault &&
-                                ((page == VIDEO_FILE && grades) ||
-                                 (page == VIDEO_TONE && (grades || logs)));
-                            assert(video_custom_page(page, master, ready, fault,
-                                                     grades, logs) == expected);
+                            for (int r3d = 0; r3d <= 1; ++r3d) {
+                                int expected = master && ready && !fault &&
+                                    ((page == VIDEO_FILE && (grades || r3d)) ||
+                                     (page == VIDEO_TONE &&
+                                      (grades || logs || r3d)));
+                                assert(video_custom_page(page, master, ready, fault,
+                                                         grades, logs, r3d) == expected);
+                            }
                         }
                     }
                 }
@@ -314,17 +330,20 @@ static void test_video_page_build(void) {
     VideoList files;
     memset(&files, 0, sizeof(files));
     video_build(&files, &page, 100u, 0u, 3303u);
-    assert(files.desc.count == 13u);
+    assert(files.desc.count == 14u);
     for (unsigned i = 0u; i < 4u; ++i) assert(files.rows[i].word[6] == file_ids[i]);
     for (unsigned i = 0u; i < 3u; ++i) {
         unsigned j = 4u + i;
         assert(files.rows[j].word[6] == PR_STD + i);
-        assert((files.rows[j].word[4] & UINT32_C(0x2210)) == 0u);
+        assert((files.rows[j].word[4] & UINT32_C(0x221d)) == UINT32_C(0x0d));
         assert(files.events[j] == (uintptr_t)files.actions);
     }
     for (unsigned i = 4u; i < 10u; ++i)
         assert(files.rows[i + 3u].word[6] == file_ids[i]);
-    for (unsigned i = 0u; i < 13u; ++i)
+    assert(files.rows[13].word[6] == R3D_NE_FILE);
+    assert((files.rows[13].word[4] & UINT32_C(0x221d)) == UINT32_C(0x0d));
+    assert(files.events[13] == (uintptr_t)files.actions);
+    for (unsigned i = 0u; i < 14u; ++i)
         assert(files.rows[i].word[6] != 7u && files.rows[i].word[6] != 11837u);
 
     memset(&stock, 0, sizeof(stock));
@@ -355,17 +374,17 @@ static void test_video_page_build(void) {
     assert(tones.rows[11].word[6] == HV_SLOG);
     assert(tones.rows[12].word[6] == HV_LOG3);
     for (unsigned i = 9u; i < 13u; ++i) {
-        assert((tones.rows[i].word[4] & UINT32_C(0x2210)) == 0u);
+        assert((tones.rows[i].word[4] & UINT32_C(0x221d)) == 0u);
         assert(tones.events[i] == (uintptr_t)tones.log_events);
     }
     assert(tones.rows[9].word[0] == 3343u && tones.rows[10].word[0] == 3344u);
     assert(tones.rows[11].word[0] == 3343u && tones.rows[12].word[0] == 3344u);
     assert(tones.actions[5].callback == 102u && tones.actions[5].next == 0x714u);
-    puts("fixture: 0x116/0x117 copied rows keep codec interlock and no R3D row");
+    puts("fixture: 0x116/0x117 copied rows keep codec interlock and guarded R3D row");
 }
 
 int main(void) {
-    test_catalog_and_hidden_gate();
+    test_catalog_and_default_off_gate();
     test_visible_admit_matrix();
     test_video_page_build();
     return 0;

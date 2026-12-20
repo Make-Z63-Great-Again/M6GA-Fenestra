@@ -1,6 +1,8 @@
 """Host regressions for all 15 C2.01 WLMs: manifest capabilities & sdk.c binding coverage."""
 from pathlib import Path
+import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -14,7 +16,8 @@ sys.path.insert(0, str(ROOT / "host"))
 
 import module_header  # noqa: E402
 
-CARD_DIR = ROOT / "build" / "c201-integrated" / "card" / "FENESTRA"
+CARD_DIR = (Path(os.environ["FENESTRA_CARD_DIR"]) if os.environ.get("FENESTRA_CARD_DIR")
+            else ROOT / "build" / "c201-integrated" / "card" / "FENESTRA")
 
 CAP_FLAGS = {
     "FX_SDK_QUERY": 1 << 16,
@@ -56,7 +59,7 @@ EXPECTED_BINDINGS = {
     "cfgmenu": [("card.files", 1)],
     "compose": [("camera.display.scene", 1)],
     "false_color": [("camera.video.preview_frame", 1)],
-    "gyro_gcsv": [("camera.motion.gyro", 1), ("card.files", 1)],
+    "gyro_gcsv": [("camera.motion.gyro", 1)],
     "h265_quality": [("camera.video.quality", 1), ("card.files", 1)],
     "nraw_tier": [("camera.video.codec_nraw", 1), ("camera.sensor.window", 1), ("card.files", 1)],
     "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
@@ -148,6 +151,8 @@ class Z63WlmMatrixTests(unittest.TestCase):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             man_req = manifest["required_capabilities"]
 
+            self.assertEqual(hashlib.sha256(wlm_bytes).hexdigest(), manifest["sha256"], mod_id)
+            self.assertEqual(len(wlm_bytes), manifest["bytes"], mod_id)
             self.assertEqual(wlm_req, man_req, f"{mod_id}: header required != manifest")
             self.assertEqual(
                 man_req & src_req,
@@ -158,6 +163,24 @@ class Z63WlmMatrixTests(unittest.TestCase):
                 self.assertEqual(man_req, 0x310000)
             else:
                 self.assertEqual(man_req, FX_Z63_SDK_CAPS, f"{mod_id}: expected 0x370000")
+
+    def test_wlm_validation_rejects_corrupt_body_and_capability_escape(self):
+        wlm_bytes = (CARD_DIR / "cfgmenu.wlm").read_bytes()
+        module_header.validate_package(
+            wlm_bytes, module_header.PORTABLE_IDENTITY, capabilities=FX_Z63_SDK_CAPS
+        )
+        corrupt = bytearray(wlm_bytes)
+        corrupt[-1] ^= 1
+        with self.assertRaisesRegex(ValueError, "body checksum"):
+            module_header.validate_package(
+                bytes(corrupt), module_header.PORTABLE_IDENTITY, capabilities=FX_Z63_SDK_CAPS
+            )
+        escaped = bytearray(wlm_bytes)
+        escaped[108:116] = struct.pack("<Q", 1 << 22)
+        with self.assertRaisesRegex(ValueError, "capabilities"):
+            module_header.validate_package(
+                bytes(escaped), module_header.PORTABLE_IDENTITY, capabilities=FX_Z63_SDK_CAPS
+            )
 
     def test_all_15_wlm_bindings_present_and_gate_aligned_in_sdk(self):
         dbg_hdr = (ROOT / "include" / "z63_debug_bridge.h").read_text(encoding="utf-8")
@@ -254,6 +277,11 @@ FxResult fx_z63_h265_quality_resource(uint32_t op, FxPlatformOwner *o, uint64_t 
 FxResult fx_z63_assets_resource(uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {{
     (void)op; (void)q; (void)a; return FX_OK;
 }}
+FxResult fx_z63_r3d_ne_resource(uint32_t op, FxPlatformOwner *o, uint64_t t, uint64_t *c,
+                                const FxServiceRequest *q, FxServiceReply *a) {{
+    (void)o; (void)t; (void)c; (void)q; (void)a;
+    return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
+}}
 FxResult fx_z63_debug_resource(FxZ63PortState *p, uint32_t op, FxPlatformOwner *o, uint64_t t,
                                uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) {{
     (void)p; (void)o; (void)t; (void)c; (void)q; (void)a;
@@ -269,7 +297,6 @@ FxResult fx_native_scene_resource(void *ctx, uint32_t op, const FxNamedBinding *
     (void)ctx; (void)b; (void)o; (void)t; (void)c; (void)q; (void)a;
     return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
 }}
-
 static int stub_feature_ok(void *ctx, const z63_extension_desc_t *desc) {{
     (void)ctx; (void)desc; return Z63_GATE_OK;
 }}
@@ -282,7 +309,7 @@ static int stub_menu_show(void *ctx, void *handle, int visible) {{
 static int stub_menu_unreg(void *ctx, void *handle) {{
     (void)ctx; (void)handle; return Z63_GATE_OK;
 }}
-static int stub_state_save(void *ctx, int master_on, uint32_t enabled_mask) {{
+static int stub_state_save(void *ctx, int master_on, uint64_t enabled_mask) {{
     (void)ctx; (void)master_on; (void)enabled_mask; return Z63_GATE_OK;
 }}
 

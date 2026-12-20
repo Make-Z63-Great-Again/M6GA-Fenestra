@@ -25,6 +25,12 @@ typedef struct {
     FxZ63PcPin pins[FX_Z63_PC_RING_SLOTS];
     uint32_t used;
     uint32_t rejected;  /* Pins refused because the ledger was full. */
+    /* Monotonic DIAG counters; they saturate instead of wrapping. */
+    uint32_t admitted;  /* RAW member reserved at stock mark. */
+    uint32_t kept;      /* Strips retained past the stock TDEC free. */
+    uint32_t published; /* RAW descriptors published to the stock entry. */
+    uint32_t refused;   /* Strips the geometry or ledger check rejected. */
+    uint32_t last_refused; /* Why the last selected frame was refused. */
 } FxZ63PcRing;
 
 typedef enum {
@@ -38,6 +44,8 @@ static inline void fx_z63_pc_ring_init(FxZ63PcRing *ring) {
     uint32_t i;
     if (!ring) return;
     ring->used = ring->rejected = 0u;
+    ring->admitted = ring->kept = ring->published = ring->refused = 0u;
+    ring->last_refused = 0u;
     for (i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i) {
         ring->pins[i].strip = 0u;
         ring->pins[i].tag = 0u;

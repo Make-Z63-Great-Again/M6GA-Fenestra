@@ -1,7 +1,9 @@
-# Z6III C2.01 SDR HEIF camera bring-up (WIP)
+# Z6III C2.01 SDR HEIF camera bring-up
 
-This WIP turns on the SDR HEIF route for the owner's physical-camera test.
-No host test, QEMU test or physical-camera test was run by the worker.
+This document records the physical-camera acceptance path for the SDR-J and
+SDR HEIF route. Host fixture and QEMU cold-boot evidence exist for the current
+source. Physical-camera acceptance remains pending and must follow the
+checklist in `z63-item51-sdr-heif-realcam.md`.
 
 ## Hooks installed
 
@@ -14,8 +16,9 @@ No host test, QEMU test or physical-camera test was run by the worker.
   ordinary still mode, SDR tone (`0x07000593 == 0`), stock crop and
   `sdr_heif` state all pass, it maps only stock JPEG mode `0` (combo `0` or
   `3`) to HEIF mode `1` at `ctx+0x2FC`.
-- No tone write is added: `0x07000593` stays `0` (SDR), so the stock HEIF
-  format path is selected without switching to HLG.
+- The context-copy wrapper does not write tone. The SDR-J menu entry commits
+  `0x07000593 = 0` through `fx_z63_photo_tools_select_sdr` before opening the
+  SDR format page, so the stock HEIF path is selected without switching to HLG.
 - Downstream stock reads remain untouched and preimage-gated: descriptor
   `0x41040380/0x410403B4/0x410403BC`, admission and capacity reads,
   DCF plan `0x40E818F8/0x40E818FC/0x40E81900`, naming

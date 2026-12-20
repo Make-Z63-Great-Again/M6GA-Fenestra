@@ -6,9 +6,16 @@ from locate_profile import locate_sysc_dispatch
 from platform_profiles import BASE, read_stock_application
 
 TARGET = 'z63-c201'
+ZPLUGIN_NAME = 'z63-fenestra-c201-loader-candidate.zplugin'
 PROFILE = dict(
     bytes=88830365,
     sha256='0000000000000000000000000000000000000000000000000000000000000000',
+    zplugin=dict(
+        vendor='Nikon', model='Z6III', firmware=(2 << 16) | 1,
+        region='nor-eg', region_id=1, base=0x160000, unit_bytes=0x20000,
+        name='z63-fenestra-c201.zplugin',
+        loader_name=ZPLUGIN_NAME,
+    ),
     functions={
         'rtos.task.delay': 0x4018ddc8,
         'rtos.task.create': 0x4018afb8,

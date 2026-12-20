@@ -551,6 +551,17 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
 #if defined(FX_BOOT_Z63) && !defined(FX_BOOT_NON_BLOCKING_BOOT)
         close_start_window();
 #endif
+#ifdef FX_BOOT_Z63
+        /* The card worker can finish attach before or after APP_READY.  Latch
+         * the event in the control page so the Port performs deferred card
+         * setup exactly once even when the event preceded route installation. */
+        if (event == FX_BOOT_APP_READY && fx_card_boot_control_ready()) {
+            const uintptr_t alias = fx_card_boot_active_alias();
+            if (alias && fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias) == FX_OK)
+                atomic_fetch_or_explicit(CTRL_W(alias, 4u), FX_BOOT_GATE_APP_READY,
+                                         memory_order_release);
+        }
+#endif
     }
     return fx_card_boot_original(message, synchronous);
 }

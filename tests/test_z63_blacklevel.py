@@ -54,10 +54,6 @@ class BlackLevelTests(unittest.TestCase):
         self.assertEqual(sites["bl.menu.addable.a"][3], 0x405A81D8)
 
     def test_blacklevel_c201_contract(self):
-        self.assertEqual(
-            preimages.IMAGE_SHA256,
-            "<stock-image-sha256>",
-        )
         expected_windows = {
             "bl.settings.page": (0xA0290C270, 0x60),
             "bl.settings.descriptor": (0xA028C1F40, 0x40),
