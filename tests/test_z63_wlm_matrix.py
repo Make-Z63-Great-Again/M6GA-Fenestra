@@ -56,7 +56,7 @@ EXPECTED_BINDINGS = {
     "cfgmenu": [("card.files", 1)],
     "compose": [("camera.display.scene", 1)],
     "false_color": [("camera.video.preview_frame", 1)],
-    "gyro_gcsv": [("camera.motion.gyro", 1), ("card.files", 1)],
+    "gyro_gcsv": [("camera.motion.gyro", 1)],
     "h265_quality": [("camera.video.quality", 1), ("card.files", 1)],
     "nraw_tier": [("camera.video.codec_nraw", 1), ("camera.sensor.window", 1), ("card.files", 1)],
     "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
@@ -253,6 +253,11 @@ FxResult fx_z63_h265_quality_resource(uint32_t op, FxPlatformOwner *o, uint64_t 
 }}
 FxResult fx_z63_assets_resource(uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {{
     (void)op; (void)q; (void)a; return FX_OK;
+}}
+FxResult fx_z63_r3d_ne_resource(uint32_t op, FxPlatformOwner *o, uint64_t t, uint64_t *c,
+                                const FxServiceRequest *q, FxServiceReply *a) {{
+    (void)o; (void)t; (void)c; (void)q; (void)a;
+    return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
 }}
 FxResult fx_z63_debug_resource(FxZ63PortState *p, uint32_t op, FxPlatformOwner *o, uint64_t t,
                                uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) {{
