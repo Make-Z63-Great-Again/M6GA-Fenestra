@@ -32,7 +32,6 @@ extern void fx_z63_dehaze_diag(int *preimage, int *provider, int *error,
                                uint32_t *strength, const char **route)
     __attribute__((weak));
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
-extern uint32_t fx_z63_pixel_card_rename(const char *, const char *) __attribute__((weak));
 extern uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *) __attribute__((weak));
 extern uint32_t fx_z63_card_mkdir(const char *) __attribute__((weak));
 extern uint32_t fx_z63_directory_open(const char *, int32_t *) __attribute__((weak));
@@ -1191,7 +1190,6 @@ static int native_abort_write(void *ctx, const char *rel) {
 
 static int native_rename_path(void *ctx, const char *from, const char *to) {
     (void)ctx;
-    if (!fx_z63_pixel_card_rename) return -1;
     char src[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     char dst[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(from, src, sizeof(src)) ||
@@ -1700,7 +1698,6 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
     if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return FX_Z63_DEBUG_NOT_READY;
-    if (!fx_z63_pixel_card_rename) return FX_Z63_DEBUG_NOT_READY;
     char text[4096];
     const uint32_t len = diag_build(state, text, sizeof(text));
     if (len == 0u || len + 1u >= sizeof(text)) return FX_Z63_DEBUG_NOT_READY;
