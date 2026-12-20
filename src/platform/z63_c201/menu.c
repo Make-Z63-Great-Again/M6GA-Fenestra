@@ -831,6 +831,7 @@ FEATURE_TOGGLE(toggle_gyro_gcsv, Z63_FEATURE_GYRO_GCSV)
 FEATURE_TOGGLE(toggle_h265_quality, Z63_FEATURE_H265_QUALITY)
 FEATURE_TOGGLE(toggle_ai_model_switch, Z63_FEATURE_AI_MODEL_SWITCH)
 FEATURE_TOGGLE(toggle_nraw_tier, Z63_FEATURE_NRAW_TIER)
+FEATURE_TOGGLE(toggle_nraw_opengate, Z63_FEATURE_NRAW_OPENGATE)
 FEATURE_TOGGLE(toggle_paired_hdr, Z63_FEATURE_PAIRED_HDR)
 FEATURE_TOGGLE(toggle_photo_presets, Z63_FEATURE_PHOTO_PRESETS)
 FEATURE_TOGGLE(toggle_prores_ctrl, Z63_FEATURE_PRO_RES_CTRL)
@@ -880,6 +881,7 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     case Z63_FEATURE_H265_QUALITY: return (uintptr_t)toggle_h265_quality;
     case Z63_FEATURE_AI_MODEL_SWITCH: return (uintptr_t)toggle_ai_model_switch;
     case Z63_FEATURE_NRAW_TIER: return (uintptr_t)toggle_nraw_tier;
+    case Z63_FEATURE_NRAW_OPENGATE: return (uintptr_t)toggle_nraw_opengate;
     case Z63_FEATURE_PAIRED_HDR: return (uintptr_t)toggle_paired_hdr;
     case Z63_FEATURE_PHOTO_PRESETS: return (uintptr_t)toggle_photo_presets;
     case Z63_FEATURE_PRO_RES_CTRL: return (uintptr_t)toggle_prores_ctrl;
@@ -2241,6 +2243,7 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_PHOTO_ENHANCE]   = {u"照片增强", u"相片增強"},
         [Z63_FEATURE_SAFE_FORMAT]     = {u"格卡保护", u"格卡保護"},
         [Z63_FEATURE_DEHAZE]          = {u"去雾", u"去霧"},
+        [Z63_FEATURE_NRAW_OPENGATE]   = {u"N-RAW Open Gate", u"N-RAW Open Gate"},
     };
     if (id_code >= 1u && id_code < FEATURE_HELP_TEXT_COUNT && labels[id_code][li][0])
         return labels[id_code][li];

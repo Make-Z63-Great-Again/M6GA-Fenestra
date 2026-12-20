@@ -12,8 +12,6 @@
 
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_stop_drained(FxZ63PortState *, uint32_t) __attribute__((weak));
-extern int fx_z63_item51_opengate(const FxZ63PortState *, uint32_t, uint32_t *,
-                                  uint32_t *) __attribute__((weak));
 
 #ifdef FX_Z63_RECORD_HOST
 extern uintptr_t fx_z63_record_host_slot_word, fx_z63_record_host_base_word;
@@ -524,40 +522,6 @@ uint64_t fx_z63_record_resv(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
         rec_ld32((uintptr_t)REC_SLOT_WORD) == REC_STOCK_SLOT) {
         s->cfg_lo = rec_cfg_lo((uintptr_t)a0);
         s->cfg_hi = rec_cfg_hi((uintptr_t)a0);
-    }
-    FxZ63PortState *port = fx_z63_port_state();
-    uint32_t open_kind = 0u, open_rate = 0u;
-    if (atomic_load_explicit(&s->phase, memory_order_acquire) == FX_Z63_RECORD_IDLE &&
-        a1 == REC_STOCK_COUNT && rec_ld32((uintptr_t)REC_FLAG) == 0u &&
-        rec_ld32((uintptr_t)REC_MODE) == 2u &&
-        rec_ld32((uintptr_t)REC_SLOT_WORD) == REC_STOCK_SLOT &&
-        port && fx_z63_item51_opengate &&
-        fx_z63_item51_opengate(port, rec_ld32((uintptr_t)REC_FILE_TYPE),
-                               &open_kind, &open_rate) &&
-        rec_ld32((uintptr_t)REC_SIZE) == open_kind &&
-        rec_ld32((uintptr_t)REC_RATE) == open_rate) {
-        rec_st32((uintptr_t)REC_SLOT_WORD, REC_OPEN_SLOT);
-        uint64_t result = rec_call8(a0, REC_OPEN_COUNT, a2, a3, a4, a5, a6, a7);
-        rec_st32((uintptr_t)REC_SLOT_WORD, REC_STOCK_SLOT);
-        if ((result & UINT64_C(1)) != 0u) {
-            uint32_t handle = rec_ld32((uintptr_t)REC_HANDLE);
-            if (rec_ld32((uintptr_t)REC_FLAG) == 1u &&
-                rec_node_ok(handle, REC_OPEN_SLOT, REC_OPEN_COUNT)) {
-                atomic_store_explicit(&s->handle, handle, memory_order_release);
-                atomic_store_explicit(&s->token, handle, memory_order_release);
-                atomic_store_explicit(&s->requested, 0u, memory_order_release);
-                s->kind = FX_Z63_RECORD_KIND_NRAW;
-                atomic_store_explicit(&s->phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
-                atomic_store_explicit(&s->result, (uint32_t)FX_OK, memory_order_release);
-                return result;
-            }
-            if (rec_ld32((uintptr_t)REC_FLAG) == 1u)
-                (void)fx_z63_record_stock_release();
-        }
-        atomic_store_explicit(&s->phase, FX_Z63_RECORD_IDLE, memory_order_release);
-        s->kind = FX_Z63_RECORD_KIND_NONE;
-        atomic_store_explicit(&s->result, (uint32_t)FX_IO, memory_order_release);
-        return fx_z63_record_stock_reserve(a0, REC_STOCK_COUNT, a2, a3, a4, a5, a6, a7);
     }
     if (atomic_load_explicit(&s->phase, memory_order_acquire) == FX_Z63_RECORD_ARMED &&
         a1 == REC_STOCK_COUNT && rec_choice_ok()) {

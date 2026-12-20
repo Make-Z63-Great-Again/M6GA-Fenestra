@@ -319,7 +319,9 @@ int main(void) {
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
     host_port.fenestra_allowed_fn = allow_opengate;
     atomic_store_explicit(&host_port.fenestra_gate_enforced, 1u, memory_order_release);
-    assert(!fx_z63_item51_select_opengate(&host_port, 6u, 6u));
+    assert(fx_z63_item51_select_opengate(&host_port, 6u, 6u));
+    /* N-RAW open gate keeps the stock five-slot reservation (the four-slot
+     * swap belongs to H.265 3:2 only). */
     wr32(fx_z63_record_host_file_type, 6u);
     wr32(fx_z63_record_host_size, 6u);
     wr32(fx_z63_record_host_rate, 6u);

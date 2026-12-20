@@ -658,38 +658,52 @@ static void test_opengate_state(void) {
     fx_z63_item51_init(&p->item51);
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
 
-    assert(!fx_z63_item51_opengate_available(p, 6u));
+    assert(fx_z63_item51_opengate_available(p, 6u));
     atomic_store_explicit(&p->fenestra_gate_enforced, 1u, memory_order_release);
     assert(!fx_z63_item51_opengate_available(p, 6u));
     p->fenestra_allowed_fn = allow_opengate;
-    assert(!fx_z63_item51_opengate_available(p, 6u));
-    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3192u));
+    assert(fx_z63_item51_opengate_available(p, 6u));
+    assert(!fx_z63_item51_opengate_available(p, 2u));
+    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3190u)); /* 6K 59.94p off */
+    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3191u)); /* 6K 50p off */
+    assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x3192u));  /* 6K 30p */
+    assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x3194u));  /* 6K 24p */
+    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3196u)); /* 4K 50p off */
+    assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x3199u));  /* 4K 30p */
+    assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x319bu));  /* 4K 24p */
     assert(!fx_z63_item51_select_nraw(p, FX_Z63_NRAW_HIGH));
-    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3190u));
-    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3191u));
     assert(!fx_z63_item51_opengate_row_allowed(p, 2u, 0x3192u));
-    assert(!fx_z63_item51_choose_opengate_row(p, 6u, 0x3192u));
-    assert(!fx_z63_item51_select_opengate(p, 6u, 6u));
-    assert(fx_z63_item51_qualify_opengate_50p(p, 1));
-    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3191u));
-    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3198u));
     uint32_t kind = 0u, rate = 0u;
     assert(!fx_z63_item51_opengate(p, 6u, &kind, &rate));
+    assert(fx_z63_item51_choose_opengate_row(p, 6u, 0x3192u));
+    assert(fx_z63_item51_opengate(p, 6u, &kind, &rate));
+    assert(kind == FX_Z63_NRAW_OPENGATE_6K && rate == FX_Z63_NRAW_RATE_30);
     assert(fx_z63_item51_opengate_row_id(6u, 6u) == 0x3192u);
     assert(fx_z63_item51_opengate_imenu_slot(6u, 6u) == 0u);
     assert(fx_z63_item51_opengate_imenu_slot(6u, 7u) == 1u);
-    assert(!fx_z63_item51_choose_opengate_row(p, 6u, 0x3193u));
-    assert(!fx_z63_item51_choose_opengate_row(p, 6u, 0x3198u));
-    assert(fx_z63_item51_qualify_opengate_50p(p, 0));
+    assert(fx_z63_item51_choose_opengate_row(p, 6u, 0x3193u));
+    assert(fx_z63_item51_opengate(p, 6u, &kind, &rate));
+    assert(kind == FX_Z63_NRAW_OPENGATE_6K && rate == FX_Z63_NRAW_RATE_25);
+    /* Rows whose rate is not offered clear the choice. */
+    assert(fx_z63_item51_choose_opengate_row(p, 6u, 0x3198u));
     assert(!fx_z63_item51_opengate(p, 6u, &kind, &rate));
+    assert(fx_z63_item51_choose_opengate_row(p, 6u, 0x3199u));
+    assert(fx_z63_item51_opengate(p, 6u, &kind, &rate));
+    assert(kind == FX_Z63_NRAW_OPENGATE_4K && rate == FX_Z63_NRAW_RATE_30);
     assert(fx_z63_item51_qualify_opengate_50p(p, 1));
-    assert(!fx_z63_item51_select_opengate(p, 4u, 5u));
-    assert(!fx_z63_item51_opengate(p, 6u, &kind, &rate));
+    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3191u));
+    assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3198u));
+    assert(fx_z63_item51_select_opengate(p, 6u, 6u));
+    assert(fx_z63_item51_select_opengate(p, 4u, 5u) == 0);
+    assert(fx_z63_item51_select_opengate(p, 5u, 6u) == 0);
+    assert(fx_z63_item51_qualify_opengate_50p(p, 0));
+    assert(fx_z63_item51_opengate(p, 6u, &kind, &rate));
+    assert(fx_z63_item51_qualify_opengate_50p(p, 1));
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_OFF, memory_order_release);
     assert(!fx_z63_item51_opengate(p, 6u, &kind, &rate));
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
     assert(fx_z63_item51_qualify_opengate_50p(p, 0));
-    assert(!fx_z63_item51_select_opengate(p, 6u, 6u));
+    assert(fx_z63_item51_select_opengate(p, 6u, 6u));
 
     uint16_t icons_high[FX_Z63_IMENU_STOCK], icons_normal[FX_Z63_IMENU_STOCK];
     uint32_t conditions[FX_Z63_IMENU_STOCK], labels[FX_Z63_IMENU_STOCK];
