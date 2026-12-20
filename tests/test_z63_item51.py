@@ -145,6 +145,7 @@ class Item51Tests(unittest.TestCase):
                 "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
                 "src/platform/z63_c201/item51.c",
                 "src/platform/z63_c201/opengate.c",
+                "src/platform/z63_c201/opengate_af.c",
                 "tests/z63_opengate_fixture.c",
                 "-o", str(binary),
             ]

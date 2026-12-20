@@ -34,6 +34,7 @@ __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *wo
 #include "fenestra_native_rtos.h"
 #include "fenestra_native_ui_dispatch.h"
 #include "fenestra_platform_native.h"
+#include "fenestra_resident.h"
 #include "boot_timing.h"
 
 __attribute__((weak)) void fx_z63_photo_enhance_init(FxZ63PhotoEnhance *photo) { (void)photo; }
@@ -48,6 +49,7 @@ extern FxResult fx_card_port_close_start_window(void);
 extern uint64_t fx_z63_bootstrap_dispatch(void *, uint32_t);
 extern uintptr_t fx_card_port_state_get(void);
 extern uintptr_t fx_card_port_state_publish(uintptr_t);
+extern int fx_card_port_app_ready(void) __attribute__((weak));
 
 /* C2.01 Sysc events. The generated card profile exposes the boot-stage
  * values, while these media values are stable in the stock event table. */
@@ -147,7 +149,7 @@ static uint32_t marker(const char *path) {
 }
 
 /* Worker only. No card diagnostics from the shutdown path. */
-static void trace_attach(FxZ63PortState *s) {
+void fx_z63_trace_attach(FxZ63PortState *s) {
     if (!marker("A:\\FENESTRA\\TRACE.ON")) return;
     _Alignas(512) char buf[1024];
     unsigned n = 0;
@@ -268,43 +270,23 @@ FxResult fx_z63_select_routes(uint64_t *selected, uint32_t *watch_only) {
         fx_modules_destroy(inventory);
         return result == FX_INTERRUPTED || result == FX_CLOSE ? result : FX_OK;
     }
+    uint64_t modules = 0u;
     for (uint32_t i = 0; i < inventory->count; ++i) {
         const FxDiscoveredModule *entry = &inventory->entries[i];
-        if (entry->enabled && entry->entry_abi == FX_MODULE_ENTRY_SERVICES)
+        if (!entry->enabled) continue;
+        if (entry->entry_abi == FX_MODULE_ENTRY_SERVICES) {
             *selected |= fx_z63_module_bit(entry->id);
+            modules = UINT64_C(1) << 63;
+        } else if (entry->entry_abi == FX_MODULE_ENTRY_NATIVE) {
+            modules = UINT64_C(1) << 63;
+        }
     }
     state->installed_wlm = *selected;
+    /* Mandatory NVM/NOR guards install whenever any module can start. */
+    *selected |= modules;
     return FX_OK;
 }
 #endif
-
-/* Runs once on the loader worker, after the stock UI is stable. */
-static void publish_ui(FxZ63PortState *state) {
-    const uint64_t app_began = fx_card_boot_clock_ms(0);
-    fx_z63_gyro_mark_app_ready(state);
-    fx_z63_timing_begin();
-    atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
-    (void)fx_z63_fenestra_gate_r3d_retry(state);
-    if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV)) {
-        fx_z63_gyro_set_enabled(state, 1);
-        if (fx_z63_gyro_route_set(state, 1) < 0) {
-            fx_z63_gyro_set_enabled(state, 0);
-            (void)fx_z63_fenestra_gate_set_feature(state, Z63_FEATURE_GYRO_GCSV, 0);
-        }
-    }
-    fx_z63_timing_end(FX_T_APP_GATE);
-    if (fx_card_port_boot_aborted()) return;
-    if (fx_z63_photo_enhance_menu_allowed(state))
-        fx_z63_photo_enhance_arm(state);
-    fx_z63_timing_begin();
-    if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
-        fx_z63_menu_install(state);
-#ifdef FX_Z63_EMBEDDED
-    if (state->started_wlm && !fx_card_port_boot_aborted()) fx_z63_fn3_boot(state);
-#endif
-    fx_z63_timing_end(FX_T_MENU_INSTALL);
-    fx_z63_timing_set(FX_T_APP_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - app_began));
-}
 
 FxResult fx_z63_card_port_attach(void) {
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
@@ -325,78 +307,17 @@ FxResult fx_z63_card_port_attach(void) {
             fx_z63_power_stop(state);
             return FX_INTERRUPTED;
         }
-        trace_attach(state);
+        fx_z63_trace_attach(state);
         return fx_card_port_boot_aborted() ? FX_INTERRUPTED : FX_OK;
     }
     /* Probe before the gate tries to arm the installed debug bridge. */
     if (state->installed_wlm & z63_wlm_bit(Z63_FEATURE_DEBUG_BRIDGE))
         fx_z63_ptp_probe(state);
-    /* Boot Fenestra gate (first boot defaults ON -> auto-enables MiSans ZH_CN.HIF
-     * as fid 2; saved OFF keeps stock font). */
-    (void)fx_z63_fenestra_gate_boot(state);
-    fx_z63_timing_end(FX_T_GATE_BOOT);
-    fx_z63_timing_begin();
-    if (!state->no_hif) (void)fx_z63_assets_font_boot(state);
-    const struct z63_font_ops *font = state->fenestra_adapter.font;
-    if (font && z63_font_is_active(font) == 1) {
-        atomic_store(&state->hif_sizes, *font->sizes_slot);
-        atomic_store(&state->hif_ptrs, *font->ptrs_slot);
-        if (fx_card_port_boot_aborted()) fx_z63_power_detach(state);
-    }
-#endif
-    fx_z63_timing_end(FX_T_FONT_BOOT);
-    fx_z63_timing_begin();
-    /* The Loader already runs on a card worker. Keep Setup available if the
-     * startup journal is corrupt or unreadable. */
-#ifdef FX_Z63_EMBEDDED
-    /* Discovery precedes gate initialization. Apply catalog defaults and the saved allowlist
-     * before launching workers. Disabled packages keep their enable switch,
-     * but no worker. Never treat an unreadable policy as a first boot. */
-    FxModuleInventory *inv = &state->boot_inventory;
-    uint32_t keep = 0;
-    if (atomic_load(&state->fenestra_booted) && atomic_load(&state->fenestra_config_loaded) != 2u) {
-        for (uint32_t i = 0; i < inv->count; ++i) {
-            const FxDiscoveredModule *e = &inv->entries[i];
-            if (!e->enabled || e->entry_abi != FX_MODULE_ENTRY_SERVICES) continue;
-            uint64_t bit = fx_z63_module_bit(e->id);
-            if (!bit) continue;
-            if (!fx_z63_fenestra_gate_feature_enabled(state, 1u + (uint32_t)__builtin_ctzll(bit))) {
-                state->disabled_wlm |= bit;
-                continue;
-            }
-            inv->entries[keep++] = *e;
-        }
-    }
-    inv->count = keep;
-    void *reserve = keep ? fx_z63_menu_reserve() : 0;
-    if (keep && !reserve) {
-        state->launch_error = FX_BUDGET;
-        state->skipped_wlm = state->installed_wlm & ~state->disabled_wlm;
-    }
-    if (reserve) {
-        fx_z63_startup_activate(state);
-        fx_card_boot_release(0, reserve);
-    }
-    fx_modules_destroy(&state->boot_inventory);
 #else
-    if (fx_z63_startup_inspect(state) == FX_OK)
-        fx_z63_startup_activate(state);
+    /* Probe before the gate arms features: arming the debug bridge opens the
+     * PTP endpoint only when the preimage check has passed. */
+    fx_z63_ptp_probe(state);
 #endif
-    fx_z63_timing_end(FX_T_JOURNAL);
-#ifdef FX_Z63_EMBEDDED
-    if (!fx_card_port_boot_aborted() && fx_card_port_card_mounted()) publish_ui(state);
-    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) {
-        fx_z63_power_stop(state);
-        return FX_INTERRUPTED;
-    }
-    trace_attach(state);
-#else
-    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
-    if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
-    publish_ui(state);
-    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) return FX_INTERRUPTED;
-#endif
-    fx_z63_timing_begin();
     /* Read-only: record whether the native R3D NE sites are stock or foreign. */
     atomic_store_explicit(&state->r3d_state, (uint32_t)fx_z63_r3d_ne_state(),
                           memory_order_release);
@@ -414,6 +335,12 @@ FxResult fx_z63_card_port_attach(void) {
     }
 #endif
     fx_z63_timing_end(FX_T_SETTINGS);
+    state->deferred_boot = 1u;
+    /* Create the persistent worker after mount; it does no card I/O or
+     * maintenance until APP_READY releases the deferred startup. */
+    if (fx_card_port_app_ready && fx_card_port_app_ready() && !fx_card_port_boot_aborted()) {
+        (void)fx_z63_startup_after_app_ready(state);
+    }
     fx_z63_timing_set(FX_T_ATTACH_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - attach_began));
     return FX_OK;
 }
@@ -461,6 +388,10 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint64_t result = fx_z63_bootstrap_dispatch(message, synchronous);
     if (removed_before_mount)
         fx_z63_port_media_reinsert(fx_z63_port_state());
+    if (event == FX_BOOT_APP_READY && !fx_card_port_boot_aborted()) {
+        FxZ63PortState *state = fx_z63_port_state();
+        if (state) (void)fx_z63_startup_after_app_ready(state);
+    }
     return result;
 #endif
 }
@@ -472,12 +403,37 @@ const FxNativeLinuxProfile fx_native_linux_profile = {0};
 const FxNativeRtosProfile fx_native_rtos_profile = {0};
 const FxNativeUiDispatchProfile fx_native_ui_dispatch_profile = {0};
 
-FxHookRegistry *fx_native_hooks(void) { return 0; }
+extern const FxNorCpuNativeProfile fx_z63_nor_cpu_profile __attribute__((weak));
+static FxHookRegistry fx_z63_hooks;
+FxHookRegistry *fx_native_hooks(void) {
+    if (!fx_z63_hooks.nor_cpu.profile)
+        fx_z63_hooks.nor_cpu.profile = &fx_z63_nor_cpu_profile;
+    return &fx_z63_hooks;
+}
 FxNativeApps *fx_native_apps_domain(void) { return 0; }
 FxNativeMappingRegistry *fx_native_mappings(void) { return 0; }
 FxModuleBus *fx_native_module_bus(void) { return 0; }
 FxNativeUiDispatch *fx_native_ui_dispatch_domain(void) { return 0; }
-uint32_t fx_native_module_loaded(const char *id) { (void)id; return 0u; }
+static int z63_module_id_equal(const char *a,const char *b) {
+    if(!a||!b)return 0;
+    for(uint32_t i=0u;i<FX_MODULE_ID_BYTES;++i) {
+        if(a[i]!=b[i])return 0;
+        if(!a[i])return 1;
+    }
+    return 1;
+}
+uint32_t fx_native_module_loaded(const char *id) {
+    FxZ63PortState *state=fx_z63_port_state();
+    if(!state||!id)return 0u;
+    uint32_t count=atomic_load_explicit(&state->resident_count,memory_order_acquire);
+    for(uint32_t i=0u;i<count;++i) {
+        FxResident *resident=state->residents?state->residents[i]:0;
+        if(resident && fx_resident_phase(resident)==FX_RESIDENT_RUNNING &&
+           z63_module_id_equal(fx_resident_identity(resident),id))
+            return 1u;
+    }
+    return 0u;
+}
 FxResult fx_native_apps_flush_native(void) { return FX_CAPABILITY; }
 FxResult fx_native_ui_flush_owner(FxPlatformOwner *owner) { (void)owner; return FX_CAPABILITY; }
 void fx_native_module_fault(FxPlatformOwner *owner, FxResult error) {

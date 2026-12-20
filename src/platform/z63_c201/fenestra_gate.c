@@ -1,4 +1,4 @@
-#include "fenestra_gate.h"
+﻿#include "fenestra_gate.h"
 #include "item51.h"
 #include "r3d_ne.h"
 #include "photo_tools.h"
@@ -63,10 +63,9 @@ typedef struct {
 } GateCfgRecordV1;
 _Static_assert(sizeof(GateCfgRecordV1) == 16u, "gate cfg v1 record layout");
 
-static uint32_t gate_crc32(const void *data, size_t bytes)
+static uint32_t gate_crc32_update(uint32_t crc, const void *data, size_t bytes)
 {
     const uint8_t *p = (const uint8_t *)data;
-    uint32_t crc = UINT32_C(0xffffffff);
     for (size_t i = 0u; i < bytes; ++i) {
         crc ^= p[i];
         for (uint32_t bit = 0u; bit < 8u; ++bit) {
@@ -74,7 +73,12 @@ static uint32_t gate_crc32(const void *data, size_t bytes)
             crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & mask);
         }
     }
-    return ~crc;
+    return crc;
+}
+
+static uint32_t gate_crc32(const void *data, size_t bytes)
+{
+    return ~gate_crc32_update(UINT32_C(0xffffffff), data, bytes);
 }
 
 static FxZ63SaveDiag s_gate_save_diag;
@@ -537,6 +541,96 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
     return Z63_GATE_OK;
 }
 
+typedef struct {
+    char magic[4];
+    uint32_t version;
+    uint32_t count;
+    uint32_t bytes;
+    uint32_t crc32;
+} ModulesCfgHeader;
+_Static_assert(sizeof(ModulesCfgHeader) == FX_Z63_MODULES_CFG_HEADER_BYTES, "modules cfg header layout");
+
+static int load_modules_cfg(int *out_master_on, uint64_t *out_enabled_mask)
+{
+    int32_t mfd = fx_card_boot_open(0, MODULES_CFG_PATH, FX_TEXT_READ);
+    if (mfd < 0) return 0;
+    uint8_t raw[FX_Z63_MODULES_CFG_HEADER_BYTES];
+    char body[FX_Z63_CFG_MAX_BYTES - FX_Z63_MODULES_CFG_HEADER_BYTES + 1u];
+    ModulesCfgHeader h;
+    memset(&h, 0, sizeof(h));
+    uint32_t got_header = 0u, rc = 0u;
+    while (got_header < sizeof(raw)) {
+        uint32_t chunk = 0u;
+        rc = fx_card_boot_read_native(0, mfd, raw + got_header,
+                                      (uint32_t)sizeof(raw) - got_header, &chunk);
+        if (rc != 0u || chunk == 0u || chunk > sizeof(raw) - got_header) break;
+        got_header += chunk;
+    }
+    int header_ok = rc == 0u && got_header == sizeof(raw);
+    if (header_ok) {
+        memcpy(&h, raw, sizeof(h));
+        header_ok = memcmp(h.magic, FX_Z63_MODULES_CFG_MAGIC, 4u) == 0 &&
+                    h.version == FX_Z63_MODULES_CFG_VERSION &&
+                    h.count >= 1u && h.count <= 64u &&
+                    h.bytes >= 1u &&
+                    h.bytes <= FX_Z63_CFG_MAX_BYTES - FX_Z63_MODULES_CFG_HEADER_BYTES;
+    }
+    if (!header_ok) {
+        (void)fx_card_boot_close(0, mfd);
+        return 0;
+    }
+    uint32_t got_body = 0u;
+    while (got_body < h.bytes) {
+        uint32_t chunk = 0u;
+        rc = fx_card_boot_read_native(0, mfd, body + got_body, h.bytes - got_body, &chunk);
+        if (rc != 0u || chunk == 0u || chunk > h.bytes - got_body) break;
+        got_body += chunk;
+    }
+    uint8_t extra = 0u;
+    uint32_t extra_got = 0u, extra_rc = 0u;
+    if (rc == 0u && got_body == h.bytes)
+        extra_rc = fx_card_boot_read_native(0, mfd, &extra, 1u, &extra_got);
+    uint32_t closed = fx_card_boot_close(0, mfd);
+    if (rc != 0u || got_body != h.bytes || extra_rc != 0u || extra_got != 0u || closed != 0u)
+        return 0;
+    uint32_t crc = gate_crc32_update(UINT32_C(0xffffffff), raw, 16u);
+    crc = ~gate_crc32_update(crc, body, h.bytes);
+    if (crc != h.crc32) return 0;
+
+    body[h.bytes] = 0;
+    int master = 0;
+    uint64_t mask = 0u;
+    uint32_t lines = 0u;
+    size_t catalog_count = 0u;
+    const z63_extension_desc_t *catalog = z63_feature_catalog(&catalog_count);
+    char *line = body;
+    while (*line) {
+        char *end = strchr(line, '\n');
+        if (!end || end == line) return 0;
+        *end = 0;
+        char *eq = strchr(line, '=');
+        if (!eq || eq == line || (eq[1] != '0' && eq[1] != '1') || eq[2] != 0)
+            return 0;
+        *eq = 0;
+        ++lines;
+        int on = eq[1] == '1';
+        if (!strcmp(line, "master")) {
+            master = on;
+        } else {
+            for (size_t i = 0u; i < catalog_count && i < 64u; ++i)
+                if (!strcmp(line, catalog[i].id)) {
+                    if (on) mask |= UINT64_C(1) << i;
+                    break;
+                }
+        }
+        line = end + 1;
+    }
+    if (lines != h.count) return 0;
+    *out_master_on = master;
+    *out_enabled_mask = mask;
+    return 1;
+}
+
 static int host_state_load(void *ctx, int *out_master_on,
                            uint64_t *out_enabled_mask)
 {
@@ -550,39 +644,14 @@ static int host_state_load(void *ctx, int *out_master_on,
             atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
         return Z63_GATE_ERR_STATE;
     }
-    /* A persisted GATE.CFG is authoritative. MODULES.CFG is only a package-era fallback. */
+    /* V4 module switches are keyed by manifest id. Read this catalog before
+     * when no persisted GATE.CFG exists. */
     int32_t gate_probe = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
     if (gate_probe >= 0) (void)fx_card_boot_close(0, gate_probe);
-    int32_t mfd = gate_probe < 0 ? fx_card_boot_open(0, MODULES_CFG_PATH, FX_TEXT_READ) : -1;
-    if (mfd >= 0) {
-        char text[2049]; uint32_t total = 0u;
-        while (total + 1u < sizeof(text)) {
-            uint32_t chunk = 0u;
-            uint32_t rc = fx_card_boot_read_native(0, mfd, text + total,
-                                                   (uint32_t)sizeof(text) - total - 1u, &chunk);
-            if (rc != 0u || chunk == 0u) break;
-            total += chunk;
-        }
-        (void)fx_card_boot_close(0, mfd);
-        text[total] = 0;
-        int master = 1; uint64_t mask = 0u;
-        size_t catalog_count = 0u;
-        const z63_extension_desc_t *catalog = z63_feature_catalog(&catalog_count);
-        char *line = text;
-        while (line && *line) {
-            char *end = strchr(line, '\n'); if (end) *end = 0;
-            char *eq = strchr(line, '=');
-            if (eq) {
-                *eq++ = 0;
-                if (!strcmp(line, "master")) master = eq[0] == '1';
-                else for (size_t i = 0u; i < catalog_count && i < 64u; ++i)
-                    if (!strcmp(line, catalog[i].id) && eq[0] == '1') mask |= UINT64_C(1) << i;
-            }
-            line = end ? end + 1 : 0;
-        }
+    if (gate_probe < 0 && load_modules_cfg(out_master_on, out_enabled_mask)) {
         if (port)
             atomic_store_explicit(&port->fenestra_config_loaded, 1u, memory_order_release);
-        *out_master_on = master; *out_enabled_mask = mask; return 1;
+        return 1;
     }
     int32_t fd = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
     if (fd < 0)
@@ -712,6 +781,56 @@ static int gate_verify_exact_record_readback(const GateCfgRecord *expected)
     return Z63_GATE_OK;
 }
 
+static int append_text(char *buf, uint32_t cap, uint32_t *used, const char *s)
+{
+    while (*s) {
+        if (*used + 1u >= cap) return 0;
+        buf[(*used)++] = *s++;
+    }
+    buf[*used] = 0;
+    return 1;
+}
+
+static int gate_write_modules_cfg(int master_on, uint64_t enabled_mask)
+{
+    size_t catalog_count = 0u;
+    const z63_extension_desc_t *catalog = z63_feature_catalog(&catalog_count);
+    if (!catalog || !catalog_count) return Z63_GATE_ERR_STATE;
+    if (catalog_count > 63u) return Z63_GATE_ERR_STATE;
+    char body[FX_Z63_CFG_MAX_BYTES - FX_Z63_MODULES_CFG_HEADER_BYTES + 1u];
+    uint32_t used = 0u;
+    body[0] = 0;
+    if (!append_text(body, sizeof(body), &used, master_on ? "master=1\n" : "master=0\n"))
+        return Z63_GATE_ERR_STORE;
+    for (size_t i = 0u; i < catalog_count && i < 64u; ++i) {
+        int on = (enabled_mask & (UINT64_C(1) << i)) != 0u ? 1 : 0;
+        if (!append_text(body, sizeof(body), &used, catalog[i].id) ||
+            !append_text(body, sizeof(body), &used, on ? "=1\n" : "=0\n"))
+            return Z63_GATE_ERR_STORE;
+    }
+    uint8_t out[FX_Z63_CFG_MAX_BYTES];
+    ModulesCfgHeader h;
+    memcpy(h.magic, FX_Z63_MODULES_CFG_MAGIC, 4u);
+    h.version = FX_Z63_MODULES_CFG_VERSION;
+    h.count = (uint32_t)catalog_count + 1u;
+    h.bytes = used;
+    h.crc32 = 0u;
+    uint32_t total = FX_Z63_MODULES_CFG_HEADER_BYTES + used;
+    if (total > sizeof(out)) return Z63_GATE_ERR_STORE;
+    memcpy(out, &h, sizeof(h));
+    memcpy(out + FX_Z63_MODULES_CFG_HEADER_BYTES, body, used);
+    uint32_t crc = gate_crc32_update(UINT32_C(0xffffffff), out, 16u);
+    crc = ~gate_crc32_update(crc, out + FX_Z63_MODULES_CFG_HEADER_BYTES, used);
+    memcpy(out + 16u, &crc, 4u);
+    FxZ63SaveDiag modules_diag;
+    memset(&modules_diag, 0, sizeof(modules_diag));
+    if (fx_z63_cfg_store(MODULES_CFG_PATH, out, total, &modules_diag) != 0) {
+        gate_diag_set(modules_diag.step, modules_diag.rc, modules_diag.bytes);
+        return Z63_GATE_ERR_STORE;
+    }
+    return Z63_GATE_OK;
+}
+
 static int host_state_save(void *ctx, int master_on, uint64_t enabled_mask)
 {
     (void)ctx;
@@ -729,7 +848,9 @@ static int host_state_save(void *ctx, int master_on, uint64_t enabled_mask)
     if (fx_z63_cfg_store(GATE_CFG_PATH, &rec, (uint32_t)sizeof(rec),
                          &s_gate_save_diag) != 0)
         return Z63_GATE_ERR_STORE;
-    return gate_verify_exact_record_readback(&rec);
+    int readback = gate_verify_exact_record_readback(&rec);
+    if (readback != Z63_GATE_OK) return readback;
+    return gate_write_modules_cfg(master_on, enabled_mask);
 }
 
 int fx_z63_fenestra_gate_boot(FxZ63PortState *port)

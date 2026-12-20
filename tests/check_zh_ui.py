@@ -225,8 +225,12 @@ def main() -> int:
     need("fx_z63_assets_font_boot" in resources and "Z63_ASSETS_FONT_PATH" in resources,
          "resources.c lacks boot HIF loading")
     port = (ROOT / "src/platform/z63_c201/port.c").read_text(encoding="utf-8")
-    need(port.count("fx_z63_assets_font_boot") >= 2,
-         "port.c must load the font at attach and retry at APP_READY")
+    startup = (ROOT / "src/platform/z63_c201/startup.c").read_text(encoding="utf-8")
+    need("fx_z63_startup_after_app_ready" in port,
+         "port.c must run deferred setup after APP_READY")
+    need("fx_card_port_app_ready" in port and "fx_z63_startup_after_app_ready" in startup and
+         "fx_z63_assets_font_boot" in startup,
+         "APP_READY must gate font and other card setup")
     builder = (ROOT / "host/build_z63_card_port.py").read_text(encoding="utf-8")
     need("('font', 0x40339f9c" in builder,
          "build_z63_card_port.py lacks the font getter route")

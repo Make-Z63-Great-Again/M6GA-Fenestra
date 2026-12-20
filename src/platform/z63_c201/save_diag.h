@@ -13,6 +13,7 @@ extern uint32_t fx_z63_pixel_card_rename(const char *, const char *);
 #endif
 
 #define FX_Z63_WRITE_ATTR 0x20u
+#define FX_Z63_CFG_MAX_BYTES 1024u
 
 typedef struct {
     uint32_t step;
@@ -36,7 +37,7 @@ static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t 
     size_t length = 0u;
     while (path[length] && length < sizeof(temp) - 5u)
         ++length;
-    if (bytes > 256u) {
+    if (bytes > FX_Z63_CFG_MAX_BYTES) {
         diag->step = 3u;
         diag->rc = 0u;
         diag->bytes = bytes;
@@ -83,7 +84,7 @@ static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t 
         (void)fx_z63_journal_native_remove(temp);
         return -1;
     }
-    uint8_t verify[257];
+    uint8_t verify[FX_Z63_CFG_MAX_BYTES + 1u];
     uint32_t total = 0u;
     /* One extra byte proves the temp holds exactly the record. */
     while (total < bytes + 1u) {

@@ -13,6 +13,66 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_native_extensions import COMMON
 
+C201_PORT_GATE_SOURCES = [
+    "core/extension_gate/z63_feature_catalog.c",
+    "core/extension_gate/z63_extension_gate.c",
+    "adapters/fenestra/z63_fenestra_adapter.c",
+    "src/platform/z63_c201/fenestra_gate.c",
+    "src/platform/z63_c201/dehaze.c",
+    "src/platform/z63_c201/gyro_sidecar.c",
+    "src/platform/z63_c201/catalog.c",
+    "src/platform/z63_c201/item51.c",
+    "src/platform/z63_c201/item51_runtime.c",
+    "src/platform/z63_c201/lut3d.c",
+    "src/platform/z63_c201/nlog_nr_runtime.c",
+    "src/platform/z63_c201/view_assist_runtime.c",
+    "src/platform/z63_c201/menu_layout.c",
+    "src/platform/z63_c201/wav_shutter_core.c",
+    "src/platform/z63_c201/wav_shutter.c",
+    "src/platform/z63_c201/sound_layout.c",
+    "src/platform/z63_c201/ai_models.c",
+    "src/platform/z63_c201/ai_menu.c",
+    "src/platform/z63_c201/nefx_merge_core.c",
+    "src/platform/z63_c201/pixel_shift.c",
+    "src/platform/z63_c201/pixel_shift_file.c",
+    "src/platform/z63_c201/pixel_shift_menu.c",
+    "src/platform/z63_c201/photo_tools.c",
+    "src/platform/z63_c201/photo_roi.c",
+    "src/platform/z63_c201/photo_menu.c",
+    "src/platform/z63_c201/photo_enhance.c",
+    "src/platform/z63_c201/photo_enhance_menu.c",
+    "src/platform/z63_c201/menu.c",
+    "src/platform/z63_c201/af_codec_gate_core.c",
+    "src/platform/z63_c201/af_overlay.c",
+    "src/platform/z63_c201/af_overlay_menu.c",
+    "src/platform/z63_c201/port.c",
+    "src/platform/z63_c201/r3d_ne.c",
+    "src/platform/z63_c201/debug_bridge.c",
+    "src/z63_debug_card_fs.c",
+    "src/platform/z63_c201/resources.c",
+    "src/platform/z63_c201/sdk.c",
+    "src/platform/z63_c201/assets/font_loader.c",
+    "src/platform/z63_c201/assets/log_preload.c",
+    "src/platform/z63_c201/assets/ipu_models.c",
+    "src/ptp.c",
+    "src/z63_debug_protocol.c",
+    "src/native_menu.c",
+    "src/native_font.c",
+    "src/text_regions.c",
+    "src/native_resources.c",
+    "src/native_mmu_engine.c",
+    "src/native_nor_cpu.c",
+    "src/extensions_native.c",
+    "src/capacity.c",
+    "src/worker_wait.c",
+    "src/slot_pool.c",
+    "src/hooks.c",
+    "src/module_bus.c",
+    "src/machine.c",
+    *COMMON,
+    "tests/z63_fenestra_port_fixture.c",
+]
+
 
 class Z63FenestraGateTests(unittest.TestCase):
     def test_cfg_overwrite_flags_and_journal_exclusive(self):
@@ -40,7 +100,7 @@ class Z63FenestraGateTests(unittest.TestCase):
         self.assertIn("flags==0x101u",
                       (ROOT / "src/platform/z63_c201/startup.c").read_text(encoding="utf-8"))
 
-    def compile_and_run(self, prefix, sources, *, profile_header=False):
+    def compile_and_run(self, prefix, sources, *, profile_header=False, defines=()):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
         build = ROOT / "build"
@@ -61,6 +121,7 @@ class Z63FenestraGateTests(unittest.TestCase):
                 "-I", "include", "-I", "src", "-I", "src/platform/z63_c201",
                 "-I", "core/extension_gate", "-I", "adapters/fenestra",
                 "-I", str(temp_dir),
+                *(f"-D{d}" for d in defines),
                 *sources, "-o", str(binary),
             ], cwd=ROOT, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -77,66 +138,39 @@ class Z63FenestraGateTests(unittest.TestCase):
         ])
 
     def test_c201_port_fenestra_gate_and_menu_integration(self):
-        self.compile_and_run("z63-port-gate-", [
-            "core/extension_gate/z63_feature_catalog.c",
-            "core/extension_gate/z63_extension_gate.c",
-            "adapters/fenestra/z63_fenestra_adapter.c",
-            "src/platform/z63_c201/fenestra_gate.c",
-            "src/platform/z63_c201/dehaze.c",
-            "src/platform/z63_c201/gyro_sidecar.c",
-            "src/platform/z63_c201/catalog.c",
-            "src/platform/z63_c201/item51.c",
-            "src/platform/z63_c201/item51_runtime.c",
-            "src/platform/z63_c201/lut3d.c",
-            "src/platform/z63_c201/nlog_nr_runtime.c",
-            "src/platform/z63_c201/view_assist_runtime.c",
-            "src/platform/z63_c201/menu_layout.c",
-            "src/platform/z63_c201/wav_shutter_core.c",
-            "src/platform/z63_c201/wav_shutter.c",
-            "src/platform/z63_c201/sound_layout.c",
-            "src/platform/z63_c201/ai_models.c",
-            "src/platform/z63_c201/ai_menu.c",
-            "src/platform/z63_c201/nefx_merge_core.c",
-            "src/platform/z63_c201/pixel_shift.c",
-            "src/platform/z63_c201/pixel_shift_file.c",
-            "src/platform/z63_c201/pixel_shift_menu.c",
-            "src/platform/z63_c201/photo_tools.c",
-            "src/platform/z63_c201/photo_roi.c",
-            "src/platform/z63_c201/photo_menu.c",
-            "src/platform/z63_c201/photo_enhance.c",
-            "src/platform/z63_c201/photo_enhance_menu.c",
-            "src/platform/z63_c201/menu.c",
-            "src/platform/z63_c201/af_codec_gate_core.c",
-            "src/platform/z63_c201/af_overlay.c",
-            "src/platform/z63_c201/af_overlay_menu.c",
-            "src/platform/z63_c201/port.c",
-            "src/platform/z63_c201/r3d_ne.c",
-            "src/platform/z63_c201/debug_bridge.c",
-            "src/z63_debug_card_fs.c",
-            "src/platform/z63_c201/resources.c",
-            "src/platform/z63_c201/sdk.c",
-            "src/platform/z63_c201/assets/font_loader.c",
-            "src/platform/z63_c201/assets/log_preload.c",
-            "src/platform/z63_c201/assets/ipu_models.c",
-            "src/ptp.c",
-            "src/z63_debug_protocol.c",
-            "src/native_menu.c",
-            "src/native_font.c",
-            "src/text_regions.c",
-            "src/native_resources.c",
-            "src/native_mmu_engine.c",
-            "src/native_nor_cpu.c",
-            "src/extensions_native.c",
-            "src/capacity.c",
-            "src/worker_wait.c",
-            "src/slot_pool.c",
-            "src/hooks.c",
-            "src/module_bus.c",
-            "src/machine.c",
-            *COMMON,
-            "tests/z63_fenestra_port_fixture.c",
-        ], profile_header=True)
+        self.compile_and_run("z63-port-gate-", C201_PORT_GATE_SOURCES, profile_header=True)
 
+    def test_modules_cfg_roundtrip_and_fallback(self):
+        self.compile_and_run("z63-modules-cfg-", C201_PORT_GATE_SOURCES,
+                             profile_header=True,
+                             defines=("FX_TEST_MODULES_CFG_ONLY",))
+
+    def test_modules_cfg_fits_cfg_store_limit(self):
+        catalog = (ROOT / "core/extension_gate/z63_feature_catalog.c").read_text(encoding="utf-8")
+        ids = re.findall(r'Z63_FEATURE_[A-Z0-9_]+,\s*"([^"]+)"', catalog)
+        save_diag = (ROOT / "src/platform/z63_c201/save_diag.h").read_text(encoding="utf-8")
+        limit = int(re.search(r"#define FX_Z63_CFG_MAX_BYTES (\d+)u", save_diag).group(1))
+        self.assertEqual(len(ids), 33)
+        serialized = 20 + len("master=1\n") + sum(len(i) + 3 for i in ids)
+        self.assertLessEqual(serialized, limit)
+        self.assertIn("if (bytes > FX_Z63_CFG_MAX_BYTES)", save_diag)
+
+    def test_modules_cfg_keys_match_wlm_manifest_switches(self):
+        catalog = (ROOT / "core/extension_gate/z63_feature_catalog.c").read_text(encoding="utf-8")
+        catalog_ids = set(re.findall(r'Z63_FEATURE_[A-Z0-9_]+,\s*"([^"]+)"', catalog))
+        build = (ROOT / "wlm-src" / "build_wlm.py").read_text(encoding="utf-8")
+        bclass = re.search(r"BCLASS = \((.*?)\)", build, re.S).group(1)
+        wlm_ids = set(re.findall(r'"([a-z0-9_]+)"', bclass))
+        wlm_ids.update(re.findall(r'"id":\s*"([a-z0-9_]+)"', build))
+        wlm_ids.add("debug_bridge")
+        self.assertTrue((ROOT / "modules/debug_bridge/module.c").is_file())
+        self.assertEqual(sorted(wlm_ids - catalog_ids), [])
+        self.assertIn('"switch": {"id": pid', build)
+        self.assertRegex(build, r'"switch": \{"id": pid, .*?"default": False')
+        explicit_switches = set(re.findall(r'"switch": \{"id": "([a-z0-9_]+)"', build))
+        self.assertEqual(sorted(explicit_switches), ["battery_guard", "cfgmenu", "compose"])
+        for module_id in sorted(explicit_switches):
+            self.assertRegex(build, rf'"switch": \{{"id": "{module_id}".*?"default": False')
     def test_off_mode_zh_strings_supported_by_stock_font(self):
         menu_src = (ROOT / "src" / "platform" / "z63_c201" / "menu.c").read_text(encoding="utf-8")
         # Extract Simplified Chinese OFF-mode literals from menu.c (index 0 rows).

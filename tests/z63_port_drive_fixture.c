@@ -5,6 +5,69 @@
 #include <string.h>
 
 _Atomic uint32_t control[16];
+
+/* MinGW's PE linker resolves undefined references in --gc-sections-discarded
+ * code. These inert definitions keep this contract test linker-portable; the
+ * exercised wrappers below still run against the asserted mock callbacks. */
+struct FxZ63PortState;
+struct FxZ63Item51;
+#define STUB8(name) \
+    uint64_t name(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, \
+                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) { \
+        (void)a0; (void)a1; (void)a2; (void)a3; \
+        (void)a4; (void)a5; (void)a6; (void)a7; return 0u; \
+    }
+uint32_t fx_test_z63_media_error, fx_test_z63_movie_state;
+uint32_t fx_test_z63_rec_file_type, fx_test_z63_rec_size;
+struct FxZ63PortState *fx_z63_port_state(void) { return 0; }
+void fx_z63_port_media_latch(struct FxZ63PortState *state, uint32_t code) {
+    (void)state; (void)code;
+}
+int fx_z63_item51_master(const struct FxZ63Item51 *item) { (void)item; return 0; }
+uint32_t fx_z63_item51_thermal_policy(const struct FxZ63PortState *state) {
+    (void)state; return 0u;
+}
+void fx_z63_gyro_note_video_open(const char *path, int created) {
+    (void)path; (void)created;
+}
+void *fx_z63_record_session_state(void) { return 0; }
+STUB8(fx_z63_thermal_stock_sample)
+STUB8(fx_z63_thermal_stock_event)
+STUB8(fx_z63_movie_stock_open)
+STUB8(fx_z63_movie_stock_write)
+STUB8(fx_z63_movie_stock_stop)
+STUB8(fx_z63_media_stock_xlate)
+uint32_t fx_z63_movie_stock_flush(uint32_t handle) { (void)handle; return 0u; }
+uint64_t fx_z63_movie_stock_close(uint64_t handle) { (void)handle; return 0u; }
+uint32_t fx_z63_media_stock_remount(const void *arg) { (void)arg; return 0u; }
+uint32_t fx_z63_stock_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
+                                           uint32_t *done, void *arg) {
+    (void)fd; (void)data; (void)bytes; (void)done; (void)arg; return 0u;
+}
+uint32_t fx_z63_stock_directory_next(int32_t fd, void *raw) { (void)fd; (void)raw; return 0u; }
+uint32_t fx_z63_stock_directory_close(int32_t fd) { (void)fd; return 0u; }
+uint32_t fx_z63_stock_card_seek64(int32_t fd, int64_t offset, uint32_t mode, uint64_t *pos) {
+    (void)fd; (void)offset; (void)mode; (void)pos; return 0u;
+}
+void fx_z63_write_watermark_sample(FxZ63WriteWatermark *wm, uint32_t tick,
+                                   uint32_t bytes, bool failed) {
+    (void)wm; (void)tick; (void)bytes; (void)failed;
+}
+void fx_z63_write_watermark_poll(FxZ63WriteWatermark *wm, uint32_t tick) {
+    (void)wm; (void)tick;
+}
+void fx_z63_write_watermark_reset(FxZ63WriteWatermark *wm, uint32_t tick) {
+    (void)wm; (void)tick;
+}
+void fx_z63_write_watermark_clear_alarm(FxZ63WriteWatermark *wm) { (void)wm; }
+void fx_z63_thermal_guard_arm(FxZ63ThermalGuard *guard, uint32_t profile) {
+    (void)guard; (void)profile;
+}
+void fx_z63_thermal_guard_disarm(FxZ63ThermalGuard *guard) { (void)guard; }
+uint32_t fx_z63_thermal_guard_sample(FxZ63ThermalGuard *guard, FxZ63ThermalSample sample) {
+    (void)guard; (void)sample; return 0u;
+}
+
 static int removed;
 static const char *expected;
 static unsigned calls;

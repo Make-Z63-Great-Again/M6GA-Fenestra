@@ -285,6 +285,17 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     return catalog.uncertain ? FX_CLOSE : result;
 }
 
+FxResult fx_z63_catalog_start_resident(FxResident **out, const FxDiscoveredModule *entry,
+                                       uint32_t owner, FxResidentHost host) {
+    if (!out || !entry) return FX_ARGUMENT;
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+    if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
+    Catalog catalog = {.directory = -1};
+    const FxModuleDirectory io = {&catalog, open_directory, next_directory, close_directory, read_package};
+    FxResult result = fx_resident_start(out, fx_z63_sdk_platform(), entry, owner, 1u, &io, host);
+    return catalog.uncertain ? FX_CLOSE : result;
+}
+
 FxResult fx_z63_catalog_scan(uint32_t *el0_count) {
     if (!el0_count) return FX_ARGUMENT;
     *el0_count = 0u;

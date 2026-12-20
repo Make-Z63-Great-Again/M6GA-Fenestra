@@ -71,6 +71,7 @@ typedef struct {
     uint32_t used;
 } FxZ63AssetFile;
 
+struct FxResident;
 typedef struct FxZ63PortState {
     /* The startup journal owns this boot's flag. Settings use a fresh card snapshot. */
     FxStartup startup;
@@ -78,8 +79,13 @@ typedef struct FxZ63PortState {
     _Atomic uintptr_t menu;
     _Atomic uint32_t catalog_lock,worker_count,cleanup_claimed;
     _Atomic uint32_t nvm_guard_latched;
+    _Atomic uint32_t app_ready;
+    _Atomic uint32_t app_ready_claimed;
     _Atomic uint32_t raw_quality_lock;
     FxZ63ModuleWorker **workers;
+    struct FxResident **residents;
+    _Atomic uint32_t resident_count;
+    _Atomic uint32_t resident_error;
     _Atomic uint32_t video_lock;
     uint32_t video_revision, video_observed;
     _Atomic uint32_t color_lock;
@@ -167,7 +173,6 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t r3d_written;
     _Atomic uint32_t r3d_saved_type;
     _Atomic uint32_t r3d_saved_valid;
-    _Atomic uint32_t app_ready;
     _Atomic uint32_t r3d_pending;
     _Atomic uint32_t r3d_last_result;
     /* Runtime media state is separate from the boot mount latch. Keep these
@@ -186,6 +191,7 @@ typedef struct FxZ63PortState {
     uint32_t no_hif;
     uint32_t scan_step, scan_mode, scan_rows, scan_headers, scan_files, scan_valid;
     uint32_t scan_rc, scan_count, scan_io, scan_size, font_read_bytes;
+    uint32_t deferred_boot;
 } FxZ63PortState;
 #if defined(FX_Z63_EMBEDDED) && (!defined(FX_Z63_MENU_PASS) || FX_Z63_MENU_PASS == 8)
 FxZ63PortState *fx_z63_cached_menu_owner(void);
@@ -211,6 +217,7 @@ FxResult fx_z63_card_port_attach(void);
 uint64_t fx_z63_card_port_dispatch(void *, uint32_t);
 void fx_z63_power_stop(FxZ63PortState *);
 void fx_z63_power_detach(FxZ63PortState *);
+void fx_z63_trace_attach(FxZ63PortState *);
 void fx_z63_menu_detach(FxZ63PortState *);
 void fx_z63_startup_finish(FxZ63PortState *);
 void *fx_z63_menu_reserve(void);
@@ -222,7 +229,13 @@ void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 int fx_z63_safe_mode_requested(void);
 void fx_z63_startup_activate(FxZ63PortState *);
+FxResult fx_z63_startup_after_app_ready(FxZ63PortState *);
+FxResult fx_z63_startup_run_pending(FxZ63PortState *);
+void fx_z63_startup_maintenance(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
+void fx_z63_residents_tick(FxZ63PortState *);
+/* Port-owned, XN data-page protection for native resident images. */
+FxResult fx_z63_resident_protect_data(uintptr_t base, uint32_t bytes, uint32_t writable);
 int fx_z63_assets_font_boot(FxZ63PortState *);
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
 int fx_z63_assets_log_rollback(FxZ63PortState *);

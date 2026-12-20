@@ -58,6 +58,7 @@ enum {
 };
 enum {
     FX_Z63_NRAW_OPENGATE_OFF = 0u,
+    FX_Z63_H265_OPENGATE = 2u,
     FX_Z63_NRAW_OPENGATE_4K = 4u,
     FX_Z63_NRAW_OPENGATE_6K = 6u,
 };
@@ -100,10 +101,16 @@ typedef struct {
     char lut3d_file_name[FX_Z63_LUT3D_MAX_FILES][FX_Z63_LUT3D_FILE_NAME_MAX];
     _Atomic uint32_t last_mask_ratio;
     _Atomic uint64_t window_rows;
+    /* 3:2 view state of an H.265 open-gate recording (see desqueeze.c). */
+    _Atomic uint32_t h265_view;
     _Atomic uint32_t blacklevel_stills;
     _Atomic uint32_t af_overlay;
-    _Atomic uint32_t opengate_kind, opengate_rate;
+    _Atomic uint32_t opengate_kind, opengate_rate, opengate_file_type;
     _Atomic uint32_t opengate_50p_qualified;
+    /* Plan latch: the kind every geometry reader uses. Written only where stock
+     * re-plans (the live-view applier) or the plan post-fix lowers it, never from
+     * the live menu choice. See opengate.c for the reader rule. */
+    _Atomic uint32_t opengate_latch, opengate_plan_mode;
     _Atomic uint32_t imenu_cur, imenu_next, imenu_dir;
     uint32_t imenu_ready, imenu_count;
     uint16_t imenu_icons_high[FX_Z63_IMENU_MAX];
@@ -162,11 +169,15 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     }
     atomic_init(&state->last_mask_ratio, FX_Z63_DESQ_OFF);
     atomic_init(&state->window_rows, 0u);
+    atomic_init(&state->h265_view, 0u);
     atomic_init(&state->blacklevel_stills, 0u);
     atomic_init(&state->af_overlay, 0u);
     atomic_init(&state->opengate_kind, FX_Z63_NRAW_OPENGATE_OFF);
     atomic_init(&state->opengate_rate, 0u);
+    atomic_init(&state->opengate_file_type, 0u);
     atomic_init(&state->opengate_50p_qualified, FX_Z63_OPEN_GATE_50P ? 1u : 0u);
+    atomic_init(&state->opengate_latch, FX_Z63_NRAW_OPENGATE_OFF);
+    atomic_init(&state->opengate_plan_mode, 0u);
     atomic_init(&state->imenu_cur, UINT32_MAX);
     atomic_init(&state->imenu_next, UINT32_MAX);
     atomic_init(&state->imenu_dir, 0u);
@@ -195,7 +206,7 @@ void fx_z63_item51_reset_thermal_policy(struct FxZ63PortState *);
 int fx_z63_item51_select_af_overlay(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_qualify_opengate_50p(struct FxZ63PortState *, int);
 int fx_z63_item51_opengate_available(const struct FxZ63PortState *, uint32_t file_type);
-int fx_z63_item51_select_opengate(struct FxZ63PortState *, uint32_t, uint32_t);
+int fx_z63_item51_select_opengate(struct FxZ63PortState *, uint32_t, uint32_t, uint32_t);
 int fx_z63_item51_choose_opengate_row(struct FxZ63PortState *, uint32_t, uint32_t);
 void fx_z63_item51_clear_opengate(struct FxZ63PortState *);
 int fx_z63_item51_h265_tier(const struct FxZ63PortState *, uint32_t *);
