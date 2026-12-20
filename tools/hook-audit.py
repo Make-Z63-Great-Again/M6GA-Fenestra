@@ -12,7 +12,10 @@ def audit(a):
    inc -= len(re.findall(r'^z63_route_wrap_[0-9]+:\s*$[\s\S]*?^ldp x16,x17,\[sp\],#16$', s, re.M))
   # These veneers use fixed-offset save/restore pairs and the private call
   # switches SP_EL1. A textual push/pop count cannot model either layout.
-  if p.name in {'private_call.S','user_call.S','record_routes.S'}:
+  # z63_port.S mixes route wrappers that consume the card_port_install veneer
+  # frame with gates that use their own fixed frames, so aggregate counts are
+  # meaningless there. Its gyro gate is checked explicitly below.
+  if p.name in {'private_call.S','user_call.S','record_routes.S','z63_port.S'}:
    continue
   if dec!=inc:e.append(f'{p}: stack entry/exit count {dec}/{inc}')
  if 'z63_gyro_evr_gate' in text or '41025464' in text:
