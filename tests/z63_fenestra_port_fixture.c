@@ -962,8 +962,9 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    /* 22 visible rows: safe_format adds one visible, default-off row; raw_precapture is also default-off. */
-    assert(u16_eq(txt, u"状态: 已启用 12/22 已存0m"));
+    /* 22 visible rows: safe_format adds one visible, default-off row;
+     * photo_tools and raw_precapture are also default-off (11/22 enabled). */
+    assert(u16_eq(txt, u"状态: 已启用 11/22 已存0m"));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);

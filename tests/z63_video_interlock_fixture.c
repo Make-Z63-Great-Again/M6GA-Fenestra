@@ -176,6 +176,12 @@ static void test_catalog_and_hidden_gate(void) {
                    Z63_GATE_ERR_GATED);
         }
     }
+    assert((z63_feature_catalog(NULL)[Z63_FEATURE_SAFE_FORMAT - 1u].flags &
+            Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
+    assert(!z63_extension_gate_feature_allowed(&gate, "safe_format"));
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 1) == Z63_GATE_OK);
+    assert(z63_extension_gate_feature_allowed(&gate, "safe_format"));
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 0) == Z63_GATE_OK);
     assert(gate.last_result == 0);
 
     int rollbacks = mock.rollback_calls;
