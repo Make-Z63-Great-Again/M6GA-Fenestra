@@ -5,6 +5,7 @@
 #include "module_worker.h"
 #include "storage_paths.h"
 #include "fenestra_gate.h"
+#include "z63_feature_catalog.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "fenestra_memory.h"
@@ -598,6 +599,26 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_hex32(buf, cap, pos, state->fn3_cfg_save_rc);
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
+    /* Safe Format: enabled bit, then hit/pass/intercept/error counters and the
+     * last status. A real-camera format test reads these after formatting. */
+    pos = diag_append_str(buf, cap, pos, " safe_format=");
+    pos = diag_append_u32(buf, cap, pos,
+                          fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_SAFE_FORMAT) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->safe_format.hits, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->safe_format.passes, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->safe_format.intercepts, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->safe_format.errors, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_hex32(buf, cap, pos,
+                            atomic_load_explicit(&state->safe_format.last_status, memory_order_relaxed));
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
                            fx_z63_fenestra_gate_save_diag ?

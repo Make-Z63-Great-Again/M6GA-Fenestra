@@ -290,7 +290,10 @@ static void init_mock(struct mock_host *h, z63_fenestra_host_t *host)
     memset(h, 0, sizeof(*h));
     h->load_result = 0;
     h->save_result = 0;
-    h->saved_mask = (UINT32_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
+    /* Every catalog slot on. The catalog now fills the whole 32-bit mask, so
+     * guard the shift the same way z63_extension_gate.c registered_mask() does. */
+    h->saved_mask = Z63_FEATURE_CATALOG_COUNT >= 32u ? UINT32_MAX
+        : ((UINT32_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u);
     for (uint32_t i = 0u; i < Z63_FONT_TABLE_ENTRIES; ++i) {
         h->stock_ptrs[i] = UINT64_C(0x100000) + (uint64_t)i * 0x1000u;
         h->stock_sizes[i] = 0x800u + i;
@@ -502,7 +505,8 @@ static void test_catalog(void)
         }
     }
     assert(photo_tools_default_off);
-    assert(catalog_mask(0) == UINT32_C(0x7bffffff));
+    /* Visible = every catalog slot except the hidden Open Gate shell (index 26). */
+    assert(catalog_mask(0) == (UINT32_MAX & ~(UINT32_C(1) << 26u)));
     assert(catalog_mask(1) == UINT32_C(0x04000000));
     assert(catalog[26].id_code == Z63_FEATURE_NRAW_OPENGATE);
     assert((catalog[26].flags & Z63_EXT_FLAG_HIDDEN) != 0u);

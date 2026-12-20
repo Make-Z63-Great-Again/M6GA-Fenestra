@@ -1,4 +1,4 @@
-"""Host regressions for the Item 51 photo enhancement slice."""
+﻿"""Host regressions for the Item 51 photo enhancement slice."""
 from pathlib import Path
 import re
 import shutil
@@ -24,7 +24,7 @@ class PhotoEnhanceTests(unittest.TestCase):
             encoding="utf-8")
         source = (ROOT / "core/extension_gate/z63_feature_catalog.c").read_text(
             encoding="utf-8")
-        self.assertIn("#define Z63_FEATURE_CATALOG_COUNT 31u", header)
+        self.assertIn("#define Z63_FEATURE_CATALOG_COUNT 32u", header)
         self.assertIn("Z63_FEATURE_PHOTO_ENHANCE = 26", header)
         self.assertIn("Z63_FEATURE_3D_LUT = 27", header)
         self.assertLess(source.index('"item51.custom_lut"'),
