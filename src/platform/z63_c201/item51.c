@@ -26,7 +26,9 @@ int fx_z63_item51_feature_allowed(const FxZ63Item51 *state, uint32_t feature) {
 
 int fx_z63_item51_record_busy(void) {
     FxZ63RecordSession *record = fx_z63_record_session_state();
-    if (record && atomic_load_explicit(&record->phase, memory_order_acquire) != FX_Z63_RECORD_IDLE)
+    if (record &&
+        (atomic_load_explicit(&record->phase, memory_order_acquire) != FX_Z63_RECORD_IDLE ||
+         atomic_load_explicit(&record->auto_active, memory_order_acquire)))
         return 1;
     return movie_state() != 0u;
 }
@@ -186,22 +188,37 @@ int fx_z63_item51_select_af_overlay(FxZ63PortState *port, uint32_t on) {
 }
 
 static int opengate_rate_allowed(const FxZ63Item51 *state, uint32_t rate) {
+    /* 30/25/24p only. Full-height readout is 4040 rows against the 3432 the
+     * sensor does at 6K 60p; at 50p that leaves under 2% of line rate and no
+     * margin on the 12-bit link, and 60p needs 17.7% more than stock ever
+     * reads out. Neither is offered until a camera trace shows them safe. */
     if (rate >= FX_Z63_NRAW_RATE_30 && rate <= FX_Z63_NRAW_RATE_24)
         return 1;
-    return rate == FX_Z63_NRAW_RATE_50 && state &&
-           atomic_load_explicit(&state->opengate_50p_qualified, memory_order_acquire) != 0u;
+    (void)state;
+    return 0;
 }
 
 static uint32_t row_rate(uint32_t row) {
     if (row >= 0x3190u && row <= 0x3194u) return FX_Z63_NRAW_RATE_59_94 + row - 0x3190u;
     if (row >= 0x3197u && row <= 0x319bu) return FX_Z63_NRAW_RATE_59_94 + row - 0x3197u;
+    if (row >= 0x3109u && row <= 0x310bu) return FX_Z63_NRAW_RATE_30 + row - 0x3109u;
+    if (row >= 0x311au && row <= 0x311cu) return FX_Z63_NRAW_RATE_30 + row - 0x311au;
     return 0u;
 }
 
 static uint32_t row_kind(uint32_t row) {
     if (row >= 0x3190u && row <= 0x3194u) return FX_Z63_NRAW_OPENGATE_6K;
     if (row >= 0x3197u && row <= 0x319bu) return FX_Z63_NRAW_OPENGATE_4K;
+    if ((row >= 0x3109u && row <= 0x310bu) ||
+        (row >= 0x311au && row <= 0x311cu))
+        return FX_Z63_H265_OPENGATE;
     return 0u;
+}
+
+static int row_matches_type(uint32_t file_type, uint32_t row) {
+    if (row >= 0x3109u && row <= 0x310bu) return file_type == 2u;
+    if (row >= 0x311au && row <= 0x311cu) return file_type == 3u;
+    return file_type == 6u;
 }
 
 int fx_z63_item51_qualify_opengate_50p(FxZ63PortState *port, int allowed) {
@@ -216,13 +233,20 @@ int fx_z63_item51_qualify_opengate_50p(FxZ63PortState *port, int allowed) {
     return 1;
 }
 
-int fx_z63_item51_select_opengate(FxZ63PortState *port, uint32_t kind, uint32_t rate) {
-    if (!fx_z63_item51_opengate_available(port, 6u) ||
+int fx_z63_item51_select_opengate(FxZ63PortState *port, uint32_t file_type,
+                                  uint32_t kind, uint32_t rate) {
+    if (!fx_z63_item51_opengate_available(port, file_type) ||
         fx_z63_item51_record_busy() ||
-        (kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) ||
+        !((file_type == 6u &&
+           (kind == FX_Z63_NRAW_OPENGATE_4K || kind == FX_Z63_NRAW_OPENGATE_6K)) ||
+          ((file_type == 2u || file_type == 3u) && kind == FX_Z63_H265_OPENGATE)) ||
         !opengate_rate_allowed(&port->item51, rate))
         return 0;
+    atomic_store_explicit(&port->item51.opengate_kind, FX_Z63_NRAW_OPENGATE_OFF,
+                          memory_order_release);
     atomic_store_explicit(&port->item51.opengate_rate, rate, memory_order_release);
+    atomic_store_explicit(&port->item51.opengate_file_type, file_type,
+                          memory_order_release);
     atomic_store_explicit(&port->item51.opengate_kind, kind, memory_order_release);
     return 1;
 }
@@ -232,6 +256,7 @@ void fx_z63_item51_clear_opengate(FxZ63PortState *port) {
     atomic_store_explicit(&port->item51.opengate_kind, FX_Z63_NRAW_OPENGATE_OFF,
                           memory_order_release);
     atomic_store_explicit(&port->item51.opengate_rate, 0u, memory_order_release);
+    atomic_store_explicit(&port->item51.opengate_file_type, 0u, memory_order_release);
 }
 
 uint32_t fx_z63_item51_thermal_policy(const FxZ63PortState *port) {
@@ -268,11 +293,12 @@ int fx_z63_item51_choose_opengate_row(FxZ63PortState *port, uint32_t file_type,
         fx_z63_item51_record_busy())
         return 0;
     uint32_t kind = row_kind(row), rate = row_rate(row);
-    if (!kind || !opengate_rate_allowed(&port->item51, rate)) {
+    if (!kind || !row_matches_type(file_type, row) ||
+        !opengate_rate_allowed(&port->item51, rate)) {
         fx_z63_item51_clear_opengate(port);
         return 1;
     }
-    return fx_z63_item51_select_opengate(port, kind, rate);
+    return fx_z63_item51_select_opengate(port, file_type, kind, rate);
 }
 
 int fx_z63_item51_opengate(const FxZ63PortState *port, uint32_t file_type,
@@ -280,8 +306,14 @@ int fx_z63_item51_opengate(const FxZ63PortState *port, uint32_t file_type,
     if (!fx_z63_item51_opengate_available(port, file_type))
         return 0;
     uint32_t k = atomic_load_explicit(&port->item51.opengate_kind, memory_order_acquire);
+    if (!k) return 0;
     uint32_t r = atomic_load_explicit(&port->item51.opengate_rate, memory_order_acquire);
-    if ((k != FX_Z63_NRAW_OPENGATE_4K && k != FX_Z63_NRAW_OPENGATE_6K) ||
+    uint32_t t = atomic_load_explicit(&port->item51.opengate_file_type,
+                                      memory_order_acquire);
+    int expected = file_type == 6u ? (k == FX_Z63_NRAW_OPENGATE_4K ||
+                                      k == FX_Z63_NRAW_OPENGATE_6K) && t == 6u
+                                   : k == FX_Z63_H265_OPENGATE && t == file_type;
+    if (!expected || (file_type != 2u && file_type != 3u && file_type != 6u) ||
         !opengate_rate_allowed(&port->item51, r))
         return 0;
     if (kind) *kind = k;
@@ -293,18 +325,23 @@ int fx_z63_item51_opengate_row_allowed(const FxZ63PortState *port, uint32_t file
                                        uint32_t row) {
     if (!fx_z63_item51_opengate_available(port, file_type))
         return 0;
+    if (!row_matches_type(file_type, row)) return 0;
     uint32_t kind = row_kind(row), rate = row_rate(row);
     return kind && opengate_rate_allowed(&port->item51, rate);
 }
 
 int fx_z63_item51_opengate_available(const FxZ63PortState *port, uint32_t file_type) {
-    /*
-     * shortcut: C2.01 N-RAW LV geometry and buffer ownership are unverified;
-     * restore only after a real-camera trace proves every selected size safe.
-     */
-    (void)port;
-    (void)file_type;
-    return 0;
+    if (!port || (file_type != 2u && file_type != 3u && file_type != 6u) ||
+        !fx_z63_item51_master(&port->item51))
+        return 0;
+    if (!feature_allowed(port, "nraw_opengate")) return 0;
+#if !defined(__aarch64__)
+    return 1;
+#else
+    extern int fx_card_port_attachment_ready(void);
+    extern int fx_card_port_boot_aborted(void);
+    return fx_card_port_attachment_ready() && !fx_card_port_boot_aborted();
+#endif
 }
 
 uint32_t fx_z63_item51_opengate_row_id(uint32_t kind, uint32_t rate) {

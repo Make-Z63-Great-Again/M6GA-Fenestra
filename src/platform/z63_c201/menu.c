@@ -584,6 +584,16 @@ uint32_t fx_z63_menu_frame_map_id(void *context, uint32_t id) {
     uint32_t kind = 0u, rate = 0u;
     if (!fx_z63_item51_opengate(state->owner, menu_file_type(), &kind, &rate))
         return id;
+    if (kind == FX_Z63_H265_OPENGATE) {
+        uint32_t file_type = menu_file_type();
+        if (file_type == 2u && id >= 0x3110u && id <= 0x3112u &&
+            rate == FX_Z63_NRAW_RATE_30 + id - 0x3110u)
+            return 0x3109u + rate - FX_Z63_NRAW_RATE_30;
+        if (file_type == 3u && id >= 0x3121u && id <= 0x3123u &&
+            rate == FX_Z63_NRAW_RATE_30 + id - 0x3121u)
+            return 0x311au + rate - FX_Z63_NRAW_RATE_30;
+        return id;
+    }
     if (id >= 0x3201u && id <= 0x3205u) {
         if (kind == FX_Z63_NRAW_OPENGATE_6K &&
             rate == FX_Z63_NRAW_RATE_59_94 + id - 0x3201u)
@@ -831,6 +841,7 @@ FEATURE_TOGGLE(toggle_gyro_gcsv, Z63_FEATURE_GYRO_GCSV)
 FEATURE_TOGGLE(toggle_h265_quality, Z63_FEATURE_H265_QUALITY)
 FEATURE_TOGGLE(toggle_ai_model_switch, Z63_FEATURE_AI_MODEL_SWITCH)
 FEATURE_TOGGLE(toggle_nraw_tier, Z63_FEATURE_NRAW_TIER)
+FEATURE_TOGGLE(toggle_nraw_opengate, Z63_FEATURE_NRAW_OPENGATE)
 FEATURE_TOGGLE(toggle_paired_hdr, Z63_FEATURE_PAIRED_HDR)
 FEATURE_TOGGLE(toggle_photo_presets, Z63_FEATURE_PHOTO_PRESETS)
 FEATURE_TOGGLE(toggle_prores_ctrl, Z63_FEATURE_PRO_RES_CTRL)
@@ -880,6 +891,7 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     case Z63_FEATURE_H265_QUALITY: return (uintptr_t)toggle_h265_quality;
     case Z63_FEATURE_AI_MODEL_SWITCH: return (uintptr_t)toggle_ai_model_switch;
     case Z63_FEATURE_NRAW_TIER: return (uintptr_t)toggle_nraw_tier;
+    case Z63_FEATURE_NRAW_OPENGATE: return (uintptr_t)toggle_nraw_opengate;
     case Z63_FEATURE_PAIRED_HDR: return (uintptr_t)toggle_paired_hdr;
     case Z63_FEATURE_PHOTO_PRESETS: return (uintptr_t)toggle_photo_presets;
     case Z63_FEATURE_PRO_RES_CTRL: return (uintptr_t)toggle_prores_ctrl;
@@ -2086,7 +2098,8 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         }
         if (state->frame_installed && page == FRAME_PAGE_ID &&
             fx_z63_item51_master(&state->owner->item51) &&
-            menu_file_type() == 6u)
+                (menu_file_type() == 6u || menu_file_type() == 2u ||
+                 menu_file_type() == 3u))
             return &state->frame_page;
         if (page == FX_Z63_PHOTO_SDR_PAGE)
             return 0;
@@ -2241,6 +2254,7 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_PHOTO_ENHANCE]   = {u"照片增强", u"相片增強"},
         [Z63_FEATURE_SAFE_FORMAT]     = {u"格卡保护", u"格卡保護"},
         [Z63_FEATURE_DEHAZE]          = {u"去雾", u"去霧"},
+        [Z63_FEATURE_NRAW_OPENGATE]   = {u"N-RAW Open Gate", u"N-RAW Open Gate"},
     };
     if (id_code >= 1u && id_code < FEATURE_HELP_TEXT_COUNT && labels[id_code][li][0])
         return labels[id_code][li];
@@ -2374,6 +2388,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         u"[FX 3:2] 6048x4032 24p", u"[FX 3:2] 4032x2688 30p",
         u"[FX 3:2] 4032x2688 25p", u"[FX 3:2] 4032x2688 24p",
         u"[FX 3:2] 6048x4032 50p", u"[FX 3:2] 4032x2688 50p",
+    };
+    static const uint16_t h265_opengate_row[6][32] = {
+        u"[FX 3:2] 3840x2560 30p", u"[FX 3:2] 3840x2560 25p",
+        u"[FX 3:2] 3840x2560 24p",
+        u"[FX 3:2] 3840x2560 30p 10b", u"[FX 3:2] 3840x2560 25p 10b",
+        u"[FX 3:2] 3840x2560 24p 10b",
     };
     static const uint16_t h265_choice[5][2][16] = {
         {u"✓ 100%", u"100%"}, {u"✓ 60%", u"60%"}, {u"✓ 45%", u"45%"},
@@ -2921,7 +2941,10 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id >= (int32_t)OG_OPT_TEXT &&
                    id < (int32_t)OG_OPT_TEXT + (int32_t)FX_Z63_ITEM51_OG_TEXT_COUNT) {
             uint32_t index = (uint32_t)id - OG_OPT_TEXT;
-            *text = opengate_row[index];
+            if ((menu_file_type() == 2u || menu_file_type() == 3u) && index < 6u)
+                *text = h265_opengate_row[index];
+            else
+                *text = opengate_row[index];
         } else {
             switch (id) {
             case FENESTRA_TEXT:
