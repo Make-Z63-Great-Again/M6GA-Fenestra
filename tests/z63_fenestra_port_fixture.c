@@ -762,7 +762,7 @@ static void native_video_test(void) {
     ev[11] = (FxNativeEvent){0x2db, 0x40590708, 0, 0x713};
     ev[15].event = 0x3f2;
     video_build(&v, &p, 100, 0, 3303);
-    assert(v.desc.count == 13 && v.tail[1] == 2 && v.callbacks[0] == 100 && v.callbacks[4] == 5);
+    assert(v.desc.count == 14 && v.tail[1] == 2 && v.callbacks[0] == 100 && v.callbacks[4] == 5);
     assert(v.rows[5].word[0] == 3305 && v.rows[7].word[6] == 104);
     for (unsigned i = 4; i <= 6; i++) {
         assert(video_grade(v.rows[i].word[6]) == (int)i - 3);
@@ -770,16 +770,19 @@ static void native_video_test(void) {
         assert((v.rows[i].word[4] & UINT32_C(0x0d)) == UINT32_C(0x0d));
         assert((v.rows[i].word[4] & UINT32_C(0x2210)) == 0u);
     }
-    for (unsigned i = 0; i < 13; i++) assert(v.rows[i].word[6] != 11837u);
+    assert(v.rows[13].word[6] == R3D_NE_FILE);
+    assert(v.events[13] == (uintptr_t)v.actions);
+    assert((v.rows[13].word[4] & UINT32_C(0x0d)) == UINT32_C(0x0d));
+    for (unsigned i = 0; i < 14; i++) assert(v.rows[i].word[6] != 11837u);
     assert(v.actions[6].callback == 0x403c2c5c && v.actions[6].next == 0x117);
     assert(v.actions[11].callback == 0x403c2c5c && v.actions[11].next == 0x117);
     assert(v.actions[9].condition == 0x403c2d14 && v.actions[15].event == 0x3f2);
     assert(ev[6].next == 0x713 && cb[0] == 1 && stock.d.count == 10);
     video_bind_moves(&v, 0, 123);
-    for (unsigned i = 0; i < 13; ++i) {
+    for (unsigned i = 0; i < 14; ++i) {
         const FxNativeEvent *e = (const FxNativeEvent *)v.events[i];
         assert(e[2].callback == 123 && e[12].callback == 123);
-        assert(e[6].next == ((i >= 3 && i <= 6) ? 0x117u : 0x713u));
+        assert(e[6].next == ((i >= 3 && i <= 6) || i == 13 ? 0x117u : 0x713u));
         assert(video_help_id(v.rows[i].word[6], 3469) == ((i >= 4 && i <= 6) ? 3465u+i : 0u));
     }
     assert(ev[2].callback == 0x40590464 && !video_help_id(PR_HQ, 3469));
@@ -818,6 +821,9 @@ static void native_video_test(void) {
     assert(!video_admit(PRORES_RAW_FILE, 0, 1, 1, 0) &&
            !video_admit(PRORES_RAW_FILE, 10, 1, 1, 0));
     assert(!video_admit(NRAW_FILE, 0, 1, 1, 1));
+    assert(video_admit(R3D_NE_FILE, 0, 1, 0, 0) &&
+           !video_admit(R3D_NE_FILE, 1, 1, 0, 0) &&
+           !video_admit(R3D_NE_FILE, 0, 1, 0, 1));
 }
 
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
@@ -950,6 +956,8 @@ int main(void) {
     assert(u16_eq(txt, u"stock"));
     fx_z63_menu_text(1, 3481, &txt, &txt_bytes);
     assert(u16_eq(txt, u"stock"));
+    fx_z63_menu_text(1, 3669, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"R3D NE"));
     fx_z63_menu_text(1, 3480, &txt, &txt_bytes);
     assert(u16_eq(txt, u"高码率温控: 原厂默认"));
     fx_z63_menu_text(9, 3480, &txt, &txt_bytes);
@@ -984,7 +992,7 @@ int main(void) {
     assert(system_page && system_page != &g_setup_page);
     /* V4 keeps dedicated submenu entries off the category switch pages. */
     assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 2u);
-    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 11u);
+    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 12u);
     FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;
     uint32_t og_row = category_row(video_cat, u"N-RAW Open Gate");
     assert(og_row == 0xffffffffu);
@@ -995,7 +1003,7 @@ int main(void) {
     assert(category_row((FxNativeMenu *)photo_page, u"像素位移合成") == 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"高速连拍 RAW") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"照片画幅与格式") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)video_cat_page, u"R3D NE 录制") == 0xffffffffu);
+    assert(category_row((FxNativeMenu *)video_cat_page, u"R3D NE 录制") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)video_cat_page, u"H.265 码率") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)video_cat_page, u"自定义 3D LUT") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)focus_page, u"单点 AF 主体叠加") != 0xffffffffu);
@@ -1053,7 +1061,7 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"状态: 已启用 13/21 已存0m"));
+    assert(u16_eq(txt, u"状态: 已启用 13/22 已存0m"));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);
@@ -1237,46 +1245,113 @@ int main(void) {
     {
         uint32_t prores_row = category_row(video_cat_menu, u"ProRes 422 档位");
         uint32_t log_row = category_row(video_cat_menu, u"Log 格式");
+        uint32_t r3d_row = category_row(video_cat_menu, u"R3D NE 录制");
         assert(prores_row != 0xffffffffu && log_row != 0xffffffffu);
         assert(category_row(video_cat_menu, u"Log 监看辅助") != 0xffffffffu);
-        assert(category_row(video_cat_menu, u"R3D NE 录制") == 0xffffffffu);
+        assert(r3d_row != 0xffffffffu);
         assert(category_row(video_cat_menu, u"Log/View Assist") == 0xffffffffu);
-        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 1) ==
-               Z63_GATE_OK);
+        fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[r3d_row].word[0],
+                         &txt, &txt_bytes);
+        assert(u16_eq(txt, u"R3D NE 录制: 关闭"));
+        assert(row_select_cb(video_cat_menu, r3d_row)(0) == 1u);
+        assert(atomic_load(&state1.r3d_pending) == 1u);
+        assert(atomic_load(&state1.r3d_written) == 0u);
         assert(fx_z63_fenestra_feature_allowed(&state1, "r3d_ne") == 1);
         assert(z63_fenestra_adapter_feature_enabled(&state1.fenestra_adapter,
                                                     Z63_FEATURE_R3D_NE) == 1);
+        fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[r3d_row].word[0],
+                         &txt, &txt_bytes);
+        assert(u16_eq(txt, u"R3D NE 录制: 开启"));
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIDEO_COLOR_LUT, 1) ==
                Z63_GATE_OK);
         assert(fx_z63_fenestra_feature_allowed(&state1, "video_color_lut") == 1);
         assert(z63_fenestra_adapter_feature_enabled(&state1.fenestra_adapter,
-                                                    Z63_FEATURE_R3D_NE) == 1);
-        assert(z63_fenestra_adapter_feature_enabled(&state1.fenestra_adapter,
                                                     Z63_FEATURE_VIDEO_COLOR_LUT) == 1);
-        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 0) ==
-               Z63_GATE_OK);
+        assert(row_select_cb(video_cat_menu, r3d_row)(0) == 1u);
+        assert(atomic_load(&state1.r3d_pending) == 0u);
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIDEO_COLOR_LUT, 0) ==
                Z63_GATE_OK);
         assert(fx_z63_fenestra_feature_allowed(&state1, "r3d_ne") == 0);
         assert(fx_z63_fenestra_feature_allowed(&state1, "video_color_lut") == 0);
 
-        /* APP_READY install, resource CLEAR, and selector readback restore. */
+        /* APP_READY install, writable SDK status/SET/CLEAR, selector restore. */
         atomic_store(&state1.app_ready, 1u);
         uint32_t saved_r3d_type = fx_test_z63_file_type;
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 1) ==
                Z63_GATE_OK);
         assert(atomic_load(&state1.r3d_written) == 1u);
         assert(atomic_load(&state1.r3d_state) == FX_Z63_R3D_ARMED);
-        FxServiceRequest r3d_clear = {0};
+        const FxPlatform *platform = fx_z63_sdk_platform();
+        const FxNamedBinding *r3d = find_binding(platform, "camera.video.r3d_ne");
+        FxPlatformOwner r3d_owner = {0};
+        uint64_t r3d_cookie = 0u;
+        assert(r3d);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     r3d, &r3d_owner, 1u, &r3d_cookie, 0, 0) == FX_OK);
+        FxServiceRequest r3d_req = {0};
         FxServiceReply r3d_reply = {0};
-        r3d_clear.arg[2] = 2u;
-        assert(fx_z63_r3d_ne_resource(FX_RESOURCE_CALL, 0, 0u, 0,
-                                      &r3d_clear, &r3d_reply) == FX_OK);
+        uint32_t revision = 0u, enabled = 0u, mode = 0u;
+        r3d_req.arg[2] = 0u;
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     r3d, &r3d_owner, 1u, &r3d_cookie,
+                                     &r3d_req, &r3d_reply) == FX_OK);
+        assert(r3d_reply.bytes == 24u);
+        memcpy(&revision, r3d_reply.data + 0u, 4u);
+        memcpy(&enabled, r3d_reply.data + 8u, 4u);
+        memcpy(&mode, r3d_reply.data + 12u, 4u);
+        assert(enabled == 0u && mode == 7u);
+
+        struct { uint32_t expected_revision, enabled, mode_id, flags; } r3d_set = {
+            revision, 1u, 7u, 0u
+        };
+        r3d_req.arg[2] = 1u;
+        r3d_req.bytes = sizeof(r3d_set);
+        memcpy(r3d_req.data, &r3d_set, sizeof(r3d_set));
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     r3d, &r3d_owner, 1u, &r3d_cookie,
+                                     &r3d_req, &r3d_reply) == FX_OK);
+        assert(fx_test_z63_file_type == 7u);
+        memcpy(&revision, r3d_reply.data + 0u, 4u);
+        memcpy(&enabled, r3d_reply.data + 8u, 4u);
+        memcpy(&mode, r3d_reply.data + 12u, 4u);
+        assert(enabled == 1u && mode == 7u);
+
+        r3d_req.bytes = 0u;
+        r3d_req.arg[2] = 2u;
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     r3d, &r3d_owner, 1u, &r3d_cookie,
+                                     &r3d_req, &r3d_reply) == FX_OK);
         assert(fx_test_z63_file_type == saved_r3d_type);
-        assert(atomic_load(&state1.r3d_written) == 0u);
-        assert(fx_z63_r3d_ne_state() == FX_Z63_R3D_STOCK);
+        assert(atomic_load(&state1.r3d_written) == 1u);
+        assert(atomic_load(&state1.r3d_state) == FX_Z63_R3D_ARMED);
+        memcpy(&revision, r3d_reply.data + 0u, 4u);
+        memcpy(&enabled, r3d_reply.data + 8u, 4u);
+        memcpy(&mode, r3d_reply.data + 12u, 4u);
+        assert(enabled == 0u && mode == 7u);
+
+        r3d_set.expected_revision = revision;
+        r3d_req.arg[2] = 1u;
+        r3d_req.bytes = sizeof(r3d_set);
+        memcpy(r3d_req.data, &r3d_set, sizeof(r3d_set));
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     r3d, &r3d_owner, 1u, &r3d_cookie,
+                                     &r3d_req, &r3d_reply) == FX_OK);
+        assert(fx_test_z63_file_type == 7u);
+        r3d_req.bytes = 0u;
+        r3d_req.arg[2] = 2u;
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     r3d, &r3d_owner, 1u, &r3d_cookie,
+                                     &r3d_req, &r3d_reply) == FX_OK);
+        assert(fx_test_z63_file_type == saved_r3d_type);
+
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 0) ==
                Z63_GATE_OK);
+        assert(atomic_load(&state1.r3d_written) == 0u);
+        assert(fx_z63_r3d_ne_state() == FX_Z63_R3D_STOCK);
+        assert(fx_test_z63_file_type == saved_r3d_type);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     r3d, &r3d_owner, 2u, &r3d_cookie, 0, 0) ==
+               FX_CAPABILITY);
 
         /* A failed native GET keeps the restore visible and retryable. */
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 1) ==
@@ -1313,15 +1388,13 @@ int main(void) {
         assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 1);
         assert(fx_z63_item51_log_type(&state1, &item_value) == 0);
 
-        const FxPlatform *platform = fx_z63_sdk_platform();
-        const FxNamedBinding *r3d = find_binding(platform, "camera.video.r3d_ne");
         const FxNamedBinding *color = find_binding(platform, "camera.video.color");
         const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
         const FxNamedBinding *prores = find_binding(platform, "camera.video.codec_prores");
         const FxNamedBinding *session = find_binding(platform, "camera.video.record_session");
         FxPlatformOwner owner = {0};
         uint64_t cookie = 0u;
-        assert(r3d && color && desq && prores && session);
+        assert(color && desq && prores && session);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      r3d, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,

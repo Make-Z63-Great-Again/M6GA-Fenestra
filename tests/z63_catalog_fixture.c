@@ -33,6 +33,12 @@ FxResult fx_z63_assets_resource(uint32_t op, const FxServiceRequest *q, FxServic
     return FX_CAPABILITY;
 }
 
+FxResult fx_z63_r3d_ne_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token,
+                                uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
+    (void)op; (void)owner; (void)token; (void)cookie; (void)q; (void)a;
+    return FX_CAPABILITY;
+}
+
 static uint8_t package[65536];
 static uint32_t package_bytes, offset, cursor, opens, closes, dir_closes;
 static int mounted, aborted, conflict, close_error;

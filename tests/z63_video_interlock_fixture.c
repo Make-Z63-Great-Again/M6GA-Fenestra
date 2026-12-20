@@ -213,7 +213,7 @@ static void test_catalog_and_default_off_gate(void) {
 static void test_visible_admit_matrix(void) {
     static const uint32_t parents[] = {
         PR_HQ, PR_STD, PR_STD + 1u, PR_STD + 2u, HV10,
-        0x3184u, 0x3185u, 0x30f7u, 0x30f8u, 0x30f9u,
+        R3D_NE_FILE, 0x3184u, 0x3185u, 0x30f7u, 0x30f8u, 0x30f9u,
         0x30fau, 0x31bbu, 0x31bcu, 0u, UINT32_MAX,
     };
     assert(video_grade(PR_HQ) == 0);
@@ -232,6 +232,8 @@ static void test_visible_admit_matrix(void) {
                 if (video_raw(parent))
                     visible = parent == NRAW_FILE ? (row == 0u || row == 1u)
                                                   : (row == 2u || row == 3u);
+                else if (parent == R3D_NE_FILE)
+                    visible = row == 0u;
                 else if (grade >= 0)
                     visible = row == 4u || row == 5u ||
                               (logs && (row == 9u || row == 10u));
@@ -242,7 +244,8 @@ static void test_visible_admit_matrix(void) {
                     visible = 0;
                 assert(video_visible(parent, row, logs) == visible);
                 assert(video_stock_fallback(parent, row) ==
-                       (row < 9u && grade < 0 && parent != HV10));
+                       (row < 9u && grade < 0 && parent != HV10 &&
+                        parent != R3D_NE_FILE));
                 for (int grades = 0; grades <= 1; ++grades) {
                     int admit = visible && (grades || grade <= 0);
                     for (int busy = 0; busy <= 1; ++busy)
@@ -267,11 +270,14 @@ static void test_visible_admit_matrix(void) {
                 for (int fault = 0; fault <= 1; ++fault) {
                     for (int grades = 0; grades <= 1; ++grades) {
                         for (int logs = 0; logs <= 1; ++logs) {
-                            int expected = master && ready && !fault &&
-                                ((page == VIDEO_FILE && grades) ||
-                                 (page == VIDEO_TONE && (grades || logs)));
-                            assert(video_custom_page(page, master, ready, fault,
-                                                     grades, logs) == expected);
+                            for (int r3d = 0; r3d <= 1; ++r3d) {
+                                int expected = master && ready && !fault &&
+                                    ((page == VIDEO_FILE && (grades || r3d)) ||
+                                     (page == VIDEO_TONE &&
+                                      (grades || logs || r3d)));
+                                assert(video_custom_page(page, master, ready, fault,
+                                                         grades, logs, r3d) == expected);
+                            }
                         }
                     }
                 }
@@ -317,7 +323,7 @@ static void test_video_page_build(void) {
     VideoList files;
     memset(&files, 0, sizeof(files));
     video_build(&files, &page, 100u, 0u, 3303u);
-    assert(files.desc.count == 13u);
+    assert(files.desc.count == 14u);
     for (unsigned i = 0u; i < 4u; ++i) assert(files.rows[i].word[6] == file_ids[i]);
     for (unsigned i = 0u; i < 3u; ++i) {
         unsigned j = 4u + i;
@@ -327,7 +333,10 @@ static void test_video_page_build(void) {
     }
     for (unsigned i = 4u; i < 10u; ++i)
         assert(files.rows[i + 3u].word[6] == file_ids[i]);
-    for (unsigned i = 0u; i < 13u; ++i)
+    assert(files.rows[13].word[6] == R3D_NE_FILE);
+    assert((files.rows[13].word[4] & UINT32_C(0x221d)) == UINT32_C(0x0d));
+    assert(files.events[13] == (uintptr_t)files.actions);
+    for (unsigned i = 0u; i < 14u; ++i)
         assert(files.rows[i].word[6] != 7u && files.rows[i].word[6] != 11837u);
 
     memset(&stock, 0, sizeof(stock));
@@ -364,7 +373,7 @@ static void test_video_page_build(void) {
     assert(tones.rows[9].word[0] == 3343u && tones.rows[10].word[0] == 3344u);
     assert(tones.rows[11].word[0] == 3343u && tones.rows[12].word[0] == 3344u);
     assert(tones.actions[5].callback == 102u && tones.actions[5].next == 0x714u);
-    puts("fixture: 0x116/0x117 copied rows keep codec interlock and no R3D row");
+    puts("fixture: 0x116/0x117 copied rows keep codec interlock and guarded R3D row");
 }
 
 int main(void) {
