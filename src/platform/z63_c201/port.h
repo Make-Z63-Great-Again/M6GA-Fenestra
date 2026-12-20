@@ -146,6 +146,7 @@ typedef struct FxZ63PortState {
     /* 0: no saved gate config yet, 1: loaded, 2: corrupt/unreadable. */
     _Atomic uint32_t fenestra_config_loaded;
     _Atomic uint32_t fenestra_master_on;
+    _Atomic uint32_t lut_config_restored;
     uint64_t fenestra_armed_mask;
     FxZ63NativeExtRow ext_rows[Z63_GATE_MAX_FEATURES];
     _Atomic uint32_t ptp_ready;

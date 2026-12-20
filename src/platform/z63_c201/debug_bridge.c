@@ -16,7 +16,11 @@
 #include "save_diag.h"
 #include "z63_debug_card_fs.h"
 #include "raw_precapture.h"
-#include "z63_feature_catalog.h"
+#include "z63_assets.h"
+#include "h265_log3g10.h"
+#include "item51_runtime.h"
+#include "log_interlock.h"
+#include "view_assist_runtime.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
 #endif
@@ -58,6 +62,8 @@ static uint32_t debug_last_page_id = 690u;
 
 enum { FX_Z63_LOG_INFO = 1u, FX_Z63_LOG_WARNING = 2u, FX_Z63_LOG_ERROR = 3u };
 extern int fx_card_port_boot_aborted(void);
+extern uint32_t fx_z63_color_read_setting(uint32_t, uint32_t *);
+extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
 
 static uint32_t now_ms(void) {
     return (uint32_t)fx_card_boot_clock_ms(0);
@@ -581,6 +587,28 @@ static uint32_t diag_append_hex32(char *buf, uint32_t cap, uint32_t pos, uint32_
     return pos;
 }
 
+static uint32_t diag_append_u64(char *buf, uint32_t cap, uint32_t pos,
+                                uint64_t value) {
+    char tmp[20];
+    uint32_t n = 0u;
+    do {
+        tmp[n++] = (char)('0' + (value % 10u));
+        value /= 10u;
+    } while (value && n < sizeof(tmp));
+    while (n && pos + 1u < cap) buf[pos++] = tmp[--n];
+    return pos;
+}
+
+static uint32_t diag_append_i32(char *buf, uint32_t cap, uint32_t pos,
+                                int32_t value) {
+    if (value < 0) {
+        pos = diag_append_str(buf, cap, pos, "-");
+        return diag_append_u32(buf, cap, pos,
+                               (uint32_t)(-(value + 1)) + 1u);
+    }
+    return diag_append_u32(buf, cap, pos, (uint32_t)value);
+}
+
 static uint32_t diag_append_save(char *buf, uint32_t cap, uint32_t pos,
                                  const char *name, const FxZ63SaveDiag *diag) {
     pos = diag_append_str(buf, cap, pos, name);
@@ -648,6 +676,34 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     uint32_t debug_loaded = 0u, debug_phase = 0u, debug_entered = 0u;
     diag_debug_module(state, &debug_loaded, &debug_phase, &debug_entered);
     uint32_t pos = 0u;
+    uint32_t log_type = FX_Z63_LOG_NLOG;
+    uint32_t file_type = 0u;
+    uint32_t tone_key = 0u;
+    uint32_t tone = 0u;
+    uint32_t va_native = 0u;
+    uint32_t lut_slot = FX_Z63_LUT3D_OFF;
+    uint32_t lut_kind = FX_Z63_LUT3D_KIND_CREATIVE;
+    uint32_t lut_route = FX_Z63_LUT3D_ROUTE_DEFAULT;
+    const int log_selected = fx_z63_item51_log_type(state, &log_type);
+    const int file_read_ok = fx_z63_color_read_setting(FX_Z63_LOG_FILE_TYPE_KEY,
+                                                       &file_type) == 1u;
+    if (file_read_ok)
+        tone_key = fx_z63_log_tone_key(file_type);
+    const int tone_read_ok = tone_key != 0u &&
+        fx_z63_color_read_setting(tone_key, &tone) == 1u;
+    const uint32_t wanted_tone = file_read_ok ?
+        fx_z63_log_expected_tone(file_type, log_type) : UINT32_MAX;
+    const uint32_t tone_write_ok = tone_read_ok &&
+        wanted_tone != UINT32_MAX && tone == wanted_tone ? 1u : 0u;
+    int32_t log_detect = -1;
+    z63_assets_backend_t *backend = fx_z63_assets_backend((FxZ63PortState *)state);
+    if (backend)
+        log_detect = (int32_t)z63_log_type_detect_io(&backend->log);
+    const uint32_t va_native_ok = fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY,
+                                                          &va_native) == 1u ? 1u : 0u;
+    (void)fx_z63_item51_lut3d_slot(state, &lut_slot);
+    (void)fx_z63_item51_lut3d_route(state, &lut_route);
+    (void)fx_z63_item51_lut3d_kind(state, &lut_kind);
     const FxZ63PhotoTools *photo = &state->photo;
     const uint32_t wide_stage =
         atomic_load_explicit(&photo->wide_stage, memory_order_relaxed);
@@ -842,6 +898,59 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                            fx_z63_lut3d_save_diag ? fx_z63_lut3d_save_diag() : 0);
     pos = diag_append_save(buf, cap, pos, " fn3_save",
                            fx_z63_fn3_save_diag ? fx_z63_fn3_save_diag() : 0);
+    pos = diag_append_str(buf, cap, pos, "\n");
+    pos = diag_append_str(buf, cap, pos, "log_type=");
+    pos = diag_append_u32(buf, cap, pos, log_type);
+    pos = diag_append_str(buf, cap, pos, "\nlog_selected=");
+    pos = diag_append_u32(buf, cap, pos, log_selected ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, "\nlog_detect=");
+    pos = diag_append_i32(buf, cap, pos, log_detect);
+    pos = diag_append_str(buf, cap, pos, "\nfile_type=");
+    pos = diag_append_u32(buf, cap, pos, file_type);
+    pos = diag_append_str(buf, cap, pos, "\ntone_key=");
+    pos = diag_append_hex32(buf, cap, pos, tone_key);
+    pos = diag_append_str(buf, cap, pos, "\ntone=");
+    pos = diag_append_u32(buf, cap, pos, tone);
+    pos = diag_append_str(buf, cap, pos, "\ntone_read_ok=");
+    pos = diag_append_u32(buf, cap, pos, tone_read_ok ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, "\ntone_write_ok=");
+    pos = diag_append_u32(buf, cap, pos, tone_write_ok);
+    pos = diag_append_str(buf, cap, pos, "\nlut_selected=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->item51.lut3d_selected,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\nlut_file_idx=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_lut3d_file_selected(state));
+    pos = diag_append_str(buf, cap, pos, "\nlut_slot=");
+    pos = diag_append_u32(buf, cap, pos, lut_slot);
+    pos = diag_append_str(buf, cap, pos, "\nlut_active=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_lut3d_active() ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, "\nlut_size=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_lut3d_size());
+    pos = diag_append_str(buf, cap, pos, "\nlut_generation=");
+    pos = diag_append_u64(buf, cap, pos, fx_z63_lut3d_generation());
+    pos = diag_append_str(buf, cap, pos, "\nlut_route=");
+    pos = diag_append_u32(buf, cap, pos, lut_route);
+    pos = diag_append_str(buf, cap, pos, "\nlut_kind=");
+    pos = diag_append_u32(buf, cap, pos, lut_kind);
+    pos = diag_append_str(buf, cap, pos, "\nlut_error=");
+    pos = diag_append_i32(buf, cap, pos, (int32_t)fx_z63_lut3d_error());
+    pos = diag_append_str(buf, cap, pos, "\nva_mirror=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->item51.view_assist,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\nva_selected=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->item51.view_assist_selected,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\nva_native=");
+    pos = diag_append_u32(buf, cap, pos, va_native);
+    pos = diag_append_str(buf, cap, pos, "\nva_native_ok=");
+    pos = diag_append_u32(buf, cap, pos, va_native_ok);
+    pos = diag_append_str(buf, cap, pos, "\nassets_log_cave_read=");
+    pos = diag_append_u64(buf, cap, pos, state->assets_log_cave_read);
+    pos = diag_append_str(buf, cap, pos, "\nassets_log_cave_write=");
+    pos = diag_append_u64(buf, cap, pos, state->assets_log_cave_write);
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_str(buf, cap, pos, "photo_preimage=");
     pos = diag_append_u32(buf, cap, pos,

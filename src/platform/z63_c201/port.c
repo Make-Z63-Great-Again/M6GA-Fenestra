@@ -89,6 +89,7 @@ static FxZ63PortState *ensure_state(void) {
     fx_z63_ptp_init(&state->ptp);
     fx_z63_debug_prepare(state);
     fx_z63_item51_init(&state->item51);
+    atomic_init(&state->lut_config_restored, 0u);
     fx_z63_pc_ring_init(&state->precapture);
     fx_z63_wav_shutter_init(&state->wav_shutter);
     fx_z63_ai_init(&state->ai);

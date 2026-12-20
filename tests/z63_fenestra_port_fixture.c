@@ -1500,11 +1500,13 @@ int main(void) {
     assert(u16_eq(txt, u"ProRes 422 LT 10位 (MOV)"));
     fx_z63_menu_text(1, 3344, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Log3G10"));
-    /* Stock N-Log value labels only change under tone==2. */
+    /* Log labels follow the codec-specific tone interlock. */
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Log3G10"));
+    g_tone_h265 = FX_Z63_LOG_TONE_LOG3G10;
     fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Log3G10"));
+    g_tone_h265 = FX_Z63_LOG_TONE_NLOG;
     assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_SLOG3));
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
     assert(u16_eq(txt, u"S-Log3"));

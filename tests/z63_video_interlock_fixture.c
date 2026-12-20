@@ -260,8 +260,9 @@ static void test_visible_admit_matrix(void) {
                 }
             }
             if (row <= 12u) {
-                assert(video_row_tone(row) ==
-                       (row == 4u || row == 6u ? 0u : row == 7u ? 1u : 2u));
+                assert(video_row_tone(parent, row) ==
+                       (parent == HV10 && row == 12u ? 3u :
+                        row == 4u || row == 6u ? 0u : row == 7u ? 1u : 2u));
                 assert(video_row_log(row) ==
                        (row >= 9u ? 1u + (row - 9u) % 2u : 0u));
             }

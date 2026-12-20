@@ -3,6 +3,7 @@
 #include "../src/platform/z63_c201/item51_runtime.h"
 #include "../src/platform/z63_c201/nlog_nr_runtime.h"
 #include "../src/platform/z63_c201/view_assist_runtime.h"
+#include "../src/platform/z63_c201/log_interlock.h"
 #include "../src/platform/z63_c201/save_diag.h"
 #include "h265_log3g10.h"
 #include "fenestra.h"
@@ -23,6 +24,13 @@ uint8_t fx_test_z63_va_index;
 uint32_t fx_test_z63_va_variant;
 uint8_t fx_test_z63_va_cache_byte;
 static uint32_t settings[2];
+static uint32_t color_file_type = FX_Z63_LOG_FILE_H265_10;
+static uint32_t color_tone_h265 = FX_Z63_LOG_TONE_NLOG;
+static uint32_t color_tone_prores = FX_Z63_LOG_TONE_NLOG;
+static uint32_t color_tone_write_fail;
+static uint32_t color_tone_read_fail;
+static uint32_t color_tone_readback_bad;
+static uint32_t color_tone_reads;
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return &host_record; }
@@ -43,6 +51,50 @@ uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value)
 {
     if (key == FX_Z63_NLOG_NR_LEVEL_KEY) { settings[0] = value; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { settings[1] = value; return 1u; }
+    return 0u;
+}
+
+uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value)
+{
+    if (!value)
+        return 0u;
+    if (key == FX_Z63_LOG_FILE_TYPE_KEY) {
+        *value = color_file_type;
+        return 1u;
+    }
+    if (key == FX_Z63_LOG_TONE_KEY_H265) {
+        if (color_tone_read_fail) return 0u;
+        if (color_tone_readback_bad && ++color_tone_reads >= 2u) {
+            *value = color_tone_h265 + 1u;
+            return 1u;
+        }
+        *value = color_tone_h265;
+        return 1u;
+    }
+    if (key == FX_Z63_LOG_TONE_KEY_PRORES) {
+        if (color_tone_read_fail) return 0u;
+        if (color_tone_readback_bad && ++color_tone_reads >= 2u) {
+            *value = color_tone_prores + 1u;
+            return 1u;
+        }
+        *value = color_tone_prores;
+        return 1u;
+    }
+    return 0u;
+}
+
+uint32_t fx_z63_color_write_setting(uint32_t key, uint32_t value)
+{
+    if (key == FX_Z63_LOG_TONE_KEY_H265) {
+        if (color_tone_write_fail) return 0u;
+        color_tone_h265 = value;
+        return 1u;
+    }
+    if (key == FX_Z63_LOG_TONE_KEY_PRORES) {
+        if (color_tone_write_fail) return 0u;
+        color_tone_prores = value;
+        return 1u;
+    }
     return 0u;
 }
 
@@ -929,8 +981,8 @@ static void check_va_four_modes(void)
 
     uint16_t rgb[3];
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_OFF) == 0);
-    /* A burn-only or off route keeps the user's View Assist monitor setting. */
-    assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
+    /* OFF restores the user's explicit View Assist setting. */
+    assert(settings[1] == FX_Z63_VIEW_ASSIST_OFF);
     assert(fx_z63_view_assist_curve_a_table() == 0u);
     assert(fx_z63_lut3d_preview_sample_q16(&host_port, 16384u, 16384u,
                                            16384u, rgb) == 0);
@@ -948,7 +1000,7 @@ static void check_va_four_modes(void)
     assert(mock_slots[0] == mock_slot_stock[0]);
 
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_BURN) == 0);
-    assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
+    assert(settings[1] == FX_Z63_VIEW_ASSIST_OFF);
     assert(fx_z63_view_assist_curve_a_table() == 0u);
     assert(fx_z63_lut3d_preview_sample_q16(&host_port, 16384u, 16384u,
                                            16384u, rgb) == 0);
@@ -964,6 +1016,14 @@ static void check_va_four_modes(void)
     assert(fx_z63_lut3d_record_sample_q16(&host_port, 16384u, 16384u,
                                           16384u, rgb) == 1);
     assert(mock_slots[0] != mock_slot_stock[0]);
+    assert(fx_z63_view_assist_lut_restore(&host_port) == 0);
+    settings[1] = FX_Z63_VIEW_ASSIST_ON;
+    assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_MONITOR) == 0);
+    assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
+    assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_BURN) == 0);
+    assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
+    assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_OFF) == 0);
+    assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
     free(g_card_buf);
     g_card_buf = NULL;
     g_card_len = 0u;
@@ -1059,6 +1119,7 @@ int main(void)
     /* Runtime Log type apply/restore over the mocked C2.01 slots. */
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == 0);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_SLOG3);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(fx_z63_item51_log_type(&host_port, &value) == 1 &&
            value == FX_Z63_LOG_SLOG3);
     assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
@@ -1067,7 +1128,31 @@ int main(void)
     reset_va_cache();
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_LOG3G10) == 0);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
+    reset_va_cache();
+    color_tone_write_fail = 1u;
+    assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
+    color_tone_write_fail = 0u;
+    color_tone_read_fail = 1u;
+    assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
+    color_tone_read_fail = 0u;
+    color_tone_readback_bad = 1u;
+    color_tone_reads = 0u;
+    assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
+    color_tone_readback_bad = 0u;
+    color_tone_reads = 0u;
+    assert(fx_z63_item51_log_restore(&host_port) == 0);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
+    assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_NLOG);
+    assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_LOG3G10) == 0);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
     reset_va_cache();
     uint32_t saved_slots[MOCK_SLOT_COUNT];
     memcpy(saved_slots, mock_slots, sizeof(saved_slots));
