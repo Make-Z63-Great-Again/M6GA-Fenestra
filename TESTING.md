@@ -87,11 +87,11 @@
 
 ### 9. R3D NE 录制
 
-开关：总开关；在录像空闲时开启 R3D NE 分项（`视频功能` 或 WonderLantern 的「R3D NE」模块页）。若菜单里没有可用的 R3D NE 开关或提示不可用，保持默认关闭并连同菜单路径、DIAG 一起回报。
+开关：总开关 + `视频功能 > R3D NE 录制`，新增分项默认关闭，必须显式开启。只有 APP_READY、录像空闲且原厂前像检查通过时才会在 RAM 中安装 writer；不要在前像失败或录像中强迫开启。
 
-1. 等 APP_READY 且未录像时先看 DIAG：`r3d_state=0`、`r3d_written=0`、`r3d_pending=0`；开启后应变为 `r3d_state=2`、`r3d_written=1`、`r3d_pending=0`、`r3d_last_result=0`。
-2. 在原生视频菜单把文件类型选为 R3D NE，录一段至少数帧后正常停止；确认卡上生成 `.R3D` 文件。
-3. 只读复制首段 `.R3D` 和 `DIAG.TXT`，并记录 RED 工具或第三方解码器能否打开（不预设兼容）。空闲时关闭 R3D NE 再重启，确认状态和文件类型选择恢复原厂。
+1. 等 APP_READY 且未录像时，确认 `视频功能 > R3D NE 录制` 可见且默认关闭；先看 DIAG 应为 `r3d_state=0`、`r3d_written=0`、`r3d_pending=0`。空闲时打开总开关和 R3D NE 分项，期望变为 `r3d_state=2`、`r3d_written=1`、`r3d_pending=0`、`r3d_last_result=0`。
+2. 打开原生视频文件类型页，确认 R3D NE 行只在 writer 已安装后出现；选择后确认只保留 SDR 阶调，录一段至少数帧后正常停止，确认卡上生成 `.R3D` 文件。
+3. 只读复制首段 `.R3D` 和 `DIAG.TXT`，记录 RED 工具或第三方解码器能否打开（不预设兼容），并检查 BMFF 中 `stsd` 含 `NR3D`、每帧长度/偏移与 `mdat` 一致。空闲时关闭 R3D NE，确认文件类型选择恢复启用前值且诊断显示恢复结果；重启再确认状态回到 stock、无残留 writer。
 
 ### 10. 拔卡与插回
 
