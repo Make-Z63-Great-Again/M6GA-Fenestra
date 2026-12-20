@@ -142,7 +142,7 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
             if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
                 fx_z63_menu_install(state);
             fx_z63_bootdiag_write("menu_install");
-            fx_z63_diag_dump_now(state);
+            (void)fx_z63_diag_dump_now(state);
 #if defined(__aarch64__)
             /* After the Port menu: Fn3 touches only stock sites it does not use. */
             fx_z63_fn3_boot(state);
@@ -155,6 +155,8 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
             for (uint32_t i = 0u; i < workers; ++i)
                 worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
             fx_z63_timing_write(worker_ms, workers);
+            /* Best effort only. APP_READY must not wait on card I/O. */
+            (void)fx_z63_diag_dump_now(state);
         }
     }
     return result;

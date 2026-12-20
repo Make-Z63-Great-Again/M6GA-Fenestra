@@ -190,6 +190,9 @@ static void reset_frame(uint32_t sequence) {
     w32(g_e + 0x34u, 5u);
     w32(g_e + 0x38u, (UINT32_C(4040) << 16) | UINT32_C(6064));
     w64(g_e + 0x40u, payload_addr());
+    /* Stock writes the request length at E+0x48 (0x40E5D998) and submits it
+     * with the strip (TDEC 0x40E89784 reads E+0x48 into sp+72). */
+    w32(g_e + 0x48u, 9186816u);
 
     setup_jpeg(0x38u, 0x100u, 6064u, 4040u, JPG0_OFF, 0x120u, 0x400u);
     setup_jpeg(0xa0u, 0x120u, 1620u, 1080u, JPG1_OFF, 0x220u, 0x400u);
@@ -267,7 +270,8 @@ static void test_quality_matrix(void) {
                 shadow[0xdcu / 4u] = compression;
                 key_compression = compression;
                 uint32_t mode = 99u;
-                int he_release = (release == 3u || release == 6u) &&
+                int he_release = (release == 3u || release == 4u ||
+                                  release == 5u || release == 6u) &&
                     (compression == 3u || compression == 4u);
                 int selected = he_release && (type == 0u || type == 1u);
                 assert(fx_z63_pc_selection(release, type, compression, &mode) == selected);
@@ -311,7 +315,9 @@ static void test_hsfc_menu(void) {
     assert(fx_z63_pc_hsfc() == 1u);
     key_compression = 4u;
     key_release = 5u;
-    assert(fx_z63_pc_hsfc() == 1u);
+    assert(fx_z63_pc_hsfc() == 0u);
+    key_release = 4u;
+    assert(fx_z63_pc_hsfc() == 0u);
     key_release = 6u;
     host_gate = 0;
     assert(fx_z63_pc_hsfc() == 1u);
@@ -356,10 +362,6 @@ static void test_quality_display(void) {
         assert(values[2] == (int32_t)expect);
     }
     /* Outside the RAW admission window the stock value passes untouched. */
-    key_release = 5u; /* C60 */
-    assert(fx_z63_pc_hsfc() == 1u);
-    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
-    key_release = 3u; /* C30 */
     key_compression = 2u; /* lossless */
     assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
     key_compression = 4u; /* HE */
@@ -369,6 +371,10 @@ static void test_quality_display(void) {
     key_tier = 3u; /* unreadable tier: keep the stock enum */
     assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
     key_tier = 0u;
+    key_release = 2u; /* H*: outside the HSFC release window */
+    assert(fx_z63_pc_hsfc() == 0u);
+    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
+    key_release = 6u; /* C15 */
     /* A failed stock snapshot is returned as-is. */
     stock_batch_result = -1;
     memset(values, 0x5a, sizeof(values));
@@ -396,12 +402,24 @@ static void test_mark_admission(void) {
     assert(r32(g_m + 0x294u) == 3u);
     assert(has_raw_id());
 
+    /* C60/C120 run the same stock release-action shape, HSFC predicate and
+     * forced-combination gate as C15/C30, so they are admitted the same way. */
     reset_frame(1u);
     key_release = 5u;
-    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 0u && has_raw_id());
     reset_frame(1u);
     key_release = 4u;
-    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 0u && has_raw_id());
+    reset_frame(1u);
+    key_release = 5u;
+    key_quality = 1u;
+    key_compression = 3u;
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 1u && has_raw_id());
+    reset_frame(1u);
+    key_release = 4u;
+    key_quality = 1u;
+    key_compression = 3u;
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 1u && has_raw_id());
     reset_frame(1u);
     key_quality = 3u;
     assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
@@ -416,6 +434,59 @@ static void test_mark_admission(void) {
     assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
     reset_frame(1u);
     w32(g_e + 0x34u, 4u);
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
+}
+
+/* The sensor window differs per release mode, so the Port reads the strip
+ * geometry the encoder produced instead of assuming one.  Anything outside
+ * the evidenced envelope is rejected before the stock member table runs. */
+static void test_strip_geometry(void) {
+    /* A DX-sized strip (4000x2664) is accepted and its real length is what
+     * the RAW descriptor carries. */
+    reset_frame(1u);
+    key_release = 5u;
+    w32(g_e + 0x38u, (UINT32_C(2664) << 16) | UINT32_C(4000));
+    w32(g_e + 0x48u, 3995856u);
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 0u && has_raw_id());
+    uint64_t slot = 0u;
+    assert(fx_z63_pc_keep(g_e, g_r, (uint64_t)(uintptr_t)&slot) == 0u);
+    w64(g_r + 0x6c0u, 0u);
+    assert(fx_z63_pc_restore((uint64_t)(uintptr_t)&slot, g_r) == 0x4444u);
+    assert(fx_z63_pc_fill(7u, g_r, g_y, 3u, 0u, g_entry, 6u, 7u) == 0x5555u);
+    assert(r64(g_y + 0x58u) == r64(g_e + 0x30u));
+    assert(r64(g_y + 0x60u) == r64(g_e + 0x38u));
+    assert(r64(g_y + 0x68u) == payload_addr());
+    assert(r64(g_y + 0x70u) == 3995856u);
+
+    /* Zero length: the encoder has not reported a stream yet. */
+    reset_frame(1u);
+    key_release = 5u;
+    w32(g_e + 0x48u, 0u);
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
+    /* Longer than the largest FX window can produce. */
+    reset_frame(1u);
+    key_release = 5u;
+    w32(g_e + 0x48u, 9187969u);
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
+    /* Zero or oversized dimensions. */
+    reset_frame(1u);
+    w32(g_e + 0x38u, 0u);
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
+    reset_frame(1u);
+    w32(g_e + 0x38u, (UINT32_C(4041) << 16) | UINT32_C(6064));
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
+    reset_frame(1u);
+    w32(g_e + 0x38u, (UINT32_C(4040) << 16) | UINT32_C(6065));
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
+    /* Length overruns the payload buffer in the host window model. */
+    reset_frame(1u);
+    w32(g_e + 0x48u, (uint32_t)PAYLOAD_BYTES + 1u);
+    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
+    /* A stale FX length on a DX window is refused: it exceeds that
+     * window's own 3 bpp bound. */
+    reset_frame(1u);
+    w32(g_e + 0x38u, (UINT32_C(2664) << 16) | UINT32_C(4000));
+    w32(g_e + 0x48u, 9186816u);
     assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
 }
 
@@ -569,10 +640,13 @@ static void test_combo_and_exit_restore(void) {
     assert(fx_z63_pc_exit_restore_needed(2u, 1u) == 1);
     /* Leaving HSFC already at 3 needs nothing. */
     assert(fx_z63_pc_exit_restore_needed(1u, 3u) == 0);
-    /* C60/C120 (5, 4) are inside 3..6 but never admitted; still no
-     * restore because the Port never let RAW through for them. */
+    /* C60/C120 (5, 4) are inside 3..6 and now admitted like C15/C30;
+     * inside the window stock keeps forcing 3, so nothing to restore. */
     assert(fx_z63_pc_exit_restore_needed(5u, 3u) == 0);
     assert(fx_z63_pc_exit_restore_needed(4u, 3u) == 0);
+    /* Leaving HSFC from C60/C120 with RAW left behind must restore. */
+    assert(fx_z63_pc_exit_restore_needed(5u, 0u) == 0);
+    assert(fx_z63_pc_exit_restore_needed(2u, 0u) == 1);
 }
 
 int main(void) {
@@ -581,6 +655,7 @@ int main(void) {
     test_hsfc_menu();
     test_quality_display();
     test_mark_admission();
+    test_strip_geometry();
     test_keep_restore_and_disable();
     test_fill();
     test_ring_ledger();

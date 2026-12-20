@@ -14,6 +14,7 @@
 #include "fenestra_sha256.h"
 #include "save_diag.h"
 #include "z63_debug_card_fs.h"
+#include "raw_precapture.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
 #endif
@@ -678,6 +679,35 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&photo->diag_last_ctx_mode,
                                                memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, "\n");
+    /* RAW pre-capture state.  release/quality/compression are the ordinary
+     * setting keys; hsfc=0 means the Port is holding the stock JPEG-only
+     * predicate open for this mode.  pc_admit/pc_keep/pc_fill/pc_refuse are
+     * monotonic counters and pc_refuse_why is the DIAG code of the last
+     * refused frame (1 frame, 2 strip address, 3 format pair, 4 dimensions,
+     * 5 length, 6 payload). */
+    pos = diag_append_str(buf, cap, pos, "raw_pc release=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE));
+    pos = diag_append_str(buf, cap, pos, " quality=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY));
+    pos = diag_append_str(buf, cap, pos, " compression=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION));
+    pos = diag_append_str(buf, cap, pos, " hsfc=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_pc_hsfc());
+    pos = diag_append_str(buf, cap, pos, " ring_used=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.used);
+    pos = diag_append_str(buf, cap, pos, " ring_rejected=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.rejected);
+    pos = diag_append_str(buf, cap, pos, " pc_admit=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.admitted);
+    pos = diag_append_str(buf, cap, pos, " pc_keep=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.kept);
+    pos = diag_append_str(buf, cap, pos, " pc_fill=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.published);
+    pos = diag_append_str(buf, cap, pos, " pc_refuse=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.refused);
+    pos = diag_append_str(buf, cap, pos, " pc_refuse_why=");
+    pos = diag_append_u32(buf, cap, pos, state->precapture.last_refused);
     pos = diag_append_str(buf, cap, pos, "\n");
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
         const FxZ63DebugLog *entry =
@@ -1438,10 +1468,10 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
     return FX_Z63_DEBUG_OK;
 }
 
-void fx_z63_diag_dump_now(FxZ63PortState *state) {
+uint32_t fx_z63_diag_dump_now(void *context) {
     FxZ63DebugDiagInfo result;
     memset(&result, 0, sizeof(result));
-    (void)probe_diag_dump(state, 0u, &result);
+    return probe_diag_dump(context, 0u, &result);
 }
 
 static uint32_t probe_diag_read(void *context, uint32_t offset, uint32_t length,

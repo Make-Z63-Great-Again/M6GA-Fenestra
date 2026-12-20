@@ -414,6 +414,7 @@ static void test_catalog(void)
             assert(catalog[i].kind == Z63_EXT_KIND_PROVIDER);
             assert(catalog[i].category == Z63_CATEGORY_PHOTO);
             assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
             assert(catalog[i].native_location != NULL);
             assert(strcmp(catalog[i].id, "raw_precapture") == 0);
         }
@@ -530,7 +531,7 @@ static void test_first_boot_and_gate(void)
     assert(h.opened_path[0] == 'A');
     assert(strcmp(h.opened_path, Z63_FENESTRA_FONT_PATH) == 0);
     assert(adapter.gate.count == Z63_FEATURE_CATALOG_COUNT);
-    const uint32_t default_mask = UINT32_C(0x023ec4e0);
+    const uint32_t default_mask = UINT32_C(0x022e44e0);
     const uint32_t visible_mask = catalog_mask(0) & default_mask;
     assert(adapter.gate.enabled_mask == default_mask);
     assert(adapter.gate.armed_mask == visible_mask);
@@ -542,7 +543,12 @@ static void test_first_boot_and_gate(void)
     assert(!host_has_active_row(&h, "battery_guard"));
     assert(h.saved_master == 1 && h.save_calls >= 1);
     assert(z63_fenestra_adapter_feature_allowed(&adapter, "h265_quality"));
+    /* RAW pre-capture is default-off; the owner turns it on from the menu. */
+    assert(!z63_fenestra_adapter_feature_allowed(&adapter, "raw_precapture"));
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_RAW_PRECAPTURE, 1) == 0);
     assert(z63_fenestra_adapter_feature_allowed(&adapter, "raw_precapture"));
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_RAW_PRECAPTURE, 0) == 0);
+    assert(adapter.gate.enabled_mask == default_mask);
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "wav_shutter"));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "raw_quality"));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "r3d_ne"));
@@ -687,7 +693,7 @@ static void test_feature_toggle_and_persistence(void)
     struct mock_host h;
     z63_fenestra_host_t host;
     z63_fenestra_adapter_t adapter;
-    const uint32_t all = UINT32_C(0x023ec4e0);
+    const uint32_t all = UINT32_C(0x022e44e0);
     const uint32_t h265 = UINT32_C(1) << (Z63_FEATURE_H265_QUALITY - 1u);
 
     init_mock(&h, &host);

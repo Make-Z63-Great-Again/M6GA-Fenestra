@@ -12,6 +12,8 @@
 /* Stock HSFC quality combination: 3 = JPEG/HEIF only, RAW path off. */
 #define FX_Z63_PC_COMBO_JPEG 3u
 
+uint32_t fx_z63_raw_setting_get(uint32_t key);
+
 int fx_z63_pc_selection(uint32_t release, uint32_t quality,
                         uint32_t compression, uint32_t *frame_mode);
 /* The stock C15/C30 quality callbacks otherwise discard the RAW+JPEG tier
