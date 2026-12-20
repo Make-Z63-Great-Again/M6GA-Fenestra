@@ -302,6 +302,7 @@ FxResult fx_z63_photo_color(uint32_t o, const FxServiceRequest *q, FxServiceRepl
 FxResult fx_z63_record_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 FxResult fx_z63_nraw_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 uint32_t fx_z63_raw_setting_get(uint32_t k) { (void)k; return 0u; }
+uint32_t fx_z63_pc_hsfc(void) { return 1u; }
 int fx_test_z63_photo_preimage_ok = 1;
 uint32_t fx_z63_photo_setting_get(uint32_t k) {
     return k == UINT32_C(0x00002026) ? 0u : 0u;
@@ -931,7 +932,7 @@ int main(void) {
     assert(category_row((FxNativeMenu *)system_page, u"只读调试桥") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)system_page, u"MiSans 中文字体") != 0xffffffffu);
     struct { FxNativePage *page; const uint16_t *label; const uint16_t *help; } help_rows[] = {
-        { photo_page, u"高速连拍 RAW", u"C15/C30连拍可选RAW和RAW+JPEG" },
+    { photo_page, u"高速连拍 RAW", u"C15-C120高速连拍可选RAW和RAW+JPEG" },
         { photo_page, u"照片画幅与格式", u"当前仍用原厂画幅和格式，不新增" },
         { video_cat_page, u"H.265 码率", u"码率越低文件越小，按需选档" },
         { video_cat_page, u"N-RAW 画质", u"N-RAW录制档位越高码流越大" },
@@ -959,7 +960,8 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"状态: 已启用 13/21 已存0m"));
+    /* raw_precapture is default-off: 12 of the 21 visible switches arm. */
+    assert(u16_eq(txt, u"状态: 已启用 12/21 已存0m"));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);
