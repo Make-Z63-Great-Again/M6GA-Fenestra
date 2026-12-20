@@ -15,6 +15,7 @@ struct FxZ63PortState;
 #define FX_Z63_GYRO_STEM_MAX 16u
 #define FX_Z63_GYRO_LINE_MAX 48u
 #define FX_Z63_GYRO_BUF_BYTES 2048u
+#define FX_Z63_GYRO_RESULT_NONE UINT32_C(0xffffffff)
 
 typedef struct {
     uint64_t ticks;
@@ -28,15 +29,25 @@ typedef struct {
 
 typedef struct {
     _Atomic uint32_t enabled;        /* gyro_gcsv feature armed */
+    _Atomic uint32_t app_ready;      /* set only after FX_BOOT_APP_READY */
     _Atomic uint32_t capturing;      /* samples accepted into the ring */
     _Atomic uint32_t recording;      /* sidecar file open */
     _Atomic uint32_t clips_done;     /* completed clips since boot */
     _Atomic uint32_t last_result;    /* 0 OK, else stock open/write/close error */
+    _Atomic uint32_t open_rc;        /* current/last clip, RESULT_NONE if untried */
+    _Atomic uint32_t write_rc;       /* current/last clip, RESULT_NONE if untried */
+    _Atomic uint32_t close_rc;       /* current/last clip, RESULT_NONE if untried */
+    _Atomic uint32_t video_start_events;
+    _Atomic uint32_t video_end_events;
+    _Atomic uint32_t samples;        /* samples accepted into the ring since boot */
+    _Atomic uint32_t path_captured;  /* clip paths published by the open gate */
     _Atomic uint32_t rows;           /* rows written to the current/last clip */
     _Atomic uint32_t tick_hz;        /* cntfrq_el0 at the first sample */
     _Atomic uint64_t start_ticks;    /* tick the stock movie state entered live */
     _Atomic uint32_t path_seq;       /* seqlock: odd = path publish in progress */
     _Atomic uint32_t route_installed;
+    _Atomic uint32_t last_movie_state;
+    _Atomic uint32_t last_live;
     char path[FX_Z63_GYRO_PATH_MAX]; /* "<dir><stem>.gcsv", published by the open gate */
     FxZ63GyroRing ring;
     int32_t fd;
@@ -54,6 +65,8 @@ void fx_z63_gyro_tick(struct FxZ63PortState *port);
 /* Startup (settings worker entry) and shutdown (worker exit). */
 void fx_z63_gyro_init(struct FxZ63PortState *port);
 void fx_z63_gyro_finish(struct FxZ63PortState *port);
+/* Must be called by the Port only after FX_BOOT_APP_READY succeeds. */
+void fx_z63_gyro_mark_app_ready(struct FxZ63PortState *port);
 /* Feature arm/rollback: on = capture armed; off closes any open sidecar. */
 void fx_z63_gyro_set_enabled(struct FxZ63PortState *port, int on);
 int fx_z63_gyro_route_set(struct FxZ63PortState *port, int on);

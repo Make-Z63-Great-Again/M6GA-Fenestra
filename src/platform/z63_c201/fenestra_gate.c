@@ -119,6 +119,11 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
     switch (desc->id_code) {
     case Z63_FEATURE_GYRO_GCSV:
         fx_z63_gyro_set_enabled(port, 1);
+        if (atomic_load_explicit(&port->gyro.app_ready, memory_order_acquire) &&
+            fx_z63_gyro_route_set(port, 1) < 0) {
+            fx_z63_gyro_set_enabled(port, 0);
+            return Z63_GATE_ERR_ARM;
+        }
         break;
     case Z63_FEATURE_NLOG_NR:
         {
@@ -395,9 +400,10 @@ static int host_state_load(void *ctx, int *out_master_on,
         return Z63_GATE_ERR_INVALID;
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return Z63_GATE_ERR_STATE;
-    /* V4 module switches are keyed by manifest id. Read this catalog before
-     * falling back to the legacy bitmask file. */
-    int32_t mfd = fx_card_boot_open(0, MODULES_CFG_PATH, FX_TEXT_READ);
+    /* A persisted GATE.CFG is authoritative. MODULES.CFG is only a package-era fallback. */
+    int32_t gate_probe = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
+    if (gate_probe >= 0) (void)fx_card_boot_close(0, gate_probe);
+    int32_t mfd = gate_probe < 0 ? fx_card_boot_open(0, MODULES_CFG_PATH, FX_TEXT_READ) : -1;
     if (mfd >= 0) {
         char text[2049]; uint32_t total = 0u;
         while (total + 1u < sizeof(text)) {

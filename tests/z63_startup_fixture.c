@@ -15,6 +15,24 @@ void fx_z63_ptp_init(FxPtp *ptp) { (void)ptp; }
 void fx_z63_ptp_probe(FxZ63PortState *state) { (void)state; }
 void fx_z63_debug_prepare(FxZ63PortState *state) { (void)state; }
 void fx_z63_debug_shutdown(FxZ63PortState *state) { (void)state; }
+void fx_z63_bootdiag_write(const char *stage) { (void)stage; }
+void fx_z63_bootdiag_enable(void) {}
+void fx_z63_timing_begin(void) {}
+void fx_z63_timing_end(uint32_t slot) { (void)slot; }
+void fx_z63_timing_set(uint32_t slot, uint32_t ms) { (void)slot; (void)ms; }
+void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
+    (void)worker_ms; (void)count;
+}
+uint32_t fx_z63_diag_dump_now(void *context) { (void)context; return 0u; }
+uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker) {
+    (void)worker; return 0u;
+}
+int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *state, uint32_t id_code) {
+    (void)state; (void)id_code; return 0;
+}
+int fx_z63_fenestra_gate_set_feature(FxZ63PortState *state, uint32_t id_code, int on) {
+    (void)state; (void)id_code; (void)on; return 0;
+}
 void fx_z63_ai_init(FxZ63AiModels *state) { (void)state; }
 void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) { (void)photo; }
 void fx_z63_movie_trace_tick(FxZ63PortState *state) { (void)state; }
@@ -74,6 +92,7 @@ int32_t fx_z63_native_task_resume(int32_t task) {
 uintptr_t fx_card_port_state_get(void) { return (uintptr_t)port; }
 uintptr_t fx_card_port_state_publish(uintptr_t candidate) {
     if (!port) port = (FxZ63PortState *)candidate;
+    atomic_store(&port->fenestra_master_on, 1u);
     return (uintptr_t)port;
 }
 void fx_z63_menu_install(FxZ63PortState *p) { assert(port && p == port); ++menu_calls; }

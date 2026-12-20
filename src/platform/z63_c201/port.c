@@ -63,6 +63,7 @@ static FxZ63PortState *ensure_state(void) {
     fx_z63_pixel_shift_init(&state->pixel_shift);
     fx_z63_photo_tools_init(&state->photo);
     fx_z63_photo_enhance_init(&state->photo_enhance);
+    fx_z63_gyro_init(state);
     FxZ63PortState *published = (FxZ63PortState *)fx_card_port_state_publish((uintptr_t)state);
     if (published != state) fx_card_boot_release(0, state);
     return published;
@@ -128,13 +129,19 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
         FxZ63PortState *state = ensure_state();
         if (state) {
             const uint64_t app_began = fx_card_boot_clock_ms(0);
+            fx_z63_gyro_mark_app_ready(state);
             fx_z63_timing_begin();
 #if defined(__aarch64__)
             (void)fx_z63_fenestra_gate_boot(state);
             (void)fx_z63_assets_font_boot(state);
 #endif
-            if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
-                (void)fx_z63_gyro_route_set(state, 1);
+            if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV)) {
+                fx_z63_gyro_set_enabled(state, 1);
+                if (fx_z63_gyro_route_set(state, 1) < 0) {
+                    fx_z63_gyro_set_enabled(state, 0);
+                    (void)fx_z63_fenestra_gate_set_feature(state, Z63_FEATURE_GYRO_GCSV, 0);
+                }
+            }
             fx_z63_timing_end(FX_T_APP_GATE);
             if (fx_z63_photo_enhance_menu_allowed(state))
                 fx_z63_photo_enhance_arm(state);
@@ -142,6 +149,7 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
             if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
                 fx_z63_menu_install(state);
             fx_z63_bootdiag_write("menu_install");
+            (void)fx_z63_diag_dump_now(state);
 #if defined(__aarch64__)
             /* After the Port menu: Fn3 touches only stock sites it does not use. */
             fx_z63_fn3_boot(state);

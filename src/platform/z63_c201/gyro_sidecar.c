@@ -3,7 +3,9 @@
 #include "port.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
-#include "save_diag.h"
+
+/* Optional in minimal host fixtures; the real Port provides debug_bridge.c. */
+extern uint32_t fx_z63_diag_dump_now(void *) __attribute__((weak));
 
 /* Stock C2.01 OS file service primitives, already hash-pinned by the Port
  * build (JOURNAL_CALLS) and resolved through the same defsym stubs. */
@@ -35,7 +37,7 @@ __attribute__((weak)) FxResult fx_card_boot_code_write(uintptr_t address,
                                                         uint32_t length)
 {
     (void)address; (void)bytes; (void)length;
-    return (FxResult)-1;
+    return FX_CAPABILITY;
 }
 #endif
 
@@ -79,8 +81,7 @@ static uint64_t tick_rate(void)
 
 #define FX_Z63_GYRO_ROUTE_SITE ((uintptr_t)0x41025464u)
 #define FX_Z63_GYRO_ROUTE_STOCK UINT32_C(0x14000009)
-extern uint64_t fx_z63_gyro_evr_hook(uint64_t);
-
+extern uint64_t fx_z63_gyro_evr_gate(uint64_t);
 #if !defined(__aarch64__)
 __attribute__((weak)) uint64_t fx_z63_gyro_evr_gate(uint64_t evr_obj)
 {
@@ -91,11 +92,13 @@ __attribute__((weak)) uint64_t fx_z63_gyro_evr_gate(uint64_t evr_obj)
 int fx_z63_gyro_route_set(FxZ63PortState *port, int on)
 {
     if (!port) return -1;
+    if (on && !atomic_load_explicit(&port->gyro.app_ready, memory_order_acquire))
+        return -1;
     uint32_t installed = atomic_load_explicit(&port->gyro.route_installed, memory_order_acquire);
     if (!!installed == !!on) return 0;
     uint32_t word = FX_Z63_GYRO_ROUTE_STOCK;
     if (on) {
-        intptr_t delta = (intptr_t)(uintptr_t)&fx_z63_gyro_evr_hook - (intptr_t)FX_Z63_GYRO_ROUTE_SITE;
+        intptr_t delta = (intptr_t)(uintptr_t)&fx_z63_gyro_evr_gate - (intptr_t)FX_Z63_GYRO_ROUTE_SITE;
         if ((delta & 3) || delta < -((intptr_t)1 << 27) || delta >= ((intptr_t)1 << 27)) return -1;
         word = UINT32_C(0x14000000) | ((uint32_t)(delta / 4) & UINT32_C(0x03ffffff));
     }
@@ -141,6 +144,50 @@ static uint32_t ring_pop(FxZ63GyroRing *ring, FxZ63GyroSample *out)
     return 1u;
 }
 
+static void reset_capture(FxZ63GyroSidecar *gyro)
+{
+    FxZ63GyroSample sample;
+    while (ring_pop(&gyro->ring, &sample)) {
+    }
+    atomic_store_explicit(&gyro->capturing, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->start_ticks, UINT64_MAX, memory_order_release);
+    atomic_store_explicit(&gyro->tick_hz, 0u, memory_order_release);
+}
+
+static void clear_path(FxZ63GyroSidecar *gyro)
+{
+    uint32_t seq = atomic_load_explicit(&gyro->path_seq, memory_order_acquire);
+    for (;;) {
+        if (seq & 1u) {
+            seq = atomic_load_explicit(&gyro->path_seq, memory_order_acquire);
+            continue;
+        }
+        if (atomic_compare_exchange_weak_explicit(&gyro->path_seq, &seq, seq + 1u,
+                                                  memory_order_acq_rel, memory_order_acquire))
+            break;
+    }
+    gyro->path[0] = '\0';
+    atomic_store_explicit(&gyro->path_seq, seq + 2u, memory_order_release);
+}
+
+static void store_io_result(FxZ63GyroSidecar *gyro, _Atomic uint32_t *slot, uint32_t rc)
+{
+    uint32_t expected = 0u;
+    atomic_store_explicit(slot, rc, memory_order_release);
+    if (rc != 0u)
+        (void)atomic_compare_exchange_strong_explicit(&gyro->last_result, &expected, rc,
+                                                      memory_order_acq_rel, memory_order_acquire);
+}
+
+static void begin_clip_results(FxZ63GyroSidecar *gyro)
+{
+    atomic_store_explicit(&gyro->rows, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->open_rc, FX_Z63_GYRO_RESULT_NONE, memory_order_release);
+    atomic_store_explicit(&gyro->write_rc, FX_Z63_GYRO_RESULT_NONE, memory_order_release);
+    atomic_store_explicit(&gyro->close_rc, FX_Z63_GYRO_RESULT_NONE, memory_order_release);
+    atomic_store_explicit(&gyro->last_result, 0u, memory_order_release);
+}
+
 /* Runs on the e-VR task with interrupts live: no card I/O, bounded work. */
 uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
 {
@@ -148,7 +195,8 @@ uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
     FxZ63GyroSidecar *gyro = port ? &port->gyro : 0;
     /* Only state 2 is a live recording; 1 (starting) and 3 (stopping) would
      * otherwise bleed stale samples into the next clip's timeline. */
-    if (gyro && atomic_load_explicit(&gyro->enabled, memory_order_acquire) &&
+    if (gyro && atomic_load_explicit(&gyro->app_ready, memory_order_acquire) &&
+        atomic_load_explicit(&gyro->enabled, memory_order_acquire) &&
         movie_state() == 2u) {
         FxZ63GyroSample sample;
         uint64_t base = evr_obj + UINT64_C(0x1210);
@@ -158,6 +206,7 @@ uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
             sample.v[axis] = (int16_t)*p;
         }
         if (ring_push(&gyro->ring, &sample)) {
+            atomic_fetch_add_explicit(&gyro->samples, 1u, memory_order_relaxed);
             if (atomic_fetch_add_explicit(&gyro->capturing, 1u, memory_order_acq_rel) == 0u) {
                 (void)clip_origin(gyro, sample.ticks);
                 atomic_store_explicit(&gyro->tick_hz, (uint32_t)tick_rate(), memory_order_release);
@@ -178,9 +227,31 @@ static int movie_file(const char *path)
         return 0;
     const char *ext = path + length - 4u;
     int mov = ext[0] == '.' && (ext[1] | 0x20) == 'm' && (ext[2] | 0x20) == 'o' && (ext[3] | 0x20) == 'v';
-    /* Nikon records into DSC_0001.~OV / .~EV and renames on close. */
-    int temporary = ext[0] == '.' && ext[1] == '~' && ext[2] == 'O' && ext[3] == 'V';
+    /* Nikon's C2.01 file-type pool records into .~OV / .~EV / .~P4 and
+     * renames on close; accept all three stock recording temporaries. */
+    int temporary = ext[0] == '.' && ext[1] == '~' &&
+                    ((ext[2] == 'O' && ext[3] == 'V') ||
+                     (ext[2] == 'E' && ext[3] == 'V') ||
+                     (ext[2] == 'P' && ext[3] == '4'));
     return mov || temporary;
+}
+
+/* Snapshot the open gate's sidecar path without racing its seqlock writer. */
+static int copy_path(FxZ63GyroSidecar *gyro, char out[FX_Z63_GYRO_PATH_MAX])
+{
+    for (uint32_t attempt = 0u; attempt < 4u; ++attempt) {
+        uint32_t seq = atomic_load_explicit(&gyro->path_seq, memory_order_acquire);
+        if (seq & 1u)
+            continue;
+        memcpy(out, gyro->path, FX_Z63_GYRO_PATH_MAX);
+        atomic_thread_fence(memory_order_acquire);
+        if (atomic_load_explicit(&gyro->path_seq, memory_order_acquire) == seq) {
+            out[FX_Z63_GYRO_PATH_MAX - 1u] = '\0';
+            return out[0] != '\0';
+        }
+    }
+    out[0] = '\0';
+    return 0;
 }
 
 /* File-service task context: latch the folder and stem the stock writer is
@@ -189,7 +260,9 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
 {
     FxZ63PortState *port = fx_z63_port_state();
     FxZ63GyroSidecar *gyro = port ? &port->gyro : 0;
-    if (!gyro || !created || movie_state() == 0u || !movie_file(path))
+    if (!gyro || !atomic_load_explicit(&gyro->app_ready, memory_order_acquire) ||
+        !atomic_load_explicit(&gyro->enabled, memory_order_acquire) ||
+        !created || movie_state() == 0u || !movie_file(path))
         return;
     uint32_t seq = atomic_load_explicit(&gyro->path_seq, memory_order_acquire);
     if (seq & 1u)
@@ -211,6 +284,7 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
             memcpy(gyro->path, path, stem);
             memcpy(gyro->path + stem, ".gcsv", 6u);
             atomic_store_explicit(&gyro->path_seq, seq + 2u, memory_order_release);
+            atomic_fetch_add_explicit(&gyro->path_captured, 1u, memory_order_relaxed);
             return;
         }
     }
@@ -271,19 +345,30 @@ static int emit(FxZ63GyroSidecar *gyro, const char *data, uint32_t length)
     while (done < length) {
         uint32_t room = FX_Z63_GYRO_BUF_BYTES - gyro->used;
         uint32_t take = length - done < room ? length - done : room;
-        if (!take) {
+        if (!room) {
             uint32_t written = 0u;
             uint32_t rc = fx_z63_journal_native_write(gyro->fd, gyro->buf, gyro->used, &written, 0);
             if (rc != 0u || written != gyro->used) {
-                atomic_store_explicit(&gyro->last_result, rc ? rc : FX_IO, memory_order_release);
+                store_io_result(gyro, &gyro->write_rc, rc ? rc : FX_IO);
                 return -1;
             }
+            store_io_result(gyro, &gyro->write_rc, 0u);
             gyro->used = 0u;
             continue;
         }
         memcpy(gyro->buf + gyro->used, data + done, take);
         gyro->used += take;
         done += take;
+        if (gyro->used == FX_Z63_GYRO_BUF_BYTES && done < length) {
+            uint32_t written = 0u;
+            uint32_t rc = fx_z63_journal_native_write(gyro->fd, gyro->buf, gyro->used, &written, 0);
+            if (rc != 0u || written != gyro->used) {
+                store_io_result(gyro, &gyro->write_rc, rc ? rc : FX_IO);
+                return -1;
+            }
+            store_io_result(gyro, &gyro->write_rc, 0u);
+            gyro->used = 0u;
+        }
     }
     return 0;
 }
@@ -296,10 +381,11 @@ static int flush(FxZ63GyroSidecar *gyro)
         return 0;
     rc = fx_z63_journal_native_write(gyro->fd, gyro->buf, gyro->used, &written, 0);
     if (rc != 0u || written != gyro->used) {
-        atomic_store_explicit(&gyro->last_result, rc ? rc : FX_IO, memory_order_release);
+        store_io_result(gyro, &gyro->write_rc, rc ? rc : FX_IO);
         gyro->used = 0u;
         return -1;
     }
+    store_io_result(gyro, &gyro->write_rc, 0u);
     gyro->used = 0u;
     return 0;
 }
@@ -310,8 +396,8 @@ static int close_clip(FxZ63GyroSidecar *gyro)
     uint32_t closed = fx_card_boot_close(0, gyro->fd);
     gyro->fd = -1;
     atomic_store_explicit(&gyro->recording, 0u, memory_order_release);
+    store_io_result(gyro, &gyro->close_rc, closed);
     if (closed != 0u) {
-        atomic_store_explicit(&gyro->last_result, closed, memory_order_release);
         failed = 1;
     }
     if (!failed)
@@ -325,11 +411,25 @@ void fx_z63_gyro_tick(FxZ63PortState *port)
     if (!port)
         return;
     FxZ63GyroSidecar *gyro = &port->gyro;
+    if (!atomic_load_explicit(&gyro->app_ready, memory_order_acquire) ||
+        !atomic_load_explicit(&gyro->enabled, memory_order_acquire))
+        return;
     int recording = atomic_load_explicit(&gyro->recording, memory_order_acquire) != 0;
     uint32_t state = movie_state();
     /* States 1 (starting) and 2 (live) belong to one clip; 0 and 3 end it. */
     int live = state == 1u || state == 2u;
     int accepting = state == 2u;
+    uint32_t was_live = atomic_exchange_explicit(&gyro->last_live, live ? 1u : 0u,
+                                                 memory_order_acq_rel);
+    atomic_store_explicit(&gyro->last_movie_state, state, memory_order_release);
+    int started = live && !was_live;
+    int ended = !live && was_live;
+    if (started) {
+        atomic_fetch_add_explicit(&gyro->video_start_events, 1u, memory_order_relaxed);
+        begin_clip_results(gyro);
+    } else if (ended) {
+        atomic_fetch_add_explicit(&gyro->video_end_events, 1u, memory_order_relaxed);
+    }
 
     /* Idle: drop anything the hook captured after the stop edge. */
     if (!live) {
@@ -345,9 +445,8 @@ void fx_z63_gyro_tick(FxZ63PortState *port)
     }
     if (recording != live) {
         if (live) {
-            uint32_t seq = atomic_load_explicit(&gyro->path_seq, memory_order_acquire);
-            const char *path = (seq & 1u) ? "" : gyro->path;
-            if (!path[0]) {
+            char path[FX_Z63_GYRO_PATH_MAX];
+            if (!copy_path(gyro, path)) {
                 /* No stock path yet: the hook keeps capturing, retry next tick. */
                 return;
             }
@@ -375,30 +474,35 @@ void fx_z63_gyro_tick(FxZ63PortState *port)
             atomic_store_explicit(&gyro->last_result, 0u, memory_order_release);
             int32_t fd = fx_z63_journal_native_open(path, 0x301u, FX_Z63_WRITE_ATTR);
             if (fd < 0) {
-                atomic_store_explicit(&gyro->last_result, (uint32_t)fd, memory_order_release);
+                store_io_result(gyro, &gyro->open_rc, (uint32_t)fd);
                 return;
             }
+            store_io_result(gyro, &gyro->open_rc, 0u);
             gyro->fd = fd;
             gyro->used = 0u;
             atomic_store_explicit(&gyro->recording, 1u, memory_order_release);
             if (emit(gyro, header, (uint32_t)pos) != 0) {
                 (void)close_clip(gyro);
+                reset_capture(gyro);
+                clear_path(gyro);
                 return;
             }
             /* Fall through and drain what the hook captured while opening. */
             recording = 1;
         } else if (recording) {
             (void)close_clip(gyro);
-            atomic_store_explicit(&gyro->capturing, 0u, memory_order_release);
-            /* Force the next clip to take a fresh origin. */
-            atomic_store_explicit(&gyro->start_ticks, UINT64_MAX, memory_order_release);
-            atomic_store_explicit(&gyro->tick_hz, 0u, memory_order_release);
-            atomic_store_explicit(&gyro->path_seq, atomic_load_explicit(&gyro->path_seq, memory_order_acquire) + 2u, memory_order_release);
+            reset_capture(gyro);
+            clear_path(gyro);
+            if (ended && fx_z63_diag_dump_now)
+                (void)fx_z63_diag_dump_now(port);
             return;
         }
     }
-    if (!recording)
+    if (!recording) {
+        if (ended && fx_z63_diag_dump_now)
+            (void)fx_z63_diag_dump_now(port);
         return;
+    }
     /* Drain the ring into the buffered writer; timestamp origin = clip start. */
     uint64_t origin = atomic_load_explicit(&gyro->start_ticks, memory_order_acquire);
     if (origin == UINT64_MAX)
@@ -412,6 +516,8 @@ void fx_z63_gyro_tick(FxZ63PortState *port)
         uint32_t length = format_line(line, sizeof(line), sample.ticks - origin, sample.v);
         if (emit(gyro, line, length) != 0) {
             (void)close_clip(gyro);
+            reset_capture(gyro);
+            clear_path(gyro);
             return;
         }
         atomic_fetch_add_explicit(&gyro->rows, 1u, memory_order_release);
@@ -424,7 +530,38 @@ void fx_z63_gyro_init(FxZ63PortState *port)
         return;
     FxZ63GyroSidecar *gyro = &port->gyro;
     gyro->fd = -1;
+    gyro->used = 0u;
+    atomic_store_explicit(&gyro->enabled, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->app_ready, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->capturing, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->recording, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->clips_done, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->last_result, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->open_rc, FX_Z63_GYRO_RESULT_NONE, memory_order_release);
+    atomic_store_explicit(&gyro->write_rc, FX_Z63_GYRO_RESULT_NONE, memory_order_release);
+    atomic_store_explicit(&gyro->close_rc, FX_Z63_GYRO_RESULT_NONE, memory_order_release);
+    atomic_store_explicit(&gyro->video_start_events, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->video_end_events, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->samples, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->path_captured, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->rows, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->tick_hz, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->path_seq, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->route_installed, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->last_movie_state, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->last_live, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->ring.head, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->ring.tail, 0u, memory_order_release);
+    atomic_store_explicit(&gyro->ring.dropped, 0u, memory_order_release);
+    gyro->path[0] = 0;
     atomic_store_explicit(&gyro->start_ticks, UINT64_MAX, memory_order_release);
+}
+
+void fx_z63_gyro_mark_app_ready(FxZ63PortState *port)
+{
+    if (!port)
+        return;
+    atomic_store_explicit(&port->gyro.app_ready, 1u, memory_order_release);
 }
 
 void fx_z63_gyro_set_enabled(FxZ63PortState *port, int on)
@@ -433,6 +570,13 @@ void fx_z63_gyro_set_enabled(FxZ63PortState *port, int on)
         return;
     FxZ63GyroSidecar *gyro = &port->gyro;
     if (on) {
+        if (!atomic_load_explicit(&gyro->app_ready, memory_order_acquire))
+            return;
+        reset_capture(gyro);
+        clear_path(gyro);
+        begin_clip_results(gyro);
+        atomic_store_explicit(&gyro->last_movie_state, 0u, memory_order_release);
+        atomic_store_explicit(&gyro->last_live, 0u, memory_order_release);
         atomic_store_explicit(&gyro->ring.head, 0u, memory_order_seq_cst);
         atomic_store_explicit(&gyro->ring.tail, 0u, memory_order_seq_cst);
         atomic_store_explicit(&gyro->start_ticks, UINT64_MAX, memory_order_release);
@@ -442,11 +586,12 @@ void fx_z63_gyro_set_enabled(FxZ63PortState *port, int on)
         return;
     }
     atomic_store_explicit(&gyro->enabled, 0u, memory_order_release);
-    if (atomic_load_explicit(&gyro->recording, memory_order_acquire))
+    if (atomic_load_explicit(&gyro->app_ready, memory_order_acquire) &&
+        atomic_load_explicit(&gyro->recording, memory_order_acquire))
         (void)close_clip(gyro);
-    atomic_store_explicit(&gyro->capturing, 0u, memory_order_release);
-    atomic_store_explicit(&gyro->start_ticks, UINT64_MAX, memory_order_release);
-    atomic_store_explicit(&gyro->tick_hz, 0u, memory_order_release);
+    reset_capture(gyro);
+    clear_path(gyro);
+    atomic_store_explicit(&gyro->last_live, 0u, memory_order_release);
 }
 
 void fx_z63_gyro_status(FxZ63PortState *port, uint32_t out[4])
@@ -470,7 +615,9 @@ void fx_z63_gyro_finish(FxZ63PortState *port)
     FxZ63GyroSidecar *gyro = &port->gyro;
     (void)fx_z63_gyro_route_set(port, 0);
     atomic_store_explicit(&gyro->enabled, 0u, memory_order_release);
-    if (atomic_load_explicit(&gyro->recording, memory_order_acquire))
+    if (atomic_load_explicit(&gyro->app_ready, memory_order_acquire) &&
+        atomic_load_explicit(&gyro->recording, memory_order_acquire))
         (void)close_clip(gyro);
-    atomic_store_explicit(&gyro->capturing, 0u, memory_order_release);
+    reset_capture(gyro);
+    clear_path(gyro);
 }
