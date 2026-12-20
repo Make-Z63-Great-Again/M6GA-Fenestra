@@ -1178,11 +1178,12 @@ uint64_t fx_z63_photo_tools_routeb_jpeg(uint64_t channel, uint64_t request,
     if (!port || !request)
         return fx_z63_photo_routeb_stock_jpeg(channel, request);
     uint8_t *req = (uint8_t *)(uintptr_t)request;
-    uint64_t original = routeb_rd64(req, 0x08u);
     uint8_t *buffer = 0;
     uint8_t *copy = 0;
+    /* Admission first: an unarmed route must not touch request or job. */
     if (!routeb_selected_area(port, 0))
         return fx_z63_photo_routeb_stock_jpeg(channel, request);
+    uint64_t original = routeb_rd64(req, 0x08u);
     if (original == 0u || !job || !primary || !file ||
         routeb_rd64((const void *)(uintptr_t)job, 0u) == 0u ||
         routeb_rd64(req, 0x10u) != file + 0x38u ||
@@ -1207,13 +1208,14 @@ uint64_t fx_z63_photo_tools_routeb_heif(uint64_t request, uint64_t callback,
     if (!port || !request)
         return fx_z63_photo_routeb_stock_heif(request, callback);
     uint8_t *req = (uint8_t *)(uintptr_t)request;
-    uint64_t original = routeb_rd64(req, 0u);
     uint8_t *buffer = 0;
     uint8_t *copy = 0;
-    uint64_t primary = job ? routeb_rd64((const void *)(uintptr_t)job, 0x600u) : 0u;
-    uint64_t file = job ? routeb_rd64((const void *)(uintptr_t)job, 0x620u) : 0u;
+    /* Admission first: an unarmed route must not touch request or job. */
     if (!routeb_selected_area(port, 0))
         return fx_z63_photo_routeb_stock_heif(request, callback);
+    uint64_t original = routeb_rd64(req, 0u);
+    uint64_t primary = job ? routeb_rd64((const void *)(uintptr_t)job, 0x600u) : 0u;
+    uint64_t file = job ? routeb_rd64((const void *)(uintptr_t)job, 0x620u) : 0u;
     if (original == 0u || !job || !primary || !file ||
         routeb_rd64((const void *)(uintptr_t)job, 0u) == 0u ||
         !routeb_job_context(port, job, primary, file, FX_Z63_ROUTE_B_HEIF, original)) {
