@@ -161,6 +161,13 @@ typedef struct FxZ63PortState {
     uint32_t fn3_cfg_save_count;
     uint32_t fn3_cfg_ready;
     uint32_t fn3_cfg_restoring;
+    /* Keep appended fields at the tail so earlier state offsets stay stable. */
+    _Atomic uint32_t r3d_written;
+    _Atomic uint32_t r3d_saved_type;
+    _Atomic uint32_t r3d_saved_valid;
+    _Atomic uint32_t app_ready;
+    _Atomic uint32_t r3d_pending;
+    _Atomic uint32_t r3d_last_result;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);

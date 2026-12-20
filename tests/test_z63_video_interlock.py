@@ -29,7 +29,7 @@ class VideoInterlockTests(unittest.TestCase):
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             ran = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=30)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-            self.assertIn("fixture: video catalog visibility and hidden gate rules", ran.stdout)
+            self.assertIn("fixture: video catalog visibility and default-off gate rules", ran.stdout)
             self.assertIn("fixture: video page visibility, stock fallback and admission matrix",
                           ran.stdout)
             self.assertIn("fixture: 0x116/0x117 copied rows keep codec interlock and no R3D row",

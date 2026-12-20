@@ -135,6 +135,8 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
             (void)fx_z63_fenestra_gate_boot(state);
             (void)fx_z63_assets_font_boot(state);
 #endif
+            atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
+            (void)fx_z63_fenestra_gate_r3d_retry(state);
             if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV)) {
                 fx_z63_gyro_set_enabled(state, 1);
                 if (fx_z63_gyro_route_set(state, 1) < 0) {

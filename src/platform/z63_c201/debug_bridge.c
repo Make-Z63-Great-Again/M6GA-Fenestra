@@ -754,6 +754,18 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, ":");
     pos = diag_append_hex32(buf, cap, pos,
                             atomic_load_explicit(&state->safe_format.last_status, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " r3d_state=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->r3d_state, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " r3d_written=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->r3d_written, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " r3d_pending=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->r3d_pending, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " r3d_last_result=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->r3d_last_result, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
                            fx_z63_fenestra_gate_save_diag ?

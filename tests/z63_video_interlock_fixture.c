@@ -103,7 +103,7 @@ static const z63_extension_desc_t *find_desc(const char *id) {
     return 0;
 }
 
-static void test_catalog_and_hidden_gate(void) {
+static void test_catalog_and_default_off_gate(void) {
     const z63_extension_desc_t *prores = find_desc("prores_ctrl");
     const z63_extension_desc_t *log_type = find_desc("item51.log_type");
     const z63_extension_desc_t *r3d = find_desc("r3d_ne");
@@ -127,12 +127,14 @@ static void test_catalog_and_hidden_gate(void) {
     assert(r3d->kind == Z63_EXT_KIND_PROVIDER && r3d->category == Z63_CATEGORY_VIDEO);
     assert((r3d->flags & Z63_EXT_FLAG_UI_ROW) != 0u);
     assert((r3d->flags & Z63_EXT_FLAG_HIDDEN) == 0u);
+    assert((r3d->flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
     assert(strcmp(r3d->provider, "camera.video.r3d_ne") == 0);
 
     assert(color->id_code == Z63_FEATURE_VIDEO_COLOR_LUT);
     assert(color->kind == Z63_EXT_KIND_PROVIDER && color->category == Z63_CATEGORY_VIDEO);
     assert((color->flags & Z63_EXT_FLAG_UI_ROW) != 0u);
     assert((color->flags & Z63_EXT_FLAG_HIDDEN) == 0u);
+    assert((color->flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
     assert(strcmp(color->provider, "camera.video.color") == 0);
 
     MockHost mock;
@@ -168,12 +170,14 @@ static void test_catalog_and_hidden_gate(void) {
     assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_VIDEO_COLOR_LUT) == 0);
 
     for (size_t i = 0u; i < count; ++i) {
-        if (catalog[i].id_code == Z63_FEATURE_R3D_NE ||
-            catalog[i].id_code == Z63_FEATURE_VIDEO_COLOR_LUT) {
+        if (catalog[i].id_code == Z63_FEATURE_VIDEO_COLOR_LUT) {
             assert(gate.entries[i].registered == 1u);
             assert(gate.entries[i].armed == 0u && gate.entries[i].row_bound == 0u);
             assert(z63_extension_gate_set_feature(&gate, catalog[i].id_code, 1) ==
-                   Z63_GATE_ERR_GATED);
+                   Z63_GATE_OK);
+            assert(gate.entries[i].armed == 1u);
+            assert(z63_extension_gate_set_feature(&gate, catalog[i].id_code, 0) ==
+                   Z63_GATE_OK);
         }
     }
     assert((z63_feature_catalog(NULL)[Z63_FEATURE_SAFE_FORMAT - 1u].flags &
@@ -182,6 +186,9 @@ static void test_catalog_and_hidden_gate(void) {
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 1) == Z63_GATE_OK);
     assert(z63_extension_gate_feature_allowed(&gate, "safe_format"));
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 0) == Z63_GATE_OK);
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_R3D_NE, 1) == Z63_GATE_OK);
+    assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_R3D_NE) == 1);
+    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_R3D_NE, 0) == Z63_GATE_OK);
     assert(gate.last_result == 0);
 
     int rollbacks = mock.rollback_calls;
@@ -206,7 +213,7 @@ static void test_catalog_and_hidden_gate(void) {
     assert(z63_extension_gate_feature_allowed(&gate, "item51.log_type") == 1);
     assert(z63_extension_gate_feature_allowed(&gate, "r3d_ne") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "video_color_lut") == 0);
-    puts("fixture: video catalog visibility and hidden gate rules");
+    puts("fixture: video catalog visibility and default-off gate rules");
 }
 
 static void test_visible_admit_matrix(void) {
@@ -228,7 +235,10 @@ static void test_visible_admit_matrix(void) {
         for (unsigned row = 0u; row <= 13u; ++row) {
             for (int logs = 0; logs <= 1; ++logs) {
                 int visible;
-                if (grade >= 0)
+                if (video_raw(parent))
+                    visible = parent == NRAW_FILE ? (row == 0u || row == 1u)
+                                                  : (row == 2u || row == 3u);
+                else if (grade >= 0)
                     visible = row == 4u || row == 5u ||
                               (logs && (row == 9u || row == 10u));
                 else if (parent == HV10)
@@ -318,7 +328,7 @@ static void test_video_page_build(void) {
     for (unsigned i = 0u; i < 3u; ++i) {
         unsigned j = 4u + i;
         assert(files.rows[j].word[6] == PR_STD + i);
-        assert((files.rows[j].word[4] & UINT32_C(0x221d)) == 0u);
+        assert((files.rows[j].word[4] & UINT32_C(0x221d)) == UINT32_C(0x0d));
         assert(files.events[j] == (uintptr_t)files.actions);
     }
     for (unsigned i = 4u; i < 10u; ++i)
@@ -355,7 +365,7 @@ static void test_video_page_build(void) {
     assert(tones.rows[12].word[6] == HV_LOG3);
     for (unsigned i = 9u; i < 13u; ++i) {
         assert((tones.rows[i].word[4] & UINT32_C(0x221d)) == 0u);
-        assert(tones.events[i] == (uintptr_t)tones.actions);
+        assert(tones.events[i] == (uintptr_t)tones.log_events);
     }
     assert(tones.rows[9].word[0] == 3343u && tones.rows[10].word[0] == 3344u);
     assert(tones.rows[11].word[0] == 3343u && tones.rows[12].word[0] == 3344u);
@@ -364,7 +374,7 @@ static void test_video_page_build(void) {
 }
 
 int main(void) {
-    test_catalog_and_hidden_gate();
+    test_catalog_and_default_off_gate();
     test_visible_admit_matrix();
     test_video_page_build();
     return 0;

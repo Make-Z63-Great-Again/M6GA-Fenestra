@@ -85,7 +85,7 @@ writer Port 现由 `host/build_z63_card_port.py` 默认启用（设 `FENESTRA_Z6
 
 1. 逐档录制核对 `apch/apcn/apcs/apco`、码率、时间估算和回放；NCTG 指针的真实录制调用与 parser 路由的 playback 解析仍待验。
 2. 适用重启回读：用 `snor-user-save=on` 做两段启动，确认 `0x06000F06/0x06000F3D` 的持久化；本次探针在 Core 返回点注入后退出，未走原厂关机保存。
-3. R3D NE：原生实现来自 Z63-Ultra `73f9c74`（`core/r3d_ne`，25 站点）；本轮已核验 stock 前像、零洞、回退契约与 N-RAW 组合（`tests/verify_z63_r3d_ne.py`、`r3d-ne-sites-73f9c74.json`），菜单/stub/码流运行时仍未启用，见 [z63-r3d-ne](z63-r3d-ne.md)。
+3. R3D NE：原生实现来自 Z63-Ultra `73f9c74`（`core/r3d_ne`，26 个 stock 站点并接入 RAM-only writer 安装器）；本轮已核验 stock 前像、零洞、回退契约与 N-RAW 组合（`tests/verify_z63_r3d_ne.py`、`r3d-ne-sites-73f9c74.json`），运行时默认关闭，见 [z63-r3d-ne](z63-r3d-ne.md)。
 4. C15/C30 预拍：G11、`0x06000502`、半按历史帧与 NEF/JPEG 配对写者未接入；下一步先验证 G11 live 与原厂半按事件，再动写者。
 5. 实体机、实卡与真实录像键不在本分支范围。
 
