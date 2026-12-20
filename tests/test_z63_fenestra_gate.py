@@ -184,9 +184,11 @@ class Z63FenestraGateTests(unittest.TestCase):
             block = menu[menu.index(start):menu.index(end, menu.index(start))]
             return re.findall(r'u"([^"]*)"', block)
 
-        labels = literals("static const uint16_t labels[32u]",
+        # The table extent follows the last feature code (FEATURE_HELP_TEXT_COUNT),
+        # so anchor on the declaration and not on a dimension literal.
+        labels = literals("static const uint16_t labels[",
                           "static const uint16_t *ext_feature_help")
-        helps = literals("static const uint16_t help[32u]",
+        helps = literals("static const uint16_t help[",
                          "void fx_z63_menu_text")
         main_help = literals("static const uint16_t main_help[10u]",
                              "uint32_t hid =")

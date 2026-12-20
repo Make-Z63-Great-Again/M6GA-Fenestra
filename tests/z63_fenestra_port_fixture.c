@@ -896,7 +896,9 @@ int main(void) {
     assert(og_row == 0xffffffffu);
     assert(!fx_z63_item51_opengate_available(&state1, 6u));
     assert(((FxNativeDescriptor *)(uintptr_t)focus_page->descriptor)->count == 2u);
-    assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 6u);
+    /* Battery guard, config menu, debug bridge, safe format, 2 stock rows. */
+    assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 7u);
+    assert(category_row((FxNativeMenu *)system_page, u"格卡保护") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"RAW 画质") == 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"像素位移合成") == 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"高速连拍 RAW") != 0xffffffffu);
@@ -959,7 +961,8 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"状态: 已启用 13/21 已存0m"));
+    /* 22 visible rows: safe_format adds one visible, default-off row. */
+    assert(u16_eq(txt, u"状态: 已启用 13/22 已存0m"));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);
