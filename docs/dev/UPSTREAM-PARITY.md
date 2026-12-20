@@ -1,11 +1,11 @@
 ﻿# Z6III C2.01 与上游 Fenestra v1.0 差距表
 
-更新时间：2026-12-20。范围以 Fenestra v1.0 README 与 docs/anyzcam.md、card-payload.md、design-decisions.md、porting.md、module-format.md 为准。本表基于当前 `w1-v4-features`（`003b411`）与 C2.01 源码静态核对，未执行真机、实体卡或 QEMU。
+更新时间：2026-12-20。范围以 Fenestra v1.0 README 与 docs/anyzcam.md、card-payload.md、design-decisions.md、porting.md、module-format.md 为准。本表基于组织仓 `fenestra-z6iii` 最新 `main`（`175fe8a`）之上的 `upstream-parity10-20261220` 分支核对；宿主回归、前像校验与 QEMU 冷启/APP_READY 注入见提交与 PR 证据，未执行真机或实体卡。
 
 | 上游特性 | 状态 | 证据 | 结论与缺口 |
 |---|---|---|---|
 | AnyZCam `.zplugin` 免密钥安装 | 已支持（离线，默认关） | `host/z63_loader_profile.py`、`host/build_card_loader.py`、`host/zplugin.py`、`tests/test_z63_zplugin_loader.py` | C2.01 loader 生成不超过 8192 B 的 SAPLUGIN v6（仅触及 unit 15/107，LOADER 分区零改动），`zplugin-inspect` 离线 replay 与错误前像拒绝通过；真机安装未做。 |
-| FNB3+FPI1 PIE DDR Core & Ports | 已支持（离线，默认关） | `host/build_z63_card_port.py`、`host/card_payload.py`、`src/card_boot_entry.c`、`src/core_port.c`、`tests/test_card_payload.py`、`tests/test_z63_boot.py` | C2.01 共享 Core（311300 B，655 个 RELATIVE 重定位，582 个导出）与 PIE Port（309256 B，749568 B 总内存，117 条 veneer 路由）通过 FNB3/FPI1 头、CRC-32、语义 ABI 与 PIE 重定位校验；phase=4 见每轮 `w1-verify` 记录。 |
+| FNB3+FPI1 PIE DDR Core & Ports | 已支持（离线，默认关） | `host/build_z63_card_port.py`、`host/card_payload.py`、`src/card_boot_entry.c`、`src/core_port.c`、`tests/test_card_payload.py`、`tests/test_z63_boot.py` | C2.01 共享 Core（311300 B，655 个 RELATIVE 重定位，582 个导出）与 PIE Port（309256 B，749568 B 总内存，117 条 veneer 路由）通过 FNB3/FPI1 头、CRC-32、语义 ABI 与 PIE 重定位校验；最终卡包 QEMU 冷启 phase=4 与 APP_READY 注入结果见 PR 验证记录。 |
 | FNOR v1/v2 叠加（SOLID、SNOR_USER、Live DDR） | 已支持（C2.01 离线，默认关） | `host/inspect_nor_access.py`、`host/inspect_nor_resource.py`、`host/inspect_nor_cpu.py`、`host/build_z63_card_port.py`、`tests/test_z63_nor_overlay.py`、`docs/nor-porting.md` | C2.01 同步 profile：3 条资源指针前像 + 回调包装 + 3 条 MMU 门，共 7 条默认关路由；`0x40cb8098` 是同步缓存映射器，不是异步 `copy_submit`，已证实并刻意不挂错 ABI。SOLID/SNOR_USER/Live DDR 走 Core 叠加；纯缓存映射消费者未透明覆盖，机身 NOR 写擦仍禁用。 |
 | 槽 0 独占的多机单卡 | 已支持（离线） | `src/card_boot_entry.c`、`src/storage_paths.h`、`host/platform_profiles.py`、`tests/test_z63_slot0_exclusive.py` | C2.01 只使用槽 0 的 `A:`；`236BBD` 唯一映射到 `P_236BBD`，loader/Port 选择不探测 `B:`；无匹配负载或不匹配 TAG6 走 stock CAS fallback，独立测试覆盖 TAG6 唯一性、`BOOT.BIN`/Port 名与无写卡。真机多机单卡切换未做。 |
 | Safe Format 格卡保护 | 已支持（C2.01 离线，默认关，PR #16 待审） | `src/card_safe_format.c`、`src/platform/z63_c201/port.c`、`tests/test_z63_safe_format.py`、`docs/z63-safe-format.md` | C2.01 只挂槽 0 A 卡的存储类格式化入口（opcode `0x1e`），B 卡保持原厂；前像与门禁默认关，探测失败 fail-closed，不落入原厂格式化。仅清理媒体目录并拒绝 `A:\FENESTRA`、`A:\SAPPLED.BIN`；QEMU 看不到原生格式化路径，真机行为与 `DIAG.TXT` 的 `safe_format=` 字段未验。 |
@@ -15,11 +15,11 @@
 | 外部模块启用开关 | 已支持（C2.01 离线，默认关） | `src/platform/z63_c201/fenestra_gate.c`、`src/platform/z63_c201/fenestra_gate.h`、`include/fenestra_switches.h`、`wlm-src/build_wlm.py`、`tests/test_z63_fenestra_gate.py`、`docs/dev/V4.md` | `A:\FENESTRA\MODULES.CFG` 使用 `FXMC` v1 20 B 头（魔数/版本/记录数/长度/CRC-32）加按模块 id 索引的 `master=`/`<id>=0/1` 正文；整份 CRC 或记录数不符即拒绝并回退 `GATE.CFG`/默认值，缺 `master=1` 不会开门，未知 id 保持关闭。保存先写 `GATE.CFG` 并精确回读，再写 `MODULES.CFG`，整张目录开关表与 WLM manifest `switch.id`/模块文件名统一；默认关、真机卡上掉电持久化未测。 |
 | 原生驻留模块（`fenestra-z6iii` PR #1 `c201-native`） | 已实现（C2.01 最小生命周期，宿主回归，默认关） | `src/resident.c`、`src/platform/z63_c201/activation.c`、`src/platform/z63_c201/resident_memory.c`、`tests/z63_startup_fixture.c`、`docs/native-extensions.md` | Port 只为启用且 ABI v4 的原生包提供最小生命周期：APP_READY 后单次发现并启动，Core 校验包体 SHA-256、目标/入口 ABI、重定位与能力上限；代码走既有 RX 保护，数据由 Port 页表原语设为 XN 只读/可写，W^X 拒绝，保护后逐页回读权限。坏包/启动失败按模块隔离并写入 `resident_error`/`DIAG.TXT`；退出请求停止，未停止或 fault 阻止清理启动标记。未接入 PR #1 的任意 code patch、卡写入/删除/改名绑定，也未改 loader。QEMU 无原生 v4 模块样本，只能证明无回归；真机原生执行未验。 |
 | `.wlm` v1-v4 格式与前置校验 | 已支持（宿主回归，含最终卡包校验） | `host/module_header.py`、`host/pack_module.py`、`include/fenestra_module.h`、`src/module.c`、`tests/test_z63_wlm_matrix.py`、`docs/module-format.md` | 15 个 `.wlm` 逐包通过 `validate_package`：v1/v4 头、包体 SHA-256、portable identity、segments、relocations、capability 上限，以及 manifest 的 required/switch、源码能力与绑定矩阵、整包 SHA-256/字节数一致；翻转包体字节和越权能力位均拒绝。测试可用 `FENESTRA_CARD_DIR` 指向最终 `make-card-pkg.ps1` 输出目录复验。 |
-| APP_READY 前无卡 I/O / 启动回退 | 已实现（C2.01 离线，待 QEMU/真机复验） | `src/platform/z63_c201/boot_timing.c`、`src/platform/z63_c201/startup.c`、`src/platform/z63_c201/port.c`、`src/card_boot_entry.c`、`tests/z63_startup_fixture.c` | 精确 `FX_BOOT_APP_READY` 在控制页 `+4` 锁存 `8192`，Port attach 只建内存状态并做只读前像探测；gate/font、startup journal、settings worker、模块/菜单与 `LOADTIME.TXT` 延后到 APP_READY 后原子、单次执行，退出前清理。Loader 自身读取 `BOOT.BIN` 与 Port 是启动体系必需边界；真机掉卡、取消和完整启动时序未验。 |
+| APP_READY 前无卡 I/O / 启动回退 | 已实现（C2.01 离线，QEMU 冷启与 APP_READY 注入复验；真机未验） | `src/platform/z63_c201/boot_timing.c`、`src/platform/z63_c201/startup.c`、`src/platform/z63_c201/port.c`、`src/card_boot_entry.c`、`tests/z63_startup_fixture.c` | 精确 `FX_BOOT_APP_READY` 在控制页 `+4` 锁存 `8192`，Port attach 只建内存状态并做只读前像探测；gate/font、startup journal、settings worker、模块/菜单与 `LOADTIME.TXT` 延后到 APP_READY 后原子、单次执行，退出前清理。Loader 自身读取 `BOOT.BIN` 与 Port 是启动体系必需边界；真机掉卡、取消和完整启动时序未验。 |
 
 ## 实施与证据边界
 
-1. 复用 `w1-v4-features` 与组织仓 `fenestra-z6iii` PR #1 的代码，不另写平行实现。
+1. 复用组织仓 `fenestra-z6iii` 最新 `main` 与 PR #1 的代码，不另写平行实现；未引入 `edbc2ab` 内部线。
 2. 以 `本地配置的 C2.01 原厂固件夹具` 做 C2.01 静态前像分析，构建失败即停止。
 3. Safe Format 由 `w1-safefmt` 负责，本表只跟踪依赖。
 4. NVM 只允许卡上 A/B CRC-32 虚拟存储，任何必须写机身 Flash/NOR/NAND/NVM 的项标为需主人决定，不实现。
