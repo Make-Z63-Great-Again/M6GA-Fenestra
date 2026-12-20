@@ -1280,7 +1280,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     worker_sources = tuple('src/platform/z63_c201/'+name for name in (
         'module_worker.c', 'module_session.c', 'module_stage.c', 'address_space.c',
         'exec_context.c', 'private_call.S', 'user_call.S'))
-    sources = (source, 'src/card_boot_native.c', 'src/card_port_install.c',
+    sources = (source, 'src/card_boot_native.c', 'src/platform/z63_c201/resident_memory.c',
+        'src/card_port_install.c',
         'src/platform/z63_c201/port.c', 'src/platform/z63_c201/menu.c', 'src/platform/z63_c201/catalog.c',
         'src/platform/z63_c201/sdk.c', 'src/platform/z63_c201/video_controls.c',
         'src/ptp.c', 'src/ptp_device_info.c', 'src/native_ptp.c',

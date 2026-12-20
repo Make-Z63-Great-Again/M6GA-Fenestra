@@ -116,3 +116,33 @@ drops from EL3 → EL2 → EL1 with no `VBAR_EL3`/`VBAR_EL2` vectors installed).
 - **Future roadmap (deferred)**: Exposing **EL2** (Hypervisor / Stage-2) privilege to
   modules requires a flashed cold-boot EL3/EL2 stub before the stock `eret` at
   `0x40160000` and is tracked separately as future work outside this Rootless release.
+
+## C2.01 Port implementation status
+
+The Z6III C2.01 Port implements the minimal resident lifecycle for `entry_abi = 2`
+(v4 native) packages, default off through the existing card gate and module
+switches. Discovery and execution happen only after `APP_READY`; the Port builds
+no early card I/O path and this implementation does not change the loader.
+
+- `fx_z63_catalog_start_resident()` verifies the selected package through the
+  Core path (`fx_resident_start()`): body SHA-256, target identity, native entry
+  ABI, relocations and the `FX_Z63_SDK_CAPS` capability ceiling. SIMD is not
+  granted by C2.01, so native packages requesting it are rejected.
+- Code pages use the Port's preimage-verified RX path. Native data pages use
+  `fx_z63_resident_protect_data()` in `resident_memory.c`, which only accepts
+  page-aligned C2.01 DDR pages, rejects W+X, applies XN read-only or read-write
+  mappings, and reads back every page's translation state.
+- Module starts are isolated: a rejected package records the error and module
+  index in `resident_error` while later entries may continue. A published
+  resident that reports `FX_CLOSE`/`FX_INTERRUPTED` stops discovery. A fault or
+  failure to stop retains the startup journal flag instead of claiming a clean
+  shutdown.
+- `DIAG.TXT` exposes `workers=`, `native=`, `native_running=`, `native_fault=`
+  and `native_error=`; the debug bridge module list includes running residents.
+- Only the lifecycle above is wired. The upstream native code-patch, card
+  write/delete/rename bindings are intentionally not exposed by the C2.01 Port.
+
+Host fixtures cover the Port lifecycle and protection argument checks. QEMU
+cold boot does not contain a native v4 package, so it only proves that the
+existing EL0/module startup is unaffected. Native execution, fault isolation and
+MMU readback on hardware remain unverified until a real-camera run.

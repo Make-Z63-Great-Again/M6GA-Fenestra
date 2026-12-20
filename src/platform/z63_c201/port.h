@@ -70,6 +70,7 @@ typedef struct {
     uint32_t used;
 } FxZ63AssetFile;
 
+struct FxResident;
 typedef struct FxZ63PortState {
     /* The startup journal owns this boot's flag. Settings use a fresh card snapshot. */
     FxStartup startup;
@@ -81,6 +82,9 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t app_ready_claimed;
     _Atomic uint32_t raw_quality_lock;
     FxZ63ModuleWorker **workers;
+    struct FxResident **residents;
+    _Atomic uint32_t resident_count;
+    _Atomic uint32_t resident_error;
     _Atomic uint32_t video_lock;
     uint32_t video_revision, video_observed;
     _Atomic uint32_t color_lock;
@@ -177,7 +181,11 @@ void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 void fx_z63_startup_activate(FxZ63PortState *);
 FxResult fx_z63_startup_after_app_ready(FxZ63PortState *);
+void fx_z63_startup_maintenance(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
+void fx_z63_residents_tick(FxZ63PortState *);
+/* Port-owned, XN data-page protection for native resident images. */
+FxResult fx_z63_resident_protect_data(uintptr_t base, uint32_t bytes, uint32_t writable);
 int fx_z63_assets_font_boot(FxZ63PortState *);
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
 int fx_z63_assets_log_rollback(FxZ63PortState *);

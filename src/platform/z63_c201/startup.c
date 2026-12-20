@@ -19,6 +19,7 @@ extern void fx_z63_nvm_on_app_ready(void) __attribute__((weak));
  * the whole attach, independent of module workers. */
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
+    fx_z63_residents_tick(state);
 #ifdef FX_Z63_GCSV
     if (state && fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
         fx_z63_gyro_tick(state);

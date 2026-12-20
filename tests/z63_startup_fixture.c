@@ -30,6 +30,10 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *state) {
 }
 int fx_z63_assets_font_boot(FxZ63PortState *state) { (void)state; return 0; }
 #include "card_boot_profile.h"
+#include "../src/card_boot_native.h"
+#include "fenestra_native_modules.h"
+#include "fenestra_resident.h"
+#include "fenestra_resources.h"
 #include "fenestra_text.h"
 #include <assert.h>
 #include <stdio.h>
@@ -42,6 +46,11 @@ static int mounted, aborted, deny_open, fail_close, notify_ready, abort_read, cu
 static FxZ63PortState *port;
 static int guard,claimed,window,closing,confirmed,catalog,close_during_launch,shutdown_during_confirm,wrong_flag;
 static uint32_t writes,removes,starts;
+static uint32_t resident_starts,resident_calls,resident_pulses,resident_polls,resident_requests;
+static int native_catalog,native_fail_first,native_publish_failure,native_stuck;
+static int native_fault_on_poll,resident_check_protect;
+static uint32_t rx_calls,data_calls,last_data_writable,translation_write_mode;
+static FxResult rx_result,data_result;
 static void *settings_stack;
 static FxZ63NativeTask settings_task;
 static uint32_t settings_resumes,shutdown_waits,release_catalog_after;
@@ -51,6 +60,13 @@ static const char *const paths[] = {
 };
 struct FxZ63ModuleWorker { uint32_t phase, entered; };
 static FxZ63ModuleWorker mock_worker;
+struct FxResident {
+    const char *id;
+    uint32_t owner,phase,stop;
+    FxResult error;
+    FxPlatformOwner platform;
+};
+static struct FxResident mock_resident;
 static void event(uint32_t id);
 
 int fx_card_port_boot_aborted(void) { return aborted; }
@@ -112,9 +128,111 @@ FxResult fx_card_port_confirm_workers(void) {
     return FX_OK;
 }
 FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
-    static FxDiscoveredModule entry={.id="sample",.file="sample.wlm",.entry_abi=FX_MODULE_ENTRY_SERVICES};
-    if(catalog){inventory->count=1u;inventory->entries=&entry;}
+    static FxDiscoveredModule entries[3]={
+        {.id="sample",.file="sample.wlm",.entry_abi=FX_MODULE_ENTRY_SERVICES,.enabled=1u},
+        {.id="znative",.file="znative.wlm",.entry_abi=FX_MODULE_ENTRY_NATIVE,.enabled=1u},
+        {.id="znative2",.file="znative2.wlm",.entry_abi=FX_MODULE_ENTRY_NATIVE,.enabled=1u},
+    };
+    inventory->count=0u;
+    if(catalog)entries[inventory->count++]=entries[0];
+    if(native_catalog>0)entries[inventory->count++]=entries[1];
+    if(native_catalog>1)entries[inventory->count++]=entries[2];
+    inventory->entries=entries;
     return FX_OK;
+}
+FxResult fx_z63_catalog_start_resident(FxResident **out, const FxDiscoveredModule *entry,
+                                       uint32_t owner, FxResidentHost host) {
+    assert(fx_z63_data_service_guard_active() && fx_card_port_can_start_workers() &&
+           sizes[0]==FX_STARTUP_RECORD);
+    assert(entry && entry->entry_abi==FX_MODULE_ENTRY_NATIVE && owner && host.protect);
+    ++resident_starts;
+    ++resident_calls;
+    if(resident_check_protect) {
+        static uint8_t page[4096] __attribute__((aligned(4096)));
+        uint32_t before=rx_calls;
+        assert(host.protect(host.context,&mock_resident.platform,page,sizeof(page),
+                            FX_READ|FX_EXECUTE)==FX_OK && rx_calls==before+1u);
+        before=data_calls;
+        assert(host.protect(host.context,&mock_resident.platform,page,sizeof(page),
+                            FX_READ|FX_WRITE)==FX_OK && data_calls==before+1u &&
+               last_data_writable==1u);
+        assert(host.protect(host.context,&mock_resident.platform,page,sizeof(page),
+                            FX_READ|FX_WRITE|FX_EXECUTE)==FX_ARGUMENT && data_calls==before+1u);
+        assert(host.protect(host.context,&mock_resident.platform,page+1u,sizeof(page),
+                            FX_READ)==FX_ARGUMENT);
+        data_result=FX_IO;
+        assert(host.protect(host.context,&mock_resident.platform,page,sizeof(page),
+                            FX_READ)==FX_IO);
+        data_result=FX_OK;
+        rx_result=FX_IO;
+        assert(host.protect(host.context,&mock_resident.platform,page,sizeof(page),
+                            FX_READ|FX_EXECUTE)==FX_IO);
+        rx_result=FX_OK;
+    }
+    FxResult result=FX_OK;
+    if(native_fail_first && resident_calls==1u)result=FX_INTEGRITY;
+    if(result!=FX_OK && !native_publish_failure)return result;
+    mock_resident.id=entry->id;
+    mock_resident.owner=owner;
+    mock_resident.stop=0u;
+    mock_resident.error=result;
+    mock_resident.phase=result==FX_OK?FX_RESIDENT_RUNNING:FX_RESIDENT_FAULT;
+    *out=&mock_resident;
+    return result;
+}
+FxPlatformOwner *fx_resident_owner(FxResident *resident) {
+    return resident?&resident->platform:0;
+}
+const char *fx_resident_identity(const FxResident *resident) {
+    return resident?resident->id:0;
+}
+uint32_t fx_resident_phase(const FxResident *resident) {
+    return resident?resident->phase:FX_RESIDENT_EMPTY;
+}
+FxResult fx_resident_error(const FxResident *resident) {
+    return resident?resident->error:FX_ARGUMENT;
+}
+void fx_resident_request_stop(FxResident *resident,uint32_t panic) {
+    if(!resident)return;
+    ++resident_requests;
+    if(panic)resident->stop=2u;
+    else if(!resident->stop)resident->stop=1u;
+}
+FxResult fx_resident_poll(FxResident *resident) {
+    if(!resident)return FX_ARGUMENT;
+    ++resident_polls;
+    if(resident->phase==FX_RESIDENT_FAULT)return resident->error?resident->error:FX_INTEGRITY;
+    if(native_fault_on_poll) {
+        resident->phase=FX_RESIDENT_FAULT;
+        resident->error=FX_IO;
+        return FX_IO;
+    }
+    if(resident->stop && resident->phase==FX_RESIDENT_RUNNING) {
+        if(!native_stuck)resident->phase=FX_RESIDENT_STOPPED;
+        return FX_OK;
+    }
+    return FX_OK;
+}
+void fx_platform_pulse(FxPlatformOwner *owner,uint64_t now) {
+    (void)owner;(void)now;
+    ++resident_pulses;
+}
+FxResult fx_card_boot_protect_rx(uintptr_t base,uint32_t rx,uint32_t rw) {
+    assert(base && rx && !(base&4095u) && !(rx&4095u) && rx<=FX_CARD_PIE_MAX_BYTES && !rw);
+    ++rx_calls;
+    translation_write_mode=1u;
+    return rx_result;
+}
+FxResult fx_z63_resident_protect_data(uintptr_t base,uint32_t bytes,uint32_t writable) {
+    assert(base && bytes && !(base&4095u) && !(bytes&4095u) && writable<=1u);
+    ++data_calls;
+    last_data_writable=writable;
+    translation_write_mode=writable?0u:1u;
+    return data_result;
+}
+uint64_t fx_card_boot_translation(uintptr_t address,uint32_t write) {
+    assert(address);
+    return write?translation_write_mode:0u;
 }
 void fx_modules_destroy(FxModuleInventory *inventory) { inventory->count=0u; }
 FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out) {
@@ -214,14 +332,18 @@ uint32_t fx_z63_journal_native_write(int32_t fd,const void *data,uint32_t bytes,
 }
 uint32_t fx_z63_journal_native_remove(const char *path) {
     int id = path_id(path);
-    if (aborted) assert(!id && confirmed && mock_worker.phase==FX_Z63_WORKER_STOPPED);
+    if (aborted) assert(!id && confirmed &&
+        (!port->worker_count || mock_worker.phase==FX_Z63_WORKER_STOPPED));
     else assert(atomic_load(&port->settings)==FX_Z63_SETTINGS_BUSY);
     ++removes;sizes[id]=0u;
     return 0u;
 }
 
 static void reset(void) {
-    if(port)free(port->workers);
+    if(port) {
+        free(port->workers);
+        free(port->residents);
+    }
     free(port);
     free(settings_stack);
     settings_stack = 0;
@@ -233,6 +355,12 @@ static void reset(void) {
     opens = closes = reads = menu_calls = 0u;
     guard=claimed=window=closing=confirmed=catalog=close_during_launch=shutdown_during_confirm=wrong_flag=0;
     writes=removes=starts=0u;
+    native_catalog=native_fail_first=native_publish_failure=native_stuck=0;
+    native_fault_on_poll=resident_check_protect=0;
+    resident_starts=resident_calls=resident_pulses=resident_polls=resident_requests=0u;
+    rx_calls=data_calls=last_data_writable=translation_write_mode=0u;
+    rx_result=data_result=FX_OK;
+    memset(&mock_resident,0,sizeof(mock_resident));
     settings_resumes=shutdown_waits=0u;
     shutdown_on_create=attached=loader_app_ready=0;
     memset(sizes, 0, sizeof(sizes));
@@ -424,6 +552,64 @@ int main(int argc, char **argv) {
     mounted=0;
     run_settings();
     assert(status()==FX_Z63_JOURNAL_IO && opens==3u && !writes && !removes && !closes);
+
+    reset();native_catalog=1;
+    assert(attach_after_app_ready()==FX_OK && status()==FX_Z63_JOURNAL_OFF);
+    assert(!resident_starts && !atomic_load(&port->resident_count) && !resident_polls);
+
+    reset();native_catalog=1;sizes[2]=FX_STARTUP_RECORD;guard=window=1;
+    assert(fx_z63_card_port_attach()==FX_OK);
+    assert(!resident_starts && !atomic_load(&port->resident_count) && !claimed);
+    event(FX_BOOT_APP_READY);
+    assert(resident_starts==1u && atomic_load(&port->resident_count)==1u);
+
+    reset();native_catalog=1;resident_check_protect=1;
+    sizes[2]=FX_STARTUP_RECORD;guard=window=1;
+    assert(attach_after_app_ready()==FX_OK && status()==FX_Z63_JOURNAL_ON);
+    assert(resident_starts==1u && resident_calls==1u &&
+           atomic_load(&port->resident_count)==1u);
+    assert(mock_resident.owner==1u && mock_resident.phase==FX_RESIDENT_RUNNING);
+    assert(rx_calls==2u && data_calls==2u);
+    assert(fx_native_module_loaded("znative")==1u && fx_native_module_loaded("other")==0u);
+    fx_z63_startup_maintenance(port);
+    assert(resident_pulses==1u && resident_polls>=1u);
+    event(FX_BOOT_SHUTDOWN);
+    assert(mock_resident.phase==FX_RESIDENT_STOPPED && removes==1u && !sizes[0]);
+
+    reset();native_catalog=2;native_fail_first=1;
+    sizes[2]=FX_STARTUP_RECORD;guard=window=1;
+    assert(attach_after_app_ready()==FX_OK && confirmed);
+    assert(resident_starts==2u && resident_calls==2u &&
+           atomic_load(&port->resident_count)==1u);
+    uint32_t error=atomic_load(&port->resident_error);
+    assert((error&0xffffu)==(uint32_t)FX_INTEGRITY && (error>>16)==1u);
+    assert(fx_native_module_loaded("znative")==0u && fx_native_module_loaded("znative2")==1u);
+    assert(mock_resident.owner==2u);
+    event(FX_BOOT_SHUTDOWN);
+    assert(removes==1u && !sizes[0]);
+
+    reset();native_catalog=1;native_fail_first=1;native_publish_failure=1;
+    sizes[2]=FX_STARTUP_RECORD;guard=window=1;
+    assert(attach_after_app_ready()==FX_OK && confirmed);
+    assert(resident_starts==1u && atomic_load(&port->resident_count)==1u &&
+           mock_resident.phase==FX_RESIDENT_FAULT);
+    event(FX_BOOT_SHUTDOWN);
+    assert(!removes && sizes[0]==FX_STARTUP_RECORD);
+
+    reset();native_catalog=1;sizes[2]=FX_STARTUP_RECORD;guard=window=1;
+    assert(attach_after_app_ready()==FX_OK);
+    native_fault_on_poll=1;
+    fx_z63_startup_maintenance(port);
+    assert(resident_pulses==1u && mock_resident.phase==FX_RESIDENT_FAULT &&
+           mock_resident.stop==2u && resident_requests>=1u);
+    event(FX_BOOT_SHUTDOWN);
+    assert(!removes && sizes[0]==FX_STARTUP_RECORD);
+
+    reset();native_catalog=1;native_stuck=1;sizes[2]=FX_STARTUP_RECORD;guard=window=1;
+    assert(attach_after_app_ready()==FX_OK);
+    event(FX_BOOT_SHUTDOWN);
+    assert(resident_polls>=1u && mock_resident.phase==FX_RESIDENT_RUNNING);
+    assert(!removes && sizes[0]==FX_STARTUP_RECORD);
     reset();
     return 0;
 }

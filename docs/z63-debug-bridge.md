@@ -76,7 +76,8 @@ Core operations: `STATUS(1)`, `REGISTERS(2)`, `READ_MEMORY(3)`, `MODULES(4)`,
 `WRITE_MEMORY(9)`. Reads and mutations require the bridge to be enabled and
 the preimage check to pass; mutations additionally require `write_enabled`.
 Logs are the bridge's 16-record in-memory lifecycle/trigger ring, not a full
-firmware log export. Module records describe active C2.01 workers.
+firmware log export. Module records describe active C2.01 workers and native
+residents (`phase` 1 = running, 4 = fault, 3 = stopping/stopped).
 
 ## Build and test
 
@@ -171,7 +172,9 @@ When the first physical-camera run is performed, read `A:\FENESTRA\DIAG.TXT`
 before and after toggling `Enable USB debug` in the menu. The first line carries
 `master=`, `armed_mask=` (bit `id_code`, so bit 24 = `0x01000000` for the debug
 bridge and bit 31 = `0x80000000` for card write), `preimage=` (debug preimage
-check), `ptp_ready=`, `ptp_enabled=`, `ptp_route=` and `logs=`; the second line
+check), `ptp_ready=`, `ptp_enabled=`, `ptp_route=`, `logs=`, `workers=`,
+`native=`, `native_running=`, `native_fault=` and `native_error=` (first
+module index and `FxResult` in hex; zero when no native start failed); the second line
 is `gate_save=step:rc:bytes` for the last gate/`MODULES.CFG` store. Host
 `GATE_SET` rejects feature ids `>= 24`, so debug bridge (24) and card write (31)
 must be toggled on the camera menu. The FDBG `STATUS` reply exposes the module

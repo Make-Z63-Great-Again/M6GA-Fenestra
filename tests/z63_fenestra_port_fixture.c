@@ -19,6 +19,7 @@
 #include "af_overlay_menu.h"
 #include "photo_menu.h"
 #include "card_boot_native.h"
+#include "fenestra_resident.h"
 #include "save_diag.h"
 #include <assert.h>
 #include <stdio.h>
@@ -217,6 +218,16 @@ uint32_t fx_z63_directory_close(int32_t fd) {
 int fx_card_port_boot_aborted(void) { return g_aborted; }
 int fx_card_port_card_mounted(void) { return g_mounted; }
 int fx_card_port_attachment_ready(void) { return 1; }
+FxResult fx_resident_start(FxResident **out, const FxPlatform *platform,
+                           const FxDiscoveredModule *entry, uint32_t owner,
+                           uint32_t generation, const FxModuleDirectory *io,
+                           FxResidentHost host) {
+    (void)platform; (void)entry; (void)owner; (void)generation; (void)io; (void)host;
+    if (out) *out = 0;
+    return FX_CAPABILITY;
+}
+const char *fx_resident_identity(const FxResident *resident) { (void)resident; return 0; }
+uint32_t fx_resident_phase(const FxResident *resident) { (void)resident; return 0u; }
 int fx_z63_port_admits_modules(void) { return g_mounted && !g_aborted; }
 void fx_card_port_notify_shutdown(void) { g_aborted = 1; }
 FxResult fx_card_port_close_start_window(void) { return FX_OK; }

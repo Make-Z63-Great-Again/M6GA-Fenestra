@@ -29,6 +29,7 @@ __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *wo
 #include "fenestra_native_rtos.h"
 #include "fenestra_native_ui_dispatch.h"
 #include "fenestra_platform_native.h"
+#include "fenestra_resident.h"
 #include "boot_timing.h"
 
 __attribute__((weak)) void fx_z63_photo_enhance_init(FxZ63PhotoEnhance *photo) { (void)photo; }
@@ -135,7 +136,26 @@ FxNativeApps *fx_native_apps_domain(void) { return 0; }
 FxNativeMappingRegistry *fx_native_mappings(void) { return 0; }
 FxModuleBus *fx_native_module_bus(void) { return 0; }
 FxNativeUiDispatch *fx_native_ui_dispatch_domain(void) { return 0; }
-uint32_t fx_native_module_loaded(const char *id) { (void)id; return 0u; }
+static int z63_module_id_equal(const char *a,const char *b) {
+    if(!a||!b)return 0;
+    for(uint32_t i=0u;i<FX_MODULE_ID_BYTES;++i) {
+        if(a[i]!=b[i])return 0;
+        if(!a[i])return 1;
+    }
+    return 1;
+}
+uint32_t fx_native_module_loaded(const char *id) {
+    FxZ63PortState *state=fx_z63_port_state();
+    if(!state||!id)return 0u;
+    uint32_t count=atomic_load_explicit(&state->resident_count,memory_order_acquire);
+    for(uint32_t i=0u;i<count;++i) {
+        FxResident *resident=state->residents?state->residents[i]:0;
+        if(resident && fx_resident_phase(resident)==FX_RESIDENT_RUNNING &&
+           z63_module_id_equal(fx_resident_identity(resident),id))
+            return 1u;
+    }
+    return 0u;
+}
 FxResult fx_native_apps_flush_native(void) { return FX_CAPABILITY; }
 FxResult fx_native_ui_flush_owner(FxPlatformOwner *owner) { (void)owner; return FX_CAPABILITY; }
 void fx_native_module_fault(FxPlatformOwner *owner, FxResult error) {
