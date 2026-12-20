@@ -4,7 +4,7 @@
 
 | 上游特性 | 状态 | 证据 | 结论与缺口 |
 |---|---|---|---|
-| AnyZCam `.zplugin` 免密钥安装 | 部分 | `host/` 有 zplugin/card 构建入口，`docs/anyzcam.md` 描述 SAPLUGIN 与前像校验 | 有生成链但须用 C2.01 原厂固件夹具 复跑，确认 loader 产物与离线 replay。禁止真机写入。 |
+| AnyZCam `.zplugin` 免密钥安装 | 已支持（离线，默认关） | `host/z63_loader_profile.py`、`host/build_card_loader.py`、`host/zplugin.py`、`tests/test_z63_zplugin_loader.py` | C2.01 loader 生成 7056 B SAPLUGIN v6（679 条记录，仅触及 unit 15/107，LOADER 分区零改动），`zplugin-inspect` 离线 replay 与错误前像拒绝通过；真机安装未做。 |
 | FNB3+FPI1 PIE DDR Core & Ports | 部分 | `host/build_z63_card_port.py`、`host/card_payload.py`、`src/card_boot_entry.c`、`src/core_port.c` | 代码存在，需针对 C2.01 原厂镜像完成前像校验、包构建与 phase=4 验证。 |
 | FNOR v1/v2 叠加（SOLID、SNOR_USER、Live DDR） | 部分 | `host/nor_file.py`、`docs/nor-porting.md`、`src/nor_overlay.c` | 具备格式/解析基础，需核实 Z6III profile 的 SOLID/SNOR_USER/Live DDR 路径。机身 NOR 写擦保持禁用，只做内存/卡上叠加。 |
 | 槽 0 独占的多机单卡 | 部分 | `src/card_boot_entry.c`、`src/storage_paths.h`、`docs/anyzcam.md` | 已有 A: 路径与 Port 选择逻辑，需补齐 slot 1 不探测、TAG6 选择和无匹配 stock fallback 的独立测试证据。 |
