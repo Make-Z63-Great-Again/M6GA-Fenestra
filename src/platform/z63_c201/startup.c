@@ -21,6 +21,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         fx_z63_gyro_tick(state);
 #endif
     if (fx_z63_prores_service) fx_z63_prores_service(state);
+    if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     fx_z63_movie_trace_tick(state);
 }
 

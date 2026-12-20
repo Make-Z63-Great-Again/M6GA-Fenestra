@@ -583,6 +583,18 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                           atomic_load_explicit(&state->ptp_route, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
+    pos = diag_append_str(buf, cap, pos, " r3d_state=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->r3d_state, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " r3d_written=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->r3d_written, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " r3d_pending=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->r3d_pending, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " r3d_last_result=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->r3d_last_result, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
                            fx_z63_fenestra_gate_save_diag ?
@@ -1347,6 +1359,12 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
     out->dumped = 1u;
     out->reserved = 0u;
     return FX_Z63_DEBUG_OK;
+}
+
+uint32_t fx_z63_diag_dump_now(void *context) {
+    FxZ63DebugDiagInfo out;
+    memset(&out, 0, sizeof(out));
+    return probe_diag_dump(context, 0u, &out);
 }
 
 static uint32_t probe_diag_read(void *context, uint32_t offset, uint32_t length,
