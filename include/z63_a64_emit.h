@@ -124,6 +124,13 @@ static inline uint32_t a64_csel(uint32_t rd, uint32_t rn, uint32_t rm, uint32_t 
     return 0x1A800000U | ((rm & 31u) << 16) | ((cond & 0xFU) << 12) | ((rn & 31u) << 5) | (rd & 31u);
 }
 
+/* CSEL Xd, Xn, Xm, cond. The Log template pointers are 64-bit addresses. */
+static inline uint32_t a64_csel_x(uint32_t rd, uint32_t rn, uint32_t rm, uint32_t cond)
+{
+    return 0x9A800000U | ((rm & 31u) << 16) | ((cond & 0xFU) << 12) |
+           ((rn & 31u) << 5) | (rd & 31u);
+}
+
 static inline uint32_t a64_mov_reg(uint32_t rd, uint32_t rm, uint32_t sf)
 {
     uint32_t base = sf ? 0xAA0003E0U : 0x2A0003E0U;

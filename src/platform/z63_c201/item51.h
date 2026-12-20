@@ -88,6 +88,7 @@ typedef struct {
     _Atomic uint32_t log_type, log_type_selected;
     _Atomic uint32_t view_assist, view_assist_selected;
     _Atomic uint32_t view_assist_saved, view_assist_saved_valid;
+    _Atomic uint32_t view_assist_lut_saved, view_assist_lut_saved_valid;
     _Atomic uint32_t lut3d_slot, lut3d_selected, lut3d_name_count;
     _Atomic uint32_t lut3d_file_count, lut3d_page;
     _Atomic uint32_t lut3d_slots[FX_Z63_LOG_COUNT];
@@ -140,6 +141,8 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     atomic_init(&state->view_assist_selected, 0u);
     atomic_init(&state->view_assist_saved, 0u);
     atomic_init(&state->view_assist_saved_valid, 0u);
+    atomic_init(&state->view_assist_lut_saved, 0u);
+    atomic_init(&state->view_assist_lut_saved_valid, 0u);
     atomic_init(&state->lut3d_slot, FX_Z63_LUT3D_OFF);
     atomic_init(&state->lut3d_selected, 0u);
     atomic_init(&state->lut3d_name_count, 0u);

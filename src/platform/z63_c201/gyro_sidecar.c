@@ -5,7 +5,7 @@
 #include "fenestra_memory.h"
 
 /* Optional in minimal host fixtures; the real Port provides debug_bridge.c. */
-extern uint32_t fx_z63_diag_dump_now(void *) __attribute__((weak));
+extern uint32_t fx_z63_diag_dump_now(FxZ63PortState *) __attribute__((weak));
 
 /* Stock C2.01 OS file service primitives, already hash-pinned by the Port
  * build (JOURNAL_CALLS) and resolved through the same defsym stubs. */

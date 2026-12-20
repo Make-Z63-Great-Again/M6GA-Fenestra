@@ -48,6 +48,9 @@ int z63_log_type_detect_io(const z63_mem_io_t *io);
 int z63_log_type_apply_io(const z63_mem_io_t *io, uint32_t type);
 int z63_log_type_apply_custom_curve_io(const z63_mem_io_t *io,
                                        const uint16_t curve[229]);
+int z63_log_type_apply_custom_curve_for_type_io(const z63_mem_io_t *io,
+                                               uint32_t type,
+                                               const uint16_t curve[229]);
 int z63_log_type_restore_custom_io(const z63_mem_io_t *io, uint32_t type);
 
 #ifdef __cplusplus
