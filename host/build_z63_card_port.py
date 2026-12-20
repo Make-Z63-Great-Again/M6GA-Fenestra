@@ -304,6 +304,7 @@ PC_ENTRY_GATES = {
 DESQ_TARGETS = {
     'desq.window.view': 'fx_z63_desq_window',
     'desq.window.frame': 'fx_z63_desq_window',
+    'desq.stop.event': 'fx_z63_desq_stop_event',
     'desq.mask.a': 'fx_z63_desq_mask_gate',
     'desq.mask.b': 'fx_z63_desq_mask_gate',
     'desq.af.0': 'fx_z63_desq_af',
@@ -332,6 +333,7 @@ DESQ_FLAGS = (
     '--defsym=fx_z63_desq_stock_lit=0x403ff1b0',
     '--defsym=fx_z63_desq_stock_pb_fit=0x4074aa30',
     '--defsym=fx_z63_desq_stock_memcmp=0x4163b3c0',
+    '--defsym=fx_z63_desq_stock_mode=0x40f62768',
 )
 ITEM51_RUNTIME_TARGETS = {
     'nlog.nr.r115': ('fx_z63_nlog_nr_r115', 1),
@@ -398,6 +400,12 @@ OPENGATE_ROUTES = (
     ('frame.row.304k', 'fx_z63_frame_row_state'),
     ('frame.row.254k', 'fx_z63_frame_row_state'),
     ('frame.row.244k', 'fx_z63_frame_row_state'),
+    ('frame.row.h8.30', 'fx_z63_frame_row_state'),
+    ('frame.row.h8.25', 'fx_z63_frame_row_state'),
+    ('frame.row.h8.24', 'fx_z63_frame_row_state'),
+    ('frame.row.h10.30', 'fx_z63_frame_row_state'),
+    ('frame.row.h10.25', 'fx_z63_frame_row_state'),
+    ('frame.row.h10.24', 'fx_z63_frame_row_state'),
     ('geom.plan.bl', 'fx_z63_opengate_plan'),
     ('geom.plan.tail', 'fx_z63_opengate_plan'),
     ('nraw.header.0', 'fx_z63_opengate_nraw_header'),
@@ -460,8 +468,45 @@ OPENGATE_ROUTES = (
     ('imenu.next', 'fx_z63_imenu_next'),
     ('imenu.apply', 'fx_z63_imenu_apply'),
     ('imenu.match', 'fx_z63_imenu_match'),
+    ('af.family.0', 'fx_z63_af_family'),
+    ('af.family.1', 'fx_z63_af_family'),
+    ('af.family.2', 'fx_z63_af_family'),
+    ('af.family.3', 'fx_z63_af_family'),
+    ('af.family.4', 'fx_z63_af_family'),
+    ('af.family.5', 'fx_z63_af_family'),
+    ('af.family.6', 'fx_z63_af_family'),
+    ('af.area.get', 'fx_z63_af_area'),
+    ('af.grid.0', 'fx_z63_af_grid'),
+    ('af.grid.1', 'fx_z63_af_grid'),
+    ('af.grid.2', 'fx_z63_af_grid'),
+    ('af.grid.3', 'fx_z63_af_grid'),
+    ('af.grid.4', 'fx_z63_af_grid'),
+    ('af.grid.5', 'fx_z63_af_grid'),
+    ('af.grid.6', 'fx_z63_af_grid'),
+    ('af.grid.7', 'fx_z63_af_grid'),
+    ('af.grid.8', 'fx_z63_af_grid'),
+    ('af.grid.9', 'fx_z63_af_grid'),
+    ('af.grid.10', 'fx_z63_af_grid'),
+    ('af.grid.11', 'fx_z63_af_grid'),
+    ('af.grid.12', 'fx_z63_af_grid'),
+    ('af.zoom.0', 'fx_z63_af_zoom'),
+    ('af.zoom.1', 'fx_z63_af_zoom'),
+    ('af.zoom.2', 'fx_z63_af_zoom'),
+    ('af.zoom.3', 'fx_z63_af_zoom'),
+    ('af.zoom.4', 'fx_z63_af_zoom'),
+    ('af.bounds.0', 'fx_z63_af_bounds'),
+    ('af.bounds.1', 'fx_z63_af_bounds'),
+    ('af.display', 'fx_z63_af_disp'),
+    ('af.lit', 'fx_z63_af_lit'),
 )
 OPENGATE_FLAGS = (
+    '--defsym=fx_z63_af_stock_family=0x4105d31c',
+    '--defsym=fx_z63_af_stock_prop=0x40f0c0b0',
+    '--defsym=fx_z63_af_stock_grid=0x40f286ac',
+    '--defsym=fx_z63_af_stock_zoom_get=0x403ffcd0',
+    '--defsym=fx_z63_af_stock_bounds=0x403973a4',
+    '--defsym=fx_z63_af_stock_disp=0x4105aa10',
+    '--defsym=fx_z63_af_stock_lit=0x40f1605c',
     '--defsym=fx_z63_og_stock_row_state=0x403c2f78',
     '--defsym=fx_z63_og_stock_cursor=0x403c0f8c',
     '--defsym=fx_z63_og_stock_mark=0x403c0ffc',
@@ -1071,8 +1116,12 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(BL_FLAGS)
     routes.extend(af_overlay_routes())
     flags.extend(AF_OVERLAY_FLAGS)
-    # Keep C2.01 Open Gate call sites stock, including frame and i-menu hooks.
-    reserved = {row[0] for row in opengate_routes(original)}
+    opengate = opengate_routes(original)
+    existing = {row[0] for row in routes}
+    overlap = existing & {row[0] for row in opengate}
+    if overlap:
+        raise ValueError(f'Open Gate route overlaps another adapter at {min(overlap):#x}')
+    routes.extend(opengate)
     flags.extend(OPENGATE_FLAGS)
     if prores_writer:
         routes.extend(prores_routes(original))
@@ -1082,13 +1131,15 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     if routeb_enabled():
         routes.extend(routeb_routes(original))
         flags.extend(ROUTE_B_FLAGS)
+    route_sites = [row[0] for row in routes] + [site]
+    if len(set(route_sites)) != len(route_sites):
+        duplicates = sorted({s for s in route_sites if route_sites.count(s) > 1})
+        raise ValueError(f'adapter routes overlap at {duplicates[0]:#x}')
     routes.insert(0, (site, boot_before, 0, 'z63_port_gate', True))
     r3d_ne_conflict_check(routes)
     validate_route_and_defsym_uniqueness(routes, flags)
     route_rows, wrappers = [], []
     for index, (site_address, before, link, target, checked) in enumerate(routes):
-        if site_address in reserved:
-            raise ValueError(f'Open Gate site must remain stock at {site_address:#x}')
         route_target = target
         if not checked:
             wrapper = f'z63_route_wrap_{index}'
@@ -1215,6 +1266,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *(('src/platform/z63_c201/photo_routeb_routes.S',)
           if routeb_enabled() else ()),
         'src/platform/z63_c201/opengate.c', 'src/platform/z63_c201/opengate_routes.S',
+        'src/platform/z63_c201/opengate_af.c',
         'src/platform/z63_c201/imenu.c',
         'src/platform/z63_c201/desqueeze.c', 'src/platform/z63_c201/desqueeze_routes.S',
         'src/platform/z63_c201/blacklevel.c',
