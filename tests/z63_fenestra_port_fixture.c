@@ -1151,7 +1151,8 @@ int main(void) {
     assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 3u);
     assert(category_row((FxNativeMenu *)photo_page, u"去雾") != 0xffffffffu);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
-    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 12u);
+    /* main's 12 video rows plus the visible N-RAW Open Gate switch. */
+    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 13u);
     FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;
     uint32_t og_row = category_row(video_cat, u"N-RAW Open Gate");
     assert(og_row != 0xffffffffu);
@@ -1226,7 +1227,7 @@ int main(void) {
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     /* safe_format, dehaze, and the R3D NE row are visible default-off switches. */
-    assert(u16_eq(txt, u"状态: 已启用 11/24 已存0m"));
+    assert(u16_eq(txt, u"状态: 已启用 11/25 已存0m"));
     /* Dehaze has no C2.01 Haze kernel: enabling fails closed and stays off. */
     assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                              Z63_FEATURE_DEHAZE, 1) == Z63_GATE_ERR_ARM);
