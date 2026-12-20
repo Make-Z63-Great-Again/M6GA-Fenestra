@@ -24,6 +24,8 @@ extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint64_t fx_z63_menu_navigate(uint32_t page);
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void) __attribute__((weak));
 extern const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void) __attribute__((weak));
+extern void fx_z63_dehaze_diag(int *preimage, int *provider, int *error) __attribute__((weak));
+extern int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t) __attribute__((weak));
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
 extern uint32_t fx_z63_pixel_card_rename(const char *, const char *) __attribute__((weak));
 extern uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *) __attribute__((weak));
@@ -590,6 +592,28 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_save(buf, cap, pos, " lut_save",
                            fx_z63_lut3d_save_diag ? fx_z63_lut3d_save_diag() : 0);
     pos = diag_append_str(buf, cap, pos, "\n");
+    {
+        int dehaze_preimage = 0, dehaze_provider = 0, dehaze_error = 0;
+        if (fx_z63_dehaze_diag) fx_z63_dehaze_diag(&dehaze_preimage, &dehaze_provider, &dehaze_error);
+        pos = diag_append_str(buf, cap, pos, "dehaze=");
+        pos = diag_append_str(buf, cap, pos,
+                              fx_z63_fenestra_gate_feature_enabled &&
+                                      fx_z63_fenestra_gate_feature_enabled(state, 32u)
+                                  ? "enabled" : "disabled");
+        pos = diag_append_str(buf, cap, pos, " dehaze_preimage=");
+        pos = diag_append_str(buf, cap, pos,
+                              dehaze_preimage > 0 ? "pass" :
+                              dehaze_preimage < 0 ? "fail" : "unknown");
+        pos = diag_append_str(buf, cap, pos, " dehaze_provider=");
+        pos = diag_append_str(buf, cap, pos, dehaze_provider ? "ready" : "none");
+        pos = diag_append_str(buf, cap, pos, " dehaze_error=");
+        pos = diag_append_str(buf, cap, pos,
+                              dehaze_error == 0 ? "0" :
+                              dehaze_error == (int)FX_CAPABILITY ? "capability" :
+                              dehaze_error == (int)FX_INTEGRITY ? "integrity" :
+                              dehaze_error == (int)FX_ARGUMENT ? "argument" : "error");
+        pos = diag_append_str(buf, cap, pos, "\n");
+    }
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
         const FxZ63DebugLog *entry =
             &state->debug.logs[(state->debug.log_head + i) % FX_Z63_DEBUG_LOG_SLOTS];

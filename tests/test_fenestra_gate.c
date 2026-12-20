@@ -290,7 +290,7 @@ static void init_mock(struct mock_host *h, z63_fenestra_host_t *host)
     memset(h, 0, sizeof(*h));
     h->load_result = 0;
     h->save_result = 0;
-    h->saved_mask = (UINT32_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
+    h->saved_mask = 0u;
     for (uint32_t i = 0u; i < Z63_FONT_TABLE_ENTRIES; ++i) {
         h->stock_ptrs[i] = UINT64_C(0x100000) + (uint64_t)i * 0x1000u;
         h->stock_sizes[i] = 0x800u + i;
@@ -363,6 +363,18 @@ static uint32_t catalog_mask(int hidden)
     return mask;
 }
 
+static uint32_t catalog_default_mask(void)
+{
+    size_t count = 0u;
+    const z63_extension_desc_t *catalog = z63_feature_catalog(&count);
+    uint32_t mask = 0u;
+    for (size_t i = 0u; i < count && i < 32u; ++i) {
+        if ((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) == 0u)
+            mask |= UINT32_C(1) << i;
+    }
+    return mask;
+}
+
 static void test_catalog(void)
 {
     static const char *const expected[15] = {
@@ -430,6 +442,14 @@ static void test_catalog(void)
             assert(catalog[i].category == Z63_CATEGORY_SYSTEM);
             assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
         }
+        if (catalog[i].id_code == Z63_FEATURE_DEHAZE) {
+            assert(strcmp(catalog[i].id, "dehaze") == 0);
+            assert(strcmp(catalog[i].provider, "z63.c201.dehaze") == 0);
+            assert(catalog[i].category == Z63_CATEGORY_PHOTO);
+            assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) == 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
+        }
     }
     int pixel_shift = 0;
     for (size_t i = 0u; i < count; ++i) {
@@ -463,7 +483,7 @@ static void test_catalog(void)
         "item51.nlog_nr", "item51.log_type",
         "item51.view_assist", "desqueeze", "debug_bridge", "af_subject_overlay",
         "photo_tools", "item51.custom_lut", "pixel_shift_merge", "black_level",
-        "thermal_stop", "photo_enhance", "card_write"
+        "thermal_stop", "photo_enhance", "card_write", "dehaze"
     };
     for (size_t k = 0u; k < sizeof(visible_ids) / sizeof(visible_ids[0]); ++k) {
         int found = 0;
@@ -491,11 +511,13 @@ static void test_catalog(void)
         }
         assert(found);
     }
-    assert(catalog_mask(0) == UINT32_C(0x7bffffff));
+    assert(catalog_mask(0) == UINT32_C(0xfbffffff));
     assert(catalog_mask(1) == UINT32_C(0x04000000));
     assert(catalog[26].id_code == Z63_FEATURE_NRAW_OPENGATE);
     assert((catalog[26].flags & Z63_EXT_FLAG_HIDDEN) != 0u);
     assert((catalog[26].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
+    assert(catalog[31].id_code == Z63_FEATURE_DEHAZE);
+    assert(catalog_default_mask() == UINT32_C(0x033ec4e0));
     printf("PASS catalog: stable IDs, hidden shells and confirmed menu entries\n");
 }
 
@@ -515,7 +537,7 @@ static void test_first_boot_and_gate(void)
     assert(h.opened_path[0] == 'A');
     assert(strcmp(h.opened_path, Z63_FENESTRA_FONT_PATH) == 0);
     assert(adapter.gate.count == Z63_FEATURE_CATALOG_COUNT);
-    const uint32_t default_mask = UINT32_C(0x033ec4e0);
+    const uint32_t default_mask = catalog_default_mask();
     const uint32_t visible_mask = catalog_mask(0) & default_mask;
     assert(adapter.gate.enabled_mask == default_mask);
     assert(adapter.gate.armed_mask == visible_mask);
@@ -534,6 +556,19 @@ static void test_first_boot_and_gate(void)
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "pixel_shift_merge"));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "camera.photo.pixel_shift"));
     assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_PIXEL_SHIFT));
+    assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_DEHAZE));
+    assert(!z63_fenestra_adapter_feature_allowed(&adapter, "dehaze"));
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_DEHAZE, 1) ==
+           0);
+    assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_DEHAZE));
+    assert(z63_fenestra_adapter_feature_allowed(&adapter, "dehaze"));
+    h.fail_arm_id = Z63_FEATURE_DEHAZE;
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_DEHAZE, 0) == 0);
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_DEHAZE, 1) ==
+           Z63_GATE_ERR_ARM);
+    assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_DEHAZE));
+    assert(!z63_fenestra_adapter_feature_allowed(&adapter, "dehaze"));
+    h.fail_arm_id = 0;
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_PIXEL_SHIFT, 1) == 0);
     assert(z63_fenestra_adapter_feature_allowed(&adapter, "pixel_shift_merge"));
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_PIXEL_SHIFT, 0) == 0);
@@ -665,7 +700,7 @@ static void test_feature_toggle_and_persistence(void)
     struct mock_host h;
     z63_fenestra_host_t host;
     z63_fenestra_adapter_t adapter;
-    const uint32_t all = UINT32_C(0x033ec4e0);
+    const uint32_t all = catalog_default_mask();
     const uint32_t h265 = UINT32_C(1) << (Z63_FEATURE_H265_QUALITY - 1u);
 
     init_mock(&h, &host);

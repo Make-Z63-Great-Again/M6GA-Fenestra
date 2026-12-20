@@ -140,7 +140,8 @@ _Static_assert(EXT_TEXT_END == FX_Z63_AF_OVERLAY_TEXT_BASE,
 _Static_assert(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT == CAT_PHOTO_TEXT,
                "category text IDs follow AF overlay text IDs");
 #define FEATURE_HELP_TEXT_BASE LUT_TEXT_END
-#define FEATURE_HELP_TEXT_END (FEATURE_HELP_TEXT_BASE + 32u)
+#define FEATURE_HELP_TEXT_COUNT (Z63_FEATURE_DEHAZE + 1u)
+#define FEATURE_HELP_TEXT_END (FEATURE_HELP_TEXT_BASE + FEATURE_HELP_TEXT_COUNT)
 #define MAIN_HELP_TEXT_BASE FEATURE_HELP_TEXT_END
 #define MAIN_HELP_TEXT_END (MAIN_HELP_TEXT_BASE + 10u)
 #define LUT_PREV_TEXT MAIN_HELP_TEXT_END
@@ -803,6 +804,7 @@ FEATURE_TOGGLE(toggle_3d_lut, Z63_FEATURE_3D_LUT)
 FEATURE_TOGGLE(toggle_blacklevel, Z63_FEATURE_BLACKLEVEL)
 FEATURE_TOGGLE(toggle_thermal_stop, Z63_FEATURE_THERMAL_STOP)
 FEATURE_TOGGLE(toggle_photo_enhance, Z63_FEATURE_PHOTO_ENHANCE)
+FEATURE_TOGGLE(toggle_dehaze, Z63_FEATURE_DEHAZE)
 
 static uintptr_t feature_toggle_action(uint32_t id_code) {
     switch (id_code) {
@@ -836,6 +838,7 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     case Z63_FEATURE_BLACKLEVEL: return (uintptr_t)toggle_blacklevel;
     case Z63_FEATURE_THERMAL_STOP: return (uintptr_t)toggle_thermal_stop;
     case Z63_FEATURE_PHOTO_ENHANCE: return (uintptr_t)toggle_photo_enhance;
+    case Z63_FEATURE_DEHAZE: return (uintptr_t)toggle_dehaze;
     default: return 0u;
     }
 }
@@ -2138,7 +2141,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
 }
 
 static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
-    static const uint16_t labels[32u][2][16] = {
+    static const uint16_t labels[FEATURE_HELP_TEXT_COUNT][2][16] = {
         [Z63_FEATURE_BATTERY_GUARD]   = {u"电池保护",     u"電池保護"},
         [Z63_FEATURE_CFGMENU]         = {u"Z63 配置菜单", u"Z63 配置選單"},
         [Z63_FEATURE_COMPOSE]         = {u"构图向导",     u"構圖嚮導"},
@@ -2169,14 +2172,15 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_BLACKLEVEL]      = {u"黑电平闪烁修复", u"黑電平閃爍修復"},
         [Z63_FEATURE_THERMAL_STOP]    = {u"热保护停止", u"熱保護停止"},
         [Z63_FEATURE_PHOTO_ENHANCE]   = {u"照片增强", u"相片增強"},
+        [Z63_FEATURE_DEHAZE]          = {u"去雾", u"去霧"},
     };
-    if (id_code >= 1u && id_code < 32u && labels[id_code][li][0])
+    if (id_code >= 1u && id_code <= Z63_FEATURE_DEHAZE && labels[id_code][li][0])
         return labels[id_code][li];
     return u"扩展功能";
 }
 
 static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
-    static const uint16_t help[32u][2][32u] = {
+    static const uint16_t help[FEATURE_HELP_TEXT_COUNT][2][32u] = {
         [Z63_FEATURE_BATTERY_GUARD]   = {u"低电量保护，防止异常关机丢数据",
                                          u"低電量保護，防止異常關機"},
         [Z63_FEATURE_CFGMENU]         = {u"查看与管理卡内扩展配置参数",
@@ -2221,8 +2225,10 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
                                          u"啟用N-RAW 3:2片門全開選項"},
         [Z63_FEATURE_3D_LUT]          = {u"用卡上LUT给视频监看或录制套色",
                                          u"卡上LUT供短片顯示或錄製套色"},
+        [Z63_FEATURE_DEHAZE]          = {u"去雾：减少远景雾气，保留层次。",
+                                         u"去霧：減少遠景霧氣，保留層次。"},
     };
-    if (id_code < 32u && help[id_code][li][0])
+    if (id_code <= Z63_FEATURE_DEHAZE && help[id_code][li][0])
         return help[id_code][li];
     return u"";
 }
@@ -2710,8 +2716,9 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                 {u"关闭全部扩展并恢复默认设置", u"關閉全部擴展，恢復預設設定"},
             };
             uint32_t hid = (uint32_t)id - (uint32_t)FEATURE_HELP_TEXT_BASE;
-            *text = hid < 32u ? ext_feature_help(hid, li)
-                : hid - 32u < 10u ? main_help[hid - 32u][li] : u"";
+            *text = hid < FEATURE_HELP_TEXT_COUNT ? ext_feature_help(hid, li)
+                : hid - FEATURE_HELP_TEXT_COUNT < 10u
+                    ? main_help[hid - FEATURE_HELP_TEXT_COUNT][li] : u"";
         } else if (id >= (int32_t)CAT_ROW_TEXT_BASE && id < (int32_t)CAT_ROW_TEXT_END) {
             uint32_t slot_idx = (uint32_t)id - CAT_ROW_TEXT_BASE;
             const z63_fenestra_adapter_t *ad = &state->owner->fenestra_adapter;

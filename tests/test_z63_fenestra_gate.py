@@ -82,6 +82,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "core/extension_gate/z63_extension_gate.c",
             "adapters/fenestra/z63_fenestra_adapter.c",
             "src/platform/z63_c201/fenestra_gate.c",
+            "src/platform/z63_c201/dehaze.c",
             "src/platform/z63_c201/gyro_sidecar.c",
             "src/platform/z63_c201/catalog.c",
             "src/platform/z63_c201/item51.c",
@@ -184,9 +185,9 @@ class Z63FenestraGateTests(unittest.TestCase):
             block = menu[menu.index(start):menu.index(end, menu.index(start))]
             return re.findall(r'u"([^"]*)"', block)
 
-        labels = literals("static const uint16_t labels[32u]",
+        labels = literals("static const uint16_t labels[FEATURE_HELP_TEXT_COUNT]",
                           "static const uint16_t *ext_feature_help")
-        helps = literals("static const uint16_t help[32u]",
+        helps = literals("static const uint16_t help[FEATURE_HELP_TEXT_COUNT]",
                          "void fx_z63_menu_text")
         main_help = literals("static const uint16_t main_help[10u]",
                              "uint32_t hid =")
