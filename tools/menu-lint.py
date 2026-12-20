@@ -36,7 +36,7 @@ def main() -> int:
     menu = args.source / "src/platform/z63_c201/menu.c"
     source_text = menu.read_text(encoding="utf8")
     main_rows = re.search(r"main_entries\[\] = \{(.*?)\n    \};", source_text, re.S)
-    main_help = re.search(r"const uint32_t main_help\[8\] = \{(.*?)\n    \};", source_text, re.S)
+    main_help = re.search(r"const uint(?:16|32)_t main_help\[8u?\] = \{(.*?)\n    \};", source_text, re.S)
     if not main_rows or not main_help:
         errors.append("main menu row/help tables are missing")
     elif main_rows.group(1).count("{") != main_help.group(1).count("MAIN_HELP_TEXT_BASE"):

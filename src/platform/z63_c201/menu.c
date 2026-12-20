@@ -996,7 +996,7 @@ static uint64_t visible_feature_mask(const FxZ63PortState *owner)
     for (uint32_t i = 0u; i < adapter->gate.count && i < Z63_GATE_MAX_FEATURES; ++i) {
         const z63_extension_entry_t *entry = &adapter->gate.entries[i];
 #ifdef FX_Z63_EMBEDDED
-        if (!((owner->started_wlm | owner->disabled_wlm) & z63_wlm_bit(entry->desc.id_code))) continue;
+        if (!((owner->installed_wlm) & z63_wlm_bit(entry->desc.id_code))) continue;
 #endif
         if (entry->registered &&
             (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u &&
@@ -1728,12 +1728,25 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     const FxNativeMenu *categories[] = {
         &state->photo_menu, &state->video_category_menu, &state->focus_menu, &state->system_menu,
     };
-    FxNativeEntry selected[8];
-    uint16_t help_ids[8];
+    FxNativeEntry selected[FX_NATIVE_ROWS];
+    uint16_t help_ids[FX_NATIVE_ROWS];
     uint32_t main_count = 0;
     for (uint32_t i = 0; i < 8u; ++i) {
 #ifdef FX_Z63_EMBEDDED
-        if (i == 2u && !((owner->started_wlm | owner->disabled_wlm) & z63_wlm_bit(Z63_FEATURE_THERMAL_STOP))) continue;
+        if (i == 2u) {
+            const z63_extension_gate_t *g = &owner->fenestra_adapter.gate;
+            for (uint32_t j=0; j<g->count && j<CAT_ROW_TEXT_SLOTS; ++j) {
+                const z63_extension_entry_t *e=&g->entries[j];
+                uint32_t id=e->desc.id_code;
+                if (!(owner->installed_wlm & z63_wlm_bit(id)) || !e->registered ||
+                    (e->desc.flags & Z63_EXT_FLAG_HIDDEN)) continue;
+                uintptr_t action=feature_toggle_action(id);
+                if (!action || main_count >= FX_NATIVE_ROWS-1u) continue;
+                selected[main_count]=(FxNativeEntry){CAT_ROW_TEXT_BASE+j,0x7fa0u+j,0u,0u,action,FENESTRA_PAGE};
+                help_ids[main_count++]=(uint16_t)(FEATURE_HELP_TEXT_BASE+id);
+            }
+        }
+        if (i >= 2u && i <= 6u) continue;
 #endif
         if (i >= 3u && i <= 6u && !categories[i-3u]->descriptor.count) continue;
         selected[main_count] = main_entries[i];
