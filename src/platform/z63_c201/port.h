@@ -78,6 +78,7 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t catalog_lock,worker_count,cleanup_claimed;
     _Atomic uint32_t nvm_guard_latched;
     _Atomic uint32_t app_ready;
+    _Atomic uint32_t app_ready_claimed;
     _Atomic uint32_t raw_quality_lock;
     FxZ63ModuleWorker **workers;
     _Atomic uint32_t video_lock;
@@ -175,6 +176,7 @@ FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *);
 void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 void fx_z63_startup_activate(FxZ63PortState *);
+FxResult fx_z63_startup_after_app_ready(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);

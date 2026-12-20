@@ -177,10 +177,12 @@ class NvmGuardTests(unittest.TestCase):
             self.assertNotIn('fx_nvm_virtual_activate', latch)
             self.assertIn('fx_nvm_virtual_activate', ready)
             port = (ROOT / 'src' / 'platform' / 'z63_c201' / 'port.c').read_text(encoding='utf-8')
-            self.assertIn('fx_z63_nvm_on_app_ready', port)
-            self.assertLess(port.index('atomic_store_explicit(&state->app_ready'),
-                            port.index('if (fx_z63_nvm_on_app_ready) fx_z63_nvm_on_app_ready'))
+            self.assertIn('fx_card_port_app_ready', port)
+            self.assertIn('fx_z63_startup_after_app_ready', port)
             startup = (ROOT / 'src' / 'platform' / 'z63_c201' / 'startup.c').read_text(encoding='utf-8')
+            self.assertIn('fx_z63_nvm_on_app_ready', startup)
+            self.assertLess(startup.index('atomic_store_explicit(&state->app_ready'),
+                            startup.index('if (fx_z63_nvm_on_app_ready) fx_z63_nvm_on_app_ready'))
             self.assertIn('state->app_ready', startup)
 
     def test_boot_only_and_usb_decoupling_contracts(self) -> None:

@@ -45,6 +45,7 @@ extern uintptr_t fx_card_port_state_get(void);
 extern uintptr_t fx_card_port_state_publish(uintptr_t);
 extern void fx_z63_nvm_on_app_ready(void) __attribute__((weak));
 extern void fx_z63_nvm_shutdown(void) __attribute__((weak));
+extern int fx_card_port_app_ready(void) __attribute__((weak));
 
 FxZ63PortState *fx_z63_port_state(void) { return (FxZ63PortState *)fx_card_port_state_get(); }
 
@@ -74,32 +75,12 @@ FxResult fx_z63_card_port_attach(void) {
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
     const uint64_t attach_began = fx_card_boot_clock_ms(0);
-    fx_z63_bootdiag_write("port_attach");
     FxZ63PortState *state = ensure_state();
     if (!state) return FX_BUDGET;
     fx_z63_timing_begin();
     /* Probe before the gate arms features: arming the debug bridge opens the
      * PTP endpoint only when the preimage check has passed. */
     fx_z63_ptp_probe(state);
-#if defined(__aarch64__)
-    /* Boot Fenestra gate (first boot defaults ON -> auto-enables MiSans ZH_CN.HIF
-     * as fid 2; saved OFF keeps stock font). APP_READY retries if early FS fails. */
-    (void)fx_z63_fenestra_gate_boot(state);
-    fx_z63_timing_end(FX_T_GATE_BOOT);
-    fx_z63_timing_begin();
-    (void)fx_z63_assets_font_boot(state);
-#endif
-    fx_z63_timing_end(FX_T_FONT_BOOT);
-    fx_z63_timing_begin();
-    /* The Loader already runs on a card worker. Keep Setup available if the
-     * startup journal is corrupt or unreadable. */
-    if (fx_z63_startup_inspect(state) == FX_OK)
-        fx_z63_startup_activate(state);
-    fx_z63_timing_end(FX_T_JOURNAL);
-    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
-    if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
-    fx_z63_timing_begin();
-    fx_z63_startup_settings_start(state);
     /* Read-only: record whether the native R3D NE sites are stock or foreign. */
     atomic_store_explicit(&state->r3d_state, (uint32_t)fx_z63_r3d_ne_state(),
                           memory_order_release);
@@ -109,6 +90,10 @@ FxResult fx_z63_card_port_attach(void) {
     fx_z63_prores_writer_probe(state);
 #endif
     fx_z63_timing_end(FX_T_SETTINGS);
+    if (fx_card_port_app_ready && fx_card_port_app_ready() && !fx_card_port_boot_aborted()) {
+        FxResult ready = fx_z63_startup_after_app_ready(state);
+        if (ready != FX_OK) return ready;
+    }
     fx_z63_timing_set(FX_T_ATTACH_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - attach_began));
     return FX_OK;
 }
@@ -126,43 +111,8 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     }
     uint64_t result = fx_z63_bootstrap_dispatch(message, synchronous);
     if (event == FX_BOOT_APP_READY && !fx_card_port_boot_aborted()) {
-        fx_z63_bootdiag_enable();
-        fx_z63_bootdiag_write("app_ready");
-        FxZ63PortState *state = ensure_state();
-        if (state) {
-            atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
-            if (fx_z63_nvm_on_app_ready) fx_z63_nvm_on_app_ready();
-            const uint64_t app_began = fx_card_boot_clock_ms(0);
-            fx_z63_timing_begin();
-#if defined(__aarch64__)
-            (void)fx_z63_fenestra_gate_boot(state);
-            (void)fx_z63_assets_font_boot(state);
-#endif
-            atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
-            (void)fx_z63_fenestra_gate_r3d_retry(state);
-            if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
-                (void)fx_z63_gyro_route_set(state, 1);
-            fx_z63_timing_end(FX_T_APP_GATE);
-            if (fx_z63_photo_enhance_menu_allowed(state))
-                fx_z63_photo_enhance_arm(state);
-            fx_z63_timing_begin();
-            if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
-                fx_z63_menu_install(state);
-            fx_z63_bootdiag_write("menu_install");
-            (void)fx_z63_diag_dump_now(state);
-#if defined(__aarch64__)
-            /* After the Port menu: Fn3 touches only stock sites it does not use. */
-            fx_z63_fn3_boot(state);
-#endif
-            fx_z63_timing_end(FX_T_MENU_INSTALL);
-            fx_z63_timing_set(FX_T_APP_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - app_began));
-            uint32_t worker_ms[16] = {0};
-            uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
-            if (workers > 16u) workers = 16u;
-            for (uint32_t i = 0u; i < workers; ++i)
-                worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
-            fx_z63_timing_write(worker_ms, workers);
-        }
+        FxZ63PortState *state = fx_z63_port_state();
+        if (state) (void)fx_z63_startup_after_app_ready(state);
     }
     return result;
 }

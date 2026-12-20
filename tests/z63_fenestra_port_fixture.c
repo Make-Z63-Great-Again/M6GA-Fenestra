@@ -409,6 +409,7 @@ uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t byte
 /* Stubs for other Port modules not under menu/gate test. */
 FxResult fx_z63_startup_inspect(FxZ63PortState *p) { (void)p; return FX_OK; }
 void fx_z63_startup_activate(FxZ63PortState *p) { (void)p; }
+FxResult fx_z63_startup_after_app_ready(FxZ63PortState *p) { (void)p; return FX_OK; }
 void fx_z63_startup_settings_start(FxZ63PortState *p) { (void)p; }
 void fx_z63_startup_stop(FxZ63PortState *p) { (void)p; }
 void fx_z63_record_session_init(FxZ63RecordSession *r) { memset(r, 0, sizeof(*r)); }

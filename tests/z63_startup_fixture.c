@@ -18,6 +18,17 @@ void fx_z63_debug_shutdown(FxZ63PortState *state) { (void)state; }
 void fx_z63_ai_init(FxZ63AiModels *state) { (void)state; }
 void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) { (void)photo; }
 void fx_z63_movie_trace_tick(FxZ63PortState *state) { (void)state; }
+void fx_z63_timing_begin(void) {}
+void fx_z63_timing_end(uint32_t slot) { (void)slot; }
+void fx_z63_timing_set(uint32_t slot, uint32_t ms) { (void)slot; (void)ms; }
+void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) { (void)worker_ms; (void)count; }
+void fx_z63_bootdiag_enable(void) {}
+void fx_z63_bootdiag_write(const char *stage) { (void)stage; }
+int fx_z63_fenestra_gate_boot(FxZ63PortState *state) {
+    atomic_store_explicit(&state->fenestra_master_on, 1u, memory_order_release);
+    return 0;
+}
+int fx_z63_assets_font_boot(FxZ63PortState *state) { (void)state; return 0; }
 #include "card_boot_profile.h"
 #include "fenestra_text.h"
 #include <assert.h>
@@ -34,7 +45,7 @@ static uint32_t writes,removes,starts;
 static void *settings_stack;
 static FxZ63NativeTask settings_task;
 static uint32_t settings_resumes,shutdown_waits,release_catalog_after;
-static int shutdown_on_create,attached;
+static int shutdown_on_create,attached,loader_app_ready;
 static const char *const paths[] = {
     "A:\\FENESTRA\\B_236BBD.FLG", "A:\\FENESTRA\\S_236BBD.0", "A:\\FENESTRA\\S_236BBD.1",
 };
@@ -45,6 +56,7 @@ static void event(uint32_t id);
 int fx_card_port_boot_aborted(void) { return aborted; }
 int fx_card_port_card_mounted(void) { return mounted; }
 int fx_card_port_attachment_ready(void) { return attached; }
+int fx_card_port_app_ready(void) { return loader_app_ready; }
 void fx_card_port_notify_shutdown(void) { aborted = 1; }
 void *fx_card_boot_allocate(void *ctx, uint32_t bytes) {
     (void)ctx;
@@ -122,6 +134,7 @@ uint64_t fx_z63_bootstrap_dispatch(void *message, uint32_t sync) { assert(messag
 static void event(uint32_t id) {
     uint32_t message[9] = {0};
     message[8] = id;
+    if (id == FX_BOOT_APP_READY) loader_app_ready = 1;
     assert(fx_z63_card_port_dispatch(message, 1u) == 43u);
 }
 
@@ -134,6 +147,11 @@ static FxResult attach(void) {
     FxResult result = fx_z63_card_port_attach();
     if (result == FX_OK) attached = 1;
     return result;
+}
+
+static FxResult attach_after_app_ready(void) {
+    if (!loader_app_ready) event(FX_BOOT_APP_READY);
+    return attach();
 }
 
 static int path_id(const char *path) {
@@ -216,7 +234,7 @@ static void reset(void) {
     guard=claimed=window=closing=confirmed=catalog=close_during_launch=shutdown_during_confirm=wrong_flag=0;
     writes=removes=starts=0u;
     settings_resumes=shutdown_waits=0u;
-    shutdown_on_create=attached=0;
+    shutdown_on_create=attached=loader_app_ready=0;
     memset(sizes, 0, sizeof(sizes));
 }
 
@@ -236,70 +254,72 @@ int main(int argc, char **argv) {
     assert(fx_z63_card_port_attach() == FX_TIMEOUT && !port && opens == 0u);
     mounted = 1;
     notify_ready = 1;
-    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_OFF);
+    assert(attach_after_app_ready() == FX_OK && status() == FX_Z63_JOURNAL_OFF);
     assert(opens == 3u && reads == 0u && menu_calls == 1u);
 
     reset();
     sizes[1] = sizes[2] = FX_STARTUP_RECORD;
-    event(FX_BOOT_APP_READY);
+    assert(fx_z63_card_port_attach() == FX_OK);
     FxZ63PortState *initial = port;
-    assert(initial && status() == FX_Z63_JOURNAL_UNCHECKED);
-    assert(fx_z63_card_port_attach() == FX_OK && port == initial && status() == FX_Z63_JOURNAL_ON);
+    assert(initial && status() == FX_Z63_JOURNAL_UNCHECKED && opens == 0u &&
+           reads == 0u && settings_resumes == 0u && menu_calls == 0u && !claimed && !writes);
+    assert(fx_z63_startup_settings_request(port, FX_Z63_SETTINGS_TOGGLE) == FX_STATE);
+    event(FX_BOOT_APP_READY);
+    assert(port == initial && status() == FX_Z63_JOURNAL_ON);
     assert(port->startup.slot == 1u && closes == 2u && reads == 10u);
 
     reset();
     records[0][0] = 'x';
     sizes[0] = 1u;
     sizes[2] = FX_STARTUP_RECORD;
-    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_ABNORMAL);
+    assert(attach_after_app_ready() == FX_OK && status() == FX_Z63_JOURNAL_ABNORMAL);
     assert(!(port->startup.desired & FX_STARTUP_AUTO) && opens == 3u && closes == 2u);
 
     reset();
     sizes[2] = FX_STARTUP_RECORD + 1u;
-    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_INVALID);
-    event(FX_BOOT_APP_READY);
+    assert(attach_after_app_ready() == FX_OK && status() == FX_Z63_JOURNAL_INVALID);
     assert(menu_calls == 1u);
 
     reset();
     deny_open = 1;
-    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_IO);
+    assert(attach_after_app_ready() == FX_OK && status() == FX_Z63_JOURNAL_IO);
     assert(opens == 1u && closes == 0u);
 
     reset();
     sizes[0] = 1u;
     fail_close = 1;
-    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_CLOSE);
+    assert(attach_after_app_ready() == FX_OK && status() == FX_Z63_JOURNAL_CLOSE);
     assert(opens == 1u && closes == 1u);
 
     reset();
     sizes[0] = 1u;
     abort_read = 1;
-    assert(fx_z63_card_port_attach() == FX_INTERRUPTED && status() == FX_Z63_JOURNAL_UNCHECKED);
+    assert(attach_after_app_ready() == FX_INTERRUPTED && status() == FX_Z63_JOURNAL_UNCHECKED);
     assert(opens == 1u && reads == 1u && closes == 1u);
     event(FX_BOOT_APP_READY);
     assert(menu_calls == 0u);
 
     reset();window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
-    assert(fx_z63_card_port_attach()==FX_OK && !claimed && !writes && !starts);
+    assert(attach_after_app_ready()==FX_OK && !claimed && !writes && !starts);
 
     reset();guard=window=catalog=closing=1;sizes[2]=FX_STARTUP_RECORD;
-    assert(fx_z63_card_port_attach()==FX_OK && !claimed && !writes && !starts);
+    assert(attach_after_app_ready()==FX_OK && !claimed && !writes && !starts);
 
     reset();guard=window=1;sizes[2]=FX_STARTUP_RECORD;
-    assert(fx_z63_card_port_attach()==FX_OK && claimed && closing && !writes && !starts && !confirmed);
+    assert(attach_after_app_ready()==FX_OK && claimed && closing && !writes && !starts && !confirmed);
 
     reset();guard=window=catalog=wrong_flag=1;sizes[2]=FX_STARTUP_RECORD;
-    assert(fx_z63_card_port_attach()==FX_OK && writes==1u && !starts && !confirmed);
+    assert(attach_after_app_ready()==FX_OK && writes==1u && !starts && !confirmed);
     event(FX_BOOT_SHUTDOWN);
     assert(!removes && sizes[0]==FX_STARTUP_RECORD);
 
     reset();guard=window=catalog=close_during_launch=1;sizes[2]=FX_STARTUP_RECORD;
-    assert(fx_z63_card_port_attach()==FX_OK && writes==1u && starts==1u && !confirmed);
+    assert(attach_after_app_ready()==FX_OK && writes==1u && starts==1u && !confirmed);
     event(FX_BOOT_SHUTDOWN);
     assert(!removes && sizes[0]==FX_STARTUP_RECORD);
 
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
-    assert(fx_z63_card_port_attach()==FX_OK && writes==1u && starts==1u && confirmed);
+    assert(attach_after_app_ready()==FX_OK && writes==1u && starts==1u && confirmed);
     assert(fx_card_port_close_start_window()==FX_OK && claimed && confirmed && closing);
     closing=1;
     assert(!fx_z63_port_can_start_workers() && fx_z63_port_admits_modules());
@@ -308,7 +328,7 @@ int main(int argc, char **argv) {
     assert(fx_z63_data_service_guard_active());
 
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
-    assert(attach()==FX_OK && confirmed);
+    assert(attach_after_app_ready()==FX_OK && confirmed);
     atomic_store(&port->catalog_lock,1u);
     release_catalog_after=2u;
     event(FX_BOOT_SHUTDOWN);
@@ -316,21 +336,22 @@ int main(int argc, char **argv) {
     release_catalog_after=0u;
 
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
-    assert(attach()==FX_OK && confirmed);
+    assert(attach_after_app_ready()==FX_OK && confirmed);
     atomic_store(&port->catalog_lock,1u);
     event(FX_BOOT_SHUTDOWN);
     assert(shutdown_waits==100u && !removes && sizes[0]==FX_STARTUP_RECORD);
 
     reset();guard=window=catalog=shutdown_during_confirm=1;sizes[2]=FX_STARTUP_RECORD;
-    assert(fx_z63_card_port_attach()==FX_INTERRUPTED && confirmed);
+    assert(attach_after_app_ready()==FX_INTERRUPTED && confirmed);
     assert(removes==1u && !sizes[0]);
     event(FX_BOOT_SHUTDOWN);
     assert(removes==1u);
 
     reset();
-    event(FX_BOOT_APP_READY);
+    assert(fx_z63_card_port_attach()==FX_OK && status()==FX_Z63_JOURNAL_UNCHECKED && settings_resumes==0u);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
-    assert(fx_z63_card_port_attach()==FX_OK && status()==FX_Z63_JOURNAL_OFF && settings_resumes==1u);
+    event(FX_BOOT_APP_READY);
+    assert(status()==FX_Z63_JOURNAL_OFF && settings_resumes==1u);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
     attached=1;
     guard=window=catalog=1;
@@ -341,7 +362,7 @@ int main(int argc, char **argv) {
     assert(status()==FX_Z63_JOURNAL_NEXT_ON && writes==1u && !starts && !sizes[0]);
 
     reset();guard=window=catalog=1;sizes[1]=FX_STARTUP_RECORD;
-    assert(attach()==FX_OK && status()==FX_Z63_JOURNAL_ON && starts==1u && confirmed);
+    assert(attach_after_app_ready()==FX_OK && status()==FX_Z63_JOURNAL_ON && starts==1u && confirmed);
     uint8_t current_flag[FX_STARTUP_RECORD];
     memcpy(current_flag,records[0],sizeof(current_flag));
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
@@ -351,10 +372,10 @@ int main(int argc, char **argv) {
     event(FX_BOOT_SHUTDOWN);
     assert(removes==1u && !sizes[0]);
     reset();guard=window=catalog=1;sizes[1]=sizes[2]=FX_STARTUP_RECORD;
-    assert(attach()==FX_OK && status()==FX_Z63_JOURNAL_OFF && !starts);
+    assert(attach_after_app_ready()==FX_OK && status()==FX_Z63_JOURNAL_OFF && !starts);
 
     reset();
-    assert(attach()==FX_OK && status()==FX_Z63_JOURNAL_OFF);
+    assert(attach_after_app_ready()==FX_OK && status()==FX_Z63_JOURNAL_OFF);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
     memcpy(records[2],on_cfg,sizeof(on_cfg));
     sizes[2]=FX_STARTUP_RECORD;
@@ -362,20 +383,20 @@ int main(int argc, char **argv) {
     assert(status()==FX_Z63_JOURNAL_NEXT_ON && !writes && !removes);
 
     reset();sizes[1]=FX_STARTUP_RECORD + 1u;
-    assert(attach()==FX_OK && status()==FX_Z63_JOURNAL_INVALID);
+    assert(attach_after_app_ready()==FX_OK && status()==FX_Z63_JOURNAL_INVALID);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_RESET)==FX_OK);
     run_settings();
     assert(status()==FX_Z63_JOURNAL_OFF && removes==1u && writes==1u && sizes[1]==FX_STARTUP_RECORD);
 
     reset();sizes[0]=1u;sizes[1]=FX_STARTUP_RECORD + 1u;
-    assert(attach()==FX_OK && status()==FX_Z63_JOURNAL_INVALID);
+    assert(attach_after_app_ready()==FX_OK && status()==FX_Z63_JOURNAL_INVALID);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_RESET)==FX_OK);
     run_settings();
     assert(status()==FX_Z63_JOURNAL_ABNORMAL && removes==1u && writes==1u && sizes[0]==1u);
 
     reset();sizes[1]=FX_STARTUP_RECORD;
-    assert(attach()==FX_OK && status()==FX_Z63_JOURNAL_OFF);
+    assert(attach_after_app_ready()==FX_OK && status()==FX_Z63_JOURNAL_OFF);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_RESET)==FX_STATE);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
     fail_close=1;
@@ -384,21 +405,21 @@ int main(int argc, char **argv) {
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
 
     reset();
-    assert(attach()==FX_OK);
+    assert(attach_after_app_ready()==FX_OK);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
     shutdown_on_create=1;
     run_settings();
     assert(aborted && shutdown_waits==100u && !writes && !removes && closes==1u && current<0);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
     reset();
-    assert(attach()==FX_OK);
+    assert(attach_after_app_ready()==FX_OK);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
     event(FX_BOOT_SHUTDOWN);
     run_settings();
     assert(!writes && !removes && !closes);
 
     reset();
-    assert(attach()==FX_OK && opens==3u);
+    assert(attach_after_app_ready()==FX_OK && opens==3u);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
     mounted=0;
     run_settings();

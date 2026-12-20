@@ -12,6 +12,7 @@
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_nvm_poll(uint64_t, int) __attribute__((weak));
+extern void fx_z63_nvm_on_app_ready(void) __attribute__((weak));
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
@@ -141,6 +142,64 @@ FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *state) {
     FxStartupIO io;
     FxResult r=fx_startup_files(&io,&files);
     return r==FX_OK ? fx_startup_clean_shutdown(&state->startup,&io,1) : r;
+}
+
+FxResult fx_z63_startup_after_app_ready(FxZ63PortState *state) {
+    if (!state || fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+    uint32_t claimed = 0u;
+    if (!atomic_compare_exchange_strong_explicit(&state->app_ready_claimed, &claimed, 1u,
+                                                 memory_order_acq_rel, memory_order_acquire))
+        return FX_OK;
+    fx_z63_bootdiag_enable();
+    fx_z63_bootdiag_write("app_ready");
+    atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
+    if (fx_z63_nvm_on_app_ready) fx_z63_nvm_on_app_ready();
+    const uint64_t app_began = fx_card_boot_clock_ms(0);
+    fx_z63_bootdiag_write("port_attach");
+    fx_z63_timing_begin();
+    (void)fx_z63_fenestra_gate_boot(state);
+    fx_z63_timing_end(FX_T_GATE_BOOT);
+    fx_z63_timing_begin();
+    (void)fx_z63_assets_font_boot(state);
+    fx_z63_timing_end(FX_T_FONT_BOOT);
+    fx_z63_timing_begin();
+    /* The Loader already runs on a card worker. Keep Setup available if the
+     * startup journal is corrupt or unreadable. */
+    if (fx_z63_startup_inspect(state) == FX_OK && !fx_card_port_boot_aborted())
+        fx_z63_startup_activate(state);
+    fx_z63_timing_end(FX_T_JOURNAL);
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+    if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
+    fx_z63_timing_begin();
+    fx_z63_startup_settings_start(state);
+    fx_z63_timing_end(FX_T_SETTINGS);
+    fx_z63_timing_begin();
+#if defined(__aarch64__)
+    if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV))
+        (void)fx_z63_gyro_route_set(state, 1);
+#endif
+    if (fx_z63_photo_enhance_menu_allowed(state))
+        fx_z63_photo_enhance_arm(state);
+    (void)fx_z63_fenestra_gate_r3d_retry(state);
+    fx_z63_timing_end(FX_T_APP_GATE);
+    fx_z63_timing_begin();
+    if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
+        fx_z63_menu_install(state);
+    fx_z63_bootdiag_write("menu_install");
+    (void)fx_z63_diag_dump_now(state);
+#if defined(__aarch64__)
+    /* After the Port menu: Fn3 touches only stock sites it does not use. */
+    fx_z63_fn3_boot(state);
+#endif
+    fx_z63_timing_end(FX_T_MENU_INSTALL);
+    fx_z63_timing_set(FX_T_APP_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - app_began));
+    uint32_t worker_ms[16] = {0};
+    uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
+    if (workers > 16u) workers = 16u;
+    for (uint32_t i = 0u; i < workers; ++i)
+        worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
+    fx_z63_timing_write(worker_ms, workers);
+    return FX_OK;
 }
 
 static int settings_ready(void) {
@@ -279,6 +338,7 @@ void fx_z63_startup_settings_start(FxZ63PortState *state) {
 
 FxResult fx_z63_startup_settings_request(FxZ63PortState *state, uint32_t command) {
     if (!state || (command != FX_Z63_SETTINGS_TOGGLE && command != FX_Z63_SETTINGS_RESET) ||
+        !atomic_load_explicit(&state->app_ready, memory_order_acquire) ||
         !fx_card_port_attachment_ready() || !ready())
         return FX_STATE;
     uint32_t status = atomic_load_explicit(&state->journal_status, memory_order_acquire);
