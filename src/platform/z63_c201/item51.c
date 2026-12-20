@@ -186,10 +186,14 @@ int fx_z63_item51_select_af_overlay(FxZ63PortState *port, uint32_t on) {
 }
 
 static int opengate_rate_allowed(const FxZ63Item51 *state, uint32_t rate) {
+    /* 30/25/24p only. Full-height readout is 4040 rows against the 3432 the
+     * sensor does at 6K 60p; at 50p that leaves under 2% of line rate and no
+     * margin on the 12-bit link, and 60p needs 17.7% more than stock ever
+     * reads out. Neither is offered until a camera trace shows them safe. */
     if (rate >= FX_Z63_NRAW_RATE_30 && rate <= FX_Z63_NRAW_RATE_24)
         return 1;
-    return rate == FX_Z63_NRAW_RATE_50 && state &&
-           atomic_load_explicit(&state->opengate_50p_qualified, memory_order_acquire) != 0u;
+    (void)state;
+    return 0;
 }
 
 static uint32_t row_rate(uint32_t row) {
@@ -298,13 +302,16 @@ int fx_z63_item51_opengate_row_allowed(const FxZ63PortState *port, uint32_t file
 }
 
 int fx_z63_item51_opengate_available(const FxZ63PortState *port, uint32_t file_type) {
-    /*
-     * shortcut: C2.01 N-RAW LV geometry and buffer ownership are unverified;
-     * restore only after a real-camera trace proves every selected size safe.
-     */
-    (void)port;
-    (void)file_type;
-    return 0;
+    if (!port || file_type != 6u || !fx_z63_item51_master(&port->item51))
+        return 0;
+    if (!feature_allowed(port, "nraw_opengate")) return 0;
+#if !defined(__aarch64__)
+    return 1;
+#else
+    extern int fx_card_port_attachment_ready(void);
+    extern int fx_card_port_boot_aborted(void);
+    return fx_card_port_attachment_ready() && !fx_card_port_boot_aborted();
+#endif
 }
 
 uint32_t fx_z63_item51_opengate_row_id(uint32_t kind, uint32_t rate) {

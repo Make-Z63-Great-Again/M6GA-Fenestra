@@ -3,6 +3,8 @@
 #include "port.h"
 #include "fenestra_memory.h"
 
+#include <stdatomic.h>
+
 extern uint32_t fx_z63_menu_file_type(void);
 extern int fx_z63_menu_frame_row_allowed(void *, uint32_t);
 extern uint32_t fx_z63_menu_frame_map_id(void *, uint32_t);
@@ -19,6 +21,22 @@ extern uint64_t fx_z63_og_stock_plan(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t fx_z63_og_stock_nraw_header(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_og_stock_applier(uint64_t, uint64_t, uint64_t, uint64_t,
+                                        uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_og_stock_dims(uint64_t, uint64_t, uint64_t, uint64_t,
+                                     uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_og_stock_memcpy(uint64_t, uint64_t, uint64_t, uint64_t,
+                                       uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_og_stock_leaf_eb40(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_og_stock_leaf_ebc0(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_og_stock_leaf_ec38(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_og_stock_leaf_ee00(uint64_t, uint64_t, uint64_t, uint64_t,
+                                          uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_og_stock_classify(uint64_t, uint64_t, uint64_t, uint64_t,
+                                         uint64_t, uint64_t, uint64_t, uint64_t);
 
 #define OG_REC6 ((uintptr_t)UINT64_C(0xA0298ECA0))
 #define OG_REC4 ((uintptr_t)UINT64_C(0xA0298EEBC))
@@ -27,16 +45,67 @@ extern uint64_t fx_z63_og_stock_nraw_header(uint64_t, uint64_t, uint64_t, uint64
 #define OG_RECORD_BLOCK_OFF 0x202u
 #define OG_NRAW_BUFFER_SIZE 0x400u
 
+/* Stock words the latch rule reads (C2.01 facts, verified against the image). */
+#define OG_SLOT_FILE_TYPE ((uintptr_t)UINT64_C(0xA03F0EEE0)) /* 6 is N-RAW */
+#define OG_SLOT_KEY_0F4E ((uintptr_t)UINT64_C(0xA03F0F110))  /* N-RAW size: 6 or 4 */
+#define OG_SLOT_KEY_0F50 ((uintptr_t)UINT64_C(0xA03F0F118))  /* N-RAW rate: 4..8 */
+#define OG_MOVIE_WORD ((uintptr_t)UINT64_C(0xA048BB160))     /* 1: movie recording ready */
+#define OG_PIPE_STATE ((uintptr_t)UINT64_C(0xA03D42100))     /* live-view pipeline: 2 running */
+#define OG_PIPE_CLASS ((uintptr_t)UINT64_C(0xA03D42108))     /* pipeline class, movie 6..11 */
+#define OG_MOVIE_WORK ((uintptr_t)UINT64_C(0xA03324CE0))     /* recording in progress */
+#define OG_MOVIE_OUT ((uintptr_t)UINT64_C(0xA03324DC8))      /* outstanding movie work */
+#define OG_SENS_COPY1 ((uintptr_t)UINT64_C(0xA04AFCA40))
+#define OG_SENS_COPY2 ((uintptr_t)UINT64_C(0xA04AFCA5C))
+
+/* The ten geometry table words og_sync exchanges. Each only ever moves between
+ * its stock and open value; a word holding neither is FOREIGN and puts the
+ * whole set back to stock. */
+typedef struct {
+    uintptr_t address;
+    uint16_t stock, open;
+    uint8_t kind; /* 0: either, 4: 4K only, 6: 6K only */
+} OgSyncWord;
+
+static const OgSyncWord OG_SYNC[] = {
+    {UINT64_C(0xA02BC7944), 3432u, 4040u, 0u}, /* RAW stream source rows, area 3 */
+    {UINT64_C(0xA02BC7970), 3432u, 4040u, 0u}, /* readout rows, area 3 */
+    {UINT64_C(0xA0298EEBE), 3432u, 4038u, 4u}, /* 4K reduction record input rows */
+    {UINT64_C(0xA0298F05A), 3432u, 4038u, 4u}, /* 4K vertical block input rows */
+    {UINT64_C(0xA0298F0B0), 2288u, 2692u, 4u}, /* 4K vertical block output rows */
+    {UINT64_C(0xA02BC820E), 3432u, 4040u, 0u}, /* size function rectangle rows */
+    {UINT64_C(0xA02BC80F2), 3402u, 4032u, 6u}, /* 6K active rows */
+    {UINT64_C(0xA02BC80FA), 14u, 4u, 6u},      /* 6K active top */
+    {UINT64_C(0xA02BC8112), 2268u, 2688u, 4u}, /* 4K active rows */
+    {UINT64_C(0xA02BC811A), 10u, 2u, 4u},      /* 4K active top */
+};
+
+/* Host fixtures set the base so every stock address lands in a private buffer;
+ * on target it stays 0 and the stock addresses are used directly. */
+uintptr_t fx_z63_opengate_host_base;
+const OgSyncWord *fx_z63_opengate_sync_table = OG_SYNC;
+static atomic_flag og_fix_lock = ATOMIC_FLAG_INIT;
+
+static uintptr_t og_addr(uintptr_t address) {
+    /* Host fixtures only: the fixed stock words this file names all lie in
+     * 0xA02980000..0xA04B00000 (records, geometry tables, slot keys, movie
+     * words, sensor copies), so that span is redirected into the fixture
+     * buffer; pointers a caller hands in are used as they are. */
+    return fx_z63_opengate_host_base && address >= UINT64_C(0xA02980000) &&
+                   address < UINT64_C(0xA04B00000)
+               ? fx_z63_opengate_host_base + (address - UINT64_C(0xA02980000))
+               : address;
+}
+
 static uint16_t og_ld16(uintptr_t address) {
-    return *(const volatile uint16_t *)address;
+    return *(const volatile uint16_t *)og_addr(address);
 }
 
 static uint32_t og_ld32(uintptr_t address) {
-    return *(const volatile uint32_t *)address;
+    return *(const volatile uint32_t *)og_addr(address);
 }
 
 static void og_st16(uintptr_t address, uint16_t value) {
-    *(volatile uint16_t *)address = value;
+    *(volatile uint16_t *)og_addr(address) = value;
 }
 
 static uint32_t og_plan_path(uintptr_t spec) {
@@ -59,31 +128,29 @@ static int og_block_known(uintptr_t dst, uintptr_t stock, uintptr_t open) {
     return 1;
 }
 
-static int og_fix_rows6(uintptr_t record) {
-    if (og_ld16(record + 6u) != 6064u) return 0;
-    for (uint32_t off = 0u, i = 0u; i < 3u; ++i) {
-        off = i == 0u ? 2u : i == 1u ? 0x19eu : 0x1f4u;
-        uint16_t value = og_ld16(record + off);
-        if (value != 3432u && value != 4040u) return 0;
-    }
-    for (uint32_t i = 0u; i < 3u; ++i) {
-        uint32_t off = i == 0u ? 2u : i == 1u ? 0x19eu : 0x1f4u;
-        og_st16(record + off, 4040u);
-    }
-    return 1;
+static void og_put_block(uintptr_t to, uintptr_t from) {
+    for (uint32_t off = 0u; off < 16u; off += 2u)
+        og_st16(to + off, og_ld16(from + off));
 }
 
-static int og_fix_rows4(uintptr_t record) {
-    static const uint16_t stock[3] = {3432u, 3432u, 2288u};
-    static const uint16_t open[3] = {4038u, 4038u, 2692u};
-    static const uint32_t offset[3] = {2u, 0x19eu, 0x1f4u};
-    for (uint32_t i = 0u; i < 3u; ++i) {
-        uint16_t value = og_ld16(record + offset[i]);
-        if (value != stock[i] && value != open[i]) return 0;
-    }
-    for (uint32_t i = 0u; i < 3u; ++i)
-        og_st16(record + offset[i], open[i]);
-    return 1;
+static int og_row_mixed(uintptr_t address) {
+    uint16_t value = og_ld16(address);
+    return value == 3432u || value == 4040u;
+}
+
+/* 1 when the 6K record is safe to patch: the right width and every patched
+ * field at its stock or open value (another core may be mid-way through
+ * either). */
+static int og_rec6_known(void) {
+    return og_ld16(OG_REC6 + 6u) == 6064u && og_row_mixed(OG_REC6 + 2u) &&
+           og_row_mixed(OG_REC6 + 0x19Eu) && og_row_mixed(OG_REC6 + 0x1F4u) &&
+           og_block_known(OG_REC6 + OG_RECORD_BLOCK_OFF, OG_BLOCK_STOCK, OG_BLOCK_OPEN);
+}
+
+static void og_rec6_rows(uint16_t value) {
+    og_st16(OG_REC6 + 2u, value);
+    og_st16(OG_REC6 + 0x19Eu, value);
+    og_st16(OG_REC6 + 0x1F4u, value);
 }
 
 int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
@@ -93,11 +160,14 @@ int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
         return 0;
     if (!og_block_known(record + OG_RECORD_BLOCK_OFF, stock_block, open_block))
         return 0;
-    if (!(kind == FX_Z63_NRAW_OPENGATE_6K ? og_fix_rows6(record) : og_fix_rows4(record)))
-        return 0;
-    for (uint32_t off = 0u; off < 16u; off += 2u)
-        og_st16(record + OG_RECORD_BLOCK_OFF + off,
-                og_ld16(open_block + off));
+    /* Stock writes the 6K record's three row fields with one value; keep that
+     * invariant. The 4K branch of the stock plan copies only the block: its
+     * rows are table words og_sync moves, never record fields. */
+    if (kind == FX_Z63_NRAW_OPENGATE_6K) {
+        if (record != OG_REC6 || !og_rec6_known()) return 0;
+        og_rec6_rows(4040u);
+    }
+    og_put_block(record + OG_RECORD_BLOCK_OFF, open_block);
     return 1;
 }
 
@@ -170,7 +240,7 @@ int fx_z63_opengate_fix_nraw_header(uintptr_t address, uint32_t kind) {
     if (!address || (kind != FX_Z63_NRAW_OPENGATE_4K &&
                      kind != FX_Z63_NRAW_OPENGATE_6K))
         return 0;
-    uint8_t *buf = (uint8_t *)address;
+    uint8_t *buf = (uint8_t *)og_addr(address);
     if (og_be32(buf) != OG_NRAW_BUFFER_SIZE ||
         og_fourcc(buf + 4u) != OG_FOURCC('N', 'R', 'A', 'W') ||
         og_be32(buf + 8u) != 12u ||
@@ -232,13 +302,112 @@ int fx_z63_opengate_fix_nraw_header(uintptr_t address, uint32_t kind) {
     return 1;
 }
 
-static int og_active(uint32_t *kind) {
-    /*
-     * shortcut: no C2.01 LV consumer trace proves these fixed record/header
-     * writes safe; keep access to them disabled until that trace exists.
-     */
-    if (kind) *kind = 0u;
-    return 0;
+/* One writer at a time in the post-fix adapters. A writer that cannot take the
+ * gate leaves the stock output alone and returns; it never waits on the
+ * live-view path. */
+static int og_fix_enter(void) {
+    uint32_t spins = 0u;
+    while (atomic_flag_test_and_set_explicit(&og_fix_lock, memory_order_acquire)) {
+        if (++spins > 64u) return 0;
+    }
+    return 1;
+}
+
+static void og_fix_leave(void) {
+    atomic_flag_clear_explicit(&og_fix_lock, memory_order_release);
+}
+
+static FxZ63Item51 *og_state(void) {
+    FxZ63PortState *port = fx_z63_port_state();
+    return port ? &port->item51 : 0;
+}
+
+static int og_running_movie(void) {
+    uint32_t c = og_ld32(OG_PIPE_CLASS);
+    return og_ld32(OG_PIPE_STATE) == 2u && c < 32u && ((0xFC0u >> c) & 1u);
+}
+
+/* THE reader rule: the latched kind while the plan it describes is in force
+ * (readiness 1, or the plan mode while movie live view keeps running, e.g.
+ * after a card pull), else 0. */
+uint32_t fx_z63_opengate_plan_kind(void) {
+    FxZ63Item51 *state = og_state();
+    if (!state) return 0u;
+    uint32_t kind = atomic_load_explicit(&state->opengate_latch, memory_order_acquire);
+    if (kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) return 0u;
+    uint32_t mode = atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
+    if (og_ld32(OG_MOVIE_WORD) != 1u && !(mode && og_running_movie())) return 0u;
+    return kind;
+}
+
+/* Value for a size-function block tail: OPEN only when the latched plan kind
+ * is `size` (0: either), else STOCK. Called by the tail adapters in
+ * opengate_routes.S with the caller's registers already saved. */
+uint64_t fx_z63_opengate_value(uint32_t stock, uint32_t open, uint32_t size) {
+    uint32_t kind = fx_z63_opengate_plan_kind();
+    return kind && (!size || size == kind) ? open : stock;
+}
+
+/* The slots must still name the latched plan: file type N-RAW, size slot equal
+ * to the kind, rate 30/25/24p. Without this a stale latch would follow a
+ * setting the user has already left. */
+static int og_slots_allow(uint32_t kind) {
+    if (og_ld32(OG_SLOT_FILE_TYPE) != 6u || og_ld32(OG_SLOT_KEY_0F4E) != kind)
+        return 0;
+    uint32_t rate = og_ld32(OG_SLOT_KEY_0F50);
+    return rate >= FX_Z63_NRAW_RATE_30 && rate <= FX_Z63_NRAW_RATE_24;
+}
+
+/* Tables to `kind`. Every word is exchanged only between its stock and open
+ * value; one that holds neither (FOREIGN) sends the whole set to stock.
+ * Returns 1 when the set is clean. */
+int fx_z63_opengate_sync(uint32_t kind) {
+    int clean = 1;
+    for (size_t i = 0u; i < sizeof(OG_SYNC) / sizeof(OG_SYNC[0]); ++i) {
+        const OgSyncWord *word = &fx_z63_opengate_sync_table[i];
+        uint16_t want = kind && (!word->kind || word->kind == kind) ? word->open : word->stock;
+        uint16_t other = want == word->open ? word->stock : word->open;
+        uint16_t value = og_ld16(word->address);
+        if (value == want) continue;
+        if (value == other) og_st16(word->address, want);
+        if (og_ld16(word->address) != want) clean = 0;
+    }
+    if (!clean) {
+        for (size_t i = 0u; i < sizeof(OG_SYNC) / sizeof(OG_SYNC[0]); ++i) {
+            const OgSyncWord *word = &fx_z63_opengate_sync_table[i];
+            if (og_ld16(word->address) == word->open) og_st16(word->address, word->stock);
+        }
+    }
+    return clean;
+}
+
+static void og_latch(FxZ63Item51 *state, uint32_t kind, uint32_t mode) {
+    /* A mode that goes off goes first and one that goes on goes last, so a
+     * reader never sees the mode on with a half-written latch. */
+    if (!mode)
+        atomic_store_explicit(&state->opengate_plan_mode, 0u, memory_order_release);
+    atomic_store_explicit(&state->opengate_latch, kind, memory_order_release);
+    if (mode)
+        atomic_store_explicit(&state->opengate_plan_mode, 1u, memory_order_release);
+}
+
+/* 1 when the stock plan took a branch that writes a record (everything except
+ * the fall-through at 0x4105D290), replicated from its jump table. The record
+ * is rewritten on every such call, so the latch follows that call. */
+static uint32_t og_plan_selects(uintptr_t spec, uint32_t flags) {
+    if (!spec) return 0u;
+    uint32_t type = og_ld32(spec), area = og_ld32(spec + 4u);
+    uint32_t bit = type < 32u ? 1u << type : 0u;
+    if (bit & (1u << 0 | 1u << 1 | 1u << 23)) return 1u;
+    if (bit & (1u << 2 | 1u << 3 | 1u << 4 | 1u << 8)) {
+        if (og_ld32(spec + 8u) >= 2u) return area == 4u || area == 5u;
+        if (bit & (1u << 4 | 1u << 8)) return area == 4u;
+    } else if (bit & (1u << 5 | 1u << 10 | 1u << 12)) {
+        return area == 4u;
+    } else if (bit & (1u << 6 | 1u << 9 | 1u << 11 | 1u << 13)) {
+        return area == 4u || area == 5u;
+    }
+    return (flags & 1u) && area <= 1u;
 }
 
 uint64_t fx_z63_frame_row_state(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -270,17 +439,74 @@ uint64_t fx_z63_frame_select(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     return fx_z63_og_stock_lookup(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
+/* Live-view applier call (0x40F681FC). Stock re-plans right after this call,
+ * so the tables and the latch move here, before stock reads any geometry for
+ * the new plan. Guard: nothing recording (both movie words 0). Readiness 1:
+ * the latch follows the menu choice while the slots still name it. Readiness
+ * not 1 with the plan mode on (card pulled or full): the lowering form, latch
+ * first then tables. In every other case nothing is read or stored, and the
+ * stock applier always runs with the caller's registers. */
+uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63Item51 *state = port ? &port->item51 : 0;
+    if (state && !og_ld32(OG_MOVIE_WORK) && !og_ld32(OG_MOVIE_OUT) && og_fix_enter()) {
+        uint32_t mode = atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
+        if (og_ld32(OG_MOVIE_WORD) == 1u) {
+            uint32_t want = 0u;
+            (void)fx_z63_item51_opengate(port, 6u, &want, 0);
+            if (want && !og_slots_allow(want)) want = 0u;
+            if (!fx_z63_opengate_sync(want)) {
+                (void)fx_z63_opengate_sync(0u);
+                want = 0u;
+            }
+            uint32_t latched = atomic_load_explicit(&state->opengate_latch, memory_order_acquire);
+            if (latched != want || !mode) og_latch(state, want, 1u);
+        } else if (mode) {
+            og_latch(state, 0u, 0u);
+            atomic_thread_fence(memory_order_seq_cst);
+            (void)fx_z63_opengate_sync(0u);
+        }
+        og_fix_leave();
+    }
+    return fx_z63_og_stock_applier(a0, a1, a2, a3, a4, a5, a6, a7);
+}
+
+/* Plan function 0x4105D07C, both call sites. Runs per frame on two CPUs and
+ * rewrites its record to stock on each call, so this re-applies the latch to
+ * the record under the reader hold. It never decides open gate and never
+ * lowers on a call the readers hold: a hold with no latch or another path is
+ * left alone; no hold and a photo plan (no open-gate path) turns the plan mode
+ * off and the tables to stock. */
 uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    uint32_t kind = 0u;
-    int active = og_active(&kind) && og_plan_path((uintptr_t)a2) == kind;
+    FxZ63Item51 *state = og_state();
+    uintptr_t spec = (uintptr_t)a2;
+    uint32_t selects = state ? og_plan_selects(spec, (uint32_t)a1) : 0u;
     uint64_t result = fx_z63_og_stock_plan(a0, a1, a2, a3, a4, a5, a6, a7);
-    if (active) {
-        uintptr_t record = kind == 6u ? OG_REC6 : OG_REC4;
-        if (result == (uint64_t)record)
-            (void)fx_z63_opengate_fix_plan_record(record, OG_BLOCK_STOCK,
-                                                  OG_BLOCK_OPEN, kind);
+    if (!selects || !og_fix_enter()) return result;
+    uint32_t path = og_plan_path(spec);
+    uint32_t kind = atomic_load_explicit(&state->opengate_latch, memory_order_acquire);
+    uint32_t mode = atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
+    if (og_ld32(OG_MOVIE_WORD) != 1u && !(mode && og_running_movie())) {
+        if (!path) {
+            if (mode) og_latch(state, 0u, 0u);
+            atomic_thread_fence(memory_order_seq_cst);
+            (void)fx_z63_opengate_sync(0u);
+        }
+        og_fix_leave();
+        return result;
     }
+    if ((kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) ||
+        path != kind || !og_slots_allow(kind)) {
+        og_fix_leave();
+        return result;
+    }
+    (void)fx_z63_opengate_sync(kind);
+    uintptr_t record = kind == FX_Z63_NRAW_OPENGATE_6K ? OG_REC6 : OG_REC4;
+    if (result == (uint64_t)record)
+        (void)fx_z63_opengate_fix_plan_record(record, OG_BLOCK_STOCK, OG_BLOCK_OPEN, kind);
+    og_fix_leave();
     return result;
 }
 
@@ -292,9 +518,8 @@ uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
 
 uint64_t fx_z63_opengate_nraw_header(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                      uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    uint32_t kind = 0u;
-    (void)og_active(&kind);
     uint64_t result = fx_z63_og_stock_nraw_header(a0, a1, a2, a3, a4, a5, a6, a7);
+    uint32_t kind = fx_z63_opengate_plan_kind();
     if (kind && (uint32_t)a0 == 4u && OG_A3_RANGE(a3)) {
         uintptr_t out = (uintptr_t)a3;
         uintptr_t buffer = *(const volatile uint64_t *)(out + 0x18u);
@@ -303,4 +528,148 @@ uint64_t fx_z63_opengate_nraw_header(uint64_t a0, uint64_t a1, uint64_t a2, uint
             (void)fx_z63_opengate_fix_nraw_header(buffer, kind);
     }
     return result;
+}
+
+/* Readers of the shared record (dims query 0x4105B32C at its five callers, the
+ * sensor setup's second record copy 0x410AD7AC): another core's stock store
+ * can land between that core's post-fix and this read, so their outputs are
+ * fixed after they were written, under the same one-writer gate. */
+uint64_t fx_z63_opengate_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uint32_t path = og_plan_path((uintptr_t)a0);
+    uint64_t result = fx_z63_og_stock_dims(a0, a1, a2, a3, a4, a5, a6, a7);
+    uintptr_t out = (uintptr_t)a1;
+    if (path != FX_Z63_NRAW_OPENGATE_6K || !(uint32_t)result || !out || !og_fix_enter())
+        return result;
+    if (fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K &&
+        og_slots_allow(FX_Z63_NRAW_OPENGATE_6K) && og_ld16(out) == 6064u &&
+        og_ld16(out + 2u) == 3432u)
+        og_st16(out + 2u, 4040u);
+    og_fix_leave();
+    return result;
+}
+
+uint64_t fx_z63_opengate_sens(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uint64_t result = fx_z63_og_stock_memcpy(a0, a1, a2, a3, a4, a5, a6, a7);
+    if ((uintptr_t)a0 != OG_SENS_COPY2 || a2 != 0x78u || !og_fix_enter())
+        return result;
+    uint32_t kind = fx_z63_opengate_plan_kind();
+    if (kind && og_slots_allow(kind)) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K && (uintptr_t)a1 == OG_REC6 + 0x19Cu) {
+            if (og_ld16(OG_SENS_COPY1 + 6u) == 6064u &&
+                og_row_mixed(OG_SENS_COPY1 + 2u) && og_row_mixed(OG_SENS_COPY2 + 2u) &&
+                og_row_mixed(OG_SENS_COPY2 + 0x58u) &&
+                og_block_known(OG_SENS_COPY2 + 0x66u, OG_BLOCK_STOCK, OG_BLOCK_OPEN)) {
+                og_st16(OG_SENS_COPY1 + 2u, 4040u);
+                og_st16(OG_SENS_COPY2 + 2u, 4040u);
+                og_st16(OG_SENS_COPY2 + 0x58u, 4040u);
+                og_put_block(OG_SENS_COPY2 + 0x66u, OG_BLOCK_OPEN);
+            }
+        } else if (kind == FX_Z63_NRAW_OPENGATE_4K &&
+                   (uintptr_t)a1 == OG_REC4 + 0x19Cu &&
+                   og_block_known(OG_SENS_COPY2 + 0x66u, OG_BLOCK_STOCK, OG_BLOCK_OPEN)) {
+            og_put_block(OG_SENS_COPY2 + 0x66u, OG_BLOCK_OPEN);
+        }
+    }
+    og_fix_leave();
+    return result;
+}
+
+/* Leaf inputs: the record pointer must not alias the output. */
+static int og_apart(uintptr_t in, uintptr_t out) {
+    return in && out && (out + 4u <= in || out >= in + 0x30u);
+}
+
+static uint8_t og_in8(uintptr_t base) {
+    return *(const volatile uint8_t *)og_addr(base);
+}
+
+/* The fixed 4K path of leaves 0x4105EB40 / EBC0 / EC38: byte 0, +0x14 == 1,
+ * +0x24 in 3..4, +4 == 3, +0x20 == 4. */
+static int og_leaf_base(uintptr_t in) {
+    return !og_in8(in) && og_ld32(in + 0x14u) == 1u &&
+           og_ld32(in + 0x24u) - 3u <= 1u && og_ld32(in + 4u) == 3u;
+}
+
+/* 0x4105EB40: 4K reduced rows 2288 -> 2692. */
+uint64_t fx_z63_opengate_leaf_eb40(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uintptr_t in = (uintptr_t)a0, out = (uintptr_t)a1;
+    uint64_t result = fx_z63_og_stock_leaf_eb40(a0, a1, a2, a3, a4, a5, a6, a7);
+    if (fx_z63_opengate_plan_kind() != FX_Z63_NRAW_OPENGATE_4K || !og_apart(in, out) ||
+        !og_leaf_base(in) || og_ld32(in + 0x20u) != 4u)
+        return result;
+    if (og_ld16(out) == 4040u && og_ld16(out + 2u) == 2288u) og_st16(out + 2u, 2692u);
+    return result;
+}
+
+/* 0x4105EBC0: coded rows 2276 -> 2692 (4K) / 3410 -> 4040 (6K). */
+uint64_t fx_z63_opengate_leaf_ebc0(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uintptr_t in = (uintptr_t)a0, out = (uintptr_t)a1;
+    uint64_t result = fx_z63_og_stock_leaf_ebc0(a0, a1, a2, a3, a4, a5, a6, a7);
+    uint32_t kind = fx_z63_opengate_plan_kind();
+    if ((kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) ||
+        !og_apart(in, out) || !og_leaf_base(in))
+        return result;
+    if (kind == FX_Z63_NRAW_OPENGATE_4K && og_ld32(in + 0x20u) == 4u &&
+        og_ld16(out) == 4040u && og_ld16(out + 2u) == 2276u)
+        og_st16(out + 2u, 2692u);
+    else if (kind == FX_Z63_NRAW_OPENGATE_6K && og_ld32(in + 0x20u) != 4u &&
+             og_ld16(out) == 6060u && og_ld16(out + 2u) == 3410u)
+        og_st16(out + 2u, 4040u);
+    return result;
+}
+
+/* 0x4105EC38: 4K active rows 2268 -> 2688. */
+uint64_t fx_z63_opengate_leaf_ec38(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uintptr_t in = (uintptr_t)a0, out = (uintptr_t)a1;
+    uint64_t result = fx_z63_og_stock_leaf_ec38(a0, a1, a2, a3, a4, a5, a6, a7);
+    if (fx_z63_opengate_plan_kind() != FX_Z63_NRAW_OPENGATE_4K || !og_apart(in, out) ||
+        !og_leaf_base(in) || og_ld32(in + 0x20u) != 4u)
+        return result;
+    if (og_ld16(out + 2u) == 2268u &&
+        og_ld16(out) == (og_ld32(in + 0x1Cu) == 1u ? 3466u : 4032u))
+        og_st16(out + 2u, 2688u);
+    return result;
+}
+
+/* 0x4105EE00, the size-class-7 path: 6K active rows 3402 -> 4032. */
+static int og_ee00_path(uintptr_t in) {
+    if (og_in8(in) || og_ld32(in + 0x14u) != 1u || og_ld32(in + 0x24u) - 3u <= 1u ||
+        og_ld32(in + 0xCu) != 4u)
+        return 0;
+    uint32_t a = og_ld32(in + 0x2Cu), b = og_ld32(in + 0x20u), sel;
+    if (a)
+        sel = b == 2u ? 7u : b == 1u ? 2u : b;
+    else
+        sel = og_in8(in + 0x28u) ? 1u : b;
+    return sel == 7u;
+}
+
+uint64_t fx_z63_opengate_leaf_ee00(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uintptr_t in = (uintptr_t)a0, out = (uintptr_t)a1;
+    uint64_t result = fx_z63_og_stock_leaf_ee00(a0, a1, a2, a3, a4, a5, a6, a7);
+    if (fx_z63_opengate_plan_kind() != FX_Z63_NRAW_OPENGATE_6K || !og_apart(in, out) ||
+        !og_ee00_path(in))
+        return result;
+    if (og_ld16(out) == 6048u && og_ld16(out + 2u) == 3402u) og_st16(out + 2u, 4032u);
+    return result;
+}
+
+/* Classifier 0x41175E5C: the type-5 movie path returns sensor mode 10; with
+ * open gate latched the mode is 8, the one the full-height plan uses. */
+uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uintptr_t in = (uintptr_t)a0;
+    uint64_t result = fx_z63_og_stock_classify(a0, a1, a2, a3, a4, a5, a6, a7);
+    uint32_t kind = fx_z63_opengate_plan_kind();
+    if ((kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) ||
+        !in || (uint32_t)result != 10u)
+        return result;
+    if (og_ld32(in) != 5u || og_ld32(in + 4u) - 4u < 3u) return result;
+    return 8u;
 }
