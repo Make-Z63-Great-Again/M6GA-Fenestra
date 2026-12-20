@@ -1,4 +1,5 @@
 #include "storage_paths.h"
+#include "wlm_read.h"
 #include "catalog.h"
 #include "sdk.h"
 #include <stdatomic.h>
@@ -19,8 +20,13 @@ extern uint32_t fx_z63_directory_close(int32_t);
 typedef struct {
     int32_t directory;
     int uncertain;
-    int phase;
+    int phase; /* 0 plugins, 1 root directory, 2 explicit root index */
     uint32_t entries_seen;
+#ifdef FX_Z63_EMBEDDED
+    FxZ63PortState *diag;
+    uint32_t index_bytes;
+    uint8_t *index;
+#endif
 } Catalog;
 
 static _Atomic uint32_t s_catalog_fallback;
@@ -84,6 +90,33 @@ static FxResult open_directory(void *context) {
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     catalog->phase = 0;
     catalog->entries_seen = 0u;
+#ifdef FX_Z63_EMBEDDED
+    /* Optional card manifest for cameras whose exFAT directory enumeration
+     * omits long names. Discovery still authenticates each complete package. */
+    int32_t index_fd=fx_card_boot_open(0, FX_Z63_CONFIG_DIR "\\WLM.IDX", FX_TEXT_READ);
+    if(index_fd>=0){
+        /* Snapshot and close the index before opening any package. */
+        catalog->diag->scan_mode=2;
+        catalog->phase=2;
+        FxResult r=FX_OK;
+        uint32_t size=0,total=0;
+        if(!wlm_length(index_fd,&size) || !size || size>64u*36u || size%36u)r=FX_BOUNDS;
+        catalog->diag->scan_size=size;
+        if(r==FX_OK && !(catalog->index=fx_card_boot_allocate(0,size)))r=FX_BUDGET;
+        while(r==FX_OK && total<size){
+            if(fx_card_port_boot_aborted()){r=FX_INTERRUPTED;break;}
+            uint32_t got=0;
+            catalog->diag->scan_io=wlm_read(index_fd,catalog->index+total,size-total,&got);
+            if(catalog->diag->scan_io || !got)r=FX_IO;
+            total+=got;
+        }
+        if(fx_card_boot_close(0,index_fd)){catalog->uncertain=1;return FX_CLOSE;}
+        catalog->index_bytes=total;
+        return r;
+    }
+    catalog->diag->scan_mode=1;
+    catalog->diag->scan_io=(uint32_t)index_fd;
+#endif
     FxResult r = open_dir_path(catalog, FX_Z63_PLUGIN_DIR);
     if (r == FX_OK || r == FX_CLOSE || r == FX_INTERRUPTED) return r;
     catalog->phase = 1;
@@ -100,6 +133,22 @@ static FxResult next_directory(void *context, FxModuleDirectoryEntry *entry) {
     if (catalog->uncertain) return FX_CLOSE;
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     uint8_t raw[0x220] __attribute__((aligned(8))) = {0};
+#ifdef FX_Z63_EMBEDDED
+    if(catalog->phase==2){
+        /* Fixed ASCII filename[32], zero padded, followed by LE32 file size. */
+        uint32_t off=36u*catalog->entries_seen;
+        if(off>=catalog->index_bytes)return FX_EMPTY;
+        memcpy(raw,catalog->index+off,36u);
+        catalog->diag->scan_rows=catalog->entries_seen+1u;
+        if(++catalog->entries_seen>64u || raw[31] ||
+           !fx_service_name((const char *)raw,32u,1) || !module_boot_enabled((const char *)raw))
+            return FX_INTEGRITY;
+        entry->bytes=read_u32(raw+32);
+        if(entry->bytes<FX_MODULE_HEADER || entry->bytes>FX_NATIVE_MODULE_PACKAGE_LIMIT)return FX_BOUNDS;
+        memcpy(entry->name,raw,32);
+        return FX_OK;
+    }
+#endif
     mark(0x210u);
     uint32_t status = fx_z63_directory_next(catalog->directory, raw);
     mark(0x211u | (status & 0x00ffffffu));
@@ -141,7 +190,7 @@ static FxResult next_directory(void *context, FxModuleDirectoryEntry *entry) {
 
 static FxResult close_directory(void *context) {
     Catalog *catalog = context;
-    if (fx_z63_directory_close(catalog->directory)) catalog->uncertain = 1;
+    if (catalog->phase!=2 && fx_z63_directory_close(catalog->directory)) catalog->uncertain = 1;
     return catalog->uncertain ? FX_CLOSE : FX_OK;
 }
 
@@ -155,16 +204,26 @@ static FxResult read_package(void *context, const char *name, uint8_t *out, uint
     mark(0x220u);
     char path[64] = FX_Z63_PLUGIN_PREFIX;
     for (uint32_t i = 0; name[i]; ++i) path[FX_Z63_NAME_OFFSET + i] = name[i];
-    int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+    int32_t fd = catalog->phase==2 ? -1 : fx_card_boot_open(0, path, FX_TEXT_READ);
     if (fd < 0) {
         char fallback[64] = FX_Z63_PLUGIN_FALLBACK_PREFIX;
         for (uint32_t i = 0; name[i]; ++i) fallback[FX_Z63_FALLBACK_NAME_OFFSET + i] = name[i];
         fd = fx_card_boot_open(0, fallback, FX_TEXT_READ);
     }
     mark(0x221u | ((uint32_t)fd << 16));
-    if (fd < 0) return FX_IO;
+    if (fd < 0) {
+#ifdef FX_Z63_EMBEDDED
+        catalog->diag->scan_io=(uint32_t)fd;
+#endif
+        return FX_IO;
+    }
     FxResult result = FX_OK;
-    for (uint32_t calls = 0; *bytes < capacity; ++calls) {
+#ifdef FX_Z63_EMBEDDED
+    uint32_t size=0;
+    if(!wlm_length(fd,&size) || size<FX_MODULE_HEADER || size>FX_NATIVE_MODULE_PACKAGE_LIMIT)result=FX_BOUNDS;
+    if(capacity>size)capacity=size;
+#endif
+    for (uint32_t calls = 0; result==FX_OK && *bytes < capacity; ++calls) {
         if (calls == FX_READ_CALL_LIMIT) {
             result = FX_BUDGET;
             break;
@@ -175,7 +234,12 @@ static FxResult read_package(void *context, const char *name, uint8_t *out, uint
             result = FX_INTERRUPTED;
             break;
         }
+#ifdef FX_Z63_EMBEDDED
+        catalog->diag->scan_io=wlm_read(fd,out+*bytes,chunk,&actual);
+        if (catalog->diag->scan_io || !actual) {
+#else
         if (fx_card_boot_read_native(0, fd, out + *bytes, chunk, &actual) || actual > chunk) {
+#endif
             result = FX_IO;
             break;
         }
@@ -186,6 +250,15 @@ static FxResult read_package(void *context, const char *name, uint8_t *out, uint
         catalog->uncertain = 1;
         return FX_CLOSE;
     }
+#ifdef FX_Z63_EMBEDDED
+    if(result==FX_OK && *bytes==FX_MODULE_HEADER)catalog->diag->scan_headers++;
+    if(result==FX_OK && *bytes==size && size>FX_MODULE_HEADER){
+        uint8_t sum[32];
+        catalog->diag->scan_files++;
+        fx_sha256(out+FX_MODULE_HEADER,size-FX_MODULE_HEADER,sum);
+        if(!memcmp(sum,out+56,32))catalog->diag->scan_valid++;
+    }
+#endif
     return result;
 }
 
@@ -194,6 +267,10 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
     Catalog catalog = {.directory = -1};
+#ifdef FX_Z63_EMBEDDED
+    catalog.diag=fx_z63_port_state();
+    if(!catalog.diag)return FX_STATE;
+#endif
     const FxModuleDirectory io = {&catalog, open_directory, next_directory, close_directory, read_package};
     uint8_t scratch[FX_MODULE_HEADER + 1u];
     /* Verify the body before selecting routes. Workers recheck this exact
@@ -201,7 +278,10 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     FxResult result = fx_modules_discover(&io, fx_z63_sdk_platform()->module_identity, FX_Z63_SDK_CAPS,
                                                     scratch, sizeof(scratch), inventory,
                                                     (FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release});
-    atomic_store_explicit(&s_catalog_fallback, catalog.phase == 1 ? 1u : 0u, memory_order_release);
+#ifdef FX_Z63_EMBEDDED
+    if(catalog.index)fx_card_boot_release(0,catalog.index);
+#endif
+    atomic_store_explicit(&s_catalog_fallback, catalog.phase != 0 ? 1u : 0u, memory_order_release);
     return catalog.uncertain ? FX_CLOSE : result;
 }
 

@@ -1,4 +1,5 @@
 #include "storage_paths.h"
+#include "wlm_read.h"
 #include "module_stage.h"
 #include "sdk.h"
 #include "../../card_boot_native.h"
@@ -12,7 +13,12 @@ static int32_t open_module(void *context,const char *path,uint32_t mode) {
 }
 static uint32_t read_module(void *context,int32_t fd,void *out,uint32_t bytes,uint32_t *actual) {
     if(fx_card_port_boot_aborted() || !fx_card_port_card_mounted())return UINT32_C(0x80000001);
+#ifdef FX_Z63_EMBEDDED
+    (void)context;
+    return wlm_read(fd,out,bytes,actual);
+#else
     return fx_card_boot_read_native(context,fd,out,bytes,actual);
+#endif
 }
 static int overlap(const void *a,uint32_t an,const void *b,uint32_t bn) {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;

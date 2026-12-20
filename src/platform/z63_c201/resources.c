@@ -1,4 +1,5 @@
 #include "resources.h"
+#include "wlm_read.h"
 #include "z63_assets.h"
 #include "h265_log3g10.h"
 #include "z63_fw_addrs.h"
@@ -16,6 +17,7 @@
 #define LOG_TEMPLATE_BYTES 0x110u
 #define LOG_CURVE_INDEX_BYTES 0x40u
 #define FONT_STYLE_CACHE UINT64_C(0x0a0342b2a0)
+extern int fx_card_port_boot_aborted(void);
 #define ASSET_FILE_MAX 0x00200000u
 #define ASSET_FILE_CHUNK 0x00010000u
 #define ASSETS_HEARTBEAT 0x41535354u
@@ -96,19 +98,30 @@ static int file_open(void *ctx, const char *path)
     int fd = fx_card_boot_open(0, path, FX_TEXT_READ);
     if (fd < 0)
         return -1;
-    uint8_t *data = (uint8_t *)fx_card_boot_allocate(0, ASSET_FILE_MAX);
+    uint32_t limit=ASSET_FILE_MAX;
+#ifdef FX_Z63_EMBEDDED
+    if(!wlm_length(fd,&limit) || !limit || limit>ASSET_FILE_MAX){
+        (void)fx_card_boot_close(0,fd);
+        return -1;
+    }
+#endif
+    uint8_t *data = (uint8_t *)fx_card_boot_allocate(0, limit);
     if (!data) {
         (void)fx_card_boot_close(0, fd);
         return -1;
     }
     uint32_t total = 0u;
     int ok = 1;
-    while (total < ASSET_FILE_MAX) {
-        uint32_t want = ASSET_FILE_MAX - total;
+    while (total < limit) {
+        uint32_t want = limit - total;
         uint32_t actual = 0u;
         if (want > ASSET_FILE_CHUNK)
             want = ASSET_FILE_CHUNK;
+#ifdef FX_Z63_EMBEDDED
+        if (fx_card_port_boot_aborted() || wlm_read(fd,data+total,want,&actual)!=0u) {
+#else
         if (fx_card_boot_read_native(0, fd, data + total, want, &actual) != 0u || actual > want) {
+#endif
             ok = 0;
             break;
         }
@@ -116,7 +129,11 @@ static int file_open(void *ctx, const char *path)
             break;
         total += actual;
     }
-    (void)fx_card_boot_close(0, fd);
+    if(fx_card_boot_close(0,fd))ok=0;
+#ifdef FX_Z63_EMBEDDED
+    port->font_read_bytes=total;
+    if(total!=limit)ok=0;
+#endif
     if (!ok || total == 0u) {
         fx_card_boot_release(0, data);
         return -1;

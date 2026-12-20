@@ -6,6 +6,7 @@
 #include "catalog.h"
 #include "fenestra_text.h"
 #include "save_diag.h"
+#include "wlm_read.h"
 
 #if !defined(__aarch64__)
 __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker)
@@ -148,18 +149,23 @@ static uint32_t marker(const char *path) {
 /* Worker only. No card diagnostics from the shutdown path. */
 static void trace_attach(FxZ63PortState *s) {
     if (!marker("A:\\FENESTRA\\TRACE.ON")) return;
-    char buf[512];
+    _Alignas(512) char buf[1024];
     unsigned n = 0;
 #ifdef FX_Z63_MENU_PASS
     const uint32_t pass = FX_Z63_MENU_PASS;
 #else
     const uint32_t pass = 0u;
 #endif
-    const char *keys[] = {"base","menu_pass","owner_cached","ui_routes","loader_sysc","watch_only","no_hif","hif_active","journal","installed","started","disabled","skipped","workers","error","menu","fn3"};
+    const char *keys[] = {"base","menu_pass","owner_cached","ui_routes","loader_sysc","watch_only","no_hif","hif_active","journal","installed","started","disabled","skipped","workers","error","menu","fn3",
+        "step","mode","rows","headers","files","body_ok","scan_rc","found","io","size","font_rc","font_armed","font_bytes"};
     uint64_t values[] = {s->base_only, pass, (pass == 0u || pass == 8u) && fx_z63_cached_menu_owner() == s, atomic_load(&fx_z63_ui_routes), 1u, s->watch_only, s->no_hif,
         !!atomic_load(&s->hif_ptrs), atomic_load(&s->journal_status), s->installed_wlm,
         s->started_wlm, s->disabled_wlm, s->skipped_wlm, atomic_load(&s->worker_count),
-        s->launch_error, !!atomic_load(&s->menu), s->fn3_applied};
+        s->launch_error, !!atomic_load(&s->menu), s->fn3_applied,
+        s->scan_step,s->scan_mode,s->scan_rows,s->scan_headers,s->scan_files,s->scan_valid,
+        s->scan_rc,s->scan_count,s->scan_io,s->scan_size,
+        (uint32_t)s->fenestra_adapter.font_last_result, !!s->fenestra_adapter.font_armed,
+        s->font_read_bytes};
     for (const char *p = "drive="; *p; ++p) buf[n++] = *p;
     buf[n++] = z63_port_drive();
     buf[n++] = '\n';
@@ -178,6 +184,8 @@ static void trace_attach(FxZ63PortState *s) {
     int32_t fd = fx_z63_journal_native_open(path, 0x302u, FX_Z63_WRITE_ATTR);
     if (fd < 0) return;
     uint32_t done = 0;
+    /* Keep the DMA source private and clean through the last partial sector. */
+    wlm_sync(buf,n);
     (void)fx_z63_journal_native_write(fd, buf, n, &done, 0);
     (void)fx_card_boot_close(0, fd);
 }
@@ -241,12 +249,19 @@ FxResult fx_z63_select_routes(uint64_t *selected, uint32_t *watch_only) {
         if (!state->watch_only) state->no_hif = marker("A:\\FENESTRA\\NOHIF.ON");
         return FX_OK;
     }
-    if (fx_z63_startup_inspect(state) != FX_OK ||
-        atomic_load(&state->journal_status) != FX_Z63_JOURNAL_ON ||
-        fx_z63_safe_mode_requested()) return FX_OK;
+    state->scan_step=1u;
+    state->scan_rc=(uint32_t)fx_z63_startup_inspect(state);
+    if(state->scan_rc!=FX_OK || atomic_load(&state->journal_status)!=FX_Z63_JOURNAL_ON)return FX_OK;
+    state->scan_step=2u;
+    if(fx_z63_safe_mode_requested())return FX_OK;
+    state->scan_step=3u;
     FxModuleInventory *inventory = &state->boot_inventory;
     FxResult result = fx_z63_catalog_collect(inventory);
+    state->scan_rc=(uint32_t)result;
+    state->scan_count=inventory->count;
+    state->scan_step=4u;
     if (result != FX_OK) {
+        state->launch_error = (uint32_t)result;
         fx_modules_destroy(inventory);
         return result == FX_INTERRUPTED || result == FX_CLOSE ? result : FX_OK;
     }

@@ -184,6 +184,8 @@ typedef struct FxZ63PortState {
     uint32_t base_only, watch_only;
     _Atomic uint64_t hif_ptrs, hif_sizes;
     uint32_t no_hif;
+    uint32_t scan_step, scan_mode, scan_rows, scan_headers, scan_files, scan_valid;
+    uint32_t scan_rc, scan_count, scan_io, scan_size, font_read_bytes;
 } FxZ63PortState;
 #if defined(FX_Z63_EMBEDDED) && (!defined(FX_Z63_MENU_PASS) || FX_Z63_MENU_PASS == 8)
 FxZ63PortState *fx_z63_cached_menu_owner(void);
