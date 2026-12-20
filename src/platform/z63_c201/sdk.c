@@ -17,6 +17,20 @@
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
+#if defined(__aarch64__)
+extern int fx_z63_port_media_removed(void);
+#else
+/* Keep standalone host fixtures linkable. The Port's AArch64 implementation
+ * in activation.c is the only runtime implementation. */
+__attribute__((weak)) int fx_z63_port_media_removed(void) { return 0; }
+__attribute__((weak)) void fx_z63_port_media_latch(FxZ63PortState *state, uint32_t error)
+{ (void)state; (void)error; }
+__attribute__((weak)) void fx_z63_port_media_reinsert(FxZ63PortState *state) { (void)state; }
+__attribute__((weak)) void fx_z63_port_merge_early_media(FxZ63PortState *state) { (void)state; }
+#endif
+static int runtime_media_removed(void) {
+    return fx_z63_port_media_removed();
+}
 extern uint32_t fx_z63_raw_setting_get(uint32_t key);
 extern uint32_t fx_z63_raw_index_get(void);
 extern void fx_z63_raw_index_set(uint32_t index);
@@ -129,8 +143,14 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
         case FX_FILE_READ:
             break;
         case FX_FILE_CLOSE:
+            /* Boot abort keeps the stock close path available to release a
+             * live handle. Physical media removal fails closed and never
+             * re-enters the card service. */
+            if (runtime_media_removed()) return FX_INTERRUPTED;
             return fx_native_resource(context, op, binding, owner, token, cookie, q, a);
         case FX_FILE_QUERY: {
+            if (fx_card_port_boot_aborted() || runtime_media_removed()) return FX_INTERRUPTED;
+            if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
             FxResult result = fx_native_resource(context, op, binding, owner, token, cookie, q, a);
             if (result != FX_OK) return result;
             if (a->bytes != sizeof(FxFileInfo)) return FX_INTEGRITY;
@@ -143,7 +163,10 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
         default:
             return FX_CAPABILITY;
     }
+    /* Recheck immediately before every card.files call so a media event
+     * cannot race the validation above into the native file service. */
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+    if (runtime_media_removed()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
     return fx_native_resource(context, op, binding, owner, token, cookie, q, a);
 }

@@ -168,12 +168,21 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t app_ready;
     _Atomic uint32_t r3d_pending;
     _Atomic uint32_t r3d_last_result;
+    /* Runtime media state is separate from the boot mount latch. Keep these
+     * fields at the end so existing V4 state offsets remain unchanged. */
+    _Atomic uint32_t media_removed, media_epoch, card_io_rejected, media_first_error;
+    _Atomic uint32_t media_error_observed;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);
 int fx_z63_port_admits_modules(void);
 int fx_z63_port_can_start_workers(void);
 int fx_z63_data_service_guard_active(void);
+int fx_z63_port_media_removed(void);
+void fx_z63_port_media_latch(FxZ63PortState *, uint32_t);
+void fx_z63_port_media_reinsert(FxZ63PortState *);
+void fx_z63_port_card_io_rejected(void);
+void fx_z63_port_merge_early_media(FxZ63PortState *);
 FxResult fx_z63_card_port_attach(void);
 uint64_t fx_z63_card_port_dispatch(void *, uint32_t);
 void fx_z63_menu_install(FxZ63PortState *);

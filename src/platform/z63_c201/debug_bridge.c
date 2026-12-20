@@ -766,6 +766,21 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " r3d_last_result=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->r3d_last_result, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\nmedia_removed=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->media_removed, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " media_epoch=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->media_epoch, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " card_io_rejected=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->card_io_rejected, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " first_media_error=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->media_first_error, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " workers=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->worker_count, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
                            fx_z63_fenestra_gate_save_diag ?

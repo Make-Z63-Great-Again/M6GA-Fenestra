@@ -5,6 +5,14 @@
 #include "native_translation_impl.h"
 #include <stdatomic.h>
 
+extern int fx_z63_port_media_removed(void) __attribute__((weak));
+extern void fx_z63_port_card_io_rejected(void) __attribute__((weak));
+static int runtime_media_removed(void) {
+    return fx_z63_port_media_removed && fx_z63_port_media_removed();
+}
+static void note_rejected_io(void) {
+    if (fx_z63_port_card_io_rejected) fx_z63_port_card_io_rejected();
+}
 #ifdef FX_BOOT_Z63
 #include "platform/z63_c201/z63_boot_read.h"
 #endif
@@ -82,6 +90,7 @@ void fx_card_boot_release(void *unused,void *memory) {
 
 int32_t fx_card_boot_open(void *context,const char *path,uint32_t mode) {
     (void)context;
+    if (runtime_media_removed()) { note_rejected_io(); return -1; }
     if(mode!=FX_TEXT_READ || !path)return -1;
     /* Reject any non-slot-0 boot path during loader/Core bootstrap. */
     if(path[0]!=(char)FX_BOOT_DRIVE || path[1]!=':')return -1;
@@ -95,6 +104,11 @@ int32_t fx_card_boot_open(void *context,const char *path,uint32_t mode) {
 
 uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t bytes,uint32_t *actual) {
     (void)unused;
+    if (runtime_media_removed()) {
+        note_rejected_io();
+        if (actual) *actual = 0u;
+        return UINT32_C(0x80000001);
+    }
 #ifdef FX_BOOT_Z63
     Z63NativeCardRead read=NATIVE(FX_BOOT_READ,Z63NativeCardRead);
     const uint32_t r=z63_boot_read(&read,fd,buffer,bytes,actual);
@@ -112,6 +126,7 @@ uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t 
 
 uint32_t fx_card_boot_close(void *unused,int32_t fd) {
     (void)unused;
+    if (runtime_media_removed()) { note_rejected_io(); return UINT32_C(0x80000001); }
     return NATIVE(FX_BOOT_CLOSE,uint32_t (*)(int32_t))(fd);
 }
 

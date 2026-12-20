@@ -10,7 +10,7 @@ __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *wo
     return 0u;
 }
 #endif
-#include "z63_feature_catalog.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "fenestra_gate.h"
 #include "ptp.h"
 #include "debug_bridge.h"
@@ -44,11 +44,36 @@ extern uint64_t fx_z63_bootstrap_dispatch(void *, uint32_t);
 extern uintptr_t fx_card_port_state_get(void);
 extern uintptr_t fx_card_port_state_publish(uintptr_t);
 
+/* C2.01 Sysc events. The generated card profile exposes the boot-stage
+ * values, while these media values are stable in the stock event table. */
+#ifndef FX_BOOT_CARD_INSERT
+#define FX_BOOT_CARD_INSERT 23u
+#endif
+#ifndef FX_BOOT_CARD_REMOVE
+#define FX_BOOT_CARD_REMOVE 24u
+#endif
+#ifndef FX_BOOT_CARD_MOUNT
+#define FX_BOOT_CARD_MOUNT 25u
+#endif
+#ifndef FX_BOOT_CARD_MOUNT_ERROR
+#define FX_BOOT_CARD_MOUNT_ERROR 26u
+#endif
+#ifndef FX_BOOT_CARD_UNMOUNT_COMPLETE
+#define FX_BOOT_CARD_UNMOUNT_COMPLETE 27u
+#endif
+#ifndef FX_BOOT_CARD_UNMOUNT_ERROR
+#define FX_BOOT_CARD_UNMOUNT_ERROR 28u
+#endif
+#define FX_Z63_MEDIA_REMOVED_ERROR UINT32_C(0x80005010)
+
 FxZ63PortState *fx_z63_port_state(void) { return (FxZ63PortState *)fx_card_port_state_get(); }
 
 static FxZ63PortState *ensure_state(void) {
     FxZ63PortState *state = fx_z63_port_state();
-    if (state) return state;
+    if (state) {
+        fx_z63_port_merge_early_media(state);
+        return state;
+    }
     state = fx_card_boot_allocate(0, (uint32_t)sizeof(*state));
     if (!state) return 0;
     memset(state, 0, sizeof(*state));
@@ -65,7 +90,14 @@ static FxZ63PortState *ensure_state(void) {
     fx_z63_photo_enhance_init(&state->photo_enhance);
     fx_z63_gyro_init(state);
     FxZ63PortState *published = (FxZ63PortState *)fx_card_port_state_publish((uintptr_t)state);
-    if (published != state) fx_card_boot_release(0, state);
+    if (published != state) {
+        fx_card_boot_release(0, state);
+        fx_z63_port_merge_early_media(published);
+    } else {
+        /* Publish before consuming the early latch so a concurrent event sees
+         * the state and cannot land in a gap between the two representations. */
+        fx_z63_port_merge_early_media(state);
+    }
     return published;
 }
 
@@ -114,6 +146,25 @@ FxResult fx_z63_card_port_attach(void) {
 
 uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
+    /* Sysc ordinary messages only guarantee the event word. The slot word is
+     * part of the card-media payload, so do not inspect +40 for other events. */
+    const int media_event = event == FX_BOOT_CARD_INSERT ||
+        event == FX_BOOT_CARD_REMOVE || event == FX_BOOT_CARD_MOUNT ||
+        event == FX_BOOT_CARD_MOUNT_ERROR ||
+        event == FX_BOOT_CARD_UNMOUNT_COMPLETE ||
+        event == FX_BOOT_CARD_UNMOUNT_ERROR;
+    uint32_t slot = UINT32_MAX;
+    if (message && media_event)
+        slot = *(const uint32_t *)((const uint8_t *)message + 40u);
+    const int slot0 = media_event && slot == 0u;
+    const int removed_event = slot0 &&
+        (event == FX_BOOT_CARD_REMOVE || event == FX_BOOT_CARD_MOUNT_ERROR ||
+         event == FX_BOOT_CARD_UNMOUNT_COMPLETE ||
+         event == FX_BOOT_CARD_UNMOUNT_ERROR);
+    const int mount_event = slot0 && event == FX_BOOT_CARD_MOUNT;
+    const int removed_before_mount = mount_event && fx_z63_port_media_removed();
+    if (removed_event)
+        fx_z63_port_media_latch(fx_z63_port_state(), FX_Z63_MEDIA_REMOVED_ERROR);
     if (event == FX_BOOT_SHUTDOWN) {
         fx_z63_debug_shutdown(fx_z63_port_state());
         #if FX_Z63_PRO_RES_WRITER
@@ -123,6 +174,8 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
         fx_z63_startup_stop(fx_z63_port_state());
     }
     uint64_t result = fx_z63_bootstrap_dispatch(message, synchronous);
+    if (removed_before_mount)
+        fx_z63_port_media_reinsert(fx_z63_port_state());
     if (event == FX_BOOT_APP_READY && !fx_card_port_boot_aborted()) {
         fx_z63_bootdiag_enable();
         fx_z63_bootdiag_write("app_ready");
