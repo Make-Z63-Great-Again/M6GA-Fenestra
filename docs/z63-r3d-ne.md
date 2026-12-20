@@ -77,7 +77,9 @@ APP_READY 后统一 fx_z63_diag_dump_now() 追加一行，字段含义如下。
 
 已验证的 A 级证据包括 stock EG SHA-256、26 个站点前像、0x400 B cave 全零、NRAW 模板、名称表和 N-RAW hook 不重叠。C fixture 已覆盖 stock、未知 cave、安装、ARMED 检测、关闭恢复和中途写失败回滚。
 
-QEMU 可以验证包内 Port 的安装器时序、诊断字段、回滚和格式路由。QEMU 不能单独证明真实相机编码出的 .R3D 能被 RED 工具完整解码。真实硬件的实际编码字节、写卡成片、代理轨和双轨能力仍是 C 级未验证项。
+QEMU phase=4 冷启动已通过，R3D-only gate 配置使用 `master=1` 和 `enabled_mask=0x1000`。当前 V4 Port ELF 没有旧注入器要求的 gyro snapshot 符号，因此追踪脚本直接调用带 APP_READY 分支的 `fx_z63_card_port_dispatch`，调用返回且 guest 保持 `phase=4, result=0, worker_count=3`。这证明了 Port APP_READY 分支和启动链可达。
+
+当前 QEMU 夹具的原生文件打开入口 `0x402E3674` 在诊断调用中不返回，所以这次 QEMU 追踪没有把 `DIAG.TXT` 的卡上字节写入结果冒充成已验证。统一 `fx_z63_diag_dump_now()` 的调用点和四个 R3D 字段由源代码、宿主 fixture 与严格编译覆盖，`DIAG.TXT` 的真实写入仍需真机或补齐该夹具的原生文件服务后复验。QEMU 不能单独证明真实相机编码出的 .R3D 能被 RED 工具完整解码。真实硬件的实际编码字节、写卡成片、代理轨和双轨能力仍是 C 级未验证项。
 
 ## 真机验证步骤
 
