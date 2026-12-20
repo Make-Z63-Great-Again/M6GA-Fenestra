@@ -140,8 +140,7 @@ static FxResult wait_for_entry(FxZ63ModuleWorker *worker) {
     return FX_TIMEOUT;
 }
 
-/* Each worker loads its package on its own task; starting them all before
- * waiting overlaps the per-module card reads instead of serialising them. */
+/* On camera, let one task finish loading before allocating the next. */
 static FxResult start_workers(FxZ63PortState *state,const FxModuleInventory *inventory,uint32_t *started) {
     FxResult r=FX_OK;
     for(uint32_t i=0u;r==FX_OK && i<inventory->count;++i) {
@@ -159,6 +158,9 @@ static FxResult start_workers(FxZ63PortState *state,const FxModuleInventory *inv
         }
 #endif
         if(worker)atomic_store_explicit(&state->worker_count,++*started,memory_order_release);
+#ifdef FX_Z63_EMBEDDED
+        if (r==FX_OK && worker) r=wait_for_entry(worker);
+#endif
     }
     return r;
 }
