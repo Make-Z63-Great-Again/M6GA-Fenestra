@@ -1028,6 +1028,11 @@ int main(void) {
     init_stock_menu_fixture();
     static FxZ63PortState state1;
     memset(&state1, 0, sizeof(state1));
+    /* A suspended bridge owner must keep its lock without stalling shutdown. */
+    atomic_store(&state1.debug_lock, 1u);
+    fx_z63_debug_shutdown(&state1);
+    assert(atomic_load(&state1.debug_lock) == 1u);
+    atomic_store(&state1.debug_lock, 0u);
     fx_z63_item51_init(&state1.item51);
     g_port = &state1;
     fx_test_z63_file_type = FX_Z63_LOG_FILE_H265_10;
@@ -1759,7 +1764,11 @@ int main(void) {
     FxZ63DebugBindingStatus bind_status;
     memcpy(&bind_status, dbg_rep.data, sizeof(bind_status));
     assert(bind_status.enable == 1u && bind_status.attached == 1u);
-    assert(fx_z63_debug_resource(&state1, FX_RESOURCE_DETACH, &dbg_owner, 42u, &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
+    atomic_store(&state1.debug_lock, 1u);
+    assert(fx_z63_debug_resource(&state1, FX_RESOURCE_DETACH, &dbg_owner, 42u, &dbg_cookie, 0, 0) == FX_BUSY);
+    atomic_store(&state1.debug_lock, 0u);
+    assert(fx_z63_debug_resource(&state1, FX_RESOURCE_DETACH, &dbg_owner, 42u, &dbg_cookie, 0, 0) == FX_OK);
+    assert(fx_z63_debug_resource(&state1, FX_RESOURCE_PANIC, &dbg_owner, 42u, &dbg_cookie, 0, 0) == FX_OK);
     assert(state1.debug.attached == 0u && state1.debug.enabled == 0u);
     assert(atomic_load(&state1.ptp.enabled) == 0u);
     assert(fx_z63_debug_resource(&state1, FX_RESOURCE_ATTACH, &dbg_owner, 42u, &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
@@ -1942,7 +1951,7 @@ int main(void) {
     assert(state2.prores_grade == 0u);
     assert(state2.record.cfg_lo == 0u);
 
-    /* 5. Direct Video page open before visiting Setup still installs menu & resolves row texts. */
+    /* 5. Queries must not install a menu. After attach, Video works without visiting Setup. */
     init_stock_menu_fixture();
     g_gate_cfg_present = 0;
     static FxZ63PortState state3;
@@ -1952,6 +1961,10 @@ int main(void) {
     fx_z63_debug_prepare(&state3);
     fx_z63_ptp_probe(&state3);
     assert(fx_z63_fenestra_gate_boot(&state3) == Z63_GATE_OK);
+    assert(fx_z63_menu_page(2u, 0x010au) == &g_video_page);
+    assert(!atomic_load(&state3.menu));
+    fx_z63_menu_install(&state3);
+    assert(atomic_load(&state3.menu));
     FxNativePage *direct_vid = fx_z63_menu_page(2u, 0x010au);
     assert(direct_vid && direct_vid != &g_video_page);
     fx_z63_menu_text(1, 3291, &txt, &txt_bytes);

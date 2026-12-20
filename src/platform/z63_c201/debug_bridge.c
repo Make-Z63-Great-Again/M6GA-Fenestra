@@ -241,7 +241,8 @@ int fx_z63_debug_write_arm(FxZ63PortState *state, int enable) {
 
 void fx_z63_debug_shutdown(FxZ63PortState *state) {
     if (!state) return;
-    lock(state);
+    /* A suspended debug owner must not prevent task retirement. */
+    if (atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) return;
     fx_ptp_enable(&state->ptp, 0);
     state->debug.enabled = 0u;
     state->debug.write_enabled = 0u;
@@ -251,9 +252,8 @@ void fx_z63_debug_shutdown(FxZ63PortState *state) {
     state->debug_owner = 0u;
     state->debug_token = 0u;
     debug_fs_abort_locked(state);
-    resume_workers(state);
     fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                     "shutdown revoked debug bridge and resumed workers");
+                     "shutdown revoked debug bridge");
     unlock(state);
 }
 
@@ -2043,8 +2043,15 @@ uint32_t fx_z63_debug_port_request(FxZ63PortState *state, const uint8_t *input,
 FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
                                FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                const FxServiceRequest *request, FxServiceReply *reply) {
-    if (!state || !owner || !cookie || !request || !reply) return FX_ARGUMENT;
-    lock(state);
+    /* fx_platform_stop supplies no RPC buffers on lease teardown. A busy
+     * bridge must yield to the owner rather than spin during shutdown. */
+    const int closing = operation == FX_RESOURCE_DETACH || operation == FX_RESOURCE_PANIC;
+    if (!state || !owner || !cookie || (!closing && (!request || !reply))) return FX_ARGUMENT;
+    if (closing) {
+        if (atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) return FX_BUSY;
+    } else {
+        lock(state);
+    }
     FxResult result = FX_OK;
     if (operation == FX_RESOURCE_ATTACH) {
         if (!token) result = FX_ARGUMENT;

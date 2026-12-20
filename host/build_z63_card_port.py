@@ -18,7 +18,7 @@ from build_card_fenestra import (
     new_output,
     read_core,
 )
-from build_card_loader import LOADER, branch, native_inputs
+from build_card_loader import LOADER, native_inputs
 from file_io import sha
 from inspect_nvm_guard import inspect_nvm_guard
 from platform_profiles import BASE, ROOT, firmware_tag, port_target_tag
@@ -543,6 +543,33 @@ def gate(name, target, fallback):
     )
 
 
+# C2.01 stock pages extended by existing WLM services. The Setup descriptor
+# is published once by the attach worker and needs no page callback.
+MENU_STOCK_EXTENSIONS = (43, 44, 45, 0x92, 0x10a, 0x116, 0x117, 0x118,
+                         0x169, 0x16a, 0x193, 0x266, 0x2ef, 0x33b)
+
+
+def menu_filter(name, target, fallback):
+    """Use only the two scratch registers saved by the existing veneer."""
+    code = ['.p2align 2', f'z63_{name}_gate:',
+            'adrp x16,fx_z63_ui_routes', 'add x16,x16,:lo12:fx_z63_ui_routes',
+            'ldar w17,[x16]', 'cbz w17,1f']
+    if name in ('text', 'font'):
+        code += ['cmp w1,#3285', 'b.lt 1f']  # FENESTRA_TEXT
+    elif name == 'page':
+        code += ['cmp w0,#2', 'b.ne 1f', 'uxth w16,w1',
+                 'cmp w16,#7,lsl #12', 'b.hs 2f', 'tbz w17,#1,1f']
+        for page in MENU_STOCK_EXTENSIONS:
+            code += [f'cmp w16,#{page}', 'b.eq 2f']
+        code += ['b 1f']
+    elif name == 'navigate':
+        code += ['cmp w0,#7,lsl #12', 'b.lo 1f']
+    else:
+        raise ValueError(name)
+    return (*code, '2:', 'ldp x16,x17,[sp],#16', f'b {target}',
+            '1:', 'ldp x16,x17,[sp],#16', f'b {fallback}')
+
+
 def menu_routes(original):
     code, routes, flags = [], [], []
     for name, address, length, digest in MENU_ROUTES:
@@ -554,7 +581,15 @@ def menu_routes(original):
         first = int.from_bytes(window[:4], 'little')
         fallback = f'fx_z63_{name}_original'
         resume = f'fx_z63_{name}_resume'
-        code.extend((*gate(name, f'fx_z63_menu_{name}', fallback),
+        # All diagnostic modes retain the four entry sites.
+        mode = os.environ.get('FX_Z63_MENU_PASS', '')
+        active = {'1': (), '3': ('page', 'navigate'), '4': ('text', 'font'),
+                  '5': ('page',), '6': ('navigate',),
+                  '7': ('text', 'font', 'navigate')}
+        passthrough = mode in active and name not in active[mode]
+        target = fallback if passthrough else f'fx_z63_menu_{name}'
+        dispatch_gate = gate if mode else menu_filter
+        code.extend((*dispatch_gate(name, target, fallback),
                      f'.global {fallback}', f'{fallback}:', f'.inst {first:#x}', f'b {resume}',
                      *abs_stub(resume, address + 4)))
         routes.append((address, first, 0, f'z63_{name}_gate', True))
@@ -948,69 +983,82 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     z63_fn3_layout.write_header(out / 'fn3_layout.h', original,
                                 z63_fn3_layout.build_candidate(original))
     site, _ = native_inputs(TARGET, profile, original, out)
-    boot_before = int.from_bytes(branch(site, LOADER), 'little')
     dispatch = 'fx_z63_card_port_dispatch'
     entries = ('fx_card_port_install', 'fx_card_port_attach', dispatch, *IMPORTS)
     ident = bytes.fromhex(profile['sha256'] + core['core_abi_sha256'])
     menu_code, routes, flags = menu_routes(original)
+    # A zero mask is framework infrastructure. The NVM guard is mandatory
+    # whenever any module can start, regardless of its declared capabilities.
+    owners = ['0'] * len(routes)
+
+    def add_routes(rows, features):
+        mask = 'UINT64_MAX' if features == '*' else ' | '.join(
+            f'(UINT64_C(1) << (Z63_FEATURE_{name} - 1))' for name in features.split())
+        for row in rows:
+            routes.append(row)
+            owners.append(mask)
+
     pc_code, pc_route_words = raw_precapture_routes(original)
     debug_profile(out)
     ptp_code, ptp_route_words, ptp_flags, ptp_report = ptp_routes(original, out)
     nvm_code, nvm_route_words, nvm_flags = nvm_routes(original, out)
-    routes.extend(ptp_route_words)
+    add_routes(ptp_route_words, 'DEBUG_BRIDGE')
     flags.extend(ptp_flags)
-    routes.extend(nvm_route_words)
+    add_routes(nvm_route_words, '*')
     flags.extend(nvm_flags)
-    routes.extend(record_routes(original))
+    add_routes(record_routes(original), 'H265_QUALITY NRAW_TIER PRO_RES_CTRL GYRO_GCSV R3D_NE')
     flags.extend(RECORD_FLAGS)
     flags.extend(LOG_DISPLAY_FLAGS)
-    routes.extend(movie_trace_routes(original))
+    add_routes(movie_trace_routes(original), 'GYRO_GCSV THERMAL_STOP')
     flags.extend(MOVIE_TRACE_FLAGS)
     safe_format_route_words, safe_format_flag_words = safe_format_routes(original)
-    routes.extend(safe_format_route_words)
+    add_routes(safe_format_route_words, 'SAFE_FORMAT')
     flags.extend(safe_format_flag_words)
-    routes.extend(media_guard_routes(original))
+    add_routes(media_guard_routes(original), 'CARD_WRITE SAFE_FORMAT')
     flags.extend(MEDIA_GUARD_FLAGS)
     gyro_code, gyro_route_words = gyro_routes(original)
-    routes.extend(gyro_route_words)
-    routes.extend(nraw_routes(original))
+    add_routes(gyro_route_words, 'GYRO_GCSV')
+    add_routes(nraw_routes(original), 'NRAW_TIER')
     flags.extend(NRAW_FLAGS)
-    routes.extend(photo_enhance_routes(original))
+    add_routes(photo_enhance_routes(original), 'PHOTO_ENHANCE')
     flags.extend(PHOTO_ENHANCE_FLAGS)
     photo_code, photo_route_words = photo_routes(original)
-    routes.extend(photo_route_words)
+    add_routes(photo_route_words, 'PHOTO_TOOLS PHOTO_PRESETS RAW_QUALITY PIXEL_SHIFT')
     sdr_code, sdr_route_words = photo_sdr_routes(original)
-    routes.extend(sdr_route_words)
+    add_routes(sdr_route_words, 'PHOTO_PRESETS')
     flags.extend(PHOTO_SDR_FLAGS)
-    routes.extend(photo_log_routes(original))
+    add_routes(photo_log_routes(original), 'PHOTO_PRESETS')
     flags.extend(PHOTO_LOG_FLAGS)
     if h265_quality:
-        routes.extend(h265_routes(original))
+        add_routes(h265_routes(original), 'H265_QUALITY')
         flags.extend(H265_FLAGS)
-    routes.extend(desqueeze_routes())
+    add_routes(desqueeze_routes(), 'DESQUEEZE')
     flags.extend(DESQ_FLAGS)
-    routes.extend(pc_route_words)
+    add_routes(pc_route_words, 'RAW_PRECAPTURE')
     flags.extend(PC_FLAGS)
-    routes.extend(wav_shutter_routes(original))
+    add_routes(wav_shutter_routes(original), 'WAV_SHUTTER')
     flags.extend(WAV_FLAGS)
-    routes.extend(item51_runtime_routes())
+    add_routes(item51_runtime_routes(), 'NLOG_NR LOG_TYPE VIEW_ASSIST 3D_LUT VIDEO_COLOR_LUT')
     flags.extend(ITEM51_RUNTIME_FLAGS)
-    routes.extend(blacklevel_routes())
+    add_routes(blacklevel_routes(), 'BLACKLEVEL')
     flags.extend(BL_FLAGS)
-    routes.extend(af_overlay_routes())
+    add_routes(af_overlay_routes(), 'AF_SUBJECT_OVERLAY')
     flags.extend(AF_OVERLAY_FLAGS)
     # Keep C2.01 Open Gate call sites stock, including frame and i-menu hooks.
     reserved = {row[0] for row in opengate_routes(original)}
     flags.extend(OPENGATE_FLAGS)
     if prores_writer:
-        routes.extend(prores_routes(original))
+        add_routes(prores_routes(original), 'PRO_RES_CTRL')
         flags.extend(PRO_RES_FLAGS)
-        routes.extend(prores_row_routes(original))
+        add_routes(prores_row_routes(original), 'PRO_RES_CTRL')
         flags.extend(PRORES_ROW_FLAGS)
     if routeb_enabled():
-        routes.extend(routeb_routes(original))
+        add_routes(routeb_routes(original), 'PHOTO_ENHANCE')
         flags.extend(ROUTE_B_FLAGS)
-    routes.insert(0, (site, boot_before, 0, 'z63_port_gate', True))
+    # Sysc stays owned by Ultra Loader, including during shutdown. The
+    # dispatch entry remains in the ABI, but never install a route to it.
+    if any(row[0] == site for row in routes):
+        raise ValueError('C2.01 Port must not replace the Loader Sysc route')
     r3d_ne_conflict_check(routes)
     validate_route_and_defsym_uniqueness(routes, flags)
     route_rows, wrappers = [], []
@@ -1088,8 +1136,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *c24_preimages_mod.assembly_rows(c24_preimages),
         '.section .rodata.z63_dehaze_preimages,"a",%progbits',
         *dehaze_preimages_mod.assembly_rows(dehaze_preimages),
-        '.section .text.z63_port_gate,"ax",%progbits',
-        *gate('port', dispatch, 'fx_z63_bootstrap_dispatch'),
         *stub_code, *menu_code, *ptp_code, *nvm_code, *photo_code, *sdr_code,
         *pc_code, *gyro_code, *wrappers,
         '.section .data.rel.ro.card_port_routes,"aw",%progbits', '.p2align 3',
@@ -1097,7 +1143,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *route_rows, '',
     )), encoding='ascii')
     (out/'card_port_routes.h').write_text(
-        f'extern const FxPortRoute fx_card_port_routes[{len(routes)}];\n', encoding='ascii')
+        f'extern const FxPortRoute fx_card_port_routes[{len(routes)}];\n'
+        '#include "z63_feature_catalog.h"\n#define FX_C201_DEMAND_ROUTES 1\n'
+        'static const uint64_t route_owners[] = {\n' + ',\n'.join(owners) + '\n};\n', encoding='ascii')
     no_alias = ('FX_Z63_NO_CODE_ALIAS=1',) if os.environ.get('FX_Z63_NO_CODE_ALIAS') else ()
     worker_sources = tuple('src/platform/z63_c201/'+name for name in (
         'module_worker.c', 'module_session.c', 'module_stage.c', 'address_space.c',
@@ -1182,6 +1230,10 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                  'FX_Z63_EMBEDDED=1', 'FX_PORT_HAS_PREIMAGE_CHECK=1', *no_alias,
                  *(('FX_Z63_QEMU_CARD_FS_TEST=1',)
                    if os.environ.get('FX_Z63_QEMU_CARD_FS_TEST') == '1' else ()),
+                 # 1 stock, 2 all, 3 page/navigation, 4 text/font, 5 page, 6 navigation, 7 all except page.
+                 # 8 repeats mode 2 with a Port-local menu owner. No menu publication.
+                 *(('FX_Z63_MENU_PASS=' + os.environ['FX_Z63_MENU_PASS'],)
+                   if os.environ.get('FX_Z63_MENU_PASS') in ('1', '2', '3', '4', '5', '6', '7', '8') else ()),
                  *(('FX_ROUTE_SKIP=' + os.environ['FX_ROUTE_SKIP'],)
                    if os.environ.get('FX_ROUTE_SKIP') else ()),
                  *(('FX_Z63_PRO_RES_WRITER=1',) if prores_writer else ()),
@@ -1195,7 +1247,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     iat_objects = compile_pie_sources(out, 'iat', (iat_source,), timeout=timeout)
     elf, pie, table = link_pie(
         out, 'port', (*port_objects, *iat_objects), 'fx_card_port_install',
-        flags=(*link_flags, *worker_flags, '--undefined=fx_z63_gyro_debug_snapshot',
+        flags=(*link_flags, *worker_flags, '--wrap=fx_card_boot_open', '--undefined=fx_z63_gyro_debug_snapshot',
                '--undefined=fx_core_import_hashes', '--undefined=fx_core_iat'),
         tail_rx='__fx_z63_exec_end = ALIGN(., 4096);', timeout=timeout)
     trampoline = table['fx_z63_user_return'][0]

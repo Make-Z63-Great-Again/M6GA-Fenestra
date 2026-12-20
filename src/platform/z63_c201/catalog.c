@@ -29,6 +29,18 @@ int fx_z63_catalog_used_fallback(void) {
     return (int)atomic_load_explicit(&s_catalog_fallback, memory_order_acquire);
 }
 
+uint64_t fx_z63_module_bit(const char *id) {
+    size_t count = 0;
+    const z63_extension_desc_t *items = z63_feature_catalog(&count);
+    for (size_t i = 0; i < count; ++i) {
+        const char *key = items[i].id;
+        unsigned j = 0;
+        while (key[j] && key[j] == id[j]) ++j;
+        if (!key[j] && !id[j]) return z63_wlm_bit(items[i].id_code);
+    }
+    return 0;
+}
+
 /* Once a saved gate configuration exists it is the boot allowlist; keep the
  * historical first-boot behavior when no config has been saved yet. Unknown
  * package names and corrupt configs fail closed. */
@@ -184,9 +196,9 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     Catalog catalog = {.directory = -1};
     const FxModuleDirectory io = {&catalog, open_directory, next_directory, close_directory, read_package};
     uint8_t scratch[FX_MODULE_HEADER + 1u];
-    /* Header-only preflight per package; the worker's single-pass load still
-     * verifies the embedded body SHA-256 before anything executes. */
-    FxResult result = fx_modules_discover_preflight(&io, fx_z63_sdk_platform()->module_identity, FX_Z63_SDK_CAPS,
+    /* Verify the body before selecting routes. Workers recheck this exact
+     * package digest if the file changes between discovery and execution. */
+    FxResult result = fx_modules_discover(&io, fx_z63_sdk_platform()->module_identity, FX_Z63_SDK_CAPS,
                                                     scratch, sizeof(scratch), inventory,
                                                     (FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release});
     atomic_store_explicit(&s_catalog_fallback, catalog.phase == 1 ? 1u : 0u, memory_order_release);

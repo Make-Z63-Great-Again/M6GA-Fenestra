@@ -27,7 +27,7 @@ int fx_z63_port_admits_modules(void) {
     return fx_z63_data_service_guard_active() && fx_card_port_workers_can_run() && fx_card_port_card_mounted();
 }
 
-static int safe_mode_requested(void) {
+int fx_z63_safe_mode_requested(void) {
     /* The dedicated DISP/BACK key is sampled by the stock early input path and
      * is not used by card mount. Platform-specific builds may override this. */
     extern int fx_card_boot_safe_key_held(void) __attribute__((weak));
@@ -149,6 +149,15 @@ static FxResult start_workers(FxZ63PortState *state,const FxModuleInventory *inv
         if(entry->entry_abi!=FX_MODULE_ENTRY_SERVICES)continue;
         r=fx_z63_worker_start(entry,*started+1u,1u,&state->workers[*started]);
         FxZ63ModuleWorker *worker=state->workers[*started];
+#ifdef FX_Z63_EMBEDDED
+        if (r != FX_OK) state->launch_error = (uint32_t)r;
+        /* Only a clean, pre-task allocation failure is recoverable. */
+        if (r == FX_BUDGET && !worker) {
+            state->skipped_wlm |= fx_z63_module_bit(entry->id);
+            r = FX_OK;
+            continue;
+        }
+#endif
         if(worker)atomic_store_explicit(&state->worker_count,++*started,memory_order_release);
     }
     return r;
@@ -184,6 +193,7 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
     }
     uint32_t started=0u;
     r=start_workers(state,inventory,&started);
+    if(r==FX_OK && !started)r=FX_EMPTY;
     if(r==FX_OK)r=wait_entries(state,started);
     if(r==FX_OK) {
         /* Publish the journal state before the gate can hand it to shutdown. */
@@ -198,7 +208,7 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
 }
 
 void fx_z63_startup_activate(FxZ63PortState *state) {
-    if (safe_mode_requested()) {
+    if (fx_z63_safe_mode_requested()) {
         atomic_store_explicit(&state->journal_status, FX_Z63_JOURNAL_OFF, memory_order_release);
         atomic_store_explicit(&state->maintenance_ticks, 0x0f0u, memory_order_release);
         return;
@@ -214,7 +224,13 @@ void fx_z63_startup_activate(FxZ63PortState *state) {
     FxModuleInventory inventory={0};
     atomic_store_explicit(&state->maintenance_ticks, 0x130u, memory_order_release);
     fx_z63_timing_begin();
+#ifdef FX_Z63_EMBEDDED
+    inventory = state->boot_inventory;
+    state->boot_inventory = (FxModuleInventory){0};
+    FxResult r = FX_OK;
+#else
     FxResult r=fx_z63_catalog_collect(&inventory);
+#endif
     fx_z63_timing_end(FX_T_CATALOG);
     atomic_store_explicit(&state->maintenance_ticks, 0x140u | (uint32_t)r, memory_order_release);
     if(r==FX_OK) {
@@ -224,6 +240,9 @@ void fx_z63_startup_activate(FxZ63PortState *state) {
         fx_z63_timing_end(FX_T_WORKERS);
         atomic_store_explicit(&state->maintenance_ticks, 0x160u | (uint32_t)r, memory_order_release);
     }
+#ifdef FX_Z63_EMBEDDED
+    if (r == FX_OK) state->started_wlm = state->installed_wlm & ~(state->disabled_wlm | state->skipped_wlm);
+#endif
     fx_modules_destroy(&inventory);
     if(r==FX_EMPTY)(void)fx_card_port_close_start_window();
     if(r==FX_CLOSE)atomic_store_explicit(&state->journal_status,FX_Z63_JOURNAL_CLOSE,memory_order_release);
@@ -235,10 +254,17 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
     if(!state)return;
     atomic_fetch_or_explicit(&state->settings,FX_Z63_SETTINGS_STOP,memory_order_acq_rel);
     signal_stop(state);
+}
+
+/* Called by the settings task, not the system event dispatcher. Preserve
+ * the abnormal flag if the card is gone or workers have not drained. */
+void fx_z63_startup_finish(FxZ63PortState *state) {
+    if (!state || !fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) return;
     if(atomic_exchange_explicit(&state->cleanup_claimed,1u,memory_order_acq_rel))return;
-    int confirmed=fx_card_port_workers_confirmed();
-    uint32_t count=confirmed?atomic_load_explicit(&state->worker_count,memory_order_acquire):0u;
-    for(uint32_t i=0u;i<100u;++i) {
+    if (!fx_card_port_workers_confirmed()) return;
+    uint32_t count=atomic_load_explicit(&state->worker_count,memory_order_acquire);
+    for(uint32_t i=0u;i<20u;++i) {
+        if (!fx_card_port_card_mounted()) return;
         uint32_t stopped=0u;
         for(uint32_t j=0u;j<count;++j) {
             uint32_t phase=fx_z63_worker_phase(state->workers[j]);
@@ -252,7 +278,7 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
                 if(fx_card_boot_wait_ms(0,5u)!=FX_OK)return;
                 continue;
             }
-            if(confirmed && atomic_load_explicit(&state->journal_status,memory_order_acquire)!=FX_Z63_JOURNAL_CLOSE)
+            if(atomic_load_explicit(&state->journal_status,memory_order_acquire)!=FX_Z63_JOURNAL_CLOSE)
                 (void)fx_z63_startup_clean_shutdown(state);
             return;
         }

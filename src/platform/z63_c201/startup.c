@@ -1,5 +1,6 @@
 #include "storage_paths.h"
 #include "port.h"
+#include "debug_bridge.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "fenestra_startup_files.h"
@@ -16,11 +17,13 @@ extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
  * the whole attach, independent of module workers. */
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
-    if (state)
-        fx_z63_gyro_tick(state);
-    if (fx_z63_prores_service) fx_z63_prores_service(state);
-    if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
-    fx_z63_movie_trace_tick(state);
+    if (!state) return;
+    const uint64_t active = state->started_wlm;
+    if (active & z63_wlm_bit(Z63_FEATURE_GYRO_GCSV)) fx_z63_gyro_tick(state);
+    if ((active & z63_wlm_bit(Z63_FEATURE_PRO_RES_CTRL)) && fx_z63_prores_service)
+        fx_z63_prores_service(state);
+    if (active & z63_wlm_bit(Z63_FEATURE_R3D_NE)) (void)fx_z63_fenestra_gate_r3d_retry(state);
+    if (active & z63_wlm_bit(Z63_FEATURE_THERMAL_STOP)) fx_z63_movie_trace_tick(state);
 }
 
 extern int fx_card_port_boot_aborted(void);
@@ -107,7 +110,13 @@ FxResult fx_z63_startup_inspect(FxZ63PortState *state) {
     FxResult r = fx_startup_files(&io, &files);
     bootdiag("startup_files", r);
     if (r != FX_OK) return r;
+    /* No saved preference: discover card modules. Explicit OFF, boot.flag
+     * and invalid records still take precedence. */
+#ifdef FX_Z63_EMBEDDED
+    fx_startup_init_profile(&state->startup, 1, 630201u);
+#else
     fx_startup_init_profile(&state->startup, 0, 630201u);
+#endif
     r = fx_startup_inspect(&state->startup, &io);
     if (r != FX_CLOSE && fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     atomic_store_explicit(&state->journal_status, journal_status(&state->startup, r), memory_order_release);
@@ -219,6 +228,14 @@ static void settings_worker(void *context) {
     for (;;) {
         uint32_t command = atomic_load_explicit(&state->settings, memory_order_acquire);
         if (command & FX_Z63_SETTINGS_STOP) break;
+#ifdef FX_Z63_EMBEDDED
+        /* Same read-only C2.01 power signals as Z63RT, sampled on our
+         * own task. No dependency on receiving Sysc event 8. */
+        if (*(volatile const uint32_t *)0xa035cef28ULL == 2u ||
+            *(volatile const uint32_t *)0xa035cef40ULL ||
+            *(volatile const uint8_t *)0xa035cef35ULL ||
+            fx_card_port_boot_aborted()) break;
+#endif
         if (command == FX_Z63_SETTINGS_NEXT_ON || command == FX_Z63_SETTINGS_NEXT_OFF ||
             command == FX_Z63_SETTINGS_RESET) {
             uint32_t unlocked = 0u;
@@ -240,16 +257,28 @@ static void settings_worker(void *context) {
         fx_z63_startup_maintenance(state);
         if (fx_card_boot_wait_ms(0, 33u) != FX_OK) break;
     }
+#ifdef FX_Z63_EMBEDDED
+    fx_z63_power_stop(state);
+#endif
+    if (fx_card_port_boot_aborted()) {
+        fx_z63_debug_shutdown(state);
+        fx_z63_startup_finish(state);
+    }
     fx_z63_gyro_finish(state);
     atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_release);
 }
 
 void fx_z63_startup_settings_start(FxZ63PortState *state) {
     enum { SETTINGS_STACK = 16384u };
+#ifndef FX_Z63_EMBEDDED
     uint32_t status = atomic_load_explicit(&state->journal_status, memory_order_acquire);
+    if (!settings_command_allowed(status, FX_Z63_SETTINGS_TOGGLE) &&
+        !settings_command_allowed(status, FX_Z63_SETTINGS_RESET)) return;
+#endif
+    /* Even a menu-only boot needs a power observer. Settings commands
+     * remain independently checked against the journal on both ends. */
     uint32_t empty = 0u;
-    if ((!settings_command_allowed(status, FX_Z63_SETTINGS_TOGGLE) &&
-         !settings_command_allowed(status, FX_Z63_SETTINGS_RESET)) || !ready() ||
+    if (!ready() ||
         !atomic_compare_exchange_strong(&state->settings, &empty, FX_Z63_SETTINGS_STARTING)) return;
     void *allocation = fx_card_boot_allocate(0, SETTINGS_STACK + 15u);
     if (allocation) {

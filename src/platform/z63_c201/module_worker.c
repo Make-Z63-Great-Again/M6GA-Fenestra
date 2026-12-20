@@ -157,6 +157,16 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
     void *scope=fx_card_boot_allocate(0,layout.bytes+4096u);
     FxZ63ModuleWorker *w=fx_card_boot_allocate(0,(uint32_t)sizeof(*w));
     if(!scope || !w)r=FX_BUDGET;
+#ifdef FX_Z63_EMBEDDED
+    /* Keep transient load buffers and stock capture tasks out of the last
+     * MiB of contiguous heap. Probe before task creation, never hold the
+     * headroom allocation during scheduling or card I/O. */
+    if (r == FX_OK) {
+        void *headroom = fx_card_boot_allocate(0, 1024u * 1024u);
+        if (headroom) fx_card_boot_release(0, headroom);
+        else r = FX_BUDGET;
+    }
+#endif
     if(r==FX_OK) {
         memset(w,0,sizeof(*w));
         memset(scope,0,layout.bytes+4096u);

@@ -90,6 +90,17 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     if (!boot || !boot->copy) return FX_ARGUMENT;
     const int use_veneers = 1;
 #endif
+#ifdef FX_C201_DEMAND_ROUTES
+    _Static_assert(sizeof(route_owners) / sizeof(route_owners[0]) == ROUTE_COUNT, "route owners");
+    extern FxResult fx_z63_select_routes(uint64_t *, uint32_t *);
+    uint64_t selected = 0;
+    uint32_t watch_only = 0;
+    result = fx_z63_select_routes(&selected, &watch_only);
+    if (result != FX_OK) return result;
+#define ROUTE_UNUSED(i) (watch_only || (route_owners[i] && !(route_owners[i] & selected)))
+#else
+#define ROUTE_UNUSED(i) 0
+#endif
     const uintptr_t veneer_base = (boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES && boot->arena_address)
         ? (uintptr_t)boot->arena_address : (uintptr_t)FX_CARD_PAYLOAD_ADDRESS;
     if (use_veneers) {
@@ -120,6 +131,9 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     size_t mapped = 0u;
     const uintptr_t route_aliases_base = FX_ROUTE_ALIASES_BASE(ctrl_alias);
 
+#ifdef FX_C201_DEMAND_ROUTES
+    if (selected & (UINT64_C(1) << (Z63_FEATURE_LOG_TYPE - 1)))
+#endif
     for (size_t i = 0u; i < sizeof(k_log_pages)/sizeof(k_log_pages[0]); ++i) {
         result = fx_card_boot_ensure_ddr_copy(k_log_pages[i], FX_BOOT_PAGE, 1u);
         if (result != FX_OK) return result;
@@ -127,6 +141,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 
     /* Batch raw alias mappings and perform ONE TLB invalidation before verifying preimages (P1-03). */
     for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+        if (ROUTE_UNUSED(i)) continue;
         const FxPortRoute *route = &fx_card_port_routes[i];
         uintptr_t site_ptr = FX_ROUTE_SITE_PTR(route->site);
         uintptr_t page = site_ptr & ~(uintptr_t)(FX_BOOT_PAGE - 1u);
@@ -175,6 +190,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 #endif
     if (result == FX_OK) {
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+            if (ROUTE_UNUSED(i)) continue;
             if (*(const volatile uint32_t *)FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]) !=
                 fx_card_port_routes[i].before) {
                 result = FX_INTEGRITY;
@@ -215,6 +231,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 #ifndef FX_PORT_INSTALL_TEST
     if (result == FX_OK && committing) {
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+            if (ROUTE_UNUSED(i)) continue;
             if (i < 64u && (((uint64_t)FX_ROUTE_SKIP >> i) & 1u)) continue;
             uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]);
             if (fx_card_boot_translation(dst & ~(uintptr_t)(FX_BOOT_PAGE - 1u), 1u) & 1u) {
@@ -226,6 +243,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 #endif
     if (result == FX_OK && committing) {
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+            if (ROUTE_UNUSED(i)) continue;
 #ifndef FX_PORT_INSTALL_TEST
             if (i < 64u && (((uint64_t)FX_ROUTE_SKIP >> i) & 1u)) continue; /* diagnostic: leave this site stock */
 #endif
@@ -275,6 +293,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     if (result != FX_OK && written) {
         /* Revert every patched route back to route->before on post-write failure. */
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+            if (ROUTE_UNUSED(i)) continue;
             size_t pi = route_page[i];
             if (page_open[pi] == 0u) {
                 if (fx_card_boot_map_alias(page_va[pi], page_alias[pi]) == FX_OK)
@@ -295,6 +314,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
         }
         fx_card_boot_sync_instructions();
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+            if (ROUTE_UNUSED(i)) continue;
             uintptr_t site_ptr = FX_ROUTE_SITE_PTR(fx_card_port_routes[i].site);
             if (*(const volatile uint32_t *)site_ptr != fx_card_port_routes[i].before)
                 finish_bits |= FX_BOOT_GATE_ROLLBACK_FAILED;
@@ -364,7 +384,16 @@ void fx_card_port_notify_shutdown(void) {
         atomic_fetch_or_explicit(GATE_W(alias), FX_BOOT_GATE_ABORT, memory_order_release);
 }
 
+#ifdef FX_C201_DEMAND_ROUTES
+/* Local shutdown never needs to establish a writable Loader alias. */
+static _Atomic uint32_t local_stop;
+void fx_z63_local_stop(void) { atomic_store_explicit(&local_stop, 1u, memory_order_release); }
+#endif
+
 int fx_card_port_boot_aborted(void) {
+#ifdef FX_C201_DEMAND_ROUTES
+    if (atomic_load_explicit(&local_stop, memory_order_acquire)) return 1;
+#endif
     if ((atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT) != 0u)
         return 1;
     return fx_card_boot_mount_state(0) == FX_CARD_MOUNT_FAILED;
@@ -420,6 +449,9 @@ int fx_card_port_workers_confirmed(void) {
 }
 
 int fx_card_port_workers_can_run(void) {
+#ifdef FX_C201_DEMAND_ROUTES
+    if (atomic_load_explicit(&local_stop, memory_order_acquire)) return 0;
+#endif
     return fx_boot_workers_can_run(atomic_load_explicit(GATE_R, memory_order_acquire));
 }
 #endif

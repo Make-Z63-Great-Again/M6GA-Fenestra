@@ -174,7 +174,27 @@ typedef struct FxZ63PortState {
      * fields at the end so existing V4 state offsets remain unchanged. */
     _Atomic uint32_t media_removed, media_epoch, card_io_rejected, media_first_error;
     _Atomic uint32_t media_error_observed;
+    /* Immutable after attach. Feature codes, not persistent catalog indices. */
+    uint64_t installed_wlm;
+    uint64_t started_wlm;
+    uint64_t disabled_wlm; /* Installed but switched off in saved gate policy. */
+    uint64_t skipped_wlm;
+    uint32_t launch_error;
+    FxModuleInventory boot_inventory;
+    uint32_t base_only, watch_only;
+    _Atomic uint64_t hif_ptrs, hif_sizes;
+    uint32_t no_hif;
 } FxZ63PortState;
+#if defined(FX_Z63_EMBEDDED) && (!defined(FX_Z63_MENU_PASS) || FX_Z63_MENU_PASS == 8)
+FxZ63PortState *fx_z63_cached_menu_owner(void);
+#else
+#define fx_z63_cached_menu_owner fx_z63_port_state
+#endif
+
+
+static inline uint64_t z63_wlm_bit(uint32_t code) {
+    return code && code <= 64u ? UINT64_C(1) << (code - 1u) : 0u;
+}
 
 FxZ63PortState *fx_z63_port_state(void);
 int fx_z63_port_admits_modules(void);
@@ -187,12 +207,18 @@ void fx_z63_port_card_io_rejected(void);
 void fx_z63_port_merge_early_media(FxZ63PortState *);
 FxResult fx_z63_card_port_attach(void);
 uint64_t fx_z63_card_port_dispatch(void *, uint32_t);
+void fx_z63_power_stop(FxZ63PortState *);
+void fx_z63_power_detach(FxZ63PortState *);
+void fx_z63_menu_detach(FxZ63PortState *);
+void fx_z63_startup_finish(FxZ63PortState *);
+void *fx_z63_menu_reserve(void);
 void fx_z63_menu_install(FxZ63PortState *);
 FxResult fx_z63_startup_inspect(FxZ63PortState *);
 FxResult fx_z63_startup_arm(FxZ63PortState *);
 FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *);
 void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
+int fx_z63_safe_mode_requested(void);
 void fx_z63_startup_activate(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);

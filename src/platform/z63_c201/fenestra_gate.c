@@ -738,7 +738,7 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
         return Z63_GATE_ERR_INVALID;
     if (atomic_load_explicit(&port->fenestra_booted, memory_order_acquire)) {
         if (port->fenestra_adapter.gate.master_on &&
-            !port->fenestra_adapter.font_armed &&
+            !port->no_hif && !port->fenestra_adapter.font_armed &&
             fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_ZH_FONT)) {
             int font_rc = z63_font_enable(port->fenestra_adapter.font,
                                           port->fenestra_adapter.font_path);
@@ -780,6 +780,18 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
                                        &backend->font, Z63_FENESTRA_FONT_PATH);
     if (rc < 0)
         return rc;
+#ifdef FX_Z63_EMBEDDED
+    /* Keep the original catalog indices: GATE.CFG persists those indices. */
+    z63_extension_gate_t *gate = &port->fenestra_adapter.gate;
+    for (uint32_t i = 0; i < gate->count; ++i) {
+        z63_extension_desc_t *desc = &gate->entries[i].desc;
+        /* In the menu-only experiment keep stock HIF tables even if a
+         * previous session enabled the built-in font in GATE.CFG. */
+        if (desc->id_code == Z63_FEATURE_ZH_FONT ? port->no_hif != 0u :
+            !(port->installed_wlm & z63_wlm_bit(desc->id_code)))
+            desc->flags |= Z63_EXT_FLAG_HIDDEN;
+    }
+#endif
     rc = z63_fenestra_adapter_boot(&port->fenestra_adapter);
     atomic_store_explicit(&port->fenestra_booted, 1u, memory_order_release);
     sync_port_mirrors(port);

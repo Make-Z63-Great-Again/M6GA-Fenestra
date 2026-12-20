@@ -485,7 +485,17 @@ void fx_z63_fn3_boot(FxZ63PortState *port) {
         port->fn3_cfg_values[i] = valid ? cfg.values[i] : 0u;
     port->fn3_cfg_save_rc = 0u;
     port->fn3_cfg_save_count = 0u;
-    apply(port, 1, port->fn3_cfg_enabled != 0u);
+    /* An inactive feature must not divert stock key reports to Port RAM. */
+    if (!port->fn3_cfg_enabled) {
+        if (port->fn3_applied) fx_z63_fn3_restore(port);
+        else {
+            port->fn3_report[0] = 0u;
+            set_state(port, FX_Z63_FN3_OFF);
+        }
+        port->fn3_cfg_ready = 0u;
+        return;
+    }
+    apply(port, 1, 1);
 #if defined(__aarch64__) || defined(FX_Z63_FN3_HOST)
     if (port->fn3_cfg_enabled && valid && port->fn3_cfg_valid_mask)
         if (!cfg_restore(port)) {
