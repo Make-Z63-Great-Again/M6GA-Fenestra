@@ -530,6 +530,12 @@ if ($lutsFull) {
     }
 }
 
+$testingSource = Join-Path $script:WorktreeFull 'TESTING.md'
+if (-not (Test-Path -LiteralPath $testingSource -PathType Leaf)) {
+    throw "Missing TESTING.md in worktree: $testingSource"
+}
+Copy-Item -LiteralPath $testingSource -Destination (Join-Path $OutFull 'TESTING.md') -Force
+
 $gitHead = (& git -C $script:WorktreeFull rev-parse HEAD 2>$null | Select-Object -First 1)
 if (-not $gitHead) { $gitHead = 'unknown' }
 $featureLines = New-Object System.Collections.Generic.List[string]
