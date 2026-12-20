@@ -17,9 +17,19 @@
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
-extern int fx_z63_port_media_removed(void) __attribute__((weak));
+#if defined(__aarch64__)
+extern int fx_z63_port_media_removed(void);
+#else
+/* Keep standalone host fixtures linkable. The Port's AArch64 implementation
+ * in activation.c is the only runtime implementation. */
+__attribute__((weak)) int fx_z63_port_media_removed(void) { return 0; }
+__attribute__((weak)) void fx_z63_port_media_latch(FxZ63PortState *state, uint32_t error)
+{ (void)state; (void)error; }
+__attribute__((weak)) void fx_z63_port_media_reinsert(FxZ63PortState *state) { (void)state; }
+__attribute__((weak)) void fx_z63_port_merge_early_media(FxZ63PortState *state) { (void)state; }
+#endif
 static int runtime_media_removed(void) {
-    return fx_z63_port_media_removed && fx_z63_port_media_removed();
+    return fx_z63_port_media_removed();
 }
 extern uint32_t fx_z63_raw_setting_get(uint32_t key);
 extern uint32_t fx_z63_raw_index_get(void);

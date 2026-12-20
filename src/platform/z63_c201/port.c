@@ -9,11 +9,6 @@ __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *wo
     (void)worker;
     return 0u;
 }
-__attribute__((weak)) int fx_z63_port_media_removed(void) { return 0; }
-__attribute__((weak)) void fx_z63_port_media_latch(FxZ63PortState *state, uint32_t error)
-{ (void)state; (void)error; }
-__attribute__((weak)) void fx_z63_port_media_reinsert(FxZ63PortState *state) { (void)state; }
-__attribute__((weak)) void fx_z63_port_merge_early_media(FxZ63PortState *state) { (void)state; }
 #endif
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "fenestra_gate.h"
