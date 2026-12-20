@@ -15,9 +15,28 @@ uint64_t fx_z63_opengate_plan(uint64_t, uint64_t, uint64_t, uint64_t,
                               uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t fx_z63_opengate_nraw_header(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_opengate_replan(uint64_t, uint64_t, uint64_t, uint64_t,
+                                uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_opengate_dims(uint64_t, uint64_t, uint64_t, uint64_t,
+                              uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_opengate_sens(uint64_t, uint64_t, uint64_t, uint64_t,
+                              uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_opengate_leaf_eb40(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_opengate_leaf_ebc0(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_opengate_leaf_ec38(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_opengate_leaf_ee00(uint64_t, uint64_t, uint64_t, uint64_t,
+                                   uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_opengate_classify(uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t);
 
 int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
                                     uintptr_t open_block, uint32_t kind);
 int fx_z63_opengate_fix_nraw_header(uintptr_t buffer, uint32_t kind);
+int fx_z63_opengate_sync(uint32_t kind);
+uint32_t fx_z63_opengate_plan_kind(void);
+uint64_t fx_z63_opengate_value(uint32_t stock, uint32_t open, uint32_t size);
 
 #endif
