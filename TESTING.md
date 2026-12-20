@@ -103,7 +103,7 @@
 
 ### 11. Log3G10 / S-Log3 与卡上 3D LUT
 
-开关：总开关 + `视频功能 > Log 格式`、`视频功能 > Log/View Assist`、`视频功能 > 自定义 3D LUT`，均默认关闭，按测试项显式开启。LUT 按当前 Log 隔离扫描 `FENESTRA\LUTS\NLOG`、`FENESTRA\LUTS\SLOG3`、`FENESTRA\LUTS\LOG3G10`；不要把不同 Log 的 `.cube` 混放。`LOG3G10` 目录随包附带 RED LUT；`NLOG`、`SLOG3` 可按目录内说明放入自己的有效 `.cube`。
+开关：总开关默认关闭；打开总开关后，逐项检查 `视频功能 > Log 格式`、`视频功能 > Log/View Assist`、`视频功能 > 自定义 3D LUT` 的当前状态，只开启本次要测的功能，测完关回。LUT 按当前 Log 隔离扫描 `FENESTRA\LUTS\NLOG`、`FENESTRA\LUTS\SLOG3`、`FENESTRA\LUTS\LOG3G10`；不要把不同 Log 的 `.cube` 混放。`LOG3G10` 目录随包附带 RED LUT；`NLOG`、`SLOG3` 可按目录内说明放入自己的有效 `.cube`。
 
 1. 保持相机原设置不变，先选一个与默认状态明显不同的原厂 View Assist 选项并记录当前值。打开扩展总开关和上述分项，进入 H.265 10-bit 视频。
 2. 在 `Log 格式` 选 Log3G10，确认菜单标签/图标显示 Log3G10；不要改 LUT 路由，录一段短片段并正常停止。
@@ -116,7 +116,7 @@
 
 ### 12. N-RAW Open Gate
 
-开关：总开关 + `视频功能 > N-RAW Open Gate`，默认关闭，一键全开不会自动打开它。仅 N-RAW 支持 Open Gate；H.265、H.264、ProRes 422 HQ、ProRes RAW、R3D NE 均保持 fail-closed，不应出现 Open Gate 选项。
+开关：总开关 + `视频功能 > N-RAW Open Gate`；该新增开关默认关闭，必须显式打开，一键全开不会自动打开它。仅 N-RAW 支持 Open Gate；H.265、H.264、ProRes 422 HQ、ProRes RAW、R3D NE 均保持 fail-closed，不应出现 Open Gate 选项。
 
 1. 打开开关前确认 `N-RAW Open Gate` 为关闭、帧尺寸为原厂选项。打开后进入 `视频记录 > 帧尺寸/帧速率`，确认只新增 6K `6048x4032` 和 4K `4032x2688` 的 30p、25p、24p；50p/60p 不支持，不应出现或应不可选。若不是 N-RAW 文件类型，确认原厂页面与选项不变。
 2. 在 N-RAW 下分别录 30p、25p、24p 的 6K 和 4K 各一段，共 6 段；每段确认能正常开始、稳定录制并正常停止，不冻结、不自动回滚。
