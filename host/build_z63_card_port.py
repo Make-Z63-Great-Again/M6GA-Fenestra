@@ -51,6 +51,7 @@ from z63_raw_precapture_preimages import validate as validate_raw_precapture
 from z63_wav_shutter_preimages import SITES as WAV_SITES
 from z63_wav_shutter_preimages import assembly_rows as wav_assembly_rows
 from z63_wav_shutter_preimages import validate as validate_wav_shutter
+import z63_safe_format_preimages as safe_format_preimages
 import z63_c6_preimages as c6_preimages_mod
 import z63_c24_preimages as c24_preimages_mod
 import z63_fn3_layout
@@ -228,6 +229,32 @@ MOVIE_TRACE_FLAGS = (
     '--defsym=fx_z63_movie_stock_stop=0x40f8e518',
     '--defsym=fx_z63_movie_stock_flush=0x402e6318',
 )
+
+# In-camera Safe Format: the A:/SD storage class dispatches its format through
+# the single BL 0x40328388 -> 0x402e428c (file-service opcode 0x1e). Slot 1
+# (B:/XQD, opcode 0x18 at 0x403284f4) is never routed and stays stock.
+SAFE_FORMAT_GATE = 'fx_z63_safe_format_gate_thunk'
+SAFE_FORMAT_SYMBOLS = {'rmdir': 'fx_z63_safe_format_rmdir',
+                       'setattr': 'fx_z63_safe_format_setattr'}
+
+def safe_format_routes(original):
+    sites = safe_format_preimages.validate(original)
+    # Only the slot-0 site is routed; format.slot1 stays stock by design.
+    _name, site, _target, word, _function, _digest = sites[0]
+    routes = [(site, word, 1, SAFE_FORMAT_GATE, False)]
+    flags = []
+    table = safe_format_preimages.SLOT_CONTEXT_TABLE
+    stride = safe_format_preimages.SLOT_CONTEXT_STRIDE
+    route_source = (ROOT / 'src/platform/z63_c201/safe_format_routes.S').read_text(encoding='ascii')
+    if f'.quad {table:#x}, {table + stride:#x}' not in route_source:
+        raise ValueError('safe_format_routes.S slot rows drifted from the pinned getter')
+    for name, address, size, digest in safe_format_preimages.FS_CALLS:
+        if sha(original[address - BASE:address - BASE + size]) != digest:
+            raise ValueError(f'Z6III C2.01 safe-format {name} preimage differs')
+        symbol = SAFE_FORMAT_SYMBOLS.get(name)
+        if symbol:
+            flags.append(f'--defsym={symbol}={address:#x}')
+    return routes, flags
 
 H265_SITES = (
     (0x402fbfcc, 0x4163b5c0, 0, 'fx_z63_h265_selector_gate'),
@@ -857,6 +884,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(LOG_DISPLAY_FLAGS)
     routes.extend(movie_trace_routes(original))
     flags.extend(MOVIE_TRACE_FLAGS)
+    safe_format_route_words, safe_format_flag_words = safe_format_routes(original)
+    routes.extend(safe_format_route_words)
+    flags.extend(safe_format_flag_words)
     gyro_code, gyro_route_words = gyro_routes(original)
     routes.extend(gyro_route_words)
     routes.extend(nraw_routes(original))
@@ -988,6 +1018,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/ptp_trampoline.S', 'src/platform/z63_c201/debug_bridge.c',
         'src/platform/z63_c201/record_session.c', 'src/platform/z63_c201/record_routes.S',
         'src/platform/z63_c201/movie_trace.c', 'src/platform/z63_c201/movie_trace_routes.S',
+        'src/platform/z63_c201/safe_format.c', 'src/platform/z63_c201/safe_format_routes.S',
+        'src/card_safe_format.c', 'src/memory.c',
         'src/platform/z63_c201/gyro_sidecar.c',
         'src/platform/z63_c201/write_watermark.c', 'src/platform/z63_c201/thermal_guard.c',
         'src/platform/z63_c201/nraw.c', 'src/platform/z63_c201/nraw_routes.S',
@@ -1121,7 +1153,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                   routes=len(routes), veneer_island_bytes=len(routes) * 24,
                   ptp_hook_version=1, ptp_capabilities=515,
                   ptp_preimages=ptp_report,
-                  safe_format_protection=False, nvm_persistence_guard=True,
+                  safe_format_protection=True, nvm_persistence_guard=True,
                   nvm_virtual_persistence=False, module_activation=False, runtime_verified=False)
     result["debug_preimages"] = debug_report
     (out/'build.json').write_text(json.dumps(result, indent=2)+'\n', encoding='ascii')

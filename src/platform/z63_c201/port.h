@@ -16,6 +16,7 @@
 #include "af_codec_gate_core.h"
 #include "pixel_shift.h"
 #include "photo_tools.h"
+#include "safe_format.h"
 #include "z63_assets.h"
 #include "../../../adapters/fenestra/z63_fenestra_adapter.h"
 #include "fenestra_ptp.h"
@@ -143,6 +144,7 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t ptp_route; /* FX_Z63_PTP_ROUTE_*: last 0x95Ex lookup owner. */
     FxPtp ptp;
     FxZ63DebugState debug;
+    FxZ63SafeFormat safe_format;
     _Atomic uint32_t debug_lock;
     uintptr_t debug_owner;
     uint64_t debug_token;
