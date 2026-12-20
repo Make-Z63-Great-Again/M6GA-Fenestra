@@ -13,7 +13,6 @@ struct FxZ63PortState;
 static int provider_allowed;
 static int mapped = 1;
 static uint32_t setting_value;
-static int setting_writes;
 int fx_test_z63_dehaze_setting_preimage_ok = 1;
 
 uint32_t fx_z63_photo_setting_get(uint32_t key)
@@ -24,7 +23,6 @@ uint32_t fx_z63_photo_setting_get(uint32_t key)
 uint32_t fx_z63_photo_setting_set(uint32_t key, uint32_t value)
 {
     if (key != FX_Z63_DEHAZE_PICTURE_CONTROL_KEY) return 0u;
-    ++setting_writes;
     setting_value = value;
     return 1u;
 }
