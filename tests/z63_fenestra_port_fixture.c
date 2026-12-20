@@ -35,11 +35,6 @@ static int g_gate_cfg_present;
 static uint32_t g_gate_cfg_pos;
 static uint32_t g_gate_open_flags;
 static int32_t g_gate_open_error;
-static char g_modules_cfg[256];
-static uint32_t g_modules_cfg_len;
-static uint32_t g_modules_cfg_pos;
-static int g_modules_cfg_present;
-static uint32_t g_modules_cfg_opens;
 static uint32_t g_gate_write_short;
 static uint32_t g_gate_write_error;
 static uint32_t g_gate_close_error;
@@ -50,6 +45,7 @@ static char g_modules_cfg[2048];
 static uint32_t g_modules_cfg_len;
 static uint32_t g_modules_cfg_pos;
 static int g_modules_cfg_present;
+static uint32_t g_modules_cfg_opens;
 static uint8_t g_diag_cfg[4096];
 static uint32_t g_diag_cfg_len;
 static uint32_t g_diag_cfg_pos;
@@ -1973,7 +1969,7 @@ int main(void) {
     g_modules_cfg_len = (uint32_t)(sizeof(modules_off) - 1u);
     g_modules_cfg_present = 1;
 
-    FxZ63PortState state5;
+    static FxZ63PortState state5;
     memset(&state5, 0, sizeof(state5));
     g_port = &state5;
     fx_z63_ptp_init(&state5.ptp);
@@ -1989,7 +1985,7 @@ int main(void) {
     memcpy(g_modules_cfg, modules_on, sizeof(modules_on) - 1u);
     g_modules_cfg_len = (uint32_t)(sizeof(modules_on) - 1u);
     g_modules_cfg_present = 1;
-    FxZ63PortState state6;
+    static FxZ63PortState state6;
     memset(&state6, 0, sizeof(state6));
     g_port = &state6;
     fx_z63_ptp_init(&state6.ptp);
@@ -2134,7 +2130,7 @@ int main(void) {
 
     /* Before the gate boots, attach keeps only an explicitly enabled bridge
      * and never enables one on its own. */
-    FxZ63PortState ungated;
+    static FxZ63PortState ungated;
     memset(&ungated, 0, sizeof(ungated));
     g_port = &ungated;
     fx_z63_ptp_init(&ungated.ptp);
