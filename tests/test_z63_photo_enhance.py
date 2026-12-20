@@ -7,17 +7,6 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-PHOTO_ROW_TEXTS = (
-    "延时曝光平滑: 关闭",
-    "延时曝光平滑: 柔和",
-    "延时曝光平滑: 强",
-    "长曝暗电流门限: 标准",
-    "长曝暗电流门限: 扩展",
-)
-PHOTO_ROW_SLOTS = 24
-PHOTO_ROW_MAX_CELLS = 24
-
-
 class PhotoEnhanceTests(unittest.TestCase):
     def test_catalog_slot_order_and_flags(self):
         header = (ROOT / "core/extension_gate/z63_feature_catalog.h").read_text(
@@ -38,27 +27,30 @@ class PhotoEnhanceTests(unittest.TestCase):
 
     def test_photo_page_row_texts_and_widths(self):
         menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
-        self.assertIn("flicker_row[3][24]", menu)
-        self.assertIn("dark_row[2][24]", menu)
-        for text in PHOTO_ROW_TEXTS:
-            self.assertIn(f'u"{text}"', menu)
-            self.assertLess(len(text), PHOTO_ROW_SLOTS)
-            cells = sum(2 if ord(ch) > 0x7F else 1 for ch in text)
-            self.assertLessEqual(cells, PHOTO_ROW_MAX_CELLS)
+        catalog = (ROOT / "core/extension_gate/z63_feature_catalog.c").read_text(
+            encoding="utf-8")
+        self.assertIn('[Z63_FEATURE_PHOTO_ENHANCE]   = {u"照片增强", u"相片增強"},', menu)
+        photo = catalog[catalog.index('"photo_enhance"'):]
+        self.assertIn("Z63_CATEGORY_PHOTO", photo.split("}")[0])
+        self.assertIn("Z63_EXT_FLAG_DEFAULT_OFF", photo.split("}")[0])
 
     def test_rows_avoid_c4_and_text_ids_avoid_wav_lut(self):
         menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
         photo_menu = (ROOT / "src/platform/z63_c201/photo_enhance_menu.c").read_text(
             encoding="utf-8")
+        photo_header = (ROOT / "src/platform/z63_c201/photo_enhance_menu.h").read_text(
+            encoding="utf-8")
         photo_runtime = (ROOT / "src/platform/z63_c201/photo_enhance.c").read_text(
             encoding="utf-8")
-        self.assertIn("PHOTO_SHOOT_PAGE = 0x1bu", menu)
-        self.assertIn("FLICKER_ROW_TEXT, 0x7f48u", menu)
-        self.assertIn("DARK_CURRENT_ROW_TEXT, 0x7f49u", menu)
-        self.assertIn("FLICKER_ROW_TEXT = 3508u", menu)
-        self.assertIn("ENHANCE_TEXT_END = DARK_CURRENT_ROW_TEXT + 1u", menu)
-        self.assertNotIn("FLICKER_ROW_TEXT, 0x7f60u", menu)
-        self.assertNotIn("DARK_CURRENT_ROW_TEXT, 0x7f61u", menu)
+        self.assertIn("stock_page->identity != UINT32_C(0x001b0002)", photo_menu)
+        self.assertIn("FX_Z63_PHOTO_ENHANCE_STOCK_ROWS 48u", photo_header)
+        self.assertIn("FX_Z63_PHOTO_ENHANCE_ROWS 50u", photo_header)
+        self.assertIn("place_row(&out->rows[0], &stock_rows[0], flicker_text, flicker_row);",
+                      photo_menu)
+        self.assertIn("place_row(&out->rows[1], &stock_rows[0], dark_text, dark_row);",
+                      photo_menu)
+        self.assertNotIn("0x7f60u", photo_menu)
+        self.assertNotIn("0x7f61u", photo_menu)
         self.assertIn("WAV_OPT_TEXT, 0x7f60u", menu)
         self.assertIn("WAV_OPT_TEXT + 1u, 0x7f61u", menu)
         self.assertIn("fx_z63_cfg_store(PHOTO_ENHANCE_CFG_PATH, data, bytes,",
@@ -67,12 +59,7 @@ class PhotoEnhanceTests(unittest.TestCase):
         fixed = "row->word[4] = (donor->word[4] & ~UINT32_C(0x221d)) | UINT32_C(0x40);"
         self.assertIn(fixed, photo_menu)
         self.assertIn("row->word[5] = 0xffffu;", photo_menu)
-        self.assertIn("menu_page_is", menu)
-        self.assertRegex(
-            menu,
-            r"_Static_assert\(FLICKER_ROW_TEXT == 3508u && ENHANCE_TEXT_END <= "
-            r"TEXT_BANK_END",
-        )
+        self.assertIn("fx_z63_photo_enhance_menu_allowed", photo_runtime)
 
     def test_ramp_threshold_gate_and_rollback(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
