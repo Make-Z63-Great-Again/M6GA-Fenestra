@@ -1513,7 +1513,7 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
     if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return FX_Z63_DEBUG_NOT_READY;
-    char text[1024];
+    char text[2048];
     const uint32_t len = diag_build(state, text, sizeof(text));
     int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_PATH, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
     if (fd < 0) return FX_Z63_DEBUG_NOT_READY;
