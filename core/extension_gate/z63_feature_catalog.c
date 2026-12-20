@@ -172,7 +172,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_PHOTO_TOOLS, "photo_tools", "camera.photo.tools",
         "photo.shoot.tone.image_area", Z63_EXT_KIND_PROVIDER,
-        0u,
+        Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_PHOTO
     },

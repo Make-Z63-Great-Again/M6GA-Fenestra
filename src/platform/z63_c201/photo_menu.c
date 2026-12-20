@@ -34,7 +34,8 @@ uint64_t fx_z63_photo_area_item(uint32_t setting) {
 uint32_t fx_z63_photo_sdr_open(void *context) {
     (void)context;
     FxZ63PortState *port = fx_z63_port_state();
-    return fx_z63_photo_tools_sdr_menu_allowed(port) ? 1u : 0u;
+    /* The stock tone-select callback commits tone=0 before opening SDR. */
+    return fx_z63_photo_tools_select_sdr(port, 0) == FX_OK ? 1u : 0u;
 }
 
 static uint32_t photo_sdr_choice(int heif) {
@@ -219,7 +220,7 @@ FxResult fx_z63_photo_tone_layout(
            (handler_count + 1u) * sizeof(out->handlers[0][0]));
     for (uint32_t i = 0u; i <= handler_count; ++i) {
         uint32_t event = (uint32_t)out->handlers[0][i].event & 0xffffu;
-        if (event == 0x2b3u || event == 0x2b8u || event == 0x2dbu) {
+        if (event == 0x2b3u || event == 0x2b8u || event == 0x2ccu || event == 0x2dbu) {
             out->handlers[0][i].callback = (uintptr_t)fx_z63_photo_sdr_open;
             out->handlers[0][i].condition = 0u;
             out->handlers[0][i].next = sdr_page;

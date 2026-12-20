@@ -72,6 +72,15 @@ typedef struct {
     _Atomic uint32_t selected_custom;
     _Atomic uint32_t routeb_evidence;
     _Atomic uintptr_t routeb_buffer; /* low 2 bits: 0 idle, 1 reserved, 2 held */
+    _Atomic uint32_t diag_sdr_callbacks;
+    _Atomic uint32_t diag_last_sdr_result;
+    _Atomic uint32_t diag_last_tone_set;
+    _Atomic uint32_t diag_last_tone_readback;
+    _Atomic uint32_t diag_last_route_ready;
+    _Atomic uint32_t diag_ctx_callbacks;
+    _Atomic uint32_t diag_last_ctx_combo;
+    _Atomic uint32_t diag_last_ctx_mode;
+    _Atomic uint32_t diag_last_ctx_effective;
 } FxZ63PhotoTools;
 
 typedef struct {

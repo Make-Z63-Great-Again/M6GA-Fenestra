@@ -292,6 +292,15 @@ void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) {
     atomic_init(&photo->selected_custom, 0u);
     atomic_init(&photo->routeb_evidence, 0u);
     atomic_init(&photo->routeb_buffer, 0u);
+    atomic_init(&photo->diag_sdr_callbacks, 0u);
+    atomic_init(&photo->diag_last_sdr_result, FX_OK);
+    atomic_init(&photo->diag_last_tone_set, 0u);
+    atomic_init(&photo->diag_last_tone_readback, 0u);
+    atomic_init(&photo->diag_last_route_ready, 0u);
+    atomic_init(&photo->diag_ctx_callbacks, 0u);
+    atomic_init(&photo->diag_last_ctx_combo, 0u);
+    atomic_init(&photo->diag_last_ctx_mode, FX_Z63_PHOTO_SDR_MODE_JPEG);
+    atomic_init(&photo->diag_last_ctx_effective, FX_Z63_PHOTO_SDR_MODE_JPEG);
 }
 
 static int photo_admitted(const FxZ63PortState *port) {
@@ -345,20 +354,27 @@ int fx_z63_photo_tools_ordinary_mode(const FxZ63PortState *port) {
 }
 
 int fx_z63_photo_tools_sdr_route_ready(const FxZ63PortState *port) {
-    if (!port || !fx_z63_photo_tools_sdr_menu_allowed(port) ||
+    if (!port) return 0;
+    int ready = 0;
+    if (!fx_z63_photo_tools_sdr_menu_allowed(port) ||
         !fx_z63_photo_tools_sdr_heif(port) ||
         !photo_admitted(port) || !ordinary_photo_mode() ||
         fx_z63_item51_record_busy() || !photo_preimage_ok())
-        return 0;
+        goto done;
     if (fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE) != 0u)
-        return 0;
+        goto done;
     uint32_t area = atomic_load_explicit(&port->photo.image_area,
                                          memory_order_acquire);
     if (!stock_area(area))
-        return 0;
+        goto done;
     if (atomic_load_explicit(&port->photo.raw_uncropped, memory_order_acquire) != 0u)
-        return 0;
-    return 1;
+        goto done;
+    ready = 1;
+done:
+    atomic_store_explicit((_Atomic uint32_t *)(void *)&port->photo.diag_last_route_ready,
+                          (uint32_t)ready,
+                          memory_order_relaxed);
+    return ready;
 }
 
 uint32_t fx_z63_photo_tools_sdr_effective_mode(const FxZ63PortState *port,
@@ -395,8 +411,20 @@ uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx) {
     volatile uint32_t *mode = (volatile uint32_t *)(void *)(
         base + FX_Z63_PHOTO_CTX_MODE_OFFSET);
     uint32_t stock = *mode;
-    uint32_t effective = fx_z63_photo_tools_sdr_effective_mode(
-        fx_z63_port_state(), stock, *combo);
+    uint32_t combo_value = *combo;
+    FxZ63PortState *port = fx_z63_port_state();
+    uint32_t effective = fx_z63_photo_tools_sdr_effective_mode(port, stock,
+                                                               combo_value);
+    if (port) {
+        atomic_fetch_add_explicit(&port->photo.diag_ctx_callbacks, 1u,
+                                  memory_order_relaxed);
+        atomic_store_explicit(&port->photo.diag_last_ctx_combo, combo_value,
+                              memory_order_relaxed);
+        atomic_store_explicit(&port->photo.diag_last_ctx_mode, stock,
+                              memory_order_relaxed);
+        atomic_store_explicit(&port->photo.diag_last_ctx_effective, effective,
+                              memory_order_relaxed);
+    }
     if (effective != stock) *mode = effective;
     return effective;
 }
@@ -498,24 +526,39 @@ FxResult fx_z63_photo_tools_rollback(FxZ63PortState *port) {
 
 FxResult fx_z63_photo_tools_select_sdr(FxZ63PortState *port, int heif) {
     if (!port) return FX_ARGUMENT;
-    if (!fx_z63_photo_tools_sdr_menu_allowed(port) ||
-        !photo_common_selectable(port) || (heif && !ordinary_photo_mode()))
-        return FX_CAPABILITY;
     FxZ63PhotoTools *photo = &port->photo;
-    if (!photo_take(photo)) return FX_BUSY;
+    atomic_fetch_add_explicit(&photo->diag_sdr_callbacks, 1u, memory_order_relaxed);
+    if (!fx_z63_photo_tools_sdr_menu_allowed(port) ||
+        !photo_common_selectable(port) || (heif && !ordinary_photo_mode())) {
+        atomic_store_explicit(&photo->diag_last_sdr_result, FX_CAPABILITY,
+                              memory_order_relaxed);
+        return FX_CAPABILITY;
+    }
+    if (!photo_take(photo)) {
+        atomic_store_explicit(&photo->diag_last_sdr_result, FX_BUSY,
+                              memory_order_relaxed);
+        return FX_BUSY;
+    }
     uint32_t tone = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE);
+    atomic_store_explicit(&photo->diag_last_tone_readback, tone, memory_order_relaxed);
     FxResult result = FX_OK;
     if (tone != 0u) {
         uint32_t readback = tone;
-        if (fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_TONE_MODE, 0u) != 1u ||
+        uint32_t set_rc = fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_TONE_MODE, 0u);
+        atomic_store_explicit(&photo->diag_last_tone_set, set_rc, memory_order_relaxed);
+        if (set_rc != 1u ||
             (readback = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE)) != 0u) {
             (void)fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_TONE_MODE, tone);
             result = FX_INTEGRITY;
         }
+        atomic_store_explicit(&photo->diag_last_tone_readback, readback,
+                              memory_order_relaxed);
     }
     if (result == FX_OK)
         atomic_store_explicit(&photo->sdr_heif, heif ? 1u : 0u, memory_order_release);
     photo_give(photo);
+    atomic_store_explicit(&photo->diag_last_sdr_result, (uint32_t)result,
+                          memory_order_relaxed);
     return result;
 }
 
