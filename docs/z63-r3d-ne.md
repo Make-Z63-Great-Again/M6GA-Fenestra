@@ -4,7 +4,7 @@
 
 本项已经把 ZR 2.00 的 NR3D/BMFF writer 语义移植到 Z6III C2.01 的 RAM-only 运行时链。卡包默认关闭 R3D NE。只有 APP_READY 之后、总开关和 R3D NE 分项均开启、录像空闲且全部 stock preimage 仍匹配时，安装器才把 26 个站点和 0x416F0000..+0x400 cave 写入 RAM。关闭分项时先恢复保存的 MovieFileType，再恢复 26 个 stock 字并清零 cave。任何未知站点字、未知 cave、不可写页或中途写失败都会保持 fail-closed，并尽量回滚到 stock。
 
-当前实现文件是 src/platform/z63_c201/r3d_ne.c、r3d_ne.h、fenestra_gate.c、startup.c 和 port.c。FENESTRA\\DIAG.TXT 在 APP_READY 后通过统一的 fx_z63_diag_dump_now() 追加 r3d_state、r3d_written、r3d_pending、r3d_last_result。
+当前实现文件是 src/platform/z63_c201/r3d_ne.c、r3d_ne.h、fenestra_gate.c、startup.c、port.c、menu.c 和 sdk.c。R3D NE 在 Setup > Fenestra Z63-Ultra > 视频功能 分类页可见且默认关闭；`camera.video.r3d_ne` SDK 绑定只在总开关、R3D NE 分项、APP_READY 和空闲门控都满足时可 ATTACH/CALL，不再走只读绑定。FENESTRA\\DIAG.TXT 在 APP_READY 后通过统一的 fx_z63_diag_dump_now() 追加 r3d_state、r3d_written、r3d_pending、r3d_last_result。
 
 ## ZR → C2.01 → 本移植
 
@@ -56,8 +56,9 @@ R3D NE 文件复用 QuickTime/ISO BMFF 容器。
 1. Port attach 只读检查 26 个站点和 cave，把状态写入 r3d_state。
 2. APP_READY 前如果配置要求启用，只设置 r3d_pending，不写任何 firmware code 字。
 3. APP_READY 后，只有 gate 已开启且 fx_z63_item51_record_busy() 为假时才尝试安装。安装前 RAM 中保存当前 MovieFileType。
-4. R3D WLM 的 SET 只在 writer 已为 ARMED 时把 MovieFileType 写为 7。CLEAR 在空闲时回到 N-RAW 6，保留已安装的 writer 供再次启用。
-5. 关闭 R3D 分项时，先保持录像空闲，恢复保存的 MovieFileType 并读回确认，然后恢复 stock 字并清零 cave。恢复失败保留诊断状态，不伪造成功。
+4. R3D WLM 的 STATUS 在 writer 已为 ARMED 时返回 mode_id=7；SET 只在录像空闲时把 MovieFileType 写为 7 并读回确认。CLEAR 在空闲时恢复启用前保存的 MovieFileType，保留已安装的 writer 供再次启用。
+5. 在分类页或 WLM 中关闭 R3D 分项时，先保持录像空闲，恢复保存的 MovieFileType 并读回确认，然后恢复 stock 字并清零 cave。恢复失败保留诊断状态，不伪造成功。
+6. `0x116` 文件类型自定义页在 R3D writer 已安装时追加 R3D NE 行；选择后在空闲状态写入 MovieFileType=7 并读回确认，未安装 writer 时默认隐藏，不把不可用格式暴露给用户。
 6. maintenance tick 只重试 pending 安装，不在录像中抢占停止流程。
 
 所有 code patch 使用 fx_card_boot_code_write() 的 RAM/DDR alias 路径。没有 Flash、NVM 或实体卡写入。
@@ -75,7 +76,7 @@ APP_READY 后统一 fx_z63_diag_dump_now() 追加一行，字段含义如下。
 
 ## 验证和证据等级
 
-已验证的 A 级证据包括 stock EG SHA-256、26 个站点前像、0x400 B cave 全零、NRAW 模板、名称表和 N-RAW hook 不重叠。C fixture 已覆盖 stock、未知 cave、安装、ARMED 检测、关闭恢复和中途写失败回滚。
+已验证的 A 级证据包括 stock EG SHA-256、26 个站点前像、0x400 B cave 全零、NRAW 模板、名称表和 N-RAW hook 不重叠。C fixture 已覆盖 stock、未知 cave、安装、ARMED 检测、关闭恢复和中途写失败回滚；Port 宿主 fixture 覆盖分类页 R3D NE 行可见/默认关、分类行开关、SDK 绑定只读变可写、STATUS/SET/CLEAR、关闭分项后的 selector 与 stock 恢复；交错 fixture 覆盖 `0x116` 的 R3D NE 行及 R3D 父项仅允许 SDR 行并编码文件类型 7。
 
 QEMU phase=4 冷启动已通过，R3D-only gate 配置使用 `master=1` 和 `enabled_mask=0x1000`。当前 V4 Port ELF 没有旧注入器要求的 gyro snapshot 符号，因此追踪脚本直接调用带 APP_READY 分支的 `fx_z63_card_port_dispatch`，调用返回且 guest 保持 `phase=4, result=0, worker_count=3`。这证明了 Port APP_READY 分支和启动链可达。
 
@@ -88,8 +89,8 @@ QEMU phase=4 冷启动已通过，R3D-only gate 配置使用 `master=1` 和 `ena
 1. 只读确认 stock EG SHA-256 和 tests/verify_z63_r3d_ne.py 的 26/26 结果。
 2. 确认 FENESTRA\\DIAG.TXT 可读，确认功能默认关闭，且没有 Flash/NVM 写入条件。
 3. 冷启动到 APP_READY，先检查诊断中的 r3d_state=0、r3d_written=0。
-4. 在空闲状态打开 Fenestra 总开关和 R3D NE 分项。检查 r3d_written=1、r3d_state=2，并确认 r3d_pending=0。
-5. 选择 R3D NE，按一次录制，录制至少一帧后停止。记录生成文件名是否为 .R3D，保存诊断和只读文件目录信息。
+4. 在 Setup > Fenestra Z63-Ultra > 视频功能 分类页确认 R3D NE 录制行可见；空闲状态打开总开关和 R3D NE 分项。检查 r3d_written=1、r3d_state=2，并确认 r3d_pending=0。
+5. 在视频文件类型页选择 R3D NE，按一次录制，录制至少一帧后停止。记录生成文件名是否为 .R3D，保存诊断和只读文件目录信息。
 6. 检查首个文件的 BMFF 结构，确认 stsd 含 NR3D，每帧 sample 长度在 stsz，偏移在 stco/co64，mdat 与 sample 长度一致。
 7. 在空闲状态关闭 R3D NE。确认 selector 恢复到启用前值，26 个站点恢复 stock，cave 全零，诊断记录恢复结果。
 8. 再次冷启动，确认没有残留 code patch，并重复一次 stock 状态检查。

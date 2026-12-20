@@ -6,13 +6,13 @@
 
 enum { VIDEO_FILE = 0x116, VIDEO_TONE = 0x117, PR_STD = 11821, PR_SLOG = 11824,
        HV_SLOG = 11826, HV_LOG3 = 11828, PR_HQ = 0x31b9, HV10 = 0x31ba,
-       NRAW_FILE = 0x3184, PRORES_RAW_FILE = 0x3185 };
+       NRAW_FILE = 0x3184, PRORES_RAW_FILE = 0x3185, R3D_NE_FILE = 0x31e1 };
 typedef struct {
     FxNativePage page;
     FxNativeDescriptor desc;
     uint64_t tail[2];
-    FxNativeRow rows[13];
-    uintptr_t events[13], callbacks[5];
+    FxNativeRow rows[14];
+    uintptr_t events[14], callbacks[5];
     FxNativeEvent actions[16], log_events[16], stock[2][16];
 } VideoList;
 
@@ -94,7 +94,15 @@ static inline void video_build(VideoList *v, const FxNativePage *p, uintptr_t en
         v->rows[j].word[6] = tone ? ids[i] : PR_STD + i;
         v->events[j] = tone ? (uintptr_t)v->log_events : (uintptr_t)v->actions;
     }
-    v->desc.count = 13u;
+    if (!tone) {
+        unsigned j = 13u;
+        v->rows[j] = rows[donor];
+        v->rows[j].word[4] = (v->rows[j].word[4] & ~UINT32_C(0x221d)) |
+                             UINT32_C(0x0d);
+        v->rows[j].word[6] = R3D_NE_FILE;
+        v->events[j] = (uintptr_t)v->actions;
+    }
+    v->desc.count = tone ? 13u : 14u;
 }
 
 /* Right-side tone badge for the ProRes 0x116 rows. */
@@ -111,7 +119,7 @@ static inline void video_bind_moves(VideoList *v, int tone, uintptr_t move) {
     if (!tone) {
         memcpy(v->stock[0], (void *)v->events[0], sizeof(v->actions));
         memcpy(v->stock[1], (void *)v->events[9], sizeof(v->actions));
-        for (unsigned i = 0; i < 13; ++i)
+        for (unsigned i = 0; i < v->desc.count; ++i)
             if (v->events[i] != (uintptr_t)v->actions)
                 v->events[i] = (uintptr_t)v->stock[i >= 9u];
     }
@@ -147,15 +155,17 @@ static inline int video_grade(uint32_t id) {
 /* The custom 0x116/0x117 copies are only served while the master and at
  * least one owning video feature are live. */
 static inline int video_custom_page(uint32_t page, int master, int ready, int fault,
-                                    int grades, int logs) {
+                                    int grades, int logs, int r3d) {
     if (!master || !ready || fault || (page != VIDEO_FILE && page != VIDEO_TONE))
         return 0;
-    return page == VIDEO_FILE ? grades != 0 : (grades != 0 || logs != 0);
+    return page == VIDEO_FILE ? (grades != 0 || r3d != 0)
+                              : (grades != 0 || logs != 0 || r3d != 0);
 }
 
 /* Non-ProRes / non-H.265-10-bit file rows keep the stock tone confirm path. */
 static inline int video_stock_fallback(uint32_t parent, unsigned row) {
-    return row < 9u && video_grade(parent) < 0 && parent != HV10;
+    return row < 9u && video_grade(parent) < 0 && parent != HV10 &&
+           parent != R3D_NE_FILE;
 }
 
 static inline uint32_t video_row_tone(uint32_t parent, unsigned row) {
@@ -175,6 +185,8 @@ static inline int video_raw(uint32_t parent) {
 
 /* The raw families retain their stock entry and event handlers. */
 static inline int video_visible(uint32_t parent, unsigned row, int logs) {
+    if (parent == R3D_NE_FILE)
+        return row == 0u;
     if (video_raw(parent))
         return parent == NRAW_FILE ? (row == 0u || row == 1u)
                                    : (row == 2u || row == 3u);

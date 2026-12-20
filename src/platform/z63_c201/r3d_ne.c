@@ -9,6 +9,7 @@ extern int fx_z63_port_admits_modules(void);
 typedef struct FxZ63PortState FxZ63PortState;
 extern FxZ63PortState *fx_z63_port_state(void);
 extern int fx_z63_fenestra_gate_r3d_clear(FxZ63PortState *port);
+extern int fx_z63_fenestra_gate_r3d_restore(FxZ63PortState *port);
 
 static void r3d_copy(void *dst, const void *src, size_t bytes)
 {
@@ -481,16 +482,19 @@ FxResult fx_z63_r3d_ne_resource(uint32_t op, FxPlatformOwner *owner, uint64_t to
     if (op != FX_RESOURCE_CALL || !q || !a || q->bytes > sizeof(R3DSet)) return FX_ARGUMENT;
     uint32_t type = 0u;
     if (fx_z63_video_native_get(R3D_FILE_TYPE_KEY, &type) != 1u) return FX_IO;
-    if (q->arg[2] == R3D_STATUS) return r3d_reply(type == R3D_FILE_TYPE_NEV, type, a);
+    int armed = fx_z63_r3d_ne_state() == FX_Z63_R3D_ARMED;
+    if (q->arg[2] == R3D_STATUS)
+        return r3d_reply(type == R3D_FILE_TYPE_NEV,
+                         armed ? R3D_FILE_TYPE_NEV : type, a);
     if (q->arg[2] == R3D_CLEAR) {
         FxZ63PortState *port = fx_z63_port_state();
-        int clear_rc = fx_z63_fenestra_gate_r3d_clear(port);
+        int clear_rc = fx_z63_fenestra_gate_r3d_restore(port);
         if (clear_rc == Z63_GATE_ERR_STATE) return FX_BUSY;
         if (clear_rc != Z63_GATE_OK) return FX_IO;
         ++r3d_revision; r3d_result_set(FX_OK);
         uint32_t restored = R3D_FILE_TYPE_NRAW;
         (void)fx_z63_video_native_get(R3D_FILE_TYPE_KEY, &restored);
-        return r3d_reply(0u, restored, a);
+        return r3d_reply(0u, armed ? R3D_FILE_TYPE_NEV : restored, a);
     }
     if (q->arg[2] != R3D_SET || q->bytes != sizeof(R3DSet)) return FX_ARGUMENT;
     R3DSet set; r3d_copy(&set, q->data, sizeof(set));
@@ -504,7 +508,14 @@ FxResult fx_z63_r3d_ne_resource(uint32_t op, FxPlatformOwner *owner, uint64_t to
         r3d_result_set(FX_CAPABILITY);
         return FX_CAPABILITY;
     }
-    if (fx_z63_video_native_set(R3D_FILE_TYPE_KEY, R3D_FILE_TYPE_NEV) != 1u) return FX_IO;
+    uint32_t observed = 0u;
+    if (fx_z63_video_native_set(R3D_FILE_TYPE_KEY, R3D_FILE_TYPE_NEV) != 1u ||
+        fx_z63_video_native_get(R3D_FILE_TYPE_KEY, &observed) != 1u ||
+        observed != R3D_FILE_TYPE_NEV) {
+        (void)fx_z63_video_native_set(R3D_FILE_TYPE_KEY, type);
+        r3d_result_set(FX_IO);
+        return FX_IO;
+    }
     ++r3d_revision; r3d_result_set(FX_OK);
     return r3d_reply(1u, R3D_FILE_TYPE_NEV, a);
 }
