@@ -1,4 +1,5 @@
 #include "storage_paths.h"
+#include "catalog.h"
 #include "module_worker.h"
 #include "module_session.h"
 #include "port.h"
@@ -69,17 +70,15 @@ _Static_assert(FX_Z63_NAME_OFFSET+NAME_BYTES<=64u && FX_Z63_FALLBACK_NAME_OFFSET
 static void run(void *context) {
     FxZ63ModuleWorker *w=context;
     if(!running(w)){finish(w,FX_OK); park_on_target(); return;}
-    char native[64]=FX_Z63_PLUGIN_PREFIX,logical[9u+NAME_BYTES]="FENESTRA/";
-    memcpy(native+FX_Z63_NAME_OFFSET,w->entry.file,NAME_BYTES);
-    memcpy(logical+9u,w->entry.file,NAME_BYTES);
-    int32_t probe_fd=fx_card_boot_open(0,native,FX_TEXT_READ);
-    if(probe_fd>=0) {
-        (void)fx_card_boot_close(0,probe_fd);
+    char native[64],logical[9u+NAME_BYTES]="FENESTRA/";
+    if(fx_z63_catalog_used_fallback()) {
+        memcpy(native,FX_Z63_PLUGIN_FALLBACK_PREFIX,sizeof(FX_Z63_PLUGIN_FALLBACK_PREFIX));
+        memcpy(native+FX_Z63_FALLBACK_NAME_OFFSET,w->entry.file,NAME_BYTES);
     } else {
-        char fallback[64]=FX_Z63_PLUGIN_FALLBACK_PREFIX;
-        memcpy(fallback+FX_Z63_FALLBACK_NAME_OFFSET,w->entry.file,NAME_BYTES);
-        memcpy(native,fallback,sizeof(fallback));
+        memcpy(native,FX_Z63_PLUGIN_PREFIX,sizeof(FX_Z63_PLUGIN_PREFIX));
+        memcpy(native+FX_Z63_NAME_OFFSET,w->entry.file,NAME_BYTES);
     }
+    memcpy(logical+9u,w->entry.file,NAME_BYTES);
     uint64_t load_began=fx_card_boot_clock_ms(0);
     /* Preflighted entries carry no boot-time pin; the session verifies the
      * embedded body SHA-256 on the single pass that reads the package. */

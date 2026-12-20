@@ -1,6 +1,7 @@
 #include "storage_paths.h"
 #include "catalog.h"
 #include "sdk.h"
+#include <stdatomic.h>
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 #include "fenestra_port_card_shim.h"
@@ -21,6 +22,12 @@ typedef struct {
     int phase;
     uint32_t entries_seen;
 } Catalog;
+
+static _Atomic uint32_t s_catalog_fallback;
+
+int fx_z63_catalog_used_fallback(void) {
+    return (int)atomic_load_explicit(&s_catalog_fallback, memory_order_acquire);
+}
 
 /* Once a saved gate configuration exists it is the boot allowlist; keep the
  * historical first-boot behavior when no config has been saved yet. Unknown
@@ -182,6 +189,7 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     FxResult result = fx_modules_discover_preflight(&io, fx_z63_sdk_platform()->module_identity, FX_Z63_SDK_CAPS,
                                                     scratch, sizeof(scratch), inventory,
                                                     (FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release});
+    atomic_store_explicit(&s_catalog_fallback, catalog.phase == 1 ? 1u : 0u, memory_order_release);
     return catalog.uncertain ? FX_CLOSE : result;
 }
 
