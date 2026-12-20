@@ -581,20 +581,138 @@ def debug_profile(out):
     (out / "z63_debug_profile.h").write_text("\n".join(header) + "\n", encoding="ascii")
 
 
-def nvm_routes(original, out):
+def nvm_routes(original, out, profile):
     spec = inspect_nvm_guard(TARGET, original)
     code, routes, flags = [], [], []
     for name in ('write_schema', 'write_block', 'erase_block'):
         site = spec[f'{name}_site']
         first = int.from_bytes(bytes.fromhex(spec[f'{name}_before']), 'little')
         entry, tail = f'z63_nvm_{name}', f'z63_nvm_{name}_tail'
+        handler = {'write_schema': 'fx_z63_nvm_write_schema', 'write_block': 'fx_z63_nvm_write_block',
+                   'erase_block': 'fx_z63_nvm_erase_block'}[name]
         code.extend(('.p2align 2', f'{entry}:', 'stp x29,x30,[sp,#-80]!',
                      'stp x0,x1,[sp,#16]', 'stp x2,x3,[sp,#32]', 'stp x4,x5,[sp,#48]', 'stp x6,x7,[sp,#64]',
-                     'bl fx_z63_nvm_should_block', 'cbz w0,1f', 'mov w0,#1', 'ldp x29,x30,[sp],#80', 'ret',
+                     'bl fx_z63_nvm_should_block', 'cbz w0,1f',
+                     'ldp x0,x1,[sp,#16]', 'ldp x2,x3,[sp,#32]',
+                     f'bl {handler}', 'ldp x29,x30,[sp],#80', 'ret',
                      '1:', 'ldp x0,x1,[sp,#16]', 'ldp x2,x3,[sp,#32]', 'ldp x4,x5,[sp,#48]', 'ldp x6,x7,[sp,#64]',
                      'ldp x29,x30,[sp],#80', f'.inst {first:#x}', f'b {tail}',
                      *abs_stub(tail, site + 4)))
         routes.append((site, first, 0, entry, False))
+    ram_lo, ram_hi = 0xa00000000, 0xa80000000
+    replay_rows = ',\n    '.join(
+        f'{{{bid:#x}u, {sz:#x}u, (uintptr_t)UINT64_C({ram:#x})}}'
+        for bid, ram, sz in spec['replay_blocks']
+    )
+    app_sha_bytes = ', '.join(str(b) for b in bytes.fromhex(profile['sha256']))
+    (out / 'z63_nvm_virtual_port.c').write_text(
+        '#include "fenestra_nvm_guard.h"\n'
+        '#include "fenestra_nvm_virtual.h"\n'
+        '#include "native_translation_impl.h"\n'
+        'int fx_z63_data_service_guard_active(void);\n'
+        'int fx_z63_nvm_should_block(uint32_t block_id);\n'
+        'static FxNvmVirtualStore fx_z63_nvm_store;\n'
+        'static _Atomic uint32_t fx_z63_nvm_armed, fx_z63_nvm_attempted;\n'
+        'static _Atomic uint32_t fx_z63_nvm_write_hits, fx_z63_nvm_erase_hits;\n'
+        'static uint64_t fx_z63_nvm_now_ms(void) {\n'
+        '    uint64_t ticks = 0u, freq = 0u;\n'
+        '    __asm__ volatile("isb; mrs %0, cntpct_el0; mrs %1, cntfrq_el0" : "=&r"(ticks), "=r"(freq));\n'
+        '    if (!freq || freq > UINT64_MAX / 1000u) return 0u;\n'
+        '    return (ticks / freq) * 1000u + ((ticks % freq) * 1000u) / freq;\n'
+        '}\n'
+        'static int fx_z63_nvm_ram_writable(uintptr_t addr, uint32_t bytes) {\n'
+        '    if (!addr || !bytes || addr > UINTPTR_MAX - bytes) return 0;\n'
+        '    for (uint64_t at = (uint64_t)addr; at < (uint64_t)addr + bytes; ) {\n'
+        '        uint64_t par = fx_translation_probe((uintptr_t)at, FX_TRANSLATE_EL1_WRITE);\n'
+        '        uint64_t pa = par & UINT64_C(0x0000fffffffff000);\n'
+        f'        if ((par & 1u) || pa < UINT64_C({ram_lo:#x}) || pa >= UINT64_C({ram_hi:#x})) return 0;\n'
+        '        uint64_t step = 4096u - (at & 4095u);\n'
+        '        if (step > ((uint64_t)addr + bytes) - at) step = ((uint64_t)addr + bytes) - at;\n'
+        '        at += step;\n'
+        '    }\n'
+        '    return 1;\n'
+        '}\n'
+        'static const FxNvmReplaySpec fx_z63_nvm_replay[] = {\n'
+        f'    {replay_rows}\n'
+        '};\n'
+        'static const FxNvmVirtualIO fx_z63_nvm_io = {\n'
+        '    .allocate = (void *(*)(uint32_t, uint32_t))(uintptr_t)UINT64_C(0x40d32d00),\n'
+        '    .release = (void (*)(void *))(uintptr_t)UINT64_C(0x40d32d40),\n'
+        '    .open = (int32_t (*)(const char *, uint32_t, uint32_t))(uintptr_t)UINT64_C(0x402e3674),\n'
+        '    .read = (uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(uintptr_t)UINT64_C(0x402e3774),\n'
+        '    .write = (uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(uintptr_t)UINT64_C(0x402e37e0),\n'
+        '    .close = (uint32_t (*)(int32_t))(uintptr_t)UINT64_C(0x402e36d4),\n'
+        '    .unlink = (uint32_t (*)(const char *))(uintptr_t)UINT64_C(0x402e673c),\n'
+        '    .mkdir = (uint32_t (*)(const char *))(uintptr_t)UINT64_C(0x402e68cc),\n'
+        '    .now_ms = fx_z63_nvm_now_ms,\n'
+        '    .ram_writable = fx_z63_nvm_ram_writable,\n'
+        '    .drive = \'A\',\n'
+        '    .tag6 = "236BBD",\n'
+        f'    .target_sha256 = {{{app_sha_bytes}}},\n'
+        '};\n'
+        'int fx_z63_nvm_write_schema(uint32_t block_id, const void *desc) {\n'
+        '    if (!fx_z63_nvm_should_block(block_id)) return 0;\n'
+        '    (void)atomic_fetch_add_explicit(&fx_z63_nvm_write_hits, 1u, memory_order_relaxed);\n'
+        '    if (desc) {\n'
+        '        const void *buf = *(const void *const *)desc;\n'
+        '        uint32_t bytes = *(const uint32_t *)((const uint8_t *)desc + 8u);\n'
+        '        (void)fx_nvm_virtual_write(&fx_z63_nvm_store, block_id, buf, bytes);\n'
+        '    }\n'
+        '    return 1;\n'
+        '}\n'
+        'int fx_z63_nvm_write_block(uint32_t block_id, const void *buf, uint32_t bytes) {\n'
+        '    if (!fx_z63_nvm_should_block(block_id)) return 0;\n'
+        '    (void)atomic_fetch_add_explicit(&fx_z63_nvm_write_hits, 1u, memory_order_relaxed);\n'
+        '    (void)fx_nvm_virtual_write(&fx_z63_nvm_store, block_id, buf, bytes);\n'
+        '    return 1;\n'
+        '}\n'
+        'int fx_z63_nvm_erase_block(uint32_t block_id) {\n'
+        '    if (!fx_z63_nvm_should_block(block_id)) return 0;\n'
+        '    (void)atomic_fetch_add_explicit(&fx_z63_nvm_erase_hits, 1u, memory_order_relaxed);\n'
+        '    (void)fx_nvm_virtual_erase(&fx_z63_nvm_store, block_id);\n'
+        '    return 1;\n'
+        '}\n'
+        'void fx_z63_nvm_on_latch(void) {\n'
+        '    atomic_store_explicit(&fx_z63_nvm_armed, 1u, memory_order_release);\n'
+        '}\n'
+        'void fx_z63_nvm_on_app_ready(void) {\n'
+        '    if (!atomic_load_explicit(&fx_z63_nvm_armed, memory_order_acquire)) return;\n'
+        '    uint32_t zero = 0u;\n'
+        '    if (!atomic_compare_exchange_strong_explicit(&fx_z63_nvm_attempted, &zero, 1u,\n'
+        '            memory_order_acq_rel, memory_order_acquire)) return;\n'
+        '    (void)fx_nvm_virtual_activate(&fx_z63_nvm_store, &fx_z63_nvm_io,\n'
+        '        fx_z63_nvm_replay, (uint32_t)(sizeof(fx_z63_nvm_replay) / sizeof(fx_z63_nvm_replay[0])));\n'
+        '}\n'
+        'void fx_z63_nvm_poll(uint64_t now_ms, int force_all) {\n'
+        '    if (!atomic_load_explicit(&fx_z63_nvm_attempted, memory_order_acquire)) return;\n'
+        '    (void)fx_nvm_virtual_poll_flush(&fx_z63_nvm_store, now_ms ? now_ms : fx_z63_nvm_now_ms(), force_all);\n'
+        '}\n'
+        'void fx_z63_nvm_shutdown(void) {\n'
+        '    if (!atomic_load_explicit(&fx_z63_nvm_attempted, memory_order_acquire)) return;\n'
+        '    (void)fx_nvm_virtual_poll_flush(&fx_z63_nvm_store, fx_z63_nvm_now_ms(), 1);\n'
+        '}\n'
+        'void fx_z63_nvm_clear(void) {\n'
+        '    if (!atomic_load_explicit(&fx_z63_nvm_attempted, memory_order_acquire)) return;\n'
+        '    (void)fx_nvm_virtual_clear(&fx_z63_nvm_store, fx_z63_nvm_replay,\n'
+        '        (uint32_t)(sizeof(fx_z63_nvm_replay) / sizeof(fx_z63_nvm_replay[0])));\n'
+        '}\n'
+        'uint32_t fx_z63_nvm_status(int clearing) {\n'
+        '    return fx_nvm_virtual_status(&fx_z63_nvm_store, fx_z63_data_service_guard_active(), clearing);\n'
+        '}\n'
+        'uint32_t fx_z63_nvm_metric(uint32_t which) {\n'
+        '    switch (which) {\n'
+        '    case 0u: return atomic_load_explicit(&fx_z63_nvm_armed, memory_order_acquire);\n'
+        '    case 1u: return atomic_load_explicit(&fx_z63_nvm_store.active, memory_order_acquire);\n'
+        '    case 2u: return atomic_load_explicit(&fx_z63_nvm_store.card_healthy, memory_order_acquire);\n'
+        '    case 3u: return atomic_load_explicit(&fx_z63_nvm_store.dirty_count, memory_order_acquire);\n'
+        '    case 4u: return atomic_load_explicit(&fx_z63_nvm_store.write_errors, memory_order_acquire);\n'
+        '    case 5u: return atomic_load_explicit(&fx_z63_nvm_store.flush_count, memory_order_acquire);\n'
+        '    case 6u: return atomic_load_explicit(&fx_z63_nvm_write_hits, memory_order_acquire);\n'
+        '    case 7u: return atomic_load_explicit(&fx_z63_nvm_erase_hits, memory_order_acquire);\n'
+        '    default: return 0u;\n'
+        '    }\n'
+        '}\n',
+        encoding='ascii')
     (out/'z63_nvm_profile.h').write_text(
         f'#define FX_Z63_NVM_LO UINT64_C({spec["mask_lo"]:#x})\n'
         f'#define FX_Z63_NVM_HI UINT64_C({spec["mask_hi"]:#x})\n', encoding='ascii')
@@ -739,7 +857,6 @@ def nor_routes(original, out):
         '.section .text.card_port_routes,"ax",%progbits',
     ))
     return code, routes, access, resource, cpu
-
 
 
 def record_routes(original):
@@ -1027,7 +1144,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     pc_code, pc_route_words = raw_precapture_routes(original)
     debug_profile(out)
     ptp_code, ptp_route_words, ptp_flags, ptp_report = ptp_routes(original, out)
-    nvm_code, nvm_route_words, nvm_flags = nvm_routes(original, out)
+    nvm_code, nvm_route_words, nvm_flags = nvm_routes(original, out, profile)
     nor_code, nor_route_words, nor_access, nor_resource, nor_cpu = nor_routes(original, out)
     routes.extend(ptp_route_words)
     flags.extend(ptp_flags)
@@ -1231,7 +1348,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'core/extension_gate/z63_feature_catalog.c',
         'adapters/fenestra/z63_fenestra_adapter.c',
         'src/platform/z63_c201/fenestra_gate.c',
-        'src/nvm_guard.c', 'src/platform/z63_c201/data_service.c', 'src/platform/z63_c201/z63_boot_read.c',
+        'src/nvm_guard.c', 'src/nvm_virtual.c',
+        'src/platform/z63_c201/data_service.c', 'src/platform/z63_c201/z63_boot_read.c',
+        out / 'z63_nvm_virtual_port.c',
         *worker_sources)
     port_objects = compile_pie_sources(
         out, 'port', sources,
@@ -1353,7 +1472,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                   nor_overlay_routes=True, nor_overlay_default_on=False,
                   nor_routes=[row[3] for row in nor_route_words],
                   nor_solid_end=0x45980000, nor_snor_user_end=0x48000000,
-                  nvm_virtual_persistence=False, module_activation=False, runtime_verified=False)
+                  nvm_virtual_persistence=True, module_activation=False, runtime_verified=False)
     result["debug_preimages"] = debug_report
     (out/'build.json').write_text(json.dumps(result, indent=2)+'\n', encoding='ascii')
     return result

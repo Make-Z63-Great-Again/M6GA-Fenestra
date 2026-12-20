@@ -43,6 +43,8 @@ extern FxResult fx_card_port_close_start_window(void);
 extern uint64_t fx_z63_bootstrap_dispatch(void *, uint32_t);
 extern uintptr_t fx_card_port_state_get(void);
 extern uintptr_t fx_card_port_state_publish(uintptr_t);
+extern void fx_z63_nvm_on_app_ready(void) __attribute__((weak));
+extern void fx_z63_nvm_shutdown(void) __attribute__((weak));
 
 FxZ63PortState *fx_z63_port_state(void) { return (FxZ63PortState *)fx_card_port_state_get(); }
 
@@ -114,6 +116,7 @@ FxResult fx_z63_card_port_attach(void) {
 uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
     if (event == FX_BOOT_SHUTDOWN) {
+        if (fx_z63_nvm_shutdown) fx_z63_nvm_shutdown();
         fx_z63_debug_shutdown(fx_z63_port_state());
         #if FX_Z63_PRO_RES_WRITER
         fx_z63_prores_writer_restore(fx_z63_port_state());
@@ -127,6 +130,8 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
         fx_z63_bootdiag_write("app_ready");
         FxZ63PortState *state = ensure_state();
         if (state) {
+            atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
+            if (fx_z63_nvm_on_app_ready) fx_z63_nvm_on_app_ready();
             const uint64_t app_began = fx_card_boot_clock_ms(0);
             fx_z63_timing_begin();
 #if defined(__aarch64__)

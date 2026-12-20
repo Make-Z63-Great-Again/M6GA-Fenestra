@@ -12,6 +12,7 @@ extern FxResult fx_card_port_confirm_workers(void);
 extern int fx_card_port_can_start_workers(void);
 extern int fx_card_port_workers_confirmed(void);
 extern int fx_card_port_workers_can_run(void);
+extern void fx_z63_nvm_on_latch(void) __attribute__((weak));
 
 int fx_z63_port_can_start_workers(void) {
     return fx_card_port_can_start_workers() && fx_card_port_card_mounted();
@@ -97,7 +98,10 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
     }
     if (fx_z63_port_can_start_workers()) {
         /* Admit the first worker before run() checks module admission. */
-        atomic_store_explicit(&state->nvm_guard_latched, 1u, memory_order_release);
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(&state->nvm_guard_latched, &expected, 1u,
+                memory_order_acq_rel, memory_order_acquire) && fx_z63_nvm_on_latch)
+            fx_z63_nvm_on_latch();
     }
     uint32_t started=0u;
     r=start_workers(state,inventory,&started);

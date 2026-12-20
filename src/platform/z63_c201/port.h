@@ -77,6 +77,7 @@ typedef struct FxZ63PortState {
     _Atomic uintptr_t menu;
     _Atomic uint32_t catalog_lock,worker_count,cleanup_claimed;
     _Atomic uint32_t nvm_guard_latched;
+    _Atomic uint32_t app_ready;
     _Atomic uint32_t raw_quality_lock;
     FxZ63ModuleWorker **workers;
     _Atomic uint32_t video_lock;

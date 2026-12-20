@@ -34,6 +34,8 @@ extern uint32_t fx_z63_directory_close(int32_t) __attribute__((weak));
 extern int fx_z63_card_write_power_ok(void) __attribute__((weak));
 extern int fx_z63_ui_tap_preimage_ok(void) __attribute__((weak));
 extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t action) __attribute__((weak));
+extern uint32_t fx_z63_nvm_metric(uint32_t) __attribute__((weak));
+extern uint32_t fx_z63_nvm_status(int) __attribute__((weak));
 
 #define DEBUG_DIAG_PATH FX_Z63_CONFIG_DIR "\\DIAG.TXT"
 #define DEBUG_FLAG_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".FLG"
@@ -595,6 +597,20 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " r3d_last_result=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->r3d_last_result, memory_order_acquire));
+    if (fx_z63_nvm_metric) {
+        static const char *const names[8] = {
+            " nvm_guard=", " nvm_virtual=", " nvm_healthy=", " nvm_dirty=",
+            " nvm_errors=", " nvm_flush=", " nvm_writes=", " nvm_erases=",
+        };
+        for (uint32_t i = 0u; i < 8u && pos + 1u < cap; ++i) {
+            pos = diag_append_str(buf, cap, pos, names[i]);
+            pos = diag_append_u32(buf, cap, pos, fx_z63_nvm_metric(i));
+        }
+        if (fx_z63_nvm_status) {
+            pos = diag_append_str(buf, cap, pos, " nvm_status=");
+            pos = diag_append_u32(buf, cap, pos, fx_z63_nvm_status(0));
+        }
+    }
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
                            fx_z63_fenestra_gate_save_diag ?

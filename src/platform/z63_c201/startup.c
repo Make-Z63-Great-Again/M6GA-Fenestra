@@ -11,6 +11,7 @@
 
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
+extern void fx_z63_nvm_poll(uint64_t, int) __attribute__((weak));
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
@@ -23,6 +24,8 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (fx_z63_prores_service) fx_z63_prores_service(state);
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     fx_z63_movie_trace_tick(state);
+    if (state && atomic_load_explicit(&state->app_ready, memory_order_acquire) && fx_z63_nvm_poll)
+        fx_z63_nvm_poll(0u, 0);
 }
 
 extern int fx_card_port_boot_aborted(void);

@@ -83,17 +83,18 @@ def find_compiler() -> str | None:
 def make_synthetic_image(target: str) -> bytearray:
     spec = nvm_mod.SPECS[target]
     max_end = max(
-        spec['write_schema_site'] + 16,
-        spec['read_schema_site'] + 16,
-        spec['write_block_site'] + 16,
-        spec['read_block_site'] + 16,
-        spec['erase_block_site'] + 16,
-        spec['block_table'] + spec['block_table_count'] * 0x20,
+        *(spec[f'{prefix}_site'] + 16 for prefix in ('write_schema', 'read_schema', 'write_block', 'read_block', 'erase_block')
+          if f'{prefix}_site' in spec),
+        spec['block_table'] + spec['block_table_count'] * 0x20 if spec.get('block_table') else BASE,
     ) - BASE
     buf = bytearray(max_end)
     for prefix in ('write_schema', 'read_schema', 'write_block', 'read_block', 'erase_block'):
+        if f'{prefix}_site' not in spec:
+            continue
         off = spec[f'{prefix}_site'] - BASE
         buf[off:off + 16] = bytes.fromhex(spec[f'{prefix}_sig'])
+    if not spec.get('block_table'):
+        return buf
     tbl_off = spec['block_table'] - BASE
     for idx, bid in enumerate(spec['block_ids']):
         struct.pack_into('<QQQQ', buf, tbl_off + (idx + 1) * 0x20, bid, 0xa03f00000 + idx * 0x100, 0x100, 0)
@@ -133,7 +134,7 @@ class NvmGuardTests(unittest.TestCase):
             nvm_mod.inspect_nvm_guard('unknown-target', b'')
 
     def test_inspector_preimage_and_table_mismatch_rejected(self) -> None:
-        for target in ('zr-c110', 'z9-c532'):
+        for target in ('z63-c201', 'zr-c110', 'z9-c532'):
             spec = nvm_mod.SPECS[target]
             img = make_synthetic_image(target)
             res = nvm_mod.inspect_nvm_guard(target, bytes(img))
@@ -142,6 +143,8 @@ class NvmGuardTests(unittest.TestCase):
                 nvm_mod.block_id_masks(spec['block_ids']),
             )
             for prefix in ('write_schema', 'read_schema', 'write_block', 'read_block', 'erase_block'):
+                if f'{prefix}_site' not in spec:
+                    continue
                 bad = bytearray(img)
                 bad[spec[f'{prefix}_site'] - BASE + 4] ^= 0x01
                 with self.assertRaises(ValueError):
@@ -157,6 +160,28 @@ class NvmGuardTests(unittest.TestCase):
             struct.pack_into('<QQQQ', missing, tbl_off + 0x20, 0, 0, 0, 0)
             with self.assertRaises(ValueError):
                 nvm_mod.inspect_nvm_guard(target, bytes(missing))
+
+    def test_c201_original_table_and_post_ready_lifecycle(self) -> None:
+        firmware = os.environ.get('Z63_STOCK_EG_201') or os.environ.get('FENESTRA_Z63_ORIGINAL')
+        if firmware:
+            from z63_loader_profile import TARGET, load
+            _, original = load(firmware)
+            spec = nvm_mod.inspect_nvm_guard(TARGET, original)
+            self.assertEqual(len(spec['replay_blocks']), 11)
+            self.assertEqual((spec['mask_lo'], spec['mask_hi']), (0x3e080, 0x1509000))
+            self.assertEqual([row[0] for row in spec['replay_blocks']],
+                             [0x07, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x4c, 0x4f, 0x54, 0x56, 0x58])
+            builder = (ROOT / 'host' / 'build_z63_card_port.py').read_text(encoding='utf-8')
+            latch = builder.split("'void fx_z63_nvm_on_latch(void) {\\n'", 1)[1].split("'}\\n'", 1)[0]
+            ready = builder.split("'void fx_z63_nvm_on_app_ready(void) {\\n'", 1)[1].split("'}\\n'", 1)[0]
+            self.assertNotIn('fx_nvm_virtual_activate', latch)
+            self.assertIn('fx_nvm_virtual_activate', ready)
+            port = (ROOT / 'src' / 'platform' / 'z63_c201' / 'port.c').read_text(encoding='utf-8')
+            self.assertIn('fx_z63_nvm_on_app_ready', port)
+            self.assertLess(port.index('atomic_store_explicit(&state->app_ready'),
+                            port.index('if (fx_z63_nvm_on_app_ready) fx_z63_nvm_on_app_ready'))
+            startup = (ROOT / 'src' / 'platform' / 'z63_c201' / 'startup.c').read_text(encoding='utf-8')
+            self.assertIn('state->app_ready', startup)
 
     def test_boot_only_and_usb_decoupling_contracts(self) -> None:
         for sub in ('include', 'src'):
