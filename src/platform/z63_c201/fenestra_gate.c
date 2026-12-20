@@ -390,11 +390,16 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
 static int host_state_load(void *ctx, int *out_master_on,
                            uint32_t *out_enabled_mask)
 {
-    (void)ctx;
+    FxZ63PortState *port = (FxZ63PortState *)ctx;
     if (!out_master_on || !out_enabled_mask)
         return Z63_GATE_ERR_INVALID;
-    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
+    if (port)
+        atomic_store_explicit(&port->fenestra_config_loaded, 0u, memory_order_release);
+    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) {
+        if (port)
+            atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
         return Z63_GATE_ERR_STATE;
+    }
     /* V4 module switches are keyed by manifest id. Read this catalog before
      * falling back to the legacy bitmask file. */
     int32_t mfd = fx_card_boot_open(0, MODULES_CFG_PATH, FX_TEXT_READ);
@@ -424,6 +429,8 @@ static int host_state_load(void *ctx, int *out_master_on,
             }
             line = end ? end + 1 : 0;
         }
+        if (port)
+            atomic_store_explicit(&port->fenestra_config_loaded, 1u, memory_order_release);
         *out_master_on = master; *out_enabled_mask = mask; return 1;
     }
     int32_t fd = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
@@ -444,11 +451,19 @@ static int host_state_load(void *ctx, int *out_master_on,
     if (total == sizeof(GateCfgRecord)) {
         GateCfgRecord rec;
         memcpy(&rec, raw, sizeof(rec));
-        if (memcmp(rec.magic, GATE_CFG_MAGIC, sizeof(rec.magic)) != 0)
+        if (memcmp(rec.magic, GATE_CFG_MAGIC, sizeof(rec.magic)) != 0) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
         uint32_t expected_crc = gate_crc32(&rec, offsetof(GateCfgRecord, crc32));
-        if (rec.crc32 != expected_crc)
+        if (rec.crc32 != expected_crc) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
+        if (port)
+            atomic_store_explicit(&port->fenestra_config_loaded, 1u, memory_order_release);
         *out_master_on = rec.master_on != 0u ? 1 : 0;
         *out_enabled_mask = rec.enabled_mask;
         return 1;
@@ -456,16 +471,26 @@ static int host_state_load(void *ctx, int *out_master_on,
     if (total == sizeof(GateCfgRecordV1)) {
         GateCfgRecordV1 rec;
         memcpy(&rec, raw, sizeof(rec));
-        if (memcmp(rec.magic, GATE_CFG_MAGIC_V1, sizeof(rec.magic)) != 0)
+        if (memcmp(rec.magic, GATE_CFG_MAGIC_V1, sizeof(rec.magic)) != 0) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
         uint32_t expected_crc = gate_crc32(&rec, offsetof(GateCfgRecordV1, crc32));
-        if (rec.crc32 != expected_crc)
+        if (rec.crc32 != expected_crc) {
+            if (port)
+                atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
             return Z63_GATE_ERR_STATE;
+        }
+        if (port)
+            atomic_store_explicit(&port->fenestra_config_loaded, 1u, memory_order_release);
         *out_master_on = rec.master_on != 0u ? 1 : 0;
         /* FXGT1 predates the independently opt-in LUT, Open Gate and card-write bits. */
         *out_enabled_mask = UINT32_C(0x01ffffff);
         return 1;
     }
+    if (port)
+        atomic_store_explicit(&port->fenestra_config_loaded, 2u, memory_order_release);
     return Z63_GATE_ERR_STATE;
 }
 
@@ -629,6 +654,18 @@ int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *port, uint32_t id
     if (!port)
         return 0;
     return z63_fenestra_adapter_feature_enabled(&port->fenestra_adapter, id_code);
+}
+
+int fx_z63_fenestra_gate_module_eligible(const FxZ63PortState *port, uint32_t id_code)
+{
+    if (!port)
+        return 0;
+    uint32_t state = atomic_load_explicit(&port->fenestra_config_loaded, memory_order_acquire);
+    if (state == 2u)
+        return 0;
+    if (state == 0u)
+        return 1;
+    return fx_z63_fenestra_gate_feature_enabled(port, id_code);
 }
 
 int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)

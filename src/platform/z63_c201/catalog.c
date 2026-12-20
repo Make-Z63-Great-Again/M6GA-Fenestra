@@ -2,9 +2,12 @@
 #include "catalog.h"
 #include "sdk.h"
 #include "../../card_boot_native.h"
+#include "fenestra_memory.h"
 #include "fenestra_port_card_shim.h"
 #include "fenestra_services.h"
 #include "port.h"
+#include "fenestra_gate.h"
+#include "z63_feature_catalog.h"
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -18,6 +21,27 @@ typedef struct {
     int phase;
     uint32_t entries_seen;
 } Catalog;
+
+/* Once a saved gate configuration exists it is the boot allowlist; keep the
+ * historical first-boot behavior when no config has been saved yet. Unknown
+ * package names and corrupt configs fail closed. */
+static int module_boot_enabled(const char *name) {
+    if (!name) return 0;
+    size_t count = 0u;
+    const z63_extension_desc_t *catalog = z63_feature_catalog(&count);
+    for (size_t i = 0u; i < count; ++i) {
+        const char *id = catalog[i].id;
+        uint32_t n = 0u;
+        while (id[n]) ++n;
+        if (memcmp(name, id, n) == 0 && name[n] == '.' &&
+            name[n + 1u] == 'w' && name[n + 2u] == 'l' && name[n + 3u] == 'm' &&
+            name[n + 4u] == 0)
+        {
+            return fx_z63_fenestra_gate_module_eligible(fx_z63_port_state(), catalog[i].id_code);
+        }
+    }
+    return 0;
+}
 
 static void mark(uint32_t value) {
     FxZ63PortState *state = fx_z63_port_state();
@@ -108,6 +132,7 @@ static FxResult read_package(void *context, const char *name, uint8_t *out, uint
     if (catalog->uncertain) return FX_CLOSE;
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_service_name(name, 32u, 1)) return FX_ARGUMENT;
+    if (!module_boot_enabled(name)) return FX_EMPTY;
     mark(0x220u);
     char path[64] = FX_Z63_PLUGIN_PREFIX;
     for (uint32_t i = 0; name[i]; ++i) path[FX_Z63_NAME_OFFSET + i] = name[i];

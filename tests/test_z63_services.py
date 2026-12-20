@@ -76,6 +76,7 @@ class Z63ServiceTests(unittest.TestCase):
             package.write_bytes(_make_wlm(PORTABLE_IDENTITY, code, required=0x310000))
             binary = folder / "fixture.exe"
             sources = [
+                "core/extension_gate/z63_feature_catalog.c",
                 "src/platform/z63_c201/catalog.c",
                 "src/platform/z63_c201/sdk.c",
                 "src/platform/z63_c201/gyro_sidecar.c",
@@ -104,7 +105,8 @@ class Z63ServiceTests(unittest.TestCase):
             ]
             built = subprocess.run([
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow",
-                "-I", "include", "-I", str(folder), "-I", "src/platform/z63_c201",
+                "-I", "include", "-I", "core/extension_gate", "-I", str(folder),
+                "-I", "src/platform/z63_c201",
                 *sources, "-o", str(binary),
             ], cwd=ROOT, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
