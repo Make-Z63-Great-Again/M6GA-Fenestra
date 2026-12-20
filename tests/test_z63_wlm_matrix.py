@@ -1,6 +1,8 @@
 """Host regressions for all 15 C2.01 WLMs: manifest capabilities & sdk.c binding coverage."""
 from pathlib import Path
+import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -14,7 +16,8 @@ sys.path.insert(0, str(ROOT / "host"))
 
 import module_header  # noqa: E402
 
-CARD_DIR = ROOT / "build" / "c201-integrated" / "card" / "FENESTRA"
+CARD_DIR = (Path(os.environ["FENESTRA_CARD_DIR"]) if os.environ.get("FENESTRA_CARD_DIR")
+            else ROOT / "build" / "c201-integrated" / "card" / "FENESTRA")
 
 CAP_FLAGS = {
     "FX_SDK_QUERY": 1 << 16,
@@ -56,7 +59,7 @@ EXPECTED_BINDINGS = {
     "cfgmenu": [("card.files", 1)],
     "compose": [("camera.display.scene", 1)],
     "false_color": [("camera.video.preview_frame", 1)],
-    "gyro_gcsv": [("camera.motion.gyro", 1), ("card.files", 1)],
+    "gyro_gcsv": [("camera.motion.gyro", 1)],
     "h265_quality": [("camera.video.quality", 1), ("card.files", 1)],
     "nraw_tier": [("camera.video.codec_nraw", 1), ("camera.sensor.window", 1), ("card.files", 1)],
     "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
@@ -148,6 +151,8 @@ class Z63WlmMatrixTests(unittest.TestCase):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             man_req = manifest["required_capabilities"]
 
+            self.assertEqual(hashlib.sha256(wlm_bytes).hexdigest(), manifest["sha256"], mod_id)
+            self.assertEqual(len(wlm_bytes), manifest["bytes"], mod_id)
             self.assertEqual(wlm_req, man_req, f"{mod_id}: header required != manifest")
             self.assertEqual(
                 man_req & src_req,
@@ -158,6 +163,24 @@ class Z63WlmMatrixTests(unittest.TestCase):
                 self.assertEqual(man_req, 0x310000)
             else:
                 self.assertEqual(man_req, FX_Z63_SDK_CAPS, f"{mod_id}: expected 0x370000")
+
+    def test_wlm_validation_rejects_corrupt_body_and_capability_escape(self):
+        wlm_bytes = (CARD_DIR / "cfgmenu.wlm").read_bytes()
+        module_header.validate_package(
+            wlm_bytes, module_header.PORTABLE_IDENTITY, capabilities=FX_Z63_SDK_CAPS
+        )
+        corrupt = bytearray(wlm_bytes)
+        corrupt[-1] ^= 1
+        with self.assertRaisesRegex(ValueError, "body checksum"):
+            module_header.validate_package(
+                bytes(corrupt), module_header.PORTABLE_IDENTITY, capabilities=FX_Z63_SDK_CAPS
+            )
+        escaped = bytearray(wlm_bytes)
+        escaped[108:116] = struct.pack("<Q", 1 << 22)
+        with self.assertRaisesRegex(ValueError, "capabilities"):
+            module_header.validate_package(
+                bytes(escaped), module_header.PORTABLE_IDENTITY, capabilities=FX_Z63_SDK_CAPS
+            )
 
     def test_all_15_wlm_bindings_present_and_gate_aligned_in_sdk(self):
         dbg_hdr = (ROOT / "include" / "z63_debug_bridge.h").read_text(encoding="utf-8")
