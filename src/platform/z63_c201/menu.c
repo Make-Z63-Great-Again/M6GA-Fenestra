@@ -24,6 +24,7 @@
 #include "zh_font_loader.h"
 #include "af_overlay.h"
 #include "af_overlay_menu.h"
+#include "dehaze.h"
 #include "save_diag.h"
 #include "../../card_boot_native.h"
 
@@ -107,7 +108,8 @@ enum {
     CAT_FOCUS_TITLE_TEXT,
     CAT_SYSTEM_TITLE_TEXT,
     CAT_ROW_TEXT_BASE,
-    CAT_ROW_TEXT_END = CAT_ROW_TEXT_BASE + Z63_GATE_MAX_FEATURES,
+    CAT_ROW_TEXT_SLOTS = 32u,
+    CAT_ROW_TEXT_END = CAT_ROW_TEXT_BASE + CAT_ROW_TEXT_SLOTS,
     VIDEO_HELP = CAT_ROW_TEXT_END,
     VIDEO_HELP_END = VIDEO_HELP + 5u,
     THERMAL_SWITCH_TEXT = 3480u,
@@ -122,6 +124,7 @@ enum {
     LUT_MODE_OPT_TEXT = LUT_KIND_OPT_TEXT + FX_Z63_LUT3D_KIND_COUNT,
     LUT_PHOTO_LOG_TEXT = LUT_MODE_OPT_TEXT + FX_Z63_VA_MODE_COUNT,
     LUT_TEXT_END = LUT_PHOTO_LOG_TEXT + 2u,
+    CAT_ROW_TEXT_EXTRA = LUT_TEXT_END,
     ONE_CLICK_TEXT = 3478u,
     THANKS_TEXT = 3479u,
     TEXT_BANK_END = 3670u,
@@ -139,8 +142,8 @@ _Static_assert(EXT_TEXT_END == FX_Z63_AF_OVERLAY_TEXT_BASE,
                "AF overlay text IDs follow the extension rows");
 _Static_assert(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT == CAT_PHOTO_TEXT,
                "category text IDs follow AF overlay text IDs");
-#define FEATURE_HELP_TEXT_BASE LUT_TEXT_END
-#define FEATURE_HELP_TEXT_COUNT (Z63_FEATURE_SAFE_FORMAT + 1u)
+#define FEATURE_HELP_TEXT_BASE (CAT_ROW_TEXT_EXTRA + 1u)
+#define FEATURE_HELP_TEXT_COUNT (Z63_FEATURE_DEHAZE + 1u)
 #define FEATURE_HELP_TEXT_END (FEATURE_HELP_TEXT_BASE + FEATURE_HELP_TEXT_COUNT)
 #define MAIN_HELP_TEXT_BASE FEATURE_HELP_TEXT_END
 #define MAIN_HELP_TEXT_END (MAIN_HELP_TEXT_BASE + 10u)
@@ -807,6 +810,21 @@ FEATURE_TOGGLE(toggle_thermal_stop, Z63_FEATURE_THERMAL_STOP)
 FEATURE_TOGGLE(toggle_photo_enhance, Z63_FEATURE_PHOTO_ENHANCE)
 FEATURE_TOGGLE(toggle_safe_format, Z63_FEATURE_SAFE_FORMAT)
 
+static uint32_t toggle_dehaze(void *context)
+{
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (!state || !state->owner) return 0u;
+    if (!fx_z63_fenestra_gate_feature_enabled(state->owner, Z63_FEATURE_DEHAZE))
+        return fx_z63_fenestra_gate_set_feature(state->owner, Z63_FEATURE_DEHAZE, 1) ==
+                   Z63_GATE_OK ? 1u : 0u;
+    uint32_t strength = fx_z63_dehaze_strength();
+    if (strength < FX_Z63_DEHAZE_STRENGTH_HIGH)
+        return fx_z63_dehaze_select(state->owner, strength + 1u) == FX_OK ? 1u : 0u;
+    return fx_z63_fenestra_gate_set_feature(state->owner, Z63_FEATURE_DEHAZE, 0) ==
+               Z63_GATE_OK ? 1u : 0u;
+}
+
 static uintptr_t feature_toggle_action(uint32_t id_code) {
     switch (id_code) {
     case Z63_FEATURE_BATTERY_GUARD: return (uintptr_t)toggle_battery_guard;
@@ -840,6 +858,7 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     case Z63_FEATURE_THERMAL_STOP: return (uintptr_t)toggle_thermal_stop;
     case Z63_FEATURE_PHOTO_ENHANCE: return (uintptr_t)toggle_photo_enhance;
     case Z63_FEATURE_SAFE_FORMAT: return (uintptr_t)toggle_safe_format;
+    case Z63_FEATURE_DEHAZE: return (uintptr_t)toggle_dehaze;
     default: return 0u;
     }
 }
@@ -891,7 +910,7 @@ static uint32_t append_hex32(uint16_t *dst, uint32_t cap, uint32_t pos, uint32_t
     return pos;
 }
 
-static uint32_t popcount32(uint32_t mask) {
+static uint32_t popcount64(uint64_t mask) {
     uint32_t n = 0u;
     while (mask) {
         n += mask & 1u;
@@ -920,16 +939,16 @@ static int feature_has_category_row(uint32_t id_code)
     }
 }
 
-static uint32_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
+static uint64_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
 {
-    uint32_t mask = 0u;
+    uint64_t mask = 0u;
     if (!adapter) return 0u;
     for (uint32_t i = 0u; i < adapter->gate.count && i < Z63_GATE_MAX_FEATURES; ++i) {
         const z63_extension_entry_t *entry = &adapter->gate.entries[i];
         if (entry->registered &&
             (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u &&
             feature_has_category_row(entry->desc.id_code))
-            mask |= UINT32_C(1) << i;
+            mask |= UINT64_C(1) << i;
     }
     return mask;
 }
@@ -1091,7 +1110,8 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
             continue;
         uintptr_t action = feature_toggle_action(entry->desc.id_code);
         if (!action) continue;
-        entries[count].text = CAT_ROW_TEXT_BASE + i;
+        entries[count].text = i < CAT_ROW_TEXT_SLOTS ? CAT_ROW_TEXT_BASE + i
+                                                     : CAT_ROW_TEXT_EXTRA;
         entries[count].row = 0x7fa0u + i;
         entries[count].submenu = 0u;
         entries[count].value = 0u;
@@ -2174,6 +2194,7 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_THERMAL_STOP]    = {u"热保护停止", u"熱保護停止"},
         [Z63_FEATURE_PHOTO_ENHANCE]   = {u"照片增强", u"相片增強"},
         [Z63_FEATURE_SAFE_FORMAT]     = {u"格卡保护", u"格卡保護"},
+        [Z63_FEATURE_DEHAZE]          = {u"去雾", u"去霧"},
     };
     if (id_code >= 1u && id_code < FEATURE_HELP_TEXT_COUNT && labels[id_code][li][0])
         return labels[id_code][li];
@@ -2228,6 +2249,8 @@ u"C15-C120預拍可選RAW和RAW+JPEG"},
                                          u"卡上LUT供短片顯示或錄製套色"},
         [Z63_FEATURE_SAFE_FORMAT]     = {u"格式化A卡时保留FENESTRA目录",
                                          u"格式化A卡時保留FENESTRA目錄"},
+        [Z63_FEATURE_DEHAZE]          = {u"去雾：减少远景雾气，保留层次。",
+                                         u"去霧：減少遠景霧氣，保留層次。"},
     };
     if (id_code < FEATURE_HELP_TEXT_COUNT && help[id_code][li][0])
         return help[id_code][li];
@@ -2673,6 +2696,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         return;
     }
     if (state && ((id >= (int32_t)FENESTRA_TEXT && id < (int32_t)VIDEO_HELP_END) ||
+                  id == (int32_t)CAT_ROW_TEXT_EXTRA ||
                   id == (int32_t)THERMAL_SWITCH_TEXT ||
                   (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END))) {
         uint32_t li = language == 9 ? 1u : 0u;
@@ -2719,8 +2743,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             uint32_t hid = (uint32_t)id - (uint32_t)FEATURE_HELP_TEXT_BASE;
             *text = hid < FEATURE_HELP_TEXT_COUNT ? ext_feature_help(hid, li)
                 : hid - FEATURE_HELP_TEXT_COUNT < 10u ? main_help[hid - FEATURE_HELP_TEXT_COUNT][li] : u"";
-        } else if (id >= (int32_t)CAT_ROW_TEXT_BASE && id < (int32_t)CAT_ROW_TEXT_END) {
-            uint32_t slot_idx = (uint32_t)id - CAT_ROW_TEXT_BASE;
+        } else if ((id >= (int32_t)CAT_ROW_TEXT_BASE &&
+                    id < (int32_t)CAT_ROW_TEXT_END) ||
+                   id == (int32_t)CAT_ROW_TEXT_EXTRA) {
+            uint32_t slot_idx = id == (int32_t)CAT_ROW_TEXT_EXTRA
+                                    ? CAT_ROW_TEXT_SLOTS
+                                    : (uint32_t)id - CAT_ROW_TEXT_BASE;
             const z63_fenestra_adapter_t *ad = &state->owner->fenestra_adapter;
             if (slot_idx < ad->gate.count && ad->gate.entries[slot_idx].registered) {
                 uint16_t *buf = state->category_buf[slot_idx];
@@ -2729,8 +2757,20 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                                               ad->gate.entries[slot_idx].desc.id_code, li));
                 int on = z63_fenestra_adapter_feature_enabled(
                     ad, ad->gate.entries[slot_idx].desc.id_code);
-                (void)append_u16(buf, CATEGORY_BUF_CHARS, pos,
-                                 feature_onoff[li][on ? 1u : 0u]);
+                if (ad->gate.entries[slot_idx].desc.id_code == Z63_FEATURE_DEHAZE) {
+                    static const uint16_t level[2][4][8] = {
+                        {{u": 关闭"}, {u": 低"}, {u": 中"}, {u": 高"}},
+                        {{u": 關閉"}, {u": 低"}, {u": 中"}, {u": 高"}},
+                    };
+                    uint32_t strength = on ? fx_z63_dehaze_strength()
+                                           : FX_Z63_DEHAZE_STRENGTH_OFF;
+                    if (strength >= FX_Z63_DEHAZE_STRENGTH_COUNT)
+                        strength = FX_Z63_DEHAZE_STRENGTH_OFF;
+                    (void)append_u16(buf, CATEGORY_BUF_CHARS, pos, level[li][strength]);
+                } else {
+                    (void)append_u16(buf, CATEGORY_BUF_CHARS, pos,
+                                     feature_onoff[li][on ? 1u : 0u]);
+                }
                 *text = buf;
             } else {
                 *text = u"";
@@ -2872,9 +2912,9 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                     uint32_t bad = ad->gate.failed_rollback_mask != 0u ? 1u : 0u;
                     *text = status_off[li][bad];
                 } else {
-                    uint32_t visible = visible_feature_mask(ad);
-                    uint32_t armed = popcount32(ad->gate.armed_mask & visible);
-                    uint32_t total = popcount32(visible);
+                    uint64_t visible = visible_feature_mask(ad);
+                    uint32_t armed = popcount64(ad->gate.armed_mask & visible);
+                    uint32_t total = popcount64(visible);
                     uint32_t warn = ((ad->gate.failed_arm_mask | ad->gate.failed_row_mask) &
                                      visible) != 0u;
                     uint32_t pos = 0u;

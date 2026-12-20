@@ -282,7 +282,7 @@ static int stub_menu_show(void *ctx, void *handle, int visible) {{
 static int stub_menu_unreg(void *ctx, void *handle) {{
     (void)ctx; (void)handle; return Z63_GATE_OK;
 }}
-static int stub_state_save(void *ctx, int master_on, uint32_t enabled_mask) {{
+static int stub_state_save(void *ctx, int master_on, uint64_t enabled_mask) {{
     (void)ctx; (void)master_on; (void)enabled_mask; return Z63_GATE_OK;
 }}
 

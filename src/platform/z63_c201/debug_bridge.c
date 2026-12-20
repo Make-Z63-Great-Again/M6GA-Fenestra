@@ -28,6 +28,9 @@ extern uint64_t fx_z63_menu_navigate(uint32_t page);
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void) __attribute__((weak));
 extern const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void) __attribute__((weak));
 extern const FxZ63SaveDiag *fx_z63_fn3_save_diag(void) __attribute__((weak));
+extern void fx_z63_dehaze_diag(int *preimage, int *provider, int *error,
+                               uint32_t *strength, const char **route)
+    __attribute__((weak));
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
 extern uint32_t fx_z63_pixel_card_rename(const char *, const char *) __attribute__((weak));
 extern uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *) __attribute__((weak));
@@ -448,8 +451,8 @@ static uint32_t probe_gate_get(void *context, uint32_t feature_id,
     out->feature_id = feature_id;
     out->master_on = atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u;
     if (feature_id == FX_Z63_DEBUG_GATE_MASTER) {
-        out->armed = state->fenestra_adapter.gate.armed_mask;
-        out->visible = state->fenestra_adapter.gate.failed_arm_mask;
+        out->armed = (uint32_t)state->fenestra_adapter.gate.armed_mask;
+        out->visible = (uint32_t)state->fenestra_adapter.gate.failed_arm_mask;
         out->persisted = state->fenestra_adapter.gate.count;
         return FX_Z63_DEBUG_OK;
     }
@@ -499,8 +502,8 @@ static uint32_t probe_gate_set(void *context, uint32_t feature_id, uint32_t enab
             entry->last_arm_result = rc;
             if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
             entry->armed = 1u;
-            gate->armed_mask |= (UINT32_C(1) << i);
-            gate->failed_arm_mask &= ~(UINT32_C(1) << i);
+            gate->armed_mask |= (UINT64_C(1) << i);
+            gate->failed_arm_mask &= ~(UINT64_C(1) << i);
             if (entry->row_bound && gate->port.menu_show) {
                 (void)gate->port.menu_show(gate->port.ctx, entry->row_handle, 1);
                 entry->row_visible = 1u;
@@ -512,7 +515,7 @@ static uint32_t probe_gate_set(void *context, uint32_t feature_id, uint32_t enab
             entry->last_rollback_result = rc;
             if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
             entry->armed = 0u;
-            gate->armed_mask &= ~(UINT32_C(1) << i);
+            gate->armed_mask &= ~(UINT64_C(1) << i);
             if (entry->row_bound && gate->port.menu_show) {
                 (void)gate->port.menu_show(gate->port.ctx, entry->row_handle, 0);
                 entry->row_visible = 0u;
@@ -636,7 +639,7 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, " armed_mask=");
-    pos = diag_append_u32(buf, cap, pos, state->fenestra_armed_mask);
+    pos = diag_append_u32(buf, cap, pos, (uint32_t)state->fenestra_armed_mask);
     pos = diag_append_str(buf, cap, pos, " preimage=");
     pos = diag_append_u32(buf, cap, pos, state->debug.preimage_ok);
     pos = diag_append_str(buf, cap, pos, " ptp_ready=");
@@ -897,6 +900,36 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&photo->wide_roi_h, memory_order_relaxed));
     pos = diag_append_str(buf, cap, pos, "\n");
+    {
+        int dehaze_preimage = 0, dehaze_provider = 0, dehaze_error = 0;
+        uint32_t dehaze_strength = 0u;
+        const char *dehaze_route = "unknown";
+        if (fx_z63_dehaze_diag)
+            fx_z63_dehaze_diag(&dehaze_preimage, &dehaze_provider, &dehaze_error,
+                               &dehaze_strength, &dehaze_route);
+        pos = diag_append_str(buf, cap, pos, "dehaze=");
+        pos = diag_append_str(buf, cap, pos,
+                              fx_z63_fenestra_gate_feature_enabled(
+                                  state, Z63_FEATURE_DEHAZE)
+                                  ? "enabled" : "disabled");
+        pos = diag_append_str(buf, cap, pos, " dehaze_preimage=");
+        pos = diag_append_str(buf, cap, pos,
+                              dehaze_preimage > 0 ? "pass" :
+                              dehaze_preimage < 0 ? "fail" : "unknown");
+        pos = diag_append_str(buf, cap, pos, " dehaze_provider=");
+        pos = diag_append_str(buf, cap, pos, dehaze_provider ? "ready" : "none");
+        pos = diag_append_str(buf, cap, pos, " dehaze_error=");
+        pos = diag_append_str(buf, cap, pos,
+                              dehaze_error == 0 ? "0" :
+                              dehaze_error == (int)FX_CAPABILITY ? "capability" :
+                              dehaze_error == (int)FX_INTEGRITY ? "integrity" :
+                              dehaze_error == (int)FX_ARGUMENT ? "argument" : "error");
+        pos = diag_append_str(buf, cap, pos, " dehaze_route=");
+        pos = diag_append_str(buf, cap, pos, dehaze_route ? dehaze_route : "unknown");
+        pos = diag_append_str(buf, cap, pos, " dehaze_strength=");
+        pos = diag_append_u32(buf, cap, pos, dehaze_strength);
+        pos = diag_append_str(buf, cap, pos, "\n");
+    }
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
         const FxZ63DebugLog *entry =
             &state->debug.logs[(state->debug.log_head + i) % FX_Z63_DEBUG_LOG_SLOTS];
@@ -1936,7 +1969,7 @@ static uint32_t probe_ui_state(void *context, FxZ63DebugUiState *out) {
     out->selected_row = 0u;
     out->rows = has_menu ? menu.rows : 0u;
     out->master_on = atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u;
-    out->armed_mask = state->fenestra_armed_mask;
+    out->armed_mask = (uint32_t)state->fenestra_armed_mask;
     out->preimage_ok = state->debug.preimage_ok;
     out->flags = (has_menu && menu.installed ? FX_Z63_DEBUG_UI_FLAG_MENU_INSTALLED : 0u) |
                  ((fx_z63_ui_tap_preimage_ok && fx_z63_ui_tap_preimage_ok())

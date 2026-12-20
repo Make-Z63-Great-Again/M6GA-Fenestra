@@ -462,6 +462,12 @@ int main(void) {
     assert(status_of(reply) == FX_Z63_DEBUG_OK && r32(reply + 32) == 31u);
     request(req, FX_Z63_DEBUG_GATE_GET, 43, 32u, 0, 0);
     assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(status_of(reply) == FX_Z63_DEBUG_OK && r32(reply + 32) == 32u);
+    request(req, FX_Z63_DEBUG_GATE_GET, 47, 33u, 0, 0);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(status_of(reply) == FX_Z63_DEBUG_OK && r32(reply + 32) == 33u);
+    request(req, FX_Z63_DEBUG_GATE_GET, 48, 34u, 0, 0);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
     assert(status_of(reply) == FX_Z63_DEBUG_BOUNDS);
     request(req, FX_Z63_DEBUG_GATE_SET, 44, 24u, 0, FX_Z63_DEBUG_GATE_FLAG_ENABLE);
     assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);

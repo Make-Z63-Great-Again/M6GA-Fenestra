@@ -10,6 +10,7 @@
 #include "prores_writer.h"
 #include "prores_writer_routes.h"
 #include "wav_shutter.h"
+#include "dehaze.h"
 #include "z63_feature_catalog.h"
 #include "fenestra_memory.h"
 #include "save_diag.h"
@@ -32,16 +33,26 @@ extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 
 #define GATE_CFG_PATH FX_Z63_CONFIG_DIR "\\GATE.CFG"
 #define MODULES_CFG_PATH FX_Z63_CONFIG_DIR "\\MODULES.CFG"
-#define GATE_CFG_MAGIC "FXGT2\0\0"
+#define GATE_CFG_MAGIC "FXGT3\0\0"
+#define GATE_CFG_MAGIC_V2 "FXGT2\0\0"
 #define GATE_CFG_MAGIC_V1 "FXGT1\0\0"
 
 typedef struct {
     char magic[8];
     uint32_t master_on;
     uint32_t enabled_mask;
+    uint32_t enabled_mask_high;
     uint32_t crc32;
 } GateCfgRecord;
-_Static_assert(sizeof(GateCfgRecord) == 20u, "gate cfg v2 record layout");
+_Static_assert(sizeof(GateCfgRecord) == 24u, "gate cfg v3 record layout");
+
+typedef struct {
+    char magic[8];
+    uint32_t master_on;
+    uint32_t enabled_mask;
+    uint32_t crc32;
+} GateCfgRecordV2;
+_Static_assert(sizeof(GateCfgRecordV2) == 20u, "gate cfg v2 record layout");
 
 typedef struct {
     char magic[8];
@@ -98,9 +109,9 @@ static void sync_port_mirrors(FxZ63PortState *port)
     }
 }
 
-static uint32_t feature_bit(uint32_t id_code)
+static uint64_t feature_bit(uint32_t id_code)
 {
-    return id_code < 32u ? (UINT32_C(1) << id_code) : 0u;
+    return id_code < 64u ? (UINT64_C(1) << id_code) : 0u;
 }
 
 static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
@@ -167,6 +178,10 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
         break;
     case Z63_FEATURE_CARD_WRITE:
         if (fx_z63_debug_write_arm && !fx_z63_debug_write_arm(port, 1))
+            return Z63_GATE_ERR_ARM;
+        break;
+    case Z63_FEATURE_DEHAZE:
+        if (fx_z63_dehaze_arm(port) != FX_OK)
             return Z63_GATE_ERR_ARM;
         break;
     case Z63_FEATURE_3D_LUT:
@@ -281,6 +296,10 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         if (fx_z63_debug_write_arm)
             (void)fx_z63_debug_write_arm(port, 0);
         break;
+    case Z63_FEATURE_DEHAZE:
+        if (fx_z63_dehaze_rollback(port) != FX_OK)
+            return Z63_GATE_ERR_ROLLBACK;
+        break;
     case Z63_FEATURE_WAV_SHUTTER:
         fx_z63_wav_shutter_rollback(port);
         break;
@@ -386,6 +405,9 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
     case Z63_FEATURE_PHOTO_ENHANCE:
         fx_z63_photo_enhance_reset(port);
         break;
+    case Z63_FEATURE_DEHAZE:
+        fx_z63_dehaze_reset();
+        break;
     default:
         break;
     }
@@ -393,7 +415,7 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
 }
 
 static int host_state_load(void *ctx, int *out_master_on,
-                           uint32_t *out_enabled_mask)
+                           uint64_t *out_enabled_mask)
 {
     (void)ctx;
     if (!out_master_on || !out_enabled_mask)
@@ -415,7 +437,7 @@ static int host_state_load(void *ctx, int *out_master_on,
         }
         (void)fx_card_boot_close(0, mfd);
         text[total] = 0;
-        int master = 1; uint32_t mask = 0u;
+        int master = 1; uint64_t mask = 0u;
         size_t catalog_count = 0u;
         const z63_extension_desc_t *catalog = z63_feature_catalog(&catalog_count);
         char *line = text;
@@ -425,8 +447,8 @@ static int host_state_load(void *ctx, int *out_master_on,
             if (eq) {
                 *eq++ = 0;
                 if (!strcmp(line, "master")) master = eq[0] == '1';
-                else for (size_t i = 0u; i < catalog_count && i < 32u; ++i)
-                    if (!strcmp(line, catalog[i].id) && eq[0] == '1') mask |= UINT32_C(1) << i;
+                else for (size_t i = 0u; i < catalog_count && i < 64u; ++i)
+                    if (!strcmp(line, catalog[i].id) && eq[0] == '1') mask |= UINT64_C(1) << i;
             }
             line = end ? end + 1 : 0;
         }
@@ -456,6 +478,19 @@ static int host_state_load(void *ctx, int *out_master_on,
         if (rec.crc32 != expected_crc)
             return Z63_GATE_ERR_STATE;
         *out_master_on = rec.master_on != 0u ? 1 : 0;
+        *out_enabled_mask = (uint64_t)rec.enabled_mask |
+                            ((uint64_t)rec.enabled_mask_high << 32);
+        return 1;
+    }
+    if (total == sizeof(GateCfgRecordV2)) {
+        GateCfgRecordV2 rec;
+        memcpy(&rec, raw, sizeof(rec));
+        if (memcmp(rec.magic, GATE_CFG_MAGIC_V2, sizeof(rec.magic)) != 0)
+            return Z63_GATE_ERR_STATE;
+        uint32_t expected_crc = gate_crc32(&rec, offsetof(GateCfgRecordV2, crc32));
+        if (rec.crc32 != expected_crc)
+            return Z63_GATE_ERR_STATE;
+        *out_master_on = rec.master_on != 0u ? 1 : 0;
         *out_enabled_mask = rec.enabled_mask;
         return 1;
     }
@@ -469,7 +504,7 @@ static int host_state_load(void *ctx, int *out_master_on,
             return Z63_GATE_ERR_STATE;
         *out_master_on = rec.master_on != 0u ? 1 : 0;
         /* FXGT1 predates the independently opt-in LUT, Open Gate and card-write bits. */
-        *out_enabled_mask = UINT32_C(0x01ffffff);
+        *out_enabled_mask = UINT64_C(0x01ffffff);
         return 1;
     }
     return Z63_GATE_ERR_STATE;
@@ -521,7 +556,7 @@ static int gate_verify_exact_record_readback(const GateCfgRecord *expected)
     return Z63_GATE_OK;
 }
 
-static int host_state_save(void *ctx, int master_on, uint32_t enabled_mask)
+static int host_state_save(void *ctx, int master_on, uint64_t enabled_mask)
 {
     (void)ctx;
     gate_diag_set(0u, 0u, 0u);
@@ -532,7 +567,8 @@ static int host_state_save(void *ctx, int master_on, uint32_t enabled_mask)
     GateCfgRecord rec;
     memcpy(rec.magic, GATE_CFG_MAGIC, sizeof(rec.magic));
     rec.master_on = master_on ? 1u : 0u;
-    rec.enabled_mask = enabled_mask;
+    rec.enabled_mask = (uint32_t)enabled_mask;
+    rec.enabled_mask_high = (uint32_t)(enabled_mask >> 32);
     rec.crc32 = gate_crc32(&rec, offsetof(GateCfgRecord, crc32));
     if (fx_z63_cfg_store(GATE_CFG_PATH, &rec, (uint32_t)sizeof(rec),
                          &s_gate_save_diag) != 0)
@@ -557,8 +593,8 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
                     if (port->fenestra_adapter.gate.entries[i].desc.kind == Z63_EXT_KIND_FONT) {
                         port->fenestra_adapter.gate.entries[i].armed = 1u;
                         port->fenestra_adapter.gate.entries[i].last_arm_result = 0;
-                        port->fenestra_adapter.gate.armed_mask |= (UINT32_C(1) << i);
-                        port->fenestra_adapter.gate.failed_arm_mask &= ~(UINT32_C(1) << i);
+                        port->fenestra_adapter.gate.armed_mask |= (UINT64_C(1) << i);
+                        port->fenestra_adapter.gate.failed_arm_mask &= ~(UINT64_C(1) << i);
                     }
                 }
             }

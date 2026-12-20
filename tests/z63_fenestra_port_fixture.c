@@ -1041,8 +1041,12 @@ int main(void) {
     assert(video_cat_page && video_cat_page != &g_setup_page);
     assert(focus_page && focus_page != &g_setup_page);
     assert(system_page && system_page != &g_setup_page);
-    /* V4 keeps dedicated submenu entries off the category switch pages. */
-    assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 2u);
+    /* V4 keeps dedicated submenu entries off the category switch pages.
+     * Dehaze is a visible default-off switch; no C2.01 Haze kernel is linked,
+     * so enabling it fails closed and the switch stays off. */
+    assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 3u);
+    assert(category_row((FxNativeMenu *)photo_page, u"去雾") != 0xffffffffu);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
     assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 11u);
     FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;
     uint32_t og_row = category_row(video_cat, u"N-RAW Open Gate");
@@ -1114,9 +1118,12 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    /* 22 visible rows: safe_format adds one visible, default-off row;
-     * photo_tools and raw_precapture are also default-off (11/22 enabled). */
-    assert(u16_eq(txt, u"状态: 已启用 11/22 已存0m"));
+    /* safe_format and dehaze add default-off visible rows (11/23 enabled). */
+    assert(u16_eq(txt, u"状态: 已启用 11/23 已存0m"));
+    /* Dehaze has no C2.01 Haze kernel: enabling fails closed and stays off. */
+    assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
+                                             Z63_FEATURE_DEHAZE, 1) == Z63_GATE_ERR_ARM);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);
@@ -1775,7 +1782,7 @@ int main(void) {
     assert(fx_z63_fenestra_feature_allowed(&legacy, "desqueeze") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "debug_bridge") == 1);
     assert(!fx_z63_fenestra_gate_feature_enabled(&legacy, Z63_FEATURE_NRAW_OPENGATE));
-    assert(g_gate_cfg_len == 20u && memcmp(g_gate_cfg, "FXGT2\0\0", 8u) == 0);
+    assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT3\0\0", 8u) == 0);
 
     /* 6b. Persisted GATE.CFG stays authoritative over an older MODULES.CFG. */
     g_gate_cfg_present = 1;
@@ -1814,18 +1821,22 @@ int main(void) {
     assert(state4.fenestra_adapter.last_result == Z63_GATE_OK);
     const FxZ63SaveDiag *save_diag = fx_z63_fenestra_gate_save_diag();
     assert(save_diag->step == 0u && save_diag->rc == 0u &&
-           save_diag->bytes == 20u && save_diag->age_ms == 100u);
-    assert(g_gate_cfg_len == 20u);
-    assert(memcmp(g_gate_cfg, "FXGT2\0\0", 8u) == 0);
+           save_diag->bytes == 24u && save_diag->age_ms == 100u);
+    assert(g_gate_cfg_len == 24u);
+    assert(memcmp(g_gate_cfg, "FXGT3\0\0", 8u) == 0);
     uint32_t saved_master = 0u;
-    uint32_t saved_mask = 0u;
+    uint32_t saved_mask_lo = 0u;
+    uint32_t saved_mask_hi = 0u;
     uint32_t saved_crc = 0u;
     memcpy(&saved_master, g_gate_cfg + 8u, sizeof(saved_master));
-    memcpy(&saved_mask, g_gate_cfg + 12u, sizeof(saved_mask));
-    memcpy(&saved_crc, g_gate_cfg + 16u, sizeof(saved_crc));
+    memcpy(&saved_mask_lo, g_gate_cfg + 12u, sizeof(saved_mask_lo));
+    memcpy(&saved_mask_hi, g_gate_cfg + 16u, sizeof(saved_mask_hi));
+    memcpy(&saved_crc, g_gate_cfg + 20u, sizeof(saved_crc));
     assert(saved_master == 1u);
+    uint64_t saved_mask = (uint64_t)saved_mask_lo |
+                          ((uint64_t)saved_mask_hi << 32);
     assert(saved_mask == state4.fenestra_adapter.gate.enabled_mask);
-    assert(saved_crc == fixture_crc32(g_gate_cfg, 16u));
+    assert(saved_crc == fixture_crc32(g_gate_cfg, 20u));
 
     fx_z63_menu_install(&state4);
     fen_menu = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7000u);
@@ -1836,8 +1847,8 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
     assert(state4.fenestra_master_on == 1u);
     assert(state4.fenestra_adapter.gate.last_result == Z63_GATE_ERR_STORE);
-    assert(save_diag->step == 3u && save_diag->rc == 0u && save_diag->bytes == 16u);
-    assert(g_gate_cfg_len == 16u);
+    assert(save_diag->step == 3u && save_diag->rc == 0u && save_diag->bytes == 20u);
+    assert(g_gate_cfg_len == 20u);
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     assert(u16_eq(txt, u"状态: 保存失败 s3 r00000000"));
     assert(row_select_cb(fen_menu, 0u)(0) == 0u);
@@ -1847,24 +1858,24 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
     assert(state4.fenestra_adapter.last_result == Z63_GATE_OK);
     assert(save_diag->step == 0u && save_diag->rc == 0u &&
-           save_diag->bytes == 20u && save_diag->age_ms == 100u);
+           save_diag->bytes == 24u && save_diag->age_ms == 100u);
 
     /* Write call error must fail. */
     g_gate_write_error = 1u;
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
-    assert(save_diag->step == 3u && save_diag->rc == 1u && save_diag->bytes == 20u);
+    assert(save_diag->step == 3u && save_diag->rc == 1u && save_diag->bytes == 24u);
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
-    assert(save_diag->step == 0u && save_diag->bytes == 20u);
+    assert(save_diag->step == 0u && save_diag->bytes == 24u);
 
     /* Close error after a full write must fail. */
     g_gate_close_error = 1u;
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
-    assert(save_diag->step == 4u && save_diag->rc == 1u && save_diag->bytes == 20u);
-    assert(g_gate_cfg_len == 20u);
+    assert(save_diag->step == 4u && save_diag->rc == 1u && save_diag->bytes == 24u);
+    assert(g_gate_cfg_len == 24u);
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
-    assert(save_diag->step == 0u && save_diag->bytes == 20u);
+    assert(save_diag->step == 0u && save_diag->bytes == 24u);
 
     /* Open failure and aborted guard surface their precise step/code. */
     g_gate_open_error = -7;
@@ -1878,25 +1889,25 @@ int main(void) {
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
     assert(save_diag->step == 0u && save_diag->rc == 0u &&
-           save_diag->bytes == 20u && save_diag->age_ms == 100u);
+           save_diag->bytes == 24u && save_diag->age_ms == 100u);
 
     /* Readback must match magic/version, master, mask and CRC byte for byte. */
-    static const uint32_t mismatch_offsets[] = {0u, 4u, 8u, 12u, 16u, 19u};
+    static const uint32_t mismatch_offsets[] = {0u, 4u, 8u, 12u, 16u, 20u, 23u};
     for (uint32_t i = 0u; i < sizeof(mismatch_offsets) / sizeof(mismatch_offsets[0]); ++i) {
         g_gate_read_mutate = (int32_t)mismatch_offsets[i];
         g_gate_read_xor = 1u;
         assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
-        assert(save_diag->step == 8u && save_diag->rc == 0u && save_diag->bytes == 20u);
+        assert(save_diag->step == 8u && save_diag->rc == 0u && save_diag->bytes == 24u);
         assert(state4.fenestra_adapter.last_result == Z63_GATE_ERR_STORE);
         reset_gate_faults();
         assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
         assert(save_diag->step == 0u);
     }
 
-    /* Extra trailing data is not an exact 20-byte readback. */
+    /* Extra trailing data is not an exact 24-byte readback. */
     g_gate_read_extra = 1u;
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
-    assert(save_diag->step == 8u && save_diag->rc == 0u && save_diag->bytes == 21u);
+    assert(save_diag->step == 8u && save_diag->rc == 0u && save_diag->bytes == 25u);
     memset(g_fake_name, 0, sizeof(g_fake_name));
     memcpy(g_fake_name, "debug_bridge", 12u);
     g_fake_phase = 3u;
@@ -1926,19 +1937,20 @@ int main(void) {
     assert_diag_contains(" debug_loaded=1 debug_phase=3 debug_entered=1 debug_attached=1 debug_enabled=1 fdbg_protocol=2 fdbg_job_sequence=5 fdbg_job_pending=0 fdbg_job_completed=4 fdbg_job_result=0 fdbg_job_ready=1 ");
     memset(g_fake_name, 0, sizeof(g_fake_name));
     memcpy(g_fake_name, "cfgmenu", 7u);
-    assert_diag_contains("gate_save=8:00000000:21");
+    assert_diag_contains("gate_save=8:00000000:25");
+    assert_diag_contains("dehaze=disabled dehaze_preimage=unknown dehaze_provider=none dehaze_error=capability");
     assert_diag_contains(" lut_save=2:FFFFFFFF:0");
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
     assert(save_diag->step == 0u && save_diag->rc == 0u &&
-           save_diag->bytes == 20u && save_diag->age_ms == 100u);
-    assert_diag_contains("gate_save=0:00000000:20");
+           save_diag->bytes == 24u && save_diag->age_ms == 100u);
+    assert_diag_contains("gate_save=0:00000000:24");
     assert(state4.fenestra_adapter.gate.last_result == Z63_GATE_OK);
     assert(state4.fenestra_adapter.last_result == Z63_GATE_OK);
-    assert(g_gate_cfg_len == 20u);
-    assert(memcmp(g_gate_cfg, "FXGT2\0\0", 8u) == 0);
-    memcpy(&saved_crc, g_gate_cfg + 16u, sizeof(saved_crc));
-    assert(saved_crc == fixture_crc32(g_gate_cfg, 16u));
+    assert(g_gate_cfg_len == 24u);
+    assert(memcmp(g_gate_cfg, "FXGT3\0\0", 8u) == 0);
+    memcpy(&saved_crc, g_gate_cfg + 20u, sizeof(saved_crc));
+    assert(saved_crc == fixture_crc32(g_gate_cfg, 20u));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     assert(!u16_eq(txt, u"状态: 保存失败"));
 

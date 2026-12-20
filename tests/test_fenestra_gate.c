@@ -27,7 +27,7 @@ typedef struct log_item {
 struct mock_host {
     int state_present;
     int saved_master;
-    uint32_t saved_mask;
+    uint64_t saved_mask;
     int load_result;
     int save_result;
     int fail_arm_id;
@@ -175,7 +175,7 @@ static int mock_menu_event(void *ctx, void *handle, uint32_t event,
 }
 
 static int mock_state_load(void *ctx, int *out_master,
-                           uint32_t *out_enabled_mask)
+                           uint64_t *out_enabled_mask)
 {
     struct mock_host *h = (struct mock_host *)ctx;
     if (h->load_result < 0) {
@@ -189,7 +189,7 @@ static int mock_state_load(void *ctx, int *out_master,
     return 1;
 }
 
-static int mock_state_save(void *ctx, int master_on, uint32_t enabled_mask)
+static int mock_state_save(void *ctx, int master_on, uint64_t enabled_mask)
 {
     struct mock_host *h = (struct mock_host *)ctx;
     h->save_calls++;
@@ -290,10 +290,9 @@ static void init_mock(struct mock_host *h, z63_fenestra_host_t *host)
     memset(h, 0, sizeof(*h));
     h->load_result = 0;
     h->save_result = 0;
-    /* Every catalog slot on. The catalog now fills the whole 32-bit mask, so
-     * guard the shift the same way z63_extension_gate.c registered_mask() does. */
-    h->saved_mask = Z63_FEATURE_CATALOG_COUNT >= 32u ? UINT32_MAX
-        : ((UINT32_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u);
+    /* Every catalog slot on. Guard the shift the same way registered_mask() does. */
+    h->saved_mask = Z63_FEATURE_CATALOG_COUNT >= 64u ? UINT64_MAX
+        : ((UINT64_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u);
     for (uint32_t i = 0u; i < Z63_FONT_TABLE_ENTRIES; ++i) {
         h->stock_ptrs[i] = UINT64_C(0x100000) + (uint64_t)i * 0x1000u;
         h->stock_sizes[i] = 0x800u + i;
@@ -352,16 +351,28 @@ static int host_find_row(const struct mock_host *h, const char *id)
     return -1;
 }
 
-static uint32_t catalog_mask(int hidden)
+static uint64_t catalog_mask(int hidden)
 {
     size_t count = 0u;
     const z63_extension_desc_t *catalog = z63_feature_catalog(&count);
-    uint32_t mask = 0u;
-    for (size_t i = 0u; i < count && i < 32u; ++i) {
+    uint64_t mask = 0u;
+    for (size_t i = 0u; i < count && i < 64u; ++i) {
         int is_hidden = (catalog[i].flags & Z63_EXT_FLAG_HIDDEN) != 0u;
         if (is_hidden == (hidden != 0)) {
-            mask |= UINT32_C(1) << i;
+            mask |= UINT64_C(1) << i;
         }
+    }
+    return mask;
+}
+
+static uint64_t catalog_default_mask(void)
+{
+    size_t count = 0u;
+    const z63_extension_desc_t *catalog = z63_feature_catalog(&count);
+    uint64_t mask = 0u;
+    for (size_t i = 0u; i < count && i < 64u; ++i) {
+        if ((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) == 0u)
+            mask |= UINT64_C(1) << i;
     }
     return mask;
 }
@@ -434,6 +445,14 @@ static void test_catalog(void)
             assert(catalog[i].category == Z63_CATEGORY_SYSTEM);
             assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
         }
+        if (catalog[i].id_code == Z63_FEATURE_DEHAZE) {
+            assert(strcmp(catalog[i].id, "dehaze") == 0);
+            assert(strcmp(catalog[i].provider, "z63.c201.dehaze") == 0);
+            assert(catalog[i].category == Z63_CATEGORY_PHOTO);
+            assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) == 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
+        }
     }
     int pixel_shift = 0;
     for (size_t i = 0u; i < count; ++i) {
@@ -467,7 +486,7 @@ static void test_catalog(void)
         "item51.nlog_nr", "item51.log_type",
         "item51.view_assist", "desqueeze", "debug_bridge", "af_subject_overlay",
         "photo_tools", "item51.custom_lut", "pixel_shift_merge", "black_level",
-        "thermal_stop", "photo_enhance", "card_write"
+        "thermal_stop", "photo_enhance", "card_write", "dehaze"
     };
     for (size_t k = 0u; k < sizeof(visible_ids) / sizeof(visible_ids[0]); ++k) {
         int found = 0;
@@ -507,11 +526,15 @@ static void test_catalog(void)
     }
     assert(photo_tools_default_off);
     /* Visible = every catalog slot except the hidden Open Gate shell (index 26). */
-    assert(catalog_mask(0) == (UINT32_MAX & ~(UINT32_C(1) << 26u)));
-    assert(catalog_mask(1) == UINT32_C(0x04000000));
+    const uint64_t all_catalog = (UINT64_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
+    assert(catalog_mask(0) == (all_catalog & ~(UINT64_C(1) << 26u)));
+    assert(catalog_mask(1) == UINT64_C(0x04000000));
     assert(catalog[26].id_code == Z63_FEATURE_NRAW_OPENGATE);
     assert((catalog[26].flags & Z63_EXT_FLAG_HIDDEN) != 0u);
     assert((catalog[26].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
+    assert(catalog[31].id_code == Z63_FEATURE_SAFE_FORMAT);
+    assert(catalog[32].id_code == Z63_FEATURE_DEHAZE);
+    assert(catalog_default_mask() == UINT64_C(0x023e44e0));
     printf("PASS catalog: stable IDs, hidden shells and confirmed menu entries\n");
 }
 
@@ -531,8 +554,8 @@ static void test_first_boot_and_gate(void)
     assert(h.opened_path[0] == 'A');
     assert(strcmp(h.opened_path, Z63_FENESTRA_FONT_PATH) == 0);
     assert(adapter.gate.count == Z63_FEATURE_CATALOG_COUNT);
-    const uint32_t default_mask = UINT32_C(0x023e44e0);
-    const uint32_t visible_mask = catalog_mask(0) & default_mask;
+    const uint64_t default_mask = catalog_default_mask();
+    const uint64_t visible_mask = catalog_mask(0) & default_mask;
     assert(adapter.gate.enabled_mask == default_mask);
     assert(adapter.gate.armed_mask == visible_mask);
     assert(h.active_rows == 5 && h.visible_rows == 5);
@@ -562,6 +585,19 @@ static void test_first_boot_and_gate(void)
     assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_PHOTO_TOOLS));
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_PHOTO_TOOLS, 0) == 0);
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "photo_tools"));
+    assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_DEHAZE));
+    assert(!z63_fenestra_adapter_feature_allowed(&adapter, "dehaze"));
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_DEHAZE, 1) ==
+           0);
+    assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_DEHAZE));
+    assert(z63_fenestra_adapter_feature_allowed(&adapter, "dehaze"));
+    h.fail_arm_id = Z63_FEATURE_DEHAZE;
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_DEHAZE, 0) == 0);
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_DEHAZE, 1) ==
+           Z63_GATE_ERR_ARM);
+    assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_DEHAZE));
+    assert(!z63_fenestra_adapter_feature_allowed(&adapter, "dehaze"));
+    h.fail_arm_id = 0;
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_PIXEL_SHIFT, 1) == 0);
     assert(z63_fenestra_adapter_feature_allowed(&adapter, "pixel_shift_merge"));
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_PIXEL_SHIFT, 0) == 0);
@@ -666,9 +702,9 @@ static void test_saved_off_and_missing_font(void)
     assert(adapter.font_armed == 0);
     assert(adapter.font_last_result == Z63_FONT_ERR_OPEN);
     assert(adapter.gate.failed_arm_mask ==
-           (UINT32_C(1) << (Z63_FEATURE_ZH_FONT - 1u)));
+           (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u)));
     assert((adapter.gate.armed_mask &
-            (UINT32_C(1) << (Z63_FEATURE_ZH_FONT - 1u))) == 0u);
+            (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u))) == 0u);
     assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(h.active_rows == 5 && h.visible_rows == 5);
     assert(host_has_active_row(&h, "h265_quality"));
@@ -693,8 +729,8 @@ static void test_feature_toggle_and_persistence(void)
     struct mock_host h;
     z63_fenestra_host_t host;
     z63_fenestra_adapter_t adapter;
-    const uint32_t all = UINT32_C(0x023e44e0);
-    const uint32_t h265 = UINT32_C(1) << (Z63_FEATURE_H265_QUALITY - 1u);
+    const uint64_t all = catalog_default_mask();
+    const uint64_t h265 = UINT64_C(1) << (Z63_FEATURE_H265_QUALITY - 1u);
 
     init_mock(&h, &host);
     assert(z63_fenestra_adapter_init(&adapter, &host, &h.font, NULL) == 0);
@@ -744,7 +780,7 @@ struct core_mock {
     int unregister_calls;
     int save_calls;
     int saved_master;
-    uint32_t saved_mask;
+    uint64_t saved_mask;
     int rollback_seen[8];
     int rollback_count;
     int active_rows;
@@ -803,7 +839,7 @@ static int core_unregister(void *ctx, void *handle)
     return 0;
 }
 
-static int core_save(void *ctx, int master_on, uint32_t enabled_mask)
+static int core_save(void *ctx, int master_on, uint64_t enabled_mask)
 {
     struct core_mock *m = (struct core_mock *)ctx;
     m->save_calls++;

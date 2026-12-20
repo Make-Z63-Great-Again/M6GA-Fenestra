@@ -54,6 +54,7 @@ from z63_wav_shutter_preimages import validate as validate_wav_shutter
 import z63_safe_format_preimages as safe_format_preimages
 import z63_c6_preimages as c6_preimages_mod
 import z63_c24_preimages as c24_preimages_mod
+import z63_dehaze_preimages as dehaze_preimages_mod
 import z63_fn3_layout
 
 
@@ -863,6 +864,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     wav_preimages = validate_wav_shutter(original)
     c6_preimages = c6_preimages_mod.validate(original)
     c24_preimages = c24_preimages_mod.validate(original)
+    dehaze_preimages = dehaze_preimages_mod.validate(original)
     for address, size, digest in COLOR_WINDOWS:
         if sha(original[address-BASE:address-BASE+size]) != digest:
             raise ValueError(f'Z6III C2.01 photo color preimage differs at {address:#x}')
@@ -1006,6 +1008,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *c6_preimages_mod.assembly_rows(c6_preimages),
         '.section .rodata.z63_c24_preimages,"a",%progbits',
         *c24_preimages_mod.assembly_rows(c24_preimages),
+        '.section .rodata.z63_dehaze_preimages,"a",%progbits',
+        *dehaze_preimages_mod.assembly_rows(dehaze_preimages),
         '.section .text.z63_port_gate,"ax",%progbits',
         *gate('port', dispatch, 'fx_z63_bootstrap_dispatch'),
         *stub_code, *menu_code, *ptp_code, *nvm_code, *photo_code, *sdr_code,
@@ -1068,6 +1072,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/af_overlay.c',
         'src/platform/z63_c201/af_overlay_menu.c',
         'src/platform/z63_c201/preimage.c',
+        'src/platform/z63_c201/dehaze.c',
+        'src/platform/z63_c201/dehaze_preimage.c',
         *(('src/platform/z63_c201/h265_quality.c',
            'src/platform/z63_c201/h265_quality_service.c',
            'src/platform/z63_c201/h265_routes.S') if h265_quality else ()),
