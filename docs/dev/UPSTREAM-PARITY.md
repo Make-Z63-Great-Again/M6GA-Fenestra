@@ -1,6 +1,6 @@
 ﻿# Z6III C2.01 与上游 Fenestra v1.0 差距表
 
-更新时间：2026-12-20。范围以 Fenestra v1.0 README 与 docs/anyzcam.md、card-payload.md、design-decisions.md、porting.md、module-format.md 为准。本表基于组织仓 `fenestra-z6iii` 最新 `main`（`175fe8a`）之上的 `upstream-parity10-20261220` 分支核对；宿主回归、前像校验与 QEMU 冷启/APP_READY 注入见提交与 PR 证据，未执行真机或实体卡。
+更新时间：2026-12-20。范围以 Fenestra v1.0 README 与 docs/anyzcam.md、card-payload.md、design-decisions.md、porting.md、module-format.md 为准。本表基于组织仓 `fenestra-z6iii` 最新 `main`（`2ebf71d`）之上的 `upstream-parity10-20261220` 分支核对；宿主回归、前像校验与 QEMU 冷启/APP_READY 注入见提交与 PR 证据，未执行真机或实体卡。
 
 | 上游特性 | 状态 | 证据 | 结论与缺口 |
 |---|---|---|---|

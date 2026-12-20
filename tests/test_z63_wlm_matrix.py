@@ -292,6 +292,11 @@ FxResult fx_native_scene_resource(void *ctx, uint32_t op, const FxNamedBinding *
     (void)ctx; (void)b; (void)o; (void)t; (void)c; (void)q; (void)a;
     return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
 }}
+FxResult fx_z63_r3d_ne_resource(uint32_t op, FxPlatformOwner *o, uint64_t t, uint64_t *c,
+                                const FxServiceRequest *q, FxServiceReply *a) {{
+    (void)o; (void)t; (void)c; (void)q; (void)a;
+    return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
+}}
 
 static int stub_feature_ok(void *ctx, const z63_extension_desc_t *desc) {{
     (void)ctx; (void)desc; return Z63_GATE_OK;
