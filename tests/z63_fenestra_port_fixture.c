@@ -1065,8 +1065,12 @@ int main(void) {
     assert(fx_z63_item51_select_desqueeze(&state1, FX_Z63_DESQ_150) == 1);
     assert(fx_z63_item51_desq_ratio(&state1) == FX_Z63_DESQ_150);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.nlog_nr") == 1);
-    assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 1);
-    assert(fx_z63_fenestra_feature_allowed(&state1, "item51.view_assist") == 1);
+    assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 0);
+    assert(fx_z63_fenestra_feature_allowed(&state1, "item51.view_assist") == 0);
+    assert(fx_z63_fenestra_feature_allowed(&state1, "item51.custom_lut") == 0);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIEW_ASSIST, 1) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 1) == Z63_GATE_OK);
     assert(fx_z63_nlog_nr_apply(&state1, FX_Z63_NLOG_NR_NORMAL) == 0);
     assert(g_video_settings[0] == FX_Z63_NLOG_NR_NORMAL);
     assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_LOG3G10) == 1);

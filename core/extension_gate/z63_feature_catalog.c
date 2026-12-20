@@ -130,14 +130,14 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_LOG_TYPE, "item51.log_type", "camera.video.log_type",
         "video.record.log_type", Z63_EXT_KIND_PROVIDER,
-        0u,
+        Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_VIDEO, 0x10au, 110, 0x7f44u, 0u, 0u,
         Z63_CATEGORY_VIDEO
     },
     {
         Z63_FEATURE_VIEW_ASSIST, "item51.view_assist", "camera.video.view_assist",
         "monitor.view_assist", Z63_EXT_KIND_PROVIDER,
-        0u,
+        Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_DISPLAY, 0x193u, 120, 0x33d1u, 1512u, 0u,
         Z63_CATEGORY_VIDEO
     },
@@ -179,7 +179,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_3D_LUT, "item51.custom_lut", "camera.video.lut3d",
         "video.record.view_assist_lut3d", Z63_EXT_KIND_PROVIDER,
-        0u,
+        Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_VIDEO, 0x10au, 130, 0x7f45u, 0u, 0u,
         Z63_CATEGORY_VIDEO
     },

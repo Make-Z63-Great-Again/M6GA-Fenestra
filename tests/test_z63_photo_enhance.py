@@ -34,7 +34,7 @@ class PhotoEnhanceTests(unittest.TestCase):
         self.assertNotIn("Z63_EXT_FLAG_HIDDEN", photo.split("}")[0])
         lut = source[source.index('"item51.custom_lut"'):]
         self.assertNotIn("Z63_EXT_FLAG_HIDDEN", lut.split("}")[0])
-        self.assertNotIn("Z63_EXT_FLAG_DEFAULT_OFF", lut.split("}")[0])
+        self.assertIn("Z63_EXT_FLAG_DEFAULT_OFF", lut.split("}")[0])
 
     def test_photo_page_row_texts_and_widths(self):
         menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")

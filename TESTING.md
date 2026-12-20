@@ -103,7 +103,7 @@
 
 ### 11. Log3G10 / S-Log3 与卡上 3D LUT
 
-开关：总开关默认关闭；打开总开关后，逐项检查 `视频功能 > Log 格式`、`视频功能 > Log/View Assist`、`视频功能 > 自定义 3D LUT` 的当前状态，只开启本次要测的功能，测完关回。LUT 按当前 Log 隔离扫描 `FENESTRA\LUTS\NLOG`、`FENESTRA\LUTS\SLOG3`、`FENESTRA\LUTS\LOG3G10`；不要把不同 Log 的 `.cube` 混放。`LOG3G10` 目录随包附带 RED LUT；`NLOG`、`SLOG3` 可按目录内说明放入自己的有效 `.cube`。
+开关：`视频功能 > Log 格式`、`视频功能 > Log/View Assist`、`视频功能 > 自定义 3D LUT` 三项均默认关闭；确认总开关与这三项的初始状态后，只开启本次要测的功能，测完关回。LUT 按当前 Log 隔离扫描 `FENESTRA\LUTS\NLOG`、`FENESTRA\LUTS\SLOG3`、`FENESTRA\LUTS\LOG3G10`；不要把不同 Log 的 `.cube` 混放。`LOG3G10` 目录随包附带 RED LUT；`NLOG`、`SLOG3` 可按目录内说明放入自己的有效 `.cube`。
 
 1. 保持相机原设置不变，先选一个与默认状态明显不同的原厂 View Assist 选项并记录当前值。打开扩展总开关和上述分项，进入 H.265 10-bit 视频。
 2. 在 `Log 格式` 选 Log3G10，确认菜单标签/图标显示 Log3G10；不要改 LUT 路由，录一段短片段并正常停止。
