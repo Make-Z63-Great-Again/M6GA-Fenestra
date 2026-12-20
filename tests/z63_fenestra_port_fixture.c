@@ -1026,7 +1026,7 @@ int main(void) {
     native_video_test();
     r3d_fixture_init();
     init_stock_menu_fixture();
-    FxZ63PortState state1;
+    static FxZ63PortState state1;
     memset(&state1, 0, sizeof(state1));
     fx_z63_item51_init(&state1.item51);
     g_port = &state1;
@@ -1590,7 +1590,7 @@ int main(void) {
     fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[h265_row].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"H.265 码率: 关闭"));
     {
-        FxZ63PortState state_mask;
+        static FxZ63PortState state_mask;
         memset(&state_mask, 0, sizeof(state_mask));
         g_port = &state_mask;
         assert(fx_z63_fenestra_gate_boot(&state_mask) == Z63_GATE_OK);
@@ -1905,7 +1905,7 @@ int main(void) {
 
     /* 3. Reboot with saved OFF state -> stays off, never opens ZH_CN.HIF. */
     init_stock_menu_fixture();
-    FxZ63PortState state2;
+    static FxZ63PortState state2;
     memset(&state2, 0, sizeof(state2));
     g_port = &state2;
     fx_z63_ptp_init(&state2.ptp);
@@ -1945,7 +1945,7 @@ int main(void) {
     /* 5. Direct Video page open before visiting Setup still installs menu & resolves row texts. */
     init_stock_menu_fixture();
     g_gate_cfg_present = 0;
-    FxZ63PortState state3;
+    static FxZ63PortState state3;
     memset(&state3, 0, sizeof(state3));
     g_port = &state3;
     fx_z63_ptp_init(&state3.ptp);
@@ -1968,7 +1968,7 @@ int main(void) {
     memcpy(g_gate_cfg, "FXGT1\0\0", 8u);
     uint32_t legacy_crc = fixture_crc32(g_gate_cfg, 12u);
     memcpy(g_gate_cfg + 12u, &legacy_crc, sizeof(legacy_crc));
-    FxZ63PortState legacy;
+    static FxZ63PortState legacy;
     memset(&legacy, 0, sizeof(legacy));
     g_port = &legacy;
     fx_z63_ptp_init(&legacy.ptp);
@@ -1998,7 +1998,7 @@ int main(void) {
     g_modules_cfg_len = 24u;
     g_modules_cfg_present = 1;
     g_modules_cfg_opens = 0u;
-    FxZ63PortState precedence;
+    static FxZ63PortState precedence;
     memset(&precedence, 0, sizeof(precedence));
     g_port = &precedence;
     fx_z63_ptp_init(&precedence.ptp);
@@ -2026,7 +2026,7 @@ int main(void) {
     memcpy(g_gate_cfg + 12u, &compose_mask, sizeof(compose_mask));
     uint32_t compose_crc = fixture_crc32(g_gate_cfg, 16u);
     memcpy(g_gate_cfg + 16u, &compose_crc, sizeof(compose_crc));
-    FxZ63PortState masked;
+    static FxZ63PortState masked;
     memset(&masked, 0, sizeof(masked));
     g_port = &masked;
     fx_z63_ptp_init(&masked.ptp);
@@ -2044,7 +2044,7 @@ int main(void) {
     memcpy(g_gate_cfg + 12u, &compose_mask, sizeof(compose_mask));
     memcpy(g_gate_cfg + 16u, &compose_crc, sizeof(compose_crc));
     g_gate_cfg[16] ^= 1u;
-    FxZ63PortState corrupt;
+    static FxZ63PortState corrupt;
     memset(&corrupt, 0, sizeof(corrupt));
     g_port = &corrupt;
     fx_z63_ptp_init(&corrupt.ptp);
@@ -2058,7 +2058,7 @@ int main(void) {
     init_stock_menu_fixture();
     reset_gate_faults();
     g_gate_cfg_present = 0;
-    FxZ63PortState state4;
+    static FxZ63PortState state4;
     memset(&state4, 0, sizeof(state4));
     g_port = &state4;
     fx_z63_ptp_init(&state4.ptp);
