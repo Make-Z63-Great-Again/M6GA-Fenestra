@@ -100,4 +100,3 @@ uint64_t fx_z63_safe_format_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t
         return (uint64_t)status;
     return fx_z63_safe_format_stock(a0, a1, a2, a3, a4, a5, a6, a7);
 }
-
