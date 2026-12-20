@@ -104,6 +104,10 @@ typedef struct {
     _Atomic uint32_t af_overlay;
     _Atomic uint32_t opengate_kind, opengate_rate;
     _Atomic uint32_t opengate_50p_qualified;
+    /* Plan latch: the kind every geometry reader uses. Written only where stock
+     * re-plans (the live-view applier) or the plan post-fix lowers it, never from
+     * the live menu choice. See opengate.c for the reader rule. */
+    _Atomic uint32_t opengate_latch, opengate_plan_mode;
     _Atomic uint32_t imenu_cur, imenu_next, imenu_dir;
     uint32_t imenu_ready, imenu_count;
     uint16_t imenu_icons_high[FX_Z63_IMENU_MAX];
@@ -167,6 +171,8 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     atomic_init(&state->opengate_kind, FX_Z63_NRAW_OPENGATE_OFF);
     atomic_init(&state->opengate_rate, 0u);
     atomic_init(&state->opengate_50p_qualified, FX_Z63_OPEN_GATE_50P ? 1u : 0u);
+    atomic_init(&state->opengate_latch, FX_Z63_NRAW_OPENGATE_OFF);
+    atomic_init(&state->opengate_plan_mode, 0u);
     atomic_init(&state->imenu_cur, UINT32_MAX);
     atomic_init(&state->imenu_next, UINT32_MAX);
     atomic_init(&state->imenu_dir, 0u);
