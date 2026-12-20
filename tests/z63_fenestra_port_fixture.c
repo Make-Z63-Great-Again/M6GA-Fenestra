@@ -1013,7 +1013,7 @@ int main(void) {
     assert(fx_z63_menu_font(1, (int32_t)vrows[11].word[0]) == Z63_FONT_FID_ZH_CN);
     assert(!fx_z63_menu_page(2u, 0x7007u) && !fx_z63_menu_page(2u, 0x700au));
     fx_z63_menu_text(1, 3305, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"ProRes 422 LT 10位(MOV)"));
+    assert(u16_eq(txt, u"ProRes 422 LT 10位 (MOV)"));
     fx_z63_menu_text(1, 3344, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Log3G10"));
     /* Log labels follow the codec-specific tone interlock. */
