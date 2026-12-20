@@ -11,6 +11,7 @@
 #define FX_Z63_LOG_TONE_SDR UINT32_C(0)
 #define FX_Z63_LOG_TONE_HLG UINT32_C(1)
 #define FX_Z63_LOG_TONE_NLOG UINT32_C(2)
+#define FX_Z63_LOG_TONE_LOG3G10 UINT32_C(3)
 
 /* Interlock matrix:
  *   SDR / HLG / other codecs : custom Log off, custom View Assist off, Log icon off.
@@ -32,11 +33,23 @@ static inline int fx_z63_log_tone_gate(uint32_t file_type, uint32_t tone)
            tone == FX_Z63_LOG_TONE_NLOG;
 }
 
+static inline uint32_t fx_z63_log_expected_tone(uint32_t file_type,
+                                                uint32_t log_type)
+{
+    if (fx_z63_log_tone_key(file_type) != 0u && log_type == 0u)
+        return FX_Z63_LOG_TONE_NLOG;
+    if (file_type == FX_Z63_LOG_FILE_H265_10 && log_type == 2u)
+        return FX_Z63_LOG_TONE_LOG3G10;
+    if (fx_z63_log_tone_key(file_type) != 0u &&
+        (log_type == 1u || log_type == 2u))
+        return FX_Z63_LOG_TONE_NLOG;
+    return UINT32_MAX;
+}
+
 static inline int fx_z63_log_custom_allowed(uint32_t file_type, uint32_t tone,
                                              uint32_t log_type)
 {
-    return fx_z63_log_tone_gate(file_type, tone) &&
-           (log_type == 1u || log_type == 2u);
+    return tone == fx_z63_log_expected_tone(file_type, log_type);
 }
 
 #endif

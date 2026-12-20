@@ -13,8 +13,20 @@
 #include <stddef.h>
 
 extern int fx_card_port_card_mounted(void);
-extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value);
-extern uint32_t fx_z63_color_write_setting(uint32_t key, uint32_t value);
+__attribute__((weak)) uint32_t fx_z63_color_read_setting(uint32_t key,
+                                                         uint32_t *value)
+{
+    (void)key;
+    if (value) *value = 0u;
+    return 0u;
+}
+__attribute__((weak)) uint32_t fx_z63_color_write_setting(uint32_t key,
+                                                          uint32_t value)
+{
+    (void)key;
+    (void)value;
+    return 0u;
+}
 
 #if !defined(__aarch64__)
 __attribute__((weak)) void fx_z63_timing_begin(void) {}
@@ -597,12 +609,17 @@ static int lut3d_sync_native(FxZ63PortState *port, uint32_t mode)
 {
     if (!fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_VIEW_ASSIST))
         return 0;
-    /* Burn-only keeps the user's monitor setting; only a monitor route needs
-     * View Assist On so the custom table reaches the display path. */
+    /* LUT-owned View Assist state is separate from the explicit menu choice. */
     if (!route_is_monitor(mode))
-        return 0;
-    return fx_z63_item51_apply_view_assist(
-        port, FX_Z63_VIEW_ASSIST_ON);
+        return fx_z63_view_assist_lut_restore(port);
+    return fx_z63_view_assist_lut_sync(port, FX_Z63_VIEW_ASSIST_ON);
+}
+
+static uint32_t lut_curve_type(uint32_t log)
+{
+    return log == FX_Z63_LOG_LOG3G10 ? Z63_LOG_TYPE_LOG3G10 :
+           log == FX_Z63_LOG_SLOG3 ? Z63_LOG_TYPE_SLOG3 :
+                                     Z63_LOG_TYPE_SLOG3;
 }
 
 static int lut3d_restore_log_backend(FxZ63PortState *port,
@@ -614,7 +631,8 @@ static int lut3d_restore_log_backend(FxZ63PortState *port,
     if (had_lut_curve && loaded > 0 && fx_z63_lut3d_active()) {
         uint16_t curve[229];
         if (fx_z63_lut3d_resample_curve229_q15(strength, curve) &&
-            z63_log_type_apply_custom_curve_io(&backend->log, curve) == 0) {
+            z63_log_type_apply_custom_curve_for_type_io(
+                &backend->log, lut_curve_type(log), curve) == 0) {
             s_lut_curve_installed = 1;
             return 0;
         }
@@ -647,7 +665,8 @@ static int lut3d_record_refresh(FxZ63PortState *port)
         uint16_t curve[229];
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve))
             return -1;
-        int rc = z63_log_type_apply_custom_curve_io(&backend->log, curve);
+        int rc = z63_log_type_apply_custom_curve_for_type_io(
+            &backend->log, lut_curve_type(type), curve);
         if (rc == 0)
             s_lut_curve_installed = 1;
         return rc;
@@ -699,7 +718,8 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
     if (lut_curve) {
         uint16_t curve[229];
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
-            z63_log_type_apply_custom_curve_io(&backend->log, curve) != 0) {
+            z63_log_type_apply_custom_curve_for_type_io(
+                &backend->log, lut_curve_type(type), curve) != 0) {
             (void)lut3d_restore_log_backend(port, backend, old_log, strength,
                                             had_lut_curve);
             return -1;
@@ -711,20 +731,34 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
                                         had_lut_curve);
         return -1;
     }
-    uint32_t file_type = 0u, tone_key = 0u, tone = 0u;
+    uint32_t file_type = 0u, tone_key = 0u, tone = 0u, old_tone = 0u;
     if (fx_z63_color_read_setting(FX_Z63_LOG_FILE_TYPE_KEY, &file_type) == 1u &&
-        (tone_key = fx_z63_log_tone_key(file_type)) != 0u &&
-        (fx_z63_color_write_setting(tone_key, FX_Z63_LOG_TONE_NLOG) != 1u ||
-         fx_z63_color_read_setting(tone_key, &tone) != 1u ||
-         tone != FX_Z63_LOG_TONE_NLOG)) {
-        (void)lut3d_restore_log_backend(port, backend, old_log, strength, had_lut_curve);
-        return -1;
+        (tone_key = fx_z63_log_tone_key(file_type)) != 0u) {
+        uint32_t wanted_tone = fx_z63_log_expected_tone(file_type, type);
+        int old_tone_valid = fx_z63_color_read_setting(tone_key, &old_tone) == 1u;
+        int tone_ok = wanted_tone != UINT32_MAX && old_tone_valid &&
+                      fx_z63_color_write_setting(tone_key, wanted_tone) == 1u &&
+                      fx_z63_color_read_setting(tone_key, &tone) == 1u &&
+                      tone == wanted_tone;
+        if (!tone_ok) {
+            if (old_tone_valid)
+                (void)fx_z63_color_write_setting(tone_key, old_tone);
+            (void)fx_z63_item51_select_log_type(port, old_log);
+            (void)lut3d_restore_log_backend(port, backend, old_log, strength,
+                                            had_lut_curve);
+            return -1;
+        }
     }
     if (fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D) &&
         atomic_load_explicit(&port->item51.lut3d_selected, memory_order_acquire)) {
         uint32_t slot = FX_Z63_LUT3D_OFF;
-        if (fx_z63_item51_lut3d_slot_for_log(port, type, &slot))
-            (void)fx_z63_item51_select_lut3d_for_log(port, type, slot);
+        if (fx_z63_item51_lut3d_slot_for_log(port, type, &slot) &&
+            !fx_z63_item51_select_lut3d_for_log(port, type, slot)) {
+            (void)fx_z63_item51_select_log_type(port, old_log);
+            (void)lut3d_restore_log_backend(port, backend, old_log, strength,
+                                            had_lut_curve);
+            return -1;
+        }
     }
     fx_z63_view_assist_lut_invalidate();
     return 0;
@@ -737,6 +771,8 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
     z63_assets_backend_t *backend = fx_z63_assets_backend(port);
     if (!backend)
         return -1;
+    uint32_t old_log = FX_Z63_LOG_NLOG;
+    (void)fx_z63_item51_log_type(port, &old_log);
     if (z63_log_type_apply_io(&backend->log, Z63_LOG_TYPE_NLOG) != 0)
         return -1;
     s_lut_curve_installed = 0;
@@ -748,9 +784,20 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
         fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D)) {
         uint16_t curve[229];
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
-            z63_log_type_apply_custom_curve_io(&backend->log, curve) != 0)
+            z63_log_type_apply_custom_curve_for_type_io(
+                &backend->log, lut_curve_type(old_log), curve) != 0)
             return -1;
         s_lut_curve_installed = 1;
+    }
+    uint32_t file_type = 0u, tone_key = 0u, tone = 0u;
+    if (fx_z63_color_read_setting(FX_Z63_LOG_FILE_TYPE_KEY, &file_type) == 1u &&
+        (tone_key = fx_z63_log_tone_key(file_type)) != 0u) {
+        uint32_t wanted_tone = fx_z63_log_expected_tone(file_type, 0u);
+        if (wanted_tone == UINT32_MAX ||
+            fx_z63_color_write_setting(tone_key, wanted_tone) != 1u ||
+            fx_z63_color_read_setting(tone_key, &tone) != 1u ||
+            tone != wanted_tone)
+            return -1;
     }
     fx_z63_view_assist_lut_invalidate();
     return 0;
@@ -1132,12 +1179,14 @@ int fx_z63_lut3d_apply(FxZ63PortState *port, uint32_t slot)
             log = FX_Z63_LOG_NLOG;
         lut3d_set_error(0);
         fx_z63_lut3d_clear();
+        int va_rc = lut3d_sync_native(port, FX_Z63_VA_MODE_OFF);
         atomic_store_explicit(&port->item51.lut3d_file_idx[log],
                               FX_Z63_LUT3D_FILE_OFF, memory_order_release);
         (void)fx_z63_item51_select_lut3d(port, FX_Z63_LUT3D_OFF);
         (void)fx_z63_item51_select_lut3d_photo_log(port, 0u);
         fx_z63_view_assist_lut_invalidate();
         int rc = was_active ? lut3d_record_refresh(port) : 0;
+        if (va_rc != 0) rc = -1;
         (void)fx_z63_lut3d_config_save(port);
         return rc;
     }
@@ -1180,6 +1229,7 @@ int fx_z63_lut3d_restore(FxZ63PortState *port)
 {
     int was_active = fx_z63_lut3d_active();
     fx_z63_lut3d_clear();
+    int va_rc = fx_z63_view_assist_lut_restore(port);
     if (!port)
         return -1;
     uint32_t log = 0u;
@@ -1196,7 +1246,7 @@ int fx_z63_lut3d_restore(FxZ63PortState *port)
     atomic_store_explicit(&port->item51.lut3d_photo_log, 0u, memory_order_release);
     int refreshed = was_active ? lut3d_record_refresh(port) : 0;
     fx_z63_view_assist_lut_invalidate();
-    return refreshed;
+    return va_rc != 0 ? va_rc : refreshed;
 }
 
 int fx_z63_lut3d_apply_strength(FxZ63PortState *port, uint32_t strength)
@@ -1257,7 +1307,7 @@ int fx_z63_lut3d_apply_photo_log(FxZ63PortState *port, uint32_t on)
         if (!fx_z63_lut3d_active() || !route_is_monitor(route) ||
             !fx_z63_item51_feature_allowed(&port->item51,
                                            FX_Z63_ITEM51_ALLOW_VIEW_ASSIST) ||
-            fx_z63_item51_apply_view_assist(port, FX_Z63_VIEW_ASSIST_ON) != 0)
+             fx_z63_view_assist_lut_sync(port, FX_Z63_VIEW_ASSIST_ON) != 0)
             return -1;
     }
     if (!fx_z63_item51_select_lut3d_photo_log(port, on))

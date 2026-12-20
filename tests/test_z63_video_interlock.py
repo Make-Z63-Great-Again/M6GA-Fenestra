@@ -40,7 +40,7 @@ class VideoInterlockTests(unittest.TestCase):
         for needle in (
             "video_custom_page(page",
             "video_stock_fallback(parent, row)",
-            "video_row_tone(row)",
+            "video_row_tone(parent, row)",
             "video_row_log(row)",
         ):
             self.assertIn(needle, source)

@@ -575,6 +575,65 @@ int fx_z63_item51_apply_view_assist(FxZ63PortState *port, uint32_t enabled)
     return 0;
 }
 
+int fx_z63_view_assist_lut_sync(FxZ63PortState *port, uint32_t enabled)
+{
+    if (!port || enabled >= FX_Z63_VIEW_ASSIST_COUNT ||
+        !fx_z63_item51_feature_allowed(&port->item51,
+                                       FX_Z63_ITEM51_ALLOW_VIEW_ASSIST) ||
+        fx_z63_item51_record_busy())
+        return -1;
+    uint32_t current = 0u;
+    if (fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY, &current) != 1u)
+        return -1;
+    int saved = atomic_load_explicit(&port->item51.view_assist_lut_saved_valid,
+                                     memory_order_acquire) != 0u;
+    if (!saved) {
+        atomic_store_explicit(&port->item51.view_assist_lut_saved, current,
+                              memory_order_release);
+        atomic_store_explicit(&port->item51.view_assist_lut_saved_valid, 1u,
+                              memory_order_release);
+    }
+    if (current == enabled)
+        return 0;
+    if (fx_z63_video_native_set(FX_Z63_VIEW_ASSIST_KEY, enabled) != 1u) {
+        if (!saved)
+            atomic_store_explicit(&port->item51.view_assist_lut_saved_valid, 0u,
+                                  memory_order_release);
+        return -1;
+    }
+    uint32_t readback = 0u;
+    if (fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY, &readback) != 1u ||
+        readback != enabled) {
+        (void)fx_z63_video_native_set(FX_Z63_VIEW_ASSIST_KEY, current);
+        if (!saved)
+            atomic_store_explicit(&port->item51.view_assist_lut_saved_valid, 0u,
+                                  memory_order_release);
+        return -1;
+    }
+    fx_z63_view_assist_lut_invalidate();
+    return 0;
+}
+
+int fx_z63_view_assist_lut_restore(FxZ63PortState *port)
+{
+    if (!port)
+        return -1;
+    if (!atomic_load_explicit(&port->item51.view_assist_lut_saved_valid,
+                             memory_order_acquire))
+        return 0;
+    uint32_t saved = atomic_load_explicit(&port->item51.view_assist_lut_saved,
+                                          memory_order_acquire);
+    uint32_t readback = 0u;
+    if (fx_z63_video_native_set(FX_Z63_VIEW_ASSIST_KEY, saved) != 1u ||
+        fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY, &readback) != 1u ||
+        readback != saved)
+        return -1;
+    atomic_store_explicit(&port->item51.view_assist_lut_saved_valid, 0u,
+                          memory_order_release);
+    fx_z63_view_assist_lut_invalidate();
+    return 0;
+}
+
 int fx_z63_view_assist_restore(FxZ63PortState *port)
 {
     if (!port)

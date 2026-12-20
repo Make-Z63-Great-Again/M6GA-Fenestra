@@ -173,7 +173,10 @@ static void test_catalog_and_hidden_gate(void) {
             assert(gate.entries[i].registered == 1u);
             assert(gate.entries[i].armed == 0u && gate.entries[i].row_bound == 0u);
             assert(z63_extension_gate_set_feature(&gate, catalog[i].id_code, 1) ==
-                   Z63_GATE_ERR_GATED);
+                   Z63_GATE_OK);
+            assert(gate.entries[i].armed == 1u);
+            assert(z63_extension_gate_set_feature(&gate, catalog[i].id_code, 0) ==
+                   Z63_GATE_OK);
         }
     }
     assert(gate.last_result == 0);
@@ -222,7 +225,10 @@ static void test_visible_admit_matrix(void) {
         for (unsigned row = 0u; row <= 13u; ++row) {
             for (int logs = 0; logs <= 1; ++logs) {
                 int visible;
-                if (grade >= 0)
+                if (video_raw(parent))
+                    visible = parent == NRAW_FILE ? (row == 0u || row == 1u)
+                                                  : (row == 2u || row == 3u);
+                else if (grade >= 0)
                     visible = row == 4u || row == 5u ||
                               (logs && (row == 9u || row == 10u));
                 else if (parent == HV10)
@@ -241,8 +247,9 @@ static void test_visible_admit_matrix(void) {
                 }
             }
             if (row <= 12u) {
-                assert(video_row_tone(row) ==
-                       (row == 4u || row == 6u ? 0u : row == 7u ? 1u : 2u));
+                assert(video_row_tone(parent, row) ==
+                       (parent == HV10 && row == 12u ? 3u :
+                        row == 4u || row == 6u ? 0u : row == 7u ? 1u : 2u));
                 assert(video_row_log(row) ==
                        (row >= 9u ? 1u + (row - 9u) % 2u : 0u));
             }
@@ -312,7 +319,7 @@ static void test_video_page_build(void) {
     for (unsigned i = 0u; i < 3u; ++i) {
         unsigned j = 4u + i;
         assert(files.rows[j].word[6] == PR_STD + i);
-        assert((files.rows[j].word[4] & UINT32_C(0x221d)) == 0u);
+        assert((files.rows[j].word[4] & UINT32_C(0x2210)) == 0u);
         assert(files.events[j] == (uintptr_t)files.actions);
     }
     for (unsigned i = 4u; i < 10u; ++i)
@@ -348,8 +355,8 @@ static void test_video_page_build(void) {
     assert(tones.rows[11].word[6] == HV_SLOG);
     assert(tones.rows[12].word[6] == HV_LOG3);
     for (unsigned i = 9u; i < 13u; ++i) {
-        assert((tones.rows[i].word[4] & UINT32_C(0x221d)) == 0u);
-        assert(tones.events[i] == (uintptr_t)tones.actions);
+        assert((tones.rows[i].word[4] & UINT32_C(0x2210)) == 0u);
+        assert(tones.events[i] == (uintptr_t)tones.log_events);
     }
     assert(tones.rows[9].word[0] == 3343u && tones.rows[10].word[0] == 3344u);
     assert(tones.rows[11].word[0] == 3343u && tones.rows[12].word[0] == 3344u);

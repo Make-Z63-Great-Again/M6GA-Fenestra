@@ -9,6 +9,8 @@ struct FxZ63PortState;
 
 int fx_z63_item51_apply_view_assist(struct FxZ63PortState *port, uint32_t enabled);
 int fx_z63_view_assist_restore(struct FxZ63PortState *port);
+int fx_z63_view_assist_lut_sync(struct FxZ63PortState *port, uint32_t enabled);
+int fx_z63_view_assist_lut_restore(struct FxZ63PortState *port);
 uint64_t fx_z63_view_assist_matrix_table(void);
 uint64_t fx_z63_view_assist_curve_table(void);
 uint64_t fx_z63_view_assist_curve_a_table(void);

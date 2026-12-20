@@ -13,6 +13,7 @@
 #include "wav_shutter.h"
 #include "sound_layout.h"
 #include "item51_runtime.h"
+#include "log_interlock.h"
 #include "nlog_nr_runtime.h"
 #include "view_assist_runtime.h"
 #include "ai_menu.h"
@@ -413,8 +414,14 @@ static uint64_t video_tone_entry(FxNativePage *p) {
     uint32_t tone = video_get(parent == HV10 ? FX_Z63_NLOG_NR_TONE_H265 : FX_Z63_PRO_RES_TONE_KEY);
     uint32_t i = parent == HV10 ? (tone <= 2u ? 6u + tone : 6u) : (tone == 2u ? 5u : 4u);
     uint32_t log = 0;
-    if (logs && tone == 2u && fx_z63_item51_log_type(s->owner, &log) && log && log < 3u)
+    uint32_t file_type = parent == HV10 ? FX_Z63_LOG_FILE_H265_10 :
+                                         FX_Z63_LOG_FILE_PRORES;
+    if (logs && fx_z63_item51_log_type(s->owner, &log) && log && log < 3u &&
+        tone == fx_z63_log_expected_tone(file_type, log))
         i = (parent == HV10 ? 10u : 8u) + log;
+    if (parent == HV10 && tone == FX_Z63_LOG_TONE_LOG3G10 &&
+        (!logs || !fx_z63_item51_log_type(s->owner, &log) || log != FX_Z63_LOG_LOG3G10))
+        i = 6u;
     if (!video_visible(parent, i, logs)) return 0;
     video_mark(p, s->tones.rows[i].word[6], 1u);
     uint64_t r = VIDEO_FN(0x40590c28u, uint64_t (*)(FxNativePage *))(p);
@@ -448,10 +455,10 @@ static void video_pick(FxNativePage **nav) {
     }
     uint32_t key = parent == HV10 ? FX_Z63_NLOG_NR_TONE_H265 : FX_Z63_PRO_RES_TONE_KEY;
     uint32_t type = parent == HV10 ? 3u : 4u;
-    uint32_t tone = video_row_tone(row);
+    uint32_t tone = video_row_tone(parent, row);
     uint32_t log = video_row_log(row);
     uint32_t prior = video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY), before = video_get(key), old = 0;
-    if (prior < 1u || prior > 6u || before > 2u) return;
+    if (prior < 1u || prior > 6u || before > (parent == HV10 ? 3u : 2u)) return;
     if (logs) (void)fx_z63_item51_log_type(s->owner, &old);
     if (old != log && fx_z63_item51_apply_log_type(s->owner, log)) return;
     int capture = !s->owner->prores_captured;
@@ -1133,8 +1140,11 @@ static uint32_t log_label_type(const FxZ63PortState *owner, int32_t id)
     if (!fx_z63_item51_log_type(owner, &type) ||
         type == FX_Z63_LOG_NLOG || type >= FX_Z63_LOG_COUNT)
         return FX_Z63_LOG_COUNT;
+    uint32_t file_type = id == 0x30fc ? FX_Z63_LOG_FILE_PRORES :
+                                       FX_Z63_LOG_FILE_H265_10;
     return fx_z63_video_native_get(key, &tone) == 1u &&
-           tone == 2u ? type : FX_Z63_LOG_COUNT;
+           tone == fx_z63_log_expected_tone(file_type, type) ? type :
+                                                               FX_Z63_LOG_COUNT;
 }
 
 static uint32_t va_current(const FxZ63Menu *state) {
