@@ -8,6 +8,7 @@
 #include "fenestra_gate.h"
 #include "z63_feature_catalog.h"
 #include "boot_timing.h"
+#include "fn3.h"
 
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
