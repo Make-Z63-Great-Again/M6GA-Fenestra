@@ -611,7 +611,7 @@ static void put_fs_stat(uint8_t *out, const FxZ63DebugFsStat *st) {
 static uint32_t handle_gate_get(const FxZ63DebugBackend *backend, uint32_t feature_id,
                                 uint8_t *out, uint32_t *bytes) {
     if (feature_id != FX_Z63_DEBUG_GATE_MASTER &&
-        feature_id > FX_Z63_DEBUG_FEATURE_CARD_WRITE)
+        feature_id > FX_Z63_DEBUG_FEATURE_DEHAZE)
         return FX_Z63_DEBUG_BOUNDS;
     if (!backend || !backend->gate_get) return FX_Z63_DEBUG_UNSUPPORTED;
     FxZ63DebugGateRecord rec;

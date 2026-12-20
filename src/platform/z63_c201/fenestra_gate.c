@@ -10,6 +10,7 @@
 #include "prores_writer.h"
 #include "prores_writer_routes.h"
 #include "wav_shutter.h"
+#include "dehaze.h"
 #include "z63_feature_catalog.h"
 #include "fenestra_memory.h"
 #include "save_diag.h"
@@ -162,6 +163,10 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
         break;
     case Z63_FEATURE_CARD_WRITE:
         if (fx_z63_debug_write_arm && !fx_z63_debug_write_arm(port, 1))
+            return Z63_GATE_ERR_ARM;
+        break;
+    case Z63_FEATURE_DEHAZE:
+        if (fx_z63_dehaze_arm(port) != FX_OK)
             return Z63_GATE_ERR_ARM;
         break;
     case Z63_FEATURE_3D_LUT:
@@ -380,6 +385,9 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
         break;
     case Z63_FEATURE_PHOTO_ENHANCE:
         fx_z63_photo_enhance_reset(port);
+        break;
+    case Z63_FEATURE_DEHAZE:
+        fx_z63_dehaze_reset();
         break;
     default:
         break;

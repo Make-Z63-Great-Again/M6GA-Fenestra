@@ -888,8 +888,12 @@ int main(void) {
     assert(video_cat_page && video_cat_page != &g_setup_page);
     assert(focus_page && focus_page != &g_setup_page);
     assert(system_page && system_page != &g_setup_page);
-    /* V4 keeps dedicated submenu entries off the category switch pages. */
-    assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 2u);
+    /* V4 keeps dedicated submenu entries off the category switch pages.
+     * Dehaze is a visible default-off switch; no C2.01 Haze kernel is linked,
+     * so enabling it fails closed and the switch stays off. */
+    assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 3u);
+    assert(category_row((FxNativeMenu *)photo_page, u"去雾") != 0xffffffffu);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
     assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 11u);
     FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;
     uint32_t og_row = category_row(video_cat, u"N-RAW Open Gate");
@@ -959,7 +963,11 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"状态: 已启用 13/21 已存0m"));
+    assert(u16_eq(txt, u"状态: 已启用 13/22 已存0m"));
+    /* Dehaze has no C2.01 Haze kernel: enabling fails closed and stays off. */
+    assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
+                                             Z63_FEATURE_DEHAZE, 1) == Z63_GATE_ERR_ARM);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);
@@ -1691,6 +1699,7 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_ERR_STORE);
     assert(save_diag->step == 8u && save_diag->rc == 0u && save_diag->bytes == 21u);
     assert_diag_contains("gate_save=8:00000000:21");
+    assert_diag_contains("dehaze=disabled dehaze_preimage=unknown dehaze_provider=none dehaze_error=capability");
     assert_diag_contains(" lut_save=2:FFFFFFFF:0");
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
