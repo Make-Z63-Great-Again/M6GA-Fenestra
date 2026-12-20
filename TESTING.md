@@ -1,6 +1,6 @@
 # Z6III C2.01 Fenestra 集成测试包说明
 
-本包把 FN3、SDR-J/HEIF、C60/C120 RAW 预拍、格卡保护、宽画幅、陀螺仪侧车、DevTool、去雾、R3D NE 和拔卡保护合成到同一张卡包中。所有新增功能默认关闭，由测试者在相机菜单中按需开启。
+本包把 FN3、SDR-J/HEIF、C60/C120 RAW 预拍、格卡保护、宽画幅、陀螺仪侧车、DevTool、去雾、R3D NE、拔卡保护、Log3G10/S-Log3 与 N-RAW Open Gate 合成到同一张卡包中。所有新增功能默认关闭，由测试者在相机菜单中按需开启。
 
 安全边界：本包只更新存储卡上的 `FENESTRA\` 文件，不包含相机固件，也不指导刷写固件、Flash、NOR、NAND 或 NVM。不要用电脑直接修改相机内部存储；不要执行任何固件升级或写入机身存储的测试。实体卡由维护者写入，测试者只读拷贝诊断和成片。
 
@@ -101,12 +101,35 @@
 2. 确认出现原厂无卡提示，菜单和按键仍可操作，不死机；随后把卡插回 A 槽，确认出现原厂挂载提示并恢复正常拍照/回放。不要拔电池，不要强制断电。
 3. 只读复制插回后的 `DIAG.TXT`，记录 `media_removed`、`media_epoch`、`card_io_rejected`、`first_media_error`、`workers` 的变化（拔卡期间 `media_removed` 应锁存为 1，插回后归 0，`media_epoch` 递增）。若死机或必须拔电池，记录屏幕状态并回报。
 
+### 11. Log3G10 / S-Log3 与卡上 3D LUT
+
+开关：总开关 + `视频功能 > Log 格式`、`视频功能 > Log/View Assist`、`视频功能 > 自定义 3D LUT`，均默认关闭，按测试项显式开启。LUT 按当前 Log 隔离扫描 `FENESTRA\LUTS\NLOG`、`FENESTRA\LUTS\SLOG3`、`FENESTRA\LUTS\LOG3G10`；不要把不同 Log 的 `.cube` 混放。`LOG3G10` 目录随包附带 RED LUT；`NLOG`、`SLOG3` 可按目录内说明放入自己的有效 `.cube`。
+
+1. 保持相机原设置不变，先选一个与默认状态明显不同的原厂 View Assist 选项并记录当前值。打开扩展总开关和上述分项，进入 H.265 10-bit 视频。
+2. 在 `Log 格式` 选 Log3G10，确认菜单标签/图标显示 Log3G10；不要改 LUT 路由，录一段短片段并正常停止。
+3. 关机取卡，只读复制 `FENESTRA\DIAG.TXT`。确认 `log_type=2`、`tone=3`、`tone_key=0x06000F3E`、`tone_read_ok=1`、`tone_write_ok=1`、`log_selected=1`，`log_detect` 与 Log3G10 匹配，且 `assets_log_cave_read` / `assets_log_cave_write` 为正常非零地址。
+4. 在 `FENESTRA\LUTS\LOG3G10` 放一个有效 `.cube`，重新扫描并选中它，依次测试 `MONITOR`、`BURN`、`BOTH`、`OFF`，每档录一小段。确认监看只在 `MONITOR`/`BOTH` 生效，烧录只在 `BURN`/`BOTH` 生效；记录 `lut_selected`、`lut_active`、`lut_generation`、`lut_route`、`va_native` 和 `lut_error`，任一非零 `lut_error` 立即记录并回报。
+5. 每次切回 `OFF` 后确认此前记录的原厂 View Assist 精确值恢复，且用户显式选择未被 LUT 预览覆盖。再对 S-Log3 重复第 2–4 步：确认 `log_type=1`、`tone=2`、`tone_read_ok=1`、`tone_write_ok=1`，并使用 `FENESTRA\LUTS\SLOG3` 内的 `.cube`。
+6. 切到 N-Log 并用 `FENESTRA\LUTS\NLOG` 内的 `.cube` 验证目录隔离；切换 Log 后不应误用其他 Log 目录的 LUT，错配的旧恢复项应隐藏或回退到原厂标签，记录菜单表现与 `lut_*` 字段。
+7. 关闭自定义 3D LUT，再重新开启并重启；APP_READY 后确认保存的 LUT 状态恢复，同时用户显式 View Assist 值保持不变。再次记录 `lut_selected`、`lut_active`、`lut_generation`、`lut_route`、`lut_error`、`va_native`、`va_native_ok`。
+8. 切到 ProRes，分别选择两个自定义 Log，确认标签与当前 Log 一致且 `tone=2`。真机观察必须单独记录，不能以宿主夹具或 QEMU 结果代替；测完关闭各分项并重启，确认回到原厂菜单、Log 与 View Assist 行为。
+
+### 12. N-RAW Open Gate
+
+开关：总开关 + `视频功能 > N-RAW Open Gate`，默认关闭，一键全开不会自动打开它。仅 N-RAW 支持 Open Gate；H.265、H.264、ProRes 422 HQ、ProRes RAW、R3D NE 均保持 fail-closed，不应出现 Open Gate 选项。
+
+1. 打开开关前确认 `N-RAW Open Gate` 为关闭、帧尺寸为原厂选项。打开后进入 `视频记录 > 帧尺寸/帧速率`，确认只新增 6K `6048x4032` 和 4K `4032x2688` 的 30p、25p、24p；50p/60p 不支持，不应出现或应不可选。若不是 N-RAW 文件类型，确认原厂页面与选项不变。
+2. 在 N-RAW 下分别录 30p、25p、24p 的 6K 和 4K 各一段，共 6 段；每段确认能正常开始、稳定录制并正常停止，不冻结、不自动回滚。
+3. **不要在相机取景器回放 Open Gate N-RAW 片段**：回放修复尚未移植，现有 z63patch v0.2.0 记录每帧约 390 KB 越界风险。要检查成片时关机取卡，用电脑或 NLE 读取；需要机内回放时先停测并回报，等待后续回放修复。
+4. 用电脑/NLE 逐段确认实际文件几何分别为 6048×4032（6K）与 4032×2688（4K）且帧率正确。记录主文件、代理文件和元数据中的实际尺寸；NCTG 高度/proxy/crop 与代理 SPS 修正未接入，若代理或元数据不一致，保留原文件并回报。
+5. 确认实时取景/AF 仍是原厂 16:9 分区：3:2 蒙版和 Open Gate AF 尚未移植，不应把显示变化误判为 AF 已支持。测试完毕关闭 `N-RAW Open Gate` 和总开关，重启确认恢复原厂帧尺寸、录制与显示行为；若冻结或尺寸错误，记录具体帧率、6K/4K、菜单路径并只读回传 `DIAG.TXT` 与成片。
+
 ## 出问题回传什么
 
 优先只读复制 `FENESTRA\DIAG.TXT`；它记录了各功能的开关、路由和错误字段。其次回传：
 
 - 出问题的准确菜单路径、操作顺序、发生时间、卡槽（A/B）、卡格式（exFAT/FAT32）和是否重启过；
-- 相关原始文件：`.HIF`/`.JPG`、成对 NEF+JPG、`.MOV` 与其同名 `.gcsv`、`.R3D` 首文件；
+- 相关原始文件：`.HIF`/`.JPG`、成对 NEF+JPG、`.MOV` 与其同名 `.gcsv`、`.R3D` 首文件、Log/Open Gate 测试成片及对应 `.cube`；
 - DevTool 的 `doctor`/`list`/`read-all` 命令输出与报错文字；
 - 如涉及 FN3，附只读复制的 `FENESTRA\FN3.CFG`；不要发送与问题无关的个人照片视频。
 
