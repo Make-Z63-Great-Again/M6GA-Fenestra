@@ -30,6 +30,8 @@ typedef struct {
     uint32_t reserved_owner;
     uint64_t lease;
     uint32_t kind;
+    _Atomic uint32_t auto_active;
+    _Atomic uint32_t h265_open;
 } FxZ63RecordSession;
 
 typedef struct {
