@@ -204,7 +204,7 @@ static int pc_y_ok(uint64_t y) {
     return y != 0u && pc_win(y, UINT64_C(PC_Y_PVGA + 0x18));
 }
 
-static int pc_live_control(FxZ63PortState *port) {
+static int pc_live_control(const FxZ63PortState *port) {
     return port && fx_z63_item51_master(&port->item51) &&
         fx_z63_fenestra_feature_allowed(port, FX_Z63_RAW_PRECAPTURE_FEATURE_ID);
 }
@@ -625,7 +625,7 @@ FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
     return FX_OK;
 }
 
-void fx_z63_pc_diag(FxZ63PortState *port, uint32_t *plan_valid,
+void fx_z63_pc_diag(const FxZ63PortState *port, uint32_t *plan_valid,
                     uint32_t *frame_mode, uint32_t *mark_calls) {
     const uint32_t pv = plan_word(&s_plan.valid) ? 1u : 0u;
     uint32_t fm = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;

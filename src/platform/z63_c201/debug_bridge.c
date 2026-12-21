@@ -1051,7 +1051,7 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " pc_refuse_why=");
     pos = diag_append_u32(buf, cap, pos, state->precapture.last_refused);
     {
-        extern void fx_z63_pc_diag(FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
+        extern void fx_z63_pc_diag(const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
         uint32_t pv = 0u, fm = 3u, mc = 0u;
         if (fx_z63_pc_diag) fx_z63_pc_diag(state, &pv, &fm, &mc);
         pos = diag_append_str(buf, cap, pos, " plan_valid=");
