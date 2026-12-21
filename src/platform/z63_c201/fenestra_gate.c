@@ -650,8 +650,8 @@ static int host_state_load(void *ctx, int *out_master_on,
         if (rec.crc32 != expected_crc)
             return Z63_GATE_ERR_STATE;
         *out_master_on = rec.master_on != 0u ? 1 : 0;
-        /* FXGT1 predates the independently opt-in LUT, Open Gate and card-write bits. */
-        *out_enabled_mask = UINT64_C(0x01ffffff);
+        /* FXGT1 predates independently opt-in debug bridge, LUT, Open Gate and card write. */
+        *out_enabled_mask = UINT64_C(0x01dfffff);
         return 1;
     }
     return Z63_GATE_ERR_STATE;

@@ -1058,10 +1058,10 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_OK);
     assert(!fx_z63_item51_opengate(&state1, 6u, 0, 0));
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_OK);
-    /* Bug C: first boot arms the debug bridge and opens the PTP endpoint. */
-    assert(fx_z63_fenestra_feature_allowed(&state1, "debug_bridge") == 1);
-    assert(state1.debug.enabled == 1u);
-    assert(atomic_load(&state1.ptp.enabled) == 1u);
+    /* Debug bridge is default-off; the System menu toggle is the explicit arm. */
+    assert(fx_z63_fenestra_feature_allowed(&state1, "debug_bridge") == 0);
+    assert(state1.debug.enabled == 0u);
+    assert(atomic_load(&state1.ptp.enabled) == 0u);
     assert(fx_z63_item51_select_desqueeze(&state1, FX_Z63_DESQ_150) == 1);
     assert(fx_z63_item51_desq_ratio(&state1) == FX_Z63_DESQ_150);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.nlog_nr") == 1);
@@ -1180,13 +1180,13 @@ int main(void) {
         assert(category_row(sys_menu, u"卡写入 Card write") != 0xffffffffu);
         uint32_t dbg_row = category_row(sys_menu, u"只读调试桥");
         assert(dbg_row != 0xffffffffu);
-        /* Menu toggle OFF revokes; ON opens ptp.enabled without the module UI. */
-        assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
+        /* Default OFF; menu toggle ON opens ptp.enabled without the module UI. */
         assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
         assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
         assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
-        /* Fail closed when the PTP preimage is not ready: arm refused + rolled back. */
         assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
+        assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
+        /* Fail closed when the PTP preimage is not ready: arm refused + rolled back. */
         atomic_store(&state1.ptp_ready, 0u);
         assert(row_select_cb(sys_menu, dbg_row)(0) == 0u);
         assert(!fx_z63_fenestra_feature_allowed(&state1, "debug_bridge"));
@@ -1740,7 +1740,7 @@ int main(void) {
     FxServiceReply asset_rep = {0};
     assert(fx_z63_assets_resource(FX_RESOURCE_CALL, &asset_req, &asset_rep) == FX_OK);
 
-    /* Debug bridge and PTP were armed at first boot. C2.01 has no module UI:
+    /* Debug bridge and PTP were armed by the menu toggle. C2.01 has no module UI:
      * the binding attach must keep the gate-armed bridge instead of clearing it. */
     assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
     assert(state1.debug.write_enabled == 0u);
@@ -1988,7 +1988,7 @@ int main(void) {
     assert(fx_z63_fenestra_feature_allowed(&legacy, "h265_quality") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "nraw_tier") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "desqueeze") == 1);
-    assert(fx_z63_fenestra_feature_allowed(&legacy, "debug_bridge") == 1);
+    assert(fx_z63_fenestra_feature_allowed(&legacy, "debug_bridge") == 0);
     assert(!fx_z63_fenestra_gate_feature_enabled(&legacy, Z63_FEATURE_NRAW_OPENGATE));
     assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT3\0\0", 8u) == 0);
 
@@ -2025,6 +2025,7 @@ int main(void) {
     fx_z63_debug_prepare(&state4);
     fx_z63_ptp_probe(&state4);
     assert(fx_z63_fenestra_gate_boot(&state4) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_set_feature(&state4, Z63_FEATURE_DEBUG_BRIDGE, 1) == Z63_GATE_OK);
     assert(state4.fenestra_adapter.gate.last_result == Z63_GATE_OK);
     assert(state4.fenestra_adapter.last_result == Z63_GATE_OK);
     const FxZ63SaveDiag *save_diag = fx_z63_fenestra_gate_save_diag();
