@@ -769,7 +769,7 @@ static const uint64_t mock_slot_va[MOCK_SLOT_COUNT] = {
 };
 static const uint32_t mock_slot_stock[MOCK_SLOT_COUNT] = {
     0x7100091FU, 0x9A890179U, 0x12003C08U, 0x7107D41FU, 0x540000A1U,
-    0x12003C08U, 0x12003C08U, 0xA9BD5FFEU, 0x941457C3U, 0x9414573BU,
+    0x12003C08U, 0x12003C08U, 0xA9BD5FFEU, 0x941467C3U, 0x9414573BU,
     0xF2E0000DU,
 };
 static uint32_t mock_slots[MOCK_SLOT_COUNT];
@@ -1022,19 +1022,38 @@ static void assert_gamut_probe(int cave_index)
  * firmware bytes are copied into the repository. */
 #include "z63_slot10_interp.h"
 
-/* Returns 0 when the 52 stock words were read from the local image. */
-static int slot10_load_stock(uint8_t *dst)
+/* Reads len bytes at va from the local C2.01 EG image (file offset =
+ * VA - 0x40160000). Returns 0 on success, -1 when the image is not set. */
+static int image_read(uint64_t va, void *dst, size_t len)
 {
     const char *path = getenv("FENESTRA_Z63_ORIGINAL");
     if (!path || !*path) return -1;
     FILE *fp = fopen(path, "rb");
     if (!fp) return -1;
     int ok = -1;
-    if (fseek(fp, 0x4111D12CULL - 0x40160000ULL, SEEK_SET) == 0 &&
-        fread(dst, 1u, 52u * 4u, fp) == 52u * 4u)
+    if (fseek(fp, (long)(va - 0x40160000ULL), SEEK_SET) == 0 &&
+        fread(dst, 1u, len, fp) == len)
         ok = 0;
     fclose(fp);
     return ok;
+}
+
+/* Slot preimages in the fixture must be the real C2.01 words: a wrong stock
+ * word makes z63_a64_inspect_slots reject the slot on the camera and the
+ * whole Log apply fails closed. Checked against the local image when set. */
+static void assert_slot_stock_matches_image(void)
+{
+    uint8_t buf[4];
+    int checked = 0;
+    for (uint32_t i = 0u; i < MOCK_SLOT_COUNT; i++) {
+        if (image_read(mock_slot_va[i], buf, 4u) != 0) {
+            if (checked == 0) return; /* image not set */
+            assert(0 && "slot stock: image read failed mid-table");
+        }
+        checked++;
+        assert(load_le32(buf) == mock_slot_stock[i]);
+    }
+    printf("slot stock preimages: %d match the local image\n", checked);
 }
 
 
@@ -1053,7 +1072,7 @@ static void assert_slot10_equivalence(int cave_index)
     z63_slot10_cpu_t entry;
     z63_slot10_vm_t a, b;
 
-    if (slot10_load_stock(stock_fw) != 0) {
+    if (image_read(SLOT10_FW_BASE, stock_fw, sizeof(stock_fw)) != 0) {
         printf("slot10 equivalence: skipped (FENESTRA_Z63_ORIGINAL not set)\n");
         return;
     }
@@ -1417,6 +1436,7 @@ int main(void)
     assert_seventh_slot(1, Z63_LOG_TYPE_SLOG3);
     assert_gamut_probe(1);
     assert_slot10_equivalence(1);
+    assert_slot_stock_matches_image();
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_LOG3G10) == 0);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
     assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
@@ -1446,7 +1466,7 @@ int main(void)
     assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_NLOG);
     /* back to stock: both caller memcpys are the stock bl memcpy again */
-    assert(mock_slots[8] == 0x941457C3U && mock_slots[9] == 0x9414573BU);
+    assert(mock_slots[8] == 0x941467C3U && mock_slots[9] == 0x9414573BU);
     /* ...and the probe slot is the stock movk again, so the probe reports none */
     assert(mock_slots[10] == 0xF2E0000DU);
     {

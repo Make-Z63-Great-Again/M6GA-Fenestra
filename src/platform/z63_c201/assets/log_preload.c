@@ -78,7 +78,7 @@ static void fill_log_type_slots(z63_a64_word_slot_t s[LOG3G10_SLOT_COUNT],
     s[5] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_E4084_ENTRY,     0x12003C08U, a64_b(Z63_VA_LOG3G10_E4084_ENTRY, cave_base + 0x100ULL)};
     s[6] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_E2BE8_ENTRY,     0x12003C08U, a64_b(Z63_VA_LOG3G10_E2BE8_ENTRY, cave_base + 0x140ULL)};
     s[7] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_CURVE_ENTRY,     0xA9BD5FFEU, a64_b(Z63_VA_LOG3G10_CURVE_ENTRY, cave_base + 0x180ULL)};
-    s[8] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_A_ENTRY,     0x941457C3U, a64_b(Z63_VA_LOG3G10_NLG_A_ENTRY, cave_base + 0x300ULL)};
+    s[8] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_A_ENTRY,     0x941467C3U, a64_b(Z63_VA_LOG3G10_NLG_A_ENTRY, cave_base + 0x300ULL)};
     s[9] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_B_ENTRY,     0x9414573BU, a64_b(Z63_VA_LOG3G10_NLG_B_ENTRY, cave_base + 0x340ULL)};
     s[10] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_GAMUT_ENTRY,    0xF2E0000DU, a64_b(Z63_VA_LOG3G10_GAMUT_ENTRY, cave_base + 0x540ULL)};
 }

@@ -169,6 +169,7 @@ class Item51Tests(unittest.TestCase):
             run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(run.stdout.count("slot10 equivalence: ok cave="), 2, run.stdout)
+            self.assertIn("slot stock preimages: 11 match the local image", run.stdout)
             self.assertNotIn("slot10 equivalence: skipped", run.stdout)
 
     def test_opengate_geometry_and_header_fixture(self):
