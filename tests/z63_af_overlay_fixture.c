@@ -12,6 +12,8 @@
 #undef memcpy
 #undef memmove
 #undef memcmp
+#undef strchr
+#undef strcmp
 
 static FxZ63PortState host_port;
 static FxZ63RecordSession host_record;

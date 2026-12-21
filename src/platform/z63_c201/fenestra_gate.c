@@ -18,10 +18,6 @@
 #include "fenestra_memory.h"
 #include "save_diag.h"
 #include "gyro_sidecar.h"
-static char *fx_strchr(char *s, int c) { while (*s && *s != (char)c) ++s; return *s ? s : 0; }
-static int fx_strcmp(const char *a, const char *b) { while (*a && *a == *b) { ++a; ++b; } return (unsigned char)*a - (unsigned char)*b; }
-#define strchr fx_strchr
-#define strcmp fx_strcmp
 #include "../../card_boot_native.h"
 
 extern int fx_card_port_boot_aborted(void);
