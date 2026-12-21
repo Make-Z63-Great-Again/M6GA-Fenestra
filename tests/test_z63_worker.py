@@ -10,6 +10,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Z63WorkerTests(unittest.TestCase):
+    def test_table_footprint_counts_only_distinct_blocks(self):
+        cc = shutil.which('clang') or shutil.which('gcc')
+        self.assertIsNotNone(cc)
+        (ROOT/'build').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT/'build', prefix='z63-footprint-') as tmp:
+            exe = Path(tmp)/'fixture.exe'
+            subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
+                '-I', 'src/platform/z63_c201', 'tests/z63_table_footprint_fixture.c', '-o', str(exe)],
+                cwd=ROOT, check=True, timeout=60)
+            subprocess.run([str(exe)], check=True, timeout=10)
+
     def test_worker_rejects_missing_guard_and_retains_uncertain_task(self):
         cc = shutil.which('clang') or shutil.which('gcc')
         self.assertIsNotNone(cc)

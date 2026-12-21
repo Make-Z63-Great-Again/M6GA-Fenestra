@@ -4,6 +4,7 @@
 #include "fenestra_memory.h"
 #include "fenestra_module_load_buffer.h"
 #include "fenestra_core_port.h"
+#include "table_footprint.h"
 #define FN(a,t) ((t)(uintptr_t)(a))
 #define PACKAGE FX_NATIVE_MODULE_PACKAGE_LIMIT
 #define IMAGE FX_NATIVE_MODULE_IMAGE_LIMIT
@@ -85,7 +86,32 @@ FxResult fx_z63_session_layout(uint32_t package,uint32_t image,FxExecLayout *lay
         (FxModuleStacks){FX_MODULE_STACK_DEFAULT,FX_MODULE_STACK_DEFAULT},layout);
 }
 FxResult fx_z63_session_layout_stacks(uint32_t package,uint32_t image,FxModuleStacks stacks,FxExecLayout *layout) {
+    if(!layout)return FX_ARGUMENT;
     if(package>PACKAGE || image>IMAGE)return FX_BOUNDS;
+    /* One private root + one table per distinct 1 GiB and 2 MiB block touched
+     * by this view. The shift window in init_stacks keeps every scope in the
+     * single 1 GiB block 0xa00000000..0xa3ffffff; allow for an unaligned
+     * crossing of one more 2 MiB block. */
+    FxImageBounds b;fx_core_image_bounds(&b);
+    FxZ63TableFootprint f={{0},0u,{0},0u};
+    if(fx_z63_footprint_add(&f,b.core_rx_begin,b.core_rx_end) &&
+       fx_z63_footprint_add(&f,b.core_rw_begin,b.core_rw_end) &&
+       fx_z63_footprint_add(&f,b.port_rx_begin,b.port_rx_end) &&
+       fx_z63_footprint_add(&f,b.port_rw_begin,b.port_rw_end) &&
+       fx_z63_footprint_remember(f.g1,&f.g1_count,FX_Z63_FOOTPRINT_1G,FX_Z63_SCOPE_WINDOW_1G)) {
+        uint32_t base=1u+f.g1_count+f.m2_count;
+        for(uint32_t tables=base+1u;tables<=FX_Z63_TABLES;) {
+            FxExecLayout p;
+            FxResult r=fx_exec_layout_stacks_tables((uint32_t)sizeof(FxZ63ModuleSession),
+                package,image,EXCHANGE,0u,stacks,tables,&p);
+            if(r!=FX_OK)return r;
+            uint32_t spans=(p.bytes+2093055u)/2097152u+1u;
+            uint32_t want=base+spans;
+            if(want==tables){*layout=p;return FX_OK;}
+            tables=want;
+        }
+        return FX_BUDGET;
+    }
     return fx_exec_layout_stacks((uint32_t)sizeof(FxZ63ModuleSession),package,image,EXCHANGE,0u,stacks,layout);
 }
 FxResult fx_z63_session_init(void *allocation,uint32_t bytes,uint32_t package,uint32_t image,
