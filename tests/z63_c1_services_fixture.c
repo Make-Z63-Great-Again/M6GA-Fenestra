@@ -16,6 +16,7 @@
 #include "../src/platform/z63_c201/sdk_services/z63_tone.h"
 #include "../src/platform/z63_c201/sdk_services/z63_video_color.h"
 #include "../src/platform/z63_c201/sdk_services/z63_card_config.h"
+#include "../src/platform/z63_c201/sdk_services/z63_view_assist.h"
 
 /* ------------------------------------------------------------------ */
 /* Mock C2.01 Log slot/cave memory                                     */
@@ -461,6 +462,24 @@ static void test_color_lifecycle_and_commit(void)
         &va_record_bytes, &va_generation);
     assert(published && va_record_bytes == FX_Z63_VIDEO_COLOR_VA_BYTES);
     assert(memcmp(published, va.record, FX_Z63_VIDEO_COLOR_VA_BYTES) == 0);
+    mock_tone_values[3] = FX_Z63_VIEW_ASSIST_ON; /* native View Assist key */
+    uint64_t pub_m = z63_svc_view_assist_table(&host_port,
+                                               Z63_SVC_VA_TABLE_MATRIX);
+    uint64_t pub_a = z63_svc_view_assist_table(&host_port,
+                                               Z63_SVC_VA_TABLE_CURVE_A);
+    uint64_t pub_b = z63_svc_view_assist_table(&host_port,
+                                               Z63_SVC_VA_TABLE_CURVE_B);
+    assert(pub_m && pub_a && pub_b);
+    assert(*(const uint64_t *)(uintptr_t)pub_m ==
+           (uint64_t)(uintptr_t)(published + 0u));
+    assert(*(const uint64_t *)(uintptr_t)pub_a ==
+           (uint64_t)(uintptr_t)(published + 0x18u));
+    assert(*(const uint64_t *)(uintptr_t)pub_b ==
+           (uint64_t)(uintptr_t)(published + 0x98u));
+    mock_tone_values[3] = FX_Z63_VIEW_ASSIST_OFF;
+    assert(z63_svc_view_assist_table(&host_port,
+                                     Z63_SVC_VA_TABLE_MATRIX) == 0u);
+    mock_tone_values[3] = FX_Z63_VIEW_ASSIST_ON;
 
     assert(svc_call(z63_svc_video_color_resource, &owner1, 11u,
                     FX_Z63_VIDEO_COLOR_STATUS, 0, 0u, &reply) == FX_OK);
@@ -482,6 +501,9 @@ static void test_color_lifecycle_and_commit(void)
     assert(mock_tone_values[2] == 1u);
     published = z63_svc_video_color_view_assist_record(0, 0);
     assert(published == 0);
+    assert(z63_svc_view_assist_table(&host_port,
+                                     Z63_SVC_VA_TABLE_MATRIX) == 0u);
+    mock_tone_values[3] = 0u;
 
     /* Stock-curve Log3G10 on the ProRes carrier, no custom VA record. */
     curve_bytes = make_curve(&curve, FX_Z63_LOG_LOG3G10,
