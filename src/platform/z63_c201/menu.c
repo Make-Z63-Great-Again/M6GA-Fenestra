@@ -987,7 +987,8 @@ static void sync_declared_pages(FxZ63Menu *state) {
  * a plugin that disappeared leaves nothing behind: the caller answers 0 and
  * the stock router keeps the user on the category page. */
 static uint32_t own_row_select(void *context);
-static int build_own_page(FxZ63Menu *state, uint32_t owner) {
+static int build_own_page(FxZ63Menu *state, uint32_t owner, uint32_t page_id,
+                          uint32_t title_text, uint32_t parent_page) {
     FxNativeEntry entries[Z63_MENU2_ROWS];
     uint32_t help[Z63_MENU2_ROWS];
     uint32_t count = z63_menu2_own_page(state->owner, owner, state->decl_own, Z63_MENU2_ROWS);
@@ -999,7 +1000,7 @@ static int build_own_page(FxZ63Menu *state, uint32_t owner) {
         entries[i].submenu = 0u;
         entries[i].value = 0u;
         entries[i].action = (uintptr_t)own_row_select;
-        entries[i].next = MENU2_OWN_PAGE;
+        entries[i].next = page_id;
         help[i] = ids.help;
     }
     state->decl_own_count = count;
@@ -1012,11 +1013,11 @@ static int build_own_page(FxZ63Menu *state, uint32_t owner) {
         setup(), state->donor_row, state->navigation, state->nav_terminal,
         0x2abu, {state->select_events[0], state->select_events[1],
                  state->select_events[2], state->select_events[3]},
-        0x712u, SYSTEM_CATEGORY_PAGE,
+        0x712u, parent_page,
     };
     memset(&state->own_page_menu, 0, sizeof(state->own_page_menu));
-    if (fx_native_menu_build(&state->own_page_menu, &profile, MENU2_OWN_PAGE,
-                             CAT_SYSTEM_TITLE_TEXT, entries, count, callbacks) != FX_OK)
+    if (fx_native_menu_build(&state->own_page_menu, &profile, page_id,
+                             title_text, entries, count, callbacks) != FX_OK)
         return 0;
     for (uint32_t i = 0u; i < count; ++i)
         state->own_page_menu.rows[i].word[1] = help[i];
@@ -1062,7 +1063,14 @@ static int sync_layouts(FxZ63Menu *state) {
     if (!state || !state->owner)
         return 0;
     uint32_t feature_mask = 0u;
-
+    FxZ63Menu2Slot *nraw_slot =
+        z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW);
+    FxZ63Menu2Slot *h265_slot =
+        z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265);
+    if (nraw_slot)
+        feature_mask |= FX_Z63_VIDEO_FEATURE_NRAW;
+    if (h265_slot)
+        feature_mask |= FX_Z63_VIDEO_FEATURE_H265;
     if (fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
         feature_mask |= FX_Z63_VIDEO_FEATURE_NLOG_NR;
     const int enable_va =
@@ -1077,15 +1085,21 @@ static int sync_layouts(FxZ63Menu *state) {
     const uint32_t combined = feature_mask |
                               (enable_va ? UINT32_C(0x100) : 0u) |
                               (enable_bl ? UINT32_C(0x200) : 0u) |
-                              (enable_lut ? UINT32_C(0x400) : 0u);
+                              (enable_lut ? UINT32_C(0x400) : 0u) |
+                              (nraw_slot ? ((nraw_slot->text_slot + 1u) << 12) : 0u) |
+                              (h265_slot ? ((h265_slot->text_slot + 1u) << 18) : 0u);
     if (state->layout_mask == combined)
         return 1;
     if (state->video_installed && state->stock_video_rows && state->stock_video_events) {
+        FxZ63Menu2Text nraw_ids = {0}, h265_ids = {0};
+        if (nraw_slot) z63_menu2_text_ids(nraw_slot, &nraw_ids);
+        if (h265_slot) z63_menu2_text_ids(h265_slot, &h265_ids);
         FxZ63VideoLayout video_layout = {
             .nraw_row = 0x7f40u, .h265_row = 0x7f41u,
             .desq_row = 0x7f42u,
             .lut_row = 0x7f45u,
-            .nraw_text = NRAW_ROW_TEXT, .h265_text = H265_ROW_TEXT,
+            .nraw_text = nraw_slot ? nraw_ids.title : NRAW_ROW_TEXT,
+            .h265_text = h265_slot ? h265_ids.title : H265_ROW_TEXT,
             .desq_text = DESQ_ROW_TEXT,
             .lut_text = LUT_ROW_TEXT,
             .terminal = 0x3f2u, .nraw_page = NRAW_OPTION_PAGE,
@@ -1794,7 +1808,7 @@ photo_done:
 }
 
 static int custom_option_page(uint32_t page) {
-    return page == H265_OPTION_PAGE ||
+    return page == H265_OPTION_PAGE || page == NRAW_OPTION_PAGE ||
            page == DESQ_OPTION_PAGE || page == PRORES_OPTION_PAGE ||
            page == NLONR_OPTION_PAGE ||
            page == LOG_OPTION_PAGE || page == VA_OPTION_PAGE ||
@@ -1822,7 +1836,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     FxZ63PortState *owner = fx_z63_port_state();
     if (owner && !menu_state() &&
         (page == FENESTRA_PAGE || page == VIDEO_PAGE || page == MONITOR_PAGE ||
-         page == H265_OPTION_PAGE ||
+         page == H265_OPTION_PAGE || page == NRAW_OPTION_PAGE ||
          page == DESQ_OPTION_PAGE || page == VIDEO_FILE || page == VIDEO_TONE ||
          page == NLONR_OPTION_PAGE || page == VA_OPTION_PAGE ||
          page == BL_OPTION_PAGE || page == FRAME_PAGE_ID ||
@@ -1846,7 +1860,21 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
             state->decl_active_category = 0u;
             /* A plugin that vanished takes its page with it: stay on the
              * category page instead of showing a dead list. */
-            if (!plugin || !build_own_page(state, plugin)) return 0;
+            if (!plugin || !build_own_page(state, plugin, MENU2_OWN_PAGE,
+                                           CAT_SYSTEM_TITLE_TEXT, SYSTEM_CATEGORY_PAGE)) return 0;
+            return &state->own_page_menu.page;
+        }
+        if (page == NRAW_OPTION_PAGE || page == H265_OPTION_PAGE) {
+            uint32_t place = page == NRAW_OPTION_PAGE
+                ? FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW
+                : FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
+            FxZ63Menu2Slot *slot = z63_menu2_place_slot(state->owner, place);
+            if (!slot || !fx_z63_item51_master(&state->owner->item51)) return 0;
+            FxZ63Menu2Text ids;
+            z63_menu2_text_ids(slot, &ids);
+            state->owner->menu2.own_page_owner = slot->owner;
+            state->decl_active_category = 0u;
+            if (!build_own_page(state, slot->owner, page, ids.title, VIDEO_PAGE)) return 0;
             return &state->own_page_menu.page;
         }
         (void)sync_layouts(state);
@@ -1967,6 +1995,15 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (state && page == MENU2_OWN_PAGE) {
         uint32_t plugin = state->owner->menu2.own_page_owner;
         if (!plugin) return 0u;
+        return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
+    }
+    if (state && (page == NRAW_OPTION_PAGE || page == H265_OPTION_PAGE)) {
+        uint32_t place = page == NRAW_OPTION_PAGE
+            ? FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW
+            : FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
+        if (!fx_z63_item51_master(&state->owner->item51) ||
+            !z63_menu2_place_owner(state->owner, place))
+            return 0u;
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     }
     if (state && fx_z63_item51_master(&state->owner->item51)) {

@@ -412,6 +412,8 @@ enum {
     FX_Z63_MENU_PLACE_CAT_SYSTEM,       /* 扩展功能 › 系统与调试 */
     FX_Z63_MENU_PLACE_OWN_PAGE,         /* the plugin's own sub page */
     FX_Z63_MENU_PLACE_NATIVE_SETUP,     /* camera Setup menu, after Fenestra */
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW,/* camera Movie menu, row 9 (0x31B5) */
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265,/* camera Movie menu, after N-RAW */
     FX_Z63_MENU_PLACE_COUNT
 };
 enum {
@@ -419,7 +421,8 @@ enum {
     FX_Z63_MENU2_CONTROL_CHOICE,        /* value = option index */
     FX_Z63_MENU2_CONTROL_ACTION,        /* each press dispatches an event */
     FX_Z63_MENU2_CONTROL_STATUS,        /* read only; option_count=1, shows options[0] */
-    FX_Z63_MENU2_CONTROL_SUBPAGE        /* enters the plugin's own page */
+    FX_Z63_MENU2_CONTROL_SUBPAGE,       /* enters the plugin's own page */
+    FX_Z63_MENU2_CONTROL_RADIO          /* exclusive radio row on own page: 0=off, 1=selected, 2=failed */
 };
 enum { FX_Z63_MENU2_REGISTER=0u,FX_Z63_MENU2_UPDATE=1u,FX_Z63_MENU2_UNREGISTER=2u,
        FX_Z63_MENU2_PLACE_INFO=3u,FX_Z63_MENU2_EVENT=4u };
