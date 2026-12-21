@@ -28,7 +28,7 @@ class RouteBProductionTests(unittest.TestCase):
                 "core/extension_gate", "-I", "adapters/fenestra",
                 "src/platform/z63_c201/item51.c",
                 "src/platform/z63_c201/photo_tools.c",
-                "src/platform/z63_c201/photo_roi.c",
+                "src/platform/z63_c201/sdk_services/z63_photo_tools.c",
                 "src/memory.c",
                 "tests/z63_routeb_production_fixture.c",
                 "-o", str(binary),

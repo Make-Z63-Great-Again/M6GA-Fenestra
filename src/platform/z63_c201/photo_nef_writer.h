@@ -2,11 +2,8 @@
 #define FENESTRA_Z63_PHOTO_NEF_WRITER_H
 
 #include "fenestra_platform.h"
-#include "photo_crop.h"
 #include <stddef.h>
 #include <stdint.h>
-
-struct FxZ63PortState;
 
 /* Stock C2.01 tag writers derive both crop records from the same 0x280
  * rectangle in the shot record:
@@ -14,12 +11,19 @@ struct FxZ63PortState;
  *   0x4071b0c0  NEFInfo  0x000B -> 16 bytes version[4], left, top, width,
  *                                 height, CRC-16/CCITT-FALSE over the first
  *                                 12 bytes, then 2 pad bytes.
- * Both are patched in place after the stock writer has emitted its record,
- * so the version bytes and the surrounding IFD stay untouched. */
+ * Both are patched only from a fully staged copy after the stock writer has
+ * emitted its record; a failed patch leaves the stock record untouched. */
 #define FX_Z63_NEF_CROP45_BYTES 8u
 #define FX_Z63_NEF_INFO0B_BYTES 16u
 #define FX_Z63_NEF_INFO0B_CRC_AT 12u
 #define FX_Z63_NEF_INFO0B_CRC_SPAN 12u
+
+typedef struct {
+    uint16_t x0;
+    uint16_t y0;
+    uint16_t width;
+    uint16_t height;
+} FxZ63PhotoCropRect;
 
 uint16_t fx_z63_nef_crc16(const uint8_t *bytes, size_t length);
 
@@ -28,11 +32,6 @@ FxResult fx_z63_nef_write_crop45(uint8_t *record,
                                  const FxZ63PhotoCropRect *rect);
 FxResult fx_z63_nef_write_info0b(uint8_t *record,
                                  const FxZ63PhotoCropRect *rect);
-
-/* Patch the stock-written records for an uncropped RAW shot.  Returns 1 when
- * a patch was applied and 0 when the feature is gated off or nothing changed. */
-int fx_z63_nef_patch_crop45(struct FxZ63PortState *port, uint8_t *record);
-int fx_z63_nef_patch_info0b(struct FxZ63PortState *port, uint8_t *record);
 
 /* Firmware entry adapters.  Each calls the stock handler through its
  * displaced-first-instruction stub, then patches the emitted record. */

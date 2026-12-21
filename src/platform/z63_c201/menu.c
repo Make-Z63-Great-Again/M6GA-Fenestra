@@ -1858,8 +1858,6 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
             if (page == FX_Z63_PHOTO_AREA_PAGE &&
                 state->photo_stock_area &&
                 state->photo_stock_area->descriptor == UINT64_C(0xa028d85b0)) {
-                uint32_t synced = FX_Z63_PHOTO_AREA_FX;
-                (void)fx_z63_photo_tools_sync_area(state->owner, &synced);
                 return &state->area_menu.page;
             }
             if (page == FX_Z63_PHOTO_TONE_PAGE &&

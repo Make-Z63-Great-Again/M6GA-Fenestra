@@ -490,52 +490,137 @@ static inline FxResult fx_sdk_z63_pixel_shift_cancel(FxSdkClient *c,
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_CANCEL,0u,0,0u);
 }
 
-/* z63.photo.tools v1: bounded still-photo tool state and selection. The Port
- * applies only the four stock image areas; retired/non-stock identities remain
- * fail-closed. */
-#define FX_Z63_PHOTO_TOOLS_BINDING "z63.photo.tools"
-#define FX_Z63_PHOTO_TOOLS_VERSION 1u
+/* camera.photo.tools v2: the plugin owns every still-photo policy (selection
+ * state machine, transactions, crop/ROI geometry, menu and XMP packets). The
+ * Port keeps only trust boundaries: preimage checks, stock write primitives
+ * with read-back, ordinary/release/busy admission and the fixed firmware
+ * hooks, which read the plugin's published configuration. Every exchange is a
+ * fixed little-endian struct of scalars; no address crosses the ABI. */
+#define FX_Z63_PHOTO_TOOLS_BINDING "camera.photo.tools"
+#define FX_Z63_PHOTO_TOOLS_VERSION 2u
 #define FX_Z63_PHOTO_TOOLS_SDR_JPEG 0u
 #define FX_Z63_PHOTO_TOOLS_SDR_HEIF 1u
 #define FX_Z63_PHOTO_TOOLS_AREA_FX 0u
 #define FX_Z63_PHOTO_TOOLS_AREA_DX 1u
 #define FX_Z63_PHOTO_TOOLS_AREA_16_9 4u
 #define FX_Z63_PHOTO_TOOLS_AREA_1_1 8u
-enum { FX_Z63_PHOTO_TOOLS_STATUS=0u,FX_Z63_PHOTO_TOOLS_SELECT_SDR=1u,
-       FX_Z63_PHOTO_TOOLS_SELECT_AREA=2u,FX_Z63_PHOTO_TOOLS_TOGGLE_RAW=3u,
-       FX_Z63_PHOTO_TOOLS_RESTORE=4u };
-typedef struct { uint32_t value,reserved; } FxZ63PhotoToolsRequest;
+/* Private wide selectors; never written to the stock ImageFrame key. */
+#define FX_Z63_PHOTO_TOOLS_AREA_239 3u
+#define FX_Z63_PHOTO_TOOLS_AREA_6524 6u
+#define FX_Z63_PHOTO_TOOLS_XMP_CHUNK 512u
+enum { FX_Z63_PHOTO_TOOLS_STATUS=0u,FX_Z63_PHOTO_TOOLS_WRITE_AREA=1u,
+       FX_Z63_PHOTO_TOOLS_WRITE_TONE=2u,FX_Z63_PHOTO_TOOLS_RESTORE=3u,
+       FX_Z63_PHOTO_TOOLS_REPORT=4u,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG=5u,
+       FX_Z63_PHOTO_TOOLS_XMP_CHUNK_OP=6u,FX_Z63_PHOTO_TOOLS_XMP_COMMIT=7u };
+/* Port observation only. The plugin derives menu/route readiness itself. */
+#define FX_Z63_PT_F_ADMITTED      1u   /* master on + feature allowed */
+#define FX_Z63_PT_F_PREIMAGE      2u   /* menu/setting preimages hold */
+#define FX_Z63_PT_F_SDR_PREIMAGE  4u   /* SDR HEIF encode-chain preimages hold */
+#define FX_Z63_PT_F_ROUTEB_PREIMAGE 8u /* Route B route preimages hold */
+#define FX_Z63_PT_F_ORDINARY      16u  /* release mode <= 2 */
+#define FX_Z63_PT_F_RECORD_BUSY   32u
+#define FX_Z63_PT_F_ROUTEB_BUFFER_BUSY 64u
+#define FX_Z63_PT_F_BOOTED        128u /* APP_READY passed; card/config allowed */
+#define FX_Z63_PT_F_SDR_WIRED     256u /* build has the SDR HEIF route */
 typedef struct {
-    uint32_t menu_allowed,sdr_heif,raw_uncropped,image_area;
-    uint32_t ordinary_mode,routeb_active,sdr_route_ready,reserved;
+    uint32_t flags,stock_area,tone_mode,release_mode,stock_sdr_heif,reserved;
 } FxZ63PhotoToolsStatus;
+/* Plugin-owned decisions that Port hooks and the Port menu projection read. */
+#define FX_Z63_PT_R_SDR_HEIF        1u
+#define FX_Z63_PT_R_RAW_UNCROPPED   2u
+#define FX_Z63_PT_R_ROUTEB_ACTIVE   4u
+#define FX_Z63_PT_R_WIDE_DIRTY      8u  /* stock ImageFrame currently forced to FX */
+#define FX_Z63_PT_R_SDR_READY       16u /* plugin verified tone=SDR, ordinary, not busy */
+/* Catalog feature id (z63_feature_catalog) used for menu registration and
+ * for routing Port menu callbacks back to this plugin. */
+#define FX_Z63_PHOTO_TOOLS_FEATURE_ID 21u
+#define FX_Z63_MENU_FEATURE_PHOTO_TOOLS FX_Z63_PHOTO_TOOLS_FEATURE_ID
+/* FX_EVENT_ACTION values the Port menu posts to the plugin. The plugin owns
+ * what each one does; the Port only forwards the user's choice. */
+#define FX_Z63_PT_ACT_SDR_JPEG    1u
+#define FX_Z63_PT_ACT_SDR_HEIF    2u
+#define FX_Z63_PT_ACT_AREA_FX     3u
+#define FX_Z63_PT_ACT_AREA_DX     4u
+#define FX_Z63_PT_ACT_AREA_16_9   5u
+#define FX_Z63_PT_ACT_AREA_1_1    6u
+#define FX_Z63_PT_ACT_RAW_TOGGLE  7u
+#define FX_Z63_PT_ACT_RESTORE     8u
+#define FX_Z63_PT_ACT_WIDE_239    9u
+#define FX_Z63_PT_ACT_WIDE_6524   10u
+#define FX_Z63_PT_ACT_AREA_ENTER  11u   /* menu opened: re-sync stock area */
+typedef struct {
+    uint32_t flags,image_area,selected_custom,wide_stage,wide_failed_stage,reserved;
+} FxZ63PhotoToolsReport;
+/* Route B geometry published by the plugin after its own pt_* validation.
+ * roi is the full-frame crop; lv_ratio fits the live view; af_origin/limit
+ * shift and clamp the stock 8.8 fixed-point AF corners. */
+typedef struct {
+    uint32_t selector;              /* 0 none, 239, 6524 */
+    uint32_t roi_x,roi_y,roi_w,roi_h;
+    uint32_t lv_num,lv_den;
+    uint32_t af_x,af_y,af_w,af_h;   /* same rectangle as roi, in sensor px */
+} FxZ63PhotoToolsRouteB;
+/* Chunked XMP packet upload. offset is byte-exact and chunks must be
+ * contiguous; COMMIT fails unless exactly total bytes arrived and the packet
+ * carries the XMP packet begin/end markers. Packet content is plugin policy;
+ * the Port only proves the upload is complete before any NEF hook uses it. */
+typedef struct {
+    uint32_t offset,total,aspect,width,height;
+    uint8_t data[FX_Z63_PHOTO_TOOLS_XMP_CHUNK];
+} FxZ63PhotoToolsXmpChunk;
+typedef struct { uint32_t value,reserved; } FxZ63PhotoToolsRequest;
+_Static_assert(sizeof(FxZ63PhotoToolsStatus)==24u,"Z63 photo tools status ABI");
+_Static_assert(sizeof(FxZ63PhotoToolsReport)==24u,"Z63 photo tools report ABI");
+_Static_assert(sizeof(FxZ63PhotoToolsRouteB)==44u,"Z63 photo tools routeb ABI");
+_Static_assert(sizeof(FxZ63PhotoToolsXmpChunk)==532u,"Z63 photo tools xmp ABI");
 _Static_assert(sizeof(FxZ63PhotoToolsRequest)==8u,"Z63 photo tools request ABI");
-_Static_assert(sizeof(FxZ63PhotoToolsStatus)==32u,"Z63 photo tools status ABI");
 static inline FxResult fx_sdk_z63_photo_tools_status(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_STATUS,0u,0,0u);
 }
-static inline FxResult fx_sdk_z63_photo_tools_select_sdr(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding,uint32_t mode) {
-    const FxZ63PhotoToolsRequest request={mode,0u};
-    if(mode>FX_Z63_PHOTO_TOOLS_SDR_HEIF)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_SELECT_SDR,0u,
-                           &request,sizeof(request));
-}
-static inline FxResult fx_sdk_z63_photo_tools_select_area(FxSdkClient *c,const FxServiceModule *a,
+static inline FxResult fx_sdk_z63_photo_tools_write_area(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding,uint32_t area) {
     const FxZ63PhotoToolsRequest request={area,0u};
     if(area>FX_Z63_PHOTO_TOOLS_AREA_1_1)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_SELECT_AREA,0u,
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_WRITE_AREA,0u,
                            &request,sizeof(request));
 }
-static inline FxResult fx_sdk_z63_photo_tools_toggle_raw(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_TOGGLE_RAW,0u,0,0u);
+static inline FxResult fx_sdk_z63_photo_tools_write_tone(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t mode) {
+    const FxZ63PhotoToolsRequest request={mode,0u};
+    if(mode>1u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_WRITE_TONE,0u,
+                           &request,sizeof(request));
 }
 static inline FxResult fx_sdk_z63_photo_tools_restore(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_RESTORE,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_photo_tools_report(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63PhotoToolsReport *report) {
+    if(!report)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_REPORT,0u,
+                           report,sizeof(*report));
+}
+static inline FxResult fx_sdk_z63_photo_tools_routeb_config(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63PhotoToolsRouteB *config) {
+    if(!config)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,0u,
+                           config,sizeof(*config));
+}
+static inline FxResult fx_sdk_z63_photo_tools_xmp_chunk(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63PhotoToolsXmpChunk *chunk) {
+    if(!chunk || !chunk->total || chunk->offset>=chunk->total)return FX_ARGUMENT;
+    uint32_t bytes=chunk->total-chunk->offset;
+    if(bytes>FX_Z63_PHOTO_TOOLS_XMP_CHUNK)bytes=FX_Z63_PHOTO_TOOLS_XMP_CHUNK;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_XMP_CHUNK_OP,0u,
+                           chunk,(uint32_t)offsetof(FxZ63PhotoToolsXmpChunk,data)+bytes);
+}
+static inline FxResult fx_sdk_z63_photo_tools_xmp_commit(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,uint32_t aspect,uint32_t width,uint32_t height) {
+    FxZ63PhotoToolsXmpChunk request={0u,0u,aspect,width,height,{0}};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_XMP_COMMIT,0u,
+                           &request,(uint32_t)offsetof(FxZ63PhotoToolsXmpChunk,data));
 }
 
 /* camera.photo.enhance v2: the WLM owns selection, rollback, config codec

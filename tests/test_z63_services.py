@@ -76,7 +76,7 @@ class Z63ServiceTests(unittest.TestCase):
             "z63.log_curve", "z63.view_assist", "z63.menu",
             "z63.gate", "z63.prores", "camera.video.codec_nraw",
             "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
-            "z63.photo.tools", "camera.photo.enhance",
+            "camera.photo.tools", "camera.photo.enhance",
             "z63.opengate", "z63.dehaze", "camera.photo.wav_shutter",
             "camera.af.subject_overlay",
         ):
@@ -128,10 +128,12 @@ class Z63ServiceTests(unittest.TestCase):
         self.build_and_run("z63-sdk-extended-", [
             "src/platform/z63_c201/sdk_services/z63_pixel_shift.c",
             "src/platform/z63_c201/sdk_services/z63_photo_tools.c",
+            "src/platform/z63_c201/photo_tools.c",
             "src/platform/z63_c201/sdk_services/z63_photo_enhance.c",
             "src/memory.c",
             "tests/z63_extended_services_fixture.c",
-        ])
+        ], ["-DFENESTRA_PHOTO_TOOLS_TEST", "-DFX_Z63_ROUTE_B_PRODUCTION=1",
+             "-Icore/extension_gate"])
 
     def test_catalog_sdk_video_raw_and_photo_color_fixture(self):
         compiler = shutil.which("clang") or shutil.which("gcc")

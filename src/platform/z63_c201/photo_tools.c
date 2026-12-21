@@ -1,9 +1,11 @@
 #include "photo_tools.h"
-#include "photo_roi.h"
 #include "fenestra_gate.h"
 #include "fenestra_memory.h"
 #include "item51.h"
 #include "port.h"
+
+extern uint32_t fx_z63_photo_setting_get(uint32_t);
+extern uint32_t fx_z63_photo_setting_set(uint32_t, uint32_t);
 
 #define PHOTO_MENU_PREIMAGE_GET_WORD UINT32_C(0x14337cfb)
 #define PHOTO_MENU_PREIMAGE_SET_WORD UINT32_C(0x14337dbf)
@@ -16,8 +18,6 @@
 #define PHOTO_UI_FOCUS_WORD UINT32_C(0xf81d0ffe)
 #define PHOTO_UI_ENTER_WORD UINT32_C(0xf81e0ffe)
 
-extern uint32_t fx_z63_photo_setting_get(uint32_t);
-extern uint32_t fx_z63_photo_setting_set(uint32_t, uint32_t);
 
 #if defined(__aarch64__)
 static int photo_preimage_ok(void) {
@@ -189,10 +189,6 @@ extern int fx_test_z63_photo_tools_sdr_preimage_ok;
 #define photo_sdr_preimage_ok() 0
 #endif
 
-int fx_z63_photo_tools_sdr_preimage_ok(void) {
-    return photo_sdr_preimage_ok() != 0;
-}
-
 #if !FX_Z63_ROUTE_B_PRODUCTION
 int fx_z63_photo_tools_routeb_preimage_ok(void) { return 0; }
 #elif defined(__aarch64__)
@@ -238,37 +234,31 @@ int fx_z63_photo_tools_routeb_preimage_ok(void) {
 }
 #endif
 
-#if FX_Z63_ROUTE_B_PRODUCTION
-uint32_t fx_z63_photo_tools_crop_422(uint32_t area, const uint8_t *src,
-                                     uint64_t pitch, uint64_t capacity,
-                                     uint8_t *dst, uint64_t dst_capacity) {
-    const uint32_t w = FX_Z63_PHOTO_ROI_FX_L_W, h = FX_Z63_PHOTO_ROI_FX_L_H;
-    FxZ63PhotoRoiPlane plane = {w, h, 1u, 1u, 2u, pitch, 0u, capacity};
-    FxZ63PhotoRoiRect roi;
-    FxZ63PhotoRoiArea ratio;
-    if (area == FX_Z63_PHOTO_AREA_239) ratio = FX_Z63_PHOTO_ROI_AREA_239;
-    else if (area == FX_Z63_PHOTO_AREA_6524) ratio = FX_Z63_PHOTO_ROI_AREA_6524;
-    else return 0u;
-    if (!fx_z63_photo_roi_area(ratio, w, h, &roi) ||
-        !fx_z63_photo_roi_copy_plane(&roi, &plane, src, dst, w * 2u, dst_capacity))
-        return 0u;
-    return roi.h;
+
+int fx_z63_photo_tools_sdr_preimage_ok(void) {
+    return photo_sdr_preimage_ok() != 0;
 }
+
+int fx_z63_photo_tools_menu_preimage_ok(void) {
+    return photo_preimage_ok() != 0;
+}
+
+int fx_z63_photo_tools_sdr_wired(void) {
+#if defined(__aarch64__) || defined(FX_Z63_PHOTO_TOOLS_SDR_WIRED)
+    return 1;
+#else
+    extern int fx_test_z63_photo_tools_sdr_wired;
+    return fx_test_z63_photo_tools_sdr_wired != 0;
 #endif
+}
 
 static int stock_area(uint32_t area) {
     return area == FX_Z63_PHOTO_AREA_FX || area == FX_Z63_PHOTO_AREA_DX ||
         area == FX_Z63_PHOTO_AREA_169 || area == FX_Z63_PHOTO_AREA_11;
 }
 
-static int retired_area(uint32_t area) {
-    return area == FX_Z63_PHOTO_AREA_43 || area == FX_Z63_PHOTO_AREA_239 ||
-        area == FX_Z63_PHOTO_AREA_6524;
-}
-
-static uint32_t stored_stock(FxZ63PhotoTools *photo) {
-    uint32_t stock = atomic_load_explicit(&photo->stock_area, memory_order_acquire);
-    return stock_area(stock) ? stock : FX_Z63_PHOTO_AREA_FX;
+static int routeb_selected_area(uint32_t area) {
+    return area == FX_Z63_PHOTO_AREA_239 || area == FX_Z63_PHOTO_AREA_6524;
 }
 
 static int photo_take(FxZ63PhotoTools *photo) {
@@ -296,6 +286,94 @@ static void routeb_slot_drop(FxZ63PhotoTools *photo) {
 #else
     atomic_store_explicit(&photo->routeb_buffer, 0u, memory_order_release);
 #endif
+}
+
+/* Plugin-published configuration. The service is the only writer and
+ * validates before publishing; the firmware hooks below only read it. */
+static FxZ63PhotoToolsReport bridge_report;
+static FxZ63PhotoToolsRouteB bridge_routeb;
+static _Atomic(uint32_t) bridge_report_valid, bridge_routeb_valid;
+
+void fx_z63_photo_tools_publish_report(const FxZ63PhotoToolsReport *report) {
+    bridge_report = *report;
+    atomic_store_explicit(&bridge_report_valid, 1u, memory_order_release);
+}
+
+void fx_z63_photo_tools_publish_routeb(const FxZ63PhotoToolsRouteB *config) {
+    bridge_routeb = *config;
+    atomic_store_explicit(&bridge_routeb_valid, 1u, memory_order_release);
+}
+
+const FxZ63PhotoToolsReport *fx_z63_photo_tools_report(void) {
+    return atomic_load_explicit(&bridge_report_valid, memory_order_acquire)
+        ? &bridge_report : 0;
+}
+
+const FxZ63PhotoToolsRouteB *fx_z63_photo_tools_routeb(void) {
+    return atomic_load_explicit(&bridge_routeb_valid, memory_order_acquire)
+        ? &bridge_routeb : 0;
+}
+
+/* Mirrors of the plugin's published decisions into the DIAG counters. */
+/* Chunked XMP packet bridge. */
+#define FX_Z63_XMP_PACKET_MAX 4096u
+static uint8_t xmp_packet[FX_Z63_XMP_PACKET_MAX];
+static _Atomic(uint32_t) xmp_received, xmp_total, xmp_aspect, xmp_committed;
+
+void fx_z63_photo_tools_xmp_clear(void) {
+    atomic_store_explicit(&xmp_committed, 0u, memory_order_release);
+    atomic_store_explicit(&xmp_received, 0u, memory_order_release);
+    atomic_store_explicit(&xmp_total, 0u, memory_order_release);
+}
+
+FxResult fx_z63_photo_tools_xmp_chunk(uint32_t offset, uint32_t total,
+                                      const uint8_t *data, uint32_t bytes) {
+    uint32_t received = atomic_load_explicit(&xmp_received, memory_order_acquire);
+    uint32_t claimed = atomic_load_explicit(&xmp_total, memory_order_acquire);
+    if (!total || total > FX_Z63_XMP_PACKET_MAX || !data || !bytes) return FX_ARGUMENT;
+    if (received == 0u && offset == 0u) claimed = total;
+    if (claimed != total || offset != received || bytes > total - received)
+        return FX_ARGUMENT;
+    memcpy(xmp_packet + offset, data, bytes);
+    atomic_store_explicit(&xmp_total, total, memory_order_release);
+    atomic_store_explicit(&xmp_received, offset + bytes, memory_order_release);
+    return FX_OK;
+}
+
+FxResult fx_z63_photo_tools_xmp_commit(uint32_t aspect, uint32_t width, uint32_t height) {
+    uint32_t total = atomic_load_explicit(&xmp_total, memory_order_acquire);
+    uint32_t received = atomic_load_explicit(&xmp_received, memory_order_acquire);
+    (void)width;
+    (void)height;
+    if (!total || received != total) return FX_INTEGRITY;
+    /* Trust boundary: the packet must be bracketed by the XMP packet
+     * markers and NUL-terminated; content is plugin policy. */
+    if (total < 24u || memcmp(xmp_packet, "<?xpacket begin=", 16u) != 0 ||
+        xmp_packet[total - 1u] != 0u) return FX_INTEGRITY;
+    atomic_store_explicit(&xmp_aspect, aspect, memory_order_release);
+    atomic_store_explicit(&xmp_committed, 1u, memory_order_release);
+    return FX_OK;
+}
+
+const uint8_t *fx_z63_photo_tools_xmp_packet(uint32_t *bytes, uint32_t *aspect) {
+    if (!atomic_load_explicit(&xmp_committed, memory_order_acquire)) return 0;
+    if (bytes) *bytes = atomic_load_explicit(&xmp_total, memory_order_acquire);
+    if (aspect) *aspect = atomic_load_explicit(&xmp_aspect, memory_order_acquire);
+    return xmp_packet;
+}
+
+void fx_z63_photo_tools_mirror_report(const FxZ63PhotoToolsReport *r) {
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63PhotoTools *photo = port ? &port->photo : 0;
+    if (!photo) return;
+    atomic_store_explicit(&photo->sdr_heif,
+        (r->flags & FX_Z63_PT_R_SDR_HEIF) ? 1u : 0u, memory_order_release);
+    atomic_store_explicit(&photo->raw_uncropped,
+        (r->flags & FX_Z63_PT_R_RAW_UNCROPPED) ? 1u : 0u, memory_order_release);
+    atomic_store_explicit(&photo->image_area, r->image_area, memory_order_release);
+    atomic_store_explicit(&photo->selected_custom, r->selected_custom, memory_order_release);
+    atomic_store_explicit(&photo->wide_stage, r->wide_stage, memory_order_release);
+    atomic_store_explicit(&photo->wide_failed_stage, r->wide_failed_stage, memory_order_release);
 }
 
 void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) {
@@ -329,6 +407,12 @@ void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) {
     atomic_init(&photo->wide_roi_y, 0u);
     atomic_init(&photo->wide_roi_w, 0u);
     atomic_init(&photo->wide_roi_h, 0u);
+    atomic_store_explicit(&bridge_report_valid, 0u, memory_order_release);
+    atomic_store_explicit(&bridge_routeb_valid, 0u, memory_order_release);
+    atomic_init(&xmp_received, 0u);
+    atomic_init(&xmp_total, 0u);
+    atomic_init(&xmp_aspect, 0u);
+    atomic_init(&xmp_committed, 0u);
 }
 
 static int photo_admitted(const FxZ63PortState *port) {
@@ -340,21 +424,32 @@ int fx_z63_photo_tools_menu_allowed(const FxZ63PortState *port) {
     return photo_admitted(port);
 }
 
-int fx_z63_photo_tools_sdr_heif_wired(void) {
-#if defined(__aarch64__)
-    return 1;
-#elif defined(FENESTRA_PHOTO_TOOLS_TEST)
-    extern int fx_test_z63_photo_tools_sdr_wired;
-    return fx_test_z63_photo_tools_sdr_wired != 0;
-#else
-    return 0;
-#endif
+int fx_z63_photo_tools_sdr_menu_allowed(const FxZ63PortState *port) {
+    return photo_admitted(port) && fx_z63_photo_tools_sdr_wired() &&
+           photo_sdr_preimage_ok();
 }
 
-int fx_z63_photo_tools_sdr_menu_allowed(const FxZ63PortState *port) {
-    return fx_z63_photo_tools_menu_allowed(port) &&
-        fx_z63_photo_tools_sdr_heif_wired() &&
-        fx_z63_photo_tools_sdr_preimage_ok();
+uint32_t fx_z63_photo_tools_display_area(const FxZ63PortState *port) {
+    const FxZ63PhotoToolsReport *r = fx_z63_photo_tools_report();
+    (void)port;
+    if (!r) return FX_Z63_PHOTO_AREA_FX;
+    /* A runtime failure withdraws the Route B bridge; the menu must follow
+     * even if the plugin has not republished its REPORT yet. Without the
+     * production adapters there is no bridge and no private selector. */
+#if FX_Z63_ROUTE_B_PRODUCTION
+    if (!atomic_load_explicit(&bridge_routeb_valid, memory_order_acquire))
+        return stock_area(r->image_area) ? r->image_area : FX_Z63_PHOTO_AREA_FX;
+#else
+    return stock_area(r->image_area) ? r->image_area : FX_Z63_PHOTO_AREA_FX;
+#endif
+    return (r->flags & FX_Z63_PT_R_ROUTEB_ACTIVE) && routeb_selected_area(r->selected_custom)
+        ? r->selected_custom
+        : (stock_area(r->image_area) ? r->image_area : FX_Z63_PHOTO_AREA_FX);
+}
+
+int fx_z63_photo_tools_menu_action(uint32_t action) {
+    if (!action || action > FX_Z63_PT_ACT_AREA_ENTER) return 0;
+    return fx_z63_worker_action_feature(FX_Z63_MENU_FEATURE_PHOTO_TOOLS, action);
 }
 
 int fx_z63_photo_tools_sdr_heif(const FxZ63PortState *port) {
@@ -363,86 +458,127 @@ int fx_z63_photo_tools_sdr_heif(const FxZ63PortState *port) {
 }
 
 int fx_z63_photo_tools_raw_uncropped(const FxZ63PortState *port) {
-    return port && photo_admitted(port) &&
-        atomic_load_explicit(&port->photo.raw_uncropped, memory_order_acquire) != 0u;
+    return port && atomic_load_explicit(&port->photo.raw_uncropped, memory_order_acquire) != 0u;
 }
 
 uint32_t fx_z63_photo_tools_image_area(const FxZ63PortState *port) {
-    if (!port || !photo_admitted(port)) return FX_Z63_PHOTO_AREA_FX;
-    uint32_t area = atomic_load_explicit(&port->photo.image_area, memory_order_acquire);
+    uint32_t area;
+    if (!port) return FX_Z63_PHOTO_AREA_FX;
+    area = atomic_load_explicit(&port->photo.image_area, memory_order_acquire);
     return stock_area(area) ? area : FX_Z63_PHOTO_AREA_FX;
 }
 
-static int ordinary_photo_mode(void) {
-    return fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_RELEASE) <= 2u;
+/* Stock write primitives. Only the four stock identities are ever written;
+ * the retired 4:3 and the private wide selectors never reach this key. */
+uint32_t fx_z63_photo_tools_stock_area(void) {
+    uint32_t area = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
+    return stock_area(area) ? area : FX_Z63_PHOTO_AREA_FX;
 }
 
-int fx_z63_photo_tools_ordinary_mode(const FxZ63PortState *port) {
-    return photo_admitted(port) && ordinary_photo_mode();
+uint32_t fx_z63_photo_tools_release_mode(void) {
+    return fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_RELEASE);
 }
 
-int fx_z63_photo_tools_sdr_route_ready(const FxZ63PortState *port) {
-    if (!port) return 0;
-    int ready = 0;
-    if (!fx_z63_photo_tools_sdr_menu_allowed(port) ||
-        !fx_z63_photo_tools_sdr_heif(port) ||
-        !photo_admitted(port) || !ordinary_photo_mode() ||
-        fx_z63_item51_record_busy() || !photo_preimage_ok())
-        goto done;
-    if (fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE) != 0u)
-        goto done;
-    uint32_t area = atomic_load_explicit(&port->photo.image_area,
-                                         memory_order_acquire);
-    if (!stock_area(area))
-        goto done;
-    if (atomic_load_explicit(&port->photo.raw_uncropped, memory_order_acquire) != 0u)
-        goto done;
-    ready = 1;
-done:
-    atomic_store_explicit((_Atomic uint32_t *)(void *)&port->photo.diag_last_route_ready,
-                          (uint32_t)ready,
-                          memory_order_relaxed);
-    return ready;
+FxResult fx_z63_photo_tools_write_area(uint32_t area) {
+    uint32_t current, readback;
+    if (!stock_area(area)) return FX_CAPABILITY;
+    if (!photo_preimage_ok()) return FX_INTEGRITY;
+    current = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
+    if (current == area) return FX_OK;
+    readback = current;
+    if ((fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_IMAGE_AREA, area) & 1u) != 0u) {
+        readback = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
+        if (readback == area) return FX_OK;
+    }
+    if (stock_area(current))
+        (void)fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_IMAGE_AREA, current);
+    return FX_INTEGRITY;
 }
 
-uint32_t fx_z63_photo_tools_sdr_effective_mode(const FxZ63PortState *port,
-                                               uint32_t stock_mode, uint32_t combo) {
-    if (!fx_z63_photo_tools_sdr_route_ready(port))
-        return stock_mode;
-    if (combo != UINT32_C(0) && combo != UINT32_C(3))
-        return stock_mode;
-    if (stock_mode == FX_Z63_PHOTO_SDR_MODE_HEIF)
-        return FX_Z63_PHOTO_SDR_MODE_HEIF;
-    if (stock_mode != FX_Z63_PHOTO_SDR_MODE_JPEG)
-        return stock_mode;
-    return FX_Z63_PHOTO_SDR_MODE_HEIF;
-}
-
-uint32_t fx_z63_photo_tools_sdr_chain_mode(const FxZ63PortState *port,
-                                           uint32_t stock_mode, uint32_t combo,
-                                           uint32_t dcf_type,
-                                           uint32_t container_job) {
-    uint32_t mode = fx_z63_photo_tools_sdr_effective_mode(port, stock_mode, combo);
-    if (mode == stock_mode)
-        return stock_mode;
-    if (dcf_type != FX_Z63_PHOTO_DCF_TYPE_HEIF ||
-        container_job != FX_Z63_PHOTO_CONTAINER_HEIF)
-        return stock_mode;
-    return FX_Z63_PHOTO_SDR_MODE_HEIF;
-}
-
-uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx) {
-    if (!ctx) return FX_Z63_PHOTO_SDR_MODE_JPEG;
-    uint8_t *base = (uint8_t *)ctx;
-    volatile uint32_t *combo = (volatile uint32_t *)(void *)(
-        base + FX_Z63_PHOTO_CTX_COMBO_OFFSET);
-    volatile uint32_t *mode = (volatile uint32_t *)(void *)(
-        base + FX_Z63_PHOTO_CTX_MODE_OFFSET);
-    uint32_t stock = *mode;
-    uint32_t combo_value = *combo;
+FxResult fx_z63_photo_tools_write_tone(uint32_t mode) {
+    uint32_t current, readback;
     FxZ63PortState *port = fx_z63_port_state();
-    uint32_t effective = fx_z63_photo_tools_sdr_effective_mode(port, stock,
-                                                               combo_value);
+    if (mode > 1u) return FX_ARGUMENT;
+    if (!photo_preimage_ok()) return FX_INTEGRITY;
+    current = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE);
+    if (port) atomic_store_explicit(&port->photo.diag_last_tone_readback, current,
+                                    memory_order_relaxed);
+    if (current == mode) return FX_OK;
+    readback = current;
+    if ((fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_TONE_MODE, mode) & 1u) != 0u) {
+        if (port) atomic_store_explicit(&port->photo.diag_last_tone_set, 1u,
+                                        memory_order_relaxed);
+        readback = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE);
+        if (readback == mode) {
+            if (port) atomic_store_explicit(&port->photo.diag_last_tone_readback, readback,
+                                            memory_order_relaxed);
+            return FX_OK;
+        }
+    }
+    (void)fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_TONE_MODE, current);
+    if (port) atomic_store_explicit(&port->photo.diag_last_tone_readback,
+        fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE), memory_order_relaxed);
+    return FX_INTEGRITY;
+}
+
+
+/* Feature gate entry points. The plugin owns policy; the Port only resets
+ * its own mirrors and drops any Route B buffer it still holds. */
+void fx_z63_photo_tools_arm(FxZ63PortState *port) {
+    FxZ63PhotoTools *photo;
+    if (!port) return;
+    photo = &port->photo;
+    if (!photo_take(photo)) return;
+    atomic_store_explicit(&photo->sdr_heif, 0u, memory_order_release);
+    atomic_store_explicit(&photo->raw_uncropped, 0u, memory_order_release);
+    atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
+    atomic_store_explicit(&photo->routeb_evidence, 0u, memory_order_release);
+    atomic_store_explicit(&photo->wide_stage, 0u, memory_order_release);
+    atomic_store_explicit(&photo->wide_failed_stage, 0u, memory_order_release);
+    atomic_store_explicit(&photo->wide_rollback, 1u, memory_order_release);
+    atomic_store_explicit(&photo->wide_roi_x, 0u, memory_order_release);
+    atomic_store_explicit(&photo->wide_roi_y, 0u, memory_order_release);
+    atomic_store_explicit(&photo->wide_roi_w, 0u, memory_order_release);
+    atomic_store_explicit(&photo->wide_roi_h, 0u, memory_order_release);
+    atomic_store_explicit(&photo->stock_area, FX_Z63_PHOTO_AREA_FX, memory_order_release);
+    atomic_store_explicit(&photo->image_area, FX_Z63_PHOTO_AREA_FX, memory_order_release);
+    atomic_store_explicit(&bridge_report_valid, 0u, memory_order_release);
+    atomic_store_explicit(&bridge_routeb_valid, 0u, memory_order_release);
+    routeb_slot_drop(photo);
+    photo_give(photo);
+    fx_z63_photo_tools_xmp_clear();
+}
+
+void fx_z63_photo_tools_reset(FxZ63PortState *port) {
+    if (!port) return;
+    fx_z63_photo_tools_arm(port);
+}
+
+/* Firmware hook. The plugin publishes whether SDR HEIF is route-ready; this
+ * hook only projects that decision onto the capture context. */
+uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx) {
+    uint8_t *base;
+    volatile uint32_t *combo;
+    volatile uint32_t *mode;
+    uint32_t stock, combo_value, effective;
+    FxZ63PortState *port;
+    const FxZ63PhotoToolsReport *r;
+    if (!ctx) return FX_Z63_PHOTO_SDR_MODE_JPEG;
+    base = (uint8_t *)ctx;
+    combo = (volatile uint32_t *)(void *)(base + FX_Z63_PHOTO_CTX_COMBO_OFFSET);
+    mode = (volatile uint32_t *)(void *)(base + FX_Z63_PHOTO_CTX_MODE_OFFSET);
+    stock = *mode;
+    combo_value = *combo;
+    port = fx_z63_port_state();
+    r = fx_z63_photo_tools_report();
+    effective = stock;
+    /* Same mapping the Port applied before the split: only combos 0 and 3
+     * carry the SDR HEIF plan, HEIF stays HEIF, JPEG becomes HEIF, and any
+     * other stock mode is left untouched. */
+    if (r && (r->flags & FX_Z63_PT_R_SDR_READY) &&
+        (combo_value == 0u || combo_value == 3u) &&
+        (stock == FX_Z63_PHOTO_SDR_MODE_JPEG || stock == FX_Z63_PHOTO_SDR_MODE_HEIF))
+        effective = FX_Z63_PHOTO_SDR_MODE_HEIF;
     if (port) {
         atomic_fetch_add_explicit(&port->photo.diag_ctx_callbacks, 1u,
                                   memory_order_relaxed);
@@ -452,544 +588,15 @@ uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx) {
                               memory_order_relaxed);
         atomic_store_explicit(&port->photo.diag_last_ctx_effective, effective,
                               memory_order_relaxed);
+        atomic_store_explicit(&port->photo.diag_last_route_ready,
+            r && (r->flags & FX_Z63_PT_R_SDR_READY) ? 1u : 0u, memory_order_relaxed);
     }
     if (effective != stock) *mode = effective;
     return effective;
 }
 
-static int photo_common_selectable(FxZ63PortState *port) {
-    return photo_admitted(port) && !fx_z63_item51_record_busy() && photo_preimage_ok();
-}
-
-static int photo_selectable(FxZ63PortState *port) {
-    return photo_common_selectable(port) && ordinary_photo_mode();
-}
-
-static void sync_state(FxZ63PhotoTools *photo, uint32_t area) {
-    if (!stock_area(area)) area = stored_stock(photo);
-    atomic_store_explicit(&photo->image_area, area, memory_order_release);
-    atomic_store_explicit(&photo->stock_area, area, memory_order_release);
-}
-
-static void wide_stage_clear(FxZ63PhotoTools *photo) {
-    atomic_store_explicit(&photo->wide_stage, 0u, memory_order_release);
-    atomic_store_explicit(&photo->wide_failed_stage, 0u, memory_order_release);
-    atomic_store_explicit(&photo->wide_rollback, 1u, memory_order_release);
-    atomic_store_explicit(&photo->wide_imageframe_set, 0u, memory_order_release);
-    atomic_store_explicit(&photo->wide_imageframe_readback,
-                          FX_Z63_PHOTO_AREA_FX, memory_order_release);
-    atomic_store_explicit(&photo->wide_roi_x, 0u, memory_order_release);
-    atomic_store_explicit(&photo->wide_roi_y, 0u, memory_order_release);
-    atomic_store_explicit(&photo->wide_roi_w, 0u, memory_order_release);
-    atomic_store_explicit(&photo->wide_roi_h, 0u, memory_order_release);
-}
-
 #if FX_Z63_ROUTE_B_PRODUCTION
-static void wide_stage_mark(FxZ63PhotoTools *photo, uint32_t stage) {
-    atomic_fetch_or_explicit(&photo->wide_stage, stage, memory_order_release);
-    atomic_store_explicit(&photo->wide_rollback, 0u, memory_order_release);
-}
-#endif
-
-static void wide_stage_fail(FxZ63PhotoTools *photo, uint32_t stage) {
-    atomic_store_explicit(&photo->wide_failed_stage, stage, memory_order_release);
-}
-
-static FxResult write_stock_only(uint32_t stock) {
-    if (!stock_area(stock)) stock = FX_Z63_PHOTO_AREA_FX;
-    if ((fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_IMAGE_AREA, stock) & 1u) != 0u &&
-        fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA) == stock)
-        return FX_OK;
-    return FX_INTEGRITY;
-}
-
-#if FX_Z63_ROUTE_B_PRODUCTION
-static void wide_abort_locked(FxZ63PhotoTools *photo, uint32_t stock,
-                              uint32_t failed_stage) {
-    if (!stock_area(stock)) stock = FX_Z63_PHOTO_AREA_FX;
-    (void)write_stock_only(stock);
-    atomic_store_explicit(&photo->stock_area, stock, memory_order_release);
-    atomic_store_explicit(&photo->image_area, stock, memory_order_release);
-    atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
-    wide_stage_fail(photo, failed_stage);
-    atomic_store_explicit(&photo->wide_rollback, 1u, memory_order_release);
-}
-
-static FxResult wide_write_fx(FxZ63PhotoTools *photo, uint32_t stock) {
-    uint32_t set_rc = fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_IMAGE_AREA,
-                                                FX_Z63_PHOTO_AREA_FX);
-    uint32_t readback = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-    atomic_store_explicit(&photo->wide_imageframe_set, set_rc,
-                          memory_order_release);
-    atomic_store_explicit(&photo->wide_imageframe_readback, readback,
-                          memory_order_release);
-    if ((set_rc & 1u) != 0u && readback == FX_Z63_PHOTO_AREA_FX)
-        return FX_OK;
-    (void)write_stock_only(stock);
-    return FX_INTEGRITY;
-}
-
-static void wide_runtime_fail(FxZ63PortState *port, uint32_t failed_stage) {
-    if (!port) return;
-    FxZ63PhotoTools *photo = &port->photo;
-    if (photo_take(photo)) {
-        wide_abort_locked(photo, stored_stock(photo), failed_stage);
-        photo_give(photo);
-    } else {
-        atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
-        wide_stage_fail(photo, failed_stage);
-        atomic_store_explicit(&photo->wide_rollback, 1u, memory_order_release);
-    }
-}
-#endif
-
-void fx_z63_photo_tools_arm(FxZ63PortState *port) {
-    if (!port) return;
-    FxZ63PhotoTools *photo = &port->photo;
-    if (!photo_take(photo)) return;
-    uint32_t area = stored_stock(photo);
-    if (photo_preimage_ok()) {
-        uint32_t persisted = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-        if (stock_area(persisted))
-            area = persisted;
-        else
-            (void)write_stock_only(area);
-    }
-    atomic_store_explicit(&photo->sdr_heif, 0u, memory_order_release);
-    atomic_store_explicit(&photo->raw_uncropped, 0u, memory_order_release);
-    sync_state(photo, area);
-    atomic_store_explicit(&photo->routeb_evidence, 0u, memory_order_release);
-    wide_stage_clear(photo);
-    if (FX_Z63_ROUTE_B_PRODUCTION && !fx_z63_photo_tools_routeb_preimage_ok())
-        wide_stage_fail(photo, FX_Z63_WIDE_STAGE_IMAGEFRAME_SET);
-    routeb_slot_drop(photo);
-    photo_give(photo);
-}
-
-void fx_z63_photo_tools_reset(FxZ63PortState *port) {
-    if (!port) return;
-    FxZ63PhotoTools *photo = &port->photo;
-    atomic_store_explicit(&photo->sdr_heif, 0u, memory_order_release);
-    atomic_store_explicit(&photo->image_area, FX_Z63_PHOTO_AREA_FX, memory_order_release);
-    atomic_store_explicit(&photo->raw_uncropped, 0u, memory_order_release);
-    atomic_store_explicit(&photo->stock_area, FX_Z63_PHOTO_AREA_FX, memory_order_release);
-    atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
-    atomic_store_explicit(&photo->routeb_evidence, 0u, memory_order_release);
-    wide_stage_clear(photo);
-    routeb_slot_drop(photo);
-}
-
-static FxResult write_verify_area(uint32_t expected, uint32_t value) {
-    uint32_t readback = expected;
-    if ((fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_IMAGE_AREA, value) & 1u) != 0u) {
-        readback = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-        if (readback == value) return FX_OK;
-    }
-    (void)fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_IMAGE_AREA, expected);
-    return FX_INTEGRITY;
-}
-
-FxResult fx_z63_photo_tools_rollback(FxZ63PortState *port) {
-    if (!port) return FX_ARGUMENT;
-    if (!atomic_load_explicit(&port->fenestra_booted, memory_order_acquire)) {
-        fx_z63_photo_tools_reset(port);
-        return FX_OK;
-    }
-    if (!photo_preimage_ok()) {
-        fx_z63_photo_tools_reset(port);
-        return FX_INTEGRITY;
-    }
-    FxZ63PhotoTools *photo = &port->photo;
-    if (!photo_take(photo)) return FX_BUSY;
-    if (atomic_load_explicit(&photo->routeb_buffer, memory_order_acquire) != 0u) {
-        photo_give(photo);
-        return FX_BUSY;
-    }
-    uint32_t current = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-    uint32_t stock = stored_stock(photo);
-    FxResult result = FX_OK;
-    if (!stock_area(current)) {
-        result = write_stock_only(stock);
-    } else {
-        stock = current;
-    }
-    atomic_store_explicit(&photo->sdr_heif, 0u, memory_order_release);
-    atomic_store_explicit(&photo->raw_uncropped, 0u, memory_order_release);
-    atomic_store_explicit(&photo->stock_area, stock, memory_order_release);
-    atomic_store_explicit(&photo->image_area, stock, memory_order_release);
-    atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
-    atomic_store_explicit(&photo->routeb_evidence, 0u, memory_order_release);
-    wide_stage_clear(photo);
-    routeb_slot_drop(photo);
-    photo_give(photo);
-    return result;
-}
-
-FxResult fx_z63_photo_tools_select_sdr(FxZ63PortState *port, int heif) {
-    if (!port) return FX_ARGUMENT;
-    FxZ63PhotoTools *photo = &port->photo;
-    atomic_fetch_add_explicit(&photo->diag_sdr_callbacks, 1u, memory_order_relaxed);
-    if (!fx_z63_photo_tools_sdr_menu_allowed(port) ||
-        !photo_common_selectable(port) || (heif && !ordinary_photo_mode())) {
-        atomic_store_explicit(&photo->diag_last_sdr_result, FX_CAPABILITY,
-                              memory_order_relaxed);
-        return FX_CAPABILITY;
-    }
-    if (!photo_take(photo)) {
-        atomic_store_explicit(&photo->diag_last_sdr_result, FX_BUSY,
-                              memory_order_relaxed);
-        return FX_BUSY;
-    }
-    uint32_t tone = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE);
-    atomic_store_explicit(&photo->diag_last_tone_readback, tone, memory_order_relaxed);
-    FxResult result = FX_OK;
-    if (tone != 0u) {
-        uint32_t readback = tone;
-        uint32_t set_rc = fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_TONE_MODE, 0u);
-        atomic_store_explicit(&photo->diag_last_tone_set, set_rc, memory_order_relaxed);
-        if (set_rc != 1u ||
-            (readback = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE)) != 0u) {
-            (void)fx_z63_photo_setting_set(FX_Z63_PHOTO_KEY_TONE_MODE, tone);
-            result = FX_INTEGRITY;
-        }
-        atomic_store_explicit(&photo->diag_last_tone_readback, readback,
-                              memory_order_relaxed);
-    }
-    if (result == FX_OK)
-        atomic_store_explicit(&photo->sdr_heif, heif ? 1u : 0u, memory_order_release);
-    photo_give(photo);
-    atomic_store_explicit(&photo->diag_last_sdr_result, (uint32_t)result,
-                          memory_order_relaxed);
-    return result;
-}
-
-FxResult fx_z63_photo_tools_select_area(FxZ63PortState *port, uint32_t area) {
-    if (!port) return FX_ARGUMENT;
-    if (retired_area(area)) return FX_CAPABILITY;
-    if (!stock_area(area)) return FX_ARGUMENT;
-    if (!photo_common_selectable(port)) return FX_CAPABILITY;
-    FxZ63PhotoTools *photo = &port->photo;
-    if (!photo_take(photo)) return FX_BUSY;
-    if (atomic_load_explicit(&photo->routeb_buffer, memory_order_acquire) != 0u) {
-        photo_give(photo);
-        return FX_BUSY;
-    }
-    uint32_t current = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-    uint32_t expected = stock_area(current) ? current : FX_Z63_PHOTO_AREA_FX;
-    FxResult result = FX_OK;
-    if (current != area) result = write_verify_area(expected, area);
-    if (result == FX_OK) {
-        atomic_store_explicit(&photo->stock_area, area, memory_order_release);
-        atomic_store_explicit(&photo->image_area, area, memory_order_release);
-        atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
-        wide_stage_clear(photo);
-    }
-    photo_give(photo);
-    return result;
-}
-
-FxResult fx_z63_photo_tools_toggle_raw(FxZ63PortState *port) {
-    if (!port) return FX_ARGUMENT;
-    if (!photo_selectable(port)) return FX_CAPABILITY;
-    FxZ63PhotoTools *photo = &port->photo;
-    if (atomic_load_explicit(&photo->selected_custom, memory_order_acquire) ==
-            FX_Z63_PHOTO_AREA_239 ||
-        atomic_load_explicit(&photo->selected_custom, memory_order_acquire) ==
-            FX_Z63_PHOTO_AREA_6524)
-        return FX_CAPABILITY;
-    if (!photo_take(photo)) return FX_BUSY;
-    uint32_t value = atomic_load_explicit(&photo->raw_uncropped, memory_order_acquire);
-    atomic_store_explicit(&photo->raw_uncropped, value ? 0u : 1u, memory_order_release);
-    photo_give(photo);
-    return FX_OK;
-}
-
-int fx_z63_photo_tools_sync_area(FxZ63PortState *port, uint32_t *area) {
-    if (!port || !area || !photo_preimage_ok()) return 0;
-    uint32_t value = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-    FxZ63PhotoTools *photo = &port->photo;
-    if (!photo_take(photo)) return 0;
-    FxResult result = FX_OK;
-    if (!stock_area(value)) {
-        value = stored_stock(photo);
-        result = write_stock_only(value);
-    }
-    sync_state(photo, value);
-    photo_give(photo);
-    *area = value;
-    return result == FX_OK ? 1 : 0;
-}
-
-#if FX_Z63_ROUTE_B_PRODUCTION
-static int routeb_ready(const FxZ63PortState *port) {
-#if FX_Z63_ROUTE_B_PRODUCTION
-    if (!port || !photo_admitted(port) || !photo_preimage_ok() ||
-        !fx_z63_photo_tools_routeb_preimage_ok())
-        return 0;
-    /* The evidence bitmap is a diagnostic observation populated by the
-     * read-only bridge.  It is intentionally reset on arm/reset and there is
-     * no camera-side writer in the production path.  Making selection depend
-     * on it leaves the menu callback permanently unreachable, so the pinned
-     * preimages are the admission gate and evidence remains optional telemetry. */
-    return 1;
-#else
-    (void)port;
-    return 0;
-#endif
-}
-
-static int routeb_selectable(FxZ63PortState *port) {
-    return routeb_ready(port) && ordinary_photo_mode() &&
-           !fx_z63_item51_record_busy();
-}
-
-static int routeb_selected_area(const FxZ63PortState *port, uint32_t *area) {
-    if (!routeb_ready(port)) return 0;
-    uint32_t selected = atomic_load_explicit(&port->photo.selected_custom,
-                                             memory_order_acquire);
-    if (selected != FX_Z63_PHOTO_AREA_239 && selected != FX_Z63_PHOTO_AREA_6524)
-        return 0;
-    if (area) *area = selected;
-    return 1;
-}
-
-uint32_t fx_z63_photo_tools_display_area(const FxZ63PortState *port) {
-    if (routeb_ready(port)) {
-        uint32_t selected = atomic_load_explicit(&port->photo.selected_custom,
-                                                 memory_order_acquire);
-        if (selected == FX_Z63_PHOTO_AREA_239 ||
-            selected == FX_Z63_PHOTO_AREA_6524)
-            return selected;
-    }
-    return fx_z63_photo_tools_image_area(port);
-}
-
-int fx_z63_photo_tools_routeb_active(const FxZ63PortState *port) {
-    uint32_t area = 0u;
-    return routeb_selected_area(port, &area);
-}
-
-int fx_z63_photo_tools_routeb_observe(FxZ63PortState *port, uint32_t evidence) {
-    if (!port || (evidence & ~(uint32_t)FX_Z63_ROUTE_B_EVIDENCE_ALL)) return 0;
-#if !FX_Z63_ROUTE_B_PRODUCTION
-    (void)port;
-    (void)evidence;
-    return 0;
-#else
-    if (evidence != 0u &&
-        (!photo_admitted(port) || !photo_preimage_ok() ||
-         !fx_z63_photo_tools_routeb_preimage_ok()))
-        return 0;
-    /* This is a volatile observation only. It never writes camera state. */
-    atomic_store_explicit(&port->photo.routeb_evidence, evidence,
-                          memory_order_release);
-    return 1;
-#endif
-}
-
-FxResult fx_z63_photo_tools_routeb_select(FxZ63PortState *port, uint32_t area) {
-    if (!port) return FX_ARGUMENT;
-    atomic_fetch_add_explicit(&port->photo.diag_area_callbacks, 1u, memory_order_relaxed);
-    atomic_store_explicit(&port->photo.diag_last_area, area, memory_order_relaxed);
-    if (!routeb_selectable(port)) {
-        atomic_store_explicit(&port->photo.diag_last_area_result, FX_CAPABILITY, memory_order_relaxed);
-        return FX_CAPABILITY;
-    }
-    if (area != 0u && area != FX_Z63_PHOTO_AREA_FX &&
-        area != FX_Z63_PHOTO_AREA_239 && area != FX_Z63_PHOTO_AREA_6524) {
-        atomic_store_explicit(&port->photo.diag_last_area_result, FX_CAPABILITY, memory_order_relaxed);
-        return FX_CAPABILITY;
-    }
-    FxZ63PhotoTools *photo = &port->photo;
-    if (!photo_take(photo)) {
-        atomic_store_explicit(&photo->diag_last_area_result, FX_BUSY, memory_order_relaxed);
-        return FX_BUSY;
-    }
-    if (atomic_load_explicit(&photo->routeb_buffer, memory_order_acquire) != 0u) {
-        photo_give(photo);
-        atomic_store_explicit(&photo->diag_last_area_result, FX_BUSY, memory_order_relaxed);
-        return FX_BUSY;
-    }
-    wide_stage_clear(photo);
-    uint32_t current = fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_IMAGE_AREA);
-    uint32_t stock = stock_area(current) ? current : stored_stock(photo);
-    if (area == 0u || area == FX_Z63_PHOTO_AREA_FX) {
-        FxResult result = write_stock_only(stock);
-        if (result == FX_OK) {
-            atomic_store_explicit(&photo->stock_area, stock, memory_order_release);
-            atomic_store_explicit(&photo->image_area, stock, memory_order_release);
-            atomic_store_explicit(&photo->selected_custom, 0u, memory_order_release);
-        } else {
-            wide_stage_fail(photo, FX_Z63_WIDE_STAGE_IMAGEFRAME_SET);
-            atomic_store_explicit(&photo->wide_rollback, 1u, memory_order_release);
-        }
-        photo_give(photo);
-        atomic_store_explicit(&photo->diag_last_area_result, result, memory_order_relaxed);
-        return result;
-    }
-    if (current != FX_Z63_PHOTO_AREA_FX) {
-        FxResult result = wide_write_fx(photo, stock);
-        if (result != FX_OK) {
-            wide_abort_locked(photo, stock, FX_Z63_WIDE_STAGE_IMAGEFRAME_SET);
-            photo_give(photo);
-            atomic_store_explicit(&photo->diag_last_area_result, result, memory_order_relaxed);
-            return result;
-        }
-    } else {
-        atomic_store_explicit(&photo->wide_imageframe_set, 1u, memory_order_release);
-        atomic_store_explicit(&photo->wide_imageframe_readback,
-                              FX_Z63_PHOTO_AREA_FX, memory_order_release);
-    }
-    FxZ63PhotoRoiArea ratio = area == FX_Z63_PHOTO_AREA_239
-        ? FX_Z63_PHOTO_ROI_AREA_239 : FX_Z63_PHOTO_ROI_AREA_6524;
-    FxZ63PhotoRoiRect roi;
-    if (!fx_z63_photo_roi_area(ratio, FX_Z63_PHOTO_ROI_FX_L_W,
-                               FX_Z63_PHOTO_ROI_FX_L_H, &roi)) {
-        wide_abort_locked(photo, stock, FX_Z63_WIDE_STAGE_GEOMETRY_RECORD);
-        photo_give(photo);
-        atomic_store_explicit(&photo->diag_last_area_result, FX_INTEGRITY, memory_order_relaxed);
-        return FX_INTEGRITY;
-    }
-    atomic_store_explicit(&photo->stock_area, stock, memory_order_release);
-    atomic_store_explicit(&photo->image_area, FX_Z63_PHOTO_AREA_FX, memory_order_release);
-    atomic_store_explicit(&photo->selected_custom, area, memory_order_release);
-    atomic_store_explicit(&photo->wide_roi_x, roi.x, memory_order_release);
-    atomic_store_explicit(&photo->wide_roi_y, roi.y, memory_order_release);
-    atomic_store_explicit(&photo->wide_roi_w, roi.w, memory_order_release);
-    atomic_store_explicit(&photo->wide_roi_h, roi.h, memory_order_release);
-    wide_stage_mark(photo, FX_Z63_WIDE_STAGE_IMAGEFRAME_SET |
-                           FX_Z63_WIDE_STAGE_GEOMETRY_RECORD);
-    /* The stock FX sensor descriptor is deliberately retained. A custom SNOR
-     * descriptor is not proven, so that stage remains fail-closed. */
-    wide_stage_fail(photo, FX_Z63_WIDE_STAGE_SNOR_DESCRIPTOR);
-    atomic_store_explicit(&photo->wide_rollback, 0u, memory_order_release);
-    photo_give(photo);
-    atomic_store_explicit(&photo->diag_last_area_result, FX_OK, memory_order_relaxed);
-    return FX_OK;
-}
-
-int fx_z63_photo_tools_routeb_crop(const FxZ63PortState *port, uint32_t format,
-                                   const uint8_t *src,
-                                   const FxZ63PhotoRoiPlane *plane,
-                                   uint8_t *dst, uint64_t dst_pitch,
-                                   uint64_t dst_capacity, FxZ63PhotoRoiRect *out_roi) {
-    FxZ63PhotoRoiRect roi;
-    FxZ63PhotoRoiArea ratio;
-    uint32_t area;
-    if (!routeb_selected_area(port, &area) ||
-        (format != FX_Z63_ROUTE_B_JPEG && format != FX_Z63_ROUTE_B_HEIF) ||
-        !src || !plane || !dst || !out_roi)
-        return 0;
-    if (area == FX_Z63_PHOTO_AREA_239) ratio = FX_Z63_PHOTO_ROI_AREA_239;
-    else if (area == FX_Z63_PHOTO_AREA_6524) ratio = FX_Z63_PHOTO_ROI_AREA_6524;
-    else return 0;
-    if (!fx_z63_photo_roi_area(ratio, plane->full_w, plane->full_h, &roi) ||
-        !fx_z63_photo_roi_copy_plane(&roi, plane, src, dst, dst_pitch,
-                                     dst_capacity))
-        return 0;
-    *out_roi = roi;
-    return 1;
-}
-
-int fx_z63_photo_tools_routeb_liveview(const FxZ63PortState *port,
-                                       uint32_t view_w, uint32_t view_h,
-                                       FxZ63RouteBView *out) {
-    FxZ63PhotoRoiRect roi;
-    uint32_t area;
-    uint64_t fit_w;
-    uint64_t fit_h;
-    uint32_t num;
-    uint32_t den;
-    if (!out || !routeb_selected_area(port, &area) ||
-        view_w < 2u || view_h < 2u)
-        return 0;
-    if (area == FX_Z63_PHOTO_AREA_239) {
-        area = FX_Z63_PHOTO_ROI_AREA_239;
-        num = FX_Z63_PHOTO_ROI_RATIO_239_NUM;
-        den = FX_Z63_PHOTO_ROI_RATIO_239_DEN;
-    } else if (area == FX_Z63_PHOTO_AREA_6524) {
-        area = FX_Z63_PHOTO_ROI_AREA_6524;
-        num = FX_Z63_PHOTO_ROI_RATIO_6524_NUM;
-        den = FX_Z63_PHOTO_ROI_RATIO_6524_DEN;
-    } else {
-        return 0;
-    }
-    if (!fx_z63_photo_roi_area((FxZ63PhotoRoiArea)area,
-                               FX_Z63_PHOTO_ROI_FX_L_W,
-                               FX_Z63_PHOTO_ROI_FX_L_H, &roi)) return 0;
-    fit_w = (uint64_t)(view_w & ~UINT32_C(1));
-    fit_h = ((fit_w * den) / num) & ~(uint64_t)1u;
-    if (fit_h > (uint64_t)(view_h & ~UINT32_C(1))) {
-        fit_h = (uint64_t)(view_h & ~UINT32_C(1));
-        fit_w = ((fit_h * num) / den) & ~(uint64_t)1u;
-    }
-    if (fit_w == 0u || fit_h == 0u || fit_w > view_w || fit_h > view_h)
-        return 0;
-    out->width = (uint32_t)fit_w;
-    out->height = (uint32_t)fit_h;
-    out->stride = view_w;
-    return 1;
-}
-
-int fx_z63_photo_tools_routeb_af_map(const FxZ63PortState *port,
-                                     const int32_t in_corners[4],
-                                     int32_t out_corners[4]) {
-    FxZ63PhotoRoiRect roi;
-    FxZ63PhotoRoiArea ratio;
-    uint32_t area;
-    int64_t values[4];
-    int64_t origin[4];
-    int64_t limit[4];
-    if (!in_corners || !out_corners || !routeb_selected_area(port, &area))
-        return 0;
-    if (area == FX_Z63_PHOTO_AREA_239) ratio = FX_Z63_PHOTO_ROI_AREA_239;
-    else if (area == FX_Z63_PHOTO_AREA_6524) ratio = FX_Z63_PHOTO_ROI_AREA_6524;
-    else return 0;
-    if (!fx_z63_photo_roi_area(ratio, FX_Z63_PHOTO_ROI_FX_L_W,
-                               FX_Z63_PHOTO_ROI_FX_L_H, &roi))
-        return 0;
-    for (uint32_t i = 0u; i < 4u; ++i) values[i] = in_corners[i];
-    /* 0x41050128 returns full-frame 8.8 fixed corners. Reject any other
-     * domain instead of blindly translating unverified coordinates. */
-    if (values[0] < 0 || values[2] < 0 || values[1] < 0 || values[3] < 0 ||
-        (uint64_t)values[0] > ((uint64_t)FX_Z63_PHOTO_ROI_FX_L_W << 8) ||
-        (uint64_t)values[2] > ((uint64_t)FX_Z63_PHOTO_ROI_FX_L_W << 8) ||
-        (uint64_t)values[1] > ((uint64_t)FX_Z63_PHOTO_ROI_FX_L_H << 8) ||
-        (uint64_t)values[3] > ((uint64_t)FX_Z63_PHOTO_ROI_FX_L_H << 8))
-        return 0;
-    origin[0] = origin[2] = (int64_t)roi.x << 8;
-    origin[1] = origin[3] = (int64_t)roi.y << 8;
-    limit[0] = limit[2] = (int64_t)roi.w << 8;
-    limit[1] = limit[3] = (int64_t)roi.h << 8;
-    for (uint32_t i = 0u; i < 4u; ++i) {
-        int64_t shifted = values[i] - origin[i];
-        if (shifted < 0) shifted = 0;
-        if (shifted > limit[i]) shifted = limit[i];
-        if (shifted > INT32_MAX) return 0;
-        out_corners[i] = (int32_t)shifted;
-    }
-    return 1;
-}
-
-int fx_z63_photo_tools_routeb_af(const FxZ63PortState *port,
-                                 const FxZ63PhotoRoiRect *stock_af,
-                                 uint32_t cx, uint32_t cy, uint32_t radius,
-                                 FxZ63RouteBAfBox *out) {
-    FxZ63PhotoRoiRect roi, box;
-    uint32_t area;
-    if (!out || !stock_af || !routeb_selected_area(port, &area)) return 0;
-    if (area == FX_Z63_PHOTO_AREA_239)
-        area = FX_Z63_PHOTO_ROI_AREA_239;
-    else if (area == FX_Z63_PHOTO_AREA_6524)
-        area = FX_Z63_PHOTO_ROI_AREA_6524;
-    else return 0;
-    if (!fx_z63_photo_roi_area((FxZ63PhotoRoiArea)area,
-                               FX_Z63_PHOTO_ROI_FX_L_W,
-                               FX_Z63_PHOTO_ROI_FX_L_H, &roi) ||
-        !fx_z63_photo_roi_af_box(&roi, stock_af, cx, cy, radius, &box)) return 0;
-    out->x = box.x; out->y = box.y; out->w = box.w; out->h = box.h;
-    return 1;
-}
+typedef struct { uint32_t x, y, w, h; } FxZ63PhotoRoiRect;
 
 static uint16_t routeb_rd16(const void *base, size_t offset) {
     uint16_t value = 0u;
@@ -1118,32 +725,76 @@ static int routeb_slot_publish(FxZ63PhotoTools *photo, void *buffer) {
         memory_order_acq_rel, memory_order_acquire) != 0;
 }
 
+/* The plugin publishes the selector and the full-frame ROI it computed.
+ * The Port only re-checks the trust boundary (bounds, alignment, ratio). */
+static int routeb_bridge_active(FxZ63PhotoToolsRouteB *out) {
+    const FxZ63PhotoToolsRouteB *r = fx_z63_photo_tools_routeb();
+    uint64_t lhs, rhs, tol;
+    if (!r || !out || !routeb_selected_area(r->selector) ||
+        r->roi_x != 0u || r->roi_w != FX_Z63_PHOTO_ROI_FX_L_W ||
+        r->roi_h == 0u || r->roi_y > FX_Z63_PHOTO_ROI_FX_L_H ||
+        r->roi_h > FX_Z63_PHOTO_ROI_FX_L_H - r->roi_y ||
+        (r->roi_y & 1u) != 0u || (r->roi_h % FX_Z63_PHOTO_ROI_ALIGN) != 0u ||
+        r->lv_num == 0u || r->lv_den == 0u)
+        return 0;
+    lhs = (uint64_t)r->roi_w * r->lv_den;
+    rhs = (uint64_t)r->roi_h * r->lv_num;
+    tol = (uint64_t)FX_Z63_PHOTO_ROI_ALIGN * (lhs >= rhs ? r->lv_num : r->lv_den);
+    if ((lhs >= rhs ? lhs - rhs : rhs - lhs) >= tol)
+        return 0;
+    *out = *r;
+    return 1;
+}
+
+static int routeb_ready(const FxZ63PortState *port) {
+#if FX_Z63_ROUTE_B_PRODUCTION
+    return port && photo_admitted(port) && photo_preimage_ok() &&
+           fx_z63_photo_tools_routeb_preimage_ok();
+#else
+    (void)port;
+    return 0;
+#endif
+}
+
+static int routeb_selected(const FxZ63PortState *port, FxZ63PhotoToolsRouteB *out) {
+    FxZ63PhotoToolsRouteB cfg;
+    if (!routeb_ready(port) || !routeb_bridge_active(&cfg)) return 0;
+    if (out) *out = cfg;
+    return 1;
+}
+
+static void wide_stage_mark(FxZ63PhotoTools *photo, uint32_t stage) {
+    atomic_fetch_or_explicit(&photo->wide_stage, stage, memory_order_release);
+    atomic_store_explicit(&photo->wide_rollback, 0u, memory_order_release);
+}
+
+static void wide_stage_fail(FxZ63PhotoTools *photo, uint32_t stage) {
+    atomic_store_explicit(&photo->wide_failed_stage, stage, memory_order_release);
+    atomic_store_explicit(&photo->wide_rollback, 1u, memory_order_release);
+}
+
+/* A runtime failure withdraws the published selector so every later hook and
+ * the menu fall back to stock; the plugin re-reads this through STATUS. */
+static void wide_runtime_fail(FxZ63PortState *port, uint32_t failed_stage) {
+    if (!port) return;
+    atomic_store_explicit(&bridge_routeb_valid, 0u, memory_order_release);
+    atomic_store_explicit(&port->photo.selected_custom, 0u, memory_order_release);
+    wide_stage_fail(&port->photo, failed_stage);
+}
+
 static int routeb_prepare(FxZ63PortState *port, uint32_t format,
                           const uint8_t *descriptor, uint8_t **out_buffer,
                           uint8_t **out_descriptor) {
     FxZ63RouteBDesc desc;
+    FxZ63PhotoToolsRouteB cfg;
     FxZ63PhotoRoiRect roi;
-    FxZ63PhotoRoiArea ratio;
-    uint32_t area;
-    uint32_t selected;
-    uint64_t bytes;
-    uint64_t total;
-    uint8_t *buffer;
-    uint8_t *copy;
-    if (!routeb_selected_area(port, &area) || !out_buffer || !out_descriptor)
+    uint64_t bytes, total;
+    uint8_t *buffer, *copy;
+    if (!routeb_selected(port, &cfg) || !out_buffer || !out_descriptor)
         return 0;
-    selected = atomic_load_explicit(&port->photo.selected_custom,
-                                    memory_order_acquire);
-    if (selected == FX_Z63_PHOTO_AREA_239) ratio = FX_Z63_PHOTO_ROI_AREA_239;
-    else if (selected == FX_Z63_PHOTO_AREA_6524)
-        ratio = FX_Z63_PHOTO_ROI_AREA_6524;
-    else return 0;
-    if (!routeb_desc_read(descriptor, format, &desc) ||
-        !fx_z63_photo_roi_area(ratio, FX_Z63_PHOTO_ROI_FX_L_W,
-                               FX_Z63_PHOTO_ROI_FX_L_H, &roi) ||
-        roi.x != 0u || roi.w != FX_Z63_PHOTO_ROI_FX_L_W ||
-        !fx_z63_photo_roi_aligned(&roi, FX_Z63_PHOTO_ROI_ALIGN))
+    if (!routeb_desc_read(descriptor, format, &desc))
         return 0;
+    roi.x = cfg.roi_x; roi.y = cfg.roi_y; roi.w = cfg.roi_w; roi.h = cfg.roi_h;
     bytes = (uint64_t)roi.h * desc.pitch;
     total = bytes + 0x28u;
     if (total > UINT32_MAX || !routeb_slot_reserve(&port->photo)) return 0;
@@ -1174,9 +825,6 @@ static int routeb_prepare(FxZ63PortState *port, uint32_t format,
         fx_z63_photo_routeb_release(buffer);
         return 0;
     }
-    /* The stock continuation receives a self-contained cropped source
-     * descriptor. This is the only encoder configuration we can prove at the
-     * Route B boundary without rewriting the shared 0x220 block. */
     wide_stage_mark(&port->photo, FX_Z63_WIDE_STAGE_ENCODER_CONFIG);
     *out_buffer = buffer;
     *out_descriptor = copy;
@@ -1187,20 +835,19 @@ static int routeb_job_context(FxZ63PortState *port, uint64_t job,
                               uint64_t primary, uint64_t file,
                               uint32_t format, uint64_t descriptor) {
     const uint8_t *k = (const uint8_t *)(uintptr_t)job;
+    const uint8_t *c;
     if (!port || !job || !primary || !file || descriptor != primary + 0x30u) return 0;
     if (routeb_rd64(k, 0x600u) != primary ||
         routeb_rd64(k, 0x620u) != file ||
         routeb_rd64(k, 0x710u) == 0u)
         return 0;
-    const uint8_t *c = (const uint8_t *)(uintptr_t)routeb_rd64(k, 0x710u);
+    c = (const uint8_t *)(uintptr_t)routeb_rd64(k, 0x710u);
     if (routeb_rd32(c, 0x26cu) != FX_Z63_PHOTO_AREA_FX ||
         routeb_rd32(c, 0x2fcu) != format ||
         (routeb_rd32(c, 0x294u) != 0u && routeb_rd32(c, 0x294u) != 3u) ||
         routeb_rd32(c, 0x71u) != 0u ||
         routeb_rd32(c, 0x2578u) == 0x11u)
         return 0;
-    /* K/P/F/C are the stock shot-record transaction. The private ROI stays
-     * outside the shared descriptor and is applied only at the Route B edge. */
     wide_stage_mark(&port->photo, FX_Z63_WIDE_STAGE_SHOT_RECORD);
     return 1;
 }
@@ -1209,15 +856,15 @@ uint64_t fx_z63_photo_tools_routeb_jpeg(uint64_t channel, uint64_t request,
                                         uint64_t job, uint64_t primary,
                                         uint64_t file) {
     FxZ63PortState *port = fx_z63_port_state();
+    uint8_t *req, *buffer = 0, *copy = 0;
+    uint64_t original, result;
     if (!port || !request)
         return fx_z63_photo_routeb_stock_jpeg(channel, request);
-    uint8_t *req = (uint8_t *)(uintptr_t)request;
-    uint8_t *buffer = 0;
-    uint8_t *copy = 0;
+    req = (uint8_t *)(uintptr_t)request;
     /* Admission first: an unarmed route must not touch request or job. */
-    if (!routeb_selected_area(port, 0))
+    if (!routeb_selected(port, 0))
         return fx_z63_photo_routeb_stock_jpeg(channel, request);
-    uint64_t original = routeb_rd64(req, 0x08u);
+    original = routeb_rd64(req, 0x08u);
     if (original == 0u || !job || !primary || !file ||
         routeb_rd64((const void *)(uintptr_t)job, 0u) == 0u ||
         routeb_rd64(req, 0x10u) != file + 0x38u ||
@@ -1231,7 +878,7 @@ uint64_t fx_z63_photo_tools_routeb_jpeg(uint64_t channel, uint64_t request,
         return fx_z63_photo_routeb_stock_jpeg(channel, request);
     }
     routeb_wr64(req, 0x08u, (uint64_t)(uintptr_t)copy);
-    uint64_t result = fx_z63_photo_routeb_stock_jpeg(channel, request);
+    result = fx_z63_photo_routeb_stock_jpeg(channel, request);
     routeb_wr64(req, 0x08u, original);
     return result;
 }
@@ -1239,17 +886,16 @@ uint64_t fx_z63_photo_tools_routeb_jpeg(uint64_t channel, uint64_t request,
 uint64_t fx_z63_photo_tools_routeb_heif(uint64_t request, uint64_t callback,
                                         uint64_t job) {
     FxZ63PortState *port = fx_z63_port_state();
+    uint8_t *req, *buffer = 0, *copy = 0;
+    uint64_t original, primary, file, result;
     if (!port || !request)
         return fx_z63_photo_routeb_stock_heif(request, callback);
-    uint8_t *req = (uint8_t *)(uintptr_t)request;
-    uint8_t *buffer = 0;
-    uint8_t *copy = 0;
-    /* Admission first: an unarmed route must not touch request or job. */
-    if (!routeb_selected_area(port, 0))
+    req = (uint8_t *)(uintptr_t)request;
+    if (!routeb_selected(port, 0))
         return fx_z63_photo_routeb_stock_heif(request, callback);
-    uint64_t original = routeb_rd64(req, 0u);
-    uint64_t primary = job ? routeb_rd64((const void *)(uintptr_t)job, 0x600u) : 0u;
-    uint64_t file = job ? routeb_rd64((const void *)(uintptr_t)job, 0x620u) : 0u;
+    original = routeb_rd64(req, 0x0u);
+    primary = job ? routeb_rd64((const void *)(uintptr_t)job, 0x600u) : 0u;
+    file = job ? routeb_rd64((const void *)(uintptr_t)job, 0x620u) : 0u;
     if (original == 0u || !job || !primary || !file ||
         routeb_rd64((const void *)(uintptr_t)job, 0u) == 0u ||
         !routeb_job_context(port, job, primary, file, FX_Z63_ROUTE_B_HEIF, original)) {
@@ -1261,61 +907,106 @@ uint64_t fx_z63_photo_tools_routeb_heif(uint64_t request, uint64_t callback,
         wide_runtime_fail(port, FX_Z63_WIDE_STAGE_ENCODER_CONFIG);
         return fx_z63_photo_routeb_stock_heif(request, callback);
     }
-    routeb_wr64(req, 0u, (uint64_t)(uintptr_t)copy);
-    uint64_t result = fx_z63_photo_routeb_stock_heif(request, callback);
-    routeb_wr64(req, 0u, original);
+    routeb_wr64(req, 0x0u, (uint64_t)(uintptr_t)copy);
+    result = fx_z63_photo_routeb_stock_heif(request, callback);
+    routeb_wr64(req, 0x0u, original);
     return result;
 }
 
+/* LiveView: fit the published ratio into the stock view window. */
 uint32_t fx_z63_photo_tools_routeb_lv_route(uint64_t session, uint64_t out) {
     uint32_t result = fx_z63_photo_routeb_stock_lv(session, out);
     FxZ63PortState *port = fx_z63_port_state();
-    FxZ63RouteBView view;
-    uint32_t area = 0u;
-    if (!result || !port || !session || !out ||
-        !routeb_selected_area(port, &area))
+    FxZ63PhotoToolsRouteB cfg;
+    const uint8_t *s;
+    uint32_t width, height;
+    uint64_t fit_w, fit_h;
+    if (!result || !port || !session || !out || !routeb_selected(port, &cfg))
         return result;
-    (void)area;
-    const uint8_t *s = (const uint8_t *)(uintptr_t)session;
+    s = (const uint8_t *)(uintptr_t)session;
     if (routeb_rd32(s, 0x390u) != FX_Z63_PHOTO_AREA_FX ||
         routeb_rd32(s, 0x380u) == 0u || routeb_rd32(s, 0x388u) == 0u)
         return result;
-    uint32_t width = routeb_rd16((const void *)(uintptr_t)out, 0x10u);
-    uint32_t height = routeb_rd16((const void *)(uintptr_t)out, 0x12u);
-    if (!fx_z63_photo_tools_routeb_liveview(port, width, height, &view))
-    {
+    width = routeb_rd16((const void *)(uintptr_t)out, 0x10u);
+    height = routeb_rd16((const void *)(uintptr_t)out, 0x12u);
+    if (width < 2u || height < 2u) {
         wide_runtime_fail(port, FX_Z63_WIDE_STAGE_LIVEVIEW);
         return result;
     }
-    routeb_wr16((void *)(uintptr_t)out, 0x10u, (uint16_t)view.width);
-    routeb_wr16((void *)(uintptr_t)out, 0x12u, (uint16_t)view.height);
+    fit_w = (uint64_t)(width & ~UINT32_C(1));
+    fit_h = ((fit_w * cfg.lv_den) / cfg.lv_num) & ~(uint64_t)1u;
+    if (fit_h > (uint64_t)(height & ~UINT32_C(1))) {
+        fit_h = (uint64_t)(height & ~UINT32_C(1));
+        fit_w = ((fit_h * cfg.lv_num) / cfg.lv_den) & ~(uint64_t)1u;
+    }
+    if (fit_w == 0u || fit_h == 0u || fit_w > width || fit_h > height) {
+        wide_runtime_fail(port, FX_Z63_WIDE_STAGE_LIVEVIEW);
+        return result;
+    }
+    routeb_wr16((void *)(uintptr_t)out, 0x10u, (uint16_t)fit_w);
+    routeb_wr16((void *)(uintptr_t)out, 0x12u, (uint16_t)fit_h);
     wide_stage_mark(&port->photo, FX_Z63_WIDE_STAGE_LIVEVIEW);
     return result;
 }
 
+/* AF: shift the stock full-frame 8.8 fixed corners into the published ROI
+ * and clamp. Reject any other coordinate domain. */
 uint64_t fx_z63_photo_tools_routeb_af_route(uint64_t a0, uint64_t a1,
                                             uint64_t a2, uint64_t a3,
                                             uint64_t x4) {
     uint64_t result = fx_z63_photo_routeb_stock_af(a0, a1, a2, a3, x4);
     FxZ63PortState *port = fx_z63_port_state();
-    int32_t in_corners[4];
-    int32_t out_corners[4];
-    uint32_t area = 0u;
-    if (!port || !a2 || !routeb_selected_area(port, &area)) return result;
-    (void)area;
+    FxZ63PhotoToolsRouteB cfg;
+    int32_t in_corners[4], out_corners[4];
+    int64_t values[4], origin[4], limit[4];
+    if (!port || !a2 || !routeb_selected(port, &cfg)) return result;
     memcpy(in_corners, (const void *)(uintptr_t)a2, sizeof(in_corners));
-    if (!fx_z63_photo_tools_routeb_af_map(port, in_corners, out_corners)) {
+    for (uint32_t i = 0u; i < 4u; ++i) values[i] = in_corners[i];
+    if (values[0] < 0 || values[2] < 0 || values[1] < 0 || values[3] < 0 ||
+        (uint64_t)values[0] > ((uint64_t)FX_Z63_PHOTO_ROI_FX_L_W << 8) ||
+        (uint64_t)values[2] > ((uint64_t)FX_Z63_PHOTO_ROI_FX_L_W << 8) ||
+        (uint64_t)values[1] > ((uint64_t)FX_Z63_PHOTO_ROI_FX_L_H << 8) ||
+        (uint64_t)values[3] > ((uint64_t)FX_Z63_PHOTO_ROI_FX_L_H << 8)) {
         wide_runtime_fail(port, FX_Z63_WIDE_STAGE_AF);
         return result;
+    }
+    origin[0] = origin[2] = (int64_t)cfg.af_x << 8;
+    origin[1] = origin[3] = (int64_t)cfg.af_y << 8;
+    limit[0] = limit[2] = (int64_t)cfg.af_w << 8;
+    limit[1] = limit[3] = (int64_t)cfg.af_h << 8;
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        int64_t shifted = values[i] - origin[i];
+        if (shifted < 0) shifted = 0;
+        if (shifted > limit[i]) shifted = limit[i];
+        if (shifted > INT32_MAX) {
+            wide_runtime_fail(port, FX_Z63_WIDE_STAGE_AF);
+            return result;
+        }
+        out_corners[i] = (int32_t)shifted;
     }
     memcpy((void *)(uintptr_t)a2, out_corners, sizeof(out_corners));
     wide_stage_mark(&port->photo, FX_Z63_WIDE_STAGE_AF);
     return result;
 }
-#endif
 
-#if !FX_Z63_ROUTE_B_PRODUCTION
-uint32_t fx_z63_photo_tools_display_area(const FxZ63PortState *port) {
-    return fx_z63_photo_tools_image_area(port);
+/* FX L packed 8-bit 4:2:2 wide crop. Mechanical copy of the published ROI;
+ * returns the tight output height or zero for stock. */
+uint32_t fx_z63_photo_tools_crop_422(uint32_t area, const uint8_t *src,
+                                     uint64_t pitch, uint64_t capacity,
+                                     uint8_t *dst, uint64_t dst_capacity) {
+    const FxZ63PhotoToolsRouteB *r = fx_z63_photo_tools_routeb();
+    FxZ63PhotoRoiRect roi;
+    uint64_t y;
+    if (!r || !src || !dst || r->selector != area ||
+        r->roi_x != 0u || r->roi_w != FX_Z63_PHOTO_ROI_FX_L_W ||
+        pitch < (uint64_t)FX_Z63_PHOTO_ROI_FX_L_W * 2u ||
+        capacity < (uint64_t)FX_Z63_PHOTO_ROI_FX_L_H * pitch ||
+        dst_capacity < (uint64_t)r->roi_h * pitch)
+        return 0u;
+    roi.x = r->roi_x; roi.y = r->roi_y; roi.w = r->roi_w; roi.h = r->roi_h;
+    for (y = 0u; y < roi.h; ++y)
+        memcpy(dst + y * pitch, src + ((uint64_t)roi.y + y) * pitch,
+               (size_t)FX_Z63_PHOTO_ROI_FX_L_W * 2u);
+    return roi.h;
 }
 #endif
