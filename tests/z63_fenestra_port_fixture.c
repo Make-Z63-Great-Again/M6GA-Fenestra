@@ -568,6 +568,11 @@ int fx_z63_worker_snapshot(const FxZ63ModuleWorker *w, FxZ63DebugModule *out) {
 uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *w) {
     return w == g_fake_worker ? g_fake_phase : 0u;
 }
+/* activation.c is not linked into this fixture; no plugin result records. */
+uint32_t fx_z63_plugin_result_count(const FxZ63PortState *state) { (void)state; return 0u; }
+int fx_z63_plugin_result_get(const FxZ63PortState *state, uint32_t index, FxZ63PluginResult *out) {
+    (void)state; (void)index; (void)out; return 0;
+}
 int fx_z63_worker_set_runtime_enabled(FxZ63ModuleWorker *w, uint32_t enabled) {
     if (w != g_fake_worker) return 0;
     g_fake_runtime = enabled ? 1u : 0u;
