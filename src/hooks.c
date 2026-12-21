@@ -132,8 +132,9 @@ uint64_t fx_hook_invoke(uint64_t a,uint64_t b,uint64_t c,uint64_t d,uint64_t e,u
          * A failed before-program never continues the original operation. */
         uint32_t zero=0;(void)atomic_compare_exchange_strong(&s->fault,&zero,(uint32_t)error);
         close_gate(s);zero=0;
-        (void)atomic_compare_exchange_strong(&s->owner->first_error,&zero,(uint32_t)error);
-        s->owner->phase=FX_OWNER_FAULT;fx_native_module_fault(s->owner,error);fx_platform_wake(s->owner);
+        int latched=fx_owner_latch_fault(s->owner,error);
+        if(latched)fx_native_module_fault(s->owner,error);
+        if(latched==1)fx_platform_wake(s->owner);
         atomic_fetch_sub_explicit(s->gate,1u,memory_order_release);return s->failure_result;
     }
     Native original=(Native)(uintptr_t)s->original;
@@ -149,8 +150,9 @@ uint64_t fx_hook_invoke(uint64_t a,uint64_t b,uint64_t c,uint64_t d,uint64_t e,u
     if(error==FX_EMPTY)error=FX_OK;
     if(error!=FX_OK) {
         uint32_t zero=0;(void)atomic_compare_exchange_strong(&s->fault,&zero,(uint32_t)error);
-        close_gate(s);zero=0;(void)atomic_compare_exchange_strong(&s->owner->first_error,&zero,(uint32_t)error);s->owner->phase=FX_OWNER_FAULT;
-        r[8]=original_result;fx_native_module_fault(s->owner,error);fx_platform_wake(s->owner);
+        close_gate(s);int latched=fx_owner_latch_fault(s->owner,error);
+        r[8]=original_result;if(latched)fx_native_module_fault(s->owner,error);
+        if(latched==1)fx_platform_wake(s->owner);
     }
     atomic_fetch_sub_explicit(s->gate,1u,memory_order_release);return r[8];
 }
@@ -159,7 +161,7 @@ uint64_t fx_hook_invoke(uint64_t a,uint64_t b,uint64_t c,uint64_t d,uint64_t e,u
 #if defined(__aarch64__)
 extern void fx_hook_gate_enter(void);
 __asm__(".text\n.align 4\n.global fx_hook_gate_enter\nfx_hook_gate_enter:\n"
-        "stp x16,x30,[sp,#-16]!\nbl fx_hook_invoke\n"
+        "bti c\nstp x16,x30,[sp,#-16]!\nbl fx_hook_invoke\n"
         "ldr x30,[sp,#8]\nadd sp,sp,#16\nret\n");
 void fx_hook_page_encode(uint8_t *page,FxHookCell *cells) {
     for(uint32_t i=0;i<FX_HOOK_GATES_PER_PAGE;++i) {
@@ -270,7 +272,7 @@ static FxResult install(Hook *s) {
         if(fn->kind!=FX_BIND_FUNCTION || (s->code_req.target_offset&3u)){drop_policy(s);return FX_BOUNDS;}
         uintptr_t target_addr=(uintptr_t)(fn->address+s->code_req.target_offset);
         int64_t diff=(int64_t)s->entry-(int64_t)target_addr;
-        if((diff&3)!=0 || diff<-(INT64_C(1)<<27) || diff>=((INT64_C(1)<<27)-4)){drop_policy(s);return FX_BOUNDS;}
+        if((diff&3)!=0 || diff<-(INT64_C(1)<<27) || diff>((INT64_C(1)<<27)-4)){drop_policy(s);return FX_BOUNDS;}
         uint32_t branch_insn=0x14000000u|((uint32_t)(diff>>2)&0x03ffffffu);
         s->original=u->expected;
         atomic_store_explicit(&s->accept,1u,memory_order_release);
