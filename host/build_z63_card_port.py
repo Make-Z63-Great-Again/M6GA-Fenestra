@@ -1302,6 +1302,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/view_assist_runtime.c', 'src/platform/z63_c201/view_assist_routes.S',
         'src/platform/z63_c201/sdk_services/z63_log_curve.c',
         'src/platform/z63_c201/sdk_services/z63_view_assist.c',
+        'src/platform/z63_c201/sdk_services/z63_video_color.c',
+        'src/platform/z63_c201/sdk_services/z63_card_config.c',
         'src/platform/z63_c201/sdk_services/z63_menu.c',
         'src/platform/z63_c201/sdk_services/z63_menu_declare.c',
         'src/platform/z63_c201/sdk_services/z63_gate.c',

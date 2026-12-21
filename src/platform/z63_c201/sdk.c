@@ -23,6 +23,8 @@ extern FxResult z63_svc_r3d_ne_resource(uint32_t, FxPlatformOwner *, uint64_t,
 #include "fenestra_z63_sdk.h"
 #include "sdk_services/z63_log_curve.h"
 #include "sdk_services/z63_view_assist.h"
+#include "sdk_services/z63_video_color.h"
+#include "sdk_services/z63_card_config.h"
 #include "sdk_services/z63_menu.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu_declare.h"
@@ -51,6 +53,17 @@ extern int z63_svc_log_curve_apply(const z63_mem_io_t *, uint32_t) __attribute__
 extern int z63_svc_log_curve_apply_custom(const z63_mem_io_t *, uint32_t,
                                           const uint16_t[229]) __attribute__((weak));
 extern int z63_svc_log_curve_restore(const z63_mem_io_t *, uint32_t) __attribute__((weak));
+extern FxResult z63_svc_video_color_resource(uint32_t, FxPlatformOwner *,
+    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
+extern FxResult z63_svc_photo_log_resource(uint32_t, FxPlatformOwner *,
+    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
+extern FxResult z63_svc_log_display_resource(uint32_t, FxPlatformOwner *,
+    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
+extern FxResult z63_svc_card_config_resource(uint32_t, FxPlatformOwner *,
+    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
+extern FxResult z63_svc_video_tone_resource(uint32_t, FxPlatformOwner *,
+    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
+extern void z63_svc_video_color_disable(void) __attribute__((weak));
 extern uint64_t z63_svc_view_assist_table(FxZ63PortState *, uint32_t) __attribute__((weak));
 extern void z63_svc_view_assist_sync(FxZ63PortState *, uint32_t) __attribute__((weak));
 extern void z63_svc_view_assist_restore(void) __attribute__((weak));
@@ -340,7 +353,9 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        Z63_PHOTO_TOOLS = 29u, Z63_PHOTO_ENHANCE = 30u, Z63_OPENGATE = 31u,
        Z63_DEHAZE = 32u, BLACKLEVEL = 33u, Z63_WAV_SHUTTER = 34u,
        Z63_CALLBACKS = 35u, Z63_FN3 = 36u, MOVIE_TRACE = 37u,
-       Z63_AF_OVERLAY = 38u, Z63_FONT = 39u };
+       Z63_AF_OVERLAY = 38u, Z63_FONT = 39u, VIDEO_COLOR_V2 = 40u,
+       VIDEO_PHOTO_LOG = 41u, VIDEO_LOG_DISPLAY = 42u,
+       Z63_CARD_CONFIG = 43u, Z63_VIDEO_TONE = 44u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -1239,6 +1254,11 @@ static const char *video_color_feature(const FxNamedBinding *binding) {
     return "video_color_lut";
 }
 
+static int video_tone_allowed(void) {
+    return gate_allows("video_color_lut") || gate_allows("prores_ctrl") ||
+        gate_allows("nraw_tier") || gate_allows("paired_hdr");
+}
+
 static FxResult resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,
                          uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
     if (binding->address == Z63_TONE) {
@@ -1248,6 +1268,61 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         return z63_svc_tone_resource(q, a);
+    }
+    if (binding->address == Z63_VIDEO_TONE) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!video_tone_allowed()) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_svc_video_tone_resource
+            ? z63_svc_video_tone_resource(op, owner, token, q, a)
+            : FX_CAPABILITY;
+    }
+    if (binding->address == VIDEO_COLOR_V2 ||
+        binding->address == VIDEO_PHOTO_LOG ||
+        binding->address == VIDEO_LOG_DISPLAY) {
+        FxResult (*handler)(uint32_t, FxPlatformOwner *, uint64_t,
+            const FxServiceRequest *, FxServiceReply *) =
+            binding->address == VIDEO_COLOR_V2 ? z63_svc_video_color_resource :
+            binding->address == VIDEO_PHOTO_LOG ? z63_svc_photo_log_resource :
+            z63_svc_log_display_resource;
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+            if (!handler) return FX_OK;
+            FxResult released = handler(op, owner, token, q, a);
+            if (z63_svc_video_color_disable &&
+                !gate_allows("video_color_lut"))
+                z63_svc_video_color_disable();
+            return released;
+        }
+        if (!gate_allows("video_color_lut")) {
+            if (z63_svc_video_color_disable)
+                z63_svc_video_color_disable();
+            return FX_CAPABILITY;
+        }
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() && handler
+                ? handler(op, owner, token, q, a) : FX_CAPABILITY;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return handler ? handler(op, owner, token, q, a) : FX_CAPABILITY;
+    }
+    if (binding->address == Z63_CARD_CONFIG) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!gate_allows("video_color_lut")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() && z63_svc_card_config_resource
+                ? FX_OK : (fx_z63_port_admits_modules()
+                    ? FX_CAPABILITY : FX_INTERRUPTED);
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_svc_card_config_resource
+            ? z63_svc_card_config_resource(op, owner, token, q, a)
+            : FX_CAPABILITY;
     }
     if (binding->address == Z63_FILE) {
         if (op == FX_RESOURCE_CALL && !any_feature_allowed())
@@ -1646,8 +1721,21 @@ static const FxNamedBinding bindings[] = {
      .version = FX_Z63_R3D_NE_VERSION, .capabilities = FX_SDK_BINDING, .address = R3D_NE},
     {.name = "camera.sensor.window", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = SENSOR_WINDOW},
-    {.name = "camera.video.color", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO_COLOR},
+    {.name = FX_Z63_VIDEO_COLOR_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_VIDEO_COLOR_VERSION, .capabilities = FX_SDK_BINDING,
+     .address = VIDEO_COLOR_V2},
+    {.name = FX_Z63_VIDEO_TONE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_VIDEO_TONE_VERSION, .capabilities = FX_SDK_BINDING,
+     .address = Z63_VIDEO_TONE},
+    {.name = FX_Z63_VIDEO_PHOTO_LOG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_VIDEO_PHOTO_LOG_VERSION, .capabilities = FX_SDK_BINDING,
+     .address = VIDEO_PHOTO_LOG},
+    {.name = FX_Z63_VIDEO_LOG_DISPLAY_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_VIDEO_LOG_DISPLAY_VERSION, .capabilities = FX_SDK_BINDING,
+     .address = VIDEO_LOG_DISPLAY},
+    {.name = FX_Z63_CARD_CONFIG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_CARD_CONFIG_VERSION, .capabilities = FX_SDK_BINDING,
+     .address = Z63_CARD_CONFIG},
     {.name = "camera.video.monitor_lut", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO_COLOR},
     {.name = "camera.video.desqueeze", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,

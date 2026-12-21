@@ -1,6 +1,7 @@
 ﻿#include "h265_log3g10.h"
 #include "z63_fw_addrs.h"
 #include "z63_a64_emit.h"
+#include "fenestra_memory.h"
 
 #define LOG3G10_CAVE_BASE  Z63_VA_LOG3G10_CAVE
 #define SLOG3_CAVE_BASE    (Z63_VA_LOG3G10_CAVE + 0x800ULL)
@@ -18,6 +19,8 @@
 #define LOG3G10_CURVE_TBL  (LOG3G10_CAVE_BASE + 0x600ULL)
 
 #define LOG3G10_SLOT_COUNT 10u
+_Static_assert(LOG3G10_SLOT_COUNT == Z63_LOG_SLOT_COUNT,
+               "Log slot count ABI");
 
 /* Exact 229-point RED Log3G10 positive Q15 LUT (SHA-256 eead1a55...) */
 const uint16_t fx_z63_log3g10_curve[229] = {
@@ -517,6 +520,75 @@ int z63_log_type_apply_custom_curve_io(const z63_mem_io_t *io,
 int z63_log_type_restore_custom_io(const z63_mem_io_t *io, uint32_t type)
 {
     return apply_log_type_io(io, type, NULL, NULL, 1);
+}
+
+int z63_log_type_apply_custom_named_io(const z63_mem_io_t *io, uint32_t type,
+                                       const uint16_t curve[229],
+                                       const char *name)
+{
+    char safe[12];
+    if (!curve)
+        return Z63_LOG3G10_ERR_PREIMAGE;
+    memset(safe, 0, sizeof(safe));
+    if (name != NULL) {
+        for (uint32_t i = 0u; i < 11u && name[i]; ++i)
+            safe[i] = name[i];
+    }
+    return apply_log_type_io(io, type, curve, name != NULL ? safe : NULL, 1);
+}
+
+int z63_log_type_snapshot_io(const z63_mem_io_t *io, z63_log_snapshot_t *out)
+{
+    z63_a64_word_slot_t slots[LOG3G10_SLOT_COUNT];
+    if (!io || !io->read32 || !out)
+        return Z63_LOG3G10_ERR_PREIMAGE;
+    fill_log_type_slots(slots, LOG3G10_CAVE_BASE);
+    for (uint32_t i = 0u; i < LOG3G10_SLOT_COUNT; ++i)
+        out->slot[i] = io->read32(io->ctx, slots[i].va);
+    if (z63_a64_read_bytes(io, LOG3G10_CAVE_BASE, out->cave[0],
+                           Z63_LOG3G10_CAVE_SIZE) != 0 ||
+        z63_a64_read_bytes(io, SLOG3_CAVE_BASE, out->cave[1],
+                           Z63_LOG3G10_CAVE_SIZE) != 0)
+        return Z63_LOG3G10_ERR_PREIMAGE;
+    return 0;
+}
+
+int z63_log_type_rollback_io(const z63_mem_io_t *io,
+                             const z63_log_snapshot_t *snapshot)
+{
+    z63_a64_word_slot_t slots[LOG3G10_SLOT_COUNT];
+    if (!io || !snapshot || !io->read32 || !io->patch32 || !io->patch_block)
+        return Z63_LOG3G10_ERR_PREIMAGE;
+    fill_log_type_slots(slots, LOG3G10_CAVE_BASE);
+    if (io->writable) {
+        for (uint32_t i = 0u; i < LOG3G10_SLOT_COUNT; ++i)
+            if (!io->writable(io->ctx, slots[i].va, 4u))
+                return Z63_LOG3G10_ERR_MAPPING;
+        if (!io->writable(io->ctx, LOG3G10_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE) ||
+            !io->writable(io->ctx, SLOG3_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE))
+            return Z63_LOG3G10_ERR_MAPPING;
+    }
+    int cave0 = write_cave_at(io, LOG3G10_CAVE_BASE, snapshot->cave[0]);
+    int cave1 = write_cave_at(io, SLOG3_CAVE_BASE, snapshot->cave[1]);
+    int slot = write_slot_words(io, slots, snapshot->slot, LOG3G10_SLOT_COUNT);
+    if (cave0 != 0 || cave1 != 0 || slot != 0)
+        return Z63_LOG3G10_ERR_ROLLBACK;
+    return cave_matches_at(io, LOG3G10_CAVE_BASE, snapshot->cave[0]) &&
+           cave_matches_at(io, SLOG3_CAVE_BASE, snapshot->cave[1])
+               ? 0 : Z63_LOG3G10_ERR_ROLLBACK;
+}
+
+int z63_log_type_verify_slots_io(const z63_mem_io_t *io, uint32_t type)
+{
+    z63_a64_word_slot_t slots[LOG3G10_SLOT_COUNT];
+    if (!io || !io->read32 || type >= Z63_LOG_TYPE_COUNT)
+        return Z63_LOG3G10_ERR_PREIMAGE;
+    fill_log_type_slots(slots, type == Z63_LOG_TYPE_NLOG
+                                   ? LOG3G10_CAVE_BASE : cave_for_type(type));
+    int state = z63_a64_inspect_slots(io, slots, LOG3G10_SLOT_COUNT);
+    if (type == Z63_LOG_TYPE_NLOG)
+        return state == 0 ? 0 : Z63_LOG3G10_ERR_PREIMAGE;
+    return state == 1 ? 0 : Z63_LOG3G10_ERR_PREIMAGE;
 }
 
 int z63_log3g10_detect_io(const z63_mem_io_t *io)

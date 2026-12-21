@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 #define Z63_LOG3G10_CAVE_SIZE 0x800u
+#define Z63_LOG_SLOT_COUNT 10u
 #define Z63_LOG3G10_ERR_PREIMAGE (-1)
 #define Z63_LOG3G10_ERR_MAPPING  (-2)
 #define Z63_LOG3G10_ERR_IO       (-3)
@@ -83,6 +84,22 @@ int z63_log_type_apply_custom_curve_for_type_io(const z63_mem_io_t *io,
                                                uint32_t type,
                                                const uint16_t curve[229]);
 int z63_log_type_restore_custom_io(const z63_mem_io_t *io, uint32_t type);
+/* Camera-side transaction helpers: apply a plugin-supplied 229-point curve
+ * with the built-in or a caller-provided name, snapshot both caves and the
+ * ten slot words, verify the active slot set, and restore the snapshot. */
+int z63_log_type_apply_custom_named_io(const z63_mem_io_t *io, uint32_t type,
+                                       const uint16_t curve[229],
+                                       const char *name);
+typedef struct z63_log_snapshot {
+    uint32_t slot[Z63_LOG_SLOT_COUNT];
+    uint8_t cave[2][Z63_LOG3G10_CAVE_SIZE];
+} z63_log_snapshot_t;
+int z63_log_type_snapshot_io(const z63_mem_io_t *io, z63_log_snapshot_t *out);
+int z63_log_type_rollback_io(const z63_mem_io_t *io,
+                             const z63_log_snapshot_t *snapshot);
+/* Returns 0 when the ten slot words match the requested type's active set
+ * (stock words for type 0). Unlike detect, it does not rebuild the cave. */
+int z63_log_type_verify_slots_io(const z63_mem_io_t *io, uint32_t type);
 
 /*
  * Host reader for the former record-only M1 probe and the three RAM tables.
