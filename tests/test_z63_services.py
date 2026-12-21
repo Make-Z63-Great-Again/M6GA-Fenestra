@@ -69,7 +69,7 @@ class Z63ServiceTests(unittest.TestCase):
         for name in (
             "z63.log_curve", "z63.view_assist", "z63.menu",
             "z63.gate", "z63.prores", "z63.nraw",
-            "z63.nlog_nr",
+            "z63.nlog_nr", "z63.raw.precapture",
         ):
             self.assertIn(f'"{name}"', header)
 

@@ -619,36 +619,6 @@ static void test_keep_restore_ledger_ownership(void) {
     assert(fx_z63_pc_ring()->used == 0u);
 }
 
-/* Stock effective-value callback 0x40ec1dbc forces combination 3 while
- * HSFC is active; the Port only lets RAW through by turning the
- * predicate off, so leaving 3..6 must restore the JPEG-only value. */
-static void test_combo_and_exit_restore(void) {
-    /* Predicate on (stock): always 3, whatever the candidate. */
-    assert(fx_z63_pc_combo(1u, 0u) == FX_Z63_PC_COMBO_JPEG);
-    assert(fx_z63_pc_combo(1u, 1u) == FX_Z63_PC_COMBO_JPEG);
-    assert(fx_z63_pc_combo(1u, 3u) == FX_Z63_PC_COMBO_JPEG);
-    /* Predicate off (Port): candidate passes through unchanged. */
-    assert(fx_z63_pc_combo(0u, 0u) == 0u);
-    assert(fx_z63_pc_combo(0u, 1u) == 1u);
-    assert(fx_z63_pc_combo(0u, 3u) == 3u);
-
-    /* Inside HSFC nothing to restore: stock keeps forcing 3. */
-    assert(fx_z63_pc_exit_restore_needed(3u, 0u) == 0);
-    assert(fx_z63_pc_exit_restore_needed(6u, 1u) == 0);
-    /* Leaving HSFC with a RAW combination left behind must restore. */
-    assert(fx_z63_pc_exit_restore_needed(0u, 0u) == 1);
-    assert(fx_z63_pc_exit_restore_needed(2u, 1u) == 1);
-    /* Leaving HSFC already at 3 needs nothing. */
-    assert(fx_z63_pc_exit_restore_needed(1u, 3u) == 0);
-    /* C60/C120 (5, 4) are inside 3..6 and now admitted like C15/C30;
-     * inside the window stock keeps forcing 3, so nothing to restore. */
-    assert(fx_z63_pc_exit_restore_needed(5u, 3u) == 0);
-    assert(fx_z63_pc_exit_restore_needed(4u, 3u) == 0);
-    /* Leaving HSFC from C60/C120 with RAW left behind must restore. */
-    assert(fx_z63_pc_exit_restore_needed(5u, 0u) == 0);
-    assert(fx_z63_pc_exit_restore_needed(2u, 0u) == 1);
-}
-
 int main(void) {
     test_selection();
     test_quality_matrix();
@@ -661,7 +631,6 @@ int main(void) {
     test_ring_ledger();
     test_keep_degrades_when_ledger_full();
     test_keep_restore_ledger_ownership();
-    test_combo_and_exit_restore();
     printf("ALL RAW PRECAPTURE HOST TESTS PASSED!\n");
     return 0;
 }

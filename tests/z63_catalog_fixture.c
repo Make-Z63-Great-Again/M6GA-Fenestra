@@ -599,6 +599,21 @@ FxResult z63_svc_nlog_nr_restore(FxZ63PortState *port) {
     return FX_OK;
 }
 
+FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
+                                       FxZ63RawPrecaptureStatus *status) {
+    assert(port == &port_state && status);
+    memset(status, 0, sizeof(*status));
+    status->allowed = 1u;
+    status->release = 6u;
+    status->quality = 0u;
+    status->compression = 4u;
+    status->frame_mode = FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG;
+    status->hsfc = 0u;
+    status->ring_used = 2u;
+    status->admitted = 9u;
+    return FX_OK;
+}
+
 static void test_sdk(void) {
     uint32_t count_before = opens;
     close_error = 0;
@@ -967,6 +982,7 @@ static void test_named_service_bindings(void) {
         {FX_Z63_PRO_RES_BINDING, FX_Z63_PRO_RES_VERSION},
         {FX_Z63_NRAW_BINDING, FX_Z63_NRAW_VERSION},
         {FX_Z63_NLOG_NR_BINDING, FX_Z63_NLOG_NR_VERSION},
+        {FX_Z63_RAW_PRECAPTURE_BINDING, FX_Z63_RAW_PRECAPTURE_VERSION},
     };
     for (size_t i = 0u; i < sizeof(services) / sizeof(services[0]); ++i) {
         const FxNamedBinding *binding = fx_platform_find(&owner, services[i].name);
@@ -1003,6 +1019,20 @@ static void test_named_service_bindings(void) {
     assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
                     &nlog_bad, sizeof(nlog_bad), &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_RAW_PRECAPTURE_BINDING,
+                       FX_Z63_RAW_PRECAPTURE_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_STATUS,
+                    0, 0u, &reply) == FX_OK);
+    assert(reply.bytes == sizeof(FxZ63RawPrecaptureStatus));
+    FxZ63RawPrecaptureStatus pc_status;
+    memcpy(&pc_status, reply.data, sizeof(pc_status));
+    assert(pc_status.allowed == 1u && pc_status.release == 6u &&
+           pc_status.ring_used == 2u && pc_status.admitted == 9u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_STATUS,
+                    &pc_status, 1u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 
     token = named_open(&owner, FX_Z63_FILE_BINDING, FX_Z63_FILE_VERSION);
@@ -1115,7 +1145,7 @@ static void test_named_service_bindings(void) {
         FX_Z63_LOG_CURVE_BINDING, FX_Z63_VIEW_ASSIST_BINDING,
         FX_Z63_MENU_BINDING, FX_Z63_GATE_BINDING,
         FX_Z63_PRO_RES_BINDING, FX_Z63_NRAW_BINDING,
-        FX_Z63_NLOG_NR_BINDING,
+        FX_Z63_NLOG_NR_BINDING, FX_Z63_RAW_PRECAPTURE_BINDING,
     };
     for (size_t i = 0u; i < sizeof(guarded) / sizeof(guarded[0]); ++i)
         assert(named_open_result(&owner, guarded[i], 1u, &reply) == FX_CAPABILITY);

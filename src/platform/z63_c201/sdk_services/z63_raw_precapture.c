@@ -1,21 +1,7 @@
-/* C15/C30/C60/C120 HE/HE* RAW pre-capture using stock frame and writer objects.
- *
- * The stock high-speed frame mode is JPEG-only (3).  Around the stock member
- * tables call it is changed to 0 (RAW+JPEG) or 1 (RAW) for one call, so stock
- * reserves the RAW member.  The stock TDEC free is skipped and its HE strip is
- * restored into R+0x6c0 for stock job teardown.  The stock entry builder then
- * gets the frame's own HE strip and matching JPEG previews.  No card I/O,
- * allocation, wait or lock is added here.
- *
- * The four modes share one stock code path (HSFC predicate 0x403BDD94,
- * forced combination 3 at 0x40EC1DBC, RAW predicate 0x41051880), so the same
- * mark/keep/restore/fill hooks serve all of them.  What differs per mode is
- * the sensor window and therefore the strip geometry, so every geometry value
- * is read from the strip the encoder actually produced instead of assumed.
- */
-#include "raw_precapture.h"
-#include "fenestra_gate.h"
-#include "port.h"
+/* Firmware-facing RAW pre-capture hooks and z63.raw.precapture service. */
+#include "../fenestra_gate.h"
+#include "../port.h"
+#include "../raw_precapture.h"
 
 enum {
     FX_Z63_PC_C15 = 6u,
@@ -32,11 +18,9 @@ enum {
     FX_Z63_PC_FRAME_MODE_JPEG = 3u,
 };
 
-/* UI effective-quality shadow key and its ordinary-key mirror. */
 #define FX_Z63_PC_KEY_EFF_QUALITY 0x2403u
 #define FX_Z63_PC_EFF_RAW 3u
 #define FX_Z63_PC_EFF_JPEG_BASE 5u
-/* 0x2403 sits at list index 3 (i-menu) or 4 (LiveView/Info). */
 #define FX_Z63_PC_BATCH_SCAN 8u
 
 #define PC_RAM_LO UINT64_C(0xa00000000)
@@ -44,9 +28,6 @@ enum {
 #define PC_EXT_LO UINT64_C(0x840000000)
 #define PC_EXT_HI UINT64_C(0x900000000)
 #define PC_ALIAS UINT64_C(0x400000000)
-/* The stock HE strip is a packed 3 bpp stream.  FX 6064x4040 is the largest
- * window any of the four high-speed modes reads, so its packed size bounds
- * every strip the encoder can hand over. */
 #define PC_DIMS ((UINT32_C(4040) << 16) | UINT32_C(6064))
 #define PC_HE_MAX_BYTES (UINT32_C(6064) * UINT32_C(4040) * UINT32_C(3) / UINT32_C(8))
 
@@ -169,11 +150,6 @@ static int pc_m_ok(uint64_t metadata) {
     return metadata != 0u && pc_win(metadata, UINT64_C(0x2500));
 }
 
-/* Validate the stock HE strip the encoder produced and return its real byte
- * length, or 0 when anything is outside what this Port has evidence for.
- * Header layout is the one stock writes at 0x40E5D85C: +0x30 format pair,
- * +0x38 (height << 16 | width), +0x40 payload, +0x48 encoded length.
- * reason, when given, receives a small DIAG code for the failed field. */
 enum {
     PC_REFUSE_FRAME = 1u,
     PC_REFUSE_STRIP_ADDRESS,
@@ -204,7 +180,6 @@ static uint32_t pc_strip_ok(uint64_t strip, uint32_t *reason) {
         if (reason) *reason = PC_REFUSE_STRIP_LENGTH;
         return 0u;
     }
-    /* The stream cannot exceed its own window packed at 3 bpp. */
     uint64_t bound = (uint64_t)width * height * 3u / 8u;
     if (bytes > bound) {
         if (reason) *reason = PC_REFUSE_STRIP_LENGTH;
@@ -232,9 +207,6 @@ static int pc_control_on(FxZ63PortState *port) {
 }
 
 static int pc_he_release(uint32_t release, uint32_t compression) {
-    /* All four modes run the same stock mark/keep/restore/fill code and
-     * the same HSFC forced-combination gate; only the sensor window
-     * differs, and that is validated per strip by pc_strip_ok(). */
     return (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30 ||
             release == FX_Z63_PC_C60 || release == FX_Z63_PC_C120) &&
         (compression == FX_Z63_PC_COMP_HE_STAR || compression == FX_Z63_PC_COMP_HE);
@@ -249,22 +221,49 @@ int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow) {
         shadow[0x37cu / 4u] <= 2u && shadow[0x3a8u / 4u] <= 1u;
 }
 
-uint32_t fx_z63_pc_combo(uint32_t hsfc, uint32_t candidate) {
-    return hsfc ? FX_Z63_PC_COMBO_JPEG : candidate;
-}
-
-int fx_z63_pc_exit_restore_needed(uint32_t release, uint32_t effective) {
-    /* Inside HSFC (3..6) the Port may have let a RAW combination
-     * through. Once the release mode leaves that window the stock
-     * predicate turns back on, so a still-RAW combination must go back
-     * to the stock JPEG-only value. */
-    int inside = (release - FX_Z63_PC_C30) < 4u;
-    return !inside && effective != FX_Z63_PC_COMBO_JPEG;
-}
-
 FxZ63PcRing *fx_z63_pc_ring(void) {
     FxZ63PortState *port = fx_z63_port_state();
     return port ? &port->precapture : NULL;
+}
+
+FxZ63PcRingResult fx_z63_pc_ring_pin(FxZ63PcRing *ring,
+                                     uintptr_t strip, uint64_t tag) {
+    uint32_t i;
+    if (!ring || !strip) return FX_Z63_PC_RING_INVALID;
+    for (i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i)
+        if (ring->pins[i].strip == strip) return FX_Z63_PC_RING_DUPLICATE;
+    for (i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i) {
+        if (ring->pins[i].strip == 0u) {
+            ring->pins[i].strip = strip;
+            ring->pins[i].tag = tag;
+            ++ring->used;
+            return FX_Z63_PC_RING_OK;
+        }
+    }
+    ++ring->rejected;
+    return FX_Z63_PC_RING_FULL;
+}
+
+uintptr_t fx_z63_pc_ring_unpin(FxZ63PcRing *ring, uintptr_t strip) {
+    uint32_t i;
+    if (!ring || !strip) return 0u;
+    for (i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i) {
+        if (ring->pins[i].strip == strip) {
+            ring->pins[i].strip = 0u;
+            ring->pins[i].tag = 0u;
+            --ring->used;
+            return strip;
+        }
+    }
+    return 0u;
+}
+
+int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip) {
+    uint32_t i;
+    if (!ring || !strip) return 0;
+    for (i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i)
+        if (ring->pins[i].strip == strip) return 1;
+    return 0;
 }
 
 int fx_z63_pc_selection(uint32_t release, uint32_t quality,
@@ -300,9 +299,6 @@ uint32_t fx_z63_pc_hsfc(void) {
     return pc_stock_hsfc();
 }
 
-/* Mirror the stock non-HSFC effective-quality producer 0x406DB6C8 from the
- * ordinary quality keys: RAW -> 3, RAW+JPEG -> tier (0..2), JPEG -> tier+5.
- * Returns UINT32_MAX when the Port is not holding the HSFC predicate open. */
 static uint32_t pc_display_quality(void) {
     if (!pc_control_on(fx_z63_port_state()))
         return UINT32_MAX;
@@ -323,7 +319,6 @@ static uint32_t pc_display_quality(void) {
     return UINT32_MAX;
 }
 
-/* UI single-key read of 0x2403 (i-menu tile icon, LiveView/Info view helpers). */
 uint32_t fx_z63_pc_quality_read(uint32_t key) {
     uint32_t stock = fx_z63_pc_stock_setting_get(key);
     if (key != FX_Z63_PC_KEY_EFF_QUALITY)
@@ -332,7 +327,6 @@ uint32_t fx_z63_pc_quality_read(uint32_t key) {
     return display == UINT32_MAX ? stock : display;
 }
 
-/* UI batch snapshot (LiveView/Info/i-menu shadow refreshers). */
 int32_t fx_z63_pc_quality_batch(const uint32_t *keys, int32_t *values, uint32_t count) {
     int32_t result = fx_z63_pc_stock_batch_get(keys, values, count);
     if (result != 0 || !keys || !values)
@@ -412,9 +406,6 @@ static int pc_admit(FxZ63PortState *port, uint64_t req, uint64_t ids,
     uint32_t reason = 0u;
     if (pc_frame(req, ids, q, &reason) != 0u)
         return 1;
-    /* Selected for RAW but the frame or strip failed validation: this is
-     * the fail-closed exit, and the counter is what DIAG uses to tell a
-     * C60/C120 geometry mismatch from a working capture. */
     FxZ63PcRing *ring = fx_z63_pc_ring();
     if (ring) {
         if (ring->refused != UINT32_MAX)
@@ -464,8 +455,6 @@ uint64_t fx_z63_pc_keep(uint64_t strip, uint64_t frame, uint64_t slot) {
             pc_barrier();
             return 0u;
         }
-        /* Ledger full or Port state unavailable: fall through to the
-         * stock free so the strip is recycled instead of leaking. */
     }
     return fx_z63_pc_stock_free(strip, frame, slot, 0u, 0u, 0u, 0u, 0u);
 }
@@ -475,8 +464,6 @@ uint64_t fx_z63_pc_restore(uint64_t slot, uint64_t frame) {
     if (strip && pc_marked(frame) && pc_ld64(frame + PC_F_E) == 0u) {
         pc_st64(frame + PC_F_E, strip);
         pc_barrier();
-        /* The pin stays: fill still reads R+0x6c0 to publish the RAW
-         * entry. It is dropped once fill has copied the descriptor. */
     }
     return fx_z63_pc_stock_now(slot, frame, 0u, 0u, 0u, 0u, 0u, 0u);
 }
@@ -518,8 +505,6 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry) {
     uint32_t bytes = pc_strip_ok(strip, NULL);
     if (!bytes)
         return;
-    /* Only a strip the ledger still holds may be published into the
-     * RAW entry; a strip that fell back to the stock free is gone. */
     FxZ63PcRing *ring = fx_z63_pc_ring();
     if (!ring || !fx_z63_pc_ring_holds(ring, (uintptr_t)strip))
         return;
@@ -539,8 +524,6 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry) {
     (void)pc_preview(y, PC_Y_JFHD, PC_Y_PFHD);
     (void)pc_preview(y, PC_Y_JVGA, PC_Y_PVGA);
     pc_barrier();
-    /* Descriptor is published; stock job teardown (0x40e84c14) now
-     * owns and frees R+0x6c0 exactly once. Drop the pin. */
     (void)fx_z63_pc_ring_unpin(fx_z63_pc_ring(), (uintptr_t)strip);
 }
 
@@ -552,4 +535,34 @@ uint64_t fx_z63_pc_fill(uint64_t kind, uint64_t frame, uint64_t y,
     if (port && pc_ent_ok(entry) && pc_ram_block(frame, 0x720u))
         pc_fill(frame, y, entry);
     return result;
+}
+
+FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
+                                       FxZ63RawPrecaptureStatus *status)
+{
+    if (!port || !status)
+        return FX_ARGUMENT;
+    uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
+    uint32_t quality = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
+    uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+    uint32_t frame_mode = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    if (!fx_z63_pc_selection(release, quality, compression, &frame_mode))
+        frame_mode = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    const FxZ63PcRing *ring = &port->precapture;
+    status->allowed = fx_z63_item51_master(&port->item51) &&
+        fx_z63_fenestra_feature_allowed(port, FX_Z63_RAW_PRECAPTURE_FEATURE_ID)
+        ? 1u : 0u;
+    status->release = release;
+    status->quality = quality;
+    status->compression = compression;
+    status->frame_mode = frame_mode;
+    status->hsfc = fx_z63_pc_hsfc();
+    status->ring_used = ring->used;
+    status->ring_rejected = ring->rejected;
+    status->admitted = ring->admitted;
+    status->kept = ring->kept;
+    status->published = ring->published;
+    status->refused = ring->refused;
+    status->last_refused = ring->last_refused;
+    return FX_OK;
 }

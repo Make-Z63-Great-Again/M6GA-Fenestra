@@ -1180,7 +1180,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/write_watermark.c', 'src/platform/z63_c201/thermal_guard.c',
         'src/platform/z63_c201/nraw.c', 'src/platform/z63_c201/nraw_routes.S',
         'src/platform/z63_c201/item51.c', 'src/platform/z63_c201/menu_layout.c',
-        'src/platform/z63_c201/raw_precapture.c',
+        'src/platform/z63_c201/sdk_services/z63_raw_precapture.c',
         'src/platform/z63_c201/raw_precapture_routes.S',
         'src/platform/z63_c201/wav_shutter_core.c',
         'src/platform/z63_c201/wav_shutter.c',

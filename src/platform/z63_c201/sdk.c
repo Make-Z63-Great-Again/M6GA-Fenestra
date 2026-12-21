@@ -26,6 +26,7 @@
 #include "sdk_services/z63_tone.h"
 #include "sdk_services/z63_file.h"
 #include "nlog_nr_runtime.h"
+#include "raw_precapture.h"
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 
 extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *) __attribute__((weak));
@@ -58,6 +59,9 @@ extern FxResult z63_svc_nraw_restore(FxPlatformOwner *, uint64_t,
 extern FxResult z63_svc_nlog_nr_apply(FxZ63PortState *, uint32_t)
     __attribute__((weak));
 extern FxResult z63_svc_nlog_nr_restore(FxZ63PortState *)
+    __attribute__((weak));
+extern FxResult z63_svc_raw_precapture_status(FxZ63PortState *,
+                                              FxZ63RawPrecaptureStatus *)
     __attribute__((weak));
 
 extern int fx_card_port_boot_aborted(void);
@@ -223,7 +227,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, Z63_TONE = 18u, Z63_FILE = 19u,
        Z63_LOG_CURVE = 20u, Z63_VIEW_ASSIST = 21u, Z63_MENU = 22u,
        Z63_GATE = 23u, Z63_PRO_RES = 24u, Z63_NRAW = 25u,
-       Z63_NLOG_NR = 26u };
+       Z63_NLOG_NR = 26u, Z63_RAW_PRECAPTURE = 27u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -698,6 +702,23 @@ static FxResult z63_nlog_nr_call(FxZ63PortState *port, const FxServiceRequest *q
     return FX_ARGUMENT;
 }
 
+static FxResult z63_raw_precapture_call(FxZ63PortState *port,
+                                        const FxServiceRequest *q,
+                                        FxServiceReply *a) {
+    if (!port || !q || !a || q->arg[3] ||
+        q->arg[2] != FX_Z63_RAW_PRECAPTURE_STATUS || q->bytes)
+        return FX_ARGUMENT;
+    if (!z63_svc_raw_precapture_status)
+        return FX_CAPABILITY;
+    FxZ63RawPrecaptureStatus status;
+    FxResult result = z63_svc_raw_precapture_status(port, &status);
+    if (result == FX_OK) {
+        memcpy(a->data, &status, sizeof(status));
+        a->bytes = (uint32_t)sizeof(status);
+    }
+    return result;
+}
+
 extern FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *) __attribute__((weak));
@@ -890,6 +911,16 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_nlog_nr_call(port, q, a);
     }
+    if (binding->address == Z63_RAW_PRECAPTURE) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!gate_allows("raw_precapture")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_raw_precapture_call(port, q, a);
+    }
     if (binding->address == VIDEO) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
             !video_binding_allowed(binding))
@@ -1055,6 +1086,9 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_NLOG_NR_BINDING, .kind = FX_BIND_DEVICE,
      .abi = FX_CALL_DEVICE, .version = FX_Z63_NLOG_NR_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_NLOG_NR},
+    {.name = FX_Z63_RAW_PRECAPTURE_BINDING, .kind = FX_BIND_DEVICE,
+     .abi = FX_CALL_DEVICE, .version = FX_Z63_RAW_PRECAPTURE_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = Z63_RAW_PRECAPTURE},
 };
 
 static FxResult sdk_resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,

@@ -241,4 +241,21 @@ static inline FxResult fx_sdk_z63_nlog_nr_restore(FxSdkClient *c,const FxService
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NLOG_NR_RESTORE,0u,0,0u);
 }
 
+/* z63.raw.precapture v1: read-only scalar snapshot of RAW pre-capture. */
+#define FX_Z63_RAW_PRECAPTURE_BINDING "z63.raw.precapture"
+#define FX_Z63_RAW_PRECAPTURE_VERSION 1u
+#define FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG 0u
+#define FX_Z63_RAW_PRECAPTURE_FRAME_RAW 1u
+#define FX_Z63_RAW_PRECAPTURE_FRAME_JPEG 3u
+enum { FX_Z63_RAW_PRECAPTURE_STATUS=0u };
+typedef struct {
+    uint32_t allowed,release,quality,compression,frame_mode,hsfc;
+    uint32_t ring_used,ring_rejected,admitted,kept,published,refused,last_refused;
+} FxZ63RawPrecaptureStatus;
+_Static_assert(sizeof(FxZ63RawPrecaptureStatus)==52u,"Z63 RAW pre-capture status ABI");
+static inline FxResult fx_sdk_z63_raw_precapture_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RAW_PRECAPTURE_STATUS,0u,0,0u);
+}
+
 #endif
