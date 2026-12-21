@@ -282,15 +282,6 @@ static void model_sleep(void *ctx, uint32_t ms)
     (void)fx_card_boot_wait_ms(0, ms);
 }
 
-static int selftest_present(void)
-{
-    int fd = fx_card_boot_open(0, Z63_ASSETS_SELFTEST_PATH, FX_TEXT_READ);
-    if (fd < 0)
-        return 0;
-    (void)fx_card_boot_close(0, fd);
-    return 1;
-}
-
 static int mtx_hold(void)
 {
     typedef int (*try_fn_t)(void *);
@@ -364,7 +355,6 @@ void fx_z63_assets_backend_init(z63_assets_backend_t *backend)
     backend->files.read = file_read;
     backend->files.close = file_close;
     backend->files.ctx = port;
-    backend->selftest = selftest_present;
     backend->mtx_hold = mtx_hold;
     backend->mtx_release = mtx_release;
     backend->ctx = port;
@@ -595,21 +585,6 @@ static FxResult apply_change(FxZ63PortState *port, uint32_t group,
     return FX_ARGUMENT;
 }
 
-static void record(FxZ63PortState *port, uint32_t group, uint32_t action, uint32_t slot,
-                   FxResult result, const z63_assets_state_t *state)
-{
-    if (port->assets_result.count >= Z63_ASSETS_STEPS)
-        return;
-    z63_assets_step_t *step = &port->assets_result.step[port->assets_result.count];
-    step->group = group;
-    step->action = action;
-    step->slot = slot;
-    step->result = (uint32_t)result;
-    step->state = state ? state->state : (uint32_t)Z63_ASSETS_STATE_ERR;
-    step->detail = state ? state->detail : 0u;
-    port->assets_result.count++;
-}
-
 static void heartbeat(uint32_t group, uint32_t operation)
 {
 #if defined(__aarch64__)
@@ -626,46 +601,9 @@ static void heartbeat(uint32_t group, uint32_t operation)
 #endif
 }
 
-static FxResult selftest_call(FxZ63PortState *port, uint32_t group, uint32_t action,
-                              uint32_t slot, z63_assets_state_t *state)
-{
-    z63_assets_change_t change = {action, slot, 0u, 0u};
-    FxResult result = apply_change(port, group, &change);
-    FxServiceReply reply;
-    memset(&reply, 0, sizeof(reply));
-    (void)read_state(port, group, slot, &reply);
-    memcpy(state, reply.data, sizeof(*state));
-    record(port, group, action, slot, result, state);
-    return result;
-}
-
-static void run_selftest(FxZ63PortState *port)
-{
-    z63_assets_state_t state;
-    port->assets_result.magic = Z63_ASSETS_MAGIC;
-    port->assets_result.sequence++;
-    port->assets_result.count = 0u;
-    port->assets_result.done = 1u;
-
-    (void)selftest_call(port, Z63_ASSETS_LOG, Z63_ASSETS_REFRESH, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_LOG, Z63_ASSETS_APPLY, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_LOG, Z63_ASSETS_RESTORE, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_FONT, Z63_ASSETS_REFRESH, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_FONT, Z63_ASSETS_APPLY, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_FONT, Z63_ASSETS_RESTORE, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_REFRESH, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_APPLY, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_REFRESH, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_RESTORE, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_REFRESH, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_APPLY, 4u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_LOCK_HOLD, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_APPLY, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_LOCK_RELEASE, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_UNLOAD, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_REFRESH, Z63_ASSETS_SLOT_ANY, &state);
-    port->assets_result.done = 2u;
-}
+/* The card-file triggered diagnostic self-test state machine and its config
+ * path live in the assets_loader plugin (dev-assets-loader); the Port keeps
+ * only the asset apply/restore and state-query primitives above. */
 
 FxResult fx_z63_assets_resource(uint32_t operation, const FxServiceRequest *request,
                                 FxServiceReply *reply)
@@ -706,12 +644,6 @@ FxResult fx_z63_assets_resource(uint32_t operation, const FxServiceRequest *requ
             result = FX_ARGUMENT;
         } else {
             result = read_state(port, group, slot, reply);
-            if (port->assets_selftest == 0u && backend_of(port)->selftest &&
-                backend_of(port)->selftest()) {
-                port->assets_selftest = 1u;
-            }
-            if (result == FX_OK && port->assets_selftest && port->assets_result.done == 0u)
-                run_selftest(port);
         }
     } else {
         z63_assets_change_t change;

@@ -44,7 +44,11 @@ extern FxResult z63_svc_r3d_ne_resource(uint32_t, FxPlatformOwner *, uint64_t,
 #include "sdk_services/z63_font.h"
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 
+#ifdef FX_Z63_EMBEDDED
+extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
+#else
 extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *) __attribute__((weak));
+#endif
 extern const z63_extension_desc_t *z63_feature_catalog(size_t *) __attribute__((weak));
 extern FxResult z63_svc_font_call(FxZ63PortState *, const FxServiceRequest *,
                                   FxServiceReply *) __attribute__((weak));
@@ -470,9 +474,13 @@ static FxResult z63_log_curve_call(FxZ63PortState *port, const FxServiceRequest 
                                    FxServiceReply *a) {
     if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
         return FX_ARGUMENT;
+#ifdef FX_Z63_EMBEDDED
+    z63_assets_backend_t *backend = fx_z63_assets_backend(port);
+#else
     if (!fx_z63_assets_backend)
         return FX_CAPABILITY;
     z63_assets_backend_t *backend = fx_z63_assets_backend(port);
+#endif
     if (!backend)
         return FX_STATE;
     uint32_t op = (uint32_t)q->arg[2];

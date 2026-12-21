@@ -148,8 +148,6 @@ typedef struct FxZ63PortState {
         z63_assets_backend_t backend;
     } assets_backend;
     FxZ63AssetFile assets_file[4];
-    z63_assets_result_t assets_result;
-    uint32_t assets_selftest;
     uint32_t assets_diag_mutex_held;
     /* Port-owned writable diagnostic page. The former fixed W2 address
      * 0x416f8000 is read-only under the stock C2.01 tables and faults on
