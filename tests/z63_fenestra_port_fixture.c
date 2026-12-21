@@ -62,6 +62,7 @@ void *fx_z63_desq_stock_memcmp(void *a, const void *b, uint64_t c) {
 #include "video_native_menu.h"
 #include "fenestra_z63_sdk.h"
 #include "sdk_services/z63_menu_declare.h"
+#include "sdk_services/z63_gate.h"
 
 static FxZ63PortState *g_port;
 static int g_aborted;
@@ -2707,6 +2708,9 @@ int main(void) {
     assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
     atomic_store(&r5cam.app_ready, 1u);
     assert(fx_z63_fenestra_gate_persist_pending(&r5cam) == Z63_GATE_OK);
+    /* Force a real save: the camera wrote GATE.CFG at 00:44:31 with the bit
+     * gone while the host could not reproduce any Port path clearing it. */
+    assert(z63_svc_gate_persist(&r5cam) == Z63_GATE_OK);
     /* The persisted record: master, mask, high, CRC. */
     assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
     assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
@@ -2715,6 +2719,21 @@ int main(void) {
     memcpy(&r5_stored_crc, g_gate_cfg + 20u, sizeof(r5_stored_crc));
     assert(fixture_crc32(g_gate_cfg, 20u) == r5_stored_crc);
     assert(fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
+
+    /* Even if the RAM bit disappears without a user action, a save must put
+     * the delivered bit back so the next boot retries the font. */
+    r5cam.fenestra_adapter.gate.enabled_mask &= ~(UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
+    assert(z63_svc_gate_persist(&r5cam) == Z63_GATE_OK);
+    assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
+    assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
+    r5cam.fenestra_adapter.gate.enabled_mask |= (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
+
+    /* An explicit user OFF is the only thing allowed to persist bit 14 = 0. */
+    assert(fx_z63_fenestra_gate_set_feature(&r5cam, Z63_FEATURE_ZH_FONT, 0) == Z63_GATE_OK);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
+    uint32_t r5_mask_off = r5_mask & ~(UINT32_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
+    assert(g_gate_cfg_len == 24u);
+    assert(memcmp(g_gate_cfg + 12u, &r5_mask_off, sizeof(r5_mask_off)) == 0);
     g_fixture_font_fail = 0;
 
     /* 6b. Persisted GATE.CFG stays authoritative over an older MODULES.CFG. */

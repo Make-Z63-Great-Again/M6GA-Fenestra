@@ -489,13 +489,41 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
 
 /* Record what the gate loaded: DIAG tells a bit the card never had from a
  * bit the Port dropped afterwards. */
+static void note_font_delivered(int loaded, uint64_t mask);
+
 static void note_gate_load(uint64_t mask, int rc)
 {
     FxZ63PortState *port = fx_z63_port_state();
+    note_font_delivered(rc == 1, mask);
     if (!port)
         return;
     atomic_store_explicit(&port->gate_en_mask_seen, (uint32_t)mask, memory_order_relaxed);
     atomic_store_explicit(&port->gate_load_rc, (uint32_t)rc, memory_order_relaxed);
+}
+
+/* Set only by an explicit user action: the zh_font row turned OFF or a
+ * factory restore. A failed font mount never sets it, so a save that follows
+ * a failed mount keeps the bit the card delivered and the next boot retries. */
+static _Atomic uint32_t s_font_user_off;
+static uint64_t s_font_delivered_bit;
+
+static void note_font_delivered(int loaded, uint64_t mask)
+{
+    if (loaded) {
+        /* GATE.CFG bits follow the catalog index (zh_font = 14), not the
+         * id_code that feature_bit() shifts by. */
+        const uint64_t bit = UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u);
+        s_font_delivered_bit = (mask & bit) ? bit : 0u;
+        atomic_store_explicit(&s_font_user_off, 0u, memory_order_relaxed);
+    }
+}
+
+static uint64_t keep_delivered_font_bit(uint64_t enabled_mask)
+{
+    if (s_font_delivered_bit &&
+        !atomic_load_explicit(&s_font_user_off, memory_order_acquire))
+        return enabled_mask | s_font_delivered_bit;
+    return enabled_mask;
 }
 
 static int host_state_load(void *ctx, int *out_master_on,
@@ -627,6 +655,7 @@ static int host_state_save(void *ctx, int master_on, uint64_t enabled_mask)
         atomic_store_explicit(&s_gate_upgrade_pending, 1u, memory_order_release);
         return Z63_GATE_OK;
     }
+    enabled_mask = keep_delivered_font_bit(enabled_mask);
     z63_gate_diag_set(0u, 0u, 0u);
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) {
         z63_gate_diag_set(1u, 0u, 0u);
@@ -860,6 +889,8 @@ int fx_z63_fenestra_gate_set_feature(FxZ63PortState *port, uint32_t id_code, int
 {
     if (!port || !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire))
         return Z63_GATE_ERR_INVALID;
+    if (id_code == Z63_FEATURE_ZH_FONT && !on)
+        atomic_store_explicit(&s_font_user_off, 1u, memory_order_release);
     if (id_code == Z63_FEATURE_NRAW_OPENGATE && fx_z63_item51_record_busy())
         return Z63_GATE_ERR_STATE;
     if (id_code == Z63_FEATURE_R3D_NE && !on &&
@@ -890,6 +921,7 @@ int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
 {
     if (!port || !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire))
         return Z63_GATE_ERR_INVALID;
+    atomic_store_explicit(&s_font_user_off, 1u, memory_order_release);
     if (fx_z63_item51_record_busy())
         return Z63_GATE_ERR_STATE;
     int rc = z63_fenestra_adapter_restore_factory(&port->fenestra_adapter);
