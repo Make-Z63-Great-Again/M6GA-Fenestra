@@ -495,13 +495,6 @@ static uint32_t handled(void *context) {
         if (state) (void)fx_z63_nlog_nr_apply(state->owner, (value)); \
         return 1u; \
     }
-#define VA_CHOICE(name, value) \
-    static uint32_t name(void *context) { \
-        (void)context; \
-        FxZ63Menu *state = menu_state(); \
-        if (state) (void)fx_z63_item51_apply_view_assist(state->owner, (value)); \
-        return 1u; \
-    }
 #define VA_MODE_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
