@@ -15,6 +15,8 @@ void fx_z63_ptp_init(FxPtp *ptp) { (void)ptp; }
 void fx_z63_ptp_probe(FxZ63PortState *state) { (void)state; }
 void fx_z63_debug_prepare(FxZ63PortState *state) { (void)state; }
 void fx_z63_debug_shutdown(FxZ63PortState *state) { (void)state; }
+void fx_z63_debug_log(FxZ63DebugState *state, uint32_t level, uint32_t time_ms,
+                      const char *text) { (void)state; (void)level; (void)time_ms; (void)text; }
 void fx_z63_bootdiag_enable(void) {}
 void fx_z63_bootdiag_write(const char *stage) { (void)stage; }
 void fx_z63_timing_begin(void) {}

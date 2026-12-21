@@ -642,8 +642,9 @@ static uint32_t mock_log_read32(void *ctx, uint64_t va) {
     if (va == Z63_VA_LOG3G10_E4084_ENTRY)    return 0x12003C08u;
     if (va == Z63_VA_LOG3G10_E2BE8_ENTRY)    return 0x12003C08u;
     if (va == Z63_VA_LOG3G10_CURVE_ENTRY)    return 0xA9BD5FFEu;
-    if (va == Z63_VA_LOG3G10_COLR_LEN)       return 0xB40000E0u;
-    if (va == Z63_VA_LOG3G10_COLR_PAY)       return 0xF81E0FFEu;
+    if (va == Z63_VA_LOG3G10_NLG_A_ENTRY)    return 0x941467C3u;
+    if (va == Z63_VA_LOG3G10_NLG_B_ENTRY)    return 0x9414573Bu;
+    if (va == Z63_VA_LOG3G10_GAMUT_ENTRY)    return 0xF2E0000Du;
     return 0u;
 }
 static int mock_log_patch32(void *ctx, uint64_t va, uint32_t v) { (void)ctx; (void)va; (void)v; return 0; }
@@ -1292,9 +1293,10 @@ int main(void) {
     /* Log labels follow the codec-specific tone interlock. */
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Log3G10"));
+    /* Both custom Logs ride the N-Log carrier; a stray tone 3 is not theirs. */
     g_tone_h265 = FX_Z63_LOG_TONE_LOG3G10;
     fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Log3G10"));
+    assert(u16_eq(txt, u"stock"));
     g_tone_h265 = FX_Z63_LOG_TONE_NLOG;
     assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_SLOG3));
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
@@ -2172,6 +2174,10 @@ int main(void) {
     diag[g_diag_cfg_len] = 0;
     assert(strstr(diag, "photo_preimage=") != 0);
     assert(strstr(diag, " sdr_effective_mode=") != 0);
+    /* Record-only M1 colour probe: absent while stock, and the dump must
+     * still fit the 4096-byte DIAG.TXT buffer with margin. */
+    assert(strstr(diag, "gamut_probe=none") != 0);
+    assert(g_diag_cfg_len + 1200u < 4096u);
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();
     reset_gate_faults();

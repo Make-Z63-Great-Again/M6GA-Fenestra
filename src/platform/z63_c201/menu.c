@@ -332,9 +332,6 @@ static uint64_t video_tone_entry(FxNativePage *p) {
     if (logs && fx_z63_item51_log_type(s->owner, &log) && log && log < 3u &&
         tone == fx_z63_log_expected_tone(file_type, log))
         i = (parent == HV10 ? 10u : 8u) + log;
-    if (parent == HV10 && tone == FX_Z63_LOG_TONE_LOG3G10 &&
-        (!logs || !fx_z63_item51_log_type(s->owner, &log) || log != FX_Z63_LOG_LOG3G10))
-        i = 6u;
     if (!video_visible(parent, i, logs)) return 0;
     video_mark(p, s->tones.rows[i].word[6], 1u);
     uint64_t r = VIDEO_FN(0x40590c28u, uint64_t (*)(FxNativePage *))(p);

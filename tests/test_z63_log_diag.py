@@ -20,8 +20,22 @@ class LogDiagTests(unittest.TestCase):
             "lut_size=", "lut_generation=", "lut_route=", "lut_kind=",
             "lut_error=", "va_mirror=", "va_selected=", "va_native=",
             "va_native_ok=", "assets_log_cave_read=", "assets_log_cave_write=",
+            "gamut_probe=", "gamut_row", "gamut_cct=", "gamut_gain=",
         ):
             self.assertIn(field, bridge)
+
+    def test_gamut_probe_is_record_only(self):
+        preload = (ROOT / "src/platform/z63_c201/assets/log_preload.c").read_text(
+            encoding="utf-8")
+        self.assertIn("a64_movk(13u, 0u, 48u, 1u)", preload)
+        # scratch pair is x3/x4; x16/x17 carry live C7/C3 products at 0x4111D12C
+        self.assertIn("a64_ldr_lit(3u,", preload)
+        block = preload.split("LOG3G10_GAMUT @")[1].split("a64_emit_b")[0]
+        self.assertNotIn("(16u,", block)
+        self.assertNotIn("(17u,", block)
+        self.assertIn("a64_movz(3u, 3u, 0u, 0u)", block)  # w3 rebuilt to the stock constant
+        # the probe trampoline must not rebase the gamut row pointer
+        self.assertNotIn("mov_reg(13u, 16u", preload)
 
 
 if __name__ == "__main__":

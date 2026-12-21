@@ -79,13 +79,8 @@ int main(void)
         assert(fx_log_fill() == 0u);
         set_tone(FX_Z63_LOG_TONE_NLOG);
         assert(fx_z63_item51_select_log_type(&port, FX_Z63_LOG_LOG3G10));
-        if (file == FX_Z63_LOG_FILE_H265_10)
-            set_tone(FX_Z63_LOG_TONE_LOG3G10);
         check_label("N-Log", "Log3G10");
         assert(fx_log_fill() == 0x7017u);
-        if (file == FX_Z63_LOG_FILE_H265_10) {
-            set_tone(FX_Z63_LOG_TONE_NLOG);
-        }
         assert(fx_z63_item51_select_log_type(&port, FX_Z63_LOG_NLOG));
         check_label("N-Log", "N-Log");
         assert(fx_log_fill() == 0u);

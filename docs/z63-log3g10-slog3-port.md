@@ -3,9 +3,12 @@
 ## Result
 
 The Z6III C2.01 port now has one gated Log injection path for N-Log, S-Log3,
-and Log3G10. H.265 Log3G10 selects tone 3 at 0x06000F3E. S-Log3 selects
-tone 2. ProRes keeps tone 2 for both custom Log modes. Each successful tone
-write is read back before the new Log state is accepted.
+and Log3G10. Both custom Logs select tone 2 (the stock N-Log carrier) at
+0x06000F3E and at the ProRes tone key: C2.01 only accepts tone 1 and 2 in the
+H.265 branch, and any other value falls to the AUTO template and records SDR.
+The custom curve is installed by the curve producer and its two callers, not
+through the tone key. Each successful tone write is read back before the new
+Log state is accepted.
 
 The S-Log3 row is generated from Sony's published S-Log3 OETF and sampled at
 229 points into the positive Q15 table used by the C2.01 Log slots. The table
@@ -51,7 +54,7 @@ Only the public document names are referenced here.
 | DSP tasks 37 and 38 consume NlogLut | Tasks 36 through 63 are empty for this product path and tasks 37 and 38 are nopFunction | Keep cube parsing and sampling in the software runtime, then use View Assist and the Log slot curve projection |
 | LUT import at 0x4129F0C0 and 0x4130EC98, active slot at 0x1002300 | No native LUT import or active slot was found | Use A:/FENESTRA/LUTS/NLOG, SLOG3, and LOG3G10, with per-Log selection and generation state |
 | View Assist matrix and curve consumers at 0x402D8E54 and 0x402D8F98, with injection points 0x402D8EE4 and 0x402D9078 | The same class of View Assist consumers exists without a native 3D LUT | Project the software LUT through the C2.01 matrix, 33-point curve, 31-point curve, and cache invalidation path |
-| H.265 Log3G10 uses tone 3 | Native Z6III tone dispatch covered only 0, 1, and 2 | Add tone 3 for H.265 Log3G10 and keep S-Log3 on tone 2 |
+| H.265 Log3G10 uses tone 3 | Native Z6III tone dispatch covers only 0, 1, and 2; the ToneMode branch at 0x410A2444 maps anything else to the AUTO template | Keep both custom Logs on tone 2 and swap the curve rows at the producer (0x41127250 keys on cfg[+0x31]) and at the seventh-slot copies (0x411216B4 / 0x411258D4) |
 
 The supporting analysis documents are LOG3G10_CURVE.md, COLOR_LUT_PORT.md,
 LUT_CONSUMERS.md, DSP_PIPELINE.md, DIFF_Z63_ZR.md, and PORTING_ZR_TO_Z63.md.
@@ -64,6 +67,20 @@ The menu exposes N-Log, S-Log3, and Log3G10 through the existing Log row. The
 display label and icon are accepted only when the selected Log type agrees with
 the active codec-specific tone key. A stale selection therefore falls back to
 the stock label.
+
+Only the transfer curve is custom. The recorded data keeps the native N-Log
+BT.2020 primaries, so it is not REDWideGamutRGB or S-Gamut3.Cine, and the MOV
+colr box keeps the stock 1/1/0. The M1 colour-matrix producer (0x4111CD60)
+carries a record-only probe (slot 10) that writes the live cfg pointer, the
+N-Log flag and the gamut row index into the cave; DIAG.TXT exports the stock
+gamut, CCT and gain tables with their row and column sums so the matrix
+convention can be settled on a real camera before any gamut swap is attempted.
+The trampoline scratches only x3 and x13, both constants on the stock path at
+0x4111D12C (w3 = 3, x13 = the gamut base), and rebuilds them before the rejoin;
+x16/x17 carry live C7/C3 products there and are not touched. A host test
+interprets the stock window read from the local C2.01 image and the patched
+window from the same entry state and requires X0..X30, SP, NZCV and the frame
+to be bit-identical at 0x4111D130 and after the consumer up to 0x4111D1E8.
 
 The LUT folders are isolated by Log mode. The parser accepts a bounded cube,
 keeps the active generation counter, and reports format, range, I/O, install,
@@ -93,7 +110,9 @@ Host evidence is provided by the following fixtures.
 * tests/test_z63_slog3_curve.py checks all 229 generated points against the
   OETF and checks monotonicity.
 * tests/test_z63_item51.py compiles the runtime fixture. The fixture covers
-  both custom curves, H.265 tone 3, write failure, tone read failure, tone
+  both custom curves on the tone 2 carrier, the seventh-slot swap, the three
+  states (S-Log3, Log3G10, back to N-Log), the record-only M1 probe and its
+  hand-computed row and column sums, write failure, tone read failure, tone
   readback mismatch, Log rollback, LUT route behavior, and View Assist state
   preservation.
 * tests/test_z63_video_interlock.py checks codec-specific menu and tone
@@ -116,7 +135,7 @@ physical-card-write boundary for this worker.
 1. Enable the extension gate and enter H.265 10-bit video.
 2. Select Log3G10. Confirm that the menu label is Log3G10 and record a short
    clip without changing the LUT route.
-3. Read FENESTRA/DIAG.TXT after APP_READY. Confirm log_type=2, tone=3,
+3. Read FENESTRA/DIAG.TXT after APP_READY. Confirm log_type=2, tone=2,
    tone_read_ok=1, and tone_write_ok=1.
 4. Place one valid cube in FENESTRA/LUTS/LOG3G10, select it, and test
    MONITOR, BURN, BOTH, and OFF one at a time. Confirm lut_active,

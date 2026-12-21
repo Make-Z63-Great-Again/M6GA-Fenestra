@@ -182,6 +182,10 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
         fx_z63_bootdiag_write("app_ready");
         FxZ63PortState *state = ensure_state();
         if (state) {
+            /* Boot record in the ring log so a DIAG.TXT store that fails at
+             * APP_READY still leaves a readable trace (DIAG head / bridge). */
+            fx_z63_debug_log(&state->debug, 1u /* info */,
+                             (uint32_t)fx_card_boot_clock_ms(0), "boot app_ready");
             const uint64_t app_began = fx_card_boot_clock_ms(0);
             fx_z63_gyro_mark_app_ready(state);
             fx_z63_timing_begin();

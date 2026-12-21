@@ -1,4 +1,4 @@
-#define _CRT_SECURE_NO_WARNINGS
+﻿#define _CRT_SECURE_NO_WARNINGS
 #include "../src/platform/z63_c201/port.h"
 #include "../src/platform/z63_c201/item51_runtime.h"
 #include "../src/platform/z63_c201/nlog_nr_runtime.h"
@@ -6,6 +6,7 @@
 #include "../src/platform/z63_c201/log_interlock.h"
 #include "../src/platform/z63_c201/save_diag.h"
 #include "h265_log3g10.h"
+#include "z63_a64_emit.h"
 #include "fenestra.h"
 #include "fenestra_text.h"
 #include <assert.h>
@@ -752,19 +753,30 @@ static void check_synthetic_lut_samples(const char *dir)
 #define MOCK_CAVE_SIZE 0x800u
 #define MOCK_TPL UINT64_C(0x441D4464)
 #define MOCK_TPL_SIZE 0x110u
-#define MOCK_SLOT_COUNT 10u
+#define MOCK_SLOT_COUNT 11u
+#define MOCK_CFG_VA UINT64_C(0xA029F0000)
+#define MOCK_CFG_SIZE 0x128u
+#define MOCK_TBL_LO UINT64_C(0xA029E8D40)
+#define MOCK_TBL_HI UINT64_C(0xA029E8E5C)
+#define MOCK_CCT_BASE UINT64_C(0xA029E8D40)
+#define MOCK_GAMUT_BASE UINT64_C(0xA029E8E06)
+#define MOCK_GAIN_BASE UINT64_C(0xA029E8E4E)
 
 static const uint64_t mock_slot_va[MOCK_SLOT_COUNT] = {
     0x410A248CULL, 0x410A2490ULL, 0x410A47A0ULL, 0x410A1BE4ULL, 0x410A1BE8ULL,
-    0x410A4084ULL, 0x410A2BE8ULL, 0x41127250ULL, 0x40CE95BCULL, 0x40CE9238ULL,
+    0x410A4084ULL, 0x410A2BE8ULL, 0x41127250ULL, 0x411216B4ULL, 0x411258D4ULL,
+    0x4111D12CULL,
 };
 static const uint32_t mock_slot_stock[MOCK_SLOT_COUNT] = {
     0x7100091FU, 0x9A890179U, 0x12003C08U, 0x7107D41FU, 0x540000A1U,
-    0x12003C08U, 0x12003C08U, 0xA9BD5FFEU, 0xB40000E0U, 0xF81E0FFEU,
+    0x12003C08U, 0x12003C08U, 0xA9BD5FFEU, 0x941467C3U, 0x9414573BU,
+    0xF2E0000DU,
 };
 static uint32_t mock_slots[MOCK_SLOT_COUNT];
 static uint8_t mock_cave[2][MOCK_CAVE_SIZE];
 static uint8_t mock_tpl[MOCK_TPL_SIZE];
+static uint8_t mock_tbl[MOCK_TBL_HI - MOCK_TBL_LO];
+static uint8_t mock_cfg[MOCK_CFG_SIZE];
 static z63_assets_backend_t mock_backend;
 static int mock_log_writable;
 
@@ -772,6 +784,32 @@ static uint32_t load_le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Seventh-slot swap: both caller memcpys (slots 8/9) must branch into the
+ * type's cave, whose NLG trampolines carry the stock N-Log row as the compare
+ * literal and the cave curve table (+0x600) as the replacement literal. */
+static void assert_seventh_slot(int cave_index, uint32_t type)
+{
+    const uint8_t *cave = mock_cave[cave_index];
+    for (uint32_t i = 0u; i < 2u; i++) {
+        const uint32_t off = 0x300u + i * 0x40u;
+        const uint64_t base = cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0;
+        /* slot 8/9 = B into this cave's trampoline */
+        assert(mock_slots[8u + i] == a64_b(mock_slot_va[8u + i], base + off));
+        /* ldr x16, =NLG_ROW1 ; cmp x1, x16 ; b.ne memcpy ; ldr x1, =tbl ; b memcpy */
+        uint64_t lit_row = 0u, lit_tbl = 0u;
+        for (uint32_t j = 0u; j < 8u; j++) {
+            lit_row |= (uint64_t)cave[off + 0x18u + j] << (8u * j);
+            lit_tbl |= (uint64_t)cave[off + 0x20u + j] << (8u * j);
+        }
+        assert(lit_row == 0xA029EA808ULL);
+        assert(lit_tbl == base + 0x600u);
+        /* the cave table holds the type's curve (first point) */
+        const uint16_t first = (uint16_t)(cave[0x600u] | (cave[0x601u] << 8));
+        assert(first == (type == Z63_LOG_TYPE_LOG3G10 ? fx_z63_log3g10_curve[0]
+                                                      : fx_z63_slog3_curve[0]));
+    }
 }
 
 static void store_le32(uint8_t *p, uint32_t w)
@@ -782,8 +820,18 @@ static void store_le32(uint8_t *p, uint32_t w)
     p[3] = (uint8_t)(w >> 24);
 }
 
+static void store_le16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)(v >> 8);
+}
+
 static uint8_t *mock_range(uint64_t va, uint32_t len)
 {
+    if (va >= MOCK_CFG_VA && va + len <= MOCK_CFG_VA + MOCK_CFG_SIZE)
+        return mock_cfg + (va - MOCK_CFG_VA);
+    if (va >= MOCK_TBL_LO && va + len <= MOCK_TBL_HI)
+        return mock_tbl + (va - MOCK_TBL_LO);
     if (va >= MOCK_CAVE_0 && va + len <= MOCK_CAVE_0 + MOCK_CAVE_SIZE)
         return mock_cave[0] + (va - MOCK_CAVE_0);
     if (va >= MOCK_CAVE_1 && va + len <= MOCK_CAVE_1 + MOCK_CAVE_SIZE)
@@ -843,6 +891,8 @@ static void reset_mock_log(void)
 {
     memset(mock_cave, 0, sizeof(mock_cave));
     memset(mock_tpl, 0, sizeof(mock_tpl));
+    memset(mock_tbl, 0, sizeof(mock_tbl));
+    memset(mock_cfg, 0, sizeof(mock_cfg));
     memcpy(mock_slots, mock_slot_stock, sizeof(mock_slots));
     mock_log_writable = 1;
     mock_tpl[0] = 0x01u;
@@ -854,6 +904,263 @@ static void reset_mock_log(void)
     mock_backend.log.patch32 = mock_patch32;
     mock_backend.log.patch_block = mock_patch_block;
     mock_backend.log.writable = mock_writable;
+}
+
+/* Record-only M1 probe (slot 10): the trampoline must rejoin stock at
+ * 0x4111D130 with every matrix input register intact, and the Port probe must
+ * copy the three RAM tables plus the live cfg-derived indices verbatim. */
+static void assert_gamut_probe(int cave_index)
+{
+    const uint64_t base = cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0;
+    const uint8_t *cave = mock_cave[cave_index];
+    const uint32_t tramp[14] = {
+        a64_movk(13u, 0u, 48u, 1u),
+        a64_ldr_lit(3u, base + 0x544u, base + 0x580u),
+        a64_str_w(12u, 3u, 4u),
+        a64_str_w(14u, 3u, 8u),
+        a64_str_x(8u, 3u, 16u),
+        a64_ldr_w(13u, 3u, 0u),
+        a64_add_imm(13u, 13u, 1u, 0u),
+        a64_str_w(13u, 3u, 0u),
+        a64_movz(13u, 0x8E06u, 0u, 1u),
+        a64_movk(13u, 0x29Eu, 16u, 1u),
+        a64_movk(13u, 0xAu, 32u, 1u),
+        a64_movk(13u, 0u, 48u, 1u),
+        a64_movz(3u, 3u, 0u, 0u),
+        0u,
+    };
+    assert(mock_slots[10u] == a64_b(mock_slot_va[10u], base + 0x540u));
+    for (uint32_t i = 0u; i < 13u; i++)
+        assert(load_le32(cave + 0x540u + i * 4u) == tramp[i]);
+    /* No live register is a scratch: x16/x17 carry the C7/C3 products, so
+     * the only scratch is x3 (stock constant 3, rebuilt) and x13 (stock
+     * constant gamut base, rebuilt). */
+    for (uint32_t i = 0u; i < 13u; i++) {
+        const uint32_t w = load_le32(cave + 0x540u + i * 4u);
+        const uint32_t rd = w & 31u, rn = (w >> 5) & 31u;
+        assert(rd != 16u && rd != 17u && rd != 4u);
+        assert(rn != 16u && rn != 17u && rn != 4u);
+    }
+    assert(a64_b(base + 0x574u, 0x4111D130ULL) == load_le32(cave + 0x574u));
+    for (uint32_t i = 0x578u; i < 0x580u; i++) assert(cave[i] == 0u);
+    uint64_t lit = 0u;
+    for (uint32_t j = 0u; j < 8u; j++)
+        lit |= (uint64_t)cave[0x580u + j] << (8u * j);
+    assert(lit == base + 0x7D0u);
+
+    /* Asymmetric N-Log gamut row (idx 2): row sums != column sums, so a
+     * transposed read could not pass. Row 0 gets a different pattern. */
+    static const int16_t row2[9] = {1024, 16, -8, -32, 1040, 4, 12, -24, 1016};
+    static const int16_t row0[9] = {900, 100, 24, 30, 880, 90, 60, 40, 840};
+    static const int16_t cct7[9] = {1200, -150, -50, -90, 1150, -60, -40, -110, 1190};
+    static const int16_t gain[7] = {512, 520, 528, 536, 544, 552, 560};
+    for (uint32_t r = 0u; r < 4u; r++) {
+        uint8_t *dst = mock_tbl + (MOCK_GAMUT_BASE - MOCK_TBL_LO) + r * 0x12u;
+        for (uint32_t i = 0u; i < 9u; i++) {
+            const int16_t v = r == 2u ? row2[i] : r == 0u ? row0[i] : (int16_t)(1000 + r);
+            store_le16(dst + 2u * i, (uint16_t)v);
+        }
+    }
+    for (uint32_t i = 0u; i < 9u; i++) {
+        uint8_t *dst = mock_tbl + (MOCK_CCT_BASE - MOCK_TBL_LO) + 7u * 0x12u + 2u * i;
+        store_le16(dst, (uint16_t)cct7[i]);
+    }
+    for (uint32_t i = 0u; i < 7u; i++) {
+        uint8_t *dst = mock_tbl + (MOCK_GAIN_BASE - MOCK_TBL_LO) + 2u * i;
+        store_le16(dst, (uint16_t)gain[i]);
+    }
+    /* cfg: +0x3c = 0x7f + 7 (CCT row 7), +0x106/0x107 = 0 (bias 0x7f),
+     * +0x126 = 0x0200, +0xbc = 3 */
+    store_le32(mock_cfg + 0x3cu, 0x86u);
+    store_le16(mock_cfg + 0x126u, 0x0200u);
+    store_le32(mock_cfg + 0xbcu, 3u);
+    /* the trampoline's record, as 0x4111D12C would leave it for N-Log */
+    uint8_t *st = mock_cave[cave_index] + 0x7D0u;
+    store_le32(st, 5u);
+    store_le32(st + 4u, 1u);
+    store_le32(st + 8u, 2u);
+    store_le32(st + 16u, (uint32_t)MOCK_CFG_VA);
+    store_le32(st + 20u, (uint32_t)(MOCK_CFG_VA >> 32));
+
+    uint32_t before = 0u;
+    for (uint32_t i = 0u; i < sizeof(mock_tbl); i++) before = before * 31u + mock_tbl[i];
+    for (uint32_t i = 0u; i < sizeof(mock_cfg); i++) before = before * 31u + mock_cfg[i];
+
+    z63_log_gamut_probe_t p;
+    assert(z63_log_gamut_probe_io(&mock_backend.log, &p) == 0);
+    assert(p.hits == 5u && p.nlog_flag == 1u && p.gamut_idx == 2u);
+    assert(p.cfg_va == MOCK_CFG_VA && p.cct_idx == 7u && p.cct_scale == 0x200u &&
+           p.gain_idx == 3u);
+    for (uint32_t i = 0u; i < 9u; i++) {
+        assert(p.gamut[2u][i] == row2[i]);
+        assert(p.gamut[0u][i] == row0[i]);
+        assert(p.cct[i] == cct7[i]);
+    }
+    /* hand-computed sums of row2 = [1024,16,-8 | -32,1040,4 | 12,-24,1016] */
+    assert(p.gamut_rsum[2u][0] == 1032 && p.gamut_rsum[2u][1] == 1012 &&
+           p.gamut_rsum[2u][2] == 1004);
+    assert(p.gamut_csum[2u][0] == 1004 && p.gamut_csum[2u][1] == 1032 &&
+           p.gamut_csum[2u][2] == 1012);
+    assert(p.cct_rsum[0] == 1000 && p.cct_csum[0] == 1070);
+    for (uint32_t i = 0u; i < 7u; i++) assert(p.gain[i] == gain[i]);
+
+    uint32_t after = 0u;
+    for (uint32_t i = 0u; i < sizeof(mock_tbl); i++) after = after * 31u + mock_tbl[i];
+    for (uint32_t i = 0u; i < sizeof(mock_cfg); i++) after = after * 31u + mock_cfg[i];
+    assert(before == after);
+    for (uint32_t i = 0u; i < MOCK_SLOT_COUNT; i++)
+        assert(mock_slots[i] != mock_slot_stock[i]);
+}
+
+/* Slot-10 trampoline equivalence: run stock 0x4111D12C and the cave trampoline
+ * from the same entry state and require identical X0..X30, SP, NZCV and the
+ * whole 0x60-byte frame at the rejoin point 0x4111D130. Both then execute the
+ * stock consumer 0x4111D130..0x4111D1E8 so x16/x17 (C7/C3) are proven to feed
+ * identical madd products. The stock window 0x4111D12C..0x4111D200 is read
+ * from the local C2.01 EG image (FENESTRA_Z63_ORIGINAL, file offset =
+ * VA - 0x40160000); the test is skipped when the image is not set so no
+ * firmware bytes are copied into the repository. */
+#include "z63_slot10_interp.h"
+
+/* Reads len bytes at va from the local C2.01 EG image (file offset =
+ * VA - 0x40160000). Returns 0 on success, -1 when the image is not set. */
+static int image_read(uint64_t va, void *dst, size_t len)
+{
+    const char *path = getenv("FENESTRA_Z63_ORIGINAL");
+    if (!path || !*path) return -1;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return -1;
+    int ok = -1;
+    if (fseek(fp, (long)(va - 0x40160000ULL), SEEK_SET) == 0 &&
+        fread(dst, 1u, len, fp) == len)
+        ok = 0;
+    fclose(fp);
+    return ok;
+}
+
+/* Slot preimages in the fixture must be the real C2.01 words: a wrong stock
+ * word makes z63_a64_inspect_slots reject the slot on the camera and the
+ * whole Log apply fails closed. Checked against the local image when set. */
+static void assert_slot_stock_matches_image(void)
+{
+    uint8_t buf[4];
+    int checked = 0;
+    for (uint32_t i = 0u; i < MOCK_SLOT_COUNT; i++) {
+        if (image_read(mock_slot_va[i], buf, 4u) != 0) {
+            if (checked == 0) return; /* image not set */
+            assert(0 && "slot stock: image read failed mid-table");
+        }
+        checked++;
+        assert(load_le32(buf) == mock_slot_stock[i]);
+    }
+    printf("slot stock preimages: %d match the local image\n", checked);
+}
+
+
+#define SLOT10_FW_BASE   0x4111D12CULL
+#define SLOT10_REJOIN    0x4111D130ULL
+#define SLOT10_STOP      0x4111D1E8ULL /* after the last madd that reads x16/x17 */
+#define SLOT10_SP        0xA0001000ULL
+
+static void assert_slot10_equivalence(int cave_index)
+{
+    const uint64_t cave_base = (cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0) + 0x540u;
+    uint8_t stock_fw[52u * 4u], tramp_fw[52u * 4u];
+    uint8_t stack_a[0x60], stack_b[0x60];
+    uint8_t cave[0x2A8]; /* +0x540 .. +0x7E8: trampoline, literal, record */
+    uint8_t cfg[0x128];
+    z63_slot10_cpu_t entry;
+    z63_slot10_vm_t a, b;
+
+    if (image_read(SLOT10_FW_BASE, stock_fw, sizeof(stock_fw)) != 0) {
+        printf("slot10 equivalence: skipped (FENESTRA_Z63_ORIGINAL not set)\n");
+        return;
+    }
+    memcpy(tramp_fw, stock_fw, sizeof(stock_fw));
+    /* the image is the unpatched stock: slot 10 is the movk x13,#0,lsl#48 */
+    assert(load_le32(stock_fw) == 0xF2E0000DU);
+    /* the patched image: slot 10 carries the B the apply wrote */
+    store_le32(tramp_fw, mock_slots[10u]);
+    memcpy(cave, mock_cave[cave_index] + 0x540u, sizeof(cave));
+    memset(cfg, 0, sizeof(cfg));
+
+    /* Entry state at 0x4111D12C: the C7/C3 halfwords are already stored,
+     * x16/x17 still hold their pre-sxth 32-bit products, x13 has the gamut
+     * base with the top half not yet cleared. Every register is distinct and
+     * nonzero so a clobber cannot hide behind a zero. */
+    memset(&entry, 0, sizeof(entry));
+    for (uint32_t i = 0u; i < 31u; i++)
+        entry.x[i] = 0x1122334455660000ull + (uint64_t)i * 0x0101010101010101ull;
+    entry.x[0] = 18u;
+    entry.x[8] = MOCK_CFG_VA;
+    entry.x[12] = 1u;
+    entry.x[3] = 3u;                  /* stock constant from 0x4111D11C */
+    entry.x[13] = 0x1234000A029E8E06ull; /* stock 0x4111D114..0x4111D128, bits 48+ not yet cleared */
+    entry.x[14] = 2u;
+    entry.x[16] = 0x00017FFFu;       /* C7 pre-sxth: low half 32767, junk high */
+    entry.x[17] = 0xFFFF8001u;       /* C3 pre-sxth: low half -32767, junk high */
+    entry.sp = SLOT10_SP;
+    entry.pc = SLOT10_FW_BASE;
+    entry.nzcv = 0xA0000000u; /* N and C set: the stock cmp at 0x4111D1A8 overwrites it later */
+
+    memset(stack_a, 0xA5, sizeof(stack_a));
+    store_le16(stack_a + 0x32u, 0x8001u);
+    store_le16(stack_a + 0x3au, 0x7FFFu);
+    memcpy(stack_b, stack_a, sizeof(stack_b));
+
+    memset(&a, 0, sizeof(a));
+    a.map[0].base = SLOT10_FW_BASE; a.map[0].size = sizeof(stock_fw); a.map[0].bytes = stock_fw;
+    a.map[1].base = SLOT10_SP;      a.map[1].size = sizeof(stack_a);  a.map[1].bytes = stack_a;
+    a.map[2].base = MOCK_CFG_VA;    a.map[2].size = sizeof(cfg);      a.map[2].bytes = cfg;
+    a.map[3].base = MOCK_TBL_LO;    a.map[3].size = sizeof(mock_tbl); a.map[3].bytes = mock_tbl;
+    a.cpu = entry;
+    memset(&b, 0, sizeof(b));
+    b.map[0].base = SLOT10_FW_BASE; b.map[0].size = sizeof(tramp_fw); b.map[0].bytes = tramp_fw;
+    b.map[1].base = SLOT10_SP;      b.map[1].size = sizeof(stack_b);  b.map[1].bytes = stack_b;
+    b.map[2].base = MOCK_CFG_VA;    b.map[2].size = sizeof(cfg);      b.map[2].bytes = cfg;
+    b.map[3].base = cave_base;      b.map[3].size = sizeof(cave);     b.map[3].bytes = cave;
+    b.map[4].base = MOCK_TBL_LO;    b.map[4].size = sizeof(mock_tbl); b.map[4].bytes = mock_tbl;
+    b.cpu = entry;
+
+    /* 0x4111D12C (stock: one movk) versus the trampoline (thirteen words). */
+    memset(cave + 0x290u, 0, 24u);
+    assert(z63_slot10_run(&a, SLOT10_REJOIN, 8u) == 1u);
+    assert(z63_slot10_run(&b, SLOT10_REJOIN, 32u) == 15u); /* B + thirteen cave words + b */
+    assert(memcmp(a.cpu.x, b.cpu.x, sizeof(a.cpu.x)) == 0);
+    assert(a.cpu.sp == b.cpu.sp && b.cpu.pc == SLOT10_REJOIN);
+    /* NZCV: none of the thirteen cave words is a flag-setting form, so the
+     * flags are the stock ones bit for bit. */
+    assert(a.cpu.nzcv == b.cpu.nzcv && b.cpu.nzcv == 0xA0000000u);
+    assert(b.cpu.flags_writes == 0u && a.cpu.flags_writes == 0u);
+    assert(memcmp(stack_a, stack_b, sizeof(stack_a)) == 0);
+    /* record-only side effect: hits, N-Log flag, gamut idx, cfg pointer */
+    assert(load_le32(cave + 0x294u) == 1u);
+    assert(load_le32(cave + 0x298u) == 2u);
+    assert(load_le32(cave + 0x2A0u) == (uint32_t)MOCK_CFG_VA &&
+           load_le32(cave + 0x2A4u) == (uint32_t)(MOCK_CFG_VA >> 32));
+    /* record: hits counter bumped once */
+    assert(load_le32(cave + 0x290u) == 1u);
+    /* the record block is the only cave byte range the trampoline touched */
+    for (uint32_t i = 0u; i < sizeof(cave); i++)
+        if (i < 0x290u || i >= 0x2A8u)
+            assert(cave[i] == mock_cave[cave_index][0x540u + i]);
+
+    /* Stock consumer 0x4111D130..0x4111D200: x16/x17 are narrowed at
+     * 0x4111D160/0x4111D150 and feed madd at 0x4111D1B0/0x4111D184, so a
+     * wrong reload would show up as a different product here. */
+    const uint32_t tail_a = z63_slot10_run(&a, SLOT10_STOP, 64u);
+    const uint32_t tail_b = z63_slot10_run(&b, SLOT10_STOP, 64u);
+    assert(tail_a == tail_b && tail_a > 0u);
+    assert(memcmp(a.cpu.x, b.cpu.x, sizeof(a.cpu.x)) == 0);
+    assert(a.cpu.nzcv == b.cpu.nzcv && a.cpu.flags_writes == b.cpu.flags_writes);
+    assert(memcmp(stack_a, stack_b, sizeof(stack_a)) == 0);
+    assert(a.cpu.x[0] != 0u && a.cpu.x[3] != 0u && a.cpu.x[13] != 0u);
+    /* the narrowed C7 (x16) is consumed by the madd at 0x4111D1B0/0x4111D1D4;
+     * x17 is overwritten by the madd at 0x4111D1C4 so it is only compared
+     * above, where the stock and trampoline runs agree bit for bit. */
+    assert((int32_t)a.cpu.x[16] == 32767);
+    assert(a.cpu.x[3] != 0u && b.cpu.x[3] == a.cpu.x[3]);
+    printf("slot10 equivalence: ok cave=%d\n", cave_index);
 }
 
 static void reset_va_cache(void)
@@ -1126,33 +1433,49 @@ int main(void)
     assert(fx_z63_view_assist_matrix_table() == slo3_m);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     reset_va_cache();
+    assert_seventh_slot(1, Z63_LOG_TYPE_SLOG3);
+    assert_gamut_probe(1);
+    assert_slot10_equivalence(1);
+    assert_slot_stock_matches_image();
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_LOG3G10) == 0);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     reset_va_cache();
+    assert_seventh_slot(0, Z63_LOG_TYPE_LOG3G10);
+    assert_gamut_probe(0);
+    assert_slot10_equivalence(0);
     color_tone_write_fail = 1u;
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
     color_tone_write_fail = 0u;
     color_tone_read_fail = 1u;
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
     color_tone_read_fail = 0u;
     color_tone_readback_bad = 1u;
     color_tone_reads = 0u;
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
     color_tone_readback_bad = 0u;
     color_tone_reads = 0u;
     assert(fx_z63_item51_log_restore(&host_port) == 0);
     assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_NLOG);
+    /* back to stock: both caller memcpys are the stock bl memcpy again */
+    assert(mock_slots[8] == 0x941467C3U && mock_slots[9] == 0x9414573BU);
+    /* ...and the probe slot is the stock movk again, so the probe reports none */
+    assert(mock_slots[10] == 0xF2E0000DU);
+    {
+        z63_log_gamut_probe_t p;
+        assert(z63_log_gamut_probe_io(&mock_backend.log, &p) == -1);
+        assert(p.gamut[2u][0] == 1024);
+    }
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_LOG3G10) == 0);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     reset_va_cache();
     uint32_t saved_slots[MOCK_SLOT_COUNT];
     memcpy(saved_slots, mock_slots, sizeof(saved_slots));
@@ -2219,3 +2542,4 @@ int main(void)
     g_cfg_present = 0u;
     return 0;
 }
+
