@@ -1259,6 +1259,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                  *(('FX_Z63_ROUTE_B_PRODUCTION=1',) if routeb_enabled() else ()),
                  *(('FX_Z63_OPEN_GATE_50P=1',)
                    if os.environ.get('FENESTRA_Z63_OPEN_GATE_50P') == '1' else ()),
+                 *(('FX_Z63_BOOT_GUARD=1',)
+                   if os.environ.get('FENESTRA_Z63_BOOT_GUARD') == '1' else ()),
                  *(('FX_Z63_H265_QUALITY=1',) if h265_quality else ())),
         include_dirs=(ROOT / 'core' / 'extension_gate', ROOT / 'adapters' / 'fenestra', out),
         timeout=timeout)
