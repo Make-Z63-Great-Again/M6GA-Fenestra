@@ -1366,8 +1366,9 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        /* z63.menu v2 is shared by any enabled feature plugin; v1 stays gated on cfgmenu. */
-        if (q && q->arg[2] < FX_Z63_MENU2_VERSION * 256u && !gate_allows("cfgmenu"))
+        /* z63.menu v2 is shared by any enabled feature plugin; v1 stays gated on cfgmenu (or desqueeze for its DISPATCH hook). */
+        if (q && q->arg[2] < FX_Z63_MENU2_VERSION * 256u &&
+            !gate_allows("cfgmenu") && !gate_allows("desqueeze"))
             return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;

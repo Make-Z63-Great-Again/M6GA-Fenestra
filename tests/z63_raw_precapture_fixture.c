@@ -327,6 +327,8 @@ static void test_plan_binding_and_hooks(void) {
     shadow[0x3a8u / 4u] = 0u;
     assert(fx_z63_pc_combo_enabled(6u, shadow) == 1);
     shadow[0x0cu / 4u] = 1u;
+    assert(fx_z63_pc_combo_enabled(6u, shadow) == 1);
+    shadow[0x0cu / 4u] = 2u;
     assert(fx_z63_pc_combo_enabled(6u, shadow) == 0);
     shadow[0x0cu / 4u] = 0u;
     assert(fx_z63_pc_combo_enabled(6u, NULL) == 0);
