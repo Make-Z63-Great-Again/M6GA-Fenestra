@@ -220,6 +220,8 @@ typedef struct FxZ63PortState {
     /* Appended after the V4 state tail: plugin-published hook policy. */
     FxZ63H265Hook h265_hook;
     FxZ63DesqHook desq_hook;
+    /* Appended after the V4 state tail: WLM-published N-RAW hook policy. */
+    FxZ63NrawHook nraw_hook;
     /* z63.menu v2 self-declared rows. Appended last; earlier offsets stay stable. */
     FxZ63Menu2State menu2;
 } FxZ63PortState;

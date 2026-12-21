@@ -1,14 +1,12 @@
 # Z6III C2.01 N-RAW extended tier
 
-This is an experimental, WLM-owned N-RAW tier and 6K open-gate safety cap.
-It adds one stock budget route and one service binding; it does not install
-an encoder, DMA or writer, and it does not claim a real N-RAW recording.
-
-Item 51 also adds the native `Video recording > N-RAW quality` menu under
-the Extensions master switch. That menu path maps High/Fine/Normal/Basic to the
-absolute budget indices 2/1/7/0 (with the existing 6K Open Gate cap); the
-lease-owned mapping below is kept for WLM callers. See
-[the Item 51 note](z63-item51.md) for the preimages and current limits.
+This is the thin C2.01 N-RAW hook after the tier/menu/policy migration.
+The `nraw_tier` WLM in M6GA-Plugins owns the menu, tier tables, budget
+factors, 6K/4K mapping and remaining-time formula; it publishes them through
+`camera.video.codec_nraw` v2. The Port keeps only the fixed stock hooks,
+request copying, the owner/token lease and the fail-closed 6K Open Gate
+safety bound used before any WLM policy arrives. It does not install an
+encoder, DMA or writer and does not claim a real N-RAW recording.
 
 ## Stock facts
 
@@ -28,17 +26,20 @@ lease-owned mapping below is kept for WLM callers. See
 
 ## Service
 
-`z63.nraw.tier` v1 (`FX_BIND_DEVICE`, `FX_CALL_DEVICE`) is owned by the same
-lease model as the record session:
+`camera.video.codec_nraw` v2 (`FX_BIND_DEVICE`, `FX_CALL_DEVICE`) is owned
+by the same lease model as the record session:
 
-- `STATUS` returns phase, tier, owner/generation, bound and the last budget
-  request's type, dims, index, bytes, stock result and cap flag.
-- `SET` accepts tier `0..3` (Basic, Fine, Normal, High); only the owning
-  lease may set it.
-- `CLEAR` restores stock pass-through.
+- `STATUS` returns a 72-byte snapshot: revision/readable/writable/tier,
+  owner/generation/bound, the last request record and whether a policy is
+  active.
+- `SET` accepts a 396-byte `FxZ63NrawPolicySet` carrying the complete
+  pointer-free table plus the selected tier. Port validates and publishes
+  it atomically; no N-RAW policy table is compiled into Port.
+- `CLEAR` disables the tier immediately; DETACH/PANIC invalidate the
+  published policy and return stock pass-through.
 
-`src/platform/z63_c201/nraw.c` applies the tier only when the lease is
-bound:
+`src/platform/z63_c201/nraw_hook.c` mechanically applies the published
+policy only when the lease is bound:
 
 - Fine maps stock High (`index 2`) to `index 1`.
 - Basic maps stock Normal (`index 7`) to `index 0`.
@@ -129,18 +130,11 @@ value and there is nothing to wait for.
 - The budget callback only acts while `bound` is set, so it applies the tier
   during the lease and stops applying it the moment the lease is released.
 
-`examples/nraw_tier/module.c` treats an `FX_BUSY` reply to OPEN as a hard
-failure (return `4`) instead of retrying; SET/CLEAR/STATUS keep retrying
-`FX_BUSY`. Before that change a second same-service WLM re-issued OPEN until
-the run ended (`attach_busy=979`, `nraw/run9`); with the change the second
-WLM is refused once and exits (`attach_busy=1`, `nraw/run16`).
-
 ## WLM
 
-`examples/nraw_tier/module.c` is a portable services-ABI WLM. It opens
-`z63.nraw.tier`, sets Fine, reads STATUS, holds for 600 worker ticks, then
-clears the tier. It is the normal journal/worker path, not a debugger-only
-activation.
+The production menu/state machine lives in the M6GA-Plugins `dev-nraw-tier`
+plugin (`plugins/nraw_tier`), which opens v2, publishes the policy on a user
+selection, restores the saved card tier and CLEARs on stop.
 
 Two copies of that WLM (`nraw_a.wlm`, `nraw_b.wlm`) on the same card exercise
 the same-service conflict through the normal journal: owner 1 binds, owner 2

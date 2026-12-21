@@ -7,7 +7,6 @@
 #include "../menu_layout.h"
 #include "../photo_menu.h"
 #include "../photo_tools.h"
-#include "../nraw.h"
 #include "../item51_runtime.h"
 #include "../log_interlock.h"
 #include "../nlog_nr_runtime.h"
@@ -103,16 +102,6 @@ static uint64_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
             mask |= UINT64_C(1) << i;
     }
     return mask;
-}
-
-static uint32_t nraw_current(const FxZ63MenuTextState *state) {
-    uint32_t tier = 0u;
-    if (fx_z63_item51_nraw_tier(state->owner, &tier)) return tier;
-    if (atomic_load_explicit(&state->owner->nraw.bound, memory_order_acquire)) {
-        tier = atomic_load_explicit(&state->owner->nraw.tier, memory_order_acquire);
-        if (tier <= FX_Z63_NRAW_HIGH) return tier;
-    }
-    return FX_Z63_NRAW_HIGH;
 }
 
 static uint32_t nlog_nr_current(const FxZ63MenuTextState *state) {
@@ -327,17 +316,10 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         {u": 关闭", u": 开启"},
         {u": 關閉", u": 開啟"},
     };
-    static const uint16_t nraw_title[] = u"N-RAW 画质";
     static const uint16_t log_title[] = u"Log 格式";
     static const uint16_t nlonr_title[] = u"高 ISO 降噪";
     static const uint16_t va_title[] = u"Log 监看辅助";
     static const uint16_t prores_title[] = u"ProRes 422 视频质量";
-    static const uint16_t nraw_row[4][24] = {
-        [FX_Z63_NRAW_BASIC] = u"N-RAW 画质: 基础",
-        [FX_Z63_NRAW_FINE] = u"N-RAW 画质: 精细",
-        [FX_Z63_NRAW_NORMAL] = u"N-RAW 画质: 标准",
-        [FX_Z63_NRAW_HIGH] = u"N-RAW 画质: 高画质",
-    };
     static const uint16_t log_row[3][24] = {
         u"Log 格式: N-Log", u"Log 格式: S-Log3", u"Log 格式: Log3G10",
     };
@@ -369,10 +351,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         u"[FX 3:2] 3840x2560 30p 10b", u"[FX 3:2] 3840x2560 25p 10b",
         u"[FX 3:2] 3840x2560 24p 10b",
     };
-    static const uint16_t nraw_choice[4][2][16] = {
-        {u"✓ 高画质", u"高画质"}, {u"✓ 精细", u"精细"},
-        {u"✓ 标准", u"标准"}, {u"✓ 基础", u"基础"},
-    };
     static const uint16_t log_choice[3][2][16] = {
         {u"✓ N-Log", u"N-Log"}, {u"✓ S-Log3", u"S-Log3"},
         {u"✓ Log3G10", u"Log3G10"},
@@ -402,9 +380,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     static const uint16_t prores_choice[4][32] = {
         u"ProRes 422 HQ 10位 (MOV)", u"ProRes 422 10位 (MOV)",
         u"ProRes 422 LT 10位 (MOV)", u"ProRes 422 Proxy 10位 (MOV)",
-    };
-    static const uint32_t nraw_option_tier[4] = {
-        FX_Z63_NRAW_HIGH, FX_Z63_NRAW_FINE, FX_Z63_NRAW_NORMAL, FX_Z63_NRAW_BASIC,
     };
     static const uint32_t nlonr_option_level[4] = {
         FX_Z63_NLOG_NR_HIGH, FX_Z63_NLOG_NR_NORMAL,
@@ -802,8 +777,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             } else {
                 *text = u"";
             }
-        } else if (id == NRAW_TITLE_TEXT) {
-            *text = nraw_title;
         } else if (id == WAV_TITLE_TEXT) {
             *text = fx_z63_wav_shutter_text(FX_Z63_WAV_TEXT_TITLE, li, 0);
         } else if (id == LOG_TITLE_TEXT) {
@@ -814,9 +787,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             *text = va_title;
         } else if (id == PRORES_TITLE_TEXT) {
             *text = prores_title;
-        } else if (id == NRAW_ROW_TEXT) {
-            uint32_t tier = nraw_current(state);
-            *text = nraw_row[tier <= FX_Z63_NRAW_HIGH ? tier : FX_Z63_NRAW_HIGH];
         } else if (id == WAV_ROW_TEXT) {
             uint32_t selected = fx_z63_wav_shutter_selected_port(state->owner);
             *text = fx_z63_wav_shutter_text(
@@ -842,9 +812,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id >= (int32_t)PRORES_OPT_TEXT && id < (int32_t)PRORES_OPT_TEXT + 4) {
             uint32_t index = (uint32_t)id - PRORES_OPT_TEXT;
             *text = prores_choice[index];
-        } else if (id >= (int32_t)NRAW_OPT_TEXT && id < (int32_t)NRAW_OPT_TEXT + 4) {
-            uint32_t index = (uint32_t)id - NRAW_OPT_TEXT;
-            *text = nraw_choice[index][nraw_current(state) == nraw_option_tier[index] ? 0u : 1u];
         } else if (id >= (int32_t)WAV_OPT_TEXT && id < (int32_t)WAV_OPT_TEXT + 5) {
             uint32_t index = (uint32_t)id - WAV_OPT_TEXT;
             *text = fx_z63_wav_shutter_text(

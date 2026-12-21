@@ -501,7 +501,7 @@ if ($WlmIds.Count -gt 0) {
 } else {
     $wlmIds = @(
         'ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
-        'false_color', 'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr',
+        'false_color', 'gyro_gcsv', 'h265_quality', 'paired_hdr',
         'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut'
     )
     foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
@@ -511,7 +511,7 @@ if ($WlmIds.Count -gt 0) {
 foreach ($id in $wlmIds) {
     if ($pluginOverrides.ContainsKey($id) -or
         @('ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
-          'false_color', 'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr',
+          'false_color', 'gyro_gcsv', 'h265_quality', 'paired_hdr',
           'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut') -contains $id) {
         continue
     }

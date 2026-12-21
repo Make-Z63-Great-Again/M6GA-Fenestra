@@ -27,7 +27,6 @@ extern FxResult z63_svc_r3d_ne_resource(uint32_t, FxPlatformOwner *, uint64_t,
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu_declare.h"
 #include "sdk_services/z63_prores.h"
-#include "sdk_services/z63_nraw.h"
 #include "sdk_services/z63_tone.h"
 #include "sdk_services/z63_file.h"
 #include "sdk_services/z63_nlog_nr.h"
@@ -66,10 +65,6 @@ extern int z63_svc_gate_take_event(uint32_t *, uint32_t *, uint32_t *, uint32_t 
 extern FxResult z63_svc_prores_apply(FxZ63PortState *, uint32_t, uint32_t, int) __attribute__((weak));
 extern FxResult z63_svc_prores_restore(FxZ63PortState *, uint32_t) __attribute__((weak));
 extern uint64_t z63_svc_prores_row_bps(uint64_t, uint64_t, uint64_t) __attribute__((weak));
-extern FxResult z63_svc_nraw_tier(FxPlatformOwner *, uint64_t, uint64_t *,
-                                  uint32_t) __attribute__((weak));
-extern FxResult z63_svc_nraw_restore(FxPlatformOwner *, uint64_t,
-                                     uint64_t *) __attribute__((weak));
 extern FxResult z63_svc_nlog_nr_configure(FxZ63PortState *,
                                           const FxZ63NlogNrPlan *)
     __attribute__((weak));
@@ -1600,8 +1595,8 @@ static const FxNamedBinding bindings[] = {
      .version = Z63_RECORD_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
     {.name = "camera.video.paired_exposure", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
-    {.name = "camera.video.codec_nraw", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = NRAW_TIER},
+    {.name = FX_Z63_NRAW_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_NRAW_VERSION, .capabilities = FX_SDK_BINDING, .address = NRAW_TIER},
 #ifdef FX_Z63_H265_QUALITY
     {.name = Z63_H265_LEGACY_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = Z63_H265_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = H265_QUALITY},

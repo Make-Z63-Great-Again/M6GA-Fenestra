@@ -42,20 +42,19 @@ class Z63ServiceTests(unittest.TestCase):
 
     def test_nraw_budget_and_tier_fixture(self):
         self.build_and_run("z63-nraw-", [
-            "src/platform/z63_c201/nraw.c",
+            "src/platform/z63_c201/nraw_hook.c",
             "src/platform/z63_c201/item51.c",
             "tests/z63_nraw_tier_fixture.c",
         ], ["-DFX_Z63_NRAW_HOST=1"])
 
-    def test_sdk_services_prores_and_nraw(self):
+    def test_sdk_services_prores(self):
         self.build_and_run("z63-sdk-prores-nraw-", [
             "src/platform/z63_c201/sdk_services/z63_prores.c",
-            "src/platform/z63_c201/sdk_services/z63_nraw.c",
             "tests/z63_prores_nraw_services_fixture.c",
         ])
 
     def test_sdk_services_prores_nraw_headers_hide_addresses(self):
-        for name in ("z63_prores.h", "z63_nraw.h"):
+        for name in ("z63_prores.h",):
             header = (ROOT / "src/platform/z63_c201/sdk_services" / name).read_text(
                 encoding="utf-8")
             self.assertNotIn("uintptr_t", header, name)
@@ -77,7 +76,10 @@ class Z63ServiceTests(unittest.TestCase):
             self.assertNotIn("uint64_t address", header, name)
 
     def test_sdk_services_public_bindings_are_address_free(self):
-        header = (ROOT / "include/fenestra_z63_sdk.h").read_text(encoding="utf-8")
+        header = (
+            (ROOT / "include/fenestra_z63_sdk.h").read_text(encoding="utf-8")
+            + (ROOT / "include/fenestra_nraw_service.h").read_text(encoding="utf-8")
+        )
         self.assertNotIn("uintptr_t", header)
         self.assertNotIn("uint64_t address", header)
         for name in (
