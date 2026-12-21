@@ -1,6 +1,6 @@
-#include "nlog_nr_runtime.h"
-#include "item51.h"
-#include "port.h"
+#include "../item51.h"
+#include "../nlog_nr_runtime.h"
+#include "../port.h"
 #include <stdatomic.h>
 
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
@@ -49,7 +49,7 @@ void fx_z63_nlog_nr_frame_c(uint64_t frame, uint64_t snap, uint32_t base)
     *(volatile uint8_t *)(uintptr_t)(frame + 0x5bcu) = (uint8_t)(level != 0u);
 }
 
-int fx_z63_nlog_nr_apply(FxZ63PortState *port, uint32_t level)
+static int nlog_nr_apply(struct FxZ63PortState *port, uint32_t level)
 {
     if (level >= FX_Z63_NLOG_NR_COUNT || !nlog_nr_active(port) ||
         fx_z63_item51_record_busy())
@@ -78,7 +78,7 @@ int fx_z63_nlog_nr_apply(FxZ63PortState *port, uint32_t level)
     return 0;
 }
 
-int fx_z63_nlog_nr_restore(FxZ63PortState *port)
+static int nlog_nr_restore(struct FxZ63PortState *port)
 {
     if (!port)
         return -1;
@@ -92,4 +92,28 @@ int fx_z63_nlog_nr_restore(FxZ63PortState *port)
         return -1;
     atomic_store_explicit(&port->item51.nlog_nr_saved_valid, 0u, memory_order_release);
     return 0;
+}
+
+FxResult z63_svc_nlog_nr_apply(struct FxZ63PortState *port, uint32_t level)
+{
+    if (!port || level > FX_Z63_NLOG_NR_LEVEL_HIGH)
+        return FX_ARGUMENT;
+    return nlog_nr_apply(port, level) == 0 ? FX_OK : FX_CAPABILITY;
+}
+
+FxResult z63_svc_nlog_nr_restore(struct FxZ63PortState *port)
+{
+    if (!port)
+        return FX_ARGUMENT;
+    return nlog_nr_restore(port) == 0 ? FX_OK : FX_CAPABILITY;
+}
+
+int fx_z63_nlog_nr_apply(struct FxZ63PortState *port, uint32_t level)
+{
+    return z63_svc_nlog_nr_apply(port, level) == FX_OK ? 0 : -1;
+}
+
+int fx_z63_nlog_nr_restore(struct FxZ63PortState *port)
+{
+    return z63_svc_nlog_nr_restore(port) == FX_OK ? 0 : -1;
 }

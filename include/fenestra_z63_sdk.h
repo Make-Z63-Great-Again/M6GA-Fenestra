@@ -220,4 +220,25 @@ static inline FxResult fx_sdk_z63_nraw_tier(FxSdkClient *c,const FxServiceModule
 static inline FxResult fx_sdk_z63_nraw_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_RESTORE,0u,0,0u);
 }
+
+/* z63.nlog_nr v1: apply or restore one bounded N-Log High ISO NR level. */
+#define FX_Z63_NLOG_NR_BINDING "z63.nlog_nr"
+#define FX_Z63_NLOG_NR_VERSION 1u
+#define FX_Z63_NLOG_NR_LEVEL_OFF 0u
+#define FX_Z63_NLOG_NR_LEVEL_LOW 1u
+#define FX_Z63_NLOG_NR_LEVEL_NORMAL 2u
+#define FX_Z63_NLOG_NR_LEVEL_HIGH 3u
+enum { FX_Z63_NLOG_NR_APPLY=0u,FX_Z63_NLOG_NR_RESTORE=1u };
+typedef struct { uint32_t level,reserved; } FxZ63NlogNrRequest;
+_Static_assert(sizeof(FxZ63NlogNrRequest)==8u,"Z63 N-Log NR request ABI");
+static inline FxResult fx_sdk_z63_nlog_nr_apply(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    uint32_t level) {
+    const FxZ63NlogNrRequest request={level,0u};
+    if(level>FX_Z63_NLOG_NR_LEVEL_HIGH)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NLOG_NR_APPLY,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_nlog_nr_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NLOG_NR_RESTORE,0u,0,0u);
+}
+
 #endif

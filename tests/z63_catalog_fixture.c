@@ -583,6 +583,22 @@ FxResult z63_svc_nraw_restore(FxPlatformOwner *owner, uint64_t token,
     return FX_OK;
 }
 
+static uint32_t named_nlog_apply_calls, named_nlog_restore_calls;
+static uint32_t named_nlog_level;
+
+FxResult z63_svc_nlog_nr_apply(FxZ63PortState *port, uint32_t level) {
+    assert(port == &port_state && level <= FX_Z63_NLOG_NR_LEVEL_HIGH);
+    named_nlog_level = level;
+    named_nlog_apply_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_nlog_nr_restore(FxZ63PortState *port) {
+    assert(port == &port_state);
+    named_nlog_restore_calls++;
+    return FX_OK;
+}
+
 static void test_sdk(void) {
     uint32_t count_before = opens;
     close_error = 0;
@@ -950,6 +966,7 @@ static void test_named_service_bindings(void) {
         {FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION},
         {FX_Z63_PRO_RES_BINDING, FX_Z63_PRO_RES_VERSION},
         {FX_Z63_NRAW_BINDING, FX_Z63_NRAW_VERSION},
+        {FX_Z63_NLOG_NR_BINDING, FX_Z63_NLOG_NR_VERSION},
     };
     for (size_t i = 0u; i < sizeof(services) / sizeof(services[0]); ++i) {
         const FxNamedBinding *binding = fx_platform_find(&owner, services[i].name);
@@ -968,6 +985,23 @@ static void test_named_service_bindings(void) {
                     sizeof(tone), &reply) == FX_OK);
     assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_TONE_GET, tone,
                     sizeof(tone) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_NLOG_NR_BINDING, FX_Z63_NLOG_NR_VERSION);
+    const FxZ63NlogNrRequest nlog_request = {FX_Z63_NLOG_NR_LEVEL_HIGH, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
+                    &nlog_request, sizeof(nlog_request), &reply) == FX_OK);
+    assert(named_nlog_apply_calls == 1u &&
+           named_nlog_level == FX_Z63_NLOG_NR_LEVEL_HIGH);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_RESTORE,
+                    0, 0u, &reply) == FX_OK);
+    assert(named_nlog_restore_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
+                    &nlog_request, sizeof(nlog_request) - 1u, &reply) == FX_ARGUMENT);
+    const FxZ63NlogNrRequest nlog_bad = {FX_Z63_NLOG_NR_LEVEL_HIGH + 1u, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
+                    &nlog_bad, sizeof(nlog_bad), &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 
@@ -1081,6 +1115,7 @@ static void test_named_service_bindings(void) {
         FX_Z63_LOG_CURVE_BINDING, FX_Z63_VIEW_ASSIST_BINDING,
         FX_Z63_MENU_BINDING, FX_Z63_GATE_BINDING,
         FX_Z63_PRO_RES_BINDING, FX_Z63_NRAW_BINDING,
+        FX_Z63_NLOG_NR_BINDING,
     };
     for (size_t i = 0u; i < sizeof(guarded) / sizeof(guarded[0]); ++i)
         assert(named_open_result(&owner, guarded[i], 1u, &reply) == FX_CAPABILITY);

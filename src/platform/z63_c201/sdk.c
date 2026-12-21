@@ -25,6 +25,7 @@
 #include "sdk_services/z63_nraw.h"
 #include "sdk_services/z63_tone.h"
 #include "sdk_services/z63_file.h"
+#include "nlog_nr_runtime.h"
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 
 extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *) __attribute__((weak));
@@ -54,6 +55,10 @@ extern FxResult z63_svc_nraw_tier(FxPlatformOwner *, uint64_t, uint64_t *,
                                   uint32_t) __attribute__((weak));
 extern FxResult z63_svc_nraw_restore(FxPlatformOwner *, uint64_t,
                                      uint64_t *) __attribute__((weak));
+extern FxResult z63_svc_nlog_nr_apply(FxZ63PortState *, uint32_t)
+    __attribute__((weak));
+extern FxResult z63_svc_nlog_nr_restore(FxZ63PortState *)
+    __attribute__((weak));
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -217,7 +222,8 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        PREVIEW_FRAME = 13u, MOTION_GYRO = 14u, R3D_NE = 15u,
        SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, Z63_TONE = 18u, Z63_FILE = 19u,
        Z63_LOG_CURVE = 20u, Z63_VIEW_ASSIST = 21u, Z63_MENU = 22u,
-       Z63_GATE = 23u, Z63_PRO_RES = 24u, Z63_NRAW = 25u };
+       Z63_GATE = 23u, Z63_PRO_RES = 24u, Z63_NRAW = 25u,
+       Z63_NLOG_NR = 26u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -667,6 +673,31 @@ static FxResult z63_nraw_call(FxZ63PortState *port, FxPlatformOwner *owner,
     return FX_ARGUMENT;
 }
 
+static FxResult z63_nlog_nr_call(FxZ63PortState *port, const FxServiceRequest *q,
+                                 FxServiceReply *a) {
+    if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
+        return FX_ARGUMENT;
+    uint32_t op = (uint32_t)q->arg[2];
+    a->bytes = 0u;
+    if (op == FX_Z63_NLOG_NR_APPLY) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63NlogNrRequest))
+            return FX_ARGUMENT;
+        FxZ63NlogNrRequest request;
+        memcpy(&request, q->data, sizeof(request));
+        if (request.reserved || request.level > FX_Z63_NLOG_NR_LEVEL_HIGH)
+            return FX_ARGUMENT;
+        return z63_svc_nlog_nr_apply
+            ? z63_svc_nlog_nr_apply(port, request.level) : FX_CAPABILITY;
+    }
+    if (op == FX_Z63_NLOG_NR_RESTORE) {
+        if (q->bytes)
+            return FX_ARGUMENT;
+        return z63_svc_nlog_nr_restore
+            ? z63_svc_nlog_nr_restore(port) : FX_CAPABILITY;
+    }
+    return FX_ARGUMENT;
+}
+
 extern FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *) __attribute__((weak));
@@ -849,6 +880,16 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_nraw_call(port, owner, token, cookie, q, a);
     }
+    if (binding->address == Z63_NLOG_NR) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!gate_allows("item51.nlog_nr")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_nlog_nr_call(port, q, a);
+    }
     if (binding->address == VIDEO) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
             !video_binding_allowed(binding))
@@ -1011,6 +1052,9 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_NRAW_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_NRAW_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_NRAW},
+    {.name = FX_Z63_NLOG_NR_BINDING, .kind = FX_BIND_DEVICE,
+     .abi = FX_CALL_DEVICE, .version = FX_Z63_NLOG_NR_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = Z63_NLOG_NR},
 };
 
 static FxResult sdk_resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,

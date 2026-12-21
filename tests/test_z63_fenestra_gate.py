@@ -88,7 +88,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/item51.c",
             "src/platform/z63_c201/item51_runtime.c",
             "src/platform/z63_c201/lut3d.c",
-            "src/platform/z63_c201/nlog_nr_runtime.c",
+            "src/platform/z63_c201/sdk_services/z63_nlog_nr.c",
             "src/platform/z63_c201/view_assist_runtime.c",
             "src/platform/z63_c201/sdk_services/z63_log_curve.c",
             "src/platform/z63_c201/sdk_services/z63_view_assist.c",
