@@ -1194,6 +1194,32 @@ int main(void) {
         atomic_store(&state1.ptp_ready, 1u);
         assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
         assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
+        /* Power-off must not hang on a bridge stuck in the card driver: with
+         * debug_lock held forever the revoke still returns and closes PTP. */
+        atomic_store(&state1.debug_lock, 1u);
+        fx_z63_debug_shutdown(&state1);
+        assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
+        assert(state1.debug.attached == 0u && state1.debug_token == 0u);
+        assert(atomic_load(&state1.debug_lock) == 1u); /* the stuck holder keeps it */
+        atomic_store(&state1.debug_lock, 0u);
+        /* Stored feature is still ON (shutdown only revoked the runtime). With
+         * the lock free, an explicit off then on re-arms through the ordinary
+         * path, and a locked shutdown revokes and frees the lock. */
+        assert(fx_z63_fenestra_feature_allowed(&state1, "debug_bridge"));
+        assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
+                                                Z63_FEATURE_DEBUG_BRIDGE, 0) == Z63_GATE_OK);
+        assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
+                                                Z63_FEATURE_DEBUG_BRIDGE, 1) == Z63_GATE_OK);
+        assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
+        fx_z63_debug_shutdown(&state1);
+        assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
+        assert(atomic_load(&state1.debug_lock) == 0u);
+        /* Back to the state this block started from: stored ON, runtime ON. */
+        assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
+                                                Z63_FEATURE_DEBUG_BRIDGE, 0) == Z63_GATE_OK);
+        assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
+                                                Z63_FEATURE_DEBUG_BRIDGE, 1) == Z63_GATE_OK);
+        assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
     }
     assert(category_row((FxNativeMenu *)focus_page, u"AI 对焦模型") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)system_page, u"只读调试桥") != 0xffffffffu);
