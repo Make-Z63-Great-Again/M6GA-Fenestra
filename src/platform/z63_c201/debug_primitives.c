@@ -55,7 +55,10 @@ extern uint32_t fx_z63_nvm_status(int) __attribute__((weak));
 #define DEBUG_FLAG_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".FLG"
 #define DEBUG_FLAG_BAK_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".BAK"
 #define DEBUG_CARD_PREFIX FX_Z63_CONFIG_DIR "\\"
-#define DEBUG_FS_OPEN_WRITE 0x301u
+/* 0x302 is the create/open-for-write mode every real-camera file write uses
+ * (GATE.CFG, BOOTREC.TXT); 0x301 cannot create a new file, so uploads and
+ * the audit/backup logs never appeared on the card. */
+#define DEBUG_FS_OPEN_WRITE 0x302u
 #define DEBUG_DIAG_OPEN_CREATE 0x302u
 
 static int32_t debug_fs_write_fd = -1;
