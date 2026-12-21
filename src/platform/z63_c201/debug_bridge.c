@@ -653,6 +653,32 @@ static void diag_debug_module(const FxZ63PortState *state, uint32_t *loaded,
     }
 }
 
+static int diag_module_matches(const char *name, const char *stem) {
+    if (!name || !stem || !stem[0]) return 0;
+    uint32_t i = 0u;
+    while (stem[i] && name[i] == stem[i]) ++i;
+    if (stem[i]) return 0;
+    return !name[i] || name[i] == '.';
+}
+
+static int diag_module_lookup(const FxZ63PortState *state,
+                              const char *primary, const char *short_name,
+                              FxZ63DebugModule *out) {
+    if (!state || !state->workers) return 0;
+    const uint32_t count =
+        atomic_load_explicit(&state->worker_count, memory_order_acquire);
+    for (uint32_t i = 0u; i < count; ++i) {
+        FxZ63DebugModule module;
+        if (!fx_z63_worker_snapshot(state->workers[i], &module)) continue;
+        if (!diag_module_matches(module.name, primary) &&
+            !(short_name && diag_module_matches(module.name, short_name)))
+            continue;
+        if (out) *out = module;
+        return 1;
+    }
+    return 0;
+}
+
 static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap) {
     uint32_t debug_loaded = 0u, debug_phase = 0u, debug_entered = 0u;
     diag_debug_module(state, &debug_loaded, &debug_phase, &debug_entered);
@@ -664,6 +690,21 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         atomic_load_explicit(&photo->wide_failed_stage, memory_order_relaxed);
     FxZ63DebugModule gyro_module;
     const int gyro_module_loaded = gyro_module_snapshot(state, &gyro_module);
+    FxZ63DebugModule h265_module, desq_module;
+    const int h265_loaded = diag_module_lookup(
+        state, "h265_quality", "h265q", &h265_module);
+    const int desq_loaded = diag_module_lookup(
+        state, "desqueeze", "desq", &desq_module);
+    uint32_t desq_menu_open = 0u;
+    if (state) {
+        for (uint32_t i = 0u; i < Z63_GATE_MAX_FEATURES; ++i) {
+            if (state->ext_rows[i].in_use &&
+                state->ext_rows[i].desc.id_code == Z63_FEATURE_DESQUEEZE) {
+                desq_menu_open = 1u;
+                break;
+            }
+        }
+    }
     const FxZ63GyroSidecar *gyro = &state->gyro;
     uint32_t log_type = FX_Z63_LOG_NLOG;
     uint32_t file_type = 0u;
@@ -839,6 +880,92 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " workers=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->worker_count, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\n");
+#ifdef FX_Z63_H265_QUALITY
+    const uint32_t h265_state = atomic_load_explicit(&state->h265.state,
+                                                     memory_order_acquire);
+    const uint32_t h265_open =
+        atomic_load_explicit(&state->h265.bound, memory_order_acquire) &&
+        atomic_load_explicit(&state->h265.lease, memory_order_acquire) ? 1u : 0u;
+    const uint32_t h265_last_index =
+        atomic_load_explicit(&state->h265.last_index, memory_order_relaxed);
+    const uint32_t h265_source_bps =
+        atomic_load_explicit(&state->h265.last_source_bps, memory_order_relaxed);
+    const uint32_t h265_target_bps =
+        atomic_load_explicit(&state->h265.last_target_bps, memory_order_relaxed);
+    const uint32_t h265_applied =
+        atomic_load_explicit(&state->h265.applied, memory_order_relaxed);
+    const uint32_t h265_last_result =
+        atomic_load_explicit(&state->h265.last_result, memory_order_relaxed);
+    const uint32_t h265_service_op =
+        atomic_load_explicit(&state->h265_last_service_op, memory_order_relaxed);
+    const uint32_t h265_error =
+        atomic_load_explicit(&state->h265_last_service_error, memory_order_relaxed);
+#else
+    const uint32_t h265_state = 0u, h265_open = 0u;
+    const uint32_t h265_last_index = 0u, h265_source_bps = 0u;
+    const uint32_t h265_target_bps = 0u, h265_applied = 0u;
+    const uint32_t h265_last_result = 0u;
+    const uint32_t h265_service_op =
+        atomic_load_explicit(&state->h265_last_service_op, memory_order_relaxed);
+    const uint32_t h265_error =
+        atomic_load_explicit(&state->h265_last_service_error, memory_order_relaxed);
+#endif
+    pos = diag_append_str(buf, cap, pos, "h265_loaded=");
+    pos = diag_append_u32(buf, cap, pos, h265_loaded ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " h265_phase=");
+    pos = diag_append_u32(buf, cap, pos, h265_loaded ? h265_module.phase : 0u);
+    pos = diag_append_str(buf, cap, pos, " h265_entered=");
+    pos = diag_append_u32(buf, cap, pos, h265_loaded ? h265_module.entered : 0u);
+    pos = diag_append_str(buf, cap, pos, " h265_service_open=");
+    pos = diag_append_u32(buf, cap, pos, h265_open);
+    pos = diag_append_str(buf, cap, pos, " h265_switch=");
+    pos = diag_append_u32(buf, cap, pos,
+        fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_H265_QUALITY) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " h265_master=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_item51_master(&state->item51) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " h265_tier=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_h265_state_tier(h265_state));
+    pos = diag_append_str(buf, cap, pos, " h265_active=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_h265_state_active(h265_state) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " h265_last_index=");
+    pos = diag_append_u32(buf, cap, pos, h265_last_index);
+    pos = diag_append_str(buf, cap, pos, " h265_source_bps=");
+    pos = diag_append_u32(buf, cap, pos, h265_source_bps);
+    pos = diag_append_str(buf, cap, pos, " h265_target_bps=");
+    pos = diag_append_u32(buf, cap, pos, h265_target_bps);
+    pos = diag_append_str(buf, cap, pos, " h265_applied=");
+    pos = diag_append_u32(buf, cap, pos, h265_applied);
+    pos = diag_append_str(buf, cap, pos, " h265_last_result=");
+    pos = diag_append_u32(buf, cap, pos, h265_last_result);
+    pos = diag_append_str(buf, cap, pos, " h265_service_op=");
+    pos = diag_append_hex32(buf, cap, pos, h265_service_op);
+    pos = diag_append_str(buf, cap, pos, " h265_error=");
+    pos = diag_append_hex32(buf, cap, pos, h265_error);
+    pos = diag_append_str(buf, cap, pos, "\ndesq_loaded=");
+    pos = diag_append_u32(buf, cap, pos, desq_loaded ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " desq_phase=");
+    pos = diag_append_u32(buf, cap, pos, desq_loaded ? desq_module.phase : 0u);
+    pos = diag_append_str(buf, cap, pos, " desq_entered=");
+    pos = diag_append_u32(buf, cap, pos, desq_loaded ? desq_module.entered : 0u);
+    pos = diag_append_str(buf, cap, pos, " desq_service_open=");
+    pos = diag_append_u32(buf, cap, pos, desq_menu_open);
+    pos = diag_append_str(buf, cap, pos, " desq_switch=");
+    pos = diag_append_u32(buf, cap, pos,
+        fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_DESQUEEZE) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " desq_master=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_item51_master(&state->item51) ? 1u : 0u);
+    pos = diag_append_str(buf, cap, pos, " desq_ratio=");
+    pos = diag_append_u32(buf, cap, pos, fx_z63_item51_desq_ratio(state));
+    pos = diag_append_str(buf, cap, pos, " desq_rows=");
+    pos = diag_append_hex32(buf, cap, pos,
+        atomic_load_explicit(&state->desqueeze_rows, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " desq_window_rows=");
+    pos = diag_append_u64(buf, cap, pos,
+        atomic_load_explicit(&state->item51.window_rows, memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " desq_error=");
+    pos = diag_append_hex32(buf, cap, pos,
+        atomic_load_explicit(&state->desqueeze_error, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
                            fx_z63_fenestra_gate_save_diag ?
