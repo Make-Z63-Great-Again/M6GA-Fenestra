@@ -3,7 +3,6 @@
 #include "boot_timing.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
-#include <string.h>
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 extern FxResult fx_card_port_claim_workers(void);
@@ -155,7 +154,9 @@ static void bridge_ahead(FxModuleInventory *inventory) {
     FxDiscoveredModule *entries=inventory->entries;
     if(!entries)return;
     for(uint32_t i=1u;i<inventory->count;++i) {
-        if(strcmp(entries[i].id,"debug_bridge") && strcmp(entries[i].id,"dbgbrdg"))continue;
+        /* id is a NUL-padded 32-byte name, so a sized compare is an exact match. */
+        if(memcmp(entries[i].id,"debug_bridge",sizeof("debug_bridge")) &&
+           memcmp(entries[i].id,"dbgbrdg",sizeof("dbgbrdg")))continue;
         FxDiscoveredModule bridge=entries[i];
         memmove(&entries[1u],&entries[0u],i*sizeof(*entries));
         entries[0u]=bridge;

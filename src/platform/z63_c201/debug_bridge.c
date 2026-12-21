@@ -309,18 +309,19 @@ static uint32_t probe_read_memory(void *context, uint64_t address, uint8_t *outp
 /* Every catalog plugin, including one whose worker could not be created, so a
  * failed plugin stays visible in the module list. Index i lines up with the
  * activation result record i. */
-static uint32_t probe_module_count(void *context) {
-    const FxZ63PortState *state = context;
+static uint32_t listed_plugins(const FxZ63PortState *state) {
     if (!state) return 0u;
     const uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
     const uint32_t plugins = fx_z63_plugin_result_count(state);
     return workers > plugins ? workers : plugins;
 }
 
+static uint32_t probe_module_count(void *context) { return listed_plugins(context); }
+
 static uint32_t probe_module_get(void *context, uint32_t index, FxZ63DebugModule *output) {
     const FxZ63PortState *state = context;
     if (!state || !output) return FX_Z63_DEBUG_ARGUMENT;
-    if (index >= probe_module_count(state)) return FX_Z63_DEBUG_BOUNDS;
+    if (index >= listed_plugins(state)) return FX_Z63_DEBUG_BOUNDS;
     if (state->workers && state->workers[index] &&
         fx_z63_worker_snapshot(state->workers[index], output))
         return FX_Z63_DEBUG_OK;
