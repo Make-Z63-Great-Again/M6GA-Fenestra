@@ -398,7 +398,7 @@ int main(void) {{
                 "adapters/fenestra/z63_fenestra_adapter.c",
                 "src/platform/z63_c201/sdk.c",
                 "src/platform/z63_c201/gyro_bridge.c",
-                "src/platform/z63_c201/assets/font_loader.c",
+                "src/platform/z63_c201/sdk_services/z63_font.c",
                 "src/binding_store.c",
                 "src/memory.c",
                 str(fixture),

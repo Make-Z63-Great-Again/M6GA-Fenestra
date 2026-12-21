@@ -1315,6 +1315,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/sdk_services/z63_fn3.c',
 
         'src/platform/z63_c201/sdk_services/z63_ai.c',
+        'src/platform/z63_c201/sdk_services/z63_font.c',
         'src/platform/z63_c201/photo_tools.c', 'src/platform/z63_c201/photo_menu.c',
         'src/platform/z63_c201/photo_nef_writer.c',
         'src/platform/z63_c201/photo_enhance_routes.S',
@@ -1343,7 +1344,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/resources.c',
         'src/platform/z63_c201/task.c',
         'src/platform/z63_c201/assets/log_preload.c',
-        'src/platform/z63_c201/assets/font_loader.c',
         'src/platform/z63_c201/startup.c', 'src/platform/z63_c201/activation.c',
         'src/platform/z63_c201/boot_timing.c',
         'core/extension_gate/z63_extension_gate.c',

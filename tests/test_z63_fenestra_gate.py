@@ -68,7 +68,6 @@ class Z63FenestraGateTests(unittest.TestCase):
             "core/extension_gate/z63_feature_catalog.c",
             "core/extension_gate/z63_extension_gate.c",
             "adapters/fenestra/z63_fenestra_adapter.c",
-            "src/platform/z63_c201/assets/font_loader.c",
             "tests/test_fenestra_gate.c",
         ])
 
@@ -112,10 +111,9 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_h265_quality.c",
             "src/platform/z63_c201/desqueeze_hook.c",
             "src/platform/z63_c201/sdk_services/z63_pixel_shift.c",
-            "src/platform/z63_c201/assets/font_loader.c",
             "src/platform/z63_c201/assets/log_preload.c",
-            "src/platform/z63_c201/sdk_services/z63_callbacks.c",
             "src/platform/z63_c201/sdk_services/z63_ai.c",
+            "src/platform/z63_c201/sdk_services/z63_font.c",
             "src/ptp.c",
             "src/z63_debug_protocol.c",
             "src/native_menu.c",

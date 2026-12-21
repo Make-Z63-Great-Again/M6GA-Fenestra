@@ -322,6 +322,7 @@ void fx_z63_startup_diag(FxZ63StartupDiag *out);
 void fx_z63_startup_activate(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);
+int fx_z63_assets_font_restore(FxZ63PortState *);
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
 int fx_z63_assets_log_rollback(FxZ63PortState *);
 int fx_z63_assets_models_rollback(FxZ63PortState *);

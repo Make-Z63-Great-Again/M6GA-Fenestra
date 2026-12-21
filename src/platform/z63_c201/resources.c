@@ -3,6 +3,7 @@
 #include "h265_log3g10.h"
 #include "sdk_services/z63_log_curve.h"
 #include "sdk_services/z63_ai.h"
+#include "sdk_services/z63_font.h"
 #include "z63_fw_addrs.h"
 #include "port.h"
 #include "../../card_boot_native.h"
@@ -428,20 +429,12 @@ int fx_z63_assets_models_rollback(FxZ63PortState *port)
 
 int fx_z63_assets_font_boot(FxZ63PortState *port)
 {
-    if (!port)
-        return Z63_FONT_ERR_INVALID_ARG;
-    if (atomic_load_explicit(&port->fenestra_gate_enforced, memory_order_acquire)) {
-        if (!port->fenestra_allowed_fn ||
-            !port->fenestra_allowed_fn(&port->fenestra_adapter, "zh_font"))
-            return Z63_FONT_ERR_NOT_ACTIVE;
-    }
-    if (atomic_load_explicit(&port->font_active, memory_order_acquire))
-        return Z63_FONT_OK_ALREADY_ACTIVE;
-    z63_assets_backend_t *b = backend_of(port);
-    int rc = z63_font_enable(&b->font, Z63_ASSETS_FONT_PATH);
-    if (rc >= 0)
-        atomic_store_explicit(&port->font_active, 1u, memory_order_release);
-    return rc;
+    return fx_z63_font_boot(port);
+}
+
+int fx_z63_assets_font_restore(FxZ63PortState *port)
+{
+    return fx_z63_font_restore(port);
 }
 
 static FxResult log_state(FxZ63PortState *port, z63_assets_state_t *out)
@@ -477,7 +470,7 @@ static FxResult font_state(FxZ63PortState *port, z63_assets_state_t *out)
 {
     z63_assets_backend_t *b = backend_of(port);
     struct z63_font_status_info info;
-    int rc = z63_font_query(&b->font, &info);
+    int rc = fx_z63_font_query(port, &info);
     if (rc != Z63_FONT_OK)
         return FX_STATE;
     const uint64_t *stock = (const uint64_t *)(uintptr_t)b->font.stock_ptrs_va;
@@ -560,10 +553,8 @@ static FxResult apply_change(FxZ63PortState *port, uint32_t group,
         if (change->action == Z63_ASSETS_REFRESH)
             return FX_OK;
         if (change->action == Z63_ASSETS_APPLY) {
-            int rc = z63_font_enable(&b->font, Z63_ASSETS_FONT_PATH);
+            int rc = fx_z63_font_boot(port);
             if (rc >= 0 || rc == Z63_FONT_ERR_NOT_ACTIVE) {
-                if (rc >= 0)
-                    atomic_store_explicit(&port->font_active, 1u, memory_order_release);
                 return FX_OK;
             }
             if (rc == Z63_FONT_ERR_CACHE_FULL)
@@ -573,9 +564,7 @@ static FxResult apply_change(FxZ63PortState *port, uint32_t group,
             return FX_IO;
         }
         if (change->action == Z63_ASSETS_RESTORE) {
-            int rc = z63_font_restore_stock(&b->font);
-            if (rc == Z63_FONT_OK || rc == Z63_FONT_ERR_NOT_ACTIVE)
-                atomic_store_explicit(&port->font_active, 0u, memory_order_release);
+            int rc = fx_z63_font_restore(port);
             return rc == Z63_FONT_OK || rc == Z63_FONT_ERR_NOT_ACTIVE ? FX_OK : FX_STATE;
         }
         return FX_ARGUMENT;

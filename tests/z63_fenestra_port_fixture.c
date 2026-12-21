@@ -11,6 +11,8 @@
 #include "ptp.h"
 #include "resources.h"
 #include "r3d_ne.h"
+#include "sdk_services/z63_callbacks.h"
+#include "sdk_services/z63_font.h"
 #include "z63_fw_addrs.h"
 #include "z63_feature_catalog.h"
 #include "nlog_nr_runtime.h"
@@ -834,6 +836,12 @@ static int mock_log_writable(void *ctx, uint64_t va, uint32_t l) { (void)ctx; (v
 
 static int host_font_open(void *ctx, const char *path) { return fx_card_boot_open(ctx, path, 0u); }
 static int64_t host_font_seek_end(void *ctx, int fd) { (void)ctx; return fd == 12 ? (int64_t)g_hif_len : -1; }
+static int host_font_size(void *ctx, int fd, uint32_t *bytes) {
+    (void)ctx;
+    if (fd != 12 || !bytes) return -1;
+    *bytes = g_hif_len;
+    return 0;
+}
 static int host_font_seek_set(void *ctx, int fd, uint32_t off) { (void)ctx; if (fd != 12) return -1; g_hif_pos = off; return 0; }
 static int host_font_read(void *ctx, int fd, void *buf, uint32_t len) { uint32_t got = 0u; if (fx_card_boot_read_native(ctx, fd, buf, len, &got) != 0u) return -1; return (int)got; }
 static void host_font_close(void *ctx, int fd) { (void)fx_card_boot_close(ctx, fd); }
@@ -858,8 +866,168 @@ void fx_test_z63_assets_backend(z63_assets_backend_t *b) {
     b->font.fs_close = host_font_close;
     b->font.alloc_persist = host_font_alloc;
     b->font.free_persist = host_font_free;
+    b->files.open = host_font_open;
+    b->files.size = host_font_size;
+    b->files.seek_set = host_font_seek_set;
+    b->files.read = host_font_read;
+    b->files.close = host_font_close;
     (void)g_backend;
     (void)g_log_words;
+}
+
+/* Host-side stand-in for zh_font.wlm driving the real Port font service. */
+static int g_fixture_font_plugin = 1;
+static int g_fixture_font_fail;
+static int g_fixture_font_timeout;
+
+static FxResult fixture_font_svc(FxZ63PortState *port, uint32_t operation,
+                                 const void *payload, uint32_t bytes,
+                                 FxServiceReply *reply)
+{
+    FxServiceRequest request;
+    memset(&request, 0, sizeof(request));
+    request.operation = FX_RESOURCE_CALL;
+    request.arg[2] = operation;
+    request.bytes = bytes;
+    if (payload && bytes) memcpy(request.data, payload, bytes);
+    memset(reply, 0, sizeof(*reply));
+    return z63_svc_font_call(port, &request, reply);
+}
+
+static int fixture_font_boot(FxZ63PortState *port)
+{
+    if (g_fixture_font_fail)
+        return g_fixture_font_fail;
+    FxServiceReply reply;
+    FxResult res = fixture_font_svc(port, FX_Z63_FONT_STATUS, 0, 0u, &reply);
+    if (res != FX_OK || reply.bytes != (uint32_t)sizeof(FxZ63FontStatus))
+        return Z63_FONT_ERR_INVALID_ARG;
+    FxZ63FontStatus status;
+    memcpy(&status, reply.data, sizeof(status));
+    if (status.active && status.handle && status.handle != UINT32_MAX)
+        return Z63_FONT_OK_ALREADY_ACTIVE;
+    if (status.handle == UINT32_MAX)
+        return Z63_FONT_ERR_CORRUPT;
+
+    res = fixture_font_svc(port, FX_Z63_FONT_FILE_OPEN, 0, 0u, &reply);
+    if (res != FX_OK)
+        return Z63_FONT_ERR_OPEN;
+
+    FxZ63FontHandle file = {1u, 0u};
+    res = fixture_font_svc(port, FX_Z63_FONT_FILE_SIZE, &file,
+                           (uint32_t)sizeof(file), &reply);
+    if (res != FX_OK || !reply.value[0] || reply.value[0] > UINT32_MAX) {
+        (void)fixture_font_svc(port, FX_Z63_FONT_FILE_CLOSE, &file,
+                               (uint32_t)sizeof(file), &reply);
+        return Z63_FONT_ERR_READ;
+    }
+    uint32_t size = (uint32_t)reply.value[0];
+    if (size < Z63_FONT_HIF_MIN_BYTES || size > Z63_FONT_HIF_MAX_BYTES) {
+        (void)fixture_font_svc(port, FX_Z63_FONT_FILE_CLOSE, &file,
+                               (uint32_t)sizeof(file), &reply);
+        return Z63_FONT_ERR_SIZE;
+    }
+    FxZ63FontAlloc alloc = {size, 0u};
+    res = fixture_font_svc(port, FX_Z63_FONT_ALLOC, &alloc,
+                           (uint32_t)sizeof(alloc), &reply);
+    if (res != FX_OK || !reply.value[0] || reply.value[0] > UINT32_MAX) {
+        (void)fixture_font_svc(port, FX_Z63_FONT_FILE_CLOSE, &file,
+                               (uint32_t)sizeof(file), &reply);
+        return Z63_FONT_ERR_ALLOC;
+    }
+    uint32_t handle = (uint32_t)reply.value[0];
+
+    uint8_t chunk[512u];
+    uint8_t payload[16u + 512u];
+    for (uint32_t offset = 0u; offset < size; offset += 512u) {
+        uint32_t n = size - offset;
+        if (n > 512u) n = 512u;
+        FxZ63FontRead read_req = {1u, offset, n, 0u};
+        res = fixture_font_svc(port, FX_Z63_FONT_FILE_READ, &read_req,
+                               (uint32_t)sizeof(read_req), &reply);
+        if (res != FX_OK || reply.bytes != n)
+            goto fail_both;
+        memcpy(chunk, reply.data, n);
+        FxZ63FontChunk write_req = {handle, offset, n, 0u};
+        memcpy(payload, &write_req, sizeof(write_req));
+        memcpy(payload + sizeof(write_req), chunk, n);
+        res = fixture_font_svc(port, FX_Z63_FONT_WRITE, payload,
+                               (uint32_t)sizeof(write_req) + n, &reply);
+        if (res != FX_OK)
+            goto fail_both;
+    }
+    (void)fixture_font_svc(port, FX_Z63_FONT_FILE_CLOSE, &file,
+                           (uint32_t)sizeof(file), &reply);
+
+    FxZ63FontPrepare prep = {handle, size, 0u, 0u};
+    res = fixture_font_svc(port, FX_Z63_FONT_PREPARE, &prep,
+                           (uint32_t)sizeof(prep), &reply);
+    if (res != FX_OK)
+        goto fail_block;
+    FxZ63FontHandle h = {handle, 0u};
+    res = fixture_font_svc(port, FX_Z63_FONT_CLEAN, &h,
+                           (uint32_t)sizeof(h), &reply);
+    if (res != FX_OK)
+        goto fail_block;
+    res = fixture_font_svc(port, FX_Z63_FONT_PUBLISH, &h,
+                           (uint32_t)sizeof(h), &reply);
+    if (res != FX_OK)
+        goto fail_block;
+    return Z63_FONT_OK;
+
+fail_both:
+    (void)fixture_font_svc(port, FX_Z63_FONT_FILE_CLOSE, &file,
+                           (uint32_t)sizeof(file), &reply);
+fail_block:
+    if (handle) {
+        FxZ63FontHandle free_h = {handle, 0u};
+        (void)fixture_font_svc(port, FX_Z63_FONT_FREE, &free_h,
+                               (uint32_t)sizeof(free_h), &reply);
+    }
+    return Z63_FONT_ERR_READ;
+}
+
+static int fixture_font_restore(FxZ63PortState *port)
+{
+    FxServiceReply reply;
+    FxResult res = fixture_font_svc(port, FX_Z63_FONT_STATUS, 0, 0u, &reply);
+    if (res != FX_OK || reply.bytes != (uint32_t)sizeof(FxZ63FontStatus))
+        return Z63_FONT_ERR_INVALID_ARG;
+    FxZ63FontStatus status;
+    memcpy(&status, reply.data, sizeof(status));
+    if (!status.handle)
+        return Z63_FONT_OK;
+    if (status.handle == UINT32_MAX)
+        return Z63_FONT_ERR_CORRUPT;
+    FxZ63FontHandle h = {status.handle, 0u};
+    res = fixture_font_svc(port, FX_Z63_FONT_RESTORE, &h,
+                           (uint32_t)sizeof(h), &reply);
+    return res == FX_OK ? Z63_FONT_OK : Z63_FONT_ERR_CORRUPT;
+}
+
+int fx_z63_callback_attached(uint32_t feature)
+{
+    return g_fixture_font_plugin && feature == FX_Z63_CB_ZH_FONT;
+}
+
+FxResult fx_z63_callback_call(uint32_t feature, uint32_t kind,
+                              uint32_t arg0, uint32_t arg1, uint32_t timeout_ms)
+{
+    (void)arg0;
+    (void)arg1;
+    (void)timeout_ms;
+    if (!g_fixture_font_plugin || feature != FX_Z63_CB_ZH_FONT)
+        return FX_CAPABILITY;
+    if (g_fixture_font_timeout)
+        return FX_TIMEOUT;
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port)
+        return FX_STATE;
+    if (kind == FX_Z63_CB_FONT_RESTORE)
+        return (FxResult)fixture_font_restore(port);
+    if (kind == FX_Z63_CB_FONT_BOOT || kind == FX_Z63_CB_FONT_APPLY)
+        return (FxResult)fixture_font_boot(port);
+    return FX_ARGUMENT;
 }
 
 static void build_valid_hif(void) {
@@ -1258,6 +1426,53 @@ int main(void) {
     g_tone_prores = FX_Z63_LOG_TONE_NLOG;
     g_gate_cfg_present = 0;
     g_hif_opens = 0u;
+    {
+        FxZ63PortState no_font;
+        memset(&no_font, 0, sizeof(no_font));
+        g_fixture_font_plugin = 0;
+        assert(fx_z63_font_boot(&no_font) == Z63_FONT_ERR_NOT_ACTIVE);
+        assert(no_font.font_active == 0u);
+        g_fixture_font_plugin = 1;
+        g_fixture_font_fail = Z63_FONT_ERR_FORMAT;
+        assert(fx_z63_font_boot(&no_font) == Z63_FONT_ERR_FORMAT);
+        assert(no_font.font_active == 0u);
+        g_fixture_font_fail = 0;
+        g_fixture_font_timeout = 1;
+        assert(fx_z63_font_boot(&no_font) < 0);
+        assert(no_font.font_active == 0u);
+        g_fixture_font_timeout = 0;
+        assert(g_hif_opens == 0u);
+    }
+    {
+        /* Font plugin arrives after attach: the APP_READY retry arms it and
+         * updates the Port armed-mask mirror used by DIAG.TXT. */
+        static FxZ63PortState late_font;
+        memset(&late_font, 0, sizeof(late_font));
+        g_port = &late_font;
+        fx_z63_ptp_init(&late_font.ptp);
+        fx_z63_debug_prepare(&late_font);
+        fx_z63_ptp_probe(&late_font);
+        const uint64_t font_mask = UINT64_C(1) << Z63_FEATURE_ZH_FONT;
+        g_fixture_font_plugin = 0;
+        assert(fx_z63_fenestra_gate_boot(&late_font) == Z63_GATE_OK);
+        assert(late_font.font_active == 0u);
+        assert(late_font.fenestra_adapter.font_armed == 0);
+        assert((late_font.fenestra_armed_mask & font_mask) == 0u);
+        assert(g_hif_opens == 0u);
+        g_fixture_font_plugin = 1;
+        assert(fx_z63_fenestra_gate_boot(&late_font) == Z63_GATE_OK);
+        assert(late_font.font_active == 1u);
+        assert(late_font.fenestra_adapter.font_armed == 1);
+        assert(late_font.fenestra_adapter.font_last_result == Z63_FONT_OK);
+        assert((late_font.fenestra_armed_mask & font_mask) != 0u);
+        assert(g_hif_opens == 1u);
+        assert(fx_z63_assets_font_restore(&late_font) == Z63_FONT_OK);
+        assert(late_font.font_active == 0u);
+        assert(g_ptrs_slot == (uint64_t)(uintptr_t)g_stock_ptrs);
+        g_gate_cfg_present = 0;
+        g_hif_opens = 0u;
+        g_port = &state1;
+    }
     /* Port attach probes PTP before the gate boots, so the saved debug bridge arms. */
     fx_z63_ptp_init(&state1.ptp);
     fx_z63_debug_prepare(&state1);

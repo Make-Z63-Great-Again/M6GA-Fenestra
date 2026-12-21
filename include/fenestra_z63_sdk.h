@@ -1249,6 +1249,92 @@ static inline FxResult fx_sdk_z63_ai_publish(FxSdkClient *c,const FxServiceModul
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AI_PUBLISH,0u,mirror,sizeof(*mirror));
 }
 
+/* camera.assets.font v1: plugin-owned HIF validation, load state machine,
+ * retry policy and stock fallback. Port keeps only aligned persistent block
+ * allocation, table publication, cache-safe restore and bounded file reads. */
+#define FX_Z63_FONT_BINDING "camera.assets.font"
+#define FX_Z63_FONT_VERSION 1u
+enum { FX_Z63_FONT_STATUS=0u, FX_Z63_FONT_ALLOC=1u, FX_Z63_FONT_WRITE=2u,
+       FX_Z63_FONT_PREPARE=3u, FX_Z63_FONT_CLEAN=4u, FX_Z63_FONT_PUBLISH=5u,
+       FX_Z63_FONT_FREE=6u, FX_Z63_FONT_RESTORE=7u, FX_Z63_FONT_FILE_OPEN=8u,
+       FX_Z63_FONT_FILE_SIZE=9u, FX_Z63_FONT_FILE_READ=10u,
+       FX_Z63_FONT_FILE_CLOSE=11u };
+typedef struct { uint32_t handle,reserved; } FxZ63FontHandle;
+typedef struct { uint32_t bytes,reserved; } FxZ63FontAlloc;
+typedef struct { uint32_t handle,offset,size,reserved; } FxZ63FontChunk;
+typedef struct { uint32_t handle,hif_size,reserved,reserved2; } FxZ63FontPrepare;
+typedef struct { uint32_t file,offset,size,reserved; } FxZ63FontRead;
+typedef struct { uint32_t active,cache_count,handle,active_size; } FxZ63FontStatus;
+_Static_assert(sizeof(FxZ63FontHandle)==8u,"Z63 font handle ABI");
+_Static_assert(sizeof(FxZ63FontChunk)==16u,"Z63 font chunk ABI");
+_Static_assert(sizeof(FxZ63FontRead)==16u,"Z63 font read ABI");
+_Static_assert(sizeof(FxZ63FontStatus)==16u,"Z63 font status ABI");
+static inline FxResult fx_sdk_z63_font_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_font_alloc(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t bytes) {
+    const FxZ63FontAlloc request={bytes,0u};
+    if(!bytes || bytes>4u*1024u*1024u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_ALLOC,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_font_write(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle,uint32_t offset,const void *data,uint32_t size) {
+    uint8_t payload[16u+512u]={0};
+    if(!handle || !data || !size || size>512u)return FX_ARGUMENT;
+    uint32_t h=handle,o=offset,n=size;
+    for(uint32_t i=0;i<4u;++i){payload[i]=(uint8_t)(h>>(8u*i));payload[4u+i]=(uint8_t)(o>>(8u*i));payload[8u+i]=(uint8_t)(n>>(8u*i));}
+    for(uint32_t i=0;i<size;++i)payload[16u+i]=((const uint8_t *)data)[i];
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_WRITE,0u,payload,16u+size);
+}
+static inline FxResult fx_sdk_z63_font_prepare(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle,uint32_t hif_size) {
+    FxZ63FontPrepare q={handle,hif_size,0u,0u};
+    if(!handle || !hif_size)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_PREPARE,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_clean(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle) {
+    FxZ63FontHandle q={handle,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_CLEAN,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_publish(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle) {
+    FxZ63FontHandle q={handle,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_PUBLISH,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_free(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle) {
+    FxZ63FontHandle q={handle,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FREE,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_restore(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle) {
+    FxZ63FontHandle q={handle,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_RESTORE,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_file_open(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FILE_OPEN,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_font_file_size(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file) {
+    FxZ63FontHandle q={file,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FILE_SIZE,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_file_read(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file,uint32_t offset,uint32_t size) {
+    FxZ63FontRead q={file,offset,size,0u};
+    if(!file || !size || size>512u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FILE_READ,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_file_close(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file) {
+    FxZ63FontHandle q={file,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FILE_CLOSE,0u,&q,sizeof(q));
+}
+
 /* z63.dehaze is deferred. */
 /* camera.video.quality v2: plugin-owned H.265 policy published as a bounded
  * scaling rule and selector mask. The Port hook only applies the published

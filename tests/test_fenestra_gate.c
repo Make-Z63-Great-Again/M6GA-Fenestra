@@ -65,6 +65,8 @@ struct mock_host {
     int font_read_count;
     int font_alloc_count;
     int font_free_count;
+    int font_armed;
+    int font_last_result;
     char opened_path[96];
     struct z63_font_ops font;
 };
@@ -90,6 +92,19 @@ static int mock_feature_arm(void *ctx, const z63_extension_desc_t *desc)
     struct mock_host *h = (struct mock_host *)ctx;
     h->arm_calls++;
     log_add(h, LOG_ARM, desc->id_code, 0);
+    if (desc->kind == Z63_EXT_KIND_FONT) {
+        if (h->font_missing) {
+            h->font_last_result = Z63_FONT_ERR_OPEN;
+            return Z63_GATE_ERR_ARM;
+        }
+        h->font_open_count++;
+        h->ptrs_slot = UINT64_C(0x300000);
+        h->sizes_slot = UINT64_C(0x380000);
+        snprintf(h->opened_path, sizeof(h->opened_path), "%s",
+                 Z63_FENESTRA_FONT_PATH);
+        h->font_last_result = Z63_FONT_OK;
+        return 0;
+    }
     return (int)desc->id_code == h->fail_arm_id ? -6 : 0;
 }
 
@@ -98,6 +113,12 @@ static int mock_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
     struct mock_host *h = (struct mock_host *)ctx;
     h->rollback_calls++;
     log_add(h, LOG_ROLLBACK, desc->id_code, 0);
+    if (desc->kind == Z63_EXT_KIND_FONT) {
+        h->ptrs_slot = (uint64_t)(uintptr_t)h->stock_ptrs;
+        h->sizes_slot = (uint64_t)(uintptr_t)h->stock_sizes;
+        h->font_armed = 0;
+        return 0;
+    }
     return (int)desc->id_code == h->fail_rollback_id ? -7 : 0;
 }
 
@@ -537,8 +558,6 @@ static void test_first_boot_and_gate(void)
     assert(z63_fenestra_adapter_boot(&adapter) == 0);
 
     assert(adapter.gate.master_on == 1);
-    assert(adapter.font_armed == 1);
-    assert(adapter.font_last_result == Z63_FONT_OK);
     assert(h.ptrs_slot != (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(h.opened_path[0] == 'A');
     assert(strcmp(h.opened_path, Z63_FENESTRA_FONT_PATH) == 0);
@@ -616,7 +635,7 @@ static void test_first_boot_and_gate(void)
 
     int slice = h.log_count;
     assert(z63_fenestra_adapter_set_master(&adapter, 0) == 0);
-    assert(adapter.gate.master_on == 0 && adapter.font_armed == 0);
+    assert(adapter.gate.master_on == 0);
     assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(h.sizes_slot == (uint64_t)(uintptr_t)h.stock_sizes);
     assert(h.active_rows == 0 && h.visible_rows == 0);
@@ -646,7 +665,7 @@ static void test_first_boot_and_gate(void)
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "wav_shutter"));
 
     assert(z63_fenestra_adapter_set_master(&adapter, 1) == 0);
-    assert(adapter.gate.master_on == 1 && adapter.font_armed == 1);
+    assert(adapter.gate.master_on == 1);
     assert(h.ptrs_slot != (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(h.active_rows == 5 && h.visible_rows == 5);
     assert(h.font_open_count == 2);
@@ -656,11 +675,11 @@ static void test_first_boot_and_gate(void)
     assert(z63_fenestra_adapter_feature_allowed(&adapter, "nraw_opengate"));
     int rollbacks_before = h.rollback_calls;
     assert(z63_fenestra_adapter_restore_factory(&adapter) == 0);
-    assert(adapter.gate.master_on == 0 && adapter.font_armed == 0);
+    assert(adapter.gate.master_on == 0);
     assert(h.active_rows == 0 && h.visible_rows == 0);
     assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(h.reset_calls == resets_before + (int)(Z63_FEATURE_CATALOG_COUNT - 1u));
-    assert(h.rollback_calls == rollbacks_before + (int)(Z63_FEATURE_CATALOG_COUNT - 1u));
+    assert(h.rollback_calls == rollbacks_before + (int)Z63_FEATURE_CATALOG_COUNT);
     assert(h.saved_master == 0);
     assert(h.saved_mask == default_mask);
     printf("PASS gate: unregister rows -> rollback stock -> hide font, dispatch gated\n");
@@ -678,7 +697,7 @@ static void test_saved_off_and_missing_font(void)
     assert(z63_fenestra_adapter_init(&adapter, &host, &h.font, NULL) == 0);
     assert(z63_fenestra_adapter_boot(&adapter) == 0);
     assert(adapter.gate.master_on == 0);
-    assert(adapter.font_armed == 0);
+    assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(h.active_rows == 0 && h.visible_rows == 0);
     assert(h.arm_calls == 0 && h.font_open_count == 0);
@@ -688,8 +707,7 @@ static void test_saved_off_and_missing_font(void)
     assert(z63_fenestra_adapter_init(&adapter, &host, &h.font, NULL) == 0);
     assert(z63_fenestra_adapter_boot(&adapter) == 0);
     assert(adapter.gate.master_on == 1);
-    assert(adapter.font_armed == 0);
-    assert(adapter.font_last_result == Z63_FONT_ERR_OPEN);
+    assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(adapter.gate.failed_arm_mask ==
            (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u)));
     assert((adapter.gate.armed_mask &
