@@ -138,6 +138,7 @@ class Z63ServiceTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_pixel_shift.c",
             "src/platform/z63_c201/sdk_services/z63_photo_tools.c",
             "src/platform/z63_c201/sdk_services/z63_photo_enhance.c",
+            "src/memory.c",
             "tests/z63_extended_services_fixture.c",
         ])
 

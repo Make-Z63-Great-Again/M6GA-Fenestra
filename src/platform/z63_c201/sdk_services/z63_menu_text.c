@@ -16,8 +16,6 @@
 #include "../nlog_nr_runtime.h"
 #include "../view_assist_runtime.h"
 #include "../ai_menu.h"
-#include "../pixel_shift.h"
-#include "../pixel_shift_menu.h"
 #include "../prores.h"
 #include "../imenu.h"
 #include "z63_feature_catalog.h"
@@ -668,8 +666,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         *bytes = length * (uint32_t)sizeof(uint16_t);
         return;
     }
-    if (state && fx_z63_pixel_shift_text(state->owner, language, id, text, bytes))
-        return;
     if (state && id >= (int32_t)FX_Z63_AI_TEXT_ROW &&
         id < (int32_t)FX_Z63_AI_TEXT_END) {
         uint32_t li = language == 9 ? 1u : 0u;

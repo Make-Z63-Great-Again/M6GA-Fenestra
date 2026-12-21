@@ -37,19 +37,29 @@
 
 前像及结构断言在 `host/z63_c24_preimages.py`，独立复验脚本为 `tests/verify_c24_preimages.py`。
 
-## 代码落点
+## 代码落点（A2/A5 拆分后）
 
-- `src/platform/z63_c201/nefx_merge_core.h/.c`：逐字节复用已校验的固定工作区合并核心（仅增加 `FX_FREESTANDING` 下的 `fenestra_memory.h` 适配）。
-- `src/platform/z63_c201/pixel_shift.c/.h`：组扫描/勾选/档位/门控/进度/取消/文本与核心调用。
-- `src/platform/z63_c201/pixel_shift_file.c/.h`：`FNX1` 流式临时文件 sink、`0x301` 临时文件覆盖语义、提交/回滚与卡文件 ABI 绑定。
-- `src/platform/z63_c201/pixel_shift_menu.c/.h`：原生润饰页复制追加、组页与 32 帧勾选页。
-- `src/platform/z63_c201/menu.c`：按 gate 路由润饰页与两个子页；关闭时回退原厂页。
-- `src/platform/z63_c201/fenestra_gate.c` + `core/extension_gate/z63_feature_catalog.c/.h`：`pixel_shift_merge` provider 注册、回滚与 reset。
-- `host/build_z63_card_port.py`：合并前像表、卡文件 rename 绑定及新增源文件。
+- M6GA-Plugins `dev-pixel-shift-port-split`：`nefx_merge_core.c/.h`、
+  `pixel_shift_policy.c/.h`、`pixel_shift_file.c/.h`、`pixel_shift_menu.c/.h`
+  与 `module.c` 承载合并核心、帧组/勾选/参数/策略、`FNX1` 事务和菜单值；默认关闭。
+- `src/platform/z63_c201/sdk_services/z63_pixel_shift.c/.h`：Port v2 薄服务，只留
+  分页 `A:\DCIM` 扫描游标、选中 scan index 列表、单步 runner 钩子、
+  `completion_sequence`、取消/复位与 aarch64 卡调用桩；不含组档/策略/文案/菜单。
+- `include/fenestra_z63_sdk.h`：`camera.photo.pixel_shift/v2` 纯数值固定布局。
+- `src/platform/z63_c201/port.h`：按原 82,544 字节跨度保留旧 `FxZ63PixelShift`
+  槽位，并在槽位头部复用为薄服务游标；所有既有字段偏移与结构总大小不变。
+- `src/platform/z63_c201/fenestra_gate.c` + `core/extension_gate/z63_feature_catalog.c/.h`：
+  `pixel_shift_merge` provider 注册和薄复位钩子；`menu.c` 仅保留功能开关行，
+  不再内含像素位移页面、文案或状态机。
+- `core/nefx_merge/nefx_merge_core.c/.h`：共享固定工作区合并核心仍供
+  `adapters/` 的 HEIF/NEFX 路径复用，并支持 `FX_FREESTANDING`；Port 卡构建不再
+  编译它。
 
 ## 已执行验证
 
-- `tests.test_z63_pixel_shift`：通过；覆盖 4/8/16/32 张、14/16-bit、多 span、取消、commit 失败/重命名失败回滚、既有成品不覆盖、残留 `.TMP` 截断复用与清理、catalog id 门控、组页/32 帧页/润饰行、动态文本。
+- `tests.test_z63_pixel_shift`：通过；覆盖 v2 分页扫描、排序索引映射、选择清空、
+  单步 runner、完成序号、能力缺口、取消、复位和卡桩 `0x301` 约束；
+  4/8/16/32 张、14/16-bit、多 span、文件 sink 回滚和菜单动作由插件宿主测试覆盖。
 - `tests.test_z63_c24_preimages`（含原版镜像）：通过；30 个窗口、16 个分支/指令站点、结构断言与 flags=3 边界。
 - `tests/verify_c24_preimages.py --original .../<stock-image.bin>`：`passed=true`，镜像 SHA-256 匹配。
 - `tests.test_z63_fenestra_gate`、`tests.test_z63_services`、`tests.test_z63_item51`、`tests.test_startup_journal`：通过。

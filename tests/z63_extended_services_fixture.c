@@ -11,52 +11,6 @@
 
 static FxZ63PortState port_state;
 
-static int pixel_allowed = 1;
-static uint32_t pixel_size = 8u, pixel_selected = 2u;
-static int pixel_cycle_rc = 1, pixel_clear_rc = 1, pixel_toggle_rc = 1;
-static uint32_t pixel_cycle_calls, pixel_clear_calls, pixel_toggle_calls;
-static uint32_t pixel_toggle_index;
-
-int fx_z63_pixel_shift_allowed(const FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    return pixel_allowed;
-}
-
-uint32_t fx_z63_pixel_shift_size(const FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    return pixel_size;
-}
-
-uint32_t fx_z63_pixel_shift_selected(const FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    return pixel_selected;
-}
-
-int fx_z63_pixel_shift_cycle_size(FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    ++pixel_cycle_calls;
-    return pixel_cycle_rc;
-}
-
-int fx_z63_pixel_shift_clear(FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    ++pixel_clear_calls;
-    return pixel_clear_rc;
-}
-
-int fx_z63_pixel_shift_toggle(FxZ63PortState *port, uint32_t index)
-{
-    assert(port == &port_state);
-    pixel_toggle_index = index;
-    ++pixel_toggle_calls;
-    return pixel_toggle_rc;
-}
-
 static int tools_menu = 1, tools_sdr = 1, tools_raw = 0, tools_ordinary = 1;
 static int tools_routeb = 0, tools_ready = 1;
 static uint32_t tools_area = FX_Z63_PHOTO_TOOLS_AREA_DX;
@@ -184,40 +138,34 @@ FxResult fx_z63_photo_enhance_rollback(FxZ63PortState *port)
 
 static void test_pixel_shift(void)
 {
-    fx_z63_pixel_shift_init(&port_state.pixel_shift);
-    port_state.pixel_shift.frame_count = 6u;
-    atomic_store_explicit(&port_state.pixel_shift.busy, 0u, memory_order_release);
-    atomic_store_explicit(&port_state.pixel_shift.merge_state, 2u, memory_order_release);
-    atomic_store_explicit(&port_state.pixel_shift.last_result, 0u, memory_order_release);
-    atomic_store_explicit(&port_state.pixel_shift.progress_staged, 3u, memory_order_release);
-    atomic_store_explicit(&port_state.pixel_shift.progress_total, 8u, memory_order_release);
+    fx_z63_pixel_shift_service_init(&port_state.pixel_shift.service);
+    FxServiceRequest request;
+    FxServiceReply reply;
+    memset(&request, 0, sizeof(request));
+    memset(&reply, 0, sizeof(reply));
+    request.arg[2] = FX_Z63_PIXEL_SHIFT_STATUS;
 
+    assert(z63_svc_pixel_shift_call(NULL, &request, &reply) == FX_ARGUMENT);
+    assert(z63_svc_pixel_shift_call(&port_state, NULL, &reply) == FX_ARGUMENT);
+    assert(z63_svc_pixel_shift_call(&port_state, &request, NULL) == FX_ARGUMENT);
+    assert(z63_svc_pixel_shift_call(&port_state, &request, &reply) == FX_OK);
     FxZ63PixelShiftStatus status;
-    assert(z63_svc_pixel_shift_status(NULL, &status) == FX_ARGUMENT);
-    assert(z63_svc_pixel_shift_status(&port_state, NULL) == FX_ARGUMENT);
-    assert(z63_svc_pixel_shift_status(&port_state, &status) == FX_OK);
-    assert(status.allowed == 1u && status.group_size == 8u &&
-           status.frame_count == 6u && status.selected == 2u &&
-           status.merge_state == 2u && status.progress_staged == 3u &&
-           status.progress_total == 8u);
+    memcpy(&status, reply.data, sizeof(status));
+    assert(reply.bytes == sizeof(status) && status.busy == 0u &&
+           status.merge_state == FX_Z63_PIXEL_SHIFT_IDLE &&
+           status.scan_active == 0u);
 
-    assert(z63_svc_pixel_shift_toggle(NULL, 0u) == FX_ARGUMENT);
-    assert(z63_svc_pixel_shift_toggle(&port_state, FX_Z63_PIXEL_SHIFT_MAX_FRAMES) ==
-           FX_ARGUMENT);
-    assert(pixel_toggle_calls == 0u);
-    assert(z63_svc_pixel_shift_cycle_size(&port_state) == FX_OK);
-    assert(z63_svc_pixel_shift_clear(&port_state) == FX_OK);
-    assert(z63_svc_pixel_shift_toggle(&port_state, 3u) == FX_OK);
-    assert(pixel_cycle_calls == 1u && pixel_clear_calls == 1u &&
-           pixel_toggle_calls == 1u && pixel_toggle_index == 3u);
+    request.bytes = 1u;
+    assert(z63_svc_pixel_shift_call(&port_state, &request, &reply) == FX_ARGUMENT);
+    request.bytes = 0u;
+    request.arg[2] = FX_Z63_PIXEL_SHIFT_RUN;
+    assert(z63_svc_pixel_shift_call(&port_state, &request, &reply) == FX_STATE);
+    request.arg[2] = 99u;
+    assert(z63_svc_pixel_shift_call(&port_state, &request, &reply) == FX_ARGUMENT);
 
-    pixel_allowed = 0;
-    pixel_cycle_rc = 0;
-    assert(z63_svc_pixel_shift_cycle_size(&port_state) == FX_CAPABILITY);
-    pixel_allowed = 1;
-    atomic_store_explicit(&port_state.pixel_shift.busy, 1u, memory_order_release);
-    pixel_clear_rc = 0;
-    assert(z63_svc_pixel_shift_clear(&port_state) == FX_BUSY);
+    fx_z63_pixel_shift_hook_reset(&port_state);
+    request.arg[2] = FX_Z63_PIXEL_SHIFT_STATUS;
+    assert(z63_svc_pixel_shift_call(&port_state, &request, &reply) == FX_OK);
 }
 
 static void test_photo_tools(void)

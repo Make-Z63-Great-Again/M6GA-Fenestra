@@ -16,8 +16,6 @@
 #include "nlog_nr_runtime.h"
 #include "view_assist_runtime.h"
 #include "ai_menu.h"
-#include "pixel_shift.h"
-#include "pixel_shift_menu.h"
 #include "prores.h"
 #include "imenu.h"
 #include "z63_feature_catalog.h"
@@ -100,7 +98,6 @@ typedef struct {
     FxNativeDescriptor af_descriptor;
     FxNativeRow af_rows[9];
     uintptr_t af_events[9];
-    FxZ63PixelShiftMenu *pixel_menu;
     FxZ63PhotoImageAreaMenu image_area_menu;
     FxZ63PhotoAreaMenu area_menu;
     FxZ63PhotoToneMenu tone_menu;
@@ -1627,8 +1624,6 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
          page == LUT_SETTINGS_PAGE || 0 ||
          page == FX_Z63_AI_MODEL_PAGE ||
          page == FX_Z63_AF_OVERLAY_PAGE ||
-         page == FX_Z63_PIXEL_RETOUCH_PAGE || page == FX_Z63_PIXEL_PAGE ||
-         page == FX_Z63_PIXEL_FRAMES_PAGE ||
          page == FX_Z63_PHOTO_IMAGE_PAGE || page == FX_Z63_PHOTO_AREA_PAGE ||
          page == FX_Z63_PHOTO_TONE_PAGE || page == FX_Z63_PHOTO_SDR_PAGE ||
          page == 0x92u || page == 0x266u || page == 0x169u || page == 0x16au)) {
@@ -1673,17 +1668,6 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
             return &state->frame_page;
         if (page == FX_Z63_PHOTO_SDR_PAGE)
             return 0;
-        if (page == FX_Z63_PIXEL_RETOUCH_PAGE || page == FX_Z63_PIXEL_PAGE ||
-            page == FX_Z63_PIXEL_FRAMES_PAGE) {
-            if (fx_z63_pixel_shift_allowed(state->owner)) {
-                FxNativePage *pixel = fx_z63_pixel_menu_page(&state->pixel_menu,
-                                                             state->owner, page);
-                if (pixel) return pixel;
-                if (page != FX_Z63_PIXEL_RETOUCH_PAGE) return 0;
-            } else if (page != FX_Z63_PIXEL_RETOUCH_PAGE) {
-                return 0;
-            }
-        }
         if (fx_z63_item51_master(&state->owner->item51)) {
             if (state->video_installed) {
 #if defined(__aarch64__)
@@ -1778,8 +1762,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
             if (ai) return ai;
         }
     }
-    if (page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE ||
-        page == FX_Z63_PIXEL_PAGE || page == FX_Z63_PIXEL_FRAMES_PAGE)
+    if (page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE)
         return 0;
     return fx_z63_page_original(group, id);
 }
@@ -1844,22 +1827,17 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (state && fx_z63_af_overlay_allowed(state->owner) &&
         page == FX_Z63_AF_OVERLAY_PAGE)
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
-    if (state && (page == FX_Z63_PIXEL_PAGE || page == FX_Z63_PIXEL_FRAMES_PAGE) &&
-        fx_z63_pixel_shift_allowed(state->owner))
-        return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (state && state->sound_installed &&
         fx_z63_wav_shutter_allowed(state->owner) && page == WAV_OPTION_PAGE)
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (custom_option_page(page) || page == FX_Z63_PHOTO_SDR_PAGE ||
         page == WAV_OPTION_PAGE ||
         page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE ||
-        page == FX_Z63_PIXEL_PAGE || page == FX_Z63_PIXEL_FRAMES_PAGE ||
         page == PHOTO_CATEGORY_PAGE || page == VIDEO_CATEGORY_PAGE ||
         page == FOCUS_CATEGORY_PAGE || page == SYSTEM_CATEGORY_PAGE)
         return 0u;
 #else
-    if (page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE ||
-        page == FX_Z63_PIXEL_PAGE || page == FX_Z63_PIXEL_FRAMES_PAGE)
+    if (page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE)
         return 0u;
 #endif
     return fx_z63_navigate_original(page);

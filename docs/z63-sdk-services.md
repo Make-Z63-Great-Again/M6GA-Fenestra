@@ -10,16 +10,18 @@ APP_READY.
 | --- | ---: | --- | --- |
 | `z63.nlog_nr` | 1 | `item51.nlog_nr` | `APPLY(level)`, `RESTORE` |
 | `z63.raw.precapture` | 1 | `raw_precapture` | read-only `STATUS` |
-| `camera.photo.pixel_shift` | 1 | `pixel_shift_merge` | `STATUS`, `CYCLE_SIZE`, `CLEAR`, `TOGGLE(index)` |
+| `camera.photo.pixel_shift` | 2 | `pixel_shift_merge` | `STATUS`, `SCAN_BEGIN`, `SCAN_NEXT(max_entries)`, `SCAN_END`, `SELECT(frames)`, `RUN`, `STEP`, `CANCEL` |
 | `z63.photo.tools` | 1 | `photo_tools` | `STATUS`, `SELECT_SDR(mode)`, `SELECT_AREA(area)`, `TOGGLE_RAW`, `RESTORE` |
 | `camera.photo.enhance` | 1 | `photo_enhance` | `STATUS`, `SELECT_FLICKER(level)`, `SELECT_DARK_CURRENT(level)`, `RESTORE` |
 | `z63.opengate` | 1 | `nraw_opengate` | `STATUS(file_type)`, `SELECT(file_type, kind, rate)`, `CLEAR`, `FILE_ALLOWED(file_type, kind, rate)`, `RECORD_HEIGHT(file_type, kind)`, `PRORES_ROW_BPS(file_type, kind, stock_bps)` |
 
 Every request/status structure has a fixed size and contains scalar values or
 opaque handles only. No firmware, frame, metadata, buffer or callback address
-crosses the EL0 ABI. `camera.photo.pixel_shift` intentionally omits `RUN`;
-selection and status stay in the Port without exposing its file sink or merge
-runner.
+crosses the EL0 ABI. The `pixel_shift` WLM owns group size, selection mask,
+policy and menu state. The Port v2 binding keeps only a privileged scan cursor,
+the selected `A:\DCIM` scan indices, and one bounded runner step per `STEP`
+call. Completion is reported by a monotonic `completion_sequence`; the runner
+hook and card write stubs remain on the Port side.
 
 `z63.opengate` carries numbers only: a movie file-type code (N-RAW 6, ProRes
 422 4, ProRes RAW 5, H.265 8-bit 2, H.265 10-bit 3), a plan kind

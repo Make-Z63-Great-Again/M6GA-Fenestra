@@ -19,8 +19,8 @@ class Z63FenestraGateTests(unittest.TestCase):
         expected = {
             "src/platform/z63_c201/fenestra_gate.c":
                 "fx_z63_cfg_store(GATE_CFG_PATH, rec, (uint32_t)sizeof(rec),",
-            "src/platform/z63_c201/pixel_shift_file.c":
-                "fx_z63_journal_native_open(path, FX_Z63_NEFX_TEMP_OPEN_FLAGS, 0u)",
+            "src/platform/z63_c201/sdk_services/z63_pixel_shift.c":
+                "fx_z63_journal_native_open(path, 0x301u, 0u)",
             "src/platform/z63_c201/debug_bridge.c":
                 "#define DEBUG_FS_OPEN_WRITE 0x301u",
         }
@@ -33,10 +33,6 @@ class Z63FenestraGateTests(unittest.TestCase):
         self.assertIn("fx_z63_journal_native_remove(path)", store)
         self.assertIn("fx_z63_pixel_card_rename(temp, path)", store)
         self.assertNotIn("fx_z63_journal_native_open(path, 0x301u", store.split("#else")[0])
-        self.assertIn(
-            "#define FX_Z63_NEFX_TEMP_OPEN_FLAGS 0x301u",
-            (ROOT / "src/platform/z63_c201/pixel_shift_file.h").read_text(encoding="utf-8"),
-        )
         self.assertIn("flags==0x101u",
                       (ROOT / "src/platform/z63_c201/startup.c").read_text(encoding="utf-8"))
 
@@ -98,10 +94,6 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/sound_layout.c",
             "src/platform/z63_c201/ai_models.c",
             "src/platform/z63_c201/ai_menu.c",
-            "src/platform/z63_c201/nefx_merge_core.c",
-            "src/platform/z63_c201/pixel_shift.c",
-            "src/platform/z63_c201/pixel_shift_file.c",
-            "src/platform/z63_c201/pixel_shift_menu.c",
             "src/platform/z63_c201/photo_tools.c",
             "src/platform/z63_c201/photo_roi.c",
             "src/platform/z63_c201/photo_menu.c",
@@ -123,6 +115,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_gate.c",
             "src/platform/z63_c201/sdk_services/z63_h265_quality.c",
             "src/platform/z63_c201/desqueeze_hook.c",
+            "src/platform/z63_c201/sdk_services/z63_pixel_shift.c",
             "src/platform/z63_c201/assets/font_loader.c",
             "src/platform/z63_c201/assets/log_preload.c",
             "src/platform/z63_c201/assets/ipu_models.c",

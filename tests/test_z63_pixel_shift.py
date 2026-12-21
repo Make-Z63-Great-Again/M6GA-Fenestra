@@ -9,7 +9,25 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PixelShiftTests(unittest.TestCase):
-    def test_chunked_merge_cancel_rollback_and_menu_fixture(self):
+    def test_business_sources_live_outside_port(self):
+        for name in (
+            "nefx_merge_core.c", "nefx_merge_core.h",
+            "pixel_shift.c", "pixel_shift.h",
+            "pixel_shift_file.c", "pixel_shift_file.h",
+            "pixel_shift_menu.c", "pixel_shift_menu.h",
+        ):
+            self.assertFalse((ROOT / "src/platform/z63_c201" / name).exists(), name)
+        service = (ROOT / "src/platform/z63_c201/sdk_services/z63_pixel_shift.c").read_text(
+            encoding="utf-8")
+        self.assertLess(len(service.encode("utf-8")), 26000)
+        self.assertNotIn("FX_Z63_PIXEL_TEXT_", service)
+        self.assertNotIn("fx_native_menu_build", service)
+        menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
+        self.assertNotIn("FX_Z63_PIXEL_", menu)
+        build = (ROOT / "host/build_z63_card_port.py").read_text(encoding="utf-8")
+        self.assertNotIn("z63_c201/pixel_shift.c", build)
+
+    def test_v2_service_scan_select_step_and_completion(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
         build = ROOT / "build"
@@ -17,12 +35,8 @@ class PixelShiftTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="z63-pixel-", dir=build) as temporary:
             binary = Path(temporary) / "fixture.exe"
             sources = [
-                "src/platform/z63_c201/nefx_merge_core.c",
-                "src/platform/z63_c201/pixel_shift.c",
-                "src/platform/z63_c201/pixel_shift_file.c",
-                "src/platform/z63_c201/pixel_shift_menu.c",
-                "src/platform/z63_c201/item51.c",
-                "src/native_menu.c",
+                "src/platform/z63_c201/sdk_services/z63_pixel_shift.c",
+                "src/memory.c",
                 "tests/z63_pixel_shift_fixture.c",
             ]
             built = subprocess.run([

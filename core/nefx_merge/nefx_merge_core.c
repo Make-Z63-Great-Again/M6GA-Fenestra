@@ -1,6 +1,10 @@
 #include "nefx_merge_core.h"
 
+#if defined(FX_FREESTANDING)
+#include "fenestra_memory.h"
+#else
 #include <string.h>
+#endif
 
 typedef char nefx_workspace_checked[
     sizeof(nefx_workspace) < NEFX_WORKSPACE_LIMIT_BYTES ? 1 : -1];

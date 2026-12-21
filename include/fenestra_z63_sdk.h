@@ -284,38 +284,83 @@ static inline FxResult fx_sdk_z63_raw_precapture_configure(FxSdkClient *c,const 
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RAW_PRECAPTURE_CONFIGURE,0u,plan,sizeof(*plan));
 }
 
-/* camera.photo.pixel_shift v1: inspect and edit bounded group selection.
- * Paths and work buffers stay in the Port; the EL0 ABI carries only counters,
- * the selected frame index and scalar state. RUN is deliberately not exposed. */
+/* camera.photo.pixel_shift v2: the pixel_shift WLM owns group/selection,
+ * policy and menu state. The Port exposes only bounded privileged helpers:
+ * directory scan, selected scan-index handoff, one merge step per call and
+ * a monotonic completion notification. No path, buffer or callback crosses
+ * as a pointer; all records below are fixed all-uint32 layouts. */
 #define FX_Z63_PIXEL_SHIFT_BINDING "camera.photo.pixel_shift"
-#define FX_Z63_PIXEL_SHIFT_VERSION 1u
+#define FX_Z63_PIXEL_SHIFT_VERSION 2u
 #define FX_Z63_PIXEL_SHIFT_MAX_FRAMES 32u
-enum { FX_Z63_PIXEL_SHIFT_STATUS=0u,FX_Z63_PIXEL_SHIFT_CYCLE_SIZE=1u,
-       FX_Z63_PIXEL_SHIFT_CLEAR=2u,FX_Z63_PIXEL_SHIFT_TOGGLE=3u };
-typedef struct { uint32_t index,reserved; } FxZ63PixelShiftToggle;
+#define FX_Z63_PIXEL_SHIFT_PATH_BYTES 128u
+#define FX_Z63_PIXEL_SHIFT_STEP_PIXELS 4096u
+enum {
+    FX_Z63_PIXEL_SHIFT_STATUS=0u,FX_Z63_PIXEL_SHIFT_SCAN_BEGIN=1u,
+    FX_Z63_PIXEL_SHIFT_SCAN_NEXT=2u,FX_Z63_PIXEL_SHIFT_SCAN_END=3u,
+    FX_Z63_PIXEL_SHIFT_SELECT=4u,FX_Z63_PIXEL_SHIFT_RUN=5u,
+    FX_Z63_PIXEL_SHIFT_STEP=6u,FX_Z63_PIXEL_SHIFT_CANCEL=7u
+};
+enum {
+    FX_Z63_PIXEL_SHIFT_IDLE=0u,FX_Z63_PIXEL_SHIFT_RUNNING=1u,
+    FX_Z63_PIXEL_SHIFT_DONE=2u,FX_Z63_PIXEL_SHIFT_FAILED=3u,
+    FX_Z63_PIXEL_SHIFT_CANCELLED=4u
+};
 typedef struct {
-    uint32_t allowed,group_size,frame_count,selected,busy,merge_state,last_result;
-    uint32_t progress_staged,progress_total;
+    uint32_t busy,merge_state,last_result,progress_staged,progress_total;
+    uint32_t completion_sequence,runner_present,scan_active,reserved;
 } FxZ63PixelShiftStatus;
-_Static_assert(sizeof(FxZ63PixelShiftToggle)==8u,"Z63 pixel shift toggle ABI");
+typedef struct { uint32_t preferred_raw,reserved; } FxZ63PixelShiftScanBegin;
+typedef struct { uint32_t max_entries,reserved; } FxZ63PixelShiftScanNext;
+typedef struct {
+    uint32_t bytes_low,bytes_high,has_entry,done,index,count,reserved0,reserved1;
+    char path[FX_Z63_PIXEL_SHIFT_PATH_BYTES];
+} FxZ63PixelShiftScanEntry;
+typedef struct {
+    uint32_t count,reserved;
+    uint32_t scan_index[FX_Z63_PIXEL_SHIFT_MAX_FRAMES];
+} FxZ63PixelShiftSelection;
 _Static_assert(sizeof(FxZ63PixelShiftStatus)==36u,"Z63 pixel shift status ABI");
+_Static_assert(sizeof(FxZ63PixelShiftScanBegin)==8u,"Z63 pixel shift scan begin ABI");
+_Static_assert(sizeof(FxZ63PixelShiftScanNext)==8u,"Z63 pixel shift scan next ABI");
+_Static_assert(sizeof(FxZ63PixelShiftScanEntry)==160u,"Z63 pixel shift scan entry ABI");
+_Static_assert(sizeof(FxZ63PixelShiftSelection)==136u,"Z63 pixel shift selection ABI");
 static inline FxResult fx_sdk_z63_pixel_shift_status(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_STATUS,0u,0,0u);
 }
-static inline FxResult fx_sdk_z63_pixel_shift_cycle_size(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_CYCLE_SIZE,0u,0,0u);
+static inline FxResult fx_sdk_z63_pixel_shift_scan_begin(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_SCAN_BEGIN,0u,0,0u);
 }
-static inline FxResult fx_sdk_z63_pixel_shift_clear(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_CLEAR,0u,0,0u);
+static inline FxResult fx_sdk_z63_pixel_shift_scan_next(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,uint32_t max_entries) {
+    const FxZ63PixelShiftScanNext request={max_entries,0u};
+    if(!max_entries || max_entries>32u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_SCAN_NEXT,0u,
+                           &request,sizeof(request));
 }
-static inline FxResult fx_sdk_z63_pixel_shift_toggle(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding,uint32_t index) {
-    const FxZ63PixelShiftToggle request={index,0u};
-    if(index>=FX_Z63_PIXEL_SHIFT_MAX_FRAMES)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_TOGGLE,0u,&request,sizeof(request));
+static inline FxResult fx_sdk_z63_pixel_shift_scan_end(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_SCAN_END,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_pixel_shift_select(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63PixelShiftSelection *request) {
+    if(!request || request->reserved ||
+       request->count>FX_Z63_PIXEL_SHIFT_MAX_FRAMES)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_SELECT,0u,
+                           request,sizeof(*request));
+}
+static inline FxResult fx_sdk_z63_pixel_shift_run(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_RUN,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_pixel_shift_step(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_STEP,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_pixel_shift_cancel(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_CANCEL,0u,0,0u);
 }
 
 /* z63.photo.tools v1: bounded still-photo tool state and selection. The Port

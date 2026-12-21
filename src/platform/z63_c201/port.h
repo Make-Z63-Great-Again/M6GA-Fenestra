@@ -15,7 +15,7 @@
 #include "wav_shutter.h"
 #include "ai_models.h"
 #include "af_codec_gate_core.h"
-#include "pixel_shift.h"
+#include "sdk_services/z63_pixel_shift.h"
 #include "photo_tools.h"
 #include "safe_format.h"
 #include "z63_assets.h"
@@ -71,6 +71,13 @@ typedef struct {
     FxZ63PluginFail fail; /* CREATE_FAILED only; zero otherwise */
 } FxZ63PluginResult;
 
+typedef union {
+    _Alignas(8) uint8_t legacy[82544];
+    FxZ63PixelShiftService service;
+} FxZ63PixelShiftSlot;
+_Static_assert(sizeof(FxZ63PixelShiftSlot) == 82544u,
+               "preserve the pre-split FxZ63PortState layout");
+
 typedef struct FxZ63PortState {
     /* The startup journal owns this boot's flag. Settings use a fresh card snapshot. */
     FxStartup startup;
@@ -98,7 +105,11 @@ typedef struct FxZ63PortState {
     uint32_t af_overlay_focus_mode;
     uint32_t af_overlay_af_area;
     uint32_t af_overlay_subject;
-    FxZ63PixelShift pixel_shift;
+    /* Keep the pre-split FxZ63PixelShift span (82544 B) and reuse its start
+     * for the thin privileged cursor. Group, mask, policy and menu live in
+     * the WLM; this union leaves every FxZ63PortState offset and total size
+     * unchanged until Z1 can remove the legacy span. */
+    FxZ63PixelShiftSlot pixel_shift;
     FxZ63PhotoTools photo;
     FxZ63H265Quality h265;
     _Atomic uint32_t assets_lock;

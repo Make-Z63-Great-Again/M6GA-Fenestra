@@ -335,7 +335,7 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         port->af_overlay_reason = AFCG_OK;
         break;
     case Z63_FEATURE_PIXEL_SHIFT:
-        fx_z63_pixel_shift_reset(port);
+        fx_z63_pixel_shift_hook_reset(port);
         break;
     case Z63_FEATURE_NRAW_OPENGATE:
         fx_z63_item51_clear_opengate(port);
@@ -434,7 +434,7 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
         port->record.cfg_hi = 0u;
         break;
     case Z63_FEATURE_PIXEL_SHIFT:
-        fx_z63_pixel_shift_reset(port);
+        fx_z63_pixel_shift_hook_reset(port);
         break;
     case Z63_FEATURE_PHOTO_TOOLS:
         fx_z63_photo_tools_reset(port);

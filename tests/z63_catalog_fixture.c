@@ -473,9 +473,7 @@ static uint32_t named_menu_show_calls, named_menu_dispatch_calls;
 static int named_gate_enabled = 1;
 static uint32_t named_prores_apply_calls, named_prores_restore_calls;
 static uint32_t named_nraw_tier_calls, named_nraw_restore_calls;
-static uint32_t named_pixel_status_calls;
-static uint32_t named_pixel_cycle_calls, named_pixel_clear_calls;
-static uint32_t named_pixel_toggle_calls, named_pixel_toggle_index;
+static uint32_t named_pixel_calls;
 static uint32_t named_tools_status_calls, named_tools_sdr_calls;
 static uint32_t named_tools_area_calls, named_tools_raw_calls;
 static uint32_t named_tools_restore_calls, named_tools_sdr, named_tools_area;
@@ -671,38 +669,45 @@ FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
     return FX_OK;
 }
 
-FxResult z63_svc_pixel_shift_status(FxZ63PortState *port,
-                                    FxZ63PixelShiftStatus *status) {
-    assert(port == &port_state && status);
-    named_pixel_status_calls++;
-    status->allowed = 1u;
-    status->group_size = 8u;
-    status->frame_count = 6u;
-    status->selected = 2u;
-    status->busy = 0u;
-    status->merge_state = 1u;
-    status->last_result = 0u;
-    status->progress_staged = 3u;
-    status->progress_total = 8u;
-    return FX_OK;
-}
-
-FxResult z63_svc_pixel_shift_cycle_size(FxZ63PortState *port) {
+FxResult z63_svc_pixel_shift_call(FxZ63PortState *port,
+                                  const FxServiceRequest *request,
+                                  FxServiceReply *reply) {
     assert(port == &port_state);
-    named_pixel_cycle_calls++;
-    return FX_OK;
-}
-
-FxResult z63_svc_pixel_shift_clear(FxZ63PortState *port) {
-    assert(port == &port_state);
-    named_pixel_clear_calls++;
-    return FX_OK;
-}
-
-FxResult z63_svc_pixel_shift_toggle(FxZ63PortState *port, uint32_t index) {
-    assert(port == &port_state);
-    named_pixel_toggle_index = index;
-    named_pixel_toggle_calls++;
+    assert(request && reply);
+    named_pixel_calls++;
+    uint32_t op = (uint32_t)request->arg[2];
+    if (op == FX_Z63_PIXEL_SHIFT_STATUS) {
+        FxZ63PixelShiftStatus status;
+        memset(&status, 0, sizeof(status));
+        status.busy = 0u;
+        status.merge_state = FX_Z63_PIXEL_SHIFT_DONE;
+        status.progress_staged = 3u;
+        status.progress_total = 8u;
+        status.completion_sequence = 4u;
+        status.scan_active = 1u;
+        memcpy(reply->data, &status, sizeof(status));
+        reply->bytes = (uint32_t)sizeof(status);
+        return FX_OK;
+    }
+    if (op == FX_Z63_PIXEL_SHIFT_SCAN_NEXT) {
+        FxZ63PixelShiftScanNext next;
+        if (request->bytes != sizeof(next))
+            return FX_ARGUMENT;
+        memcpy(&next, request->data, sizeof(next));
+        return next.reserved || !next.max_entries || next.max_entries > 32u
+            ? FX_ARGUMENT : FX_OK;
+    }
+    if (op == FX_Z63_PIXEL_SHIFT_SELECT) {
+        FxZ63PixelShiftSelection selection;
+        if (request->bytes != sizeof(selection))
+            return FX_ARGUMENT;
+        memcpy(&selection, request->data, sizeof(selection));
+        return selection.reserved ||
+               selection.count > FX_Z63_PIXEL_SHIFT_MAX_FRAMES
+            ? FX_ARGUMENT : FX_OK;
+    }
+    if (op > FX_Z63_PIXEL_SHIFT_CANCEL)
+        return FX_ARGUMENT;
     return FX_OK;
 }
 
@@ -1436,27 +1441,25 @@ static void test_named_service_bindings(void) {
                     0, 0u, &reply) == FX_OK);
     FxZ63PixelShiftStatus pixel_status;
     memcpy(&pixel_status, reply.data, sizeof(pixel_status));
-    assert(reply.bytes == sizeof(pixel_status) && pixel_status.allowed == 1u &&
-           pixel_status.group_size == 8u && pixel_status.progress_total == 8u &&
-           named_pixel_status_calls == 1u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_CYCLE_SIZE,
-                    0, 0u, &reply) == FX_OK);
-    FxZ63PixelShiftToggle pixel_toggle = {1u, 0u};
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_TOGGLE,
-                    &pixel_toggle, sizeof(pixel_toggle), &reply) == FX_OK);
-    assert(named_pixel_toggle_calls == 1u && named_pixel_toggle_index == 1u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_CLEAR,
-                    0, 0u, &reply) == FX_OK);
-    assert(named_pixel_cycle_calls == 1u && named_pixel_clear_calls == 1u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_TOGGLE,
-                    &pixel_toggle, sizeof(pixel_toggle) - 1u, &reply) == FX_ARGUMENT);
-    pixel_toggle.reserved = 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_TOGGLE,
-                    &pixel_toggle, sizeof(pixel_toggle), &reply) == FX_ARGUMENT);
-    pixel_toggle.reserved = 0u;
-    pixel_toggle.index = FX_Z63_PIXEL_SHIFT_MAX_FRAMES;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_TOGGLE,
-                    &pixel_toggle, sizeof(pixel_toggle), &reply) == FX_ARGUMENT);
+    assert(reply.bytes == sizeof(pixel_status) && pixel_status.busy == 0u &&
+           pixel_status.merge_state == FX_Z63_PIXEL_SHIFT_DONE &&
+           pixel_status.progress_total == 8u &&
+           pixel_status.completion_sequence == 4u &&
+           pixel_status.scan_active == 1u && named_pixel_calls == 1u);
+    FxZ63PixelShiftScanNext scan_next = {4u, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_SCAN_NEXT,
+                    &scan_next, sizeof(scan_next), &reply) == FX_OK);
+    scan_next.reserved = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_SCAN_NEXT,
+                    &scan_next, sizeof(scan_next), &reply) == FX_ARGUMENT);
+    FxZ63PixelShiftSelection selection;
+    memset(&selection, 0, sizeof(selection));
+    selection.count = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_SELECT,
+                    &selection, sizeof(selection), &reply) == FX_OK);
+    selection.reserved = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_SELECT,
+                    &selection, sizeof(selection), &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 

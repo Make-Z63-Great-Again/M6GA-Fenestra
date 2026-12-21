@@ -70,15 +70,9 @@ extern FxResult z63_svc_nlog_nr_clear(FxZ63PortState *)
 extern FxResult z63_svc_raw_precapture_status(FxZ63PortState *,
                                               FxZ63RawPrecaptureStatus *)
     __attribute__((weak));
-extern FxResult z63_svc_pixel_shift_status(FxZ63PortState *,
-                                           FxZ63PixelShiftStatus *)
-    __attribute__((weak));
-extern FxResult z63_svc_pixel_shift_cycle_size(FxZ63PortState *)
-    __attribute__((weak));
-extern FxResult z63_svc_pixel_shift_clear(FxZ63PortState *)
-    __attribute__((weak));
-extern FxResult z63_svc_pixel_shift_toggle(FxZ63PortState *, uint32_t)
-    __attribute__((weak));
+extern FxResult z63_svc_pixel_shift_call(FxZ63PortState *,
+                                         const FxServiceRequest *,
+                                         FxServiceReply *) __attribute__((weak));
 extern FxResult z63_svc_photo_tools_status(FxZ63PortState *,
                                             FxZ63PhotoToolsStatus *)
     __attribute__((weak));
@@ -875,41 +869,8 @@ static FxResult z63_raw_precapture_call(FxZ63PortState *port,
 
 static FxResult z63_pixel_shift_call(FxZ63PortState *port,
                                      const FxServiceRequest *q, FxServiceReply *a) {
-    if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
-        return FX_ARGUMENT;
-    uint32_t op = (uint32_t)q->arg[2];
-    a->bytes = 0u;
-    if (op == FX_Z63_PIXEL_SHIFT_STATUS) {
-        if (q->bytes || !z63_svc_pixel_shift_status)
-            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
-        FxZ63PixelShiftStatus status;
-        FxResult result = z63_svc_pixel_shift_status(port, &status);
-        if (result == FX_OK) {
-            memcpy(a->data, &status, sizeof(status));
-            a->bytes = (uint32_t)sizeof(status);
-        }
-        return result;
-    }
-    if (op == FX_Z63_PIXEL_SHIFT_CYCLE_SIZE || op == FX_Z63_PIXEL_SHIFT_CLEAR) {
-        if (q->bytes)
-            return FX_ARGUMENT;
-        if (op == FX_Z63_PIXEL_SHIFT_CYCLE_SIZE)
-            return z63_svc_pixel_shift_cycle_size
-                ? z63_svc_pixel_shift_cycle_size(port) : FX_CAPABILITY;
-        return z63_svc_pixel_shift_clear
-            ? z63_svc_pixel_shift_clear(port) : FX_CAPABILITY;
-    }
-    if (op == FX_Z63_PIXEL_SHIFT_TOGGLE) {
-        if (q->bytes != (uint32_t)sizeof(FxZ63PixelShiftToggle))
-            return FX_ARGUMENT;
-        FxZ63PixelShiftToggle request;
-        memcpy(&request, q->data, sizeof(request));
-        if (request.reserved || request.index >= FX_Z63_PIXEL_SHIFT_MAX_FRAMES)
-            return FX_ARGUMENT;
-        return z63_svc_pixel_shift_toggle
-            ? z63_svc_pixel_shift_toggle(port, request.index) : FX_CAPABILITY;
-    }
-    return FX_ARGUMENT;
+    return z63_svc_pixel_shift_call
+        ? z63_svc_pixel_shift_call(port, q, a) : FX_CAPABILITY;
 }
 
 static FxResult z63_photo_tools_call(FxZ63PortState *port,
