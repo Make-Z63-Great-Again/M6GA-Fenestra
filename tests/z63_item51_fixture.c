@@ -60,6 +60,22 @@ static uint16_t got_af_x, got_af_c2, got_af_sx, got_af_s2;
 static uint16_t got_af_y, got_af_h, got_touch_x, got_touch_y;
 static uint64_t got_af_a7, got_touch_a7;
 static uint64_t got_window_a4, got_touch_a4, got_lit_a4;
+static int fake_plugin_present;
+static uint32_t fake_action_calls, fake_action_value;
+
+int fx_z63_worker_present(const FxZ63PortState *port, const char *stem) {
+    (void)port;
+    return fake_plugin_present && stem && strcmp(stem, "desqueeze") == 0;
+}
+
+int fx_z63_worker_action(FxZ63PortState *port, const char *stem, uint32_t value) {
+    (void)port;
+    if (!fake_plugin_present || !stem || strcmp(stem, "desqueeze") != 0)
+        return 0;
+    ++fake_action_calls;
+    fake_action_value = value;
+    return 1;
+}
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return &host_record; }
@@ -406,6 +422,13 @@ static void test_desq_scope_and_fail_closed(void) {
 
     const uint32_t rows_150 = 150u | (534u << 16);
     const uint32_t rows_200 = 198u | (486u << 16);
+    atomic_store_explicit(&p->item51.desqueeze, FX_Z63_DESQ_OFF, memory_order_release);
+    atomic_store_explicit(&p->desqueeze_rows, 0u, memory_order_release);
+    fake_plugin_present = 1;
+    assert(fx_z63_item51_select_desqueeze(p, FX_Z63_DESQ_200) == 1);
+    assert(fake_action_calls == 1u && fake_action_value == FX_Z63_DESQ_200);
+    assert(fx_z63_item51_desq_ratio(p) == FX_Z63_DESQ_OFF);
+    fake_plugin_present = 0;
     assert(fx_z63_item51_apply_desqueeze_rows(p, rows_150) == 1);
     assert(fx_z63_item51_desq_ratio(p) == FX_Z63_DESQ_150);
     assert(atomic_load_explicit(&p->desqueeze_rows, memory_order_acquire) == rows_150);

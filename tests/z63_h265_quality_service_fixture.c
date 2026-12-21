@@ -9,6 +9,25 @@ static FxZ63RecordSession test_record;
 uint32_t fx_test_z63_movie_state;
 uint32_t fx_test_z63_h265_selector_key;
 static uint32_t host_rows[Z63_H265_ROW_COUNT][9];
+static int plugin_present;
+static uint32_t routed_calls, routed_id, routed_event, routed_value;
+
+int fx_z63_worker_present(const FxZ63PortState *port, const char *stem) {
+    (void)port;
+    return plugin_present && stem && strcmp(stem, "h265_quality") == 0;
+}
+
+FxResult fx_z63_worker_ui_route(FxZ63PortState *port, const char *stem,
+                                uint32_t id, uint32_t event, uint32_t value) {
+    (void)port;
+    if (!plugin_present || !stem || strcmp(stem, "h265_quality") != 0)
+        return FX_EMPTY;
+    routed_id = id;
+    routed_event = event;
+    routed_value = value;
+    ++routed_calls;
+    return FX_OK;
+}
 
 FxZ63PortState *fx_z63_port_state(void) { return &test_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return &test_record; }
@@ -111,6 +130,13 @@ int main(void) {
     atomic_store_explicit(&test_port.item51.h265_tier, Z63_H265_TIER_20, memory_order_release);
     assert(fx_z63_item51_h265_tier(&test_port, &own_tier) == 0);
     atomic_store_explicit(&test_port.item51.h265_selected, 0u, memory_order_release);
+    plugin_present = 1;
+    assert(fx_z63_item51_select_h265(&test_port, Z63_H265_TIER_30) == 1);
+    assert(routed_calls == 1 && routed_id == 2u &&
+           routed_event == FX_INPUT_CHANGE && routed_value == Z63_H265_TIER_30);
+    assert(!atomic_load_explicit(&test_port.item51.h265_selected, memory_order_acquire));
+    expect_status(&owner_a, 0x111u, &cookie_a, 2u, Z63_H265_TIER_45, 1u, 1u);
+    plugin_present = 0;
 
     /* ARMED, ACTIVE, STOPPING, FAULT and native movie state all defer writes
      * and owner cleanup; the lease and the selected tier stay in place. */
