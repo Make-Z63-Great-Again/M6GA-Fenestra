@@ -19,10 +19,14 @@ extern "C" {
 #define Z63_LOG_TYPE_COUNT 3u
 
 /*
- * Inspect C2.01 H.265 Log3G10 slots and W2 cave [0x416F1000..0x416F1800).
+ * Inspect the C2.01 Log slots and the W2 caves [0x416F1000..0x416F2000).
+ * Both custom Logs ride the stock N-Log carrier (tone 2): the curve producer
+ * 0x41127250 swaps its six rows and the two caller memcpys swap the seventh
+ * (+0x16a2) when cfg[+0x31] == 1; nothing is written into the MOV colour
+ * boxes. The tone/ PictureControl slots only pass stock through.
  * Returns:
  *   0 = stock (OFF)
- *   1 = armed (ToneMode 3 -> RWGLOG3G10 / 502 + 229-pt curve + colr/nclc)
+ *   1 = armed (229-pt rows in the six + seventh slots)
  *  -1 = foreign/corrupted words or cave collision
  */
 int z63_log3g10_detect_io(const z63_mem_io_t *io);

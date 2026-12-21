@@ -36,10 +36,12 @@ static inline int fx_z63_log_tone_gate(uint32_t file_type, uint32_t tone)
 static inline uint32_t fx_z63_log_expected_tone(uint32_t file_type,
                                                 uint32_t log_type)
 {
+    /* Both custom Logs ride the stock N-Log carrier (tone 2): C2.01 only
+     * accepts 1 (HLG) and 2 (N-Log) here and any other value falls to the
+     * AUTO template, which records SDR. The curve rows are swapped at the
+     * curve producer, not through the tone key. */
     if (fx_z63_log_tone_key(file_type) != 0u && log_type == 0u)
         return FX_Z63_LOG_TONE_NLOG;
-    if (file_type == FX_Z63_LOG_FILE_H265_10 && log_type == 2u)
-        return FX_Z63_LOG_TONE_LOG3G10;
     if (fx_z63_log_tone_key(file_type) != 0u &&
         (log_type == 1u || log_type == 2u))
         return FX_Z63_LOG_TONE_NLOG;

@@ -6,6 +6,7 @@
 #include "../src/platform/z63_c201/log_interlock.h"
 #include "../src/platform/z63_c201/save_diag.h"
 #include "h265_log3g10.h"
+#include "z63_a64_emit.h"
 #include "fenestra.h"
 #include "fenestra_text.h"
 #include <assert.h>
@@ -756,11 +757,11 @@ static void check_synthetic_lut_samples(const char *dir)
 
 static const uint64_t mock_slot_va[MOCK_SLOT_COUNT] = {
     0x410A248CULL, 0x410A2490ULL, 0x410A47A0ULL, 0x410A1BE4ULL, 0x410A1BE8ULL,
-    0x410A4084ULL, 0x410A2BE8ULL, 0x41127250ULL, 0x40CE95BCULL, 0x40CE9238ULL,
+    0x410A4084ULL, 0x410A2BE8ULL, 0x41127250ULL, 0x411216B4ULL, 0x411258D4ULL,
 };
 static const uint32_t mock_slot_stock[MOCK_SLOT_COUNT] = {
     0x7100091FU, 0x9A890179U, 0x12003C08U, 0x7107D41FU, 0x540000A1U,
-    0x12003C08U, 0x12003C08U, 0xA9BD5FFEU, 0xB40000E0U, 0xF81E0FFEU,
+    0x12003C08U, 0x12003C08U, 0xA9BD5FFEU, 0x941457C3U, 0x9414573BU,
 };
 static uint32_t mock_slots[MOCK_SLOT_COUNT];
 static uint8_t mock_cave[2][MOCK_CAVE_SIZE];
@@ -772,6 +773,32 @@ static uint32_t load_le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Seventh-slot swap: both caller memcpys (slots 8/9) must branch into the
+ * type's cave, whose NLG trampolines carry the stock N-Log row as the compare
+ * literal and the cave curve table (+0x600) as the replacement literal. */
+static void assert_seventh_slot(int cave_index, uint32_t type)
+{
+    const uint8_t *cave = mock_cave[cave_index];
+    for (uint32_t i = 0u; i < 2u; i++) {
+        const uint32_t off = 0x300u + i * 0x40u;
+        const uint64_t base = cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0;
+        /* slot 8/9 = B into this cave's trampoline */
+        assert(mock_slots[8u + i] == a64_b(mock_slot_va[8u + i], base + off));
+        /* ldr x16, =NLG_ROW1 ; cmp x1, x16 ; b.ne memcpy ; ldr x1, =tbl ; b memcpy */
+        uint64_t lit_row = 0u, lit_tbl = 0u;
+        for (uint32_t j = 0u; j < 8u; j++) {
+            lit_row |= (uint64_t)cave[off + 0x18u + j] << (8u * j);
+            lit_tbl |= (uint64_t)cave[off + 0x20u + j] << (8u * j);
+        }
+        assert(lit_row == 0xA029EA808ULL);
+        assert(lit_tbl == base + 0x600u);
+        /* the cave table holds the type's curve (first point) */
+        const uint16_t first = (uint16_t)(cave[0x600u] | (cave[0x601u] << 8));
+        assert(first == (type == Z63_LOG_TYPE_LOG3G10 ? fx_z63_log3g10_curve[0]
+                                                      : fx_z63_slog3_curve[0]));
+    }
 }
 
 static void store_le32(uint8_t *p, uint32_t w)
@@ -1126,33 +1153,37 @@ int main(void)
     assert(fx_z63_view_assist_matrix_table() == slo3_m);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     reset_va_cache();
+    assert_seventh_slot(1, Z63_LOG_TYPE_SLOG3);
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_LOG3G10) == 0);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     reset_va_cache();
+    assert_seventh_slot(0, Z63_LOG_TYPE_LOG3G10);
     color_tone_write_fail = 1u;
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
     color_tone_write_fail = 0u;
     color_tone_read_fail = 1u;
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
     color_tone_read_fail = 0u;
     color_tone_readback_bad = 1u;
     color_tone_reads = 0u;
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
     color_tone_readback_bad = 0u;
     color_tone_reads = 0u;
     assert(fx_z63_item51_log_restore(&host_port) == 0);
     assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_NLOG);
+    /* back to stock: both caller memcpys are the stock bl memcpy again */
+    assert(mock_slots[8] == 0x941457C3U && mock_slots[9] == 0x9414573BU);
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_LOG3G10) == 0);
-    assert(color_tone_h265 == FX_Z63_LOG_TONE_LOG3G10);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     reset_va_cache();
     uint32_t saved_slots[MOCK_SLOT_COUNT];
     memcpy(saved_slots, mock_slots, sizeof(saved_slots));

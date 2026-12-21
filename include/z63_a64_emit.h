@@ -93,6 +93,13 @@ static inline uint32_t a64_cbzx(uint32_t rt, uint64_t from_va, uint64_t to_va)
     return 0xB4000000U | (((uint32_t)imm & 0x7FFFFU) << 5) | (rt & 31u);
 }
 
+/* LDR Xt, label (PC-relative literal, +/-1 MiB). */
+static inline uint32_t a64_ldr_lit(uint32_t rt, uint64_t from_va, uint64_t to_va)
+{
+    int64_t imm = ((int64_t)to_va - (int64_t)from_va) >> 2;
+    return 0x58000000U | (((uint32_t)imm & 0x7FFFFU) << 5) | (rt & 31u);
+}
+
 static inline uint32_t a64_cbnzx(uint32_t rt, uint64_t from_va, uint64_t to_va)
 {
     int64_t imm = ((int64_t)to_va - (int64_t)from_va) >> 2;

@@ -100,6 +100,11 @@
 #define Z63_VA_LOG3G10_COLR_ZERO   0x40CE95D8ULL
 #define Z63_VA_LOG3G10_COLR_PAY    0x40CE9238ULL
 #define Z63_VA_LOG3G10_COLR_PAY_C  0x40CE923CULL
+/* Seventh curve slot (+0x16a2): the two caller memcpys that copy the stock
+ * N-Log row into it right after bl 0x41127250 (0x41121670 / 0x41125890). */
+#define Z63_VA_LOG3G10_NLG_A_ENTRY 0x411216B4ULL
+#define Z63_VA_LOG3G10_NLG_B_ENTRY 0x411258D4ULL
+#define Z63_VA_LOG3G10_NLG_ROW1    0xA029EA808ULL
 
 /* C2.01 N-RAW Bitrate Expansion (#15 Recipe B) & Safe Digital Crop (#14) sites */
 #define Z63_VA_NRAW_FACTOR_MOV     0x40E99378ULL
