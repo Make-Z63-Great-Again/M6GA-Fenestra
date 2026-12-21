@@ -18,8 +18,7 @@ class GyroSidecarTests(unittest.TestCase):
             binary = Path(temporary) / "fixture.exe"
             command = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
                        "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
-                       "src/platform/z63_c201/gyro_sidecar.c",
-                       "src/memory.c",
+                       "src/platform/z63_c201/gyro_bridge.c",
                        "tests/z63_gyro_sidecar_fixture.c", "-o", str(binary)]
             built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -36,13 +35,34 @@ class GyroSidecarTests(unittest.TestCase):
         self.assertEqual(windows["gyro.evr_msg10"], (0x4102533C, 0x160))
 
     def test_route_targets_phase_gate_not_raw_hook(self):
-        source = (ROOT / "src/platform/z63_c201/gyro_sidecar.c").read_text(encoding="utf-8")
+        source = (ROOT / "src/platform/z63_c201/gyro_bridge.c").read_text(encoding="utf-8")
         self.assertIn("extern uint64_t fx_z63_gyro_evr_gate(uint64_t);", source)
         self.assertNotIn("fx_card_boot_code_write", source)
         self.assertIn("fx_z63_gyro_hook_armed", source)
         self.assertIn("FX_Z63_GYRO_VENEER_BEGIN", source)
         build = (ROOT / "host/build_z63_card_port.py").read_text(encoding="utf-8")
         self.assertIn("--undefined=fx_z63_gyro_debug_snapshot", build)
+
+    def test_policy_and_file_formatting_live_in_plugin_repo(self):
+        source_root = ROOT / "src/platform/z63_c201"
+        self.assertFalse((source_root / "gyro_sidecar.c").exists())
+        self.assertFalse((source_root / "gyro_sidecar.h").exists())
+        source = (source_root / "gyro_bridge.c").read_text(encoding="utf-8")
+        for needle in (
+            "fx_z63_gyro_resource",
+            "FX_Z63_GYRO_SAMPLE_READ",
+            "FX_Z63_GYRO_FILE_WRITE",
+            "FX_Z63_GYRO_CLIP_DONE",
+        ):
+            self.assertIn(needle, source)
+        for forbidden in (
+            "GYROFLOW IMU LOG",
+            "gyro_sidecar_format_row",
+            "gyro_sidecar_derive_path",
+            "gyro_sidecar_plan_stop",
+            "gyro_sidecar_tick_events_for",
+        ):
+            self.assertNotIn(forbidden, source)
 
     def test_phase_gate_fallback_returns_to_stock_continuation(self):
         import sys

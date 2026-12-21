@@ -1,15 +1,17 @@
-#ifndef FENESTRA_Z63_GYRO_SIDECAR_H
-#define FENESTRA_Z63_GYRO_SIDECAR_H
+#ifndef FENESTRA_Z63_GYRO_BRIDGE_H
+#define FENESTRA_Z63_GYRO_BRIDGE_H
 
 #include <stdatomic.h>
 #include <stdint.h>
 
+#include "fenestra_sdk.h"
+#include "fenestra_z63_sdk.h"
+
 struct FxZ63PortState;
 
-/* Gyroflow .gcsv sidecar recorder. The e-VR msg10 route gate pushes each
- * 6-axis sample into a single-producer ring from the e-VR task; the 33 ms
- * settings-worker tick commits the ring into "<video folder>/<video stem>.gcsv"
- * after the stock movie state leaves recording. */
+/* Port-side mechanical storage for the plugin-owned Gyroflow recorder.
+ * Layout stays unchanged in legacy FxZ63GyroSidecar offsets; policy lives in
+ * the gyro_sidecar WLM and crosses camera.motion.gyro v1. */
 #if defined(__aarch64__) || defined(FX_Z63_EMBEDDED)
 #define FX_Z63_GYRO_RING_CAP 65536u
 #else
@@ -55,7 +57,7 @@ typedef struct {
     _Atomic uint32_t route_installed; /* static veneer verified after APP_READY */
     _Atomic uint32_t last_movie_state;
     _Atomic uint32_t last_live;
-    char path[FX_Z63_GYRO_PATH_MAX]; /* "<dir><stem>.gcsv", published by the open gate */
+    char path[FX_Z63_GYRO_PATH_MAX]; /* legacy storage; plugin owns derived path */
     FxZ63GyroRing ring;
     int32_t fd;
     uint32_t used;
@@ -69,7 +71,7 @@ extern _Atomic uint32_t fx_z63_gyro_hook_armed;
 /* Route gate body for stock 0x41025464 (b 0x41025488 after msg10 copied
  * the 6-axis block). `evr_obj` is x19; returns the resume address. */
 uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj);
-/* Publish the clip path captured by the exFAT open/create gate. */
+/* Capture the raw created movie path for the plugin. */
 void fx_z63_gyro_note_video_open(const char *path, int created);
 /* 33 ms maintenance tick: drain the ring while recording. */
 void fx_z63_gyro_tick(struct FxZ63PortState *port);
@@ -85,5 +87,8 @@ int fx_z63_gyro_route_set(struct FxZ63PortState *port, int on);
 void fx_z63_gyro_status(struct FxZ63PortState *port, uint32_t out[4]);
 /* QEMU/read-only diagnostics. out[0..15] is a stable scalar snapshot. */
 void fx_z63_gyro_debug_snapshot(struct FxZ63PortState *port, uint32_t out[16]);
+FxResult fx_z63_gyro_resource(void *context, uint32_t op, const FxNamedBinding *binding,
+                              FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                              const FxServiceRequest *request, FxServiceReply *reply);
 
 #endif

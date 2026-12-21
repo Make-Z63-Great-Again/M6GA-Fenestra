@@ -20,7 +20,7 @@
 #include "z63_feature_catalog.h"
 #include "fenestra_memory.h"
 #include "save_diag.h"
-#include "gyro_sidecar.h"
+#include "gyro_bridge.h"
 extern FxResult z63_svc_raw_precapture_clear(FxZ63PortState *)
     __attribute__((weak));
 #include "../../card_boot_native.h"

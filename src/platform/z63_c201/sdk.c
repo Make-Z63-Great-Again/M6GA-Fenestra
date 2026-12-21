@@ -2,7 +2,7 @@
 #include "port.h"
 #include "video_controls.h"
 #include "record_session.h"
-#include "gyro_sidecar.h"
+#include "gyro_bridge.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "fenestra_memory.h"
@@ -146,6 +146,10 @@ extern void fx_z63_movie_trace_clear_policy(void) __attribute__((weak));
 extern FxResult z63_svc_af_call(FxZ63PortState *, FxPlatformOwner *,
     const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
 extern void z63_svc_af_detach(FxZ63PortState *) __attribute__((weak));
+extern FxResult fx_z63_gyro_resource(void *, uint32_t, const FxNamedBinding *,
+                                     FxPlatformOwner *, uint64_t, uint64_t *,
+                                     const FxServiceRequest *, FxServiceReply *)
+    __attribute__((weak));
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -1231,22 +1235,6 @@ static FxResult r3d_resource(uint32_t op, FxPlatformOwner *owner,
     return z63_svc_r3d_ne_resource(op, owner, token, cookie, q, a);
 }
 
-static FxResult gyro_resource(uint32_t op, FxZ63PortState *port,
-                              const FxServiceRequest *q, FxServiceReply *a)
-{
-    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-    if (!gate_allows("gyro_gcsv")) return FX_CAPABILITY;
-    if (op == FX_RESOURCE_ATTACH)
-        return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
-    if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-    if (!q || !a || q->arg[3] || q->arg[2] != 0u || q->bytes) return FX_ARGUMENT;
-    uint32_t status[4];
-    fx_z63_gyro_status(port, status);
-    memcpy(a->data, status, sizeof(status));
-    a->bytes = sizeof(status);
-    return FX_OK;
-}
-
 static int text_equal(const char *a, const char *b) {
     if (!a || !b) return 0;
     while (*a && *a == *b) { ++a; ++b; }
@@ -1588,8 +1576,21 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == VIDEO_COLOR)
         return readonly_extension(video_color_feature(binding), op);
-    if (binding->address == MOTION_GYRO)
-        return gyro_resource(op, fx_z63_port_state(), q, a);
+    if (binding->address == MOTION_GYRO) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
+            return fx_z63_gyro_resource
+                ? fx_z63_gyro_resource(context, op, binding, owner, token, cookie, q, a)
+                : FX_OK;
+        if (!gate_allows("gyro_gcsv")) return FX_CAPABILITY;
+        if (!fx_z63_gyro_resource) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules()
+                ? fx_z63_gyro_resource(context, op, binding, owner, token, cookie, q, a)
+                : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        if (!z63_service_live(fx_z63_port_state(), owner)) return FX_INTERRUPTED;
+        return fx_z63_gyro_resource(context, op, binding, owner, token, cookie, q, a);
+    }
     if (binding->address == R3D_NE)
         return r3d_resource(op, owner, token, cookie, q, a);
     for (size_t i = 0u; i < sizeof(readonly_bindings) / sizeof(readonly_bindings[0]); ++i) {

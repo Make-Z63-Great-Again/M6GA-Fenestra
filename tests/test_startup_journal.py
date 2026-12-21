@@ -32,7 +32,7 @@ class StartupJournalTests(unittest.TestCase):
                 '-I', 'include', '-I', 'core/extension_gate', '-I', 'src/platform/z63_c201', '-I', str(folder),
                 *(('-DFX_Z63_BOOT_GUARD=1',) if guard else ()),
                 'src/platform/z63_c201/startup.c', 'src/platform/z63_c201/port.c', 'src/platform/z63_c201/activation.c',
-                'src/platform/z63_c201/gyro_sidecar.c', 'src/platform/z63_c201/task.c',
+                'src/platform/z63_c201/gyro_bridge.c', 'src/platform/z63_c201/task.c',
                 'src/startup_files.c', 'src/startup.c', 'src/memory.c', 'tests/z63_startup_fixture.c', '-o', str(binary),
             ], cwd=ROOT, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

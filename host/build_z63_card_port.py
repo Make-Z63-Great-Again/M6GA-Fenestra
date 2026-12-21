@@ -1289,7 +1289,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/movie_trace_bridge.c', 'src/platform/z63_c201/movie_trace_routes.S',
         'src/platform/z63_c201/safe_format.c', 'src/platform/z63_c201/safe_format_routes.S',
         'src/card_safe_format.c', 'src/memory.c',
-        'src/platform/z63_c201/gyro_sidecar.c',
+        'src/platform/z63_c201/gyro_bridge.c',
         'src/platform/z63_c201/nraw_hook.c', 'src/platform/z63_c201/nraw_routes.S',
         'src/platform/z63_c201/item51.c', 'src/platform/z63_c201/menu_layout.c',
         'src/platform/z63_c201/sdk_services/z63_raw_precapture.c',

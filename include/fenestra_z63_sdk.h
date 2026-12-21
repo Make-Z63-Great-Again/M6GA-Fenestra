@@ -731,7 +731,6 @@ static inline FxResult fx_sdk_z63_blacklevel_stills(FxSdkClient *c,const FxServi
                            &request,sizeof(request));
 }
 
-
 /* z63.callbacks v1: Port-originated lifecycle requests delivered to a plugin.
  * The plugin owns the work; Port keeps only a feature tag, request sequence,
  * ACK result and bounded wait. One feature may be attached by one live owner. */
@@ -893,6 +892,139 @@ static inline FxResult fx_sdk_z63_fn3_block_state(FxSdkClient *c,const FxService
     for(uint32_t i=0;i<size;++i)data[16u+i]=((const uint8_t *)bytes)[i];
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FN3_BLOCK_STATE,0u,
                            data,16u+size);
+}
+
+/* camera.motion.gyro v1: the Port keeps the e-VR sample ring, APP_READY
+ * route gate and raw video-path event; the plugin owns .gcsv policy, path
+ * derivation, formatting, timeline and clip lifecycle. Op 0 stays the legacy
+ * 16-byte status for existing callers; new callers use op 1+. File commands
+ * are narrow privileged primitives admitted only after APP_READY. */
+#define FX_Z63_GYRO_BINDING "camera.motion.gyro"
+#define FX_Z63_GYRO_VERSION 1u
+enum {
+    FX_Z63_GYRO_STATUS=0u,
+    FX_Z63_GYRO_STATUS_V2=1u,
+    FX_Z63_GYRO_SAMPLE_READ=2u,
+    FX_Z63_GYRO_VIDEO_PATH=3u,
+    FX_Z63_GYRO_CLIP_DONE=4u,
+    FX_Z63_GYRO_PUBLISH=5u,
+    FX_Z63_GYRO_FILE_OPEN=6u,
+    FX_Z63_GYRO_FILE_WRITE=7u,
+    FX_Z63_GYRO_FILE_CLOSE=8u,
+    FX_Z63_GYRO_FILE_REMOVE=9u,
+    FX_Z63_GYRO_FILE_RENAME=10u,
+};
+#define FX_Z63_GYRO_PATH_BYTES 96u
+#define FX_Z63_GYRO_WRITE_BYTES 752u
+typedef struct {
+    uint64_t start_ticks;
+    uint32_t revision,writable,enabled,app_ready,route_installed,hook_armed;
+    uint32_t recording,clips_done,rows,last_error,movie_state;
+    uint32_t samples,ring_dropped,ring_count,tick_hz;
+    uint32_t path_sequence,video_start_events,video_end_events,path_captured;
+    uint32_t open_rc,write_rc,close_rc,commit_rc,last_movie_state,last_live;
+    uint32_t reserved;
+} FxZ63GyroStatus;
+typedef struct { uint64_t ticks; int16_t v[3]; } FxZ63GyroSampleWire;
+typedef struct { uint32_t max_samples,reserved; } FxZ63GyroReadRequest;
+typedef struct {
+    uint32_t clips_done,rows,recording,last_error;
+    uint32_t open_rc,write_rc,close_rc,commit_rc;
+    uint32_t video_start_events,video_end_events,path_captured;
+    uint32_t last_movie_state,last_live,route_installed;
+} FxZ63GyroPublish;
+typedef struct {
+    char path[FX_Z63_GYRO_PATH_BYTES];
+    uint32_t flags,attributes;
+} FxZ63GyroFileOpen;
+typedef struct {
+    uint32_t handle,bytes;
+    uint8_t data[FX_Z63_GYRO_WRITE_BYTES];
+} FxZ63GyroFileWrite;
+typedef struct { uint32_t handle,reserved; } FxZ63GyroFileHandle;
+typedef struct { char path[FX_Z63_GYRO_PATH_BYTES]; } FxZ63GyroFilePath;
+typedef struct {
+    char from[FX_Z63_GYRO_PATH_BYTES],to[FX_Z63_GYRO_PATH_BYTES];
+} FxZ63GyroFileRename;
+_Static_assert(sizeof(FxZ63GyroStatus)==112u,"Z63 gyro status ABI");
+_Static_assert(sizeof(FxZ63GyroSampleWire)==16u,"Z63 gyro sample ABI");
+_Static_assert(sizeof(FxZ63GyroFileOpen)==104u,"Z63 gyro file open ABI");
+_Static_assert(sizeof(FxZ63GyroFileWrite)==760u,"Z63 gyro file write ABI");
+_Static_assert(sizeof(FxZ63GyroFileRename)==192u,"Z63 gyro file rename ABI");
+static inline FxResult fx_sdk_z63_gyro_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_gyro_status_v2(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_STATUS_V2,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_gyro_samples(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t max_samples) {
+    const FxZ63GyroReadRequest request={max_samples,0u};
+    if(!max_samples || max_samples>48u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_SAMPLE_READ,0u,
+                           &request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_video_path(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_VIDEO_PATH,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_gyro_clip_done(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_CLIP_DONE,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_gyro_publish(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63GyroPublish *publish) {
+    if(!publish)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_PUBLISH,0u,
+                           publish,(uint32_t)sizeof(*publish));
+}
+static inline FxResult fx_sdk_z63_gyro_file_open(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const char *path,uint32_t flags,uint32_t attributes) {
+    FxZ63GyroFileOpen request={{0},flags,attributes};
+    if(!path)return FX_ARGUMENT;
+    uint32_t n=0u;while(n<FX_Z63_GYRO_PATH_BYTES && path[n]){request.path[n]=path[n];++n;}
+    if(!n || n==FX_Z63_GYRO_PATH_BYTES)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_FILE_OPEN,0u,
+                           &request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_file_write(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle,const void *data,uint32_t bytes) {
+    if(!data || !bytes || bytes>FX_Z63_GYRO_WRITE_BYTES)return FX_ARGUMENT;
+    FxZ63GyroFileWrite request;
+    request.handle=handle;request.bytes=bytes;
+    const uint8_t *p=(const uint8_t *)data;
+    for(uint32_t i=0u;i<bytes;++i)request.data[i]=p[i];
+    for(uint32_t i=bytes;i<FX_Z63_GYRO_WRITE_BYTES;++i)request.data[i]=0u;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_FILE_WRITE,0u,
+                           &request,(uint32_t)sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_file_close(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle) {
+    const FxZ63GyroFileHandle request={handle,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_FILE_CLOSE,0u,
+                           &request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_file_remove(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const char *path) {
+    FxZ63GyroFilePath request={{0}};
+    if(!path)return FX_ARGUMENT;
+    uint32_t n=0u;while(n<FX_Z63_GYRO_PATH_BYTES && path[n]){request.path[n]=path[n];++n;}
+    if(!n || n==FX_Z63_GYRO_PATH_BYTES)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_FILE_REMOVE,0u,
+                           &request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_file_rename(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const char *from,const char *to) {
+    FxZ63GyroFileRename request={{0},{0}};
+    if(!from || !to)return FX_ARGUMENT;
+    uint32_t n=0u;while(n<FX_Z63_GYRO_PATH_BYTES && from[n]){request.from[n]=from[n];++n;}
+    if(!n || n==FX_Z63_GYRO_PATH_BYTES)return FX_ARGUMENT;
+    n=0u;while(n<FX_Z63_GYRO_PATH_BYTES && to[n]){request.to[n]=to[n];++n;}
+    if(!n || n==FX_Z63_GYRO_PATH_BYTES)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_FILE_RENAME,0u,
+                           &request,sizeof(request));
 }
 
 /* camera.video.movie_trace v1: Port observes C2.01 recording facts and

@@ -10,7 +10,7 @@
 #include "desqueeze_hook.h"
 #include "photo_enhance.h"
 #include "movie_trace_bridge.h"
-#include "gyro_sidecar.h"
+#include "gyro_bridge.h"
 #include "raw_precapture.h"
 #include "z63_ai_types.h"
 #include "sdk_services/z63_pixel_shift.h"

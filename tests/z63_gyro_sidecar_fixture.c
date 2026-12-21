@@ -1,111 +1,122 @@
-#include "../src/platform/z63_c201/gyro_sidecar.h"
-#include "../src/platform/z63_c201/port.h"
+#include "gyro_bridge.h"
+#include "port.h"
+
 #include <assert.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 
 static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
-static uint32_t fx_test_route_word_value;
-
-static char opened_path[128];
-static char removed_path[128];
-static char renamed_from[128];
-static char renamed_to[128];
-static uint32_t open_flags, open_calls, write_calls, close_calls, remove_calls, rename_calls;
-static uint32_t diag_dump_calls;
+uint32_t fx_test_z63_media_error;
+static uint32_t route_word = UINT32_C(0x17c5eae7);
+static char opened[128], removed[128], renamed_from[128], renamed_to[128];
+static uint32_t open_calls, write_calls, close_calls, remove_calls, rename_calls;
 static int32_t open_result = 7;
 static uint32_t write_result, close_result, rename_result;
-static char file_bytes[16384];
 static uint32_t file_length;
+static char file_bytes[512];
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
-uint32_t fx_test_z63_gyro_route_word(void) { return fx_test_route_word_value; }
-
-uint32_t fx_z63_diag_dump_now(void *context)
-{
-    (void)context;
-    ++diag_dump_calls;
-    return 0u;
-}
+int fx_z63_item51_master(const FxZ63Item51 *state) { (void)state; return 1; }
+uint32_t fx_test_z63_gyro_route_word(void) { return route_word; }
+void *fx_memset(void *dst, int value, size_t bytes) { return memset(dst, value, bytes); }
+void *fx_memcpy(void *dst, const void *src, size_t bytes) { return memcpy(dst, src, bytes); }
+void *fx_memmove(void *dst, const void *src, size_t bytes) { return memmove(dst, src, bytes); }
+int fx_memcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
+char *fx_strchr(const char *s, int c) { return strchr(s, c); }
+int fx_strcmp(const char *a, const char *b) { return strcmp(a, b); }
 
 int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t attributes)
 {
-    (void)attributes;
+    (void)flags; (void)attributes;
     ++open_calls;
-    snprintf(opened_path, sizeof(opened_path), "%s", path);
-    open_flags = flags;
+    for (uint32_t i = 0u; i < sizeof(opened); ++i) {
+        opened[i] = path[i];
+        if (!path[i]) break;
+    }
     return open_result;
 }
-
 uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
                                      uint32_t *done, void *arg)
 {
-    (void)fd;
-    (void)arg;
+    (void)fd; (void)arg;
     ++write_calls;
-    if (write_result)
-        return write_result;
+    if (write_result) return write_result;
     assert(file_length + bytes <= sizeof(file_bytes));
     memcpy(file_bytes + file_length, data, bytes);
     file_length += bytes;
-    *done = bytes;
+    if (done) *done = bytes;
     return 0u;
 }
-
 uint32_t fx_card_boot_close(void *context, int32_t fd)
 {
-    (void)context;
-    (void)fd;
-    ++close_calls;
-    return close_result;
+    (void)context; (void)fd;
+    ++close_calls; return close_result;
 }
-
 uint32_t fx_z63_journal_native_remove(const char *path)
 {
     ++remove_calls;
-    snprintf(removed_path, sizeof(removed_path), "%s", path);
+    for (uint32_t i = 0u; i < sizeof(removed); ++i) {
+        removed[i] = path[i];
+        if (!path[i]) break;
+    }
     return 0u;
 }
-
 uint32_t fx_z63_pixel_card_rename(const char *from, const char *to)
 {
     ++rename_calls;
-    snprintf(renamed_from, sizeof(renamed_from), "%s", from);
-    snprintf(renamed_to, sizeof(renamed_to), "%s", to);
+    for (uint32_t i = 0u; i < sizeof(renamed_from); ++i) {
+        renamed_from[i] = from[i];
+        renamed_to[i] = to[i];
+        if (!from[i] && !to[i]) break;
+    }
     return rename_result;
 }
 
-static uint8_t evr_obj[0x1300];
+static FxPlatformOwner owner = {
+    .owner = 71u, .generation = 1u, .capabilities = FX_SDK_BINDING,
+};
+static uint64_t cookie;
 
-static void sample(int16_t x, int16_t y, int16_t z)
-{
-    memcpy(evr_obj + 0x1210u,
-           (uint16_t[6]){ (uint16_t)x, (uint16_t)y, (uint16_t)z, 1, 2, 3 }, 12u);
-    assert(fx_z63_gyro_evr_hook((uint64_t)(uintptr_t)evr_obj) == UINT64_C(0x41025488));
+static FxResult call(uint32_t command, const void *data, uint32_t bytes,
+                     FxServiceReply *reply) {
+    FxServiceRequest request;
+    memset(&request, 0, sizeof(request));
+    request.arg[2] = command;
+    request.bytes = bytes;
+    if (bytes) memcpy(request.data, data, bytes);
+    memset(reply, 0, sizeof(*reply));
+    return fx_z63_gyro_resource(0, FX_RESOURCE_CALL, 0, &owner, cookie,
+                                &cookie, &request, reply);
 }
 
-static void reset(void)
-{
+static FxZ63GyroStatus status_now(void) {
+    FxServiceReply reply;
+    assert(call(FX_Z63_GYRO_STATUS_V2, 0, 0, &reply) == FX_OK);
+    assert(reply.bytes == sizeof(FxZ63GyroStatus));
+    FxZ63GyroStatus status;
+    memcpy(&status, reply.data, sizeof(status));
+    return status;
+}
+
+static void reset_all(void) {
     memset(&host_port, 0, sizeof(host_port));
-    memset(evr_obj, 0, sizeof(evr_obj));
-    opened_path[0] = 0;
-    removed_path[0] = 0;
-    renamed_from[0] = 0;
-    renamed_to[0] = 0;
+    fx_test_z63_movie_state = 0u;
+    route_word = UINT32_C(0x17c5eae7);
     open_calls = write_calls = close_calls = remove_calls = rename_calls = 0u;
-    diag_dump_calls = 0u;
     open_result = 7;
     write_result = close_result = rename_result = 0u;
     file_length = 0u;
-    fx_test_z63_movie_state = 0u;
-    fx_test_route_word_value = UINT32_C(0x17c5eae7);
+    opened[0] = removed[0] = renamed_from[0] = renamed_to[0] = '\0';
     fx_z63_gyro_init(&host_port);
+    memset(&owner, 0, sizeof(owner));
+    owner.owner = 71u;
+    owner.generation = 1u;
+    owner.capabilities = FX_SDK_BINDING;
+    cookie = 0u;
 }
 
-static void arm(void)
-{
+static void arm(void) {
     fx_z63_gyro_mark_app_ready(&host_port);
     fx_z63_gyro_set_enabled(&host_port, 1);
     assert(fx_z63_gyro_route_set(&host_port, 1) == 0);
@@ -113,86 +124,121 @@ static void arm(void)
     assert(atomic_load(&fx_z63_gyro_hook_armed) == 1u);
 }
 
-static void start_clip(const char *path)
-{
-    fx_test_z63_movie_state = 2u;
-    sample(-100, 200, -300);
-    sample(4, -5, 6);
-    fx_z63_gyro_note_video_open(path, 1);
-    fx_z63_gyro_tick(&host_port);
-    assert(open_calls == 0u);
-    assert(atomic_load(&host_port.gyro.capturing) == 2u);
+static void attach(void) {
+    FxServiceRequest request;
+    FxServiceReply reply;
+    memset(&request, 0, sizeof(request));
+    assert(fx_z63_gyro_resource(0, FX_RESOURCE_ATTACH, 0, &owner, 0x7171u,
+                                &cookie, &request, &reply) == FX_OK);
+    assert(cookie == 0x7171u);
 }
 
-int main(void)
-{
-    reset();
+static void test_routing_and_raw_capture(void) {
+    reset_all();
     fx_test_z63_movie_state = 2u;
-    sample(1, 2, 3);
+    uint8_t evr[0x1300];
+    memset(evr, 0, sizeof(evr));
+    uint16_t axes[6] = { (uint16_t)-100, 200, (uint16_t)-300, 1, 2, 3 };
+    memcpy(evr + 0x1210u, axes, sizeof(axes));
+    assert(fx_z63_gyro_evr_hook((uint64_t)(uintptr_t)evr) == UINT64_C(0x41025488));
     assert(atomic_load(&host_port.gyro.capturing) == 0u);
     assert(fx_z63_gyro_route_set(&host_port, 1) < 0);
-    assert(atomic_load(&fx_z63_gyro_hook_armed) == 0u);
-
-    reset();
     arm();
-    start_clip("A:\\DCIM\\153_JXCZ\\DSC_3110.~OV");
-    fx_test_z63_movie_state = 0u;
-    fx_z63_gyro_tick(&host_port);
-    assert(open_calls == 1u && open_flags == 0x302u);
-    assert(strcmp(opened_path, "A:\\DCIM\\153_JXCZ\\DSC_3110.tmp") == 0);
-    assert(close_calls == 1u && remove_calls == 2u && rename_calls == 1u);
-    assert(strcmp(renamed_from, opened_path) == 0);
-    assert(strcmp(renamed_to, "A:\\DCIM\\153_JXCZ\\DSC_3110.gcsv") == 0);
-    assert(strcmp(removed_path, "A:\\DCIM\\153_JXCZ\\DSC_3110.gcsv") == 0);
-    assert(atomic_load(&host_port.gyro.recording) == 0u);
-    assert(atomic_load(&host_port.gyro.clips_done) == 1u);
-    assert(atomic_load(&host_port.gyro.rows) == 2u);
-    assert(atomic_load(&host_port.gyro.video_start_events) == 1u);
-    assert(atomic_load(&host_port.gyro.video_end_events) == 1u);
-    assert(atomic_load(&host_port.gyro.commit_rc) == 0u);
-    assert(diag_dump_calls == 1u);
-    file_bytes[file_length] = 0;
-    assert(strncmp(file_bytes, "GYROFLOW IMU LOG\nversion,1.3\n", 28u) == 0);
-    assert(strstr(file_bytes, "0,-100,200,-300\n") != 0);
-    assert(strstr(file_bytes, ",4,-5,6\n") != 0);
+    assert(fx_z63_gyro_evr_hook((uint64_t)(uintptr_t)evr) == UINT64_C(0x41025488));
+    assert(atomic_load(&host_port.gyro.capturing) == 1u);
+    assert(atomic_load(&host_port.gyro.samples) == 1u);
+    fx_z63_gyro_note_video_open("A:\\DCIM\\100NV\\DSC_0001.~OV", 1);
+    assert(atomic_load(&host_port.gyro.path_captured) == 1u);
 
-    reset();
-    arm();
-    start_clip("A:\\DCIM\\153_JXCZ\\DSC_3111.~OV");
-    open_result = -5;
-    fx_test_z63_movie_state = 0u;
-    fx_z63_gyro_tick(&host_port);
-    assert(open_calls == 1u && close_calls == 0u && remove_calls == 1u && rename_calls == 0u);
-    assert(atomic_load(&host_port.gyro.open_rc) == (uint32_t)-5);
-    assert(atomic_load(&host_port.gyro.clips_done) == 0u);
+    attach();
+    FxZ63GyroStatus status = status_now();
+    assert(status.enabled == 1u && status.app_ready == 1u &&
+           status.route_installed == 1u && status.hook_armed == 1u);
+    assert(status.samples == 1u && status.ring_count == 1u &&
+           status.tick_hz == 24000000u && status.path_sequence != 0u);
 
-    reset();
-    arm();
-    start_clip("A:\\DCIM\\153_JXCZ\\DSC_3112.~OV");
-    write_result = UINT32_C(0x80000023);
-    fx_test_z63_movie_state = 0u;
-    fx_z63_gyro_tick(&host_port);
-    assert(close_calls == 1u && remove_calls == 2u && rename_calls == 0u);
-    assert(atomic_load(&host_port.gyro.write_rc) == UINT32_C(0x80000023));
-    assert(atomic_load(&host_port.gyro.clips_done) == 0u);
+    FxServiceReply reply;
+    assert(call(FX_Z63_GYRO_VIDEO_PATH, 0, 0, &reply) == FX_OK);
+    assert(reply.bytes == 260u);
+    assert(strcmp((const char *)reply.data, "A:\\DCIM\\100NV\\DSC_0001.~OV") == 0);
 
-    reset();
-    arm();
-    start_clip("A:\\DCIM\\153_JXCZ\\DSC_3113.~OV");
-    close_result = UINT32_C(0x80000024);
-    fx_test_z63_movie_state = 0u;
-    fx_z63_gyro_tick(&host_port);
-    assert(close_calls == 1u && remove_calls == 2u && rename_calls == 0u);
-    assert(atomic_load(&host_port.gyro.close_rc) == UINT32_C(0x80000024));
-    assert(atomic_load(&host_port.gyro.clips_done) == 0u);
+    FxZ63GyroReadRequest read = { 12u, 0u };
+    assert(call(FX_Z63_GYRO_SAMPLE_READ, &read, sizeof(read), &reply) == FX_OK);
+    assert(reply.value[0] == 1u && reply.bytes == sizeof(FxZ63GyroSampleWire));
+    FxZ63GyroSampleWire sample;
+    memcpy(&sample, reply.data, sizeof(sample));
+    assert(sample.ticks == 24000000u && sample.v[0] == -100 &&
+           sample.v[1] == 200 && sample.v[2] == -300);
+    assert(call(FX_Z63_GYRO_SAMPLE_READ, &read, sizeof(read), &reply) == FX_OK);
+    assert(reply.value[0] == 0u && reply.bytes == 0u);
+}
 
-    reset();
-    arm();
-    fx_test_route_word_value = UINT32_C(0x14000009);
-    fx_z63_gyro_set_enabled(&host_port, 0);
-    assert(fx_z63_gyro_route_set(&host_port, 1) < 0);
-    assert(atomic_load(&fx_z63_gyro_hook_armed) == 0u);
+static void test_file_primitives_and_publish(void) {
+    reset_all();
+    attach();
+    FxServiceReply reply;
+    FxZ63GyroFileOpen open;
+    memset(&open, 0, sizeof(open));
+    strcpy(open.path, "A:\\DCIM\\100NV\\DSC_0001.tmp");
+    open.flags = 0x302u;
+    assert(call(FX_Z63_GYRO_FILE_OPEN, &open, sizeof(open), &reply) == FX_INTERRUPTED);
+    assert(open_calls == 0u);
 
-    puts("gyro sidecar fixture ok");
+    fx_z63_gyro_mark_app_ready(&host_port);
+    assert(call(FX_Z63_GYRO_FILE_OPEN, &open, sizeof(open), &reply) == FX_OK);
+    assert((uint32_t)reply.value[0] == 7u && open_calls == 1u);
+    assert(strcmp(opened, open.path) == 0);
+    FxZ63GyroFileWrite write;
+    memset(&write, 0, sizeof(write));
+    write.handle = 7u;
+    write.bytes = 4u;
+    memcpy(write.data, "test", 4u);
+    assert(call(FX_Z63_GYRO_FILE_WRITE, &write, sizeof(write), &reply) == FX_OK);
+    assert((uint32_t)reply.value[0] == 0u && write_calls == 1u &&
+           file_length == 4u && memcmp(file_bytes, "test", 4u) == 0);
+    FxZ63GyroFileHandle handle = { 7u, 0u };
+    assert(call(FX_Z63_GYRO_FILE_CLOSE, &handle, sizeof(handle), &reply) == FX_OK);
+    assert(close_calls == 1u && (uint32_t)reply.value[0] == 0u);
+    FxZ63GyroFilePath path_file;
+    memset(&path_file, 0, sizeof(path_file));
+    strcpy(path_file.path, "A:\\DCIM\\100NV\\DSC_0001.gcsv");
+    assert(call(FX_Z63_GYRO_FILE_REMOVE, &path_file, sizeof(path_file), &reply) == FX_OK);
+    assert(remove_calls == 1u && strcmp(removed, path_file.path) == 0);
+    FxZ63GyroFileRename rename_file;
+    memset(&rename_file, 0, sizeof(rename_file));
+    strcpy(rename_file.from, open.path);
+    strcpy(rename_file.to, path_file.path);
+    assert(call(FX_Z63_GYRO_FILE_RENAME, &rename_file, sizeof(rename_file), &reply) == FX_OK);
+    assert(rename_calls == 1u && strcmp(renamed_to, path_file.path) == 0);
+
+    FxZ63GyroPublish published;
+    memset(&published, 0, sizeof(published));
+    published.clips_done = 2u;
+    published.rows = 12u;
+    published.recording = 1u;
+    published.last_error = 0u;
+    published.open_rc = 0u;
+    published.write_rc = 0u;
+    published.close_rc = 0u;
+    published.commit_rc = 0u;
+    published.video_start_events = 3u;
+    published.video_end_events = 2u;
+    published.path_captured = 4u;
+    published.last_movie_state = 2u;
+    published.last_live = 1u;
+    assert(call(FX_Z63_GYRO_PUBLISH, &published, sizeof(published), &reply) == FX_OK);
+    uint32_t legacy[4];
+    assert(call(FX_Z63_GYRO_STATUS, 0, 0, &reply) == FX_OK);
+    assert(reply.bytes == sizeof(legacy));
+    memcpy(legacy, reply.data, sizeof(legacy));
+    assert(legacy[0] == 2u && legacy[1] == 12u && legacy[2] == 1u && legacy[3] == 0u);
+    uint32_t diag[16];
+    fx_z63_gyro_debug_snapshot(&host_port, diag);
+    assert(diag[4] == 0u && diag[6] == 3u && diag[7] == 2u && diag[9] == 12u);
+}
+
+int main(void) {
+    test_routing_and_raw_capture();
+    test_file_primitives_and_publish();
     return 0;
 }

@@ -35,7 +35,7 @@ class Z63ServiceTests(unittest.TestCase):
         self.build_and_run("z63-record-", [
             "src/platform/z63_c201/record_session.c",
             "src/platform/z63_c201/movie_trace_bridge.c",
-            "src/platform/z63_c201/gyro_sidecar.c",
+            "src/platform/z63_c201/gyro_bridge.c",
             "src/platform/z63_c201/item51.c",
             "tests/z63_record_session_fixture.c",
         ], ["-DFX_Z63_RECORD_HOST=1"])
@@ -160,7 +160,7 @@ class Z63ServiceTests(unittest.TestCase):
             sources = [
                 "src/platform/z63_c201/catalog.c",
                 "src/platform/z63_c201/sdk.c",
-                "src/platform/z63_c201/gyro_sidecar.c",
+                "src/platform/z63_c201/gyro_bridge.c",
                 "src/platform/z63_c201/module_stage.c",
                 "src/platform/z63_c201/video_controls.c",
                 "src/platform/z63_c201/photo_color.c",

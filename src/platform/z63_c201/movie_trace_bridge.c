@@ -1,6 +1,6 @@
 #include "movie_trace_bridge.h"
 
-#include "gyro_sidecar.h"
+#include "gyro_bridge.h"
 #include "item51.h"
 #include "port.h"
 #include "prores.h"

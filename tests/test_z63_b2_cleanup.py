@@ -15,7 +15,7 @@ class B2CleanupTests(unittest.TestCase):
                     declarations.append(path.relative_to(ROOT).as_posix())
         self.assertEqual(declarations, ["src/platform/z63_c201/save_diag.h"])
 
-        gyro = (ROOT / "src/platform/z63_c201/gyro_sidecar.c").read_text(
+        gyro = (ROOT / "src/platform/z63_c201/gyro_bridge.c").read_text(
             encoding="utf-8")
         self.assertNotIn("fx_z63_journal_native_write(int32_t", gyro)
         movie = (ROOT / "src/platform/z63_c201/movie_trace_bridge.c").read_text(
