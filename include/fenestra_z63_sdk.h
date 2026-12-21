@@ -220,4 +220,172 @@ static inline FxResult fx_sdk_z63_nraw_tier(FxSdkClient *c,const FxServiceModule
 static inline FxResult fx_sdk_z63_nraw_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_RESTORE,0u,0,0u);
 }
+
+/* z63.nlog_nr v1: apply or restore one bounded N-Log High ISO NR level.
+ * The Port keeps the saved stock value and refuses while recording or when
+ * the N-Log NR feature is not enabled. */
+#define FX_Z63_NLOG_NR_BINDING "z63.nlog_nr"
+#define FX_Z63_NLOG_NR_VERSION 1u
+#define FX_Z63_NLOG_NR_LEVEL_OFF 0u
+#define FX_Z63_NLOG_NR_LEVEL_LOW 1u
+#define FX_Z63_NLOG_NR_LEVEL_NORMAL 2u
+#define FX_Z63_NLOG_NR_LEVEL_HIGH 3u
+enum { FX_Z63_NLOG_NR_APPLY=0u,FX_Z63_NLOG_NR_RESTORE=1u };
+typedef struct { uint32_t level,reserved; } FxZ63NlogNrRequest;
+_Static_assert(sizeof(FxZ63NlogNrRequest)==8u,"Z63 N-Log NR request ABI");
+static inline FxResult fx_sdk_z63_nlog_nr_apply(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    uint32_t level) {
+    const FxZ63NlogNrRequest request={level,0u};
+    if(level>FX_Z63_NLOG_NR_LEVEL_HIGH)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NLOG_NR_APPLY,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_nlog_nr_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NLOG_NR_RESTORE,0u,0,0u);
+}
+
+/* z63.raw.precapture v1: read-only scalar snapshot of the RAW pre-capture
+ * policy and ring counters. No strip, frame, metadata or buffer address is
+ * returned. frame_mode is one of the RAW_PRECAPTURE_FRAME_* values below. */
+#define FX_Z63_RAW_PRECAPTURE_BINDING "z63.raw.precapture"
+#define FX_Z63_RAW_PRECAPTURE_VERSION 1u
+#define FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG 0u
+#define FX_Z63_RAW_PRECAPTURE_FRAME_RAW 1u
+#define FX_Z63_RAW_PRECAPTURE_FRAME_JPEG 3u
+enum { FX_Z63_RAW_PRECAPTURE_STATUS=0u };
+typedef struct {
+    uint32_t allowed,release,quality,compression,frame_mode,hsfc;
+    uint32_t ring_used,ring_rejected,admitted,kept,published,refused,last_refused;
+} FxZ63RawPrecaptureStatus;
+_Static_assert(sizeof(FxZ63RawPrecaptureStatus)==52u,"Z63 RAW pre-capture status ABI");
+static inline FxResult fx_sdk_z63_raw_precapture_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RAW_PRECAPTURE_STATUS,0u,0,0u);
+}
+
+/* camera.photo.pixel_shift v1: inspect and edit bounded group selection.
+ * Paths and work buffers stay in the Port; the EL0 ABI carries only counters,
+ * the selected frame index and scalar state. RUN is deliberately not exposed. */
+#define FX_Z63_PIXEL_SHIFT_BINDING "camera.photo.pixel_shift"
+#define FX_Z63_PIXEL_SHIFT_VERSION 1u
+#define FX_Z63_PIXEL_SHIFT_MAX_FRAMES 32u
+enum { FX_Z63_PIXEL_SHIFT_STATUS=0u,FX_Z63_PIXEL_SHIFT_CYCLE_SIZE=1u,
+       FX_Z63_PIXEL_SHIFT_CLEAR=2u,FX_Z63_PIXEL_SHIFT_TOGGLE=3u };
+typedef struct { uint32_t index,reserved; } FxZ63PixelShiftToggle;
+typedef struct {
+    uint32_t allowed,group_size,frame_count,selected,busy,merge_state,last_result;
+    uint32_t progress_staged,progress_total;
+} FxZ63PixelShiftStatus;
+_Static_assert(sizeof(FxZ63PixelShiftToggle)==8u,"Z63 pixel shift toggle ABI");
+_Static_assert(sizeof(FxZ63PixelShiftStatus)==36u,"Z63 pixel shift status ABI");
+static inline FxResult fx_sdk_z63_pixel_shift_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_pixel_shift_cycle_size(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_CYCLE_SIZE,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_pixel_shift_clear(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_CLEAR,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_pixel_shift_toggle(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t index) {
+    const FxZ63PixelShiftToggle request={index,0u};
+    if(index>=FX_Z63_PIXEL_SHIFT_MAX_FRAMES)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PIXEL_SHIFT_TOGGLE,0u,&request,sizeof(request));
+}
+
+/* z63.photo.tools v1: bounded still-photo tool state and selection. The Port
+ * applies only the four stock image areas; retired/non-stock identities remain
+ * fail-closed. */
+#define FX_Z63_PHOTO_TOOLS_BINDING "z63.photo.tools"
+#define FX_Z63_PHOTO_TOOLS_VERSION 1u
+#define FX_Z63_PHOTO_TOOLS_SDR_JPEG 0u
+#define FX_Z63_PHOTO_TOOLS_SDR_HEIF 1u
+#define FX_Z63_PHOTO_TOOLS_AREA_FX 0u
+#define FX_Z63_PHOTO_TOOLS_AREA_DX 1u
+#define FX_Z63_PHOTO_TOOLS_AREA_16_9 4u
+#define FX_Z63_PHOTO_TOOLS_AREA_1_1 8u
+enum { FX_Z63_PHOTO_TOOLS_STATUS=0u,FX_Z63_PHOTO_TOOLS_SELECT_SDR=1u,
+       FX_Z63_PHOTO_TOOLS_SELECT_AREA=2u,FX_Z63_PHOTO_TOOLS_TOGGLE_RAW=3u,
+       FX_Z63_PHOTO_TOOLS_RESTORE=4u };
+typedef struct { uint32_t value,reserved; } FxZ63PhotoToolsRequest;
+typedef struct {
+    uint32_t menu_allowed,sdr_heif,raw_uncropped,image_area;
+    uint32_t ordinary_mode,routeb_active,sdr_route_ready,reserved;
+} FxZ63PhotoToolsStatus;
+_Static_assert(sizeof(FxZ63PhotoToolsRequest)==8u,"Z63 photo tools request ABI");
+_Static_assert(sizeof(FxZ63PhotoToolsStatus)==32u,"Z63 photo tools status ABI");
+static inline FxResult fx_sdk_z63_photo_tools_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_photo_tools_select_sdr(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t mode) {
+    const FxZ63PhotoToolsRequest request={mode,0u};
+    if(mode>FX_Z63_PHOTO_TOOLS_SDR_HEIF)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_SELECT_SDR,0u,
+                           &request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_photo_tools_select_area(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t area) {
+    const FxZ63PhotoToolsRequest request={area,0u};
+    if(area>FX_Z63_PHOTO_TOOLS_AREA_1_1)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_SELECT_AREA,0u,
+                           &request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_photo_tools_toggle_raw(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_TOGGLE_RAW,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_photo_tools_restore(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_RESTORE,0u,0,0u);
+}
+
+/* camera.photo.enhance v1: bounded exposure-smoothing and long-exposure
+ * dark-current choices. The Port validates ordinary photo mode, preimages,
+ * recording state and persistence before applying a selection. */
+#define FX_Z63_PHOTO_ENHANCE_BINDING "camera.photo.enhance"
+#ifndef FX_Z63_PHOTO_ENHANCE_VERSION
+#define FX_Z63_PHOTO_ENHANCE_VERSION 1u
+#endif
+#define FX_Z63_PHOTO_ENHANCE_FLICKER_OFF 0u
+#define FX_Z63_PHOTO_ENHANCE_FLICKER_LOW 1u
+#define FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH 2u
+#define FX_Z63_PHOTO_ENHANCE_DARK_STOCK 0u
+#define FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED 1u
+enum { FX_Z63_PHOTO_ENHANCE_STATUS=0u,FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER=1u,
+       FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT=2u,FX_Z63_PHOTO_ENHANCE_RESTORE=3u };
+typedef struct { uint32_t level,reserved; } FxZ63PhotoEnhanceRequest;
+typedef struct { uint32_t menu_allowed,flicker,dark_current,reserved; } FxZ63PhotoEnhanceStatus;
+_Static_assert(sizeof(FxZ63PhotoEnhanceRequest)==8u,"Z63 photo enhance request ABI");
+_Static_assert(sizeof(FxZ63PhotoEnhanceStatus)==16u,"Z63 photo enhance status ABI");
+static inline FxResult fx_sdk_z63_photo_enhance_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_photo_enhance_select_flicker(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t level) {
+    const FxZ63PhotoEnhanceRequest request={level,0u};
+    if(level>FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER,0u,
+                           &request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_photo_enhance_select_dark_current(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,uint32_t level) {
+    const FxZ63PhotoEnhanceRequest request={level,0u};
+    if(level>FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT,0u,
+                           &request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_photo_enhance_restore(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_RESTORE,0u,0,0u);
+}
+
+/* z63.opengate is intentionally not bound in this slice. Open Gate geometry
+ * and ProRes Open Gate remain a separate interface so this change does not
+ * duplicate or partially expose that work. z63.dehaze is deferred. */
 #endif

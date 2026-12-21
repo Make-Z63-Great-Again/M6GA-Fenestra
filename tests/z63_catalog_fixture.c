@@ -19,6 +19,11 @@
 #include "sdk_services/z63_nraw.h"
 #include "sdk_services/z63_prores.h"
 #include "sdk_services/z63_view_assist.h"
+#include "sdk_services/z63_nlog_nr.h"
+#include "sdk_services/z63_raw_precapture.h"
+#include "sdk_services/z63_pixel_shift.h"
+#include "sdk_services/z63_photo_tools.h"
+#include "sdk_services/z63_photo_enhance.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -431,6 +436,16 @@ static uint32_t named_menu_show_calls, named_menu_dispatch_calls;
 static int named_gate_enabled = 1;
 static uint32_t named_prores_apply_calls, named_prores_restore_calls;
 static uint32_t named_nraw_tier_calls, named_nraw_restore_calls;
+static uint32_t named_nlog_apply_calls, named_nlog_restore_calls;
+static uint32_t named_nlog_level, named_pixel_status_calls;
+static uint32_t named_pixel_cycle_calls, named_pixel_clear_calls;
+static uint32_t named_pixel_toggle_calls, named_pixel_toggle_index;
+static uint32_t named_tools_status_calls, named_tools_sdr_calls;
+static uint32_t named_tools_area_calls, named_tools_raw_calls;
+static uint32_t named_tools_restore_calls, named_tools_sdr, named_tools_area;
+static uint32_t named_enhance_status_calls, named_enhance_flicker_calls;
+static uint32_t named_enhance_dark_calls, named_enhance_restore_calls;
+static uint32_t named_enhance_flicker, named_enhance_dark;
 
 FxResult z63_svc_tone_resource(const FxServiceRequest *q, FxServiceReply *a) {
     if (!q || !a || q->arg[3] || q->bytes != 8u)
@@ -580,6 +595,145 @@ FxResult z63_svc_nraw_restore(FxPlatformOwner *owner, uint64_t token,
     assert(owner);
     assert(cookie && *cookie == token);
     named_nraw_restore_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_nlog_nr_apply(FxZ63PortState *port, uint32_t level) {
+    assert(port == &port_state && level <= FX_Z63_NLOG_NR_LEVEL_HIGH);
+    named_nlog_level = level;
+    named_nlog_apply_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_nlog_nr_restore(FxZ63PortState *port) {
+    assert(port == &port_state);
+    named_nlog_restore_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
+                                       FxZ63RawPrecaptureStatus *status) {
+    assert(port == &port_state && status);
+    status->allowed = 1u;
+    status->release = 6u;
+    status->quality = 0u;
+    status->compression = 4u;
+    status->frame_mode = FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG;
+    status->hsfc = 0u;
+    status->ring_used = 2u;
+    status->ring_rejected = 1u;
+    status->admitted = 9u;
+    status->kept = 8u;
+    status->published = 7u;
+    status->refused = 3u;
+    status->last_refused = 5u;
+    return FX_OK;
+}
+
+FxResult z63_svc_pixel_shift_status(FxZ63PortState *port,
+                                    FxZ63PixelShiftStatus *status) {
+    assert(port == &port_state && status);
+    named_pixel_status_calls++;
+    status->allowed = 1u;
+    status->group_size = 8u;
+    status->frame_count = 6u;
+    status->selected = 2u;
+    status->busy = 0u;
+    status->merge_state = 1u;
+    status->last_result = 0u;
+    status->progress_staged = 3u;
+    status->progress_total = 8u;
+    return FX_OK;
+}
+
+FxResult z63_svc_pixel_shift_cycle_size(FxZ63PortState *port) {
+    assert(port == &port_state);
+    named_pixel_cycle_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_pixel_shift_clear(FxZ63PortState *port) {
+    assert(port == &port_state);
+    named_pixel_clear_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_pixel_shift_toggle(FxZ63PortState *port, uint32_t index) {
+    assert(port == &port_state);
+    named_pixel_toggle_index = index;
+    named_pixel_toggle_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_tools_status(FxZ63PortState *port,
+                                    FxZ63PhotoToolsStatus *status) {
+    assert(port == &port_state && status);
+    named_tools_status_calls++;
+    status->menu_allowed = 1u;
+    status->sdr_heif = 1u;
+    status->raw_uncropped = 1u;
+    status->image_area = FX_Z63_PHOTO_TOOLS_AREA_DX;
+    status->ordinary_mode = 1u;
+    status->routeb_active = 0u;
+    status->sdr_route_ready = 1u;
+    status->reserved = 0u;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_tools_select_sdr(FxZ63PortState *port, uint32_t mode) {
+    assert(port == &port_state);
+    named_tools_sdr = mode;
+    named_tools_sdr_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_tools_select_area(FxZ63PortState *port, uint32_t area) {
+    assert(port == &port_state);
+    named_tools_area = area;
+    named_tools_area_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_tools_toggle_raw(FxZ63PortState *port) {
+    assert(port == &port_state);
+    named_tools_raw_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_tools_restore(FxZ63PortState *port) {
+    assert(port == &port_state);
+    named_tools_restore_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_enhance_status(FxZ63PortState *port,
+                                      FxZ63PhotoEnhanceStatus *status) {
+    assert(port == &port_state && status);
+    named_enhance_status_calls++;
+    status->menu_allowed = 1u;
+    status->flicker = FX_Z63_PHOTO_ENHANCE_FLICKER_LOW;
+    status->dark_current = FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED;
+    status->reserved = 0u;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_enhance_select_flicker(FxZ63PortState *port, uint32_t level) {
+    assert(port == &port_state);
+    named_enhance_flicker = level;
+    named_enhance_flicker_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_enhance_select_dark_current(FxZ63PortState *port, uint32_t level) {
+    assert(port == &port_state);
+    named_enhance_dark = level;
+    named_enhance_dark_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_enhance_restore(FxZ63PortState *port) {
+    assert(port == &port_state);
+    named_enhance_restore_calls++;
     return FX_OK;
 }
 
@@ -950,6 +1104,11 @@ static void test_named_service_bindings(void) {
         {FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION},
         {FX_Z63_PRO_RES_BINDING, FX_Z63_PRO_RES_VERSION},
         {FX_Z63_NRAW_BINDING, FX_Z63_NRAW_VERSION},
+        {FX_Z63_NLOG_NR_BINDING, FX_Z63_NLOG_NR_VERSION},
+        {FX_Z63_RAW_PRECAPTURE_BINDING, FX_Z63_RAW_PRECAPTURE_VERSION},
+        {FX_Z63_PIXEL_SHIFT_BINDING, FX_Z63_PIXEL_SHIFT_VERSION},
+        {FX_Z63_PHOTO_TOOLS_BINDING, FX_Z63_PHOTO_TOOLS_VERSION},
+        {FX_Z63_PHOTO_ENHANCE_BINDING, FX_Z63_PHOTO_ENHANCE_VERSION},
     };
     for (size_t i = 0u; i < sizeof(services) / sizeof(services[0]); ++i) {
         const FxNamedBinding *binding = fx_platform_find(&owner, services[i].name);
@@ -1075,12 +1234,153 @@ static void test_named_service_bindings(void) {
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 
+    token = named_open(&owner, FX_Z63_NLOG_NR_BINDING, FX_Z63_NLOG_NR_VERSION);
+    FxZ63NlogNrRequest nlog_request = {FX_Z63_NLOG_NR_LEVEL_HIGH, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
+                    &nlog_request, sizeof(nlog_request), &reply) == FX_OK);
+    assert(named_nlog_apply_calls == 1u && named_nlog_level == FX_Z63_NLOG_NR_LEVEL_HIGH);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_RESTORE,
+                    0, 0u, &reply) == FX_OK);
+    assert(named_nlog_restore_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
+                    &nlog_request, sizeof(nlog_request) - 1u, &reply) == FX_ARGUMENT);
+    nlog_request.reserved = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
+                    &nlog_request, sizeof(nlog_request), &reply) == FX_ARGUMENT);
+    nlog_request.reserved = 0u;
+    nlog_request.level = FX_Z63_NLOG_NR_LEVEL_HIGH + 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
+                    &nlog_request, sizeof(nlog_request), &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_RAW_PRECAPTURE_BINDING,
+                       FX_Z63_RAW_PRECAPTURE_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_STATUS,
+                    0, 0u, &reply) == FX_OK);
+    assert(reply.bytes == sizeof(FxZ63RawPrecaptureStatus));
+    FxZ63RawPrecaptureStatus raw_status;
+    memcpy(&raw_status, reply.data, sizeof(raw_status));
+    assert(raw_status.allowed == 1u && raw_status.release == 6u &&
+           raw_status.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG &&
+           raw_status.ring_used == 2u && raw_status.published == 7u &&
+           raw_status.last_refused == 5u);
+    uint32_t extra = 0u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_STATUS,
+                    &extra, sizeof(extra), &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_PIXEL_SHIFT_BINDING, FX_Z63_PIXEL_SHIFT_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_STATUS,
+                    0, 0u, &reply) == FX_OK);
+    FxZ63PixelShiftStatus pixel_status;
+    memcpy(&pixel_status, reply.data, sizeof(pixel_status));
+    assert(reply.bytes == sizeof(pixel_status) && pixel_status.allowed == 1u &&
+           pixel_status.group_size == 8u && pixel_status.progress_total == 8u &&
+           named_pixel_status_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_CYCLE_SIZE,
+                    0, 0u, &reply) == FX_OK);
+    FxZ63PixelShiftToggle pixel_toggle = {1u, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_TOGGLE,
+                    &pixel_toggle, sizeof(pixel_toggle), &reply) == FX_OK);
+    assert(named_pixel_toggle_calls == 1u && named_pixel_toggle_index == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_CLEAR,
+                    0, 0u, &reply) == FX_OK);
+    assert(named_pixel_cycle_calls == 1u && named_pixel_clear_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_TOGGLE,
+                    &pixel_toggle, sizeof(pixel_toggle) - 1u, &reply) == FX_ARGUMENT);
+    pixel_toggle.reserved = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_TOGGLE,
+                    &pixel_toggle, sizeof(pixel_toggle), &reply) == FX_ARGUMENT);
+    pixel_toggle.reserved = 0u;
+    pixel_toggle.index = FX_Z63_PIXEL_SHIFT_MAX_FRAMES;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PIXEL_SHIFT_TOGGLE,
+                    &pixel_toggle, sizeof(pixel_toggle), &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_PHOTO_TOOLS_BINDING, FX_Z63_PHOTO_TOOLS_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_TOOLS_STATUS,
+                    0, 0u, &reply) == FX_OK);
+    FxZ63PhotoToolsStatus tools_status;
+    memcpy(&tools_status, reply.data, sizeof(tools_status));
+    assert(reply.bytes == sizeof(tools_status) && tools_status.menu_allowed == 1u &&
+           tools_status.sdr_heif == 1u &&
+           tools_status.image_area == FX_Z63_PHOTO_TOOLS_AREA_DX &&
+           named_tools_status_calls == 1u);
+    FxZ63PhotoToolsRequest tools_request = {FX_Z63_PHOTO_TOOLS_SDR_HEIF, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_TOOLS_SELECT_SDR,
+                    &tools_request, sizeof(tools_request), &reply) == FX_OK);
+    assert(named_tools_sdr_calls == 1u && named_tools_sdr == FX_Z63_PHOTO_TOOLS_SDR_HEIF);
+    tools_request.value = FX_Z63_PHOTO_TOOLS_AREA_16_9;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_TOOLS_SELECT_AREA,
+                    &tools_request, sizeof(tools_request), &reply) == FX_OK);
+    assert(named_tools_area_calls == 1u && named_tools_area == FX_Z63_PHOTO_TOOLS_AREA_16_9);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_TOOLS_TOGGLE_RAW,
+                    0, 0u, &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_TOOLS_RESTORE,
+                    0, 0u, &reply) == FX_OK);
+    assert(named_tools_raw_calls == 1u && named_tools_restore_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_TOOLS_SELECT_SDR,
+                    &tools_request, sizeof(tools_request) - 1u, &reply) == FX_ARGUMENT);
+    tools_request.reserved = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_TOOLS_SELECT_AREA,
+                    &tools_request, sizeof(tools_request), &reply) == FX_ARGUMENT);
+    tools_request.reserved = 0u;
+    tools_request.value = FX_Z63_PHOTO_TOOLS_SDR_HEIF + 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_TOOLS_SELECT_SDR,
+                    &tools_request, sizeof(tools_request), &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_PHOTO_ENHANCE_BINDING,
+                       FX_Z63_PHOTO_ENHANCE_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_STATUS,
+                    0, 0u, &reply) == FX_OK);
+    FxZ63PhotoEnhanceStatus enhance_status;
+    memcpy(&enhance_status, reply.data, sizeof(enhance_status));
+    assert(reply.bytes == sizeof(enhance_status) && enhance_status.menu_allowed == 1u &&
+           enhance_status.flicker == FX_Z63_PHOTO_ENHANCE_FLICKER_LOW &&
+           enhance_status.dark_current == FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED &&
+           named_enhance_status_calls == 1u);
+    FxZ63PhotoEnhanceRequest enhance_request = {FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER,
+                    &enhance_request, sizeof(enhance_request), &reply) == FX_OK);
+    assert(named_enhance_flicker_calls == 1u &&
+           named_enhance_flicker == FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH);
+    enhance_request.level = FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT,
+                    &enhance_request, sizeof(enhance_request), &reply) == FX_OK);
+    assert(named_enhance_dark_calls == 1u &&
+           named_enhance_dark == FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_RESTORE,
+                    0, 0u, &reply) == FX_OK);
+    assert(named_enhance_restore_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER,
+                    &enhance_request, sizeof(enhance_request) - 1u, &reply) == FX_ARGUMENT);
+    enhance_request.reserved = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT,
+                    &enhance_request, sizeof(enhance_request), &reply) == FX_ARGUMENT);
+    enhance_request.reserved = 0u;
+    enhance_request.level = FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH + 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER,
+                    &enhance_request, sizeof(enhance_request), &reply) == FX_ARGUMENT);
+    enhance_request.level = FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED + 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT,
+                    &enhance_request, sizeof(enhance_request), &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
     atomic_store_explicit(&port_state.fenestra_gate_enforced, 1u, memory_order_release);
     port_state.fenestra_allowed_fn = named_deny_feature;
     static const char *const guarded[] = {
         FX_Z63_LOG_CURVE_BINDING, FX_Z63_VIEW_ASSIST_BINDING,
         FX_Z63_MENU_BINDING, FX_Z63_GATE_BINDING,
         FX_Z63_PRO_RES_BINDING, FX_Z63_NRAW_BINDING,
+        FX_Z63_NLOG_NR_BINDING, FX_Z63_RAW_PRECAPTURE_BINDING,
+        FX_Z63_PIXEL_SHIFT_BINDING, FX_Z63_PHOTO_TOOLS_BINDING,
+        FX_Z63_PHOTO_ENHANCE_BINDING,
     };
     for (size_t i = 0u; i < sizeof(guarded) / sizeof(guarded[0]); ++i)
         assert(named_open_result(&owner, guarded[i], 1u, &reply) == FX_CAPABILITY);

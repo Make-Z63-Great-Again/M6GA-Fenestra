@@ -62,6 +62,15 @@ class Z63ServiceTests(unittest.TestCase):
                 encoding="utf-8")
             self.assertNotIn("uintptr_t", header, name)
 
+    def test_sdk_services_extended_headers_hide_addresses(self):
+        for name in ("z63_nlog_nr.h", "z63_raw_precapture.h",
+                     "z63_pixel_shift.h", "z63_photo_tools.h",
+                     "z63_photo_enhance.h"):
+            header = (ROOT / "src/platform/z63_c201/sdk_services" / name).read_text(
+                encoding="utf-8")
+            self.assertNotIn("uintptr_t", header, name)
+            self.assertNotIn("uint64_t address", header, name)
+
     def test_sdk_services_public_bindings_are_address_free(self):
         header = (ROOT / "include/fenestra_z63_sdk.h").read_text(encoding="utf-8")
         self.assertNotIn("uintptr_t", header)
@@ -69,6 +78,8 @@ class Z63ServiceTests(unittest.TestCase):
         for name in (
             "z63.log_curve", "z63.view_assist", "z63.menu",
             "z63.gate", "z63.prores", "z63.nraw",
+            "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
+            "z63.photo.tools", "camera.photo.enhance",
         ):
             self.assertIn(f'"{name}"', header)
 
@@ -112,6 +123,16 @@ class Z63ServiceTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_file.c",
             "src/memory.c",
             "tests/z63_tone_file_services_fixture.c",
+        ])
+
+    def test_sdk_services_extended_services_fixture(self):
+        self.build_and_run("z63-sdk-extended-", [
+            "src/platform/z63_c201/sdk_services/z63_nlog_nr.c",
+            "src/platform/z63_c201/sdk_services/z63_raw_precapture.c",
+            "src/platform/z63_c201/sdk_services/z63_pixel_shift.c",
+            "src/platform/z63_c201/sdk_services/z63_photo_tools.c",
+            "src/platform/z63_c201/sdk_services/z63_photo_enhance.c",
+            "tests/z63_extended_services_fixture.c",
         ])
 
     def test_catalog_sdk_video_raw_and_photo_color_fixture(self):
