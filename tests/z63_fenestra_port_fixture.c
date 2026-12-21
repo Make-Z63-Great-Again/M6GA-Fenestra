@@ -521,6 +521,7 @@ uint32_t fx_z63_photo_setting_set(uint32_t k, uint32_t v) {
     (void)k; (void)v;
     return 1u;
 }
+FxResult fx_z63_dehaze_preimage_check(void) { return FX_OK; }
 uint32_t fx_z63_photo_ui_find(FxNativePage *p, uint32_t item) {
     (void)p; (void)item; return 0u;
 }
@@ -1229,9 +1230,12 @@ int main(void) {
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     /* R3D NE, safe_format, dehaze and Open Gate add default-off visible rows. */
     assert(u16_eq(txt, u"状态: 已启用 11/25 已存0m"));
-    /* Dehaze has no C2.01 Haze kernel: enabling fails closed and stays off. */
+    /* Dehaze policy lives in its WLM; the Port gate only tracks the switch. */
     assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
-                                             Z63_FEATURE_DEHAZE, 1) == Z63_GATE_ERR_ARM);
+                                             Z63_FEATURE_DEHAZE, 1) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
+    assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
+                                             Z63_FEATURE_DEHAZE, 0) == Z63_GATE_OK);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));

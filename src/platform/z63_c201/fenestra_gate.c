@@ -13,7 +13,7 @@
 #include "prores_writer.h"
 #include "prores_writer_routes.h"
 #include "wav_shutter.h"
-#include "dehaze.h"
+#include "sdk_services/z63_dehaze.h"
 #include "z63_feature_catalog.h"
 #include "fenestra_memory.h"
 #include "save_diag.h"
@@ -240,10 +240,6 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
         if (fx_z63_debug_write_arm && !fx_z63_debug_write_arm(port, 1))
             return Z63_GATE_ERR_ARM;
         break;
-    case Z63_FEATURE_DEHAZE:
-        if (fx_z63_dehaze_arm(port) != FX_OK)
-            return Z63_GATE_ERR_ARM;
-        break;
     case Z63_FEATURE_3D_LUT:
         atomic_fetch_or_explicit(&port->item51.allowed, FX_Z63_ITEM51_ALLOW_LUT3D,
                                  memory_order_release);
@@ -363,10 +359,6 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
     case Z63_FEATURE_CARD_WRITE:
         if (fx_z63_debug_write_arm)
             (void)fx_z63_debug_write_arm(port, 0);
-        break;
-    case Z63_FEATURE_DEHAZE:
-        if (fx_z63_dehaze_rollback(port) != FX_OK)
-            return Z63_GATE_ERR_ROLLBACK;
         break;
     case Z63_FEATURE_WAV_SHUTTER:
         fx_z63_wav_shutter_rollback(port);

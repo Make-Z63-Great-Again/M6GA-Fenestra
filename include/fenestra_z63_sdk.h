@@ -220,4 +220,45 @@ static inline FxResult fx_sdk_z63_nraw_tier(FxSdkClient *c,const FxServiceModule
 static inline FxResult fx_sdk_z63_nraw_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_RESTORE,0u,0,0u);
 }
+/* z63.dehaze v1: C2.01 preimage checks and the single verified stock
+ * Picture Control setting. Policy and menu cycling stay in the WLM. */
+#define FX_Z63_DEHAZE_BINDING "z63.dehaze"
+#define FX_Z63_DEHAZE_VERSION 1u
+#define FX_Z63_DEHAZE_STRENGTH_COUNT 4u
+enum {
+    FX_Z63_DEHAZE_PREIMAGE=0u,
+    FX_Z63_DEHAZE_SETTING_PREIMAGE=1u,
+    FX_Z63_DEHAZE_GET=2u,
+    FX_Z63_DEHAZE_WRITE=3u,
+    FX_Z63_DEHAZE_TAKE_TOGGLE=4u,
+    FX_Z63_DEHAZE_REPORT=5u,
+};
+typedef struct { uint32_t value,reserved; } FxZ63DehazeWrite;
+typedef struct {
+    uint32_t active,strength,preimage_checked,preimage_ok;
+    int32_t error,reserved;
+} FxZ63DehazeReport;
+_Static_assert(sizeof(FxZ63DehazeWrite)==8u,"Z63 dehaze write ABI");
+_Static_assert(sizeof(FxZ63DehazeReport)==24u,"Z63 dehaze report ABI");
+static inline FxResult fx_sdk_z63_dehaze_preimage(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_DEHAZE_PREIMAGE,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_dehaze_setting_preimage(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_DEHAZE_SETTING_PREIMAGE,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_dehaze_get(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_DEHAZE_GET,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_dehaze_write(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,uint32_t value) {
+    const FxZ63DehazeWrite request={value,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_DEHAZE_WRITE,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_dehaze_take_toggle(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_DEHAZE_TAKE_TOGGLE,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_dehaze_report(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    uint32_t active,uint32_t strength,uint32_t preimage_checked,uint32_t preimage_ok,int32_t error) {
+    const FxZ63DehazeReport request={active,strength,preimage_checked,preimage_ok,error,0};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_DEHAZE_REPORT,0u,&request,sizeof(request));
+}
 #endif

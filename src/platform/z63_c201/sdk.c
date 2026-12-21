@@ -54,6 +54,14 @@ extern FxResult z63_svc_nraw_tier(FxPlatformOwner *, uint64_t, uint64_t *,
                                   uint32_t) __attribute__((weak));
 extern FxResult z63_svc_nraw_restore(FxPlatformOwner *, uint64_t,
                                      uint64_t *) __attribute__((weak));
+extern FxResult z63_svc_dehaze_preimage_check(void) __attribute__((weak));
+extern int z63_svc_dehaze_setting_preimage_ok(void) __attribute__((weak));
+extern uint32_t z63_svc_dehaze_setting_get(void) __attribute__((weak));
+extern void z63_svc_dehaze_setting_write(uint32_t,uint32_t *,uint32_t *) __attribute__((weak));
+extern void z63_svc_dehaze_attach(void) __attribute__((weak));
+extern void z63_svc_dehaze_detach(void) __attribute__((weak));
+extern void z63_svc_dehaze_report(const FxZ63DehazeReport *) __attribute__((weak));
+extern uint32_t z63_svc_dehaze_take_toggle(void) __attribute__((weak));
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -217,7 +225,8 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        PREVIEW_FRAME = 13u, MOTION_GYRO = 14u, R3D_NE = 15u,
        SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, Z63_TONE = 18u, Z63_FILE = 19u,
        Z63_LOG_CURVE = 20u, Z63_VIEW_ASSIST = 21u, Z63_MENU = 22u,
-       Z63_GATE = 23u, Z63_PRO_RES = 24u, Z63_NRAW = 25u };
+       Z63_GATE = 23u, Z63_PRO_RES = 24u, Z63_NRAW = 25u,
+       Z63_DEHAZE = 26u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -561,6 +570,65 @@ static FxResult z63_gate_call(FxZ63PortState *port, const FxServiceRequest *q,
     return FX_ARGUMENT;
 }
 
+static FxResult z63_dehaze_call(const FxServiceRequest *q,FxServiceReply *a)
+{
+    if(!q || !a || q->arg[3] || q->arg[2]>UINT32_MAX)
+        return FX_ARGUMENT;
+    uint32_t op=(uint32_t)q->arg[2];
+    a->bytes=0u;
+    if(op==FX_Z63_DEHAZE_PREIMAGE) {
+        if(q->bytes)return FX_ARGUMENT;
+        if(!z63_svc_dehaze_preimage_check)return FX_CAPABILITY;
+        FxResult result=z63_svc_dehaze_preimage_check();
+        if(result!=FX_OK)return result;
+        a->value[0]=1u;
+        return FX_OK;
+    }
+    if(op==FX_Z63_DEHAZE_SETTING_PREIMAGE) {
+        if(q->bytes)return FX_ARGUMENT;
+        if(!z63_svc_dehaze_setting_preimage_ok)return FX_CAPABILITY;
+        a->value[0]=z63_svc_dehaze_setting_preimage_ok()?1u:0u;
+        return FX_OK;
+    }
+    if(op==FX_Z63_DEHAZE_GET) {
+        if(q->bytes)return FX_ARGUMENT;
+        if(!z63_svc_dehaze_setting_get)return FX_CAPABILITY;
+        a->value[0]=z63_svc_dehaze_setting_get();
+        return FX_OK;
+    }
+    if(op==FX_Z63_DEHAZE_WRITE) {
+        if(q->bytes!=sizeof(FxZ63DehazeWrite))return FX_ARGUMENT;
+        if(!z63_svc_dehaze_setting_write)return FX_CAPABILITY;
+        FxZ63DehazeWrite request;
+        memcpy(&request,q->data,sizeof(request));
+        if(request.reserved)return FX_ARGUMENT;
+        uint32_t set_result=0u,readback=0u;
+        z63_svc_dehaze_setting_write(request.value,&set_result,&readback);
+        a->value[0]=set_result;
+        a->value[1]=readback;
+        return FX_OK;
+    }
+    if(op==FX_Z63_DEHAZE_TAKE_TOGGLE) {
+        if(q->bytes)return FX_ARGUMENT;
+        if(!z63_svc_dehaze_take_toggle)return FX_CAPABILITY;
+        a->value[0]=z63_svc_dehaze_take_toggle()?1u:0u;
+        return FX_OK;
+    }
+    if(op==FX_Z63_DEHAZE_REPORT) {
+        if(q->bytes!=sizeof(FxZ63DehazeReport))return FX_ARGUMENT;
+        if(!z63_svc_dehaze_report)return FX_CAPABILITY;
+        FxZ63DehazeReport report;
+        memcpy(&report,q->data,sizeof(report));
+        if(report.reserved || report.active>1u ||
+           report.strength>=FX_Z63_DEHAZE_STRENGTH_COUNT ||
+           report.preimage_checked>1u || report.preimage_ok>1u)
+            return FX_ARGUMENT;
+        z63_svc_dehaze_report(&report);
+        return FX_OK;
+    }
+    return FX_ARGUMENT;
+}
+
 static uint32_t z63_prores_movie(void) {
     return fx_z63_prores_movie_state ? fx_z63_prores_movie_state() : 1u;
 }
@@ -849,6 +917,22 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_nraw_call(port, owner, token, cookie, q, a);
     }
+    if (binding->address == Z63_DEHAZE) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+            if (z63_svc_dehaze_detach) z63_svc_dehaze_detach();
+            return FX_OK;
+        }
+        if (op == FX_RESOURCE_ATTACH) {
+            if (!fx_z63_port_admits_modules()) return FX_INTERRUPTED;
+            if (!z63_svc_dehaze_attach) return FX_CAPABILITY;
+            z63_svc_dehaze_attach();
+            return FX_OK;
+        }
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_dehaze_call(q, a);
+    }
     if (binding->address == VIDEO) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
             !video_binding_allowed(binding))
@@ -1011,6 +1095,9 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_NRAW_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_NRAW_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_NRAW},
+    {.name = FX_Z63_DEHAZE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_DEHAZE_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = Z63_DEHAZE},
 };
 
 static FxResult sdk_resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,

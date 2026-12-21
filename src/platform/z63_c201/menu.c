@@ -25,8 +25,8 @@
 #include "zh_font_loader.h"
 #include "af_overlay.h"
 #include "af_overlay_menu.h"
-#include "dehaze.h"
 #include "save_diag.h"
+#include "sdk_services/z63_dehaze.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu_internal.h"
 #include "../../card_boot_native.h"
@@ -749,16 +749,7 @@ FEATURE_TOGGLE(toggle_safe_format, Z63_FEATURE_SAFE_FORMAT)
 static uint32_t toggle_dehaze(void *context)
 {
     (void)context;
-    FxZ63Menu *state = menu_state();
-    if (!state || !state->owner) return 0u;
-    if (!fx_z63_fenestra_gate_feature_enabled(state->owner, Z63_FEATURE_DEHAZE))
-        return fx_z63_fenestra_gate_set_feature(state->owner, Z63_FEATURE_DEHAZE, 1) ==
-                   Z63_GATE_OK ? 1u : 0u;
-    uint32_t strength = fx_z63_dehaze_strength();
-    if (strength < FX_Z63_DEHAZE_STRENGTH_HIGH)
-        return fx_z63_dehaze_select(state->owner, strength + 1u) == FX_OK ? 1u : 0u;
-    return fx_z63_fenestra_gate_set_feature(state->owner, Z63_FEATURE_DEHAZE, 0) ==
-               Z63_GATE_OK ? 1u : 0u;
+    return fx_z63_dehaze_request_toggle() ? 1u : 0u;
 }
 
 static uintptr_t feature_toggle_action(uint32_t id_code) {
