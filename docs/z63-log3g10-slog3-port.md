@@ -75,6 +75,12 @@ carries a record-only probe (slot 10) that writes the live cfg pointer, the
 N-Log flag and the gamut row index into the cave; DIAG.TXT exports the stock
 gamut, CCT and gain tables with their row and column sums so the matrix
 convention can be settled on a real camera before any gamut swap is attempted.
+The trampoline scratches only x3 and x13, both constants on the stock path at
+0x4111D12C (w3 = 3, x13 = the gamut base), and rebuilds them before the rejoin;
+x16/x17 carry live C7/C3 products there and are not touched. A host test
+interprets the stock window read from the local C2.01 image and the patched
+window from the same entry state and requires X0..X30, SP, NZCV and the frame
+to be bit-identical at 0x4111D130 and after the consumer up to 0x4111D1E8.
 
 The LUT folders are isolated by Log mode. The parser accepts a bounded cube,
 keeps the active generation counter, and reports format, range, I/O, install,

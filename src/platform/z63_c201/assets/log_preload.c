@@ -1,4 +1,4 @@
-#include "h265_log3g10.h"
+﻿#include "h265_log3g10.h"
 #include "z63_fw_addrs.h"
 #include "z63_a64_emit.h"
 
@@ -262,28 +262,33 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
 
     /* LOG3G10_GAMUT @ +0x540: record-only probe on the M1 colour-matrix
      * producer. It finishes the stock movk, stores the live cfg pointer,
-     * the N-Log flag (w12) and the gamut row index (w14) into the cave, and
-     * rejoins stock at 0x4111D130 without changing any matrix input. x16/x17
-     * are reused as scratch; both hold CCT candidates (C7/C3) that stock
-     * narrows with sxth at 0x4111D150/0x4111D160, so they are reloaded from
-     * the stored halfwords first. */
+     * the N-Log flag (w12) and the gamut row index (w14) into the cave, bumps
+     * the hit counter, and rejoins stock at 0x4111D130. The two scratches
+     * are rebuilt to their exact stock values before the rejoin: x13 is the
+     * constant gamut base 0xA029E8E06 (0x4111D114..0x4111D12C) and w3 is 3
+     * (0x4111D11C mov w3,#3, read only by the csel at 0x4111D124). Every
+     * register and the frame are therefore bit-identical to the stock path at
+     * 0x4111D130; none of these instructions touches NZCV. */
     {
         a64_init_buf(&b, w, LOG3G10_GAMUT);
         a64_emit(&b, a64_movk(13u, 0u, 48u, 1u));
-        a64_emit(&b, a64_ldr_lit(16u, LOG3G10_GAMUT + 0x04u, LOG3G10_GAMUT + 0x30u));
-        a64_emit(&b, a64_ldr_w(17u, 16u, 0u));
-        a64_emit(&b, a64_add_imm(17u, 17u, 1u, 0u));
-        a64_emit(&b, a64_str_w(17u, 16u, 0u));
-        a64_emit(&b, a64_str_w(12u, 16u, 4u));
-        a64_emit(&b, a64_str_w(14u, 16u, 8u));
-        a64_emit(&b, a64_str_x(8u, 16u, 16u));
-        a64_emit(&b, a64_ldrsh_w(17u, 31u, 0x32u));
-        a64_emit(&b, a64_ldrsh_w(16u, 31u, 0x3au));
+        a64_emit(&b, a64_ldr_lit(3u, LOG3G10_GAMUT + 0x04u, LOG3G10_GAMUT + 0x40u));
+        a64_emit(&b, a64_str_w(12u, 3u, 4u));
+        a64_emit(&b, a64_str_w(14u, 3u, 8u));
+        a64_emit(&b, a64_str_x(8u, 3u, 16u));
+        a64_emit(&b, a64_ldr_w(13u, 3u, 0u));
+        a64_emit(&b, a64_add_imm(13u, 13u, 1u, 0u));
+        a64_emit(&b, a64_str_w(13u, 3u, 0u));
+        a64_emit(&b, a64_movz(13u, 0x8E06u, 0u, 1u));
+        a64_emit(&b, a64_movk(13u, 0x29Eu, 16u, 1u));
+        a64_emit(&b, a64_movk(13u, 0xAu, 32u, 1u));
+        a64_emit(&b, a64_movk(13u, 0u, 48u, 1u));
+        a64_emit(&b, a64_movz(3u, 3u, 0u, 0u));
         a64_emit_b(&b, Z63_VA_LOG3G10_GAMUT_BACK);
         a64_flush_buf(&b, cave, 0x540u);
         const uint64_t lit = LOG3G10_GAMUT_ST;
         for (uint32_t j = 0u; j < 8u; j++)
-            cave[0x570u + j] = (uint8_t)(lit >> (8u * j));
+            cave[0x580u + j] = (uint8_t)(lit >> (8u * j));
     }
 
     return 0;

@@ -135,6 +135,42 @@ class Item51Tests(unittest.TestCase):
             run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
+    @unittest.skipUnless(os.environ.get("FENESTRA_Z63_ORIGINAL") or os.environ.get("Z63_STOCK_EG_201"),
+                         "set FENESTRA_Z63_ORIGINAL to a C2.01 EG image")
+    def test_slot10_trampoline_register_equivalence(self):
+        """The slot-10 M1 probe trampoline must rejoin stock 0x4111D130 with
+        X0..X30, SP, NZCV and the frame bit-identical to the unpatched path.
+        The stock window is read from the local EG image, so the proof is
+        against the real firmware bytes rather than a copy in the tree."""
+        compiler = shutil.which("clang") or shutil.which("gcc")
+        self.assertIsNotNone(compiler, "Clang or GCC is required")
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="z63-slot10-", dir=build) as temporary:
+            binary = Path(temporary) / "fixture.exe"
+            command = [
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
+                "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
+                "src/platform/z63_c201/item51.c",
+                "src/platform/z63_c201/item51_runtime.c",
+                "src/platform/z63_c201/lut3d.c",
+                "src/platform/z63_c201/nlog_nr_runtime.c",
+                "src/platform/z63_c201/view_assist_runtime.c",
+                "src/platform/z63_c201/sdk_services/z63_log_curve.c",
+                "src/platform/z63_c201/sdk_services/z63_view_assist.c",
+                "src/platform/z63_c201/assets/log_preload.c",
+                "src/sha256.c",
+                "src/memory.c",
+                "tests/z63_item51_runtime_fixture.c",
+                "-o", str(binary),
+            ]
+            built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout.count("slot10 equivalence: ok cave="), 2, run.stdout)
+            self.assertNotIn("slot10 equivalence: skipped", run.stdout)
+
     def test_opengate_geometry_and_header_fixture(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")

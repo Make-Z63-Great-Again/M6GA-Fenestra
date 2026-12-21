@@ -28,8 +28,12 @@ class LogDiagTests(unittest.TestCase):
         preload = (ROOT / "src/platform/z63_c201/assets/log_preload.c").read_text(
             encoding="utf-8")
         self.assertIn("a64_movk(13u, 0u, 48u, 1u)", preload)
-        self.assertIn("a64_ldrsh_w(17u, 31u, 0x32u)", preload)
-        self.assertIn("a64_ldrsh_w(16u, 31u, 0x3au)", preload)
+        # scratch pair is x3/x4; x16/x17 carry live C7/C3 products at 0x4111D12C
+        self.assertIn("a64_ldr_lit(3u,", preload)
+        block = preload.split("LOG3G10_GAMUT @")[1].split("a64_emit_b")[0]
+        self.assertNotIn("(16u,", block)
+        self.assertNotIn("(17u,", block)
+        self.assertIn("a64_movz(3u, 3u, 0u, 0u)", block)  # w3 rebuilt to the stock constant
         # the probe trampoline must not rebase the gamut row pointer
         self.assertNotIn("mov_reg(13u, 16u", preload)
 
