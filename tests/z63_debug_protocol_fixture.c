@@ -482,12 +482,14 @@ int main(void) {
     assert(fx_z63_debug_fs_valid_name("../GATE.CFG", 11u) == 0);
     assert(fx_z63_debug_fs_valid_name("A:\\GATE.CFG", 11u) == 0);
     assert(fx_z63_debug_fs_valid_name("sub/a.CFG", 9u) == 0);
-    assert(fx_z63_debug_fs_valid_name("B_236BBD.FLG", 12u) == 0);
-    assert(fx_z63_debug_fs_valid_name("a.TMP", 5u) == 0);
-    assert(fx_z63_debug_fs_valid_name("a.BAK", 5u) == 0);
-    assert(fx_z63_debug_fs_valid_name("a.exe", 5u) == 0);
+    assert(fx_z63_debug_fs_valid_name("B_236BBD.FLG", 12u) == 1);
+    assert(fx_z63_debug_fs_valid_name("a.TMP", 5u) == 1);
+    assert(fx_z63_debug_fs_valid_name("a.BAK", 5u) == 1);
+    assert(fx_z63_debug_fs_valid_name("a.exe", 5u) == 1);
     assert(fx_z63_debug_fs_valid_name(".CFG", 4u) == 0);
-    assert(fx_z63_debug_fs_valid_name("noext", 5u) == 0);
+    assert(fx_z63_debug_fs_valid_name("noext", 5u) == 1);
+    assert(fx_z63_debug_fs_valid_name("CON.WLM", 7u) == 0);
+    assert(fx_z63_debug_fs_valid_name("AUDIT.LOG", 9u) == 0);
 
     /* Gate get/set */
     request(req, FX_Z63_DEBUG_GATE_SET, 40, 2u, 0,

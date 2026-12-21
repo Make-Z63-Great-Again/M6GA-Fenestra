@@ -127,8 +127,9 @@ static uint32_t backend(void *context, uint16_t opcode, const uint8_t *input,
     (void)context;
     FxZ63PortState *state = fx_z63_port_state();
     if (!state || !fx_z63_ptp_ready()) return FX_PTP_CLOSED;
-    if (opcode == FX_Z63_PTP_DEBUG_BRIDGE)
-        return fx_z63_debug_port_request(state, input, bytes, output, count);
+    /* Plan A: queued debug frames are consumed asynchronously by the
+     * camera.debug.control WLM via PTP_NEXT/PTP_COMMIT, never here. */
+    if (opcode == FX_Z63_PTP_DEBUG_BRIDGE) return FX_PTP_UNSUPPORTED;
     if (opcode == FX_PTP_ECHO && bytes <= FX_PTP_PAYLOAD) {
         memcpy(output, input, bytes);
         *count = bytes;

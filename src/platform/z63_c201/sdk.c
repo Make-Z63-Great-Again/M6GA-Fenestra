@@ -359,7 +359,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        Z63_CALLBACKS = 35u, Z63_FN3 = 36u, MOVIE_TRACE = 37u,
        Z63_AF_OVERLAY = 38u, Z63_FONT = 39u, VIDEO_COLOR_V2 = 40u,
        VIDEO_PHOTO_LOG = 41u, VIDEO_LOG_DISPLAY = 42u,
-       Z63_CARD_CONFIG = 43u, Z63_VIDEO_TONE = 44u };
+       Z63_CARD_CONFIG = 43u, Z63_VIDEO_TONE = 44u, DEBUG_CONTROL = 45u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -1171,6 +1171,9 @@ static FxResult z63_opengate_call(FxZ63PortState *port, const FxServiceRequest *
 extern FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *) __attribute__((weak));
+extern FxResult fx_z63_debug_control_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
+                                      uint64_t, uint64_t *, const FxServiceRequest *,
+                                      FxServiceReply *) __attribute__((weak));
 #ifdef FX_Z63_EMBEDDED
 extern FxResult fx_native_scene_resource(void *, uint32_t, const FxNamedBinding *,
                                           FxPlatformOwner *, uint64_t, uint64_t *,
@@ -1662,6 +1665,15 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             ? fx_z63_debug_resource(port, op, owner, token, cookie, q, a)
             : FX_CAPABILITY;
     }
+    if (binding->address == DEBUG_CONTROL) {
+        if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
+            !gate_allows("debug_bridge"))
+            return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        return port && fx_z63_debug_control_resource
+            ? fx_z63_debug_control_resource(port, op, owner, token, cookie, q, a)
+            : FX_CAPABILITY;
+    }
     if (binding->address == VIDEO_COLOR)
         return readonly_extension(video_color_feature(binding), op);
     if (binding->address == MOTION_GYRO) {
@@ -1818,6 +1830,8 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_FONT_BINDING, .kind = FX_BIND_DEVICE,
      .abi = FX_CALL_DEVICE, .version = FX_Z63_FONT_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_FONT},
+    {.name = "camera.debug.control", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = 1u, .capabilities = FX_SDK_BINDING, .address = DEBUG_CONTROL},
 };
 
 static FxResult sdk_resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,

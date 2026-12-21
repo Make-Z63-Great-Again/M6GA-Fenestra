@@ -2765,6 +2765,7 @@ int main(void) {
     static FxZ63PortState state4;
     memset(&state4, 0, sizeof(state4));
     g_port = &state4;
+    atomic_store(&state4.app_ready, 1u);
     fx_z63_ptp_init(&state4.ptp);
     fx_z63_debug_prepare(&state4);
     fx_z63_ptp_probe(&state4);

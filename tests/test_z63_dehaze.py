@@ -22,7 +22,7 @@ class Z63DehazeTests(unittest.TestCase):
         gate = (ROOT / "src/platform/z63_c201/fenestra_gate.c").read_text(
             encoding="utf-8")
         build = (ROOT / "host/build_z63_card_port.py").read_text(encoding="utf-8")
-        diag = (ROOT / "src/platform/z63_c201/debug_bridge.c").read_text(
+        diag = (ROOT / "src/platform/z63_c201/debug_primitives.c").read_text(
             encoding="utf-8")
         self.assertIn("#define Z63_FEATURE_CATALOG_COUNT 33u", header)
         self.assertIn("Z63_FEATURE_DEHAZE = 33", header)

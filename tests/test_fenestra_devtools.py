@@ -373,7 +373,6 @@ class CardFsHostTests(unittest.TestCase):
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-Wconversion", "-Wshadow", "-I", str(ROOT / "include"),
                 str(ROOT / "src" / "z63_debug_card_fs.c"),
-                str(ROOT / "src" / "z63_debug_protocol.c"),
                 str(ROOT / "src" / "sha256.c"),
                 str(ROOT / "src" / "memory.c"),
                 str(ROOT / "tests" / "z63_card_fs_fixture.c"),
@@ -391,23 +390,37 @@ class DevtoolsCliTests(unittest.TestCase):
         good = (
             "GATE.CFG", "debug_br.wlm", "ZH_CN.HIF", "module.jsn", "meta.json",
             "data.NOR", "S_236BBD.0", "S_236BBD.1", "SND/SHUT1.WAV",
-            "PORTS/P_236BBD.BIN", "FONTS/ZH_CN.HIF",
+            "PORTS/P_236BBD.BIN", "FONTS/ZH_CN.HIF", "A+B-C_1.TXT",
+            "PORTS/AUDIT.LOG", "BOOT.BIN", "LUTS/FUJI.CUBE", "LUTS/my.vlt",
+            "SUB/CUSTOM.DAT", "A/B/C/D/E.TXT", "noext", "tmp.TMP", "bak.BAK",
+            "evil.exe", "B_236BBD.FLG",
         )
         for name in good:
             cli.validate_card_name(name)
         bad = (
-            "../GATE.CFG", "A:\\GATE.CFG", "BACKUP/GATE.CFG", "AUDIT.LOG",
-            "sub/a.CFG", "PORTS/../GATE.CFG", "PORTS//X.BIN", "B_236BBD.FLG",
-            "tmp.TMP", "bak.BAK", "evil.exe", ".CFG", "noext", "a b.CFG",
-            "CON.WLM", "PORTS/CON.WLM", "x" * 44 + ".WLM",
+            "../GATE.CFG", "A:\\GATE.CFG", "/GATE.CFG", "BACKUP/GATE.CFG",
+            "BACKUP/SUB/x.BIN", "AUDIT.LOG", "PORTS/../GATE.CFG",
+            "PORTS//X.BIN", ".CFG", "a b.CFG", "CON.WLM", "PORTS/CON.WLM",
+            "COM1.TXT", "x" * 44 + ".WLM", "bad%name.TXT", "bad~name.TXT",
+            "PORTS/bad#name.BIN", "A/B/C/D/E/F/G/H/I", "x.TXT.",
+            "PORTS/x.txt:stream",
         )
         for name in bad:
             with self.assertRaises(ValueError, msg=name):
                 cli.validate_card_name(name)
-        cli.validate_card_read_path("B_236BBD.FLG")
-        cli.validate_card_read_path("BACKUP/00000001_GATE.CFG.BAK")
-        with self.assertRaises(ValueError):
-            cli.validate_card_read_path("BACKUP/../../../x")
+        for name in (
+            "B_236BBD.FLG", "README", "README.MD", "PORTS/AUDIT.LOG",
+            "AUDIT.LOG", "BOOT.BIN", "LUTS/FUJI.CUBE",
+            "BACKUP/00000001_GATE.CFG.BAK",
+            "BACKUP/00000001_PORTS~P_236BBD.BIN.BAK",
+        ):
+            cli.validate_card_read_path(name)
+        for name in (
+            "BACKUP/../../../x", "bad%name.TXT", "CON.TXT",
+            "BACKUP/bad%name", "PORTS/bad#name.BIN", "PORTS/../GATE.CFG",
+        ):
+            with self.assertRaises(ValueError, msg=name):
+                cli.validate_card_read_path(name)
 
     def test_read_all_cli_combines_standard_ptp_and_fenestra_fallback(self):
         transport = FakeStandardTransport()

@@ -9,7 +9,11 @@ ROOT = Path(__file__).resolve().parents[1]
 class LogDiagTests(unittest.TestCase):
     def test_app_ready_uses_common_dump_and_exposes_log_lut_fields(self):
         port = (ROOT / "src/platform/z63_c201/port.c").read_text(encoding="utf-8")
-        bridge = (ROOT / "src/platform/z63_c201/debug_bridge.c").read_text(encoding="utf-8")
+        startup = (ROOT / "src/platform/z63_c201/startup.c").read_text(encoding="utf-8")
+        bridge = "\n".join(
+            (ROOT / rel).read_text(encoding="utf-8")
+            for rel in ("src/platform/z63_c201/debug_bridge.c",
+                        "src/platform/z63_c201/debug_primitives.c"))
         header = (ROOT / "src/platform/z63_c201/debug_bridge.h").read_text(encoding="utf-8")
         # The Sysc dispatch returns 0 bytes on the camera, so Port only raises the
         # pending bits (1|2|4|8 = 15u) and the settings worker dumps on its next tick.

@@ -7,8 +7,16 @@
 void fx_z63_debug_prepare(FxZ63PortState *);
 void fx_z63_debug_set_preimage(FxZ63PortState *, int ready);
 void fx_z63_debug_session_changed(FxZ63PortState *);
+/* Host-regression compatibility hook only; production uses the control binding. */
 uint32_t fx_z63_debug_port_request(FxZ63PortState *, const uint8_t *, uint32_t,
                                    uint8_t *, uint32_t *);
+int fx_z63_debug_runtime_words_ok(void);
+void fx_z63_debug_disable_locked(FxZ63PortState *, const char *reason);
+void fx_z63_debug_fs_abort(FxZ63PortState *);
+void fx_z63_debug_fill_backend(FxZ63PortState *, FxZ63DebugBackend *);
+FxResult fx_z63_debug_control_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
+                                       uint64_t, uint64_t *, const FxServiceRequest *,
+                                       FxServiceReply *);
 FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                uint64_t, uint64_t *, const FxServiceRequest *,
                                FxServiceReply *);

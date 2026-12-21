@@ -277,19 +277,25 @@ int main(void) {
     assert(fx_z63_debug_fs_valid_path("SND/SHUT1.WAV", 13u, 1));
     assert(fx_z63_debug_fs_valid_path("data.NOR", 8u, 1));
     assert(fx_z63_debug_fs_valid_path("B_236BBD.FLG", 12u, 0));
+    /* Plan A owner decision: the whole A:FENESTRA subtree is writable. */
+    assert(fx_z63_debug_fs_valid_path("SUB/x.CFG", 9u, 1));
+    assert(fx_z63_debug_fs_valid_path("LUTS/FUJI.CUBE", 14u, 1));
+    assert(fx_z63_debug_fs_valid_path("BOOT.BIN", 8u, 1));
+    assert(fx_z63_debug_fs_valid_path("evil.exe", 8u, 1));
+    assert(fx_z63_debug_fs_valid_path("x.TMP", 5u, 1));
+    assert(fx_z63_debug_fs_valid_path("A/B/C/D/E.TXT", 13u, 1));
     assert(!fx_z63_debug_fs_valid_path("../GATE.CFG", 11u, 1));
     assert(!fx_z63_debug_fs_valid_path("A:\\GATE.CFG", 11u, 1));
     assert(!fx_z63_debug_fs_valid_path("/GATE.CFG", 9u, 1));
     assert(!fx_z63_debug_fs_valid_path("PORTS/../GATE.CFG", 18u, 1));
     assert(!fx_z63_debug_fs_valid_path("PORTS//X.BIN", 13u, 1));
-    assert(!fx_z63_debug_fs_valid_path("SUB/x.CFG", 9u, 1));
     assert(!fx_z63_debug_fs_valid_path("BACKUP/x.CFG", 14u, 1));
     assert(!fx_z63_debug_fs_valid_path("AUDIT.LOG", 9u, 1));
-    assert(!fx_z63_debug_fs_valid_path("evil.exe", 8u, 1));
-    assert(!fx_z63_debug_fs_valid_path("x.TMP", 5u, 1));
-    assert(!fx_z63_debug_fs_valid_path("x.BAK", 5u, 1));
     assert(!fx_z63_debug_fs_valid_path("CON.WLM", 7u, 1));
     assert(!fx_z63_debug_fs_valid_path("PORTS/CON.WLM", 13u, 1));
+    assert(!fx_z63_debug_fs_valid_path("x*name.CFG", 10u, 1));
+    assert(!fx_z63_debug_fs_valid_path("a b.CFG", 7u, 1));
+    assert(!fx_z63_debug_fs_valid_path(".CFG", 4u, 1));
 
     Fake fake;
     memset(&fake, 0, sizeof(fake));
