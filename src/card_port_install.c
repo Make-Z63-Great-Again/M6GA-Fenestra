@@ -67,15 +67,6 @@ static int fx_diag_armed;
 #define FX_ROUTE_KEEP 0
 #endif
 #ifdef FX_PORT_INSTALL_TEST
-#ifndef FX_PORT_BOOT_IS_DDR
-#define FX_PORT_BOOT_IS_DDR(a) ((void)(a), 0)
-#endif
-#ifndef FX_PORT_BOOT_PAGE_ORIGIN
-#define FX_PORT_BOOT_PAGE_ORIGIN(a,p,t) ((void)(a),(*(p)=0u),(*(t)=0u),FX_OK)
-#endif
-#ifndef FX_PORT_BOOT_RESTORE_PAGE
-#define FX_PORT_BOOT_RESTORE_PAGE(a,p,t) ((void)(a),(void)(p),(void)(t),FX_OK)
-#endif
 #ifndef FX_PORT_BOOT_CLEAN_POC
 #define FX_PORT_BOOT_CLEAN_POC(a,n) fx_card_boot_clean((a),(n))
 #endif
@@ -83,9 +74,6 @@ static int fx_diag_armed;
 #define FX_PORT_BOOT_UNMAP_RAW(a) fx_card_boot_unmap_alias(a)
 #define FX_PORT_BOOT_TLB_SYNC() ((void)0)
 #else
-#define FX_PORT_BOOT_IS_DDR(a) fx_card_boot_is_ddr(a)
-#define FX_PORT_BOOT_PAGE_ORIGIN(a,p,t) fx_card_boot_page_origin((a),(p),(t))
-#define FX_PORT_BOOT_RESTORE_PAGE(a,p,t) fx_card_boot_restore_page_origin((a),(p),(t))
 #define FX_PORT_BOOT_CLEAN_POC(a,n) fx_card_boot_clean_poc((a),(n))
 #define FX_PORT_BOOT_MAP_RAW(a,b) fx_card_boot_map_alias_raw((a),(b))
 #define FX_PORT_BOOT_UNMAP_RAW(a) fx_card_boot_unmap_alias_raw(a)
@@ -96,11 +84,8 @@ static struct {
     uintptr_t alias_base;
     uintptr_t ctrl_alias;
     uintptr_t page_va[ROUTE_COUNT];
-    uint64_t page_pa[ROUTE_COUNT];
-    uint32_t page_attr[ROUTE_COUNT];
     uint16_t route_page[ROUTE_COUNT];
     uint16_t mapped;
-    uint8_t page_migrated[ROUTE_COUNT];
     uint8_t route_installed[ROUTE_COUNT];
     uint8_t armed;
 } k_undo;
@@ -208,15 +193,9 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
         if (pi == mapped) {
             uintptr_t alias = FX_ROUTE_ALIAS_PTR(route_aliases_base, mapped);
             k_undo.page_va[mapped] = page;
-            if (!FX_PORT_BOOT_IS_DDR(page)) {
-                result = FX_PORT_BOOT_PAGE_ORIGIN(page, &k_undo.page_pa[mapped],
-                                                   &k_undo.page_attr[mapped]);
-                if (result != FX_OK) break;
-                k_undo.page_migrated[mapped] = 1u;
-            }
 #ifndef FX_PORT_INSTALL_TEST
             /* If a route page lives in SPI NOR XIP (PA == VA), migrate non-MMU pages
-             * to DDR backing first (copy-on-remap); already-DDR pages are a fast no-op. */
+             * to a private DDR copy first; origin is journaled for shutdown restore. */
             result = fx_card_boot_ensure_ddr_copy(page, FX_BOOT_PAGE, 1u);
             if (result != FX_OK) break;
             result = fx_card_boot_map_alias_raw(page, alias);
@@ -407,6 +386,13 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     return result;
 }
 
+void fx_card_port_quiesce(void) {
+    atomic_store_explicit(&fx_card_port_phase, 0u, memory_order_release);
+    uintptr_t alias = k_undo.ctrl_alias ? k_undo.ctrl_alias : FX_ACTIVE_ALIAS();
+    if (fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias) == FX_OK)
+        atomic_fetch_or_explicit(GATE_W(alias), FX_BOOT_GATE_ABORT, memory_order_release);
+}
+
 void fx_card_port_uninstall(void) {
     FxResult result = FX_OK;
     atomic_store_explicit(&fx_card_port_phase, 0u, memory_order_release);
@@ -445,12 +431,8 @@ void fx_card_port_uninstall(void) {
             if (unmapped != FX_OK && result == FX_OK) result = unmapped;
         }
         FX_PORT_BOOT_TLB_SYNC();
-        for (size_t k = 0u; k < k_undo.mapped; ++k) {
-            if (!page_needed[k] || !k_undo.page_migrated[k]) continue;
-            FxResult restored = FX_PORT_BOOT_RESTORE_PAGE(
-                k_undo.page_va[k], k_undo.page_pa[k], k_undo.page_attr[k]);
-            if (restored != FX_OK && result == FX_OK) result = restored;
-        }
+        FxResult restored = fx_card_boot_restore_code_pages();
+        if (restored != FX_OK && result == FX_OK) result = restored;
         FX_PORT_BOOT_TLB_SYNC();
         fx_card_boot_sync_instructions();
         k_undo.armed = 0u;
