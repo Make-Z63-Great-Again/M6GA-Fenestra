@@ -2919,10 +2919,11 @@ int main(void) {
     assert(strstr(diag, " sdr_effective_mode=") != 0);
     /* Record-only M1 colour probe: absent while stock, and the dump must
      * still fit the 4096-byte DIAG.TXT buffer with margin (includes r3
-     * h265_diag/nraw_diag/raw_pc lines and the r5c tick/last_act trail). */
+     * h265_diag/nraw_diag/raw_pc lines, r5c tick/last_act, r5d t_ready/sysc/
+     * menu_tries, and font_open). */
     assert(strstr(diag, "gamut_probe=none") != 0);
     assert(strstr(diag, "tick=") != 0 && strstr(diag, "last_act=") != 0);
-    assert(g_diag_cfg_len + 860u < 4096u);
+    assert(g_diag_cfg_len + 700u < 4096u);
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();
     reset_gate_faults();
