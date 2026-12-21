@@ -222,6 +222,7 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
             for (uint32_t i = 0u; i < workers; ++i)
                 worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
             fx_z63_timing_write(worker_ms, workers);
+            (void)fx_z63_boot_record_write(state);
             /* Best effort only. APP_READY must not wait on card I/O. */
             (void)fx_z63_diag_dump_now(state);
         }

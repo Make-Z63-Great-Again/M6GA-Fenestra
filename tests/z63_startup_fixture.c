@@ -47,6 +47,7 @@ void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) { (void)photo; }
 void fx_z63_movie_trace_tick(FxZ63PortState *state) { (void)state; }
 #include "card_boot_profile.h"
 #include "fenestra_text.h"
+#include "save_diag.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,6 +72,10 @@ static uint32_t arm_removes;
 static const char *const paths[] = {
     "A:\\FENESTRA\\B_236BBD.FLG", "A:\\FENESTRA\\S_236BBD.0", "A:\\FENESTRA\\S_236BBD.1",
 };
+/* Boot record sink: its own buffer so the journal asserts stay untouched. */
+static char bootrec[2048];
+static uint32_t bootrec_len,bootrec_writes;
+static int is_bootrec(const char *path) { return !strcmp(path,"A:\\FENESTRA\\BOOTREC.TXT"); }
 struct FxZ63ModuleWorker { uint32_t phase, entered; };
 static FxZ63ModuleWorker mock_worker;
 static FxZ63ModuleWorker *mock_workers[1];
@@ -159,6 +164,14 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
 void fx_z63_worker_request_stop(FxZ63ModuleWorker *w) { assert(w==&mock_worker); w->phase=FX_Z63_WORKER_STOPPED; }
 uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *w) { return w->phase; }
 int fx_z63_worker_entered(const FxZ63ModuleWorker *w) { return w->entered!=0u; }
+int fx_z63_worker_snapshot(const FxZ63ModuleWorker *worker, FxZ63DebugModule *out) {
+    if (!worker || !out) return 0;
+    memset(out, 0, sizeof(*out));
+    strcpy(out->name, "sample");
+    out->phase = worker->phase;
+    out->entered = worker->entered;
+    return 1;
+}
 uint64_t fx_z63_bootstrap_dispatch(void *message, uint32_t sync)
 {
     (void)message;
@@ -232,10 +245,16 @@ uint32_t fx_card_boot_close(void *ctx, int32_t fd) {
     assert(current == fd);
     current = -1;
     ++closes;
+    if (fd==3) return 0u;
     return (uint32_t)fail_close;
 }
 
 int32_t fx_z63_journal_native_open(const char *path,uint32_t flags,uint32_t attributes) {
+    if (is_bootrec(path)) {
+        assert(flags==0x302u && attributes==FX_Z63_WRITE_ATTR && attached && mounted && current<0);
+        ++opens;current=3;
+        return 3;
+    }
     int id = path_id(path);
     assert(flags==0x101u && !attributes && !sizes[id] && current<0 && !aborted && mounted);
     assert(id ? atomic_load(&port->settings)==FX_Z63_SETTINGS_BUSY : guard && fx_card_port_can_start_workers());
@@ -244,6 +263,11 @@ int32_t fx_z63_journal_native_open(const char *path,uint32_t flags,uint32_t attr
     return id;
 }
 uint32_t fx_z63_journal_native_write(int32_t fd,const void *data,uint32_t bytes,uint32_t *done,void *arg) {
+    if (fd==3) {
+        assert(!arg && bytes<sizeof(bootrec));
+        memcpy(bootrec,data,bytes);bootrec[bytes]=0;bootrec_len=bytes;++bootrec_writes;*done=bytes;
+        return 0u;
+    }
     assert(fd==current && !arg && bytes==FX_STARTUP_RECORD && !aborted);
     assert(fd ? atomic_load(&port->settings)==FX_Z63_SETTINGS_BUSY : guard);
     ++writes;
@@ -254,6 +278,7 @@ uint32_t fx_z63_journal_native_write(int32_t fd,const void *data,uint32_t bytes,
     return 0u;
 }
 uint32_t fx_z63_journal_native_remove(const char *path) {
+    if (is_bootrec(path)) return 0u;
     int id = path_id(path);
     if (aborted) assert(!id && confirmed && mock_worker.phase==FX_Z63_WORKER_STOPPED);
     /* No guard also drops a left-over flag while arming (start window open);
@@ -401,6 +426,14 @@ int main(int argc, char **argv) {
 
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
+    /* APP_READY boot record: one line per plugin plus the journal/media header. */
+    assert(fx_z63_boot_record_write(port)==FX_OK && bootrec_writes==1u);
+    assert(strstr(bootrec,"unclean=0 journal=2 flag_owned=1"));
+    assert(strstr(bootrec,"media_removed=0 card_io_rejected="));
+    assert(strstr(bootrec,"workers=1"));
+    assert(strstr(bootrec,"sample phase=active result=2 entered=1 load_ms=0 stage_ms=0"));
+    assert(!strchr(bootrec,'\n') || strstr(bootrec,"\r\n"));
+    assert(bootrec_len==strlen(bootrec) && bootrec_len<1024u);
     atomic_store(&port->catalog_lock,1u);
     release_catalog_after=2u;
     event(FX_BOOT_SHUTDOWN);

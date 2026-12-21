@@ -9,6 +9,7 @@
 #include "fenestra_gate.h"
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "boot_timing.h"
+#include "save_diag.h"
 
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
@@ -341,4 +342,105 @@ FxResult fx_z63_startup_settings_request(FxZ63PortState *state, uint32_t command
             FX_Z63_SETTINGS_NEXT_OFF : FX_Z63_SETTINGS_NEXT_ON;
     uint32_t idle = FX_Z63_SETTINGS_IDLE;
     return atomic_compare_exchange_strong(&state->settings, &idle, command) ? FX_OK : FX_BUSY;
+}
+
+/* Per-plugin boot record: A:\FENESTRA\BOOTREC.TXT, written once after
+ * APP_READY from the same safe point as LOADTIME.TXT. It answers "which
+ * plugin failed" from the card alone, so it never fails or delays the boot:
+ * every card error just leaves the previous file in place. */
+#define BOOTREC_PATH FX_Z63_CONFIG_DIR "\\BOOTREC.TXT"
+
+/* Owned by module_worker.c: final FxResult and how long the plugin took from
+ * task start to its last phase change. Weak so the record links before the
+ * worker side publishes them. */
+__attribute__((weak)) FxResult fx_z63_worker_result(const FxZ63ModuleWorker *worker)
+{
+    (void)worker;
+    return FX_STATE;
+}
+__attribute__((weak)) uint32_t fx_z63_worker_stage_ms(const FxZ63ModuleWorker *worker)
+{
+    (void)worker;
+    return 0u;
+}
+
+static const char *phase_name(uint32_t phase) {
+    switch (phase) {
+    case FX_Z63_WORKER_LOADING: return "loading";
+    case FX_Z63_WORKER_ACTIVE: return "active";
+    case FX_Z63_WORKER_FINISHED: return "finished";
+    case FX_Z63_WORKER_STOPPED: return "stopped";
+    default: return "fault";
+    }
+}
+
+static uint32_t bootrec_u32(char *out, uint32_t pos, uint32_t cap, uint32_t value) {
+    char digits[10];
+    uint32_t n = 0u;
+    do {
+        digits[n++] = (char)('0' + value % 10u);
+        value /= 10u;
+    } while (value);
+    while (n && pos < cap) out[pos++] = digits[--n];
+    return pos;
+}
+
+static uint32_t bootrec_str(char *out, uint32_t pos, uint32_t cap, const char *text) {
+    for (; *text && pos < cap; ++text) out[pos++] = *text;
+    return pos;
+}
+
+static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
+    uint32_t pos = bootrec_str(out, 0u, cap, "FENESTRA boot record\r\n");
+    pos = bootrec_str(out, pos, cap, "unclean=");
+    pos = bootrec_u32(out, pos, cap, fx_z63_startup_unclean() ? 1u : 0u);
+    pos = bootrec_str(out, pos, cap, " journal=");
+    pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->journal_status, memory_order_acquire));
+    pos = bootrec_str(out, pos, cap, " flag_owned=");
+    pos = bootrec_u32(out, pos, cap, state->startup.owned);
+    pos = bootrec_str(out, pos, cap, "\r\nmedia_removed=");
+    pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->media_removed, memory_order_acquire));
+    pos = bootrec_str(out, pos, cap, " card_io_rejected=");
+    pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->card_io_rejected, memory_order_relaxed));
+    pos = bootrec_str(out, pos, cap, " media_first_error=");
+    pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->media_first_error, memory_order_acquire));
+    pos = bootrec_str(out, pos, cap, "\r\nworkers=");
+    const uint32_t count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
+    pos = bootrec_u32(out, pos, cap, count);
+    pos = bootrec_str(out, pos, cap, "\r\n");
+    for (uint32_t i = 0u; i < count && pos < cap; ++i) {
+        FxZ63ModuleWorker *worker = state->workers[i];
+        FxZ63DebugModule snapshot;
+        if (!fx_z63_worker_snapshot(worker, &snapshot)) continue;
+        pos = bootrec_str(out, pos, cap, snapshot.name[0] ? snapshot.name : "?");
+        pos = bootrec_str(out, pos, cap, " phase=");
+        pos = bootrec_str(out, pos, cap, phase_name(fx_z63_worker_phase(worker)));
+        pos = bootrec_str(out, pos, cap, " result=");
+        pos = bootrec_u32(out, pos, cap, (uint32_t)fx_z63_worker_result(worker));
+        pos = bootrec_str(out, pos, cap, " entered=");
+        pos = bootrec_u32(out, pos, cap, fx_z63_worker_entered(worker) ? 1u : 0u);
+        pos = bootrec_str(out, pos, cap, " load_ms=");
+        pos = bootrec_u32(out, pos, cap, (uint32_t)fx_z63_worker_load_ms(worker));
+        pos = bootrec_str(out, pos, cap, " stage_ms=");
+        pos = bootrec_u32(out, pos, cap, fx_z63_worker_stage_ms(worker));
+        pos = bootrec_str(out, pos, cap, "\r\n");
+    }
+    return pos < cap ? pos : cap;
+}
+
+/* Delete, then create: the stock FS does not rewrite an existing entry in
+ * place (see fx_z63_cfg_store), so a plain create-open could leave the
+ * previous boot's record on the card. */
+FxResult fx_z63_boot_record_write(FxZ63PortState *state) {
+    if (!state || !ready() || !fx_card_port_attachment_ready()) return FX_STATE;
+    static char text[1024];
+    const uint32_t len = bootrec_build(state, text, (uint32_t)sizeof(text) - 1u);
+    text[len] = '\0';
+    (void)fx_z63_journal_native_remove(BOOTREC_PATH);
+    int32_t fd = fx_z63_journal_native_open(BOOTREC_PATH, 0x302u, FX_Z63_WRITE_ATTR);
+    if (fd < 0) return FX_IO;
+    uint32_t written = 0u;
+    uint32_t rc = fx_z63_journal_native_write(fd, text, len, &written, 0);
+    uint32_t closed = fx_card_boot_close(0, fd);
+    return rc == 0u && written == len && closed == 0u ? FX_OK : FX_IO;
 }

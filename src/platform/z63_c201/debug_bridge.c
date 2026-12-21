@@ -90,6 +90,21 @@ static void unlock(FxZ63PortState *state) {
     atomic_store_explicit(&state->debug_lock, 0u, memory_order_release);
 }
 
+/* Shutdown must never wait on a bridge that is stuck inside the card driver:
+ * the fs write probes call native card IO under debug_lock, and a hung SD
+ * transaction would otherwise freeze the camera at power-off until the
+ * battery is pulled. Try for a bounded time, then revoke without the lock. */
+static int lock_shutdown(FxZ63PortState *state) {
+    /* ~1 s total. Yielding lets a merely slow holder finish; a holder stuck
+     * in the driver never releases, and the loop still ends. */
+    for (uint32_t i = 0u; i < 200u; ++i) {
+        if (!atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) return 1;
+        if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
+    }
+    /* Last try: shutdown aborts the boot, which can make wait_ms fail early. */
+    return !atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire);
+}
+
 static int binding_match(const FxZ63PortState *state, FxPlatformOwner *owner, uint64_t token) {
     return token && owner && state->debug_token == token &&
            state->debug_owner == (uintptr_t)owner;
@@ -250,7 +265,7 @@ int fx_z63_debug_write_arm(FxZ63PortState *state, int enable) {
 
 void fx_z63_debug_shutdown(FxZ63PortState *state) {
     if (!state) return;
-    lock(state);
+    const int held = lock_shutdown(state);
     fx_ptp_enable(&state->ptp, 0);
     state->debug.enabled = 0u;
     state->debug.write_enabled = 0u;
@@ -259,11 +274,15 @@ void fx_z63_debug_shutdown(FxZ63PortState *state) {
     state->debug.trigger_action = 0u;
     state->debug_owner = 0u;
     state->debug_token = 0u;
-    debug_fs_abort_locked(state);
-    resume_workers(state);
-    fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                     "shutdown revoked debug bridge and resumed workers");
-    unlock(state);
+    /* Without the lock the card and the fs state belong to the stuck holder:
+     * leave both alone rather than touch the media that is hanging. */
+    if (held) {
+        debug_fs_abort_locked(state);
+        resume_workers(state);
+        fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
+                         "shutdown revoked debug bridge and resumed workers");
+        unlock(state);
+    }
 }
 
 static uint32_t probe_time(void *context) {
