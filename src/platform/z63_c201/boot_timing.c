@@ -34,20 +34,49 @@ __attribute__((weak)) uint64_t fx_z63_worker_load_ms(uint32_t index)
 }
 void fx_z63_bootdiag_enable(void) { s_bootdiag_enabled = 1; }
 
-void fx_z63_bootdiag_write(const char *stage) {
-    if (!s_bootdiag_enabled) return;
+/* Every stage of this boot, oldest first. Stages before APP_READY are only
+ * recorded (no card I/O there); the first enabled call writes them all. */
+#define BOOTDIAG_STAGES 24u
+#define BOOTDIAG_NAME 23u
+static char s_stages[BOOTDIAG_STAGES][BOOTDIAG_NAME + 1u];
+static uint32_t s_stage_count;
+static void stage_record(const char *stage) {
     if (!stage) stage = "unknown";
-    char text[96];
+    if (s_stage_count == BOOTDIAG_STAGES) return;
     uint32_t n = 0u;
-    for (const char *p = "stage="; *p && n < sizeof(text) - 1u; ++p) text[n++] = *p;
-    for (const char *p = stage; *p && n < sizeof(text) - 1u; ++p) text[n++] = *p;
-    if (n < sizeof(text) - 1u) text[n++] = '\n';
+    for (; stage[n] && n < BOOTDIAG_NAME; ++n) s_stages[s_stage_count][n] = stage[n];
+    /* Only a repeat of the stage just before it is dropped. */
+    if (s_stage_count) {
+        const char *last = s_stages[s_stage_count - 1u];
+        uint32_t k = 0u;
+        while (k < n && last[k] == stage[k]) ++k;
+        if (k == n && !last[k]) return;
+    }
+    s_stages[s_stage_count][n] = 0;
+    ++s_stage_count;
+}
+
+FxResult fx_z63_bootdiag_write(const char *stage) {
+    stage_record(stage);
+    if (!s_bootdiag_enabled) return FX_OK;
+    char text[BOOTDIAG_STAGES * (BOOTDIAG_NAME + 8u) + 1u];
+    uint32_t n = 0u;
+    for (uint32_t i = 0u; i < s_stage_count && n < sizeof(text) - 1u; ++i) {
+        for (const char *p = "stage="; *p && n < sizeof(text) - 1u; ++p) text[n++] = *p;
+        for (const char *p = s_stages[i]; *p && n < sizeof(text) - 1u; ++p) text[n++] = *p;
+        if (n < sizeof(text) - 1u) text[n++] = '\n';
+    }
     text[n] = 0;
+    if (!n) return FX_OK;
+    /* Create a new entry every time: the camera keeps an in-place overwrite
+     * of an existing file in the file-service cache only. */
+    (void)fx_z63_journal_native_remove("A:\\FENESTRA\\BOOTDIAG.TXT");
     int32_t fd = fx_z63_journal_native_open("A:\\FENESTRA\\BOOTDIAG.TXT", 0x302u, FX_Z63_WRITE_ATTR);
-    if (fd < 0) return;
+    if (fd < 0) return FX_IO;
     uint32_t written = 0u;
-    (void)fx_z63_journal_native_write(fd, text, n, &written, 0);
-    (void)fx_card_boot_close(0, fd);
+    uint32_t rc = fx_z63_journal_native_write(fd, text, n, &written, 0);
+    uint32_t closed = fx_card_boot_close(0, fd);
+    return rc == 0u && written == n && closed == 0u ? FX_OK : FX_IO;
 }
 _Static_assert(sizeof(k_names) / sizeof(k_names[0]) == FX_T_SLOTS, "timing names match slots");
 
@@ -80,7 +109,7 @@ static uint32_t append_u32(char *out, uint32_t pos, uint32_t cap, uint32_t value
     return pos;
 }
 
-void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
+FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
     char text[FX_T_SLOTS * 32u + 16u * 12u];
     uint32_t len = 0u;
     for (uint32_t i = 0u; i < FX_T_SLOTS; ++i) {
@@ -98,9 +127,11 @@ void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
     }
     if (len < sizeof(text) - 1u) text[len++] = '\n';
     text[len] = '\0';
-    int32_t fd = fx_z63_journal_native_open("A:\\FENESTRA\\LOADTIME.TXT", 0x301u, FX_Z63_WRITE_ATTR);
-    if (fd < 0) return;
+    (void)fx_z63_journal_native_remove("A:\\FENESTRA\\LOADTIME.TXT");
+    int32_t fd = fx_z63_journal_native_open("A:\\FENESTRA\\LOADTIME.TXT", 0x302u, FX_Z63_WRITE_ATTR);
+    if (fd < 0) return FX_IO;
     uint32_t written = 0u;
-    (void)fx_z63_journal_native_write(fd, text, len, &written, 0);
-    (void)fx_card_boot_close(0, fd);
+    uint32_t rc = fx_z63_journal_native_write(fd, text, len, &written, 0);
+    uint32_t closed = fx_card_boot_close(0, fd);
+    return rc == 0u && written == len && closed == 0u ? FX_OK : FX_IO;
 }

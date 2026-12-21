@@ -192,6 +192,17 @@ typedef struct FxZ63PortState {
      * shutdown path, not here. Keep appended fields at the tail. */
     FxZ63PluginResult *plugin_results;
     _Atomic uint32_t plugin_result_count;
+    /* Boot files (LOADTIME/BOOTREC/DIAG) are written by the settings worker,
+     * not by the Sysc APP_READY dispatch: on the camera a file write issued
+     * from that dispatch context returns 0 bytes, while the worker's writes
+     * (GATE.CFG) land. Bit 1 timing, 2 boot record, 4 diag dump. */
+    _Atomic uint32_t boot_files_pending;
+    _Atomic uint32_t boot_files_retry;
+    uint32_t boot_worker_ms[16];
+    uint32_t boot_worker_count;
+    /* Last boot-record attempt, one rc per step: remove, open, write, close;
+     * write bytes follow. Debug readback only. */
+    volatile uint32_t bootrec_rc[5];
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);
@@ -217,6 +228,8 @@ int fx_z63_startup_unclean(void);
 FxResult fx_z63_boot_record_write(FxZ63PortState *);
 void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
+/* Settings-worker tick: gyro, deferred boot files, ProRes, R3D retry, trace. */
+void fx_z63_startup_maintenance(FxZ63PortState *);
 void fx_z63_startup_activate(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);

@@ -11,7 +11,16 @@ class LogDiagTests(unittest.TestCase):
         port = (ROOT / "src/platform/z63_c201/port.c").read_text(encoding="utf-8")
         bridge = (ROOT / "src/platform/z63_c201/debug_bridge.c").read_text(encoding="utf-8")
         header = (ROOT / "src/platform/z63_c201/debug_bridge.h").read_text(encoding="utf-8")
-        self.assertIn("fx_z63_diag_dump_now(state)", port)
+        # APP_READY must not write the card itself: a file write issued in the
+        # Sysc dispatch returns 0 bytes on the camera, so Port only raises the
+        # pending bits and the settings worker dumps on its next tick.
+        self.assertIn("boot_files_pending, 7u", port)
+        self.assertNotIn("fx_z63_diag_dump_now(state)", port)
+        # app_ready is recorded before the enable, so that call cannot write.
+        self.assertLess(port.index('fx_z63_bootdiag_write("app_ready")'),
+                        port.index('fx_z63_bootdiag_enable()'))
+        startup = (ROOT / "src/platform/z63_c201/startup.c").read_text(encoding="utf-8")
+        self.assertIn("fx_z63_diag_dump_now(state)", startup)
         self.assertIn("uint32_t fx_z63_diag_dump_now(FxZ63PortState *)", header)
         for field in (
             "log_type=", "log_selected=", "log_detect=", "file_type=",

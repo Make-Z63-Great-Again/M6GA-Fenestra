@@ -37,13 +37,14 @@ __attribute__((weak)) void fx_z63_timing_set(uint32_t slot, uint32_t ms)
     (void)slot;
     (void)ms;
 }
-__attribute__((weak)) void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count)
+__attribute__((weak)) FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count)
 {
     (void)worker_ms;
     (void)count;
+    return FX_OK;
 }
 __attribute__((weak)) void fx_z63_bootdiag_enable(void) {}
-__attribute__((weak)) void fx_z63_bootdiag_write(const char *stage) { (void)stage; }
+__attribute__((weak)) FxResult fx_z63_bootdiag_write(const char *stage) { (void)stage; return FX_OK; }
 __attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
 {
     (void)context;

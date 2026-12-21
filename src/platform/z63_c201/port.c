@@ -195,8 +195,9 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     if (removed_before_mount)
         fx_z63_port_media_reinsert(fx_z63_port_state());
     if (event == FX_BOOT_APP_READY && !fx_card_port_boot_aborted()) {
-        fx_z63_bootdiag_enable();
+        /* Table only: card I/O starts once the settings worker runs. */
         fx_z63_bootdiag_write("app_ready");
+        fx_z63_bootdiag_enable();
         FxZ63PortState *state = ensure_state();
         if (state) {
             const uint64_t app_began = fx_card_boot_clock_ms(0);
@@ -221,23 +222,23 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
             fx_z63_timing_begin();
             if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
                 fx_z63_menu_install(state);
-            fx_z63_bootdiag_write("menu_install");
-            (void)fx_z63_diag_dump_now(state);
 #if defined(__aarch64__)
             /* After the Port menu: Fn3 touches only stock sites it does not use. */
             fx_z63_fn3_boot(state);
 #endif
             fx_z63_timing_end(FX_T_MENU_INSTALL);
             fx_z63_timing_set(FX_T_APP_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - app_began));
-            uint32_t worker_ms[16] = {0};
             uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
             if (workers > 16u) workers = 16u;
             for (uint32_t i = 0u; i < workers; ++i)
-                worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
-            fx_z63_timing_write(worker_ms, workers);
-            (void)fx_z63_boot_record_write(state);
-            /* Best effort only. APP_READY must not wait on card I/O. */
-            (void)fx_z63_diag_dump_now(state);
+                state->boot_worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
+            state->boot_worker_count = workers;
+            /* No card I/O from the Sysc dispatch: the file-service wait is
+             * refused outside task context (E_CTX) and the wrapper drops that
+             * error, so a write issued here returns 0 bytes on the camera.
+             * The settings worker writes BOOTDIAG, LOADTIME, BOOTREC and DIAG
+             * on its next tick. */
+            atomic_store_explicit(&state->boot_files_pending, 7u, memory_order_release);
         }
     }
     return result;

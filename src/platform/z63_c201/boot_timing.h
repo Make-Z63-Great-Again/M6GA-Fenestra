@@ -1,6 +1,7 @@
 #ifndef FX_Z63_C201_BOOT_TIMING_H
 #define FX_Z63_C201_BOOT_TIMING_H
 #include <stdint.h>
+#include "fenestra.h"
 
 /* Boot phase stopwatch. Each slot keeps the elapsed milliseconds of one named
  * phase so a real-camera boot can be read back from A:\FENESTRA\LOADTIME.TXT. */
@@ -23,7 +24,8 @@ enum {
 };
 
 /* Marks the start of a phase; fx_z63_timing_end(slot) stores its duration. */
-void fx_z63_bootdiag_write(const char *stage);
+/* FX_OK when the stage line reached the card; diagnostics never change boot. */
+FxResult fx_z63_bootdiag_write(const char *stage);
 void fx_z63_bootdiag_enable(void);
 void fx_z63_timing_begin(void);
 void fx_z63_timing_end(uint32_t slot);
@@ -33,5 +35,5 @@ uint32_t fx_z63_timing_get(uint32_t slot);
 /* Writes every slot as "name=ms" lines, then one "workers=a,b,c" line of the
  * per-module load times (count may be 0); silently keeps going when the card
  * cannot take the file so diagnostics never change boot behaviour. */
-void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count);
+FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count);
 #endif
