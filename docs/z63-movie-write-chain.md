@@ -38,7 +38,7 @@
 
 ## Port 侧接线（本分支）
 
-- `src/platform/z63_c201/movie_trace.c` + `movie_trace_routes.S`：路由门替换 `0x402E2704`（`BL 0x402E6474`，原字 `0x94000F5c`）。只在 Fenestra 总开关 ON 时计数（`writes/bytes_lo/errors/last_result/first_write_movie_state/write_while_recording`），参数原样传给 stock 写，结果原样返回。总开关 OFF 时只调 stock 写。
+- `src/platform/z63_c201/movie_trace.c` + `movie_trace_routes.S`：路由门替换 `0x402E2704`（`BL 0x402E6474`，原字 `0x94000F5c`）。只在扩展功能总开关 ON 时计数（`writes/bytes_lo/errors/last_result/first_write_movie_state/write_while_recording`），参数原样传给 stock 写，结果原样返回。总开关 OFF 时只调 stock 写。
 - ProRes 422 安全门控：基线 `fx_z63_prores_read/apply` 与四个 writer 路由（type/template/fourcc/NCTG）只看 `prores_writer_ready/active`，不看总开关。本分支补上总开关：OFF 时行不可写、SET 返回 `FX_CAPABILITY`、路由透明；`fx_z63_prores_master_off` 在总开关关闭/恢复出厂时还原 stock 类型（录像中保持 captured 并置 deferred，不改录像中的文件类型）。
 - 前像：`host/z63_item51_preimages.py` 新增 5 个代码窗口（`movie.task_entry/write_arm/dispatch/block_write/file_write`）与 1 个站点（`movie.write_arm`），SHA-256 对原版镜像计算，全在 stage-6 映射的 EG 代码区，`flags=0`。槽 mailbox `0xA02FB58B8/0xA02FB5928`、信号量、缓冲区是 BSS 运行时对象，无法哈希，不进窗口表。
 

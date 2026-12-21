@@ -152,8 +152,9 @@ class Z63FenestraGateTests(unittest.TestCase):
         )
         # Extract Simplified Chinese OFF-mode literals from menu.c (index 0 rows).
         patterns = {
-            "switch_off": r'u"(Fenestra 总开关: 关闭)"',
-            "switch_on": r'u"(Fenestra 总开关: 开启)"',
+            "title": r'u"(扩展功能)"',
+            "switch_off": r'u"(扩展功能 总开关: 关闭)"',
+            "switch_on": r'u"(扩展功能 总开关: 开启)"',
             "status_off_ok": r'u"(状态: 已关闭 \([^"]+\))"',
             "status_off_err": r'u"(状态: 已关闭 \(回滚[^"]+\))"',
             "status_store_error": r'u"(状态: 保存失败)"',

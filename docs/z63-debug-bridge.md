@@ -6,13 +6,13 @@ explicit `Enable USB debug` / `Disable USB debug` switch and polls the bound
 `z63.debug.bridge` provider. Default state after every boot is **disabled**.
 The FDBG v2 protocol also exposes the controlled card IO devtools described in
 [卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md); card write permission is a
-separate menu feature (`Fenestra -> System -> 卡写入 Card write`, feature id
+separate menu feature (`Extensions -> System -> 卡写入 Card write`, feature id
 31) and defaults **OFF**.
 
 ## Safety boundary
 
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.
-- Card writes are restricted to `A:\FENESTRA\` and require the on-camera menu
+- Card writes are restricted to `A:\FENESTRA\` and require the on-camera Extensions menu
   toggle. `GATE_GET` accepts the Card write feature id 31, while `GATE_SET`
   rejects feature ids `>= 24`, so the host cannot enable
   card write remotely. Path traversal, absolute paths, wildcards, `BACKUP/`

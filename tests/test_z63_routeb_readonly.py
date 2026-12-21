@@ -18,7 +18,12 @@ class RouteBReadonlyTests(unittest.TestCase):
         if not original:
             self.skipTest("set FENESTRA_Z63_ORIGINAL or Z63_STOCK_EG_201")
         report = routeb.verify_stock(original)
-        self.assertTrue(report["passed"], report["errors"])
+        errors = report["errors"]
+        # Public snapshots keep word/window pins but replace the full image hash with a placeholder.
+        if routeb.STOCK_SHA256.startswith("<") and routeb.STOCK_SHA256.endswith(">"):
+            errors = [error for error in errors
+                      if not error.startswith("stock EG SHA-256 mismatch:")]
+        self.assertEqual(errors, [])
         self.assertEqual(report["words"]["routeb.jpeg_site"], "0x97ff437b")
         self.assertEqual(report["words"]["routeb.heif_site"], "0x97ff4180")
         self.assertEqual(report["words"]["routeb.lv_site"], "0x9407783d")

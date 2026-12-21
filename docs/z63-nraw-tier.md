@@ -5,7 +5,7 @@ It adds one stock budget route and one service binding; it does not install
 an encoder, DMA or writer, and it does not claim a real N-RAW recording.
 
 Item 51 also adds the native `Video recording > N-RAW quality` menu under
-the Fenestra master switch. That menu path maps High/Fine/Normal/Basic to the
+the Extensions master switch. That menu path maps High/Fine/Normal/Basic to the
 absolute budget indices 2/1/7/0 (with the existing 6K Open Gate cap); the
 lease-owned mapping below is kept for WLM callers. See
 [the Item 51 note](z63-item51.md) for the preimages and current limits.

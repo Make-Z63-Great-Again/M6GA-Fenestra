@@ -119,7 +119,7 @@ $py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
   "<WorkSpace>/..."
 ```
 
-上卡后（Fenestra 总开关与 USB debug 已由用户显式开启）保持同一镜头、曝光、
+上卡后（扩展功能总开关与 USB debug 已由用户显式开启）保持同一镜头、曝光、
 SDR，依次拍摄六组：FX JPEG L、FX HEIF、FX RAW、DX JPEG、16:9、1:1。每次拍摄后
 用同一 `K` 指针采集快照（没有 `K` 时先只读上次场景快照/日志里的 `K`）：
 

@@ -275,7 +275,7 @@ def _require_write(status):
         raise RuntimeError("FDBG v2 required")
     if not status.get("write_enabled"):
         raise PermissionError(
-            "卡写入权限未开启：请在相机 Fenestra 菜单 > System 打开 Card write"
+            "卡写入权限未开启：请在相机「扩展功能」菜单 > System 打开 Card write"
             "（并确保调试桥已启用/模块已连接）。主机无法远程开启该权限。")
 
 
@@ -366,16 +366,16 @@ def _doctor_checks(bridge, *, require_write=False):
     add("preimage_ok", bool(status.get("preimage_ok")))
     add("debug_enabled", bool(status.get("enabled")))
     add("module_attached", bool(status.get("attached")),
-        hint="ensure debug_bridge.wlm is activated and the Fenestra master is on")
+        hint="ensure debug_bridge.wlm is activated and the Extensions master is on")
     add("write_permission", bool(status.get("write_enabled")),
-        hint="Fenestra menu > System > Card write (default off, host cannot enable)")
+        hint="Extensions menu > System > Card write (default off, host cannot enable)")
     gate_master = _gate_or_none(bridge, 0xFFFFFFFF)
     gate_debug = _gate_or_none(bridge, BRIDGE_FEATURE_ID)
     gate_write = _gate_or_none(bridge, CARD_WRITE_FEATURE_ID)
     add("gate_master", bool(gate_master and gate_master.get("master_on")))
     add("gate_debug_bridge", bool(gate_debug and gate_debug.get("armed")))
     add("gate_card_write", bool(gate_write and gate_write.get("armed")),
-        hint="explicitly toggle Card write in the Fenestra menu")
+        hint="explicitly toggle Card write in the Extensions menu")
     add("limits", True, {
         "per_file_bytes": FS_MAX_FILE_BYTES,
         "fenestra_total_bytes": FS_MAX_TOTAL_BYTES,
