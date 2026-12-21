@@ -95,6 +95,7 @@ class DebugHostProtocolParityTests(unittest.TestCase):
             "FS_WRITE_COMMIT": 26, "FS_WRITE_ABORT": 27, "UI_TAP": 28,
             "UI_GOTO": 29, "UI_STATE": 30, "FS_LIST": 31, "FS_DELETE": 32,
             "FS_BACKUPS": 33, "FS_ROLLBACK": 34, "FS_AUDIT": 35,
+            "PLUGIN_RESULTS": 36,
         })
         self.assertEqual(cli.BRIDGE_OPERATION, 10)
         self.assertEqual(cli.PROTOCOL_VERSION, 2)
@@ -146,6 +147,13 @@ class BridgeServer:
             for seq in range(3, 19)
         ]
         self.log_dropped = 2
+        self.plugin_results = [
+            {"name": f"pl{i}".encode(), "stage": 3 if i != 1 else 1, "result": 0 if i != 1 else 4,
+             "phase": 1 if i != 1 else 3, "elapsed_ms": 10 + i,
+             "fail_kind": 0 if i != 1 else 5, "requested": 0 if i != 1 else 400000,
+             "native": 0, "created": 0 if i != 1 else 11}
+            for i in range(9)
+        ]
 
     def hello(self):
         return (
@@ -227,6 +235,17 @@ class BridgeServer:
                 body.extend(struct.pack(
                     "<4I", module["phase"], module["entered"],
                     module["ui_puts"], module["bytes"]))
+            return self._reply(operation, request_id, 0, bytes(body))
+        if operation == cli.PLUGIN_RESULTS:
+            if not 1 <= arg1 <= 8:
+                return self._reply(operation, request_id, 1)
+            chosen = self.plugin_results[arg0:arg0 + arg1]
+            body = bytearray(struct.pack("<II", len(self.plugin_results), len(chosen)))
+            for plugin in chosen:
+                body.extend(plugin["name"].ljust(16, b"\0"))
+                body.extend(struct.pack(
+                    "<8I", plugin["stage"], plugin["result"], plugin["phase"], plugin["elapsed_ms"],
+                    plugin["fail_kind"], plugin["requested"], plugin["native"], plugin["created"]))
             return self._reply(operation, request_id, 0, bytes(body))
         if operation == cli.LOGS:
             if not 1 <= arg1 <= 8:
@@ -370,6 +389,20 @@ class DebugCliTests(unittest.TestCase):
         page = self.bridge.logs(after=3, count=4)
         self.assertEqual([entry["sequence"] for entry in page["records"]], [4, 5, 6, 7])
         self.assertEqual(page["last_sequence"], 7)
+
+    def test_plugin_results_list_every_outcome(self):
+        listing = self.bridge.plugin_results(4)
+        self.assertEqual(listing["total"], 9)
+        self.assertEqual([entry["index"] for entry in listing["plugins"]], list(range(9)))
+        ok = listing["plugins"][0]
+        self.assertEqual((ok["file"], ok["stage_name"], ok["result_name"]), ("pl0", "entered", "ok"))
+        self.assertEqual((ok["elapsed_ms"], ok["fail_kind_name"]), (10, "none"))
+        refused = listing["plugins"][1]
+        self.assertEqual((refused["stage_name"], refused["result_name"]), ("create_failed", "budget"))
+        self.assertEqual((refused["fail_kind_name"], refused["requested"], refused["created"]),
+                         ("budget", 400000, 11))
+        with self.assertRaises(ValueError):
+            self.bridge.plugin_results(9)
 
     def test_trigger_wait_and_timeout(self):
         result = self.bridge.trigger("selftest", wait=True, timeout=1)

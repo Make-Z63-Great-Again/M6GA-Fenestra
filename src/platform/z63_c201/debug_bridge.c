@@ -352,6 +352,33 @@ static uint32_t probe_module_get(void *context, uint32_t index, FxZ63DebugModule
     return FX_Z63_DEBUG_OK;
 }
 
+static uint32_t probe_plugin_result_count(void *context) { return fx_z63_plugin_result_count(context); }
+
+static uint32_t probe_stack_water(void *context, uint32_t index, uint32_t *native_used, uint32_t *user_used) {
+    return fx_z63_plugin_stack_water(context, index, native_used, user_used) ? FX_Z63_DEBUG_OK
+                                                                             : FX_Z63_DEBUG_BOUNDS;
+}
+
+/* An outcome still being waited on is a stage-0 row, so one undecided plugin
+ * never hides the decided ones behind it. */
+static uint32_t probe_plugin_result_get(void *context, uint32_t index, FxZ63DebugPluginResult *output) {
+    FxZ63PluginResult plugin;
+    if (!output) return FX_Z63_DEBUG_ARGUMENT;
+    memset(output, 0, sizeof(*output));
+    if (!fx_z63_plugin_result_get(context, index, &plugin)) return FX_Z63_DEBUG_OK;
+    for (uint32_t i = 0u; plugin.name[i] && i + 1u < sizeof(output->name); ++i)
+        output->name[i] = plugin.name[i];
+    output->stage = plugin.stage;
+    output->result = plugin.result;
+    output->phase = plugin.phase;
+    output->elapsed_ms = plugin.elapsed_ms;
+    output->fail_kind = plugin.fail.kind;
+    output->requested = plugin.fail.requested;
+    output->native = plugin.fail.native;
+    output->created = plugin.fail.created;
+    return FX_Z63_DEBUG_OK;
+}
+
 static uint32_t probe_menu(void *context, FxZ63DebugMenu *output) {
     (void)context;
     return output && fx_z63_menu_snapshot(output) ? FX_Z63_DEBUG_OK
@@ -2338,6 +2365,8 @@ uint32_t fx_z63_debug_port_request(FxZ63PortState *state, const uint8_t *input,
         probe_ui_tap, probe_ui_goto, probe_ui_state,
         probe_fs_list, probe_fs_delete, probe_fs_backups, probe_fs_rollback,
         probe_fs_audit_read,
+        probe_plugin_result_count, probe_plugin_result_get,
+        probe_stack_water,
     };
     FxZ63DebugMenu menu;
     state->debug.menu_ready =

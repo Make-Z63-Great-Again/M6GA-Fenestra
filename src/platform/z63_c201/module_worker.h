@@ -43,6 +43,8 @@ int fx_z63_worker_entered(const FxZ63ModuleWorker *);
 uint32_t fx_z63_worker_ui_receipts(const FxZ63ModuleWorker *);
 /* Milliseconds the worker spent reading, hashing and mapping its package. */
 uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *);
+/* Read-only stack high-water estimate in bytes (0 before the stack is used). */
+void fx_z63_worker_stack_water(const FxZ63ModuleWorker *,uint32_t *native_used,uint32_t *user_used);
 int fx_z63_worker_snapshot(const FxZ63ModuleWorker *, FxZ63DebugModule *);
 int fx_z63_worker_set_runtime_enabled(FxZ63ModuleWorker *, uint32_t enabled);
 uint32_t fx_z63_worker_runtime_enabled(const FxZ63ModuleWorker *);

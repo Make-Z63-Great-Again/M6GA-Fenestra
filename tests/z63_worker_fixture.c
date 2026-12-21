@@ -124,6 +124,9 @@ FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result
 }
 int fx_z63_session_pending(const FxZ63ModuleSession *s) { (void)s; return 0; }
 FxResult fx_z63_session_close(FxZ63ModuleSession *s) { assert(s); return FX_OK; }
+void fx_z63_session_stack_water(const FxZ63ModuleSession *s,uint32_t *native_used,uint32_t *user_used) {
+    assert(s); *native_used=1234u; *user_used=5678u;
+}
 
 static void reset(void) {
     for(uint32_t i=0u;i<allocations;++i)free(allocated[i]);
@@ -183,8 +186,14 @@ int main(void) {
         run_until_park();
         assert(invocations==4u && fx_z63_worker_entered(worker));
         assert(fx_z63_worker_ui_receipts(worker)==3u);
+        uint32_t native_used=9u,user_used=9u;
+        fx_z63_worker_stack_water(worker,&native_used,&user_used);
+        assert(native_used==1234u && user_used==5678u);
         assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_FAULT && !stops);
     }
+    uint32_t native_used=9u,user_used=9u;
+    fx_z63_worker_stack_water(0,&native_used,&user_used);
+    assert(!native_used && !user_used);
     /* The stock-heap reserve: once the running total would cross the budget a
      * worker is refused before the stock allocator is asked, and named as a
      * budget refusal rather than a task failure. */

@@ -227,6 +227,8 @@ typedef struct FxZ63PortState {
 FxZ63PortState *fx_z63_port_state(void);
 uint32_t fx_z63_plugin_result_count(const FxZ63PortState *);
 int fx_z63_plugin_result_get(const FxZ63PortState *, uint32_t index, FxZ63PluginResult *out);
+/* Read-only stack high-water bytes for the worker at index; 0 when none. */
+int fx_z63_plugin_stack_water(const FxZ63PortState *, uint32_t index, uint32_t *native_used, uint32_t *user_used);
 int fx_z63_port_admits_modules(void);
 int fx_z63_port_can_start_workers(void);
 int fx_z63_data_service_guard_active(void);

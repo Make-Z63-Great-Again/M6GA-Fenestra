@@ -163,6 +163,10 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     return FX_OK;
 }
 void fx_modules_destroy(FxModuleInventory *inventory) { inventory->count=0u; }
+void fx_z63_worker_stack_water(const FxZ63ModuleWorker *w,uint32_t *native_used,uint32_t *user_used) {
+    if(native_used)*native_used=w?1u:0u;
+    if(user_used)*user_used=w?2u:0u;
+}
 FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out,
                              FxZ63PluginFail *fail) {
     assert(fx_z63_data_service_guard_active() && fx_card_port_can_start_workers() && sizes[0]==FX_STARTUP_RECORD);

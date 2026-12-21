@@ -252,6 +252,12 @@ uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *w) {
     return w?atomic_load_explicit(&w->load_ms,memory_order_acquire):0u;
 }
 
+void fx_z63_worker_stack_water(const FxZ63ModuleWorker *w,uint32_t *native_used,uint32_t *user_used) {
+    if(native_used)*native_used=0u;
+    if(user_used)*user_used=0u;
+    if(w)fx_z63_session_stack_water(w->session,native_used,user_used);
+}
+
 int fx_z63_worker_entered(const FxZ63ModuleWorker *w) {
     return w && atomic_load_explicit(&w->entered,memory_order_acquire);
 }

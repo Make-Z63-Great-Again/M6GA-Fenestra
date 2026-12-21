@@ -242,6 +242,17 @@ int fx_z63_plugin_result_get(const FxZ63PortState *state,uint32_t index,FxZ63Plu
     return 1;
 }
 
+/* Only the offline probe calls this; the debug backend keeps the reference so
+ * --gc-sections retains it without changing section retain semantics. */
+int fx_z63_plugin_stack_water(const FxZ63PortState *state,uint32_t index,
+                              uint32_t *native_used,uint32_t *user_used) {
+    if(native_used)*native_used=0u;
+    if(user_used)*user_used=0u;
+    if(!state || !state->workers || index>=atomic_load_explicit(&state->worker_count,memory_order_acquire))return 0;
+    fx_z63_worker_stack_water(state->workers[index],native_used,user_used);
+    return state->workers[index]!=0;
+}
+
 static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *inventory) {
     uint32_t count=0u;
     for(uint32_t i=0u;i<inventory->count;++i)

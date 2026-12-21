@@ -196,6 +196,45 @@ static uint32_t handle_modules(const FxZ63DebugBackend *backend, uint32_t cursor
     return FX_Z63_DEBUG_OK;
 }
 
+/* Same paging as MODULES, one FX_Z63_DEBUG_PLUGIN_RECORD row per plugin. A
+ * plugin whose outcome is not decided yet is reported with stage 0. */
+static uint32_t handle_plugin_results(const FxZ63DebugBackend *backend, uint32_t cursor,
+                                      uint32_t limit, uint8_t *out, uint32_t *bytes) {
+    if (!limit || limit > FX_Z63_DEBUG_MODULE_PAGE) return FX_Z63_DEBUG_ARGUMENT;
+    const uint32_t total =
+        backend && backend->plugin_result_count ? backend->plugin_result_count(backend->context) : 0u;
+    put32(out, total);
+    put32(out + 4, 0u);
+    uint32_t count = 0u;
+    if (cursor < total && backend && backend->plugin_result_get) {
+        for (; count < limit && count < total - cursor; ++count) {
+            FxZ63DebugPluginResult plugin;
+            memset(&plugin, 0, sizeof(plugin));
+            const uint32_t result =
+                backend->plugin_result_get(backend->context, cursor + count, &plugin);
+            if (result != FX_Z63_DEBUG_OK) {
+                put32(out + 4, count);
+                *bytes = 8u + count * FX_Z63_DEBUG_PLUGIN_RECORD;
+                return result;
+            }
+            uint8_t *record = out + 8u + count * FX_Z63_DEBUG_PLUGIN_RECORD;
+            memset(record, 0, FX_Z63_DEBUG_PLUGIN_RECORD);
+            memcpy(record, plugin.name, sizeof(plugin.name));
+            put32(record + 16u, plugin.stage);
+            put32(record + 20u, plugin.result);
+            put32(record + 24u, plugin.phase);
+            put32(record + 28u, plugin.elapsed_ms);
+            put32(record + 32u, plugin.fail_kind);
+            put32(record + 36u, plugin.requested);
+            put32(record + 40u, plugin.native);
+            put32(record + 44u, plugin.created);
+        }
+    }
+    put32(out + 4, count);
+    *bytes = 8u + count * FX_Z63_DEBUG_PLUGIN_RECORD;
+    return FX_Z63_DEBUG_OK;
+}
+
 static uint32_t handle_logs(const FxZ63DebugState *state, uint64_t after,
                             uint32_t limit, uint8_t *out, uint32_t *bytes) {
     if (!limit || limit > 8u) return FX_Z63_DEBUG_ARGUMENT;
@@ -1174,6 +1213,10 @@ uint32_t fx_z63_debug_request(FxZ63DebugState *state, const FxZ63DebugBackend *b
         case FX_Z63_DEBUG_MODULES:
             if (address) status = FX_Z63_DEBUG_ARGUMENT;
             else status = handle_modules(backend, arg0, arg1, data, &data_bytes);
+            break;
+        case FX_Z63_DEBUG_PLUGIN_RESULTS:
+            if (address) status = FX_Z63_DEBUG_ARGUMENT;
+            else status = handle_plugin_results(backend, arg0, arg1, data, &data_bytes);
             break;
         case FX_Z63_DEBUG_LOGS:
             if (arg0) status = FX_Z63_DEBUG_ARGUMENT;

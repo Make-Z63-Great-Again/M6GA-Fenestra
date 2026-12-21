@@ -56,7 +56,7 @@ EXPECTED_BINDINGS = {
     "cfgmenu": [("card.files", 1)],
     "compose": [("camera.display.scene", 1)],
     "false_color": [("camera.video.preview_frame", 1)],
-    "gyro_gcsv": [("camera.motion.gyro", 1), ("card.files", 1)],
+    "gyro_gcsv": [("camera.motion.gyro", 1)],
     "h265_quality": [("camera.video.quality", 1), ("card.files", 1)],
     "nraw_tier": [("camera.video.codec_nraw", 1), ("camera.sensor.window", 1), ("card.files", 1)],
     "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
@@ -252,6 +252,17 @@ FxResult fx_z63_h265_quality_resource(uint32_t op, FxPlatformOwner *o, uint64_t 
 FxResult fx_z63_assets_resource(uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {{
     (void)op; (void)q; (void)a; return FX_OK;
 }}
+const FxNamedBinding *fx_platform_binding(const FxPlatformOwner *o, uint32_t i) {{
+    (void)o; (void)i; return NULL;
+}}
+const FxNamedBinding *fx_platform_find(const FxPlatformOwner *o, const char *name) {{
+    (void)o; (void)name; return NULL;
+}}
+FxResult fx_z63_r3d_ne_resource(uint32_t op, FxPlatformOwner *o, uint64_t t, uint64_t *c,
+                                const FxServiceRequest *q, FxServiceReply *a) {{
+    (void)o; (void)t; (void)c; (void)q; (void)a;
+    return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
+}}
 FxResult fx_z63_debug_resource(FxZ63PortState *p, uint32_t op, FxPlatformOwner *o, uint64_t t,
                                uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) {{
     (void)p; (void)o; (void)t; (void)c; (void)q; (void)a;
@@ -302,7 +313,7 @@ static int ready_binding(const char *name) {{
         "camera.video.controls", "camera.video.codec_prores",
         "camera.video.record_session", "camera.video.paired_exposure",
         "camera.video.desqueeze",
-        "z63.debug.bridge"
+        /* z63.debug.bridge is default-off in the catalog. */
     }};
     for (size_t i = 0u; i < sizeof(ready) / sizeof(ready[0]); ++i) {{
         if (strcmp(name, ready[i]) == 0) return 1;
@@ -398,6 +409,7 @@ int main(void) {{
                 "src/platform/z63_c201/sdk.c",
                 "src/platform/z63_c201/gyro_sidecar.c",
                 "src/platform/z63_c201/assets/font_loader.c",
+                "src/binding_store.c",
                 "src/memory.c",
                 str(fixture),
             ]

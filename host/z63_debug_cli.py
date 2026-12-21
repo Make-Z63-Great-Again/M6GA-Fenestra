@@ -61,6 +61,7 @@ FS_DELETE = 32
 FS_BACKUPS = 33
 FS_ROLLBACK = 34
 FS_AUDIT = 35
+PLUGIN_RESULTS = 36
 V1_OPERATIONS = frozenset((STATUS, REGISTERS, READ_MEMORY, MODULES, LOGS, MENU, TRIGGER))
 
 GATE_MASTER = 0xFFFFFFFF
@@ -181,6 +182,10 @@ REGISTER_NAMES = (
 )
 TRIGGER_ACTIONS = {"selftest": 1, "ui-refresh": 2, "ui_refresh": 2}
 PHASE_NAMES = ("loading", "active", "finished", "stopped", "fault")
+PLUGIN_STAGE_NAMES = ("undecided", "create_failed", "isolated", "entered")
+PLUGIN_FAIL_NAMES = ("none", "scope_memory", "worker_memory", "task_create", "task_resume", "budget", "other")
+FX_RESULT_NAMES = ("ok", "argument", "state", "capability", "budget", "busy", "stale", "timeout", "io",
+                   "bounds", "integrity", "close", "empty", "interrupted")
 KEY_CODES = {
     "up": 1, "down": 2, "left": 3, "right": 4,
     "ok": 5, "menu": 6, "back": 7,
@@ -410,6 +415,48 @@ class DebugBridgeClient:
             if not count or cursor >= total:
                 break
         return {"total": total or 0, "modules": entries}
+
+    def plugin_results(self, page_size=8):
+        """Startup outcome per plugin (stage/result/elapsed_ms/fail), paged like modules."""
+        if not 1 <= page_size <= 8:
+            raise ValueError("plugin result page size must be 1..8")
+        cursor = 0
+        entries = []
+        total = None
+        while True:
+            data, _ = self._request(PLUGIN_RESULTS, arg0=cursor, arg1=page_size)
+            if len(data) < 8:
+                raise ValueError("short plugin result page")
+            page_total, count = struct.unpack_from("<II", data, 0)
+            if total is None:
+                total = page_total
+            if total != page_total or count > page_size or len(data) != 8 + count * 48:
+                raise ValueError("plugin result page geometry differs")
+            for index in range(count):
+                record = data[8 + index * 48:8 + (index + 1) * 48]
+                name = record[:16].split(b"\0", 1)[0].decode("ascii", "replace")
+                stage, result, phase, elapsed_ms, fail_kind, requested, native, created = \
+                    struct.unpack_from("<8I", record, 16)
+                entries.append({
+                    "index": cursor + index,
+                    "file": name,
+                    "stage": stage,
+                    "stage_name": PLUGIN_STAGE_NAMES[stage] if stage < len(PLUGIN_STAGE_NAMES) else "unknown",
+                    "result": result,
+                    "result_name": FX_RESULT_NAMES[result] if result < len(FX_RESULT_NAMES) else "unknown",
+                    "phase": phase,
+                    "phase_name": PHASE_NAMES[phase] if phase < len(PHASE_NAMES) else "unknown",
+                    "elapsed_ms": elapsed_ms,
+                    "fail_kind": fail_kind,
+                    "fail_kind_name": PLUGIN_FAIL_NAMES[fail_kind] if fail_kind < len(PLUGIN_FAIL_NAMES) else "unknown",
+                    "requested": requested,
+                    "native": native,
+                    "created": created,
+                })
+            cursor += count
+            if not count or cursor >= total:
+                break
+        return {"total": total or 0, "plugins": entries}
 
     def logs(self, after=0, count=8, all_records=False):
         if type(after) is not int or not 0 <= after < 1 << 64:
@@ -1027,6 +1074,7 @@ READ_ONLY_COMMANDS = {
     "status", "registers", "read", "modules", "logs", "menu",
     "gate-get", "card-stat", "card-get", "ui-state",
     "config-get", "probe-read", "card-list", "card-backups", "card-audit",
+    "plugin-results",
 }
 
 
@@ -1039,7 +1087,7 @@ def main(argv=None):
         "gate-get", "gate-set", "diag-read", "flag-clear",
         "card-stat", "card-get", "card-put", "card-list", "card-delete",
         "card-backups", "card-rollback", "card-audit",
-        "ui-key", "ui-tap", "ui-goto", "ui-state"))
+        "ui-key", "ui-tap", "ui-goto", "ui-state", "plugin-results"))
     parser.add_argument("--address", type=lambda value: int(value, 0))
     parser.add_argument("--length", type=lambda value: int(value, 0), default=256)
     parser.add_argument("--output", type=Path)
@@ -1105,13 +1153,13 @@ def main(argv=None):
             parser.error("card-rollback requires --name")
     elif args.address is not None or args.output is not None:
         parser.error("--address/--output are only valid with read (or --output with card-get)")
-    if args.command != "modules" and args.page_size != 8:
-        parser.error("--page-size is only valid with modules")
+    if args.command not in ("modules", "plugin-results") and args.page_size != 8:
+        parser.error("--page-size is only valid with modules or plugin-results")
     if args.command != "logs" and (args.after or args.count != 8 or args.all_records):
         parser.error("--after/--count/--all are only valid with logs")
     if args.command == "logs" and (args.after < 0 or args.after >= 1 << 64 or not 1 <= args.count <= 8):
         parser.error("invalid log cursor/count")
-    if args.command == "modules" and not 1 <= args.page_size <= 8:
+    if args.command in ("modules", "plugin-results") and not 1 <= args.page_size <= 8:
         parser.error("--page-size must be 1..8")
     if args.command != "trigger" and (args.action != "selftest" or args.no_wait):
         parser.error("--action/--no-wait are only valid with trigger")
@@ -1192,6 +1240,8 @@ def main(argv=None):
                 result["hex"] = data.hex()
         elif args.command == "modules":
             result = bridge.modules(args.page_size)
+        elif args.command == "plugin-results":
+            result = bridge.plugin_results(args.page_size)
         elif args.command == "logs":
             result = bridge.logs(args.after, args.count, args.all_records)
         elif args.command == "menu":

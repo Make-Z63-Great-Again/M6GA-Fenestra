@@ -93,6 +93,7 @@ enum {
     FX_Z63_DEBUG_FS_BACKUPS,
     FX_Z63_DEBUG_FS_ROLLBACK,
     FX_Z63_DEBUG_FS_AUDIT,
+    FX_Z63_DEBUG_PLUGIN_RESULTS,
 };
 enum {
     FX_Z63_DEBUG_OK = 0u,
@@ -135,6 +136,15 @@ typedef struct {
 } FxZ63DebugModule;
 _Static_assert(sizeof(FxZ63DebugModule) == FX_Z63_DEBUG_MODULE_RECORD,
                "Z63 debug module record ABI");
+/* Startup outcome of one plugin: what the activation wait decided. */
+#define FX_Z63_DEBUG_PLUGIN_RECORD 48u
+typedef struct {
+    char name[16];
+    uint32_t stage, result, phase, elapsed_ms;
+    uint32_t fail_kind, requested, native, created;
+} FxZ63DebugPluginResult;
+_Static_assert(sizeof(FxZ63DebugPluginResult) == FX_Z63_DEBUG_PLUGIN_RECORD,
+               "Z63 debug plugin result record ABI");
 typedef struct {
     uint64_t page_identity, descriptor;
     uint32_t installed, rows, catalog, reserved;
@@ -320,6 +330,12 @@ typedef struct {
     uint32_t (*fs_rollback)(void *, const char *name, FxZ63DebugFsStat *out);
     uint32_t (*fs_audit_read)(void *, uint64_t offset, uint32_t length, uint8_t *out,
                               uint32_t *actual, uint64_t *total_bytes);
+    /* Startup outcome per plugin; index lines up with module_get. */
+    uint32_t (*plugin_result_count)(void *);
+    uint32_t (*plugin_result_get)(void *, uint32_t index, FxZ63DebugPluginResult *out);
+    /* Read-only stack high-water bytes; kept for the offline probe and any
+     * future host diagnostic. */
+    uint32_t (*stack_water)(void *, uint32_t index, uint32_t *native_used, uint32_t *user_used);
 } FxZ63DebugBackend;
 
 void fx_z63_debug_init(FxZ63DebugState *);

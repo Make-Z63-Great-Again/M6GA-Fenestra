@@ -52,6 +52,27 @@ static uint32_t fake_module_get(void *context, uint32_t index, FxZ63DebugModule 
     out->bytes = 100u + index;
     return FX_Z63_DEBUG_OK;
 }
+static uint32_t fake_plugin_result_count(void *context) {
+    (void)context;
+    return 4u;
+}
+static uint32_t fake_plugin_result_get(void *context, uint32_t index, FxZ63DebugPluginResult *out) {
+    (void)context;
+    if (index >= 4u) return FX_Z63_DEBUG_BOUNDS;
+    memset(out, 0, sizeof(*out));
+    /* Row 3 is still undecided: all zero, stage 0. */
+    if (index == 3u) return FX_Z63_DEBUG_OK;
+    out->name[0] = (char)('a' + index);
+    out->stage = index == 1u ? 1u : 3u;
+    out->result = index == 1u ? 4u : 0u;
+    out->phase = index == 1u ? 3u : 1u;
+    out->elapsed_ms = 10u + index;
+    out->fail_kind = index == 1u ? 6u : 0u;
+    out->requested = index == 1u ? 400000u : 0u;
+    out->native = index == 1u ? 0u : 0u;
+    out->created = index == 1u ? 11u : 0u;
+    return FX_Z63_DEBUG_OK;
+}
 static uint32_t fake_menu(void *context, FxZ63DebugMenu *out) {
     Fake *f = context;
     ++f->menus;
@@ -283,6 +304,8 @@ int main(void) {
         fake_fs_write_begin, fake_fs_write_chunk, fake_fs_write_commit, fake_fs_write_abort,
         fake_ui_tap, fake_ui_goto, fake_ui_state,
         0, 0, 0, 0, 0,
+        fake_plugin_result_count, fake_plugin_result_get,
+        0,
     };
     uint8_t req[600], reply[801];
     uint32_t bytes = 0;
@@ -329,6 +352,25 @@ int main(void) {
     assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
     assert(r32(reply + 36) == 1u && reply[40] == 'c');
     request(req, FX_Z63_DEBUG_MODULES, 10, 0, 0, 9);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(status_of(reply) == FX_Z63_DEBUG_ARGUMENT);
+
+    /* Plugin outcomes page like modules: 48-byte rows, an undecided plugin is
+     * a zero row rather than an error that hides the rest. */
+    request(req, FX_Z63_DEBUG_PLUGIN_RESULTS, 11, 0, 0, 2);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(status_of(reply) == 0 && r32(reply + 16) == 8u + 96u);
+    assert(r32(reply + 32) == 4u && r32(reply + 36) == 2u && reply[40] == 'a' && reply[40 + 48] == 'b');
+    assert(r32(reply + 40 + 16) == 3u && r32(reply + 40 + 32) == 0u);
+    assert(r32(reply + 40 + 48 + 16) == 1u && r32(reply + 40 + 48 + 20) == 4u);
+    assert(r32(reply + 40 + 48 + 24) == 3u && r32(reply + 40 + 48 + 28) == 11u);
+    assert(r32(reply + 40 + 48 + 32) == 6u && r32(reply + 40 + 48 + 36) == 400000u);
+    assert(r32(reply + 40 + 48 + 44) == 11u);
+    request(req, FX_Z63_DEBUG_PLUGIN_RESULTS, 12, 2, 0, 2);
+    assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
+    assert(r32(reply + 36) == 2u && reply[40] == 'c');
+    for (uint32_t i = 0; i < 48u; ++i) assert(reply[40 + 48 + i] == 0u);
+    request(req, FX_Z63_DEBUG_PLUGIN_RESULTS, 13, 0, 0, 9);
     assert(send(&state, &backend, req, 32, reply, &bytes) == FX_Z63_DEBUG_OK);
     assert(status_of(reply) == FX_Z63_DEBUG_ARGUMENT);
 

@@ -48,4 +48,6 @@ FxResult fx_z63_session_close(FxZ63ModuleSession *);
 const FxZ63ExecDiagnostics *fx_z63_session_diagnostics(const FxZ63ModuleSession *);
 /* Read-only bring-up diagnostics; no retirement or success inference. */
 uint64_t fx_z63_session_source_error(const FxZ63ModuleSession *);
+/* Read-only stack high-water estimate in bytes (0 before the stack is used). */
+void fx_z63_session_stack_water(const FxZ63ModuleSession *,uint32_t *native_used,uint32_t *user_used);
 #endif

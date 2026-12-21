@@ -279,3 +279,18 @@ const FxZ63ExecDiagnostics *fx_z63_session_diagnostics(const FxZ63ModuleSession 
 uint64_t fx_z63_session_source_error(const FxZ63ModuleSession *s) {
     return s?((uint64_t)s->stage.file.native_error<<32)|s->stage.file.close_error:UINT64_MAX;
 }
+
+/* Read-only stack high-water estimate. Both stacks were zeroed at init and
+ * grow downwards, so the lowest non-zero byte is the deepest write seen; a
+ * slot later overwritten with zero makes this a lower bound, never a
+ * candidate for shrinking below the measured value without headroom. */
+static uint32_t water(const uint8_t *stack,uint32_t bytes) {
+    if(!stack || !bytes)return 0u;
+    for(uint32_t at=0u;at<bytes;++at)if(stack[at])return bytes-at;
+    return 0u;
+}
+void fx_z63_session_stack_water(const FxZ63ModuleSession *s,uint32_t *native_used,uint32_t *user_used) {
+    if(!s)return;
+    if(native_used)*native_used=water(s->native_stack,s->layout.native_stack_bytes);
+    if(user_used)*user_used=water(s->user_stack,s->layout.user_stack_bytes);
+}
