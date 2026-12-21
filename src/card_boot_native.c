@@ -425,6 +425,40 @@ uint64_t fx_card_boot_translation(uintptr_t address,uint32_t write) {
     return fx_translation_probe(address,write?FX_TRANSLATE_EL1_WRITE:FX_TRANSLATE_EL1_READ);
 }
 
+int fx_card_boot_is_ddr(uintptr_t address) {
+    uint64_t read=boot_probe(address,FX_TRANSLATE_EL1_READ);
+    return !(read&1u) && is_ddr_pa(read&PHYS_MASK);
+}
+
+FxResult fx_card_boot_page_origin(uintptr_t address,uint64_t *physical,uint32_t *attributes) {
+    if(!physical || !attributes)return FX_ARGUMENT;
+    uint64_t read=boot_probe(address,FX_TRANSLATE_EL1_READ);
+    if(read&1u)return FX_CAPABILITY;
+    uint32_t attr=0u;
+    if(mmu_attr_query(address,&attr))return FX_CAPABILITY;
+    *physical=read&PHYS_MASK;
+    *attributes=attr;
+    return FX_OK;
+}
+
+FxResult fx_card_boot_restore_page_origin(uintptr_t address,uint64_t physical,uint32_t attributes) {
+    if((address&(FX_BOOT_PAGE-1u)) || (physical&(FX_BOOT_PAGE-1u)))return FX_ARGUMENT;
+    uint64_t current=boot_probe(address,FX_TRANSLATE_EL1_READ);
+    uint32_t current_attr=0u;
+    const int remap_current=!(current&1u) && !mmu_attr_query(address,&current_attr);
+    if(mmu_unmap_all(address,FX_BOOT_PAGE))return FX_IO;
+    if(mmu_map_all(address,FX_BOOT_PAGE,physical,attributes)) {
+        if(remap_current)
+            (void)mmu_map_all(address,FX_BOOT_PAGE,current&PHYS_MASK,current_attr);
+        fx_card_boot_invalidate_tlb();
+        fx_card_boot_sync_instructions();
+        return FX_IO;
+    }
+    fx_card_boot_invalidate_tlb();
+    fx_card_boot_sync_instructions();
+    return FX_OK;
+}
+
 FxResult fx_card_boot_code_write(uintptr_t address,const void *bytes,uint32_t len) {
     if(!bytes || !len || (address&3u) || (len&3u))return FX_ARGUMENT;
     const uint8_t *source=bytes;
@@ -521,6 +555,17 @@ void fx_card_boot_clean(uintptr_t alias,uint32_t bytes) {
     uintptr_t end=alias+bytes;
     for(uintptr_t p=alias&~(line-1u);p<end;p+=line)
         __asm__ volatile("dc cvau,%0"::"r"(p):"memory");
+}
+
+void fx_card_boot_clean_poc(uintptr_t alias,uint32_t bytes) {
+    uint64_t ctr;
+    __asm__ volatile("mrs %0,ctr_el0":"=r"(ctr));
+    uintptr_t line=(uintptr_t)4u<<((ctr>>16u)&15u);
+    uintptr_t end=alias+bytes;
+    __asm__ volatile("dsb ish":::"memory");
+    for(uintptr_t p=alias&~(line-1u);p<end;p+=line)
+        __asm__ volatile("dc cvac,%0"::"r"(p):"memory");
+    __asm__ volatile("dsb sy":::"memory");
 }
 
 void fx_card_boot_sync_instructions(void) {

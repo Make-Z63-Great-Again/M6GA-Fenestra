@@ -39,6 +39,7 @@ __attribute__((weak)) void fx_z63_photo_enhance_reset(FxZ63PortState *port) { (v
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 extern void fx_card_port_notify_shutdown(void);
+extern void fx_card_port_uninstall(void);
 extern FxResult fx_card_port_close_start_window(void);
 extern uint64_t fx_z63_bootstrap_dispatch(void *, uint32_t);
 extern uintptr_t fx_card_port_state_get(void);
@@ -144,8 +145,29 @@ FxResult fx_z63_card_port_attach(void) {
     return FX_OK;
 }
 
+#ifndef FX_Z63_PORT_DISPATCH_PASSTHROUGH
+#define FX_Z63_PORT_DISPATCH_PASSTHROUGH 0
+#endif
+
+static void shutdown_port(void) {
+    FxZ63PortState *state = fx_z63_port_state();
+    fx_z63_debug_shutdown(state);
+#if FX_Z63_PRO_RES_WRITER
+    fx_z63_prores_writer_restore(state);
+#endif
+    fx_card_port_notify_shutdown();
+    fx_z63_startup_stop(state);
+    fx_card_port_uninstall();
+}
+
 uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
+    if (event == FX_BOOT_SHUTDOWN) shutdown_port();
+#if FX_Z63_PORT_DISPATCH_PASSTHROUGH
+    /* Diagnostic only: the entry patch is installed and the gate runs, but
+     * Port adds nothing beyond the Core dispatch the BOOT already installs. */
+    return fx_z63_bootstrap_dispatch(message, synchronous);
+#else
     /* Sysc ordinary messages only guarantee the event word. The slot word is
      * part of the card-media payload, so do not inspect +40 for other events. */
     const int media_event = event == FX_BOOT_CARD_INSERT ||
@@ -165,14 +187,6 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     const int removed_before_mount = mount_event && fx_z63_port_media_removed();
     if (removed_event)
         fx_z63_port_media_latch(fx_z63_port_state(), FX_Z63_MEDIA_REMOVED_ERROR);
-    if (event == FX_BOOT_SHUTDOWN) {
-        fx_z63_debug_shutdown(fx_z63_port_state());
-        #if FX_Z63_PRO_RES_WRITER
-        fx_z63_prores_writer_restore(fx_z63_port_state());
-        #endif
-        fx_card_port_notify_shutdown();
-        fx_z63_startup_stop(fx_z63_port_state());
-    }
     uint64_t result = fx_z63_bootstrap_dispatch(message, synchronous);
     if (removed_before_mount)
         fx_z63_port_media_reinsert(fx_z63_port_state());
@@ -227,6 +241,7 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
         }
     }
     return result;
+#endif
 }
 
 const FxNativeDisplayProfile fx_native_display_profile = {
