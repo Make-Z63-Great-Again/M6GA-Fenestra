@@ -2,6 +2,8 @@
 #define FENESTRA_Z63_NLOG_NR_RUNTIME_H
 
 #include <stdint.h>
+#include "fenestra_platform.h"
+#include "fenestra_z63_sdk.h"
 
 struct FxZ63PortState;
 
@@ -16,5 +18,7 @@ int fx_z63_nlog_nr_apply(struct FxZ63PortState *port, uint32_t level);
 int fx_z63_nlog_nr_restore(struct FxZ63PortState *port);
 uint32_t fx_z63_nlog_nr_r115(uint32_t key);
 void fx_z63_nlog_nr_frame_c(uint64_t frame, uint64_t snap, uint32_t base);
+FxResult z63_svc_nlog_nr_apply(struct FxZ63PortState *port, uint32_t level);
+FxResult z63_svc_nlog_nr_restore(struct FxZ63PortState *port);
 
 #endif

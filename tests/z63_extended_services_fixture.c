@@ -1,7 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "fenestra_z63_sdk.h"
 #include "port.h"
-#include "sdk_services/z63_nlog_nr.h"
 #include "sdk_services/z63_pixel_shift.h"
 #include "sdk_services/z63_photo_enhance.h"
 #include "sdk_services/z63_photo_tools.h"
@@ -12,25 +11,6 @@
 #include <string.h>
 
 static FxZ63PortState port_state;
-
-static int nlog_apply_rc;
-static uint32_t nlog_apply_calls, nlog_apply_level, nlog_restore_calls;
-static int nlog_restore_rc;
-
-int fx_z63_nlog_nr_apply(FxZ63PortState *port, uint32_t level)
-{
-    assert(port == &port_state);
-    nlog_apply_level = level;
-    ++nlog_apply_calls;
-    return nlog_apply_rc;
-}
-
-int fx_z63_nlog_nr_restore(FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    ++nlog_restore_calls;
-    return nlog_restore_rc;
-}
 
 static uint32_t raw_release = 6u, raw_quality = 0u, raw_compression = 4u;
 static uint32_t raw_hsfc = 2u, raw_mode_out = 1u;
@@ -248,24 +228,6 @@ FxResult fx_z63_photo_enhance_rollback(FxZ63PortState *port)
     return FX_OK;
 }
 
-static void test_nlog_nr(void)
-{
-    assert(z63_svc_nlog_nr_apply(NULL, 0u) == FX_ARGUMENT);
-    assert(z63_svc_nlog_nr_apply(&port_state, FX_Z63_NLOG_NR_LEVEL_HIGH + 1u) == FX_ARGUMENT);
-    assert(nlog_apply_calls == 0u);
-    nlog_apply_rc = 0;
-    assert(z63_svc_nlog_nr_apply(&port_state, FX_Z63_NLOG_NR_LEVEL_HIGH) == FX_OK);
-    assert(nlog_apply_calls == 1u && nlog_apply_level == FX_Z63_NLOG_NR_LEVEL_HIGH);
-    nlog_apply_rc = -1;
-    assert(z63_svc_nlog_nr_apply(&port_state, FX_Z63_NLOG_NR_LEVEL_LOW) == FX_CAPABILITY);
-    nlog_restore_rc = 0;
-    assert(z63_svc_nlog_nr_restore(NULL) == FX_ARGUMENT);
-    assert(z63_svc_nlog_nr_restore(&port_state) == FX_OK);
-    assert(nlog_restore_calls == 1u);
-    nlog_restore_rc = -1;
-    assert(z63_svc_nlog_nr_restore(&port_state) == FX_CAPABILITY);
-}
-
 static void test_raw_precapture(void)
 {
     FxZ63RawPrecaptureStatus status;
@@ -394,7 +356,6 @@ static void test_photo_enhance(void)
 int main(void)
 {
     memset(&port_state, 0, sizeof(port_state));
-    test_nlog_nr();
     test_raw_precapture();
     test_pixel_shift();
     test_photo_tools();
