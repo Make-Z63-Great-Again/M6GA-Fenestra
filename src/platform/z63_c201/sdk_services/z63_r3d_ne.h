@@ -9,7 +9,6 @@
  * planning, retries, menu and card config; Port owns only the bounded native
  * selector/patch operations needed by the privileged R3D hooks.
  */
-#define FX_Z63_R3D_NE_BINDING "camera.video.r3d_ne"
 #define FX_Z63_R3D_NE_VERSION 1u
 #define FX_Z63_R3D_NE_FILE_TYPE_KEY UINT32_C(0x06000f06)
 #define FX_Z63_R3D_NE_FILE_TYPE_NRAW 6u

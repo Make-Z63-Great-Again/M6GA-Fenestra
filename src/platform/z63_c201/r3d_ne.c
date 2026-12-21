@@ -25,7 +25,6 @@
 
 #define VA_NAME_TABLE    UINT64_C(0x4408a060)
 #define VA_NRAW_TEMPLATE UINT64_C(0x42b71590)
-#define VA_NRAW_MAGIC    0x5541524eu /* "NRAW" */
 
 static void wr32_le(uint8_t *dst, uint32_t v) {
     dst[0] = (uint8_t)(v & 0xffu);
