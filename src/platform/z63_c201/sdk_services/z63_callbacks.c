@@ -44,7 +44,7 @@ FxResult fx_z63_callback_call(uint32_t feature, uint32_t kind,
 {
     int32_t sequence = fx_z63_callback_post(feature, kind, arg0, arg1);
     if (sequence < 0)
-        return (FxResult)sequence;
+        return (FxResult)(-sequence);
     for (uint32_t waited = 0u; waited <= timeout_ms; ++waited) {
         FxResult result = fx_z63_callback_result(feature, (uint32_t)sequence);
         if (result != FX_BUSY)
@@ -62,14 +62,14 @@ int32_t fx_z63_callback_post(uint32_t feature, uint32_t kind,
 {
     CallbackSlot *slot = slot_of(feature);
     if (!slot || !kind)
-        return (int32_t)FX_ARGUMENT;
+        return -(int32_t)FX_ARGUMENT;
     if (!atomic_load_explicit(&slot->attached, memory_order_acquire))
-        return (int32_t)FX_CAPABILITY;
+        return -(int32_t)FX_CAPABILITY;
 
     uint32_t sequence = atomic_load_explicit(&slot->request_sequence,
                                              memory_order_relaxed) + 1u;
     if (!sequence)
-        return (int32_t)FX_BUDGET;
+        return -(int32_t)FX_BUDGET;
     atomic_store_explicit(&slot->request_kind, kind, memory_order_relaxed);
     atomic_store_explicit(&slot->request_arg0, arg0, memory_order_relaxed);
     atomic_store_explicit(&slot->request_arg1, arg1, memory_order_relaxed);

@@ -828,7 +828,7 @@ void fx_z63_font_boot_if_attached(FxZ63PortState *port)
                                           0u, 0u);
     if (posted < 0) {
         port->fenestra_adapter.font_last_result =
-            fx_z63_font_callback_result((FxResult)posted);
+            fx_z63_font_callback_result((FxResult)(-posted));
         fx_z63_note_activity(port, FX_Z63_ACT_FONT_RETRY);
         return;
     }
