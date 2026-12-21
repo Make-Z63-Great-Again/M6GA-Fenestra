@@ -18,7 +18,6 @@
 #define FX_Z63_EXFAT_MAX_HANDLE 29u
 #define FX_Z63_MEDIA_IO_INTERRUPTED UINT32_C(0x80000001)
 #define FX_Z63_MEDIA_REMOUNT_REJECTED UINT32_C(0x80001003)
-#define FX_Z63_REC_H265_FILE_TYPE 2u
 #define FX_Z63_REC_PRORES_FILE_TYPE 4u
 
 extern uint64_t fx_z63_thermal_stock_sample(uint64_t, uint64_t, uint64_t, uint64_t,
