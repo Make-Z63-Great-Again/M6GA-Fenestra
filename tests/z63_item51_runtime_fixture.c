@@ -775,7 +775,7 @@ static void check_synthetic_lut_samples(const char *dir)
 #define MOCK_CAVE_SIZE 0x800u
 #define MOCK_TPL UINT64_C(0x441D4464)
 #define MOCK_TPL_SIZE 0x110u
-#define MOCK_SLOT_COUNT 11u
+#define MOCK_SLOT_COUNT 13u
 #define MOCK_CFG_VA UINT64_C(0xA029F0000)
 #define MOCK_CFG_SIZE 0x128u
 #define MOCK_TBL_LO UINT64_C(0xA029E8D40)
@@ -787,12 +787,12 @@ static void check_synthetic_lut_samples(const char *dir)
 static const uint64_t mock_slot_va[MOCK_SLOT_COUNT] = {
     0x410A248CULL, 0x410A2490ULL, 0x410A47A0ULL, 0x410A1BE4ULL, 0x410A1BE8ULL,
     0x410A4084ULL, 0x410A2BE8ULL, 0x41127250ULL, 0x411216B4ULL, 0x411258D4ULL,
-    0x4111D12CULL,
+    0x40CE95BCULL, 0x40CE9238ULL, 0x4111D12CULL,
 };
 static const uint32_t mock_slot_stock[MOCK_SLOT_COUNT] = {
     0x7100091FU, 0x9A890179U, 0x12003C08U, 0x7107D41FU, 0x540000A1U,
     0x12003C08U, 0x12003C08U, 0xA9BD5FFEU, 0x941467C3U, 0x9414573BU,
-    0xF2E0000DU,
+    0xB40000E0U, 0xF81E0FFEU, 0xF2E0000DU,
 };
 static uint32_t mock_slots[MOCK_SLOT_COUNT];
 static uint8_t mock_cave[2][MOCK_CAVE_SIZE];
@@ -816,7 +816,7 @@ static void assert_seventh_slot(int cave_index, uint32_t type)
 {
     const uint8_t *cave = mock_cave[cave_index];
     for (uint32_t i = 0u; i < 2u; i++) {
-        const uint32_t off = 0x300u + i * 0x40u;
+        const uint32_t off = 0x280u + i * 0x40u;
         const uint64_t base = cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0;
         /* slot 8/9 = B into this cave's trampoline */
         assert(mock_slots[8u + i] == a64_b(mock_slot_va[8u + i], base + off));
@@ -957,7 +957,7 @@ static void assert_gamut_probe(int cave_index)
         a64_movz(3u, 3u, 0u, 0u),
         0u,
     };
-    assert(mock_slots[10u] == mock_slot_stock[10u]);
+    assert(mock_slots[12u] == mock_slot_stock[12u]);
     for (uint32_t i = 0u; i < 13u; i++)
         assert(load_le32(cave + 0x540u + i * 4u) == tramp[i]);
     /* No live register is a scratch: x16/x17 carry the C7/C3 products, so
@@ -1036,9 +1036,9 @@ static void assert_gamut_probe(int cave_index)
     for (uint32_t i = 0u; i < sizeof(mock_tbl); i++) after = after * 31u + mock_tbl[i];
     for (uint32_t i = 0u; i < sizeof(mock_cfg); i++) after = after * 31u + mock_cfg[i];
     assert(before == after);
-    for (uint32_t i = 0u; i < 10u; i++)
+    for (uint32_t i = 0u; i < 12u; i++)
         assert(mock_slots[i] != mock_slot_stock[i]);
-    assert(mock_slots[10u] == mock_slot_stock[10u]);
+    assert(mock_slots[12u] == mock_slot_stock[12u]);
 }
 
 /* Slot-10 trampoline equivalence: run stock 0x4111D12C and the cave trampoline
@@ -1109,9 +1109,9 @@ static void assert_slot10_equivalence(int cave_index)
     /* the image is the unpatched stock: slot 10 is the movk x13,#0,lsl#48 */
     assert(load_le32(stock_fw) == 0xF2E0000DU);
     /* The live slot stays stock; exercise the dormant builder bytes directly. */
-    assert(mock_slots[10u] == mock_slot_stock[10u]);
+    assert(mock_slots[12u] == mock_slot_stock[12u]);
     const uint64_t live_cave = cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0;
-    store_le32(tramp_fw, a64_b(mock_slot_va[10u], live_cave + 0x540u));
+    store_le32(tramp_fw, a64_b(mock_slot_va[12u], live_cave + 0x540u));
     memcpy(cave, mock_cave[cave_index] + 0x540u, sizeof(cave));
     memset(cfg, 0, sizeof(cfg));
 
@@ -1500,7 +1500,8 @@ int main(void)
     /* back to stock: both caller memcpys are the stock bl memcpy again */
     assert(mock_slots[8] == 0x941467C3U && mock_slots[9] == 0x9414573BU);
     /* ...and the probe slot is the stock movk again, so the probe reports none */
-    assert(mock_slots[10] == 0xF2E0000DU);
+    assert(mock_slots[10] == 0xB40000E0U && mock_slots[11] == 0xF81E0FFEU);
+    assert(mock_slots[12] == 0xF2E0000DU);
     {
         z63_log_gamut_probe_t p;
         assert(z63_log_gamut_probe_io(&mock_backend.log, &p) == -1);

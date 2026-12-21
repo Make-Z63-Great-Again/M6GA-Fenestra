@@ -25,7 +25,7 @@ typedef struct {
     uint32_t value;
 } mock_word_t;
 
-#define MOCK_SLOT_COUNT 11u
+#define MOCK_SLOT_COUNT 13u
 static mock_word_t mock_slots[MOCK_SLOT_COUNT];
 static uint8_t mock_caves[2][Z63_LOG3G10_CAVE_SIZE];
 static uint8_t mock_tpl[MOCK_TPL_BYTES];
@@ -121,12 +121,12 @@ static z63_mem_io_t mock_io = {
 
 static void mock_log_reset(void)
 {
-    /* C2.01 stock words at the eleven Log sites (checked against the local
+    /* C2.01 stock words at the thirteen Log sites (checked against the local
      * EG image by test_z63_item51's slot-preimage assertion). */
     static const uint32_t k_stock_words[MOCK_SLOT_COUNT] = {
         0x7100091Fu, 0x9A890179u, 0x12003C08u, 0x7107D41Fu, 0x540000A1u,
         0x12003C08u, 0x12003C08u, 0xA9BD5FFEu, 0x941467C3u, 0x9414573Bu,
-        0xF2E0000Du
+        0xB40000E0u, 0xF81E0FFEu, 0xF2E0000Du
     };
     static const uint64_t k_slot_va[MOCK_SLOT_COUNT] = {
         Z63_VA_LOG3G10_TONE_SITE + 0u, Z63_VA_LOG3G10_TONE_SITE + 4u,
@@ -135,6 +135,7 @@ static void mock_log_reset(void)
         Z63_VA_LOG3G10_E4084_ENTRY, Z63_VA_LOG3G10_E2BE8_ENTRY,
         Z63_VA_LOG3G10_CURVE_ENTRY,
         Z63_VA_LOG3G10_NLG_A_ENTRY, Z63_VA_LOG3G10_NLG_B_ENTRY,
+        Z63_VA_LOG3G10_COLR_LEN, Z63_VA_LOG3G10_COLR_PAY,
         Z63_VA_LOG3G10_GAMUT_ENTRY
     };
     memset(mock_caves, 0, sizeof(mock_caves));

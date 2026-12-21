@@ -11,14 +11,16 @@
 #define LOG3G10_E4084      (LOG3G10_CAVE_BASE + 0x100ULL)
 #define LOG3G10_E2BE8      (LOG3G10_CAVE_BASE + 0x140ULL)
 #define LOG3G10_CURVE      (LOG3G10_CAVE_BASE + 0x180ULL)
-#define LOG3G10_NLG_A      (LOG3G10_CAVE_BASE + 0x300ULL)
-#define LOG3G10_NLG_B      (LOG3G10_CAVE_BASE + 0x340ULL)
+#define LOG3G10_NLG_A      (LOG3G10_CAVE_BASE + 0x280ULL)
+#define LOG3G10_NLG_B      (LOG3G10_CAVE_BASE + 0x2C0ULL)
+#define LOG3G10_COLR_LEN   (LOG3G10_CAVE_BASE + 0x300ULL)
+#define LOG3G10_COLR_PAY   (LOG3G10_CAVE_BASE + 0x380ULL)
 #define LOG3G10_RWG_TPL    (LOG3G10_CAVE_BASE + 0x400ULL)
 #define LOG3G10_GAMUT      (LOG3G10_CAVE_BASE + 0x540ULL)
 #define LOG3G10_GAMUT_ST   (LOG3G10_CAVE_BASE + 0x7D0ULL) /* M1 probe record */
 #define LOG3G10_CURVE_TBL  (LOG3G10_CAVE_BASE + 0x600ULL)
 
-#define LOG3G10_SLOT_COUNT 10u
+#define LOG3G10_SLOT_COUNT 12u
 _Static_assert(LOG3G10_SLOT_COUNT == Z63_LOG_SLOT_COUNT,
                "Log slot count ABI");
 
@@ -81,8 +83,10 @@ static void fill_log_type_slots(z63_a64_word_slot_t s[LOG3G10_SLOT_COUNT],
     s[5] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_E4084_ENTRY,     0x12003C08U, a64_b(Z63_VA_LOG3G10_E4084_ENTRY, cave_base + 0x100ULL)};
     s[6] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_E2BE8_ENTRY,     0x12003C08U, a64_b(Z63_VA_LOG3G10_E2BE8_ENTRY, cave_base + 0x140ULL)};
     s[7] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_CURVE_ENTRY,     0xA9BD5FFEU, a64_b(Z63_VA_LOG3G10_CURVE_ENTRY, cave_base + 0x180ULL)};
-    s[8] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_A_ENTRY,     0x941467C3U, a64_b(Z63_VA_LOG3G10_NLG_A_ENTRY, cave_base + 0x300ULL)};
-    s[9] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_B_ENTRY,     0x9414573BU, a64_b(Z63_VA_LOG3G10_NLG_B_ENTRY, cave_base + 0x340ULL)};
+    s[8] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_A_ENTRY,     0x941467C3U, a64_b(Z63_VA_LOG3G10_NLG_A_ENTRY, cave_base + 0x280ULL)};
+    s[9] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_B_ENTRY,     0x9414573BU, a64_b(Z63_VA_LOG3G10_NLG_B_ENTRY, cave_base + 0x2C0ULL)};
+    s[10] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_COLR_LEN,       0xB40000E0U, a64_b(Z63_VA_LOG3G10_COLR_LEN, cave_base + 0x300ULL)};
+    s[11] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_COLR_PAY,       0xF81E0FFEU, a64_b(Z63_VA_LOG3G10_COLR_PAY, cave_base + 0x380ULL)};
     /* The stock cave is RX: a live M1 probe cannot store its record there.
      * Keep 0x4111D12C stock until the record moves to a writable buffer. */
 }
@@ -133,16 +137,18 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         cave[0x600u + i * 2u + 1u] = (uint8_t)(curve[i] >> 8);
     }
 
-    /* LOG3G10_TONE @ +0x000 */
+    /* LOG3G10_TONE @ +0x000
+     * Both custom Logs ride the stock N-Log carrier (tone 2). Select this
+     * cave's private template for that carrier; every other tone keeps the
+     * exact stock CSEL so OFF/N-Log never reaches this cave. */
     {
-        uint32_t br_not3;
+        uint32_t br_stock;
         a64_init_buf(&b, w, LOG3G10_TONE);
-        a64_emit(&b, a64_cmp_imm(8u, 3u));
-        br_not3 = a64_emit(&b, 0u);
+        a64_emit(&b, a64_cmp_imm(8u, 2u));
+        br_stock = a64_emit(&b, 0u);
         a64_buf_mov64(&b, 25u, LOG3G10_RWG_TPL);
         a64_emit_b(&b, Z63_VA_LOG3G10_TONE_BACK);
-        a64_patch_bcond_here(&b, br_not3, Z63_CC_NE);
-        a64_emit(&b, a64_cmp_imm(8u, 2u));
+        a64_patch_bcond_here(&b, br_stock, Z63_CC_NE);
         a64_emit(&b, a64_csel_x(25u, 11u, 9u, Z63_CC_EQ));
         a64_emit_b(&b, Z63_VA_LOG3G10_TONE_BACK);
         a64_flush_buf(&b, cave, 0x000u);
@@ -245,7 +251,7 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         a64_flush_buf(&b, cave, 0x180u);
     }
 
-    /* LOG3G10_NLG_A / NLG_B @ +0x300 / +0x340: the seventh slot (+0x16a2)
+    /* LOG3G10_NLG_A / NLG_B @ +0x280 / +0x2C0: the seventh slot (+0x16a2)
      * copy takes the custom row when the caller computed the stock N-Log row. */
     {
         for (uint32_t nlg = 0u; nlg < 2u; nlg++) {
@@ -262,6 +268,71 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
             for (uint32_t j = 0u; j < 16u; j++)
                 cave[off + 0x18u + j] = (uint8_t)(lits[j >> 3] >> (8u * (j & 7u)));
         }
+    }
+
+    /* LOG3G10_COLR_LEN @ +0x300
+     * The recorded H.265 hvc1 sample description gets an explicit nclc box
+     * with primaries/transfer/matrix = unspecified (2) instead of BT.709.
+     * Only the private PictureControl ids installed above take this path. */
+    {
+        uint32_t b1, b2, b3, b4, bzero;
+        a64_init_buf(&b, w, LOG3G10_COLR_LEN);
+        a64_buf_mov64(&b, 9u, Z63_VA_LOG3G10_PC_ID);
+        a64_emit(&b, a64_ldr_w(9u, 9u, 0u));
+        a64_emit(&b, a64_movz(10u, pcid, 0u, 0u));
+        a64_emit(&b, a64_cmp_reg(9u, 10u));
+        b1 = a64_emit(&b, 0u);
+        b2 = a64_emit(&b, 0u);
+        a64_emit(&b, a64_ldr_w(10u, 0u, 0xA5Cu));
+        a64_emit(&b, a64_cmp_imm(10u, 1u));
+        b3 = a64_emit(&b, 0u);
+        b4 = a64_emit(&b, 0u);
+        a64_emit(&b, a64_movz(10u, 10u, 0u, 0u));
+        a64_emit(&b, a64_str_w(10u, 1u, 0u));
+        a64_emit(&b, a64_movz(0u, 0u, 0u, 0u));
+        a64_emit(&b, Z63_A64_RET);
+        a64_patch_bcond_here(&b, b1, Z63_CC_NE);
+        a64_patch_cbzx_here(&b, b2, 0u);
+        a64_patch_bcond_here(&b, b3, Z63_CC_NE);
+        a64_patch_cbzx_here(&b, b4, 1u);
+        bzero = a64_emit(&b, 0u);
+        a64_emit_b(&b, Z63_VA_LOG3G10_COLR_LEN_C);
+        a64_patch_cbzx_here(&b, bzero, 0u);
+        a64_emit_b(&b, Z63_VA_LOG3G10_COLR_ZERO);
+        a64_flush_buf(&b, cave, 0x300u);
+    }
+
+    /* LOG3G10_COLR_PAY @ +0x380: "nclc", primaries/transfer/matrix = 2. */
+    {
+        uint32_t b1, b2, b3, b4;
+        a64_init_buf(&b, w, LOG3G10_COLR_PAY);
+        a64_buf_mov64(&b, 9u, Z63_VA_LOG3G10_PC_ID);
+        a64_emit(&b, a64_ldr_w(9u, 9u, 0u));
+        a64_emit(&b, a64_movz(10u, pcid, 0u, 0u));
+        a64_emit(&b, a64_cmp_reg(9u, 10u));
+        b1 = a64_emit(&b, 0u);
+        b2 = a64_emit(&b, 0u);
+        a64_emit(&b, a64_ldr_w(10u, 0u, 0xA5Cu));
+        a64_emit(&b, a64_cmp_imm(10u, 1u));
+        b3 = a64_emit(&b, 0u);
+        b4 = a64_emit(&b, 0u);
+        a64_buf_mov64(&b, 10u, 0x636C636EULL); /* "nclc" */
+        a64_emit(&b, a64_str_w(10u, 1u, 0u));
+        a64_emit(&b, a64_movz(10u, 0x0200u, 0u, 0u));
+        a64_emit(&b, a64_movk(10u, 0x0200u, 16u, 0u));
+        a64_emit(&b, a64_str_w(10u, 1u, 4u));
+        a64_emit(&b, a64_movz(10u, 0x0200u, 0u, 0u));
+        a64_emit(&b, a64_str_w(10u, 1u, 8u));
+        a64_emit(&b, a64_movz(0u, 0u, 0u, 0u));
+        a64_emit(&b, Z63_A64_RET);
+        a64_patch_bcond_here(&b, b1, Z63_CC_NE);
+        a64_patch_cbzx_here(&b, b2, 0u);
+        a64_patch_bcond_here(&b, b3, Z63_CC_NE);
+        a64_patch_cbzx_here(&b, b4, 1u);
+        a64_emit(&b, a64_sub_imm(31u, 31u, 0x20u, 1u));
+        a64_emit(&b, a64_str_x(30u, 31u, 0u));
+        a64_emit_b(&b, Z63_VA_LOG3G10_COLR_PAY_C);
+        a64_flush_buf(&b, cave, 0x380u);
     }
 
     /* LOG3G10_GAMUT @ +0x540 (dormant host-test bytes): record-only probe on the M1 colour-matrix

@@ -23,7 +23,7 @@
 
 #define MOCK_TPL_BASE Z63_VA_LOG3G10_TPL_NLOG
 #define MOCK_TPL_BYTES 0x200u
-#define MOCK_SLOT_COUNT 11u
+#define MOCK_SLOT_COUNT 13u
 
 typedef struct { uint64_t va; uint32_t value; } mock_word_t;
 
@@ -133,7 +133,7 @@ static void mock_log_reset(void)
     static const uint32_t k_stock_words[MOCK_SLOT_COUNT] = {
         0x7100091Fu, 0x9A890179u, 0x12003C08u, 0x7107D41Fu, 0x540000A1u,
         0x12003C08u, 0x12003C08u, 0xA9BD5FFEu, 0x941467C3u, 0x9414573Bu,
-        0xF2E0000Du
+        0xB40000E0u, 0xF81E0FFEu, 0xF2E0000Du
     };
     static const uint64_t k_slot_va[MOCK_SLOT_COUNT] = {
         Z63_VA_LOG3G10_TONE_SITE + 0u, Z63_VA_LOG3G10_TONE_SITE + 4u,
@@ -142,6 +142,7 @@ static void mock_log_reset(void)
         Z63_VA_LOG3G10_E4084_ENTRY, Z63_VA_LOG3G10_E2BE8_ENTRY,
         Z63_VA_LOG3G10_CURVE_ENTRY,
         Z63_VA_LOG3G10_NLG_A_ENTRY, Z63_VA_LOG3G10_NLG_B_ENTRY,
+        Z63_VA_LOG3G10_COLR_LEN, Z63_VA_LOG3G10_COLR_PAY,
         Z63_VA_LOG3G10_GAMUT_ENTRY
     };
     memset(mock_caves, 0, sizeof(mock_caves));
@@ -348,7 +349,7 @@ static void assert_stock_log(void)
     for (uint32_t c = 0u; c < 2u; ++c)
         for (uint32_t i = 0u; i < Z63_LOG3G10_CAVE_SIZE; ++i)
             assert(mock_caves[c][i] == 0u);
-    assert(mock_slots[10].value == 0xF2E0000Du);
+    assert(mock_slots[12].value == 0xF2E0000Du);
 }
 
 /* ------------------------------------------------------------------ */
@@ -455,7 +456,7 @@ static void test_color_lifecycle_and_commit(void)
     for (uint32_t i = 0u; i < FX_Z63_VIDEO_COLOR_POINTS; ++i)
         assert(cave_curve_at(1u, i) == curve.curve[i]);
     assert(memcmp(&mock_caves[1][0x408u], "C1CURVE", 7u) == 0);
-    assert(mock_slots[10].value == 0xF2E0000Du);
+    assert(mock_slots[12].value == 0xF2E0000Du);
     uint32_t va_record_bytes = 0u, va_generation = 0u;
     const uint8_t *published = z63_svc_video_color_view_assist_record(
         &va_record_bytes, &va_generation);
@@ -499,12 +500,12 @@ static void test_color_lifecycle_and_commit(void)
     assert(mock_tone_values[1] == 2u);
     assert(mock_tone_values[2] == 1u);
     assert(z63_svc_video_color_view_assist_record(0, 0) == 0);
-    assert(mock_slots[10].value == 0xF2E0000Du);
+    assert(mock_slots[12].value == 0xF2E0000Du);
     assert(z63_svc_video_color_resource(FX_RESOURCE_PANIC, &owner1, 11u, 0, 0)
            == FX_OK);
     assert_stock_log();
     assert(mock_tone_values[1] == 1u);
-    assert(mock_slots[10].value == 0xF2E0000Du);
+    assert(mock_slots[12].value == 0xF2E0000Du);
 
     /* A non-owner detach must not disturb the active owner or state. */
     assert(z63_svc_video_color_resource(FX_RESOURCE_DETACH, &owner2, 22u, 0, 0)

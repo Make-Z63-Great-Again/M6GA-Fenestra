@@ -50,9 +50,11 @@ class LogDiagTests(unittest.TestCase):
     def test_m1_probe_slot_is_not_installed(self):
         preload = (ROOT / "src/platform/z63_c201/assets/log_preload.c").read_text(
             encoding="utf-8")
-        self.assertIn("#define LOG3G10_SLOT_COUNT 10u", preload)
+        self.assertIn("#define LOG3G10_SLOT_COUNT 12u", preload)
         self.assertNotIn(
             "s[10] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_GAMUT_ENTRY", preload)
+        self.assertIn("Z63_VA_LOG3G10_COLR_LEN", preload)
+        self.assertIn("a64_cmp_imm(8u, 2u)", preload)
 
 
 if __name__ == "__main__":

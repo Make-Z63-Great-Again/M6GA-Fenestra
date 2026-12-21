@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define Z63_LOG3G10_CAVE_SIZE 0x800u
-#define Z63_LOG_SLOT_COUNT 10u
+#define Z63_LOG_SLOT_COUNT 12u
 #define Z63_LOG3G10_ERR_PREIMAGE (-1)
 #define Z63_LOG3G10_ERR_MAPPING  (-2)
 #define Z63_LOG3G10_ERR_IO       (-3)
