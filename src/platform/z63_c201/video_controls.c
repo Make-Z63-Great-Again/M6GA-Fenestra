@@ -1,7 +1,6 @@
 #include "video_controls.h"
 #include "port.h"
 #include "prores.h"
-#include "prores_writer_routes.h"
 #include "fenestra_memory.h"
 
 #define MONITOR_VOLUME_KEY UINT32_C(0x03000f33)
@@ -93,7 +92,7 @@ static int video_view(FxZ63PortState *port, uint32_t movie, VideoView *view)
     if (view->mon_readable) view->volume = volume;
     /* A dead ProRes getter hides only the ProRes row; the headphone volume
      * keeps its own readiness and stays writable on an idle camera. */
-    if (!fx_z63_prores_read(port, &grade, &pr_readable, &pr_writable, movie, 1)) {
+    if (!fx_z63_prores_bridge_read(port, &grade, &pr_readable, &pr_writable, movie)) {
         grade = 0u;
         pr_readable = 0u;
         pr_writable = 0u;
@@ -199,6 +198,7 @@ static FxResult apply_nraw(FxZ63PortState *port, FxPlatformOwner *owner,
 static FxResult access_video(FxZ63PortState *port, FxPlatformOwner *owner, uint64_t token,
                              const Z63VideoSet *set, FxServiceReply *reply)
 {
+    (void)token;
     if (!admitted(port, owner)) return FX_INTERRUPTED;
     /* Complete any deferred restore (recording drain or a DETACH that could
      * not take the lock) before publishing a new view. */
@@ -225,21 +225,9 @@ static FxResult access_video(FxZ63PortState *port, FxPlatformOwner *owner, uint6
             (void)bump_revision(port, view.observed);
         return result;
     }
-    if (set->control != Z63_VIDEO_PRORES_422) return FX_CAPABILITY;
-    if (!view.pr_readable) return FX_IO;
-    if (movie != 0u) return FX_BUSY;
-    if (!view.pr_writable) return FX_CAPABILITY;
-    if (port->prores_captured &&
-        (port->prores_owner != (uintptr_t)owner ||
-         (token && port->prores_token && token != port->prores_token))) return FX_BUSY;
-    result = fx_z63_prores_apply(port, set->value, movie, 1);
-    if (result != FX_OK) return result;
-    if (port->prores_captured) {
-        port->prores_owner = (uintptr_t)owner;
-        port->prores_token = token;
-    }
-    if (!video_view(port, movie, &view)) return FX_STATE;
-    return bump_revision(port, view.observed);
+    /* camera.video.controls keeps the legacy ProRes status row read-only.
+     * Grade changes belong to the owned z63.prores/v2 plugin service. */
+    return FX_CAPABILITY;
 }
 
 FxResult fx_z63_video_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token,
@@ -249,28 +237,11 @@ FxResult fx_z63_video_resource(uint32_t op, FxPlatformOwner *owner, uint64_t tok
     FxZ63PortState *port = fx_z63_port_state();
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
         if (!port) return FX_OK;
-        if (!video_spin_lock(port)) {
-            /* A service call still owns the state. Queue the requester's
-             * identity in an empty slot only; the next lock holder verifies
-             * it before retiring. A full queue stays BUSY so the Core keeps
-             * the lease for a retry. */
-            return fx_z63_prores_retire_queue(port, owner, token) ? FX_OK : FX_BUSY;
+        if (video_spin_lock(port)) {
+            fx_z63_prores_service_locked(port);
+            atomic_store_explicit(&port->video_lock, 0u, memory_order_release);
         }
-        FxResult restored = FX_OK;
-        if (port->prores_captured && port->prores_owner == (uintptr_t)owner &&
-            !(token && port->prores_token && token != port->prores_token)) {
-            restored = fx_z63_prores_restore(port, MOVIE_STATE);
-            if (restored != FX_OK) {
-                /* Deferred (still recording) or a partial native write: the
-                 * lease stays with its owner until a retry restores it. */
-                port->prores_pending = 1u;
-                atomic_store_explicit(&port->prores_deferred, 1u,
-                                      memory_order_release);
-                if (restored == FX_BUSY) restored = FX_OK;
-            }
-        }
-        atomic_store_explicit(&port->video_lock, 0u, memory_order_release);
-        return restored;
+        return FX_OK;
     }
     if (op == FX_RESOURCE_ATTACH) return FX_OK;
     if (op != FX_RESOURCE_CALL || !request || !reply || request->arg[3]) return FX_ARGUMENT;

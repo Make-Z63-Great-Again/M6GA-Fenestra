@@ -2,6 +2,7 @@
 #define FENESTRA_PUBLIC_Z63_SDK_H
 #include "fenestra_sdk.h"
 #include "fenestra_nraw_service.h"
+#include "fenestra_prores_service.h"
 /* Z6III (C 2.01) Port bindings served from P_236BBD.BIN. Open by name with
  * fx_sdk_open(); every call submits one copied exchange, so take the reply
  * before the next call. Both services are default-off behind the Fenestra
@@ -174,31 +175,24 @@ static inline FxResult fx_sdk_z63_gate_restore_factory(FxSdkClient *c,const FxSe
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GATE_RESTORE_FACTORY,0u,0,0u);
 }
 
-/* z63.prores v1: apply/restore the bounded ProRes grade and evaluate one row
- * bitrate calculation from three scalar keys. Addresses never cross the ABI. */
-#define FX_Z63_PRO_RES_BINDING "z63.prores"
-#define FX_Z63_PRO_RES_VERSION 1u
-#define FX_Z63_PRO_RES_GRADE_HQ 0u
-#define FX_Z63_PRO_RES_GRADE_422 1u
-#define FX_Z63_PRO_RES_GRADE_LT 2u
-#define FX_Z63_PRO_RES_GRADE_PROXY 3u
-enum { FX_Z63_PRO_RES_APPLY=0u,FX_Z63_PRO_RES_RESTORE=1u,FX_Z63_PRO_RES_ROW_BPS=2u };
-typedef struct { uint32_t value,reserved; } FxZ63ProResRequest;
-typedef struct { uint64_t row_key0,row_key1,stock_bps; } FxZ63ProResRowBps;
-_Static_assert(sizeof(FxZ63ProResRequest)==8u,"Z63 ProRes request ABI");
-_Static_assert(sizeof(FxZ63ProResRowBps)==24u,"Z63 ProRes row ABI");
-static inline FxResult fx_sdk_z63_prores_apply(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,uint32_t value) {
-    const FxZ63ProResRequest request={value,0u};
-    if(value>FX_Z63_PRO_RES_GRADE_PROXY)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_APPLY,0u,&request,sizeof(request));
+/* z63.prores v2: status, policy publication, bounded apply and restore. */
+static inline FxResult fx_sdk_z63_prores_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_STATUS,0u,0,0u);
 }
-static inline FxResult fx_sdk_z63_prores_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_RESTORE,0u,0,0u);
+static inline FxResult fx_sdk_z63_prores_policy(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    const FxZ63ProResPolicySet *policy) {
+    if(!policy || policy->reserved[0] || policy->reserved[1] || policy->reserved[2])return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_POLICY,0u,policy,(uint32_t)sizeof(*policy));
 }
-static inline FxResult fx_sdk_z63_prores_row_bps(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
-    uint64_t row_key0,uint64_t row_key1,uint64_t stock_bps) {
-    const FxZ63ProResRowBps request={row_key0,row_key1,stock_bps};
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_ROW_BPS,0u,&request,sizeof(request));
+static inline FxResult fx_sdk_z63_prores_apply(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    const FxZ63ProResApply *request) {
+    if(!request || request->grade>=FX_Z63_PRO_RES_GRADE_COUNT)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_APPLY,0u,request,(uint32_t)sizeof(*request));
+}
+static inline FxResult fx_sdk_z63_prores_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    const FxZ63ProResRestore *request) {
+    if(!request)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_RESTORE,0u,request,(uint32_t)sizeof(*request));
 }
 
 /* camera.video.codec_nraw v2: the WLM publishes the complete N-RAW policy

@@ -474,7 +474,7 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'port.json') -Fingerprint 
 $wlmIds = @(
     'ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
     'false_color', 'gyro_gcsv', 'h265_quality', 'paired_hdr',
-    'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut'
+    'photo_presets', 'r3d_ne', 'raw_quality', 'video_color_lut'
 )
 foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
     if ($wlmIds -notcontains $id) { $wlmIds += $id }

@@ -1,4 +1,4 @@
-"""Host regression for the C2.01 ProRes grade service."""
+"""Host regression for the C2.01 ProRes v2 service hook."""
 import shutil
 import subprocess
 import tempfile
@@ -24,24 +24,17 @@ class ProResTests(unittest.TestCase):
             result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_prores_service_fixture(self):
-        self.build_and_run("z63-prores-", [
+    def test_prores_v2_hook_fixture(self):
+        sources = [
             "src/platform/z63_c201/video_controls.c",
-            "src/platform/z63_c201/prores.c",
-            "src/platform/z63_c201/prores_writer.c",
-            "src/platform/z63_c201/item51.c",
-            "tests/z63_prores_fixture.c",
-        ], [])
-
-    def test_prores_service_writer_fixture(self):
-        self.build_and_run("z63-prores-writer-lease-", [
-            "src/platform/z63_c201/video_controls.c",
-            "src/platform/z63_c201/prores.c",
-            "src/platform/z63_c201/prores_writer.c",
+            "src/platform/z63_c201/prores_hook.c",
             "src/platform/z63_c201/prores_writer_routes.c",
             "src/platform/z63_c201/item51.c",
             "tests/z63_prores_fixture.c",
-        ], ["-DFX_Z63_PRO_RES_WRITER=1"])
+        ]
+        self.build_and_run("z63-prores-", sources, ["-DFX_Z63_PRO_RES_WRITER=1"])
+        self.build_and_run("z63-prores-nowriter-", sources,
+                           ["-DFX_Z63_PRO_RES_WRITER=0"])
 
 
 if __name__ == "__main__":

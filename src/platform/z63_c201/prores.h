@@ -2,38 +2,45 @@
 #define FENESTRA_Z63_PRO_RES_H
 
 #include "fenestra_platform.h"
-#include "port.h"
+#include "fenestra_prores_service.h"
+#include <stdatomic.h>
+#include <stdint.h>
 
 #define FX_Z63_PRO_RES_FILE_TYPE_KEY UINT32_C(0x06000f06)
-#define FX_Z63_PRO_RES_TONE_KEY      UINT32_C(0x06000f3d)
-#define FX_Z63_PRO_RES_TYPE          UINT32_C(4)
+#define FX_Z63_PRO_RES_TONE_KEY UINT32_C(0x06000f3d)
+#define FX_Z63_PRO_RES_TYPE UINT32_C(4)
+#define FX_Z63_PRO_RES_HQ FX_Z63_PRO_RES_GRADE_HQ
+#define FX_Z63_PRO_RES_422 FX_Z63_PRO_RES_GRADE_422
+#define FX_Z63_PRO_RES_LT FX_Z63_PRO_RES_GRADE_LT
+#define FX_Z63_PRO_RES_PROXY FX_Z63_PRO_RES_GRADE_PROXY
 
-/* The four ProRes 422 grades share Nikon file type 4. HQ is the stock type and
- * tone path. 422/LT/Proxy additionally need the G4 writer hooks that rewrite the
- * start-block type, the MOV sample description and the NCTG class. Those hooks
- * are not linked into this Port, so only HQ may be enabled until the external
- * writer path is proven consistent on the exact C2.01 image. */
 #ifndef FX_Z63_PRO_RES_WRITER
 #define FX_Z63_PRO_RES_WRITER 0
 #endif
 
-enum {
-    FX_Z63_PRO_RES_HQ,
-    FX_Z63_PRO_RES_422,
-    FX_Z63_PRO_RES_LT,
-    FX_Z63_PRO_RES_PROXY
-};
+/* Appended at the tail of FxZ63PortState. words[] stores the WLM policy in a
+ * seqlock; Port keeps no grade/template/FourCC/rate table of its own. */
+typedef struct {
+    _Atomic uint32_t sequence, valid, revision;
+    _Atomic uint32_t bound, owner, generation, last_result;
+    _Atomic uint64_t lease;
+    _Atomic uint32_t words[sizeof(FxZ63ProResPolicySet) / sizeof(uint32_t)];
+} FxZ63ProResHook;
 
-int fx_z63_prores_read(FxZ63PortState *, uint32_t *value, uint32_t *readable,
-                       uint32_t *writable, uint32_t movie, int admitted);
-FxResult fx_z63_prores_apply(FxZ63PortState *, uint32_t value, uint32_t movie, int admitted);
-uint64_t fx_z63_prores_row_bps(const volatile uint64_t *row, uint64_t stock_bps);
-FxResult fx_z63_prores_restore(FxZ63PortState *, uint32_t movie);
+struct FxZ63PortState;
+void fx_z63_prores_hook_reset(struct FxZ63PortState *) __attribute__((weak));
+int fx_z63_prores_hook_load(const struct FxZ63PortState *, FxZ63ProResPolicySet *);
+FxResult fx_z63_prores_resource(uint32_t, FxPlatformOwner *, uint64_t, uint64_t *,
+                                const FxServiceRequest *, FxServiceReply *);
 uint32_t fx_z63_prores_movie_state(void);
-void fx_z63_prores_master_off(FxZ63PortState *);
-void fx_z63_prores_stop_drained(FxZ63PortState *, uint32_t movie);
-void fx_z63_prores_service(FxZ63PortState *);
-void fx_z63_prores_service_locked(FxZ63PortState *);
-int fx_z63_prores_retire_queue(FxZ63PortState *, FxPlatformOwner *, uint64_t token);
+int fx_z63_prores_bridge_read(struct FxZ63PortState *, uint32_t *value,
+                              uint32_t *readable, uint32_t *writable,
+                              uint32_t movie);
+uint64_t fx_z63_prores_row_bps(const volatile uint64_t *row, uint64_t stock_bps);
+uint32_t fx_z63_prores_stock_rate_word(uint32_t row, uint32_t word);
+void fx_z63_prores_master_off(struct FxZ63PortState *);
+void fx_z63_prores_stop_drained(struct FxZ63PortState *, uint32_t movie);
+void fx_z63_prores_service_locked(struct FxZ63PortState *);
+void fx_z63_prores_service(struct FxZ63PortState *);
 
 #endif

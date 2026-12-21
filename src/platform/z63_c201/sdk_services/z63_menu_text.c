@@ -186,7 +186,7 @@ static uint32_t lut_photo_log_current(const FxZ63MenuTextState *state) {
 
 static uint32_t prores_current(const FxZ63MenuTextState *state) {
     uint32_t grade = 0u, readable = 0u, writable = 0u;
-    if (state && fx_z63_prores_read(state->owner, &grade, &readable, &writable, 0u, 1) &&
+    if (state && fx_z63_prores_bridge_read(state->owner, &grade, &readable, &writable, 0u) &&
         readable)
         return grade & 3u;
     return FX_Z63_PRO_RES_HQ;

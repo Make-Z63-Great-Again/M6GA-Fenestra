@@ -5,6 +5,7 @@
 #include "module_worker.h"
 #include "record_session.h"
 #include "nraw.h"
+#include "prores.h"
 #include "h265_quality.h"
 #include "item51.h"
 #include "photo_enhance.h"
@@ -164,6 +165,8 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t stale_flag;
     /* Appended after the V4 state tail: WLM-published N-RAW hook policy. */
     FxZ63NrawHook nraw_hook;
+    /* Appended after the N-RAW slot: WLM-published ProRes hook policy. */
+    FxZ63ProResHook prores_hook;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);

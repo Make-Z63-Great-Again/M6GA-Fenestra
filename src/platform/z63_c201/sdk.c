@@ -21,7 +21,6 @@
 #include "sdk_services/z63_view_assist.h"
 #include "sdk_services/z63_menu.h"
 #include "sdk_services/z63_gate.h"
-#include "sdk_services/z63_prores.h"
 #include "sdk_services/z63_tone.h"
 #include "sdk_services/z63_file.h"
 #include "sdk_services/z63_nlog_nr.h"
@@ -34,7 +33,6 @@
 
 extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *) __attribute__((weak));
 extern const z63_extension_desc_t *z63_feature_catalog(size_t *) __attribute__((weak));
-extern uint32_t fx_z63_prores_movie_state(void) __attribute__((weak));
 extern int z63_svc_log_curve_detect(const z63_mem_io_t *) __attribute__((weak));
 extern int z63_svc_log_curve_apply(const z63_mem_io_t *, uint32_t) __attribute__((weak));
 extern int z63_svc_log_curve_apply_custom(const z63_mem_io_t *, uint32_t,
@@ -52,9 +50,6 @@ extern int z63_svc_gate_get(FxZ63PortState *, uint32_t) __attribute__((weak));
 extern int z63_svc_gate_set(FxZ63PortState *, uint32_t, int) __attribute__((weak));
 extern int z63_svc_gate_persist(FxZ63PortState *) __attribute__((weak));
 extern int z63_svc_gate_restore_factory(FxZ63PortState *) __attribute__((weak));
-extern FxResult z63_svc_prores_apply(FxZ63PortState *, uint32_t, uint32_t, int) __attribute__((weak));
-extern FxResult z63_svc_prores_restore(FxZ63PortState *, uint32_t) __attribute__((weak));
-extern uint64_t z63_svc_prores_row_bps(uint64_t, uint64_t, uint64_t) __attribute__((weak));
 extern FxResult z63_svc_nlog_nr_apply(FxZ63PortState *, uint32_t)
     __attribute__((weak));
 extern FxResult z63_svc_nlog_nr_restore(FxZ63PortState *)
@@ -612,83 +607,6 @@ static FxResult z63_gate_call(FxZ63PortState *port, const FxServiceRequest *q,
     return FX_ARGUMENT;
 }
 
-static uint32_t z63_prores_movie(void) {
-    return fx_z63_prores_movie_state ? fx_z63_prores_movie_state() : 1u;
-}
-
-static int z63_prores_owned(FxZ63PortState *port, FxPlatformOwner *owner, uint64_t token) {
-    if (!port->prores_captured)
-        return 1;
-    return port->prores_owner == (uintptr_t)owner &&
-        !(token && port->prores_token && token != port->prores_token);
-}
-
-static FxResult z63_prores_release(FxZ63PortState *port, FxPlatformOwner *owner,
-                                   uint64_t token) {
-    if (!port || !port->prores_captured ||
-        !z63_prores_owned(port, owner, token))
-        return FX_OK;
-    if (!z63_svc_prores_restore)
-        return FX_CAPABILITY;
-    FxResult result = z63_svc_prores_restore(port, z63_prores_movie());
-    if (result != FX_OK) {
-        port->prores_pending = 1u;
-        atomic_store_explicit(&port->prores_deferred, 1u, memory_order_release);
-        if (result == FX_BUSY)
-            result = FX_OK;
-    }
-    return result;
-}
-
-static FxResult z63_prores_call(FxZ63PortState *port, FxPlatformOwner *owner,
-                                uint64_t token, const FxServiceRequest *q,
-                                FxServiceReply *a) {
-    if (!port || !owner || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
-        return FX_ARGUMENT;
-    uint32_t op = (uint32_t)q->arg[2];
-    a->bytes = 0u;
-    if (op == FX_Z63_PRO_RES_APPLY) {
-        if (q->bytes != (uint32_t)sizeof(FxZ63ProResRequest))
-            return FX_ARGUMENT;
-        FxZ63ProResRequest request;
-        memcpy(&request, q->data, sizeof(request));
-        if (request.reserved || request.value > FX_Z63_PRO_RES_GRADE_PROXY)
-            return FX_ARGUMENT;
-        if (!z63_svc_prores_apply)
-            return FX_CAPABILITY;
-        if (!z63_prores_owned(port, owner, token))
-            return FX_BUSY;
-        FxResult result = z63_svc_prores_apply(port, request.value,
-                                              z63_prores_movie(), 1);
-        if (result == FX_OK && port->prores_captured) {
-            port->prores_owner = (uintptr_t)owner;
-            port->prores_token = token;
-        }
-        return result;
-    }
-    if (op == FX_Z63_PRO_RES_RESTORE) {
-        if (q->bytes)
-            return FX_ARGUMENT;
-        if (!z63_svc_prores_restore)
-            return FX_CAPABILITY;
-        if (!z63_prores_owned(port, owner, token))
-            return FX_BUSY;
-        return z63_svc_prores_restore(port, z63_prores_movie());
-    }
-    if (op == FX_Z63_PRO_RES_ROW_BPS) {
-        if (q->bytes != (uint32_t)sizeof(FxZ63ProResRowBps) ||
-            !z63_svc_prores_row_bps)
-            return q->bytes != (uint32_t)sizeof(FxZ63ProResRowBps)
-                ? FX_ARGUMENT : FX_CAPABILITY;
-        FxZ63ProResRowBps request;
-        memcpy(&request, q->data, sizeof(request));
-        a->value[0] = z63_svc_prores_row_bps(request.row_key0,
-                                             request.row_key1, request.stock_bps);
-        return FX_OK;
-    }
-    return FX_ARGUMENT;
-}
-
 static FxResult z63_nlog_nr_call(FxZ63PortState *port, const FxServiceRequest *q,
                                  FxServiceReply *a) {
     if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
@@ -1084,15 +1002,14 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         return z63_gate_call(port, q, a);
     }
     if (binding->address == Z63_PRO_RES) {
-        FxZ63PortState *port = fx_z63_port_state();
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
-            return z63_prores_release(port, owner, token);
-        if (!gate_allows("prores_ctrl")) return FX_CAPABILITY;
-        if (op == FX_RESOURCE_ATTACH)
-            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
-        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        return z63_prores_call(port, owner, token, q, a);
+        if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
+            !gate_allows("prores_ctrl"))
+            return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH && !fx_z63_port_admits_modules())
+            return FX_INTERRUPTED;
+        if (op == FX_RESOURCE_CALL && !z63_service_live(fx_z63_port_state(), owner))
+            return FX_INTERRUPTED;
+        return fx_z63_prores_resource(op, owner, token, cookie, q, a);
     }
     if (binding->address == Z63_NLOG_NR) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
