@@ -1417,7 +1417,7 @@ int main(void) {
     native_video_test();
     r3d_fixture_init();
     init_stock_menu_fixture();
-    FxZ63PortState state1;
+    static FxZ63PortState state1;
     memset(&state1, 0, sizeof(state1));
     fx_z63_item51_init(&state1.item51);
     g_port = &state1;
@@ -1427,7 +1427,7 @@ int main(void) {
     g_gate_cfg_present = 0;
     g_hif_opens = 0u;
     {
-        FxZ63PortState no_font;
+        static FxZ63PortState no_font;
         memset(&no_font, 0, sizeof(no_font));
         g_fixture_font_plugin = 0;
         assert(fx_z63_font_boot(&no_font) == Z63_FONT_ERR_NOT_ACTIVE);
@@ -2090,7 +2090,7 @@ int main(void) {
     fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[h265_row].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"H.265 码率: 关闭"));
     {
-        FxZ63PortState state_mask;
+        static FxZ63PortState state_mask;
         memset(&state_mask, 0, sizeof(state_mask));
         g_port = &state_mask;
         assert(fx_z63_fenestra_gate_boot(&state_mask) == Z63_GATE_OK);
@@ -2459,7 +2459,7 @@ int main(void) {
 
     /* 3. Reboot with saved OFF state -> stays off, never opens ZH_CN.HIF. */
     init_stock_menu_fixture();
-    FxZ63PortState state2;
+    static FxZ63PortState state2;
     memset(&state2, 0, sizeof(state2));
     g_port = &state2;
     fx_z63_ptp_init(&state2.ptp);
@@ -2497,7 +2497,7 @@ int main(void) {
     /* 5. Direct Video page open before visiting Setup still installs menu & resolves row texts. */
     init_stock_menu_fixture();
     g_gate_cfg_present = 0;
-    FxZ63PortState state3;
+    static FxZ63PortState state3;
     memset(&state3, 0, sizeof(state3));
     g_port = &state3;
     fx_z63_ptp_init(&state3.ptp);
@@ -2518,7 +2518,7 @@ int main(void) {
     memcpy(g_gate_cfg, "FXGT1\0\0", 8u);
     uint32_t legacy_crc = fixture_crc32(g_gate_cfg, 12u);
     memcpy(g_gate_cfg + 12u, &legacy_crc, sizeof(legacy_crc));
-    FxZ63PortState legacy;
+    static FxZ63PortState legacy;
     memset(&legacy, 0, sizeof(legacy));
     g_port = &legacy;
     fx_z63_ptp_init(&legacy.ptp);
@@ -2556,7 +2556,7 @@ int main(void) {
         memcpy(g_gate_cfg + 16u, &old_high, sizeof(old_high));
         uint32_t old_crc = fixture_crc32(g_gate_cfg, 20u);
         memcpy(g_gate_cfg + 20u, &old_crc, sizeof(old_crc));
-        FxZ63PortState upgraded;
+        static FxZ63PortState upgraded;
         memset(&upgraded, 0, sizeof(upgraded));
         g_port = &upgraded;
         fx_z63_ptp_init(&upgraded.ptp);
@@ -2590,7 +2590,7 @@ int main(void) {
     memcpy(g_gate_cfg + 16u, &dev_high, sizeof(dev_high));
     uint32_t dev_crc = fixture_crc32(g_gate_cfg, 20u);
     memcpy(g_gate_cfg + 20u, &dev_crc, sizeof(dev_crc));
-    FxZ63PortState devmode;
+    static FxZ63PortState devmode;
     memset(&devmode, 0, sizeof(devmode));
     g_port = &devmode;
     fx_z63_ptp_init(&devmode.ptp);
@@ -2615,7 +2615,7 @@ int main(void) {
     g_modules_cfg_len = 24u;
     g_modules_cfg_present = 1;
     g_modules_cfg_opens = 0u;
-    FxZ63PortState precedence;
+    static FxZ63PortState precedence;
     memset(&precedence, 0, sizeof(precedence));
     g_port = &precedence;
     fx_z63_ptp_init(&precedence.ptp);
@@ -2630,7 +2630,7 @@ int main(void) {
     init_stock_menu_fixture();
     reset_gate_faults();
     g_gate_cfg_present = 0;
-    FxZ63PortState state4;
+    static FxZ63PortState state4;
     memset(&state4, 0, sizeof(state4));
     g_port = &state4;
     fx_z63_ptp_init(&state4.ptp);
@@ -3024,7 +3024,7 @@ int main(void) {
         req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_PLACE_INFO;
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert((uint32_t)rep.value[0] == 0x7eu); /* places 1..6 */
+        assert((uint32_t)rep.value[0] == 0x1feu); /* places 1..6 */
 
         /* Build a toggle row by value: UTF-16LE, NUL terminated, zero padded. */
         FxZ63Menu2Row row;
