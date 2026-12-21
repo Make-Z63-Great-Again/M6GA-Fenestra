@@ -1587,7 +1587,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             return fx_z63_movie_trace_resource
                 ? fx_z63_movie_trace_resource(op, owner, token, cookie, q, a)
                 : FX_OK;
-        if (!gate_allows("gyro_gcsv")) {
+        if (!gate_allows("gyro_gcsv") && !gate_allows("thermal_stop")) {
             if (fx_z63_movie_trace_clear_policy) fx_z63_movie_trace_clear_policy();
             return FX_CAPABILITY;
         }
@@ -1701,7 +1701,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             return fx_z63_gyro_resource
                 ? fx_z63_gyro_resource(context, op, binding, owner, token, cookie, q, a)
                 : FX_OK;
-        if (!gate_allows("gyro_gcsv")) return FX_CAPABILITY;
+        if (!gate_allows("gyro_gcsv") && !gate_allows("thermal_stop")) return FX_CAPABILITY;
         if (!fx_z63_gyro_resource) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules()

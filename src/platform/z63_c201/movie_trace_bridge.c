@@ -79,7 +79,8 @@ static int owner_ok(const FxPlatformOwner *owner, uint64_t token)
 static int feature_allowed(const FxZ63PortState *port)
 {
     return !fx_z63_fenestra_feature_allowed ||
-        fx_z63_fenestra_feature_allowed(port, "gyro_gcsv");
+        fx_z63_fenestra_feature_allowed(port, "gyro_gcsv") ||
+        fx_z63_fenestra_feature_allowed(port, "thermal_stop");
 }
 
 static void clear_commands(FxZ63MovieTrace *trace)
