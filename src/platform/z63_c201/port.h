@@ -194,6 +194,8 @@ FxResult fx_z63_startup_arm(FxZ63PortState *);
 FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *);
 /* 1 when this boot found a left-over or unreadable B_<TAG>.FLG on the card. */
 int fx_z63_startup_unclean(void);
+/* Best-effort per-plugin boot record to FENESTRA\BOOTREC.TXT; APP_READY only. */
+FxResult fx_z63_boot_record_write(FxZ63PortState *);
 void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 void fx_z63_startup_activate(FxZ63PortState *);

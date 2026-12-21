@@ -491,6 +491,7 @@ FxResult fx_z63_startup_inspect(FxZ63PortState *p) { (void)p; return FX_OK; }
 void fx_z63_startup_activate(FxZ63PortState *p) { (void)p; }
 void fx_z63_startup_settings_start(FxZ63PortState *p) { (void)p; }
 void fx_z63_startup_stop(FxZ63PortState *p) { (void)p; }
+FxResult fx_z63_boot_record_write(FxZ63PortState *p) { (void)p; return FX_OK; }
 void fx_z63_record_session_init(FxZ63RecordSession *r) { memset(r, 0, sizeof(*r)); }
 void fx_z63_nraw_init(FxZ63Nraw *n) { memset(n, 0, sizeof(*n)); }
 FxResult fx_z63_prores_restore(FxZ63PortState *p, uint32_t m) { (void)m; ++g_prores_restore_calls; if (p) p->prores_captured = 0u; return FX_OK; }
