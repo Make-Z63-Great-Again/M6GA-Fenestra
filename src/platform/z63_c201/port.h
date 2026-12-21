@@ -26,7 +26,6 @@
 /* z63.menu v2 self-declared row registry; see sdk_services/z63_menu_declare.h. */
 #define Z63_MENU2_ROWS 24u
 #define Z63_MENU2_EVENTS 8u
-#define Z63_MENU2_OPTIONS 4u
 #define Z63_MENU2_TEXT_BUF 64u
 typedef struct FxZ63Menu2Slot {
     uint32_t in_use, gate_code, ext_slot, owner, event_head, event_count;
