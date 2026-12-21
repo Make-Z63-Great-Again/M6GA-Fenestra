@@ -673,7 +673,6 @@ FEATURE_TOGGLE(toggle_photo_presets, Z63_FEATURE_PHOTO_PRESETS)
 FEATURE_TOGGLE(toggle_prores_ctrl, Z63_FEATURE_PRO_RES_CTRL)
 FEATURE_TOGGLE(toggle_r3d_ne, Z63_FEATURE_R3D_NE)
 FEATURE_TOGGLE(toggle_raw_quality, Z63_FEATURE_RAW_QUALITY)
-FEATURE_TOGGLE(toggle_video_color_lut, Z63_FEATURE_VIDEO_COLOR_LUT)
 FEATURE_TOGGLE(toggle_zh_font, Z63_FEATURE_ZH_FONT)
 FEATURE_TOGGLE(toggle_raw_precapture, Z63_FEATURE_RAW_PRECAPTURE)
 FEATURE_TOGGLE(toggle_wav_shutter, Z63_FEATURE_WAV_SHUTTER)
@@ -742,7 +741,6 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     case Z63_FEATURE_PRO_RES_CTRL: return (uintptr_t)toggle_prores_ctrl;
     case Z63_FEATURE_R3D_NE: return (uintptr_t)toggle_r3d_ne;
     case Z63_FEATURE_RAW_QUALITY: return (uintptr_t)toggle_raw_quality;
-    case Z63_FEATURE_VIDEO_COLOR_LUT: return (uintptr_t)toggle_video_color_lut;
     case Z63_FEATURE_ZH_FONT: return (uintptr_t)toggle_zh_font;
     case Z63_FEATURE_RAW_PRECAPTURE: return (uintptr_t)toggle_raw_precapture;
     case Z63_FEATURE_WAV_SHUTTER: return (uintptr_t)toggle_wav_shutter;

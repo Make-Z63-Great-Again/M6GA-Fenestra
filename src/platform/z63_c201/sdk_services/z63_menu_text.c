@@ -79,7 +79,6 @@ int fx_z63_menu_feature_has_category_row(uint32_t id_code)
     case Z63_FEATURE_PAIRED_HDR:
     case Z63_FEATURE_PHOTO_PRESETS:
     case Z63_FEATURE_RAW_QUALITY:
-    case Z63_FEATURE_VIDEO_COLOR_LUT:
     case Z63_FEATURE_PIXEL_SHIFT:
     case Z63_FEATURE_WAV_SHUTTER:
     case Z63_FEATURE_BLACKLEVEL:
