@@ -1298,16 +1298,13 @@ int main(void) {
     const FxNativeDescriptor *vid_desc = (const FxNativeDescriptor *)(uintptr_t)vid_page->descriptor;
     assert(vid_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 2u);
     const FxNativeRow *vrows = (const FxNativeRow *)(uintptr_t)vid_desc->rows;
-    assert(vrows[9].word[0] == 3291u && vrows[10].word[0] == 3290u &&
+    assert(vrows[9].word[0] == 0u && vrows[10].word[0] == 3290u &&
            vrows[11].word[0] == 3292u);
-    for (uint32_t r = 9u; r <= 11u; ++r) {
+    for (uint32_t r = 10u; r <= 11u; ++r) {
         assert((vrows[r].word[4] & UINT32_C(0x221d)) == 0u);
         assert((vrows[r].word[4] & UINT32_C(0x40)) == UINT32_C(0x40));
         assert(vrows[r].word[5] == 0xffffu);
     }
-    fx_z63_menu_text(1, (int32_t)vrows[9].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"N-RAW 画质: 高画质"));
-    assert(fx_z63_menu_font(1, (int32_t)vrows[9].word[0]) == Z63_FONT_FID_ZH_CN);
     fx_z63_menu_text(1, (int32_t)vrows[10].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"H.265 码率: 100%"));
     assert(fx_z63_menu_font(1, (int32_t)vrows[10].word[0]) == Z63_FONT_FID_ZH_CN);
@@ -1436,7 +1433,7 @@ int main(void) {
     FxNativeDescriptor *video_desc = (FxNativeDescriptor *)(uintptr_t)video_page->descriptor;
     assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 2u);
     FxNativeRow *video_rows = (FxNativeRow *)(uintptr_t)video_desc->rows;
-    assert(video_rows[9].word[6] == 0x7f40u);
+    assert(video_rows[9].word[6] == FX_Z63_VIDEO_NRAW_STOCK_ROW_ID);
     assert(video_rows[10].word[6] == 0x7f41u);
     assert(video_rows[11].word[6] == 0x7f42u);
     assert(video_rows[12].word[0] == g_video_rows[10].word[0]);
@@ -1623,7 +1620,7 @@ int main(void) {
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
     assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 1u);
     video_rows = (FxNativeRow *)(uintptr_t)video_desc->rows;
-    assert(video_rows[9].word[6] == 0x7f40u);
+    assert(video_rows[9].word[6] == FX_Z63_VIDEO_NRAW_STOCK_ROW_ID);
     assert(video_rows[10].word[6] == 0x7f42u);
     fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[h265_row].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"H.265 码率: 关闭"));
@@ -1656,7 +1653,6 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 0) == Z63_GATE_OK);
     assert(fx_z63_menu_page(2u, 0x10au) == fx_z63_page_original(2u, 0x10au));
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
-    assert(fx_z63_menu_page(2u, 0x7005u) == 0);
     assert(fx_z63_menu_page(2u, 0x7006u) == 0);
     assert(fx_z63_menu_page(2u, 0x7007u) == 0);
     assert(fx_z63_menu_page(2u, 0x7009u) == 0);
@@ -1668,7 +1664,6 @@ int main(void) {
     FxNativeDescriptor *va_off_desc = (FxNativeDescriptor *)(uintptr_t)
         fx_z63_menu_page(2u, 0x700bu)->descriptor;
     assert(va_off_desc->count == 4u);
-    assert(fx_z63_item51_select_nraw(&state1, FX_Z63_NRAW_BASIC) == 0);
     assert(fx_z63_item51_select_desqueeze(&state1, FX_Z63_DESQ_150) == 0);
     {
         const FxPlatform *platform = fx_z63_sdk_platform();
@@ -1994,8 +1989,6 @@ int main(void) {
     assert(fx_z63_fenestra_gate_boot(&state3) == Z63_GATE_OK);
     FxNativePage *direct_vid = fx_z63_menu_page(2u, 0x010au);
     assert(direct_vid && direct_vid != &g_video_page);
-    fx_z63_menu_text(1, 3291, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"N-RAW 画质: 高画质"));
     fx_z63_menu_text(1, 3290, &txt, &txt_bytes);
     assert(u16_eq(txt, u"H.265 码率: 100%"));
     fx_z63_menu_text(1, 3292, &txt, &txt_bytes);

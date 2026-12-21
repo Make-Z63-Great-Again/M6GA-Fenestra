@@ -162,6 +162,8 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t media_error_observed;
     /* Boot was not blocked by a left-over/damaged B_<TAG>.FLG (no-guard builds). */
     _Atomic uint32_t stale_flag;
+    /* Appended after the V4 state tail: WLM-published N-RAW hook policy. */
+    FxZ63NrawHook nraw_hook;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);

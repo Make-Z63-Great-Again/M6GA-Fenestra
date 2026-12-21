@@ -309,7 +309,6 @@ static void test_desqueeze(void) {
     assert(fx_z63_item51_toggle_master(p) == 0);
     assert(fx_z63_item51_select_desqueeze(p, FX_Z63_DESQ_125) == 0);
     assert(fx_z63_item51_select_h265(p, Z63_H265_TIER_60) == 0);
-    assert(fx_z63_item51_select_nraw(p, FX_Z63_NRAW_BASIC) == 0);
     atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
 }
 
@@ -857,7 +856,6 @@ static void test_opengate_state(void) {
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3196u)); /* 4K 50p off */
     assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x3199u));  /* 4K 30p */
     assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x319bu));  /* 4K 24p */
-    assert(!fx_z63_item51_select_nraw(p, FX_Z63_NRAW_HIGH));
     assert(!fx_z63_item51_opengate_row_allowed(p, 2u, 0x3192u));
     uint32_t kind = 0u, rate = 0u;
     assert(!fx_z63_item51_opengate(p, 6u, &kind, &rate));

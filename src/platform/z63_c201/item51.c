@@ -76,13 +76,6 @@ int fx_z63_item51_select_h265(FxZ63PortState *port, uint32_t tier) {
     return 1;
 }
 
-int fx_z63_item51_select_nraw(FxZ63PortState *port, uint32_t tier) {
-    if (!selectable(port, "nraw_tier") || tier > FX_Z63_NRAW_HIGH) return 0;
-    atomic_store_explicit(&port->item51.nraw_tier, tier, memory_order_release);
-    atomic_store_explicit(&port->item51.nraw_selected, 1u, memory_order_release);
-    return 1;
-}
-
 int fx_z63_item51_select_desqueeze(FxZ63PortState *port, uint32_t ratio) {
     if (!selectable(port, "desqueeze") || ratio >= FX_Z63_DESQ_COUNT) return 0;
     atomic_store_explicit(&port->item51.desqueeze, ratio, memory_order_release);
@@ -453,17 +446,6 @@ int fx_z63_item51_h265_tier(const FxZ63PortState *port, uint32_t *tier) {
         return 0;
     uint32_t value = atomic_load_explicit(&port->item51.h265_tier, memory_order_acquire);
     if (value >= Z63_H265_TIER_COUNT) return 0;
-    *tier = value;
-    return 1;
-}
-
-int fx_z63_item51_nraw_tier(const FxZ63PortState *port, uint32_t *tier) {
-    if (!port || !tier || !fx_z63_item51_master(&port->item51) ||
-        !feature_allowed(port, "nraw_tier") ||
-        !atomic_load_explicit(&port->item51.nraw_selected, memory_order_acquire))
-        return 0;
-    uint32_t value = atomic_load_explicit(&port->item51.nraw_tier, memory_order_acquire);
-    if (value > FX_Z63_NRAW_HIGH) return 0;
     *tier = value;
     return 1;
 }

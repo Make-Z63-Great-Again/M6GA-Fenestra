@@ -22,7 +22,6 @@
 #include "sdk_services/z63_menu.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_prores.h"
-#include "sdk_services/z63_nraw.h"
 #include "sdk_services/z63_tone.h"
 #include "sdk_services/z63_file.h"
 #include "sdk_services/z63_nlog_nr.h"
@@ -1256,8 +1255,8 @@ static const FxNamedBinding bindings[] = {
      .version = Z63_RECORD_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
     {.name = "camera.video.paired_exposure", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
-    {.name = "camera.video.codec_nraw", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = NRAW_TIER},
+    {.name = FX_Z63_NRAW_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_NRAW_VERSION, .capabilities = FX_SDK_BINDING, .address = NRAW_TIER},
 #ifdef FX_Z63_H265_QUALITY
     {.name = Z63_H265_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = Z63_H265_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = H265_QUALITY},

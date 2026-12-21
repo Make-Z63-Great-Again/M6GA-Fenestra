@@ -1,6 +1,7 @@
 #ifndef FENESTRA_PUBLIC_Z63_SDK_H
 #define FENESTRA_PUBLIC_Z63_SDK_H
 #include "fenestra_sdk.h"
+#include "fenestra_nraw_service.h"
 /* Z6III (C 2.01) Port bindings served from P_236BBD.BIN. Open by name with
  * fx_sdk_open(); every call submits one copied exchange, so take the reply
  * before the next call. Both services are default-off behind the Fenestra
@@ -200,22 +201,15 @@ static inline FxResult fx_sdk_z63_prores_row_bps(FxSdkClient *c,const FxServiceM
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_ROW_BPS,0u,&request,sizeof(request));
 }
 
-/* camera.video.codec_nraw v1: set or clear the bounded N-RAW tier using the
- * binding's own owner/token lease. The raw stock-budget callback is
- * intentionally not part of the EL0 ABI. */
-#define FX_Z63_NRAW_BINDING "camera.video.codec_nraw"
-#define FX_Z63_NRAW_VERSION 1u
-#define FX_Z63_NRAW_TIER_BASIC 0u
-#define FX_Z63_NRAW_TIER_FINE 1u
-#define FX_Z63_NRAW_TIER_NORMAL 2u
-#define FX_Z63_NRAW_TIER_HIGH 3u
-enum { FX_Z63_NRAW_STATUS=0u,FX_Z63_NRAW_SET=1u,FX_Z63_NRAW_CLEAR=2u,
-       FX_Z63_NRAW_TIER=FX_Z63_NRAW_SET,FX_Z63_NRAW_RESTORE=FX_Z63_NRAW_CLEAR };
-typedef struct { uint32_t tier,reserved; } FxZ63NrawRequest;
-_Static_assert(sizeof(FxZ63NrawRequest)==8u,"Z63 N-RAW request ABI");
-static inline FxResult fx_sdk_z63_nraw_tier(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,uint32_t tier) {
-    if(tier>FX_Z63_NRAW_TIER_HIGH)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_SET,tier,0,0u);
+/* camera.video.codec_nraw v2: the WLM publishes the complete N-RAW policy
+ * once; Port validates and mechanically applies it to the stock hook. */
+static inline FxResult fx_sdk_z63_nraw_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_nraw_set(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+                                           const FxZ63NrawPolicySet *policy) {
+    if(!policy || policy->reserved || policy->tier>=FX_Z63_NRAW_TIER_COUNT)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_SET,0u,policy,(uint32_t)sizeof(*policy));
 }
 static inline FxResult fx_sdk_z63_nraw_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_CLEAR,0u,0,0u);

@@ -40,7 +40,6 @@ WLM_SOURCES = {
     "false_color": ROOT / "wlm-src" / "false_color.c",
     "gyro_gcsv": ROOT / "wlm-src" / "gyro_gcsv.c",
     "h265_quality": ROOT / "wlm-src" / "h265_quality.c",
-    "nraw_tier": ROOT / "wlm-src" / "nraw_tier.c",
     "paired_hdr": ROOT / "wlm-src" / "paired_hdr.c",
     "photo_presets": ROOT / "wlm-src" / "photo_presets.c",
     "prores_ctrl": ROOT / "wlm-src" / "prores_ctrl.c",
@@ -58,7 +57,6 @@ EXPECTED_BINDINGS = {
     "false_color": [("camera.video.preview_frame", 1)],
     "gyro_gcsv": [("camera.motion.gyro", 1), ("card.files", 1)],
     "h265_quality": [("camera.video.quality", 1), ("card.files", 1)],
-    "nraw_tier": [("camera.video.codec_nraw", 1), ("camera.sensor.window", 1), ("card.files", 1)],
     "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
     "photo_presets": [("camera.photo.color", 1), ("card.files", 1)],
     "prores_ctrl": [
@@ -130,7 +128,7 @@ def _parse_opened_bindings(text: str, extra_macros: dict[str, str]) -> set[tuple
 @unittest.skipUnless(CARD_DIR.is_dir(), "requires built C2.01 card payload")
 class Z63WlmMatrixTests(unittest.TestCase):
     def test_all_15_wlm_manifests_and_headers_match_sources(self):
-        self.assertEqual(len(WLM_SOURCES), 15)
+        self.assertEqual(len(WLM_SOURCES), 14)
         for mod_id, src_path in WLM_SOURCES.items():
             src_text = src_path.read_text(encoding="utf-8")
             src_req = _parse_source_required_caps(mod_id, src_text)

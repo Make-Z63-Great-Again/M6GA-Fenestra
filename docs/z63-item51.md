@@ -63,7 +63,9 @@ suppressed only while the projected row is allowed.
 - N-RAW maps the native-menu tiers to absolute budget factor indices
   `{Basic 0, Fine 1, Normal 7, High 2}`; 6K Open Gate High uses index 8 and
   falls back to index 1 when the stock `0x670E00` usable region is exceeded.
-  The existing lease-based `z63.nraw.tier` mapping remains intact.
+  The lease-based N-RAW mapping now arrives through
+  `camera.video.codec_nraw` v2 from the `nraw_tier` WLM; the Port hook keeps
+  only the mechanical apply and Open Gate safety bound.
 - Desqueeze changes only the rear output 0, class 1, full-width 1024x682
   movie window with stock rows 54..630.  The recorded frame is untouched.
   AF centre/height, touch rows (on stack copies), and lit AF points follow the

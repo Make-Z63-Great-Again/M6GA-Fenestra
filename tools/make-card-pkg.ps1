@@ -16,6 +16,10 @@ param(
 
     [string]$Luts,
 
+    # Optional M6GA-Plugins plugin directories. Each replaces the same-id
+    # wlm-src module (or adds it when it only lives in M6GA-Plugins).
+    [string[]]$PluginDir = @(),
+
     [ValidateRange(1, 256)]
     [int]$Jobs = [Environment]::ProcessorCount
 )
@@ -367,6 +371,25 @@ $cacheDir = Join-Path $buildRoot 'cache'
 $logDir = Join-Path $buildRoot 'logs'
 New-Item -ItemType Directory -Path $cacheDir, $logDir -Force | Out-Null
 
+$pluginOverrides = @{}
+foreach ($dir in $PluginDir) {
+    $pluginFull = Get-ExistingDirectory -Path $dir -Label 'PluginDir'
+    Assert-NotCardDrive -Path $pluginFull -Label 'PluginDir'
+    $manifestPath = Join-Path $pluginFull 'plugin.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        throw "PluginDir lacks plugin.json: $pluginFull"
+    }
+    $manifest = [IO.File]::ReadAllText($manifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    if ($manifest.schema -ne 'm6ga.plugin/v1' -or -not $manifest.id -or
+        $manifest.id -notmatch '^[a-z0-9_]+$') {
+        throw "Invalid plugin manifest: $manifestPath"
+    }
+    if ($pluginOverrides.ContainsKey([string]$manifest.id)) {
+        throw "Duplicate PluginDir for $($manifest.id)"
+    }
+    $pluginOverrides[[string]$manifest.id] = @{ Path = $pluginFull; Manifest = $manifest }
+}
+
 $scriptFingerprint = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $toolchainToken = Get-ToolchainToken
 $coreDir = Join-Path $buildRoot 'core'
@@ -450,26 +473,30 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'port.json') -Fingerprint 
 
 $wlmIds = @(
     'ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
-    'false_color', 'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr',
+    'false_color', 'gyro_gcsv', 'h265_quality', 'paired_hdr',
     'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut'
 )
-$wlmFp = Get-SourceFingerprint -Paths @(
+foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
+    if ($wlmIds -notcontains $id) { $wlmIds += $id }
+}
+$wlmFp = Get-SourceFingerprint -Paths (@(
     (Join-Path $script:WorktreeFull 'include'),
     (Join-Path $script:WorktreeFull 'src'),
     (Join-Path $script:WorktreeFull 'host'),
     (Join-Path $script:WorktreeFull 'wlm-src'),
     (Join-Path $script:WorktreeFull 'modules'),
     (Join-Path $script:WorktreeFull 'fenestra.py')
-) -Tokens @("script=$scriptFingerprint", "toolchain=$toolchainToken")
+) + @($pluginOverrides.Values | ForEach-Object { $_.Path })) -Tokens @(
+    "script=$scriptFingerprint", "toolchain=$toolchainToken")
 $wlmRequired = @()
 foreach ($id in $wlmIds) {
     $wlmRequired += (Join-Path $wlmFen ($id + '.wlm'))
     $wlmRequired += (Join-Path $wlmFen ($id + '.manifest.json'))
 }
 if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $wlmFp -Root $buildRoot -RequiredFiles $wlmRequired) {
-    Write-Host "[card-pkg] 15 WLM cache hit"
+    Write-Host "[card-pkg] $($wlmIds.Count) WLM cache hit"
 } else {
-    Write-Host "[card-pkg] 15 WLM (-j $Jobs)"
+    Write-Host "[card-pkg] $($wlmIds.Count) WLM (-j $Jobs)"
     Reset-PathInside -Path $wlmDir -Root $buildRoot
     New-Item -ItemType Directory -Path $wlmFen -Force | Out-Null
 
@@ -479,6 +506,57 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $
         '--python', $Python,
         '--output-dir', $wlmFen
     ) -LogPath (Join-Path $logDir 'wlm-14.log')
+
+    foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
+        $override = $pluginOverrides[$id]
+        $manifest = $override.Manifest
+        $pluginPath = $override.Path
+        $entry = Join-Path $pluginPath ([string]$manifest.entry)
+        if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) {
+            throw "Plugin $id entry not found: $entry"
+        }
+        $overrideDir = Join-Path $buildRoot ("plugins\" + $id)
+        Reset-PathInside -Path $overrideDir -Root $buildRoot
+        New-Item -ItemType Directory -Path $overrideDir -Force | Out-Null
+        $moduleArgs = @(
+            '-B', (Join-Path $script:WorktreeFull 'fenestra.py'), 'module', $entry,
+            '--id', $id, '--version', [string]$manifest.version, '--portable',
+            '--required', [string]$manifest.required,
+            '--optimize', '2', '--emit-manifest', '--output-dir', $overrideDir, '--overwrite'
+        )
+        if ($manifest.optional) { $moduleArgs += @('--optional', [string]$manifest.optional) }
+        if ($manifest.feature_id) { $moduleArgs += @('--feature-id', [string]$manifest.feature_id) }
+        foreach ($inc in @($manifest.includes)) {
+            $moduleArgs += @('--include-dir', (Join-Path $pluginPath ([string]$inc)))
+        }
+        foreach ($src in @($manifest.sources)) {
+            $moduleArgs += @('--source', (Join-Path $pluginPath ([string]$src)))
+        }
+        foreach ($svc in @($manifest.requires)) {
+            $moduleArgs += @('--requires', ('service:' + [string]$svc))
+        }
+        if ($manifest.provides) {
+            foreach ($svc in @($manifest.provides)) {
+                $moduleArgs += @('--provides', [string]$svc)
+            }
+        }
+        Invoke-NativeLogged -Name "plugin $id" -Exe $Python -Arguments $moduleArgs `
+            -LogPath (Join-Path $logDir ("plugin-" + $id + '.log'))
+        $builtWlm = Join-Path $overrideDir ($id + '.wlm')
+        $builtManifest = Join-Path $overrideDir ($id + '.manifest.json')
+        if (-not (Test-Path -LiteralPath $builtWlm -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $builtManifest -PathType Leaf)) {
+            throw "Plugin $id build did not produce .wlm and manifest"
+        }
+        $doc = [IO.File]::ReadAllText($builtManifest, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($manifest.switch) {
+            $doc | Add-Member -NotePropertyName switch -NotePropertyValue $manifest.switch -Force
+        }
+        [IO.File]::WriteAllText($builtManifest, ($doc | ConvertTo-Json -Depth 20) + "`n", $utf8NoBom)
+        Copy-Item -LiteralPath $builtWlm -Destination (Join-Path $wlmFen ($id + '.wlm')) -Force
+        Copy-Item -LiteralPath $builtManifest -Destination (Join-Path $wlmFen ($id + '.manifest.json')) -Force
+        Reset-PathInside -Path $overrideDir -Root $buildRoot
+    }
 
     $debugSource = Join-Path $script:WorktreeFull 'modules\debug_bridge\module.c'
     if (-not (Test-Path -LiteralPath $debugSource -PathType Leaf)) {
@@ -561,8 +639,8 @@ foreach ($file in (Get-ChildItem -LiteralPath $OutFull -Recurse -File -Force | S
 }
 [IO.File]::WriteAllText((Join-Path $OutFull 'SHA256SUMS.txt'), ($sumLines -join "`n") + "`n", $utf8NoBom)
 
-if (@(Get-ChildItem -LiteralPath $outFen -Filter '*.wlm' -File).Count -ne 15) {
-    throw "Assembled package does not contain 15 WLM files under $outFen"
+if (@(Get-ChildItem -LiteralPath $outFen -Filter '*.wlm' -File).Count -ne $wlmIds.Count) {
+    throw "Assembled package does not contain $($wlmIds.Count) WLM files under $outFen"
 }
 $packageWatch.Stop()
 $totalWatch.Stop()
