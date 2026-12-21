@@ -4,7 +4,6 @@
 #include "../port.h"
 #include "../menu_layout.h"
 #include "../af_overlay_menu.h"
-#include "../ai_menu.h"
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
 #include "fenestra_memory.h"
 
@@ -114,8 +113,8 @@ _Static_assert(THERMAL_SWITCH_TEXT == 3480u && THERMAL_SWITCH_TEXT < LUT_ROW_TEX
 _Static_assert(OG_OPT_TEXT == DESQ_OPT_TEXT + 8u, "Open Gate text IDs follow Desqueeze");
 _Static_assert(OG_OPT_TEXT + FX_Z63_ITEM51_OG_TEXT_COUNT == WAV_TITLE_TEXT,
                "Open Gate text IDs fit before WAV title");
-_Static_assert(RAW_UNCROP_ROW_TEXT + 1u == FX_Z63_AI_TEXT_ROW,
-               "photo text IDs fit before AI text IDs");
+_Static_assert(RAW_UNCROP_ROW_TEXT + 1u <= EXT_TEXT_BASE,
+               "photo text IDs fit before extension text IDs");
 _Static_assert(EXT_TEXT_END == FX_Z63_AF_OVERLAY_TEXT_BASE,
                "AF overlay text IDs follow the extension rows");
 _Static_assert(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT == CAT_PHOTO_TEXT,

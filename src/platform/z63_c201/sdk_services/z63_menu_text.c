@@ -16,7 +16,6 @@
 #include "../log_interlock.h"
 #include "../nlog_nr_runtime.h"
 #include "../view_assist_runtime.h"
-#include "../ai_menu.h"
 #include "../pixel_shift.h"
 #include "../pixel_shift_menu.h"
 #include "../prores.h"
@@ -450,6 +449,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         FX_Z63_NLOG_NR_HIGH, FX_Z63_NLOG_NR_NORMAL,
         FX_Z63_NLOG_NR_LOW, FX_Z63_NLOG_NR_OFF,
     };
+#if 0
     static const uint16_t ai_row[2][16] = {
         u"AI 模型版本", u"AI 模型版本",
     };
@@ -473,6 +473,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     static const uint16_t ai_v4[2][2][16] = {
         {u"✓ 鸟类 V4", u"鸟类 V4"}, {u"✓ 鳥類 V4", u"鳥類 V4"},
     };
+#endif
     static const uint16_t sdr_mode[2][8] = {u"SDR-H", u"SDR-J"};
     static const uint16_t sdr_title[2][16] = {u"SDR文件格式", u"SDR檔案格式"};
     static const uint16_t sdr_choice[2][2][16] = {
@@ -700,6 +701,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     }
     if (state && fx_z63_pixel_shift_text(state->owner, language, id, text, bytes))
         return;
+#if 0
     if (state && id >= (int32_t)FX_Z63_AI_TEXT_ROW &&
         id < (int32_t)FX_Z63_AI_TEXT_END) {
         uint32_t li = language == 9 ? 1u : 0u;
@@ -757,6 +759,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         *bytes = length * (uint32_t)sizeof(uint16_t);
         return;
     }
+#endif
     if (state && ((id >= (int32_t)FENESTRA_TEXT && id < (int32_t)VIDEO_HELP_END) ||
                   id == (int32_t)CAT_ROW_TEXT_EXTRA ||
                   id == (int32_t)THERMAL_SWITCH_TEXT ||

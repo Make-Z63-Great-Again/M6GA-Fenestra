@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 
 BCLASS = (
-    "ai_model_switch", "false_color", "gyro_gcsv", "h265_quality",
+    "false_color", "gyro_gcsv", "h265_quality",
     "nraw_tier", "paired_hdr", "photo_presets", "prores_ctrl",
     "r3d_ne", "raw_quality", "video_color_lut",
 )

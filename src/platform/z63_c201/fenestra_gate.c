@@ -1,6 +1,7 @@
 #include "fenestra_gate.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu.h"
+#include "sdk_services/z63_ai.h"
 #include "item51.h"
 #include "r3d_ne.h"
 #include "photo_tools.h"
@@ -334,9 +335,8 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
             return Z63_GATE_ERR_ROLLBACK;
         break;
     case Z63_FEATURE_AI_MODEL_SWITCH:
-        if (fx_z63_assets_models_rollback(port) < 0)
+        if (fx_z63_ai_rollback(port) < 0)
             return Z63_GATE_ERR_ROLLBACK;
-        fx_z63_ai_reset(port);
         break;
     case Z63_FEATURE_AF_SUBJECT_OVERLAY:
         atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);

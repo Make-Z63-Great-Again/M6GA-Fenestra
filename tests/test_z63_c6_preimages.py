@@ -39,8 +39,9 @@ class C6PreimageTests(unittest.TestCase):
         self.assertIn("c6_preimages = c6_preimages_mod.validate(original)", builder)
         self.assertIn("*c6_preimages_mod.assembly_rows(c6_preimages)", builder)
         self.assertIn("fx_z63_c6_preimages", preimage_c)
-        self.assertIn("'src/platform/z63_c201/ai_models.c'", builder)
-        self.assertIn("'src/platform/z63_c201/ai_menu.c'", builder)
+        self.assertNotIn("'src/platform/z63_c201/ai_models.c'", builder)
+        self.assertNotIn("'src/platform/z63_c201/ai_menu.c'", builder)
+        self.assertIn("'src/platform/z63_c201/sdk_services/z63_ai.c'", builder)
 
     @unittest.skipUnless(os.environ.get("FENESTRA_Z63_ORIGINAL") or os.environ.get("Z63_STOCK_EG_201"),
                          "set FENESTRA_Z63_ORIGINAL or Z63_STOCK_EG_201 to a C2.01 EG image")

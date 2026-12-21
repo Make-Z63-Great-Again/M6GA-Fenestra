@@ -30,7 +30,6 @@ LEGACY_ENGLISH = (
 UI_SOURCES = (
     "src/platform/z63_c201/menu.c",
     "src/platform/z63_c201/sdk_services/z63_menu_text.c",
-    "src/platform/z63_c201/ai_menu.c",
     "src/platform/z63_c201/af_overlay_menu.c",
     "src/platform/z63_c201/pixel_shift.c",
     "src/platform/z63_c201/pixel_shift_menu.c",

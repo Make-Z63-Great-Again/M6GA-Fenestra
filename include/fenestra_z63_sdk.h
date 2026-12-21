@@ -620,5 +620,88 @@ static inline FxResult fx_sdk_z63_fn3_block_state(FxSdkClient *c,const FxService
                            data,16u+size);
 }
 
+/* camera.ai.model v1: plugin-owned subject/variant policy backed by the
+ * Port's privileged IPU detect/apply/restore primitives. The plugin supplies
+ * the selected spec and expected model metadata; no model weights cross this
+ * ABI. Paths are bounded card-relative names below FENESTRA\\MODELS\\. */
+#define FX_Z63_AI_MODEL_BINDING "camera.ai.model"
+#define FX_Z63_AI_MODEL_VERSION 1u
+enum { FX_Z63_AI_STATUS=0u, FX_Z63_AI_DETECT=1u, FX_Z63_AI_APPLY=2u,
+       FX_Z63_AI_RESTORE=3u, FX_Z63_AI_RESTORE_ALL=4u, FX_Z63_AI_PUBLISH=5u };
+enum { FX_Z63_AI_AUTO=0u, FX_Z63_AI_PEOPLE, FX_Z63_AI_ANIMAL,
+       FX_Z63_AI_BIRD, FX_Z63_AI_VEHICLE, FX_Z63_AI_AIRPLANE,
+       FX_Z63_AI_OFF, FX_Z63_AI_SUBJECT_COUNT };
+enum { FX_Z63_AI_SLOT_PEOPLE=0u, FX_Z63_AI_SLOT_ANIMAL, FX_Z63_AI_SLOT_BIRD,
+       FX_Z63_AI_SLOT_VEHICLE, FX_Z63_AI_SLOT_AIRPLANE, FX_Z63_AI_SLOT_COUNT };
+enum { FX_Z63_AI_VARIANT_STOCK=0u, FX_Z63_AI_VARIANT_OPT,
+       FX_Z63_AI_VARIANT_BIRD_V2, FX_Z63_AI_VARIANT_BIRD_V3,
+       FX_Z63_AI_VARIANT_BIRD_V3_CAL, FX_Z63_AI_VARIANT_BIRD_V4,
+       FX_Z63_AI_VARIANT_COUNT };
+typedef struct {
+    uint64_t stock_va;
+    uint32_t slot,model_id,hoff,plen;
+    uint32_t stock_crc,opt_crc,alt_crc,v3_cal_crc,v4_crc,reserved;
+} FxZ63AiSpec;
+typedef struct {
+    FxZ63AiSpec spec;
+    uint32_t variant,version,payload_crc,reserved;
+    char path[64];
+} FxZ63AiApply;
+typedef struct { uint32_t count,reserved; FxZ63AiSpec specs[FX_Z63_AI_SLOT_COUNT]; } FxZ63AiRestoreAll;
+typedef struct {
+    uint32_t subject,variants[FX_Z63_AI_SLOT_COUNT];
+    uint32_t active_mask,last_result,last_detail,reserved;
+} FxZ63AiMirror;
+typedef struct {
+    uint32_t revision,pool_id,pool_bytes,used_bytes;
+    uint32_t active_slot,state,last_result,detail;
+} FxZ63AiStatus;
+_Static_assert(sizeof(FxZ63AiSpec)==48u,"Z63 AI spec ABI");
+_Static_assert(sizeof(FxZ63AiApply)==128u,"Z63 AI apply ABI");
+_Static_assert(sizeof(FxZ63AiRestoreAll)==248u,"Z63 AI restore-all ABI");
+_Static_assert(sizeof(FxZ63AiMirror)==40u,"Z63 AI mirror ABI");
+_Static_assert(sizeof(FxZ63AiStatus)==32u,"Z63 AI status ABI");
+static inline FxResult fx_sdk_z63_ai_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AI_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_ai_detect(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63AiSpec *spec) {
+    if(!spec)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AI_DETECT,0u,spec,sizeof(*spec));
+}
+static inline FxResult fx_sdk_z63_ai_apply(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63AiApply *request) {
+    if(!request)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AI_APPLY,0u,request,sizeof(*request));
+}
+static inline FxResult fx_sdk_z63_ai_restore(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63AiSpec *spec) {
+    if(!spec)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AI_RESTORE,0u,spec,sizeof(*spec));
+}
+static inline FxResult fx_sdk_z63_ai_restore_all(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63AiSpec *specs,uint32_t count) {
+    if(!specs || !count || count>FX_Z63_AI_SLOT_COUNT)return FX_ARGUMENT;
+    FxZ63AiRestoreAll request;
+    {
+        uint8_t *zero=(uint8_t *)&request;
+        for(uint32_t i=0;i<sizeof(request);++i)zero[i]=0u;
+    }
+    request.count=count;
+    for(uint32_t i=0;i<count;++i) {
+        const uint8_t *p=(const uint8_t *)(specs+i);
+        uint8_t *d=(uint8_t *)(request.specs+i);
+        for(uint32_t j=0;j<sizeof(FxZ63AiSpec);++j)d[j]=p[j];
+    }
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AI_RESTORE_ALL,0u,
+                           &request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_ai_publish(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63AiMirror *mirror) {
+    if(!mirror)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AI_PUBLISH,0u,mirror,sizeof(*mirror));
+}
+
 /* z63.dehaze is deferred. */
 #endif

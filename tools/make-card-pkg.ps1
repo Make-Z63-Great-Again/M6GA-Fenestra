@@ -499,7 +499,7 @@ if ($WlmIds.Count -gt 0) {
     }
 } else {
     $wlmIds = @(
-        'ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
+        'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
         'false_color', 'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr',
         'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut'
     )
@@ -509,7 +509,7 @@ if ($WlmIds.Count -gt 0) {
 }
 foreach ($id in $wlmIds) {
     if ($pluginOverrides.ContainsKey($id) -or
-        @('ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
+        @('battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
           'false_color', 'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr',
           'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut') -contains $id) {
         continue
@@ -601,6 +601,15 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $
             ) -LogPath (Join-Path $logDir 'plugin-fn3-layout.log')
             $moduleArgs += @('--include-dir', $generated)
         }
+        if ($id -eq 'ai_model_switch') {
+            $generated = Join-Path $overrideDir 'generated'
+            New-Item -ItemType Directory -Path $generated -Force | Out-Null
+            Invoke-NativeLogged -Name 'AI model layout generation' -Exe $Python -Arguments @(
+                '-B', (Join-Path $script:WorktreeFull 'host\z63_ai_layout.py'),
+                (Join-Path $generated 'ai_models_layout.h')
+            ) -LogPath (Join-Path $logDir 'plugin-ai-model-layout.log')
+            $moduleArgs += @('--include-dir', $generated)
+        }
         foreach ($src in @($manifest.sources)) {
             if ($src) { $moduleArgs += @('--source', (Join-Path $pluginPath ([string]$src))) }
         }
@@ -643,10 +652,37 @@ Copy-Item -LiteralPath (Join-Path $coreDir 'FENESTRA\BOOT.BIN') -Destination (Jo
 foreach ($item in Get-ChildItem -LiteralPath (Join-Path $portDir 'FENESTRA\PORTS') -Force) {
     Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $outFen 'PORTS') -Recurse -Force
 }
+$wlmCardNames = @{}
+$usedCardNames = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($id in $wlmIds) {
-    foreach ($name in @(($id + '.wlm'), ($id + '.manifest.json'))) {
-        Copy-Item -LiteralPath (Join-Path $wlmFen $name) -Destination (Join-Path $outFen $name) -Force
+    $cardName = [string]$id
+    if ($WlmIds.Count -gt 0 -and $cardName -notmatch '^[a-z0-9_-]{1,8}$') {
+        $stem = ($cardName.ToLowerInvariant() -replace '[^a-z0-9]', '')
+        if ($stem.Length -gt 8) { $stem = $stem.Substring(0, 8) }
+        if (-not $stem) { $stem = 'wlm' }
+        $candidate = $stem
+        $suffix = 1
+        while ($usedCardNames.Contains($candidate)) {
+            $tail = [string]$suffix
+            $prefixLen = [Math]::Max(1, 8 - $tail.Length)
+            $candidate = $stem.Substring(0, [Math]::Min($stem.Length, $prefixLen)) + $tail
+            $suffix++
+        }
+        $cardName = $candidate
     }
+    [void]$usedCardNames.Add($cardName)
+    $wlmCardNames[$id] = $cardName
+    Copy-Item -LiteralPath (Join-Path $wlmFen ($id + '.wlm')) `
+        -Destination (Join-Path $outFen ($cardName + '.wlm')) -Force
+    $manifestSource = Join-Path $wlmFen ($id + '.manifest.json')
+    $manifestDoc = [IO.File]::ReadAllText($manifestSource, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    $manifestDoc.package_id = $cardName
+    $manifestDoc.file = $cardName + '.wlm'
+    if ($pluginOverrides.ContainsKey([string]$id) -and $pluginOverrides[[string]$id].Manifest.switch) {
+        $manifestDoc | Add-Member -NotePropertyName switch -NotePropertyValue $pluginOverrides[[string]$id].Manifest.switch -Force
+    }
+    [IO.File]::WriteAllText((Join-Path $outFen ($cardName + '.manifest.json')),
+        ($manifestDoc | ConvertTo-Json -Depth 20) + "`n", $utf8NoBom)
 }
 Copy-Item -LiteralPath $ResolvedHif -Destination (Join-Path $outFen 'FONTS\ZH_CN.HIF') -Force
 # Fn3 is opt-in. A valid assignment record is written by the camera after the

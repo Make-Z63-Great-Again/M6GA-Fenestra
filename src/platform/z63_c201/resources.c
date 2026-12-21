@@ -2,6 +2,7 @@
 #include "z63_assets.h"
 #include "h265_log3g10.h"
 #include "sdk_services/z63_log_curve.h"
+#include "sdk_services/z63_ai.h"
 #include "z63_fw_addrs.h"
 #include "port.h"
 #include "../../card_boot_native.h"
@@ -23,6 +24,18 @@
 
 enum { ASSETS_FILE_SLOTS = 4 };
 
+static uint32_t crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len)
+{
+    for (uint32_t i = 0u; i < len; ++i) {
+        crc ^= buf[i];
+        for (uint32_t bit = 0u; bit < 8u; ++bit) {
+            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
+            crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & mask);
+        }
+    }
+    return crc;
+}
+
 static uint32_t crc32_range(const z63_mem_io_t *io, uint64_t va, uint32_t len)
 {
     uint8_t buf[64];
@@ -39,7 +52,7 @@ static uint32_t crc32_range(const z63_mem_io_t *io, uint64_t va, uint32_t len)
             buf[i + 2u] = (uint8_t)((w >> 16) & 0xffu);
             buf[i + 3u] = (uint8_t)((w >> 24) & 0xffu);
         }
-        crc = z63_ipu_crc32_update(crc, buf, chunk);
+        crc = crc32_update(crc, buf, chunk);
         done += chunk;
     }
     return crc;
@@ -410,13 +423,7 @@ int fx_z63_assets_log_rollback(FxZ63PortState *port)
 
 int fx_z63_assets_models_rollback(FxZ63PortState *port)
 {
-    if (!port)
-        return -1;
-    z63_assets_backend_t *b = backend_of(port);
-    int rc = z63_ipu_restore_all_stock(&b->model);
-    if (rc >= 0 || rc == Z63_IPU_ERR_NOT_READY || rc == Z63_IPU_ERR_BAD_POOL)
-        return 0;
-    return -1;
+    return port ? fx_z63_ai_rollback(port) : -1;
 }
 
 int fx_z63_assets_font_boot(FxZ63PortState *port)
@@ -493,20 +500,9 @@ static FxResult model_state(FxZ63PortState *port, uint32_t slot, z63_assets_stat
     out->status = port->assets_last_detail;
     out->a = pool;
     out->b = desc;
-    if (slot == Z63_ASSETS_SLOT_ANY) {
-        out->state = load < Z63_IPU_MIN_LOAD_COUNT ? (uint32_t)Z63_ASSETS_STATE_ERR : 0u;
-        return load < Z63_IPU_MIN_LOAD_COUNT ? FX_STATE : FX_OK;
-    }
-    if (slot >= Z63_IPU_SLOT_COUNT)
-        return FX_ARGUMENT;
-    uint32_t crc = 0u;
-    int state = z63_ipu_detect_slot(&b->model, (z63_ipu_slot_t)slot, &crc);
-    uint64_t slot_va = 0u;
-    int resolved = z63_ipu_resolve_slot(&b->model, (z63_ipu_slot_t)slot, &slot_va);
-    out->state = state < 0 ? (uint32_t)Z63_ASSETS_STATE_ERR : (uint32_t)state;
-    out->c = resolved == Z63_IPU_OK ? slot_va : 0u;
-    out->d = crc;
-    return resolved == Z63_IPU_OK ? FX_OK : FX_CAPABILITY;
+    (void)slot;
+    out->state = load < Z63_IPU_MIN_LOAD_COUNT ? (uint32_t)Z63_ASSETS_STATE_ERR : 0u;
+    return load < Z63_IPU_MIN_LOAD_COUNT ? FX_STATE : FX_CAPABILITY;
 }
 
 static FxResult read_state(FxZ63PortState *port, uint32_t group, uint32_t slot,
@@ -528,99 +524,6 @@ static FxResult read_state(FxZ63PortState *port, uint32_t group, uint32_t slot,
     memcpy(reply->data, &state, sizeof(state));
     reply->bytes = (uint32_t)sizeof(state);
     return result;
-}
-
-static void model_path(uint32_t model_id, z63_ipu_slot_t slot, uint32_t variant,
-                       char path[64])
-{
-    const char *name = z63_ipu_variant_filename(slot,
-                                                (z63_ipu_variant_t)variant);
-    const char *prefix = Z63_ASSETS_MODEL_DIR;
-    uint32_t n = 0u;
-    while (prefix[n]) {
-        path[n] = prefix[n];
-        n++;
-    }
-    if (name) {
-        while (*name)
-            path[n++] = *name++;
-        path[n] = '\0';
-        return;
-    }
-    path[n++] = 'T';
-    path[n++] = 'E';
-    path[n++] = 'S';
-    path[n++] = 'T';
-    char digits[4];
-    uint32_t count = 0u;
-    uint32_t value = model_id;
-    do {
-        digits[count++] = (char)('0' + (value % 10u));
-        value /= 10u;
-    } while (value && count < sizeof(digits));
-    while (count) {
-        path[n++] = digits[--count];
-    }
-    path[n++] = '.';
-    path[n++] = 'B';
-    path[n++] = 'I';
-    path[n++] = 'N';
-    path[n] = '\0';
-}
-
-static FxResult model_apply(FxZ63PortState *port, uint32_t slot, uint32_t mode)
-{
-    if (slot >= Z63_IPU_SLOT_COUNT)
-        return FX_ARGUMENT;
-    z63_assets_backend_t *b = backend_of(port);
-    const z63_ipu_spec_t *spec = z63_ipu_get_spec((z63_ipu_slot_t)slot);
-    if (!spec)
-        return FX_ARGUMENT;
-    uint32_t variant = mode;
-    if (variant == 0u)
-        variant = slot == Z63_IPU_SLOT_BIRD ? Z63_IPU_VARIANT_BIRD_V2
-                                            : Z63_IPU_VARIANT_OPT;
-    if (!z63_ipu_variant_valid((z63_ipu_slot_t)slot,
-                               (z63_ipu_variant_t)variant))
-        return FX_ARGUMENT;
-    char path[64];
-    model_path(spec->model_id, (z63_ipu_slot_t)slot, variant, path);
-    int rc = z63_ipu_apply_variant_file(&b->model, (z63_ipu_slot_t)slot,
-                                        (z63_ipu_variant_t)variant, path);
-    if (rc == Z63_IPU_ERR_IO) {
-        model_path(spec->model_id, (z63_ipu_slot_t)slot,
-                   Z63_IPU_VARIANT_STOCK, path);
-        rc = z63_ipu_apply_variant_file(&b->model, (z63_ipu_slot_t)slot,
-                                        (z63_ipu_variant_t)variant, path);
-    }
-    switch (rc) {
-    case Z63_IPU_OK:
-        return FX_OK;
-    case Z63_IPU_ERR_NOT_READY:
-        port->assets_last_detail = Z63_ASSETS_DETAIL_MODEL_BASE + (uint32_t)(-rc);
-        return FX_STATE;
-    case Z63_IPU_ERR_BAD_POOL:
-    case Z63_IPU_ERR_BAD_HDR:
-    case Z63_IPU_ERR_BAD_CRC:
-    case Z63_IPU_ERR_CMD_MISMATCH:
-    case Z63_IPU_ERR_POOL_RANGE:
-    case Z63_IPU_ERR_DESC_RANGE:
-    case Z63_IPU_ERR_ENTRY_COUNT:
-    case Z63_IPU_ERR_PCNNP_OFF:
-    case Z63_IPU_ERR_ENTRY_TABLE:
-    case Z63_IPU_ERR_ROM_HDR:
-    case Z63_IPU_ERR_SLOT_RANGE:
-    case Z63_IPU_ERR_SLOT_HDR:
-    case Z63_IPU_ERR_ENTRY_MISS:
-        port->assets_last_detail = Z63_ASSETS_DETAIL_MODEL_BASE + (uint32_t)(-rc);
-        return FX_CAPABILITY;
-    case Z63_IPU_ERR_BUSY:
-        port->assets_last_detail = Z63_ASSETS_DETAIL_MODEL_BASE + (uint32_t)(-rc);
-        return FX_BUSY;
-    default:
-        port->assets_last_detail = Z63_ASSETS_DETAIL_MODEL_BASE + (uint32_t)(-rc);
-        return FX_IO;
-    }
 }
 
 static FxResult apply_change(FxZ63PortState *port, uint32_t group,
@@ -682,19 +585,9 @@ static FxResult apply_change(FxZ63PortState *port, uint32_t group,
         case Z63_ASSETS_REFRESH:
             return FX_OK;
         case Z63_ASSETS_APPLY:
-            return model_apply(port, change->slot, change->mode);
-        case Z63_ASSETS_RESTORE: {
-            if (change->slot >= Z63_IPU_SLOT_COUNT)
-                return FX_ARGUMENT;
-            int rc = z63_ipu_restore_stock(&b->model, (z63_ipu_slot_t)change->slot);
-            if (rc != Z63_IPU_OK)
-                port->assets_last_detail = Z63_ASSETS_DETAIL_MODEL_BASE + (uint32_t)(-rc);
-            return rc == Z63_IPU_OK ? FX_OK : FX_IO;
-        }
-        case Z63_ASSETS_UNLOAD: {
-            int rc = z63_ipu_restore_all_stock(&b->model);
-            return rc >= 0 ? FX_OK : FX_IO;
-        }
+        case Z63_ASSETS_RESTORE:
+        case Z63_ASSETS_UNLOAD:
+            return FX_CAPABILITY;
         case Z63_ASSETS_LOCK_HOLD:
             if (!b->mtx_hold || !b->mtx_hold())
                 return FX_BUSY;

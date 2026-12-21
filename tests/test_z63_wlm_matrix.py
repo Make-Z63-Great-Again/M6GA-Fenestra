@@ -33,7 +33,6 @@ FX_Z63_SDK_CAPS = (
 )
 
 WLM_SOURCES = {
-    "ai_model_switch": ROOT / "wlm-src" / "ai_model_switch.c",
     "battery_guard": ROOT / "wlm-src" / "battery_guard" / "module.c",
     "cfgmenu": ROOT / "wlm-src" / "cfgmenu" / "module.c",
     "compose": ROOT / "wlm-src" / "compose" / "module.c",
@@ -51,7 +50,6 @@ WLM_SOURCES = {
 }
 
 EXPECTED_BINDINGS = {
-    "ai_model_switch": [("camera.ai.model", 1)],
     "battery_guard": [],
     "cfgmenu": [("card.files", 1)],
     "compose": [("camera.display.scene", 1)],
