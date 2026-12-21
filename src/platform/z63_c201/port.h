@@ -7,6 +7,7 @@
 #include "nraw.h"
 #include "sdk_services/z63_h265_quality.h"
 #include "item51.h"
+#include "desqueeze_hook.h"
 #include "photo_enhance.h"
 #include "movie_trace.h"
 #include "gyro_sidecar.h"
@@ -171,8 +172,10 @@ typedef struct FxZ63PortState {
      * fields at the end so existing V4 state offsets remain unchanged. */
     _Atomic uint32_t media_removed, media_epoch, card_io_rejected, media_first_error;
     _Atomic uint32_t media_error_observed;
-    /* Appended after the V4 state tail: plugin-published H.265 hook policy. */
+    /* Appended after the V4 state tail: generic hook publication slots. */
+    _Atomic uint32_t menu_ext_generation[Z63_GATE_MAX_FEATURES];
     FxZ63H265Hook h265_hook;
+    FxZ63DesqHook desq_hook;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);

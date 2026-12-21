@@ -1,7 +1,8 @@
-#define FX_Z63_DESQ_HOST 1
 #include "../src/platform/z63_c201/port.h"
-#include "../src/platform/z63_c201/desqueeze.h"
+#include "../src/platform/z63_c201/desqueeze_hook.h"
+#include "../src/platform/z63_c201/fenestra_gate.h"
 #include "../src/platform/z63_c201/menu_layout.h"
+#include "../src/platform/z63_c201/sdk_services/z63_menu.h"
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
@@ -70,9 +71,15 @@ void *fx_memmove(void *dst, const void *src, size_t bytes) { return memmove(dst,
 int fx_memcmp(const void *left, const void *right, size_t bytes) {
     return memcmp(left, right, bytes);
 }
-int16_t fx_z63_desq_host_inset(uint32_t output) {
+int16_t fx_z63_desq_stock_inset(uint32_t output) {
     return output == 0u ? 2 : output == 1u ? 4 : 6;
 }
+static int feature_denied;
+int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id) {
+    (void)port; (void)id;
+    return !feature_denied;
+}
+void fx_z63_menu_sync_setup(FxZ63PortState *port) { (void)port; }
 
 void *fx_z63_desq_stock_window(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
@@ -139,8 +146,28 @@ static void reset_desq_window(FxZ63DesqRect *rect) {
     rect->x0 = 0u; rect->y0 = 54u; rect->x1 = 1024u; rect->y1 = 630u;
 }
 
+static FxZ63NativeExtRow *desq_register(FxZ63PortState *p) {
+    FxZ63NativeExtRow *row = &p->ext_rows[0];
+    memset(row, 0, sizeof(*row));
+    row->in_use = 1u;
+    row->visible = 1u;
+    row->desc.id_code = 23u;
+    return row;
+}
+
+static void desq_dispatch(FxZ63PortState *p, FxZ63NativeExtRow *row,
+                          uint16_t y0, uint16_t y1) {
+    uint32_t value = (uint32_t)y0 | ((uint32_t)y1 << 16);
+    assert(fx_z63_menu_ext_event(p, row, FX_INPUT_CHANGE, value) == Z63_GATE_OK);
+}
+
+#if 0
+/* Historical Port-policy tests kept only as a reference while this fixture
+ * migrates to the plugin-published z63.menu value; superseded below. */
 static void test_desqueeze(void) {
     FxZ63PortState *p = &host_port;
+    (void)got_af_sx; (void)got_af_s2; (void)got_touch_x;
+    (void)got_af_a7; (void)got_touch_a7;
     memset(p, 0, sizeof(*p));
     memset(&host_record, 0, sizeof(host_record));
     fx_test_z63_movie_state = 0u;
@@ -424,6 +451,201 @@ static void test_desq_scope_and_fail_closed(void) {
     assert(got_touch_ptr == (uintptr_t)point && got_touch_y == 342u);
     p->fenestra_allowed_fn = 0;
     atomic_store_explicit(&p->fenestra_gate_enforced, 0u, memory_order_release);
+}
+
+#endif
+
+static void test_desqueeze(void) {
+    FxZ63PortState *p = &host_port;
+    memset(p, 0, sizeof(*p));
+    memset(&host_record, 0, sizeof(host_record));
+    fx_test_z63_movie_state = 0u;
+    feature_denied = 0;
+    window_fail = 0;
+    (void)got_af_sx; (void)got_af_s2; (void)got_touch_x;
+    (void)got_af_a7; (void)got_touch_a7;
+    fx_z63_item51_init(&p->item51);
+    atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    FxZ63NativeExtRow *row = desq_register(p);
+    desq_dispatch(p, row, 198u, 486u);
+
+    FxZ63DesqRect rect;
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0x44u,
+                              0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(got_window_a4 == 0x44u);
+    assert(rect.y0 == 198u && rect.y1 == 486u);
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+
+    uint16_t centre[4] = {500u, 342u, 0u, 0u};
+    uint16_t size[4] = {100u, 100u, 0u, 0u};
+    af_calls = 0;
+    assert(fx_z63_desq_af((uint64_t)(uintptr_t)&rect, (uint64_t)(uintptr_t)centre,
+                          (uint64_t)(uintptr_t)size, 0u, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(af_calls == 1 && got_af_centre != (uintptr_t)centre);
+    assert(got_af_y == 342u && got_af_h == 200u);
+    assert(centre[1] == 342u && size[1] == 100u);
+
+    uint16_t point[2] = {500u, 342u};
+    touch_calls = 0;
+    assert(fx_z63_desq_touch((uint64_t)(uintptr_t)point, 0u, 0u, 0u,
+                             0x55u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(touch_calls == 1);
+    assert(got_touch_y == 342u && got_touch_a4 == 0x55u);
+    assert(point[0] == 500u && point[1] == 342u);
+
+    int16_t points[8];
+    memset(points, 0, sizeof(points));
+    uint32_t record = 0u;
+    lit_calls = 0;
+    assert(fx_z63_desq_lit(1u, (uint64_t)(uintptr_t)&record, 2u,
+                           (uint64_t)(uintptr_t)points, 0x66u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(lit_calls == 1 && got_lit_a4 == 0x66u);
+    assert(points[1] == 51 && points[3] == 100);
+    assert(points[5] == 101 && points[7] == 150);
+
+    FxZ63DesqRect photo = {0u, 0u, 1024u, 682u};
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 0u, 0u, (uint64_t)(uintptr_t)&photo, 0u,
+                              0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(photo.y0 == 0u && photo.y1 == 682u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
+
+    desq_dispatch(p, row, 150u, 534u);
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u,
+                              0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 150u && rect.y1 == 534u);
+    atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_OFF, memory_order_release);
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u,
+                              0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 54u && rect.y1 == 630u);
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    af_calls = 0;
+    got_af_centre = got_af_size = 0u;
+    assert(fx_z63_desq_af((uint64_t)(uintptr_t)&rect, (uint64_t)(uintptr_t)centre,
+                          (uint64_t)(uintptr_t)size, 0u, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(af_calls == 1 && got_af_centre == (uintptr_t)centre &&
+           got_af_size == (uintptr_t)size);
+    assert(fx_z63_desq_touch((uint64_t)(uintptr_t)point, 0u, 0u, 0u,
+                             0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+
+    assert(fx_z63_item51_toggle_master(p) == 1);
+    assert(fx_z63_item51_master(&p->item51) == 1);
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u,
+                              0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 150u && rect.y1 == 534u);
+}
+
+static void test_desq_scope_and_fail_closed(void) {
+    FxZ63PortState *p = &host_port;
+    FxZ63DesqRect rect;
+    uint16_t centre[4] = {500u, 0u, 77u, 88u};
+    uint16_t size[4] = {100u, 100u, 21u, 22u};
+    uint16_t point[2] = {500u, 486u};
+    int16_t points[8] = {100, 100, 200, 200, 300, 200, 400, 300};
+    uint32_t record = 0u;
+    uint64_t lcd_map;
+
+    memset(p, 0, sizeof(*p));
+    memset(&host_record, 0, sizeof(host_record));
+    fx_test_z63_movie_state = 0u;
+    feature_denied = 0;
+    window_fail = 0;
+    fx_z63_item51_init(&p->item51);
+    atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    FxZ63NativeExtRow *row = desq_register(p);
+
+    /* No DISPATCH means stock pass-through even with master On. */
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 54u && rect.y1 == 630u);
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+
+    desq_dispatch(p, row, 198u, 486u);
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    /* AF/touch before the window hook has published a mapping stay stock. */
+    af_calls = touch_calls = lit_calls = 0;
+    assert(fx_z63_desq_af(1u, (uint64_t)(uintptr_t)centre,
+                          (uint64_t)(uintptr_t)size, 0u, 0u, 0u, 0u, 0x15u) ==
+           (void *)(uintptr_t)1u);
+    assert(got_af_centre == (uintptr_t)centre && got_af_size == (uintptr_t)size);
+    assert(fx_z63_desq_touch((uint64_t)(uintptr_t)point, 0u, 0u, 0u,
+                             0u, 0u, 0u, 0x25u) == (void *)(uintptr_t)1u);
+    assert(got_touch_ptr == (uintptr_t)point);
+
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0x44u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 198u && rect.y1 == 486u);
+    assert(fx_z63_desq_af(1u, (uint64_t)(uintptr_t)centre,
+                          (uint64_t)(uintptr_t)size, 0u, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(got_af_centre != (uintptr_t)centre && got_af_y == 54u &&
+           got_af_h == 200u && got_af_x == 500u && got_af_c2 == 77u);
+    assert(fx_z63_desq_touch((uint64_t)(uintptr_t)point, 0u, 0u, 0u,
+                             0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(got_touch_ptr != (uintptr_t)point && got_touch_y == 629u);
+    assert(fx_z63_desq_lit(1u, (uint64_t)(uintptr_t)&record, 2u,
+                           (uint64_t)(uintptr_t)points, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    assert(points[1] == 51 && points[3] == 100 &&
+           points[5] == 101 && points[7] == 150);
+
+    /* Out-of-scope photo window, null rect, failed stock call and EVF clear. */
+    FxZ63DesqRect photo = {0u, 0u, 1024u, 682u};
+    assert(fx_z63_desq_window(0u, 0u, 0u, (uint64_t)(uintptr_t)&photo,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(photo.y0 == 0u && photo.y1 == 682u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
+    assert(fx_z63_desq_window(0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u) ==
+           (void *)(uintptr_t)1u);
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    lcd_map = atomic_load_explicit(&p->item51.window_rows, memory_order_acquire);
+    FxZ63DesqRect evf = {0u, 150u, 1600u, 1050u};
+    assert(fx_z63_desq_window(1u, 1u, 0u, (uint64_t)(uintptr_t)&evf,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(evf.y0 == 150u && evf.y1 == 1050u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) ==
+           lcd_map);
+    window_fail = 1;
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == 0);
+    window_fail = 0;
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
+
+    /* Invalid PUBLISH rows are rejected and leave the stock window intact. */
+    desq_dispatch(p, row, 486u, 198u);
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 54u && rect.y1 == 630u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
+
+    /* Feature gate denial fails closed even with a fresh DISPATCH. */
+    desq_dispatch(p, row, 198u, 486u);
+    feature_denied = 1;
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 54u && rect.y1 == 630u);
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    feature_denied = 0;
+    fx_z63_desq_hook_reset(p);
 }
 
 static void test_feature_state(void) {
@@ -755,7 +977,6 @@ static void test_frame_layout_prepare(void) {
 
 int main(void) {
     test_desqueeze();
-    test_desq_geometry();
     test_desq_scope_and_fail_closed();
     test_feature_state();
     test_layout();

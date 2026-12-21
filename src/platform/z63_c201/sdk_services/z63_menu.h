@@ -20,5 +20,8 @@ int z63_svc_menu_show(void *ctx, void *handle, int visible);
 int z63_svc_menu_unregister(void *ctx, void *handle);
 int z63_svc_menu_dispatch(void *ctx, void *handle, uint32_t event,
                           uint32_t value);
+int fx_z63_menu_ext_snapshot(FxZ63PortState *port, uint32_t id_code,
+                             uint32_t *event, uint32_t *value,
+                             uint32_t *generation);
 
 #endif

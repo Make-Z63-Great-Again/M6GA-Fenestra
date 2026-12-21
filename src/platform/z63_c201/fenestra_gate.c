@@ -324,9 +324,7 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
             atomic_store_explicit(&port->r3d_saved_valid, 0u, memory_order_release);
         break;
     case Z63_FEATURE_DESQUEEZE:
-        atomic_store_explicit(&port->item51.desqueeze, FX_Z63_DESQ_OFF, memory_order_release);
-        atomic_store_explicit(&port->item51.last_mask_ratio, FX_Z63_DESQ_OFF, memory_order_release);
-        atomic_store_explicit(&port->item51.window_rows, 0u, memory_order_release);
+        fx_z63_desq_hook_reset(port);
         break;
     case Z63_FEATURE_PAIRED_HDR:
         if (atomic_load_explicit(&port->record.phase, memory_order_acquire) == FX_Z63_RECORD_ARMED)
@@ -443,9 +441,7 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
         atomic_store_explicit(&port->prores_deferred, 0u, memory_order_release);
         break;
     case Z63_FEATURE_DESQUEEZE:
-        atomic_store_explicit(&port->item51.desqueeze, FX_Z63_DESQ_OFF, memory_order_release);
-        atomic_store_explicit(&port->item51.last_mask_ratio, FX_Z63_DESQ_OFF, memory_order_release);
-        atomic_store_explicit(&port->item51.window_rows, 0u, memory_order_release);
+        fx_z63_desq_hook_reset(port);
         break;
     case Z63_FEATURE_PAIRED_HDR:
         port->record.cfg_lo = 0u;
@@ -761,9 +757,7 @@ int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
     fx_z63_item51_clear_opengate(port);
     if (fx_z63_prores_master_off)
         fx_z63_prores_master_off(port);
-    atomic_store_explicit(&port->item51.desqueeze, FX_Z63_DESQ_OFF, memory_order_release);
-    atomic_store_explicit(&port->item51.last_mask_ratio, FX_Z63_DESQ_OFF, memory_order_release);
-    atomic_store_explicit(&port->item51.window_rows, 0u, memory_order_release);
+    fx_z63_desq_hook_reset(port);
     atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
     atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
     port->af_overlay_state.master_enabled = false;

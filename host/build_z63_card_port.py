@@ -1214,7 +1214,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
           if routeb_enabled() else ()),
         'src/platform/z63_c201/opengate.c', 'src/platform/z63_c201/opengate_routes.S',
         'src/platform/z63_c201/imenu.c',
-        'src/platform/z63_c201/desqueeze.c', 'src/platform/z63_c201/desqueeze_routes.S',
+        'src/platform/z63_c201/desqueeze_hook.c', 'src/platform/z63_c201/desqueeze_routes.S',
         'src/platform/z63_c201/blacklevel.c',
         'src/platform/z63_c201/af_codec_gate_core.c',
         'src/platform/z63_c201/af_overlay.c',
