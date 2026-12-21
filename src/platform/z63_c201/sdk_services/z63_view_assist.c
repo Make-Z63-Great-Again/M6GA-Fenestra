@@ -5,6 +5,7 @@
 #include "../port.h"
 #include "../lut3d.h"
 #include "../photo_log.h"
+#include "z63_video_color.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
@@ -12,6 +13,8 @@ extern const uint16_t fx_z63_slog3_curve[229];
 extern const uint16_t fx_z63_log3g10_curve[229];
 
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
+extern const uint8_t *z63_svc_video_color_view_assist_record(
+    uint32_t *bytes, uint32_t *generation) __attribute__((weak));
 
 #if !defined(__aarch64__)
 __attribute__((weak)) int fx_z63_photo_log_context_is_photo(void) { return 0; }
@@ -367,10 +370,40 @@ static int view_assist_custom_lut_allowed(const FxZ63PortState *port)
     return 1;
 }
 
+/* The plugin publishes a complete 280-byte View Assist record through
+ * camera.video.color.  Return a stable slot holding the active record's
+ * section pointer so the route hook can join without touching EL0 memory. */
+static uint64_t published_va_table(uint32_t table)
+{
+    if (fx_z63_photo_log_context_is_photo())
+        return 0u;
+    uint32_t native = 0u;
+    if (fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY, &native) != 1u ||
+        native != FX_Z63_VIEW_ASSIST_ON)
+        return 0u;
+    if (!z63_svc_video_color_view_assist_record)
+        return 0u;
+    uint32_t bytes = 0u, generation = 0u;
+    const uint8_t *record =
+        z63_svc_video_color_view_assist_record(&bytes, &generation);
+    if (!record || bytes != FX_Z63_VIDEO_COLOR_VA_BYTES)
+        return 0u;
+    static uint64_t published_slots[3];
+    uint32_t offset = table == Z63_SVC_VA_TABLE_MATRIX ? 0u :
+                      table == Z63_SVC_VA_TABLE_CURVE_A ? 0x18u : 0x98u;
+    published_slots[table] = (uint64_t)(uintptr_t)(record + offset);
+    return (uint64_t)(uintptr_t)&published_slots[table];
+}
+
 uint64_t z63_svc_view_assist_table(FxZ63PortState *port, uint32_t table)
 {
-    if (!port || table >= Z63_SVC_VA_TABLE_COUNT || !view_assist_active(port) ||
+    if (!port || table >= Z63_SVC_VA_TABLE_COUNT ||
         FX_Z63_VA_INDEX > 1u || FX_Z63_VA_VARIANT > 1u)
+        return 0u;
+    uint64_t published = published_va_table(table);
+    if (published)
+        return published;
+    if (!view_assist_active(port))
         return 0u;
     uint32_t type = fx_z63_photo_log_effective(port)
         ? FX_Z63_LOG_NLOG : view_assist_log_type(port);
