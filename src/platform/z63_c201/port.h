@@ -33,19 +33,6 @@ enum {
     FX_Z63_SETTINGS_NEXT_ON, FX_Z63_SETTINGS_NEXT_OFF,
     FX_Z63_SETTINGS_BUSY = 8u, FX_Z63_SETTINGS_STOP = 16u, FX_Z63_SETTINGS_STARTING = 32u,
 };
-typedef struct {
-    uint32_t attributes,reserved;
-    uintptr_t context,entry;
-    uint32_t priority,reserved2;
-    uint64_t stack_bytes;
-    uintptr_t stack;
-    uint32_t processor,affinity;
-} FxZ63NativeTask;
-_Static_assert(sizeof(FxZ63NativeTask)==56u && offsetof(FxZ63NativeTask,entry)==16u &&
-    offsetof(FxZ63NativeTask,stack_bytes)==32u && offsetof(FxZ63NativeTask,affinity)==52u,"C2.01 task record");
-int32_t fx_z63_native_task_create(const FxZ63NativeTask *);
-int32_t fx_z63_native_task_resume(int32_t);
-
 #define FX_Z63_PRO_RES_RETIRE_SLOTS 4u
 typedef struct {
     _Atomic uint32_t state;              /* 0 free, 1 writing, 2 ready */

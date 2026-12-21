@@ -1,5 +1,6 @@
 #include "storage_paths.h"
 #include "port.h"
+#include "task.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "fenestra_startup_files.h"
@@ -314,13 +315,13 @@ void fx_z63_startup_settings_start(FxZ63PortState *state) {
         !atomic_compare_exchange_strong(&state->settings, &empty, FX_Z63_SETTINGS_STARTING)) return;
     void *allocation = fx_card_boot_allocate(0, SETTINGS_STACK + 15u);
     if (allocation) {
-        FxZ63NativeTask task = {.context = (uintptr_t)state, .entry = (uintptr_t)settings_worker, .priority = 33u,
-            .stack_bytes = SETTINGS_STACK, .stack = ((uintptr_t)allocation + 15u) & ~(uintptr_t)15u,
-            .processor = 1u, .affinity = UINT32_MAX};
-        int32_t id = fx_z63_native_task_create(&task);
-        if (id < 1) fx_card_boot_release(0, allocation);
+        FxZ63TaskScope task = {0};
+        FxResult created = fx_z63_task_create(&task, settings_worker, state,
+            (void *)(((uintptr_t)allocation + 15u) & ~(uintptr_t)15u),
+            SETTINGS_STACK, 33u, 1u, UINT32_MAX);
+        if (created != FX_OK) fx_card_boot_release(0, allocation);
         /* The RTOS can retain the stack after task creation. */
-        if (id > 0 && ready() && fx_z63_native_task_resume(id) == 0) {
+        if (created == FX_OK && ready() && fx_z63_task_resume(&task) == FX_OK) {
             uint32_t starting = FX_Z63_SETTINGS_STARTING;
             (void)atomic_compare_exchange_strong(&state->settings, &starting, FX_Z63_SETTINGS_IDLE);
             return;

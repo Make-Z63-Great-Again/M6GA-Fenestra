@@ -18,6 +18,7 @@ class Z63WorkerTests(unittest.TestCase):
             exe = Path(tmp)/'fixture.exe'
             subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
                 '-DFX_Z63_TEST_PARK', '-I', 'include', '-I', 'src/platform/z63_c201', 'src/platform/z63_c201/module_worker.c',
+                'src/platform/z63_c201/task.c',
                 'src/memory.c', 'tests/z63_worker_fixture.c', '-o', str(exe)], cwd=ROOT, check=True, timeout=60)
             subprocess.run([str(exe)], check=True, timeout=10)
 

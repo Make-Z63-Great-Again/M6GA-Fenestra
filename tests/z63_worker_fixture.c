@@ -4,16 +4,18 @@
 #include "port.h"
 #include "sdk.h"
 #include "storage_paths.h"
+#include "task.h"
 #include <assert.h>
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
 
-static FxZ63NativeTask task;
+static uint8_t task[56];
 static jmp_buf parked;
 static FxServiceExchange exchange;
 static void *allocated[2];
 static uint32_t allocations,releases,creates,resumes,invocations,stops;
+static uint32_t delays,delayed_ticks;
 static int admitted,create_failure,resume_failure,close_on_create,primary;
 
 FxZ63PortState *fx_z63_port_state(void) { return 0; }
@@ -39,8 +41,11 @@ FxResult fx_card_boot_wait_ms(void *ctx,uint32_t n) {
     return FX_OK;
 }
 static void run_until_park(void) {
+    uintptr_t entry,context;
+    memcpy(&context,task+8,sizeof(context));
+    memcpy(&entry,task+16,sizeof(entry));
     if(setjmp(parked)==0) {
-        ((void (*)(void *))task.entry)((void *)task.context);
+        ((void (*)(void *))entry)((void *)context);
         assert(0 && "native worker returned instead of parking");
     }
 }
@@ -50,13 +55,22 @@ int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
     return primary?1:-1;
 }
 uint32_t fx_card_boot_close(void *ctx,int32_t fd) { (void)ctx; (void)fd; return 0u; }
-int32_t fx_z63_native_task_create(const FxZ63NativeTask *args) {
-    ++creates;task=*args;
-    assert(task.context && task.entry && task.stack && task.stack_bytes==65536u);
+int32_t fx_z63_native_task_create(const void *args) {
+    ++creates;memcpy(task,args,sizeof(task));
+    uintptr_t context,entry,stack;
+    uint64_t stack_bytes;
+    memcpy(&context,task+8,sizeof(context));
+    memcpy(&entry,task+16,sizeof(entry));
+    memcpy(&stack_bytes,task+32,sizeof(stack_bytes));
+    memcpy(&stack,task+40,sizeof(stack));
+    assert(context && entry && stack && stack_bytes==65536u);
     if(close_on_create)admitted=0;
     return create_failure?-1:7;
 }
 int32_t fx_z63_native_task_resume(int32_t id) { assert(id==7); ++resumes; return resume_failure; }
+int32_t fx_z63_native_task_delay(uint32_t ticks) {
+    assert(ticks && ticks<=1000u);++delays;delayed_ticks+=ticks;return 0;
+}
 const FxPlatform *fx_z63_sdk_platform(void) { static const FxPlatform p={0}; return &p; }
 int fx_service_name(const char *s,uint32_t bytes,int dot) { (void)dot; return strlen(s)<bytes; }
 FxResult fx_platform_dispatch(FxPlatformOwner *o,const FxServiceRequest *q,FxServiceReply *a) {
@@ -113,6 +127,7 @@ static void reset(void) {
     for(uint32_t i=0u;i<allocations;++i)free(allocated[i]);
     memset(allocated,0,sizeof(allocated));
     allocations=releases=creates=resumes=invocations=stops=0u;
+    delays=delayed_ticks=0u;
     admitted=create_failure=resume_failure=close_on_create=0;
 }
 
@@ -121,6 +136,9 @@ int main(void) {
         .enabled=1u,.period_ms=33u,.budget_ms=100u,.entry_abi=FX_MODULE_ENTRY_SERVICES,
         .stacks={FX_MODULE_STACK_DEFAULT,FX_MODULE_STACK_DEFAULT}};
     FxZ63ModuleWorker *worker=0;
+    assert(fx_z63_task_delay_ticks(0u)==FX_ARGUMENT);
+    assert(fx_z63_task_delay_ticks(2501u)==FX_OK);
+    assert(delays==3u && delayed_ticks==2501u);
     assert(fx_z63_worker_start(&entry,1u,1u,&worker)==FX_CAPABILITY && !worker && !allocations && !creates);
     admitted=create_failure=1;
     assert(fx_z63_worker_start(&entry,1u,1u,&worker)==FX_IO && !worker);

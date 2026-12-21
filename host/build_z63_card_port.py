@@ -1213,7 +1213,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
             raw_flags.append(f'--defsym=fx_z63_raw_{name}={addr:#x}')
     worker_flags = tuple(f'--undefined={name}' for name in WORKER_ENTRY_POINTS)
     task_flags = tuple(f'--defsym=fx_z63_native_task_{op}={profile["functions"]["rtos.task."+op]:#x}'
-                       for op in ('create', 'resume'))
+                       for op in ('create', 'resume', 'delay'))
     abs_flags = (
         f'--defsym=fx_z63_bootstrap_dispatch={LOADER:#x}',
         *flags, *directory_flags,
@@ -1347,6 +1347,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/log_display_gate.S',
         'src/platform/z63_c201/photo_color.c',
         'src/platform/z63_c201/resources.c',
+        'src/platform/z63_c201/task.c',
         'src/platform/z63_c201/assets/log_preload.c',
         'src/platform/z63_c201/assets/font_loader.c',
         'src/platform/z63_c201/assets/ipu_models.c',
