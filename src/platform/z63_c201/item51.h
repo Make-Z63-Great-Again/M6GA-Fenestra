@@ -80,7 +80,7 @@ typedef struct {
     _Atomic uint32_t master;
     _Atomic uint32_t desqueeze;
     _Atomic uint32_t h265_tier, h265_selected;
-    _Atomic uint32_t nraw_tier, nraw_selected;
+    _Atomic uint32_t nraw_tier;
     _Atomic uint32_t thermal_policy;
     _Atomic uint32_t allowed;
     _Atomic uint32_t nlog_nr, nlog_nr_selected;
@@ -137,7 +137,6 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     atomic_init(&state->h265_tier, 0u);
     atomic_init(&state->h265_selected, 0u);
     atomic_init(&state->nraw_tier, 3u);
-    atomic_init(&state->nraw_selected, 0u);
     atomic_init(&state->thermal_policy, FX_Z63_THERMAL_POLICY_STOCK);
     atomic_init(&state->allowed, 0u);
     atomic_init(&state->nlog_nr, FX_Z63_NLOG_NR_OFF);

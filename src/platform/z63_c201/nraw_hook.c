@@ -259,7 +259,6 @@ static FxResult nraw_clear_locked(FxZ63PortState *port, FxZ63Nraw *n,
     if (!nraw_writable(port, n, owner, token))
         return FX_BUSY;
     atomic_store_explicit(&n->tier, FX_Z63_NRAW_NONE, memory_order_release);
-    atomic_store_explicit(&port->item51.nraw_selected, 0u, memory_order_release);
     nraw_revision_bump(port);
     return FX_OK;
 }
