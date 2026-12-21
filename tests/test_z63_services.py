@@ -33,7 +33,7 @@ class Z63ServiceTests(unittest.TestCase):
 
     def test_record_session_fixture(self):
         self.build_and_run("z63-record-", [
-            "src/platform/z63_c201/record_session.c",
+            "src/platform/z63_c201/record_hook.c",
             "src/platform/z63_c201/movie_trace_bridge.c",
             "src/platform/z63_c201/gyro_bridge.c",
             "src/platform/z63_c201/item51.c",
@@ -69,12 +69,17 @@ class Z63ServiceTests(unittest.TestCase):
             (ROOT / "include/fenestra_z63_sdk.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_nraw_service.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_prores_service.h").read_text(encoding="utf-8")
+            + (ROOT / "include/fenestra_record_service.h").read_text(encoding="utf-8")
         )
         self.assertNotIn("uintptr_t", header)
         self.assertNotIn("uint64_t address", header)
         for name in (
             "z63.log_curve", "z63.view_assist", "z63.menu",
             "z63.gate", "z63.prores", "camera.video.codec_nraw",
+            "camera.video.record_session",
+            "camera.video.color", "camera.video.tone",
+            "camera.video.photo_log", "camera.video.log_display",
+            "camera.card.config",
             "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
             "camera.photo.tools", "camera.photo.enhance",
             "z63.opengate", "z63.dehaze", "camera.photo.wav_shutter",
@@ -106,6 +111,22 @@ class Z63ServiceTests(unittest.TestCase):
             "src/sha256.c",
             "src/memory.c",
             "tests/z63_sdk_services_fixture.c",
+        ])
+
+    def test_sdk_services_c1_color_transactions(self):
+        self.build_and_run("z63-c1-services-", [
+            "src/platform/z63_c201/item51.c",
+            "src/platform/z63_c201/lut3d.c",
+            "src/platform/z63_c201/view_assist_runtime.c",
+            "src/platform/z63_c201/assets/log_preload.c",
+            "src/platform/z63_c201/sdk_services/z63_log_curve.c",
+            "src/platform/z63_c201/sdk_services/z63_view_assist.c",
+            "src/platform/z63_c201/sdk_services/z63_tone.c",
+            "src/platform/z63_c201/sdk_services/z63_video_color.c",
+            "src/platform/z63_c201/sdk_services/z63_card_config.c",
+            "src/sha256.c",
+            "src/memory.c",
+            "tests/z63_c1_services_fixture.c",
         ])
 
     def test_sdk_services_menu_and_gate(self):

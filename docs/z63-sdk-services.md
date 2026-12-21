@@ -14,6 +14,11 @@ APP_READY.
 | `z63.photo.tools` | 1 | `photo_tools` | `STATUS`, `SELECT_SDR(mode)`, `SELECT_AREA(area)`, `TOGGLE_RAW`, `RESTORE` |
 | `camera.photo.enhance` | 1 | `photo_enhance` | `STATUS`, `SELECT_FLICKER(level)`, `SELECT_DARK_CURRENT(level)`, `RESTORE` |
 | `z63.opengate` | 1 | `nraw_opengate` | `STATUS(file_type)`, `SELECT(file_type, kind, rate)`, `CLEAR`, `FILE_ALLOWED(file_type, kind, rate)`, `RECORD_HEIGHT(file_type, kind)`, `PRORES_ROW_BPS(file_type, kind, stock_bps)` |
+| `camera.video.color` | 2 | `video_color_lut` | `STAGE_CURVE`, `STAGE_VIEW_ASSIST`, `COMMIT`, `RESTORE`, `STATUS` |
+| `camera.video.tone` | 1 | `video_color_lut` / `prores_ctrl` / `nraw_tier` / `paired_hdr` | `GET`, `SET`, `CAS(expected_generation)` over the closed tone-key whitelist |
+| `camera.video.photo_log` | 1 | `video_color_lut` | `PUBLISH` (474 B cache), `CLEAR` |
+| `camera.video.log_display` | 1 | `video_color_lut` | `CONFIG` (48 B), `ASSET` (764 B, four PNG slots), `COMMIT`, `CLEAR`, `STATUS` |
+| `camera.card.config` | 1 | `video_color_lut` | `READ` / `WRITE` of the fixed `A:\FENESTRA\LUT.CFG` 248-byte record |
 
 Every request/status structure has a fixed size and contains scalar values or
 opaque handles only. No firmware, frame, metadata, buffer or callback address
@@ -45,3 +50,15 @@ Host fixtures cover named lookup, valid calls, wrong version/size/operation
 rejection, reserved/range validation and default-off gating. Cross-build
 success establishes compilation and linkability only; it is not QEMU or
 physical-camera acceptance.
+
+`camera.video.color` v2 is the C1 transaction shell: one owner stages a
+229-point Log curve and/or a 280-byte View Assist record, then `COMMIT`
+applies the ten Log slots, the tone-2 carrier and the View Assist record
+under one rollback snapshot. Tone 3 is refused; `RESTORE`, module `DETACH`
+and `PANIC` restore the pre-commit caves, ten slot words, tone and published
+View Assist slot. The old `z63.log_curve`, `z63.view_assist` and `z63.tone`
+bindings remain as compatibility aliases; `z63.tone` shares the Port-owned
+per-key generation with `camera.video.tone`. This first step only adds the
+ABI, transaction shell and double-buffered RW caches; the legacy Log display,
+photo Log and View Assist hot hooks keep consuming the existing Port policy
+until the hot-path migration step switches them to the published caches.

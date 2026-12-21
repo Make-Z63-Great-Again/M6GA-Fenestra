@@ -10,53 +10,16 @@ static int adapter_feature_arm(void *ctx, const z63_extension_desc_t *desc)
 {
     z63_fenestra_adapter_t *adapter = (z63_fenestra_adapter_t *)ctx;
 
-    if (desc->kind == Z63_EXT_KIND_FONT) {
-        int result;
-        if (!adapter->font) {
-            adapter->font_last_result = Z63_GATE_ERR_INVALID;
-            return adapter->font_last_result;
-        }
-        result = z63_font_enable(adapter->font, adapter->font_path);
-        adapter->font_last_result = result;
-        if (result < 0) {
-            adapter->font_armed = 0;
-            return Z63_GATE_ERR_ARM;
-        }
-        adapter->font_armed = 1;
-        return Z63_GATE_OK;
-    }
     if (adapter->host.feature_arm) {
         return adapter->host.feature_arm(adapter->host.ctx, desc);
     }
     return has_provider(desc) ? Z63_GATE_ERR_ARM : Z63_GATE_OK;
 }
 
-static int restore_font(z63_fenestra_adapter_t *adapter)
-{
-    int result;
-    if (!adapter->font) {
-        adapter->font_armed = 0;
-        return Z63_GATE_OK;
-    }
-    result = z63_font_restore_stock(adapter->font);
-    if (result == Z63_FONT_OK || result == Z63_FONT_ERR_NOT_ACTIVE) {
-        adapter->font_armed = 0;
-        if (result == Z63_FONT_OK) {
-            adapter->font_last_result = Z63_FONT_OK;
-        }
-        return Z63_GATE_OK;
-    }
-    adapter->font_last_result = result;
-    return Z63_GATE_ERR_ROLLBACK;
-}
-
 static int adapter_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
 {
     z63_fenestra_adapter_t *adapter = (z63_fenestra_adapter_t *)ctx;
 
-    if (desc->kind == Z63_EXT_KIND_FONT) {
-        return restore_font(adapter);
-    }
     if (adapter->host.feature_rollback) {
         return adapter->host.feature_rollback(adapter->host.ctx, desc);
     }

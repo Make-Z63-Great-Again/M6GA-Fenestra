@@ -148,8 +148,6 @@ typedef struct FxZ63PortState {
         z63_assets_backend_t backend;
     } assets_backend;
     FxZ63AssetFile assets_file[4];
-    z63_assets_result_t assets_result;
-    uint32_t assets_selftest;
     uint32_t assets_diag_mutex_held;
     /* Port-owned writable diagnostic page. The former fixed W2 address
      * 0x416f8000 is read-only under the stock C2.01 tables and faults on
@@ -248,6 +246,8 @@ typedef struct FxZ63PortState {
     /* Last boot-record attempt, one rc per step: remove, open, write, close;
      * write bytes follow. Debug readback only. */
     volatile uint32_t bootrec_rc[5];
+    /* Appended last: WLM-published record-session policy. */
+    FxZ63RecordHook record_hook;
 } FxZ63PortState;
 
 /* menu_install_reason codes (0 = installed OK). */
@@ -322,6 +322,7 @@ void fx_z63_startup_diag(FxZ63StartupDiag *out);
 void fx_z63_startup_activate(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);
+int fx_z63_assets_font_restore(FxZ63PortState *);
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
 int fx_z63_assets_log_rollback(FxZ63PortState *);
 int fx_z63_assets_models_rollback(FxZ63PortState *);

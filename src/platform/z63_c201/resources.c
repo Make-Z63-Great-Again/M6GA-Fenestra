@@ -3,6 +3,7 @@
 #include "h265_log3g10.h"
 #include "sdk_services/z63_log_curve.h"
 #include "sdk_services/z63_ai.h"
+#include "sdk_services/z63_font.h"
 #include "z63_fw_addrs.h"
 #include "port.h"
 #include "../../card_boot_native.h"
@@ -281,15 +282,6 @@ static void model_sleep(void *ctx, uint32_t ms)
     (void)fx_card_boot_wait_ms(0, ms);
 }
 
-static int selftest_present(void)
-{
-    int fd = fx_card_boot_open(0, Z63_ASSETS_SELFTEST_PATH, FX_TEXT_READ);
-    if (fd < 0)
-        return 0;
-    (void)fx_card_boot_close(0, fd);
-    return 1;
-}
-
 static int mtx_hold(void)
 {
     typedef int (*try_fn_t)(void *);
@@ -363,7 +355,6 @@ void fx_z63_assets_backend_init(z63_assets_backend_t *backend)
     backend->files.read = file_read;
     backend->files.close = file_close;
     backend->files.ctx = port;
-    backend->selftest = selftest_present;
     backend->mtx_hold = mtx_hold;
     backend->mtx_release = mtx_release;
     backend->ctx = port;
@@ -428,20 +419,12 @@ int fx_z63_assets_models_rollback(FxZ63PortState *port)
 
 int fx_z63_assets_font_boot(FxZ63PortState *port)
 {
-    if (!port)
-        return Z63_FONT_ERR_INVALID_ARG;
-    if (atomic_load_explicit(&port->fenestra_gate_enforced, memory_order_acquire)) {
-        if (!port->fenestra_allowed_fn ||
-            !port->fenestra_allowed_fn(&port->fenestra_adapter, "zh_font"))
-            return Z63_FONT_ERR_NOT_ACTIVE;
-    }
-    if (atomic_load_explicit(&port->font_active, memory_order_acquire))
-        return Z63_FONT_OK_ALREADY_ACTIVE;
-    z63_assets_backend_t *b = backend_of(port);
-    int rc = z63_font_enable(&b->font, Z63_ASSETS_FONT_PATH);
-    if (rc >= 0)
-        atomic_store_explicit(&port->font_active, 1u, memory_order_release);
-    return rc;
+    return fx_z63_font_boot(port);
+}
+
+int fx_z63_assets_font_restore(FxZ63PortState *port)
+{
+    return fx_z63_font_restore(port);
 }
 
 static FxResult log_state(FxZ63PortState *port, z63_assets_state_t *out)
@@ -477,7 +460,7 @@ static FxResult font_state(FxZ63PortState *port, z63_assets_state_t *out)
 {
     z63_assets_backend_t *b = backend_of(port);
     struct z63_font_status_info info;
-    int rc = z63_font_query(&b->font, &info);
+    int rc = fx_z63_font_query(port, &info);
     if (rc != Z63_FONT_OK)
         return FX_STATE;
     const uint64_t *stock = (const uint64_t *)(uintptr_t)b->font.stock_ptrs_va;
@@ -560,10 +543,8 @@ static FxResult apply_change(FxZ63PortState *port, uint32_t group,
         if (change->action == Z63_ASSETS_REFRESH)
             return FX_OK;
         if (change->action == Z63_ASSETS_APPLY) {
-            int rc = z63_font_enable(&b->font, Z63_ASSETS_FONT_PATH);
+            int rc = fx_z63_font_boot(port);
             if (rc >= 0 || rc == Z63_FONT_ERR_NOT_ACTIVE) {
-                if (rc >= 0)
-                    atomic_store_explicit(&port->font_active, 1u, memory_order_release);
                 return FX_OK;
             }
             if (rc == Z63_FONT_ERR_CACHE_FULL)
@@ -573,9 +554,7 @@ static FxResult apply_change(FxZ63PortState *port, uint32_t group,
             return FX_IO;
         }
         if (change->action == Z63_ASSETS_RESTORE) {
-            int rc = z63_font_restore_stock(&b->font);
-            if (rc == Z63_FONT_OK || rc == Z63_FONT_ERR_NOT_ACTIVE)
-                atomic_store_explicit(&port->font_active, 0u, memory_order_release);
+            int rc = fx_z63_font_restore(port);
             return rc == Z63_FONT_OK || rc == Z63_FONT_ERR_NOT_ACTIVE ? FX_OK : FX_STATE;
         }
         return FX_ARGUMENT;
@@ -606,21 +585,6 @@ static FxResult apply_change(FxZ63PortState *port, uint32_t group,
     return FX_ARGUMENT;
 }
 
-static void record(FxZ63PortState *port, uint32_t group, uint32_t action, uint32_t slot,
-                   FxResult result, const z63_assets_state_t *state)
-{
-    if (port->assets_result.count >= Z63_ASSETS_STEPS)
-        return;
-    z63_assets_step_t *step = &port->assets_result.step[port->assets_result.count];
-    step->group = group;
-    step->action = action;
-    step->slot = slot;
-    step->result = (uint32_t)result;
-    step->state = state ? state->state : (uint32_t)Z63_ASSETS_STATE_ERR;
-    step->detail = state ? state->detail : 0u;
-    port->assets_result.count++;
-}
-
 static void heartbeat(uint32_t group, uint32_t operation)
 {
 #if defined(__aarch64__)
@@ -637,46 +601,9 @@ static void heartbeat(uint32_t group, uint32_t operation)
 #endif
 }
 
-static FxResult selftest_call(FxZ63PortState *port, uint32_t group, uint32_t action,
-                              uint32_t slot, z63_assets_state_t *state)
-{
-    z63_assets_change_t change = {action, slot, 0u, 0u};
-    FxResult result = apply_change(port, group, &change);
-    FxServiceReply reply;
-    memset(&reply, 0, sizeof(reply));
-    (void)read_state(port, group, slot, &reply);
-    memcpy(state, reply.data, sizeof(*state));
-    record(port, group, action, slot, result, state);
-    return result;
-}
-
-static void run_selftest(FxZ63PortState *port)
-{
-    z63_assets_state_t state;
-    port->assets_result.magic = Z63_ASSETS_MAGIC;
-    port->assets_result.sequence++;
-    port->assets_result.count = 0u;
-    port->assets_result.done = 1u;
-
-    (void)selftest_call(port, Z63_ASSETS_LOG, Z63_ASSETS_REFRESH, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_LOG, Z63_ASSETS_APPLY, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_LOG, Z63_ASSETS_RESTORE, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_FONT, Z63_ASSETS_REFRESH, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_FONT, Z63_ASSETS_APPLY, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_FONT, Z63_ASSETS_RESTORE, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_REFRESH, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_APPLY, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_REFRESH, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_RESTORE, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_REFRESH, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_APPLY, 4u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_LOCK_HOLD, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_APPLY, 2u, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_LOCK_RELEASE, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_UNLOAD, Z63_ASSETS_SLOT_ANY, &state);
-    (void)selftest_call(port, Z63_ASSETS_MODEL, Z63_ASSETS_REFRESH, Z63_ASSETS_SLOT_ANY, &state);
-    port->assets_result.done = 2u;
-}
+/* The card-file triggered diagnostic self-test state machine and its config
+ * path live in the assets_loader plugin (dev-assets-loader); the Port keeps
+ * only the asset apply/restore and state-query primitives above. */
 
 FxResult fx_z63_assets_resource(uint32_t operation, const FxServiceRequest *request,
                                 FxServiceReply *reply)
@@ -717,12 +644,6 @@ FxResult fx_z63_assets_resource(uint32_t operation, const FxServiceRequest *requ
             result = FX_ARGUMENT;
         } else {
             result = read_state(port, group, slot, reply);
-            if (port->assets_selftest == 0u && backend_of(port)->selftest &&
-                backend_of(port)->selftest()) {
-                port->assets_selftest = 1u;
-            }
-            if (result == FX_OK && port->assets_selftest && port->assets_result.done == 0u)
-                run_selftest(port);
         }
     } else {
         z63_assets_change_t change;

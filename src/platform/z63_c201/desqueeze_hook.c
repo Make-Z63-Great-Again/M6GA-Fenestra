@@ -7,9 +7,11 @@
 #include "fenestra_memory.h"
 #include <stddef.h>
 
-/* Desqueeze policy, ratio table, labels and fitted geometry live in the
- * desqueeze WLM. This Port file only applies the published shown rows to
- * the mandatory stock window/AF/touch/lit hooks and protects their scope. */
+/* Desqueeze policy, ratio table, fitted geometry and labels live in the
+ * desqueeze WLM, which publishes both normal (54..630) and open-gate
+ * (0..682) shown rows in one z63.menu value. This Port file only decodes
+ * that value, applies the mandatory stock window/AF/touch/lit hooks, and
+ * keeps the firmware h265-view/stop/restore and playback-cap primitives. */
 #define DESQ_FEATURE_ID 23u
 #define DESQ_MOVIE_X1 1024u
 #define DESQ_MOVIE_Y0 54u
@@ -27,8 +29,8 @@ extern uint64_t *fx_z63_desq_host_window(void);
 
 typedef struct {
     uint32_t generation;
-    uint32_t numerator;
     uint16_t y0, y1;
+    uint16_t open_y0, open_y1;
 } DesqSelection;
 
 static int32_t round_div(int64_t numerator, int32_t denominator) {
@@ -112,19 +114,20 @@ static int selected_rows(FxZ63PortState *port, DesqSelection *selection) {
         generation <= atomic_load_explicit(&port->desq_hook.barrier_generation,
                                            memory_order_acquire))
         return 0;
-    uint16_t y0 = (uint16_t)value;
-    uint16_t y1 = (uint16_t)(value >> 16);
-    uint32_t height = (uint32_t)y1 - y0;
+    /* Plugin value: even row halves packed as normal_y0[6:0],
+     * normal_y1[15:7], open_y0[22:16], open_y1[31:23]. */
+    uint16_t y0 = (uint16_t)((value & 0x7fu) << 1);
+    uint16_t y1 = (uint16_t)(((value >> 7) & 0x1ffu) << 1);
+    uint16_t open_y0 = (uint16_t)(((value >> 16) & 0x7fu) << 1);
+    uint16_t open_y1 = (uint16_t)(((value >> 23) & 0x1ffu) << 1);
     if (y0 < DESQ_MOVIE_Y0 || y1 > DESQ_MOVIE_Y1 || y1 <= y0 ||
-        (height & 1u))
-        return 0;
-    uint32_t numerator = (100u * DESQ_BASE_HEIGHT + height / 2u) / height;
-    if (numerator < 100u || numerator > 200u)
+        open_y1 <= open_y0 || open_y1 > DESQ_OPEN_Y1)
         return 0;
     selection->generation = generation;
-    selection->numerator = numerator;
     selection->y0 = y0;
     selection->y1 = y1;
+    selection->open_y0 = open_y0;
+    selection->open_y1 = open_y1;
     return 1;
 }
 
@@ -181,31 +184,6 @@ static uint16_t scale_height(uint16_t height, uint16_t shown_height,
     return (uint16_t)scaled;
 }
 
-static void fit_native_rows(const FxZ63DesqRect *native,
-                            const DesqSelection *selection,
-                            uint16_t *y0, uint16_t *y1) {
-    *y0 = native->y0;
-    *y1 = native->y1;
-    if (native->y0 == DESQ_MOVIE_Y0 && native->y1 == DESQ_MOVIE_Y1) {
-        *y0 = selection->y0;
-        *y1 = selection->y1;
-        return;
-    }
-    if (native->y0 != 0u || native->y1 != DESQ_OPEN_Y1 ||
-        selection->numerator <= 100u)
-        return;
-    uint32_t height = DESQ_OPEN_Y1;
-    uint32_t denominator = 2u * selection->numerator;
-    uint32_t q = height * 100u / denominator;
-    uint32_t r = height * 100u % denominator;
-    if (2u * r > denominator || (2u * r == denominator && (q & 1u))) ++q;
-    uint32_t next = 2u * q;
-    if (!next || next >= height) return;
-    uint16_t origin = (uint16_t)(2u * ((height - next) / 4u));
-    *y0 = origin;
-    *y1 = (uint16_t)(origin + next);
-}
-
 void *fx_z63_desq_window(uint64_t output, uint64_t window_class, uint64_t flags,
                          uint64_t rect_pointer, uint64_t a4, uint64_t a5,
                          uint64_t a6, uint64_t a7) {
@@ -229,8 +207,12 @@ void *fx_z63_desq_window(uint64_t output, uint64_t window_class, uint64_t flags,
     uint32_t native = pack_rows(rect->y0, rect->y1);
     DesqSelection selection;
     if (selected_rows(port, &selection)) {
-        uint16_t y0, y1;
-        fit_native_rows(rect, &selection, &y0, &y1);
+        uint16_t y0 = selection.y0;
+        uint16_t y1 = selection.y1;
+        if (native != pack_rows(DESQ_MOVIE_Y0, DESQ_MOVIE_Y1)) {
+            y0 = selection.open_y0;
+            y1 = selection.open_y1;
+        }
         rect->y0 = y0;
         rect->y1 = y1;
         uint64_t map = ((uint64_t)native << 32) | pack_rows(y0, y1);

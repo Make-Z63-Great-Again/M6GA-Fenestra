@@ -224,8 +224,8 @@ def main() -> int:
     need("fx_z63_menu_font" in menu and "Z63_FONT_FID_ZH_CN" in menu,
          "menu.c lacks the MiSans font override hook")
     resources = (ROOT / "src/platform/z63_c201/resources.c").read_text(encoding="utf-8")
-    need("fx_z63_assets_font_boot" in resources and "Z63_ASSETS_FONT_PATH" in resources,
-         "resources.c lacks boot HIF loading")
+    need("fx_z63_assets_font_boot" in resources and "fx_z63_font_boot" in resources,
+         "resources.c lacks the plugin font boot callback")
     port = (ROOT / "src/platform/z63_c201/port.c").read_text(encoding="utf-8")
     need(port.count("fx_z63_assets_font_boot") >= 2,
          "port.c must load the font at attach and retry at APP_READY")

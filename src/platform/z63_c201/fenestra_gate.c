@@ -192,6 +192,14 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
         }
     }
     switch (desc->id_code) {
+    case Z63_FEATURE_ZH_FONT: {
+        int rc = fx_z63_assets_font_boot(port);
+        port->fenestra_adapter.font_last_result = rc;
+        if (rc < 0)
+            return Z63_GATE_ERR_ARM;
+        port->fenestra_adapter.font_armed = 1u;
+        break;
+    }
     case Z63_FEATURE_GYRO_GCSV:
         fx_z63_gyro_set_enabled(port, 1);
         if (atomic_load_explicit(&port->gyro.app_ready, memory_order_acquire) &&
@@ -290,6 +298,14 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
     if (!port || !desc)
         return Z63_GATE_ERR_INVALID;
     switch (desc->id_code) {
+    case Z63_FEATURE_ZH_FONT: {
+        int rc = fx_z63_assets_font_restore(port);
+        port->fenestra_adapter.font_last_result = rc;
+        if (rc != Z63_FONT_OK && rc != Z63_FONT_ERR_NOT_ACTIVE)
+            return Z63_GATE_ERR_ROLLBACK;
+        port->fenestra_adapter.font_armed = 0u;
+        break;
+    }
     case Z63_FEATURE_GYRO_GCSV:
         fx_z63_gyro_set_enabled(port, 0);
         (void)fx_z63_gyro_route_set(port, 0);
@@ -632,11 +648,11 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
         if (port->fenestra_adapter.gate.master_on &&
             !port->fenestra_adapter.font_armed &&
             fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_ZH_FONT)) {
-            int font_rc = z63_font_enable(port->fenestra_adapter.font,
-                                          port->fenestra_adapter.font_path);
+            int font_rc = fx_z63_assets_font_boot(port);
             port->fenestra_adapter.font_last_result = font_rc;
             if (font_rc >= 0) {
                 port->fenestra_adapter.font_armed = 1;
+                port->fenestra_armed_mask |= feature_bit(Z63_FEATURE_ZH_FONT);
                 for (uint32_t i = 0u; i < port->fenestra_adapter.gate.count; ++i) {
                     if (port->fenestra_adapter.gate.entries[i].desc.kind == Z63_EXT_KIND_FONT) {
                         port->fenestra_adapter.gate.entries[i].armed = 1u;

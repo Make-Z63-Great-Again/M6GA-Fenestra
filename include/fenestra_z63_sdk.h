@@ -3,6 +3,7 @@
 #include "fenestra_sdk.h"
 #include "fenestra_nraw_service.h"
 #include "fenestra_prores_service.h"
+#include "fenestra_record_service.h"
 /* Z6III (C 2.01) Port bindings served from P_236BBD.BIN. Open by name with
  * fx_sdk_open(); every call submits one copied exchange, so take the reply
  * before the next call. Both services are default-off behind the Fenestra
@@ -112,6 +113,249 @@ static inline FxResult fx_sdk_z63_view_assist_restore(FxSdkClient *c,const FxSer
 }
 static inline FxResult fx_sdk_z63_view_assist_invalidate(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIEW_ASSIST_INVALIDATE,0u,0,0u);
+}
+
+/* camera.video.color v2: single-owner color transaction shell. A plugin
+ * stages a 229-point Log curve and/or a 280-byte View Assist record, then
+ * commits the ten Log slots, the tone-2 Log carrier and the View Assist
+ * record in one bounded Port transaction. RESTORE, module DETACH and PANIC
+ * roll the whole transaction back. No address, pointer or callback crosses
+ * this ABI. Tone 2 is the only accepted Log carrier (tone 3 is refused). */
+#define FX_Z63_VIDEO_COLOR_BINDING "camera.video.color"
+#define FX_Z63_VIDEO_COLOR_VERSION 2u
+#define FX_Z63_VIDEO_COLOR_POINTS 229u
+#define FX_Z63_VIDEO_COLOR_VA_BYTES 280u
+#define FX_Z63_VIDEO_COLOR_NAME_BYTES 16u
+#define FX_Z63_VIDEO_COLOR_TONE_LOG 2u
+#define FX_Z63_VIDEO_COLOR_FILE_H265_10 3u
+#define FX_Z63_VIDEO_COLOR_FILE_PRORES 4u
+#define FX_Z63_VIDEO_COLOR_CURVE_CUSTOM 0u
+#define FX_Z63_VIDEO_COLOR_CURVE_STOCK 1u
+#define FX_Z63_VIDEO_COLOR_NAME_LUT 0u
+#define FX_Z63_VIDEO_COLOR_NAME_STOCK 1u
+enum {
+    FX_Z63_VIDEO_COLOR_STAGE_CURVE=0u,
+    FX_Z63_VIDEO_COLOR_STAGE_VIEW_ASSIST=1u,
+    FX_Z63_VIDEO_COLOR_COMMIT=2u,
+    FX_Z63_VIDEO_COLOR_RESTORE=3u,
+    FX_Z63_VIDEO_COLOR_STATUS=4u
+};
+enum {
+    FX_Z63_VIDEO_COLOR_STATUS_COMMITTED=1u<<0,
+    FX_Z63_VIDEO_COLOR_STATUS_ATTACHED=1u<<1,
+    FX_Z63_VIDEO_COLOR_STATUS_CURVE_STAGED=1u<<2,
+    FX_Z63_VIDEO_COLOR_STATUS_VIEW_ASSIST_STAGED=1u<<3
+};
+typedef struct {
+    uint32_t type,curve_kind,name_kind,reserved;
+    uint16_t curve[FX_Z63_VIDEO_COLOR_POINTS];
+    char name[FX_Z63_VIDEO_COLOR_NAME_BYTES];
+} __attribute__((packed)) FxZ63VideoColorCurve;
+typedef struct {
+    uint32_t log_type,flags,reserved0,reserved1;
+    uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES];
+} FxZ63VideoColorViewAssist;
+typedef struct {
+    uint32_t file_type,log_type,tone,flags,expected_generation,reserved;
+} FxZ63VideoColorCommit;
+typedef struct { uint32_t generation,flags; } FxZ63VideoColorStatus;
+_Static_assert(sizeof(FxZ63VideoColorCurve)==490u,"Z63 video color curve ABI");
+_Static_assert(sizeof(FxZ63VideoColorViewAssist)==296u,"Z63 video color view assist ABI");
+_Static_assert(sizeof(FxZ63VideoColorCommit)==24u,"Z63 video color commit ABI");
+_Static_assert(sizeof(FxZ63VideoColorStatus)==8u,"Z63 video color status ABI");
+_Static_assert(sizeof(FxZ63VideoColorCurve)<=FX_SERVICE_BYTES,"Z63 video color curve fits");
+_Static_assert(sizeof(FxZ63VideoColorViewAssist)<=FX_SERVICE_BYTES,"Z63 video color view assist fits");
+static inline FxResult fx_sdk_z63_video_color_stage_curve(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63VideoColorCurve *curve) {
+    if(!curve || curve->reserved)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_STAGE_CURVE,0u,
+                           curve,(uint32_t)sizeof(*curve));
+}
+static inline FxResult fx_sdk_z63_video_color_stage_view_assist(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63VideoColorViewAssist *record) {
+    if(!record || record->flags || record->reserved0 || record->reserved1)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_STAGE_VIEW_ASSIST,0u,
+                           record,(uint32_t)sizeof(*record));
+}
+static inline FxResult fx_sdk_z63_video_color_commit(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63VideoColorCommit *commit) {
+    if(!commit || commit->flags || commit->reserved)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_COMMIT,0u,
+                           commit,(uint32_t)sizeof(*commit));
+}
+static inline FxResult fx_sdk_z63_video_color_restore(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_RESTORE,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_video_color_status(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_video_color_take_status(FxServiceReply *reply,
+    FxZ63VideoColorStatus *out) {
+    if(!reply || !out)return FX_ARGUMENT;
+    if(reply->result!=FX_OK)return (FxResult)reply->result;
+    if(reply->bytes!=sizeof(*out))return FX_INTEGRITY;
+    for(uint32_t i=0u;i<sizeof(*out);++i)((uint8_t *)out)[i]=reply->data[i];
+    return FX_OK;
+}
+
+/* camera.video.tone v1: canonical name for the closed tone whitelist. GET
+ * and SET reuse the legacy 8-byte {key,value} request; CAS adds the
+ * expected generation (16 bytes) so a stale ProRes/N-RAW/Log rollback is
+ * refused with FX_STALE. Every op replies FxZ63VideoToneState. The photo
+ * context and photo tone keys are readable/writable for plugin policy; the
+ * Port does not decide conditions. */
+#define FX_Z63_VIDEO_TONE_BINDING "camera.video.tone"
+#define FX_Z63_VIDEO_TONE_VERSION 1u
+#define FX_Z63_TONE_KEY_PHOTO_CONTEXT 0x06000016u
+#define FX_Z63_TONE_KEY_PHOTO_TONE 0x07000593u
+enum { FX_Z63_VIDEO_TONE_GET=0u,FX_Z63_VIDEO_TONE_SET=1u,FX_Z63_VIDEO_TONE_CAS=2u };
+typedef struct { uint32_t key,value; } FxZ63VideoToneRequest;
+typedef struct { uint32_t key,value,expected_generation,reserved; } FxZ63VideoToneCas;
+typedef struct { uint32_t value,generation; } FxZ63VideoToneState;
+_Static_assert(sizeof(FxZ63VideoToneRequest)==8u,"Z63 video tone request ABI");
+_Static_assert(sizeof(FxZ63VideoToneCas)==16u,"Z63 video tone CAS ABI");
+_Static_assert(sizeof(FxZ63VideoToneState)==8u,"Z63 video tone state ABI");
+static inline FxResult fx_sdk_z63_video_tone_get(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t key) {
+    const FxZ63VideoToneRequest request={key,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_TONE_GET,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_video_tone_set(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t key,uint32_t value) {
+    const FxZ63VideoToneRequest request={key,value};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_TONE_SET,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_video_tone_cas(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t key,uint32_t value,uint32_t expected_generation) {
+    const FxZ63VideoToneCas request={key,value,expected_generation,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_TONE_CAS,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_video_tone_take_state(FxServiceReply *reply,
+    FxZ63VideoToneState *out) {
+    if(!reply || !out)return FX_ARGUMENT;
+    if(reply->result!=FX_OK)return (FxResult)reply->result;
+    if(reply->bytes!=sizeof(*out))return FX_INTEGRITY;
+    for(uint32_t i=0u;i<sizeof(*out);++i)((uint8_t *)out)[i]=reply->data[i];
+    return FX_OK;
+}
+
+/* camera.video.photo_log v1: publish or clear the 474-byte photo Log cache
+ * (16-byte header + 229-point curve). The Port copies it into the inactive
+ * RW slot and flips the active generation; Clear and DETACH/PANIC drop it. */
+#define FX_Z63_VIDEO_PHOTO_LOG_BINDING "camera.video.photo_log"
+#define FX_Z63_VIDEO_PHOTO_LOG_VERSION 1u
+#define FX_Z63_VIDEO_PHOTO_LOG_POINTS 229u
+enum { FX_Z63_VIDEO_PHOTO_LOG_PUBLISH=0u,FX_Z63_VIDEO_PHOTO_LOG_CLEAR=1u };
+typedef struct {
+    uint32_t enable,generation,reserved0,reserved1;
+    uint16_t curve[FX_Z63_VIDEO_PHOTO_LOG_POINTS];
+} __attribute__((packed)) FxZ63PhotoLogCache;
+_Static_assert(sizeof(FxZ63PhotoLogCache)==474u,"Z63 photo log cache ABI");
+_Static_assert(sizeof(FxZ63PhotoLogCache)<=FX_SERVICE_BYTES,"Z63 photo log cache fits");
+static inline FxResult fx_sdk_z63_video_photo_log_publish(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63PhotoLogCache *cache) {
+    if(!cache || cache->reserved0 || cache->reserved1)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_PHOTO_LOG_PUBLISH,0u,
+                           cache,(uint32_t)sizeof(*cache));
+}
+static inline FxResult fx_sdk_z63_video_photo_log_clear(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_PHOTO_LOG_CLEAR,0u,0,0u);
+}
+
+/* camera.video.log_display v1: stage the 48-byte Config and up to four
+ * bounded PNG assets (12-byte header + 752-byte data = 764 bytes each), then
+ * Commit flips the published generation in one step. Clear drops it. */
+#define FX_Z63_VIDEO_LOG_DISPLAY_BINDING "camera.video.log_display"
+#define FX_Z63_VIDEO_LOG_DISPLAY_VERSION 1u
+#define FX_Z63_VIDEO_LOG_DISPLAY_ASSETS 4u
+#define FX_Z63_VIDEO_LOG_DISPLAY_LABEL_BYTES 16u
+#define FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES 752u
+enum {
+    FX_Z63_VIDEO_LOG_DISPLAY_CONFIG=0u,
+    FX_Z63_VIDEO_LOG_DISPLAY_ASSET=1u,
+    FX_Z63_VIDEO_LOG_DISPLAY_COMMIT=2u,
+    FX_Z63_VIDEO_LOG_DISPLAY_CLEAR=3u,
+    FX_Z63_VIDEO_LOG_DISPLAY_STATUS=4u
+};
+typedef struct {
+    uint32_t fill,selected,flags,reserved;
+    uint8_t label[2][FX_Z63_VIDEO_LOG_DISPLAY_LABEL_BYTES];
+} FxZ63LogDisplayConfig;
+typedef struct {
+    uint32_t index,bytes,reserved;
+    uint8_t data[FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES];
+} FxZ63LogDisplayAsset;
+typedef struct { uint32_t generation,flags; } FxZ63LogDisplayStatus;
+_Static_assert(sizeof(FxZ63LogDisplayConfig)==48u,"Z63 log display config ABI");
+_Static_assert(sizeof(FxZ63LogDisplayAsset)==764u,"Z63 log display asset ABI");
+_Static_assert(sizeof(FxZ63LogDisplayAsset)<=FX_SERVICE_BYTES,"Z63 log display asset fits");
+static inline FxResult fx_sdk_z63_video_log_display_config(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63LogDisplayConfig *config) {
+    if(!config || config->flags || config->reserved)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_LOG_DISPLAY_CONFIG,0u,
+                           config,(uint32_t)sizeof(*config));
+}
+static inline FxResult fx_sdk_z63_video_log_display_asset(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63LogDisplayAsset *asset) {
+    if(!asset || asset->reserved || !asset->bytes ||
+       asset->bytes>FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_LOG_DISPLAY_ASSET,0u,
+                           asset,(uint32_t)sizeof(*asset));
+}
+static inline FxResult fx_sdk_z63_video_log_display_commit(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_LOG_DISPLAY_COMMIT,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_video_log_display_clear(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_LOG_DISPLAY_CLEAR,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_video_log_display_status(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_LOG_DISPLAY_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_video_log_display_take_status(FxServiceReply *reply,
+    FxZ63LogDisplayStatus *out) {
+    if(!reply || !out)return FX_ARGUMENT;
+    if(reply->result!=FX_OK)return (FxResult)reply->result;
+    if(reply->bytes!=sizeof(*out))return FX_INTEGRITY;
+    for(uint32_t i=0u;i<sizeof(*out);++i)((uint8_t *)out)[i]=reply->data[i];
+    return FX_OK;
+}
+
+/* camera.card.config v1: Read/Write of the single fixed A:\FENESTRA\LUT.CFG
+ * record (248 bytes). The path is an enum, never a string; both directions
+ * carry one 16-byte header plus the record. Admitted only after APP_READY,
+ * with the card mounted and no recording in progress. */
+#define FX_Z63_CARD_CONFIG_BINDING "camera.card.config"
+#define FX_Z63_CARD_CONFIG_VERSION 1u
+#define FX_Z63_CARD_CONFIG_RECORD_BYTES 248u
+#define FX_Z63_CARD_CONFIG_PATH_LUT_CFG 1u
+enum { FX_Z63_CARD_CONFIG_READ=0u,FX_Z63_CARD_CONFIG_WRITE=1u };
+typedef struct {
+    uint32_t path,bytes,step,rc;
+    uint8_t record[FX_Z63_CARD_CONFIG_RECORD_BYTES];
+} FxZ63CardConfigRecord;
+_Static_assert(sizeof(FxZ63CardConfigRecord)==264u,"Z63 card config ABI");
+_Static_assert(sizeof(FxZ63CardConfigRecord)<=FX_SERVICE_BYTES,"Z63 card config fits");
+static inline FxResult fx_sdk_z63_card_config_read(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,FxZ63CardConfigRecord *out) {
+    if(!out)return FX_ARGUMENT;
+    for(uint32_t i=0u;i<sizeof(*out);++i)((uint8_t *)out)[i]=0u;
+    out->path=FX_Z63_CARD_CONFIG_PATH_LUT_CFG;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_CARD_CONFIG_READ,0u,
+                           out,(uint32_t)sizeof(*out));
+}
+static inline FxResult fx_sdk_z63_card_config_write(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63CardConfigRecord *record) {
+    if(!record || record->path!=FX_Z63_CARD_CONFIG_PATH_LUT_CFG ||
+       record->bytes!=FX_Z63_CARD_CONFIG_RECORD_BYTES ||
+       record->step || record->rc)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_CARD_CONFIG_WRITE,0u,
+                           record,(uint32_t)sizeof(*record));
 }
 
 /* z63.menu v1: register a catalog menu row by id and operate it through an
@@ -332,6 +576,23 @@ static inline FxResult fx_sdk_z63_prores_restore(FxSdkClient *c,const FxServiceM
     const FxZ63ProResRestore *request) {
     if(!request)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_RESTORE,0u,request,(uint32_t)sizeof(*request));
+}
+
+/* camera.video.record_session v2: STATUS/BEGIN/STOP plus one policy publish. */
+static inline FxResult fx_sdk_z63_record_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_record_begin(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_BEGIN,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_record_stop(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_STOP,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_record_policy(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    const FxZ63RecordPolicySet *policy) {
+    if(!policy || policy->reserved[0] || policy->reserved[1] || policy->reserved[2] || policy->reserved[3])
+        return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_POLICY,0u,policy,(uint32_t)sizeof(*policy));
 }
 
 /* camera.video.codec_nraw v2: the WLM publishes the complete N-RAW policy
@@ -1247,6 +1508,92 @@ static inline FxResult fx_sdk_z63_ai_publish(FxSdkClient *c,const FxServiceModul
     uint64_t binding,const FxZ63AiMirror *mirror) {
     if(!mirror)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AI_PUBLISH,0u,mirror,sizeof(*mirror));
+}
+
+/* camera.assets.font v1: plugin-owned HIF validation, load state machine,
+ * retry policy and stock fallback. Port keeps only aligned persistent block
+ * allocation, table publication, cache-safe restore and bounded file reads. */
+#define FX_Z63_FONT_BINDING "camera.assets.font"
+#define FX_Z63_FONT_VERSION 1u
+enum { FX_Z63_FONT_STATUS=0u, FX_Z63_FONT_ALLOC=1u, FX_Z63_FONT_WRITE=2u,
+       FX_Z63_FONT_PREPARE=3u, FX_Z63_FONT_CLEAN=4u, FX_Z63_FONT_PUBLISH=5u,
+       FX_Z63_FONT_FREE=6u, FX_Z63_FONT_RESTORE=7u, FX_Z63_FONT_FILE_OPEN=8u,
+       FX_Z63_FONT_FILE_SIZE=9u, FX_Z63_FONT_FILE_READ=10u,
+       FX_Z63_FONT_FILE_CLOSE=11u };
+typedef struct { uint32_t handle,reserved; } FxZ63FontHandle;
+typedef struct { uint32_t bytes,reserved; } FxZ63FontAlloc;
+typedef struct { uint32_t handle,offset,size,reserved; } FxZ63FontChunk;
+typedef struct { uint32_t handle,hif_size,reserved,reserved2; } FxZ63FontPrepare;
+typedef struct { uint32_t file,offset,size,reserved; } FxZ63FontRead;
+typedef struct { uint32_t active,cache_count,handle,active_size; } FxZ63FontStatus;
+_Static_assert(sizeof(FxZ63FontHandle)==8u,"Z63 font handle ABI");
+_Static_assert(sizeof(FxZ63FontChunk)==16u,"Z63 font chunk ABI");
+_Static_assert(sizeof(FxZ63FontRead)==16u,"Z63 font read ABI");
+_Static_assert(sizeof(FxZ63FontStatus)==16u,"Z63 font status ABI");
+static inline FxResult fx_sdk_z63_font_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_font_alloc(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t bytes) {
+    const FxZ63FontAlloc request={bytes,0u};
+    if(!bytes || bytes>4u*1024u*1024u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_ALLOC,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_font_write(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle,uint32_t offset,const void *data,uint32_t size) {
+    uint8_t payload[16u+512u]={0};
+    if(!handle || !data || !size || size>512u)return FX_ARGUMENT;
+    uint32_t h=handle,o=offset,n=size;
+    for(uint32_t i=0;i<4u;++i){payload[i]=(uint8_t)(h>>(8u*i));payload[4u+i]=(uint8_t)(o>>(8u*i));payload[8u+i]=(uint8_t)(n>>(8u*i));}
+    for(uint32_t i=0;i<size;++i)payload[16u+i]=((const uint8_t *)data)[i];
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_WRITE,0u,payload,16u+size);
+}
+static inline FxResult fx_sdk_z63_font_prepare(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle,uint32_t hif_size) {
+    FxZ63FontPrepare q={handle,hif_size,0u,0u};
+    if(!handle || !hif_size)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_PREPARE,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_clean(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle) {
+    FxZ63FontHandle q={handle,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_CLEAN,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_publish(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle) {
+    FxZ63FontHandle q={handle,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_PUBLISH,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_free(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle) {
+    FxZ63FontHandle q={handle,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FREE,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_restore(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t handle) {
+    FxZ63FontHandle q={handle,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_RESTORE,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_file_open(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FILE_OPEN,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_font_file_size(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file) {
+    FxZ63FontHandle q={file,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FILE_SIZE,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_file_read(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file,uint32_t offset,uint32_t size) {
+    FxZ63FontRead q={file,offset,size,0u};
+    if(!file || !size || size>512u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FILE_READ,0u,&q,sizeof(q));
+}
+static inline FxResult fx_sdk_z63_font_file_close(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file) {
+    FxZ63FontHandle q={file,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_FONT_FILE_CLOSE,0u,&q,sizeof(q));
 }
 
 /* z63.dehaze is deferred. */

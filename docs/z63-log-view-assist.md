@@ -46,8 +46,10 @@
   和 `local/ds-fix-bugDE-hud-prores-20261219` @
   `3ae11e3d8e445484eea06e3aa0b77b12b4eb7550`（作者 J-X-C-Z，2026-12-19），
   并新增 `tone==2` 门控。
-- `log_png.h` 中的四张图标由 `tools/make-log-icons.py` 从零按几何笔画生成，
-  保持 64×32（填充）和 68×36（描边）尺寸，不来自第三方图像。
+- 四张 Log 图标现随 `video_color_lut` 插件发布（插件仓
+  `tools/make_log_icons.py` 从零按几何笔画生成，保持 64×32 填充和 68×36
+  描边尺寸，不来自第三方图像），经 `camera.video.log_display` 上传到 Port
+  的只读缓存；`log_display.c` 只读取已发布缓存并保留原厂 hook。
 
 ## 验证边界
 
