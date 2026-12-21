@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class StartupJournalTests(unittest.TestCase):
-    def test_z63_port_startup_settings_and_shutdown(self):
+    def z63_port_startup_fixture(self, guard):
         compiler = shutil.which('clang') or shutil.which('gcc')
         self.assertIsNotNone(compiler, 'Clang or GCC is required for the startup journal fixture')
         build = ROOT / 'build'
@@ -30,6 +30,7 @@ class StartupJournalTests(unittest.TestCase):
             built = subprocess.run([
                 compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
                 '-I', 'include', '-I', 'core/extension_gate', '-I', 'src/platform/z63_c201', '-I', str(folder),
+                *(('-DFX_Z63_BOOT_GUARD=1',) if guard else ()),
                 'src/platform/z63_c201/startup.c', 'src/platform/z63_c201/port.c', 'src/platform/z63_c201/activation.c',
                 'src/platform/z63_c201/gyro_sidecar.c',
                 'src/startup_files.c', 'src/startup.c', 'src/memory.c', 'tests/z63_startup_fixture.c', '-o', str(binary),
@@ -37,6 +38,14 @@ class StartupJournalTests(unittest.TestCase):
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = subprocess.run([str(binary), *map(str, configs)], cwd=ROOT, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_z63_port_startup_settings_and_shutdown(self):
+        """Shipped default: a left-over B_<TAG>.FLG never blocks plugin startup."""
+        self.z63_port_startup_fixture(guard=False)
+
+    def test_z63_port_startup_boot_guard(self):
+        """FX_Z63_BOOT_GUARD=1 restores the crash guard for a later release."""
+        self.z63_port_startup_fixture(guard=True)
 
     def test_startup_journal_and_service_semantics(self):
         compiler = shutil.which('clang') or shutil.which('gcc')

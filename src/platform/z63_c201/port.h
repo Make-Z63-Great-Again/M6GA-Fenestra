@@ -173,6 +173,8 @@ typedef struct FxZ63PortState {
      * fields at the end so existing V4 state offsets remain unchanged. */
     _Atomic uint32_t media_removed, media_epoch, card_io_rejected, media_first_error;
     _Atomic uint32_t media_error_observed;
+    /* Boot was not blocked by a left-over/damaged B_<TAG>.FLG (no-guard builds). */
+    _Atomic uint32_t stale_flag;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);
@@ -190,6 +192,8 @@ void fx_z63_menu_install(FxZ63PortState *);
 FxResult fx_z63_startup_inspect(FxZ63PortState *);
 FxResult fx_z63_startup_arm(FxZ63PortState *);
 FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *);
+/* 1 when this boot found a left-over or unreadable B_<TAG>.FLG on the card. */
+int fx_z63_startup_unclean(void);
 void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 void fx_z63_startup_activate(FxZ63PortState *);

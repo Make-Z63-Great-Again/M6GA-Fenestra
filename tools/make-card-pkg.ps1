@@ -403,6 +403,7 @@ $coreBootSha = (Get-FileHash -LiteralPath (Join-Path $coreDir 'FENESTRA\BOOT.BIN
 $stockEgSha = (Get-FileHash -LiteralPath $StockEg -Algorithm SHA256).Hash.ToLowerInvariant()
 $portEnvToken = 'PRORES=' + $env:FENESTRA_Z63_PRO_RES_WRITER +
     ';OPEN_GATE_50P=' + $env:FENESTRA_Z63_OPEN_GATE_50P +
+    ';BOOT_GUARD=' + $env:FENESTRA_Z63_BOOT_GUARD +
     ';ROUTE_B=' + $env:FENESTRA_Z63_ROUTE_B +
     ';ROUTE_SKIP=' + $env:FX_ROUTE_SKIP +
     ';NO_CODE_ALIAS=' + $env:FX_Z63_NO_CODE_ALIAS

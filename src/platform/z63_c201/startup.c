@@ -35,7 +35,23 @@ extern uint32_t fx_z63_journal_native_remove(const char *);
 #define CFG0_PATH FX_Z63_CONFIG_DIR "\\S_" FX_BOOT_FIRMWARE_TAG ".0"
 #define CFG1_PATH FX_Z63_CONFIG_DIR "\\S_" FX_BOOT_FIRMWARE_TAG ".1"
 #define JOURNAL_PATHS {FLAG_PATH, CFG0_PATH, CFG1_PATH}
+
+/* FX_Z63_BOOT_GUARD=1 restores the crash guard: a left-over B_<TAG>.FLG from a
+ * boot that never reached clean shutdown suppresses activation until Enable.
+ * Without it the flag is a record only; swapping a battery mid-boot or a hang
+ * must never keep the camera from starting its plugins. The DISP/BACK safe key
+ * and removing the card stay available as the escape routes. */
+#ifndef FX_Z63_BOOT_GUARD
+#define FX_Z63_BOOT_GUARD 0
+#endif
+
 static int ready(void) { return !fx_card_port_boot_aborted() && fx_card_port_card_mounted(); }
+
+/* 1 when the last boot did not reach clean shutdown (left-over or damaged flag). */
+int fx_z63_startup_unclean(void) {
+    FxZ63PortState *state = fx_z63_port_state();
+    return state ? atomic_load_explicit(&state->stale_flag, memory_order_acquire) != 0u : 0;
+}
 
 static void bootdiag(const char *stage, FxResult result) {
     (void)result;
@@ -73,6 +89,14 @@ static uint32_t arm_write(int32_t fd,const void *data,uint32_t bytes,uint32_t *d
     return fx_z63_journal_native_write(fd,data,bytes,done,arg);
 }
 
+/* Stock never truncates an existing entry on a create-open, so a left-over
+ * flag must go before the new record is created (fx_z63_cfg_store does the
+ * same for configs). Failing to remove it only leaves the journal un-owned. */
+static uint32_t arm_remove(const char *path) {
+    if (memcmp(path, FLAG_PATH, sizeof(FLAG_PATH)) || !fx_z63_port_can_start_workers()) return INTERRUPTED;
+    return fx_z63_journal_native_remove(path);
+}
+
 static int32_t cleanup_open(const char *path,uint32_t flags,uint32_t attributes) {
     if (flags || attributes || memcmp(path,FLAG_PATH,sizeof(FLAG_PATH)) || !fx_card_port_card_mounted())
         return (int32_t)INTERRUPTED;
@@ -96,9 +120,34 @@ static uint32_t journal_status(const FxStartup *journal, FxResult result) {
     return journal->desired & FX_STARTUP_AUTO ? FX_Z63_JOURNAL_ON : FX_Z63_JOURNAL_OFF;
 }
 
+#if FX_Z63_BOOT_GUARD
+static int32_t inspect_open(const char *path, uint32_t flags, uint32_t attributes) {
+    return open_record(path, flags, attributes);
+}
+#else
+/* No-guard inspect: the flag never decides whether plugins start, so hide it
+ * from the shared journal and record it separately. A damaged flag reads as
+ * present (unclean) instead of failing the whole journal as INVALID. The
+ * shared journal only accepts a missing-file status as "positively absent". */
+static int32_t inspect_open(const char *path, uint32_t flags, uint32_t attributes) {
+    FxZ63PortState *state = fx_z63_port_state();
+    if (!memcmp(path, FLAG_PATH, sizeof(FLAG_PATH))) {
+        int32_t fd = open_record(path, flags, attributes);
+        if (fd >= 0) {
+            (void)close_record(fd);
+        }
+        /* An open error other than "missing" is uncertain: keep the flag as
+         * unclean so the record says so, but never block activation on it. */
+        if (state) atomic_store_explicit(&state->stale_flag, fd >= 0 ? 1u : 0u, memory_order_release);
+        return (int32_t)UINT32_C(0x80000010);
+    }
+    return open_record(path, flags, attributes);
+}
+#endif
+
 FxResult fx_z63_startup_inspect(FxZ63PortState *state) {
     static const FxStartupFileProfile profile = {
-        open_record, read_record, deny_write, close_record, deny_remove,
+        inspect_open, read_record, deny_write, close_record, deny_remove,
         JOURNAL_PATHS, UINT32_C(0x80000010),
     };
     const _Atomic uint32_t disabled = 0u;
@@ -115,7 +164,8 @@ FxResult fx_z63_startup_inspect(FxZ63PortState *state) {
 }
 
 FxResult fx_z63_startup_arm(FxZ63PortState *state) {
-    static const FxStartupFileProfile profile={arm_open,read_record,arm_write,close_record,deny_remove,
+    static const FxStartupFileProfile profile={arm_open,read_record,arm_write,close_record,
+        FX_Z63_BOOT_GUARD ? deny_remove : arm_remove,
         JOURNAL_PATHS,UINT32_C(0x80000010)};
     if (state->startup.abnormal_flag || !(state->startup.desired&FX_STARTUP_AUTO) || !fx_z63_port_can_start_workers())
         return FX_STATE;
@@ -124,8 +174,22 @@ FxResult fx_z63_startup_arm(FxZ63PortState *state) {
     FxStartupIO io;
     FxResult r=fx_startup_files(&io,&files);
     if (r!=FX_OK) return r;
+#if !FX_Z63_BOOT_GUARD
+    /* The no-guard inspect hid the flag, so the shared journal will not clear
+     * it: drop the left-over record before it arms a fresh one. */
+    (void)io.remove(io.context,FX_STARTUP_FLAG);
+#endif
     uint64_t token=fx_card_boot_clock_ms(0);
-    return fx_startup_arm(&state->startup,&io,token?token:1u);
+    r=fx_startup_arm(&state->startup,&io,token?token:1u);
+#if !FX_Z63_BOOT_GUARD
+    /* Nothing on the card may veto activation: a flag that cannot be created,
+     * replaced or read back leaves the journal un-owned (so clean shutdown
+     * will not touch it) and the plugins still start. */
+    (void)r;
+    return FX_OK;
+#else
+    return r;
+#endif
 }
 
 FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *state) {
