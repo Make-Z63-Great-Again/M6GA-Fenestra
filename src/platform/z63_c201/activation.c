@@ -131,13 +131,14 @@ static FxResult wait_for_window(void) {
 enum { ENTRY_WAIT_TICKS=1000u, ENTRY_WAIT_MS=5u };
 
 static void record(FxZ63PortState *state,uint32_t index,const char *name,uint32_t stage,FxResult result,
-                   uint32_t phase,uint64_t began) {
+                   uint32_t phase,uint64_t began,const FxZ63PluginFail *fail) {
     if(!state->plugin_results)return;
     FxZ63PluginResult *out=&state->plugin_results[index];
     for(uint32_t i=0u;name[i] && i+1u<sizeof(out->name);++i)out->name[i]=name[i];
     out->result=(uint32_t)result;
     out->phase=phase;
     out->elapsed_ms=(uint32_t)(fx_card_boot_clock_ms(0)-began);
+    if(fail)out->fail=*fail;
     /* Payload first, stage last: a reader that sees a non-zero stage sees a
      * complete record. */
     atomic_store_explicit(&out->stage,stage,memory_order_release);
@@ -172,10 +173,15 @@ static void start_workers(FxZ63PortState *state,const FxModuleInventory *invento
         const FxDiscoveredModule *entry=&inventory->entries[i];
         if(entry->entry_abi!=FX_MODULE_ENTRY_SERVICES)continue;
         uint32_t index=*started;
-        FxResult r=fx_z63_worker_start(entry,index+1u,1u,&state->workers[index]);
+        FxZ63PluginFail fail={0};
+        FxResult r=fx_z63_worker_start(entry,index+1u,1u,&state->workers[index],&fail);
+        /* How many workers already existed when this one was refused. */
+        uint32_t created=0u;
+        for(uint32_t j=0u;j<index;++j)created+=state->workers[j]!=0;
+        fail.created=created;
         if(state->workers[index])atomic_store_explicit(&state->worker_count,index+1u,memory_order_release);
         if(r!=FX_OK)record(state,index,entry->file,FX_Z63_PLUGIN_CREATE_FAILED,r,
-                           fx_z63_worker_phase(state->workers[index]),began);
+                           fx_z63_worker_phase(state->workers[index]),began,&fail);
         ++*started;
     }
 }
@@ -199,10 +205,10 @@ static FxResult wait_entries(FxZ63PortState *state,uint32_t started,uint64_t beg
             uint32_t phase=fx_z63_worker_phase(worker);
             if(phase==FX_Z63_WORKER_FAULT || phase==FX_Z63_WORKER_STOPPED) {
                 fx_z63_worker_request_stop(worker);
-                record(state,i,fx_z63_worker_name(worker),FX_Z63_PLUGIN_ISOLATED,fx_z63_worker_result(worker),phase,began);
+                record(state,i,fx_z63_worker_name(worker),FX_Z63_PLUGIN_ISOLATED,fx_z63_worker_result(worker),phase,began,0);
                 ++done;
             } else if(fx_z63_worker_entered(worker)) {
-                record(state,i,fx_z63_worker_name(worker),FX_Z63_PLUGIN_ENTERED,FX_OK,phase,began);
+                record(state,i,fx_z63_worker_name(worker),FX_Z63_PLUGIN_ENTERED,FX_OK,phase,began,0);
                 ++done;++entered;
             }
         }
@@ -213,7 +219,7 @@ static FxResult wait_entries(FxZ63PortState *state,uint32_t started,uint64_t beg
         if(recorded(state,i))continue;
         fx_z63_worker_request_stop(state->workers[i]);
         record(state,i,fx_z63_worker_name(state->workers[i]),FX_Z63_PLUGIN_ISOLATED,FX_TIMEOUT,
-               fx_z63_worker_phase(state->workers[i]),began);
+               fx_z63_worker_phase(state->workers[i]),began,0);
     }
     return entered?FX_OK:FX_IO;
 }
@@ -232,6 +238,7 @@ int fx_z63_plugin_result_get(const FxZ63PortState *state,uint32_t index,FxZ63Plu
     out->result=in->result;
     out->phase=in->phase;
     out->elapsed_ms=in->elapsed_ms;
+    out->fail=in->fail;
     return 1;
 }
 

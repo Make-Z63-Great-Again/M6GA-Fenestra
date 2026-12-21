@@ -60,12 +60,14 @@ typedef struct {
 
 /* Startup stage of one plugin as recorded in state->plugin_results. */
 enum { FX_Z63_PLUGIN_CREATE_FAILED = 1u, FX_Z63_PLUGIN_ISOLATED, FX_Z63_PLUGIN_ENTERED };
+/* Which step of fx_z63_worker_start failed, for stage CREATE_FAILED. */
 typedef struct {
     char name[FX_MODULE_ID_BYTES];
     _Atomic uint32_t stage; /* FX_Z63_PLUGIN_*; written last, read-only elsewhere */
     uint32_t result;     /* FxResult of the failing step, FX_OK when entered */
     uint32_t phase;      /* FX_Z63_WORKER_* when the wait finished */
     uint32_t elapsed_ms; /* start_workers begin to entered/isolated */
+    FxZ63PluginFail fail; /* CREATE_FAILED only; zero otherwise */
 } FxZ63PluginResult;
 
 typedef struct FxZ63PortState {
