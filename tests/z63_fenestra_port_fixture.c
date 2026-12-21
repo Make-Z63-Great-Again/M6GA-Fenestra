@@ -674,6 +674,10 @@ uint32_t fx_z63_plugin_result_count(const FxZ63PortState *state) { (void)state; 
 int fx_z63_plugin_result_get(const FxZ63PortState *state, uint32_t index, FxZ63PluginResult *out) {
     (void)state; (void)index; (void)out; return 0;
 }
+int fx_z63_plugin_stack_water(const FxZ63PortState *state, uint32_t index,
+                              uint32_t *native_used, uint32_t *user_used) {
+    (void)state; (void)index; (void)native_used; (void)user_used; return 0;
+}
 int fx_z63_worker_set_runtime_enabled(FxZ63ModuleWorker *w, uint32_t enabled) {
     if (w != g_fake_worker) return 0;
     g_fake_runtime = enabled ? 1u : 0u;
