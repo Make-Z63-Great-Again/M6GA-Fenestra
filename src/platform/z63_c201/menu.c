@@ -1837,10 +1837,10 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     FxZ63Menu *state = menu_state();
     if (state) {
         if (page == FENESTRA_PAGE) return &state->menu.page;
-        if (page == PHOTO_CATEGORY_PAGE) { state->decl_active_category = 1u; return &state->photo_menu.page; }
-        if (page == VIDEO_CATEGORY_PAGE) { state->decl_active_category = 2u; return &state->video_category_menu.page; }
-        if (page == FOCUS_CATEGORY_PAGE) { state->decl_active_category = 3u; return &state->focus_menu.page; }
-        if (page == SYSTEM_CATEGORY_PAGE) { state->decl_active_category = 4u; return &state->system_menu.page; }
+        if (page == PHOTO_CATEGORY_PAGE) { sync_declared_pages(state); state->decl_active_category = 1u; return &state->photo_menu.page; }
+        if (page == VIDEO_CATEGORY_PAGE) { sync_declared_pages(state); state->decl_active_category = 2u; return &state->video_category_menu.page; }
+        if (page == FOCUS_CATEGORY_PAGE) { sync_declared_pages(state); state->decl_active_category = 3u; return &state->focus_menu.page; }
+        if (page == SYSTEM_CATEGORY_PAGE) { sync_declared_pages(state); state->decl_active_category = 4u; return &state->system_menu.page; }
         if (page == MENU2_OWN_PAGE) {
             uint32_t plugin = state->owner->menu2.own_page_owner;
             state->decl_active_category = 0u;
@@ -2029,4 +2029,22 @@ int fx_z63_menu_snapshot(FxZ63DebugMenu *out) {
             : 0u;
     }
     return 1;
+}
+
+void fx_z63_menu_cat_stats(const FxZ63PortState *owner, uint32_t cat[4], uint32_t decl[4]) {
+    if (cat) cat[0] = cat[1] = cat[2] = cat[3] = 0u;
+    if (decl) decl[0] = decl[1] = decl[2] = decl[3] = 0u;
+    (void)owner;
+    FxZ63Menu *state = menu_state();
+    if (!state) return;
+    if (cat) {
+        cat[0] = state->photo_menu.descriptor.count;
+        cat[1] = state->video_category_menu.descriptor.count;
+        cat[2] = state->focus_menu.descriptor.count;
+        cat[3] = state->system_menu.descriptor.count;
+    }
+    if (decl) {
+        for (uint32_t i = 0u; i < 4u; ++i)
+            decl[i] = state->decl_cat_count[i];
+    }
 }

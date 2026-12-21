@@ -253,23 +253,55 @@ static void project_ext(FxZ63PortState *port, FxZ63Menu2Slot *slot)
     ext->desc.row_id = 0x7fc0u + slot->text_slot;
 }
 
+/* Registry diagnostics for DIAG.TXT (monotonic counters, no card I/O). */
+static _Atomic uint32_t s_m2_reg_ok, s_m2_reg_fail, s_m2_reg_last_rc, s_m2_reg_last_fail_rc;
+
+static FxResult record_reg_rc(FxResult rc)
+{
+    atomic_store_explicit(&s_m2_reg_last_rc, (uint32_t)rc, memory_order_release);
+    if (rc == FX_OK) {
+        atomic_fetch_add_explicit(&s_m2_reg_ok, 1u, memory_order_relaxed);
+    } else {
+        atomic_fetch_add_explicit(&s_m2_reg_fail, 1u, memory_order_relaxed);
+        atomic_store_explicit(&s_m2_reg_last_fail_rc, (uint32_t)rc, memory_order_release);
+    }
+    return rc;
+}
+
+void z63_menu2_reg_stats(uint32_t *ok, uint32_t *fail, uint32_t *last_rc,
+                         uint32_t *last_fail_rc, uint32_t *in_use)
+{
+    if (ok) *ok = atomic_load_explicit(&s_m2_reg_ok, memory_order_acquire);
+    if (fail) *fail = atomic_load_explicit(&s_m2_reg_fail, memory_order_acquire);
+    if (last_rc) *last_rc = atomic_load_explicit(&s_m2_reg_last_rc, memory_order_acquire);
+    if (last_fail_rc) *last_fail_rc = atomic_load_explicit(&s_m2_reg_last_fail_rc, memory_order_acquire);
+    if (in_use) {
+        uint32_t n = 0u;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (port)
+            for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i)
+                if (port->menu2.slots[i].in_use) ++n;
+        *in_use = n;
+    }
+}
+
 FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
                             FxPlatformOwner *owner, uint64_t token, uint32_t *handle)
 {
     if (!port || !handle)
-        return FX_ARGUMENT;
+        return record_reg_rc(FX_ARGUMENT);
     *handle = 0u;
     FxResult result = z63_menu2_validate(row);
     if (result != FX_OK)
-        return result;
+        return record_reg_rc(result);
     if (id_taken(port, row->id))
-        return FX_STATE;
+        return record_reg_rc(FX_STATE);
     FxZ63Menu2Slot *slot = 0;
     for (uint32_t i = 0u; i < Z63_MENU2_ROWS && !slot; ++i)
         if (!port->menu2.slots[i].in_use)
             slot = &port->menu2.slots[i];
     if (!slot)
-        return FX_BUDGET;
+        return record_reg_rc(FX_BUDGET);
     uint32_t ext = UINT32_MAX;
     for (uint32_t i = 0u; i < Z63_GATE_MAX_FEATURES; ++i)
         if (!port->ext_rows[i].in_use) {
@@ -277,10 +309,10 @@ FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
             break;
         }
     if (ext == UINT32_MAX)
-        return FX_BUDGET;
+        return record_reg_rc(FX_BUDGET);
     uint32_t gate = gate_code_alloc(port);
     if (!gate)
-        return FX_BUDGET;
+        return record_reg_rc(FX_BUDGET);
     memset(slot, 0, sizeof(*slot));
     slot->place = row->place;
     slot->control = row->control;
@@ -297,7 +329,7 @@ FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
     project_ext(port, slot);
     z63_menu2_sync(port);
     *handle = slot->text_slot + 1u;
-    return FX_OK;
+    return record_reg_rc(FX_OK);
 }
 
 FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,

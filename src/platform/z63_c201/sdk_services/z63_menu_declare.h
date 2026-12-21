@@ -61,6 +61,8 @@ int z63_menu2_text(int32_t language, int32_t id, const uint16_t **text, uint32_t
 uint32_t z63_menu2_text_base(void);
 uint32_t z63_menu2_text_end(void);
 void z63_menu2_text_ids(const FxZ63Menu2Slot *slot, FxZ63Menu2Text *out);
+void z63_menu2_reg_stats(uint32_t *ok, uint32_t *fail, uint32_t *last_rc,
+                         uint32_t *last_fail_rc, uint32_t *in_use);
 
 /* Gate by string id: resolve `id` to the numeric code a v2 row answers to. */
 int z63_menu2_gate_lookup(FxZ63PortState *port, const char *id, uint32_t *id_code);
