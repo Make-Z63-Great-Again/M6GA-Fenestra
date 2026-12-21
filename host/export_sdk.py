@@ -83,6 +83,7 @@ PUBLIC_SDK_HEADERS=(
     'include/fenestra_version.h',
     'include/fenestra_video_configuration.h',
     'include/fenestra_video_sdk.h',
+    'include/fenestra_z63_sdk.h',
     'include/fenestra_z63_raw_quality.h',
 )
 
