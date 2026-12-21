@@ -6,15 +6,23 @@
 #include "storage_paths.h"
 #include <assert.h>
 #include <setjmp.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static FxZ63NativeTask task;
 static jmp_buf parked;
 static FxServiceExchange exchange;
+static FxServiceModule test_api;
 static void *allocated[2];
 static uint32_t allocations,releases,creates,resumes,invocations,stops;
 static int admitted,create_failure,resume_failure,close_on_create,primary;
+static int action_mode,action_injected,saw_stop;
+static uint32_t action_seen;
+static uint32_t routed_id,routed_event,routed_value;
+static FxZ63ModuleWorker *active_worker;
+static FxZ63PortState *active_port;
+static const char *expected_file="compose.wlm";
 
 FxZ63PortState *fx_z63_port_state(void) { return 0; }
 void fx_z63_prores_service(FxZ63PortState *state) { (void)state; }
@@ -35,6 +43,15 @@ void fx_card_boot_release(void *ctx,void *p) {
 uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return 1u; }
 FxResult fx_card_boot_wait_ms(void *ctx,uint32_t n) {
     (void)ctx;
+    if(action_mode && !action_injected && n<100u) {
+        action_injected=1;
+        assert(active_port && active_worker);
+        assert(fx_z63_worker_present(active_port,"h265q"));
+        assert(fx_z63_worker_ui_route(active_port,"h265q",2u,
+                                      FX_INPUT_CHANGE,4u)==FX_OK);
+        assert(routed_id==2u && routed_event==FX_INPUT_CHANGE && routed_value==4u);
+        assert(fx_z63_worker_action(active_port,"h265q",7u)==1);
+    }
     if(n==100u)longjmp(parked,1);
     return FX_OK;
 }
@@ -46,7 +63,9 @@ static void run_until_park(void) {
 }
 int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
     (void)ctx; (void)mode;
-    assert(!strcmp(path,FX_Z63_PLUGIN_PREFIX "compose.wlm"));
+    char expected[64];
+    snprintf(expected,sizeof(expected),"%s%s",FX_Z63_PLUGIN_PREFIX,expected_file);
+    assert(!strcmp(path,expected));
     return primary?1:-1;
 }
 uint32_t fx_card_boot_close(void *ctx,int32_t fd) { (void)ctx; (void)fd; return 0u; }
@@ -69,9 +88,13 @@ FxResult fx_platform_init(FxPlatformOwner *o,const FxPlatform *p,uint32_t owner,
 FxResult fx_platform_bind_module(FxPlatformOwner *o,const FxModule *m,void *p,uint32_t n) {
     (void)o; (void)m; (void)p; (void)n; return FX_OK;
 }
+FxResult fx_ui_route(FxPlatformOwner *o,uint32_t id,uint32_t event,uint32_t value) {
+    (void)o;routed_id=id;routed_event=event;routed_value=value;return FX_OK;
+}
+int fx_z63_port_media_removed(void) { return 0; }
 void fx_service_fault(FxServiceOwner *s) { s->fault=1u; }
 void fx_service_init(FxServiceOwner *s,uint32_t owner,uint32_t generation,uint32_t caps,FxServiceBackend b) {
-    s->owner=owner;s->generation=generation;s->capabilities=caps;s->backend=b;
+    s->owner=owner;s->generation=generation;s->capabilities=caps;s->backend=b;s->active=1u;
 }
 FxResult fx_service_event(FxServiceOwner *s,uint32_t event,uint32_t value) {
     (void)s; (void)event; (void)value; return FX_OK;
@@ -88,20 +111,33 @@ FxResult fx_z63_session_layout_stacks(uint32_t package,uint32_t image,FxModuleSt
 FxResult fx_z63_session_init_stacks(void *p,uint32_t bytes,uint32_t package,uint32_t image,FxModuleStacks stacks,
                                    FxZ63ModuleSession **s,FxZ63SessionBuffers *b) {
     (void)bytes; (void)package; (void)image; (void)stacks;
-    static FxServiceModule api;
     *s=(FxZ63ModuleSession *)p;
-    *b=(FxZ63SessionBuffers){.api=&api,.exchange=&exchange,.kernel_stack=p,.stack_bytes=65536u};
+    *b=(FxZ63SessionBuffers){.api=&test_api,.exchange=&exchange,.kernel_stack=p,.stack_bytes=65536u};
     return FX_OK;
 }
 FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native,const char *logical,uint32_t bytes,
                             const uint8_t digest[32],uint64_t caps) {
     (void)s; (void)bytes; (void)digest; (void)caps;
-    assert(!strcmp(native,primary?FX_Z63_PLUGIN_PREFIX "compose.wlm":FX_Z63_PLUGIN_FALLBACK_PREFIX "compose.wlm"));
-    assert(!strcmp(logical,"FENESTRA/compose.wlm"));
+    char primary_path[64],fallback_path[64],logical_path[64];
+    snprintf(primary_path,sizeof(primary_path),"%s%s",FX_Z63_PLUGIN_PREFIX,expected_file);
+    snprintf(fallback_path,sizeof(fallback_path),"%s%s",FX_Z63_PLUGIN_FALLBACK_PREFIX,expected_file);
+    snprintf(logical_path,sizeof(logical_path),"FENESTRA/%s",expected_file);
+    assert(!strcmp(native,primary?primary_path:fallback_path));
+    assert(!strcmp(logical,logical_path));
     return FX_OK;
 }
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
     (void)s; (void)budget; (void)result;
+    if(action_mode) {
+        ++invocations;
+        if(test_api.event==FX_EVENT_STOP) ++saw_stop;
+        if(test_api.event==FX_EVENT_ACTION) {
+            action_seen=test_api.event_value;
+            memset(&exchange.request,0,sizeof(exchange.request));
+            fx_z63_worker_request_stop(active_worker);
+        }
+        return FX_OK;
+    }
     if(++invocations==4u)return FX_TIMEOUT;
     exchange.request=(FxServiceRequest){.sequence=invocations,.operation=FX_S_UI,.arg={FX_UI_PUT}};
     return FX_OK;
@@ -114,6 +150,10 @@ static void reset(void) {
     memset(allocated,0,sizeof(allocated));
     allocations=releases=creates=resumes=invocations=stops=0u;
     admitted=create_failure=resume_failure=close_on_create=0;
+    action_mode=action_injected=saw_stop=action_seen=0;
+    routed_id=routed_event=routed_value=0u;
+    active_worker=0;active_port=0;
+    expected_file="compose.wlm";
 }
 
 int main(void) {
@@ -145,6 +185,21 @@ int main(void) {
     fx_z63_worker_request_stop(worker);
     run_until_park();
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u && !invocations);
+
+    FxDiscoveredModule h265=entry;
+    strcpy(h265.file,"h265q.wlm");
+    reset();admitted=1;worker=0;expected_file="h265q.wlm";
+    assert(fx_z63_worker_start(&h265,5u,1u,&worker)==FX_OK && worker);
+    FxZ63ModuleWorker *slot=worker;
+    FxZ63PortState state={0};
+    state.workers=&slot;
+    atomic_store_explicit(&state.worker_count,1u,memory_order_release);
+    active_worker=worker;active_port=&state;action_mode=1;
+    run_until_park();
+    assert(action_injected==1 && action_seen==7);
+    assert(routed_id==2u && routed_event==FX_INPUT_CHANGE && routed_value==4u);
+    assert(saw_stop>=1 && stops==1u);
+    assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED);
 
     FxDiscoveredModule compose=entry;
     reset();admitted=1;worker=0;

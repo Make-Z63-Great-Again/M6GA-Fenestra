@@ -96,12 +96,21 @@ int main(void) {
     atomic_store_explicit(&test_port.settings, 0u, memory_order_release);
 
     /* Owner A claims the writable lease. */
+    atomic_store_explicit(&test_port.item51.h265_selected, 1u, memory_order_release);
+    atomic_store_explicit(&test_port.item51.h265_tier, Z63_H265_TIER_20, memory_order_release);
     assert(attach(&owner_a, 0x111u, &cookie_a) == FX_OK);
     assert(cookie_a == 0x111u);
+    assert(!atomic_load_explicit(&test_port.item51.h265_selected, memory_order_acquire));
+    assert(atomic_load_explicit(&test_port.item51.h265_tier, memory_order_acquire) == 0u);
     expect_status(&owner_a, 0x111u, &cookie_a, 1u, Z63_H265_TIER_100, 0u, 1u);
     assert(call(&owner_a, 0x111u, &cookie_a, Z63_H265_SET, Z63_H265_TIER_45, 1u, &reply) == FX_OK);
     expect_status(&owner_a, 0x111u, &cookie_a, 2u, Z63_H265_TIER_45, 1u, 1u);
     assert(fx_z63_h265_rate_rule_active(0x3a900u) == 1);
+    uint32_t own_tier = 0u;
+    atomic_store_explicit(&test_port.item51.h265_selected, 1u, memory_order_release);
+    atomic_store_explicit(&test_port.item51.h265_tier, Z63_H265_TIER_20, memory_order_release);
+    assert(fx_z63_item51_h265_tier(&test_port, &own_tier) == 0);
+    atomic_store_explicit(&test_port.item51.h265_selected, 0u, memory_order_release);
 
     /* ARMED, ACTIVE, STOPPING, FAULT and native movie state all defer writes
      * and owner cleanup; the lease and the selected tier stay in place. */
@@ -122,6 +131,7 @@ int main(void) {
     assert(detach(&owner_a, 0x111u, &cookie_a, FX_RESOURCE_DETACH) == FX_OK);
     assert(cookie_a == 0u);
     assert(!atomic_load_explicit(&test_port.h265.bound, memory_order_acquire));
+    assert(!atomic_load_explicit(&test_port.item51.h265_selected, memory_order_acquire));
     assert(!fx_z63_h265_state_active(
         atomic_load_explicit(&test_port.h265.state, memory_order_acquire)));
 

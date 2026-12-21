@@ -187,6 +187,7 @@ int fx_z63_item51_toggle_master(struct FxZ63PortState *);
 int fx_z63_item51_select_h265(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_nraw(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_desqueeze(struct FxZ63PortState *, uint32_t);
+int fx_z63_item51_apply_desqueeze_rows(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_nlog_nr(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_log_type(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_view_assist(struct FxZ63PortState *, uint32_t);

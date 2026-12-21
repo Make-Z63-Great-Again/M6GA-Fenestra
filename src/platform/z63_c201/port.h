@@ -173,6 +173,8 @@ typedef struct FxZ63PortState {
      * fields at the end so existing V4 state offsets remain unchanged. */
     _Atomic uint32_t media_removed, media_epoch, card_io_rejected, media_first_error;
     _Atomic uint32_t media_error_observed;
+    _Atomic uint32_t h265_last_service_op, h265_last_service_error;
+    _Atomic uint32_t desqueeze_rows, desqueeze_error;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);

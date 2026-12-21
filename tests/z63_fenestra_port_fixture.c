@@ -1062,6 +1062,11 @@ int main(void) {
     assert(fx_z63_fenestra_feature_allowed(&state1, "debug_bridge") == 1);
     assert(state1.debug.enabled == 1u);
     assert(atomic_load(&state1.ptp.enabled) == 1u);
+    assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 0);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 1) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_feature_allowed(&state1, "desqueeze") == 0);
+    assert(fx_z63_item51_select_desqueeze(&state1, FX_Z63_DESQ_150) == 0);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_DESQUEEZE, 1) == Z63_GATE_OK);
     assert(fx_z63_item51_select_desqueeze(&state1, FX_Z63_DESQ_150) == 1);
     assert(fx_z63_item51_desq_ratio(&state1) == FX_Z63_DESQ_150);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.nlog_nr") == 1);

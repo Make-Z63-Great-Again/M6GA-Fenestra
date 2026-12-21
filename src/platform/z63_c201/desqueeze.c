@@ -35,6 +35,27 @@ static uint32_t pack_rows(uint16_t y0, uint16_t y1) {
     return (uint32_t)y0 | (uint32_t)y1 << 16;
 }
 
+int fx_z63_desq_plugin_rows(uint32_t packed, uint32_t *ratio) {
+    if (!ratio) return 0;
+    uint16_t y0 = (uint16_t)packed;
+    uint16_t y1 = (uint16_t)(packed >> 16);
+    if (y0 == FX_Z63_MOVIE_Y0 && y1 == FX_Z63_MOVIE_Y1) {
+        *ratio = FX_Z63_DESQ_OFF;
+        return 1;
+    }
+    for (uint32_t candidate = FX_Z63_DESQ_125;
+         candidate <= FX_Z63_DESQ_200; ++candidate) {
+        uint16_t fy0 = FX_Z63_MOVIE_Y0;
+        uint16_t fy1 = FX_Z63_MOVIE_Y1;
+        if (fx_z63_desq_fit_height(&fy0, &fy1, candidate) &&
+            fy0 == y0 && fy1 == y1) {
+            *ratio = candidate;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int fx_z63_desq_fit_height(uint16_t *y0, uint16_t *y1, uint32_t ratio) {
     if (!y0 || !y1 || ratio == FX_Z63_DESQ_OFF || ratio >= FX_Z63_DESQ_COUNT ||
         *y1 <= *y0)
@@ -114,7 +135,20 @@ void *fx_z63_desq_window(uint64_t output, uint64_t window_class, uint64_t flags,
     uint32_t native = pack_rows(rect->y0, rect->y1);
     uint32_t ratio = fx_z63_item51_desq_ratio(port);
     uint16_t y0 = rect->y0, y1 = rect->y1;
-    if (ratio && fx_z63_desq_fit_height(&y0, &y1, ratio)) {
+    uint32_t plugin_rows = atomic_load_explicit(
+        &port->desqueeze_rows, memory_order_acquire);
+    if (ratio && plugin_rows) {
+        uint16_t py0 = (uint16_t)plugin_rows;
+        uint16_t py1 = (uint16_t)(plugin_rows >> 16);
+        if (py0 >= rect->y0 && py1 <= rect->y1 && py1 > py0) {
+            y0 = py0;
+            y1 = py1;
+            rect->y0 = y0;
+            rect->y1 = y1;
+        } else {
+            ratio = FX_Z63_DESQ_OFF;
+        }
+    } else if (ratio && fx_z63_desq_fit_height(&y0, &y1, ratio)) {
         rect->y0 = y0;
         rect->y1 = y1;
     }

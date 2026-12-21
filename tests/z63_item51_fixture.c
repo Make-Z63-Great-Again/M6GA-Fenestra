@@ -404,6 +404,28 @@ static void test_desq_scope_and_fail_closed(void) {
     assert(bad.y0 == 54u && bad.y1 == 630u);
     assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
 
+    const uint32_t rows_150 = 150u | (534u << 16);
+    const uint32_t rows_200 = 198u | (486u << 16);
+    assert(fx_z63_item51_apply_desqueeze_rows(p, rows_150) == 1);
+    assert(fx_z63_item51_desq_ratio(p) == FX_Z63_DESQ_150);
+    assert(atomic_load_explicit(&p->desqueeze_rows, memory_order_acquire) == rows_150);
+    assert(atomic_load_explicit(&p->desqueeze_error, memory_order_acquire) == 0u);
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
+                              0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 150u && rect.y1 == 534u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) ==
+           ((((UINT64_C(54) | (UINT64_C(630) << 16)) << 32) | rows_150)));
+    assert(fx_z63_item51_apply_desqueeze_rows(p, rows_200) == 1);
+    assert(fx_z63_item51_desq_ratio(p) == FX_Z63_DESQ_200);
+    assert(fx_z63_item51_apply_desqueeze_rows(p, 12u | (34u << 16)) == 0);
+    assert(atomic_load_explicit(&p->desqueeze_error, memory_order_acquire) ==
+           (uint32_t)FX_ARGUMENT);
+    assert(fx_z63_item51_desq_ratio(p) == FX_Z63_DESQ_200);
+    assert(fx_z63_item51_apply_desqueeze_rows(p, 54u | (630u << 16)) == 1);
+    assert(fx_z63_item51_desq_ratio(p) == FX_Z63_DESQ_OFF);
+    assert(atomic_load_explicit(&p->desqueeze_rows, memory_order_acquire) == 0u);
+
     reset_desq_window(&rect);
     assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
                               0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);

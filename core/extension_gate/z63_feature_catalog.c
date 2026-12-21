@@ -39,7 +39,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_H265_QUALITY, "h265_quality", "camera.video.quality",
         "video.record.quality.h265", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_VIDEO, 0u, 10, 0x4906u, 0x4a06u, 0x4b06u,
         Z63_CATEGORY_VIDEO
     },
@@ -144,7 +144,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_DESQUEEZE, "desqueeze", "camera.video.desqueeze",
         "video.record.display.desqueeze", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_VIDEO, 0u, 55, 0x490fu, 0x4a0fu, 0x4b0fu,
         Z63_CATEGORY_VIDEO
     },

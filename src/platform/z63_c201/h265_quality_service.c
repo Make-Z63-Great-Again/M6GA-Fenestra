@@ -43,6 +43,16 @@ static int h265_bound(const FxZ63H265Quality *quality) {
         atomic_load_explicit(&quality->lease, memory_order_acquire) != 0u;
 }
 
+static void h265_note(FxZ63PortState *port, uint32_t op, uint32_t command,
+                      FxResult result) {
+    if (!port) return;
+    atomic_store_explicit(&port->h265_last_service_op,
+                          op == FX_RESOURCE_CALL ? 0x100u | command : op,
+                          memory_order_release);
+    atomic_store_explicit(&port->h265_last_service_error, (uint32_t)result,
+                          memory_order_release);
+}
+
 static int h265_owner_ok(const FxZ63H265Quality *quality, const FxPlatformOwner *owner,
                          uint64_t token) {
     return quality && owner && token && h265_bound(quality) &&
@@ -122,8 +132,6 @@ static FxResult h265_set(FxZ63H265Quality *quality, FxZ63PortState *port, FxPlat
     if (revision == UINT32_MAX) return FX_BUDGET;
     atomic_store_explicit(&quality->state, fx_z63_h265_state_pack(set->tier, 1u),
                           memory_order_release);
-    if (atomic_load_explicit(&port->item51.h265_selected, memory_order_acquire))
-        atomic_store_explicit(&port->item51.h265_tier, set->tier, memory_order_release);
     atomic_store_explicit(&quality->revision, revision + 1u, memory_order_release);
     return FX_OK;
 }
@@ -136,12 +144,13 @@ static FxResult h265_clear(FxZ63H265Quality *quality, FxZ63PortState *port, FxPl
     if (revision == UINT32_MAX) return FX_BUDGET;
     atomic_store_explicit(&quality->state, 0u, memory_order_release);
     atomic_store_explicit(&port->item51.h265_selected, 0u, memory_order_release);
+    atomic_store_explicit(&port->item51.h265_tier, 0u, memory_order_release);
     atomic_store_explicit(&quality->revision, revision + 1u, memory_order_release);
     return FX_OK;
 }
 
-static FxResult h265_attach_locked(FxZ63H265Quality *quality, FxPlatformOwner *owner,
-                                   uint64_t token) {
+static FxResult h265_attach_locked(FxZ63H265Quality *quality, FxZ63PortState *port,
+                                   FxPlatformOwner *owner, uint64_t token) {
     if (!quality || !owner || !token || !(owner->capabilities & FX_SDK_BINDING))
         return FX_ARGUMENT;
     if (atomic_load_explicit(&quality->bound, memory_order_acquire)) {
@@ -153,12 +162,14 @@ static FxResult h265_attach_locked(FxZ63H265Quality *quality, FxPlatformOwner *o
     atomic_store_explicit(&quality->lease, token, memory_order_release);
     atomic_store_explicit(&quality->state, 0u, memory_order_release);
     atomic_store_explicit(&quality->bound, 1u, memory_order_release);
+    atomic_store_explicit(&port->item51.h265_selected, 0u, memory_order_release);
+    atomic_store_explicit(&port->item51.h265_tier, 0u, memory_order_release);
     (void)h265_revision(quality);
     return FX_OK;
 }
 
-static FxResult h265_detach_locked(FxZ63H265Quality *quality, FxPlatformOwner *owner,
-                                   uint64_t token) {
+static FxResult h265_detach_locked(FxZ63H265Quality *quality, FxZ63PortState *port,
+                                   FxPlatformOwner *owner, uint64_t token) {
     if (!h265_bound(quality)) return FX_OK;
     if (!h265_owner_ok(quality, owner, token)) return FX_OK;
     if (h265_record_window()) return FX_BUSY;
@@ -168,6 +179,8 @@ static FxResult h265_detach_locked(FxZ63H265Quality *quality, FxPlatformOwner *o
     atomic_store_explicit(&quality->owner, 0u, memory_order_release);
     atomic_store_explicit(&quality->generation, 0u, memory_order_release);
     atomic_store_explicit(&quality->lease, 0u, memory_order_release);
+    atomic_store_explicit(&port->item51.h265_selected, 0u, memory_order_release);
+    atomic_store_explicit(&port->item51.h265_tier, 0u, memory_order_release);
     if (revision != UINT32_MAX)
         atomic_store_explicit(&quality->revision, revision + 1u, memory_order_release);
     return FX_OK;
@@ -211,26 +224,44 @@ FxResult fx_z63_h265_quality_resource(uint32_t op, FxPlatformOwner *owner, uint6
     if (!port || !owner || !cookie || !token) return FX_ARGUMENT;
     FxZ63H265Quality *quality = &port->h265;
     if (op == FX_RESOURCE_ATTACH) {
-        if (*cookie) return FX_BUSY;
-        if (!h265_take(quality, 1)) return FX_BUSY;
-        FxResult result = h265_admitted(port, owner)
-            ? h265_attach_locked(quality, owner, token) : FX_INTERRUPTED;
-        h265_give(quality);
-        if (result == FX_OK) *cookie = token;
+        FxResult result = FX_BUSY;
+        if (!*cookie && h265_take(quality, 1)) {
+            result = h265_admitted(port, owner)
+                ? h265_attach_locked(quality, port, owner, token) : FX_INTERRUPTED;
+            h265_give(quality);
+            if (result == FX_OK) *cookie = token;
+        }
+        h265_note(port, op, 0u, result);
         return result;
     }
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-        if (*cookie != token) return FX_STALE;
-        if (!h265_take(quality, 1)) return FX_BUSY;
-        FxResult result = h265_detach_locked(quality, owner, token);
-        h265_give(quality);
-        if (result == FX_OK && op == FX_RESOURCE_DETACH) *cookie = 0u;
+        FxResult result = FX_BUSY;
+        if (*cookie != token) {
+            result = FX_STALE;
+        } else if (h265_take(quality, 1)) {
+            result = h265_detach_locked(quality, port, owner, token);
+            h265_give(quality);
+            if (result == FX_OK && op == FX_RESOURCE_DETACH) *cookie = 0u;
+        }
+        h265_note(port, op, 0u, result);
         return result;
     }
-    if (op != FX_RESOURCE_CALL || !request || !reply || request->arg[3]) return FX_ARGUMENT;
-    if (!owner || !(owner->capabilities & FX_SDK_BINDING)) return FX_CAPABILITY;
-    if (*cookie != token) return FX_STALE;
-    if (!h265_take(quality, 0)) return FX_BUSY;
+    if (op != FX_RESOURCE_CALL || !request || !reply || request->arg[3]) {
+        h265_note(port, op, 0u, FX_ARGUMENT);
+        return FX_ARGUMENT;
+    }
+    if (!owner || !(owner->capabilities & FX_SDK_BINDING)) {
+        h265_note(port, op, (uint32_t)request->arg[2], FX_CAPABILITY);
+        return FX_CAPABILITY;
+    }
+    if (*cookie != token) {
+        h265_note(port, op, (uint32_t)request->arg[2], FX_STALE);
+        return FX_STALE;
+    }
+    if (!h265_take(quality, 0)) {
+        h265_note(port, op, (uint32_t)request->arg[2], FX_BUSY);
+        return FX_BUSY;
+    }
     FxResult result;
     uint32_t command = (uint32_t)request->arg[2];
     if (command == Z63_H265_STATUS) {
@@ -258,5 +289,6 @@ FxResult fx_z63_h265_quality_resource(uint32_t op, FxPlatformOwner *owner, uint6
         result = FX_ARGUMENT;
     }
     h265_give(quality);
+    h265_note(port, op, command, result);
     return result;
 }

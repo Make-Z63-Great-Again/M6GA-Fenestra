@@ -513,8 +513,14 @@ static FxResult z63_menu_call(FxZ63PortState *port, const FxServiceRequest *q,
         int slot = z63_menu_slot(port, request.handle);
         if (slot < 0 || !z63_svc_menu_dispatch)
             return slot < 0 ? FX_STALE : FX_CAPABILITY;
-        return z63_gate_result(z63_svc_menu_dispatch(
+        FxResult recorded = z63_gate_result(z63_svc_menu_dispatch(
             port, &port->ext_rows[(uint32_t)slot], request.event, request.value));
+        if (recorded != FX_OK) return recorded;
+        if (port->ext_rows[(uint32_t)slot].desc.id_code == Z63_FEATURE_DESQUEEZE &&
+            request.event == FX_INPUT_CHANGE &&
+            !fx_z63_item51_apply_desqueeze_rows(port, request.value))
+            return FX_BUSY;
+        return FX_OK;
     }
     return FX_ARGUMENT;
 }
@@ -807,7 +813,9 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == Z63_MENU) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-        if (!gate_allows("cfgmenu")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH && !gate_allows("cfgmenu") &&
+            !gate_allows("desqueeze") && !gate_allows("prores_ctrl"))
+            return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
@@ -817,7 +825,9 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == Z63_GATE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-        if (!gate_allows("cfgmenu")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH && !gate_allows("cfgmenu") &&
+            !gate_allows("desqueeze") && !gate_allows("prores_ctrl"))
+            return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;

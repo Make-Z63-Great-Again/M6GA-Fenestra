@@ -20,6 +20,7 @@ extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
 
 struct FxZ63ModuleWorker {
     _Atomic uint32_t phase,stop,entered,ui_puts,resume_uncertain,runtime_enabled;
+    _Atomic uint32_t action;
     FxResult result;
     int32_t task;
     _Atomic uint32_t load_ms;
@@ -60,6 +61,88 @@ static void park_on_target(void) {
 #if defined(__aarch64__) || defined(FX_Z63_TEST_PARK)
     for(;;) fx_card_boot_wait_ms(0, 100u);
 #endif
+}
+
+static int worker_stem_is(const FxZ63ModuleWorker *w,const char *stem) {
+    if(!w || !stem || !stem[0]) return 0;
+    uint32_t i=0u;
+    while(stem[i] && i+5u<FX_MODULE_FILE_BYTES && w->entry.file[i]==stem[i]) ++i;
+    if(stem[i] || i+5u>=FX_MODULE_FILE_BYTES) return 0;
+    return w->entry.file[i]=='.' && w->entry.file[i+1u]=='w' &&
+           w->entry.file[i+2u]=='l' && w->entry.file[i+3u]=='m' &&
+           w->entry.file[i+4u]==0u;
+}
+
+static FxZ63ModuleWorker *worker_by_stem(const struct FxZ63PortState *port,const char *stem) {
+    if(!port || !port->workers || !stem) return 0;
+    uint32_t count=atomic_load_explicit(&port->worker_count,memory_order_acquire);
+    for(uint32_t i=0u;i<count;++i) {
+        FxZ63ModuleWorker *w=port->workers[i];
+        if(worker_stem_is(w,stem)) return w;
+    }
+    return 0;
+}
+
+static FxResult dispatch_stop_request(FxZ63ModuleWorker *w,FxServiceExchange *exchange,
+                                      uint64_t now) {
+    FxServiceRequest q;
+    fx_ram_copy(&q,&exchange->request,sizeof(q));
+    if(!q.sequence || q.sequence==exchange->reply.sequence) return FX_OK;
+    FxServiceReply a;
+    w->service.time_ms=now;
+    FxResult result=fx_service_dispatch(&w->service,&q,&a);
+    fx_ram_copy(&exchange->reply,&a,sizeof(a));
+    return result;
+}
+
+static void cancel_unanswered(FxServiceExchange *exchange) {
+    if(!exchange || !exchange->request.sequence ||
+       exchange->request.sequence==exchange->reply.sequence) return;
+    FxServiceReply reply;
+    memset(&reply,0,sizeof(reply));
+    reply.sequence=exchange->request.sequence;
+    reply.result=(uint32_t)FX_INTERRUPTED;
+    fx_ram_copy(&exchange->reply,&reply,sizeof(reply));
+}
+
+/* Give active modules a bounded STOP drain. Each new request is still
+ * dispatched on the original native tables; an unanswered pre-stop request
+ * is cancelled instead of being applied after admission closed. */
+static FxResult deliver_stop(FxZ63ModuleWorker *w) {
+    if(!w || !w->service.active || w->service.fault || fx_z63_port_media_removed())
+        return FX_OK;
+    uint64_t now=fx_card_boot_clock_ms(0);
+    if(now==UINT64_MAX) return FX_CAPABILITY;
+    FxServiceModule *api=w->buffers.api;
+    FxServiceExchange *exchange=w->buffers.exchange;
+    cancel_unanswered(exchange);
+    uint64_t deadline=now+200u;
+    uint32_t quiet=0u;
+    for(uint32_t step=0u;step<16u && now<deadline && !w->service.fault;++step) {
+        if(!fx_z63_session_pending(w->session)) {
+            *api=(FxServiceModule){.base={.abi=FX_ABI,.bytes=sizeof(*api)},
+                .service_abi=FX_SERVICE_ABI,.owner=w->service.owner,
+                .generation=w->service.generation,.capabilities=w->service.capabilities,
+                .time_ms=now,.exchange=exchange,.event=FX_EVENT_STOP};
+        }
+        uint32_t before=exchange->request.sequence;
+        int module_result=0;
+        FxResult r=fx_z63_session_invoke(w->session,w->entry.budget_ms,&module_result);
+        if(r!=FX_OK) return r;
+        if(module_result) return FX_INTEGRITY;
+        if(exchange->request.sequence!=before) {
+            (void)dispatch_stop_request(w,exchange,now);
+            quiet=0u;
+        } else if(exchange->request.sequence==exchange->reply.sequence) {
+            if(++quiet>=3u) break;
+        } else {
+            quiet=0u;
+        }
+        if(w->service.fault) return FX_INTEGRITY;
+        if(fx_card_boot_wait_ms(0,1u)!=FX_OK) break;
+        now=fx_card_boot_clock_ms(0);
+    }
+    return FX_OK;
 }
 
 /* Match the C2.01 catalog and module_stage paths() limit, including NUL. */
@@ -110,10 +193,13 @@ static void run(void *context) {
             continue;
         }
         uint64_t now=fx_card_boot_clock_ms(0);
+        uint32_t action=0u;
         if(!fx_z63_session_pending(w->session)) {
+            action=atomic_exchange_explicit(&w->action,0u,memory_order_acq_rel);
             *api=(FxServiceModule){.base={.abi=FX_ABI,.bytes=sizeof(*api)},.service_abi=FX_SERVICE_ABI,
                 .owner=w->service.owner,.generation=w->service.generation,.capabilities=w->service.capabilities,
-                .time_ms=now,.exchange=exchange};
+                .time_ms=now,.exchange=exchange,.event=action?FX_EVENT_ACTION:0u,
+                .event_value=action};
         }
         int module_result=0;
         r=fx_z63_session_invoke(w->session,w->entry.budget_ms,&module_result);
@@ -140,6 +226,11 @@ static void run(void *context) {
         }
         uint32_t pacing=fx_worker_pace_reply(&pace,prev,q.sequence,&a);
         if(pacing!=FX_WORKER_CONTINUE && (r=fx_card_boot_wait_ms(0,pacing==FX_WORKER_YIELD?1u:w->entry.period_ms))!=FX_OK)break;
+    }
+    if(r==FX_OK && atomic_load_explicit(&w->stop,memory_order_acquire)) {
+        uint32_t phase=atomic_load_explicit(&w->phase,memory_order_acquire);
+        if(phase==FX_Z63_WORKER_ACTIVE || phase==FX_Z63_WORKER_FINISHED)
+            r=deliver_stop(w);
     }
     finish(w,r);
     park_on_target();
@@ -239,4 +330,33 @@ int fx_z63_worker_set_runtime_enabled(FxZ63ModuleWorker *w, uint32_t enabled) {
 
 uint32_t fx_z63_worker_runtime_enabled(const FxZ63ModuleWorker *w) {
     return w?atomic_load_explicit(&w->runtime_enabled,memory_order_acquire):0u;
+}
+
+int fx_z63_worker_present(const struct FxZ63PortState *port,const char *stem) {
+    FxZ63ModuleWorker *w=worker_by_stem(port,stem);
+    if(!w || atomic_load_explicit(&w->stop,memory_order_acquire)) return 0;
+    uint32_t phase=atomic_load_explicit(&w->phase,memory_order_acquire);
+    return phase==FX_Z63_WORKER_LOADING || phase==FX_Z63_WORKER_ACTIVE ||
+           phase==FX_Z63_WORKER_FINISHED;
+}
+
+FxResult fx_z63_worker_ui_route(struct FxZ63PortState *port,const char *stem,
+                                uint32_t id,uint32_t event,uint32_t value) {
+    FxZ63ModuleWorker *w=worker_by_stem(port,stem);
+    if(!w) return FX_EMPTY;
+    if(atomic_load_explicit(&w->phase,memory_order_acquire)!=FX_Z63_WORKER_ACTIVE ||
+       !atomic_load_explicit(&w->entered,memory_order_acquire) ||
+       atomic_load_explicit(&w->stop,memory_order_acquire)) return FX_STATE;
+    return fx_ui_route(&w->platform,id,event,value);
+}
+
+int fx_z63_worker_action(struct FxZ63PortState *port,const char *stem,uint32_t value) {
+    FxZ63ModuleWorker *w=worker_by_stem(port,stem);
+    if(!w || !value ||
+       atomic_load_explicit(&w->phase,memory_order_acquire)!=FX_Z63_WORKER_ACTIVE ||
+       !atomic_load_explicit(&w->entered,memory_order_acquire) ||
+       atomic_load_explicit(&w->stop,memory_order_acquire) ||
+       atomic_load_explicit(&w->resume_uncertain,memory_order_acquire)) return 0;
+    atomic_store_explicit(&w->action,value,memory_order_release);
+    return 1;
 }

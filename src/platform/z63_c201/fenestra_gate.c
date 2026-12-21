@@ -387,6 +387,8 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
 #ifdef FX_Z63_H265_QUALITY
         atomic_store_explicit(&port->h265.state, 0u, memory_order_release);
 #endif
+        atomic_store_explicit(&port->item51.h265_selected, 0u, memory_order_release);
+        atomic_store_explicit(&port->item51.h265_tier, 0u, memory_order_release);
         break;
     case Z63_FEATURE_PRO_RES_CTRL:
         (void)fx_z63_prores_restore(port, 0u);
@@ -402,6 +404,8 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         break;
     case Z63_FEATURE_DESQUEEZE:
         atomic_store_explicit(&port->item51.desqueeze, FX_Z63_DESQ_OFF, memory_order_release);
+        atomic_store_explicit(&port->desqueeze_rows, 0u, memory_order_release);
+        atomic_store_explicit(&port->desqueeze_error, 0u, memory_order_release);
         atomic_store_explicit(&port->item51.last_mask_ratio, FX_Z63_DESQ_OFF, memory_order_release);
         atomic_store_explicit(&port->item51.window_rows, 0u, memory_order_release);
         break;
@@ -525,6 +529,8 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
         break;
     case Z63_FEATURE_DESQUEEZE:
         atomic_store_explicit(&port->item51.desqueeze, FX_Z63_DESQ_OFF, memory_order_release);
+        atomic_store_explicit(&port->desqueeze_rows, 0u, memory_order_release);
+        atomic_store_explicit(&port->desqueeze_error, 0u, memory_order_release);
         atomic_store_explicit(&port->item51.last_mask_ratio, FX_Z63_DESQ_OFF, memory_order_release);
         atomic_store_explicit(&port->item51.window_rows, 0u, memory_order_release);
         break;
@@ -877,6 +883,8 @@ int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
     if (fx_z63_prores_master_off)
         fx_z63_prores_master_off(port);
     atomic_store_explicit(&port->item51.desqueeze, FX_Z63_DESQ_OFF, memory_order_release);
+    atomic_store_explicit(&port->desqueeze_rows, 0u, memory_order_release);
+    atomic_store_explicit(&port->desqueeze_error, 0u, memory_order_release);
     atomic_store_explicit(&port->item51.last_mask_ratio, FX_Z63_DESQ_OFF, memory_order_release);
     atomic_store_explicit(&port->item51.window_rows, 0u, memory_order_release);
     atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);

@@ -22,6 +22,7 @@ void *fx_z63_desq_touch(uint64_t, uint64_t, uint64_t, uint64_t,
 void *fx_z63_desq_lit(uint64_t, uint64_t, uint64_t, uint64_t,
                       uint64_t, uint64_t, uint64_t, uint64_t);
 uint32_t fx_z63_desq_mask_bits(uint32_t current);
+int fx_z63_desq_plugin_rows(uint32_t packed, uint32_t *ratio);
 void *fx_z63_desq_stock_window(uint64_t, uint64_t, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t, uint64_t);
 void *fx_z63_desq_stock_af(uint64_t, uint64_t, uint64_t, uint64_t,

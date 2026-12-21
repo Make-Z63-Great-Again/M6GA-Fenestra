@@ -2,6 +2,16 @@
 #include "port.h"
 #include "record_session.h"
 
+extern int fx_z63_worker_present(const FxZ63PortState *, const char *)
+    __attribute__((weak));
+extern FxResult fx_z63_worker_ui_route(FxZ63PortState *, const char *,
+                                       uint32_t, uint32_t, uint32_t)
+    __attribute__((weak));
+extern int fx_z63_worker_action(FxZ63PortState *, const char *, uint32_t)
+    __attribute__((weak));
+extern int fx_z63_desq_plugin_rows(uint32_t, uint32_t *)
+    __attribute__((weak));
+
 #define FX_Z63_MOVIE_STATE_ADDRESS UINT64_C(0xa03d857e0)
 #define FX_Z63_NRAW_DEFAULT (FX_Z63_NRAW_HIGH)
 
@@ -67,8 +77,40 @@ static int feature_selectable(FxZ63PortState *port, uint32_t feature) {
         !fx_z63_item51_record_busy();
 }
 
+static int worker_named(const FxZ63PortState *port, const char *primary,
+                        const char *short_name) {
+    if (!fx_z63_worker_present || !port) return 0;
+    return fx_z63_worker_present(port, primary) ||
+           (short_name && fx_z63_worker_present(port, short_name));
+}
+
+#ifdef FX_Z63_H265_QUALITY
+static FxResult route_worker_ui(FxZ63PortState *port, const char *primary,
+                                const char *short_name, uint32_t id,
+                                uint32_t event, uint32_t value) {
+    if (!fx_z63_worker_ui_route) return FX_CAPABILITY;
+    FxResult result = fx_z63_worker_ui_route(port, primary, id, event, value);
+    if (result == FX_EMPTY && short_name)
+        result = fx_z63_worker_ui_route(port, short_name, id, event, value);
+    return result;
+}
+#endif
+
+static int route_worker_action(FxZ63PortState *port, const char *primary,
+                               const char *short_name, uint32_t value) {
+    if (!fx_z63_worker_action) return 0;
+    return fx_z63_worker_action(port, primary, value) ||
+           (short_name && fx_z63_worker_action(port, short_name, value));
+}
+
 int fx_z63_item51_select_h265(FxZ63PortState *port, uint32_t tier) {
     if (!selectable(port, "h265_quality") || tier >= Z63_H265_TIER_COUNT) return 0;
+#ifdef FX_Z63_H265_QUALITY
+    if (worker_named(port, "h265_quality", "h265q")) {
+        return route_worker_ui(port, "h265_quality", "h265q", 2u,
+                               FX_INPUT_CHANGE, tier) == FX_OK ? 1u : 0u;
+    }
+#endif
     atomic_store_explicit(&port->item51.h265_tier, tier, memory_order_release);
     atomic_store_explicit(&port->item51.h265_selected, 1u, memory_order_release);
     return 1;
@@ -82,8 +124,52 @@ int fx_z63_item51_select_nraw(FxZ63PortState *port, uint32_t tier) {
 }
 
 int fx_z63_item51_select_desqueeze(FxZ63PortState *port, uint32_t ratio) {
-    if (!selectable(port, "desqueeze") || ratio >= FX_Z63_DESQ_COUNT) return 0;
+    if (!selectable(port, "desqueeze") || ratio >= FX_Z63_DESQ_COUNT) {
+        if (port) atomic_store_explicit(&port->desqueeze_error,
+                                        (uint32_t)FX_BUSY, memory_order_release);
+        return 0;
+    }
+    if (worker_named(port, "desqueeze", "desq")) {
+        uint32_t action = ratio == FX_Z63_DESQ_OFF ? FX_Z63_DESQ_COUNT : ratio;
+        int queued = route_worker_action(port, "desqueeze", "desq", action);
+        atomic_store_explicit(&port->desqueeze_error,
+                              queued ? 0u : (uint32_t)FX_BUSY, memory_order_release);
+        return queued ? 1u : 0u;
+    }
+    atomic_store_explicit(&port->desqueeze_rows, 0u, memory_order_release);
     atomic_store_explicit(&port->item51.desqueeze, ratio, memory_order_release);
+    atomic_store_explicit(&port->desqueeze_error, 0u, memory_order_release);
+    return 1;
+}
+
+int fx_z63_item51_apply_desqueeze_rows(FxZ63PortState *port, uint32_t packed) {
+    if (!port) return 0;
+    if (!fx_z63_desq_plugin_rows) {
+        atomic_store_explicit(&port->desqueeze_error,
+                              (uint32_t)FX_CAPABILITY, memory_order_release);
+        return 0;
+    }
+    if (!fx_z63_item51_master(&port->item51) || fx_z63_item51_record_busy()) {
+        atomic_store_explicit(&port->desqueeze_error,
+                              (uint32_t)FX_BUSY, memory_order_release);
+        return 0;
+    }
+    uint32_t ratio = FX_Z63_DESQ_OFF;
+    if (!fx_z63_desq_plugin_rows(packed, &ratio) || ratio >= FX_Z63_DESQ_COUNT) {
+        atomic_store_explicit(&port->desqueeze_error,
+                              (uint32_t)FX_ARGUMENT, memory_order_release);
+        return 0;
+    }
+    if (ratio != FX_Z63_DESQ_OFF && !feature_allowed(port, "desqueeze")) {
+        atomic_store_explicit(&port->desqueeze_error,
+                              (uint32_t)FX_CAPABILITY, memory_order_release);
+        return 0;
+    }
+    atomic_store_explicit(&port->item51.desqueeze, ratio, memory_order_release);
+    atomic_store_explicit(&port->desqueeze_rows,
+                          ratio == FX_Z63_DESQ_OFF ? 0u : packed,
+                          memory_order_release);
+    atomic_store_explicit(&port->desqueeze_error, 0u, memory_order_release);
     return 1;
 }
 
@@ -388,6 +474,10 @@ int fx_z63_item51_h265_tier(const FxZ63PortState *port, uint32_t *tier) {
         !feature_allowed(port, "h265_quality") ||
         !atomic_load_explicit(&port->item51.h265_selected, memory_order_acquire))
         return 0;
+#ifdef FX_Z63_H265_QUALITY
+    if (atomic_load_explicit(&port->h265.bound, memory_order_acquire))
+        return 0;
+#endif
     uint32_t value = atomic_load_explicit(&port->item51.h265_tier, memory_order_acquire);
     if (value >= Z63_H265_TIER_COUNT) return 0;
     *tier = value;

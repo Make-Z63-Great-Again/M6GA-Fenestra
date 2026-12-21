@@ -163,7 +163,9 @@ static void test_catalog_and_default_off_gate(void) {
     for (size_t i = 0u; i < count; ++i)
         assert(z63_extension_gate_register(&gate, &catalog[i]) == (int)i);
     assert(z63_extension_gate_boot(&gate) == Z63_GATE_OK);
-    assert(gate.master_on == 1 && mock.visible_rows == 5 && mock.register_calls == 5);
+    assert(gate.master_on == 1 && mock.visible_rows == 3 && mock.register_calls == 3);
+    assert(z63_extension_gate_feature_allowed(&gate, "h265_quality") == 0);
+    assert(z63_extension_gate_feature_allowed(&gate, "desqueeze") == 0);
 
     assert(z63_extension_gate_feature_allowed(&gate, "prores_ctrl") == 1);
     assert(z63_extension_gate_feature_allowed(&gate, "item51.log_type") == 0);
