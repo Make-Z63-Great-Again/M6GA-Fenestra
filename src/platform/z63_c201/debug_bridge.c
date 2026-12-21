@@ -1310,6 +1310,10 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, lut_kind);
     pos = diag_append_str(buf, cap, pos, "\nlut_error=");
     pos = diag_append_i32(buf, cap, pos, (int32_t)fx_z63_lut3d_error());
+    pos = diag_append_str(buf, cap, pos, "\nlut_empty_folder=");
+    pos = diag_append_u32(buf, cap, pos,
+                          (fx_z63_lut3d_error() == -7 &&
+                           !fx_z63_lut3d_active()) ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, "\nva_mirror=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->item51.view_assist,

@@ -29,7 +29,7 @@ class LogDiagTests(unittest.TestCase):
             "log_chain_ok=", "log_last_error=",
             "lut_selected=", "lut_file_idx=", "lut_slot=", "lut_active=",
             "lut_size=", "lut_generation=", "lut_route=", "lut_kind=",
-            "lut_error=", "va_mirror=", "va_selected=", "va_native=",
+            "lut_error=", "lut_empty_folder=", "va_mirror=", "va_selected=", "va_native=",
             "va_native_ok=", "assets_log_cave_read=", "assets_log_cave_write=",
             "gamut_probe=", "gamut_row", "gamut_cct=", "gamut_gain=",
         ):
