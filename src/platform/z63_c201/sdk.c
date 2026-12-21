@@ -38,6 +38,7 @@ extern FxResult z63_svc_r3d_ne_resource(uint32_t, FxPlatformOwner *, uint64_t,
 #include "sdk_services/z63_wav_shutter.h"
 #include "sdk_services/z63_callbacks.h"
 #include "sdk_services/z63_fn3.h"
+#include "sdk_services/z63_ai.h"
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 
 extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *) __attribute__((weak));
@@ -1208,7 +1209,6 @@ static const struct {
     uint32_t address;
     const char *feature;
 } readonly_bindings[] = {
-    {AI_MODEL, "ai_model_switch"},
     {PREVIEW_FRAME, "false_color"},
     {SENSOR_WINDOW, "nraw_tier"},
 };
@@ -1476,6 +1476,17 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         if (!z63_svc_fn3_call) return FX_CAPABILITY;
         return z63_svc_fn3_call(port, owner, q, a);
+    }
+    if (binding->address == AI_MODEL) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!gate_allows("ai_model_switch")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        if (!z63_svc_ai_call) return FX_CAPABILITY;
+        return z63_svc_ai_call(port, token, q, a);
     }
     if (binding->address == MOVIE_TRACE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)

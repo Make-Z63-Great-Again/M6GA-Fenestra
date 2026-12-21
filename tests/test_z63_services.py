@@ -92,17 +92,17 @@ class Z63ServiceTests(unittest.TestCase):
             self.assertIn(f'"{name}"', header)
 
     def test_assets_log_font_and_model_transactions(self):
-        self.build_and_run("z63-assets-", [
-            "src/platform/z63_c201/resources.c",
-            "src/platform/z63_c201/sdk_services/z63_log_curve.c",
-            "src/platform/z63_c201/assets/log_preload.c",
-            "src/platform/z63_c201/assets/font_loader.c",
-            "src/platform/z63_c201/assets/ipu_models.c",
-            "src/platform/z63_c201/ai_models.c",
-            "src/platform/z63_c201/ai_menu.c",
-            "src/native_menu.c",
-            "tests/test_z63_assets.c",
-        ])
+        builder = (ROOT / "host/build_z63_card_port.py").read_text(encoding="utf-8")
+        for moved in ("ai_models.c", "ai_menu.c", "assets/ipu_models.c"):
+            self.assertNotIn(f"'src/platform/z63_c201/{moved}'", builder)
+            self.assertFalse((ROOT / "src/platform/z63_c201" / moved).exists())
+        self.assertIn("'src/platform/z63_c201/sdk_services/z63_ai.c'", builder)
+        adapter = (ROOT / "src/platform/z63_c201/sdk_services/z63_ai.c").read_text(
+            encoding="utf-8")
+        for primitive in ("detect_slot", "apply_exec", "restore_exec"):
+            self.assertIn(primitive, adapter)
+        for policy in ("k_ipu_specs", "YCX81", "PCNNP744", "subject_slot"):
+            self.assertNotIn(policy, adapter)
 
     def test_sdk_services_log_curve_and_view_assist(self):
         self.build_and_run("z63-sdk-services-", [

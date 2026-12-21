@@ -12,7 +12,7 @@
 #include "movie_trace_bridge.h"
 #include "gyro_sidecar.h"
 #include "raw_precapture.h"
-#include "ai_models.h"
+#include "z63_ai_types.h"
 #include "af_codec_gate_core.h"
 #include "sdk_services/z63_pixel_shift.h"
 #include "photo_tools.h"

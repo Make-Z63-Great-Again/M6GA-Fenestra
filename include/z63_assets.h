@@ -99,7 +99,7 @@ _Static_assert(sizeof(z63_assets_step_t) == 24u, "assets step v1");
 #define Z63_ASSETS_MODEL_DIR "A:\\FENESTRA\\MODELS\\"
 
 /* Backend hooks shared by the Port and its host fixture. */
-#include "ipu_models.h"
+#include "z63_ipu_types.h"
 #include "zh_font_loader.h"
 #include "z63_platform.h"
 

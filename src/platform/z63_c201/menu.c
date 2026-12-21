@@ -12,7 +12,6 @@
 #include "log_interlock.h"
 #include "nlog_nr_runtime.h"
 #include "view_assist_runtime.h"
-#include "ai_menu.h"
 #include "prores.h"
 #include "imenu.h"
 #include "z63_feature_catalog.h"
@@ -92,7 +91,6 @@ typedef struct {
     FxNativeEvent sound_extra[FX_NATIVE_EVENTS];
     FxNativeMenu wav_menu;
     uint32_t sound_installed;
-    FxZ63AiMenu *ai_menu;
     FxNativePage af_page;
     FxNativeDescriptor af_descriptor;
     FxNativeRow af_rows[9];
@@ -1780,7 +1778,6 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
          page == BL_OPTION_PAGE || page == FRAME_PAGE_ID ||
          page == LUT_OPTION_PAGE || 0 ||
          page == LUT_SETTINGS_PAGE || 0 ||
-         page == FX_Z63_AI_MODEL_PAGE ||
          page == FX_Z63_AF_OVERLAY_PAGE ||
          page == FX_Z63_PHOTO_IMAGE_PAGE || page == FX_Z63_PHOTO_AREA_PAGE ||
          page == FX_Z63_PHOTO_TONE_PAGE || page == FX_Z63_PHOTO_SDR_PAGE ||
@@ -1885,47 +1882,11 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         }
         if (page == WAV_OPTION_PAGE)
             return 0;
-        if (page == 0x92u) {
-            FxNativePage *ai_af = fx_z63_ai_menu_page(&state->ai_menu, state->owner, page);
-            FxNativePage *ov_af = fx_z63_af_overlay_menu_page(state->owner, page);
-            if (ai_af && ov_af) {
-                const FxNativeDescriptor *ad =
-                    (const FxNativeDescriptor *)(uintptr_t)ai_af->descriptor;
-                const FxNativeDescriptor *od =
-                    (const FxNativeDescriptor *)(uintptr_t)ov_af->descriptor;
-                if (ad && od && ad->count == 8u && od->count == 8u) {
-                    const FxNativeRow *ar = (const FxNativeRow *)(uintptr_t)ad->rows;
-                    const uintptr_t *ae = (const uintptr_t *)(uintptr_t)ad->events;
-                    const FxNativeRow *orw = (const FxNativeRow *)(uintptr_t)od->rows;
-                    const uintptr_t *oe = (const uintptr_t *)(uintptr_t)od->events;
-                    state->af_page = *ai_af;
-                    state->af_descriptor = *ad;
-                    memcpy(state->af_rows, ar, 8u * sizeof(state->af_rows[0]));
-                    memcpy(state->af_events, ae, 8u * sizeof(state->af_events[0]));
-                    state->af_rows[8] = orw[7];
-                    state->af_events[8] = oe[7];
-                    state->af_descriptor.rows = (uintptr_t)state->af_rows;
-                    state->af_descriptor.events = (uintptr_t)state->af_events;
-                    state->af_descriptor.count = 9u;
-                    state->af_page.descriptor = (uintptr_t)&state->af_descriptor;
-                    return &state->af_page;
-                }
-            }
-            if (ai_af) return ai_af;
-            if (ov_af) return ov_af;
-        }
         FxNativePage *af_overlay = fx_z63_af_overlay_menu_page(state->owner, page);
         if (af_overlay) return af_overlay;
         if (page == FX_Z63_AF_OVERLAY_PAGE) return 0;
-        if (page == FX_Z63_AI_MODEL_PAGE)
-            return fx_z63_ai_menu_page(&state->ai_menu, state->owner, page);
-        if (page == 0x266u || page == 0x169u || page == 0x16au) {
-            FxNativePage *ai = fx_z63_ai_menu_page(&state->ai_menu,
-                                                   state->owner, page);
-            if (ai) return ai;
-        }
     }
-    if (page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE)
+    if (page == FX_Z63_AF_OVERLAY_PAGE)
         return 0;
     return fx_z63_page_original(group, id);
 }
@@ -1988,8 +1949,6 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         if (enabled)
             return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     }
-    if (state && page == FX_Z63_AI_MODEL_PAGE && fx_z63_ai_allowed(state->owner))
-        return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (state && fx_z63_af_overlay_allowed(state->owner) &&
         page == FX_Z63_AF_OVERLAY_PAGE)
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
@@ -1999,12 +1958,12 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (custom_option_page(page) || page == FX_Z63_PHOTO_SDR_PAGE ||
         page == WAV_OPTION_PAGE ||
-        page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE ||
+        page == FX_Z63_AF_OVERLAY_PAGE ||
         page == PHOTO_CATEGORY_PAGE || page == VIDEO_CATEGORY_PAGE ||
         page == FOCUS_CATEGORY_PAGE || page == SYSTEM_CATEGORY_PAGE)
         return 0u;
 #else
-    if (page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE)
+    if (page == FX_Z63_AF_OVERLAY_PAGE)
         return 0u;
 #endif
     if (page == MENU2_OWN_PAGE)
