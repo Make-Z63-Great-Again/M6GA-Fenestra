@@ -69,9 +69,17 @@ static uint32_t arm_removes;
 static const char *const paths[] = {
     "A:\\FENESTRA\\B_236BBD.FLG", "A:\\FENESTRA\\S_236BBD.0", "A:\\FENESTRA\\S_236BBD.1",
 };
-struct FxZ63ModuleWorker { uint32_t phase, entered; };
+enum { MOCK_LIMIT=16u };
+struct FxZ63ModuleWorker { uint32_t phase, entered, stop; FxResult result; const char *name; };
 static FxZ63ModuleWorker mock_worker;
 static FxZ63ModuleWorker *mock_workers[1];
+/* Activation mocks: one row per catalog entry; the masks pick the rows that
+ * fail to create, never enter (late) or report a fault. */
+static FxZ63ModuleWorker mocks[MOCK_LIMIT];
+static FxDiscoveredModule entries[MOCK_LIMIT];
+static uint32_t catalog_count, create_fail_mask, stall_mask, fault_mask, clock_ms, entry_waits;
+static uint32_t start_order[MOCK_LIMIT], start_order_n;
+static int workers_stopped(void);
 static void event(uint32_t id);
 
 int fx_card_port_boot_aborted(void) { return aborted; }
@@ -85,9 +93,11 @@ void *fx_card_boot_allocate(void *ctx, uint32_t bytes) {
     return allocation;
 }
 void fx_card_boot_release(void *ctx, void *p) { (void)ctx; free(p); }
-uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return 1u; }
+uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return clock_ms; }
 FxResult fx_card_boot_wait_ms(void *ctx,uint32_t n) {
     (void)ctx;
+    if (n == 5u) ++entry_waits;
+    clock_ms += n;
     if (aborted && ++shutdown_waits == release_catalog_after)
         atomic_store(&port->catalog_lock,0u);
     return n == 33u ? FX_INTERRUPTED : FX_OK;
@@ -133,23 +143,37 @@ FxResult fx_card_port_confirm_workers(void) {
     return FX_OK;
 }
 FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
-    static FxDiscoveredModule entry={.id="sample",.file="sample.wlm",.entry_abi=FX_MODULE_ENTRY_SERVICES};
-    if(catalog){inventory->count=1u;inventory->entries=&entry;}
+    if(catalog){inventory->count=catalog_count?catalog_count:1u;inventory->entries=entries;}
     return FX_OK;
 }
 void fx_modules_destroy(FxModuleInventory *inventory) { inventory->count=0u; }
 FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out) {
     assert(fx_z63_data_service_guard_active() && fx_card_port_can_start_workers() && sizes[0]==FX_STARTUP_RECORD);
-    assert(!strcmp(entry->id,"sample") && owner==1u && generation==1u && !*out);
+    assert(owner>=1u && owner<=catalog_count && !strcmp(entry->id,entries[owner-1u].id) && generation==1u && !*out);
+    start_order[start_order_n++]=owner;
     ++starts;
-    mock_worker=(FxZ63ModuleWorker){FX_Z63_WORKER_ACTIVE,1u};
-    *out=&mock_worker;
-    if(close_during_launch)closing=1;
+    uint32_t index=owner-1u, bit=1u<<index;
+    if(create_fail_mask&bit)return FX_IO;
+    FxZ63ModuleWorker *w=&mocks[index];
+    *w=(FxZ63ModuleWorker){.phase=FX_Z63_WORKER_ACTIVE,.entered=!(stall_mask&bit) && !(fault_mask&bit),
+        .result=(fault_mask&bit)?FX_INTEGRITY:FX_OK,.name=entry->file};
+    if(stall_mask&bit)w->phase=FX_Z63_WORKER_LOADING;
+    if(fault_mask&bit)w->phase=FX_Z63_WORKER_FAULT;
+    *out=w;
+    if(close_during_launch && !index)closing=1;
     return FX_OK;
 }
-void fx_z63_worker_request_stop(FxZ63ModuleWorker *w) { assert(w==&mock_worker); w->phase=FX_Z63_WORKER_STOPPED; }
-uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *w) { return w->phase; }
-int fx_z63_worker_entered(const FxZ63ModuleWorker *w) { return w->entered!=0u; }
+/* Like the real worker, a stop request ends the loop: a late loader parks
+ * STOPPED once its load returns; a fault stays FAULT. */
+void fx_z63_worker_request_stop(FxZ63ModuleWorker *w) {
+    if (!w) return;
+    w->stop=1u;
+    if(w->phase!=FX_Z63_WORKER_FAULT)w->phase=FX_Z63_WORKER_STOPPED;
+}
+uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *w) { return w?w->phase:FX_Z63_WORKER_STOPPED; }
+FxResult fx_z63_worker_result(const FxZ63ModuleWorker *w) { return w->result; }
+const char *fx_z63_worker_name(const FxZ63ModuleWorker *w) { return w->name?w->name:""; }
+int fx_z63_worker_entered(const FxZ63ModuleWorker *w) { return w && w->entered; }
 uint64_t fx_z63_bootstrap_dispatch(void *message, uint32_t sync)
 {
     (void)message;
@@ -243,7 +267,7 @@ uint32_t fx_z63_journal_native_write(int32_t fd,const void *data,uint32_t bytes,
 }
 uint32_t fx_z63_journal_native_remove(const char *path) {
     int id = path_id(path);
-    if (aborted) assert(!id && confirmed && mock_worker.phase==FX_Z63_WORKER_STOPPED);
+    if (aborted) assert(!id && confirmed && workers_stopped());
     /* No guard also drops a left-over flag while arming (start window open);
      * counted apart so shutdown/settings asserts keep their meaning. */
     else if (!FX_Z63_BOOT_GUARD && !id && fx_card_port_can_start_workers()) { ++arm_removes;sizes[id]=0u;return 0u; }
@@ -252,7 +276,16 @@ uint32_t fx_z63_journal_native_remove(const char *path) {
     return 0u;
 }
 
+/* Every started mock parked; a faulted one is isolated and may stay FAULT. */
+static int workers_stopped(void) {
+    for (uint32_t i = 0u; i < catalog_count; ++i)
+        if (!(create_fail_mask & (1u << i)) && mocks[i].phase != FX_Z63_WORKER_STOPPED &&
+            mocks[i].phase != FX_Z63_WORKER_FAULT) return 0;
+    return 1;
+}
+
 static void reset(void) {
+    if(port)free(port->plugin_results);
     if(port)free(port->workers);
     free(port);
     free(settings_stack);
@@ -269,6 +302,13 @@ static void reset(void) {
     settings_resumes=shutdown_waits=0u;
     shutdown_on_create=attached=0;
     memset(sizes, 0, sizeof(sizes));
+    memset(mocks,0,sizeof(mocks));
+    catalog_count = 1u; create_fail_mask = stall_mask = fault_mask = clock_ms = entry_waits = start_order_n = 0u;
+    for (uint32_t i = 0u; i < MOCK_LIMIT; ++i) {
+        snprintf(entries[i].id,sizeof(entries[i].id),"p%u",(unsigned)i);
+        snprintf(entries[i].file,sizeof(entries[i].file),"p%u.wlm",(unsigned)i);
+        entries[i].entry_abi = FX_MODULE_ENTRY_SERVICES;
+    }
 }
 
 static uint32_t status(void) { assert(port); return atomic_load_explicit(&port->journal_status, memory_order_acquire); }
@@ -485,6 +525,63 @@ int main(int argc, char **argv) {
     mounted=0;
     run_settings();
     assert(status()==FX_Z63_JOURNAL_IO && opens==3u && !writes && !removes && !closes);
+    /* Plugin fault isolation: one create failure must not stop the others. */
+    FxZ63PluginResult plugin;
+    reset();guard=window=catalog=1;catalog_count=3u;create_fail_mask=2u;sizes[2]=FX_STARTUP_RECORD;
+    assert(attach()==FX_OK && starts==3u && confirmed);
+    assert(fx_z63_plugin_result_count(port)==3u && atomic_load(&port->worker_count)==3u && !port->workers[1]);
+    assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED && plugin.result==FX_OK &&
+           plugin.phase==FX_Z63_WORKER_ACTIVE && !strcmp(plugin.name,"p0.wlm"));
+    assert(fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_CREATE_FAILED && plugin.result==FX_IO &&
+           plugin.phase==FX_Z63_WORKER_STOPPED && !strcmp(plugin.name,"p1.wlm"));
+    assert(fx_z63_plugin_result_get(port,2u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
+           !mocks[0].stop && !mocks[2].stop);
+    assert(!fx_z63_plugin_result_get(port,3u,&plugin));
+    event(FX_BOOT_SHUTDOWN);
+    assert(removes==1u && !sizes[0]);
+
+    /* A plugin that faults is isolated alone and no longer holds the shutdown flag. */
+    reset();guard=window=catalog=1;catalog_count=2u;fault_mask=2u;sizes[2]=FX_STARTUP_RECORD;
+    assert(attach()==FX_OK && confirmed);
+    assert(fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
+           plugin.result==FX_INTEGRITY && plugin.phase==FX_Z63_WORKER_FAULT && mocks[1].stop);
+    assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
+           mocks[0].phase==FX_Z63_WORKER_ACTIVE && !mocks[0].stop);
+    event(FX_BOOT_SHUTDOWN);
+    assert(removes==1u && !sizes[0]);
+
+    /* Late plugins share one budget instead of stacking per-worker timeouts,
+     * and are stopped on their own once it runs out. */
+    reset();guard=window=catalog=1;catalog_count=3u;stall_mask=5u;sizes[2]=FX_STARTUP_RECORD;
+    assert(attach()==FX_OK && confirmed && entry_waits==1000u);
+    assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
+           plugin.result==FX_TIMEOUT && plugin.elapsed_ms>=5000u && mocks[0].stop);
+    assert(fx_z63_plugin_result_get(port,2u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
+           plugin.result==FX_TIMEOUT && plugin.elapsed_ms==5000u && mocks[2].stop);
+    assert(fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
+           plugin.elapsed_ms<5000u && mocks[1].phase==FX_Z63_WORKER_ACTIVE && !mocks[1].stop);
+    event(FX_BOOT_SHUTDOWN);
+    assert(removes==1u && !sizes[0]);
+
+    /* Only when no plugin entered is the whole activation a failure. */
+    reset();guard=window=catalog=1;catalog_count=2u;fault_mask=3u;sizes[2]=FX_STARTUP_RECORD;
+    assert(attach()==FX_OK && !confirmed);
+    assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
+           fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED);
+    event(FX_BOOT_SHUTDOWN);
+    assert(!removes && sizes[0]==FX_STARTUP_RECORD);
+    assert(!fx_z63_plugin_result_count(0) && !fx_z63_plugin_result_get(0,0u,&plugin));
+    /* The debug bridge starts first and keeps running while another plugin faults. */
+    reset();guard=window=catalog=1;catalog_count=3u;fault_mask=2u;sizes[2]=FX_STARTUP_RECORD;
+    strcpy(entries[2].id,"dbgbrdg");strcpy(entries[2].file,"dbgbrdg.wlm");
+    assert(attach()==FX_OK && confirmed && start_order_n==3u);
+    assert(start_order[0]==1u && start_order[1]==2u && start_order[2]==3u);
+    assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
+           !strcmp(plugin.name,"dbgbrdg.wlm") && mocks[0].phase==FX_Z63_WORKER_ACTIVE && !mocks[0].stop);
+    assert(fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
+           !strcmp(plugin.name,"p0.wlm"));
+    assert(fx_z63_plugin_result_get(port,2u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
+           !strcmp(plugin.name,"p1.wlm"));
 
     /* Media events are forwarded exactly once, slot-qualified, and remain
      * fail-closed across the interval before Port state exists. */
@@ -504,7 +601,7 @@ int main(int argc, char **argv) {
     assert(port && fx_z63_port_media_removed() &&
            atomic_load(&port->media_epoch) == 1u &&
            atomic_load(&port->media_first_error) == UINT32_C(0x80005010));
-    mock_worker = (FxZ63ModuleWorker){FX_Z63_WORKER_ACTIVE, 1u};
+    mock_worker = (FxZ63ModuleWorker){FX_Z63_WORKER_ACTIVE, 1u, 0u, FX_OK, "media.wlm"};
     mock_workers[0] = &mock_worker;
     port->workers = mock_workers;
     atomic_store(&port->worker_count, 1u);
