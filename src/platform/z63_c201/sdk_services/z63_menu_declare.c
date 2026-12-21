@@ -359,31 +359,48 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
     for (uint32_t i = 0u; i < slot->option_count; ++i)
         if (!text_ok(change->options[i], FX_Z63_MENU2_OPTION_UTF16, MENU2_OPTION_MAX, 0))
             return FX_ARGUMENT;
-    /* Radio exclusivity: when one option row becomes selected (value=1), clear
-     * every sibling radio row owned by the same plugin on its own page so two
-     * rows can never appear active at the same time. */
-    int radio_changed = 0;
+    /* Radio exclusivity & stale-update guard: if the user already queued a
+     * newer radio click for this plugin's own page, do not let an in-flight
+     * UPDATE from an earlier click pull selection/cursor back. Once the newer
+     * event is consumed (including failure rollback), UPDATE applies normally. */
+    int radio_pending = 0;
     if (slot->control == FX_Z63_MENU2_CONTROL_RADIO &&
-        slot->place == FX_Z63_MENU_PLACE_OWN_PAGE &&
-        change->value == 1u) {
-        if (slot->value != 1u)
-            radio_changed = 1;
+        slot->place == FX_Z63_MENU_PLACE_OWN_PAGE) {
         for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
             FxZ63Menu2Slot *other = &port->menu2.slots[i];
-            if (other != slot && other->in_use &&
-                other->owner == slot->owner &&
+            if (other->in_use && other->owner == slot->owner &&
                 other->place == FX_Z63_MENU_PLACE_OWN_PAGE &&
                 other->control == FX_Z63_MENU2_CONTROL_RADIO &&
-                other->value == 1u) {
-                other->value = 0u;
-                radio_changed = 1;
+                other->event_count > 0u) {
+                radio_pending = 1;
+                break;
             }
         }
-    } else if (slot->control == FX_Z63_MENU2_CONTROL_RADIO &&
-               slot->value != change->value) {
-        radio_changed = 1;
     }
-    slot->value = change->value;
+    int radio_changed = 0;
+    if (!radio_pending) {
+        if (slot->control == FX_Z63_MENU2_CONTROL_RADIO &&
+            slot->place == FX_Z63_MENU_PLACE_OWN_PAGE &&
+            change->value == 1u) {
+            if (slot->value != 1u)
+                radio_changed = 1;
+            for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+                FxZ63Menu2Slot *other = &port->menu2.slots[i];
+                if (other != slot && other->in_use &&
+                    other->owner == slot->owner &&
+                    other->place == FX_Z63_MENU_PLACE_OWN_PAGE &&
+                    other->control == FX_Z63_MENU2_CONTROL_RADIO &&
+                    other->value == 1u) {
+                    other->value = 0u;
+                    radio_changed = 1;
+                }
+            }
+        } else if (slot->control == FX_Z63_MENU2_CONTROL_RADIO &&
+                   slot->value != change->value) {
+            radio_changed = 1;
+        }
+        slot->value = change->value;
+    }
     slot->visible = change->visible;
     slot->enabled = change->enabled;
     for (uint32_t i = 0u; i < slot->option_count; ++i)
