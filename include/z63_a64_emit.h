@@ -249,6 +249,11 @@ static inline uint32_t a64_ldrh(uint32_t rt, uint32_t rn, uint32_t off)
     return 0x79400000U | (((off >> 1) & 0xFFFU) << 10) | ((rn & 31u) << 5) | (rt & 31u);
 }
 
+static inline uint32_t a64_ldrsh_w(uint32_t rt, uint32_t rn, uint32_t off)
+{
+    return 0x79C00000U | (((off >> 1) & 0xFFFU) << 10) | ((rn & 31u) << 5) | (rt & 31u);
+}
+
 static inline uint32_t a64_strh(uint32_t rt, uint32_t rn, uint32_t off)
 {
     return 0x79000000U | (((off >> 1) & 0xFFFU) << 10) | ((rn & 31u) << 5) | (rt & 31u);

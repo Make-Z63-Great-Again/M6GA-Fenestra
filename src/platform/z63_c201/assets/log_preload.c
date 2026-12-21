@@ -13,9 +13,11 @@
 #define LOG3G10_NLG_A      (LOG3G10_CAVE_BASE + 0x300ULL)
 #define LOG3G10_NLG_B      (LOG3G10_CAVE_BASE + 0x340ULL)
 #define LOG3G10_RWG_TPL    (LOG3G10_CAVE_BASE + 0x400ULL)
+#define LOG3G10_GAMUT      (LOG3G10_CAVE_BASE + 0x540ULL)
+#define LOG3G10_GAMUT_ST   (LOG3G10_CAVE_BASE + 0x7D0ULL) /* M1 probe record */
 #define LOG3G10_CURVE_TBL  (LOG3G10_CAVE_BASE + 0x600ULL)
 
-#define LOG3G10_SLOT_COUNT 10u
+#define LOG3G10_SLOT_COUNT 11u
 
 /* Exact 229-point RED Log3G10 positive Q15 LUT (SHA-256 eead1a55...) */
 const uint16_t fx_z63_log3g10_curve[229] = {
@@ -78,6 +80,7 @@ static void fill_log_type_slots(z63_a64_word_slot_t s[LOG3G10_SLOT_COUNT],
     s[7] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_CURVE_ENTRY,     0xA9BD5FFEU, a64_b(Z63_VA_LOG3G10_CURVE_ENTRY, cave_base + 0x180ULL)};
     s[8] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_A_ENTRY,     0x941457C3U, a64_b(Z63_VA_LOG3G10_NLG_A_ENTRY, cave_base + 0x300ULL)};
     s[9] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_B_ENTRY,     0x9414573BU, a64_b(Z63_VA_LOG3G10_NLG_B_ENTRY, cave_base + 0x340ULL)};
+    s[10] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_GAMUT_ENTRY,    0xF2E0000DU, a64_b(Z63_VA_LOG3G10_GAMUT_ENTRY, cave_base + 0x540ULL)};
 }
 
 #undef LOG3G10_CAVE_BASE
@@ -255,6 +258,32 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
             for (uint32_t j = 0u; j < 16u; j++)
                 cave[off + 0x18u + j] = (uint8_t)(lits[j >> 3] >> (8u * (j & 7u)));
         }
+    }
+
+    /* LOG3G10_GAMUT @ +0x540: record-only probe on the M1 colour-matrix
+     * producer. It finishes the stock movk, stores the live cfg pointer,
+     * the N-Log flag (w12) and the gamut row index (w14) into the cave, and
+     * rejoins stock at 0x4111D130 without changing any matrix input. x16/x17
+     * are reused as scratch; both hold CCT candidates (C7/C3) that stock
+     * narrows with sxth at 0x4111D150/0x4111D160, so they are reloaded from
+     * the stored halfwords first. */
+    {
+        a64_init_buf(&b, w, LOG3G10_GAMUT);
+        a64_emit(&b, a64_movk(13u, 0u, 48u, 1u));
+        a64_emit(&b, a64_ldr_lit(16u, LOG3G10_GAMUT + 0x04u, LOG3G10_GAMUT + 0x30u));
+        a64_emit(&b, a64_ldr_w(17u, 16u, 0u));
+        a64_emit(&b, a64_add_imm(17u, 17u, 1u, 0u));
+        a64_emit(&b, a64_str_w(17u, 16u, 0u));
+        a64_emit(&b, a64_str_w(12u, 16u, 4u));
+        a64_emit(&b, a64_str_w(14u, 16u, 8u));
+        a64_emit(&b, a64_str_x(8u, 16u, 16u));
+        a64_emit(&b, a64_ldrsh_w(17u, 31u, 0x32u));
+        a64_emit(&b, a64_ldrsh_w(16u, 31u, 0x3au));
+        a64_emit_b(&b, Z63_VA_LOG3G10_GAMUT_BACK);
+        a64_flush_buf(&b, cave, 0x540u);
+        const uint64_t lit = LOG3G10_GAMUT_ST;
+        for (uint32_t j = 0u; j < 8u; j++)
+            cave[0x570u + j] = (uint8_t)(lit >> (8u * j));
     }
 
     return 0;
@@ -495,4 +524,82 @@ int z63_log3g10_apply_io(const z63_mem_io_t *io, int enable)
 {
     return z63_log_type_apply_io(io, enable ? Z63_LOG_TYPE_LOG3G10 :
                                              Z63_LOG_TYPE_NLOG);
+}
+
+static int read_i16_row(const z63_mem_io_t *io, uint64_t va, int16_t row[9])
+{
+    uint8_t raw[18];
+    if (z63_a64_read_bytes(io, va, raw, (uint32_t)sizeof(raw)) != 0)
+        return -1;
+    for (uint32_t i = 0u; i < 9u; i++)
+        row[i] = (int16_t)(uint16_t)((uint16_t)raw[2u * i] |
+                                     ((uint16_t)raw[2u * i + 1u] << 8));
+    return 0;
+}
+
+static void sum_row(const int16_t row[9], int32_t rsum[3], int32_t csum[3])
+{
+    for (uint32_t i = 0u; i < 3u; i++) {
+        rsum[i] = (int32_t)row[3u * i] + (int32_t)row[3u * i + 1u] +
+                  (int32_t)row[3u * i + 2u];
+        csum[i] = (int32_t)row[i] + (int32_t)row[i + 3u] + (int32_t)row[i + 6u];
+    }
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+int z63_log_gamut_probe_io(const z63_mem_io_t *io, z63_log_gamut_probe_t *out)
+{
+    static const z63_log_gamut_probe_t k_zero;
+    uint32_t active_type = Z63_LOG_TYPE_NLOG;
+    uint64_t base = 0u;
+    uint8_t st[24], cfg[0x128];
+
+    if (!io || !io->read32 || !out)
+        return -1;
+    *out = k_zero;
+    for (uint32_t r = 0u; r < Z63_LOG_GAMUT_ROWS; r++) {
+        if (read_i16_row(io, Z63_VA_LOG3G10_GAMUT_BASE + r * 0x12u,
+                         out->gamut[r]) != 0)
+            return -1;
+        sum_row(out->gamut[r], out->gamut_rsum[r], out->gamut_csum[r]);
+    }
+    for (uint32_t g = 0u; g < Z63_LOG_GAIN_ENTRIES; g++) {
+        uint8_t raw[2];
+        if (z63_a64_read_bytes(io, Z63_VA_LOG3G10_GAIN_BASE + 2u * g, raw,
+                               2u) != 0)
+            return -1;
+        out->gain[g] = (int16_t)(uint16_t)((uint16_t)raw[0] | ((uint16_t)raw[1] << 8));
+    }
+    if (inspect_log_slots(io, &active_type, &base) <= 0)
+        return -1;
+    if (z63_a64_read_bytes(io, base + 0x7D0u, st, (uint32_t)sizeof(st)) != 0)
+        return -1;
+    out->hits = le32(st);
+    out->nlog_flag = le32(st + 4u);
+    out->gamut_idx = le32(st + 8u);
+    out->cfg_va = (uint64_t)le32(st + 16u) | ((uint64_t)le32(st + 20u) << 32);
+    if (out->hits == 0u || out->cfg_va < 0xA00000000ULL ||
+        out->cfg_va >= 0xA40000000ULL)
+        return -1;
+    if (z63_a64_read_bytes(io, out->cfg_va, cfg, (uint32_t)sizeof(cfg)) != 0)
+        return -1;
+    /* Stock index math at 0x4111CD7C..0x4111CDAC: the CCT row is selected by
+     * (cfg[+0x3c] - base) & 0xff, clamped to 10, with base 0x7a only when
+     * both cfg[+0x106] and cfg[+0x107] are set. */
+    const uint32_t bias = (cfg[0x106u] != 0u && cfg[0x107u] != 0u) ? 0x7au : 0x7fu;
+    uint32_t cct_idx = (le32(cfg + 0x3cu) - bias) & 0xFFu;
+    out->cct_idx = cct_idx < 10u ? cct_idx : 10u;
+    out->cct_scale = (uint32_t)(uint16_t)((uint16_t)cfg[0x126u] |
+                                          ((uint16_t)cfg[0x127u] << 8));
+    out->gain_idx = le32(cfg + 0xbcu);
+    if (read_i16_row(io, Z63_VA_LOG3G10_CCT_BASE + out->cct_idx * 0x12u,
+                     out->cct) != 0)
+        return -1;
+    sum_row(out->cct, out->cct_rsum, out->cct_csum);
+    return 0;
 }

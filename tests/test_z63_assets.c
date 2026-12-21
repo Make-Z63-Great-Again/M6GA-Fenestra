@@ -60,9 +60,10 @@ static uint8_t g_code[0x2000];
 static uint8_t g_cave[0x1000];
 static uint8_t g_eg[0x2000];
 
-static const uint32_t k_log_slots[10] = {
+static const uint32_t k_log_slots[11] = {
     0x7100091Fu, 0x9A890179u, 0x12003C08u, 0x7107D41Fu, 0x540000A1u,
-    0x12003C08u, 0x12003C08u, 0xA9BD5FFEu, 0x941457C3u, 0x9414573Bu
+    0x12003C08u, 0x12003C08u, 0xA9BD5FFEu, 0x941457C3u, 0x9414573Bu,
+    0xF2E0000Du
 };
 
 void *fx_memcpy(void *dst, const void *src, size_t bytes)
@@ -82,9 +83,10 @@ void *fx_memset(void *dst, int value, size_t bytes)
     return dst;
 }
 
-static const uint64_t k_log_slot_va[10] = {
+static const uint64_t k_log_slot_va[11] = {
     0x410A248Cu, 0x410A2490u, 0x410A47A0u, 0x410A1BE4u, 0x410A1BE8u,
-    0x410A4084u, 0x410A2BE8u, 0x41127250u, 0x411216B4u, 0x411258D4u
+    0x410A4084u, 0x410A2BE8u, 0x41127250u, 0x411216B4u, 0x411258D4u,
+    0x4111D12Cu
 };
 
 static void wr32(uint8_t *p, uint32_t v)
@@ -126,7 +128,7 @@ static void forge_crc32_tail(uint8_t *buf, uint32_t len, uint32_t target_crc)
 static uint8_t *log_map(uint64_t va, uint32_t len, int write_ok)
 {
     (void)write_ok;
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 11; i++) {
         if (va == k_log_slot_va[i] && len == 4u)
             return &g_code[0x1000 + i * 4];
     }
@@ -134,6 +136,8 @@ static uint8_t *log_map(uint64_t va, uint32_t len, int write_ok)
         return &g_code[va - 0x410A0000ULL];
     if (va >= 0x41127000ULL && va + len <= 0x41128000ULL)
         return &g_code[0x1000 + 7 * 4];
+    if (va >= 0x4111D000ULL && va + len <= 0x4111E000ULL)
+        return &g_code[0x1000 + 10 * 4];
     if (va >= 0x416F1000ULL && va + len <= 0x416F2000ULL)
         return &g_cave[va - 0x416F1000ULL];
     if (va >= 0x441D4000ULL && va + len <= 0x441D6000ULL)
@@ -967,7 +971,7 @@ static void init_assets(void)
     memset(g_code, 0, sizeof(g_code));
     memset(g_cave, 0, sizeof(g_cave));
     memset(g_eg, 0, sizeof(g_eg));
-    for (int i = 0; i < 10; i++)
+    for (int i = 0; i < 11; i++)
         wr32(&g_code[0x1000 + i * 4], k_log_slots[i]);
     uint8_t *nlog = &g_eg[0x464];
     nlog[0] = 1u; nlog[1] = 0x80u; nlog[8] = (uint8_t)'N';

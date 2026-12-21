@@ -16,7 +16,7 @@
 
 - 打开总开关：`Setup > Fenestra Z63-Ultra > Fenestra 总开关`，切到「开启」。
 - 分项菜单：同一页下有「照片功能」「视频功能」「对焦与模型」「系统与调试」四个分类，进入分类后逐项开启。
-- 读诊断：关机后取卡，用电脑只读拷贝 `FENESTRA\DIAG.TXT`。不要修改、覆盖或删除该文件；下一次开机或拍片后相机会更新它。
+- 读诊断：关机后取卡，用电脑只读拷贝 `FENESTRA\DIAG.TXT`。不要修改、覆盖或删除该文件；下一次开机或拍片后相机会更新它。首行 `diag_step=0` 表示本次写出成功；`diag_step=1` 卡未挂载、`3` 内容超长、`4`/`5` 打开或写入失败、`6` 回读不符、`8` 改名失败。文件不存在时，用 DevTool 读桥日志里的 `DIAG store failed at step N` 行，并回报 N 和 `boot app_ready` 行是否出现。
 - 测试新功能前记录当前菜单路径和选项；测试结束后把对应分项和总开关关回去，重启确认恢复原厂行为。
 
 ## 逐项测试
@@ -105,14 +105,22 @@
 
 开关：`视频功能 > Log 格式`、`视频功能 > Log/View Assist`、`视频功能 > 自定义 3D LUT` 三项均默认关闭；确认总开关与这三项的初始状态后，只开启本次要测的功能，测完关回。LUT 按当前 Log 隔离扫描 `FENESTRA\LUTS\NLOG`、`FENESTRA\LUTS\SLOG3`、`FENESTRA\LUTS\LOG3G10`；不要把不同 Log 的 `.cube` 混放。`LOG3G10` 目录随包附带 RED LUT；`NLOG`、`SLOG3` 可按目录内说明放入自己的有效 `.cube`。
 
-1. 保持相机原设置不变，先选一个与默认状态明显不同的原厂 View Assist 选项并记录当前值。打开扩展总开关和上述分项，进入 H.265 10-bit 视频。
-2. 在 `Log 格式` 选 Log3G10，确认菜单标签/图标显示 Log3G10；不要改 LUT 路由，录一段短片段并正常停止。
-3. 关机取卡，只读复制 `FENESTRA\DIAG.TXT`。确认 `log_type=2`、`tone=3`、`tone_key=0x06000F3E`、`tone_read_ok=1`、`tone_write_ok=1`、`log_selected=1`，`log_detect` 与 Log3G10 匹配，且 `assets_log_cave_read` / `assets_log_cave_write` 为正常非零地址。
-4. 在 `FENESTRA\LUTS\LOG3G10` 放一个有效 `.cube`，重新扫描并选中它，依次测试 `MONITOR`、`BURN`、`BOTH`、`OFF`，每档录一小段。确认监看只在 `MONITOR`/`BOTH` 生效，烧录只在 `BURN`/`BOTH` 生效；记录 `lut_selected`、`lut_active`、`lut_generation`、`lut_route`、`va_native` 和 `lut_error`，任一非零 `lut_error` 立即记录并回报。
-5. 每次切回 `OFF` 后确认此前记录的原厂 View Assist 精确值恢复，且用户显式选择未被 LUT 预览覆盖。再对 S-Log3 重复第 2–4 步：确认 `log_type=1`、`tone=2`、`tone_read_ok=1`、`tone_write_ok=1`，并使用 `FENESTRA\LUTS\SLOG3` 内的 `.cube`。
-6. 切到 N-Log 并用 `FENESTRA\LUTS\NLOG` 内的 `.cube` 验证目录隔离；切换 Log 后不应误用其他 Log 目录的 LUT，错配的旧恢复项应隐藏或回退到原厂标签，记录菜单表现与 `lut_*` 字段。
-7. 关闭自定义 3D LUT，再重新开启并重启；APP_READY 后确认保存的 LUT 状态恢复，同时用户显式 View Assist 值保持不变。再次记录 `lut_selected`、`lut_active`、`lut_generation`、`lut_route`、`lut_error`、`va_native`、`va_native_ok`。
-8. 切到 ProRes，分别选择两个自定义 Log，确认标签与当前 Log 一致且 `tone=2`。真机观察必须单独记录，不能以宿主夹具或 QEMU 结果代替；测完关闭各分项并重启，确认回到原厂菜单、Log 与 View Assist 行为。
+本版（基线 9085628 之上）只换了**曲线**：两种自定义 Log 都走原厂 N-Log 载体（`tone=2`），六槽主曲线和第七槽被换成 Log3G10 或 S-Log3 的 229 点表。**色域没有转换**：录到的仍是 N-Log 的 BT.2020 原色，不是 REDWideGamutRGB，也不是 S-Gamut3.Cine；MOV 里的 `colr` 仍是原厂的 `1/1/0`。不要把它当成 RWG/S-Gamut3.Cine 素材去套 LUT，套 RED/Sony 官方 LUT 会偏色。菜单名 "Log3G10"/"S-Log3" 只指曲线。以上全部是静态证据，未经真机验证。
+
+1. 保持相机原设置不变，先选一个与默认状态明显不同的原厂 View Assist 选项并记录当前值。打开扩展总开关和 `Log 格式`，视频菜单进入 H.265 10-bit（`视频文件类型` = MOV H.265 10-bit）。Log3G10/S-Log3 只在 H.265 10-bit 和 ProRes 422 10-bit 下生效；SDR、HLG 和 N-RAW 不变。
+2. 在 `Log 格式` 选 Log3G10，录一段短片段并正常停止。画面应是灰、低对比的 Log 画面。
+3. 关机取卡，只读复制 `FENESTRA\DIAG.TXT`。确认 `diag_step=0`、`log_type=2`、`tone=2`、`tone_key=0x06000F3E`、`tone_read_ok=1`、`tone_write_ok=1`、`log_selected=1`、`log_detect=2`。
+4. 用 ffmpeg 抽一帧看亮度分布（full range，10-bit 码值 0..1023）。判定：画面最暗处（镜头盖或黑物体）亮度应在 **Log3G10 约 94、S-Log3 约 95** 附近（±6），不能再是 0；18% 灰卡对焦平面应约 **341（Log3G10）/ 420（S-Log3）**；90% 反射率白卡应约 **494 / 598**。三者都对才算曲线生效。原厂 N-Log 的黑位实测约 127（12.4%），若黑位仍在 127 附近、灰卡明显高于上表，说明仍是 N-Log 曲线，回报 `log_detect` 和 `gamut_probe` 行。
+5. 切到 S-Log3 重复第 2–4 步：确认 `log_type=1`、`tone=2`、`log_detect=1`，黑位/灰卡/白卡按上表 S-Log3 列。
+6. 切回 N-Log 录一段：`log_type=0`、`log_detect=0`、`gamut_probe=none`，黑位回到约 127，与原厂 N-Log 一致。再关闭 `Log 格式` 分项并重启，再录一段确认与原厂相同。普通 N-Log 用户不受影响。
+7. 找一段有饱和红、绿、蓝的景物（色卡最好）分别用 Log3G10 和 S-Log3 各录一段，只读回传成片；这三段用于核对色域方向，本版不预期颜色与 RWG/S-Gamut3.Cine 一致。
+8. 在 `FENESTRA\LUTS\LOG3G10` 放一个有效 `.cube`（包内已带 RED LUT），重新扫描并选中它，依次测试 `MONITOR`、`BURN`、`BOTH`、`OFF`，每档录一小段。确认监看只在 `MONITOR`/`BOTH` 生效，烧录只在 `BURN`/`BOTH` 生效；记录 `lut_selected`、`lut_active`、`lut_generation`、`lut_route`、`va_native` 和 `lut_error`，任一非零 `lut_error` 立即记录并回报。
+9. 每次切回 `OFF` 后确认此前记录的原厂 View Assist 精确值恢复，且用户显式选择未被 LUT 预览覆盖。再对 S-Log3 用 `FENESTRA\LUTS\SLOG3` 内的 `.cube` 重复第 8 步。
+10. 切到 N-Log 并用 `FENESTRA\LUTS\NLOG` 内的 `.cube` 验证目录隔离；切换 Log 后不应误用其他 Log 目录的 LUT，错配的旧恢复项应隐藏或回退到原厂标签，记录菜单表现与 `lut_*` 字段。
+11. 关闭自定义 3D LUT，再重新开启并重启；APP_READY 后确认保存的 LUT 状态恢复，同时用户显式 View Assist 值保持不变。再次记录 `lut_selected`、`lut_active`、`lut_generation`、`lut_route`、`lut_error`、`va_native`、`va_native_ok`。
+12. 切到 ProRes 422 10-bit，分别选择两个自定义 Log，确认 `tone=2`、`log_detect` 与所选一致。真机观察必须单独记录，不能以宿主夹具或 QEMU 结果代替；测完关闭各分项并重启，确认回到原厂菜单、Log 与 View Assist 行为。
+
+DIAG 里 `gamut_probe=` 这一组只读字段（开自定义 Log 后才有，N-Log 下为 `none`）：`nlog`（应为 1）、`idx`（应为 2 = N-Log 档）、`cct_idx`、`gain_idx`、`cfg`，以及 `gamut_row0..3`、`gamut_cct`、`gamut_gain` 的原始 int16 和每行的 `rsum`/`csum`（行和/列和）。请原样回传这几行：它们决定固件矩阵的行/列向量约定，是下一步做色域替换的依据。`gamut_probe=none` 而日志里有 `boot app_ready`，说明 `Log 格式` 没有真正生效。
 
 ### 12. N-RAW Open Gate
 

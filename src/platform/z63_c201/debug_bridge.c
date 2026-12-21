@@ -1073,8 +1073,73 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u64(buf, cap, pos, state->assets_log_cave_read);
     pos = diag_append_str(buf, cap, pos, "\nassets_log_cave_write=");
     pos = diag_append_u64(buf, cap, pos, state->assets_log_cave_write);
+    pos = diag_append_str(buf, cap, pos, "\ngamut_probe=");
+    z63_log_gamut_probe_t probe;
+    if (backend && z63_log_gamut_probe_io(&backend->log, &probe) == 0) {
+        pos = diag_append_u32(buf, cap, pos, probe.hits);
+        pos = diag_append_str(buf, cap, pos, " nlog=");
+        pos = diag_append_u32(buf, cap, pos, probe.nlog_flag);
+        pos = diag_append_str(buf, cap, pos, " idx=");
+        pos = diag_append_u32(buf, cap, pos, probe.gamut_idx);
+        pos = diag_append_str(buf, cap, pos, " cct_idx=");
+        pos = diag_append_u32(buf, cap, pos, probe.cct_idx);
+        pos = diag_append_str(buf, cap, pos, " cct_scale=");
+        pos = diag_append_u32(buf, cap, pos, probe.cct_scale);
+        pos = diag_append_str(buf, cap, pos, " gain_idx=");
+        pos = diag_append_u32(buf, cap, pos, probe.gain_idx);
+        pos = diag_append_str(buf, cap, pos, " cfg=");
+        pos = diag_append_u64(buf, cap, pos, probe.cfg_va);
+        for (uint32_t r = 0u; r < Z63_LOG_GAMUT_ROWS; r++) {
+            pos = diag_append_str(buf, cap, pos, "\ngamut_row");
+            pos = diag_append_u32(buf, cap, pos, r);
+            pos = diag_append_str(buf, cap, pos, "=");
+            for (uint32_t i = 0u; i < 9u; i++) {
+                if (i) pos = diag_append_str(buf, cap, pos, ",");
+                pos = diag_append_i32(buf, cap, pos, probe.gamut[r][i]);
+            }
+            pos = diag_append_str(buf, cap, pos, " rsum=");
+            for (uint32_t i = 0u; i < 3u; i++) {
+                if (i) pos = diag_append_str(buf, cap, pos, ",");
+                pos = diag_append_i32(buf, cap, pos, probe.gamut_rsum[r][i]);
+            }
+            pos = diag_append_str(buf, cap, pos, " csum=");
+            for (uint32_t i = 0u; i < 3u; i++) {
+                if (i) pos = diag_append_str(buf, cap, pos, ",");
+                pos = diag_append_i32(buf, cap, pos, probe.gamut_csum[r][i]);
+            }
+        }
+        pos = diag_append_str(buf, cap, pos, "\ngamut_cct=");
+        for (uint32_t i = 0u; i < 9u; i++) {
+            if (i) pos = diag_append_str(buf, cap, pos, ",");
+            pos = diag_append_i32(buf, cap, pos, probe.cct[i]);
+        }
+        pos = diag_append_str(buf, cap, pos, " rsum=");
+        for (uint32_t i = 0u; i < 3u; i++) {
+            if (i) pos = diag_append_str(buf, cap, pos, ",");
+            pos = diag_append_i32(buf, cap, pos, probe.cct_rsum[i]);
+        }
+        pos = diag_append_str(buf, cap, pos, " csum=");
+        for (uint32_t i = 0u; i < 3u; i++) {
+            if (i) pos = diag_append_str(buf, cap, pos, ",");
+            pos = diag_append_i32(buf, cap, pos, probe.cct_csum[i]);
+        }
+        pos = diag_append_str(buf, cap, pos, "\ngamut_gain=");
+        for (uint32_t i = 0u; i < Z63_LOG_GAIN_ENTRIES; i++) {
+            if (i) pos = diag_append_str(buf, cap, pos, ",");
+            pos = diag_append_i32(buf, cap, pos, probe.gain[i]);
+        }
+    } else {
+        pos = diag_append_str(buf, cap, pos, "none");
+    }
     pos = diag_append_str(buf, cap, pos, "\n");
+    /* Log lines come last and yield to the fixed fields and the colour probe:
+     * a full ring must not push the dump over the buffer (that would drop the
+     * whole file at diag_step=3). */
     for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
+        if (pos + 96u >= cap) {
+            pos = diag_append_str(buf, cap, pos, "[log truncated]\n");
+            break;
+        }
         const FxZ63DebugLog *entry =
             &state->debug.logs[(state->debug.log_head + i) % FX_Z63_DEBUG_LOG_SLOTS];
         pos = diag_append_str(buf, cap, pos, "[");

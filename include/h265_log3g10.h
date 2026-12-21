@@ -17,6 +17,31 @@ extern "C" {
 #define Z63_LOG_TYPE_SLOG3 1u
 #define Z63_LOG_TYPE_LOG3G10 2u
 #define Z63_LOG_TYPE_COUNT 3u
+#define Z63_LOG_GAMUT_ROWS 4u
+#define Z63_LOG_CCT_ROWS 11u
+#define Z63_LOG_GAIN_ENTRIES 7u
+
+/* Read-only snapshot of the M1 colour-matrix producer (0x4111CD60).
+ * gamut[i] is the stock gamut row i at 0xA029E8E06 + i*0x12 (idx 2 = N-Log),
+ * cct is the row the last probe hit selected at 0xA029E8D40 + idx*0x12 and
+ * gain[] the scalar table at 0xA029E8E4E. rsum/csum are the row and column
+ * sums of the stored row-major arrays; nothing here writes firmware memory. */
+typedef struct z63_log_gamut_probe {
+    uint32_t hits;
+    uint32_t nlog_flag;
+    uint32_t gamut_idx;
+    uint32_t cct_idx;
+    uint32_t cct_scale;   /* cfg[+0x126] */
+    uint32_t gain_idx;    /* cfg[+0xbc] */
+    uint64_t cfg_va;
+    int16_t gamut[Z63_LOG_GAMUT_ROWS][9];
+    int32_t gamut_rsum[Z63_LOG_GAMUT_ROWS][3];
+    int32_t gamut_csum[Z63_LOG_GAMUT_ROWS][3];
+    int16_t cct[9];
+    int32_t cct_rsum[3];
+    int32_t cct_csum[3];
+    int16_t gain[Z63_LOG_GAIN_ENTRIES];
+} z63_log_gamut_probe_t;
 
 /*
  * Inspect the C2.01 Log slots and the W2 caves [0x416F1000..0x416F2000).
@@ -46,7 +71,8 @@ int z63_log_type_detect_io(const z63_mem_io_t *io);
 
 /*
  * Apply type 1 (S-Log3) or 2 (Log3G10) in the inactive cave, then switch the
- * ten verified slots; type 0 restores all stock slots and zero caves.  Both
+ * eleven verified slots (ten curve/tone sites + the record-only M1 probe);
+ * type 0 restores all stock slots and zero caves.  Both
  * caves and every slot are snapshotted and rollback is verified.
  */
 int z63_log_type_apply_io(const z63_mem_io_t *io, uint32_t type);
@@ -56,6 +82,14 @@ int z63_log_type_apply_custom_curve_for_type_io(const z63_mem_io_t *io,
                                                uint32_t type,
                                                const uint16_t curve[229]);
 int z63_log_type_restore_custom_io(const z63_mem_io_t *io, uint32_t type);
+
+/*
+ * Fill *out from the record-only M1 probe (slot 10) and the three RAM tables.
+ * Returns 0 on success, -1 when the probe has not run yet (hits == 0) or the
+ * recorded cfg pointer is not a DDR address; the gamut/gain tables are still
+ * copied in that case and the cfg-derived fields are left zero.
+ */
+int z63_log_gamut_probe_io(const z63_mem_io_t *io, z63_log_gamut_probe_t *out);
 
 #ifdef __cplusplus
 }

@@ -644,6 +644,7 @@ static uint32_t mock_log_read32(void *ctx, uint64_t va) {
     if (va == Z63_VA_LOG3G10_CURVE_ENTRY)    return 0xA9BD5FFEu;
     if (va == Z63_VA_LOG3G10_NLG_A_ENTRY)    return 0x941457C3u;
     if (va == Z63_VA_LOG3G10_NLG_B_ENTRY)    return 0x9414573Bu;
+    if (va == Z63_VA_LOG3G10_GAMUT_ENTRY)    return 0xF2E0000Du;
     return 0u;
 }
 static int mock_log_patch32(void *ctx, uint64_t va, uint32_t v) { (void)ctx; (void)va; (void)v; return 0; }
@@ -2172,6 +2173,10 @@ int main(void) {
     diag[g_diag_cfg_len] = 0;
     assert(strstr(diag, "photo_preimage=") != 0);
     assert(strstr(diag, " sdr_effective_mode=") != 0);
+    /* Record-only M1 colour probe: absent while stock, and the dump must
+     * still fit the 4096-byte DIAG.TXT buffer with margin. */
+    assert(strstr(diag, "gamut_probe=none") != 0);
+    assert(g_diag_cfg_len + 1200u < 4096u);
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();
     reset_gate_faults();

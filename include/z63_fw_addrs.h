@@ -105,6 +105,16 @@
 #define Z63_VA_LOG3G10_NLG_A_ENTRY 0x411216B4ULL
 #define Z63_VA_LOG3G10_NLG_B_ENTRY 0x411258D4ULL
 #define Z63_VA_LOG3G10_NLG_ROW1    0xA029EA808ULL
+/* M1 colour-matrix producer (0x4111CD60): record-only probe on the movk x13
+ * that completes the stock gamut-row base 0xA029E8E06 (row = base + idx*0x12,
+ * idx 2 = N-Log row) right before umaddl at 0x4111D130. The CCT table has
+ * 11 rows of 0x12 bytes and the gain table 7 int16 scalars; all three live in
+ * runtime RAM, so the probe is the only way to read their real values. */
+#define Z63_VA_LOG3G10_GAMUT_ENTRY 0x4111D12CULL
+#define Z63_VA_LOG3G10_GAMUT_BACK  0x4111D130ULL
+#define Z63_VA_LOG3G10_GAMUT_BASE  0xA029E8E06ULL
+#define Z63_VA_LOG3G10_CCT_BASE    0xA029E8D40ULL
+#define Z63_VA_LOG3G10_GAIN_BASE   0xA029E8E4EULL
 
 /* C2.01 N-RAW Bitrate Expansion (#15 Recipe B) & Safe Digital Crop (#14) sites */
 #define Z63_VA_NRAW_FACTOR_MOV     0x40E99378ULL
