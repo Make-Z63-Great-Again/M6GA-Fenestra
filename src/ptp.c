@@ -290,16 +290,20 @@ uint32_t fx_ptp_peek_request(FxPtp *p,uint32_t *generation,uint64_t *session,
         return FX_PTP_ARGUMENT;
     if(!lock(p)) return FX_PTP_BUSY;
     uint32_t r=sync_gate(p);
+    /* Hand over only the FXP2 body, mirroring fx_ptp_commit_request, which
+     * takes the response body: the on-card worker speaks FDBG inside FXP2 and
+     * FX_Z63_DEBUG_CONTROL_FRAME_MAX is FDBG header + one payload. */
+    uint32_t body=0u;
     if(r==FX_PTP_OK) {
         if(p->job!=FX_PTP_QUEUED || p->cancel_requested) r=FX_PTP_EMPTY;
         else if(p->request_bytes<FX_PTP_HEADER || p->request_bytes>frame_limit(p)) r=FX_PTP_INTEGRITY;
-        else if(capacity<p->request_bytes) r=FX_PTP_ARGUMENT;
+        else if(capacity<(body=p->request_bytes-FX_PTP_HEADER)) r=FX_PTP_ARGUMENT;
         else {
-            memcpy(out,req_buf(p),p->request_bytes);
+            memcpy(out,req_buf(p)+FX_PTP_HEADER,body);
             *generation=p->observed_generation;
             *session=p->session;
             *request_id=p->request_id;
-            *bytes=p->request_bytes;
+            *bytes=body;
         }
     }
     unlock(p);return r;
