@@ -84,7 +84,14 @@ function Get-SourceFingerprint {
             $candidates = @($item)
         }
         foreach ($file in $candidates) {
-            if ($file.FullName -match '\\(build|out|\.git|__pycache__)(\\|$)') { continue }
+            # Match ignored segments only below the worktree root: a worktree that itself lives
+            # under an \out\ directory must still have its sources fingerprinted.
+            $relativeToRoot = if ($file.FullName.StartsWith($script:WorktreeFull + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                $file.FullName.Substring($script:WorktreeFull.Length + 1)
+            } else {
+                $file.FullName
+            }
+            if ($relativeToRoot -match '(^|\\)(build|out|\.git|__pycache__)(\\|$)') { continue }
             if ($file.Extension -in '.pyc', '.pyo') { continue }
             if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {
                 throw "Source tree contains a reparse point: $($file.FullName)"
