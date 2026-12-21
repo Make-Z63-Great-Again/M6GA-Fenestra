@@ -24,7 +24,7 @@
 #include "zh_font_loader.h"
 #include "../af_overlay.h"
 #include "../af_overlay_menu.h"
-#include "../dehaze.h"
+#include "z63_dehaze.h"
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
 

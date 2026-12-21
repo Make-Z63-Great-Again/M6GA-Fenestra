@@ -1,4 +1,4 @@
-#include "../src/platform/z63_c201/dehaze.h"
+#include "../src/platform/z63_c201/sdk_services/z63_dehaze.h"
 #include "../src/platform/z63_c201/preimage.h"
 #include <assert.h>
 #include <limits.h>
@@ -8,9 +8,6 @@
 
 #define DEHAZE_BASE UINT64_C(0x40160000)
 
-struct FxZ63PortState;
-
-static int provider_allowed;
 static int mapped = 1;
 static uint32_t setting_value;
 int fx_test_z63_dehaze_setting_preimage_ok = 1;
@@ -25,12 +22,6 @@ uint32_t fx_z63_photo_setting_set(uint32_t key, uint32_t value)
     if (key != FX_Z63_DEHAZE_PICTURE_CONTROL_KEY) return 0u;
     setting_value = value;
     return 1u;
-}
-
-int fx_z63_fenestra_feature_allowed(const struct FxZ63PortState *port,
-                                    const char *id)
-{
-    return port && provider_allowed && id && strcmp(id, "dehaze") == 0;
 }
 
 static uint8_t classifier[0x40];
@@ -111,36 +102,50 @@ int main(int argc, char **argv)
     assert(argc == 2);
     load_windows(argv[1]);
     assert(fx_z63_dehaze_preimage_check() == FX_OK);
-    assert(fx_z63_dehaze_arm(NULL) == FX_ARGUMENT);
+    assert(z63_svc_dehaze_preimage_check() == FX_OK);
+    int preimage = 99, provider = 99, error = 99;
+    uint32_t strength = 99u;
+    const char *route = 0;
+    fx_z63_dehaze_diag(&preimage, &provider, &error, &strength, &route);
+    assert(preimage == 0 && provider == 0 && error == FX_CAPABILITY &&
+           strength == FX_Z63_DEHAZE_STRENGTH_OFF &&
+           route && strcmp(route, "picture_control") == 0);
+    assert(fx_z63_dehaze_request_toggle() == 0);
+    z63_svc_dehaze_attach();
+    assert(fx_z63_dehaze_request_toggle() == 1);
+    assert(fx_z63_dehaze_request_toggle() == 1);
+    assert(z63_svc_dehaze_take_toggle() == 1u);
+    assert(z63_svc_dehaze_take_toggle() == 1u);
+    assert(z63_svc_dehaze_take_toggle() == 0u);
+    assert(z63_svc_dehaze_setting_preimage_ok() == 1);
     setting_value = 0u;
-    assert(fx_z63_dehaze_arm((struct FxZ63PortState *)(uintptr_t)1u) ==
-           FX_OK);
-    assert(setting_value == FX_Z63_DEHAZE_STRENGTH_LOW);
-    assert(fx_z63_dehaze_strength() == FX_Z63_DEHAZE_STRENGTH_LOW);
-    assert(fx_z63_dehaze_select((struct FxZ63PortState *)(uintptr_t)1u,
-                                FX_Z63_DEHAZE_STRENGTH_HIGH) == FX_OK);
-    assert(setting_value == FX_Z63_DEHAZE_STRENGTH_HIGH);
-    assert(fx_z63_dehaze_rollback((struct FxZ63PortState *)(uintptr_t)1u) == FX_OK);
-    assert(setting_value == 0u);
+    assert(z63_svc_dehaze_setting_get() == 0u);
+    uint32_t set_result = 0u, readback = 0u;
+    z63_svc_dehaze_setting_write(FX_Z63_DEHAZE_STRENGTH_HIGH,
+                                 &set_result, &readback);
+    assert(set_result == 1u && readback == FX_Z63_DEHAZE_STRENGTH_HIGH);
+    assert(z63_svc_dehaze_setting_get() == FX_Z63_DEHAZE_STRENGTH_HIGH);
+    FxZ63DehazeReport report = {1u, FX_Z63_DEHAZE_STRENGTH_HIGH, 1u, 1u, FX_OK, 0};
+    z63_svc_dehaze_report(&report);
+    fx_z63_dehaze_diag(&preimage, &provider, &error, &strength, &route);
+    assert(preimage == 1 && provider == 1 && error == FX_OK &&
+           strength == FX_Z63_DEHAZE_STRENGTH_HIGH);
+    z63_svc_dehaze_detach();
     assert(fx_z63_dehaze_strength() == FX_Z63_DEHAZE_STRENGTH_OFF);
-    assert(fx_z63_dehaze_allowed(NULL) == 0);
-    provider_allowed = 1;
-    assert(fx_z63_dehaze_allowed(
-               (const struct FxZ63PortState *)(uintptr_t)1u) == 1);
-    provider_allowed = 0;
-    assert(fx_z63_dehaze_allowed(
-               (const struct FxZ63PortState *)(uintptr_t)1u) == 0);
+    fx_z63_dehaze_diag(&preimage, &provider, &error, &strength, &route);
+    assert(preimage == 0 && provider == 0 && error == FX_CAPABILITY &&
+           strength == FX_Z63_DEHAZE_STRENGTH_OFF);
+    z63_svc_dehaze_attach();
     fx_z63_dehaze_reset();
     fx_test_z63_dehaze_setting_preimage_ok = 0;
-    assert(fx_z63_dehaze_arm((struct FxZ63PortState *)(uintptr_t)1u) == FX_INTEGRITY);
+    assert(z63_svc_dehaze_setting_preimage_ok() == 0);
     fx_test_z63_dehaze_setting_preimage_ok = 1;
 
     for (unsigned i = 0u; i < sizeof(k_windows) / sizeof(k_windows[0]); ++i) {
         uint8_t old = *k_windows[i].buf;
         *k_windows[i].buf = (uint8_t)(old ^ 0x5au);
         assert(fx_z63_dehaze_preimage_check() == FX_INTEGRITY);
-        assert(fx_z63_dehaze_arm(
-                   (struct FxZ63PortState *)(uintptr_t)1u) == FX_INTEGRITY);
+        assert(z63_svc_dehaze_preimage_check() == FX_INTEGRITY);
         *k_windows[i].buf = old;
         assert(fx_z63_dehaze_preimage_check() == FX_OK);
     }
@@ -153,6 +158,6 @@ int main(int argc, char **argv)
     fx_z63_dehaze_preimages[0].flags = 0u;
     assert(fx_z63_dehaze_preimage_check() == FX_OK);
     assert(fx_z63_preimage_check_table(NULL, 1) == FX_INTEGRITY);
-    puts("PASS dehaze: stock windows verified, mismatch/unmapped fails closed, arm stays unavailable");
+    puts("PASS dehaze: Port preimages, pinned-setting primitives and WLM bridge verified");
     return 0;
 }

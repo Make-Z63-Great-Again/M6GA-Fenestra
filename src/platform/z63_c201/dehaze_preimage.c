@@ -1,4 +1,4 @@
-#include "dehaze.h"
+#include "sdk_services/z63_dehaze.h"
 #include "preimage.h"
 
 extern const FxZ63Preimage fx_z63_dehaze_preimages[];

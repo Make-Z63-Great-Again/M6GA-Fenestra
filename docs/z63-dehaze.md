@@ -2,8 +2,10 @@
 
 ## Status
 
-`dehaze` is catalog entry 33 (`Z63_FEATURE_DEHAZE`). It is visible in
-`设定 > 扩展功能 > 照片功能` as a default-off switch with 关/低/中/高
+`dehaze` is catalog entry 33 (`Z63_FEATURE_DEHAZE`). The arm/select/rollback
+state machine and menu cycling live in the M6GA-Plugins `dev-dehaze` WLM; the
+Port keeps `dehaze_preimage.c` and the narrow `z63.dehaze` primitives. It is visible in
+`Settings > Fenestra > 照片功能` as a default-off switch with 关/低/中/高
 strength levels. Route B uses the stock C2.01 Picture Control setter
 (`0x05000590`) and performs a readback after every write.
 
@@ -40,10 +42,12 @@ would be an unverified DSP payload, so the feature stays fail-closed.
 - Catalog: `Z63_EXT_FLAG_DEFAULT_OFF`, `Z63_MENU_AREA_PHOTO`, category
   `Z63_CATEGORY_PHOTO`, no `HIDDEN` flag, so the row is projected on the photo
   category page.
-- Arm path: `fx_z63_dehaze_arm()` verifies five pinned C2.01 stock windows
-  (`0x40C9076C`, `0x40C90B94`, `0x41878FC4`, `0x41884988`, `0x418F2790`) and
-  the Picture Control setter preimage. A mismatch returns `FX_INTEGRITY` or
-  `FX_CAPABILITY` and rolls the switch back to off.
+- Arm path: the WLM asks `z63.dehaze` to verify the five pinned C2.01 stock
+  windows (`0x40C9076C`, `0x40C90B94`, `0x41878FC4`, `0x41884988`,
+  `0x418F2790`) and the Picture Control setter preimage through
+  `fx_z63_dehaze_preimage_check()` and the Port's `z63.dehaze` setting
+  preimage primitive. A mismatch returns `FX_INTEGRITY` or `FX_CAPABILITY`
+  and leaves the switch off.
 - Strength levels map to stock Picture Control selector values 1/2/3; rollback
   restores the original selector value.
 - A preimage pass only confirms the stock bytes; it does not mean real-camera

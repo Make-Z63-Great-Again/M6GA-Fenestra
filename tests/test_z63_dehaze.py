@@ -32,8 +32,8 @@ class Z63DehazeTests(unittest.TestCase):
         self.assertNotIn("Z63_EXT_FLAG_HIDDEN", dehaze_entry)
         self.assertIn("Z63_EXT_FLAG_DEFAULT_OFF", dehaze_entry)
         self.assertIn("Z63_MENU_AREA_PHOTO", dehaze_entry)
-        self.assertIn("case Z63_FEATURE_DEHAZE:", gate)
-        self.assertIn("fx_z63_dehaze_arm(port) != FX_OK", gate)
+        self.assertNotIn("fx_z63_dehaze_arm(port)", gate)
+        self.assertNotIn("fx_z63_dehaze_rollback(port)", gate)
         self.assertIn("dehaze_preimages_mod.validate(original)", build)
         self.assertIn(".section .rodata.z63_dehaze_preimages", build)
         self.assertIn("src/platform/z63_c201/dehaze_preimage.c", build)
@@ -41,10 +41,18 @@ class Z63DehazeTests(unittest.TestCase):
         self.assertIn("dehaze_provider=", diag)
         self.assertIn("dehaze_route=", diag)
         self.assertIn("dehaze_strength=", diag)
-        dehaze = (ROOT / "src/platform/z63_c201/dehaze.c").read_text(encoding="utf-8")
-        self.assertIn("FX_Z63_DEHAZE_PICTURE_CONTROL_KEY", dehaze)
-        self.assertIn("0x05000590", (ROOT / "src/platform/z63_c201/dehaze.h").read_text(encoding="utf-8"))
-        self.assertIn("fx_z63_dehaze_rollback(port)", gate)
+        self.assertFalse((ROOT / "src/platform/z63_c201/dehaze.c").exists())
+        self.assertFalse((ROOT / "src/platform/z63_c201/dehaze.h").exists())
+        service = (ROOT / "src/platform/z63_c201/sdk_services/z63_dehaze.c").read_text(
+            encoding="utf-8")
+        sdk = (ROOT / "src/platform/z63_c201/sdk.c").read_text(encoding="utf-8")
+        self.assertIn("FX_Z63_DEHAZE_BINDING", sdk)
+        self.assertIn("Z63_DEHAZE", sdk)
+        self.assertIn("FX_Z63_DEHAZE_PICTURE_CONTROL_KEY", service)
+        self.assertIn("0x05000590", (
+            ROOT / "src/platform/z63_c201/sdk_services/z63_dehaze.h").read_text(encoding="utf-8"))
+        self.assertIn("fx_z63_dehaze_request_toggle()", (
+            ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8"))
 
     def test_preimage_fixture_checks_every_window_and_fails_closed(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
@@ -65,7 +73,7 @@ class Z63DehazeTests(unittest.TestCase):
                 "-I", "core/extension_gate", "-I", "adapters/fenestra",
                 "src/sha256.c",
                 "src/platform/z63_c201/preimage.c",
-                "src/platform/z63_c201/dehaze.c",
+                "src/platform/z63_c201/sdk_services/z63_dehaze.c",
                 "src/platform/z63_c201/dehaze_preimage.c",
                 "tests/z63_dehaze_fixture.c",
                 "-o", str(binary),

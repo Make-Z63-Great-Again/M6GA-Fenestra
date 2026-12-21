@@ -87,7 +87,7 @@ class Z63ServiceTests(unittest.TestCase):
             "z63.gate", "z63.prores", "z63.nraw",
             "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
             "z63.photo.tools", "camera.photo.enhance",
-            "z63.opengate",
+            "z63.opengate", "z63.dehaze",
         ):
             self.assertIn(f'"{name}"', header)
 
