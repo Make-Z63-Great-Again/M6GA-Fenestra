@@ -27,6 +27,7 @@
 #include "af_overlay_menu.h"
 #include "dehaze.h"
 #include "save_diag.h"
+#include "sdk_services/z63_gate.h"
 #include "../../card_boot_native.h"
 
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
@@ -787,7 +788,7 @@ static uint32_t one_click_all(void *context) {
             entry->desc.id_code != Z63_FEATURE_CARD_WRITE &&
             entry->desc.id_code != Z63_FEATURE_SAFE_FORMAT &&
             (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u)
-            (void)fx_z63_fenestra_gate_set_feature(state->owner, entry->desc.id_code, 1);
+            (void)z63_svc_gate_set(state->owner, entry->desc.id_code, 1);
     }
     return 1u;
 }
@@ -796,7 +797,7 @@ static uint32_t restore_factory(void *context) {
     (void)context;
     FxZ63Menu *state = menu_state();
     if (!state || !state->owner) return 0u;
-    (void)fx_z63_fenestra_gate_restore_factory(state->owner);
+    (void)z63_svc_gate_restore_factory(state->owner);
     return 1u;
 }
 
@@ -807,19 +808,19 @@ static uint32_t cycle_thermal_policy(void *context) {
         !fx_z63_item51_master(&state->owner->item51))
         return 0u;
     uint32_t current = FX_Z63_THERMAL_POLICY_STOCK;
-    if (fx_z63_fenestra_gate_feature_enabled(state->owner, Z63_FEATURE_THERMAL_STOP))
+    if (z63_svc_gate_get(state->owner, Z63_FEATURE_THERMAL_STOP))
         current = fx_z63_item51_thermal_policy(state->owner);
     uint32_t next = (current + 1u) % FX_Z63_THERMAL_POLICY_COUNT;
-    if (fx_z63_fenestra_gate_set_feature(state->owner, Z63_FEATURE_THERMAL_STOP,
-                                         next != FX_Z63_THERMAL_POLICY_STOCK) != Z63_GATE_OK)
+    if (z63_svc_gate_set(state->owner, Z63_FEATURE_THERMAL_STOP,
+                         next != FX_Z63_THERMAL_POLICY_STOCK) != Z63_GATE_OK)
         return 0u;
     return fx_z63_item51_set_thermal_policy(state->owner, next) ? 1u : 0u;
 }
 
 static uint32_t toggle_feature_code(FxZ63PortState *owner, uint32_t id_code) {
     if (!owner) return 0u;
-    int on = fx_z63_fenestra_gate_feature_enabled(owner, id_code);
-    return fx_z63_fenestra_gate_set_feature(owner, id_code, on ? 0 : 1) == Z63_GATE_OK
+    int on = z63_svc_gate_get(owner, id_code);
+    return z63_svc_gate_set(owner, id_code, on ? 0 : 1) == Z63_GATE_OK
         ? 1u : 0u;
 }
 

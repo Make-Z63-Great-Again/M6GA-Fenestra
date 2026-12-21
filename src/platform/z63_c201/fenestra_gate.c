@@ -1,4 +1,5 @@
 #include "fenestra_gate.h"
+#include "sdk_services/z63_menu.h"
 #include "item51.h"
 #include "r3d_ne.h"
 #include "photo_tools.h"
@@ -758,10 +759,10 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
         .feature_arm = host_feature_arm,
         .feature_rollback = host_feature_rollback,
         .feature_reset = host_feature_reset,
-        .menu_register = fx_z63_menu_ext_register,
-        .menu_show = fx_z63_menu_ext_show,
-        .menu_unregister = fx_z63_menu_ext_unregister,
-        .menu_event = fx_z63_menu_ext_event,
+        .menu_register = z63_svc_menu_register,
+        .menu_show = z63_svc_menu_show,
+        .menu_unregister = z63_svc_menu_unregister,
+        .menu_event = z63_svc_menu_dispatch,
         .state_load = host_state_load,
         .state_save = host_state_save,
     };
