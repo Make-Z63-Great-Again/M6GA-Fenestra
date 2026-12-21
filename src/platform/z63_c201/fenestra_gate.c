@@ -431,7 +431,6 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
     switch (desc->id_code) {
     case Z63_FEATURE_NRAW_TIER:
         atomic_store_explicit(&port->nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
-        atomic_store_explicit(&port->item51.nraw_selected, 0u, memory_order_release);
         atomic_store_explicit(&port->item51.nraw_tier, 3u, memory_order_release);
         if (fx_z63_nraw_hook_reset)
             fx_z63_nraw_hook_reset(port);
