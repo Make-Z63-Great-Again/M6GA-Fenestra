@@ -42,7 +42,9 @@ uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker) {
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *state, uint32_t feature)
 {
     (void)feature;
-    if (state) atomic_store_explicit((_Atomic uint32_t *)&state->fenestra_master_on, 1u, memory_order_release);
+    /* Read-only query, like the real gate: the mock must not flip master
+     * back on under a test that turned it off. */
+    (void)state;
     return 0;
 }
 int fx_z63_fenestra_gate_set_feature(FxZ63PortState *state, uint32_t id_code, int on) {
@@ -80,6 +82,10 @@ static uint32_t settings_resumes,shutdown_waits,release_catalog_after;
 static int shutdown_on_create,attached;
 static uint32_t dispatch_calls;
 static uint32_t arm_removes;
+/* Port-judged APP_READY (ar_src=4): the stock-menu probe is a mock so the
+ * fixture can prove the gate waits on it instead of on a delay. */
+static int stock_menu_ready;
+int fx_z63_stock_menu_ready(void) { return stock_menu_ready; }
 static const char *const paths[] = {
     "A:\\FENESTRA\\B_236BBD.FLG", "A:\\FENESTRA\\S_236BBD.0", "A:\\FENESTRA\\S_236BBD.1",
 };
@@ -150,7 +156,14 @@ uintptr_t fx_card_port_state_publish(uintptr_t candidate) {
     return (uintptr_t)port;
 }
 void fx_z63_menu_reserve(FxZ63PortState *p) { (void)p; }
-void fx_z63_menu_install(FxZ63PortState *p) { assert(port && p == port); ++menu_calls; }
+/* Like the real install: publishes owner->menu, so a repeat call is a no-op
+ * and the worker's retry never installs twice. */
+void fx_z63_menu_install(FxZ63PortState *p) {
+    assert(port && p == port);
+    if (atomic_load(&p->menu)) return;
+    ++menu_calls;
+    atomic_store(&p->menu, (uintptr_t)&mock_worker);
+}
 int fx_z63_fenestra_gate_persist_pending(FxZ63PortState *p) { (void)p; return 0; }
 int fx_z63_data_service_guard_active(void) { return port && atomic_load(&port->nvm_guard_latched); }
 int fx_card_port_can_start_workers(void) { return guard && window && claimed && !closing && !aborted; }
@@ -365,6 +378,9 @@ static void reset(void) {
     arm_removes=0u;
     settings_resumes=shutdown_waits=0u;
     shutdown_on_create=attached=0;
+    stock_menu_ready=0;
+    bootdiag_ar=bootdiag_src=bootdiag_tms=bootdiag_diag_step=0u;
+    bootdiag_writes=bootdiag_fail=0;
     memset(sizes, 0, sizeof(sizes));
     memset(mocks,0,sizeof(mocks));
     catalog_count = 1u; create_fail_mask = stall_mask = fault_mask = clock_ms = entry_waits = start_order_n = 0u;
@@ -726,5 +742,94 @@ int main(int argc, char **argv) {
     assert(!fx_z63_port_media_removed() && atomic_load(&port->media_epoch) == 6u);
     port->workers = 0;
     reset();
+
+    /* Port-judged APP_READY (ar_src=4): raised from the settings worker with
+     * no user action and no stock APP_READY event, once the card is attached,
+     * activation has finished and the stock menu roots are published. */
+    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
+    assert(attach()==FX_OK && confirmed && !menu_calls && !bootdiag_src);
+    /* Not attached (attach() reported other than OK) never raises it. */
+    {
+        uint32_t seen[4]={1u,1u,1u,1u};
+        reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;stock_menu_ready=1;
+        assert(fx_z63_card_port_attach()==FX_OK && !attached);
+        for(int i=0;i<50;++i) fx_z63_startup_maintenance(port);
+        assert(!bootdiag_src && !menu_calls);
+        fx_z63_port_sysc_seen(seen);
+        assert(!seen[0] && !seen[1] && !seen[2] && !seen[3] && fx_z63_port_sysc_event_count()==0u);
+    }
+    /* Attached and plugins active, but the stock menu is not up yet: the
+     * gate stays shut across many ticks (a condition, not a timeout). */
+    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
+    assert(attach()==FX_OK && confirmed);
+    for(int i=0;i<200;++i) fx_z63_startup_maintenance(port);
+    assert(!bootdiag_src && !menu_calls && !atomic_load(&port->app_ready));
+    /* The stock roots come up: the very next tick raises APP_READY and the
+     * menu installs without any Setup page being opened. */
+    stock_menu_ready=1;
+    bootdiag_writes=timing_writes=0;
+    fx_z63_startup_maintenance(port);
+    assert(bootdiag_src==4u && bootdiag_ar==1u && atomic_load(&port->app_ready) && menu_calls==1u);
+    /* The same tick flushes the boot files (bits 1|2|4|8), as after the
+     * stock event. */
+    assert(atomic_load(&port->boot_files_pending)==0u && timing_writes==1);
+    /* Exactly once: later ticks never re-run the handler. */
+    menu_calls=0;
+    for(int i=0;i<20;++i) fx_z63_startup_maintenance(port);
+    assert(!menu_calls && bootdiag_src==4u && timing_writes==1);
+    /* A stock APP_READY that arrives later is ignored, the source stays 4. */
+    event(FX_BOOT_APP_READY);
+    assert(bootdiag_src==4u && menu_calls==0u);
+
+    /* Media removed holds the gate even with everything else ready. */
+    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;stock_menu_ready=1;
+    assert(attach()==FX_OK && confirmed);
+    event_slot(24u,0u);
+    for(int i=0;i<50;++i) fx_z63_startup_maintenance(port);
+    assert(!bootdiag_src && !menu_calls);
+
+    /* Sysc event record: the first 128 ids as a mask, for the DIAG line. */
+    reset();
+    {
+        uint32_t seen[4]={0};
+        /* Like the camera: the Port state exists (attach) before the events
+         * that are to be judged arrive. */
+        assert(attach()==FX_OK);
+        short_event(20u);event_slot(25u,0u);short_event(7u);short_event(127u);short_event(128u);
+        fx_z63_port_sysc_seen(seen);
+        assert(seen[0]==((1u<<20)|(1u<<25)|(1u<<7)) && !seen[1] && !seen[2] &&
+               seen[3]==(1u<<31) && fx_z63_port_sysc_event_count()==4u);
+        /* The record is per boot: a fresh state starts it over. */
+        reset();
+        assert(attach()==FX_OK);
+        fx_z63_port_sysc_seen(seen);
+        assert(!seen[0] && !seen[3] && fx_z63_port_sysc_event_count()==0u);
+    }
+    /* A stock APP_READY before the roots are up installs nothing and the
+     * worker retries the install on later ticks once they are. */
+    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
+    assert(attach()==FX_OK && confirmed);
+    event(FX_BOOT_APP_READY);
+    assert(bootdiag_src==1u && menu_calls==1u && atomic_load(&port->app_ready));
+    /* Master off keeps the install gated even with retries. */
+    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;stock_menu_ready=1;
+    assert(attach()==FX_OK && confirmed);
+    atomic_store(&port->fenestra_master_on,0u);
+    fx_z63_startup_maintenance(port);
+    assert(bootdiag_src==4u && !menu_calls && !atomic_load(&port->menu));
+    /* Master back on: the retry installs it on a later tick. */
+    atomic_store(&port->fenestra_master_on,1u);
+    fx_z63_startup_maintenance(port);
+    assert(menu_calls==1u && atomic_load(&port->menu));
+    /* The retry budget is bounded: past 256 ticks it stops trying. */
+    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;stock_menu_ready=1;
+    assert(attach()==FX_OK && confirmed);
+    atomic_store(&port->fenestra_master_on,0u);
+    for(int i=0;i<300;++i) fx_z63_startup_maintenance(port);
+    assert(bootdiag_src==4u && !menu_calls && atomic_load(&port->menu_retry_ticks)>256u);
+    atomic_store(&port->menu_retry_ticks,300u);
+    atomic_store(&port->fenestra_master_on,1u);
+    fx_z63_startup_maintenance(port);
+    assert(!menu_calls);
     return 0;
 }

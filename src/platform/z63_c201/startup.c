@@ -17,6 +17,10 @@ extern int fx_card_port_app_ready_seen(void) __attribute__((weak));
 extern void fx_z63_port_run_app_ready_once(FxZ63PortState *, uint32_t) __attribute__((weak));
 extern uint32_t fx_z63_port_take_late_app_ready(void) __attribute__((weak));
 extern uint32_t fx_z63_port_app_ready_src(void) __attribute__((weak));
+extern void fx_z63_port_menu_try_install(FxZ63PortState *) __attribute__((weak));
+/* Stock Setup page and its published font/attribute roots: non-zero only once
+ * the stock menu system is up. Checked, never written. */
+extern int fx_z63_stock_menu_ready(void) __attribute__((weak));
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
@@ -62,6 +66,9 @@ static void write_boot_files(FxZ63PortState *state) {
         atomic_fetch_or_explicit(&state->boot_files_pending, again, memory_order_release);
 }
 
+static int port_ready(FxZ63PortState *state);
+
+
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
     if (state && !atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
@@ -72,6 +79,20 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             uint32_t req = fx_z63_port_take_late_app_ready();
             if (req) fx_z63_port_run_app_ready_once(state, req);
         }
+        /* Last, so the stock event and the menu fallback keep precedence. */
+        if (!atomic_load_explicit(&state->app_ready, memory_order_acquire) && port_ready(state))
+            fx_z63_port_run_app_ready_once(state, 4u);
+    }
+    /* The stock menu roots can come up after APP_READY; the install verifies
+     * them and is idempotent, so retry it from this worker instead of leaving
+     * the user to open Setup. Bounded so a broken card never spins here. */
+    if (state && atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
+        !atomic_load_explicit(&state->menu, memory_order_acquire) &&
+        fx_z63_port_menu_try_install) {
+        /* 256 ticks at 33 ms is ~8 s of retries, enough for the roots to
+         * come up; after that the Setup page getter still retries on use. */
+        if (atomic_fetch_add_explicit(&state->menu_retry_ticks, 1u, memory_order_relaxed) < 256u)
+            fx_z63_port_menu_try_install(state);
     }
     if (state && atomic_load_explicit(&state->app_ready, memory_order_acquire)) {
         /* Refresh DIAG.TXT from the settings worker after menu install or a
@@ -303,6 +324,25 @@ static int settings_ready(void) {
     FxZ63PortState *state = fx_z63_port_state();
     return state && fx_card_port_attachment_ready() && ready() &&
         atomic_load_explicit(&state->settings, memory_order_acquire) == FX_Z63_SETTINGS_BUSY;
+}
+
+/* Port-judged APP_READY (ar_src=4). Fires without any user action once every
+ * input the APP_READY handler needs is published: the card is mounted and
+ * attached, activation has run to completion (plugins active, or there were
+ * none to start), and the stock Setup descriptor plus font/attribute roots
+ * are live. Each is a state the stock firmware sets, so this is a condition
+ * and not a delay. Until it holds the card-I/O gate stays shut exactly as
+ * before. */
+static int port_ready(FxZ63PortState *state) {
+    if (!state || atomic_load_explicit(&state->app_ready, memory_order_acquire)) return 0;
+    if (!fx_card_port_attachment_ready() || !ready()) return 0;
+    if (fx_z63_port_media_removed()) return 0;
+    /* Until activation returns a plugin may still be loading. */
+    FxZ63StartupDiag sd;
+    fx_z63_startup_diag(&sd);
+    if (!sd.finished) return 0;
+    if (fx_z63_stock_menu_ready && !fx_z63_stock_menu_ready()) return 0;
+    return 1;
 }
 
 static int32_t settings_open(const char *path, uint32_t flags, uint32_t attributes) {

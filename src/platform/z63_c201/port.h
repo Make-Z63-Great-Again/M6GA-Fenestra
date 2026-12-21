@@ -256,6 +256,9 @@ typedef struct FxZ63PortState {
      * "the card never had the bit" from "the Port dropped it later". */
     _Atomic uint32_t gate_en_mask_seen;
     _Atomic uint32_t gate_load_rc;
+    /* Menu install retries from the settings worker after APP_READY; resets
+     * with the state so each boot gets a full budget. Port-internal only. */
+    _Atomic uint32_t menu_retry_ticks;
 } FxZ63PortState;
 
 /* last_act_code values (0 = none recorded yet). */
@@ -323,6 +326,12 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src);
 void fx_z63_port_request_late_app_ready(uint32_t src);
 uint32_t fx_z63_port_take_late_app_ready(void);
 uint32_t fx_z63_port_app_ready_src(void);
+/* Idempotent menu install; retries safely from the settings worker. */
+void fx_z63_port_menu_try_install(FxZ63PortState *state);
+/* Sysc event ids observed through the Port dispatch, as a 128-bit mask
+ * (out[4]) plus the total event count. Diagnostics only. */
+void fx_z63_port_sysc_seen(uint32_t out[4]);
+uint32_t fx_z63_port_sysc_event_count(void);
 void fx_z63_menu_reserve(FxZ63PortState *);
 void fx_z63_menu_install(FxZ63PortState *);
 FxResult fx_z63_startup_inspect(FxZ63PortState *);
@@ -344,6 +353,10 @@ typedef struct {
     uint32_t entered_count;
     uint32_t failed_count;
     uint32_t timed_out;
+    /* 1 once fx_z63_startup_activate returned on any path (plugins started,
+     * none to start, safe mode or journal off). The Port-judged APP_READY
+     * waits on this so it never fires while a plugin is still loading. */
+    uint32_t finished;
 } FxZ63StartupDiag;
 void fx_z63_startup_diag(FxZ63StartupDiag *out);
 void fx_z63_startup_activate(FxZ63PortState *);

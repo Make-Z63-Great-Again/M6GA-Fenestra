@@ -85,6 +85,30 @@ FxZ63PortState *fx_z63_port_state(void) { return (FxZ63PortState *)fx_card_port_
 static _Atomic uint32_t s_app_ready_claimed;
 static _Atomic uint32_t s_app_ready_src;
 static _Atomic uint32_t s_app_ready_req_src;
+/* Port-judged readiness (ar_src=4): the stock APP_READY event is queued
+ * asynchronously and, on the camera, lands before Core+Port install so the
+ * Port never sees it. The settings worker instead raises APP_READY once the
+ * plugins are active and the stock Setup/font roots are published. The Sysc
+ * event ring below records which events the Port did observe, so one DIAG
+ * read settles "which readiness source fired and why". */
+static _Atomic uint32_t s_sysc_seen[4];
+static _Atomic uint32_t s_sysc_event_count;
+
+/* First 32 Sysc event ids seen through the Port dispatch, as a bitmask split
+ * over four words (bit n of word n/32). Diagnostics only; never a gate. */
+void fx_z63_port_sysc_seen(uint32_t out[4]) {
+    for (uint32_t i = 0u; i < 4u; ++i) out[i] = atomic_load_explicit(&s_sysc_seen[i], memory_order_acquire);
+}
+
+uint32_t fx_z63_port_sysc_event_count(void) {
+    return atomic_load_explicit(&s_sysc_event_count, memory_order_acquire);
+}
+
+static void note_sysc_event(uint32_t event) {
+    if (event >= 128u) return;
+    atomic_fetch_or_explicit(&s_sysc_seen[event >> 5], 1u << (event & 31u), memory_order_release);
+    atomic_fetch_add_explicit(&s_sysc_event_count, 1u, memory_order_relaxed);
+}
 
 static FxZ63PortState *ensure_state(void) {
     FxZ63PortState *state = fx_z63_port_state();
@@ -95,6 +119,10 @@ static FxZ63PortState *ensure_state(void) {
     atomic_store_explicit(&s_app_ready_claimed, 0u, memory_order_release);
     atomic_store_explicit(&s_app_ready_src, 0u, memory_order_release);
     atomic_store_explicit(&s_app_ready_req_src, 0u, memory_order_release);
+    /* The event record starts with the Port state: events that arrived before
+     * there was any state to act on are not evidence of this boot. */
+    for (uint32_t i = 0u; i < 4u; ++i) atomic_store_explicit(&s_sysc_seen[i], 0u, memory_order_release);
+    atomic_store_explicit(&s_sysc_event_count, 0u, memory_order_release);
     state = fx_card_boot_allocate(0, (uint32_t)sizeof(*state));
     if (!state) return 0;
     memset(state, 0, sizeof(*state));
@@ -202,8 +230,10 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     if (!state || fx_card_port_boot_aborted()) return;
     if (atomic_exchange_explicit(&s_app_ready_claimed, 1u, memory_order_acq_rel)) return;
     atomic_store_explicit(&s_app_ready_src, src, memory_order_release);
+    const char *label = src == 1u ? "app_ready" : src == 2u ? "app_ready_late_gate" :
+                        src == 4u ? "app_ready_port" : "app_ready_late_ui";
     /* Table only: card I/O starts once the settings worker runs. */
-    fx_z63_bootdiag_write(src == 1u ? "app_ready" : src == 2u ? "app_ready_late_gate" : "app_ready_late_ui");
+    fx_z63_bootdiag_write(label);
     fx_z63_bootdiag_enable();
     /* Boot record in the ring log so a DIAG.TXT store that fails at
      * APP_READY still leaves a readable trace (DIAG head / bridge). */
@@ -211,7 +241,8 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     state->boot_app_ready_ms = (uint32_t)app_began;
     fx_z63_debug_log(&state->debug, 1u /* info */,
                      (uint32_t)app_began,
-                     src == 1u ? "boot app_ready" : src == 2u ? "boot app_ready late(gate)" : "boot app_ready late(ui)");
+                     src == 1u ? "boot app_ready" : src == 2u ? "boot app_ready late(gate)" :
+                     src == 4u ? "boot app_ready(port)" : "boot app_ready late(ui)");
     fx_z63_gyro_mark_app_ready(state);
     fx_z63_timing_begin();
 #if defined(__aarch64__)
@@ -233,9 +264,7 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     if (fx_z63_photo_enhance_menu_allowed(state))
         fx_z63_photo_enhance_arm(state);
     fx_z63_timing_begin();
-    fx_z63_menu_reserve(state);
-    if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
-        fx_z63_menu_install(state);
+    fx_z63_port_menu_try_install(state);
 #if defined(__aarch64__)
     /* After the Port menu: Fn3 touches only stock sites it does not use. */
     fx_z63_fn3_boot(state);
@@ -255,8 +284,22 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     atomic_store_explicit(&state->boot_files_pending, 15u, memory_order_release);
 }
 
+/* Idempotent and safe to retry from the settings worker: fx_z63_menu_install
+ * verifies the stock Setup descriptor and font/attribute roots before it
+ * publishes anything, and bails out with a reason otherwise. The stock roots
+ * may come up after the plugins do, so a failed first attempt must not be the
+ * last one. */
+void fx_z63_port_menu_try_install(FxZ63PortState *state) {
+    if (!state || fx_card_port_boot_aborted()) return;
+    fx_z63_menu_reserve(state);
+    /* Same gate as before: reserve is unconditional, install only under master. */
+    if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
+        fx_z63_menu_install(state);
+}
+
 uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
+    if (message) note_sysc_event(event);
     if (event == FX_BOOT_SHUTDOWN) shutdown_port();
 #if FX_Z63_PORT_DISPATCH_PASSTHROUGH
     /* Diagnostic only: the entry patch is installed and the gate runs, but

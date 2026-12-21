@@ -325,30 +325,37 @@ void fx_z63_startup_activate(FxZ63PortState *state) {
     if (safe_mode_requested()) {
         atomic_store_explicit(&state->journal_status, FX_Z63_JOURNAL_OFF, memory_order_release);
         atomic_store_explicit(&state->maintenance_ticks, 0x0f0u, memory_order_release);
+        s_startup_diag.finished = 1u;
         return;
     }
     if(atomic_load_explicit(&state->journal_status,memory_order_acquire)!=FX_Z63_JOURNAL_ON)
+    {
+        s_startup_diag.finished = 1u;
         return;
+    }
     atomic_store_explicit(&state->maintenance_ticks, 0x110u, memory_order_release);
     memset(&s_startup_diag, 0, sizeof(s_startup_diag));
-    fx_z63_timing_begin();
+    /* Measure locally: the shared begin/end pair in port.c is still open
+     * around this call (FX_T_JOURNAL), so a nested fx_z63_timing_begin would
+     * re-arm it and make journal_activate read as the tail of workers. */
+    uint64_t phase_began = fx_card_boot_clock_ms(0);
     FxResult window = wait_for_window();
-    fx_z63_timing_end(FX_T_WAIT_WINDOW);
+    fx_z63_timing_set(FX_T_WAIT_WINDOW, (uint32_t)(fx_card_boot_clock_ms(0) - phase_began));
     s_startup_diag.window_rc=(uint32_t)window;
     atomic_store_explicit(&state->maintenance_ticks, 0x120u | (uint32_t)window, memory_order_release);
-    if(window!=FX_OK)return;
+    if(window!=FX_OK) { s_startup_diag.finished = 1u; return; }
     FxModuleInventory inventory={0};
     atomic_store_explicit(&state->maintenance_ticks, 0x130u, memory_order_release);
-    fx_z63_timing_begin();
+    phase_began = fx_card_boot_clock_ms(0);
     FxResult r=fx_z63_catalog_collect(&inventory);
-    fx_z63_timing_end(FX_T_CATALOG);
+    fx_z63_timing_set(FX_T_CATALOG, (uint32_t)(fx_card_boot_clock_ms(0) - phase_began));
     s_startup_diag.catalog_rc=(uint32_t)r;
     atomic_store_explicit(&state->maintenance_ticks, 0x140u | (uint32_t)r, memory_order_release);
     if(r==FX_OK) {
         atomic_store_explicit(&state->maintenance_ticks, 0x150u, memory_order_release);
-        fx_z63_timing_begin();
+        phase_began = fx_card_boot_clock_ms(0);
         r=start_inventory(state,&inventory);
-        fx_z63_timing_end(FX_T_WORKERS);
+        fx_z63_timing_set(FX_T_WORKERS, (uint32_t)(fx_card_boot_clock_ms(0) - phase_began));
         s_startup_diag.start_rc=(uint32_t)r;
         atomic_store_explicit(&state->maintenance_ticks, 0x160u | (uint32_t)r, memory_order_release);
     }
@@ -357,6 +364,7 @@ void fx_z63_startup_activate(FxZ63PortState *state) {
     if(r==FX_CLOSE)atomic_store_explicit(&state->journal_status,FX_Z63_JOURNAL_CLOSE,memory_order_release);
     if(r!=FX_OK)signal_stop(state);
     atomic_store_explicit(&state->maintenance_ticks, 0x1ffu, memory_order_release);
+    s_startup_diag.finished = 1u;
 }
 
 void fx_z63_startup_stop(FxZ63PortState *state) {

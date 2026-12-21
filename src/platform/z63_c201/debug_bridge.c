@@ -949,6 +949,31 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos,
                               fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u);
     }
+    /* Readiness evidence, so one DIAG read settles which source fired and
+     * what the Port saw: APP_READY ms, Sysc event ids 0..127 as a mask, the
+     * Sysc event count, and menu retries. */
+    pos = diag_append_str(buf, cap, pos, " t_ready=");
+    pos = diag_append_u32(buf, cap, pos, state->boot_app_ready_ms);
+    {
+        extern void fx_z63_port_sysc_seen(uint32_t[4]) __attribute__((weak));
+        extern uint32_t fx_z63_port_sysc_event_count(void) __attribute__((weak));
+        if (fx_z63_port_sysc_seen) {
+            uint32_t seen[4] = {0};
+            fx_z63_port_sysc_seen(seen);
+            pos = diag_append_str(buf, cap, pos, " sysc=");
+            pos = diag_append_hex32(buf, cap, pos, seen[3]);
+            pos = diag_append_hex32(buf, cap, pos, seen[2]);
+            pos = diag_append_hex32(buf, cap, pos, seen[1]);
+            pos = diag_append_hex32(buf, cap, pos, seen[0]);
+        }
+        if (fx_z63_port_sysc_event_count) {
+            pos = diag_append_str(buf, cap, pos, " sysc_n=");
+            pos = diag_append_u32(buf, cap, pos, fx_z63_port_sysc_event_count());
+        }
+    }
+    pos = diag_append_str(buf, cap, pos, " menu_tries=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->menu_retry_ticks, memory_order_relaxed));
     {
         extern void fx_z63_startup_diag(FxZ63StartupDiag *) __attribute__((weak));
         if (fx_z63_startup_diag) {

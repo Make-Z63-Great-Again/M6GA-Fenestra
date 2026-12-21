@@ -189,6 +189,26 @@ static _Atomic uintptr_t *descriptor(void) {
     return (_Atomic uintptr_t *)&setup()->descriptor;
 }
 
+/* Read-only "the stock menu system is up" probe for the Port-judged
+ * APP_READY. Mirrors the checks fx_z63_menu_install makes before it
+ * publishes, plus the font/attribute roots that the text bank needs, so
+ * APP_READY is not raised on a camera whose Setup page, descriptor or text
+ * roots are still being initialised. Never writes; false means "not yet". */
+int fx_z63_stock_menu_ready(void) {
+    FxNativePage *page = setup();
+    uintptr_t stock_addr = stock_descriptor_addr();
+    if ((page->identity >> 16) != SETUP_PAGE ||
+        atomic_load_explicit(descriptor(), memory_order_acquire) != stock_addr)
+        return 0;
+    if (!stock_descriptor_valid((const FxNativeDescriptor *)stock_addr)) return 0;
+    const uint8_t *fonts = (const uint8_t *)atomic_load_explicit(font_root_slot(), memory_order_acquire);
+    const uintptr_t *attributes = (const uintptr_t *)atomic_load_explicit(attribute_root_slot(), memory_order_acquire);
+    if (!fonts || !attributes) return 0;
+    for (uint32_t language = 0u; language < 29u; ++language)
+        if (!attributes[language]) return 0;
+    return 1;
+}
+
 /*
  * Return installed menu state via owner->menu without tying non-Setup pages
  * to Setup's current descriptor pointer (which changes or stays stock outside Setup).
