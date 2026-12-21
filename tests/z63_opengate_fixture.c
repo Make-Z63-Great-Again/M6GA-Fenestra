@@ -375,6 +375,51 @@ static void stock_slots(uint32_t kind, uint32_t rate) {
     set32(SLOT_KEY_0F50, rate);
 }
 
+static void publish_default_policy(void) {
+    FxPlatformOwner owner;
+    memset(&owner, 0, sizeof(owner));
+    owner.owner = 0x61u;
+    owner.generation = 1u;
+    owner.capabilities = FX_SDK_BINDING;
+    const uint64_t token = UINT64_C(0x0061000100000001);
+    uint64_t cookie = 0u;
+    FxZ63OpenGatePolicySet set;
+    memset(&set, 0, sizeof(set));
+    set.expected_revision = fx_z63_opengate_policy_revision(&host_port);
+    FxZ63OpenGatePolicy *p = &set.p;
+    p->file_h265_8 = 2u; p->file_h265_10 = 3u;
+    p->file_prores_422 = 4u; p->file_prores_raw = 5u; p->file_nraw = 6u;
+    p->movie_ready = 1u; p->pipe_running = 2u;
+    p->pipe_class_first = 6u; p->pipe_class_last = 11u;
+    p->prores_422_base = 1u; p->prores_raw_base = 3u; p->prores_request_span = 2u;
+    p->plan_area = 4u;
+    p->plan_6k_mask = (1u << 5) | (1u << 6) | (1u << 9) | (1u << 10) | (1u << 12);
+    p->plan_4k_mask = (1u << 11) | (1u << 13);
+    p->select_always_mask = (1u << 0) | (1u << 1) | (1u << 23);
+    p->select_ext_mask = (1u << 2) | (1u << 3) | (1u << 4) | (1u << 8);
+    p->select_ext_min = 2u;
+    p->select_ext_areas_mask = (1u << 4) | (1u << 5);
+    p->select_noext_area4_mask = (1u << 4) | (1u << 8);
+    p->select_area4_mask = (1u << 5) | (1u << 10) | (1u << 12);
+    p->select_area45_mask = (1u << 6) | (1u << 9) | (1u << 11) | (1u << 13);
+    p->select_flags_mask = 1u; p->select_fallback_max_area = 1u;
+    p->classify_in0 = 5u; p->classify_first = 10u; p->classify_last = 13u;
+    p->classify_mode = 8u;
+    p->frame8_first = 0x3109u; p->frame8_last = 0x310bu;
+    p->frame10_first = 0x311au; p->frame10_last = 0x311cu;
+    p->frame_add = 7u;
+    FxServiceRequest request;
+    memset(&request, 0, sizeof(request));
+    request.arg[2] = FX_Z63_OPENGATE_POLICY;
+    request.bytes = (uint32_t)sizeof(set);
+    memcpy(request.data, &set, sizeof(set));
+    FxServiceReply reply;
+    memset(&reply, 0, sizeof(reply));
+    assert(fx_z63_opengate_resource(FX_RESOURCE_CALL, &owner, token, &cookie, &request,
+                                    &reply) == FX_OK);
+    assert(reply.value[0] == set.expected_revision + 1u);
+}
+
 static void reset(void) {
     memset(stock_words, 0, SPAN_BYTES);
     memset(&host_port, 0, sizeof(host_port));
@@ -396,6 +441,7 @@ static void reset(void) {
     memset(at(BLOCK_OPEN), 0x22, 16u);
     memcpy(at(REC6 + 0x202u), at(BLOCK_STOCK), 16u);
     memcpy(at(REC4 + 0x202u), at(BLOCK_STOCK), 16u);
+    publish_default_policy();
 }
 
 static void test_plan_record(void) {
@@ -1022,6 +1068,78 @@ static void test_af_open_gate(void) {
     (void)af_stock_calls;
 }
 
+static void test_policy_lifecycle(void) {
+    const uint64_t token = UINT64_C(0x0061000100000001);
+    FxPlatformOwner owner;
+    memset(&owner, 0, sizeof(owner));
+    owner.owner = 0x61u;
+    owner.generation = 1u;
+    owner.capabilities = FX_SDK_BINDING;
+    FxServiceRequest request;
+    FxServiceReply reply;
+    FxZ63OpenGatePolicySet set;
+    uint64_t cookie = token;
+
+    reset();
+    uint32_t revision = fx_z63_opengate_policy_revision(&host_port);
+    assert(revision == 1u);
+    memset(&set, 0, sizeof(set));
+    set.expected_revision = revision - 1u;
+    memset(&request, 0, sizeof(request));
+    request.arg[2] = FX_Z63_OPENGATE_POLICY;
+    request.bytes = (uint32_t)sizeof(set);
+    memcpy(request.data, &set, sizeof(set));
+    memset(&reply, 0, sizeof(reply));
+    assert(fx_z63_opengate_resource(FX_RESOURCE_CALL, &owner, token, &cookie, &request,
+                                    &reply) == FX_STALE);
+    set.expected_revision = revision;
+    memcpy(request.data, &set, sizeof(set));
+    assert(fx_z63_opengate_resource(FX_RESOURCE_CALL, &owner, token, &cookie, &request,
+                                    &reply) == FX_ARGUMENT);
+    assert(fx_z63_opengate_policy_revision(&host_port) == revision);
+    assert(fx_z63_opengate_resource(FX_RESOURCE_DETACH, &owner, token + 1u, &cookie,
+                                    0, 0) == FX_STALE);
+
+    /* Idle detach restores the stock geometry and drops the policy while
+     * keeping the revision, so a later publisher must still match it. */
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
+    assert(fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K);
+    assert(fx_z63_opengate_resource(FX_RESOURCE_DETACH, &owner, token, &cookie,
+                                    0, 0) == FX_OK);
+    assert(latch() == 0u && plan_mode() == 0u && tables_are(STOCK_ROWS));
+    assert(fx_z63_opengate_plan_kind() == 0u);
+    assert(fx_z63_opengate_slots_allow(FX_Z63_NRAW_OPENGATE_6K) == 0);
+    assert(fx_z63_opengate_policy_revision(&host_port) == revision);
+
+    /* Busy detach fails closed immediately and defers stock restore until
+     * the movie words are clear. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
+    set32(MOVIE_WORK, 1u);
+    cookie = token;
+    assert(fx_z63_opengate_resource(FX_RESOURCE_DETACH, &owner, token, &cookie,
+                                    0, 0) == FX_OK);
+    assert(fx_z63_opengate_plan_kind() == 0u);
+    assert(tables_are(OPEN6));
+    set32(MOVIE_WORK, 0u);
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == 0u && plan_mode() == 0u && tables_are(STOCK_ROWS));
+    assert(fx_z63_opengate_plan_kind() == 0u);
+
+    /* Republishing after detach uses the unchanged revision and works. */
+    reset();
+    cookie = token;
+    assert(fx_z63_opengate_resource(FX_RESOURCE_DETACH, &owner, token, &cookie,
+                                    0, 0) == FX_OK);
+    revision = fx_z63_opengate_policy_revision(&host_port);
+    publish_default_policy();
+    assert(fx_z63_opengate_policy_revision(&host_port) == revision + 1u);
+}
+
 int main(void) {
     stock_words = calloc(1u, SPAN_BYTES);
     assert(stock_words);
@@ -1034,7 +1152,8 @@ int main(void) {
         {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters},
         {"h265_geometry", test_h265_geometry},     {"af_open_gate", test_af_open_gate},
         {"nraw_opengate_replan_guard", test_nraw_opengate_replan_guard},
-        {"prores_opengate", test_prores_opengate}};
+        {"prores_opengate", test_prores_opengate},
+        {"policy_lifecycle", test_policy_lifecycle}};
     for (uint32_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         current_test = (int)i;
         fprintf(stderr, "test %s\n", tests[i].name);

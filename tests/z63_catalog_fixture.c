@@ -157,6 +157,13 @@ int fx_z63_opengate_prores_geometry(uint32_t file_type, uint32_t kind,
 }
 uint32_t fx_z63_opengate_plan_kind(void) { return 0u; }
 uint32_t fx_z63_opengate_latched_file_type(void) { return 0u; }
+uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *port) { (void)port; return 0u; }
+FxResult fx_z63_opengate_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token,
+                                  uint64_t *cookie, const FxServiceRequest *q,
+                                  FxServiceReply *a) {
+    (void)owner; (void)token; (void)cookie; (void)q; (void)a;
+    return (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
+}
 int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
 uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
                                      uint32_t *done, void *arg) {
@@ -931,7 +938,7 @@ FxResult z63_svc_opengate_status(FxZ63PortState *port, uint32_t file_type,
     status->plan_kind = 0u;
     status->latched_file_type = 0u;
     status->reserved = 0u;
-    status->reserved2 = 0u;
+    status->revision = 0u;
     return FX_OK;
 }
 

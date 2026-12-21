@@ -4,6 +4,7 @@
 #include "fenestra_startup.h"
 #include "module_worker.h"
 #include "record_session.h"
+#include "opengate.h"
 #include "nraw.h"
 #include "prores.h"
 #include "sdk_services/z63_h265_quality.h"
@@ -262,6 +263,8 @@ typedef struct FxZ63PortState {
     /* Menu install retries from the settings worker after APP_READY; resets
      * with the state so each boot gets a full budget. Port-internal only. */
     _Atomic uint32_t menu_retry_ticks;
+    /* Appended last: WLM-published Open Gate format policy (keeps earlier offsets). */
+    FxZ63OpenGateHook opengate_hook;
 } FxZ63PortState;
 
 /* last_act_code values (0 = none recorded yet). */
