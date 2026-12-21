@@ -70,6 +70,9 @@ FxResult fx_card_boot_ensure_ddr_copy(uintptr_t address,uint32_t bytes,uint32_t 
 int fx_card_boot_code_writable(uintptr_t address,uint32_t bytes);
 FxResult fx_card_boot_code_write(uintptr_t address,const void *bytes,uint32_t len);
 uint64_t fx_card_boot_translation(uintptr_t address,uint32_t write);
+int fx_card_boot_is_ddr(uintptr_t address);
+FxResult fx_card_boot_page_origin(uintptr_t address,uint64_t *physical,uint32_t *attributes);
+FxResult fx_card_boot_restore_page_origin(uintptr_t address,uint64_t physical,uint32_t attributes);
 /* Protect a PIE DDR image across all active MMU roots: [base, base+rx_bytes) RX
  * and [base+rx_bytes, base+rx_bytes+rw_bytes) RW+XN, with full cache/TLB sync. */
 FxResult fx_card_boot_protect_rx(uintptr_t base,uint32_t rx_bytes,uint32_t rw_bytes);
@@ -80,6 +83,7 @@ FxResult fx_card_boot_unmap_alias(uintptr_t alias);
 FxResult fx_card_boot_unmap_alias_raw(uintptr_t alias);
 void fx_card_boot_invalidate_tlb(void);
 void fx_card_boot_clean(uintptr_t alias,uint32_t bytes);
+void fx_card_boot_clean_poc(uintptr_t alias,uint32_t bytes);
 void fx_card_boot_sync_instructions(void);
 
 /* Shared boot-control layout in FX_BOOT_CONTROL_ADDRESS (loader_abi = 3):
