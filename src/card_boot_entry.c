@@ -525,6 +525,12 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
         }
     }
 #endif
+    if (event == FX_BOOT_APP_READY && fx_card_boot_control_ready()) {
+        const uintptr_t a = fx_card_boot_active_alias();
+        if (a && fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, a) == FX_OK)
+            atomic_fetch_or_explicit(CTRL_W(a, 4u), FX_BOOT_GATE_APP_READY_SEEN,
+                                     memory_order_release);
+    }
     if (event == FX_BOOT_SHUTDOWN && fx_card_boot_control_ready() &&
         atomic_load_explicit(PHASE_R, memory_order_acquire) != 0u) {
         uintptr_t alias = fx_card_boot_active_alias();

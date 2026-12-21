@@ -43,7 +43,7 @@ extern int fx_z63_ui_tap_preimage_ok(void) __attribute__((weak));
 extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t action) __attribute__((weak));
 
 #define DEBUG_DIAG_PATH FX_Z63_CONFIG_DIR "\\DIAG.TXT"
-#define DEBUG_DIAG_TEMP_PATH DEBUG_DIAG_PATH ".NEW"
+#define DEBUG_DIAG_TEMP_PATH FX_Z63_CONFIG_DIR "\\DIAG.NEW"
 #define DEBUG_FLAG_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".FLG"
 #define DEBUG_FLAG_BAK_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".BAK"
 #define DEBUG_CARD_PREFIX FX_Z63_CONFIG_DIR "\\"
@@ -672,17 +672,19 @@ static uint32_t diag_append_save(char *buf, uint32_t cap, uint32_t pos,
     return diag_append_u32(buf, cap, pos, diag->bytes);
 }
 
+static int name_stem_eq(const char *name, const char *stem)
+{
+    uint32_t i = 0u;
+    if (!name || !stem) return 0;
+    while (stem[i] && name[i] == stem[i]) ++i;
+    return !stem[i] && (!name[i] || (name[i] == '.' && name[i + 1u] == 'w' &&
+                                     name[i + 2u] == 'l' && name[i + 3u] == 'm' &&
+                                     !name[i + 4u]));
+}
+
 static int gyro_module_name(const char *name)
 {
-    static const char id[] = "gyro_gcsv";
-    uint32_t i = 0u;
-    if (!name)
-        return 0;
-    while (id[i] && name[i] == id[i])
-        ++i;
-    return !id[i] && (!name[i] || (name[i] == '.' && name[i + 1u] == 'w' &&
-                                   name[i + 2u] == 'l' && name[i + 3u] == 'm' &&
-                                   !name[i + 4u]));
+    return name_stem_eq(name, "gyro_gcsv") || name_stem_eq(name, "gyroside");
 }
 
 static int gyro_module_snapshot(const FxZ63PortState *state, FxZ63DebugModule *out)
@@ -713,9 +715,10 @@ static void diag_debug_module(const FxZ63PortState *state, uint32_t *loaded,
     for (uint32_t i = 0u; i < count; ++i) {
         FxZ63DebugModule module;
         if (!fx_z63_worker_snapshot(state->workers[i], &module)) continue;
-        /* FxZ63DebugModule.name is a 16-byte wire field, so the .wlm suffix
-         * may be truncated. The stable debug_bridge stem is sufficient. */
-        if (memcmp(module.name, "debug_bridge", 12u) != 0) continue;
+        /* FxZ63DebugModule.name is a 16-byte wire field; match both legacy
+         * long stem and deployed 8.3 filename. */
+        if (memcmp(module.name, "debug_bridge", 12u) != 0 &&
+            !name_stem_eq(module.name, "dbgbrdg")) continue;
         if (loaded) *loaded = 1u;
         if (phase) *phase = module.phase;
         if (entered) *entered = module.entered;
@@ -929,6 +932,44 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                            fx_z63_lut3d_save_diag ? fx_z63_lut3d_save_diag() : 0);
     pos = diag_append_save(buf, cap, pos, " fn3_save",
                            fx_z63_fn3_save_diag ? fx_z63_fn3_save_diag() : 0);
+    pos = diag_append_str(buf, cap, pos, " menu_reason=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->menu_install_reason,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " menu_subfail=0x");
+    pos = diag_append_hex32(buf, cap, pos,
+                            atomic_load_explicit(&state->menu_install_subfail,
+                                                 memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " app_ready=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->app_ready, memory_order_acquire));
+    {
+        extern uint32_t fx_z63_port_app_ready_src(void) __attribute__((weak));
+        pos = diag_append_str(buf, cap, pos, " ar_src=");
+        pos = diag_append_u32(buf, cap, pos,
+                              fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u);
+    }
+    {
+        extern void fx_z63_startup_diag(FxZ63StartupDiag *) __attribute__((weak));
+        if (fx_z63_startup_diag) {
+            FxZ63StartupDiag sd;
+            fx_z63_startup_diag(&sd);
+            pos = diag_append_str(buf, cap, pos, " start=");
+            pos = diag_append_u32(buf, cap, pos, sd.window_rc);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, sd.catalog_rc);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, sd.arm_rc);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, sd.start_rc);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, sd.entered_count);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, sd.failed_count);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, sd.timed_out);
+        }
+    }
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_str(buf, cap, pos, "photo_preimage=");
     pos = diag_append_u32(buf, cap, pos,

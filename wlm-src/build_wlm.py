@@ -16,7 +16,7 @@ REPO = HERE.parent
 
 BCLASS = (
     "false_color", "gyro_gcsv", "h265_quality",
-    "paired_hdr", "photo_presets", "prores_ctrl",
+    "paired_hdr", "photo_presets",
     "r3d_ne", "raw_quality", "video_color_lut",
 )
 

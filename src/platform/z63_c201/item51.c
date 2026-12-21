@@ -75,6 +75,7 @@ static int feature_selectable(FxZ63PortState *port, uint32_t feature) {
         !fx_z63_item51_record_busy();
 }
 
+
 int fx_z63_item51_select_nlog_nr(FxZ63PortState *port, uint32_t level) {
     if (!feature_selectable(port, FX_Z63_ITEM51_ALLOW_NLOG_NR) ||
         level >= FX_Z63_NLOG_NR_COUNT) return 0;
@@ -433,6 +434,7 @@ int fx_z63_imenu_build(FxZ63Item51 *state, const uint16_t *icons_high,
     state->imenu_ready = 1u;
     return 1;
 }
+
 
 int fx_z63_item51_nlog_nr(const FxZ63PortState *port, uint32_t *level) {
     if (!port || !level ||

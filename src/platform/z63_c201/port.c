@@ -70,12 +70,19 @@ extern uintptr_t fx_card_port_state_publish(uintptr_t);
 
 FxZ63PortState *fx_z63_port_state(void) { return (FxZ63PortState *)fx_card_port_state_get(); }
 
+static _Atomic uint32_t s_app_ready_claimed;
+static _Atomic uint32_t s_app_ready_src;
+static _Atomic uint32_t s_app_ready_req_src;
+
 static FxZ63PortState *ensure_state(void) {
     FxZ63PortState *state = fx_z63_port_state();
     if (state) {
         fx_z63_port_merge_early_media(state);
         return state;
     }
+    atomic_store_explicit(&s_app_ready_claimed, 0u, memory_order_release);
+    atomic_store_explicit(&s_app_ready_src, 0u, memory_order_release);
+    atomic_store_explicit(&s_app_ready_req_src, 0u, memory_order_release);
     state = fx_card_boot_allocate(0, (uint32_t)sizeof(*state));
     if (!state) return 0;
     memset(state, 0, sizeof(*state));
@@ -113,6 +120,8 @@ FxResult fx_z63_card_port_attach(void) {
     /* Probe before the gate arms features: arming the debug bridge opens the
      * PTP endpoint only when the preimage check has passed. */
     fx_z63_ptp_probe(state);
+    /* Reserve FxZ63Menu RAM before plugin workers claim heap (no card/UI I/O). */
+    fx_z63_menu_reserve(state);
 #if defined(__aarch64__)
     /* Boot Fenestra gate (first boot defaults ON -> auto-enables MiSans ZH_CN.HIF
      * as fid 2; saved OFF keeps stock font). APP_READY retries if early FS fails. */
@@ -162,6 +171,77 @@ static void shutdown_port(void) {
     fx_card_port_uninstall();
 }
 
+void fx_z63_port_request_late_app_ready(uint32_t src) {
+    uint32_t expected = 0u;
+    if (src && !atomic_load_explicit(&s_app_ready_claimed, memory_order_acquire))
+        (void)atomic_compare_exchange_strong_explicit(&s_app_ready_req_src, &expected, src,
+                                                      memory_order_release, memory_order_relaxed);
+}
+
+uint32_t fx_z63_port_take_late_app_ready(void) {
+    return atomic_exchange_explicit(&s_app_ready_req_src, 0u, memory_order_acq_rel);
+}
+
+uint32_t fx_z63_port_app_ready_src(void) {
+    return atomic_load_explicit(&s_app_ready_src, memory_order_acquire);
+}
+
+void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
+    if (!state || fx_card_port_boot_aborted()) return;
+    if (atomic_exchange_explicit(&s_app_ready_claimed, 1u, memory_order_acq_rel)) return;
+    atomic_store_explicit(&s_app_ready_src, src, memory_order_release);
+    fx_z63_bootdiag_enable();
+    fx_z63_bootdiag_write(src == 1u ? "app_ready" : src == 2u ? "app_ready_late_gate" : "app_ready_late_ui");
+    /* Boot record in the ring log so a DIAG.TXT store that fails at
+     * APP_READY still leaves a readable trace (DIAG head / bridge). */
+    fx_z63_debug_log(&state->debug, 1u /* info */,
+                     (uint32_t)fx_card_boot_clock_ms(0),
+                     src == 1u ? "boot app_ready" : src == 2u ? "boot app_ready late(gate)" : "boot app_ready late(ui)");
+    const uint64_t app_began = fx_card_boot_clock_ms(0);
+    fx_z63_gyro_mark_app_ready(state);
+    fx_z63_timing_begin();
+#if defined(__aarch64__)
+    (void)fx_z63_fenestra_gate_boot(state);
+    (void)fx_z63_assets_font_boot(state);
+#endif
+    atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
+    (void)fx_z63_fenestra_gate_r3d_retry(state);
+    if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV)) {
+        fx_z63_gyro_set_enabled(state, 1);
+        if (fx_z63_gyro_route_set(state, 1) < 0) {
+            fx_z63_gyro_set_enabled(state, 0);
+            (void)fx_z63_fenestra_gate_set_feature(state, Z63_FEATURE_GYRO_GCSV, 0);
+        }
+    }
+    fx_z63_timing_end(FX_T_APP_GATE);
+    if (fx_z63_photo_enhance_menu_allowed(state))
+        fx_z63_photo_enhance_arm(state);
+    fx_z63_timing_begin();
+    fx_z63_menu_reserve(state);
+    if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
+        fx_z63_menu_install(state);
+    fx_z63_bootdiag_write("menu_install");
+    /* Persist legacy FXGT1/2/3 -> FXGT4 upgrade only AFTER menu_install
+     * so a slow or failing save can never hide or delay the menu. */
+    (void)fx_z63_fenestra_gate_persist_pending(state);
+    (void)fx_z63_diag_dump_now(state);
+#if defined(__aarch64__)
+    /* After the Port menu: Fn3 touches only stock sites it does not use. */
+    fx_z63_fn3_boot(state);
+#endif
+    fx_z63_timing_end(FX_T_MENU_INSTALL);
+    fx_z63_timing_set(FX_T_APP_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - app_began));
+    uint32_t worker_ms[16] = {0};
+    uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
+    if (workers > 16u) workers = 16u;
+    for (uint32_t i = 0u; i < workers; ++i)
+        worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
+    fx_z63_timing_write(worker_ms, workers);
+    (void)fx_z63_boot_record_write(state);
+    /* Best effort only. APP_READY must not wait on card I/O. */
+    (void)fx_z63_diag_dump_now(state);
+}
+
 uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
     if (event == FX_BOOT_SHUTDOWN) shutdown_port();
@@ -193,54 +273,9 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     if (removed_before_mount)
         fx_z63_port_media_reinsert(fx_z63_port_state());
     if (event == FX_BOOT_APP_READY && !fx_card_port_boot_aborted()) {
-        fx_z63_bootdiag_enable();
-        fx_z63_bootdiag_write("app_ready");
         FxZ63PortState *state = ensure_state();
-        if (state) {
-            /* Boot record in the ring log so a DIAG.TXT store that fails at
-             * APP_READY still leaves a readable trace (DIAG head / bridge). */
-            fx_z63_debug_log(&state->debug, 1u /* info */,
-                             (uint32_t)fx_card_boot_clock_ms(0), "boot app_ready");
-            const uint64_t app_began = fx_card_boot_clock_ms(0);
-            fx_z63_gyro_mark_app_ready(state);
-            fx_z63_timing_begin();
-#if defined(__aarch64__)
-            (void)fx_z63_fenestra_gate_boot(state);
-            (void)fx_z63_assets_font_boot(state);
-#endif
-            atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
-            (void)fx_z63_fenestra_gate_r3d_retry(state);
-            if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV)) {
-                fx_z63_gyro_set_enabled(state, 1);
-                if (fx_z63_gyro_route_set(state, 1) < 0) {
-                    fx_z63_gyro_set_enabled(state, 0);
-                    (void)fx_z63_fenestra_gate_set_feature(state, Z63_FEATURE_GYRO_GCSV, 0);
-                }
-            }
-            fx_z63_timing_end(FX_T_APP_GATE);
-            if (fx_z63_photo_enhance_menu_allowed(state))
-                fx_z63_photo_enhance_arm(state);
-            fx_z63_timing_begin();
-            if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
-                fx_z63_menu_install(state);
-            fx_z63_bootdiag_write("menu_install");
-            (void)fx_z63_diag_dump_now(state);
-#if defined(__aarch64__)
-            /* After the Port menu: Fn3 touches only stock sites it does not use. */
-            fx_z63_fn3_boot(state);
-#endif
-            fx_z63_timing_end(FX_T_MENU_INSTALL);
-            fx_z63_timing_set(FX_T_APP_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - app_began));
-            uint32_t worker_ms[16] = {0};
-            uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
-            if (workers > 16u) workers = 16u;
-            for (uint32_t i = 0u; i < workers; ++i)
-                worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
-            fx_z63_timing_write(worker_ms, workers);
-            (void)fx_z63_boot_record_write(state);
-            /* Best effort only. APP_READY must not wait on card I/O. */
-            (void)fx_z63_diag_dump_now(state);
-        }
+        if (state)
+            fx_z63_port_run_app_ready_once(state, 1u);
     }
     return result;
 #endif

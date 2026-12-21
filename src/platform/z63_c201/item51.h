@@ -193,6 +193,7 @@ int fx_z63_item51_master(const FxZ63Item51 *);
 int fx_z63_item51_feature_allowed(const FxZ63Item51 *, uint32_t);
 int fx_z63_item51_record_busy(void);
 int fx_z63_item51_toggle_master(struct FxZ63PortState *);
+
 int fx_z63_item51_select_nlog_nr(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_log_type(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_view_assist(struct FxZ63PortState *, uint32_t);
@@ -218,6 +219,7 @@ int fx_z63_item51_select_opengate_for_file(struct FxZ63PortState *, uint32_t, ui
                                            uint32_t);
 int fx_z63_item51_choose_opengate_row(struct FxZ63PortState *, uint32_t, uint32_t);
 void fx_z63_item51_clear_opengate(struct FxZ63PortState *);
+
 int fx_z63_item51_nlog_nr(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_log_type(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_view_assist(const struct FxZ63PortState *, uint32_t *);

@@ -5,6 +5,7 @@
 #include "module_worker.h"
 #include "record_session.h"
 #include "nraw.h"
+#include "prores.h"
 #include "sdk_services/z63_h265_quality.h"
 #include "item51.h"
 #include "desqueeze_hook.h"
@@ -225,9 +226,43 @@ typedef struct FxZ63PortState {
     FxZ63DesqHook desq_hook;
     /* Appended after the V4 state tail: WLM-published N-RAW hook policy. */
     FxZ63NrawHook nraw_hook;
+    /* Appended after the N-RAW slot: WLM-published ProRes hook policy. */
+    FxZ63ProResHook prores_hook;
     /* z63.menu v2 self-declared rows. Appended last; earlier offsets stay stable. */
     FxZ63Menu2State menu2;
+    /* Pre-reserved menu state (allocated before plugin workers start) and
+     * install diagnostics dumped to DIAG.TXT. Appended last. */
+    void *menu_reserved;
+    _Atomic uint32_t menu_install_reason;
+    _Atomic uint32_t menu_install_subfail;
 } FxZ63PortState;
+
+/* menu_install_reason codes (0 = installed OK). */
+enum {
+    FX_Z63_MENU_OK = 0u,
+    FX_Z63_MENU_ERR_STATE = 1u,
+    FX_Z63_MENU_ERR_SETUP_PAGE = 2u,
+    FX_Z63_MENU_ERR_SETUP_DESC = 3u,
+    FX_Z63_MENU_ERR_DONOR_ROW = 4u,
+    FX_Z63_MENU_ERR_FONTS = 5u,
+    FX_Z63_MENU_ERR_ALLOC = 6u,
+    FX_Z63_MENU_ERR_MAIN_BUILD = 7u,
+    FX_Z63_MENU_ERR_CATEGORY_BUILD = 8u,
+    FX_Z63_MENU_ERR_TEXT_BANK = 9u,
+    FX_Z63_MENU_ERR_PUBLISH_MENU = 10u,
+    FX_Z63_MENU_ERR_PUBLISH_FONTS = 11u,
+    FX_Z63_MENU_ERR_PUBLISH_DESC = 12u,
+};
+/* menu_install_subfail bits: optional submenus skipped without hiding main menu. */
+enum {
+    FX_Z63_MENU_SUB_VIDEO   = 1u << 0,
+    FX_Z63_MENU_SUB_MONITOR = 1u << 1,
+    FX_Z63_MENU_SUB_BL      = 1u << 2,
+    FX_Z63_MENU_SUB_LUT     = 1u << 3,
+    FX_Z63_MENU_SUB_WAV     = 1u << 4,
+    FX_Z63_MENU_SUB_PHOTO   = 1u << 5,
+    FX_Z63_MENU_SUB_FRAME   = 1u << 6,
+};
 
 FxZ63PortState *fx_z63_port_state(void);
 uint32_t fx_z63_plugin_result_count(const FxZ63PortState *);
@@ -244,6 +279,11 @@ void fx_z63_port_card_io_rejected(void);
 void fx_z63_port_merge_early_media(FxZ63PortState *);
 FxResult fx_z63_card_port_attach(void);
 uint64_t fx_z63_card_port_dispatch(void *, uint32_t);
+void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src);
+void fx_z63_port_request_late_app_ready(uint32_t src);
+uint32_t fx_z63_port_take_late_app_ready(void);
+uint32_t fx_z63_port_app_ready_src(void);
+void fx_z63_menu_reserve(FxZ63PortState *);
 void fx_z63_menu_install(FxZ63PortState *);
 FxResult fx_z63_startup_inspect(FxZ63PortState *);
 FxResult fx_z63_startup_arm(FxZ63PortState *);
@@ -254,6 +294,16 @@ int fx_z63_startup_unclean(void);
 FxResult fx_z63_boot_record_write(FxZ63PortState *);
 void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
+typedef struct {
+    uint32_t window_rc;
+    uint32_t catalog_rc;
+    uint32_t arm_rc;
+    uint32_t start_rc;
+    uint32_t entered_count;
+    uint32_t failed_count;
+    uint32_t timed_out;
+} FxZ63StartupDiag;
+void fx_z63_startup_diag(FxZ63StartupDiag *out);
 void fx_z63_startup_activate(FxZ63PortState *);
 void fx_z63_startup_stop(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);

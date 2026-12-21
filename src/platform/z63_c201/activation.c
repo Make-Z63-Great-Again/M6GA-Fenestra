@@ -127,8 +127,15 @@ static FxResult wait_for_window(void) {
 }
 
 /* One shared budget for every entry: a late or stuck plugin never adds its
- * own timeout to the others, and at worst is isolated below. */
-enum { ENTRY_WAIT_TICKS=1000u, ENTRY_WAIT_MS=5u };
+ * own timeout to the others, and at worst is isolated below. 15s leaves room
+ * when 23 plugins contend on a slow real-card FS. */
+enum { ENTRY_WAIT_TICKS=3000u, ENTRY_WAIT_MS=5u };
+
+static FxZ63StartupDiag s_startup_diag;
+
+void fx_z63_startup_diag(FxZ63StartupDiag *out) {
+    if (out) *out = s_startup_diag;
+}
 
 static void record(FxZ63PortState *state,uint32_t index,const char *name,uint32_t stage,FxResult result,
                    uint32_t phase,uint64_t began,const FxZ63PluginFail *fail) {
@@ -195,10 +202,13 @@ static void start_workers(FxZ63PortState *state,const FxModuleInventory *invento
  * the worker's own finish() releases its service state, so nothing is freed
  * here and no lock is left held. */
 static FxResult wait_entries(FxZ63PortState *state,uint32_t started,uint64_t began) {
-    uint32_t entered=0u,done=0u;
+    uint32_t entered=0u,done=0u,timed_out=0u,interrupted=0u;
     for(uint32_t i=0u;i<started;++i)if(recorded(state,i))++done;
     for(uint32_t tick=0u;tick<ENTRY_WAIT_TICKS && done<started;++tick) {
-        if(!fx_z63_port_can_start_workers())return FX_INTERRUPTED;
+        if(!fx_z63_port_can_start_workers()) {
+            interrupted=1u;
+            break;
+        }
         for(uint32_t i=0u;i<started;++i) {
             if(recorded(state,i))continue;
             FxZ63ModuleWorker *worker=state->workers[i];
@@ -213,15 +223,24 @@ static FxResult wait_entries(FxZ63PortState *state,uint32_t started,uint64_t beg
             }
         }
         FxResult r=fx_card_boot_wait_ms(0,ENTRY_WAIT_MS);
-        if(r!=FX_OK)return r;
+        if(r!=FX_OK) { interrupted=1u; break; }
     }
     for(uint32_t i=0u;i<started;++i) {
         if(recorded(state,i))continue;
+        ++timed_out;
         fx_z63_worker_request_stop(state->workers[i]);
-        record(state,i,fx_z63_worker_name(state->workers[i]),FX_Z63_PLUGIN_ISOLATED,FX_TIMEOUT,
+        record(state,i,fx_z63_worker_name(state->workers[i]),FX_Z63_PLUGIN_ISOLATED,
+               interrupted?FX_INTERRUPTED:FX_TIMEOUT,
                fx_z63_worker_phase(state->workers[i]),began,0);
     }
-    return entered?FX_OK:FX_IO;
+    s_startup_diag.entered_count=entered;
+    s_startup_diag.failed_count=started>=entered?started-entered:0u;
+    s_startup_diag.timed_out=timed_out;
+    /* Keep already-entered healthy plugins running if only slow/late ones missed
+     * the budget; tear down all only when boot was aborted or media removed. */
+    if(interrupted && (fx_card_port_boot_aborted() || fx_z63_port_media_removed()))
+        return FX_INTERRUPTED;
+    return entered?FX_OK:(interrupted?FX_INTERRUPTED:FX_IO);
 }
 
 uint32_t fx_z63_plugin_result_count(const FxZ63PortState *state) {
@@ -267,6 +286,7 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
     state->plugin_results=fx_card_boot_allocate(0,count*(uint32_t)sizeof(*state->plugin_results));
     if(state->plugin_results)memset(state->plugin_results,0,count*(uint32_t)sizeof(*state->plugin_results));
     FxResult r=fx_z63_startup_arm(state);
+    s_startup_diag.arm_rc=(uint32_t)r;
     if(r!=FX_OK) {
         fx_card_boot_release(0,state->workers);
         state->workers=0;
@@ -310,9 +330,11 @@ void fx_z63_startup_activate(FxZ63PortState *state) {
     if(atomic_load_explicit(&state->journal_status,memory_order_acquire)!=FX_Z63_JOURNAL_ON)
         return;
     atomic_store_explicit(&state->maintenance_ticks, 0x110u, memory_order_release);
+    memset(&s_startup_diag, 0, sizeof(s_startup_diag));
     fx_z63_timing_begin();
     FxResult window = wait_for_window();
     fx_z63_timing_end(FX_T_WAIT_WINDOW);
+    s_startup_diag.window_rc=(uint32_t)window;
     atomic_store_explicit(&state->maintenance_ticks, 0x120u | (uint32_t)window, memory_order_release);
     if(window!=FX_OK)return;
     FxModuleInventory inventory={0};
@@ -320,12 +342,14 @@ void fx_z63_startup_activate(FxZ63PortState *state) {
     fx_z63_timing_begin();
     FxResult r=fx_z63_catalog_collect(&inventory);
     fx_z63_timing_end(FX_T_CATALOG);
+    s_startup_diag.catalog_rc=(uint32_t)r;
     atomic_store_explicit(&state->maintenance_ticks, 0x140u | (uint32_t)r, memory_order_release);
     if(r==FX_OK) {
         atomic_store_explicit(&state->maintenance_ticks, 0x150u, memory_order_release);
         fx_z63_timing_begin();
         r=start_inventory(state,&inventory);
         fx_z63_timing_end(FX_T_WORKERS);
+        s_startup_diag.start_rc=(uint32_t)r;
         atomic_store_explicit(&state->maintenance_ticks, 0x160u | (uint32_t)r, memory_order_release);
     }
     fx_modules_destroy(&inventory);

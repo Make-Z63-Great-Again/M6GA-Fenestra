@@ -213,17 +213,33 @@ static uint32_t pc_stock_hsfc_values(uint32_t hdr, uint32_t raw,
     return (hdr == 1u && raw == 0u && (release - 3u) < 4u) ? 1u : 0u;
 }
 
+static int pc_he_release(uint32_t release, uint32_t compression) {
+    return (release - 3u) < 4u && (compression == 3u || compression == 4u);
+}
+
+static uint32_t pc_live_display(uint32_t release, uint32_t quality,
+                                uint32_t compression, uint32_t jpeg_tier) {
+    if (!pc_he_release(release, compression) || jpeg_tier > 2u)
+        return UINT32_MAX;
+    if (quality == FX_Z63_PC_FRAME_MODE_RAW)
+        return 3u;
+    if (quality == FX_Z63_PC_FRAME_MODE_JPEG)
+        return 5u + jpeg_tier;
+    if (quality == FX_Z63_PC_FRAME_MODE_RAWJPEG)
+        return jpeg_tier;
+    return UINT32_MAX;
+}
+
 int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow) {
-    const int live = pc_live_control(fx_z63_port_state()) ? 1 : 0;
-    if (!shadow || !plan_word(&s_plan.valid) ||
-        plan_word(&s_plan.control_on) != (uint32_t)live ||
-        plan_word(&s_plan.release) != release ||
-        plan_word(&s_plan.quality) != shadow[0x0cu / 4u] ||
-        plan_word(&s_plan.compression) != shadow[0xdcu / 4u] ||
-        plan_word(&s_plan.jpeg_tier) != shadow[0x37cu / 4u] ||
-        plan_word(&s_plan.star) != shadow[0x3a8u / 4u])
+    if (!shadow || !plan_word(&s_plan.valid) || !pc_live_control(fx_z63_port_state()))
         return 0;
-    return plan_word(&s_plan.combo_enabled) ? 1 : 0;
+    const uint32_t quality = shadow[0x0cu / 4u];
+    const uint32_t compression = shadow[0xdcu / 4u];
+    const uint32_t jpeg_tier = shadow[0x37cu / 4u];
+    const uint32_t star = shadow[0x3a8u / 4u];
+    return quality == FX_Z63_PC_FRAME_MODE_RAWJPEG &&
+        pc_he_release(release, compression) &&
+        jpeg_tier <= 2u && star <= 1u;
 }
 
 FxZ63PcRing *fx_z63_pc_ring(void) {
@@ -278,28 +294,18 @@ uint32_t fx_z63_pc_hsfc(void) {
     const uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
     const uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
     const uint32_t stock = pc_stock_hsfc_values(hdr, raw, release);
-    if (!plan_word(&s_plan.valid) ||
-        plan_word(&s_plan.control_on) != (uint32_t)(pc_live_control(port) ? 1 : 0) ||
-        plan_word(&s_plan.hdr_mode) != hdr ||
-        plan_word(&s_plan.raw_lossless) != raw ||
-        plan_word(&s_plan.release) != release ||
-        plan_word(&s_plan.compression) != compression)
+    if (!plan_word(&s_plan.valid) || !pc_live_control(port))
         return stock;
-    return plan_word(&s_plan.hsfc_result);
+    return pc_he_release(release, compression) ? 0u : stock;
 }
 
 static uint32_t pc_plan_display(FxZ63PortState *port) {
-    if (!plan_word(&s_plan.valid) ||
-        plan_word(&s_plan.control_on) != (uint32_t)(pc_live_control(port) ? 1 : 0) ||
-        plan_word(&s_plan.release) != fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE) ||
-        plan_word(&s_plan.quality) != fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY) ||
-        plan_word(&s_plan.compression) !=
-            fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION) ||
-        plan_word(&s_plan.jpeg_tier) !=
-            fx_z63_raw_setting_get(FX_Z63_PC_KEY_JPEG_TIER))
+    if (!plan_word(&s_plan.valid) || !pc_live_control(port))
         return UINT32_MAX;
-    return plan_word(&s_plan.display_valid)
-        ? plan_word(&s_plan.display_quality) : UINT32_MAX;
+    return pc_live_display(fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE),
+                           fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY),
+                           fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION),
+                           fx_z63_raw_setting_get(FX_Z63_PC_KEY_JPEG_TIER));
 }
 
 uint32_t fx_z63_pc_quality_read(uint32_t key) {
@@ -379,24 +385,19 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t *reaso
 
 static int pc_admit(FxZ63PortState *port, uint64_t req, uint64_t ids,
                     uint64_t q, uint32_t *mode) {
-    if (!plan_word(&s_plan.valid) ||
-        !plan_word(&s_plan.control_on) ||
-        plan_word(&s_plan.control_on) !=
-            (uint32_t)(pc_live_control(port) ? 1 : 0) ||
-        !plan_word(&s_plan.selected))
+    if (!plan_word(&s_plan.valid) || !pc_live_control(port))
         return 0;
-    uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
-    uint32_t quality = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
-    uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
-    if (plan_word(&s_plan.release) != release ||
-        plan_word(&s_plan.quality) != quality ||
-        plan_word(&s_plan.compression) != compression)
+    const uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
+    const uint32_t quality = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
+    const uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+    if (!pc_he_release(release, compression))
         return 0;
-    const uint32_t planned = plan_word(&s_plan.selected_mode);
-    if (planned != FX_Z63_PC_FRAME_MODE_RAWJPEG &&
-        planned != FX_Z63_PC_FRAME_MODE_RAW)
+    if (quality == FX_Z63_PC_FRAME_MODE_RAWJPEG)
+        *mode = FX_Z63_PC_FRAME_MODE_RAWJPEG;
+    else if (quality == FX_Z63_PC_FRAME_MODE_RAW)
+        *mode = FX_Z63_PC_FRAME_MODE_RAW;
+    else
         return 0;
-    *mode = planned;
     uint32_t reason = 0u;
     if (pc_frame(req, ids, q, &reason) != 0u)
         return 1;
@@ -596,24 +597,22 @@ FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
     const FxResult snap = z63_svc_raw_precapture_snapshot(port, &in);
     if (snap != FX_OK)
         return snap;
-    const int current = plan_word(&s_plan.valid) &&
-        plan_word(&s_plan.control_on) == in.control_on &&
-        plan_word(&s_plan.hdr_mode) == in.hdr_mode &&
-        plan_word(&s_plan.raw_lossless) == in.raw_lossless &&
-        plan_word(&s_plan.release) == in.release &&
-        plan_word(&s_plan.quality) == in.quality &&
-        plan_word(&s_plan.compression) == in.compression &&
-        plan_word(&s_plan.jpeg_tier) == in.jpeg_tier &&
-        plan_word(&s_plan.star) == in.star;
+    const uint32_t stock_hsfc = pc_stock_hsfc_values(in.hdr_mode, in.raw_lossless, in.release);
+    const int active = plan_word(&s_plan.valid) && in.control_on;
+    const uint32_t hsfc = (active && pc_he_release(in.release, in.compression))
+        ? 0u : stock_hsfc;
+    uint32_t selected_mode = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    if (active && pc_he_release(in.release, in.compression) &&
+        (in.quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG ||
+         in.quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW))
+        selected_mode = in.quality;
     const FxZ63PcRing *ring = &port->precapture;
     status->allowed = in.control_on;
     status->release = in.release;
     status->quality = in.quality;
     status->compression = in.compression;
-    status->frame_mode = current ? plan_word(&s_plan.status_frame_mode)
-        : FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
-    status->hsfc = current ? plan_word(&s_plan.status_hsfc)
-        : pc_stock_hsfc_values(in.hdr_mode, in.raw_lossless, in.release);
+    status->frame_mode = hsfc ? FX_Z63_RAW_PRECAPTURE_FRAME_JPEG : selected_mode;
+    status->hsfc = hsfc;
     status->ring_used = ring->used;
     status->ring_rejected = ring->rejected;
     status->admitted = ring->admitted;

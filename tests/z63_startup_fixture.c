@@ -74,7 +74,7 @@ static const char *const paths[] = {
     "A:\\FENESTRA\\B_236BBD.FLG", "A:\\FENESTRA\\S_236BBD.0", "A:\\FENESTRA\\S_236BBD.1",
 };
 /* Boot record sink: its own buffer so the journal asserts stay untouched. */
-static char bootrec[2048];
+static char bootrec[3072];
 static uint32_t bootrec_len,bootrec_writes;
 static int is_bootrec(const char *path) { return !strcmp(path,"A:\\FENESTRA\\BOOTREC.TXT"); }
 enum { MOCK_LIMIT=16u };
@@ -125,7 +125,9 @@ int32_t fx_z63_native_task_create(const void *task) {
     return 3;
 }
 int32_t fx_z63_native_task_resume(int32_t task) {
-    assert(task == 3 && settings_task[16]);
+    uintptr_t entry = 0u;
+    memcpy(&entry, settings_task + 16, sizeof(entry));
+    assert(task == 3 && entry);
     ++settings_resumes;
     return 0;
 }
@@ -136,7 +138,9 @@ uintptr_t fx_card_port_state_publish(uintptr_t candidate) {
     atomic_store(&port->fenestra_master_on, 1u);
     return (uintptr_t)port;
 }
+void fx_z63_menu_reserve(FxZ63PortState *p) { (void)p; }
 void fx_z63_menu_install(FxZ63PortState *p) { assert(port && p == port); ++menu_calls; }
+int fx_z63_fenestra_gate_persist_pending(FxZ63PortState *p) { (void)p; return 0; }
 int fx_z63_data_service_guard_active(void) { return port && atomic_load(&port->nvm_guard_latched); }
 int fx_card_port_can_start_workers(void) { return guard && window && claimed && !closing && !aborted; }
 int fx_card_port_workers_confirmed(void) { return confirmed; }
@@ -610,13 +614,13 @@ int main(int argc, char **argv) {
     /* Late plugins share one budget instead of stacking per-worker timeouts,
      * and are stopped on their own once it runs out. */
     reset();guard=window=catalog=1;catalog_count=3u;stall_mask=5u;sizes[2]=FX_STARTUP_RECORD;
-    assert(attach()==FX_OK && confirmed && entry_waits==1000u);
+    assert(attach()==FX_OK && confirmed && entry_waits==3000u);
     assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
-           plugin.result==FX_TIMEOUT && plugin.elapsed_ms>=5000u && mocks[0].stop);
+           plugin.result==FX_TIMEOUT && plugin.elapsed_ms>=15000u && mocks[0].stop);
     assert(fx_z63_plugin_result_get(port,2u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
-           plugin.result==FX_TIMEOUT && plugin.elapsed_ms==5000u && mocks[2].stop);
+           plugin.result==FX_TIMEOUT && plugin.elapsed_ms==15000u && mocks[2].stop);
     assert(fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
-           plugin.elapsed_ms<5000u && mocks[1].phase==FX_Z63_WORKER_ACTIVE && !mocks[1].stop);
+           plugin.elapsed_ms<15000u && mocks[1].phase==FX_Z63_WORKER_ACTIVE && !mocks[1].stop);
     event(FX_BOOT_SHUTDOWN);
     assert(removes==1u && !sizes[0]);
 

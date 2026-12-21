@@ -95,7 +95,8 @@ void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
     }
     if (len < sizeof(text) - 1u) text[len++] = '\n';
     text[len] = '\0';
-    int32_t fd = fx_z63_journal_native_open("A:\\FENESTRA\\LOADTIME.TXT", 0x301u, FX_Z63_WRITE_ATTR);
+    (void)fx_z63_journal_native_remove("A:\\FENESTRA\\LOADTIME.TXT");
+    int32_t fd = fx_z63_journal_native_open("A:\\FENESTRA\\LOADTIME.TXT", 0x302u, FX_Z63_WRITE_ATTR);
     if (fd < 0) return;
     uint32_t written = 0u;
     (void)fx_z63_journal_native_write(fd, text, len, &written, 0);

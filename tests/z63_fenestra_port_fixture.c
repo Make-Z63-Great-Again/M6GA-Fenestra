@@ -427,7 +427,7 @@ int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode) {
         g_diag_cfg_pos = 0u;
         return 13;
     }
-    if (strcmp(path, "A:\\FENESTRA\\DIAG.TXT.NEW") == 0) {
+    if (strcmp(path, "A:\\FENESTRA\\DIAG.NEW") == 0) {
         if (!g_diag_new_present) return -1;
         g_diag_new_pos = 0u;
         return 15;
@@ -511,7 +511,7 @@ uint32_t fx_card_boot_close(void *ctx, int32_t fd) {
 
 uint32_t fx_z63_journal_native_remove(const char *path) {
     if (!path) return 1u;
-    if (strcmp(path, "A:\\FENESTRA\\DIAG.TXT.NEW") == 0) {
+    if (strcmp(path, "A:\\FENESTRA\\DIAG.NEW") == 0) {
         ++g_diag_remove_calls;
         g_diag_new_present = 0;
         g_diag_new_len = 0u;
@@ -536,7 +536,7 @@ uint32_t fx_z63_pixel_card_rename(const char *from, const char *to) {
         return 1u;
     }
     if (!from || !to) return 1u;
-    if (strcmp(from, "A:\\FENESTRA\\DIAG.TXT.NEW") != 0 ||
+    if (strcmp(from, "A:\\FENESTRA\\DIAG.NEW") != 0 ||
         strcmp(to, "A:\\FENESTRA\\DIAG.TXT") != 0 ||
         !g_diag_new_present) return 1u;
     memcpy(g_diag_cfg, g_diag_new, g_diag_new_len);
@@ -559,11 +559,11 @@ int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t at
         return 21;
     }
     if (path && strcmp(path, "A:\\FENESTRA\\DIAG.TXT") == 0) {
-        /* DIAG.TXT is never rewritten in place: the dump uses DIAG.TXT.NEW. */
+        /* DIAG.TXT is never rewritten in place: the dump uses DIAG.NEW. */
         ++g_diag_live_write_opens;
         return -1;
     }
-    if (path && strcmp(path, "A:\\FENESTRA\\DIAG.TXT.NEW") == 0) {
+    if (path && strcmp(path, "A:\\FENESTRA\\DIAG.NEW") == 0) {
         g_diag_new_open_flags = flags;
         g_diag_new_open_attr = attr;
         if (g_diag_new_open_error != 0) return g_diag_new_open_error;
@@ -612,18 +612,40 @@ void fx_z63_startup_stop(FxZ63PortState *p) { (void)p; }
 FxResult fx_z63_boot_record_write(FxZ63PortState *p) { (void)p; return FX_OK; }
 void fx_z63_record_session_init(FxZ63RecordSession *r) { memset(r, 0, sizeof(*r)); }
 void fx_z63_nraw_init(FxZ63Nraw *n) { memset(n, 0, sizeof(*n)); }
-FxResult fx_z63_prores_restore(FxZ63PortState *p, uint32_t m) { (void)m; ++g_prores_restore_calls; if (p) p->prores_captured = 0u; return FX_OK; }
-int fx_z63_prores_read(FxZ63PortState *p, uint32_t *v, uint32_t *r, uint32_t *w,
-                       uint32_t movie, int admitted) {
+void fx_z63_prores_master_off(FxZ63PortState *p) {
+    ++g_prores_restore_calls;
+    if (p) {
+        p->prores_captured = 0u;
+        p->prores_pending = 0u;
+        p->prores_grade = FX_Z63_PRO_RES_HQ;
+        atomic_store_explicit(&p->prores_deferred, 0u, memory_order_release);
+    }
+}
+int fx_z63_prores_bridge_read(FxZ63PortState *p, uint32_t *v, uint32_t *r, uint32_t *w,
+                              uint32_t movie) {
     (void)p;
+    (void)movie;
     if (v) *v = 0u;
     if (r) *r = 1u;
-    if (w) *w = movie == 0u && admitted ? 1u : 0u;
+    if (w) *w = 0u;
     return 1;
 }
-FxResult fx_z63_prores_apply(FxZ63PortState *p, uint32_t v, uint32_t m, int a) {
-    (void)p; (void)v; (void)m; (void)a;
-    return FX_OK;
+FxResult fx_z63_prores_resource(uint32_t op, FxPlatformOwner *owner,
+                                uint64_t token, uint64_t *cookie,
+                                const FxServiceRequest *q, FxServiceReply *a) {
+    (void)owner; (void)q; (void)a;
+    if (!cookie) return FX_ARGUMENT;
+    if (op == FX_RESOURCE_ATTACH) {
+        if (*cookie) return FX_BUSY;
+        *cookie = token;
+        return FX_OK;
+    }
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+        if (*cookie != token) return FX_STALE;
+        if (op == FX_RESOURCE_DETACH) *cookie = 0u;
+        return FX_OK;
+    }
+    return op == FX_RESOURCE_CALL ? FX_CAPABILITY : FX_ARGUMENT;
 }
 void fx_z63_imenu_prepare(FxZ63PortState *p) { (void)p; }
 FxResult fx_z63_video_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
@@ -1238,6 +1260,8 @@ int main(void) {
 
     /* 1. First boot defaults master ON, enables ZH_CN.HIF, projects Setup rows. */
     assert(fx_z63_fenestra_gate_boot(&state1) == Z63_GATE_OK);
+    assert(g_gate_cfg_present == 0);
+    atomic_store(&state1.app_ready, 1u);
     assert(state1.fenestra_master_on == 1u);
     assert(fx_z63_item51_master(&state1.item51) == 1);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_NRAW_OPENGATE));
@@ -1290,8 +1314,13 @@ int main(void) {
     assert(state1.fenestra_adapter.font_armed == 1);
     assert(g_hif_opens == 1u);
     assert(g_gate_cfg_present == 1);
+    fx_z63_menu_reserve(&state1);
+    void *reserved1 = state1.menu_reserved;
+    assert(reserved1 != 0);
     fx_z63_menu_install(&state1);
-    assert(state1.menu != 0u);
+    assert(state1.menu == (uintptr_t)reserved1);
+    assert(state1.menu_reserved == 0);
+    assert(atomic_load(&state1.menu_install_reason) == FX_Z63_MENU_OK);
 
     FxNativePage *fen_page = fx_z63_menu_page(2u, 0x7000u);
     assert(fen_page != &g_setup_page);
@@ -1667,6 +1696,8 @@ int main(void) {
         fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[r3d_row].word[0],
                          &txt, &txt_bytes);
         assert(u16_eq(txt, u"R3D NE 录制: 关闭"));
+        /* Verify pre-APP_READY toggle defers R3D patch install until APP_READY. */
+        atomic_store(&state1.app_ready, 0u);
         assert(row_select_cb(video_cat_menu, r3d_row)(0) == 1u);
         assert(atomic_load(&state1.r3d_pending) == 1u);
         assert(atomic_load(&state1.r3d_written) == 0u);
@@ -1681,6 +1712,8 @@ int main(void) {
         assert(fx_z63_fenestra_feature_allowed(&state1, "video_color_lut") == 1);
         assert(z63_fenestra_adapter_feature_enabled(&state1.fenestra_adapter,
                                                     Z63_FEATURE_VIDEO_COLOR_LUT) == 1);
+        /* Verify pre-APP_READY toggle defers R3D patch install until APP_READY. */
+        atomic_store(&state1.app_ready, 0u);
         assert(row_select_cb(video_cat_menu, r3d_row)(0) == 1u);
         assert(atomic_load(&state1.r3d_pending) == 0u);
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIDEO_COLOR_LUT, 0) ==
@@ -1875,6 +1908,7 @@ int main(void) {
     FxNativeDescriptor *va_off_desc = (FxNativeDescriptor *)(uintptr_t)
         fx_z63_menu_page(2u, 0x700bu)->descriptor;
     assert(va_off_desc->count == 4u);
+
     {
         const FxPlatform *platform = fx_z63_sdk_platform();
         const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
@@ -2272,6 +2306,7 @@ int main(void) {
     fx_z63_ptp_probe(&legacy);
     assert(fx_z63_fenestra_gate_boot(&legacy) == Z63_GATE_OK);
     assert(legacy.fenestra_master_on == 0u);
+    atomic_store(&legacy.app_ready, 1u);
     assert(fx_z63_fenestra_gate_set_master(&legacy, 1) == Z63_GATE_OK);
     assert(g_gate_open_flags == 0x301u);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "h265_quality") == 1);
@@ -2308,11 +2343,20 @@ int main(void) {
         fx_z63_debug_prepare(&upgraded);
         fx_z63_ptp_probe(&upgraded);
         assert(fx_z63_fenestra_gate_boot(&upgraded) == Z63_GATE_OK);
+        /* Legacy upgrade must not write GATE.CFG during boot; defer until APP_READY. */
+        assert(memcmp(g_gate_cfg, "FXGT3\0\0", 8u) == 0);
         assert(upgraded.fenestra_master_on == 1u);
         assert(!fx_z63_fenestra_gate_feature_enabled(&upgraded, Z63_FEATURE_DEBUG_BRIDGE));
         assert(!fx_z63_fenestra_gate_feature_enabled(&upgraded, Z63_FEATURE_CARD_WRITE));
         assert(upgraded.debug.enabled == 0u && upgraded.debug.write_enabled == 0u);
         assert(atomic_load(&upgraded.ptp.enabled) == 0u);
+        /* Still deferred before APP_READY. */
+        assert(fx_z63_fenestra_gate_persist_pending(&upgraded) == Z63_GATE_OK);
+        assert(memcmp(g_gate_cfg, "FXGT3\0\0", 8u) == 0);
+        /* Persists FXGT4 once APP_READY is set. */
+        atomic_store(&upgraded.app_ready, 1u);
+        assert(fx_z63_fenestra_gate_persist_pending(&upgraded) == Z63_GATE_OK);
+        assert(memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
     }
     g_gate_cfg_present = 1;
     g_gate_cfg_len = 24u;
@@ -2373,6 +2417,7 @@ int main(void) {
     fx_z63_debug_prepare(&state4);
     fx_z63_ptp_probe(&state4);
     assert(fx_z63_fenestra_gate_boot(&state4) == Z63_GATE_OK);
+    atomic_store(&state4.app_ready, 1u);
     assert(fx_z63_fenestra_gate_set_feature(&state4, Z63_FEATURE_DEBUG_BRIDGE, 1) == Z63_GATE_OK);
     assert(state4.fenestra_adapter.gate.last_result == Z63_GATE_OK);
     assert(state4.fenestra_adapter.last_result == Z63_GATE_OK);

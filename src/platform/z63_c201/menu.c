@@ -212,7 +212,6 @@ int fx_z63_menu_ready_state(FxZ63MenuTextState *out) {
 }
 
 #if defined(__aarch64__)
-#include "prores_writer_routes.h"
 #define VIDEO_FN(address, type) ((type)(uintptr_t)(address))
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 static uint32_t video_get(uint32_t key) {
@@ -229,13 +228,8 @@ static uint32_t video_parent(void) {
 }
 
 static int video_grades(FxZ63PortState *owner) {
-#if FX_Z63_PRO_RES_WRITER
-    return fx_z63_fenestra_feature_allowed(owner, "prores_ctrl") &&
-           fx_z63_prores_writer_route_available(owner);
-#else
     (void)owner;
     return 0;
-#endif
 }
 
 static int video_logs(FxZ63PortState *owner) {
@@ -294,13 +288,6 @@ static uint64_t video_file_entry(FxNativePage *p) {
         for (unsigned i = 4u; i <= 6u; i++)
             fx_z63_bl_stock_row_state((uintptr_t)p, i, !grades);
         fx_z63_bl_stock_row_state((uintptr_t)p, 13u, !r3d);
-    }
-    if (s && video_grades(s->owner) && menu_file_type() == 4u) {
-        uint32_t grade = s->owner->prores_grade;
-        if (grade && grade <= 3u) {
-            video_mark(p, PR_HQ, 0u);
-            r = video_mark(p, PR_STD + grade - 1u, 1u);
-        }
     }
     video_help(p);
     return r;
@@ -371,7 +358,7 @@ static void video_pick(FxNativePage **nav) {
         VIDEO_FN(0x40590fc0u, void (*)(FxNativePage **))(nav);
         return;
     }
-    int grade = video_grade(parent), logs = video_logs(s->owner), grades = video_grades(s->owner);
+    int logs = video_logs(s->owner), grades = video_grades(s->owner);
     if (!video_admit(parent, row, logs, grades, fx_z63_item51_record_busy())) return;
     if (video_raw(parent)) {
         /* RAW tone keys only accept SDR (0) and N-Log (2); keep stock pick. */
@@ -386,16 +373,7 @@ static void video_pick(FxNativePage **nav) {
     if (prior < 1u || prior > 6u || before > (parent == HV10 ? 3u : 2u)) return;
     if (logs) (void)fx_z63_item51_log_type(s->owner, &old);
     if (old != log && fx_z63_item51_apply_log_type(s->owner, log)) return;
-    int capture = !s->owner->prores_captured;
     int applied = video_pair(key, type, tone);
-    if (applied && grade >= 0 && grades) {
-        applied = fx_z63_prores_apply(s->owner, (uint32_t)grade, 0u, 1) == FX_OK;
-        if (capture && s->owner->prores_captured) {
-            s->owner->prores_saved_type = prior;
-            s->owner->prores_saved_tone = before;
-        }
-        if (!applied) s->video_fault = 1u;
-    }
     if (!applied) {
         if (!video_pair(key, prior, before)) s->video_fault = 1u;
         if (old != log && fx_z63_item51_apply_log_type(s->owner, old)) s->video_fault = 1u;
@@ -501,6 +479,7 @@ static uint32_t handled(void *context) {
     return 1u;
 }
 
+
 #define WAV_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
@@ -586,6 +565,7 @@ static uint32_t select_lut_next_page(void *context) {
         if (state) (void)fx_z63_lut3d_apply_photo_log(state->owner, (value)); \
         return 1u; \
     }
+
 WAV_CHOICE(select_wav_off, 0u)
 WAV_CHOICE(select_wav_1, 1u)
 WAV_CHOICE(select_wav_2, 2u)
@@ -1081,6 +1061,7 @@ static int sync_layouts(FxZ63Menu *state) {
     if (!state || !state->owner)
         return 0;
     uint32_t feature_mask = 0u;
+
     if (fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
         feature_mask |= FX_Z63_VIDEO_FEATURE_NLOG_NR;
     const int enable_va =
@@ -1299,21 +1280,60 @@ static int install_lut_menus(FxZ63Menu *state,
                                 callbacks) == FX_OK;
 }
 
+static void menu_note_reason(FxZ63PortState *owner, uint32_t reason) {
+    if (owner)
+        atomic_store_explicit(&owner->menu_install_reason, reason, memory_order_release);
+}
+
+static void menu_note_subfail(FxZ63PortState *owner, uint32_t bit) {
+    if (owner)
+        atomic_fetch_or_explicit(&owner->menu_install_subfail, bit, memory_order_release);
+}
+
+void fx_z63_menu_reserve(FxZ63PortState *owner) {
+    if (!owner || owner->menu_reserved ||
+        atomic_load_explicit(&owner->menu, memory_order_acquire))
+        return;
+    /* Pure RAM allocation before plugin workers start; zero card or UI I/O. */
+    owner->menu_reserved = fx_card_boot_allocate(0, (uint32_t)sizeof(FxZ63Menu));
+}
+
+static uint32_t lut_current_log(const FxZ63PortState *owner) {
+    uint32_t log = FX_Z63_LOG_NLOG;
+    (void)fx_z63_item51_log_type(owner, &log);
+    return log < FX_Z63_LOG_COUNT ? log : FX_Z63_LOG_NLOG;
+}
+
+/* An empty folder is a finished scan too: without that the page getter would
+ * read the card again on every call. */
+static void lut_list_refresh(FxZ63Menu *state) {
+    const uint32_t log = lut_current_log(state->owner);
+    if (fx_z63_lut3d_scan(state->owner) >= 0)
+        state->lut_scanned_log = log;
+}
+
 void fx_z63_menu_install(FxZ63PortState *owner) {
     if (!owner || atomic_load_explicit(&owner->menu, memory_order_acquire))
         return;
+    atomic_store_explicit(&owner->menu_install_subfail, 0u, memory_order_release);
     FxNativePage *page = setup();
     uintptr_t stock_addr = stock_descriptor_addr();
     if ((page->identity >> 16) != SETUP_PAGE ||
-        atomic_load_explicit(descriptor(), memory_order_acquire) != stock_addr)
+        atomic_load_explicit(descriptor(), memory_order_acquire) != stock_addr) {
+        menu_note_reason(owner, FX_Z63_MENU_ERR_SETUP_PAGE);
         return;
+    }
     const FxNativeDescriptor *stock = (const FxNativeDescriptor *)stock_addr;
-    if (!stock_descriptor_valid(stock))
+    if (!stock_descriptor_valid(stock)) {
+        menu_note_reason(owner, FX_Z63_MENU_ERR_SETUP_DESC);
         return;
+    }
     const FxNativeRow *rows = (const FxNativeRow *)stock->rows;
     const FxNativeEvent *navigation = stock_navigation();
-    if (rows[DONOR_ROW].word[0] != 912u || navigation[55].event != 0x3f2u)
+    if (rows[DONOR_ROW].word[0] != 912u || navigation[55].event != 0x3f2u) {
+        menu_note_reason(owner, FX_Z63_MENU_ERR_DONOR_ROW);
         return;
+    }
     _Atomic uintptr_t *font_root = font_root_slot();
     _Atomic uintptr_t *attribute_root = attribute_root_slot();
     const uint8_t *fonts = (const uint8_t *)atomic_load_explicit(font_root, memory_order_acquire);
@@ -1340,15 +1360,20 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         video_descriptor->header != UINT64_C(0x43cb3758) ||
         video_descriptor->rows != UINT64_C(0x43cb3868) ||
         video_descriptor->events != UINT64_C(0x43cb4028) ||
-        video_descriptor->count != FX_Z63_VIDEO_STOCK_ROWS)
-        return;
-    video_rows = (const FxNativeRow *)video_descriptor->rows;
-    video_events = (const uintptr_t *)video_descriptor->events;
-    if (video_rows[NRAW_DONOR_ROW].word[6] != FX_Z63_VIDEO_NRAW_STOCK_ROW_ID ||
-        !video_events[NRAW_DONOR_ROW] ||
-        video_rows[19].word[6] != FX_Z63_VIDEO_ISO_STOCK_ROW_ID ||
-        !video_events[19])
-        return;
+        video_descriptor->count != FX_Z63_VIDEO_STOCK_ROWS) {
+        video = 0; video_descriptor = 0;
+        menu_note_subfail(owner, FX_Z63_MENU_SUB_VIDEO);
+    } else {
+        video_rows = (const FxNativeRow *)video_descriptor->rows;
+        video_events = (const uintptr_t *)video_descriptor->events;
+        if (video_rows[NRAW_DONOR_ROW].word[6] != FX_Z63_VIDEO_NRAW_STOCK_ROW_ID ||
+            !video_events[NRAW_DONOR_ROW] ||
+            video_rows[19].word[6] != FX_Z63_VIDEO_ISO_STOCK_ROW_ID ||
+            !video_events[19]) {
+            video = 0; video_descriptor = 0; video_rows = 0; video_events = 0;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_VIDEO);
+        }
+    }
     monitor = (const FxNativePage *)(uintptr_t)MONITOR_PAGE_ADDRESS;
     monitor_descriptor = (const FxNativeDescriptor *)(uintptr_t)MONITOR_DESCRIPTOR;
     if (monitor->identity != UINT32_C(0x01930002) ||
@@ -1357,19 +1382,25 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         monitor_descriptor->header != MONITOR_HEADER ||
         monitor_descriptor->rows != MONITOR_ROWS_ADDRESS ||
         monitor_descriptor->events != MONITOR_EVENTS_ADDRESS ||
-        monitor_descriptor->count != FX_Z63_MONITOR_STOCK_ROWS)
-        return;
-    monitor_rows = (const FxNativeRow *)monitor_descriptor->rows;
-    monitor_events = (const uintptr_t *)monitor_descriptor->events;
-    if (monitor_rows[MONITOR_VIEW_ASSIST_ROW].word[6] !=
-            FX_Z63_MONITOR_VIEW_ASSIST_ROW_ID ||
-        !monitor_events[MONITOR_VIEW_ASSIST_ROW])
-        return;
-    monitor_row29 = (const FxNativeEvent *)(uintptr_t)MONITOR_ROW29_EVENTS;
-    if (monitor_rows[MONITOR_BL_ROW].word[6] != MONITOR_BL_ROW_ID ||
-        monitor_events[MONITOR_BL_ROW] != (uintptr_t)monitor_row29 ||
-        monitor_row29[BL_EVENT_COUNT - 1u].event != UINT64_C(0x3f2))
-        monitor_row29 = 0;
+        monitor_descriptor->count != FX_Z63_MONITOR_STOCK_ROWS) {
+        monitor = 0; monitor_descriptor = 0;
+        menu_note_subfail(owner, FX_Z63_MENU_SUB_MONITOR);
+    } else {
+        monitor_rows = (const FxNativeRow *)monitor_descriptor->rows;
+        monitor_events = (const uintptr_t *)monitor_descriptor->events;
+        if (monitor_rows[MONITOR_VIEW_ASSIST_ROW].word[6] !=
+                FX_Z63_MONITOR_VIEW_ASSIST_ROW_ID ||
+            !monitor_events[MONITOR_VIEW_ASSIST_ROW]) {
+            monitor = 0; monitor_descriptor = 0; monitor_rows = 0; monitor_events = 0;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_MONITOR);
+        } else {
+            monitor_row29 = (const FxNativeEvent *)(uintptr_t)MONITOR_ROW29_EVENTS;
+            if (monitor_rows[MONITOR_BL_ROW].word[6] != MONITOR_BL_ROW_ID ||
+                monitor_events[MONITOR_BL_ROW] != (uintptr_t)monitor_row29 ||
+                monitor_row29[BL_EVENT_COUNT - 1u].event != UINT64_C(0x3f2))
+                monitor_row29 = 0;
+        }
+    }
     /* The sound page's EG image address is not mapped at menu install. */
     sound = fx_z63_page_original(2u, FX_Z63_SOUND_PAGE);
     sound_descriptor = (const FxNativeDescriptor *)(uintptr_t)SOUND_DESCRIPTOR;
@@ -1410,23 +1441,28 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
             video_descriptor->count != FX_Z63_VIDEO_STOCK_ROWS ||
             video_rows[NRAW_DONOR_ROW].word[6] != FX_Z63_VIDEO_NRAW_STOCK_ROW_ID ||
             video_rows[19].word[6] != FX_Z63_VIDEO_ISO_STOCK_ROW_ID ||
-            !video_events[NRAW_DONOR_ROW] || !video_events[19])
-            return;
+            !video_events[NRAW_DONOR_ROW] || !video_events[19]) {
+            video = 0; video_descriptor = 0; video_rows = 0; video_events = 0;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_VIDEO);
+        }
     }
-    if (!fonts || !attributes || !attributes[1])
+    if (!fonts || !attributes || !attributes[1]) {
+        menu_note_reason(owner, FX_Z63_MENU_ERR_FONTS);
         return;
+    }
 
-    FxZ63Menu *state = fx_card_boot_allocate(0, (uint32_t)sizeof(*state));
-    if (!state)
+    int used_reserved = owner->menu_reserved != 0;
+    FxZ63Menu *state = used_reserved
+        ? (FxZ63Menu *)owner->menu_reserved
+        : fx_card_boot_allocate(0, (uint32_t)sizeof(*state));
+    if (!state) {
+        menu_note_reason(owner, FX_Z63_MENU_ERR_ALLOC);
         return;
+    }
     memset(state, 0, sizeof(*state));
     state->owner = owner;
     state->lut_scanned_log = UINT32_MAX;
-    if (fx_z63_lut3d_scan(owner) > 0) {
-        uint32_t init_log = FX_Z63_LOG_NLOG;
-        (void)fx_z63_item51_log_type(owner, &init_log);
-        state->lut_scanned_log = init_log < FX_Z63_LOG_COUNT ? init_log : FX_Z63_LOG_NLOG;
-    }
+    lut_list_refresh(state);
     state->layout_mask = UINT32_MAX;
     state->donor_row = &rows[DONOR_ROW];
     state->nav_terminal = 0x3f2u;
@@ -1466,7 +1502,8 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                              main_entries, (uint32_t)(sizeof(main_entries) / sizeof(*main_entries)), callbacks) != FX_OK ||
         fx_native_menu_link(state->entry, state->navigation, main_profile.terminal, main_profile.select_events,
                             (uintptr_t)handled, FENESTRA_PAGE) != FX_OK) {
-        fx_card_boot_release(0, state);
+        if (!used_reserved) fx_card_boot_release(0, state);
+        menu_note_reason(owner, FX_Z63_MENU_ERR_MAIN_BUILD);
         return;
     }
     for (uint32_t i = 0u; i < 8u; ++i)
@@ -1479,10 +1516,12 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                              CAT_FOCUS_TITLE_TEXT, Z63_CATEGORY_FOCUS, callbacks) ||
         !build_category_menu(state, &state->system_menu, SYSTEM_CATEGORY_PAGE,
                              CAT_SYSTEM_TITLE_TEXT, Z63_CATEGORY_SYSTEM, callbacks)) {
-        fx_card_boot_release(0, state);
+        if (!used_reserved) fx_card_boot_release(0, state);
+        menu_note_reason(owner, FX_Z63_MENU_ERR_CATEGORY_BUILD);
         return;
     }
     if (video && video_descriptor && video_rows && video_events) {
+
         const FxNativeEntry nlonr_entries[] = {
             {NLONR_OPT_TEXT, 0x7e40u, 0u, 0u, (uintptr_t)select_nlog_nr_high, NLONR_OPTION_PAGE},
             {NLONR_OPT_TEXT + 1u, 0x7e41u, 0u, 0u, (uintptr_t)select_nlog_nr_normal, NLONR_OPTION_PAGE},
@@ -1497,31 +1536,31 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                                  NLONR_TITLE_TEXT, nlonr_entries,
                                  (uint32_t)(sizeof(nlonr_entries) / sizeof(*nlonr_entries)),
                                  callbacks) != FX_OK) {
-            fx_card_boot_release(0, state);
-            return;
-        }
-        state->video_page = *video;
-        state->video_descriptor = *video_descriptor;
-        state->video_descriptor.rows = (uintptr_t)state->video_rows;
-        state->video_descriptor.events = (uintptr_t)state->video_events;
-        state->video_page.descriptor = (uintptr_t)&state->video_descriptor;
-        state->stock_video_rows = video_rows;
-        state->stock_video_events = video_events;
-        state->stock_video_donor = &video_rows[NRAW_DONOR_ROW];
-        state->video_installed = 1u;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_VIDEO);
+        } else {
+            state->video_page = *video;
+            state->video_descriptor = *video_descriptor;
+            state->video_descriptor.rows = (uintptr_t)state->video_rows;
+            state->video_descriptor.events = (uintptr_t)state->video_events;
+            state->video_page.descriptor = (uintptr_t)&state->video_descriptor;
+            state->stock_video_rows = video_rows;
+            state->stock_video_events = video_events;
+            state->stock_video_donor = &video_rows[NRAW_DONOR_ROW];
+            state->video_installed = 1u;
 #if defined(__aarch64__)
-        const FxNativePage *ft = fx_z63_page_original(2u, VIDEO_FILE);
-        const FxNativePage *tn = fx_z63_page_original(2u, VIDEO_TONE);
-        if (video_original(ft, 0) && video_original(tn, 1)) {
-            video_build(&state->files, ft, (uintptr_t)video_file_entry, 0, PRORES_OPT_TEXT);
-            state->files.rows[13].word[0] = R3D_FILE_TEXT;
-            video_build(&state->tones, tn, (uintptr_t)video_tone_entry, (uintptr_t)video_pick, LOG_OPT_TEXT);
-            state->files.callbacks[4] = (uintptr_t)video_file_refresh;
-            video_bind_moves(&state->files, 0, (uintptr_t)video_move);
-            video_bind_moves(&state->tones, 1, (uintptr_t)video_move);
-            state->video_ready = 1u;
-        }
+            const FxNativePage *ft = fx_z63_page_original(2u, VIDEO_FILE);
+            const FxNativePage *tn = fx_z63_page_original(2u, VIDEO_TONE);
+            if (video_original(ft, 0) && video_original(tn, 1)) {
+                video_build(&state->files, ft, (uintptr_t)video_file_entry, 0, PRORES_OPT_TEXT);
+                state->files.rows[13].word[0] = R3D_FILE_TEXT;
+                video_build(&state->tones, tn, (uintptr_t)video_tone_entry, (uintptr_t)video_pick, LOG_OPT_TEXT);
+                state->files.callbacks[4] = (uintptr_t)video_file_refresh;
+                video_bind_moves(&state->files, 0, (uintptr_t)video_move);
+                video_bind_moves(&state->tones, 1, (uintptr_t)video_move);
+                state->video_ready = 1u;
+            }
 #endif
+        }
     }
     if (monitor && monitor_descriptor && monitor_rows && monitor_events) {
         const FxNativeEntry va_entries[] = {
@@ -1538,35 +1577,32 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                                  VA_TITLE_TEXT, va_entries,
                                  (uint32_t)(sizeof(va_entries) / sizeof(*va_entries)),
                                  callbacks) != FX_OK) {
-            fx_card_boot_release(0, state);
-            return;
-        }
-        state->monitor_page = *monitor;
-        state->monitor_descriptor = *monitor_descriptor;
-        memcpy(state->monitor_rows, monitor_rows, sizeof(state->monitor_rows));
-        memcpy(state->monitor_events, monitor_events, sizeof(state->monitor_events));
-        state->monitor_descriptor.rows = (uintptr_t)state->monitor_rows;
-        state->monitor_descriptor.events = (uintptr_t)state->monitor_events;
-        state->monitor_page.descriptor = (uintptr_t)&state->monitor_descriptor;
-        state->stock_monitor_rows = monitor_rows;
-        state->stock_monitor_events = monitor_events;
-        state->monitor_installed = 1u;
-        if (!install_blacklevel_menu(state, monitor_row29, callbacks)) {
-            fx_card_boot_release(0, state);
-            return;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_MONITOR);
+        } else {
+            state->monitor_page = *monitor;
+            state->monitor_descriptor = *monitor_descriptor;
+            memcpy(state->monitor_rows, monitor_rows, sizeof(state->monitor_rows));
+            memcpy(state->monitor_events, monitor_events, sizeof(state->monitor_events));
+            state->monitor_descriptor.rows = (uintptr_t)state->monitor_rows;
+            state->monitor_descriptor.events = (uintptr_t)state->monitor_events;
+            state->monitor_page.descriptor = (uintptr_t)&state->monitor_descriptor;
+            state->stock_monitor_rows = monitor_rows;
+            state->stock_monitor_events = monitor_events;
+            state->monitor_installed = 1u;
+            if (!install_blacklevel_menu(state, monitor_row29, callbacks)) {
+                menu_note_subfail(owner, FX_Z63_MENU_SUB_BL);
+            }
         }
     }
     if (state->video_installed && state->monitor_installed &&
         !install_lut_menus(state, video, video_rows, monitor, monitor_rows)) {
-        fx_card_boot_release(0, state);
-        return;
+        menu_note_subfail(owner, FX_Z63_MENU_SUB_LUT);
     }
     (void)sync_layouts(state);
     if (sound && sound_descriptor && sound_rows && sound_events) {
         if (!install_wav_menu(state, sound, sound_descriptor,
                               sound_rows, sound_events)) {
-            fx_card_boot_release(0, state);
-            return;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_WAV);
         }
     }
 
@@ -1588,8 +1624,8 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
             page_tone->identity != UINT32_C(0x002d0002) ||
             page_tone->descriptor != UINT64_C(0xa028d8600) ||
             page_tone->callbacks != UINT64_C(0xa028f36f0)) {
-            fx_card_boot_release(0, state);
-            return;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_PHOTO);
+            goto photo_done;
         }
         const FxNativeDescriptor *desc_image =
             (const FxNativeDescriptor *)(uintptr_t)UINT64_C(0xa028d8560);
@@ -1620,8 +1656,8 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
             events_image[1] != UINT64_C(0x43f0a920) ||
             events_area[4] != UINT64_C(0x43f0b420) ||
             events_tone[0] != UINT64_C(0x43f0b660)) {
-            fx_card_boot_release(0, state);
-            return;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_PHOTO);
+            goto photo_done;
         }
         const FxNativeEvent *handlers_image =
             (const FxNativeEvent *)(uintptr_t)events_image[1];
@@ -1642,8 +1678,8 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
             fx_z63_photo_tone_layout(
                 &state->tone_menu, page_tone, desc_tone, rows_tone, events_tone,
                 handlers_tone, SDR_MODE_TEXT, FX_Z63_PHOTO_SDR_PAGE) != FX_OK) {
-            fx_card_boot_release(0, state);
-            return;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_PHOTO);
+            goto photo_done;
         }
         const FxNativeEntry sdr_entries[] = {
             {SDR_OPT_TEXT, 0x7f73u, 0u, 0u,
@@ -1659,14 +1695,15 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         if (fx_native_menu_build(
                 &state->sdr_menu, &sdr_profile, FX_Z63_PHOTO_SDR_PAGE,
                 SDR_TITLE_TEXT, sdr_entries, 2u, callbacks) != FX_OK) {
-            fx_card_boot_release(0, state);
-            return;
+            menu_note_subfail(owner, FX_Z63_MENU_SUB_PHOTO);
+            goto photo_done;
         }
         state->photo_stock_image = page_image;
         state->photo_stock_area = page_area;
         state->photo_stock_tone = page_tone;
         state->photo_installed = 1u;
     }
+photo_done:
     {
         const FxNativePage *frame = (const FxNativePage *)(uintptr_t)FRAME_PAGE_ADDRESS;
         const FxNativeDescriptor *frame_descriptor =
@@ -1710,13 +1747,15 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     if (fx_native_text_bank_create((FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release}, fonts, attributes,
                                    FENESTRA_TEXT, 29u, z63_menu2_text_end(), fonts[912],
                                    ((const uint8_t *)attributes[1])[912], &bank) != FX_OK) {
-        fx_card_boot_release(0, state);
+        if (!used_reserved) fx_card_boot_release(0, state);
+        menu_note_reason(owner, FX_Z63_MENU_ERR_TEXT_BANK);
         return;
     }
     uintptr_t empty = 0u;
     if (fx_card_port_boot_aborted() || !atomic_compare_exchange_strong(&owner->menu, &empty, (uintptr_t)state)) {
         fx_card_boot_release(0, bank);
-        fx_card_boot_release(0, state);
+        if (!used_reserved) fx_card_boot_release(0, state);
+        menu_note_reason(owner, FX_Z63_MENU_ERR_PUBLISH_MENU);
         return;
     }
     uintptr_t stock_font = (uintptr_t)fonts;
@@ -1725,7 +1764,8 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     if (!atomic_compare_exchange_strong(font_root, &stock_font, (uintptr_t)bank->fonts)) {
         fx_card_boot_release(0, bank);
         atomic_store_explicit(&owner->menu, 0u, memory_order_release);
-        fx_card_boot_release(0, state);
+        if (!used_reserved) fx_card_boot_release(0, state);
+        menu_note_reason(owner, FX_Z63_MENU_ERR_PUBLISH_FONTS);
         return;
     }
     if (atomic_compare_exchange_strong(attribute_root, &stock_attributes, (uintptr_t)bank->attributes)) {
@@ -1733,6 +1773,8 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         if (!fx_card_port_boot_aborted()) {
             atomic_store_explicit(&state->ready, 1u, memory_order_release);
             if (atomic_compare_exchange_strong(descriptor(), &stock_descriptor, (uintptr_t)&state->descriptor)) {
+                owner->menu_reserved = 0;
+                menu_note_reason(owner, FX_Z63_MENU_OK);
                 if (fx_z63_item51_master(&owner->item51))
                     fx_z63_imenu_prepare(owner);
                 return;
@@ -1746,7 +1788,8 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     (void)atomic_compare_exchange_strong(font_root, &new_font, (uintptr_t)fonts);
     /* The bank was visible to stock readers, but the menu descriptor was never published. */
     atomic_store_explicit(&owner->menu, 0u, memory_order_release);
-    fx_card_boot_release(0, state);
+    if (!used_reserved) fx_card_boot_release(0, state);
+    menu_note_reason(owner, FX_Z63_MENU_ERR_PUBLISH_DESC);
 }
 
 static int custom_option_page(uint32_t page) {
@@ -1766,7 +1809,13 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0;
     if (page == SETUP_PAGE) {
         FxZ63PortState *owner = fx_z63_port_state();
-        if (owner) fx_z63_menu_install(owner);
+        if (owner) {
+            extern void fx_z63_port_request_late_app_ready(uint32_t) __attribute__((weak));
+            if (fx_z63_port_request_late_app_ready &&
+                !atomic_load_explicit(&owner->app_ready, memory_order_acquire))
+                fx_z63_port_request_late_app_ready(3u);
+            fx_z63_menu_install(owner);
+        }
         return fx_z63_page_original(group, id);
     }
     FxZ63PortState *owner = fx_z63_port_state();
@@ -1842,20 +1891,14 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
 #endif
                 if (page == VIDEO_PAGE && state->video_feature_mask != 0u)
                     return &state->video_page;
+
                 if (page == NLONR_OPTION_PAGE &&
                     fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
                     return &state->nlonr_menu.page;
                 if (page == LUT_OPTION_PAGE &&
                     fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut")) {
-                    uint32_t cur_log = FX_Z63_LOG_NLOG;
-                    (void)fx_z63_item51_log_type(state->owner, &cur_log);
-                    if (cur_log >= FX_Z63_LOG_COUNT)
-                        cur_log = FX_Z63_LOG_NLOG;
-                    if (fx_z63_lut3d_file_count(state->owner) == 0u ||
-                        state->lut_scanned_log != cur_log) {
-                        if (fx_z63_lut3d_scan(state->owner) > 0)
-                            state->lut_scanned_log = cur_log;
-                    }
+                    if (state->lut_scanned_log != lut_current_log(state->owner))
+                        lut_list_refresh(state);
                     return &state->lut_menu.page;
                 }
                 if (page == LUT_SETTINGS_PAGE &&
@@ -1906,11 +1949,10 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0u;
 #if defined(__aarch64__)
     FxZ63Menu *state = menu_state();
-    if (state && (page == SETUP_PAGE || page == LUT_OPTION_PAGE ||
-                  page == VA_OPTION_PAGE ||
-                  0 || page == LUT_SETTINGS_PAGE ||
-                  0))
-        (void)fx_z63_lut3d_scan(state->owner);
+    /* This runs on the UI thread and a scan reads the card, so only the pages
+     * that show the LUT list pay for it. */
+    if (state && (page == LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE))
+        lut_list_refresh(state);
     if (state && page == VA_OPTION_PAGE &&
         fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist")) {
         uint32_t native = 0u;
@@ -1932,6 +1974,7 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         int enabled = 0;
         if (state->video_installed) {
             enabled =
+
                 (page == NLONR_OPTION_PAGE &&
                  fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr")) ||
                 (page == LUT_OPTION_PAGE &&
