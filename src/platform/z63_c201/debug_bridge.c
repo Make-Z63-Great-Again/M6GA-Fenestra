@@ -246,6 +246,19 @@ int fx_z63_debug_write_arm(FxZ63PortState *state, int enable) {
     return ok;
 }
 
+/* Plan A: debug frames stay QUEUED until the camera.debug.control WLM takes
+ * them with PTP_NEXT. With no owner attached (plugin off, not yet started or
+ * faulted) nothing would ever answer and every later submit is BUSY: the USB
+ * side sees a dead endpoint. The settings worker closes that gap by polling
+ * once per tick; the backend answers debug frames with UNSUPPORTED without
+ * touching the card or debug_lock. Runs off the USB task. */
+void fx_z63_debug_orphan_poll(FxZ63PortState *state) {
+    if (!state || state->debug.attached ||
+        !atomic_load_explicit(&state->ptp.enabled, memory_order_acquire))
+        return;
+    fx_z63_ptp_poll();
+}
+
 void fx_z63_debug_shutdown(FxZ63PortState *state) {
     if (!state) return;
     /* Shutdown must never wait on a bridge that is stuck inside the card
@@ -439,6 +452,56 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
 
 /* Plan A control binding: only a loaded WLM owner may attach. It receives a
  * typed primitive call surface and drives the async PTP_NEXT/COMMIT handoff. */
+/* Long card reads (listing, chunks, DIAG, audit, flag) run without debug_lock:
+ * the USB/session task, shutdown and revoke all need that lock and must never
+ * wait behind a slow card job. The decision (attached, enabled) is made under
+ * the lock and re-checked after the card call; the card access itself is
+ * serialized by debug_card_lock inside the primitives. RAM-only commands and
+ * the 512-byte upload steps stay inside: they own fs_write bookkeeping, which
+ * disable/abort reset under the same lock. */
+static int command_touches_card(uint32_t command) {
+    switch (command) {
+    case FX_Z63_DEBUG_CONTROL_FS_STAT:
+    case FX_Z63_DEBUG_CONTROL_FS_READ_CHUNK:
+    case FX_Z63_DEBUG_CONTROL_FS_LIST:
+    case FX_Z63_DEBUG_CONTROL_FS_DELETE:
+    case FX_Z63_DEBUG_CONTROL_FS_BACKUPS:
+    case FX_Z63_DEBUG_CONTROL_FS_ROLLBACK:
+    case FX_Z63_DEBUG_CONTROL_FS_AUDIT:
+    case FX_Z63_DEBUG_CONTROL_DIAG_DUMP:
+    case FX_Z63_DEBUG_CONTROL_DIAG_READ:
+    case FX_Z63_DEBUG_CONTROL_FLAG_CLEAR:
+    case FX_Z63_DEBUG_CONTROL_GATE_SET:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* Caller holds debug_lock. */
+static uint32_t typed_call(FxZ63PortState *state, const FxZ63DebugControlCall *call,
+                           FxServiceReply *reply) {
+    uint32_t produced = 0u;
+    uint8_t buffer[sizeof(reply->data)];
+    const int card = command_touches_card(call->command);
+    if (card) unlock(state);
+    const uint32_t status = fx_z63_debug_control_call(
+        state, call, call->payload, call->bytes,
+        buffer, (uint32_t)sizeof(buffer), &produced);
+    if (card) {
+        if (!lock(state)) return FX_Z63_DEBUG_BUSY;
+        /* Revoked or disabled while the card was busy: drop the answer. */
+        if (!state->debug.attached || !state->debug.enabled) {
+            fx_z63_debug_fs_abort(state);
+            return FX_Z63_DEBUG_DENIED;
+        }
+    }
+    if (status == FX_Z63_DEBUG_OK && produced <= sizeof(buffer))
+        memcpy(reply->data, buffer, produced);
+    reply->bytes = status == FX_Z63_DEBUG_OK ? produced : 0u;
+    return status;
+}
+
 static int wlm_owner(const FxPlatformOwner *owner) {
     return owner && owner->module_image && owner->module_bytes >= 64u &&
            owner->module_segment_count && owner->module_entry_abi == FX_ABI;
@@ -599,12 +662,8 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
                         reply->value[0] = FX_Z63_DEBUG_OK;
                     }
                 } else {
-                    uint32_t produced = 0u;
-                    const uint32_t status = fx_z63_debug_control_call(
-                        state, &call, call.payload, call.bytes,
-                        reply->data, (uint32_t)sizeof(reply->data), &produced);
+                    const uint32_t status = typed_call(state, &call, reply);
                     reply->value[0] = status;
-                    reply->bytes = status == FX_Z63_DEBUG_OK ? produced : 0u;
                 }
             }
         }

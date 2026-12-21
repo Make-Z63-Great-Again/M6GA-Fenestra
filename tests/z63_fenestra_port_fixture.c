@@ -8,6 +8,7 @@
 #include "fenestra_hooks.h"
 #include "prores.h"
 #include "debug_bridge.h"
+#include "fenestra_debug_control.h"
 #include "ptp.h"
 #include "resources.h"
 #include "r3d_ne.h"
@@ -2388,6 +2389,115 @@ int main(void) {
     assert(state1.debug.attached == 1u && state1.debug.enabled == 1u);
     assert(state1.debug.write_enabled == 0u);
     dbg_req.arg[2] = FX_Z63_DEBUG_BIND_ENABLE;
+
+    /* Plan A: the on-card WLM owner drives the same backend through
+     * camera.debug.control. Every card command must return with both
+     * debug_lock and debug_card_lock released: the CALL path holds
+     * debug_lock, so a probe that re-takes it self-deadlocks the only
+     * debug worker (the real-camera hang on the first FS_LIST). */
+    {
+        static uint8_t wlm_image[128];
+        static FxPlatformOwner wlm_owner_rec;
+        wlm_owner_rec.module_image = wlm_image;
+        wlm_owner_rec.module_bytes = (uint32_t)sizeof(wlm_image);
+        wlm_owner_rec.module_segment_count = 1u;
+        wlm_owner_rec.module_entry_abi = FX_ABI;
+        uint64_t wlm_cookie = 0u;
+        static FxServiceRequest creq;
+        static FxServiceReply crep;
+        static FxZ63DebugControlCall call;
+        /* The legacy owner is still attached: a second owner is refused BUSY. */
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_ATTACH, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_BUSY);
+        assert(fx_z63_debug_resource(&state1, FX_RESOURCE_DETACH, &dbg_owner, 42u,
+                                     &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_ATTACH, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_OK);
+        assert(wlm_cookie == 7u && state1.debug.attached == 1u);
+        assert(atomic_load(&state1.debug_lock) == 0u);
+        const uint32_t card_commands[] = {
+            FX_Z63_DEBUG_CONTROL_FS_LIST, FX_Z63_DEBUG_CONTROL_FS_STAT,
+            FX_Z63_DEBUG_CONTROL_FS_READ_CHUNK, FX_Z63_DEBUG_CONTROL_FS_BACKUPS,
+            FX_Z63_DEBUG_CONTROL_FS_AUDIT, FX_Z63_DEBUG_CONTROL_DIAG_READ,
+        };
+        for (size_t i = 0u; i < sizeof(card_commands) / sizeof(card_commands[0]); ++i) {
+            memset(&call, 0, sizeof(call));
+            call.command = card_commands[i];
+            /* Empty relative name: the path validator answers before any card I/O. */
+            call.bytes = 0u;
+            creq.bytes = (uint32_t)sizeof(call);
+            memcpy(creq.data, &call, sizeof(call));
+            (void)fx_z63_debug_control_resource(&state1, FX_RESOURCE_CALL, &wlm_owner_rec, 7u,
+                                              &wlm_cookie, &creq, &crep);
+            assert(atomic_load(&state1.debug_lock) == 0u);
+            assert(atomic_load(&state1.debug_card_lock) == 0u);
+        }
+        /* A card lock held by another task fails closed (BUSY), never spins. */
+        atomic_store_explicit(&state1.debug_card_lock, 1u, memory_order_release);
+        memset(&call, 0, sizeof(call));
+        call.command = FX_Z63_DEBUG_CONTROL_FS_LIST;
+        call.bytes = 0u;
+        memcpy(creq.data, &call, sizeof(call));
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_CALL, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_OK);
+        assert(crep.value[0] != FX_Z63_DEBUG_OK);
+        atomic_store_explicit(&state1.debug_card_lock, 0u, memory_order_release);
+        assert(atomic_load(&state1.debug_lock) == 0u);
+        /* RAM-only commands still answer under the lock. */
+        memset(&call, 0, sizeof(call));
+        call.command = FX_Z63_DEBUG_CONTROL_STATUS;
+        memcpy(creq.data, &call, sizeof(call));
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_CALL, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_OK);
+        assert(crep.value[0] == FX_Z63_DEBUG_OK && crep.bytes == 56u);
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_DETACH, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_OK);
+        assert(state1.debug.attached == 0u && wlm_cookie == 0u);
+        assert(atomic_load(&state1.debug_lock) == 0u);
+
+        /* With no owner attached a queued debug frame must not sit in the queue
+         * forever: the settings worker tick drains it (production answers
+         * UNSUPPORTED) so the USB side sees a reply instead of a dead endpoint. */
+        assert(fx_z63_debug_arm(&state1) == 1);
+        assert(atomic_load(&state1.ptp.enabled) == 1u);
+        uint8_t orphan_frame[64];
+        memset(orphan_frame, 0, sizeof(orphan_frame));
+        memcpy(orphan_frame, "FXP2", 4u);
+        orphan_frame[4] = FX_PTP_VERSION;
+        orphan_frame[6] = 10u;
+        uint8_t orphan_hello[64];
+        assert(fx_ptp_hello(&state1.ptp, orphan_hello) == FX_PTP_OK);
+        uint64_t orphan_session = 0u;
+        for (uint32_t i = 0u; i < 8u; ++i)
+            orphan_session |= (uint64_t)orphan_hello[8u + i] << (8u * i);
+        for (uint32_t i = 0u; i < 8u; ++i)
+            orphan_frame[8u + i] = (uint8_t)(orphan_session >> (8u * i));
+        fx_ptp_put32(orphan_frame + 16, 1u);
+        fx_ptp_put32(orphan_frame + 20, 32u);
+        memcpy(orphan_frame + 32, "FDBG", 4u);
+        orphan_frame[36] = 2u;
+        orphan_frame[38] = (uint8_t)FX_Z63_DEBUG_STATUS;
+        fx_ptp_put32(orphan_frame + 28, fx_ptp_crc(orphan_frame, sizeof(orphan_frame)));
+        assert(fx_ptp_submit(&state1.ptp, orphan_frame, sizeof(orphan_frame)) == FX_PTP_OK);
+        fx_z63_debug_orphan_poll(&state1);
+        uint8_t orphan_reply[FX_PTP_FRAME];
+        uint32_t orphan_bytes = 0u;
+        assert(fx_ptp_fetch(&state1.ptp, orphan_session, 1u, 0u, orphan_reply,
+                            sizeof(orphan_reply), &orphan_bytes) == FX_PTP_OK);
+        /* The fixture ptp backend answers the frame; what matters is that the
+         * queue is drained without an owner instead of staying BUSY forever. */
+        assert(orphan_bytes == FX_PTP_HEADER + 32u);
+        /* An attached owner keeps its frames: the tick must not steal them. */
+        assert(fx_z63_debug_resource(&state1, FX_RESOURCE_ATTACH, &dbg_owner, 42u,
+                                    &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
+        fx_ptp_put32(orphan_frame + 16, 2u);
+        fx_ptp_put32(orphan_frame + 28, fx_ptp_crc(orphan_frame, sizeof(orphan_frame)));
+        assert(fx_ptp_submit(&state1.ptp, orphan_frame, sizeof(orphan_frame)) == FX_PTP_OK);
+        assert(state1.ptp.job == FX_PTP_QUEUED);
+        fx_z63_debug_orphan_poll(&state1);
+        assert(state1.ptp.job == FX_PTP_QUEUED);
+        assert(state1.debug.attached == 1u && state1.debug.enabled == 1u);
+    }
     uint8_t debug_frame[96] = {0};
     uint8_t debug_reply[801] = {0};
     uint32_t debug_reply_bytes = sizeof(debug_reply);

@@ -27,6 +27,7 @@ extern int fx_z63_item51_record_busy(void) __attribute__((weak));
  * the whole attach, independent of module workers. */
 __attribute__((weak)) uint32_t fx_z63_diag_dump_now(FxZ63PortState *state);
 __attribute__((weak)) uint32_t fx_z63_diag_last_step(void);
+__attribute__((weak)) void fx_z63_debug_orphan_poll(FxZ63PortState *);
 
 /* LOADTIME/BOOTREC/DIAG and any deferred FXGT upgrade save are written here,
  * from the settings worker, never from the Sysc APP_READY dispatch: on the
@@ -145,6 +146,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) fx_z63_font_boot_if_attached(state);
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     fx_z63_movie_trace_tick(state);
+    if (fx_z63_debug_orphan_poll) fx_z63_debug_orphan_poll(state);
 }
 
 extern int fx_card_port_boot_aborted(void);

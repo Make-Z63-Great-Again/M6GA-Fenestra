@@ -59,19 +59,26 @@ extern uint32_t fx_z63_nvm_status(int) __attribute__((weak));
 #define DEBUG_DIAG_OPEN_CREATE 0x302u
 
 static int32_t debug_fs_write_fd = -1;
+static char pending_abort[FX_Z63_DEBUG_FS_PATH_MAX];
 static uint8_t debug_fs_audit_buf[4096];
 static uint32_t debug_last_page_id = 690u;
 
 enum { FX_Z63_LOG_INFO = 1u, FX_Z63_LOG_WARNING = 2u, FX_Z63_LOG_ERROR = 3u };
 static uint32_t now_ms(void) { return (uint32_t)fx_card_boot_clock_ms(0); }
 static uint32_t text_len(const char *text) { uint32_t n = 0u; if (text) while (text[n]) ++n; return n; }
-static void lock(FxZ63PortState *state) {
-    while (atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) {
-        while (atomic_load_explicit(&state->debug_lock, memory_order_relaxed)) {}
+/* Card transactions serialize on debug_card_lock, never on debug_lock: the
+ * CALL path already holds debug_lock and must not take it twice. Bounded so
+ * a stuck card job cannot pin the worker forever; fails closed with BUSY. */
+enum { FX_Z63_DEBUG_CARD_WAITS = 200u };
+static int lock(FxZ63PortState *state) {
+    for (uint32_t i = 0u; i < FX_Z63_DEBUG_CARD_WAITS; ++i) {
+        if (!atomic_exchange_explicit(&state->debug_card_lock, 1u, memory_order_acquire)) return 1;
+        if (fx_card_boot_wait_ms(0, 5u) != FX_OK) return 0;
     }
+    return !atomic_exchange_explicit(&state->debug_card_lock, 1u, memory_order_acquire);
 }
 static void unlock(FxZ63PortState *state) {
-    atomic_store_explicit(&state->debug_lock, 0u, memory_order_release);
+    atomic_store_explicit(&state->debug_card_lock, 0u, memory_order_release);
 }
 extern int fx_card_port_boot_aborted(void);
 
@@ -1735,10 +1742,29 @@ static FxZ63CardFsIo debug_cardfs_io(FxZ63PortState *state) {
     return io;
 }
 
+/* Called with debug_lock held from revoke/disable/session-change/shutdown.
+ * The TMP removal is card I/O, so it runs under debug_card_lock only and
+ * waits at most ~1 s: a stuck card job must not hold up shutdown. If the
+ * card is still busy the upload is forgotten in RAM and its TMP is removed
+ * by the next write_begin (pending_abort), never left as a live upload. */
 void fx_z63_debug_fs_abort(FxZ63PortState *state) {
     if (!state || !state->debug.card_fs.active) return;
+    if (!lock(state)) {
+        memcpy(pending_abort, state->debug.card_fs.tmp, sizeof(pending_abort));
+        fx_z63_cardfs_reset(&state->debug.card_fs);
+        return;
+    }
     FxZ63CardFsIo io = debug_cardfs_io(state);
     (void)fx_z63_cardfs_write_abort(&state->debug.card_fs, &io);
+    unlock(state);
+}
+
+/* Called with debug_card_lock held: drop a TMP an earlier abort could not. */
+static void drain_pending_abort(FxZ63PortState *state) {
+    if (!pending_abort[0]) return;
+    FxZ63CardFsIo io = debug_cardfs_io(state);
+    if (io.abort_write) (void)io.abort_write(io.ctx, pending_abort);
+    pending_abort[0] = 0;
 }
 
 
@@ -1870,7 +1896,7 @@ static uint32_t probe_fs_stat(void *context, const char *name, FxZ63DebugFsStat 
     if (!state || !name || !out) return FX_Z63_DEBUG_ARGUMENT;
     const uint32_t len = (uint32_t)text_len(name);
     if (!fx_z63_debug_fs_valid_path(name, len, 0)) return FX_Z63_DEBUG_DENIED;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_stat(&io, name, out);
     unlock(state);
@@ -1884,7 +1910,7 @@ static uint32_t probe_fs_read_chunk(void *context, const char *name, uint64_t of
     if (!state || !name || !out || !actual || !total_bytes) return FX_Z63_DEBUG_ARGUMENT;
     const uint32_t len = (uint32_t)text_len(name);
     if (!fx_z63_debug_fs_valid_path(name, len, 0)) return FX_Z63_DEBUG_DENIED;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_read_chunk(
         &io, name, offset, length, out, actual, total_bytes);
@@ -1895,7 +1921,8 @@ static uint32_t probe_fs_read_chunk(void *context, const char *name, uint64_t of
 static uint32_t probe_fs_write_begin(void *context, const char *name, uint64_t total_bytes) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !name) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
+    drain_pending_abort(state);
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_write_begin(
         &state->debug.card_fs, &io, name, total_bytes);
@@ -1908,7 +1935,7 @@ static uint32_t probe_fs_write_chunk(void *context, const char *name, const uint
     (void)name;
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !data || !bytes) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_write_chunk(
         &state->debug.card_fs, &io, data, bytes);
@@ -1920,7 +1947,7 @@ static uint32_t probe_fs_write_abort(void *context, const char *name) {
     (void)name;
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_write_abort(&state->debug.card_fs, &io);
     unlock(state);
@@ -1931,7 +1958,7 @@ static uint32_t probe_fs_write_commit(void *context, const char *name, FxZ63Debu
     (void)name;
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const FxZ63DebugFsWriteState *ws = &state->debug.fs_write;
     const uint32_t result = fx_z63_cardfs_write_commit(
@@ -1946,7 +1973,7 @@ static uint32_t probe_fs_list(void *context, const char *dir, uint32_t cursor,
                               uint32_t *count, uint32_t *total) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !entries || !count || !total) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_list(&io, dir ? dir : "", cursor, limit,
                                                entries, count, total);
@@ -1958,7 +1985,7 @@ static uint32_t probe_fs_delete(void *context, const char *name,
                                 FxZ63DebugFlagResult *out) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !name || !out) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_delete(
         &state->debug.card_fs, &io, name, out);
@@ -1971,7 +1998,7 @@ static uint32_t probe_fs_backups(void *context, const char *filter, uint32_t cur
                                  uint32_t *count, uint32_t *total) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !entries || !count || !total) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_backups(&io, filter, cursor, limit,
                                                   entries, count, total);
@@ -1983,7 +2010,7 @@ static uint32_t probe_fs_rollback(void *context, const char *name,
                                   FxZ63DebugFsStat *out) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !name || !out) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_rollback(
         &state->debug.card_fs, &io, name, out);
@@ -1995,7 +2022,7 @@ static uint32_t probe_fs_audit_read(void *context, uint64_t offset, uint32_t len
                                     uint8_t *out, uint32_t *actual, uint64_t *total) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !out || !actual || !total) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_audit_read(
         &io, offset, length, out, actual, total);

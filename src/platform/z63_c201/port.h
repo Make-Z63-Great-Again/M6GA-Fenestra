@@ -245,8 +245,11 @@ typedef struct FxZ63PortState {
     /* Last boot-record attempt, one rc per step: remove, open, write, close;
      * write bytes follow. Debug readback only. */
     volatile uint32_t bootrec_rc[5];
-    /* Appended last: WLM-published record-session policy. */
+    /* Appended: WLM-published record-session policy, then the debug card I/O
+     * serializer (card_fs, fs_write temp). debug_card_lock is never taken
+     * together with debug_lock, so card I/O never holds debug_lock. */
     FxZ63RecordHook record_hook;
+    _Atomic uint32_t debug_card_lock;
     /* Appended last: last-activity trail for post-mortem of a random freeze.
      * Memory only; never written to the card outside the existing DIAG dump. */
     _Atomic uint32_t last_act_code;
