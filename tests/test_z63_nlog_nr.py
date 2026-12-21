@@ -81,7 +81,6 @@ class NLogNrTests(unittest.TestCase):
             command = [
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
                 "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
-                "src/platform/z63_c201/item51.c",
                 "src/platform/z63_c201/sdk_services/z63_nlog_nr.c",
                 "tests/z63_nlog_nr_fixture.c",
                 "-o", str(binary),

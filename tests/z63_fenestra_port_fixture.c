@@ -291,10 +291,10 @@ uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *out) {
         *out = fx_test_z63_file_type;
         return 1u;
     }
-    if (key == FX_Z63_NLOG_NR_LEVEL_KEY) { *out = g_video_settings[0]; return 1u; }
+    if (key == FX_Z63_TONE_KEY_NLOG_NR_LEVEL) { *out = g_video_settings[0]; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { *out = g_video_settings[1]; return 1u; }
     if (key == FX_Z63_PRO_RES_TONE_KEY) { *out = g_tone_prores; return 1u; }
-    if (key == FX_Z63_NLOG_NR_TONE_H265) { *out = g_tone_h265; return 1u; }
+    if (key == FX_Z63_TONE_KEY_TONE_H265) { *out = g_tone_h265; return 1u; }
     return 0u;
 }
 uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value) {
@@ -303,12 +303,12 @@ uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value) {
         fx_test_z63_file_type = value;
         return 1u;
     }
-    if (key == FX_Z63_NLOG_NR_LEVEL_KEY) { g_video_settings[0] = value & 3u; return 1u; }
+    if (key == FX_Z63_TONE_KEY_NLOG_NR_LEVEL) { g_video_settings[0] = value & 3u; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { g_video_settings[1] = value & 1u; return 1u; }
     return 0u;
 }
 uint32_t fx_z63_nlog_nr_stock_r115(uint32_t key) {
-    return (key == FX_Z63_NLOG_NR_TONE_H265 || key == FX_Z63_NLOG_NR_TONE_PRORES) ? 2u : 0u;
+    return (key == FX_Z63_TONE_KEY_TONE_H265 || key == FX_Z63_TONE_KEY_TONE_PRORES) ? 2u : 0u;
 }
 uint32_t fx_z63_nlog_nr_stock_level(uint32_t key) {
     (void)key;
@@ -1119,8 +1119,24 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIEW_ASSIST, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 1) == Z63_GATE_OK);
-    assert(fx_z63_nlog_nr_apply(&state1, FX_Z63_NLOG_NR_NORMAL) == 0);
-    assert(g_video_settings[0] == FX_Z63_NLOG_NR_NORMAL);
+    FxZ63NlogNrPlan nlog_plan;
+    memset(&nlog_plan, 0, sizeof(nlog_plan));
+    nlog_plan.active = 1u;
+    nlog_plan.r115_stock_result = 2u;
+    nlog_plan.r115_key0 = FX_Z63_TONE_KEY_TONE_H265;
+    nlog_plan.r115_key1 = FX_Z63_TONE_KEY_TONE_PRORES;
+    nlog_plan.frame_tone = 2u;
+    nlog_plan.file_type_key = FX_Z63_TONE_KEY_FILE_TYPE;
+    nlog_plan.file_type0 = 3u;
+    nlog_plan.file_type1 = 4u;
+    nlog_plan.level_key = FX_Z63_TONE_KEY_NLOG_NR_LEVEL;
+    nlog_plan.level_count = FX_Z63_NLOG_NR_COUNT;
+    nlog_plan.mirror_allowed = 1u;
+    nlog_plan.mirror_selected = 1u;
+    nlog_plan.mirror_level = FX_Z63_NLOG_NR_NORMAL;
+    assert(z63_svc_nlog_nr_configure(&state1, &nlog_plan) == FX_OK);
+    assert(atomic_load_explicit(&state1.item51.nlog_nr, memory_order_acquire) ==
+           FX_Z63_NLOG_NR_NORMAL);
     assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_LOG3G10) == 1);
     assert(fx_z63_item51_apply_view_assist(&state1, FX_Z63_VIEW_ASSIST_ON) == 0);
     assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);

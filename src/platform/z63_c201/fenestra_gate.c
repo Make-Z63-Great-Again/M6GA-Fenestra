@@ -191,17 +191,7 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
         }
         break;
     case Z63_FEATURE_NLOG_NR:
-        {
-        uint32_t native = 0u;
-        if (fx_z63_video_native_get(FX_Z63_NLOG_NR_LEVEL_KEY, &native) == 1u &&
-            native < FX_Z63_NLOG_NR_COUNT) {
-            atomic_store_explicit(&port->item51.nlog_nr, native, memory_order_release);
-            atomic_store_explicit(&port->item51.nlog_nr_selected, 1u,
-                                  memory_order_release);
-        }
-        atomic_fetch_or_explicit(&port->item51.allowed, FX_Z63_ITEM51_ALLOW_NLOG_NR,
-                                 memory_order_release);
-        }
+        (void)z63_svc_nlog_nr_clear(port);
         break;
     case Z63_FEATURE_LOG_TYPE:
         atomic_fetch_or_explicit(&port->item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_TYPE,
@@ -355,11 +345,8 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         break;
     case Z63_FEATURE_NLOG_NR:
         {
-        int restored = fx_z63_nlog_nr_restore(port);
-        atomic_fetch_and_explicit(&port->item51.allowed, ~FX_Z63_ITEM51_ALLOW_NLOG_NR,
-                                  memory_order_release);
-        reset_item51_extension(port, FX_Z63_ITEM51_ALLOW_NLOG_NR);
-        if (restored < 0)
+        FxResult restored = z63_svc_nlog_nr_clear(port);
+        if (restored != FX_OK)
             return Z63_GATE_ERR_ROLLBACK;
         }
         break;

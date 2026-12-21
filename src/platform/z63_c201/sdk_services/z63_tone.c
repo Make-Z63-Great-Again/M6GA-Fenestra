@@ -3,7 +3,6 @@
 #include "fenestra_memory.h"
 #include "../port.h"
 #include "../log_interlock.h"
-#include "../nlog_nr_runtime.h"
 #include "../view_assist_runtime.h"
 
 #include <stdatomic.h>
@@ -16,7 +15,6 @@ _Static_assert(FX_Z63_TONE_KEY_FILE_TYPE == FX_Z63_LOG_FILE_TYPE_KEY, "z63.tone 
 _Static_assert(FX_Z63_TONE_KEY_TONE_PRORES == FX_Z63_LOG_TONE_KEY_PRORES, "z63.tone ProRes tone key");
 _Static_assert(FX_Z63_TONE_KEY_TONE_H265 == FX_Z63_LOG_TONE_KEY_H265, "z63.tone H.265 tone key");
 _Static_assert(FX_Z63_TONE_KEY_VIEW_ASSIST == FX_Z63_VIEW_ASSIST_KEY, "z63.tone View Assist key");
-_Static_assert(FX_Z63_TONE_KEY_NLOG_NR_LEVEL == FX_Z63_NLOG_NR_LEVEL_KEY, "z63.tone N-Log NR key");
 
 /* Closed key whitelist. Each entry is a scalar setting the Port already
  * reads or writes through the same native pair. */

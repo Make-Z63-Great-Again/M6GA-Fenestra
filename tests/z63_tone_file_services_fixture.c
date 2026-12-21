@@ -7,7 +7,7 @@
 #include "../src/platform/z63_c201/sdk_services/z63_tone.h"
 #include "../src/platform/z63_c201/sdk_services/z63_file.h"
 #include "../src/platform/z63_c201/log_interlock.h"
-#include "../src/platform/z63_c201/nlog_nr_runtime.h"
+#include "fenestra_z63_sdk.h"
 #include "../src/platform/z63_c201/view_assist_runtime.h"
 
 /* ---- native accessor mocks ---- */
@@ -56,7 +56,7 @@ static void test_tone_whitelist(void)
     assert(z63_svc_tone_key_allowed(FX_Z63_VIEW_ASSIST_KEY));
     assert(z63_svc_tone_key_allowed(0x03000f33u));
     assert(z63_svc_tone_key_allowed(0x05000f55u));
-    assert(z63_svc_tone_key_allowed(FX_Z63_NLOG_NR_LEVEL_KEY));
+    assert(z63_svc_tone_key_allowed(FX_Z63_TONE_KEY_NLOG_NR_LEVEL));
     /* Not in the table: never reaches the native accessor. */
     assert(!z63_svc_tone_key_allowed(0x06000502u));
     assert(!z63_svc_tone_key_allowed(0u));

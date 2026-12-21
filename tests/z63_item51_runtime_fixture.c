@@ -39,10 +39,10 @@ FxZ63RecordSession *fx_z63_record_session_state(void) { return &host_record; }
 uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value)
 {
     if (!value) return 0u;
-    if (key == FX_Z63_NLOG_NR_LEVEL_KEY) { *value = settings[0]; return 1u; }
+    if (key == FX_Z63_TONE_KEY_NLOG_NR_LEVEL) { *value = settings[0]; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { *value = settings[1]; return 1u; }
-    if (key == FX_Z63_NLOG_NR_FILE_TYPE_KEY) {
-        *value = FX_Z63_NLOG_NR_FILE_H265;
+    if (key == 0x06000f06u) {
+        *value = 3u;
         return 1u;
     }
     return 0u;
@@ -50,7 +50,7 @@ uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value)
 
 uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value)
 {
-    if (key == FX_Z63_NLOG_NR_LEVEL_KEY) { settings[0] = value; return 1u; }
+    if (key == FX_Z63_TONE_KEY_NLOG_NR_LEVEL) { settings[0] = value; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { settings[1] = value; return 1u; }
     return 0u;
 }
@@ -109,6 +109,28 @@ uint32_t fx_z63_nlog_nr_stock_level(uint32_t key)
 {
     (void)key;
     return settings[0];
+}
+
+static FxZ63NlogNrPlan nlog_plan(uint32_t active, uint32_t level)
+{
+    FxZ63NlogNrPlan plan;
+    memset(&plan, 0, sizeof(plan));
+    plan.active = active;
+    plan.r115_stock_result = 2u;
+    plan.r115_key0 = FX_Z63_NLOG_NR_TONE_H265;
+    plan.r115_key1 = FX_Z63_NLOG_NR_TONE_PRORES;
+    plan.frame_tone = 2u;
+    plan.file_type_key = 0x06000f06u;
+    plan.file_type0 = 3u;
+    plan.file_type1 = 4u;
+    plan.level_key = FX_Z63_TONE_KEY_NLOG_NR_LEVEL;
+    plan.level_count = FX_Z63_NLOG_NR_COUNT;
+    plan.rollback_level = FX_Z63_NLOG_NR_LOW;
+    plan.rollback_valid = active ? 1u : 0u;
+    plan.mirror_allowed = active;
+    plan.mirror_selected = active;
+    plan.mirror_level = level;
+    return plan;
 }
 
 static char *g_card_buf;
@@ -1366,9 +1388,10 @@ int main(void)
     reset_mock_log();
     reset_va_cache();
 
-    assert(fx_z63_nlog_nr_apply(&host_port, FX_Z63_NLOG_NR_NORMAL) == 0);
     uint32_t value = 0u;
-    assert(settings[0] == FX_Z63_NLOG_NR_NORMAL);
+    settings[0] = FX_Z63_NLOG_NR_NORMAL;
+    FxZ63NlogNrPlan plan = nlog_plan(1u, FX_Z63_NLOG_NR_NORMAL);
+    assert(z63_svc_nlog_nr_configure(&host_port, &plan) == FX_OK);
     assert(fx_z63_item51_nlog_nr(&host_port, &value) == 1 &&
            value == FX_Z63_NLOG_NR_NORMAL);
     assert(fx_z63_nlog_nr_r115(FX_Z63_NLOG_NR_TONE_H265) == 0u);
@@ -1384,7 +1407,7 @@ int main(void)
                            0x40000100u);
     assert(*(uint32_t *)(frame + 0x5c0u) == FX_Z63_NLOG_NR_NORMAL);
     assert(*(uint8_t *)(frame + 0x5bcu) == 1u);
-    assert(fx_z63_nlog_nr_restore(&host_port) == 0);
+    assert(z63_svc_nlog_nr_clear(&host_port) == FX_OK);
     assert(settings[0] == FX_Z63_NLOG_NR_LOW);
 
     assert(fx_z63_item51_apply_view_assist(&host_port, FX_Z63_VIEW_ASSIST_OFF) == 0);
@@ -1504,17 +1527,20 @@ int main(void)
         for (uint32_t j = 0u; j < MOCK_CAVE_SIZE; j++)
             assert(mock_cave[i][j] == 0u);
 
-    /* Master OFF: every runtime hook must fall back to the stock path at
-     * once, even if selection/allowed bits are still set. */
+    /* The plugin publishes active only for its admitted Log state. */
     assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_SLOG3) == 1);
-    assert(fx_z63_nlog_nr_apply(&host_port, FX_Z63_NLOG_NR_HIGH) == -1);
+    plan = nlog_plan(0u, FX_Z63_NLOG_NR_HIGH);
+    assert(z63_svc_nlog_nr_configure(&host_port, &plan) == FX_OK);
     assert(fx_z63_nlog_nr_r115(FX_Z63_NLOG_NR_TONE_H265) == 2u);
     assert(fx_z63_item51_apply_view_assist(&host_port, FX_Z63_VIEW_ASSIST_ON) == 0);
     assert(fx_z63_view_assist_matrix_table() != 0u);
     assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_NLOG) == 1);
-    assert(fx_z63_nlog_nr_apply(&host_port, FX_Z63_NLOG_NR_HIGH) == 0);
+    settings[0] = FX_Z63_NLOG_NR_HIGH;
+    plan = nlog_plan(1u, FX_Z63_NLOG_NR_HIGH);
+    assert(z63_svc_nlog_nr_configure(&host_port, &plan) == FX_OK);
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_OFF,
                           memory_order_release);
+    assert(z63_svc_nlog_nr_clear(&host_port) == FX_OK);
     assert(fx_z63_nlog_nr_r115(FX_Z63_NLOG_NR_TONE_H265) == 2u);
     memset(frame, 0, sizeof(frame));
     fx_z63_nlog_nr_frame_c((uint64_t)(uintptr_t)frame, (uint64_t)(uintptr_t)snap,
@@ -1523,13 +1549,11 @@ int main(void)
     assert(*(uint8_t *)(frame + 0x5bcu) == 0u);
     assert(fx_z63_view_assist_matrix_table() == 0u);
     assert(fx_z63_view_assist_curve_table() == 0u);
-    assert(fx_z63_nlog_nr_apply(&host_port, FX_Z63_NLOG_NR_LOW) == -1);
     assert(fx_z63_item51_apply_view_assist(&host_port, FX_Z63_VIEW_ASSIST_OFF) == -1);
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_LOG3G10) == -1);
     fx_test_z63_va_cache_byte = 0u;
     assert(fx_z63_item51_log_restore(&host_port) == 0);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
-    assert(fx_z63_nlog_nr_restore(&host_port) == 0);
     assert(fx_z63_view_assist_restore(&host_port) == 0);
     assert(settings[0] == FX_Z63_NLOG_NR_LOW);
     assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);

@@ -473,8 +473,7 @@ static uint32_t named_menu_show_calls, named_menu_dispatch_calls;
 static int named_gate_enabled = 1;
 static uint32_t named_prores_apply_calls, named_prores_restore_calls;
 static uint32_t named_nraw_tier_calls, named_nraw_restore_calls;
-static uint32_t named_nlog_apply_calls, named_nlog_restore_calls;
-static uint32_t named_nlog_level, named_pixel_status_calls;
+static uint32_t named_pixel_status_calls;
 static uint32_t named_pixel_cycle_calls, named_pixel_clear_calls;
 static uint32_t named_pixel_toggle_calls, named_pixel_toggle_index;
 static uint32_t named_tools_status_calls, named_tools_sdr_calls;
@@ -635,17 +634,21 @@ FxResult z63_svc_nraw_restore(FxPlatformOwner *owner, uint64_t token,
     return FX_OK;
 }
 
-FxResult z63_svc_nlog_nr_apply(FxZ63PortState *port, uint32_t level) {
-    assert(port == &port_state && level <= FX_Z63_NLOG_NR_LEVEL_HIGH);
-    named_nlog_level = level;
-    named_nlog_apply_calls++;
-    return FX_OK;
+static uint32_t named_nlog_configure_calls, named_nlog_take_calls;
+static FxZ63NlogNrPlan named_nlog_plan;
+
+FxResult z63_svc_nlog_nr_configure(FxZ63PortState *port,
+                                   const FxZ63NlogNrPlan *plan) {
+    assert(port == &port_state && plan);
+    named_nlog_plan = *plan;
+    named_nlog_configure_calls++;
+    return plan->active == 1u ? FX_OK : FX_ARGUMENT;
 }
 
-FxResult z63_svc_nlog_nr_restore(FxZ63PortState *port) {
-    assert(port == &port_state);
-    named_nlog_restore_calls++;
-    return FX_OK;
+FxResult z63_svc_nlog_nr_take_request(FxZ63PortState *port, uint32_t *level) {
+    assert(port == &port_state && level);
+    named_nlog_take_calls++;
+    return FX_EMPTY;
 }
 
 FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
@@ -1225,6 +1228,45 @@ static void test_named_service_bindings(void) {
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 
+    token = named_open(&owner, FX_Z63_NLOG_NR_BINDING, FX_Z63_NLOG_NR_VERSION);
+    FxZ63NlogNrPlan nlog_plan;
+    memset(&nlog_plan, 0, sizeof(nlog_plan));
+    nlog_plan.active = 1u;
+    nlog_plan.r115_stock_result = 2u;
+    nlog_plan.r115_key0 = 0x6000f3eu;
+    nlog_plan.r115_key1 = 0x6000f3du;
+    nlog_plan.frame_tone = 2u;
+    nlog_plan.file_type_key = 0x6000f06u;
+    nlog_plan.file_type0 = 3u;
+    nlog_plan.file_type1 = 4u;
+    nlog_plan.level_key = 0x40000301u;
+    nlog_plan.level_count = 4u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_CONFIGURE,
+                    &nlog_plan, sizeof(nlog_plan), &reply) == FX_OK);
+    assert(named_nlog_configure_calls == 1u &&
+           named_nlog_plan.active == 1u &&
+           named_nlog_plan.level_count == 4u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_TAKE_REQUEST,
+                    0, 0u, &reply) == FX_EMPTY);
+    assert(named_nlog_take_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_CONFIGURE,
+                    &nlog_plan, sizeof(nlog_plan) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_RAW_PRECAPTURE_BINDING,
+                       FX_Z63_RAW_PRECAPTURE_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_STATUS,
+                    0, 0u, &reply) == FX_OK);
+    assert(reply.bytes == sizeof(FxZ63RawPrecaptureStatus));
+    FxZ63RawPrecaptureStatus pc_status;
+    memcpy(&pc_status, reply.data, sizeof(pc_status));
+    assert(pc_status.allowed == 1u && pc_status.release == 6u &&
+           pc_status.ring_used == 2u && pc_status.admitted == 9u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_STATUS,
+                    &pc_status, 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
     token = named_open(&owner, FX_Z63_FILE_BINDING, FX_Z63_FILE_VERSION);
     assert(dispatch(&owner, FX_BIND_CALL, token, FX_FILE_QUERY, 0, 0u, &reply) == FX_OK);
     FxFileRequest file;
@@ -1326,26 +1368,6 @@ static void test_named_service_bindings(void) {
     assert(named_nraw_restore_calls == 1u);
     assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_TIER,
                     &nraw_request, sizeof(nraw_request) - 1u, &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
-
-    token = named_open(&owner, FX_Z63_NLOG_NR_BINDING, FX_Z63_NLOG_NR_VERSION);
-    FxZ63NlogNrRequest nlog_request = {FX_Z63_NLOG_NR_LEVEL_HIGH, 0u};
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
-                    &nlog_request, sizeof(nlog_request), &reply) == FX_OK);
-    assert(named_nlog_apply_calls == 1u && named_nlog_level == FX_Z63_NLOG_NR_LEVEL_HIGH);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_RESTORE,
-                    0, 0u, &reply) == FX_OK);
-    assert(named_nlog_restore_calls == 1u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
-                    &nlog_request, sizeof(nlog_request) - 1u, &reply) == FX_ARGUMENT);
-    nlog_request.reserved = 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
-                    &nlog_request, sizeof(nlog_request), &reply) == FX_ARGUMENT);
-    nlog_request.reserved = 0u;
-    nlog_request.level = FX_Z63_NLOG_NR_LEVEL_HIGH + 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_APPLY,
-                    &nlog_request, sizeof(nlog_request), &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 
