@@ -18,15 +18,24 @@ void fx_z63_debug_shutdown(FxZ63PortState *state) { (void)state; }
 void fx_z63_debug_log(FxZ63DebugState *state, uint32_t level, uint32_t time_ms,
                       const char *text) { (void)state; (void)level; (void)time_ms; (void)text; }
 void fx_z63_bootdiag_enable(void) {}
-void fx_z63_bootdiag_write(const char *stage) { (void)stage; }
+int bootdiag_writes, bootdiag_fail;
+uint32_t bootdiag_ar, bootdiag_src, bootdiag_tms, bootdiag_diag_step;
+FxResult fx_z63_bootdiag_write(const char *stage) {
+    (void)stage; ++bootdiag_writes; return bootdiag_fail ? FX_IO : FX_OK;
+}
+void fx_z63_bootdiag_set_app_ready(uint32_t ar, uint32_t src, uint32_t t_ms, uint32_t diag_step) {
+    bootdiag_ar = ar; bootdiag_src = src; bootdiag_tms = t_ms; bootdiag_diag_step = diag_step;
+}
 void fx_z63_timing_begin(void) {}
 void fx_z63_timing_end(uint32_t slot) { (void)slot; }
 void fx_z63_timing_set(uint32_t slot, uint32_t ms) { (void)slot; (void)ms; }
 uint32_t fx_z63_timing_get(uint32_t slot) { (void)slot; return 0u; }
-void fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
-    (void)worker_ms; (void)count;
+int timing_writes, timing_fail;
+FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
+    (void)worker_ms; (void)count; ++timing_writes; return timing_fail ? FX_IO : FX_OK;
 }
 uint32_t fx_z63_diag_dump_now(void *context) { (void)context; return 0u; }
+uint32_t fx_z63_diag_last_step(void) { return 0u; }
 uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker) {
     (void)worker; return 0u;
 }
@@ -76,6 +85,7 @@ static const char *const paths[] = {
 /* Boot record sink: its own buffer so the journal asserts stay untouched. */
 static char bootrec[3072];
 static uint32_t bootrec_len,bootrec_writes;
+static int bootrec_fail_write;
 static int is_bootrec(const char *path) { return !strcmp(path,"A:\\FENESTRA\\BOOTREC.TXT"); }
 enum { MOCK_LIMIT=16u };
 struct FxZ63ModuleWorker { uint32_t phase, entered, stop; FxResult result; const char *name; };
@@ -304,6 +314,7 @@ int32_t fx_z63_journal_native_open(const char *path,uint32_t flags,uint32_t attr
 uint32_t fx_z63_journal_native_write(int32_t fd,const void *data,uint32_t bytes,uint32_t *done,void *arg) {
     if (fd==3) {
         assert(!arg && bytes<sizeof(bootrec));
+        if (bootrec_fail_write) { *done=0u; return 1u; }
         memcpy(bootrec,data,bytes);bootrec[bytes]=0;bootrec_len=bytes;++bootrec_writes;*done=bytes;
         return 0u;
     }
@@ -489,6 +500,35 @@ int main(int argc, char **argv) {
     assert(strstr(bootrec,"p0.wlm phase=active result=0 entered=1 load_ms=0 stage_ms=0"));
     assert(!strchr(bootrec,'\n') || strstr(bootrec,"\r\n"));
     assert(bootrec_len==strlen(bootrec) && bootrec_len<1024u);
+    /* APP_READY only raises the pending bits; the settings worker's tick
+     * writes the boot record once and clears them. */
+    atomic_store(&port->boot_files_pending,2u);
+    fx_z63_startup_maintenance(port);
+    assert(bootrec_writes==2u && !atomic_load(&port->boot_files_pending));
+    fx_z63_startup_maintenance(port);
+    assert(bootrec_writes==2u);
+    /* The timing files retry the same way. */
+    timing_fail=1;
+    atomic_store(&port->boot_files_pending,1u);
+    fx_z63_startup_maintenance(port);
+    assert(atomic_load(&port->boot_files_pending)==1u);
+    timing_fail=0;
+    fx_z63_startup_maintenance(port);
+    assert(!atomic_load(&port->boot_files_pending) && timing_writes>=1);
+    /* A failed write comes back on the next tick, bounded to 32 retries. */
+    bootrec_fail_write=1;
+    atomic_store(&port->boot_files_pending,2u);
+    atomic_store(&port->boot_files_retry,0u);
+    fx_z63_startup_maintenance(port);
+    assert(atomic_load(&port->boot_files_pending)==2u && atomic_load(&port->boot_files_retry)==1u);
+    bootrec_fail_write=0;
+    fx_z63_startup_maintenance(port);
+    assert(!atomic_load(&port->boot_files_pending) && bootrec_writes==3u);
+    bootrec_fail_write=1;
+    atomic_store(&port->boot_files_pending,2u);
+    for(int i=0;i<40;++i) fx_z63_startup_maintenance(port);
+    assert(!atomic_load(&port->boot_files_pending) && atomic_load(&port->boot_files_retry)==33u);
+    bootrec_fail_write=0;
     atomic_store(&port->catalog_lock,1u);
     release_catalog_after=2u;
     event(FX_BOOT_SHUTDOWN);

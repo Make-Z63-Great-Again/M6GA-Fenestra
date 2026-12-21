@@ -1383,6 +1383,11 @@ uint32_t fx_z63_diag_dump_now(FxZ63PortState *state)
     return FX_Z63_DEBUG_OK;
 }
 
+uint32_t fx_z63_diag_last_step(void)
+{
+    return debug_diag_step;
+}
+
 static uint32_t read_path_chunk(const char *path, uint64_t offset, uint32_t length,
                                 uint8_t *out, uint32_t *actual, uint64_t *total_bytes,
                                 uint32_t *crc_out, uint8_t sha_out[32]) {

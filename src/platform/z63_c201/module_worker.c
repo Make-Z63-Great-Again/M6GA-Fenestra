@@ -72,6 +72,18 @@ static int running(FxZ63ModuleWorker *w) {
     return !atomic_load_explicit(&w->stop,memory_order_acquire) && fx_z63_port_admits_modules();
 }
 
+/* Most modules poll for a setting change every period, which costs an EL0 round
+ * trip each. Once a module has settled, idle polling backs off so that a full
+ * card of plugins does not compete with the stock UI. Successful work is still
+ * continued at once; only the wait after an idle reply grows. */
+#define FX_Z63_SETTLE_MS 3000u
+#define FX_Z63_IDLE_POLL_MS 100u
+static uint32_t idle_wait_ms(const FxZ63ModuleWorker *w,uint64_t active_at,uint64_t now) {
+    if(w->entry.period_ms>=FX_Z63_IDLE_POLL_MS || now<active_at || now-active_at<FX_Z63_SETTLE_MS)
+        return w->entry.period_ms;
+    return FX_Z63_IDLE_POLL_MS;
+}
+
 static void park_on_target(void) {
 #if defined(__aarch64__) || defined(FX_Z63_TEST_PARK)
     for(;;) fx_card_boot_wait_ms(0, 100u);
@@ -111,6 +123,7 @@ static void run(void *context) {
     if(r!=FX_OK){finish(w,r); park_on_target(); return;}
     atomic_store_explicit(&w->phase,FX_Z63_WORKER_ACTIVE,memory_order_release);
     FxWorkerPace pace={0};
+    const uint64_t active_at=fx_card_boot_clock_ms(0);
     FxServiceModule *api=w->buffers.api;
     FxServiceExchange *exchange=w->buffers.exchange;
     while(running(w)) {
@@ -155,7 +168,7 @@ static void run(void *context) {
                 atomic_store_explicit(&w->phase,FX_Z63_WORKER_FINISHED,memory_order_release);
         }
         uint32_t pacing=fx_worker_pace_reply(&pace,prev,q.sequence,&a);
-        if(pacing!=FX_WORKER_CONTINUE && (r=fx_card_boot_wait_ms(0,pacing==FX_WORKER_YIELD?1u:w->entry.period_ms))!=FX_OK)break;
+        if(pacing!=FX_WORKER_CONTINUE && (r=fx_card_boot_wait_ms(0,pacing==FX_WORKER_YIELD?1u:idle_wait_ms(w,active_at,now)))!=FX_OK)break;
     }
     finish(w,r);
     park_on_target();

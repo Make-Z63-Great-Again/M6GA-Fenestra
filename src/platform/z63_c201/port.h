@@ -235,6 +235,19 @@ typedef struct FxZ63PortState {
     void *menu_reserved;
     _Atomic uint32_t menu_install_reason;
     _Atomic uint32_t menu_install_subfail;
+    /* Boot files (LOADTIME/BOOTREC/DIAG/pending GATE upgrade) are written by
+     * the settings worker, not by the Sysc APP_READY dispatch: on the camera
+     * a file write issued from that dispatch context returns 0 bytes, while
+     * the worker's writes (GATE.CFG) land. Bit 1 timing+bootdiag, 2 boot
+     * record, 4 diag dump, 8 deferred FXGT upgrade save. */
+    _Atomic uint32_t boot_files_pending;
+    _Atomic uint32_t boot_files_retry;
+    uint32_t boot_worker_ms[16];
+    uint32_t boot_worker_count;
+    uint32_t boot_app_ready_ms;
+    /* Last boot-record attempt, one rc per step: remove, open, write, close;
+     * write bytes follow. Debug readback only. */
+    volatile uint32_t bootrec_rc[5];
 } FxZ63PortState;
 
 /* menu_install_reason codes (0 = installed OK). */
@@ -294,6 +307,8 @@ int fx_z63_startup_unclean(void);
 FxResult fx_z63_boot_record_write(FxZ63PortState *);
 void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
+/* Settings-worker tick: late APP_READY, gyro, deferred boot files, ProRes, R3D retry, trace. */
+void fx_z63_startup_maintenance(FxZ63PortState *);
 typedef struct {
     uint32_t window_rc;
     uint32_t catalog_rc;

@@ -614,8 +614,12 @@ int fx_z63_fenestra_gate_persist_pending(FxZ63PortState *port)
         return Z63_GATE_OK;
     if (!atomic_load_explicit(&port->fenestra_booted, memory_order_acquire))
         return Z63_GATE_OK;
-    /* Best-effort: failure leaves DIAG filled while keeping in-memory settings. */
-    return z63_svc_gate_persist(port);
+    /* Best-effort: failure leaves DIAG filled while keeping in-memory settings,
+     * and re-arms the flag so the settings worker's bounded retry can re-try. */
+    int rc = z63_svc_gate_persist(port);
+    if (rc < 0)
+        atomic_store_explicit(&s_gate_upgrade_pending, 1u, memory_order_release);
+    return rc;
 }
 
 int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
