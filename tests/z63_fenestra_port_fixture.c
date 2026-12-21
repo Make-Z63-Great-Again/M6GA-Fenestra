@@ -20,6 +20,7 @@
 #include "photo_menu.h"
 #include "card_boot_native.h"
 #include "save_diag.h"
+#include "blacklevel_bridge.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +69,60 @@ static int32_t g_gate_open_error;
 static uint32_t g_gate_write_short;
 static uint32_t g_gate_write_error;
 static uint32_t g_gate_close_error;
+
+static void fixture_install_blacklevel_policy(FxZ63PortState *state)
+{
+    (void)state;
+    FxPlatformOwner owner;
+    FxServiceRequest request;
+    FxServiceReply reply;
+    uint64_t cookie = 0u;
+    memset(&owner, 0, sizeof(owner));
+    memset(&request, 0, sizeof(request));
+    memset(&reply, 0, sizeof(reply));
+    owner.owner = 77u;
+    owner.generation = 1u;
+    owner.capabilities = FX_SDK_BINDING;
+    assert(fx_z63_blacklevel_resource(FX_RESOURCE_ATTACH, &owner, 0x7777u,
+                                      &cookie, &request, &reply) == FX_OK);
+    assert(cookie == 0x7777u);
+    FxZ63BlacklevelSet set;
+    memset(&set, 0, sizeof(set));
+    set.revision = 1u;
+    set.active = 1u;
+    set.mode_first = 8u;
+    set.mode_last = 16u;
+    set.mode_inhibit_mask = 0xffu;
+    set.gain_action = FX_Z63_BLACKLEVEL_SEND_FAST;
+    set.publish_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
+    set.pass_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
+    set.start_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
+    set.capture_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
+    set.publish_selector = 1u;
+    set.publish_step_blocked = 2u;
+    set.publish_flags_mask = 4u;
+    set.publish_flags_blocked = 4u;
+    set.publish_skip_mask = 1u;
+    set.publish_skip_blocked = 1u;
+    set.publish_aux_mask = 0xffffffffu;
+    set.publish_aux_blocked = 1u;
+    set.pass_step_before = 2u;
+    set.fast_packet = UINT32_C(0x08302881);
+    set.slow_packet = UINT32_C(0x01302881);
+    set.lens_word = UINT32_C(0x00000004);
+    set.row_hide_limit = 97u;
+    set.row_value_id = 0x3487u;
+    set.row_value_widget = 0x4dc0u;
+    set.offset_group = 3u;
+    set.offset_from = 2u;
+    set.offset_to = 1u;
+    set.blocked_code = 0x4033u;
+    request.arg[2] = FX_Z63_BLACKLEVEL_SET;
+    request.bytes = (uint32_t)sizeof(set);
+    memcpy(request.data, &set, sizeof(set));
+    assert(fx_z63_blacklevel_resource(FX_RESOURCE_CALL, &owner, 0x7777u,
+                                      &cookie, &request, &reply) == FX_OK);
+}
 static uint32_t g_gate_read_extra;
 static int32_t g_gate_read_mutate = -1;
 static uint8_t g_gate_read_xor;
@@ -675,6 +730,19 @@ void fx_z63_bl_stock_cs_offset(uint32_t group, uint32_t offset) {
 }
 uint32_t fx_z63_bl_stock_addable(uint32_t code) {
     ++g_addable_calls; g_addable_code = code; return 1u;
+}
+uint32_t fx_z63_bl_stock_gain(uint32_t type, uint64_t ctx) {
+    (void)type; (void)ctx; return 0u;
+}
+uint32_t fx_z63_bl_stock_publish(uint32_t sel, uint32_t flags) {
+    (void)sel; (void)flags; return 0u;
+}
+uint32_t fx_z63_bl_stock_pass(void) { return 0u; }
+uint32_t fx_z63_bl_stock_dispatch(uint32_t type, uint64_t ctx) {
+    (void)type; (void)ctx; return 0u;
+}
+uint32_t fx_z63_bl_stock_send(uint64_t bytes, uint64_t lens) {
+    (void)bytes; (void)lens; return 0u;
 }
 uint64_t fx_z63_bl_menu_row_show(uint64_t, uint32_t, uint32_t);
 void *fx_z63_bl_menu_row_value(uint64_t, uint32_t, uint32_t);
@@ -1760,6 +1828,7 @@ int main(void) {
            UINT32_C(0x448));
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_BLACKLEVEL, 1) ==
            Z63_GATE_OK);
+    fixture_install_blacklevel_policy(&state1);
     FxNativePage *custom = fx_z63_menu_page(2u, 0x193u);
     assert(custom != 0 && custom != &g_monitor_page);
     FxNativeDescriptor *custom_desc = (FxNativeDescriptor *)(uintptr_t)custom->descriptor;

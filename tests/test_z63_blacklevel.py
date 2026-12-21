@@ -1,4 +1,4 @@
-"""Host regressions for the C2.01 black-level flicker fix and stills switch."""
+"""Host regressions for the plugin-driven C2.01 black-level hook bridge."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,7 +12,7 @@ import z63_item51_preimages as preimages  # noqa: E402
 
 
 class BlackLevelTests(unittest.TestCase):
-    def test_blacklevel_sequence_and_stills_fixture(self):
+    def test_blacklevel_bridge_fixture(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
         build = ROOT / "build"
@@ -25,7 +25,7 @@ class BlackLevelTests(unittest.TestCase):
                 "-I", "src/platform/z63_c201",
                 "-DFX_Z63_BLACKLEVEL_HOST=1",
                 "src/platform/z63_c201/item51.c",
-                "src/platform/z63_c201/blacklevel.c",
+                "src/platform/z63_c201/blacklevel_bridge.c",
                 "tests/z63_blacklevel_fixture.c",
                 "-o", str(binary),
             ]
@@ -109,7 +109,7 @@ class BlackLevelTests(unittest.TestCase):
             {name: sites[name] for name in expected_sites}, expected_sites
         )
         source = (
-            ROOT / "src" / "platform" / "z63_c201" / "blacklevel.c"
+            ROOT / "src" / "platform" / "z63_c201" / "blacklevel_bridge.c"
         ).read_text(encoding="utf-8")
         for needle in (
             "UINT64_C(0xa02b03f90)",
@@ -117,11 +117,16 @@ class BlackLevelTests(unittest.TestCase):
             "UINT64_C(0xa04ce5651)",
             "ctx + UINT64_C(0x188)",
             "ctx + UINT64_C(0x74)",
-            "UINT32_C(0x08302881)",
-            "UINT32_C(0x01302881)",
+            "FX_Z63_BLACKLEVEL_SET",
+            "offsetof(FxZ63BlacklevelSet, fast_packet)",
+            "offsetof(FxZ63BlacklevelSet, mode_first)",
             'fx_z63_fenestra_feature_allowed(port, "black_level")',
         ):
             self.assertIn(needle, source)
+        self.assertNotIn("0x08302881", source)
+        self.assertNotIn("0x01302881", source)
+        self.assertFalse((ROOT / "src/platform/z63_c201/blacklevel.c").exists())
+        self.assertFalse((ROOT / "src/platform/z63_c201/blacklevel.h").exists())
 
 
 if __name__ == "__main__":

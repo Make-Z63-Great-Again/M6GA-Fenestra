@@ -1047,41 +1047,13 @@ static int install_blacklevel_menu(FxZ63Menu *state, const FxNativeEvent *row29,
     return 1;
 }
 
-static int monitor_page_active(const void *window) {
+int fx_z63_menu_blacklevel_page_active(uint64_t window) {
     FxZ63Menu *state = menu_state();
     if (!state || !state->monitor_installed || !state->bl_installed || !window ||
         !fx_z63_item51_master(&state->owner->item51))
         return 0;
-    return *(const uintptr_t *)((const uint8_t *)window + 0x50u) ==
+    return *(const uintptr_t *)((const uint8_t *)(uintptr_t)window + 0x50u) ==
            (uintptr_t)&state->monitor_descriptor;
-}
-
-uint64_t fx_z63_bl_menu_row_show(uint64_t window, uint32_t index, uint32_t state) {
-    if (monitor_page_active((const void *)(uintptr_t)window) && index < MONITOR_STOCK_ROWS)
-        state = 0u;
-    return fx_z63_bl_stock_row_state(window, index, state);
-}
-
-void *fx_z63_bl_menu_row_value(uint64_t window, uint32_t id, uint32_t widget) {
-    if (monitor_page_active((const void *)(uintptr_t)window) &&
-        id == MONITOR_BL_ROW_ID && widget == UINT32_C(0x4dc0))
-        return 0;
-    return fx_z63_bl_stock_row_value(window, id, widget);
-}
-
-void fx_z63_bl_menu_offset(uint32_t group, uint32_t offset) {
-    FxZ63PortState *port = fx_z63_port_state();
-    if (port && fx_z63_item51_master(&port->item51) &&
-        group == 3u && offset == 2u)
-        offset = 1u;
-    fx_z63_bl_stock_cs_offset(group, offset);
-}
-
-uint32_t fx_z63_bl_menu_addable(uint32_t code) {
-    FxZ63PortState *port = fx_z63_port_state();
-    if (port && fx_z63_item51_master(&port->item51) && code == UINT32_C(0x4033))
-        return 0u;
-    return fx_z63_bl_stock_addable(code);
 }
 
 static int install_lut_menus(FxZ63Menu *state,

@@ -21,10 +21,6 @@
 #include "gyro_sidecar.h"
 extern FxResult z63_svc_raw_precapture_clear(FxZ63PortState *)
     __attribute__((weak));
-static char *fx_strchr(char *s, int c) { while (*s && *s != (char)c) ++s; return *s ? s : 0; }
-static int fx_strcmp(const char *a, const char *b) { while (*a && *a == *b) { ++a; ++b; } return (unsigned char)*a - (unsigned char)*b; }
-#define strchr fx_strchr
-#define strcmp fx_strcmp
 #include "../../card_boot_native.h"
 
 extern int fx_card_port_boot_aborted(void);
@@ -33,6 +29,7 @@ extern void fx_z63_debug_revoke(FxZ63PortState *) __attribute__((weak));
 extern int fx_z63_debug_arm(FxZ63PortState *) __attribute__((weak));
 extern int fx_z63_debug_write_arm(FxZ63PortState *, int) __attribute__((weak));
 extern void fx_z63_prores_master_off(FxZ63PortState *) __attribute__((weak));
+extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 extern uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value);
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t);
@@ -449,6 +446,7 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
         break;
     case Z63_FEATURE_BLACKLEVEL:
         atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
+        if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
         break;
     case Z63_FEATURE_THERMAL_STOP:
         fx_z63_item51_reset_thermal_policy(port);
@@ -748,6 +746,7 @@ int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
         fx_z63_prores_master_off(port);
     fx_z63_desq_hook_reset(port);
     atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
+    if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
     atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
     port->af_overlay_state.master_enabled = false;
     port->af_overlay_state.custom_active = false;

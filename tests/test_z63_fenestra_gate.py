@@ -108,6 +108,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/photo_enhance.c",
             "src/platform/z63_c201/photo_enhance_menu.c",
             "src/platform/z63_c201/menu.c",
+            "src/platform/z63_c201/blacklevel_bridge.c",
             "src/platform/z63_c201/sdk_services/z63_menu_text.c",
             "src/platform/z63_c201/af_codec_gate_core.c",
             "src/platform/z63_c201/af_overlay.c",

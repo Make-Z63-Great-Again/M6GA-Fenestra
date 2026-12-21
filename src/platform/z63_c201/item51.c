@@ -5,6 +5,8 @@
 #define FX_Z63_MOVIE_STATE_ADDRESS UINT64_C(0xa03d857e0)
 #define FX_Z63_NRAW_DEFAULT (FX_Z63_NRAW_HIGH)
 
+extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
+
 #if defined(__aarch64__)
 static uint32_t movie_state(void) {
     return *(const volatile uint32_t *)(uintptr_t)FX_Z63_MOVIE_STATE_ADDRESS;
@@ -41,6 +43,7 @@ int fx_z63_item51_toggle_master(FxZ63PortState *port) {
                           memory_order_release);
     if (current == FX_Z63_MASTER_ON) {
         atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
+        if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
         atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
         port->af_overlay_state.master_enabled = false;
         port->af_overlay_state.custom_active = false;

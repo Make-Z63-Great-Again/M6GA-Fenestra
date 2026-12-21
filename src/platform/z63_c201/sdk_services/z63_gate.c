@@ -110,6 +110,8 @@ int z63_gate_record_decode(const uint8_t *raw, size_t bytes,
 
 static FxZ63SaveDiag s_gate_save_diag;
 
+extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
+
 void z63_gate_diag_set(uint32_t step, uint32_t rc, uint32_t bytes)
 {
     s_gate_save_diag.step = step;
@@ -142,6 +144,7 @@ void z63_gate_sync_port_mirrors(FxZ63PortState *port)
                           memory_order_release);
     if (!port->fenestra_adapter.gate.master_on) {
         atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
+        if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
         atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
         port->af_overlay_state.master_enabled = false;
         port->af_overlay_state.custom_active = false;

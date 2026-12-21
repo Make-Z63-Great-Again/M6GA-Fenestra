@@ -1324,7 +1324,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/opengate_af.c',
         'src/platform/z63_c201/imenu.c',
         'src/platform/z63_c201/desqueeze_hook.c', 'src/platform/z63_c201/desqueeze_routes.S',
-        'src/platform/z63_c201/blacklevel.c',
+        'src/platform/z63_c201/blacklevel_bridge.c',
         'src/platform/z63_c201/af_codec_gate_core.c',
         'src/platform/z63_c201/af_overlay.c',
         'src/platform/z63_c201/af_overlay_menu.c',
