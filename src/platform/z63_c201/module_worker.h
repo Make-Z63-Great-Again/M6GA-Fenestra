@@ -19,4 +19,11 @@ int fx_z63_worker_snapshot(const FxZ63ModuleWorker *, FxZ63DebugModule *);
 int fx_z63_worker_set_runtime_enabled(FxZ63ModuleWorker *, uint32_t enabled);
 uint32_t fx_z63_worker_runtime_enabled(const FxZ63ModuleWorker *);
 
+/* Menu event return path. A Port menu callback cannot call into EL0, so it
+ * posts an FX_EVENT_ACTION to the worker that registered the catalog feature.
+ * The registry is static and keyed by the owner id, so no FxZ63PortState
+ * layout changes. Both return 1 when a worker accepted the event. */
+int fx_z63_worker_bind_menu(uint32_t owner, uint32_t feature_id);
+int fx_z63_worker_action_feature(uint32_t feature_id, uint32_t action);
+
 #endif

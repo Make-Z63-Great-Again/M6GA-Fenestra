@@ -97,6 +97,9 @@ extern FxResult z63_svc_photo_enhance_select_dark_current(FxZ63PortState *,
     __attribute__((weak));
 extern FxResult z63_svc_photo_enhance_restore(FxZ63PortState *)
     __attribute__((weak));
+/* Menu event return path; the real implementation lives in module_worker.c. */
+extern int fx_z63_worker_bind_menu(uint32_t owner, uint32_t feature_id)
+    __attribute__((weak));
 extern int z63_svc_opengate_file_allowed(FxZ63PortState *, uint32_t, uint32_t,
                                           uint32_t) __attribute__((weak));
 extern uint64_t z63_svc_opengate_prores_row_bps(FxZ63PortState *, uint32_t, uint32_t,
@@ -495,7 +498,7 @@ static int z63_menu_slot(FxZ63PortState *port, uint32_t handle) {
 }
 
 static FxResult z63_menu_call(FxZ63PortState *port, const FxServiceRequest *q,
-                              FxServiceReply *a) {
+                              FxServiceReply *a, FxPlatformOwner *owner) {
     if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
         return FX_ARGUMENT;
     uint32_t op = (uint32_t)q->arg[2];
@@ -530,6 +533,10 @@ static FxResult z63_menu_call(FxZ63PortState *port, const FxServiceRequest *q,
         }
         if (slot < 0 || !port->ext_rows[(uint32_t)slot].in_use)
             return FX_INTEGRITY;
+        /* Route later Port menu callbacks for this feature back to the
+         * registering EL0 worker as FX_EVENT_ACTION. */
+        if (owner && fx_z63_worker_bind_menu)
+            (void)fx_z63_worker_bind_menu(owner->owner, request.id_code);
         a->value[0] = (uint64_t)((uint32_t)slot + 1u);
         return FX_OK;
     }
@@ -1106,7 +1113,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        return z63_menu_call(port, q, a);
+        return z63_menu_call(port, q, a, owner);
     }
     if (binding->address == Z63_GATE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;

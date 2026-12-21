@@ -17,6 +17,9 @@ static void *allocated[2];
 static uint32_t allocations,releases,creates,resumes,invocations,stops;
 static uint32_t delays,delayed_ticks;
 static int admitted,create_failure,resume_failure,close_on_create,primary;
+static uint32_t last_event,last_event_value,action_events;
+static FxServiceModule *api_slot;
+static FxZ63ModuleWorker *stop_on_action;
 
 FxZ63PortState *fx_z63_port_state(void) { return 0; }
 void fx_z63_prores_service(FxZ63PortState *state) { (void)state; }
@@ -103,6 +106,7 @@ FxResult fx_z63_session_init_stacks(void *p,uint32_t bytes,uint32_t package,uint
                                    FxZ63ModuleSession **s,FxZ63SessionBuffers *b) {
     (void)bytes; (void)package; (void)image; (void)stacks;
     static FxServiceModule api;
+    api_slot=&api;
     *s=(FxZ63ModuleSession *)p;
     *b=(FxZ63SessionBuffers){.api=&api,.exchange=&exchange,.kernel_stack=p,.stack_bytes=65536u};
     return FX_OK;
@@ -117,6 +121,13 @@ FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native,const char
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
     (void)s; (void)budget; (void)result;
     if(++invocations==4u)return FX_TIMEOUT;
+    /* The worker rebuilds *api from its own state before every invocation. */
+    if(api_slot && api_slot->event==FX_EVENT_ACTION) {
+        last_event=api_slot->event;
+        last_event_value=api_slot->event_value;
+        ++action_events;
+        if(stop_on_action)fx_z63_worker_request_stop(stop_on_action);
+    }
     exchange.request=(FxServiceRequest){.sequence=invocations,.operation=FX_S_UI,.arg={FX_UI_PUT}};
     return FX_OK;
 }
@@ -157,11 +168,21 @@ int main(void) {
     reset();admitted=1;worker=0;
     assert(fx_z63_worker_start(&entry,1u,1u,&worker)==FX_OK && worker);
     assert(fx_z63_worker_runtime_enabled(worker)==1u);
+    /* Menu return path: bind feature 21 to owner 1, post an action, and let
+     * the worker loop hand it to EL0 as FX_EVENT_ACTION exactly once. */
+    assert(fx_z63_worker_bind_menu(0u,21u)==0 && fx_z63_worker_bind_menu(1u,0u)==0);
+    assert(fx_z63_worker_bind_menu(99u,21u)==0);
+    assert(fx_z63_worker_bind_menu(1u,21u)==1 && fx_z63_worker_bind_menu(1u,21u)==1);
+    assert(fx_z63_worker_action_feature(21u,0u)==0);
+    assert(fx_z63_worker_action_feature(22u,7u)==0);
+    assert(fx_z63_worker_action_feature(21u,7u)==1);
+    assert(api_slot->event==0u && !action_events);
     assert(fx_z63_worker_set_runtime_enabled(worker,0u)==1);
     assert(fx_z63_worker_runtime_enabled(worker)==0u);
     assert(fx_z63_worker_set_runtime_enabled(worker,1u)==1);
     fx_z63_worker_request_stop(worker);
     run_until_park();
+    assert(!action_events);
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u && !invocations);
 
     FxDiscoveredModule compose=entry;
@@ -178,6 +199,17 @@ int main(void) {
         assert(fx_z63_worker_ui_receipts(worker)==3u);
         assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_FAULT && !stops);
     }
+    /* With the worker running, the posted action reaches the module API. */
+    reset();admitted=1;worker=0;
+    assert(fx_z63_worker_start(&compose,1u,1u,&worker)==FX_OK && worker);
+    assert(fx_z63_worker_bind_menu(1u,21u)==1);
+    assert(fx_z63_worker_action_feature(21u,7u)==1);
+    stop_on_action=worker;
+    run_until_park();
+    stop_on_action=0;
+    assert(action_events==1u && last_event==FX_EVENT_ACTION && last_event_value==7u);
+    /* A stopped worker no longer accepts menu actions. */
+    assert(fx_z63_worker_action_feature(21u,8u)==0);
     reset();
     return 0;
 }

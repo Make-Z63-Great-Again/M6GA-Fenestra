@@ -21,6 +21,7 @@ extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
 
 struct FxZ63ModuleWorker {
     _Atomic uint32_t phase,stop,entered,ui_puts,resume_uncertain,runtime_enabled;
+    _Atomic uint32_t pending_action;
     FxResult result;
     FxZ63TaskScope task;
     _Atomic uint32_t load_ms;
@@ -30,6 +31,66 @@ struct FxZ63ModuleWorker {
     FxZ63SessionBuffers buffers;
     FxDiscoveredModule entry;
 };
+
+/* Fixed menu-action registry. Owner ids are assigned by fx_z63_worker_start,
+ * which records owner -> worker here; z63.menu REGISTER then records which
+ * catalog feature that owner owns. Both tables are static, so FxZ63PortState
+ * keeps its layout. Lookups only read. */
+enum { MENU_BINDINGS=16u };
+static struct { _Atomic(uintptr_t) worker; uint32_t feature; } menu_bindings[MENU_BINDINGS];
+static struct { _Atomic(uint32_t) owner; _Atomic(uintptr_t) worker; } owner_slots[MENU_BINDINGS];
+
+static void owner_register(FxZ63ModuleWorker *w) {
+    for(uint32_t i=0u;i<MENU_BINDINGS;++i) {
+        uint32_t expected=0u;
+        if(atomic_compare_exchange_strong_explicit(&owner_slots[i].owner,&expected,w->service.owner,
+               memory_order_acq_rel,memory_order_acquire)) {
+            atomic_store_explicit(&owner_slots[i].worker,(uintptr_t)w,memory_order_release);
+            return;
+        }
+    }
+}
+
+static FxZ63ModuleWorker *worker_from_owner(uint32_t owner) {
+    for(uint32_t i=0u;i<MENU_BINDINGS;++i)
+        if(atomic_load_explicit(&owner_slots[i].owner,memory_order_acquire)==owner)
+            return (FxZ63ModuleWorker *)(uintptr_t)
+                atomic_load_explicit(&owner_slots[i].worker,memory_order_acquire);
+    return 0;
+}
+
+int fx_z63_worker_bind_menu(uint32_t owner, uint32_t feature_id) {
+    FxZ63ModuleWorker *w;
+    if(!owner || !feature_id)return 0;
+    w=worker_from_owner(owner);
+    if(!w)return 0;
+    for(uint32_t i=0u;i<MENU_BINDINGS;++i) {
+        uintptr_t slot=atomic_load_explicit(&menu_bindings[i].worker,memory_order_acquire);
+        if(slot==(uintptr_t)w && menu_bindings[i].feature==feature_id)return 1;
+        if(!slot) {
+            menu_bindings[i].feature=feature_id;
+            atomic_store_explicit(&menu_bindings[i].worker,(uintptr_t)w,memory_order_release);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int fx_z63_worker_action_feature(uint32_t feature_id, uint32_t action) {
+    int delivered=0;
+    if(!feature_id || !action)return 0;
+    for(uint32_t i=0u;i<MENU_BINDINGS;++i) {
+        FxZ63ModuleWorker *w=(FxZ63ModuleWorker *)(uintptr_t)
+            atomic_load_explicit(&menu_bindings[i].worker,memory_order_acquire);
+        if(!w || menu_bindings[i].feature!=feature_id)continue;
+        if(atomic_load_explicit(&w->stop,memory_order_acquire))continue;
+        /* Last writer wins: a menu callback is a user action and the plugin
+         * re-reads authoritative state before applying anything. */
+        atomic_store_explicit(&w->pending_action,action,memory_order_release);
+        delivered=1;
+    }
+    return delivered;
+}
 
 static FxResult dispatch(void *context,const FxServiceRequest *q,FxServiceReply *a) {
     return fx_platform_dispatch(context,q,a);
@@ -112,9 +173,11 @@ static void run(void *context) {
         }
         uint64_t now=fx_card_boot_clock_ms(0);
         if(!fx_z63_session_pending(w->session)) {
+            uint32_t action=atomic_exchange_explicit(&w->pending_action,0u,memory_order_acq_rel);
             *api=(FxServiceModule){.base={.abi=FX_ABI,.bytes=sizeof(*api)},.service_abi=FX_SERVICE_ABI,
                 .owner=w->service.owner,.generation=w->service.generation,.capabilities=w->service.capabilities,
-                .time_ms=now,.exchange=exchange};
+                .time_ms=now,.exchange=exchange,
+                .event=action?FX_EVENT_ACTION:0u,.event_value=action};
         }
         int module_result=0;
         r=fx_z63_session_invoke(w->session,w->entry.budget_ms,&module_result);
@@ -170,6 +233,7 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
             entry->stacks,&w->session,&w->buffers);
         if(r==FX_OK) {
             fx_service_init(&w->service,owner,generation,caps,(FxServiceBackend){&w->platform,dispatch,stop});
+            owner_register(w);
             if(fx_z63_port_can_start_workers()) {
                 r=fx_z63_task_create(&w->task,run,w,w->buffers.kernel_stack,
                                      w->buffers.stack_bytes,100u,1u,UINT32_MAX);
