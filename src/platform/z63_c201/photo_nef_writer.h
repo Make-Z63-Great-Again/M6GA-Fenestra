@@ -34,17 +34,6 @@ FxResult fx_z63_nef_write_info0b(uint8_t *record,
 int fx_z63_nef_patch_crop45(struct FxZ63PortState *port, uint8_t *record);
 int fx_z63_nef_patch_info0b(struct FxZ63PortState *port, uint8_t *record);
 
-/* Embedded crs:Crop* packet for the NEF XMP tag.  The stock template at
- * 0x44b8f630 is 0x238 bytes of XMP Core skeleton with no crs properties, so
- * this builds a fresh packet with the same xpacket framing plus the crop.
- * Capacity is checked before any byte is written. */
-size_t fx_z63_nef_xmp_measure(struct FxZ63PortState *port,
-                              const char *raw_name, size_t raw_name_len,
-                              FxResult *result);
-FxResult fx_z63_nef_xmp_write(struct FxZ63PortState *port,
-                              const char *raw_name, size_t raw_name_len,
-                              uint8_t *dst, size_t capacity);
-
 /* Firmware entry adapters.  Each calls the stock handler through its
  * displaced-first-instruction stub, then patches the emitted record. */
 void fx_z63_photo_nef45_hook(uint64_t a0, uint64_t a1, uint64_t a2);

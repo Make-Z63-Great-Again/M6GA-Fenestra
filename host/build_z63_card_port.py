@@ -1309,7 +1309,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/photo_tools.c', 'src/platform/z63_c201/photo_menu.c',
         'src/platform/z63_c201/photo_crop.c', 'src/platform/z63_c201/photo_raw.c',
         'src/platform/z63_c201/photo_nef_writer.c',
-        'src/platform/z63_c201/xmp_meta_core.c',
         'src/platform/z63_c201/photo_enhance.c',
         'src/platform/z63_c201/photo_enhance_routes.S',
         'src/platform/z63_c201/photo_enhance_menu.c',
