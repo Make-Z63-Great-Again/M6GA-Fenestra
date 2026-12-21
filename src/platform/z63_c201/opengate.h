@@ -35,6 +35,7 @@ uint64_t fx_z63_opengate_leaf_ee00(uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t fx_z63_opengate_classify(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t);
+void fx_z63_opengate_classify_diag(uint32_t out[5]);
 
 int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
                                     uintptr_t open_block, uint32_t kind);

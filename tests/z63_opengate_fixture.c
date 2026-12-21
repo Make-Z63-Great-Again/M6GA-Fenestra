@@ -241,7 +241,9 @@ uint64_t fx_z63_og_stock_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     const uint32_t *in = (const uint32_t *)(uintptr_t)a0;
-    return in && in[0] == 5u && in[1] - 4u >= 3u ? 10u : 3u;
+    if (!in || in[0] != 5u) return 3u;
+    /* Stock type-5 path (0x41175EF0): in[4]+7 for 4..6, else 10. */
+    return in[1] - 4u < 3u ? in[1] + 7u : 10u;
 }
 
 /* ---- AF / zoom / display / lit under open gate (opengate_af.c) ---- */
@@ -686,14 +688,23 @@ static void test_leaf_adapters(void) {
     memset(out, 0, sizeof(out));
     (void)fx_z63_opengate_leaf_ee00((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
     assert(peek16(out + 2u) == 2160u);
-    /* Classifier: the type-5 movie path gives sensor mode 8, not 10. */
+    /* Classifier: every type-5 movie mode (10, and 11/12/13 for in[4] 4..6)
+     * gives sensor mode 8 under the latch. */
     in[0] = 5u; in[1] = 0u; in[2] = 0u; in[3] = 0u;
     put_le32(in + 4u, 7u);                                /* +4 */
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 8u);
+    put_le32(in + 4u, 4u);
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 8u);
+    put_le32(in + 4u, 5u);
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 8u);
+    put_le32(in + 4u, 6u);
     assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 8u);
     put_le32(in, 0u);
     assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u); /* not the movie path */
     put_le32(in, 5u);
     set_latch(0u, 0u);
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 13u);
+    put_le32(in + 4u, 7u);
     assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 10u);
 }
 
@@ -856,9 +867,14 @@ static void test_h265_geometry(void) {
     in[0] = 5u; in[1] = 0u; in[2] = 0u; in[3] = 0u;
     put_le32(in + 4u, 7u);
     assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 8u);
+    put_le32(in + 4u, 5u);
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 8u);
     /* Without the session every adapter is stock. */
     h265_active = 0;
+    put_le32(in + 4u, 7u);
     assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 10u);
+    put_le32(in + 4u, 5u);
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 12u);
     memset(out, 0, sizeof(out));
     (void)fx_z63_opengate_leaf_ebc0((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
     assert(peek16(out + 2u) == 3432u);

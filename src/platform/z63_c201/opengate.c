@@ -848,18 +848,42 @@ uint64_t fx_z63_opengate_leaf_ee00(uint64_t a0, uint64_t a1, uint64_t a2, uint64
     return result;
 }
 
-/* Classifier 0x41175E5C: the type-5 movie path returns sensor mode 10; with
- * open gate latched the mode is 8, the one the full-height plan uses. */
+/* Classifier 0x41175E5C. The type-5 movie path returns in[4]+7 for in[4]
+ * in 4..6 (sensor modes 11, 12, 13) and 10 for every other in[4]; all four
+ * are stock 16:9 readout modes. With open gate latched the sensor mode is 8,
+ * the one the full-height plan uses. Mapping only the fall-through 10 (the
+ * z63patch rule, derived against an emulator fixture) left real-camera
+ * movie readings whose in[4] is 4..6 on a 16:9 mode while the record and
+ * display geometry were already at 4040 rows, which stretches the picture. */
+static _Atomic uint32_t s_og_cls_in0, s_og_cls_in4, s_og_cls_stock, s_og_cls_out, s_og_cls_hits;
+
+void fx_z63_opengate_classify_diag(uint32_t out[5]) {
+    if (!out) return;
+    out[0] = atomic_load_explicit(&s_og_cls_in0, memory_order_relaxed);
+    out[1] = atomic_load_explicit(&s_og_cls_in4, memory_order_relaxed);
+    out[2] = atomic_load_explicit(&s_og_cls_stock, memory_order_relaxed);
+    out[3] = atomic_load_explicit(&s_og_cls_out, memory_order_relaxed);
+    out[4] = atomic_load_explicit(&s_og_cls_hits, memory_order_relaxed);
+}
+
 uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uintptr_t in = (uintptr_t)a0;
     uint64_t result = fx_z63_og_stock_classify(a0, a1, a2, a3, a4, a5, a6, a7);
+    uint64_t mapped = result;
+    uint32_t in0 = in ? og_ld32(in) : 0u;
+    uint32_t in4 = in ? og_ld32(in + 4u) : 0u;
     uint32_t kind = fx_z63_opengate_plan_kind();
-    if ((kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) &&
-        !fx_z63_record_h265_active())
-        return result;
-    if (!in || (uint32_t)result != 10u)
-        return result;
-    if (og_ld32(in) != 5u || og_ld32(in + 4u) - 4u < 3u) return result;
-    return 8u;
+    if (((kind == FX_Z63_NRAW_OPENGATE_4K || kind == FX_Z63_NRAW_OPENGATE_6K) ||
+         fx_z63_record_h265_active()) &&
+        in && in0 == 5u &&
+        (uint32_t)result >= 10u && (uint32_t)result <= 13u) {
+        mapped = 8u;
+        atomic_fetch_add_explicit(&s_og_cls_hits, 1u, memory_order_relaxed);
+    }
+    atomic_store_explicit(&s_og_cls_in0, in0, memory_order_relaxed);
+    atomic_store_explicit(&s_og_cls_in4, in4, memory_order_relaxed);
+    atomic_store_explicit(&s_og_cls_stock, (uint32_t)result, memory_order_relaxed);
+    atomic_store_explicit(&s_og_cls_out, (uint32_t)mapped, memory_order_relaxed);
+    return mapped;
 }
