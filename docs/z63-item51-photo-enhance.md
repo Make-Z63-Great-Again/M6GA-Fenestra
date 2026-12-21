@@ -29,17 +29,17 @@ individual photo_enhance switch are both On. `Settings > Fenestra > 照片功能
 projects the individual switch; the native rows stay off the photo page until
 then.
 
-When enabled, `照片拍摄` (group 2, page `0x1B`) gains two rows before the
-verified 48-row stock table:
+When enabled, `照片拍摄` (group 2, page `0x1B`) can gain two rows before the
+verified 48-row stock table via `fx_z63_photo_enhance_layout`:
 
-- `延时曝光平滑`: Off / Low / High (text ID `3508`, row ID `0x7f48`).
-- `长曝暗电流门限`: Stock / Extended (text ID `3509`, row ID `0x7f49`).
+- `延时曝光平滑`: Off / Low / High.
+- `长曝暗电流门限`: Stock / Extended.
 
-These IDs avoid the C4 WAV option rows `0x7f60..0x7f65` and their cached
-confirmation events, and avoid the C4 text range `3474..3479` plus the Round 5
-LUT text range `3482..3507`. Confirmation callbacks also check that the page
-context descriptor still matches the projected photo-enhancement page.
-Turning the feature or master switch Off restores the stock page.
+Caller-supplied text and row IDs must avoid the C4 WAV option rows
+`0x7f60..0x7f65` and their cached confirmation events. The native layout is
+currently inert until wired to the photo page; the catalog switch remains
+default-off and turning it or the master switch Off restores the stock page.
+
 
 ## Runtime model
 
