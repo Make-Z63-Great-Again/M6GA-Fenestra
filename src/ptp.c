@@ -279,3 +279,70 @@ uint32_t fx_ptp_poll(FxPtp *p,FxPtpBackend backend,void *context) {
     r=publish(p);
     unlock(p);return r;
 }
+uint32_t fx_ptp_peek_request(FxPtp *p,uint32_t *generation,uint64_t *session,
+                             uint32_t *request_id,uint8_t *out,uint32_t capacity,
+                             uint32_t *bytes) {
+    if(generation) *generation=0u;
+    if(session) *session=0u;
+    if(request_id) *request_id=0u;
+    if(bytes) *bytes=0u;
+    if(!p || !generation || !session || !request_id || !bytes || (capacity && !out))
+        return FX_PTP_ARGUMENT;
+    if(!lock(p)) return FX_PTP_BUSY;
+    uint32_t r=sync_gate(p);
+    if(r==FX_PTP_OK) {
+        if(p->job!=FX_PTP_QUEUED || p->cancel_requested) r=FX_PTP_EMPTY;
+        else if(p->request_bytes<FX_PTP_HEADER || p->request_bytes>frame_limit(p)) r=FX_PTP_INTEGRITY;
+        else if(capacity<p->request_bytes) r=FX_PTP_ARGUMENT;
+        else {
+            memcpy(out,req_buf(p),p->request_bytes);
+            *generation=p->observed_generation;
+            *session=p->session;
+            *request_id=p->request_id;
+            *bytes=p->request_bytes;
+        }
+    }
+    unlock(p);return r;
+}
+uint32_t fx_ptp_commit_request(FxPtp *p,uint32_t generation,uint64_t session,
+                               uint32_t request_id,const uint8_t *payload,
+                               uint32_t payload_bytes,uint32_t status) {
+    if(!p || payload_bytes>payload_limit(p) || (payload_bytes && !payload))
+        return FX_PTP_ARGUMENT;
+    if(!lock(p)) return FX_PTP_BUSY;
+    uint32_t r=sync_gate(p);
+    if(r==FX_PTP_OK && (p->job!=FX_PTP_QUEUED || p->cancel_requested ||
+       p->observed_generation!=generation || !session || p->session!=session ||
+       !request_id || p->request_id!=request_id)) r=FX_PTP_STALE;
+    if(r==FX_PTP_OK && p->request_bytes<FX_PTP_HEADER) r=FX_PTP_INTEGRITY;
+    if(r==FX_PTP_OK) {
+        uint8_t *out=comp_buf(p);
+        const uint8_t *head=req_buf(p);
+        uint32_t total=FX_PTP_HEADER+payload_bytes;
+        memcpy(out,head,FX_PTP_HEADER);
+        if(payload_bytes) memcpy(out+FX_PTP_HEADER,payload,payload_bytes);
+        fx_ptp_put32(out+20,payload_bytes);
+        fx_ptp_put32(out+24,0x80000000u|status);
+        fx_ptp_put32(out+28,fx_ptp_crc(out,total));
+        p->completion_generation=generation;
+        p->completion_bytes=total;
+        atomic_store_explicit(&p->completed,1u,memory_order_release);
+        r=publish(p);
+    }
+    unlock(p);return r;
+}
+uint32_t fx_ptp_drop_request(FxPtp *p,uint32_t generation,uint64_t session,
+                             uint32_t request_id) {
+    if(!p) return FX_PTP_ARGUMENT;
+    if(!lock(p)) return FX_PTP_BUSY;
+    uint32_t r=sync_gate(p);
+    if(r==FX_PTP_OK && (p->job!=FX_PTP_QUEUED || p->cancel_requested ||
+       p->observed_generation!=generation || !session || p->session!=session ||
+       !request_id || p->request_id!=request_id)) r=FX_PTP_STALE;
+    if(r==FX_PTP_OK) {
+        if(p->discarded!=UINT32_MAX)++p->discarded;
+        clear_buffers(p);
+        p->job=FX_PTP_CANCELLED;
+    }
+    unlock(p);return r;
+}
