@@ -652,14 +652,16 @@ int main(void) {
         fixture = r'''
 #include "fenestra_version.h"
 #include "fenestra_manifest.h"
+#include "fenestra_module_index.h"
 #include <assert.h>
 
 int main(void) {
     assert(FX_SDK_VERSION_AT_LEAST(1u, 0u));
     assert(!FX_SDK_VERSION_AT_LEAST(1u, 1u));
     assert(!FX_SDK_VERSION_AT_LEAST(2u, 0u));
-    assert(sizeof(FxModuleIdentityRecord) == 184u);
-    assert(sizeof(FxModuleDependencyStatus) == 200u);
+    assert(FX_PACKAGE_ID_MAX == FX_MODULE_ID_BYTES);
+    assert(sizeof(FxModuleIdentityRecord) == 200u);
+    assert(sizeof(FxModuleDependencyStatus) == 216u);
     return 0;
 }
 '''
