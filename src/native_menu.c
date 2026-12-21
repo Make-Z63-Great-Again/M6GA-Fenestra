@@ -76,7 +76,7 @@ FxResult fx_native_menu_build_style(FxNativeMenu *out, const FxNativeMenuProfile
         out->rows[r].word[2] = 65535u;
         out->rows[r].word[6] = e->row;
         out->rows[r].word[4] =
-            (out->rows[r].word[4] & ~UINT32_C(0x41)) | (e->submenu ? 0x40u : 0u) | e->value;
+            (out->rows[r].word[4] & ~UINT32_C(0xC1)) | (e->submenu ? 0x40u : 0u) | e->value;
         memcpy(out->handlers[r], p->navigation, (n + 1u) * sizeof(FxNativeEvent));
         for (uint32_t j = 0; j <= n; ++j) {
             uint32_t event = (uint32_t)p->navigation[j].event & 65535u;
