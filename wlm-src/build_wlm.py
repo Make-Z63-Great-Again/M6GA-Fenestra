@@ -73,7 +73,7 @@ def main() -> int:
     specs = [{
         "id": pid, "source": HERE / f"{pid}.c", "required": "0x370000",
         "includes": (HERE,),
-        "switch": {"id": pid, "name_zh": pid, "description": "Fenestra extension", "default": False, "group": "general"},
+        "switch": {"id": pid, "name_zh": pid, "description": "Extensions feature", "default": False, "group": "general"},
     } for pid in BCLASS]
     specs += [
         {

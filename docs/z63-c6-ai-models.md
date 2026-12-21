@@ -4,7 +4,7 @@
 
 已将人物/动物/鸟类/车辆/飞机模型切换与 `YCX81/expeed7-models` 的
 `PCNNP744_V2/V3/V3_CAL/V4` 元数据接入 C2.01 Port，并挂入原生照片、照片
-i-menu 与视频 AF 主体侦测页面。Fenestra 总开关关闭、或 `extension_gate`
+i-menu 与视频 AF 主体侦测页面。扩展功能总开关关闭、或 `extension_gate`
 未允许 `ai_model_switch` 时，新增行隐藏、模型版本页不可达，并回退全部原厂
 ROM 模型。人物 700、动物 740、鸟类 V2/V3/V3_CAL/V4、车辆 750 与飞机 754
 均按同一套 Z8M1/CRC 校验、互斥、应用和回退路径加载；754 的授权池端点为

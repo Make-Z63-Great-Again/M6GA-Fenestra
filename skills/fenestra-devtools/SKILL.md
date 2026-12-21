@@ -8,7 +8,7 @@ description: Read the Z6III C2.01 card over standard PTP/MTP with FDBG fallback,
 Never touch `<external-drive>` or a physical card during QEMU/host work. Never flash, write
 NOR/NAND/NVM, upload firmware binaries, or call arbitrary native/shell paths.
 Card writes are restricted to `A:\FENESTRA\` and are **disabled by default**:
-enable the debug bridge and toggle **Fenestra menu -> System -> 卡写入 Card write**
+enable the debug bridge and toggle **Extensions menu -> System -> 卡写入 Card write**
 on the camera before using `put`, `delete`, `rollback`, or `deploy`. The host
 cannot enable this permission remotely.
 

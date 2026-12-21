@@ -2,7 +2,7 @@
 
 ## 结论
 
-本批次在 C2.01 原版 `<stock-image.bin>` 上独立反汇编并固定了“润饰 > 像素变化合成”的原生落点、四组像素位移设置键与 `0x040E0009` 完成事件。功能接入 Fenestra 总开关和 `extension_gate`：provider 绑定为 `camera.photo.pixel_shift`，门控查询使用 catalog id `pixel_shift_merge`。对应条目保持 `Z63_EXT_FLAG_HIDDEN`，不发布菜单行、不能由菜单启用，总开关/功能关闭时直接返回原厂润饰页和原厂模型。
+本批次在 C2.01 原版 `<stock-image.bin>` 上独立反汇编并固定了“润饰 > 像素变化合成”的原生落点、四组像素位移设置键与 `0x040E0009` 完成事件。功能接入扩展功能总开关和 `extension_gate`：provider 绑定为 `camera.photo.pixel_shift`，门控查询使用 catalog id `pixel_shift_merge`。对应条目保持 `Z63_EXT_FLAG_HIDDEN`，不发布菜单行、不能由菜单启用，总开关/功能关闭时直接返回原厂润饰页和原厂模型。
 
 实现已包含：
 

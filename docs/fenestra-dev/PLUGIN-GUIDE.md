@@ -4,7 +4,7 @@
 
 ## 三条硬规则
 
-1. **Fenestra 菜单只做开关和管理。** 启用/禁用、状态、重置、Back 和模块管理可以放在 Fenestra 页面；具体拍摄/视频/画质参数挂到 Nikon 原生菜单的对应位置。当前 `src/platform/z63_c201/menu.c:145-151` 的 Open Gate/N-RAW 行是占位示例，不是把参数塞进 Fenestra 的理由。原生菜单扩展的可复用构造见 `include/fenestra_native_menu.h:37-52`、`src/native_menu.c:33-97` 和 `src/platform/z63_c201/menu.c:109-208`。
+1. **扩展功能菜单只做开关和管理。** 启用/禁用、状态、重置、Back 和模块管理可以放在扩展功能页面；具体拍摄/视频/画质参数挂到 Nikon 原生菜单的对应位置。当前 `src/platform/z63_c201/menu.c:145-151` 的 Open Gate/N-RAW 行是占位示例，不是把参数塞进扩展功能的理由。原生菜单扩展的可复用构造见 `include/fenestra_native_menu.h:37-52`、`src/native_menu.c:33-97` 和 `src/platform/z63_c201/menu.c:109-208`。
 2. **中文默认开启，但不要在仓库提交字体。** 交付约定使用 MiSans 生成的 `ZH_CN.HIF`，卡上路径是 `A:\FENESTRA\FONTS\ZH_CN.HIF`，通过 C2.01 fid=2 的字体表启用（`include/zh_font_loader.h:11-29`, `include/z63_assets.h:95-99`）。`include/z63_fw_addrs.h:12-14` 的 `Z63_UI_ZH` 默认值为 1。当前 Port 提供 `z63.c201.assets` 的 `FONT APPLY/RESTORE`（`src/platform/z63_c201/resources.c:578-593`），`adapters/fenestra/assets_module.c:116-133` 提供界面按钮；当前分支没有在启动阶段自动调用 APPLY 的代码，所以“默认开启”必须由你的组合启动逻辑/首启配置实现并验收，失败时回退 stock fid=2，不要卡住菜单。字体文件不在 `docs/z63-c201-assets.md:35` 的可提交资源内。
 3. **所有固件地址都必须先验前像。** 不从 `z63_c202` 复制地址，不从报告里只抄数字；按 [C201-ADDRESS-TABLE.md](C201-ADDRESS-TABLE.md) 要求核对完整 C2.01 EG SHA-256、窗口 SHA-256 或原字节。
 
@@ -31,9 +31,9 @@ $env:PATH = '<toolchain-bin>;<python-dir>;' + $env:PATH
 1. 记录目标页面的 `page id`、descriptor、rows、events、导航表、终止事件和 enter/select 事件；用 C2.01 EG 的原始字节/哈希核对，参考 `src/platform/z63_c201/menu.c:109-140` 和 `<local-root>\out\fenestra-c201-takeover\work\agents\menu-analysis.md:81-130`。C2.01 既有页面/文本/导航门禁是 `0x403edb18`、`0x40339f30`、`0x403c0464`（见地址表与 `host/build_z63_card_port.py:28-32`）。
 2. 用 `fx_native_menu_build()` 构造复制页，用 `fx_native_menu_link()` 把新行接入现有导航；保留 Back、Menu、滚动和条件事件，只替换四个 enter 动作（`include/fenestra_native_menu.h:37-52`，`src/native_menu.c:5-97`）。不要原地改 stock 数组，也不要把子页已经改写的 handlers 再当源表。
 3. 在 Port 中为页面 getter、文本 getter、导航或动作回调增加路由；每个新增 site 都要在 `host/build_z63_card_port.py` 或 C2.01 profile 中固定 `address + length + SHA-256/原字节`，构建时 fail closed。新增参数的控制 ID、父子关系、revision 和回调所有权要稳定，避免误触旧控件。
-4. Fenestra 页面只保留管理入口（状态、Enable/禁用、Reset/Back）。参数行调用你的 provider，并由你的模块保存/恢复 stock 值；不要创建第二个重复的参数菜单。
+4. 扩展功能页面只保留管理入口（状态、Enable/禁用、Reset/Back）。参数行调用你的 provider，并由你的模块保存/恢复 stock 值；不要创建第二个重复的参数菜单。
 
-改完菜单后至少验证：Fenestra 行数/顺序、进入目标原生菜单的 page identity、select/back/scroll 事件、控制值和复现性；QEMU 没有扫描输出像素，菜单可见性用已发布 descriptor 的 count/row/control 数量和 UI 事件回执证明（`<local-root>\out\fenestra-v1-next\ALL-WLM-QEMU-BOARD.md:16-19`）。
+改完菜单后至少验证：扩展功能行数/顺序、进入目标原生菜单的 page identity、select/back/scroll 事件、控制值和复现性；QEMU 没有扫描输出像素，菜单可见性用已发布 descriptor 的 count/row/control 数量和 UI 事件回执证明（`<local-root>\out\fenestra-v1-next\ALL-WLM-QEMU-BOARD.md:16-19`）。
 
 ## 3. 中文字库与文案
 

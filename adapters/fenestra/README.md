@@ -35,14 +35,14 @@ Port 每次执行 `feature_arm`、Provider 请求或菜单事件前，应从 `z6
 | `desqueeze`（内建能力） | `camera.video.desqueeze` | `video.record.display.desqueeze`（视频页变形反压缩行） | Provider |
 | `debug_bridge`（内建/WLM） | `z63.debug.bridge` | `system.debug.bridge`（管理页开关；绑定受总开关和本开关双重门禁） | Diagnostic |
 
-星标、选中状态、选项值和父子关系由 Port 的原生菜单库 profile 保存/同步，不复制到 Fenestra 管理页。Fenestra 主页只保留总开关、总状态、四个分类入口（照片功能、视频功能、对焦与模型、系统与调试）、恢复默认与返回；分类子页只放逐项开关，开启后的参数仍在对应尼康原生页调整。总开关关闭时分类页所有开关显示关闭且拒绝切换，原生注入行全部撤下。
+星标、选中状态、选项值和父子关系由 Port 的原生菜单库 profile 保存/同步，不复制到扩展功能管理页。扩展功能主页只保留总开关、总状态、四个分类入口（照片功能、视频功能、对焦与模型、系统与调试）、恢复默认与返回；分类子页只放逐项开关，开启后的参数仍在对应尼康原生页调整。总开关关闭时分类页所有开关显示关闭且拒绝切换，原生注入行全部撤下。
 
 ## Port 接线步骤
 
 1. 在 Port 状态中嵌入 `z63_fenestra_adapter_t`，传入现有 `z63_font_ops` 和 `A:\FENESTRA\FONTS\ZH_CN.HIF`。
 2. 在 `z63_fenestra_host_t` 中实现：`feature_arm/rollback/reset`、原生行 `menu_register/show/unregister/event`、菜单库 `state_load/save`。`menu_register` 接收目录中的语义位置与稳定 ID，映射到已校验的原生 descriptor 复制页。
 3. 启动时调用 `z63_fenestra_adapter_init()` 与 `z63_fenestra_adapter_boot()`。首次无保存值默认总开关开，从而自动启用 MiSans；保存值关闭时保持原厂且不加载字库；字库缺失或格式错误只记录到 `font_last_result`/`failed_arm_mask`，不阻断菜单启动。
-4. Fenestra 主页绑定总开关、总状态、四个分类入口、恢复默认与返回；分类页逐项绑定 `z63_fenestra_adapter_set_feature()`。`GATE.CFG` 以 `FXGT2` 记录总开关和 32 位单功能掩码，兼容读取原 `FXGT1` 并按全开迁移。
+4. 扩展功能主页绑定总开关、总状态、四个分类入口、恢复默认与返回；分类页逐项绑定 `z63_fenestra_adapter_set_feature()`。`GATE.CFG` 以 `FXGT2` 记录总开关和 32 位单功能掩码，兼容读取原 `FXGT1` 并按全开迁移。
 5. 原生扩展行事件必须进入 `z63_fenestra_adapter_dispatch()`；直接 Provider 路由先检查 `z63_fenestra_adapter_feature_allowed()`。总开关关闭时禁止任何扩展 Provider 写入。
 6. 恢复原厂按“撤下全部扩展行 → 反序回滚全部 Provider/字体/覆盖 → 显式 reset 保存配置 → 保存总开关关”执行；单点失败不回滚已成功的其他项。
 

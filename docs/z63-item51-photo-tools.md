@@ -7,14 +7,14 @@ AF/touch, playback or external-viewer validation has been run.
 ## Native placement and gating
 
 The feature is registered in `extension_gate` as `photo_tools` (provider
-`camera.photo.tools`, no Setup row).  Both the Fenestra master switch and the
+`camera.photo.tools`, no Setup row).  Both the Extensions master switch and the
 gate must allow it; otherwise `fx_z63_menu_page()` returns the unmodified group
 2 pages 43 / 44 / 45 and hides page `0x7007`.
 
 When active:
 
 - Photo shooting > Tone mode (page 45) labels the SDR row `SDR-J` or `SDR-H`
-  and opens a Fenestra child page `0x7007` with JPEG / HEIF choices.  Choosing
+  and opens an Extensions child page `0x7007` with JPEG / HEIF choices.  Choosing
   either writes stock tone key `0x07000593 = 0` (SDR) and records the HEIF
   preference in Port state.
 - Photo shooting > Image area (page 43) gains a `RAW 不裁切` / `關閉·開啟`

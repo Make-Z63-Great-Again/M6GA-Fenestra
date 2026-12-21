@@ -15,7 +15,7 @@ description: Develop, attach, localize, build, and verify Z6III C2.01 Fenestra E
 
 1. **确认边界。** 只在自己的独立 worktree 新增/修改文件；不访问 `<external-drive>` 或 `backup-<external-drive>-<date>`，不刷卡、不刷机、不 `git push`，不泄露序列号、密钥或完整私有固件。
 2. **建 `.wlm`。** 从 `examples/hello/module.c` 的反复进入状态机开始；纯 EL0 插件在当前树先走 `--portable`，不要伪造 `z63-c202` 目标。把模块放入 `A:\FENESTRA\` 包计划，并保留 provider 失败/恢复路径。
-3. **接原生菜单。** Fenestra 菜单只放开关/状态/重置/Back；具体参数挂 Nikon 原生菜单。先固定目标页面 descriptor、rows、events、导航事件和原始字节，再用 `fx_native_menu_build()`/`fx_native_menu_link()` 复制并挂接；不要原地改 stock 表，也不要把参数塞回 Fenestra。
+3. **接原生菜单。** 扩展功能菜单只放开关/状态/重置/Back；具体参数挂 Nikon 原生菜单。先固定目标页面 descriptor、rows、events、导航事件和原始字节，再用 `fx_native_menu_build()`/`fx_native_menu_link()` 复制并挂接；不要原地改 stock 表，也不要把参数塞回扩展功能。
 4. **中文化。** 合法 MiSans 转为 `ZH_CN.HIF` 放 `A:\FENESTRA\FONTS\ZH_CN.HIF`，通过 `z63.c201.assets` 的 FONT APPLY/RESTORE 或插件启动配置实现默认开启；校验失败回退 stock 字体，不提交字体文件。
 5. **构建与验包。** 按指南用 PowerShell 设置 PATH 后运行 `fenestra.py module`、`card-loader`、`card-core`、`card-port`、`dist --no-embedded` 和 `zplugin-inspect`。每个新增固件 site 必须在构建器中固定原字节或窗口 SHA-256。
 6. **宿主验证。** 运行 `python -B -m unittest discover -s tests -p "test_z63_*.py" -v`、相关单项 fixture；设置 `Z63_STOCK_EG_201` 才能启用真实 EG 构建测试。
@@ -25,5 +25,5 @@ description: Develop, attach, localize, build, and verify Z6III C2.01 Fenestra E
 
 - 变更和生成物有明确 SHA-256；引用的本地文件都存在。
 - `.wlm` 能通过打包预检，Core/Port 构建没有跳过的前像门禁，`.zplugin` 回放校验通过。
-- 菜单参数在 Nikon 原生页，Fenestra 仅管理；中文默认开启有明确回退。
+- 菜单参数在 Nikon 原生页，扩展功能仅管理；中文默认开启有明确回退。
 - 报告区分构建通过、宿主通过、QEMU 通过和真机未测；未测项不报完成。

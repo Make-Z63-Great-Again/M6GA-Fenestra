@@ -1,8 +1,8 @@
 # Z6III C2.01 H.265 bitrate tiers (G5 candidate)
 
-Status: offline and host verified, candidate Port built. Item 51 adds the native video-menu row under the Fenestra master switch; no real recording or camera test yet.
+Status: offline and host verified, candidate Port built. Item 51 adds the native video-menu row under the Extensions master switch; no real recording or camera test yet.
 
-`z63.h265.quality` v1 exposes the five H.265 target-bitrate tiers 100/60/45/30/20 percent. It scales only the target-bitrate word of the stock 36-byte H.265 quality row; frame size, frame rate, bit depth and colour are unchanged. The C2.01 takeover Port builds it by default; the Fenestra master switch defaults Off and keeps stock pass-through.
+`z63.h265.quality` v1 exposes the five H.265 target-bitrate tiers 100/60/45/30/20 percent. It scales only the target-bitrate word of the stock 36-byte H.265 quality row; frame size, frame rate, bit depth and colour are unchanged. The C2.01 takeover Port builds it by default; the Extensions master switch defaults Off and keeps stock pass-through.
 
 ## Stock request and expected words
 

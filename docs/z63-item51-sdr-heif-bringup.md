@@ -31,7 +31,7 @@ checklist in `z63-item51-sdr-heif-realcam.md`.
 
 ## Menu entry and camera test
 
-1. Enable the Fenestra master switch and the `photo_tools` feature.
+1. Enable the Extensions master switch and the `photo_tools` feature.
 2. Open photo shooting > tone mode (page 45). The SDR row is labelled
    `SDR-H` or `SDR-J`; open it to reach the SDR format child page `0x700D`.
 3. Choose `HEIF`; the child page marks `✓ HEIF` and the tone row shows
@@ -56,7 +56,7 @@ checklist in `z63-item51-sdr-heif-realcam.md`.
 ## Likely failure signs and recovery
 
 - No SDR menu/row or selecting HEIF immediately bounces: the gate or
-  preimage failed; choose JPEG or disable `photo_tools`/the Fenestra master
+  preimage failed; choose JPEG or disable `photo_tools`/the Extensions master
   switch. If the Port fails installation, the camera stays on stock routes.
 - A `.HIF` is missing or has a `.JPG` name: the hook did not run or DCF/naming
   rejected the state; switch the menu back to JPEG and replace the Port with

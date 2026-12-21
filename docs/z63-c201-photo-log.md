@@ -36,7 +36,7 @@ JPEG/HEIF 成片烧录 LUT 没有放入本包：静态链中只证明视频烧�
 
 - 开关位于“3D LUT 设置”页，使用 `FX_Z63_ITEM51_ALLOW_LUT3D` 门控，默认值 0；持久化复用
   `FXLUT2` 的 `reserved` bit 3，不改变既有记录长度与 CRC 布局。
-- N-Log 改写仅在 `fx_z63_photo_log_effective()` 为真时执行：Fenestra 总开关、3D LUT、
+- N-Log 改写仅在 `fx_z63_photo_log_effective()` 为真时执行：扩展功能总开关、3D LUT、
   View Assist、照片上下文键 `0x06000016==0`、照片 tone `0x07000593==0`、活动 LUT、
   监看路线、非录像中全部满足。任一条件不满足即原样返回，不写处理槽。
 - 只覆盖六个已证实的 229 点曲线槽；不改 Picture Control 设置键、不改色彩空间标签、
@@ -51,7 +51,7 @@ JPEG/HEIF 成片烧录 LUT 没有放入本包：静态链中只证明视频烧�
 
 1. 先用旧卡备份；把包拷到空卡根目录，确认 `FENESTRA/PORTS/P_236BBD.BIN` 与
    `FENESTRA/LUTS` 存在；不要刷 Flash，不要选“仅烧录”。
-2. 开机进入 `Setup > Fenestra`，打开总开关并确认 3D LUT、View Assist 功能已启用；
+2. 开机进入 `Setup > 扩展功能`，打开总开关并确认 3D LUT、View Assist 功能已启用；
    在 `3D LUT` 页选择一个明显换色的 LUT，再把 LUT 模式设为“仅监看”（或“监看+烧录”）。
 3. 进入 `3D LUT 设置`，确认默认是“照片 N-Log 关”；点“照片 N-Log 开”，看取景是否
    出现 LUT 效果。切到视频模式再回照片模式，确认视频监看没有被改成照片曲线。

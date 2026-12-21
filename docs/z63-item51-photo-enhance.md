@@ -24,8 +24,8 @@ factory restore and fresh registration. Legacy FXGT1 records keep the original
 The implemented photo_enhance entry carries `Z63_EXT_FLAG_DEFAULT_OFF` and is
 not marked `Z63_EXT_FLAG_HIDDEN`: `HIDDEN` permanently rejects gate
 authorization and enabling (`z63_extension_gate.c`), while this feature is
-designed to stay hidden and inert until the Fenestra master switch and the
-individual photo_enhance switch are both On. `Settings > Fenestra > 照片功能`
+designed to stay hidden and inert until the Extensions master switch and the
+individual photo_enhance switch are both On. `设定 > 扩展功能 > 照片功能`
 projects the individual switch; the native rows stay off the photo page until
 then.
 

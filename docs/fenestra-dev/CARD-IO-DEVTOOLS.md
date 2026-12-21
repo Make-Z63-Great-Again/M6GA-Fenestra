@@ -17,7 +17,7 @@
   状态机（路径白名单、临时文件、CRC32/SHA-256 校验、备份、替换/删除/回滚）。
 - `src/z63_debug_protocol.c`、`include/z63_debug_bridge.h`：FDBG v2 卡 FS
   协议操作；`Audio/Flash/NVM/固件写` 仍不存在或拒绝。
-- 菜单项：`Fenestra -> System -> 卡写入 Card write`（catalog id 31，
+- 菜单项：`扩展功能 -> 系统与调试 -> 卡写入 Card write`（catalog id 31，
   `Z63_EXT_FLAG_DEFAULT_OFF`；FDBG `GATE_SET` 拒绝 feature >= 24，主机无法
   远程开启）。
 
@@ -43,7 +43,7 @@ python -B host\fenestra_devtools.py smoke
 
 ## 写入权限与失败关闭
 
-- 卡写入默认关闭；先在相机 Fenestra 菜单打开 `卡写入 Card write`，并确保
+- 卡写入默认关闭；先在相机扩展功能菜单打开 `卡写入 Card write`，并确保
   调试桥已启用。主机不能远程开启该权限。
 - 路径白名单限制在 `A:\FENESTRA` 根及其 `PORTS`/`FONTS`/`SND`/`PLUGINS`
   子目录；拒绝 `..`、绝对路径、冒号、通配符、保留设备名、`BACKUP/` 和

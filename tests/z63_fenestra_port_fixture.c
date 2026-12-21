@@ -1200,7 +1200,7 @@ int main(void) {
     assert(category_row((FxNativeMenu *)system_page, u"只读调试桥") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)system_page, u"MiSans 中文字体") != 0xffffffffu);
     struct { FxNativePage *page; const uint16_t *label; const uint16_t *help; } help_rows[] = {
-    { photo_page, u"高速连拍 RAW", u"C15-C120高速连拍可选RAW和RAW+JPEG" },
+    { photo_page, u"高速连拍 RAW", u"C15-C120可选RAW/RAW+JPEG" },
         { photo_page, u"照片画幅与格式", u"当前仍用原厂画幅和格式，不新增" },
         { video_cat_page, u"H.265 码率", u"码率越低文件越小，按需选档" },
         { video_cat_page, u"N-RAW 画质", u"N-RAW录制档位越高码流越大" },
@@ -1225,8 +1225,10 @@ int main(void) {
     assert(setup_desc->count == 51u); /* 1 Fenestra + 50 stock; unready Setup rows hidden */
     assert(fx_z63_menu_font(1, 3285) == Z63_FONT_FID_ZH_CN);
 
+    fx_z63_menu_text(1, 3285, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"扩展功能"));
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Fenestra 总开关: 开启"));
+    assert(u16_eq(txt, u"扩展功能 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     /* R3D NE, safe_format, dehaze and Open Gate add default-off visible rows. */
     assert(u16_eq(txt, u"状态: 已启用 11/25 已存0m"));
@@ -1905,8 +1907,10 @@ int main(void) {
     g_addable_calls = 0u;
     assert(fx_z63_bl_menu_addable(0x4033u) == 1u && g_addable_calls == 1u);
     assert(fx_z63_menu_font(1, 3285) == 1); /* Reverted to stock font */
+    fx_z63_menu_text(1, 3285, &txt, &txt_bytes);
+    assert(u16_eq(txt, u"扩展功能"));
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Fenestra 总开关: 关闭"));
+    assert(u16_eq(txt, u"扩展功能 总开关: 关闭"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     assert(u16_eq(txt, u"状态: 已关闭 (默认模式)"));
     assert(fx_z63_menu_page(2u, 0x010au) == &g_video_page);

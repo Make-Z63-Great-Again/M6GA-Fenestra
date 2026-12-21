@@ -2,7 +2,7 @@
 
 状态：宿主实现与单测通过；QEMU 冷启动结果见 PR；**未上真机**。C15/C30 RAW 预拍已由
 主人真机确认可用，本页把它扩展到 C60（释放值 5）与 C120（4）。功能默认关闭
-（`raw_precapture` 为 `DEFAULT_OFF`），需在 Fenestra 菜单手动打开。
+（`raw_precapture` 为 `DEFAULT_OFF`），需在扩展功能菜单手动打开。
 
 ## 结论
 
@@ -75,7 +75,7 @@ strip 几何改为**逐帧读取编码器实际产出并校验**；任何越界�
 
 ## 真机测试步骤（≤3 条）
 
-1. 刷卡前确认包内 `manifest` 的 `raw_precapture` 为默认关；开机后进 Fenestra 菜单
+1. 刷卡前确认包内 `manifest` 的 `raw_precapture` 为默认关；开机后进扩展功能菜单
    打开“高速连拍 RAW”，设释放模式 C60、画质 RAW+JPEG、RAW 记录 HE★。
 2. 半按对焦 1 秒后全按，拍一组；再用 C120 重复。回放检查 NEF+JPG 成对、
    NEF 可被 NX Studio 打开、张数与预拍设置一致。

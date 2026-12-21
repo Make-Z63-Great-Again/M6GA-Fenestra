@@ -3,7 +3,7 @@
 ## Status
 
 `dehaze` is catalog entry 33 (`Z63_FEATURE_DEHAZE`). It is visible in
-`Settings > Fenestra > 照片功能` as a default-off switch with 关/低/中/高
+`设定 > 扩展功能 > 照片功能` as a default-off switch with 关/低/中/高
 strength levels. Route B uses the stock C2.01 Picture Control setter
 (`0x05000590`) and performs a readback after every write.
 

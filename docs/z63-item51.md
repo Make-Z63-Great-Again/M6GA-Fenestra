@@ -12,7 +12,7 @@ The C2-4 pixel-shift group-browser and FNX1 merge foundation is documented in
 
 ## Master switch and native placement
 
-`Settings > Fenestra` keeps diagnostics plus one `Features: Off/On` row.  The
+`设定 > 扩展功能` keeps diagnostics plus one `Features: Off/On` row.  The
 master switch defaults **Off**.  While Off, the video page and all three
 feature menu entries resolve to stock and every route passes the stock call
 through unchanged.
@@ -82,7 +82,7 @@ suppressed only while the projected row is allowed.
   Enabling the feature seeds the menu selection from the stock setting; apply
   saves the first pre-feature value and restores it on rollback.
 - Log type writes the generalized H.265 Log cave and View Assist writes `0x06001862`.
-- Black-level video fix requires both the Fenestra master switch and the
+- Black-level video fix requires both the Extensions master switch and the
   independent `black_level` feature; Stills black level (`81 28 30 08` /
   `81 28 30 01`) remains a separate Off-by-default opt-in.
   Source: RdWing/z63patch G13 `s7-blackseq` (ZR 2.00 sensor sequence),
@@ -95,7 +95,7 @@ This is the pending hardware acceptance procedure; it has not been run by the
 host/QEMU work.
 
 1. Start with no `GATE.CFG` (or `black_level` disabled) and confirm that
-   `Settings > Fenestra > Video features > black level` is Off, the native
+   `设定 > 扩展功能 > Video features > black level` is Off, the native
    `Custom Settings > Shooting/display > Stills black level` row is absent,
    and no sensor packet is injected. Enable only the feature under test.
 2. Use a lens cap in a dark room. Set 6K N-Log H.265 59.94p, manual focus,
@@ -172,7 +172,7 @@ python -B -m unittest tests.test_z63_blacklevel tests.test_z63_item51 `
 
 ## Still open
 
-- No cold-boot persistence for the Fenestra master or native menu selections;
+- No cold-boot persistence for the Extensions master or native menu selections;
   they reset to the stock-safe defaults on reboot; `black_level` remains
   default-off until explicitly enabled.
 - No real H.265 bitrate/file-size, N-RAW encoder/NLE, or AF/touch/lit-point

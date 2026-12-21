@@ -266,8 +266,8 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
                                          u"ProRes 422錄製可選HQ/422/LT/Proxy"},
         [Z63_FEATURE_ZH_FONT]         = {u"菜单用MiSans显示，关闭恢复原厂",
                                          u"選單用MiSans顯示，關閉恢復原廠"},
-[Z63_FEATURE_RAW_PRECAPTURE]  = {u"C15-C120高速连拍可选RAW和RAW+JPEG",
-u"C15-C120預拍可選RAW和RAW+JPEG"},
+        [Z63_FEATURE_RAW_PRECAPTURE]  = {u"C15-C120可选RAW/RAW+JPEG",
+                                         u"C15-C120可選RAW/RAW+JPEG"},
         [Z63_FEATURE_WAV_SHUTTER]     = {u"卡内WAV1-4做快门声，音量可选",
                                          u"卡上WAV1-4做快門聲，音量可選"},
         [Z63_FEATURE_NLOG_NR]         = {u"高感光度拍摄时选择降噪档位",
@@ -301,10 +301,10 @@ u"C15-C120預拍可選RAW和RAW+JPEG"},
 }
 
 void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes) {
-    static const uint16_t title[] = u"Fenestra Z63-Ultra";
+    static const uint16_t title[] = u"扩展功能";
     static const uint16_t switch_txt[2][2][22] = {
-        {u"Fenestra 总开关: 关闭", u"Fenestra 总开关: 开启"},
-        {u"Fenestra 總開關: 關閉", u"Fenestra 總開關: 開啟"},
+        {u"扩展功能 总开关: 关闭", u"扩展功能 总开关: 开启"},
+        {u"擴展功能 總開關: 關閉", u"擴展功能 總開關: 開啟"},
     };
     static const uint16_t status_on_prefix[2][12] = {u"状态: 已启用 ", u"狀態: 已啟用 "};
     static const uint16_t status_warn_prefix[2][14] = {u"状态: 部分失败 ", u"狀態: 部分異常 "};
