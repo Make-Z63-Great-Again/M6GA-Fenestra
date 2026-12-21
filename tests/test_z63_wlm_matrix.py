@@ -62,7 +62,7 @@ EXPECTED_BINDINGS = {
     "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
     "photo_presets": [("camera.photo.color", 1), ("card.files", 1)],
     "prores_ctrl": [
-        ("camera.video.controls", 1),
+        ("camera.video.controls", 2),
         ("camera.video.codec_prores", 1),
         ("camera.video.record_session", 1),
         ("card.files", 1),
@@ -186,13 +186,7 @@ class Z63WlmMatrixTests(unittest.TestCase):
             f'    {{"{name}", {ver}u, 0x{caps:x}u}},'
             for (name, ver), caps in sorted(all_bindings.items())
         )
-        compat_bindings = [
-            "z63.video.controls",
-            "z63.record.session",
-            "z63.nraw.tier",
-            "z63.h265.quality",
-            "z63.c201.assets",
-        ]
+        compat_bindings = ["z63.c201.assets"]
         compat_c = "\n".join(f'    "{name}",' for name in compat_bindings)
 
         fixture_c = f"""\

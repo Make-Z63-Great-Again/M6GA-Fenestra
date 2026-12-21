@@ -235,7 +235,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
         b_ui_init(&ui, "ProRes", FX_UI_CHOICE, "ProRes 等级",
                   grade_labels, PRORES_OPTIONS, 0u, "刷新状态");
         phase = PH_OPEN_CTRL_WAIT;
-        if (fx_sdk_open(&client, api, CONTROLS_BINDING, 1u) != FX_OK) return 12;
+        if (fx_sdk_open(&client, api, CONTROLS_BINDING, 2u) != FX_OK) return 12;
         return 0;
     }
     if (phase == PH_POLL && fx_sdk_events(&client, api) != FX_OK) return 13;

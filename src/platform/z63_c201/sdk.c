@@ -56,10 +56,6 @@ extern int z63_svc_gate_restore_factory(FxZ63PortState *) __attribute__((weak));
 extern FxResult z63_svc_prores_apply(FxZ63PortState *, uint32_t, uint32_t, int) __attribute__((weak));
 extern FxResult z63_svc_prores_restore(FxZ63PortState *, uint32_t) __attribute__((weak));
 extern uint64_t z63_svc_prores_row_bps(uint64_t, uint64_t, uint64_t) __attribute__((weak));
-extern FxResult z63_svc_nraw_tier(FxPlatformOwner *, uint64_t, uint64_t *,
-                                  uint32_t) __attribute__((weak));
-extern FxResult z63_svc_nraw_restore(FxPlatformOwner *, uint64_t,
-                                     uint64_t *) __attribute__((weak));
 extern FxResult z63_svc_nlog_nr_apply(FxZ63PortState *, uint32_t)
     __attribute__((weak));
 extern FxResult z63_svc_nlog_nr_restore(FxZ63PortState *)
@@ -271,7 +267,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        PREVIEW_FRAME = 13u, MOTION_GYRO = 14u, R3D_NE = 15u,
        SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, Z63_TONE = 18u, Z63_FILE = 19u,
        Z63_LOG_CURVE = 20u, Z63_VIEW_ASSIST = 21u, Z63_MENU = 22u,
-       Z63_GATE = 23u, Z63_PRO_RES = 24u, Z63_NRAW = 25u,
+       Z63_GATE = 23u, Z63_PRO_RES = 24u,
        Z63_NLOG_NR = 26u, Z63_RAW_PRECAPTURE = 27u, Z63_PIXEL_SHIFT = 28u,
        Z63_PHOTO_TOOLS = 29u, Z63_PHOTO_ENHANCE = 30u, Z63_OPENGATE = 31u };
 
@@ -694,35 +690,6 @@ static FxResult z63_prores_call(FxZ63PortState *port, FxPlatformOwner *owner,
     return FX_ARGUMENT;
 }
 
-static FxResult z63_nraw_call(FxZ63PortState *port, FxPlatformOwner *owner,
-                              uint64_t token, uint64_t *cookie,
-                              const FxServiceRequest *q, FxServiceReply *a) {
-    if (!port || !owner || !cookie || !q || !a || q->arg[3] ||
-        q->arg[2] > UINT32_MAX)
-        return FX_ARGUMENT;
-    uint32_t op = (uint32_t)q->arg[2];
-    a->bytes = 0u;
-    if (op == FX_Z63_NRAW_TIER) {
-        if (q->bytes != (uint32_t)sizeof(FxZ63NrawRequest))
-            return FX_ARGUMENT;
-        FxZ63NrawRequest request;
-        memcpy(&request, q->data, sizeof(request));
-        if (request.reserved || request.tier > FX_Z63_NRAW_TIER_HIGH)
-            return FX_ARGUMENT;
-        if (!z63_svc_nraw_tier)
-            return FX_CAPABILITY;
-        return z63_svc_nraw_tier(owner, token, cookie, request.tier);
-    }
-    if (op == FX_Z63_NRAW_RESTORE) {
-        if (q->bytes)
-            return FX_ARGUMENT;
-        if (!z63_svc_nraw_restore)
-            return FX_CAPABILITY;
-        return z63_svc_nraw_restore(owner, token, cookie);
-    }
-    return FX_ARGUMENT;
-}
-
 static FxResult z63_nlog_nr_call(FxZ63PortState *port, const FxServiceRequest *q,
                                  FxServiceReply *a) {
     if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
@@ -1047,8 +1014,7 @@ static int video_binding_allowed(const FxNamedBinding *binding) {
     if (text_equal(binding->name, "camera.video.record_session"))
         return gate_allows("prores_ctrl") || gate_allows("paired_hdr");
     if (text_equal(binding->name, "camera.video.controls") ||
-        text_equal(binding->name, "camera.video.codec_prores") ||
-        text_equal(binding->name, "z63.video.controls"))
+        text_equal(binding->name, "camera.video.codec_prores"))
         return gate_allows("prores_ctrl");
     return gate_allows("prores_ctrl") || gate_allows("video_color_lut");
 }
@@ -1128,19 +1094,6 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_prores_call(port, owner, token, q, a);
-    }
-    if (binding->address == Z63_NRAW) {
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
-            return fx_z63_nraw_resource(op, owner, token, cookie, q, a);
-        if (!gate_allows("nraw_tier")) return FX_CAPABILITY;
-        if (op == FX_RESOURCE_ATTACH) {
-            if (!fx_z63_port_admits_modules()) return FX_INTERRUPTED;
-            return fx_z63_nraw_resource(op, owner, token, cookie, q, a);
-        }
-        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        FxZ63PortState *port = fx_z63_port_state();
-        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        return z63_nraw_call(port, owner, token, cookie, q, a);
     }
     if (binding->address == Z63_NLOG_NR) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
@@ -1295,27 +1248,19 @@ static const FxNamedBinding bindings[] = {
      .capabilities = FX_SDK_BINDING, .address = RAW_QUALITY},
     {.name = Z63_VIDEO_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = Z63_VIDEO_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = VIDEO},
-    {.name = "camera.video.controls", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO},
     {.name = "camera.video.codec_prores", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO},
     {.name = photo_color_name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_PHOTO_COLOR_VERSION, .capabilities = FX_SDK_BINDING, .address = PHOTO_COLOR},
     {.name = Z63_RECORD_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = Z63_RECORD_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
-    {.name = "camera.video.record_session", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
     {.name = "camera.video.paired_exposure", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
-    {.name = Z63_NRAW_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = Z63_NRAW_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = NRAW_TIER},
     {.name = "camera.video.codec_nraw", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = NRAW_TIER},
 #ifdef FX_Z63_H265_QUALITY
     {.name = Z63_H265_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = Z63_H265_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = H265_QUALITY},
-    {.name = "camera.video.quality", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = H265_QUALITY},
 #endif
     {.name = assets_name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_ASSETS_VERSION, .capabilities = FX_SDK_BINDING, .address = ASSETS},
@@ -1363,9 +1308,6 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_PRO_RES_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_PRO_RES_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_PRO_RES},
-    {.name = FX_Z63_NRAW_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = FX_Z63_NRAW_VERSION,
-     .capabilities = FX_SDK_BINDING, .address = Z63_NRAW},
     {.name = FX_Z63_NLOG_NR_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_NLOG_NR_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_NLOG_NR},

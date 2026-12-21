@@ -84,7 +84,7 @@ class Z63ServiceTests(unittest.TestCase):
         self.assertNotIn("uint64_t address", header)
         for name in (
             "z63.log_curve", "z63.view_assist", "z63.menu",
-            "z63.gate", "z63.prores", "z63.nraw",
+            "z63.gate", "z63.prores", "camera.video.codec_nraw",
             "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
             "z63.photo.tools", "camera.photo.enhance",
             "z63.opengate",

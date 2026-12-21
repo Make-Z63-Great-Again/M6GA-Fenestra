@@ -5,7 +5,7 @@
 #include "fenestra_platform.h"
 
 /*
- * z63.nraw Port-internal service wrappers: TIER (SET), RESTORE (CLEAR) and
+ * camera.video.codec_nraw Port-internal wrappers: TIER (SET), RESTORE (CLEAR) and
  * the stock-route BUDGET callback. TIER/RESTORE keep the existing lease
  * owner/token/cookie check. BUDGET takes a fixed-size typed request instead
  * of exposing a raw address argument; none of these are EL0 address APIs.

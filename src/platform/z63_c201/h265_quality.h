@@ -28,7 +28,7 @@
  * quality row is active; the threshold rule only runs for that row. */
 #define Z63_H265_SELECTOR_KEY UINT64_C(0xa02fcd270)
 
-#define Z63_H265_BINDING "z63.h265.quality"
+#define Z63_H265_BINDING "camera.video.quality"
 #define Z63_H265_BINDING_VERSION 1u
 
 enum { Z63_H265_STATUS, Z63_H265_SET, Z63_H265_CLEAR };

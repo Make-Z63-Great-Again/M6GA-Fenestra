@@ -4,7 +4,7 @@
 #include "fenestra_platform.h"
 
 #define FX_Z63_VIDEO_DEVICE 2u
-#define Z63_VIDEO_BINDING "z63.video.controls"
+#define Z63_VIDEO_BINDING "camera.video.controls"
 #define Z63_VIDEO_BINDING_VERSION 2u
 #define Z63_VIDEO_MONITOR_MAX 30u
 

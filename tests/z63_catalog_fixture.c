@@ -38,7 +38,7 @@ FxResult fx_z63_record_resource(uint32_t op, FxPlatformOwner *owner, uint64_t to
 
 FxResult fx_z63_nraw_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a) {
-    (void)owner; (void)q; (void)a;
+    (void)q; (void)a;
     if (!cookie)
         return FX_ARGUMENT;
     if (op == FX_RESOURCE_ATTACH) {
@@ -53,6 +53,18 @@ FxResult fx_z63_nraw_resource(uint32_t op, FxPlatformOwner *owner, uint64_t toke
         if (op == FX_RESOURCE_DETACH)
             *cookie = 0u;
         return FX_OK;
+    }
+    if (op == FX_RESOURCE_CALL) {
+        if (!owner || !q || !a || q->arg[3] > UINT32_MAX || q->bytes)
+            return FX_ARGUMENT;
+        if (q->arg[2] == FX_Z63_NRAW_SET) {
+            if (q->arg[3] > FX_Z63_NRAW_TIER_HIGH)
+                return FX_ARGUMENT;
+            return z63_svc_nraw_tier(owner, token, cookie, (uint32_t)q->arg[3]);
+        }
+        if (q->arg[2] == FX_Z63_NRAW_CLEAR)
+            return z63_svc_nraw_restore(owner, token, cookie);
+        return FX_ARGUMENT;
     }
     return FX_CAPABILITY;
 }
@@ -256,6 +268,15 @@ static FxResult dispatch(FxPlatformOwner *owner, uint64_t bind_op, uint64_t arg1
                          const void *data, uint32_t bytes, FxServiceReply *reply) {
     FxServiceRequest request = {.operation = FX_S_PLATFORM, .bytes = bytes, .arg = {bind_op, arg1, arg2}};
     if (bytes) memcpy(request.data, data, bytes);
+    return fx_platform_dispatch(owner, &request, reply);
+}
+
+static FxResult dispatch_tier(FxPlatformOwner *owner, uint64_t bind_op, uint64_t token,
+                              uint64_t operation, uint64_t tier, FxServiceReply *reply) {
+    FxServiceRequest request = {
+        .operation = FX_S_PLATFORM,
+        .arg = {bind_op, token, operation, tier}
+    };
     return fx_platform_dispatch(owner, &request, reply);
 }
 
@@ -1316,15 +1337,14 @@ static void test_named_service_bindings(void) {
     assert(named_prores_apply_calls == 1u && named_prores_restore_calls == 1u);
 
     token = named_open(&owner, FX_Z63_NRAW_BINDING, FX_Z63_NRAW_VERSION);
-    const FxZ63NrawRequest nraw_request = {FX_Z63_NRAW_TIER_FINE, 0u};
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_TIER,
-                    &nraw_request, sizeof(nraw_request), &reply) == FX_OK);
+    assert(dispatch_tier(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_SET,
+                         FX_Z63_NRAW_TIER_FINE, &reply) == FX_OK);
     assert(named_nraw_tier_calls == 1u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_RESTORE,
-                    0, 0u, &reply) == FX_OK);
+    assert(dispatch_tier(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_CLEAR,
+                         0u, &reply) == FX_OK);
     assert(named_nraw_restore_calls == 1u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_TIER,
-                    &nraw_request, sizeof(nraw_request) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch_tier(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_SET,
+                         FX_Z63_NRAW_TIER_HIGH + 1u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 
