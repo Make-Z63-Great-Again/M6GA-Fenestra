@@ -45,6 +45,7 @@ FxResult z63_svc_photo_tools_write_area(struct FxZ63PortState *port, uint32_t ar
         return FX_CAPABILITY;
     if (!admitted(port) || fx_z63_item51_record_busy())
         return FX_CAPABILITY;
+    fx_z63_photo_tools_xmp_clear();
     return fx_z63_photo_tools_write_area(area);
 }
 
@@ -60,6 +61,9 @@ FxResult z63_svc_photo_tools_restore(struct FxZ63PortState *port)
 {
     FxResult result;
     if (!port) return FX_ARGUMENT;
+    /* Clear any pre-committed XMP immediately on exit, even if stock area
+     * restoration below hits a preimage or IO error. */
+    fx_z63_photo_tools_xmp_clear();
     /* Restore is the exit path and must work after the feature gate has
      * already been withdrawn; it only needs preimage and APP_READY. */
     if (!atomic_load_explicit(&port->fenestra_booted, memory_order_acquire)) {
@@ -92,6 +96,11 @@ FxResult z63_svc_photo_tools_report(struct FxZ63PortState *port,
         return FX_ARGUMENT;
     fx_z63_photo_tools_publish_report(report);
     fx_z63_photo_tools_mirror_report(report);
+    if (!(report->flags & FX_Z63_PT_R_RAW_UNCROPPED) ||
+        (report->selected_custom != FX_Z63_PHOTO_TOOLS_AREA_239 &&
+         report->selected_custom != FX_Z63_PHOTO_TOOLS_AREA_6524)) {
+        fx_z63_photo_tools_xmp_clear();
+    }
     return FX_OK;
 }
 
@@ -103,6 +112,7 @@ FxResult z63_svc_photo_tools_routeb_config(struct FxZ63PortState *port,
         config->selector != FX_Z63_PHOTO_TOOLS_AREA_6524)
         return FX_ARGUMENT;
     if (config->selector == 0u) {
+        fx_z63_photo_tools_xmp_clear();
         fx_z63_photo_tools_publish_routeb(config);
         return FX_OK;
     }

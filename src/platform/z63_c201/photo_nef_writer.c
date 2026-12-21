@@ -1,5 +1,6 @@
 #include "photo_nef_writer.h"
 #include "photo_tools.h"
+#include "item51.h"
 #include "port.h"
 #include "fenestra_memory.h"
 
@@ -106,6 +107,22 @@ void fx_z63_photo_nef0b_hook(uint64_t a0, uint64_t a1, uint64_t a2) {
 /* XMP: the plugin pre-generated the packet and committed it through the
  * camera.photo.tools bridge. Only a complete packet that fits the stock
  * record is written, in one memcpy after the padded copy has been built. */
+static int nef_xmp_admitted(void) {
+    const FxZ63PortState *port = fx_z63_port_state();
+    const FxZ63PhotoToolsReport *r = fx_z63_photo_tools_report();
+    if (!port || !r) return 0;
+    if (!fx_z63_photo_tools_menu_allowed(port) ||
+        !fx_z63_photo_tools_menu_preimage_ok() ||
+        !fx_z63_photo_tools_routeb_preimage_ok() ||
+        fx_z63_photo_tools_release_mode() > 2u ||
+        fx_z63_item51_record_busy())
+        return 0;
+    if (!(r->flags & FX_Z63_PT_R_RAW_UNCROPPED))
+        return 0;
+    return r->selected_custom == FX_Z63_PHOTO_TOOLS_AREA_239 ||
+           r->selected_custom == FX_Z63_PHOTO_TOOLS_AREA_6524;
+}
+
 void fx_z63_photo_nefxmp_hook(uint64_t a0, uint64_t a1, uint64_t a2) {
     uint64_t record = a2 ? load64((const uint8_t *)(uintptr_t)a2 + 0x20) : 0u;
     const uint8_t *packet, *header = (const uint8_t *)(uintptr_t)a0;
@@ -113,6 +130,7 @@ void fx_z63_photo_nefxmp_hook(uint64_t a0, uint64_t a1, uint64_t a2) {
     uint8_t *staged, *buffer;
     fx_z63_photo_nefxmp_original(a0, a1, a2);
     if (!record || !a0) return;
+    if (!nef_xmp_admitted()) return;
     packet = fx_z63_photo_tools_xmp_packet(&packet_bytes, 0);
     if (!packet || packet_bytes == 0u) return;
     length = (uint32_t)load16(header + 4u) | ((uint32_t)load16(header + 6u) << 16);
