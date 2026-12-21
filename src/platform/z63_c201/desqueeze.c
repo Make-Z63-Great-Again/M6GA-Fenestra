@@ -15,12 +15,72 @@
 #define FX_Z63_MOVIE_X1 1024u
 #define FX_Z63_MOVIE_Y0 54u
 #define FX_Z63_MOVIE_Y1 630u
+#define FX_Z63_OPEN_Y1 682u
 #define FX_Z63_PB_SLOT UINT64_C(0x20f800)
 
 #ifdef FX_Z63_DESQ_HOST
 extern int16_t fx_z63_desq_host_inset(uint32_t output);
+extern int fx_z63_desq_host_h265_view_want(void);
+extern uint64_t *fx_z63_desq_host_window(void);
 #endif
 
+/* The 3:2 view of an H.265 open-gate recording. Stock writes the output-0
+ * window only in a view pass whose change mask is nonzero (never at record
+ * start or stop), and nothing at the start pass tells it from the stop pass,
+ * so the decision is a state: 1 from a record-start pass of an admitted
+ * session until the recording-end event or the next pass, 2 from that event
+ * until the next pass, else 0. */
+#ifndef FX_Z63_DESQ_HOST
+#define FX_Z63_LV_WINDOW UINT64_C(0xa03d75e78)
+#define FX_Z63_LV_MODE UINT64_C(0xa03d804ac)
+#define FX_Z63_LV_MODE_REC 8u
+#define FX_Z63_MOVIE_READY UINT64_C(0xa048bb160)
+#define FX_Z63_MOVIE_WORK UINT64_C(0xa03324ce0)
+#define FX_Z63_MOVIE_OUT UINT64_C(0xa03324dc8)
+#define FX_Z63_PIPE_STATE UINT64_C(0xa03d42100)
+#define FX_Z63_PIPE_CLASS UINT64_C(0xa03d42108)
+
+static uint32_t ld32(uintptr_t address) {
+    return *(const volatile uint32_t *)address;
+}
+#endif
+
+static uint64_t rect_word(uint16_t y0, uint16_t y1) {
+    return (uint64_t)y0 << 16 | (uint64_t)FX_Z63_MOVIE_X1 << 32 | (uint64_t)y1 << 48;
+}
+
+/* 1 only at a record-start pass of an admitted H.265 open-gate session: the
+ * view-pass mode word 8, the readiness word 1, movie live view running and
+ * nothing recording. */
+static int h265_view_want(uint32_t state) {
+    if (state) return 0;
+#ifdef FX_Z63_DESQ_HOST
+    return fx_z63_desq_host_h265_view_want();
+#else
+    if (ld32((uintptr_t)FX_Z63_LV_MODE) != FX_Z63_LV_MODE_REC) return 0;
+    if (ld32((uintptr_t)FX_Z63_MOVIE_READY) != 1u || ld32((uintptr_t)FX_Z63_MOVIE_WORK) ||
+        ld32((uintptr_t)FX_Z63_MOVIE_OUT))
+        return 0;
+    uint32_t pipeline = ld32((uintptr_t)FX_Z63_PIPE_STATE), klass = ld32((uintptr_t)FX_Z63_PIPE_CLASS);
+    if (pipeline != 2u || klass >= 32u || !((0xFC0u >> klass) & 1u)) return 0;
+    return fx_z63_record_h265_active();
+#endif
+}
+
+/* The window this pass wants: the 3:2 rows 0..682 instead of stock's 16:9
+ * band while an H.265 open-gate recording's view is decided. */
+static void h265_view_rect(uint64_t window_class, FxZ63DesqRect *rect) {
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || window_class != 1u ||
+        rect->x0 != 0u || rect->x1 != FX_Z63_MOVIE_X1 ||
+        rect->y0 != FX_Z63_MOVIE_Y0 || rect->y1 != FX_Z63_MOVIE_Y1)
+        return;
+    uint32_t state = atomic_load_explicit(&port->item51.h265_view, memory_order_acquire);
+    if (state == 1u) {
+        rect->y0 = 0u;
+        rect->y1 = FX_Z63_OPEN_Y1;
+    }
+}
 static const uint32_t desq_numerators[FX_Z63_DESQ_COUNT] = {
     100u, 125u, 130u, 133u, 150u, 160u, 180u, 200u,
 };
@@ -150,8 +210,12 @@ void *fx_z63_desq_window(uint64_t output, uint64_t window_class, uint64_t flags,
         return result;
     }
     FxZ63DesqRect *rect = (FxZ63DesqRect *)(uintptr_t)rect_pointer;
+    /* The H.265 open-gate recording's 3:2 view: the decided state widens
+     * stock's movie window before the Desqueeze fit below applies to it. */
+    h265_view_rect(window_class, rect);
     if (window_class != 1u || rect->x0 != 0u || rect->x1 != FX_Z63_MOVIE_X1 ||
-        rect->y0 != FX_Z63_MOVIE_Y0 || rect->y1 != FX_Z63_MOVIE_Y1) {
+        !((rect->y0 == FX_Z63_MOVIE_Y0 && rect->y1 == FX_Z63_MOVIE_Y1) ||
+          (rect->y0 == 0u && rect->y1 == FX_Z63_OPEN_Y1))) {
         atomic_store_explicit(&port->item51.window_rows, 0u, memory_order_release);
         return result;
     }
@@ -241,11 +305,67 @@ uint32_t fx_z63_desq_mask_bits(uint32_t current) {
     (void)current;
     FxZ63PortState *port = fx_z63_port_state();
     if (!port) return 0u;
+    uint32_t bits = 0u;
+    uint32_t state = atomic_load_explicit(&port->item51.h265_view, memory_order_acquire);
+    if (state == 2u)
+        atomic_store_explicit(&port->item51.h265_view, 0u, memory_order_release);
+    else {
+        uint32_t view = h265_view_want(state) ? 1u : 0u;
+        if (view != state) {
+            atomic_store_explicit(&port->item51.h265_view, view, memory_order_release);
+            bits |= 5u;
+        }
+    }
     uint32_t wanted = fx_z63_item51_desq_ratio(port);
     uint32_t seen = atomic_load_explicit(&port->item51.last_mask_ratio, memory_order_acquire);
-    if (seen == wanted) return 0u;
-    atomic_store_explicit(&port->item51.last_mask_ratio, wanted, memory_order_release);
-    return 5u;
+    if (seen != wanted) {
+        atomic_store_explicit(&port->item51.last_mask_ratio, wanted, memory_order_release);
+        bits |= 5u;
+    }
+    return bits;
+}
+
+/* The recording-end mode event (stock 0x40F62768, w0 = 9) runs right before
+ * the standby plan, so the window still holding the 3:2 rows goes back to the
+ * 16:9 rows here (squeezed by the Desqueeze ratio when one is set); any other
+ * window is left as it is. Compared and written as one 64-bit word. */
+#define DQ_ROWS(y0, y1) ((uint64_t)(y0) | (uint64_t)(y1) << 16)
+static const uint64_t desq_open_rows[FX_Z63_DESQ_COUNT] = {
+    0u, DQ_ROWS(68u, 614u), DQ_ROWS(78u, 602u), DQ_ROWS(84u, 596u), DQ_ROWS(114u, 568u),
+    DQ_ROWS(128u, 554u), DQ_ROWS(152u, 530u), DQ_ROWS(170u, 510u),
+};
+static const uint64_t desq_stock_rows[FX_Z63_DESQ_COUNT] = {
+    0u, DQ_ROWS(112u, 572u), DQ_ROWS(120u, 564u), DQ_ROWS(124u, 558u), DQ_ROWS(150u, 534u),
+    DQ_ROWS(162u, 522u), DQ_ROWS(182u, 502u), DQ_ROWS(198u, 486u),
+};
+
+uint64_t fx_z63_desq_stop_event(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    FxZ63PortState *port = fx_z63_port_state();
+#ifdef FX_Z63_DESQ_HOST
+    uint64_t *window = fx_z63_desq_host_window();
+#else
+    volatile uint64_t *window = (volatile uint64_t *)(uintptr_t)FX_Z63_LV_WINDOW;
+#endif
+    if (port && a0 == 9u && window &&
+        atomic_load_explicit(&port->item51.h265_view, memory_order_acquire) == 1u) {
+        uint64_t current = *window;
+        if ((current & UINT64_C(0xffff0000ffff)) == ((uint64_t)FX_Z63_MOVIE_X1 << 32)) {
+            uint64_t restored = 0u;
+            uint16_t y0 = (uint16_t)(current >> 16), y1 = (uint16_t)(current >> 48);
+            if (y0 == 0u && y1 == FX_Z63_OPEN_Y1)
+                restored = rect_word(FX_Z63_MOVIE_Y0, FX_Z63_MOVIE_Y1);
+            uint64_t rows = DQ_ROWS(y0, y1);
+            for (uint32_t ratio = 1u; ratio < FX_Z63_DESQ_COUNT; ++ratio)
+                if (rows == desq_open_rows[ratio])
+                    restored = rect_word((uint16_t)desq_stock_rows[ratio],
+                                         (uint16_t)(desq_stock_rows[ratio] >> 16));
+            if (restored)
+                *window = restored;
+        }
+        atomic_store_explicit(&port->item51.h265_view, 2u, memory_order_release);
+    }
+    return fx_z63_desq_stock_mode(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
 void *fx_z63_desq_pb_fit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,

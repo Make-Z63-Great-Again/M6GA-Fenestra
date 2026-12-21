@@ -592,6 +592,16 @@ uint32_t fx_z63_menu_frame_map_id(void *context, uint32_t id) {
     uint32_t kind = 0u, rate = 0u;
     if (!fx_z63_item51_opengate(state->owner, menu_file_type(), &kind, &rate))
         return id;
+    if (kind == FX_Z63_H265_OPENGATE) {
+        uint32_t file_type = menu_file_type();
+        if (file_type == 2u && id >= 0x3110u && id <= 0x3112u &&
+            rate == FX_Z63_NRAW_RATE_30 + id - 0x3110u)
+            return 0x3109u + rate - FX_Z63_NRAW_RATE_30;
+        if (file_type == 3u && id >= 0x3121u && id <= 0x3123u &&
+            rate == FX_Z63_NRAW_RATE_30 + id - 0x3121u)
+            return 0x311au + rate - FX_Z63_NRAW_RATE_30;
+        return id;
+    }
     if (id >= 0x3201u && id <= 0x3205u) {
         if (kind == FX_Z63_NRAW_OPENGATE_6K &&
             rate == FX_Z63_NRAW_RATE_59_94 + id - 0x3201u)
@@ -2401,6 +2411,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         u"[FX 3:2] 4040x2692 25p", u"[FX 3:2] 4040x2692 24p",
         u"[FX 3:2] 6060x4040 50p", u"[FX 3:2] 4040x2692 50p",
     };
+    static const uint16_t h265_opengate_row[6][32] = {
+        u"[FX 3:2] 3840x2560 30p", u"[FX 3:2] 3840x2560 25p",
+        u"[FX 3:2] 3840x2560 24p",
+        u"[FX 3:2] 3840x2560 30p 10b", u"[FX 3:2] 3840x2560 25p 10b",
+        u"[FX 3:2] 3840x2560 24p 10b",
+    };
     static const uint16_t h265_choice[5][2][16] = {
         {u"✓ 100%", u"100%"}, {u"✓ 60%", u"60%"}, {u"✓ 45%", u"45%"},
         {u"✓ 30%", u"30%"}, {u"✓ 20%", u"20%"},
@@ -2950,7 +2966,10 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             uint32_t file_type = menu_file_type();
             *text = file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ? opengate_row_prores422[index]
                    : file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW ? opengate_row_prores_raw[index]
-                                                                  : opengate_row[index];
+                   : (file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
+                      file_type == FX_Z63_OPENGATE_FILE_H265_10BIT) && index < 6u
+                       ? h265_opengate_row[index]
+                       : opengate_row[index];
         } else {
             switch (id) {
             case FENESTRA_TEXT:
