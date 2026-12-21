@@ -260,6 +260,20 @@ FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native_path,const
     if(r==FX_OK && !s->exec.diagnostics.faults)s->phase=READY;else r=fail(s,r==FX_OK?FX_INTEGRITY:r);
     s->busy=0u;return r;
 }
+FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) {
+    if(!s || s->closed || s->busy || s->phase==READY || s->exec.continuation[34])
+        return FX_STATE;
+    if(s->stage.file.close_error!=0)
+        return FX_CLOSE;
+    memset(&s->stage,0,sizeof(s->stage));
+    memset(&s->load_buffer,0,sizeof(s->load_buffer));
+    memset(&s->exec.diagnostics,0,sizeof(s->exec.diagnostics));
+    s->phase=EMPTY;
+    s->private_root=0u;
+    s->user_root=0u;
+    s->image_leaf=0;
+    return FX_OK;
+}
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
     if(!s || !result || !budget || budget>100u)return FX_ARGUMENT;
     *result=0;if(s->closed || s->busy || s->phase!=READY)return FX_STATE;

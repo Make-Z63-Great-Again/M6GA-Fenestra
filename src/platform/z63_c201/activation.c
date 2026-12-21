@@ -127,9 +127,9 @@ static FxResult wait_for_window(void) {
 }
 
 /* One shared budget for every entry: a late or stuck plugin never adds its
- * own timeout to the others, and at worst is isolated below. 15s leaves room
- * when 23 plugins contend on a slow real-card FS. */
-enum { ENTRY_WAIT_TICKS=3000u, ENTRY_WAIT_MS=5u };
+ * own timeout to the others, and at worst is isolated below. 25s matches
+ * the loader stage deadline when 23 plugins contend on a slow real-card FS. */
+enum { ENTRY_WAIT_TICKS=5000u, ENTRY_WAIT_MS=5u };
 
 static FxZ63StartupDiag s_startup_diag;
 
