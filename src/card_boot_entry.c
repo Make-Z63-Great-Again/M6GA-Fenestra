@@ -501,6 +501,16 @@ static void barrier_wait(void) {
 #endif
 }
 
+static _Atomic uint32_t s_app_ready_event_seen;
+static void flush_app_ready_seen(void) {
+    if (!atomic_load_explicit(&s_app_ready_event_seen, memory_order_acquire)) return;
+    if (!fx_card_boot_control_ready()) return;
+    const uintptr_t a = fx_card_boot_active_alias();
+    if (a && fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, a) == FX_OK)
+        atomic_fetch_or_explicit(CTRL_W(a, 4u), FX_BOOT_GATE_APP_READY_SEEN,
+                                 memory_order_release);
+}
+
 uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
     const uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + FX_BOOT_EVENT_OFFSET) : UINT32_MAX;
     /* Slot-0 mount latch: the stock CardMountComplete event is the documented
@@ -525,12 +535,9 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
         }
     }
 #endif
-    if (event == FX_BOOT_APP_READY && fx_card_boot_control_ready()) {
-        const uintptr_t a = fx_card_boot_active_alias();
-        if (a && fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, a) == FX_OK)
-            atomic_fetch_or_explicit(CTRL_W(a, 4u), FX_BOOT_GATE_APP_READY_SEEN,
-                                     memory_order_release);
-    }
+    if (event == FX_BOOT_APP_READY)
+        atomic_store_explicit(&s_app_ready_event_seen, 1u, memory_order_release);
+    flush_app_ready_seen();
     if (event == FX_BOOT_SHUTDOWN && fx_card_boot_control_ready() &&
         atomic_load_explicit(PHASE_R, memory_order_acquire) != 0u) {
         uintptr_t alias = fx_card_boot_active_alias();
@@ -553,6 +560,7 @@ uint64_t fx_card_boot_dispatch(void *message, uint32_t synchronous) {
 #else
         start(0u);
 #endif
+        flush_app_ready_seen();
         barrier_wait();
 #if defined(FX_BOOT_Z63) && !defined(FX_BOOT_NON_BLOCKING_BOOT)
         close_start_window();
