@@ -1083,6 +1083,20 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
             pos = diag_append_str(buf, cap, pos, ":");
             pos = diag_append_u32(buf, cap, pos, ex[8]);
         }
+        {
+            extern void fx_z63_pc_strip_diag(uint32_t out[4]) __attribute__((weak));
+            if (fx_z63_pc_strip_diag) {
+                uint32_t st[4] = {0};
+                fx_z63_pc_strip_diag(st);
+                pos = diag_append_str(buf, cap, pos, " strip=");
+                pos = diag_append_hex32(buf, cap, pos, st[0]);
+                pos = diag_append_str(buf, cap, pos, ":");
+                pos = diag_append_hex32(buf, cap, pos, st[1]);
+                pos = diag_append_str(buf, cap, pos, ":");
+                pos = diag_append_hex32(buf, cap, pos, st[3]);
+                pos = diag_append_hex32(buf, cap, pos, st[2]);
+            }
+        }
     }
     pos = diag_append_str(buf, cap, pos, "\n");
     {

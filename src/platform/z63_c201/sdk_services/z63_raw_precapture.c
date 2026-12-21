@@ -19,7 +19,9 @@ enum {
 #define PC_EXT_HI UINT64_C(0x900000000)
 #define PC_ALIAS UINT64_C(0x400000000)
 #define PC_DIMS ((UINT32_C(4040) << 16) | UINT32_C(6064))
-#define PC_HE_MAX_BYTES (UINT32_C(6064) * UINT32_C(4040) * UINT32_C(3) / UINT32_C(8))
+/* Hardware-verified StripByteCounts for 6064x4040 pre-capture HE/HE* NEFs
+ * (_DSC3232-3258.NEF). Do not gate 6064x4040 on strip+0x48. */
+#define PC_HE_BYTES_6064x4040 UINT32_C(9186816)
 
 #define PC_F_IDS 0x14u
 #define PC_F_Y 0x620u
@@ -69,6 +71,18 @@ static _Atomic uint32_t s_pc_admit_fail_why;
 static _Atomic uint32_t s_pc_last_rel, s_pc_last_qual, s_pc_last_comp;
 static _Atomic uint32_t s_pc_mode_not_jpeg, s_pc_mark_no_raw;
 static _Atomic uint32_t s_pc_plan_clear_count, s_pc_plan_clear_why;
+static _Atomic uint32_t s_pc_strip_logged;
+static _Atomic uint32_t s_pc_strip_dims, s_pc_strip_raw48;
+static _Atomic uint32_t s_pc_strip_pay_lo, s_pc_strip_pay_hi;
+
+static void pc_note_strip(uint32_t dims, uint32_t raw48, uint64_t pay, int refused) {
+    if (refused || !atomic_exchange_explicit(&s_pc_strip_logged, 1u, memory_order_acq_rel)) {
+        atomic_store_explicit(&s_pc_strip_dims, dims, memory_order_relaxed);
+        atomic_store_explicit(&s_pc_strip_raw48, raw48, memory_order_relaxed);
+        atomic_store_explicit(&s_pc_strip_pay_lo, (uint32_t)pay, memory_order_relaxed);
+        atomic_store_explicit(&s_pc_strip_pay_hi, (uint32_t)(pay >> 32), memory_order_relaxed);
+    }
+}
 
 enum {
     PC_ADMIT_FAIL_NONE = 0u,
@@ -191,26 +205,22 @@ static uint32_t pc_strip_ok(uint64_t strip, uint32_t *reason) {
         return 0u;
     }
     uint32_t dims = pc_ld32(strip + PC_E_BLK + 8u);
-    uint32_t width = dims & 0xffffu, height = dims >> 16;
-    if (!width || !height || width > (PC_DIMS & 0xffffu) ||
-        height > (PC_DIMS >> 16)) {
+    uint32_t raw48 = pc_ld32(strip + PC_E_LEN);
+    uint64_t pay = pc_ld64(strip + PC_E_PAY);
+    /* Only 6064x4040 has hardware-confirmed StripByteCounts (9186816). Other
+     * geometries (e.g. C60/C120 if cropped) stay fail-closed until verified. */
+    if (dims != PC_DIMS) {
+        pc_note_strip(dims, raw48, pay, 1);
         if (reason) *reason = PC_REFUSE_STRIP_DIMS;
         return 0u;
     }
-    uint32_t bytes = pc_ld32(strip + PC_E_LEN);
-    if (!bytes || bytes > PC_HE_MAX_BYTES) {
-        if (reason) *reason = PC_REFUSE_STRIP_LENGTH;
-        return 0u;
-    }
-    uint64_t bound = (uint64_t)width * height * 3u / 8u;
-    if (bytes > bound) {
-        if (reason) *reason = PC_REFUSE_STRIP_LENGTH;
-        return 0u;
-    }
-    if (!pc_pay_ok(pc_ld64(strip + PC_E_PAY), bytes)) {
+    uint32_t bytes = PC_HE_BYTES_6064x4040;
+    if (!pc_pay_ok(pay, bytes)) {
+        pc_note_strip(dims, raw48, pay, 1);
         if (reason) *reason = PC_REFUSE_STRIP_PAYLOAD;
         return 0u;
     }
+    pc_note_strip(dims, raw48, pay, 0);
     if (reason) *reason = 0u;
     return bytes;
 }
@@ -698,4 +708,12 @@ void fx_z63_pc_diag_ex(uint32_t out[9]) {
     out[6] = atomic_load_explicit(&s_pc_mark_no_raw, memory_order_relaxed);
     out[7] = atomic_load_explicit(&s_pc_plan_clear_count, memory_order_relaxed);
     out[8] = atomic_load_explicit(&s_pc_plan_clear_why, memory_order_acquire);
+}
+
+void fx_z63_pc_strip_diag(uint32_t out[4]) {
+    if (!out) return;
+    out[0] = atomic_load_explicit(&s_pc_strip_dims, memory_order_relaxed);
+    out[1] = atomic_load_explicit(&s_pc_strip_raw48, memory_order_relaxed);
+    out[2] = atomic_load_explicit(&s_pc_strip_pay_lo, memory_order_relaxed);
+    out[3] = atomic_load_explicit(&s_pc_strip_pay_hi, memory_order_relaxed);
 }
