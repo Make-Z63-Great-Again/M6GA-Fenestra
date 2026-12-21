@@ -49,6 +49,9 @@ uint32_t z63_menu2_category(FxZ63PortState *port, uint32_t category,
                             FxZ63Menu2Slot **out, uint32_t cap);
 /* Native Setup rows, sorted by order; returns count. */
 uint32_t z63_menu2_native(FxZ63PortState *port, FxZ63Menu2Slot **out, uint32_t cap);
+/* First visible slot claiming a fixed native menu place, or 0. */
+FxZ63Menu2Slot *z63_menu2_place_slot(FxZ63PortState *port, uint32_t place);
+uint32_t z63_menu2_place_owner(FxZ63PortState *port, uint32_t place);
 /* Rows a plugin declared for its own page, sorted by order. */
 uint32_t z63_menu2_own_page(FxZ63PortState *port, uint32_t owner, FxZ63Menu2Slot **out, uint32_t cap);
 /* True when an ext row is a v2 self-declared row. */

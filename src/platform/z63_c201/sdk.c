@@ -1412,8 +1412,11 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     if (binding->address == Z63_RAW_PRECAPTURE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
             FxZ63PortState *port = fx_z63_port_state();
-            if (port && z63_svc_raw_precapture_clear)
+            if (port && z63_svc_raw_precapture_clear) {
+                extern void fx_z63_pc_note_clear(uint32_t) __attribute__((weak));
+                if (fx_z63_pc_note_clear) fx_z63_pc_note_clear(2u);
                 (void)z63_svc_raw_precapture_clear(port);
+            }
             return FX_OK;
         }
         if (!gate_allows("raw_precapture")) return FX_CAPABILITY;

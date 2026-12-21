@@ -43,10 +43,7 @@ uint32_t fx_test_z63_photo_enhance_cfg_write(const uint8_t *data, uint32_t bytes
 /* photo_tools.c is linked for real; these are the Port-internal symbols it
  * calls (gate, stock setting access, worker action queue). */
 FxZ63PortState *fx_z63_port_state(void) { return &port_state; }
-void *fx_memcpy(void *dst, const void *src, size_t bytes) { return memcpy(dst, src, bytes); }
-int fx_memcmp(const void *left, const void *right, size_t bytes) {
-    return memcmp(left, right, bytes) != 0;
-}
+int fx_z63_item51_master(const FxZ63Item51 *item51) { (void)item51; return 1; }
 /* Stock Route B targets and the firmware allocator (defsym on target). */
 static uint8_t routeb_heap[8192];
 uint64_t fx_z63_photo_routeb_stock_jpeg(uint64_t a, uint64_t b) { (void)a; (void)b; return 0u; }
@@ -135,7 +132,6 @@ static void test_photo_tools(void)
     FxZ63PhotoToolsXmpChunk chunk;
     uint32_t area_calls;
 
-    raw_master = 1;
     fx_z63_photo_tools_init(&port_state.photo);
     /* STATUS is observation only: every flag derives from the environment. */
     assert(z63_svc_photo_tools_status(NULL, &status) == FX_ARGUMENT);

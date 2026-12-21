@@ -49,7 +49,7 @@ FxResult fx_z63_module_stage(FxZ63ModuleStage *s,const char *native_path,const c
        !file_buffer || file_capacity<=bytes || file_capacity>FX_CARD_LIMIT+1u ||
        !package || package_capacity<bytes || package_capacity>FX_CARD_LIMIT ||
        !image || !image_capacity || image_capacity>FX_MODULE_MEMORY_LIMIT ||
-       ((uintptr_t)image&4095u) || now>UINT64_MAX-10000u || (capabilities&~(uint64_t)FX_Z63_SDK_CAPS) ||
+       ((uintptr_t)image&4095u) || now>UINT64_MAX-25000u || (capabilities&~(uint64_t)FX_Z63_SDK_CAPS) ||
        (file_buffer!=package && overlap(file_buffer,file_capacity,package,package_capacity)) ||
        overlap(file_buffer,file_capacity,image,image_capacity) ||
        overlap(package,package_capacity,image,image_capacity) ||
@@ -81,9 +81,9 @@ FxResult fx_z63_module_stage(FxZ63ModuleStage *s,const char *native_path,const c
         fx_loader_init(&s->loader,capabilities,budget);
         r=pinned
             ? fx_loader_prepare(&s->loader,&io,s->module_path,bytes,pin,fx_z63_sdk_platform()->module_identity,package,package_capacity,
-                                image,image_capacity,now,10000u)
+                                image,image_capacity,now,25000u)
             : fx_loader_prepare_self_verified(&s->loader,&io,s->module_path,bytes,fx_z63_sdk_platform()->module_identity,package,package_capacity,
-                                              image,image_capacity,now,10000u);
+                                              image,image_capacity,now,25000u);
         if(r==FX_OK)memcpy(s->digest,s->loader.package_sha256,sizeof(s->digest));
     }
     return r;

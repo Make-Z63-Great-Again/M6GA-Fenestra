@@ -154,7 +154,7 @@ static int id_equal(const char *a, const char *b)
 
 static int control_valid(uint32_t control)
 {
-    return control >= FX_Z63_MENU2_CONTROL_TOGGLE && control <= FX_Z63_MENU2_CONTROL_SUBPAGE;
+    return control >= FX_Z63_MENU2_CONTROL_TOGGLE && control <= FX_Z63_MENU2_CONTROL_RADIO;
 }
 
 FxResult z63_menu2_validate(const FxZ63Menu2Row *row)
@@ -173,6 +173,10 @@ FxResult z63_menu2_validate(const FxZ63Menu2Row *row)
         return FX_ARGUMENT;
     if (row->control == FX_Z63_MENU2_CONTROL_CHOICE) {
         if (row->option_count == 0u || row->option_count > FX_Z63_MENU2_OPTIONS ||
+            row->value >= row->option_count)
+            return FX_ARGUMENT;
+    } else if (row->control == FX_Z63_MENU2_CONTROL_RADIO) {
+        if (row->option_count < 2u || row->option_count > 3u ||
             row->value >= row->option_count)
             return FX_ARGUMENT;
     } else if (row->control == FX_Z63_MENU2_CONTROL_STATUS) {
@@ -342,7 +346,8 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
         return FX_STALE;
     if (change->reserved || change->visible > 1u || change->enabled > 1u)
         return FX_ARGUMENT;
-    if (slot->control == FX_Z63_MENU2_CONTROL_CHOICE) {
+    if (slot->control == FX_Z63_MENU2_CONTROL_CHOICE ||
+        slot->control == FX_Z63_MENU2_CONTROL_RADIO) {
         if (change->value >= slot->option_count)
             return FX_ARGUMENT;
     } else if (slot->control == FX_Z63_MENU2_CONTROL_STATUS) {
@@ -354,6 +359,23 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
     for (uint32_t i = 0u; i < slot->option_count; ++i)
         if (!text_ok(change->options[i], FX_Z63_MENU2_OPTION_UTF16, MENU2_OPTION_MAX, 0))
             return FX_ARGUMENT;
+    /* Radio exclusivity: when one option row becomes selected (value=1), clear
+     * every sibling radio row owned by the same plugin on its own page so two
+     * rows can never appear active at the same time. */
+    if (slot->control == FX_Z63_MENU2_CONTROL_RADIO &&
+        slot->place == FX_Z63_MENU_PLACE_OWN_PAGE &&
+        change->value == 1u) {
+        for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+            FxZ63Menu2Slot *other = &port->menu2.slots[i];
+            if (other != slot && other->in_use &&
+                other->owner == slot->owner &&
+                other->place == FX_Z63_MENU_PLACE_OWN_PAGE &&
+                other->control == FX_Z63_MENU2_CONTROL_RADIO &&
+                other->value == 1u) {
+                other->value = 0u;
+            }
+        }
+    }
     slot->value = change->value;
     slot->visible = change->visible;
     slot->enabled = change->enabled;
@@ -467,6 +489,24 @@ uint32_t z63_menu2_native(FxZ63PortState *port, FxZ63Menu2Slot **out, uint32_t c
     return collect(port, FX_Z63_MENU_PLACE_NATIVE_SETUP, FX_Z63_MENU_PLACE_NATIVE_SETUP, out, cap);
 }
 
+FxZ63Menu2Slot *z63_menu2_place_slot(FxZ63PortState *port, uint32_t place)
+{
+    if (!port || !z63_menu2_place_supported(place))
+        return 0;
+    for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+        FxZ63Menu2Slot *slot = &port->menu2.slots[i];
+        if (slot_visible(port, slot) && slot->place == place)
+            return slot;
+    }
+    return 0;
+}
+
+uint32_t z63_menu2_place_owner(FxZ63PortState *port, uint32_t place)
+{
+    FxZ63Menu2Slot *slot = z63_menu2_place_slot(port, place);
+    return slot ? slot->owner : 0u;
+}
+
 uint32_t z63_menu2_own_page(FxZ63PortState *port, uint32_t owner, FxZ63Menu2Slot **out, uint32_t cap)
 {
     uint32_t count = 0u;
@@ -513,14 +553,15 @@ static const uint16_t *row_text(FxZ63Menu2Slot *slot, int32_t language, uint32_t
     const uint16_t *suffix = 0;
     if (slot->control == FX_Z63_MENU2_CONTROL_TOGGLE)
         suffix = slot->value ? on[lang] : off[lang];
-    else if (slot->control == FX_Z63_MENU2_CONTROL_CHOICE)
-        suffix = sep;
-    else if (slot->control == FX_Z63_MENU2_CONTROL_STATUS)
+    else if (slot->control == FX_Z63_MENU2_CONTROL_CHOICE ||
+             slot->control == FX_Z63_MENU2_CONTROL_RADIO ||
+             slot->control == FX_Z63_MENU2_CONTROL_STATUS)
         suffix = sep;
     if (suffix)
         while (*suffix && pos + 1u < cap)
             buffer[pos++] = *suffix++;
     if ((slot->control == FX_Z63_MENU2_CONTROL_CHOICE ||
+         slot->control == FX_Z63_MENU2_CONTROL_RADIO ||
          slot->control == FX_Z63_MENU2_CONTROL_STATUS) && slot->value < slot->option_count) {
         const uint16_t *option = slot->options[slot->value];
         while (*option && pos + 1u < cap)
@@ -584,13 +625,16 @@ uint32_t z63_menu2_select(void *context)
         value = slot->value ? 0u : 1u;
     else if (slot->control == FX_Z63_MENU2_CONTROL_CHOICE)
         value = (slot->value + 1u) % slot->option_count;
+    else if (slot->control == FX_Z63_MENU2_CONTROL_RADIO)
+        value = 1u;
     if (slot->event_count >= Z63_MENU2_EVENTS)
         return 0u;
     uint32_t at = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
     slot->events[at].event = slot->control;
     slot->events[at].value = value;
     ++slot->event_count;
-    /* Show the chosen value immediately; the plugin confirms via UPDATE. */
+    /* Show the chosen value immediately for toggle/choice; radio rows never
+     * mutate optimistically so two rows can never show active at once. */
     if (slot->control == FX_Z63_MENU2_CONTROL_TOGGLE ||
         slot->control == FX_Z63_MENU2_CONTROL_CHOICE)
         slot->value = value;

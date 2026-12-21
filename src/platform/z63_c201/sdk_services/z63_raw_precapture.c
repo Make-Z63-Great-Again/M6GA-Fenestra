@@ -64,6 +64,25 @@ typedef struct {
 } RawPlanState;
 static RawPlanState s_plan;
 static _Atomic uint32_t s_pc_mark_calls;
+static _Atomic uint32_t s_pc_admit_calls;
+static _Atomic uint32_t s_pc_admit_fail_why;
+static _Atomic uint32_t s_pc_last_rel, s_pc_last_qual, s_pc_last_comp;
+static _Atomic uint32_t s_pc_mode_not_jpeg, s_pc_mark_no_raw;
+static _Atomic uint32_t s_pc_plan_clear_count, s_pc_plan_clear_why;
+
+enum {
+    PC_ADMIT_FAIL_NONE = 0u,
+    PC_ADMIT_FAIL_PLAN_INVALID = 1u,
+    PC_ADMIT_FAIL_CONTROL_OFF = 2u,
+    PC_ADMIT_FAIL_NOT_HE_RELEASE = 3u,
+    PC_ADMIT_FAIL_QUALITY = 4u,
+    PC_ADMIT_FAIL_FRAME = 5u,
+};
+
+void fx_z63_pc_note_clear(uint32_t why) {
+    atomic_fetch_add_explicit(&s_pc_plan_clear_count, 1u, memory_order_relaxed);
+    atomic_store_explicit(&s_pc_plan_clear_why, why, memory_order_release);
+}
 
 static uint32_t plan_word(const _Atomic uint32_t *word) {
     return atomic_load_explicit(word, memory_order_acquire);
@@ -387,22 +406,39 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t *reaso
 
 static int pc_admit(FxZ63PortState *port, uint64_t req, uint64_t ids,
                     uint64_t q, uint32_t *mode) {
-    if (!plan_word(&s_plan.valid) || !pc_live_control(port))
-        return 0;
+    atomic_fetch_add_explicit(&s_pc_admit_calls, 1u, memory_order_relaxed);
     const uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
     const uint32_t quality = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
     const uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
-    if (!pc_he_release(release, compression))
+    atomic_store_explicit(&s_pc_last_rel, release, memory_order_relaxed);
+    atomic_store_explicit(&s_pc_last_qual, quality, memory_order_relaxed);
+    atomic_store_explicit(&s_pc_last_comp, compression, memory_order_relaxed);
+    if (!plan_word(&s_plan.valid)) {
+        atomic_store_explicit(&s_pc_admit_fail_why, PC_ADMIT_FAIL_PLAN_INVALID, memory_order_release);
         return 0;
+    }
+    if (!pc_live_control(port)) {
+        atomic_store_explicit(&s_pc_admit_fail_why, PC_ADMIT_FAIL_CONTROL_OFF, memory_order_release);
+        return 0;
+    }
+    if (!pc_he_release(release, compression)) {
+        atomic_store_explicit(&s_pc_admit_fail_why, PC_ADMIT_FAIL_NOT_HE_RELEASE, memory_order_release);
+        return 0;
+    }
     if (quality == FX_Z63_PC_FRAME_MODE_RAWJPEG)
         *mode = FX_Z63_PC_FRAME_MODE_RAWJPEG;
     else if (quality == FX_Z63_PC_FRAME_MODE_RAW)
         *mode = FX_Z63_PC_FRAME_MODE_RAW;
-    else
+    else {
+        atomic_store_explicit(&s_pc_admit_fail_why, PC_ADMIT_FAIL_QUALITY, memory_order_release);
         return 0;
+    }
     uint32_t reason = 0u;
-    if (pc_frame(req, ids, q, &reason) != 0u)
+    if (pc_frame(req, ids, q, &reason) != 0u) {
+        atomic_store_explicit(&s_pc_admit_fail_why, PC_ADMIT_FAIL_NONE, memory_order_release);
         return 1;
+    }
+    atomic_store_explicit(&s_pc_admit_fail_why, PC_ADMIT_FAIL_FRAME, memory_order_release);
     FxZ63PcRing *ring = fx_z63_pc_ring();
     if (ring) {
         if (ring->refused != UINT32_MAX)
@@ -429,12 +465,16 @@ uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
                 FxZ63PcRing *ring = fx_z63_pc_ring();
                 if (ring && ring->admitted != UINT32_MAX)
                     ++ring->admitted;
+            } else {
+                atomic_fetch_add_explicit(&s_pc_mark_no_raw, 1u, memory_order_relaxed);
             }
             uint32_t expected = mode;
             (void)__atomic_compare_exchange_n(mode_slot, &expected,
                                               FX_Z63_PC_FRAME_MODE_JPEG, 0,
                                               __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
             return result;
+        } else {
+            atomic_fetch_add_explicit(&s_pc_mode_not_jpeg, 1u, memory_order_relaxed);
         }
     }
     return fx_z63_pc_stock_mark(req, ids, q, a3, a4, a5, a6, a7);
@@ -579,6 +619,8 @@ FxResult z63_svc_raw_precapture_configure(
     atomic_store_explicit(&s_plan.status_hsfc, plan->status_hsfc, memory_order_release);
     atomic_store_explicit(&s_plan.status_frame_mode, plan->status_frame_mode,
                           memory_order_release);
+    if (!plan->valid && plan_word(&s_plan.valid))
+        fx_z63_pc_note_clear(3u);
     atomic_store_explicit(&s_plan.valid, plan->valid, memory_order_release);
     return FX_OK;
 }
@@ -587,6 +629,8 @@ FxResult z63_svc_raw_precapture_clear(FxZ63PortState *port)
 {
     if (!port)
         return FX_ARGUMENT;
+    if (plan_word(&s_plan.valid))
+        fx_z63_pc_note_clear(1u);
     atomic_store_explicit(&s_plan.valid, 0u, memory_order_release);
     return FX_OK;
 }
@@ -641,4 +685,17 @@ void fx_z63_pc_diag(const FxZ63PortState *port, uint32_t *plan_valid,
     if (plan_valid) *plan_valid = pv;
     if (frame_mode) *frame_mode = fm;
     if (mark_calls) *mark_calls = atomic_load_explicit(&s_pc_mark_calls, memory_order_relaxed);
+}
+
+void fx_z63_pc_diag_ex(uint32_t out[9]) {
+    if (!out) return;
+    out[0] = atomic_load_explicit(&s_pc_admit_calls, memory_order_relaxed);
+    out[1] = atomic_load_explicit(&s_pc_admit_fail_why, memory_order_acquire);
+    out[2] = atomic_load_explicit(&s_pc_last_rel, memory_order_relaxed);
+    out[3] = atomic_load_explicit(&s_pc_last_qual, memory_order_relaxed);
+    out[4] = atomic_load_explicit(&s_pc_last_comp, memory_order_relaxed);
+    out[5] = atomic_load_explicit(&s_pc_mode_not_jpeg, memory_order_relaxed);
+    out[6] = atomic_load_explicit(&s_pc_mark_no_raw, memory_order_relaxed);
+    out[7] = atomic_load_explicit(&s_pc_plan_clear_count, memory_order_relaxed);
+    out[8] = atomic_load_explicit(&s_pc_plan_clear_why, memory_order_acquire);
 }

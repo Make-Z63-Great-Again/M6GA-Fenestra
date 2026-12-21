@@ -182,6 +182,12 @@ static void run(void *context) {
      * embedded body SHA-256 on the single pass that reads the package. */
     const uint8_t *pin=w->entry.preflight_only?NULL:w->entry.digest;
     FxResult r=fx_z63_session_load(w->session,native,logical,w->entry.bytes,pin,w->service.capabilities);
+    /* Single automatic retry on transient FX_TIMEOUT before any module code
+     * runs, reusing the worker's own session buffer (zero extra heap). */
+    if(r==FX_TIMEOUT && running(w) && fx_z63_session_retry_load(w->session)==FX_OK) {
+        load_began=fx_card_boot_clock_ms(0);
+        r=fx_z63_session_load(w->session,native,logical,w->entry.bytes,pin,w->service.capabilities);
+    }
     if(r==FX_OK) {
         const uint8_t *digest=fx_z63_session_package_digest(w->session);
         if(digest)memcpy(w->entry.digest,digest,sizeof(w->entry.digest));

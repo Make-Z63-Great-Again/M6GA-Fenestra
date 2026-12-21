@@ -79,16 +79,27 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
          * the UI thread). */
         extern void z63_menu2_reg_stats(uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
         extern void fx_z63_pc_diag(const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
+        extern void fx_z63_pc_diag_ex(uint32_t out[9]) __attribute__((weak));
         static uint64_t s_last_diag_sig, s_last_diag_ms;
         uint32_t m_ok = 0u, m_fail = 0u, m_last = 0u, m_lfail = 0u, m_use = 0u;
         uint32_t pv = 0u, fm = 0u, mc = 0u;
+        uint32_t pex[9] = {0};
         if (z63_menu2_reg_stats) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
         if (fx_z63_pc_diag) fx_z63_pc_diag(state, &pv, &fm, &mc);
+        if (fx_z63_pc_diag_ex) fx_z63_pc_diag_ex(pex);
         uint64_t sig = (uint64_t)atomic_load_explicit(&state->menu, memory_order_acquire) ^
             ((uint64_t)m_use << 1) ^ ((uint64_t)(m_ok + m_fail) << 7) ^
             ((uint64_t)mc << 17) ^ ((uint64_t)state->precapture.admitted << 29) ^
             ((uint64_t)state->precapture.kept << 37) ^
             ((uint64_t)state->precapture.refused << 45) ^
+            ((uint64_t)state->precapture.published << 23) ^
+            ((uint64_t)pex[0] << 11) ^ ((uint64_t)pex[1] << 3) ^
+            ((uint64_t)pex[5] << 19) ^ ((uint64_t)pex[6] << 27) ^
+            ((uint64_t)pex[7] << 33) ^
+            ((uint64_t)atomic_load_explicit(&state->nraw.last_bytes, memory_order_relaxed) << 5) ^
+            ((uint64_t)atomic_load_explicit(&state->nraw.last_index, memory_order_relaxed) << 41) ^
+            ((uint64_t)atomic_load_explicit(&state->h265.applied, memory_order_relaxed) << 49) ^
+            ((uint64_t)atomic_load_explicit(&state->h265.last_target_bps, memory_order_relaxed) << 9) ^
             ((uint64_t)atomic_load_explicit(&state->h265_hook.sequence, memory_order_acquire) << 53) ^
             ((uint64_t)atomic_load_explicit(&state->nraw_hook.revision, memory_order_acquire) << 59);
         if (s_last_diag_sig && sig != s_last_diag_sig) {
