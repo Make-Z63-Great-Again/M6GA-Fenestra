@@ -36,24 +36,6 @@ void fx_z63_fn3_callback(uint32_t kind, uint32_t timeout_ms)
     (void)fx_z63_callback_call(FX_Z63_CB_FN3, kind, 0u, 0u, timeout_ms);
 }
 
-int fx_z63_fn3_arm(void)
-{
-    return (int)fx_z63_callback_call(FX_Z63_CB_FN3, FX_Z63_CB_FN3_ARM,
-                                     0u, 0u, 2000u);
-}
-
-int fx_z63_fn3_rollback(void)
-{
-    return (int)fx_z63_callback_call(FX_Z63_CB_FN3, FX_Z63_CB_FN3_ROLLBACK,
-                                     0u, 0u, 2000u);
-}
-
-int fx_z63_fn3_reset(void)
-{
-    return (int)fx_z63_callback_call(FX_Z63_CB_FN3, FX_Z63_CB_FN3_RESET,
-                                     0u, 0u, 2000u);
-}
-
 void fx_z63_fn3_boot(FxZ63PortState *port)
 {
     if (!port || !fn3_allowed(port))
