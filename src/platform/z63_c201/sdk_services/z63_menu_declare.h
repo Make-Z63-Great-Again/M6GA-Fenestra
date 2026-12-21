@@ -3,7 +3,7 @@
 
 #include "../port.h"
 #include "fenestra_z63_sdk.h"
-#include "../../../include/fenestra_platform.h"
+#include "fenestra_platform.h"
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
 
 /*
