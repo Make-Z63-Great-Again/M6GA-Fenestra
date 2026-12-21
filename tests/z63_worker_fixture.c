@@ -19,6 +19,9 @@ static uint32_t delays,delayed_ticks;
 static uint32_t requested_bytes;
 static int admitted,create_failure,resume_failure,close_on_create,primary;
 static FxModuleStacks layout_stacks,init_stacks;
+static uint32_t last_event,last_event_value,action_events;
+static FxServiceModule *api_slot;
+static FxZ63ModuleWorker *stop_on_action;
 
 FxZ63PortState *fx_z63_port_state(void) { return 0; }
 void fx_z63_prores_service(FxZ63PortState *state) { (void)state; }
@@ -106,6 +109,7 @@ FxResult fx_z63_session_init_stacks(void *p,uint32_t bytes,uint32_t package,uint
                                    FxZ63ModuleSession **s,FxZ63SessionBuffers *b) {
     (void)bytes; (void)package; (void)image; init_stacks=stacks;
     static FxServiceModule api;
+    api_slot=&api;
     *s=(FxZ63ModuleSession *)p;
     *b=(FxZ63SessionBuffers){.api=&api,.exchange=&exchange,.kernel_stack=p,.stack_bytes=layout_stacks.native_bytes};
     return FX_OK;
@@ -120,6 +124,13 @@ FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native,const char
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
     (void)s; (void)budget; (void)result;
     if(++invocations==4u)return FX_TIMEOUT;
+    /* The worker rebuilds *api from its own state before every invocation. */
+    if(api_slot && api_slot->event==FX_EVENT_ACTION) {
+        last_event=api_slot->event;
+        last_event_value=api_slot->event_value;
+        ++action_events;
+        if(stop_on_action)fx_z63_worker_request_stop(stop_on_action);
+    }
     exchange.request=(FxServiceRequest){.sequence=invocations,.operation=FX_S_UI,.arg={FX_UI_PUT}};
     return FX_OK;
 }
@@ -177,11 +188,21 @@ int main(void) {
     assert(init_stacks.native_bytes==32768u && init_stacks.user_bytes==8192u);
     assert(created_stack_bytes()==32768u);
     assert(fx_z63_worker_runtime_enabled(worker)==1u);
+    /* Menu return path: bind feature 21 to owner 1, post an action, and let
+     * the worker loop hand it to EL0 as FX_EVENT_ACTION exactly once. */
+    assert(fx_z63_worker_bind_menu(0u,21u)==0 && fx_z63_worker_bind_menu(1u,0u)==0);
+    assert(fx_z63_worker_bind_menu(99u,21u)==0);
+    assert(fx_z63_worker_bind_menu(1u,21u)==1 && fx_z63_worker_bind_menu(1u,21u)==1);
+    assert(fx_z63_worker_action_feature(21u,0u)==0);
+    assert(fx_z63_worker_action_feature(22u,7u)==0);
+    assert(fx_z63_worker_action_feature(21u,7u)==1);
+    assert(api_slot->event==0u && !action_events);
     assert(fx_z63_worker_set_runtime_enabled(worker,0u)==1);
     assert(fx_z63_worker_runtime_enabled(worker)==0u);
     assert(fx_z63_worker_set_runtime_enabled(worker,1u)==1);
     fx_z63_worker_request_stop(worker);
     run_until_park();
+    assert(!action_events);
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u && !invocations);
 
     FxDiscoveredModule compose=entry;
@@ -212,6 +233,17 @@ int main(void) {
     uint32_t native_used=9u,user_used=9u;
     fx_z63_worker_stack_water(0,&native_used,&user_used);
     assert(!native_used && !user_used);
+    /* With the worker running, the posted action reaches the module API. */
+    reset();admitted=1;worker=0;
+    assert(fx_z63_worker_start(&compose,1u,1u,&worker,0)==FX_OK && worker);
+    assert(fx_z63_worker_bind_menu(1u,21u)==1);
+    assert(fx_z63_worker_action_feature(21u,7u)==1);
+    stop_on_action=worker;
+    run_until_park();
+    stop_on_action=0;
+    assert(action_events==1u && last_event==FX_EVENT_ACTION && last_event_value==7u);
+    /* A stopped worker no longer accepts menu actions. */
+    assert(fx_z63_worker_action_feature(21u,8u)==0);
     /* The stock-heap reserve: once the running total would cross the budget a
      * worker is refused before the stock allocator is asked, and named as a
      * budget refusal rather than a task failure. */
@@ -236,9 +268,9 @@ int main(void) {
     }
     /* scope (65536+4096) plus the worker record. */
     assert(unit>69632u);
-    /* The six workers created above still hold their claims, as on the
+    /* The seven workers created above still hold their claims, as on the
      * camera until reboot. */
-    assert(started+6u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
+    assert(started+7u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
     reset();
     return 0;
 }

@@ -102,6 +102,9 @@ extern FxResult z63_svc_photo_enhance_config_read(FxZ63PortState *,
 extern FxResult z63_svc_photo_enhance_config_write(FxZ63PortState *,
                                                     const uint8_t *, uint32_t)
     __attribute__((weak));
+/* Menu event return path; the real implementation lives in module_worker.c. */
+extern int fx_z63_worker_bind_menu(uint32_t owner, uint32_t feature_id)
+    __attribute__((weak));
 extern int z63_svc_opengate_file_allowed(FxZ63PortState *, uint32_t, uint32_t,
                                           uint32_t) __attribute__((weak));
 extern uint64_t z63_svc_opengate_prores_row_bps(FxZ63PortState *, uint32_t, uint32_t,
@@ -625,6 +628,10 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
         }
         if (slot < 0 || !port->ext_rows[(uint32_t)slot].in_use)
             return FX_INTEGRITY;
+        /* Route later Port menu callbacks for this feature back to the
+         * registering EL0 worker as FX_EVENT_ACTION. */
+        if (owner && fx_z63_worker_bind_menu)
+            (void)fx_z63_worker_bind_menu(owner->owner, request.id_code);
         a->value[0] = (uint64_t)((uint32_t)slot + 1u);
         return FX_OK;
     }

@@ -9,6 +9,18 @@ __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *wo
     (void)worker;
     return 0u;
 }
+__attribute__((weak)) int fx_z63_worker_bind_menu(uint32_t owner, uint32_t feature_id)
+{
+    (void)owner;
+    (void)feature_id;
+    return 0;
+}
+__attribute__((weak)) int fx_z63_worker_action_feature(uint32_t feature_id, uint32_t action)
+{
+    (void)feature_id;
+    (void)action;
+    return 0;
+}
 #endif
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "fenestra_gate.h"
