@@ -242,7 +242,9 @@ static uint32_t row_kind(uint32_t row) {
 static int row_matches_type(uint32_t file_type, uint32_t row) {
     if (row >= 0x3109u && row <= 0x310bu) return file_type == 2u;
     if (row >= 0x311au && row <= 0x311cu) return file_type == 3u;
-    return file_type == 6u;
+    return file_type == FX_Z63_OPENGATE_FILE_NRAW ||
+           file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
+           file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW;
 }
 
 int fx_z63_item51_qualify_opengate_50p(FxZ63PortState *port, int allowed) {
