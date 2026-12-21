@@ -2,7 +2,7 @@
 
 Status: offline and host verified, candidate Port built. Item 51 adds the native video-menu row under the Extensions master switch; no real recording or camera test yet.
 
-`z63.h265.quality` v1 exposes the five H.265 target-bitrate tiers 100/60/45/30/20 percent. It scales only the target-bitrate word of the stock 36-byte H.265 quality row; frame size, frame rate, bit depth and colour are unchanged. The C2.01 takeover Port builds it by default; the Extensions master switch defaults Off and keeps stock pass-through.
+`camera.video.quality` v1 exposes the five H.265 target-bitrate tiers 100/60/45/30/20 percent. It scales only the target-bitrate word of the stock 36-byte H.265 quality row; frame size, frame rate, bit depth and colour are unchanged. The C2.01 takeover Port builds it by default; the Extensions master switch defaults Off and keeps stock pass-through.
 
 ## Stock request and expected words
 
@@ -22,7 +22,7 @@ The second stock site is the rate-class leaf at `0x402FF284`, `bl 0x402FFA48` (`
 
 ## Binding
 
-`z63.h265.quality` v1 is a `FX_BIND_DEVICE` route with `STATUS` (0), `SET` (1) and `CLEAR` (2).
+`camera.video.quality` v1 is a `FX_BIND_DEVICE` route with `STATUS` (0), `SET` (1) and `CLEAR` (2).
 
 | Record | Layout |
 | --- | --- |
