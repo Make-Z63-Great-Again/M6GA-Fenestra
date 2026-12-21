@@ -283,7 +283,7 @@ owner；把一个功能的站点从 Port 表搬到清单（迁移）。
 | 路由表等价 | 252/252 逐索引 `site/before/link/target` 与 r5 基线一致，仅 13 条 owner≠0 | 脚本比对 `z63_port.S` |
 | 未知 `after` 拒绝 | 构建失败并报段名，不再静默丢路由 | 负例 `after="no_such_section"` |
 | 出包 | 通过，27 s，`worker_count=2` | `out/port-generic-cap/card/FENESTRA/` |
-| 宿主测试 | 19/19 OK | `test_z63_hook_manifest` 10 + `test_z63_blacklevel` + `test_z63_h265_quality` 5 + `test_card_payload` 4；`test_z63_services` 在主机过载下 6/12 `clang` 120 s 编译超时（无断言失败），列为未复验项 |
+| 宿主测试 | 19/19 OK | `test_z63_hook_manifest` 10 + `test_z63_blacklevel` + `test_z63_h265_quality` 5 + `test_card_payload` 4；`test_z63_services` 复跑在主机过载下 10/12 过、2 个 `clang` 120 s 编译超时（无断言失败），列为未复验项 |
 | 插件仓测试 | blacklevel 36 checks / 32 host cases；h265 125 checks | 各自 `tests/run_tests.py` |
 | `check_public_export.py` | Port 仓 0 违规；两个插件仓 0 违规 | |
 | QEMU 冷启 / 点击生效 / 关机还原 | 通过 | 冷启 `phase=4`（18.04 s），3/3 插件进入；h265 五档与 nraw 五档菜单点击全部 settled、无重复高亮；关机 252/252 路由恢复、132/132 页恢复（ar3，验证包含 blacklevel、h265_quality 与 nraw_tier；工具缓冲适配见 `out/port-generic-cap/REPORT.md`） |
