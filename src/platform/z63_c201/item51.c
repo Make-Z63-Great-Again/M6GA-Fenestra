@@ -6,7 +6,6 @@
 extern void fx_z63_af_overlay_port_reset(FxZ63PortState *) __attribute__((weak));
 
 #define FX_Z63_MOVIE_STATE_ADDRESS UINT64_C(0xa03d857e0)
-#define FX_Z63_NRAW_DEFAULT (FX_Z63_NRAW_HIGH)
 
 extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
 
