@@ -40,6 +40,11 @@ static FxResult fail_apply(FxZ63PortState *port, FxResult result)
     return result;
 }
 
+uint32_t fx_z63_prores_movie_state(void)
+{
+    return PRORES_MOVIE_STATE;
+}
+
 int fx_z63_prores_read(FxZ63PortState *port, uint32_t *value, uint32_t *readable,
                        uint32_t *writable, uint32_t movie, int admitted)
 {

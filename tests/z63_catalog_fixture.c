@@ -10,7 +10,15 @@
 #include "fenestra_hooks.h"
 #include "fenestra_module_bus.h"
 #include "fenestra_resources.h"
+#include "fenestra_z63_sdk.h"
 #include "fenestra_z63_raw_quality.h"
+#include "../core/extension_gate/z63_feature_catalog.h"
+#include "sdk_services/z63_gate.h"
+#include "sdk_services/z63_log_curve.h"
+#include "sdk_services/z63_menu.h"
+#include "sdk_services/z63_nraw.h"
+#include "sdk_services/z63_prores.h"
+#include "sdk_services/z63_view_assist.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +32,22 @@ FxResult fx_z63_record_resource(uint32_t op, FxPlatformOwner *owner, uint64_t to
 
 FxResult fx_z63_nraw_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a) {
-    (void)op; (void)owner; (void)token; (void)cookie; (void)q; (void)a;
+    (void)owner; (void)q; (void)a;
+    if (!cookie)
+        return FX_ARGUMENT;
+    if (op == FX_RESOURCE_ATTACH) {
+        if (*cookie)
+            return FX_BUSY;
+        *cookie = token;
+        return FX_OK;
+    }
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+        if (*cookie != token)
+            return FX_STALE;
+        if (op == FX_RESOURCE_DETACH)
+            *cookie = 0u;
+        return FX_OK;
+    }
     return FX_CAPABILITY;
 }
 
@@ -402,6 +425,164 @@ static void test_video_nraw(void) {
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0, 0, 0, &reply) == FX_OK);
 }
 
+static z63_assets_backend_t named_backend;
+static uint32_t named_log_apply_calls, named_view_queries;
+static uint32_t named_menu_show_calls, named_menu_dispatch_calls;
+static int named_gate_enabled = 1;
+static uint32_t named_prores_apply_calls, named_prores_restore_calls;
+static uint32_t named_nraw_tier_calls, named_nraw_restore_calls;
+
+FxResult z63_svc_tone_resource(const FxServiceRequest *q, FxServiceReply *a) {
+    if (!q || !a || q->arg[3] || q->bytes != 8u)
+        return FX_ARGUMENT;
+    uint32_t key_value[2];
+    memcpy(key_value, q->data, sizeof(key_value));
+    if (key_value[0] != FX_Z63_TONE_KEY_MONITOR_VOLUME)
+        return FX_CAPABILITY;
+    if (q->arg[2] != FX_Z63_TONE_GET || key_value[1])
+        return FX_ARGUMENT;
+    uint32_t value = 12u;
+    memcpy(a->data, &value, sizeof(value));
+    a->bytes = sizeof(value);
+    return FX_OK;
+}
+
+int z63_svc_file_path_allowed(const char *name, uint32_t name_bytes) {
+    return name && name_bytes && name[0] && strstr(name, "..") == 0;
+}
+
+z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *port) {
+    (void)port;
+    return &named_backend;
+}
+
+int z63_svc_log_curve_detect(const z63_mem_io_t *io) {
+    assert(io == &named_backend.log);
+    return FX_Z63_LOG_CURVE_LOG3G10;
+}
+
+int z63_svc_log_curve_apply(const z63_mem_io_t *io, uint32_t type) {
+    assert(io == &named_backend.log && type == FX_Z63_LOG_CURVE_SLOG3);
+    named_log_apply_calls++;
+    return 0;
+}
+
+int z63_svc_log_curve_apply_custom(const z63_mem_io_t *io, uint32_t type,
+                                   const uint16_t curve[FX_Z63_LOG_CURVE_POINTS]) {
+    assert(io == &named_backend.log && curve && type <= FX_Z63_LOG_CURVE_LOG3G10);
+    return 0;
+}
+
+int z63_svc_log_curve_restore(const z63_mem_io_t *io, uint32_t type) {
+    assert(io == &named_backend.log && type <= FX_Z63_LOG_CURVE_LOG3G10);
+    return 0;
+}
+
+uint64_t z63_svc_view_assist_table(FxZ63PortState *port, uint32_t table) {
+    assert(port == &port_state && table <= FX_Z63_VIEW_ASSIST_TABLE_CURVE_B);
+    named_view_queries++;
+    return UINT64_C(0x12345678);
+}
+
+void z63_svc_view_assist_sync(FxZ63PortState *port, uint32_t log_type) {
+    assert(port == &port_state && log_type <= FX_Z63_LOG_CURVE_LOG3G10);
+}
+
+void z63_svc_view_assist_restore(void) {}
+void z63_svc_view_assist_invalidate(void) {}
+
+int z63_svc_menu_register(void *ctx, const z63_extension_desc_t *desc,
+                          void **out_handle) {
+    assert(ctx == &port_state && desc && out_handle);
+    if (port_state.ext_rows[0].in_use)
+        return Z63_GATE_ERR_FULL;
+    port_state.ext_rows[0].desc = *desc;
+    port_state.ext_rows[0].in_use = 1u;
+    *out_handle = &port_state.ext_rows[0];
+    return Z63_GATE_OK;
+}
+
+int z63_svc_menu_show(void *ctx, void *handle, int visible) {
+    assert(ctx == &port_state && handle == &port_state.ext_rows[0]);
+    assert(visible == 0 || visible == 1);
+    named_menu_show_calls++;
+    return Z63_GATE_OK;
+}
+
+int z63_svc_menu_unregister(void *ctx, void *handle) {
+    assert(ctx == &port_state && handle == &port_state.ext_rows[0]);
+    memset(&port_state.ext_rows[0], 0, sizeof(port_state.ext_rows[0]));
+    return Z63_GATE_OK;
+}
+
+int z63_svc_menu_dispatch(void *ctx, void *handle, uint32_t event,
+                          uint32_t value) {
+    assert(ctx == &port_state && handle == &port_state.ext_rows[0]);
+    assert(event == 7u && value == 9u);
+    named_menu_dispatch_calls++;
+    return Z63_GATE_OK;
+}
+
+int z63_svc_gate_get(FxZ63PortState *port, uint32_t id_code) {
+    assert(port == &port_state && id_code == Z63_FEATURE_CFGMENU);
+    return named_gate_enabled;
+}
+
+int z63_svc_gate_set(FxZ63PortState *port, uint32_t id_code, int on) {
+    assert(port == &port_state && id_code == Z63_FEATURE_CFGMENU);
+    named_gate_enabled = on ? 1 : 0;
+    return Z63_GATE_OK;
+}
+
+int z63_svc_gate_persist(FxZ63PortState *port) {
+    assert(port == &port_state);
+    return Z63_GATE_OK;
+}
+
+int z63_svc_gate_restore_factory(FxZ63PortState *port) {
+    assert(port == &port_state);
+    named_gate_enabled = 1;
+    return Z63_GATE_OK;
+}
+
+FxResult z63_svc_prores_apply(FxZ63PortState *port, uint32_t value,
+                              uint32_t movie, int admitted) {
+    assert(port == &port_state && value == FX_Z63_PRO_RES_GRADE_HQ);
+    assert(movie == 0u && admitted == 1);
+    named_prores_apply_calls++;
+    port->prores_captured = 1u;
+    return FX_OK;
+}
+
+FxResult z63_svc_prores_restore(FxZ63PortState *port, uint32_t movie) {
+    assert(port == &port_state && movie == 0u);
+    named_prores_restore_calls++;
+    port->prores_captured = 0u;
+    return FX_OK;
+}
+
+uint64_t z63_svc_prores_row_bps(uint64_t row_key0, uint64_t row_key1,
+                                uint64_t stock_bps) {
+    assert(row_key0 == UINT64_C(0x11) && row_key1 == UINT64_C(0x22));
+    return stock_bps;
+}
+
+FxResult z63_svc_nraw_tier(FxPlatformOwner *owner, uint64_t token,
+                           uint64_t *cookie, uint32_t tier) {
+    assert(owner);
+    assert(cookie && *cookie == token && tier == FX_Z63_NRAW_TIER_FINE);
+    named_nraw_tier_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_nraw_restore(FxPlatformOwner *owner, uint64_t token,
+                              uint64_t *cookie) {
+    assert(owner);
+    assert(cookie && *cookie == token);
+    named_nraw_restore_calls++;
+    return FX_OK;
+}
+
 static void test_sdk(void) {
     uint32_t count_before = opens;
     close_error = 0;
@@ -719,6 +900,194 @@ static void test_photo_color(void) {
     assert(color_resource(color, FX_RESOURCE_DETACH, NULL, NULL) == FX_OK);
 }
 
+static FxResult named_open_result(FxPlatformOwner *owner, const char *name,
+                                  uint32_t version, FxServiceReply *reply) {
+    char copied[64] = {0};
+    uint32_t n = 0u;
+    while (n < 63u && name[n]) {
+        copied[n] = name[n];
+        ++n;
+    }
+    assert(n > 0u && !name[n]);
+    return dispatch(owner, FX_BIND_OPEN, version, 0u, copied, sizeof(copied), reply);
+}
+
+static uint64_t named_open(FxPlatformOwner *owner, const char *name,
+                           uint32_t version) {
+    FxServiceReply reply;
+    assert(named_open_result(owner, name, version, &reply) == FX_OK);
+    return reply.value[0];
+}
+
+static int named_deny_feature(const z63_fenestra_adapter_t *adapter,
+                              const char *feature) {
+    (void)adapter;
+    (void)feature;
+    return 0;
+}
+
+static void test_named_service_bindings(void) {
+    static FxPlatformOwner owner;
+    FxServiceReply reply;
+    memset(&port_state, 0, sizeof(port_state));
+    atomic_store_explicit(&port_state.app_ready, 1u, memory_order_release);
+    mounted = 1;
+    aborted = 0;
+    close_error = 0;
+    named_gate_enabled = 1;
+    assert(fx_platform_init(&owner, fx_z63_sdk_platform(), 9u, 1u,
+                            FX_Z63_SDK_CAPS) == FX_OK);
+
+    static const struct {
+        const char *name;
+        uint32_t version;
+    } services[] = {
+        {FX_Z63_TONE_BINDING, FX_Z63_TONE_VERSION},
+        {FX_Z63_FILE_BINDING, FX_Z63_FILE_VERSION},
+        {FX_Z63_LOG_CURVE_BINDING, FX_Z63_LOG_CURVE_VERSION},
+        {FX_Z63_VIEW_ASSIST_BINDING, FX_Z63_VIEW_ASSIST_VERSION},
+        {FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION},
+        {FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION},
+        {FX_Z63_PRO_RES_BINDING, FX_Z63_PRO_RES_VERSION},
+        {FX_Z63_NRAW_BINDING, FX_Z63_NRAW_VERSION},
+    };
+    for (size_t i = 0u; i < sizeof(services) / sizeof(services[0]); ++i) {
+        const FxNamedBinding *binding = fx_platform_find(&owner, services[i].name);
+        assert(binding && binding->kind == FX_BIND_DEVICE &&
+               binding->abi == FX_CALL_DEVICE &&
+               binding->version == services[i].version &&
+               (binding->capabilities & FX_SDK_BINDING));
+        assert(named_open_result(&owner, services[i].name,
+                                 services[i].version + 1u, &reply) == FX_CAPABILITY);
+    }
+    assert(named_open_result(&owner, "z63.unknown", 1u, &reply) == FX_CAPABILITY);
+
+    uint64_t token = named_open(&owner, FX_Z63_TONE_BINDING, FX_Z63_TONE_VERSION);
+    uint32_t tone[2] = {FX_Z63_TONE_KEY_MONITOR_VOLUME, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_TONE_GET, tone,
+                    sizeof(tone), &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_TONE_GET, tone,
+                    sizeof(tone) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_FILE_BINDING, FX_Z63_FILE_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_FILE_QUERY, 0, 0u, &reply) == FX_OK);
+    FxFileRequest file;
+    memset(&file, 0, sizeof(file));
+    file.mode = FX_FILE_READ_ONLY;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_FILE_OPEN, &file,
+                    sizeof(file) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_CAPABILITY);
+    uint64_t shared_files = named_open(&owner, "card.files", 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_FILE_QUERY, 0, 0u, &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CALL, shared_files, FX_FILE_QUERY, 0, 0u, &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CALL, shared_files, FX_FILE_QUERY, 0, 0u, &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CLOSE, shared_files, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_LOG_CURVE_BINDING, FX_Z63_LOG_CURVE_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_LOG_CURVE_DETECT,
+                    0, 0u, &reply) == FX_OK);
+    assert(reply.value[0] == FX_Z63_LOG_CURVE_LOG3G10);
+    const FxZ63LogCurveRequest log_request = {FX_Z63_LOG_CURVE_SLOG3, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_LOG_CURVE_APPLY,
+                    &log_request, sizeof(log_request), &reply) == FX_OK);
+    assert(named_log_apply_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_LOG_CURVE_APPLY,
+                    &log_request, sizeof(log_request) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_VIEW_ASSIST_BINDING,
+                       FX_Z63_VIEW_ASSIST_VERSION);
+    const FxZ63ViewAssistQuery va_query = {FX_Z63_VIEW_ASSIST_TABLE_MATRIX, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_VIEW_ASSIST_QUERY,
+                    &va_query, sizeof(va_query), &reply) == FX_OK);
+    assert(reply.value[0] == 1u && named_view_queries == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_VIEW_ASSIST_QUERY,
+                    &va_query, sizeof(va_query) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION);
+    const FxZ63MenuRegister menu_register = {Z63_FEATURE_CFGMENU, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_MENU_REGISTER,
+                    &menu_register, sizeof(menu_register), &reply) == FX_OK);
+    assert(reply.value[0] == 1u);
+    const FxZ63MenuShow menu_show = {1u, 1u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_MENU_SHOW,
+                    &menu_show, sizeof(menu_show), &reply) == FX_OK);
+    assert(named_menu_show_calls == 1u);
+    const FxZ63MenuDispatch menu_dispatch = {1u, 7u, 9u, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_MENU_DISPATCH,
+                    &menu_dispatch, sizeof(menu_dispatch), &reply) == FX_OK);
+    assert(named_menu_dispatch_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_MENU_SHOW,
+                    &menu_show, sizeof(menu_show) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    const FxZ63MenuHandle menu_unregister = {1u, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_MENU_UNREGISTER,
+                    &menu_unregister, sizeof(menu_unregister), &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION);
+    FxZ63GateRequest gate_request = {Z63_FEATURE_CFGMENU, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_GATE_GET,
+                    &gate_request, sizeof(gate_request), &reply) == FX_OK);
+    assert(reply.value[0] == 1u);
+    gate_request.value = 0u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_GATE_SET,
+                    &gate_request, sizeof(gate_request), &reply) == FX_OK);
+    gate_request.value = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_GATE_SET,
+                    &gate_request, sizeof(gate_request), &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_GATE_SET,
+                    &gate_request, sizeof(gate_request) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    token = named_open(&owner, FX_Z63_PRO_RES_BINDING, FX_Z63_PRO_RES_VERSION);
+    const FxZ63ProResRequest prores_apply = {FX_Z63_PRO_RES_GRADE_HQ, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_APPLY,
+                    &prores_apply, sizeof(prores_apply), &reply) == FX_OK);
+    const FxZ63ProResRowBps prores_row = {UINT64_C(0x11), UINT64_C(0x22),
+                                         UINT64_C(0x33)};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_ROW_BPS,
+                    &prores_row, sizeof(prores_row), &reply) == FX_OK);
+    assert(reply.value[0] == UINT64_C(0x33));
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_APPLY,
+                    &prores_apply, sizeof(prores_apply) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+    assert(named_prores_apply_calls == 1u && named_prores_restore_calls == 1u);
+
+    token = named_open(&owner, FX_Z63_NRAW_BINDING, FX_Z63_NRAW_VERSION);
+    const FxZ63NrawRequest nraw_request = {FX_Z63_NRAW_TIER_FINE, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_TIER,
+                    &nraw_request, sizeof(nraw_request), &reply) == FX_OK);
+    assert(named_nraw_tier_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_RESTORE,
+                    0, 0u, &reply) == FX_OK);
+    assert(named_nraw_restore_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_TIER,
+                    &nraw_request, sizeof(nraw_request) - 1u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+
+    atomic_store_explicit(&port_state.fenestra_gate_enforced, 1u, memory_order_release);
+    port_state.fenestra_allowed_fn = named_deny_feature;
+    static const char *const guarded[] = {
+        FX_Z63_LOG_CURVE_BINDING, FX_Z63_VIEW_ASSIST_BINDING,
+        FX_Z63_MENU_BINDING, FX_Z63_GATE_BINDING,
+        FX_Z63_PRO_RES_BINDING, FX_Z63_NRAW_BINDING,
+    };
+    for (size_t i = 0u; i < sizeof(guarded) / sizeof(guarded[0]); ++i)
+        assert(named_open_result(&owner, guarded[i], 1u, &reply) == FX_CAPABILITY);
+    atomic_store_explicit(&port_state.fenestra_gate_enforced, 0u, memory_order_release);
+    port_state.fenestra_allowed_fn = 0;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     FILE *file = fopen(argv[1], "rb");
@@ -750,5 +1119,6 @@ int main(int argc, char **argv) {
     test_stage();
     test_raw_quality();
     test_photo_color();
+    test_named_service_bindings();
     return 0;
 }

@@ -62,6 +62,16 @@ class Z63ServiceTests(unittest.TestCase):
                 encoding="utf-8")
             self.assertNotIn("uintptr_t", header, name)
 
+    def test_sdk_services_public_bindings_are_address_free(self):
+        header = (ROOT / "include/fenestra_z63_sdk.h").read_text(encoding="utf-8")
+        self.assertNotIn("uintptr_t", header)
+        self.assertNotIn("uint64_t address", header)
+        for name in (
+            "z63.log_curve", "z63.view_assist", "z63.menu",
+            "z63.gate", "z63.prores", "z63.nraw",
+        ):
+            self.assertIn(f'"{name}"', header)
+
     def test_assets_log_font_and_model_transactions(self):
         self.build_and_run("z63-assets-", [
             "src/platform/z63_c201/resources.c",
@@ -127,6 +137,7 @@ class Z63ServiceTests(unittest.TestCase):
                 "src/platform/z63_c201/prores.c",
                 "src/platform/z63_c201/prores_writer.c",
                 "src/platform/z63_c201/item51.c",
+                "core/extension_gate/z63_feature_catalog.c",
                 "src/card.c",
                 "src/exec.c",
                 "src/file_card.c",
