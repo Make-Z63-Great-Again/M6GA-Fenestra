@@ -24,7 +24,7 @@
 #include <stdatomic.h>
 
 /* z63.menu v2 self-declared row registry; see sdk_services/z63_menu_declare.h. */
-#define Z63_MENU2_ROWS 16u
+#define Z63_MENU2_ROWS 24u
 #define Z63_MENU2_EVENTS 8u
 #define Z63_MENU2_OPTIONS 4u
 #define Z63_MENU2_TEXT_BUF 64u

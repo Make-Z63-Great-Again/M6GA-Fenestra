@@ -874,9 +874,8 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
             continue;
         uintptr_t action = feature_toggle_action(entry->desc.id_code);
         if (!action) continue;
-        /* Port catalog rows never grow; the rest of the page is reserved
-         * for plugin self-declared rows (z63.menu v2). */
-        if (count >= FX_NATIVE_ROWS - Z63_MENU2_ROWS) return 0;
+        /* Stop if the category page is completely full. */
+        if (count >= FX_NATIVE_ROWS) return 0;
         entries[count].text = i < CAT_ROW_TEXT_SLOTS ? CAT_ROW_TEXT_BASE + i
                                                      : CAT_ROW_TEXT_EXTRA;
         entries[count].row = 0x7fa0u + i;
@@ -889,7 +888,9 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
     }
     /* Plugin rows follow the Port rows, sorted by their declared order. */
     FxZ63Menu2Slot *declared[Z63_MENU2_ROWS];
-    uint32_t declared_count = z63_menu2_category(state->owner, category, declared, Z63_MENU2_ROWS);
+    uint32_t declared_count = z63_menu2_category(state->owner, category, declared,
+                                                 FX_NATIVE_ROWS - count < Z63_MENU2_ROWS
+                                                     ? FX_NATIVE_ROWS - count : Z63_MENU2_ROWS);
     for (uint32_t i = 0u; i < declared_count; ++i) {
         FxZ63Menu2Text ids;
         z63_menu2_text_ids(declared[i], &ids);
