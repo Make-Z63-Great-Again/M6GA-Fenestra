@@ -2,6 +2,8 @@
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu.h"
 #include "sdk_services/z63_ai.h"
+#include "sdk_services/z63_font.h"
+#include "sdk_services/z63_callbacks.h"
 #include "item51.h"
 #include "r3d_ne.h"
 #include "photo_tools.h"
@@ -708,27 +710,64 @@ int fx_z63_fenestra_gate_r3d_retry(FxZ63PortState *port)
     return r3d_retry_pending(port);
 }
 
+/* Maintenance ticks (~33 ms each) a late font load may stay in flight. */
+#define FONT_LATE_POLL_TICKS 3000u
+
 /* Re-attempt font boot once zhfont.wlm attaches its callback after APP_READY.
  * Runs only from the settings maintenance worker (never from zhfont's own
  * worker thread, which would wait on itself for ACK) and never alters the
- * user's enabled_mask on failure. */
+ * user's enabled_mask on failure. It never blocks this worker: the HIF load
+ * is ~1000 plugin round trips, and a synchronous wait here used to stall
+ * DIAG writes, the R3D retry and the movie trace for up to 8 s per attempt. */
 void fx_z63_font_boot_if_attached(FxZ63PortState *port)
 {
-    extern int fx_z63_callback_attached(uint32_t);
-    static _Atomic uint32_t s_in_flight;
     static _Atomic uint32_t s_attempts;
     static _Atomic uint64_t s_next_try_ms;
+    static _Atomic uint32_t s_sequence;
+    static _Atomic uint32_t s_posted_at_tick;
 
     if (!port ||
         !atomic_load_explicit(&port->app_ready, memory_order_acquire) ||
         !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire) ||
         fx_card_port_boot_aborted())
         return;
+
+    uint32_t sequence = atomic_load_explicit(&s_sequence, memory_order_acquire);
+    if (sequence) {
+        /* A posted request: one non-blocking poll per tick. Give up after a
+         * bounded window so a dead plugin cannot pin the state machine. */
+        FxResult result = fx_z63_callback_result(FX_Z63_CB_ZH_FONT, sequence);
+        uint32_t posted_tick = atomic_load_explicit(&s_posted_at_tick,
+                                                    memory_order_acquire);
+        uint32_t now_tick = atomic_load_explicit(&port->maintenance_ticks,
+                                                 memory_order_acquire);
+        if (result == FX_BUSY && now_tick - posted_tick < FONT_LATE_POLL_TICKS)
+            return;
+        /* FX_BUSY past the window is a plugin that never acknowledged. */
+        int font_rc = fx_z63_font_callback_result(result == FX_BUSY ? FX_TIMEOUT : result);
+        atomic_store_explicit(&s_sequence, 0u, memory_order_release);
+        port->fenestra_adapter.font_last_result = font_rc;
+        fx_z63_note_activity(port, FX_Z63_ACT_FONT_RETRY);
+        if (font_rc >= 0) {
+            port->fenestra_adapter.font_armed = 1;
+            port->fenestra_armed_mask |= feature_bit(Z63_FEATURE_ZH_FONT);
+            for (uint32_t i = 0u; i < port->fenestra_adapter.gate.count; ++i) {
+                if (port->fenestra_adapter.gate.entries[i].desc.kind == Z63_EXT_KIND_FONT) {
+                    port->fenestra_adapter.gate.entries[i].armed = 1u;
+                    port->fenestra_adapter.gate.entries[i].last_arm_result = 0;
+                    port->fenestra_adapter.gate.armed_mask |= (UINT64_C(1) << i);
+                    port->fenestra_adapter.gate.failed_arm_mask &= ~(UINT64_C(1) << i);
+                }
+            }
+            z63_gate_sync_port_mirrors(port);
+            fx_z63_menu_sync_projection(port);
+        }
+        return;
+    }
+
     if (!port->fenestra_adapter.gate.master_on ||
         port->fenestra_adapter.font_armed ||
         !fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_ZH_FONT))
-        return;
-    if (!fx_z63_callback_attached(FX_Z63_CB_ZH_FONT))
         return;
     if (atomic_load_explicit(&s_attempts, memory_order_acquire) >= 3u)
         return;
@@ -736,30 +775,22 @@ void fx_z63_font_boot_if_attached(FxZ63PortState *port)
     uint64_t next = atomic_load_explicit(&s_next_try_ms, memory_order_acquire);
     if (next && now < next)
         return;
-    uint32_t expected = 0u;
-    if (!atomic_compare_exchange_strong_explicit(&s_in_flight, &expected, 1u,
-                                                 memory_order_acq_rel,
-                                                 memory_order_relaxed))
+    if (!fx_z63_callback_attached(FX_Z63_CB_ZH_FONT))
         return;
     atomic_fetch_add_explicit(&s_attempts, 1u, memory_order_relaxed);
     atomic_store_explicit(&s_next_try_ms, now + 3000u, memory_order_release);
-    int font_rc = fx_z63_assets_font_boot(port);
-    port->fenestra_adapter.font_last_result = font_rc;
-    if (font_rc >= 0) {
-        port->fenestra_adapter.font_armed = 1;
-        port->fenestra_armed_mask |= feature_bit(Z63_FEATURE_ZH_FONT);
-        for (uint32_t i = 0u; i < port->fenestra_adapter.gate.count; ++i) {
-            if (port->fenestra_adapter.gate.entries[i].desc.kind == Z63_EXT_KIND_FONT) {
-                port->fenestra_adapter.gate.entries[i].armed = 1u;
-                port->fenestra_adapter.gate.entries[i].last_arm_result = 0;
-                port->fenestra_adapter.gate.armed_mask |= (UINT64_C(1) << i);
-                port->fenestra_adapter.gate.failed_arm_mask &= ~(UINT64_C(1) << i);
-            }
-        }
-        z63_gate_sync_port_mirrors(port);
-        fx_z63_menu_sync_projection(port);
+    int32_t posted = fx_z63_callback_post(FX_Z63_CB_ZH_FONT, FX_Z63_CB_FONT_BOOT,
+                                          0u, 0u);
+    if (posted < 0) {
+        port->fenestra_adapter.font_last_result =
+            fx_z63_font_callback_result((FxResult)posted);
+        fx_z63_note_activity(port, FX_Z63_ACT_FONT_RETRY);
+        return;
     }
-    atomic_store_explicit(&s_in_flight, 0u, memory_order_release);
+    atomic_store_explicit(&s_sequence, (uint32_t)posted, memory_order_release);
+    atomic_store_explicit(&s_posted_at_tick,
+                          atomic_load_explicit(&port->maintenance_ticks, memory_order_relaxed),
+                          memory_order_release);
 }
 
 int fx_z63_fenestra_gate_r3d_clear(FxZ63PortState *port)

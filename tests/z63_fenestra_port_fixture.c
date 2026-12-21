@@ -1030,6 +1030,41 @@ FxResult fx_z63_callback_call(uint32_t feature, uint32_t kind,
     return FX_ARGUMENT;
 }
 
+/* Split form used by the non-blocking late font load: the request is answered
+ * on the first poll after it was posted, like a plugin worker tick. */
+static uint32_t g_fixture_font_posted_sequence;
+static uint32_t g_fixture_font_posted_kind;
+
+int32_t fx_z63_callback_post(uint32_t feature, uint32_t kind,
+                             uint32_t arg0, uint32_t arg1)
+{
+    if (!g_fixture_font_plugin || feature != FX_Z63_CB_ZH_FONT)
+        return (int32_t)FX_CAPABILITY;
+    (void)arg0;
+    (void)arg1;
+    g_fixture_font_posted_sequence++;
+    g_fixture_font_posted_kind = kind;
+    return (int32_t)g_fixture_font_posted_sequence;
+}
+
+FxResult fx_z63_callback_result(uint32_t feature, uint32_t sequence)
+{
+    if (!g_fixture_font_plugin || feature != FX_Z63_CB_ZH_FONT)
+        return FX_ARGUMENT;
+    if (sequence != g_fixture_font_posted_sequence)
+        return FX_BUSY;
+    /* Acknowledge once, then the slot is quiet again. */
+    g_fixture_font_posted_sequence = 0u;
+    if (g_fixture_font_timeout)
+        return FX_TIMEOUT;
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port)
+        return FX_STATE;
+    if (g_fixture_font_posted_kind == FX_Z63_CB_FONT_RESTORE)
+        return (FxResult)fixture_font_restore(port);
+    return (FxResult)fixture_font_boot(port);
+}
+
 static void build_valid_hif(void) {
     memset(g_hif, 0, 160u);
     g_hif[0] = 'h'; g_hif[1] = 'i'; g_hif[2] = 'f'; g_hif[3] = 1u;
@@ -1460,6 +1495,31 @@ int main(void) {
         assert((late_font.fenestra_armed_mask & font_mask) == 0u);
         assert(g_hif_opens == 0u);
         g_fixture_font_plugin = 1;
+        /* The maintenance-worker late load must never block: the first tick
+         * only posts the callback request, the next tick collects the ACK. */
+        atomic_store_explicit(&late_font.app_ready, 1u, memory_order_release);
+        late_font.maintenance_ticks = 10u;
+        fx_z63_font_boot_if_attached(&late_font);
+        assert(late_font.fenestra_adapter.font_armed == 0);
+        assert(late_font.font_active == 0u);
+        assert(g_hif_opens == 0u);
+        late_font.maintenance_ticks = 11u;
+        fx_z63_font_boot_if_attached(&late_font);
+        assert(late_font.fenestra_adapter.font_armed == 1);
+        assert(late_font.font_active == 1u);
+        assert(late_font.fenestra_adapter.font_last_result == Z63_FONT_OK);
+        assert((late_font.fenestra_armed_mask & font_mask) != 0u);
+        assert(g_hif_opens == 1u);
+        /* Armed now: further ticks neither post nor touch the HIF again. */
+        fx_z63_font_boot_if_attached(&late_font);
+        assert(g_hif_opens == 1u);
+        assert(fx_z63_assets_font_restore(&late_font) == Z63_FONT_OK);
+        assert(late_font.font_active == 0u);
+        assert(g_ptrs_slot == (uint64_t)(uintptr_t)g_stock_ptrs);
+        late_font.fenestra_adapter.font_armed = 0u;
+        late_font.fenestra_armed_mask &= ~font_mask;
+        atomic_store_explicit(&late_font.app_ready, 0u, memory_order_release);
+        g_hif_opens = 0u;
         assert(fx_z63_fenestra_gate_boot(&late_font) == Z63_GATE_OK);
         assert(late_font.font_active == 1u);
         assert(late_font.fenestra_adapter.font_armed == 1);
@@ -2604,6 +2664,55 @@ int main(void) {
     assert(atomic_load(&devmode.ptp.enabled) == 1u);
     assert(count_write_enable_logs(&devmode) == 1u);
 
+    /* 6a-bis. The r5 camera run: GATE.CFG 0x402EC4E0 (zh_font bit 14 on),
+     * the plugin attached but the HIF open failing with -4. Whatever the
+     * boot path does with the failed arm, the persisted record must still
+     * carry bit 14 so the next boot retries the font. */
+    g_fixture_font_plugin = 1;
+    g_fixture_font_fail = Z63_FONT_ERR_OPEN;
+    g_fixture_font_timeout = 0;
+    g_gate_cfg_present = 1;
+    g_gate_cfg_len = 24u;
+    memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
+    memcpy(g_gate_cfg, "FXGT4\0\0", 8u);
+    uint32_t r5_master = 1u;
+    uint32_t r5_mask = UINT32_C(0x402EC4E0);
+    uint32_t r5_high = 0u;
+    memcpy(g_gate_cfg + 8u, &r5_master, sizeof(r5_master));
+    memcpy(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask));
+    memcpy(g_gate_cfg + 16u, &r5_high, sizeof(r5_high));
+    uint32_t r5_crc = fixture_crc32(g_gate_cfg, 20u);
+    memcpy(g_gate_cfg + 20u, &r5_crc, sizeof(r5_crc));
+    static FxZ63PortState r5cam;
+    memset(&r5cam, 0, sizeof(r5cam));
+    g_port = &r5cam;
+    fx_z63_ptp_init(&r5cam.ptp);
+    fx_z63_debug_prepare(&r5cam);
+    fx_z63_ptp_probe(&r5cam);
+    assert(fx_z63_fenestra_gate_boot(&r5cam) == Z63_GATE_OK);
+    assert(r5cam.fenestra_master_on == 1u);
+    assert(fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
+    assert(r5cam.fenestra_adapter.font_armed == 0);
+    /* The boot arm failed; its rollback reports "nothing to restore" and
+     * overwrites font_last_result, so the gate error is the visible trace. */
+    assert(r5cam.fenestra_adapter.last_result == Z63_GATE_ERR_ARM);
+    assert((r5cam.fenestra_adapter.gate.failed_arm_mask &
+            (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u))) != 0u);
+    /* No card write before APP_READY. */
+    assert(memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
+    assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
+    atomic_store(&r5cam.app_ready, 1u);
+    assert(fx_z63_fenestra_gate_persist_pending(&r5cam) == Z63_GATE_OK);
+    /* The persisted record: master, mask, high, CRC. */
+    assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
+    assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
+    assert(memcmp(g_gate_cfg + 16u, &r5_high, sizeof(r5_high)) == 0);
+    uint32_t r5_stored_crc = 0u;
+    memcpy(&r5_stored_crc, g_gate_cfg + 20u, sizeof(r5_stored_crc));
+    assert(fixture_crc32(g_gate_cfg, 20u) == r5_stored_crc);
+    assert(fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
+    g_fixture_font_fail = 0;
+
     /* 6b. Persisted GATE.CFG stays authoritative over an older MODULES.CFG. */
     g_gate_cfg_present = 1;
     g_gate_cfg_len = 16u;
@@ -2787,9 +2896,10 @@ int main(void) {
     assert(strstr(diag, " sdr_effective_mode=") != 0);
     /* Record-only M1 colour probe: absent while stock, and the dump must
      * still fit the 4096-byte DIAG.TXT buffer with margin (includes r3
-     * h265_diag/nraw_diag/raw_pc lines). */
+     * h265_diag/nraw_diag/raw_pc lines and the r5c tick/last_act trail). */
     assert(strstr(diag, "gamut_probe=none") != 0);
-    assert(g_diag_cfg_len + 900u < 4096u);
+    assert(strstr(diag, "tick=") != 0 && strstr(diag, "last_act=") != 0);
+    assert(g_diag_cfg_len + 860u < 4096u);
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();
     reset_gate_faults();

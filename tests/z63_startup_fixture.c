@@ -55,6 +55,7 @@ void fx_z63_ai_init(FxZ63AiModels *state) { (void)state; }
 void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) { (void)photo; }
 void fx_z63_pixel_shift_service_init(FxZ63PixelShiftService *service) { (void)service; }
 void fx_z63_movie_trace_tick(FxZ63PortState *state) { (void)state; }
+void fx_z63_font_boot_if_attached(FxZ63PortState *state) { (void)state; }
 #include "card_boot_profile.h"
 #include "fenestra_text.h"
 #include "save_diag.h"

@@ -42,31 +42,50 @@ int fx_z63_callback_attached(uint32_t feature)
 FxResult fx_z63_callback_call(uint32_t feature, uint32_t kind,
                               uint32_t arg0, uint32_t arg1, uint32_t timeout_ms)
 {
-    CallbackSlot *slot = slot_of(feature);
-    if (!slot || !kind)
-        return FX_ARGUMENT;
-    if (!atomic_load_explicit(&slot->attached, memory_order_acquire))
-        return FX_CAPABILITY;
-
-    uint32_t sequence = atomic_load_explicit(&slot->request_sequence,
-                                             memory_order_relaxed) + 1u;
-    if (!sequence)
-        return FX_BUDGET;
-    atomic_store_explicit(&slot->request_kind, kind, memory_order_relaxed);
-    atomic_store_explicit(&slot->request_arg0, arg0, memory_order_relaxed);
-    atomic_store_explicit(&slot->request_arg1, arg1, memory_order_relaxed);
-    atomic_store_explicit(&slot->request_sequence, sequence, memory_order_release);
-
+    int32_t sequence = fx_z63_callback_post(feature, kind, arg0, arg1);
+    if (sequence < 0)
+        return (FxResult)sequence;
     for (uint32_t waited = 0u; waited <= timeout_ms; ++waited) {
-        if (atomic_load_explicit(&slot->ack_sequence, memory_order_acquire) == sequence)
-            return (FxResult)atomic_load_explicit(&slot->ack_result,
-                                                  memory_order_acquire);
+        FxResult result = fx_z63_callback_result(feature, (uint32_t)sequence);
+        if (result != FX_BUSY)
+            return result;
         if (waited == timeout_ms)
             break;
         if (fx_card_boot_wait_ms(0, 1u) != FX_OK)
             return FX_INTERRUPTED;
     }
     return FX_TIMEOUT;
+}
+
+int32_t fx_z63_callback_post(uint32_t feature, uint32_t kind,
+                             uint32_t arg0, uint32_t arg1)
+{
+    CallbackSlot *slot = slot_of(feature);
+    if (!slot || !kind)
+        return (int32_t)FX_ARGUMENT;
+    if (!atomic_load_explicit(&slot->attached, memory_order_acquire))
+        return (int32_t)FX_CAPABILITY;
+
+    uint32_t sequence = atomic_load_explicit(&slot->request_sequence,
+                                             memory_order_relaxed) + 1u;
+    if (!sequence)
+        return (int32_t)FX_BUDGET;
+    atomic_store_explicit(&slot->request_kind, kind, memory_order_relaxed);
+    atomic_store_explicit(&slot->request_arg0, arg0, memory_order_relaxed);
+    atomic_store_explicit(&slot->request_arg1, arg1, memory_order_relaxed);
+    atomic_store_explicit(&slot->request_sequence, sequence, memory_order_release);
+    return (int32_t)sequence;
+}
+
+/* FX_BUSY while the plugin has not acknowledged this sequence yet. */
+FxResult fx_z63_callback_result(uint32_t feature, uint32_t sequence)
+{
+    CallbackSlot *slot = slot_of(feature);
+    if (!slot || !sequence)
+        return FX_ARGUMENT;
+    if (atomic_load_explicit(&slot->ack_sequence, memory_order_acquire) != sequence)
+        return FX_BUSY;
+    return (FxResult)atomic_load_explicit(&slot->ack_result, memory_order_acquire);
 }
 
 static FxResult attach(const FxPlatformOwner *owner, uint32_t feature)

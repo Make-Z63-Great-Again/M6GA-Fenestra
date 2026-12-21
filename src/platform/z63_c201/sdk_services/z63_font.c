@@ -326,17 +326,6 @@ static FxResult font_file_close(FxZ63PortState *port, const FxServiceRequest *q)
     return FX_OK;
 }
 
-/* Plugin ACKs use the Z63_FONT_* codes; transport FxResult errors are all > 2. */
-static int font_callback_result(FxResult result)
-{
-    if (result == FX_CAPABILITY)
-        return Z63_FONT_ERR_NOT_ACTIVE;
-    int rc = (int)result;
-    if (rc > Z63_FONT_OK_REUSED_CACHE)
-        return Z63_FONT_ERR_INVALID_ARG;
-    return rc;
-}
-
 int fx_z63_font_boot(FxZ63PortState *port)
 {
     if (!port) return Z63_FONT_ERR_INVALID_ARG;
@@ -345,7 +334,7 @@ int fx_z63_font_boot(FxZ63PortState *port)
         return Z63_FONT_OK_ALREADY_ACTIVE;
     FxResult result = fx_z63_callback_call(FX_Z63_CB_ZH_FONT,
                                            FX_Z63_CB_FONT_BOOT, 0u, 0u, 8000u);
-    int rc = font_callback_result(result);
+    int rc = fx_z63_font_callback_result(result);
     if (rc >= 0)
         atomic_store_explicit(&port->font_active, 1u, memory_order_release);
     return rc;
@@ -356,7 +345,7 @@ int fx_z63_font_restore(FxZ63PortState *port)
     if (!port) return Z63_FONT_ERR_INVALID_ARG;
     FxResult result = fx_z63_callback_call(FX_Z63_CB_ZH_FONT,
                                            FX_Z63_CB_FONT_RESTORE, 0u, 0u, 3000u);
-    int rc = font_callback_result(result);
+    int rc = fx_z63_font_callback_result(result);
     if (rc == Z63_FONT_OK || rc == Z63_FONT_ERR_NOT_ACTIVE)
         atomic_store_explicit(&port->font_active, 0u, memory_order_release);
     return rc;
