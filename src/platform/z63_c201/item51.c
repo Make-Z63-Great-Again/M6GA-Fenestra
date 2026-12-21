@@ -67,13 +67,6 @@ static int feature_selectable(FxZ63PortState *port, uint32_t feature) {
         !fx_z63_item51_record_busy();
 }
 
-int fx_z63_item51_select_h265(FxZ63PortState *port, uint32_t tier) {
-    if (!selectable(port, "h265_quality") || tier >= Z63_H265_TIER_COUNT) return 0;
-    atomic_store_explicit(&port->item51.h265_tier, tier, memory_order_release);
-    atomic_store_explicit(&port->item51.h265_selected, 1u, memory_order_release);
-    return 1;
-}
-
 int fx_z63_item51_select_nraw(FxZ63PortState *port, uint32_t tier) {
     if (!selectable(port, "nraw_tier") || tier > FX_Z63_NRAW_HIGH) return 0;
     atomic_store_explicit(&port->item51.nraw_tier, tier, memory_order_release);
@@ -380,17 +373,6 @@ int fx_z63_imenu_build(FxZ63Item51 *state, const uint16_t *icons_high,
     state->imenu_count = FX_Z63_IMENU_STOCK + 6u +
         (atomic_load_explicit(&state->opengate_50p_qualified, memory_order_acquire) ? 2u : 0u);
     state->imenu_ready = 1u;
-    return 1;
-}
-
-int fx_z63_item51_h265_tier(const FxZ63PortState *port, uint32_t *tier) {
-    if (!port || !tier || !fx_z63_item51_master(&port->item51) ||
-        !feature_allowed(port, "h265_quality") ||
-        !atomic_load_explicit(&port->item51.h265_selected, memory_order_acquire))
-        return 0;
-    uint32_t value = atomic_load_explicit(&port->item51.h265_tier, memory_order_acquire);
-    if (value >= Z63_H265_TIER_COUNT) return 0;
-    *tier = value;
     return 1;
 }
 

@@ -225,7 +225,6 @@ static void test_desqueeze(void) {
     atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
     assert(fx_z63_item51_toggle_master(p) == 0);
     assert(fx_z63_item51_select_desqueeze(p, FX_Z63_DESQ_125) == 0);
-    assert(fx_z63_item51_select_h265(p, Z63_H265_TIER_60) == 0);
     assert(fx_z63_item51_select_nraw(p, FX_Z63_NRAW_BASIC) == 0);
     atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
 }

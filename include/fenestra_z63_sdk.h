@@ -220,4 +220,39 @@ static inline FxResult fx_sdk_z63_nraw_tier(FxSdkClient *c,const FxServiceModule
 static inline FxResult fx_sdk_z63_nraw_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_RESTORE,0u,0,0u);
 }
+
+/* z63.h265.quality v2: plugin-owned H.265 policy published as a bounded
+ * scaling rule and selector mask. The Port hook only applies the published
+ * parameters to a copied stock row; no row tables or tier percentages live
+ * on the camera side of this ABI. */
+#define FX_Z63_H265_QUALITY_BINDING "z63.h265.quality"
+#define FX_Z63_H265_QUALITY_VERSION 2u
+enum { FX_Z63_H265_STATUS=0u,FX_Z63_H265_SET=1u,FX_Z63_H265_CLEAR=2u };
+enum {
+    FX_Z63_H265_TIER_100=0u,FX_Z63_H265_TIER_60=1u,FX_Z63_H265_TIER_45=2u,
+    FX_Z63_H265_TIER_30=3u,FX_Z63_H265_TIER_20=4u,FX_Z63_H265_TIER_COUNT=5u,
+};
+typedef struct {
+    uint32_t revision,readable,writable,tier,active;
+    uint32_t last_index,last_source_bps,last_target_bps,last_result,applied;
+} FxZ63H265QualityStatus;
+typedef struct {
+    uint32_t expected_revision,tier,reserved;
+    uint32_t scale_numerator,scale_denominator;
+    uint32_t rate_min_inclusive,rate_max_exclusive,selector_key_expected;
+    uint64_t eligible_rows;
+} FxZ63H265QualitySet;
+_Static_assert(sizeof(FxZ63H265QualityStatus)==40u,"Z63 H265 status ABI");
+_Static_assert(sizeof(FxZ63H265QualitySet)==40u,"Z63 H265 set ABI");
+static inline FxResult fx_sdk_z63_h265_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_H265_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_h265_set(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+                                           const FxZ63H265QualitySet *request) {
+    if(!request || request->tier==0u || request->tier>=FX_Z63_H265_TIER_COUNT)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_H265_SET,0u,request,(uint32_t)sizeof(*request));
+}
+static inline FxResult fx_sdk_z63_h265_clear(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_H265_CLEAR,0u,0,0u);
+}
 #endif

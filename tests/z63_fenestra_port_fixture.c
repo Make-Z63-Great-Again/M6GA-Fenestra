@@ -1266,11 +1266,10 @@ int main(void) {
     FxNativePage *vid_page = fx_z63_menu_page(2u, 0x010au);
     assert(vid_page && vid_page != &g_video_page);
     const FxNativeDescriptor *vid_desc = (const FxNativeDescriptor *)(uintptr_t)vid_page->descriptor;
-    assert(vid_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 2u);
+    assert(vid_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 1u);
     const FxNativeRow *vrows = (const FxNativeRow *)(uintptr_t)vid_desc->rows;
-    assert(vrows[9].word[0] == 3291u && vrows[10].word[0] == 3290u &&
-           vrows[11].word[0] == 3292u);
-    for (uint32_t r = 9u; r <= 11u; ++r) {
+    assert(vrows[9].word[0] == 3291u && vrows[10].word[0] == 3292u);
+    for (uint32_t r = 9u; r <= 10u; ++r) {
         assert((vrows[r].word[4] & UINT32_C(0x221d)) == 0u);
         assert((vrows[r].word[4] & UINT32_C(0x40)) == UINT32_C(0x40));
         assert(vrows[r].word[5] == 0xffffu);
@@ -1279,11 +1278,8 @@ int main(void) {
     assert(u16_eq(txt, u"N-RAW 画质: 高画质"));
     assert(fx_z63_menu_font(1, (int32_t)vrows[9].word[0]) == Z63_FONT_FID_ZH_CN);
     fx_z63_menu_text(1, (int32_t)vrows[10].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"H.265 码率: 100%"));
-    assert(fx_z63_menu_font(1, (int32_t)vrows[10].word[0]) == Z63_FONT_FID_ZH_CN);
-    fx_z63_menu_text(1, (int32_t)vrows[11].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"变形反挤压: 1.50倍"));
-    assert(fx_z63_menu_font(1, (int32_t)vrows[11].word[0]) == Z63_FONT_FID_ZH_CN);
+    assert(fx_z63_menu_font(1, (int32_t)vrows[10].word[0]) == Z63_FONT_FID_ZH_CN);
     assert(!fx_z63_menu_page(2u, 0x7007u) && !fx_z63_menu_page(2u, 0x700au));
     fx_z63_menu_text(1, 3305, &txt, &txt_bytes);
     assert(u16_eq(txt, u"ProRes 422 LT 10位 (MOV)"));
@@ -1319,9 +1315,9 @@ int main(void) {
     assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_LOG3G10));
     g_tone_prores = g_tone_h265 = 0u;
     FxNativePage *h265_opt_page = fx_z63_menu_page(2u, 0x7004u);
-    assert(h265_opt_page != 0);
+    assert(h265_opt_page == 0);
     fx_z63_menu_text(1, 3298, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ 100%"));
+    assert(txt_bytes == 0u);
     g_setup_page.descriptor = saved_setup_desc;
 
     /* LUT pages live under 0x117 only. */
@@ -1403,12 +1399,11 @@ int main(void) {
     FxNativePage *video_page = fx_z63_menu_page(2u, 0x10au);
     assert(video_page && video_page != &g_video_page);
     FxNativeDescriptor *video_desc = (FxNativeDescriptor *)(uintptr_t)video_page->descriptor;
-    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 2u);
+    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 1u);
     FxNativeRow *video_rows = (FxNativeRow *)(uintptr_t)video_desc->rows;
     assert(video_rows[9].word[6] == 0x7f40u);
-    assert(video_rows[10].word[6] == 0x7f41u);
-    assert(video_rows[11].word[6] == 0x7f42u);
-    assert(video_rows[12].word[0] == g_video_rows[10].word[0]);
+    assert(video_rows[10].word[6] == 0x7f42u);
+    assert(video_rows[11].word[0] == g_video_rows[10].word[0]);
     FxNativeMenu *video_cat_menu = (FxNativeMenu *)video_cat_page;
     uint32_t h265_row = category_row(video_cat_menu, u"H.265 码率");
     assert(h265_row != 0xffffffffu);
@@ -1587,7 +1582,6 @@ int main(void) {
     }
     assert(row_select_cb(video_cat_menu, h265_row)(0) == 1u);
     assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 0);
-    assert(fx_z63_item51_select_h265(&state1, Z63_H265_TIER_60) == 0);
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
     assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 1u);
@@ -1610,10 +1604,9 @@ int main(void) {
     }
     assert(row_select_cb(video_cat_menu, h265_row)(0) == 1u);
     assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 1);
-    assert(fx_z63_item51_select_h265(&state1, Z63_H265_TIER_60) == 1);
-    assert(fx_z63_menu_page(2u, 0x7004u) != 0);
+    assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
-    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 2u);
+    assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS + 1u);
 
     /* Disabling all video features removes those rows and restores stock video page. */
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 0) == Z63_GATE_OK);
@@ -1964,7 +1957,7 @@ int main(void) {
     fx_z63_menu_text(1, 3291, &txt, &txt_bytes);
     assert(u16_eq(txt, u"N-RAW 画质: 高画质"));
     fx_z63_menu_text(1, 3290, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"H.265 码率: 100%"));
+    assert(txt_bytes == 0u);
     fx_z63_menu_text(1, 3292, &txt, &txt_bytes);
     assert(u16_eq(txt, u"变形反挤压: 关闭"));
 

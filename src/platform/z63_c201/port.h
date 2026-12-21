@@ -5,7 +5,7 @@
 #include "module_worker.h"
 #include "record_session.h"
 #include "nraw.h"
-#include "h265_quality.h"
+#include "sdk_services/z63_h265_quality.h"
 #include "item51.h"
 #include "photo_enhance.h"
 #include "movie_trace.h"
@@ -100,9 +100,7 @@ typedef struct FxZ63PortState {
     uint32_t af_overlay_subject;
     FxZ63PixelShift pixel_shift;
     FxZ63PhotoTools photo;
-#ifdef FX_Z63_H265_QUALITY
     FxZ63H265Quality h265;
-#endif
     _Atomic uint32_t assets_lock;
     struct {
         uint32_t init;
@@ -173,6 +171,8 @@ typedef struct FxZ63PortState {
      * fields at the end so existing V4 state offsets remain unchanged. */
     _Atomic uint32_t media_removed, media_epoch, card_io_rejected, media_first_error;
     _Atomic uint32_t media_error_observed;
+    /* Appended after the V4 state tail: plugin-published H.265 hook policy. */
+    FxZ63H265Hook h265_hook;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);

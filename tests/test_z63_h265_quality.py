@@ -26,16 +26,9 @@ class H265QualityTests(unittest.TestCase):
             result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_row_table_and_menu_mapping(self):
-        self.build_and_run("z63-h265-row-", [
-            "src/platform/z63_c201/h265_quality.c",
-            "tests/z63_h265_quality_fixture.c",
-        ])
-
     def test_binding_and_rate_rule(self):
         self.build_and_run("z63-h265-service-", [
-            "src/platform/z63_c201/h265_quality.c",
-            "src/platform/z63_c201/h265_quality_service.c",
+            "src/platform/z63_c201/sdk_services/z63_h265_quality.c",
             "src/platform/z63_c201/item51.c",
             "src/memory.c",
             "tests/z63_h265_quality_service_fixture.c",
