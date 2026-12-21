@@ -41,17 +41,18 @@ class Item51PhotoTests(unittest.TestCase):
         tools = (ROOT / "src/platform/z63_c201/photo_tools.c").read_text(
             encoding="utf-8")
         self.assertIn("FX_Z63_PHOTO_SDR_MODE_HEIF", tools)
-        self.assertIn("0xb942fd08", tools)
-        self.assertIn("0x97ff2e42", tools)
-        self.assertIn("0x140046d6", tools)
-        self.assertIn("0x94175f63", tools)
-        self.assertIn("fx_z63_photo_tools_sdr_route_ready", tools)
-        self.assertIn("fx_z63_photo_tools_sdr_effective_mode", tools)
-        self.assertIn("fx_z63_photo_tools_sdr_chain_mode", tools)
+        for word in ("0xb942fd08", "0x97ff2e42", "0x140046d6", "0x94175f63"):
+            self.assertIn(word.lower(), tools.lower())
+        # Policy moved to the plugin: the hook only projects SDR_READY.
+        self.assertIn("FX_Z63_PT_R_SDR_READY", tools)
+        self.assertNotIn("fx_z63_photo_tools_sdr_route_ready", tools)
+        self.assertNotIn("fx_z63_photo_tools_select_sdr", tools)
+        self.assertNotIn("fx_z63_photo_tools_select_area", tools)
+        self.assertNotIn("fx_z63_photo_tools_toggle_raw", tools)
         fixture = (ROOT / "tests/z63_item51_photo_fixture.c").read_text(
             encoding="utf-8")
-        self.assertIn("test_sdr_route_gate", fixture)
-        self.assertIn("test_sdr_chain_mode", fixture)
+        self.assertIn("test_sdr_hook", fixture)
+        self.assertIn("test_report_mirror", fixture)
 
     def test_photo_tools_state_and_menu_fixture(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
@@ -68,6 +69,7 @@ class Item51PhotoTests(unittest.TestCase):
                 "src/platform/z63_c201/item51.c",
                 "src/platform/z63_c201/photo_tools.c",
                 "src/platform/z63_c201/photo_menu.c",
+                "src/platform/z63_c201/sdk_services/z63_photo_tools.c",
                 "src/memory.c",
                 "tests/z63_item51_photo_fixture.c",
                 "-o", str(binary),

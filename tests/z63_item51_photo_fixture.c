@@ -1,6 +1,7 @@
 #include "../src/platform/z63_c201/port.h"
 #include "../src/platform/z63_c201/photo_menu.h"
 #include "../src/platform/z63_c201/photo_tools.h"
+#include "../src/platform/z63_c201/sdk_services/z63_photo_tools.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -13,6 +14,20 @@ uint32_t fx_test_z63_movie_state;
 int fx_test_z63_photo_preimage_ok = 1;
 int fx_test_z63_photo_tools_sdr_wired = 0;
 int fx_test_z63_photo_tools_sdr_preimage_ok = 1;
+int fx_test_z63_photo_routeb_preimages_ok = 1;
+static uint32_t action_head, action_tail;
+static uint32_t action_log[32];
+int fx_z63_worker_action_feature(uint32_t feature, uint32_t action) {
+    assert(feature == FX_Z63_PHOTO_TOOLS_FEATURE_ID);
+    if (!action || action > FX_Z63_PT_ACT_AREA_ENTER) return 0;
+    if (action_tail - action_head >= 32u) return -1;
+    action_log[action_tail++ % 32u] = action;
+    return 1;
+}
+static uint32_t action_pop(void) {
+    assert(action_head < action_tail);
+    return action_log[action_head++ % 32u];
+}
 
 static uint32_t setting_area, setting_tone, setting_release = 0u;
 static int allow_write = 1;
@@ -64,6 +79,8 @@ uint32_t fx_z63_photo_ui_stock_enter(FxNativePage *page) {
     return 1u;
 }
 
+static void publish(uint32_t flags, uint32_t area, uint32_t custom);
+
 static void init_port(void) {
     memset(&host_port, 0, sizeof(host_port));
     memset(&host_record, 0, sizeof(host_record));
@@ -82,152 +99,7 @@ static void init_port(void) {
     mismatch_after_area_write = 0;
     setting_writes = 0u;
     ui_stock_enter_calls = 0;
-}
-
-static void test_photo_tools_state(void) {
-    FxZ63PortState *p = &host_port;
-    init_port();
-    setting_tone = 1u;
-    assert(fx_z63_photo_tools_menu_allowed(p));
-    assert(!fx_z63_photo_tools_sdr_heif_wired());
-    assert(!fx_z63_photo_tools_sdr_menu_allowed(p));
-    assert(!fx_z63_photo_tools_sdr_heif(p));
-    assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_CAPABILITY);
-    assert(setting_tone == 1u);
-    fx_test_z63_photo_tools_sdr_wired = 1;
-    assert(fx_z63_photo_tools_sdr_menu_allowed(p));
-    assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_OK);
-    assert(setting_tone == 0u && fx_z63_photo_tools_sdr_heif(p));
-    assert(fx_z63_photo_tools_select_sdr(p, 0) == FX_OK);
-    assert(!fx_z63_photo_tools_sdr_heif(p));
-
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_FX) == FX_OK);
-    assert(setting_area == FX_Z63_PHOTO_AREA_FX);
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_DX) == FX_OK);
-    assert(setting_area == FX_Z63_PHOTO_AREA_DX);
-    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_DX);
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_OK);
-    assert(setting_area == FX_Z63_PHOTO_AREA_11);
-    assert(!atomic_load_explicit(&p->photo.selected_custom, memory_order_acquire));
-    assert(atomic_load_explicit(&p->photo.stock_area, memory_order_acquire) ==
-           FX_Z63_PHOTO_AREA_11);
-    assert(fx_z63_photo_tools_toggle_raw(p) == FX_OK);
-    assert(fx_z63_photo_tools_raw_uncropped(p));
-    assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_OK);
-    assert(fx_z63_photo_tools_rollback(p) == FX_OK);
-    assert(setting_area == FX_Z63_PHOTO_AREA_11);
-    assert(!fx_z63_photo_tools_raw_uncropped(p));
-    assert(!fx_z63_photo_tools_sdr_heif(p));
-    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_11);
-
-    const uint32_t retired[3] = {
-        FX_Z63_PHOTO_AREA_43, FX_Z63_PHOTO_AREA_239, FX_Z63_PHOTO_AREA_6524
-    };
-    for (uint32_t i = 0u; i < 3u; ++i) {
-        init_port();
-        assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_OK);
-        setting_writes = 0u;
-        assert(fx_z63_photo_tools_select_area(p, retired[i]) == FX_CAPABILITY);
-        assert(setting_writes == 0u);
-        assert(setting_area == FX_Z63_PHOTO_AREA_11);
-        assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_11);
-    }
-
-    init_port();
-    mismatch_after_area_write = 1;
-    mismatch_value = FX_Z63_PHOTO_AREA_DX;
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_INTEGRITY);
-    assert(setting_area == FX_Z63_PHOTO_AREA_FX);
-    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
-
-    init_port();
-    fx_test_z63_photo_tools_sdr_wired = 1;
-    setting_release = 3u;
-    setting_tone = 1u;
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_OK);
-    assert(setting_area == FX_Z63_PHOTO_AREA_11);
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_43) == FX_CAPABILITY);
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_239) == FX_CAPABILITY);
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_6524) == FX_CAPABILITY);
-    assert(fx_z63_photo_tools_toggle_raw(p) == FX_CAPABILITY);
-    assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_CAPABILITY);
-    assert(fx_z63_photo_tools_select_sdr(p, 0) == FX_OK);
-    assert(setting_tone == 0u);
-
-    init_port();
-    atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_CAPABILITY);
-    atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
-    feature_allowed = 0;
-    assert(!fx_z63_photo_tools_menu_allowed(p));
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_CAPABILITY);
-    assert(fx_z63_photo_tools_toggle_raw(p) == FX_CAPABILITY);
-    assert(setting_writes == 0u);
-    feature_allowed = 1;
-    fx_test_z63_photo_preimage_ok = 0;
-    assert(fx_z63_photo_tools_select_area(p, FX_Z63_PHOTO_AREA_11) == FX_CAPABILITY);
-    assert(fx_z63_photo_tools_rollback(p) == FX_INTEGRITY);
-    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
-
-    init_port();
-    atomic_store_explicit(&p->fenestra_booted, 0u, memory_order_release);
-    setting_area = FX_Z63_PHOTO_AREA_239;
-    setting_writes = 0u;
-    assert(fx_z63_photo_tools_rollback(p) == FX_OK);
-    assert(setting_writes == 0u);
-    assert(setting_area == FX_Z63_PHOTO_AREA_239);
-
-    for (uint32_t i = 0u; i < 3u; ++i) {
-        init_port();
-        setting_area = retired[i];
-        setting_writes = 0u;
-        assert(fx_z63_photo_tools_rollback(p) == FX_OK);
-        assert(setting_writes == 1u);
-        assert(setting_area == FX_Z63_PHOTO_AREA_FX);
-        assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
-        assert(!atomic_load_explicit(&p->photo.selected_custom, memory_order_acquire));
-
-        init_port();
-        setting_area = retired[i];
-        setting_writes = 0u;
-        fx_z63_photo_tools_arm(p);
-        assert(setting_writes == 1u);
-        assert(setting_area == FX_Z63_PHOTO_AREA_FX);
-        assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
-
-        init_port();
-        setting_area = retired[i];
-        setting_writes = 0u;
-        uint32_t area = retired[i];
-        assert(fx_z63_photo_tools_sync_area(p, &area) == 1);
-        assert(setting_writes == 1u);
-        assert(area == FX_Z63_PHOTO_AREA_FX);
-        assert(setting_area == FX_Z63_PHOTO_AREA_FX);
-        assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
-    }
-
-    init_port();
-    atomic_store_explicit(&p->photo.stock_area, FX_Z63_PHOTO_AREA_11, memory_order_release);
-    setting_area = FX_Z63_PHOTO_AREA_239;
-    assert(fx_z63_photo_tools_rollback(p) == FX_OK);
-    assert(setting_area == FX_Z63_PHOTO_AREA_11);
-    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_11);
-
-    init_port();
-    setting_area = FX_Z63_PHOTO_AREA_DX;
-    setting_writes = 0u;
-    fx_z63_photo_tools_arm(p);
-    assert(setting_writes == 0u);
-    assert(setting_area == FX_Z63_PHOTO_AREA_DX);
-    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_DX);
-
-    init_port();
-    setting_area = FX_Z63_PHOTO_AREA_239;
-    allow_write = 0;
-    setting_writes = 0u;
-    assert(fx_z63_photo_tools_rollback(p) == FX_INTEGRITY);
-    assert(setting_writes == 1u);
-    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
+    action_head = action_tail = 0u;
 }
 
 static void test_image_area_layout(void) {
@@ -280,12 +152,12 @@ static void test_image_area_layout(void) {
     init_port();
     uint32_t (*toggle)(void *) = (uint32_t (*)(void *))out.handlers[0][5].callback;
     assert(toggle(NULL) == 1u);
+    assert(action_pop() == FX_Z63_PT_ACT_RAW_TOGGLE);
+    /* The raw row only forwards; the plugin performs the toggle through the
+     * service and the Port shows whatever the plugin republishes. */
+    assert(!fx_z63_photo_tools_raw_uncropped(&host_port));
+    publish(FX_Z63_PT_R_RAW_UNCROPPED, FX_Z63_PHOTO_AREA_FX, 0u);
     assert(fx_z63_photo_tools_raw_uncropped(&host_port));
-    assert(toggle(NULL) == 1u);
-    assert(!fx_z63_photo_tools_raw_uncropped(&host_port));
-    setting_release = 3u;
-    assert(toggle(NULL) == 0u);
-    assert(!fx_z63_photo_tools_raw_uncropped(&host_port));
     assert(fx_z63_photo_image_area_layout(&out, &page, &desc, rows, events, alert,
                                           NULL, 0u, FX_Z63_PHOTO_RAW_ROW_ID) == FX_ARGUMENT);
 }
@@ -352,7 +224,11 @@ static void test_area_layout(void) {
     setting_area = FX_Z63_PHOTO_AREA_239;
     setting_writes = 0u;
     assert(enter(&page) == 1u);
-    assert(setting_writes == 1u);
+    /* Page entry no longer repairs the key itself: it asks the plugin to
+     * re-sync, which restores through RESTORE when it decides to. */
+    assert(action_pop() == FX_Z63_PT_ACT_AREA_ENTER);
+    assert(setting_writes == 0u && setting_area == FX_Z63_PHOTO_AREA_239);
+    assert(z63_svc_photo_tools_restore(&host_port) == FX_OK);
     assert(setting_area == FX_Z63_PHOTO_AREA_FX);
     assert(ui_stock_enter_calls == 1);
 }
@@ -401,21 +277,27 @@ static void test_tone_layout(void) {
     assert(out.handlers[0][8].next == FX_Z63_PHOTO_SDR_PAGE);
     assert(out.handlers[0][5].next == FX_Z63_PHOTO_SDR_PAGE);
     init_port();
-    assert(fx_z63_photo_sdr_open(NULL) == 0u);
-    assert(fx_z63_photo_select_heif(NULL) == 0u);
+    /* The tone page callbacks forward to the plugin regardless of the build;
+     * the plugin refuses SDR HEIF when STATUS lacks SDR_WIRED. */
+    assert(fx_z63_photo_sdr_open(NULL) == 1u);
+    assert(action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
+    assert(fx_z63_photo_select_heif(NULL) == 1u);
+    assert(action_pop() == FX_Z63_PT_ACT_SDR_HEIF);
     fx_test_z63_photo_tools_sdr_wired = 1;
     setting_tone = 1u;
-    const uint32_t callbacks_before =
-        atomic_load_explicit(&host_port.photo.diag_sdr_callbacks, memory_order_relaxed);
     assert(fx_z63_photo_sdr_open(NULL) == 1u);
+    assert(action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
+    assert(fx_z63_photo_select_heif(NULL) == 1u);
+    assert(action_pop() == FX_Z63_PT_ACT_SDR_HEIF);
+    /* The plugin performs the write through the service. */
+    assert(z63_svc_photo_tools_write_tone(&host_port, 0u) == FX_OK);
     assert(setting_tone == 0u);
-    assert(atomic_load_explicit(&host_port.photo.diag_sdr_callbacks,
-                                memory_order_relaxed) == callbacks_before + 1u);
+    assert(z63_svc_photo_tools_write_tone(&host_port, 1u) == FX_OK);
     assert(atomic_load_explicit(&host_port.photo.diag_last_tone_set,
                                 memory_order_relaxed) == 1u);
     assert(atomic_load_explicit(&host_port.photo.diag_last_tone_readback,
-                                memory_order_relaxed) == 0u);
-    assert(fx_z63_photo_select_heif(NULL) == 1u);
+                                memory_order_relaxed) == 1u);
+    publish(FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY, FX_Z63_PHOTO_AREA_FX, 0u);
     assert(fx_z63_photo_tools_sdr_heif(&host_port));
     uint32_t ctx_words[0x300u / sizeof(uint32_t)] = {0};
     ctx_words[FX_Z63_PHOTO_CTX_COMBO_OFFSET / sizeof(uint32_t)] = 0u;
@@ -425,126 +307,249 @@ static void test_tone_layout(void) {
     assert(atomic_load_explicit(&host_port.photo.diag_ctx_callbacks,
                                 memory_order_relaxed) == 1u);
     assert(fx_z63_photo_select_jpeg(NULL) == 1u);
+    assert(action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
+    publish(0u, FX_Z63_PHOTO_AREA_FX, 0u);
     assert(!fx_z63_photo_tools_sdr_heif(&host_port));
     fx_test_z63_photo_tools_sdr_preimage_ok = 0;
-    assert(fx_z63_photo_sdr_open(NULL) == 0u);
-    assert(fx_z63_photo_select_heif(NULL) == 0u);
+    assert(!fx_z63_photo_tools_sdr_menu_allowed(&host_port));
     fx_test_z63_photo_tools_sdr_preimage_ok = 1;
     feature_allowed = 0;
-    assert(fx_z63_photo_sdr_open(NULL) == 0u);
+    assert(!fx_z63_photo_tools_sdr_menu_allowed(&host_port));
 }
 
-static void test_sdr_route_gate(void) {
+/* Port primitives: the plugin chose the value; the Port only proves the
+ * write, reads it back and restores the previous value on a mismatch. */
+static void publish(uint32_t flags, uint32_t area, uint32_t custom) {
+    FxZ63PhotoToolsReport report = {flags, area, custom, 0u, 0u, 0u};
+    assert(z63_svc_photo_tools_report(&host_port, &report) == FX_OK);
+}
+
+static void test_port_primitives(void) {
     FxZ63PortState *p = &host_port;
     init_port();
-    assert(!fx_z63_photo_tools_sdr_heif_wired());
+    assert(fx_z63_photo_tools_menu_allowed(p));
+    assert(!fx_z63_photo_tools_sdr_wired());
     assert(!fx_z63_photo_tools_sdr_menu_allowed(p));
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 1u, 3u) == 0u);
-    atomic_store_explicit(&p->photo.sdr_heif, 1u, memory_order_release);
     assert(!fx_z63_photo_tools_sdr_heif(p));
-    assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_CAPABILITY);
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-
-    init_port();
+    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_FX);
+    assert(fx_z63_photo_tools_report() == NULL);
     fx_test_z63_photo_tools_sdr_wired = 1;
+    assert(fx_z63_photo_tools_sdr_wired());
     assert(fx_z63_photo_tools_sdr_menu_allowed(p));
-    assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_OK);
-    assert(fx_z63_photo_tools_sdr_heif(p));
-    assert(fx_z63_photo_tools_sdr_route_ready(p));
-    assert(atomic_load_explicit(&p->photo.diag_last_route_ready,
-                                memory_order_relaxed) == 1u);
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 1u);
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 3u) == 1u);
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 1u, 0u) == 1u);
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 2u, 0u) == 2u);
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 1u) == 0u);
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 2u) == 0u);
 
-    fx_test_z63_photo_tools_sdr_preimage_ok = 0;
-    assert(!fx_z63_photo_tools_sdr_menu_allowed(p));
-    assert(!fx_z63_photo_tools_sdr_heif(p));
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(atomic_load_explicit(&p->photo.diag_last_route_ready,
-                                memory_order_relaxed) == 0u);
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 1u, 3u) == 0u);
-    fx_test_z63_photo_tools_sdr_preimage_ok = 1;
-
-    setting_tone = 1u;
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
-    setting_tone = 0u;
-
-    atomic_store_explicit(&p->photo.image_area, FX_Z63_PHOTO_AREA_239, memory_order_release);
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
-    atomic_store_explicit(&p->photo.image_area, FX_Z63_PHOTO_AREA_FX, memory_order_release);
-
-    assert(fx_z63_photo_tools_toggle_raw(p) == FX_OK);
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
-    assert(fx_z63_photo_tools_toggle_raw(p) == FX_OK);
-    assert(fx_z63_photo_tools_sdr_route_ready(p));
-
-    setting_release = 3u;
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
-    setting_release = 0u;
-
-    atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
-    atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
-    assert(fx_z63_photo_tools_sdr_route_ready(p));
-
-    assert(fx_z63_photo_tools_select_sdr(p, 0) == FX_OK);
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
+    /* Stock identities only: retired and private selectors never reach the
+     * key. */
+    assert(fx_z63_photo_tools_write_area(FX_Z63_PHOTO_AREA_FX) == FX_OK);
+    assert(fx_z63_photo_tools_write_area(FX_Z63_PHOTO_AREA_DX) == FX_OK);
+    assert(fx_z63_photo_tools_write_area(FX_Z63_PHOTO_AREA_169) == FX_OK);
+    assert(fx_z63_photo_tools_write_area(FX_Z63_PHOTO_AREA_11) == FX_OK);
+    assert(setting_area == FX_Z63_PHOTO_AREA_11);
+    const uint32_t retired[3] = {
+        FX_Z63_PHOTO_AREA_43, FX_Z63_PHOTO_AREA_239, FX_Z63_PHOTO_AREA_6524
+    };
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        setting_writes = 0u;
+        assert(fx_z63_photo_tools_write_area(retired[i]) == FX_CAPABILITY);
+        assert(setting_writes == 0u && setting_area == FX_Z63_PHOTO_AREA_11);
+    }
+    assert(fx_z63_photo_tools_write_area(5u) == FX_CAPABILITY);
+    /* A non-stock key is replaced by the requested stock area and is never
+     * written back on a failed read-back. */
+    setting_area = FX_Z63_PHOTO_AREA_239;
+    assert(fx_z63_photo_tools_write_area(FX_Z63_PHOTO_AREA_DX) == FX_OK);
+    assert(setting_area == FX_Z63_PHOTO_AREA_DX);
+    assert(fx_z63_photo_tools_stock_area() == FX_Z63_PHOTO_AREA_DX);
 
     init_port();
-    fx_test_z63_photo_tools_sdr_wired = 1;
-    assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_OK);
+    mismatch_after_area_write = 1;
+    mismatch_value = FX_Z63_PHOTO_AREA_DX;
+    assert(fx_z63_photo_tools_write_area(FX_Z63_PHOTO_AREA_11) == FX_INTEGRITY);
+    assert(setting_area == FX_Z63_PHOTO_AREA_FX); /* previous value restored */
+    allow_write = 0;
+    assert(fx_z63_photo_tools_write_area(FX_Z63_PHOTO_AREA_11) == FX_INTEGRITY);
+    allow_write = 1;
+    setting_tone = 1u;
+    assert(fx_z63_photo_tools_write_tone(0u) == FX_OK && setting_tone == 0u);
+    assert(fx_z63_photo_tools_write_tone(1u) == FX_OK && setting_tone == 1u);
+    assert(fx_z63_photo_tools_write_tone(2u) == FX_ARGUMENT);
+    assert(fx_z63_photo_tools_release_mode() == setting_release);
+
+    /* Service admission: busy recording and a withdrawn gate refuse writes. */
+    init_port();
+    assert(z63_svc_photo_tools_write_area(NULL, FX_Z63_PHOTO_TOOLS_AREA_DX) == FX_ARGUMENT);
+    assert(z63_svc_photo_tools_write_area(p, FX_Z63_PHOTO_TOOLS_AREA_239) == FX_CAPABILITY);
+    atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
+    assert(z63_svc_photo_tools_write_area(p, FX_Z63_PHOTO_TOOLS_AREA_DX) == FX_CAPABILITY);
+    assert(z63_svc_photo_tools_write_tone(p, 1u) == FX_CAPABILITY);
+    atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
     feature_allowed = 0;
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
-    feature_allowed = 1;
-    atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_OFF, memory_order_release);
-    assert(!fx_z63_photo_tools_sdr_route_ready(p));
-    assert(fx_z63_photo_tools_sdr_effective_mode(p, 0u, 0u) == 0u);
+    assert(!fx_z63_photo_tools_menu_allowed(p));
+    assert(z63_svc_photo_tools_write_area(p, FX_Z63_PHOTO_TOOLS_AREA_DX) == FX_CAPABILITY);
+    assert(z63_svc_photo_tools_write_tone(p, 1u) == FX_CAPABILITY);
+    assert(z63_svc_photo_tools_report(p, &(FxZ63PhotoToolsReport){0u}) == FX_OK);
+    assert(setting_writes == 0u);
 }
 
-static void test_sdr_chain_mode(void) {
+/* REPORT mirror: what the Port projects into menus and hooks. */
+static void test_report_mirror(void) {
     FxZ63PortState *p = &host_port;
+    FxZ63PhotoToolsReport report = {0u, FX_Z63_PHOTO_AREA_DX, 0u, 0u, 0u, 0u};
     init_port();
     fx_test_z63_photo_tools_sdr_wired = 1;
-    assert(fx_z63_photo_tools_select_sdr(p, 1) == FX_OK);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 1u, 3u) == 1u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 3u, 1u, 3u) == 1u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 0u, 3u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 2u, 3u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 1u, 0u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 1u, 1u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 1u, 2u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 1u, 1u, 3u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 2u, 1u, 3u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 1u, 0u, 0u, 0u) == 1u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 2u, 0u, 1u, 3u) == 2u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 1u, 1u, 0u, 0u) == 1u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 2u, 1u, 0u, 0u) == 2u);
+    assert(z63_svc_photo_tools_report(NULL, &report) == FX_ARGUMENT);
+    assert(z63_svc_photo_tools_report(p, NULL) == FX_ARGUMENT);
+    report.flags = 1u << 20;
+    assert(z63_svc_photo_tools_report(p, &report) == FX_ARGUMENT);
+    report.flags = 0u;
+    report.selected_custom = 4u;
+    assert(z63_svc_photo_tools_report(p, &report) == FX_ARGUMENT);
+    report.reserved = 1u;
+    assert(z63_svc_photo_tools_report(p, &report) == FX_ARGUMENT);
+    report.reserved = 0u;
+    report.selected_custom = 0u;
+    report.flags = FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_RAW_UNCROPPED;
+    assert(z63_svc_photo_tools_report(p, &report) == FX_OK);
+    assert(fx_z63_photo_tools_sdr_heif(p) && fx_z63_photo_tools_raw_uncropped(p));
+    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_DX);
+    assert(fx_z63_photo_tools_display_area(p) == FX_Z63_PHOTO_AREA_DX);
+    /* A private selector is only displayed while the plugin says Route B is
+     * live. */
+    report.flags = 0u;
+    report.selected_custom = FX_Z63_PHOTO_AREA_239;
+    assert(z63_svc_photo_tools_report(p, &report) == FX_OK);
+    assert(fx_z63_photo_tools_display_area(p) == FX_Z63_PHOTO_AREA_DX);
+    report.flags = FX_Z63_PT_R_ROUTEB_ACTIVE;
+    assert(z63_svc_photo_tools_report(p, &report) == FX_OK);
+    /* Without the production adapters the Port never shows a private
+     * selector (the Route B production fixture covers that path). */
+    assert(fx_z63_photo_tools_display_area(p) == FX_Z63_PHOTO_AREA_DX);
+    assert(fx_z63_photo_tools_image_area(p) == FX_Z63_PHOTO_AREA_DX);
+    /* arm() drops the mirror: the plugin must republish after any re-arm. */
+    fx_z63_photo_tools_arm(p);
+    assert(fx_z63_photo_tools_report() == NULL);
+    assert(!fx_z63_photo_tools_sdr_heif(p));
+    assert(fx_z63_photo_tools_display_area(p) == FX_Z63_PHOTO_AREA_FX);
+}
+
+/* RESTORE is the exit path: it needs APP_READY and preimage, never admission. */
+static void test_restore(void) {
+    FxZ63PortState *p = &host_port;
+    const uint32_t retired[3] = {
+        FX_Z63_PHOTO_AREA_43, FX_Z63_PHOTO_AREA_239, FX_Z63_PHOTO_AREA_6524
+    };
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        init_port();
+        publish(FX_Z63_PT_R_ROUTEB_ACTIVE, FX_Z63_PHOTO_AREA_DX, FX_Z63_PHOTO_AREA_239);
+        setting_area = retired[i];
+        setting_writes = 0u;
+        assert(z63_svc_photo_tools_restore(p) == FX_OK);
+        assert(setting_writes == 1u && setting_area == FX_Z63_PHOTO_AREA_FX);
+        assert(fx_z63_photo_tools_report() == NULL);
+        assert(fx_z63_photo_tools_display_area(p) == FX_Z63_PHOTO_AREA_FX);
+    }
+    init_port();
+    /* A retired key is replaced by a valid ordinary area (FX), not by a
+     * mirror. */
+    setting_area = FX_Z63_PHOTO_AREA_239;
+    assert(z63_svc_photo_tools_restore(p) == FX_OK);
+    assert(setting_area == FX_Z63_PHOTO_AREA_FX);
+    init_port();
+    setting_area = FX_Z63_PHOTO_AREA_DX;
+    setting_writes = 0u;
+    assert(z63_svc_photo_tools_restore(p) == FX_OK);
+    assert(setting_writes == 0u && setting_area == FX_Z63_PHOTO_AREA_DX);
+    init_port();
+    feature_allowed = 0;
+    setting_area = FX_Z63_PHOTO_AREA_239;
+    assert(z63_svc_photo_tools_restore(p) == FX_OK); /* gate already withdrawn */
+    assert(setting_area == FX_Z63_PHOTO_AREA_FX);
+    init_port();
+    fx_test_z63_photo_preimage_ok = 0;
+    assert(z63_svc_photo_tools_restore(p) == FX_INTEGRITY);
+    assert(fx_z63_photo_tools_report() == NULL); /* mirrors dropped even on failure */
+    init_port();
+    atomic_store_explicit(&p->fenestra_booted, 0u, memory_order_release);
+    setting_area = FX_Z63_PHOTO_AREA_239;
+    setting_writes = 0u;
+    assert(z63_svc_photo_tools_restore(p) == FX_OK); /* no setting I/O before APP_READY */
+    assert(setting_writes == 0u && setting_area == FX_Z63_PHOTO_AREA_239);
+    init_port();
+    setting_area = FX_Z63_PHOTO_AREA_239;
+    allow_write = 0;
+    assert(z63_svc_photo_tools_restore(p) == FX_INTEGRITY);
+    init_port();
+    setting_area = FX_Z63_PHOTO_AREA_239;
+    setting_writes = 0u;
+    fx_z63_photo_tools_arm(p);
+    assert(setting_writes == 0u && setting_area == FX_Z63_PHOTO_AREA_239); /* arm never writes */
+    init_port();
+    setting_area = FX_Z63_PHOTO_AREA_DX;
+    fx_z63_photo_tools_arm(p);
+    assert(setting_area == FX_Z63_PHOTO_AREA_DX);
+}
+
+/* Firmware hook: it projects the plugin's SDR_READY decision, nothing else. */
+static void test_sdr_hook(void) {
+    FxZ63PortState *p = &host_port;
+    uint32_t ctx_words[0x300u / sizeof(uint32_t)] = {0};
+    uint32_t *combo = &ctx_words[FX_Z63_PHOTO_CTX_COMBO_OFFSET / sizeof(uint32_t)];
+    uint32_t *mode = &ctx_words[FX_Z63_PHOTO_CTX_MODE_OFFSET / sizeof(uint32_t)];
+    init_port();
+    assert(fx_z63_photo_tools_sdr_apply_ctx(NULL) == FX_Z63_PHOTO_SDR_MODE_JPEG);
+    *combo = 0u; *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* no report: stock */
+    publish(FX_Z63_PT_R_SDR_HEIF, FX_Z63_PHOTO_AREA_FX, 0u);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* SDR_HEIF alone is not READY */
+    publish(FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY, FX_Z63_PHOTO_AREA_FX, 0u);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
+    assert(atomic_load_explicit(&p->photo.diag_last_route_ready, memory_order_relaxed) == 1u);
+    assert(atomic_load_explicit(&p->photo.diag_last_ctx_combo, memory_order_relaxed) == 0u);
+    assert(atomic_load_explicit(&p->photo.diag_last_ctx_mode, memory_order_relaxed) == 0u);
+    assert(atomic_load_explicit(&p->photo.diag_last_ctx_effective, memory_order_relaxed) == 1u);
+    *mode = 1u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u); /* HEIF stays HEIF */
+    *mode = 2u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 2u && *mode == 2u); /* untouched */
+    *mode = 0u; *combo = 3u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u);
+    *mode = 0u; *combo = 1u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* combo 1 untouched */
+    *combo = 0u;
+    assert(atomic_load_explicit(&p->photo.diag_ctx_callbacks, memory_order_relaxed) == 7u);
+    /* The Port menu still refuses the SDR page when the build lacks the route. */
+    fx_test_z63_photo_tools_sdr_wired = 0;
+    assert(!fx_z63_photo_tools_sdr_menu_allowed(p));
     fx_test_z63_photo_tools_sdr_preimage_ok = 0;
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 0u, 0u, 1u, 3u) == 0u);
-    assert(fx_z63_photo_tools_sdr_chain_mode(p, 1u, 0u, 1u, 3u) == 1u);
+    assert(!fx_z63_photo_tools_sdr_menu_allowed(p));
+    fx_test_z63_photo_tools_sdr_preimage_ok = 1;
+    feature_allowed = 0;
+    assert(!fx_z63_photo_tools_sdr_menu_allowed(p));
+}
+
+static void test_menu_actions_forwarded(void) {
+    init_port();
+    /* Every Port menu callback only forwards an action code to the plugin. */
+    assert(fx_z63_photo_sdr_open(NULL) == 1u && action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
+    assert(fx_z63_photo_select_jpeg(NULL) == 1u && action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
+    assert(fx_z63_photo_select_heif(NULL) == 1u && action_pop() == FX_Z63_PT_ACT_SDR_HEIF);
+    assert(fx_z63_photo_tools_menu_action(99u) == 0);
+    assert(action_head == action_tail);
+    assert(setting_writes == 0u && setting_tone == 0u); /* the Port wrote nothing */
+    /* Page entry: AREA_ENTER first, then the stock enter, no setting write. */
+    init_port();
+    assert(fx_z63_photo_area_enter(NULL) == 0u && ui_stock_enter_calls == 0);
+    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_DX) == 0x2a28u);
 }
 
 int main(void) {
-    test_photo_tools_state();
+    test_port_primitives();
+    test_report_mirror();
+    test_restore();
+    test_sdr_hook();
     test_image_area_layout();
     test_area_layout();
     test_tone_layout();
-    test_sdr_route_gate();
-    test_sdr_chain_mode();
-    printf("PASS item51 photo tools: menu/gate/state/rollback/preimage/sdr-route/chain\n");
+    test_menu_actions_forwarded();
+    printf("PASS item51 photo tools: primitives/report-mirror/restore/sdr-hook/menu-forward\n");
     return 0;
 }

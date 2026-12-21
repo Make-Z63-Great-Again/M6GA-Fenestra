@@ -395,8 +395,10 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         }
         break;
     case Z63_FEATURE_PHOTO_TOOLS:
-        if (fx_z63_photo_tools_rollback(port) != FX_OK)
-            return Z63_GATE_ERR_ROLLBACK;
+        /* The plugin restores stock through camera.photo.tools RESTORE before
+         * the gate is withdrawn; the Port only drops its own mirrors and any
+         * Route B buffer it still holds. */
+        fx_z63_photo_tools_reset(port);
         break;
     default:
         break;
