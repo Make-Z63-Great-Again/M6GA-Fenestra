@@ -484,7 +484,7 @@ static void test_color_lifecycle_and_commit(void)
     published = z63_svc_video_color_view_assist_record(0, 0);
     assert(published == 0);
 
-    /* Stock-curve Log3G10 on the ProRes carrier, no custom VA record. */
+    /* Custom Log10 on ProRes is refused before any state is touched. */
     curve_bytes = make_curve(&curve, FX_Z63_LOG_LOG3G10,
                              FX_Z63_VIDEO_COLOR_CURVE_STOCK,
                              FX_Z63_VIDEO_COLOR_NAME_STOCK, 0, 0u, 0u);
@@ -495,16 +495,26 @@ static void test_color_lifecycle_and_commit(void)
                                FX_Z63_LOG_LOG3G10, 2u, 0u);
     assert(svc_call(z63_svc_video_color_resource, &owner1, 11u,
                     FX_Z63_VIDEO_COLOR_COMMIT, &commit, commit_bytes, &reply)
+           == FX_CAPABILITY);
+    assert(z63_svc_log_curve_detect(&mock_io) == 0);
+    assert(mock_tone_values[1] == 1u);
+    assert(mock_tone_values[2] == 1u);
+    /* The same staged curve commits on the supported H.265 carrier. */
+    commit_bytes = make_commit(&commit, FX_Z63_VIDEO_COLOR_FILE_H265_10,
+                               FX_Z63_LOG_LOG3G10, 2u, 0u);
+    assert(svc_call(z63_svc_video_color_resource, &owner1, 11u,
+                    FX_Z63_VIDEO_COLOR_COMMIT, &commit, commit_bytes, &reply)
            == FX_OK);
     assert(z63_svc_log_curve_detect(&mock_io) == (int)FX_Z63_LOG_LOG3G10);
-    assert(mock_tone_values[1] == 2u);
-    assert(mock_tone_values[2] == 1u);
+    assert(mock_tone_values[1] == 1u);
+    assert(mock_tone_values[2] == 2u);
     assert(z63_svc_video_color_view_assist_record(0, 0) == 0);
     assert(mock_slots[12].value == 0xF2E0000Du);
     assert(z63_svc_video_color_resource(FX_RESOURCE_PANIC, &owner1, 11u, 0, 0)
            == FX_OK);
     assert_stock_log();
     assert(mock_tone_values[1] == 1u);
+    assert(mock_tone_values[2] == 1u);
     assert(mock_slots[12].value == 0xF2E0000Du);
 
     /* A non-owner detach must not disturb the active owner or state. */

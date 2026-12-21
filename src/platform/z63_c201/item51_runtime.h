@@ -16,6 +16,10 @@ struct FxZ63PortState;
 
 int fx_z63_item51_apply_log_type(struct FxZ63PortState *port, uint32_t type);
 int fx_z63_item51_log_restore(struct FxZ63PortState *port);
+/* Last apply_log_type failure reason: 0 ok, -1 arg/busy, -2 backend,
+ * -3 LUT load, -4 curve write, -5 tone write/readback, -6 LUT select,
+ * -7 unsupported video format. */
+int fx_z63_item51_log_last_error(void);
 int fx_z63_lut3d_scan(struct FxZ63PortState *port);
 uint32_t fx_z63_lut3d_file_count(const struct FxZ63PortState *port);
 uint32_t fx_z63_lut3d_file_selected(const struct FxZ63PortState *port);

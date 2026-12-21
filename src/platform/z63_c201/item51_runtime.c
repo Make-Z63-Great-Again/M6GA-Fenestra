@@ -112,6 +112,7 @@ _Static_assert(sizeof(LutCfgRecordV1) == FX_Z63_LUT3D_CFG_V1_BYTES,
 
 static int s_lut_cfg_loading;
 static int s_lut_curve_installed;
+static int s_log_last_error;
 /* Same step codes as gate_diag_set so one debug-bridge diag line shows whether
  * GATE.CFG and LUT.CFG fail at the same step of the shared journal path:
  * 1 not mounted, 2 open, 3 write, 4 close, 0 ok. */
@@ -120,6 +121,11 @@ static FxZ63SaveDiag s_lut3d_save_diag;
 const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void)
 {
     return &s_lut3d_save_diag;
+}
+
+int fx_z63_item51_log_last_error(void)
+{
+    return s_log_last_error;
 }
 
 /* Last 3D LUT load/install failure, shown on the 0x7019 title row so a
@@ -688,6 +694,7 @@ static int lut3d_record_refresh(FxZ63PortState *port)
 
 int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
 {
+    s_log_last_error = -1;
     if (!port || type >= FX_Z63_LOG_COUNT ||
         !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LOG_TYPE) ||
         fx_z63_item51_record_busy())
@@ -708,6 +715,7 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
     int loaded = lut3d_load_for_log(port, wanted_log);
     if (loaded < 0) {
         (void)lut3d_load_for_log(port, old_log);
+        s_log_last_error = -3;
         return -1;
     }
     int lut_curve = route_is_burn(route) && fx_z63_lut3d_active() &&
@@ -718,6 +726,7 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
                          z63_svc_log_curve_apply(&backend->log, type)) != 0) {
         (void)lut3d_restore_log_backend(port, backend, old_log, strength,
                                         had_lut_curve);
+        s_log_last_error = -4;
         return -1;
     }
     if (!lut_curve)
@@ -729,6 +738,7 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
                 &backend->log, lut_curve_type(type), curve) != 0) {
             (void)lut3d_restore_log_backend(port, backend, old_log, strength,
                                             had_lut_curve);
+            s_log_last_error = -4;
             return -1;
         }
         s_lut_curve_installed = 1;
@@ -736,23 +746,36 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
     if (!fx_z63_item51_select_log_type(port, type)) {
         (void)lut3d_restore_log_backend(port, backend, old_log, strength,
                                         had_lut_curve);
+        s_log_last_error = -4;
         return -1;
     }
     uint32_t file_type = 0u, tone_key = 0u, tone = 0u, old_tone = 0u;
-    if (fx_z63_color_read_setting(FX_Z63_LOG_FILE_TYPE_KEY, &file_type) == 1u &&
-        (tone_key = fx_z63_log_tone_key(file_type)) != 0u) {
-        uint32_t wanted_tone = fx_z63_log_expected_tone(file_type, type);
-        int old_tone_valid = fx_z63_color_read_setting(tone_key, &old_tone) == 1u;
-        int tone_ok = wanted_tone != UINT32_MAX && old_tone_valid &&
-                      fx_z63_color_write_setting(tone_key, wanted_tone) == 1u &&
-                      fx_z63_color_read_setting(tone_key, &tone) == 1u &&
-                      tone == wanted_tone;
+    int file_read_ok =
+        fx_z63_color_read_setting(FX_Z63_LOG_FILE_TYPE_KEY, &file_type) == 1u;
+    int format_supported = file_read_ok &&
+        fx_z63_log_custom_supported(file_type, type);
+    if (type != FX_Z63_LOG_NLOG || format_supported) {
+        tone_key = file_read_ok ? fx_z63_log_tone_key(file_type) : 0u;
+        uint32_t wanted_tone = format_supported ?
+            fx_z63_log_expected_tone(file_type, type) : UINT32_MAX;
+        int old_tone_valid = tone_key != 0u &&
+            fx_z63_color_read_setting(tone_key, &old_tone) == 1u;
+        int tone_ok = type == FX_Z63_LOG_NLOG ?
+            (tone_key == 0u || (wanted_tone != UINT32_MAX && old_tone_valid &&
+                fx_z63_color_write_setting(tone_key, wanted_tone) == 1u &&
+                fx_z63_color_read_setting(tone_key, &tone) == 1u &&
+                tone == wanted_tone)) :
+            (wanted_tone != UINT32_MAX && old_tone_valid &&
+                fx_z63_color_write_setting(tone_key, wanted_tone) == 1u &&
+                fx_z63_color_read_setting(tone_key, &tone) == 1u &&
+                tone == wanted_tone);
         if (!tone_ok) {
-            if (old_tone_valid)
+            if (old_tone_valid && wanted_tone != UINT32_MAX)
                 (void)fx_z63_color_write_setting(tone_key, old_tone);
             (void)fx_z63_item51_select_log_type(port, old_log);
             (void)lut3d_restore_log_backend(port, backend, old_log, strength,
                                             had_lut_curve);
+            s_log_last_error = format_supported ? -5 : -7;
             return -1;
         }
     }
@@ -764,10 +787,12 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
             (void)fx_z63_item51_select_log_type(port, old_log);
             (void)lut3d_restore_log_backend(port, backend, old_log, strength,
                                             had_lut_curve);
+            s_log_last_error = -6;
             return -1;
         }
     }
     fx_z63_view_assist_lut_invalidate();
+    s_log_last_error = 0;
     return 0;
 }
 

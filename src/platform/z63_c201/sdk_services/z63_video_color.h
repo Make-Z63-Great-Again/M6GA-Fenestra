@@ -50,4 +50,10 @@ const uint8_t *z63_svc_video_color_log_display_asset(uint32_t index,
                                                      uint32_t *bytes,
                                                      uint32_t *generation);
 
+/* Thin menu projection/mailbox. Business policy lives in video_color_lut;
+ * menu.c only renders the last published view and enqueues index changes. */
+int z63_svc_video_color_ui_view(FxZ63VideoColorView *out);
+int z63_svc_video_color_ui_command(uint32_t op, uint32_t arg0);
+void z63_svc_video_color_ui_clear(void);
+
 #endif

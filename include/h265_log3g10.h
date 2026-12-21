@@ -48,8 +48,9 @@ typedef struct z63_log_gamut_probe {
  * Inspect the C2.01 Log slots and the W2 caves [0x416F1000..0x416F2000).
  * Both custom Logs ride the stock N-Log carrier (tone 2): the curve producer
  * 0x41127250 swaps its six rows and the two caller memcpys swap the seventh
- * (+0x16a2) when cfg[+0x31] == 1; nothing is written into the MOV colour
- * boxes. The tone/ PictureControl slots only pass stock through.
+ * (+0x16a2) when cfg[+0x31] == 1; the colr hooks tag the hvc1 sample
+ * description nclc 2/2/2 (unspecified) for the private PictureControl id.
+ * No gamut matrix is applied by these hooks.
  * Returns:
  *   0 = stock (OFF)
  *   1 = armed (229-pt rows in the six + seventh slots)
@@ -72,7 +73,8 @@ int z63_log_type_detect_io(const z63_mem_io_t *io);
 
 /*
  * Apply type 1 (S-Log3) or 2 (Log3G10) in the inactive cave, then switch the
- * ten verified curve/tone sites. The former record-only M1 probe stays stock:
+ * twelve verified slots (tone, template, curve, seventh slot, colr). The
+ * former record-only M1 probe stays stock:
  * the executable cave is RX, so its trampoline cannot store a record there.
  * Type 0 restores all stock slots and zero caves.  Both
  * caves and every slot are snapshotted and rollback is verified.
@@ -86,7 +88,7 @@ int z63_log_type_apply_custom_curve_for_type_io(const z63_mem_io_t *io,
 int z63_log_type_restore_custom_io(const z63_mem_io_t *io, uint32_t type);
 /* Camera-side transaction helpers: apply a plugin-supplied 229-point curve
  * with the built-in or a caller-provided name, snapshot both caves and the
- * ten slot words, verify the active slot set, and restore the snapshot. */
+ * twelve slot words, verify the active slot set, and restore the snapshot. */
 int z63_log_type_apply_custom_named_io(const z63_mem_io_t *io, uint32_t type,
                                        const uint16_t curve[229],
                                        const char *name);
@@ -97,7 +99,7 @@ typedef struct z63_log_snapshot {
 int z63_log_type_snapshot_io(const z63_mem_io_t *io, z63_log_snapshot_t *out);
 int z63_log_type_rollback_io(const z63_mem_io_t *io,
                              const z63_log_snapshot_t *snapshot);
-/* Returns 0 when the ten slot words match the requested type's active set
+/* Returns 0 when the twelve slot words match the requested type's active set
  * (stock words for type 0). Unlike detect, it does not rebuild the cave. */
 int z63_log_type_verify_slots_io(const z63_mem_io_t *io, uint32_t type);
 

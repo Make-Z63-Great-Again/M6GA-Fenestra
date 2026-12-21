@@ -138,13 +138,34 @@ enum {
     FX_Z63_VIDEO_COLOR_STAGE_VIEW_ASSIST=1u,
     FX_Z63_VIDEO_COLOR_COMMIT=2u,
     FX_Z63_VIDEO_COLOR_RESTORE=3u,
-    FX_Z63_VIDEO_COLOR_STATUS=4u
+    FX_Z63_VIDEO_COLOR_STATUS=4u,
+    FX_Z63_VIDEO_COLOR_UI_VIEW=5u,
+    FX_Z63_VIDEO_COLOR_UI_POLL=6u
 };
 enum {
     FX_Z63_VIDEO_COLOR_STATUS_COMMITTED=1u<<0,
     FX_Z63_VIDEO_COLOR_STATUS_ATTACHED=1u<<1,
     FX_Z63_VIDEO_COLOR_STATUS_CURVE_STAGED=1u<<2,
     FX_Z63_VIDEO_COLOR_STATUS_VIEW_ASSIST_STAGED=1u<<3
+};
+enum {
+    FX_Z63_VIDEO_COLOR_VIEW_ACTIVE=1u<<0,
+    FX_Z63_VIDEO_COLOR_VIEW_GATE=1u<<1,
+    FX_Z63_VIDEO_COLOR_VIEW_LUT_READY=1u<<2,
+    FX_Z63_VIDEO_COLOR_VIEW_SCAN_DONE=1u<<3
+};
+enum {
+    FX_Z63_VIDEO_COLOR_UI_SELECT_LOG=1u,
+    FX_Z63_VIDEO_COLOR_UI_SELECT_LUT=2u,
+    FX_Z63_VIDEO_COLOR_UI_PAGE_STEP=3u,
+    FX_Z63_VIDEO_COLOR_UI_STRENGTH=4u,
+    FX_Z63_VIDEO_COLOR_UI_ROUTE=5u,
+    FX_Z63_VIDEO_COLOR_UI_KIND=6u,
+    FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG=7u,
+    FX_Z63_VIDEO_COLOR_UI_SCAN=8u,
+    FX_Z63_VIDEO_COLOR_UI_RESTORE=9u,
+    FX_Z63_VIDEO_COLOR_UI_SAVE=10u,
+    FX_Z63_VIDEO_COLOR_UI_BOOT=11u
 };
 typedef struct {
     uint32_t type,curve_kind,name_kind,reserved;
@@ -159,10 +180,24 @@ typedef struct {
     uint32_t file_type,log_type,tone,flags,expected_generation,reserved;
 } FxZ63VideoColorCommit;
 typedef struct { uint32_t generation,flags; } FxZ63VideoColorStatus;
+typedef struct {
+    uint32_t sequence,flags,log_type,log_selected,va_mode,va_selected;
+    uint32_t lut_slot,lut_selected,lut_name_count,lut_file_count;
+    uint32_t lut_page,lut_page_count,lut_file_idx;
+    uint32_t lut_slots[3],lut_file_idx_by_log[3];
+    uint32_t lut_kind_mask,lut_strength,lut_route,lut_photo_log,lut_error;
+    uint32_t page_base,lut_active,lut_size,reserved[2];
+    char slot_names[4][32];
+    char page_names[4][64];
+    char file_name[64];
+} FxZ63VideoColorView;
+typedef struct { uint32_t op,arg0,arg1,arg2; } FxZ63VideoColorCommand;
 _Static_assert(sizeof(FxZ63VideoColorCurve)==490u,"Z63 video color curve ABI");
 _Static_assert(sizeof(FxZ63VideoColorViewAssist)==296u,"Z63 video color view assist ABI");
 _Static_assert(sizeof(FxZ63VideoColorCommit)==24u,"Z63 video color commit ABI");
 _Static_assert(sizeof(FxZ63VideoColorStatus)==8u,"Z63 video color status ABI");
+_Static_assert(sizeof(FxZ63VideoColorView)<=FX_SERVICE_BYTES,"Z63 video color view fits");
+_Static_assert(sizeof(FxZ63VideoColorCommand)==16u,"Z63 video color command ABI");
 _Static_assert(sizeof(FxZ63VideoColorCurve)<=FX_SERVICE_BYTES,"Z63 video color curve fits");
 _Static_assert(sizeof(FxZ63VideoColorViewAssist)<=FX_SERVICE_BYTES,"Z63 video color view assist fits");
 static inline FxResult fx_sdk_z63_video_color_stage_curve(FxSdkClient *c,
@@ -190,6 +225,25 @@ static inline FxResult fx_sdk_z63_video_color_restore(FxSdkClient *c,
 static inline FxResult fx_sdk_z63_video_color_status(FxSdkClient *c,
     const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_video_color_ui_publish(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63VideoColorView *view) {
+    if(!view || view->reserved[0] || view->reserved[1])return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_UI_VIEW,0u,
+                           view,(uint32_t)sizeof(*view));
+}
+static inline FxResult fx_sdk_z63_video_color_ui_poll(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_UI_POLL,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_video_color_ui_take_command(FxServiceReply *reply,
+    FxZ63VideoColorCommand *out) {
+    if(!reply || !out)return FX_ARGUMENT;
+    *out=(FxZ63VideoColorCommand){0u,0u,0u,0u};
+    if(reply->result!=FX_OK)return (FxResult)reply->result;
+    if(reply->bytes!=sizeof(*out))return FX_INTEGRITY;
+    for(uint32_t i=0u;i<sizeof(*out);++i)((uint8_t *)out)[i]=reply->data[i];
+    return FX_OK;
 }
 static inline FxResult fx_sdk_z63_video_color_take_status(FxServiceReply *reply,
     FxZ63VideoColorStatus *out) {

@@ -1270,6 +1270,16 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, log_selected ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, "\nlog_detect=");
     pos = diag_append_i32(buf, cap, pos, log_detect);
+    pos = diag_append_str(buf, cap, pos, "\nlog_chain_ok=");
+    {
+        uint32_t chain_ok = log_selected &&
+            (log_type == FX_Z63_LOG_NLOG ? log_detect == 0 :
+                (log_detect == (int32_t)(log_type == FX_Z63_LOG_SLOG3 ? 1 : 2) &&
+                 tone_write_ok)) ? 1u : 0u;
+        pos = diag_append_u32(buf, cap, pos, chain_ok);
+    }
+    pos = diag_append_str(buf, cap, pos, "\nlog_last_error=");
+    pos = diag_append_i32(buf, cap, pos, fx_z63_item51_log_last_error());
     pos = diag_append_str(buf, cap, pos, "\nfile_type=");
     pos = diag_append_u32(buf, cap, pos, file_type);
     pos = diag_append_str(buf, cap, pos, "\ntone_key=");

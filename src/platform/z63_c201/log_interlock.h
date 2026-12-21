@@ -42,10 +42,22 @@ static inline uint32_t fx_z63_log_expected_tone(uint32_t file_type,
      * curve producer, not through the tone key. */
     if (fx_z63_log_tone_key(file_type) != 0u && log_type == 0u)
         return FX_Z63_LOG_TONE_NLOG;
-    if (fx_z63_log_tone_key(file_type) != 0u &&
+    /* Only H.265 10-bit has proven tone2/N-Log carrier + curve hooks on
+     * C2.01. ProRes and every other format refuse custom Logs instead of
+     * silently recording SDR. */
+    if (file_type == FX_Z63_LOG_FILE_H265_10 &&
         (log_type == 1u || log_type == 2u))
         return FX_Z63_LOG_TONE_NLOG;
     return UINT32_MAX;
+}
+
+static inline int fx_z63_log_custom_supported(uint32_t file_type,
+                                              uint32_t log_type)
+{
+    if (log_type == 0u)
+        return fx_z63_log_tone_key(file_type) != 0u;
+    return file_type == FX_Z63_LOG_FILE_H265_10 &&
+           (log_type == 1u || log_type == 2u);
 }
 
 static inline int fx_z63_log_custom_allowed(uint32_t file_type, uint32_t tone,

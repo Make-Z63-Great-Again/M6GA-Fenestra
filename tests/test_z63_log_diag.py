@@ -26,6 +26,7 @@ class LogDiagTests(unittest.TestCase):
         for field in (
             "log_type=", "log_selected=", "log_detect=", "file_type=",
             "tone_key=", "tone=", "tone_read_ok=", "tone_write_ok=",
+            "log_chain_ok=", "log_last_error=",
             "lut_selected=", "lut_file_idx=", "lut_slot=", "lut_active=",
             "lut_size=", "lut_generation=", "lut_route=", "lut_kind=",
             "lut_error=", "va_mirror=", "va_selected=", "va_native=",

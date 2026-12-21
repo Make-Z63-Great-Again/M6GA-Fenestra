@@ -1494,6 +1494,23 @@ int main(void)
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_LOG3G10);
     color_tone_readback_bad = 0u;
     color_tone_reads = 0u;
+    /* Custom Logs are H.265-only; ProRes and unknown formats must refuse
+     * instead of leaving tone2 + SDR on the wire. */
+    color_file_type = FX_Z63_LOG_FILE_PRORES;
+    color_tone_prores = FX_Z63_LOG_TONE_NLOG;
+    assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
+    assert(fx_z63_item51_log_last_error() == -7);
+    assert(color_tone_prores == FX_Z63_LOG_TONE_NLOG);
+    assert(z63_log_type_detect_io(&mock_backend.log) ==
+           (int)Z63_LOG_TYPE_LOG3G10);
+    assert(fx_z63_item51_log_type(&host_port, &value) == 1 &&
+           value == FX_Z63_LOG_LOG3G10);
+    color_file_type = 99u;
+    assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
+    assert(fx_z63_item51_log_last_error() == -7);
+    assert(z63_log_type_detect_io(&mock_backend.log) ==
+           (int)Z63_LOG_TYPE_LOG3G10);
+    color_file_type = FX_Z63_LOG_FILE_H265_10;
     assert(fx_z63_item51_log_restore(&host_port) == 0);
     assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_NLOG);
