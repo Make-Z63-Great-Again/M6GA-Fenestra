@@ -1019,6 +1019,8 @@ static void assert_diag_contains(const char *needle) {
     }
     text[offset] = 0;
     assert(offset == total);
+    if (!strstr(text, needle))
+        fprintf(stderr, "DIAG missing: %s\n", needle);
     assert(strstr(text, needle) != 0);
 }
 
@@ -2176,6 +2178,31 @@ int main(void) {
     diag[g_diag_cfg_len] = 0;
     assert(strstr(diag, "photo_preimage=") != 0);
     assert(strstr(diag, " sdr_effective_mode=") != 0);
+    memset(g_fake_name, 0, sizeof(g_fake_name));
+    memcpy(g_fake_name, "h265q.wlm", 9u);
+    atomic_store(&state4.h265_last_service_op, 0x101u);
+    atomic_store(&state4.h265_last_service_error, 0u);
+    assert(fx_z63_diag_dump_now(&state4) == FX_Z63_DEBUG_OK);
+    assert_diag_contains("h265_loaded=1");
+    assert_diag_contains(" h265_service_open=0 ");
+    assert_diag_contains(" h265_switch=");
+    assert_diag_contains(" h265_tier=0 h265_active=0 ");
+    assert_diag_contains(" h265_service_op=00000101 h265_error=00000000");
+    memset(g_fake_name, 0, sizeof(g_fake_name));
+    memcpy(g_fake_name, "desq.wlm", 8u);
+    memset(&state4.ext_rows[0], 0, sizeof(state4.ext_rows[0]));
+    state4.ext_rows[0].in_use = 1u;
+    state4.ext_rows[0].desc.id_code = Z63_FEATURE_DESQUEEZE;
+    atomic_store(&state4.item51.desqueeze, FX_Z63_DESQ_200);
+    atomic_store(&state4.desqueeze_rows, 198u | (486u << 16));
+    atomic_store(&state4.desqueeze_error, 0u);
+    atomic_store(&state4.fenestra_gate_enforced, 0u);
+    assert(fx_z63_diag_dump_now(&state4) == FX_Z63_DEBUG_OK);
+    assert_diag_contains("desq_loaded=1");
+    assert_diag_contains(" desq_service_open=1 ");
+    assert_diag_contains(" desq_switch=");
+    assert_diag_contains(" desq_ratio=7 desq_rows=01E600C6 ");
+    assert_diag_contains(" desq_error=00000000");
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();
     reset_gate_faults();
