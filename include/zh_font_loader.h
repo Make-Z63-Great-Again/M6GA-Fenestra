@@ -132,12 +132,6 @@ struct z63_font_status_info {
     uint32_t active_fid2_size;
 };
 
-/** Validate the structural integrity of a loaded HIF binary buffer. */
-int z63_font_validate_hif(const uint8_t *buf, uint32_t size);
-
-/** Return 1 if the custom Simplified Chinese font table is currently active, else 0. */
-int z63_font_is_active(const struct z63_font_ops *ops);
-
 /**
  * Return 1 when `cp` is renderable with the font that is live right now:
  * the active custom fid=2 HIF cmap when the custom font is active, otherwise
@@ -145,21 +139,6 @@ int z63_font_is_active(const struct z63_font_ops *ops);
  * glyph in the active custom font.
  */
 int z63_font_glyph_present(const struct z63_font_ops *ops, uint32_t cp);
-
-/** Query live font table & cache status without modifying firmware state. */
-int z63_font_query(const struct z63_font_ops *ops, struct z63_font_status_info *out);
-
-/**
- * Enable custom ZH_CN.HIF for fid=0x02, reusing any valid cached resident block
- * when available or loading `path` into persistent memory otherwise.
- */
-int z63_font_enable(const struct z63_font_ops *ops, const char *path);
-
-/**
- * Restore Nikon stock font table pointers for fid=0x02. Never frees a custom
- * font buffer if Nikon's live font cache already retains a handle pointing into it.
- */
-int z63_font_restore_stock(const struct z63_font_ops *ops);
 
 #ifdef __cplusplus
 }
