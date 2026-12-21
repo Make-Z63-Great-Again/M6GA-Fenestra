@@ -122,6 +122,8 @@ class Item51Tests(unittest.TestCase):
                 "src/platform/z63_c201/lut3d.c",
                 "src/platform/z63_c201/nlog_nr_runtime.c",
                 "src/platform/z63_c201/view_assist_runtime.c",
+                "src/platform/z63_c201/sdk_services/z63_log_curve.c",
+                "src/platform/z63_c201/sdk_services/z63_view_assist.c",
                 "src/platform/z63_c201/assets/log_preload.c",
                 "src/sha256.c",
                 "src/memory.c",

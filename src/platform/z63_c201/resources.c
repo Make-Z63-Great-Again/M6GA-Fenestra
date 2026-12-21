@@ -1,6 +1,7 @@
 #include "resources.h"
 #include "z63_assets.h"
 #include "h265_log3g10.h"
+#include "sdk_services/z63_log_curve.h"
 #include "z63_fw_addrs.h"
 #include "port.h"
 #include "../../card_boot_native.h"
@@ -636,7 +637,7 @@ static FxResult apply_change(FxZ63PortState *port, uint32_t group,
         port->assets_log_cave_write = fx_card_boot_translation((uintptr_t)LOG_CAVE, 1u);
         uint32_t type = change->action == Z63_ASSETS_APPLY ?
             Z63_LOG_TYPE_LOG3G10 : Z63_LOG_TYPE_NLOG;
-        int rc = z63_log_type_apply_io(&b->log, type);
+        int rc = z63_svc_log_curve_apply(&b->log, type);
         if (rc == 0) {
             port->assets_last_detail = 0u;
             return FX_OK;

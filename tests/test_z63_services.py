@@ -52,6 +52,7 @@ class Z63ServiceTests(unittest.TestCase):
     def test_assets_log_font_and_model_transactions(self):
         self.build_and_run("z63-assets-", [
             "src/platform/z63_c201/resources.c",
+            "src/platform/z63_c201/sdk_services/z63_log_curve.c",
             "src/platform/z63_c201/assets/log_preload.c",
             "src/platform/z63_c201/assets/font_loader.c",
             "src/platform/z63_c201/assets/ipu_models.c",
@@ -59,6 +60,19 @@ class Z63ServiceTests(unittest.TestCase):
             "src/platform/z63_c201/ai_menu.c",
             "src/native_menu.c",
             "tests/test_z63_assets.c",
+        ])
+
+    def test_sdk_services_log_curve_and_view_assist(self):
+        self.build_and_run("z63-sdk-services-", [
+            "src/platform/z63_c201/item51.c",
+            "src/platform/z63_c201/lut3d.c",
+            "src/platform/z63_c201/view_assist_runtime.c",
+            "src/platform/z63_c201/assets/log_preload.c",
+            "src/platform/z63_c201/sdk_services/z63_log_curve.c",
+            "src/platform/z63_c201/sdk_services/z63_view_assist.c",
+            "src/sha256.c",
+            "src/memory.c",
+            "tests/z63_sdk_services_fixture.c",
         ])
 
     def test_catalog_sdk_video_raw_and_photo_color_fixture(self):

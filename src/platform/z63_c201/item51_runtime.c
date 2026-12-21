@@ -3,6 +3,7 @@
 #include "port.h"
 #include "boot_timing.h"
 #include "h265_log3g10.h"
+#include "sdk_services/z63_log_curve.h"
 #include "view_assist_runtime.h"
 #include "photo_log.h"
 #include "log_interlock.h"
@@ -347,8 +348,8 @@ static int lut_cfg_fail_closed(FxZ63PortState *port)
                               memory_order_release);
         z63_assets_backend_t *backend = fx_z63_assets_backend(port);
         if (backend)
-            (void)z63_log_type_restore_custom_io(&backend->log,
-                                                 Z63_LOG_TYPE_NLOG);
+            (void)z63_svc_log_curve_restore(&backend->log,
+                                               Z63_LOG_TYPE_NLOG);
     }
     fx_z63_view_assist_lut_invalidate();
     return -1;
@@ -631,13 +632,13 @@ static int lut3d_restore_log_backend(FxZ63PortState *port,
     if (had_lut_curve && loaded > 0 && fx_z63_lut3d_active()) {
         uint16_t curve[229];
         if (fx_z63_lut3d_resample_curve229_q15(strength, curve) &&
-            z63_log_type_apply_custom_curve_for_type_io(
+            z63_svc_log_curve_apply_custom(
                 &backend->log, lut_curve_type(log), curve) == 0) {
             s_lut_curve_installed = 1;
             return 0;
         }
     }
-    int rc = z63_log_type_restore_custom_io(&backend->log, log);
+    int rc = z63_svc_log_curve_restore(&backend->log, log);
     if (rc == 0)
         s_lut_curve_installed = 0;
     return rc;
@@ -665,7 +666,7 @@ static int lut3d_record_refresh(FxZ63PortState *port)
         uint16_t curve[229];
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve))
             return -1;
-        int rc = z63_log_type_apply_custom_curve_for_type_io(
+        int rc = z63_svc_log_curve_apply_custom(
             &backend->log, lut_curve_type(type), curve);
         if (rc == 0)
             s_lut_curve_installed = 1;
@@ -673,7 +674,7 @@ static int lut3d_record_refresh(FxZ63PortState *port)
     }
     if (!s_lut_curve_installed)
         return 0;
-    int rc = z63_log_type_restore_custom_io(&backend->log, type);
+    int rc = z63_svc_log_curve_restore(&backend->log, type);
     if (rc == 0)
         s_lut_curve_installed = 0;
     return rc;
@@ -707,8 +708,8 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
                     fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D);
     /* A record LUT may own the S-Log3 cave; switch it without a preimage test. */
     if (!lut_curve &&
-        (had_lut_curve ? z63_log_type_restore_custom_io(&backend->log, type) :
-                         z63_log_type_apply_io(&backend->log, type)) != 0) {
+        (had_lut_curve ? z63_svc_log_curve_restore(&backend->log, type) :
+                         z63_svc_log_curve_apply(&backend->log, type)) != 0) {
         (void)lut3d_restore_log_backend(port, backend, old_log, strength,
                                         had_lut_curve);
         return -1;
@@ -718,7 +719,7 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
     if (lut_curve) {
         uint16_t curve[229];
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
-            z63_log_type_apply_custom_curve_for_type_io(
+            z63_svc_log_curve_apply_custom(
                 &backend->log, lut_curve_type(type), curve) != 0) {
             (void)lut3d_restore_log_backend(port, backend, old_log, strength,
                                             had_lut_curve);
@@ -773,7 +774,7 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
         return -1;
     uint32_t old_log = FX_Z63_LOG_NLOG;
     (void)fx_z63_item51_log_type(port, &old_log);
-    if (z63_log_type_apply_io(&backend->log, Z63_LOG_TYPE_NLOG) != 0)
+    if (z63_svc_log_curve_apply(&backend->log, Z63_LOG_TYPE_NLOG) != 0)
         return -1;
     s_lut_curve_installed = 0;
     uint32_t route = FX_Z63_LUT3D_ROUTE_DUAL;
@@ -784,7 +785,7 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
         fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D)) {
         uint16_t curve[229];
         if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
-            z63_log_type_apply_custom_curve_for_type_io(
+            z63_svc_log_curve_apply_custom(
                 &backend->log, lut_curve_type(old_log), curve) != 0)
             return -1;
         s_lut_curve_installed = 1;
