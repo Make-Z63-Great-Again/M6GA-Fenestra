@@ -606,9 +606,19 @@ uint64_t fx_z63_thermal_event_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64
 {
     uint64_t result = fx_z63_thermal_stock_event(a0, a1, a2, a3, a4, a5, a6, a7);
     FxZ63PortState *port = fx_z63_port_state();
-    if (port && fx_z63_item51_master(&port->item51) && result != 0u)
+    if (port && fx_z63_item51_master(&port->item51) && result != 0u) {
         (void)atomic_fetch_add_explicit(&g_thermal_event_sequence, 1u,
                                         memory_order_release);
+        if (atomic_load_explicit(&g_thermal_armed, memory_order_acquire) &&
+            fx_z63_item51_thermal_policy(port) == FX_Z63_THERMAL_POLICY_SAFE_STOP &&
+            atomic_load_explicit(&g_thermal_state, memory_order_acquire) >=
+                (uint32_t)FX_Z63_THERMAL_CRITICAL &&
+            !atomic_load_explicit(&port->movie_trace.thermal_stop_started,
+                                  memory_order_acquire)) {
+            atomic_store_explicit(&port->movie_trace.thermal_stop_pending, 1u,
+                                  memory_order_release);
+        }
+    }
     return result;
 }
 
