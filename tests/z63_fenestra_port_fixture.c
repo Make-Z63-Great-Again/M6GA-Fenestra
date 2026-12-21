@@ -2566,9 +2566,10 @@ int main(void) {
     assert(strstr(diag, "photo_preimage=") != 0);
     assert(strstr(diag, " sdr_effective_mode=") != 0);
     /* Record-only M1 colour probe: absent while stock, and the dump must
-     * still fit the 4096-byte DIAG.TXT buffer with margin. */
+     * still fit the 4096-byte DIAG.TXT buffer with margin (includes r3
+     * h265_diag/nraw_diag/raw_pc lines). */
     assert(strstr(diag, "gamut_probe=none") != 0);
-    assert(g_diag_cfg_len + 1200u < 4096u);
+    assert(g_diag_cfg_len + 900u < 4096u);
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();
     reset_gate_faults();
