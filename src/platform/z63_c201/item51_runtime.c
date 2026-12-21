@@ -54,9 +54,6 @@ __attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
 extern uint32_t fx_z63_directory_open(const char *, int32_t *);
 extern uint32_t fx_z63_directory_next(int32_t, void *);
 extern uint32_t fx_z63_directory_close(int32_t);
-extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
-extern uint32_t fx_z63_journal_native_write(int32_t, const void *,
-                                            uint32_t, uint32_t *, void *);
 
 static const uint8_t k_lut_cfg_magic[8] = {
     'F', 'X', 'L', 'U', 'T', '3', 0u, 0u,

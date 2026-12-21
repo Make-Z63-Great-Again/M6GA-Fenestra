@@ -121,6 +121,11 @@ int fx_card_port_boot_aborted(void) { return aborted; }
 int fx_card_port_card_mounted(void) { return mounted; }
 FxZ63PortState *fx_z63_port_state(void) { return &port_state; }
 int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
+uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
+                                     uint32_t *done, void *arg) {
+    (void)fd; (void)data; (void)bytes; (void)done; (void)arg;
+    return UINT32_C(0x80000001);
+}
 int fx_z63_raw_preimage(int write) { return !bad_read_preimage && (!write || !bad_write_preimage); }
 uint32_t fx_z63_raw_index_get(void) { return quality_index; }
 uint32_t fx_z63_raw_setting_get(uint32_t key) {

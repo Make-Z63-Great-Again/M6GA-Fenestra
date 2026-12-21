@@ -7,13 +7,6 @@
 /* Optional in minimal host fixtures; the real Port provides debug_bridge.c. */
 extern uint32_t fx_z63_diag_dump_now(FxZ63PortState *) __attribute__((weak));
 
-/* Stock C2.01 OS file service primitives, already hash-pinned by the Port
- * build (JOURNAL_CALLS) and resolved through the same defsym stubs. */
-extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
-extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
-extern uint32_t fx_z63_journal_native_remove(const char *);
-extern uint32_t fx_z63_pixel_card_rename(const char *, const char *);
-
 #if !defined(__aarch64__)
 /* Host fixtures that only link the movie gate need no gyro file I/O: weak
  * fail-closed defaults keep them linking; the Port resolves the strong ones. */
@@ -23,12 +16,6 @@ __attribute__((weak)) int32_t fx_z63_journal_native_open(const char *path, uint3
 {
     (void)path; (void)flags; (void)attributes;
     return -1;
-}
-__attribute__((weak)) uint32_t fx_z63_journal_native_write(int32_t fd, const void *data,
-                                                          uint32_t bytes, uint32_t *done, void *arg)
-{
-    (void)fd; (void)data; (void)bytes; (void)done; (void)arg;
-    return UINT32_C(0x80000001);
 }
 __attribute__((weak)) uint32_t fx_card_boot_close(void *context, int32_t fd)
 {

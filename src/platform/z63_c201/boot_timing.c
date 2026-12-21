@@ -2,9 +2,6 @@
 #include "save_diag.h"
 #include "../../card_boot_native.h"
 
-extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
-extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
-
 #if !defined(__aarch64__)
 __attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
 {

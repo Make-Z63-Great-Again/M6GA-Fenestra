@@ -220,6 +220,10 @@ uint32_t fx_card_boot_read_native(void *c, int32_t f, void *d, uint32_t b, uint3
     (void)c; (void)f; (void)d; (void)b; (void)a; return 1u;
 }}
 uint32_t fx_card_boot_close(void *c, int32_t f) {{ (void)c; (void)f; return 0u; }}
+uint32_t fx_z63_journal_native_write(int32_t f, const void *d, uint32_t b,
+                                     uint32_t *done, void *arg) {{
+    (void)f; (void)d; (void)b; (void)done; (void)arg; return UINT32_C(0x80000001);
+}}
 FxZ63PortState *fx_z63_port_state(void) {{ return &g_state; }}
 
 uint32_t fx_z63_raw_setting_get(uint32_t k) {{ (void)k; return 0u; }}
