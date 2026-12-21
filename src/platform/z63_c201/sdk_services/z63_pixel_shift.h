@@ -25,6 +25,16 @@ typedef int (*FxZ63PixelShiftRunner)(struct FxZ63PortState *port, void *ctx,
                                      uint32_t step_pixels);
 
 typedef struct {
+    void *ctx;
+    int (*open_write)(void *ctx, const char *path);
+    int (*write)(void *ctx, int fd, const uint8_t *bytes, uint32_t length);
+    int (*close)(void *ctx, int fd);
+    int (*exists)(void *ctx, const char *path);
+    int (*rename_path)(void *ctx, const char *from, const char *to);
+    int (*remove_path)(void *ctx, const char *path);
+} FxZ63PixelShiftFileOps;
+
+typedef struct {
     _Atomic uint32_t lock, state, last_result, progress_staged, progress_total;
     _Atomic uint32_t completion_sequence, cancel;
     uint32_t scan_active, scan_done, scan_stack;
@@ -46,6 +56,7 @@ void fx_z63_pixel_shift_progress(struct FxZ63PortState *port,
                                  uint32_t staged, uint32_t total);
 void fx_z63_pixel_shift_notify_complete(struct FxZ63PortState *port,
                                         uint32_t status);
+const FxZ63PixelShiftFileOps *fx_z63_pixel_shift_card_ops(void);
 
 FxResult z63_svc_pixel_shift_call(struct FxZ63PortState *port,
                                   const FxServiceRequest *request,
