@@ -41,6 +41,9 @@ enum { FX_VENEER_WORDS = 6u, FX_VENEER_BYTES = 24u };
 #endif
 #endif
 
+#ifndef FX_PORT_INSTALL_TEST
+void fx_card_port_diag(uint32_t slot, uint32_t value);
+#endif
 extern _Atomic uint32_t fx_card_port_phase;
 #ifdef FX_BOOT_Z63
 extern int fx_z63_port_media_removed(void) __attribute__((weak));
@@ -278,6 +281,18 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
             fx_card_boot_clean(dst, 4u);
         }
         fx_card_boot_sync_instructions();
+#ifndef FX_PORT_INSTALL_TEST
+        /* Registration proof: one bit per plugin owner that has at least
+        * one installed route (bit n = owner id n). */
+        {
+            uint32_t owners = 0u;
+            for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+                uint32_t owner = fx_card_port_routes[i].reserved;
+                if (owner && owner < 32u && !route_skipped(i)) owners |= UINT32_C(1) << owner;
+            }
+            fx_card_port_diag(9u, owners);
+        }
+#endif
         written = 1;
         /* Cancel BEFORE unmapping if ABORT arrived while COMMITTING was held. */
         if (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT)

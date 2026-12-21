@@ -56,6 +56,7 @@ import z63_c6_preimages as c6_preimages_mod
 import z63_c24_preimages as c24_preimages_mod
 import z63_dehaze_preimages as dehaze_preimages_mod
 import z63_fn3_layout
+import z63_hook_manifest as hook_manifest
 
 
 MENU_ROUTES = (
@@ -273,10 +274,6 @@ MEDIA_GUARD_FLAGS = (
     '--defsym=fx_z63_media_stock_remount=0x402e62d0',
 )
 
-H265_SITES = (
-    (0x402fbfcc, 0x4163b5c0, 0, 'fx_z63_h265_selector_gate'),
-    (0x402ff284, 0x402ffa48, 1, 'fx_z63_h265_rate_gate'),
-)
 PC_TARGETS = {
     'pc.mark': 'fx_z63_pc_mark',
     'pc.keep': 'fx_z63_pc_keep_gate',
@@ -348,30 +345,6 @@ ITEM51_RUNTIME_FLAGS = (
     '--defsym=fx_z63_view_assist_matrix_resume=0x402d8ee8',
     '--defsym=fx_z63_view_assist_curve_resume=0x402d907c',
 )
-BL_TARGETS = {
-    'bl.gain': ('fx_z63_blacklevel_gain', False),
-    'bl.publish': ('fx_z63_blacklevel_publish', True),
-    'bl.pass': ('fx_z63_blacklevel_pass', True),
-    'bl.start.a': ('fx_z63_blacklevel_start', True),
-    'bl.start.b': ('fx_z63_blacklevel_start', True),
-    'bl.capture': ('fx_z63_blacklevel_capture', True),
-    'bl.menu.row_show': ('fx_z63_bl_menu_row_show', True),
-    'bl.menu.row_value': ('fx_z63_bl_menu_row_value', True),
-    'bl.menu.offset': ('fx_z63_bl_menu_offset', True),
-    'bl.menu.addable.a': ('fx_z63_bl_menu_addable', True),
-    'bl.menu.addable.b': ('fx_z63_bl_menu_addable', True),
-}
-BL_FLAGS = (
-    '--defsym=fx_z63_bl_stock_gain=0x4116d4dc',
-    '--defsym=fx_z63_bl_stock_send=0x4116d570',
-    '--defsym=fx_z63_bl_stock_publish=0x41169ac0',
-    '--defsym=fx_z63_bl_stock_pass=0x4116a4e0',
-    '--defsym=fx_z63_bl_stock_dispatch=0x4116d0b8',
-    '--defsym=fx_z63_bl_stock_row_state=0x403c2f78',
-    '--defsym=fx_z63_bl_stock_row_value=0x4052c900',
-    '--defsym=fx_z63_bl_stock_cs_offset=0x4052e988',
-    '--defsym=fx_z63_bl_stock_addable=0x405a81d8',
-)
 AF_OVERLAY_TARGETS = {
     'af.gate.photo': ('z63_af_gate_hook', True),
     'af.gate.video': ('z63_af_gate_hook', True),
@@ -379,10 +352,6 @@ AF_OVERLAY_TARGETS = {
 AF_OVERLAY_FLAGS = (
     '--defsym=fx_z63_af_overlay_stock_context=0x40509bdc',
     '--defsym=fx_z63_af_overlay_stock_setting_get=0x403ffcd0',
-)
-H265_FLAGS = (
-    '--defsym=fx_z63_h265_stock_copy=0x4163b5c0',
-    '--defsym=fx_z63_h265_stock_rate=0x402ffa48',
 )
 WAV_FLAGS = (
     '--defsym=fx_z63_wav_stock_play=0x40e40b2c',
@@ -979,17 +948,6 @@ def item51_runtime_routes():
     return routes
 
 
-def blacklevel_routes():
-    words = {name: (site, before, link) for name, site, before, _target, link in ITEM51_SITES}
-    routes = []
-    for name, (target, link) in BL_TARGETS.items():
-        site, before, actual_link = words[name]
-        if bool(actual_link) != link:
-            raise ValueError(f'{name} link flag differs')
-        routes.append((site, before, 1 if link else 0, target, False))
-    return routes
-
-
 def af_overlay_routes():
     words = {name: (site, before, link)
              for name, site, before, _target, link in ITEM51_SITES}
@@ -1072,16 +1030,6 @@ def routeb_routes(original):
     return routes
 
 
-def h265_routes(original):
-    routes = []
-    for site, target, link, gate in H265_SITES:
-        word = int.from_bytes(original[site-BASE:site-BASE+4], 'little')
-        if word >> 26 not in (0x05, 0x25) or bl_word_target(word, site) != target:
-            raise ValueError(f'Z6III C2.01 H.265 preimage differs at {site:#x}')
-        routes.append((site, word, link, gate, False))
-    return routes
-
-
 def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=None,
           overwrite=False, timeout=180):
     if prores_writer is None:
@@ -1092,6 +1040,30 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     firmware = Path(firmware).resolve(strict=True)
     core_dir = Path(core_dir).resolve(strict=True)
     profile, original = load(firmware)
+    manifests = [str(ROOT / 'host' / 'z63_port_hooks.json'),
+                *hook_manifest.manifest_paths(
+                    os.environ.get('FENESTRA_Z63_HOOK_MANIFESTS', ''))]
+    # Plugin-owned routes: every row comes from a plugin manifest and is
+    # checked against the stock image before it can become a route.  Each
+    # manifest names the Port route section (after=) its rows follow, so
+    # the route table keeps the exact index order of the old hard-coded
+    # tables.
+    plugin_sections, plugin_owners, owner_names, plugin_flags = hook_manifest.read_manifests(
+        manifests, original, BASE)
+    plugin_routes = [row for _after, rows in plugin_sections for row in rows]
+    if len({row[0] for row in plugin_routes}) != len(plugin_routes):
+        raise ValueError('plugin hook routes repeat a site')
+    placed = []
+    def add_hook_sections(section):
+        for after, rows in plugin_sections:
+            if after == section:
+                routes.extend(rows)
+                placed.append(after)
+    # owner_names[0] is 'port' (the Port's own manifest); owner id 0 is
+    # therefore the Port and ids 1.. are the plugins in manifest order.
+    if not owner_names or owner_names[0] != 'port':
+        raise ValueError('the Port manifest must be first and own no route')
+    owner_ids = {name: index for index, name in enumerate(owner_names)}
     item51_preimages = validate_item51(original)
     debug_report = verify_debug_preimages(original)
     debug_preimages = debug_preimage_rows(original)
@@ -1146,9 +1118,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(PHOTO_SDR_FLAGS)
     routes.extend(photo_log_routes(original))
     flags.extend(PHOTO_LOG_FLAGS)
-    if h265_quality:
-        routes.extend(h265_routes(original))
-        flags.extend(H265_FLAGS)
+    add_hook_sections('photo_log')
     routes.extend(desqueeze_routes())
     flags.extend(DESQ_FLAGS)
     routes.extend(pc_route_words)
@@ -1157,8 +1127,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(WAV_FLAGS)
     routes.extend(item51_runtime_routes())
     flags.extend(ITEM51_RUNTIME_FLAGS)
-    routes.extend(blacklevel_routes())
-    flags.extend(BL_FLAGS)
+    add_hook_sections('item51_runtime')
+    # The black-level sites are owned by the blacklevel plugin manifest.
     routes.extend(af_overlay_routes())
     flags.extend(AF_OVERLAY_FLAGS)
     opengate = opengate_routes(original)
@@ -1178,6 +1148,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     if routeb_enabled():
         routes.extend(routeb_routes(original))
         flags.extend(ROUTE_B_FLAGS)
+    flags.extend(plugin_flags)
+    hook_manifest.check_sections_placed(plugin_sections, placed)
     route_sites = [row[0] for row in routes] + [site]
     if len(set(route_sites)) != len(route_sites):
         duplicates = sorted({s for s in route_sites if route_sites.count(s) > 1})
@@ -1193,7 +1165,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
             wrappers.extend(('.p2align 2', f'{wrapper}:', 'ldp x16,x17,[sp],#16', f'b {target}'))
             route_target = wrapper
         route_rows.extend((f'.quad {route_target}',
-                           f'.word {site_address:#x},{before:#x},{link},0'))
+                           f'.word {site_address:#x},{before:#x},{link},'
+                           f'{owner_ids.get(plugin_owners.get(site_address), 0)}'))
     for name, (table, slot) in SERVICE_HOOK_TARGETS.items():
         wrappers.extend((
             '.p2align 2', f'{name}:',
@@ -1264,6 +1237,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *c24_preimages_mod.assembly_rows(c24_preimages),
         '.section .rodata.z63_dehaze_preimages,"a",%progbits',
         *dehaze_preimages_mod.assembly_rows(dehaze_preimages),
+        *hook_manifest.owner_rows(owner_names),
         '.section .text.z63_port_gate,"ax",%progbits',
         *gate('port', dispatch, 'fx_z63_bootstrap_dispatch'),
         *stub_code, *menu_code, *ptp_code, *nvm_code, *photo_code, *sdr_code,
@@ -1435,6 +1409,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                   port_reloc_count=len(pie['relocs']), port_core_imports=len(imported_core_syms),
                   port_capacity=PIE_MAX_BYTES, port_file=port.relative_to(out).as_posix(),
                   routes=len(routes), veneer_island_bytes=len(routes) * 24,
+                  hook_routes=len(plugin_routes),
+                  hook_owners={f'{site:#x}': owner for site, owner in sorted(plugin_owners.items())},
                   ptp_hook_version=1, ptp_capabilities=515,
                   ptp_preimages=ptp_report,
                   safe_format_protection=True, nvm_persistence_guard=True,
