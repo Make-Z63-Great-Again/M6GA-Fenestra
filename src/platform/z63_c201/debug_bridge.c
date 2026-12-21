@@ -874,7 +874,7 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                           fx_z63_photo_tools_sdr_preimage_ok() ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, " sdr_wired=");
     pos = diag_append_u32(buf, cap, pos,
-                          fx_z63_photo_tools_sdr_heif_wired() ? 1u : 0u);
+                          fx_z63_photo_tools_sdr_wired() ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, " sdr_callbacks=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&photo->diag_sdr_callbacks,

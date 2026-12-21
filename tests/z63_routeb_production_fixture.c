@@ -7,13 +7,15 @@
  * descriptor bytes are left untouched. */
 #include "../src/platform/z63_c201/port.h"
 #include "../src/platform/z63_c201/photo_tools.h"
-#include "../src/platform/z63_c201/photo_roi.h"
+#include "../src/platform/z63_c201/sdk_services/z63_photo_tools.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* Local stand-in for the rect the deleted photo_roi.h used to export. */
+typedef struct { uint32_t x, y, w, h; } FxZ63PhotoRoiRect;
 static FxZ63PortState host_port;
 static FxZ63RecordSession host_record;
 int fx_test_z63_movie_state;
@@ -31,10 +33,12 @@ static void *allocations[4];
 static uint32_t allocation_count;
 static uint32_t live_allocations;
 static uint32_t alloc_calls;
+static int af_preset;
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return &host_record; }
 
+int fx_z63_worker_action_feature(uint32_t feature, uint32_t action) { (void)feature; (void)action; return 1; }
 int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id) {
     (void)port;
     return id && strcmp(id, FX_Z63_PHOTO_TOOLS_FEATURE) == 0;
@@ -116,8 +120,9 @@ uint64_t fx_z63_photo_routeb_stock_af(uint64_t a0, uint64_t a1, uint64_t a2,
                                       uint64_t a3, uint64_t x4) {
     (void)a0; (void)a1; (void)a3; (void)x4;
     ++stock_af_calls;
-    /* Stock returns full-frame 8.8 corners of the 6048x4032 FX frame. */
-    {
+    /* Stock returns full-frame 8.8 corners of the 6048x4032 FX frame unless
+     * the test pre-seeded another stock answer in the caller's buffer. */
+    if (!af_preset) {
         int32_t corners[4] = {0, 0, 6048 << 8, 4032 << 8};
         memcpy((void *)(uintptr_t)a2, corners, sizeof(corners));
     }
@@ -183,6 +188,25 @@ static void init_port(void) {
     atomic_store_explicit(&host_port.fenestra_booted, 1u, memory_order_release);
 }
 
+/* The plugin selects a wide crop by publishing REPORT(ROUTEB_ACTIVE) and a
+ * ROUTEB_CONFIG; the Port validates and mirrors it. */
+static FxResult select(uint32_t selector, uint32_t roi_y, uint32_t roi_h,
+                       uint32_t lv_num, uint32_t lv_den) {
+    FxZ63PhotoToolsReport report = {FX_Z63_PT_R_ROUTEB_ACTIVE, FX_Z63_PHOTO_AREA_FX,
+                                    selector, 0u, 0u, 0u};
+    FxZ63PhotoToolsRouteB config = {selector, 0u, roi_y, FX_Z63_PHOTO_ROI_FX_L_W, roi_h,
+                                    lv_num, lv_den, 0u, roi_y,
+                                    FX_Z63_PHOTO_ROI_FX_L_W, roi_h};
+    FxResult result = z63_svc_photo_tools_routeb_config(&host_port, &config);
+    if (result != FX_OK) return result;
+    return z63_svc_photo_tools_report(&host_port, &report);
+}
+
+/* 2.39:1 and 65:24 of the 6048x4032 FX frame (same rectangles the plugin
+ * publishes). */
+static FxResult select_239(void) { return select(FX_Z63_PHOTO_AREA_239, 752u, 2528u, 239u, 100u); }
+static FxResult select_6524(void) { return select(FX_Z63_PHOTO_AREA_6524, 900u, 2232u, 65u, 24u); }
+
 /* Builds a JPEG job whose 6048x4032 source has a distinct byte per row so the
  * crop can be verified row by row. */
 static uint8_t *build_fx_source(uint16_t *pitch_out, uint64_t *bytes_out) {
@@ -240,13 +264,12 @@ static void test_jpeg_crop_239(void) {
 
     /* Selected: the stock continuation receives a self-contained cropped
      * descriptor; the shared P+0x30 bytes stay untouched. */
-    assert(fx_z63_photo_tools_routeb_select(&host_port, FX_Z63_PHOTO_AREA_239) == FX_OK);
+    assert(select_239() == FX_OK);
     assert(atomic_load_explicit(&host_port.photo.selected_custom, memory_order_acquire) ==
            FX_Z63_PHOTO_AREA_239);
+    assert(atomic_load_explicit(&host_port.photo.wide_roi_h, memory_order_acquire) == 2528u);
     assert(setting_area == FX_Z63_PHOTO_AREA_FX);
-    assert(fx_z63_photo_roi_area(FX_Z63_PHOTO_ROI_AREA_239, w,
-                                 FX_Z63_PHOTO_ROI_FX_L_H, &roi));
-    assert(roi.x == 0u && roi.w == w && roi.h == 2528u);
+    roi.x = 0u; roi.y = 752u; roi.w = w; roi.h = 2528u;
     result = fx_z63_photo_tools_routeb_jpeg(7u, (uint64_t)(uintptr_t)req,
                                             (uint64_t)(uintptr_t)job, primary, file);
     assert(result == stock_jpeg_result);
@@ -301,8 +324,16 @@ static void test_fail_closed_paths(void) {
     /* No feature admission: stock is called with the shared descriptor. */
     init_port();
     atomic_store_explicit(&host_port.item51.master, 0u, memory_order_release);
-    assert(fx_z63_photo_tools_routeb_select(&host_port, FX_Z63_PHOTO_AREA_239) ==
-           FX_CAPABILITY);
+    assert(select_239() == FX_CAPABILITY);
+    /* A selector other than 239/6524 never reaches the bridge. */
+    assert(select(7u, 752u, 2528u, 239u, 100u) == FX_ARGUMENT);
+    /* Geometry outside the FX frame is refused before any stock call. */
+    assert(select(FX_Z63_PHOTO_AREA_239, 752u, 7u, 239u, 100u) == FX_ARGUMENT);
+    assert(select(FX_Z63_PHOTO_AREA_239, 753u, 2528u, 239u, 100u) == FX_ARGUMENT); /* odd y */
+    assert(select(FX_Z63_PHOTO_AREA_239, 4000u, 2528u, 239u, 100u) == FX_ARGUMENT);
+    assert(select(FX_Z63_PHOTO_AREA_239, 752u, 2528u, 0u, 100u) == FX_ARGUMENT);
+    /* The published ratio must match the published ROI within one row. */
+    assert(select(FX_Z63_PHOTO_AREA_239, 752u, 2528u, 65u, 24u) == FX_ARGUMENT);
     assert(fx_z63_photo_tools_routeb_jpeg(1u, 1u, 0u, 0u, 0u) == stock_jpeg_result);
     assert(stock_jpeg_calls == 1);
     assert(alloc_calls == 0u);
@@ -322,7 +353,7 @@ static void test_fail_closed_paths(void) {
     original = (uint64_t)(uintptr_t)desc;
     *(uint64_t *)(void *)(req + 0x08u) = original;
     *(uint64_t *)(void *)(req + 0x10u) = file + 0x38u;
-    assert(fx_z63_photo_tools_routeb_select(&host_port, FX_Z63_PHOTO_AREA_6524) == FX_OK);
+    assert(select_6524() == FX_OK);
     memcpy(ctx + 0x26cu, &(uint32_t){FX_Z63_PHOTO_AREA_DX}, 4u);
     assert(fx_z63_photo_tools_routeb_jpeg(1u, (uint64_t)(uintptr_t)req,
                                           (uint64_t)(uintptr_t)job, primary, file) ==
@@ -340,8 +371,14 @@ static void test_fail_closed_paths(void) {
     init_port();
     fx_test_z63_photo_routeb_preimages_ok = 0;
     assert(fx_z63_photo_tools_routeb_preimage_ok() == 0);
-    assert(fx_z63_photo_tools_routeb_select(&host_port, FX_Z63_PHOTO_AREA_239) ==
-           FX_CAPABILITY);
+    assert(select_239() == FX_CAPABILITY);
+    /* A runtime failure also withdraws the selector: the next shot is stock. */
+    fx_test_z63_photo_routeb_preimages_ok = 1;
+    assert(select_239() == FX_OK);
+    assert(fx_z63_photo_tools_routeb_jpeg(1u, (uint64_t)(uintptr_t)req, 0u, 0u, 0u) ==
+           stock_jpeg_result);
+    assert(fx_z63_photo_tools_routeb() == NULL);
+    assert(fx_z63_photo_tools_display_area(&host_port) == FX_Z63_PHOTO_AREA_FX);
 }
 
 static void test_liveview_and_af(void) {
@@ -350,7 +387,7 @@ static void test_liveview_and_af(void) {
     int32_t corners[4];
     FxZ63RouteBView view;
     init_port();
-    assert(fx_z63_photo_tools_routeb_select(&host_port, FX_Z63_PHOTO_AREA_239) == FX_OK);
+    assert(select_239() == FX_OK);
     memset(session, 0, sizeof(session));
     memset(out, 0, sizeof(out));
     /* S+0x390 FX(0), S+0x380/0x388 non-zero. */
@@ -358,8 +395,8 @@ static void test_liveview_and_af(void) {
     *(uint32_t *)(void *)(session + 0x388u) = 1u;
     *(uint16_t *)(void *)(out + 0x10u) = 1600u;
     *(uint16_t *)(void *)(out + 0x12u) = 1066u;
-    assert(fx_z63_photo_tools_routeb_liveview(&host_port, 1600u, 1066u, &view));
-    assert(view.width == 1600u && view.height == 668u && view.stride == 1600u);
+    (void)view;
+    /* 239:100 fits 1600x668 (1600*100/239 = 669 -> 668 even). */
     assert(fx_z63_photo_tools_routeb_lv_route((uint64_t)(uintptr_t)session,
                                               (uint64_t)(uintptr_t)out) == 1u);
     assert(stock_lv_calls == 1);
@@ -367,12 +404,16 @@ static void test_liveview_and_af(void) {
     assert(*(const uint16_t *)(void *)(out + 0x12u) == 668u);
 
     /* 65:24 fits 1600x590. */
-    assert(fx_z63_photo_tools_routeb_select(&host_port, FX_Z63_PHOTO_AREA_6524) == FX_OK);
-    assert(fx_z63_photo_tools_routeb_liveview(&host_port, 1600u, 1066u, &view));
-    assert(view.width == 1600u && view.height == 590u);
+    assert(select_6524() == FX_OK);
+    *(uint16_t *)(void *)(out + 0x10u) = 1600u;
+    *(uint16_t *)(void *)(out + 0x12u) = 1066u;
+    assert(fx_z63_photo_tools_routeb_lv_route((uint64_t)(uintptr_t)session,
+                                              (uint64_t)(uintptr_t)out) == 1u);
+    assert(*(const uint16_t *)(void *)(out + 0x10u) == 1600u);
+    assert(*(const uint16_t *)(void *)(out + 0x12u) == 590u);
 
     /* AF: full-frame 8.8 corners shift into the ROI and clamp inside it. */
-    assert(fx_z63_photo_tools_routeb_select(&host_port, FX_Z63_PHOTO_AREA_239) == FX_OK);
+    assert(select_239() == FX_OK);
     corners[0] = 0; corners[1] = 0; corners[2] = (6048 << 8); corners[3] = (4032 << 8);
     assert(fx_z63_photo_tools_routeb_af_route(0u, 0u, (uint64_t)(uintptr_t)corners,
                                               0u, 0u) == 0u);
@@ -380,24 +421,28 @@ static void test_liveview_and_af(void) {
     assert(corners[0] == 0 && corners[1] == 0);
     assert(corners[2] == (int32_t)(6048 << 8));
     assert(corners[3] == (int32_t)(2528 << 8));
-    /* The adapter always consumes the stock output, so a stock corner outside
-     * the full-frame 8.8 domain is rejected and the selection rolls back. */
+    /* A box straddling the top edge keeps only its in-ROI part:
+     * y=700..1000 -> 0..248 (relative to y=752). */
+    {
+        int32_t box[4] = {0, 700 << 8, 6048 << 8, 1000 << 8};
+        af_preset = 1;
+        assert(fx_z63_photo_tools_routeb_af_route(0u, 0u, (uint64_t)(uintptr_t)box,
+                                                 0u, 0u) == 0u);
+        assert(box[1] == 0 && box[3] == (int32_t)(248 << 8));
+        af_preset = 0;
+    }
+    /* A stock corner outside the full-frame 8.8 domain is rejected and the
+     * selection rolls back; re-select to continue. */
     {
         int32_t bad[4] = {0, 0, (6048 << 8) + 1, 4032 << 8};
-        int32_t mapped[4] = {1, 1, 1, 1};
-        assert(fx_z63_photo_tools_routeb_af_map(&host_port, bad, mapped) == 0);
-        assert(mapped[0] == 1 && mapped[2] == 1);
-    }
-    {
-        int32_t good[4] = {0, 0, 6048 << 8, 4032 << 8};
-        int32_t mapped[4];
-        assert(fx_z63_photo_tools_routeb_af_map(&host_port, good, mapped) == 1);
-        /* Full-frame corners clamp to the 2.39:1 ROI: y=752..3280 -> 0..2528. */
-        assert(mapped[1] == 0 && mapped[3] == (int32_t)(2528 << 8));
-        /* A box straddling the top edge keeps only its in-ROI part. */
-        good[1] = 700 << 8; good[3] = 1000 << 8;
-        assert(fx_z63_photo_tools_routeb_af_map(&host_port, good, mapped) == 1);
-        assert(mapped[1] == 0 && mapped[3] == (int32_t)(248 << 8));
+        af_preset = 1;
+        assert(fx_z63_photo_tools_routeb_af_route(0u, 0u, (uint64_t)(uintptr_t)bad,
+                                                 0u, 0u) == 0u);
+        assert(atomic_load_explicit(&host_port.photo.wide_failed_stage,
+                                    memory_order_acquire) == FX_Z63_WIDE_STAGE_AF);
+        assert(fx_z63_photo_tools_routeb() == NULL);
+        af_preset = 0;
+        assert(select_239() == FX_OK);
     }
     /* A routed failure rolls the private selection back to the stock FX area:
      * a 1-pixel-high stock window cannot host the crop. */
@@ -410,7 +455,7 @@ static void test_liveview_and_af(void) {
                                 memory_order_acquire) == FX_Z63_WIDE_STAGE_LIVEVIEW);
     assert(fx_z63_photo_tools_display_area(&host_port) == FX_Z63_PHOTO_AREA_FX);
     assert(setting_area == FX_Z63_PHOTO_AREA_FX);
-    assert(stock_lv_calls == 2);
+    assert(stock_lv_calls == 3);
 }
 
 int main(void) {

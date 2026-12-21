@@ -515,6 +515,11 @@ FxResult fx_z63_nraw_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64
 uint32_t fx_z63_raw_setting_get(uint32_t k) { (void)k; return 0u; }
 uint32_t fx_z63_pc_hsfc(void) { return 1u; }
 int fx_test_z63_photo_preimage_ok = 1;
+int fx_test_z63_photo_tools_sdr_wired = 0;
+int fx_test_z63_photo_tools_sdr_preimage_ok = 0;
+int fx_test_z63_photo_routeb_preimages_ok = 0;
+/* Menu callbacks only forward to the plugin; no worker is bound here. */
+int fx_z63_worker_action_feature(uint32_t f, uint32_t a) { (void)f; (void)a; return 0; }
 uint32_t fx_z63_photo_setting_get(uint32_t k) {
     return k == UINT32_C(0x00002026) ? 0u : 0u;
 }

@@ -1311,13 +1311,11 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/pixel_shift_file.c',
         'src/platform/z63_c201/pixel_shift_menu.c',
         'src/platform/z63_c201/photo_tools.c', 'src/platform/z63_c201/photo_menu.c',
-        'src/platform/z63_c201/photo_crop.c', 'src/platform/z63_c201/photo_raw.c',
         'src/platform/z63_c201/photo_nef_writer.c',
         'src/platform/z63_c201/photo_enhance.c',
         'src/platform/z63_c201/photo_enhance_routes.S',
         'src/platform/z63_c201/photo_enhance_menu.c',
         'src/platform/z63_c201/photo_log.c', 'src/platform/z63_c201/photo_log_routes.S',
-        'src/platform/z63_c201/photo_roi.c',
         *(('src/platform/z63_c201/photo_routeb_routes.S',)
           if routeb_enabled() else ()),
         'src/platform/z63_c201/opengate.c', 'src/platform/z63_c201/opengate_routes.S',

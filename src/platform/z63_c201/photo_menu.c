@@ -21,6 +21,40 @@ static void clone_handlers(FxNativeEvent out[FX_Z63_PHOTO_HANDLER_EVENTS],
     }
 }
 
+/* Menu callbacks forward the user's choice to the plugin. The plugin decides
+ * whether the choice is admissible and performs it through the service; a
+ * refused action leaves the stock page unchanged. */
+static uint32_t menu_action(uint32_t action, void *context) {
+    (void)context;
+    return fx_z63_photo_tools_menu_action(action) ? 1u : 0u;
+}
+
+uint32_t fx_z63_photo_sdr_open(void *context) {
+    return menu_action(FX_Z63_PT_ACT_SDR_JPEG, context);
+}
+
+uint32_t fx_z63_photo_select_jpeg(void *context) {
+    return menu_action(FX_Z63_PT_ACT_SDR_JPEG, context);
+}
+
+uint32_t fx_z63_photo_select_heif(void *context) {
+    return menu_action(FX_Z63_PT_ACT_SDR_HEIF, context);
+}
+
+static uint32_t photo_toggle_raw(void *context) {
+    return menu_action(FX_Z63_PT_ACT_RAW_TOGGLE, context);
+}
+
+#if FX_Z63_ROUTE_B_PRODUCTION
+static uint32_t photo_select_239(void *context) {
+    return menu_action(FX_Z63_PT_ACT_WIDE_239, context);
+}
+
+static uint32_t photo_select_6524(void *context) {
+    return menu_action(FX_Z63_PT_ACT_WIDE_6524, context);
+}
+#endif
+
 uint64_t fx_z63_photo_area_item(uint32_t setting) {
     switch (setting) {
     case FX_Z63_PHOTO_AREA_DX: return 0x2a28u;
@@ -31,61 +65,12 @@ uint64_t fx_z63_photo_area_item(uint32_t setting) {
     }
 }
 
-uint32_t fx_z63_photo_sdr_open(void *context) {
-    (void)context;
-    FxZ63PortState *port = fx_z63_port_state();
-    /* The stock tone-select callback commits tone=0 before opening SDR. */
-    return fx_z63_photo_tools_select_sdr(port, 0) == FX_OK ? 1u : 0u;
-}
-
-static uint32_t photo_sdr_choice(int heif) {
-    FxZ63PortState *port = fx_z63_port_state();
-    return fx_z63_photo_tools_select_sdr(port, heif) == FX_OK ? 1u : 0u;
-}
-
-static uint32_t photo_toggle_raw(void *context) {
-    (void)context;
-    FxZ63PortState *port = fx_z63_port_state();
-    return fx_z63_photo_tools_toggle_raw(port) == FX_OK ? 1u : 0u;
-}
-
-uint32_t fx_z63_photo_select_jpeg(void *context) {
-    (void)context;
-    return photo_sdr_choice(0);
-}
-
-uint32_t fx_z63_photo_select_heif(void *context) {
-    (void)context;
-    return photo_sdr_choice(1);
-}
-
-#if FX_Z63_ROUTE_B_PRODUCTION
-static uint32_t photo_area_choice(uint32_t area) {
-    FxZ63PortState *port = fx_z63_port_state();
-    if (!port) return 0u;
-    if (fx_z63_photo_tools_display_area(port) == area)
-        area = FX_Z63_PHOTO_AREA_FX;
-    return fx_z63_photo_tools_routeb_select(port, area) == FX_OK ? 1u : 0u;
-}
-
-static uint32_t photo_select_239(void *context) {
-    (void)context;
-    return photo_area_choice(FX_Z63_PHOTO_AREA_239);
-}
-
-static uint32_t photo_select_6524(void *context) {
-    (void)context;
-    return photo_area_choice(FX_Z63_PHOTO_AREA_6524);
-}
-#endif
-
 uint32_t fx_z63_photo_area_enter(void *handle) {
     FxNativePage *page = (FxNativePage *)handle;
     if (!page) return 0u;
-    FxZ63PortState *port = fx_z63_port_state();
-    uint32_t area = FX_Z63_PHOTO_AREA_FX;
-    if (port && fx_z63_photo_tools_menu_allowed(port))
-        (void)fx_z63_photo_tools_sync_area(port, &area);
+    /* Opening the page asks the plugin to re-sync its mirror with the stock
+     * key; the stock enter runs unchanged afterwards. */
+    (void)fx_z63_photo_tools_menu_action(FX_Z63_PT_ACT_AREA_ENTER);
     return fx_z63_photo_ui_stock_enter(page);
 }
 

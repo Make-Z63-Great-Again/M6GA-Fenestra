@@ -86,7 +86,7 @@ class Z63ServiceTests(unittest.TestCase):
             "z63.log_curve", "z63.view_assist", "z63.menu",
             "z63.gate", "z63.prores", "z63.nraw",
             "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
-            "z63.photo.tools", "camera.photo.enhance",
+            "camera.photo.tools", "camera.photo.enhance",
             "z63.opengate",
         ):
             self.assertIn(f'"{name}"', header)
@@ -139,9 +139,11 @@ class Z63ServiceTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_raw_precapture.c",
             "src/platform/z63_c201/sdk_services/z63_pixel_shift.c",
             "src/platform/z63_c201/sdk_services/z63_photo_tools.c",
+            "src/platform/z63_c201/photo_tools.c",
             "src/platform/z63_c201/sdk_services/z63_photo_enhance.c",
             "tests/z63_extended_services_fixture.c",
-        ])
+        ], ["-DFENESTRA_PHOTO_TOOLS_TEST", "-DFX_Z63_ROUTE_B_PRODUCTION=1",
+             "-Icore/extension_gate"])
 
     def test_catalog_sdk_video_raw_and_photo_color_fixture(self):
         compiler = shutil.which("clang") or shutil.which("gcc")

@@ -79,13 +79,23 @@ extern FxResult z63_svc_pixel_shift_toggle(FxZ63PortState *, uint32_t)
 extern FxResult z63_svc_photo_tools_status(FxZ63PortState *,
                                             FxZ63PhotoToolsStatus *)
     __attribute__((weak));
-extern FxResult z63_svc_photo_tools_select_sdr(FxZ63PortState *, uint32_t)
+extern FxResult z63_svc_photo_tools_write_area(FxZ63PortState *, uint32_t)
     __attribute__((weak));
-extern FxResult z63_svc_photo_tools_select_area(FxZ63PortState *, uint32_t)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_tools_toggle_raw(FxZ63PortState *)
+extern FxResult z63_svc_photo_tools_write_tone(FxZ63PortState *, uint32_t)
     __attribute__((weak));
 extern FxResult z63_svc_photo_tools_restore(FxZ63PortState *)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_tools_report(FxZ63PortState *,
+                                           const FxZ63PhotoToolsReport *)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_tools_routeb_config(FxZ63PortState *,
+                                                  const FxZ63PhotoToolsRouteB *)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_tools_xmp_chunk(FxZ63PortState *,
+                                              const FxZ63PhotoToolsXmpChunk *,
+                                              uint32_t) __attribute__((weak));
+extern FxResult z63_svc_photo_tools_xmp_commit(FxZ63PortState *,
+                                               const FxZ63PhotoToolsXmpChunk *)
     __attribute__((weak));
 extern FxResult z63_svc_photo_enhance_status(FxZ63PortState *,
                                               FxZ63PhotoEnhanceStatus *)
@@ -828,30 +838,56 @@ static FxResult z63_photo_tools_call(FxZ63PortState *port,
         }
         return result;
     }
-    if (op == FX_Z63_PHOTO_TOOLS_SELECT_SDR || op == FX_Z63_PHOTO_TOOLS_SELECT_AREA) {
+    if (op == FX_Z63_PHOTO_TOOLS_WRITE_AREA || op == FX_Z63_PHOTO_TOOLS_WRITE_TONE) {
         if (q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsRequest))
             return FX_ARGUMENT;
         FxZ63PhotoToolsRequest request;
         memcpy(&request, q->data, sizeof(request));
         if (request.reserved)
             return FX_ARGUMENT;
-        if (op == FX_Z63_PHOTO_TOOLS_SELECT_SDR) {
-            if (request.value > FX_Z63_PHOTO_TOOLS_SDR_HEIF)
-                return FX_ARGUMENT;
-            return z63_svc_photo_tools_select_sdr
-                ? z63_svc_photo_tools_select_sdr(port, request.value) : FX_CAPABILITY;
-        }
-        return z63_svc_photo_tools_select_area
-            ? z63_svc_photo_tools_select_area(port, request.value) : FX_CAPABILITY;
+        if (op == FX_Z63_PHOTO_TOOLS_WRITE_AREA)
+            return z63_svc_photo_tools_write_area
+                ? z63_svc_photo_tools_write_area(port, request.value) : FX_CAPABILITY;
+        if (request.value > 1u)
+            return FX_ARGUMENT;
+        return z63_svc_photo_tools_write_tone
+            ? z63_svc_photo_tools_write_tone(port, request.value) : FX_CAPABILITY;
     }
-    if (op == FX_Z63_PHOTO_TOOLS_TOGGLE_RAW || op == FX_Z63_PHOTO_TOOLS_RESTORE) {
+    if (op == FX_Z63_PHOTO_TOOLS_RESTORE) {
         if (q->bytes)
             return FX_ARGUMENT;
-        if (op == FX_Z63_PHOTO_TOOLS_TOGGLE_RAW)
-            return z63_svc_photo_tools_toggle_raw
-                ? z63_svc_photo_tools_toggle_raw(port) : FX_CAPABILITY;
         return z63_svc_photo_tools_restore
             ? z63_svc_photo_tools_restore(port) : FX_CAPABILITY;
+    }
+    if (op == FX_Z63_PHOTO_TOOLS_REPORT) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsReport) || !z63_svc_photo_tools_report)
+            return q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsReport) ? FX_ARGUMENT : FX_CAPABILITY;
+        FxZ63PhotoToolsReport report;
+        memcpy(&report, q->data, sizeof(report));
+        return z63_svc_photo_tools_report(port, &report);
+    }
+    if (op == FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsRouteB) || !z63_svc_photo_tools_routeb_config)
+            return q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsRouteB) ? FX_ARGUMENT : FX_CAPABILITY;
+        FxZ63PhotoToolsRouteB config;
+        memcpy(&config, q->data, sizeof(config));
+        return z63_svc_photo_tools_routeb_config(port, &config);
+    }
+    if (op == FX_Z63_PHOTO_TOOLS_XMP_CHUNK_OP || op == FX_Z63_PHOTO_TOOLS_XMP_COMMIT) {
+        const uint32_t header = (uint32_t)offsetof(FxZ63PhotoToolsXmpChunk, data);
+        if (q->bytes < header || q->bytes > (uint32_t)sizeof(FxZ63PhotoToolsXmpChunk))
+            return FX_ARGUMENT;
+        FxZ63PhotoToolsXmpChunk chunk;
+        memset(&chunk, 0, sizeof(chunk));
+        memcpy(&chunk, q->data, q->bytes);
+        if (op == FX_Z63_PHOTO_TOOLS_XMP_COMMIT) {
+            if (q->bytes != header || !z63_svc_photo_tools_xmp_commit)
+                return q->bytes != header ? FX_ARGUMENT : FX_CAPABILITY;
+            return z63_svc_photo_tools_xmp_commit(port, &chunk);
+        }
+        if (!z63_svc_photo_tools_xmp_chunk)
+            return FX_CAPABILITY;
+        return z63_svc_photo_tools_xmp_chunk(port, &chunk, q->bytes - header);
     }
     return FX_ARGUMENT;
 }
@@ -1181,6 +1217,16 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == Z63_PHOTO_TOOLS) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        /* STATUS and RESTORE are the observation and exit paths: the plugin
+         * must still read state and put the camera back to stock after the
+         * feature gate has been withdrawn. */
+        if (op == FX_RESOURCE_CALL &&
+            q && (q->arg[2] == FX_Z63_PHOTO_TOOLS_STATUS ||
+                  q->arg[2] == FX_Z63_PHOTO_TOOLS_RESTORE)) {
+            FxZ63PortState *port = fx_z63_port_state();
+            if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+            return z63_photo_tools_call(port, q, a);
+        }
         if (!gate_allows("photo_tools")) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
