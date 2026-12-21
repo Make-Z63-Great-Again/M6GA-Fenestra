@@ -39,6 +39,7 @@ __attribute__((weak)) void fx_z63_photo_enhance_reset(FxZ63PortState *port) { (v
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 extern void fx_card_port_notify_shutdown(void);
+extern void fx_card_port_quiesce(void);
 extern void fx_card_port_uninstall(void);
 extern FxResult fx_card_port_close_start_window(void);
 extern uint64_t fx_z63_bootstrap_dispatch(void *, uint32_t);
@@ -152,11 +153,13 @@ FxResult fx_z63_card_port_attach(void) {
 
 static void shutdown_port(void) {
     FxZ63PortState *state = fx_z63_port_state();
+    /* Stop new route entries and worker admission before waiting on workers. */
+    fx_card_port_notify_shutdown();
+    fx_card_port_quiesce();
     fx_z63_debug_shutdown(state);
 #if FX_Z63_PRO_RES_WRITER
     fx_z63_prores_writer_restore(state);
 #endif
-    fx_card_port_notify_shutdown();
     fx_z63_startup_stop(state);
     fx_card_port_uninstall();
 }

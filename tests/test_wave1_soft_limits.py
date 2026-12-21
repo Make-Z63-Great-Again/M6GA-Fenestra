@@ -887,11 +887,18 @@ static int g_protect_calls = 0;
 static int g_alias0_route_collision = 0;
 static int g_all_aliases_occupied = 0;
 
+static uint64_t g_remap[2]; /* per-page PA override for g_pie[0..4095] / g_pie[4096..] */
+static uintptr_t g_alloc_lo, g_alloc_hi; /* malloc'd DDR window */
+static int g_map_fail = 0, g_unmap_fail = 0;
 static uint64_t mock_probe(uintptr_t va, uint64_t access) {
     (void)access;
     if (va == (uintptr_t)g_ctrl) return UINT64_C(0xa10000000);
-    if (va >= (uintptr_t)g_pie && va < (uintptr_t)g_pie + sizeof(g_pie))
+    if (va >= (uintptr_t)g_pie && va < (uintptr_t)g_pie + sizeof(g_pie)) {
+        if (g_remap[(va - (uintptr_t)g_pie) / 4096u]) return g_remap[(va - (uintptr_t)g_pie) / 4096u];
         return UINT64_C(0xa20000000) + (uint64_t)(va - (uintptr_t)g_pie);
+    }
+    if (g_alloc_lo && va >= g_alloc_lo && va < g_alloc_hi)
+        return UINT64_C(0xa40000000) + (uint64_t)(va - g_alloc_lo);
     if (g_all_aliases_occupied) return UINT64_C(0xa30000000);
     /* Only +0x10000 (FX_ROUTE_ALIASES_BASE) occupied in window 0 -> select_alias MUST skip 0x70000000! */
     if (g_alias0_route_collision && va == UINT64_C(0x70010000))
@@ -904,7 +911,13 @@ static int32_t mock_ctx_attr(void *v, uint64_t va, uint32_t *out, int32_t core) 
     return 0;
 }
 static int32_t mock_ctx_map(void *v, uint64_t va, uint64_t len, uint64_t pa, uint32_t mode, uint32_t dev, int32_t core) {
-    (void)va; (void)len; (void)pa; (void)mode; (void)dev; (void)core;
+    (void)mode; (void)dev; (void)core;
+    if (g_map_fail) return -9;
+    for (uint64_t off = 0u; off < len; off += 4096u) {
+        uintptr_t page = (uintptr_t)(va + off);
+        assert(page >= (uintptr_t)g_pie && page < (uintptr_t)g_pie + sizeof(g_pie));
+        g_remap[(page - (uintptr_t)g_pie) / 4096u] = pa + off;
+    }
     FxNativeMmuContext *ctx = (FxNativeMmuContext *)v;
     g_seen_roots[g_seen_count] = ctx->root;
     g_seen_ops[g_seen_count++] = 1u;
@@ -912,8 +925,11 @@ static int32_t mock_ctx_map(void *v, uint64_t va, uint64_t len, uint64_t pa, uin
     return 0;
 }
 static int32_t mock_ctx_unmap(void *v, uint64_t va, uint64_t len, uint32_t flags, int32_t core) {
-    (void)va; (void)len; (void)core;
+    (void)core;
     assert(flags == 1u);
+    if (g_unmap_fail) return -7;
+    for (uint64_t off = 0u; off < len; off += 4096u)
+        g_remap[((uintptr_t)(va + off) - (uintptr_t)g_pie) / 4096u] = 1u; /* unmapped fault */
     FxNativeMmuContext *ctx = (FxNativeMmuContext *)v;
     g_seen_roots[g_seen_count] = ctx->root;
     g_seen_ops[g_seen_count++] = 2u;
@@ -936,7 +952,13 @@ static int32_t mock_open(const char *p, uint32_t f, uint32_t m) { (void)p; (void
 static uint32_t mock_drv_idx(const char *s) { return s[0] == 'A' ? 0u : 1u; }
 static uint32_t mock_drv_st(uint32_t d) { (void)d; return 0u; }
 static int32_t mock_delay(uint32_t t) { (void)t; return 0; }
-static void *mock_alloc(uint32_t n, uint32_t f) { (void)f; return malloc(n); }
+static void *mock_alloc(uint32_t n, uint32_t f) {
+    (void)f;
+    void *p = malloc(n);
+    /* Harness-only: one live private-page allocation at a time. */
+    g_alloc_lo = (uintptr_t)p; g_alloc_hi = g_alloc_lo + n;
+    return p;
+}
 static void mock_free(void *p) { free(p); }
 static uint32_t mock_read(int32_t fd, void *b, uint32_t n, uint32_t *a) { (void)fd; (void)b; (void)n; *a = 0u; return 0u; }
 static uint32_t mock_close(int32_t fd) { (void)fd; return 0u; }
@@ -1006,7 +1028,37 @@ int main(void) {
     g_all_aliases_occupied = 1;
     assert(fx_card_boot_select_alias() == 0u);
 
-    /* 5. Slot-0 exclusive boot open rejects B: and accepts A:. */
+    /* 5. Copy-on-remap page journal: claim moves a code page to a private DDR
+     * copy with its bytes intact, restore puts the original PA back, and no
+     * later patch may re-enter while the journal is in restore state. */
+    /* Single root from here: the 16-slot seen-log would overflow otherwise. */
+    g_mmu.private_roots = 0u; g_seen_count = 0u;
+    memset(g_remap, 0, sizeof(g_remap)); g_alloc_lo = g_alloc_hi = 0; g_map_fail = g_unmap_fail = 0;
+    memset(g_pie, 0x5a, sizeof(g_pie));
+    const uintptr_t pie0 = (uintptr_t)g_pie;
+    const uint64_t pie0_origin = fx_card_boot_translation(pie0, 0u);
+    assert(fx_card_boot_code_write(pie0 + 0x10u, &(uint32_t){0xd503201fu}, 4u) == FX_OK);
+    assert(fx_card_boot_translation(pie0, 0u) != pie0_origin);
+    assert(fx_card_boot_translation(pie0 + 4096u, 0u) == pie0_origin + 4096u); /* neighbour untouched */
+    assert(*(uint32_t *)(pie0 + 0x10u) == 0xd503201fu && *(uint32_t *)(pie0 + 0x14u) == 0x5a5a5a5au);
+    assert(fx_card_boot_ensure_ddr_copy(pie0, 4096u, 1u) == FX_OK); /* idempotent on a claimed page */
+    assert(fx_card_boot_code_write(pie0 + 0x20u, &(uint32_t){0xd4200000u}, 4u) == FX_OK);
+    assert(*(uint32_t *)(pie0 + 0x20u) == 0xd4200000u && *(uint32_t *)(pie0 + 0x10u) == 0xd503201fu);
+    { const uint64_t on_copy = fx_card_boot_translation(pie0, 0u);
+    /* A failed unmap leaves the page on its private copy, reports FX_IO, and a
+     * later restore still brings it home (entry not marked restored). */
+    g_unmap_fail = 1;
+    assert(fx_card_boot_restore_code_pages() == FX_IO);
+    g_unmap_fail = 0;
+    assert(fx_card_boot_translation(pie0, 0u) == on_copy);
+    assert(*(uint32_t *)(pie0 + 0x20u) == 0xd4200000u); }
+    assert(fx_card_boot_restore_code_pages() == FX_OK);
+    assert(fx_card_boot_translation(pie0, 0u) == pie0_origin);
+    assert(fx_card_boot_restore_code_pages() == FX_OK); /* second call is a no-op */
+    assert(fx_card_boot_translation(pie0, 0u) == pie0_origin);
+    assert(fx_card_boot_code_write(pie0 + 0x30u, &(uint32_t){0u}, 4u) == FX_INTERRUPTED);
+
+    /* 6. Slot-0 exclusive boot open rejects B: and accepts A:. */
     assert(fx_card_boot_open(0, "B:\\FENESTRA\\BOOT.BIN", FX_TEXT_READ) == -1);
     assert(fx_card_boot_open(0, "A:\\FENESTRA\\BOOT.BIN", FX_TEXT_READ) == 7);
     return 0;
@@ -1068,6 +1120,7 @@ int main(void) {
                 'static uint32_t g_polls = 0u;\n'
                 'FxResult fx_card_boot_ensure_alias(uintptr_t a, uintptr_t b) { (void)a; (void)b; return FX_OK; }\n'
                 'FxResult fx_card_boot_ensure_ddr_copy(uintptr_t a, uint32_t b, uint32_t c) { (void)a; (void)b; (void)c; return FX_OK; }\n'
+                'FxResult fx_card_boot_restore_code_pages(void) { return FX_OK; }\n'
                 'FxResult fx_card_boot_map_alias(uintptr_t a, uintptr_t b) { (void)a; (void)b; return FX_OK; }\n'
                 'FxResult fx_card_boot_unmap_alias(uintptr_t a) { (void)a; return FX_OK; }\n'
                 'void fx_card_boot_clean(uintptr_t a, uint32_t b) { (void)a; (void)b; }\n'

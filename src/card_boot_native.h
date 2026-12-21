@@ -66,6 +66,9 @@ FxResult fx_card_boot_ensure_ddr_data(uintptr_t address,uint32_t bytes,uint32_t 
                                       const void *data,uint32_t data_bytes);
 /* Copy-on-remap helper for XIP SOLID route pages (refuses MMU primitive pages). */
 FxResult fx_card_boot_ensure_ddr_copy(uintptr_t address,uint32_t bytes,uint32_t executable);
+/* Restore every copy-on-remap code page (route, log and runtime patch pages)
+ * to the mapping saved before its first write. Port code itself is retained. */
+FxResult fx_card_boot_restore_code_pages(void);
 /* Z63 C2.01 read-only code caves: use a verified writable alias to the same DDR page. */
 int fx_card_boot_code_writable(uintptr_t address,uint32_t bytes);
 FxResult fx_card_boot_code_write(uintptr_t address,const void *bytes,uint32_t len);

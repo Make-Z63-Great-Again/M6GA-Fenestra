@@ -235,6 +235,7 @@ int fx_card_port_card_mounted(void) { return g_mounted; }
 int fx_card_port_attachment_ready(void) { return 1; }
 int fx_z63_port_admits_modules(void) { return g_mounted && !g_aborted; }
 void fx_card_port_notify_shutdown(void) { g_aborted = 1; }
+void fx_card_port_quiesce(void) {}
 void fx_card_port_uninstall(void) {}
 FxResult fx_card_port_close_start_window(void) { return FX_OK; }
 uint64_t fx_z63_bootstrap_dispatch(void *m, uint32_t s) { (void)m; (void)s; return 0u; }

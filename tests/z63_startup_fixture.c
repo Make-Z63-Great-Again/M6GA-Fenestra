@@ -91,6 +91,7 @@ int fx_card_port_boot_aborted(void) { return aborted; }
 int fx_card_port_card_mounted(void) { return mounted; }
 int fx_card_port_attachment_ready(void) { return attached; }
 void fx_card_port_notify_shutdown(void) { aborted = 1; }
+void fx_card_port_quiesce(void) {}
 void fx_card_port_uninstall(void) {}
 void *fx_card_boot_allocate(void *ctx, uint32_t bytes) {
     (void)ctx;

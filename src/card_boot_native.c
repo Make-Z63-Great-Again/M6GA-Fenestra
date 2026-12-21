@@ -373,6 +373,156 @@ static FxResult ensure_ddr_common(uintptr_t address,uint32_t bytes,uint32_t exec
     return src_data?FX_BUSY:FX_OK;
 }
 
+#ifndef FX_BOOT_PAGE_UNDO_LIMIT
+#define FX_BOOT_PAGE_UNDO_LIMIT 384u
+#endif
+
+typedef struct {
+    uintptr_t va;
+    uint64_t pa;
+    uint32_t attr;
+    uint8_t restored;
+} FxBootPageUndo;
+
+static FxBootPageUndo k_page_undo[FX_BOOT_PAGE_UNDO_LIMIT];
+static uint32_t k_page_undo_count;
+static _Atomic uint32_t k_page_undo_lock;
+static _Atomic uint32_t k_page_undo_restoring;
+
+/* Bounded: shutdown must never spin forever behind a stuck writer. */
+static int page_undo_lock(void) {
+    for(uint32_t i=0u;i<50u;++i) {
+        if(!atomic_exchange_explicit(&k_page_undo_lock,1u,memory_order_acquire))return 1;
+        if(fx_card_boot_wait_ms(0,1u)!=FX_OK)break;
+    }
+    return !atomic_exchange_explicit(&k_page_undo_lock,1u,memory_order_acquire);
+}
+
+static void page_undo_unlock(void) {
+    atomic_store_explicit(&k_page_undo_lock,0u,memory_order_release);
+}
+
+static int page_is_mmu_primitive(uintptr_t address) {
+    return overlaps_page(address,FX_BOOT_PAGE,FX_BOOT_UNMAP) ||
+           overlaps_page(address,FX_BOOT_PAGE,FX_BOOT_MAP) ||
+           overlaps_page(address,FX_BOOT_PAGE,FX_BOOT_INVALIDATE_ALL)
+#ifdef FX_BOOT_CTX_MAP
+           || overlaps_page(address,FX_BOOT_PAGE,FX_BOOT_CTX_MAP)
+           || overlaps_page(address,FX_BOOT_PAGE,FX_BOOT_CTX_UNMAP)
+           || overlaps_page(address,FX_BOOT_PAGE,FX_BOOT_CTX_PROTECT)
+#endif
+           ;
+}
+
+/* Move one writable code page to a private DDR copy and save the original
+ * mapping. Later code_write changes land in that copy, so restoring the
+ * original PA/attr also restores already-DDR pages without a byte journal. */
+static FxResult claim_code_page(uintptr_t address,uint32_t executable) {
+    if(address&(FX_BOOT_PAGE-1u))return FX_ARGUMENT;
+    if(atomic_load_explicit(&k_page_undo_restoring,memory_order_acquire))
+        return FX_INTERRUPTED;
+    if(!page_undo_lock())return FX_BUSY;
+    if(atomic_load_explicit(&k_page_undo_restoring,memory_order_acquire)) {
+        page_undo_unlock();
+        return FX_INTERRUPTED;
+    }
+    for(uint32_t i=0u;i<k_page_undo_count;++i) {
+        if(k_page_undo[i].va==address) {
+            FxResult found=k_page_undo[i].restored?FX_INTERRUPTED:FX_OK;
+            page_undo_unlock();
+            return found;
+        }
+    }
+    if(k_page_undo_count>=FX_BOOT_PAGE_UNDO_LIMIT || page_is_mmu_primitive(address)) {
+        page_undo_unlock();
+        return k_page_undo_count>=FX_BOOT_PAGE_UNDO_LIMIT?FX_BUDGET:FX_CAPABILITY;
+    }
+    uint64_t origin=boot_probe(address,FX_TRANSLATE_EL1_READ);
+    if(origin&1u) {
+        page_undo_unlock();
+        return FX_CAPABILITY;
+    }
+    const uint64_t origin_pa=origin&PHYS_MASK;
+    uint32_t origin_attr=0u;
+    if(mmu_attr_query(address,&origin_attr)) {
+        page_undo_unlock();
+        return FX_CAPABILITY;
+    }
+    void *raw=fx_card_boot_allocate(0,FX_BOOT_PAGE+FX_BOOT_PAGE-1u);
+    if(!raw) {
+        page_undo_unlock();
+        return FX_BUDGET;
+    }
+    const uintptr_t ddr=((uintptr_t)raw+(FX_BOOT_PAGE-1u))&~(uintptr_t)(FX_BOOT_PAGE-1u);
+    const uint64_t ddr_write=boot_probe(ddr,FX_TRANSLATE_EL1_WRITE);
+    uint32_t ddr_attr=0u;
+    if((ddr_write&1u) || !is_ddr_pa(ddr_write&PHYS_MASK) ||
+       mmu_attr_query(ddr,&ddr_attr)) {
+        fx_card_boot_release(0,raw);
+        page_undo_unlock();
+        return FX_CAPABILITY;
+    }
+    memcpy((void *)ddr,(const void *)address,FX_BOOT_PAGE);
+    fx_card_boot_clean(ddr,FX_BOOT_PAGE);
+    if(mmu_unmap_all(address,FX_BOOT_PAGE)) {
+        (void)mmu_map_all(address,FX_BOOT_PAGE,origin_pa,origin_attr);
+        fx_card_boot_invalidate_tlb();
+        fx_card_boot_release(0,raw);
+        page_undo_unlock();
+        return FX_IO;
+    }
+    fx_card_boot_invalidate_tlb();
+    const uint32_t perm=(ddr_attr&~3u)|(executable?3u:1u);
+    if(mmu_map_all(address,FX_BOOT_PAGE,ddr_write&PHYS_MASK,perm)) {
+        (void)mmu_map_all(address,FX_BOOT_PAGE,origin_pa,origin_attr);
+        fx_card_boot_invalidate_tlb();
+        fx_card_boot_sync_instructions();
+        fx_card_boot_release(0,raw);
+        page_undo_unlock();
+        return FX_IO;
+    }
+    fx_card_boot_invalidate_tlb();
+    if(executable)fx_card_boot_sync_instructions();
+    k_page_undo[k_page_undo_count++] = (FxBootPageUndo){
+        .va=address,.pa=origin_pa,.attr=origin_attr,.restored=0u
+    };
+    page_undo_unlock();
+    return FX_OK;
+}
+
+FxResult fx_card_boot_restore_code_pages(void) {
+    atomic_store_explicit(&k_page_undo_restoring,1u,memory_order_release);
+    if(!page_undo_lock())return FX_BUSY;
+    FxResult result=FX_OK;
+    int changed=0;
+    for(uint32_t i=0u;i<k_page_undo_count;++i) {
+        FxBootPageUndo *page=&k_page_undo[i];
+        if(page->restored)continue;
+        uint64_t current=boot_probe(page->va,FX_TRANSLATE_EL1_READ);
+        uint32_t current_attr=0u;
+        const int have_current=!(current&1u) && !mmu_attr_query(page->va,&current_attr);
+        if(mmu_unmap_all(page->va,FX_BOOT_PAGE)) {
+            if(result==FX_OK)result=FX_IO;
+            continue;
+        }
+        if(mmu_map_all(page->va,FX_BOOT_PAGE,page->pa,page->attr)) {
+            if(have_current)
+                (void)mmu_map_all(page->va,FX_BOOT_PAGE,current&PHYS_MASK,current_attr);
+            if(result==FX_OK)result=FX_IO;
+            changed=1;
+            continue;
+        }
+        page->restored=1u;
+        changed=1;
+    }
+    if(changed) {
+        fx_card_boot_invalidate_tlb();
+        fx_card_boot_sync_instructions();
+    }
+    page_undo_unlock();
+    return result;
+}
+
 FxResult fx_card_boot_ensure_ddr(uintptr_t address,uint32_t bytes,uint32_t executable) {
     return ensure_ddr_common(address,bytes,executable,0,0u,0);
 }
@@ -384,7 +534,12 @@ FxResult fx_card_boot_ensure_ddr_data(uintptr_t address,uint32_t bytes,uint32_t 
 }
 
 FxResult fx_card_boot_ensure_ddr_copy(uintptr_t address,uint32_t bytes,uint32_t executable) {
-    return ensure_ddr_common(address,bytes,executable,0,0u,1);
+    if(!bytes || ((address|bytes)&(FX_BOOT_PAGE-1u)))return FX_ARGUMENT;
+    for(uint32_t off=0u;off<bytes;off+=FX_BOOT_PAGE) {
+        FxResult r=claim_code_page(address+off,executable);
+        if(r!=FX_OK)return r;
+    }
+    return FX_OK;
 }
 
 static uintptr_t code_alias_slot(uint32_t index) {
@@ -467,6 +622,8 @@ FxResult fx_card_boot_code_write(uintptr_t address,const void *bytes,uint32_t le
         uint32_t in_page=(uint32_t)(current-page);
         uint32_t chunk=FX_BOOT_PAGE-in_page;
         if(chunk>len-off)chunk=len-off;
+        FxResult claimed=claim_code_page(page,1u);
+        if(claimed!=FX_OK)return claimed;
         if(code_page_direct(page)) {
             for(uint32_t i=0u;i<chunk;++i)((volatile uint8_t *)current)[i]=source[off+i];
             fx_card_boot_clean(current&~(uintptr_t)63u,(chunk+63u)&~(uint32_t)63u);
