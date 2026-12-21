@@ -9,8 +9,6 @@
 #include "../photo_tools.h"
 #include "../photo_enhance_menu.h"
 #include "../nraw.h"
-#include "../wav_shutter.h"
-#include "../sound_layout.h"
 #include "../item51_runtime.h"
 #include "../log_interlock.h"
 #include "../nlog_nr_runtime.h"
@@ -26,6 +24,7 @@
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
 #include "z63_menu_declare.h"
+#include "z63_wav_shutter.h"
 
 extern uint32_t fx_z63_menu_file_type(void);
 
@@ -192,6 +191,8 @@ static uint32_t prores_current(const FxZ63MenuTextState *state) {
 }
 
 static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
+    if (id_code == Z63_FEATURE_WAV_SHUTTER)
+        return fx_z63_wav_shutter_text(FX_Z63_WAV_TEXT_LABEL, li, 0);
     static const uint16_t labels[FEATURE_HELP_TEXT_COUNT][2][16] = {
         [Z63_FEATURE_BATTERY_GUARD]   = {u"电池保护",     u"電池保護"},
         [Z63_FEATURE_CFGMENU]         = {u"Z63 配置菜单", u"Z63 配置選單"},
@@ -209,7 +210,6 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_VIDEO_COLOR_LUT] = {u"Log/View Assist", u"Log/View Assist"},
         [Z63_FEATURE_ZH_FONT]         = {u"MiSans 中文字体", u"MiSans 中文字体"},
         [Z63_FEATURE_RAW_PRECAPTURE]  = {u"高速连拍 RAW",   u"高速預拍 RAW"},
-        [Z63_FEATURE_WAV_SHUTTER]     = {u"自定义快门声",   u"自定快門聲"},
         [Z63_FEATURE_NLOG_NR]         = {u"N-Log 高 ISO 降噪", u"N-Log 高 ISO 降噪"},
         [Z63_FEATURE_LOG_TYPE]        = {u"Log 格式",      u"Log 格式"},
         [Z63_FEATURE_VIEW_ASSIST]     = {u"Log 监看辅助",  u"Log 顯示"},
@@ -233,6 +233,8 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
 }
 
 static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
+    if (id_code == Z63_FEATURE_WAV_SHUTTER)
+        return fx_z63_wav_shutter_text(FX_Z63_WAV_TEXT_HELP, li, 0);
     static const uint16_t help[FEATURE_HELP_TEXT_COUNT][2][32u] = {
         [Z63_FEATURE_BATTERY_GUARD]   = {u"低电量保护，防止异常关机丢数据",
                                          u"低電量保護，防止異常關機"},
@@ -371,16 +373,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     static const uint16_t nraw_choice[4][2][16] = {
         {u"✓ 高画质", u"高画质"}, {u"✓ 精细", u"精细"},
         {u"✓ 标准", u"标准"}, {u"✓ 基础", u"基础"},
-    };
-    static const uint16_t wav_title[] = u"卡内 WAV 快门声";
-    static const uint16_t wav_row[5][24] = {
-        u"卡内 WAV: 关闭", u"卡内 WAV: 1", u"卡内 WAV: 2",
-        u"卡内 WAV: 3", u"卡内 WAV: 4",
-    };
-    static const uint16_t wav_choice[5][2][16] = {
-        {u"✓ 关闭", u"关闭"}, {u"✓ WAV 1", u"WAV 1"},
-        {u"✓ WAV 2", u"WAV 2"}, {u"✓ WAV 3", u"WAV 3"},
-        {u"✓ WAV 4", u"WAV 4"},
     };
     static const uint16_t log_choice[3][2][16] = {
         {u"✓ N-Log", u"N-Log"}, {u"✓ S-Log3", u"S-Log3"},
@@ -814,7 +806,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id == NRAW_TITLE_TEXT) {
             *text = nraw_title;
         } else if (id == WAV_TITLE_TEXT) {
-            *text = wav_title;
+            *text = fx_z63_wav_shutter_text(FX_Z63_WAV_TEXT_TITLE, li, 0);
         } else if (id == LOG_TITLE_TEXT) {
             *text = log_title;
         } else if (id == NLONR_TITLE_TEXT) {
@@ -827,8 +819,10 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             uint32_t tier = nraw_current(state);
             *text = nraw_row[tier <= FX_Z63_NRAW_HIGH ? tier : FX_Z63_NRAW_HIGH];
         } else if (id == WAV_ROW_TEXT) {
-            uint32_t selected = fx_z63_wav_shutter_selected(state->owner);
-            *text = wav_row[selected <= FX_Z63_WAV_SHUTTER_PRESETS ? selected : 0u];
+            uint32_t selected = fx_z63_wav_shutter_selected_port(state->owner);
+            *text = fx_z63_wav_shutter_text(
+                FX_Z63_WAV_TEXT_ROW_BASE +
+                (selected <= FX_Z63_WAV_SHUTTER_PRESETS ? selected : 0u), li, 0);
         } else if (id == LOG_ROW_TEXT) {
             uint32_t type = log_current(state);
             *text = log_row[type < FX_Z63_LOG_COUNT ? type : FX_Z63_LOG_NLOG];
@@ -854,8 +848,10 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             *text = nraw_choice[index][nraw_current(state) == nraw_option_tier[index] ? 0u : 1u];
         } else if (id >= (int32_t)WAV_OPT_TEXT && id < (int32_t)WAV_OPT_TEXT + 5) {
             uint32_t index = (uint32_t)id - WAV_OPT_TEXT;
-            *text = wav_choice[index][
-                fx_z63_wav_shutter_selected(state->owner) == index ? 0u : 1u];
+            *text = fx_z63_wav_shutter_text(
+                FX_Z63_WAV_TEXT_CHOICE_BASE + index * 2u +
+                (fx_z63_wav_shutter_selected_port(state->owner) == index ? 0u : 1u),
+                li, 0);
         } else if (id >= (int32_t)LOG_OPT_TEXT && id < (int32_t)LOG_OPT_TEXT + (int32_t)FX_Z63_LOG_COUNT) {
             uint32_t index = (uint32_t)id - LOG_OPT_TEXT;
             *text = log_choice[index][1];

@@ -792,4 +792,75 @@ static inline FxResult fx_sdk_z63_dehaze_report(FxSdkClient *c,const FxServiceMo
     const FxZ63DehazeReport request={active,strength,preimage_checked,preimage_ok,error,0};
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_DEHAZE_REPORT,0u,&request,sizeof(request));
 }
+
+#define FX_Z63_TEXT_WORDS 340u
+typedef struct {
+    uint32_t first_slot,slot_count,language,units,reserved;
+    uint16_t text[FX_Z63_TEXT_WORDS];
+} FxZ63FeatureTextBatch;
+_Static_assert(sizeof(FxZ63FeatureTextBatch)<=FX_SERVICE_BYTES,"Z63 text batch ABI");
+
+#define FX_Z63_WAV_SHUTTER_BINDING "camera.photo.wav_shutter"
+#define FX_Z63_WAV_SHUTTER_VERSION 1u
+#define FX_Z63_WAV_SHUTTER_PRESETS 4u
+#define FX_Z63_WAV_MAX_PCM_BYTES 524288u
+enum {
+    FX_Z63_WAV_OP_QUERY=0u,FX_Z63_WAV_OP_CONFIGURE=1u,
+    FX_Z63_WAV_OP_NEXT_EVENT=2u,FX_Z63_WAV_OP_PUBLISH=3u,
+    FX_Z63_WAV_OP_CLEAR=4u,FX_Z63_WAV_OP_TEXT=5u
+};
+enum { FX_Z63_WAV_EVENT_NONE=0u,FX_Z63_WAV_EVENT_SELECT=1u,
+       FX_Z63_WAV_EVENT_RESET=2u };
+enum {
+    FX_Z63_WAV_TEXT_TITLE=0u,
+    FX_Z63_WAV_TEXT_ROW_BASE=1u,
+    FX_Z63_WAV_TEXT_CHOICE_BASE=6u,
+    FX_Z63_WAV_TEXT_LABEL=16u,
+    FX_Z63_WAV_TEXT_HELP=17u,
+    FX_Z63_WAV_TEXT_COUNT=18u
+};
+typedef struct {
+    uint32_t sound_id,row_id,row_text_id,page_id,title_text_id;
+    uint32_t option_row_base,option_text_base;
+} FxZ63WavConfig;
+_Static_assert(sizeof(FxZ63WavConfig)<=FX_SERVICE_BYTES,"Z63 WAV config ABI");
+typedef struct { uint32_t configured,allowed,selected,active; } FxZ63WavStatus;
+_Static_assert(sizeof(FxZ63WavStatus)==16u,"Z63 WAV status ABI");
+typedef struct { uint32_t kind,value; } FxZ63FeatureEvent;
+_Static_assert(sizeof(FxZ63FeatureEvent)==8u,"Z63 feature event ABI");
+typedef struct {
+    uint64_t module_address;
+    uint32_t preset,sample_rate_hz,channels,bytes_per_frame;
+    uint32_t frame_count,duration_ms_floor,pcm_bytes,reserved;
+} FxZ63WavPublish;
+_Static_assert(sizeof(FxZ63WavPublish)==40u,"Z63 WAV publish ABI");
+static inline FxResult fx_sdk_z63_wav_call(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t op,const void *data,uint32_t bytes) {
+    if(op>FX_Z63_WAV_OP_TEXT)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,op,0u,data,bytes);
+}
+static inline FxResult fx_sdk_z63_wav_query(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_z63_wav_call(c,a,binding,FX_Z63_WAV_OP_QUERY,0,0u);
+}
+static inline FxResult fx_sdk_z63_wav_configure(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63WavConfig *config) {
+    return config?fx_sdk_z63_wav_call(c,a,binding,FX_Z63_WAV_OP_CONFIGURE,config,
+                                      (uint32_t)sizeof(*config)):FX_ARGUMENT;
+}
+static inline FxResult fx_sdk_z63_wav_next_event(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_z63_wav_call(c,a,binding,FX_Z63_WAV_OP_NEXT_EVENT,0,0u);
+}
+static inline FxResult fx_sdk_z63_wav_publish(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63WavPublish *publish) {
+    return publish?fx_sdk_z63_wav_call(c,a,binding,FX_Z63_WAV_OP_PUBLISH,publish,
+                                       (uint32_t)sizeof(*publish)):FX_ARGUMENT;
+}
+static inline FxResult fx_sdk_z63_wav_clear(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_z63_wav_call(c,a,binding,FX_Z63_WAV_OP_CLEAR,0,0u);
+}
+static inline FxResult fx_sdk_z63_wav_text(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63FeatureTextBatch *batch) {
+    return batch?fx_sdk_z63_wav_call(c,a,binding,FX_Z63_WAV_OP_TEXT,batch,
+                                     (uint32_t)sizeof(*batch)):FX_ARGUMENT;
+}
 #endif

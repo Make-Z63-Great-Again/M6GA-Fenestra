@@ -33,7 +33,6 @@ UI_SOURCES = (
     "src/platform/z63_c201/ai_menu.c",
     "src/platform/z63_c201/af_overlay_menu.c",
     "src/platform/z63_c201/photo_menu.c",
-    "src/platform/z63_c201/sound_layout.c",
     "src/platform/z63_c201/menu_layout.c",
     "src/native_ui.c",
     "src/native_ui_pager.c",

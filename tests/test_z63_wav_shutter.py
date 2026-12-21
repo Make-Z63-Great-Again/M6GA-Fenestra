@@ -13,7 +13,7 @@ import z63_wav_shutter_preimages as preimages  # noqa: E402
 
 
 class WavShutterTests(unittest.TestCase):
-    def test_core_state_playback_fallback_and_sound_layout(self):
+    def test_port_service_playback_fallback_and_sound_layout(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
         build = ROOT / "build"
@@ -23,9 +23,8 @@ class WavShutterTests(unittest.TestCase):
             command = [
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
                 "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
-                "src/platform/z63_c201/wav_shutter_core.c",
-                "src/platform/z63_c201/wav_shutter.c",
-                "src/platform/z63_c201/sound_layout.c",
+                "src/platform/z63_c201/sdk_services/z63_wav_shutter.c",
+                "src/platform/z63_c201/sdk_services/z63_plugin_text.c",
                 "src/native_menu.c",
                 "tests/z63_wav_shutter_fixture.c",
                 "-o", str(binary),

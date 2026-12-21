@@ -387,6 +387,9 @@ H265_FLAGS = (
 WAV_FLAGS = (
     '--defsym=fx_z63_wav_stock_play=0x40e40b2c',
 )
+SERVICE_HOOK_TARGETS = {
+    'z63_wav_play_hook': ('fx_z63_wav_shutter_hooks', 0),
+}
 
 OPENGATE_ROUTES = (
     ('frame.cursor', 'fx_z63_frame_cursor'),
@@ -960,7 +963,7 @@ def wav_shutter_routes(original):
         if word != before or word >> 26 != (0x25 if link else 0x05) or \
                 bl_word_target(word, site) != target:
             raise ValueError(f'Z6III C2.01 WAV shutter preimage differs at {site:#x}: {name}')
-        routes.append((site, word, 1 if link else 0, 'fx_z63_wav_shutter_play', False))
+        routes.append((site, word, 1 if link else 0, 'z63_wav_play_hook', False))
     return routes
 
 
@@ -1190,6 +1193,12 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
             route_target = wrapper
         route_rows.extend((f'.quad {route_target}',
                            f'.word {site_address:#x},{before:#x},{link},0'))
+    for name, (table, slot) in SERVICE_HOOK_TARGETS.items():
+        wrappers.extend((
+            '.p2align 2', f'{name}:',
+            f'adrp x16,{table}', f'add x16,x16,:lo12:{table}',
+            f'ldr x16,[x16,#{slot * 8}]', 'br x16',
+        ))
     source = out/'z63_port.S'
     directory_flags = tuple(f'--defsym=fx_z63_stock_directory_{name}={addr:#x}'
                             for name, addr in DIRECTORY_CALLS.items())
@@ -1285,9 +1294,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/item51.c', 'src/platform/z63_c201/menu_layout.c',
         'src/platform/z63_c201/sdk_services/z63_raw_precapture.c',
         'src/platform/z63_c201/raw_precapture_routes.S',
-        'src/platform/z63_c201/wav_shutter_core.c',
-        'src/platform/z63_c201/wav_shutter.c',
-        'src/platform/z63_c201/sound_layout.c',
         'src/platform/z63_c201/fn3.c', 'src/platform/z63_c201/fn3_report.S',
         'src/platform/z63_c201/item51_runtime.c',
         'src/platform/z63_c201/lut3d.c',
@@ -1352,7 +1358,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'adapters/fenestra/z63_fenestra_adapter.c',
         'src/platform/z63_c201/fenestra_gate.c',
         'src/nvm_guard.c', 'src/platform/z63_c201/data_service.c', 'src/platform/z63_c201/z63_boot_read.c',
-        *worker_sources)
+        *worker_sources,
+        'src/platform/z63_c201/sdk_services/z63_plugin_text.c',
+        'src/platform/z63_c201/sdk_services/z63_wav_shutter.c')
     port_objects = compile_pie_sources(
         out, 'port', sources,
         defines=('FX_CARD_PORT_INPUTS=1', 'FX_CARD_PORT_ATTACH=fx_z63_card_port_attach',

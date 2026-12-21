@@ -13,7 +13,7 @@
 #include "prores.h"
 #include "prores_writer.h"
 #include "prores_writer_routes.h"
-#include "wav_shutter.h"
+#include "sdk_services/z63_wav_shutter.h"
 #include "sdk_services/z63_dehaze.h"
 #include "z63_feature_catalog.h"
 #include "fenestra_memory.h"
@@ -349,7 +349,7 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
             (void)fx_z63_debug_write_arm(port, 0);
         break;
     case Z63_FEATURE_WAV_SHUTTER:
-        fx_z63_wav_shutter_rollback(port);
+        fx_z63_wav_shutter_port_reset(port);
         break;
     case Z63_FEATURE_NLOG_NR:
         {

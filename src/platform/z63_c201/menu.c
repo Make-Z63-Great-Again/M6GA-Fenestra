@@ -9,8 +9,6 @@
 #include "photo_tools.h"
 #include "photo_enhance_menu.h"
 #include "nraw.h"
-#include "wav_shutter.h"
-#include "sound_layout.h"
 #include "item51_runtime.h"
 #include "log_interlock.h"
 #include "nlog_nr_runtime.h"
@@ -23,6 +21,7 @@
 #include "af_overlay.h"
 #include "af_overlay_menu.h"
 #include "save_diag.h"
+#include "sdk_services/z63_wav_shutter.h"
 #include "sdk_services/z63_dehaze.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu_internal.h"
@@ -517,7 +516,7 @@ static uint32_t handled(void *context) {
         (void)context; \
         FxZ63Menu *state = menu_state(); \
         if (state && state->owner) \
-            (void)fx_z63_wav_shutter_select(state->owner, (value)); \
+            (void)fx_z63_wav_shutter_request(state->owner, (value)); \
         return 1u; \
     }
 #define NLONR_CHOICE(name, value) \
@@ -1152,6 +1151,36 @@ static int sync_layouts(FxZ63Menu *state) {
     return 1;
 }
 
+static int install_wav_menu(FxZ63Menu *state,const FxNativePage *sound,
+    const FxNativeDescriptor *desc,const FxNativeRow *stock_rows,const uintptr_t *stock_events) {
+    const FxZ63WavConfig *c=&fx_z63_wav_shutter_config_state;
+    if(!state||state->sound_installed)return 1;
+    if(!sound||!desc||!stock_rows||!stock_events||!c->sound_id)return 1;
+    state->sound_page=*sound;state->sound_descriptor=*desc;
+    state->sound_descriptor.rows=(uintptr_t)state->sound_rows;
+    state->sound_descriptor.events=(uintptr_t)state->sound_events;
+    state->sound_descriptor.count=FX_Z63_SOUND_ROWS;
+    state->sound_page.descriptor=(uintptr_t)&state->sound_descriptor;
+    if(fx_z63_wav_shutter_sound_layout_hook(state->sound_rows,state->sound_events,
+       state->sound_extra,stock_rows,stock_events,FX_Z63_SOUND_STOCK_ROWS,
+       (uintptr_t)handled)!=FX_OK)return 0;
+    static const uintptr_t actions[5]={(uintptr_t)select_wav_off,(uintptr_t)select_wav_1,
+        (uintptr_t)select_wav_2,(uintptr_t)select_wav_3,(uintptr_t)select_wav_4};
+    FxNativeEntry entries[5];
+    for(uint32_t i=0u;i<5u;++i) {
+        entries[i]=(FxNativeEntry){c->option_text_base+i,c->option_row_base+i,0u,0u,actions[i],c->page_id};
+    }
+    static const uint32_t events4[4]={0x2b3u,0x2b8u,0x2ccu,0x2dbu};
+    const FxNativeMenuProfile p={&state->sound_page,&state->sound_rows[1],
+        (const FxNativeEvent *)(uintptr_t)stock_events[2],0x3f2u,0x2abu,
+        {events4[0],events4[1],events4[2],events4[3]},0x712u,FX_Z63_SOUND_PAGE};
+    const uintptr_t callbacks[5]={(uintptr_t)handled,(uintptr_t)handled,0x403c32c8u,
+        (uintptr_t)handled,(uintptr_t)handled};
+    if(fx_native_menu_build(&state->wav_menu,&p,c->page_id,c->title_text_id,
+       entries,5u,callbacks)!=FX_OK)return 0;
+    state->sound_installed=1u;return 1;
+}
+
 static int install_blacklevel_menu(FxZ63Menu *state, const FxNativeEvent *row29,
                                    const uintptr_t callbacks[5]) {
     if (!state || !callbacks || !state->monitor_installed || !state->stock_monitor_rows ||
@@ -1530,41 +1559,11 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     }
     (void)sync_layouts(state);
     if (sound && sound_descriptor && sound_rows && sound_events) {
-        state->sound_page = *sound;
-        state->sound_descriptor = *sound_descriptor;
-        state->sound_descriptor.rows = (uintptr_t)state->sound_rows;
-        state->sound_descriptor.events = (uintptr_t)state->sound_events;
-        state->sound_descriptor.count = FX_Z63_SOUND_ROWS;
-        state->sound_page.descriptor = (uintptr_t)&state->sound_descriptor;
-        const FxZ63SoundLayout sound_layout = {
-            .row_text = WAV_ROW_TEXT, .row_id = 0x7f50u,
-            .action = (uintptr_t)handled, .page = WAV_OPTION_PAGE,
-        };
-        const FxNativeEntry wav_entries[] = {
-            {WAV_OPT_TEXT, 0x7f60u, 0u, 0u, (uintptr_t)select_wav_off, WAV_OPTION_PAGE},
-            {WAV_OPT_TEXT + 1u, 0x7f61u, 0u, 0u, (uintptr_t)select_wav_1, WAV_OPTION_PAGE},
-            {WAV_OPT_TEXT + 2u, 0x7f62u, 0u, 0u, (uintptr_t)select_wav_2, WAV_OPTION_PAGE},
-            {WAV_OPT_TEXT + 3u, 0x7f63u, 0u, 0u, (uintptr_t)select_wav_3, WAV_OPTION_PAGE},
-            {WAV_OPT_TEXT + 4u, 0x7f64u, 0u, 0u, (uintptr_t)select_wav_4, WAV_OPTION_PAGE},
-        };
-        const FxNativeMenuProfile wav_profile = {
-            &state->sound_page, &state->sound_rows[1],
-            (const FxNativeEvent *)(uintptr_t)sound_events[2],
-            0x3f2u, 0x2abu, {0x2b3u, 0x2b8u, 0x2ccu, 0x2dbu},
-            0x712u, FX_Z63_SOUND_PAGE,
-        };
-        if (fx_z63_sound_layout(state->sound_rows, state->sound_events,
-                                state->sound_extra, sound_rows, sound_events,
-                                FX_Z63_SOUND_STOCK_ROWS, &sound_layout) != FX_OK ||
-            fx_native_menu_build(&state->wav_menu, &wav_profile,
-                                 WAV_OPTION_PAGE, WAV_TITLE_TEXT, wav_entries,
-                                 (uint32_t)(sizeof(wav_entries) /
-                                            sizeof(*wav_entries)),
-                                 callbacks) != FX_OK) {
+        if (!install_wav_menu(state, sound, sound_descriptor,
+                              sound_rows, sound_events)) {
             fx_card_boot_release(0, state);
             return;
         }
-        state->sound_installed = 1u;
     }
 
 #if defined(__aarch64__)
@@ -1994,7 +1993,8 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         page == FX_Z63_AF_OVERLAY_PAGE)
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (state && state->sound_installed &&
-        fx_z63_wav_shutter_allowed(state->owner) && page == WAV_OPTION_PAGE)
+        fx_z63_wav_shutter_allowed(state->owner) &&
+        page == WAV_OPTION_PAGE)
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (custom_option_page(page) || page == FX_Z63_PHOTO_SDR_PAGE ||
         page == WAV_OPTION_PAGE ||

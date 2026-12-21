@@ -12,7 +12,6 @@
 #include "movie_trace.h"
 #include "gyro_sidecar.h"
 #include "raw_precapture.h"
-#include "wav_shutter.h"
 #include "ai_models.h"
 #include "af_codec_gate_core.h"
 #include "sdk_services/z63_pixel_shift.h"
@@ -101,6 +100,10 @@ typedef union {
 _Static_assert(sizeof(FxZ63PixelShiftSlot) == 82544u,
                "preserve the pre-split FxZ63PortState layout");
 
+typedef struct {
+    uint64_t reserved[8];
+} FxZ63WavShutterSlot;
+
 typedef struct FxZ63PortState {
     /* The startup journal owns this boot's flag. Settings use a fresh card snapshot. */
     FxStartup startup;
@@ -120,7 +123,7 @@ typedef struct FxZ63PortState {
     FxZ63MovieTrace movie_trace;
     FxZ63GyroSidecar gyro;
     FxZ63PcRing precapture;
-    FxZ63WavShutter wav_shutter;
+    FxZ63WavShutterSlot wav_shutter;
     FxZ63AiModels ai;
     struct FxZ63AfOverlayMenu *af_overlay_menu;
     afcg_state af_overlay_state;

@@ -87,7 +87,7 @@ class Z63ServiceTests(unittest.TestCase):
             "z63.gate", "z63.prores", "camera.video.codec_nraw",
             "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
             "z63.photo.tools", "camera.photo.enhance",
-            "z63.opengate", "z63.dehaze",
+            "z63.opengate", "z63.dehaze", "camera.photo.wav_shutter",
         ):
             self.assertIn(f'"{name}"', header)
 
