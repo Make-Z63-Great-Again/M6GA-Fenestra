@@ -190,14 +190,16 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     if (!state || fx_card_port_boot_aborted()) return;
     if (atomic_exchange_explicit(&s_app_ready_claimed, 1u, memory_order_acq_rel)) return;
     atomic_store_explicit(&s_app_ready_src, src, memory_order_release);
-    fx_z63_bootdiag_enable();
+    /* Table only: card I/O starts once the settings worker runs. */
     fx_z63_bootdiag_write(src == 1u ? "app_ready" : src == 2u ? "app_ready_late_gate" : "app_ready_late_ui");
+    fx_z63_bootdiag_enable();
     /* Boot record in the ring log so a DIAG.TXT store that fails at
      * APP_READY still leaves a readable trace (DIAG head / bridge). */
-    fx_z63_debug_log(&state->debug, 1u /* info */,
-                     (uint32_t)fx_card_boot_clock_ms(0),
-                     src == 1u ? "boot app_ready" : src == 2u ? "boot app_ready late(gate)" : "boot app_ready late(ui)");
     const uint64_t app_began = fx_card_boot_clock_ms(0);
+    state->boot_app_ready_ms = (uint32_t)app_began;
+    fx_z63_debug_log(&state->debug, 1u /* info */,
+                     (uint32_t)app_began,
+                     src == 1u ? "boot app_ready" : src == 2u ? "boot app_ready late(gate)" : "boot app_ready late(ui)");
     fx_z63_gyro_mark_app_ready(state);
     fx_z63_timing_begin();
 #if defined(__aarch64__)
@@ -205,6 +207,7 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     (void)fx_z63_assets_font_boot(state);
 #endif
     atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
+    fx_z63_bootdiag_set_app_ready(1u, src, state->boot_app_ready_ms, 0u);
     (void)fx_z63_fenestra_gate_r3d_retry(state);
     if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV)) {
         fx_z63_gyro_set_enabled(state, 1);
@@ -220,26 +223,23 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     fx_z63_menu_reserve(state);
     if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
         fx_z63_menu_install(state);
-    fx_z63_bootdiag_write("menu_install");
-    /* Persist legacy FXGT1/2/3 -> FXGT4 upgrade only AFTER menu_install
-     * so a slow or failing save can never hide or delay the menu. */
-    (void)fx_z63_fenestra_gate_persist_pending(state);
-    (void)fx_z63_diag_dump_now(state);
 #if defined(__aarch64__)
     /* After the Port menu: Fn3 touches only stock sites it does not use. */
     fx_z63_fn3_boot(state);
 #endif
     fx_z63_timing_end(FX_T_MENU_INSTALL);
     fx_z63_timing_set(FX_T_APP_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - app_began));
-    uint32_t worker_ms[16] = {0};
     uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
     if (workers > 16u) workers = 16u;
     for (uint32_t i = 0u; i < workers; ++i)
-        worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
-    fx_z63_timing_write(worker_ms, workers);
-    (void)fx_z63_boot_record_write(state);
-    /* Best effort only. APP_READY must not wait on card I/O. */
-    (void)fx_z63_diag_dump_now(state);
+        state->boot_worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
+    state->boot_worker_count = workers;
+    /* No card I/O from the Sysc dispatch: the file-service wait is refused
+     * outside task context (E_CTX) and the wrapper drops that error, so a
+     * write issued here returns 0 bytes on the camera. The settings worker
+     * writes BOOTDIAG, LOADTIME, BOOTREC, DIAG and any deferred FXGT upgrade
+     * save on its next tick (bits 1|2|4|8 = 15u). */
+    atomic_store_explicit(&state->boot_files_pending, 15u, memory_order_release);
 }
 
 uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {

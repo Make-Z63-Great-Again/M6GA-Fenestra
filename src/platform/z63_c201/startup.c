@@ -20,6 +20,48 @@ extern uint32_t fx_z63_port_app_ready_src(void) __attribute__((weak));
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
+__attribute__((weak)) uint32_t fx_z63_diag_dump_now(FxZ63PortState *state);
+__attribute__((weak)) uint32_t fx_z63_diag_last_step(void);
+
+/* LOADTIME/BOOTREC/DIAG and any deferred FXGT upgrade save are written here,
+ * from the settings worker, never from the Sysc APP_READY dispatch: on the
+ * camera a file write issued in that dispatch context returns 0 bytes, while
+ * this worker's writes land. */
+static void write_boot_files(FxZ63PortState *state) {
+    uint32_t pending = atomic_load_explicit(&state->boot_files_pending, memory_order_acquire);
+    if (!pending) return;
+    if (!atomic_compare_exchange_strong(&state->boot_files_pending, &pending, 0u)) return;
+    uint32_t again = 0u;
+    if (pending & 8u) {
+        if (fx_z63_fenestra_gate_persist_pending(state) < 0) again |= 8u;
+    }
+    if (pending & 2u) {
+        if (fx_z63_boot_record_write(state) != FX_OK) again |= 2u;
+    }
+    if ((pending & 4u) && fx_z63_diag_dump_now) {
+        if (fx_z63_diag_dump_now(state) != FX_OK) again |= 4u;
+    }
+    if (pending & 1u) {
+        uint32_t diag_step = fx_z63_diag_last_step ? fx_z63_diag_last_step() : 0u;
+        uint32_t ar_src = fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u;
+        uint32_t ar = atomic_load_explicit(&state->app_ready, memory_order_acquire);
+        fx_z63_bootdiag_set_app_ready(ar, ar_src, state->boot_app_ready_ms, diag_step);
+        if (fx_z63_bootdiag_write("menu_install") != FX_OK ||
+            fx_z63_timing_write(state->boot_worker_ms, state->boot_worker_count) != FX_OK)
+            again |= 1u;
+    } else if (again & 4u) {
+        uint32_t diag_step = fx_z63_diag_last_step ? fx_z63_diag_last_step() : 0u;
+        uint32_t ar_src = fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u;
+        uint32_t ar = atomic_load_explicit(&state->app_ready, memory_order_acquire);
+        fx_z63_bootdiag_set_app_ready(ar, ar_src, state->boot_app_ready_ms, diag_step);
+        again |= 1u;
+    }
+    /* The card may still be settling right after APP_READY: retry a failed
+     * file on later ticks, but never forever. */
+    if (again && atomic_fetch_add_explicit(&state->boot_files_retry, 1u, memory_order_relaxed) < 32u)
+        atomic_fetch_or_explicit(&state->boot_files_pending, again, memory_order_release);
+}
+
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
     if (state && !atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
@@ -33,6 +75,8 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     }
     if (state)
         fx_z63_gyro_tick(state);
+    if (state)
+        write_boot_files(state);
     if (fx_z63_prores_service) fx_z63_prores_service(state);
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     fx_z63_movie_trace_tick(state);
@@ -496,11 +540,15 @@ FxResult fx_z63_boot_record_write(FxZ63PortState *state) {
     static char text[3072];
     const uint32_t len = bootrec_build(state, text, (uint32_t)sizeof(text) - 1u);
     text[len] = '\0';
-    (void)fx_z63_journal_native_remove(BOOTREC_PATH);
+    state->bootrec_rc[0] = fx_z63_journal_native_remove(BOOTREC_PATH);
     int32_t fd = fx_z63_journal_native_open(BOOTREC_PATH, 0x302u, FX_Z63_WRITE_ATTR);
+    state->bootrec_rc[1] = (uint32_t)fd;
     if (fd < 0) return FX_IO;
     uint32_t written = 0u;
     uint32_t rc = fx_z63_journal_native_write(fd, text, len, &written, 0);
     uint32_t closed = fx_card_boot_close(0, fd);
+    state->bootrec_rc[2] = rc;
+    state->bootrec_rc[3] = closed;
+    state->bootrec_rc[4] = written;
     return rc == 0u && written == len && closed == 0u ? FX_OK : FX_IO;
 }
