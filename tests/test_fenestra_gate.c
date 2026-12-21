@@ -603,8 +603,12 @@ static void test_first_boot_and_gate(void)
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_DEHAZE, 0) == 0);
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_DEHAZE, 1) ==
            Z63_GATE_ERR_ARM);
-    assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_DEHAZE));
+    /* Arm failure must keep the user's persisted preference intact while
+     * leaving the feature unarmed/disallowed. */
+    assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_DEHAZE));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "dehaze"));
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_DEHAZE, 0) == 0);
+    assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_DEHAZE));
     h.fail_arm_id = 0;
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_PIXEL_SHIFT, 1) == 0);
     assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_PIXEL_SHIFT));

@@ -411,7 +411,9 @@ int z63_extension_gate_set_feature(z63_extension_gate_t *gate,
         gate->enabled_mask |= bit;
         result = arm_entry(gate, (uint32_t)index);
         if (result < 0) {
-            gate->enabled_mask &= ~bit;
+            /* Keep the user's persisted preference intact when arming fails
+             * transiently (e.g. plugin callback not yet attached); arm_entry()
+             * already recorded failed_arm_mask and left armed=0. */
             (void)disable_entry(gate, (uint32_t)index);
         }
     } else {
