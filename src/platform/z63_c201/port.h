@@ -247,7 +247,30 @@ typedef struct FxZ63PortState {
     volatile uint32_t bootrec_rc[5];
     /* Appended last: WLM-published record-session policy. */
     FxZ63RecordHook record_hook;
+    /* Appended last: last-activity trail for post-mortem of a random freeze.
+     * Memory only; never written to the card outside the existing DIAG dump. */
+    _Atomic uint32_t last_act_code;
+    _Atomic uint32_t last_act_tick;
 } FxZ63PortState;
+
+/* last_act_code values (0 = none recorded yet). */
+enum {
+    FX_Z63_ACT_APP_READY = 1u,
+    FX_Z63_ACT_MENU = 2u,
+    FX_Z63_ACT_REC_START = 3u,
+    FX_Z63_ACT_REC_STOP = 4u,
+    FX_Z63_ACT_SHUTDOWN = 5u,
+    FX_Z63_ACT_FONT_RETRY = 6u
+};
+
+static inline void fx_z63_note_activity(FxZ63PortState *state, uint32_t code)
+{
+    if (!state) return;
+    atomic_store_explicit(&state->last_act_code, code, memory_order_relaxed);
+    atomic_store_explicit(&state->last_act_tick,
+                          atomic_load_explicit(&state->maintenance_ticks, memory_order_relaxed),
+                          memory_order_relaxed);
+}
 
 /* menu_install_reason codes (0 = installed OK). */
 enum {

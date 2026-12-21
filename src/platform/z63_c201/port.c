@@ -219,6 +219,7 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     (void)fx_z63_assets_font_boot(state);
 #endif
     atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
+    fx_z63_note_activity(state, FX_Z63_ACT_APP_READY);
     fx_z63_bootdiag_set_app_ready(1u, src, state->boot_app_ready_ms, 0u);
     (void)fx_z63_fenestra_gate_r3d_retry(state);
     if (fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_GYRO_GCSV)) {

@@ -2022,6 +2022,7 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0u;
 #if defined(__aarch64__)
     FxZ63Menu *state = menu_state();
+    if (state && state->owner) fx_z63_note_activity(state->owner, FX_Z63_ACT_MENU);
     /* This runs on the UI thread and a scan reads the card, so only the pages
      * that show the LUT list pay for it. */
     if (state && (page == LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE))

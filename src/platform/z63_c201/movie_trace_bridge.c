@@ -563,6 +563,7 @@ uint32_t fx_z63_card_seek64(int32_t fd, int64_t offset, uint32_t whence, uint64_
 void fx_z63_movie_record_started(FxZ63PortState *port)
 {
     if (!port || !fx_z63_item51_master(&port->item51)) return;
+    fx_z63_note_activity(port, FX_Z63_ACT_REC_START);
     FxZ63MovieTrace *trace = &port->movie_trace;
     clear_commands(trace);
     atomic_store_explicit(&trace->suspended, 0u, memory_order_relaxed);
@@ -572,6 +573,7 @@ void fx_z63_movie_record_started(FxZ63PortState *port)
 void fx_z63_movie_record_stopped(FxZ63PortState *port)
 {
     if (!port) return;
+    fx_z63_note_activity(port, FX_Z63_ACT_REC_STOP);
     FxZ63MovieTrace *trace = &port->movie_trace;
     clear_commands(trace);
     atomic_fetch_add_explicit(&trace->session_epoch, 1u, memory_order_acq_rel);

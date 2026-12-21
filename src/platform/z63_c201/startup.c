@@ -289,6 +289,7 @@ FxResult fx_z63_startup_arm(FxZ63PortState *state) {
 }
 
 FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *state) {
+    fx_z63_note_activity(state, FX_Z63_ACT_SHUTDOWN);
     static const FxStartupFileProfile profile={cleanup_open,cleanup_read,deny_write,close_record,cleanup_remove,
         JOURNAL_PATHS,UINT32_C(0x80000010)};
     const _Atomic uint32_t enabled=1u;

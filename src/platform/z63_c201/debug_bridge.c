@@ -1372,6 +1372,18 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u64(buf, cap, pos, state->assets_log_cave_read);
     pos = diag_append_str(buf, cap, pos, "\nassets_log_cave_write=");
     pos = diag_append_u64(buf, cap, pos, state->assets_log_cave_write);
+    /* Freeze trail: maintenance tick (33 ms each) and the last noted activity,
+     * memory only. DIAG.TXT on the card is refreshed by the existing debounced
+     * dump, so after a freeze it shows how long and where the camera ran. */
+    pos = diag_append_str(buf, cap, pos, "\ntick=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->maintenance_ticks, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, " last_act=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->last_act_code, memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, ":");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->last_act_tick, memory_order_relaxed));
     pos = diag_append_str(buf, cap, pos, "\ngamut_probe=");
     z63_log_gamut_probe_t probe;
     if (backend && z63_log_gamut_probe_io(&backend->log, &probe) == 0) {
