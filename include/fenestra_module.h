@@ -84,6 +84,7 @@ typedef struct {
     uint32_t prepared;
     uint32_t entry_abi;
     FxModuleStacks stacks;
+    uint32_t explicit_stacks;
 } FxModule;
 
 /* Run validated .init_array constructors in an already-relocated, sealed image. */

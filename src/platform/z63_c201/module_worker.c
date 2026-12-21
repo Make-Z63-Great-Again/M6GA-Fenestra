@@ -33,6 +33,15 @@ struct FxZ63ModuleWorker {
 
 static _Atomic uint32_t heap_reserved;
 
+#if defined(__aarch64__)
+_Static_assert(FX_MODULE_NATIVE_STACK_MIN<=32768u,"worker native stack minimum");
+_Static_assert(FX_MODULE_USER_STACK_MIN<=16384u,"worker user stack minimum");
+#endif
+static FxModuleStacks worker_stacks(const FxDiscoveredModule *entry) {
+    if(entry->explicit_stacks)return entry->stacks;
+    return (FxModuleStacks){32768u,16384u};
+}
+
 static FxResult dispatch(void *context,const FxServiceRequest *q,FxServiceReply *a) {
     return fx_platform_dispatch(context,q,a);
 }
@@ -159,8 +168,9 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
        !entry->budget_ms || entry->budget_ms>100u ||
        entry->period_ms<10u || entry->period_ms>1000u)return FX_ARGUMENT;
     if(!fx_z63_port_can_start_workers())return FX_CAPABILITY;
+    FxModuleStacks stacks=worker_stacks(entry);
     FxExecLayout layout;
-    FxResult r=fx_z63_session_layout_stacks(entry->bytes,entry->image_bytes,entry->stacks,&layout);
+    FxResult r=fx_z63_session_layout_stacks(entry->bytes,entry->image_bytes,stacks,&layout);
     if(r!=FX_OK)return r;
     const uint32_t scope_bytes=layout.bytes+4096u, worker_bytes=(uint32_t)sizeof(FxZ63ModuleWorker);
     /* Refuse before asking the stock allocator, so the heap is never drained
@@ -192,7 +202,7 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
         uint32_t caps=(entry->required|entry->optional)&FX_Z63_SDK_CAPS;
         r=fx_platform_init(&w->platform,fx_z63_sdk_platform(),owner,generation,caps);
         if(r==FX_OK)r=fx_z63_session_init_stacks(scope,layout.bytes+4096u,entry->bytes,entry->image_bytes,
-            entry->stacks,&w->session,&w->buffers);
+            stacks,&w->session,&w->buffers);
         if(r==FX_OK) {
             fx_service_init(&w->service,owner,generation,caps,(FxServiceBackend){&w->platform,dispatch,stop});
             if(fx_z63_port_can_start_workers()) {

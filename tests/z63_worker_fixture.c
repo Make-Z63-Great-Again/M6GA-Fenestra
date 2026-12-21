@@ -18,6 +18,7 @@ static uint32_t allocations,releases,creates,resumes,invocations,stops;
 static uint32_t delays,delayed_ticks;
 static uint32_t requested_bytes;
 static int admitted,create_failure,resume_failure,close_on_create,primary;
+static FxModuleStacks layout_stacks,init_stacks;
 
 FxZ63PortState *fx_z63_port_state(void) { return 0; }
 void fx_z63_prores_service(FxZ63PortState *state) { (void)state; }
@@ -65,7 +66,7 @@ int32_t fx_z63_native_task_create(const void *args) {
     memcpy(&entry,task+16,sizeof(entry));
     memcpy(&stack_bytes,task+32,sizeof(stack_bytes));
     memcpy(&stack,task+40,sizeof(stack));
-    assert(context && entry && stack && stack_bytes==65536u);
+    assert(context && entry && stack && stack_bytes==layout_stacks.native_bytes);
     if(close_on_create)admitted=0;
     return create_failure?-1:7;
 }
@@ -99,14 +100,14 @@ FxResult fx_service_dispatch(FxServiceOwner *s,const FxServiceRequest *q,FxServi
 }
 FxResult fx_service_stop(FxServiceOwner *s) { (void)s; ++stops; return FX_OK; }
 FxResult fx_z63_session_layout_stacks(uint32_t package,uint32_t image,FxModuleStacks stacks,FxExecLayout *l) {
-    (void)package; (void)image; (void)stacks; l->bytes=65536u; return FX_OK;
+    (void)package; (void)image; layout_stacks=stacks; l->bytes=65536u; return FX_OK;
 }
 FxResult fx_z63_session_init_stacks(void *p,uint32_t bytes,uint32_t package,uint32_t image,FxModuleStacks stacks,
                                    FxZ63ModuleSession **s,FxZ63SessionBuffers *b) {
-    (void)bytes; (void)package; (void)image; (void)stacks;
+    (void)bytes; (void)package; (void)image; init_stacks=stacks;
     static FxServiceModule api;
     *s=(FxZ63ModuleSession *)p;
-    *b=(FxZ63SessionBuffers){.api=&api,.exchange=&exchange,.kernel_stack=p,.stack_bytes=65536u};
+    *b=(FxZ63SessionBuffers){.api=&api,.exchange=&exchange,.kernel_stack=p,.stack_bytes=layout_stacks.native_bytes};
     return FX_OK;
 }
 FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native,const char *logical,uint32_t bytes,
@@ -126,6 +127,12 @@ int fx_z63_session_pending(const FxZ63ModuleSession *s) { (void)s; return 0; }
 FxResult fx_z63_session_close(FxZ63ModuleSession *s) { assert(s); return FX_OK; }
 void fx_z63_session_stack_water(const FxZ63ModuleSession *s,uint32_t *native_used,uint32_t *user_used) {
     assert(s); *native_used=1234u; *user_used=5678u;
+}
+
+/* stack_bytes sits at offset 32 of the FxZ63NativeTask the worker hands to
+ * fx_z63_native_task_create (see the create stub below). */
+static uint64_t created_stack_bytes(void) {
+    uint64_t bytes=0;memcpy(&bytes,task+32,sizeof(bytes));return bytes;
 }
 
 static void reset(void) {
@@ -166,6 +173,9 @@ int main(void) {
 
     reset();admitted=1;worker=0;
     assert(fx_z63_worker_start(&entry,1u,1u,&worker,0)==FX_OK && worker);
+    assert(layout_stacks.native_bytes==32768u && layout_stacks.user_bytes==16384u);
+    assert(init_stacks.native_bytes==32768u && init_stacks.user_bytes==16384u);
+    assert(created_stack_bytes()==32768u);
     assert(fx_z63_worker_runtime_enabled(worker)==1u);
     assert(fx_z63_worker_set_runtime_enabled(worker,0u)==1);
     assert(fx_z63_worker_runtime_enabled(worker)==0u);
@@ -175,6 +185,14 @@ int main(void) {
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u && !invocations);
 
     FxDiscoveredModule compose=entry;
+    FxDiscoveredModule explicit_v3=entry;
+    explicit_v3.explicit_stacks=1u;
+    explicit_v3.stacks=(FxModuleStacks){49152u,8192u};
+    reset();admitted=1;worker=0;
+    assert(fx_z63_worker_start(&explicit_v3,1u,1u,&worker,0)==FX_OK && worker);
+    assert(layout_stacks.native_bytes==49152u && layout_stacks.user_bytes==8192u);
+    assert(init_stacks.native_bytes==49152u && init_stacks.user_bytes==8192u);
+    assert(created_stack_bytes()==49152u);
     reset();admitted=1;worker=0;
     strcpy(compose.file,"1234567890123456789012345678.wlm");
     assert(fx_z63_worker_start(&compose,4u,1u,&worker,&fail)==FX_ARGUMENT && !allocations && fail.kind==FX_Z63_PLUGIN_FAIL_OTHER);
@@ -218,9 +236,9 @@ int main(void) {
     }
     /* scope (65536+4096) plus the worker record. */
     assert(unit>69632u);
-    /* The five workers created above still hold their claims, as on the
+    /* The six workers created above still hold their claims, as on the
      * camera until reboot. */
-    assert(started+5u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
+    assert(started+6u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
     reset();
     return 0;
 }

@@ -6,8 +6,8 @@
 #include "fenestra_api.h"
 #include "fenestra_exec.h"
 #include "fenestra_accounting.h"
-/* v1/v2 wrappers retain 64KiB stacks. Explicit v3 needs the same stack
- * declaration at planning and init; the loaded package is checked again. */
+/* v1/v2 wrappers carry no stack fields, so the worker picks their runtime
+ * defaults. Explicit v3 must match its declared stacks at load time. */
 FxResult fx_z63_session_layout(uint32_t package_bytes,uint32_t image_bytes,FxExecLayout *);
 FxResult fx_z63_session_layout_stacks(uint32_t package_bytes,uint32_t image_bytes,FxModuleStacks,FxExecLayout *);
 typedef struct FxZ63ModuleSession FxZ63ModuleSession;

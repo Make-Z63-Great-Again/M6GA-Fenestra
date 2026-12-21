@@ -210,8 +210,9 @@ FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native_path,const
     if(r==FX_OK)r=cleanup;
     if(r==FX_OK)r=fx_loader_source_released(&s->stage.loader);
     if(r==FX_OK && s->stage.loader.module.entry_abi!=FX_MODULE_ENTRY_SERVICES)r=FX_CAPABILITY;
-    if(r==FX_OK && (s->stage.loader.module.stacks.native_bytes!=s->layout.native_stack_bytes ||
-                   s->stage.loader.module.stacks.user_bytes!=s->layout.user_stack_bytes))r=FX_INTEGRITY;
+    if(r==FX_OK && s->stage.loader.module.explicit_stacks &&
+       (s->stage.loader.module.stacks.native_bytes!=s->layout.native_stack_bytes ||
+        s->stage.loader.module.stacks.user_bytes!=s->layout.user_stack_bytes))r=FX_INTEGRITY;
     if(r==FX_OK) {
         fx_core_image_bounds(&s->image_bounds);
         r=fx_z63_space_init(&s->private_space,s->private_tables,s->layout.tables,s,identity);

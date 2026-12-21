@@ -241,6 +241,7 @@ FxResult fx_modules_discover_accounted_ex(const FxModuleDirectory *io,const uint
         descriptor.required=(uint32_t)module.required_capabilities;
         descriptor.optional=module.optional_capabilities;
         descriptor.stacks=module.stacks;descriptor.entry_abi=module.entry_abi;
+        descriptor.explicit_stacks=module.explicit_stacks;
         descriptor.period_ms=module.period_ms?module.period_ms:FX_MODULE_PERIOD_DEFAULT;
         descriptor.budget_ms=module.budget_ms?module.budget_ms:FX_MODULE_BUDGET_DEFAULT;
         found.entries=found.index.records;found.entries[slot]=descriptor;found.count=found.index.count;

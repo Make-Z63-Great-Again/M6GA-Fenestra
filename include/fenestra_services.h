@@ -59,6 +59,7 @@ typedef struct {
     FxModuleStacks stacks;
     uint32_t entry_abi;
     uint32_t preflight_only; /* 1: header-only preflight; full body SHA-256 checked on load (SL-11). */
+    uint32_t explicit_stacks; /* v3 declares both stacks; v1/v2 use runtime defaults. */
 } FxDiscoveredModule;
 /* Discovery owns this movable, transient RAM vector. No native callback may
  * retain an entry pointer. Runtime owners copy descriptors into stable state.
