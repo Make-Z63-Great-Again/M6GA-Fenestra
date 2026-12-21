@@ -268,11 +268,6 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
     atomic_fetch_add_explicit(&gyro->path_captured, 1u, memory_order_relaxed);
 }
 
-void fx_z63_gyro_tick(FxZ63PortState *port)
-{
-    (void)port;
-}
-
 void fx_z63_gyro_init(FxZ63PortState *port)
 {
     if (!port) return;

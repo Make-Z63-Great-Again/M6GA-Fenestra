@@ -73,8 +73,6 @@ extern _Atomic uint32_t fx_z63_gyro_hook_armed;
 uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj);
 /* Capture the raw created movie path for the plugin. */
 void fx_z63_gyro_note_video_open(const char *path, int created);
-/* 33 ms maintenance tick: drain the ring while recording. */
-void fx_z63_gyro_tick(struct FxZ63PortState *port);
 /* Startup (settings worker entry) and shutdown (worker exit). */
 void fx_z63_gyro_init(struct FxZ63PortState *port);
 void fx_z63_gyro_finish(struct FxZ63PortState *port);
