@@ -2,10 +2,8 @@
 import hashlib
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,29 +42,21 @@ class Fn3Tests(unittest.TestCase):
                  if change.address in (layout.ALLOW_ROLE, layout.TEXT_BIND)}
         self.assertEqual(entry, {layout.ALLOW_ROLE, layout.TEXT_BIND})
 
-    def test_installer_fail_closed_and_restore(self):
-        eg = stock_eg()
-        compiler = shutil.which("clang") or shutil.which("gcc")
-        if eg is None or compiler is None:
-            self.skipTest("needs the C2.01 EG image and Clang or GCC")
-        build = ROOT / "build"
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="z63-fn3-", dir=build) as temporary:
-            out = Path(temporary)
-            layout.write_header(out / "fn3_layout.h", eg, layout.build_candidate(eg))
-            binary = out / "fixture.exe"
-            command = [
-                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                "-Wshadow", "-I", "include", "-I", "src", "-I", "src/platform/z63_c201",
-                "-I", str(out), "tests/z63_fn3_fixture.c", "-o", str(binary),
-            ]
-            built = subprocess.run(command, cwd=ROOT, capture_output=True,
-                                   text=True, timeout=180)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            ran = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
-                                 text=True, timeout=30)
-            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-            self.assertIn("PASS", ran.stdout)
+    def test_installer_policy_moved_to_plugin_callback(self):
+        builder = (ROOT / "host/build_z63_card_port.py").read_text(encoding="utf-8")
+        self.assertNotIn("'src/platform/z63_c201/fn3.c'", builder)
+        self.assertIn("'src/platform/z63_c201/fn3_report.S'", builder)
+        self.assertIn("'src/platform/z63_c201/sdk_services/z63_fn3.c'", builder)
+        self.assertIn("'src/platform/z63_c201/sdk_services/z63_callbacks.c'", builder)
+        self.assertFalse((ROOT / "src/platform/z63_c201/fn3.c").exists())
+        self.assertTrue((ROOT / "src/platform/z63_c201/fn3_report.S").is_file())
+        adapter = (ROOT / "src/platform/z63_c201/sdk_services/z63_fn3.c").read_text(
+            encoding="utf-8")
+        for old_policy in ("fn3_native_patches", "fn3_native_pages",
+                           "fn3_native_blobs", "fn3_cfg_crc32", "cfg_restore"):
+            self.assertNotIn(old_policy, adapter)
+        port = (ROOT / "src/platform/z63_c201/port.c").read_text(encoding="utf-8")
+        self.assertEqual(port.count("fx_z63_fn3_boot(state)"), 1)
 
     @unittest.skipUnless(
         os.environ.get("FENESTRA_Z63_ORIGINAL") or os.environ.get("Z63_STOCK_EG_201"),

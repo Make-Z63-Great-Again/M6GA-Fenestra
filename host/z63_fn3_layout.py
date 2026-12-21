@@ -375,6 +375,10 @@ def write_header(path, eg, plan):
         " * (local stock image identity checked at build). Do not edit. */",
         f"#define FN3_NATIVE_LABEL_SLOT {TEXT_SLOT}u",
         f"#define FN3_NATIVE_PATCH_COUNT {len(words)}u",
+        "#define FN3_HOOK UINT64_C(0x40D2BD94)",
+        "#define FN3_HOOK_STOCK 0x17FFFE31u",
+        "#define FN3_HOOK_PREV_WORD 0xF9400400u",
+        "#define FN3_REPORT_CAVE UINT64_C(0x416F6000)",
     ]
     for name, block in (("arena", arena), ("text", text)):
         lines.append(f"static const uint8_t fn3_{name}_bytes[] = {{")

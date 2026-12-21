@@ -20,6 +20,12 @@ param(
     # wlm-src module (or adds it when it only lives in M6GA-Plugins).
     [string[]]$PluginDir = @(),
 
+    # Optional explicit WLM selection. Used for <=8-plugin QEMU test cards.
+    [string[]]$WlmIds = @(),
+
+    # Optional prebuilt card-core directory (FENESTRA\BOOT.BIN, core.json,
+    # main.bin). Business/Port-only changes must reuse it instead of rebuilding.
+    [string]$CoreInput,
     [ValidateRange(1, 256)]
     [int]$Jobs = [Environment]::ProcessorCount
 )
@@ -393,6 +399,11 @@ foreach ($dir in $PluginDir) {
 $scriptFingerprint = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $toolchainToken = Get-ToolchainToken
 $coreDir = Join-Path $buildRoot 'core'
+$externalCore = $false
+if ($CoreInput) {
+    $coreDir = Get-ExistingDirectory -Path $CoreInput -Label 'CoreInput'
+    $externalCore = $true
+}
 $portDir = Join-Path $buildRoot 'port'
 $wlmDir = Join-Path $buildRoot 'wlm'
 $wlmFen = Join-Path $wlmDir 'FENESTRA'
@@ -413,7 +424,15 @@ $coreRequired = @(
 )
 
 $buildWatch = [Diagnostics.Stopwatch]::StartNew()
-if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'core.json') -Fingerprint $coreFp -Root $buildRoot -RequiredFiles $coreRequired) {
+if ($externalCore) {
+    foreach ($relative in @('FENESTRA\BOOT.BIN', 'core.json', 'main.bin', 'main.elf')) {
+        $candidate = Join-Path $coreDir $relative
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            throw "CoreDir lacks required card-core output: $candidate"
+        }
+    }
+    Write-Host "[card-pkg] card-core reuse $coreDir"
+} elseif (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'core.json') -Fingerprint $coreFp -Root $buildRoot -RequiredFiles $coreRequired) {
     Write-Host "[card-pkg] card-core cache hit"
 } else {
     Write-Host "[card-pkg] card-core (-j $Jobs)"
@@ -471,13 +490,30 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'port.json') -Fingerprint 
     )
 }
 
-$wlmIds = @(
-    'ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
-    'false_color', 'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr',
-    'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut'
-)
-foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
-    if ($wlmIds -notcontains $id) { $wlmIds += $id }
+if ($WlmIds.Count -gt 0) {
+    if ($WlmIds.Count -gt 8) { throw "A QEMU test card may contain at most 8 WLM plugins" }
+    $wlmIds = @($WlmIds | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() } | Sort-Object -Unique)
+    foreach ($id in $wlmIds) {
+        if ($id -notmatch '^[a-z0-9_]+$') { throw "Invalid WLM id: $id" }
+    }
+} else {
+    $wlmIds = @(
+        'ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
+        'false_color', 'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr',
+        'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut'
+    )
+    foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
+        if ($wlmIds -notcontains $id) { $wlmIds += $id }
+    }
+}
+foreach ($id in $wlmIds) {
+    if ($pluginOverrides.ContainsKey($id) -or
+        @('ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
+          'false_color', 'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr',
+          'photo_presets', 'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut') -contains $id) {
+        continue
+    }
+    throw "Unknown WLM id: $id"
 }
 $wlmFp = Get-SourceFingerprint -Paths (@(
     (Join-Path $script:WorktreeFull 'include'),
@@ -487,7 +523,8 @@ $wlmFp = Get-SourceFingerprint -Paths (@(
     (Join-Path $script:WorktreeFull 'modules'),
     (Join-Path $script:WorktreeFull 'fenestra.py')
 ) + @($pluginOverrides.Values | ForEach-Object { $_.Path })) -Tokens @(
-    "script=$scriptFingerprint", "toolchain=$toolchainToken")
+    "script=$scriptFingerprint", "toolchain=$toolchainToken",
+    "wlm_ids=$($wlmIds -join ',')")
 $wlmRequired = @()
 foreach ($id in $wlmIds) {
     $wlmRequired += (Join-Path $wlmFen ($id + '.wlm'))
@@ -500,14 +537,40 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $
     Reset-PathInside -Path $wlmDir -Root $buildRoot
     New-Item -ItemType Directory -Path $wlmFen -Force | Out-Null
 
-    Invoke-NativeLogged -Name '14 localized WLM modules' -Exe $Python -Arguments @(
-        '-B', (Join-Path $script:WorktreeFull 'wlm-src\build_wlm.py'),
-        '--fenestra-sdk', $script:WorktreeFull,
-        '--python', $Python,
-        '--output-dir', $wlmFen
-    ) -LogPath (Join-Path $logDir 'wlm-14.log')
+    $legacyIds = @($wlmIds | Where-Object { -not $pluginOverrides.ContainsKey($_) })
+    if ($legacyIds.Count -gt 0) {
+        Invoke-NativeLogged -Name '14 localized WLM modules' -Exe $Python -Arguments @(
+            '-B', (Join-Path $script:WorktreeFull 'wlm-src\build_wlm.py'),
+            '--fenestra-sdk', $script:WorktreeFull,
+            '--python', $Python,
+            '--output-dir', $wlmFen
+        ) -LogPath (Join-Path $logDir 'wlm-14.log')
+    }
+
+    if ($legacyIds -contains 'debug_bridge') {
+        $debugSource = Join-Path $script:WorktreeFull 'modules\debug_bridge\module.c'
+        if (-not (Test-Path -LiteralPath $debugSource -PathType Leaf)) {
+            throw "Missing debug_bridge module source: $debugSource"
+        }
+        Reset-PathInside -Path $debugBridgeOut -Root $buildRoot
+        Invoke-NativeLogged -Name 'debug_bridge WLM' -Exe $Python -Arguments @(
+            '-B', (Join-Path $script:WorktreeFull 'fenestra.py'),
+            'module', $debugSource,
+            '--id', 'debug_bridge', '--portable', '--required', '0x310000',
+            '--emit-manifest', '--output-dir', $debugBridgeOut, '--overwrite'
+        ) -LogPath (Join-Path $logDir 'wlm-debug-bridge.log')
+        foreach ($name in @('debug_bridge.wlm', 'debug_bridge.manifest.json')) {
+            $sourceFile = Join-Path $debugBridgeOut $name
+            if (-not (Test-Path -LiteralPath $sourceFile -PathType Leaf)) {
+                throw "debug_bridge build did not produce $sourceFile"
+            }
+            Copy-Item -LiteralPath $sourceFile -Destination (Join-Path $wlmFen $name) -Force
+        }
+        Reset-PathInside -Path $debugBridgeOut -Root $buildRoot
+    }
 
     foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
+        if ($wlmIds -notcontains $id) { continue }
         $override = $pluginOverrides[$id]
         $manifest = $override.Manifest
         $pluginPath = $override.Path
@@ -526,10 +589,19 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $
         )
         if ($manifest.feature_id) { $moduleArgs += @('--feature-id', [string]$manifest.feature_id) }
         foreach ($inc in @($manifest.includes)) {
-            $moduleArgs += @('--include-dir', (Join-Path $pluginPath ([string]$inc)))
+            if ($inc) { $moduleArgs += @('--include-dir', (Join-Path $pluginPath ([string]$inc))) }
+        }
+        if ($id -eq 'fn3') {
+            $generated = Join-Path $overrideDir 'generated'
+            New-Item -ItemType Directory -Path $generated -Force | Out-Null
+            Invoke-NativeLogged -Name 'fn3 layout generation' -Exe $Python -Arguments @(
+                '-B', (Join-Path $script:WorktreeFull 'host\z63_fn3_layout.py'),
+                $StockEg, (Join-Path $generated 'fn3_layout.h')
+            ) -LogPath (Join-Path $logDir 'plugin-fn3-layout.log')
+            $moduleArgs += @('--include-dir', $generated)
         }
         foreach ($src in @($manifest.sources)) {
-            $moduleArgs += @('--source', (Join-Path $pluginPath ([string]$src)))
+            if ($src) { $moduleArgs += @('--source', (Join-Path $pluginPath ([string]$src))) }
         }
         foreach ($svc in @($manifest.requires)) {
             $moduleArgs += @('--requires', ('service:' + [string]$svc))
@@ -552,26 +624,6 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $
         Copy-Item -LiteralPath $builtManifest -Destination (Join-Path $wlmFen ($id + '.manifest.json')) -Force
         Reset-PathInside -Path $overrideDir -Root $buildRoot
     }
-
-    $debugSource = Join-Path $script:WorktreeFull 'modules\debug_bridge\module.c'
-    if (-not (Test-Path -LiteralPath $debugSource -PathType Leaf)) {
-        throw "Missing debug_bridge module source: $debugSource"
-    }
-    Reset-PathInside -Path $debugBridgeOut -Root $buildRoot
-    Invoke-NativeLogged -Name 'debug_bridge WLM' -Exe $Python -Arguments @(
-        '-B', (Join-Path $script:WorktreeFull 'fenestra.py'),
-        'module', $debugSource,
-        '--id', 'debug_bridge', '--portable', '--required', '0x310000',
-        '--emit-manifest', '--output-dir', $debugBridgeOut, '--overwrite'
-    ) -LogPath (Join-Path $logDir 'wlm-debug-bridge.log')
-    foreach ($name in @('debug_bridge.wlm', 'debug_bridge.manifest.json')) {
-        $sourceFile = Join-Path $debugBridgeOut $name
-        if (-not (Test-Path -LiteralPath $sourceFile -PathType Leaf)) {
-            throw "debug_bridge build did not produce $sourceFile"
-        }
-        Copy-Item -LiteralPath $sourceFile -Destination (Join-Path $wlmFen $name) -Force
-    }
-    Reset-PathInside -Path $debugBridgeOut -Root $buildRoot
 
     foreach ($file in $wlmRequired) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "WLM build did not produce $file" }
