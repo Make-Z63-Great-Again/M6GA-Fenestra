@@ -61,6 +61,13 @@ enum {
     FX_Z63_NRAW_OPENGATE_4K = 4u,
     FX_Z63_NRAW_OPENGATE_6K = 6u,
 };
+/* Movie file types that share the Open Gate sensor geometry. The latch keeps
+ * the type it was raised for so a stale N-RAW latch cannot follow a ProRes
+ * recording, or the other way round. */
+enum {
+    FX_Z63_OPENGATE_FILE_PRORES_422 = 4u,
+    FX_Z63_OPENGATE_FILE_NRAW = 6u,
+};
 enum {
     FX_Z63_NRAW_RATE_59_94 = 4u,
     FX_Z63_NRAW_RATE_50 = 5u,
@@ -104,6 +111,9 @@ typedef struct {
     _Atomic uint32_t blacklevel_stills;
     _Atomic uint32_t af_overlay;
     _Atomic uint32_t opengate_kind, opengate_rate;
+    _Atomic uint32_t opengate_file_type;
+    /* DIAG counters: ProRes rate rows and sample descriptions rewritten. */
+    _Atomic uint32_t prores_og_row_hits, prores_og_container_hits;
     _Atomic uint32_t opengate_50p_qualified;
     /* Plan latch: the kind every geometry reader uses. Written only where stock
      * re-plans (the live-view applier) or the plan post-fix lowers it, never from
@@ -173,6 +183,9 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     atomic_init(&state->af_overlay, 0u);
     atomic_init(&state->opengate_kind, FX_Z63_NRAW_OPENGATE_OFF);
     atomic_init(&state->opengate_rate, 0u);
+    atomic_init(&state->opengate_file_type, FX_Z63_OPENGATE_FILE_NRAW);
+    atomic_init(&state->prores_og_row_hits, 0u);
+    atomic_init(&state->prores_og_container_hits, 0u);
     atomic_init(&state->opengate_50p_qualified, FX_Z63_OPEN_GATE_50P ? 1u : 0u);
     atomic_init(&state->opengate_latch, FX_Z63_NRAW_OPENGATE_OFF);
     atomic_init(&state->opengate_plan_mode, 0u);
@@ -204,7 +217,11 @@ void fx_z63_item51_reset_thermal_policy(struct FxZ63PortState *);
 int fx_z63_item51_select_af_overlay(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_qualify_opengate_50p(struct FxZ63PortState *, int);
 int fx_z63_item51_opengate_available(const struct FxZ63PortState *, uint32_t file_type);
+int fx_z63_opengate_file_supported(uint32_t file_type);
+int fx_z63_item51_opengate_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate);
 int fx_z63_item51_select_opengate(struct FxZ63PortState *, uint32_t, uint32_t);
+int fx_z63_item51_select_opengate_for_file(struct FxZ63PortState *, uint32_t, uint32_t,
+                                           uint32_t);
 int fx_z63_item51_choose_opengate_row(struct FxZ63PortState *, uint32_t, uint32_t);
 void fx_z63_item51_clear_opengate(struct FxZ63PortState *);
 int fx_z63_item51_h265_tier(const struct FxZ63PortState *, uint32_t *);

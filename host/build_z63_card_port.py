@@ -459,6 +459,7 @@ OPENGATE_FLAGS = (
     '--defsym=fx_z63_og_stock_lookup=0x403fefe0',
     '--defsym=fx_z63_og_stock_plan=0x4105d07c',
     '--defsym=fx_z63_og_stock_nraw_header=0x4109e61c',
+    '--defsym=fx_z63_og_stock_prores_container=0x40cefc9c',
     '--defsym=fx_z63_og_stock_applier=0x40f6f014',
     '--defsym=fx_z63_og_stock_dims=0x4105b32c',
     '--defsym=fx_z63_og_stock_memcpy=0x4163b5c0',
@@ -514,6 +515,23 @@ PRORES_ROW_ROUTES = (
 PRORES_ROW_FLAGS = (
     '--defsym=fx_z63_prores_row_epilog=0x40d223f4',
 )
+
+# ProRes Open Gate (file type 4). Independent of the grade writer. The row
+# gate sits on the stock "str x8,[x19,#0x10]" of the ProRes 422 row copy
+# (0x40D223B4); the container gates wrap the three apch sample-description
+# calls (moov builder 0x403526xx and the record-time branch 0x40D1B7xx /
+# 0x40D1F0xx).
+PRORES_OPENGATE_SITES = (
+    (0x403526fc, 0x40cefc9c, 'fx_z63_opengate_prores_container'),
+    (0x40d1b770, 0x40cefc9c, 'fx_z63_opengate_prores_container'),
+    (0x40d1f064, 0x40cefc9c, 'fx_z63_opengate_prores_container'),
+)
+PRORES_OPENGATE_ROW_ROUTES = (
+    # The 422 row store is shared with the grade writer route above; it is
+    # only added here when that writer is built out.
+    (0x40d223f0, 0xf9000a68, 0, 'fx_z63_prores_row_store_gate'),
+)
+PRORES_OPENGATE_FLAGS = ()
 
 # Route B (2.39:1 / 65:24 still crop). The code ships in every package so the
 # default-off `photo_tools` catalog feature has something to arm; setting
@@ -958,6 +976,21 @@ def prores_row_routes(original):
         routes.append((site, before, link, gate, False))
     return routes
 
+def prores_opengate_routes(original, writer):
+    routes = []
+    for site, target, gate in PRORES_OPENGATE_SITES:
+        word = int.from_bytes(original[site-BASE:site-BASE+4], 'little')
+        if word >> 26 != 0x25 or bl_word_target(word, site) != target:
+            raise ValueError(f'Z6III C2.01 ProRes Open Gate preimage differs at {site:#x}')
+        routes.append((site, word, 1, gate, False))
+    for site, before, link, gate in PRORES_OPENGATE_ROW_ROUTES:
+        if writer and site == 0x40d223f0:
+            continue
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 ProRes row preimage differs at {site:#x}')
+        routes.append((site, before, link, gate, False))
+    return routes
+
 
 def routeb_enabled():
     return os.environ.get('FENESTRA_Z63_ROUTE_B', '1') != '0'
@@ -1070,6 +1103,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         flags.extend(PRO_RES_FLAGS)
         routes.extend(prores_row_routes(original))
         flags.extend(PRORES_ROW_FLAGS)
+    routes.extend(prores_opengate_routes(original, prores_writer))
+    flags.extend(PRORES_OPENGATE_FLAGS)
     if routeb_enabled():
         routes.extend(routeb_routes(original))
         flags.extend(ROUTE_B_FLAGS)

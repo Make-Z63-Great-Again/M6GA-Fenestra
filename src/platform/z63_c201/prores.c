@@ -1,4 +1,5 @@
 #include "prores.h"
+#include "opengate.h"
 #include "item51.h"
 #include "port.h"
 #include "prores_writer.h"
@@ -278,6 +279,7 @@ void fx_z63_prores_stop_drained(FxZ63PortState *port, uint32_t movie)
  * 220/147/102/45 table and round to the stock 0x100000 bps unit. */
 #define PRORES_RATE_ROWS 12u
 
+#if FX_Z63_PRO_RES_WRITER
 static uint64_t prores_rate_word(uint32_t row, uint32_t word)
 {
 #if defined(__aarch64__)
@@ -291,28 +293,27 @@ static uint64_t prores_rate_word(uint32_t row, uint32_t word)
     return fx_test_z63_prores_rate_word(row, word);
 #endif
 }
+#endif
 
 uint64_t fx_z63_prores_row_bps(const volatile uint64_t *row, uint64_t stock_bps)
 {
-    static const uint32_t rate_num[4] = {220u, 147u, 102u, 45u};
     FxZ63PortState *port = fx_z63_port_state();
     if (!port || !row || !stock_bps || !fx_z63_item51_master(&port->item51))
         return stock_bps;
+    uint64_t bps = stock_bps;
 #if FX_Z63_PRO_RES_WRITER
+    static const uint32_t rate_num[4] = {220u, 147u, 102u, 45u};
     if (!port->prores_writer_active ||
         !fx_z63_prores_writer_route_available(port))
-        return stock_bps;
-#else
-    return stock_bps;
-#endif
+        goto open_gate;
     uint32_t type = 0u, tone = 0u;
     if (!native_get(FX_Z63_PRO_RES_FILE_TYPE_KEY, &type) ||
         type != FX_Z63_PRO_RES_TYPE ||
         !native_get(FX_Z63_PRO_RES_TONE_KEY, &tone) || tone > 2u)
-        return stock_bps;
+        goto open_gate;
     const uint32_t grade = port->prores_grade & 3u;
     if (grade == FX_Z63_PRO_RES_HQ || grade > FX_Z63_PRO_RES_PROXY)
-        return stock_bps;
+        goto open_gate;
     uint32_t hit = 0u;
     for (uint32_t k = 0u; k < PRORES_RATE_ROWS; ++k) {
         if (prores_rate_word(k, 0u) == row[0] &&
@@ -322,9 +323,24 @@ uint64_t fx_z63_prores_row_bps(const volatile uint64_t *row, uint64_t stock_bps)
             break;
         }
     }
-    if (!hit) return stock_bps;
+    if (!hit) goto open_gate;
     const uint64_t den = 220u;
     const uint64_t scaled =
         ((stock_bps * (uint64_t)rate_num[grade] + (den << 19)) / (den << 20)) << 20;
-    return scaled ? scaled : stock_bps;
+    if (scaled) bps = scaled;
+#else
+    goto open_gate;
+#endif
+open_gate:
+    /* The row must describe the full-height frame the latched plan records.
+     * Only a stock row of the plan's own width and 16:9 height is rewritten;
+     * anything else keeps the bps it had. */
+    {
+        uint64_t open_num = 0u, open_den = 0u;
+        if (fx_z63_opengate_prores_row(row, &open_num, &open_den)) {
+            uint64_t scaled_open = bps / open_den * open_num + (bps % open_den) * open_num / open_den;
+            if (scaled_open) bps = scaled_open;
+        }
+    }
+    return bps;
 }

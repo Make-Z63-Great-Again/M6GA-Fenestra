@@ -125,6 +125,12 @@ void fx_z63_video_native_monitor(uint32_t active) {
 int fx_card_port_boot_aborted(void) { return aborted; }
 int fx_card_port_card_mounted(void) { return mounted; }
 FxZ63PortState *fx_z63_port_state(void) { return &port_state; }
+/* No opengate.c in this fixture: the ProRes rate row keeps its stock values. */
+int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num, uint64_t *den)
+{
+    (void)row; (void)num; (void)den;
+    return 0;
+}
 int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
 int fx_z63_raw_preimage(int write) { return !bad_read_preimage && (!write || !bad_write_preimage); }
 uint32_t fx_z63_raw_index_get(void) { return quality_index; }

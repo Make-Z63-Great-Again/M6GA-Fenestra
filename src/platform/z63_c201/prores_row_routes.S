@@ -1,8 +1,9 @@
 /* C2.01 ProRes remaining-time row store gate.
  *
- * Stock 0x40D223F0 stores the copied ProRes rate row's bps word.
- * Recompute it from the active ProRes 422/LT/Proxy grade, write the same
- * field and jump to the stock epilog; HQ/master-off returns stock bps. */
+ * Stock 0x40D223F0 stores the copied ProRes rate row's bps word after stp
+ * wrote its first 16 bytes. Recompute it from the active ProRes 422/LT/Proxy
+ * grade and the latched open-gate plan, write the same field and jump to the
+ * stock epilog; HQ/master-off/no-plan returns stock bps. */
 
 .global fx_z63_prores_row_store_gate
 .type fx_z63_prores_row_store_gate,%function

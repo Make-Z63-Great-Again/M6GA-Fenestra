@@ -47,6 +47,8 @@ static void set32(uintptr_t address, uint32_t value) {
 #define SLOT_FILE_TYPE UINT64_C(0xA03F0EEE0)
 #define SLOT_KEY_0F4E UINT64_C(0xA03F0F110)
 #define SLOT_KEY_0F50 UINT64_C(0xA03F0F118)
+#define PRORES_SIZE UINT64_C(0xA03324D74)
+#define PRORES_RATE UINT64_C(0xA03324D70)
 #define REC6 UINT64_C(0xA0298ECA0)
 #define REC4 UINT64_C(0xA0298EEBC)
 #define BLOCK_STOCK UINT64_C(0xA02BC8090)
@@ -139,6 +141,20 @@ uint64_t fx_z63_og_stock_nraw_header(uint64_t a0, uint64_t a1, uint64_t a2, uint
                                       uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     return 9u;
+}
+/* Sample-description writers: record the height stock would have written
+ * from [obj+0x51c] and whether the width at [obj+0x518] is the row's. */
+static uint32_t container_height_seen, container_calls;
+static uint64_t og_stock_container(uint64_t a0) {
+    uint32_t *object = (uint32_t *)(uintptr_t)a0;
+    container_height_seen = object[0x51cu / 4u];
+    container_calls++;
+    return object[0x518u / 4u] != 0u ? 7u : 0u;
+}
+uint64_t fx_z63_og_stock_prores_container(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                          uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return og_stock_container(a0);
 }
 uint64_t fx_z63_og_stock_applier(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
@@ -603,6 +619,66 @@ static void test_leaf_adapters(void) {
     assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 10u);
 }
 
+/* ProRes 422 Open Gate: file type 4 rides the same geometry latch as N-RAW.
+ * Its stock admission words are the ProRes start request; the rate row gets
+ * the full height and the sample-description writer sees it for the length
+ * of its call only. */
+static void test_prores_opengate(void) {
+    uint32_t object[0x520u / 4u];
+    uint64_t row[3];
+    reset();
+    set32(MOVIE_WORD, 1u);
+    /* Type 4, 6K plan: the stock 422 6K row (5376x3024) becomes 5376x3584. */
+    set32(SLOT_FILE_TYPE, 4u);
+    set32(PRORES_SIZE, 1u);
+    set32(PRORES_RATE, 1u);
+    atomic_store_explicit(&host_port.item51.opengate_file_type, 4u, memory_order_release);
+    atomic_store_explicit(&host_port.item51.opengate_rate, FX_Z63_NRAW_RATE_30, memory_order_release);
+    set_latch(6u, 0u);
+    assert(fx_z63_opengate_plan_kind() == 6u);
+    assert(fx_z63_opengate_slots_allow(6u));
+    row[0] = 5376u | ((uint64_t)3024u << 16);
+    row[1] = 30000u | ((uint64_t)1001u << 32);
+    row[2] = UINT64_C(0x78000000);
+    uint64_t num = 0u, den = 0u;
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 1);
+    assert(num == 3584u && den == 3024u);
+    assert((uint16_t)(row[0] >> 16) == 3584u && (uint16_t)row[0] == 5376u);
+    /* A row that is not the plan's stock 16:9 row is left alone. */
+    row[0] = 3840u | ((uint64_t)2160u << 16);
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 0);
+    assert((uint16_t)(row[0] >> 16) == 2160u);
+    /* The 4K plan maps the 422 4K row 3840x2160 -> 3840x2560. */
+    set_latch(4u, 0u);
+    assert(fx_z63_opengate_plan_kind() == 4u && fx_z63_opengate_slots_allow(4u));
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 1 && num == 2560u);
+    /* Admission words outside stock's ProRes 422 range (1..3) refuse. */
+    set32(PRORES_SIZE, 5u);
+    assert(!fx_z63_opengate_slots_allow(4u));
+    set32(PRORES_SIZE, 1u);
+    /* A latch raised for ProRes does not follow the N-RAW file type. */
+    set32(SLOT_FILE_TYPE, 6u);
+    assert(fx_z63_opengate_plan_kind() == 0u);
+    /* Sample-description writer: sees 2560 while it runs, object restored. */
+    set32(SLOT_FILE_TYPE, 4u);
+    memset(object, 0, sizeof(object));
+    object[0x518u / 4u] = 3840u;
+    object[0x51cu / 4u] = 2160u;
+    container_calls = 0u;
+    assert(fx_z63_opengate_prores_container((uintptr_t)object, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 7u);
+    assert(container_calls == 1u && container_height_seen == 2560u);
+    assert(object[0x51cu / 4u] == 2160u);
+    /* A foreign object height is never rewritten. */
+    object[0x51cu / 4u] = 2161u;
+    (void)fx_z63_opengate_prores_container((uintptr_t)object, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(container_height_seen == 2161u && object[0x51cu / 4u] == 2161u);
+    /* No plan: the stock row is untouched. */
+    set_latch(0u, 0u);
+    row[0] = 5376u | ((uint64_t)3024u << 16);
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 0);
+    assert((uint16_t)(row[0] >> 16) == 3024u);
+}
+
 int main(void) {
     stock_words = calloc(1u, SPAN_BYTES);
     assert(stock_words);
@@ -612,7 +688,8 @@ int main(void) {
         {"frame_adapters", test_frame_adapters},   {"plan_kind_rule", test_plan_kind_rule},
         {"sync", test_sync},                       {"value", test_value},
         {"replan_raise_lower", test_replan_raise_lower}, {"plan_postfix", test_plan_postfix},
-        {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters}};
+        {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters},
+        {"prores_opengate", test_prores_opengate}};
     for (uint32_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         current_test = (int)i;
         fprintf(stderr, "test %s\n", tests[i].name);

@@ -1063,6 +1063,33 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, va_native);
     pos = diag_append_str(buf, cap, pos, "\nva_native_ok=");
     pos = diag_append_u32(buf, cap, pos, va_native_ok);
+    /* Open Gate: the latched plan, which file type it was raised for, whether
+     * the plan mode is held, the menu rate, and how many ProRes rate rows /
+     * sample descriptions were rewritten. */
+    pos = diag_append_str(buf, cap, pos, "\nog_latch=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->item51.opengate_latch,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\nog_latch_file=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->item51.opengate_file_type,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\nog_plan_mode=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->item51.opengate_plan_mode,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\nog_rate=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->item51.opengate_rate,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, "\nog_prores_rows=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->item51.prores_og_row_hits,
+                                               memory_order_relaxed));
+    pos = diag_append_str(buf, cap, pos, "\nog_prores_samples=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->item51.prores_og_container_hits,
+                                               memory_order_relaxed));
     pos = diag_append_str(buf, cap, pos, "\nassets_log_cave_read=");
     pos = diag_append_u64(buf, cap, pos, state->assets_log_cave_read);
     pos = diag_append_str(buf, cap, pos, "\nassets_log_cave_write=");

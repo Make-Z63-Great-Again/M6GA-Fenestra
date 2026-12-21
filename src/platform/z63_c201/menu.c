@@ -2099,7 +2099,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         }
         if (state->frame_installed && page == FRAME_PAGE_ID &&
             fx_z63_item51_master(&state->owner->item51) &&
-            menu_file_type() == 6u)
+            fx_z63_item51_opengate_available(state->owner, menu_file_type()))
             return &state->frame_page;
         if (page == FX_Z63_PHOTO_SDR_PAGE)
             return 0;
@@ -2388,6 +2388,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         u"[FX 3:2] 6048x4032 24p", u"[FX 3:2] 4032x2688 30p",
         u"[FX 3:2] 4032x2688 25p", u"[FX 3:2] 4032x2688 24p",
         u"[FX 3:2] 6048x4032 50p", u"[FX 3:2] 4032x2688 50p",
+    };
+    static const uint16_t opengate_row_prores422[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
+        u"[FX 3:2] 5376x3584 30p", u"[FX 3:2] 5376x3584 25p",
+        u"[FX 3:2] 5376x3584 24p", u"[FX 3:2] 3840x2560 30p",
+        u"[FX 3:2] 3840x2560 25p", u"[FX 3:2] 3840x2560 24p",
+        u"[FX 3:2] 5376x3584 50p", u"[FX 3:2] 3840x2560 50p",
     };
     static const uint16_t h265_choice[5][2][16] = {
         {u"✓ 100%", u"100%"}, {u"✓ 60%", u"60%"}, {u"✓ 45%", u"45%"},
@@ -2935,7 +2941,9 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id >= (int32_t)OG_OPT_TEXT &&
                    id < (int32_t)OG_OPT_TEXT + (int32_t)FX_Z63_ITEM51_OG_TEXT_COUNT) {
             uint32_t index = (uint32_t)id - OG_OPT_TEXT;
-            *text = opengate_row[index];
+            uint32_t file_type = menu_file_type();
+            *text = file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ? opengate_row_prores422[index]
+                                                                  : opengate_row[index];
         } else {
             switch (id) {
             case FENESTRA_TEXT:

@@ -45,10 +45,19 @@ extern uint64_t fx_z63_og_stock_classify(uint64_t, uint64_t, uint64_t, uint64_t,
 #define OG_RECORD_BLOCK_OFF 0x202u
 #define OG_NRAW_BUFFER_SIZE 0x400u
 
-/* Stock words the latch rule reads (C2.01 facts, verified against the image). */
-#define OG_SLOT_FILE_TYPE ((uintptr_t)UINT64_C(0xA03F0EEE0)) /* 6 is N-RAW */
+/* Stock words the latch rule reads (C2.01 facts, verified against the image).
+ * The size/rate SETTING_GET slots come from the stock resolver 0x41006700
+ * replayed on the image: group table 0x440D9F28, entry table 0x440BF1F8. The
+ * N-RAW pair matches the values z63patch proved by getter replay. */
+#define OG_SLOT_FILE_TYPE ((uintptr_t)UINT64_C(0xA03F0EEE0)) /* 4 422, 6 N-RAW */
 #define OG_SLOT_KEY_0F4E ((uintptr_t)UINT64_C(0xA03F0F110))  /* N-RAW size: 6 or 4 */
 #define OG_SLOT_KEY_0F50 ((uintptr_t)UINT64_C(0xA03F0F118))  /* N-RAW rate: 4..8 */
+/* ProRes start request words the stock type front end 0x40D229F0 admits:
+ * ProRes 422 takes both in 1..3. The latch reads
+ * the same words with the same test, so it never follows a start stock
+ * would itself refuse. */
+#define OG_PRORES_SIZE ((uintptr_t)UINT64_C(0xA03324D74))
+#define OG_PRORES_RATE ((uintptr_t)UINT64_C(0xA03324D70))
 #define OG_MOVIE_WORD ((uintptr_t)UINT64_C(0xA048BB160))     /* 1: movie recording ready */
 #define OG_PIPE_STATE ((uintptr_t)UINT64_C(0xA03D42100))     /* live-view pipeline: 2 running */
 #define OG_PIPE_CLASS ((uintptr_t)UINT64_C(0xA03D42108))     /* pipeline class, movie 6..11 */
@@ -335,6 +344,11 @@ uint32_t fx_z63_opengate_plan_kind(void) {
     if (!state) return 0u;
     uint32_t kind = atomic_load_explicit(&state->opengate_latch, memory_order_acquire);
     if (kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) return 0u;
+    /* The latch belongs to the movie file type it was raised for; once the
+     * user leaves that type every reader goes stock, whatever the slots say. */
+    if (atomic_load_explicit(&state->opengate_file_type, memory_order_acquire) !=
+        og_ld32(OG_SLOT_FILE_TYPE))
+        return 0u;
     uint32_t mode = atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
     if (og_ld32(OG_MOVIE_WORD) != 1u && !(mode && og_running_movie())) return 0u;
     return kind;
@@ -348,14 +362,60 @@ uint64_t fx_z63_opengate_value(uint32_t stock, uint32_t open, uint32_t size) {
     return kind && (!size || size == kind) ? open : stock;
 }
 
-/* The slots must still name the latched plan: file type N-RAW, size slot equal
- * to the kind, rate 30/25/24p. Without this a stale latch would follow a
- * setting the user has already left. */
-static int og_slots_allow(uint32_t kind) {
-    if (og_ld32(OG_SLOT_FILE_TYPE) != 6u || og_ld32(OG_SLOT_KEY_0F4E) != kind)
-        return 0;
-    uint32_t rate = og_ld32(OG_SLOT_KEY_0F50);
-    return rate >= FX_Z63_NRAW_RATE_30 && rate <= FX_Z63_NRAW_RATE_24;
+/* The stock words must still name the latched plan: the file type it was
+ * raised for, its size slot equal to the kind, a 30/25/24p rate. Without
+ * this a stale latch would follow a setting the user has already left. */
+int fx_z63_opengate_slots_allow(uint32_t kind) {
+    FxZ63Item51 *state = og_state();
+    if (!state) return 0;
+    uint32_t file_type = atomic_load_explicit(&state->opengate_file_type, memory_order_acquire);
+    uint32_t live_type = og_ld32(OG_SLOT_FILE_TYPE);
+    if (live_type != file_type) return 0;
+    uint32_t rate = 0u;
+    if (file_type == FX_Z63_OPENGATE_FILE_NRAW) {
+        if (og_ld32(OG_SLOT_KEY_0F4E) != kind) return 0;
+        rate = og_ld32(OG_SLOT_KEY_0F50);
+    } else {
+        /* ProRes: the plan kind comes from the stock plan path (checked by
+         * the plan post-fix) and the menu choice; here only the stock
+         * admission range is required. The rate is the menu's. */
+        uint32_t base = file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ? 1u : 3u;
+        if (og_ld32(OG_PRORES_SIZE) - base > 2u ||
+            og_ld32(OG_PRORES_RATE) - base > 2u)
+            return 0;
+        rate = atomic_load_explicit(&state->opengate_rate, memory_order_acquire);
+    }
+    return fx_z63_item51_opengate_rate_allowed(file_type, kind, rate);
+}
+
+uint32_t fx_z63_opengate_latched_file_type(void) {
+    FxZ63Item51 *state = og_state();
+    return state ? atomic_load_explicit(&state->opengate_file_type, memory_order_acquire)
+                 : 0u;
+}
+
+/* ProRes rate row under a latched plan: rewrite the stock row's height to
+ * the plan's full height and report the rate scale. The row must still be
+ * the stock 16:9 row of the plan's own width, so a row of another size,
+ * a row already rewritten, or a stale latch leaves it alone. */
+int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num,
+                               uint64_t *den) {
+    uint32_t kind = fx_z63_opengate_plan_kind();
+    if (!kind || !row || !fx_z63_opengate_slots_allow(kind)) return 0;
+    uint32_t file_type = fx_z63_opengate_latched_file_type();
+    uint16_t width = (uint16_t)row[0], height = (uint16_t)(row[0] >> 16);
+    uint16_t open = 0u, stock_w = 0u, stock_h = 0u;
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K) { stock_w = 5376u; stock_h = 3024u; open = 3584u; }
+        else { stock_w = 3840u; stock_h = 2160u; open = 2560u; }
+    }
+    if (!open || width != stock_w || height != stock_h) return 0;
+    *(volatile uint64_t *)row = (row[0] & 0xffffu) | ((uint64_t)open << 16);
+    (void)atomic_fetch_add_explicit(
+        &og_state()->prores_og_row_hits, 1u, memory_order_relaxed);
+    *num = open;
+    *den = stock_h;
+    return 1;
 }
 
 /* Tables to `kind`. Every word is exchanged only between its stock and open
@@ -454,8 +514,8 @@ uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
         uint32_t mode = atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
         if (og_ld32(OG_MOVIE_WORD) == 1u) {
             uint32_t want = 0u;
-            (void)fx_z63_item51_opengate(port, 6u, &want, 0);
-            if (want && !og_slots_allow(want)) want = 0u;
+            (void)fx_z63_item51_opengate(port, og_ld32(OG_SLOT_FILE_TYPE), &want, 0);
+            if (want && !fx_z63_opengate_slots_allow(want)) want = 0u;
             if (!fx_z63_opengate_sync(want)) {
                 (void)fx_z63_opengate_sync(0u);
                 want = 0u;
@@ -498,7 +558,7 @@ uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
         return result;
     }
     if ((kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) ||
-        path != kind || !og_slots_allow(kind)) {
+        path != kind || !fx_z63_opengate_slots_allow(kind)) {
         og_fix_leave();
         return result;
     }
@@ -530,6 +590,47 @@ uint64_t fx_z63_opengate_nraw_header(uint64_t a0, uint64_t a1, uint64_t a2, uint
     return result;
 }
 
+/* Sample-description writers 0x40CEFC9C (apch) and 0x40CEFEB8 (aprh): stock
+ * copies the 86-byte template into the container's +0x248 buffer and writes
+ * width = [obj+0x518], height = [obj+0x51c] into it as big-endian u16. Under
+ * a latched ProRes plan the height is offered as the plan's full height for
+ * the duration of the call, so the file describes the frame that is really
+ * encoded, then the object field is put back for the rest of stock. The
+ * width must still be the stock row's, else nothing is touched. */
+static uint64_t og_prores_container(uint64_t (*stock)(uint64_t, uint64_t, uint64_t,
+                                                       uint64_t, uint64_t, uint64_t,
+                                                       uint64_t, uint64_t),
+                                    uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uintptr_t object = (uintptr_t)a0;
+    uint32_t kind = fx_z63_opengate_plan_kind();
+    uint32_t stock_h = 0u, open_h = 0u;
+    if (kind && object && fx_z63_opengate_slots_allow(kind)) {
+        uint32_t file_type = fx_z63_opengate_latched_file_type();
+        uint32_t width = og_ld32(object + 0x518u), height = og_ld32(object + 0x51cu);
+        if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) {
+            stock_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 3024u : 2160u;
+            open_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 3584u : 2560u;
+            if (width != (kind == FX_Z63_NRAW_OPENGATE_6K ? 5376u : 3840u)) stock_h = 0u;
+        }
+        if (height != stock_h) stock_h = 0u;
+        if (stock_h) *(volatile uint32_t *)(uintptr_t)(object + 0x51cu) = open_h;
+        if (stock_h)
+            (void)atomic_fetch_add_explicit(
+                &og_state()->prores_og_container_hits, 1u, memory_order_relaxed);
+    }
+    uint64_t result = stock(a0, a1, a2, a3, a4, a5, a6, a7);
+    if (stock_h) *(volatile uint32_t *)(uintptr_t)(object + 0x51cu) = stock_h;
+    return result;
+}
+
+extern uint64_t fx_z63_og_stock_prores_container(uint64_t, uint64_t, uint64_t, uint64_t,
+                                                 uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t fx_z63_opengate_prores_container(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                          uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    return og_prores_container(fx_z63_og_stock_prores_container, a0, a1, a2, a3, a4, a5, a6, a7);
+}
+
 /* Readers of the shared record (dims query 0x4105B32C at its five callers, the
  * sensor setup's second record copy 0x410AD7AC): another core's stock store
  * can land between that core's post-fix and this read, so their outputs are
@@ -542,7 +643,7 @@ uint64_t fx_z63_opengate_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     if (path != FX_Z63_NRAW_OPENGATE_6K || !(uint32_t)result || !out || !og_fix_enter())
         return result;
     if (fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K &&
-        og_slots_allow(FX_Z63_NRAW_OPENGATE_6K) && og_ld16(out) == 6064u &&
+        fx_z63_opengate_slots_allow(FX_Z63_NRAW_OPENGATE_6K) && og_ld16(out) == 6064u &&
         og_ld16(out + 2u) == 3432u)
         og_st16(out + 2u, 4040u);
     og_fix_leave();
@@ -555,7 +656,7 @@ uint64_t fx_z63_opengate_sens(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     if ((uintptr_t)a0 != OG_SENS_COPY2 || a2 != 0x78u || !og_fix_enter())
         return result;
     uint32_t kind = fx_z63_opengate_plan_kind();
-    if (kind && og_slots_allow(kind)) {
+    if (kind && fx_z63_opengate_slots_allow(kind)) {
         if (kind == FX_Z63_NRAW_OPENGATE_6K && (uintptr_t)a1 == OG_REC6 + 0x19Cu) {
             if (og_ld16(OG_SENS_COPY1 + 6u) == 6064u &&
                 og_row_mixed(OG_SENS_COPY1 + 2u) && og_row_mixed(OG_SENS_COPY2 + 2u) &&
