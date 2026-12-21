@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -39,6 +40,33 @@ class LogDisplayTests(unittest.TestCase):
             encoding="ascii")
         self.assertNotIn("GPL-3.0-only", committed)
         self.assertNotIn("NikonFirmwarePatch", committed)
+
+    def test_lv_gate_preserves_midfunction_context(self):
+        source = (ROOT / "src/platform/z63_c201/log_display_gate.S").read_text(
+            encoding="utf-8")
+        lv = source.split("fx_log_lv:", 1)[1].split("/* F1", 1)[0]
+        save, restore = lv.split("bl fx_log_fill", 1)
+
+        def moved_registers(block, opcodes):
+            regs = set()
+            for line in block.splitlines():
+                match = re.match(
+                    r"\s*(stp|str|ldp|ldr)\s+(.*?)\s*,\s*\[", line)
+                if not match or match.group(1) not in opcodes:
+                    continue
+                regs.update(int(reg) for reg in
+                            re.findall(r"\bx(\d+)\b", match.group(2)))
+            return regs
+
+        required = set(range(19)) | {30}
+        saved = moved_registers(save, {"stp", "str"})
+        restored = moved_registers(restore, {"ldp", "ldr"})
+        self.assertTrue(required <= saved,
+                        f"unsaved gate registers: {sorted(required - saved)}")
+        self.assertTrue(required <= restored,
+                        f"unrestored gate registers: {sorted(required - restored)}")
+        self.assertRegex(save, r"\bmrs\s+x16\s*,\s*nzcv\b")
+        self.assertRegex(restore, r"\bmsr\s+nzcv\s*,\s*x16\b")
 
     def test_host_interlock_and_icons(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
