@@ -818,6 +818,7 @@ static void sync_setup_rows(FxZ63Menu *state) {
         state->rows[row_idx] = *state->donor_row;
         state->rows[row_idx].word[0] = slot->dense_text_id;
         state->rows[row_idx].word[2] = 65535u;
+        state->rows[row_idx].word[4] &= ~UINT32_C(0x80);
         state->rows[row_idx].word[6] = slot->desc.row_id;
         if (fx_native_menu_link(state->ext_events[i], state->navigation,
                                 state->nav_terminal, state->select_events,
@@ -1795,6 +1796,7 @@ photo_done:
     state->rows[0] = rows[DONOR_ROW];
     state->rows[0].word[0] = FENESTRA_TEXT;
     state->rows[0].word[2] = 65535u;
+    state->rows[0].word[4] &= ~UINT32_C(0x80);
     state->rows[0].word[6] = 0x7ff0u;
     state->events[0] = (uintptr_t)state->entry;
     state->descriptor.rows = (uintptr_t)state->rows;

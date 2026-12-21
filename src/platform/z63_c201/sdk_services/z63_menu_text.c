@@ -240,14 +240,14 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
                                          u"錄影時匯出陀螺儀數據供後製"},
         [Z63_FEATURE_H265_QUALITY]    = {u"码率越低文件越小，按需选档",
                                          u"碼率越低檔案越小，按需選檔"},
-        [Z63_FEATURE_AI_MODEL_SWITCH] = {u"对焦时可切原厂或鸟类AI模型",
-                                         u"對焦可切原廠或鳥類模型"},
+        [Z63_FEATURE_AI_MODEL_SWITCH] = {u"对焦时可切默认或鸟类AI模型",
+                                         u"對焦可切預設或鳥類模型"},
         [Z63_FEATURE_NRAW_TIER]       = {u"N-RAW录制档位越高码流越大",
                                          u"N-RAW錄製檔位越高碼流越大"},
         [Z63_FEATURE_PRO_RES_CTRL]    = {u"ProRes 422录制可选HQ/422/LT/Proxy",
                                          u"ProRes 422錄製可選HQ/422/LT/Proxy"},
-        [Z63_FEATURE_ZH_FONT]         = {u"菜单用MiSans显示，关闭恢复原厂",
-                                         u"選單用MiSans顯示，關閉恢復原廠"},
+        [Z63_FEATURE_ZH_FONT]         = {u"菜单用MiSans显示，关闭恢复默认",
+                                         u"選單用MiSans顯示，關閉恢復預設"},
         [Z63_FEATURE_RAW_PRECAPTURE]  = {u"C15-C120可选RAW/RAW+JPEG",
                                          u"C15-C120可選RAW/RAW+JPEG"},
         [Z63_FEATURE_WAV_SHUTTER]     = {u"卡内WAV1-4做快门声，音量可选",
@@ -258,8 +258,8 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
                                          u"錄製短片可選N-Log/S-Log3/Log3G10"},
         [Z63_FEATURE_VIEW_ASSIST]     = {u"Log拍摄时屏幕按正常色彩监看",
                                          u"用Log可在屏幕正常顯示"},
-        [Z63_FEATURE_PHOTO_TOOLS]     = {u"当前仍用原厂画幅和格式，不新增",
-                                         u"仍用原廠畫幅和格式，不新增"},
+        [Z63_FEATURE_PHOTO_TOOLS]     = {u"当前仍用默认画幅和格式，不新增",
+                                         u"仍用預設畫幅和格式，不新增"},
         [Z63_FEATURE_DESQUEEZE]       = {u"变形镜头时按倍率还原屏幕监看",
                                          u"變形按倍率改變屏幕顯示"},
         [Z63_FEATURE_DEBUG_BRIDGE]    = {u"允许电脑调试连接并修改卡上FENESTRA文件",
@@ -298,8 +298,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     };
     static const uint16_t restore_txt[2][7] = {u"恢复默认设置", u"恢復預設設定"};
     static const uint16_t thermal_switch_txt[2][3][12] = {
-        {u"高码率温控: 原厂默认", u"高码率温控: 仅预警", u"高码率温控: 安全停录"},
-        {u"高码率温控: 原厂默认", u"高码率温控: 只预警", u"高码率温控: 安全停录"},
+        {u"高码率温控: 默认", u"高码率温控: 仅预警", u"高码率温控: 安全停录"},
+        {u"高码率温控: 默认", u"高码率温控: 只预警", u"高码率温控: 安全停录"},
     };
     static const uint16_t back[2][8] = {u"", u""};
     static const uint16_t category_entry[4][2][8] = {
@@ -655,8 +655,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                    id < (int32_t)MAIN_HELP_TEXT_END) {
             /* Row order of the Fenestra page, index 0 = master switch. */
             static const uint16_t main_help[10u][2u][19u] = {
-                {u"关闭会隐藏扩展并恢复原厂行为", u"關閉即停用擴展，回到原廠"},
-                {u"高码率温控：原厂、预警或停录", u"高碼率溫控：原廠、預警或停錄"},
+                {u"关闭会隐藏扩展并恢复默认行为", u"關閉即停用擴展，回到預設"},
+                {u"高码率温控：默认、预警或停录", u"高碼率溫控：預設、預警或停錄"},
                 {u"一键开启全部可用的扩展功能", u"一鍵開啟全部可用的擴展功能"},
                 {u"管理RAW预存、照片画幅和曝光增强", u"管理RAW預存、相片畫幅和曝光增強"},
                 {u"管理视频编码、Log、LUT与反挤压", u"管理短片畫質、Log、LUT與反擠壓"},

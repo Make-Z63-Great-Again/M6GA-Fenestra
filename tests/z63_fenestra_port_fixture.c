@@ -1552,7 +1552,7 @@ int main(void) {
     assert(fen_rows[2].word[6] == 0x7ff9u && fen_rows[2].word[0] == 3480u);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_THERMAL_STOP));
     fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 原厂默认"));
+    assert(u16_eq(txt, u"高码率温控: 默认"));
     FxNativeMenu *thermal_menu = (FxNativeMenu *)fen_page;
     assert(row_select_cb(thermal_menu, 2u)(0) == 1u);
     fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
@@ -1565,7 +1565,7 @@ int main(void) {
     assert(fx_z63_item51_thermal_policy(&state1) == FX_Z63_THERMAL_POLICY_SAFE_STOP);
     assert(row_select_cb(thermal_menu, 2u)(0) == 1u);
     fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 原厂默认"));
+    assert(u16_eq(txt, u"高码率温控: 默认"));
     assert(fx_z63_item51_thermal_policy(&state1) == FX_Z63_THERMAL_POLICY_STOCK);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_THERMAL_STOP));
     fx_z63_menu_text(1, 3474, &txt, &txt_bytes);
@@ -1575,9 +1575,9 @@ int main(void) {
     fx_z63_menu_text(1, 3669, &txt, &txt_bytes);
     assert(u16_eq(txt, u"R3D NE"));
     fx_z63_menu_text(1, 3480, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 原厂默认"));
+    assert(u16_eq(txt, u"高码率温控: 默认"));
     fx_z63_menu_text(9, 3480, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 原厂默认"));
+    assert(u16_eq(txt, u"高码率温控: 默认"));
     fx_z63_menu_text(1, (int32_t)fen_rows[3].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"照片功能 >"));
     fx_z63_menu_text(1, (int32_t)fen_rows[4].word[0], &txt, &txt_bytes);
@@ -1587,8 +1587,8 @@ int main(void) {
     fx_z63_menu_text(1, (int32_t)fen_rows[6].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"系统与调试 >"));
     static const uint16_t *const main_help[] = {
-        u"关闭会隐藏扩展并恢复原厂行为", u"显示启用数量、失败项和字体状态",
-        u"高码率温控：原厂、预警或停录",
+        u"关闭会隐藏扩展并恢复默认行为", u"显示启用数量、失败项和字体状态",
+        u"高码率温控：默认、预警或停录",
         u"管理RAW预存、照片画幅和曝光增强", u"管理视频编码、Log、LUT与反挤压",
         u"管理AF主体识别与AI模型切换", u"管理快门声、开发者模式与中文字体",
         u"关闭全部扩展并恢复默认设置",
@@ -1700,7 +1700,7 @@ int main(void) {
     assert(category_row((FxNativeMenu *)system_page, u"MiSans 中文字体") != 0xffffffffu);
     struct { FxNativePage *page; const uint16_t *label; const uint16_t *help; } help_rows[] = {
     { photo_page, u"高速连拍 RAW", u"C15-C120可选RAW/RAW+JPEG" },
-        { photo_page, u"照片画幅与格式", u"当前仍用原厂画幅和格式，不新增" },
+        { photo_page, u"照片画幅与格式", u"当前仍用默认画幅和格式，不新增" },
         { video_cat_page, u"H.265 码率", u"码率越低文件越小，按需选档" },
         { video_cat_page, u"N-RAW 画质", u"N-RAW录制档位越高码流越大" },
         { video_cat_page, u"ProRes 422 档位",
@@ -1710,9 +1710,9 @@ int main(void) {
         { video_cat_page, u"Log 监看辅助", u"Log拍摄时屏幕按正常色彩监看" },
         { video_cat_page, u"变形反挤压监看", u"变形镜头时按倍率还原屏幕监看" },
         { video_cat_page, u"自定义 3D LUT", u"用卡上LUT给视频监看或录制套色" },
-        { focus_page, u"AI 对焦模型", u"对焦时可切原厂或鸟类AI模型" },
+        { focus_page, u"AI 对焦模型", u"对焦时可切默认或鸟类AI模型" },
         { system_page, u"开发者模式", u"允许电脑调试连接并修改卡上FENESTRA文件" },
-        { system_page, u"MiSans 中文字体", u"菜单用MiSans显示，关闭恢复原厂" },
+        { system_page, u"MiSans 中文字体", u"菜单用MiSans显示，关闭恢复默认" },
     };
     for (uint32_t i = 0u; i < sizeof(help_rows) / sizeof(help_rows[0]); ++i)
         assert(u16_eq(category_help((FxNativeMenu *)help_rows[i].page,
@@ -2880,12 +2880,16 @@ int main(void) {
     assert_diag_contains("gyro_path_captured=1");
     assert(fx_z63_fenestra_gate_set_feature(&state4, Z63_FEATURE_GYRO_GCSV, 0) == Z63_GATE_OK);
 
-    /* 10. After APP_READY, a denied route patch must roll the feature back to OFF. */
+    /* 10. After APP_READY, a denied route patch must roll runtime state back
+     * to unarmed/OFF while preserving the user's persisted enabled_mask bit. */
     atomic_store(&state4.gyro.app_ready, 1u);
     assert(fx_z63_fenestra_gate_set_feature(&state4, Z63_FEATURE_GYRO_GCSV, 1) == Z63_GATE_ERR_ARM);
-    assert(fx_z63_fenestra_gate_feature_enabled(&state4, Z63_FEATURE_GYRO_GCSV) == 0);
+    assert(fx_z63_fenestra_gate_feature_enabled(&state4, Z63_FEATURE_GYRO_GCSV) == 1);
+    assert(fx_z63_fenestra_feature_allowed(&state4, "gyro_gcsv") == 0);
     assert(atomic_load(&state4.gyro.enabled) == 0u);
     assert(atomic_load(&state4.gyro.route_installed) == 0u);
+    assert_diag_contains("gyro_gate_enabled=1");
+    assert(fx_z63_fenestra_gate_set_feature(&state4, Z63_FEATURE_GYRO_GCSV, 0) == Z63_GATE_OK);
     assert_diag_contains("gyro_gate_enabled=0");
     assert_diag_contains("gyro_app_ready=1");
     assert_diag_contains("gyro_route_installed=0");

@@ -391,3 +391,7 @@ int fx_z63_worker_set_runtime_enabled(FxZ63ModuleWorker *w, uint32_t enabled) {
 uint32_t fx_z63_worker_runtime_enabled(const FxZ63ModuleWorker *w) {
     return w?atomic_load_explicit(&w->runtime_enabled,memory_order_acquire):0u;
 }
+
+uint32_t fx_z63_worker_heap_reserved(void) {
+    return atomic_load_explicit(&heap_reserved,memory_order_acquire);
+}

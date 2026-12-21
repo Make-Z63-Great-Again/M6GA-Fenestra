@@ -1339,6 +1339,35 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->item51.prores_og_container_hits,
                                                memory_order_relaxed));
+    {
+        extern void fx_z63_opengate_classify_diag(uint32_t out[5]) __attribute__((weak));
+        uint32_t cls[5] = {0};
+        if (fx_z63_opengate_classify_diag) fx_z63_opengate_classify_diag(cls);
+        pos = diag_append_str(buf, cap, pos, "\nog_cls=");
+        pos = diag_append_u32(buf, cap, pos, cls[0]);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, cls[1]);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, cls[2]);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, cls[3]);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, cls[4]);
+    }
+    {
+        extern uint32_t fx_z63_worker_heap_reserved(void) __attribute__((weak));
+        uint32_t hres = fx_z63_worker_heap_reserved ? fx_z63_worker_heap_reserved() : 0u;
+        pos = diag_append_str(buf, cap, pos, "\nheap_reserved=");
+        pos = diag_append_u32(buf, cap, pos, hres);
+        pos = diag_append_str(buf, cap, pos, "/");
+        pos = diag_append_u32(buf, cap, pos, FX_Z63_PLUGIN_HEAP_BUDGET);
+        pos = diag_append_str(buf, cap, pos, "\nfont_armed=");
+        pos = diag_append_u32(buf, cap, pos, state->fenestra_adapter.font_armed ? 1u : 0u);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_i32(buf, cap, pos, state->fenestra_adapter.font_last_result);
+        pos = diag_append_str(buf, cap, pos, " font_active=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->font_active, memory_order_acquire));
+    }
     pos = diag_append_str(buf, cap, pos, "\nassets_log_cave_read=");
     pos = diag_append_u64(buf, cap, pos, state->assets_log_cave_read);
     pos = diag_append_str(buf, cap, pos, "\nassets_log_cave_write=");

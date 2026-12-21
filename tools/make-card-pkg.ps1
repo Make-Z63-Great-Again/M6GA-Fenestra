@@ -517,6 +517,25 @@ foreach ($id in $wlmIds) {
     }
     throw "Unknown WLM id: $id"
 }
+# Check every Port FX_Z63_CB_* callback has its responder plugin packaged
+# when building a full card package (warn by default so heap-constrained packages
+# can omit optional plugins; pass -StrictCallbacks in future if hard-fail is desired).
+if ($WlmIds.Count -eq 0) {
+    $cbMap = [ordered]@{
+        'FX_Z63_CB_ZH_FONT'  = 'zh_font'
+        'FX_Z63_CB_AI_MODEL' = 'ai_model_switch'
+        'FX_Z63_CB_FN3'      = 'fn3'
+    }
+    $portSrcDir = Join-Path $script:WorktreeFull 'src\platform\z63_c201'
+    $portFiles = Get-ChildItem -LiteralPath $portSrcDir -Recurse -File -Filter '*.c'
+    foreach ($cb in $cbMap.Keys) {
+        $reqPlugin = $cbMap[$cb]
+        $hit = Select-String -Path $portFiles.FullName -Pattern ('fx_z63_callback_call\s*\(\s*' + [regex]::Escape($cb) + '\b') -SimpleMatch:$false | Select-Object -First 1
+        if ($hit -and ($wlmIds -notcontains $reqPlugin)) {
+            Write-Warning "Port calls $cb ($($hit.Filename):$($hit.LineNumber)) but responder plugin '$reqPlugin' is missing from package. Pass -PluginDir for '$reqPlugin' when heap allows."
+        }
+    }
+}
 $wlmFp = Get-SourceFingerprint -Paths (@(
     (Join-Path $script:WorktreeFull 'include'),
     (Join-Path $script:WorktreeFull 'src'),

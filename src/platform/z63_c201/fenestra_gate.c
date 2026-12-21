@@ -708,6 +708,60 @@ int fx_z63_fenestra_gate_r3d_retry(FxZ63PortState *port)
     return r3d_retry_pending(port);
 }
 
+/* Re-attempt font boot once zhfont.wlm attaches its callback after APP_READY.
+ * Runs only from the settings maintenance worker (never from zhfont's own
+ * worker thread, which would wait on itself for ACK) and never alters the
+ * user's enabled_mask on failure. */
+void fx_z63_font_boot_if_attached(FxZ63PortState *port)
+{
+    extern int fx_z63_callback_attached(uint32_t);
+    static _Atomic uint32_t s_in_flight;
+    static _Atomic uint32_t s_attempts;
+    static _Atomic uint64_t s_next_try_ms;
+
+    if (!port ||
+        !atomic_load_explicit(&port->app_ready, memory_order_acquire) ||
+        !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire) ||
+        fx_card_port_boot_aborted())
+        return;
+    if (!port->fenestra_adapter.gate.master_on ||
+        port->fenestra_adapter.font_armed ||
+        !fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_ZH_FONT))
+        return;
+    if (!fx_z63_callback_attached(FX_Z63_CB_ZH_FONT))
+        return;
+    if (atomic_load_explicit(&s_attempts, memory_order_acquire) >= 3u)
+        return;
+    uint64_t now = fx_card_boot_clock_ms(0);
+    uint64_t next = atomic_load_explicit(&s_next_try_ms, memory_order_acquire);
+    if (next && now < next)
+        return;
+    uint32_t expected = 0u;
+    if (!atomic_compare_exchange_strong_explicit(&s_in_flight, &expected, 1u,
+                                                 memory_order_acq_rel,
+                                                 memory_order_relaxed))
+        return;
+    atomic_fetch_add_explicit(&s_attempts, 1u, memory_order_relaxed);
+    atomic_store_explicit(&s_next_try_ms, now + 3000u, memory_order_release);
+    int font_rc = fx_z63_assets_font_boot(port);
+    port->fenestra_adapter.font_last_result = font_rc;
+    if (font_rc >= 0) {
+        port->fenestra_adapter.font_armed = 1;
+        port->fenestra_armed_mask |= feature_bit(Z63_FEATURE_ZH_FONT);
+        for (uint32_t i = 0u; i < port->fenestra_adapter.gate.count; ++i) {
+            if (port->fenestra_adapter.gate.entries[i].desc.kind == Z63_EXT_KIND_FONT) {
+                port->fenestra_adapter.gate.entries[i].armed = 1u;
+                port->fenestra_adapter.gate.entries[i].last_arm_result = 0;
+                port->fenestra_adapter.gate.armed_mask |= (UINT64_C(1) << i);
+                port->fenestra_adapter.gate.failed_arm_mask &= ~(UINT64_C(1) << i);
+            }
+        }
+        z63_gate_sync_port_mirrors(port);
+        fx_z63_menu_sync_projection(port);
+    }
+    atomic_store_explicit(&s_in_flight, 0u, memory_order_release);
+}
+
 int fx_z63_fenestra_gate_r3d_clear(FxZ63PortState *port)
 {
     if (!port) return Z63_GATE_ERR_INVALID;
