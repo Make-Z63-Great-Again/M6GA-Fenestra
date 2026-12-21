@@ -15,6 +15,8 @@
 #endif
 #include "resources.h"
 #include "r3d_ne.h"
+#include "sdk_services/z63_tone.h"
+#include "sdk_services/z63_file.h"
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -176,7 +178,42 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        RECORD_SESSION = 6u, NRAW_TIER = 7u, ASSETS = 8u, H265_QUALITY = 9u,
        DEBUG_BRIDGE = 10u, DISPLAY_SCENE = 11u, AI_MODEL = 12u,
        PREVIEW_FRAME = 13u, MOTION_GYRO = 14u, R3D_NE = 15u,
-       SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u };
+       SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, Z63_TONE = 18u, Z63_FILE = 19u };
+
+/* z63.file: the shared card.files provider behind a strict relative-path
+ * rule and an APP_READY gate. Read/list only; the provider already refuses
+ * every write mode and re-checks media state immediately before each call. */
+static FxResult z63_file_resource(void *context, uint32_t op, const FxNamedBinding *binding,
+                                  FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                                  const FxServiceRequest *q, FxServiceReply *a) {
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
+        return card_files(context, op, binding, owner, token, cookie, q, a);
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !atomic_load_explicit(&port->app_ready, memory_order_acquire))
+        return FX_INTERRUPTED;
+    if (op == FX_RESOURCE_ATTACH)
+        return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+    if (op != FX_RESOURCE_CALL)
+        return FX_CAPABILITY;
+    if (!q || !a)
+        return FX_ARGUMENT;
+    if (q->arg[2] == FX_FILE_OPEN) {
+        if (q->bytes != sizeof(FxFileRequest))
+            return FX_ARGUMENT;
+        FxFileRequest request;
+        memcpy(&request, q->data, sizeof(request));
+        if (!z63_svc_file_path_allowed ||
+            !z63_svc_file_path_allowed(request.name, sizeof(request.name)))
+            return FX_CAPABILITY;
+    }
+    /* Directory listing is not served here (card_files refuses it); keep
+     * the path rule on any 64-byte name payload as defense in depth. */
+    if (q->arg[2] == FX_FILE_DIRECTORY_OPEN && q->bytes == 64u &&
+        (!z63_svc_file_path_allowed ||
+         !z63_svc_file_path_allowed((const char *)q->data, 64u)))
+        return FX_CAPABILITY;
+    return card_files(context, op, binding, owner, token, cookie, q, a);
+}
 extern FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *) __attribute__((weak));
@@ -279,6 +316,22 @@ static const char *video_color_feature(const FxNamedBinding *binding) {
 
 static FxResult resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,
                          uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
+    if (binding->address == Z63_TONE) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!z63_svc_tone_resource) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        return z63_svc_tone_resource(q, a);
+    }
+    if (binding->address == Z63_FILE) {
+        /* z63.file is a strict subset of card.files, so it shares the
+         * cfgmenu feature (the catalog binding for "card.files") and stays
+         * default-off with it. */
+        if (op == FX_RESOURCE_CALL && !gate_allows("cfgmenu"))
+            return FX_CAPABILITY;
+        return z63_file_resource(context, op, binding, owner, token, cookie, q, a);
+    }
     if (binding->address == VIDEO) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
             !video_binding_allowed(binding))
@@ -415,6 +468,12 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_DEBUG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_DEBUG_BINDING_VERSION, .capabilities = FX_SDK_BINDING,
      .address = DEBUG_BRIDGE},
+    {.name = FX_Z63_TONE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_TONE_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = Z63_TONE},
+    {.name = FX_Z63_FILE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_FILE_VERSION,
+     .capabilities = FX_SDK_BINDING | FX_SDK_FILES, .address = Z63_FILE},
 };
 
 static FxResult sdk_resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,

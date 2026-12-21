@@ -73,11 +73,21 @@ class Z63ServiceTests(unittest.TestCase):
             "src/sha256.c",
             "src/memory.c",
             "tests/z63_sdk_services_fixture.c",
+        ])
+
     def test_sdk_services_menu_and_gate(self):
         self.build_and_run("z63-sdk-menu-gate-", [
             "src/platform/z63_c201/sdk_services/z63_menu.c",
             "src/platform/z63_c201/sdk_services/z63_gate.c",
             "tests/z63_menu_gate_services_fixture.c",
+        ])
+
+    def test_sdk_services_tone_and_file(self):
+        self.build_and_run("z63-sdk-tone-file-", [
+            "src/platform/z63_c201/sdk_services/z63_tone.c",
+            "src/platform/z63_c201/sdk_services/z63_file.c",
+            "src/memory.c",
+            "tests/z63_tone_file_services_fixture.c",
         ])
 
     def test_catalog_sdk_video_raw_and_photo_color_fixture(self):
