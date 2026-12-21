@@ -33,7 +33,7 @@ class Z63ServiceTests(unittest.TestCase):
 
     def test_record_session_fixture(self):
         self.build_and_run("z63-record-", [
-            "src/platform/z63_c201/record_session.c",
+            "src/platform/z63_c201/record_hook.c",
             "src/platform/z63_c201/movie_trace_bridge.c",
             "src/platform/z63_c201/gyro_bridge.c",
             "src/platform/z63_c201/item51.c",
@@ -69,12 +69,14 @@ class Z63ServiceTests(unittest.TestCase):
             (ROOT / "include/fenestra_z63_sdk.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_nraw_service.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_prores_service.h").read_text(encoding="utf-8")
+            + (ROOT / "include/fenestra_record_service.h").read_text(encoding="utf-8")
         )
         self.assertNotIn("uintptr_t", header)
         self.assertNotIn("uint64_t address", header)
         for name in (
             "z63.log_curve", "z63.view_assist", "z63.menu",
             "z63.gate", "z63.prores", "camera.video.codec_nraw",
+            "camera.video.record_session",
             "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
             "camera.photo.tools", "camera.photo.enhance",
             "z63.opengate", "z63.dehaze", "camera.photo.wav_shutter",

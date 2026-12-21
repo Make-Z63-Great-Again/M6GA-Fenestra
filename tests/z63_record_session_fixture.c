@@ -187,6 +187,102 @@ FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 void *fx_memcpy(void *dst, const void *src, size_t bytes) { return memcpy(dst, src, bytes); }
 void *fx_memset(void *dst, int value, size_t bytes) { return memset(dst, value, bytes); }
 
+static void publish_record_policy(void)
+{
+    FxPlatformOwner policy_owner;
+    memset(&policy_owner, 0, sizeof(policy_owner));
+    policy_owner.owner = 0x60u;
+    policy_owner.generation = 1u;
+    policy_owner.capabilities = FX_SDK_BINDING;
+    const uint64_t token = UINT64_C(0x0060000100000001);
+    uint64_t cookie = 0u;
+    assert(fx_z63_record_resource(FX_RESOURCE_ATTACH, &policy_owner, token,
+                                  &cookie, 0, 0) == FX_OK);
+    assert(cookie == token);
+
+    FxZ63RecordPolicySet set;
+    memset(&set, 0, sizeof(set));
+    set.expected_revision = 1u;
+    set.stock_slot = UINT32_C(0x009f3400);
+    set.open_slot = UINT32_C(0x00bb5600);
+    set.stock_count = 5u;
+    set.open_count = 4u;
+    set.stock_header = UINT32_C(0x20000);
+    set.handle_tag = UINT32_C(0x50);
+    set.handle_index_max = 10u;
+    set.file_type_h265 = 2u;
+    set.file_type_h26510 = 3u;
+    set.uhd_size = 2u;
+    set.rate_first = 6u;
+    set.rate_last = 8u;
+    set.mode_explicit = 2u;
+    set.opengate_kind = FX_Z63_H265_OPENGATE;
+    set.auto_enabled = 1u;
+    set.stage_reject = 5u;
+    set.kind_h265 = FX_Z63_RECORD_KIND_H265;
+    set.pair_key = 2u;
+    set.pair_open[0] = UINT32_C(0x0f00);
+    set.pair_open[1] = UINT32_C(0x0a00);
+    set.reg_in_size[0] = UINT32_C(0x7e9000);
+    set.reg_in_size[1] = UINT32_C(0xa8c000);
+    set.reg_in_half[0] = UINT32_C(0x0f00);
+    set.reg_in_half[1] = UINT32_C(0x1400);
+    set.reg_in_rows[0] = UINT32_C(0x870);
+    set.reg_in_rows[1] = UINT32_C(0x870);
+    set.reg_out_size[0] = UINT32_C(0x960000);
+    set.reg_out_size[1] = UINT32_C(0xc80000);
+    set.reg_out_half[0] = UINT32_C(0x500000);
+    set.reg_out_half[1] = UINT32_C(0x640000);
+    set.reg_out_rows[0] = UINT32_C(0xa00);
+    set.reg_out_rows[1] = UINT32_C(0xa00);
+    set.bld_rows_low[0] = UINT32_C(0x870);
+    set.bld_rows_low[1] = UINT32_C(0x880);
+    set.bld_rows_high = UINT32_C(0x440);
+    set.bld_size_in[0] = UINT32_C(0x440000);
+    set.bld_size_in[1] = UINT32_C(0x550000);
+    set.bld_size_out[0] = UINT32_C(0x500000);
+    set.bld_size_out[1] = UINT32_C(0x640000);
+    set.bld_half_in[0] = UINT32_C(0xa8c000);
+    set.bld_half_in[1] = UINT32_C(0xaa0000);
+    set.bld_half_in[2] = UINT32_C(0x7e9000);
+    set.bld_half_in[3] = UINT32_C(0x7f8000);
+    set.bld_half_out[0] = UINT32_C(0xc80000);
+    set.bld_half_out[1] = UINT32_C(0xc80000);
+    set.bld_half_out[2] = UINT32_C(0x960000);
+    set.bld_half_out[3] = UINT32_C(0x960000);
+    set.bld_rows_out = UINT32_C(0xa00);
+    set.bld_rows_out_low = UINT32_C(0x500);
+    set.bld_extra_in = UINT32_C(0x400440);
+    set.bld_extra_out = UINT32_C(0x400500);
+    set.stop_open_arg = 3u;
+    set.stop_stock_arg = 2u;
+    set.stop_surface_rows = UINT32_C(0xa00);
+    set.geom_width = 6064u;
+    set.geom_height_in = 3432u;
+    set.geom_height_out = 4040u;
+    set.geom_sel_idx = 14u;
+    set.geom_default_idx = 3u;
+    set.rate_k0 = 1u;
+    set.rate_k1_max = 1u;
+    set.rate_k2 = 2u;
+    set.rate_in_rows = UINT32_C(0x870);
+    set.rate_out_rows = UINT32_C(0xa00);
+    set.nctg_mode = 2u;
+    set.nctg_proxy = 0u;
+    set.nctg_in = UINT32_C(0x08700f00);
+    set.nctg_out = UINT32_C(0x0a000f00);
+
+    FxServiceRequest request;
+    memset(&request, 0, sizeof(request));
+    request.arg[2] = FX_Z63_RECORD_POLICY;
+    request.bytes = (uint32_t)sizeof(set);
+    memcpy(request.data, &set, sizeof(set));
+    FxServiceReply reply;
+    memset(&reply, 0, sizeof(reply));
+    assert(fx_z63_record_resource(FX_RESOURCE_CALL, &policy_owner, token,
+                                  &cookie, &request, &reply) == FX_OK);
+}
+
 static void setup(void) {
     memset(&host_port, 0, sizeof(host_port));
     fx_z63_record_session_init(&host_port.record);
@@ -222,6 +318,95 @@ static void setup(void) {
     descriptor[0x32u] = 0xa5u;
     descriptor[0x3a4u] = 0u;
     fx_test_z63_movie_state = 0u;
+    publish_record_policy();
+}
+
+static void copy_policy_from_hook(FxZ63RecordPolicySet *set)
+{
+    memset(set, 0, sizeof(*set));
+    const uint32_t count = (uint32_t)(sizeof(*set) / sizeof(uint32_t));
+    for (uint32_t i = 0u; i < count; ++i) {
+        uint32_t word = atomic_load_explicit(&host_port.record_hook.words[i],
+                                             memory_order_acquire);
+        memcpy((uint8_t *)set + i * sizeof(word), &word, sizeof(word));
+    }
+}
+
+static void enable_open_choice(void);
+
+static void test_policy_lifecycle(void)
+{
+    const uint64_t token_a = UINT64_C(0x0051000100000001);
+    setup();
+    FxZ63RecordPolicySet set;
+    copy_policy_from_hook(&set);
+    memset(&host_port.record_hook, 0, sizeof(host_port.record_hook));
+    enable_open_choice();
+    reservations = releases = 0u;
+    assert(fx_z63_record_session_begin(&owner_a, token_a) == FX_CAPABILITY);
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(rd32((uintptr_t)node + 0x18u) == UINT32_C(0x009f3400));
+    assert(rd32((uintptr_t)node + 0x1cu) == 5u);
+    assert(!fx_z63_record_h265_active());
+    assert(fx_z63_record_pair(2u, 0, 0, 0, 0, 0, 0, 0) == (uintptr_t)pair_stock);
+    assert(fx_z63_record_release(0, 0, 0, 0, 0, 0, 0, 0) == 1u);
+
+    setup();
+    copy_policy_from_hook(&set);
+    memset(&host_port.record_hook, 0, sizeof(host_port.record_hook));
+    FxPlatformOwner policy_owner;
+    memset(&policy_owner, 0, sizeof(policy_owner));
+    policy_owner.owner = 0x61u;
+    policy_owner.generation = 1u;
+    policy_owner.capabilities = FX_SDK_BINDING;
+    const uint64_t token = UINT64_C(0x0061000100000001);
+    uint64_t cookie = 0u;
+    assert(fx_z63_record_resource(FX_RESOURCE_ATTACH, &policy_owner, token,
+                                  &cookie, 0, 0) == FX_OK);
+    assert(cookie == token);
+
+    FxServiceRequest request;
+    memset(&request, 0, sizeof(request));
+    request.arg[2] = FX_Z63_RECORD_POLICY;
+    FxServiceReply reply;
+    memset(&reply, 0, sizeof(reply));
+    set.expected_revision = 1u;
+    request.bytes = (uint32_t)sizeof(set) - 1u;
+    memcpy(request.data, &set, sizeof(set));
+    assert(fx_z63_record_resource(FX_RESOURCE_CALL, &policy_owner, token,
+                                  &cookie, &request, &reply) == FX_ARGUMENT);
+    request.bytes = (uint32_t)sizeof(set);
+    set.reserved[0] = 1u;
+    memcpy(request.data, &set, sizeof(set));
+    assert(fx_z63_record_resource(FX_RESOURCE_CALL, &policy_owner, token,
+                                  &cookie, &request, &reply) == FX_ARGUMENT);
+    set.reserved[0] = 0u;
+    set.expected_revision = 99u;
+    memcpy(request.data, &set, sizeof(set));
+    assert(fx_z63_record_resource(FX_RESOURCE_CALL, &policy_owner, token,
+                                  &cookie, &request, &reply) == FX_STALE);
+    set.expected_revision = 1u;
+    memcpy(request.data, &set, sizeof(set));
+    assert(fx_z63_record_resource(FX_RESOURCE_CALL, &policy_owner, token,
+                                  &cookie, &request, &reply) == FX_OK);
+    assert(reply.value[0] == 2u);
+
+    enable_open_choice();
+    assert(fx_z63_record_session_begin(&policy_owner, token) == FX_OK);
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(fx_z63_record_h265_active());
+    wr32(fx_z63_record_host_movie, 1u);
+    assert(fx_z63_record_resource(FX_RESOURCE_DETACH, &policy_owner, token,
+                                  &cookie, 0, 0) == FX_OK);
+    assert(cookie == 0u);
+    assert(fx_z63_record_h265_active());
+    assert(fx_z63_record_pair(2u, 0, 0, 0, 0, 0, 0, 0) != (uintptr_t)pair_stock);
+    wr32(fx_z63_record_host_movie, 0u);
+    const uint32_t drains_before = prores_drains;
+    assert(fx_z63_record_release(0, 0, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(prores_drains == drains_before + 1u);
+    assert(!fx_z63_record_h265_active());
+    assert(fx_z63_record_session_begin(&owner_a, token_a) == FX_CAPABILITY);
 }
 
 static void enable_open_choice(void) {
@@ -446,5 +631,6 @@ int main(void) {
     assert(fx_z63_record_stock_release() == 1u);
     assert(rd32(fx_z63_record_host_handle) == 0u);
     assert(rd32(fx_z63_record_host_flag) == 0u);
+    test_policy_lifecycle();
     return 0;
 }

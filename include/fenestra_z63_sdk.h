@@ -3,6 +3,7 @@
 #include "fenestra_sdk.h"
 #include "fenestra_nraw_service.h"
 #include "fenestra_prores_service.h"
+#include "fenestra_record_service.h"
 /* Z6III (C 2.01) Port bindings served from P_236BBD.BIN. Open by name with
  * fx_sdk_open(); every call submits one copied exchange, so take the reply
  * before the next call. Both services are default-off behind the Fenestra
@@ -332,6 +333,23 @@ static inline FxResult fx_sdk_z63_prores_restore(FxSdkClient *c,const FxServiceM
     const FxZ63ProResRestore *request) {
     if(!request)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_RESTORE,0u,request,(uint32_t)sizeof(*request));
+}
+
+/* camera.video.record_session v2: STATUS/BEGIN/STOP plus one policy publish. */
+static inline FxResult fx_sdk_z63_record_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_record_begin(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_BEGIN,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_record_stop(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_STOP,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_record_policy(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    const FxZ63RecordPolicySet *policy) {
+    if(!policy || policy->reserved[0] || policy->reserved[1] || policy->reserved[2] || policy->reserved[3])
+        return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_POLICY,0u,policy,(uint32_t)sizeof(*policy));
 }
 
 /* camera.video.codec_nraw v2: the WLM publishes the complete N-RAW policy

@@ -14,14 +14,19 @@ Port.
 
 ## Service
 
-The Port publishes `z63.record.session` v1 (`FX_BIND_DEVICE`,
-`FX_CALL_DEVICE`):
+The Port publishes `camera.video.record_session` v2 (`FX_BIND_DEVICE`,
+`FX_CALL_DEVICE`). The `prores_ctrl` WLM owns the reservation shapes, legal
+H.265 3:2 choice rules, descriptor/writer rewrites, geometry, rate and NCTG
+policy, and publishes them once with `POLICY`. Port validates the policy and
+mechanically executes the stock calls; with no published policy the routes
+fail closed to the stock reservation and geometry.
 
 | Op | Result |
 | --- | --- |
 | `STATUS` | `Z63RecordStatus` (phase, token, handle, slot, count, cfg, result) |
 | `BEGIN` | Arms a simulated legal session; refuses while movie state is nonzero |
 | `STOP` | Releases the open reservation when no recording is active |
+| `POLICY` | Publishes the 292-byte `FxZ63RecordPolicySet` against the status revision |
 
 The service needs the ordinary Fenestra Port admission. A normal portable WLM
 can open it as an `FX_BIND_DEVICE` when it declares `FX_SDK_BINDING`; the
@@ -140,14 +145,13 @@ physical card or flash was used.
 
 ## Normal WLM entry
 
-`examples/record_session/module.c` is a minimal portable WLM that is enabled by
-the normal `S_236BBD.0` startup journal (`desired=3`) and admitted by the
-ordinary worker gate. It opens `z63.record.session` with `FX_SDK_BINDING`,
-calls `BEGIN`, holds the admitted state for the QEMU readback, calls `STOP`,
-and then exits its active state. The QEMU integration fixture creates the
-stock five-slot reservation through the original reservation gate after the
-WLM has armed, reads the four-slot node, and reads the stock node again after
-the WLM stop. This is the normal WLM path, not a debugger-only probe.
+The `prores_ctrl` plugin (`dev-prores-ctrl-port-split`, version 0.3.0) opens
+`camera.video.record_session` v2 together with `z63.prores`, publishes the
+record policy from `plugins/prores_ctrl/src/prc_record_policy.c`, and closes
+the binding on stop/detach. It never auto-calls `BEGIN` or `STOP`; the stock
+reservation gate still enters the explicit or auto-eligible H.265 3:2 session
+mechanically from the published policy. The older `examples/record_session`
+probe was removed with this move.
 
 The same path now completes in one QEMU run on the final Core/Port and the
 2,685-byte WLM. The first `BEGIN` is `seq2/result 3` (`FX_CAPABILITY`) because

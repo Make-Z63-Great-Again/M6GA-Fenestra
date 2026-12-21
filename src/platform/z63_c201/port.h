@@ -248,6 +248,8 @@ typedef struct FxZ63PortState {
     /* Last boot-record attempt, one rc per step: remove, open, write, close;
      * write bytes follow. Debug readback only. */
     volatile uint32_t bootrec_rc[5];
+    /* Appended last: WLM-published record-session policy. */
+    FxZ63RecordHook record_hook;
 } FxZ63PortState;
 
 /* menu_install_reason codes (0 = installed OK). */

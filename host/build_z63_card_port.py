@@ -1285,7 +1285,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/ptp.c', 'src/ptp_device_info.c', 'src/native_ptp.c',
         'src/z63_debug_protocol.c', 'src/z63_debug_card_fs.c', 'src/platform/z63_c201/ptp.c',
         'src/platform/z63_c201/ptp_trampoline.S', 'src/platform/z63_c201/debug_bridge.c',
-        'src/platform/z63_c201/record_session.c', 'src/platform/z63_c201/record_routes.S',
+        'src/platform/z63_c201/record_hook.c', 'src/platform/z63_c201/record_routes.S',
         'src/platform/z63_c201/movie_trace_bridge.c', 'src/platform/z63_c201/movie_trace_routes.S',
         'src/platform/z63_c201/safe_format.c', 'src/platform/z63_c201/safe_format_routes.S',
         'src/card_safe_format.c', 'src/memory.c',

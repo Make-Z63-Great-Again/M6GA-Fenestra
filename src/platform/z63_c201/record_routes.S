@@ -5,25 +5,48 @@
  * restores LR and returns to that same continuation.
  */
 
-.macro FX_REC_GATE name, adapter
+.section .data.rel.ro.fx_z63_record_service,"aw",%progbits
+.p2align 3
+.global fx_z63_record_service
+.type fx_z63_record_service,%object
+fx_z63_record_service:
+    .quad fx_z63_record_resv
+    .quad fx_z63_record_release
+    .quad fx_z63_record_pair
+    .quad fx_z63_record_reg
+    .quad fx_z63_record_bld
+    .quad fx_z63_record_stop
+    .quad fx_z63_record_ead0
+    .quad fx_z63_record_eb14
+    .quad fx_z63_record_rate
+    .quad fx_z63_record_nctg
+    .quad fx_z63_record_h265_active
+.size fx_z63_record_service, .-fx_z63_record_service
+
+.text
+
+.macro FX_REC_GATE name, index
 .global \name
 .type \name,%function
 \name:
     str x30, [sp, #-16]!
-    bl \adapter
+    adrp x16, fx_z63_record_service
+    add x16, x16, :lo12:fx_z63_record_service
+    ldr x16, [x16, #(\index * 8)]
+    blr x16
     ldr x30, [sp], #16
     ret
 .size \name, .-\name
 .endm
 
-FX_REC_GATE fx_z63_record_resv_gate, fx_z63_record_resv
-FX_REC_GATE fx_z63_record_release_gate, fx_z63_record_release
-FX_REC_GATE fx_z63_record_pair_gate, fx_z63_record_pair
-FX_REC_GATE fx_z63_record_reg_gate, fx_z63_record_reg
-FX_REC_GATE fx_z63_record_bld_gate, fx_z63_record_bld
-FX_REC_GATE fx_z63_record_ead0_gate, fx_z63_record_ead0
-FX_REC_GATE fx_z63_record_eb14_gate, fx_z63_record_eb14
-FX_REC_GATE fx_z63_record_rate_gate, fx_z63_record_rate
+FX_REC_GATE fx_z63_record_resv_gate, 0
+FX_REC_GATE fx_z63_record_release_gate, 1
+FX_REC_GATE fx_z63_record_pair_gate, 2
+FX_REC_GATE fx_z63_record_reg_gate, 3
+FX_REC_GATE fx_z63_record_bld_gate, 4
+FX_REC_GATE fx_z63_record_ead0_gate, 6
+FX_REC_GATE fx_z63_record_eb14_gate, 7
+FX_REC_GATE fx_z63_record_rate_gate, 8
 
 /* Returns the admitted-session flag in w16 and preserves x0..x15, x18, x19,
  * x20..x29 and x30. The geometry gates save x16/x17 around this call. */
@@ -41,7 +64,10 @@ fx_z63_record_geom_check:
     stp x16, x17, [sp, #128]
     stp x18, x19, [sp, #144]
     str x30, [sp, #160]
-    bl fx_z63_record_h265_active
+    adrp x16, fx_z63_record_service
+    add x16, x16, :lo12:fx_z63_record_service
+    ldr x16, [x16, #80]
+    blr x16
     mov w16, w0
     ldr x30, [sp, #160]
     ldp x18, x19, [sp, #144]
@@ -61,7 +87,10 @@ fx_z63_record_geom_check:
 fx_z63_record_stop_gate:
     str x30, [sp, #-16]!
     mov x4, x23
-    bl fx_z63_record_stop
+    adrp x16, fx_z63_record_service
+    add x16, x16, :lo12:fx_z63_record_service
+    ldr x16, [x16, #40]
+    blr x16
     ldr x30, [sp], #16
     ret
 .size fx_z63_record_stop_gate, .-fx_z63_record_stop_gate
