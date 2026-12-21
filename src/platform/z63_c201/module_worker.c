@@ -3,6 +3,7 @@
 #include "module_session.h"
 #include "port.h"
 #include "sdk.h"
+#include "task.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 #include "fenestra_worker_pace.h"
@@ -21,7 +22,7 @@ extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
 struct FxZ63ModuleWorker {
     _Atomic uint32_t phase,stop,entered,ui_puts,resume_uncertain,runtime_enabled;
     FxResult result;
-    int32_t task;
+    FxZ63TaskScope task;
     _Atomic uint32_t load_ms;
     FxPlatformOwner platform;
     FxServiceOwner service;
@@ -169,23 +170,21 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
             entry->stacks,&w->session,&w->buffers);
         if(r==FX_OK) {
             fx_service_init(&w->service,owner,generation,caps,(FxServiceBackend){&w->platform,dispatch,stop});
-            FxZ63NativeTask task={.context=(uintptr_t)w,.entry=(uintptr_t)run,.priority=100u,
-                .stack_bytes=w->buffers.stack_bytes,.stack=(uintptr_t)w->buffers.kernel_stack,.processor=1u,.affinity=UINT32_MAX};
             if(fx_z63_port_can_start_workers()) {
-                w->task=fx_z63_native_task_create(&task);
-                if(w->task>0) {
+                r=fx_z63_task_create(&w->task,run,w,w->buffers.kernel_stack,
+                                     w->buffers.stack_bytes,100u,1u,UINT32_MAX);
+                if(r==FX_OK) {
                     *out=w;
                     if(!fx_z63_port_can_start_workers()) {
                         fx_z63_worker_request_stop(w);
                         atomic_store_explicit(&w->phase,FX_Z63_WORKER_STOPPED,memory_order_release);
                         return FX_INTERRUPTED;
                     }
-                    if(fx_z63_native_task_resume(w->task)==0)return FX_OK;
+                    if(fx_z63_task_resume(&w->task)==FX_OK)return FX_OK;
                     atomic_store_explicit(&w->resume_uncertain,1u,memory_order_release);
                     fx_z63_worker_request_stop(w);
                     return FX_IO;
                 }
-                r=FX_IO;
             } else r=FX_INTERRUPTED;
         }
     }

@@ -57,7 +57,7 @@ static FxZ63PortState *port;
 static int guard,claimed,window,closing,confirmed,catalog,close_during_launch,shutdown_during_confirm,wrong_flag;
 static uint32_t writes,removes,starts;
 static void *settings_stack;
-static FxZ63NativeTask settings_task;
+static uint8_t settings_task[56];
 static uint32_t settings_resumes,shutdown_waits,release_catalog_after;
 static int shutdown_on_create,attached;
 static uint32_t dispatch_calls;
@@ -87,17 +87,24 @@ FxResult fx_card_boot_wait_ms(void *ctx,uint32_t n) {
         atomic_store(&port->catalog_lock,0u);
     return n == 33u ? FX_INTERRUPTED : FX_OK;
 }
-int32_t fx_z63_native_task_create(const FxZ63NativeTask *task) {
-    assert(task->context == (uintptr_t)port && task->entry && task->stack_bytes == 16384u);
-    assert(settings_stack && task->stack >= (uintptr_t)settings_stack);
-    settings_task = *task;
+int32_t fx_z63_native_task_create(const void *task) {
+    memcpy(settings_task,task,sizeof(settings_task));
+    uintptr_t context,entry,stack;
+    uint64_t stack_bytes;
+    memcpy(&context,settings_task+8,sizeof(context));
+    memcpy(&entry,settings_task+16,sizeof(entry));
+    memcpy(&stack_bytes,settings_task+32,sizeof(stack_bytes));
+    memcpy(&stack,settings_task+40,sizeof(stack));
+    assert(context == (uintptr_t)port && entry && stack_bytes == 16384u);
+    assert(settings_stack && stack >= (uintptr_t)settings_stack);
     return 3;
 }
 int32_t fx_z63_native_task_resume(int32_t task) {
-    assert(task == 3 && settings_task.entry);
+    assert(task == 3 && settings_task[16]);
     ++settings_resumes;
     return 0;
 }
+int32_t fx_z63_native_task_delay(uint32_t ticks) { (void)ticks; return 0; }
 uintptr_t fx_card_port_state_get(void) { return (uintptr_t)port; }
 uintptr_t fx_card_port_state_publish(uintptr_t candidate) {
     if (!port) port = (FxZ63PortState *)candidate;
@@ -169,7 +176,10 @@ static void event(uint32_t id) { event_slot(id, 0u); }
 
 static void run_settings(void) {
     assert(settings_resumes == 1u);
-    ((void (*)(void *))settings_task.entry)((void *)settings_task.context);
+    uintptr_t entry,context;
+    memcpy(&context,settings_task+8,sizeof(context));
+    memcpy(&entry,settings_task+16,sizeof(entry));
+    ((void (*)(void *))entry)((void *)context);
 }
 
 static FxResult attach(void) {
@@ -249,7 +259,7 @@ static void reset(void) {
     free(port);
     free(settings_stack);
     settings_stack = 0;
-    settings_task = (FxZ63NativeTask){0};
+    memset(settings_task,0,sizeof(settings_task));
     port = 0;
     current = -1;
     mounted = 1;
