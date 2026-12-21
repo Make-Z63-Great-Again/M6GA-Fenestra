@@ -1751,7 +1751,12 @@ static FxZ63CardFsIo debug_cardfs_io(FxZ63PortState *state) {
  * card is still busy the upload is forgotten in RAM and its TMP is removed
  * by the next write_begin (pending_abort), never left as a live upload. */
 void fx_z63_debug_fs_abort(FxZ63PortState *state) {
-    if (!state || !state->debug.card_fs.active) return;
+    if (!state) return;
+    /* Drop the upload bookkeeping as well: a session change mid-upload
+     * leaves fs_write.active set, and every later FS_WRITE_BEGIN would
+     * answer BUSY until the bridge is disabled again. */
+    memset(&state->debug.fs_write, 0, sizeof(state->debug.fs_write));
+    if (!state->debug.card_fs.active) return;
     if (!lock(state)) {
         memcpy(pending_abort, state->debug.card_fs.tmp, sizeof(pending_abort));
         fx_z63_cardfs_reset(&state->debug.card_fs);
