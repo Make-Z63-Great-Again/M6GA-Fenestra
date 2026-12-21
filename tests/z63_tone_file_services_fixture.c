@@ -34,10 +34,11 @@ uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value)
 
 /* ---- port state mock ---- */
 static FxZ63PortState g_port;
-static int g_admits = 1;
+static int g_admits = 1, g_record_busy = 0;
 
 FxZ63PortState *fx_z63_port_state(void) { return &g_port; }
 int fx_z63_port_admits_modules(void) { return g_admits; }
+int fx_z63_item51_record_busy(void) { return g_record_busy; }
 
 static void tone_request(FxServiceRequest *q, uint32_t op, uint32_t key, uint32_t value)
 {
@@ -61,6 +62,21 @@ static void test_tone_whitelist(void)
     assert(!z63_svc_tone_key_allowed(0x06000502u));
     assert(!z63_svc_tone_key_allowed(0u));
     assert(!z63_svc_tone_key_allowed(UINT32_MAX));
+
+    /* Recording-busy guard on N-Log NR level key. */
+    {
+        FxServiceRequest bq;
+        FxServiceReply ba;
+        memset(&ba, 0, sizeof(ba));
+        atomic_store_explicit(&g_port.app_ready, 1u, memory_order_release);
+        g_record_busy = 1;
+        mock_set_calls = 0;
+        tone_request(&bq, FX_Z63_TONE_SET, FX_Z63_TONE_KEY_NLOG_NR_LEVEL, 2u);
+        assert(z63_svc_tone_resource(&bq, &ba) == FX_BUSY);
+        assert(mock_set_calls == 0);
+        g_record_busy = 0;
+        atomic_store_explicit(&g_port.app_ready, 0u, memory_order_release);
+    }
 
     FxServiceRequest q;
     FxServiceReply a;

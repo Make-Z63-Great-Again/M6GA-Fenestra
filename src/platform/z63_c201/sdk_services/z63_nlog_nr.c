@@ -83,6 +83,8 @@ FxResult z63_svc_nlog_nr_take_request(FxZ63PortState *port, uint32_t *level)
 {
     if (!port || !level)
         return FX_ARGUMENT;
+    if (fx_z63_item51_record_busy())
+        return FX_BUSY;
     const uint32_t pending = atomic_exchange_explicit(&s_request, 0u,
                                                        memory_order_acq_rel);
     if (!pending)
@@ -151,7 +153,7 @@ void fx_z63_nlog_nr_frame_c(uint64_t frame, uint64_t snap, uint32_t base)
 int fx_z63_nlog_nr_apply(FxZ63PortState *port, uint32_t level)
 {
     const uint32_t count = plan_word(&s_plan.level_count);
-    if (!port || !count || level >= count)
+    if (!port || !count || level >= count || fx_z63_item51_record_busy())
         return -1;
     atomic_store_explicit(&s_request, level + 1u, memory_order_release);
     return 0;

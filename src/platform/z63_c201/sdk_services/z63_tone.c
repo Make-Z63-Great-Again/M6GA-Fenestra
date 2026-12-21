@@ -3,6 +3,7 @@
 #include "fenestra_memory.h"
 #include "../port.h"
 #include "../log_interlock.h"
+#include "../item51.h"
 #include "../view_assist_runtime.h"
 #include "../photo_log.h"
 
@@ -93,6 +94,8 @@ FxResult z63_svc_tone_apply(uint32_t key, uint32_t value,
     FxZ63PortState *port = fx_z63_port_state();
     if (!port || !atomic_load_explicit(&port->app_ready, memory_order_acquire))
         return FX_CAPABILITY;
+    if (key == FX_Z63_TONE_KEY_NLOG_NR_LEVEL && fx_z63_item51_record_busy())
+        return FX_BUSY;
     uint32_t idle = 0u;
     if (!atomic_compare_exchange_strong_explicit(
             &tone_lock, &idle, 1u, memory_order_acquire, memory_order_relaxed))
@@ -156,6 +159,8 @@ FxResult z63_svc_tone_resource(const FxServiceRequest *q, FxServiceReply *a)
         FxZ63PortState *port = fx_z63_port_state();
         if (!port || !atomic_load_explicit(&port->app_ready, memory_order_acquire))
             return FX_CAPABILITY;
+        if (kv[0] == FX_Z63_TONE_KEY_NLOG_NR_LEVEL && fx_z63_item51_record_busy())
+            return FX_BUSY;
         int index = tone_index(kv[0]);
         if (index < 0)
             return FX_CAPABILITY;
