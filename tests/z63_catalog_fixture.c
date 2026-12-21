@@ -1218,18 +1218,15 @@ static void test_photo_color(void) {
     memcpy(result, a.data, sizeof(result));
     assert(result[0] == 2u && result[1] == 0u && result[2] == 2u && result[3] == 0u);
     assert(color_writes == 1u);
+    /* op 2 collides with legacy photo_presets COLOR_RESTORE: must not write WB. */
     q.arg[2] = 2u;
-    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_OK && a.bytes == 16u);
-    memcpy(result, a.data, sizeof(result));
-    assert(result[0] == 2u && result[1] == 1u && result[2] == UINT32_MAX);
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_CAPABILITY && !a.bytes);
+    assert(color_writes == 1u);
     q.arg[2] = 3u;
-    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_STATE && !a.bytes);
-    mode = 0u;
-    auto_type = 2u;
     assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_OK && a.bytes == 16u);
     memcpy(result, a.data, sizeof(result));
     assert(result[0] == 2u && result[2] == 0u);
-    assert(color_writes == 3u);
+    assert(color_writes == 2u);
 
     /* Former NEXT_NP3 now fails closed: 0x07000526 is a flash setting. */
     q.arg[2] = 4u;
@@ -1237,12 +1234,12 @@ static void test_photo_color(void) {
     uint32_t mask = 1u;
     memcpy(q.data, &mask, sizeof(mask));
     assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_CAPABILITY);
-    assert(color_writes == 3u);
+    assert(color_writes == 2u);
     q.bytes = 0u;
 
     /* Recording and firmware changes keep the write path closed. */
     fx_test_z63_color_movie_state = 1u;
-    q.arg[2] = 2u;
+    q.arg[2] = 1u;
     assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_STATE);
     fx_test_z63_color_movie_state = 0u;
     bad_setter = 1;
