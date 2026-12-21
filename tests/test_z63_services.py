@@ -47,17 +47,6 @@ class Z63ServiceTests(unittest.TestCase):
             "tests/z63_nraw_tier_fixture.c",
         ], ["-DFX_Z63_NRAW_HOST=1"])
 
-    def test_sdk_services_prores(self):
-        self.build_and_run("z63-sdk-prores-nraw-", [
-            "src/platform/z63_c201/sdk_services/z63_prores.c",
-            "tests/z63_prores_nraw_services_fixture.c",
-        ])
-
-    def test_sdk_services_prores_nraw_headers_hide_addresses(self):
-        for name in ("z63_prores.h",):
-            header = (ROOT / "src/platform/z63_c201/sdk_services" / name).read_text(
-                encoding="utf-8")
-            self.assertNotIn("uintptr_t", header, name)
 
     def test_sdk_services_opengate(self):
         self.build_and_run("z63-sdk-opengate-", [
@@ -79,6 +68,7 @@ class Z63ServiceTests(unittest.TestCase):
         header = (
             (ROOT / "include/fenestra_z63_sdk.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_nraw_service.h").read_text(encoding="utf-8")
+            + (ROOT / "include/fenestra_prores_service.h").read_text(encoding="utf-8")
         )
         self.assertNotIn("uintptr_t", header)
         self.assertNotIn("uint64_t address", header)
@@ -164,8 +154,6 @@ class Z63ServiceTests(unittest.TestCase):
                 "src/platform/z63_c201/module_stage.c",
                 "src/platform/z63_c201/video_controls.c",
                 "src/platform/z63_c201/photo_color.c",
-                "src/platform/z63_c201/prores.c",
-                "src/platform/z63_c201/prores_writer.c",
                 "src/platform/z63_c201/item51.c",
                 "core/extension_gate/z63_feature_catalog.c",
                 "src/platform/z63_c201/sdk_services/z63_menu_declare.c",

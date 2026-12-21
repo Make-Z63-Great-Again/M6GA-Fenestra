@@ -7,6 +7,7 @@
 #include "../menu_layout.h"
 #include "../photo_menu.h"
 #include "../photo_tools.h"
+
 #include "../item51_runtime.h"
 #include "../log_interlock.h"
 #include "../nlog_nr_runtime.h"
@@ -104,6 +105,7 @@ static uint64_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
     return mask;
 }
 
+
 static uint32_t nlog_nr_current(const FxZ63MenuTextState *state) {
     uint32_t level = FX_Z63_NLOG_NR_OFF;
     (void)fx_z63_item51_nlog_nr(state->owner, &level);
@@ -172,7 +174,7 @@ static uint32_t lut_photo_log_current(const FxZ63MenuTextState *state) {
 
 static uint32_t prores_current(const FxZ63MenuTextState *state) {
     uint32_t grade = 0u, readable = 0u, writable = 0u;
-    if (state && fx_z63_prores_read(state->owner, &grade, &readable, &writable, 0u, 1) &&
+    if (state && fx_z63_prores_bridge_read(state->owner, &grade, &readable, &writable, 0u) &&
         readable)
         return grade & 3u;
     return FX_Z63_PRO_RES_HQ;
@@ -317,10 +319,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         {u": 关闭", u": 开启"},
         {u": 關閉", u": 開啟"},
     };
+
     static const uint16_t log_title[] = u"Log 格式";
     static const uint16_t nlonr_title[] = u"高 ISO 降噪";
     static const uint16_t va_title[] = u"Log 监看辅助";
     static const uint16_t prores_title[] = u"ProRes 422 视频质量";
+
     static const uint16_t log_row[3][24] = {
         u"Log 格式: N-Log", u"Log 格式: S-Log3", u"Log 格式: Log3G10",
     };
@@ -352,6 +356,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         u"[FX 3:2] 3840x2560 30p 10b", u"[FX 3:2] 3840x2560 25p 10b",
         u"[FX 3:2] 3840x2560 24p 10b",
     };
+
     static const uint16_t log_choice[3][2][16] = {
         {u"✓ N-Log", u"N-Log"}, {u"✓ S-Log3", u"S-Log3"},
         {u"✓ Log3G10", u"Log3G10"},
@@ -783,6 +788,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             } else {
                 *text = u"";
             }
+
         } else if (id == WAV_TITLE_TEXT) {
             *text = fx_z63_wav_shutter_text(FX_Z63_WAV_TEXT_TITLE, li, 0);
         } else if (id == LOG_TITLE_TEXT) {
@@ -793,6 +799,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             *text = va_title;
         } else if (id == PRORES_TITLE_TEXT) {
             *text = prores_title;
+
         } else if (id == WAV_ROW_TEXT) {
             uint32_t selected = fx_z63_wav_shutter_selected_port(state->owner);
             *text = fx_z63_wav_shutter_text(
@@ -818,6 +825,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id >= (int32_t)PRORES_OPT_TEXT && id < (int32_t)PRORES_OPT_TEXT + 4) {
             uint32_t index = (uint32_t)id - PRORES_OPT_TEXT;
             *text = prores_choice[index];
+
         } else if (id >= (int32_t)WAV_OPT_TEXT && id < (int32_t)WAV_OPT_TEXT + 5) {
             uint32_t index = (uint32_t)id - WAV_OPT_TEXT;
             *text = fx_z63_wav_shutter_text(

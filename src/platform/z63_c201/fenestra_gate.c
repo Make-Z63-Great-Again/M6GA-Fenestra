@@ -12,7 +12,6 @@
 #include "raw_precapture.h"
 #include "view_assist_runtime.h"
 #include "prores.h"
-#include "prores_writer.h"
 #include "prores_writer_routes.h"
 #include "sdk_services/z63_af_overlay.h"
 #include "sdk_services/z63_wav_shutter.h"
@@ -306,10 +305,8 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         fx_z63_h265_hook_reset(port);
         break;
     case Z63_FEATURE_PRO_RES_CTRL:
-        (void)fx_z63_prores_restore(port, 0u);
-#if FX_Z63_PRO_RES_WRITER
-        fx_z63_prores_writer_restore(port);
-#endif
+        if (fx_z63_prores_master_off)
+            fx_z63_prores_master_off(port);
         break;
     case Z63_FEATURE_R3D_NE:
         if (fx_z63_fenestra_gate_r3d_clear(port) != Z63_GATE_OK)
@@ -425,10 +422,14 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
         fx_z63_h265_hook_reset(port);
         break;
     case Z63_FEATURE_PRO_RES_CTRL:
+        if (fx_z63_prores_master_off)
+            fx_z63_prores_master_off(port);
         port->prores_grade = 0u;
         port->prores_captured = 0u;
         port->prores_pending = 0u;
         atomic_store_explicit(&port->prores_deferred, 0u, memory_order_release);
+        if (fx_z63_prores_hook_reset)
+            fx_z63_prores_hook_reset(port);
         break;
     case Z63_FEATURE_DESQUEEZE:
         fx_z63_desq_hook_reset(port);

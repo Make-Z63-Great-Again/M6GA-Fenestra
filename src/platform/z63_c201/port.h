@@ -5,6 +5,7 @@
 #include "module_worker.h"
 #include "record_session.h"
 #include "nraw.h"
+#include "prores.h"
 #include "sdk_services/z63_h265_quality.h"
 #include "item51.h"
 #include "desqueeze_hook.h"
@@ -225,6 +226,8 @@ typedef struct FxZ63PortState {
     FxZ63DesqHook desq_hook;
     /* Appended after the V4 state tail: WLM-published N-RAW hook policy. */
     FxZ63NrawHook nraw_hook;
+    /* Appended after the N-RAW slot: WLM-published ProRes hook policy. */
+    FxZ63ProResHook prores_hook;
     /* z63.menu v2 self-declared rows. Appended last; earlier offsets stay stable. */
     FxZ63Menu2State menu2;
     /* Pre-reserved menu state (allocated before plugin workers start) and

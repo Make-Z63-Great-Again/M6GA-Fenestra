@@ -212,7 +212,6 @@ int fx_z63_menu_ready_state(FxZ63MenuTextState *out) {
 }
 
 #if defined(__aarch64__)
-#include "prores_writer_routes.h"
 #define VIDEO_FN(address, type) ((type)(uintptr_t)(address))
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 static uint32_t video_get(uint32_t key) {
@@ -229,13 +228,8 @@ static uint32_t video_parent(void) {
 }
 
 static int video_grades(FxZ63PortState *owner) {
-#if FX_Z63_PRO_RES_WRITER
-    return fx_z63_fenestra_feature_allowed(owner, "prores_ctrl") &&
-           fx_z63_prores_writer_route_available(owner);
-#else
     (void)owner;
     return 0;
-#endif
 }
 
 static int video_logs(FxZ63PortState *owner) {
@@ -294,13 +288,6 @@ static uint64_t video_file_entry(FxNativePage *p) {
         for (unsigned i = 4u; i <= 6u; i++)
             fx_z63_bl_stock_row_state((uintptr_t)p, i, !grades);
         fx_z63_bl_stock_row_state((uintptr_t)p, 13u, !r3d);
-    }
-    if (s && video_grades(s->owner) && menu_file_type() == 4u) {
-        uint32_t grade = s->owner->prores_grade;
-        if (grade && grade <= 3u) {
-            video_mark(p, PR_HQ, 0u);
-            r = video_mark(p, PR_STD + grade - 1u, 1u);
-        }
     }
     video_help(p);
     return r;
@@ -371,7 +358,7 @@ static void video_pick(FxNativePage **nav) {
         VIDEO_FN(0x40590fc0u, void (*)(FxNativePage **))(nav);
         return;
     }
-    int grade = video_grade(parent), logs = video_logs(s->owner), grades = video_grades(s->owner);
+    int logs = video_logs(s->owner), grades = video_grades(s->owner);
     if (!video_admit(parent, row, logs, grades, fx_z63_item51_record_busy())) return;
     if (video_raw(parent)) {
         /* RAW tone keys only accept SDR (0) and N-Log (2); keep stock pick. */
@@ -386,16 +373,7 @@ static void video_pick(FxNativePage **nav) {
     if (prior < 1u || prior > 6u || before > (parent == HV10 ? 3u : 2u)) return;
     if (logs) (void)fx_z63_item51_log_type(s->owner, &old);
     if (old != log && fx_z63_item51_apply_log_type(s->owner, log)) return;
-    int capture = !s->owner->prores_captured;
     int applied = video_pair(key, type, tone);
-    if (applied && grade >= 0 && grades) {
-        applied = fx_z63_prores_apply(s->owner, (uint32_t)grade, 0u, 1) == FX_OK;
-        if (capture && s->owner->prores_captured) {
-            s->owner->prores_saved_type = prior;
-            s->owner->prores_saved_tone = before;
-        }
-        if (!applied) s->video_fault = 1u;
-    }
     if (!applied) {
         if (!video_pair(key, prior, before)) s->video_fault = 1u;
         if (old != log && fx_z63_item51_apply_log_type(s->owner, old)) s->video_fault = 1u;
@@ -501,6 +479,7 @@ static uint32_t handled(void *context) {
     return 1u;
 }
 
+
 #define WAV_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
@@ -586,6 +565,7 @@ static uint32_t select_lut_next_page(void *context) {
         if (state) (void)fx_z63_lut3d_apply_photo_log(state->owner, (value)); \
         return 1u; \
     }
+
 WAV_CHOICE(select_wav_off, 0u)
 WAV_CHOICE(select_wav_1, 1u)
 WAV_CHOICE(select_wav_2, 2u)
@@ -1081,6 +1061,7 @@ static int sync_layouts(FxZ63Menu *state) {
     if (!state || !state->owner)
         return 0;
     uint32_t feature_mask = 0u;
+
     if (fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
         feature_mask |= FX_Z63_VIDEO_FEATURE_NLOG_NR;
     const int enable_va =
@@ -1540,6 +1521,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         return;
     }
     if (video && video_descriptor && video_rows && video_events) {
+
         const FxNativeEntry nlonr_entries[] = {
             {NLONR_OPT_TEXT, 0x7e40u, 0u, 0u, (uintptr_t)select_nlog_nr_high, NLONR_OPTION_PAGE},
             {NLONR_OPT_TEXT + 1u, 0x7e41u, 0u, 0u, (uintptr_t)select_nlog_nr_normal, NLONR_OPTION_PAGE},
@@ -1909,6 +1891,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
 #endif
                 if (page == VIDEO_PAGE && state->video_feature_mask != 0u)
                     return &state->video_page;
+
                 if (page == NLONR_OPTION_PAGE &&
                     fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
                     return &state->nlonr_menu.page;
@@ -1991,6 +1974,7 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         int enabled = 0;
         if (state->video_installed) {
             enabled =
+
                 (page == NLONR_OPTION_PAGE &&
                  fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr")) ||
                 (page == LUT_OPTION_PAGE &&

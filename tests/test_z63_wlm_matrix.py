@@ -1,4 +1,4 @@
-"""Host regressions for all 15 C2.01 WLMs: manifest capabilities & sdk.c binding coverage."""
+"""Host regressions for all 13 C2.01 WLMs: manifest capabilities & sdk.c binding coverage."""
 from pathlib import Path
 import json
 import re
@@ -41,7 +41,6 @@ WLM_SOURCES = {
     "h265_quality": ROOT / "wlm-src" / "h265_quality.c",
     "paired_hdr": ROOT / "wlm-src" / "paired_hdr.c",
     "photo_presets": ROOT / "wlm-src" / "photo_presets.c",
-    "prores_ctrl": ROOT / "wlm-src" / "prores_ctrl.c",
     "r3d_ne": ROOT / "wlm-src" / "r3d_ne.c",
     "raw_quality": ROOT / "wlm-src" / "raw_quality.c",
     "video_color_lut": ROOT / "wlm-src" / "video_color_lut.c",
@@ -57,12 +56,7 @@ EXPECTED_BINDINGS = {
     "h265_quality": [("camera.video.quality", 1), ("card.files", 1)],
     "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
     "photo_presets": [("camera.photo.color", 1), ("card.files", 1)],
-    "prores_ctrl": [
-        ("camera.video.controls", 2),
-        ("camera.video.codec_prores", 1),
-        ("camera.video.record_session", 1),
-        ("card.files", 1),
-    ],
+
     "r3d_ne": [("camera.video.r3d_ne", 1), ("card.files", 1)],
     "raw_quality": [("camera.photo.raw_quality", 1), ("card.files", 1)],
     "video_color_lut": [
@@ -126,7 +120,7 @@ def _parse_opened_bindings(text: str, extra_macros: dict[str, str]) -> set[tuple
 @unittest.skipUnless(CARD_DIR.is_dir(), "requires built C2.01 card payload")
 class Z63WlmMatrixTests(unittest.TestCase):
     def test_all_15_wlm_manifests_and_headers_match_sources(self):
-        self.assertEqual(len(WLM_SOURCES), 14)
+        self.assertEqual(len(WLM_SOURCES), 13)
         for mod_id, src_path in WLM_SOURCES.items():
             src_text = src_path.read_text(encoding="utf-8")
             src_req = _parse_source_required_caps(mod_id, src_text)

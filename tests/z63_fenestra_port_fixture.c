@@ -612,18 +612,40 @@ void fx_z63_startup_stop(FxZ63PortState *p) { (void)p; }
 FxResult fx_z63_boot_record_write(FxZ63PortState *p) { (void)p; return FX_OK; }
 void fx_z63_record_session_init(FxZ63RecordSession *r) { memset(r, 0, sizeof(*r)); }
 void fx_z63_nraw_init(FxZ63Nraw *n) { memset(n, 0, sizeof(*n)); }
-FxResult fx_z63_prores_restore(FxZ63PortState *p, uint32_t m) { (void)m; ++g_prores_restore_calls; if (p) p->prores_captured = 0u; return FX_OK; }
-int fx_z63_prores_read(FxZ63PortState *p, uint32_t *v, uint32_t *r, uint32_t *w,
-                       uint32_t movie, int admitted) {
+void fx_z63_prores_master_off(FxZ63PortState *p) {
+    ++g_prores_restore_calls;
+    if (p) {
+        p->prores_captured = 0u;
+        p->prores_pending = 0u;
+        p->prores_grade = FX_Z63_PRO_RES_HQ;
+        atomic_store_explicit(&p->prores_deferred, 0u, memory_order_release);
+    }
+}
+int fx_z63_prores_bridge_read(FxZ63PortState *p, uint32_t *v, uint32_t *r, uint32_t *w,
+                              uint32_t movie) {
     (void)p;
+    (void)movie;
     if (v) *v = 0u;
     if (r) *r = 1u;
-    if (w) *w = movie == 0u && admitted ? 1u : 0u;
+    if (w) *w = 0u;
     return 1;
 }
-FxResult fx_z63_prores_apply(FxZ63PortState *p, uint32_t v, uint32_t m, int a) {
-    (void)p; (void)v; (void)m; (void)a;
-    return FX_OK;
+FxResult fx_z63_prores_resource(uint32_t op, FxPlatformOwner *owner,
+                                uint64_t token, uint64_t *cookie,
+                                const FxServiceRequest *q, FxServiceReply *a) {
+    (void)owner; (void)q; (void)a;
+    if (!cookie) return FX_ARGUMENT;
+    if (op == FX_RESOURCE_ATTACH) {
+        if (*cookie) return FX_BUSY;
+        *cookie = token;
+        return FX_OK;
+    }
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+        if (*cookie != token) return FX_STALE;
+        if (op == FX_RESOURCE_DETACH) *cookie = 0u;
+        return FX_OK;
+    }
+    return op == FX_RESOURCE_CALL ? FX_CAPABILITY : FX_ARGUMENT;
 }
 void fx_z63_imenu_prepare(FxZ63PortState *p) { (void)p; }
 FxResult fx_z63_video_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
@@ -1886,6 +1908,7 @@ int main(void) {
     FxNativeDescriptor *va_off_desc = (FxNativeDescriptor *)(uintptr_t)
         fx_z63_menu_page(2u, 0x700bu)->descriptor;
     assert(va_off_desc->count == 4u);
+
     {
         const FxPlatform *platform = fx_z63_sdk_platform();
         const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
