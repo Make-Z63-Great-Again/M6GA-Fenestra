@@ -7,7 +7,6 @@
 #include "menu_layout.h"
 #include "photo_menu.h"
 #include "photo_tools.h"
-#include "photo_enhance_menu.h"
 #include "nraw.h"
 #include "item51_runtime.h"
 #include "log_interlock.h"

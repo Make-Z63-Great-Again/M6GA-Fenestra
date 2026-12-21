@@ -4,9 +4,7 @@
 #include "fenestra_platform.h"
 #include <stdint.h>
 
-#define FX_Z63_PHOTO_ENHANCE_PROVIDER "camera.photo.enhance"
 #define FX_Z63_PHOTO_ENHANCE_FEATURE "photo_enhance"
-#define FX_Z63_PHOTO_ENHANCE_VERSION 1u
 
 #define FX_Z63_KEY_EXPOSURE_SMOOTHING      UINT32_C(0x2000437)
 #define FX_Z63_KEY_LONG_EXPOSURE_NR        UINT32_C(0x07000f15)
@@ -46,19 +44,7 @@ typedef struct {
 struct FxZ63PortState;
 
 void fx_z63_photo_enhance_init(FxZ63PhotoEnhance *photo);
-void fx_z63_photo_enhance_arm(struct FxZ63PortState *port);
-FxResult fx_z63_photo_enhance_rollback(struct FxZ63PortState *port);
 void fx_z63_photo_enhance_reset(struct FxZ63PortState *port);
-FxResult fx_z63_photo_enhance_select_flicker(struct FxZ63PortState *port, uint32_t level);
-FxResult fx_z63_photo_enhance_select_dark_current(struct FxZ63PortState *port, uint32_t level);
-uint32_t fx_z63_photo_enhance_flicker(const struct FxZ63PortState *port);
-uint32_t fx_z63_photo_enhance_dark_current(const struct FxZ63PortState *port);
-int fx_z63_photo_enhance_menu_allowed(const struct FxZ63PortState *port);
-
-uint32_t fx_z63_photo_enhance_smooth_gradient(uint32_t level, uint32_t delta_ev_q8,
-                                              uint32_t sample_index);
-uint32_t fx_z63_photo_enhance_dark_threshold(uint32_t extended, uint32_t exposure_seconds,
-                                             uint32_t sensor_c);
 
 uint32_t fx_z63_photo_exposure_filter(uint32_t key, uint32_t value);
 uint32_t fx_z63_photo_lenr_should_run(uint32_t stock_on, uint32_t exposure_units);

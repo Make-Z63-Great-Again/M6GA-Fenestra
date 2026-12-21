@@ -498,9 +498,9 @@ static uint32_t named_pixel_calls;
 static uint32_t named_tools_status_calls, named_tools_sdr_calls;
 static uint32_t named_tools_area_calls, named_tools_raw_calls;
 static uint32_t named_tools_restore_calls, named_tools_sdr, named_tools_area;
-static uint32_t named_enhance_status_calls, named_enhance_flicker_calls;
-static uint32_t named_enhance_dark_calls, named_enhance_restore_calls;
-static uint32_t named_enhance_flicker, named_enhance_dark;
+static uint32_t named_enhance_status_calls, named_enhance_write_calls;
+static uint32_t named_enhance_report_calls, named_enhance_clear_calls;
+static uint32_t named_enhance_write, named_enhance_report_active;
 
 FxResult z63_svc_tone_resource(const FxServiceRequest *q, FxServiceReply *a) {
     if (!q || !a || q->arg[3] || q->bytes != 8u)
@@ -785,30 +785,48 @@ FxResult z63_svc_photo_enhance_status(FxZ63PortState *port,
                                       FxZ63PhotoEnhanceStatus *status) {
     assert(port == &port_state && status);
     named_enhance_status_calls++;
-    status->menu_allowed = 1u;
-    status->flicker = FX_Z63_PHOTO_ENHANCE_FLICKER_LOW;
-    status->dark_current = FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED;
-    status->reserved = 0u;
+    status->flags = FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED |
+                    FX_Z63_PHOTO_ENHANCE_FLAG_PREIMAGE;
+    status->smoothing_stock = 0u;
+    status->lenr_stock = 1u;
+    status->release_stock = 0u;
     return FX_OK;
 }
 
-FxResult z63_svc_photo_enhance_select_flicker(FxZ63PortState *port, uint32_t level) {
+FxResult z63_svc_photo_enhance_write_smoothing(FxZ63PortState *port,
+                                               uint32_t stock_value) {
     assert(port == &port_state);
-    named_enhance_flicker = level;
-    named_enhance_flicker_calls++;
+    named_enhance_write = stock_value;
+    named_enhance_write_calls++;
     return FX_OK;
 }
 
-FxResult z63_svc_photo_enhance_select_dark_current(FxZ63PortState *port, uint32_t level) {
-    assert(port == &port_state);
-    named_enhance_dark = level;
-    named_enhance_dark_calls++;
+FxResult z63_svc_photo_enhance_report(FxZ63PortState *port,
+                                      const FxZ63PhotoEnhanceReport *report) {
+    assert(port == &port_state && report);
+    named_enhance_report_active = report->active;
+    named_enhance_report_calls++;
     return FX_OK;
 }
 
-FxResult z63_svc_photo_enhance_restore(FxZ63PortState *port) {
+FxResult z63_svc_photo_enhance_clear(FxZ63PortState *port) {
     assert(port == &port_state);
-    named_enhance_restore_calls++;
+    named_enhance_clear_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_enhance_config_read(FxZ63PortState *port,
+                                           uint8_t *out, uint32_t *bytes) {
+    assert(port == &port_state && out && bytes);
+    memset(out, 0, FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES);
+    *bytes = FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES;
+    return FX_OK;
+}
+
+FxResult z63_svc_photo_enhance_config_write(FxZ63PortState *port,
+                                            const uint8_t *raw, uint32_t bytes) {
+    assert(port == &port_state && raw &&
+           bytes == FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES);
     return FX_OK;
 }
 
@@ -1531,35 +1549,39 @@ static void test_named_service_bindings(void) {
                     0, 0u, &reply) == FX_OK);
     FxZ63PhotoEnhanceStatus enhance_status;
     memcpy(&enhance_status, reply.data, sizeof(enhance_status));
-    assert(reply.bytes == sizeof(enhance_status) && enhance_status.menu_allowed == 1u &&
-           enhance_status.flicker == FX_Z63_PHOTO_ENHANCE_FLICKER_LOW &&
-           enhance_status.dark_current == FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED &&
+    assert(reply.bytes == sizeof(enhance_status) &&
+           enhance_status.flags == (FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED |
+                                    FX_Z63_PHOTO_ENHANCE_FLAG_PREIMAGE) &&
+           enhance_status.smoothing_stock == 0u &&
+           enhance_status.lenr_stock == 1u &&
            named_enhance_status_calls == 1u);
-    FxZ63PhotoEnhanceRequest enhance_request = {FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH, 0u};
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER,
+    FxZ63PhotoEnhanceRequest enhance_request = {1u, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING,
                     &enhance_request, sizeof(enhance_request), &reply) == FX_OK);
-    assert(named_enhance_flicker_calls == 1u &&
-           named_enhance_flicker == FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH);
-    enhance_request.level = FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT,
-                    &enhance_request, sizeof(enhance_request), &reply) == FX_OK);
-    assert(named_enhance_dark_calls == 1u &&
-           named_enhance_dark == FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_RESTORE,
+    assert(named_enhance_write_calls == 1u && named_enhance_write == 1u);
+    FxZ63PhotoEnhanceReport enhance_report = {1u, 2u, 1u, 43u, 352u, 0u};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_REPORT,
+                    &enhance_report, sizeof(enhance_report), &reply) == FX_OK);
+    assert(named_enhance_report_calls == 1u &&
+           named_enhance_report_active == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_CLEAR,
                     0, 0u, &reply) == FX_OK);
-    assert(named_enhance_restore_calls == 1u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER,
+    assert(named_enhance_clear_calls == 1u);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING,
                     &enhance_request, sizeof(enhance_request) - 1u, &reply) == FX_ARGUMENT);
     enhance_request.reserved = 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT,
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING,
                     &enhance_request, sizeof(enhance_request), &reply) == FX_ARGUMENT);
     enhance_request.reserved = 0u;
-    enhance_request.level = FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH + 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER,
+    enhance_request.level = 2u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING,
                     &enhance_request, sizeof(enhance_request), &reply) == FX_ARGUMENT);
-    enhance_request.level = FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED + 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT,
-                    &enhance_request, sizeof(enhance_request), &reply) == FX_ARGUMENT);
+    uint8_t enhance_config[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES] = {0};
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_CONFIG_READ,
+                    0, 0u, &reply) == FX_OK &&
+           reply.bytes == FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE,
+                    enhance_config, sizeof(enhance_config), &reply) == FX_OK);
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 

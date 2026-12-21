@@ -1,22 +1,7 @@
 #include "r3d_ne.h"
-#include "item51.h"
-#include "../../../core/extension_gate/z63_extension_gate.h"
 #include "../../../include/z63_a64_emit.h"
 #include <stddef.h>
 #include <stdint.h>
-
-extern int fx_z63_port_admits_modules(void);
-typedef struct FxZ63PortState FxZ63PortState;
-extern FxZ63PortState *fx_z63_port_state(void);
-extern int fx_z63_fenestra_gate_r3d_clear(FxZ63PortState *port);
-extern int fx_z63_fenestra_gate_r3d_restore(FxZ63PortState *port);
-
-static void r3d_copy(void *dst, const void *src, size_t bytes)
-{
-    uint8_t *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
-    for (size_t i = 0u; i < bytes; ++i) d[i] = s[i];
-}
 
 #if defined(__aarch64__)
 #include "../../card_boot_native.h"
@@ -439,83 +424,4 @@ int fx_z63_r3d_ne_io(z63_mem_io_t *io) {
     io->ctx = 0;
     io->writable = live_writable;
     return io->read32 != 0 && io->patch32 != 0 && io->patch_block != 0 ? 1 : 0;
-}
-
-#define R3D_FILE_TYPE_KEY UINT32_C(0x06000f06)
-#define R3D_FILE_TYPE_NRAW UINT32_C(6)
-#define R3D_FILE_TYPE_NEV UINT32_C(7)
-#define R3D_STATUS 0u
-#define R3D_SET 1u
-#define R3D_CLEAR 2u
-
-typedef struct { uint32_t revision, state, enabled, mode_id, last_result, flags; } R3DStatus;
-typedef struct { uint32_t expected_revision, enabled, mode_id, reserved; } R3DSet;
-extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
-extern uint32_t fx_z63_video_native_set(uint32_t, uint32_t);
-
-static uint32_t r3d_revision, r3d_last_result_fallback;
-
-extern void fx_z63_r3d_ne_record_result(uint32_t result) __attribute__((weak));
-
-static void r3d_result_set(uint32_t result)
-{
-    r3d_last_result_fallback = result;
-    if (fx_z63_r3d_ne_record_result) fx_z63_r3d_ne_record_result(result);
-}
-
-static FxResult r3d_reply(uint32_t enabled, uint32_t mode, FxServiceReply *a)
-{
-    if (!a) return FX_ARGUMENT;
-    int state = fx_z63_r3d_ne_state();
-    R3DStatus s = {r3d_revision, state == FX_Z63_R3D_FOREIGN ? 0u : 1u,
-                   enabled, mode, r3d_last_result_fallback, state == FX_Z63_R3D_STOCK ? 1u : 0u};
-    r3d_copy(a->data, &s, sizeof(s)); a->bytes = sizeof(s); return FX_OK;
-}
-
-FxResult fx_z63_r3d_ne_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token,
-                                uint64_t *cookie, const FxServiceRequest *q,
-                                FxServiceReply *a)
-{
-    (void)owner; (void)token; (void)cookie;
-    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-    if (op == FX_RESOURCE_ATTACH) return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
-    if (op != FX_RESOURCE_CALL || !q || !a || q->bytes > sizeof(R3DSet)) return FX_ARGUMENT;
-    uint32_t type = 0u;
-    if (fx_z63_video_native_get(R3D_FILE_TYPE_KEY, &type) != 1u) return FX_IO;
-    int armed = fx_z63_r3d_ne_state() == FX_Z63_R3D_ARMED;
-    if (q->arg[2] == R3D_STATUS)
-        return r3d_reply(type == R3D_FILE_TYPE_NEV,
-                         armed ? R3D_FILE_TYPE_NEV : type, a);
-    if (q->arg[2] == R3D_CLEAR) {
-        FxZ63PortState *port = fx_z63_port_state();
-        int clear_rc = fx_z63_fenestra_gate_r3d_restore(port);
-        if (clear_rc == Z63_GATE_ERR_STATE) return FX_BUSY;
-        if (clear_rc != Z63_GATE_OK) return FX_IO;
-        ++r3d_revision; r3d_result_set(FX_OK);
-        uint32_t restored = R3D_FILE_TYPE_NRAW;
-        (void)fx_z63_video_native_get(R3D_FILE_TYPE_KEY, &restored);
-        return r3d_reply(0u, armed ? R3D_FILE_TYPE_NEV : restored, a);
-    }
-    if (q->arg[2] != R3D_SET || q->bytes != sizeof(R3DSet)) return FX_ARGUMENT;
-    R3DSet set; r3d_copy(&set, q->data, sizeof(set));
-    if (set.expected_revision != r3d_revision || !set.enabled || set.mode_id != R3D_FILE_TYPE_NEV)
-        return FX_STALE;
-    if (fx_z63_item51_record_busy()) return FX_BUSY;
-    /* The package must install the R3D writer route set before this endpoint
-     * can claim a usable NEV stream.  Keep the native selector unchanged when
-     * that route set is absent, so the menu reports the exact failure. */
-    if (fx_z63_r3d_ne_state() != FX_Z63_R3D_ARMED) {
-        r3d_result_set(FX_CAPABILITY);
-        return FX_CAPABILITY;
-    }
-    uint32_t observed = 0u;
-    if (fx_z63_video_native_set(R3D_FILE_TYPE_KEY, R3D_FILE_TYPE_NEV) != 1u ||
-        fx_z63_video_native_get(R3D_FILE_TYPE_KEY, &observed) != 1u ||
-        observed != R3D_FILE_TYPE_NEV) {
-        (void)fx_z63_video_native_set(R3D_FILE_TYPE_KEY, type);
-        r3d_result_set(FX_IO);
-        return FX_IO;
-    }
-    ++r3d_revision; r3d_result_set(FX_OK);
-    return r3d_reply(1u, R3D_FILE_TYPE_NEV, a);
 }

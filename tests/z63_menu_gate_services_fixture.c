@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../src/platform/z63_c201/port.h"
+#include "fenestra_z63_sdk.h"
 #include "../src/platform/z63_c201/sdk_services/z63_menu.h"
 #include "../src/platform/z63_c201/sdk_services/z63_gate.h"
 
@@ -233,6 +234,18 @@ static void test_gate_persist_app_ready_guard(void)
     assert(z63_svc_gate_persist(&g_port) == Z63_GATE_ERR_STORE);
 }
 
+static void test_gate_event_queue(void)
+{
+    uint32_t sequence = 0u, kind = 0u, key = 0u, value = 0u;
+    while (z63_svc_gate_take_event(&sequence, &kind, &key, &value))
+        ;
+    z63_svc_gate_publish_setting(0x2000437u, 140u);
+    assert(z63_svc_gate_take_event(&sequence, &kind, &key, &value));
+    assert(sequence != 0u && kind == FX_Z63_GATE_EVENT_SETTING &&
+           key == 0x2000437u && value == 140u);
+    assert(!z63_svc_gate_take_event(&sequence, &kind, &key, &value));
+}
+
 int main(void)
 {
     test_menu_service();
@@ -240,6 +253,7 @@ int main(void)
     test_gate_port_mirrors();
     test_gate_service();
     test_gate_persist_app_ready_guard();
+    test_gate_event_queue();
     printf("z63 menu/gate services: all assertions passed\n");
     return 0;
 }

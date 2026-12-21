@@ -1,4 +1,4 @@
-﻿"""Host regressions for the Item 51 photo enhancement slice."""
+"""Host regressions for the slim photo-enhance Port primitives."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -22,43 +22,34 @@ class PhotoEnhanceTests(unittest.TestCase):
         photo = source[source.index('"photo_enhance"'):]
         self.assertIn("Z63_EXT_FLAG_DEFAULT_OFF", photo.split("}")[0])
         self.assertNotIn("Z63_EXT_FLAG_HIDDEN", photo.split("}")[0])
-        lut = source[source.index('"item51.custom_lut"'):]
-        self.assertNotIn("Z63_EXT_FLAG_HIDDEN", lut.split("}")[0])
-        self.assertIn("Z63_EXT_FLAG_DEFAULT_OFF", lut.split("}")[0])
 
-    def test_photo_enhance_layout_helper_retains_two_rows(self):
-        helper = (ROOT / "src/platform/z63_c201/photo_enhance_menu.c").read_text(
-            encoding="utf-8")
-        header = (ROOT / "src/platform/z63_c201/photo_enhance_menu.h").read_text(
+    def test_port_keeps_only_primitives_and_hooks(self):
+        port = ROOT / "src/platform/z63_c201"
+        self.assertFalse((port / "photo_enhance.c").exists())
+        self.assertFalse((port / "photo_enhance_menu.c").exists())
+        service = (port / "sdk_services/z63_photo_enhance.c").read_text(
             encoding="utf-8")
         for needle in (
-            "place_row(&out->rows[0]", "place_row(&out->rows[1]",
-            "row->word[2] = 0xffffu;", "row->word[5] = 0xffffu;",
+            "z63_svc_photo_enhance_status",
+            "z63_svc_photo_enhance_write_smoothing",
+            "z63_svc_photo_enhance_report",
+            "z63_svc_photo_enhance_config_read",
+            "fx_z63_photo_exposure_filter",
+            "fx_z63_photo_lenr_should_run",
+            "z63_svc_gate_publish_setting",
         ):
-            self.assertIn(needle, helper)
-        self.assertIn("#define FX_Z63_PHOTO_ENHANCE_STOCK_ROWS 48u", header)
-        self.assertIn("#define FX_Z63_PHOTO_ENHANCE_ROWS 50u", header)
-
-    def test_rows_avoid_c4_and_wav_option_slots_remain(self):
-        menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
-        photo_menu = (ROOT / "src/platform/z63_c201/photo_enhance_menu.c").read_text(
+            self.assertIn(needle, service)
+        self.assertNotIn("fn3", service)
+        routes = (port / "photo_enhance_routes.S").read_text(encoding="utf-8")
+        self.assertIn("bl fx_z63_photo_exposure_filter", routes)
+        self.assertIn("bl fx_z63_photo_lenr_should_run", routes)
+        build = (ROOT / "host/build_z63_card_port.py").read_text(
             encoding="utf-8")
-        photo_runtime = (ROOT / "src/platform/z63_c201/photo_enhance.c").read_text(
-            encoding="utf-8")
-        for needle in ("FLICKER_ROW_TEXT", "DARK_CURRENT_ROW_TEXT", "PHOTO_SHOOT_PAGE"):
-            self.assertNotIn(needle, menu)
-        self.assertIn("WAV_OPT_TEXT, 0x7f60u", menu)
-        self.assertIn("WAV_OPT_TEXT + 1u, 0x7f61u", menu)
-        self.assertIn("fx_z63_cfg_store(PHOTO_ENHANCE_CFG_PATH, data, bytes,",
-                      photo_runtime)
-        self.assertNotIn("0x101u", photo_runtime)
-        fixed = "row->word[4] = (donor->word[4] & ~UINT32_C(0x221d)) | UINT32_C(0x40);"
-        self.assertIn(fixed, photo_menu)
-        self.assertIn("row->word[5] = 0xffffu;", photo_menu)
-        self.assertIn("fx_z63_photo_enhance_layout", photo_menu)
-        self.assertIn("fx_z63_menu_page(", menu)
+        self.assertIn("sdk_services/z63_photo_enhance.c", build)
+        self.assertNotIn("'src/platform/z63_c201/photo_enhance.c'", build)
+        self.assertNotIn("'src/platform/z63_c201/photo_enhance_menu.c'", build)
 
-    def test_ramp_threshold_gate_and_rollback(self):
+    def test_service_primitives_and_hooks(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
         build = ROOT / "build"
@@ -70,15 +61,15 @@ class PhotoEnhanceTests(unittest.TestCase):
                 "-Wshadow", "-I", "include", "-I", "src", "-I", "src/platform/z63_c201",
                 "-I", "core/extension_gate", "-I", "adapters/fenestra",
                 "src/memory.c",
-                "src/platform/z63_c201/photo_enhance.c",
-                "tests/z63_photo_enhance_fixture.c",
+                "src/platform/z63_c201/sdk_services/z63_photo_enhance.c",
+                "tests/z63_photo_enhance_service_fixture.c",
                 "-o", str(binary),
             ], cwd=ROOT, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             ran = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
                                  text=True, encoding="utf-8", errors="replace", timeout=30)
             self.assertEqual(ran.returncode, 0, (ran.stdout or "") + (ran.stderr or ""))
-            self.assertIn("PASS photo enhance", ran.stdout or "")
+            self.assertIn("PASS photo enhance service", ran.stdout or "")
 
 
 if __name__ == "__main__":

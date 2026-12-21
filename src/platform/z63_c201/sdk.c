@@ -14,7 +14,11 @@
 #include "sdk_services/z63_h265_quality.h"
 #endif
 #include "resources.h"
-#include "r3d_ne.h"
+#include "sdk_services/z63_r3d_ne.h"
+
+extern FxResult z63_svc_r3d_ne_resource(uint32_t, FxPlatformOwner *, uint64_t,
+                                        uint64_t *, const FxServiceRequest *,
+                                        FxServiceReply *) __attribute__((weak));
 #include "prores.h"
 #include "fenestra_z63_sdk.h"
 #include "sdk_services/z63_log_curve.h"
@@ -57,6 +61,8 @@ extern int z63_svc_gate_get(FxZ63PortState *, uint32_t) __attribute__((weak));
 extern int z63_svc_gate_set(FxZ63PortState *, uint32_t, int) __attribute__((weak));
 extern int z63_svc_gate_persist(FxZ63PortState *) __attribute__((weak));
 extern int z63_svc_gate_restore_factory(FxZ63PortState *) __attribute__((weak));
+extern int z63_svc_gate_take_event(uint32_t *, uint32_t *, uint32_t *, uint32_t *)
+    __attribute__((weak));
 extern FxResult z63_svc_prores_apply(FxZ63PortState *, uint32_t, uint32_t, int) __attribute__((weak));
 extern FxResult z63_svc_prores_restore(FxZ63PortState *, uint32_t) __attribute__((weak));
 extern uint64_t z63_svc_prores_row_bps(uint64_t, uint64_t, uint64_t) __attribute__((weak));
@@ -91,12 +97,18 @@ extern FxResult z63_svc_photo_tools_restore(FxZ63PortState *)
 extern FxResult z63_svc_photo_enhance_status(FxZ63PortState *,
                                               FxZ63PhotoEnhanceStatus *)
     __attribute__((weak));
-extern FxResult z63_svc_photo_enhance_select_flicker(FxZ63PortState *, uint32_t)
+extern FxResult z63_svc_photo_enhance_write_smoothing(FxZ63PortState *, uint32_t)
     __attribute__((weak));
-extern FxResult z63_svc_photo_enhance_select_dark_current(FxZ63PortState *,
-                                                           uint32_t)
+extern FxResult z63_svc_photo_enhance_report(FxZ63PortState *,
+                                              const FxZ63PhotoEnhanceReport *)
     __attribute__((weak));
-extern FxResult z63_svc_photo_enhance_restore(FxZ63PortState *)
+extern FxResult z63_svc_photo_enhance_clear(FxZ63PortState *)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_enhance_config_read(FxZ63PortState *,
+                                                   uint8_t *, uint32_t *)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_enhance_config_write(FxZ63PortState *,
+                                                    const uint8_t *, uint32_t)
     __attribute__((weak));
 extern int z63_svc_opengate_file_allowed(FxZ63PortState *, uint32_t, uint32_t,
                                           uint32_t) __attribute__((weak));
@@ -746,6 +758,17 @@ static FxResult z63_gate_call(FxZ63PortState *port, const FxServiceRequest *q,
             return FX_CAPABILITY;
         return z63_gate_result(z63_svc_gate_restore_factory(port));
     }
+    if (op == FX_Z63_GATE_EVENT_POLL) {
+        if (q->bytes || !z63_svc_gate_take_event)
+            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
+        FxZ63GateEvent event;
+        if (!z63_svc_gate_take_event(&event.sequence, &event.kind,
+                                     &event.key, &event.value))
+            return FX_EMPTY;
+        memcpy(a->data, &event, sizeof(event));
+        a->bytes = (uint32_t)sizeof(event);
+        return FX_OK;
+    }
     return FX_ARGUMENT;
 }
 
@@ -1022,32 +1045,54 @@ static FxResult z63_photo_enhance_call(FxZ63PortState *port,
         }
         return result;
     }
-    if (op == FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER ||
-        op == FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT) {
+    if (op == FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING) {
         if (q->bytes != (uint32_t)sizeof(FxZ63PhotoEnhanceRequest))
             return FX_ARGUMENT;
         FxZ63PhotoEnhanceRequest request;
         memcpy(&request, q->data, sizeof(request));
         if (request.reserved)
             return FX_ARGUMENT;
-        if (op == FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER) {
-            if (request.level > FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH)
-                return FX_ARGUMENT;
-            return z63_svc_photo_enhance_select_flicker
-                ? z63_svc_photo_enhance_select_flicker(port, request.level)
-                : FX_CAPABILITY;
-        }
-        if (request.level > FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED)
+        if (request.level > 1u)
             return FX_ARGUMENT;
-        return z63_svc_photo_enhance_select_dark_current
-            ? z63_svc_photo_enhance_select_dark_current(port, request.level)
+        return z63_svc_photo_enhance_write_smoothing
+            ? z63_svc_photo_enhance_write_smoothing(port, request.level)
             : FX_CAPABILITY;
     }
-    if (op == FX_Z63_PHOTO_ENHANCE_RESTORE) {
+    if (op == FX_Z63_PHOTO_ENHANCE_REPORT) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63PhotoEnhanceReport) ||
+            !z63_svc_photo_enhance_report)
+            return q->bytes != (uint32_t)sizeof(FxZ63PhotoEnhanceReport)
+                ? FX_ARGUMENT : FX_CAPABILITY;
+        FxZ63PhotoEnhanceReport report;
+        memcpy(&report, q->data, sizeof(report));
+        return z63_svc_photo_enhance_report(port, &report);
+    }
+    if (op == FX_Z63_PHOTO_ENHANCE_CLEAR) {
         if (q->bytes)
             return FX_ARGUMENT;
-        return z63_svc_photo_enhance_restore
-            ? z63_svc_photo_enhance_restore(port) : FX_CAPABILITY;
+        return z63_svc_photo_enhance_clear
+            ? z63_svc_photo_enhance_clear(port) : FX_CAPABILITY;
+    }
+    if (op == FX_Z63_PHOTO_ENHANCE_CONFIG_READ) {
+        if (q->bytes || !z63_svc_photo_enhance_config_read)
+            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
+        uint32_t bytes = 0u;
+        FxResult result = z63_svc_photo_enhance_config_read(
+            port, a->data, &bytes);
+        if (result == FX_OK) {
+            if (bytes > sizeof(a->data))
+                return FX_INTEGRITY;
+            a->bytes = bytes;
+        }
+        return result;
+    }
+    if (op == FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE) {
+        if (q->bytes != FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES ||
+            !z63_svc_photo_enhance_config_write)
+            return q->bytes != FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES
+                ? FX_ARGUMENT : FX_CAPABILITY;
+        return z63_svc_photo_enhance_config_write(
+            port, q->data, q->bytes);
     }
     return FX_ARGUMENT;
 }
@@ -1177,9 +1222,13 @@ static FxResult r3d_resource(uint32_t op, FxPlatformOwner *owner,
                              uint64_t token, uint64_t *cookie,
                              const FxServiceRequest *q, FxServiceReply *a)
 {
-    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+    if (!z63_svc_r3d_ne_resource)
+        return op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC
+            ? FX_OK : FX_CAPABILITY;
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
+        return z63_svc_r3d_ne_resource(op, owner, token, cookie, q, a);
     if (!gate_allows("r3d_ne")) return FX_CAPABILITY;
-    return fx_z63_r3d_ne_resource(op, owner, token, cookie, q, a);
+    return z63_svc_r3d_ne_resource(op, owner, token, cookie, q, a);
 }
 
 static FxResult gyro_resource(uint32_t op, FxZ63PortState *port,
@@ -1568,7 +1617,7 @@ static const FxNamedBinding bindings[] = {
     {.name = "camera.motion.gyro", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = MOTION_GYRO},
     {.name = "camera.video.r3d_ne", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = R3D_NE},
+     .version = FX_Z63_R3D_NE_VERSION, .capabilities = FX_SDK_BINDING, .address = R3D_NE},
     {.name = "camera.sensor.window", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = SENSOR_WINDOW},
     {.name = "camera.video.color", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,

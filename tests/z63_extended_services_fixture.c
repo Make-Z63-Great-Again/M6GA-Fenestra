@@ -10,6 +10,34 @@
 #include <string.h>
 
 static FxZ63PortState port_state;
+FxZ63PortState *fx_z63_port_state(void) { return &port_state; }
+int fx_z63_item51_record_busy(void) { return 0; }
+int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id)
+{
+    assert(port == &port_state);
+    return id && strcmp(id, FX_Z63_PHOTO_ENHANCE_FEATURE) == 0;
+}
+uint32_t fx_test_z63_photo_enhance_stock[2];
+uint32_t fx_test_z63_photo_enhance_exposure[FX_Z63_EXPOSURE_TRACKED_COUNT];
+uint32_t fx_test_z63_photo_enhance_release;
+uint32_t fx_test_z63_photo_enhance_set_calls;
+int fx_test_z63_photo_enhance_preimage_ok = 1;
+static uint8_t photo_cfg[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES];
+static uint32_t photo_cfg_calls;
+uint32_t fx_test_z63_photo_enhance_cfg_read(uint8_t *out, uint32_t capacity)
+{
+    if (!out || capacity < sizeof(photo_cfg)) return 0u;
+    memcpy(out, photo_cfg, sizeof(photo_cfg));
+    ++photo_cfg_calls;
+    return sizeof(photo_cfg);
+}
+uint32_t fx_test_z63_photo_enhance_cfg_write(const uint8_t *data, uint32_t bytes)
+{
+    if (!data || bytes != sizeof(photo_cfg)) return 0u;
+    memcpy(photo_cfg, data, bytes);
+    ++photo_cfg_calls;
+    return bytes;
+}
 
 static int tools_menu = 1, tools_sdr = 1, tools_raw = 0, tools_ordinary = 1;
 static int tools_routeb = 0, tools_ready = 1;
@@ -89,52 +117,6 @@ FxResult fx_z63_photo_tools_rollback(FxZ63PortState *port)
     return FX_OK;
 }
 
-static int enhance_menu = 1;
-static uint32_t enhance_flicker = FX_Z63_PHOTO_ENHANCE_FLICKER_LOW;
-static uint32_t enhance_dark = FX_Z63_PHOTO_ENHANCE_DARK_STOCK;
-static uint32_t enhance_flicker_calls, enhance_flicker_level;
-static uint32_t enhance_dark_calls, enhance_dark_level, enhance_restore_calls;
-
-int fx_z63_photo_enhance_menu_allowed(const FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    return enhance_menu;
-}
-
-uint32_t fx_z63_photo_enhance_flicker(const FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    return enhance_flicker;
-}
-
-uint32_t fx_z63_photo_enhance_dark_current(const FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    return enhance_dark;
-}
-
-FxResult fx_z63_photo_enhance_select_flicker(FxZ63PortState *port, uint32_t level)
-{
-    assert(port == &port_state);
-    enhance_flicker_level = level;
-    ++enhance_flicker_calls;
-    return FX_OK;
-}
-
-FxResult fx_z63_photo_enhance_select_dark_current(FxZ63PortState *port, uint32_t level)
-{
-    assert(port == &port_state);
-    enhance_dark_level = level;
-    ++enhance_dark_calls;
-    return FX_OK;
-}
-
-FxResult fx_z63_photo_enhance_rollback(FxZ63PortState *port)
-{
-    assert(port == &port_state);
-    ++enhance_restore_calls;
-    return FX_OK;
-}
 
 static void test_pixel_shift(void)
 {
@@ -198,33 +180,40 @@ static void test_photo_tools(void)
 
 static void test_photo_enhance(void)
 {
+    memset(&port_state, 0, sizeof(port_state));
+    fx_z63_photo_enhance_init(&port_state.photo_enhance);
+    atomic_store(&port_state.fenestra_master_on, 1u);
+    atomic_store(&port_state.app_ready, 1u);
+    fx_test_z63_photo_enhance_stock[0] = 0u;
+    fx_test_z63_photo_enhance_stock[1] = 0u;
+    fx_test_z63_photo_enhance_release = 0u;
+    fx_test_z63_photo_enhance_set_calls = 0u;
+    fx_test_z63_photo_enhance_preimage_ok = 1;
     FxZ63PhotoEnhanceStatus status;
     assert(z63_svc_photo_enhance_status(NULL, &status) == FX_ARGUMENT);
     assert(z63_svc_photo_enhance_status(&port_state, NULL) == FX_ARGUMENT);
     assert(z63_svc_photo_enhance_status(&port_state, &status) == FX_OK);
-    assert(status.menu_allowed == 1u &&
-           status.flicker == FX_Z63_PHOTO_ENHANCE_FLICKER_LOW &&
-           status.dark_current == FX_Z63_PHOTO_ENHANCE_DARK_STOCK &&
-           status.reserved == 0u);
-    assert(z63_svc_photo_enhance_select_flicker(NULL, 0u) == FX_ARGUMENT);
-    assert(z63_svc_photo_enhance_select_flicker(&port_state,
-                                                FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH + 1u) ==
-           FX_ARGUMENT);
-    assert(z63_svc_photo_enhance_select_flicker(&port_state,
-                                                FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH) == FX_OK);
-    assert(enhance_flicker_calls == 1u &&
-           enhance_flicker_level == FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH);
-    assert(z63_svc_photo_enhance_select_dark_current(&port_state,
-                                                     FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED + 1u) ==
-           FX_ARGUMENT);
-    assert(z63_svc_photo_enhance_select_dark_current(&port_state,
-                                                     FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED) ==
-           FX_OK);
-    assert(enhance_dark_calls == 1u &&
-           enhance_dark_level == FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED);
-    assert(z63_svc_photo_enhance_restore(NULL) == FX_ARGUMENT);
-    assert(z63_svc_photo_enhance_restore(&port_state) == FX_OK);
-    assert(enhance_restore_calls == 1u);
+    assert((status.flags & FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED) != 0u);
+    assert(z63_svc_photo_enhance_write_smoothing(NULL, 1u) == FX_ARGUMENT);
+    assert(z63_svc_photo_enhance_write_smoothing(&port_state, 2u) == FX_ARGUMENT);
+    assert(z63_svc_photo_enhance_write_smoothing(&port_state, 1u) == FX_OK);
+    assert(fx_test_z63_photo_enhance_stock[0] == 1u);
+    FxZ63PhotoEnhanceReport report = {1u, 2u, 1u, 43u, 352u, 0u};
+    report.flicker_level = 3u;
+    assert(z63_svc_photo_enhance_report(&port_state, &report) == FX_ARGUMENT);
+    report.flicker_level = 2u;
+    assert(z63_svc_photo_enhance_report(NULL, &report) == FX_ARGUMENT);
+    assert(z63_svc_photo_enhance_report(&port_state, &report) == FX_OK);
+    assert(atomic_load(&port_state.photo_enhance.flicker_smooth) == 2u);
+    assert(z63_svc_photo_enhance_clear(NULL) == FX_ARGUMENT);
+    assert(z63_svc_photo_enhance_clear(&port_state) == FX_OK);
+    assert(atomic_load(&port_state.photo_enhance.flicker_smooth) == 0u);
+    uint8_t raw[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES];
+    uint32_t bytes = 0u;
+    assert(z63_svc_photo_enhance_config_read(&port_state, raw, &bytes) == FX_OK);
+    assert(bytes == FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES);
+    assert(z63_svc_photo_enhance_config_write(&port_state, raw, bytes) == FX_OK);
+    assert(photo_cfg_calls == 2u);
 }
 
 int main(void)

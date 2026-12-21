@@ -17,10 +17,8 @@ import photo_enh_cfg as cfg  # noqa: E402
 
 class PhotoEnhCfgTests(unittest.TestCase):
     def test_record_layout_and_firmware_struct_match(self):
-        source = (ROOT / "src/platform/z63_c201/photo_enhance.c").read_text(
+        source = (ROOT / "src/platform/z63_c201/sdk_services/z63_photo_enhance.c").read_text(
             encoding="utf-8")
-        self.assertIn("_Static_assert(sizeof(PhotoEnhanceCfg) == 16u", source)
-        self.assertIn("'F', 'X', 'P', 'H', '1', 0, 0, 0", source)
         self.assertIn('FX_Z63_CONFIG_DIR "\\\\PHOTOENH.CFG"', source)
         self.assertNotIn('FX_Z63_CONFIG_DIR "\\\\PHOTO_ENH.CFG"', source)
         catalog_header = (
@@ -117,64 +115,6 @@ class PhotoEnhCfgTests(unittest.TestCase):
             selftest = run("selftest")
             self.assertEqual(selftest.returncode, 0)
             self.assertTrue(json.loads(selftest.stdout)["ok"])
-
-    def test_c_fixture_fail_closed_and_recovery(self):
-        compiler = shutil.which("clang") or shutil.which("gcc")
-        self.assertIsNotNone(compiler, "Clang or GCC is required")
-        build = ROOT / "build"
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="z63-photo-cfg-", dir=build) as temporary:
-            temp = Path(temporary)
-            binary = temp / "fixture.exe"
-            built = subprocess.run([
-                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                "-Wshadow", "-I", "include", "-I", "src", "-I", "src/platform/z63_c201",
-                "-I", "core/extension_gate", "-I", "adapters/fenestra",
-                "src/memory.c", "src/platform/z63_c201/photo_enhance.c",
-                "tests/photo_enh_cfg_fixture.c", "-o", str(binary),
-            ], cwd=ROOT, capture_output=True, text=True, timeout=120)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-
-            def run_fixture(source, output=None, flicker=None, dark=None):
-                command = [str(binary), str(source), str(output or temp / "unused.cfg")]
-                if flicker is not None:
-                    command += [str(flicker), str(dark)]
-                ran = subprocess.run(command, cwd=ROOT, capture_output=True,
-                                     text=True, timeout=30)
-                self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-                arm = re.search(
-                    r"arm flicker=(\d+) dark=(\d+) stock0=(\d+) stock1=(\d+)", ran.stdout)
-                self.assertIsNotNone(arm, ran.stdout)
-                result = {"arm": tuple(int(v) for v in arm.groups())}
-                chosen = re.search(
-                    r"select flicker_rc=(-?\d+) dark_rc=(-?\d+) cfg_len=(\d+) "
-                    r"stock0=(\d+) flicker=(\d+) dark=(\d+)", ran.stdout)
-                if chosen:
-                    result["select"] = tuple(int(v) for v in chosen.groups())
-                return result
-
-            for flicker_name, flicker in cfg.FLICKER_LEVELS.items():
-                for dark_name, dark in cfg.DARK_CURRENT_LEVELS.items():
-                    path = temp / f"valid-{flicker_name}-{dark_name}.cfg"
-                    path.write_bytes(cfg.encode_record(flicker, dark))
-                    result = run_fixture(path)
-                    self.assertEqual(result["arm"], (flicker, dark, int(flicker != 0), 0))
-
-            base = cfg.encode_record(2, 1)
-            for mode in cfg.CORRUPTION_MODES:
-                broken = temp / f"broken-{mode}.cfg"
-                broken.write_bytes(cfg.corrupt_record(base, mode))
-                recovered = temp / f"recovered-{mode}.cfg"
-                result = run_fixture(broken, recovered, 1, 1)
-                self.assertEqual(result["arm"], (0, 0, 0, 0), mode)
-                self.assertEqual(result["select"], (0, 0, 16, 1, 1, 1), mode)
-                report = cfg.check_record(recovered.read_bytes())
-                self.assertTrue(report["ok"], (mode, report))
-                self.assertEqual(report["flicker_name"], "low")
-                self.assertEqual(report["dark_current_name"], "extended")
-                rebooted = run_fixture(recovered)
-                self.assertEqual(rebooted["arm"], (1, 1, 1, 0), mode)
-
 
 if __name__ == "__main__":
     unittest.main()

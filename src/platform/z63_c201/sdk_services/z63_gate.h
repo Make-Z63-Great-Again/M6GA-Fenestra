@@ -17,6 +17,9 @@ int z63_svc_gate_get(FxZ63PortState *port, uint32_t id_code);
 int z63_svc_gate_set(FxZ63PortState *port, uint32_t id_code, int on);
 int z63_svc_gate_persist(FxZ63PortState *port);
 int z63_svc_gate_restore_factory(FxZ63PortState *port);
+void z63_svc_gate_publish_setting(uint32_t key, uint32_t value);
+int z63_svc_gate_take_event(uint32_t *sequence, uint32_t *kind,
+                            uint32_t *key, uint32_t *value);
 
 #define Z63_GATE_RECORD_BYTES 24u
 int z63_gate_record_encode(int master_on, uint64_t enabled_mask,

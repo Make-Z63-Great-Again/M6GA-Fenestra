@@ -7,12 +7,18 @@
 
 struct FxZ63PortState;
 
-/* camera.photo.enhance service: bounded flicker/dark-current selection,
- * scalar state and rollback through the existing photo-enhance runtime. */
+/* camera.photo.enhance v2 primitives: stock observation/write, hook report,
+ * raw config I/O. Selection and rollback policy live in the WLM. */
 FxResult z63_svc_photo_enhance_status(struct FxZ63PortState *port,
                                       FxZ63PhotoEnhanceStatus *status);
-FxResult z63_svc_photo_enhance_select_flicker(struct FxZ63PortState *port, uint32_t level);
-FxResult z63_svc_photo_enhance_select_dark_current(struct FxZ63PortState *port, uint32_t level);
-FxResult z63_svc_photo_enhance_restore(struct FxZ63PortState *port);
+FxResult z63_svc_photo_enhance_write_smoothing(struct FxZ63PortState *port,
+                                               uint32_t stock_value);
+FxResult z63_svc_photo_enhance_report(struct FxZ63PortState *port,
+                                      const FxZ63PhotoEnhanceReport *report);
+FxResult z63_svc_photo_enhance_clear(struct FxZ63PortState *port);
+FxResult z63_svc_photo_enhance_config_read(struct FxZ63PortState *port,
+                                           uint8_t *out, uint32_t *bytes);
+FxResult z63_svc_photo_enhance_config_write(struct FxZ63PortState *port,
+                                            const uint8_t *raw, uint32_t bytes);
 
 #endif

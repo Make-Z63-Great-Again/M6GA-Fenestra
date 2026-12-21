@@ -264,11 +264,15 @@ static inline FxResult fx_sdk_z63_menu2_take_place_info(FxServiceReply *reply,ui
 #define FX_Z63_GATE_VERSION 1u
 enum { FX_Z63_GATE_GET=0u,FX_Z63_GATE_SET=1u,
        FX_Z63_GATE_PERSIST=2u,FX_Z63_GATE_RESTORE_FACTORY=3u,
+       FX_Z63_GATE_EVENT_POLL=4u,
        /* v2 addition: resolve a feature id string (NUL padded, 32 bytes) to
         * the code GET/SET accept, including z63.menu v2 rows. */
        FX_Z63_GATE_LOOKUP=16u };
 typedef struct { uint32_t id_code,value; } FxZ63GateRequest;
+typedef struct { uint32_t sequence,kind,key,value; } FxZ63GateEvent;
+#define FX_Z63_GATE_EVENT_SETTING 1u
 _Static_assert(sizeof(FxZ63GateRequest)==8u,"Z63 gate request ABI");
+_Static_assert(sizeof(FxZ63GateEvent)==16u,"Z63 gate event ABI");
 static inline FxResult fx_sdk_z63_gate_get(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,uint32_t id_code) {
     const FxZ63GateRequest request={id_code,0u};
     if(!id_code)return FX_ARGUMENT;
@@ -303,6 +307,9 @@ static inline FxResult fx_sdk_z63_gate_persist(FxSdkClient *c,const FxServiceMod
 }
 static inline FxResult fx_sdk_z63_gate_restore_factory(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GATE_RESTORE_FACTORY,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_gate_event_poll(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GATE_EVENT_POLL,0u,0,0u);
 }
 
 /* z63.prores v1: apply/restore the bounded ProRes grade and evaluate one row
@@ -543,45 +550,61 @@ static inline FxResult fx_sdk_z63_photo_tools_restore(FxSdkClient *c,const FxSer
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_TOOLS_RESTORE,0u,0,0u);
 }
 
-/* camera.photo.enhance v1: bounded exposure-smoothing and long-exposure
- * dark-current choices. The Port validates ordinary photo mode, preimages,
- * recording state and persistence before applying a selection. */
+/* camera.photo.enhance v2: the WLM owns selection, rollback, config codec
+ * and menu state. Port exposes only stock observation/writes, the hook
+ * report, and raw 16-byte config file primitives after APP_READY. */
 #define FX_Z63_PHOTO_ENHANCE_BINDING "camera.photo.enhance"
-#ifndef FX_Z63_PHOTO_ENHANCE_VERSION
-#define FX_Z63_PHOTO_ENHANCE_VERSION 1u
-#endif
-#define FX_Z63_PHOTO_ENHANCE_FLICKER_OFF 0u
-#define FX_Z63_PHOTO_ENHANCE_FLICKER_LOW 1u
-#define FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH 2u
-#define FX_Z63_PHOTO_ENHANCE_DARK_STOCK 0u
-#define FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED 1u
-enum { FX_Z63_PHOTO_ENHANCE_STATUS=0u,FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER=1u,
-       FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT=2u,FX_Z63_PHOTO_ENHANCE_RESTORE=3u };
+#define FX_Z63_PHOTO_ENHANCE_VERSION 2u
+#define FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES 16u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED 1u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_PREIMAGE 2u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_ORDINARY 4u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_BUSY 8u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_READY 16u
+enum { FX_Z63_PHOTO_ENHANCE_STATUS=0u,FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING=1u,
+       FX_Z63_PHOTO_ENHANCE_REPORT=2u,FX_Z63_PHOTO_ENHANCE_CLEAR=3u,
+       FX_Z63_PHOTO_ENHANCE_CONFIG_READ=4u,FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE=5u };
 typedef struct { uint32_t level,reserved; } FxZ63PhotoEnhanceRequest;
-typedef struct { uint32_t menu_allowed,flicker,dark_current,reserved; } FxZ63PhotoEnhanceStatus;
+typedef struct {
+    uint32_t flags,smoothing_stock,lenr_stock,release_stock;
+} FxZ63PhotoEnhanceStatus;
+typedef struct {
+    uint32_t active,flicker_level,dark_level,flicker_limit_q8,
+             lenr_units_floor,reserved;
+} FxZ63PhotoEnhanceReport;
 _Static_assert(sizeof(FxZ63PhotoEnhanceRequest)==8u,"Z63 photo enhance request ABI");
 _Static_assert(sizeof(FxZ63PhotoEnhanceStatus)==16u,"Z63 photo enhance status ABI");
+_Static_assert(sizeof(FxZ63PhotoEnhanceReport)==24u,"Z63 photo enhance report ABI");
 static inline FxResult fx_sdk_z63_photo_enhance_status(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_STATUS,0u,0,0u);
 }
-static inline FxResult fx_sdk_z63_photo_enhance_select_flicker(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding,uint32_t level) {
-    const FxZ63PhotoEnhanceRequest request={level,0u};
-    if(level>FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER,0u,
+static inline FxResult fx_sdk_z63_photo_enhance_write_smoothing(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,uint32_t stock) {
+    const FxZ63PhotoEnhanceRequest request={stock,0u};
+    if(stock>1u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING,0u,
                            &request,sizeof(request));
 }
-static inline FxResult fx_sdk_z63_photo_enhance_select_dark_current(FxSdkClient *c,
-    const FxServiceModule *a,uint64_t binding,uint32_t level) {
-    const FxZ63PhotoEnhanceRequest request={level,0u};
-    if(level>FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT,0u,
-                           &request,sizeof(request));
+static inline FxResult fx_sdk_z63_photo_enhance_report(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63PhotoEnhanceReport *report) {
+    if(!report)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_REPORT,0u,
+                           report,sizeof(*report));
 }
-static inline FxResult fx_sdk_z63_photo_enhance_restore(FxSdkClient *c,const FxServiceModule *a,
+static inline FxResult fx_sdk_z63_photo_enhance_clear(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_RESTORE,0u,0,0u);
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_CLEAR,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_photo_enhance_config_read(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_CONFIG_READ,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_photo_enhance_config_write(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const uint8_t *raw,uint32_t bytes) {
+    if(!raw || bytes!=FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE,0u,
+                           raw,bytes);
 }
 
 /* z63.opengate v1: Open Gate (3:2 full-sensor) recording for N-RAW, ProRes

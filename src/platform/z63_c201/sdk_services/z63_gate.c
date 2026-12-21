@@ -1,6 +1,7 @@
 #include "z63_gate.h"
 #include "../fenestra_gate.h"
 #include "fenestra_memory.h"
+#include "fenestra_z63_sdk.h"
 
 #include <stdatomic.h>
 #include <stddef.h>
@@ -109,6 +110,59 @@ int z63_gate_record_decode(const uint8_t *raw, size_t bytes,
 }
 
 static FxZ63SaveDiag s_gate_save_diag;
+enum { Z63_GATE_EVENT_SLOTS = 8u };
+static struct {
+    _Atomic uint32_t lock;
+    uint32_t head, tail, count, sequence;
+    uint32_t kind[Z63_GATE_EVENT_SLOTS];
+    uint32_t key[Z63_GATE_EVENT_SLOTS];
+    uint32_t value[Z63_GATE_EVENT_SLOTS];
+} s_gate_events;
+
+void z63_svc_gate_publish_setting(uint32_t key, uint32_t value)
+{
+    uint32_t expected = 0u;
+    if (!atomic_compare_exchange_strong_explicit(
+            &s_gate_events.lock, &expected, 1u,
+            memory_order_acquire, memory_order_relaxed))
+        return;
+    if (s_gate_events.count < Z63_GATE_EVENT_SLOTS) {
+        uint32_t slot = s_gate_events.tail;
+        s_gate_events.sequence = s_gate_events.sequence == UINT32_MAX
+            ? 1u : s_gate_events.sequence + 1u;
+        s_gate_events.kind[slot] = FX_Z63_GATE_EVENT_SETTING;
+        s_gate_events.key[slot] = key;
+        s_gate_events.value[slot] = value;
+        s_gate_events.tail = (slot + 1u) % Z63_GATE_EVENT_SLOTS;
+        ++s_gate_events.count;
+    }
+    atomic_store_explicit(&s_gate_events.lock, 0u, memory_order_release);
+}
+
+int z63_svc_gate_take_event(uint32_t *sequence, uint32_t *kind,
+                            uint32_t *key, uint32_t *value)
+{
+    uint32_t expected = 0u;
+    if (!atomic_compare_exchange_strong_explicit(
+            &s_gate_events.lock, &expected, 1u,
+            memory_order_acquire, memory_order_relaxed))
+        return 0;
+    int taken = 0;
+    if (s_gate_events.count) {
+        uint32_t slot = s_gate_events.head;
+        if (sequence)
+            *sequence = s_gate_events.sequence -
+                        (s_gate_events.count - 1u);
+        if (kind) *kind = s_gate_events.kind[slot];
+        if (key) *key = s_gate_events.key[slot];
+        if (value) *value = s_gate_events.value[slot];
+        s_gate_events.head = (slot + 1u) % Z63_GATE_EVENT_SLOTS;
+        --s_gate_events.count;
+        taken = 1;
+    }
+    atomic_store_explicit(&s_gate_events.lock, 0u, memory_order_release);
+    return taken;
+}
 
 extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
 
