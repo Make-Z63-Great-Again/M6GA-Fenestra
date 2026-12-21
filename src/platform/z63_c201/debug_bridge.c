@@ -1050,7 +1050,59 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, state->precapture.refused);
     pos = diag_append_str(buf, cap, pos, " pc_refuse_why=");
     pos = diag_append_u32(buf, cap, pos, state->precapture.last_refused);
+    {
+        extern void fx_z63_pc_diag(FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
+        uint32_t pv = 0u, fm = 3u, mc = 0u;
+        if (fx_z63_pc_diag) fx_z63_pc_diag(state, &pv, &fm, &mc);
+        pos = diag_append_str(buf, cap, pos, " plan_valid=");
+        pos = diag_append_u32(buf, cap, pos, pv);
+        pos = diag_append_str(buf, cap, pos, " frame_mode=");
+        pos = diag_append_u32(buf, cap, pos, fm);
+        pos = diag_append_str(buf, cap, pos, " pc_mark_calls=");
+        pos = diag_append_u32(buf, cap, pos, mc);
+    }
     pos = diag_append_str(buf, cap, pos, "\n");
+    {
+        const uint32_t hst = atomic_load_explicit(&state->h265.state, memory_order_acquire);
+        pos = diag_append_str(buf, cap, pos, "h265_diag bound=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.bound, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " rev=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.revision, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " tier=");
+        pos = diag_append_u32(buf, cap, pos, hst & 7u);
+        pos = diag_append_str(buf, cap, pos, " active=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265_hook.active, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " num=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265_hook.scale_numerator, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " den=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265_hook.scale_denominator, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " last_src=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.last_source_bps, memory_order_relaxed));
+        pos = diag_append_str(buf, cap, pos, " last_tgt=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.last_target_bps, memory_order_relaxed));
+        pos = diag_append_str(buf, cap, pos, " applied=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.applied, memory_order_relaxed));
+        pos = diag_append_str(buf, cap, pos, "\n");
+    }
+    {
+        pos = diag_append_str(buf, cap, pos, "nraw_diag bound=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw.bound, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " phase=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw.phase, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " tier=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw.tier, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " hook_valid=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw_hook.valid, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " hook_rev=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw_hook.revision, memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, " last_bytes=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw.last_bytes, memory_order_relaxed));
+        pos = diag_append_str(buf, cap, pos, " last_rc=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw.last_result, memory_order_relaxed));
+        pos = diag_append_str(buf, cap, pos, " capped=");
+        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw.capped, memory_order_relaxed));
+        pos = diag_append_str(buf, cap, pos, "\n");
+    }
     pos = diag_append_str(buf, cap, pos, "wide_enabled=");
     pos = diag_append_u32(buf, cap, pos,
                           (atomic_load_explicit(&photo->selected_custom,

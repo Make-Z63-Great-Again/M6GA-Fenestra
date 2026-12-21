@@ -10,5 +10,8 @@ struct FxZ63PortState;
  * Strip/frame/metadata addresses never leave the Port. */
 FxResult z63_svc_raw_precapture_status(struct FxZ63PortState *port,
                                        FxZ63RawPrecaptureStatus *status);
+/* Read-only diagnostic snapshot for DIAG.TXT. */
+void fx_z63_pc_diag(struct FxZ63PortState *port, uint32_t *plan_valid,
+                    uint32_t *frame_mode, uint32_t *mark_calls);
 
 #endif

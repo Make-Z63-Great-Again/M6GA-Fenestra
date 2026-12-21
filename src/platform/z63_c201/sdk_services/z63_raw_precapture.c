@@ -63,6 +63,7 @@ typedef struct {
     _Atomic uint32_t selected, selected_mode, status_hsfc, status_frame_mode;
 } RawPlanState;
 static RawPlanState s_plan;
+static _Atomic uint32_t s_pc_mark_calls;
 
 static uint32_t plan_word(const _Atomic uint32_t *word) {
     return atomic_load_explicit(word, memory_order_acquire);
@@ -413,6 +414,7 @@ static int pc_admit(FxZ63PortState *port, uint64_t req, uint64_t ids,
 uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
                         uint64_t a3, uint64_t a4, uint64_t a5,
                         uint64_t a6, uint64_t a7) {
+    atomic_fetch_add_explicit(&s_pc_mark_calls, 1u, memory_order_relaxed);
     FxZ63PortState *port = fx_z63_port_state();
     uint32_t mode = FX_Z63_PC_FRAME_MODE_RAWJPEG;
     if (pc_admit(port, req, ids, q, &mode)) {
@@ -621,4 +623,21 @@ FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
     status->refused = ring->refused;
     status->last_refused = ring->last_refused;
     return FX_OK;
+}
+
+void fx_z63_pc_diag(FxZ63PortState *port, uint32_t *plan_valid,
+                    uint32_t *frame_mode, uint32_t *mark_calls) {
+    const uint32_t pv = plan_word(&s_plan.valid) ? 1u : 0u;
+    uint32_t fm = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    if (pv && pc_live_control(port)) {
+        const uint32_t rel = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
+        const uint32_t q = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
+        const uint32_t comp = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+        if (pc_he_release(rel, comp) &&
+            (q == FX_Z63_PC_FRAME_MODE_RAWJPEG || q == FX_Z63_PC_FRAME_MODE_RAW))
+            fm = q;
+    }
+    if (plan_valid) *plan_valid = pv;
+    if (frame_mode) *frame_mode = fm;
+    if (mark_calls) *mark_calls = atomic_load_explicit(&s_pc_mark_calls, memory_order_relaxed);
 }
