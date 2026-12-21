@@ -1360,6 +1360,13 @@ int main(void) {
     FxExecLayout lay;
     assert(fx_exec_layout(4096u, 8192u, 4096u, 4096u, 0u, &lay) == FX_OK);
     assert(lay.tables >= 27u);
+    FxExecLayout tight;
+    FxModuleStacks small = { 32768u, 16384u };
+    assert(fx_exec_layout_stacks_tables(4096u, 8192u, 4096u, 4096u, 0u, small, 6u, &tight) == FX_OK);
+    assert(tight.tables == 6u && tight.native_stack_bytes == 32768u && tight.user_stack_bytes == 16384u);
+    assert(tight.user_tables == tight.private_tables + 6u * 4096u);
+    assert(fx_exec_layout_stacks_tables(4096u, 8192u, 4096u, 4096u, 0u, small, 2u, &tight) == FX_ARGUMENT);
+    assert(fx_exec_layout_stacks_tables(4096u, 8192u, 4096u, 4096u, 0u, small, 257u, &tight) == FX_BUDGET);
     return 0;
 }
 '''
