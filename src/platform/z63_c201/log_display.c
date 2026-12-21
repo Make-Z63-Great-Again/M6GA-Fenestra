@@ -1,13 +1,11 @@
 /* Adapted from local/astra-log-hud 8eb13a3 and
  * local/ds-fix-bugDE-hud-prores-20261219 3ae11e3 (J-X-C-Z, 2026-12-19).
- * Added the shared file-type/tone==2 Log interlock. */
+ * Log display selection, labels and PNG assets are published by the
+ * video_color_lut plugin through camera.video.log_display; Port keeps only
+ * the stock hook and the published-cache readback. */
 #include "port.h"
-#include "item51.h"
-#include "log_interlock.h"
-#include "log_png.h"
+#include "sdk_services/z63_video_color.h"
 
-extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
-extern _Atomic uint32_t fx_card_port_phase;
 extern uint64_t fx_log_stock_label(const char *, uint32_t, uint32_t);
 extern void fx_log_stock_index(const uint32_t *, void *);
 
@@ -19,18 +17,14 @@ extern uint8_t fx_test_log_index_ready;
 #define FX_LOG_INDEX_READY (fx_test_log_index_ready != 0u)
 #endif
 
-static uint32_t selected(uint32_t file)
+static const FxZ63LogDisplayConfig *display_config(void)
 {
-    uint32_t tone = 0u, type = 0u;
-    uint32_t tone_key = 0u;
-    if (!atomic_load_explicit(&fx_card_port_phase, memory_order_acquire) ||
-        !fx_z63_item51_log_type(fx_z63_port_state(), &type) || !type ||
-        (!file && fx_z63_video_native_get(FX_Z63_LOG_FILE_TYPE_KEY, &file) != 1u) ||
-        (tone_key = fx_z63_log_tone_key(file)) == 0u ||
-        fx_z63_video_native_get(tone_key, &tone) != 1u ||
-        !fx_z63_log_custom_allowed(file, tone, type))
-        return 0u;
-    return type;
+    uint32_t generation = 0u;
+    const FxZ63LogDisplayConfig *config =
+        z63_svc_video_color_log_display_config(&generation);
+    if (!config || !config->selected || config->selected > 2u)
+        return 0;
+    return config;
 }
 
 uint64_t fx_log_label(const char *s, uint32_t slot, uint32_t group)
@@ -39,33 +33,26 @@ uint64_t fx_log_label(const char *s, uint32_t slot, uint32_t group)
     if (group == 70u && (slot == 2u || slot == 3u) && s &&
         s[0] == 'N' && s[1] == '-' && s[2] == 'L' && s[3] == 'o' &&
         s[4] == 'g' && !s[5]) {
-        uint32_t type = selected(slot == 2u ? FX_Z63_LOG_FILE_PRORES : FX_Z63_LOG_FILE_H265_10);
-        if (type == FX_Z63_LOG_SLOG3)
-            s = "S-Log3";
-        if (type == FX_Z63_LOG_LOG3G10)
-            s = "Log3G10";
+        const FxZ63LogDisplayConfig *config = display_config();
+        if (config)
+            s = (const char *)config->label[slot == 2u ? 0u : 1u];
     }
     return fx_log_stock_label(s, slot, group);
 }
 
 uint32_t fx_log_fill(void)
 {
-    uint32_t type = selected(0u);
-    return type ? 0x7013u + 2u * type : 0u;
+    const FxZ63LogDisplayConfig *config = display_config();
+    return config ? config->fill : 0u;
 }
 
 /* Cached IDs can outlive the selection. Always resolve all four. */
 static const unsigned char *png(uint32_t id, uint32_t *bytes)
 {
-#define ICON(n, data) case n: *bytes = sizeof(data); return data
-    switch (id) {
-    ICON(0x7015, slog3_fill);
-    ICON(0x7016, slog3_outline);
-    ICON(0x7017, log3g10_fill);
-    ICON(0x7018, log3g10_outline);
-    default: return 0;
-    }
-#undef ICON
+    const FxZ63LogDisplayConfig *config = display_config();
+    if (!config || id - 0x7015u > 3u)
+        return 0;
+    return z63_svc_video_color_log_display_asset(id - 0x7015u, bytes, 0);
 }
 
 typedef struct {
