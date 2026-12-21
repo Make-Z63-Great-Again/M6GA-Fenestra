@@ -49,11 +49,11 @@ extern uint64_t fx_z63_og_stock_classify(uint64_t, uint64_t, uint64_t, uint64_t,
  * The size/rate SETTING_GET slots come from the stock resolver 0x41006700
  * replayed on the image: group table 0x440D9F28, entry table 0x440BF1F8. The
  * N-RAW pair matches the values z63patch proved by getter replay. */
-#define OG_SLOT_FILE_TYPE ((uintptr_t)UINT64_C(0xA03F0EEE0)) /* 4 422, 6 N-RAW */
+#define OG_SLOT_FILE_TYPE ((uintptr_t)UINT64_C(0xA03F0EEE0)) /* 4 422, 5 RAW, 6 N-RAW */
 #define OG_SLOT_KEY_0F4E ((uintptr_t)UINT64_C(0xA03F0F110))  /* N-RAW size: 6 or 4 */
 #define OG_SLOT_KEY_0F50 ((uintptr_t)UINT64_C(0xA03F0F118))  /* N-RAW rate: 4..8 */
 /* ProRes start request words the stock type front end 0x40D229F0 admits:
- * ProRes 422 takes both in 1..3. The latch reads
+ * ProRes 422 takes both in 1..3, ProRes RAW both in 3..5. The latch reads
  * the same words with the same test, so it never follows a start stock
  * would itself refuse. */
 #define OG_PRORES_SIZE ((uintptr_t)UINT64_C(0xA03324D74))
@@ -408,6 +408,9 @@ int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num,
     if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) {
         if (kind == FX_Z63_NRAW_OPENGATE_6K) { stock_w = 5376u; stock_h = 3024u; open = 3584u; }
         else { stock_w = 3840u; stock_h = 2160u; open = 2560u; }
+    } else if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K) { stock_w = 6060u; stock_h = 3410u; open = 4040u; }
+        else { stock_w = 4040u; stock_h = 2276u; open = 2692u; }
     }
     if (!open || width != stock_w || height != stock_h) return 0;
     *(volatile uint64_t *)row = (row[0] & 0xffffu) | ((uint64_t)open << 16);
@@ -612,6 +615,10 @@ static uint64_t og_prores_container(uint64_t (*stock)(uint64_t, uint64_t, uint64
             stock_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 3024u : 2160u;
             open_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 3584u : 2560u;
             if (width != (kind == FX_Z63_NRAW_OPENGATE_6K ? 5376u : 3840u)) stock_h = 0u;
+        } else if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW) {
+            stock_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 3410u : 2276u;
+            open_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 4040u : 2692u;
+            if (width != (kind == FX_Z63_NRAW_OPENGATE_6K ? 6060u : 4040u)) stock_h = 0u;
         }
         if (height != stock_h) stock_h = 0u;
         if (stock_h) *(volatile uint32_t *)(uintptr_t)(object + 0x51cu) = open_h;
@@ -626,9 +633,18 @@ static uint64_t og_prores_container(uint64_t (*stock)(uint64_t, uint64_t, uint64
 
 extern uint64_t fx_z63_og_stock_prores_container(uint64_t, uint64_t, uint64_t, uint64_t,
                                                  uint64_t, uint64_t, uint64_t, uint64_t);
+extern uint64_t fx_z63_og_stock_prores_raw_container(uint64_t, uint64_t, uint64_t, uint64_t,
+                                                     uint64_t, uint64_t, uint64_t, uint64_t);
+
 uint64_t fx_z63_opengate_prores_container(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                           uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     return og_prores_container(fx_z63_og_stock_prores_container, a0, a1, a2, a3, a4, a5, a6, a7);
+}
+
+uint64_t fx_z63_opengate_prores_raw_container(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    return og_prores_container(fx_z63_og_stock_prores_raw_container, a0, a1, a2, a3, a4, a5, a6,
+                               a7);
 }
 
 /* Readers of the shared record (dims query 0x4105B32C at its five callers, the

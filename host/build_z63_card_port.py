@@ -460,6 +460,7 @@ OPENGATE_FLAGS = (
     '--defsym=fx_z63_og_stock_plan=0x4105d07c',
     '--defsym=fx_z63_og_stock_nraw_header=0x4109e61c',
     '--defsym=fx_z63_og_stock_prores_container=0x40cefc9c',
+    '--defsym=fx_z63_og_stock_prores_raw_container=0x40cefeb8',
     '--defsym=fx_z63_og_stock_applier=0x40f6f014',
     '--defsym=fx_z63_og_stock_dims=0x4105b32c',
     '--defsym=fx_z63_og_stock_memcpy=0x4163b5c0',
@@ -516,22 +517,29 @@ PRORES_ROW_FLAGS = (
     '--defsym=fx_z63_prores_row_epilog=0x40d223f4',
 )
 
-# ProRes Open Gate (file type 4). Independent of the grade writer. The row
-# gate sits on the stock "str x8,[x19,#0x10]" of the ProRes 422 row copy
-# (0x40D223B4); the container gates wrap the three apch sample-description
-# calls (moov builder 0x403526xx and the record-time branch 0x40D1B7xx /
-# 0x40D1F0xx).
+# ProRes Open Gate (file types 4 and 5). Independent of the grade writer:
+# ProRes RAW has no grade route but still needs the row and sample-description
+# fixes. The row gates sit on the stock "str x8,[x19,#0x10]" of both ProRes row
+# copies (0x40D223B4 for 422, 0x40D22474 for RAW); the container gates wrap
+# the six apch/aprh sample-description calls (moov builder 0x403526xx and the
+# record-time branch 0x40D1B7xx / 0x40D1F0xx).
 PRORES_OPENGATE_SITES = (
     (0x403526fc, 0x40cefc9c, 'fx_z63_opengate_prores_container'),
+    (0x40352708, 0x40cefeb8, 'fx_z63_opengate_prores_raw_container'),
     (0x40d1b770, 0x40cefc9c, 'fx_z63_opengate_prores_container'),
+    (0x40d1b82c, 0x40cefeb8, 'fx_z63_opengate_prores_raw_container'),
     (0x40d1f064, 0x40cefc9c, 'fx_z63_opengate_prores_container'),
+    (0x40d1f07c, 0x40cefeb8, 'fx_z63_opengate_prores_raw_container'),
 )
 PRORES_OPENGATE_ROW_ROUTES = (
+    (0x40d224b0, 0xf9000a68, 0, 'fx_z63_prores_raw_row_store_gate'),
     # The 422 row store is shared with the grade writer route above; it is
     # only added here when that writer is built out.
     (0x40d223f0, 0xf9000a68, 0, 'fx_z63_prores_row_store_gate'),
 )
-PRORES_OPENGATE_FLAGS = ()
+PRORES_OPENGATE_FLAGS = (
+    '--defsym=fx_z63_prores_raw_row_epilog=0x40d224b4',
+)
 
 # Route B (2.39:1 / 65:24 still crop). The code ships in every package so the
 # default-off `photo_tools` catalog feature has something to arm; setting
@@ -987,7 +995,7 @@ def prores_opengate_routes(original, writer):
         if writer and site == 0x40d223f0:
             continue
         if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
-            raise ValueError(f'Z6III C2.01 ProRes row preimage differs at {site:#x}')
+            raise ValueError(f'Z6III C2.01 ProRes RAW row preimage differs at {site:#x}')
         routes.append((site, before, link, gate, False))
     return routes
 

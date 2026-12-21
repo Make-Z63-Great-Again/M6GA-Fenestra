@@ -197,18 +197,26 @@ static int opengate_rate_allowed(const FxZ63Item51 *state, uint32_t rate) {
 }
 
 /* Rate policy per movie file type. Every type shares the sensor row-rate
- * limit above (30/25/24p). */
+ * limit above (30/25/24p). ProRes RAW 6K additionally stays off at 30p: the
+ * stock RAW rate row for 6K 30p is 4.998 Gbit/s and the full-height frame
+ * needs about 5.9 Gbit/s, above any rate stock ever allocates for this
+ * codec; 25p and 24p stay under it. ProRes 422 6K 30p needs about
+ * 2.4 Gbit/s, under the 4.998 Gbit/s stock RAW row, so it is offered. */
 int fx_z63_item51_opengate_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
     if (!fx_z63_opengate_file_supported(file_type) ||
         (kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) ||
         !opengate_rate_allowed(0, rate))
+        return 0;
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW && kind == FX_Z63_NRAW_OPENGATE_6K &&
+        rate == FX_Z63_NRAW_RATE_30)
         return 0;
     return 1;
 }
 
 int fx_z63_opengate_file_supported(uint32_t file_type) {
     return file_type == FX_Z63_OPENGATE_FILE_NRAW ||
-           file_type == FX_Z63_OPENGATE_FILE_PRORES_422;
+           file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
+           file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW;
 }
 
 static uint32_t row_rate(uint32_t row) {

@@ -1,8 +1,8 @@
 # Z6III C2.01 Item 51 第二批：N-RAW Open Gate + ProRes 422
 
 状态：宿主夹具、构建与 QEMU 冷启通过；未连接相机，未推送。N-RAW 录制几何按 z63patch 语义移植；
-ProRes 422（HQ/422/LT/Proxy 共用 422 编码器）的 Open Gate 已接入录制路径；
-ProRes RAW/H.265/H.264/R3D NE 仍保持 fail-closed。
+ProRes 422（HQ/422/LT/Proxy 共用 422 编码器）与 ProRes RAW 的 Open Gate 已接入录制路径
+（ProRes RAW 6K 30p 因码率超原厂包络而关闭）；H.265/H.264/R3D NE 仍保持 fail-closed。
 
 ## 功能落点
 
@@ -27,11 +27,11 @@ ProRes RAW/H.265/H.264/R3D NE 仍保持 fail-closed。
   原厂一份每次调用的拷贝，不改调用方共享 request，只回写原厂真正写出的 `+0x88`。
 - `视频 > N-RAW Open Gate`：`nraw_opengate` 取消 hidden、仍默认关闭，可显式开关；一键全开
   不自动打开它；录制忙态拒绝开关与行选择。
-- ProRes 422 Open Gate（文件类型 4）：复用同一开关 `nraw_opengate` 与同一
+- ProRes Open Gate（文件类型 ProRes 422 与 ProRes RAW）：复用同一开关 `nraw_opengate` 与同一
   帧尺寸/帧速率页，标签按编码器标出实际写出的帧（422 6K `[FX 3:2] 5376x3584`、4K
-  `3840x2560`）。latch 记住它为哪种文件类型升起，
+  `3840x2560`；RAW 6K `6060x4040`、4K `4040x2692`）。latch 记住它为哪种文件类型升起，
   切到别的类型后所有几何读取回原厂，旧 latch 不会跟到别的格式。ProRes 没有自己的尺寸/速率
-  槽，latch 改读原厂类型前端准入起始请求用的两个请求字（两字都在 1..3），
+  槽，latch 改读原厂类型前端准入起始请求用的两个请求字（422 两字都在 1..3，RAW 都在 3..5），
   用与原厂相同的判定，所以 latch 永不跟随原厂自己会拒绝的起始请求；速率取菜单值。
   录制路径接三处：剩余时间码率行（原厂行高改写为全高，bps 按开放高度/原厂高度缩放，先档位
   缩放再高度缩放，与 writer 开关无关）、MOV 样本描述（apch/aprh 写入期间临时把对象高度换成
@@ -50,7 +50,6 @@ ProRes RAW/H.265/H.264/R3D NE 仍保持 fail-closed。
 | H.265 | fail-closed，未移植 | 还需要 `open_gate_hevc.c`（`0xBB5600` 四槽换槽、编码器描述符、停止类、存储档位）与 `open_gate_view.c`；z63patch 记为实验性，4800x3200 模拟器 20 次中冻结 2 次 |
 | H.264 | fail-closed，未移植 | z63patch 无此格式的 Open Gate 几何与编码器预留证据 |
 | ProRes 422 HQ/422/LT/Proxy | 已接入（6K 5376x3584、4K 3840x2560，30/25/24p） | 原厂 422 码率表 6K 行最高 2.013 Gbit/s，全高 30p 约 2.38 Gbit/s，在原厂 RAW 行 4.998 Gbit/s 包络内；样本描述写入器读对象宽高，临时换高即可，不改模板字节 |
-| ProRes RAW | fail-closed，未接入 | 同 422 的样本描述与码率行路径可用，但原厂 RAW 码率表 6K 30p 行 4.998 Gbit/s，全高帧约 5.9 Gbit/s 超出包络，需单独的速率策略 |
 | ProRes RAW | 已接入 4K 全开与 6K 25p/24p；**6K 30p 关闭** | 原厂 RAW 码率表 6K 30p 行 4.998 Gbit/s，全高 6060x4040 帧按原厂每像素码率约 5.9 Gbit/s，高于原厂给该编码器分配过的最大码率，fail-closed；25p（约 4.9 Gbit/s）与 24p（约 4.7 Gbit/s）在包络内 |
 | R3D NE | fail-closed，未移植 | 同上 |
 
@@ -102,12 +101,14 @@ python -B -m unittest tests.test_z63_item51 tests.test_z63_fenestra_gate `
 - 未连接真实相机；QEMU 只证明冷启到 phase=4，不证明录像几何。
 - 未验证真实传感器的全高读出、24/25/30p 码流、6K High 封顶长录、热、卡速、代理、回放和 NLE。
 - 50p/60p 全部拒绝，不是待测项；收紧依据是 50p 行率余量不足 2%、60p 需高出 17.7%。
-- ProRes 422 Open Gate 未在硬件编码器上成片：未验证全高读出下编码器实际写出的帧高、文件样本
+- ProRes Open Gate 未在硬件编码器上成片：未验证全高读出下编码器实际写出的帧高、文件样本
   描述高度、剩余时间估算、码率、机内回放、NLE 打开、热与长录。真机 `DIAG.TXT` 要看：
-  `file_type`（ProRes 422 为 4）、`og_latch`（4 或 6 表示已锁定的 plan，
+  `file_type`（ProRes 422 为 4，ProRes RAW 为 5）、`og_latch`（4 或 6 表示已锁定的 plan，
   0 表示未锁）、`og_latch_file`（必须等于 `file_type`，不等则几何读取全部回原厂）、
   `og_plan_mode`、`og_rate`（6/7/8 = 30/25/24p）、`og_prores_rows`（剩余时间码率行被改写
   的次数，录制过开放画幅应大于 0）、`og_prores_samples`（样本描述被改写的次数，应大于 0）。
-  另需在电脑上核对录得 MOV 的样本描述高度（422 6K 应为 3584）与
+  另需在电脑上核对录得 MOV 的样本描述高度（422 6K 应为 3584，RAW 6K 应为 4040）与
   `tkhd`/`stsd` 的宽高。
+- ProRes RAW 6K 30p 是按码率证据关闭的，不是待测项；要开放需要先有真机证明编码器能在
+  5.9 Gbit/s 以上稳定写入。
 - AF/触摸坐标、实时取景 3:2 蒙版/录制边框与回放越界修复不在本轮改动内，仍需单独真机验证。

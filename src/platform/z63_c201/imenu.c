@@ -83,13 +83,20 @@ static const char im_labels[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
     "[FX 3:2] 4032x2688 25p", "[FX 3:2] 4032x2688 24p",
     "[FX 3:2] 6048x4032 50p", "[FX 3:2] 4032x2688 50p",
 };
-/* ProRes 422 rows name the scaled frame the encoder writes for the same
- * full-height readout: 6K scales by 5376/6060, 4K by 3840/4040. */
+/* ProRes rows name the scaled frame each encoder writes for the same
+ * full-height readout: 422 scales 6K by 5376/6060 and 4K by 3840/4040, RAW
+ * keeps the N-RAW sizes. */
 static const char im_labels_prores422[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
     "[FX 3:2] 5376x3584 30p", "[FX 3:2] 5376x3584 25p",
     "[FX 3:2] 5376x3584 24p", "[FX 3:2] 3840x2560 30p",
     "[FX 3:2] 3840x2560 25p", "[FX 3:2] 3840x2560 24p",
     "[FX 3:2] 5376x3584 50p", "[FX 3:2] 3840x2560 50p",
+};
+static const char im_labels_prores_raw[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
+    "[FX 3:2] 6060x4040 30p", "[FX 3:2] 6060x4040 25p",
+    "[FX 3:2] 6060x4040 24p", "[FX 3:2] 4040x2692 30p",
+    "[FX 3:2] 4040x2692 25p", "[FX 3:2] 4040x2692 24p",
+    "[FX 3:2] 6060x4040 50p", "[FX 3:2] 4040x2692 50p",
 };
 static const uint32_t im_slots[FX_Z63_ITEM51_OG_TEXT_COUNT] = {
     286u, 287u, 288u, 289u, 290u, 291u, 246u, 247u,
@@ -99,6 +106,7 @@ static const char *im_label(uint32_t index) {
     uint32_t file_type = fx_z63_menu_file_type();
     if (index >= FX_Z63_ITEM51_OG_TEXT_COUNT) index = 0u;
     if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) return im_labels_prores422[index];
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW) return im_labels_prores_raw[index];
     return im_labels[index];
 }
 

@@ -66,6 +66,7 @@ enum {
  * recording, or the other way round. */
 enum {
     FX_Z63_OPENGATE_FILE_PRORES_422 = 4u,
+    FX_Z63_OPENGATE_FILE_PRORES_RAW = 5u,
     FX_Z63_OPENGATE_FILE_NRAW = 6u,
 };
 enum {
