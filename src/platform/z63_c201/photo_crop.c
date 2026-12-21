@@ -67,16 +67,6 @@ int fx_z63_photo_crop_rect(uint32_t area, FxZ63PhotoCropRect *out) {
     return 1;
 }
 
-int fx_z63_photo_crop_xmp_aspect(uint32_t area, xmp_meta_aspect *out) {
-    if (!out) return 0;
-    switch (area) {
-    case FX_Z63_PHOTO_AREA_43: *out = XMP_META_ASPECT_4_3; return 1;
-    case FX_Z63_PHOTO_AREA_239: *out = XMP_META_ASPECT_239_100; return 1;
-    case FX_Z63_PHOTO_AREA_6524: *out = XMP_META_ASPECT_65_24; return 1;
-    default: return 0;
-    }
-}
-
 int fx_z63_photo_crop_view(uint32_t area, uint32_t view_width,
                            uint32_t view_height, FxZ63PhotoCropView *out) {
     if (!out || view_width == 0u || view_height == 0u ||

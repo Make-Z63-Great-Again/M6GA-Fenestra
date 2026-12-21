@@ -1,7 +1,6 @@
 #ifndef FENESTRA_Z63_PHOTO_CROP_H
 #define FENESTRA_Z63_PHOTO_CROP_H
 
-#include "xmp_meta_core.h"
 #include <stdint.h>
 
 /* Stock C2.01 FX active frame from the size table at 0x42bce4b0
@@ -26,7 +25,6 @@ typedef struct {
 int fx_z63_photo_crop_dims(uint32_t area, uint32_t base_width,
                            uint32_t base_height, FxZ63PhotoCropDims *out);
 int fx_z63_photo_crop_rect(uint32_t area, FxZ63PhotoCropRect *out);
-int fx_z63_photo_crop_xmp_aspect(uint32_t area, xmp_meta_aspect *out);
 
 /* Live-view display mapping for the centred wide crops (2.39:1, 65:24).  The
  * crop is fitted into the given view window preserving aspect; points and

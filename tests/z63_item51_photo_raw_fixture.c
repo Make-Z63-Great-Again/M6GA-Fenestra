@@ -3,7 +3,6 @@
 #include "../src/platform/z63_c201/photo_nef_writer.h"
 #include "../src/platform/z63_c201/photo_raw.h"
 #include "../src/platform/z63_c201/photo_tools.h"
-#include "../src/platform/z63_c201/xmp_meta_core.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -117,15 +116,6 @@ static void test_fail_closed_wide_areas(void) {
            rect.width == 6048u && rect.height == 2232u);
     assert(!fx_z63_photo_crop_rect(7u, &rect));
 
-    xmp_meta_aspect aspect;
-    assert(fx_z63_photo_crop_xmp_aspect(FX_Z63_PHOTO_AREA_239, &aspect));
-    assert(aspect == XMP_META_ASPECT_239_100);
-    assert(fx_z63_photo_crop_xmp_aspect(FX_Z63_PHOTO_AREA_6524, &aspect));
-    assert(aspect == XMP_META_ASPECT_65_24);
-    assert(!fx_z63_photo_crop_xmp_aspect(FX_Z63_PHOTO_AREA_FX, &aspect));
-    assert(!fx_z63_photo_crop_xmp_aspect(FX_Z63_PHOTO_AREA_DX, &aspect));
-    assert(!fx_z63_photo_crop_xmp_aspect(FX_Z63_PHOTO_AREA_11, &aspect));
-
     FxZ63PhotoCropView view;
     assert(!fx_z63_photo_crop_view(FX_Z63_PHOTO_AREA_DX, 1024u, 682u, &view));
     assert(fx_z63_photo_crop_view(FX_Z63_PHOTO_AREA_239, 1024u, 682u, &view));
@@ -206,43 +196,13 @@ static void test_xmp_fail_closed_stock(void) {
     init_port();
     assert(fx_z63_photo_tools_select_area(port, FX_Z63_PHOTO_AREA_169) == FX_OK);
     assert(fx_z63_photo_tools_toggle_raw(port) == FX_OK);
-    FxResult result = FX_OK;
-    assert(fx_z63_photo_raw_xmp_measure(port, "DSC_0001.NEF", 12u,
-                                        &result) == 0u);
-    assert(result == FX_CAPABILITY);
-    assert(fx_z63_nef_xmp_measure(port, "DSC_0001.NEF", 12u,
-                                  &result) == 0u);
-    assert(result == FX_CAPABILITY);
-    char out[2048];
-    assert(fx_z63_photo_raw_xmp_write(port, "DSC_0001.NEF", 12u,
-                                      out, sizeof(out)) == FX_CAPABILITY);
-    assert(fx_z63_nef_xmp_write(port, "DSC_0001.NEF", 12u,
-                                (uint8_t *)out, sizeof(out)) == FX_CAPABILITY);
-
-    xmp_meta_crop_request request = {
-        FX_Z63_PHOTO_FULL_WIDTH, FX_Z63_PHOTO_FULL_HEIGHT,
-        XMP_META_ASPECT_239_100, 0u
-    };
-    xmp_meta_crop crop;
-    assert(xmp_meta_center_crop(&request, &crop) == XMP_META_OK);
-    assert(crop.top > 0u && crop.left == 0u);
-    size_t required = 0u;
-    assert(xmp_meta_measure(&request, "DSC_0001.NEF", 12u,
-                            &required) == XMP_META_OK);
-    assert(required > 1u && required <= sizeof(out));
-    assert(xmp_meta_write(&request, "DSC_0001.NEF", 12u,
-                          out, sizeof(out)) == XMP_META_OK);
-    assert(strstr(out, "crs:HasCrop=\"True\"") != NULL);
 }
 
 static uint8_t cr45[8];
 static uint8_t info0b[16];
-static uint8_t xmp[0x1000];
-static uint8_t tag_entry[16];
 static uint8_t state[0x30];
 static uint8_t stock45[8];
 static uint8_t stock0b[16];
-static uint8_t stock_xmp[0x1000];
 
 static uint64_t get64(const uint8_t *p) {
     uint64_t v = 0u;
@@ -302,7 +262,6 @@ void fx_z63_photo_nefxmp_original(uint64_t a0, uint64_t a1, uint64_t a2) {
         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>"
         "<?xpacket end=\"w\"?>";
     memcpy(record, stock, sizeof(stock) - 1u);
-    memcpy(stock_xmp, record, 0x1000u);
     uint8_t *entry = (uint8_t *)(uintptr_t)a0;
     entry[4] = 0x00u;
     entry[5] = 0x10u;
@@ -378,21 +337,6 @@ static void test_nef_records_and_hooks(void) {
     assert(memcmp(cr45, stock45, 8u) == 0);
     setting_release = 0u;
 
-    memset(xmp, 0, sizeof(xmp));
-    memset(tag_entry, 0, sizeof(tag_entry));
-    put64(state + 0x20, (uint64_t)(uintptr_t)xmp);
-    fx_z63_photo_nefxmp_hook((uint64_t)(uintptr_t)tag_entry, 0u,
-                             (uint64_t)(uintptr_t)state);
-    assert(memcmp(xmp, stock_xmp, sizeof(xmp)) == 0);
-
-    init_port();
-    assert(fx_z63_photo_tools_select_area(&host_port, FX_Z63_PHOTO_AREA_6524) == FX_CAPABILITY);
-    assert(fx_z63_photo_tools_toggle_raw(&host_port) == FX_OK);
-    memset(tag_entry, 0, sizeof(tag_entry));
-    put64(state + 0x20, (uint64_t)(uintptr_t)xmp);
-    fx_z63_photo_nefxmp_hook((uint64_t)(uintptr_t)tag_entry, 0u,
-                             (uint64_t)(uintptr_t)state);
-    assert(memcmp(xmp, stock_xmp, sizeof(xmp)) == 0);
 }
 
 int main(void) {

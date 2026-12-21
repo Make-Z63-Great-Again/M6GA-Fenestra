@@ -85,7 +85,6 @@ class Item51PhotoRawTests(unittest.TestCase):
                 "src/platform/z63_c201/photo_crop.c",
                 "src/platform/z63_c201/photo_raw.c",
                 "src/platform/z63_c201/photo_nef_writer.c",
-                "src/platform/z63_c201/xmp_meta_core.c",
                 "src/memory.c",
                 "tests/z63_item51_photo_raw_fixture.c",
                 "-o", str(binary),
