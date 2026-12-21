@@ -16,9 +16,9 @@
 #include "imenu.h"
 #include "z63_feature_catalog.h"
 #include "zh_font_loader.h"
-#include "af_overlay.h"
-#include "af_overlay_menu.h"
 #include "save_diag.h"
+#include "sdk_services/z63_af_overlay.h"
+#include "sdk_services/z63_af_overlay_menu_hook.h"
 #include "sdk_services/z63_wav_shutter.h"
 #include "sdk_services/z63_dehaze.h"
 #include "sdk_services/z63_gate.h"
@@ -1882,7 +1882,8 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         }
         if (page == WAV_OPTION_PAGE)
             return 0;
-        FxNativePage *af_overlay = fx_z63_af_overlay_menu_page(state->owner, page);
+        FxNativePage *af_overlay =
+            fx_z63_af_overlay_menu_project(state->owner, page);
         if (af_overlay) return af_overlay;
         if (page == FX_Z63_AF_OVERLAY_PAGE) return 0;
     }
@@ -1949,7 +1950,7 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         if (enabled)
             return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     }
-    if (state && fx_z63_af_overlay_allowed(state->owner) &&
+    if (state && fx_z63_af_overlay_allowed_port(state->owner) &&
         page == FX_Z63_AF_OVERLAY_PAGE)
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (state && state->sound_installed &&

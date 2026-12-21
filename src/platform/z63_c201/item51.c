@@ -1,6 +1,9 @@
 #include "item51.h"
 #include "port.h"
 #include "record_session.h"
+#include "sdk_services/z63_af_overlay.h"
+
+extern void fx_z63_af_overlay_port_reset(FxZ63PortState *) __attribute__((weak));
 
 #define FX_Z63_MOVIE_STATE_ADDRESS UINT64_C(0xa03d857e0)
 #define FX_Z63_NRAW_DEFAULT (FX_Z63_NRAW_HIGH)
@@ -44,10 +47,10 @@ int fx_z63_item51_toggle_master(FxZ63PortState *port) {
     if (current == FX_Z63_MASTER_ON) {
         atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
         if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
-        atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
-        port->af_overlay_state.master_enabled = false;
-        port->af_overlay_state.custom_active = false;
-        port->af_overlay_reason = AFCG_OK;
+        if (fx_z63_af_overlay_port_reset)
+            fx_z63_af_overlay_port_reset(port);
+        else
+            atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
         fx_z63_item51_clear_opengate(port);
     }
     return 1;

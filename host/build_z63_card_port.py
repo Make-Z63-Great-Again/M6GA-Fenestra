@@ -373,8 +373,8 @@ BL_FLAGS = (
     '--defsym=fx_z63_bl_stock_addable=0x405a81d8',
 )
 AF_OVERLAY_TARGETS = {
-    'af.gate.photo': ('fx_z63_af_overlay_gate_context', True),
-    'af.gate.video': ('fx_z63_af_overlay_gate_context', True),
+    'af.gate.photo': ('z63_af_gate_hook', True),
+    'af.gate.video': ('z63_af_gate_hook', True),
 }
 AF_OVERLAY_FLAGS = (
     '--defsym=fx_z63_af_overlay_stock_context=0x40509bdc',
@@ -389,6 +389,7 @@ WAV_FLAGS = (
 )
 SERVICE_HOOK_TARGETS = {
     'z63_wav_play_hook': ('fx_z63_wav_shutter_hooks', 0),
+    'z63_af_gate_hook': ('fx_z63_af_overlay_hooks', 0),
 }
 
 OPENGATE_ROUTES = (
@@ -1327,9 +1328,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/imenu.c',
         'src/platform/z63_c201/desqueeze_hook.c', 'src/platform/z63_c201/desqueeze_routes.S',
         'src/platform/z63_c201/blacklevel_bridge.c',
-        'src/platform/z63_c201/af_codec_gate_core.c',
-        'src/platform/z63_c201/af_overlay.c',
-        'src/platform/z63_c201/af_overlay_menu.c',
         'src/platform/z63_c201/preimage.c',
         'src/platform/z63_c201/dehaze_preimage.c',
         'src/platform/z63_c201/sdk_services/z63_dehaze.c',
@@ -1359,7 +1357,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/nvm_guard.c', 'src/platform/z63_c201/data_service.c', 'src/platform/z63_c201/z63_boot_read.c',
         *worker_sources,
         'src/platform/z63_c201/sdk_services/z63_plugin_text.c',
-        'src/platform/z63_c201/sdk_services/z63_wav_shutter.c')
+        'src/platform/z63_c201/sdk_services/z63_wav_shutter.c',
+        'src/platform/z63_c201/sdk_services/z63_af_overlay.c',
+        'src/platform/z63_c201/sdk_services/z63_af_overlay_menu_hook.c')
     port_objects = compile_pie_sources(
         out, 'port', sources,
         defines=('FX_CARD_PORT_INPUTS=1', 'FX_CARD_PORT_ATTACH=fx_z63_card_port_attach',

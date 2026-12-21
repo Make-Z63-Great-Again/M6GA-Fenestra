@@ -14,6 +14,7 @@
 #include "prores.h"
 #include "prores_writer.h"
 #include "prores_writer_routes.h"
+#include "sdk_services/z63_af_overlay.h"
 #include "sdk_services/z63_wav_shutter.h"
 #include "sdk_services/z63_dehaze.h"
 #include "z63_feature_catalog.h"
@@ -328,10 +329,7 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
             return Z63_GATE_ERR_ROLLBACK;
         break;
     case Z63_FEATURE_AF_SUBJECT_OVERLAY:
-        atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
-        port->af_overlay_state.master_enabled = false;
-        port->af_overlay_state.custom_active = false;
-        port->af_overlay_reason = AFCG_OK;
+        fx_z63_af_overlay_port_reset(port);
         break;
     case Z63_FEATURE_PIXEL_SHIFT:
         fx_z63_pixel_shift_hook_reset(port);
@@ -748,10 +746,7 @@ int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
     fx_z63_desq_hook_reset(port);
     atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
     if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
-    atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
-    port->af_overlay_state.master_enabled = false;
-    port->af_overlay_state.custom_active = false;
-    port->af_overlay_reason = AFCG_OK;
+    fx_z63_af_overlay_port_reset(port);
     z63_gate_sync_port_mirrors(port);
     fx_z63_menu_sync_projection(port);
     if (fx_z63_debug_revoke)

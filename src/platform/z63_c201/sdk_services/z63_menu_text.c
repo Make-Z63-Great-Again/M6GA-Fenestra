@@ -15,12 +15,12 @@
 #include "../imenu.h"
 #include "z63_feature_catalog.h"
 #include "zh_font_loader.h"
-#include "../af_overlay.h"
-#include "../af_overlay_menu.h"
 #include "z63_dehaze.h"
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
 #include "z63_menu_declare.h"
+#include "z63_af_overlay.h"
+#include "z63_af_overlay_menu_hook.h"
 #include "z63_wav_shutter.h"
 
 extern uint32_t fx_z63_menu_file_type(void);
@@ -181,6 +181,8 @@ static uint32_t prores_current(const FxZ63MenuTextState *state) {
 static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
     if (id_code == Z63_FEATURE_WAV_SHUTTER)
         return fx_z63_wav_shutter_text(FX_Z63_WAV_TEXT_LABEL, li, 0);
+    if (id_code == Z63_FEATURE_AF_SUBJECT_OVERLAY)
+        return fx_z63_af_overlay_text(FX_Z63_AF_TEXT_LABEL, li, 0);
     static const uint16_t labels[FEATURE_HELP_TEXT_COUNT][2][16] = {
         [Z63_FEATURE_BATTERY_GUARD]   = {u"电池保护",     u"電池保護"},
         [Z63_FEATURE_CFGMENU]         = {u"Z63 配置菜单", u"Z63 配置選單"},
@@ -201,7 +203,6 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_NLOG_NR]         = {u"N-Log 高 ISO 降噪", u"N-Log 高 ISO 降噪"},
         [Z63_FEATURE_LOG_TYPE]        = {u"Log 格式",      u"Log 格式"},
         [Z63_FEATURE_VIEW_ASSIST]     = {u"Log 监看辅助",  u"Log 顯示"},
-        [Z63_FEATURE_AF_SUBJECT_OVERLAY] = {u"单点 AF 主体叠加", u"單點 AF 主體疊加"},
         [Z63_FEATURE_DESQUEEZE]       = {u"变形反挤压监看", u"變形反擠壓顯示"},
         [Z63_FEATURE_DEBUG_BRIDGE]    = {u"开发者模式",     u"開發者模式"},
         [Z63_FEATURE_CARD_WRITE]      = {u"卡写入 Card write", u"卡寫入 Card write"},
@@ -223,6 +224,8 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
 static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
     if (id_code == Z63_FEATURE_WAV_SHUTTER)
         return fx_z63_wav_shutter_text(FX_Z63_WAV_TEXT_HELP, li, 0);
+    if (id_code == Z63_FEATURE_AF_SUBJECT_OVERLAY)
+        return fx_z63_af_overlay_text(FX_Z63_AF_TEXT_HELP, li, 0);
     static const uint16_t help[FEATURE_HELP_TEXT_COUNT][2][32u] = {
         [Z63_FEATURE_BATTERY_GUARD]   = {u"低电量保护，防止异常关机丢数据",
                                          u"低電量保護，防止異常關機"},
@@ -256,8 +259,6 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
                                          u"用Log可在屏幕正常顯示"},
         [Z63_FEATURE_PHOTO_TOOLS]     = {u"当前仍用原厂画幅和格式，不新增",
                                          u"仍用原廠畫幅和格式，不新增"},
-        [Z63_FEATURE_AF_SUBJECT_OVERLAY] = {u"单点AF时在屏幕叠加主体识别框",
-                                            u"單點AF時疊加主體識別框"},
         [Z63_FEATURE_DESQUEEZE]       = {u"变形镜头时按倍率还原屏幕监看",
                                          u"變形按倍率改變屏幕顯示"},
         [Z63_FEATURE_DEBUG_BRIDGE]    = {u"允许电脑调试连接并修改卡上FENESTRA文件",
@@ -714,7 +715,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             *text = thermal_switch_txt[li][policy];
         } else if (id >= (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE &&
             id < (int32_t)(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT)) {
-            (void)fx_z63_af_overlay_menu_text(language, id, text, bytes);
+            (void)fx_z63_af_overlay_menu_text_project(
+                state->owner, language, id, text, bytes);
             return;
         } else if (id >= (int32_t)EXT_TEXT_BASE && id < (int32_t)EXT_TEXT_END) {
             uint32_t slot_idx = (uint32_t)id - EXT_TEXT_BASE;

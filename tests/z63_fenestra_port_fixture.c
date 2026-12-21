@@ -16,7 +16,9 @@
 #include "nlog_nr_runtime.h"
 #include "view_assist_runtime.h"
 #include "log_interlock.h"
-#include "af_overlay_menu.h"
+#include "sdk_services/z63_menu_ids.h"
+#include "sdk_services/z63_af_overlay.h"
+#include "sdk_services/z63_plugin_text.h"
 #include "photo_menu.h"
 #include "card_boot_native.h"
 #include "save_diag.h"
@@ -342,6 +344,33 @@ int fx_test_z63_wav_read(uint32_t preset, uint8_t *buffer, uint32_t capacity,
                          uint32_t *out_bytes) {
     (void)preset; (void)buffer; (void)capacity; (void)out_bytes;
     return 0;
+}
+static void seed_af_text(void) {
+    static const uint16_t row[] = u"单点 AF 主体叠加: 关闭";
+    static const uint16_t label[] = u"单点 AF 主体叠加";
+    static const uint16_t filler[] = u"x";
+    const uint16_t *parts[9] = {row, filler, filler, filler, filler,
+                                filler, filler, filler, label};
+    FxZ63FeatureTextBatch batch;
+    FxServiceRequest request;
+    FxServiceReply reply;
+    uint32_t pos = 0u;
+    memset(&batch, 0, sizeof(batch));
+    memset(&request, 0, sizeof(request));
+    for (uint32_t k = 0u; k < 9u; ++k) {
+        uint32_t n = 0u;
+        while (parts[k][n]) ++n;
+        for (uint32_t i = 0u; i <= n; ++i) batch.text[pos++] = parts[k][i];
+    }
+    batch.first_slot = 0u;
+    batch.slot_count = 9u;
+    batch.units = pos;
+    request.bytes = (uint32_t)sizeof(batch);
+    memcpy(request.data, &batch, sizeof(batch));
+    assert(z63_svc_text_store(1u, &request, &reply) == FX_OK);
+    fx_z63_af_overlay_config_state = (FxZ63AfConfig){
+        0x0600056du, 0x0600058du, 0x92u, 0x7011u, 3424u, 0x7f88u,
+    };
 }
 uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *out) {
     if (!out) return 0u;
@@ -1189,6 +1218,7 @@ static uint32_t count_write_enable_logs(const FxZ63PortState *state) {
 }
 
 int main(void) {
+    seed_af_text();
     native_video_test();
     r3d_fixture_init();
     init_stock_menu_fixture();

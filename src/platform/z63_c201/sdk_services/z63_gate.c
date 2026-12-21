@@ -1,4 +1,5 @@
 #include "z63_gate.h"
+#include "z63_af_overlay.h"
 #include "../fenestra_gate.h"
 #include "fenestra_memory.h"
 #include "fenestra_z63_sdk.h"
@@ -217,10 +218,7 @@ void z63_gate_sync_port_mirrors(FxZ63PortState *port)
     if (!port->fenestra_adapter.gate.master_on) {
         atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
         if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
-        atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
-        port->af_overlay_state.master_enabled = false;
-        port->af_overlay_state.custom_active = false;
-        port->af_overlay_reason = AFCG_OK;
+        fx_z63_af_overlay_port_reset(port);
     }
 }
 

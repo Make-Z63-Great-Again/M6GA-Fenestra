@@ -3,7 +3,6 @@
 
 #include "../port.h"
 #include "../menu_layout.h"
-#include "../af_overlay_menu.h"
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
 #include "fenestra_memory.h"
 
@@ -20,6 +19,10 @@ enum {
     FOCUS_CATEGORY_PAGE = 0x7016u,
     SYSTEM_CATEGORY_PAGE = 0x7017u,
     WAV_OPTION_PAGE = 0x7008u,
+    FX_Z63_AF_OVERLAY_PAGE = 0x7011u,
+    FX_Z63_AF_OVERLAY_ROW_ID = 0x7f88u,
+    FX_Z63_AF_OVERLAY_TEXT_BASE = 3424u,
+    FX_Z63_AF_OVERLAY_TEXT_COUNT = 5u,
     NLONR_OPTION_PAGE = 0x7009u,
     LOG_OPTION_PAGE = 0x700Au,
     VA_OPTION_PAGE = 0x700Bu,

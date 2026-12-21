@@ -1187,4 +1187,63 @@ static inline FxResult fx_sdk_z63_wav_text(FxSdkClient *c,const FxServiceModule 
     return batch?fx_sdk_z63_wav_call(c,a,binding,FX_Z63_WAV_OP_TEXT,batch,
                                      (uint32_t)sizeof(*batch)):FX_ARGUMENT;
 }
+
+#define FX_Z63_AF_OVERLAY_BINDING "camera.af.subject_overlay"
+#define FX_Z63_AF_OVERLAY_VERSION 1u
+enum {
+    FX_Z63_AF_OP_STATUS=0u,FX_Z63_AF_OP_CONFIGURE=1u,
+    FX_Z63_AF_OP_NEXT_EVENT=2u,FX_Z63_AF_OP_SELECT=3u,
+    FX_Z63_AF_OP_ROLLBACK=4u,FX_Z63_AF_OP_TEXT=5u
+};
+enum { FX_Z63_AF_EVENT_NONE=0u,FX_Z63_AF_EVENT_SELECT=1u,
+       FX_Z63_AF_EVENT_RESET=2u };
+enum {
+    FX_Z63_AF_TEXT_ROW_OFF=0u,FX_Z63_AF_TEXT_ROW_ON=1u,
+    FX_Z63_AF_TEXT_TITLE=2u,FX_Z63_AF_TEXT_CHOICE_BASE=3u,
+    FX_Z63_AF_TEXT_BACK=7u,FX_Z63_AF_TEXT_LABEL=8u,
+    FX_Z63_AF_TEXT_HELP=9u,FX_Z63_AF_TEXT_COUNT=10u
+};
+typedef struct {
+    uint32_t setting_af_area_key,setting_subject_key;
+    uint32_t stock_page_id,option_page_id;
+    uint32_t row_text_base,menu_row_id;
+} FxZ63AfConfig;
+_Static_assert(sizeof(FxZ63AfConfig)==24u,"Z63 AF config ABI");
+typedef struct {
+    uint32_t configured,allowed,selected,focus_mode;
+    uint32_t af_area,subject,observation_generation,reserved;
+} FxZ63AfStatus;
+_Static_assert(sizeof(FxZ63AfStatus)==32u,"Z63 AF status ABI");
+typedef struct { uint32_t on,reserved; } FxZ63AfRequest;
+_Static_assert(sizeof(FxZ63AfRequest)==8u,"Z63 AF request ABI");
+static inline FxResult fx_sdk_z63_af_call(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t op,const void *data,uint32_t bytes) {
+    if(op>FX_Z63_AF_OP_TEXT)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,op,0u,data,bytes);
+}
+static inline FxResult fx_sdk_z63_af_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_z63_af_call(c,a,binding,FX_Z63_AF_OP_STATUS,0,0u);
+}
+static inline FxResult fx_sdk_z63_af_configure(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63AfConfig *config) {
+    return config?fx_sdk_z63_af_call(c,a,binding,FX_Z63_AF_OP_CONFIGURE,config,
+                                     (uint32_t)sizeof(*config)):FX_ARGUMENT;
+}
+static inline FxResult fx_sdk_z63_af_next_event(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_z63_af_call(c,a,binding,FX_Z63_AF_OP_NEXT_EVENT,0,0u);
+}
+static inline FxResult fx_sdk_z63_af_select(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t on) {
+    const FxZ63AfRequest request={on,0u};
+    if(on>1u)return FX_ARGUMENT;
+    return fx_sdk_z63_af_call(c,a,binding,FX_Z63_AF_OP_SELECT,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_af_rollback(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_z63_af_call(c,a,binding,FX_Z63_AF_OP_ROLLBACK,0,0u);
+}
+static inline FxResult fx_sdk_z63_af_text(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63FeatureTextBatch *batch) {
+    return batch?fx_sdk_z63_af_call(c,a,binding,FX_Z63_AF_OP_TEXT,batch,
+                                    (uint32_t)sizeof(*batch)):FX_ARGUMENT;
+}
 #endif

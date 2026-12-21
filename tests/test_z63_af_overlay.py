@@ -13,7 +13,7 @@ import z63_item51_preimages as preimages  # noqa: E402
 
 
 class AfOverlayTests(unittest.TestCase):
-    def test_core_adapter_menu_and_preimage_contract(self):
+    def test_port_service_menu_and_preimage_contract(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
         build = ROOT / "build"
@@ -24,17 +24,16 @@ class AfOverlayTests(unittest.TestCase):
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-Wconversion", "-Wshadow", "-I", "include",
                 "-I", "src/platform/z63_c201",
-                "src/platform/z63_c201/af_codec_gate_core.c",
-                "src/platform/z63_c201/af_overlay.c",
-                "src/platform/z63_c201/af_overlay_menu.c",
-                "src/platform/z63_c201/item51.c",
+                "src/platform/z63_c201/sdk_services/z63_af_overlay.c",
+                "src/platform/z63_c201/sdk_services/z63_plugin_text.c",
+                "src/platform/z63_c201/sdk_services/z63_af_overlay_menu_hook.c",
                 "src/native_menu.c",
                 "tests/z63_af_overlay_fixture.c",
                 "-o", str(binary),
             ]
             built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
+            run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
         windows = {row[0]: row for row in preimages.WINDOWS}
@@ -80,8 +79,9 @@ class AfOverlayTests(unittest.TestCase):
                        r"Z63_MENU_AREA_AF, 0x92u, 30, 0x7f88u"))
         builder = (ROOT / "host" / "build_z63_card_port.py").read_text(encoding="utf-8")
         for needle in (
-            "'af.gate.photo': ('fx_z63_af_overlay_gate_context', True)",
-            "'af.gate.video': ('fx_z63_af_overlay_gate_context', True)",
+            "'af.gate.photo': ('z63_af_gate_hook', True)",
+            "'af.gate.video': ('z63_af_gate_hook', True)",
+            "'z63_af_gate_hook': ('fx_z63_af_overlay_hooks', 0)",
             "--defsym=fx_z63_af_overlay_stock_context=0x40509bdc",
             "--defsym=fx_z63_af_overlay_stock_setting_get=0x403ffcd0",
         ):

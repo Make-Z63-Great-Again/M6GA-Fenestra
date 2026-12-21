@@ -13,7 +13,6 @@
 #include "gyro_sidecar.h"
 #include "raw_precapture.h"
 #include "z63_ai_types.h"
-#include "af_codec_gate_core.h"
 #include "sdk_services/z63_pixel_shift.h"
 #include "photo_tools.h"
 #include "safe_format.h"
@@ -104,6 +103,10 @@ typedef struct {
     uint64_t reserved[8];
 } FxZ63WavShutterSlot;
 
+typedef struct {
+    uint32_t reserved[11];
+} FxZ63AfOverlayStateSlot;
+
 typedef struct FxZ63PortState {
     /* The startup journal owns this boot's flag. Settings use a fresh card snapshot. */
     FxStartup startup;
@@ -126,8 +129,8 @@ typedef struct FxZ63PortState {
     FxZ63WavShutterSlot wav_shutter;
     FxZ63AiModels ai;
     struct FxZ63AfOverlayMenu *af_overlay_menu;
-    afcg_state af_overlay_state;
-    afcg_reason af_overlay_reason;
+    FxZ63AfOverlayStateSlot af_overlay_state;
+    uint32_t af_overlay_reason;
     uint32_t af_overlay_focus_mode;
     uint32_t af_overlay_af_area;
     uint32_t af_overlay_subject;

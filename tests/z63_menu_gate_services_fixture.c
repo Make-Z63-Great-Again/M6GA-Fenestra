@@ -8,6 +8,12 @@
 #include "../src/platform/z63_c201/sdk_services/z63_menu.h"
 #include "../src/platform/z63_c201/sdk_services/z63_gate.h"
 
+void fx_z63_af_overlay_port_reset(FxZ63PortState *port)
+{
+    if (port)
+        atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
+}
+
 /* ---- z63.gate mocks ---- */
 static FxZ63PortState *gate_port_seen;
 static uint32_t gate_id_seen;
@@ -163,7 +169,7 @@ static void test_gate_port_mirrors(void)
     g_port.fenestra_adapter.gate.master_on = 1;
     atomic_store_explicit(&g_port.item51.blacklevel_stills, 1u,
                           memory_order_release);
-    g_port.af_overlay_state.master_enabled = true;
+    atomic_store_explicit(&g_port.item51.af_overlay, 1u, memory_order_release);
     z63_gate_sync_port_mirrors(&g_port);
     assert(atomic_load_explicit(&g_port.font_active, memory_order_acquire) == 1u);
     assert(atomic_load_explicit(&g_port.fenestra_master_on,
@@ -172,7 +178,8 @@ static void test_gate_port_mirrors(void)
                                 memory_order_acquire) == FX_Z63_MASTER_ON);
     assert(atomic_load_explicit(&g_port.item51.blacklevel_stills,
                                 memory_order_acquire) == 1u);
-    assert(g_port.af_overlay_state.master_enabled);
+    assert(atomic_load_explicit(&g_port.item51.af_overlay,
+                                memory_order_acquire) == 1u);
 
     g_port.fenestra_adapter.gate.master_on = 0;
     z63_gate_sync_port_mirrors(&g_port);
@@ -182,8 +189,8 @@ static void test_gate_port_mirrors(void)
                                 memory_order_acquire) == FX_Z63_MASTER_OFF);
     assert(atomic_load_explicit(&g_port.item51.blacklevel_stills,
                                 memory_order_acquire) == 0u);
-    assert(!g_port.af_overlay_state.master_enabled);
-    assert(g_port.af_overlay_reason == AFCG_OK);
+    assert(atomic_load_explicit(&g_port.item51.af_overlay,
+                                memory_order_acquire) == 0u);
 }
 
 static void test_gate_service(void)
