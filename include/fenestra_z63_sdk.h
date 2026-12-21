@@ -877,6 +877,66 @@ static inline FxResult fx_sdk_z63_fn3_block_state(FxSdkClient *c,const FxService
                            data,16u+size);
 }
 
+/* camera.video.movie_trace v1: Port observes C2.01 recording facts and
+ * executes plugin-published flush/stop commands. Thermal thresholds,
+ * watermark math, sleeping/safe-stop state and recording-tier limits live in
+ * the gyro_sidecar plugin; no address or pointer crosses this ABI. */
+#define FX_Z63_MOVIE_TRACE_BINDING "camera.video.movie_trace"
+#define FX_Z63_MOVIE_TRACE_VERSION 1u
+enum {
+    FX_Z63_MOVIE_TRACE_STATUS=0u,
+    FX_Z63_MOVIE_TRACE_SET=1u,
+    FX_Z63_MOVIE_TRACE_COMMAND=2u,
+    FX_Z63_MOVIE_TRACE_CLEAR=3u,
+};
+typedef struct {
+    uint32_t revision,writable,recording,movie_state;
+    uint32_t recording_epoch,writes,bytes_lo,errors,last_result;
+    uint32_t write_while_recording,first_write_movie_state,handle_count,handle_drops;
+    uint32_t suspended,tick,file_type,rec_size,tier,thermal_policy;
+    int32_t temp[4];
+    uint32_t temp_sequence,thermal_event_sequence;
+    uint32_t track_mask,thermal_armed,thermal_profile,thermal_state;
+    uint32_t thermal_samples,thermal_alarms;
+    int32_t thermal_peak_c,thermal_last_c;
+    uint32_t flush_requested,flush_claimed,flush_done,flush_tick,flush_result;
+    uint32_t stop_pending,stop_started,stop_result;
+    uint32_t watermark_limit,watermark_alarm;
+} FxZ63MovieTraceStatus;
+typedef struct {
+    uint32_t revision,track_mask,thermal_armed,thermal_profile;
+    uint32_t thermal_state,thermal_samples,thermal_alarms;
+    int32_t thermal_peak_c,thermal_last_c;
+    uint32_t watermark_limit,watermark_alarm;
+} FxZ63MovieTraceSet;
+typedef struct {
+    uint32_t flush_request,stop_request,reserved,reserved2;
+} FxZ63MovieTraceCommand;
+_Static_assert(sizeof(FxZ63MovieTraceStatus)==172u,"Z63 movie trace status ABI");
+_Static_assert(sizeof(FxZ63MovieTraceSet)==44u,"Z63 movie trace set ABI");
+_Static_assert(sizeof(FxZ63MovieTraceCommand)==16u,"Z63 movie trace command ABI");
+static inline FxResult fx_sdk_z63_movie_trace_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_MOVIE_TRACE_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_movie_trace_set(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63MovieTraceSet *set) {
+    if(!set)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_MOVIE_TRACE_SET,0u,
+                           set,(uint32_t)sizeof(*set));
+}
+static inline FxResult fx_sdk_z63_movie_trace_command(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t flush_request,uint32_t stop_request) {
+    const FxZ63MovieTraceCommand command={flush_request,stop_request,0u,0u};
+    if(flush_request>1u || stop_request>2u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_MOVIE_TRACE_COMMAND,0u,
+                           &command,sizeof(command));
+}
+static inline FxResult fx_sdk_z63_movie_trace_clear(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_MOVIE_TRACE_CLEAR,0u,0,0u);
+}
+
 /* z63.dehaze is deferred. */
 /* camera.video.quality v2: plugin-owned H.265 policy published as a bounded
  * scaling rule and selector mask. The Port hook only applies the published

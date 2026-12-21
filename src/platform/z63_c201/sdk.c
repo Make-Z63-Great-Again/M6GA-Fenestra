@@ -130,6 +130,10 @@ extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
 extern FxResult z63_svc_wav_call(FxZ63PortState *, FxPlatformOwner *,
     const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
 extern void z63_svc_wav_detach(FxZ63PortState *) __attribute__((weak));
+extern FxResult fx_z63_movie_trace_resource(uint32_t, FxPlatformOwner *, uint64_t,
+                                            uint64_t *, const FxServiceRequest *,
+                                            FxServiceReply *) __attribute__((weak));
+extern void fx_z63_movie_trace_clear_policy(void) __attribute__((weak));
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -297,7 +301,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        Z63_NLOG_NR = 26u, Z63_RAW_PRECAPTURE = 27u, Z63_PIXEL_SHIFT = 28u,
        Z63_PHOTO_TOOLS = 29u, Z63_PHOTO_ENHANCE = 30u, Z63_OPENGATE = 31u,
        Z63_DEHAZE = 32u, BLACKLEVEL = 33u, Z63_WAV_SHUTTER = 34u,
-       Z63_CALLBACKS = 35u, Z63_FN3 = 36u };
+       Z63_CALLBACKS = 35u, Z63_FN3 = 36u, MOVIE_TRACE = 37u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -1429,6 +1433,25 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!z63_svc_fn3_call) return FX_CAPABILITY;
         return z63_svc_fn3_call(port, owner, q, a);
     }
+    if (binding->address == MOVIE_TRACE) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
+            return fx_z63_movie_trace_resource
+                ? fx_z63_movie_trace_resource(op, owner, token, cookie, q, a)
+                : FX_OK;
+        if (!gate_allows("gyro_gcsv")) {
+            if (fx_z63_movie_trace_clear_policy) fx_z63_movie_trace_clear_policy();
+            return FX_CAPABILITY;
+        }
+        if (!fx_z63_movie_trace_resource) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules()
+                ? fx_z63_movie_trace_resource(op, owner, token, cookie, q, a)
+                : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return fx_z63_movie_trace_resource(op, owner, token, cookie, q, a);
+    }
     if (binding->address == VIDEO) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
             !video_binding_allowed(binding))
@@ -1559,6 +1582,9 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_BLACKLEVEL_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_BLACKLEVEL_VERSION, .capabilities = FX_SDK_BINDING,
      .address = BLACKLEVEL},
+    {.name = FX_Z63_MOVIE_TRACE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_MOVIE_TRACE_VERSION, .capabilities = FX_SDK_BINDING,
+     .address = MOVIE_TRACE},
     {.name = FX_Z63_DEBUG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_DEBUG_BINDING_VERSION, .capabilities = FX_SDK_BINDING,
      .address = DEBUG_BRIDGE},

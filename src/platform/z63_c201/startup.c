@@ -5,7 +5,7 @@
 #include "card_boot_profile.h"
 #include "fenestra_startup_files.h"
 #include "fenestra_memory.h"
-#include "movie_trace.h"
+#include "movie_trace_bridge.h"
 #include "fenestra_gate.h"
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "boot_timing.h"

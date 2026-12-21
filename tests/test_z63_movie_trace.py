@@ -1,4 +1,4 @@
-"""Host regression for the C2.01 card-slot write trace gate."""
+"""Host regressions for the plugin-driven movie trace bridge."""
 import shutil
 import subprocess
 import tempfile
@@ -18,11 +18,7 @@ class MovieTraceTests(unittest.TestCase):
             binary = Path(temporary) / "fixture.exe"
             command = [compiler, "-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror", "-Wconversion",
                        "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
-                       "src/platform/z63_c201/movie_trace.c",
-                       "src/platform/z63_c201/gyro_sidecar.c",
-                       "src/memory.c",
-                       "src/platform/z63_c201/write_watermark.c",
-                       "src/platform/z63_c201/thermal_guard.c",
+                       "src/platform/z63_c201/movie_trace_bridge.c",
                        "src/platform/z63_c201/item51.c",
                        "tests/z63_movie_trace_fixture.c", "-o", str(binary)]
             built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
@@ -82,6 +78,33 @@ class MovieTraceTests(unittest.TestCase):
                 preimages.FX_Z63_PREIMAGE_DEFERRED | preimages.FX_Z63_PREIMAGE_HOST_VERIFIED,
                 name,
             )
+
+    def test_policy_files_live_in_plugin_repo(self):
+        for rel in (
+            "src/platform/z63_c201/movie_trace.c",
+            "src/platform/z63_c201/movie_trace.h",
+            "src/platform/z63_c201/thermal_guard.c",
+            "src/platform/z63_c201/thermal_guard.h",
+            "src/platform/z63_c201/write_watermark.c",
+            "src/platform/z63_c201/write_watermark.h",
+        ):
+            self.assertFalse((ROOT / rel).exists(), rel)
+        source = (ROOT / "src/platform/z63_c201/movie_trace_bridge.c").read_text(
+            encoding="utf-8")
+        for needle in (
+            "fx_z63_movie_trace_resource",
+            "mechanical_stop_step",
+            "fx_z63_thermal_sample_gate",
+            "FX_Z63_MOVIE_TRACE_COMMAND",
+        ):
+            self.assertIn(needle, source)
+        for forbidden in (
+            "fx_z63_thermal_guard_sample",
+            "fx_z63_write_watermark_sample",
+            "fx_z63_movie_watermark_limit",
+            "sensor_critical_c",
+        ):
+            self.assertNotIn(forbidden, source)
 
 
 if __name__ == "__main__":

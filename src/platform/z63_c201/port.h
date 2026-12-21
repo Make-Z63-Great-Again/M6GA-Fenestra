@@ -9,7 +9,7 @@
 #include "item51.h"
 #include "desqueeze_hook.h"
 #include "photo_enhance.h"
-#include "movie_trace.h"
+#include "movie_trace_bridge.h"
 #include "gyro_sidecar.h"
 #include "raw_precapture.h"
 #include "ai_models.h"

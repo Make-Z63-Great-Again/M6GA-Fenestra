@@ -18,7 +18,7 @@ class B2CleanupTests(unittest.TestCase):
         gyro = (ROOT / "src/platform/z63_c201/gyro_sidecar.c").read_text(
             encoding="utf-8")
         self.assertNotIn("fx_z63_journal_native_write(int32_t", gyro)
-        movie = (ROOT / "src/platform/z63_c201/movie_trace.c").read_text(
+        movie = (ROOT / "src/platform/z63_c201/movie_trace_bridge.c").read_text(
             encoding="utf-8")
         self.assertEqual(movie.count("fx_z63_journal_native_write(int32_t"), 1)
 
