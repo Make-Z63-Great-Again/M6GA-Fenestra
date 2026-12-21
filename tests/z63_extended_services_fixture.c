@@ -4,58 +4,12 @@
 #include "sdk_services/z63_pixel_shift.h"
 #include "sdk_services/z63_photo_enhance.h"
 #include "sdk_services/z63_photo_tools.h"
-#include "sdk_services/z63_raw_precapture.h"
 
 #include <assert.h>
 #include <stdatomic.h>
 #include <string.h>
 
 static FxZ63PortState port_state;
-
-static uint32_t raw_release = 6u, raw_quality = 0u, raw_compression = 4u;
-static uint32_t raw_hsfc = 2u, raw_mode_out = 1u;
-static int raw_selection_ok = 1, raw_master = 1, raw_allowed = 1;
-
-uint32_t fx_z63_raw_setting_get(uint32_t key)
-{
-    if (key == FX_Z63_PC_KEY_RELEASE)
-        return raw_release;
-    if (key == FX_Z63_PC_KEY_QUALITY)
-        return raw_quality;
-    if (key == FX_Z63_PC_KEY_COMPRESSION)
-        return raw_compression;
-    assert(0);
-    return 0u;
-}
-
-int fx_z63_pc_selection(uint32_t release, uint32_t quality,
-                        uint32_t compression, uint32_t *frame_mode)
-{
-    assert(release == raw_release && quality == raw_quality &&
-           compression == raw_compression && frame_mode);
-    if (!raw_selection_ok)
-        return 0;
-    *frame_mode = raw_mode_out;
-    return 1;
-}
-
-uint32_t fx_z63_pc_hsfc(void)
-{
-    return raw_hsfc;
-}
-
-int fx_z63_item51_master(const FxZ63Item51 *item51)
-{
-    assert(item51 == &port_state.item51);
-    return raw_master;
-}
-
-int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id)
-{
-    assert(port == &port_state);
-    assert(strcmp(id, FX_Z63_RAW_PRECAPTURE_FEATURE_ID) == 0);
-    return raw_allowed;
-}
 
 static int pixel_allowed = 1;
 static uint32_t pixel_size = 8u, pixel_selected = 2u;
@@ -228,34 +182,6 @@ FxResult fx_z63_photo_enhance_rollback(FxZ63PortState *port)
     return FX_OK;
 }
 
-static void test_raw_precapture(void)
-{
-    FxZ63RawPrecaptureStatus status;
-    memset(&status, 0xff, sizeof(status));
-    port_state.precapture.used = 2u;
-    port_state.precapture.rejected = 1u;
-    port_state.precapture.admitted = 9u;
-    port_state.precapture.kept = 8u;
-    port_state.precapture.published = 7u;
-    port_state.precapture.refused = 3u;
-    port_state.precapture.last_refused = 5u;
-    assert(z63_svc_raw_precapture_status(NULL, &status) == FX_ARGUMENT);
-    assert(z63_svc_raw_precapture_status(&port_state, NULL) == FX_ARGUMENT);
-    assert(z63_svc_raw_precapture_status(&port_state, &status) == FX_OK);
-    assert(status.allowed == 1u && status.release == raw_release &&
-           status.quality == raw_quality && status.compression == raw_compression &&
-           status.frame_mode == raw_mode_out && status.hsfc == raw_hsfc);
-    assert(status.ring_used == 2u && status.ring_rejected == 1u &&
-           status.admitted == 9u && status.kept == 8u &&
-           status.published == 7u && status.refused == 3u &&
-           status.last_refused == 5u);
-    raw_selection_ok = 0;
-    raw_master = 0;
-    assert(z63_svc_raw_precapture_status(&port_state, &status) == FX_OK);
-    assert(status.allowed == 0u &&
-           status.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
-}
-
 static void test_pixel_shift(void)
 {
     fx_z63_pixel_shift_init(&port_state.pixel_shift);
@@ -356,7 +282,6 @@ static void test_photo_enhance(void)
 int main(void)
 {
     memset(&port_state, 0, sizeof(port_state));
-    test_raw_precapture();
     test_pixel_shift();
     test_photo_tools();
     test_photo_enhance();

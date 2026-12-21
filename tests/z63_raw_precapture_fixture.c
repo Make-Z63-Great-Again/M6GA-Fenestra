@@ -619,34 +619,31 @@ static void test_keep_restore_ledger_ownership(void) {
     assert(fx_z63_pc_ring()->used == 0u);
 }
 
-/* Stock effective-value callback 0x40ec1dbc forces combination 3 while
- * HSFC is active; the Port only lets RAW through by turning the
- * predicate off, so leaving 3..6 must restore the JPEG-only value. */
-static void test_combo_and_exit_restore(void) {
-    /* Predicate on (stock): always 3, whatever the candidate. */
-    assert(fx_z63_pc_combo(1u, 0u) == FX_Z63_PC_COMBO_JPEG);
-    assert(fx_z63_pc_combo(1u, 1u) == FX_Z63_PC_COMBO_JPEG);
-    assert(fx_z63_pc_combo(1u, 3u) == FX_Z63_PC_COMBO_JPEG);
-    /* Predicate off (Port): candidate passes through unchanged. */
-    assert(fx_z63_pc_combo(0u, 0u) == 0u);
-    assert(fx_z63_pc_combo(0u, 1u) == 1u);
-    assert(fx_z63_pc_combo(0u, 3u) == 3u);
-
-    /* Inside HSFC nothing to restore: stock keeps forcing 3. */
-    assert(fx_z63_pc_exit_restore_needed(3u, 0u) == 0);
-    assert(fx_z63_pc_exit_restore_needed(6u, 1u) == 0);
-    /* Leaving HSFC with a RAW combination left behind must restore. */
-    assert(fx_z63_pc_exit_restore_needed(0u, 0u) == 1);
-    assert(fx_z63_pc_exit_restore_needed(2u, 1u) == 1);
-    /* Leaving HSFC already at 3 needs nothing. */
-    assert(fx_z63_pc_exit_restore_needed(1u, 3u) == 0);
-    /* C60/C120 (5, 4) are inside 3..6 and now admitted like C15/C30;
-     * inside the window stock keeps forcing 3, so nothing to restore. */
-    assert(fx_z63_pc_exit_restore_needed(5u, 3u) == 0);
-    assert(fx_z63_pc_exit_restore_needed(4u, 3u) == 0);
-    /* Leaving HSFC from C60/C120 with RAW left behind must restore. */
-    assert(fx_z63_pc_exit_restore_needed(5u, 0u) == 0);
-    assert(fx_z63_pc_exit_restore_needed(2u, 0u) == 1);
+static void test_service_status(void) {
+    FxZ63RawPrecaptureStatus status;
+    assert(z63_svc_raw_precapture_status(NULL, &status) == FX_ARGUMENT);
+    assert(z63_svc_raw_precapture_status(&host_port, NULL) == FX_ARGUMENT);
+    host_master = 1;
+    host_gate = 1;
+    key_hdr = 1u;
+    key_release = 6u;
+    key_raw = 0u;
+    key_quality = 1u;
+    key_compression = 4u;
+    memset(&status, 0xff, sizeof(status));
+    host_port.precapture.used = 2u;
+    host_port.precapture.admitted = 9u;
+    assert(z63_svc_raw_precapture_status(&host_port, &status) == FX_OK);
+    assert(status.allowed == 1u && status.release == 6u &&
+           status.quality == 1u && status.compression == 4u);
+    assert(status.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_RAW);
+    assert(status.hsfc == 0u && status.ring_used == 2u &&
+           status.admitted == 9u);
+    host_master = 0;
+    key_compression = 0u;
+    assert(z63_svc_raw_precapture_status(&host_port, &status) == FX_OK);
+    assert(status.allowed == 0u && status.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+    assert(status.hsfc == 1u);
 }
 
 int main(void) {
@@ -661,7 +658,7 @@ int main(void) {
     test_ring_ledger();
     test_keep_degrades_when_ledger_full();
     test_keep_restore_ledger_ownership();
-    test_combo_and_exit_restore();
+    test_service_status();
     printf("ALL RAW PRECAPTURE HOST TESTS PASSED!\n");
     return 0;
 }

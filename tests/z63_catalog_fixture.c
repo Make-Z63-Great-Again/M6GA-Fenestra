@@ -651,6 +651,7 @@ FxResult z63_svc_nlog_nr_restore(FxZ63PortState *port) {
 FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
                                        FxZ63RawPrecaptureStatus *status) {
     assert(port == &port_state && status);
+    memset(status, 0, sizeof(*status));
     status->allowed = 1u;
     status->release = 6u;
     status->quality = 0u;

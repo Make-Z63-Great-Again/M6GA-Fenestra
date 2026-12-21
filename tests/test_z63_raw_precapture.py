@@ -23,7 +23,7 @@ class RawPrecaptureTests(unittest.TestCase):
             command = [
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
                 "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
-                "src/platform/z63_c201/raw_precapture.c",
+                "src/platform/z63_c201/sdk_services/z63_raw_precapture.c",
                 "tests/z63_raw_precapture_fixture.c",
                 "-o", str(binary),
             ]

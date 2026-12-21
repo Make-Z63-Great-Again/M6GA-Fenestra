@@ -135,7 +135,6 @@ class Z63ServiceTests(unittest.TestCase):
 
     def test_sdk_services_extended_services_fixture(self):
         self.build_and_run("z63-sdk-extended-", [
-            "src/platform/z63_c201/sdk_services/z63_raw_precapture.c",
             "src/platform/z63_c201/sdk_services/z63_pixel_shift.c",
             "src/platform/z63_c201/sdk_services/z63_photo_tools.c",
             "src/platform/z63_c201/sdk_services/z63_photo_enhance.c",
