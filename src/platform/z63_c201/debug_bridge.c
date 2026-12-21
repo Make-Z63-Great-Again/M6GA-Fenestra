@@ -59,6 +59,10 @@ static uint8_t debug_fs_audit_buf[4096];
 static uint32_t debug_last_page_id = 690u;
 static uint32_t debug_diag_len;
 static uint32_t debug_diag_crc;
+/* Last DIAG.TXT store: 0 ok, 1 not mounted, 2 no rename, 3 build overflow,
+ * 4 open, 5 write/close, 6 readback, 7 remove old, 8 rename. Survives in RAM
+ * so the next store (or the bridge log) shows why an earlier one was lost. */
+static uint32_t debug_diag_step;
 
 enum { FX_Z63_LOG_INFO = 1u, FX_Z63_LOG_WARNING = 2u, FX_Z63_LOG_ERROR = 3u };
 extern int fx_card_port_boot_aborted(void);
@@ -693,7 +697,9 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     (void)fx_z63_item51_lut3d_slot(state, &lut_slot);
     (void)fx_z63_item51_lut3d_route(state, &lut_route);
     (void)fx_z63_item51_lut3d_kind(state, &lut_kind);
-    pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\nmaster=");
+    pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\ndiag_step=");
+    pos = diag_append_u32(buf, cap, pos, debug_diag_step);
+    pos = diag_append_str(buf, cap, pos, " master=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, " armed_mask=");
@@ -1081,29 +1087,50 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     return pos;
 }
 
+static uint32_t diag_store_failed(FxZ63PortState *state, uint32_t step)
+{
+    /* One log line per new failure so the ring is not flooded by retries. */
+    if (debug_diag_step != step) {
+        static const char *const k_names[] = {
+            "", "not_mounted", "no_rename", "build_overflow", "open", "write",
+            "readback", "remove_old", "rename"
+        };
+        char line[32];
+        uint32_t n = 0u;
+        for (const char *p = "DIAG.TXT store "; *p && n < sizeof(line) - 1u; ++p)
+            line[n++] = *p;
+        const char *name = step < 9u ? k_names[step] : "?";
+        for (; *name && n < sizeof(line) - 1u; ++name) line[n++] = *name;
+        line[n] = 0;
+        if (state) fx_z63_debug_log(&state->debug, FX_Z63_LOG_WARNING, now_ms(), line);
+    }
+    debug_diag_step = step;
+    return FX_Z63_DEBUG_NOT_READY;
+}
+
 uint32_t fx_z63_diag_dump_now(FxZ63PortState *state)
 {
     if (!state || fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
-        return FX_Z63_DEBUG_NOT_READY;
-    if (!fx_z63_pixel_card_rename) return FX_Z63_DEBUG_NOT_READY;
+        return diag_store_failed(state, 1u);
+    if (!fx_z63_pixel_card_rename) return diag_store_failed(state, 2u);
     char text[4096];
     const uint32_t len = diag_build(state, text, sizeof(text));
-    if (len == 0u || len + 1u >= sizeof(text)) return FX_Z63_DEBUG_NOT_READY;
+    if (len == 0u || len + 1u >= sizeof(text)) return diag_store_failed(state, 3u);
     /* Create and verify a fresh file before replacing the live diagnostic. */
     (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
     int32_t fd = fx_z63_journal_native_open(DEBUG_DIAG_TEMP_PATH, DEBUG_DIAG_OPEN_CREATE, 0u);
-    if (fd < 0) return FX_Z63_DEBUG_NOT_READY;
+    if (fd < 0) return diag_store_failed(state, 4u);
     uint32_t written = 0u;
     uint32_t rc = fx_z63_journal_native_write(fd, text, len, &written, 0);
     uint32_t closed = fx_card_boot_close(0, fd);
     if (rc != 0u || written != len || closed != 0u) {
         (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
-        return FX_Z63_DEBUG_NOT_READY;
+        return diag_store_failed(state, 5u);
     }
     fd = fx_card_boot_open(0, DEBUG_DIAG_TEMP_PATH, FX_TEXT_READ);
     if (fd < 0) {
         (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
-        return FX_Z63_DEBUG_NOT_READY;
+        return diag_store_failed(state, 6u);
     }
     char verify[64];
     uint32_t checked = 0u;
@@ -1123,7 +1150,7 @@ uint32_t fx_z63_diag_dump_now(FxZ63PortState *state)
     closed = fx_card_boot_close(0, fd);
     if (rc != 0u || closed != 0u || !exact || checked != len) {
         (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
-        return FX_Z63_DEBUG_NOT_READY;
+        return diag_store_failed(state, 6u);
     }
     int old_exists = 0;
     fd = fx_card_boot_open(0, DEBUG_DIAG_PATH, FX_TEXT_READ);
@@ -1133,17 +1160,18 @@ uint32_t fx_z63_diag_dump_now(FxZ63PortState *state)
     }
     if (old_exists && fx_z63_journal_native_remove(DEBUG_DIAG_PATH) != 0u) {
         (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
-        return FX_Z63_DEBUG_NOT_READY;
+        return diag_store_failed(state, 7u);
     }
     rc = fx_z63_pixel_card_rename(DEBUG_DIAG_TEMP_PATH, DEBUG_DIAG_PATH);
     if (rc != 0u) {
         if (fx_z63_pixel_card_rename(DEBUG_DIAG_TEMP_PATH, DEBUG_DIAG_PATH) != 0u)
-            return FX_Z63_DEBUG_NOT_READY;
+            return diag_store_failed(state, 8u);
     }
     debug_diag_len = len;
     debug_diag_crc = fx_z63_debug_crc32_final(
         fx_z63_debug_crc32_update(UINT32_C(0xffffffff),
                                   (const uint8_t *)text, len));
+    debug_diag_step = 0u;
     return FX_Z63_DEBUG_OK;
 }
 
