@@ -30,6 +30,8 @@ struct FxZ63ModuleWorker {
     FxDiscoveredModule entry;
 };
 
+static _Atomic uint32_t heap_reserved;
+
 static FxResult dispatch(void *context,const FxServiceRequest *q,FxServiceReply *a) {
     return fx_platform_dispatch(context,q,a);
 }
@@ -145,7 +147,11 @@ static void run(void *context) {
     park_on_target();
 }
 
-FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out) {
+FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out,
+                             FxZ63PluginFail *fail) {
+    FxZ63PluginFail local={0};
+    if(!fail)fail=&local;
+    *fail=(FxZ63PluginFail){.kind=FX_Z63_PLUGIN_FAIL_OTHER};
     if(!out || *out || !entry || !owner || owner>FX_MODULE_OWNER_LIMIT || !generation ||
        !entry->enabled || entry->entry_abi!=FX_MODULE_ENTRY_SERVICES || (entry->required&~FX_Z63_SDK_CAPS) ||
        !fx_service_name(entry->file,sizeof(entry->file),1) || entry->file[NAME_BYTES-1u] ||
@@ -155,9 +161,28 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
     FxExecLayout layout;
     FxResult r=fx_z63_session_layout_stacks(entry->bytes,entry->image_bytes,entry->stacks,&layout);
     if(r!=FX_OK)return r;
-    void *scope=fx_card_boot_allocate(0,layout.bytes+4096u);
-    FxZ63ModuleWorker *w=fx_card_boot_allocate(0,(uint32_t)sizeof(*w));
-    if(!scope || !w)r=FX_BUDGET;
+    const uint32_t scope_bytes=layout.bytes+4096u, worker_bytes=(uint32_t)sizeof(FxZ63ModuleWorker);
+    /* Refuse before asking the stock allocator, so the heap is never drained
+     * to the point where a stock task gets NULL. */
+    uint32_t reserved=atomic_load_explicit(&heap_reserved,memory_order_acquire);
+    if(reserved>FX_Z63_PLUGIN_HEAP_BUDGET || scope_bytes>FX_Z63_PLUGIN_HEAP_BUDGET-reserved ||
+       worker_bytes>FX_Z63_PLUGIN_HEAP_BUDGET-reserved-scope_bytes) {
+        fail->kind=FX_Z63_PLUGIN_FAIL_BUDGET;fail->requested=scope_bytes+worker_bytes;
+        return FX_BUDGET;
+    }
+    /* Claim first: workers start in parallel with nothing else allocating on
+     * this path, and a failed start below returns its claim. */
+    atomic_store_explicit(&heap_reserved,reserved+scope_bytes+worker_bytes,memory_order_release);
+    void *scope=fx_card_boot_allocate(0,scope_bytes);
+    if(!scope) {
+        fail->kind=FX_Z63_PLUGIN_FAIL_SCOPE_MEMORY;fail->requested=scope_bytes;
+        r=FX_BUDGET;
+    }
+    FxZ63ModuleWorker *w=r==FX_OK?fx_card_boot_allocate(0,worker_bytes):0;
+    if(r==FX_OK && !w) {
+        fail->kind=FX_Z63_PLUGIN_FAIL_WORKER_MEMORY;fail->requested=worker_bytes;
+        r=FX_BUDGET;
+    }
     if(r==FX_OK) {
         memset(w,0,sizeof(*w));
         memset(scope,0,layout.bytes+4096u);
@@ -175,22 +200,29 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
                 w->task=fx_z63_native_task_create(&task);
                 if(w->task>0) {
                     *out=w;
+                    /* The worker owns both blocks from here; its claim stays
+                     * until reboot along with the memory. */
                     if(!fx_z63_port_can_start_workers()) {
                         fx_z63_worker_request_stop(w);
                         atomic_store_explicit(&w->phase,FX_Z63_WORKER_STOPPED,memory_order_release);
                         return FX_INTERRUPTED;
                     }
-                    if(fx_z63_native_task_resume(w->task)==0)return FX_OK;
+                    int32_t resumed=fx_z63_native_task_resume(w->task);
+                    if(resumed==0)return FX_OK;
+                    fail->kind=FX_Z63_PLUGIN_FAIL_TASK_RESUME;fail->native=(uint32_t)resumed;
                     atomic_store_explicit(&w->resume_uncertain,1u,memory_order_release);
                     fx_z63_worker_request_stop(w);
                     return FX_IO;
                 }
+                fail->kind=FX_Z63_PLUGIN_FAIL_TASK_CREATE;fail->native=(uint32_t)w->task;
                 r=FX_IO;
             } else r=FX_INTERRUPTED;
         }
     }
     if(w)fx_card_boot_release(0,w);
     if(scope)fx_card_boot_release(0,scope);
+    /* Nothing was created: give the claim back. *out set above keeps its claim. */
+    if(!*out)atomic_fetch_sub_explicit(&heap_reserved,scope_bytes+worker_bytes,memory_order_release);
     return r;
 }
 
