@@ -25,6 +25,11 @@
 #include "sdk_services/z63_nraw.h"
 #include "sdk_services/z63_tone.h"
 #include "sdk_services/z63_file.h"
+#include "sdk_services/z63_nlog_nr.h"
+#include "sdk_services/z63_raw_precapture.h"
+#include "sdk_services/z63_pixel_shift.h"
+#include "sdk_services/z63_photo_tools.h"
+#include "sdk_services/z63_photo_enhance.h"
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 
 extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *) __attribute__((weak));
@@ -54,6 +59,43 @@ extern FxResult z63_svc_nraw_tier(FxPlatformOwner *, uint64_t, uint64_t *,
                                   uint32_t) __attribute__((weak));
 extern FxResult z63_svc_nraw_restore(FxPlatformOwner *, uint64_t,
                                      uint64_t *) __attribute__((weak));
+extern FxResult z63_svc_nlog_nr_apply(FxZ63PortState *, uint32_t)
+    __attribute__((weak));
+extern FxResult z63_svc_nlog_nr_restore(FxZ63PortState *)
+    __attribute__((weak));
+extern FxResult z63_svc_raw_precapture_status(FxZ63PortState *,
+                                              FxZ63RawPrecaptureStatus *)
+    __attribute__((weak));
+extern FxResult z63_svc_pixel_shift_status(FxZ63PortState *,
+                                           FxZ63PixelShiftStatus *)
+    __attribute__((weak));
+extern FxResult z63_svc_pixel_shift_cycle_size(FxZ63PortState *)
+    __attribute__((weak));
+extern FxResult z63_svc_pixel_shift_clear(FxZ63PortState *)
+    __attribute__((weak));
+extern FxResult z63_svc_pixel_shift_toggle(FxZ63PortState *, uint32_t)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_tools_status(FxZ63PortState *,
+                                            FxZ63PhotoToolsStatus *)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_tools_select_sdr(FxZ63PortState *, uint32_t)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_tools_select_area(FxZ63PortState *, uint32_t)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_tools_toggle_raw(FxZ63PortState *)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_tools_restore(FxZ63PortState *)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_enhance_status(FxZ63PortState *,
+                                              FxZ63PhotoEnhanceStatus *)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_enhance_select_flicker(FxZ63PortState *, uint32_t)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_enhance_select_dark_current(FxZ63PortState *,
+                                                           uint32_t)
+    __attribute__((weak));
+extern FxResult z63_svc_photo_enhance_restore(FxZ63PortState *)
+    __attribute__((weak));
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -217,7 +259,9 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        PREVIEW_FRAME = 13u, MOTION_GYRO = 14u, R3D_NE = 15u,
        SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, Z63_TONE = 18u, Z63_FILE = 19u,
        Z63_LOG_CURVE = 20u, Z63_VIEW_ASSIST = 21u, Z63_MENU = 22u,
-       Z63_GATE = 23u, Z63_PRO_RES = 24u, Z63_NRAW = 25u };
+       Z63_GATE = 23u, Z63_PRO_RES = 24u, Z63_NRAW = 25u,
+       Z63_NLOG_NR = 26u, Z63_RAW_PRECAPTURE = 27u, Z63_PIXEL_SHIFT = 28u,
+       Z63_PHOTO_TOOLS = 29u, Z63_PHOTO_ENHANCE = 30u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -667,6 +711,179 @@ static FxResult z63_nraw_call(FxZ63PortState *port, FxPlatformOwner *owner,
     return FX_ARGUMENT;
 }
 
+static FxResult z63_nlog_nr_call(FxZ63PortState *port, const FxServiceRequest *q,
+                                 FxServiceReply *a) {
+    if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
+        return FX_ARGUMENT;
+    uint32_t op = (uint32_t)q->arg[2];
+    a->bytes = 0u;
+    if (op == FX_Z63_NLOG_NR_APPLY) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63NlogNrRequest))
+            return FX_ARGUMENT;
+        FxZ63NlogNrRequest request;
+        memcpy(&request, q->data, sizeof(request));
+        if (request.reserved || request.level > FX_Z63_NLOG_NR_LEVEL_HIGH)
+            return FX_ARGUMENT;
+        return z63_svc_nlog_nr_apply
+            ? z63_svc_nlog_nr_apply(port, request.level) : FX_CAPABILITY;
+    }
+    if (op == FX_Z63_NLOG_NR_RESTORE) {
+        if (q->bytes)
+            return FX_ARGUMENT;
+        return z63_svc_nlog_nr_restore
+            ? z63_svc_nlog_nr_restore(port) : FX_CAPABILITY;
+    }
+    return FX_ARGUMENT;
+}
+
+static FxResult z63_raw_precapture_call(FxZ63PortState *port,
+                                        const FxServiceRequest *q,
+                                        FxServiceReply *a) {
+    if (!port || !q || !a || q->arg[3] || q->arg[2] != FX_Z63_RAW_PRECAPTURE_STATUS ||
+        q->bytes)
+        return FX_ARGUMENT;
+    if (!z63_svc_raw_precapture_status)
+        return FX_CAPABILITY;
+    FxZ63RawPrecaptureStatus status;
+    FxResult result = z63_svc_raw_precapture_status(port, &status);
+    if (result == FX_OK) {
+        memcpy(a->data, &status, sizeof(status));
+        a->bytes = (uint32_t)sizeof(status);
+    }
+    return result;
+}
+
+static FxResult z63_pixel_shift_call(FxZ63PortState *port,
+                                     const FxServiceRequest *q, FxServiceReply *a) {
+    if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
+        return FX_ARGUMENT;
+    uint32_t op = (uint32_t)q->arg[2];
+    a->bytes = 0u;
+    if (op == FX_Z63_PIXEL_SHIFT_STATUS) {
+        if (q->bytes || !z63_svc_pixel_shift_status)
+            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
+        FxZ63PixelShiftStatus status;
+        FxResult result = z63_svc_pixel_shift_status(port, &status);
+        if (result == FX_OK) {
+            memcpy(a->data, &status, sizeof(status));
+            a->bytes = (uint32_t)sizeof(status);
+        }
+        return result;
+    }
+    if (op == FX_Z63_PIXEL_SHIFT_CYCLE_SIZE || op == FX_Z63_PIXEL_SHIFT_CLEAR) {
+        if (q->bytes)
+            return FX_ARGUMENT;
+        if (op == FX_Z63_PIXEL_SHIFT_CYCLE_SIZE)
+            return z63_svc_pixel_shift_cycle_size
+                ? z63_svc_pixel_shift_cycle_size(port) : FX_CAPABILITY;
+        return z63_svc_pixel_shift_clear
+            ? z63_svc_pixel_shift_clear(port) : FX_CAPABILITY;
+    }
+    if (op == FX_Z63_PIXEL_SHIFT_TOGGLE) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63PixelShiftToggle))
+            return FX_ARGUMENT;
+        FxZ63PixelShiftToggle request;
+        memcpy(&request, q->data, sizeof(request));
+        if (request.reserved || request.index >= FX_Z63_PIXEL_SHIFT_MAX_FRAMES)
+            return FX_ARGUMENT;
+        return z63_svc_pixel_shift_toggle
+            ? z63_svc_pixel_shift_toggle(port, request.index) : FX_CAPABILITY;
+    }
+    return FX_ARGUMENT;
+}
+
+static FxResult z63_photo_tools_call(FxZ63PortState *port,
+                                     const FxServiceRequest *q, FxServiceReply *a) {
+    if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
+        return FX_ARGUMENT;
+    uint32_t op = (uint32_t)q->arg[2];
+    a->bytes = 0u;
+    if (op == FX_Z63_PHOTO_TOOLS_STATUS) {
+        if (q->bytes || !z63_svc_photo_tools_status)
+            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
+        FxZ63PhotoToolsStatus status;
+        FxResult result = z63_svc_photo_tools_status(port, &status);
+        if (result == FX_OK) {
+            memcpy(a->data, &status, sizeof(status));
+            a->bytes = (uint32_t)sizeof(status);
+        }
+        return result;
+    }
+    if (op == FX_Z63_PHOTO_TOOLS_SELECT_SDR || op == FX_Z63_PHOTO_TOOLS_SELECT_AREA) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsRequest))
+            return FX_ARGUMENT;
+        FxZ63PhotoToolsRequest request;
+        memcpy(&request, q->data, sizeof(request));
+        if (request.reserved)
+            return FX_ARGUMENT;
+        if (op == FX_Z63_PHOTO_TOOLS_SELECT_SDR) {
+            if (request.value > FX_Z63_PHOTO_TOOLS_SDR_HEIF)
+                return FX_ARGUMENT;
+            return z63_svc_photo_tools_select_sdr
+                ? z63_svc_photo_tools_select_sdr(port, request.value) : FX_CAPABILITY;
+        }
+        return z63_svc_photo_tools_select_area
+            ? z63_svc_photo_tools_select_area(port, request.value) : FX_CAPABILITY;
+    }
+    if (op == FX_Z63_PHOTO_TOOLS_TOGGLE_RAW || op == FX_Z63_PHOTO_TOOLS_RESTORE) {
+        if (q->bytes)
+            return FX_ARGUMENT;
+        if (op == FX_Z63_PHOTO_TOOLS_TOGGLE_RAW)
+            return z63_svc_photo_tools_toggle_raw
+                ? z63_svc_photo_tools_toggle_raw(port) : FX_CAPABILITY;
+        return z63_svc_photo_tools_restore
+            ? z63_svc_photo_tools_restore(port) : FX_CAPABILITY;
+    }
+    return FX_ARGUMENT;
+}
+
+static FxResult z63_photo_enhance_call(FxZ63PortState *port,
+                                       const FxServiceRequest *q, FxServiceReply *a) {
+    if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
+        return FX_ARGUMENT;
+    uint32_t op = (uint32_t)q->arg[2];
+    a->bytes = 0u;
+    if (op == FX_Z63_PHOTO_ENHANCE_STATUS) {
+        if (q->bytes || !z63_svc_photo_enhance_status)
+            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
+        FxZ63PhotoEnhanceStatus status;
+        FxResult result = z63_svc_photo_enhance_status(port, &status);
+        if (result == FX_OK) {
+            memcpy(a->data, &status, sizeof(status));
+            a->bytes = (uint32_t)sizeof(status);
+        }
+        return result;
+    }
+    if (op == FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER ||
+        op == FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63PhotoEnhanceRequest))
+            return FX_ARGUMENT;
+        FxZ63PhotoEnhanceRequest request;
+        memcpy(&request, q->data, sizeof(request));
+        if (request.reserved)
+            return FX_ARGUMENT;
+        if (op == FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER) {
+            if (request.level > FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH)
+                return FX_ARGUMENT;
+            return z63_svc_photo_enhance_select_flicker
+                ? z63_svc_photo_enhance_select_flicker(port, request.level)
+                : FX_CAPABILITY;
+        }
+        if (request.level > FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED)
+            return FX_ARGUMENT;
+        return z63_svc_photo_enhance_select_dark_current
+            ? z63_svc_photo_enhance_select_dark_current(port, request.level)
+            : FX_CAPABILITY;
+    }
+    if (op == FX_Z63_PHOTO_ENHANCE_RESTORE) {
+        if (q->bytes)
+            return FX_ARGUMENT;
+        return z63_svc_photo_enhance_restore
+            ? z63_svc_photo_enhance_restore(port) : FX_CAPABILITY;
+    }
+    return FX_ARGUMENT;
+}
+
 extern FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *) __attribute__((weak));
@@ -849,6 +1066,56 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_nraw_call(port, owner, token, cookie, q, a);
     }
+    if (binding->address == Z63_NLOG_NR) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!gate_allows("item51.nlog_nr")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_nlog_nr_call(port, q, a);
+    }
+    if (binding->address == Z63_RAW_PRECAPTURE) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!gate_allows("raw_precapture")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_raw_precapture_call(port, q, a);
+    }
+    if (binding->address == Z63_PIXEL_SHIFT) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!gate_allows("pixel_shift_merge")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_pixel_shift_call(port, q, a);
+    }
+    if (binding->address == Z63_PHOTO_TOOLS) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!gate_allows("photo_tools")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_photo_tools_call(port, q, a);
+    }
+    if (binding->address == Z63_PHOTO_ENHANCE) {
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (!gate_allows("photo_enhance")) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH)
+            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        return z63_photo_enhance_call(port, q, a);
+    }
     if (binding->address == VIDEO) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
             !video_binding_allowed(binding))
@@ -1011,6 +1278,21 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_NRAW_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_NRAW_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_NRAW},
+    {.name = FX_Z63_NLOG_NR_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_NLOG_NR_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = Z63_NLOG_NR},
+    {.name = FX_Z63_RAW_PRECAPTURE_BINDING, .kind = FX_BIND_DEVICE,
+     .abi = FX_CALL_DEVICE, .version = FX_Z63_RAW_PRECAPTURE_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = Z63_RAW_PRECAPTURE},
+    {.name = FX_Z63_PIXEL_SHIFT_BINDING, .kind = FX_BIND_DEVICE,
+     .abi = FX_CALL_DEVICE, .version = FX_Z63_PIXEL_SHIFT_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = Z63_PIXEL_SHIFT},
+    {.name = FX_Z63_PHOTO_TOOLS_BINDING, .kind = FX_BIND_DEVICE,
+     .abi = FX_CALL_DEVICE, .version = FX_Z63_PHOTO_TOOLS_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = Z63_PHOTO_TOOLS},
+    {.name = FX_Z63_PHOTO_ENHANCE_BINDING, .kind = FX_BIND_DEVICE,
+     .abi = FX_CALL_DEVICE, .version = FX_Z63_PHOTO_ENHANCE_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = Z63_PHOTO_ENHANCE},
 };
 
 static FxResult sdk_resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,
