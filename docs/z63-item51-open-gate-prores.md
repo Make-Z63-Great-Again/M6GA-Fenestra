@@ -2,7 +2,9 @@
 
 状态：宿主夹具、构建与 QEMU 冷启通过；未连接相机，未推送。N-RAW 录制几何按 z63patch 语义移植；
 ProRes 422（HQ/422/LT/Proxy 共用 422 编码器）与 ProRes RAW 的 Open Gate 已接入录制路径
-（ProRes RAW 6K 30p 因码率超原厂包络而关闭）；H.265/H.264/R3D NE 仍保持 fail-closed。
+（ProRes RAW 6K 30p 因码率超原厂包络而关闭）；H.265 8-bit/10-bit 3840x2560 已按 PR #31 移植
+（四槽换槽、几何、3:2 录制视图）；H.264/R3D NE 与 H.265 4800x3200 仍保持 fail-closed。
+`z63.dehaze` 未在本轮实现，见下文「延后项」。
 
 ## 功能落点
 
@@ -27,6 +29,22 @@ ProRes 422（HQ/422/LT/Proxy 共用 422 编码器）与 ProRes RAW 的 Open Gate
   原厂一份每次调用的拷贝，不改调用方共享 request，只回写原厂真正写出的 `+0x88`。
 - `视频 > N-RAW Open Gate`：`nraw_opengate` 取消 hidden、仍默认关闭，可显式开关；一键全开
   不自动打开它；录制忙态拒绝开关与行选择。
+- H.265 Open Gate（8-bit 文件类型 2、10-bit 文件类型 3，帧尺寸 UHD，30/25/24p）：同一开关下，
+  帧尺寸页的 6 个隐藏行 `0x3109..0x310B`（索引 12-14）与 `0x311A..0x311C`（索引 36-38）显示为
+  `[FX 3:2] 3840x2560`，图标复制自各自 UHD 孪生行；选择时 `frame.select` 把隐藏行号映射为孪生
+  行号（+7），原厂设置里存的仍是 UHD，3:2 选择只存在 Fenestra 状态里并与文件类型严格绑定
+  （类型切换即清空）。i-menu 不接管 H.265（仅 N-RAW）。
+- H.265 3:2 会话只在显式选择后成立：预约时 id 0x50 的槽字临时换成四槽 `0xBB5600`、count 4，
+  并以 `auto_active` 计入录制忙态；所有 4040 行几何都只对该会话生效，普通 H.265 录制保持原厂
+  五槽与原厂几何。预约在 video service 锁下执行，锁超时按原厂预约失败处理。
+- H.265 3:2 录制视图：录制开始的那一次 view pass 把输出 0 的 16:9 窗口 `{0,54,1024,630}` 改为
+  `{0,0,1024,682}`（再套现有 Desqueeze 挤压）；录像结束事件 `0x40F6E398`（模式事件 9）在待机
+  计划之前把窗口换回 16:9。录制期间打开再关闭菜单会让视图回到 16:9（z63patch 同样行为）。
+- AF/放大/显示尺寸/点亮 AF 点（仅 N-RAW latch 非 0 时，`opengate_af.c`）：移植 z63patch
+  `open_gate_af` 的纯参数映射 30 站点——坐标族 7、AF 区域属性读取 1、AF 网格记录 13、放大区域
+  属性 5、放大显示边界 2、回退显示尺寸 1、点亮 AF 点模式 1；latch 为 0 时全部是恒等。
+- 回放保护：回放 fit 结果超过一个输出槽时，按原厂请求重新 fit 并截到一个槽，避免 z63patch
+  v0.2.0 记录的每帧约 390 KB 越界。
 - ProRes Open Gate（文件类型 ProRes 422 与 ProRes RAW）：复用同一开关 `nraw_opengate` 与同一
   帧尺寸/帧速率页，标签按编码器标出实际写出的帧（422 6K `[FX 3:2] 5376x3584`、4K
   `3840x2560`；RAW 6K `6060x4040`、4K `4040x2692`）。latch 记住它为哪种文件类型升起，
@@ -47,18 +65,56 @@ ProRes 422（HQ/422/LT/Proxy 共用 422 编码器）与 ProRes RAW 的 Open Gate
 | 格式 | 状态 | 依据 |
 | --- | --- | --- |
 | N-RAW | 已移植录制几何（6K 6048x4032 / 4K 4032x2688，30/25/24p） | z63patch `open_gate_geom.py`/`open_gate_rec.py` N-RAW 部分；63/63 站点前像匹配 |
-| H.265 | fail-closed，未移植 | 还需要 `open_gate_hevc.c`（`0xBB5600` 四槽换槽、编码器描述符、停止类、存储档位）与 `open_gate_view.c`；z63patch 记为实验性，4800x3200 模拟器 20 次中冻结 2 次 |
+| H.265 8-bit / 10-bit 3840x2560 30/25/24p | 已移植（四槽换槽、几何、3:2 视图），默认关闭 | PR #31；z63patch `open_gate_hevc.py`/`open_gate_hevc.c`/`open_gate_view.c`；z63patch 文档自标 "partly working, experimental, never run on a camera" |
+| H.265 10-bit 4800x3200 | fail-closed，不提供 | z63patch 文档：模拟器 20 次中冻结 2 次、编码器余量约 2 MB、原因不明；行 `0x31A8..0x31AA` 与孪生 `0x31FC..0x31FE` 不路由、不可选 |
 | H.264 | fail-closed，未移植 | z63patch 无此格式的 Open Gate 几何与编码器预留证据 |
 | ProRes 422 HQ/422/LT/Proxy | 已接入（6K 5376x3584、4K 3840x2560，30/25/24p） | 原厂 422 码率表 6K 行最高 2.013 Gbit/s，全高 30p 约 2.38 Gbit/s，在原厂 RAW 行 4.998 Gbit/s 包络内；样本描述写入器读对象宽高，临时换高即可，不改模板字节 |
 | ProRes RAW | 已接入 4K 全开与 6K 25p/24p；**6K 30p 关闭** | 原厂 RAW 码率表 6K 30p 行 4.998 Gbit/s，全高 6060x4040 帧按原厂每像素码率约 5.9 Gbit/s，高于原厂给该编码器分配过的最大码率，fail-closed；25p（约 4.9 Gbit/s）与 24p（约 4.7 Gbit/s）在包络内 |
 | R3D NE | fail-closed，未移植 | 同上 |
 
-## 未移植的安全件
+## 防卡死：#22 几何 latch 与 #31 H.265 会话的调和
+
+真机卡死的触发路径是「开启 N-RAW Open Gate 后从菜单切回实时取景」，即 LV 重新规划
+（`fx_z63_opengate_replan`）。#22 的修法是把几何 latch 改成读取期规则：latch 只在它描述的
+plan 真正在生效时才被读到（就绪字为 1，或录像实时取景仍在运行且 plan mode 开），每个写入点
+先核对原厂值、遇到未知值整组回原厂，单写者自旋门不在 LV 路径上等待，N-RAW 4040 行按
+`0x670E00` 封顶预算，50p/60p 全部拒绝。这些都保留在本分支。
+
+#31 在此之上只加一条：H.265 3:2 会话期间 `fx_z63_opengate_replan` 不读不写 N-RAW latch
+（`!fx_z63_record_h265_active()`），会话自己用 4040 行适配器，不 latch N-RAW plan。否则一次
+H.265 会话里的 LV 重规划会按 N-RAW 的槽位升降 latch，把 3:2 会话和 N-RAW 几何混在一起。
+`tests/z63_opengate_fixture.c` 的 `nraw_opengate_replan_guard` 固定这一条：去掉该守卫即在
+第一个断言失败。
+
+与 #31 上游的一处有意差异：#31 的重规划硬编码读 N-RAW 文件类型（`fx_z63_item51_opengate
+(port, 6u, ...)`）。本分支改为读实时文件类型槽 `OG_SLOT_FILE_TYPE`，这样 ProRes 422/RAW 为
+自己升起的 latch 同样会被重规划升降，切走类型后旧 latch 立即失效；N-RAW 行为不变。
+
+## 延后项：z63.dehaze
+
+`z63.dehaze` SDK 服务本轮**未实现**，按主人优先级有意延后，只在此确认。现状：
+`sdk.c` 的 `bindings[]` 里没有 `z63.dehaze`，也没有任何 `z63_svc_dehaze*` 包装；公共 SDK 头
+`include/fenestra_z63_sdk.h` 写明 "z63.dehaze is deferred"。功能侧目录项 `dehaze`
+（绑定名 `z63.c201.dehaze`，`Z63_FEATURE_DEHAZE`）可见但默认关闭，且因 C2.01 没有 Haze 内核
+而 fail-closed：`fx_z63_dehaze_arm` 的前像检查失败，`z63_fenestra_adapter_set_feature
+(DEHAZE, 1)` 返回 `Z63_GATE_ERR_ARM`。本轮不实现、不开启该服务；Route B 去雾的照片处理
+参数路线另案处理，不属于本分支。
+
+## 未移植的部分
 
 - `open_gate_play.c`（回放 fit，17 个 class 站点 + setup/attr + film 分类器）：z63patch v0.2.0
   记录取景器回放 OG N-RAW 片段每帧越界约 390 KB，v0.2.1 才限制画面尺寸。移植前真机上不要
   回放 Open Gate 片段；回放其他原厂片段不受影响。
-- `open_gate_af.c`（AF 区域/alias/zoom/显示）与 LV 3:2 蒙版：取景器/AF 仍按原厂 16:9 区域显示。
+- `open_gate_af.c` 的区域 alias（10 个 producer + 6 个 consumer 站点）：producer 需要在汇编里读
+  调用者栈帧中的 plan 指针并复制 0x29 字节，consumer 需按保存的返回地址判定 provenance。这些
+  偏移在宿主不可执行、只能靠真机或模拟器证实，所以未移植；后果是 N-RAW Open Gate 下 AF 变换
+  仍按 16:9 裁切（AF 点可显示在 3:2 区域，但坐标映射仍是 16:9 的）。
+- AF class 的两处存储修正与 AF 区域覆盖路径（3 个站点）：需要读 callee-saved 寄存器
+  `x19`/`x21`/`w8`，Fenestra 的路由包装器只传 `x0..x7`。
+- 导航器内缩（z63patch 同样 deferred，需与 Desqueeze 共享站点 `0x40429A64`）。
+- LV 3:2 蒙版/录制边框：取景器/AF 仍按原厂 16:9 区域显示。
+- 回放 fit 的 17 个 class 站点未移植，只做了"超过一个输出槽即截断"的保护；Open Gate 片段在
+  取景器里的回放画面可能不是 3:2，但不再越界。
 - `open_gate_rec.c` 的 NCTG 元数据（高度/proxy/crop tag）与代理 SPS 修正未接入：录制主文件
   几何由本轮站点保证，机内 NCTG/代理字段是否一致仍需真机确认。
 
@@ -92,9 +148,11 @@ python -B -m unittest tests.test_z63_item51 tests.test_z63_fenestra_gate `
   tests.test_z63_services tests.test_z63_boot -v
 ```
 
-本轮结果：前像 271/271 窗口、126/126 站点通过；`tests.test_z63_item51`、
+本轮结果：前像 272/272 窗口、171/171 站点通过；`tests.test_z63_item51`、
 `tests.test_z63_fenestra_gate`（除基线即为红的 Round 5 HIF 缺字形项）、`tests.test_z63_services`
-通过；z63patch 63 个几何站点与 C2.01 镜像逐字匹配（宿主产物 117 条路由）。
+通过；z63patch 63 个 N-RAW 几何站点、6 个 H.265 行状态站点、30 个 AF 站点与 C2.01 镜像
+逐字匹配。Open Gate 站点在构建时真正安装为路由（本分支之前构建脚本把它们保留为原厂，
+几何从未生效），构建脚本拒绝与任何其他适配器重叠，并在插入启动路由前检查整表重复站点。
 
 ## 仍未验证
 
@@ -111,4 +169,6 @@ python -B -m unittest tests.test_z63_item51 tests.test_z63_fenestra_gate `
   `tkhd`/`stsd` 的宽高。
 - ProRes RAW 6K 30p 是按码率证据关闭的，不是待测项；要开放需要先有真机证明编码器能在
   5.9 Gbit/s 以上稳定写入。
-- AF/触摸坐标、实时取景 3:2 蒙版/录制边框与回放越界修复不在本轮改动内，仍需单独真机验证。
+- H.265 的 3840x2560 编码器接受度、四槽换槽在真机的稳定性、3:2 视图时序同样未验证。
+- AF 的 30 个纯映射站点只做了宿主恒等/映射验证；AF 变换 alias、AF class、实时取景 3:2 蒙版/
+  录制边框与回放 3:2 画面仍未移植，需单独真机验证。

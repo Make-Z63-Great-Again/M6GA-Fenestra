@@ -867,6 +867,64 @@ static void test_h265_geometry(void) {
     assert(dims[1] == 3432u);
 }
 
+/* Anti-hang reconciliation (#22 geometry latch x #31 H.265 session): the live
+ * view re-plan is the path the real-camera freeze was traced to (menu exit
+ * back into LV). An H.265 3:2 session must never raise, lower or re-table
+ * the N-RAW latch; without a session the re-plan still follows the stock
+ * slots so a stale latch cannot outlive the file type it was raised for. */
+static void test_nraw_opengate_replan_guard(void) {
+    /* H.265 session: the N-RAW choice and slots are live, yet the re-plan
+     * reads nothing, stores nothing and leaves the tables stock. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    assert(fx_z63_item51_select_opengate_for_file(&host_port, FX_Z63_OPENGATE_FILE_NRAW,
+                                                  FX_Z63_NRAW_OPENGATE_6K, FX_Z63_NRAW_RATE_25));
+    stock_slots(6u, FX_Z63_NRAW_RATE_25);
+    h265_active = 1;
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == 0u && plan_mode() == 0u && tables_are(STOCK_ROWS));
+    /* A latch already raised for N-RAW is neither lowered nor re-synced while
+     * the H.265 session runs: the session owns its own 4040-row adapters. */
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
+    set32(MOVIE_WORD, 0u);
+    set32(PIPE_STATE, 2u);
+    set32(PIPE_CLASS, 7u);
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == FX_Z63_NRAW_OPENGATE_6K && plan_mode() == 1u);
+    assert(tables_are(OPEN6));
+    h265_active = 0;
+    /* The same LV-return form without a session lowers the latch and puts
+     * the tables back to stock: this is the #22 lowering path. */
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == 0u && plan_mode() == 0u && tables_are(STOCK_ROWS));
+    /* Stale latch: raised for N-RAW, the user has left for ProRes 422. The
+     * re-plan reads the live file-type slot and lowers (readers then go
+     * stock through fx_z63_opengate_plan_kind). */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
+    set32(SLOT_FILE_TYPE, 4u);
+    set32(PRORES_SIZE, 1u);
+    set32(PRORES_RATE, 1u);
+    atomic_store_explicit(&host_port.item51.opengate_file_type, 4u, memory_order_release);
+    atomic_store_explicit(&host_port.item51.opengate_rate, FX_Z63_NRAW_RATE_30,
+                          memory_order_release);
+    assert(fx_z63_item51_select_opengate_for_file(&host_port, FX_Z63_OPENGATE_FILE_PRORES_422,
+                                                  FX_Z63_NRAW_OPENGATE_6K, FX_Z63_NRAW_RATE_30));
+    assert(fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K);
+    set32(SLOT_FILE_TYPE, 6u);
+    assert(fx_z63_opengate_plan_kind() == 0u);
+    /* A ProRes latch follows the re-plan the same way the N-RAW one does. */
+    set32(SLOT_FILE_TYPE, 4u);
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == FX_Z63_NRAW_OPENGATE_6K && plan_mode() == 1u && tables_are(OPEN6));
+    set32(PRORES_SIZE, 5u); /* outside stock's 422 admission range */
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == 0u && tables_are(STOCK_ROWS));
+}
+
 /* AF, zoom, display size and lit points follow the latched N-RAW plan only:
  * every adapter is stock without the latch (photo view, other formats) and
  * for every value that is not the one the latch's rule names. */
@@ -959,6 +1017,7 @@ int main(void) {
         {"replan_raise_lower", test_replan_raise_lower}, {"plan_postfix", test_plan_postfix},
         {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters},
         {"h265_geometry", test_h265_geometry},     {"af_open_gate", test_af_open_gate},
+        {"nraw_opengate_replan_guard", test_nraw_opengate_replan_guard},
         {"prores_opengate", test_prores_opengate}};
     for (uint32_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         current_test = (int)i;
