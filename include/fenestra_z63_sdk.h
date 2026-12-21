@@ -385,7 +385,77 @@ static inline FxResult fx_sdk_z63_photo_enhance_restore(FxSdkClient *c,const FxS
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_RESTORE,0u,0,0u);
 }
 
-/* z63.opengate is intentionally not bound in this slice. Open Gate geometry
- * and ProRes Open Gate remain a separate interface so this change does not
- * duplicate or partially expose that work. z63.dehaze is deferred. */
+/* z63.opengate v1: Open Gate (3:2 full-sensor) recording for N-RAW, ProRes
+ * 422, ProRes RAW and H.265 8/10-bit, behind the default-off
+ * "nraw_opengate" switch. Every exchange carries numbers only: a movie file
+ * type code (N-RAW 6, ProRes 422 4, ProRes RAW 5, H.265 8-bit 2, 10-bit 3),
+ * a plan kind (FX_Z63_OG_KIND_*) and a rate code (FX_Z63_OG_RATE_*). The
+ * stock rate row and the MOV sample description object stay in the Port; a
+ * plugin never receives an address. SELECT/CLEAR refuse while recording
+ * (FX_BUSY) and when the switch is off for that file type
+ * (FX_CAPABILITY). ProRes RAW 6K 30p and 50p/60p stay closed and answer
+ * FX_CAPABILITY. Every request struct is a fixed 16-byte all-uint32 layout
+ * so it needs no padding rule; bitrates travel as a little-endian
+ * (low, high) uint32 pair. */
+#define FX_Z63_OPENGATE_BINDING "z63.opengate"
+#define FX_Z63_OPENGATE_VERSION 1u
+#define FX_Z63_OG_FILE_H265_8BIT 2u
+#define FX_Z63_OG_FILE_H265_10BIT 3u
+#define FX_Z63_OG_FILE_PRORES_422 4u
+#define FX_Z63_OG_FILE_PRORES_RAW 5u
+#define FX_Z63_OG_FILE_NRAW 6u
+#define FX_Z63_OG_KIND_OFF 0u
+#define FX_Z63_OG_KIND_H265 2u
+#define FX_Z63_OG_KIND_4K 4u
+#define FX_Z63_OG_KIND_6K 6u
+#define FX_Z63_OG_RATE_30 6u
+#define FX_Z63_OG_RATE_25 7u
+#define FX_Z63_OG_RATE_24 8u
+enum { FX_Z63_OPENGATE_STATUS=0u, FX_Z63_OPENGATE_SELECT=1u, FX_Z63_OPENGATE_CLEAR=2u,
+       FX_Z63_OPENGATE_FILE_ALLOWED=3u, FX_Z63_OPENGATE_RECORD_HEIGHT=4u,
+       FX_Z63_OPENGATE_PRORES_ROW_BPS=5u };
+typedef struct { uint32_t file_type,kind,rate,reserved; } FxZ63OpenGateSelect;
+typedef struct { uint32_t file_type,kind,reserved,open_height; } FxZ63OpenGateHeight;
+typedef struct { uint32_t file_type,kind; uint32_t bps[2]; } FxZ63OpenGateRowBps;
+typedef struct {
+    uint32_t file_type,allowed,kind,rate;
+    uint32_t plan_kind,latched_file_type,reserved,reserved2;
+} FxZ63OpenGateStatus;
+_Static_assert(sizeof(FxZ63OpenGateSelect)==16u,"Z63 Open Gate select ABI");
+_Static_assert(sizeof(FxZ63OpenGateHeight)==16u,"Z63 Open Gate height ABI");
+_Static_assert(sizeof(FxZ63OpenGateRowBps)==16u,"Z63 Open Gate row ABI");
+_Static_assert(sizeof(FxZ63OpenGateStatus)==32u,"Z63 Open Gate status ABI");
+/* STATUS and FILE_ALLOWED both take a select-shaped request. */
+static inline FxResult fx_sdk_z63_opengate_select(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file_type,uint32_t kind,uint32_t rate) {
+    const FxZ63OpenGateSelect request={file_type,kind,rate,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_OPENGATE_SELECT,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_opengate_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file_type) {
+    const FxZ63OpenGateSelect request={file_type,0u,0u,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_OPENGATE_STATUS,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_opengate_clear(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_OPENGATE_CLEAR,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_opengate_file_allowed(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file_type,uint32_t kind,uint32_t rate) {
+    const FxZ63OpenGateSelect request={file_type,kind,rate,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_OPENGATE_FILE_ALLOWED,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_opengate_record_height(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file_type,uint32_t kind) {
+    const FxZ63OpenGateHeight request={file_type,kind,0u,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_OPENGATE_RECORD_HEIGHT,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_opengate_prores_row_bps(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t file_type,uint32_t kind,uint64_t stock_bps) {
+    const FxZ63OpenGateRowBps request={
+        file_type,kind,{(uint32_t)stock_bps,(uint32_t)(stock_bps>>32)}};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_OPENGATE_PRORES_ROW_BPS,0u,&request,sizeof(request));
+}
+
+/* z63.dehaze is deferred. */
 #endif

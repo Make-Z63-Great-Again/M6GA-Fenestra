@@ -86,6 +86,13 @@ int fx_z63_port_admits_modules(void) { return 1; }
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return 0; }
 int fx_z63_record_active(void) { return 0; }
+/* The ProRes service fixture links no opengate.c: no plan is ever latched,
+ * so the rate row keeps its stock height and bps. */
+int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num, uint64_t *den)
+{
+    (void)row; (void)num; (void)den;
+    return 0;
+}
 
 #if FX_Z63_PRO_RES_WRITER
 uintptr_t fx_test_z63_prores_template_address;

@@ -56,7 +56,8 @@ static void im_st64(uintptr_t address, uint64_t value) {
 
 static int im_enabled(const FxZ63PortState *port) {
     return port && port->item51.imenu_ready &&
-           fx_z63_item51_opengate_available(port, fx_z63_menu_file_type());
+           fx_z63_menu_file_type() == FX_Z63_OPENGATE_FILE_NRAW &&
+           fx_z63_item51_opengate_available(port, FX_Z63_OPENGATE_FILE_NRAW);
 }
 
 static int im_strip_ours(const FxZ63PortState *port) {
@@ -83,13 +84,36 @@ static const char im_labels[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
     "[FX 3:2] 4032x2688 25p", "[FX 3:2] 4032x2688 24p",
     "[FX 3:2] 6048x4032 50p", "[FX 3:2] 4032x2688 50p",
 };
+/* ProRes rows name the scaled frame each encoder writes for the same
+ * full-height readout: 422 scales 6K by 5376/6060 and 4K by 3840/4040, RAW
+ * keeps the N-RAW sizes. */
+static const char im_labels_prores422[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
+    "[FX 3:2] 5376x3584 30p", "[FX 3:2] 5376x3584 25p",
+    "[FX 3:2] 5376x3584 24p", "[FX 3:2] 3840x2560 30p",
+    "[FX 3:2] 3840x2560 25p", "[FX 3:2] 3840x2560 24p",
+    "[FX 3:2] 5376x3584 50p", "[FX 3:2] 3840x2560 50p",
+};
+static const char im_labels_prores_raw[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
+    "[FX 3:2] 6060x4040 30p", "[FX 3:2] 6060x4040 25p",
+    "[FX 3:2] 6060x4040 24p", "[FX 3:2] 4040x2692 30p",
+    "[FX 3:2] 4040x2692 25p", "[FX 3:2] 4040x2692 24p",
+    "[FX 3:2] 6060x4040 50p", "[FX 3:2] 4040x2692 50p",
+};
 static const uint32_t im_slots[FX_Z63_ITEM51_OG_TEXT_COUNT] = {
     286u, 287u, 288u, 289u, 290u, 291u, 246u, 247u,
 };
 
+static const char *im_label(uint32_t index) {
+    uint32_t file_type = fx_z63_menu_file_type();
+    if (index >= FX_Z63_ITEM51_OG_TEXT_COUNT) index = 0u;
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) return im_labels_prores422[index];
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW) return im_labels_prores_raw[index];
+    return im_labels[index];
+}
+
 void fx_z63_imenu_prepare(FxZ63PortState *port) {
     if (!port || !fx_z63_item51_master(&port->item51) ||
-        !fx_z63_item51_opengate_available(port, 6u)) return;
+        !fx_z63_item51_opengate_available(port, fx_z63_menu_file_type())) return;
     uint16_t high[FX_Z63_IMENU_STOCK], normal[FX_Z63_IMENU_STOCK];
     uint32_t conditions[FX_Z63_IMENU_STOCK], labels[FX_Z63_IMENU_STOCK];
     for (uint32_t i = 0u; i < FX_Z63_IMENU_STOCK; ++i) {
@@ -101,7 +125,7 @@ void fx_z63_imenu_prepare(FxZ63PortState *port) {
     if (labels[0] != 2238u || labels[FX_Z63_IMENU_STOCK - 1u] != 2254u) return;
     if (!fx_z63_imenu_build(&port->item51, high, normal, conditions, labels)) return;
     for (uint32_t i = 0u; i < FX_Z63_ITEM51_OG_TEXT_COUNT; ++i)
-        (void)fx_z63_im_stock_text_store((uintptr_t)im_labels[i], im_slots[i], 4u,
+        (void)fx_z63_im_stock_text_store((uintptr_t)im_label(i), im_slots[i], 4u,
                                          0u, 0u, 0u, 0u, 0u);
 }
 
@@ -225,7 +249,8 @@ uint64_t fx_z63_imenu_apply(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
         if (target >= FX_Z63_IMENU_STOCK && target < im_count(port)) {
             uint32_t kind = 0u, rate = 0u;
             if (fx_z63_item51_opengate_from_imenu(target - FX_Z63_IMENU_STOCK, &kind, &rate))
-                (void)fx_z63_item51_select_opengate(port, kind, rate);
+                (void)fx_z63_item51_select_opengate_for_file(port, FX_Z63_OPENGATE_FILE_NRAW,
+                                                             kind, rate);
         } else {
             fx_z63_item51_clear_opengate(port);
         }
@@ -281,7 +306,7 @@ static uint64_t im_bind(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
         if (cursor >= FX_Z63_IMENU_STOCK && cursor < im_count(port) &&
             label == port->item51.imenu_labels[cursor]) {
             uint32_t slot = cursor - FX_Z63_IMENU_STOCK;
-            (void)fx_z63_im_stock_text_store((uintptr_t)im_labels[slot], im_slots[slot], 4u,
+            (void)fx_z63_im_stock_text_store((uintptr_t)im_label(slot), im_slots[slot], 4u,
                                              0u, 0u, 0u, 0u, 0u);
             (void)fx_z63_im_stock_clear(a0, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
             if ((fx_z63_im_stock_set(a0, 3u, im_slots[slot],

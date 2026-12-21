@@ -304,6 +304,7 @@ PC_ENTRY_GATES = {
 DESQ_TARGETS = {
     'desq.window.view': 'fx_z63_desq_window',
     'desq.window.frame': 'fx_z63_desq_window',
+    'desq.stop.event': 'fx_z63_desq_stop_event',
     'desq.mask.a': 'fx_z63_desq_mask_gate',
     'desq.mask.b': 'fx_z63_desq_mask_gate',
     'desq.af.0': 'fx_z63_desq_af',
@@ -316,13 +317,23 @@ DESQ_TARGETS = {
     'desq.touch.3': 'fx_z63_desq_touch',
     'desq.touch.4': 'fx_z63_desq_touch',
     'desq.lit': 'fx_z63_desq_lit',
+    'desq.pb.0': 'fx_z63_desq_pb_fit',
+    'desq.pb.1': 'fx_z63_desq_pb_fit',
+    'desq.pb.2': 'fx_z63_desq_pb_fit',
+    'desq.pb.3': 'fx_z63_desq_pb_fit',
+    'desq.pb.4': 'fx_z63_desq_pb_fit',
+    'desq.pb.5': 'fx_z63_desq_pb_fit',
+    'desq.pb.6': 'fx_z63_desq_pb_fit',
+    'desq.pb.7': 'fx_z63_desq_pb_fit',
 }
 DESQ_FLAGS = (
     '--defsym=fx_z63_desq_stock_window=0x411894d8',
     '--defsym=fx_z63_desq_stock_af=0x40394e88',
     '--defsym=fx_z63_desq_stock_touch=0x4045c1fc',
     '--defsym=fx_z63_desq_stock_lit=0x403ff1b0',
+    '--defsym=fx_z63_desq_stock_pb_fit=0x4074aa30',
     '--defsym=fx_z63_desq_stock_memcmp=0x4163b3c0',
+    '--defsym=fx_z63_desq_stock_mode=0x40f62768',
 )
 ITEM51_RUNTIME_TARGETS = {
     'nlog.nr.r115': ('fx_z63_nlog_nr_r115', 1),
@@ -389,6 +400,12 @@ OPENGATE_ROUTES = (
     ('frame.row.304k', 'fx_z63_frame_row_state'),
     ('frame.row.254k', 'fx_z63_frame_row_state'),
     ('frame.row.244k', 'fx_z63_frame_row_state'),
+    ('frame.row.h8.30', 'fx_z63_frame_row_state'),
+    ('frame.row.h8.25', 'fx_z63_frame_row_state'),
+    ('frame.row.h8.24', 'fx_z63_frame_row_state'),
+    ('frame.row.h10.30', 'fx_z63_frame_row_state'),
+    ('frame.row.h10.25', 'fx_z63_frame_row_state'),
+    ('frame.row.h10.24', 'fx_z63_frame_row_state'),
     ('geom.plan.bl', 'fx_z63_opengate_plan'),
     ('geom.plan.tail', 'fx_z63_opengate_plan'),
     ('nraw.header.0', 'fx_z63_opengate_nraw_header'),
@@ -451,14 +468,53 @@ OPENGATE_ROUTES = (
     ('imenu.next', 'fx_z63_imenu_next'),
     ('imenu.apply', 'fx_z63_imenu_apply'),
     ('imenu.match', 'fx_z63_imenu_match'),
+    ('af.family.0', 'fx_z63_af_family'),
+    ('af.family.1', 'fx_z63_af_family'),
+    ('af.family.2', 'fx_z63_af_family'),
+    ('af.family.3', 'fx_z63_af_family'),
+    ('af.family.4', 'fx_z63_af_family'),
+    ('af.family.5', 'fx_z63_af_family'),
+    ('af.family.6', 'fx_z63_af_family'),
+    ('af.area.get', 'fx_z63_af_area'),
+    ('af.grid.0', 'fx_z63_af_grid'),
+    ('af.grid.1', 'fx_z63_af_grid'),
+    ('af.grid.2', 'fx_z63_af_grid'),
+    ('af.grid.3', 'fx_z63_af_grid'),
+    ('af.grid.4', 'fx_z63_af_grid'),
+    ('af.grid.5', 'fx_z63_af_grid'),
+    ('af.grid.6', 'fx_z63_af_grid'),
+    ('af.grid.7', 'fx_z63_af_grid'),
+    ('af.grid.8', 'fx_z63_af_grid'),
+    ('af.grid.9', 'fx_z63_af_grid'),
+    ('af.grid.10', 'fx_z63_af_grid'),
+    ('af.grid.11', 'fx_z63_af_grid'),
+    ('af.grid.12', 'fx_z63_af_grid'),
+    ('af.zoom.0', 'fx_z63_af_zoom'),
+    ('af.zoom.1', 'fx_z63_af_zoom'),
+    ('af.zoom.2', 'fx_z63_af_zoom'),
+    ('af.zoom.3', 'fx_z63_af_zoom'),
+    ('af.zoom.4', 'fx_z63_af_zoom'),
+    ('af.bounds.0', 'fx_z63_af_bounds'),
+    ('af.bounds.1', 'fx_z63_af_bounds'),
+    ('af.display', 'fx_z63_af_disp'),
+    ('af.lit', 'fx_z63_af_lit'),
 )
 OPENGATE_FLAGS = (
+    '--defsym=fx_z63_af_stock_family=0x4105d31c',
+    '--defsym=fx_z63_af_stock_prop=0x40f0c0b0',
+    '--defsym=fx_z63_af_stock_grid=0x40f286ac',
+    '--defsym=fx_z63_af_stock_zoom_get=0x403ffcd0',
+    '--defsym=fx_z63_af_stock_bounds=0x403973a4',
+    '--defsym=fx_z63_af_stock_disp=0x4105aa10',
+    '--defsym=fx_z63_af_stock_lit=0x40f1605c',
     '--defsym=fx_z63_og_stock_row_state=0x403c2f78',
     '--defsym=fx_z63_og_stock_cursor=0x403c0f8c',
     '--defsym=fx_z63_og_stock_mark=0x403c0ffc',
     '--defsym=fx_z63_og_stock_lookup=0x403fefe0',
     '--defsym=fx_z63_og_stock_plan=0x4105d07c',
     '--defsym=fx_z63_og_stock_nraw_header=0x4109e61c',
+    '--defsym=fx_z63_og_stock_prores_container=0x40cefc9c',
+    '--defsym=fx_z63_og_stock_prores_raw_container=0x40cefeb8',
     '--defsym=fx_z63_og_stock_applier=0x40f6f014',
     '--defsym=fx_z63_og_stock_dims=0x4105b32c',
     '--defsym=fx_z63_og_stock_memcpy=0x4163b5c0',
@@ -513,6 +569,30 @@ PRORES_ROW_ROUTES = (
 )
 PRORES_ROW_FLAGS = (
     '--defsym=fx_z63_prores_row_epilog=0x40d223f4',
+)
+
+# ProRes Open Gate (file types 4 and 5). Independent of the grade writer:
+# ProRes RAW has no grade route but still needs the row and sample-description
+# fixes. The row gates sit on the stock "str x8,[x19,#0x10]" of both ProRes row
+# copies (0x40D223B4 for 422, 0x40D22474 for RAW); the container gates wrap
+# the six apch/aprh sample-description calls (moov builder 0x403526xx and the
+# record-time branch 0x40D1B7xx / 0x40D1F0xx).
+PRORES_OPENGATE_SITES = (
+    (0x403526fc, 0x40cefc9c, 'fx_z63_opengate_prores_container'),
+    (0x40352708, 0x40cefeb8, 'fx_z63_opengate_prores_raw_container'),
+    (0x40d1b770, 0x40cefc9c, 'fx_z63_opengate_prores_container'),
+    (0x40d1b82c, 0x40cefeb8, 'fx_z63_opengate_prores_raw_container'),
+    (0x40d1f064, 0x40cefc9c, 'fx_z63_opengate_prores_container'),
+    (0x40d1f07c, 0x40cefeb8, 'fx_z63_opengate_prores_raw_container'),
+)
+PRORES_OPENGATE_ROW_ROUTES = (
+    (0x40d224b0, 0xf9000a68, 0, 'fx_z63_prores_raw_row_store_gate'),
+    # The 422 row store is shared with the grade writer route above; it is
+    # only added here when that writer is built out.
+    (0x40d223f0, 0xf9000a68, 0, 'fx_z63_prores_row_store_gate'),
+)
+PRORES_OPENGATE_FLAGS = (
+    '--defsym=fx_z63_prores_raw_row_epilog=0x40d224b4',
 )
 
 # Route B (2.39:1 / 65:24 still crop). The code ships in every package so the
@@ -958,6 +1038,21 @@ def prores_row_routes(original):
         routes.append((site, before, link, gate, False))
     return routes
 
+def prores_opengate_routes(original, writer):
+    routes = []
+    for site, target, gate in PRORES_OPENGATE_SITES:
+        word = int.from_bytes(original[site-BASE:site-BASE+4], 'little')
+        if word >> 26 != 0x25 or bl_word_target(word, site) != target:
+            raise ValueError(f'Z6III C2.01 ProRes Open Gate preimage differs at {site:#x}')
+        routes.append((site, word, 1, gate, False))
+    for site, before, link, gate in PRORES_OPENGATE_ROW_ROUTES:
+        if writer and site == 0x40d223f0:
+            continue
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 ProRes RAW row preimage differs at {site:#x}')
+        routes.append((site, before, link, gate, False))
+    return routes
+
 
 def routeb_enabled():
     return os.environ.get('FENESTRA_Z63_ROUTE_B', '1') != '0'
@@ -1062,24 +1157,32 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(BL_FLAGS)
     routes.extend(af_overlay_routes())
     flags.extend(AF_OVERLAY_FLAGS)
-    # Keep C2.01 Open Gate call sites stock, including frame and i-menu hooks.
-    reserved = {row[0] for row in opengate_routes(original)}
+    opengate = opengate_routes(original)
+    existing = {row[0] for row in routes}
+    overlap = existing & {row[0] for row in opengate}
+    if overlap:
+        raise ValueError(f'Open Gate route overlaps another adapter at {min(overlap):#x}')
+    routes.extend(opengate)
     flags.extend(OPENGATE_FLAGS)
     if prores_writer:
         routes.extend(prores_routes(original))
         flags.extend(PRO_RES_FLAGS)
         routes.extend(prores_row_routes(original))
         flags.extend(PRORES_ROW_FLAGS)
+    routes.extend(prores_opengate_routes(original, prores_writer))
+    flags.extend(PRORES_OPENGATE_FLAGS)
     if routeb_enabled():
         routes.extend(routeb_routes(original))
         flags.extend(ROUTE_B_FLAGS)
+    route_sites = [row[0] for row in routes] + [site]
+    if len(set(route_sites)) != len(route_sites):
+        duplicates = sorted({s for s in route_sites if route_sites.count(s) > 1})
+        raise ValueError(f'adapter routes overlap at {duplicates[0]:#x}')
     routes.insert(0, (site, boot_before, 0, 'z63_port_gate', True))
     r3d_ne_conflict_check(routes)
     validate_route_and_defsym_uniqueness(routes, flags)
     route_rows, wrappers = [], []
     for index, (site_address, before, link, target, checked) in enumerate(routes):
-        if site_address in reserved:
-            raise ValueError(f'Open Gate site must remain stock at {site_address:#x}')
         route_target = target
         if not checked:
             wrapper = f'z63_route_wrap_{index}'
@@ -1201,6 +1304,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/sdk_services/z63_pixel_shift.c',
         'src/platform/z63_c201/sdk_services/z63_photo_tools.c',
         'src/platform/z63_c201/sdk_services/z63_photo_enhance.c',
+'src/platform/z63_c201/sdk_services/z63_opengate.c',
         'src/platform/z63_c201/ai_models.c', 'src/platform/z63_c201/ai_menu.c',
         'src/platform/z63_c201/nefx_merge_core.c',
         'src/platform/z63_c201/pixel_shift.c',
@@ -1218,6 +1322,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *(('src/platform/z63_c201/photo_routeb_routes.S',)
           if routeb_enabled() else ()),
         'src/platform/z63_c201/opengate.c', 'src/platform/z63_c201/opengate_routes.S',
+        'src/platform/z63_c201/opengate_af.c',
         'src/platform/z63_c201/imenu.c',
         'src/platform/z63_c201/desqueeze.c', 'src/platform/z63_c201/desqueeze_routes.S',
         'src/platform/z63_c201/blacklevel.c',

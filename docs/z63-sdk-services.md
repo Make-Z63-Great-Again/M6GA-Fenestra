@@ -13,6 +13,7 @@ APP_READY.
 | `camera.photo.pixel_shift` | 1 | `pixel_shift_merge` | `STATUS`, `CYCLE_SIZE`, `CLEAR`, `TOGGLE(index)` |
 | `z63.photo.tools` | 1 | `photo_tools` | `STATUS`, `SELECT_SDR(mode)`, `SELECT_AREA(area)`, `TOGGLE_RAW`, `RESTORE` |
 | `camera.photo.enhance` | 1 | `photo_enhance` | `STATUS`, `SELECT_FLICKER(level)`, `SELECT_DARK_CURRENT(level)`, `RESTORE` |
+| `z63.opengate` | 1 | `nraw_opengate` | `STATUS(file_type)`, `SELECT(file_type, kind, rate)`, `CLEAR`, `FILE_ALLOWED(file_type, kind, rate)`, `RECORD_HEIGHT(file_type, kind)`, `PRORES_ROW_BPS(file_type, kind, stock_bps)` |
 
 Every request/status structure has a fixed size and contains scalar values or
 opaque handles only. No firmware, frame, metadata, buffer or callback address
@@ -20,10 +21,23 @@ crosses the EL0 ABI. `camera.photo.pixel_shift` intentionally omits `RUN`;
 selection and status stay in the Port without exposing its file sink or merge
 runner.
 
-`z63.opengate` is intentionally left unbound in this slice. N-RAW Open Gate
-geometry and ProRes Open Gate remain under their separate owner/interface so
-this work does not duplicate or partially expose that implementation.
-`z63.dehaze` is also deferred until its provider work is scheduled.
+`z63.opengate` carries numbers only: a movie file-type code (N-RAW 6, ProRes
+422 4, ProRes RAW 5, H.265 8-bit 2, H.265 10-bit 3), a plan kind
+(`FX_Z63_OG_KIND_OFF/H265/4K/6K`) and a rate code (`FX_Z63_OG_RATE_30/25/24`).
+The stock rate row and the MOV sample description stay behind the Port's own
+routes; a plugin never receives an address, and bitrates travel as a
+little-endian `(low, high)` `uint32` pair. Every request is a fixed 16-byte
+all-`uint32` layout. The binding answers `FX_CAPABILITY` while the
+`nraw_opengate` switch is off (the catalog default) or the item51 master
+switch is off, and `FX_BUSY` for `SELECT`/`CLEAR` while recording. ProRes RAW
+6K 30p and every 50p/60p rate stay closed (`FX_CAPABILITY`).
+`RECORD_HEIGHT` and `PRORES_ROW_BPS` scale from the stock 16:9 row of the
+same plan (ProRes 422 6K 3024→3584, 4K 2160→2560; ProRes RAW 6K 3410→4040,
+4K 2276→2692) and leave any other pair unchanged.
+
+`z63.dehaze` is deferred by owner priority: there is no `z63.dehaze` binding
+and no `z63_svc_dehaze*` provider in this tree. The `dehaze` catalog switch
+(`z63.c201.dehaze`) stays default-off and fail-closed.
 
 Host fixtures cover named lookup, valid calls, wrong version/size/operation
 rejection, reserved/range validation and default-off gating. Cross-build

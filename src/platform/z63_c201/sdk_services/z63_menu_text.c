@@ -29,6 +29,8 @@
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
 
+extern uint32_t fx_z63_menu_file_type(void);
+
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
 extern void fx_z63_text_original(int32_t, int32_t, const uint16_t **, uint32_t *);
 extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
@@ -369,6 +371,24 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         u"[FX 3:2] 6048x4032 24p", u"[FX 3:2] 4032x2688 30p",
         u"[FX 3:2] 4032x2688 25p", u"[FX 3:2] 4032x2688 24p",
         u"[FX 3:2] 6048x4032 50p", u"[FX 3:2] 4032x2688 50p",
+    };
+    static const uint16_t opengate_row_prores422[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
+        u"[FX 3:2] 5376x3584 30p", u"[FX 3:2] 5376x3584 25p",
+        u"[FX 3:2] 5376x3584 24p", u"[FX 3:2] 3840x2560 30p",
+        u"[FX 3:2] 3840x2560 25p", u"[FX 3:2] 3840x2560 24p",
+        u"[FX 3:2] 5376x3584 50p", u"[FX 3:2] 3840x2560 50p",
+    };
+    static const uint16_t opengate_row_prores_raw[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
+        u"[FX 3:2] 6060x4040 30p", u"[FX 3:2] 6060x4040 25p",
+        u"[FX 3:2] 6060x4040 24p", u"[FX 3:2] 4040x2692 30p",
+        u"[FX 3:2] 4040x2692 25p", u"[FX 3:2] 4040x2692 24p",
+        u"[FX 3:2] 6060x4040 50p", u"[FX 3:2] 4040x2692 50p",
+    };
+    static const uint16_t h265_opengate_row[6][32] = {
+        u"[FX 3:2] 3840x2560 30p", u"[FX 3:2] 3840x2560 25p",
+        u"[FX 3:2] 3840x2560 24p",
+        u"[FX 3:2] 3840x2560 30p 10b", u"[FX 3:2] 3840x2560 25p 10b",
+        u"[FX 3:2] 3840x2560 24p 10b",
     };
     static const uint16_t h265_choice[5][2][16] = {
         {u"✓ 100%", u"100%"}, {u"✓ 60%", u"60%"}, {u"✓ 45%", u"45%"},
@@ -917,7 +937,13 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id >= (int32_t)OG_OPT_TEXT &&
                    id < (int32_t)OG_OPT_TEXT + (int32_t)FX_Z63_ITEM51_OG_TEXT_COUNT) {
             uint32_t index = (uint32_t)id - OG_OPT_TEXT;
-            *text = opengate_row[index];
+            uint32_t file_type = fx_z63_menu_file_type();
+            *text = file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ? opengate_row_prores422[index]
+                   : file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW ? opengate_row_prores_raw[index]
+                   : (file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
+                      file_type == FX_Z63_OPENGATE_FILE_H265_10BIT) && index < 6u
+                    ? h265_opengate_row[index]
+                    : opengate_row[index];
         } else {
             switch (id) {
             case FENESTRA_TEXT:

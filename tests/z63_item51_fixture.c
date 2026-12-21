@@ -54,6 +54,13 @@ static FxZ63PortState host_port;
 static FxZ63RecordSession host_record;
 uint32_t fx_test_z63_movie_state;
 static int af_calls, touch_calls, lit_calls, window_fail;
+static int pb_fit_calls;
+static int h265_view_want;
+static uint64_t h265_window;
+static uint64_t got_mode_a0;
+static uint64_t pb_last_a0, pb_last_a1, pb_last_a2, pb_last_a3;
+static const uint8_t *pb_own_result;
+static const void *pb_preserve_result;
 static uintptr_t got_af_centre, got_af_size;
 static uintptr_t got_touch_ptr;
 static uint16_t got_af_x, got_af_c2, got_af_sx, got_af_s2;
@@ -72,6 +79,18 @@ int fx_memcmp(const void *left, const void *right, size_t bytes) {
 }
 int16_t fx_z63_desq_host_inset(uint32_t output) {
     return output == 0u ? 2 : output == 1u ? 4 : 6;
+}
+int fx_z63_desq_host_h265_view_want(void) {
+    return h265_view_want;
+}
+uint64_t *fx_z63_desq_host_window(void) {
+    return &h265_window;
+}
+uint64_t fx_z63_desq_stock_mode(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    got_mode_a0 = a0;
+    return 0x9u;
 }
 
 void *fx_z63_desq_stock_window(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -128,6 +147,70 @@ void *fx_z63_desq_stock_lit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 void *fx_z63_desq_stock_memcmp(void *a0, const void *a1, uint64_t a2) {
     (void)a0; (void)a1; (void)a2;
     return 0;
+}
+
+void *fx_z63_desq_stock_pb_fit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a5; (void)a6; (void)a7;
+    ++pb_fit_calls;
+    pb_last_a0 = a0; pb_last_a1 = a1; pb_last_a2 = a2; pb_last_a3 = a3;
+    if (a4 && pb_own_result && (const void *)(uintptr_t)a4 != pb_preserve_result)
+        memcpy((void *)(uintptr_t)a4, pb_own_result, 0x1c);
+    return (void *)(uintptr_t)1u;
+}
+
+static void set_pb_rect(uint8_t result[0x1c], int16_t width, int16_t height) {
+    memset(result, 0, 0x1c);
+    memcpy(result + 2, &width, 2);
+    memcpy(result + 4, &height, 2);
+    int16_t x1 = width, y1 = height;
+    memcpy(result + 0x0a, &x1, 2);
+    memcpy(result + 0x0c, &y1, 2);
+}
+
+static void test_playback_fit_cap(void) {
+    uint8_t result[0x1c], own[0x1c];
+    uint8_t ok[0x1c];
+    set_pb_rect(ok, 1600, 900);
+    memset(result, 0, sizeof(result));
+    set_pb_rect(result, 1000, 666);
+    pb_fit_calls = 0; pb_own_result = ok; pb_preserve_result = result;
+    assert(fx_z63_desq_pb_fit(1u, 2u, 3u, 4u, (uint64_t)(uintptr_t)result,
+                              6u, 7u, 8u) == (void *)(uintptr_t)1u);
+    assert(pb_fit_calls == 1);
+    assert(result[4] == 0x9au && result[5] == 0x02u);
+
+    set_pb_rect(result, 1600, 1064);
+    pb_fit_calls = 0;
+    assert(fx_z63_desq_pb_fit(1u, 6048u, 4032u, 4u,
+                              (uint64_t)(uintptr_t)result, 6u, 7u, 8u) ==
+           (void *)(uintptr_t)1u);
+    assert(pb_fit_calls == 2 && pb_last_a0 == 1u && pb_last_a1 == 6048u &&
+           pb_last_a2 == 4032u && pb_last_a3 == 4u);
+    int16_t stride, height, x0, y0, x1, y1;
+    memcpy(&stride, result + 2, 2); memcpy(&height, result + 4, 2);
+    memcpy(&x0, result + 6, 2); memcpy(&y0, result + 8, 2);
+    memcpy(&x1, result + 0x0a, 2); memcpy(&y1, result + 0x0c, 2);
+    assert(stride == 1344 && height == 896);
+    assert(x0 == 128 && y0 == 84 && x1 == 1472 && y1 == 980);
+    assert((y0 & 1) == 0 && (x1 - x0) == 3 * (y1 - y0) / 2);
+    assert((uint64_t)stride * (uint64_t)height * 3u / 2u <= 0x20f800u);
+
+    set_pb_rect(own, 1600, 1064);
+    set_pb_rect(result, 1600, 1064);
+    pb_fit_calls = 0; pb_own_result = own;
+    (void)fx_z63_desq_pb_fit(1u, 2u, 3u, 4u, (uint64_t)(uintptr_t)result,
+                             6u, 7u, 8u);
+    assert(pb_fit_calls == 2 && memcmp(result, own, 0x1c) == 0);
+
+    set_pb_rect(own, 0, 0);
+    set_pb_rect(result, 1600, 1064);
+    pb_fit_calls = 0; pb_own_result = own;
+    (void)fx_z63_desq_pb_fit(1u, 2u, 3u, 4u, (uint64_t)(uintptr_t)result,
+                             6u, 7u, 8u);
+    assert(pb_fit_calls == 2);
+    memcpy(&height, result + 4, 2); memcpy(&stride, result + 2, 2);
+    assert(height == 896 && stride == 1344);
 }
 
 static uint32_t dummy_action(void *context) {
@@ -427,6 +510,106 @@ static void test_desq_scope_and_fail_closed(void) {
     atomic_store_explicit(&p->fenestra_gate_enforced, 0u, memory_order_release);
 }
 
+static uint64_t window_word(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1) {
+    return (uint64_t)y1 << 48 | (uint64_t)x1 << 32 | (uint64_t)y0 << 16 | x0;
+}
+
+/* The 3:2 view of an H.265 open-gate recording: a record-start pass of an
+ * admitted session decides it (mask | 5), the window leaf then gives the 3:2
+ * rows (squeezed by the Desqueeze ratio), and the recording-end event puts
+ * the stock window back before the standby plan. */
+static void test_h265_view(void) {
+    FxZ63PortState *p = &host_port;
+    memset(p, 0, sizeof(*p));
+    memset(&host_record, 0, sizeof(host_record));
+    fx_test_z63_movie_state = 0u;
+    h265_view_want = 0;
+    h265_window = 0u;
+    fx_z63_item51_init(&p->item51);
+    atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
+
+    FxZ63DesqRect rect;
+    reset_desq_window(&rect);
+    /* Standby: no session, stock 16:9 window, no forced recompute. */
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u,
+                              0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 54u && rect.y1 == 630u);
+    /* Record-start pass of an admitted session: decided, recompute forced. */
+    h265_view_want = 1;
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    assert(atomic_load_explicit(&p->item51.h265_view, memory_order_acquire) == 1u);
+    reset_desq_window(&rect);
+    assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u,
+                              0u, 0u, 0u) == (void *)(uintptr_t)1u);
+    assert(rect.y0 == 0u && rect.y1 == 682u);
+    assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == UINT64_C(0x02aa000002aa0000));
+    /* While the recording runs nothing is decided any more (the recording
+     * in progress): the next view pass of any kind ends the view and the
+     * window is recomputed stock. */
+    h265_view_want = 0;
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    assert(atomic_load_explicit(&p->item51.h265_view, memory_order_acquire) == 0u);
+    reset_desq_window(&rect);
+    (void)fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u, 0u, 0u, 0u);
+    assert(rect.y0 == 54u && rect.y1 == 630u);
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    /* The stop event itself: a view that is not decided touches no window. */
+    h265_window = window_word(0u, 54u, 1024u, 630u);
+    (void)fx_z63_desq_stop_event(9u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(h265_window == window_word(0u, 54u, 1024u, 630u));
+    /* The recording end reached while the view is still decided: the event
+     * restores the stock window and ends the view. */
+    h265_view_want = 1;
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    reset_desq_window(&rect);
+    (void)fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u, 0u, 0u, 0u);
+    assert(rect.y0 == 0u && rect.y1 == 682u);
+    /* Another output or class is never touched. */
+    FxZ63DesqRect other = {0u, 54u, 1024u, 630u};
+    (void)fx_z63_desq_window(1u, 1u, 0u, (uint64_t)(uintptr_t)&other, 0u, 0u, 0u, 0u);
+    assert(other.y0 == 54u && other.y1 == 630u);
+    other = (FxZ63DesqRect){0u, 54u, 1024u, 630u};
+    (void)fx_z63_desq_window(0u, 0u, 0u, (uint64_t)(uintptr_t)&other, 0u, 0u, 0u, 0u);
+    assert(other.y0 == 54u && other.y1 == 630u);
+    /* The recording-end event restores the stock window and ends the view. */
+    h265_window = window_word(0u, 0u, 1024u, 682u);
+    assert(fx_z63_desq_stop_event(9u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 0x9u);
+    assert(got_mode_a0 == 9u);
+    assert(h265_window == window_word(0u, 54u, 1024u, 630u));
+    assert(atomic_load_explicit(&p->item51.h265_view, memory_order_acquire) == 2u);
+    /* The stop pass clears it without forcing a recompute. */
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    assert(atomic_load_explicit(&p->item51.h265_view, memory_order_acquire) == 0u);
+    /* With a Desqueeze ratio the 3:2 rows are squeezed, and the event puts
+     * back the same ratio's stock window. */
+    assert(fx_z63_item51_select_desqueeze(p, FX_Z63_DESQ_125) == 1);
+    assert(fx_z63_desq_mask_bits(0u) == 5u);
+    assert(atomic_load_explicit(&p->item51.h265_view, memory_order_acquire) == 1u);
+    reset_desq_window(&rect);
+    (void)fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u, 0u, 0u, 0u);
+    assert(rect.y0 == 68u && rect.y1 == 614u);
+    h265_window = window_word(0u, 68u, 1024u, 614u);
+    (void)fx_z63_desq_stop_event(9u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(h265_window == window_word(0u, 112u, 1024u, 572u));
+    /* A window that is not ours is left as it is; other events do nothing. */
+    h265_view_want = 0;
+    assert(fx_z63_desq_mask_bits(0u) == 0u);
+    atomic_store_explicit(&p->item51.h265_view, 1u, memory_order_release);
+    h265_window = window_word(0u, 20u, 800u, 600u);
+    (void)fx_z63_desq_stop_event(9u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(h265_window == window_word(0u, 20u, 800u, 600u));
+    h265_window = window_word(0u, 0u, 1024u, 682u);
+    (void)fx_z63_desq_stop_event(6u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(h265_window == window_word(0u, 0u, 1024u, 682u));
+    /* Master off: nothing is decided. */
+    atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_OFF, memory_order_release);
+    h265_view_want = 1;
+    atomic_store_explicit(&p->item51.h265_view, 0u, memory_order_release);
+    (void)fx_z63_desq_mask_bits(0u);
+    h265_view_want = 0;
+}
+
 static void test_feature_state(void) {
     FxZ63PortState *p = &host_port;
     memset(p, 0, sizeof(*p));
@@ -663,7 +846,10 @@ static void test_opengate_state(void) {
     assert(!fx_z63_item51_opengate_available(p, 6u));
     p->fenestra_allowed_fn = allow_opengate;
     assert(fx_z63_item51_opengate_available(p, 6u));
-    assert(!fx_z63_item51_opengate_available(p, 2u));
+    assert(fx_z63_item51_opengate_available(p, 2u));
+    assert(fx_z63_item51_opengate_available(p, 3u));
+    assert(fx_z63_item51_opengate_available(p, 4u)); /* ProRes 422 rides the same switch */
+    assert(!fx_z63_item51_opengate_available(p, 1u)); /* H.264 stays fail-closed */
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3190u)); /* 6K 59.94p off */
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3191u)); /* 6K 50p off */
     assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x3192u));  /* 6K 30p */
@@ -693,9 +879,18 @@ static void test_opengate_state(void) {
     assert(fx_z63_item51_qualify_opengate_50p(p, 1));
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3191u));
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3198u));
-    assert(fx_z63_item51_select_opengate(p, 6u, 6u));
-    assert(fx_z63_item51_select_opengate(p, 4u, 5u) == 0);
-    assert(fx_z63_item51_select_opengate(p, 5u, 6u) == 0);
+    assert(fx_z63_item51_select_opengate_for_file(p, 6u, 6u, 6u));
+    assert(fx_z63_item51_select_opengate_for_file(p, 6u, 4u, 5u) == 0);
+    assert(fx_z63_item51_select_opengate_for_file(p, 6u, 5u, 6u) == 0);
+    assert(fx_z63_item51_select_opengate_for_file(p, 2u, FX_Z63_H265_OPENGATE, 6u));
+    assert(fx_z63_item51_opengate(p, 2u, &kind, &rate));
+    assert(!fx_z63_item51_opengate(p, 3u, &kind, &rate));
+    assert(fx_z63_item51_choose_opengate_row(p, 3u, 0x311au));
+    assert(fx_z63_item51_opengate(p, 3u, &kind, &rate));
+    assert(!fx_z63_item51_opengate(p, 2u, &kind, &rate));
+    assert(fx_z63_item51_choose_opengate_row(p, 2u, 0x311au));
+    assert(!fx_z63_item51_opengate(p, 2u, &kind, &rate));
+    assert(fx_z63_item51_select_opengate_for_file(p, 6u, 6u, 6u));
     assert(fx_z63_item51_qualify_opengate_50p(p, 0));
     assert(fx_z63_item51_opengate(p, 6u, &kind, &rate));
     assert(fx_z63_item51_qualify_opengate_50p(p, 1));
@@ -703,7 +898,7 @@ static void test_opengate_state(void) {
     assert(!fx_z63_item51_opengate(p, 6u, &kind, &rate));
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
     assert(fx_z63_item51_qualify_opengate_50p(p, 0));
-    assert(fx_z63_item51_select_opengate(p, 6u, 6u));
+    assert(fx_z63_item51_select_opengate_for_file(p, 6u, 6u, 6u));
 
     uint16_t icons_high[FX_Z63_IMENU_STOCK], icons_normal[FX_Z63_IMENU_STOCK];
     uint32_t conditions[FX_Z63_IMENU_STOCK], labels[FX_Z63_IMENU_STOCK];
@@ -743,6 +938,21 @@ static void test_frame_layout_prepare(void) {
         rows[idx[i] + 5u].word[6] = 0x3201u + i;
         rows[idx[i] + 5u].word[5] = 0x1800u + i;
     }
+    const uint32_t h265_idx[6] = {12u, 13u, 14u, 36u, 37u, 38u};
+    const uint32_t h265_ids[6] = {
+        0x3109u, 0x310au, 0x310bu, 0x311au, 0x311bu, 0x311cu,
+    };
+    const uint32_t h265_twin[6] = {24u, 25u, 26u, 48u, 49u, 50u};
+    const uint32_t h265_twin_ids[6] = {
+        0x3110u, 0x3111u, 0x3112u, 0x3121u, 0x3122u, 0x3123u,
+    };
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        rows[h265_idx[i]].word[6] = h265_ids[i];
+        rows[h265_idx[i]].word[0] = 0x448u;
+        rows[h265_idx[i]].word[5] = 0x1600u + i;
+        rows[h265_twin[i]].word[6] = h265_twin_ids[i];
+        rows[h265_twin[i]].word[5] = 0x1800u + i;
+    }
     assert(fx_z63_frame_layout_prepare(rows) == FX_OK);
     assert(rows[68u].word[0] == 0x448u && rows[80u].word[0] == 0x448u);
     assert(rows[70u].word[0] == FX_Z63_ITEM51_OG_TEXT_BASE);
@@ -750,6 +960,10 @@ static void test_frame_layout_prepare(void) {
     assert(rows[69u].word[0] == FX_Z63_ITEM51_OG_TEXT_BASE + 6u);
     assert(rows[81u].word[0] == FX_Z63_ITEM51_OG_TEXT_BASE + 7u);
     assert(rows[70u].word[5] == rows[75u].word[5]);
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        assert(rows[h265_idx[i]].word[0] == FX_Z63_ITEM51_OG_TEXT_BASE + i);
+        assert(rows[h265_idx[i]].word[5] == rows[h265_twin[i]].word[5]);
+    }
     rows[70u].word[6] = 0u;
     assert(fx_z63_frame_layout_prepare(rows) == FX_INTEGRITY);
 }
@@ -758,6 +972,8 @@ int main(void) {
     test_desqueeze();
     test_desq_geometry();
     test_desq_scope_and_fail_closed();
+    test_h265_view();
+    test_playback_fit_cap();
     test_feature_state();
     test_layout();
     test_preimage();

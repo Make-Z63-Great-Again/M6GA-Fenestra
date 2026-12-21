@@ -216,6 +216,18 @@ FxResult fx_z63_frame_layout_prepare(FxNativeRow rows[FX_Z63_FRAME_ROWS]) {
         0x3203u, 0x3204u, 0x3205u, 0x3208u, 0x3209u, 0x320au,
         0x3202u, 0x3207u,
     };
+    static const uint32_t h265_hidden[6] = {
+        0x3109u, 0x310au, 0x310bu, 0x311au, 0x311bu, 0x311cu,
+    };
+    static const uint32_t h265_index[6] = {
+        12u, 13u, 14u, 36u, 37u, 38u,
+    };
+    static const uint32_t h265_twin[6] = {
+        24u, 25u, 26u, 48u, 49u, 50u,
+    };
+    static const uint32_t h265_twin_id[6] = {
+        0x3110u, 0x3111u, 0x3112u, 0x3121u, 0x3122u, 0x3123u,
+    };
     if (!rows) return FX_ARGUMENT;
     for (uint32_t i = 0u; i < FX_Z63_ITEM51_OG_TEXT_COUNT; ++i) {
         if (index[i] >= FX_Z63_FRAME_ROWS || twin[i] >= FX_Z63_FRAME_ROWS ||
@@ -225,9 +237,19 @@ FxResult fx_z63_frame_layout_prepare(FxNativeRow rows[FX_Z63_FRAME_ROWS]) {
     }
     if (rows[68u].word[6] != 0x3190u || rows[80u].word[6] != 0x3197u)
         return FX_INTEGRITY;
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        if (h265_index[i] >= FX_Z63_FRAME_ROWS || h265_twin[i] >= FX_Z63_FRAME_ROWS ||
+            rows[h265_index[i]].word[6] != h265_hidden[i] ||
+            rows[h265_twin[i]].word[6] != h265_twin_id[i])
+            return FX_INTEGRITY;
+    }
     for (uint32_t i = 0u; i < FX_Z63_ITEM51_OG_TEXT_COUNT; ++i) {
         rows[index[i]].word[0] = FX_Z63_ITEM51_OG_TEXT_BASE + i;
         rows[index[i]].word[5] = rows[twin[i]].word[5];
+    }
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        rows[h265_index[i]].word[0] = FX_Z63_ITEM51_OG_TEXT_BASE + i;
+        rows[h265_index[i]].word[5] = rows[h265_twin[i]].word[5];
     }
     return FX_OK;
 }

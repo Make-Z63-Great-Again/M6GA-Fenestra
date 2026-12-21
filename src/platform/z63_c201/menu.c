@@ -474,6 +474,16 @@ uint32_t fx_z63_menu_frame_map_id(void *context, uint32_t id) {
     uint32_t kind = 0u, rate = 0u;
     if (!fx_z63_item51_opengate(state->owner, menu_file_type(), &kind, &rate))
         return id;
+    if (kind == FX_Z63_H265_OPENGATE) {
+        uint32_t file_type = menu_file_type();
+        if (file_type == 2u && id >= 0x3110u && id <= 0x3112u &&
+            rate == FX_Z63_NRAW_RATE_30 + id - 0x3110u)
+            return 0x3109u + rate - FX_Z63_NRAW_RATE_30;
+        if (file_type == 3u && id >= 0x3121u && id <= 0x3123u &&
+            rate == FX_Z63_NRAW_RATE_30 + id - 0x3121u)
+            return 0x311au + rate - FX_Z63_NRAW_RATE_30;
+        return id;
+    }
     if (id >= 0x3201u && id <= 0x3205u) {
         if (kind == FX_Z63_NRAW_OPENGATE_6K &&
             rate == FX_Z63_NRAW_RATE_59_94 + id - 0x3201u)
@@ -1754,7 +1764,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         }
         if (state->frame_installed && page == FRAME_PAGE_ID &&
             fx_z63_item51_master(&state->owner->item51) &&
-            menu_file_type() == 6u)
+            fx_z63_item51_opengate_available(state->owner, menu_file_type()))
             return &state->frame_page;
         if (page == FX_Z63_PHOTO_SDR_PAGE)
             return 0;

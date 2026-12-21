@@ -19,6 +19,7 @@ static int opengate_enabled;
 #define SPAN_BYTES 0x2180000u
 static uint8_t *stock_words;
 static int current_test;
+static int h265_active;
 static uint8_t *at(uintptr_t address) {
     if (!(address >= SPAN_LO && address < SPAN_LO + SPAN_BYTES)) {
         fprintf(stderr, "stock address %llx outside the span (test %d)\n",
@@ -38,6 +39,9 @@ static void set16(uintptr_t address, uint16_t value) {
 static void set32(uintptr_t address, uint32_t value) {
     memcpy(at(address), &value, sizeof(value));
 }
+static void set64(uintptr_t address, uint64_t value) {
+    memcpy(at(address), &value, sizeof(value));
+}
 
 #define MOVIE_WORD UINT64_C(0xA048BB160)
 #define PIPE_STATE UINT64_C(0xA03D42100)
@@ -47,6 +51,8 @@ static void set32(uintptr_t address, uint32_t value) {
 #define SLOT_FILE_TYPE UINT64_C(0xA03F0EEE0)
 #define SLOT_KEY_0F4E UINT64_C(0xA03F0F110)
 #define SLOT_KEY_0F50 UINT64_C(0xA03F0F118)
+#define PRORES_SIZE UINT64_C(0xA03324D74)
+#define PRORES_RATE UINT64_C(0xA03324D70)
 #define REC6 UINT64_C(0xA0298ECA0)
 #define REC4 UINT64_C(0xA0298EEBC)
 #define BLOCK_STOCK UINT64_C(0xA02BC8090)
@@ -74,6 +80,7 @@ static int gate_feature(const z63_fenestra_adapter_t *adapter, const char *featu
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return 0; }
+int fx_z63_record_h265_active(void) { return h265_active; }
 uint32_t fx_z63_menu_file_type(void) { return 6u; }
 int fx_z63_menu_frame_row_allowed(void *context, uint32_t index) {
     (void)context;
@@ -140,6 +147,25 @@ uint64_t fx_z63_og_stock_nraw_header(uint64_t a0, uint64_t a1, uint64_t a2, uint
     (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     return 9u;
 }
+/* Sample-description writers: record the height stock would have written
+ * from [obj+0x51c] and whether the width at [obj+0x518] is the row's. */
+static uint32_t container_height_seen, container_calls;
+static uint64_t og_stock_container(uint64_t a0) {
+    uint32_t *object = (uint32_t *)(uintptr_t)a0;
+    container_height_seen = object[0x51cu / 4u];
+    container_calls++;
+    return object[0x518u / 4u] != 0u ? 7u : 0u;
+}
+uint64_t fx_z63_og_stock_prores_container(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                          uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return og_stock_container(a0);
+}
+uint64_t fx_z63_og_stock_prores_raw_container(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    return og_stock_container(a0);
+}
 uint64_t fx_z63_og_stock_applier(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a2; (void)a3; (void)a4; (void)a5; (void)a6;
@@ -179,12 +205,18 @@ static uint32_t arg32(uint64_t base, uint32_t offset) {
 uint64_t fx_z63_og_stock_leaf_eb40(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
-    return leaf(a1, 4040u, 2288u);
+    /* The fixed 4K path writes (4040, 2288); the fall-back (table 0x7962
+     * entry 3) writes the 6K readout pair. */
+    return arg32(a0, 0x14u) == 1u && arg32(a0, 0x24u) - 3u <= 1u
+               ? leaf(a1, 4040u, 2288u)
+               : leaf(a1, 6064u, 3432u);
 }
 uint64_t fx_z63_og_stock_leaf_ebc0(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     /* +0x20 == 4 writes (4040, 2276), else (6060, 3410). */
+    if (arg32(a0, 0x14u) != 1u || arg32(a0, 0x24u) - 3u > 1u)
+        return leaf(a1, 6064u, 3432u);                 /* tail B into 0x4105EB40 */
     return arg32(a0, 0x20u) == 4u ? leaf(a1, 4040u, 2276u) : leaf(a1, 6060u, 3410u);
 }
 uint64_t fx_z63_og_stock_leaf_ec38(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -195,13 +227,72 @@ uint64_t fx_z63_og_stock_leaf_ec38(uint64_t a0, uint64_t a1, uint64_t a2, uint64
 uint64_t fx_z63_og_stock_leaf_ee00(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
-    return leaf(a1, 6048u, 3402u);
+    /* Selector 7 (class 7) writes (6048, 3402); selector 2 the 4K window. */
+    if (arg32(a0, 0x14u) == 1u && arg32(a0, 0x24u) - 3u > 1u && arg32(a0, 0xcu) == 4u) {
+        uint32_t sel, a = arg32(a0, 0x2cu), b = arg32(a0, 0x20u);
+        if (a) sel = b == 2u ? 7u : b == 1u ? 2u : b;
+        else sel = arg32(a0, 0x28u) ? 1u : b;
+        if (sel == 7u) return leaf(a1, 6048u, 3402u);
+        if (sel == 2u) return leaf(a1, 5760u, 3240u);
+    }
+    return leaf(a1, 3840u, 2160u);
 }
 uint64_t fx_z63_og_stock_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
     const uint32_t *in = (const uint32_t *)(uintptr_t)a0;
     return in && in[0] == 5u && in[1] - 4u >= 3u ? 10u : 3u;
+}
+
+/* ---- AF / zoom / display / lit under open gate (opengate_af.c) ---- */
+static int af_stock_calls;
+static int af_grid_zero_exists = 1;
+uint64_t fx_z63_af_stock_family(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return (uint32_t)a1 == 4u ? 3u : 1u;
+}
+uint64_t fx_z63_af_stock_prop(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return *(const uint32_t *)(uintptr_t)a1 == 0x2024u ? 1u : 0u;
+}
+uint64_t fx_z63_af_stock_grid(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    const uint32_t *req = (const uint32_t *)(uintptr_t)a0;
+    uint32_t *out = (uint32_t *)(uintptr_t)a1;
+    /* The area-0 record is all zero unless af_grid_zero_exists is set. */
+    uint32_t fill = req[3] == 0u && af_grid_zero_exists ? 0x11u : req[3] << 8;
+    for (uint32_t i = 0u; i < 7u; ++i) out[i] = fill | (fill ? i : 0u);
+    return 1u;
+}
+uint64_t fx_z63_af_stock_zoom_get(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return (uint32_t)a0 == 0x2024u ? 4u : 2u;
+}
+uint64_t fx_z63_af_stock_bounds(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return 7u;
+}
+uint64_t fx_z63_af_stock_disp(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return ((uint64_t)(uint32_t)a0 << 32) | (uint32_t)a1;
+}
+uint64_t fx_z63_af_stock_lit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                             uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return (uint32_t)a0 == 4u && (uint32_t)a1 != 6u ? 4u : 1u;
 }
 
 static void put_be32(uint8_t *p, uint32_t value) {
@@ -288,6 +379,8 @@ static void reset(void) {
     host_port.fenestra_allowed_fn = gate_feature;
     atomic_store_explicit(&host_port.fenestra_gate_enforced, 1u, memory_order_release);
     opengate_enabled = 1;
+    h265_active = 0;
+    af_grid_zero_exists = 1;
     fx_z63_item51_init(&host_port.item51);
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
     fx_test_z63_movie_state = 0u;
@@ -414,7 +507,7 @@ static void test_value(void) {
 static void test_replan_raise_lower(void) {
     reset();
     set32(MOVIE_WORD, 1u);
-    assert(fx_z63_item51_select_opengate(&host_port, FX_Z63_NRAW_OPENGATE_6K, FX_Z63_NRAW_RATE_25));
+    assert(fx_z63_item51_select_opengate_for_file(&host_port, FX_Z63_OPENGATE_FILE_NRAW, FX_Z63_NRAW_OPENGATE_6K, FX_Z63_NRAW_RATE_25));
     stock_slots(6u, FX_Z63_NRAW_RATE_25);
     assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
     assert(latch() == FX_Z63_NRAW_OPENGATE_6K && plan_mode() == 1u);
@@ -430,7 +523,7 @@ static void test_replan_raise_lower(void) {
     set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
     assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
     set32(MOVIE_WORK, 1u);
-    assert(fx_z63_item51_select_opengate(&host_port, FX_Z63_NRAW_OPENGATE_4K, FX_Z63_NRAW_RATE_30));
+    assert(fx_z63_item51_select_opengate_for_file(&host_port, FX_Z63_OPENGATE_FILE_NRAW, FX_Z63_NRAW_OPENGATE_4K, FX_Z63_NRAW_RATE_30));
     assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
     assert(latch() == FX_Z63_NRAW_OPENGATE_6K && tables_are(OPEN6));
     /* Card pulled in running movie live view: the lowering form. */
@@ -585,13 +678,14 @@ static void test_leaf_adapters(void) {
     in[0x28] = 1u;
     memset(out, 0, sizeof(out));
     assert(fx_z63_opengate_leaf_ee00((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
-    assert(peek16(out + 2u) == 3402u);
-    /* The other selector (2) with +0x2C set is class 2, not 7. */
+    assert(peek16(out + 2u) == 2160u);
+    /* +0x2C clear and +0x28 clear: the selector is +0x20 (1: class 1), not 7;
+     * its rows stay stock. */
     in[0x28] = 0u;
     put_le32(in + 0x20u, 1u);
     memset(out, 0, sizeof(out));
     (void)fx_z63_opengate_leaf_ee00((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
-    assert(peek16(out + 2u) == 3402u);
+    assert(peek16(out + 2u) == 2160u);
     /* Classifier: the type-5 movie path gives sensor mode 8, not 10. */
     in[0] = 5u; in[1] = 0u; in[2] = 0u; in[3] = 0u;
     put_le32(in + 4u, 7u);                                /* +4 */
@@ -603,6 +697,315 @@ static void test_leaf_adapters(void) {
     assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 10u);
 }
 
+/* ProRes Open Gate: file types 4 (422) and 5 (RAW) ride the same geometry
+ * latch as N-RAW. Their stock admission words are the ProRes start request;
+ * the rate row gets the full height and the sample-description writer sees
+ * it for the length of its call only. ProRes RAW 6K 30p stays closed. */
+static void test_prores_opengate(void) {
+    uint32_t object[0x520u / 4u];
+    uint64_t row[3];
+    reset();
+    set32(MOVIE_WORD, 1u);
+    /* Type 4, 6K plan: the stock 422 6K row (5376x3024) becomes 5376x3584. */
+    set32(SLOT_FILE_TYPE, 4u);
+    set32(PRORES_SIZE, 1u);
+    set32(PRORES_RATE, 1u);
+    atomic_store_explicit(&host_port.item51.opengate_file_type, 4u, memory_order_release);
+    atomic_store_explicit(&host_port.item51.opengate_rate, FX_Z63_NRAW_RATE_30, memory_order_release);
+    set_latch(6u, 0u);
+    assert(fx_z63_opengate_plan_kind() == 6u);
+    assert(fx_z63_opengate_slots_allow(6u));
+    row[0] = 5376u | ((uint64_t)3024u << 16);
+    row[1] = 30000u | ((uint64_t)1001u << 32);
+    row[2] = UINT64_C(0x78000000);
+    uint64_t num = 0u, den = 0u;
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 1);
+    assert(num == 3584u && den == 3024u);
+    assert((uint16_t)(row[0] >> 16) == 3584u && (uint16_t)row[0] == 5376u);
+    /* A row that is not the plan's stock 16:9 row is left alone. */
+    row[0] = 3840u | ((uint64_t)2160u << 16);
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 0);
+    assert((uint16_t)(row[0] >> 16) == 2160u);
+    /* The 4K plan maps the 422 4K row 3840x2160 -> 3840x2560. */
+    set_latch(4u, 0u);
+    assert(fx_z63_opengate_plan_kind() == 4u && fx_z63_opengate_slots_allow(4u));
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 1 && num == 2560u);
+    /* Admission words outside stock's ProRes 422 range (1..3) refuse. */
+    set32(PRORES_SIZE, 5u);
+    assert(!fx_z63_opengate_slots_allow(4u));
+    set32(PRORES_SIZE, 1u);
+    /* A latch raised for ProRes does not follow the N-RAW file type. */
+    set32(SLOT_FILE_TYPE, 6u);
+    assert(fx_z63_opengate_plan_kind() == 0u);
+    /* Sample-description writer: sees 2560 while it runs, object restored. */
+    set32(SLOT_FILE_TYPE, 4u);
+    memset(object, 0, sizeof(object));
+    object[0x518u / 4u] = 3840u;
+    object[0x51cu / 4u] = 2160u;
+    container_calls = 0u;
+    assert(fx_z63_opengate_prores_container((uintptr_t)object, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 7u);
+    assert(container_calls == 1u && container_height_seen == 2560u);
+    assert(object[0x51cu / 4u] == 2160u);
+    /* A foreign object height is never rewritten. */
+    object[0x51cu / 4u] = 2161u;
+    (void)fx_z63_opengate_prores_container((uintptr_t)object, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(container_height_seen == 2161u && object[0x51cu / 4u] == 2161u);
+    /* Type 5, ProRes RAW: admission words 3..5; 6K 30p is closed by the rate
+     * policy, 6K 25p and the 4K rows open. */
+    set32(SLOT_FILE_TYPE, 5u);
+    set32(PRORES_SIZE, 3u);
+    set32(PRORES_RATE, 3u);
+    atomic_store_explicit(&host_port.item51.opengate_file_type, 5u, memory_order_release);
+    set_latch(6u, 0u);
+    assert(fx_z63_opengate_plan_kind() == 6u);
+    assert(!fx_z63_opengate_slots_allow(6u));
+    assert(!fx_z63_item51_opengate_rate_allowed(5u, 6u, FX_Z63_NRAW_RATE_30));
+    atomic_store_explicit(&host_port.item51.opengate_rate, FX_Z63_NRAW_RATE_25, memory_order_release);
+    assert(fx_z63_opengate_slots_allow(6u));
+    row[0] = 6060u | ((uint64_t)3410u << 16);
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 1 && num == 4040u && den == 3410u);
+    set32(PRORES_SIZE, 4u);
+    set_latch(4u, 0u);
+    atomic_store_explicit(&host_port.item51.opengate_rate, FX_Z63_NRAW_RATE_30, memory_order_release);
+    row[0] = 4040u | ((uint64_t)2276u << 16);
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 1 && num == 2692u);
+    set32(PRORES_RATE, 6u);
+    assert(!fx_z63_opengate_slots_allow(4u));
+    /* No plan: the stock row is untouched. */
+    set_latch(0u, 0u);
+    row[0] = 6060u | ((uint64_t)3410u << 16);
+    assert(fx_z63_opengate_prores_row(row, &num, &den) == 0);
+    assert((uint16_t)(row[0] >> 16) == 3410u);
+}
+
+/* The H.265 3:2 session (3840 x 2560 from the 6064 x 4040 readout): every
+ * 4040-row adapter acts on fx_z63_record_h265_active() alone, with no N-RAW
+ * latch, and leaves anything that is not the known stock value alone. */
+static void test_h265_geometry(void) {
+    uint8_t in[0x30], out[4];
+    uint16_t dims[2];
+    /* Plan: path 6 (the UHD movie plan) gets the 6K rows and the open block. */
+    reset();
+    plan_spec[0] = 6u; plan_spec[1] = 4u;
+    assert(fx_z63_opengate_plan(0u, 0x11u, (uintptr_t)plan_spec, 0u, 0u, 0u, 0u, 0u) == REC6);
+    assert(stock16(REC6 + 2u) == 3432u && memcmp(at(REC6 + 0x202u), at(BLOCK_STOCK), 16u) == 0);
+    h265_active = 1;
+    assert(fx_z63_opengate_plan(0u, 0x11u, (uintptr_t)plan_spec, 0u, 0u, 0u, 0u, 0u) == REC6);
+    assert(stock16(REC6 + 2u) == 4040u && stock16(REC6 + 0x19Eu) == 4040u &&
+           stock16(REC6 + 0x1F4u) == 4040u);
+    assert(memcmp(at(REC6 + 0x202u), at(BLOCK_OPEN), 16u) == 0);
+    /* A plan the post-fix does not own (path 11: the 4K record) is left stock. */
+    plan_spec[0] = 11u;
+    (void)fx_z63_opengate_plan(0u, 0x11u, (uintptr_t)plan_spec, 0u, 0u, 0u, 0u, 0u);
+    assert(memcmp(at(REC4 + 0x202u), at(BLOCK_STOCK), 16u) == 0);
+    /* The session never latches the N-RAW plan kind. */
+    assert(latch() == 0u && plan_mode() == 0u);
+    /* Dims query. */
+    plan_spec[0] = 6u;
+    set16(REC6 + 0x19Eu, 3432u);
+    assert(fx_z63_opengate_dims((uintptr_t)plan_spec, (uintptr_t)dims, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(dims[0] == 6064u && dims[1] == 4040u);
+    /* Sensor copy: both copies of the record are fixed after the memcpy. */
+    memcpy(at(SENS_COPY1), at(REC6), 0x1Cu);
+    (void)fx_z63_opengate_sens(SENS_COPY2, REC6 + 0x19Cu, 0x78u, 0u, 0u, 0u, 0u, 0u);
+    assert(stock16(SENS_COPY2 + 2u) == 4040u && stock16(SENS_COPY2 + 0x58u) == 4040u);
+    assert(memcmp(at(SENS_COPY2 + 0x66u), at(BLOCK_OPEN), 16u) == 0);
+    assert(stock16(SENS_COPY1 + 2u) == 4040u);
+    /* A foreign value in any patched field leaves both copies alone. */
+    reset();
+    h265_active = 1;
+    set16(REC6 + 0x1F4u, 777u);
+    memcpy(at(SENS_COPY1), at(REC6), 0x1Cu);
+    (void)fx_z63_opengate_sens(SENS_COPY2, REC6 + 0x19Cu, 0x78u, 0u, 0u, 0u, 0u, 0u);
+    assert(stock16(SENS_COPY2 + 2u) == 3432u && stock16(SENS_COPY2 + 0x58u) == 777u);
+    assert(memcmp(at(SENS_COPY2 + 0x66u), at(BLOCK_STOCK), 16u) == 0);
+    /* Leaves: the fall-back pair {6064, 3432} becomes 4040 rows in the session. */
+    memset(in, 0, sizeof(in));
+    put_le32(in + 4u, 3u);
+    assert(fx_z63_opengate_leaf_eb40((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 6064u && peek16(out + 2u) == 4040u);
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_ebc0((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 6064u && peek16(out + 2u) == 4040u);
+    /* The fixed 4K path (+0x14 == 1, +0x24 in 3..4, +0x20 == 4) keeps its rows. */
+    put_le32(in + 0x14u, 1u);
+    put_le32(in + 0x24u, 3u);
+    put_le32(in + 0x20u, 4u);
+    (void)fx_z63_opengate_leaf_eb40((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(peek16(out) == 4040u && peek16(out + 2u) == 2288u);
+    /* ee00: the selector-2 window {5760, 3240} becomes the 3:2 window of the
+     * same width. */
+    put_le32(in + 0x24u, 5u);                            /* outside 3..4 */
+    put_le32(in + 0xcu, 4u);
+    put_le32(in + 0x20u, 1u);                            /* +0x2C set: 1 -> selector 2 */
+    put_le32(in + 0x2cu, 1u);
+    memset(out, 0, sizeof(out));
+    assert(fx_z63_opengate_leaf_ee00((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(peek16(out) == 5760u && peek16(out + 2u) == 3840u);
+    /* The selector-7 path (N-RAW 6K's) keeps its stock rows in this session. */
+    put_le32(in + 0x20u, 2u);                            /* 2 -> selector 7 */
+    memset(out, 0, sizeof(out));
+    (void)fx_z63_opengate_leaf_ee00((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(peek16(out) == 6048u && peek16(out + 2u) == 3402u);
+    /* +0x1C == 1 is not the 3:2 window. */
+    put_le32(in + 0x20u, 1u);
+    put_le32(in + 0x1cu, 1u);
+    (void)fx_z63_opengate_leaf_ee00((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(peek16(out + 2u) == 3240u);
+    /* Classifier: the type-5 movie path gives sensor mode 8, not 10. */
+    in[0] = 5u; in[1] = 0u; in[2] = 0u; in[3] = 0u;
+    put_le32(in + 4u, 7u);
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 8u);
+    /* Without the session every adapter is stock. */
+    h265_active = 0;
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 10u);
+    memset(out, 0, sizeof(out));
+    (void)fx_z63_opengate_leaf_ebc0((uintptr_t)in, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(peek16(out + 2u) == 3432u);
+    set16(REC6 + 0x19Eu, 3432u);
+    (void)fx_z63_opengate_dims((uintptr_t)plan_spec, (uintptr_t)dims, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(dims[1] == 3432u);
+}
+
+/* Anti-hang reconciliation (#22 geometry latch x #31 H.265 session): the live
+ * view re-plan is the path the real-camera freeze was traced to (menu exit
+ * back into LV). An H.265 3:2 session must never raise, lower or re-table
+ * the N-RAW latch; without a session the re-plan still follows the stock
+ * slots so a stale latch cannot outlive the file type it was raised for. */
+static void test_nraw_opengate_replan_guard(void) {
+    /* H.265 session: the N-RAW choice and slots are live, yet the re-plan
+     * reads nothing, stores nothing and leaves the tables stock. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    assert(fx_z63_item51_select_opengate_for_file(&host_port, FX_Z63_OPENGATE_FILE_NRAW,
+                                                  FX_Z63_NRAW_OPENGATE_6K, FX_Z63_NRAW_RATE_25));
+    stock_slots(6u, FX_Z63_NRAW_RATE_25);
+    h265_active = 1;
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == 0u && plan_mode() == 0u && tables_are(STOCK_ROWS));
+    /* A latch already raised for N-RAW is neither lowered nor re-synced while
+     * the H.265 session runs: the session owns its own 4040-row adapters. */
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
+    set32(MOVIE_WORD, 0u);
+    set32(PIPE_STATE, 2u);
+    set32(PIPE_CLASS, 7u);
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == FX_Z63_NRAW_OPENGATE_6K && plan_mode() == 1u);
+    assert(tables_are(OPEN6));
+    h265_active = 0;
+    /* The same LV-return form without a session lowers the latch and puts
+     * the tables back to stock: this is the #22 lowering path. */
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == 0u && plan_mode() == 0u && tables_are(STOCK_ROWS));
+    /* Stale latch: raised for N-RAW, the user has left for ProRes 422. The
+     * re-plan reads the live file-type slot and lowers (readers then go
+     * stock through fx_z63_opengate_plan_kind). */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    assert(fx_z63_opengate_sync(FX_Z63_NRAW_OPENGATE_6K));
+    set32(SLOT_FILE_TYPE, 4u);
+    set32(PRORES_SIZE, 1u);
+    set32(PRORES_RATE, 1u);
+    atomic_store_explicit(&host_port.item51.opengate_file_type, 4u, memory_order_release);
+    atomic_store_explicit(&host_port.item51.opengate_rate, FX_Z63_NRAW_RATE_30,
+                          memory_order_release);
+    assert(fx_z63_item51_select_opengate_for_file(&host_port, FX_Z63_OPENGATE_FILE_PRORES_422,
+                                                  FX_Z63_NRAW_OPENGATE_6K, FX_Z63_NRAW_RATE_30));
+    assert(fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K);
+    set32(SLOT_FILE_TYPE, 6u);
+    assert(fx_z63_opengate_plan_kind() == 0u);
+    /* A ProRes latch follows the re-plan the same way the N-RAW one does. */
+    set32(SLOT_FILE_TYPE, 4u);
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == FX_Z63_NRAW_OPENGATE_6K && plan_mode() == 1u && tables_are(OPEN6));
+    set32(PRORES_SIZE, 5u); /* outside stock's 422 admission range */
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    assert(latch() == 0u && tables_are(STOCK_ROWS));
+}
+
+/* AF, zoom, display size and lit points follow the latched N-RAW plan only:
+ * every adapter is stock without the latch (photo view, other formats) and
+ * for every value that is not the one the latch's rule names. */
+static void test_af_open_gate(void) {
+    uint32_t req[7], out[7], key = 0x2024u, area = 4u;
+    uint16_t bounds[6];
+#define AF_GRID_KINDS UINT64_C(0xA02B91E08)
+    /* Without a latch every adapter is stock. */
+    reset();
+    af_stock_calls = 0;
+    assert(fx_z63_af_family(10u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u);
+    assert(fx_z63_af_area(1u, (uintptr_t)&key, (uintptr_t)&area, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(area == 4u);
+    assert(fx_z63_af_zoom(0x2024u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 4u);
+    assert(fx_z63_af_disp(4u, 2u, 0u, 0u, 0u, 0u, 0u, 0u) == (UINT64_C(4) << 32 | 2u));
+    assert(fx_z63_af_lit(4u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 4u);
+    /* 6K latch: the latched size's plan types give family 0; 4K's do not. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    stock_slots(6u, FX_Z63_NRAW_RATE_30);
+    assert(fx_z63_af_family(10u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 0u);
+    assert(fx_z63_af_family(12u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 0u);
+    assert(fx_z63_af_family(11u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u);
+    assert(fx_z63_af_family(10u, 5u, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(fx_z63_af_family(9u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u);
+    /* AF area: property 0x2024 reading 4 becomes 0; other keys and areas stay. */
+    area = 4u;
+    assert(fx_z63_af_area(1u, (uintptr_t)&key, (uintptr_t)&area, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(area == 0u);
+    area = 2u;
+    (void)fx_z63_af_area(1u, (uintptr_t)&key, (uintptr_t)&area, 0u, 0u, 0u, 0u, 0u);
+    assert(area == 2u);
+    key = 0x2025u; area = 4u;
+    (void)fx_z63_af_area(1u, (uintptr_t)&key, (uintptr_t)&area, 0u, 0u, 0u, 0u, 0u);
+    assert(area == 4u);
+    key = 0x2024u;
+    /* Grid: an area-4 request reads the area-0 record where it exists. */
+    memset(req, 0, sizeof(req));
+    req[0] = 0xCu; req[2] = 3u; req[3] = 4u;              /* kind 2 via the table */
+    set64(AF_GRID_KINDS + 8u * 2u, 2u);
+    af_grid_zero_exists = 1;
+    assert(fx_z63_af_grid((uintptr_t)req, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(out[0] == 0x11u && req[3] == 4u);
+    /* No area-0 record: the area-4 record. */
+    af_grid_zero_exists = 0;
+    (void)fx_z63_af_grid((uintptr_t)req, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(out[0] == 0x400u);
+    /* Kind > 8: stock. Another area: stock. */
+    set64(AF_GRID_KINDS + 8u * 2u, 9u);
+    af_grid_zero_exists = 1;
+    (void)fx_z63_af_grid((uintptr_t)req, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(out[0] == 0x400u);
+    set64(AF_GRID_KINDS + 8u * 2u, 2u);
+    req[3] = 5u;
+    (void)fx_z63_af_grid((uintptr_t)req, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(out[0] == 0x500u);
+    /* Zoom area, display size, lit mode. */
+    assert(fx_z63_af_zoom(0x2024u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 0u);
+    assert(fx_z63_af_zoom(0x2025u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 2u);
+    assert(fx_z63_af_disp(4u, 2u, 0u, 0u, 0u, 0u, 0u, 0u) == 2u);
+    assert(fx_z63_af_disp(4u, 3u, 0u, 0u, 0u, 0u, 0u, 0u) == (UINT64_C(4) << 32 | 3u));
+    assert(fx_z63_af_lit(4u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 0u);
+    assert(fx_z63_af_lit(4u, 6u, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(fx_z63_af_lit(3u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    /* Zoom bounds: the rear monitor's 16:9 source rectangle gets full rows;
+     * any other rectangle is left as stock wrote it. */
+    bounds[0] = 1024u; bounds[1] = 682u; bounds[2] = 0u; bounds[3] = 54u;
+    bounds[4] = 1024u; bounds[5] = 630u;
+    assert(fx_z63_af_bounds((uintptr_t)bounds, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 7u);
+    assert(bounds[3] == 0u && bounds[5] == 682u);
+    bounds[3] = 54u; bounds[5] = 630u; bounds[4] = 800u;
+    (void)fx_z63_af_bounds((uintptr_t)bounds, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(bounds[3] == 54u && bounds[5] == 630u);
+    /* Readiness gone (no movie live view running): the latch is not in force. */
+    set32(MOVIE_WORD, 0u);
+    assert(fx_z63_af_zoom(0x2024u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 4u);
+    assert(fx_z63_af_family(10u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u);
+    (void)af_stock_calls;
+}
+
 int main(void) {
     stock_words = calloc(1u, SPAN_BYTES);
     assert(stock_words);
@@ -612,7 +1015,10 @@ int main(void) {
         {"frame_adapters", test_frame_adapters},   {"plan_kind_rule", test_plan_kind_rule},
         {"sync", test_sync},                       {"value", test_value},
         {"replan_raise_lower", test_replan_raise_lower}, {"plan_postfix", test_plan_postfix},
-        {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters}};
+        {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters},
+        {"h265_geometry", test_h265_geometry},     {"af_open_gate", test_af_open_gate},
+        {"nraw_opengate_replan_guard", test_nraw_opengate_replan_guard},
+        {"prores_opengate", test_prores_opengate}};
     for (uint32_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         current_test = (int)i;
         fprintf(stderr, "test %s\n", tests[i].name);
