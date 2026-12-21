@@ -906,9 +906,9 @@ static void reset_mock_log(void)
     mock_backend.log.writable = mock_writable;
 }
 
-/* Record-only M1 probe (slot 10): the trampoline must rejoin stock at
- * 0x4111D130 with every matrix input register intact, and the Port probe must
- * copy the three RAM tables plus the live cfg-derived indices verbatim. */
+/* Former M1 probe: the live patch leaves slot 10 stock because the cave is RX.
+ * Its dormant builder bytes must still rejoin 0x4111D130 register-exact, and
+ * the host reader must parse a synthetic record plus the RAM tables. */
 static void assert_gamut_probe(int cave_index)
 {
     const uint64_t base = cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0;
@@ -929,7 +929,7 @@ static void assert_gamut_probe(int cave_index)
         a64_movz(3u, 3u, 0u, 0u),
         0u,
     };
-    assert(mock_slots[10u] == a64_b(mock_slot_va[10u], base + 0x540u));
+    assert(mock_slots[10u] == mock_slot_stock[10u]);
     for (uint32_t i = 0u; i < 13u; i++)
         assert(load_le32(cave + 0x540u + i * 4u) == tramp[i]);
     /* No live register is a scratch: x16/x17 carry the C7/C3 products, so
@@ -1008,8 +1008,9 @@ static void assert_gamut_probe(int cave_index)
     for (uint32_t i = 0u; i < sizeof(mock_tbl); i++) after = after * 31u + mock_tbl[i];
     for (uint32_t i = 0u; i < sizeof(mock_cfg); i++) after = after * 31u + mock_cfg[i];
     assert(before == after);
-    for (uint32_t i = 0u; i < MOCK_SLOT_COUNT; i++)
+    for (uint32_t i = 0u; i < 10u; i++)
         assert(mock_slots[i] != mock_slot_stock[i]);
+    assert(mock_slots[10u] == mock_slot_stock[10u]);
 }
 
 /* Slot-10 trampoline equivalence: run stock 0x4111D12C and the cave trampoline
@@ -1079,8 +1080,10 @@ static void assert_slot10_equivalence(int cave_index)
     memcpy(tramp_fw, stock_fw, sizeof(stock_fw));
     /* the image is the unpatched stock: slot 10 is the movk x13,#0,lsl#48 */
     assert(load_le32(stock_fw) == 0xF2E0000DU);
-    /* the patched image: slot 10 carries the B the apply wrote */
-    store_le32(tramp_fw, mock_slots[10u]);
+    /* The live slot stays stock; exercise the dormant builder bytes directly. */
+    assert(mock_slots[10u] == mock_slot_stock[10u]);
+    const uint64_t live_cave = cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0;
+    store_le32(tramp_fw, a64_b(mock_slot_va[10u], live_cave + 0x540u));
     memcpy(cave, mock_cave[cave_index] + 0x540u, sizeof(cave));
     memset(cfg, 0, sizeof(cfg));
 

@@ -17,7 +17,7 @@
 #define LOG3G10_GAMUT_ST   (LOG3G10_CAVE_BASE + 0x7D0ULL) /* M1 probe record */
 #define LOG3G10_CURVE_TBL  (LOG3G10_CAVE_BASE + 0x600ULL)
 
-#define LOG3G10_SLOT_COUNT 11u
+#define LOG3G10_SLOT_COUNT 10u
 
 /* Exact 229-point RED Log3G10 positive Q15 LUT (SHA-256 eead1a55...) */
 const uint16_t fx_z63_log3g10_curve[229] = {
@@ -80,7 +80,8 @@ static void fill_log_type_slots(z63_a64_word_slot_t s[LOG3G10_SLOT_COUNT],
     s[7] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_CURVE_ENTRY,     0xA9BD5FFEU, a64_b(Z63_VA_LOG3G10_CURVE_ENTRY, cave_base + 0x180ULL)};
     s[8] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_A_ENTRY,     0x941467C3U, a64_b(Z63_VA_LOG3G10_NLG_A_ENTRY, cave_base + 0x300ULL)};
     s[9] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_NLG_B_ENTRY,     0x9414573BU, a64_b(Z63_VA_LOG3G10_NLG_B_ENTRY, cave_base + 0x340ULL)};
-    s[10] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_GAMUT_ENTRY,    0xF2E0000DU, a64_b(Z63_VA_LOG3G10_GAMUT_ENTRY, cave_base + 0x540ULL)};
+    /* The stock cave is RX: a live M1 probe cannot store its record there.
+     * Keep 0x4111D12C stock until the record moves to a writable buffer. */
 }
 
 #undef LOG3G10_CAVE_BASE
@@ -260,7 +261,7 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         }
     }
 
-    /* LOG3G10_GAMUT @ +0x540: record-only probe on the M1 colour-matrix
+    /* LOG3G10_GAMUT @ +0x540 (dormant host-test bytes): record-only probe on the M1 colour-matrix
      * producer. It finishes the stock movk, stores the live cfg pointer,
      * the N-Log flag (w12) and the gamut row index (w14) into the cave, bumps
      * the hit counter, and rejoins stock at 0x4111D130. The two scratches

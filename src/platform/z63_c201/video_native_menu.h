@@ -169,8 +169,7 @@ static inline int video_stock_fallback(uint32_t parent, unsigned row) {
 }
 
 static inline uint32_t video_row_tone(uint32_t parent, unsigned row) {
-    if (parent == HV10 && row == 12u)
-        return 3u;
+    (void)parent;
     return row == 4u || row == 6u ? 0u : row == 7u ? 1u : 2u;
 }
 

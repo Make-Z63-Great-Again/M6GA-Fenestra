@@ -103,7 +103,7 @@
 2. 确认出现原厂无卡提示，菜单和按键仍可操作，不死机；随后把卡插回 A 槽，确认出现原厂挂载提示并恢复正常拍照/回放。不要拔电池，不要强制断电。
 3. 只读复制插回后的 `DIAG.TXT`，记录 `media_removed`、`media_epoch`、`card_io_rejected`、`first_media_error`、`workers` 的变化（拔卡期间 `media_removed` 应锁存为 1，插回后归 0，`media_epoch` 递增）。若死机或必须拔电池，记录屏幕状态并回报。
 
-### 11. Log3G10 / S-Log3 曲线、DIAG 启动记录与只读色域探针
+### 11. Log3G10 / S-Log3 曲线、DIAG 启动记录（色域探针当前停用）
 
 开关：`视频功能 > Log 格式`、`视频功能 > Log/View Assist`、`视频功能 > 自定义 3D LUT` 均默认关闭。只开启本次要测的功能，测完关回。
 
@@ -112,16 +112,16 @@
 - 曲线：两种自定义 Log 都走原厂 N-Log 载体（`tone=2`，C2.01 的 H.265 录制分支只接受 1/HLG 和 2/N-Log，其他值落回 AUTO 模板录成 SDR）。第七槽（`+0x16a2`，两处 memcpy 调用者）和主曲线一起换成 Log3G10 或 S-Log3 的 229 点表。切换时机：在菜单选 `Log 格式` 时立即 patch，录制开始时固件读取的第七槽已是新曲线。
 - 前像修复：第八个 slot（`0x411216B4`，第一处 N-Log 行 memcpy 调用者）的原厂字此前写错为 `0x941457C3`，真机上前像校验不过会让整个 Log 应用失败关闭、第七槽从不替换。本版改为镜像里真实的 `0x941467C3`，并新增宿主断言把 11 个 slot 的前像逐一对照本地 C2.01 镜像。
 - DIAG：APP_READY 后追加一行 `boot app_ready`；写失败时在日志里记 `DIAG store failed at step N`，不再静默。
-- 只读探针：选自定义 Log 后，第 11 个 slot 在 M1 色彩矩阵生产者（`0x4111CD60`）上装一个只记录不修改的蹦床，把 cfg 指针、N-Log 标志、色域档 idx 写进 cave；DIAG 导出 stock 色域档 4 行、当前 CCT 行、7 个增益及行和/列和。
+- 只读探针（紧急停用）：第 11 个 slot 的 M1 蹦床会在 RX cave 内自写记录，真机返回预览时触发权限异常/卡死。本版让 `0x4111D12C` 保持原厂字，DIAG 固定显示 `gamut_probe=none`；以后恢复前必须先把记录迁到可写 DDR 缓冲区。
 
 **没有做的**：色域没有转换。录到的仍是 N-Log 的 BT.2020 原色，不是 REDWideGamutRGB，也不是 S-Gamut3.Cine；MOV 的 `colr` 仍是原厂 `1/1/0`。菜单名 "Log3G10"/"S-Log3" 只指曲线。不要拿这些素材去套 RED/Sony 官方 LUT。
 
-**让 `gamut_probe` 有值的操作顺序**（探针只在选中自定义 Log 之后、且固件跑过一次色彩矩阵之后才有记录）
+**Log 应用与取景返回检查步骤**（本版不安装 M1 探针）
 
 1. 插卡开机，等到实时取景（APP_READY 之后）再动菜单。
 2. 打开扩展总开关，再打开 `Log 格式`。视频文件类型选 H.265 10-bit（MOV）。
-3. 在 `Log 格式` 选 S-Log3 或 Log3G10。此时 11 个 slot 已切换（`log_detect` 应为 1 或 2）。
-4. 进入录制模式，录 3 秒以上再停止；或至少让实时取景跑 10 秒。色彩矩阵生产者要被固件调用过，探针才有记录。
+3. 在 `Log 格式` 选 S-Log3 或 Log3G10。此时 10 个有效 slot 已切换（`log_detect` 应为 1 或 2）。
+4. 直接返回取景，确认不卡死；再录 3 秒以上停止。
 5. 关机取卡，只读复制 `FENESTRA\DIAG.TXT`。
 
 **怎么判断录成了 Log**（full range，10-bit 码值 0..1023，ffmpeg 抽第 45 帧左右一帧）
@@ -142,12 +142,12 @@ Log 两列由公开公式按 10-bit full range 算出（宿主测试核对）；
 - 日志末尾有 `boot app_ready`：扩展在 APP_READY 之后跑过。没有这一行说明启动路径没走到，后面的字段都不可信。
 - `log_type=1|2`（S-Log3|Log3G10）、`log_selected=1`、`log_detect=1|2`。`log_detect=-1` 就是前像校验失败， eighth slot 修复没生效，立即回报。
 - `tone_key=0x06000F3E`、`tone=2`、`tone_read_ok=1`、`tone_write_ok=1`。
-- `gamut_probe=<hits> nlog=1 idx=2 cct_idx=<n> cct_scale=<n> gain_idx=<n> cfg=0x...`，后跟 `gamut_row0..3`、`gamut_cct`、`gamut_gain` 各行及 `rsum`/`csum`。原样回传这几行，它们决定固件矩阵的行/列向量约定。`gamut_probe=none` 而日志里有 `boot app_ready`，说明 `Log 格式` 没生效或色彩矩阵还没被调用过。
+- `gamut_probe=none` 是本版预期值；出现非空探针值说明误装了已停用的 RX cave 自写挂点，立即停止真机复测。
 - 行和相等、列和不等（或反之）只在矩阵保白点时成立；两者都相等或都不等时写"无法判定"，不要硬选。
 
 **测试步骤**
 
-1. 按"让 `gamut_probe` 有值的操作顺序"做一遍，Log3G10 和 S-Log3 各一次，回传 DIAG 和成片，按上表核对黑位/灰卡/白卡。
+1. 按上面的应用与取景返回步骤做一遍，Log3G10 和 S-Log3 各一次，回传 DIAG 和成片，按上表核对黑位/灰卡/白卡。
 2. 切回 N-Log 录一段：`log_type=0`、`log_detect=0`、`gamut_probe=none`，黑位回到约 127，与原厂 N-Log 一致。
 3. 关闭 `Log 格式` 分项并重启，再录一段确认与原厂相同。普通 N-Log 用户不受影响。
 4. 找一段有饱和红、绿、蓝的景物（色卡最好）分别用两种 Log 各录一段回传；本版不预期颜色与 RWG/S-Gamut3.Cine 一致，这两段用于核对色域方向。

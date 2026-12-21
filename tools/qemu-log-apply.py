@@ -4,13 +4,15 @@ Rides qemu-coldboot.py, the host-side QEMU harness in the devtools repo; its
 folder comes from QEMU_COLD_BOOT_TOOLS and the script stops when it is unset:
 boots the package cold with the all-on GATE.CFG, injects APP_READY, then from
 the gdbstub calls the Port's own fx_z63_assets_backend, z63_svc_log_curve_apply
-and z63_svc_log_curve_restore and reads the eleven firmware slots and the two
-caves back. The tone-key write (fx_z63_color_write_setting -> 0x403FFCD4) is
+and z63_svc_log_curve_restore and reads the ten active firmware slots, stock
+slot 10, and the two caves back. The tone-key write
+(fx_z63_color_write_setting -> 0x403FFCD4) is
 not exercised: the QEMU model has no settings service, so this proves the slot
 patch path only, never the recorded picture.
 
-Pass = phase 4, result 0, S-Log3 and Log3G10 apply detected, slot 10 and the
-trampoline words as expected, and every slot back to stock after restore.
+Pass = phase 4, result 0, S-Log3 and Log3G10 apply detected, slot 10 stays
+stock, the dormant builder words are intact, and every slot is back to stock
+after restore.
 """
 import argparse
 import importlib.util
@@ -179,7 +181,6 @@ def judge(summary):
     if "error" in inj:
         problems.append("inject: %s" % inj["error"])
         return problems
-    want_slot10 = {1: a64_b(0x4111D12C, CAVE[1] + TRAMP), 2: a64_b(0x4111D12C, CAVE[0] + TRAMP)}
     if inj["before"]["slots"] != [hex(w) for w in SLOT_STOCK]:
         problems.append("before APP_READY apply: slots not stock")
     if inj["before"]["detect"] != 0:
@@ -190,7 +191,7 @@ def judge(summary):
             problems.append("%s: rc=%s" % (label, st["rc"]))
         if st["detect"] != typ:
             problems.append("%s: detect=%r" % (label, st["detect"]))
-        if int(st["slots"][10], 16) != want_slot10[typ]:
+        if int(st["slots"][10], 16) != SLOT_STOCK[10]:
             problems.append("%s: slot10=%s" % (label, st["slots"][10]))
         if st["cave%d_tramp" % cave][:14] != [hex(w) for w in tramp_words(CAVE[cave])]:
             problems.append("%s: trampoline words differ" % label)

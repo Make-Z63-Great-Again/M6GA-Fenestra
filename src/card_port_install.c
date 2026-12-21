@@ -9,7 +9,7 @@ typedef struct {
     uint32_t site,before,link,reserved;
 } FxPortRoute;
 
-/* log.type 11 code sites + 2 caves; same copy-on-remap rule as route pages. */
+/* log.type 10 active code sites + dormant M1 page + 2 caves; same remap rule. */
 static const uintptr_t k_log_pages[] = {
     0x410a1000u, /* 0x410A1BE4 tpl */
     0x410a2000u, /* 0x410A248C tone, 0x410A2BE8 e2be8 */

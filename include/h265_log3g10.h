@@ -71,8 +71,9 @@ int z63_log_type_detect_io(const z63_mem_io_t *io);
 
 /*
  * Apply type 1 (S-Log3) or 2 (Log3G10) in the inactive cave, then switch the
- * eleven verified slots (ten curve/tone sites + the record-only M1 probe);
- * type 0 restores all stock slots and zero caves.  Both
+ * ten verified curve/tone sites. The former record-only M1 probe stays stock:
+ * the executable cave is RX, so its trampoline cannot store a record there.
+ * Type 0 restores all stock slots and zero caves.  Both
  * caves and every slot are snapshotted and rollback is verified.
  */
 int z63_log_type_apply_io(const z63_mem_io_t *io, uint32_t type);
@@ -84,10 +85,10 @@ int z63_log_type_apply_custom_curve_for_type_io(const z63_mem_io_t *io,
 int z63_log_type_restore_custom_io(const z63_mem_io_t *io, uint32_t type);
 
 /*
- * Fill *out from the record-only M1 probe (slot 10) and the three RAM tables.
- * Returns 0 on success, -1 when the probe has not run yet (hits == 0) or the
- * recorded cfg pointer is not a DDR address; the gamut/gain tables are still
- * copied in that case and the cfg-derived fields are left zero.
+ * Host reader for the former record-only M1 probe and the three RAM tables.
+ * The live patch leaves slot 10 stock, so DIAG reports none until the record
+ * is moved to a writable buffer. Returns -1 when hits == 0 or the recorded
+ * cfg pointer is not a DDR address.
  */
 int z63_log_gamut_probe_io(const z63_mem_io_t *io, z63_log_gamut_probe_t *out);
 

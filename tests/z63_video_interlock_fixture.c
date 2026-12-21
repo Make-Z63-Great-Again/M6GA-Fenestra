@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "log_interlock.h"
 #include "video_native_menu.h"
 #include "z63_feature_catalog.h"
 #include "z63_extension_gate.h"
@@ -266,13 +267,16 @@ static void test_visible_admit_matrix(void) {
             }
             if (row <= 12u) {
                 assert(video_row_tone(parent, row) ==
-                       (parent == HV10 && row == 12u ? 3u :
-                        row == 4u || row == 6u ? 0u : row == 7u ? 1u : 2u));
+                       (row == 4u || row == 6u ? 0u : row == 7u ? 1u : 2u));
                 assert(video_row_log(row) ==
                        (row >= 9u ? 1u + (row - 9u) % 2u : 0u));
             }
         }
     }
+    assert(video_row_tone(HV10, 11u) ==
+           fx_z63_log_expected_tone(FX_Z63_LOG_FILE_H265_10, 1u));
+    assert(video_row_tone(HV10, 12u) ==
+           fx_z63_log_expected_tone(FX_Z63_LOG_FILE_H265_10, 2u));
 
     static const uint32_t pages[] = {VIDEO_FILE, VIDEO_TONE, 0x118u, 0x10au};
     for (size_t pi = 0u; pi < sizeof(pages) / sizeof(pages[0]); ++pi) {
