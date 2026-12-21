@@ -452,6 +452,8 @@ static inline int z63_a64_write_slots(const z63_mem_io_t *io,
             int32_t rc = io->patch32(io->ctx, slots[i].va, want);
             if (rc != 0)
                 return (int)rc;
+            if (io->read32(io->ctx, slots[i].va) != want)
+                return -1;
         }
     }
     return 0;

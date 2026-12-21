@@ -801,6 +801,7 @@ static uint8_t mock_tbl[MOCK_TBL_HI - MOCK_TBL_LO];
 static uint8_t mock_cfg[MOCK_CFG_SIZE];
 static z63_assets_backend_t mock_backend;
 static int mock_log_writable;
+static uint64_t mock_slot_write_drop_va;
 
 static uint32_t load_le32(const uint8_t *p)
 {
@@ -880,7 +881,11 @@ static int32_t mock_patch32(void *ctx, uint64_t va, uint32_t word)
     uint8_t *p = mock_range(va, 4u);
     if (p) { store_le32(p, word); return 0; }
     for (uint32_t i = 0u; i < MOCK_SLOT_COUNT; i++) {
-        if (va == mock_slot_va[i]) { mock_slots[i] = word; return 0; }
+        if (va == mock_slot_va[i]) {
+            if (va == mock_slot_write_drop_va) return 0;
+            mock_slots[i] = word;
+            return 0;
+        }
     }
     return -1;
 }
@@ -917,6 +922,7 @@ static void reset_mock_log(void)
     memset(mock_cfg, 0, sizeof(mock_cfg));
     memcpy(mock_slots, mock_slot_stock, sizeof(mock_slots));
     mock_log_writable = 1;
+    mock_slot_write_drop_va = 0u;
     mock_tpl[0] = 0x01u;
     mock_tpl[1] = 0x80u;
     mock_tpl[8] = 'N';
@@ -1510,6 +1516,36 @@ int main(void)
     assert(fx_z63_item51_log_type(&host_port, &value) == 1 &&
            value == FX_Z63_LOG_LOG3G10);
     memcpy(mock_slots, saved_slots, sizeof(saved_slots));
+    /* A slot write that reports success but does not stick must fail readback
+     * and roll back both the custom-curve and normal Log apply. */
+    uint8_t saved_caves[2][MOCK_CAVE_SIZE];
+    memcpy(saved_caves, mock_cave, sizeof(saved_caves));
+    uint16_t custom_curve[229];
+    memcpy(custom_curve, fx_z63_slog3_curve, sizeof(custom_curve));
+    custom_curve[0] ^= 1u;
+    mock_slot_write_drop_va = mock_slot_va[0];
+    assert(z63_log_type_apply_custom_curve_io(&mock_backend.log, custom_curve) ==
+           Z63_LOG3G10_ERR_IO);
+    mock_slot_write_drop_va = 0u;
+    assert(z63_log_type_detect_io(&mock_backend.log) ==
+           (int)Z63_LOG_TYPE_LOG3G10);
+    for (uint32_t i = 0u; i < MOCK_SLOT_COUNT; i++)
+        assert(mock_slots[i] == saved_slots[i]);
+    for (uint32_t c = 0u; c < 2u; c++)
+        for (uint32_t j = 0u; j < MOCK_CAVE_SIZE; j++)
+            assert(mock_cave[c][j] == saved_caves[c][j]);
+    mock_slot_write_drop_va = mock_slot_va[0];
+    assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
+    mock_slot_write_drop_va = 0u;
+    assert(fx_z63_item51_log_type(&host_port, &value) == 1 &&
+           value == FX_Z63_LOG_LOG3G10);
+    assert(z63_log_type_detect_io(&mock_backend.log) ==
+           (int)Z63_LOG_TYPE_LOG3G10);
+    for (uint32_t i = 0u; i < MOCK_SLOT_COUNT; i++)
+        assert(mock_slots[i] == saved_slots[i]);
+    for (uint32_t c = 0u; c < 2u; c++)
+        for (uint32_t j = 0u; j < MOCK_CAVE_SIZE; j++)
+            assert(mock_cave[c][j] == saved_caves[c][j]);
     /* XIP-unwritable pages fail the apply cleanly without changing selection. */
     mock_log_writable = 0;
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
