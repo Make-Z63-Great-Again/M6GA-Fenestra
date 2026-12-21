@@ -238,7 +238,8 @@ int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow) {
     const uint32_t compression = shadow[0xdcu / 4u];
     const uint32_t jpeg_tier = shadow[0x37cu / 4u];
     const uint32_t star = shadow[0x3a8u / 4u];
-    return quality == FX_Z63_PC_FRAME_MODE_RAWJPEG &&
+    return (quality == FX_Z63_PC_FRAME_MODE_RAWJPEG ||
+            quality == FX_Z63_PC_FRAME_MODE_RAW) &&
         pc_he_release(release, compression) &&
         jpeg_tier <= 2u && star <= 1u;
 }

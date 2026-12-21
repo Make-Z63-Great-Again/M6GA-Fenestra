@@ -73,6 +73,36 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             if (req) fx_z63_port_run_app_ready_once(state, req);
         }
     }
+    if (state && atomic_load_explicit(&state->app_ready, memory_order_acquire)) {
+        /* Refresh DIAG.TXT from the settings worker after menu install or a
+         * burst/hook update (debounced >= 2s, never before APP_READY, never on
+         * the UI thread). */
+        extern void z63_menu2_reg_stats(uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
+        extern void fx_z63_pc_diag(const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
+        static uint64_t s_last_diag_sig, s_last_diag_ms;
+        uint32_t m_ok = 0u, m_fail = 0u, m_last = 0u, m_lfail = 0u, m_use = 0u;
+        uint32_t pv = 0u, fm = 0u, mc = 0u;
+        if (z63_menu2_reg_stats) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
+        if (fx_z63_pc_diag) fx_z63_pc_diag(state, &pv, &fm, &mc);
+        uint64_t sig = (uint64_t)atomic_load_explicit(&state->menu, memory_order_acquire) ^
+            ((uint64_t)m_use << 1) ^ ((uint64_t)(m_ok + m_fail) << 7) ^
+            ((uint64_t)mc << 17) ^ ((uint64_t)state->precapture.admitted << 29) ^
+            ((uint64_t)state->precapture.kept << 37) ^
+            ((uint64_t)state->precapture.refused << 45) ^
+            ((uint64_t)atomic_load_explicit(&state->h265_hook.sequence, memory_order_acquire) << 53) ^
+            ((uint64_t)atomic_load_explicit(&state->nraw_hook.revision, memory_order_acquire) << 59);
+        if (s_last_diag_sig && sig != s_last_diag_sig) {
+            uint64_t now = fx_card_boot_clock_ms(0);
+            if (now >= s_last_diag_ms + 2000u) {
+                s_last_diag_sig = sig;
+                s_last_diag_ms = now;
+                atomic_fetch_or_explicit(&state->boot_files_pending, 4u, memory_order_release);
+            }
+        } else if (!s_last_diag_sig) {
+            s_last_diag_sig = sig;
+            s_last_diag_ms = fx_card_boot_clock_ms(0);
+        }
+    }
     if (state)
         write_boot_files(state);
     if (fx_z63_prores_service) fx_z63_prores_service(state);

@@ -1103,6 +1103,43 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw.capped, memory_order_relaxed));
         pos = diag_append_str(buf, cap, pos, "\n");
     }
+    {
+        extern void z63_menu2_reg_stats(uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
+        extern void fx_z63_menu_cat_stats(const FxZ63PortState *, uint32_t[4], uint32_t[4]) __attribute__((weak));
+        uint32_t m_ok = 0u, m_fail = 0u, m_last = 0u, m_lfail = 0u, m_use = 0u;
+        uint32_t cat[4] = {0}, decl[4] = {0};
+        if (z63_menu2_reg_stats) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
+        if (fx_z63_menu_cat_stats) fx_z63_menu_cat_stats(state, cat, decl);
+        pos = diag_append_str(buf, cap, pos, "menu2_diag rows=");
+        pos = diag_append_u32(buf, cap, pos, m_use);
+        pos = diag_append_str(buf, cap, pos, " reg=");
+        pos = diag_append_u32(buf, cap, pos, m_ok);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, m_fail);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, m_last);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, m_lfail);
+        pos = diag_append_str(buf, cap, pos, " cat=");
+        for (uint32_t ci = 0u; ci < 4u; ++ci) {
+            if (ci) pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, cat[ci]);
+        }
+        pos = diag_append_str(buf, cap, pos, " decl=");
+        for (uint32_t ci = 0u; ci < 4u; ++ci) {
+            if (ci) pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, decl[ci]);
+        }
+        pos = diag_append_str(buf, cap, pos, " ids=");
+        uint32_t listed = 0u;
+        for (uint32_t si = 0u; si < Z63_MENU2_ROWS && pos + 40u < cap; ++si) {
+            const FxZ63Menu2Slot *sl = &state->menu2.slots[si];
+            if (!sl->in_use) continue;
+            if (listed++) pos = diag_append_str(buf, cap, pos, ",");
+            pos = diag_append_str(buf, cap, pos, sl->id);
+        }
+        pos = diag_append_str(buf, cap, pos, "\n");
+    }
     pos = diag_append_str(buf, cap, pos, "wide_enabled=");
     pos = diag_append_u32(buf, cap, pos,
                           (atomic_load_explicit(&photo->selected_custom,

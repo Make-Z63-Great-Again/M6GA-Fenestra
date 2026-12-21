@@ -19,6 +19,12 @@ typedef struct {
     uint32_t entries_seen;
 } Catalog;
 
+static _Atomic int s_uses_fallback;
+
+int fx_z63_catalog_uses_fallback(void) {
+    return atomic_load_explicit(&s_uses_fallback, memory_order_acquire);
+}
+
 static void mark(uint32_t value) {
     FxZ63PortState *state = fx_z63_port_state();
     if (state) atomic_store_explicit(&state->maintenance_ticks, value, memory_order_release);
@@ -42,10 +48,15 @@ static FxResult open_directory(void *context) {
     catalog->phase = 0;
     catalog->entries_seen = 0u;
     FxResult r = open_dir_path(catalog, FX_Z63_PLUGIN_DIR);
-    if (r == FX_OK || r == FX_CLOSE || r == FX_INTERRUPTED) return r;
+    if (r == FX_OK || r == FX_CLOSE || r == FX_INTERRUPTED) {
+        if (r == FX_OK) atomic_store_explicit(&s_uses_fallback, 0, memory_order_release);
+        return r;
+    }
     catalog->phase = 1;
     catalog->directory = -1;
-    return open_dir_path(catalog, FX_Z63_PLUGIN_FALLBACK_DIR);
+    r = open_dir_path(catalog, FX_Z63_PLUGIN_FALLBACK_DIR);
+    if (r == FX_OK) atomic_store_explicit(&s_uses_fallback, 1, memory_order_release);
+    return r;
 }
 
 static uint32_t read_u32(const uint8_t *data) {
@@ -70,6 +81,7 @@ static FxResult next_directory(void *context, FxModuleDirectoryEntry *entry) {
             catalog->directory = -1;
             FxResult fr = open_dir_path(catalog, FX_Z63_PLUGIN_FALLBACK_DIR);
             if (fr != FX_OK) return fr;
+            atomic_store_explicit(&s_uses_fallback, 1, memory_order_release);
             mark(0x210u);
             status = fx_z63_directory_next(catalog->directory, raw);
             mark(0x211u | (status & 0x00ffffffu));
@@ -109,9 +121,12 @@ static FxResult read_package(void *context, const char *name, uint8_t *out, uint
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_service_name(name, 32u, 1)) return FX_ARGUMENT;
     mark(0x220u);
-    char path[64] = FX_Z63_PLUGIN_PREFIX;
-    for (uint32_t i = 0; name[i]; ++i) path[FX_Z63_NAME_OFFSET + i] = name[i];
-    int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+    int32_t fd = -1;
+    if (catalog->phase == 0) {
+        char path[64] = FX_Z63_PLUGIN_PREFIX;
+        for (uint32_t i = 0; name[i]; ++i) path[FX_Z63_NAME_OFFSET + i] = name[i];
+        fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+    }
     if (fd < 0) {
         char fallback[64] = FX_Z63_PLUGIN_FALLBACK_PREFIX;
         for (uint32_t i = 0; name[i]; ++i) fallback[FX_Z63_FALLBACK_NAME_OFFSET + i] = name[i];
