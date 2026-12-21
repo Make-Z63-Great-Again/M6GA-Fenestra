@@ -90,6 +90,10 @@ typedef struct {
     uintptr_t sound_events[FX_Z63_SOUND_ROWS];
     FxNativeEvent sound_extra[FX_NATIVE_EVENTS];
     FxNativeMenu wav_menu;
+    const FxNativePage *stock_sound_page;
+    const FxNativeDescriptor *stock_sound_descriptor;
+    const FxNativeRow *stock_sound_rows;
+    const uintptr_t *stock_sound_events;
     uint32_t sound_installed;
     FxNativePage af_page;
     FxNativeDescriptor af_descriptor;
@@ -1124,9 +1128,23 @@ static int build_va_option_menu(FxZ63Menu *state) {
                                 callbacks) == FX_OK;
 }
 
+static int install_wav_menu(FxZ63Menu *state, const FxNativePage *sound,
+    const FxNativeDescriptor *desc, const FxNativeRow *stock_rows,
+    const uintptr_t *stock_events);
+static void menu_note_subfail(FxZ63PortState *owner, uint32_t bit);
+
 static int sync_layouts(FxZ63Menu *state) {
     if (!state || !state->owner)
         return 0;
+    if (!state->sound_installed && state->stock_sound_rows &&
+        fx_z63_wav_shutter_config_state.sound_id) {
+        if (!install_wav_menu(state, state->stock_sound_page,
+                              state->stock_sound_descriptor,
+                              state->stock_sound_rows,
+                              state->stock_sound_events)) {
+            menu_note_subfail(state->owner, FX_Z63_MENU_SUB_WAV);
+        }
+    }
     uint32_t feature_mask = 0u;
     FxZ63Menu2Slot *nraw_slot =
         z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW);
@@ -1680,6 +1698,10 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     }
     (void)sync_layouts(state);
     if (sound && sound_descriptor && sound_rows && sound_events) {
+        state->stock_sound_page = sound;
+        state->stock_sound_descriptor = sound_descriptor;
+        state->stock_sound_rows = sound_rows;
+        state->stock_sound_events = sound_events;
         if (!install_wav_menu(state, sound, sound_descriptor,
                               sound_rows, sound_events)) {
             menu_note_subfail(owner, FX_Z63_MENU_SUB_WAV);
