@@ -5,8 +5,6 @@
 #include "fenestra_memory.h"
 #include "z63_callbacks.h"
 
-#define AI_WORD_READ_LIMIT 128u
-
 static uint32_t ai_revision;
 
 static uint32_t crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len)
