@@ -11,7 +11,10 @@ int fx_service_name(const char *s,uint32_t n,int dot) {
     uint32_t i=0;
     for(;i<n && s[i];++i) {
         char c=s[i];
-        if(!((c>='a' && c<='z') || (c>='0' && c<='9') || c=='_' || c=='-' || (dot && c=='.')))return 0;
+        /* '~' admits FAT32 8.3 aliases (e.g. DEBUGB~1.WLM) when the card
+         * directory record carries no UTF-16 LFN for a long plugin name. */
+        if(!((c>='a' && c<='z') || (c>='0' && c<='9') || c=='_' || c=='-' ||
+             c=='~' || (dot && c=='.')))return 0;
         if(c=='.' && (!i || s[i-1u]=='.'))return 0;
     }
     if(i==n || s[i-1u]=='.')return 0;

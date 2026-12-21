@@ -642,6 +642,7 @@ static uint32_t one_click_all(void *context) {
         /* Never auto-open the card-write switch; it stays an explicit choice. */
         if (entry->registered && entry->desc.id_code != Z63_FEATURE_NRAW_OPENGATE &&
             entry->desc.id_code != Z63_FEATURE_CARD_WRITE &&
+            entry->desc.id_code != Z63_FEATURE_DEBUG_BRIDGE &&
             entry->desc.id_code != Z63_FEATURE_SAFE_FORMAT &&
             (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u)
             (void)z63_svc_gate_set(state->owner, entry->desc.id_code, 1);
@@ -709,8 +710,6 @@ FEATURE_TOGGLE(toggle_nlog_nr, Z63_FEATURE_NLOG_NR)
 FEATURE_TOGGLE(toggle_log_type, Z63_FEATURE_LOG_TYPE)
 FEATURE_TOGGLE(toggle_view_assist, Z63_FEATURE_VIEW_ASSIST)
 FEATURE_TOGGLE(toggle_desqueeze, Z63_FEATURE_DESQUEEZE)
-FEATURE_TOGGLE(toggle_debug_bridge, Z63_FEATURE_DEBUG_BRIDGE)
-FEATURE_TOGGLE(toggle_card_write, Z63_FEATURE_CARD_WRITE)
 FEATURE_TOGGLE(toggle_af_overlay, Z63_FEATURE_AF_SUBJECT_OVERLAY)
 FEATURE_TOGGLE(toggle_pixel_shift, Z63_FEATURE_PIXEL_SHIFT)
 FEATURE_TOGGLE(toggle_photo_tools, Z63_FEATURE_PHOTO_TOOLS)
@@ -719,6 +718,36 @@ FEATURE_TOGGLE(toggle_blacklevel, Z63_FEATURE_BLACKLEVEL)
 FEATURE_TOGGLE(toggle_thermal_stop, Z63_FEATURE_THERMAL_STOP)
 FEATURE_TOGGLE(toggle_photo_enhance, Z63_FEATURE_PHOTO_ENHANCE)
 FEATURE_TOGGLE(toggle_safe_format, Z63_FEATURE_SAFE_FORMAT)
+
+/* One explicit menu consent opens both the PTP bridge and A:\FENESTRA card
+ * writes; turning it off revokes both. A half-enabled state is normalized. */
+static uint32_t toggle_developer_mode(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (!state || !state->owner) return 0u;
+    FxZ63PortState *owner = state->owner;
+    const int debug_on =
+        fx_z63_fenestra_gate_feature_enabled(owner, Z63_FEATURE_DEBUG_BRIDGE) != 0;
+    const int write_on =
+        fx_z63_fenestra_gate_feature_enabled(owner, Z63_FEATURE_CARD_WRITE) != 0;
+    if (debug_on && write_on) {
+        const int wr = fx_z63_fenestra_gate_set_feature(owner, Z63_FEATURE_CARD_WRITE, 0);
+        const int dbg = fx_z63_fenestra_gate_set_feature(owner, Z63_FEATURE_DEBUG_BRIDGE, 0);
+        return wr == Z63_GATE_OK && dbg == Z63_GATE_OK ? 1u : 0u;
+    }
+    if (debug_on || write_on) {
+        (void)fx_z63_fenestra_gate_set_feature(owner, Z63_FEATURE_CARD_WRITE, 0);
+        (void)fx_z63_fenestra_gate_set_feature(owner, Z63_FEATURE_DEBUG_BRIDGE, 0);
+    }
+    if (fx_z63_fenestra_gate_set_feature(owner, Z63_FEATURE_DEBUG_BRIDGE, 1) != Z63_GATE_OK)
+        return 0u;
+    if (fx_z63_fenestra_gate_set_feature(owner, Z63_FEATURE_CARD_WRITE, 1) != Z63_GATE_OK) {
+        (void)fx_z63_fenestra_gate_set_feature(owner, Z63_FEATURE_CARD_WRITE, 0);
+        (void)fx_z63_fenestra_gate_set_feature(owner, Z63_FEATURE_DEBUG_BRIDGE, 0);
+        return 0u;
+    }
+    return 1u;
+}
 
 static uint32_t toggle_dehaze(void *context)
 {
@@ -750,8 +779,8 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     case Z63_FEATURE_LOG_TYPE: return (uintptr_t)toggle_log_type;
     case Z63_FEATURE_VIEW_ASSIST: return (uintptr_t)toggle_view_assist;
     case Z63_FEATURE_DESQUEEZE: return (uintptr_t)toggle_desqueeze;
-    case Z63_FEATURE_DEBUG_BRIDGE: return (uintptr_t)toggle_debug_bridge;
-    case Z63_FEATURE_CARD_WRITE: return (uintptr_t)toggle_card_write;
+    case Z63_FEATURE_DEBUG_BRIDGE: return (uintptr_t)toggle_developer_mode;
+    case Z63_FEATURE_CARD_WRITE: return (uintptr_t)toggle_developer_mode;
     case Z63_FEATURE_AF_SUBJECT_OVERLAY: return (uintptr_t)toggle_af_overlay;
     case Z63_FEATURE_PIXEL_SHIFT: return (uintptr_t)toggle_pixel_shift;
     case Z63_FEATURE_PHOTO_TOOLS: return (uintptr_t)toggle_photo_tools;

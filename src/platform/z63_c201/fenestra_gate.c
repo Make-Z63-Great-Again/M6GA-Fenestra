@@ -223,10 +223,6 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
         /* No module UI on this Port: arming the feature is the explicit ENABLE. */
         if (fx_z63_debug_arm && !fx_z63_debug_arm(port))
             return Z63_GATE_ERR_ARM;
-        if (fx_z63_debug_write_arm &&
-            fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_CARD_WRITE) &&
-            !fx_z63_debug_write_arm(port, 1))
-            return Z63_GATE_ERR_ARM;
         break;
     case Z63_FEATURE_CARD_WRITE:
         if (fx_z63_debug_write_arm && !fx_z63_debug_write_arm(port, 1))

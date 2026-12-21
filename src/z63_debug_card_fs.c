@@ -248,9 +248,15 @@ static uint32_t total_known(const FxZ63CardFsIo *io, uint64_t *used) {
     return FX_Z63_DEBUG_OK;
 }
 
+static uint32_t read_all_into_temp(const FxZ63CardFsIo *io, const char *src,
+                                   const char *tmp, uint64_t expected_size,
+                                   uint32_t *crc, uint8_t sha[32]);
+
 static uint32_t backup_existing(const FxZ63CardFsIo *io, const char *rel,
-                                uint32_t *out_sequence) {
-    if (!io || !io->stat || !io->rename_path) return FX_Z63_DEBUG_UNSUPPORTED;
+                                uint32_t *out_sequence, char backup_out[FS_REL_CAP]) {
+    if (!io || !io->stat || !io->read_at || !io->write_begin ||
+        !io->write_chunk || !io->write_finish)
+        return FX_Z63_DEBUG_UNSUPPORTED;
     uint64_t size = 0u;
     int rc = io->stat(io->ctx, rel, &size);
     if (rc == 1) return FX_Z63_DEBUG_OK; /* nothing to back up */
@@ -262,15 +268,69 @@ static uint32_t backup_existing(const FxZ63CardFsIo *io, const char *rel,
     rc = (int)max_backup_sequence(io, &max_seq);
     if (rc != 0) return (uint32_t)rc;
     if (max_seq == UINT32_MAX) return FX_Z63_DEBUG_BOUNDS;
+    uint64_t used = 0u;
+    (void)total_known(io, &used);
+    if (used > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES ||
+        size > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - used)
+        return FX_Z63_DEBUG_NO_SPACE;
     char backup[FS_REL_CAP];
     if (!encode_backup_name(max_seq + 1u, rel, backup)) return FX_Z63_DEBUG_BOUNDS;
-    if (io->rename_path(io->ctx, rel, backup) != 0) return FX_Z63_DEBUG_NOT_READY;
-    uint64_t backup_size = 0u;
-    if (io->stat(io->ctx, backup, &backup_size) != 0 || backup_size != size) {
-        (void)io->rename_path(io->ctx, backup, rel);
+    uint32_t crc = 0u;
+    uint8_t sha[32];
+    uint32_t copy_rc = read_all_into_temp(io, rel, backup, size, &crc, sha);
+    if (copy_rc != FX_Z63_DEBUG_OK) return copy_rc;
+    copy_rc = verify_rel(io, backup, size,
+                         FX_Z63_DEBUG_FS_CHECK_CRC32 | FX_Z63_DEBUG_FS_CHECK_SHA256,
+                         crc, sha, 0);
+    if (copy_rc != FX_Z63_DEBUG_OK) {
+        if (io->remove_path) (void)io->remove_path(io->ctx, backup);
+        return copy_rc;
+    }
+    audit_text(io, "backup", rel, 0u);
+    if (out_sequence) *out_sequence = max_seq + 1u;
+    if (backup_out) {
+        const uint32_t n = text_len(backup);
+        memcpy(backup_out, backup, n + 1u);
+    }
+    return FX_Z63_DEBUG_OK;
+}
+
+static uint32_t restore_backup_copy(const FxZ63CardFsIo *io, const char *backup,
+                                    const char *rel) {
+    if (!io || !backup || !rel || !io->stat || !io->read_at ||
+        !io->write_begin || !io->write_chunk || !io->write_finish ||
+        !io->rename_path || !io->remove_path)
+        return FX_Z63_DEBUG_UNSUPPORTED;
+    uint64_t size = 0u;
+    if (io->stat(io->ctx, backup, &size) != 0 ||
+        size > FX_Z63_DEBUG_FS_MAX_FILE_BYTES)
+        return FX_Z63_DEBUG_ROLLBACK_FAILED;
+    char tmp[FS_REL_CAP];
+    if (!make_tmp(io, rel, tmp)) return FX_Z63_DEBUG_ROLLBACK_FAILED;
+    uint32_t crc = 0u;
+    uint8_t sha[32];
+    uint32_t rc = read_all_into_temp(io, backup, tmp, size, &crc, sha);
+    if (rc != FX_Z63_DEBUG_OK) return FX_Z63_DEBUG_ROLLBACK_FAILED;
+    rc = verify_rel(io, tmp, size,
+                    FX_Z63_DEBUG_FS_CHECK_CRC32 | FX_Z63_DEBUG_FS_CHECK_SHA256,
+                    crc, sha, 0);
+    if (rc != FX_Z63_DEBUG_OK) {
+        if (io->abort_write) (void)io->abort_write(io->ctx, tmp);
         return FX_Z63_DEBUG_ROLLBACK_FAILED;
     }
-    if (out_sequence) *out_sequence = max_seq + 1u;
+    if (io->stat(io->ctx, rel, 0) == 0 &&
+        io->remove_path(io->ctx, rel) != 0) {
+        if (io->abort_write) (void)io->abort_write(io->ctx, tmp);
+        return FX_Z63_DEBUG_ROLLBACK_FAILED;
+    }
+    if (io->rename_path(io->ctx, tmp, rel) != 0) {
+        if (io->abort_write) (void)io->abort_write(io->ctx, tmp);
+        return FX_Z63_DEBUG_ROLLBACK_FAILED;
+    }
+    if (verify_rel(io, rel, size,
+                   FX_Z63_DEBUG_FS_CHECK_CRC32 | FX_Z63_DEBUG_FS_CHECK_SHA256,
+                   crc, sha, 0) != FX_Z63_DEBUG_OK)
+        return FX_Z63_DEBUG_ROLLBACK_FAILED;
     return FX_Z63_DEBUG_OK;
 }
 
@@ -283,33 +343,24 @@ static uint32_t install_temp(const FxZ63CardFsIo *io, const char *tmp, const cha
     int existed = 0;
     if (io->stat && io->stat(io->ctx, rel, 0) == 0) existed = 1;
     if (existed) {
-        if (!io->rename_path) return FX_Z63_DEBUG_UNSUPPORTED;
-        uint64_t size = 0u;
-        if (io->stat(io->ctx, rel, &size) < 0) return FX_Z63_DEBUG_NOT_READY;
-        const uint32_t dir_rc = ensure_backup_dir(io);
-        if (dir_rc != FX_Z63_DEBUG_OK) return dir_rc;
-        uint32_t max_seq = 0u;
-        if (max_backup_sequence(io, &max_seq) != FX_Z63_DEBUG_OK)
+        if (!io->remove_path) return FX_Z63_DEBUG_UNSUPPORTED;
+        const uint32_t backup_rc = backup_existing(io, rel, 0, backup);
+        if (backup_rc != FX_Z63_DEBUG_OK) return backup_rc;
+        if (io->remove_path(io->ctx, rel) != 0 ||
+            io->stat(io->ctx, rel, 0) != 1)
             return FX_Z63_DEBUG_NOT_READY;
-        if (!encode_backup_name(max_seq + 1u, rel, backup)) return FX_Z63_DEBUG_BOUNDS;
-        if (io->rename_path(io->ctx, rel, backup) != 0) return FX_Z63_DEBUG_NOT_READY;
-        uint64_t bsize = 0u;
-        if (io->stat(io->ctx, backup, &bsize) != 0 || bsize != size) {
-            (void)io->rename_path(io->ctx, backup, rel);
-            return FX_Z63_DEBUG_ROLLBACK_FAILED;
-        }
-        audit_text(io, "backup", rel, 0u);
     }
     if (io->rename_path(io->ctx, tmp, rel) != 0) {
-        if (existed) (void)io->rename_path(io->ctx, backup, rel);
+        if (existed && backup[0])
+            (void)restore_backup_copy(io, backup, rel);
         return FX_Z63_DEBUG_NOT_READY;
     }
     const uint32_t verified = verify_rel(io, rel, expected_size, check_mode,
                                          expected_crc, expected_sha, stat_out);
     if (verified != FX_Z63_DEBUG_OK) {
         if (io->remove_path) (void)io->remove_path(io->ctx, rel);
-        if (existed && io->rename_path) {
-            if (io->rename_path(io->ctx, backup, rel) != 0)
+        if (existed && backup[0]) {
+            if (restore_backup_copy(io, backup, rel) != FX_Z63_DEBUG_OK)
                 return FX_Z63_DEBUG_ROLLBACK_FAILED;
         }
         return verified;
@@ -554,7 +605,7 @@ uint32_t fx_z63_cardfs_delete(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
     memset(out, 0, sizeof(*out));
     if (fs->active) return FX_Z63_DEBUG_BUSY;
     if (!fx_z63_debug_fs_valid_path(rel, text_len(rel), 1)) return FX_Z63_DEBUG_DENIED;
-    if (!io->stat || !io->rename_path) return FX_Z63_DEBUG_UNSUPPORTED;
+    if (!io->stat || !io->remove_path) return FX_Z63_DEBUG_UNSUPPORTED;
     const uint32_t blocked = gate(io);
     if (blocked) {
         audit_text(io, "delete", rel, blocked);
@@ -565,12 +616,13 @@ uint32_t fx_z63_cardfs_delete(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
     if (rc == 1) return FX_Z63_DEBUG_OK;
     if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
     uint32_t seq = 0u;
-    rc = (int)backup_existing(io, rel, &seq);
+    rc = (int)backup_existing(io, rel, &seq, 0);
     if (rc != FX_Z63_DEBUG_OK) {
         audit_text(io, "delete", rel, (uint32_t)rc);
         return (uint32_t)rc;
     }
-    if (io->stat(io->ctx, rel, &size) != 1) {
+    if (io->remove_path(io->ctx, rel) != 0 ||
+        io->stat(io->ctx, rel, &size) != 1) {
         audit_text(io, "delete", rel, FX_Z63_DEBUG_ROLLBACK_FAILED);
         return FX_Z63_DEBUG_ROLLBACK_FAILED;
     }

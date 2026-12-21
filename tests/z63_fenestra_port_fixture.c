@@ -1176,6 +1176,17 @@ static void assert_diag_contains(const char *needle) {
     assert(strstr(text, needle) != 0);
 }
 
+static uint32_t count_write_enable_logs(const FxZ63PortState *state) {
+    uint32_t count = 0u;
+    for (uint32_t i = 0u; i < state->debug.log_count; ++i) {
+        const FxZ63DebugLog *entry =
+            &state->debug.logs[(state->debug.log_head + i) % FX_Z63_DEBUG_LOG_SLOTS];
+        if (strstr(entry->text, "card write permission enabled by menu") != 0)
+            ++count;
+    }
+    return count;
+}
+
 int main(void) {
     native_video_test();
     r3d_fixture_init();
@@ -1299,7 +1310,7 @@ int main(void) {
         u"关闭会隐藏扩展并恢复原厂行为", u"显示启用数量、失败项和字体状态",
         u"高码率温控：原厂、预警或停录",
         u"管理RAW预存、照片画幅和曝光增强", u"管理视频编码、Log、LUT与反挤压",
-        u"管理AF主体识别与AI模型切换", u"管理快门声、调试桥与中文字体",
+        u"管理AF主体识别与AI模型切换", u"管理快门声、开发者模式与中文字体",
         u"关闭全部扩展并恢复默认设置",
     };
     for (uint32_t i = 0u; i < sizeof(main_help) / sizeof(main_help[0]); ++i) {
@@ -1330,8 +1341,8 @@ int main(void) {
     assert(row_select_cb(video_cat, og_row)(0) == 1u);
     assert(!fx_z63_item51_opengate_available(&state1, 6u));
     assert(((FxNativeDescriptor *)(uintptr_t)focus_page->descriptor)->count == 2u);
-    /* Battery guard, config menu, debug bridge, safe format, 2 stock rows. */
-    assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 7u);
+    /* Battery guard, config menu, developer mode, safe format, 2 stock rows. */
+    assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 6u);
     assert(category_row((FxNativeMenu *)system_page, u"格卡保护") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"RAW 画质") == 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"像素位移合成") == 0xffffffffu);
@@ -1342,26 +1353,35 @@ int main(void) {
     assert(category_row((FxNativeMenu *)video_cat_page, u"自定义 3D LUT") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)focus_page, u"单点 AF 主体叠加") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)system_page, u"自定义快门声") == 0xffffffffu);
-    assert(category_row((FxNativeMenu *)system_page, u"只读调试桥") != 0xffffffffu);
+    assert(category_row((FxNativeMenu *)system_page, u"开发者模式") != 0xffffffffu);
     {
         FxNativeMenu *sys_menu = (FxNativeMenu *)system_page;
-        assert(category_row(sys_menu, u"卡写入 Card write") != 0xffffffffu);
-        uint32_t dbg_row = category_row(sys_menu, u"只读调试桥");
+        assert(category_row(sys_menu, u"卡写入 Card write") == 0xffffffffu);
+        uint32_t dbg_row = category_row(sys_menu, u"开发者模式");
         assert(dbg_row != 0xffffffffu);
-        /* Default OFF; menu toggle ON opens ptp.enabled without the module UI. */
+        /* Default OFF; one toggle opens the debug bridge and card write. */
         assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
+        assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
         assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
         assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
+        assert(fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
+        assert(state1.debug.write_enabled == 1u);
         assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
         assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
+        assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
+        assert(state1.debug.write_enabled == 0u);
         /* Fail closed when the PTP preimage is not ready: arm refused + rolled back. */
         atomic_store(&state1.ptp_ready, 0u);
         assert(row_select_cb(sys_menu, dbg_row)(0) == 0u);
         assert(!fx_z63_fenestra_feature_allowed(&state1, "debug_bridge"));
+        assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
+        assert(state1.debug.write_enabled == 0u);
         assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
         atomic_store(&state1.ptp_ready, 1u);
         assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
         assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
+        assert(fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
+        assert(state1.debug.write_enabled == 1u);
         /* Power-off must not hang on a bridge stuck in the card driver: with
          * debug_lock held forever the revoke still returns and closes PTP. */
         atomic_store(&state1.debug_lock, 1u);
@@ -1388,9 +1408,15 @@ int main(void) {
         assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                                 Z63_FEATURE_DEBUG_BRIDGE, 1) == Z63_GATE_OK);
         assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
+        /* Shutdown also revoked the runtime card-write grant; Developer Mode
+         * restores it together with the bridge: an already-enabled bit is a
+         * no-op, so the stored bit goes off and back on to re-arm. */
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CARD_WRITE, 0) == Z63_GATE_OK);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CARD_WRITE, 1) == Z63_GATE_OK);
+        assert(state1.debug.write_enabled == 1u);
     }
     assert(category_row((FxNativeMenu *)focus_page, u"AI 对焦模型") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)system_page, u"只读调试桥") != 0xffffffffu);
+    assert(category_row((FxNativeMenu *)system_page, u"开发者模式") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)system_page, u"MiSans 中文字体") != 0xffffffffu);
     struct { FxNativePage *page; const uint16_t *label; const uint16_t *help; } help_rows[] = {
     { photo_page, u"高速连拍 RAW", u"C15-C120可选RAW/RAW+JPEG" },
@@ -1405,8 +1431,7 @@ int main(void) {
         { video_cat_page, u"变形反挤压监看", u"变形镜头时按倍率还原屏幕监看" },
         { video_cat_page, u"自定义 3D LUT", u"用卡上LUT给视频监看或录制套色" },
         { focus_page, u"AI 对焦模型", u"对焦时可切原厂或鸟类AI模型" },
-        { system_page, u"只读调试桥", u"USB/PTP调试桥；卡写入单独开关" },
-        { system_page, u"卡写入 Card write", u"仅允许写入卡上FENESTRA目录" },
+        { system_page, u"开发者模式", u"允许电脑调试连接并修改卡上FENESTRA文件" },
         { system_page, u"MiSans 中文字体", u"菜单用MiSans显示，关闭恢复原厂" },
     };
     for (uint32_t i = 0u; i < sizeof(help_rows) / sizeof(help_rows[0]); ++i)
@@ -1424,7 +1449,8 @@ int main(void) {
     assert(u16_eq(txt, u"扩展功能 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     /* R3D NE, safe_format, dehaze and Open Gate add default-off visible rows. */
-    assert(u16_eq(txt, u"状态: 已启用 11/25 已存0m"));
+    /* One Developer Mode switch replaces the separate bridge and card write rows. */
+    assert(u16_eq(txt, u"状态: 已启用 11/24 已存0m"));
     /* Dehaze policy lives in its WLM; the Port gate only tracks the switch. */
     assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                              Z63_FEATURE_DEHAZE, 1) == Z63_GATE_OK);
@@ -1923,15 +1949,15 @@ int main(void) {
     /* Debug bridge and PTP were armed by the menu toggle. C2.01 has no module UI:
      * the binding attach must keep the gate-armed bridge instead of clearing it. */
     assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
-    assert(state1.debug.write_enabled == 0u);
-    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
+    assert(state1.debug.write_enabled == 1u);
+    assert(fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
     FxPlatformOwner dbg_owner = {0};
     uint64_t dbg_cookie = 0u;
     FxServiceRequest dbg_req = {0};
     FxServiceReply dbg_rep = {0};
     assert(fx_z63_debug_resource(&state1, FX_RESOURCE_ATTACH, &dbg_owner, 42u, &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
     assert(state1.debug.attached == 1u && state1.debug.enabled == 1u);
-    assert(state1.debug.write_enabled == 0u);
+    assert(state1.debug.write_enabled == 1u);
     assert(atomic_load(&state1.ptp.enabled) == 1u);
     dbg_req.arg[2] = FX_Z63_DEBUG_BIND_ENABLE;
     assert(fx_z63_debug_resource(&state1, FX_RESOURCE_CALL, &dbg_owner, 42u, &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
@@ -1981,9 +2007,20 @@ int main(void) {
     assert(fx_z63_debug_resource(&state1, FX_RESOURCE_CALL, &dbg_owner, 42u,
                                  &dbg_cookie, &dbg_req, &dbg_rep) == FX_BUSY);
     atomic_store_explicit(&state1.debug_lock, 0u, memory_order_release);
-    /* Card write is a separate menu switch: attach keeps it only while ON. */
+    /* Card write stays tied to the gate feature and logs only on changes. */
+    const uint32_t write_logs_before = count_write_enable_logs(&state1);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CARD_WRITE, 0) == Z63_GATE_OK);
+    assert(state1.debug.write_enabled == 0u);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CARD_WRITE, 1) == Z63_GATE_OK);
     assert(state1.debug.write_enabled == 1u);
+    const uint32_t write_logs_after = count_write_enable_logs(&state1);
+    assert(write_logs_after == write_logs_before + 1u);
+    assert(fx_z63_debug_write_arm(&state1, 1) == 1);
+    assert(count_write_enable_logs(&state1) == write_logs_after);
+    /* A PTP session change (including the first USB handshake) drops pending
+     * jobs and aborted temp uploads, but keeps the menu's write consent. */
+    fx_z63_debug_session_changed(&state1);
+    assert(state1.debug.enabled == 1u && state1.debug.write_enabled == 1u);
     dbg_req.arg[2] = FX_Z63_DEBUG_BIND_STATUS;
     assert(fx_z63_debug_resource(&state1, FX_RESOURCE_CALL, &dbg_owner, 42u, &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
     FxZ63DebugBindingStatus bind_status;
@@ -1998,6 +2035,8 @@ int main(void) {
     assert(atomic_load(&state1.ptp.enabled) == 1u);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CARD_WRITE, 0) == Z63_GATE_OK);
     assert(state1.debug.write_enabled == 0u && state1.debug.enabled == 1u);
+    fx_z63_debug_session_changed(&state1);
+    assert(state1.debug.write_enabled == 0u);
     assert(fx_z63_debug_resource(&state1, FX_RESOURCE_DETACH, &dbg_owner, 42u, &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
     assert(fx_z63_debug_resource(&state1, FX_RESOURCE_ATTACH, &dbg_owner, 42u, &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
     assert(state1.debug.attached == 1u && state1.debug.enabled == 1u);
@@ -2209,7 +2248,66 @@ int main(void) {
     assert(fx_z63_fenestra_feature_allowed(&legacy, "desqueeze") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "debug_bridge") == 0);
     assert(!fx_z63_fenestra_gate_feature_enabled(&legacy, Z63_FEATURE_NRAW_OPENGATE));
-    assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT3\0\0", 8u) == 0);
+    assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
+
+    /* 6a. Legacy FXGT3 combinations of debug/write bits never re-open the
+     * merged Developer Mode or card write on upgrade; FXGT4 keeps both bits. */
+    const uint32_t debug_bit = UINT32_C(1) << 21;
+    const uint32_t write_bit = UINT32_C(1) << 30;
+    const uint32_t old_masks[] = {
+        0u, debug_bit, write_bit, debug_bit | write_bit,
+    };
+    for (uint32_t c = 0u; c < sizeof(old_masks) / sizeof(old_masks[0]); ++c) {
+        g_gate_cfg_present = 1;
+        g_gate_cfg_len = 24u;
+        memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
+        memcpy(g_gate_cfg, "FXGT3\0\0", 8u);
+        uint32_t old_master = 1u;
+        uint32_t old_mask = old_masks[c];
+        uint32_t old_high = 0u;
+        memcpy(g_gate_cfg + 8u, &old_master, sizeof(old_master));
+        memcpy(g_gate_cfg + 12u, &old_mask, sizeof(old_mask));
+        memcpy(g_gate_cfg + 16u, &old_high, sizeof(old_high));
+        uint32_t old_crc = fixture_crc32(g_gate_cfg, 20u);
+        memcpy(g_gate_cfg + 20u, &old_crc, sizeof(old_crc));
+        FxZ63PortState upgraded;
+        memset(&upgraded, 0, sizeof(upgraded));
+        g_port = &upgraded;
+        fx_z63_ptp_init(&upgraded.ptp);
+        fx_z63_debug_prepare(&upgraded);
+        fx_z63_ptp_probe(&upgraded);
+        assert(fx_z63_fenestra_gate_boot(&upgraded) == Z63_GATE_OK);
+        assert(upgraded.fenestra_master_on == 1u);
+        assert(!fx_z63_fenestra_gate_feature_enabled(&upgraded, Z63_FEATURE_DEBUG_BRIDGE));
+        assert(!fx_z63_fenestra_gate_feature_enabled(&upgraded, Z63_FEATURE_CARD_WRITE));
+        assert(upgraded.debug.enabled == 0u && upgraded.debug.write_enabled == 0u);
+        assert(atomic_load(&upgraded.ptp.enabled) == 0u);
+    }
+    g_gate_cfg_present = 1;
+    g_gate_cfg_len = 24u;
+    memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
+    memcpy(g_gate_cfg, "FXGT4\0\0", 8u);
+    uint32_t dev_master = 1u;
+    uint32_t dev_mask = debug_bit | write_bit;
+    uint32_t dev_high = 0u;
+    memcpy(g_gate_cfg + 8u, &dev_master, sizeof(dev_master));
+    memcpy(g_gate_cfg + 12u, &dev_mask, sizeof(dev_mask));
+    memcpy(g_gate_cfg + 16u, &dev_high, sizeof(dev_high));
+    uint32_t dev_crc = fixture_crc32(g_gate_cfg, 20u);
+    memcpy(g_gate_cfg + 20u, &dev_crc, sizeof(dev_crc));
+    FxZ63PortState devmode;
+    memset(&devmode, 0, sizeof(devmode));
+    g_port = &devmode;
+    fx_z63_ptp_init(&devmode.ptp);
+    fx_z63_debug_prepare(&devmode);
+    fx_z63_ptp_probe(&devmode);
+    assert(fx_z63_fenestra_gate_boot(&devmode) == Z63_GATE_OK);
+    assert(devmode.fenestra_master_on == 1u);
+    assert(fx_z63_fenestra_gate_feature_enabled(&devmode, Z63_FEATURE_DEBUG_BRIDGE));
+    assert(fx_z63_fenestra_gate_feature_enabled(&devmode, Z63_FEATURE_CARD_WRITE));
+    assert(devmode.debug.enabled == 1u && devmode.debug.write_enabled == 1u);
+    assert(atomic_load(&devmode.ptp.enabled) == 1u);
+    assert(count_write_enable_logs(&devmode) == 1u);
 
     /* 6b. Persisted GATE.CFG stays authoritative over an older MODULES.CFG. */
     g_gate_cfg_present = 1;
@@ -2251,7 +2349,7 @@ int main(void) {
     assert(save_diag->step == 0u && save_diag->rc == 0u &&
            save_diag->bytes == 24u && save_diag->age_ms == 100u);
     assert(g_gate_cfg_len == 24u);
-    assert(memcmp(g_gate_cfg, "FXGT3\0\0", 8u) == 0);
+    assert(memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
     uint32_t saved_master = 0u;
     uint32_t saved_mask_lo = 0u;
     uint32_t saved_mask_hi = 0u;
@@ -2376,7 +2474,7 @@ int main(void) {
     assert(state4.fenestra_adapter.gate.last_result == Z63_GATE_OK);
     assert(state4.fenestra_adapter.last_result == Z63_GATE_OK);
     assert(g_gate_cfg_len == 24u);
-    assert(memcmp(g_gate_cfg, "FXGT3\0\0", 8u) == 0);
+    assert(memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
     memcpy(&saved_crc, g_gate_cfg + 20u, sizeof(saved_crc));
     assert(saved_crc == fixture_crc32(g_gate_cfg, 20u));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
@@ -2705,16 +2803,16 @@ int main(void) {
 
         /* The row appears under its declared category, after the Port rows. */
         FxNativeMenu *sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
-        assert(sys_menu2->descriptor.count == 8u); /* 7 Port rows + 1 plugin row */
-        assert(category_row(sys_menu2, u"Demo switch: \u5173\u95ed") == 7u);
+        assert(sys_menu2->descriptor.count == 7u); /* 6 Port rows + 1 plugin row */
+        assert(category_row(sys_menu2, u"Demo switch: \u5173\u95ed") == 6u);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
         assert(u16_eq(txt, u"Demo switch: \u5173\u95ed"));
 
         /* Pressing it queues one event the plugin reads back over the wire. */
         sys_menu2->page.selected = 0u;
-        sys_menu2->page.tail = 7u;
-        assert(row_select_cb(sys_menu2, 7u)(0) == 1u);
-        assert(category_row(sys_menu2, u"Demo switch: \u5f00\u542f") == 7u);
+        sys_menu2->page.tail = 6u;
+        assert(row_select_cb(sys_menu2, 6u)(0) == 1u);
+        assert(category_row(sys_menu2, u"Demo switch: \u5f00\u542f") == 6u);
         memset(&req, 0, sizeof(req));
         req.operation = FX_RESOURCE_CALL;
         req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT;
@@ -2767,7 +2865,7 @@ int main(void) {
                category_row_text_is(txt, u"Demo status: idle"));
         /* 1 Fenestra + 50 stock + 1 Port catalog row that master-on revealed + 1 plugin row */
         assert(setup_desc->count == 53u);
-        assert(sys_menu2->descriptor.count == 8u); /* Setup row is not in the category */
+        assert(sys_menu2->descriptor.count == 7u); /* Setup row is not in the category */
 
         /* z63.gate resolves the string id to the v2 code and reads the row. */
         memset(&req, 0, sizeof(req));
@@ -2801,11 +2899,11 @@ int main(void) {
 
         /* Master off hides plugin rows; master on brings them back. */
         assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_OK);
-        assert(sys_menu2->descriptor.count == 7u);
+        assert(sys_menu2->descriptor.count == 6u);
         /* Only the plugin row leaves; the Port's own Setup row is master-independent. */
         assert(setup_desc->count == 52u);
         assert(fx_z63_fenestra_gate_set_master(&state1, 1) == Z63_GATE_OK);
-        assert(sys_menu2->descriptor.count == 8u);
+        assert(sys_menu2->descriptor.count == 7u);
         assert(setup_desc->count == 53u);
 
         /* Unregister: the row disappears and its text IDs answer empty. */
@@ -2816,7 +2914,7 @@ int main(void) {
         memcpy(req.data, &toggle_handle, 4u);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert(sys_menu2->descriptor.count == 7u);
+        assert(sys_menu2->descriptor.count == 6u);
         assert(category_row(sys_menu2, u"Demo switch") == 0xffffffffu);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
         assert(txt_bytes == 0u && txt[0] == 0u);
@@ -2839,7 +2937,7 @@ int main(void) {
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
         assert((uint32_t)rep.value[0] == toggle_handle);
-        assert(category_row(sys_menu2, u"Fresh row: \u5173\u95ed") == 7u);
+        assert(category_row(sys_menu2, u"Fresh row: \u5173\u95ed") == 6u);
         assert(category_row(sys_menu2, u"Demo switch") == 0xffffffffu);
 
         /* The EL0 side of the ABI: the SDK inline helpers must encode the
@@ -2883,7 +2981,7 @@ int main(void) {
             page_row[0] = category_row(sys_menu2, u"Sdk row one");
             page_row[1] = category_row(sys_menu2, u"Sdk row two");
             assert(page_row[0] != 0xffffffffu && page_row[1] != 0xffffffffu && page_row[0] != page_row[1]);
-            assert(sys_menu2->descriptor.count == 10u);
+            assert(sys_menu2->descriptor.count == 9u);
             /* Both rows resolve through gate LOOKUP to distinct codes. */
             uint32_t code[2] = {0u, 0u};
             for (uint32_t i = 0u; i < 2u; ++i) {
@@ -2954,7 +3052,7 @@ int main(void) {
             assert(fx_z63_menu_page(2u, 0x701du) == 0);
             sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
             uint32_t page_row = category_row(sys_menu2, u"Demo page");
-            assert(page_row == 8u);
+            assert(page_row == 7u);
             sys_menu2->page.selected = 0u;
             sys_menu2->page.tail = page_row;
             assert(row_select_cb(sys_menu2, page_row)(0) == 1u);
@@ -2982,7 +3080,7 @@ int main(void) {
         /* Detach (or panic) releases every row the plugin declared. */
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
                                      menu_binding, &plugin, 5u, &cookie, 0, 0) == FX_OK);
-        assert(sys_menu2->descriptor.count == 7u);
+        assert(sys_menu2->descriptor.count == 6u);
         assert(setup_desc->count == 52u); /* the Port catalog row stays */
         assert(state1.menu2.slots[0].in_use == 0u && state1.menu2.slots[1].in_use == 0u);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);

@@ -5,16 +5,18 @@ USB/PTP endpoint and the privileged probes; the module only presents an
 explicit `Enable USB debug` / `Disable USB debug` switch and polls the bound
 `z63.debug.bridge` provider. Default state after every boot is **disabled**.
 The FDBG v2 protocol also exposes the controlled card IO devtools described in
-[卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md); card write permission is a
-separate menu feature (`Extensions -> System -> 卡写入 Card write`, feature id
-31) and defaults **OFF**.
+[卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md); the debug bridge (feature
+id 24) and card write permission (feature id 31) share one default-**OFF**
+menu switch, `Extensions (扩展功能) -> 系统与调试 -> 开发者模式` (Developer Mode). Turning it
+on enables both; turning it off revokes both. Old GATE.CFG debug/write bits
+never re-enable the merged switch after upgrade.
 
 ## Safety boundary
 
 - No operation writes memory, Flash, NOR, NAND, NVM, firmware or native code.
-- Card writes are restricted to `A:\FENESTRA\` and require the on-camera Extensions menu
-  toggle. `GATE_GET` accepts the Card write feature id 31, while `GATE_SET`
-  rejects feature ids `>= 24`, so the host cannot enable
+- Card writes are restricted to `A:\FENESTRA\` and require the on-camera menu
+  toggle. `GATE_GET` accepts the debug bridge id 24 and Card write id 31 for
+  diagnostics, while `GATE_SET` rejects feature ids `>= 24`, so the host cannot enable
   card write remotely. Path traversal, absolute paths, wildcards, `BACKUP/`
   and `AUDIT.LOG` are rejected; per-file 16 MiB and managed total 64 MiB.
 - No arbitrary native-call, shell, binary loader or Flash install path exists

@@ -17,9 +17,9 @@
   状态机（路径白名单、临时文件、CRC32/SHA-256 校验、备份、替换/删除/回滚）。
 - `src/z63_debug_protocol.c`、`include/z63_debug_bridge.h`：FDBG v2 卡 FS
   协议操作；`Audio/Flash/NVM/固件写` 仍不存在或拒绝。
-- 菜单项：`扩展功能 -> 系统与调试 -> 卡写入 Card write`（catalog id 31，
-  `Z63_EXT_FLAG_DEFAULT_OFF`；FDBG `GATE_SET` 拒绝 feature >= 24，主机无法
-  远程开启）。
+- 菜单项：`扩展功能 -> 系统与调试 -> 开发者模式`（英文 Developer Mode；默认关闭）。
+  打开即同时启用调试桥（catalog id 24）与卡写入（catalog id 31），关闭两者
+  全关；FDBG `GATE_SET` 拒绝 feature >= 24，主机无法远程开启。
 
 ## 命令示例
 
@@ -43,16 +43,18 @@ python -B host\fenestra_devtools.py smoke
 
 ## 写入权限与失败关闭
 
-- 卡写入默认关闭；先在相机扩展功能菜单打开 `卡写入 Card write`，并确保
-  调试桥已启用。主机不能远程开启该权限。
+- 卡写入与调试桥由 `开发者模式 Developer Mode` 一个开关控制，默认关闭；
+  升级后旧 GATE.CFG 的调试桥/卡写入位不会自动打开写卡，须由主人在菜单里
+  主动打开一次。主机不能远程开启该权限。
 - 路径白名单限制在 `A:\FENESTRA` 根及其 `PORTS`/`FONTS`/`SND`/`PLUGINS`
   子目录；拒绝 `..`、绝对路径、冒号、通配符、保留设备名、`BACKUP/` 和
   `AUDIT.LOG`。
 - 只允许模块/配置/日志/纹理等白名单扩展名；单文件上限 16 MiB，托管总量
   上限 64 MiB。
-- 写入流程：分块上传临时文件 -> 相机端 SHA-256/CRC32 校验 -> 旧版本备份到
-  `A:\FENESTRA\BACKUP\` -> rename 原子替换 -> 再回读校验。删除先备份；
-  `rollback` 把最新备份原子恢复。
+- 写入流程：分块上传到新建临时文件（`0x302` 创建并关闭提交）-> 相机端
+  SHA-256/CRC32 校验 -> 旧版本复制并校验到 `A:\FENESTRA\BACKUP\` ->
+  删除旧文件后用同目录 rename 替换 -> 再回读校验。断线会丢弃未提交临时
+  文件，重连后重新上传即可。删除先备份；`rollback` 把最新备份原子恢复。
 - 录像活跃、卡忙或已有写事务时拒绝修改；预留了弱符号低电量钩子
   `fx_z63_card_write_power_ok()`，但 C2.01 电池阈值尚未绑定，真机在补齐前
   不会因低电量自动拒绝。

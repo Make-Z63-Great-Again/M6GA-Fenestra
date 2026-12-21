@@ -6,9 +6,13 @@
 #include <stdatomic.h>
 #include <stddef.h>
 
-#define Z63_GATE_CFG_MAGIC "FXGT3\0\0"
+#define Z63_GATE_CFG_MAGIC "FXGT4\0\0"
+#define Z63_GATE_CFG_MAGIC_V3 "FXGT3\0\0"
 #define Z63_GATE_CFG_MAGIC_V2 "FXGT2\0\0"
 #define Z63_GATE_CFG_MAGIC_V1 "FXGT1\0\0"
+/* GATE.CFG bits follow z63_feature_catalog registration order. */
+#define Z63_GATE_BIT_DEBUG_BRIDGE (UINT64_C(1) << 21)
+#define Z63_GATE_BIT_CARD_WRITE (UINT64_C(1) << 30)
 
 typedef struct {
     char magic[8];
@@ -48,6 +52,14 @@ static uint32_t gate_crc32(const void *data, size_t bytes)
     return ~crc;
 }
 
+static uint64_t developer_mode_mask(uint64_t mask, int legacy)
+{
+    if (legacy || (mask & Z63_GATE_BIT_DEBUG_BRIDGE) == 0u ||
+        (mask & Z63_GATE_BIT_CARD_WRITE) == 0u)
+        return mask & ~(Z63_GATE_BIT_DEBUG_BRIDGE | Z63_GATE_BIT_CARD_WRITE);
+    return mask;
+}
+
 int z63_gate_record_encode(int master_on, uint64_t enabled_mask,
                            uint8_t out[Z63_GATE_RECORD_BYTES])
 {
@@ -71,7 +83,12 @@ int z63_gate_record_decode(const uint8_t *raw, size_t bytes,
     if (bytes == sizeof(Z63GateCfgRecord)) {
         Z63GateCfgRecord rec;
         memcpy(&rec, raw, sizeof(rec));
-        if (memcmp(rec.magic, Z63_GATE_CFG_MAGIC, sizeof(rec.magic)) != 0)
+        int legacy;
+        if (memcmp(rec.magic, Z63_GATE_CFG_MAGIC, sizeof(rec.magic)) == 0)
+            legacy = 0;
+        else if (memcmp(rec.magic, Z63_GATE_CFG_MAGIC_V3, sizeof(rec.magic)) == 0)
+            legacy = 1;
+        else
             return Z63_GATE_ERR_STATE;
         uint32_t expected_crc = gate_crc32(&rec, offsetof(Z63GateCfgRecord, crc32));
         if (rec.crc32 != expected_crc)
@@ -79,6 +96,7 @@ int z63_gate_record_decode(const uint8_t *raw, size_t bytes,
         *out_master_on = rec.master_on != 0u ? 1 : 0;
         *out_enabled_mask = (uint64_t)rec.enabled_mask |
                             ((uint64_t)rec.enabled_mask_high << 32);
+        *out_enabled_mask = developer_mode_mask(*out_enabled_mask, legacy);
         return Z63_GATE_OK;
     }
     if (bytes == sizeof(Z63GateCfgRecordV2)) {
@@ -90,7 +108,7 @@ int z63_gate_record_decode(const uint8_t *raw, size_t bytes,
         if (rec.crc32 != expected_crc)
             return Z63_GATE_ERR_STATE;
         *out_master_on = rec.master_on != 0u ? 1 : 0;
-        *out_enabled_mask = rec.enabled_mask;
+        *out_enabled_mask = developer_mode_mask(rec.enabled_mask, 1);
         return Z63_GATE_OK;
     }
     if (bytes == sizeof(Z63GateCfgRecordV1)) {
@@ -103,7 +121,7 @@ int z63_gate_record_decode(const uint8_t *raw, size_t bytes,
             return Z63_GATE_ERR_STATE;
         *out_master_on = rec.master_on != 0u ? 1 : 0;
         /* FXGT1 predates independently opt-in debug bridge, LUT, Open Gate and card write. */
-        *out_enabled_mask = UINT64_C(0x01dfffff);
+        *out_enabled_mask = developer_mode_mask(UINT64_C(0x01dfffff), 1);
         return Z63_GATE_OK;
     }
     return Z63_GATE_ERR_STATE;

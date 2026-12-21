@@ -1633,6 +1633,15 @@ static void test_named_service_bindings(void) {
 
 int main(int argc, char **argv) {
     assert(argc == 2);
+    /* FAT32 SFN aliases are accepted when the stock directory record carries
+     * no UTF-16 LFN; exFAT long names still arrive separately. */
+    char sfn_name[32] = {0};
+    memcpy(sfn_name, "debugb~1.wlm", 13u);
+    assert(fx_service_name(sfn_name, 32u, 1));
+    memset(sfn_name, 0, sizeof(sfn_name));
+    memcpy(sfn_name, "debugb~1", 9u);
+    assert(fx_service_name(sfn_name, 32u, 0));
+    assert(!fx_service_name("..", 3u, 1));
     FILE *file = fopen(argv[1], "rb");
     assert(file);
     package_bytes = (uint32_t)fread(package, 1u, sizeof(package), file);

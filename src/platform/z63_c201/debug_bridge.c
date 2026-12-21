@@ -48,6 +48,7 @@ extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t actio
 #define DEBUG_FLAG_BAK_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".BAK"
 #define DEBUG_CARD_PREFIX FX_Z63_CONFIG_DIR "\\"
 #define DEBUG_FS_OPEN_WRITE 0x301u
+#define DEBUG_FS_OPEN_CREATE 0x302u
 #define DEBUG_DIAG_OPEN_CREATE 0x302u
 
 static int32_t debug_fs_write_fd = -1;
@@ -196,8 +197,18 @@ void fx_z63_debug_session_changed(FxZ63PortState *state) {
     native_list_cache_invalidate();
     state->debug.trigger_pending = 0u;
     state->debug.trigger_action = 0u;
-    state->debug.write_enabled = 0u;
     debug_fs_abort_locked(state);
+    if (!state->debug.enabled || !state->debug.preimage_ok) {
+        state->debug.write_enabled = 0u;
+    } else if (atomic_load_explicit(&state->fenestra_gate_enforced,
+                                    memory_order_acquire)) {
+        /* USB reconnect keeps the menu's explicit write consent; an old
+         * session never revokes a menu switch. Aborted partial uploads are
+         * restarted from scratch by the next FS_WRITE_BEGIN. */
+        state->debug.write_enabled =
+            fx_z63_fenestra_gate_feature_enabled(state, Z63_FEATURE_CARD_WRITE)
+                ? 1u : 0u;
+    }
     resume_workers(state);
     fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
                      "PTP session changed; pending job dropped");
@@ -237,6 +248,7 @@ int fx_z63_debug_write_arm(FxZ63PortState *state, int enable) {
     if (!state) return 0;
     if (!lock(state)) return 0;
     int ok = 0;
+    const uint32_t was = state->debug.write_enabled;
     if (enable) {
         ok = state->debug.enabled && state->debug.preimage_ok &&
              debug_runtime_words_ok();
@@ -246,11 +258,12 @@ int fx_z63_debug_write_arm(FxZ63PortState *state, int enable) {
         debug_fs_abort_locked(state);
         ok = 1;
     }
-    fx_z63_debug_log(&state->debug, ok ? FX_Z63_LOG_INFO : FX_Z63_LOG_WARNING,
-                     now_ms(), enable
-                         ? (ok ? "card write permission enabled by menu"
-                               : "card write permission refused")
-                         : "card write permission disabled");
+    if (enable ? (!ok || was != state->debug.write_enabled) : was != 0u)
+        fx_z63_debug_log(&state->debug, ok ? FX_Z63_LOG_INFO : FX_Z63_LOG_WARNING,
+                         now_ms(), enable
+                             ? (ok ? "card write permission enabled by menu"
+                                   : "card write permission refused")
+                             : "card write permission disabled");
     unlock(state);
 #ifdef FX_Z63_QEMU_CARD_FS_TEST
     if (enable && ok) fx_z63_qemu_card_fs_test(state);
@@ -1513,7 +1526,11 @@ static int native_write_begin(void *ctx, const char *rel, uint64_t total) {
     if (debug_fs_write_fd >= 0) return 1;
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(rel, path, sizeof(path))) return 1;
-    const int32_t fd = fx_z63_journal_native_open(path, DEBUG_FS_OPEN_WRITE, FX_Z63_WRITE_ATTR);
+    /* Fresh 0x302 create: 0x301 over an existing entry can persist only in
+     * the file-service cache on C2.01. Remove a stale temp from an aborted
+     * transfer first, then create and commit on close. */
+    (void)fx_z63_journal_native_remove(path);
+    const int32_t fd = fx_z63_journal_native_open(path, DEBUG_FS_OPEN_CREATE, 0u);
     if (fd < 0) return 1;
     debug_fs_write_fd = fd;
     return 0;

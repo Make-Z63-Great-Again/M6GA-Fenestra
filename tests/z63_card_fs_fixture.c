@@ -346,6 +346,18 @@ int main(void) {
     fake.fail_write = 0u;
     assert(!fs.active && fake.count == 1u);
 
+    /* An interrupted upload (USB disconnect) discards only its temp file. */
+    assert(fx_z63_cardfs_write_begin(&fs, &io, "GATE.CFG", 3u) == FX_Z63_DEBUG_OK);
+    assert(fx_z63_cardfs_write_chunk(&fs, &io, payload, 1u) == FX_Z63_DEBUG_OK);
+    assert(fx_z63_cardfs_write_abort(&fs, &io) == FX_Z63_DEBUG_OK);
+    assert(!fs.active);
+    gate = find_entry(&fake, "GATE.CFG", 0);
+    assert(gate && gate->len == 3u && memcmp(gate->data, "old", 3u) == 0);
+    uint32_t leftovers = 0u;
+    for (uint32_t i = 0u; i < fake.count; ++i)
+        if (strstr(fake.files[i].name, ".TMP") != 0) ++leftovers;
+    assert(leftovers == 0u);
+
     /* Successful replace backs up old content; rollback restores it. */
     assert(fx_z63_cardfs_write_begin(&fs, &io, "GATE.CFG", 3u) == FX_Z63_DEBUG_OK);
     assert(fx_z63_cardfs_write_chunk(&fs, &io, payload, 3u) == FX_Z63_DEBUG_OK);

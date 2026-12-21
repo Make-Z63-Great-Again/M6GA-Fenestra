@@ -109,9 +109,13 @@ static void test_menu_service(void)
 
 static void test_gate_record_codec(void)
 {
-    static const uint8_t v3[] = {
+    static const uint8_t v4[] = {
+        0x46,0x58,0x47,0x54,0x34,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
+        0xf0,0xde,0xbc,0xda,0x78,0x56,0x34,0x12,0xca,0x08,0x26,0x11,
+    };
+    static const uint8_t v3_old_bits[] = {
         0x46,0x58,0x47,0x54,0x33,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
-        0xf0,0xde,0xbc,0x9a,0x78,0x56,0x34,0x12,0xf6,0xa8,0x2c,0xb4,
+        0x00,0x00,0x20,0x40,0x00,0x00,0x00,0x00,0xaa,0x2d,0x73,0x97,
     };
     static const uint8_t v2[] = {
         0x46,0x58,0x47,0x54,0x32,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
@@ -125,17 +129,20 @@ static void test_gate_record_codec(void)
     int master = 0;
     uint64_t mask = 0u;
 
-    assert(z63_gate_record_encode(1, UINT64_C(0x123456789abcdef0), raw) ==
+    assert(z63_gate_record_encode(1, UINT64_C(0x12345678dabcdef0), raw) ==
            Z63_GATE_OK);
-    assert(memcmp(raw, v3, sizeof(v3)) == 0);
-    assert(z63_gate_record_decode(raw, sizeof(v3), &master, &mask) ==
+    assert(memcmp(raw, v4, sizeof(v4)) == 0);
+    assert(z63_gate_record_decode(raw, sizeof(v4), &master, &mask) ==
            Z63_GATE_OK);
     assert(master == 1);
-    assert(mask == UINT64_C(0x123456789abcdef0));
+    assert(mask == UINT64_C(0x12345678dabcdef0));
 
+    assert(z63_gate_record_decode(v3_old_bits, sizeof(v3_old_bits), &master, &mask) ==
+           Z63_GATE_OK);
+    assert(master == 1 && mask == 0u);
     assert(z63_gate_record_decode(v2, sizeof(v2), &master, &mask) ==
            Z63_GATE_OK);
-    assert(master == 1 && mask == UINT64_C(0x12345678));
+    assert(master == 1 && mask == UINT64_C(0x12145678));
     assert(z63_gate_record_decode(v1, sizeof(v1), &master, &mask) ==
            Z63_GATE_OK);
     assert(master == 1 && mask == UINT64_C(0x01dfffff));
@@ -143,9 +150,9 @@ static void test_gate_record_codec(void)
     raw[sizeof(raw) - 1u] ^= 1u;
     assert(z63_gate_record_decode(raw, sizeof(raw), &master, &mask) ==
            Z63_GATE_ERR_STATE);
-    assert(z63_gate_record_decode(v3, 19u, &master, &mask) ==
+    assert(z63_gate_record_decode(v4, 19u, &master, &mask) ==
            Z63_GATE_ERR_STATE);
-    assert(z63_gate_record_decode(0, sizeof(v3), &master, &mask) ==
+    assert(z63_gate_record_decode(0, sizeof(v4), &master, &mask) ==
            Z63_GATE_ERR_INVALID);
 }
 

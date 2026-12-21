@@ -84,6 +84,7 @@ int fx_z63_menu_feature_has_category_row(uint32_t id_code)
     case Z63_FEATURE_WAV_SHUTTER:
     case Z63_FEATURE_BLACKLEVEL:
     case Z63_FEATURE_PHOTO_ENHANCE:
+    case Z63_FEATURE_CARD_WRITE:
         return 0;
     default:
         return 1;
@@ -203,7 +204,7 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_VIEW_ASSIST]     = {u"Log 监看辅助",  u"Log 顯示"},
         [Z63_FEATURE_AF_SUBJECT_OVERLAY] = {u"单点 AF 主体叠加", u"單點 AF 主體疊加"},
         [Z63_FEATURE_DESQUEEZE]       = {u"变形反挤压监看", u"變形反擠壓顯示"},
-        [Z63_FEATURE_DEBUG_BRIDGE]    = {u"只读调试桥",     u"安全偵錯橋"},
+        [Z63_FEATURE_DEBUG_BRIDGE]    = {u"开发者模式",     u"開發者模式"},
         [Z63_FEATURE_CARD_WRITE]      = {u"卡写入 Card write", u"卡寫入 Card write"},
         [Z63_FEATURE_PIXEL_SHIFT]     = {u"像素位移合成",   u"像素位移合成"},
         [Z63_FEATURE_PHOTO_TOOLS]     = {u"照片画幅与格式", u"相片畫幅與格式"},
@@ -260,8 +261,8 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
                                             u"單點AF時疊加主體識別框"},
         [Z63_FEATURE_DESQUEEZE]       = {u"变形镜头时按倍率还原屏幕监看",
                                          u"變形按倍率改變屏幕顯示"},
-        [Z63_FEATURE_DEBUG_BRIDGE]    = {u"USB/PTP调试桥；卡写入单独开关",
-                                         u"USB/PTP偵錯橋；卡寫入單獨開關"},
+        [Z63_FEATURE_DEBUG_BRIDGE]    = {u"允许电脑调试连接并修改卡上FENESTRA文件",
+                                         u"允許電腦偵錯連線並修改卡上FENESTRA檔案"},
         [Z63_FEATURE_CARD_WRITE]      = {u"仅允许写入卡上FENESTRA目录",
                                          u"僅允許寫入卡上FENESTRA目錄"},
         [Z63_FEATURE_NRAW_OPENGATE]   = {u"启用N-RAW 3:2片门全开录制选项",
@@ -737,7 +738,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                 {u"管理RAW预存、照片画幅和曝光增强", u"管理RAW預存、相片畫幅和曝光增強"},
                 {u"管理视频编码、Log、LUT与反挤压", u"管理短片畫質、Log、LUT與反擠壓"},
                 {u"管理AF主体识别与AI模型切换", u"管理AF主體及AI模型"},
-                {u"管理快门声、调试桥与中文字体", u"管理快門聲、偵錯橋及字體"},
+                {u"管理快门声、开发者模式与中文字体", u"管理快門聲、開發者模式及字體"},
                 {u"显示启用数量、失败项和字体状态", u"顯示啟用數、失敗及字體"},
                 {u"查看项目鸣谢", u"查看項目鳴謝"},
                 {u"关闭全部扩展并恢复默认设置", u"關閉全部擴展，恢復預設設定"},
