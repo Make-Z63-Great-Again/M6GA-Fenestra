@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "host"))
 
 import z63_debug_cli as cli
+import fenestra_devtools as devtools
 import z63_debug_preimages as debug_preimages
 from ptp_client import Client
 import z63_ptp_profile as ptp_profile
@@ -29,6 +31,89 @@ def _compiler():
     if not compiler:
         raise unittest.SkipTest("host C compiler required")
     return compiler
+
+
+class DebugHostProtocolParityTests(unittest.TestCase):
+    def test_header_and_host_clients_match_devtool_v2_contract(self):
+        header = (ROOT / "include" / "z63_debug_bridge.h").read_text(encoding="utf-8")
+        defines = {
+            name: re.search(rf"^#define {name}\s+(.+?)\s*$", header, re.M).group(1)
+            for name in (
+                "FX_Z63_DEBUG_BINDING_VERSION", "FX_Z63_DEBUG_PROTOCOL_VERSION",
+                "FX_Z63_DEBUG_HEADER", "FX_Z63_DEBUG_MAX_DATA",
+                "FX_Z63_DEBUG_MAX_PAYLOAD", "FX_Z63_DEBUG_MEMORY_CHUNK",
+                "FX_Z63_DEBUG_FS_CHUNK", "FX_Z63_DEBUG_FS_MAX_NAME",
+                "FX_Z63_DEBUG_FS_MAX_FILE_BYTES", "FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES",
+                "FX_Z63_DEBUG_FS_LIST_PAGE", "FX_Z63_DEBUG_FEATURE_CARD_WRITE",
+                "FX_Z63_DEBUG_GATE_MASTER", "FX_Z63_DEBUG_RAM_BEGIN",
+                "FX_Z63_DEBUG_RAM_END",
+            )
+        }
+        self.assertEqual(defines["FX_Z63_DEBUG_BINDING_VERSION"], "1u")
+        self.assertEqual(defines["FX_Z63_DEBUG_PROTOCOL_VERSION"], "2u")
+        self.assertEqual(defines["FX_Z63_DEBUG_HEADER"], "32u")
+        self.assertEqual(defines["FX_Z63_DEBUG_MAX_DATA"], "768u")
+        self.assertEqual(defines["FX_Z63_DEBUG_MAX_PAYLOAD"], "64u")
+        self.assertEqual(defines["FX_Z63_DEBUG_MEMORY_CHUNK"], "512u")
+        self.assertEqual(defines["FX_Z63_DEBUG_FS_CHUNK"], "512u")
+        self.assertEqual(defines["FX_Z63_DEBUG_FS_MAX_NAME"], "48u")
+        self.assertEqual(defines["FX_Z63_DEBUG_FS_MAX_FILE_BYTES"],
+                         "(16u * 1024u * 1024u)")
+        self.assertEqual(defines["FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES"],
+                         "(64u * 1024u * 1024u)")
+        self.assertEqual(defines["FX_Z63_DEBUG_FS_LIST_PAGE"], "8u")
+        self.assertEqual(defines["FX_Z63_DEBUG_FEATURE_CARD_WRITE"], "31u")
+        self.assertEqual(defines["FX_Z63_DEBUG_GATE_MASTER"], "UINT32_MAX")
+        self.assertEqual(defines["FX_Z63_DEBUG_RAM_BEGIN"], "UINT64_C(0xa00000000)")
+        self.assertEqual(defines["FX_Z63_DEBUG_RAM_END"], "UINT64_C(0xa40000000)")
+
+        enum = header.split("enum {\n    FX_Z63_DEBUG_STATUS", 1)[1].split("};", 1)[0]
+        operations = {}
+        value = 0
+        for line in ("FX_Z63_DEBUG_STATUS" + enum).splitlines():
+            item = line.strip().rstrip(",")
+            if not item:
+                continue
+            if "=" in item:
+                name, raw = item.split("=", 1)
+                value = int(raw.strip().rstrip("u"), 0)
+            else:
+                name = item
+                value += 1
+            operations[name.strip().removeprefix("FX_Z63_DEBUG_")] = value
+        self.assertEqual(operations, {
+            name: getattr(cli, name) for name in operations
+        })
+        self.assertEqual(operations, {
+            "STATUS": 1, "REGISTERS": 2, "READ_MEMORY": 3, "MODULES": 4,
+            "LOGS": 5, "MENU": 6, "TRIGGER": 7, "WRITE_MEMORY": 9,
+            "REMOTE_KEY": 10, "REMOTE_TOGGLE": 11, "REMOTE_TEST": 12,
+            "CONFIG_GET": 13, "CONFIG_SET": 14, "PROBE_WRITE": 15,
+            "PROBE_READ": 16, "GATE_GET": 17, "GATE_SET": 18, "DIAG_DUMP": 19,
+            "DIAG_READ": 20, "FLAG_CLEAR": 21, "FS_STAT": 22,
+            "FS_READ_CHUNK": 23, "FS_WRITE_BEGIN": 24, "FS_WRITE_CHUNK": 25,
+            "FS_WRITE_COMMIT": 26, "FS_WRITE_ABORT": 27, "UI_TAP": 28,
+            "UI_GOTO": 29, "UI_STATE": 30, "FS_LIST": 31, "FS_DELETE": 32,
+            "FS_BACKUPS": 33, "FS_ROLLBACK": 34, "FS_AUDIT": 35,
+        })
+        self.assertEqual(cli.BRIDGE_OPERATION, 10)
+        self.assertEqual(cli.PROTOCOL_VERSION, 2)
+        self.assertEqual(cli.HEADER, 32)
+        self.assertEqual(cli.MAX_DATA, 768)
+        self.assertEqual(cli.MAX_PAYLOAD, 64)
+        self.assertEqual(cli.FS_CHUNK, 512)
+        self.assertEqual(cli.FS_MAX_NAME, 48)
+        self.assertEqual(cli.FS_MAX_FILE_BYTES, 16 * 1024 * 1024)
+        self.assertEqual(cli.FS_MAX_TOTAL_BYTES, 64 * 1024 * 1024)
+        self.assertEqual(cli.FS_LIST_PAGE, 8)
+        self.assertEqual(cli.CARD_ALLOWED_DIRS, ("FONTS", "PORTS", "SND", "PLUGINS"))
+        self.assertEqual(cli.CARD_ALLOWED_EXTS, (
+            ".cfg", ".txt", ".log", ".bin", ".wlm", ".hif", ".jsn", ".json",
+            ".nor", ".0", ".1", ".wav",
+        ))
+        self.assertEqual(devtools.REQUIRED_PROTOCOL, 2)
+        self.assertEqual(devtools.BRIDGE_FEATURE_ID, 24)
+        self.assertEqual(devtools.CARD_WRITE_FEATURE_ID, 31)
 
 
 class BridgeServer:
