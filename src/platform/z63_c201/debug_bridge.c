@@ -1367,6 +1367,17 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_i32(buf, cap, pos, state->fenestra_adapter.font_last_result);
         pos = diag_append_str(buf, cap, pos, " font_active=");
         pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->font_active, memory_order_acquire));
+        /* What GATE.CFG really delivered at boot vs. what the gate holds now:
+         * separates "the card never had the bit" from "the Port dropped it". */
+        pos = diag_append_str(buf, cap, pos, " gate_load=");
+        pos = diag_append_i32(buf, cap, pos,
+                              (int32_t)atomic_load_explicit(&state->gate_load_rc, memory_order_relaxed));
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_hex32(buf, cap, pos,
+                                atomic_load_explicit(&state->gate_en_mask_seen, memory_order_relaxed));
+        pos = diag_append_str(buf, cap, pos, " en_mask=");
+        pos = diag_append_hex32(buf, cap, pos,
+                                (uint32_t)state->fenestra_adapter.gate.enabled_mask);
     }
     pos = diag_append_str(buf, cap, pos, "\nassets_log_cave_read=");
     pos = diag_append_u64(buf, cap, pos, state->assets_log_cave_read);

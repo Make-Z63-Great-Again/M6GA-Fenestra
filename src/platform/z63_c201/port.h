@@ -251,6 +251,11 @@ typedef struct FxZ63PortState {
      * Memory only; never written to the card outside the existing DIAG dump. */
     _Atomic uint32_t last_act_code;
     _Atomic uint32_t last_act_tick;
+    /* Appended last: what host_state_load actually read from GATE.CFG
+     * (low 32 bits of enabled_mask, and the load result) so DIAG can tell
+     * "the card never had the bit" from "the Port dropped it later". */
+    _Atomic uint32_t gate_en_mask_seen;
+    _Atomic uint32_t gate_load_rc;
 } FxZ63PortState;
 
 /* last_act_code values (0 = none recorded yet). */

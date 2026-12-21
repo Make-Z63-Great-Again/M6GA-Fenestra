@@ -487,6 +487,17 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
     return Z63_GATE_OK;
 }
 
+/* Record what the gate loaded: DIAG tells a bit the card never had from a
+ * bit the Port dropped afterwards. */
+static void note_gate_load(uint64_t mask, int rc)
+{
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port)
+        return;
+    atomic_store_explicit(&port->gate_en_mask_seen, (uint32_t)mask, memory_order_relaxed);
+    atomic_store_explicit(&port->gate_load_rc, (uint32_t)rc, memory_order_relaxed);
+}
+
 static int host_state_load(void *ctx, int *out_master_on,
                            uint64_t *out_enabled_mask)
 {
@@ -525,7 +536,9 @@ static int host_state_load(void *ctx, int *out_master_on,
             }
             line = end ? end + 1 : 0;
         }
-        *out_master_on = master; *out_enabled_mask = mask; return 1;
+        *out_master_on = master; *out_enabled_mask = mask;
+        note_gate_load(mask, 1);
+        return 1;
     }
     int32_t fd = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
     if (fd < 0)
@@ -545,14 +558,17 @@ static int host_state_load(void *ctx, int *out_master_on,
     int master_on = 0;
     uint64_t enabled_mask = 0u;
     int rc = z63_gate_record_decode(raw, total, &master_on, &enabled_mask);
-    if (rc != Z63_GATE_OK)
+    if (rc != Z63_GATE_OK) {
+        note_gate_load(0u, rc);
         return rc;
+    }
     if (total != Z63_GATE_RECORD_BYTES ||
         memcmp(raw, "FXGT4\0\0", 8u) != 0) {
         atomic_store_explicit(&s_gate_upgrade_pending, 1u, memory_order_release);
     }
     *out_master_on = master_on;
     *out_enabled_mask = enabled_mask;
+    note_gate_load(enabled_mask, 1);
     return 1;
 }
 

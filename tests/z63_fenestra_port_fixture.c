@@ -2693,6 +2693,10 @@ int main(void) {
     assert(r5cam.fenestra_master_on == 1u);
     assert(fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
     assert(r5cam.fenestra_adapter.font_armed == 0);
+    /* DIAG can show that the card delivered bit 14 and the gate kept it. */
+    assert(atomic_load(&r5cam.gate_load_rc) == 1u);
+    assert(atomic_load(&r5cam.gate_en_mask_seen) == r5_mask);
+    assert((uint32_t)r5cam.fenestra_adapter.gate.enabled_mask == r5_mask);
     /* The boot arm failed; its rollback reports "nothing to restore" and
      * overwrites font_last_result, so the gate error is the visible trace. */
     assert(r5cam.fenestra_adapter.last_result == Z63_GATE_ERR_ARM);
