@@ -20,8 +20,6 @@ struct FxZ63PortState;
 #define FX_Z63_GYRO_RING_CAP 4096u
 #endif
 #define FX_Z63_GYRO_PATH_MAX 96u
-#define FX_Z63_GYRO_STEM_MAX 16u
-#define FX_Z63_GYRO_LINE_MAX 48u
 #define FX_Z63_GYRO_BUF_BYTES 2048u
 #define FX_Z63_GYRO_RESULT_NONE UINT32_C(0xffffffff)
 
