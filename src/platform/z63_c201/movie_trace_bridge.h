@@ -12,7 +12,6 @@ struct FxZ63PortState;
 
 #define FX_Z63_MEDIA_SUSPENDED UINT32_C(0x80005010)
 #define FX_Z63_MOVIE_MAX_HANDLES 16u
-#define FX_Z63_THERMAL_FLUSH_WATCHDOG_TICKS 150u
 
 /* Compatibility layout fields remain inside FxZ63PortState so no existing
  * field offset moves. The plugin owns their policy and publishes mirrors
@@ -38,12 +37,6 @@ typedef struct {
     int16_t peak_c;
     int16_t last_c;
 } FxZ63ThermalGuard;
-enum {
-    FX_Z63_WM_OK = 0,
-    FX_Z63_WM_STARVED,
-    FX_Z63_WM_OVER_DEMAND,
-    FX_Z63_WM_ERRORS,
-};
 typedef struct {
     uint32_t window_bytes;
     uint32_t window_ticks;
