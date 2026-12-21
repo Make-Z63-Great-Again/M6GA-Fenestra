@@ -49,6 +49,19 @@ class Z63ServiceTests(unittest.TestCase):
             "tests/z63_nraw_tier_fixture.c",
         ], ["-DFX_Z63_NRAW_HOST=1"])
 
+    def test_sdk_services_prores_and_nraw(self):
+        self.build_and_run("z63-sdk-prores-nraw-", [
+            "src/platform/z63_c201/sdk_services/z63_prores.c",
+            "src/platform/z63_c201/sdk_services/z63_nraw.c",
+            "tests/z63_prores_nraw_services_fixture.c",
+        ])
+
+    def test_sdk_services_prores_nraw_headers_hide_addresses(self):
+        for name in ("z63_prores.h", "z63_nraw.h"):
+            header = (ROOT / "src/platform/z63_c201/sdk_services" / name).read_text(
+                encoding="utf-8")
+            self.assertNotIn("uintptr_t", header, name)
+
     def test_assets_log_font_and_model_transactions(self):
         self.build_and_run("z63-assets-", [
             "src/platform/z63_c201/resources.c",
