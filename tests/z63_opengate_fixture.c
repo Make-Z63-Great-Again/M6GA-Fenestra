@@ -39,6 +39,10 @@ static void set16(uintptr_t address, uint16_t value) {
 static void set32(uintptr_t address, uint32_t value) {
     memcpy(at(address), &value, sizeof(value));
 }
+static void set64(uintptr_t address, uint64_t value) {
+    memcpy(at(address), &value, sizeof(value));
+}
+
 #define MOVIE_WORD UINT64_C(0xA048BB160)
 #define PIPE_STATE UINT64_C(0xA03D42100)
 #define PIPE_CLASS UINT64_C(0xA03D42108)
@@ -240,6 +244,57 @@ uint64_t fx_z63_og_stock_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
     return in && in[0] == 5u && in[1] - 4u >= 3u ? 10u : 3u;
 }
 
+/* ---- AF / zoom / display / lit under open gate (opengate_af.c) ---- */
+static int af_stock_calls;
+static int af_grid_zero_exists = 1;
+uint64_t fx_z63_af_stock_family(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return (uint32_t)a1 == 4u ? 3u : 1u;
+}
+uint64_t fx_z63_af_stock_prop(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return *(const uint32_t *)(uintptr_t)a1 == 0x2024u ? 1u : 0u;
+}
+uint64_t fx_z63_af_stock_grid(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    const uint32_t *req = (const uint32_t *)(uintptr_t)a0;
+    uint32_t *out = (uint32_t *)(uintptr_t)a1;
+    /* The area-0 record is all zero unless af_grid_zero_exists is set. */
+    uint32_t fill = req[3] == 0u && af_grid_zero_exists ? 0x11u : req[3] << 8;
+    for (uint32_t i = 0u; i < 7u; ++i) out[i] = fill | (fill ? i : 0u);
+    return 1u;
+}
+uint64_t fx_z63_af_stock_zoom_get(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return (uint32_t)a0 == 0x2024u ? 4u : 2u;
+}
+uint64_t fx_z63_af_stock_bounds(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return 7u;
+}
+uint64_t fx_z63_af_stock_disp(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return ((uint64_t)(uint32_t)a0 << 32) | (uint32_t)a1;
+}
+uint64_t fx_z63_af_stock_lit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                             uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
+    ++af_stock_calls;
+    return (uint32_t)a0 == 4u && (uint32_t)a1 != 6u ? 4u : 1u;
+}
+
 static void put_be32(uint8_t *p, uint32_t value) {
     p[0] = (uint8_t)(value >> 24);
     p[1] = (uint8_t)(value >> 16);
@@ -325,6 +380,7 @@ static void reset(void) {
     atomic_store_explicit(&host_port.fenestra_gate_enforced, 1u, memory_order_release);
     opengate_enabled = 1;
     h265_active = 0;
+    af_grid_zero_exists = 1;
     fx_z63_item51_init(&host_port.item51);
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON, memory_order_release);
     fx_test_z63_movie_state = 0u;
@@ -811,19 +867,99 @@ static void test_h265_geometry(void) {
     assert(dims[1] == 3432u);
 }
 
-struct { const char *name; void (*run)(void); } tests[] = {
-        {"plan_record", test_plan_record},         {"nraw_header", test_nraw_header},
-        {"frame_adapters", test_frame_adapters},   {"plan_kind_rule", test_plan_kind_rule},
-        {"sync", test_sync},                       {"value", test_value},
-        {"replan_raise_lower", test_replan_raise_lower}, {"plan_postfix", test_plan_postfix},
-        {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters},
-        {"h265_geometry", test_h265_geometry},
-        {"prores_opengate", test_prores_opengate}};
+/* AF, zoom, display size and lit points follow the latched N-RAW plan only:
+ * every adapter is stock without the latch (photo view, other formats) and
+ * for every value that is not the one the latch's rule names. */
+static void test_af_open_gate(void) {
+    uint32_t req[7], out[7], key = 0x2024u, area = 4u;
+    uint16_t bounds[6];
+#define AF_GRID_KINDS UINT64_C(0xA02B91E08)
+    /* Without a latch every adapter is stock. */
+    reset();
+    af_stock_calls = 0;
+    assert(fx_z63_af_family(10u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u);
+    assert(fx_z63_af_area(1u, (uintptr_t)&key, (uintptr_t)&area, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(area == 4u);
+    assert(fx_z63_af_zoom(0x2024u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 4u);
+    assert(fx_z63_af_disp(4u, 2u, 0u, 0u, 0u, 0u, 0u, 0u) == (UINT64_C(4) << 32 | 2u));
+    assert(fx_z63_af_lit(4u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 4u);
+    /* 6K latch: the latched size's plan types give family 0; 4K's do not. */
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    stock_slots(6u, FX_Z63_NRAW_RATE_30);
+    assert(fx_z63_af_family(10u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 0u);
+    assert(fx_z63_af_family(12u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 0u);
+    assert(fx_z63_af_family(11u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u);
+    assert(fx_z63_af_family(10u, 5u, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(fx_z63_af_family(9u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u);
+    /* AF area: property 0x2024 reading 4 becomes 0; other keys and areas stay. */
+    area = 4u;
+    assert(fx_z63_af_area(1u, (uintptr_t)&key, (uintptr_t)&area, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(area == 0u);
+    area = 2u;
+    (void)fx_z63_af_area(1u, (uintptr_t)&key, (uintptr_t)&area, 0u, 0u, 0u, 0u, 0u);
+    assert(area == 2u);
+    key = 0x2025u; area = 4u;
+    (void)fx_z63_af_area(1u, (uintptr_t)&key, (uintptr_t)&area, 0u, 0u, 0u, 0u, 0u);
+    assert(area == 4u);
+    key = 0x2024u;
+    /* Grid: an area-4 request reads the area-0 record where it exists. */
+    memset(req, 0, sizeof(req));
+    req[0] = 0xCu; req[2] = 3u; req[3] = 4u;              /* kind 2 via the table */
+    set64(AF_GRID_KINDS + 8u * 2u, 2u);
+    af_grid_zero_exists = 1;
+    assert(fx_z63_af_grid((uintptr_t)req, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(out[0] == 0x11u && req[3] == 4u);
+    /* No area-0 record: the area-4 record. */
+    af_grid_zero_exists = 0;
+    (void)fx_z63_af_grid((uintptr_t)req, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(out[0] == 0x400u);
+    /* Kind > 8: stock. Another area: stock. */
+    set64(AF_GRID_KINDS + 8u * 2u, 9u);
+    af_grid_zero_exists = 1;
+    (void)fx_z63_af_grid((uintptr_t)req, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(out[0] == 0x400u);
+    set64(AF_GRID_KINDS + 8u * 2u, 2u);
+    req[3] = 5u;
+    (void)fx_z63_af_grid((uintptr_t)req, (uintptr_t)out, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(out[0] == 0x500u);
+    /* Zoom area, display size, lit mode. */
+    assert(fx_z63_af_zoom(0x2024u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 0u);
+    assert(fx_z63_af_zoom(0x2025u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 2u);
+    assert(fx_z63_af_disp(4u, 2u, 0u, 0u, 0u, 0u, 0u, 0u) == 2u);
+    assert(fx_z63_af_disp(4u, 3u, 0u, 0u, 0u, 0u, 0u, 0u) == (UINT64_C(4) << 32 | 3u));
+    assert(fx_z63_af_lit(4u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 0u);
+    assert(fx_z63_af_lit(4u, 6u, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    assert(fx_z63_af_lit(3u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 1u);
+    /* Zoom bounds: the rear monitor's 16:9 source rectangle gets full rows;
+     * any other rectangle is left as stock wrote it. */
+    bounds[0] = 1024u; bounds[1] = 682u; bounds[2] = 0u; bounds[3] = 54u;
+    bounds[4] = 1024u; bounds[5] = 630u;
+    assert(fx_z63_af_bounds((uintptr_t)bounds, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 7u);
+    assert(bounds[3] == 0u && bounds[5] == 682u);
+    bounds[3] = 54u; bounds[5] = 630u; bounds[4] = 800u;
+    (void)fx_z63_af_bounds((uintptr_t)bounds, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    assert(bounds[3] == 54u && bounds[5] == 630u);
+    /* Readiness gone (no movie live view running): the latch is not in force. */
+    set32(MOVIE_WORD, 0u);
+    assert(fx_z63_af_zoom(0x2024u, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 4u);
+    assert(fx_z63_af_family(10u, 4u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u);
+    (void)af_stock_calls;
+}
 
 int main(void) {
     stock_words = calloc(1u, SPAN_BYTES);
     assert(stock_words);
     fx_z63_opengate_host_base = (uintptr_t)stock_words;
+    struct { const char *name; void (*run)(void); } tests[] = {
+        {"plan_record", test_plan_record},         {"nraw_header", test_nraw_header},
+        {"frame_adapters", test_frame_adapters},   {"plan_kind_rule", test_plan_kind_rule},
+        {"sync", test_sync},                       {"value", test_value},
+        {"replan_raise_lower", test_replan_raise_lower}, {"plan_postfix", test_plan_postfix},
+        {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters},
+        {"h265_geometry", test_h265_geometry},     {"af_open_gate", test_af_open_gate},
+        {"prores_opengate", test_prores_opengate}};
     for (uint32_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         current_test = (int)i;
         fprintf(stderr, "test %s\n", tests[i].name);
