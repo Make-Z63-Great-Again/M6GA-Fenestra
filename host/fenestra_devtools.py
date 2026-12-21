@@ -27,7 +27,7 @@ from fenestra_card_ptp import (
 
 REQUIRED_PROTOCOL = 2
 BRIDGE_FEATURE_ID = 24
-CARD_WRITE_FEATURE_ID = 28
+CARD_WRITE_FEATURE_ID = 31
 
 
 def _json_bytes(data):
@@ -275,8 +275,9 @@ def _require_write(status):
         raise RuntimeError("FDBG v2 required")
     if not status.get("write_enabled"):
         raise PermissionError(
-            "卡写入权限未开启：请在相机 Fenestra 菜单 > System 打开 Card write"
-            "（并确保调试桥已启用/模块已连接）。主机无法远程开启该权限。")
+            "Card write permission is disabled. Enable Card write in the camera"
+            " Fenestra > System menu and ensure the debug bridge is attached."
+            " The host cannot enable this permission remotely.")
 
 
 def command_put(args):
@@ -381,9 +382,8 @@ def _doctor_checks(bridge, *, require_write=False):
         "fenestra_total_bytes": FS_MAX_TOTAL_BYTES,
         "fs_chunk": FS_CHUNK,
     })
-    ok = all(c["pass"] for c in checks if c["name"] != "write_permission")
-    if require_write:
-        ok = ok and bool(status.get("write_enabled"))
+    optional = set() if require_write else {"write_permission", "gate_card_write"}
+    ok = all(c["pass"] for c in checks if c["name"] not in optional)
     return {"ok": ok, "status": status, "checks": checks,
             "flash_write_enabled": False, "nvm_write_enabled": False,
             "firmware_write_enabled": False, "arbitrary_memory_write_enabled": False}

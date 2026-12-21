@@ -137,7 +137,7 @@ static void test_gate_record_codec(void)
     assert(master == 1 && mask == UINT64_C(0x12345678));
     assert(z63_gate_record_decode(v1, sizeof(v1), &master, &mask) ==
            Z63_GATE_OK);
-    assert(master == 1 && mask == UINT64_C(0x01ffffff));
+    assert(master == 1 && mask == UINT64_C(0x01dfffff));
 
     raw[sizeof(raw) - 1u] ^= 1u;
     assert(z63_gate_record_decode(raw, sizeof(raw), &master, &mask) ==

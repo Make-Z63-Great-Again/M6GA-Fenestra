@@ -130,7 +130,8 @@ class FakeBridge:
         return {
             "feature_id": feature_id,
             "master_on": True,
-            "armed": True if master else (feature_id in (24, 28) and self.write_enabled),
+            "armed": True if master or feature_id == 24 else
+                      (feature_id == 31 and self.write_enabled),
             "visible": True,
             "persisted": True,
         }
@@ -466,6 +467,31 @@ class DevtoolsCliTests(unittest.TestCase):
                     self.assertEqual(bridge.files["GATE.CFG"], b"old-gate")
                     self.assertEqual(devtools.main(["audit"]), 0)
             self.assertTrue(any("rollback GATE.CFG" in line for line in bridge.audit))
+
+    def test_card_write_gate_uses_feature_31_and_is_optional_for_doctor(self):
+        bridge = FakeBridge()
+        calls = []
+        original = bridge.gate_get
+
+        def record(feature_id):
+            calls.append(feature_id)
+            return original(feature_id)
+
+        bridge.gate_get = record
+        self.assertEqual(devtools.CARD_WRITE_FEATURE_ID, 31)
+        self.assertEqual(devtools.BRIDGE_FEATURE_ID, 24)
+        self.assertTrue(devtools._doctor_checks(bridge)["ok"])
+        self.assertIn(31, calls)
+        self.assertNotIn(28, calls)
+
+        bridge.write_enabled = False
+        read_report = devtools._doctor_checks(bridge)
+        checks = {row["name"]: row["pass"] for row in read_report["checks"]}
+        self.assertTrue(read_report["ok"])
+        self.assertTrue(checks["gate_debug_bridge"])
+        self.assertFalse(checks["gate_card_write"])
+        self.assertFalse(checks["write_permission"])
+        self.assertFalse(devtools._doctor_checks(bridge, require_write=True)["ok"])
 
     def test_recording_and_no_space_refusals(self):
         bridge = FakeBridge()

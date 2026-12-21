@@ -445,6 +445,7 @@ static void test_catalog(void)
         if (catalog[i].id_code == Z63_FEATURE_DEBUG_BRIDGE) {
             assert(catalog[i].category == Z63_CATEGORY_SYSTEM);
             assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
+            assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
         }
         if (catalog[i].id_code == Z63_FEATURE_DEHAZE) {
             assert(strcmp(catalog[i].id, "dehaze") == 0);
@@ -522,7 +523,7 @@ static void test_catalog(void)
     assert((catalog[26].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
     assert(catalog[31].id_code == Z63_FEATURE_SAFE_FORMAT);
     assert(catalog[32].id_code == Z63_FEATURE_DEHAZE);
-    assert(catalog_default_mask() == UINT64_C(0x003244e0));
+    assert(catalog_default_mask() == UINT64_C(0x001244e0));
     printf("PASS catalog: stable IDs, hidden shells and confirmed menu entries\n");
 }
 

@@ -151,7 +151,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_DEBUG_BRIDGE, "debug_bridge", "z63.debug.bridge",
         "system.debug.bridge", Z63_EXT_KIND_DIAGNOSTIC,
-        0u,
+        Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_SETUP, 0u, 130, 0u, 0u, 0u,
         Z63_CATEGORY_SYSTEM
     },
