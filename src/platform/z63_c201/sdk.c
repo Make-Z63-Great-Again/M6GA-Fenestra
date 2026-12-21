@@ -146,6 +146,10 @@ extern FxResult z63_svc_opengate_select(FxZ63PortState *, uint32_t, uint32_t,
 extern FxResult z63_svc_opengate_clear(FxZ63PortState *) __attribute__((weak));
 extern FxResult z63_svc_opengate_status(FxZ63PortState *, uint32_t,
                                         FxZ63OpenGateStatus *) __attribute__((weak));
+extern FxResult fx_z63_opengate_resource(uint32_t, FxPlatformOwner *, uint64_t,
+                                         uint64_t *, const FxServiceRequest *,
+                                         FxServiceReply *);
+extern uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *);
 extern FxResult z63_svc_dehaze_preimage_check(void) __attribute__((weak));
 extern int z63_svc_dehaze_setting_preimage_ok(void) __attribute__((weak));
 extern uint32_t z63_svc_dehaze_setting_get(void) __attribute__((weak));
@@ -1124,6 +1128,7 @@ static FxResult z63_opengate_call(FxZ63PortState *port, const FxServiceRequest *
             FxZ63OpenGateStatus status;
             FxResult result = z63_svc_opengate_status(port, request.file_type, &status);
             if (result == FX_OK) {
+                status.revision = fx_z63_opengate_policy_revision(port);
                 memcpy(a->data, &status, sizeof(status));
                 a->bytes = (uint32_t)sizeof(status);
             }
@@ -1471,15 +1476,20 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         return z63_photo_enhance_call(port, q, a);
     }
     if (binding->address == Z63_OPENGATE) {
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-        /* The feature is default-off: with the switch off every op answers
-         * FX_CAPABILITY before any state is read or written. */
+        /* Detach and panic always run so a bound policy is retired and the
+         * stock geometry restored even if the feature gate has been pulled. */
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
+            return fx_z63_opengate_resource(op, owner, token, cookie, q, a);
+        /* The feature is default-off: with the switch off every other op
+         * answers FX_CAPABILITY before any state is read or written. */
         if (!gate_allows("nraw_opengate")) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        if (q && q->arg[2] == FX_Z63_OPENGATE_POLICY)
+            return fx_z63_opengate_resource(op, owner, token, cookie, q, a);
         return z63_opengate_call(port, q, a);
     }
     if (binding->address == Z63_DEHAZE) {

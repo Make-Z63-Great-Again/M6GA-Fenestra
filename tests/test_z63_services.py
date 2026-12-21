@@ -70,6 +70,7 @@ class Z63ServiceTests(unittest.TestCase):
             + (ROOT / "include/fenestra_nraw_service.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_prores_service.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_record_service.h").read_text(encoding="utf-8")
+            + (ROOT / "include/fenestra_opengate_service.h").read_text(encoding="utf-8")
         )
         self.assertNotIn("uintptr_t", header)
         self.assertNotIn("uint64_t address", header)

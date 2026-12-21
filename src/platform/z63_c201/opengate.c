@@ -118,13 +118,115 @@ static void og_st16(uintptr_t address, uint16_t value) {
     *(volatile uint16_t *)og_addr(address) = value;
 }
 
-static uint32_t og_plan_path(uintptr_t spec) {
-    if (!spec) return 0u;
+/* ---- published policy store ------------------------------------------- */
+
+static void og_policy_store(FxZ63PortState *port, const FxZ63OpenGatePolicy *p) {
+    FxZ63OpenGateHook *hook = &port->opengate_hook;
+    const uint32_t *src = (const uint32_t *)p;
+    const uint32_t count = (uint32_t)(sizeof(*p) / sizeof(uint32_t));
+    uint32_t sequence = atomic_load_explicit(&hook->sequence, memory_order_relaxed);
+    if (sequence >= UINT32_MAX - 2u)
+        sequence = 0u;
+    atomic_store_explicit(&hook->sequence, sequence + 1u, memory_order_release);
+    for (uint32_t i = 0u; i < count; ++i)
+        atomic_store_explicit(&hook->words[i], src[i], memory_order_relaxed);
+    atomic_store_explicit(&hook->valid, 1u, memory_order_relaxed);
+    atomic_store_explicit(&hook->sequence, sequence + 2u, memory_order_release);
+}
+
+static void og_policy_clear(FxZ63PortState *port) {
+    FxZ63OpenGateHook *hook = &port->opengate_hook;
+    uint32_t sequence = atomic_load_explicit(&hook->sequence, memory_order_relaxed);
+    if (sequence >= UINT32_MAX - 2u)
+        sequence = 0u;
+    atomic_store_explicit(&hook->sequence, sequence + 1u, memory_order_release);
+    atomic_store_explicit(&hook->valid, 0u, memory_order_relaxed);
+    atomic_store_explicit(&hook->owner, 0u, memory_order_release);
+    atomic_store_explicit(&hook->generation, 0u, memory_order_release);
+    atomic_store_explicit(&hook->detached, 0u, memory_order_release);
+    atomic_store_explicit(&hook->lease, 0u, memory_order_release);
+    atomic_store_explicit(&hook->sequence, sequence + 2u, memory_order_release);
+}
+
+/* One copy attempt: a hook that races a policy write fails closed for that
+ * call and reads the new policy on the next one. */
+static int og_policy_load(const FxZ63PortState *port, FxZ63OpenGatePolicy *out) {
+    if (!port || !out)
+        return 0;
+    const FxZ63OpenGateHook *hook = &port->opengate_hook;
+    uint32_t sequence = atomic_load_explicit(&hook->sequence, memory_order_acquire);
+    if (!sequence || (sequence & 1u) ||
+        !atomic_load_explicit(&hook->valid, memory_order_acquire) ||
+        atomic_load_explicit(&hook->detached, memory_order_acquire))
+        return 0;
+    uint32_t *dst = (uint32_t *)out;
+    const uint32_t count = (uint32_t)(sizeof(*out) / sizeof(uint32_t));
+    for (uint32_t i = 0u; i < count; ++i)
+        dst[i] = atomic_load_explicit(&hook->words[i], memory_order_relaxed);
+    atomic_thread_fence(memory_order_acquire);
+    return atomic_load_explicit(&hook->sequence, memory_order_acquire) == sequence &&
+           !atomic_load_explicit(&hook->detached, memory_order_acquire);
+}
+
+static int og_policy_ready(const FxZ63PortState *port) {
+    if (!port)
+        return 0;
+    const FxZ63OpenGateHook *hook = &port->opengate_hook;
+    uint32_t sequence = atomic_load_explicit(&hook->sequence, memory_order_acquire);
+    if (!sequence || (sequence & 1u) ||
+        !atomic_load_explicit(&hook->valid, memory_order_acquire) ||
+        atomic_load_explicit(&hook->detached, memory_order_acquire))
+        return 0;
+    atomic_thread_fence(memory_order_acquire);
+    return atomic_load_explicit(&hook->sequence, memory_order_acquire) == sequence &&
+           !atomic_load_explicit(&hook->detached, memory_order_acquire);
+}
+
+/* Only checks that keep the hooks in bounds: reserved words must be zero,
+ * the classifier range ordered, and the frame-row add cannot wrap. */
+static int og_policy_valid(const FxZ63OpenGatePolicy *p) {
+    if (!p)
+        return 0;
+    if (p->reserved[0] || p->reserved[1] || p->reserved[2] || p->reserved[3])
+        return 0;
+    if (p->classify_first > p->classify_last)
+        return 0;
+    return p->frame_add && p->frame_add <= 0x100u &&
+           p->frame8_first <= p->frame8_last &&
+           p->frame10_first <= p->frame10_last &&
+           p->frame8_last <= UINT32_MAX - p->frame_add &&
+           p->frame10_last <= UINT32_MAX - p->frame_add;
+}
+
+static void og_bytes_copy(void *dst, const void *src, uint32_t bytes) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    for (uint32_t i = 0u; i < bytes; ++i)
+        d[i] = s[i];
+}
+
+uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *port) {
+    return port ? atomic_load_explicit(&port->opengate_hook.revision,
+                                       memory_order_acquire)
+                : 0u;
+}
+
+static uint32_t og_revision_bump(FxZ63PortState *port) {
+    uint32_t revision = fx_z63_opengate_policy_revision(port);
+    if (revision != UINT32_MAX)
+        revision += 1u;
+    atomic_store_explicit(&port->opengate_hook.revision, revision, memory_order_release);
+    return revision;
+}
+
+static uint32_t og_plan_path(uintptr_t spec, const FxZ63OpenGatePolicy *p) {
+    if (!spec || og_ld32(spec + 4u) != p->plan_area)
+        return 0u;
     uint32_t type = og_ld32(spec);
-    if (og_ld32(spec + 4u) != 4u) return 0u;
-    if (type == 5u || type == 6u || type == 9u || type == 10u || type == 12u)
+    uint32_t bit = type < 32u ? 1u << type : 0u;
+    if (bit & p->plan_6k_mask)
         return FX_Z63_NRAW_OPENGATE_6K;
-    if (type == 11u || type == 13u)
+    if (bit & p->plan_4k_mask)
         return FX_Z63_NRAW_OPENGATE_4K;
     return 0u;
 }
@@ -165,7 +267,8 @@ static void og_rec6_rows(uint16_t value) {
 
 int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
                                     uintptr_t open_block, uint32_t kind) {
-    if (!record || !stock_block || !open_block ||
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!record || !stock_block || !open_block || !port || !og_policy_ready(port) ||
         (kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K))
         return 0;
     if (!og_block_known(record + OG_RECORD_BLOCK_OFF, stock_block, open_block))
@@ -247,8 +350,10 @@ static int og_nraw_ifd(uint8_t *value, uint32_t bytes, uint32_t kind, uint8_t **
 }
 
 int fx_z63_opengate_fix_nraw_header(uintptr_t address, uint32_t kind) {
-    if (!address || (kind != FX_Z63_NRAW_OPENGATE_4K &&
-                     kind != FX_Z63_NRAW_OPENGATE_6K))
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!address || !port || !og_policy_ready(port) ||
+        (kind != FX_Z63_NRAW_OPENGATE_4K &&
+         kind != FX_Z63_NRAW_OPENGATE_6K))
         return 0;
     uint8_t *buf = (uint8_t *)og_addr(address);
     if (og_be32(buf) != OG_NRAW_BUFFER_SIZE ||
@@ -332,17 +437,20 @@ static FxZ63Item51 *og_state(void) {
     return port ? &port->item51 : 0;
 }
 
-static int og_running_movie(void) {
+static int og_running_movie(const FxZ63OpenGatePolicy *p) {
     uint32_t c = og_ld32(OG_PIPE_CLASS);
-    return og_ld32(OG_PIPE_STATE) == 2u && c < 32u && ((0xFC0u >> c) & 1u);
+    return og_ld32(OG_PIPE_STATE) == p->pipe_running &&
+           c >= p->pipe_class_first && c <= p->pipe_class_last;
 }
 
 /* THE reader rule: the latched kind while the plan it describes is in force
  * (readiness 1, or the plan mode while movie live view keeps running, e.g.
  * after a card pull), else 0. */
 uint32_t fx_z63_opengate_plan_kind(void) {
-    FxZ63Item51 *state = og_state();
-    if (!state) return 0u;
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63Item51 *state = port ? &port->item51 : 0;
+    FxZ63OpenGatePolicy p;
+    if (!state || !og_policy_load(port, &p)) return 0u;
     uint32_t kind = atomic_load_explicit(&state->opengate_latch, memory_order_acquire);
     if (kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) return 0u;
     /* The latch belongs to the movie file type it was raised for; once the
@@ -351,7 +459,7 @@ uint32_t fx_z63_opengate_plan_kind(void) {
         og_ld32(OG_SLOT_FILE_TYPE))
         return 0u;
     uint32_t mode = atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
-    if (og_ld32(OG_MOVIE_WORD) != 1u && !(mode && og_running_movie())) return 0u;
+    if (og_ld32(OG_MOVIE_WORD) != p.movie_ready && !(mode && og_running_movie(&p))) return 0u;
     return kind;
 }
 
@@ -367,22 +475,25 @@ uint64_t fx_z63_opengate_value(uint32_t stock, uint32_t open, uint32_t size) {
  * raised for, its size slot equal to the kind, a 30/25/24p rate. Without
  * this a stale latch would follow a setting the user has already left. */
 int fx_z63_opengate_slots_allow(uint32_t kind) {
-    FxZ63Item51 *state = og_state();
-    if (!state) return 0;
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63Item51 *state = port ? &port->item51 : 0;
+    FxZ63OpenGatePolicy p;
+    if (!state || !og_policy_load(port, &p)) return 0;
     uint32_t file_type = atomic_load_explicit(&state->opengate_file_type, memory_order_acquire);
     uint32_t live_type = og_ld32(OG_SLOT_FILE_TYPE);
     if (live_type != file_type) return 0;
     uint32_t rate = 0u;
-    if (file_type == FX_Z63_OPENGATE_FILE_NRAW) {
+    if (file_type == p.file_nraw) {
         if (og_ld32(OG_SLOT_KEY_0F4E) != kind) return 0;
         rate = og_ld32(OG_SLOT_KEY_0F50);
     } else {
         /* ProRes: the plan kind comes from the stock plan path (checked by
          * the plan post-fix) and the menu choice; here only the stock
          * admission range is required. The rate is the menu's. */
-        uint32_t base = file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ? 1u : 3u;
-        if (og_ld32(OG_PRORES_SIZE) - base > 2u ||
-            og_ld32(OG_PRORES_RATE) - base > 2u)
+        uint32_t base = file_type == p.file_prores_422 ? p.prores_422_base
+                                                       : p.prores_raw_base;
+        if (og_ld32(OG_PRORES_SIZE) - base > p.prores_request_span ||
+            og_ld32(OG_PRORES_RATE) - base > p.prores_request_span)
             return 0;
         rate = atomic_load_explicit(&state->opengate_rate, memory_order_acquire);
     }
@@ -402,6 +513,10 @@ uint32_t fx_z63_opengate_latched_file_type(void) {
 int fx_z63_opengate_prores_geometry(uint32_t file_type, uint32_t kind,
                                     uint32_t *stock_width, uint32_t *stock_height,
                                     uint32_t *open_height) {
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!stock_width || !stock_height || !open_height || !port ||
+        !og_policy_ready(port))
+        return 0;
     if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) {
         if (kind == FX_Z63_NRAW_OPENGATE_6K) {
             *stock_width = 5376u; *stock_height = 3024u; *open_height = 3584u;
@@ -479,23 +594,98 @@ static void og_latch(FxZ63Item51 *state, uint32_t kind, uint32_t mode) {
         atomic_store_explicit(&state->opengate_plan_mode, 1u, memory_order_release);
 }
 
+/* Restore the stock geometry and drop the policy once no recording is in
+ * flight. Returns 1 when the hook was retired, 0 when restore must wait. */
+static int og_policy_restore(FxZ63PortState *port) {
+    if (!port)
+        return 0;
+    if (!atomic_load_explicit(&port->opengate_hook.detached, memory_order_acquire))
+        return 0;
+    if (og_ld32(OG_MOVIE_WORK) != 0u || og_ld32(OG_MOVIE_OUT) != 0u)
+        return 0;
+    if (!og_fix_enter())
+        return 0;
+    FxZ63Item51 *state = og_state();
+    if (state)
+        og_latch(state, 0u, 0u);
+    atomic_thread_fence(memory_order_seq_cst);
+    (void)fx_z63_opengate_sync(0u);
+    og_policy_clear(port);
+    og_fix_leave();
+    return 1;
+}
+
+FxResult fx_z63_opengate_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token,
+                                  uint64_t *cookie, const FxServiceRequest *q,
+                                  FxServiceReply *a) {
+    (void)cookie;
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !owner)
+        return FX_ARGUMENT;
+    FxZ63OpenGateHook *hook = &port->opengate_hook;
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+        if (atomic_load_explicit(&hook->valid, memory_order_acquire) &&
+            (atomic_load_explicit(&hook->lease, memory_order_acquire) != token ||
+             atomic_load_explicit(&hook->owner, memory_order_acquire) != owner->owner ||
+             atomic_load_explicit(&hook->generation, memory_order_acquire) !=
+                 owner->generation))
+            return FX_STALE;
+        if (atomic_load_explicit(&hook->valid, memory_order_acquire)) {
+            atomic_store_explicit(&hook->detached, 1u, memory_order_release);
+            (void)og_policy_restore(port);
+        }
+        return FX_OK;
+    }
+    if (op != FX_RESOURCE_CALL)
+        return FX_ARGUMENT;
+    if (!q || !a || q->arg[3] || q->arg[2] != FX_Z63_OPENGATE_POLICY)
+        return FX_ARGUMENT;
+    a->bytes = 0u;
+    FxZ63OpenGatePolicySet set;
+    if (q->bytes != (uint32_t)sizeof(set))
+        return FX_ARGUMENT;
+    og_bytes_copy(&set, q->data, (uint32_t)sizeof(set));
+    if (set.expected_revision != fx_z63_opengate_policy_revision(port))
+        return FX_STALE;
+    if (!og_policy_valid(&set.p))
+        return FX_ARGUMENT;
+    if (atomic_load_explicit(&hook->valid, memory_order_acquire) &&
+        !atomic_load_explicit(&hook->detached, memory_order_acquire) &&
+        (atomic_load_explicit(&hook->lease, memory_order_acquire) != token ||
+         atomic_load_explicit(&hook->owner, memory_order_acquire) != owner->owner ||
+         atomic_load_explicit(&hook->generation, memory_order_acquire) !=
+             owner->generation))
+        return FX_STALE;
+    og_policy_store(port, &set.p);
+    atomic_store_explicit(&hook->owner, owner->owner, memory_order_release);
+    atomic_store_explicit(&hook->generation, owner->generation, memory_order_release);
+    atomic_store_explicit(&hook->lease, token, memory_order_release);
+    atomic_store_explicit(&hook->detached, 0u, memory_order_release);
+    a->value[0] = og_revision_bump(port);
+    return FX_OK;
+}
+
 /* 1 when the stock plan took a branch that writes a record (everything except
  * the fall-through at 0x4105D290), replicated from its jump table. The record
  * is rewritten on every such call, so the latch follows that call. */
-static uint32_t og_plan_selects(uintptr_t spec, uint32_t flags) {
+static uint32_t og_plan_selects(uintptr_t spec, uint32_t flags,
+                                const FxZ63OpenGatePolicy *p) {
     if (!spec) return 0u;
     uint32_t type = og_ld32(spec), area = og_ld32(spec + 4u);
     uint32_t bit = type < 32u ? 1u << type : 0u;
-    if (bit & (1u << 0 | 1u << 1 | 1u << 23)) return 1u;
-    if (bit & (1u << 2 | 1u << 3 | 1u << 4 | 1u << 8)) {
-        if (og_ld32(spec + 8u) >= 2u) return area == 4u || area == 5u;
-        if (bit & (1u << 4 | 1u << 8)) return area == 4u;
-    } else if (bit & (1u << 5 | 1u << 10 | 1u << 12)) {
-        return area == 4u;
-    } else if (bit & (1u << 6 | 1u << 9 | 1u << 11 | 1u << 13)) {
-        return area == 4u || area == 5u;
+    if (bit & p->select_always_mask) return 1u;
+    if (bit & p->select_ext_mask) {
+        if (og_ld32(spec + 8u) >= p->select_ext_min)
+            return area < 32u && ((p->select_ext_areas_mask >> area) & 1u) ? 1u : 0u;
+        if (bit & p->select_noext_area4_mask)
+            return area == p->plan_area ? 1u : 0u;
+    } else if (bit & p->select_area4_mask) {
+        return area == p->plan_area ? 1u : 0u;
+    } else if (bit & p->select_area45_mask) {
+        return (area == p->plan_area || area == p->plan_area + 1u) ? 1u : 0u;
     }
-    return (flags & 1u) && area <= 1u;
+    return ((flags & p->select_flags_mask) != 0u &&
+            area <= p->select_fallback_max_area) ? 1u : 0u;
 }
 
 uint64_t fx_z63_frame_row_state(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -524,9 +714,11 @@ uint64_t fx_z63_frame_select(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     uint32_t type = fx_z63_menu_file_type(), row = (uint32_t)a3;
     if (port)
         (void)fx_z63_item51_choose_opengate_row(port, type, row);
-    if ((type == 2u && row >= 0x3109u && row <= 0x310bu) ||
-        (type == 3u && row >= 0x311au && row <= 0x311cu))
-        a3 = (uint64_t)(row + 7u);
+    FxZ63OpenGatePolicy p;
+    if (port && og_policy_load(port, &p) &&
+        ((type == p.file_h265_8 && row >= p.frame8_first && row <= p.frame8_last) ||
+         (type == p.file_h265_10 && row >= p.frame10_first && row <= p.frame10_last)))
+        a3 = (uint64_t)(row + p.frame_add);
     return fx_z63_og_stock_lookup(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
@@ -541,10 +733,14 @@ uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     FxZ63PortState *port = fx_z63_port_state();
     FxZ63Item51 *state = port ? &port->item51 : 0;
-    if (state && !fx_z63_record_h265_active() &&
+    if (port && atomic_load_explicit(&port->opengate_hook.detached,
+                                     memory_order_acquire))
+        (void)og_policy_restore(port);
+    FxZ63OpenGatePolicy p;
+    if (state && port && og_policy_load(port, &p) && !fx_z63_record_h265_active() &&
         !og_ld32(OG_MOVIE_WORK) && !og_ld32(OG_MOVIE_OUT) && og_fix_enter()) {
         uint32_t mode = atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
-        if (og_ld32(OG_MOVIE_WORD) == 1u) {
+        if (og_ld32(OG_MOVIE_WORD) == p.movie_ready) {
             uint32_t want = 0u;
             (void)fx_z63_item51_opengate(port, og_ld32(OG_SLOT_FILE_TYPE), &want, 0);
             if (want && !fx_z63_opengate_slots_allow(want)) want = 0u;
@@ -572,12 +768,19 @@ uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
  * off and the tables to stock. */
 uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    FxZ63Item51 *state = og_state();
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63Item51 *state = port ? &port->item51 : 0;
+    if (port && atomic_load_explicit(&port->opengate_hook.detached,
+                                     memory_order_acquire))
+        (void)og_policy_restore(port);
+    FxZ63OpenGatePolicy p;
+    if (!state || !port || !og_policy_load(port, &p))
+        return fx_z63_og_stock_plan(a0, a1, a2, a3, a4, a5, a6, a7);
     uintptr_t spec = (uintptr_t)a2;
-    uint32_t selects = state ? og_plan_selects(spec, (uint32_t)a1) : 0u;
+    uint32_t selects = og_plan_selects(spec, (uint32_t)a1, &p);
     uint64_t result = fx_z63_og_stock_plan(a0, a1, a2, a3, a4, a5, a6, a7);
     if (!selects || !og_fix_enter()) return result;
-    uint32_t path = og_plan_path(spec);
+    uint32_t path = og_plan_path(spec, &p);
     if (fx_z63_record_h265_active()) {
         if (path == FX_Z63_NRAW_OPENGATE_6K && result == (uint64_t)OG_REC6)
             (void)fx_z63_opengate_fix_plan_record(OG_REC6, OG_BLOCK_STOCK,
@@ -588,7 +791,7 @@ uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     }
     uint32_t kind = atomic_load_explicit(&state->opengate_latch, memory_order_acquire);
     uint32_t mode = atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
-    if (og_ld32(OG_MOVIE_WORD) != 1u && !(mode && og_running_movie())) {
+    if (og_ld32(OG_MOVIE_WORD) != p.movie_ready && !(mode && og_running_movie(&p))) {
         if (!path) {
             if (mode) og_latch(state, 0u, 0u);
             atomic_thread_fence(memory_order_seq_cst);
@@ -683,10 +886,14 @@ uint64_t fx_z63_opengate_prores_raw_container(uint64_t a0, uint64_t a1, uint64_t
  * fixed after they were written, under the same one-writer gate. */
 uint64_t fx_z63_opengate_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    uint32_t path = og_plan_path((uintptr_t)a0);
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63OpenGatePolicy p;
+    int have = port && og_policy_load(port, &p);
+    uint32_t path = have ? og_plan_path((uintptr_t)a0, &p) : 0u;
     uint64_t result = fx_z63_og_stock_dims(a0, a1, a2, a3, a4, a5, a6, a7);
     uintptr_t out = (uintptr_t)a1;
-    if (path != FX_Z63_NRAW_OPENGATE_6K || !(uint32_t)result || !out || !og_fix_enter())
+    if (!have || path != FX_Z63_NRAW_OPENGATE_6K || !(uint32_t)result || !out ||
+        !og_fix_enter())
         return result;
     int h265 = fx_z63_record_h265_active();
     if ((h265 || (fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K &&
@@ -701,7 +908,9 @@ uint64_t fx_z63_opengate_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
 uint64_t fx_z63_opengate_sens(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint64_t result = fx_z63_og_stock_memcpy(a0, a1, a2, a3, a4, a5, a6, a7);
-    if ((uintptr_t)a0 != OG_SENS_COPY2 || a2 != 0x78u || !og_fix_enter())
+    FxZ63PortState *port = fx_z63_port_state();
+    if ((uintptr_t)a0 != OG_SENS_COPY2 || a2 != 0x78u || !port ||
+        !og_policy_ready(port) || !og_fix_enter())
         return result;
     int h265 = fx_z63_record_h265_active();
     uint32_t kind = fx_z63_opengate_plan_kind();
@@ -757,14 +966,16 @@ uint64_t fx_z63_opengate_leaf_eb40(uint64_t a0, uint64_t a1, uint64_t a2, uint64
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uintptr_t in = (uintptr_t)a0, out = (uintptr_t)a1;
     uint64_t result = fx_z63_og_stock_leaf_eb40(a0, a1, a2, a3, a4, a5, a6, a7);
-    if (fx_z63_record_h265_active() && og_apart(in, out) && !og_in8(in) &&
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !og_policy_ready(port) || !og_apart(in, out)) return result;
+    if (fx_z63_record_h265_active() && !og_in8(in) &&
         og_ld32(in + 4u) == 3u &&
         !(og_leaf_base(in) && og_ld32(in + 0x20u) == 4u) &&
         og_ld16(out) == 6064u && og_ld16(out + 2u) == 3432u) {
         og_st16(out + 2u, 4040u);
         return result;
     }
-    if (fx_z63_opengate_plan_kind() != FX_Z63_NRAW_OPENGATE_4K || !og_apart(in, out) ||
+    if (fx_z63_opengate_plan_kind() != FX_Z63_NRAW_OPENGATE_4K ||
         !og_leaf_base(in) || og_ld32(in + 0x20u) != 4u)
         return result;
     if (og_ld16(out) == 4040u && og_ld16(out + 2u) == 2288u) og_st16(out + 2u, 2692u);
@@ -776,7 +987,9 @@ uint64_t fx_z63_opengate_leaf_ebc0(uint64_t a0, uint64_t a1, uint64_t a2, uint64
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uintptr_t in = (uintptr_t)a0, out = (uintptr_t)a1;
     uint64_t result = fx_z63_og_stock_leaf_ebc0(a0, a1, a2, a3, a4, a5, a6, a7);
-    if (fx_z63_record_h265_active() && og_apart(in, out) && !og_in8(in) &&
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !og_policy_ready(port) || !og_apart(in, out)) return result;
+    if (fx_z63_record_h265_active() && !og_in8(in) &&
         og_ld32(in + 4u) == 3u && og_ld16(out) == 6064u &&
         og_ld16(out + 2u) == 3432u) {
         og_st16(out + 2u, 4040u);
@@ -784,7 +997,7 @@ uint64_t fx_z63_opengate_leaf_ebc0(uint64_t a0, uint64_t a1, uint64_t a2, uint64
     }
     uint32_t kind = fx_z63_opengate_plan_kind();
     if ((kind != FX_Z63_NRAW_OPENGATE_4K && kind != FX_Z63_NRAW_OPENGATE_6K) ||
-        !og_apart(in, out) || !og_leaf_base(in))
+        !og_leaf_base(in))
         return result;
     if (kind == FX_Z63_NRAW_OPENGATE_4K && og_ld32(in + 0x20u) == 4u &&
         og_ld16(out) == 4040u && og_ld16(out + 2u) == 2276u)
@@ -800,7 +1013,9 @@ uint64_t fx_z63_opengate_leaf_ec38(uint64_t a0, uint64_t a1, uint64_t a2, uint64
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uintptr_t in = (uintptr_t)a0, out = (uintptr_t)a1;
     uint64_t result = fx_z63_og_stock_leaf_ec38(a0, a1, a2, a3, a4, a5, a6, a7);
-    if (fx_z63_opengate_plan_kind() != FX_Z63_NRAW_OPENGATE_4K || !og_apart(in, out) ||
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !og_policy_ready(port) || !og_apart(in, out) ||
+        fx_z63_opengate_plan_kind() != FX_Z63_NRAW_OPENGATE_4K ||
         !og_leaf_base(in) || og_ld32(in + 0x20u) != 4u)
         return result;
     if (og_ld16(out + 2u) == 2268u &&
@@ -836,12 +1051,14 @@ uint64_t fx_z63_opengate_leaf_ee00(uint64_t a0, uint64_t a1, uint64_t a2, uint64
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uintptr_t in = (uintptr_t)a0, out = (uintptr_t)a1;
     uint64_t result = fx_z63_og_stock_leaf_ee00(a0, a1, a2, a3, a4, a5, a6, a7);
-    if (fx_z63_record_h265_active() && og_apart(in, out) && og_hv_ee00_path(in) &&
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !og_policy_ready(port) || !og_apart(in, out)) return result;
+    if (fx_z63_record_h265_active() && og_hv_ee00_path(in) &&
         og_ld16(out) == 5760u && og_ld16(out + 2u) == 3240u) {
         og_st16(out + 2u, 3840u);
         return result;
     }
-    if (fx_z63_opengate_plan_kind() != FX_Z63_NRAW_OPENGATE_6K || !og_apart(in, out) ||
+    if (fx_z63_opengate_plan_kind() != FX_Z63_NRAW_OPENGATE_6K ||
         !og_ee00_path(in))
         return result;
     if (og_ld16(out) == 6048u && og_ld16(out + 2u) == 3402u) og_st16(out + 2u, 4032u);
@@ -873,13 +1090,18 @@ uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
     uint64_t mapped = result;
     uint32_t in0 = in ? og_ld32(in) : 0u;
     uint32_t in4 = in ? og_ld32(in + 4u) : 0u;
-    uint32_t kind = fx_z63_opengate_plan_kind();
-    if (((kind == FX_Z63_NRAW_OPENGATE_4K || kind == FX_Z63_NRAW_OPENGATE_6K) ||
-         fx_z63_record_h265_active()) &&
-        in && in0 == 5u &&
-        (uint32_t)result >= 10u && (uint32_t)result <= 13u) {
-        mapped = 8u;
-        atomic_fetch_add_explicit(&s_og_cls_hits, 1u, memory_order_relaxed);
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63OpenGatePolicy p;
+    if (port && og_policy_load(port, &p)) {
+        uint32_t kind = fx_z63_opengate_plan_kind();
+        if (((kind == FX_Z63_NRAW_OPENGATE_4K || kind == FX_Z63_NRAW_OPENGATE_6K) ||
+             fx_z63_record_h265_active()) &&
+            in && in0 == p.classify_in0 &&
+            (uint32_t)result >= p.classify_first &&
+            (uint32_t)result <= p.classify_last) {
+            mapped = p.classify_mode;
+            atomic_fetch_add_explicit(&s_og_cls_hits, 1u, memory_order_relaxed);
+        }
     }
     atomic_store_explicit(&s_og_cls_in0, in0, memory_order_relaxed);
     atomic_store_explicit(&s_og_cls_in4, in4, memory_order_relaxed);

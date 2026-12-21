@@ -1,7 +1,26 @@
 #ifndef FENESTRA_Z63_OPEN_GATE_H
 #define FENESTRA_Z63_OPEN_GATE_H
 
+#include "fenestra_opengate_service.h"
+#include "fenestra_platform.h"
+#include <stdatomic.h>
 #include <stdint.h>
+
+struct FxZ63PortState;
+
+/* Appended at the tail of FxZ63PortState: the single validated Open Gate
+ * policy published once by the opengate WLM. One seqlock covers the whole
+ * compact policy so a hook reads either a complete policy or fails closed. */
+typedef struct {
+    _Atomic uint32_t sequence, valid, revision;
+    _Atomic uint32_t owner, generation, detached;
+    _Atomic uint64_t lease;
+    _Atomic uint32_t words[sizeof(FxZ63OpenGatePolicy) / sizeof(uint32_t)];
+} FxZ63OpenGateHook;
+
+FxResult fx_z63_opengate_resource(uint32_t, FxPlatformOwner *, uint64_t, uint64_t *,
+                                  const FxServiceRequest *, FxServiceReply *);
+uint32_t fx_z63_opengate_policy_revision(struct FxZ63PortState *);
 
 uint64_t fx_z63_frame_row_state(uint64_t, uint64_t, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t, uint64_t);
