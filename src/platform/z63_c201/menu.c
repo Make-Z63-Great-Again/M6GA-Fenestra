@@ -121,6 +121,8 @@ typedef struct {
     FxNativeMenu own_page_menu;
     FxZ63Menu2Slot *decl_own[Z63_MENU2_ROWS];
     uint32_t decl_own_count, decl_own_built, decl_dirty;
+    uint32_t decl_own_owner, decl_own_page_id;
+    uint64_t decl_own_sig;
     uint64_t decl_signature;
     /* Category page (1..4) the user last entered via fx_z63_menu_page. */
     uint32_t decl_active_category;
@@ -977,25 +979,69 @@ static void sync_declared_pages(FxZ63Menu *state) {
 /* Port-owned page listing one plugin's own rows. It is rebuilt on entry, so
  * a plugin that disappeared leaves nothing behind: the caller answers 0 and
  * the stock router keeps the user on the category page. */
+static void sync_own_page_radio(FxZ63Menu *state) {
+    if (!state || !state->decl_own_count) return;
+    int32_t sel = -1;
+    for (uint32_t i = 0u; i < state->decl_own_count; ++i) {
+        FxZ63Menu2Slot *s = state->decl_own[i];
+        int is_on = (s && s->in_use &&
+                     s->control == FX_Z63_MENU2_CONTROL_RADIO &&
+                     s->value == 1u) ? 1 : 0;
+        if (is_on && sel < 0) sel = (int32_t)i;
+        state->own_page_menu.rows[i].word[4] =
+            (state->own_page_menu.rows[i].word[4] & ~UINT32_C(1)) | (uint32_t)is_on;
+    }
+    if (sel >= 0) {
+        state->own_page_menu.page.selected = (uint16_t)sel;
+        state->own_page_menu.page.tail = 0u;
+    }
+}
+
+void fx_z63_menu_radio_sync(FxZ63PortState *owner, uint32_t plugin_owner) {
+    if (!owner) return;
+    uintptr_t mp = atomic_load_explicit(&owner->menu, memory_order_acquire);
+    if (!mp) return;
+    FxZ63Menu *state = (FxZ63Menu *)mp;
+    if (!atomic_load_explicit(&state->ready, memory_order_acquire)) return;
+    if (state->decl_own_owner == plugin_owner && state->decl_own_count)
+        sync_own_page_radio(state);
+}
+
 static uint32_t own_row_select(void *context);
 static int build_own_page(FxZ63Menu *state, uint32_t owner, uint32_t page_id,
                           uint32_t title_text, uint32_t parent_page) {
     FxNativeEntry entries[Z63_MENU2_ROWS];
     uint32_t help[Z63_MENU2_ROWS];
     uint32_t count = z63_menu2_own_page(state->owner, owner, state->decl_own, Z63_MENU2_ROWS);
+    state->decl_own_count = count;
+    if (!count) {
+        state->decl_own_owner = 0u;
+        state->decl_own_page_id = 0u;
+        state->decl_own_sig = 0u;
+        return 0;
+    }
+    uint64_t sig = ((uint64_t)owner << 32) ^ ((uint64_t)page_id << 16) ^
+                   ((uint64_t)parent_page << 8) ^ (uint64_t)count;
+    for (uint32_t i = 0u; i < count; ++i)
+        sig = (sig * UINT64_C(1099511628211)) ^ (uint64_t)(state->decl_own[i]->text_slot + 1u);
+    /* Avoid rebuilding (and resetting cursor) when nothing structurally changed. */
+    if (state->decl_own_owner == owner && state->decl_own_page_id == page_id &&
+        state->decl_own_sig == sig && state->own_page_menu.page.identity != 0u) {
+        sync_own_page_radio(state);
+        return 1;
+    }
     for (uint32_t i = 0u; i < count; ++i) {
         FxZ63Menu2Text ids;
         z63_menu2_text_ids(state->decl_own[i], &ids);
         entries[i].text = ids.title;
         entries[i].row = 0x7fc0u + state->decl_own[i]->text_slot;
         entries[i].submenu = 0u;
-        entries[i].value = 0u;
+        entries[i].value = (state->decl_own[i]->control == FX_Z63_MENU2_CONTROL_RADIO &&
+                            state->decl_own[i]->value == 1u) ? 1u : 0u;
         entries[i].action = (uintptr_t)own_row_select;
         entries[i].next = page_id;
         help[i] = ids.help;
     }
-    state->decl_own_count = count;
-    if (!count) return 0;
     const uintptr_t callbacks[5] = {
         (uintptr_t)handled, (uintptr_t)handled, 0x403c32c8u,
         (uintptr_t)handled, (uintptr_t)handled,
@@ -1012,6 +1058,10 @@ static int build_own_page(FxZ63Menu *state, uint32_t owner, uint32_t page_id,
         return 0;
     for (uint32_t i = 0u; i < count; ++i)
         state->own_page_menu.rows[i].word[1] = help[i];
+    state->decl_own_owner = owner;
+    state->decl_own_page_id = page_id;
+    state->decl_own_sig = sig;
+    sync_own_page_radio(state);
     return 1;
 }
 
@@ -1021,7 +1071,10 @@ static uint32_t own_row_select(void *context) {
     if (!state || !state->owner) return 0u;
     uint32_t idx = fx_native_page_row_index(&state->own_page_menu.page);
     if (idx >= state->decl_own_count) return 0u;
-    return z63_menu2_select(state->decl_own[idx]);
+    uint32_t ok = z63_menu2_select(state->decl_own[idx]);
+    if (ok && state->decl_own[idx]->control == FX_Z63_MENU2_CONTROL_RADIO)
+        sync_own_page_radio(state);
+    return ok;
 }
 
 static int build_va_option_menu(FxZ63Menu *state) {

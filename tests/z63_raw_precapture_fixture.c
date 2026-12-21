@@ -427,38 +427,42 @@ static void test_mark_admission(void) {
     assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
 }
 
-/* The sensor window differs per release mode, so the Port reads the strip
- * geometry the encoder produced instead of assuming one.  Anything outside
- * the evidenced envelope is rejected before the stock member table runs. */
+/* Only 6064x4040 has hardware-confirmed StripByteCounts (9186816). Do not
+ * reject 6064x4040 based on strip+0x48; other geometries stay fail-closed. */
 static void test_strip_geometry(void) {
-    /* A DX-sized strip (4000x2664) is accepted and its real length is what
-     * the RAW descriptor carries. */
+    static const uint32_t raw48_cases[3] = {0u, UINT32_MAX, 9186816u};
+    static const uint32_t quals[2] = {0u, 1u};
+    static const uint32_t comps[2] = {3u, 4u};
+    for (int qi = 0; qi < 2; ++qi) {
+        for (int ci = 0; ci < 2; ++ci) {
+            for (int ri = 0; ri < 3; ++ri) {
+                reset_frame(1u);
+                key_release = 6u;
+                key_quality = quals[qi];
+                key_compression = comps[ci];
+                w32(g_e + 0x38u, (UINT32_C(4040) << 16) | UINT32_C(6064));
+                w32(g_e + 0x48u, raw48_cases[ri]);
+                assert(call_mark() == 0x2222u &&
+                       stock_mark_seen_mode == quals[qi] &&
+                       has_raw_id());
+                uint64_t slot = 0u;
+                assert(fx_z63_pc_keep(g_e, g_r, (uint64_t)(uintptr_t)&slot) == 0u);
+                w64(g_r + 0x6c0u, 0u);
+                assert(fx_z63_pc_restore((uint64_t)(uintptr_t)&slot, g_r) == 0x4444u);
+                assert(fx_z63_pc_fill(7u, g_r, g_y, 3u, 0u, g_entry, 6u, 7u) == 0x5555u);
+                assert(r64(g_y + 0x58u) == r64(g_e + 0x30u));
+                assert(r64(g_y + 0x60u) == r64(g_e + 0x38u));
+                assert(r64(g_y + 0x68u) == payload_addr());
+                assert(r64(g_y + 0x70u) == 9186816u);
+            }
+        }
+    }
+    /* Non-6064x4040 geometries stay fail-closed until hardware-evidenced. */
     reset_frame(1u);
     key_release = 5u;
     w32(g_e + 0x38u, (UINT32_C(2664) << 16) | UINT32_C(4000));
     w32(g_e + 0x48u, 3995856u);
-    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 0u && has_raw_id());
-    uint64_t slot = 0u;
-    assert(fx_z63_pc_keep(g_e, g_r, (uint64_t)(uintptr_t)&slot) == 0u);
-    w64(g_r + 0x6c0u, 0u);
-    assert(fx_z63_pc_restore((uint64_t)(uintptr_t)&slot, g_r) == 0x4444u);
-    assert(fx_z63_pc_fill(7u, g_r, g_y, 3u, 0u, g_entry, 6u, 7u) == 0x5555u);
-    assert(r64(g_y + 0x58u) == r64(g_e + 0x30u));
-    assert(r64(g_y + 0x60u) == r64(g_e + 0x38u));
-    assert(r64(g_y + 0x68u) == payload_addr());
-    assert(r64(g_y + 0x70u) == 3995856u);
-
-    /* Zero length: the encoder has not reported a stream yet. */
-    reset_frame(1u);
-    key_release = 5u;
-    w32(g_e + 0x48u, 0u);
     assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
-    /* Longer than the largest FX window can produce. */
-    reset_frame(1u);
-    key_release = 5u;
-    w32(g_e + 0x48u, 9187969u);
-    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
-    /* Zero or oversized dimensions. */
     reset_frame(1u);
     w32(g_e + 0x38u, 0u);
     assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
@@ -467,16 +471,6 @@ static void test_strip_geometry(void) {
     assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
     reset_frame(1u);
     w32(g_e + 0x38u, (UINT32_C(4040) << 16) | UINT32_C(6065));
-    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
-    /* Length overruns the payload buffer in the host window model. */
-    reset_frame(1u);
-    w32(g_e + 0x48u, (uint32_t)PAYLOAD_BYTES + 1u);
-    assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
-    /* A stale FX length on a DX window is refused: it exceeds that
-     * window's own 3 bpp bound. */
-    reset_frame(1u);
-    w32(g_e + 0x38u, (UINT32_C(2664) << 16) | UINT32_C(4000));
-    w32(g_e + 0x48u, 9186816u);
     assert(call_mark() == 0x2222u && stock_mark_seen_mode == 3u && !has_raw_id());
 }
 

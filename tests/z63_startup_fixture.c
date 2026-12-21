@@ -654,13 +654,13 @@ int main(int argc, char **argv) {
     /* Late plugins share one budget instead of stacking per-worker timeouts,
      * and are stopped on their own once it runs out. */
     reset();guard=window=catalog=1;catalog_count=3u;stall_mask=5u;sizes[2]=FX_STARTUP_RECORD;
-    assert(attach()==FX_OK && confirmed && entry_waits==3000u);
+    assert(attach()==FX_OK && confirmed && entry_waits==5000u);
     assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
-           plugin.result==FX_TIMEOUT && plugin.elapsed_ms>=15000u && mocks[0].stop);
+           plugin.result==FX_TIMEOUT && plugin.elapsed_ms>=25000u && mocks[0].stop);
     assert(fx_z63_plugin_result_get(port,2u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
-           plugin.result==FX_TIMEOUT && plugin.elapsed_ms==15000u && mocks[2].stop);
+           plugin.result==FX_TIMEOUT && plugin.elapsed_ms==25000u && mocks[2].stop);
     assert(fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
-           plugin.elapsed_ms<15000u && mocks[1].phase==FX_Z63_WORKER_ACTIVE && !mocks[1].stop);
+           plugin.elapsed_ms<25000u && mocks[1].phase==FX_Z63_WORKER_ACTIVE && !mocks[1].stop);
     event(FX_BOOT_SHUTDOWN);
     assert(removes==1u && !sizes[0]);
 
