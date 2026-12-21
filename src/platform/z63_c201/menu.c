@@ -80,7 +80,7 @@ typedef struct {
     const FxNativeRow *stock_monitor_rows;
     const uintptr_t *stock_monitor_events;
     FxNativeEvent bl_handlers[BL_EVENT_COUNT];
-    FxNativeMenu nraw_menu, desq_menu, nlonr_menu, va_menu, bl_menu;
+    FxNativeMenu nraw_menu, nlonr_menu, va_menu, bl_menu;
     FxNativeMenu lut_menu, lut_settings_menu;
     uint32_t lut_scanned_log;
     FxNativeMenu photo_menu, video_category_menu, focus_menu, system_menu;
@@ -504,13 +504,6 @@ static uint32_t handled(void *context) {
         if (state) (void)fx_z63_item51_select_nraw(state->owner, (value)); \
         return 1u; \
     }
-#define DESQ_CHOICE(name, value) \
-    static uint32_t name(void *context) { \
-        (void)context; \
-        FxZ63Menu *state = menu_state(); \
-        if (state) (void)fx_z63_item51_select_desqueeze(state->owner, (value)); \
-        return 1u; \
-    }
 #define WAV_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
@@ -600,14 +593,6 @@ NRAW_CHOICE(select_nraw_high, FX_Z63_NRAW_HIGH)
 NRAW_CHOICE(select_nraw_fine, FX_Z63_NRAW_FINE)
 NRAW_CHOICE(select_nraw_normal, FX_Z63_NRAW_NORMAL)
 NRAW_CHOICE(select_nraw_basic, FX_Z63_NRAW_BASIC)
-DESQ_CHOICE(select_desq_off, FX_Z63_DESQ_OFF)
-DESQ_CHOICE(select_desq_125, FX_Z63_DESQ_125)
-DESQ_CHOICE(select_desq_130, FX_Z63_DESQ_130)
-DESQ_CHOICE(select_desq_133, FX_Z63_DESQ_133)
-DESQ_CHOICE(select_desq_150, FX_Z63_DESQ_150)
-DESQ_CHOICE(select_desq_160, FX_Z63_DESQ_160)
-DESQ_CHOICE(select_desq_180, FX_Z63_DESQ_180)
-DESQ_CHOICE(select_desq_200, FX_Z63_DESQ_200)
 WAV_CHOICE(select_wav_off, 0u)
 WAV_CHOICE(select_wav_1, 1u)
 WAV_CHOICE(select_wav_2, 2u)
@@ -934,8 +919,6 @@ static int sync_layouts(FxZ63Menu *state) {
     uint32_t feature_mask = 0u;
     if (fx_z63_fenestra_feature_allowed(state->owner, "nraw_tier"))
         feature_mask |= FX_Z63_VIDEO_FEATURE_NRAW;
-    if (fx_z63_fenestra_feature_allowed(state->owner, "desqueeze"))
-        feature_mask |= FX_Z63_VIDEO_FEATURE_DESQ;
     if (fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
         feature_mask |= FX_Z63_VIDEO_FEATURE_NLOG_NR;
     const int enable_va =
@@ -1342,16 +1325,6 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
             {NRAW_OPT_TEXT + 2u, 0x7e12u, 0u, 0u, (uintptr_t)select_nraw_normal, NRAW_OPTION_PAGE},
             {NRAW_OPT_TEXT + 3u, 0x7e13u, 0u, 0u, (uintptr_t)select_nraw_basic, NRAW_OPTION_PAGE},
         };
-        const FxNativeEntry desq_entries[] = {
-            {DESQ_OPT_TEXT, 0x7e20u, 0u, 0u, (uintptr_t)select_desq_off, DESQ_OPTION_PAGE},
-            {DESQ_OPT_TEXT + 1u, 0x7e21u, 0u, 0u, (uintptr_t)select_desq_125, DESQ_OPTION_PAGE},
-            {DESQ_OPT_TEXT + 2u, 0x7e22u, 0u, 0u, (uintptr_t)select_desq_130, DESQ_OPTION_PAGE},
-            {DESQ_OPT_TEXT + 3u, 0x7e23u, 0u, 0u, (uintptr_t)select_desq_133, DESQ_OPTION_PAGE},
-            {DESQ_OPT_TEXT + 4u, 0x7e24u, 0u, 0u, (uintptr_t)select_desq_150, DESQ_OPTION_PAGE},
-            {DESQ_OPT_TEXT + 5u, 0x7e25u, 0u, 0u, (uintptr_t)select_desq_160, DESQ_OPTION_PAGE},
-            {DESQ_OPT_TEXT + 6u, 0x7e26u, 0u, 0u, (uintptr_t)select_desq_180, DESQ_OPTION_PAGE},
-            {DESQ_OPT_TEXT + 7u, 0x7e27u, 0u, 0u, (uintptr_t)select_desq_200, DESQ_OPTION_PAGE},
-        };
         const FxNativeEntry nlonr_entries[] = {
             {NLONR_OPT_TEXT, 0x7e40u, 0u, 0u, (uintptr_t)select_nlog_nr_high, NLONR_OPTION_PAGE},
             {NLONR_OPT_TEXT + 1u, 0x7e41u, 0u, 0u, (uintptr_t)select_nlog_nr_normal, NLONR_OPTION_PAGE},
@@ -1364,9 +1337,6 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         };
         if (fx_native_menu_build(&state->nraw_menu, &option_profile, NRAW_OPTION_PAGE, NRAW_TITLE_TEXT,
                                  nraw_entries, (uint32_t)(sizeof(nraw_entries) / sizeof(*nraw_entries)),
-                                 callbacks) != FX_OK ||
-            fx_native_menu_build(&state->desq_menu, &option_profile, DESQ_OPTION_PAGE, DESQ_TITLE_TEXT,
-                                 desq_entries, (uint32_t)(sizeof(desq_entries) / sizeof(*desq_entries)),
                                  callbacks) != FX_OK ||
             fx_native_menu_build(&state->nlonr_menu, &option_profile, NLONR_OPTION_PAGE,
                                  NLONR_TITLE_TEXT, nlonr_entries,
@@ -1756,9 +1726,6 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
                 if (page == NRAW_OPTION_PAGE &&
                     fx_z63_fenestra_feature_allowed(state->owner, "nraw_tier"))
                     return &state->nraw_menu.page;
-                if (page == DESQ_OPTION_PAGE &&
-                    fx_z63_fenestra_feature_allowed(state->owner, "desqueeze"))
-                    return &state->desq_menu.page;
                 if (page == NLONR_OPTION_PAGE &&
                     fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
                     return &state->nlonr_menu.page;
@@ -1882,8 +1849,6 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
             enabled =
                 (page == NRAW_OPTION_PAGE &&
                  fx_z63_fenestra_feature_allowed(state->owner, "nraw_tier")) ||
-                (page == DESQ_OPTION_PAGE &&
-                 fx_z63_fenestra_feature_allowed(state->owner, "desqueeze")) ||
                 (page == NLONR_OPTION_PAGE &&
                  fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr")) ||
                 (page == LUT_OPTION_PAGE &&

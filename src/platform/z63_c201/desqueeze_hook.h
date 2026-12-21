@@ -1,17 +1,24 @@
-#ifndef FENESTRA_Z63_DESQUEEZE_H
-#define FENESTRA_Z63_DESQUEEZE_H
+#ifndef FENESTRA_Z63_DESQUEEZE_HOOK_H
+#define FENESTRA_Z63_DESQUEEZE_HOOK_H
 
+#include <stdatomic.h>
 #include <stdint.h>
+
+struct FxZ63PortState;
 
 typedef struct {
     uint16_t x0, y0, x1, y1;
 } FxZ63DesqRect;
 
-int fx_z63_desq_fit_height(uint16_t *y0, uint16_t *y1, uint32_t ratio);
-uint16_t fx_z63_desq_map_y(uint16_t y, uint16_t shown_y0, uint16_t shown_y1,
-                           uint16_t native_y0, uint16_t native_y1);
-uint16_t fx_z63_desq_scale_height(uint16_t height, uint16_t shown_height,
-                                  uint16_t native_height);
+/* Runtime for the two mandatory Port hooks. Policy values (the shown rows
+ * selected by the WLM) arrive through z63.menu DISPATCH. */
+typedef struct {
+    _Atomic uint32_t barrier_generation;
+    _Atomic uint32_t mask_generation;
+    _Atomic uint32_t mask_barrier;
+    _Atomic uint32_t window_generation;
+    _Atomic uint32_t policy_rows;
+} FxZ63DesqHook;
 
 void *fx_z63_desq_window(uint64_t, uint64_t, uint64_t, uint64_t,
                          uint64_t, uint64_t, uint64_t, uint64_t);
@@ -26,6 +33,9 @@ void *fx_z63_desq_pb_fit(uint64_t, uint64_t, uint64_t, uint64_t,
 uint32_t fx_z63_desq_mask_bits(uint32_t current);
 uint64_t fx_z63_desq_stop_event(uint64_t, uint64_t, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t, uint64_t);
+void fx_z63_desq_hook_reset(struct FxZ63PortState *port);
+
+int16_t fx_z63_desq_stock_inset(uint32_t output);
 void *fx_z63_desq_stock_window(uint64_t, uint64_t, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t, uint64_t);
 void *fx_z63_desq_stock_af(uint64_t, uint64_t, uint64_t, uint64_t,

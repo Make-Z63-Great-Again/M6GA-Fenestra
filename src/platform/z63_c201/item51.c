@@ -76,12 +76,6 @@ int fx_z63_item51_select_nraw(FxZ63PortState *port, uint32_t tier) {
     return 1;
 }
 
-int fx_z63_item51_select_desqueeze(FxZ63PortState *port, uint32_t ratio) {
-    if (!selectable(port, "desqueeze") || ratio >= FX_Z63_DESQ_COUNT) return 0;
-    atomic_store_explicit(&port->item51.desqueeze, ratio, memory_order_release);
-    return 1;
-}
-
 int fx_z63_item51_select_nlog_nr(FxZ63PortState *port, uint32_t level) {
     if (!feature_selectable(port, FX_Z63_ITEM51_ALLOW_NLOG_NR) ||
         level >= FX_Z63_NLOG_NR_COUNT) return 0;
@@ -553,13 +547,6 @@ int fx_z63_item51_lut3d_photo_log(const FxZ63PortState *port, uint32_t *on) {
         return 0;
     *on = value;
     return 1;
-}
-
-uint32_t fx_z63_item51_desq_ratio(const FxZ63PortState *port) {
-    if (!port || !fx_z63_item51_master(&port->item51) ||
-        !feature_allowed(port, "desqueeze")) return FX_Z63_DESQ_OFF;
-    uint32_t value = atomic_load_explicit(&port->item51.desqueeze, memory_order_acquire);
-    return value < FX_Z63_DESQ_COUNT ? value : FX_Z63_DESQ_OFF;
 }
 
 uint32_t fx_z63_item51_blacklevel_stills(const FxZ63PortState *port) {
