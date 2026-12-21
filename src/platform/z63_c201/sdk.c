@@ -579,6 +579,7 @@ static FxResult z63_view_assist_call(FxZ63PortState *port, const FxServiceReques
 }
 
 static int text_equal(const char *a, const char *b);
+static int gate_allows(const char *id);
 
 static int z63_menu_slot(FxZ63PortState *port, uint32_t handle) {
     if (!port || !handle || handle > (uint32_t)Z63_GATE_MAX_FEATURES)
@@ -660,8 +661,19 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
             return FX_ARGUMENT;
         for (uint32_t i = 0u; i < (uint32_t)Z63_GATE_MAX_FEATURES; ++i) {
             if (port->ext_rows[i].in_use &&
-                port->ext_rows[i].desc.id_code == request.id_code)
+                port->ext_rows[i].desc.id_code == request.id_code) {
+                /* Reuse the gate-owned catalog row for desqueeze so the WLM
+                 * can publish packed rows to desqueeze_hook.c without
+                 * colliding with the row bound by z63_extension_gate. */
+                if (request.id_code == 23u &&
+                    port->ext_rows[i].desc.control_id != 0x4d32u) {
+                    if (owner && fx_z63_worker_bind_menu)
+                        (void)fx_z63_worker_bind_menu(owner->owner, request.id_code);
+                    a->value[0] = (uint64_t)(i + 1u);
+                    return FX_OK;
+                }
                 return FX_STATE;
+            }
         }
         if (!z63_svc_menu_register)
             return FX_CAPABILITY;
@@ -708,6 +720,14 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
         int slot = z63_menu_slot(port, request.handle);
         if (slot < 0 || !z63_svc_menu_unregister)
             return slot < 0 ? FX_STALE : FX_CAPABILITY;
+        if (port->ext_rows[(uint32_t)slot].desc.id_code == 23u &&
+            port->ext_rows[(uint32_t)slot].desc.control_id != 0x4d32u &&
+            gate_allows("desqueeze")) {
+            if (z63_svc_menu_dispatch)
+                (void)z63_svc_menu_dispatch(
+                    port, &port->ext_rows[(uint32_t)slot], 0u, 0u);
+            return FX_OK;
+        }
         return z63_gate_result(
             z63_svc_menu_unregister(port, &port->ext_rows[(uint32_t)slot]));
     }
