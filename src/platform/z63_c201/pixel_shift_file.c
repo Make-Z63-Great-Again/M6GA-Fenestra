@@ -16,11 +16,6 @@ static size_t text_len(const char *text)
 #if defined(__aarch64__)
 #include "../../card_boot_native.h"
 #include "fenestra_text.h"
-extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
-extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t,
-                                            uint32_t *, void *);
-extern uint32_t fx_z63_journal_native_remove(const char *);
-extern uint32_t fx_z63_pixel_card_rename(const char *, const char *);
 #endif
 
 static void put_u16(uint8_t *p, uint32_t value)

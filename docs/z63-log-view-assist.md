@@ -46,9 +46,8 @@
   和 `local/ds-fix-bugDE-hud-prores-20261219` @
   `3ae11e3d8e445484eea06e3aa0b77b12b4eb7550`（作者 J-X-C-Z，2026-12-19），
   并新增 `tone==2` 门控。
-- `log_png.h` 中的四张 z8log PNG 保持原样，`GPL-3.0-only`，上游为
-  NikonFirmwarePatch `a21fc8c04b6dd863439c4192d387b755633287f6`，经
-  `z63patch/assets/log-icons` 引入。
+- `log_png.h` 中的四张图标由 `tools/make-log-icons.py` 从零按几何笔画生成，
+  保持 64×32（填充）和 68×36（描边）尺寸，不来自第三方图像。
 
 ## 验证边界
 

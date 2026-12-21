@@ -5,6 +5,8 @@ void *fx_memset(void *, int value, size_t bytes);
 void *fx_memcpy(void *, const void *, size_t bytes);
 void *fx_memmove(void *, const void *, size_t bytes);
 int fx_memcmp(const void *, const void *, size_t bytes);
+char *fx_strchr(const char *, int value);
+int fx_strcmp(const char *, const char *);
 /* Ordinary owned RAM only: word accesses are allowed. These are deliberately
  * separate from byte helpers used by arbitrary-address/debug/device paths.
  * Copy has memcpy (non-overlap) semantics; equality still checks ALL bytes. */
@@ -15,4 +17,6 @@ int fx_ram_equal(const void *,const void *,size_t bytes);
 #define memcpy fx_memcpy
 #define memmove fx_memmove
 #define memcmp fx_memcmp
+#define strchr fx_strchr
+#define strcmp fx_strcmp
 #endif

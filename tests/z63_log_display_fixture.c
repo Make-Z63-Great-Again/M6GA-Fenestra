@@ -106,7 +106,8 @@ int main(void)
     assert(fx_log_label("N-Log", 2u, 70u) == 42u && !strcmp(label, "N-Log"));
     assert(fx_log_label("N-Log", 3u, 70u) == 42u && !strcmp(label, "S-Log3"));
     assert(fx_log_label("N-Log", 3u, 71u) == 42u && !strcmp(label, "N-Log"));
-    uint32_t expected_bytes[] = {460u, 638u, 483u, 656u};
+    uint32_t expected_bytes[] = {523u, 746u, 540u, 730u};
+    uint32_t expected_heights[] = {32u, 36u, 32u, 36u};
     for (uint32_t id = 0x7014u; id <= 0x7019u; id++) {
         Index idx = {0};
         fx_log_index(&id, &idx);
@@ -116,6 +117,9 @@ int main(void)
             uint32_t index = id - 0x7015u;
             assert(idx.flags == 0x100u && idx.bytes == expected_bytes[index]);
             assert(idx.data && idx.data[0] == 137u && idx.data[19] == (index & 1u ? 68u : 64u));
+            assert(((uint32_t)idx.data[20] << 24 | (uint32_t)idx.data[21] << 16 |
+                    (uint32_t)idx.data[22] << 8 | (uint32_t)idx.data[23])
+                   == expected_heights[index]);
         }
     }
 
@@ -127,10 +131,17 @@ int main(void)
     set_tone(FX_Z63_LOG_TONE_NLOG);
     memset(&value, 0, sizeof(value));
     fx_log_value(object, 0xe700u, &value);
-    assert(value.data && value.bytes == 460u);
+    assert(value.data && value.bytes == 523u);
+    /* Both custom Logs ride the N-Log carrier (tone 2): the Log3G10 icon is
+     * selected by the log type, never by a tone-3 key. */
+    set_tone(FX_Z63_LOG_TONE_NLOG);
+    assert(fx_z63_item51_select_log_type(&port, FX_Z63_LOG_LOG3G10));
     object[0x98u / 4u] = 0x7017u;
+    memset(&value, 0, sizeof(value));
     fx_log_value(object, 0xe700u, &value);
-    assert(value.bytes == 460u);
+    assert(value.data && value.bytes == 540u);
+    set_tone(FX_Z63_LOG_TONE_NLOG);
+    assert(fx_z63_item51_select_log_type(&port, FX_Z63_LOG_NLOG));
     object[0x98u / 4u] = 0x7015u;
     set_tone(FX_Z63_LOG_TONE_SDR);
     memset(&value, 0, sizeof(value));

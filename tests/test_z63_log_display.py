@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,33 @@ import build_z63_card_port as port  # noqa: E402
 
 
 class LogDisplayTests(unittest.TestCase):
+    def test_icons_regenerate_from_geometry(self):
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="z63-log-icons-", dir=build) as temporary:
+            folder = Path(temporary)
+            header = folder / "log_png.h"
+            subprocess.run([
+                sys.executable, "-B", str(ROOT / "tools" / "make-log-icons.py"),
+                "--out", str(folder / "png"), "--header", str(header),
+            ], cwd=ROOT, check=True, timeout=120)
+            self.assertEqual(
+                header.read_bytes(),
+                (ROOT / "src/platform/z63_c201/log_png.h").read_bytes(),
+            )
+            dimensions = {
+                "slog3_fill": (64, 32), "slog3_outline": (68, 36),
+                "log3g10_fill": (64, 32), "log3g10_outline": (68, 36),
+            }
+            for name, expected in dimensions.items():
+                data = (folder / "png" / f"{name}.png").read_bytes()
+                self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(struct.unpack(">II", data[16:24]), expected)
+        committed = (ROOT / "src/platform/z63_c201/log_png.h").read_text(
+            encoding="ascii")
+        self.assertNotIn("GPL-3.0-only", committed)
+        self.assertNotIn("NikonFirmwarePatch", committed)
+
     def test_host_interlock_and_icons(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")

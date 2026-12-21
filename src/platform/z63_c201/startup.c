@@ -26,9 +26,6 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 extern int fx_card_port_attachment_ready(void);
-extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
-extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
-extern uint32_t fx_z63_journal_native_remove(const char *);
 
 #define INTERRUPTED UINT32_C(0x80000001)
 #define FLAG_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".FLG"

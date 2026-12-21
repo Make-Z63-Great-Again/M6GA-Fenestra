@@ -2,14 +2,15 @@
 #define FENESTRA_Z63_SAVE_DIAG_H
 
 #include <stdint.h>
-#if defined(__aarch64__)
-#include "fenestra_memory.h"
-#include "../../card_boot_native.h"
 
 extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
 extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
 extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint32_t fx_z63_pixel_card_rename(const char *, const char *);
+
+#if defined(__aarch64__)
+#include "fenestra_memory.h"
+#include "../../card_boot_native.h"
 #endif
 
 #define FX_Z63_WRITE_ATTR 0x20u
@@ -128,8 +129,6 @@ static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t 
 static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t bytes,
                             FxZ63SaveDiag *diag)
 {
-    extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
-    extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
     extern uint32_t fx_card_boot_close(void *, int32_t);
     extern uint64_t fx_card_boot_clock_ms(void *);
     diag->rc = 0u;

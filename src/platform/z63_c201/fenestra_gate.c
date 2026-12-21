@@ -18,16 +18,10 @@
 #include "fenestra_memory.h"
 #include "save_diag.h"
 #include "gyro_sidecar.h"
-static char *fx_strchr(char *s, int c) { while (*s && *s != (char)c) ++s; return *s ? s : 0; }
-static int fx_strcmp(const char *a, const char *b) { while (*a && *a == *b) { ++a; ++b; } return (unsigned char)*a - (unsigned char)*b; }
-#define strchr fx_strchr
-#define strcmp fx_strcmp
 #include "../../card_boot_native.h"
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
-extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
-extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
 extern void fx_z63_debug_revoke(FxZ63PortState *) __attribute__((weak));
 extern int fx_z63_debug_arm(FxZ63PortState *) __attribute__((weak));
 extern int fx_z63_debug_write_arm(FxZ63PortState *, int) __attribute__((weak));

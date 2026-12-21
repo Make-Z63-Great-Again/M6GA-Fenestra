@@ -27,9 +27,6 @@ static const char photo_cfg_magic[8] = {'F', 'X', 'P', 'H', '1', 0, 0, 0};
 
 extern uint32_t fx_z63_photo_setting_get(uint32_t key);
 extern uint32_t fx_z63_photo_setting_set(uint32_t key, uint32_t value);
-extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
-extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t,
-                                            uint32_t *, void *);
 
 static uint32_t photo_cfg_crc32(const void *data, size_t bytes) {
     const uint8_t *p = (const uint8_t *)data;
