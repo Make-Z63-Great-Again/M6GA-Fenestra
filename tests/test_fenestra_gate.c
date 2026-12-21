@@ -722,6 +722,29 @@ static void test_saved_off_and_missing_font(void)
     assert(z63_fenestra_adapter_set_master(&adapter, 0) == 0);
     assert(adapter.gate.failed_rollback_mask == 0u);
 
+    /* Boot-time font arm failure must never rewrite the user's persisted
+     * switch: the r3b camera boot cleared GATE.CFG bit 14 this way and every
+     * later boot then refused to retry the font. */
+    init_mock(&h, &host);
+    h.state_present = 1;
+    h.saved_master = 1;
+    h.saved_mask = catalog_default_mask();
+    h.font_missing = 1;
+    assert(z63_fenestra_adapter_init(&adapter, &host, &h.font, NULL) == 0);
+    assert(z63_fenestra_adapter_boot(&adapter) == 0);
+    assert(adapter.gate.enabled_mask == catalog_default_mask());
+    assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_ZH_FONT));
+    assert(h.saved_mask == catalog_default_mask());
+    assert(h.font_armed == 0 && h.font_last_result == Z63_FONT_ERR_OPEN);
+    assert(h.save_calls > 0);
+    h.font_missing = 0;
+    int opened = h.font_open_count;
+    assert(z63_fenestra_adapter_set_master(&adapter, 0) == 0);
+    assert(z63_fenestra_adapter_set_master(&adapter, 1) == 0);
+    /* The switch survived, so the next master-on arms the font for real. */
+    assert(h.font_open_count == opened + 1 && h.font_last_result == Z63_FONT_OK);
+    assert(h.saved_mask == catalog_default_mask());
+
     init_mock(&h, &host);
     h.load_result = -10;
     assert(z63_fenestra_adapter_init(&adapter, &host, &h.font, NULL) == 0);
@@ -732,7 +755,7 @@ static void test_saved_off_and_missing_font(void)
     assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(h.saved_master == 0);
     assert(adapter.last_result == Z63_GATE_ERR_STATE);
-    printf("PASS policy: saved off stays stock; missing HIF never blocks native rows\n");
+    printf("PASS policy: saved off stays stock; missing HIF never blocks native rows or rewrites the saved switch\n");
 }
 
 static void test_feature_toggle_and_persistence(void)

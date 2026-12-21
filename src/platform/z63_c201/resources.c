@@ -6,6 +6,7 @@
 #include "sdk_services/z63_font.h"
 #include "z63_fw_addrs.h"
 #include "port.h"
+#include "movie_trace_bridge.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 
@@ -18,7 +19,6 @@
 #define LOG_CAVE_BYTES 0x800u
 #define LOG_TEMPLATE_BYTES 0x110u
 #define LOG_CURVE_INDEX_BYTES 0x40u
-#define ASSET_FILE_MAX 0x00200000u
 #define ASSET_FILE_CHUNK 0x00010000u
 #define ASSETS_HEARTBEAT 0x41535354u
 
@@ -110,33 +110,18 @@ static int file_open(void *ctx, const char *path)
     int fd = fx_card_boot_open(0, path, FX_TEXT_READ);
     if (fd < 0)
         return -1;
-    uint8_t *data = (uint8_t *)fx_card_boot_allocate(0, ASSET_FILE_MAX);
-    if (!data) {
+    /* Keep the native descriptor and read on demand instead of buffering the
+     * whole file: the late zh_font load runs from the maintenance worker after
+     * every plugin claimed its scope, and a 2 MiB whole-file buffer no longer
+     * fit, so the open failed with Z63_FONT_ERR_OPEN (-4) on the camera. */
+    uint64_t size = 0u;
+    if (!fx_z63_card_seek64(fd, 0, 2u, &size) || !size || size > UINT32_MAX ||
+        !fx_z63_card_seek64(fd, 0, 0u, &size)) {
         (void)fx_card_boot_close(0, fd);
         return -1;
     }
-    uint32_t total = 0u;
-    int ok = 1;
-    while (total < ASSET_FILE_MAX) {
-        uint32_t want = ASSET_FILE_MAX - total;
-        uint32_t actual = 0u;
-        if (want > ASSET_FILE_CHUNK)
-            want = ASSET_FILE_CHUNK;
-        if (fx_card_boot_read_native(0, fd, data + total, want, &actual) != 0u || actual > want) {
-            ok = 0;
-            break;
-        }
-        if (actual == 0u)
-            break;
-        total += actual;
-    }
-    (void)fx_card_boot_close(0, fd);
-    if (!ok || total == 0u) {
-        fx_card_boot_release(0, data);
-        return -1;
-    }
-    port->assets_file[slot].data = data;
-    port->assets_file[slot].size = total;
+    port->assets_file[slot].data = (uint8_t *)(uintptr_t)(uint32_t)fd;
+    port->assets_file[slot].size = (uint32_t)size;
     port->assets_file[slot].pos = 0u;
     port->assets_file[slot].used = 1u;
     return slot;
@@ -156,9 +141,11 @@ static int file_seek_set(void *ctx, int fd, uint32_t off)
     FxZ63PortState *port = (FxZ63PortState *)ctx;
     if (!port || fd < 0 || fd >= ASSETS_FILE_SLOTS || !port->assets_file[fd].used)
         return -1;
-    if (off > port->assets_file[fd].size)
+    FxZ63AssetFile *f = &port->assets_file[fd];
+    uint64_t pos = 0u;
+    if (off > f->size || !fx_z63_card_seek64((int32_t)(uintptr_t)f->data, off, 0u, &pos))
         return -1;
-    port->assets_file[fd].pos = off;
+    f->pos = off;
     return 0;
 }
 
@@ -172,9 +159,24 @@ static int file_read(void *ctx, int fd, void *buf, uint32_t len)
     uint32_t take = len < avail ? len : avail;
     if (take == 0u)
         return 0;
-    memcpy(buf, f->data + f->pos, take);
-    f->pos += take;
-    return (int)take;
+    uint32_t done = 0u;
+    while (done < take) {
+        uint32_t want = take - done;
+        if (want > ASSET_FILE_CHUNK)
+            want = ASSET_FILE_CHUNK;
+        uint32_t actual = 0u;
+        if (fx_card_boot_read_native(0, (int32_t)(uintptr_t)f->data,
+                                     (uint8_t *)buf + done, want, &actual) != 0u ||
+            actual > want)
+            return -1;
+        if (actual == 0u)
+            break;
+        done += actual;
+    }
+    if (done == 0u)
+        return -1;
+    f->pos += done;
+    return (int)done;
 }
 
 static void file_close(void *ctx, int fd)
@@ -182,7 +184,7 @@ static void file_close(void *ctx, int fd)
     FxZ63PortState *port = (FxZ63PortState *)ctx;
     if (!port || fd < 0 || fd >= ASSETS_FILE_SLOTS || !port->assets_file[fd].used)
         return;
-    fx_card_boot_release(0, port->assets_file[fd].data);
+    (void)fx_card_boot_close(0, (int32_t)(uintptr_t)port->assets_file[fd].data);
     port->assets_file[fd].data = 0;
     port->assets_file[fd].size = 0u;
     port->assets_file[fd].pos = 0u;
