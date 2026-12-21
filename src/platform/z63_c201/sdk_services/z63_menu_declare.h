@@ -1,0 +1,70 @@
+#ifndef FENESTRA_Z63_SDK_MENU_DECLARE_H
+#define FENESTRA_Z63_SDK_MENU_DECLARE_H
+
+#include "../port.h"
+#include "fenestra_z63_sdk.h"
+#include "../../../include/fenestra_platform.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+/*
+ * z63.menu v2: plugin self-declared menu rows. The Port owns every row:
+ * the descriptor is copied by value out of the EL0 exchange, validated,
+ * and stored in Port memory (port->menu2). Plugins never pass or receive
+ * addresses. Text is resolved from the slot's own Port-owned copy, keyed by
+ * slot index, so a recycled slot can never show another row's text.
+ */
+
+/* Text IDs handed to the native menu for one v2 row. */
+typedef struct {
+    uint32_t title, help, option[FX_Z63_MENU2_OPTIONS];
+} FxZ63Menu2Text;
+
+/* Returns nonzero when `place` is one of the fixed places this Port accepts. */
+int z63_menu2_place_supported(uint32_t place);
+uint32_t z63_menu2_place_mask(void);
+
+/* Validate a descriptor. Returns FX_OK or the error the SDK reports. */
+FxResult z63_menu2_validate(const FxZ63Menu2Row *row);
+
+/* Registry. `owner`/`token` come from the binding lease and drive
+ * auto-unregister when the plugin detaches or panics. `handle` is 1..Z63_MENU2_ROWS. */
+FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
+                            FxPlatformOwner *owner, uint64_t token, uint32_t *handle);
+FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
+                          const FxZ63Menu2Update *change);
+FxResult z63_menu2_unregister(FxZ63PortState *port, uint32_t handle);
+FxResult z63_menu2_next_event(FxZ63PortState *port, uint32_t handle,
+                              FxZ63Menu2Event *out);
+void z63_menu2_release_owner(FxZ63PortState *port, const FxPlatformOwner *owner);
+
+FxZ63Menu2Slot *z63_menu2_slot(FxZ63PortState *port, uint32_t handle);
+
+/* Native select handler context: a Port-owned pointer to the slot. */
+uint32_t z63_menu2_select(void *context);
+
+/* Projection helpers used by menu.c. */
+void z63_menu2_sync(FxZ63PortState *port);
+/* Rows for one category, sorted by order then registration; returns count. */
+uint32_t z63_menu2_category(FxZ63PortState *port, uint32_t category,
+                            FxZ63Menu2Slot **out, uint32_t cap);
+/* Native Setup rows, sorted by order; returns count. */
+uint32_t z63_menu2_native(FxZ63PortState *port, FxZ63Menu2Slot **out, uint32_t cap);
+/* Rows a plugin declared for its own page, sorted by order. */
+uint32_t z63_menu2_own_page(FxZ63PortState *port, uint32_t owner, FxZ63Menu2Slot **out, uint32_t cap);
+/* True when an ext row is a v2 self-declared row. */
+int z63_menu2_is_declared(const FxZ63NativeExtRow *row);
+/* The v2 slot behind a v2 ext row, or 0. */
+FxZ63Menu2Slot *z63_menu2_declared(FxZ63PortState *port, const FxZ63NativeExtRow *row);
+/* Text resolver for IDs in the v2 bank; returns 0 when `id` is not ours. */
+int z63_menu2_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
+/* First/one-past-last text ID of the v2 bank. */
+uint32_t z63_menu2_text_base(void);
+uint32_t z63_menu2_text_end(void);
+void z63_menu2_text_ids(const FxZ63Menu2Slot *slot, FxZ63Menu2Text *out);
+
+/* Gate by string id: resolve `id` to the numeric code a v2 row answers to. */
+int z63_menu2_gate_lookup(FxZ63PortState *port, const char *id, uint32_t *id_code);
+#define Z63_MENU2_GATE_BASE (Z63_FEATURE_CATALOG_COUNT + 1u)
+#define Z63_MENU2_GATE_MAX 63u
+
+#endif

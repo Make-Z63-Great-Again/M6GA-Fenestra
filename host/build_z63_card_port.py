@@ -1297,6 +1297,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/sdk_services/z63_log_curve.c',
         'src/platform/z63_c201/sdk_services/z63_view_assist.c',
         'src/platform/z63_c201/sdk_services/z63_menu.c',
+        'src/platform/z63_c201/sdk_services/z63_menu_declare.c',
         'src/platform/z63_c201/sdk_services/z63_gate.c',
         'src/platform/z63_c201/sdk_services/z63_tone.c',
         'src/platform/z63_c201/sdk_services/z63_file.c',

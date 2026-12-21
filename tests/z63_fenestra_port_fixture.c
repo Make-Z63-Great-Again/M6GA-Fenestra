@@ -56,6 +56,8 @@ void *fx_z63_desq_stock_memcmp(void *a, const void *b, uint64_t c) {
 }
 #include <string.h>
 #include "video_native_menu.h"
+#include "fenestra_z63_sdk.h"
+#include "sdk_services/z63_menu_declare.h"
 
 static FxZ63PortState *g_port;
 static int g_aborted;
@@ -961,6 +963,35 @@ static const FxNamedBinding *find_binding(const FxPlatform *platform, const char
         }
     }
     return 0;
+}
+
+/* Drive one SDK exchange the way the scheduler does: dispatch the pending
+ * request to the Port's resource entry, stamp the reply with the request
+ * sequence and the Port's result (src/services.c does this for real), then
+ * let the client take it. Returns the Port's result. */
+static const FxPlatform *g_sdk_platform;
+static FxPlatformOwner *g_sdk_owner;
+static uint64_t *g_sdk_cookie;
+static FxServiceExchange *g_sdk_exchange;
+static FxSdkClient *g_sdk_client;
+static FxServiceModule *g_sdk_api;
+static FxServiceReply *g_sdk_reply;
+static FxResult sdk_round_trip(const FxNamedBinding *binding) {
+    FxResult result = g_sdk_platform->io.resource(g_sdk_platform->io.context, FX_RESOURCE_CALL, binding,
+                                                  g_sdk_owner, 5u, g_sdk_cookie,
+                                                  &g_sdk_exchange->request, &g_sdk_exchange->reply);
+    g_sdk_exchange->reply.sequence = g_sdk_exchange->request.sequence;
+    g_sdk_exchange->reply.result = (uint32_t)result;
+    assert(fx_sdk_take(g_sdk_client, g_sdk_api, g_sdk_reply) == FX_OK);
+    return result;
+}
+
+static int category_row_text_is(const uint16_t *text, const uint16_t *expected) {
+    if (!text || !expected) return 0;
+    for (uint32_t i = 0u; ; ++i) {
+        if (text[i] != expected[i]) return 0;
+        if (!expected[i]) return 1;
+    }
 }
 
 static uint32_t category_row(FxNativeMenu *menu, const uint16_t *needle) {
@@ -2571,6 +2602,398 @@ int main(void) {
     assert(ungated.debug.attached == 1u && ungated.debug.enabled == 1u);
     assert(atomic_load(&ungated.ptp.enabled) == 0u);
 
+    /* ---- z63.menu v2: plugin self-declared rows (no Port catalog change) ---- */
+    {
+        /* The menu lives on state1; the earlier ungated block moved the port. */
+        g_port = &state1;
+        /* The fixture left Setup on the stock descriptor; put the installed menu back. */
+        g_setup_page.descriptor = atomic_load(&state1.menu);
+        setup_desc = (FxNativeDescriptor *)(uintptr_t)g_setup_page.descriptor;
+        assert(setup_desc->count == 51u);
+        /* Plugin rows live behind the master switch like every other feature. */
+        if (!atomic_load(&state1.fenestra_master_on))
+            assert(fx_z63_fenestra_gate_set_master(&state1, 1) == Z63_GATE_OK);
+        /* z63.menu is gated behind cfgmenu, exactly like v1. */
+        if (!fx_z63_fenestra_feature_allowed(&state1, "cfgmenu"))
+            assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CFGMENU, 1) == Z63_GATE_OK);
+        const FxPlatform *platform = fx_z63_sdk_platform();
+        const FxNamedBinding *menu_binding = find_binding(platform, FX_Z63_MENU_BINDING);
+        const FxNamedBinding *gate_binding = find_binding(platform, FX_Z63_GATE_BINDING);
+        FxPlatformOwner plugin = {0};
+        plugin.owner = 77u;
+        atomic_store(&plugin.phase, FX_OWNER_RUNNING);
+        uint64_t cookie = 0u;
+        FxServiceRequest req;
+        FxServiceReply rep;
+        assert(menu_binding && gate_binding);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
+                                     menu_binding, &plugin, 5u, &cookie, 0, 0) == FX_OK);
+
+        /* PLACE_INFO answers the Port's fixed list; nothing else is accepted. */
+        memset(&req, 0, sizeof(req));
+        req.operation = FX_RESOURCE_CALL;
+        req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_PLACE_INFO;
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+        assert((uint32_t)rep.value[0] == 0x7eu); /* places 1..6 */
+
+        /* Build a toggle row by value: UTF-16LE, NUL terminated, zero padded. */
+        FxZ63Menu2Row row;
+        memset(&row, 0, sizeof(row));
+        row.size = (uint32_t)sizeof(row);
+        row.version = FX_Z63_MENU2_VERSION;
+        strcpy(row.id, "demo.toggle");
+        /* The host fixture HIF carries one glyph only, so a row that must be
+         * accepted uses ASCII; the missing-glyph case is checked below. */
+        memcpy(row.title_zh, u"Demo switch", sizeof(u"Demo switch"));
+        memcpy(row.title_en, u"Demo switch", sizeof(u"Demo switch"));
+        memcpy(row.help_en, u"Fixture row, no camera action", sizeof(u"Fixture row, no camera action"));
+        row.place = FX_Z63_MENU_PLACE_CAT_SYSTEM;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        row.visible = 1u;
+        row.enabled = 1u;
+
+        /* Wrong size / version / place are refused and register nothing. */
+        {
+            FxZ63Menu2Row bad = row;
+            bad.size -= 4u;
+            memset(&req, 0, sizeof(req));
+            req.operation = FX_RESOURCE_CALL;
+            req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+            req.bytes = sizeof(bad);
+            memcpy(req.data, &bad, sizeof(bad));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_ARGUMENT);
+            bad = row;
+            bad.version = 99u;
+            memcpy(req.data, &bad, sizeof(bad));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_ARGUMENT);
+            bad = row;
+            bad.place = 0x7000u; /* a raw page id is not a place */
+            memcpy(req.data, &bad, sizeof(bad));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_ARGUMENT);
+            bad = row;
+            strcpy(bad.id, "debug_bridge"); /* may not shadow a Port feature */
+            memcpy(req.data, &bad, sizeof(bad));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_STATE);
+            /* A glyph the live font cannot render is refused, not shown as a box. */
+            bad = row;
+            memcpy(bad.title_zh, u"\u6f14\u793a\u5f00\u5173", sizeof(u"\u6f14\u793a\u5f00\u5173"));
+            memcpy(req.data, &bad, sizeof(bad));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_ARGUMENT);
+            /* Over-long text is refused, not truncated. */
+            bad = row;
+            memcpy(bad.title_en, u"This title is far too long for a row", 76u);
+            memcpy(req.data, &bad, sizeof(bad));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_ARGUMENT);
+            assert(state1.menu2.slots[0].in_use == 0u);
+        }
+
+        /* Register through the wire; the reply carries the row token. */
+        memset(&req, 0, sizeof(req));
+        req.operation = FX_RESOURCE_CALL;
+        req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+        req.bytes = (uint32_t)sizeof(row);
+        memcpy(req.data, &row, sizeof(row));
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+        uint32_t toggle_handle = (uint32_t)rep.value[0];
+        assert(toggle_handle == 1u);
+
+        /* Duplicate id is a state error, not a second row. */
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_STATE);
+
+        /* The row appears under its declared category, after the Port rows. */
+        FxNativeMenu *sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
+        assert(sys_menu2->descriptor.count == 8u); /* 7 Port rows + 1 plugin row */
+        assert(category_row(sys_menu2, u"Demo switch: \u5173\u95ed") == 7u);
+        fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
+        assert(u16_eq(txt, u"Demo switch: \u5173\u95ed"));
+
+        /* Pressing it queues one event the plugin reads back over the wire. */
+        sys_menu2->page.selected = 0u;
+        sys_menu2->page.tail = 7u;
+        assert(row_select_cb(sys_menu2, 7u)(0) == 1u);
+        assert(category_row(sys_menu2, u"Demo switch: \u5f00\u542f") == 7u);
+        memset(&req, 0, sizeof(req));
+        req.operation = FX_RESOURCE_CALL;
+        req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT;
+        req.bytes = 8u;
+        memcpy(req.data, &toggle_handle, 4u);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+        assert(rep.bytes == sizeof(FxZ63Menu2Event));
+        {
+            FxZ63Menu2Event event;
+            memcpy(&event, rep.data, sizeof(event));
+            assert(event.handle == toggle_handle && event.event == FX_Z63_MENU2_CONTROL_TOGGLE &&
+                   event.value == 1u);
+        }
+        /* Queue drains to FX_EMPTY. */
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_EMPTY);
+
+        /* A native Setup row (place 6) shows in the camera Setup menu. */
+        FxZ63Menu2Row status = row;
+        strcpy(status.id, "demo.status");
+        memset(status.title_zh, 0, sizeof(status.title_zh));
+        memcpy(status.title_zh, u"Demo status", sizeof(u"Demo status"));
+        memset(status.title_en, 0, sizeof(status.title_en));
+        memcpy(status.title_en, u"Demo status", sizeof(u"Demo status"));
+        status.place = FX_Z63_MENU_PLACE_NATIVE_SETUP;
+        status.control = FX_Z63_MENU2_CONTROL_STATUS;
+        /* A status row carries exactly one text, refreshed via UPDATE. */
+        status.option_count = 1u;
+        memcpy(status.options[0], u"idle", sizeof(u"idle"));
+        /* Without that text the row is refused. */
+        memset(&req, 0, sizeof(req));
+        req.operation = FX_RESOURCE_CALL;
+        req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+        req.bytes = (uint32_t)sizeof(status);
+        {
+            FxZ63Menu2Row bare = status;
+            bare.option_count = 0u;
+            memset(req.data, 0, sizeof(req.data));
+            memcpy(req.data, &bare, sizeof(bare));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_ARGUMENT);
+        }
+        memcpy(req.data, &status, sizeof(status));
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+        uint32_t status_handle = (uint32_t)rep.value[0];
+        assert(status_handle == 2u);
+        assert(z63_menu2_text(1, 3676, &txt, &txt_bytes) &&
+               category_row_text_is(txt, u"Demo status: idle"));
+        /* 1 Fenestra + 50 stock + 1 Port catalog row that master-on revealed + 1 plugin row */
+        assert(setup_desc->count == 53u);
+        assert(sys_menu2->descriptor.count == 8u); /* Setup row is not in the category */
+
+        /* z63.gate resolves the string id to the v2 code and reads the row. */
+        memset(&req, 0, sizeof(req));
+        req.operation = FX_RESOURCE_CALL;
+        req.arg[2] = FX_Z63_GATE_LOOKUP;
+        req.bytes = 32u;
+        strcpy((char *)req.data, "demo.toggle");
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     gate_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+        assert((uint32_t)rep.value[0] == Z63_FEATURE_CATALOG_COUNT + 1u);
+        {
+            FxZ63GateRequest gate_request = {(uint32_t)rep.value[0], 0u};
+            memset(&req, 0, sizeof(req));
+            req.operation = FX_RESOURCE_CALL;
+            req.arg[2] = FX_Z63_GATE_GET;
+            req.bytes = sizeof(gate_request);
+            memcpy(req.data, &gate_request, sizeof(gate_request));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         gate_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+            assert((uint32_t)rep.value[0] == 1u);
+            /* Catalog ids still resolve to their catalog code. */
+            memset(&req, 0, sizeof(req));
+            req.operation = FX_RESOURCE_CALL;
+            req.arg[2] = FX_Z63_GATE_LOOKUP;
+            req.bytes = 32u;
+            strcpy((char *)req.data, "debug_bridge");
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         gate_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+            assert((uint32_t)rep.value[0] == Z63_FEATURE_DEBUG_BRIDGE);
+        }
+
+        /* Master off hides plugin rows; master on brings them back. */
+        assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_OK);
+        assert(sys_menu2->descriptor.count == 7u);
+        /* Only the plugin row leaves; the Port's own Setup row is master-independent. */
+        assert(setup_desc->count == 52u);
+        assert(fx_z63_fenestra_gate_set_master(&state1, 1) == Z63_GATE_OK);
+        assert(sys_menu2->descriptor.count == 8u);
+        assert(setup_desc->count == 53u);
+
+        /* Unregister: the row disappears and its text IDs answer empty. */
+        memset(&req, 0, sizeof(req));
+        req.operation = FX_RESOURCE_CALL;
+        req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_UNREGISTER;
+        req.bytes = 8u;
+        memcpy(req.data, &toggle_handle, 4u);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+        assert(sys_menu2->descriptor.count == 7u);
+        assert(category_row(sys_menu2, u"Demo switch") == 0xffffffffu);
+        fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
+        assert(txt_bytes == 0u && txt[0] == 0u);
+        /* Stale handle. */
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_STALE);
+
+        /* Slot reuse never leaks the old text: a new row in slot 0 is its own. */
+        FxZ63Menu2Row fresh = row;
+        strcpy(fresh.id, "demo.fresh");
+        memset(fresh.title_zh, 0, sizeof(fresh.title_zh));
+        memcpy(fresh.title_zh, u"Fresh row", sizeof(u"Fresh row"));
+        memset(fresh.title_en, 0, sizeof(fresh.title_en));
+        memcpy(fresh.title_en, u"Fresh row", sizeof(u"Fresh row"));
+        memset(&req, 0, sizeof(req));
+        req.operation = FX_RESOURCE_CALL;
+        req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+        req.bytes = (uint32_t)sizeof(fresh);
+        memcpy(req.data, &fresh, sizeof(fresh));
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                     menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+        assert((uint32_t)rep.value[0] == toggle_handle);
+        assert(category_row(sys_menu2, u"Fresh row: \u5173\u95ed") == 7u);
+        assert(category_row(sys_menu2, u"Demo switch") == 0xffffffffu);
+
+        /* The EL0 side of the ABI: the SDK inline helpers must encode the
+         * sub-operation the Port decodes. A v1 op number would be refused
+         * on the 488-byte row. One plugin registers two rows through them. */
+        {
+            FxServiceExchange exchange;
+            FxServiceModule api;
+            memset(&exchange, 0, sizeof(exchange));
+            memset(&api, 0, sizeof(api));
+            api.service_abi = FX_SERVICE_ABI;
+            api.exchange = &exchange;
+            FxSdkClient client = {0u, 0u};
+            FxServiceReply reply;
+            g_sdk_platform = platform; g_sdk_owner = &plugin; g_sdk_cookie = &cookie;
+            g_sdk_exchange = &exchange; g_sdk_client = &client; g_sdk_api = &api; g_sdk_reply = &reply;
+            FxZ63Menu2Row sdk_row[2];
+            uint32_t sdk_handle[2] = {0u, 0u};
+            uint32_t page_row[2] = {0xffffffffu, 0xffffffffu};
+            /* One round trip as the scheduler performs it: dispatch the
+             * pending request to the Port, stamp the reply with the request
+             * sequence and the Port's own result, then let the client take it. */
+            for (uint32_t i = 0u; i < 2u; ++i) {
+                sdk_row[i] = row;
+                strcpy(sdk_row[i].id, i ? "demo.sdk.two" : "demo.sdk.one");
+                memset(sdk_row[i].title_zh, 0, sizeof(sdk_row[i].title_zh));
+                memcpy(sdk_row[i].title_zh, i ? u"Sdk row two" : u"Sdk row one", sizeof(u"Sdk row two"));
+                memset(sdk_row[i].title_en, 0, sizeof(sdk_row[i].title_en));
+                memcpy(sdk_row[i].title_en, i ? u"Sdk row two" : u"Sdk row one", sizeof(u"Sdk row two"));
+                assert(fx_sdk_z63_menu2_register(&client, &api, cookie, &sdk_row[i]) == FX_OK);
+                assert(exchange.request.arg[2] == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER);
+                assert(exchange.request.arg[0] == FX_BIND_CALL && exchange.request.arg[1] == cookie);
+                assert(exchange.request.bytes == (uint32_t)sizeof(FxZ63Menu2Row));
+                assert(sdk_round_trip(menu_binding) == FX_OK);
+                assert(fx_sdk_z63_menu2_take_register(&reply, &sdk_handle[i]) == FX_OK);
+                assert(client.pending == 0u);
+            }
+            /* Two distinct handles for one plugin; both rows are on the page. */
+            assert(sdk_handle[0] && sdk_handle[1] && sdk_handle[0] != sdk_handle[1]);
+            sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
+            page_row[0] = category_row(sys_menu2, u"Sdk row one");
+            page_row[1] = category_row(sys_menu2, u"Sdk row two");
+            assert(page_row[0] != 0xffffffffu && page_row[1] != 0xffffffffu && page_row[0] != page_row[1]);
+            assert(sys_menu2->descriptor.count == 10u);
+            /* Both rows resolve through gate LOOKUP to distinct codes. */
+            uint32_t code[2] = {0u, 0u};
+            for (uint32_t i = 0u; i < 2u; ++i) {
+                assert(fx_sdk_z63_gate_lookup(&client, &api, cookie, sdk_row[i].id) == FX_OK);
+                assert(exchange.request.arg[2] == FX_Z63_GATE_LOOKUP);
+                assert(sdk_round_trip(gate_binding) == FX_OK);
+                assert(fx_sdk_z63_gate_take_lookup(&reply, &code[i]) == FX_OK);
+            }
+            assert(code[0] != code[1]);
+            /* Press the second row through the menu; that handle gets exactly
+             * one event and the first handle none. */
+            sys_menu2->page.selected = 0u;
+            sys_menu2->page.tail = page_row[1];
+            assert(row_select_cb(sys_menu2, page_row[1])(0) == 1u);
+            FxZ63Menu2Event event;
+            assert(fx_sdk_z63_menu2_event(&client, &api, cookie, sdk_handle[1]) == FX_OK);
+            assert(sdk_round_trip(menu_binding) == FX_OK);
+            assert(fx_sdk_z63_menu2_take_event(&reply, &event) == FX_OK);
+            assert(event.handle == sdk_handle[1] && event.value == 1u);
+            assert(fx_sdk_z63_menu2_event(&client, &api, cookie, sdk_handle[0]) == FX_OK);
+            /* An empty queue answers FX_EMPTY, like v1 DISPATCH. */
+            assert(sdk_round_trip(menu_binding) == FX_EMPTY);
+            assert(fx_sdk_z63_menu2_take_event(&reply, &event) == FX_EMPTY);
+            /* Unregister both through the same path; the rows are gone. */
+            for (uint32_t i = 0u; i < 2u; ++i) {
+                assert(fx_sdk_z63_menu2_unregister(&client, &api, cookie, sdk_handle[i]) == FX_OK);
+                assert(sdk_round_trip(menu_binding) == FX_OK);
+                assert(reply.result == FX_OK);
+            }
+            sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
+            assert(category_row(sys_menu2, u"Sdk row one") == 0xffffffffu);
+            assert(category_row(sys_menu2, u"Sdk row two") == 0xffffffffu);
+        }
+
+        /* A SUBPAGE row opens a Port-owned page with the plugin's own rows;
+         * when the plugin is gone the page refuses to open. */
+        {
+            FxZ63Menu2Row entry = row;
+            strcpy(entry.id, "demo.page");
+            memset(entry.title_zh, 0, sizeof(entry.title_zh));
+            memcpy(entry.title_zh, u"Demo page", sizeof(u"Demo page"));
+            memset(entry.title_en, 0, sizeof(entry.title_en));
+            memcpy(entry.title_en, u"Demo page", sizeof(u"Demo page"));
+            entry.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
+            memset(&req, 0, sizeof(req));
+            req.operation = FX_RESOURCE_CALL;
+            req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+            req.bytes = (uint32_t)sizeof(entry);
+            memcpy(req.data, &entry, sizeof(entry));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+            FxZ63Menu2Row inner = row;
+            strcpy(inner.id, "demo.inner");
+            memset(inner.title_zh, 0, sizeof(inner.title_zh));
+            memcpy(inner.title_zh, u"Inner row", sizeof(u"Inner row"));
+            memset(inner.title_en, 0, sizeof(inner.title_en));
+            memcpy(inner.title_en, u"Inner row", sizeof(u"Inner row"));
+            inner.place = FX_Z63_MENU_PLACE_OWN_PAGE;
+            memset(&req, 0, sizeof(req));
+            req.operation = FX_RESOURCE_CALL;
+            req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+            req.bytes = (uint32_t)sizeof(inner);
+            memcpy(req.data, &inner, sizeof(inner));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+            uint32_t inner_handle = (uint32_t)rep.value[0];
+            /* The own page is not reachable until a SUBPAGE row is pressed. */
+            assert(fx_z63_menu_page(2u, 0x701du) == 0);
+            sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
+            uint32_t page_row = category_row(sys_menu2, u"Demo page");
+            assert(page_row == 8u);
+            sys_menu2->page.selected = 0u;
+            sys_menu2->page.tail = page_row;
+            assert(row_select_cb(sys_menu2, page_row)(0) == 1u);
+            assert(state1.menu2.own_page_owner == plugin.owner);
+            FxNativeMenu *own = (FxNativeMenu *)fx_z63_menu_page(2u, 0x701du);
+            assert(own && own->descriptor.count == 1u);
+            assert(category_row(own, u"Inner row") == 0u);
+            own->page.selected = 0u;
+            own->page.tail = 0u;
+            assert(row_select_cb(own, 0u)(0) == 1u);
+            memset(&req, 0, sizeof(req));
+            req.operation = FX_RESOURCE_CALL;
+            req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT;
+            req.bytes = 8u;
+            memcpy(req.data, &inner_handle, 4u);
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+            assert(rep.bytes == sizeof(FxZ63Menu2Event));
+            /* The plugin vanishes while its page is open: the page closes. */
+            assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_OK);
+            assert(fx_z63_menu_page(2u, 0x701du) == 0);
+            assert(fx_z63_fenestra_gate_set_master(&state1, 1) == Z63_GATE_OK);
+        }
+
+        /* Detach (or panic) releases every row the plugin declared. */
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
+                                     menu_binding, &plugin, 5u, &cookie, 0, 0) == FX_OK);
+        assert(sys_menu2->descriptor.count == 7u);
+        assert(setup_desc->count == 52u); /* the Port catalog row stays */
+        assert(state1.menu2.slots[0].in_use == 0u && state1.menu2.slots[1].in_use == 0u);
+        fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
+        assert(txt_bytes == 0u);
+    }
     printf("ALL C2.01 PORT FENESTRA GATE INTEGRATION TESTS PASSED!\n");
     return 0;
 }

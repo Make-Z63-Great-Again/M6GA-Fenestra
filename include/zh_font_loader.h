@@ -138,6 +138,14 @@ int z63_font_validate_hif(const uint8_t *buf, uint32_t size);
 /** Return 1 if the custom Simplified Chinese font table is currently active, else 0. */
 int z63_font_is_active(const struct z63_font_ops *ops);
 
+/**
+ * Return 1 when `cp` is renderable with the font that is live right now:
+ * the active custom fid=2 HIF cmap when the custom font is active, otherwise
+ * 1 (stock font, outside this loader's knowledge). 0 only for a missing
+ * glyph in the active custom font.
+ */
+int z63_font_glyph_present(const struct z63_font_ops *ops, uint32_t cp);
+
 /** Query live font table & cache status without modifying firmware state. */
 int z63_font_query(const struct z63_font_ops *ops, struct z63_font_status_info *out);
 

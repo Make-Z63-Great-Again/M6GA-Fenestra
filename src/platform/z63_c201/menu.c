@@ -26,6 +26,7 @@
 #include "sdk_services/z63_dehaze.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu_internal.h"
+#include "sdk_services/z63_menu_declare.h"
 #include "../../card_boot_native.h"
 
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
@@ -117,6 +118,16 @@ typedef struct {
     uint32_t select_events[4];
     uint16_t status_buf[64];
     uint16_t category_buf[Z63_GATE_MAX_FEATURES][CATEGORY_BUF_CHARS];
+    /* z63.menu v2: rows projected into each category page, the plugin own
+     * page and the Setup extension rows. Port-owned copies only. */
+    FxZ63Menu2Slot *decl_cat[4][Z63_MENU2_ROWS];
+    uint32_t decl_cat_count[4];
+    FxNativeMenu own_page_menu;
+    FxZ63Menu2Slot *decl_own[Z63_MENU2_ROWS];
+    uint32_t decl_own_count, decl_own_built, decl_dirty;
+    uint64_t decl_signature;
+    /* Category page (1..4) the user last entered via fx_z63_menu_page. */
+    uint32_t decl_active_category;
 } FxZ63Menu;
 _Static_assert(offsetof(FxZ63Menu, descriptor) == 0u, "published state starts with the descriptor");
 
@@ -767,6 +778,10 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     }
 }
 
+static void sync_declared_pages(FxZ63Menu *state);
+static uint32_t declared_row_select(void *context);
+#define MENU2_OWN_PAGE 0x701du
+
 static uint32_t ext_row_select(void *context) {
     (void)context;
     FxZ63Menu *state = menu_state();
@@ -779,6 +794,10 @@ static uint32_t ext_row_select(void *context) {
     if (ext_idx >= state->ext_count) return 0u;
     FxZ63NativeExtRow *slot = state->ext_handles[ext_idx];
     if (!slot) return 0u;
+    if (z63_menu2_is_declared(slot)) {
+        FxZ63Menu2Slot *decl = z63_menu2_declared(state->owner, slot);
+        return decl ? z63_menu2_select(decl) : 0u;
+    }
     return fx_z63_fenestra_gate_dispatch(state->owner, slot, 1u, 0u) == Z63_GATE_OK ? 1u : 0u;
 }
 
@@ -827,6 +846,7 @@ static void sync_setup_rows(FxZ63Menu *state) {
     }
     state->ext_count = count;
     __atomic_store_n(&state->descriptor.count, (uint16_t)(STOCK_ROWS + 1u + count), __ATOMIC_RELEASE);
+    sync_declared_pages(state);
 }
 
 void fx_z63_menu_sync_projection(FxZ63PortState *owner) {
@@ -847,8 +867,8 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
                                uint32_t category,
                                const uintptr_t callbacks[5]) {
     if (!state || !menu || !state->owner || !callbacks) return 0;
-    FxNativeEntry entries[Z63_GATE_MAX_FEATURES + 1u];
-    uint32_t help[Z63_GATE_MAX_FEATURES + 1u];
+    FxNativeEntry entries[FX_NATIVE_ROWS];
+    uint32_t help[FX_NATIVE_ROWS];
     const z63_extension_gate_t *gate = &state->owner->fenestra_adapter.gate;
     uint32_t count = 0u;
     for (uint32_t i = 0u; i < gate->count && i < Z63_GATE_MAX_FEATURES; ++i) {
@@ -860,6 +880,9 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
             continue;
         uintptr_t action = feature_toggle_action(entry->desc.id_code);
         if (!action) continue;
+        /* Port catalog rows never grow; the rest of the page is reserved
+         * for plugin self-declared rows (z63.menu v2). */
+        if (count >= FX_NATIVE_ROWS - Z63_MENU2_ROWS) return 0;
         entries[count].text = i < CAT_ROW_TEXT_SLOTS ? CAT_ROW_TEXT_BASE + i
                                                      : CAT_ROW_TEXT_EXTRA;
         entries[count].row = 0x7fa0u + i;
@@ -870,18 +893,148 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
         help[count] = FEATURE_HELP_TEXT_BASE + entry->desc.id_code;
         ++count;
     }
+    /* Plugin rows follow the Port rows, sorted by their declared order. */
+    FxZ63Menu2Slot *declared[Z63_MENU2_ROWS];
+    uint32_t declared_count = z63_menu2_category(state->owner, category, declared, Z63_MENU2_ROWS);
+    for (uint32_t i = 0u; i < declared_count; ++i) {
+        FxZ63Menu2Text ids;
+        z63_menu2_text_ids(declared[i], &ids);
+        int subpage = declared[i]->control == FX_Z63_MENU2_CONTROL_SUBPAGE;
+        entries[count].text = ids.title;
+        entries[count].row = 0x7fc0u + declared[i]->text_slot;
+        entries[count].submenu = subpage ? 1u : 0u;
+        entries[count].value = 0u;
+        entries[count].action = (uintptr_t)declared_row_select;
+        entries[count].next = subpage ? MENU2_OWN_PAGE : page_id;
+        help[count] = ids.help;
+        state->decl_cat[category - 1u][i] = declared[i];
+        ++count;
+    }
+    state->decl_cat_count[category - 1u] = declared_count;
     const FxNativeMenuProfile profile = {
         setup(), state->donor_row, state->navigation, state->nav_terminal,
         0x2abu, {state->select_events[0], state->select_events[1],
                  state->select_events[2], state->select_events[3]},
         0x712u, FENESTRA_PAGE,
     };
+    /* fx_native_menu_build refuses a page that already has an identity. */
+    memset(menu, 0, sizeof(*menu));
     if (fx_native_menu_build(menu, &profile, page_id, title_text,
-                             entries, count, callbacks) != FX_OK)
+                             entries, count, callbacks) != FX_OK) {
+        /* A failed page has no rows, so no index may map to a plugin slot. */
+        state->decl_cat_count[category - 1u] = 0u;
         return 0;
+    }
     for (uint32_t i = 0u; i < count; ++i)
         menu->rows[i].word[1] = help[i];
     return 1;
+}
+
+/* Select handler for a plugin row inside a category page. Nikon calls a row
+ * callback without arguments, so the row comes from the active category page
+ * (recorded by fx_z63_menu_page) and its current row index. The page is
+ * rebuilt whenever the row set changes, so index and slot always agree. */
+static uint32_t declared_row_select(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (!state || !state->owner) return 0u;
+    uint32_t category = state->decl_active_category;
+    if (!category || category > 4u) return 0u;
+    FxNativeMenu *menus[4] = {&state->photo_menu, &state->video_category_menu,
+                              &state->focus_menu, &state->system_menu};
+    FxNativeMenu *menu = menus[category - 1u];
+    uint32_t idx = fx_native_page_row_index(&menu->page);
+    uint32_t port_rows = menu->descriptor.count - state->decl_cat_count[category - 1u];
+    if (idx < port_rows || idx - port_rows >= state->decl_cat_count[category - 1u])
+        return 0u;
+    FxZ63Menu2Slot *slot = state->decl_cat[category - 1u][idx - port_rows];
+    if (!slot || !slot->in_use) return 0u;
+    uint32_t result = z63_menu2_select(slot);
+    if (result && slot->control == FX_Z63_MENU2_CONTROL_SUBPAGE)
+        state->owner->menu2.own_page_owner = slot->owner;
+    return result;
+}
+
+/* Rebuild the four category pages when a plugin row was added, removed or
+ * re-ordered. Native widgets keep the page pointer, so the page identity and
+ * backing storage stay put; only rows change. */
+static void sync_declared_pages(FxZ63Menu *state) {
+    if (!state || !state->owner) return;
+    /* Master state and every row's (slot, place, order, visibility, value)
+     * decide the page contents; anything else must not trigger a rebuild. */
+    uint64_t signature = atomic_load_explicit(&state->owner->fenestra_master_on, memory_order_acquire);
+    for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+        const FxZ63Menu2Slot *slot = &state->owner->menu2.slots[i];
+        signature = signature * 131u + (slot->in_use ? slot->text_slot * 7u + slot->place * 3u +
+                                        slot->order + slot->visible * 5u + slot->value * 11u : 0u);
+    }
+    if (signature == state->decl_signature && state->decl_own_built)
+        return;
+    const uintptr_t callbacks[5] = {
+        (uintptr_t)handled, (uintptr_t)handled, 0x403c32c8u,
+        (uintptr_t)handled, (uintptr_t)handled,
+    };
+    int built =
+        build_category_menu(state, &state->photo_menu, PHOTO_CATEGORY_PAGE,
+                            CAT_PHOTO_TITLE_TEXT, Z63_CATEGORY_PHOTO, callbacks) &&
+        build_category_menu(state, &state->video_category_menu, VIDEO_CATEGORY_PAGE,
+                            CAT_VIDEO_TITLE_TEXT, Z63_CATEGORY_VIDEO, callbacks) &&
+        build_category_menu(state, &state->focus_menu, FOCUS_CATEGORY_PAGE,
+                            CAT_FOCUS_TITLE_TEXT, Z63_CATEGORY_FOCUS, callbacks) &&
+        build_category_menu(state, &state->system_menu, SYSTEM_CATEGORY_PAGE,
+                            CAT_SYSTEM_TITLE_TEXT, Z63_CATEGORY_SYSTEM, callbacks);
+    if (!built) return;
+    state->decl_signature = signature;
+    state->decl_own_built = 1u;
+}
+
+/* Port-owned page listing one plugin's own rows. It is rebuilt on entry, so
+ * a plugin that disappeared leaves nothing behind: the caller answers 0 and
+ * the stock router keeps the user on the category page. */
+static uint32_t own_row_select(void *context);
+static int build_own_page(FxZ63Menu *state, uint32_t owner) {
+    FxNativeEntry entries[Z63_MENU2_ROWS];
+    uint32_t help[Z63_MENU2_ROWS];
+    uint32_t count = z63_menu2_own_page(state->owner, owner, state->decl_own, Z63_MENU2_ROWS);
+    for (uint32_t i = 0u; i < count; ++i) {
+        FxZ63Menu2Text ids;
+        z63_menu2_text_ids(state->decl_own[i], &ids);
+        entries[i].text = ids.title;
+        entries[i].row = 0x7fc0u + state->decl_own[i]->text_slot;
+        entries[i].submenu = 0u;
+        entries[i].value = 0u;
+        entries[i].action = (uintptr_t)own_row_select;
+        entries[i].next = MENU2_OWN_PAGE;
+        help[i] = ids.help;
+    }
+    state->decl_own_count = count;
+    if (!count) return 0;
+    const uintptr_t callbacks[5] = {
+        (uintptr_t)handled, (uintptr_t)handled, 0x403c32c8u,
+        (uintptr_t)handled, (uintptr_t)handled,
+    };
+    const FxNativeMenuProfile profile = {
+        setup(), state->donor_row, state->navigation, state->nav_terminal,
+        0x2abu, {state->select_events[0], state->select_events[1],
+                 state->select_events[2], state->select_events[3]},
+        0x712u, SYSTEM_CATEGORY_PAGE,
+    };
+    memset(&state->own_page_menu, 0, sizeof(state->own_page_menu));
+    if (fx_native_menu_build(&state->own_page_menu, &profile, MENU2_OWN_PAGE,
+                             CAT_SYSTEM_TITLE_TEXT, entries, count, callbacks) != FX_OK)
+        return 0;
+    for (uint32_t i = 0u; i < count; ++i)
+        state->own_page_menu.rows[i].word[1] = help[i];
+    return 1;
+}
+
+static uint32_t own_row_select(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    if (!state || !state->owner) return 0u;
+    uint32_t idx = fx_native_page_row_index(&state->own_page_menu.page);
+    if (idx >= state->decl_own_count) return 0u;
+    return z63_menu2_select(state->decl_own[idx]);
 }
 
 static int build_va_option_menu(FxZ63Menu *state) {
@@ -1552,7 +1705,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
 
     FxNativeTextBank *bank = 0;
     if (fx_native_text_bank_create((FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release}, fonts, attributes,
-                                   FENESTRA_TEXT, 29u, TEXT_BANK_END, fonts[912],
+                                   FENESTRA_TEXT, 29u, z63_menu2_text_end(), fonts[912],
                                    ((const uint8_t *)attributes[1])[912], &bank) != FX_OK) {
         fx_card_boot_release(0, state);
         return;
@@ -1632,10 +1785,18 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     FxZ63Menu *state = menu_state();
     if (state) {
         if (page == FENESTRA_PAGE) return &state->menu.page;
-        if (page == PHOTO_CATEGORY_PAGE) return &state->photo_menu.page;
-        if (page == VIDEO_CATEGORY_PAGE) return &state->video_category_menu.page;
-        if (page == FOCUS_CATEGORY_PAGE) return &state->focus_menu.page;
-        if (page == SYSTEM_CATEGORY_PAGE) return &state->system_menu.page;
+        if (page == PHOTO_CATEGORY_PAGE) { state->decl_active_category = 1u; return &state->photo_menu.page; }
+        if (page == VIDEO_CATEGORY_PAGE) { state->decl_active_category = 2u; return &state->video_category_menu.page; }
+        if (page == FOCUS_CATEGORY_PAGE) { state->decl_active_category = 3u; return &state->focus_menu.page; }
+        if (page == SYSTEM_CATEGORY_PAGE) { state->decl_active_category = 4u; return &state->system_menu.page; }
+        if (page == MENU2_OWN_PAGE) {
+            uint32_t plugin = state->owner->menu2.own_page_owner;
+            state->decl_active_category = 0u;
+            /* A plugin that vanished takes its page with it: stay on the
+             * category page instead of showing a dead list. */
+            if (!plugin || !build_own_page(state, plugin)) return 0;
+            return &state->own_page_menu.page;
+        }
         (void)sync_layouts(state);
         if (state->photo_installed &&
             fx_z63_photo_tools_menu_allowed(state->owner)) {
@@ -1798,6 +1959,11 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
                   page == VIDEO_CATEGORY_PAGE || page == FOCUS_CATEGORY_PAGE ||
                   page == SYSTEM_CATEGORY_PAGE))
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
+    if (state && page == MENU2_OWN_PAGE) {
+        uint32_t plugin = state->owner->menu2.own_page_owner;
+        if (!plugin) return 0u;
+        return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
+    }
     if (state && fx_z63_item51_master(&state->owner->item51)) {
         int enabled = 0;
         if (state->video_installed) {
@@ -1840,6 +2006,8 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (page == FX_Z63_AI_MODEL_PAGE || page == FX_Z63_AF_OVERLAY_PAGE)
         return 0u;
 #endif
+    if (page == MENU2_OWN_PAGE)
+        return 0u;
     return fx_z63_navigate_original(page);
 }
 

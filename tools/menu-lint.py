@@ -64,14 +64,18 @@ def main() -> int:
     for match in re.finditer(r'Z63_FEATURE_[A-Z0-9_]+,\s*"([^"]+)".*?Z63_EXT_KIND_[A-Z0-9_]+,\s*([^,]+)', catalog_path.read_text(encoding="utf8"), re.S):
         if "Z63_EXT_FLAG_HIDDEN" not in match.group(2): catalog.append(match.group(1))
     manifests = []
+    self_declared = set()
     for path in sorted(args.package.glob("*.manifest.json")):
         item = json.loads(path.read_text(encoding="utf8")); switch = item.get("switch", {})
         ident = switch.get("id") or item.get("package_id")
         if ident: manifests.append(ident)
+        # z63.menu v2 plugins declare their own rows and are not in the Port catalog.
+        if any(r.get("service") == "z63.menu" for r in item.get("requires", []) if isinstance(r, dict)):
+            self_declared.add(ident)
         for key in ("name_zh", "description"):
             missing = sorted({char for char in switch.get(key, "") if ord(char) > 127 and ord(char) not in cmap})
             if missing: errors.append(f"{path}:{key}: missing glyphs {''.join(missing)!r}")
-    extra = set(manifests) - set(catalog)
+    extra = set(manifests) - set(catalog) - self_declared
     if extra: errors.append("manifest IDs absent from catalog: " + ", ".join(sorted(extra)))
     print(f"menu-lint: {string_count} source strings, {len(manifests)} manifests, {len(cmap)} HIF codepoints")
     for error in errors: print("ERROR", error, file=sys.stderr)

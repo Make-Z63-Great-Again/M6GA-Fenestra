@@ -112,6 +112,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/resources.c",
             "src/platform/z63_c201/sdk.c",
             "src/platform/z63_c201/sdk_services/z63_menu.c",
+            "src/platform/z63_c201/sdk_services/z63_menu_declare.c",
             "src/platform/z63_c201/sdk_services/z63_gate.c",
             "src/platform/z63_c201/sdk_services/z63_h265_quality.c",
             "src/platform/z63_c201/desqueeze_hook.c",

@@ -24,6 +24,29 @@
 #include "z63_debug_bridge.h"
 #include <stdatomic.h>
 
+/* z63.menu v2 self-declared row registry; see sdk_services/z63_menu_declare.h. */
+#define Z63_MENU2_ROWS 16u
+#define Z63_MENU2_EVENTS 8u
+#define Z63_MENU2_OPTIONS 4u
+#define Z63_MENU2_TEXT_BUF 64u
+typedef struct FxZ63Menu2Slot {
+    uint32_t in_use, gate_code, ext_slot, owner, event_head, event_count;
+    uint64_t token;
+    uint32_t place, control, order, option_count, value, visible, enabled;
+    uint32_t text_slot;
+    char id[32];
+    uint16_t title[2][24], help[2][48], options[4][16];
+    uint16_t text_buf[Z63_MENU2_TEXT_BUF];
+    struct { uint32_t event, value; } events[Z63_MENU2_EVENTS];
+} FxZ63Menu2Slot;
+typedef struct FxZ63Menu2State {
+    FxZ63Menu2Slot slots[Z63_MENU2_ROWS];
+    uint32_t gate_used;
+    /* Owner whose SUBPAGE row was entered; 0 when no plugin page is open. */
+    uint32_t own_page_owner;
+} FxZ63Menu2State;
+_Static_assert(sizeof(FxZ63Menu2Slot) == 704u, "menu2 slot layout");
+
 enum {
     FX_Z63_JOURNAL_UNCHECKED, FX_Z63_JOURNAL_OFF, FX_Z63_JOURNAL_ON,
     FX_Z63_JOURNAL_ABNORMAL, FX_Z63_JOURNAL_INVALID, FX_Z63_JOURNAL_IO, FX_Z63_JOURNAL_CLOSE,
@@ -194,6 +217,8 @@ typedef struct FxZ63PortState {
     /* Appended after the V4 state tail: plugin-published hook policy. */
     FxZ63H265Hook h265_hook;
     FxZ63DesqHook desq_hook;
+    /* z63.menu v2 self-declared rows. Appended last; earlier offsets stay stable. */
+    FxZ63Menu2State menu2;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);

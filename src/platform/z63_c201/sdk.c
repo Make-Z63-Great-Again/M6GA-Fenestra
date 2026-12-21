@@ -21,6 +21,7 @@
 #include "sdk_services/z63_view_assist.h"
 #include "sdk_services/z63_menu.h"
 #include "sdk_services/z63_gate.h"
+#include "sdk_services/z63_menu_declare.h"
 #include "sdk_services/z63_prores.h"
 #include "sdk_services/z63_nraw.h"
 #include "sdk_services/z63_tone.h"
@@ -503,6 +504,8 @@ static FxResult z63_view_assist_call(FxZ63PortState *port, const FxServiceReques
     return FX_ARGUMENT;
 }
 
+static int text_equal(const char *a, const char *b);
+
 static int z63_menu_slot(FxZ63PortState *port, uint32_t handle) {
     if (!port || !handle || handle > (uint32_t)Z63_GATE_MAX_FEATURES)
         return -1;
@@ -510,12 +513,67 @@ static int z63_menu_slot(FxZ63PortState *port, uint32_t handle) {
     return port->ext_rows[index].in_use ? (int)index : -1;
 }
 
-static FxResult z63_menu_call(FxZ63PortState *port, const FxServiceRequest *q,
+/* z63.menu v2 sub-operations (self-declared rows). v1 keeps its own op
+ * numbers and its catalog-only behaviour. */
+static FxResult z63_menu2_call(FxZ63PortState *port, FxPlatformOwner *owner,
+                               uint64_t token, uint32_t op,
+                               const FxServiceRequest *q, FxServiceReply *a) {
+    if (op == FX_Z63_MENU2_REGISTER) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63Menu2Row) || !owner)
+            return FX_ARGUMENT;
+        FxZ63Menu2Row row;
+        memcpy(&row, q->data, sizeof(row));
+        uint32_t handle = 0u;
+        FxResult result = z63_menu2_register(port, &row, owner, token, &handle);
+        a->value[0] = handle;
+        return result;
+    }
+    if (op == FX_Z63_MENU2_UPDATE) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63Menu2Update))
+            return FX_ARGUMENT;
+        FxZ63Menu2Update change;
+        memcpy(&change, q->data, sizeof(change));
+        return z63_menu2_update(port, change.handle, &change);
+    }
+    if (op == FX_Z63_MENU2_UNREGISTER) {
+        if (q->bytes != 8u)
+            return FX_ARGUMENT;
+        uint32_t handle = 0u;
+        memcpy(&handle, q->data, sizeof(handle));
+        return z63_menu2_unregister(port, handle);
+    }
+    if (op == FX_Z63_MENU2_PLACE_INFO) {
+        if (q->bytes)
+            return FX_ARGUMENT;
+        a->value[0] = z63_menu2_place_mask();
+        return FX_OK;
+    }
+    if (op == FX_Z63_MENU2_EVENT) {
+        if (q->bytes != 8u)
+            return FX_ARGUMENT;
+        uint32_t handle = 0u;
+        memcpy(&handle, q->data, sizeof(handle));
+        FxZ63Menu2Event event;
+        memset(&event, 0, sizeof(event));
+        FxResult result = z63_menu2_next_event(port, handle, &event);
+        if (result != FX_OK)
+            return result;
+        memcpy(a->data, &event, sizeof(event));
+        a->bytes = (uint32_t)sizeof(event);
+        return FX_OK;
+    }
+    return FX_ARGUMENT;
+}
+
+static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
+                              uint64_t token, const FxServiceRequest *q,
                               FxServiceReply *a) {
     if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
         return FX_ARGUMENT;
     uint32_t op = (uint32_t)q->arg[2];
     a->bytes = 0u;
+    if (op >= FX_Z63_MENU2_VERSION * 256u)
+        return z63_menu2_call(port, owner, token, op - FX_Z63_MENU2_VERSION * 256u, q, a);
     if (op == FX_Z63_MENU_REGISTER) {
         if (q->bytes != (uint32_t)sizeof(FxZ63MenuRegister))
             return FX_ARGUMENT;
@@ -597,11 +655,60 @@ static FxResult z63_gate_call(FxZ63PortState *port, const FxServiceRequest *q,
         return FX_ARGUMENT;
     uint32_t op = (uint32_t)q->arg[2];
     a->bytes = 0u;
+    if (op == FX_Z63_GATE_LOOKUP) {
+        /* Resolve a feature id string to the numeric code GET/SET accept. */
+        if (q->bytes != FX_Z63_MENU2_ID_BYTES)
+            return FX_ARGUMENT;
+        const char *id = (const char *)q->data;
+        uint32_t id_code = 0u;
+        uint32_t length = 0u;
+        while (length < FX_Z63_MENU2_ID_BYTES && id[length])
+            ++length;
+        if (!length || length >= FX_Z63_MENU2_ID_BYTES)
+            return FX_ARGUMENT;
+        /* Catalog features keep answering their own code; v2 rows get one
+         * above the catalog. */
+        const z63_extension_desc_t *desc = z63_feature_desc(0u);
+        for (uint32_t code = 1u; code <= Z63_FEATURE_CATALOG_COUNT && !id_code; ++code) {
+            desc = z63_feature_desc(code);
+            if (desc && text_equal(desc->id, id))
+                id_code = code;
+        }
+        if (!id_code && !z63_menu2_gate_lookup(port, id, &id_code))
+            return FX_ARGUMENT;
+        a->value[0] = id_code;
+        return FX_OK;
+    }
     if (op == FX_Z63_GATE_GET || op == FX_Z63_GATE_SET) {
         if (q->bytes != (uint32_t)sizeof(FxZ63GateRequest))
             return FX_ARGUMENT;
         FxZ63GateRequest request;
         memcpy(&request, q->data, sizeof(request));
+        /* Codes above the catalog address a v2 self-declared row: its value
+         * lives in the Port row, not in GATE.CFG. */
+        if (request.id_code >= Z63_MENU2_GATE_BASE && request.id_code <= Z63_MENU2_GATE_MAX) {
+            FxZ63Menu2Slot *slot = 0;
+            for (uint32_t i = 0u; i < Z63_MENU2_ROWS && !slot; ++i)
+                if (port->menu2.slots[i].in_use && port->menu2.slots[i].gate_code == request.id_code)
+                    slot = &port->menu2.slots[i];
+            if (!slot)
+                return FX_STALE;
+            if (op == FX_Z63_GATE_GET) {
+                a->value[0] = slot->value ? 1u : 0u;
+                return FX_OK;
+            }
+            if (request.value > 1u)
+                return FX_ARGUMENT;
+            if (slot->control != FX_Z63_MENU2_CONTROL_TOGGLE)
+                return FX_ARGUMENT;
+            FxZ63Menu2Update change;
+            memset(&change, 0, sizeof(change));
+            change.handle = slot->text_slot + 1u;
+            change.value = request.value;
+            change.visible = slot->visible;
+            change.enabled = slot->enabled;
+            return z63_menu2_update(port, change.handle, &change);
+        }
         if (!z63_feature_desc(request.id_code))
             return FX_ARGUMENT;
         if (op == FX_Z63_GATE_GET) {
@@ -1138,14 +1245,17 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         return z63_view_assist_call(port, q, a);
     }
     if (binding->address == Z63_MENU) {
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+            z63_menu2_release_owner(fx_z63_port_state(), owner);
+            return FX_OK;
+        }
         if (!gate_allows("cfgmenu")) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        return z63_menu_call(port, q, a);
+        return z63_menu_call(port, owner, token, q, a);
     }
     if (binding->address == Z63_GATE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;

@@ -148,12 +148,125 @@ static inline FxResult fx_sdk_z63_menu_dispatch(FxSdkClient *c,const FxServiceMo
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_MENU_DISPATCH,0u,&request,sizeof(request));
 }
 
+/* z63.menu v2: a plugin declares its own menu rows by value. The Port owns
+ * the row and its text; no descriptor pointer, page address or raw page id
+ * ever crosses the ABI. `place` must be one of the fixed places below; an
+ * unsupported place answers FX_ARGUMENT and nothing is shown elsewhere.
+ * In the camera the Fenestra menu is labelled "扩展功能" / "Extensions". */
+#define FX_Z63_MENU2_VERSION 2u
+#define FX_Z63_MENU2_TEXT_UTF16 24u
+#define FX_Z63_MENU2_HELP_UTF16 48u
+#define FX_Z63_MENU2_OPTION_UTF16 16u
+#define FX_Z63_MENU2_OPTIONS 4u
+#define FX_Z63_MENU2_ID_BYTES 32u
+enum {
+    FX_Z63_MENU_PLACE_CAT_PHOTO = 1u,   /* 扩展功能 › 照片功能 */
+    FX_Z63_MENU_PLACE_CAT_VIDEO,        /* 扩展功能 › 视频功能 */
+    FX_Z63_MENU_PLACE_CAT_FOCUS,        /* 扩展功能 › 对焦与模型 */
+    FX_Z63_MENU_PLACE_CAT_SYSTEM,       /* 扩展功能 › 系统与调试 */
+    FX_Z63_MENU_PLACE_OWN_PAGE,         /* the plugin's own sub page */
+    FX_Z63_MENU_PLACE_NATIVE_SETUP,     /* camera Setup menu, after Fenestra */
+    FX_Z63_MENU_PLACE_COUNT
+};
+enum {
+    FX_Z63_MENU2_CONTROL_TOGGLE = 1u,   /* value 0/1 */
+    FX_Z63_MENU2_CONTROL_CHOICE,        /* value = option index */
+    FX_Z63_MENU2_CONTROL_ACTION,        /* each press dispatches an event */
+    FX_Z63_MENU2_CONTROL_STATUS,        /* read only; option_count=1, shows options[0] */
+    FX_Z63_MENU2_CONTROL_SUBPAGE        /* enters the plugin's own page */
+};
+enum { FX_Z63_MENU2_REGISTER=0u,FX_Z63_MENU2_UPDATE=1u,FX_Z63_MENU2_UNREGISTER=2u,
+       FX_Z63_MENU2_PLACE_INFO=3u,FX_Z63_MENU2_EVENT=4u };
+/* All strings are UTF-16LE, NUL terminated, zero padded to the field. */
+typedef struct {
+    uint32_t size,version;
+    char id[FX_Z63_MENU2_ID_BYTES];
+    uint32_t place,control;
+    int32_t order;
+    uint16_t title_zh[FX_Z63_MENU2_TEXT_UTF16],title_en[FX_Z63_MENU2_TEXT_UTF16];
+    uint16_t help_zh[FX_Z63_MENU2_HELP_UTF16],help_en[FX_Z63_MENU2_HELP_UTF16];
+    uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
+    uint32_t option_count,value,visible,enabled,reserved;
+} FxZ63Menu2Row;
+typedef struct {
+    uint32_t handle,value,visible,enabled,reserved;
+    uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
+} FxZ63Menu2Update;
+typedef struct { uint32_t handle,event,value,reserved; } FxZ63Menu2Event;
+_Static_assert(sizeof(FxZ63Menu2Row)==488u,"Z63 menu2 row ABI");
+_Static_assert(sizeof(FxZ63Menu2Update)==148u,"Z63 menu2 update ABI");
+_Static_assert(sizeof(FxZ63Menu2Event)==16u,"Z63 menu2 event ABI");
+_Static_assert(sizeof(FxZ63Menu2Row)<=FX_SERVICE_BYTES,"Z63 menu2 row fits one exchange");
+static inline FxResult fx_sdk_z63_menu2(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    uint32_t op,const void *data,uint32_t bytes) {
+    if(op>FX_Z63_MENU2_EVENT)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_MENU2_VERSION*256u+op,0u,data,bytes);
+}
+/* Like v1, every helper only submits (FX_OK = queued). Take the reply on a
+ * later invocation with fx_sdk_take, then unwrap it with the matching
+ * fx_sdk_z63_*_take helper below. */
+static inline FxResult fx_sdk_z63_menu2_register(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    const FxZ63Menu2Row *row) {
+    if(!row || row->size!=(uint32_t)sizeof(*row) || row->version!=FX_Z63_MENU2_VERSION)return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c,a,binding,FX_Z63_MENU2_REGISTER,row,(uint32_t)sizeof(*row));
+}
+static inline FxResult fx_sdk_z63_menu2_unregister(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    uint32_t handle) {
+    const uint32_t request[2]={handle,0u};
+    if(!handle)return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c,a,binding,FX_Z63_MENU2_UNREGISTER,request,sizeof(request));
+}
+/* Change value/visible/enabled and option labels of a registered row.
+ * reserved must be 0; options the row does not use are ignored. */
+static inline FxResult fx_sdk_z63_menu2_update(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    const FxZ63Menu2Update *change) {
+    if(!change || change->reserved)return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c,a,binding,FX_Z63_MENU2_UPDATE,change,(uint32_t)sizeof(*change));
+}
+/* Fetch one queued press event; the reply is unwrapped by fx_sdk_z63_menu2_take_event. */
+static inline FxResult fx_sdk_z63_menu2_event(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    uint32_t handle) {
+    const uint32_t request[2]={handle,0u};
+    if(!handle)return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c,a,binding,FX_Z63_MENU2_EVENT,request,sizeof(request));
+}
+/* Bitmask of places this Port accepts (bit n = FX_Z63_MENU_PLACE_* value n). */
+static inline FxResult fx_sdk_z63_menu2_place_info(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_z63_menu2(c,a,binding,FX_Z63_MENU2_PLACE_INFO,0,0u);
+}
+/* Unwrap a reply taken with fx_sdk_take. */
+static inline FxResult fx_sdk_z63_menu2_take_register(FxServiceReply *reply,uint32_t *handle) {
+    if(!reply || !handle)return FX_ARGUMENT;
+    *handle=0u;
+    if(reply->result!=FX_OK)return (FxResult)reply->result;
+    if(!reply->value[0])return FX_INTEGRITY;
+    *handle=(uint32_t)reply->value[0];
+    return FX_OK;
+}
+static inline FxResult fx_sdk_z63_menu2_take_event(FxServiceReply *reply,FxZ63Menu2Event *out) {
+    if(!reply || !out)return FX_ARGUMENT;
+    if(reply->result!=FX_OK)return (FxResult)reply->result;
+    if(reply->bytes!=sizeof(*out))return FX_INTEGRITY;
+    for(uint32_t i=0u;i<sizeof(*out);++i)((uint8_t *)out)[i]=reply->data[i];
+    return FX_OK;
+}
+static inline FxResult fx_sdk_z63_menu2_take_place_info(FxServiceReply *reply,uint32_t *mask) {
+    if(!reply || !mask)return FX_ARGUMENT;
+    *mask=0u;
+    if(reply->result!=FX_OK)return (FxResult)reply->result;
+    *mask=(uint32_t)reply->value[0];
+    return FX_OK;
+}
+
 /* z63.gate v1: inspect and change registered feature switches by numeric id.
  * PERSIST keeps the service's own APP_READY and booted checks. */
 #define FX_Z63_GATE_BINDING "z63.gate"
 #define FX_Z63_GATE_VERSION 1u
 enum { FX_Z63_GATE_GET=0u,FX_Z63_GATE_SET=1u,
-       FX_Z63_GATE_PERSIST=2u,FX_Z63_GATE_RESTORE_FACTORY=3u };
+       FX_Z63_GATE_PERSIST=2u,FX_Z63_GATE_RESTORE_FACTORY=3u,
+       /* v2 addition: resolve a feature id string (NUL padded, 32 bytes) to
+        * the code GET/SET accept, including z63.menu v2 rows. */
+       FX_Z63_GATE_LOOKUP=16u };
 typedef struct { uint32_t id_code,value; } FxZ63GateRequest;
 _Static_assert(sizeof(FxZ63GateRequest)==8u,"Z63 gate request ABI");
 static inline FxResult fx_sdk_z63_gate_get(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,uint32_t id_code) {
@@ -165,6 +278,25 @@ static inline FxResult fx_sdk_z63_gate_set(FxSdkClient *c,const FxServiceModule 
     const FxZ63GateRequest request={id_code,on};
     if(!id_code || on>1u)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GATE_SET,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gate_lookup(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    const char *id) {
+    char request[FX_Z63_MENU2_ID_BYTES];
+    if(!id || !id[0])return FX_ARGUMENT;
+    for(uint32_t i=0u;i<sizeof(request);++i)request[i]=0;
+    for(uint32_t i=0u;i<sizeof(request);++i) {
+        request[i]=id[i];
+        if(!id[i])break;
+        if(i==sizeof(request)-1u)return FX_ARGUMENT;
+    }
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GATE_LOOKUP,0u,request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gate_take_lookup(FxServiceReply *reply,uint32_t *id_code) {
+    if(!reply || !id_code)return FX_ARGUMENT;
+    *id_code=0u;
+    if(reply->result!=FX_OK)return (FxResult)reply->result;
+    *id_code=(uint32_t)reply->value[0];
+    return FX_OK;
 }
 static inline FxResult fx_sdk_z63_gate_persist(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GATE_PERSIST,0u,0,0u);

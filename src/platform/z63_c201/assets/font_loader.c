@@ -186,6 +186,41 @@ int z63_font_is_active(const struct z63_font_ops *ops)
     return as_custom_hdr(*ops->ptrs_slot, ops->stock_ptrs_va) != NULL ? 1 : 0;
 }
 
+int z63_font_glyph_present(const struct z63_font_ops *ops, uint32_t cp)
+{
+    if (!ops || !validate_ops_basic(ops)) {
+        return 1;
+    }
+    const struct z63_font_block_hdr *hdr = as_custom_hdr(*ops->ptrs_slot, ops->stock_ptrs_va);
+    if (!hdr) {
+        return 1;
+    }
+    const uint8_t *buf = (const uint8_t *)(hdr + 1);
+    uint32_t size = hdr->hif_size;
+    if (z63_font_validate_hif(buf, size) != Z63_FONT_OK) {
+        return 1;
+    }
+    uint16_t flags = rd_le16(buf + 6);
+    uint32_t cmap = rd_le32(buf + 0x28u) + ((flags & 6u) ? 0x10u : 0u);
+    uint32_t loca = rd_le32(buf + 0x2Cu);
+    if (cmap + 2u > loca) {
+        return 1;
+    }
+    uint16_t ranges = rd_le16(buf + cmap);
+    if ((uint64_t)2u + (uint64_t)ranges * 6u > (uint64_t)(loca - cmap)) {
+        return 1;
+    }
+    for (uint16_t i = 0; i < ranges; ++i) {
+        const uint8_t *at = buf + cmap + 2u + (uint32_t)i * 6u;
+        uint32_t first = rd_le16(at);
+        uint32_t span = rd_le16(at + 4u);
+        if (cp >= first && cp < first + span) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int z63_font_query(const struct z63_font_ops *ops, struct z63_font_status_info *out)
 {
     if (!validate_ops_basic(ops) || !out) {

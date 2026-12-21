@@ -526,6 +526,14 @@ z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *port) {
     return &named_backend;
 }
 
+/* z63.menu v2 engine link stubs: this fixture exercises v1 only. */
+void fx_z63_menu_sync_projection(FxZ63PortState *port) { (void)port; }
+int z63_font_glyph_present(const struct z63_font_ops *ops, uint32_t cp)
+{
+    (void)ops; (void)cp;
+    return 1;
+}
+
 int z63_svc_log_curve_detect(const z63_mem_io_t *io) {
     assert(io == &named_backend.log);
     return FX_Z63_LOG_CURVE_LOG3G10;

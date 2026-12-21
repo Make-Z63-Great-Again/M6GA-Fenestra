@@ -25,6 +25,7 @@
 #include "z63_dehaze.h"
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
+#include "z63_menu_declare.h"
 
 extern uint32_t fx_z63_menu_file_type(void);
 
@@ -456,6 +457,10 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
 
     FxZ63MenuTextState text_state;
     FxZ63MenuTextState *state = fx_z63_menu_ready_state(&text_state) ? &text_state : 0;
+    /* z63.menu v2 rows own the text bank tail; answer them before any
+     * Port-literal range so a plugin ID can never fall through to "stock". */
+    if (z63_menu2_text(language, id, text, bytes))
+        return;
     if (state && ((id >= (int32_t)LUT_ROW_TEXT && id < (int32_t)LUT_TEXT_END) ||
                   id == (int32_t)LUT_PREV_TEXT || id == (int32_t)LUT_NEXT_TEXT)) {
         static uint16_t lut_dyn[3u + FX_Z63_LUT3D_SLOTS][72];

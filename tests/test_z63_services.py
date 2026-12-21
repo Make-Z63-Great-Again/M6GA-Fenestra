@@ -167,6 +167,7 @@ class Z63ServiceTests(unittest.TestCase):
                 "src/platform/z63_c201/prores_writer.c",
                 "src/platform/z63_c201/item51.c",
                 "core/extension_gate/z63_feature_catalog.c",
+                "src/platform/z63_c201/sdk_services/z63_menu_declare.c",
                 "src/card.c",
                 "src/exec.c",
                 "src/file_card.c",
