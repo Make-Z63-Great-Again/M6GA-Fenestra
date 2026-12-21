@@ -5,10 +5,23 @@
  * original x0..x7, restores LR and returns to that continuation. */
 .text
 
+/* Once the Port stops, avoid media locks and plugin state entirely. */
+.macro stock_if_stopped stock
+#ifdef FX_Z63_EMBEDDED
+    adrp x16, fx_card_port_phase
+    add x16, x16, :lo12:fx_card_port_phase
+    ldar w16, [x16]
+    cbnz w16, .Lactive\@
+    b \stock
+.Lactive\@:
+#endif
+.endm
+
 .p2align 2
 .global fx_z63_movie_write_trace_gate
 .type fx_z63_movie_write_trace_gate,%function
 fx_z63_movie_write_trace_gate:
+    stock_if_stopped fx_z63_movie_stock_write
     str x30, [sp, #-16]!
     bl fx_z63_movie_write_gate
     ldr x30, [sp], #16
@@ -22,8 +35,9 @@ fx_z63_movie_write_trace_gate:
 .global fx_z63_movie_open_trace_gate
 .type fx_z63_movie_open_trace_gate,%function
 fx_z63_movie_open_trace_gate:
-    str x30, [sp, #-16]!
     mov w3, wzr
+    stock_if_stopped fx_z63_movie_stock_open
+    str x30, [sp, #-16]!
     bl fx_z63_movie_open_gate
     ldr x30, [sp], #16
     ret
@@ -33,8 +47,9 @@ fx_z63_movie_open_trace_gate:
 .global fx_z63_movie_create_trace_gate
 .type fx_z63_movie_create_trace_gate,%function
 fx_z63_movie_create_trace_gate:
-    str x30, [sp, #-16]!
     mov w3, #1
+    stock_if_stopped fx_z63_movie_stock_open
+    str x30, [sp, #-16]!
     bl fx_z63_movie_open_gate
     ldr x30, [sp], #16
     ret
@@ -58,6 +73,7 @@ fx_z63_movie_stock_open:
 .global fx_z63_movie_close_trace_gate
 .type fx_z63_movie_close_trace_gate,%function
 fx_z63_movie_close_trace_gate:
+    stock_if_stopped fx_z63_movie_stock_close
     str x30, [sp, #-16]!
     bl fx_z63_movie_close_gate
     ldr x30, [sp], #16
@@ -81,6 +97,7 @@ fx_z63_movie_stock_close:
 .global fx_z63_media_suspend_trace_gate
 .type fx_z63_media_suspend_trace_gate,%function
 fx_z63_media_suspend_trace_gate:
+    stock_if_stopped fx_z63_media_stock_xlate
     str x30, [sp, #-16]!
     bl fx_z63_media_suspend_gate
     ldr x30, [sp], #16
@@ -93,6 +110,7 @@ fx_z63_media_suspend_trace_gate:
 .global fx_z63_media_remount_trace_gate
 .type fx_z63_media_remount_trace_gate,%function
 fx_z63_media_remount_trace_gate:
+    stock_if_stopped fx_z63_media_stock_remount
     str x30, [sp, #-16]!
     bl fx_z63_media_remount_gate
     ldr x30, [sp], #16
@@ -106,6 +124,7 @@ fx_z63_media_remount_trace_gate:
 .global fx_z63_thermal_sample_trace_gate
 .type fx_z63_thermal_sample_trace_gate,%function
 fx_z63_thermal_sample_trace_gate:
+    stock_if_stopped fx_z63_thermal_stock_sample
     str x30, [sp, #-16]!
     bl fx_z63_thermal_sample_gate
     ldr x30, [sp], #16
@@ -119,6 +138,7 @@ fx_z63_thermal_sample_trace_gate:
 .global fx_z63_thermal_event_trace_gate
 .type fx_z63_thermal_event_trace_gate,%function
 fx_z63_thermal_event_trace_gate:
+    stock_if_stopped fx_z63_thermal_stock_event
     str x30, [sp, #-16]!
     bl fx_z63_thermal_event_gate
     ldr x30, [sp], #16

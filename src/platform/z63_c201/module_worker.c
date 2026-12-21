@@ -56,19 +56,13 @@ static int running(FxZ63ModuleWorker *w) {
     return !atomic_load_explicit(&w->stop,memory_order_acquire) && fx_z63_port_admits_modules();
 }
 
-static void park_on_target(void) {
-#if defined(__aarch64__) || defined(FX_Z63_TEST_PARK)
-    for(;;) fx_card_boot_wait_ms(0, 100u);
-#endif
-}
-
 /* Match the C2.01 catalog and module_stage paths() limit, including NUL. */
 enum { NAME_BYTES=32u };
 _Static_assert(FX_Z63_NAME_OFFSET+NAME_BYTES<=64u && FX_Z63_FALLBACK_NAME_OFFSET+NAME_BYTES<=64u,
                "native plugin paths fit");
 static void run(void *context) {
     FxZ63ModuleWorker *w=context;
-    if(!running(w)){finish(w,FX_OK); park_on_target(); return;}
+    if(!running(w)){finish(w,FX_OK); return;}
     char native[64]=FX_Z63_PLUGIN_PREFIX,logical[9u+NAME_BYTES]="FENESTRA/";
     memcpy(native+FX_Z63_NAME_OFFSET,w->entry.file,NAME_BYTES);
     memcpy(logical+9u,w->entry.file,NAME_BYTES);
@@ -92,7 +86,7 @@ static void run(void *context) {
     }
     if(r==FX_OK)r=fx_platform_bind_module(&w->platform,w->buffers.module,w->buffers.image,w->buffers.image_bytes);
     if(r==FX_OK)r=fx_service_event(&w->service,FX_EVENT_INIT,0u);
-    if(r!=FX_OK){finish(w,r); park_on_target(); return;}
+    if(r!=FX_OK){finish(w,r); return;}
     atomic_store_explicit(&w->phase,FX_Z63_WORKER_ACTIVE,memory_order_release);
     FxWorkerPace pace={0};
     FxServiceModule *api=w->buffers.api;
@@ -142,7 +136,7 @@ static void run(void *context) {
         if(pacing!=FX_WORKER_CONTINUE && (r=fx_card_boot_wait_ms(0,pacing==FX_WORKER_YIELD?1u:w->entry.period_ms))!=FX_OK)break;
     }
     finish(w,r);
-    park_on_target();
+    /* Return through the RTOS task trampoline, like the settings worker. */
 }
 
 FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out) {
