@@ -395,6 +395,35 @@ uint32_t fx_z63_opengate_latched_file_type(void) {
                  : 0u;
 }
 
+/* The one ProRes stock-row table: (file type, plan kind) -> the stock 16:9
+ * row and the full-height frame. Shared by the rate-row rewrite, the
+ * sample-description rewrite and the z63.opengate service so they cannot
+ * drift. Returns 0 for any pair the port does not know. */
+int fx_z63_opengate_prores_geometry(uint32_t file_type, uint32_t kind,
+                                    uint32_t *stock_width, uint32_t *stock_height,
+                                    uint32_t *open_height) {
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K) {
+            *stock_width = 5376u; *stock_height = 3024u; *open_height = 3584u;
+            return 1;
+        }
+        if (kind == FX_Z63_NRAW_OPENGATE_4K) {
+            *stock_width = 3840u; *stock_height = 2160u; *open_height = 2560u;
+            return 1;
+        }
+    } else if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K) {
+            *stock_width = 6060u; *stock_height = 3410u; *open_height = 4040u;
+            return 1;
+        }
+        if (kind == FX_Z63_NRAW_OPENGATE_4K) {
+            *stock_width = 4040u; *stock_height = 2276u; *open_height = 2692u;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* ProRes rate row under a latched plan: rewrite the stock row's height to
  * the plan's full height and report the rate scale. The row must still be
  * the stock 16:9 row of the plan's own width, so a row of another size,
@@ -405,15 +434,10 @@ int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num,
     if (!kind || !row || !fx_z63_opengate_slots_allow(kind)) return 0;
     uint32_t file_type = fx_z63_opengate_latched_file_type();
     uint16_t width = (uint16_t)row[0], height = (uint16_t)(row[0] >> 16);
-    uint16_t open = 0u, stock_w = 0u, stock_h = 0u;
-    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) {
-        if (kind == FX_Z63_NRAW_OPENGATE_6K) { stock_w = 5376u; stock_h = 3024u; open = 3584u; }
-        else { stock_w = 3840u; stock_h = 2160u; open = 2560u; }
-    } else if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW) {
-        if (kind == FX_Z63_NRAW_OPENGATE_6K) { stock_w = 6060u; stock_h = 3410u; open = 4040u; }
-        else { stock_w = 4040u; stock_h = 2276u; open = 2692u; }
-    }
-    if (!open || width != stock_w || height != stock_h) return 0;
+    uint32_t stock_w = 0u, stock_h = 0u, open = 0u;
+    if (!fx_z63_opengate_prores_geometry(file_type, kind, &stock_w, &stock_h, &open) ||
+        width != stock_w || height != stock_h)
+        return 0;
     *(volatile uint64_t *)row = (row[0] & 0xffffu) | ((uint64_t)open << 16);
     (void)atomic_fetch_add_explicit(
         &og_state()->prores_og_row_hits, 1u, memory_order_relaxed);
@@ -620,20 +644,13 @@ static uint64_t og_prores_container(uint64_t (*stock)(uint64_t, uint64_t, uint64
                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uintptr_t object = (uintptr_t)a0;
     uint32_t kind = fx_z63_opengate_plan_kind();
-    uint32_t stock_h = 0u, open_h = 0u;
+    uint32_t stock_h = 0u, open_h = 0u, stock_w = 0u;
     if (kind && object && fx_z63_opengate_slots_allow(kind)) {
         uint32_t file_type = fx_z63_opengate_latched_file_type();
         uint32_t width = og_ld32(object + 0x518u), height = og_ld32(object + 0x51cu);
-        if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) {
-            stock_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 3024u : 2160u;
-            open_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 3584u : 2560u;
-            if (width != (kind == FX_Z63_NRAW_OPENGATE_6K ? 5376u : 3840u)) stock_h = 0u;
-        } else if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW) {
-            stock_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 3410u : 2276u;
-            open_h = kind == FX_Z63_NRAW_OPENGATE_6K ? 4040u : 2692u;
-            if (width != (kind == FX_Z63_NRAW_OPENGATE_6K ? 6060u : 4040u)) stock_h = 0u;
-        }
-        if (height != stock_h) stock_h = 0u;
+        if (!fx_z63_opengate_prores_geometry(file_type, kind, &stock_w, &stock_h, &open_h) ||
+            width != stock_w || height != stock_h)
+            stock_h = 0u;
         if (stock_h) *(volatile uint32_t *)(uintptr_t)(object + 0x51cu) = open_h;
         if (stock_h)
             (void)atomic_fetch_add_explicit(

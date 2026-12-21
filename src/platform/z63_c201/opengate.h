@@ -44,6 +44,9 @@ uint32_t fx_z63_opengate_plan_kind(void);
 int fx_z63_opengate_slots_allow(uint32_t kind);
 uint32_t fx_z63_opengate_latched_file_type(void);
 int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num, uint64_t *den);
+int fx_z63_opengate_prores_geometry(uint32_t file_type, uint32_t kind,
+                                    uint32_t *stock_width, uint32_t *stock_height,
+                                    uint32_t *open_height);
 uint64_t fx_z63_opengate_value(uint32_t stock, uint32_t open, uint32_t size);
 /* opengate_af.c: AF, zoom, display size and lit points under the latched
  * N-RAW open-gate plan. */

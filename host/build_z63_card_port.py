@@ -1303,6 +1303,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/sdk_services/z63_pixel_shift.c',
         'src/platform/z63_c201/sdk_services/z63_photo_tools.c',
         'src/platform/z63_c201/sdk_services/z63_photo_enhance.c',
+'src/platform/z63_c201/sdk_services/z63_opengate.c',
         'src/platform/z63_c201/ai_models.c', 'src/platform/z63_c201/ai_menu.c',
         'src/platform/z63_c201/nefx_merge_core.c',
         'src/platform/z63_c201/pixel_shift.c',

@@ -62,10 +62,17 @@ class Z63ServiceTests(unittest.TestCase):
                 encoding="utf-8")
             self.assertNotIn("uintptr_t", header, name)
 
+    def test_sdk_services_opengate(self):
+        self.build_and_run("z63-sdk-opengate-", [
+            "src/platform/z63_c201/sdk_services/z63_opengate.c",
+            "src/platform/z63_c201/item51.c",
+            "tests/z63_opengate_services_fixture.c",
+        ])
+
     def test_sdk_services_extended_headers_hide_addresses(self):
         for name in ("z63_nlog_nr.h", "z63_raw_precapture.h",
                      "z63_pixel_shift.h", "z63_photo_tools.h",
-                     "z63_photo_enhance.h"):
+                     "z63_photo_enhance.h", "z63_opengate.h"):
             header = (ROOT / "src/platform/z63_c201/sdk_services" / name).read_text(
                 encoding="utf-8")
             self.assertNotIn("uintptr_t", header, name)
@@ -80,6 +87,7 @@ class Z63ServiceTests(unittest.TestCase):
             "z63.gate", "z63.prores", "z63.nraw",
             "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
             "z63.photo.tools", "camera.photo.enhance",
+            "z63.opengate",
         ):
             self.assertIn(f'"{name}"', header)
 
