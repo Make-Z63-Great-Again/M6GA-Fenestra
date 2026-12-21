@@ -23,7 +23,6 @@ enum {
  * stock and the sensor descriptor bit stays clear until a writable, reversible
  * SNOR adapter is proven. */
 enum {
-    FX_Z63_WIDE_STAGE_IMAGEFRAME_SET = 1u << 0,
     FX_Z63_WIDE_STAGE_GEOMETRY_RECORD = 1u << 1,
     FX_Z63_WIDE_STAGE_SHOT_RECORD = 1u << 2,
     FX_Z63_WIDE_STAGE_ENCODER_CONFIG = 1u << 3,
