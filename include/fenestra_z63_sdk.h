@@ -458,11 +458,12 @@ static inline FxResult fx_sdk_z63_opengate_prores_row_bps(FxSdkClient *c,const F
 }
 
 /* z63.dehaze is deferred. */
-/* z63.h265.quality v2: plugin-owned H.265 policy published as a bounded
+/* camera.video.quality v2: plugin-owned H.265 policy published as a bounded
  * scaling rule and selector mask. The Port hook only applies the published
  * parameters to a copied stock row; no row tables or tier percentages live
  * on the camera side of this ABI. */
-#define FX_Z63_H265_QUALITY_BINDING "z63.h265.quality"
+#define FX_Z63_H265_QUALITY_BINDING "camera.video.quality"
+#define FX_Z63_H265_LEGACY_BINDING "z63.h265.quality"
 #define FX_Z63_H265_QUALITY_VERSION 2u
 enum { FX_Z63_H265_STATUS=0u,FX_Z63_H265_SET=1u,FX_Z63_H265_CLEAR=2u };
 enum {

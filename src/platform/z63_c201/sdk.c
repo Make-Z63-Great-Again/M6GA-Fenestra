@@ -1396,10 +1396,10 @@ static const FxNamedBinding bindings[] = {
     {.name = "camera.video.codec_nraw", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = NRAW_TIER},
 #ifdef FX_Z63_H265_QUALITY
+    {.name = Z63_H265_LEGACY_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = Z63_H265_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = H265_QUALITY},
     {.name = Z63_H265_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = Z63_H265_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = H265_QUALITY},
-    {.name = "camera.video.quality", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = H265_QUALITY},
 #endif
     {.name = assets_name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_ASSETS_VERSION, .capabilities = FX_SDK_BINDING, .address = ASSETS},

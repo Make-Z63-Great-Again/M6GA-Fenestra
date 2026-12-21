@@ -2,7 +2,7 @@
  *
  * The assembly keeps the two stock sites and calls the Port hook-service
  * table. Policy (eligible rows, shares, menu labels and rate thresholds)
- * arrives from the h265_quality WLM through z63.h265.quality/v2.
+ * arrives from the h265_quality WLM through camera.video.quality/v2.
  */
 
 .section .data.rel.ro.fx_z63_h265_service,"aw",%progbits
