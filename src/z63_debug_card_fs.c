@@ -87,20 +87,25 @@ static uint32_t gate(const FxZ63CardFsIo *io) {
 static uint32_t make_tmp(const FxZ63CardFsIo *io, const char *rel, char out[FS_REL_CAP]) {
     static uint32_t nonce = 0u;
     const uint32_t n = text_len(rel);
-    if (!rel || n + 14u >= FS_REL_CAP) return 0u;
+    if (!rel || n >= FS_REL_CAP) return 0u;
     ++nonce;
     const uint32_t tag = ((io && io->now_ms ? io->now_ms(io->ctx) : 0u) ^ (nonce * 2654435761u));
     static const char hex[] = "0123456789ABCDEF";
-    memcpy(out, rel, n);
-    uint32_t pos = n;
-    out[pos++] = '.';
-    for (uint32_t i = 0u; i < 8u; ++i)
-        out[pos + i] = hex[(tag >> (28u - i * 4u)) & 0xfu];
-    pos += 8u;
-    out[pos++] = '.';
-    out[pos++] = 'T';
-    out[pos++] = 'M';
-    out[pos++] = 'P';
+    /* The stock open refuses double-extension / non-8.3 names (see
+     * save_diag.h), so the upload temp keeps the target's directory but takes
+     * a valid 8.3 basename: FX + 6 hex digits + single extension NEW. */
+    uint32_t dir = n;
+    while (dir && rel[dir - 1u] != '/') --dir;
+    if (dir + 13u >= FS_REL_CAP) return 0u;
+    memcpy(out, rel, dir);
+    uint32_t pos = dir;
+    out[pos++] = 'F';
+    out[pos++] = 'X';
+    for (uint32_t i = 0u; i < 6u; ++i)
+        out[pos + i] = hex[(tag >> (20u - i * 4u)) & 0xfu];
+    pos += 6u;
+    memcpy(out + pos, ".NEW", 5u);
+    pos += 4u;
     out[pos] = 0;
     return pos;
 }
@@ -163,32 +168,20 @@ static uint32_t verify_rel(const FxZ63CardFsIo *io, const char *rel, uint64_t ex
     return FX_Z63_DEBUG_OK;
 }
 
-static uint32_t encode_backup_name(uint32_t sequence, const char *target,
-                                   char out[FS_REL_CAP]) {
+/* The stock open refuses long or double-extension names on exFAT, so backups
+ * are 8.3: <8 hex>.BAK holds the bytes and <8 hex>.TXT holds the target path. */
+static uint32_t encode_backup_base(uint32_t sequence, char out[16]) {
     static const char hex[] = "0123456789ABCDEF";
-    if (!target || !sequence) return 0u;
-    uint32_t encoded_len = text_len(target);
-    if (encoded_len == 0u || 7u + 9u + encoded_len + 4u >= FS_REL_CAP) return 0u;
-    memcpy(out, "BACKUP/", 7u);
+    if (!sequence) return 0u;
     for (uint32_t i = 0u; i < 8u; ++i)
-        out[7u + i] = hex[(sequence >> (28u - i * 4u)) & 0xfu];
-    out[15u] = '_';
-    for (uint32_t i = 0u; i < encoded_len; ++i)
-        out[16u + i] = target[i] == '/' ? '~' : target[i];
-    uint32_t pos = 7u + 9u + encoded_len;
-    out[pos++] = '.';
-    out[pos++] = 'B';
-    out[pos++] = 'A';
-    out[pos++] = 'K';
-    out[pos] = 0;
-    return pos;
+        out[i] = hex[(sequence >> (28u - i * 4u)) & 0xfu];
+    out[8u] = 0;
+    return 8u;
 }
 
-static int parse_backup_name(const char *name, uint32_t length, uint32_t *sequence,
-                             char target[FX_Z63_DEBUG_FS_MAX_NAME], uint32_t *target_len) {
-    if (!name || length < 8u + 1u + 5u || length >= 96u) return 0;
+static int parse_backup_name(const char *name, uint32_t length, uint32_t *sequence) {
+    if (!name || length != 8u + 4u) return 0;
     if (!text_ends_with_ci(name, length, ".BAK", 4u)) return 0;
-    if (name[8] != '_') return 0;
     uint32_t seq = 0u;
     for (uint32_t i = 0u; i < 8u; ++i) {
         const uint32_t ch = ascii_upper_u((uint8_t)name[i]);
@@ -199,17 +192,33 @@ static int parse_backup_name(const char *name, uint32_t length, uint32_t *sequen
         seq = (seq << 4u) | digit;
     }
     if (!seq) return 0;
-    const uint32_t end = length - 4u;
-    const uint32_t n = end - 9u;
-    if (!n || n >= FX_Z63_DEBUG_FS_MAX_NAME) return 0;
-    for (uint32_t i = 0u; i < n; ++i) {
-        const char ch = name[9u + i];
-        target[i] = ch == '~' ? '/' : ch;
-    }
-    target[n] = 0;
-    if (!fx_z63_debug_fs_valid_path(target, n, 1)) return 0;
     if (sequence) *sequence = seq;
-    if (target_len) *target_len = n;
+    return 1;
+}
+
+static uint32_t backup_paths(uint32_t sequence, char data[16], char side[16]) {
+    if (!encode_backup_base(sequence, data)) return 0u;
+    memcpy(side, data, 9u);
+    memcpy(side + 8u, ".TXT", 5u);
+    return 1u;
+}
+
+/* Reads the target path recorded beside a backup; returns 0 when unreadable. */
+static int read_backup_target(const FxZ63CardFsIo *io, uint32_t sequence,
+                              char target[FX_Z63_DEBUG_FS_MAX_NAME], uint32_t *target_len) {
+    char side[FS_REL_CAP];
+    char base[16], tail[16];
+    if (!io || !io->read_at || !backup_paths(sequence, base, tail)) return 0;
+    memcpy(side, "BACKUP/", 7u);
+    memcpy(side + 7u, tail, 13u);
+    uint32_t actual = 0u;
+    uint64_t total = 0u;
+    const int rc = io->read_at(io->ctx, side, 0u, (uint8_t *)target,
+                               FX_Z63_DEBUG_FS_MAX_NAME - 1u, &actual, &total);
+    if (rc != 0 || actual == 0u || actual >= FX_Z63_DEBUG_FS_MAX_NAME || total != actual) return 0;
+    target[actual] = 0;
+    if (!fx_z63_debug_fs_valid_path(target, actual, 1)) return 0;
+    if (target_len) *target_len = actual;
     return 1;
 }
 
@@ -231,9 +240,7 @@ static uint32_t max_backup_sequence(const FxZ63CardFsIo *io, uint32_t *max_seq) 
         if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
         if (is_dir) continue;
         uint32_t seq = 0u;
-        char target[FX_Z63_DEBUG_FS_MAX_NAME];
-        uint32_t target_len = 0u;
-        if (parse_backup_name(name, text_len(name), &seq, target, &target_len)) {
+        if (parse_backup_name(name, text_len(name), &seq)) {
             if (seq > best) best = seq;
         }
         if (index > 1024u) return FX_Z63_DEBUG_BOUNDS;
@@ -274,7 +281,11 @@ static uint32_t backup_existing(const FxZ63CardFsIo *io, const char *rel,
         size > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - used)
         return FX_Z63_DEBUG_NO_SPACE;
     char backup[FS_REL_CAP];
-    if (!encode_backup_name(max_seq + 1u, rel, backup)) return FX_Z63_DEBUG_BOUNDS;
+    char base[16], tail[16];
+    if (!backup_paths(max_seq + 1u, base, tail)) return FX_Z63_DEBUG_BOUNDS;
+    memcpy(backup, "BACKUP/", 7u);
+    memcpy(backup + 7u, base, 9u);
+    memcpy(backup + 15u, ".BAK", 5u);
     uint32_t crc = 0u;
     uint8_t sha[32];
     uint32_t copy_rc = read_all_into_temp(io, rel, backup, size, &crc, sha);
@@ -286,6 +297,18 @@ static uint32_t backup_existing(const FxZ63CardFsIo *io, const char *rel,
         if (io->remove_path) (void)io->remove_path(io->ctx, backup);
         return copy_rc;
     }
+    /* Sidecar naming the target; without it the backup can never be found. */
+    memcpy(backup + 15u, ".TXT", 5u);
+    const uint32_t rel_len = text_len(rel);
+    if (io->write_begin(io->ctx, backup, rel_len) != 0 ||
+        io->write_chunk(io->ctx, (const uint8_t *)rel, rel_len) != 0 ||
+        io->write_finish(io->ctx, backup) != 0) {
+        if (io->abort_write) (void)io->abort_write(io->ctx, backup);
+        memcpy(backup + 15u, ".BAK", 5u);
+        if (io->remove_path) (void)io->remove_path(io->ctx, backup);
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    memcpy(backup + 15u, ".BAK", 5u);
     audit_text(io, "backup", rel, 0u);
     if (out_sequence) *out_sequence = max_seq + 1u;
     if (backup_out) {
@@ -666,7 +689,8 @@ uint32_t fx_z63_cardfs_rollback(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
         uint32_t seq = 0u;
         char target[FX_Z63_DEBUG_FS_MAX_NAME];
         uint32_t tlen = 0u;
-        if (!parse_backup_name(name, text_len(name), &seq, target, &tlen)) continue;
+        if (!parse_backup_name(name, text_len(name), &seq)) continue;
+        if (!read_backup_target(io, seq, target, &tlen)) continue;
         if (tlen != len || !ci_equal_n(target, rel, len)) continue;
         if (seq > best_seq) {
             best_seq = seq;
@@ -795,8 +819,9 @@ uint32_t fx_z63_cardfs_backups(const FxZ63CardFsIo *io, const char *filter,
         uint32_t seq = 0u;
         char target[FX_Z63_DEBUG_FS_MAX_NAME];
         uint32_t tlen = 0u;
-        if (!parse_backup_name(name, text_len(name), &seq, target, &tlen)) continue;
-        if (filter_len && (tlen != filter_len || !ci_equal_n(target, filter, filter_len)))
+        if (!parse_backup_name(name, text_len(name), &seq)) continue;
+        if (filter_len && (!read_backup_target(io, seq, target, &tlen) ||
+                           tlen != filter_len || !ci_equal_n(target, filter, filter_len)))
             continue;
         ++matches;
         if (index > 1024u) return FX_Z63_DEBUG_BOUNDS;
@@ -821,8 +846,9 @@ uint32_t fx_z63_cardfs_backups(const FxZ63CardFsIo *io, const char *filter,
             uint32_t seq = 0u;
             char target[FX_Z63_DEBUG_FS_MAX_NAME];
             uint32_t tlen = 0u;
-            if (!parse_backup_name(name, text_len(name), &seq, target, &tlen)) continue;
-            if (filter_len && (tlen != filter_len || !ci_equal_n(target, filter, filter_len)))
+            if (!parse_backup_name(name, text_len(name), &seq)) continue;
+            if (filter_len && (!read_backup_target(io, seq, target, &tlen) ||
+                               tlen != filter_len || !ci_equal_n(target, filter, filter_len)))
                 continue;
             if (seq >= last_seq) continue;
             if (seq > best_seq) {
@@ -836,7 +862,7 @@ uint32_t fx_z63_cardfs_backups(const FxZ63CardFsIo *io, const char *filter,
         if (rank < cursor) continue;
         char target[FX_Z63_DEBUG_FS_MAX_NAME];
         uint32_t tlen = 0u;
-        if (!parse_backup_name(best_name, text_len(best_name), 0, target, &tlen)) continue;
+        if (!read_backup_target(io, best_seq, target, &tlen)) continue;
         FxZ63DebugBackupRecord *e = &entries[*count];
         memset(e, 0, sizeof(*e));
         memcpy(e->target, target, tlen + 1u);
