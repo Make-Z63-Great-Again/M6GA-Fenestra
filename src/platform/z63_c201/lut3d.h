@@ -8,7 +8,6 @@
 #define FX_Z63_LUT3D_MAX_FILES 64u
 #define FX_Z63_LUT3D_OFF FX_Z63_LUT3D_SLOTS
 #define FX_Z63_LUT3D_FILE_OFF FX_Z63_LUT3D_MAX_FILES
-#define FX_Z63_LUT3D_DIR "A:\\FENESTRA\\LUTS"
 /* One folder per in-camera Log tone mode (index = FX_Z63_LOG_*); a cube is
  * only listed and read from the folder of the mode being shot. */
 #define FX_Z63_LUT3D_NLOG_DIR "A:\\FENESTRA\\LUTS\\NLOG"
