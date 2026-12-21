@@ -139,6 +139,9 @@ static void test_file_path_rule(void)
     assert(z63_svc_file_path_allowed("FN3.CFG", 64u));
     assert(z63_svc_file_path_allowed("PORTS\\X.WLM", 64u));
     assert(z63_svc_file_path_allowed("a/b/c.txt", 64u));
+    /* Relative LUT folders are allowed for directory listing. */
+    assert(z63_svc_file_path_allowed("LUTS\\NLOG", 64u));
+    assert(z63_svc_file_path_allowed("LUTS/SLOG3", 64u));
     /* Drive-qualified or rooted names are refused at the service edge. */
     assert(!z63_svc_file_path_allowed("B:\\FENESTRA\\X", 64u));
     assert(!z63_svc_file_path_allowed("A:\\DCIM\\100NCZ63\\X.NEF", 64u));

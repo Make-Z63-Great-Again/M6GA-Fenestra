@@ -277,6 +277,13 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
              * re-enters the card service. */
             if (runtime_media_removed()) return FX_INTERRUPTED;
             return fx_native_resource(context, op, binding, owner, token, cookie, q, a);
+        case FX_FILE_DIRECTORY_OPEN:
+            if (q->arg[3] || q->bytes > FX_FILE_PATH_BYTES) return FX_ARGUMENT;
+            break;
+        case FX_FILE_DIRECTORY_NEXT:
+        case FX_FILE_DIRECTORY_CLOSE:
+            if (q->bytes) return FX_ARGUMENT;
+            break;
         case FX_FILE_QUERY: {
             if (fx_card_port_boot_aborted() || runtime_media_removed()) return FX_INTERRUPTED;
             if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
@@ -285,7 +292,11 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
             if (a->bytes != sizeof(FxFileInfo)) return FX_INTEGRITY;
             FxFileInfo info;
             memcpy(&info, a->data, sizeof(info));
-            info.operations &= (1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) | (1u << FX_FILE_CLOSE) | (1u << FX_FILE_QUERY);
+            info.operations &= (1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) |
+                (1u << FX_FILE_CLOSE) | (1u << FX_FILE_QUERY) |
+                (1u << FX_FILE_DIRECTORY_OPEN) |
+                (1u << FX_FILE_DIRECTORY_NEXT) |
+                (1u << FX_FILE_DIRECTORY_CLOSE);
             memcpy(a->data, &info, sizeof(info));
             return FX_OK;
         }
@@ -365,12 +376,15 @@ static FxResult z63_file_resource(void *context, uint32_t op, const FxNamedBindi
             !z63_svc_file_path_allowed(request.name, sizeof(request.name)))
             return FX_CAPABILITY;
     }
-    /* Directory listing is not served here (card_files refuses it); keep
-     * the path rule on any 64-byte name payload as defense in depth. */
-    if (q->arg[2] == FX_FILE_DIRECTORY_OPEN && q->bytes == 64u &&
-        (!z63_svc_file_path_allowed ||
-         !z63_svc_file_path_allowed((const char *)q->data, 64u)))
-        return FX_CAPABILITY;
+    if (q->arg[2] == FX_FILE_DIRECTORY_OPEN) {
+        if (q->arg[3] || q->bytes == 0u || q->bytes > 64u)
+            return FX_ARGUMENT;
+        char name[65] = {0};
+        memcpy(name, q->data, q->bytes);
+        if (name[q->bytes] != '\0' || !z63_svc_file_path_allowed ||
+            !z63_svc_file_path_allowed(name, sizeof(name)))
+            return FX_CAPABILITY;
+    }
     return card_files(context, op, card_binding, owner, token, cookie, q, a);
 }
 
