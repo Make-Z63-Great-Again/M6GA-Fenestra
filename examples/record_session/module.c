@@ -1,4 +1,4 @@
-/* Minimal normal-WLM probe for z63.record.session: OPEN, BEGIN, STOP. */
+/* Minimal normal-WLM probe for camera.video.record_session: OPEN, BEGIN, STOP. */
 #include "fenestra_sdk.h"
 
 static FxSdkClient client;
@@ -42,12 +42,12 @@ int fenestra_module_entry(const FxModuleServices *base) {
     }
 
     if (stage == 0u) {
-        if (fx_sdk_open(&client, api, "z63.record.session", 1u) != FX_OK) return 8;
+        if (fx_sdk_open(&client, api, "camera.video.record_session", 1u) != FX_OK) return 8;
         stage = 1u;
         return 0;
     }
     if (stage == 1u) {
-        if (fx_sdk_open(&client, api, "z63.record.session", 1u) != FX_OK) return 8;
+        if (fx_sdk_open(&client, api, "camera.video.record_session", 1u) != FX_OK) return 8;
         return 0;
     }
     if (stage == 2u) {

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define Z63_RECORD_BINDING "z63.record.session"
+#define Z63_RECORD_BINDING "camera.video.record_session"
 #define Z63_RECORD_BINDING_VERSION 1u
 
 enum { Z63_RECORD_STATUS, Z63_RECORD_BEGIN, Z63_RECORD_STOP };

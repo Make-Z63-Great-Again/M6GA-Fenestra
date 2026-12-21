@@ -1,4 +1,4 @@
-/* EL0 probe for the bounded G2 N-RAW tier row of z63.video.controls:
+/* EL0 probe for the bounded G2 N-RAW tier row of camera.video.controls:
  * OPEN -> STATUS -> SET(other) -> STATUS -> hold -> STATUS -> SET(back)
  *      -> STATUS -> CLOSE.
  * The hold keeps the changed tier visible long enough for an outside reader
@@ -125,7 +125,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
     }
 
     if (stage == S_OPEN) {
-        FxResult opened = fx_sdk_open(&client, api, "z63.video.controls", 2u);
+        FxResult opened = fx_sdk_open(&client, api, "camera.video.controls", 2u);
         if (opened != FX_OK) return 32 + (int)opened;
         stage = S_OPEN_REPLY;
         return 0;

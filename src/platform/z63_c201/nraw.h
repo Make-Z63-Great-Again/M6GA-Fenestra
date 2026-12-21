@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define Z63_NRAW_BINDING "z63.nraw.tier"
+#define Z63_NRAW_BINDING "camera.video.codec_nraw"
 #define Z63_NRAW_BINDING_VERSION 1u
 
 enum { Z63_NRAW_STATUS, Z63_NRAW_SET, Z63_NRAW_CLEAR };

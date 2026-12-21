@@ -200,25 +200,25 @@ static inline FxResult fx_sdk_z63_prores_row_bps(FxSdkClient *c,const FxServiceM
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_ROW_BPS,0u,&request,sizeof(request));
 }
 
-/* z63.nraw v1: set or clear the bounded N-RAW tier using the binding's own
- * owner/token lease. The raw stock-budget callback is intentionally not part
- * of the EL0 ABI. */
-#define FX_Z63_NRAW_BINDING "z63.nraw"
+/* camera.video.codec_nraw v1: set or clear the bounded N-RAW tier using the
+ * binding's own owner/token lease. The raw stock-budget callback is
+ * intentionally not part of the EL0 ABI. */
+#define FX_Z63_NRAW_BINDING "camera.video.codec_nraw"
 #define FX_Z63_NRAW_VERSION 1u
 #define FX_Z63_NRAW_TIER_BASIC 0u
 #define FX_Z63_NRAW_TIER_FINE 1u
 #define FX_Z63_NRAW_TIER_NORMAL 2u
 #define FX_Z63_NRAW_TIER_HIGH 3u
-enum { FX_Z63_NRAW_TIER=0u,FX_Z63_NRAW_RESTORE=1u };
+enum { FX_Z63_NRAW_STATUS=0u,FX_Z63_NRAW_SET=1u,FX_Z63_NRAW_CLEAR=2u,
+       FX_Z63_NRAW_TIER=FX_Z63_NRAW_SET,FX_Z63_NRAW_RESTORE=FX_Z63_NRAW_CLEAR };
 typedef struct { uint32_t tier,reserved; } FxZ63NrawRequest;
 _Static_assert(sizeof(FxZ63NrawRequest)==8u,"Z63 N-RAW request ABI");
 static inline FxResult fx_sdk_z63_nraw_tier(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,uint32_t tier) {
-    const FxZ63NrawRequest request={tier,0u};
     if(tier>FX_Z63_NRAW_TIER_HIGH)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_TIER,0u,&request,sizeof(request));
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_SET,tier,0,0u);
 }
 static inline FxResult fx_sdk_z63_nraw_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_RESTORE,0u,0,0u);
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_CLEAR,0u,0,0u);
 }
 
 /* z63.nlog_nr v2: plugin-owned policy published as a scalar hook plan. */

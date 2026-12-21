@@ -12,7 +12,7 @@
 
 从 `examples/hello/module.c` 开始；它展示 `fenestra_module_entry()`、`FxSdkClient`、PAGE/ACTION 和输入事件（`examples/hello/module.c:1-36`）。模块入口会被反复调用，禁止把状态放在栈上并在返回后保留指针；用静态状态、卡文件或显式分配，并按 `FX_BUSY`/`FX_EMPTY` 重试（`docs/module-development.md:19-43`）。
 
-纯 EL0、使用命名服务的插件在当前树用 `--portable` 编译。`host/build_sdk_module.py:83` 的 `--target` 列表不包含 `z63-c201`，不要伪造 `z63-c202` 身份；目标锁定包需要先给 C2.01 注册 profile，或在独立构建流程中用 C2.01 整机 SHA-256（`<stock-image-sha256>`，本地提供）作为 `module_identity`。可复用的 C2.01 provider 绑定在 `src/platform/z63_c201/sdk.c:173-196`，例如 `z63.video.controls`、`z63.nraw.tier`、`z63.c201.assets`、`z63.photo.color`、`z63.record.session`。
+纯 EL0、使用命名服务的插件在当前树用 `--portable` 编译。`host/build_sdk_module.py:83` 的 `--target` 列表不包含 `z63-c201`，不要伪造 `z63-c202` 身份；目标锁定包需要先给 C2.01 注册 profile，或在独立构建流程中用 C2.01 整机 SHA-256（`<stock-image-sha256>`，本地提供）作为 `module_identity`。可复用的 C2.01 provider 绑定在 `src/platform/z63_c201/sdk.c:173-196`，例如 `camera.video.controls`、`camera.video.codec_nraw`、`z63.c201.assets`、`camera.photo.color`、`camera.video.record_session`。
 
 ```powershell
 $py = '<python>'

@@ -1,4 +1,4 @@
-/* Minimal normal-WLM probe for z63.nraw.tier: OPEN, SET Fine, STATUS, CLEAR. */
+/* Minimal normal-WLM probe for camera.video.codec_nraw: OPEN, SET Fine, STATUS, CLEAR. */
 #include "fenestra_sdk.h"
 
 static FxSdkClient client;
@@ -72,7 +72,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
     }
 
     if (stage == 0u) {
-        if (fx_sdk_open(&client, api, "z63.nraw.tier", 1u) != FX_OK) return 10;
+        if (fx_sdk_open(&client, api, "camera.video.codec_nraw", 1u) != FX_OK) return 10;
         stage = 1u;
         return 0;
     }
