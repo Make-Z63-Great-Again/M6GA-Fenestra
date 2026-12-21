@@ -19,7 +19,6 @@ int fx_z63_wav_shutter_request(FxZ63PortState *,uint32_t);
 void fx_z63_wav_shutter_port_reset(FxZ63PortState *);
 void fx_z63_wav_shutter_bind_sink(FxZ63WavShutterSink);
 const uint16_t *fx_z63_wav_shutter_text(uint32_t,uint32_t,uint32_t *);
-const FxZ63WavConfig *fx_z63_wav_shutter_config(void);
 extern FxZ63WavConfig fx_z63_wav_shutter_config_state;
 int fx_z63_wav_shutter_sound_layout_hook(FxNativeRow[7],uintptr_t[7],
     FxNativeEvent[FX_NATIVE_EVENTS],const FxNativeRow *,const uintptr_t *,uint32_t,uintptr_t);
