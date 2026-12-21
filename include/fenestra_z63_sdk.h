@@ -1605,7 +1605,6 @@ static inline FxResult fx_sdk_z63_font_file_close(FxSdkClient *c,const FxService
  * parameters to a copied stock row; no row tables or tier percentages live
  * on the camera side of this ABI. */
 #define FX_Z63_H265_QUALITY_BINDING "camera.video.quality"
-#define FX_Z63_H265_LEGACY_BINDING "z63.h265.quality"
 #define FX_Z63_H265_QUALITY_VERSION 2u
 enum { FX_Z63_H265_STATUS=0u,FX_Z63_H265_SET=1u,FX_Z63_H265_CLEAR=2u };
 enum {
