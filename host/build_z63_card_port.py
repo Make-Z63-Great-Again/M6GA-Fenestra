@@ -316,12 +316,21 @@ DESQ_TARGETS = {
     'desq.touch.3': 'fx_z63_desq_touch',
     'desq.touch.4': 'fx_z63_desq_touch',
     'desq.lit': 'fx_z63_desq_lit',
+    'desq.pb.0': 'fx_z63_desq_pb_fit',
+    'desq.pb.1': 'fx_z63_desq_pb_fit',
+    'desq.pb.2': 'fx_z63_desq_pb_fit',
+    'desq.pb.3': 'fx_z63_desq_pb_fit',
+    'desq.pb.4': 'fx_z63_desq_pb_fit',
+    'desq.pb.5': 'fx_z63_desq_pb_fit',
+    'desq.pb.6': 'fx_z63_desq_pb_fit',
+    'desq.pb.7': 'fx_z63_desq_pb_fit',
 }
 DESQ_FLAGS = (
     '--defsym=fx_z63_desq_stock_window=0x411894d8',
     '--defsym=fx_z63_desq_stock_af=0x40394e88',
     '--defsym=fx_z63_desq_stock_touch=0x4045c1fc',
     '--defsym=fx_z63_desq_stock_lit=0x403ff1b0',
+    '--defsym=fx_z63_desq_stock_pb_fit=0x4074aa30',
     '--defsym=fx_z63_desq_stock_memcmp=0x4163b3c0',
 )
 ITEM51_RUNTIME_TARGETS = {

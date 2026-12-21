@@ -15,6 +15,7 @@
 #define FX_Z63_MOVIE_X1 1024u
 #define FX_Z63_MOVIE_Y0 54u
 #define FX_Z63_MOVIE_Y1 630u
+#define FX_Z63_PB_SLOT UINT64_C(0x20f800)
 
 #ifdef FX_Z63_DESQ_HOST
 extern int16_t fx_z63_desq_host_inset(uint32_t output);
@@ -33,6 +34,49 @@ static int32_t round_div(int64_t numerator, int32_t denominator) {
 
 static uint32_t pack_rows(uint16_t y0, uint16_t y1) {
     return (uint32_t)y0 | (uint32_t)y1 << 16;
+}
+
+static int16_t pb_ld16(const volatile uint8_t *bytes) {
+    return (int16_t)(uint16_t)((uint16_t)bytes[0] | (uint16_t)((uint16_t)bytes[1] << 8));
+}
+
+static void pb_st16(volatile uint8_t *bytes, int16_t value) {
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)((uint16_t)value >> 8);
+}
+
+static uint64_t pb_bytes(const volatile uint8_t *result) {
+    int32_t width = (int32_t)pb_ld16(result + 0x0au) - (int32_t)pb_ld16(result + 6u);
+    int32_t height = (int32_t)pb_ld16(result + 0x0cu) - (int32_t)pb_ld16(result + 8u);
+    if (width <= 0 || height <= 0) return 0u;
+    uint64_t pitch = ((3u * ((uint32_t)width / 3u) + 63u) & ~UINT32_C(63));
+    return pitch * (uint64_t)(uint32_t)height * 3u / 2u;
+}
+
+static void pb_cap(const volatile uint8_t *result, const volatile uint8_t *own) {
+    uint64_t need = pb_bytes(result);
+    if (need <= FX_Z63_PB_SLOT) return;
+    uint64_t limit = pb_bytes(own);
+    if (limit < FX_Z63_PB_SLOT) limit = FX_Z63_PB_SLOT;
+    if (need <= limit) return;
+    int32_t x0 = pb_ld16(result + 6u), y0 = pb_ld16(result + 8u);
+    uint32_t width = (uint32_t)((int32_t)pb_ld16(result + 0x0au) - x0);
+    uint32_t height = (uint32_t)((int32_t)pb_ld16(result + 0x0cu) - y0);
+    uint64_t pitch = ((3u * (width / 3u) + 63u) & ~UINT32_C(63));
+    uint32_t new_height = (uint32_t)(2u * limit / (3u * pitch)) & ~UINT32_C(7);
+    uint32_t new_width = 3u * new_height / 2u;
+    if (new_width > width) new_width = width;
+    new_width &= ~UINT32_C(15);
+    if (new_width < 16u || new_height < 8u) return;
+    int32_t nx0 = x0 + (int32_t)((width - new_width) / 2u);
+    int32_t ny0 = (y0 + (int32_t)((height - new_height) / 2u)) & ~1;
+    volatile uint8_t *out = (volatile uint8_t *)result;
+    pb_st16(out + 2u, (int16_t)((new_width + 63u) & ~UINT32_C(63)));
+    pb_st16(out + 4u, (int16_t)new_height);
+    pb_st16(out + 6u, (int16_t)nx0);
+    pb_st16(out + 8u, (int16_t)ny0);
+    pb_st16(out + 0x0au, (int16_t)(nx0 + (int32_t)new_width));
+    pb_st16(out + 0x0cu, (int16_t)(ny0 + (int32_t)new_height));
 }
 
 int fx_z63_desq_fit_height(uint16_t *y0, uint16_t *y1, uint32_t ratio) {
@@ -202,4 +246,17 @@ uint32_t fx_z63_desq_mask_bits(uint32_t current) {
     if (seen == wanted) return 0u;
     atomic_store_explicit(&port->item51.last_mask_ratio, wanted, memory_order_release);
     return 5u;
+}
+
+void *fx_z63_desq_pb_fit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                         uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    void *result = fx_z63_desq_stock_pb_fit(a0, a1, a2, a3, a4, a5, a6, a7);
+    if (!result || !a4) return result;
+    volatile uint8_t *fitted = (volatile uint8_t *)(uintptr_t)a4;
+    if (pb_bytes(fitted) <= FX_Z63_PB_SLOT) return result;
+    uint8_t own[0x1c] = {0};
+    (void)fx_z63_desq_stock_pb_fit(a0, a1, a2, a3, (uint64_t)(uintptr_t)own,
+                                   a5, a6, a7);
+    pb_cap(fitted, own);
+    return result;
 }

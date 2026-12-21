@@ -54,6 +54,10 @@ static FxZ63PortState host_port;
 static FxZ63RecordSession host_record;
 uint32_t fx_test_z63_movie_state;
 static int af_calls, touch_calls, lit_calls, window_fail;
+static int pb_fit_calls;
+static uint64_t pb_last_a0, pb_last_a1, pb_last_a2, pb_last_a3;
+static const uint8_t *pb_own_result;
+static const void *pb_preserve_result;
 static uintptr_t got_af_centre, got_af_size;
 static uintptr_t got_touch_ptr;
 static uint16_t got_af_x, got_af_c2, got_af_sx, got_af_s2;
@@ -128,6 +132,70 @@ void *fx_z63_desq_stock_lit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 void *fx_z63_desq_stock_memcmp(void *a0, const void *a1, uint64_t a2) {
     (void)a0; (void)a1; (void)a2;
     return 0;
+}
+
+void *fx_z63_desq_stock_pb_fit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a5; (void)a6; (void)a7;
+    ++pb_fit_calls;
+    pb_last_a0 = a0; pb_last_a1 = a1; pb_last_a2 = a2; pb_last_a3 = a3;
+    if (a4 && pb_own_result && (const void *)(uintptr_t)a4 != pb_preserve_result)
+        memcpy((void *)(uintptr_t)a4, pb_own_result, 0x1c);
+    return (void *)(uintptr_t)1u;
+}
+
+static void set_pb_rect(uint8_t result[0x1c], int16_t width, int16_t height) {
+    memset(result, 0, 0x1c);
+    memcpy(result + 2, &width, 2);
+    memcpy(result + 4, &height, 2);
+    int16_t x1 = width, y1 = height;
+    memcpy(result + 0x0a, &x1, 2);
+    memcpy(result + 0x0c, &y1, 2);
+}
+
+static void test_playback_fit_cap(void) {
+    uint8_t result[0x1c], own[0x1c];
+    uint8_t ok[0x1c];
+    set_pb_rect(ok, 1600, 900);
+    memset(result, 0, sizeof(result));
+    set_pb_rect(result, 1000, 666);
+    pb_fit_calls = 0; pb_own_result = ok; pb_preserve_result = result;
+    assert(fx_z63_desq_pb_fit(1u, 2u, 3u, 4u, (uint64_t)(uintptr_t)result,
+                              6u, 7u, 8u) == (void *)(uintptr_t)1u);
+    assert(pb_fit_calls == 1);
+    assert(result[4] == 0x9au && result[5] == 0x02u);
+
+    set_pb_rect(result, 1600, 1064);
+    pb_fit_calls = 0;
+    assert(fx_z63_desq_pb_fit(1u, 6048u, 4032u, 4u,
+                              (uint64_t)(uintptr_t)result, 6u, 7u, 8u) ==
+           (void *)(uintptr_t)1u);
+    assert(pb_fit_calls == 2 && pb_last_a0 == 1u && pb_last_a1 == 6048u &&
+           pb_last_a2 == 4032u && pb_last_a3 == 4u);
+    int16_t stride, height, x0, y0, x1, y1;
+    memcpy(&stride, result + 2, 2); memcpy(&height, result + 4, 2);
+    memcpy(&x0, result + 6, 2); memcpy(&y0, result + 8, 2);
+    memcpy(&x1, result + 0x0a, 2); memcpy(&y1, result + 0x0c, 2);
+    assert(stride == 1344 && height == 896);
+    assert(x0 == 128 && y0 == 84 && x1 == 1472 && y1 == 980);
+    assert((y0 & 1) == 0 && (x1 - x0) == 3 * (y1 - y0) / 2);
+    assert((uint64_t)stride * (uint64_t)height * 3u / 2u <= 0x20f800u);
+
+    set_pb_rect(own, 1600, 1064);
+    set_pb_rect(result, 1600, 1064);
+    pb_fit_calls = 0; pb_own_result = own;
+    (void)fx_z63_desq_pb_fit(1u, 2u, 3u, 4u, (uint64_t)(uintptr_t)result,
+                             6u, 7u, 8u);
+    assert(pb_fit_calls == 2 && memcmp(result, own, 0x1c) == 0);
+
+    set_pb_rect(own, 0, 0);
+    set_pb_rect(result, 1600, 1064);
+    pb_fit_calls = 0; pb_own_result = own;
+    (void)fx_z63_desq_pb_fit(1u, 2u, 3u, 4u, (uint64_t)(uintptr_t)result,
+                             6u, 7u, 8u);
+    assert(pb_fit_calls == 2);
+    memcpy(&height, result + 4, 2); memcpy(&stride, result + 2, 2);
+    assert(height == 896 && stride == 1344);
 }
 
 static uint32_t dummy_action(void *context) {
@@ -758,6 +826,7 @@ int main(void) {
     test_desqueeze();
     test_desq_geometry();
     test_desq_scope_and_fail_closed();
+    test_playback_fit_cap();
     test_feature_state();
     test_layout();
     test_preimage();

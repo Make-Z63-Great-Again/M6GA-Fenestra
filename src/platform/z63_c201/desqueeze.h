@@ -21,6 +21,8 @@ void *fx_z63_desq_touch(uint64_t, uint64_t, uint64_t, uint64_t,
                         uint64_t, uint64_t, uint64_t, uint64_t);
 void *fx_z63_desq_lit(uint64_t, uint64_t, uint64_t, uint64_t,
                       uint64_t, uint64_t, uint64_t, uint64_t);
+void *fx_z63_desq_pb_fit(uint64_t, uint64_t, uint64_t, uint64_t,
+                        uint64_t, uint64_t, uint64_t, uint64_t);
 uint32_t fx_z63_desq_mask_bits(uint32_t current);
 void *fx_z63_desq_stock_window(uint64_t, uint64_t, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t, uint64_t);
@@ -30,6 +32,8 @@ void *fx_z63_desq_stock_touch(uint64_t, uint64_t, uint64_t, uint64_t,
                               uint64_t, uint64_t, uint64_t, uint64_t);
 void *fx_z63_desq_stock_lit(uint64_t, uint64_t, uint64_t, uint64_t,
                             uint64_t, uint64_t, uint64_t, uint64_t);
+void *fx_z63_desq_stock_pb_fit(uint64_t, uint64_t, uint64_t, uint64_t,
+                               uint64_t, uint64_t, uint64_t, uint64_t);
 void *fx_z63_desq_stock_memcmp(void *, const void *, uint64_t);
 
 #endif
