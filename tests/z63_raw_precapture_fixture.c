@@ -331,11 +331,12 @@ static void test_plan_binding_and_hooks(void) {
     shadow[0x0cu / 4u] = 0u;
     assert(fx_z63_pc_combo_enabled(6u, NULL) == 0);
     assert(fx_z63_pc_hsfc() == 0u);
-    assert(fx_z63_pc_quality_read(0x2403u) == 42u);
+    /* Synchronous live evaluation matches raw_pc_policy: RAW -> 3u, JPEG -> 5u+tier, RAW+JPEG -> tier. */
+    assert(fx_z63_pc_quality_read(0x2403u) == 1u);
     assert(fx_z63_pc_quality_read(0x2404u) == 0x77u);
     memset(values, 0x5a, sizeof(values));
     assert(fx_z63_pc_quality_batch(keys, values, 3u) == 0 &&
-           values[1] == 42 && values[0] == 0x11);
+           values[1] == 1 && values[0] == 0x11);
     stock_batch_result = -1;
     memset(values, 0x5a, sizeof(values));
     assert(fx_z63_pc_quality_batch(keys, values, 3u) == -1 &&
@@ -348,10 +349,13 @@ static void test_plan_binding_and_hooks(void) {
            status.ring_used == 2u && status.ring_rejected == 1u &&
            status.admitted == 9u);
 
+    /* Live setting changes take effect synchronously without re-polling s_plan. */
     key_tier = 2u;
-    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
+    assert(fx_z63_pc_quality_read(0x2403u) == 2u);
     assert(z63_svc_raw_precapture_status(&host_port, &status) == FX_OK);
-    assert(status.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+    assert(status.frame_mode == 0u && status.hsfc == 0u);
+    key_release = 5u;
+    assert(fx_z63_pc_combo_enabled(5u, shadow) == 1);
     key_tier = 1u;
     key_release = 2u;
     assert(fx_z63_pc_hsfc() == 0u);

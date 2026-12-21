@@ -173,8 +173,8 @@ int main(void) {
 
     reset();admitted=1;worker=0;
     assert(fx_z63_worker_start(&entry,1u,1u,&worker,0)==FX_OK && worker);
-    assert(layout_stacks.native_bytes==32768u && layout_stacks.user_bytes==16384u);
-    assert(init_stacks.native_bytes==32768u && init_stacks.user_bytes==16384u);
+    assert(layout_stacks.native_bytes==32768u && layout_stacks.user_bytes==8192u);
+    assert(init_stacks.native_bytes==32768u && init_stacks.user_bytes==8192u);
     assert(created_stack_bytes()==32768u);
     assert(fx_z63_worker_runtime_enabled(worker)==1u);
     assert(fx_z63_worker_set_runtime_enabled(worker,0u)==1);

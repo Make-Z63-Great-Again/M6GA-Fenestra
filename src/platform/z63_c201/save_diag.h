@@ -48,8 +48,20 @@ static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t 
         diag->rc = 0u;
         return -1;
     }
-    memcpy(temp, path, length);
-    memcpy(temp + length, ".NEW", 5u);
+    /* Keep the temp filename valid 8.3 (e.g. GATE.CFG -> GATE.NEW) so both
+     * FAT32 and exFAT accept it without double-extension rejection. */
+    size_t base = length;
+    for (size_t i = length; i > 0u; --i) {
+        if (path[i - 1u] == '\\' || path[i - 1u] == '/') break;
+        if (path[i - 1u] == '.') { base = i - 1u; break; }
+    }
+    if (base + 5u > sizeof(temp)) {
+        diag->step = 2u;
+        diag->rc = 0u;
+        return -1;
+    }
+    memcpy(temp, path, base);
+    memcpy(temp + base, ".NEW", 5u);
     diag->rc = 0u;
     diag->bytes = 0u;
     /* A leftover temp means an earlier save died between create and rename. */
@@ -84,7 +96,7 @@ static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t 
         (void)fx_z63_journal_native_remove(temp);
         return -1;
     }
-    static uint8_t verify[256];
+    uint8_t verify[257];
     uint32_t total = 0u;
     /* One extra byte proves the temp holds exactly the record. */
     while (total < bytes + 1u) {
@@ -97,8 +109,16 @@ static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t 
     }
     closed = fx_card_boot_close(0, fd);
     int exact = total == bytes && memcmp(verify, data, bytes) == 0;
-    if (rc != 0u || closed != 0u || !exact) {
-        diag->rc = rc ? rc : closed;
+    if (rc != 0u || !exact) {
+        diag->step = 6u;
+        diag->rc = rc;
+        diag->bytes = total;
+        (void)fx_z63_journal_native_remove(temp);
+        return -1;
+    }
+    if (closed != 0u) {
+        diag->step = 7u;
+        diag->rc = closed;
         diag->bytes = total;
         (void)fx_z63_journal_native_remove(temp);
         return -1;

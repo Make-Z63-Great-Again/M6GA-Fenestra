@@ -13,11 +13,24 @@
 
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
+extern int fx_card_port_app_ready_seen(void) __attribute__((weak));
+extern void fx_z63_port_run_app_ready_once(FxZ63PortState *, uint32_t) __attribute__((weak));
+extern uint32_t fx_z63_port_take_late_app_ready(void) __attribute__((weak));
+extern uint32_t fx_z63_port_app_ready_src(void) __attribute__((weak));
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
+    if (state && !atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
+        fx_z63_port_run_app_ready_once) {
+        if (fx_card_port_app_ready_seen && fx_card_port_app_ready_seen())
+            fx_z63_port_run_app_ready_once(state, 2u);
+        else if (fx_z63_port_take_late_app_ready) {
+            uint32_t req = fx_z63_port_take_late_app_ready();
+            if (req) fx_z63_port_run_app_ready_once(state, req);
+        }
+    }
     if (state)
         fx_z63_gyro_tick(state);
     if (fx_z63_prores_service) fx_z63_prores_service(state);
@@ -404,10 +417,57 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
     pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->card_io_rejected, memory_order_relaxed));
     pos = bootrec_str(out, pos, cap, " media_first_error=");
     pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->media_first_error, memory_order_acquire));
+    pos = bootrec_str(out, pos, cap, " app_ready=");
+    pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->app_ready, memory_order_acquire));
+    pos = bootrec_str(out, pos, cap, " ar_src=");
+    pos = bootrec_u32(out, pos, cap, fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u);
+    pos = bootrec_str(out, pos, cap, " menu_reason=");
+    pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->menu_install_reason, memory_order_acquire));
+    pos = bootrec_str(out, pos, cap, " menu_subfail=");
+    pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->menu_install_subfail, memory_order_acquire));
+    {
+        FxZ63StartupDiag sd;
+        fx_z63_startup_diag(&sd);
+        pos = bootrec_str(out, pos, cap, "\r\nstart_rc=");
+        pos = bootrec_u32(out, pos, cap, sd.window_rc);
+        pos = bootrec_str(out, pos, cap, ":");
+        pos = bootrec_u32(out, pos, cap, sd.catalog_rc);
+        pos = bootrec_str(out, pos, cap, ":");
+        pos = bootrec_u32(out, pos, cap, sd.arm_rc);
+        pos = bootrec_str(out, pos, cap, ":");
+        pos = bootrec_u32(out, pos, cap, sd.start_rc);
+        pos = bootrec_str(out, pos, cap, " entered=");
+        pos = bootrec_u32(out, pos, cap, sd.entered_count);
+        pos = bootrec_str(out, pos, cap, " failed=");
+        pos = bootrec_u32(out, pos, cap, sd.failed_count);
+        pos = bootrec_str(out, pos, cap, " timed_out=");
+        pos = bootrec_u32(out, pos, cap, sd.timed_out);
+    }
     pos = bootrec_str(out, pos, cap, "\r\nworkers=");
     const uint32_t count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
     pos = bootrec_u32(out, pos, cap, count);
     pos = bootrec_str(out, pos, cap, "\r\n");
+    const uint32_t rcount = fx_z63_plugin_result_count(state);
+    for (uint32_t i = 0u; i < rcount && pos < cap; ++i) {
+        FxZ63PluginResult pr;
+        if (!fx_z63_plugin_result_get(state, i, &pr)) continue;
+        pos = bootrec_str(out, pos, cap, pr.name[0] ? pr.name : "?");
+        pos = bootrec_str(out, pos, cap, " stage=");
+        pos = bootrec_u32(out, pos, cap, pr.stage);
+        pos = bootrec_str(out, pos, cap, " rc=");
+        pos = bootrec_u32(out, pos, cap, pr.result);
+        pos = bootrec_str(out, pos, cap, " ph=");
+        pos = bootrec_u32(out, pos, cap, pr.phase);
+        pos = bootrec_str(out, pos, cap, " ms=");
+        pos = bootrec_u32(out, pos, cap, pr.elapsed_ms);
+        if (pr.fail.kind) {
+            pos = bootrec_str(out, pos, cap, " fail=");
+            pos = bootrec_u32(out, pos, cap, pr.fail.kind);
+            pos = bootrec_str(out, pos, cap, " req=");
+            pos = bootrec_u32(out, pos, cap, pr.fail.requested);
+        }
+        pos = bootrec_str(out, pos, cap, "\r\n");
+    }
     for (uint32_t i = 0u; i < count && pos < cap; ++i) {
         FxZ63ModuleWorker *worker = state->workers[i];
         FxZ63DebugModule snapshot;
@@ -433,7 +493,7 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
  * previous boot's record on the card. */
 FxResult fx_z63_boot_record_write(FxZ63PortState *state) {
     if (!state || !ready() || !fx_card_port_attachment_ready()) return FX_STATE;
-    static char text[1024];
+    static char text[3072];
     const uint32_t len = bootrec_build(state, text, (uint32_t)sizeof(text) - 1u);
     text[len] = '\0';
     (void)fx_z63_journal_native_remove(BOOTREC_PATH);

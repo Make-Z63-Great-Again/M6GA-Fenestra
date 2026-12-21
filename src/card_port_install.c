@@ -537,6 +537,11 @@ int fx_card_port_workers_confirmed(void) {
 int fx_card_port_workers_can_run(void) {
     return fx_boot_workers_can_run(atomic_load_explicit(GATE_R, memory_order_acquire));
 }
+
+int fx_card_port_app_ready_seen(void) {
+    return (atomic_load_explicit(GATE_R, memory_order_acquire) &
+            FX_BOOT_GATE_APP_READY_SEEN) != 0u;
+}
 #endif
 
 void fx_card_port_wait_boot(void) {
