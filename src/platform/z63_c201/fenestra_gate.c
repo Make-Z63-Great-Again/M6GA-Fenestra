@@ -807,6 +807,9 @@ void fx_z63_font_boot_if_attached(FxZ63PortState *port)
             z63_gate_sync_port_mirrors(port);
             fx_z63_menu_sync_projection(port);
         }
+        /* Always refresh DIAG.TXT once the late font callback settles so
+         * cameras and QEMU show the final font_armed/font_active state. */
+        atomic_fetch_or_explicit(&port->boot_files_pending, 4u, memory_order_release);
         return;
     }
 

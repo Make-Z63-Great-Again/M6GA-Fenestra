@@ -93,6 +93,36 @@ static int log_writable(void *ctx, uint64_t va, uint32_t len)
     return fx_card_boot_code_writable((uintptr_t)va, len);
 }
 
+static char s_asset_path[ASSETS_FILE_SLOTS][48];
+static _Atomic uint32_t s_font_open_step;
+static _Atomic int32_t s_font_open_rc;
+static _Atomic uint32_t s_font_open_size;
+
+void fx_z63_assets_font_open_diag(uint32_t out[3])
+{
+    if (!out) return;
+    out[0] = atomic_load_explicit(&s_font_open_step, memory_order_acquire);
+    out[1] = (uint32_t)atomic_load_explicit(&s_font_open_rc, memory_order_acquire);
+    out[2] = atomic_load_explicit(&s_font_open_size, memory_order_acquire);
+}
+
+static void note_font_open(uint32_t step, int32_t rc, uint32_t size)
+{
+    atomic_store_explicit(&s_font_open_step, step, memory_order_release);
+    atomic_store_explicit(&s_font_open_rc, rc, memory_order_release);
+    atomic_store_explicit(&s_font_open_size, size, memory_order_release);
+}
+
+static void save_asset_path(int slot, const char *path)
+{
+    uint32_t i = 0u;
+    while (path[i] && i + 1u < sizeof(s_asset_path[slot])) {
+        s_asset_path[slot][i] = path[i];
+        ++i;
+    }
+    s_asset_path[slot][i] = '\0';
+}
+
 static int file_open(void *ctx, const char *path)
 {
     FxZ63PortState *port = (FxZ63PortState *)ctx;
@@ -108,18 +138,55 @@ static int file_open(void *ctx, const char *path)
     if (slot < 0)
         return -1;
     int fd = fx_card_boot_open(0, path, FX_TEXT_READ);
-    if (fd < 0)
-        return -1;
-    /* Keep the native descriptor and read on demand instead of buffering the
-     * whole file: the late zh_font load runs from the maintenance worker after
-     * every plugin claimed its scope, and a 2 MiB whole-file buffer no longer
-     * fit, so the open failed with Z63_FONT_ERR_OPEN (-4) on the camera. */
-    uint64_t size = 0u;
-    if (!fx_z63_card_seek64(fd, 0, 2u, &size) || !size || size > UINT32_MAX ||
-        !fx_z63_card_seek64(fd, 0, 0u, &size)) {
-        (void)fx_card_boot_close(0, fd);
+    if (fd < 0) {
+        note_font_open(1u, fd, 0u);
         return -1;
     }
+    /* Keep the native descriptor and read on demand instead of buffering the
+     * whole file: the late zh_font load runs after plugins claim heap, so a
+     * 2 MiB buffer no longer fit. If seek64 fails (e.g. unmodeled on QEMU or
+     * rejected by the card service), fall back to a 1 KiB stack scan so we
+     * stay zero-heap and still get the exact file size. */
+    uint64_t size = 0u;
+    uint64_t pos = 0u;
+    int seek_ok = fx_z63_card_seek64(fd, 0, 2u, &size) && size > 0u &&
+                  size <= UINT32_MAX && fx_z63_card_seek64(fd, 0, 0u, &pos);
+    if (!seek_ok) {
+        note_font_open(2u, fd, (uint32_t)size);
+        (void)fx_card_boot_close(0, fd);
+        fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+        if (fd < 0) {
+            note_font_open(4u, fd, (uint32_t)size);
+            return -1;
+        }
+        uint8_t probe[1024];
+        uint32_t total = 0u;
+        int ok = 1;
+        while (total <= 0x00400000u) {
+            uint32_t actual = 0u;
+            if (fx_card_boot_read_native(0, fd, probe, (uint32_t)sizeof(probe), &actual) != 0u ||
+                actual > (uint32_t)sizeof(probe)) {
+                ok = 0;
+                break;
+            }
+            if (!actual)
+                break;
+            total += actual;
+        }
+        (void)fx_card_boot_close(0, fd);
+        if (!ok || !total || total > 0x00400000u) {
+            note_font_open(3u, ok ? 0 : -1, total);
+            return -1;
+        }
+        fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+        if (fd < 0) {
+            note_font_open(4u, fd, total);
+            return -1;
+        }
+        size = total;
+    }
+    save_asset_path(slot, path);
+    note_font_open(seek_ok ? 0u : 5u, fd, (uint32_t)size);
     port->assets_file[slot].data = (uint8_t *)(uintptr_t)(uint32_t)fd;
     port->assets_file[slot].size = (uint32_t)size;
     port->assets_file[slot].pos = 0u;
@@ -142,9 +209,47 @@ static int file_seek_set(void *ctx, int fd, uint32_t off)
     if (!port || fd < 0 || fd >= ASSETS_FILE_SLOTS || !port->assets_file[fd].used)
         return -1;
     FxZ63AssetFile *f = &port->assets_file[fd];
-    uint64_t pos = 0u;
-    if (off > f->size || !fx_z63_card_seek64((int32_t)(uintptr_t)f->data, off, 0u, &pos))
+    if (off > f->size)
         return -1;
+    if (off == f->pos)
+        return 0;
+    uint64_t pos = 0u;
+    if (fx_z63_card_seek64((int32_t)(uintptr_t)f->data, off, 0u, &pos)) {
+        f->pos = off;
+        return 0;
+    }
+    int32_t nat = (int32_t)(uintptr_t)f->data;
+    uint32_t cur = f->pos;
+    if (off < cur) {
+        if (!s_asset_path[fd][0]) {
+            note_font_open(6u, -1, off);
+            return -1;
+        }
+        (void)fx_card_boot_close(0, nat);
+        nat = fx_card_boot_open(0, s_asset_path[fd], FX_TEXT_READ);
+        if (nat < 0) {
+            f->data = (uint8_t *)(uintptr_t)(uint32_t)-1;
+            f->pos = 0u;
+            note_font_open(7u, nat, off);
+            return -1;
+        }
+        f->data = (uint8_t *)(uintptr_t)(uint32_t)nat;
+        cur = 0u;
+    }
+    uint8_t skip[1024];
+    while (cur < off) {
+        uint32_t want = off - cur;
+        if (want > (uint32_t)sizeof(skip))
+            want = (uint32_t)sizeof(skip);
+        uint32_t actual = 0u;
+        if (fx_card_boot_read_native(0, nat, skip, want, &actual) != 0u ||
+            actual == 0u || actual > want) {
+            f->pos = cur;
+            note_font_open(8u, -1, cur);
+            return -1;
+        }
+        cur += actual;
+    }
     f->pos = off;
     return 0;
 }
@@ -184,7 +289,10 @@ static void file_close(void *ctx, int fd)
     FxZ63PortState *port = (FxZ63PortState *)ctx;
     if (!port || fd < 0 || fd >= ASSETS_FILE_SLOTS || !port->assets_file[fd].used)
         return;
-    (void)fx_card_boot_close(0, (int32_t)(uintptr_t)port->assets_file[fd].data);
+    int32_t nat = (int32_t)(uintptr_t)port->assets_file[fd].data;
+    if (nat >= 0)
+        (void)fx_card_boot_close(0, nat);
+    s_asset_path[fd][0] = '\0';
     port->assets_file[fd].data = 0;
     port->assets_file[fd].size = 0u;
     port->assets_file[fd].pos = 0u;

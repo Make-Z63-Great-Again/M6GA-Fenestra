@@ -1392,6 +1392,19 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_i32(buf, cap, pos, state->fenestra_adapter.font_last_result);
         pos = diag_append_str(buf, cap, pos, " font_active=");
         pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->font_active, memory_order_acquire));
+        {
+            extern void fx_z63_assets_font_open_diag(uint32_t out[3]) __attribute__((weak));
+            if (fx_z63_assets_font_open_diag) {
+                uint32_t fo[3] = {0};
+                fx_z63_assets_font_open_diag(fo);
+                pos = diag_append_str(buf, cap, pos, " font_open=");
+                pos = diag_append_u32(buf, cap, pos, fo[0]);
+                pos = diag_append_str(buf, cap, pos, ":");
+                pos = diag_append_i32(buf, cap, pos, (int32_t)fo[1]);
+                pos = diag_append_str(buf, cap, pos, ":");
+                pos = diag_append_u32(buf, cap, pos, fo[2]);
+            }
+        }
         /* What GATE.CFG really delivered at boot vs. what the gate holds now:
          * separates "the card never had the bit" from "the Port dropped it". */
         pos = diag_append_str(buf, cap, pos, " gate_load=");
