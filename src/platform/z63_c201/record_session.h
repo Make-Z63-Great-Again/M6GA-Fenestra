@@ -10,7 +10,6 @@
 #define Z63_RECORD_BINDING FX_Z63_RECORD_BINDING
 #define Z63_RECORD_BINDING_VERSION FX_Z63_RECORD_VERSION
 
-enum { Z63_RECORD_STATUS, Z63_RECORD_BEGIN, Z63_RECORD_STOP };
 
 /* The session word consumed by the route gates: phase at +0, token at +4. */
 typedef struct {
