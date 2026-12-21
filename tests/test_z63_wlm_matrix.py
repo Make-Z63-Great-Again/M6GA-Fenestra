@@ -70,7 +70,7 @@ EXPECTED_BINDINGS = {
     "r3d_ne": [("camera.video.r3d_ne", 1), ("card.files", 1)],
     "raw_quality": [("camera.photo.raw_quality", 1), ("card.files", 1)],
     "video_color_lut": [
-        ("camera.video.color", 1),
+        ("camera.video.color", 2),
         ("camera.video.monitor_lut", 1),
         ("camera.video.desqueeze", 1),
         ("camera.video.noise", 1),
@@ -105,9 +105,12 @@ def _parse_opened_bindings(text: str, extra_macros: dict[str, str]) -> set[tuple
         macros[m.group(1)] = m.group(2)
 
     found: set[tuple[str, int]] = set()
+    version_array = re.search(r'service_versions\[\d*\]\s*=\s*\{([^}]+)\}', text)
+    versions = [int(v.rstrip("uUlL"), 0) for v in
+                re.findall(r'\d+[uUlL]*', version_array.group(1))] if version_array else []
     for arr_m in re.finditer(r'service_names\[\d*\]\s*=\s*\{([^}]+)\}', text):
-        for s in re.findall(r'"([^"]+)"', arr_m.group(1)):
-            found.add((s, 1))
+        for index, s in enumerate(re.findall(r'"([^"]+)"', arr_m.group(1))):
+            found.add((s, versions[index] if index < len(versions) else 1))
 
     for m in re.finditer(r'fx_sdk_open\s*\([^,]+,[^,]+,\s*([^,]+?)\s*,\s*([^)]+?)\s*\)', text):
         raw_name, raw_ver = m.group(1).strip(), m.group(2).strip()

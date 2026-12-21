@@ -20,6 +20,9 @@ static const char *const service_names[5] = {
     "camera.sensor.black_level"
 };
 static const uint8_t min_status_bytes[5] = {40u, 24u, 24u, 24u, 20u};
+/* camera.video.color moved to the v2 transaction shell; the other four
+ * placeholder color services stay v1. */
+static const uint32_t service_versions[5] = {2u, 1u, 1u, 1u, 1u};
 
 enum {
     PH_START, PH_OPEN_WAIT, PH_STATUS_WAIT, PH_CFG_LOAD_WAIT, PH_SET_WAIT,
@@ -119,14 +122,16 @@ int fenestra_module_entry(const FxModuleServices *base) {
                     return begin_ui(api, 0);
                 }
                 phase = PH_OPEN_WAIT;
-                if (fx_sdk_open(&client, api, service_names[opening_svc], 1u) != FX_OK) return 4;
+                if (fx_sdk_open(&client, api, service_names[opening_svc],
+                                service_versions[opening_svc]) != FX_OK) return 4;
                 return 0;
             }
             bindings[opening_svc] = reply.value[0];
             ++opening_svc;
             if (opening_svc < 5u) {
                 phase = PH_OPEN_WAIT;
-                if (fx_sdk_open(&client, api, service_names[opening_svc], 1u) != FX_OK) return 5;
+                if (fx_sdk_open(&client, api, service_names[opening_svc],
+                                service_versions[opening_svc]) != FX_OK) return 5;
                 return 0;
             }
             return submit_status(api, STATUS_BOOT);
@@ -227,7 +232,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
                   option_labels, COLOR_OPTIONS, 0u, "全部刷新");
         opening_svc = 0u;
         phase = PH_OPEN_WAIT;
-        if (fx_sdk_open(&client, api, service_names[0], 1u) != FX_OK) return 10;
+        if (fx_sdk_open(&client, api, service_names[0], service_versions[0]) != FX_OK) return 10;
         return 0;
     }
     if (phase == PH_POLL && fx_sdk_events(&client, api) != FX_OK) return 11;
