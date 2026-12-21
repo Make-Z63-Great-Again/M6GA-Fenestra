@@ -102,6 +102,7 @@ class Z63ServiceTests(unittest.TestCase):
         self.build_and_run("z63-sdk-menu-gate-", [
             "src/platform/z63_c201/sdk_services/z63_menu.c",
             "src/platform/z63_c201/sdk_services/z63_gate.c",
+            "src/memory.c",
             "tests/z63_menu_gate_services_fixture.c",
         ])
 

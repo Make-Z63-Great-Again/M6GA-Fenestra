@@ -18,7 +18,7 @@ class Z63FenestraGateTests(unittest.TestCase):
     def test_cfg_overwrite_flags_and_journal_exclusive(self):
         expected = {
             "src/platform/z63_c201/fenestra_gate.c":
-                "fx_z63_cfg_store(GATE_CFG_PATH, &rec, (uint32_t)sizeof(rec),",
+                "fx_z63_cfg_store(GATE_CFG_PATH, rec, (uint32_t)sizeof(rec),",
             "src/platform/z63_c201/pixel_shift_file.c":
                 "fx_z63_journal_native_open(path, FX_Z63_NEFX_TEMP_OPEN_FLAGS, 0u)",
             "src/platform/z63_c201/debug_bridge.c":
@@ -108,6 +108,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/photo_enhance.c",
             "src/platform/z63_c201/photo_enhance_menu.c",
             "src/platform/z63_c201/menu.c",
+            "src/platform/z63_c201/sdk_services/z63_menu_text.c",
             "src/platform/z63_c201/af_codec_gate_core.c",
             "src/platform/z63_c201/af_overlay.c",
             "src/platform/z63_c201/af_overlay_menu.c",
@@ -142,7 +143,13 @@ class Z63FenestraGateTests(unittest.TestCase):
         ], profile_header=True)
 
     def test_off_mode_zh_strings_supported_by_stock_font(self):
-        menu_src = (ROOT / "src" / "platform" / "z63_c201" / "menu.c").read_text(encoding="utf-8")
+        menu_src = "\n".join(
+            (ROOT / rel).read_text(encoding="utf-8")
+            for rel in (
+                "src/platform/z63_c201/menu.c",
+                "src/platform/z63_c201/sdk_services/z63_menu_text.c",
+            )
+        )
         # Extract Simplified Chinese OFF-mode literals from menu.c (index 0 rows).
         patterns = {
             "switch_off": r'u"(Fenestra 总开关: 关闭)"',
@@ -184,7 +191,13 @@ class Z63FenestraGateTests(unittest.TestCase):
             self.assertEqual(missing, [], f"stock fid=2 missing glyph(s) for {name}: {lit}")
 
     def test_fenestra_switch_labels_and_help_fit_misans_rows(self):
-        menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
+        menu = "\n".join(
+            (ROOT / rel).read_text(encoding="utf-8")
+            for rel in (
+                "src/platform/z63_c201/menu.c",
+                "src/platform/z63_c201/sdk_services/z63_menu_text.c",
+            )
+        )
 
         def literals(start, end):
             block = menu[menu.index(start):menu.index(end, menu.index(start))]

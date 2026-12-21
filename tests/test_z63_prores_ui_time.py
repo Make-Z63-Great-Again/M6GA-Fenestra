@@ -40,7 +40,13 @@ def find_hif():
 
 class ProResUiTimeTests(unittest.TestCase):
     def test_four_labels_match_stock_format_and_row_width(self):
-        menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
+        menu = "\n".join(
+            (ROOT / rel).read_text(encoding="utf-8")
+            for rel in (
+                "src/platform/z63_c201/menu.c",
+                "src/platform/z63_c201/sdk_services/z63_menu_text.c",
+            )
+        )
         match = re.search(
             r"static const uint16_t prores_choice\[(\d+)\]\[(\d+)\] = \{(.*?)\};",
             menu, re.S)

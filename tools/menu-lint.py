@@ -33,25 +33,32 @@ def main() -> int:
     hif = args.hif or args.package / "FONTS" / "ZH_CN.HIF"
     cmap = hif_cmap(hif)
     errors = []
-    menu = args.source / "src/platform/z63_c201/menu.c"
-    source_text = menu.read_text(encoding="utf8")
+    menus = [
+        args.source / "src/platform/z63_c201/menu.c",
+        args.source / "src/platform/z63_c201/sdk_services/z63_menu_text.c",
+    ]
+    source_text = "\n".join(menu.read_text(encoding="utf8") for menu in menus)
     main_rows = re.search(r"main_entries\[\] = \{(.*?)\n    \};", source_text, re.S)
-    main_help = re.search(r"const uint32_t main_help\[8\] = \{(.*?)\n    \};", source_text, re.S)
+    main_help = re.search(r"static const uint16_t main_help\[8u\] = \{(.*?)\n    \};",
+                          source_text, re.S)
     if not main_rows or not main_help:
         errors.append("main menu row/help tables are missing")
     elif main_rows.group(1).count("{") != main_help.group(1).count("MAIN_HELP_TEXT_BASE"):
         errors.append("main menu rows and help entries are out of sync")
     if "id == (int32_t)THERMAL_SWITCH_TEXT" not in source_text:
         errors.append("thermal menu row has no text resolver")
-    for value, line in literals(menu):
-        if not value: continue
-        missing = sorted({char for char in value if ord(char) > 127 and ord(char) not in cmap})
-        if missing: errors.append(f"{menu}:{line}: missing glyphs {''.join(missing)!r}")
-        if len(value) <= 16:
-            units = sum(1024 if ord(char) < 128 else 2048 for char in value)
-            if units * 58 / 2048 > args.max_px: errors.append(f"{menu}:{line}: width {units * 58 / 2048:.1f}px > {args.max_px}px: {value}")
-        elif len(value) > 48:
-            errors.append(f"{menu}:{line}: help text length {len(value)} > 32: {value}")
+    string_count = 0
+    for menu in menus:
+        for value, line in literals(menu):
+            string_count += 1
+            if not value: continue
+            missing = sorted({char for char in value if ord(char) > 127 and ord(char) not in cmap})
+            if missing: errors.append(f"{menu}:{line}: missing glyphs {''.join(missing)!r}")
+            if len(value) <= 16:
+                units = sum(1024 if ord(char) < 128 else 2048 for char in value)
+                if units * 58 / 2048 > args.max_px: errors.append(f"{menu}:{line}: width {units * 58 / 2048:.1f}px > {args.max_px}px: {value}")
+            elif len(value) > 48:
+                errors.append(f"{menu}:{line}: help text length {len(value)} > 32: {value}")
     catalog = []
     catalog_path = args.source / "core/extension_gate/z63_feature_catalog.c"
     for match in re.finditer(r'Z63_FEATURE_[A-Z0-9_]+,\s*"([^"]+)".*?Z63_EXT_KIND_[A-Z0-9_]+,\s*([^,]+)', catalog_path.read_text(encoding="utf8"), re.S):
@@ -66,7 +73,7 @@ def main() -> int:
             if missing: errors.append(f"{path}:{key}: missing glyphs {''.join(missing)!r}")
     extra = set(manifests) - set(catalog)
     if extra: errors.append("manifest IDs absent from catalog: " + ", ".join(sorted(extra)))
-    print(f"menu-lint: {len(list(literals(menu)))} source strings, {len(manifests)} manifests, {len(cmap)} HIF codepoints")
+    print(f"menu-lint: {string_count} source strings, {len(manifests)} manifests, {len(cmap)} HIF codepoints")
     for error in errors: print("ERROR", error, file=sys.stderr)
     if errors: return 1
     print("menu-lint: PASS")

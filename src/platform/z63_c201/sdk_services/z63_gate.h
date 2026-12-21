@@ -2,6 +2,8 @@
 #define FENESTRA_Z63_SDK_GATE_H
 
 #include "../port.h"
+#include "../save_diag.h"
+#include <stddef.h>
 
 /*
  * z63.gate SDK service: GET/SET/PERSIST/RESTORE_FACTORY wrappers around
@@ -15,5 +17,14 @@ int z63_svc_gate_get(FxZ63PortState *port, uint32_t id_code);
 int z63_svc_gate_set(FxZ63PortState *port, uint32_t id_code, int on);
 int z63_svc_gate_persist(FxZ63PortState *port);
 int z63_svc_gate_restore_factory(FxZ63PortState *port);
+
+#define Z63_GATE_RECORD_BYTES 24u
+int z63_gate_record_encode(int master_on, uint64_t enabled_mask,
+                           uint8_t out[Z63_GATE_RECORD_BYTES]);
+int z63_gate_record_decode(const uint8_t *raw, size_t bytes,
+                           int *out_master_on, uint64_t *out_enabled_mask);
+void z63_gate_sync_port_mirrors(FxZ63PortState *port);
+void z63_gate_diag_set(uint32_t step, uint32_t rc, uint32_t bytes);
+FxZ63SaveDiag *z63_gate_diag_record(void);
 
 #endif

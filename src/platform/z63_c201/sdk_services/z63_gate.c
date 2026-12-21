@@ -1,7 +1,153 @@
 #include "z63_gate.h"
 #include "../fenestra_gate.h"
+#include "fenestra_memory.h"
 
 #include <stdatomic.h>
+#include <stddef.h>
+
+#define Z63_GATE_CFG_MAGIC "FXGT3\0\0"
+#define Z63_GATE_CFG_MAGIC_V2 "FXGT2\0\0"
+#define Z63_GATE_CFG_MAGIC_V1 "FXGT1\0\0"
+
+typedef struct {
+    char magic[8];
+    uint32_t master_on;
+    uint32_t enabled_mask;
+    uint32_t enabled_mask_high;
+    uint32_t crc32;
+} Z63GateCfgRecord;
+_Static_assert(sizeof(Z63GateCfgRecord) == 24u, "gate cfg v3 record layout");
+
+typedef struct {
+    char magic[8];
+    uint32_t master_on;
+    uint32_t enabled_mask;
+    uint32_t crc32;
+} Z63GateCfgRecordV2;
+_Static_assert(sizeof(Z63GateCfgRecordV2) == 20u, "gate cfg v2 record layout");
+
+typedef struct {
+    char magic[8];
+    uint32_t master_on;
+    uint32_t crc32;
+} Z63GateCfgRecordV1;
+_Static_assert(sizeof(Z63GateCfgRecordV1) == 16u, "gate cfg v1 record layout");
+
+static uint32_t gate_crc32(const void *data, size_t bytes)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t crc = UINT32_C(0xffffffff);
+    for (size_t i = 0u; i < bytes; ++i) {
+        crc ^= p[i];
+        for (uint32_t bit = 0u; bit < 8u; ++bit) {
+            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
+            crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & mask);
+        }
+    }
+    return ~crc;
+}
+
+int z63_gate_record_encode(int master_on, uint64_t enabled_mask,
+                           uint8_t out[Z63_GATE_RECORD_BYTES])
+{
+    if (!out)
+        return Z63_GATE_ERR_INVALID;
+    Z63GateCfgRecord rec;
+    memcpy(rec.magic, Z63_GATE_CFG_MAGIC, sizeof(rec.magic));
+    rec.master_on = master_on ? 1u : 0u;
+    rec.enabled_mask = (uint32_t)enabled_mask;
+    rec.enabled_mask_high = (uint32_t)(enabled_mask >> 32);
+    rec.crc32 = gate_crc32(&rec, offsetof(Z63GateCfgRecord, crc32));
+    memcpy(out, &rec, sizeof(rec));
+    return Z63_GATE_OK;
+}
+
+int z63_gate_record_decode(const uint8_t *raw, size_t bytes,
+                           int *out_master_on, uint64_t *out_enabled_mask)
+{
+    if (!raw || !out_master_on || !out_enabled_mask)
+        return Z63_GATE_ERR_INVALID;
+    if (bytes == sizeof(Z63GateCfgRecord)) {
+        Z63GateCfgRecord rec;
+        memcpy(&rec, raw, sizeof(rec));
+        if (memcmp(rec.magic, Z63_GATE_CFG_MAGIC, sizeof(rec.magic)) != 0)
+            return Z63_GATE_ERR_STATE;
+        uint32_t expected_crc = gate_crc32(&rec, offsetof(Z63GateCfgRecord, crc32));
+        if (rec.crc32 != expected_crc)
+            return Z63_GATE_ERR_STATE;
+        *out_master_on = rec.master_on != 0u ? 1 : 0;
+        *out_enabled_mask = (uint64_t)rec.enabled_mask |
+                            ((uint64_t)rec.enabled_mask_high << 32);
+        return Z63_GATE_OK;
+    }
+    if (bytes == sizeof(Z63GateCfgRecordV2)) {
+        Z63GateCfgRecordV2 rec;
+        memcpy(&rec, raw, sizeof(rec));
+        if (memcmp(rec.magic, Z63_GATE_CFG_MAGIC_V2, sizeof(rec.magic)) != 0)
+            return Z63_GATE_ERR_STATE;
+        uint32_t expected_crc = gate_crc32(&rec, offsetof(Z63GateCfgRecordV2, crc32));
+        if (rec.crc32 != expected_crc)
+            return Z63_GATE_ERR_STATE;
+        *out_master_on = rec.master_on != 0u ? 1 : 0;
+        *out_enabled_mask = rec.enabled_mask;
+        return Z63_GATE_OK;
+    }
+    if (bytes == sizeof(Z63GateCfgRecordV1)) {
+        Z63GateCfgRecordV1 rec;
+        memcpy(&rec, raw, sizeof(rec));
+        if (memcmp(rec.magic, Z63_GATE_CFG_MAGIC_V1, sizeof(rec.magic)) != 0)
+            return Z63_GATE_ERR_STATE;
+        uint32_t expected_crc = gate_crc32(&rec, offsetof(Z63GateCfgRecordV1, crc32));
+        if (rec.crc32 != expected_crc)
+            return Z63_GATE_ERR_STATE;
+        *out_master_on = rec.master_on != 0u ? 1 : 0;
+        /* FXGT1 predates the independently opt-in LUT, Open Gate and card-write bits. */
+        *out_enabled_mask = UINT64_C(0x01ffffff);
+        return Z63_GATE_OK;
+    }
+    return Z63_GATE_ERR_STATE;
+}
+
+static FxZ63SaveDiag s_gate_save_diag;
+
+void z63_gate_diag_set(uint32_t step, uint32_t rc, uint32_t bytes)
+{
+    s_gate_save_diag.step = step;
+    s_gate_save_diag.rc = rc;
+    s_gate_save_diag.bytes = bytes;
+}
+
+FxZ63SaveDiag *z63_gate_diag_record(void)
+{
+    return &s_gate_save_diag;
+}
+
+const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void)
+{
+    return &s_gate_save_diag;
+}
+
+void z63_gate_sync_port_mirrors(FxZ63PortState *port)
+{
+    if (!port)
+        return;
+    atomic_store_explicit(&port->font_active,
+                          port->fenestra_adapter.font_armed ? 1u : 0u,
+                          memory_order_release);
+    atomic_store_explicit(&port->fenestra_master_on,
+                          port->fenestra_adapter.gate.master_on ? 1u : 0u,
+                          memory_order_release);
+    atomic_store_explicit(&port->item51.master,
+                          port->fenestra_adapter.gate.master_on ? FX_Z63_MASTER_ON : FX_Z63_MASTER_OFF,
+                          memory_order_release);
+    if (!port->fenestra_adapter.gate.master_on) {
+        atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
+        atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);
+        port->af_overlay_state.master_enabled = false;
+        port->af_overlay_state.custom_active = false;
+        port->af_overlay_reason = AFCG_OK;
+    }
+}
 
 int z63_svc_gate_get(FxZ63PortState *port, uint32_t id_code)
 {

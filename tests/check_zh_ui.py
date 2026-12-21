@@ -29,6 +29,7 @@ LEGACY_ENGLISH = (
 )
 UI_SOURCES = (
     "src/platform/z63_c201/menu.c",
+    "src/platform/z63_c201/sdk_services/z63_menu_text.c",
     "src/platform/z63_c201/ai_menu.c",
     "src/platform/z63_c201/af_overlay_menu.c",
     "src/platform/z63_c201/pixel_shift.c",
@@ -215,7 +216,13 @@ def main() -> int:
             need(chinese.encode("utf-16le") in core,
                  f"BOOT.BIN lacks UTF-16 text {chinese}")
 
-    menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
+    menu = "\n".join(
+        (ROOT / rel).read_text(encoding="utf-8")
+        for rel in (
+            "src/platform/z63_c201/menu.c",
+            "src/platform/z63_c201/sdk_services/z63_menu_text.c",
+        )
+    )
     for legacy in ("Check modules", "Enable: Off", "Reset unavailable",
                    "Open Gate: armed", "N-RAW: Basic", u"Back"):
         need(f'u"{legacy}"' not in menu, f"menu.c still contains {legacy!r}")

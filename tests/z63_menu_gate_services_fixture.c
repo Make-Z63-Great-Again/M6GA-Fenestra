@@ -7,57 +7,6 @@
 #include "../src/platform/z63_c201/sdk_services/z63_menu.h"
 #include "../src/platform/z63_c201/sdk_services/z63_gate.h"
 
-/* ---- z63.menu passthrough mocks ---- */
-static void *menu_ctx_seen;
-static z63_extension_desc_t menu_desc_seen;
-static void *menu_handle_seen;
-static int menu_visible_seen;
-static uint32_t menu_event_seen, menu_value_seen;
-static int menu_register_calls, menu_show_calls, menu_unregister_calls;
-static int menu_dispatch_calls;
-
-static void *const MENU_HANDLE = (void *)(uintptr_t)0x1234u;
-
-int fx_z63_menu_ext_register(void *ctx, const z63_extension_desc_t *desc,
-                             void **out_handle)
-{
-    menu_register_calls++;
-    menu_ctx_seen = ctx;
-    if (desc)
-        menu_desc_seen = *desc;
-    if (out_handle)
-        *out_handle = MENU_HANDLE;
-    return Z63_GATE_OK;
-}
-
-int fx_z63_menu_ext_show(void *ctx, void *handle, int visible)
-{
-    menu_show_calls++;
-    menu_ctx_seen = ctx;
-    menu_handle_seen = handle;
-    menu_visible_seen = visible;
-    return Z63_GATE_OK;
-}
-
-int fx_z63_menu_ext_unregister(void *ctx, void *handle)
-{
-    menu_unregister_calls++;
-    menu_ctx_seen = ctx;
-    menu_handle_seen = handle;
-    return Z63_GATE_OK;
-}
-
-int fx_z63_menu_ext_event(void *ctx, void *handle, uint32_t event,
-                          uint32_t value)
-{
-    menu_dispatch_calls++;
-    menu_ctx_seen = ctx;
-    menu_handle_seen = handle;
-    menu_event_seen = event;
-    menu_value_seen = value;
-    return Z63_GATE_ERR_GATED;
-}
-
 /* ---- z63.gate mocks ---- */
 static FxZ63PortState *gate_port_seen;
 static uint32_t gate_id_seen;
@@ -112,40 +61,121 @@ static int mock_state_save(void *ctx, int master_on, uint64_t enabled_mask)
 }
 
 static FxZ63PortState g_port;
+static int menu_sync_calls;
+
+void fx_z63_menu_sync_setup(FxZ63PortState *port)
+{
+    assert(port == &g_port);
+    menu_sync_calls++;
+}
 
 static void test_menu_service(void)
 {
-    int ctx_sentinel = 0;
+    memset(&g_port, 0, sizeof(g_port));
     z63_extension_desc_t desc;
     memset(&desc, 0, sizeof(desc));
     desc.id_code = 0x5A5Au;
     desc.row_id = 7u;
     void *handle = 0;
 
-    assert(z63_svc_menu_register(&ctx_sentinel, &desc, &handle) == Z63_GATE_OK);
-    assert(menu_register_calls == 1);
-    assert(menu_ctx_seen == &ctx_sentinel);
-    assert(menu_desc_seen.id_code == 0x5A5Au);
-    assert(handle == MENU_HANDLE);
+    menu_sync_calls = 0;
+    assert(z63_svc_menu_register(&g_port, &desc, &handle) == Z63_GATE_OK);
+    assert(handle == &g_port.ext_rows[0]);
+    assert(g_port.ext_rows[0].in_use == 1u);
+    assert(g_port.ext_rows[0].desc.id_code == 0x5A5Au);
+    assert(g_port.ext_rows[0].dense_text_id == 3368u);
 
-    assert(z63_svc_menu_show(&ctx_sentinel, handle, 1) == Z63_GATE_OK);
-    assert(menu_show_calls == 1);
-    assert(menu_handle_seen == MENU_HANDLE);
-    assert(menu_visible_seen == 1);
-
-    assert(z63_svc_menu_dispatch(&ctx_sentinel, handle, 3u, 9u) ==
+    assert(z63_svc_menu_dispatch(&g_port, handle, 3u, 9u) ==
            Z63_GATE_ERR_GATED);
-    assert(menu_dispatch_calls == 1);
-    assert(menu_event_seen == 3u && menu_value_seen == 9u);
+    assert(g_port.ext_rows[0].event_count == 0u);
 
-    assert(z63_svc_menu_unregister(&ctx_sentinel, handle) == Z63_GATE_OK);
-    assert(menu_unregister_calls == 1);
-    assert(menu_handle_seen == MENU_HANDLE);
+    assert(z63_svc_menu_show(&g_port, handle, 1) == Z63_GATE_OK);
+    assert(g_port.ext_rows[0].visible == 1u);
+    assert(menu_sync_calls == 1);
 
-    /* Service passes NULL through to the existing validation. */
-    assert(z63_svc_menu_register(0, 0, 0) == Z63_GATE_OK);
-    assert(menu_ctx_seen == 0);
-    assert(menu_register_calls == 2);
+    assert(z63_svc_menu_dispatch(&g_port, handle, 3u, 9u) == Z63_GATE_OK);
+    assert(g_port.ext_rows[0].event_count == 1u);
+    assert(g_port.ext_rows[0].last_event == 3u);
+    assert(g_port.ext_rows[0].last_value == 9u);
+
+    assert(z63_svc_menu_unregister(&g_port, handle) == Z63_GATE_OK);
+    assert(g_port.ext_rows[0].in_use == 0u);
+    assert(menu_sync_calls == 2);
+
+    assert(z63_svc_menu_register(0, 0, 0) == Z63_GATE_ERR_INVALID);
+    assert(z63_svc_menu_register(&g_port, 0, 0) == Z63_GATE_ERR_INVALID);
+}
+
+static void test_gate_record_codec(void)
+{
+    static const uint8_t v3[] = {
+        0x46,0x58,0x47,0x54,0x33,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
+        0xf0,0xde,0xbc,0x9a,0x78,0x56,0x34,0x12,0xf6,0xa8,0x2c,0xb4,
+    };
+    static const uint8_t v2[] = {
+        0x46,0x58,0x47,0x54,0x32,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
+        0x78,0x56,0x34,0x12,0xe3,0x0c,0x92,0x87,
+    };
+    static const uint8_t v1[] = {
+        0x46,0x58,0x47,0x54,0x31,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
+        0x3b,0xd0,0xf5,0xc4,
+    };
+    uint8_t raw[Z63_GATE_RECORD_BYTES];
+    int master = 0;
+    uint64_t mask = 0u;
+
+    assert(z63_gate_record_encode(1, UINT64_C(0x123456789abcdef0), raw) ==
+           Z63_GATE_OK);
+    assert(memcmp(raw, v3, sizeof(v3)) == 0);
+    assert(z63_gate_record_decode(raw, sizeof(v3), &master, &mask) ==
+           Z63_GATE_OK);
+    assert(master == 1);
+    assert(mask == UINT64_C(0x123456789abcdef0));
+
+    assert(z63_gate_record_decode(v2, sizeof(v2), &master, &mask) ==
+           Z63_GATE_OK);
+    assert(master == 1 && mask == UINT64_C(0x12345678));
+    assert(z63_gate_record_decode(v1, sizeof(v1), &master, &mask) ==
+           Z63_GATE_OK);
+    assert(master == 1 && mask == UINT64_C(0x01ffffff));
+
+    raw[sizeof(raw) - 1u] ^= 1u;
+    assert(z63_gate_record_decode(raw, sizeof(raw), &master, &mask) ==
+           Z63_GATE_ERR_STATE);
+    assert(z63_gate_record_decode(v3, 19u, &master, &mask) ==
+           Z63_GATE_ERR_STATE);
+    assert(z63_gate_record_decode(0, sizeof(v3), &master, &mask) ==
+           Z63_GATE_ERR_INVALID);
+}
+
+static void test_gate_port_mirrors(void)
+{
+    memset(&g_port, 0, sizeof(g_port));
+    g_port.fenestra_adapter.font_armed = 1;
+    g_port.fenestra_adapter.gate.master_on = 1;
+    atomic_store_explicit(&g_port.item51.blacklevel_stills, 1u,
+                          memory_order_release);
+    g_port.af_overlay_state.master_enabled = true;
+    z63_gate_sync_port_mirrors(&g_port);
+    assert(atomic_load_explicit(&g_port.font_active, memory_order_acquire) == 1u);
+    assert(atomic_load_explicit(&g_port.fenestra_master_on,
+                                memory_order_acquire) == 1u);
+    assert(atomic_load_explicit(&g_port.item51.master,
+                                memory_order_acquire) == FX_Z63_MASTER_ON);
+    assert(atomic_load_explicit(&g_port.item51.blacklevel_stills,
+                                memory_order_acquire) == 1u);
+    assert(g_port.af_overlay_state.master_enabled);
+
+    g_port.fenestra_adapter.gate.master_on = 0;
+    z63_gate_sync_port_mirrors(&g_port);
+    assert(atomic_load_explicit(&g_port.fenestra_master_on,
+                                memory_order_acquire) == 0u);
+    assert(atomic_load_explicit(&g_port.item51.master,
+                                memory_order_acquire) == FX_Z63_MASTER_OFF);
+    assert(atomic_load_explicit(&g_port.item51.blacklevel_stills,
+                                memory_order_acquire) == 0u);
+    assert(!g_port.af_overlay_state.master_enabled);
+    assert(g_port.af_overlay_reason == AFCG_OK);
 }
 
 static void test_gate_service(void)
@@ -206,6 +236,8 @@ static void test_gate_persist_app_ready_guard(void)
 int main(void)
 {
     test_menu_service();
+    test_gate_record_codec();
+    test_gate_port_mirrors();
     test_gate_service();
     test_gate_persist_app_ready_guard();
     printf("z63 menu/gate services: all assertions passed\n");
