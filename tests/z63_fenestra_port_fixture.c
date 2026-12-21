@@ -550,7 +550,19 @@ void fx_z63_ptp_probe(FxZ63PortState *state) {
         fx_z63_debug_set_preimage(state, 1);
     }
 }
-void fx_z63_ptp_poll(void) {}
+static uint32_t fixture_ptp_backend(void *context, uint16_t opcode,
+                                    const uint8_t *input, uint32_t bytes,
+                                    uint8_t *output, uint32_t *count) {
+    if (opcode != 10u) return FX_PTP_UNSUPPORTED;
+    return (uint32_t)fx_z63_debug_port_request((FxZ63PortState *)context,
+                                               input, bytes, output, count);
+}
+void fx_z63_ptp_poll(void) {
+    FxZ63PortState *state = fx_z63_port_state();
+    if (state && fx_z63_ptp_ready() &&
+        atomic_load_explicit(&state->ptp.enabled, memory_order_acquire))
+        (void)fx_ptp_poll(&state->ptp, fixture_ptp_backend, state);
+}
 int fx_z63_ptp_ready(void) {
     return g_port && atomic_load_explicit(&g_port->ptp_ready, memory_order_acquire) &&
            (!atomic_load_explicit(&g_port->fenestra_gate_enforced, memory_order_acquire) ||
@@ -567,6 +579,11 @@ int fx_z63_worker_snapshot(const FxZ63ModuleWorker *w, FxZ63DebugModule *out) {
 }
 uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *w) {
     return w == g_fake_worker ? g_fake_phase : 0u;
+}
+/* activation.c is not linked into this fixture; no plugin result records. */
+uint32_t fx_z63_plugin_result_count(const FxZ63PortState *state) { (void)state; return 0u; }
+int fx_z63_plugin_result_get(const FxZ63PortState *state, uint32_t index, FxZ63PluginResult *out) {
+    (void)state; (void)index; (void)out; return 0;
 }
 int fx_z63_worker_set_runtime_enabled(FxZ63ModuleWorker *w, uint32_t enabled) {
     if (w != g_fake_worker) return 0;
@@ -1789,6 +1806,49 @@ int main(void) {
     assert(state1.debug.enabled == 1u);
     assert(atomic_load(&state1.ptp.enabled) == 1u);
     assert(fx_z63_ptp_ready() == 1);
+    /* Regression: BIND_POLL executes the queued FDBG job in the worker task.
+     * FS_LIST takes the state lock inside its probe, so holding the lock for
+     * the whole poll self-deadlocks the only debug consumer. */
+    uint8_t ptp_hello[64];
+    assert(fx_ptp_hello(&state1.ptp, ptp_hello) == FX_PTP_OK);
+    uint64_t ptp_session = 0u;
+    for (uint32_t i = 0u; i < 8u; ++i)
+        ptp_session |= (uint64_t)ptp_hello[8u + i] << (8u * i);
+    uint8_t ptp_frame[64];
+    memset(ptp_frame, 0, sizeof(ptp_frame));
+    memcpy(ptp_frame, "FXP2", 4u);
+    ptp_frame[4] = FX_PTP_VERSION;
+    ptp_frame[6] = 10u; /* FX_Z63_PTP_DEBUG_BRIDGE */
+    for (uint32_t i = 0u; i < 8u; ++i)
+        ptp_frame[8u + i] = (uint8_t)(ptp_session >> (8u * i));
+    fx_ptp_put32(ptp_frame + 16, 1u);
+    fx_ptp_put32(ptp_frame + 20, 32u);
+    memcpy(ptp_frame + 32, "FDBG", 4u);
+    ptp_frame[36] = 2u;
+    ptp_frame[38] = (uint8_t)FX_Z63_DEBUG_FS_LIST;
+    fx_ptp_put32(ptp_frame + 40, 1u);
+    fx_ptp_put32(ptp_frame + 44, 0u);
+    fx_ptp_put32(ptp_frame + 52, 0u);
+    fx_ptp_put32(ptp_frame + 28, fx_ptp_crc(ptp_frame, sizeof(ptp_frame)));
+    assert(fx_ptp_submit(&state1.ptp, ptp_frame, sizeof(ptp_frame)) == FX_PTP_OK);
+    dbg_req.bytes = 0u;
+    dbg_req.arg[2] = FX_Z63_DEBUG_BIND_POLL;
+    dbg_req.arg[3] = 0u;
+    assert(fx_z63_debug_resource(&state1, FX_RESOURCE_CALL, &dbg_owner, 42u,
+                                 &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
+    uint8_t ptp_reply[FX_PTP_FRAME];
+    uint32_t ptp_reply_bytes = 0u;
+    assert(fx_ptp_fetch(&state1.ptp, ptp_session, 1u, 0u, ptp_reply,
+                        sizeof(ptp_reply), &ptp_reply_bytes) == FX_PTP_OK);
+    assert(ptp_reply_bytes >= 64u && memcmp(ptp_reply, "FXP2", 4u) == 0);
+    assert(fx_ptp_get32(ptp_reply + 24) == UINT32_C(0x80000000));
+    assert(memcmp(ptp_reply + 32, "FDBR", 4u) == 0);
+    assert(fx_ptp_get32(ptp_reply + 44) == 0u);
+    /* A lock held by another task fails closed instead of spinning forever. */
+    atomic_store_explicit(&state1.debug_lock, 1u, memory_order_release);
+    assert(fx_z63_debug_resource(&state1, FX_RESOURCE_CALL, &dbg_owner, 42u,
+                                 &dbg_cookie, &dbg_req, &dbg_rep) == FX_BUSY);
+    atomic_store_explicit(&state1.debug_lock, 0u, memory_order_release);
     /* Card write is a separate menu switch: attach keeps it only while ON. */
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CARD_WRITE, 1) == Z63_GATE_OK);
     assert(state1.debug.write_enabled == 1u);

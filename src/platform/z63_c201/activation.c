@@ -3,7 +3,6 @@
 #include "boot_timing.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
-
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 extern FxResult fx_card_port_claim_workers(void);
@@ -127,38 +126,113 @@ static FxResult wait_for_window(void) {
     return FX_TIMEOUT;
 }
 
-static FxResult wait_for_entry(FxZ63ModuleWorker *worker) {
-    for(uint32_t i=0u;i<400u;++i) {
-        if(!fx_z63_port_can_start_workers())return FX_INTERRUPTED;
-        uint32_t phase=fx_z63_worker_phase(worker);
-        if(phase==FX_Z63_WORKER_FAULT || phase==FX_Z63_WORKER_STOPPED)return FX_IO;
-        if(fx_z63_worker_entered(worker))return FX_OK;
-        FxResult r=fx_card_boot_wait_ms(0,5u);
-        if(r!=FX_OK)return r;
+/* One shared budget for every entry: a late or stuck plugin never adds its
+ * own timeout to the others, and at worst is isolated below. */
+enum { ENTRY_WAIT_TICKS=1000u, ENTRY_WAIT_MS=5u };
+
+static void record(FxZ63PortState *state,uint32_t index,const char *name,uint32_t stage,FxResult result,
+                   uint32_t phase,uint64_t began) {
+    if(!state->plugin_results)return;
+    FxZ63PluginResult *out=&state->plugin_results[index];
+    for(uint32_t i=0u;name[i] && i+1u<sizeof(out->name);++i)out->name[i]=name[i];
+    out->result=(uint32_t)result;
+    out->phase=phase;
+    out->elapsed_ms=(uint32_t)(fx_card_boot_clock_ms(0)-began);
+    /* Payload first, stage last: a reader that sees a non-zero stage sees a
+     * complete record. */
+    atomic_store_explicit(&out->stage,stage,memory_order_release);
+}
+
+static uint32_t recorded(const FxZ63PortState *state,uint32_t index) {
+    return state->plugin_results && atomic_load_explicit(&state->plugin_results[index].stage,memory_order_acquire);
+}
+
+/* The debug bridge is the only way to read a boot back, so it must not sit
+ * behind another plugin's card reads. Moved to the front, order of the rest
+ * kept. */
+static void bridge_ahead(FxModuleInventory *inventory) {
+    FxDiscoveredModule *entries=inventory->entries;
+    if(!entries)return;
+    for(uint32_t i=1u;i<inventory->count;++i) {
+        /* id is a NUL-padded 32-byte name, so a sized compare is an exact match. */
+        if(memcmp(entries[i].id,"debug_bridge",sizeof("debug_bridge")) &&
+           memcmp(entries[i].id,"dbgbrdg",sizeof("dbgbrdg")))continue;
+        FxDiscoveredModule bridge=entries[i];
+        memmove(&entries[1u],&entries[0u],i*sizeof(*entries));
+        entries[0u]=bridge;
+        break;
     }
-    return FX_TIMEOUT;
 }
 
 /* Each worker loads its package on its own task; starting them all before
- * waiting overlaps the per-module card reads instead of serialising them. */
-static FxResult start_workers(FxZ63PortState *state,const FxModuleInventory *inventory,uint32_t *started) {
-    FxResult r=FX_OK;
-    for(uint32_t i=0u;r==FX_OK && i<inventory->count;++i) {
+ * waiting overlaps the per-module card reads instead of serialising them.
+ * A failed create is recorded and the remaining plugins still start. */
+static void start_workers(FxZ63PortState *state,const FxModuleInventory *inventory,uint32_t *started,uint64_t began) {
+    for(uint32_t i=0u;i<inventory->count;++i) {
         const FxDiscoveredModule *entry=&inventory->entries[i];
         if(entry->entry_abi!=FX_MODULE_ENTRY_SERVICES)continue;
-        r=fx_z63_worker_start(entry,*started+1u,1u,&state->workers[*started]);
-        FxZ63ModuleWorker *worker=state->workers[*started];
-        if(worker)atomic_store_explicit(&state->worker_count,++*started,memory_order_release);
+        uint32_t index=*started;
+        FxResult r=fx_z63_worker_start(entry,index+1u,1u,&state->workers[index]);
+        if(state->workers[index])atomic_store_explicit(&state->worker_count,index+1u,memory_order_release);
+        if(r!=FX_OK)record(state,index,entry->file,FX_Z63_PLUGIN_CREATE_FAILED,r,
+                           fx_z63_worker_phase(state->workers[index]),began);
+        ++*started;
     }
-    return r;
 }
 
-static FxResult wait_entries(FxZ63PortState *state,uint32_t started) {
-    for(uint32_t i=0u;i<started;++i) {
-        FxResult r=wait_for_entry(state->workers[i]);
+/* Waits for every started worker inside one shared budget. A worker that
+ * faulted, stopped or did not enter in time is isolated on its own; the rest
+ * keep running. Returns FX_OK when at least one plugin entered.
+ *
+ * Stop exactly the failing plugin. Its task may still be loading or parking:
+ * the stack, buffers and session stay owned by the worker until reboot and
+ * the worker's own finish() releases its service state, so nothing is freed
+ * here and no lock is left held. */
+static FxResult wait_entries(FxZ63PortState *state,uint32_t started,uint64_t began) {
+    uint32_t entered=0u,done=0u;
+    for(uint32_t i=0u;i<started;++i)if(recorded(state,i))++done;
+    for(uint32_t tick=0u;tick<ENTRY_WAIT_TICKS && done<started;++tick) {
+        if(!fx_z63_port_can_start_workers())return FX_INTERRUPTED;
+        for(uint32_t i=0u;i<started;++i) {
+            if(recorded(state,i))continue;
+            FxZ63ModuleWorker *worker=state->workers[i];
+            uint32_t phase=fx_z63_worker_phase(worker);
+            if(phase==FX_Z63_WORKER_FAULT || phase==FX_Z63_WORKER_STOPPED) {
+                fx_z63_worker_request_stop(worker);
+                record(state,i,fx_z63_worker_name(worker),FX_Z63_PLUGIN_ISOLATED,fx_z63_worker_result(worker),phase,began);
+                ++done;
+            } else if(fx_z63_worker_entered(worker)) {
+                record(state,i,fx_z63_worker_name(worker),FX_Z63_PLUGIN_ENTERED,FX_OK,phase,began);
+                ++done;++entered;
+            }
+        }
+        FxResult r=fx_card_boot_wait_ms(0,ENTRY_WAIT_MS);
         if(r!=FX_OK)return r;
     }
-    return FX_OK;
+    for(uint32_t i=0u;i<started;++i) {
+        if(recorded(state,i))continue;
+        fx_z63_worker_request_stop(state->workers[i]);
+        record(state,i,fx_z63_worker_name(state->workers[i]),FX_Z63_PLUGIN_ISOLATED,FX_TIMEOUT,
+               fx_z63_worker_phase(state->workers[i]),began);
+    }
+    return entered?FX_OK:FX_IO;
+}
+
+uint32_t fx_z63_plugin_result_count(const FxZ63PortState *state) {
+    return state?atomic_load_explicit(&state->plugin_result_count,memory_order_acquire):0u;
+}
+
+int fx_z63_plugin_result_get(const FxZ63PortState *state,uint32_t index,FxZ63PluginResult *out) {
+    if(!out || index>=fx_z63_plugin_result_count(state) || !state->plugin_results ||
+       !atomic_load_explicit(&state->plugin_results[index].stage,memory_order_acquire))return 0;
+    const FxZ63PluginResult *in=&state->plugin_results[index];
+    memset(out,0,sizeof(*out));
+    for(uint32_t i=0u;in->name[i];++i)out->name[i]=in->name[i];
+    out->stage=atomic_load_explicit(&in->stage,memory_order_relaxed);
+    out->result=in->result;
+    out->phase=in->phase;
+    out->elapsed_ms=in->elapsed_ms;
+    return 1;
 }
 
 static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *inventory) {
@@ -171,10 +245,15 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
     state->workers=fx_card_boot_allocate(0,bytes);
     if(!state->workers)return FX_BUDGET;
     memset(state->workers,0,bytes);
+    /* Best effort: isolation works without the record table. */
+    state->plugin_results=fx_card_boot_allocate(0,count*(uint32_t)sizeof(*state->plugin_results));
+    if(state->plugin_results)memset(state->plugin_results,0,count*(uint32_t)sizeof(*state->plugin_results));
     FxResult r=fx_z63_startup_arm(state);
     if(r!=FX_OK) {
         fx_card_boot_release(0,state->workers);
         state->workers=0;
+        if(state->plugin_results)fx_card_boot_release(0,state->plugin_results);
+        state->plugin_results=0;
         return r;
     }
     if (fx_z63_port_can_start_workers()) {
@@ -182,16 +261,24 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
         atomic_store_explicit(&state->nvm_guard_latched, 1u, memory_order_release);
     }
     uint32_t started=0u;
-    r=start_workers(state,inventory,&started);
-    if(r==FX_OK)r=wait_entries(state,started);
+    uint64_t began=fx_card_boot_clock_ms(0);
+    if(state->plugin_results)
+        atomic_store_explicit(&state->plugin_result_count,count,memory_order_release);
+    bridge_ahead(inventory);
+    start_workers(state,inventory,&started,began);
+    r=wait_entries(state,started,began);
     if(r==FX_OK) {
         /* Publish the journal state before the gate can hand it to shutdown. */
         fx_startup_running(&state->startup);
         r=fx_card_port_confirm_workers();
     }
-    if(r!=FX_OK && !started) {
+    uint32_t live=0u;
+    for(uint32_t i=0u;i<started;++i)live+=state->workers[i]!=0;
+    if(r!=FX_OK && !live) {
         fx_card_boot_release(0,state->workers);
         state->workers=0;
+        if(state->plugin_results)fx_card_boot_release(0,state->plugin_results);
+        state->plugin_results=0;
     }
     return r;
 }
@@ -241,8 +328,8 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
         uint32_t stopped=0u;
         for(uint32_t j=0u;j<count;++j) {
             uint32_t phase=fx_z63_worker_phase(state->workers[j]);
-            if(phase==FX_Z63_WORKER_FAULT)return;
-            if(phase==FX_Z63_WORKER_STOPPED)++stopped;
+            /* A faulted plugin already ran finish() and only parks, so it cannot hold the shutdown flag hostage. */
+            if(phase==FX_Z63_WORKER_FAULT || phase==FX_Z63_WORKER_STOPPED)++stopped;
         }
         if(stopped==count) {
             /* Own the card until shutdown completes, including flag removal. */

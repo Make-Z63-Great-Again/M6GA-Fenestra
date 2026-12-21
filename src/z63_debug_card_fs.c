@@ -4,6 +4,7 @@
 
 #define FS_CHUNK FX_Z63_DEBUG_FS_CHUNK
 #define FS_REL_CAP FX_Z63_DEBUG_FS_PATH_MAX
+#define FX_Z63_DEBUG_FS_LIST_BUDGET_MS 2000u
 
 typedef struct {
     FxSha256 sha;
@@ -668,8 +669,12 @@ uint32_t fx_z63_cardfs_list(const FxZ63CardFsIo *io, const char *dir, uint32_t c
     if (!limit || limit > FX_Z63_DEBUG_FS_LIST_PAGE) return FX_Z63_DEBUG_ARGUMENT;
     const uint32_t dir_len = dir ? text_len(dir) : 0u;
     const int in_backup = dir_len == 6u && ci_equal_n(dir, "BACKUP", 6u);
+    const uint32_t started = io->now_ms ? io->now_ms(io->ctx) : 0u;
     uint32_t seen = 0u;
     for (uint32_t index = 0u; ; ++index) {
+        if (io->now_ms &&
+            (uint32_t)(io->now_ms(io->ctx) - started) > FX_Z63_DEBUG_FS_LIST_BUDGET_MS)
+            return FX_Z63_DEBUG_BUSY;
         char name[64];
         uint64_t size = 0u;
         uint32_t is_dir = 0u;

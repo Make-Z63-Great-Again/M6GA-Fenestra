@@ -24,6 +24,9 @@ static int inject_enable_event;
 static int inject_disable_event;
 static int event_sent;
 static int submit_count;
+static int open_calls;
+static int open_failures_remaining;
+static int corrupt_status_once;
 
 static void fill_binding(FxServiceReply *reply) {
     FxZ63DebugBindingStatus status = {
@@ -44,6 +47,12 @@ static void handle_request(const FxServiceRequest *q, FxServiceReply *reply) {
         if (q->arg[0] == FX_BIND_OPEN) {
             const char *name = "z63.debug.bridge";
             assert(q->bytes == 64u && memcmp(q->data, name, 16u) == 0);
+            ++open_calls;
+            if (open_failures_remaining > 0) {
+                --open_failures_remaining;
+                reply->result = FX_BUSY;
+                return;
+            }
             reply->result = FX_OK;
             reply->value[0] = 7u;
             reply->value[1] = FX_BIND_DEVICE;
@@ -60,6 +69,10 @@ static void handle_request(const FxServiceRequest *q, FxServiceReply *reply) {
             assert(q->bytes == 0u);
             ++status_calls;
             fill_binding(reply);
+            if (corrupt_status_once) {
+                corrupt_status_once = 0;
+                reply->bytes = (uint32_t)(sizeof(reply->data) + 4u);
+            }
             return;
         }
         if (command == FX_Z63_DEBUG_BIND_ENABLE) {
@@ -160,6 +173,41 @@ static void pump(uint32_t steps) {
     }
 }
 
+static void fresh_module(void) {
+    memset(&client, 0, sizeof(client));
+    memset(&exchange, 0, sizeof(exchange));
+    memset(revision, 0, sizeof(revision));
+    memset(&bridge, 0, sizeof(bridge));
+    pending_action = PENDING_NONE;
+    ui_row = UI_PAGE;
+    ui_dirty = 1u;
+    binding = 0u;
+    local_action = 0u;
+    turn_poll = 0u;
+    enabled = 0u;
+    selftest_runs = 0u;
+    ui_refreshes = 0u;
+    trigger_failures = 0u;
+    handled_trigger = 0u;
+    ack_sequence = 0u;
+    ack_result = 0u;
+    open_failed = 0u;
+    status_dirty = 0u;
+    turn_counter = 0u;
+    turn_last_status = 0u;
+    turn_last_open = 0u;
+    last_result = FX_OK;
+    event_sent = 0;
+    inject_enable_event = 0;
+    inject_disable_event = 0;
+    open_calls = 0;
+    open_failures_remaining = 0;
+    corrupt_status_once = 0;
+    server_pending = 0;
+    server_completed = 0;
+    server_result = 0;
+}
+
 int main(void) {
     memset(&api, 0, sizeof(api));
     memset(&exchange, 0, sizeof(exchange));
@@ -245,6 +293,59 @@ int main(void) {
     assert(poll_calls > polls_before_reopen);
     assert(ack_calls == acks_before + 1 && last_ack_sequence == 3 && last_ack_result == 0);
     assert(selftest_runs == 1u && trigger_failures == 0u);
+
+    /* Bound while debug is disabled, then enable from the Port menu: periodic
+     * status refresh notices the change and starts polling without a restart. */
+    fresh_module();
+    server_enabled = 0;
+    pump(8u);
+    assert(binding == 7u && enabled == 0u && open_failed == 0u);
+    const int statuses_disabled = status_calls;
+    const int polls_disabled_start = poll_calls;
+    pump(64u);
+    assert(status_calls > statuses_disabled);
+    assert(poll_calls == polls_disabled_start);
+    server_enabled = 1;
+    pump(96u);
+    assert(enabled == 1u && poll_calls > polls_disabled_start);
+
+    /* Enable -> disable -> enable without rebinding. */
+    const int polls_before_disable = poll_calls;
+    pump(24u);
+    assert(poll_calls > polls_before_disable);
+    server_enabled = 0;
+    pump(80u);
+    assert(enabled == 0u);
+    const int polls_after_disable = poll_calls;
+    pump(24u);
+    assert(poll_calls == polls_after_disable);
+    server_enabled = 1;
+    pump(96u);
+    assert(enabled == 1u && poll_calls > polls_after_disable);
+
+    /* First open attempts fail; retries are throttled, then recover. */
+    fresh_module();
+    server_enabled = 0;
+    open_failures_remaining = 2;
+    pump(70u);
+    assert(binding == 0u && open_failed == 1u);
+    assert(open_calls == 2);
+    pump(200u);
+    assert(binding == 7u && open_failed == 0u);
+    assert(open_calls >= 3 && open_calls <= 5);
+    server_enabled = 1;
+    const int polls_after_open_retry = poll_calls;
+    pump(96u);
+    assert(enabled == 1u && poll_calls > polls_after_open_retry);
+
+    /* One oversized/malformed reply must not fault the sole debug worker. */
+    fresh_module();
+    server_enabled = 0;
+    corrupt_status_once = 1;
+    pump(8u);
+    assert(binding == 7u);
+    pump(64u);
+    assert(enabled == 0u && status_calls >= 3);
 
     printf("Z63_DEBUG_MODULE_OK\n");
     return 0;

@@ -76,33 +76,26 @@ static uint32_t text_len(const char *text) {
 }
 
 static void debug_fs_abort_locked(FxZ63PortState *state);
+static void native_list_cache_invalidate(void);
 #ifdef FX_Z63_QEMU_CARD_FS_TEST
 static void fx_z63_qemu_card_fs_test(FxZ63PortState *state);
 #endif
 
-static void lock(FxZ63PortState *state) {
-    while (atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) {
-        while (atomic_load_explicit(&state->debug_lock, memory_order_relaxed)) {}
+/* Never spin forever: the USB/session task also takes this lock while the
+ * worker may be servicing a slow card job. Callers fail closed with BUSY.
+ * The wait yields so the holder (same priority) can finish its card job
+ * instead of being starved by a busy loop. ~1 s total. */
+enum { FX_Z63_DEBUG_LOCK_WAITS = 200u };
+static int lock(FxZ63PortState *state) {
+    for (uint32_t i = 0u; i < FX_Z63_DEBUG_LOCK_WAITS; ++i) {
+        if (!atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) return 1;
+        if (fx_card_boot_wait_ms(0, 5u) != FX_OK) return 0;
     }
+    return !atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire);
 }
 
 static void unlock(FxZ63PortState *state) {
     atomic_store_explicit(&state->debug_lock, 0u, memory_order_release);
-}
-
-/* Shutdown must never wait on a bridge that is stuck inside the card driver:
- * the fs write probes call native card IO under debug_lock, and a hung SD
- * transaction would otherwise freeze the camera at power-off until the
- * battery is pulled. Try for a bounded time, then revoke without the lock. */
-static int lock_shutdown(FxZ63PortState *state) {
-    /* ~1 s total. Yielding lets a merely slow holder finish; a holder stuck
-     * in the driver never releases, and the loop still ends. */
-    for (uint32_t i = 0u; i < 200u; ++i) {
-        if (!atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) return 1;
-        if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
-    }
-    /* Last try: shutdown aborts the boot, which can make wait_ms fail early. */
-    return !atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire);
 }
 
 static int binding_match(const FxZ63PortState *state, FxPlatformOwner *owner, uint64_t token) {
@@ -176,6 +169,7 @@ void fx_z63_debug_prepare(FxZ63PortState *state) {
     if (!state) return;
     fx_z63_debug_init(&state->debug);
     debug_fs_write_fd = -1;
+    native_list_cache_invalidate();
     atomic_store_explicit(&state->debug_lock, 0u, memory_order_relaxed);
     state->debug_owner = 0u;
     state->debug_token = 0u;
@@ -185,7 +179,7 @@ void fx_z63_debug_prepare(FxZ63PortState *state) {
 
 void fx_z63_debug_set_preimage(FxZ63PortState *state, int ready) {
     if (!state) return;
-    lock(state);
+    if (!lock(state)) return;
     state->debug.preimage_ok = ready && debug_runtime_words_ok() ? 1u : 0u;
     if (!state->debug.preimage_ok) {
         state->debug.write_enabled = 0u;
@@ -198,7 +192,8 @@ void fx_z63_debug_set_preimage(FxZ63PortState *state, int ready) {
 
 void fx_z63_debug_session_changed(FxZ63PortState *state) {
     if (!state) return;
-    lock(state);
+    if (!lock(state)) return;
+    native_list_cache_invalidate();
     state->debug.trigger_pending = 0u;
     state->debug.trigger_action = 0u;
     state->debug.write_enabled = 0u;
@@ -211,7 +206,7 @@ void fx_z63_debug_session_changed(FxZ63PortState *state) {
 
 void fx_z63_debug_revoke(FxZ63PortState *state) {
     if (!state) return;
-    lock(state);
+    if (!lock(state)) return;
     disable_locked(state, "Fenestra master switch OFF; debug bridge disabled");
     unlock(state);
 }
@@ -222,7 +217,7 @@ void fx_z63_debug_revoke(FxZ63PortState *state) {
  * preimage state here instead of fx_z63_ptp_ready(). */
 int fx_z63_debug_arm(FxZ63PortState *state) {
     if (!state || fx_card_port_boot_aborted()) return 0;
-    lock(state);
+    if (!lock(state)) return 0;
     const int ready = atomic_load_explicit(&state->ptp_ready, memory_order_acquire) != 0u &&
                       state->debug.preimage_ok && debug_runtime_words_ok();
     int ok = 0;
@@ -240,7 +235,7 @@ int fx_z63_debug_arm(FxZ63PortState *state) {
  * a host request. It is revoked with the debug bridge and defaults OFF. */
 int fx_z63_debug_write_arm(FxZ63PortState *state, int enable) {
     if (!state) return 0;
-    lock(state);
+    if (!lock(state)) return 0;
     int ok = 0;
     if (enable) {
         ok = state->debug.enabled && state->debug.preimage_ok &&
@@ -265,7 +260,10 @@ int fx_z63_debug_write_arm(FxZ63PortState *state, int enable) {
 
 void fx_z63_debug_shutdown(FxZ63PortState *state) {
     if (!state) return;
-    const int held = lock_shutdown(state);
+    /* Shutdown must never wait on a bridge that is stuck inside the card
+     * driver: a hung SD transaction would otherwise freeze the camera at
+     * power-off until the battery is pulled. Revoke without the lock if so. */
+    const int held = lock(state);
     fx_ptp_enable(&state->ptp, 0);
     state->debug.enabled = 0u;
     state->debug.write_enabled = 0u;
@@ -326,18 +324,31 @@ static uint32_t probe_read_memory(void *context, uint64_t address, uint8_t *outp
     return FX_Z63_DEBUG_OK;
 }
 
-static uint32_t probe_module_count(void *context) {
-    const FxZ63PortState *state = context;
-    return state ? atomic_load_explicit(&state->worker_count, memory_order_acquire) : 0u;
+/* Every catalog plugin, including one whose worker could not be created, so a
+ * failed plugin stays visible in the module list. Index i lines up with the
+ * activation result record i. */
+static uint32_t listed_plugins(const FxZ63PortState *state) {
+    if (!state) return 0u;
+    const uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
+    const uint32_t plugins = fx_z63_plugin_result_count(state);
+    return workers > plugins ? workers : plugins;
 }
+
+static uint32_t probe_module_count(void *context) { return listed_plugins(context); }
 
 static uint32_t probe_module_get(void *context, uint32_t index, FxZ63DebugModule *output) {
     const FxZ63PortState *state = context;
     if (!state || !output) return FX_Z63_DEBUG_ARGUMENT;
-    const uint32_t count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
-    if (index >= count || !state->workers) return FX_Z63_DEBUG_BOUNDS;
-    if (!fx_z63_worker_snapshot(state->workers[index], output))
-        return FX_Z63_DEBUG_NOT_READY;
+    if (index >= listed_plugins(state)) return FX_Z63_DEBUG_BOUNDS;
+    if (state->workers && state->workers[index] &&
+        fx_z63_worker_snapshot(state->workers[index], output))
+        return FX_Z63_DEBUG_OK;
+    FxZ63PluginResult plugin;
+    if (!fx_z63_plugin_result_get(state, index, &plugin)) return FX_Z63_DEBUG_NOT_READY;
+    memset(output, 0, sizeof(*output));
+    for (uint32_t i = 0u; plugin.name[i] && i + 1u < sizeof(output->name); ++i)
+        output->name[i] = plugin.name[i];
+    output->phase = plugin.phase;
     return FX_Z63_DEBUG_OK;
 }
 
@@ -811,6 +822,16 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos,
                           state->debug.attached && state->debug.enabled &&
                           !state->debug.trigger_pending);
+    pos = diag_append_str(buf, cap, pos, " journal_status=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->journal_status,
+                                               memory_order_acquire));
+    pos = diag_append_str(buf, cap, pos, " abnormal_flag=");
+    pos = diag_append_u32(buf, cap, pos, state->startup.abnormal_flag);
+    pos = diag_append_str(buf, cap, pos, " worker_count=");
+    pos = diag_append_u32(buf, cap, pos,
+                          atomic_load_explicit(&state->worker_count,
+                                               memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, " logs=");
     pos = diag_append_u32(buf, cap, pos, state->debug.log_count);
     /* Safe Format: enabled bit, then hit/pass/intercept/error counters and the
@@ -1461,6 +1482,7 @@ static int native_read_at(void *ctx, const char *rel, uint64_t offset, uint8_t *
 static int native_write_begin(void *ctx, const char *rel, uint64_t total) {
     (void)ctx;
     (void)total;
+    native_list_cache_invalidate();
     if (debug_fs_write_fd >= 0) return 1;
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(rel, path, sizeof(path))) return 1;
@@ -1482,6 +1504,7 @@ static int native_write_chunk(void *ctx, const uint8_t *data, uint32_t length) {
 static int native_write_finish(void *ctx, const char *rel) {
     (void)ctx;
     (void)rel;
+    native_list_cache_invalidate();
     if (debug_fs_write_fd < 0) return 1;
     const uint32_t closed = fx_card_boot_close(0, debug_fs_write_fd);
     debug_fs_write_fd = -1;
@@ -1490,6 +1513,7 @@ static int native_write_finish(void *ctx, const char *rel) {
 
 static int native_abort_write(void *ctx, const char *rel) {
     (void)ctx;
+    native_list_cache_invalidate();
     if (debug_fs_write_fd >= 0) {
         (void)fx_card_boot_close(0, debug_fs_write_fd);
         debug_fs_write_fd = -1;
@@ -1502,6 +1526,7 @@ static int native_abort_write(void *ctx, const char *rel) {
 
 static int native_rename_path(void *ctx, const char *from, const char *to) {
     (void)ctx;
+    native_list_cache_invalidate();
     char src[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     char dst[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(from, src, sizeof(src)) ||
@@ -1512,6 +1537,7 @@ static int native_rename_path(void *ctx, const char *from, const char *to) {
 
 static int native_remove_path(void *ctx, const char *rel) {
     (void)ctx;
+    native_list_cache_invalidate();
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(rel, path, sizeof(path))) return -1;
     return fx_z63_journal_native_remove(path) == 0u ? 0 : -1;
@@ -1519,6 +1545,7 @@ static int native_remove_path(void *ctx, const char *rel) {
 
 static int native_ensure_dir(void *ctx, const char *rel) {
     (void)ctx;
+    native_list_cache_invalidate();
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(rel, path, sizeof(path))) return -1;
     if (fx_z63_directory_open && fx_z63_directory_close) {
@@ -1539,49 +1566,96 @@ static int native_ensure_dir(void *ctx, const char *rel) {
     return -1;
 }
 
+enum { NATIVE_LIST_CACHE_CAP = 128u, NATIVE_LIST_BUDGET_MS = 2000u };
+typedef struct {
+    char name[64];
+    uint64_t size;
+    uint32_t is_dir;
+} NativeListEntry;
+static struct {
+    char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+    NativeListEntry entries[NATIVE_LIST_CACHE_CAP];
+    uint32_t count;
+    uint32_t valid;
+} native_list_cache;
+
+static void native_list_cache_invalidate(void) {
+    native_list_cache.valid = 0u;
+    native_list_cache.count = 0u;
+}
+
 static int native_list_dir(void *ctx, const char *dir, uint32_t index,
                            char *name, uint32_t name_capacity, uint64_t *size,
                            uint32_t *is_dir) {
     (void)ctx;
     if (!fx_z63_directory_open || !fx_z63_directory_next || !fx_z63_directory_close)
         return -1;
+    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) {
+        native_list_cache_invalidate();
+        return -1;
+    }
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(dir && dir[0] ? dir : "", path, sizeof(path))) return -1;
-    int32_t directory = -1;
-    const uint32_t opened = fx_z63_directory_open(path, &directory);
-    if (opened != 0u || directory < 0) return 1;
-    uint8_t raw[0x220] __attribute__((aligned(8)));
-    uint32_t seen = 0u;
-    int result = 1;
-    for (;;) {
-        memset(raw, 0, sizeof(raw));
-        const uint32_t status = fx_z63_directory_next(directory, raw);
-        if (status == UINT32_C(0x80000030)) break;
-        if (status != 0u) { result = -1; break; }
-        const uint8_t attr = raw[0x20e];
-        if (attr & 0x08u) continue;
-        char entry[64];
-        if (!native_dirent_name(raw, entry, sizeof(entry))) continue;
-        if ((entry[0] == '.' && entry[1] == 0) ||
-            (entry[0] == '.' && entry[1] == '.' && entry[2] == 0))
-            continue;
-        if (seen == index) {
-            uint32_t n = 0u;
-            while (entry[n] && n + 1u < name_capacity) {
-                name[n] = entry[n];
-                ++n;
+    if (!name || !name_capacity) return -1;
+    if (!native_list_cache.valid || native_list_cache.path[0] == 0 ||
+        text_len(native_list_cache.path) != text_len(path) ||
+        memcmp(native_list_cache.path, path, text_len(path) + 1u) != 0) {
+        native_list_cache_invalidate();
+        int32_t directory = -1;
+        const uint32_t opened = fx_z63_directory_open(path, &directory);
+        if (opened != 0u || directory < 0) return 1;
+        uint8_t raw[0x220] __attribute__((aligned(8)));
+        const uint32_t started = now_ms();
+        int result = 0;
+        for (;;) {
+            if ((uint32_t)(now_ms() - started) > NATIVE_LIST_BUDGET_MS) {
+                result = -1;
+                break;
             }
-            if (entry[n]) { result = 1; break; }
-            name[n] = 0;
-            if (size) *size = read_u64_le(raw + 0x218);
-            if (is_dir) *is_dir = (attr & 0x10u) ? 1u : 0u;
-            result = 0;
-            break;
+            memset(raw, 0, sizeof(raw));
+            const uint32_t status = fx_z63_directory_next(directory, raw);
+            if (status == UINT32_C(0x80000030)) break;
+            if (status != 0u) { result = -1; break; }
+            const uint8_t attr = raw[0x20e];
+            if (attr & 0x08u) continue;
+            char entry[64];
+            if (!native_dirent_name(raw, entry, sizeof(entry))) continue;
+            if ((entry[0] == '.' && entry[1] == 0) ||
+                (entry[0] == '.' && entry[1] == '.' && entry[2] == 0))
+                continue;
+            if (native_list_cache.count >= NATIVE_LIST_CACHE_CAP) {
+                result = -1;
+                break;
+            }
+            NativeListEntry *slot = &native_list_cache.entries[native_list_cache.count++];
+            memset(slot, 0, sizeof(*slot));
+            const uint32_t len = text_len(entry);
+            if (len >= sizeof(slot->name)) { result = -1; break; }
+            memcpy(slot->name, entry, len + 1u);
+            slot->size = read_u64_le(raw + 0x218);
+            slot->is_dir = (attr & 0x10u) ? 1u : 0u;
         }
-        ++seen;
+        (void)fx_z63_directory_close(directory);
+        if (result != 0) {
+            native_list_cache_invalidate();
+            return result;
+        }
+        const uint32_t plen = text_len(path);
+        if (plen >= sizeof(native_list_cache.path)) {
+            native_list_cache_invalidate();
+            return -1;
+        }
+        memcpy(native_list_cache.path, path, plen + 1u);
+        native_list_cache.valid = 1u;
     }
-    (void)fx_z63_directory_close(directory);
-    return result;
+    if (index >= native_list_cache.count) return 1;
+    const NativeListEntry *entry = &native_list_cache.entries[index];
+    const uint32_t len = text_len(entry->name);
+    if (len + 1u > name_capacity) return -1;
+    memcpy(name, entry->name, len + 1u);
+    if (size) *size = entry->size;
+    if (is_dir) *is_dir = entry->is_dir;
+    return 0;
 }
 
 static int native_audit_append(void *ctx, const char *line, uint32_t length) {
@@ -1637,7 +1711,10 @@ static uint32_t native_mutation_gate(void *ctx) {
 
 static uint32_t native_scan_total(const char *dir, uint32_t depth,
                                   uint64_t *sum, uint32_t *seen_entries) {
+    const uint32_t started = now_ms();
     for (uint32_t index = 0u; ; ++index) {
+        if ((uint32_t)(now_ms() - started) > NATIVE_LIST_BUDGET_MS)
+            return FX_Z63_DEBUG_BUSY;
         char name[64];
         uint64_t size = 0u;
         uint32_t is_dir = 0u;
@@ -2061,11 +2138,8 @@ static uint32_t probe_fs_stat(void *context, const char *name, FxZ63DebugFsStat 
     if (!state || !name || !out) return FX_Z63_DEBUG_ARGUMENT;
     const uint32_t len = (uint32_t)text_len(name);
     if (!fx_z63_debug_fs_valid_path(name, len, 0)) return FX_Z63_DEBUG_DENIED;
-    lock(state);
     const FxZ63CardFsIo io = debug_cardfs_io(state);
-    const uint32_t result = fx_z63_cardfs_stat(&io, name, out);
-    unlock(state);
-    return result;
+    return fx_z63_cardfs_stat(&io, name, out);
 }
 
 static uint32_t probe_fs_read_chunk(void *context, const char *name, uint64_t offset,
@@ -2075,18 +2149,15 @@ static uint32_t probe_fs_read_chunk(void *context, const char *name, uint64_t of
     if (!state || !name || !out || !actual || !total_bytes) return FX_Z63_DEBUG_ARGUMENT;
     const uint32_t len = (uint32_t)text_len(name);
     if (!fx_z63_debug_fs_valid_path(name, len, 0)) return FX_Z63_DEBUG_DENIED;
-    lock(state);
     const FxZ63CardFsIo io = debug_cardfs_io(state);
-    const uint32_t result = fx_z63_cardfs_read_chunk(
+    return fx_z63_cardfs_read_chunk(
         &io, name, offset, length, out, actual, total_bytes);
-    unlock(state);
-    return result;
 }
 
 static uint32_t probe_fs_write_begin(void *context, const char *name, uint64_t total_bytes) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !name) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_write_begin(
         &state->debug.card_fs, &io, name, total_bytes);
@@ -2099,7 +2170,7 @@ static uint32_t probe_fs_write_chunk(void *context, const char *name, const uint
     (void)name;
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !data || !bytes) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_write_chunk(
         &state->debug.card_fs, &io, data, bytes);
@@ -2111,7 +2182,7 @@ static uint32_t probe_fs_write_abort(void *context, const char *name) {
     (void)name;
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_write_abort(&state->debug.card_fs, &io);
     unlock(state);
@@ -2122,7 +2193,7 @@ static uint32_t probe_fs_write_commit(void *context, const char *name, FxZ63Debu
     (void)name;
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const FxZ63DebugFsWriteState *ws = &state->debug.fs_write;
     const uint32_t result = fx_z63_cardfs_write_commit(
@@ -2137,19 +2208,16 @@ static uint32_t probe_fs_list(void *context, const char *dir, uint32_t cursor,
                               uint32_t *count, uint32_t *total) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !entries || !count || !total) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
     const FxZ63CardFsIo io = debug_cardfs_io(state);
-    const uint32_t result = fx_z63_cardfs_list(&io, dir ? dir : "", cursor, limit,
-                                               entries, count, total);
-    unlock(state);
-    return result;
+    return fx_z63_cardfs_list(&io, dir ? dir : "", cursor, limit,
+                              entries, count, total);
 }
 
 static uint32_t probe_fs_delete(void *context, const char *name,
                                 FxZ63DebugFlagResult *out) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !name || !out) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_delete(
         &state->debug.card_fs, &io, name, out);
@@ -2162,19 +2230,16 @@ static uint32_t probe_fs_backups(void *context, const char *filter, uint32_t cur
                                  uint32_t *count, uint32_t *total) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !entries || !count || !total) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
     const FxZ63CardFsIo io = debug_cardfs_io(state);
-    const uint32_t result = fx_z63_cardfs_backups(&io, filter, cursor, limit,
-                                                  entries, count, total);
-    unlock(state);
-    return result;
+    return fx_z63_cardfs_backups(&io, filter, cursor, limit,
+                                 entries, count, total);
 }
 
 static uint32_t probe_fs_rollback(void *context, const char *name,
                                   FxZ63DebugFsStat *out) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !name || !out) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
+    if (!lock(state)) return FX_Z63_DEBUG_BUSY;
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     const uint32_t result = fx_z63_cardfs_rollback(
         &state->debug.card_fs, &io, name, out);
@@ -2186,12 +2251,9 @@ static uint32_t probe_fs_audit_read(void *context, uint64_t offset, uint32_t len
                                     uint8_t *out, uint32_t *actual, uint64_t *total) {
     FxZ63PortState *state = (FxZ63PortState *)context;
     if (!state || !out || !actual || !total) return FX_Z63_DEBUG_ARGUMENT;
-    lock(state);
     const FxZ63CardFsIo io = debug_cardfs_io(state);
-    const uint32_t result = fx_z63_cardfs_audit_read(
+    return fx_z63_cardfs_audit_read(
         &io, offset, length, out, actual, total);
-    unlock(state);
-    return result;
 }
 
 static uint32_t probe_ui_tap(void *context, uint32_t norm_x, uint32_t norm_y,
@@ -2265,6 +2327,7 @@ uint32_t fx_z63_debug_port_request(FxZ63PortState *state, const uint8_t *input,
     }
     const uint32_t capacity = *output_bytes;
     *output_bytes = 0u;
+    native_list_cache_invalidate();
     FxZ63DebugBackend backend = {
         state, probe_time, probe_registers, probe_read_memory,
         probe_module_count, probe_module_get, probe_menu,
@@ -2291,7 +2354,35 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
                                FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                const FxServiceRequest *request, FxServiceReply *reply) {
     if (!state || !owner || !cookie || !request || !reply) return FX_ARGUMENT;
-    lock(state);
+    /* BIND_POLL drains one queued PTP job inline. The job's card probes take
+     * the state lock themselves, so the lock must not be held across the poll
+     * or the only debug worker self-deadlocks on the first FS_LIST job. */
+    if (operation == FX_RESOURCE_CALL &&
+        request->arg[2] == (uint64_t)FX_Z63_DEBUG_BIND_POLL) {
+        if (request->bytes || request->arg[3]) return FX_ARGUMENT;
+        if (!lock(state)) return FX_BUSY;
+        if (!state->debug.attached || !binding_match(state, owner, token)) {
+            unlock(state);
+            return FX_STALE;
+        }
+        if (!master_allowed(state)) {
+            disable_locked(state, "Fenestra master switch OFF; poll denied");
+            unlock(state);
+            return FX_CAPABILITY;
+        }
+        const int enabled = state->debug.enabled != 0u;
+        unlock(state);
+        if (enabled) fx_z63_ptp_poll();
+        if (!lock(state)) return FX_BUSY;
+        FxResult polled = FX_OK;
+        if (!state->debug.attached || !binding_match(state, owner, token))
+            polled = FX_STALE;
+        else
+            polled = copy_status(state, reply);
+        unlock(state);
+        return polled;
+    }
+    if (!lock(state)) return FX_BUSY;
     FxResult result = FX_OK;
     if (operation == FX_RESOURCE_ATTACH) {
         if (!token) result = FX_ARGUMENT;
@@ -2391,15 +2482,6 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
                 result = copy_status(state, reply);
                 fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
                                  "USB debug disabled; session closed");
-            }
-        } else if (command == FX_Z63_DEBUG_BIND_POLL) {
-            if (request->bytes || request->arg[3]) result = FX_ARGUMENT;
-            else if (!master_allowed(state)) {
-                disable_locked(state, "Fenestra master switch OFF; poll denied");
-                result = FX_CAPABILITY;
-            } else {
-                if (state->debug.enabled) fx_z63_ptp_poll();
-                result = copy_status(state, reply);
             }
         } else if (command == FX_Z63_DEBUG_BIND_ACK_TRIGGER) {
             if (request->bytes != sizeof(FxZ63DebugTriggerAck) || request->arg[3])

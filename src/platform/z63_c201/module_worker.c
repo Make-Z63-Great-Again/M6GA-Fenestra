@@ -203,6 +203,15 @@ uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *w) {
     return atomic_load_explicit(&w->phase,memory_order_acquire);
 }
 
+FxResult fx_z63_worker_result(const FxZ63ModuleWorker *w) {
+    /* Valid once finish() published FAULT/STOPPED. */
+    return w?w->result:FX_STATE;
+}
+
+const char *fx_z63_worker_name(const FxZ63ModuleWorker *w) {
+    return w?w->entry.file:"";
+}
+
 uint32_t fx_z63_worker_ui_receipts(const FxZ63ModuleWorker *w) {
     return w?atomic_load_explicit(&w->ui_puts,memory_order_acquire):0u;
 }

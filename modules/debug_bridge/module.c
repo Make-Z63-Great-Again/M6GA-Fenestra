@@ -20,6 +20,12 @@ enum {
     PENDING_ACK,
     PENDING_STATUS,
 };
+enum {
+    /* Worker entries arrive about every millisecond; keep re-checks cheap and
+     * bounded so menu toggles and transient open failures recover on their own. */
+    STATUS_REFRESH_TURNS = 32u,
+    OPEN_RETRY_TURNS = 64u,
+};
 
 static FxSdkClient client;
 static uint32_t pending_action;
@@ -38,6 +44,9 @@ static uint32_t ack_sequence;
 static uint32_t ack_result;
 static uint32_t open_failed;
 static uint32_t status_dirty;
+static uint32_t turn_counter;
+static uint32_t turn_last_status;
+static uint32_t turn_last_open;
 static FxZ63DebugBindingStatus bridge;
 static FxResult last_result;
 
@@ -130,10 +139,18 @@ static FxResult submit_ui(const FxServiceModule *api) {
 
 static void take_port_status(const FxServiceReply *reply) {
     if (reply->result != FX_OK || reply->bytes != sizeof(FxZ63DebugBindingStatus)) return;
-    memcpy(&bridge, reply->data, sizeof(bridge));
+    FxZ63DebugBindingStatus next;
+    memcpy(&next, reply->data, sizeof(next));
+    const uint32_t was_enabled = enabled;
+    const uint32_t was_attached = bridge.attached;
+    bridge = next;
     enabled = bridge.enable ? 1u : 0u;
+    if (was_enabled != enabled || was_attached != bridge.attached) ui_dirty = 1u;
     if (!bridge.attached) {
         binding = 0u;
+        enabled = 0u;
+        turn_poll = 0u;
+        open_failed = 0u;
         ui_dirty = 1u;
     }
 }
@@ -172,6 +189,8 @@ static void take_reply(const FxServiceModule *api, const FxServiceReply *reply) 
             ui_dirty = 1u;
         } else {
             binding = 0u;
+            enabled = 0u;
+            turn_poll = 0u;
             open_failed = 1u;
             ui_row = UI_PAGE;
             ui_dirty = 1u;
@@ -207,6 +226,14 @@ static void take_reply(const FxServiceModule *api, const FxServiceReply *reply) 
         last_result = (FxResult)reply->result;
         local_action = 0u;
         if (reply->result == FX_OK && enabled) turn_poll = 1u;
+        else if (reply->result == FX_STALE) {
+            binding = 0u;
+            enabled = 0u;
+            turn_poll = 0u;
+            status_dirty = 1u;
+        } else if (reply->result != FX_OK) {
+            status_dirty = 1u;
+        }
         ui_dirty = 1u;
         break;
     case PENDING_DISABLE:
@@ -214,24 +241,50 @@ static void take_reply(const FxServiceModule *api, const FxServiceReply *reply) 
         last_result = (FxResult)reply->result;
         local_action = 0u;
         enabled = 0u;
+        turn_poll = 0u;
+        if (reply->result == FX_STALE) binding = 0u;
         ui_dirty = 1u;
         break;
     case PENDING_POLL:
-        execute_trigger(reply);
+        if (reply->result == FX_OK) {
+            execute_trigger(reply);
+        } else {
+            last_result = (FxResult)reply->result;
+            if (reply->result == FX_STALE) binding = 0u;
+            enabled = 0u;
+            turn_poll = 0u;
+            status_dirty = 1u;
+            ui_dirty = 1u;
+        }
         turn_poll = 0u;
         break;
     case PENDING_ACK:
-        take_port_status(reply);
+        if (reply->result == FX_OK) {
+            take_port_status(reply);
+        } else if (reply->result == FX_STALE) {
+            binding = 0u;
+            enabled = 0u;
+            turn_poll = 0u;
+            status_dirty = 1u;
+        }
         ack_sequence = 0u;
         ack_result = 0u;
         ui_dirty = 1u;
         break;
     case PENDING_STATUS:
-        take_port_status(reply);
-        last_result = (FxResult)reply->result;
         status_dirty = 0u;
-        if (reply->result == FX_OK && enabled) turn_poll = 1u;
-        ui_dirty = 1u;
+        if (reply->result == FX_OK) {
+            take_port_status(reply);
+            last_result = FX_OK;
+            if (enabled) turn_poll = 1u;
+        } else {
+            last_result = (FxResult)reply->result;
+            if (reply->result == FX_STALE) {
+                binding = 0u;
+                enabled = 0u;
+                turn_poll = 0u;
+            }
+        }
         break;
     default:
         break;
@@ -248,22 +301,38 @@ int fenestra_module_entry(const FxModuleServices *base) {
         api->base.bytes != sizeof(*api)) return 2;
     if ((api->capabilities & required) != required) return 3;
 
+    ++turn_counter;
     if (client.pending) {
         FxServiceReply reply;
         const FxResult taken = fx_sdk_take(&client, api, &reply);
         if (taken == FX_BUSY) return 0;
-        if (taken != FX_OK) return 4;
+        if (taken != FX_OK) {
+            /* One malformed reply must not fault the only debug consumer. */
+            client.pending = 0u;
+            status_dirty = 1u;
+            return 0;
+        }
         take_reply(api, &reply);
         return 0;
     }
-    if (!binding && !open_failed) {
-        if (fx_sdk_open(&client, api, FX_Z63_DEBUG_BINDING,
-                        FX_Z63_DEBUG_BINDING_VERSION) != FX_OK)
+    if (!binding) {
+        if (open_failed &&
+            (uint32_t)(turn_counter - turn_last_open) < OPEN_RETRY_TURNS)
             return 0;
+        open_failed = 0u;
+        turn_last_open = turn_counter;
+        if (fx_sdk_open(&client, api, FX_Z63_DEBUG_BINDING,
+                        FX_Z63_DEBUG_BINDING_VERSION) != FX_OK) {
+            open_failed = 1u;
+            return 0;
+        }
         pending_action = PENDING_OPEN;
         return 0;
     }
-    if (status_dirty) {
+    if (status_dirty ||
+        (!enabled &&
+         (uint32_t)(turn_counter - turn_last_status) >= STATUS_REFRESH_TURNS)) {
+        turn_last_status = turn_counter;
         if (submit_enable(api, FX_Z63_DEBUG_BIND_STATUS) != FX_OK) return 0;
         pending_action = PENDING_STATUS;
         return 0;

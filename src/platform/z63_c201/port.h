@@ -58,6 +58,16 @@ typedef struct {
     uint32_t used;
 } FxZ63AssetFile;
 
+/* Startup stage of one plugin as recorded in state->plugin_results. */
+enum { FX_Z63_PLUGIN_CREATE_FAILED = 1u, FX_Z63_PLUGIN_ISOLATED, FX_Z63_PLUGIN_ENTERED };
+typedef struct {
+    char name[FX_MODULE_ID_BYTES];
+    _Atomic uint32_t stage; /* FX_Z63_PLUGIN_*; written last, read-only elsewhere */
+    uint32_t result;     /* FxResult of the failing step, FX_OK when entered */
+    uint32_t phase;      /* FX_Z63_WORKER_* when the wait finished */
+    uint32_t elapsed_ms; /* start_workers begin to entered/isolated */
+} FxZ63PluginResult;
+
 typedef struct FxZ63PortState {
     /* The startup journal owns this boot's flag. Settings use a fresh card snapshot. */
     FxStartup startup;
@@ -162,9 +172,16 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t media_error_observed;
     /* Boot was not blocked by a left-over/damaged B_<TAG>.FLG (no-guard builds). */
     _Atomic uint32_t stale_flag;
+    /* Per-plugin startup outcome, published by the activation wait. Read-only
+     * through fx_z63_plugin_result_count/get; the card file is written by the
+     * shutdown path, not here. Keep appended fields at the tail. */
+    FxZ63PluginResult *plugin_results;
+    _Atomic uint32_t plugin_result_count;
 } FxZ63PortState;
 
 FxZ63PortState *fx_z63_port_state(void);
+uint32_t fx_z63_plugin_result_count(const FxZ63PortState *);
+int fx_z63_plugin_result_get(const FxZ63PortState *, uint32_t index, FxZ63PluginResult *out);
 int fx_z63_port_admits_modules(void);
 int fx_z63_port_can_start_workers(void);
 int fx_z63_data_service_guard_active(void);
