@@ -214,7 +214,6 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
                     return FX_IO;
                 }
                 fail->kind=FX_Z63_PLUGIN_FAIL_TASK_CREATE;fail->native=w->task.native_error;
-                r=FX_IO;
             } else r=FX_INTERRUPTED;
         }
     }
