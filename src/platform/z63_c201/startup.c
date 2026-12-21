@@ -21,6 +21,7 @@ extern void fx_z63_port_menu_try_install(FxZ63PortState *) __attribute__((weak))
 /* Stock Setup page and its published font/attribute roots: non-zero only once
  * the stock menu system is up. Checked, never written. */
 extern int fx_z63_stock_menu_ready(void) __attribute__((weak));
+extern int fx_z63_item51_record_busy(void) __attribute__((weak));
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
@@ -122,7 +123,10 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             ((uint64_t)atomic_load_explicit(&state->h265.applied, memory_order_relaxed) << 49) ^
             ((uint64_t)atomic_load_explicit(&state->h265.last_target_bps, memory_order_relaxed) << 9) ^
             ((uint64_t)atomic_load_explicit(&state->h265_hook.sequence, memory_order_acquire) << 53) ^
-            ((uint64_t)atomic_load_explicit(&state->nraw_hook.revision, memory_order_acquire) << 59);
+            ((uint64_t)atomic_load_explicit(&state->nraw_hook.revision, memory_order_acquire) << 59) ^
+            ((uint64_t)(uint32_t)state->fenestra_adapter.font_armed << 15) ^
+            ((uint64_t)atomic_load_explicit(&state->font_active, memory_order_acquire) << 21) ^
+            ((uint64_t)(uint32_t)state->fenestra_adapter.font_last_result << 31);
         if (s_last_diag_sig && sig != s_last_diag_sig) {
             uint64_t now = fx_card_boot_clock_ms(0);
             if (now >= s_last_diag_ms + 2000u) {
@@ -342,6 +346,8 @@ static int port_ready(FxZ63PortState *state) {
     fx_z63_startup_diag(&sd);
     if (!sd.finished) return 0;
     if (fx_z63_stock_menu_ready && !fx_z63_stock_menu_ready()) return 0;
+    /* Do not trigger APP_READY hooks mid-recording (movie_state != 0). */
+    if (fx_z63_item51_record_busy && fx_z63_item51_record_busy()) return 0;
     return 1;
 }
 

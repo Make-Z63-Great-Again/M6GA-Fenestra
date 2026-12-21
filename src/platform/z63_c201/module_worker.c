@@ -301,15 +301,14 @@ FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint
             fx_service_init(&w->service,owner,generation,caps,(FxServiceBackend){&w->platform,dispatch,stop});
             owner_register(w);
             if(fx_z63_port_can_start_workers()) {
-                /* 34 = the stock CARDSRV class. The scheduler and the stock
-                 * card-service mutex queue both run the lower number first
-                 * (0x4017d2c4, 0x4018ea44) and every stock task is <= 40, so
-                 * the old 100 queued a worker behind all of them: on the
-                 * camera a worker's card call took ~1.7 s against ~66 ms for
-                 * the same call from the loader (priority 20). UI (28) and the
-                 * file service (28) still run ahead of a worker. */
+                /* 35 = strictly below the 39 stock priority-34 tasks (which
+                 * include CARDSRV, CARDDTC, TEMPSRV, POSTSERV, TFTBACK and
+                 * HDMIOBS) and below UI/FILESRV (28) and USB/STOMAIN (32), so
+                 * 23 concurrent workers cannot FIFO-stall card swaps or card
+                 * writes. Still strictly ahead of prio 36..40 (BTS/GENNORBK/
+                 * WTDG/DBG), avoiding the ~1.7 s/call starvation of prio 100. */
                 r=fx_z63_task_create(&w->task,run,w,w->buffers.kernel_stack,
-                                     w->buffers.stack_bytes,34u,1u,UINT32_MAX);
+                                     w->buffers.stack_bytes,35u,1u,UINT32_MAX);
                 if(r==FX_OK) {
                     *out=w;
                     /* The worker owns both blocks from here; its claim stays

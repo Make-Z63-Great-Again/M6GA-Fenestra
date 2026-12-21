@@ -85,7 +85,9 @@ static uint32_t arm_removes;
 /* Port-judged APP_READY (ar_src=4): the stock-menu probe is a mock so the
  * fixture can prove the gate waits on it instead of on a delay. */
 static int stock_menu_ready;
+static int record_busy;
 int fx_z63_stock_menu_ready(void) { return stock_menu_ready; }
+int fx_z63_item51_record_busy(void) { return record_busy; }
 static const char *const paths[] = {
     "A:\\FENESTRA\\B_236BBD.FLG", "A:\\FENESTRA\\S_236BBD.0", "A:\\FENESTRA\\S_236BBD.1",
 };
@@ -379,6 +381,7 @@ static void reset(void) {
     settings_resumes=shutdown_waits=0u;
     shutdown_on_create=attached=0;
     stock_menu_ready=0;
+    record_busy=0;
     bootdiag_ar=bootdiag_src=bootdiag_tms=bootdiag_diag_step=0u;
     bootdiag_writes=bootdiag_fail=0;
     memset(sizes, 0, sizeof(sizes));
@@ -764,6 +767,12 @@ int main(int argc, char **argv) {
     assert(attach()==FX_OK && confirmed);
     for(int i=0;i<200;++i) fx_z63_startup_maintenance(port);
     assert(!bootdiag_src && !menu_calls && !atomic_load(&port->app_ready));
+    /* Recording active (movie_state != 0): even with stock menu up, ar_src=4
+     * stays shut until recording ends. */
+    stock_menu_ready=1;record_busy=1;
+    for(int i=0;i<50;++i) fx_z63_startup_maintenance(port);
+    assert(!bootdiag_src && !menu_calls && !atomic_load(&port->app_ready));
+    record_busy=0;
     /* The stock roots come up: the very next tick raises APP_READY and the
      * menu installs without any Setup page being opened. */
     stock_menu_ready=1;
