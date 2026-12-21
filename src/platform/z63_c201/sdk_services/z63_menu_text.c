@@ -199,7 +199,6 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_PRO_RES_CTRL]    = {u"ProRes 422 档位", u"ProRes 422 檔位"},
         [Z63_FEATURE_R3D_NE]          = {u"R3D NE 录制",  u"R3D NE 錄製"},
         [Z63_FEATURE_RAW_QUALITY]     = {u"RAW 画质",     u"RAW 畫質"},
-        [Z63_FEATURE_VIDEO_COLOR_LUT] = {u"Log/View Assist", u"Log/View Assist"},
         [Z63_FEATURE_ZH_FONT]         = {u"MiSans 中文字体", u"MiSans 中文字体"},
         [Z63_FEATURE_RAW_PRECAPTURE]  = {u"高速连拍 RAW",   u"高速預拍 RAW"},
         [Z63_FEATURE_NLOG_NR]         = {u"N-Log 高 ISO 降噪", u"N-Log 高 ISO 降噪"},
@@ -228,7 +227,7 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
         return fx_z63_wav_shutter_text(FX_Z63_WAV_TEXT_HELP, li, 0);
     if (id_code == Z63_FEATURE_AF_SUBJECT_OVERLAY)
         return fx_z63_af_overlay_text(FX_Z63_AF_TEXT_HELP, li, 0);
-    static const uint16_t help[FEATURE_HELP_TEXT_COUNT][2][32u] = {
+    static const uint16_t help[FEATURE_HELP_TEXT_COUNT][2][30u] = {
         [Z63_FEATURE_BATTERY_GUARD]   = {u"低电量保护，防止异常关机丢数据",
                                          u"低電量保護，防止異常關機"},
         [Z63_FEATURE_CFGMENU]         = {u"查看与管理卡内扩展配置参数",
@@ -283,39 +282,39 @@ static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
 
 void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes) {
     static const uint16_t title[] = u"扩展功能";
-    static const uint16_t switch_txt[2][2][22] = {
+    static const uint16_t switch_txt[2][2][13] = {
         {u"扩展功能 总开关: 关闭", u"扩展功能 总开关: 开启"},
         {u"擴展功能 總開關: 關閉", u"擴展功能 總開關: 開啟"},
     };
-    static const uint16_t status_on_prefix[2][12] = {u"状态: 已启用 ", u"狀態: 已啟用 "};
-    static const uint16_t status_warn_prefix[2][14] = {u"状态: 部分失败 ", u"狀態: 部分異常 "};
-    static const uint16_t status_store_error[2][12] = {u"状态: 保存失败", u"狀態: 儲存失敗"};
+    static const uint16_t status_on_prefix[2][9] = {u"状态: 已启用 ", u"狀態: 已啟用 "};
+    static const uint16_t status_warn_prefix[2][10] = {u"状态: 部分失败 ", u"狀態: 部分異常 "};
+    static const uint16_t status_store_error[2][9] = {u"状态: 保存失败", u"狀態: 儲存失敗"};
     static const uint16_t status_slash[] = u"/";
     static const uint16_t status_misans[] = u"";
-    static const uint16_t status_stock_font[2][10] = {u" / 默认字体", u" / 預設字體"};
-    static const uint16_t status_off[2][2][24] = {
+    static const uint16_t status_stock_font[2][8] = {u" / 默认字体", u" / 預設字體"};
+    static const uint16_t status_off[2][2][15] = {
         {u"状态: 已关闭 (默认模式)", u"状态: 已关闭 (回滚失败)"},
         {u"狀態: 已關閉 (預設模式)", u"狀態: 已關閉 (回滾異常)"},
     };
-    static const uint16_t restore_txt[2][12] = {u"恢复默认设置", u"恢復預設設定"};
-    static const uint16_t thermal_switch_txt[2][3][24] = {
+    static const uint16_t restore_txt[2][7] = {u"恢复默认设置", u"恢復預設設定"};
+    static const uint16_t thermal_switch_txt[2][3][12] = {
         {u"高码率温控: 原厂默认", u"高码率温控: 仅预警", u"高码率温控: 安全停录"},
         {u"高码率温控: 原厂默认", u"高码率温控: 只预警", u"高码率温控: 安全停录"},
     };
     static const uint16_t back[2][8] = {u"", u""};
-    static const uint16_t category_entry[4][2][16] = {
+    static const uint16_t category_entry[4][2][8] = {
         {u"照片功能 >", u"相片功能 >"},
         {u"视频功能 >", u"短片功能 >"},
         {u"对焦与模型 >", u"對焦與模型 >"},
         {u"系统与调试 >", u"系統與偵錯 >"},
     };
-    static const uint16_t category_title[4][2][12] = {
+    static const uint16_t category_title[4][2][6] = {
         {u"照片功能", u"相片功能"},
         {u"视频功能", u"短片功能"},
         {u"对焦与模型", u"對焦與模型"},
         {u"系统与调试", u"系統與偵錯"},
     };
-    static const uint16_t feature_onoff[2][2][8] = {
+    static const uint16_t feature_onoff[2][2][5] = {
         {u": 关闭", u": 开启"},
         {u": 關閉", u": 開啟"},
     };
@@ -324,56 +323,54 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     static const uint16_t nlonr_title[] = u"高 ISO 降噪";
     static const uint16_t va_title[] = u"Log 监看辅助";
     static const uint16_t prores_title[] = u"ProRes 422 视频质量";
-
-    static const uint16_t log_row[3][24] = {
+    static const uint16_t log_row[3][16] = {
         u"Log 格式: N-Log", u"Log 格式: S-Log3", u"Log 格式: Log3G10",
     };
-    static const uint16_t prores_row[4][28] = {
+    static const uint16_t prores_row[4][20] = {
         u"ProRes 质量: HQ", u"ProRes 质量: Standard",
         u"ProRes 质量: LT", u"ProRes 质量: Proxy",
     };
-    static const uint16_t opengate_row[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
+    static const uint16_t opengate_row[FX_Z63_ITEM51_OG_TEXT_COUNT][23] = {
         u"[FX 3:2] 6048x4032 30p", u"[FX 3:2] 6048x4032 25p",
         u"[FX 3:2] 6048x4032 24p", u"[FX 3:2] 4032x2688 30p",
         u"[FX 3:2] 4032x2688 25p", u"[FX 3:2] 4032x2688 24p",
         u"[FX 3:2] 6048x4032 50p", u"[FX 3:2] 4032x2688 50p",
     };
-    static const uint16_t opengate_row_prores422[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
+    static const uint16_t opengate_row_prores422[FX_Z63_ITEM51_OG_TEXT_COUNT][23] = {
         u"[FX 3:2] 5376x3584 30p", u"[FX 3:2] 5376x3584 25p",
         u"[FX 3:2] 5376x3584 24p", u"[FX 3:2] 3840x2560 30p",
         u"[FX 3:2] 3840x2560 25p", u"[FX 3:2] 3840x2560 24p",
         u"[FX 3:2] 5376x3584 50p", u"[FX 3:2] 3840x2560 50p",
     };
-    static const uint16_t opengate_row_prores_raw[FX_Z63_ITEM51_OG_TEXT_COUNT][32] = {
+    static const uint16_t opengate_row_prores_raw[FX_Z63_ITEM51_OG_TEXT_COUNT][23] = {
         u"[FX 3:2] 6060x4040 30p", u"[FX 3:2] 6060x4040 25p",
         u"[FX 3:2] 6060x4040 24p", u"[FX 3:2] 4040x2692 30p",
         u"[FX 3:2] 4040x2692 25p", u"[FX 3:2] 4040x2692 24p",
         u"[FX 3:2] 6060x4040 50p", u"[FX 3:2] 4040x2692 50p",
     };
-    static const uint16_t h265_opengate_row[6][32] = {
+    static const uint16_t h265_opengate_row[6][27] = {
         u"[FX 3:2] 3840x2560 30p", u"[FX 3:2] 3840x2560 25p",
         u"[FX 3:2] 3840x2560 24p",
         u"[FX 3:2] 3840x2560 30p 10b", u"[FX 3:2] 3840x2560 25p 10b",
         u"[FX 3:2] 3840x2560 24p 10b",
     };
-
-    static const uint16_t log_choice[3][2][16] = {
+    static const uint16_t log_choice[3][2][10] = {
         {u"✓ N-Log", u"N-Log"}, {u"✓ S-Log3", u"S-Log3"},
         {u"✓ Log3G10", u"Log3G10"},
     };
-    static const uint16_t nlonr_choice[4][2][16] = {
+    static const uint16_t nlonr_choice[4][2][5] = {
         {u"✓ 高", u"高"}, {u"✓ 标准", u"标准"},
         {u"✓ 低", u"低"}, {u"✓ 关闭", u"关闭"},
     };
-    static const uint16_t va_choice[2][2][16] = {
+    static const uint16_t va_choice[2][2][5] = {
         {u"✓ 关闭", u"关闭"}, {u"✓ 开启", u"开启"},
     };
-    static const uint16_t bl_title[2][16] = {u"静态照片黑电平", u"靜態相片黑電平"};
-    static const uint16_t bl_row[2][2][24] = {
+    static const uint16_t bl_title[2][8] = {u"静态照片黑电平", u"靜態相片黑電平"};
+    static const uint16_t bl_row[2][2][12] = {
         {u"静态照片黑电平: 关闭", u"静态照片黑电平: 开启"},
         {u"靜態相片黑電平: 關閉", u"靜態相片黑電平: 開啟"},
     };
-    static const uint16_t bl_choice[2][2][2][12] = {
+    static const uint16_t bl_choice[2][2][2][5] = {
         {
             {u"✓ 关闭", u"关闭"},
             {u"✓ 开启", u"开启"},
@@ -383,7 +380,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             {u"✓ 開啟", u"開啟"},
         },
     };
-    static const uint16_t prores_choice[4][32] = {
+    static const uint16_t prores_choice[4][27] = {
         u"ProRes 422 HQ 10位 (MOV)", u"ProRes 422 10位 (MOV)",
         u"ProRes 422 LT 10位 (MOV)", u"ProRes 422 Proxy 10位 (MOV)",
     };
@@ -391,40 +388,15 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         FX_Z63_NLOG_NR_HIGH, FX_Z63_NLOG_NR_NORMAL,
         FX_Z63_NLOG_NR_LOW, FX_Z63_NLOG_NR_OFF,
     };
-#if 0
-    static const uint16_t ai_row[2][16] = {
-        u"AI 模型版本", u"AI 模型版本",
-    };
-    static const uint16_t ai_title[2][16] = {u"AF 主体模型", u"AF 主體模型"};
-    static const uint16_t ai_stock[2][2][16] = {
-        {u"✓ 原厂模型", u"原厂模型"}, {u"✓ 原廠模型", u"原廠模型"},
-    };
-    static const uint16_t ai_opt[2][2][16] = {
-        {u"✓ 优化模型", u"优化模型"}, {u"✓ 最佳化模型", u"最佳化模型"},
-    };
-    static const uint16_t ai_v2[2][2][16] = {
-        {u"✓ 鸟类 V2", u"鸟类 V2"}, {u"✓ 鳥類 V2", u"鳥類 V2"},
-    };
-    static const uint16_t ai_v3[2][2][16] = {
-        {u"✓ 鸟类 V3", u"鸟类 V3"}, {u"✓ 鳥類 V3", u"鳥類 V3"},
-    };
-    static const uint16_t ai_v3_cal[2][2][16] = {
-        {u"✓ 鸟类 V3_CAL", u"鸟类 V3_CAL"},
-        {u"✓ 鳥類 V3_CAL", u"鳥類 V3_CAL"},
-    };
-    static const uint16_t ai_v4[2][2][16] = {
-        {u"✓ 鸟类 V4", u"鸟类 V4"}, {u"✓ 鳥類 V4", u"鳥類 V4"},
-    };
-#endif
-    static const uint16_t sdr_mode[2][8] = {u"SDR-H", u"SDR-J"};
-    static const uint16_t sdr_title[2][16] = {u"SDR文件格式", u"SDR檔案格式"};
-    static const uint16_t sdr_choice[2][2][16] = {
+    static const uint16_t sdr_mode[2][6] = {u"SDR-H", u"SDR-J"};
+    static const uint16_t sdr_title[2][8] = {u"SDR文件格式", u"SDR檔案格式"};
+    static const uint16_t sdr_choice[2][2][7] = {
         {u"✓ JPEG", u"JPEG"}, {u"✓ HEIF", u"HEIF"},
     };
-    static const uint16_t area_43_choice[2][16] = {u"✓ 4:3", u"4:3"};
-    static const uint16_t area_239_choice[2][16] = {u"✓ 2.39:1", u"2.39:1"};
-    static const uint16_t area_xpan_choice[2][20] = {u"✓ 65:24 (XPan)", u"65:24 (XPan)"};
-    static const uint16_t raw_uncropped_row[2][2][24] = {
+    static const uint16_t area_43_choice[2][6] = {u"✓ 4:3", u"4:3"};
+    static const uint16_t area_239_choice[2][9] = {u"✓ 2.39:1", u"2.39:1"};
+    static const uint16_t area_xpan_choice[2][15] = {u"✓ 65:24 (XPan)", u"65:24 (XPan)"};
+    static const uint16_t raw_uncropped_row[2][2][12] = {
         {u"RAW 不裁切: 关闭", u"RAW 不裁切: 开启"},
         {u"RAW 不裁切: 關閉", u"RAW 不裁切: 開啟"},
     };
@@ -439,31 +411,31 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                   id == (int32_t)LUT_PREV_TEXT || id == (int32_t)LUT_NEXT_TEXT)) {
         static uint16_t lut_dyn[3u + FX_Z63_LUT3D_SLOTS][72];
         static const uint16_t lut_title[] = u"Log 还原 LUT";
-        static const uint16_t lut_off_txt[2][8] = {
+        static const uint16_t lut_off_txt[2][3] = {
             {u"关闭"}, {u"關閉"},
         };
-        static const uint16_t lut_off_sel[2][8] = {
+        static const uint16_t lut_off_sel[2][5] = {
             {u"✓ 关闭"}, {u"✓ 關閉"},
         };
         static const uint16_t lut_row_prefix[] = u"3D LUT: ";
-        static const uint16_t lut_settings_txt[2][16] = {
+        static const uint16_t lut_settings_txt[2][10] = {
             {u"3D LUT 设置"}, {u"3D LUT 設定"},
         };
-        static const uint16_t lut_settings_title[2][24] = {
+        static const uint16_t lut_settings_title[2][12] = {
             {u"LUT 强度 / 类型"}, {u"LUT 強度 / 類型"},
         };
         static const uint16_t lut_back[2][8] = {
             {u""}, {u""},
         };
-        static const uint16_t lut_strength_choice[4][2][12] = {
+        static const uint16_t lut_strength_choice[4][2][7] = {
             {u"✓ 100%", u"100%"}, {u"✓ 75%", u"75%"},
             {u"✓ 50%", u"50%"}, {u"✓ 25%", u"25%"},
         };
-        static const uint16_t lut_kind_choice[2][2][24] = {
+        static const uint16_t lut_kind_choice[2][2][15] = {
             {u"✓ 创意 LUT (解码后)", u"创意 LUT (解码后)"},
             {u"✓ Log 直通 LUT", u"Log 直通 LUT"},
         };
-        static const uint16_t lut_mode_choice[4][2][16] = {
+        static const uint16_t lut_mode_choice[4][2][8] = {
             {u"✓ 关闭", u"关闭"},
             {u"✓ 仅监看", u"仅监看"},
             {u"✓ 仅烧录", u"仅烧录"},
@@ -471,33 +443,33 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         };
         /* A failed load keeps its row selected and names the cause here so a
          * real-camera test shows where the chain broke instead of "Off". */
-        static const uint16_t lut_err_io[2][16] = {
+        static const uint16_t lut_err_io[2][10] = {
             {u"! 读不到文件: "}, {u"! 讀不到檔案: "},
         };
-        static const uint16_t lut_err_format[2][16] = {
+        static const uint16_t lut_err_format[2][8] = {
             {u"! 格式错: "}, {u"! 格式錯: "},
         };
-        static const uint16_t lut_err_install[2][16] = {
+        static const uint16_t lut_err_install[2][9] = {
             {u"! 安装失败: "}, {u"! 安裝失敗: "},
         };
-        static const uint16_t lut_err_save[2][16] = {
+        static const uint16_t lut_err_save[2][9] = {
             {u"! 保存失败: "}, {u"! 儲存失敗: "},
         };
-        static const uint16_t lut_err_range[2][16] = {
+        static const uint16_t lut_err_range[2][9] = {
             {u"! 数值越界: "}, {u"! 數值越界: "},
         };
-        static const uint16_t lut_err_limit[2][24] = {
+        static const uint16_t lut_err_limit[2][9] = {
             {u"! 文件过大: "}, {u"! 檔案過大: "},
         };
-        static const uint16_t lut_err_input[2][48] = {
+        static const uint16_t lut_err_input[2][39] = {
             {u"! 本模式 LUT 文件夹为空 (NLOG/SLOG3/LOG3G10): "},
             {u"! 本模式 LUT 資料夾為空 (NLOG/SLOG3/LOG3G10): "},
         };
-        static const uint16_t lut_photo_log_off[2][2][24] = {
+        static const uint16_t lut_photo_log_off[2][2][13] = {
             {u"✓ 照片 N-Log 关", u"照片 N-Log 关"},
             {u"✓ 照片 N-Log 關", u"照片 N-Log 關"},
         };
-        static const uint16_t lut_photo_log_on[2][2][24] = {
+        static const uint16_t lut_photo_log_on[2][2][13] = {
             {u"✓ 照片 N-Log 开", u"照片 N-Log 开"},
             {u"✓ 照片 N-Log 開", u"照片 N-Log 開"},
         };
@@ -645,65 +617,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         *bytes = length * (uint32_t)sizeof(uint16_t);
         return;
     }
-#if 0
-    if (state && id >= (int32_t)FX_Z63_AI_TEXT_ROW &&
-        id < (int32_t)FX_Z63_AI_TEXT_END) {
-        uint32_t li = language == 9 ? 1u : 0u;
-        int slot = fx_z63_ai_subject_slot(fx_z63_ai_subject(state->owner));
-        uint32_t active = slot >= 0
-            ? fx_z63_ai_variant(state->owner, (uint32_t)slot)
-            : (uint32_t)Z63_IPU_VARIANT_STOCK;
-        uint32_t index = 0u;
-        if (id == FX_Z63_AI_TEXT_ROW) {
-            *text = ai_row[li];
-        } else if (id == FX_Z63_AI_TEXT_TITLE) {
-            *text = ai_title[li];
-        } else if (id == FX_Z63_AI_TEXT_BACK) {
-            *text = back[li];
-        } else {
-            const uint16_t (*choice)[2][16] = 0;
-            uint32_t variant = 0u;
-            uint32_t want_slot = (uint32_t)Z63_IPU_SLOT_BIRD;
-            if (id == FX_Z63_AI_TEXT_STOCK) {
-                choice = ai_stock;
-            } else if (id == FX_Z63_AI_TEXT_OPT) {
-                choice = ai_opt;
-                variant = (uint32_t)Z63_IPU_VARIANT_OPT;
-            } else if (id == FX_Z63_AI_TEXT_BIRD_V2) {
-                choice = ai_v2;
-                variant = (uint32_t)Z63_IPU_VARIANT_BIRD_V2;
-            } else if (id == FX_Z63_AI_TEXT_BIRD_V3) {
-                choice = ai_v3;
-                variant = (uint32_t)Z63_IPU_VARIANT_BIRD_V3;
-            } else if (id == FX_Z63_AI_TEXT_BIRD_V3_CAL) {
-                choice = ai_v3_cal;
-                variant = (uint32_t)Z63_IPU_VARIANT_BIRD_V3_CAL;
-            } else if (id == FX_Z63_AI_TEXT_BIRD_V4) {
-                choice = ai_v4;
-                variant = (uint32_t)Z63_IPU_VARIANT_BIRD_V4;
-            }
-            if (choice) {
-                if (id == FX_Z63_AI_TEXT_STOCK) {
-                    index = (slot < 0 || active == (uint32_t)Z63_IPU_VARIANT_STOCK)
-                                ? 0u : 1u;
-                } else if (id == FX_Z63_AI_TEXT_OPT) {
-                    index = (slot >= 0 && (uint32_t)slot != want_slot &&
-                             active == variant) ? 0u : 1u;
-                } else {
-                    index = ((uint32_t)slot == want_slot && active == variant)
-                                ? 0u : 1u;
-                }
-                *text = choice[li][index];
-            } else {
-                *text = back[li];
-            }
-        }
-        uint32_t length = 0u;
-        while ((*text)[length]) ++length;
-        *bytes = length * (uint32_t)sizeof(uint16_t);
-        return;
-    }
-#endif
     if (state && ((id >= (int32_t)FENESTRA_TEXT && id < (int32_t)VIDEO_HELP_END) ||
                   id == (int32_t)CAT_ROW_TEXT_EXTRA ||
                   id == (int32_t)THERMAL_SWITCH_TEXT ||
@@ -741,7 +654,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id >= (int32_t)FEATURE_HELP_TEXT_BASE &&
                    id < (int32_t)MAIN_HELP_TEXT_END) {
             /* Row order of the Fenestra page, index 0 = master switch. */
-            static const uint16_t main_help[10u][2u][32u] = {
+            static const uint16_t main_help[10u][2u][19u] = {
                 {u"关闭会隐藏扩展并恢复原厂行为", u"關閉即停用擴展，回到原廠"},
                 {u"高码率温控：原厂、预警或停录", u"高碼率溫控：原廠、預警或停錄"},
                 {u"一键开启全部可用的扩展功能", u"一鍵開啟全部可用的擴展功能"},
@@ -771,7 +684,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                 int on = z63_fenestra_adapter_feature_enabled(
                     ad, ad->gate.entries[slot_idx].desc.id_code);
                 if (ad->gate.entries[slot_idx].desc.id_code == Z63_FEATURE_DEHAZE) {
-                    static const uint16_t level[2][4][8] = {
+                    static const uint16_t level[2][4][5] = {
                         {{u": 关闭"}, {u": 低"}, {u": 中"}, {u": 高"}},
                         {{u": 關閉"}, {u": 低"}, {u": 中"}, {u": 高"}},
                     };
