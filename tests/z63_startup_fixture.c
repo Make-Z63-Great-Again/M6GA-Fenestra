@@ -152,13 +152,17 @@ FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
     return FX_OK;
 }
 void fx_modules_destroy(FxModuleInventory *inventory) { inventory->count=0u; }
-FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out) {
+FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out,
+                             FxZ63PluginFail *fail) {
     assert(fx_z63_data_service_guard_active() && fx_card_port_can_start_workers() && sizes[0]==FX_STARTUP_RECORD);
     assert(owner>=1u && owner<=catalog_count && !strcmp(entry->id,entries[owner-1u].id) && generation==1u && !*out);
     start_order[start_order_n++]=owner;
     ++starts;
     uint32_t index=owner-1u, bit=1u<<index;
-    if(create_fail_mask&bit)return FX_IO;
+    if(create_fail_mask&bit) {
+        if(fail)*fail=(FxZ63PluginFail){.kind=FX_Z63_PLUGIN_FAIL_TASK_CREATE,.native=(uint32_t)-1};
+        return FX_IO;
+    }
     FxZ63ModuleWorker *w=&mocks[index];
     *w=(FxZ63ModuleWorker){.phase=FX_Z63_WORKER_ACTIVE,.entered=!(stall_mask&bit) && !(fault_mask&bit),
         .result=(fault_mask&bit)?FX_INTEGRITY:FX_OK,.name=entry->file};
@@ -566,7 +570,8 @@ int main(int argc, char **argv) {
     assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED && plugin.result==FX_OK &&
            plugin.phase==FX_Z63_WORKER_ACTIVE && !strcmp(plugin.name,"p0.wlm"));
     assert(fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_CREATE_FAILED && plugin.result==FX_IO &&
-           plugin.phase==FX_Z63_WORKER_STOPPED && !strcmp(plugin.name,"p1.wlm"));
+           plugin.phase==FX_Z63_WORKER_STOPPED && !strcmp(plugin.name,"p1.wlm") &&
+           plugin.fail.kind==FX_Z63_PLUGIN_FAIL_TASK_CREATE && plugin.fail.native==UINT32_MAX && plugin.fail.created==1u);
     assert(fx_z63_plugin_result_get(port,2u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
            !mocks[0].stop && !mocks[2].stop);
     assert(!fx_z63_plugin_result_get(port,3u,&plugin));

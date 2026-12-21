@@ -7,8 +7,32 @@
 typedef struct FxZ63ModuleWorker FxZ63ModuleWorker;
 enum {FX_Z63_WORKER_LOADING, FX_Z63_WORKER_ACTIVE, FX_Z63_WORKER_FINISHED, FX_Z63_WORKER_STOPPED, FX_Z63_WORKER_FAULT};
 
+/* Which step of fx_z63_worker_start failed, for a CREATE_FAILED plugin. */
+enum {
+    FX_Z63_PLUGIN_FAIL_NONE = 0u,
+    FX_Z63_PLUGIN_FAIL_SCOPE_MEMORY,   /* package scope block was NULL */
+    FX_Z63_PLUGIN_FAIL_WORKER_MEMORY,  /* worker record was NULL */
+    FX_Z63_PLUGIN_FAIL_TASK_CREATE,    /* stock task create returned <= 0 */
+    FX_Z63_PLUGIN_FAIL_TASK_RESUME,    /* stock task resume returned non-zero */
+    FX_Z63_PLUGIN_FAIL_BUDGET,         /* stock-heap reserve would be crossed */
+    FX_Z63_PLUGIN_FAIL_OTHER,          /* argument, admission, session init */
+};
+/* The stock allocation or RTOS call that failed; native is the raw stock
+ * value (task id or resume code, 0 for a NULL allocation). */
+typedef struct {
+    uint32_t kind, requested, native, created;
+} FxZ63PluginFail;
+/* Stock-heap reserve. The stock allocator exposes no "bytes left" call, so
+ * workers stop being created once this boot's running total would cross this
+ * budget; the stock tasks that allocate after us must still get memory.
+ * shortcut: a fixed budget measured on C2.01, raise/lower once the real heap
+ * size is documented. */
+enum { FX_Z63_PLUGIN_HEAP_BUDGET = 4u * 1024u * 1024u };
+
 /* If the RTOS owns a task after a failed resume, *out remains owned until reboot. */
-FxResult fx_z63_worker_start(const FxDiscoveredModule *,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out);
+/* *fail (optional) says which stock call failed and with what value. */
+FxResult fx_z63_worker_start(const FxDiscoveredModule *,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out,
+                             FxZ63PluginFail *fail);
 void fx_z63_worker_request_stop(FxZ63ModuleWorker *);
 uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *);
 /* Result recorded by finish(); meaningful once the phase is FAULT/STOPPED. */

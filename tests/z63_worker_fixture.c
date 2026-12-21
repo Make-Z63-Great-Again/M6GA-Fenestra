@@ -12,8 +12,9 @@
 static FxZ63NativeTask task;
 static jmp_buf parked;
 static FxServiceExchange exchange;
-static void *allocated[2];
+static void *allocated[200];
 static uint32_t allocations,releases,creates,resumes,invocations,stops;
+static uint32_t requested_bytes;
 static int admitted,create_failure,resume_failure,close_on_create,primary;
 
 FxZ63PortState *fx_z63_port_state(void) { return 0; }
@@ -23,7 +24,8 @@ int fx_z63_port_admits_modules(void) { return admitted; }
 int fx_z63_port_can_start_workers(void) { return admitted; }
 void *fx_card_boot_allocate(void *ctx,uint32_t n) {
     (void)ctx;
-    assert(allocations<2u);
+    assert(allocations<200u);
+    requested_bytes+=n;
     return allocated[allocations++]=malloc(n);
 }
 void fx_card_boot_release(void *ctx,void *p) {
@@ -113,6 +115,7 @@ static void reset(void) {
     for(uint32_t i=0u;i<allocations;++i)free(allocated[i]);
     memset(allocated,0,sizeof(allocated));
     allocations=releases=creates=resumes=invocations=stops=0u;
+    requested_bytes=0u;
     admitted=create_failure=resume_failure=close_on_create=0;
 }
 
@@ -121,23 +124,26 @@ int main(void) {
         .enabled=1u,.period_ms=33u,.budget_ms=100u,.entry_abi=FX_MODULE_ENTRY_SERVICES,
         .stacks={FX_MODULE_STACK_DEFAULT,FX_MODULE_STACK_DEFAULT}};
     FxZ63ModuleWorker *worker=0;
-    assert(fx_z63_worker_start(&entry,1u,1u,&worker)==FX_CAPABILITY && !worker && !allocations && !creates);
+    FxZ63PluginFail fail={0};
+    assert(fx_z63_worker_start(&entry,1u,1u,&worker,0)==FX_CAPABILITY && !worker && !allocations && !creates);
     admitted=create_failure=1;
-    assert(fx_z63_worker_start(&entry,1u,1u,&worker)==FX_IO && !worker);
+    assert(fx_z63_worker_start(&entry,1u,1u,&worker,&fail)==FX_IO && !worker);
     assert(allocations==2u && releases==2u && creates==1u && !resumes && !invocations);
+    assert(fail.kind==FX_Z63_PLUGIN_FAIL_TASK_CREATE && fail.native==UINT32_MAX && fail.created==0u);
 
     reset();admitted=close_on_create=1;
-    assert(fx_z63_worker_start(&entry,1u,1u,&worker)==FX_INTERRUPTED && worker);
+    assert(fx_z63_worker_start(&entry,1u,1u,&worker,0)==FX_INTERRUPTED && worker);
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && !releases && !resumes && !invocations);
 
     reset();admitted=resume_failure=1;worker=0;
-    assert(fx_z63_worker_start(&entry,1u,1u,&worker)==FX_IO && worker);
+    assert(fx_z63_worker_start(&entry,1u,1u,&worker,&fail)==FX_IO && worker);
+    assert(fail.kind==FX_Z63_PLUGIN_FAIL_TASK_RESUME && resumes==1u);
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_FAULT && !releases && resumes==1u);
     run_until_park();
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_FAULT && stops==1u && !invocations);
 
     reset();admitted=1;worker=0;
-    assert(fx_z63_worker_start(&entry,1u,1u,&worker)==FX_OK && worker);
+    assert(fx_z63_worker_start(&entry,1u,1u,&worker,0)==FX_OK && worker);
     assert(fx_z63_worker_runtime_enabled(worker)==1u);
     assert(fx_z63_worker_set_runtime_enabled(worker,0u)==1);
     assert(fx_z63_worker_runtime_enabled(worker)==0u);
@@ -149,17 +155,44 @@ int main(void) {
     FxDiscoveredModule compose=entry;
     reset();admitted=1;worker=0;
     strcpy(compose.file,"1234567890123456789012345678.wlm");
-    assert(fx_z63_worker_start(&compose,4u,1u,&worker)==FX_ARGUMENT && !allocations);
+    assert(fx_z63_worker_start(&compose,4u,1u,&worker,&fail)==FX_ARGUMENT && !allocations && fail.kind==FX_Z63_PLUGIN_FAIL_OTHER);
     memset(compose.file,0,sizeof(compose.file));
     strcpy(compose.file,"compose.wlm");
     for(primary=0;primary<=1;++primary) {
         reset();admitted=1;worker=0;
-        assert(fx_z63_worker_start(&compose,4u,1u,&worker)==FX_OK && worker);
+        assert(fx_z63_worker_start(&compose,4u,1u,&worker,0)==FX_OK && worker);
         run_until_park();
         assert(invocations==4u && fx_z63_worker_entered(worker));
         assert(fx_z63_worker_ui_receipts(worker)==3u);
         assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_FAULT && !stops);
     }
+    /* The stock-heap reserve: once the running total would cross the budget a
+     * worker is refused before the stock allocator is asked, and named as a
+     * budget refusal rather than a task failure. */
+    reset();admitted=1;
+    uint32_t started=0u,refused=0u;
+    /* One accepted start asks the allocator for scope + worker record. */
+    uint32_t unit=0u;
+    for(uint32_t i=0u;i<80u;++i) {
+        worker=0;
+        requested_bytes=0u;
+        FxResult r=fx_z63_worker_start(&compose,4u,1u,&worker,&fail);
+        if(r==FX_OK) {
+            if(!started)unit=requested_bytes;
+            ++started;
+        }
+        else {
+            assert(r==FX_BUDGET && !worker && fail.kind==FX_Z63_PLUGIN_FAIL_BUDGET &&
+                   fail.requested==unit && !requested_bytes);
+            ++refused;
+        }
+        if(refused)break;
+    }
+    /* scope (65536+4096) plus the worker record. */
+    assert(unit>69632u);
+    /* The five workers created above still hold their claims, as on the
+     * camera until reboot. */
+    assert(started+5u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
     reset();
     return 0;
 }
