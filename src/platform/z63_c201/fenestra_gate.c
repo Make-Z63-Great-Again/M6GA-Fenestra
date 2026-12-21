@@ -8,6 +8,7 @@
 #include "storage_paths.h"
 #include "item51_runtime.h"
 #include "nlog_nr_runtime.h"
+#include "raw_precapture.h"
 #include "view_assist_runtime.h"
 #include "prores.h"
 #include "prores_writer.h"
@@ -18,6 +19,12 @@
 #include "fenestra_memory.h"
 #include "save_diag.h"
 #include "gyro_sidecar.h"
+extern FxResult z63_svc_raw_precapture_clear(FxZ63PortState *)
+    __attribute__((weak));
+static char *fx_strchr(char *s, int c) { while (*s && *s != (char)c) ++s; return *s ? s : 0; }
+static int fx_strcmp(const char *a, const char *b) { while (*a && *a == *b) { ++a; ++b; } return (unsigned char)*a - (unsigned char)*b; }
+#define strchr fx_strchr
+#define strcmp fx_strcmp
 #include "../../card_boot_native.h"
 
 extern int fx_card_port_boot_aborted(void);
@@ -193,6 +200,10 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
     case Z63_FEATURE_NLOG_NR:
         (void)z63_svc_nlog_nr_clear(port);
         break;
+    case Z63_FEATURE_RAW_PRECAPTURE:
+        if (z63_svc_raw_precapture_clear)
+            (void)z63_svc_raw_precapture_clear(port);
+        break;
     case Z63_FEATURE_LOG_TYPE:
         atomic_fetch_or_explicit(&port->item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_TYPE,
                                  memory_order_release);
@@ -349,6 +360,11 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         if (restored != FX_OK)
             return Z63_GATE_ERR_ROLLBACK;
         }
+        break;
+    case Z63_FEATURE_RAW_PRECAPTURE:
+        if (z63_svc_raw_precapture_clear &&
+            z63_svc_raw_precapture_clear(port) != FX_OK)
+            return Z63_GATE_ERR_ROLLBACK;
         break;
     case Z63_FEATURE_LOG_TYPE:
         {

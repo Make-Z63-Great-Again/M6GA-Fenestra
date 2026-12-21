@@ -2,25 +2,15 @@
 #include "../fenestra_gate.h"
 #include "../port.h"
 #include "../raw_precapture.h"
+#include <stdatomic.h>
 
 enum {
-    FX_Z63_PC_C15 = 6u,
-    FX_Z63_PC_C30 = 3u,
-    FX_Z63_PC_C60 = 5u,
-    FX_Z63_PC_C120 = 4u,
-    FX_Z63_PC_TYPE_RAWJPEG = 0u,
-    FX_Z63_PC_TYPE_RAW = 1u,
-    FX_Z63_PC_TYPE_JPEG = 3u,
-    FX_Z63_PC_COMP_HE_STAR = 3u,
-    FX_Z63_PC_COMP_HE = 4u,
     FX_Z63_PC_FRAME_MODE_RAWJPEG = 0u,
     FX_Z63_PC_FRAME_MODE_RAW = 1u,
     FX_Z63_PC_FRAME_MODE_JPEG = 3u,
 };
 
 #define FX_Z63_PC_KEY_EFF_QUALITY 0x2403u
-#define FX_Z63_PC_EFF_RAW 3u
-#define FX_Z63_PC_EFF_JPEG_BASE 5u
 #define FX_Z63_PC_BATCH_SCAN 8u
 
 #define PC_RAM_LO UINT64_C(0xa00000000)
@@ -65,6 +55,18 @@ extern uint64_t fx_z63_pc_stock_now(uint64_t, uint64_t, uint64_t, uint64_t,
                                     uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t fx_z63_pc_stock_fill(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
+
+typedef struct {
+    _Atomic uint32_t valid, control_on, hdr_mode, raw_lossless, release;
+    _Atomic uint32_t quality, compression, jpeg_tier, star;
+    _Atomic uint32_t hsfc_result, combo_enabled, display_valid, display_quality;
+    _Atomic uint32_t selected, selected_mode, status_hsfc, status_frame_mode;
+} RawPlanState;
+static RawPlanState s_plan;
+
+static uint32_t plan_word(const _Atomic uint32_t *word) {
+    return atomic_load_explicit(word, memory_order_acquire);
+}
 
 #if !defined(__aarch64__)
 extern int fx_test_z63_pc_window(uint64_t address, uint64_t bytes, uint32_t mode);
@@ -201,24 +203,27 @@ static int pc_y_ok(uint64_t y) {
     return y != 0u && pc_win(y, UINT64_C(PC_Y_PVGA + 0x18));
 }
 
-static int pc_control_on(FxZ63PortState *port) {
+static int pc_live_control(FxZ63PortState *port) {
     return port && fx_z63_item51_master(&port->item51) &&
         fx_z63_fenestra_feature_allowed(port, FX_Z63_RAW_PRECAPTURE_FEATURE_ID);
 }
 
-static int pc_he_release(uint32_t release, uint32_t compression) {
-    return (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30 ||
-            release == FX_Z63_PC_C60 || release == FX_Z63_PC_C120) &&
-        (compression == FX_Z63_PC_COMP_HE_STAR || compression == FX_Z63_PC_COMP_HE);
+static uint32_t pc_stock_hsfc_values(uint32_t hdr, uint32_t raw,
+                                     uint32_t release) {
+    return (hdr == 1u && raw == 0u && (release - 3u) < 4u) ? 1u : 0u;
 }
 
 int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow) {
-    return shadow && (release == FX_Z63_PC_C15 || release == FX_Z63_PC_C30 ||
-                      release == FX_Z63_PC_C60 || release == FX_Z63_PC_C120) &&
-        pc_control_on(fx_z63_port_state()) &&
-        shadow[0x0cu / 4u] == FX_Z63_PC_TYPE_RAWJPEG &&
-        pc_he_release(release, shadow[0xdcu / 4u]) &&
-        shadow[0x37cu / 4u] <= 2u && shadow[0x3a8u / 4u] <= 1u;
+    const int live = pc_live_control(fx_z63_port_state()) ? 1 : 0;
+    if (!shadow || !plan_word(&s_plan.valid) ||
+        plan_word(&s_plan.control_on) != (uint32_t)live ||
+        plan_word(&s_plan.release) != release ||
+        plan_word(&s_plan.quality) != shadow[0x0cu / 4u] ||
+        plan_word(&s_plan.compression) != shadow[0xdcu / 4u] ||
+        plan_word(&s_plan.jpeg_tier) != shadow[0x37cu / 4u] ||
+        plan_word(&s_plan.star) != shadow[0x3a8u / 4u])
+        return 0;
+    return plan_word(&s_plan.combo_enabled) ? 1 : 0;
 }
 
 FxZ63PcRing *fx_z63_pc_ring(void) {
@@ -266,64 +271,42 @@ int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip) {
     return 0;
 }
 
-int fx_z63_pc_selection(uint32_t release, uint32_t quality,
-                        uint32_t compression, uint32_t *frame_mode) {
-    uint32_t mode;
-    if (!frame_mode || !pc_he_release(release, compression))
-        return 0;
-    if (quality == FX_Z63_PC_TYPE_RAWJPEG)
-        mode = FX_Z63_PC_FRAME_MODE_RAWJPEG;
-    else if (quality == FX_Z63_PC_TYPE_RAW)
-        mode = FX_Z63_PC_FRAME_MODE_RAW;
-    else
-        return 0;
-    *frame_mode = mode;
-    return 1;
-}
-
-static uint32_t pc_stock_hsfc(void) {
-    uint32_t hdr = fx_z63_raw_setting_get(0x2100u);
-    uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
-    uint32_t raw = fx_z63_raw_setting_get(0x208cu);
-    return (hdr == 1u && raw == 0u && (release - FX_Z63_PC_C30) < 4u) ? 1u : 0u;
-}
-
 uint32_t fx_z63_pc_hsfc(void) {
     FxZ63PortState *port = fx_z63_port_state();
-    if (pc_control_on(port)) {
-        uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
-        uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
-        if (pc_he_release(release, compression))
-            return 0u;
-    }
-    return pc_stock_hsfc();
+    const uint32_t hdr = fx_z63_raw_setting_get(0x2100u);
+    const uint32_t raw = fx_z63_raw_setting_get(0x208cu);
+    const uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
+    const uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+    const uint32_t stock = pc_stock_hsfc_values(hdr, raw, release);
+    if (!plan_word(&s_plan.valid) ||
+        plan_word(&s_plan.control_on) != (uint32_t)(pc_live_control(port) ? 1 : 0) ||
+        plan_word(&s_plan.hdr_mode) != hdr ||
+        plan_word(&s_plan.raw_lossless) != raw ||
+        plan_word(&s_plan.release) != release ||
+        plan_word(&s_plan.compression) != compression)
+        return stock;
+    return plan_word(&s_plan.hsfc_result);
 }
 
-static uint32_t pc_display_quality(void) {
-    if (!pc_control_on(fx_z63_port_state()))
+static uint32_t pc_plan_display(FxZ63PortState *port) {
+    if (!plan_word(&s_plan.valid) ||
+        plan_word(&s_plan.control_on) != (uint32_t)(pc_live_control(port) ? 1 : 0) ||
+        plan_word(&s_plan.release) != fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE) ||
+        plan_word(&s_plan.quality) != fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY) ||
+        plan_word(&s_plan.compression) !=
+            fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION) ||
+        plan_word(&s_plan.jpeg_tier) !=
+            fx_z63_raw_setting_get(FX_Z63_PC_KEY_JPEG_TIER))
         return UINT32_MAX;
-    uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
-    uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
-    if (!pc_he_release(release, compression))
-        return UINT32_MAX;
-    uint32_t type = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
-    uint32_t tier = fx_z63_raw_setting_get(FX_Z63_PC_KEY_JPEG_TIER);
-    if (tier > 2u)
-        return UINT32_MAX;
-    if (type == FX_Z63_PC_TYPE_RAW)
-        return FX_Z63_PC_EFF_RAW;
-    if (type == FX_Z63_PC_TYPE_JPEG)
-        return FX_Z63_PC_EFF_JPEG_BASE + tier;
-    if (type == FX_Z63_PC_TYPE_RAWJPEG)
-        return tier;
-    return UINT32_MAX;
+    return plan_word(&s_plan.display_valid)
+        ? plan_word(&s_plan.display_quality) : UINT32_MAX;
 }
 
 uint32_t fx_z63_pc_quality_read(uint32_t key) {
     uint32_t stock = fx_z63_pc_stock_setting_get(key);
     if (key != FX_Z63_PC_KEY_EFF_QUALITY)
         return stock;
-    uint32_t display = pc_display_quality();
+    uint32_t display = pc_plan_display(fx_z63_port_state());
     return display == UINT32_MAX ? stock : display;
 }
 
@@ -331,7 +314,7 @@ int32_t fx_z63_pc_quality_batch(const uint32_t *keys, int32_t *values, uint32_t 
     int32_t result = fx_z63_pc_stock_batch_get(keys, values, count);
     if (result != 0 || !keys || !values)
         return result;
-    uint32_t display = pc_display_quality();
+    uint32_t display = pc_plan_display(fx_z63_port_state());
     if (display == UINT32_MAX)
         return result;
     uint32_t limit = count < FX_Z63_PC_BATCH_SCAN ? count : FX_Z63_PC_BATCH_SCAN;
@@ -396,13 +379,24 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t *reaso
 
 static int pc_admit(FxZ63PortState *port, uint64_t req, uint64_t ids,
                     uint64_t q, uint32_t *mode) {
-    if (!pc_control_on(port))
+    if (!plan_word(&s_plan.valid) ||
+        !plan_word(&s_plan.control_on) ||
+        plan_word(&s_plan.control_on) !=
+            (uint32_t)(pc_live_control(port) ? 1 : 0) ||
+        !plan_word(&s_plan.selected))
         return 0;
     uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
     uint32_t quality = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
     uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
-    if (!fx_z63_pc_selection(release, quality, compression, mode))
+    if (plan_word(&s_plan.release) != release ||
+        plan_word(&s_plan.quality) != quality ||
+        plan_word(&s_plan.compression) != compression)
         return 0;
+    const uint32_t planned = plan_word(&s_plan.selected_mode);
+    if (planned != FX_Z63_PC_FRAME_MODE_RAWJPEG &&
+        planned != FX_Z63_PC_FRAME_MODE_RAW)
+        return 0;
+    *mode = planned;
     uint32_t reason = 0u;
     if (pc_frame(req, ids, q, &reason) != 0u)
         return 1;
@@ -537,26 +531,89 @@ uint64_t fx_z63_pc_fill(uint64_t kind, uint64_t frame, uint64_t y,
     return result;
 }
 
+FxResult z63_svc_raw_precapture_snapshot(
+    FxZ63PortState *port, FxZ63RawPrecaptureInputs *inputs)
+{
+    if (!port || !inputs)
+        return FX_ARGUMENT;
+    inputs->control_on = pc_live_control(port) ? 1u : 0u;
+    inputs->hdr_mode = fx_z63_raw_setting_get(0x2100u);
+    inputs->raw_lossless = fx_z63_raw_setting_get(0x208cu);
+    inputs->release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
+    inputs->quality = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
+    inputs->compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+    inputs->jpeg_tier = fx_z63_raw_setting_get(FX_Z63_PC_KEY_JPEG_TIER);
+    inputs->star = fx_z63_raw_setting_get(0x06000504u);
+    return FX_OK;
+}
+
+FxResult z63_svc_raw_precapture_configure(
+    FxZ63PortState *port, const FxZ63RawPrecapturePlan *plan)
+{
+    if (!port || !plan || plan->reserved ||
+        plan->valid > 1u || plan->control_on > 1u ||
+        plan->combo_enabled > 1u || plan->display_valid > 1u ||
+        plan->selected > 1u ||
+        (plan->selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_RAW &&
+         plan->selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG &&
+         plan->selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG))
+        return FX_ARGUMENT;
+    atomic_store_explicit(&s_plan.control_on, plan->control_on, memory_order_release);
+    atomic_store_explicit(&s_plan.hdr_mode, plan->hdr_mode, memory_order_release);
+    atomic_store_explicit(&s_plan.raw_lossless, plan->raw_lossless, memory_order_release);
+    atomic_store_explicit(&s_plan.release, plan->release, memory_order_release);
+    atomic_store_explicit(&s_plan.quality, plan->quality, memory_order_release);
+    atomic_store_explicit(&s_plan.compression, plan->compression, memory_order_release);
+    atomic_store_explicit(&s_plan.jpeg_tier, plan->jpeg_tier, memory_order_release);
+    atomic_store_explicit(&s_plan.star, plan->star, memory_order_release);
+    atomic_store_explicit(&s_plan.hsfc_result, plan->hsfc_result, memory_order_release);
+    atomic_store_explicit(&s_plan.combo_enabled, plan->combo_enabled, memory_order_release);
+    atomic_store_explicit(&s_plan.display_valid, plan->display_valid, memory_order_release);
+    atomic_store_explicit(&s_plan.display_quality, plan->display_quality, memory_order_release);
+    atomic_store_explicit(&s_plan.selected, plan->selected, memory_order_release);
+    atomic_store_explicit(&s_plan.selected_mode, plan->selected_mode, memory_order_release);
+    atomic_store_explicit(&s_plan.status_hsfc, plan->status_hsfc, memory_order_release);
+    atomic_store_explicit(&s_plan.status_frame_mode, plan->status_frame_mode,
+                          memory_order_release);
+    atomic_store_explicit(&s_plan.valid, plan->valid, memory_order_release);
+    return FX_OK;
+}
+
+FxResult z63_svc_raw_precapture_clear(FxZ63PortState *port)
+{
+    if (!port)
+        return FX_ARGUMENT;
+    atomic_store_explicit(&s_plan.valid, 0u, memory_order_release);
+    return FX_OK;
+}
+
 FxResult z63_svc_raw_precapture_status(FxZ63PortState *port,
                                        FxZ63RawPrecaptureStatus *status)
 {
     if (!port || !status)
         return FX_ARGUMENT;
-    uint32_t release = fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE);
-    uint32_t quality = fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY);
-    uint32_t compression = fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION);
-    uint32_t frame_mode = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
-    if (!fx_z63_pc_selection(release, quality, compression, &frame_mode))
-        frame_mode = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    FxZ63RawPrecaptureInputs in;
+    const FxResult snap = z63_svc_raw_precapture_snapshot(port, &in);
+    if (snap != FX_OK)
+        return snap;
+    const int current = plan_word(&s_plan.valid) &&
+        plan_word(&s_plan.control_on) == in.control_on &&
+        plan_word(&s_plan.hdr_mode) == in.hdr_mode &&
+        plan_word(&s_plan.raw_lossless) == in.raw_lossless &&
+        plan_word(&s_plan.release) == in.release &&
+        plan_word(&s_plan.quality) == in.quality &&
+        plan_word(&s_plan.compression) == in.compression &&
+        plan_word(&s_plan.jpeg_tier) == in.jpeg_tier &&
+        plan_word(&s_plan.star) == in.star;
     const FxZ63PcRing *ring = &port->precapture;
-    status->allowed = fx_z63_item51_master(&port->item51) &&
-        fx_z63_fenestra_feature_allowed(port, FX_Z63_RAW_PRECAPTURE_FEATURE_ID)
-        ? 1u : 0u;
-    status->release = release;
-    status->quality = quality;
-    status->compression = compression;
-    status->frame_mode = frame_mode;
-    status->hsfc = fx_z63_pc_hsfc();
+    status->allowed = in.control_on;
+    status->release = in.release;
+    status->quality = in.quality;
+    status->compression = in.compression;
+    status->frame_mode = current ? plan_word(&s_plan.status_frame_mode)
+        : FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    status->hsfc = current ? plan_word(&s_plan.status_hsfc)
+        : pc_stock_hsfc_values(in.hdr_mode, in.raw_lossless, in.release);
     status->ring_used = ring->used;
     status->ring_rejected = ring->rejected;
     status->admitted = ring->admitted;

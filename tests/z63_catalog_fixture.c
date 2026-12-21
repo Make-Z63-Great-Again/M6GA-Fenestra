@@ -834,6 +834,34 @@ FxResult z63_svc_opengate_status(FxZ63PortState *port, uint32_t file_type,
     return FX_OK;
 }
 
+static uint32_t named_raw_snapshot_calls, named_raw_configure_calls;
+static uint32_t named_raw_clear_calls;
+
+FxResult z63_svc_raw_precapture_snapshot(FxZ63PortState *port,
+                                         FxZ63RawPrecaptureInputs *inputs) {
+    assert(port == &port_state && inputs);
+    memset(inputs, 0, sizeof(*inputs));
+    inputs->control_on = 1u;
+    inputs->hdr_mode = 1u;
+    inputs->release = 6u;
+    inputs->compression = 4u;
+    named_raw_snapshot_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_raw_precapture_configure(FxZ63PortState *port,
+                                          const FxZ63RawPrecapturePlan *plan) {
+    assert(port == &port_state && plan && plan->valid == 1u);
+    named_raw_configure_calls++;
+    return FX_OK;
+}
+
+FxResult z63_svc_raw_precapture_clear(FxZ63PortState *port) {
+    assert(port == &port_state);
+    named_raw_clear_calls++;
+    return FX_OK;
+}
+
 static void test_sdk(void) {
     uint32_t count_before = opens;
     close_error = 0;
@@ -1256,6 +1284,20 @@ static void test_named_service_bindings(void) {
 
     token = named_open(&owner, FX_Z63_RAW_PRECAPTURE_BINDING,
                        FX_Z63_RAW_PRECAPTURE_VERSION);
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_SNAPSHOT,
+                    0, 0u, &reply) == FX_OK);
+    assert(reply.bytes == sizeof(FxZ63RawPrecaptureInputs));
+    FxZ63RawPrecaptureInputs pc_inputs;
+    memcpy(&pc_inputs, reply.data, sizeof(pc_inputs));
+    assert(pc_inputs.control_on == 1u && pc_inputs.release == 6u &&
+           named_raw_snapshot_calls == 1u);
+    FxZ63RawPrecapturePlan raw_plan;
+    memset(&raw_plan, 0, sizeof(raw_plan));
+    raw_plan.valid = 1u;
+    raw_plan.control_on = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_CONFIGURE,
+                    &raw_plan, sizeof(raw_plan), &reply) == FX_OK);
+    assert(named_raw_configure_calls == 1u);
     assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_STATUS,
                     0, 0u, &reply) == FX_OK);
     assert(reply.bytes == sizeof(FxZ63RawPrecaptureStatus));
@@ -1267,6 +1309,7 @@ static void test_named_service_bindings(void) {
     assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_RAW_PRECAPTURE_STATUS,
                     &pc_status, 1u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+    assert(named_raw_clear_calls == 1u);
     token = named_open(&owner, FX_Z63_FILE_BINDING, FX_Z63_FILE_VERSION);
     assert(dispatch(&owner, FX_BIND_CALL, token, FX_FILE_QUERY, 0, 0u, &reply) == FX_OK);
     FxFileRequest file;

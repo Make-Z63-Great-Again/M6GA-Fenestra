@@ -21,7 +21,7 @@ static _Alignas(512) uint8_t meta[META_BYTES];
 static _Alignas(512) uint8_t payload[PAYLOAD_BYTES];
 static FxZ63PortState host_port;
 static int host_master, host_gate;
-static uint32_t key_hdr, key_release, key_raw, key_quality, key_compression, key_tier;
+static uint32_t key_hdr, key_release, key_raw, key_quality, key_compression, key_tier, key_star;
 /* Stock UI readers: 0x2403 always yields the HSFC-polluted JPEG Fine enum (5). */
 static int32_t stock_setting_value = 5, stock_batch_value = 5, stock_batch_result;
 static uint64_t g_r, g_m, g_e, g_y, g_entry;
@@ -86,6 +86,7 @@ uint32_t fx_z63_raw_setting_get(uint32_t key) {
     case FX_Z63_PC_KEY_QUALITY: return key_quality;
     case FX_Z63_PC_KEY_COMPRESSION: return key_compression;
     case FX_Z63_PC_KEY_JPEG_TIER: return key_tier;
+    case 0x06000504u: return key_star;
     default: return 0xffffffffu;
     }
 }
@@ -170,6 +171,8 @@ static void reset_frame(uint32_t sequence) {
     key_raw = 0u;
     key_quality = 0u;
     key_compression = 4u;
+    key_tier = 0u;
+    key_star = 0u;
     stock_mark_calls = stock_free_calls = stock_now_calls = stock_fill_calls = 0u;
     stock_mark_seen_mode = 99u;
 
@@ -227,9 +230,41 @@ static FakeRequest make_request(uint32_t sequence) {
     return request;
 }
 
+static void configure_current(uint32_t combo, uint32_t display_valid,
+                              uint32_t display)
+{
+    FxZ63RawPrecapturePlan plan;
+    memset(&plan, 0, sizeof(plan));
+    plan.valid = 1u;
+    plan.control_on = host_master && host_gate ? 1u : 0u;
+    plan.hdr_mode = key_hdr;
+    plan.raw_lossless = key_raw;
+    plan.release = key_release;
+    plan.quality = key_quality;
+    plan.compression = key_compression;
+    plan.jpeg_tier = key_tier;
+    plan.star = key_star;
+    int he = (key_release >= 3u && key_release <= 6u) &&
+             (key_compression == 3u || key_compression == 4u);
+    plan.selected = he && (key_quality == 0u || key_quality == 1u);
+    plan.selected_mode = plan.selected ? key_quality : FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    uint32_t stock_hsfc =
+        key_hdr == 1u && key_raw == 0u &&
+        key_release >= 3u && key_release <= 6u;
+    plan.hsfc_result = plan.control_on && he ? 0u : stock_hsfc;
+    plan.combo_enabled = combo;
+    plan.display_valid = display_valid;
+    plan.display_quality = display;
+    plan.status_hsfc = plan.hsfc_result;
+    plan.status_frame_mode = plan.hsfc_result
+        ? FX_Z63_RAW_PRECAPTURE_FRAME_JPEG : plan.selected_mode;
+    assert(z63_svc_raw_precapture_configure(&host_port, &plan) == FX_OK);
+}
+
 static uint64_t call_mark(void) {
     FakeRequest request = make_request(1u);
     uint64_t req = (uint64_t)(uintptr_t)&request;
+    configure_current(0u, 0u, 0u);
     return fx_z63_pc_mark(req, g_r + 0x14u, g_r + 0x38u,
                           0x11u, 0x22u, 0x33u, 0x44u, 0x55u);
 }
@@ -239,151 +274,100 @@ static int has_raw_id(void) {
         (r32(g_r + 0x20u) & 0x0fu) == 2u;
 }
 
-static void test_selection(void) {
-    uint32_t mode = 99u;
-    assert(fx_z63_pc_selection(6u, 0u, 4u, &mode) == 1 && mode == 0u);
-    assert(fx_z63_pc_selection(3u, 1u, 3u, &mode) == 1 && mode == 1u);
-    assert(fx_z63_pc_selection(5u, 0u, 4u, &mode) == 1 && mode == 0u);
-    assert(fx_z63_pc_selection(4u, 0u, 4u, &mode) == 1 && mode == 0u);
-    assert(fx_z63_pc_selection(6u, 3u, 4u, &mode) == 0);
-    assert(fx_z63_pc_selection(6u, 0u, 0u, &mode) == 0);
-    assert(fx_z63_pc_selection(6u, 0u, 2u, &mode) == 0);
-    assert(fx_z63_pc_selection(6u, 0u, 4u, NULL) == 0);
-}
-
-static void test_quality_matrix(void) {
-    static const uint32_t compressions[] = {0u, 2u, 3u, 4u};
+static void test_plan_binding_and_hooks(void) {
+    FxZ63RawPrecapturePlan plan;
+    FxZ63RawPrecaptureStatus status;
+    FxZ63RawPrecaptureInputs inputs;
+    static const uint32_t keys[3] = {0x2400u, 0x2403u, 0x2404u};
+    int32_t values[3];
     uint32_t shadow[0x3acu / 4u] = {0};
     reset_frame(1u);
-    for (uint32_t index = 0u; index <= 12u; ++index) {
-        uint32_t type = index < 6u ? 0u : index == 6u ? 1u : 3u;
-        uint32_t tier = index < 6u ? index / 2u : index == 6u ? 2u : 0u;
-        uint32_t star = index < 6u ? 1u - index % 2u : 0u;
-        shadow[0x0cu / 4u] = type;
-        shadow[0x37cu / 4u] = tier;
-        shadow[0x3a8u / 4u] = star;
-        for (uint32_t release = 0u; release <= 7u; ++release) {
-            key_release = release;
-            key_quality = type;
-            for (uint32_t c = 0u; c < sizeof(compressions) / sizeof(compressions[0]); ++c) {
-                uint32_t compression = compressions[c];
-                shadow[0xdcu / 4u] = compression;
-                key_compression = compression;
-                uint32_t mode = 99u;
-                int he_release = (release == 3u || release == 4u ||
-                                  release == 5u || release == 6u) &&
-                    (compression == 3u || compression == 4u);
-                int selected = he_release && (type == 0u || type == 1u);
-                assert(fx_z63_pc_selection(release, type, compression, &mode) == selected);
-                if (selected)
-                    assert(mode == type);
-                uint32_t stock_hsfc =
-                    key_hdr == 1u && key_raw == 0u && (release - 3u) < 4u;
-                for (uint32_t control = 0u; control <= 1u; ++control) {
-                    host_master = (int)control;
-                    host_gate = (int)control;
-                    int combo = control && he_release && type == 0u &&
-                        tier <= 2u && star <= 1u;
-                    assert(fx_z63_pc_combo_enabled(release, shadow) == combo);
-                    uint32_t override_hsfc = control && he_release;
-                    assert(fx_z63_pc_hsfc() == (override_hsfc ? 0u : stock_hsfc));
-                }
-                host_master = 1;
-                host_gate = 1;
-            }
-        }
-    }
+    key_tier = 1u;
+    host_port.precapture.used = 2u;
+    host_port.precapture.rejected = 1u;
+    host_port.precapture.admitted = 9u;
+    assert(z63_svc_raw_precapture_snapshot(&host_port, &inputs) == FX_OK);
+    assert(inputs.control_on == 1u && inputs.hdr_mode == 1u &&
+           inputs.raw_lossless == 0u && inputs.release == 6u &&
+           inputs.quality == 0u && inputs.compression == 4u &&
+           inputs.jpeg_tier == 1u && inputs.star == 0u);
+    assert(z63_svc_raw_precapture_snapshot(NULL, &inputs) == FX_ARGUMENT);
+    assert(z63_svc_raw_precapture_snapshot(&host_port, NULL) == FX_ARGUMENT);
+
+    memset(&plan, 0, sizeof(plan));
+    plan.valid = 1u;
+    plan.control_on = 1u;
+    plan.hdr_mode = 1u;
+    plan.raw_lossless = 0u;
+    plan.release = 6u;
+    plan.quality = 0u;
+    plan.compression = 4u;
+    plan.jpeg_tier = 1u;
+    plan.star = 0u;
+    plan.hsfc_result = 0u;
+    plan.combo_enabled = 1u;
+    plan.display_valid = 1u;
+    plan.display_quality = 42u;
+    plan.selected = 1u;
+    plan.selected_mode = FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG;
+    plan.status_hsfc = 0u;
+    plan.status_frame_mode = 0u;
+    assert(z63_svc_raw_precapture_configure(NULL, &plan) == FX_ARGUMENT);
+    FxZ63RawPrecapturePlan bad = plan;
+    bad.reserved = 1u;
+    assert(z63_svc_raw_precapture_configure(&host_port, &bad) == FX_ARGUMENT);
+    bad = plan;
+    bad.control_on = 2u;
+    assert(z63_svc_raw_precapture_configure(&host_port, &bad) == FX_ARGUMENT);
+    assert(z63_svc_raw_precapture_configure(&host_port, &plan) == FX_OK);
+
     shadow[0x0cu / 4u] = 0u;
     shadow[0xdcu / 4u] = 4u;
-    shadow[0x37cu / 4u] = 3u;
+    shadow[0x37cu / 4u] = 1u;
     shadow[0x3a8u / 4u] = 0u;
-    assert(!fx_z63_pc_combo_enabled(6u, shadow));
-    shadow[0x37cu / 4u] = 0u;
-    shadow[0x3a8u / 4u] = 2u;
-    assert(!fx_z63_pc_combo_enabled(6u, shadow));
-    assert(!fx_z63_pc_combo_enabled(6u, NULL));
-    reset_frame(1u);
-}
+    assert(fx_z63_pc_combo_enabled(6u, shadow) == 1);
+    shadow[0x0cu / 4u] = 1u;
+    assert(fx_z63_pc_combo_enabled(6u, shadow) == 0);
+    shadow[0x0cu / 4u] = 0u;
+    assert(fx_z63_pc_combo_enabled(6u, NULL) == 0);
+    assert(fx_z63_pc_hsfc() == 0u);
+    assert(fx_z63_pc_quality_read(0x2403u) == 42u);
+    assert(fx_z63_pc_quality_read(0x2404u) == 0x77u);
+    memset(values, 0x5a, sizeof(values));
+    assert(fx_z63_pc_quality_batch(keys, values, 3u) == 0 &&
+           values[1] == 42 && values[0] == 0x11);
+    stock_batch_result = -1;
+    memset(values, 0x5a, sizeof(values));
+    assert(fx_z63_pc_quality_batch(keys, values, 3u) == -1 &&
+           values[1] == stock_batch_value);
+    stock_batch_result = 0;
+    assert(z63_svc_raw_precapture_status(&host_port, &status) == FX_OK);
+    assert(status.allowed == 1u && status.release == 6u &&
+           status.quality == 0u && status.compression == 4u &&
+           status.frame_mode == 0u && status.hsfc == 0u &&
+           status.ring_used == 2u && status.ring_rejected == 1u &&
+           status.admitted == 9u);
 
-static void test_hsfc_menu(void) {
-    reset_frame(1u);
-    key_quality = 3u;
+    key_tier = 2u;
+    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
+    assert(z63_svc_raw_precapture_status(&host_port, &status) == FX_OK);
+    assert(status.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+    key_tier = 1u;
+    key_release = 2u;
     assert(fx_z63_pc_hsfc() == 0u);
-    key_compression = 3u;
-    assert(fx_z63_pc_hsfc() == 0u);
-    key_compression = 2u;
-    assert(fx_z63_pc_hsfc() == 1u);
-    key_compression = 4u;
-    key_release = 5u;
-    assert(fx_z63_pc_hsfc() == 0u);
-    key_release = 4u;
-    assert(fx_z63_pc_hsfc() == 0u);
+    assert(z63_svc_raw_precapture_status(&host_port, &status) == FX_OK);
+    assert(status.hsfc == 0u);
     key_release = 6u;
     host_gate = 0;
     assert(fx_z63_pc_hsfc() == 1u);
+    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
     host_gate = 1;
-    host_master = 0;
+    assert(z63_svc_raw_precapture_clear(NULL) == FX_ARGUMENT);
+    assert(z63_svc_raw_precapture_clear(&host_port) == FX_OK);
     assert(fx_z63_pc_hsfc() == 1u);
-    host_master = 1;
-    key_hdr = 0u;
-    assert(fx_z63_pc_hsfc() == 0u);
-    key_hdr = 1u;
-    key_raw = 1u;
-    assert(fx_z63_pc_hsfc() == 0u);
-    key_raw = 0u;
-}
-
-/* Owner report (v3b, C15/C30): the i-menu tile showed RAW as "Fine", RAW+Basic
- * as "Basic", RAW+Normal as "Normal" and every JPEG tier as "Fine". The stock
- * 0x2403 producer is fed the HSFC-forced combination/grade, so the Port mirrors
- * the ordinary keys for every UI reader instead. */
-static void test_quality_display(void) {
-    static const uint32_t keys[6] = {0x2400u, 0x2401u, 0x2402u, 0x2403u, 0x2404u, 0x2405u};
-    int32_t values[6];
-    key_release = 6u; /* C15 */
-    key_compression = 3u; /* HE* */
-    key_hdr = 1u;
-    key_raw = 0u;
-    host_master = 1u;
-    host_gate = 1u;
-    for (uint32_t index = 0u; index <= 12u; ++index) {
-        key_quality = index < 6u ? 0u : index == 6u ? 1u : 3u;
-        key_tier = index < 6u ? index / 2u : index == 6u ? 2u : (index - 7u) / 2u;
-        /* Mirror of the stock non-HSFC producer 0x406DB6C8. */
-        uint32_t expect = index == 6u ? 3u : index < 6u ? key_tier : 5u + key_tier;
-        assert(fx_z63_pc_hsfc() == 0u);
-        assert(fx_z63_pc_quality_read(0x2403u) == expect);
-        assert(fx_z63_pc_quality_read(0x2404u) == 0x77u);
-        memset(values, 0x5a, sizeof(values));
-        assert(fx_z63_pc_quality_batch(keys, values, 6u) == stock_batch_result);
-        assert(values[3] == (int32_t)expect && values[0] == 0x11 && values[4] == 0x11);
-        /* i-menu list puts 0x2403 at index 3, LiveView/Info at index 4. */
-        assert(fx_z63_pc_quality_batch(keys + 1u, values, 5u) == stock_batch_result);
-        assert(values[2] == (int32_t)expect);
-    }
-    /* Outside the RAW admission window the stock value passes untouched. */
-    key_compression = 2u; /* lossless */
-    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
-    key_compression = 4u; /* HE */
-    host_gate = 0u;
-    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
-    host_gate = 1u;
-    key_tier = 3u; /* unreadable tier: keep the stock enum */
-    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
-    key_tier = 0u;
-    key_release = 2u; /* H*: outside the HSFC release window */
-    assert(fx_z63_pc_hsfc() == 0u);
-    assert(fx_z63_pc_quality_read(0x2403u) == (uint32_t)stock_setting_value);
-    key_release = 6u; /* C15 */
-    /* A failed stock snapshot is returned as-is. */
-    stock_batch_result = -1;
-    memset(values, 0x5a, sizeof(values));
-    assert(fx_z63_pc_quality_batch(keys, values, 6u) == -1);
-    assert(values[3] == stock_batch_value);
-    stock_batch_result = 0;
-    assert(fx_z63_pc_quality_batch(NULL, NULL, 0u) == 0);
-    key_release = 6u; /* C15 */
-    key_quality = 1u;
+    assert(z63_svc_raw_precapture_status(&host_port, &status) == FX_OK);
+    assert(status.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+    reset_frame(1u);
 }
 
 static void test_mark_admission(void) {
@@ -619,38 +603,8 @@ static void test_keep_restore_ledger_ownership(void) {
     assert(fx_z63_pc_ring()->used == 0u);
 }
 
-static void test_service_status(void) {
-    FxZ63RawPrecaptureStatus status;
-    assert(z63_svc_raw_precapture_status(NULL, &status) == FX_ARGUMENT);
-    assert(z63_svc_raw_precapture_status(&host_port, NULL) == FX_ARGUMENT);
-    host_master = 1;
-    host_gate = 1;
-    key_hdr = 1u;
-    key_release = 6u;
-    key_raw = 0u;
-    key_quality = 1u;
-    key_compression = 4u;
-    memset(&status, 0xff, sizeof(status));
-    host_port.precapture.used = 2u;
-    host_port.precapture.admitted = 9u;
-    assert(z63_svc_raw_precapture_status(&host_port, &status) == FX_OK);
-    assert(status.allowed == 1u && status.release == 6u &&
-           status.quality == 1u && status.compression == 4u);
-    assert(status.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_RAW);
-    assert(status.hsfc == 0u && status.ring_used == 2u &&
-           status.admitted == 9u);
-    host_master = 0;
-    key_compression = 0u;
-    assert(z63_svc_raw_precapture_status(&host_port, &status) == FX_OK);
-    assert(status.allowed == 0u && status.frame_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
-    assert(status.hsfc == 1u);
-}
-
 int main(void) {
-    test_selection();
-    test_quality_matrix();
-    test_hsfc_menu();
-    test_quality_display();
+    test_plan_binding_and_hooks();
     test_mark_admission();
     test_strip_geometry();
     test_keep_restore_and_disable();
@@ -658,7 +612,6 @@ int main(void) {
     test_ring_ledger();
     test_keep_degrades_when_ledger_full();
     test_keep_restore_ledger_ownership();
-    test_service_status();
     printf("ALL RAW PRECAPTURE HOST TESTS PASSED!\n");
     return 0;
 }

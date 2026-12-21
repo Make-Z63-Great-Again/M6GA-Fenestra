@@ -6,12 +6,13 @@
 #include "fenestra_platform.h"
 #include "fenestra_z63_sdk.h"
 
+struct FxZ63PortState;
+
 #define FX_Z63_RAW_PRECAPTURE_FEATURE_ID "raw_precapture"
 #define FX_Z63_PC_KEY_RELEASE 0x2026u
 #define FX_Z63_PC_KEY_QUALITY 0x06000502u
 #define FX_Z63_PC_KEY_COMPRESSION 0x06000507u
 #define FX_Z63_PC_KEY_JPEG_TIER 0x06000503u
-#define FX_Z63_PC_COMBO_JPEG 3u
 
 /* Frozen pin ledger layout embedded in FxZ63PortState. */
 enum { FX_Z63_PC_RING_SLOTS = 8u };
@@ -42,8 +43,6 @@ int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip);
 
 uint32_t fx_z63_raw_setting_get(uint32_t key);
 
-int fx_z63_pc_selection(uint32_t release, uint32_t quality,
-                        uint32_t compression, uint32_t *frame_mode);
 int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow);
 uint32_t fx_z63_pc_hsfc(void);
 uint32_t fx_z63_pc_quality_read(uint32_t key);
@@ -58,6 +57,11 @@ uint64_t fx_z63_pc_fill(uint64_t kind, uint64_t frame, uint64_t y,
                         uint64_t a6, uint64_t a7);
 
 FxZ63PcRing *fx_z63_pc_ring(void);
+FxResult z63_svc_raw_precapture_snapshot(
+    struct FxZ63PortState *port, FxZ63RawPrecaptureInputs *inputs);
+FxResult z63_svc_raw_precapture_configure(
+    struct FxZ63PortState *port, const FxZ63RawPrecapturePlan *plan);
+FxResult z63_svc_raw_precapture_clear(struct FxZ63PortState *port);
 FxResult z63_svc_raw_precapture_status(struct FxZ63PortState *port,
                                        FxZ63RawPrecaptureStatus *status);
 

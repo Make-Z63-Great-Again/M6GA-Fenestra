@@ -119,6 +119,12 @@ extern void z63_svc_dehaze_attach(void) __attribute__((weak));
 extern void z63_svc_dehaze_detach(void) __attribute__((weak));
 extern void z63_svc_dehaze_report(const FxZ63DehazeReport *) __attribute__((weak));
 extern uint32_t z63_svc_dehaze_take_toggle(void) __attribute__((weak));
+extern FxResult z63_svc_raw_precapture_snapshot(
+    FxZ63PortState *, FxZ63RawPrecaptureInputs *) __attribute__((weak));
+extern FxResult z63_svc_raw_precapture_configure(
+    FxZ63PortState *, const FxZ63RawPrecapturePlan *) __attribute__((weak));
+extern FxResult z63_svc_raw_precapture_clear(
+    FxZ63PortState *) __attribute__((weak));
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -825,18 +831,42 @@ static FxResult z63_nlog_nr_call(FxZ63PortState *port, const FxServiceRequest *q
 static FxResult z63_raw_precapture_call(FxZ63PortState *port,
                                         const FxServiceRequest *q,
                                         FxServiceReply *a) {
-    if (!port || !q || !a || q->arg[3] || q->arg[2] != FX_Z63_RAW_PRECAPTURE_STATUS ||
-        q->bytes)
+    if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
         return FX_ARGUMENT;
-    if (!z63_svc_raw_precapture_status)
-        return FX_CAPABILITY;
-    FxZ63RawPrecaptureStatus status;
-    FxResult result = z63_svc_raw_precapture_status(port, &status);
-    if (result == FX_OK) {
-        memcpy(a->data, &status, sizeof(status));
-        a->bytes = (uint32_t)sizeof(status);
+    const uint32_t op = (uint32_t)q->arg[2];
+    a->bytes = 0u;
+    if (op == FX_Z63_RAW_PRECAPTURE_STATUS) {
+        if (q->bytes || !z63_svc_raw_precapture_status)
+            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
+        FxZ63RawPrecaptureStatus status;
+        FxResult result = z63_svc_raw_precapture_status(port, &status);
+        if (result == FX_OK) {
+            memcpy(a->data, &status, sizeof(status));
+            a->bytes = (uint32_t)sizeof(status);
+        }
+        return result;
     }
-    return result;
+    if (op == FX_Z63_RAW_PRECAPTURE_SNAPSHOT) {
+        if (q->bytes || !z63_svc_raw_precapture_snapshot)
+            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
+        FxZ63RawPrecaptureInputs inputs;
+        FxResult result = z63_svc_raw_precapture_snapshot(port, &inputs);
+        if (result == FX_OK) {
+            memcpy(a->data, &inputs, sizeof(inputs));
+            a->bytes = (uint32_t)sizeof(inputs);
+        }
+        return result;
+    }
+    if (op == FX_Z63_RAW_PRECAPTURE_CONFIGURE) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63RawPrecapturePlan))
+            return FX_ARGUMENT;
+        if (!z63_svc_raw_precapture_configure)
+            return FX_CAPABILITY;
+        FxZ63RawPrecapturePlan plan;
+        memcpy(&plan, q->data, sizeof(plan));
+        return z63_svc_raw_precapture_configure(port, &plan);
+    }
+    return FX_ARGUMENT;
 }
 
 static FxResult z63_pixel_shift_call(FxZ63PortState *port,
@@ -1232,7 +1262,12 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         return z63_nlog_nr_call(port, q, a);
     }
     if (binding->address == Z63_RAW_PRECAPTURE) {
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+            FxZ63PortState *port = fx_z63_port_state();
+            if (port && z63_svc_raw_precapture_clear)
+                (void)z63_svc_raw_precapture_clear(port);
+            return FX_OK;
+        }
         if (!gate_allows("raw_precapture")) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
