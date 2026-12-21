@@ -145,7 +145,16 @@ FxResult fx_z63_card_port_attach(void) {
     return FX_OK;
 }
 
+#ifndef FX_Z63_PORT_DISPATCH_PASSTHROUGH
+#define FX_Z63_PORT_DISPATCH_PASSTHROUGH 0
+#endif
+
 uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
+#if FX_Z63_PORT_DISPATCH_PASSTHROUGH
+    /* Diagnostic only: the entry patch is installed and the gate runs, but
+     * Port adds nothing beyond the Core dispatch the BOOT already installs. */
+    return fx_z63_bootstrap_dispatch(message, synchronous);
+#else
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
     /* Sysc ordinary messages only guarantee the event word. The slot word is
      * part of the card-media payload, so do not inspect +40 for other events. */
@@ -224,6 +233,7 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
         }
     }
     return result;
+#endif
 }
 
 const FxNativeDisplayProfile fx_native_display_profile = {

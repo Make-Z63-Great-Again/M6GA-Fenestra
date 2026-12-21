@@ -54,6 +54,20 @@ static int fx_diag_armed;
 #ifndef FX_ROUTE_SKIP
 #define FX_ROUTE_SKIP 0u
 #endif
+/* Diagnostic only: FX_ROUTE_SKIP is a 64-bit mask and cannot reach routes
+ * past index 63, so "leave every site stock" needs its own switch.
+ * FX_ROUTE_KEEP_ALL=0 patches only route FX_ROUTE_KEEP (an index out of
+ * range means none at all). */
+#ifndef FX_ROUTE_KEEP_ALL
+#define FX_ROUTE_KEEP_ALL 1
+#endif
+#ifndef FX_ROUTE_KEEP
+#define FX_ROUTE_KEEP 0
+#endif
+__attribute__((unused)) static int route_skipped(size_t i) {
+    if (!FX_ROUTE_KEEP_ALL) return i != (size_t)FX_ROUTE_KEEP;
+    return i < 64u && (((uint64_t)FX_ROUTE_SKIP >> i) & 1u) != 0u;
+}
 
 #define PHASE_R ((const _Atomic uint32_t *)(uintptr_t)FX_BOOT_CONTROL_ADDRESS)
 #define GATE_R ((const _Atomic uint32_t *)(uintptr_t)(FX_BOOT_CONTROL_ADDRESS + 4u))
@@ -215,7 +229,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 #ifndef FX_PORT_INSTALL_TEST
     if (result == FX_OK && committing) {
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
-            if (i < 64u && (((uint64_t)FX_ROUTE_SKIP >> i) & 1u)) continue;
+            if (route_skipped(i)) continue;
             uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]);
             if (fx_card_boot_translation(dst & ~(uintptr_t)(FX_BOOT_PAGE - 1u), 1u) & 1u) {
                 result = FX_INTEGRITY;
@@ -227,7 +241,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     if (result == FX_OK && committing) {
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
 #ifndef FX_PORT_INSTALL_TEST
-            if (i < 64u && (((uint64_t)FX_ROUTE_SKIP >> i) & 1u)) continue; /* diagnostic: leave this site stock */
+            if (route_skipped(i)) continue; /* diagnostic: leave this site stock */
 #endif
             uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]);
             atomic_store_explicit((_Atomic uint32_t *)dst, branches[i], memory_order_relaxed);

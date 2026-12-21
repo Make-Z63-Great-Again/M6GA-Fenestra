@@ -406,6 +406,8 @@ $portEnvToken = 'PRORES=' + $env:FENESTRA_Z63_PRO_RES_WRITER +
     ';BOOT_GUARD=' + $env:FENESTRA_Z63_BOOT_GUARD +
     ';ROUTE_B=' + $env:FENESTRA_Z63_ROUTE_B +
     ';ROUTE_SKIP=' + $env:FX_ROUTE_SKIP +
+    ';ROUTE_KEEP=' + $env:FENESTRA_Z63_ROUTE_KEEP +
+    ';DISPATCH_PASSTHROUGH=' + $env:FENESTRA_Z63_DISPATCH_PASSTHROUGH +
     ';NO_CODE_ALIAS=' + $env:FX_Z63_NO_CODE_ALIAS
 $portFp = Get-SourceFingerprint -Paths @(
     (Join-Path $script:WorktreeFull 'include'),

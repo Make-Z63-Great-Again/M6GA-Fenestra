@@ -1255,6 +1255,10 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                    if os.environ.get('FX_Z63_QEMU_CARD_FS_TEST') == '1' else ()),
                  *(('FX_ROUTE_SKIP=' + os.environ['FX_ROUTE_SKIP'],)
                    if os.environ.get('FX_ROUTE_SKIP') else ()),
+                 *((('FX_ROUTE_KEEP_ALL=0', 'FX_ROUTE_KEEP=' + os.environ['FENESTRA_Z63_ROUTE_KEEP'])
+                   if os.environ.get('FENESTRA_Z63_ROUTE_KEEP') is not None else ())),
+                 *(('FX_Z63_PORT_DISPATCH_PASSTHROUGH=1',)
+                   if os.environ.get('FENESTRA_Z63_DISPATCH_PASSTHROUGH') == '1' else ()),
                  *(('FX_Z63_PRO_RES_WRITER=1',) if prores_writer else ()),
                  *(('FX_Z63_ROUTE_B_PRODUCTION=1',) if routeb_enabled() else ()),
                  *(('FX_Z63_OPEN_GATE_50P=1',)
