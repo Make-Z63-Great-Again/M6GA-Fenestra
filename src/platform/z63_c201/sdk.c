@@ -11,7 +11,7 @@
 #include "photo_color.h"
 #include "nraw.h"
 #ifdef FX_Z63_H265_QUALITY
-#include "h265_quality.h"
+#include "sdk_services/z63_h265_quality.h"
 #endif
 #include "resources.h"
 #include "r3d_ne.h"

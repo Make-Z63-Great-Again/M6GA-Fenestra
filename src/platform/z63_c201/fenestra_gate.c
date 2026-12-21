@@ -303,9 +303,7 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         atomic_store_explicit(&port->nraw.phase, FX_Z63_NRAW_IDLE, memory_order_release);
         break;
     case Z63_FEATURE_H265_QUALITY:
-#ifdef FX_Z63_H265_QUALITY
-        atomic_store_explicit(&port->h265.state, 0u, memory_order_release);
-#endif
+        fx_z63_h265_hook_reset(port);
         break;
     case Z63_FEATURE_PRO_RES_CTRL:
         (void)fx_z63_prores_restore(port, 0u);
@@ -430,11 +428,7 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
         atomic_store_explicit(&port->item51.nraw_tier, 3u, memory_order_release);
         break;
     case Z63_FEATURE_H265_QUALITY:
-#ifdef FX_Z63_H265_QUALITY
-        atomic_store_explicit(&port->h265.state, 0u, memory_order_release);
-#endif
-        atomic_store_explicit(&port->item51.h265_selected, 0u, memory_order_release);
-        atomic_store_explicit(&port->item51.h265_tier, 0u, memory_order_release);
+        fx_z63_h265_hook_reset(port);
         break;
     case Z63_FEATURE_PRO_RES_CTRL:
         port->prores_grade = 0u;

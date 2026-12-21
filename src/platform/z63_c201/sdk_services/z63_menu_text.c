@@ -9,7 +9,6 @@
 #include "../photo_tools.h"
 #include "../photo_enhance_menu.h"
 #include "../nraw.h"
-#include "../h265_quality.h"
 #include "../wav_shutter.h"
 #include "../sound_layout.h"
 #include "../item51_runtime.h"
@@ -107,16 +106,6 @@ static uint64_t visible_feature_mask(const z63_fenestra_adapter_t *adapter)
             mask |= UINT64_C(1) << i;
     }
     return mask;
-}
-
-static uint32_t h265_current(const FxZ63MenuTextState *state) {
-    uint32_t tier = 0u;
-    if (fx_z63_item51_h265_tier(state->owner, &tier)) return tier;
-#ifdef FX_Z63_H265_QUALITY
-    uint32_t packed = atomic_load_explicit(&state->owner->h265.state, memory_order_acquire);
-    if (fx_z63_h265_state_active(packed)) return fx_z63_h265_state_tier(packed);
-#endif
-    return Z63_H265_TIER_100;
 }
 
 static uint32_t nraw_current(const FxZ63MenuTextState *state) {
@@ -338,17 +327,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         {u": 关闭", u": 开启"},
         {u": 關閉", u": 開啟"},
     };
-    static const uint16_t h265_title[] = u"H.265 码率";
     static const uint16_t nraw_title[] = u"N-RAW 画质";
     static const uint16_t desq_title[] = u"变形反挤压";
     static const uint16_t log_title[] = u"Log 格式";
     static const uint16_t nlonr_title[] = u"高 ISO 降噪";
     static const uint16_t va_title[] = u"Log 监看辅助";
     static const uint16_t prores_title[] = u"ProRes 422 视频质量";
-    static const uint16_t h265_row[5][24] = {
-        u"H.265 码率: 100%", u"H.265 码率: 60%", u"H.265 码率: 45%",
-        u"H.265 码率: 30%", u"H.265 码率: 20%",
-    };
     static const uint16_t nraw_row[4][24] = {
         [FX_Z63_NRAW_BASIC] = u"N-RAW 画质: 基础",
         [FX_Z63_NRAW_FINE] = u"N-RAW 画质: 精细",
@@ -389,10 +373,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         u"[FX 3:2] 3840x2560 24p",
         u"[FX 3:2] 3840x2560 30p 10b", u"[FX 3:2] 3840x2560 25p 10b",
         u"[FX 3:2] 3840x2560 24p 10b",
-    };
-    static const uint16_t h265_choice[5][2][16] = {
-        {u"✓ 100%", u"100%"}, {u"✓ 60%", u"60%"}, {u"✓ 45%", u"45%"},
-        {u"✓ 30%", u"30%"}, {u"✓ 20%", u"20%"},
     };
     static const uint16_t nraw_choice[4][2][16] = {
         {u"✓ 高画质", u"高画质"}, {u"✓ 精细", u"精细"},
@@ -840,8 +820,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             } else {
                 *text = u"";
             }
-        } else if (id == H265_TITLE_TEXT) {
-            *text = h265_title;
         } else if (id == NRAW_TITLE_TEXT) {
             *text = nraw_title;
         } else if (id == DESQ_TITLE_TEXT) {
@@ -856,9 +834,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             *text = va_title;
         } else if (id == PRORES_TITLE_TEXT) {
             *text = prores_title;
-        } else if (id == H265_ROW_TEXT) {
-            uint32_t tier = h265_current(state);
-            *text = h265_row[tier < 5u ? tier : 0u];
         } else if (id == NRAW_ROW_TEXT) {
             uint32_t tier = nraw_current(state);
             *text = nraw_row[tier <= FX_Z63_NRAW_HIGH ? tier : FX_Z63_NRAW_HIGH];
@@ -885,9 +860,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id == PRORES_ROW_TEXT) {
             uint32_t grade = prores_current(state);
             *text = prores_row[grade < 4u ? grade : 0u];
-        } else if (id >= (int32_t)H265_OPT_TEXT && id < (int32_t)H265_OPT_TEXT + 5) {
-            uint32_t index = (uint32_t)id - H265_OPT_TEXT;
-            *text = h265_choice[index][h265_current(state) == index ? 0u : 1u];
         } else if (id >= (int32_t)PRORES_OPT_TEXT && id < (int32_t)PRORES_OPT_TEXT + 4) {
             uint32_t index = (uint32_t)id - PRORES_OPT_TEXT;
             *text = prores_choice[index];

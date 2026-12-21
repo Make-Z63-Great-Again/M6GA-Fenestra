@@ -1,26 +1,42 @@
-/* C2.01 H.265 quality route gates.
+/* C2.01 H.265 quality hooks.
  *
- * Selector site 0x402FBFCC is stock "b memcpy 0x4163B5C0" with x8 = row
- * index. The gate becomes the tail branch and lets the C adapter call the
- * stock copy first, then scale the copied 36-byte row.
- *
- * Rate site 0x402FF284 is stock "bl 0x402FFA48", a frameless rate-class
- * leaf. The stock code reads the rate pointer at [caller sp + 0x18], picks
- * divisor 800 when (rate >> 7) > 0x752 and 400 otherwise, and then divides
- * the live w27 and w24 budgets. The gate makes the stock call, then, only
- * inside the 200/240p class and with the stock selector key set, halves both
- * budgets by pre-dividing them (w / 800 * 400) so the stock 400 path gives
- * the 800 result. w9 stays stock; x0/x1 are restored for the caller.
+ * The assembly keeps the two stock sites and calls the Port hook-service
+ * table. Policy (eligible rows, shares, menu labels and rate thresholds)
+ * arrives from the h265_quality WLM through z63.h265.quality/v2.
  */
 
+.section .data.rel.ro.fx_z63_h265_service,"aw",%progbits
+.p2align 3
+.global fx_z63_h265_service
+.type fx_z63_h265_service,%object
+fx_z63_h265_service:
+    .quad fx_z63_h265_select
+    .quad fx_z63_h265_rate_rule_active
+.size fx_z63_h265_service, .-fx_z63_h265_service
+
 .text
+
+/* Stock selector key word, read by the generic rate hook. */
+.p2align 2
+.global fx_z63_h265_hook_selector_key
+.type fx_z63_h265_hook_selector_key,%function
+fx_z63_h265_hook_selector_key:
+    movz x16, #0xd270
+    movk x16, #0x02fc, lsl #16
+    movk x16, #0x000a, lsl #32
+    ldr w0, [x16]
+    ret
+.size fx_z63_h265_hook_selector_key, .-fx_z63_h265_hook_selector_key
 
 .p2align 2
 .global fx_z63_h265_selector_gate
 .type fx_z63_h265_selector_gate,%function
 fx_z63_h265_selector_gate:
     mov x3, x8
-    b fx_z63_h265_select
+    adrp x16, fx_z63_h265_service
+    add x16, x16, :lo12:fx_z63_h265_service
+    ldr x16, [x16]
+    br x16
 .size fx_z63_h265_selector_gate, .-fx_z63_h265_selector_gate
 
 .p2align 2
@@ -33,7 +49,10 @@ fx_z63_h265_rate_gate:
     stp x0, x1, [sp, #0x10]
     ldr x16, [x29, #0x38]
     ldr w0, [x16]
-    bl fx_z63_h265_rate_rule_active
+    adrp x16, fx_z63_h265_service
+    add x16, x16, :lo12:fx_z63_h265_service
+    ldr x16, [x16, #8]
+    blr x16
     cbz w0, 1f
     mov w16, #800
     mov w17, #400
