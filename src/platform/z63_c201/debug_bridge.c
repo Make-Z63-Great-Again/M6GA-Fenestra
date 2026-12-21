@@ -1052,6 +1052,7 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, state->precapture.last_refused);
     {
         extern void fx_z63_pc_diag(const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
+        extern void fx_z63_pc_diag_ex(uint32_t out[9]) __attribute__((weak));
         uint32_t pv = 0u, fm = 3u, mc = 0u;
         if (fx_z63_pc_diag) fx_z63_pc_diag(state, &pv, &fm, &mc);
         pos = diag_append_str(buf, cap, pos, " plan_valid=");
@@ -1060,6 +1061,28 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos, fm);
         pos = diag_append_str(buf, cap, pos, " pc_mark_calls=");
         pos = diag_append_u32(buf, cap, pos, mc);
+        if (fx_z63_pc_diag_ex) {
+            uint32_t ex[9] = {0};
+            fx_z63_pc_diag_ex(ex);
+            pos = diag_append_str(buf, cap, pos, " admit_calls=");
+            pos = diag_append_u32(buf, cap, pos, ex[0]);
+            pos = diag_append_str(buf, cap, pos, " admit_why=");
+            pos = diag_append_u32(buf, cap, pos, ex[1]);
+            pos = diag_append_str(buf, cap, pos, " last_rqc=");
+            pos = diag_append_u32(buf, cap, pos, ex[2]);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, ex[3]);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, ex[4]);
+            pos = diag_append_str(buf, cap, pos, " not_jpeg=");
+            pos = diag_append_u32(buf, cap, pos, ex[5]);
+            pos = diag_append_str(buf, cap, pos, " no_raw=");
+            pos = diag_append_u32(buf, cap, pos, ex[6]);
+            pos = diag_append_str(buf, cap, pos, " clr=");
+            pos = diag_append_u32(buf, cap, pos, ex[7]);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, ex[8]);
+        }
     }
     pos = diag_append_str(buf, cap, pos, "\n");
     {
