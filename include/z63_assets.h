@@ -71,30 +71,6 @@ typedef struct {
 
 _Static_assert(sizeof(z63_assets_state_t) == 56u, "assets state v1");
 
-enum { Z63_ASSETS_STEPS = 24u };
-
-typedef struct {
-    uint32_t group;
-    uint32_t action;
-    uint32_t slot;
-    uint32_t result;
-    uint32_t state;
-    uint32_t detail;
-} z63_assets_step_t;
-
-typedef struct {
-    uint32_t magic;
-    uint32_t sequence;
-    uint32_t count;
-    uint32_t done;
-    z63_assets_step_t step[Z63_ASSETS_STEPS];
-} z63_assets_result_t;
-
-_Static_assert(sizeof(z63_assets_step_t) == 24u, "assets step v1");
-
-/* Diagnostic self-test is gated by a card file. The product menu never
- * creates it; QEMU probes and host fixtures do. */
-#define Z63_ASSETS_SELFTEST_PATH "A:\\FENESTRA\\ASSETS.SELFTEST"
 #define Z63_ASSETS_FONT_PATH "A:\\FENESTRA\\FONTS\\ZH_CN.HIF"
 #define Z63_ASSETS_MODEL_DIR "A:\\FENESTRA\\MODELS\\"
 
@@ -117,7 +93,6 @@ typedef struct {
     struct z63_font_ops font;
     z63_ipu_ops_t model;
     z63_assets_files_t files;
-    int (*selftest)(void);
     int (*mtx_hold)(void);
     void (*mtx_release)(void);
     void *ctx;
