@@ -498,7 +498,7 @@ static void test_catalog(void)
     }
     assert(pixel_shift);
     static const char *const visible_ids[] = {
-        "cfgmenu", "false_color", "gyro_gcsv",
+        "cfgmenu", "compose", "false_color", "gyro_gcsv",
         "h265_quality", "ai_model_switch", "nraw_tier", "prores_ctrl",
         "r3d_ne", "raw_quality", "photo_presets",
         "video_color_lut", "zh_font", "raw_precapture", "wav_shutter",
@@ -518,7 +518,7 @@ static void test_catalog(void)
         assert(found);
     }
     static const char *const hidden_ids[] = {
-        "battery_guard", "compose"
+        "battery_guard"
     };
     for (size_t k = 0u; k < sizeof(hidden_ids) / sizeof(hidden_ids[0]); ++k) {
         int found = 0;
@@ -532,7 +532,7 @@ static void test_catalog(void)
         assert(found);
     }
     static const char *const ready_off_ids[] = {
-        "cfgmenu", "false_color", "gyro_gcsv", "h265_quality",
+        "cfgmenu", "compose", "false_color", "gyro_gcsv", "h265_quality",
         "desqueeze", "af_subject_overlay", "paired_hdr"
     };
     for (size_t k = 0u; k < sizeof(ready_off_ids) / sizeof(ready_off_ids[0]); ++k) {
@@ -559,7 +559,7 @@ static void test_catalog(void)
     }
     assert(photo_tools_default_off);
     const uint64_t all_catalog = (UINT64_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
-    const uint64_t hidden_catalog = UINT64_C(0x5); /* bits 0, 2 */
+    const uint64_t hidden_catalog = UINT64_C(0x1); /* bit 0 */
     assert(catalog_mask(0) == (all_catalog & ~hidden_catalog));
     assert(catalog_mask(1) == hidden_catalog);
     assert(catalog[26].id_code == Z63_FEATURE_NRAW_OPENGATE);

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HIF_MAX_ASSET_BYTES = 0x00200000  # resources.c ASSET_FILE_MAX
 STOCK_PUA = (0xE78D, 0xE78E, 0xE78F, 0xE790, 0xE791, 0xE793, 0xE796)
 WLMS = (
-    "compose", "false_color", "paired_hdr", "photo_presets",
+    "false_color", "paired_hdr", "photo_presets",
     "raw_quality", "video_color_lut",
 )
 LEGACY_ENGLISH = (

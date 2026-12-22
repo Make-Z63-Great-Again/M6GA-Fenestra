@@ -21,7 +21,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_COMPOSE, "compose", "camera.display.scene",
         "shooting.display.composition_guide", Z63_EXT_KIND_OVERLAY,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_DISPLAY, 0u, 20, 0x4903u, 0x4a03u, 0x4b03u,
         Z63_CATEGORY_VIDEO
     },
