@@ -38,30 +38,42 @@ struct FxZ63ModuleWorker {
     FxResult result;
     FxZ63TaskScope task;
     _Atomic uint32_t load_ms;
-    _Atomic uint32_t stage_ms;
-    uint32_t t_create_ms;
-    uint32_t t_first_run_ms;
-    uint32_t t_load_done_ms;
     FxPlatformOwner platform;
     FxServiceOwner service;
     FxZ63ModuleSession *session;
     FxZ63SessionBuffers buffers;
     FxDiscoveredModule entry;
-    FxZ63BootPkgHolder *pkg_holder;
-    const uint8_t *pkg_data;
-    uint32_t pkg_bytes;
-    uint8_t pkg_sha256[32];
-    _Atomic uint32_t pkg_released;
-    uint8_t has_pkg_slice;
 };
 
+/* Per-owner temporary boot-package slice and timing metadata live outside
+ * FxZ63ModuleWorker so plugin heap_reserved stays identical to r7b (0 B growth). */
+typedef struct {
+    FxZ63BootPkgHolder *holder;
+    const uint8_t *data;
+    uint32_t bytes;
+    _Atomic uint32_t released;
+    uint32_t t_create_ms;
+    _Atomic uint32_t stage_ms;
+    uint8_t active;
+} FxZ63WorkerAux;
+
+enum { FX_Z63_WORKER_AUX_LIMIT = 64u };
+static FxZ63WorkerAux s_worker_aux[FX_Z63_WORKER_AUX_LIMIT];
+
+static FxZ63WorkerAux *worker_aux(const FxZ63ModuleWorker *w) {
+    if (!w || !w->service.owner || w->service.owner > FX_Z63_WORKER_AUX_LIMIT) return 0;
+    return &s_worker_aux[w->service.owner - 1u];
+}
+
 static void release_pkg(FxZ63ModuleWorker *w) {
-    if (!w || !w->pkg_holder) return;
-    if (!atomic_exchange_explicit(&w->pkg_released, 1u, memory_order_acq_rel)) {
-        FxZ63BootPkgHolder *h = w->pkg_holder;
-        w->pkg_holder = 0;
-        w->pkg_data = 0;
-        w->pkg_bytes = 0u;
+    FxZ63WorkerAux *aux = worker_aux(w);
+    if (!aux || !aux->holder) return;
+    if (!atomic_exchange_explicit(&aux->released, 1u, memory_order_acq_rel)) {
+        FxZ63BootPkgHolder *h = aux->holder;
+        aux->holder = 0;
+        aux->data = 0;
+        aux->bytes = 0u;
+        aux->active = 0u;
         fx_z63_boot_pkg_release(h);
     }
 }
@@ -192,15 +204,17 @@ _Static_assert(FX_Z63_NAME_OFFSET+NAME_BYTES<=64u && FX_Z63_FALLBACK_NAME_OFFSET
                "native plugin paths fit");
 static void run(void *context) {
     FxZ63ModuleWorker *w=context;
+    FxZ63WorkerAux *aux=worker_aux(w);
     const uint32_t t_run=(uint32_t)fx_card_boot_clock_ms(0);
-    w->t_first_run_ms=t_run;
-    fx_z63_wt_note_run(w->t_create_ms,t_run);
+    const uint32_t t_create=aux?aux->t_create_ms:0u;
+    uint32_t t_load_done=0u;
+    fx_z63_wt_note_run(t_create,t_run);
     if(!running(w)){finish(w,FX_OK); park_on_target(); return;}
     uint64_t load_began=fx_card_boot_clock_ms(0);
     FxResult r;
-    if(w->has_pkg_slice) {
-        r=fx_z63_session_load_memory(w->session,w->pkg_data,w->pkg_bytes,
-                                     w->pkg_sha256,w->service.capabilities);
+    if(aux && aux->active && aux->data) {
+        r=fx_z63_session_load_memory(w->session,aux->data,aux->bytes,
+                                     w->entry.digest,w->service.capabilities);
         release_pkg(w);
     } else {
         char native[64]=FX_Z63_PLUGIN_PREFIX,logical[9u+NAME_BYTES]="FENESTRA/";
@@ -242,9 +256,9 @@ static void run(void *context) {
         const uint8_t *digest=fx_z63_session_package_digest(w->session);
         if(digest)memcpy(w->entry.digest,digest,sizeof(w->entry.digest));
         const uint64_t done_now=fx_card_boot_clock_ms(0);
-        w->t_load_done_ms=(uint32_t)done_now;
+        t_load_done=(uint32_t)done_now;
         atomic_store_explicit(&w->load_ms,(uint32_t)(done_now-load_began),memory_order_release);
-        fx_z63_wt_note_load_done((uint32_t)done_now);
+        fx_z63_wt_note_load_done(t_load_done);
     }
     if(r==FX_OK)r=fx_platform_bind_module(&w->platform,w->buffers.module,w->buffers.image,w->buffers.image_bytes);
     if(r==FX_OK)r=fx_service_event(&w->service,FX_EVENT_INIT,0u);
@@ -285,9 +299,9 @@ static void run(void *context) {
         if(!running(w))break;
         if(!atomic_exchange_explicit(&w->entered,1u,memory_order_acq_rel)) {
             const uint32_t enter_now=(uint32_t)fx_card_boot_clock_ms(0);
-            const uint32_t base=w->t_first_run_ms?w->t_first_run_ms:w->t_create_ms;
-            atomic_store_explicit(&w->stage_ms,enter_now>=base?enter_now-base:0u,memory_order_release);
-            fx_z63_wt_note_enter(w->t_load_done_ms,enter_now);
+            const uint32_t base=t_run?t_run:t_create;
+            if(aux)atomic_store_explicit(&aux->stage_ms,enter_now>=base?enter_now-base:0u,memory_order_release);
+            fx_z63_wt_note_enter(t_load_done,enter_now);
         }
         FxServiceRequest q;
         FxServiceReply a;
@@ -353,17 +367,21 @@ FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *entry,uint32_t owner,
         memset(w,0,sizeof(*w));
         memset(scope,0,layout.bytes+4096u);
         w->entry=*entry;
-        w->t_create_ms=(uint32_t)fx_card_boot_clock_ms(0);
-        fx_z63_wt_note_create(w->t_create_ms);
-        if(holder) {
-            fx_z63_boot_pkg_retain(holder);
-            w->pkg_holder=holder;
-            w->pkg_data=pkg_data;
-            w->pkg_bytes=pkg_bytes;
-            if(pkg_sha256)memcpy(w->pkg_sha256,pkg_sha256,sizeof(w->pkg_sha256));
-            else memcpy(w->pkg_sha256,entry->digest,sizeof(w->pkg_sha256));
-            atomic_init(&w->pkg_released,0u);
-            w->has_pkg_slice=1u;
+        w->service.owner=owner;
+        if(pkg_sha256)memcpy(w->entry.digest,pkg_sha256,sizeof(w->entry.digest));
+        FxZ63WorkerAux *aux=owner<=FX_Z63_WORKER_AUX_LIMIT?&s_worker_aux[owner-1u]:0;
+        if(aux) {
+            memset(aux,0,sizeof(*aux));
+            aux->t_create_ms=(uint32_t)fx_card_boot_clock_ms(0);
+            fx_z63_wt_note_create(aux->t_create_ms);
+            if(holder) {
+                fx_z63_boot_pkg_retain(holder);
+                aux->holder=holder;
+                aux->data=pkg_data;
+                aux->bytes=pkg_bytes;
+                atomic_init(&aux->released,0u);
+                aux->active=1u;
+            }
         }
         atomic_store_explicit(&w->runtime_enabled,1u,memory_order_release);
         uint32_t caps=(entry->required|entry->optional)&FX_Z63_SDK_CAPS;
@@ -445,7 +463,8 @@ uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *w) {
 }
 
 uint32_t fx_z63_worker_stage_ms(const FxZ63ModuleWorker *w) {
-    return w?atomic_load_explicit(&w->stage_ms,memory_order_acquire):0u;
+    const FxZ63WorkerAux *aux=worker_aux(w);
+    return aux?atomic_load_explicit(&aux->stage_ms,memory_order_acquire):0u;
 }
 
 void fx_z63_worker_stack_water(const FxZ63ModuleWorker *w,uint32_t *native_used,uint32_t *user_used) {
