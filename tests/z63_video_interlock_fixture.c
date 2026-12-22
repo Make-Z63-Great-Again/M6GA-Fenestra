@@ -345,7 +345,8 @@ static void test_video_page_build(void) {
     VideoList files;
     memset(&files, 0, sizeof(files));
     video_build(&files, &page, 100u, 0u, 3303u);
-    assert(files.desc.count == 14u);
+    assert(files.desc.count == 15u);
+    assert(files.rows[14].word[6] == FILE_SINGLE_ID2);
     for (unsigned i = 0u; i < 4u; ++i) assert(files.rows[i].word[6] == file_ids[i]);
     for (unsigned i = 0u; i < 3u; ++i) {
         unsigned j = 4u + i;

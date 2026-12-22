@@ -868,6 +868,20 @@ int z63_menu2_text(int32_t language, int32_t id, const uint16_t **text, uint32_t
     return 1;
 }
 
+/* Offline cached toggle rows (unloaded plugin) switch z63.gate directly and
+ * schedule deferred persistence: no plugin is there to take an event. */
+static uint32_t cached_toggle_set(FxZ63PortState *port, FxZ63Menu2Slot *slot, uint32_t value)
+{
+    if (value > 1u || fx_z63_item51_record_busy() || !fx_z63_fenestra_gate_set_feature)
+        return 0u;
+    if (fx_z63_fenestra_gate_set_feature(port, slot->gate_code, (int)value) < 0)
+        return 0u;
+    slot->value = value;
+    if (fx_z63_fenestra_gate_mark_dirty)
+        fx_z63_fenestra_gate_mark_dirty(port);
+    return 1u;
+}
+
 uint32_t z63_menu2_select(void *context)
 {
     FxZ63Menu2Slot *slot = (FxZ63Menu2Slot *)context;
@@ -886,19 +900,8 @@ uint32_t z63_menu2_select(void *context)
         value = (slot->value + 1u) % slot->option_count;
     else if (slot->control == FX_Z63_MENU2_CONTROL_RADIO)
         value = 1u;
-    /* Offline cached toggle rows (unloaded plugin) switch z63.gate directly
-     * and schedule deferred persistence from the settings worker. */
-    if (z63_menu2_is_cached(slot) && slot->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
-        if (!fx_z63_fenestra_gate_set_feature)
-            return 0u;
-        int rc = fx_z63_fenestra_gate_set_feature(port, slot->gate_code, (int)value);
-        if (rc < 0)
-            return 0u;
-        slot->value = value;
-        if (fx_z63_fenestra_gate_mark_dirty)
-            fx_z63_fenestra_gate_mark_dirty(port);
-        return 1u;
-    }
+    if (z63_menu2_is_cached(slot) && slot->control == FX_Z63_MENU2_CONTROL_TOGGLE)
+        return cached_toggle_set(port, slot, value);
     if (slot->event_count >= Z63_MENU2_EVENTS)
         return 0u;
     uint32_t at = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
@@ -936,6 +939,8 @@ uint32_t z63_menu2_select_value(void *context, uint32_t value)
         return 0u;
     if (!atomic_load_explicit(&port->fenestra_master_on, memory_order_acquire))
         return 0u;
+    if (z63_menu2_is_cached(slot) && slot->control == FX_Z63_MENU2_CONTROL_TOGGLE)
+        return cached_toggle_set(port, slot, value);
     uint32_t ev = FX_Z63_MENU2_CONTROL_CHOICE;
     if (slot->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
         if (value > 1u || slot->event_count >= Z63_MENU2_EVENTS)

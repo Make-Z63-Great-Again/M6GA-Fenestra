@@ -130,6 +130,14 @@ int main(void) {
     assert(g_gate_enabled[Z63_FEATURE_H265_QUALITY] == 1u);
     assert(g_gate_dirty_calls == 1);
 
+    /* Native option pages press by value: same gate path, no queued event. */
+    assert(z63_menu2_select_value(h265_slot, 2u) == 0u);
+    assert(z63_menu2_select_value(h265_slot, 0u) == 1u);
+    assert(h265_slot->value == 0u && h265_slot->event_count == 0u);
+    assert(g_gate_enabled[Z63_FEATURE_H265_QUALITY] == 0u);
+    assert(z63_menu2_select_value(h265_slot, 1u) == 1u);
+    assert(g_gate_enabled[Z63_FEATURE_H265_QUALITY] == 1u && g_gate_dirty_calls == 3);
+
     /* Simulate next boot: live plugin registers same row_id -> evicts cached slot (no duplicate). */
     FxZ63Menu2Row live;
     memset(&live, 0, sizeof(live));
@@ -172,6 +180,16 @@ class MenuCacheLifecycleTests(unittest.TestCase):
             doc = json.loads(pj.read_text(encoding="utf-8-sig"))
             self.assertIn("menu", doc, f"{short} missing menu metadata")
             self.assertEqual(doc["menu"]["place"], want_place, short)
+
+    def test_option_page_plugins_stay_loaded(self):
+        """A cached row is only on/off; plugins whose native page lists options
+        must stay in the boot package or that page cannot be opened again."""
+        if not PLUGINS_ROOT or not PLUGINS_ROOT.is_dir():
+            self.skipTest("M6GA_PLUGINS_DIR not set")
+        for name in ("ai_model_switch", "desqueeze", "h265_quality", "nraw_tier",
+                     "prores_ctrl", "r3d_ne", "video_color_lut"):
+            doc = json.loads((PLUGINS_ROOT / name / "plugin.json").read_text(encoding="utf-8-sig"))
+            self.assertIs(doc.get("always_keep"), True, name)
 
     def test_offline_cache_toggle_takeover_prune_and_corrupt(self):
         cc = shutil.which("clang") or shutil.which("gcc")

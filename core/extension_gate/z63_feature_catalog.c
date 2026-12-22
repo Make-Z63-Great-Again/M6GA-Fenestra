@@ -60,7 +60,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_PAIRED_HDR, "paired_hdr", "camera.video.paired_exposure",
         "photo.shoot.exposure.paired_hdr", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_PHOTO, 0u, 30, 0x4909u, 0x4a09u, 0x4b09u,
         Z63_CATEGORY_PHOTO
     },

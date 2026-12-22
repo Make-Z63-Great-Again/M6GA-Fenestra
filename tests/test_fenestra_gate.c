@@ -518,7 +518,7 @@ static void test_catalog(void)
         assert(found);
     }
     static const char *const hidden_ids[] = {
-        "battery_guard", "compose", "paired_hdr"
+        "battery_guard", "compose"
     };
     for (size_t k = 0u; k < sizeof(hidden_ids) / sizeof(hidden_ids[0]); ++k) {
         int found = 0;
@@ -533,7 +533,7 @@ static void test_catalog(void)
     }
     static const char *const ready_off_ids[] = {
         "cfgmenu", "false_color", "gyro_gcsv", "h265_quality",
-        "desqueeze", "af_subject_overlay"
+        "desqueeze", "af_subject_overlay", "paired_hdr"
     };
     for (size_t k = 0u; k < sizeof(ready_off_ids) / sizeof(ready_off_ids[0]); ++k) {
         int found = 0;
