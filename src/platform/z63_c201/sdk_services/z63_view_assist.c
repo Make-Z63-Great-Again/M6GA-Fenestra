@@ -7,12 +7,14 @@
 #include "../photo_log.h"
 #include "z63_video_color.h"
 #include "fenestra_memory.h"
+#include "h265_log3g10.h"
 #include <stdatomic.h>
 
 extern const uint16_t fx_z63_slog3_curve[229];
 extern const uint16_t fx_z63_log3g10_curve[229];
 
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
+extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value) __attribute__((weak));
 extern const uint8_t *z63_svc_video_color_view_assist_record(
     uint32_t *bytes, uint32_t *generation) __attribute__((weak));
 
@@ -373,21 +375,94 @@ static int view_assist_custom_lut_allowed(const FxZ63PortState *port)
 /* The plugin publishes a complete 280-byte View Assist record through
  * camera.video.color.  Return a stable slot holding the active record's
  * section pointer so the route hook can join without touching EL0 memory. */
+#if FX_Z63_DEV_DIAG
+static _Atomic uint32_t s_va_pub_hits;
+static _Atomic uint32_t s_va_raw_hits;
+static _Atomic uint32_t s_va_pub_rej;
+static _Atomic uint32_t s_va_rej_ctx = UINT32_MAX;
+static _Atomic uint32_t s_va_rej_ms = UINT32_MAX;
+
+static uint32_t va_read_ctx_key(void)
+{
+    uint32_t ctx = UINT32_MAX;
+    if (fx_z63_color_read_setting)
+        (void)fx_z63_color_read_setting(UINT32_C(0x06000016), &ctx);
+    return ctx;
+}
+
+static uint32_t va_read_movie_state(void)
+{
+#if defined(__aarch64__)
+    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa03d857e0);
+#else
+    return UINT32_MAX;
+#endif
+}
+
+uint32_t z63_svc_view_assist_pub_hits(void)
+{
+    return atomic_load_explicit(&s_va_pub_hits, memory_order_acquire);
+}
+
+void z63_svc_view_assist_diag(uint32_t *pub, uint32_t *raw, uint32_t *rej,
+                              uint32_t *cache, uint32_t *idx,
+                              uint32_t *ctx, uint32_t *ms)
+{
+    if (pub) *pub = atomic_load_explicit(&s_va_pub_hits, memory_order_acquire);
+    if (raw) *raw = atomic_load_explicit(&s_va_raw_hits, memory_order_acquire);
+    if (rej) *rej = atomic_load_explicit(&s_va_pub_rej, memory_order_acquire);
+    if (cache) *cache = (uint32_t)FX_Z63_VA_CACHE_BYTE;
+    if (idx) *idx = (uint32_t)FX_Z63_VA_INDEX;
+    uint32_t rc = atomic_load_explicit(&s_va_rej_ctx, memory_order_acquire);
+    uint32_t rm = atomic_load_explicit(&s_va_rej_ms, memory_order_acquire);
+    if (ctx) *ctx = rc != UINT32_MAX ? rc : va_read_ctx_key();
+    if (ms) *ms = rm != UINT32_MAX ? rm : va_read_movie_state();
+}
+#endif
+
 static uint64_t published_va_table(uint32_t table)
 {
-    if (fx_z63_photo_log_context_is_photo())
-        return 0u;
+#if FX_Z63_DEV_DIAG
+    uint32_t ctx = va_read_ctx_key();
+    uint32_t ms = va_read_movie_state();
+    atomic_store_explicit(&s_va_rej_ctx, ctx, memory_order_release);
+    atomic_store_explicit(&s_va_rej_ms, ms, memory_order_release);
+#endif
+    /* Record when 0x06000016 reads 0 (flag 0x10), but do not drop an active
+     * plugin-published View Assist record solely on that key: on Z6III C2.01
+     * real-camera video standby hits this hook with 0x06000016 == 0 and
+     * movie_state == 0 while m1 is active (va_diag=0:64:1:255:0:1:14:0:0). */
+    if (fx_z63_photo_log_context_is_photo()) {
+#if FX_Z63_DEV_DIAG
+        atomic_fetch_or_explicit(&s_va_pub_rej, 0x10u, memory_order_release);
+#endif
+    }
     uint32_t native = 0u;
     if (fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY, &native) != 1u ||
-        native != FX_Z63_VIEW_ASSIST_ON)
+        native != FX_Z63_VIEW_ASSIST_ON) {
+#if FX_Z63_DEV_DIAG
+        atomic_fetch_or_explicit(&s_va_pub_rej, 2u, memory_order_release);
+#endif
         return 0u;
-    if (!z63_svc_video_color_view_assist_record)
+    }
+    if (!z63_svc_video_color_view_assist_record) {
+#if FX_Z63_DEV_DIAG
+        atomic_fetch_or_explicit(&s_va_pub_rej, 4u, memory_order_release);
+#endif
         return 0u;
+    }
     uint32_t bytes = 0u, generation = 0u;
     const uint8_t *record =
         z63_svc_video_color_view_assist_record(&bytes, &generation);
-    if (!record || bytes != FX_Z63_VIDEO_COLOR_VA_BYTES)
+    if (!record || bytes != FX_Z63_VIDEO_COLOR_VA_BYTES) {
+#if FX_Z63_DEV_DIAG
+        atomic_fetch_or_explicit(&s_va_pub_rej, 8u, memory_order_release);
+#endif
         return 0u;
+    }
+#if FX_Z63_DEV_DIAG
+    atomic_fetch_add_explicit(&s_va_pub_hits, 1u, memory_order_release);
+#endif
     static uint64_t published_slots[3];
     uint32_t offset = table == Z63_SVC_VA_TABLE_MATRIX ? 0u :
                       table == Z63_SVC_VA_TABLE_CURVE_A ? 0x18u : 0x98u;
@@ -397,6 +472,9 @@ static uint64_t published_va_table(uint32_t table)
 
 uint64_t z63_svc_view_assist_table(FxZ63PortState *port, uint32_t table)
 {
+#if FX_Z63_DEV_DIAG
+    atomic_fetch_add_explicit(&s_va_raw_hits, 1u, memory_order_release);
+#endif
     if (!port || table >= Z63_SVC_VA_TABLE_COUNT ||
         FX_Z63_VA_INDEX > 1u || FX_Z63_VA_VARIANT > 1u)
         return 0u;

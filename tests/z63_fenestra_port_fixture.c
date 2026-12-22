@@ -3832,9 +3832,14 @@ int main(void) {
             assert(z63_menu2_select_value(slot, 2u) == 1u);
             assert(slot->value == 2u);
             assert(z63_menu2_select_value(slot, 4u) == 0u); /* out of range */
+            /* Rapid second press coalesces to the latest choice (1) instead
+             * of replaying the stale intermediate choice (2). */
+            assert(z63_menu2_select_value(slot, 1u) == 1u);
+            assert(slot->value == 1u);
+            assert(slot->event_count == 1u);
             FxZ63Menu2Event ev;
             assert(z63_menu2_next_event(&state1, grade_handle, &ev) == FX_OK);
-            assert(ev.event == FX_Z63_MENU2_CONTROL_CHOICE && ev.value == 2u);
+            assert(ev.event == FX_Z63_MENU2_CONTROL_CHOICE && ev.value == 1u);
             assert(z63_menu2_next_event(&state1, grade_handle, &ev) == FX_EMPTY);
             /* Master off hides the row: the camera serves its stock page. */
             assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_OK);

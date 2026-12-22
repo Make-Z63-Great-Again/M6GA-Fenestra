@@ -948,7 +948,20 @@ uint32_t z63_menu2_select_value(void *context, uint32_t value)
         ev = FX_Z63_MENU2_CONTROL_TOGGLE;
     } else if (slot->control == FX_Z63_MENU2_CONTROL_CHOICE ||
                slot->control == FX_Z63_MENU2_CONTROL_RADIO) {
-        if (value >= slot->option_count || slot->event_count >= Z63_MENU2_EVENTS)
+        if (value >= slot->option_count)
+            return 0u;
+        /* Coalesce back-to-back CHOICE presses to the latest selection so a
+         * slow plugin poll can never replay a stale intermediate choice or
+         * drop the newest click when the ring is full. */
+        if (slot->event_count > 0u) {
+            uint32_t last = (slot->event_head + slot->event_count - 1u) % Z63_MENU2_EVENTS;
+            if (slot->events[last].event == FX_Z63_MENU2_CONTROL_CHOICE) {
+                slot->events[last].value = value;
+                slot->value = value;
+                return 1u;
+            }
+        }
+        if (slot->event_count >= Z63_MENU2_EVENTS)
             return 0u;
     } else {
         return 0u;
@@ -1334,7 +1347,23 @@ uint32_t z63_menu2_list_select(FxZ63PortState *port, FxZ63Menu2Slot *slot,
         return 0u;
     list_lock();
     FxZ63Menu2ListBuf *buf = list_find_locked(slot->text_slot);
-    if (!buf || index >= buf->total || slot->event_count >= Z63_MENU2_EVENTS) {
+    if (!buf || index >= buf->total) {
+        list_unlock();
+        return 0u;
+    }
+    /* Coalesce consecutive list selections so a slow plugin poll never
+     * replays stale intermediate items or drops the newest pick. */
+    if (slot->event_count > 0u) {
+        uint32_t last = (slot->event_head + slot->event_count - 1u) % Z63_MENU2_EVENTS;
+        if (slot->events[last].event == FX_Z63_MENU2_CONTROL_LIST) {
+            slot->events[last].value = index;
+            buf->selected = index;
+            slot->value = index;
+            list_unlock();
+            return 1u;
+        }
+    }
+    if (slot->event_count >= Z63_MENU2_EVENTS) {
         list_unlock();
         return 0u;
     }

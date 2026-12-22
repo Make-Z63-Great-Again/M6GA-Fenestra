@@ -985,7 +985,11 @@ static void test_sdk(void) {
     FxFileInfo info;
     memcpy(&info, reply.data, sizeof(info));
     assert(reply.bytes == sizeof(info) && info.abi == 1u);
-    assert(info.operations == ((1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) | (1u << FX_FILE_CLOSE) | (1u << FX_FILE_QUERY)));
+    assert(info.operations == ((1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) |
+                               (1u << FX_FILE_CLOSE) | (1u << FX_FILE_QUERY) |
+                               (1u << FX_FILE_DIRECTORY_OPEN) |
+                               (1u << FX_FILE_DIRECTORY_NEXT) |
+                               (1u << FX_FILE_DIRECTORY_CLOSE)));
 
     FxFileRequest file = {.mode = FX_FILE_WRITE_TRUNCATE, .name = "A:/NLOADER/APPS/Z63P.CFG"};
     assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_OPEN, &file, sizeof(file), &reply) == FX_CAPABILITY);

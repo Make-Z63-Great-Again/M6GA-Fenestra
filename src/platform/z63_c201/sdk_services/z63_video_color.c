@@ -993,6 +993,18 @@ int z63_svc_video_color_ui_command(uint32_t op, uint32_t arg0)
     }
     if (!locked)
         return 0;
+    /* Coalesce queued UI_SCAN requests so repeated menu opens cannot flood
+     * the 8-slot mailbox and drop subsequent user selections. */
+    if (op == FX_Z63_VIDEO_COLOR_UI_SCAN) {
+        for (uint32_t idx = s_ui_head; idx != s_ui_tail;
+             idx = (idx + 1u) % UI_COMMANDS) {
+            if (s_ui_commands[idx].op == FX_Z63_VIDEO_COLOR_UI_SCAN) {
+                s_ui_commands[idx].arg0 = arg0;
+                lock_release();
+                return 1;
+            }
+        }
+    }
     uint32_t next = (s_ui_tail + 1u) % UI_COMMANDS;
     if (next == s_ui_head) {
         lock_release();
