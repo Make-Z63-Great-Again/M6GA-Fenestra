@@ -59,6 +59,10 @@ or the source file.
   if the other compiler also keeps that value in `x20`.
 * **Split addresses.** MOVZ/MOVK pairs in assembly are moved by the experiment
   tool. Pairs emitted by separate calls in C are not.
+* **Repeated stock instructions.** A route handler in assembly often repeats the
+  instruction it displaced. If that instruction loads half of an address, the
+  handler still carries the old half. `displaced_words_changed` in `RETARGET.json`
+  lists these sites.
 * **Unused areas.** A free area of C2.01 that is also empty in the new image is
   reported as ambiguous on purpose. Whether it is mapped and unused must be proven.
 * **Behaviour.** An address can be right and the feature still wrong.
@@ -85,8 +89,13 @@ that was checked by hand, `--shift-ids` renumbers an id range in named files.
 `host/z63_*_preimages.py` files then read menus, texts and call targets in the new
 image by meaning, which is a second opinion on the moved addresses.
 
-Status: Z6III C2.00 is an experiment and not a target of this repository. Zf 3.01
-was only searched; no Port was built for it. Nothing here was run on a camera.
+Status: Z6III C2.00 is an experiment and not a target of this repository. Its Loader
+and Port built from such a copy start in the emulator, install all routes, show the
+Fenestra row in the Setup menu and give every route back at power-off. No feature
+was used there. Many records are 8 bytes shorter in C2.00, and the C code still has
+the C2.01 field offsets, so features that read or write such a record are wrong
+until that is changed. Zf 3.01 was only searched; no Port was built for it. Nothing
+here was run on a camera.
 
 ## Tests without firmware
 

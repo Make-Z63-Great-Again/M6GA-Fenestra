@@ -34,14 +34,17 @@ INTEGER = re.compile(r'(?<![0-9A-Za-z_])(0[xX][0-9a-fA-F]+|[1-9][0-9]*)(?![0-9A-
 ID = re.compile(r'(?<![0-9A-Za-z_])0[xX]([0-9a-fA-F]{4})([uU]?)(?![0-9A-Za-z])')
 
 
-PAIR = re.compile(r'(movz?\s+(x\d+),\s*#)(\w+)(\s+movk\s+\2,\s*#)(\w+)(,\s*lsl #16)(?:(\s+movk\s+\2,\s*#)(\w+)(,\s*lsl #32))?')
+# The two instructions can also stand in two Python strings of a source generator.
+GAP = r"""["',\s]+"""
+PAIR = re.compile(r'(movz?\s+(x\d+),\s*#)(\w+)(' + GAP + r'movk\s+\2,\s*#)(\w+)(,\s*lsl #16)'
+                  r'(?:(' + GAP + r'movk\s+\2,\s*#)(\w+)(,\s*lsl #32))?')
 
 
 class Retarget:
     def __init__(self, reference, target):
         self.old, self.new = reference, target
         self.matcher = Matcher(Image(reference), Image(target))
-        self.answers, self.stale = {}, []
+        self.answers, self.stale, self.displaced = {}, [], {}
         # The menu and settings tables name the start of the initialised data block.
         self.block = {image: image.runtime_delta() for image in (self.matcher.source, self.matcher.target)}
 
@@ -80,6 +83,10 @@ class Retarget:
             blob = self.bytes_at(self.old, self.matcher.source, address, 4)
             if len(blob) == 4 and struct.unpack('<I', blob)[0] == value:
                 moved, = struct.unpack('<I', self.bytes_at(self.new, self.matcher.target, self.carry(address), 4))
+                # Branches and ADRP change with every link. Another changed word is
+                # an instruction that a handler may repeat with the old number.
+                if moved != value and value & 0x7c000000 != 0x14000000 and value & 0x9f000000 != 0x90000000:
+                    self.displaced[f'{address:#x}'] = [f'{value:08x}', f'{moved:08x}']
                 return match.group(0)[:match.start(2) - match.start()] + f'{moved:08x}' + \
                     match.group(0)[match.end(2) - match.start():]
             return match.group(0)
@@ -175,7 +182,8 @@ def main(argv=None) -> int:
               for a, r in sorted(work.answers.items()) if r['status'] in ('ambiguous', 'missing')}
     (out / 'RETARGET.json').write_text(json.dumps(dict(
         target=args.target, status='experiment, not a supported target', addresses=len(work.answers),
-        base=hex(BASE), unsure=unsure, stale=work.stale), indent=1) + '\n', encoding='utf-8')
+        base=hex(BASE), unsure=unsure, stale=work.stale,
+        displaced_words_changed=work.displaced), indent=1) + '\n', encoding='utf-8')
     print(len(work.answers), 'addresses,', len(unsure), 'unsure,', len(work.stale), 'digests kept')
     return 0
 

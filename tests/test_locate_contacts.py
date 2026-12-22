@@ -187,7 +187,7 @@ class RetargetTests(unittest.TestCase):
 
         def word(image, at):
             return struct.unpack_from('<I', image, at - BASE)[0]
-        source = '("x", {0:#x}, {1:#x}, "{2}"),\n({0:#x}, 0x{3:08x})\nmovz x9, #{4:#x}\n    movk x9, #{5:#x}, lsl #16\n'
+        source = '("x", {0:#x}, {1:#x}, "{2}"),\n({0:#x}, 0x{3:08x})\nmovz x9, #{4:#x}\n    movk x9, #{5:#x}, lsl #16\n"movz x3,#{4:#x}",\n  "movk x3,#{5:#x},lsl #16"\n'
         text = source.format(a, size, digest(self.old[0], a), word(self.old[0], a), a & 0xffff, a >> 16)
         want = source.format(b, size, digest(self.new[0], b), word(self.new[0], b), b & 0xffff, b >> 16)
         self.assertEqual(self.work.text('x.py', text, None), want)
