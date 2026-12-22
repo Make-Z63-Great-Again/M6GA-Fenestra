@@ -188,11 +188,11 @@ uint32_t fx_z63_log_nctg_tone_tag(void *src, void *dst)
 
 uint32_t fx_z63_log_nctg_pc_name(void *src, void *dst)
 {
+    /* Call stock first: 0x40707EA8 copies the 20-byte PictureControl name
+     * from src+0x300 into dst+0x360 (overwriting anything written before it). */
+    uint32_t rc = fx_z63_log_stock_nctg_name ? fx_z63_log_stock_nctg_name(src, dst) : 0u;
     uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
     const char *label = NULL;
-    char saved[16];
-    uint8_t *name_field = NULL;
-    uint32_t rc;
 
     if (dst && type == Z63_LOG_TYPE_SLOG3)
         label = k_label_slog3;
@@ -200,22 +200,13 @@ uint32_t fx_z63_log_nctg_pc_name(void *src, void *dst)
         label = k_label_log3g10;
 
     if (label) {
-        name_field = (uint8_t *)dst + 0x360u;
-        for (uint32_t i = 0u; i < 16u; ++i)
-            saved[i] = (char)name_field[i];
+        uint8_t *name_field = (uint8_t *)dst + 0x360u;
         uint32_t i = 0u;
-        for (; label[i] && i < 15u; ++i)
+        for (; label[i] && i < 19u; ++i)
             name_field[i] = (uint8_t)label[i];
-        for (; i < 16u; ++i)
+        for (; i < 20u; ++i)
             name_field[i] = 0u;
         atomic_fetch_add_explicit(&s_nctg_name_hits, 1u, memory_order_relaxed);
-    }
-
-    rc = fx_z63_log_stock_nctg_name ? fx_z63_log_stock_nctg_name(src, dst) : 0u;
-
-    if (name_field) {
-        for (uint32_t i = 0u; i < 16u; ++i)
-            name_field[i] = (uint8_t)saved[i];
     }
     return rc;
 }

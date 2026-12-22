@@ -32,8 +32,11 @@ uint32_t fx_z63_log_stock_nctg_name(void *src, void *dst)
 {
     (void)src;
     g_stock_name_calls++;
-    memcpy(g_last_nctg_name, (const uint8_t *)dst + 0x360u, 16u);
-    g_last_nctg_name[16] = '\0';
+    /* Real C2.01 0x40707EA8 copies 20 bytes from src+0x300 into dst+0x360. */
+    memset((uint8_t *)dst + 0x360u, 0, 20u);
+    memcpy((uint8_t *)dst + 0x360u, "N-LOG", 6u);
+    memcpy(g_last_nctg_name, (const uint8_t *)dst + 0x360u, 20u);
+    g_last_nctg_name[20] = '\0';
     return 1u;
 }
 
@@ -102,21 +105,23 @@ int main(void)
     assert(fx_z63_log_prores_kc_filter(2u) == 2u);
     assert(strcmp(fx_z63_log_label_filter("N-Log"), "Log3G10") == 0);
 
-    /* 5. NCTG tone_tag and non-destructive pc_name swap. */
+    /* 5. NCTG tone_tag and post-stock 20-byte pc_name overwrite. */
     uint8_t nctg_dst[0x380] = {0};
-    memcpy(nctg_dst + 0x360, "N-LOG", 6u);
     g_stock_tag_value = 2u;
     assert(fx_z63_log_nctg_tone_tag(NULL, nctg_dst) == 1u);
     assert(*(uint32_t *)(nctg_dst + 0xB0) == 1u);
     assert(fx_z63_log_nctg_pc_name(NULL, nctg_dst) == 1u);
-    assert(strcmp(g_last_nctg_name, "Log3G10") == 0);
-    /* Caller buffer restored verbatim. */
-    assert(strcmp((const char *)(nctg_dst + 0x360), "N-LOG") == 0);
+    assert(strcmp(g_last_nctg_name, "N-LOG") == 0);
+    assert(strcmp((const char *)(nctg_dst + 0x360), "Log3G10") == 0);
 
     fx_z63_log_pipeline_sync(1u);
     assert(fx_z63_log_nctg_pc_name(NULL, nctg_dst) == 1u);
-    assert(strcmp(g_last_nctg_name, "S-Log3") == 0);
+    assert(strcmp((const char *)(nctg_dst + 0x360), "S-Log3") == 0);
+
+    fx_z63_log_pipeline_sync(0u);
+    assert(fx_z63_log_nctg_pc_name(NULL, nctg_dst) == 1u);
     assert(strcmp((const char *)(nctg_dst + 0x360), "N-LOG") == 0);
+    fx_z63_log_pipeline_sync(1u);
 
     /* 6. Diag snapshot reflects live hits. */
     FxZ63LogPipelineDiag d = {0};
@@ -126,7 +131,7 @@ int main(void)
     assert(d.prores_kc_hits == 1u && d.prores_copy_hits == 1u);
     assert(d.nctg_tag_hits == 1u && d.nctg_name_hits == 2u);
     assert(d.label_hits == 2u);
-    assert(g_stock_tag_calls == 1u && g_stock_name_calls == 2u);
+    assert(g_stock_tag_calls == 1u && g_stock_name_calls == 3u);
 
     puts("log_pipeline fixture: ok");
     return 0;
