@@ -78,7 +78,14 @@
 #define Z63_VA_R3D_CONT_BACK       0x403526ACULL
 #define Z63_VA_R3D_TEMPLATE_NRAW   0x42B71590ULL
 
-/* C2.01 H.265 Log3G10 (#13) sites */
+/* C2.01 H.265 Log3G10 (#13) sites.
+ * Minimal 3-site bl-memcpy curve swap (keeps stock N-Log template/PCID/colr):
+ *   - 0x411272D0: bl memcpy for slot 1 (+0xbe6) inside 0x41127250; swaps x1,
+ *     x22, x19, x20 when x1 == 0xA029E93CC (stock N-Log row 0).
+ *   - 0x411216B4 / 0x411258D4: bl memcpy for seventh slot (+0x16a2); swaps x1
+ *     when x1 == 0xA029EA808 (stock N-Log row 1). */
+#define Z63_VA_LOG3G10_RGB_COPY    0x411272D0ULL
+#define Z63_VA_LOG3G10_NLOG_ROW0   0xA029E93CCULL
 #define Z63_VA_LOG3G10_PC_ID       0xA029988F4ULL
 #define Z63_VA_LOG3G10_MEMCPY      0x4163B5C0ULL
 #define Z63_VA_LOG3G10_TPL_NLOG    0x441D4464ULL

@@ -133,7 +133,7 @@ static void mock_log_reset(void)
 {
     static const uint32_t k_stock_words[MOCK_SLOT_COUNT] = {
         0x7100091Fu, 0x9A890179u, 0x12003C08u, 0x7107D41Fu, 0x540000A1u,
-        0x12003C08u, 0x12003C08u, 0xA9BD5FFEu, 0x941467C3u, 0x9414573Bu,
+        0x12003C08u, 0x12003C08u, 0x941450BCu, 0x941467C3u, 0x9414573Bu,
         0xB40000E0u, 0xF81E0FFEu, 0xF2E0000Du
     };
     static const uint64_t k_slot_va[MOCK_SLOT_COUNT] = {
@@ -141,7 +141,7 @@ static void mock_log_reset(void)
         Z63_VA_LOG3G10_MAP_ENTRY,
         Z63_VA_LOG3G10_TPL_SITE + 0u, Z63_VA_LOG3G10_TPL_SITE + 4u,
         Z63_VA_LOG3G10_E4084_ENTRY, Z63_VA_LOG3G10_E2BE8_ENTRY,
-        Z63_VA_LOG3G10_CURVE_ENTRY,
+        Z63_VA_LOG3G10_RGB_COPY,
         Z63_VA_LOG3G10_NLG_A_ENTRY, Z63_VA_LOG3G10_NLG_B_ENTRY,
         Z63_VA_LOG3G10_COLR_LEN, Z63_VA_LOG3G10_COLR_PAY,
         Z63_VA_LOG3G10_GAMUT_ENTRY
@@ -464,18 +464,26 @@ static void test_color_lifecycle_and_commit(void)
     assert(z63_svc_log_curve_verify_slots(&mock_io, FX_Z63_LOG_SLOG3) == 0);
     for (uint32_t i = 0u; i < FX_Z63_VIDEO_COLOR_POINTS; ++i)
         assert(cave_curve_at(1u, i) == curve.curve[i]);
-    assert(memcmp(&mock_caves[1][0x408u], "C1CURVE", 7u) == 0);
     {
         const uint64_t base = Z63_VA_LOG3G10_CAVE + 0x800ULL;
-        assert(cave_word_at(1u, 0x27cu) ==
-               a64_b(base + 0x27cu, Z63_VA_LOG3G10_CURVE_CONT));
-        assert(cave_word_at(1u, 0x37cu) == 0u);
-        assert(cave_word_at(1u, 0x3fcu) ==
-               a64_b(base + 0x3fcu, Z63_VA_LOG3G10_COLR_PAY_C));
-        uint64_t counts = 0u;
-        for (uint32_t i = 0u; i < 8u; ++i)
-            counts |= (uint64_t)mock_caves[1][0x510u + i] << (8u * i);
-        assert(counts != 0u);
+        assert((mock_slots[7].value >> 26) == 0x25u);
+        assert((mock_slots[8].value >> 26) == 0x25u);
+        assert((mock_slots[9].value >> 26) == 0x25u);
+        assert(mock_slots[7].value ==
+               a64_bl(Z63_VA_LOG3G10_RGB_COPY, base + 0x180ULL));
+        assert(mock_slots[8].value ==
+               a64_bl(Z63_VA_LOG3G10_NLG_A_ENTRY, base + 0x280ULL));
+        assert(mock_slots[9].value ==
+               a64_bl(Z63_VA_LOG3G10_NLG_B_ENTRY, base + 0x2C0ULL));
+        assert(cave_word_at(1u, 0x1bcu) ==
+               a64_b(base + 0x1bcu, Z63_VA_LOG3G10_MEMCPY));
+        assert(cave_word_at(1u, 0x290u) ==
+               a64_b(base + 0x290u, Z63_VA_LOG3G10_MEMCPY));
+        assert(cave_word_at(1u, 0x2d0u) ==
+               a64_b(base + 0x2d0u, Z63_VA_LOG3G10_MEMCPY));
+        assert(mock_slots[0].value == 0x7100091Fu);
+        assert(mock_slots[10].value == 0xB40000E0u);
+        assert(mock_slots[11].value == 0xF81E0FFEu);
     }
     assert(mock_slots[12].value == 0xF2E0000Du);
     uint32_t va_record_bytes = 0u, va_generation = 0u;
@@ -562,7 +570,7 @@ static void test_color_preconditions_and_busy(void)
     mock_tone_values[2] = 1u;
 
     /* Slot preimage mismatch fails closed before tone is touched. */
-    mock_slots[0].value ^= 1u;
+    mock_slots[7].value ^= 1u;
     FxZ63VideoColorCommit commit;
     uint32_t commit_bytes = make_commit(&commit, FX_Z63_VIDEO_COLOR_FILE_H265_10,
                                         FX_Z63_LOG_LOG3G10, 2u, 0u);
@@ -570,7 +578,7 @@ static void test_color_preconditions_and_busy(void)
                     FX_Z63_VIDEO_COLOR_COMMIT, &commit, commit_bytes, 0)
            == FX_INTEGRITY);
     assert(mock_tone_values[2] == 1u);
-    mock_slots[0].value ^= 1u;
+    mock_slots[7].value ^= 1u;
 
     /* APP_READY and module admission gate every write. */
     atomic_store_explicit(&host_port.app_ready, 0u, memory_order_release);

@@ -55,11 +55,19 @@ class LogDiagTests(unittest.TestCase):
     def test_m1_probe_slot_is_not_installed(self):
         preload = (ROOT / "src/platform/z63_c201/assets/log_preload.c").read_text(
             encoding="utf-8")
-        self.assertIn("#define LOG3G10_SLOT_COUNT 12u", preload)
-        self.assertNotIn(
-            "s[10] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_GAMUT_ENTRY", preload)
-        self.assertIn("Z63_VA_LOG3G10_COLR_LEN", preload)
-        self.assertIn("a64_cmp_imm(8u, 2u)", preload)
+        self.assertIn("#define LOG3G10_SLOT_COUNT 3u", preload)
+        self.assertNotIn("Z63_VA_LOG3G10_GAMUT_ENTRY", preload.split("build_log_type_cave")[0])
+        self.assertNotIn("Z63_VA_LOG3G10_TONE_SITE", preload)
+        self.assertNotIn("Z63_VA_LOG3G10_COLR_LEN", preload)
+        self.assertNotIn("Z63_VA_LOG3G10_COLR_PAY", preload)
+        # All three bl-memcpy call sites MUST be patched with a64_bl (never a64_b),
+        # otherwise memcpy returns before the call and loops infinitely on frame 1.
+        self.assertIn("a64_bl(Z63_VA_LOG3G10_RGB_COPY", preload)
+        self.assertIn("a64_bl(Z63_VA_LOG3G10_NLG_A_ENTRY", preload)
+        self.assertIn("a64_bl(Z63_VA_LOG3G10_NLG_B_ENTRY", preload)
+        self.assertNotIn("a64_b(Z63_VA_LOG3G10_RGB_COPY", preload)
+        self.assertNotIn("a64_b(Z63_VA_LOG3G10_NLG_A_ENTRY", preload)
+        self.assertNotIn("a64_b(Z63_VA_LOG3G10_NLG_B_ENTRY", preload)
 
 
 if __name__ == "__main__":

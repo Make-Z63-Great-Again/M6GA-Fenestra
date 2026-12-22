@@ -9,15 +9,11 @@ typedef struct {
     uint32_t site,before,link,reserved;
 } FxPortRoute;
 
-/* log.type 10 active code sites + dormant M1 page + 2 caves; same remap rule. */
+/* log.type 3 active bl-memcpy sites + 2 caves; same remap rule. */
 static const uintptr_t k_log_pages[] = {
-    0x410a1000u, /* 0x410A1BE4 tpl */
-    0x410a2000u, /* 0x410A248C tone, 0x410A2BE8 e2be8 */
-    0x410a4000u, /* 0x410A4084 e4084, 0x410A47A0 map */
-    0x41127000u, /* 0x41127250 curve */
-    0x41121000u, /* 0x411216B4 nlg_a */
-    0x41125000u, /* 0x411258D4 nlg_b */
-    0x4111d000u, /* 0x4111D12C gamut probe */
+    0x41127000u, /* 0x411272D0 rgb_copy bl memcpy */
+    0x41121000u, /* 0x411216B4 nlg_a bl memcpy */
+    0x41125000u, /* 0x411258D4 nlg_b bl memcpy */
     0x416f1000u, /* 0x416F1000 log3g10 cave, 0x416F1800 slog3 cave */
 };
 
