@@ -247,7 +247,7 @@ int fx_z63_opengate_fix_nraw_header(uintptr_t address, uint32_t kind) {
                      kind != FX_Z63_NRAW_OPENGATE_6K))
         return 0;
     uint8_t *buf = (uint8_t *)og_addr(address);
-    if (og_be32(buf) != OG_NRAW_BUFFER_SIZE ||
+    if (og_be32(buf) < OG_NRAW_BUFFER_SIZE ||
         og_fourcc(buf + 4u) != OG_FOURCC('N', 'R', 'A', 'W') ||
         og_be32(buf + 8u) != 12u ||
         og_fourcc(buf + 12u) != OG_FOURCC('N', 'R', 'F', 'M'))
