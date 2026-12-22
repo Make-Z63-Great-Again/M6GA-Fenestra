@@ -480,6 +480,30 @@ static int video_pair(uint32_t key, uint32_t type, uint32_t tone) {
     return (result & 1u) && video_get(keys[0]) == type && video_get(key) == tone;
 }
 
+#if defined(__aarch64__)
+extern const FxZ63LogDisplayConfig *z63_svc_video_color_log_display_config(uint32_t *generation) __attribute__((weak));
+
+/* Wait briefly for the worker to publish the selected curve and HUD badge
+ * before returning to Live View, so the first preview transition shows the
+ * new state without requiring a second MENU enter/exit cycle. */
+static void video_wait_display_sync(uint32_t start_gen, uint32_t want) {
+    if (!z63_svc_video_color_log_display_config)
+        return;
+    for (uint32_t i = 0u; i < 80u; ++i) {
+        uint32_t gen = 0u;
+        const FxZ63LogDisplayConfig *cfg = z63_svc_video_color_log_display_config(&gen);
+        if (want == 0u) {
+            if (!cfg || cfg->selected == 0u)
+                return;
+        } else if (gen != start_gen && cfg && cfg->selected == want) {
+            return;
+        }
+        if (fx_z63_item51_record_busy() || fx_card_boot_wait_ms(0, 5u) != FX_OK)
+            return;
+    }
+}
+#endif
+
 static void video_pick(FxNativePage **nav) {
     FxZ63Menu *s = menu_state();
     if (!s || !nav || *nav != &s->tones.page || s->video_fault ||
@@ -519,14 +543,32 @@ static void video_pick(FxNativePage **nav) {
     if (log != 0u) {
         if (!tslot || log >= tslot->option_count || fx_z63_item51_record_busy())
             return;
+#if defined(__aarch64__)
+        uint32_t start_gen = 0u;
+        if (z63_svc_video_color_log_display_config)
+            (void)z63_svc_video_color_log_display_config(&start_gen);
+#endif
         /* Single authoritative menu2 event (coalesced in z63_menu2_select_value);
          * avoid dual-enqueueing UI_SELECT_LOG which could race across poll cadences. */
-        (void)z63_menu2_select_value(tslot, log);
+        if (z63_menu2_select_value(tslot, log)) {
+#if defined(__aarch64__)
+            video_wait_display_sync(start_gen, log);
+#endif
+        }
         return;
     }
     if (tslot) {
         if (tone == 2u) {
-            (void)z63_menu2_select_value(tslot, 0u);
+#if defined(__aarch64__)
+            uint32_t start_gen = 0u;
+            if (z63_svc_video_color_log_display_config)
+                (void)z63_svc_video_color_log_display_config(&start_gen);
+#endif
+            if (z63_menu2_select_value(tslot, 0u)) {
+#if defined(__aarch64__)
+                video_wait_display_sync(start_gen, 0u);
+#endif
+            }
             return;
         }
         /* Switching to stock SDR/Vivid: update displayed value directly without
