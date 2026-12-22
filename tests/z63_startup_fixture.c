@@ -117,9 +117,9 @@ void fx_card_port_quiesce(void) {}
 void fx_card_port_uninstall(void) {}
 int fx_card_port_wait_attach_idle(uint32_t max_ms) { (void)max_ms; return 1; }
 static uint32_t uninstalls;
-int fx_z63_port_shutdown_pending(void);
-uint32_t fx_z63_port_hot_resume_count(void);
-void fx_card_port_uninstall_ex(uint32_t f, uint32_t a, int idle) { (void)f; (void)a; (void)idle; ++uninstalls; }
+static uint32_t menu_uninstalls,menus_at_uninstall;
+uint32_t fx_z63_menu_uninstall(FxZ63PortState *owner) { (void)owner; ++menu_uninstalls; return 7u; }
+void fx_card_port_uninstall_ex(uint32_t f, uint32_t a, int idle) { (void)f; (void)a; (void)idle; ++uninstalls; menus_at_uninstall=menu_uninstalls; }
 void *fx_card_boot_allocate(void *ctx, uint32_t bytes) {
     (void)ctx;
     void *allocation = malloc(bytes);
@@ -934,45 +934,31 @@ int main(int argc, char **argv) {
     fx_z63_startup_maintenance(port);
     assert(!menu_calls);
 
-    /* Power-off cancelled by switching back on: the Port only pauses. */
+    /* ev 8 gives everything back at once: stock menu roots, then routes. What
+     * follows (completed power-off or a cancel) must not touch the card, start
+     * anything or uninstall again. */
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
     event(FX_BOOT_APP_READY);
     assert(atomic_load(&port->app_ready));
-    const uint32_t resumes=fx_z63_port_hot_resume_count();
-    uninstalls=0u;
-    for(uint32_t round=0u;round<3u;++round) {
-        event(FX_BOOT_SHUTDOWN);
-        assert(!aborted && !uninstalls && fx_z63_port_shutdown_pending());
-        const uint32_t ticks=bootrec_writes;
+    uninstalls=menu_uninstalls=0u;
+    event(FX_BOOT_SHUTDOWN);
+    assert(aborted && uninstalls==1u && menu_uninstalls==2u && menus_at_uninstall==2u);
+    const uint32_t recs_before=bootrec_writes, wrote_before=(uint32_t)writes, menus_before=(uint32_t)menu_calls;
+    static const uint32_t later_events[]={27u,63u,15u,12u,9u,13u,64u,16u};
+    for(uint32_t i=0u;i<sizeof(later_events)/sizeof(later_events[0]);++i) {
+        event(later_events[i]);
         clock_ms+=60000u;
         fx_z63_startup_maintenance(port);
-        assert(bootrec_writes==ticks);
-        event(27u);
-        assert(!fx_z63_port_media_removed());
-        event(round&1u ? 9u : 12u);
-        assert(!aborted && !uninstalls && !fx_z63_port_shutdown_pending());
-        assert(fx_z63_port_hot_resume_count()==resumes+round+1u);
-        fx_z63_startup_maintenance(port);
-        assert(bootrec_writes==ticks);
-        clock_ms+=5000u;
-        fx_z63_startup_maintenance(port);
-        assert(bootrec_writes==ticks+1u);
-        event(15u);
-        assert(!aborted && !uninstalls);
     }
-    /* Power-off that completes: one full uninstall at ev 15. */
-    event(FX_BOOT_SHUTDOWN);
-    event(15u);
-    assert(aborted && uninstalls==1u && !fx_z63_port_shutdown_pending());
-    event(12u);
-    assert(uninstalls==1u && fx_z63_port_hot_resume_count()==resumes+3u);
+    assert(aborted && uninstalls==1u && menu_uninstalls==2u && menus_at_uninstall==2u);
+    assert(bootrec_writes==recs_before && (uint32_t)writes==wrote_before && (uint32_t)menu_calls==menus_before);
 
-    /* Power-off before the boot settled still uninstalls at once. */
+    /* The same when the power-off comes before APP_READY. */
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
-    uninstalls=0u;
+    uninstalls=menu_uninstalls=0u;
     event(FX_BOOT_SHUTDOWN);
-    assert(aborted && uninstalls==1u && !fx_z63_port_shutdown_pending());
+    assert(aborted && uninstalls==1u && menu_uninstalls==2u && menus_at_uninstall==2u);
     return 0;
 }

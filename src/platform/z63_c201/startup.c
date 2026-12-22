@@ -26,8 +26,6 @@ extern int fx_z63_stock_menu_ready(void) __attribute__((weak));
 extern int fx_z63_item51_record_busy(void) __attribute__((weak));
 extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_boot_pkg_sync_poll(FxZ63PortState *) __attribute__((weak));
-extern int fx_z63_port_shutdown_pending(void) __attribute__((weak));
-extern uint32_t fx_z63_port_hot_resume_count(void) __attribute__((weak));
 extern int fx_z63_port_card_quiet(const FxZ63PortState *) __attribute__((weak));
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -90,9 +88,6 @@ static int port_ready(FxZ63PortState *state);
 
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
-    /* Power-off in progress: touch neither the card nor the UI until it is
-     * cancelled or completed. */
-    if (fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) return;
     if (state) fx_z63_startup_poll_workers(state);
     if (state && !atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
         fx_z63_port_run_app_ready_once) {
@@ -194,7 +189,6 @@ extern int fx_card_port_attachment_ready(void);
 
 static int ready(void) {
     return !fx_card_port_boot_aborted() &&
-        !(fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) &&
         fx_card_port_card_mounted();
 }
 
@@ -632,8 +626,6 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
             }
         }
     }
-    pos = bootrec_str(out, pos, cap, " pc_hr=");
-    pos = bootrec_u32(out, pos, cap, fx_z63_port_hot_resume_count ? fx_z63_port_hot_resume_count() : 0u);
     pos = bootrec_str(out, pos, cap, "\r\n");
     const uint32_t rcount = fx_z63_plugin_result_count(state);
     for (uint32_t i = 0u; i < rcount && pos < cap; ++i) {

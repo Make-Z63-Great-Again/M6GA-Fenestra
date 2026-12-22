@@ -119,9 +119,7 @@ void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *port) {
 
 static int sync_aborted_for(const FxZ63PortState *port) {
     extern void fx_z63_startup_diag(FxZ63StartupDiag *) __attribute__((weak));
-    extern int fx_z63_port_shutdown_pending(void) __attribute__((weak));
     if (!port) return 1;
-    if (fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) return 1;
     if (!atomic_load_explicit(&port->app_ready, memory_order_acquire)) return 1;
     if (fx_z63_startup_diag) {
         FxZ63StartupDiag sd;
