@@ -447,11 +447,6 @@ uint32_t fx_z63_photo_tools_display_area(const FxZ63PortState *port) {
         : (stock_area(r->image_area) ? r->image_area : FX_Z63_PHOTO_AREA_FX);
 }
 
-int fx_z63_photo_tools_menu_action(uint32_t action) {
-    if (!action || action > FX_Z63_PT_ACT_AREA_ENTER) return 0;
-    return fx_z63_worker_action_feature(FX_Z63_MENU_FEATURE_PHOTO_TOOLS, action);
-}
-
 int fx_z63_photo_tools_sdr_heif(const FxZ63PortState *port) {
     return port && fx_z63_photo_tools_sdr_menu_allowed(port) &&
         atomic_load_explicit(&port->photo.sdr_heif, memory_order_acquire) != 0u;

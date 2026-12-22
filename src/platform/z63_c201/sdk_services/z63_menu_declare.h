@@ -136,4 +136,10 @@ void z63_menu2_prune_missing(FxZ63PortState *port,
                              uint32_t present_count);
 void z63_menu2_refresh_cached(FxZ63PortState *port);
 
+/* Generic stock-page override registry. Port hook modules that own a cloned
+ * stock page (outside Setup/Category/Option) register by page id so menu.c
+ * never references any feature module by name. Passing fn == 0 unregisters. */
+typedef FxNativePage *(*FxZ63PageOverrideFn)(FxZ63PortState *port, uint32_t page_id);
+int fx_z63_menu_register_page_override(uint32_t page_id, FxZ63PageOverrideFn fn);
+
 #endif

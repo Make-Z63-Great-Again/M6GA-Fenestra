@@ -5,8 +5,6 @@
 #include "fenestra_gate.h"
 #include "port.h"
 #include "menu_layout.h"
-#include "photo_menu.h"
-#include "photo_tools.h"
 #include "nraw.h"
 #include "item51_runtime.h"
 #include "log_interlock.h"
@@ -16,8 +14,6 @@
 #include "z63_feature_catalog.h"
 #include "zh_font_loader.h"
 #include "save_diag.h"
-#include "sdk_services/z63_af_overlay.h"
-#include "sdk_services/z63_af_overlay_menu_hook.h"
 #include "sdk_services/z63_dehaze.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu_internal.h"
@@ -43,16 +39,30 @@ extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
 #define MONITOR_EVENTS_ADDRESS UINT64_C(0x43b497a0)
 #define MONITOR_CALLBACKS UINT64_C(0xa028f6cb0)
 #define MONITOR_ROW29_EVENTS UINT64_C(0x43b827e8)
-#define FRAME_PAGE_ADDRESS UINT64_C(0xa02909450)
-#define FRAME_DESCRIPTOR UINT64_C(0xa028cb270)
-#define FRAME_HEADER UINT64_C(0x43cb6138)
-#define FRAME_ROWS_ADDRESS UINT64_C(0x43cb628c)
-#define FRAME_EVENTS_ADDRESS UINT64_C(0x43cb7860)
-#define FRAME_CALLBACKS UINT64_C(0xa028f5900)
-#define FRAME_PAGE_ID 0x118u
 #define FONT_ROOT UINT64_C(0xa0305f980)
 #define ATTRIBUTE_ROOT UINT64_C(0xa0305f990)
 #define NRAW_FILE_TYPE_ADDRESS UINT64_C(0xa03f0eee0)
+#define MENU2_OPT_PAGE 0x700Du
+#define MENU2_OWN_PAGE 0x701du
+#define ATTACH_SPEC_COUNT 4u
+#define ATTACH_MAX_ROWS 8u
+#define ATTACH_MAX_OPS 4u
+#define MENU_PAGE_OVERRIDE_CAP 4u
+
+typedef struct {
+    uint32_t place;
+    uint32_t page_id;
+    uint32_t sig;
+    uint32_t op_count;
+    uint32_t op_row_ids[ATTACH_MAX_OPS];
+    uint32_t op_row_pos[ATTACH_MAX_OPS];
+    FxZ63Menu2Slot *op_slots[ATTACH_MAX_OPS];
+    FxNativePage page;
+    FxNativeDescriptor descriptor;
+    FxNativeRow rows[ATTACH_MAX_ROWS];
+    uintptr_t events[ATTACH_MAX_ROWS];
+    FxNativeEvent handlers[ATTACH_MAX_OPS][FX_Z63_MENU_HANDLER_EVENTS];
+} FxZ63AttachedPage;
 
 typedef struct {
     FxNativeDescriptor descriptor;
@@ -97,23 +107,12 @@ typedef struct {
     const uintptr_t *stock_sound_events;
     uint32_t sound_installed;
     uint32_t sound_active;
-    FxNativePage af_page;
-    FxNativeDescriptor af_descriptor;
-    FxNativeRow af_rows[9];
-    uintptr_t af_events[9];
-    FxZ63PhotoImageAreaMenu image_area_menu;
-    FxZ63PhotoAreaMenu area_menu;
-    FxZ63PhotoToneMenu tone_menu;
-    FxNativeMenu sdr_menu;
-    const FxNativePage *photo_stock_image, *photo_stock_area, *photo_stock_tone;
-    uint32_t photo_installed;
     VideoList files, tones;
     uint32_t video_ready, video_fault;
-    FxNativePage frame_page;
-    FxNativeDescriptor frame_descriptor;
-    FxNativeRow frame_rows[FX_Z63_FRAME_ROWS];
-    uintptr_t frame_events[FX_Z63_FRAME_ROWS];
-    uint32_t frame_installed;
+    /* Generic lazy stock-page attachment buffers (allocated only when a
+     * plugin declares rows for that stock page). */
+    FxZ63AttachedPage *attached_pages[ATTACH_SPEC_COUNT];
+    uint32_t active_attach_idx;
     FxZ63PortState *owner;
     const FxNativeRow *donor_row;
     uint32_t nav_terminal;
@@ -697,55 +696,200 @@ static uint64_t video_file_refresh(FxNativePage *p) {
 
 static int sync_layouts(FxZ63Menu *state);
 
-static FxZ63Menu *frame_owned(void *context) {
+/* Generic stock-page override registry. */
+typedef struct {
+    _Atomic uint32_t page_id;
+    _Atomic(FxZ63PageOverrideFn) fn;
+} FxZ63PageOverride;
+static FxZ63PageOverride s_page_overrides[MENU_PAGE_OVERRIDE_CAP];
+
+int fx_z63_menu_register_page_override(uint32_t page_id, FxZ63PageOverrideFn fn) {
+    if (!page_id) return 0;
+    for (uint32_t i = 0u; i < MENU_PAGE_OVERRIDE_CAP; ++i) {
+        if (atomic_load_explicit(&s_page_overrides[i].page_id, memory_order_acquire) == page_id) {
+            atomic_store_explicit(&s_page_overrides[i].fn, fn, memory_order_release);
+            if (!fn)
+                atomic_store_explicit(&s_page_overrides[i].page_id, 0u, memory_order_release);
+            return 1;
+        }
+    }
+    if (!fn) return 1;
+    for (uint32_t i = 0u; i < MENU_PAGE_OVERRIDE_CAP; ++i) {
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(
+                &s_page_overrides[i].page_id, &expected, page_id,
+                memory_order_acq_rel, memory_order_acquire)) {
+            atomic_store_explicit(&s_page_overrides[i].fn, fn, memory_order_release);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static FxZ63PageOverrideFn find_page_override(uint32_t page_id) {
+    for (uint32_t i = 0u; i < MENU_PAGE_OVERRIDE_CAP; ++i) {
+        if (atomic_load_explicit(&s_page_overrides[i].page_id, memory_order_acquire) == page_id)
+            return atomic_load_explicit(&s_page_overrides[i].fn, memory_order_acquire);
+    }
+    return 0;
+}
+
+/* Generic stock-page row/subpage attachment points driven solely by
+ * z63.menu v2 declarations. Zero feature names or dedicated pages live here. */
+typedef struct {
+    uint32_t place;
+    uint32_t page_id;
+    uint32_t identity;
+    uint64_t stock_desc;
+    uint64_t stock_cbs;
+    uint32_t desc_flags;
+    uint32_t stock_count;
+    uint32_t donor_index;
+    uint32_t op_index;
+    uint32_t replace;
+} FxZ63AttachSpec;
+
+static const FxZ63AttachSpec k_attach_specs[ATTACH_SPEC_COUNT] = {
+    {FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE, 0x2bu, 0x002b0002u,
+     UINT64_C(0xa028d8560), UINT64_C(0xa028f3808), UINT32_C(0x80001000), 2u, 1u, 2u, 0u},
+    {FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA, 0x2cu, 0x002c0002u,
+     UINT64_C(0xa028d85b0), UINT64_C(0xa028f3830), UINT32_C(0x80001008), 5u, 4u, 5u, 0u},
+    {FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE, 0x2du, 0x002d0002u,
+     UINT64_C(0xa028d8600), UINT64_C(0xa028f36f0), UINT32_C(0x80001008), 2u, 0u, 0u, 1u},
+    {FX_Z63_MENU_PLACE_NATIVE_AF_ROW, 0x92u, 0x00920002u,
+     UINT64_C(0xa028da590), UINT64_C(0xa028f45a0), UINT32_C(0x80001000), 7u, 1u, 7u, 0u},
+};
+
+static int find_attach_spec(uint32_t page_id) {
+    for (uint32_t i = 0u; i < ATTACH_SPEC_COUNT; ++i)
+        if (k_attach_specs[i].page_id == page_id)
+            return (int)i;
+    return -1;
+}
+
+static uint32_t attached_row_select(void *context) {
+    (void)context;
     FxZ63Menu *state = menu_state();
-    if (!state || !state->frame_installed || !context)
+    if (!state || !state->owner || state->active_attach_idx >= ATTACH_SPEC_COUNT)
+        return 0u;
+    FxZ63AttachedPage *ap = state->attached_pages[state->active_attach_idx];
+    if (!ap) return 0u;
+    uint32_t idx = fx_native_page_row_index(&ap->page);
+    if (idx >= ap->descriptor.count) return 0u;
+    uint32_t row_id = ap->rows[idx].word[6];
+    FxZ63Menu2Slot *slot = 0;
+    for (uint32_t i = 0u; i < ap->op_count; ++i) {
+        if (ap->op_row_ids[i] == row_id) {
+            slot = ap->op_slots[i];
+            break;
+        }
+    }
+    if (!slot || !slot->in_use) return 0u;
+    if (slot->control == FX_Z63_MENU2_CONTROL_SUBPAGE) {
+        FxZ63Menu2Text ids = {0};
+        z63_menu2_text_ids(slot, &ids);
+        state->owner->menu2.own_page_owner = slot->owner;
+        state->decl_own_parent = ap->page_id;
+        state->decl_own_title = ids.title;
+        state->decl_active_category = 0u;
+        return 1u;
+    }
+    if (slot->control == FX_Z63_MENU2_CONTROL_CHOICE &&
+        k_attach_specs[state->active_attach_idx].replace) {
+        state->native_opt_place = ap->place;
+        state->native_opt_page_id = MENU2_OPT_PAGE;
+        state->native_opt_parent = ap->page_id;
+        return 1u;
+    }
+    return z63_menu2_select(slot);
+}
+
+static FxNativePage *resolve_attached_page(FxZ63Menu *state, uint32_t spec_idx) {
+    if (!state || !state->owner || spec_idx >= ATTACH_SPEC_COUNT)
         return 0;
-    if (*(const volatile uintptr_t *)((const uint8_t *)context + 0x50u) !=
-        (uintptr_t)&state->frame_descriptor)
+    if (!fx_z63_item51_master(&state->owner->item51))
         return 0;
-    return state;
+    const FxZ63AttachSpec *sp = &k_attach_specs[spec_idx];
+    FxZ63Menu2Slot *slots[ATTACH_MAX_OPS] = {0};
+    uint32_t max_ops = sp->replace ? 1u : (ATTACH_MAX_ROWS - sp->stock_count);
+    if (max_ops > ATTACH_MAX_OPS) max_ops = ATTACH_MAX_OPS;
+    uint32_t count = z63_menu2_place_rows(state->owner, sp->place, slots, max_ops);
+    if (!count)
+        return 0;
+    FxNativePage *stock = fx_z63_page_original(2u, sp->page_id);
+    if (!stock || stock->identity != sp->identity)
+        return 0;
+#if defined(__aarch64__)
+    if (stock->descriptor != sp->stock_desc || stock->callbacks != sp->stock_cbs)
+        return 0;
+#endif
+    const FxNativeDescriptor *sd = (const FxNativeDescriptor *)(uintptr_t)stock->descriptor;
+    if (!sd || sd->flags != sp->desc_flags || sd->count != sp->stock_count ||
+        !sd->rows || !sd->events)
+        return 0;
+    const FxNativeRow *srows = (const FxNativeRow *)(uintptr_t)sd->rows;
+    const uintptr_t *sevents = (const uintptr_t *)(uintptr_t)sd->events;
+    if (sp->donor_index >= sp->stock_count || !sevents[sp->donor_index])
+        return 0;
+    uint32_t sig = count;
+    for (uint32_t i = 0u; i < count; ++i) {
+        sig = sig * 131u + (slots[i]->text_slot + 1u) * 7u +
+              slots[i]->control * 3u + slots[i]->order;
+    }
+    FxZ63AttachedPage *ap = state->attached_pages[spec_idx];
+    if (!ap) {
+        ap = (FxZ63AttachedPage *)fx_card_boot_allocate(0, (uint32_t)sizeof(*ap));
+        if (!ap) return 0;
+        memset(ap, 0, sizeof(*ap));
+        ap->place = sp->place;
+        ap->page_id = sp->page_id;
+        state->attached_pages[spec_idx] = ap;
+    }
+    if (ap->sig != sig || ap->page.identity != sp->identity) {
+        FxZ63PageRowOp ops[ATTACH_MAX_OPS];
+        for (uint32_t i = 0u; i < count; ++i) {
+            FxZ63Menu2Text ids = {0};
+            z63_menu2_text_ids(slots[i], &ids);
+            uint32_t row_id = 0x7f00u + (spec_idx << 3) + i;
+            uint64_t next = sp->page_id;
+            if (slots[i]->control == FX_Z63_MENU2_CONTROL_SUBPAGE)
+                next = MENU2_OWN_PAGE;
+            else if (slots[i]->control == FX_Z63_MENU2_CONTROL_CHOICE && sp->replace)
+                next = MENU2_OPT_PAGE;
+            ops[i] = (FxZ63PageRowOp){
+                .index = sp->op_index,
+                .replace = sp->replace,
+                .donor_index = sp->donor_index,
+                .row_id = row_id,
+                .text_id = ids.title,
+                .next_page = next,
+                .action = (uintptr_t)attached_row_select,
+            };
+            ap->op_row_ids[i] = row_id;
+            ap->op_row_pos[i] = sp->op_index + (sp->replace ? 0u : i);
+            ap->op_slots[i] = slots[i];
+        }
+        uint32_t out_count = 0u;
+        if (fx_z63_native_page_apply(ap->rows, ap->events, ATTACH_MAX_ROWS,
+                                     ap->handlers, ATTACH_MAX_OPS,
+                                     srows, sevents, sp->stock_count,
+                                     0x3f2u, ops, count, &out_count) != FX_OK)
+            return 0;
+        ap->page = *stock;
+        ap->descriptor = *sd;
+        ap->descriptor.rows = (uintptr_t)ap->rows;
+        ap->descriptor.events = (uintptr_t)ap->events;
+        ap->descriptor.count = (uint16_t)out_count;
+        ap->page.descriptor = (uintptr_t)&ap->descriptor;
+        ap->op_count = count;
+        ap->sig = sig;
+    }
+    state->active_attach_idx = spec_idx;
+    return &ap->page;
 }
 
 uint32_t fx_z63_menu_file_type(void) {
     return menu_file_type();
-}
-
-int fx_z63_menu_frame_row_allowed(void *context, uint32_t index) {
-    FxZ63Menu *state = frame_owned(context);
-    if (!state || index >= FX_Z63_FRAME_ROWS)
-        return 0;
-    return fx_z63_item51_opengate_row_allowed(state->owner, menu_file_type(),
-                                               state->frame_rows[index].word[6]);
-}
-
-uint32_t fx_z63_menu_frame_map_id(void *context, uint32_t id) {
-    FxZ63Menu *state = frame_owned(context);
-    if (!state)
-        return id;
-    uint32_t kind = 0u, rate = 0u;
-    if (!fx_z63_item51_opengate(state->owner, menu_file_type(), &kind, &rate))
-        return id;
-    if (kind == FX_Z63_H265_OPENGATE) {
-        uint32_t file_type = menu_file_type();
-        if (file_type == 2u && id >= 0x3110u && id <= 0x3112u &&
-            rate == FX_Z63_NRAW_RATE_30 + id - 0x3110u)
-            return 0x3109u + rate - FX_Z63_NRAW_RATE_30;
-        if (file_type == 3u && id >= 0x3121u && id <= 0x3123u &&
-            rate == FX_Z63_NRAW_RATE_30 + id - 0x3121u)
-            return 0x311au + rate - FX_Z63_NRAW_RATE_30;
-        return id;
-    }
-    if (id >= 0x3201u && id <= 0x3205u) {
-        if (kind == FX_Z63_NRAW_OPENGATE_6K &&
-            rate == FX_Z63_NRAW_RATE_59_94 + id - 0x3201u)
-            return fx_z63_item51_opengate_row_id(kind, rate);
-    } else if (id >= 0x3206u && id <= 0x320au) {
-        if (kind == FX_Z63_NRAW_OPENGATE_4K &&
-            rate == FX_Z63_NRAW_RATE_59_94 + id - 0x3206u)
-            return fx_z63_item51_opengate_row_id(kind, rate);
-    }
-    return id;
 }
 
 static uint32_t handled(void *context) {
@@ -809,7 +953,6 @@ uint32_t fx_z63_menu_dev_mode_enabled(const FxZ63PortState *owner) {
 static void sync_declared_pages(FxZ63Menu *state);
 static uint32_t declared_row_select(void *context);
 static uint32_t page_id_of_category(uint32_t category);
-#define MENU2_OWN_PAGE 0x701du
 #define MENU2_LIST_PAGE 0x701eu
 
 static uint32_t ext_row_select(void *context) {
@@ -1906,133 +2049,6 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         }
     }
 
-#if defined(__aarch64__)
-    {
-        FxNativePage *page_image =
-            fx_z63_page_original(2u, FX_Z63_PHOTO_IMAGE_PAGE);
-        FxNativePage *page_area =
-            fx_z63_page_original(2u, FX_Z63_PHOTO_AREA_PAGE);
-        FxNativePage *page_tone =
-            fx_z63_page_original(2u, FX_Z63_PHOTO_TONE_PAGE);
-        if (!page_image || !page_area || !page_tone ||
-            page_image->identity != UINT32_C(0x002b0002) ||
-            page_image->descriptor != UINT64_C(0xa028d8560) ||
-            page_image->callbacks != UINT64_C(0xa028f3808) ||
-            page_area->identity != UINT32_C(0x002c0002) ||
-            page_area->descriptor != UINT64_C(0xa028d85b0) ||
-            page_area->callbacks != UINT64_C(0xa028f3830) ||
-            page_tone->identity != UINT32_C(0x002d0002) ||
-            page_tone->descriptor != UINT64_C(0xa028d8600) ||
-            page_tone->callbacks != UINT64_C(0xa028f36f0)) {
-            menu_note_subfail(owner, FX_Z63_MENU_SUB_PHOTO);
-            goto photo_done;
-        }
-        const FxNativeDescriptor *desc_image =
-            (const FxNativeDescriptor *)(uintptr_t)UINT64_C(0xa028d8560);
-        const FxNativeDescriptor *desc_area =
-            (const FxNativeDescriptor *)(uintptr_t)UINT64_C(0xa028d85b0);
-        const FxNativeDescriptor *desc_tone =
-            (const FxNativeDescriptor *)(uintptr_t)UINT64_C(0xa028d8600);
-        const FxNativeRow *rows_image =
-            (const FxNativeRow *)(uintptr_t)UINT64_C(0x43eabdf0);
-        const FxNativeRow *rows_area =
-            (const FxNativeRow *)(uintptr_t)UINT64_C(0x43eabfac);
-        const FxNativeRow *rows_tone =
-            (const FxNativeRow *)(uintptr_t)UINT64_C(0x43eac28c);
-        const uintptr_t *events_image =
-            (const uintptr_t *)(uintptr_t)UINT64_C(0x43eabe48);
-        const uintptr_t *events_area =
-            (const uintptr_t *)(uintptr_t)UINT64_C(0x43eac088);
-        const uintptr_t *events_tone =
-            (const uintptr_t *)(uintptr_t)UINT64_C(0x43eac2e8);
-        if (desc_image->rows != (uintptr_t)rows_image ||
-            desc_image->events != (uintptr_t)events_image ||
-            desc_area->flags != UINT32_C(0x80001008) || desc_area->count != 5u ||
-            desc_area->rows != (uintptr_t)rows_area ||
-            desc_area->events != (uintptr_t)events_area ||
-            desc_tone->flags != UINT32_C(0x80001008) || desc_tone->count != 2u ||
-            desc_tone->rows != (uintptr_t)rows_tone ||
-            desc_tone->events != (uintptr_t)events_tone ||
-            events_image[1] != UINT64_C(0x43f0a920) ||
-            events_area[4] != UINT64_C(0x43f0b420) ||
-            events_tone[0] != UINT64_C(0x43f0b660)) {
-            menu_note_subfail(owner, FX_Z63_MENU_SUB_PHOTO);
-            goto photo_done;
-        }
-        const FxNativeEvent *handlers_image =
-            (const FxNativeEvent *)(uintptr_t)events_image[1];
-        const FxNativeEvent *handlers_area =
-            (const FxNativeEvent *)(uintptr_t)UINT64_C(0x43f0ab20);
-        const FxNativeEvent *handlers_tone =
-            (const FxNativeEvent *)(uintptr_t)events_tone[0];
-        const uintptr_t *stock_callbacks_area =
-            (const uintptr_t *)(uintptr_t)UINT64_C(0xa028f3830);
-        if (fx_z63_photo_image_area_layout(
-                &state->image_area_menu, page_image, desc_image, rows_image,
-                events_image, handlers_image, NULL, RAW_UNCROP_ROW_TEXT,
-                FX_Z63_PHOTO_RAW_ROW_ID) != FX_OK ||
-            fx_z63_photo_area_layout(
-                &state->area_menu, page_area, desc_area, rows_area, events_area,
-                handlers_area, stock_callbacks_area, AREA_43_TEXT, AREA_239_TEXT,
-                AREA_XPAN_TEXT) != FX_OK ||
-            fx_z63_photo_tone_layout(
-                &state->tone_menu, page_tone, desc_tone, rows_tone, events_tone,
-                handlers_tone, SDR_MODE_TEXT, FX_Z63_PHOTO_SDR_PAGE) != FX_OK) {
-            menu_note_subfail(owner, FX_Z63_MENU_SUB_PHOTO);
-            goto photo_done;
-        }
-        const FxNativeEntry sdr_entries[] = {
-            {SDR_OPT_TEXT, 0x7f73u, 0u, 0u,
-             (uintptr_t)fx_z63_photo_select_jpeg, FX_Z63_PHOTO_SDR_PAGE},
-            {SDR_OPT_TEXT + 1u, 0x7f74u, 0u, 0u,
-             (uintptr_t)fx_z63_photo_select_heif, FX_Z63_PHOTO_SDR_PAGE},
-        };
-        const FxNativeMenuProfile sdr_profile = {
-            page_tone, &rows_tone[0], state->navigation,
-            0x3f2u, 0x2abu, {0x2b3u, 0x2b8u, 0x2ccu, 0x2dbu},
-            FX_Z63_PHOTO_SDR_PAGE, FX_Z63_PHOTO_TONE_PAGE,
-        };
-        if (fx_native_menu_build(
-                &state->sdr_menu, &sdr_profile, FX_Z63_PHOTO_SDR_PAGE,
-                SDR_TITLE_TEXT, sdr_entries, 2u, callbacks) != FX_OK) {
-            menu_note_subfail(owner, FX_Z63_MENU_SUB_PHOTO);
-            goto photo_done;
-        }
-        state->photo_stock_image = page_image;
-        state->photo_stock_area = page_area;
-        state->photo_stock_tone = page_tone;
-        state->photo_installed = 1u;
-    }
-photo_done:
-    {
-        const FxNativePage *frame = (const FxNativePage *)(uintptr_t)FRAME_PAGE_ADDRESS;
-        const FxNativeDescriptor *frame_descriptor =
-            (const FxNativeDescriptor *)(uintptr_t)FRAME_DESCRIPTOR;
-        if (frame->identity == UINT32_C(0x01180002) &&
-            frame->descriptor == FRAME_DESCRIPTOR && frame->callbacks == FRAME_CALLBACKS &&
-            frame_descriptor->flags == UINT32_C(0x80001000) &&
-            frame_descriptor->header == FRAME_HEADER &&
-            frame_descriptor->rows == FRAME_ROWS_ADDRESS &&
-            frame_descriptor->events == FRAME_EVENTS_ADDRESS &&
-            frame_descriptor->count == FX_Z63_FRAME_ROWS) {
-            state->frame_page = *frame;
-            state->frame_descriptor = *frame_descriptor;
-            memcpy(state->frame_rows, (const void *)FRAME_ROWS_ADDRESS, sizeof(state->frame_rows));
-            memcpy(state->frame_events, (const void *)FRAME_EVENTS_ADDRESS,
-                   sizeof(state->frame_events));
-            uint32_t map_count = 0u;
-            const FxZ63RowRemap *maps = fx_z63_item51_frame_row_maps(&map_count);
-            if (fx_z63_native_remap_rows(state->frame_rows, FX_Z63_FRAME_ROWS,
-                                         maps, map_count) == FX_OK) {
-                state->frame_descriptor.rows = (uintptr_t)state->frame_rows;
-                state->frame_descriptor.events = (uintptr_t)state->frame_events;
-                state->frame_page.descriptor = (uintptr_t)&state->frame_descriptor;
-                state->frame_installed = 1u;
-            }
-        }
-    }
-#endif
-
     state->descriptor = *stock;
     memcpy(state->rows + 1, rows, STOCK_ROWS * sizeof(*rows));
     memcpy(state->events + 1, (const void *)stock->events, STOCK_ROWS * sizeof(*state->events));
@@ -2104,8 +2120,7 @@ photo_done:
 
 static int custom_option_page(uint32_t page) {
     return page == H265_OPTION_PAGE || page == NRAW_OPTION_PAGE ||
-           page == DESQ_OPTION_PAGE || page == PRORES_OPTION_PAGE ||
-           page == NLONR_OPTION_PAGE || page == LOG_OPTION_PAGE ||
+           page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE ||
            page == VA_OPTION_PAGE || page == BL_OPTION_PAGE;
 }
 
@@ -2126,16 +2141,15 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         return fx_z63_page_original(group, id);
     }
     FxZ63PortState *owner = fx_z63_port_state();
+    FxZ63PageOverrideFn override_fn = find_page_override(page);
+    int attach_idx = find_attach_spec(page);
     if (owner && !menu_state() &&
         (page == FENESTRA_PAGE || page == VIDEO_PAGE || page == MONITOR_PAGE ||
          page == H265_OPTION_PAGE || page == NRAW_OPTION_PAGE ||
-         page == DESQ_OPTION_PAGE || page == VIDEO_FILE || page == VIDEO_TONE ||
+         page == VIDEO_FILE || page == VIDEO_TONE ||
          page == VA_OPTION_PAGE || page == BL_OPTION_PAGE ||
-         page == FRAME_PAGE_ID || page == MENU2_OWN_PAGE || page == MENU2_LIST_PAGE ||
-         page == FX_Z63_AF_OVERLAY_PAGE ||
-         page == FX_Z63_PHOTO_IMAGE_PAGE || page == FX_Z63_PHOTO_AREA_PAGE ||
-         page == FX_Z63_PHOTO_TONE_PAGE || page == FX_Z63_PHOTO_SDR_PAGE ||
-         page == 0x92u || page == 0x266u || page == 0x169u || page == 0x16au)) {
+         page == MENU2_OPT_PAGE || page == MENU2_OWN_PAGE || page == MENU2_LIST_PAGE ||
+         override_fn != 0 || attach_idx >= 0)) {
         fx_z63_menu_install(owner);
     }
     FxZ63Menu *state = menu_state();
@@ -2163,6 +2177,18 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
                 return 0;
             return &state->list_page_menu.page;
         }
+        if (page == MENU2_OPT_PAGE) {
+            if (!state->native_opt_place)
+                return 0;
+            int idx = find_attach_spec(state->native_opt_parent);
+            FxZ63AttachedPage *ap = (idx >= 0) ? state->attached_pages[idx] : 0;
+            if (!ap || !build_place_option_menu(state, state->native_opt_place,
+                                                MENU2_OPT_PAGE, state->native_opt_parent,
+                                                &ap->page,
+                                                &ap->rows[k_attach_specs[idx].donor_index]))
+                return 0;
+            return &state->native_opt_menu.page;
+        }
         if (page == NRAW_OPTION_PAGE || page == H265_OPTION_PAGE) {
             uint32_t place = page == NRAW_OPTION_PAGE
                 ? FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW
@@ -2177,35 +2203,14 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
             return &state->own_page_menu.page;
         }
         (void)sync_layouts(state);
-        if (state->photo_installed &&
-            fx_z63_photo_tools_menu_allowed(state->owner)) {
-            if (page == FX_Z63_PHOTO_IMAGE_PAGE &&
-                state->photo_stock_image &&
-                state->photo_stock_image->descriptor == UINT64_C(0xa028d8560))
-                return &state->image_area_menu.page;
-            if (page == FX_Z63_PHOTO_AREA_PAGE &&
-                state->photo_stock_area &&
-                state->photo_stock_area->descriptor == UINT64_C(0xa028d85b0)) {
-                return &state->area_menu.page;
-            }
-            if (page == FX_Z63_PHOTO_TONE_PAGE &&
-                state->photo_stock_tone &&
-                state->photo_stock_tone->descriptor == UINT64_C(0xa028d8600)) {
-                return fx_z63_photo_tools_sdr_menu_allowed(state->owner)
-                    ? &state->tone_menu.page
-                    : (FxNativePage *)state->photo_stock_tone;
-            }
-            if (page == FX_Z63_PHOTO_SDR_PAGE &&
-                fx_z63_photo_tools_sdr_menu_allowed(state->owner) &&
-                state->sdr_menu.page.identity != 0u)
-                return &state->sdr_menu.page;
+        if (override_fn) {
+            FxNativePage *over = override_fn(state->owner, page);
+            if (over) return over;
         }
-        if (state->frame_installed && page == FRAME_PAGE_ID &&
-            fx_z63_item51_master(&state->owner->item51) &&
-            fx_z63_item51_opengate_available(state->owner, menu_file_type()))
-            return &state->frame_page;
-        if (page == FX_Z63_PHOTO_SDR_PAGE)
-            return 0;
+        if (attach_idx >= 0) {
+            FxNativePage *attached = resolve_attached_page(state, (uint32_t)attach_idx);
+            if (attached) return attached;
+        }
         if (fx_z63_item51_master(&state->owner->item51)) {
             if (state->video_installed) {
 #if defined(__aarch64__)
@@ -2262,13 +2267,11 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         }
         if (page == WAV_OPTION_PAGE)
             return 0;
-        FxNativePage *af_overlay =
-            fx_z63_af_overlay_menu_project(state->owner, page);
-        if (af_overlay) return af_overlay;
-        if (page == FX_Z63_AF_OVERLAY_PAGE) return 0;
     }
-    if (page == FX_Z63_AF_OVERLAY_PAGE)
-        return 0;
+    if (override_fn && owner) {
+        FxNativePage *over = override_fn(owner, page);
+        if (over) return over;
+    }
     return fx_z63_page_original(group, id);
 }
 
@@ -2308,6 +2311,10 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         if (!state->decl_list_slot) return 0u;
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     }
+    if (state && page == MENU2_OPT_PAGE) {
+        if (!state->native_opt_place) return 0u;
+        return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
+    }
     if (state && (page == NRAW_OPTION_PAGE || page == H265_OPTION_PAGE)) {
         uint32_t place = page == NRAW_OPTION_PAGE
             ? FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW
@@ -2330,24 +2337,17 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         if (enabled)
             return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     }
-    if (state && fx_z63_af_overlay_allowed_port(state->owner) &&
-        page == FX_Z63_AF_OVERLAY_PAGE)
-        return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (state && state->sound_installed && state->sound_active &&
         z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW) != 0 &&
         page == WAV_OPTION_PAGE)
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
-    if (custom_option_page(page) || page == FX_Z63_PHOTO_SDR_PAGE ||
+    if (custom_option_page(page) || page == MENU2_OPT_PAGE ||
         page == WAV_OPTION_PAGE ||
-        page == FX_Z63_AF_OVERLAY_PAGE ||
         page == PHOTO_CATEGORY_PAGE || page == VIDEO_CATEGORY_PAGE ||
         page == FOCUS_CATEGORY_PAGE || page == SYSTEM_CATEGORY_PAGE)
         return 0u;
-#else
-    if (page == FX_Z63_AF_OVERLAY_PAGE)
-        return 0u;
 #endif
-    if (page == MENU2_OWN_PAGE || page == MENU2_LIST_PAGE)
+    if (page == MENU2_OWN_PAGE || page == MENU2_LIST_PAGE || page == MENU2_OPT_PAGE)
         return 0u;
     return fx_z63_navigate_original(page);
 }

@@ -23,7 +23,7 @@
 #include "sdk_services/z63_af_overlay.h"
 #include "sdk_services/z63_plugin_text.h"
 #include "sdk_services/z63_video_color.h"
-#include "photo_menu.h"
+#include "menu_layout.h"
 #include "card_boot_native.h"
 #include "save_diag.h"
 #include "boot_package_cache.h"
@@ -759,21 +759,23 @@ uint32_t fx_z63_photo_setting_set(uint32_t k, uint32_t v) {
 }
 FxResult fx_z63_dehaze_preimage_check(void) { return FX_OK; }
 int fx_test_z63_dehaze_setting_preimage_ok = 1;
-uint32_t fx_z63_photo_ui_find(FxNativePage *p, uint32_t item) {
-    (void)p; (void)item; return 0u;
-}
-uint32_t fx_z63_photo_ui_select(FxNativePage *p, uint32_t i, uint32_t v) {
-    (void)p; (void)i; (void)v; return 0u;
-}
-uint32_t fx_z63_photo_ui_state(void) { return 0u; }
-uint32_t fx_z63_photo_ui_item(FxNativePage *p, uint32_t item) {
-    (void)p; (void)item; return 0u;
-}
-uint32_t fx_z63_photo_ui_focus(FxNativePage *p, uint32_t item, uint32_t v) {
-    (void)p; (void)item; (void)v; return 0u;
-}
-uint32_t fx_z63_photo_ui_stock_enter(FxNativePage *p) {
-    (void)p; return 0u;
+int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
+    if (rate >= 32u) return 0;
+    uint32_t bit = 1u << rate;
+    uint32_t std = (1u << FX_Z63_NRAW_RATE_30) | (1u << FX_Z63_NRAW_RATE_25) |
+                   (1u << FX_Z63_NRAW_RATE_24);
+    uint32_t praw6 = (1u << FX_Z63_NRAW_RATE_25) | (1u << FX_Z63_NRAW_RATE_24);
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW && kind == FX_Z63_NRAW_OPENGATE_6K)
+        return (praw6 & bit) != 0u;
+    if (file_type == FX_Z63_OPENGATE_FILE_NRAW ||
+        file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
+        file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW)
+        return (std & bit) != 0u &&
+               (kind == FX_Z63_NRAW_OPENGATE_6K || kind == FX_Z63_NRAW_OPENGATE_4K);
+    if (file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
+        file_type == FX_Z63_OPENGATE_FILE_H265_10BIT)
+        return (std & bit) != 0u && kind == FX_Z63_H265_OPENGATE;
+    return 0;
 }
 uint32_t fx_z63_raw_index_get(void) { return 0u; }
 void fx_z63_raw_index_set(uint32_t i) { (void)i; }
@@ -1780,7 +1782,11 @@ int main(void) {
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CARD_WRITE, 1) == Z63_GATE_OK);
         assert(state1.debug.write_enabled == 1u);
     }
-    assert(fx_z63_menu_page(2u, FX_Z63_PHOTO_SDR_PAGE) == 0);
+    assert(fx_z63_menu_page(2u, 0x700Du) == 0);
+    /* Photo pages remain stock when no plugin declares rows for them. */
+    assert(fx_z63_menu_page(2u, 0x2bu) == fx_z63_page_original(2u, 0x2bu));
+    assert(fx_z63_menu_page(2u, 0x2cu) == fx_z63_page_original(2u, 0x2cu));
+    assert(fx_z63_menu_page(2u, 0x2du) == fx_z63_page_original(2u, 0x2du));
 
     FxNativeDescriptor *setup_desc = (FxNativeDescriptor *)(uintptr_t)g_setup_page.descriptor;
     assert(setup_desc->count == 51u); /* 1 Fenestra + 50 stock; unready Setup rows hidden */
@@ -2214,9 +2220,9 @@ int main(void) {
     assert(z63_menu2_unregister(&state1, vcl_va_handle) == FX_OK);
     assert(fx_z63_menu_page(2u, 0x10au) == fx_z63_page_original(2u, 0x10au));
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
-    assert(fx_z63_menu_page(2u, 0x7006u) == 0);
+    assert(fx_z63_menu_page(2u, 0x7006u) == fx_z63_page_original(2u, 0x7006u));
     assert(fx_z63_menu_page(2u, 0x7007u) == 0);
-    assert(fx_z63_menu_page(2u, 0x7009u) == 0);
+    assert(fx_z63_menu_page(2u, 0x7009u) == fx_z63_page_original(2u, 0x7009u));
     assert(fx_z63_menu_page(2u, 0x700au) == 0);
     assert(fx_z63_menu_page(2u, 0x7019u) == 0);
     assert(fx_z63_menu_page(2u, 0x701au) == 0);
@@ -3416,7 +3422,7 @@ int main(void) {
         req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_PLACE_INFO;
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert((uint32_t)rep.value[0] == 0x3ffeu); /* places 1..12 */
+        assert((uint32_t)rep.value[0] == 0x3fffeu); /* places 1..17 */
 
         /* Build a toggle row by value: UTF-16LE, NUL terminated, zero padded. */
         FxZ63Menu2Row row;

@@ -44,6 +44,24 @@ int fx_z63_opengate_prores_geometry(uint32_t file_type, uint32_t kind,
 static uint32_t latched_kind, latched_file_type;
 uint32_t fx_z63_opengate_plan_kind(void) { return latched_kind; }
 uint32_t fx_z63_opengate_latched_file_type(void) { return latched_file_type; }
+int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
+    if (rate >= 32u) return 0;
+    uint32_t bit = 1u << rate;
+    uint32_t std = (1u << FX_Z63_OG_RATE_30) | (1u << FX_Z63_OG_RATE_25) |
+                   (1u << FX_Z63_OG_RATE_24);
+    uint32_t praw6 = (1u << FX_Z63_OG_RATE_25) | (1u << FX_Z63_OG_RATE_24);
+    if (file_type == FX_Z63_OG_FILE_PRORES_RAW && kind == FX_Z63_OG_KIND_6K)
+        return (praw6 & bit) != 0u;
+    if (file_type == FX_Z63_OG_FILE_NRAW ||
+        file_type == FX_Z63_OG_FILE_PRORES_422 ||
+        file_type == FX_Z63_OG_FILE_PRORES_RAW)
+        return (std & bit) != 0u &&
+               (kind == FX_Z63_OG_KIND_6K || kind == FX_Z63_OG_KIND_4K);
+    if (file_type == FX_Z63_OG_FILE_H265_8BIT ||
+        file_type == FX_Z63_OG_FILE_H265_10BIT)
+        return (std & bit) != 0u && kind == FX_Z63_OG_KIND_H265;
+    return 0;
+}
 
 static int gate_feature(const z63_fenestra_adapter_t *adapter, const char *feature) {
     (void)adapter;

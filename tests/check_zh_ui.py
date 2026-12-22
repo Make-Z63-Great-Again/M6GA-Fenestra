@@ -29,7 +29,6 @@ LEGACY_ENGLISH = (
 UI_SOURCES = (
     "src/platform/z63_c201/menu.c",
     "src/platform/z63_c201/sdk_services/z63_menu_text.c",
-    "src/platform/z63_c201/photo_menu.c",
     "src/platform/z63_c201/menu_layout.c",
     "src/native_ui.c",
     "src/native_ui_pager.c",

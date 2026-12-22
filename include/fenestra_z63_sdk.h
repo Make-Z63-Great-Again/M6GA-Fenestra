@@ -495,6 +495,10 @@ enum {
     FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST,/* camera Monitor view-assist slot (0x193) */
     FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW,  /* camera Monitor extra slot (0x193) */
     FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW,    /* camera Sound menu extra slot (0x2EF) */
+    FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE,  /* camera photo image-area page (0x2B) */
+    FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA,   /* camera photo choose-area page (0x2C) */
+    FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE,   /* camera photo tone page (0x2D) */
+    FX_Z63_MENU_PLACE_NATIVE_AF_ROW,       /* camera AF subject/area page (0x92) */
     FX_Z63_MENU_PLACE_COUNT
 };
 enum {

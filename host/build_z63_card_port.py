@@ -1242,12 +1242,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         f'--defsym=fx_z63_color_write_setting={COLOR_WRITE_LEAF:#x}',
         '--defsym=fx_z63_photo_setting_get=0x403ffcd0',
         '--defsym=fx_z63_photo_setting_set=0x403ffcd4',
-        '--defsym=fx_z63_photo_ui_find=0x403c07b8',
-        '--defsym=fx_z63_photo_ui_select=0x403c2f78',
-        '--defsym=fx_z63_photo_ui_state=0x403bf168',
-        '--defsym=fx_z63_photo_ui_item=0x403c0f8c',
-        '--defsym=fx_z63_photo_ui_focus=0x403c0ffc',
-        '--defsym=fx_z63_photo_ui_stock_enter=0x406087a0',
         '--defsym=fx_z63_nraw_stock_budget=0x40e67d0c',
         *task_flags, *journal_flags, *card_fs_flags, *raw_flags, *video_flags(original),
     )
@@ -1335,7 +1329,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
 
         'src/platform/z63_c201/sdk_services/z63_ai.c',
         'src/platform/z63_c201/sdk_services/z63_font.c',
-        'src/platform/z63_c201/photo_tools.c', 'src/platform/z63_c201/photo_menu.c',
+        'src/platform/z63_c201/photo_tools.c',
         'src/platform/z63_c201/photo_nef_writer.c',
         'src/platform/z63_c201/photo_enhance_routes.S',
         'src/platform/z63_c201/photo_log.c', 'src/platform/z63_c201/photo_log_routes.S',

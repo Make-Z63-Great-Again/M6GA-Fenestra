@@ -1,5 +1,4 @@
 #include "../src/platform/z63_c201/port.h"
-#include "../src/platform/z63_c201/photo_menu.h"
 #include "../src/platform/z63_c201/photo_tools.h"
 #include "../src/platform/z63_c201/sdk_services/z63_photo_tools.h"
 #include <assert.h>
@@ -73,12 +72,6 @@ uint32_t fx_z63_photo_setting_set(uint32_t key, uint32_t value) {
 
 static int ui_stock_enter_calls;
 
-uint32_t fx_z63_photo_ui_stock_enter(FxNativePage *page) {
-    (void)page;
-    ++ui_stock_enter_calls;
-    return 1u;
-}
-
 static void publish(uint32_t flags, uint32_t area, uint32_t custom);
 
 static void init_port(void) {
@@ -98,223 +91,8 @@ static void init_port(void) {
     mismatch_area_readback = 0;
     mismatch_after_area_write = 0;
     setting_writes = 0u;
-    ui_stock_enter_calls = 0;
-    action_head = action_tail = 0u;
-}
-
-static void test_image_area_layout(void) {
-    FxNativePage page;
-    FxNativeDescriptor desc;
-    FxNativeRow rows[3];
-    uintptr_t events[3];
-    FxNativeEvent alert[FX_Z63_PHOTO_HANDLER_EVENTS];
-    FxNativeEvent stored[FX_Z63_PHOTO_HANDLER_EVENTS];
-    FxZ63PhotoImageAreaMenu out;
-    memset(&page, 0, sizeof(page));
-    memset(&desc, 0, sizeof(desc));
-    memset(rows, 0, sizeof(rows));
-    memset(events, 0, sizeof(events));
-    memset(alert, 0, sizeof(alert));
-    memset(&out, 0, sizeof(out));
-    page.identity = UINT32_C(0x002b0002);
-    page.descriptor = (uintptr_t)&desc;
-    desc.flags = UINT32_C(0x80001000);
-    desc.rows = (uintptr_t)rows;
-    desc.events = (uintptr_t)events;
-    desc.count = 2u;
-    rows[0].word[6] = 0x2a27u;
-    rows[1].word[0] = 1785u;
-    rows[1].word[6] = 0x2d89u;
-    rows[1].word[4] = UINT32_C(0x20901005);
-    events[0] = (uintptr_t)alert;
-    events[1] = (uintptr_t)alert;
-    alert[5].event = 0x2b3u;
-    alert[5].callback = 0x1234u;
-    alert[5].next = 0x712u;
-    alert[6].event = 0x2b8u;
-    alert[10].event = 0x2dbu;
-    memcpy(stored, alert, sizeof(stored));
-    assert(fx_z63_photo_image_area_layout(&out, &page, &desc, rows, events, alert,
-                                          NULL, 3317u, FX_Z63_PHOTO_RAW_ROW_ID) == FX_OK);
-    assert(out.descriptor.count == 3u);
-    assert(out.rows[0].word[6] == 0x2a27u && out.rows[1].word[6] == 0x2d89u);
-    assert(out.rows[2].word[0] == 3317u);
-    assert(out.rows[2].word[2] == 0xffffu);
-    assert(out.rows[2].word[6] == FX_Z63_PHOTO_RAW_ROW_ID);
-    assert(out.events[0] == events[0] && out.events[1] == events[1]);
-    assert(out.events[2] == (uintptr_t)out.handlers[0]);
-    assert(memcmp(alert, stored, sizeof(stored)) == 0);
-    assert(out.handlers[0][5].event == 0x2b3u &&
-           out.handlers[0][5].callback != stored[5].callback &&
-           out.handlers[0][5].condition == 0u);
-    assert(out.handlers[0][6].event == 0x2b8u);
-    assert(out.handlers[0][10].event == 0x2dbu);
-    init_port();
-    uint32_t (*toggle)(void *) = (uint32_t (*)(void *))out.handlers[0][5].callback;
-    assert(toggle(NULL) == 1u);
-    assert(action_pop() == FX_Z63_PT_ACT_RAW_TOGGLE);
-    /* The raw row only forwards; the plugin performs the toggle through the
-     * service and the Port shows whatever the plugin republishes. */
-    assert(!fx_z63_photo_tools_raw_uncropped(&host_port));
-    publish(FX_Z63_PT_R_RAW_UNCROPPED, FX_Z63_PHOTO_AREA_FX, 0u);
-    assert(fx_z63_photo_tools_raw_uncropped(&host_port));
-    assert(fx_z63_photo_image_area_layout(&out, &page, &desc, rows, events, alert,
-                                          NULL, 0u, FX_Z63_PHOTO_RAW_ROW_ID) == FX_ARGUMENT);
-}
-
-static void test_area_layout(void) {
-    FxNativePage page;
-    FxNativeDescriptor desc;
-    FxNativeRow rows[5];
-    uintptr_t events[5];
-    FxNativeEvent handlers[5][FX_Z63_PHOTO_HANDLER_EVENTS];
-    uintptr_t callbacks[5] = {1u, 2u, 3u, 4u, 5u};
-    FxZ63PhotoAreaMenu out;
-    memset(&page, 0, sizeof(page));
-    memset(&desc, 0, sizeof(desc));
-    memset(rows, 0, sizeof(rows));
-    memset(events, 0, sizeof(events));
-    memset(handlers, 0, sizeof(handlers));
-    memset(&out, 0, sizeof(out));
-    page.identity = UINT32_C(0x002c0002);
-    page.descriptor = (uintptr_t)&desc;
-    page.callbacks = (uintptr_t)callbacks;
-    desc.flags = UINT32_C(0x80001008);
-    desc.rows = (uintptr_t)rows;
-    desc.events = (uintptr_t)events;
-    desc.count = 5u;
-    const uint32_t ids[5] = {0x2c5bu, 0x2a28u, 0x2c59u, 0x2c5au, 0x2ccfu};
-    for (uint32_t i = 0u; i < 5u; ++i) {
-        rows[i].word[6] = ids[i];
-        events[i] = (uintptr_t)handlers[i];
-        handlers[i][5].event = 0x2b3u;
-        handlers[i][5].next = 0x714u;
-        handlers[i][6].event = 0x2b8u;
-        handlers[i][10].event = 0x2dbu;
-        handlers[i][12].event = 0x2abu;
-    }
-    rows[2].word[0] = 1096u;
-    rows[2].word[4] = UINT32_C(0x101000);
-    assert(fx_z63_photo_area_layout(&out, &page, &desc, rows, events, &handlers[0][0],
-                                    callbacks, 3317u, 3318u, 3319u) == FX_OK);
-    assert(out.descriptor.count == 5u);
-    assert(out.page.callbacks == (uintptr_t)callbacks);
-    assert(out.rows[2].word[0] == 1096u);
-    assert(out.rows[2].word[4] == UINT32_C(0x101000));
-    assert(out.rows[2].word[6] == 0x2c59u);
-    assert(out.rows[5].word[0] == 0u && out.rows[6].word[0] == 0u);
-    for (uint32_t i = 0u; i < 5u; ++i) {
-        assert(memcmp(&out.rows[i], &rows[i], sizeof(rows[i])) == 0);
-        assert(out.events[i] == events[i]);
-    }
-    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_FX) == 0x2c5bu);
-    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_DX) == 0x2a28u);
-    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_169) == 0x2ccfu);
-    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_11) == 0x2c5au);
-    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_43) == 0x2c5bu);
-    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_239) == 0x2c5bu);
-    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_6524) == 0x2c5bu);
-
-    init_port();
-    uint32_t (*enter)(void *) = (uint32_t (*)(void *))fx_z63_photo_area_enter;
-    assert(enter(&page) == 1u);
-    assert(ui_stock_enter_calls == 1);
-
-    init_port();
-    setting_area = FX_Z63_PHOTO_AREA_239;
-    setting_writes = 0u;
-    assert(enter(&page) == 1u);
-    /* Page entry no longer repairs the key itself: it asks the plugin to
-     * re-sync, which restores through RESTORE when it decides to. */
-    assert(action_pop() == FX_Z63_PT_ACT_AREA_ENTER);
-    assert(setting_writes == 0u && setting_area == FX_Z63_PHOTO_AREA_239);
-    assert(z63_svc_photo_tools_restore(&host_port) == FX_OK);
-    assert(setting_area == FX_Z63_PHOTO_AREA_FX);
-    assert(ui_stock_enter_calls == 1);
-}
-
-static void test_tone_layout(void) {
-    FxNativePage page;
-    FxNativeDescriptor desc;
-    FxNativeRow rows[2];
-    uintptr_t events[2];
-    FxNativeEvent handlers[FX_Z63_PHOTO_HANDLER_EVENTS];
-    FxNativeEvent second[FX_Z63_PHOTO_HANDLER_EVENTS];
-    FxZ63PhotoToneMenu out;
-    memset(&page, 0, sizeof(page));
-    memset(&desc, 0, sizeof(desc));
-    memset(rows, 0, sizeof(rows));
-    memset(events, 0, sizeof(events));
-    memset(handlers, 0, sizeof(handlers));
-    memset(second, 0, sizeof(second));
-    memset(&out, 0, sizeof(out));
-    page.identity = UINT32_C(0x002d0002);
-    page.descriptor = (uintptr_t)&desc;
-    desc.flags = UINT32_C(0x80001008);
-    desc.rows = (uintptr_t)rows;
-    desc.events = (uintptr_t)events;
-    desc.count = 2u;
-    rows[0].word[6] = 0x2e18u;
-    rows[1].word[6] = 0x2e19u;
-    events[0] = (uintptr_t)handlers;
-    events[1] = (uintptr_t)second;
-    handlers[0].event = 0x2abu;
-    handlers[5].event = 0x2b3u;
-    handlers[5].callback = 0x55u;
-    handlers[5].next = 0x713u;
-    handlers[6].event = 0x2b8u;
-    handlers[8].event = 0x2ccu;
-    handlers[10].event = 0x2dbu;
-    handlers[11].event = 0x3f2u;
-    assert(fx_z63_photo_tone_layout(&out, &page, &desc, rows, events, handlers,
-                                    3313u, FX_Z63_PHOTO_SDR_PAGE) == FX_OK);
-    assert(out.rows[0].word[0] == 3313u && out.rows[0].word[6] == 0x2e18u);
-    assert(out.rows[1].word[0] == 0u && out.rows[1].word[6] == 0x2e19u);
-    assert(out.events[0] == (uintptr_t)out.handlers[0]);
-    assert(out.events[1] == (uintptr_t)second);
-    assert(out.handlers[0][5].callback == (uintptr_t)fx_z63_photo_sdr_open);
-    assert(out.handlers[0][8].callback == (uintptr_t)fx_z63_photo_sdr_open);
-    assert(out.handlers[0][8].next == FX_Z63_PHOTO_SDR_PAGE);
-    assert(out.handlers[0][5].next == FX_Z63_PHOTO_SDR_PAGE);
-    init_port();
-    /* The tone page callbacks forward to the plugin regardless of the build;
-     * the plugin refuses SDR HEIF when STATUS lacks SDR_WIRED. */
-    assert(fx_z63_photo_sdr_open(NULL) == 1u);
-    assert(action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
-    assert(fx_z63_photo_select_heif(NULL) == 1u);
-    assert(action_pop() == FX_Z63_PT_ACT_SDR_HEIF);
-    fx_test_z63_photo_tools_sdr_wired = 1;
-    setting_tone = 1u;
-    assert(fx_z63_photo_sdr_open(NULL) == 1u);
-    assert(action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
-    assert(fx_z63_photo_select_heif(NULL) == 1u);
-    assert(action_pop() == FX_Z63_PT_ACT_SDR_HEIF);
-    /* The plugin performs the write through the service. */
-    assert(z63_svc_photo_tools_write_tone(&host_port, 0u) == FX_OK);
-    assert(setting_tone == 0u);
-    assert(z63_svc_photo_tools_write_tone(&host_port, 1u) == FX_OK);
-    assert(atomic_load_explicit(&host_port.photo.diag_last_tone_set,
-                                memory_order_relaxed) == 1u);
-    assert(atomic_load_explicit(&host_port.photo.diag_last_tone_readback,
-                                memory_order_relaxed) == 1u);
-    publish(FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY, FX_Z63_PHOTO_AREA_FX, 0u);
-    assert(fx_z63_photo_tools_sdr_heif(&host_port));
-    uint32_t ctx_words[0x300u / sizeof(uint32_t)] = {0};
-    ctx_words[FX_Z63_PHOTO_CTX_COMBO_OFFSET / sizeof(uint32_t)] = 0u;
-    ctx_words[FX_Z63_PHOTO_CTX_MODE_OFFSET / sizeof(uint32_t)] = 0u;
-    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u);
-    assert(ctx_words[FX_Z63_PHOTO_CTX_MODE_OFFSET / sizeof(uint32_t)] == 1u);
-    assert(atomic_load_explicit(&host_port.photo.diag_ctx_callbacks,
-                                memory_order_relaxed) == 1u);
-    assert(fx_z63_photo_select_jpeg(NULL) == 1u);
-    assert(action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
-    publish(0u, FX_Z63_PHOTO_AREA_FX, 0u);
-    assert(!fx_z63_photo_tools_sdr_heif(&host_port));
-    fx_test_z63_photo_tools_sdr_preimage_ok = 0;
-    assert(!fx_z63_photo_tools_sdr_menu_allowed(&host_port));
-    fx_test_z63_photo_tools_sdr_preimage_ok = 1;
-    feature_allowed = 0;
-    assert(!fx_z63_photo_tools_sdr_menu_allowed(&host_port));
+    (void)ui_stock_enter_calls;
+    (void)action_pop;
 }
 
 /* Port primitives: the plugin chose the value; the Port only proves the
@@ -526,30 +304,11 @@ static void test_sdr_hook(void) {
     assert(!fx_z63_photo_tools_sdr_menu_allowed(p));
 }
 
-static void test_menu_actions_forwarded(void) {
-    init_port();
-    /* Every Port menu callback only forwards an action code to the plugin. */
-    assert(fx_z63_photo_sdr_open(NULL) == 1u && action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
-    assert(fx_z63_photo_select_jpeg(NULL) == 1u && action_pop() == FX_Z63_PT_ACT_SDR_JPEG);
-    assert(fx_z63_photo_select_heif(NULL) == 1u && action_pop() == FX_Z63_PT_ACT_SDR_HEIF);
-    assert(fx_z63_photo_tools_menu_action(99u) == 0);
-    assert(action_head == action_tail);
-    assert(setting_writes == 0u && setting_tone == 0u); /* the Port wrote nothing */
-    /* Page entry: AREA_ENTER first, then the stock enter, no setting write. */
-    init_port();
-    assert(fx_z63_photo_area_enter(NULL) == 0u && ui_stock_enter_calls == 0);
-    assert(fx_z63_photo_area_item(FX_Z63_PHOTO_AREA_DX) == 0x2a28u);
-}
-
 int main(void) {
     test_port_primitives();
     test_report_mirror();
     test_restore();
     test_sdr_hook();
-    test_image_area_layout();
-    test_area_layout();
-    test_tone_layout();
-    test_menu_actions_forwarded();
-    printf("PASS item51 photo tools: primitives/report-mirror/restore/sdr-hook/menu-forward\n");
+    printf("PASS item51 photo tools: primitives/report-mirror/restore/sdr-hook\n");
     return 0;
 }

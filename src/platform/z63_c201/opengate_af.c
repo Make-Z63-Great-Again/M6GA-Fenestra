@@ -54,16 +54,19 @@ static uint64_t af_ld64(uintptr_t address) {
     return *(const volatile uint64_t *)af_addr(address);
 }
 
-static int af_rule(uint32_t kind, uint32_t type, uint32_t area) {
-    return area == 4u && ((kind == FX_Z63_NRAW_OPENGATE_6K && (type == 10u || type == 12u)) ||
-                          (kind == FX_Z63_NRAW_OPENGATE_4K && (type == 11u || type == 13u)));
+static int af_rule(const FxZ63OpenGatePolicy *p, uint32_t kind, uint32_t type, uint32_t area) {
+    if (!p || area != p->plan_area || type >= 32u) return 0;
+    uint32_t bit = 1u << type;
+    return (kind == FX_Z63_NRAW_OPENGATE_6K && (bit & p->af_6k_mask) != 0u) ||
+           (kind == FX_Z63_NRAW_OPENGATE_4K && (bit & p->af_4k_mask) != 0u);
 }
 
 uint64_t fx_z63_af_family(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                           uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint32_t kind = fx_z63_opengate_plan_kind();
-    if (kind && (uint32_t)a1 == 4u && (uint32_t)a0 - 10u <= 3u &&
-        af_rule(kind, (uint32_t)a0, (uint32_t)a1))
+    FxZ63OpenGatePolicy p;
+    if (kind && fx_z63_opengate_policy_snapshot(&p) &&
+        af_rule(&p, kind, (uint32_t)a0, (uint32_t)a1))
         return 0u;
     return fx_z63_af_stock_family(a0, a1, a2, a3, a4, a5, a6, a7);
 }
@@ -129,12 +132,16 @@ static void af_bounds(volatile uint16_t *b, uint32_t w, uint32_t h, uint32_t x0,
 uint64_t fx_z63_af_bounds(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                           uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint64_t result = fx_z63_af_stock_bounds(a0, a1, a2, a3, a4, a5, a6, a7);
-    if (!a0 || !fx_z63_opengate_plan_kind()) return result;
+    FxZ63OpenGatePolicy p;
+    if (!a0 || !fx_z63_opengate_plan_kind() || !fx_z63_opengate_policy_snapshot(&p))
+        return result;
     volatile uint16_t *b = (volatile uint16_t *)(uintptr_t)a0;
     uint32_t done = 0u;
-    af_bounds(b, 1024u, 682u, 0u, 54u, 1024u, 630u, 0u, 682u, &done);           /* rear monitor */
-    af_bounds(b, 1600u, 1200u, 0u, 152u, 1600u, 1052u, 66u, 1132u, &done);      /* viewfinder */
-    af_bounds(b, 1600u, 1200u, 160u, 238u, 1440u, 958u, 174u, 1026u, &done);    /* viewfinder, small */
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        const FxZ63OpenGateAfBound *r = &p.af_bounds[i];
+        if (!r->w || !r->h) continue;
+        af_bounds(b, r->w, r->h, r->x0, r->y0, r->x1, r->y1, r->ny0, r->ny1, &done);
+    }
     return result;
 }
 
