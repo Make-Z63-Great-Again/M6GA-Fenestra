@@ -23,5 +23,8 @@ int z63_svc_menu_dispatch(void *ctx, void *handle, uint32_t event,
 int fx_z63_menu_ext_snapshot(FxZ63PortState *port, uint32_t id_code,
                              uint32_t *event, uint32_t *value,
                              uint32_t *generation);
+/* Which plugin registered a v1 row, so that it goes when the plugin goes. */
+void fx_z63_menu_ext_owner_set(uint32_t slot, uint32_t owner);
+void fx_z63_menu_ext_release_owner(FxZ63PortState *port, uint32_t owner);
 
 #endif

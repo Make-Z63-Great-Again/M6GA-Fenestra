@@ -39,7 +39,7 @@ def main() -> int:
     ]
     source_text = "\n".join(menu.read_text(encoding="utf8") for menu in menus)
     main_rows = re.search(r"main_entries\[\] = \{(.*?)\n    \};", source_text, re.S)
-    main_help = re.search(r"static const uint16_t main_help\[8u\] = \{(.*?)\n    \};",
+    main_help = re.search(r"static const uint16_t main_help\[\d+u\] = \{(.*?)\n    \};",
                           source_text, re.S)
     if not main_rows or not main_help:
         errors.append("main menu row/help tables are missing")

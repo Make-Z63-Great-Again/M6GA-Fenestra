@@ -16,6 +16,13 @@ FX_WEAK_DECL(int, fx_z63_startup_wait_settings_idle, (uint32_t max_ms));
 
 static _Atomic uint32_t s_stop_status;
 
+/* Places kept free for plugins that are loaded while the camera runs. The
+ * menu action table in module_worker.c holds 32 plugins. */
+enum { HOT_SPARE_WORKERS = 8u, HOT_WORKER_LIMIT = 32u };
+static uint32_t s_worker_capacity;
+
+uint32_t fx_z63_startup_worker_capacity(void) { return s_worker_capacity; }
+
 uint32_t fx_z63_startup_stop_status(void) {
     return atomic_load_explicit(&s_stop_status, memory_order_acquire);
 }
@@ -236,6 +243,15 @@ static void record(FxZ63PortState *state,uint32_t index,const char *name,uint32_
     /* Payload first, stage last: a reader that sees a non-zero stage sees a
      * complete record. */
     atomic_store_explicit(&out->stage,stage,memory_order_release);
+}
+
+void fx_z63_startup_record(FxZ63PortState *state,uint32_t index,const char *name,uint32_t stage,FxResult result,
+                           uint32_t phase,uint64_t began,const FxZ63PluginFail *fail) {
+    if(!state || !state->plugin_results || index>=s_worker_capacity)return;
+    memset(&state->plugin_results[index],0,sizeof(state->plugin_results[index]));
+    record(state,index,name,stage,result,phase,began,fail);
+    if(atomic_load_explicit(&state->plugin_result_count,memory_order_acquire)<=index)
+        atomic_store_explicit(&state->plugin_result_count,index+1u,memory_order_release);
 }
 
 static uint32_t recorded(const FxZ63PortState *state,uint32_t index) {
@@ -534,13 +550,16 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
         if(inventory->entries[i].entry_abi==FX_MODULE_ENTRY_SERVICES)++count;
     if(!count)return FX_EMPTY;
     if(count>FX_MODULE_OWNER_LIMIT)return FX_BUDGET;
-    uint32_t bytes=count*(uint32_t)sizeof(*state->workers);
+    uint32_t capacity=count+HOT_SPARE_WORKERS;
+    if(capacity>HOT_WORKER_LIMIT)capacity=count>HOT_WORKER_LIMIT?count:HOT_WORKER_LIMIT;
+    uint32_t bytes=capacity*(uint32_t)sizeof(*state->workers);
     state->workers=fx_card_boot_allocate(0,bytes);
     if(!state->workers)return FX_BUDGET;
     memset(state->workers,0,bytes);
     /* Best effort: isolation works without the record table. */
-    state->plugin_results=fx_card_boot_allocate(0,count*(uint32_t)sizeof(*state->plugin_results));
-    if(state->plugin_results)memset(state->plugin_results,0,count*(uint32_t)sizeof(*state->plugin_results));
+    state->plugin_results=fx_card_boot_allocate(0,capacity*(uint32_t)sizeof(*state->plugin_results));
+    if(state->plugin_results)memset(state->plugin_results,0,capacity*(uint32_t)sizeof(*state->plugin_results));
+    s_worker_capacity=capacity;
     FxResult r=fx_z63_startup_arm(state);
     s_startup_diag.arm_rc=(uint32_t)r;
     if(r!=FX_OK) {
@@ -751,6 +770,21 @@ void fx_z63_startup_stop_again(FxZ63PortState *state) {
 }
 #endif
 
+static int stop_late_workers(FxZ63PortState *state) {
+    signal_stop(state);
+    for (uint32_t i = 0u; i < 100u; ++i) {
+        const uint32_t count = state->workers ? atomic_load_explicit(&state->worker_count, memory_order_acquire) : 0u;
+        uint32_t running = 0u;
+        for (uint32_t j = 0u; j < count; ++j) {
+            const uint32_t phase = fx_z63_worker_phase(state->workers[j]);
+            running += phase != FX_Z63_WORKER_FAULT && phase != FX_Z63_WORKER_STOPPED;
+        }
+        if (!running) return 1;
+        if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
+    }
+    return 0;
+}
+
 void fx_z63_startup_stop(FxZ63PortState *state) {
     if(!state)return;
     atomic_fetch_or_explicit(&state->settings,FX_Z63_SETTINGS_STOP,memory_order_acq_rel);
@@ -794,5 +828,8 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
     if (!workers_done) status_bits |= FX_PC_FLAG_WORKERS_TIMEOUT;
     if (FX_WEAK_HOOK_PRESENT(fx_z63_startup_wait_settings_idle) && !fx_z63_startup_wait_settings_idle(250u))
         status_bits |= FX_PC_FLAG_SETTINGS_TIMEOUT;
+    /* The settings worker can have started one more plugin while the loop above
+     * ran. It is idle now, so this list is final. */
+    if (!stop_late_workers(state)) status_bits |= FX_PC_FLAG_WORKERS_TIMEOUT;
     atomic_fetch_or_explicit(&s_stop_status, status_bits, memory_order_release);
 }

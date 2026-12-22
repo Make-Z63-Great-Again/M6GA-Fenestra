@@ -6,6 +6,8 @@
 #include "fenestra_weak.h"
 
 FX_WEAK_DECL(FxResult, z63_svc_callbacks_call, (const FxPlatformOwner *owner, const FxServiceRequest *request, FxServiceReply *reply));
+/* The owner is gone: frees its slots and answers a waiting caller. */
+FX_WEAK_DECL(void, z63_svc_callbacks_release, (const FxPlatformOwner *owner));
 int fx_z63_callback_attached(uint32_t feature);
 FxResult fx_z63_callback_call(uint32_t feature, uint32_t kind,
                               uint32_t arg0, uint32_t arg1, uint32_t timeout_ms);

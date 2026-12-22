@@ -164,6 +164,12 @@ static FxResult detach(const FxPlatformOwner *owner, uint32_t feature)
     return FX_OK;
 }
 
+void z63_svc_callbacks_release(const FxPlatformOwner *owner)
+{
+    for (uint32_t feature = 1u; feature <= Z63_CALLBACK_SLOTS; ++feature)
+        (void)detach(owner, feature);
+}
+
 FxResult z63_svc_callbacks_call(const FxPlatformOwner *owner,
                                 const FxServiceRequest *request,
                                 FxServiceReply *reply)

@@ -92,12 +92,25 @@ static uint32_t s_clean_valid;
 static uint32_t s_clean_flags;
 static uint64_t s_clean_mask;
 static uint32_t s_clean_sources;
+/* A module file changed on the card: neither fast skip in run_sync may answer. */
+static uint32_t s_refresh;
 
 void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *port) {
     (void)port;
     atomic_store_explicit(&s_last_notify_ms, fx_card_boot_clock_ms(0), memory_order_release);
     atomic_fetch_add_explicit(&s_dirty_gen, 1u, memory_order_release);
     atomic_store_explicit(&s_dirty, 1u, memory_order_release);
+}
+
+void fx_z63_boot_pkg_sync_refresh(const FxZ63PortState *port) {
+    s_refresh = 1u;
+    s_retries = 0u;
+    s_retry_after_ms = 0u;
+    fx_z63_boot_pkg_sync_notify(port);
+}
+
+int fx_z63_boot_pkg_sync_waiting(void) {
+    return atomic_load_explicit(&s_dirty, memory_order_acquire) && s_retries < SYNC_MAX_RETRIES;
 }
 
 static int sync_aborted_for(const FxZ63PortState *port) {
@@ -332,14 +345,14 @@ static void run_sync(FxZ63PortState *port) {
     }
 
     /* Fast skip when already synchronized to this exact selection and module count. */
-    if (s_clean_valid && s_clean_flags == want_flags && s_clean_mask == enabled_mask &&
+    if (!s_refresh && s_clean_valid && s_clean_flags == want_flags && s_clean_mask == enabled_mask &&
         s_clean_sources == meta.dir_mod_count) {
         s_built_gen = gen;
         atomic_store_explicit(&s_dirty, 0u, memory_order_release);
         fx_z63_boot_pkg_sync_note(FX_Z63_BPKG_SYNC_SKIPPED, 0u, 0u, 0u);
         return;
     }
-    if (meta.valid && !meta.from_bak &&
+    if (!s_refresh && meta.valid && !meta.from_bak &&
         (meta.flags & (uint32_t)FX_BPKG_FLAG_SELECTION) != 0u &&
         meta.flags == want_flags && meta.selection_mask == enabled_mask &&
         meta.source_count == meta.dir_mod_count && meta.dir_mod_count > 0u) {
@@ -522,6 +535,7 @@ static void run_sync(FxZ63PortState *port) {
         s_clean_mask = enabled_mask;
         s_clean_sources = enabled_mods;
         s_built_gen = gen;
+        s_refresh = 0u;
         atomic_store_explicit(&s_dirty, 0u, memory_order_release);
         fx_z63_boot_pkg_sync_note(FX_Z63_BPKG_SYNC_SKIPPED, st.write_calls, st.bytes_written, temp_total);
         return;
@@ -586,6 +600,7 @@ static void run_sync(FxZ63PortState *port) {
     s_clean_sources = enabled_mods;
     s_built_gen = gen;
     s_retries = 0u;
+    s_refresh = 0u;
     atomic_store_explicit(&s_dirty, 0u, memory_order_release);
     fx_card_boot_release(0, temp);
     fx_z63_boot_pkg_sync_note(FX_Z63_BPKG_SYNC_OK, st.write_calls, st.bytes_written, temp_total);

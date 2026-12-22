@@ -19,6 +19,7 @@
 #endif
 
 /* Present only in the ProRes-enabled Port build. */
+FX_WEAK_DECL(void, fx_z63_hot_tick, (FxZ63PortState *)); /* hot_load.c */
 FX_WEAK_DECL(void, fx_z63_prores_service, (FxZ63PortState *));
 FX_WEAK_DECL(void, fx_z63_fn3_boot_if_attached, (FxZ63PortState *));
 FX_WEAK_DECL(int, fx_card_port_app_ready_seen, (void));
@@ -208,6 +209,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         write_boot_files(state);
     if (state && FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_poll) &&
         !(FX_WEAK_HOOK_PRESENT(fx_z63_port_card_quiet) && fx_z63_port_card_quiet(state))) fx_z63_boot_pkg_sync_poll(state);
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_hot_tick)) fx_z63_hot_tick(state);
     if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_service)) fx_z63_prores_service(state);
     if (state) fx_z63_font_boot_if_attached(state);
     if (state && FX_WEAK_HOOK_PRESENT(fx_z63_fn3_boot_if_attached)) fx_z63_fn3_boot_if_attached(state);

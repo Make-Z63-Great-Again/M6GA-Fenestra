@@ -2,6 +2,9 @@
 #include "z63_menu_ids.h"
 #include "fenestra_memory.h"
 
+/* Zero for rows no plugin registered through z63.menu v1. */
+static uint32_t s_row_owner[Z63_GATE_MAX_FEATURES];
+
 static int ext_slot_index(const FxZ63PortState *port, const void *handle)
 {
     if (!port || !handle)
@@ -29,6 +32,7 @@ int fx_z63_menu_ext_register(void *ctx, const z63_extension_desc_t *desc,
             port->ext_rows[i].dense_text_id = EXT_TEXT_BASE + i;
             atomic_store_explicit(&port->menu_ext_generation[i], 0u,
                                   memory_order_release);
+            s_row_owner[i] = 0u;
             *out_handle = &port->ext_rows[i];
             return Z63_GATE_OK;
         }
@@ -53,11 +57,26 @@ int fx_z63_menu_ext_unregister(void *ctx, void *handle)
     int idx = ext_slot_index(port, handle);
     if (idx < 0 || !port->ext_rows[idx].in_use)
         return Z63_GATE_ERR_MENU;
+    s_row_owner[idx] = 0u;
     memset(&port->ext_rows[idx], 0, sizeof(port->ext_rows[idx]));
     atomic_store_explicit(&port->menu_ext_generation[idx], 0u,
                           memory_order_release);
     fx_z63_menu_sync_setup(port);
     return Z63_GATE_OK;
+}
+
+void fx_z63_menu_ext_owner_set(uint32_t slot, uint32_t owner)
+{
+    if (slot < Z63_GATE_MAX_FEATURES) s_row_owner[slot] = owner;
+}
+
+void fx_z63_menu_ext_release_owner(FxZ63PortState *port, uint32_t owner)
+{
+    for (uint32_t i = 0u; port && owner && i < Z63_GATE_MAX_FEATURES; ++i) {
+        if (s_row_owner[i] != owner) continue;
+        s_row_owner[i] = 0u;
+        (void)fx_z63_menu_ext_unregister(port, &port->ext_rows[i]);
+    }
 }
 
 int fx_z63_menu_ext_event(void *ctx, void *handle, uint32_t event,
