@@ -363,13 +363,10 @@ static void prores_fill_status(FxZ63PortState *port, FxZ63ProResStatus *s) {
     };
 }
 
-static FxResult prores_apply_locked(FxZ63PortState *port, FxPlatformOwner *owner,
-                                    uint64_t token, const FxZ63ProResApply *request,
+static FxResult prores_apply_locked(FxZ63PortState *port, uint64_t token, const FxZ63ProResApply *request,
                                     FxServiceReply *reply) {
     FxZ63ProResPolicySet policy;
     uint32_t type = 0u, tone = 0u;
-    if (!prores_owner_ok(port, owner, token))
-        return FX_STALE;
     if (!fx_z63_item51_master(&port->item51) || !prores_feature_allowed(port))
         return FX_CAPABILITY;
     if (!fx_z63_prores_hook_load(port, &policy))
@@ -448,7 +445,7 @@ static FxResult prores_apply_locked(FxZ63PortState *port, FxPlatformOwner *owner
     port->prores_grade = request->grade;
     port->prores_restore = 0u;
     port->prores_pending = 0u;
-    port->prores_owner = (uintptr_t)owner;
+    port->prores_owner = (uintptr_t)atomic_load_explicit(&port->prores_hook.owner, memory_order_acquire);
     port->prores_token = token;
     atomic_store_explicit(&port->prores_deferred, 0u, memory_order_release);
     atomic_store_explicit(&port->prores_hook.last_result, (uint32_t)FX_OK,
@@ -486,10 +483,6 @@ FxResult fx_z63_prores_menu_apply(FxZ63PortState *port, uint32_t grade)
         prores_give(port);
         return FX_STALE;
     }
-    FxPlatformOwner lease = {
-        .owner = atomic_load_explicit(&hook->owner, memory_order_acquire),
-        .generation = atomic_load_explicit(&hook->generation, memory_order_acquire),
-    };
     uint64_t token = atomic_load_explicit(&hook->lease, memory_order_acquire);
     FxZ63ProResPolicySet policy;
     uint32_t type = 0u, tone = 0u;
@@ -514,7 +507,7 @@ FxResult fx_z63_prores_menu_apply(FxZ63PortState *port, uint32_t grade)
         request.flags |= grade == FX_Z63_PRO_RES_GRADE_HQ
                              ? FX_Z63_PRO_RES_APPLY_WRITER_RESTORE
                              : FX_Z63_PRO_RES_APPLY_WRITER_INSTALL;
-        result = prores_apply_locked(port, &lease, token, &request, 0);
+        result = prores_apply_locked(port, token, &request, 0);
     }
     atomic_store_explicit(&port->prores_hook.last_result, (uint32_t)result,
                           memory_order_release);
@@ -652,7 +645,8 @@ FxResult fx_z63_prores_resource(uint32_t resource_op, FxPlatformOwner *owner,
             result = FX_ARGUMENT;
         } else {
             memcpy(&request, q->data, sizeof(request));
-            result = prores_apply_locked(port, owner, token, &request, a);
+            result = prores_owner_ok(port, owner, token)
+                         ? prores_apply_locked(port, token, &request, a) : FX_STALE;
         }
     } else if (command == FX_Z63_PRO_RES_RESTORE) {
         FxZ63ProResRestore request;

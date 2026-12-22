@@ -464,7 +464,7 @@ static void test_apply_validation_and_hq(void)
     assert(host_port.prores_saved_type == 2u && host_port.prores_saved_tone == 0u);
     assert(host_port.prores_grade == FX_Z63_PRO_RES_GRADE_HQ);
     assert(host_port.prores_pending == 0u);
-    assert(host_port.prores_owner == (uintptr_t)&host_owner);
+    assert(host_port.prores_owner == host_owner.owner);
     assert(host_port.prores_token == host_token);
 
     FxZ63ProResStatus status = get_status();
