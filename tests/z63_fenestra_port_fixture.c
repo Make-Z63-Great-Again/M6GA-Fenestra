@@ -2138,7 +2138,7 @@ int main(void) {
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      color, &owner, 1u, &cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     desq, &owner, 1u, &cookie, 0, 0) == FX_OK);
+                                     desq, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      prores, &owner, 1u, &cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,

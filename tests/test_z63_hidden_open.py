@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / 'host'))
 import module_header
 
 CARD = ROOT / 'build/c201-integrated/card/FENESTRA'
-CLIENTS = ('compose', 'false_color', 'gyro_gcsv', 'photo_presets', 'r3d_ne', 'raw_quality')
+CLIENTS = ('compose', 'false_color', 'photo_presets', 'raw_quality')
 
 
 def replay(path, result):

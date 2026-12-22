@@ -2,7 +2,7 @@
 .SYNOPSIS
 Build the Z6III C2.01 Fenestra card package without tests or QEMU.
 .DESCRIPTION
-Compiles card-core, card-port, 14 localized WLMs and debug_bridge in parallel,
+Compiles card-core, card-port, remaining legacy WLMs and debug_bridge in parallel,
 reusing cached outputs under <Worktree>\build\card-pkg when input fingerprints
 match. The assembled package contains FENESTRA\, FEATURES.txt and
 SHA256SUMS.txt. Supplying -Luts copies that directory to FENESTRA\LUTS\.
@@ -519,9 +519,8 @@ if ($WlmIds.Count -gt 0) {
     }
 } else {
     $wlmIds = @(
-        'battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
-        'false_color', 'gyro_gcsv', 'h265_quality', 'paired_hdr',
-        'photo_presets', 'r3d_ne', 'raw_quality', 'video_color_lut'
+        'compose', 'debug_bridge', 'false_color', 'paired_hdr',
+        'photo_presets', 'raw_quality', 'video_color_lut'
     )
     foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
         if ($wlmIds -notcontains $id) { $wlmIds += $id }
@@ -529,9 +528,8 @@ if ($WlmIds.Count -gt 0) {
 }
 foreach ($id in $wlmIds) {
     if ($pluginOverrides.ContainsKey($id) -or
-        @('battery_guard', 'cfgmenu', 'compose', 'debug_bridge',
-          'false_color', 'gyro_gcsv', 'h265_quality', 'paired_hdr',
-          'photo_presets', 'r3d_ne', 'raw_quality', 'video_color_lut') -contains $id) {
+        @('compose', 'debug_bridge', 'false_color', 'paired_hdr',
+          'photo_presets', 'raw_quality', 'video_color_lut') -contains $id) {
         continue
     }
     throw "Unknown WLM id: $id"
@@ -579,7 +577,7 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $
 
     $legacyIds = @($wlmIds | Where-Object { -not $pluginOverrides.ContainsKey($_) })
     if ($legacyIds.Count -gt 0) {
-        Invoke-NativeLogged -Name '14 localized WLM modules' -Exe $Python -Arguments @(
+        Invoke-NativeLogged -Name 'localized legacy WLM modules' -Exe $Python -Arguments @(
             '-B', (Join-Path $script:WorktreeFull 'wlm-src\build_wlm.py'),
             '--fenestra-sdk', $script:WorktreeFull,
             '--python', $Python,

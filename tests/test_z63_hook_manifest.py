@@ -165,17 +165,19 @@ class HookManifestTests(unittest.TestCase):
                          "set FENESTRA_Z63_ORIGINAL to an unmodified C2.01 EG image")
     def test_port_manifests_against_stock_image(self):
         original = Path(os.environ["FENESTRA_Z63_ORIGINAL"]).read_bytes()
-        out = Path(os.environ.get("FENESTRA_HOOK_MANIFEST_DIR", ""))
+        raw_out = os.environ.get("FENESTRA_HOOK_MANIFEST_DIR", "")
+        out = Path(raw_out) if raw_out else None
+        has_out = out is not None and out.is_dir()
         paths = [str(ROOT / "host" / "z63_port_hooks.json")]
-        if out.is_dir():
+        if has_out:
             paths += [str(out / "blacklevel.hooks.json"), str(out / "h265_quality.hooks.json")]
         sections, owners, names, flags = hooks.read_manifests(paths, original, BASE)
         routes = [row for _after, rows in sections for row in rows]
         self.assertEqual(names[0], "port")
-        self.assertEqual(len(routes), 13 if out.is_dir() else 0)
-        self.assertEqual(sum(1 for o in owners.values() if o == "blacklevel"), 11)
-        self.assertEqual(sum(1 for o in owners.values() if o == "h265_quality"), 2)
-        if out.is_dir():
+        self.assertEqual(len(routes), 13 if has_out else 0)
+        if has_out:
+            self.assertEqual(sum(1 for o in owners.values() if o == "blacklevel"), 11)
+            self.assertEqual(sum(1 for o in owners.values() if o == "h265_quality"), 2)
             self.assertEqual({after for after, _rows in sections},
                              {"photo_log", "item51_runtime"})
 

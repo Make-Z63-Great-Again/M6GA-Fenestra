@@ -250,7 +250,7 @@ try {
     Add-Content -LiteralPath (Join-Path $logRoot 'card-port.log') -Value ("ERROR: " + $_.Exception.Message) -Encoding UTF8
 }
 
-# 3) all WLMs (14 localized portable modules + debug_bridge when present)
+# 3) remaining legacy WLMs (6 portable modules + debug_bridge when present)
 Write-Host "[w1-verify] 3/6 all WLM"
 $cardDir = Join-Path $logRoot 'card'
 $cardFen = Join-Path $cardDir 'FENESTRA'
@@ -304,9 +304,8 @@ try {
     }
 
     $requiredWlms = @(
-        'ai_model_switch', 'battery_guard', 'cfgmenu', 'compose', 'false_color',
-        'gyro_gcsv', 'h265_quality', 'nraw_tier', 'paired_hdr', 'photo_presets',
-        'prores_ctrl', 'r3d_ne', 'raw_quality', 'video_color_lut'
+        'compose', 'false_color', 'paired_hdr', 'photo_presets',
+        'raw_quality', 'video_color_lut'
     )
     $missing = New-Object System.Collections.Generic.List[string]
     foreach ($id in $requiredWlms) {
