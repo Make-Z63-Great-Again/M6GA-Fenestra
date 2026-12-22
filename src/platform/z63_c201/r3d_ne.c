@@ -92,7 +92,7 @@ static void fill_slots(z63_a64_word_slot_t s[Z63_R3D_SLOTS]) {
     s[25] = (z63_a64_word_slot_t){UINT64_C(0x408bc4b0), 0x7100329fu, a64_cmp_imm(20u, 13u)};
 }
 
-int fx_z63_r3d_ne_build_cave(const z63_mem_io_t *io,
+static int r3d_ne_build_cave(const z63_mem_io_t *io,
                              uint8_t cave[Z63_R3D_CAVE_BYTES]) {
     uint32_t w[32];
     a64_buf_t b;
@@ -259,7 +259,7 @@ int fx_z63_r3d_ne_detect(const z63_mem_io_t *io) {
     int st = z63_a64_inspect_slots(io, slots, Z63_R3D_SLOTS);
     if (st < 0 || st == 2) return FX_Z63_R3D_FOREIGN;
     uint8_t cave[Z63_R3D_CAVE_BYTES];
-    if (fx_z63_r3d_ne_build_cave(io, cave) != 0) return FX_Z63_R3D_FOREIGN;
+    if (r3d_ne_build_cave(io, cave) != 0) return FX_Z63_R3D_FOREIGN;
     int all_zero = 0, all_expected = 0;
     if (z63_a64_range_matches_zero_or_bytes(io, R3D_CAVE_BASE, cave,
                                             Z63_R3D_CAVE_BYTES, &all_zero,
@@ -320,7 +320,7 @@ int fx_z63_r3d_ne_apply(const z63_mem_io_t *io, int enable) {
     int st = z63_a64_inspect_slots(io, slots, Z63_R3D_SLOTS);
     if (st < 0 || st == 2) return -1;
     uint8_t cave[Z63_R3D_CAVE_BYTES];
-    if (fx_z63_r3d_ne_build_cave(io, cave) != 0) return -1;
+    if (r3d_ne_build_cave(io, cave) != 0) return -1;
     int all_zero = 0, all_expected = 0;
     if (z63_a64_range_matches_zero_or_bytes(io, R3D_CAVE_BASE, cave,
                                             Z63_R3D_CAVE_BYTES, &all_zero,

@@ -12,7 +12,6 @@
 
 extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
 extern uint32_t fx_z63_video_native_set(uint32_t, uint32_t);
-extern void fx_z63_r3d_ne_record_result(uint32_t result) __attribute__((weak));
 
 static _Atomic uint32_t s_r3d_revision;
 
@@ -23,10 +22,10 @@ static void r3d_copy(void *dst, const void *src, size_t bytes)
     for (size_t i = 0u; i < bytes; ++i) d[i] = s[i];
 }
 
-static void r3d_record(uint32_t result)
+static void r3d_record(FxZ63PortState *port, uint32_t result)
 {
-    if (fx_z63_r3d_ne_record_result)
-        fx_z63_r3d_ne_record_result(result);
+    if (port)
+        atomic_store_explicit(&port->r3d_last_result, result, memory_order_release);
 }
 
 static FxResult r3d_reply(FxZ63PortState *port, FxServiceReply *reply)
@@ -51,6 +50,20 @@ static FxResult r3d_reply(FxZ63PortState *port, FxServiceReply *reply)
     return FX_OK;
 }
 
+static int r3d_set_selector_verified(uint32_t target)
+{
+    uint32_t original = 0u, observed = 0u;
+    if (fx_z63_video_native_get(FX_Z63_R3D_NE_FILE_TYPE_KEY, &original) != 1u)
+        return -1;
+    if (fx_z63_video_native_set(FX_Z63_R3D_NE_FILE_TYPE_KEY, target) != 1u ||
+        fx_z63_video_native_get(FX_Z63_R3D_NE_FILE_TYPE_KEY, &observed) != 1u ||
+        observed != target) {
+        (void)fx_z63_video_native_set(FX_Z63_R3D_NE_FILE_TYPE_KEY, original);
+        return -1;
+    }
+    return 0;
+}
+
 static int r3d_save_selector(FxZ63PortState *port)
 {
     if (atomic_load_explicit(&port->r3d_saved_valid, memory_order_acquire))
@@ -70,12 +83,12 @@ static FxResult r3d_enable(FxZ63PortState *port)
     if (fx_z63_item51_record_busy())
         return FX_BUSY;
     if (r3d_save_selector(port) != 0) {
-        r3d_record(FX_STATE);
+        r3d_record(port, FX_STATE);
         return FX_STATE;
     }
     z63_mem_io_t io;
     if (!fx_z63_r3d_ne_io(&io)) {
-        r3d_record(FX_CAPABILITY);
+        r3d_record(port, FX_CAPABILITY);
         return FX_CAPABILITY;
     }
     int before = fx_z63_r3d_ne_detect(&io);
@@ -83,40 +96,27 @@ static FxResult r3d_enable(FxZ63PortState *port)
     if (before == FX_Z63_R3D_STOCK) {
         if (fx_z63_r3d_ne_apply(&io, 1) != 0 ||
             fx_z63_r3d_ne_detect(&io) != FX_Z63_R3D_ARMED) {
-            r3d_record(FX_IO);
+            r3d_record(port, FX_IO);
             return FX_IO;
         }
         installed = 1;
     } else if (before != FX_Z63_R3D_ARMED) {
-        r3d_record(FX_CAPABILITY);
+        r3d_record(port, FX_CAPABILITY);
         return FX_CAPABILITY;
     }
 
-    uint32_t original = 0u;
-    if (fx_z63_video_native_get(FX_Z63_R3D_NE_FILE_TYPE_KEY, &original) != 1u) {
+    if (r3d_set_selector_verified(FX_Z63_R3D_NE_FILE_TYPE_NEV) != 0) {
         if (installed)
             (void)fx_z63_r3d_ne_apply(&io, 0);
-        r3d_record(FX_IO);
-        return FX_IO;
-    }
-    uint32_t observed = 0u;
-    if (fx_z63_video_native_set(FX_Z63_R3D_NE_FILE_TYPE_KEY,
-                                FX_Z63_R3D_NE_FILE_TYPE_NEV) != 1u ||
-        fx_z63_video_native_get(FX_Z63_R3D_NE_FILE_TYPE_KEY, &observed) != 1u ||
-        observed != FX_Z63_R3D_NE_FILE_TYPE_NEV) {
-        (void)fx_z63_video_native_set(FX_Z63_R3D_NE_FILE_TYPE_KEY, original);
-        if (installed)
-            (void)fx_z63_r3d_ne_apply(&io, 0);
-        r3d_record(FX_IO);
+        r3d_record(port, FX_IO);
         return FX_IO;
     }
 
     atomic_store_explicit(&port->r3d_written, 1u, memory_order_release);
     atomic_store_explicit(&port->r3d_pending, 0u, memory_order_release);
     atomic_store_explicit(&port->r3d_state, FX_Z63_R3D_ARMED, memory_order_release);
-    atomic_store_explicit(&port->r3d_last_result, FX_OK, memory_order_release);
+    r3d_record(port, FX_OK);
     (void)atomic_fetch_add_explicit(&s_r3d_revision, 1u, memory_order_acq_rel);
-    r3d_record(FX_OK);
     return FX_OK;
 }
 
@@ -129,7 +129,7 @@ static FxResult r3d_clear(FxZ63PortState *port)
         return FX_IO;
     atomic_store_explicit(&port->r3d_pending, 0u, memory_order_release);
     (void)atomic_fetch_add_explicit(&s_r3d_revision, 1u, memory_order_acq_rel);
-    r3d_record(FX_OK);
+    r3d_record(port, FX_OK);
     return FX_OK;
 }
 
@@ -138,17 +138,7 @@ static FxResult r3d_menu_apply_hook(FxZ63PortState *port, uint32_t value)
     (void)port;
     if (!value)
         return FX_OK;
-    uint32_t before = 0u, after = 0u;
-    if (fx_z63_video_native_get(FX_Z63_R3D_NE_FILE_TYPE_KEY, &before) != 1u)
-        return FX_IO;
-    if (fx_z63_video_native_set(FX_Z63_R3D_NE_FILE_TYPE_KEY,
-                                FX_Z63_R3D_NE_FILE_TYPE_NEV) != 1u ||
-        fx_z63_video_native_get(FX_Z63_R3D_NE_FILE_TYPE_KEY, &after) != 1u ||
-        after != FX_Z63_R3D_NE_FILE_TYPE_NEV) {
-        (void)fx_z63_video_native_set(FX_Z63_R3D_NE_FILE_TYPE_KEY, before);
-        return FX_IO;
-    }
-    return FX_OK;
+    return r3d_set_selector_verified(FX_Z63_R3D_NE_FILE_TYPE_NEV) == 0 ? FX_OK : FX_IO;
 }
 
 static const FxZ63Menu2PlaceHook k_r3d_menu_hook = {
@@ -225,13 +215,6 @@ FxResult z63_svc_r3d_ne_resource(uint32_t op, FxPlatformOwner *owner,
 
 extern int fx_card_port_boot_aborted(void);
 
-void fx_z63_r3d_ne_record_result(uint32_t result)
-{
-    FxZ63PortState *port = fx_z63_port_state();
-    if (port)
-        atomic_store_explicit(&port->r3d_last_result, result, memory_order_release);
-}
-
 static int r3d_type_get(uint32_t *type)
 {
     return type && fx_z63_video_native_get(UINT32_C(0x06000f06), type) == 1u &&
@@ -243,7 +226,7 @@ static int r3d_restore_selector(FxZ63PortState *port)
     if (!port) return -1;
     uint32_t current = 0u;
     if (!r3d_type_get(&current)) {
-        atomic_store_explicit(&port->r3d_last_result, FX_IO, memory_order_release);
+        r3d_record(port, FX_IO);
         return -1;
     }
     uint32_t saved = atomic_load_explicit(&port->r3d_saved_type, memory_order_acquire);
@@ -254,7 +237,7 @@ static int r3d_restore_selector(FxZ63PortState *port)
     if (fx_z63_video_native_set(UINT32_C(0x06000f06), saved) != 1u ||
         fx_z63_video_native_get(UINT32_C(0x06000f06), &observed) != 1u ||
         observed != saved) {
-        atomic_store_explicit(&port->r3d_last_result, FX_IO, memory_order_release);
+        r3d_record(port, FX_IO);
         return -1;
     }
     return 0;
@@ -264,27 +247,21 @@ static int r3d_set(FxZ63PortState *port, int enable)
 {
     if (!port) return -1;
     if (fx_card_port_boot_aborted()) {
-        atomic_store_explicit(&port->r3d_last_result, FX_INTERRUPTED, memory_order_release);
+        r3d_record(port, FX_INTERRUPTED);
         return -1;
     }
     if (fx_z63_item51_record_busy()) {
-        atomic_store_explicit(&port->r3d_last_result, FX_BUSY, memory_order_release);
+        r3d_record(port, FX_BUSY);
         return -1;
     }
     z63_mem_io_t io;
     if (!fx_z63_r3d_ne_io(&io)) {
-        atomic_store_explicit(&port->r3d_last_result, FX_CAPABILITY, memory_order_release);
+        r3d_record(port, FX_CAPABILITY);
         return -1;
     }
-    if (enable && !atomic_load_explicit(&port->r3d_saved_valid, memory_order_acquire)) {
-        uint32_t type = 0u;
-        if (!r3d_type_get(&type)) {
-            atomic_store_explicit(&port->r3d_last_result, FX_STATE, memory_order_release);
-            return -1;
-        }
-        if (type > 6u) type = 6u;
-        atomic_store_explicit(&port->r3d_saved_type, type, memory_order_release);
-        atomic_store_explicit(&port->r3d_saved_valid, 1u, memory_order_release);
+    if (enable && r3d_save_selector(port) != 0) {
+        r3d_record(port, FX_STATE);
+        return -1;
     }
     if (enable && atomic_load_explicit(&port->r3d_written, memory_order_acquire) &&
         fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED) {
