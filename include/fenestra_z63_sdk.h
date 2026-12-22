@@ -399,14 +399,17 @@ static inline FxResult fx_sdk_z63_video_log_display_take_status(FxServiceReply *
     return FX_OK;
 }
 
-/* camera.card.config v1: Read/Write of the single fixed A:\FENESTRA\LUT.CFG
- * record (248 bytes). The path is an enum, never a string; both directions
+/* camera.card.config v1: Read/Write of one 248-byte record: path 1 is
+ * A:\FENESTRA\LUT.CFG; path 2 is the caller's own settings file, which the
+ * Port names after the calling module (A:\FENESTRA\P_<ID>.CFG), so no module
+ * reaches another one's. The path is an enum, never a string; both directions
  * carry one 16-byte header plus the record. Admitted only after APP_READY,
  * with the card mounted and no recording in progress. */
 #define FX_Z63_CARD_CONFIG_BINDING "camera.card.config"
 #define FX_Z63_CARD_CONFIG_VERSION 1u
 #define FX_Z63_CARD_CONFIG_RECORD_BYTES 248u
 #define FX_Z63_CARD_CONFIG_PATH_LUT_CFG 1u
+#define FX_Z63_CARD_CONFIG_PATH_PLUGIN 2u
 enum { FX_Z63_CARD_CONFIG_READ=0u,FX_Z63_CARD_CONFIG_WRITE=1u };
 typedef struct {
     uint32_t path,bytes,step,rc;
@@ -425,6 +428,24 @@ static inline FxResult fx_sdk_z63_card_config_read(FxSdkClient *c,
 static inline FxResult fx_sdk_z63_card_config_write(FxSdkClient *c,
     const FxServiceModule *a,uint64_t binding,const FxZ63CardConfigRecord *record) {
     if(!record || record->path!=FX_Z63_CARD_CONFIG_PATH_LUT_CFG ||
+       record->bytes!=FX_Z63_CARD_CONFIG_RECORD_BYTES ||
+       record->step || record->rc)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_CARD_CONFIG_WRITE,0u,
+                           record,(uint32_t)sizeof(*record));
+}
+
+/* The same two calls for the module's own file (path 2). */
+static inline FxResult fx_sdk_z63_plugin_config_read(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,FxZ63CardConfigRecord *out) {
+    if(!out)return FX_ARGUMENT;
+    for(uint32_t i=0u;i<sizeof(*out);++i)((uint8_t *)out)[i]=0u;
+    out->path=FX_Z63_CARD_CONFIG_PATH_PLUGIN;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_CARD_CONFIG_READ,0u,
+                           out,(uint32_t)sizeof(*out));
+}
+static inline FxResult fx_sdk_z63_plugin_config_write(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63CardConfigRecord *record) {
+    if(!record || record->path!=FX_Z63_CARD_CONFIG_PATH_PLUGIN ||
        record->bytes!=FX_Z63_CARD_CONFIG_RECORD_BYTES ||
        record->step || record->rc)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_CARD_CONFIG_WRITE,0u,

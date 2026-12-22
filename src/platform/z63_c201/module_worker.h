@@ -1,6 +1,7 @@
 #ifndef FENESTRA_Z63_MODULE_WORKER_H
 #define FENESTRA_Z63_MODULE_WORKER_H
 
+#include "fenestra_platform.h"
 #include "fenestra_services.h"
 #include "z63_debug_bridge.h"
 #include "boot_package_cache.h"
@@ -46,6 +47,8 @@ uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *);
 FxResult fx_z63_worker_result(const FxZ63ModuleWorker *);
 /* Package file name copied from the catalog; "" when there is no worker. */
 const char *fx_z63_worker_name(const FxZ63ModuleWorker *);
+/* Id of the module a platform owner belongs to; 0 when it is no running worker's. */
+const char *fx_z63_worker_owner_id(const FxPlatformOwner *);
 int fx_z63_worker_entered(const FxZ63ModuleWorker *);
 uint32_t fx_z63_worker_ui_receipts(const FxZ63ModuleWorker *);
 /* Milliseconds the worker spent reading, hashing and mapping its package. */

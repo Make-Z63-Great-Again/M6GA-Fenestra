@@ -18,7 +18,7 @@ APP_READY.
 | `camera.video.tone` | 1 | `video_color_lut` / `prores_ctrl` / `nraw_tier` / `paired_hdr` | `GET`, `SET`, `CAS(expected_generation)` over the closed tone-key whitelist |
 | `camera.video.photo_log` | 1 | `video_color_lut` | `PUBLISH` (474 B cache), `CLEAR` |
 | `camera.video.log_display` | 1 | `video_color_lut` | `CONFIG` (48 B), `ASSET` (764 B, four PNG slots), `COMMIT`, `CLEAR`, `STATUS` |
-| `camera.card.config` | 1 | `video_color_lut` | `READ` / `WRITE` of the fixed `A:\FENESTRA\LUT.CFG` 248-byte record |
+| `camera.card.config` | 1 | `video_color_lut` | `READ` / `WRITE` of one 248-byte record: path 1 `A:\FENESTRA\LUT.CFG`, path 2 the calling module's own `A:\FENESTRA\P_<ID>.CFG` |
 
 Every request/status structure has a fixed size and contains scalar values or
 opaque handles only. No firmware, frame, metadata, buffer or callback address
