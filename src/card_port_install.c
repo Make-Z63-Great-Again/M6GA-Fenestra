@@ -2,6 +2,9 @@
 #include "card_boot_profile.h"
 #endif
 #include "card_boot_native.h"
+#ifdef FX_HOT_RESUME
+#include "platform/z63_c201/hot_resume.h"
+#endif
 #include <stdatomic.h>
 
 typedef struct {
@@ -167,14 +170,21 @@ int fx_card_port_pc_record_get(FxBootPcRecord *out) {
     return 1;
 }
 
+static int attach_busy(void) {
+#ifdef FX_HOT_RESUME
+    if (fx_hot_resume_busy()) return 1;
+#endif
+    return atomic_load_explicit(&s_attach_in_flight, memory_order_acquire) != 0u;
+}
+
 int fx_card_port_wait_attach_idle(uint32_t max_ms) {
     uint32_t ticks = (max_ms + 4u) / 5u;
-    if (!atomic_load_explicit(&s_attach_in_flight, memory_order_acquire)) return 1;
+    if (!attach_busy()) return 1;
     for (uint32_t i = 0u; i < ticks; ++i) {
-        if (!atomic_load_explicit(&s_attach_in_flight, memory_order_acquire)) return 1;
+        if (!attach_busy()) return 1;
         if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
     }
-    return !atomic_load_explicit(&s_attach_in_flight, memory_order_acquire);
+    return !attach_busy();
 }
 
 __attribute__((unused)) static int route_skipped(size_t i) {
@@ -200,6 +210,10 @@ static void gate_finish_commit(uintptr_t alias, uint32_t set_bits) {
 }
 
 FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
+#ifdef FX_HOT_RESUME
+    /* Before anything in .data changes: this is the image a reinstall starts from. */
+    fx_hot_resume_capture(boot);
+#endif
     const uintptr_t ctrl_alias = (boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES && boot->alias_address)
         ? (uintptr_t)boot->alias_address : FX_ACTIVE_ALIAS();
     const int have_ctrl_alias = (fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, ctrl_alias) == FX_OK);
@@ -714,6 +728,14 @@ void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads
         *(volatile uint32_t *)(ctrl_alias + off) = 0u;
     FX_PORT_BOOT_CLEAN_POC(ctrl_alias, FX_BOOT_PAGE);
 }
+
+#ifdef FX_HOT_RESUME
+/* Every stock word is back and the control page was cleared. */
+int fx_card_port_undone(void) {
+    return !k_undo.armed && !atomic_load_explicit(GATE_R, memory_order_acquire) &&
+        !atomic_load_explicit(STATE_R, memory_order_acquire);
+}
+#endif
 
 void fx_card_port_uninstall(void) {
     fx_card_port_uninstall_ex(0u, 0u, -1);

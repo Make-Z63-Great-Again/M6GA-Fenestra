@@ -2,6 +2,14 @@
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "port.h"
+#ifdef FX_HOT_RESUME
+#include "hot_resume.h"
+extern int fx_card_port_undone(void);
+extern void fx_z63_startup_watch_start(FxZ63PortState *);
+extern void fx_z63_font_detach(FxZ63PortState *) __attribute__((weak));
+extern void fx_z63_imenu_detach(FxZ63PortState *) __attribute__((weak));
+extern void fx_z63_opengate_detach(void) __attribute__((weak));
+#endif
 
 #if !defined(__aarch64__)
 __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker)
@@ -173,6 +181,11 @@ FxResult fx_z63_card_port_attach(void) {
     fx_z63_ptp_probe(state);
     /* Reserve FxZ63Menu RAM before plugin workers claim heap (no card/UI I/O). */
     fx_z63_menu_reserve(state);
+#ifdef FX_HOT_RESUME
+    /* Started here so that a power-off during the rest of the attach still
+     * has a thread to notice the cancel. */
+    fx_z63_startup_watch_start(state);
+#endif
     /* Start RAW pre-capture first: with FX_Z63_BOOT_GUARD=0 startup_inspect
      * does zero card I/O and startup_activate reads BOOTPKG.BIN in 3 ops
      * (open + single read + close) before touching GATE.CFG or ZH_CN.HIF. */
@@ -240,6 +253,13 @@ static void shutdown_port(void) {
     if (state && fx_z63_menu_uninstall) (void)fx_z63_menu_uninstall(state);
     fx_z63_startup_stop(state);
     if (state && fx_z63_menu_uninstall) (void)fx_z63_menu_uninstall(state);
+#ifdef FX_HOT_RESUME
+    /* Stock objects that may still hold a pointer into Port memory. The camera
+     * keeps running after a cancel, so they go back too. */
+    if (state && fx_z63_font_detach) fx_z63_font_detach(state);
+    if (state && fx_z63_imenu_detach) fx_z63_imenu_detach(state);
+    if (state && fx_z63_opengate_detach) fx_z63_opengate_detach();
+#endif
     sd_flags |= fx_z63_startup_stop_status();
     int all_idle = attach_idle && !(sd_flags & (FX_PC_FLAG_WORKERS_TIMEOUT | FX_PC_FLAG_SETTINGS_TIMEOUT));
     /* 4. Restore routes + code pages, then clear control page ONLY if safe. */
@@ -333,10 +353,20 @@ void fx_z63_port_menu_try_install(FxZ63PortState *state) {
         fx_z63_menu_install(state);
 }
 
+#ifdef FX_HOT_RESUME
+void fx_z63_port_undo(void) {
+    if (!fx_hot_resume_undo_begin()) return;
+    shutdown_port();
+    fx_hot_resume_undo_end(fx_card_port_undone());
+}
+#else
+#define fx_z63_port_undo shutdown_port
+#endif
+
 uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
     if (message) note_sysc_event(event);
-    if (event == FX_BOOT_SHUTDOWN) shutdown_port();
+    if (event == FX_BOOT_SHUTDOWN) fx_z63_port_undo();
 #if FX_Z63_PORT_DISPATCH_PASSTHROUGH
     /* Diagnostic only: the entry patch is installed and the gate runs, but
      * Port adds nothing beyond the Core dispatch the BOOT already installs. */

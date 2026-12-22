@@ -1254,7 +1254,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'exec_context.c', 'private_call.S', 'user_call.S'))
     sources = (source, 'src/card_boot_native.c', 'src/card_port_install.c',
         'src/boot_package.c',
-        'src/platform/z63_c201/port.c', 'src/platform/z63_c201/menu.c', 'src/platform/z63_c201/catalog.c',
+        'src/platform/z63_c201/port.c', 'src/platform/z63_c201/hot_resume.c', 'src/platform/z63_c201/menu.c', 'src/platform/z63_c201/catalog.c',
         'src/platform/z63_c201/boot_package_cache.c',
         'src/platform/z63_c201/boot_package_sync.c',
         'src/platform/z63_c201/sdk.c', 'src/platform/z63_c201/video_controls.c',
@@ -1341,6 +1341,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         out, 'port', sources,
         defines=('FX_CARD_PORT_INPUTS=1', 'FX_CARD_PORT_ATTACH=fx_z63_card_port_attach',
                  'FX_Z63_EMBEDDED=1', 'FX_PORT_HAS_PREIMAGE_CHECK=1', *no_alias,
+                 'FX_HOT_RESUME=1',
+                 *(('FX_Z63_RESUME_TRIGGER=' + str(int(os.environ['FENESTRA_Z63_RESUME_TRIGGER'])),)
+                   if os.environ.get('FENESTRA_Z63_RESUME_TRIGGER') else ()),
                  *(('FX_Z63_QEMU_CARD_FS_TEST=1',)
                    if os.environ.get('FX_Z63_QEMU_CARD_FS_TEST') == '1' else ()),
                  *(('FX_CARD_TEST_PACE_MS=' + str(int(os.environ['FENESTRA_CARD_TEST_PACE_MS'])),)
@@ -1366,7 +1369,10 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         out, 'port', (*port_objects, *iat_objects), 'fx_card_port_install',
         flags=(*link_flags, *worker_flags, '--undefined=fx_z63_gyro_debug_snapshot',
                '--undefined=fx_core_import_hashes', '--undefined=fx_core_iat'),
-        tail_rx='__fx_z63_exec_end = ALIGN(., 4096);', timeout=timeout)
+        tail_rx='__fx_z63_exec_end = ALIGN(., 4096);',
+        # Survives a cancelled power-off; everything after the mark is reset.
+        bss_head='*(.bss.fx_core_iat) *(.bss.fx_keep*) . = ALIGN(16); __fx_rw_reset_begin = .; ',
+        timeout=timeout)
     trampoline = table['fx_z63_user_return'][0]
     trampoline_end = table['fx_z63_user_return_end'][0]
     if (trampoline & 4095 or trampoline_end - trampoline != 4096 or

@@ -584,6 +584,13 @@ int fx_z63_opengate_sync(uint32_t kind) {
     return clean;
 }
 
+#ifdef FX_HOT_RESUME
+/* Power-off: a recording still being closed keeps its geometry. */
+void fx_z63_opengate_detach(void) {
+    if (!og_ld32(OG_MOVIE_WORK) && !og_ld32(OG_MOVIE_OUT)) (void)fx_z63_opengate_sync(0u);
+}
+#endif
+
 static void og_latch(FxZ63Item51 *state, uint32_t kind, uint32_t mode) {
     /* A mode that goes off goes first and one that goes on goes last, so a
      * reader never sees the mode on with a half-written latch. */
