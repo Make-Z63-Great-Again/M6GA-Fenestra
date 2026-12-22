@@ -623,30 +623,6 @@ static uint32_t toggle_master(void *context) {
         ? 1u : 0u;
 }
 
-static uint32_t one_click_all(void *context) __attribute__((unused));
-static uint32_t one_click_all(void *context) {
-    (void)context;
-    FxZ63Menu *state = menu_state();
-    if (!state || !state->owner || fx_z63_item51_record_busy()) return 0u;
-    /* set_feature is GATED while master is off, so a one-click on a fresh
-     * card must open the master switch first or the loop below does nothing. */
-    if (!fx_z63_item51_master(&state->owner->item51) &&
-        fx_z63_fenestra_gate_set_master(state->owner, 1) != Z63_GATE_OK)
-        return 0u;
-    const z63_extension_gate_t *gate = &state->owner->fenestra_adapter.gate;
-    for (uint32_t i = 0u; i < gate->count && i < Z63_GATE_MAX_FEATURES; ++i) {
-        const z63_extension_entry_t *entry = &gate->entries[i];
-        /* Never auto-open the card-write switch; it stays an explicit choice. */
-        if (entry->registered && entry->desc.id_code != Z63_FEATURE_NRAW_OPENGATE &&
-            entry->desc.id_code != Z63_FEATURE_CARD_WRITE &&
-            entry->desc.id_code != Z63_FEATURE_DEBUG_BRIDGE &&
-            entry->desc.id_code != Z63_FEATURE_SAFE_FORMAT &&
-            (entry->desc.flags & Z63_EXT_FLAG_HIDDEN) == 0u)
-            (void)z63_svc_gate_set(state->owner, entry->desc.id_code, 1);
-    }
-    return 1u;
-}
-
 static uint32_t restore_factory(void *context) {
     (void)context;
     FxZ63Menu *state = menu_state();
