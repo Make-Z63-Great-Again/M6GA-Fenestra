@@ -115,6 +115,46 @@ FxResult fx_boot_package_parse_header(FxBootPackageHeader *out, const uint8_t *r
     return FX_OK;
 }
 
+/* Decodes the entry table. table is the file image from FX_BPKG_HEADER_BYTES on. */
+static FxResult parse_table(FxBootPackage *pkg, const FxBootPackageHeader *hdr, const uint8_t *table) {
+    const uint32_t bytes = hdr->total_bytes, payload_at = FX_BPKG_HEADER_BYTES + hdr->table_bytes;
+    uint32_t expect = payload_at;
+    for (uint32_t i = 0u; i < hdr->entry_count; ++i) {
+        FxBootPackageEntry *e = &pkg->entries[i];
+        FxResult r = decode_entry(e, table + i * FX_BPKG_ENTRY_BYTES);
+        if (r != FX_OK) return r;
+        /* Reject duplicate module names inside the same package table. */
+        for (uint32_t j = 0u; j < i; ++j)
+            if (names_equal(pkg->entries[j].name, e->name)) return FX_INTEGRITY;
+        /* Entries are stored in payload order and packed without gaps, so
+         * the table cannot alias one entry onto another's bytes. */
+        if (e->offset != expect || !e->bytes || e->bytes > bytes - payload_at || (expect & 3u))
+            return FX_INTEGRITY;
+        expect += e->bytes;
+        expect = (expect + 3u) & ~3u;
+        if (expect > bytes) return FX_INTEGRITY;
+    }
+    if (bytes - expect > 3u) return FX_INTEGRITY;
+    pkg->bytes = bytes;
+    pkg->flags = hdr->flags;
+    pkg->selection_mask = hdr->selection_mask;
+    pkg->source_count = hdr->source_count;
+    pkg->count = hdr->entry_count;
+    return FX_OK;
+}
+
+FxResult fx_boot_package_parse_prefix(FxBootPackage *pkg, FxBootPackageHeader *hdr,
+                                      const uint8_t *data, uint32_t bytes,
+                                      const uint8_t identity[32]) {
+    if (!pkg || !hdr || !data || !identity) return FX_ARGUMENT;
+    memset(pkg, 0, sizeof(*pkg));
+    FxResult r = fx_boot_package_parse_header(hdr, data, bytes, identity);
+    if (r == FX_OK && FX_BPKG_HEADER_BYTES + hdr->table_bytes > bytes) r = FX_INTEGRITY;
+    if (r == FX_OK) r = parse_table(pkg, hdr, data + FX_BPKG_HEADER_BYTES);
+    if (r != FX_OK) memset(pkg, 0, sizeof(*pkg));
+    return r;
+}
+
 FxResult fx_boot_package_parse(FxBootPackage *pkg, const uint8_t *data, uint32_t bytes,
                                const uint8_t identity[32]) {
     FxBootPackageHeader hdr;
@@ -125,51 +165,17 @@ FxResult fx_boot_package_parse(FxBootPackage *pkg, const uint8_t *data, uint32_t
     FxResult hr = fx_boot_package_parse_header(&hdr, data, bytes, identity);
     if (hr != FX_OK) return hr;
     if (hdr.total_bytes != bytes) return FX_INTEGRITY;
-    uint32_t payload_at = FX_BPKG_HEADER_BYTES + hdr.table_bytes;
-    if (payload_at > bytes) return FX_INTEGRITY;
     fx_sha256_init(&hash);
     if (fx_sha256_update(&hash, data + FX_BPKG_HEADER_BYTES,
                          bytes - FX_BPKG_HEADER_BYTES) != FX_OK) return FX_INTEGRITY;
     fx_sha256_final(&hash, digest);
     if (memcmp(digest, hdr.digest, 32u)) return FX_INTEGRITY;
-    uint32_t expect = payload_at;
-    for (uint32_t i = 0u; i < hdr.entry_count; ++i) {
-        FxBootPackageEntry *e = &pkg->entries[i];
-        FxResult r = decode_entry(e, data + FX_BPKG_HEADER_BYTES + i * FX_BPKG_ENTRY_BYTES);
-        if (r != FX_OK) {
-            memset(pkg, 0, sizeof(*pkg));
-            return r;
-        }
-        /* Reject duplicate module names inside the same package table. */
-        for (uint32_t j = 0u; j < i; ++j) {
-            if (names_equal(pkg->entries[j].name, e->name)) {
-                memset(pkg, 0, sizeof(*pkg));
-                return FX_INTEGRITY;
-            }
-        }
-        /* Entries are stored in payload order and packed without gaps, so
-         * the table cannot alias one entry onto another's bytes. */
-        if (e->offset != expect || !e->bytes || e->bytes > bytes - payload_at || (expect & 3u)) {
-            memset(pkg, 0, sizeof(*pkg));
-            return FX_INTEGRITY;
-        }
-        expect += e->bytes;
-        expect = (expect + 3u) & ~3u;
-        if (expect > bytes) {
-            memset(pkg, 0, sizeof(*pkg));
-            return FX_INTEGRITY;
-        }
-    }
-    if ((expect < bytes ? bytes - expect : 0u) > 3u) {
+    hr = parse_table(pkg, &hdr, data + FX_BPKG_HEADER_BYTES);
+    if (hr != FX_OK) {
         memset(pkg, 0, sizeof(*pkg));
-        return FX_INTEGRITY;
+        return hr;
     }
     pkg->data = data;
-    pkg->bytes = bytes;
-    pkg->flags = hdr.flags;
-    pkg->selection_mask = hdr.selection_mask;
-    pkg->source_count = hdr.source_count;
-    pkg->count = hdr.entry_count;
     return FX_OK;
 }
 

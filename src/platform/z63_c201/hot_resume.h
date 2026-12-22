@@ -13,6 +13,7 @@
  * stock until the next real start. */
 
 #include "../../card_boot_native.h"
+#include "boot_package_cache.h"
 
 struct FxZ63PortState;
 
@@ -69,6 +70,9 @@ void fx_hot_resume_info(FxHotInfo *out);
 void fx_hot_resume_capture(const FxCardPayloadBoot *boot);
 /* A reinstall is running: the ev-8 path waits for it like for an attach. */
 int fx_hot_resume_busy(void);
+/* During a reinstall: 1 with the last session's verified package record when
+ * the card never left the slot and still carries that package. */
+int fx_hot_resume_same_card(const uint8_t digest[32], FxZ63BootPkgMeta *meta);
 
 /* One undo at a time. begin returns 0 when another thread is already doing it,
  * after waiting for that thread (bounded). */

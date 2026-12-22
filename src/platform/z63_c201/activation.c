@@ -308,7 +308,7 @@ static FxResult start_one_worker(FxZ63PortState *state, const FxDiscoveredModule
     if (holder) {
         const FxBootPackageEntry *pe = fx_boot_package_find(&holder->pkg, entry->id);
         if (pe) {
-            slice = fx_boot_package_data(&holder->pkg, pe, &slice_bytes);
+            slice = fx_z63_boot_pkg_slice(holder, pe, &slice_bytes);
             sha = pe->sha256;
         }
     }

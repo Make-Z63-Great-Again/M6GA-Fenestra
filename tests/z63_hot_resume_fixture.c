@@ -349,6 +349,9 @@ const uint8_t *fx_boot_package_data(const FxBootPackage *p, const FxBootPackageE
     *bytes = 1000u + (i % 5u) * 8u;
     return package_bytes[i];
 }
+uint32_t fx_z63_boot_pkg_status(void) { return FX_Z63_BPKG_OK; }
+void fx_z63_card_io_stats(FxZ63CardIoStats *out) { memset(out, 0, sizeof(*out)); }
+uint32_t fx_z63_timing_get(uint32_t slot) { (void)slot; return 0u; }
 int fx_z63_catalog_needs_dir_verify(void) { return 1; }
 FxResult fx_z63_catalog_verify_deferred(FxZ63BootPkgHolder *h, FxModuleInventory *out, int *matched) {
     (void)h; (void)out;

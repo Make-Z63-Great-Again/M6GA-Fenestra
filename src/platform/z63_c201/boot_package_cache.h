@@ -33,7 +33,19 @@ typedef struct {
     uint32_t bytes;
     FxBootPackage pkg;
     _Atomic uint32_t refs;
+    /* Piecewise read: buffer is NULL and every plugin has its own block. A
+     * plugin that found no memory has none and loads from its own file. */
+    uint32_t sliced;
+    uint8_t *slices[FX_BPKG_MAX_ENTRIES];
 } FxZ63BootPkgHolder;
+
+static inline const uint8_t *fx_z63_boot_pkg_slice(const FxZ63BootPkgHolder *holder,
+                                                   const FxBootPackageEntry *entry, uint32_t *bytes) {
+    if (!holder->sliced) return fx_boot_package_data(&holder->pkg, entry, bytes);
+    const uint8_t *data = holder->slices[entry - holder->pkg.entries];
+    *bytes = data ? entry->bytes : 0u;
+    return data;
+}
 
 /* Creates a holder owning buffer[0..bytes) with refcount 1. Records peak RAM. */
 FxZ63BootPkgHolder *fx_z63_boot_pkg_create(uint8_t *buffer, uint32_t bytes, const FxBootPackage *parsed);
