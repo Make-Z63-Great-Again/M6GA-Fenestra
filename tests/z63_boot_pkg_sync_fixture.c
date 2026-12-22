@@ -312,6 +312,19 @@ static void run_tests(void) {
     assert(fx_z63_boot_pkg_should_include("videocol", 1, 0u) == 0);
     assert(fx_z63_boot_pkg_should_include("videocol", 1, cat_bit(Z63_FEATURE_VIDEO_COLOR_LUT)) == 1);
 
+    /* A hidden catalog entry without a provider has no switch the user could turn on: its plugin stays. */
+    {
+        FxBootMenuCacheEntry one = {.mod_id = "batguard", .feature_id = "org.m6ga.battery_guard"};
+        uint8_t blob[FX_BPKG_MENU_HEADER_BYTES + FX_BPKG_MENU_ENTRY_BYTES];
+        uint32_t bytes = 0u;
+        assert(fx_boot_menu_cache_encode(&one, 1u, blob, (uint32_t)sizeof(blob), &bytes) == FX_OK);
+        fx_z63_boot_pkg_menu_cache_set(blob, bytes);
+        assert(fx_z63_boot_pkg_should_include("batguard", 1, 0u) == 1);
+        assert(fx_z63_boot_pkg_should_include("batguard", 0, 0u) == 0);
+        seed_menu_cache_23();
+    }
+    assert(fx_z63_boot_pkg_should_include("pairedhd", 1, 0u) == 0);
+
     /* 2. APP_READY guard: zero writes before APP_READY. */
     FxModuleInventory inv = {0};
     FxZ63BootPkgHolder *h = NULL;

@@ -50,8 +50,10 @@ static uint64_t feature_bit(uint32_t feature_code) {
     const z63_extension_desc_t *cat = z63_feature_catalog(&count);
     if (!cat) return 0u;
     for (size_t i = 0u; i < count && i < 64u; ++i) {
-        if (cat[i].id_code == feature_code)
-            return UINT64_C(1) << i;
+        if (cat[i].id_code != feature_code) continue;
+        /* Hidden and without a provider: there is no switch for this plugin. */
+        if ((cat[i].flags & Z63_EXT_FLAG_HIDDEN) != 0u && !cat[i].provider) return 0u;
+        return UINT64_C(1) << i;
     }
     return 0u;
 }
