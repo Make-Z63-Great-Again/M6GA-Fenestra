@@ -121,7 +121,7 @@ Host tests compile and run the protocol fixture, the card FS fixture
 FXP2/WPD-style transports and the real portable `.wlm` compiler path. Static
 preimage verification uses the pinned stock EG when `Z63_STOCK_EG_201` is set.
 Physical USB/PTP enumeration, real menu rendering, actual card read/write,
-low-battery threshold binding and runtime acceptance are intentionally
-unverified here. QEMU USB/IP bulk PTP full-card read was not completed.
+the low-battery refusal on a real battery and runtime acceptance are
+intentionally unverified here. QEMU USB/IP bulk PTP full-card read was not completed.
 Concurrent page unmapping while a memory read is in progress is not an atomic
 snapshot; reads are best-effort and report `atomic_snapshot: false`.

@@ -501,9 +501,12 @@ uint64_t fx_z63_media_remount_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64
     return fx_z63_media_stock_remount((const void *)(uintptr_t)a0);
 }
 
+FX_WEAK_DECL(int, fx_z63_power_refuses_file, (const char *));
+
 int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t attributes)
 {
     if (media_io_blocked()) { media_io_rejected(); return -1; }
+    if (flags && FX_WEAK_HOOK_PRESENT(fx_z63_power_refuses_file) && fx_z63_power_refuses_file(path)) return -1;
     char routed[Z63_PATH_SIZE];
     path = z63_route_path(z63_port_drive(), path, routed);
     if (!path) return -1;

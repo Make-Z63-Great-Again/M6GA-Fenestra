@@ -1307,6 +1307,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/boot_package_sync.c',
         'src/platform/z63_c201/sdk.c', 'src/platform/z63_c201/video_controls.c',
         'src/platform/z63_c201/sdk_services/z63_menu_text.c',
+        'src/platform/z63_c201/module_services/services.c',
+        'src/platform/z63_c201/module_services/power_status.c', 'src/services/power_status.c',
         'src/ptp.c', 'src/ptp_device_info.c', 'src/native_ptp.c',
         'src/z63_debug_card_fs.c', 'src/platform/z63_c201/ptp.c',
         'src/platform/z63_c201/ptp_trampoline.S', 'src/platform/z63_c201/debug_bridge.c',
