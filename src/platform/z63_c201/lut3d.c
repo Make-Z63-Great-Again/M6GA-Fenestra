@@ -19,6 +19,7 @@
  * LUT_3D_SIZE is validated, and released when cleared or swapped out. */
 static uint16_t *s_table[2];
 static uint32_t s_table_bytes[2];
+static uint32_t s_table_grid[2]; /* grid of each table, read under its reader count */
 static _Atomic uint32_t s_active;
 static _Atomic uint32_t s_size;
 static _Atomic uint32_t s_readers[2];
@@ -447,6 +448,7 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
      * readers always see either the old valid buffer or the new valid one. */
     s_table[target] = table;
     s_table_bytes[target] = table_bytes;
+    s_table_grid[target] = target_grid;
     atomic_store_explicit(&s_retire[target], 0u, memory_order_release);
     atomic_store_explicit(&s_size, target_grid, memory_order_release);
     atomic_store_explicit(&s_active, target + 1u, memory_order_release);
@@ -555,7 +557,7 @@ int fx_z63_lut3d_sample_q16(uint16_t r, uint16_t g, uint16_t b, uint16_t out[3])
         atomic_thread_fence(memory_order_seq_cst);
         if (atomic_load_explicit(&s_active, memory_order_acquire) == active &&
             !atomic_load_explicit(&s_retire[slot], memory_order_acquire)) {
-            n = atomic_load_explicit(&s_size, memory_order_acquire);
+            n = s_table_grid[slot];
             t = s_table[slot];
             if ((n == 17u || n == 33u) && t)
                 break;
