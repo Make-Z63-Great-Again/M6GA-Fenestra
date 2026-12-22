@@ -123,7 +123,7 @@ static void ext_free_storage(void) {
 void fx_z63_debug_ext_release(FxZ63PortState *state) {
     debug_ext.max_chunk = FX_Z63_DEBUG_FS_CHUNK;
     debug_ext.pending_attach = 0u;
-    if (state && fx_z63_debug_dir_cache_release)
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_debug_dir_cache_release))
         fx_z63_debug_dir_cache_release(state);
     if (!debug_ext.req && !debug_ext.resp && !debug_ext.comp && !debug_ext.scratch) {
         debug_ext.pending_detach = 0u;

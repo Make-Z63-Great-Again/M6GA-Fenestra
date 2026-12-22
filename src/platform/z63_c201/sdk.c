@@ -420,7 +420,7 @@ static FxResult z63_file_resource(void *context, uint32_t op, const FxNamedBindi
             return FX_ARGUMENT;
         FxFileRequest request;
         memcpy(&request, q->data, sizeof(request));
-        if (!z63_svc_file_path_allowed ||
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_file_path_allowed) ||
             !z63_svc_file_path_allowed(request.name, sizeof(request.name)))
             return FX_CAPABILITY;
     }
@@ -429,7 +429,7 @@ static FxResult z63_file_resource(void *context, uint32_t op, const FxNamedBindi
             return FX_ARGUMENT;
         char name[65] = {0};
         memcpy(name, q->data, q->bytes);
-        if (name[q->bytes] != '\0' || !z63_svc_file_path_allowed ||
+        if (name[q->bytes] != '\0' || !FX_WEAK_HOOK_PRESENT(z63_svc_file_path_allowed) ||
             !z63_svc_file_path_allowed(name, sizeof(name)))
             return FX_CAPABILITY;
     }
@@ -1368,7 +1368,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
                          uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
     if (binding->address == Z63_TONE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-        if (!z63_svc_tone_resource) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_tone_resource)) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
@@ -1633,7 +1633,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (!z63_svc_callbacks_call) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_callbacks_call)) return FX_CAPABILITY;
         return z63_svc_callbacks_call(owner, q, a);
     }
     if (binding->address == Z63_FN3) {
@@ -1644,7 +1644,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (!z63_svc_fn3_call) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_fn3_call)) return FX_CAPABILITY;
         return z63_svc_fn3_call(port, owner, q, a);
     }
     if (binding->address == AI_MODEL) {
@@ -1655,7 +1655,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (!z63_svc_ai_call) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_ai_call)) return FX_CAPABILITY;
         return z63_svc_ai_call(port, token, q, a);
     }
     if (binding->address == MOVIE_TRACE) {
