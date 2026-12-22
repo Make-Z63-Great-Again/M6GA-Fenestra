@@ -761,6 +761,7 @@ uint32_t fx_z63_cardfs_rollback(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
     return rc;
 }
 
+#if !defined(FX_Z63_PORT_SLIM_DEBUG)
 uint32_t fx_z63_cardfs_list(const FxZ63CardFsIo *io, const char *dir, uint32_t cursor,
                             uint32_t limit, FxZ63DebugFsListEntry *entries,
                             uint32_t *count, uint32_t *total) {
@@ -900,6 +901,8 @@ uint32_t fx_z63_cardfs_backups(const FxZ63CardFsIo *io, const char *filter,
     }
     return FX_Z63_DEBUG_OK;
 }
+
+#endif
 
 uint32_t fx_z63_cardfs_audit_read(const FxZ63CardFsIo *io, uint64_t offset,
                                   uint32_t length, uint8_t *out, uint32_t *actual,

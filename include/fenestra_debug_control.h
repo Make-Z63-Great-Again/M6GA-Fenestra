@@ -21,6 +21,8 @@ struct FxZ63PortState;
 /* Set in FxZ63DebugControlPtpRequest.reserved when the queued frame exceeds
  * the 768 B EL0 mailbox and stays in Port RAM for BULK_EXEC. */
 #define FX_Z63_DEBUG_CONTROL_FLAG_BULK 1u
+/* Number of raw directory entries returned per FS_RAW_DIR call (8 + 11*64 = 712 B). */
+#define FX_Z63_DEBUG_RAW_DIR_PAGE 11u
 
 enum {
     FX_Z63_DEBUG_CONTROL_STATUS = 1u,
@@ -64,6 +66,7 @@ enum {
     FX_Z63_DEBUG_CONTROL_UI_STATE,
     FX_Z63_DEBUG_CONTROL_CAPS,
     FX_Z63_DEBUG_CONTROL_BULK_EXEC,
+    FX_Z63_DEBUG_CONTROL_FS_RAW_DIR,
 };
 /* Typed command envelope. arg0/address/arg1 are the scalar operands exposed
  * by FDBG; payload holds at most one FS chunk or a file name/record. */
@@ -104,6 +107,13 @@ typedef struct {
 } FxZ63DebugControlBulkExec;
 _Static_assert(sizeof(FxZ63DebugControlBulkExec) <= FX_SERVICE_BYTES,
                "debug control bulk exec fits service exchange");
+
+typedef struct {
+    uint32_t total, count;
+    FxZ63DebugFsListEntry entries[FX_Z63_DEBUG_RAW_DIR_PAGE];
+} FxZ63DebugRawDirPage;
+_Static_assert(sizeof(FxZ63DebugRawDirPage) <= FX_SERVICE_BYTES,
+               "debug control raw dir page fits service exchange");
 
 /* Port-side typed command entry point (also exercised by host fixtures). */
 uint32_t fx_z63_debug_control_call(struct FxZ63PortState *state, const FxZ63DebugControlCall *call,

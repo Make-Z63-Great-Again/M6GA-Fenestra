@@ -124,6 +124,8 @@ static void ext_free_storage(void) {
 void fx_z63_debug_ext_release(FxZ63PortState *state) {
     debug_ext.max_chunk = FX_Z63_DEBUG_FS_CHUNK;
     debug_ext.pending_attach = 0u;
+    if (state && fx_z63_debug_dir_cache_release)
+        fx_z63_debug_dir_cache_release(state);
     if (!debug_ext.req && !debug_ext.resp && !debug_ext.comp && !debug_ext.scratch) {
         debug_ext.pending_detach = 0u;
         debug_ext.attached = 0u;
@@ -313,7 +315,14 @@ void fx_z63_debug_disable_locked(FxZ63PortState *state, const char *reason) {
     state->debug.trigger_action = 0u;
     fx_z63_debug_fs_abort(state);
     resume_workers(state);
-    fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(), reason);
+    if (reason) fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(), reason);
+}
+
+static void debug_unbind_locked(FxZ63PortState *state, const char *reason) {
+    state->debug.attached = 0u;
+    state->debug_owner = 0u;
+    state->debug_token = 0u;
+    fx_z63_debug_disable_locked(state, reason);
 }
 
 /* Shared by BIND_ENABLE and the menu arm path; caller holds debug_lock. */
@@ -575,21 +584,11 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
         if (!binding_match(state, owner, token)) {
             result = state->debug.attached ? FX_STALE : FX_OK;
         } else {
-            fx_ptp_enable(&state->ptp, 0);
-            state->debug.enabled = 0u;
-            state->debug.write_enabled = 0u;
-            state->debug.attached = 0u;
-            state->debug.trigger_pending = 0u;
-            state->debug.trigger_action = 0u;
-            state->debug_owner = 0u;
-            state->debug_token = 0u;
-            fx_z63_debug_fs_abort(state);
-            resume_workers(state);
             if (operation == FX_RESOURCE_DETACH) *cookie = 0u;
-            fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                             operation == FX_RESOURCE_PANIC
-                                 ? "module panic revoked debug bridge"
-                                 : "module binding detached; bridge disabled");
+            debug_unbind_locked(state,
+                operation == FX_RESOURCE_PANIC
+                    ? "module panic revoked debug bridge"
+                    : "module binding detached; bridge disabled");
         }
     } else if (operation != FX_RESOURCE_CALL) {
         result = FX_CAPABILITY;
@@ -609,16 +608,8 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
         } else if (command == FX_Z63_DEBUG_BIND_DISABLE) {
             if (request->bytes || request->arg[3]) result = FX_ARGUMENT;
             else {
-                fx_ptp_enable(&state->ptp, 0);
-                state->debug.enabled = 0u;
-                state->debug.write_enabled = 0u;
-                state->debug.trigger_pending = 0u;
-                state->debug.trigger_action = 0u;
-                fx_z63_debug_fs_abort(state);
-                resume_workers(state);
+                fx_z63_debug_disable_locked(state, "USB debug disabled; session closed");
                 result = copy_status(state, reply);
-                fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                                 "USB debug disabled; session closed");
             }
         } else if (command == FX_Z63_DEBUG_BIND_POLL) {
             if (request->bytes || request->arg[3]) result = FX_ARGUMENT;
@@ -672,6 +663,7 @@ static int command_touches_card(uint32_t command) {
     case FX_Z63_DEBUG_CONTROL_FS_WRITE_COMMIT:
     case FX_Z63_DEBUG_CONTROL_FS_WRITE_ABORT:
     case FX_Z63_DEBUG_CONTROL_FS_LIST:
+    case FX_Z63_DEBUG_CONTROL_FS_RAW_DIR:
     case FX_Z63_DEBUG_CONTROL_FS_DELETE:
     case FX_Z63_DEBUG_CONTROL_FS_BACKUPS:
     case FX_Z63_DEBUG_CONTROL_FS_ROLLBACK:
@@ -777,23 +769,11 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
         if (!binding_match(state, owner, token)) {
             result = state->debug.attached ? FX_STALE : FX_OK;
         } else {
-            fx_ptp_enable(&state->ptp, 0);
-            fx_z63_debug_ext_release(state);
-            atomic_store_explicit(&debug_ext.busy_active, 0u, memory_order_release);
-            state->debug.enabled = 0u;
-            state->debug.write_enabled = 0u;
-            state->debug.attached = 0u;
-            state->debug.trigger_pending = 0u;
-            state->debug.trigger_action = 0u;
-            state->debug_owner = 0u;
-            state->debug_token = 0u;
-            fx_z63_debug_fs_abort(state);
-            resume_workers(state);
             if (operation == FX_RESOURCE_DETACH) *cookie = 0u;
-            fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                             operation == FX_RESOURCE_PANIC
-                                 ? "Plan A WLM panic revoked debug bridge"
-                                 : "Plan A WLM detached; bridge disabled");
+            debug_unbind_locked(state,
+                operation == FX_RESOURCE_PANIC
+                    ? "Plan A WLM panic revoked debug bridge"
+                    : "Plan A WLM detached; bridge disabled");
         }
     } else if (operation != FX_RESOURCE_CALL) {
         result = FX_CAPABILITY;
@@ -923,15 +903,7 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
                     if (call.bytes || call.arg0 || call.arg1 || call.address)
                         result = FX_ARGUMENT;
                     else {
-                        fx_ptp_enable(&state->ptp, 0);
-                        fx_z63_debug_ext_release(state);
-                        atomic_store_explicit(&debug_ext.busy_active, 0u, memory_order_release);
-                        state->debug.enabled = 0u;
-                        state->debug.write_enabled = 0u;
-                        state->debug.trigger_pending = 0u;
-                        state->debug.trigger_action = 0u;
-                        fx_z63_debug_fs_abort(state);
-                        resume_workers(state);
+                        fx_z63_debug_disable_locked(state, 0);
                         result = copy_status(state, reply);
                         reply->value[0] = FX_Z63_DEBUG_OK;
                     }
