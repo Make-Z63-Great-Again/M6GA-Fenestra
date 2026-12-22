@@ -380,6 +380,26 @@ static int32_t mmu_map_all(uintptr_t va,uint64_t len,uint64_t pa,uint32_t attr) 
 static int32_t mmu_unmap_all(uintptr_t va,uint64_t len) { return mmu_op(MMU_OP_UNMAP,va,len,0u,0); }
 static int32_t mmu_protect_all(uintptr_t va,uint64_t len,uint32_t attr) { return mmu_op(MMU_OP_PROTECT,va,len,0u,&attr); }
 
+/* Point one live page at another physical page. Other cores keep executing in
+ * these pages, so there must be no moment without a valid translation: an
+ * instruction fetch in that gap is a translation fault, which the stock kernel
+ * answers with a register dump and power-off.
+ *
+ * The C2.01 map call (0x40170194 -> 0x40174ccc) splits a block if needed, then
+ * overwrites the valid leaf with a single 64-bit store and broadcasts the TLB
+ * invalidation. The stock protect call changes live pages the same way, so no
+ * unmap comes first. Each core sees the old page or the new one. Callers have
+ * the new page complete and cleaned to memory before the call. */
+static int32_t mmu_replace_page(uintptr_t va,uint64_t pa,uint32_t attr) {
+#ifndef FX_BOOT_Z63
+    /* Overwriting a valid leaf is not verified for the other bodies. */
+    int32_t st=mmu_unmap_all(va,FX_BOOT_PAGE);
+    if(st)return st;
+    fx_card_boot_invalidate_tlb();
+#endif
+    return mmu_map_all(va,FX_BOOT_PAGE,pa,attr);
+}
+
 static int overlaps_page(uintptr_t address,uint32_t bytes,uintptr_t target) {
     uintptr_t page=target&~(uintptr_t)(FX_BOOT_PAGE-1u);
     return page>=address && page<address+bytes;
@@ -563,16 +583,8 @@ static FxResult claim_code_page(uintptr_t address,uint32_t executable) {
     }
     memcpy((void *)ddr,(const void *)address,FX_BOOT_PAGE);
     fx_card_boot_clean(ddr,FX_BOOT_PAGE);
-    if(mmu_unmap_all(address,FX_BOOT_PAGE)) {
-        (void)mmu_map_all(address,FX_BOOT_PAGE,origin_pa,origin_attr);
-        fx_card_boot_invalidate_tlb();
-        fx_card_boot_release(0,raw);
-        page_undo_unlock();
-        return FX_IO;
-    }
-    fx_card_boot_invalidate_tlb();
     const uint32_t perm=(ddr_attr&~3u)|(executable?3u:1u);
-    if(mmu_map_all(address,FX_BOOT_PAGE,ddr_write&PHYS_MASK,perm)) {
+    if(mmu_replace_page(address,ddr_write&PHYS_MASK,perm)) {
         (void)mmu_map_all(address,FX_BOOT_PAGE,origin_pa,origin_attr);
         fx_card_boot_invalidate_tlb();
         fx_card_boot_sync_instructions();
@@ -600,11 +612,7 @@ FxResult fx_card_boot_restore_code_pages(void) {
         uint64_t current=boot_probe(page->va,FX_TRANSLATE_EL1_READ);
         uint32_t current_attr=0u;
         const int have_current=!(current&1u) && !mmu_attr_query(page->va,&current_attr);
-        if(mmu_unmap_all(page->va,FX_BOOT_PAGE)) {
-            if(result==FX_OK)result=FX_IO;
-            continue;
-        }
-        if(mmu_map_all(page->va,FX_BOOT_PAGE,page->pa,page->attr)) {
+        if(mmu_replace_page(page->va,page->pa,page->attr)) {
             if(have_current)
                 (void)mmu_map_all(page->va,FX_BOOT_PAGE,current&PHYS_MASK,current_attr);
             if(result==FX_OK)result=FX_IO;
@@ -700,8 +708,7 @@ FxResult fx_card_boot_restore_page_origin(uintptr_t address,uint64_t physical,ui
     uint64_t current=boot_probe(address,FX_TRANSLATE_EL1_READ);
     uint32_t current_attr=0u;
     const int remap_current=!(current&1u) && !mmu_attr_query(address,&current_attr);
-    if(mmu_unmap_all(address,FX_BOOT_PAGE))return FX_IO;
-    if(mmu_map_all(address,FX_BOOT_PAGE,physical,attributes)) {
+    if(mmu_replace_page(address,physical,attributes)) {
         if(remap_current)
             (void)mmu_map_all(address,FX_BOOT_PAGE,current&PHYS_MASK,current_attr);
         fx_card_boot_invalidate_tlb();
