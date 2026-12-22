@@ -150,6 +150,33 @@ uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t 
     return r;
 }
 
+#ifdef FX_CARD_PORT_INPUTS
+/* Port-only single-call read up to 4 MiB for BOOTPKG.BIN: C2.01 ipc_read
+ * (0x402e3774) and direct_read (0x402e63b0) have no 64 KiB cap; stock itself
+ * reads up to ~11 MiB in one call (0x40e484c4). Loader stays on z63_boot_read. */
+uint32_t fx_card_boot_read_large(void *unused,int32_t fd,void *buffer,uint32_t bytes,uint32_t *actual) {
+    (void)unused;
+    if (actual) *actual = 0u;
+    if (runtime_media_removed()) {
+        note_rejected_io();
+        return UINT32_C(0x80000001);
+    }
+    if (fd < 0 || !buffer || !bytes || bytes > (4u * 1024u * 1024u) || !actual)
+        return UINT32_C(0x80000001);
+    const uint64_t t0 = fx_z63_card_io_note ? fx_card_boot_clock_ms(0) : 0u;
+    test_card_pace_enter();
+    uint32_t got = UINT32_MAX;
+    const uint32_t r=NATIVE(FX_BOOT_READ,uint32_t (*)(int32_t,void *,uint32_t,uint32_t *))(fd,buffer,bytes,&got);
+    test_card_pace_exit();
+    if (r == 0u && got <= bytes) *actual = got;
+    else if (r == 0u) return UINT32_C(0x80000001);
+    if (fx_z63_card_io_note)
+        fx_z63_card_io_note(1u, (r == 0u) ? *actual : 0u,
+                            (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+    return r;
+}
+#endif
+
 uint32_t fx_card_boot_close(void *unused,int32_t fd) {
     (void)unused;
     if (runtime_media_removed()) { note_rejected_io(); return UINT32_C(0x80000001); }

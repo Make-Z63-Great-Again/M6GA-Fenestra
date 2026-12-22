@@ -46,6 +46,9 @@ void *fx_card_boot_allocate(void *,uint32_t);
 void fx_card_boot_release(void *,void *);
 int32_t fx_card_boot_open(void *,const char *,uint32_t);
 uint32_t fx_card_boot_read_native(void *,int32_t,void *,uint32_t,uint32_t *);
+#ifdef FX_CARD_PORT_INPUTS
+uint32_t fx_card_boot_read_large(void *,int32_t,void *,uint32_t,uint32_t *);
+#endif
 uint32_t fx_card_boot_close(void *,int32_t);
 
 /* Returns nonzero iff FX_BOOT_CONTROL_ADDRESS is currently mapped to DDR
