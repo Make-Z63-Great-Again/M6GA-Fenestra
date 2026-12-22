@@ -55,14 +55,8 @@ extern void fx_card_port_notify_shutdown(void);
 extern void fx_card_port_quiesce(void);
 extern int fx_card_port_wait_attach_idle(uint32_t max_ms);
 extern void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads_idle);
-extern void fx_card_port_pc_step(uint32_t step, uint32_t detail) __attribute__((weak));
-extern void fx_card_port_pc_event(uint32_t event, uint32_t aux16) __attribute__((weak));
-extern void fx_card_port_pc_note_flags(uint32_t flags) __attribute__((weak));
-extern void fx_card_port_pc_note_hot_resume(uint32_t sys_state, uint32_t sys_pend, uint32_t sys_pd) __attribute__((weak));
-extern void fx_card_port_pc_note_sysctrl(uint32_t sys_state, uint32_t sys_pend, uint32_t sys_pd) __attribute__((weak));
-extern void fx_card_port_pc_note_menu_restore(uint32_t mask) __attribute__((weak));
-extern uint32_t fx_z63_menu_uninstall(FxZ63PortState *owner) __attribute__((weak));
 extern uint32_t fx_z63_startup_stop_status(void);
+extern uint32_t fx_z63_menu_uninstall(FxZ63PortState *owner) __attribute__((weak));
 extern FxResult fx_card_port_close_start_window(void);
 extern uint64_t fx_z63_bootstrap_dispatch(void *, uint32_t);
 extern uintptr_t fx_card_port_state_get(void);
@@ -103,62 +97,21 @@ static _Atomic uint32_t s_app_ready_req_src;
  * read settles "which readiness source fired and why". */
 static _Atomic uint32_t s_sysc_seen[4];
 static _Atomic uint32_t s_sysc_event_count;
-/* Deferred shutdown / hot-resume state (ev=8 pauses card writes and keeps
- * route[0] alive so ev=12/9 can cancel cleanly without unmounting/rebooting;
- * ev=15/17 or POWER_DOWN_DONE runs full uninstall including menu restore). */
+
+/* C2.01 power-off order: ev 8 starts the shutdown, ev 15 ends it. A user who
+ * switches the camera back on in between gets a cancel (ev 12/9, then 13, 64
+ * and 16) and the same RAM image keeps running, so tearing the Port down at
+ * ev 8 leaves the live UI on half-removed state. Once the boot has settled,
+ * ev 8 therefore only pauses background card work; ev 15 does the uninstall. */
+#define Z63_EV_SHUTDOWN_CANCEL       9u
+#define Z63_EV_SHUTDOWN_CANCEL_SYNC  12u
+#define Z63_EV_SHUTDOWN_CANCEL_START 13u
+#define Z63_EV_POWER_DOWN_DONE       15u
+#define Z63_EV_POWER_DOWN_CANCELLED  16u
+#define Z63_EV_CONNECT_SD_CANCEL     64u
 static _Atomic uint32_t s_shutdown_pending;
-static _Atomic uint32_t s_saw_sysctrl_shutdown;
-static _Atomic uint32_t s_final_uninstalled;
-static _Atomic uint32_t s_pct_resume_pending;
 static _Atomic uint32_t s_hot_resume_count;
-
-/* C2.01 BootShutDown state words (verified in C2.01 BootShutDown handler). */
-#define FX_Z63_SYSCTRL_STATE_VA    UINT64_C(0xa035cef28)
-#define FX_Z63_SYSCTRL_PENDING_VA  UINT64_C(0xa035cef40)
-#define FX_Z63_SYSCTRL_PD_DONE_VA  UINT64_C(0xa035cef35)
-
-#ifndef FX_BOOT_CREATE_2ND
-#define FX_BOOT_CREATE_2ND                1u
-#endif
-#ifndef FX_BOOT_INIT_2ND
-#define FX_BOOT_INIT_2ND                  6u
-#endif
-#ifndef FX_BOOT_ALL_APP_READY
-#define FX_BOOT_ALL_APP_READY             18u
-#endif
-#ifndef FX_BOOT_APP_READY_SYNC
-#define FX_BOOT_APP_READY_SYNC            19u
-#endif
-#ifndef FX_BOOT_SHUTDOWN_SYNC_HOOK
-#define FX_BOOT_SHUTDOWN_SYNC_HOOK        11u
-#endif
-#ifndef FX_BOOT_SHUTDOWN_CANCEL
-#define FX_BOOT_SHUTDOWN_CANCEL           9u
-#endif
-#ifndef FX_BOOT_SHUTDOWN_CANCEL_SYNC_HOOK
-#define FX_BOOT_SHUTDOWN_CANCEL_SYNC_HOOK 12u
-#endif
-#ifndef FX_BOOT_SHUTDOWN_CANCEL_START
-#define FX_BOOT_SHUTDOWN_CANCEL_START     13u
-#endif
-#ifndef FX_BOOT_POWER_DOWN_DONE
-#define FX_BOOT_POWER_DOWN_DONE           15u
-#endif
-#ifndef FX_BOOT_POWER_DOWN_CANCEL_DONE
-#define FX_BOOT_POWER_DOWN_CANCEL_DONE    16u
-#endif
-#ifndef FX_BOOT_WAIT_ENABLE_SUSPEND
-#define FX_BOOT_WAIT_ENABLE_SUSPEND       17u
-#endif
-#ifndef FX_BOOT_POWER_ON_BOOT
-#define FX_BOOT_POWER_ON_BOOT             21u
-#endif
-#ifndef FX_BOOT_DEV_DISCONNECT_SD
-#define FX_BOOT_DEV_DISCONNECT_SD         63u
-#endif
-#ifndef FX_BOOT_DEV_CONNECT_SD_CANCEL
-#define FX_BOOT_DEV_CONNECT_SD_CANCEL     64u
-#endif
+static _Atomic uint64_t s_hot_resume_ms;
 
 int fx_z63_port_shutdown_pending(void) {
     return atomic_load_explicit(&s_shutdown_pending, memory_order_acquire) != 0u;
@@ -168,74 +121,15 @@ uint32_t fx_z63_port_hot_resume_count(void) {
     return atomic_load_explicit(&s_hot_resume_count, memory_order_acquire);
 }
 
-int fx_z63_port_take_pct_resume(void) {
-    return atomic_exchange_explicit(&s_pct_resume_pending, 0u, memory_order_acq_rel) != 0u;
-}
-
-#if !defined(__aarch64__)
-void fx_z63_port_test_reset_shutdown(void) {
-    atomic_store_explicit(&s_shutdown_pending, 0u, memory_order_release);
-    atomic_store_explicit(&s_saw_sysctrl_shutdown, 0u, memory_order_release);
-    atomic_store_explicit(&s_final_uninstalled, 0u, memory_order_release);
-    atomic_store_explicit(&s_pct_resume_pending, 0u, memory_order_release);
-    atomic_store_explicit(&s_hot_resume_count, 0u, memory_order_release);
-}
-#endif
-
-static int read_sysctrl_words(uint32_t *st_out, uint32_t *pend_out, uint32_t *pd_out) {
-#if defined(__aarch64__)
-    const uintptr_t page = (uintptr_t)(FX_Z63_SYSCTRL_STATE_VA & ~UINT64_C(0xfff));
-    if (fx_card_boot_translation(page, 0u) & 1u) {
-        if (st_out) *st_out = 0xffffffffu;
-        if (pend_out) *pend_out = 0xffffffffu;
-        if (pd_out) *pd_out = 0xffffffffu;
-        return 0;
-    }
-    if (st_out) *st_out = *(const volatile uint32_t *)(uintptr_t)FX_Z63_SYSCTRL_STATE_VA;
-    if (pend_out) *pend_out = *(const volatile uint32_t *)(uintptr_t)FX_Z63_SYSCTRL_PENDING_VA;
-    if (pd_out) *pd_out = *(const volatile uint8_t *)(uintptr_t)FX_Z63_SYSCTRL_PD_DONE_VA;
-    return 1;
-#else
-    extern int fx_z63_test_read_sysctrl(uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
-    if (fx_z63_test_read_sysctrl) return fx_z63_test_read_sysctrl(st_out, pend_out, pd_out);
-    if (st_out) *st_out = 0u;
-    if (pend_out) *pend_out = 0u;
-    if (pd_out) *pd_out = 0u;
-    return 0;
-#endif
-}
-
-void fx_z63_port_sysctrl_get(uint32_t *st_out, uint32_t *pend_out, uint32_t *pd_out) {
-    (void)read_sysctrl_words(st_out, pend_out, pd_out);
-}
-
-static int is_power_diag_event(uint32_t event) {
-    return (event == FX_BOOT_CREATE_2ND || event == FX_BOOT_INIT_2ND ||
-            event == 7u || event == FX_BOOT_SHUTDOWN ||
-            event == FX_BOOT_SHUTDOWN_CANCEL || event == 10u ||
-            event == FX_BOOT_SHUTDOWN_SYNC_HOOK ||
-            event == FX_BOOT_SHUTDOWN_CANCEL_SYNC_HOOK ||
-            event == FX_BOOT_SHUTDOWN_CANCEL_START || event == 14u ||
-            event == FX_BOOT_POWER_DOWN_DONE ||
-            event == FX_BOOT_POWER_DOWN_CANCEL_DONE ||
-            event == FX_BOOT_WAIT_ENABLE_SUSPEND ||
-            event == FX_BOOT_ALL_APP_READY || event == FX_BOOT_APP_READY_SYNC ||
-            event == FX_BOOT_APP_READY || event == FX_BOOT_POWER_ON_BOOT ||
-            (event >= FX_BOOT_CARD_INSERT && event <= FX_BOOT_CARD_UNMOUNT_ERROR) ||
-            event == FX_BOOT_DEV_DISCONNECT_SD ||
-            event == FX_BOOT_DEV_CONNECT_SD_CANCEL ||
-            event == 75u || event == 76u || event == 77u);
-}
-
-static void record_hot_resume(uint32_t event) {
-    uint32_t st = 0u, pend = 0u, pd = 0u;
-    (void)read_sysctrl_words(&st, &pend, &pd);
-    atomic_store_explicit(&s_shutdown_pending, 0u, memory_order_release);
-    atomic_store_explicit(&s_saw_sysctrl_shutdown, 0u, memory_order_release);
-    atomic_fetch_add_explicit(&s_hot_resume_count, 1u, memory_order_acq_rel);
-    atomic_store_explicit(&s_pct_resume_pending, 1u, memory_order_release);
-    if (fx_card_port_pc_note_hot_resume) fx_card_port_pc_note_hot_resume(st, pend, pd);
-    if (fx_card_port_pc_event) fx_card_port_pc_event(event, (uint32_t)(st & 0xffffu));
+/* Background card work (boot records, config upgrade, package sync) stays off
+ * the card until the camera has been up, or back up, for a while. */
+int fx_z63_port_card_quiet(const FxZ63PortState *state) {
+    enum { BOOT_QUIET_MS = 12000u, RESUME_QUIET_MS = 5000u };
+    if (!state || fx_z63_port_shutdown_pending()) return 1;
+    const uint64_t now = fx_card_boot_clock_ms(0);
+    const uint64_t resumed = atomic_load_explicit(&s_hot_resume_ms, memory_order_acquire);
+    if (now < (uint64_t)state->boot_app_ready_ms + BOOT_QUIET_MS) return 1;
+    return resumed != 0u && now < resumed + RESUME_QUIET_MS;
 }
 
 #if defined(__aarch64__)
@@ -253,7 +147,6 @@ static uint64_t call_stock_dispatch_direct(void *message, uint32_t synchronous) 
     const volatile uint32_t *w = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x40d66ef4);
     if (w[0] == UINT32_C(0xa9015ff8) && w[1] == UINT32_C(0xa90257f6) && w[2] == UINT32_C(0xa9034ff4))
         return stock_dispatch_trampoline(message, synchronous);
-    if (fx_card_port_pc_note_flags) fx_card_port_pc_note_flags(FX_PC_FLAG_STOCK_DIRECT_FALLBACK);
     return fx_z63_bootstrap_dispatch(message, synchronous);
 }
 #else
@@ -264,6 +157,7 @@ static uint64_t call_stock_dispatch_direct(void *message, uint32_t synchronous) 
     return fx_z63_bootstrap_dispatch(message, synchronous);
 }
 #endif
+
 
 /* First 32 Sysc event ids seen through the Port dispatch, as a bitmask split
  * over four words (bit n of word n/32). Diagnostics only; never a gate. */
@@ -333,22 +227,17 @@ FxResult fx_z63_card_port_attach(void) {
     fx_z63_ptp_probe(state);
     /* Reserve FxZ63Menu RAM before plugin workers claim heap (no card/UI I/O). */
     fx_z63_menu_reserve(state);
-    if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_ATTACH_START, 0u);
     /* Start RAW pre-capture first: with FX_Z63_BOOT_GUARD=0 startup_inspect
      * does zero card I/O and startup_activate reads BOOTPKG.BIN in 3 ops
      * (open + single read + close) before touching GATE.CFG or ZH_CN.HIF. */
     const uint64_t journal_began = fx_card_boot_clock_ms(0);
-    if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_STARTUP_INSPECT, 0u);
-    if (fx_z63_startup_inspect(state) == FX_OK) {
-        if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_STARTUP_ACTIVATE, 0u);
+    if (fx_z63_startup_inspect(state) == FX_OK)
         fx_z63_startup_activate(state);
-    }
     fx_z63_timing_set(FX_T_JOURNAL, (uint32_t)(fx_card_boot_clock_ms(0) - journal_began));
-    if (fx_card_port_boot_aborted() || fx_z63_port_shutdown_pending()) return FX_INTERRUPTED;
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
     fx_z63_timing_begin();
 #if defined(__aarch64__)
-    if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_GATE_BOOT, 0u);
     /* Boot Fenestra gate (first boot defaults ON -> auto-enables MiSans ZH_CN.HIF
      * as fid 2; saved OFF keeps stock font). Runs after rawprec is started so
      * GATE.CFG / MODULES.CFG never delay pre-capture readiness, and defers the
@@ -360,10 +249,9 @@ FxResult fx_z63_card_port_attach(void) {
 #endif
     fx_z63_timing_end(FX_T_FONT_BOOT);
     fx_z63_timing_begin();
-    if (fx_card_port_boot_aborted() || fx_z63_port_shutdown_pending()) return FX_INTERRUPTED;
-    if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_SETTINGS_START, 0u);
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     fx_z63_startup_settings_start(state);
-    if (fx_card_port_boot_aborted() || fx_z63_port_shutdown_pending()) return FX_INTERRUPTED;
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     /* Read-only: record whether the native R3D NE sites are stock or foreign. */
     atomic_store_explicit(&state->r3d_state, (uint32_t)fx_z63_r3d_ne_state(),
                           memory_order_release);
@@ -374,7 +262,6 @@ FxResult fx_z63_card_port_attach(void) {
 #endif
     fx_z63_timing_end(FX_T_SETTINGS);
     fx_z63_timing_set(FX_T_ATTACH_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - attach_began));
-    if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_ATTACH_DONE, (uint32_t)(fx_card_boot_clock_ms(0) - attach_began));
     return FX_OK;
 }
 
@@ -382,61 +269,58 @@ FxResult fx_z63_card_port_attach(void) {
 #define FX_Z63_PORT_DISPATCH_PASSTHROUGH 0
 #endif
 
-static void shutdown_port_reason(uint32_t reason_flag) {
-    uint32_t expected = 0u;
-    if (!atomic_compare_exchange_strong_explicit(&s_final_uninstalled, &expected, 1u,
-                                                 memory_order_acq_rel, memory_order_acquire))
-        return;
+static void shutdown_port(void) {
     atomic_store_explicit(&s_shutdown_pending, 0u, memory_order_release);
-    uint32_t st = 0u, pend = 0u, pd = 0u;
-    (void)read_sysctrl_words(&st, &pend, &pd);
-    if (fx_card_port_pc_note_sysctrl) fx_card_port_pc_note_sysctrl(st, pend, pd);
     FxZ63PortState *state = fx_z63_port_state();
     /* 1. Latch abort (Port-local + control page) and close gates first. */
     fx_card_port_notify_shutdown();
     fx_card_port_quiesce();
     /* 2. Wait (bounded) for attach to exit before tearing down state or code pages. */
     int attach_idle = fx_card_port_wait_attach_idle(500u);
-    uint32_t sd_flags = reason_flag | (attach_idle ? 0u : FX_PC_FLAG_ATTACH_TIMEOUT);
+    uint32_t sd_flags = attach_idle ? 0u : FX_PC_FLAG_ATTACH_TIMEOUT;
     uint32_t last_act = state ? atomic_load_explicit(&state->last_act_code, memory_order_acquire) : 0u;
     fx_z63_debug_shutdown(state);
 #if FX_Z63_PRO_RES_WRITER
     fx_z63_prores_writer_restore(state);
 #endif
-    /* 3. Unpublish stock Setup/font/attribute roots BEFORE stopping workers or
-     *    restoring routes so a late cancel/UI access never dereferences dead state. */
-    if (fx_z63_menu_uninstall && state) {
-        uint32_t mmask = fx_z63_menu_uninstall(state);
-        if (fx_card_port_pc_note_menu_restore) fx_card_port_pc_note_menu_restore(mmask);
-    }
-    /* 4. Stop all workers (even when unconfirmed) and settings_worker (bounded). */
+    /* 3. Give the stock Setup/font/attribute roots back, then stop all workers
+     * (even when unconfirmed) and settings_worker (bounded). The second call
+     * catches an install that was already past its abort check. */
+    if (state && fx_z63_menu_uninstall) (void)fx_z63_menu_uninstall(state);
     fx_z63_startup_stop(state);
+    if (state && fx_z63_menu_uninstall) (void)fx_z63_menu_uninstall(state);
     sd_flags |= fx_z63_startup_stop_status();
     int all_idle = attach_idle && !(sd_flags & (FX_PC_FLAG_WORKERS_TIMEOUT | FX_PC_FLAG_SETTINGS_TIMEOUT));
-    /* 5. Restore routes (verifying our veneer branch) + code pages, then clear
-     *    control page ONLY if safe. */
+    /* 4. Restore routes + code pages, then clear control page ONLY if safe. */
     fx_card_port_uninstall_ex(sd_flags, last_act, all_idle);
 }
 
-void fx_z63_port_sysctrl_poll(FxZ63PortState *state) {
-    (void)state;
-    if (atomic_load_explicit(&s_final_uninstalled, memory_order_acquire)) return;
-    if (!atomic_load_explicit(&s_shutdown_pending, memory_order_acquire)) return;
-    uint32_t st = 0u, pend = 0u, pd = 0u;
-    if (!read_sysctrl_words(&st, &pend, &pd)) return;
-    if (fx_card_port_pc_note_sysctrl) fx_card_port_pc_note_sysctrl(st, pend, pd);
-    if (st == 2u) {
-        atomic_store_explicit(&s_saw_sysctrl_shutdown, 1u, memory_order_release);
-        if (pd != 0u) {
-            /* Missed ev=15/17 power-down-done notification; finalize uninstall now. */
-            shutdown_port_reason(FX_PC_FLAG_PD_POLL_UNINSTALL);
-        }
-    } else if ((st == 1u || st == 3u) &&
-               atomic_load_explicit(&s_saw_sysctrl_shutdown, memory_order_acquire)) {
-        /* Only auto-resume after observing state==2 first, so a lag between
-         * ev=8 arrival and the stock state transition never causes a false resume. */
-        record_hot_resume(0xfeu);
-    }
+/* Only a settled boot may be paused and resumed. A power-off while the attach
+ * or the plugin loads are still running takes the full uninstall instead. */
+static int can_pause(void) {
+    extern void fx_z63_startup_diag(FxZ63StartupDiag *) __attribute__((weak));
+    FxZ63PortState *state = fx_z63_port_state();
+    if (!state || !atomic_load_explicit(&state->app_ready, memory_order_acquire) ||
+        !fx_z63_startup_diag || fx_card_port_boot_aborted() ||
+        !fx_card_port_wait_attach_idle(0u))
+        return 0;
+    FxZ63StartupDiag diag;
+    fx_z63_startup_diag(&diag);
+    return diag.bg_done != 0u;
+}
+
+static int is_cancel_event(uint32_t event) {
+    return event == Z63_EV_SHUTDOWN_CANCEL || event == Z63_EV_SHUTDOWN_CANCEL_SYNC ||
+        event == Z63_EV_SHUTDOWN_CANCEL_START || event == Z63_EV_POWER_DOWN_CANCELLED ||
+        event == Z63_EV_CONNECT_SD_CANCEL;
+}
+
+static void resume_port(void) {
+    if (!atomic_exchange_explicit(&s_shutdown_pending, 0u, memory_order_acq_rel)) return;
+    atomic_store_explicit(&s_hot_resume_ms, fx_card_boot_clock_ms(0), memory_order_release);
+    atomic_fetch_add_explicit(&s_hot_resume_count, 1u, memory_order_relaxed);
+    FxZ63PortState *state = fx_z63_port_state();
+    if (state) atomic_fetch_or_explicit(&state->boot_files_pending, 2u, memory_order_release);
 }
 
 void fx_z63_port_request_late_app_ready(uint32_t src) {
@@ -455,7 +339,7 @@ uint32_t fx_z63_port_app_ready_src(void) {
 }
 
 void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
-    if (!state || fx_card_port_boot_aborted() || fx_z63_port_shutdown_pending()) return;
+    if (!state || fx_card_port_boot_aborted()) return;
     if (atomic_exchange_explicit(&s_app_ready_claimed, 1u, memory_order_acq_rel)) return;
     atomic_store_explicit(&s_app_ready_src, src, memory_order_release);
     const char *label = src == 1u ? "app_ready" : src == 2u ? "app_ready_late_gate" :
@@ -466,7 +350,6 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     /* Boot record in the ring log so a DIAG.TXT store that fails at
      * APP_READY still leaves a readable trace (DIAG head / bridge). */
     const uint64_t app_began = fx_card_boot_clock_ms(0);
-    if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_APP_READY_START, src);
     state->boot_app_ready_ms = (uint32_t)app_began;
     fx_z63_debug_log(&state->debug, 1u /* info */,
                      (uint32_t)app_began,
@@ -511,7 +394,6 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
      * write issued here returns 0 bytes on the camera. The settings worker
      * writes BOOTDIAG, LOADTIME, BOOTREC, DIAG and any deferred FXGT upgrade
      * save on its next tick (bits 1|2|4|8 = 15u). */
-    if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_APP_READY_DONE, (uint32_t)fx_card_boot_clock_ms(0));
     atomic_store_explicit(&state->boot_files_pending, 15u, memory_order_release);
 }
 
@@ -521,57 +403,27 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
  * may come up after the plugins do, so a failed first attempt must not be the
  * last one. */
 void fx_z63_port_menu_try_install(FxZ63PortState *state) {
-    if (!state || fx_card_port_boot_aborted() || fx_z63_port_shutdown_pending()) return;
+    if (!state || fx_card_port_boot_aborted()) return;
     fx_z63_menu_reserve(state);
     /* Same gate as before: reserve is unconditional, install only under master. */
-    if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire)) {
-        if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_MENU_TRY, 0u);
+    if (atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire))
         fx_z63_menu_install(state);
-        if (fx_card_port_pc_step) {
-            uint32_t reason = atomic_load_explicit(&state->menu_install_reason, memory_order_acquire);
-            fx_card_port_pc_step(reason == 0u ? FX_PC_STEP_MENU_OK : FX_PC_STEP_MENU_FAIL, reason);
-        }
-    }
 }
 
 uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
     if (message) note_sysc_event(event);
-    if (message && is_power_diag_event(event) && fx_card_port_pc_event) {
-        uint32_t st = 0u, pend = 0u, pd = 0u;
-        (void)read_sysctrl_words(&st, &pend, &pd);
-        fx_card_port_pc_event(event, (uint32_t)((st & 0xffu) | ((pend ? 1u : 0u) << 8u) | ((pd ? 1u : 0u) << 9u)));
-        if (fx_card_port_pc_note_sysctrl) fx_card_port_pc_note_sysctrl(st, pend, pd);
-    }
     if (event == FX_BOOT_SHUTDOWN) {
-        /* Pause new card writes and keep route[0] + workers + menu alive so
-         * ev=12/9 (hot resume) recovers cleanly without unmounting. Bypass
-         * Loader's ev=8 handler so it does not prematurely latch GATE_ABORT. */
-        if (!atomic_load_explicit(&s_final_uninstalled, memory_order_acquire)) {
-            uint32_t st = 0u, pend = 0u, pd = 0u;
-            (void)read_sysctrl_words(&st, &pend, &pd);
-            atomic_store_explicit(&s_saw_sysctrl_shutdown, st == 2u ? 1u : 0u, memory_order_release);
+        if (can_pause()) {
             atomic_store_explicit(&s_shutdown_pending, 1u, memory_order_release);
-            if (fx_card_port_pc_note_flags) fx_card_port_pc_note_flags(FX_PC_FLAG_DEFER_TO_EV15);
-            if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_SHUTDOWN_PENDING, 8u);
-#if FX_Z63_PORT_DISPATCH_PASSTHROUGH
+            /* Past the Loader's ev 8 handler: it latches ABORT, which a
+             * cancelled shutdown has no way to clear. */
             return call_stock_dispatch_direct(message, synchronous);
-#else
-            return call_stock_dispatch_direct(message, synchronous);
-#endif
         }
-    } else if ((event == FX_BOOT_SHUTDOWN_CANCEL ||
-                event == FX_BOOT_SHUTDOWN_CANCEL_SYNC_HOOK ||
-                event == FX_BOOT_SHUTDOWN_CANCEL_START ||
-                event == FX_BOOT_POWER_DOWN_CANCEL_DONE ||
-                event == FX_BOOT_DEV_CONNECT_SD_CANCEL) &&
-               !atomic_load_explicit(&s_final_uninstalled, memory_order_acquire) &&
-               atomic_load_explicit(&s_shutdown_pending, memory_order_acquire)) {
-        record_hot_resume(event);
-    } else if (event == FX_BOOT_POWER_DOWN_DONE) {
-        shutdown_port_reason(FX_PC_FLAG_EV15_UNINSTALL);
-    } else if (event == FX_BOOT_WAIT_ENABLE_SUSPEND) {
-        shutdown_port_reason(FX_PC_FLAG_EV17_UNINSTALL);
+        shutdown_port();
+    } else if (fx_z63_port_shutdown_pending()) {
+        if (event == Z63_EV_POWER_DOWN_DONE) shutdown_port();
+        else if (is_cancel_event(event)) resume_port();
     }
 #if FX_Z63_PORT_DISPATCH_PASSTHROUGH
     /* Diagnostic only: the entry patch is installed and the gate runs, but
@@ -591,7 +443,8 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     const int slot0 = media_event && slot == 0u;
     const int removed_event = slot0 &&
         (event == FX_BOOT_CARD_REMOVE || event == FX_BOOT_CARD_MOUNT_ERROR ||
-         event == FX_BOOT_CARD_UNMOUNT_COMPLETE ||
+         /* Stock unmounts the card on the way down; that is not a removal. */
+         (event == FX_BOOT_CARD_UNMOUNT_COMPLETE && !fx_z63_port_shutdown_pending()) ||
          event == FX_BOOT_CARD_UNMOUNT_ERROR);
     const int mount_event = slot0 && event == FX_BOOT_CARD_MOUNT;
     const int removed_before_mount = mount_event && fx_z63_port_media_removed();
@@ -600,7 +453,7 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint64_t result = fx_z63_bootstrap_dispatch(message, synchronous);
     if (removed_before_mount)
         fx_z63_port_media_reinsert(fx_z63_port_state());
-    if (event == FX_BOOT_APP_READY && !fx_card_port_boot_aborted() && !fx_z63_port_shutdown_pending()) {
+    if (event == FX_BOOT_APP_READY && !fx_card_port_boot_aborted()) {
         FxZ63PortState *state = ensure_state();
         if (state)
             fx_z63_port_run_app_ready_once(state, 1u);

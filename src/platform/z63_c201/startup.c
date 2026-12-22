@@ -26,21 +26,11 @@ extern int fx_z63_stock_menu_ready(void) __attribute__((weak));
 extern int fx_z63_item51_record_busy(void) __attribute__((weak));
 extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_boot_pkg_sync_poll(FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_card_raw_probe_run(uint32_t, const char *) __attribute__((weak));
-extern int fx_card_port_boot_aborted(void);
-extern int fx_card_port_card_mounted(void);
 extern int fx_z63_port_shutdown_pending(void) __attribute__((weak));
 extern uint32_t fx_z63_port_hot_resume_count(void) __attribute__((weak));
-extern int fx_z63_port_take_pct_resume(void) __attribute__((weak));
-extern void fx_z63_port_sysctrl_poll(FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_port_sysctrl_get(uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
-extern void fx_card_port_pc_step(uint32_t step, uint32_t detail) __attribute__((weak));
-extern uint32_t fx_card_port_pc_prev_events(uint32_t out[FX_BOOT_PC_EV_CAP]) __attribute__((weak));
-extern uint32_t fx_z63_directory_open(const char *, int32_t *) __attribute__((weak));
-extern uint32_t fx_z63_directory_next(int32_t, void *) __attribute__((weak));
-extern uint32_t fx_z63_directory_close(int32_t) __attribute__((weak));
-extern void fx_port_translate_module_dirent(uint8_t *raw) __attribute__((weak));
-static FxResult fx_z63_pct_write(FxZ63PortState *state, const char *kind_override);
+extern int fx_z63_port_card_quiet(const FxZ63PortState *) __attribute__((weak));
+extern int fx_card_port_boot_aborted(void);
+extern int fx_card_port_card_mounted(void);
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
@@ -52,23 +42,14 @@ __attribute__((weak)) void fx_z63_debug_orphan_poll(FxZ63PortState *);
  * from the settings worker, never from the Sysc APP_READY dispatch: on the
  * camera a file write issued in that dispatch context returns 0 bytes, while
  * this worker's writes land. */
-#if defined(__aarch64__)
-static void fx_z63_raw_probe_l_task(void *ctx) {
-    _Atomic uint32_t *done = (_Atomic uint32_t *)ctx;
-    if (fx_z63_card_raw_probe_run && !fx_card_port_boot_aborted() && fx_card_port_card_mounted())
-        fx_z63_card_raw_probe_run(0u, "A:\\FENESTRA\\BOOTPKG.BIN");
-    if (done) atomic_store_explicit(done, 1u, memory_order_release);
-}
-#endif
-
 static void write_boot_files(FxZ63PortState *state) {
     uint32_t pending = atomic_load_explicit(&state->boot_files_pending, memory_order_acquire);
     if (!pending) return;
-    if (fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) return;
     /* Owner decision: defer all diagnostic writes until all plugins finish. */
     FxZ63StartupDiag sd_gate;
     fx_z63_startup_diag(&sd_gate);
     if (!sd_gate.bg_done) return;
+    if (fx_z63_port_card_quiet && fx_z63_port_card_quiet(state)) return;
     if (!atomic_compare_exchange_strong(&state->boot_files_pending, &pending, 0u)) return;
     uint32_t again = 0u;
     if (pending & 8u) {
@@ -88,39 +69,8 @@ static void write_boot_files(FxZ63PortState *state) {
         if (fx_z63_bootdiag_write("menu_install") != FX_OK)
             again |= 1u;
         else {
-#if defined(__aarch64__)
-            if (fx_z63_card_raw_probe_run && !fx_card_port_boot_aborted() &&
-                !(fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) &&
-                fx_card_port_card_mounted()) {
-                /* Run both read-only raw FS baselines strictly AFTER all plugins
-                 * are active and menu_install is done: prio-33 (settings_worker)
-                 * and a one-shot prio-20 task (matching Loader priority on CPU 1). */
-                static _Atomic uint32_t s_rp_done;
-                static _Alignas(16) uint8_t s_rp_stack[8192];
-                fx_z63_card_raw_probe_run(1u, "A:\\FENESTRA\\BOOTPKG.BIN");
-                if (!atomic_load_explicit(&s_rp_done, memory_order_acquire) &&
-                    !(fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending())) {
-                    FxZ63TaskScope task = {0};
-                    if (fx_z63_task_create(&task, fx_z63_raw_probe_l_task, &s_rp_done,
-                            s_rp_stack, (uint32_t)sizeof(s_rp_stack),
-                            20u, 1u, UINT32_MAX) == FX_OK &&
-                        fx_z63_task_resume(&task) == FX_OK) {
-                        for (uint32_t w = 0u; w < 400u; ++w) {
-                            if (atomic_load_explicit(&s_rp_done, memory_order_acquire)) break;
-                            if (fx_card_port_boot_aborted() ||
-                                (fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()))
-                                break;
-                            if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
-                        }
-                    }
-                }
-            }
-#endif
             if (fx_z63_timing_write(state->boot_worker_ms, state->boot_worker_count) != FX_OK)
                 again |= 1u;
-            /* Rotating power-cycle trace PCT00..PCT15: strictly after APP_READY
-             * and bg_done, once per boot (plus once per hot resume below). */
-            (void)fx_z63_pct_write(state, 0);
         }
     } else if (again & 4u) {
         uint32_t diag_step = fx_z63_diag_last_step ? fx_z63_diag_last_step() : 0u;
@@ -140,7 +90,9 @@ static int port_ready(FxZ63PortState *state);
 
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
-    if (state && fx_z63_port_sysctrl_poll) fx_z63_port_sysctrl_poll(state);
+    /* Power-off in progress: touch neither the card nor the UI until it is
+     * cancelled or completed. */
+    if (fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) return;
     if (state) fx_z63_startup_poll_workers(state);
     if (state && !atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
         fx_z63_port_run_app_ready_once) {
@@ -211,15 +163,8 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     }
     if (state)
         write_boot_files(state);
-    if (state && atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
-        !(fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) &&
-        fx_z63_port_take_pct_resume && fx_z63_port_take_pct_resume()) {
-        FxZ63StartupDiag sd_hr;
-        fx_z63_startup_diag(&sd_hr);
-        if (sd_hr.bg_done)
-            (void)fx_z63_pct_write(state, "HOT_RESUME");
-    }
-    if (state && fx_z63_boot_pkg_sync_poll) fx_z63_boot_pkg_sync_poll(state);
+    if (state && fx_z63_boot_pkg_sync_poll &&
+        !(fx_z63_port_card_quiet && fx_z63_port_card_quiet(state))) fx_z63_boot_pkg_sync_poll(state);
     if (fx_z63_prores_service) fx_z63_prores_service(state);
     if (state) fx_z63_font_boot_if_attached(state);
     if (state && fx_z63_fn3_boot_if_attached) fx_z63_fn3_boot_if_attached(state);
@@ -249,8 +194,8 @@ extern int fx_card_port_attachment_ready(void);
 
 static int ready(void) {
     return !fx_card_port_boot_aborted() &&
-           !(fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) &&
-           fx_card_port_card_mounted();
+        !(fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) &&
+        fx_card_port_card_mounted();
 }
 
 /* 1 when the last boot did not reach clean shutdown (left-over or damaged flag). */
@@ -355,9 +300,7 @@ FxResult fx_z63_startup_inspect(FxZ63PortState *state) {
     if (r != FX_OK) return r;
     fx_startup_init_profile(&state->startup, 0, 630201u);
     r = fx_startup_inspect(&state->startup, &io);
-    if (r != FX_CLOSE && (fx_card_port_boot_aborted() ||
-        (fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending())))
-        return FX_INTERRUPTED;
+    if (r != FX_CLOSE && fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     atomic_store_explicit(&state->journal_status, journal_status(&state->startup, r), memory_order_release);
     return r;
 #endif
@@ -687,22 +630,10 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
                 pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.sd_not_restored);
                 pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.prev_verdict);
             }
-            pos = bootrec_str(out, pos, cap, " pc_hr=");
-            pos = bootrec_u32(out, pos, cap, fx_z63_port_hot_resume_count ? fx_z63_port_hot_resume_count() : 0u);
-            pos = bootrec_str(out, pos, cap, ":");
-            pos = bootrec_u32(out, pos, cap, fx_z63_port_shutdown_pending ? (uint32_t)fx_z63_port_shutdown_pending() : 0u);
-            if (fx_z63_port_sysctrl_get) {
-                uint32_t st = 0u, pd_p = 0u, pd_d = 0u;
-                fx_z63_port_sysctrl_get(&st, &pd_p, &pd_d);
-                pos = bootrec_str(out, pos, cap, " pc_sys=");
-                pos = bootrec_u32(out, pos, cap, st);
-                pos = bootrec_str(out, pos, cap, ":");
-                pos = bootrec_u32(out, pos, cap, pd_p);
-                pos = bootrec_str(out, pos, cap, ":");
-                pos = bootrec_u32(out, pos, cap, pd_d);
-            }
         }
     }
+    pos = bootrec_str(out, pos, cap, " pc_hr=");
+    pos = bootrec_u32(out, pos, cap, fx_z63_port_hot_resume_count ? fx_z63_port_hot_resume_count() : 0u);
     pos = bootrec_str(out, pos, cap, "\r\n");
     const uint32_t rcount = fx_z63_plugin_result_count(state);
     for (uint32_t i = 0u; i < rcount && pos < cap; ++i) {
@@ -764,262 +695,4 @@ FxResult fx_z63_boot_record_write(FxZ63PortState *state) {
     state->bootrec_rc[3] = closed;
     state->bootrec_rc[4] = written;
     return rc == 0u && written == len && closed == 0u ? FX_OK : FX_IO;
-}
-
-/* Rotating power-cycle trace: A:\FENESTRA\PCT00.TXT..PCT15.TXT.
- * Written strictly after APP_READY + bg_done (and once per hot resume).
- * Never overwrites the latest entry even across cold boots: first write in a
- * Port lifetime scans the directory for existing PCTdd.TXT files, reads each
- * header's seq=<u32>, and advances to (max_slot + 1) & 15. */
-static uint32_t s_pct_inited;
-static uint32_t s_pct_seq;
-static uint32_t s_pct_slot;
-
-static uint32_t bootrec_hex32(char *out, uint32_t pos, uint32_t cap, uint32_t v) {
-    static const char hx[] = "0123456789abcdef";
-    for (int s = 28; s >= 0 && pos < cap; s -= 4)
-        out[pos++] = hx[(v >> (uint32_t)s) & 15u];
-    return pos;
-}
-
-static void pct_path_for(uint32_t slot, char out[32]) {
-    static const char pfx[] = FX_Z63_CONFIG_DIR "\\PCT";
-    uint32_t n = 0u;
-    for (; pfx[n]; ++n) out[n] = pfx[n];
-    out[n++] = (char)('0' + ((slot / 10u) % 10u));
-    out[n++] = (char)('0' + (slot % 10u));
-    out[n++] = '.'; out[n++] = 'T'; out[n++] = 'X'; out[n++] = 'T';
-    out[n] = '\0';
-}
-
-static int pct_parse_name_slot(const char *name, uint32_t *slot_out) {
-    if (!name) return 0;
-    /* Match case-insensitive "pctDD.txt" with DD in 00..15. */
-    char c0 = name[0], c1 = name[1], c2 = name[2], c3 = name[3], c4 = name[4];
-    char c5 = name[5], c6 = name[6], c7 = name[7], c8 = name[8], c9 = name[9];
-    if (c0 >= 'A' && c0 <= 'Z') c0 = (char)(c0 + 32);
-    if (c1 >= 'A' && c1 <= 'Z') c1 = (char)(c1 + 32);
-    if (c2 >= 'A' && c2 <= 'Z') c2 = (char)(c2 + 32);
-    if (c6 >= 'A' && c6 <= 'Z') c6 = (char)(c6 + 32);
-    if (c7 >= 'A' && c7 <= 'Z') c7 = (char)(c7 + 32);
-    if (c8 >= 'A' && c8 <= 'Z') c8 = (char)(c8 + 32);
-    if (c0 != 'p' || c1 != 'c' || c2 != 't' || c5 != '.' ||
-        c6 != 't' || c7 != 'x' || c8 != 't' || c9 != '\0')
-        return 0;
-    if (c3 < '0' || c3 > '9' || c4 < '0' || c4 > '9') return 0;
-    uint32_t slot = (uint32_t)(c3 - '0') * 10u + (uint32_t)(c4 - '0');
-    if (slot >= 16u) return 0;
-    *slot_out = slot;
-    return 1;
-}
-
-static uint32_t pct_read_file_seq(uint32_t slot) {
-    char path[32];
-    pct_path_for(slot, path);
-    int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
-    if (fd < 0) return 0u;
-    char hdr[64];
-    uint32_t got = 0u;
-    uint32_t rc = fx_card_boot_read_native(0, fd, hdr, sizeof(hdr) - 1u, &got);
-    (void)fx_card_boot_close(0, fd);
-    if (rc != 0u || got < 5u) return 0u;
-    hdr[got] = '\0';
-    for (uint32_t i = 0u; i + 4u < got; ++i) {
-        if (hdr[i] == 's' && hdr[i + 1u] == 'e' && hdr[i + 2u] == 'q' && hdr[i + 3u] == '=') {
-            uint32_t val = 0u;
-            uint32_t j = i + 4u;
-            if (j >= got || hdr[j] < '0' || hdr[j] > '9') return 0u;
-            while (j < got && hdr[j] >= '0' && hdr[j] <= '9') {
-                val = val * 10u + (uint32_t)(hdr[j] - '0');
-                ++j;
-            }
-            return val;
-        }
-    }
-    return 0u;
-}
-
-static void pct_discover_next_slot(void) {
-    if (s_pct_inited) return;
-    s_pct_inited = 1u;
-    uint32_t present_mask = 0u;
-    if (fx_z63_directory_open && fx_z63_directory_next && fx_z63_directory_close) {
-        int32_t dfd = -1;
-        if (fx_z63_directory_open(FX_Z63_CONFIG_DIR, &dfd) == 0u && dfd >= 0) {
-            for (uint32_t attempt = 0u; attempt < 512u; ++attempt) {
-                uint8_t raw[0x220] __attribute__((aligned(8))) = {0};
-                uint32_t st = fx_z63_directory_next(dfd, raw);
-                if (st == UINT32_C(0x80000030) || st != 0u) break;
-                if (fx_port_translate_module_dirent) fx_port_translate_module_dirent(raw);
-                if (raw[0x20e] & 0x18u) continue;
-                char name[32] = {0};
-                int long_name = raw[14] || raw[15];
-                uint32_t limit = long_name ? 31u : 13u;
-                uint32_t n = 0u;
-                for (uint32_t i = 0u; i < limit && n < 31u; ++i) {
-                    uint32_t ch = long_name ? ((uint32_t)raw[14u + 2u * i] | ((uint32_t)raw[15u + 2u * i] << 8)) : raw[i];
-                    if (!ch) break;
-                    if (ch > 127u) { n = 0u; break; }
-                    name[n++] = (char)ch;
-                }
-                uint32_t slot = 0u;
-                if (n && pct_parse_name_slot(name, &slot))
-                    present_mask |= (UINT32_C(1) << slot);
-            }
-            (void)fx_z63_directory_close(dfd);
-        }
-    }
-    uint32_t best_seq = 0u;
-    uint32_t best_slot = 0u;
-    int found = 0;
-    for (uint32_t s = 0u; s < 16u; ++s) {
-        if (!(present_mask & (UINT32_C(1) << s))) continue;
-        uint32_t seq = pct_read_file_seq(s);
-        if (!found || seq > best_seq || (seq == best_seq && s > best_slot)) {
-            best_seq = seq;
-            best_slot = s;
-            found = 1;
-        }
-    }
-    if (found) {
-        s_pct_seq = best_seq + 1u;
-        s_pct_slot = (best_slot + 1u) & 15u;
-    } else {
-        s_pct_seq = 1u;
-        s_pct_slot = 0u;
-    }
-}
-
-static const char *pct_verdict_name(uint32_t v) {
-    switch (v) {
-    case FX_PC_VERDICT_COLD: return "COLD";
-    case FX_PC_VERDICT_WARM_CLEAN: return "WARM_CLEAN";
-    case FX_PC_VERDICT_WARM_UNCLEAN: return "WARM_UNCLEAN";
-    case FX_PC_VERDICT_STALE_ABORT: return "STALE_ABORT";
-    case FX_PC_VERDICT_STALE_ROUTE: return "STALE_ROUTE";
-    case FX_PC_VERDICT_INSTALL_FAIL: return "INSTALL_FAIL";
-    default: return "UNKNOWN";
-    }
-}
-
-static FxResult fx_z63_pct_write(FxZ63PortState *state, const char *kind_override) {
-    if (!state || !ready() || !fx_card_port_attachment_ready()) return FX_STATE;
-    if (fx_z63_port_shutdown_pending && fx_z63_port_shutdown_pending()) return FX_BUSY;
-    pct_discover_next_slot();
-    extern int fx_card_port_pc_record_get(FxBootPcRecord *) __attribute__((weak));
-    FxBootPcRecord rec;
-    memset(&rec, 0, sizeof(rec));
-    int have = fx_card_port_pc_record_get ? fx_card_port_pc_record_get(&rec) : 0;
-    const uint32_t slot = s_pct_slot;
-    const uint32_t seq = s_pct_seq;
-    static char text[1536];
-    const uint32_t cap = (uint32_t)sizeof(text) - 1u;
-    uint32_t p = 0u;
-    p = bootrec_str(text, p, cap, "PCT seq=");
-    p = bootrec_u32(text, p, cap, seq);
-    p = bootrec_str(text, p, cap, " slot=");
-    p = bootrec_u32(text, p, cap, slot);
-    p = bootrec_str(text, p, cap, " kind=");
-    p = bootrec_str(text, p, cap, kind_override ? kind_override : pct_verdict_name(rec.verdict));
-    p = bootrec_str(text, p, cap, " boot_seq=");
-    p = bootrec_u32(text, p, cap, rec.boot_seq);
-    p = bootrec_str(text, p, cap, " hot_resume=");
-    p = bootrec_u32(text, p, cap, rec.hot_resume_count);
-    p = bootrec_str(text, p, cap, "\r\nentry=");
-    p = bootrec_u32(text, p, cap, rec.entry_phase);
-    p = bootrec_str(text, p, cap, ":0x"); p = bootrec_hex32(text, p, cap, rec.entry_gate);
-    p = bootrec_str(text, p, cap, ":"); p = bootrec_u32(text, p, cap, rec.entry_stage);
-    p = bootrec_str(text, p, cap, ":"); p = bootrec_u32(text, p, cap, rec.entry_result);
-    p = bootrec_str(text, p, cap, "\r\nprev=");
-    p = bootrec_u32(text, p, cap, rec.prev_phase);
-    p = bootrec_str(text, p, cap, ":0x"); p = bootrec_hex32(text, p, cap, rec.prev_gate);
-    p = bootrec_str(text, p, cap, ":"); p = bootrec_u32(text, p, cap, rec.prev_stage);
-    p = bootrec_str(text, p, cap, ":"); p = bootrec_u32(text, p, cap, rec.prev_result);
-    p = bootrec_str(text, p, cap, ":0x"); p = bootrec_hex32(text, p, cap, rec.sd_flags);
-    p = bootrec_str(text, p, cap, ":"); p = bootrec_u32(text, p, cap, rec.sd_not_restored);
-    p = bootrec_str(text, p, cap, ":"); p = bootrec_u32(text, p, cap, rec.prev_verdict);
-    p = bootrec_str(text, p, cap, ":0x"); p = bootrec_hex32(text, p, cap, rec.menu_restore_mask);
-    p = bootrec_str(text, p, cap, "\r\nsys=");
-    {
-        uint32_t st = rec.sysctrl_state, pd_p = rec.sysctrl_pending, pd_d = rec.sysctrl_pd_done;
-        if (fx_z63_port_sysctrl_get) fx_z63_port_sysctrl_get(&st, &pd_p, &pd_d);
-        p = bootrec_u32(text, p, cap, st);
-        p = bootrec_str(text, p, cap, ":"); p = bootrec_u32(text, p, cap, pd_p);
-        p = bootrec_str(text, p, cap, ":"); p = bootrec_u32(text, p, cap, pd_d);
-    }
-    p = bootrec_str(text, p, cap, " bad_route=");
-    p = bootrec_u32(text, p, cap, rec.bad_route_idx);
-    p = bootrec_str(text, p, cap, ":0x"); p = bootrec_hex32(text, p, cap, rec.bad_route_word);
-    p = bootrec_str(text, p, cap, ":"); p = bootrec_u32(text, p, cap, rec.bad_route_count);
-    p = bootrec_str(text, p, cap, " fxpc_ok=");
-    p = bootrec_u32(text, p, cap, have ? 1u : 0u);
-    p = bootrec_str(text, p, cap, "\r\nsteps=");
-    p = bootrec_u32(text, p, cap, rec.step_count);
-    p = bootrec_str(text, p, cap, " ");
-    uint32_t nsteps = rec.step_count < FX_BOOT_PC_STEP_CAP ? rec.step_count : FX_BOOT_PC_STEP_CAP;
-    for (uint32_t i = 0u; i < nsteps && p + 12u < cap; ++i) {
-        if (i) text[p++] = ',';
-        p = bootrec_u32(text, p, cap, rec.steps[i] >> 24u);
-        text[p++] = ':';
-        p = bootrec_u32(text, p, cap, rec.steps[i] & UINT32_C(0x00ffffff));
-    }
-    if (fx_card_port_pc_prev_events) {
-        uint32_t pev[FX_BOOT_PC_EV_CAP];
-        uint32_t pcnt = fx_card_port_pc_prev_events(pev);
-        p = bootrec_str(text, p, cap, "\r\nprev_ev=");
-        p = bootrec_u32(text, p, cap, pcnt);
-        p = bootrec_str(text, p, cap, " ");
-        uint32_t pn = pcnt < FX_BOOT_PC_EV_CAP ? pcnt : FX_BOOT_PC_EV_CAP;
-        for (uint32_t i = 0u; i < pn && p + 16u < cap; ++i) {
-            uint32_t e = pev[i];
-            if (i) text[p++] = ',';
-            p = bootrec_u32(text, p, cap, e >> 24u);
-            text[p++] = ':';
-            p = bootrec_u32(text, p, cap, (e >> 16u) & 0xffu);
-            text[p++] = ':';
-            p = bootrec_hex32(text, p, cap, e & 0xffffu);
-        }
-    }
-    p = bootrec_str(text, p, cap, "\r\nev=");
-    p = bootrec_u32(text, p, cap, rec.ev_count);
-    p = bootrec_str(text, p, cap, " ");
-    uint32_t nev = rec.ev_count < FX_BOOT_PC_EV_CAP ? rec.ev_count : FX_BOOT_PC_EV_CAP;
-    for (uint32_t i = 0u; i < nev && p + 16u < cap; ++i) {
-        uint32_t e = rec.ev_ring[i];
-        if (i) text[p++] = ',';
-        p = bootrec_u32(text, p, cap, e >> 24u);
-        text[p++] = ':';
-        p = bootrec_u32(text, p, cap, (e >> 16u) & 0xffu);
-        text[p++] = ':';
-        p = bootrec_hex32(text, p, cap, e & 0xffffu);
-    }
-    p = bootrec_str(text, p, cap, "\r\nrt=ar:");
-    p = bootrec_u32(text, p, cap, atomic_load_explicit(&state->app_ready, memory_order_acquire));
-    p = bootrec_str(text, p, cap, " src:");
-    p = bootrec_u32(text, p, cap, fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u);
-    p = bootrec_str(text, p, cap, " t:");
-    p = bootrec_u32(text, p, cap, state->boot_app_ready_ms);
-    p = bootrec_str(text, p, cap, " w:");
-    p = bootrec_u32(text, p, cap, atomic_load_explicit(&state->worker_count, memory_order_acquire));
-    p = bootrec_str(text, p, cap, " mr:");
-    p = bootrec_u32(text, p, cap, atomic_load_explicit(&state->menu_install_reason, memory_order_acquire));
-    p = bootrec_str(text, p, cap, " rm:");
-    p = bootrec_u32(text, p, cap, atomic_load_explicit(&state->media_removed, memory_order_acquire));
-    p = bootrec_str(text, p, cap, "\r\n");
-    text[p] = '\0';
-    char path[32];
-    pct_path_for(slot, path);
-    (void)fx_z63_journal_native_remove(path);
-    int32_t fd = fx_z63_journal_native_open(path, 0x302u, FX_Z63_WRITE_ATTR);
-    if (fd < 0) return FX_IO;
-    uint32_t written = 0u;
-    uint32_t rc = fx_z63_journal_native_write(fd, text, p, &written, 0);
-    uint32_t closed = fx_card_boot_close(0, fd);
-    if (rc == 0u && written == p && closed == 0u) {
-        s_pct_seq = seq + 1u;
-        s_pct_slot = (slot + 1u) & 15u;
-        if (fx_card_port_pc_step) fx_card_port_pc_step(FX_PC_STEP_PCT_FLUSH, slot);
-        return FX_OK;
-    }
-    return FX_IO;
 }

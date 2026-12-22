@@ -189,14 +189,6 @@ static int boot_gate_aborted(uintptr_t control_ro) {
                                  memory_order_acquire) & FX_BOOT_GATE_ABORT) != 0u;
 }
 
-static void pc_core_step(uintptr_t control_alias,uint32_t step,uint32_t detail) {
-    FxBootPcRecord *r=(FxBootPcRecord *)(control_alias + FX_BOOT_PC_RECORD_OFFSET);
-    if(r->magic!=FX_BOOT_PC_RECORD_MAGIC || r->version!=FX_BOOT_PC_RECORD_VER)return;
-    uint32_t n=r->step_count;
-    if(n<FX_BOOT_PC_STEP_CAP) r->steps[n]=(step<<24u)|(detail&UINT32_C(0x00ffffff));
-    r->step_count=n+1u;
-}
-
 static void record_pc_boot_verdict(uintptr_t control_ro,uintptr_t control_alias,int stale_abort) {
     FxBootPcRecord prev;
     FxBootPcRecord cur;
@@ -205,10 +197,6 @@ static void record_pc_boot_verdict(uintptr_t control_ro,uintptr_t control_alias,
     cur.magic=FX_BOOT_PC_RECORD_MAGIC;
     cur.version=FX_BOOT_PC_RECORD_VER;
     cur.bad_route_idx=UINT32_MAX;
-    cur.entry_phase=atomic_load_explicit((const _Atomic uint32_t *)control_ro,memory_order_acquire);
-    cur.entry_gate=atomic_load_explicit((const _Atomic uint32_t *)(control_ro + 4u),memory_order_acquire);
-    cur.entry_stage=atomic_load_explicit((const _Atomic uint32_t *)(control_ro + 20u),memory_order_acquire);
-    cur.entry_result=atomic_load_explicit((const _Atomic uint32_t *)(control_ro + 24u),memory_order_acquire);
     if(prev.magic==FX_BOOT_PC_RECORD_MAGIC && prev.version==FX_BOOT_PC_RECORD_VER) {
         cur.boot_seq=prev.boot_seq+1u;
         cur.prev_phase=prev.prev_phase;
@@ -219,13 +207,6 @@ static void record_pc_boot_verdict(uintptr_t control_ro,uintptr_t control_alias,
         cur.sd_not_restored=prev.sd_not_restored;
         cur.sd_last_act=prev.sd_last_act;
         cur.prev_verdict=prev.verdict;
-        cur.sysctrl_state=prev.sysctrl_state;
-        cur.sysctrl_pending=prev.sysctrl_pending;
-        cur.sysctrl_pd_done=prev.sysctrl_pd_done;
-        cur.menu_restore_mask=prev.menu_restore_mask;
-        cur.prev_ev_count=prev.ev_count;
-        cur.prev_step_count=prev.step_count;
-        memcpy(cur.ev_ring,prev.ev_ring,sizeof(cur.ev_ring));
         cur.verdict=(prev.sd_flags & FX_PC_FLAG_CLEAN_UNINSTALL)
             ? FX_PC_VERDICT_WARM_CLEAN : FX_PC_VERDICT_WARM_UNCLEAN;
     } else {
@@ -234,7 +215,6 @@ static void record_pc_boot_verdict(uintptr_t control_ro,uintptr_t control_alias,
     }
     if(stale_abort) cur.verdict=FX_PC_VERDICT_STALE_ABORT;
     memcpy((void *)(control_alias + FX_BOOT_PC_RECORD_OFFSET),&cur,sizeof(cur));
-    pc_core_step(control_alias,FX_PC_STEP_CORE_ENTER,cur.entry_phase|(cur.entry_stage<<8u));
 }
 
 typedef struct {
@@ -250,7 +230,6 @@ static FxResult publish(void *context,const void *data,uint32_t bytes) {
         record_boot_status(load->control_alias,FX_BOOT_STAGE_PORT_VALIDATE,FX_INTERRUPTED);
         return FX_INTERRUPTED;
     }
-    pc_core_step(load->control_alias,FX_PC_STEP_PORT_VALIDATE,bytes);
     record_boot_status(load->control_alias,FX_BOOT_STAGE_PORT_VALIDATE,FX_OK);
     FxResult result=fx_core_port_validate(data,bytes,load->boot->application,load->core_abi);
     if(result!=FX_OK){record_boot_status(load->control_alias,FX_BOOT_STAGE_PORT_VALIDATE,result);return result;}
@@ -264,7 +243,6 @@ static FxResult publish(void *context,const void *data,uint32_t bytes) {
         record_boot_status(load->control_alias,FX_BOOT_STAGE_PORT_COPY,FX_INTERRUPTED);
         return FX_INTERRUPTED;
     }
-    pc_core_step(load->control_alias,FX_PC_STEP_PORT_COPY,total_mem);
     record_boot_status(load->control_alias,FX_BOOT_STAGE_PORT_COPY,FX_OK);
     void *raw=load->boot->io->allocate(load->boot->io->context,total_mem+4095u);
     if(!raw){record_boot_status(load->control_alias,FX_BOOT_STAGE_PORT_COPY,FX_BUDGET);return FX_BUDGET;}
@@ -310,7 +288,6 @@ static FxResult publish(void *context,const void *data,uint32_t bytes) {
         record_boot_status(load->control_alias,FX_BOOT_STAGE_PORT_VALIDATE,FX_INTEGRITY);
         return FX_INTEGRITY;
     }
-    pc_core_step(load->control_alias,FX_PC_STEP_INSTALL_START,hdr.rx_bytes);
     record_boot_status(load->control_alias,FX_BOOT_STAGE_PORT_INSTALL,FX_OK);
     result=((FxResult (*)(const FxCardPayloadBoot *))(uintptr_t)live->install)(load->boot);
     if(result!=FX_OK) {
@@ -322,7 +299,6 @@ static FxResult publish(void *context,const void *data,uint32_t bytes) {
         record_boot_status(load->control_alias,FX_BOOT_STAGE_ATTACH_DEFERRED,FX_INTERRUPTED);
         return FX_INTERRUPTED;
     }
-    pc_core_step(load->control_alias,FX_PC_STEP_ATTACH_START,0u);
     record_boot_status(load->control_alias,FX_BOOT_STAGE_PORT_ATTACH,FX_OK);
     result=((FxResult (*)(void))(uintptr_t)live->attach)();
     if(result==FX_TIMEOUT || result==FX_INTERRUPTED) {
@@ -407,7 +383,6 @@ void fx_universal_core_start(const FxCardPayloadBoot *boot) {
     memcpy(path+end,".BIN",sizeof(".BIN"));
     CoreLoad load={.boot=boot,.control_ro=control_ro,.control_alias=control_alias};
     fx_core_port_abi_digest(load.core_abi);
-    pc_core_step(control_alias,FX_PC_STEP_PORT_READ,0u);
     record_boot_status(control_alias,FX_BOOT_STAGE_PORT_READ,FX_OK);
     FxResult result=fx_card_boot_read(boot->io,path,sizeof(FxCorePort)+8u,FX_CARD_READ_MAX,
                                       25u,5000u,publish,&load);

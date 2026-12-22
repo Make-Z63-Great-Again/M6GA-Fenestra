@@ -826,22 +826,6 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                 pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, rec.sd_flags);
                 pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, rec.bad_route_idx);
                 pos = diag_append_str(buf, cap, pos, ":0x"); pos = diag_append_hex32(buf, cap, pos, rec.bad_route_word);
-                pos = diag_append_str(buf, cap, pos, " pc_hr=");
-                pos = diag_append_u32(buf, cap, pos, rec.hot_resume_count);
-                pos = diag_append_str(buf, cap, pos, ":");
-                {
-                    extern int fx_z63_port_shutdown_pending(void) __attribute__((weak));
-                    pos = diag_append_u32(buf, cap, pos, fx_z63_port_shutdown_pending ? (uint32_t)fx_z63_port_shutdown_pending() : 0u);
-                }
-                pos = diag_append_str(buf, cap, pos, " pc_sys=");
-                {
-                    extern void fx_z63_port_sysctrl_get(uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
-                    uint32_t st = rec.sysctrl_state, pd_p = rec.sysctrl_pending, pd_d = rec.sysctrl_pd_done;
-                    if (fx_z63_port_sysctrl_get) fx_z63_port_sysctrl_get(&st, &pd_p, &pd_d);
-                    pos = diag_append_u32(buf, cap, pos, st);
-                    pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, pd_p);
-                    pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, pd_d);
-                }
             }
         }
     }

@@ -46,6 +46,11 @@ int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t);
 static _Atomic uint32_t s_gate_booting;
 static _Atomic uint32_t s_gate_defer_font;
 static _Atomic uint32_t s_gate_upgrade_pending;
+/* Last record known to be on the card, so an unchanged state is not rewritten:
+ * replacing GATE.CFG on every boot leaves a window without the file. */
+static uint8_t s_gate_on_card[Z63_GATE_RECORD_BYTES];
+static _Atomic uint32_t s_gate_on_card_valid;
+static _Atomic uint32_t s_gate_deferred_save;
 static void lut_config_restore_on_ready(FxZ63PortState *port)
 {
     if (!port || !fx_z63_item51_master(&port->item51) ||
@@ -536,6 +541,7 @@ static int host_state_load(void *ctx, int *out_master_on,
     (void)ctx;
     if (!out_master_on || !out_enabled_mask)
         return Z63_GATE_ERR_INVALID;
+    atomic_store_explicit(&s_gate_on_card_valid, 0u, memory_order_release);
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return Z63_GATE_ERR_STATE;
     /* A persisted GATE.CFG is authoritative. MODULES.CFG is only a package-era fallback.
@@ -596,6 +602,9 @@ static int host_state_load(void *ctx, int *out_master_on,
     if (total != Z63_GATE_RECORD_BYTES ||
         memcmp(raw, "FXGT4\0\0", 8u) != 0) {
         atomic_store_explicit(&s_gate_upgrade_pending, 1u, memory_order_release);
+    } else {
+        memcpy(s_gate_on_card, raw, sizeof(s_gate_on_card));
+        atomic_store_explicit(&s_gate_on_card_valid, 1u, memory_order_release);
     }
     *out_master_on = master_on;
     *out_enabled_mask = enabled_mask;
@@ -667,10 +676,20 @@ static int host_state_save(void *ctx, int master_on, uint64_t enabled_mask)
     uint8_t rec[Z63_GATE_RECORD_BYTES];
     if (z63_gate_record_encode(master_on, enabled_mask, rec) != Z63_GATE_OK)
         return Z63_GATE_ERR_STORE;
+    if (atomic_load_explicit(&s_gate_deferred_save, memory_order_acquire) &&
+        atomic_load_explicit(&s_gate_on_card_valid, memory_order_acquire) &&
+        memcmp(s_gate_on_card, rec, sizeof(rec)) == 0)
+        return Z63_GATE_OK;
+    atomic_store_explicit(&s_gate_on_card_valid, 0u, memory_order_release);
     if (fx_z63_cfg_store(GATE_CFG_PATH, rec, (uint32_t)sizeof(rec),
                          z63_gate_diag_record()) != 0)
         return Z63_GATE_ERR_STORE;
-    return gate_verify_exact_record_readback(rec);
+    int verified = gate_verify_exact_record_readback(rec);
+    if (verified == Z63_GATE_OK) {
+        memcpy(s_gate_on_card, rec, sizeof(s_gate_on_card));
+        atomic_store_explicit(&s_gate_on_card_valid, 1u, memory_order_release);
+    }
+    return verified;
 }
 
 int fx_z63_fenestra_gate_persist_pending(FxZ63PortState *port)
@@ -683,7 +702,9 @@ int fx_z63_fenestra_gate_persist_pending(FxZ63PortState *port)
         return Z63_GATE_OK;
     /* Best-effort: failure leaves DIAG filled while keeping in-memory settings,
      * and re-arms the flag so the settings worker's bounded retry can re-try. */
+    atomic_store_explicit(&s_gate_deferred_save, 1u, memory_order_release);
     int rc = z63_svc_gate_persist(port);
+    atomic_store_explicit(&s_gate_deferred_save, 0u, memory_order_release);
     if (rc < 0)
         atomic_store_explicit(&s_gate_upgrade_pending, 1u, memory_order_release);
     return rc;

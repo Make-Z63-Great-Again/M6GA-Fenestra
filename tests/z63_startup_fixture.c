@@ -95,29 +95,7 @@ static const char *const paths[] = {
 static char bootrec[3072];
 static uint32_t bootrec_len,bootrec_writes;
 static int bootrec_fail_write;
-static char pct_buf[1536];
-static uint32_t pct_len, pct_writes;
-static char pct_last_path[32];
-static int test_sys_state = 1, test_sys_pend = 0, test_sys_pd = 0;
-static uint32_t test_menu_uninstall_calls;
-static uint32_t test_stock_direct_calls;
-int fx_z63_test_read_sysctrl(uint32_t *st, uint32_t *pend, uint32_t *pd) {
-    if (st) *st = (uint32_t)test_sys_state;
-    if (pend) *pend = (uint32_t)test_sys_pend;
-    if (pd) *pd = (uint32_t)test_sys_pd;
-    return 1;
-}
-uint32_t fx_z63_menu_uninstall(FxZ63PortState *owner) {
-    (void)owner; ++test_menu_uninstall_calls; return 7u;
-}
-uint64_t fx_z63_test_stock_dispatch_direct(void *msg, uint32_t sync) {
-    (void)msg; ++test_stock_direct_calls; return 42u + sync;
-}
-extern void fx_z63_port_test_reset_shutdown(void);
-extern int fx_z63_port_shutdown_pending(void);
-extern uint32_t fx_z63_port_hot_resume_count(void);
 static int is_bootrec(const char *path) { return !strcmp(path,"A:\\FENESTRA\\BOOTREC.TXT"); }
-static int is_pct(const char *path) { return !strncmp(path,"A:\\FENESTRA\\PCT",15); }
 enum { MOCK_LIMIT=16u };
 struct FxZ63ModuleWorker { uint32_t phase, entered, stop; FxResult result; const char *name; };
 static FxZ63ModuleWorker mock_worker;
@@ -138,7 +116,10 @@ void fx_card_port_notify_shutdown(void) { aborted = 1; }
 void fx_card_port_quiesce(void) {}
 void fx_card_port_uninstall(void) {}
 int fx_card_port_wait_attach_idle(uint32_t max_ms) { (void)max_ms; return 1; }
-void fx_card_port_uninstall_ex(uint32_t f, uint32_t a, int idle) { (void)f; (void)a; (void)idle; }
+static uint32_t uninstalls;
+int fx_z63_port_shutdown_pending(void);
+uint32_t fx_z63_port_hot_resume_count(void);
+void fx_card_port_uninstall_ex(uint32_t f, uint32_t a, int idle) { (void)f; (void)a; (void)idle; ++uninstalls; }
 void *fx_card_boot_allocate(void *ctx, uint32_t bytes) {
     (void)ctx;
     void *allocation = malloc(bytes);
@@ -340,7 +321,7 @@ uint32_t fx_card_boot_close(void *ctx, int32_t fd) {
     assert(current == fd);
     current = -1;
     ++closes;
-    if (fd==3 || fd==4) return 0u;
+    if (fd==3) return 0u;
     return (uint32_t)fail_close;
 }
 
@@ -349,11 +330,6 @@ int32_t fx_z63_journal_native_open(const char *path,uint32_t flags,uint32_t attr
         assert(flags==0x302u && attributes==FX_Z63_WRITE_ATTR && attached && mounted && current<0);
         ++opens;current=3;
         return 3;
-    }
-    if (is_pct(path)) {
-        assert(flags==0x302u && attributes==FX_Z63_WRITE_ATTR && attached && mounted && current<0);
-        ++opens;current=4;
-        return 4;
     }
     int id = path_id(path);
     assert(flags==0x101u && !attributes && !sizes[id] && current<0 && !aborted && mounted);
@@ -369,11 +345,6 @@ uint32_t fx_z63_journal_native_write(int32_t fd,const void *data,uint32_t bytes,
         memcpy(bootrec,data,bytes);bootrec[bytes]=0;bootrec_len=bytes;++bootrec_writes;*done=bytes;
         return 0u;
     }
-    if (fd==4) {
-        assert(!arg && bytes<sizeof(pct_buf));
-        memcpy(pct_buf,data,bytes);pct_buf[bytes]=0;pct_len=bytes;++pct_writes;*done=bytes;
-        return 0u;
-    }
     assert(fd==current && !arg && bytes==FX_STARTUP_RECORD && !aborted);
     assert(fd ? atomic_load(&port->settings)==FX_Z63_SETTINGS_BUSY : guard);
     ++writes;
@@ -385,7 +356,6 @@ uint32_t fx_z63_journal_native_write(int32_t fd,const void *data,uint32_t bytes,
 }
 uint32_t fx_z63_journal_native_remove(const char *path) {
     if (is_bootrec(path)) return 0u;
-    if (is_pct(path)) { strcpy(pct_last_path, path); return 0u; }
     int id = path_id(path);
     if (aborted) assert(!id && confirmed && workers_stopped());
     /* No guard also drops a left-over flag while arming (start window open);
@@ -405,10 +375,6 @@ static int workers_stopped(void) {
 }
 
 static void reset(void) {
-    fx_z63_port_test_reset_shutdown();
-    test_sys_state = 1; test_sys_pend = 0; test_sys_pd = 0;
-    test_menu_uninstall_calls = 0u; test_stock_direct_calls = 0u;
-    pct_len = 0u; pct_writes = 0u; pct_last_path[0] = 0; pct_buf[0] = 0;
     if(port)free(port->plugin_results);
     if(port)free(port->workers);
     free(port);
@@ -576,25 +542,21 @@ int main(int argc, char **argv) {
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
 #if FX_Z63_BOOT_GUARD
     assert(fx_z63_card_port_attach()==FX_OK && writes==1u && starts==1u && confirmed);
-#else
-    assert(fx_z63_card_port_attach()==FX_OK && writes==0u && starts==1u && confirmed);
-#endif
     assert(fx_card_port_close_start_window()==FX_OK && claimed && confirmed && closing);
     closing=1;
     assert(!fx_z63_port_can_start_workers() && fx_z63_port_admits_modules());
     event(FX_BOOT_SHUTDOWN);
-    /* Deferred uninstall: ev=8 pauses card writes, bypasses Loader ABORT,
-     * and leaves module admission / menu intact until ev=15/17/PD_POLL. */
-    assert(fx_z63_port_admits_modules() && test_stock_direct_calls == 1u && !test_menu_uninstall_calls);
-    assert(removes == 0u);
-    event(15u);
-    assert(!fx_z63_port_admits_modules() && test_menu_uninstall_calls == 1u);
-#if FX_Z63_BOOT_GUARD
-    assert(removes==1u && !sizes[0]);
-#else
-    assert(removes==0u);
-#endif
+    assert(!fx_z63_port_admits_modules() && removes==1u && !sizes[0]);
     assert(fx_z63_data_service_guard_active());
+#else
+    assert(fx_z63_card_port_attach()==FX_OK && writes==0u && starts==1u && confirmed);
+    assert(fx_card_port_close_start_window()==FX_OK && claimed && confirmed && closing);
+    closing=1;
+    assert(!fx_z63_port_can_start_workers() && fx_z63_port_admits_modules());
+    event(FX_BOOT_SHUTDOWN);
+    assert(!fx_z63_port_admits_modules() && removes==0u);
+    assert(fx_z63_data_service_guard_active());
+#endif
 
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
@@ -613,6 +575,10 @@ int main(int argc, char **argv) {
     /* APP_READY only raises the pending bits; the settings worker's tick
      * writes the boot record once and clears them. */
     atomic_store(&port->boot_files_pending,2u);
+    /* Nothing touches the card until the boot has been quiet for 12 s. */
+    fx_z63_startup_maintenance(port);
+    assert(bootrec_writes==1u && atomic_load(&port->boot_files_pending)==2u);
+    clock_ms+=12000u;
     fx_z63_startup_maintenance(port);
     assert(bootrec_writes==2u && !atomic_load(&port->boot_files_pending));
     fx_z63_startup_maintenance(port);
@@ -641,7 +607,7 @@ int main(int argc, char **argv) {
     bootrec_fail_write=0;
     atomic_store(&port->catalog_lock,1u);
     release_catalog_after=2u;
-    event(15u);
+    event(FX_BOOT_SHUTDOWN);
 #if FX_Z63_BOOT_GUARD
     assert(shutdown_waits==52u && removes==1u && !sizes[0]);
 #else
@@ -652,7 +618,7 @@ int main(int argc, char **argv) {
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
     atomic_store(&port->catalog_lock,1u);
-    event(15u);
+    event(FX_BOOT_SHUTDOWN);
 #if FX_Z63_BOOT_GUARD
     assert(shutdown_waits==150u && !removes && sizes[0]==FX_STARTUP_RECORD);
 #else
@@ -661,12 +627,16 @@ int main(int argc, char **argv) {
 
     reset();guard=window=catalog=shutdown_during_confirm=1;sizes[2]=FX_STARTUP_RECORD;
     assert(fx_z63_card_port_attach()==FX_INTERRUPTED && confirmed);
-    assert(removes==0u);
-    event(15u);
 #if FX_Z63_BOOT_GUARD
     assert(removes==1u && !sizes[0]);
 #else
     assert(removes==0u && !sizes[0]);
+#endif
+    event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
+    assert(removes==1u);
+#else
+    assert(removes==0u);
 #endif
 
 #if FX_Z63_BOOT_GUARD
@@ -691,7 +661,7 @@ int main(int argc, char **argv) {
     run_settings();
     assert(status()==FX_Z63_JOURNAL_NEXT_OFF && writes==2u && !removes && sizes[2]==FX_STARTUP_RECORD);
     assert(!memcmp(current_flag,records[0],sizeof(current_flag)));
-    event(15u);
+    event(FX_BOOT_SHUTDOWN);
     assert(removes==1u && !sizes[0]);
     reset();guard=window=catalog=1;sizes[1]=sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && status()==FX_Z63_JOURNAL_OFF && !starts);
@@ -732,16 +702,12 @@ int main(int argc, char **argv) {
     assert(attach()==FX_OK);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
     shutdown_on_create=1;
-    test_sys_state = 2; test_sys_pend = 1; test_sys_pd = 0;
     run_settings();
-    assert(fx_z63_port_shutdown_pending() && !writes && !removes && closes==1u && current<0);
-    event(15u);
-    assert(aborted && !writes && !removes);
+    assert(aborted && shutdown_waits==150u && !writes && !removes && closes==1u && current<0);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
     reset();
     assert(attach()==FX_OK);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
-    test_sys_state = 2; test_sys_pend = 1; test_sys_pd = 0;
     event(FX_BOOT_SHUTDOWN);
     run_settings();
     assert(!writes && !removes && !closes);
@@ -766,7 +732,7 @@ int main(int argc, char **argv) {
     assert(fx_z63_plugin_result_get(port,2u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
            !mocks[0].stop && !mocks[2].stop);
     assert(!fx_z63_plugin_result_get(port,3u,&plugin));
-    event(15u);
+    event(FX_BOOT_SHUTDOWN);
 #if FX_Z63_BOOT_GUARD
     assert(removes==1u && !sizes[0]);
 #else
@@ -780,7 +746,7 @@ int main(int argc, char **argv) {
            plugin.result==FX_INTEGRITY && plugin.phase==FX_Z63_WORKER_FAULT && mocks[1].stop);
     assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
            mocks[0].phase==FX_Z63_WORKER_ACTIVE && !mocks[0].stop);
-    event(15u);
+    event(FX_BOOT_SHUTDOWN);
 #if FX_Z63_BOOT_GUARD
     assert(removes==1u && !sizes[0]);
 #else
@@ -797,7 +763,7 @@ int main(int argc, char **argv) {
            plugin.result==FX_TIMEOUT && plugin.elapsed_ms==25000u && mocks[2].stop);
     assert(fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
            plugin.elapsed_ms<25000u && mocks[1].phase==FX_Z63_WORKER_ACTIVE && !mocks[1].stop);
-    event(15u);
+    event(FX_BOOT_SHUTDOWN);
 #if FX_Z63_BOOT_GUARD
     assert(removes==1u && !sizes[0]);
 #else
@@ -903,8 +869,11 @@ int main(int argc, char **argv) {
     bootdiag_writes=timing_writes=0;
     fx_z63_startup_maintenance(port);
     assert(bootdiag_src==4u && bootdiag_ar==1u && atomic_load(&port->app_ready) && menu_calls==1u);
-    /* The same tick flushes the boot files (bits 1|2|4|8), as after the
-     * stock event. */
+    /* The boot files (bits 1|2|4|8) go out once the card has been left alone
+     * for 12 s, as after the stock event. */
+    assert(atomic_load(&port->boot_files_pending)==15u && timing_writes==0);
+    clock_ms+=12000u;
+    fx_z63_startup_maintenance(port);
     assert(atomic_load(&port->boot_files_pending)==0u && timing_writes==1);
     /* Exactly once: later ticks never re-run the handler. */
     menu_calls=0;
@@ -965,45 +934,45 @@ int main(int argc, char **argv) {
     fx_z63_startup_maintenance(port);
     assert(!menu_calls);
 
-    /* Hot resume regression: repeated ev=11 -> ev=8 -> ev=12 -> ev=9 keeps
-     * workers/menu alive, increments hot_resume_count, bypasses Loader ABORT,
-     * and writes a fresh rotating PCT record on the next maintenance tick. */
-    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;stock_menu_ready=1;
+    /* Power-off cancelled by switching back on: the Port only pauses. */
+    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
-    fx_z63_startup_maintenance(port);
-    assert(atomic_load(&port->app_ready) && pct_writes == 1u);
-    for (uint32_t c = 1u; c <= 3u; ++c) {
-        test_sys_state = 2; test_sys_pend = 1; test_sys_pd = 0;
-        short_event(11u);
-        short_event(8u);
-        assert(!aborted && fx_z63_port_admits_modules() && test_stock_direct_calls == c);
-        assert(test_menu_uninstall_calls == 0u);
-        test_sys_state = 3; test_sys_pend = 0;
-        short_event(12u);
-        short_event(9u);
-        assert(!aborted && fx_z63_port_admits_modules() && fx_z63_port_hot_resume_count() == c);
-        test_sys_state = 1;
+    event(FX_BOOT_APP_READY);
+    assert(atomic_load(&port->app_ready));
+    const uint32_t resumes=fx_z63_port_hot_resume_count();
+    uninstalls=0u;
+    for(uint32_t round=0u;round<3u;++round) {
+        event(FX_BOOT_SHUTDOWN);
+        assert(!aborted && !uninstalls && fx_z63_port_shutdown_pending());
+        const uint32_t ticks=bootrec_writes;
+        clock_ms+=60000u;
         fx_z63_startup_maintenance(port);
-        assert(pct_writes == 1u + c && pct_len > 0u && strstr(pct_buf, "kind=HOT_RESUME"));
+        assert(bootrec_writes==ticks);
+        event(27u);
+        assert(!fx_z63_port_media_removed());
+        event(round&1u ? 9u : 12u);
+        assert(!aborted && !uninstalls && !fx_z63_port_shutdown_pending());
+        assert(fx_z63_port_hot_resume_count()==resumes+round+1u);
+        fx_z63_startup_maintenance(port);
+        assert(bootrec_writes==ticks);
+        clock_ms+=5000u;
+        fx_z63_startup_maintenance(port);
+        assert(bootrec_writes==ticks+1u);
+        event(15u);
+        assert(!aborted && !uninstalls);
     }
-    /* Missed ev=12/9 cancel: SYSCTRL_STATE returning to 1 auto-recovers. */
-    test_sys_state = 2; test_sys_pend = 1; test_sys_pd = 0;
-    short_event(8u);
-    assert(fx_z63_port_shutdown_pending());
-    test_sys_state = 1; test_sys_pend = 0;
-    fx_z63_startup_maintenance(port);
-    assert(!fx_z63_port_shutdown_pending() && fx_z63_port_hot_resume_count() == 4u && !aborted);
-    /* Missed ev=15/17 power-down-done: SYSCTRL_STATE=2 && PD_DONE=1 finalizes. */
-    test_sys_state = 2; test_sys_pend = 1; test_sys_pd = 0;
-    short_event(8u);
-    test_sys_pd = 1;
-    fx_z63_startup_maintenance(port);
-    assert(aborted && test_menu_uninstall_calls == 1u && !fx_z63_port_admits_modules());
-    /* ev=17 (BSWaitEnableSuspend) also finalizes once and unpublishes menu. */
-    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;stock_menu_ready=1;
+    /* Power-off that completes: one full uninstall at ev 15. */
+    event(FX_BOOT_SHUTDOWN);
+    event(15u);
+    assert(aborted && uninstalls==1u && !fx_z63_port_shutdown_pending());
+    event(12u);
+    assert(uninstalls==1u && fx_z63_port_hot_resume_count()==resumes+3u);
+
+    /* Power-off before the boot settled still uninstalls at once. */
+    reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
-    short_event(8u);
-    short_event(17u);
-    assert(aborted && test_menu_uninstall_calls == 1u && !fx_z63_port_admits_modules());
+    uninstalls=0u;
+    event(FX_BOOT_SHUTDOWN);
+    assert(aborted && uninstalls==1u && !fx_z63_port_shutdown_pending());
     return 0;
 }
