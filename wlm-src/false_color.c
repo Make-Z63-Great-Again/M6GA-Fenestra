@@ -88,7 +88,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
     const uint32_t required = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
     if ((api->capabilities & required) != required) return FX_CAPABILITY;
 
-    if (!client.pending && bm2_step(&m2, api, &k_m2_spec)) return 0;
+    if (bm2_step(&m2, &client, api, &k_m2_spec)) return 0;
 
     /* A hidden provider can deny OPEN. Leave the cached request idle until retry. */
     static uint64_t retry_at;

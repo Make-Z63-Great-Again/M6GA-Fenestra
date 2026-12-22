@@ -98,7 +98,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
                               FX_SDK_BINDING | FX_SDK_FILES;
     if ((api->capabilities & required) != required) return FX_CAPABILITY;
 
-    if (!client.pending && bm2_step(&m2, api, &k_m2_spec)) return 0;
+    if (bm2_step(&m2, &client, api, &k_m2_spec)) return 0;
 
     static uint64_t retry_at;
     if (api->time_ms < retry_at) return 0;

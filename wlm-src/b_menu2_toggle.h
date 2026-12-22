@@ -2,7 +2,7 @@
 #define B_MENU2_TOGGLE_H
 
 /* Shared self-declared z63.menu v2 toggle backed by z63.gate for legacy
- * wlm-src modules. Runs on a single FxSdkClient with non-overlapping exchanges,
+ * wlm-src modules. Shares the module's request numbering, one exchange at a time,
  * retries gently, and never crashes when a feature is disabled or hidden. */
 
 #include "fenestra_sdk.h"
@@ -129,9 +129,8 @@ static inline int bm2_update(BMenu2Toggle *m, const FxServiceModule *api) {
     return 1;
 }
 
-/* Returns 1 when busy with an in-flight menu2/gate exchange, 0 when idle. */
-static inline int bm2_step(BMenu2Toggle *m, const FxServiceModule *api,
-                           const BMenu2Spec *spec) {
+static inline int bm2_run(BMenu2Toggle *m, const FxServiceModule *api,
+                          const BMenu2Spec *spec) {
     if (!m || !api || !spec) return 0;
     if (!m->ready || m->owner != api->owner || m->generation != api->generation)
         bm2_reset(m, api->owner, api->generation);
@@ -315,6 +314,29 @@ static inline int bm2_step(BMenu2Toggle *m, const FxServiceModule *api,
         m->next_poll_at = api->time_ms + 250u;
     }
     return 0;
+}
+
+/* 1 while a menu request is still waiting for its reply. Check it before a stop
+ * path submits anything: the module has a single request slot. */
+static inline int bm2_waiting(const BMenu2Toggle *m, const FxServiceModule *api) {
+    return m->owner == api->owner && m->generation == api->generation &&
+           m->client.pending && api->exchange &&
+           api->exchange->reply.sequence != m->client.pending;
+}
+
+/* Returns 1 when a menu exchange is in flight, 0 when idle.
+ * Core numbers all requests of one module as a single gapless series, so the
+ * menu continues the numbering of the module's own client and hands it back.
+ * It never submits while that client has a request in flight. */
+static inline int bm2_step(BMenu2Toggle *m, FxSdkClient *client,
+                           const FxServiceModule *api, const BMenu2Spec *spec) {
+    if (!m || !client || !api || !spec || client->pending) return 0;
+    if (!m->ready || m->owner != api->owner || m->generation != api->generation)
+        bm2_reset(m, api->owner, api->generation);
+    m->client.sequence = client->sequence;
+    int busy = bm2_run(m, api, spec);
+    client->sequence = m->client.sequence;
+    return busy;
 }
 
 #endif
