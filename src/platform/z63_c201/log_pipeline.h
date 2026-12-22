@@ -52,6 +52,21 @@ const char *fx_z63_log_label_filter(const char *src);
 uint32_t fx_z63_log_nctg_tone_tag(void *src, void *dst);
 uint32_t fx_z63_log_nctg_pc_name(void *src, void *dst);
 
+typedef struct FxZ63LogTraceEntry {
+    uint32_t seq;
+    uint32_t op;
+    uint32_t type;
+    int32_t  rc;
+    uint32_t detail;
+} FxZ63LogTraceEntry;
+
+#define FX_Z63_LOG_TRACE_SLOTS 8u
+
+void fx_z63_log_pipeline_trace(uint32_t op, uint32_t type,
+                               int32_t rc, uint32_t detail);
+uint32_t fx_z63_log_pipeline_trace_seq(void);
+uint32_t fx_z63_log_pipeline_trace_copy(FxZ63LogTraceEntry out[FX_Z63_LOG_TRACE_SLOTS]);
+
 /* Test reset helper. */
 void fx_z63_log_pipeline_reset_for_test(void);
 
