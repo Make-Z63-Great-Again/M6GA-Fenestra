@@ -643,6 +643,20 @@ static FxResult z63_menu2_call(FxZ63PortState *port, FxPlatformOwner *owner,
         a->bytes = (uint32_t)sizeof(event);
         return FX_OK;
     }
+    if (op == FX_Z63_MENU2_LIST_SET) {
+        if (q->bytes != (uint32_t)sizeof(FxZ63Menu2ListChunk))
+            return FX_ARGUMENT;
+        FxZ63Menu2ListChunk chunk;
+        memcpy(&chunk, q->data, sizeof(chunk));
+        return z63_menu2_list_set(port, chunk.handle, &chunk);
+    }
+    if (op == FX_Z63_MENU2_LIST_CLEAR) {
+        if (q->bytes != 8u)
+            return FX_ARGUMENT;
+        uint32_t handle = 0u;
+        memcpy(&handle, q->data, sizeof(handle));
+        return z63_menu2_list_clear(port, handle);
+    }
     return FX_ARGUMENT;
 }
 

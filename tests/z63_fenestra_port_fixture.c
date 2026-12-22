@@ -348,27 +348,6 @@ static int vcl_publish(const FxZ63VideoColorView *view) {
     return z63_svc_video_color_resource(
         FX_RESOURCE_CALL, &g_vcl_owner, 1u, &q, &a) == FX_OK;
 }
-static int vcl_poll(FxZ63VideoColorCommand *out) {
-    FxServiceRequest q = {0};
-    FxServiceReply a = {0};
-    q.arg[2] = FX_Z63_VIDEO_COLOR_UI_POLL;
-    if (z63_svc_video_color_resource(
-            FX_RESOURCE_CALL, &g_vcl_owner, 1u, &q, &a) != FX_OK ||
-        a.bytes != (uint32_t)sizeof(*out))
-        return 0;
-    memcpy(out, a.data, sizeof(*out));
-    return 1;
-}
-static int vcl_take_route(uint32_t mode) {
-    FxZ63VideoColorCommand c;
-    for (int i = 0; i < 16 && vcl_poll(&c); ++i) {
-        if (c.op == 0u)
-            break;
-        if (c.op == FX_Z63_VIDEO_COLOR_UI_ROUTE && c.arg0 == mode)
-            return 1;
-    }
-    return 0;
-}
 void fx_card_port_notify_shutdown(void) { g_aborted = 1; }
 void fx_card_port_quiesce(void) {}
 void fx_card_port_uninstall(void) {}
@@ -1948,25 +1927,61 @@ int main(void) {
         va_decl.value = 3u;
         assert(z63_menu2_register(&state1, &va_decl, &vcl_row_owner, 0x56434c01u, &vcl_va_handle) == FX_OK);
     }
-    FxNativePage *lut_page = fx_z63_menu_page(2u, 0x7019u);
-    FxNativePage *lut_settings = fx_z63_menu_page(2u, 0x701bu);
-    assert(lut_page && lut_settings);
-    assert(!fx_z63_menu_page(2u, 0x701au) && !fx_z63_menu_page(2u, 0x701cu));
-    FxNativeDescriptor *lut_desc = (FxNativeDescriptor *)(uintptr_t)lut_page->descriptor;
-    FxNativeDescriptor *lut_set_desc = (FxNativeDescriptor *)(uintptr_t)lut_settings->descriptor;
-    assert(lut_desc->count == 8u && lut_set_desc->count == 8u);
-    const FxNativeRow *lut_rows = (const FxNativeRow *)(uintptr_t)lut_desc->rows;
-    const FxNativeRow *lut_set_rows = (const FxNativeRow *)(uintptr_t)lut_set_desc->rows;
-    for (uint32_t i = 0u; i < 4u; ++i) {
-        assert(lut_rows[1u + i].word[0] == 3485u + i);
-        assert(lut_rows[1u + i].word[6] == 0x7e71u + i);
+    /* Legacy Port-hardcoded LUT pages (0x7019..0x701c) are permanently removed. */
+    assert(!fx_z63_menu_page(2u, 0x7019u) && !fx_z63_menu_page(2u, 0x701au) &&
+           !fx_z63_menu_page(2u, 0x701bu) && !fx_z63_menu_page(2u, 0x701cu));
+    /* Dynamic list control (FX_Z63_MENU2_CONTROL_LIST): chunked upload,
+     * selection stays put with no hint text, auto-paging >34 items, and free on clear/unreg. */
+    {
+        FxPlatformOwner list_owner = {0};
+        list_owner.owner = 0x56434c01u;
+        FxZ63Menu2Row list_decl = {0};
+        list_decl.size = (uint32_t)sizeof(list_decl);
+        list_decl.version = FX_Z63_MENU2_VERSION;
+        strcpy(list_decl.id, "test.dynlist");
+        list_decl.place = FX_Z63_MENU_PLACE_OWN_PAGE;
+        list_decl.control = FX_Z63_MENU2_CONTROL_LIST;
+        list_decl.order = 10;
+        memcpy(list_decl.title_zh, u"文件", sizeof(u"文件"));
+        memcpy(list_decl.title_en, u"File", sizeof(u"File"));
+        list_decl.value = FX_Z63_MENU2_LIST_NO_SELECTION;
+        list_decl.visible = 1u;
+        list_decl.enabled = 1u;
+        uint32_t list_handle = 0u;
+        assert(z63_menu2_register(&state1, &list_decl, &list_owner, 0x56434c01u, &list_handle) == FX_OK);
+        /* Upload 40 items in chunks of 12 (tests multi-chunk and >34 paging). */
+        for (uint32_t off = 0u; off < 40u; off += FX_Z63_MENU2_LIST_CHUNK) {
+            FxZ63Menu2ListChunk chunk = {0};
+            chunk.handle = list_handle;
+            chunk.total = 40u;
+            chunk.offset = off;
+            chunk.count = (40u - off) < FX_Z63_MENU2_LIST_CHUNK ? (40u - off) : FX_Z63_MENU2_LIST_CHUNK;
+            chunk.selected = 35u;
+            for (uint32_t i = 0u; i < chunk.count; ++i) {
+                uint32_t g = off + i;
+                chunk.labels[i][0] = 'F';
+                chunk.labels[i][1] = (uint16_t)('0' + (g / 10u));
+                chunk.labels[i][2] = (uint16_t)('0' + (g % 10u));
+            }
+            assert(z63_menu2_list_set(&state1, list_handle, &chunk) == FX_OK);
+        }
+        FxZ63Menu2Slot *list_slot = z63_menu2_slot(&state1, list_handle);
+        assert(list_slot != 0);
+        uint32_t l_total = 0u, l_sel = 0u;
+        assert(z63_menu2_list_info(&state1, list_slot, &l_total, &l_sel));
+        assert(l_total == 40u && l_sel == 35u);
+        FxZ63Menu2Text l_ids = {0};
+        z63_menu2_text_ids(list_slot, &l_ids);
+        fx_z63_menu_text(1, (int32_t)l_ids.title, &txt, &txt_bytes);
+        assert(u16_eq(txt, u"文件: F35"));
+        assert(z63_menu2_list_select(&state1, list_slot, 12u) == 1u);
+        FxZ63Menu2Event lev = {0};
+        assert(z63_menu2_next_event(&state1, list_handle, &lev) == FX_OK);
+        assert(lev.event == FX_Z63_MENU2_CONTROL_LIST && lev.value == 12u);
+        assert(z63_menu2_list_clear(&state1, list_handle) == FX_OK);
+        assert(!z63_menu2_list_info(&state1, list_slot, &l_total, &l_sel));
+        assert(z63_menu2_unregister(&state1, list_handle) == FX_OK);
     }
-    assert(lut_rows[0].word[0] == 3484u && lut_rows[0].word[6] == 0x7e70u);
-    assert(lut_rows[5].word[6] == 0x7e7au && lut_rows[6].word[6] == 0x7e7bu);
-    assert(lut_rows[7].word[0] == 3489u && lut_rows[7].word[6] == 0x7e79u);
-    assert(lut_set_rows[5].word[6] == 0x7e85u);
-    assert(lut_set_rows[6].word[6] == 0x7e86u &&
-           lut_set_rows[7].word[6] == 0x7e87u);
     FxNativePage *va_page = fx_z63_menu_page(2u, 0x700bu);
     assert(va_page != 0);
     FxNativeDescriptor *va_desc = (FxNativeDescriptor *)(uintptr_t)va_page->descriptor;
@@ -1977,57 +1992,21 @@ int main(void) {
     /* VA option rows come from the plugin's declared menu2 text IDs, not 3497..3500. */
     assert(va_rows[0].word[0] >= 3670u &&
            va_rows[3].word[0] == va_rows[0].word[0] + 3u);
-    const uint16_t *lut_a = 0;
-    const uint16_t *lut_b = 0;
-    uint32_t dyn_bytes = 0u;
-    assert(vcl_view.lut_error == 0u && vcl_view.lut_selected == 0u &&
-           vcl_view.lut_file_idx == FX_Z63_LUT3D_FILE_OFF);
+    /* Old hardcoded LUT text IDs now fall through (no Port LUT text). */
     fx_z63_menu_text(1, 3482, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"3D LUT: 关闭"));
-    lut_a = txt;
-    fx_z63_menu_text(1, 3483, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"3D LUT"));
-    fx_z63_menu_text(1, 3485, &txt, &txt_bytes);
-    lut_b = txt;
-    assert(lut_a != lut_b);
-    fx_z63_menu_text(1, 3486, &txt, &dyn_bytes);
-    assert(lut_a != lut_b);
-    static const char last_name[] = "abcdefghijklmnopqrstuvwxyz.cube";
-    memcpy(vcl_view.slot_names[3], last_name, sizeof(last_name));
-    vcl_view.lut_file_count = FX_Z63_LUT3D_SLOTS;
-    vcl_view.lut_name_count = FX_Z63_LUT3D_SLOTS;
-    assert(vcl_publish(&vcl_view));
-    fx_z63_menu_text(1, 3488, &txt, &dyn_bytes);
-    assert(u16_eq(txt, u"abcdefghijklmnopqrstuvwxyz.cube"));
-    assert(u16_eq(lut_b, u"LUT 1"));
-    vcl_view.lut_file_count = 0u;
-    vcl_view.lut_name_count = 0u;
-    memset(vcl_view.slot_names[3], 0, sizeof(vcl_view.slot_names[3]));
-    assert(vcl_publish(&vcl_view));
-    fx_z63_menu_text(1, 3491, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ 100%"));
-    fx_z63_menu_text(1, 3496, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"直通 LUT"));
-    fx_z63_menu_text(1, 3497, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"关闭"));
-    fx_z63_menu_text(1, 3500, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ 监看+录制"));
+    assert(!u16_eq(txt, u"3D LUT: 关闭"));
+    /* VA menu row clicks now dispatch strictly via z63.menu v2 events (not video_color UI queue). */
     FxNativeMenu *va_menu = (FxNativeMenu *)va_page;
-    assert(row_select_cb(va_menu, 0u)(0) == 1u);
-    assert(vcl_take_route(FX_Z63_VA_MODE_OFF));
-    assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
-    assert(row_select_cb(va_menu, 1u)(0) == 1u);
-    assert(vcl_take_route(FX_Z63_VA_MODE_MONITOR));
-    assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
-    assert(row_select_cb(va_menu, 2u)(0) == 1u);
-    assert(vcl_take_route(FX_Z63_VA_MODE_BURN));
-    assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
-    assert(row_select_cb(va_menu, 3u)(0) == 1u);
-    assert(vcl_take_route(FX_Z63_VA_MODE_BOTH));
-    assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
-    /* Per-feature switches: H.265 off hides its native row/option page and hook. */
+    FxZ63Menu2Event va_ev = {0};
+    for (uint32_t m = 0u; m < 4u; ++m) {
+        assert(row_select_cb(va_menu, m)(0) == 1u);
+        assert(z63_menu2_next_event(&state1, vcl_va_handle, &va_ev) == FX_OK);
+        assert(va_ev.value == m);
+        assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
+    }
+    /* Without any N-RAW/H.265 plugin row declared, 0x10a stays the stock page. */
     FxNativePage *video_page = fx_z63_menu_page(2u, 0x10au);
-    assert(video_page && video_page != &g_video_page);
+    assert(video_page == &g_video_page);
     FxNativeDescriptor *video_desc = (FxNativeDescriptor *)(uintptr_t)video_page->descriptor;
     assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS);
     FxNativeRow *video_rows = (FxNativeRow *)(uintptr_t)video_desc->rows;

@@ -4,16 +4,87 @@
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
 #include "z63_menu_ids.h"
 #include "fenestra_memory.h"
+#include "../../../card_boot_native.h"
 #include <stdatomic.h>
 
 /* Text bank: 6 IDs per slot (title, help, 4 options) right after the Port's
- * own TEXT_BANK_END. menu.c grows the native text bank to z63_menu2_text_end()
- * so these IDs resolve. A freed slot resolves to the empty string, so a
- * recycled slot can never show the previous row's text. */
+ * own TEXT_BANK_END, followed by a shared generic dynamic-list text window
+ * (FX_Z63_MENU2_LIST_MAX item labels + 2 paging labels). menu.c grows the
+ * native text bank to z63_menu2_text_end() so these IDs resolve. A freed
+ * slot resolves to the empty string, so a recycled slot can never show the
+ * previous row's text. */
 #define MENU2_TEXT_IDS_PER_SLOT 6u
 #define MENU2_TEXT_BASE 3670u
+#define MENU2_LIST_TEXT_BASE (MENU2_TEXT_BASE + Z63_MENU2_ROWS * MENU2_TEXT_IDS_PER_SLOT)
+#define MENU2_LIST_PREV_TEXT (MENU2_LIST_TEXT_BASE + FX_Z63_MENU2_LIST_MAX)
+#define MENU2_LIST_NEXT_TEXT (MENU2_LIST_PREV_TEXT + 1u)
+#define MENU2_LIST_TEXT_END (MENU2_LIST_NEXT_TEXT + 1u)
 /* Marks an ext row as a v2 self-declared row inside desc.control_id. */
 #define MENU2_MARKER 0x4d32u
+
+/* On-demand backing store for FX_Z63_MENU2_CONTROL_LIST rows. Zero heap
+ * memory is held when no plugin uploads a list. */
+#define MENU2_LIST_POOL 4u
+#define MENU2_LIST_PAGE_CAP 32u
+typedef struct {
+    uint32_t in_use;
+    uint32_t slot_index;
+    uint32_t total;
+    uint32_t selected;
+    uint16_t (*labels)[FX_Z63_MENU2_LIST_LABEL_UTF16];
+} FxZ63Menu2ListBuf;
+static FxZ63Menu2ListBuf s_list_pool[MENU2_LIST_POOL];
+static _Atomic uint32_t s_list_lock;
+static uint16_t s_list_page_labels[MENU2_LIST_PAGE_CAP][FX_Z63_MENU2_LIST_LABEL_UTF16];
+static uint32_t s_list_page_offset;
+static uint32_t s_list_page_count;
+static uint16_t s_list_prev_buf[16];
+static uint16_t s_list_next_buf[16];
+
+static void list_lock(void) {
+    uint32_t expected = 0u;
+    while (!atomic_compare_exchange_weak_explicit(
+        &s_list_lock, &expected, 1u, memory_order_acquire, memory_order_relaxed)) {
+        expected = 0u;
+    }
+}
+static void list_unlock(void) {
+    atomic_store_explicit(&s_list_lock, 0u, memory_order_release);
+}
+static FxZ63Menu2ListBuf *list_find_locked(uint32_t slot_index) {
+    for (uint32_t i = 0u; i < MENU2_LIST_POOL; ++i)
+        if (s_list_pool[i].in_use && s_list_pool[i].slot_index == slot_index)
+            return &s_list_pool[i];
+    return 0;
+}
+static void list_release_locked(FxZ63Menu2ListBuf *buf) {
+    if (!buf) return;
+    if (buf->labels)
+        fx_card_boot_release(0, buf->labels);
+    memset(buf, 0, sizeof(*buf));
+}
+static void list_release_slot(uint32_t slot_index) {
+    list_lock();
+    list_release_locked(list_find_locked(slot_index));
+    list_unlock();
+}
+static uint32_t list_append_u32(uint16_t *dst, uint32_t cap, uint32_t pos, uint32_t val) {
+    char tmp[12];
+    uint32_t n = 0u;
+    if (!val) tmp[n++] = '0';
+    else while (val && n < sizeof(tmp)) { tmp[n++] = (char)('0' + (val % 10u)); val /= 10u; }
+    while (n && pos + 1u < cap) dst[pos++] = (uint16_t)(uint8_t)tmp[--n];
+    dst[pos] = 0u;
+    return pos;
+}
+static void list_format_pager(uint16_t *dst, uint32_t cap, uint16_t arrow,
+                              uint32_t page, uint32_t pages) {
+    uint32_t pos = 0u;
+    if (pos + 2u < cap) { dst[pos++] = arrow; dst[pos++] = ' '; }
+    pos = list_append_u32(dst, cap, pos, page + 1u);
+    if (pos + 1u < cap) dst[pos++] = '/';
+    (void)list_append_u32(dst, cap, pos, pages ? pages : 1u);
+}
 
 /* Live font for the glyph check; the stock font is outside this loader. */
 static const struct z63_font_ops *font_ops(void)
@@ -50,10 +121,10 @@ FxZ63Menu2Slot *z63_menu2_declared(FxZ63PortState *port, const FxZ63NativeExtRow
 }
 
 uint32_t z63_menu2_text_base(void) { return MENU2_TEXT_BASE; }
-uint32_t z63_menu2_text_end(void)
-{
-    return MENU2_TEXT_BASE + Z63_MENU2_ROWS * MENU2_TEXT_IDS_PER_SLOT;
-}
+uint32_t z63_menu2_text_end(void) { return MENU2_LIST_TEXT_END; }
+uint32_t z63_menu2_list_text_base(void) { return MENU2_LIST_TEXT_BASE; }
+uint32_t z63_menu2_list_prev_text_id(void) { return MENU2_LIST_PREV_TEXT; }
+uint32_t z63_menu2_list_next_text_id(void) { return MENU2_LIST_NEXT_TEXT; }
 
 void z63_menu2_text_ids(const FxZ63Menu2Slot *slot, FxZ63Menu2Text *out)
 {
@@ -154,7 +225,7 @@ static int id_equal(const char *a, const char *b)
 
 static int control_valid(uint32_t control)
 {
-    return control >= FX_Z63_MENU2_CONTROL_TOGGLE && control <= FX_Z63_MENU2_CONTROL_RADIO;
+    return control >= FX_Z63_MENU2_CONTROL_TOGGLE && control <= FX_Z63_MENU2_CONTROL_LIST;
 }
 
 const char *z63_menu2_validate_reason(const FxZ63Menu2Row *row)
@@ -184,6 +255,10 @@ const char *z63_menu2_validate_reason(const FxZ63Menu2Row *row)
     } else if (row->control == FX_Z63_MENU2_CONTROL_STATUS) {
         if (row->option_count != 1u) return "opt_cnt";
         if (row->value) return "val";
+    } else if (row->control == FX_Z63_MENU2_CONTROL_LIST) {
+        if (row->option_count) return "opt_cnt";
+        if (row->value != FX_Z63_MENU2_LIST_NO_SELECTION &&
+            row->value >= FX_Z63_MENU2_LIST_MAX) return "val";
     } else if (row->option_count || row->value > 1u) {
         return row->option_count ? "opt_cnt" : "val";
     }
@@ -409,6 +484,10 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
     } else if (slot->control == FX_Z63_MENU2_CONTROL_STATUS) {
         if (change->value)
             return FX_ARGUMENT;
+    } else if (slot->control == FX_Z63_MENU2_CONTROL_LIST) {
+        if (change->value != FX_Z63_MENU2_LIST_NO_SELECTION &&
+            change->value >= FX_Z63_MENU2_LIST_MAX)
+            return FX_ARGUMENT;
     } else if (change->value > 1u) {
         return FX_ARGUMENT;
     }
@@ -474,6 +553,7 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
 
 static void clear_slot(FxZ63PortState *port, FxZ63Menu2Slot *slot)
 {
+    list_release_slot(slot->text_slot);
     if (slot->ext_slot < Z63_GATE_MAX_FEATURES)
         memset(&port->ext_rows[slot->ext_slot], 0, sizeof(port->ext_rows[slot->ext_slot]));
     if (slot->gate_code) {
@@ -657,6 +737,18 @@ static const uint16_t *row_text(FxZ63Menu2Slot *slot, int32_t language, uint32_t
         const uint16_t *option = slot->options[slot->value];
         while (*option && pos + 1u < cap)
             buffer[pos++] = *option++;
+    } else if (slot->control == FX_Z63_MENU2_CONTROL_LIST) {
+        list_lock();
+        FxZ63Menu2ListBuf *buf = list_find_locked(slot->text_slot);
+        if (buf && buf->labels && buf->selected < buf->total) {
+            const uint16_t *s = sep;
+            while (*s && pos + 1u < cap)
+                buffer[pos++] = *s++;
+            const uint16_t *lbl = buf->labels[buf->selected];
+            for (uint32_t k = 0u; k < FX_Z63_MENU2_LIST_LABEL_UTF16 && lbl[k] && pos + 1u < cap; ++k)
+                buffer[pos++] = lbl[k];
+        }
+        list_unlock();
     } else if (slot->control == FX_Z63_MENU2_CONTROL_SUBPAGE) {
         /* Show the currently selected sibling radio row's label on the parent
          * row (stock option-summary style, no extra status words). */
@@ -692,6 +784,27 @@ int z63_menu2_text(int32_t language, int32_t id, const uint16_t **text, uint32_t
         return 0;
     *text = empty;
     *bytes = 0u;
+    if (id >= (int32_t)MENU2_LIST_TEXT_BASE && id < (int32_t)MENU2_LIST_TEXT_END) {
+        *text = empty;
+        *bytes = 0u;
+        const uint16_t *chosen = 0;
+        if (id == (int32_t)MENU2_LIST_PREV_TEXT) {
+            chosen = s_list_prev_buf;
+        } else if (id == (int32_t)MENU2_LIST_NEXT_TEXT) {
+            chosen = s_list_next_buf;
+        } else {
+            uint32_t idx = (uint32_t)id - MENU2_LIST_TEXT_BASE;
+            if (idx >= s_list_page_offset && idx < s_list_page_offset + s_list_page_count)
+                chosen = s_list_page_labels[idx - s_list_page_offset];
+        }
+        if (chosen) {
+            uint32_t len = 0u;
+            while (chosen[len]) ++len;
+            *text = chosen;
+            *bytes = len * 2u;
+        }
+        return 1;
+    }
     uint32_t offset = (uint32_t)id - MENU2_TEXT_BASE;
     uint32_t slot_index = offset / MENU2_TEXT_IDS_PER_SLOT;
     uint32_t index = offset % MENU2_TEXT_IDS_PER_SLOT;
@@ -809,4 +922,157 @@ int z63_menu2_gate_lookup(FxZ63PortState *port, const char *id, uint32_t *id_cod
         }
     }
     return 0;
+}
+
+FxResult z63_menu2_list_set(FxZ63PortState *port, uint32_t handle,
+                            const FxZ63Menu2ListChunk *chunk)
+{
+    if (!chunk || chunk->reserved || chunk->total > FX_Z63_MENU2_LIST_MAX ||
+        chunk->count > FX_Z63_MENU2_LIST_CHUNK)
+        return FX_ARGUMENT;
+    FxZ63Menu2Slot *slot = z63_menu2_slot(port, handle);
+    if (!slot)
+        return FX_STALE;
+    if (slot->control != FX_Z63_MENU2_CONTROL_LIST)
+        return FX_ARGUMENT;
+    if (chunk->total == 0u) {
+        if (chunk->offset || chunk->count)
+            return FX_ARGUMENT;
+        list_release_slot(slot->text_slot);
+        slot->value = FX_Z63_MENU2_LIST_NO_SELECTION;
+        z63_menu2_sync(port);
+        return FX_OK;
+    }
+    if (chunk->offset > chunk->total || chunk->count > chunk->total - chunk->offset)
+        return FX_ARGUMENT;
+    if (chunk->selected != FX_Z63_MENU2_LIST_NO_SELECTION && chunk->selected >= chunk->total)
+        return FX_ARGUMENT;
+    for (uint32_t i = 0u; i < chunk->count; ++i) {
+        if (!text_ok(chunk->labels[i], FX_Z63_MENU2_LIST_LABEL_UTF16,
+                     FX_Z63_MENU2_LIST_LABEL_UTF16 - 1u, 0))
+            return FX_ARGUMENT;
+    }
+    list_lock();
+    FxZ63Menu2ListBuf *buf = list_find_locked(slot->text_slot);
+    if (!buf) {
+        for (uint32_t i = 0u; i < MENU2_LIST_POOL; ++i)
+            if (!s_list_pool[i].in_use) { buf = &s_list_pool[i]; break; }
+        if (!buf) { list_unlock(); return FX_BUDGET; }
+        buf->slot_index = slot->text_slot;
+        buf->in_use = 1u;
+    }
+    if (!buf->labels) {
+        uint32_t bytes = FX_Z63_MENU2_LIST_MAX * FX_Z63_MENU2_LIST_LABEL_UTF16 * (uint32_t)sizeof(uint16_t);
+        buf->labels = (uint16_t (*)[FX_Z63_MENU2_LIST_LABEL_UTF16])fx_card_boot_allocate(0, bytes);
+        if (!buf->labels) {
+            memset(buf, 0, sizeof(*buf));
+            list_unlock();
+            return FX_BUDGET;
+        }
+        memset(buf->labels, 0, bytes);
+    }
+    if (chunk->offset == 0u && chunk->total < buf->total) {
+        for (uint32_t i = chunk->total; i < buf->total; ++i)
+            memset(buf->labels[i], 0, sizeof(buf->labels[i]));
+    }
+    for (uint32_t i = 0u; i < chunk->count; ++i)
+        memcpy(buf->labels[chunk->offset + i], chunk->labels[i], sizeof(buf->labels[0]));
+    buf->total = chunk->total;
+    int pending = slot->event_count > 0u;
+    if (!pending) {
+        buf->selected = chunk->selected;
+        slot->value = chunk->selected;
+    }
+    list_unlock();
+    z63_menu2_sync(port);
+    return FX_OK;
+}
+
+FxResult z63_menu2_list_clear(FxZ63PortState *port, uint32_t handle)
+{
+    FxZ63Menu2Slot *slot = z63_menu2_slot(port, handle);
+    if (!slot)
+        return FX_STALE;
+    if (slot->control != FX_Z63_MENU2_CONTROL_LIST)
+        return FX_ARGUMENT;
+    list_release_slot(slot->text_slot);
+    slot->value = FX_Z63_MENU2_LIST_NO_SELECTION;
+    z63_menu2_sync(port);
+    return FX_OK;
+}
+
+int z63_menu2_list_info(FxZ63PortState *port, FxZ63Menu2Slot *slot,
+                        uint32_t *total, uint32_t *selected)
+{
+    if (total) *total = 0u;
+    if (selected) *selected = FX_Z63_MENU2_LIST_NO_SELECTION;
+    if (!port || !slot || !slot->in_use || slot->control != FX_Z63_MENU2_CONTROL_LIST)
+        return 0;
+    list_lock();
+    FxZ63Menu2ListBuf *buf = list_find_locked(slot->text_slot);
+    int ok = buf && buf->labels && buf->total > 0u;
+    if (ok) {
+        if (total) *total = buf->total;
+        if (selected) *selected = buf->selected;
+    }
+    list_unlock();
+    return ok;
+}
+
+void z63_menu2_list_activate(FxZ63PortState *port, FxZ63Menu2Slot *slot,
+                             uint32_t page, uint32_t page_count)
+{
+    (void)port;
+    s_list_page_offset = 0u;
+    s_list_page_count = 0u;
+    s_list_prev_buf[0] = 0u;
+    s_list_next_buf[0] = 0u;
+    if (!slot || !slot->in_use || slot->control != FX_Z63_MENU2_CONTROL_LIST)
+        return;
+    list_lock();
+    FxZ63Menu2ListBuf *buf = list_find_locked(slot->text_slot);
+    if (buf && buf->labels && buf->total > 0u) {
+        uint32_t per = buf->total <= FX_NATIVE_ROWS ? buf->total : MENU2_LIST_PAGE_CAP;
+        uint32_t pages = (buf->total + per - 1u) / per;
+        if (page >= pages) page = pages - 1u;
+        uint32_t start = page * per;
+        uint32_t count = buf->total - start;
+        if (count > per) count = per;
+        if (count > MENU2_LIST_PAGE_CAP) count = MENU2_LIST_PAGE_CAP;
+        s_list_page_offset = start;
+        s_list_page_count = count;
+        for (uint32_t i = 0u; i < count; ++i)
+            memcpy(s_list_page_labels[i], buf->labels[start + i], sizeof(s_list_page_labels[i]));
+        if (pages > 1u) {
+            list_format_pager(s_list_prev_buf, 16u, '<', page, pages);
+            list_format_pager(s_list_next_buf, 16u, '>', page, pages);
+        }
+        (void)page_count;
+    }
+    list_unlock();
+}
+
+uint32_t z63_menu2_list_select(FxZ63PortState *port, FxZ63Menu2Slot *slot,
+                               uint32_t index)
+{
+    if (!port || !slot || !slot->in_use || !slot->visible || !slot->enabled)
+        return 0u;
+    if (!atomic_load_explicit(&port->fenestra_master_on, memory_order_acquire))
+        return 0u;
+    if (slot->control != FX_Z63_MENU2_CONTROL_LIST || fx_z63_item51_record_busy())
+        return 0u;
+    list_lock();
+    FxZ63Menu2ListBuf *buf = list_find_locked(slot->text_slot);
+    if (!buf || index >= buf->total || slot->event_count >= Z63_MENU2_EVENTS) {
+        list_unlock();
+        return 0u;
+    }
+    uint32_t at = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
+    slot->events[at].event = FX_Z63_MENU2_CONTROL_LIST;
+    slot->events[at].value = index;
+    ++slot->event_count;
+    buf->selected = index;
+    slot->value = index;
+    list_unlock();
+    return 1u;
 }

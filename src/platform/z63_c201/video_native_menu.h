@@ -72,7 +72,7 @@ static inline void video_build(VideoList *v, const FxNativePage *p, uintptr_t en
             if (event == 0x2b3u || event == 0x2ccu) {
                 v->log_events[i].callback = pick;
                 v->log_events[i].condition = 0u;
-                v->log_events[i].next = 0x7019u; /* LUT_OPTION_PAGE */
+                v->log_events[i].next = 0x701du; /* MENU2_OWN_PAGE */
             }
         }
     }

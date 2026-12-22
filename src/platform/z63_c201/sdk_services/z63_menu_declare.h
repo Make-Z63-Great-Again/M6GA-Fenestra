@@ -86,6 +86,19 @@ uint32_t z63_menu2_rej_copy(FxZ63Menu2Rej *out, uint32_t cap);
 
 /* Gate by string id: resolve `id` to the numeric code a v2 row answers to. */
 int z63_menu2_gate_lookup(FxZ63PortState *port, const char *id, uint32_t *id_code);
+/* Generic dynamic list backing for FX_Z63_MENU2_CONTROL_LIST rows. */
+FxResult z63_menu2_list_set(FxZ63PortState *port, uint32_t handle,
+                            const FxZ63Menu2ListChunk *chunk);
+FxResult z63_menu2_list_clear(FxZ63PortState *port, uint32_t handle);
+int z63_menu2_list_info(FxZ63PortState *port, FxZ63Menu2Slot *slot,
+                        uint32_t *total, uint32_t *selected);
+void z63_menu2_list_activate(FxZ63PortState *port, FxZ63Menu2Slot *slot,
+                             uint32_t page, uint32_t page_count);
+uint32_t z63_menu2_list_select(FxZ63PortState *port, FxZ63Menu2Slot *slot,
+                               uint32_t index);
+uint32_t z63_menu2_list_text_base(void);
+uint32_t z63_menu2_list_prev_text_id(void);
+uint32_t z63_menu2_list_next_text_id(void);
 #define Z63_MENU2_GATE_BASE (Z63_FEATURE_CATALOG_COUNT + 1u)
 #define Z63_MENU2_GATE_MAX 97u
 

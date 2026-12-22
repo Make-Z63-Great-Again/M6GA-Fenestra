@@ -10,11 +10,62 @@
 /* A 1 MB RED cube needed ~2000 card reads at 512 B; 8 KB cuts that ~16x while
  * staying inside a native task stack (LutStream lives on the caller's stack). */
 #define LUT_READ_BUF 8192u
+/* 0 = inactive (BSS zero-safe across hot resume), 1 = slot 0, 2 = slot 1. */
+#define LUT_ACTIVE_NONE 0u
+#define LUT_RETIRE_SPINS 100000u
 
-static uint16_t s_table[2][LUT_MAX_ENTRIES * 3u];
-static _Atomic uint32_t s_active = UINT32_C(0xffffffff);
+/* On-demand LUT buffers: zero bytes held when inactive; 17^3 uses ~29 KB,
+ * 33^3 uses ~211 KB. Only allocated via fx_card_boot_allocate once
+ * LUT_3D_SIZE is validated, and released when cleared or swapped out. */
+static uint16_t *s_table[2];
+static uint32_t s_table_bytes[2];
+static _Atomic uint32_t s_active;
 static _Atomic uint32_t s_size;
+static _Atomic uint32_t s_readers[2];
+static _Atomic uint32_t s_retire[2];
+static _Atomic uint32_t s_writer_lock;
 static _Atomic uint64_t s_generation;
+
+static void writer_lock(void)
+{
+    uint32_t expected = 0u;
+    while (!atomic_compare_exchange_weak_explicit(
+        &s_writer_lock, &expected, 1u, memory_order_acquire, memory_order_relaxed)) {
+        expected = 0u;
+    }
+}
+
+static void writer_unlock(void)
+{
+    atomic_store_explicit(&s_writer_lock, 0u, memory_order_release);
+}
+
+static void retire_slot_locked(uint32_t slot, int wait_for_readers)
+{
+    if (slot > 1u || !s_table[slot])
+        return;
+    if (atomic_load_explicit(&s_active, memory_order_acquire) == slot + 1u)
+        return;
+    atomic_store_explicit(&s_retire[slot], 1u, memory_order_release);
+    atomic_thread_fence(memory_order_seq_cst);
+    uint32_t spins = wait_for_readers ? LUT_RETIRE_SPINS : 0u;
+    while (atomic_load_explicit(&s_readers[slot], memory_order_acquire) != 0u) {
+        if (!spins--)
+            return;
+    }
+    if (!atomic_exchange_explicit(&s_retire[slot], 0u, memory_order_acq_rel))
+        return;
+    uint16_t *p = s_table[slot];
+    s_table[slot] = 0;
+    s_table_bytes[slot] = 0u;
+    if (p)
+        fx_card_boot_release(0, p);
+}
+
+static uint32_t lut_bytes_for_grid(uint32_t grid)
+{
+    return grid * grid * grid * 3u * (uint32_t)sizeof(uint16_t);
+}
 
 typedef struct {
     fx_z63_lut3d_read_fn read;
@@ -228,18 +279,29 @@ static int parse_small_int(const char *tok, uint32_t *out)
     return 0;
 }
 
-void fx_z63_lut3d_clear(void)
+static void clear_locked(void)
 {
     uint32_t cur = atomic_load_explicit(&s_active, memory_order_acquire);
-    if (cur != UINT32_C(0xffffffff)) {
-        atomic_store_explicit(&s_active, UINT32_C(0xffffffff), memory_order_release);
+    if (cur != LUT_ACTIVE_NONE) {
+        atomic_store_explicit(&s_active, LUT_ACTIVE_NONE, memory_order_release);
+        atomic_store_explicit(&s_size, 0u, memory_order_release);
         (void)atomic_fetch_add_explicit(&s_generation, 1u, memory_order_release);
     }
+    retire_slot_locked(0u, 1);
+    retire_slot_locked(1u, 1);
+}
+
+void fx_z63_lut3d_clear(void)
+{
+    writer_lock();
+    clear_locked();
+    writer_unlock();
 }
 
 int fx_z63_lut3d_active(void)
 {
-    return atomic_load_explicit(&s_active, memory_order_acquire) <= 1u;
+    uint32_t a = atomic_load_explicit(&s_active, memory_order_acquire);
+    return a == 1u || a == 2u;
 }
 
 uint32_t fx_z63_lut3d_size(void)
@@ -261,11 +323,14 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
     memset(&s, 0, sizeof(s));
     s.read = read;
     s.ctx = ctx;
-    /* shortcut: single menu writer; add serialization before concurrent callers. */
+
+    writer_lock();
     uint32_t cur = atomic_load_explicit(&s_active, memory_order_acquire);
-    uint32_t target = cur == 0u ? 1u : 0u;
-    uint16_t *table = s_table[target];
-    memset(table, 0, sizeof(s_table[0]));
+    uint32_t target = (cur == 1u) ? 1u : 0u;
+    retire_slot_locked(target, 1);
+    uint16_t *table = 0;
+    uint32_t table_bytes = 0u;
+
     char line[LUT_LINE_MAX + 1u];
     uint32_t size = 0u;
     uint32_t target_grid = 0u;
@@ -305,6 +370,13 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
             }
             total = size * size * size;
             target_grid = size == 17u ? 17u : 33u;
+            table_bytes = lut_bytes_for_grid(target_grid);
+            table = (uint16_t *)fx_card_boot_allocate(0, table_bytes);
+            if (!table) {
+                err = FX_Z63_LUT3D_ERR_LIMIT;
+                goto bad;
+            }
+            memset(table, 0, table_bytes);
             seen_size = 1;
             continue;
         }
@@ -335,7 +407,7 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
             seen_range = 1;
             continue;
         }
-        if (!seen_size || nt != 3u)
+        if (!seen_size || nt != 3u || !table)
             goto bad;
         started = 1;
         if (entries >= total)
@@ -364,18 +436,30 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
         entries++;
     }
     if (rc < 0 || s.failed) {
-        fx_z63_lut3d_clear();
+        if (table) fx_card_boot_release(0, table);
+        clear_locked();
+        writer_unlock();
         return s.limited ? FX_Z63_LUT3D_ERR_LIMIT : FX_Z63_LUT3D_ERR_IO;
     }
-    if (!seen_size || entries != total)
+    if (!seen_size || entries != total || !table)
         goto bad;
+    /* Publish target slot before retiring the previous active slot so live
+     * readers always see either the old valid buffer or the new valid one. */
+    s_table[target] = table;
+    s_table_bytes[target] = table_bytes;
+    atomic_store_explicit(&s_retire[target], 0u, memory_order_release);
     atomic_store_explicit(&s_size, target_grid, memory_order_release);
-    atomic_store_explicit(&s_active, target, memory_order_release);
+    atomic_store_explicit(&s_active, target + 1u, memory_order_release);
     (void)atomic_fetch_add_explicit(&s_generation, 1u, memory_order_release);
+    if (cur == 1u || cur == 2u)
+        retire_slot_locked(cur - 1u, 1);
+    writer_unlock();
     if (out_size) *out_size = target_grid;
     return 0;
 bad:
-    fx_z63_lut3d_clear();
+    if (table) fx_card_boot_release(0, table);
+    clear_locked();
+    writer_unlock();
     return err;
 }
 
@@ -458,13 +542,29 @@ int fx_z63_lut3d_sample_q16(uint16_t r, uint16_t g, uint16_t b, uint16_t out[3])
 {
     if (!out)
         return 0;
-    uint32_t active = atomic_load_explicit(&s_active, memory_order_acquire);
-    if (active > 1u)
+    uint32_t active = 0u;
+    uint32_t slot = 0u;
+    uint32_t n = 0u;
+    const uint16_t *t = 0;
+    for (uint32_t tries = 0u; tries < 2u; ++tries) {
+        active = atomic_load_explicit(&s_active, memory_order_acquire);
+        if (active != 1u && active != 2u)
+            return 0;
+        slot = active - 1u;
+        (void)atomic_fetch_add_explicit(&s_readers[slot], 1u, memory_order_acq_rel);
+        atomic_thread_fence(memory_order_seq_cst);
+        if (atomic_load_explicit(&s_active, memory_order_acquire) == active &&
+            !atomic_load_explicit(&s_retire[slot], memory_order_acquire)) {
+            n = atomic_load_explicit(&s_size, memory_order_acquire);
+            t = s_table[slot];
+            if ((n == 17u || n == 33u) && t)
+                break;
+        }
+        (void)atomic_fetch_sub_explicit(&s_readers[slot], 1u, memory_order_acq_rel);
+        t = 0;
+    }
+    if (!t)
         return 0;
-    uint32_t n = atomic_load_explicit(&s_size, memory_order_acquire);
-    if (n != 17u && n != 33u)
-        return 0;
-    const uint16_t *t = s_table[active];
     uint32_t maxv = n - 1u;
     uint32_t sr = (uint32_t)r * maxv;
     uint32_t sg = (uint32_t)g * maxv;
@@ -501,6 +601,7 @@ int fx_z63_lut3d_sample_q16(uint16_t r, uint16_t g, uint16_t b, uint16_t out[3])
         if (v > 65535) v = 65535;
         out[ch] = (uint16_t)v;
     }
+    (void)atomic_fetch_sub_explicit(&s_readers[slot], 1u, memory_order_acq_rel);
     return 1;
 }
 

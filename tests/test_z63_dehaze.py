@@ -51,7 +51,9 @@ class Z63DehazeTests(unittest.TestCase):
         self.assertIn("FX_Z63_DEHAZE_PICTURE_CONTROL_KEY", service)
         self.assertIn("0x05000590", (
             ROOT / "src/platform/z63_c201/sdk_services/z63_dehaze.h").read_text(encoding="utf-8"))
-        self.assertIn("fx_z63_dehaze_request_toggle()", (
+        self.assertIn("fx_z63_dehaze_request_toggle(", service)
+        # Dehaze menu row is now plugin-declared; menu.c must not call it directly.
+        self.assertNotIn("fx_z63_dehaze_request_toggle()", (
             ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8"))
 
     def test_preimage_fixture_checks_every_window_and_fails_closed(self):
