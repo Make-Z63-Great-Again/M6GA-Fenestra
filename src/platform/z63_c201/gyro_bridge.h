@@ -79,8 +79,6 @@ void fx_z63_gyro_mark_app_ready(struct FxZ63PortState *port);
 /* Feature arm/rollback: on = capture armed; off closes any open sidecar. */
 void fx_z63_gyro_set_enabled(struct FxZ63PortState *port, int on);
 int fx_z63_gyro_route_set(struct FxZ63PortState *port, int on);
-/* camera.motion.gyro STATUS reply: clips_done, rows, recording, last_error. */
-void fx_z63_gyro_status(struct FxZ63PortState *port, uint32_t out[4]);
 /* QEMU/read-only diagnostics. out[0..15] is a stable scalar snapshot. */
 void fx_z63_gyro_debug_snapshot(struct FxZ63PortState *port, uint32_t out[16]);
 FxResult fx_z63_gyro_resource(void *context, uint32_t op, const FxNamedBinding *binding,

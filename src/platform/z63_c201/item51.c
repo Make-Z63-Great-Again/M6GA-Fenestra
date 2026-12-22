@@ -190,8 +190,16 @@ static int opengate_rate_allowed(const FxZ63Item51 *state, uint32_t rate) {
  * needs about 5.9 Gbit/s, above any rate stock ever allocates for this
  * codec; 25p and 24p stay under it. ProRes 422 6K 30p needs about
  * 2.4 Gbit/s, under the 4.998 Gbit/s stock RAW row, so it is offered. */
+static int opengate_file_supported(uint32_t file_type) {
+    return file_type == FX_Z63_OPENGATE_FILE_NRAW ||
+           file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
+           file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW ||
+           file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
+           file_type == FX_Z63_OPENGATE_FILE_H265_10BIT;
+}
+
 int fx_z63_item51_opengate_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
-    if (!fx_z63_opengate_file_supported(file_type) ||
+    if (!opengate_file_supported(file_type) ||
         !fx_z63_item51_opengate_kind_allowed(file_type, kind) ||
         !opengate_rate_allowed(0, rate))
         return 0;
@@ -199,14 +207,6 @@ int fx_z63_item51_opengate_rate_allowed(uint32_t file_type, uint32_t kind, uint3
         rate == FX_Z63_NRAW_RATE_30)
         return 0;
     return 1;
-}
-
-int fx_z63_opengate_file_supported(uint32_t file_type) {
-    return file_type == FX_Z63_OPENGATE_FILE_NRAW ||
-           file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
-           file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW ||
-           file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
-           file_type == FX_Z63_OPENGATE_FILE_H265_10BIT;
 }
 
 /* N-RAW and ProRes take the 6K/4K plan kinds; the two H.265 types take the
@@ -255,10 +255,6 @@ int fx_z63_item51_qualify_opengate_50p(FxZ63PortState *port, int allowed) {
     return 1;
 }
 
-int fx_z63_item51_select_opengate(FxZ63PortState *port, uint32_t kind, uint32_t rate) {
-    return fx_z63_item51_select_opengate_for_file(port, FX_Z63_OPENGATE_FILE_NRAW, kind, rate);
-}
-
 int fx_z63_item51_select_opengate_for_file(FxZ63PortState *port, uint32_t file_type,
                                            uint32_t kind, uint32_t rate) {
     if (!fx_z63_item51_opengate_available(port, file_type) ||
@@ -292,7 +288,7 @@ uint32_t fx_z63_item51_thermal_policy(const FxZ63PortState *port) {
     return policy < FX_Z63_THERMAL_POLICY_COUNT ? policy : FX_Z63_THERMAL_POLICY_STOCK;
 }
 
-void fx_z63_item51_reset_thermal_policy(FxZ63PortState *port) {
+static void item51_reset_thermal_policy(FxZ63PortState *port) {
     if (port)
         atomic_store_explicit(&port->item51.thermal_policy,
                               FX_Z63_THERMAL_POLICY_STOCK, memory_order_release);
@@ -338,7 +334,7 @@ int fx_z63_item51_opengate_row_allowed(const FxZ63PortState *port, uint32_t file
 }
 
 int fx_z63_item51_opengate_available(const FxZ63PortState *port, uint32_t file_type) {
-    if (!port || !fx_z63_opengate_file_supported(file_type) ||
+    if (!port || !opengate_file_supported(file_type) ||
         !fx_z63_item51_master(&port->item51))
         return 0;
     if (!feature_allowed(port, "nraw_opengate")) return 0;
@@ -568,7 +564,7 @@ const FxZ63RowRemap *fx_z63_item51_frame_row_maps(uint32_t *count) {
 static int thermal_stop_gate_ctrl(FxZ63PortState *port, uint32_t op)
 {
     (void)op;
-    fx_z63_item51_reset_thermal_policy(port);
+    item51_reset_thermal_policy(port);
     return 0;
 }
 

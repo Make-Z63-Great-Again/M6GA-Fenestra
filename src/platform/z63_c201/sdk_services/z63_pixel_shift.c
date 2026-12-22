@@ -673,64 +673,6 @@ FxResult z63_svc_pixel_shift_call(FxZ63PortState *port,
     return result;
 }
 
-#if defined(__aarch64__)
-static int card_open_write(void *ctx, const char *path)
-{
-    (void)ctx;
-    return fx_z63_journal_native_open(path, 0x301u, 0u);
-}
-
-static int card_write(void *ctx, int fd, const uint8_t *bytes, uint32_t length)
-{
-    (void)ctx;
-    uint32_t done = 0u;
-    uint32_t rc = fx_z63_journal_native_write(fd, bytes, length, &done, 0);
-    return rc == 0u && done == length ? 0 : -1;
-}
-
-static int card_close(void *ctx, int fd)
-{
-    (void)ctx;
-    return fx_card_boot_close(0, fd) == 0u ? 0 : -1;
-}
-
-static int card_exists(void *ctx, const char *path)
-{
-    (void)ctx;
-    int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
-    if (fd < 0)
-        return 0;
-    (void)fx_card_boot_close(0, fd);
-    return 1;
-}
-
-static int card_rename(void *ctx, const char *from, const char *to)
-{
-    (void)ctx;
-    return fx_z63_pixel_card_rename(from, to) == 0u ? 0 : -1;
-}
-
-static int card_remove(void *ctx, const char *path)
-{
-    (void)ctx;
-    return fx_z63_journal_native_remove(path) == 0u ? 0 : -1;
-}
-
-const FxZ63PixelShiftFileOps *fx_z63_pixel_shift_card_ops(void)
-{
-    static const FxZ63PixelShiftFileOps ops = {
-        0, card_open_write, card_write, card_close, card_exists,
-        card_rename, card_remove
-    };
-    return &ops;
-}
-#else
-const FxZ63PixelShiftFileOps *fx_z63_pixel_shift_card_ops(void)
-{
-    return 0;
-}
-#endif
-
 #include "z63_gate_ops.h"
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
 

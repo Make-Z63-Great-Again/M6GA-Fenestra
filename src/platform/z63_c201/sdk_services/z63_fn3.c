@@ -32,11 +32,6 @@ static int fn3_allowed(const FxZ63PortState *port)
     return atomic_load_explicit(&port->fenestra_master_on, memory_order_acquire) != 0u;
 }
 
-void fx_z63_fn3_callback(uint32_t kind, uint32_t timeout_ms)
-{
-    (void)fx_z63_callback_call(FX_Z63_CB_FN3, kind, 0u, 0u, timeout_ms);
-}
-
 void fx_z63_fn3_boot(FxZ63PortState *port)
 {
     if (!port || !fn3_allowed(port))
@@ -62,14 +57,6 @@ void fx_z63_fn3_boot_if_attached(FxZ63PortState *port)
     /* fx_z63_callback_post returns > 0 sequence on enqueue, < 0 FxResult on error. */
     if (fx_z63_callback_post(FX_Z63_CB_FN3, FX_Z63_CB_FN3_BOOT, 0u, 0u) > 0)
         atomic_store_explicit(&s_fn3_boot_pending, 0u, memory_order_release);
-}
-
-void fx_z63_fn3_restore(FxZ63PortState *port)
-{
-    if (!port)
-        return;
-    (void)fx_z63_callback_call(FX_Z63_CB_FN3, FX_Z63_CB_FN3_RESTORE,
-                               0u, 0u, 2000u);
 }
 
 #if defined(__aarch64__)

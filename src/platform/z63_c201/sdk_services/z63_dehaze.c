@@ -108,7 +108,7 @@ uint32_t fx_z63_dehaze_strength(void)
     return atomic_load_explicit(&s_strength,memory_order_acquire);
 }
 
-const char *fx_z63_dehaze_route(void)
+static const char *dehaze_route(void)
 {
     return "picture_control";
 }
@@ -122,7 +122,7 @@ void fx_z63_dehaze_diag(int *preimage,int *provider,int *error,
     if(provider)*provider = atomic_load_explicit(&s_active,memory_order_acquire)!=0u;
     if(error)*error = atomic_load_explicit(&s_last_error,memory_order_acquire);
     if(strength)*strength = fx_z63_dehaze_strength();
-    if(route)*route = fx_z63_dehaze_route();
+    if(route)*route = dehaze_route();
 }
 
 void fx_z63_dehaze_reset(void)

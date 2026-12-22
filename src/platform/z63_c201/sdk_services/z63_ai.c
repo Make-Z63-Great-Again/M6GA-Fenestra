@@ -205,15 +205,9 @@ static int detect_slot(const z63_ipu_ops_t *ops, const FxZ63AiSpec *spec,
     }
     release_dma(ops, raw);
     if (out_crc) *out_crc = crc;
-    if (crc == spec->stock_crc) return Z63_IPU_STATE_STOCK;
-    if (spec->slot == (uint32_t)Z63_IPU_SLOT_BIRD) {
-        if (crc == spec->opt_crc) return Z63_IPU_STATE_BIRD_V2;
-        if (crc == spec->alt_crc) return Z63_IPU_STATE_BIRD_V3;
-        if (crc == spec->v3_cal_crc) return Z63_IPU_STATE_BIRD_V3_CAL;
-        if (crc == spec->v4_crc) return Z63_IPU_STATE_BIRD_V4;
-        return Z63_IPU_STATE_CUSTOM;
-    }
-    return crc == spec->opt_crc ? Z63_IPU_STATE_OPT : Z63_IPU_STATE_CUSTOM;
+    /* Slot-specific variant classification belongs in the ai_model_switch WLM,
+     * which receives the raw CRC in reply->value[1]. */
+    return crc == spec->stock_crc ? Z63_IPU_STATE_STOCK : Z63_IPU_STATE_CUSTOM;
 }
 
 static int apply_exec(const z63_ipu_ops_t *ops, const FxZ63AiSpec *spec,

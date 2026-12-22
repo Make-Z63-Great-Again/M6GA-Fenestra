@@ -58,11 +58,11 @@ extern uint64_t fx_z63_pc_stock_now(uint64_t, uint64_t, uint64_t, uint64_t,
 extern uint64_t fx_z63_pc_stock_fill(uint64_t, uint64_t, uint64_t, uint64_t,
                                      uint64_t, uint64_t, uint64_t, uint64_t);
 
+/* Only `valid` is consulted on the hot path; the live hooks read current camera
+ * settings directly so menu changes take effect without waiting for a plugin
+ * round-trip. Keep full FxZ63RawPrecapturePlan validation in configure(). */
 typedef struct {
-    _Atomic uint32_t valid, control_on, hdr_mode, raw_lossless, release;
-    _Atomic uint32_t quality, compression, jpeg_tier, star;
-    _Atomic uint32_t hsfc_result, combo_enabled, display_valid, display_quality;
-    _Atomic uint32_t selected, selected_mode, status_hsfc, status_frame_mode;
+    _Atomic uint32_t valid;
 } RawPlanState;
 static RawPlanState s_plan;
 static _Atomic uint32_t s_pc_mark_calls;
@@ -612,23 +612,6 @@ FxResult z63_svc_raw_precapture_configure(
          plan->selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG &&
          plan->selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG))
         return FX_ARGUMENT;
-    atomic_store_explicit(&s_plan.control_on, plan->control_on, memory_order_release);
-    atomic_store_explicit(&s_plan.hdr_mode, plan->hdr_mode, memory_order_release);
-    atomic_store_explicit(&s_plan.raw_lossless, plan->raw_lossless, memory_order_release);
-    atomic_store_explicit(&s_plan.release, plan->release, memory_order_release);
-    atomic_store_explicit(&s_plan.quality, plan->quality, memory_order_release);
-    atomic_store_explicit(&s_plan.compression, plan->compression, memory_order_release);
-    atomic_store_explicit(&s_plan.jpeg_tier, plan->jpeg_tier, memory_order_release);
-    atomic_store_explicit(&s_plan.star, plan->star, memory_order_release);
-    atomic_store_explicit(&s_plan.hsfc_result, plan->hsfc_result, memory_order_release);
-    atomic_store_explicit(&s_plan.combo_enabled, plan->combo_enabled, memory_order_release);
-    atomic_store_explicit(&s_plan.display_valid, plan->display_valid, memory_order_release);
-    atomic_store_explicit(&s_plan.display_quality, plan->display_quality, memory_order_release);
-    atomic_store_explicit(&s_plan.selected, plan->selected, memory_order_release);
-    atomic_store_explicit(&s_plan.selected_mode, plan->selected_mode, memory_order_release);
-    atomic_store_explicit(&s_plan.status_hsfc, plan->status_hsfc, memory_order_release);
-    atomic_store_explicit(&s_plan.status_frame_mode, plan->status_frame_mode,
-                          memory_order_release);
     if (!plan->valid && plan_word(&s_plan.valid))
         fx_z63_pc_note_clear(3u);
     atomic_store_explicit(&s_plan.valid, plan->valid, memory_order_release);

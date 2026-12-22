@@ -28,8 +28,6 @@ int fx_z63_r3d_ne_state(void);
 /* Privileged probe/patch primitives. Policy and the resource state machine
  * live in the r3d_ne WLM; startup retry and the hooks still enter here. */
 int fx_z63_r3d_ne_detect(const z63_mem_io_t *io);
-int fx_z63_r3d_ne_build_cave(const z63_mem_io_t *io,
-                             uint8_t cave[Z63_R3D_CAVE_BYTES]);
 int fx_z63_r3d_ne_apply(const z63_mem_io_t *io, int enable);
 
 /* Fill an IO bound to the live C2.01 image. Returns 1 when read/write paths
