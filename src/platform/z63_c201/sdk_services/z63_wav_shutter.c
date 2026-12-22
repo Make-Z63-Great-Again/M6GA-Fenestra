@@ -49,7 +49,7 @@ static int config_ok(const FxZ63WavConfig *c) {
     return c&&c->sound_id&&c->row_id&&c->row_text_id&&c->page_id&&
         c->title_text_id&&c->option_row_base&&c->option_text_base;
 }
-int fx_z63_wav_shutter_allowed(const FxZ63PortState *p) {
+static int wav_shutter_allowed(const FxZ63PortState *p) {
     return p&&fx_z63_item51_master(&p->item51)&&
         fx_z63_fenestra_feature_allowed(p,"wav_shutter");
 }
@@ -57,12 +57,12 @@ void fx_z63_wav_shutter_bind_sink(FxZ63WavShutterSink s) {
     atomic_store_explicit(&wav.sink,s,memory_order_release);
 }
 uint32_t fx_z63_wav_shutter_selected_port(const FxZ63PortState *p) {
-    if(!fx_z63_wav_shutter_allowed(p)||!fx_z63_wav_shutter_config_state.sound_id)return 0u;
+    if(!wav_shutter_allowed(p)||!fx_z63_wav_shutter_config_state.sound_id)return 0u;
     const uint32_t s=atomic_load_explicit(&wav.selected,memory_order_acquire);
     return s<=FX_Z63_WAV_SHUTTER_PRESETS?s:0u;
 }
 int fx_z63_wav_shutter_request(FxZ63PortState *p,uint32_t preset) {
-    if(!fx_z63_wav_shutter_allowed(p)||preset>FX_Z63_WAV_SHUTTER_PRESETS)return 0;
+    if(!wav_shutter_allowed(p)||preset>FX_Z63_WAV_SHUTTER_PRESETS)return 0;
     atomic_store_explicit(&wav.event,(FX_Z63_WAV_EVENT_SELECT<<8u)|(preset&0xffu),
                           memory_order_release);
     return 1;
@@ -81,7 +81,7 @@ static FxResult op_query(FxZ63PortState *p,FxServiceReply *a) {
     FxZ63WavStatus s;
     memset(&s,0,sizeof(s));
     s.configured=fx_z63_wav_shutter_config_state.sound_id!=0u;
-    s.allowed=fx_z63_wav_shutter_allowed(p)?1u:0u;
+    s.allowed=wav_shutter_allowed(p)?1u:0u;
     s.selected=atomic_load_explicit(&wav.selected,memory_order_acquire);
     s.active=atomic_load_explicit(&wav.active,memory_order_acquire);
     memcpy(a->data,&s,sizeof(s));a->bytes=(uint32_t)sizeof(s);return FX_OK;
@@ -96,7 +96,7 @@ static FxResult op_publish(FxZ63PortState *p,FxPlatformOwner *o,const FxServiceR
        !r.frame_count||!r.pcm_bytes||r.pcm_bytes>FX_Z63_WAV_MAX_PCM_BYTES||
        (uint64_t)r.pcm_bytes!=(uint64_t)r.frame_count*r.bytes_per_frame||
        r.duration_ms_floor>3000u||!r.module_address)return FX_ARGUMENT;
-    if(!fx_z63_wav_shutter_allowed(p)||!o)return FX_CAPABILITY;
+    if(!wav_shutter_allowed(p)||!o)return FX_CAPABILITY;
     if(!take(1u))return FX_BUSY;
     if(wav.capacity<r.pcm_bytes) {
         uint8_t *n=(uint8_t *)fx_card_boot_allocate(0,r.pcm_bytes);
@@ -159,7 +159,7 @@ void z63_svc_wav_detach(FxZ63PortState *p) {
 uint64_t fx_z63_wav_shutter_play(uint64_t id,uint64_t cb,uint64_t a2,uint64_t a3,
     uint64_t a4,uint64_t a5,uint64_t a6,uint64_t a7) {
     FxZ63PortState *p=fx_z63_port_state();
-    if(fx_z63_wav_shutter_allowed(p)&&fx_z63_wav_shutter_config_state.sound_id&&
+    if(wav_shutter_allowed(p)&&fx_z63_wav_shutter_config_state.sound_id&&
        atomic_load_explicit(&wav.active,memory_order_acquire)&&take(0u)) {
         int played=0;
         if(fx_z63_wav_shutter_config_state.sound_id==id&&wav.buffer&&wav.pcm_bytes) {

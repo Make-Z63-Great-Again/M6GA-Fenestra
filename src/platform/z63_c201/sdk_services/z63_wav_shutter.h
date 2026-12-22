@@ -13,7 +13,6 @@ typedef struct {
 typedef int (*FxZ63WavShutterSink)(const FxZ63WavPcmView *,uint32_t);
 FxResult z63_svc_wav_call(FxZ63PortState *,FxPlatformOwner *,const FxServiceRequest *,FxServiceReply *);
 void z63_svc_wav_detach(FxZ63PortState *);
-int fx_z63_wav_shutter_allowed(const FxZ63PortState *);
 uint32_t fx_z63_wav_shutter_selected_port(const FxZ63PortState *);
 int fx_z63_wav_shutter_request(FxZ63PortState *,uint32_t);
 void fx_z63_wav_shutter_port_reset(FxZ63PortState *);
