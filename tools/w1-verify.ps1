@@ -304,7 +304,7 @@ try {
     }
 
     $requiredWlms = @(
-        'compose', 'false_color', 'paired_hdr', 'photo_presets',
+        'compose', 'false_color', 'photo_presets',
         'raw_quality', 'video_color_lut'
     )
     $missing = New-Object System.Collections.Generic.List[string]

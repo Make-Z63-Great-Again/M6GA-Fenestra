@@ -801,8 +801,13 @@ static FxResult z63_gate_call(FxZ63PortState *port, const FxServiceRequest *q,
         const z63_extension_desc_t *desc = z63_feature_desc(0u);
         for (uint32_t code = 1u; code <= Z63_FEATURE_CATALOG_COUNT && !id_code; ++code) {
             desc = z63_feature_desc(code);
-            if (desc && text_equal(desc->id, id))
-                id_code = code;
+            if (!desc || !text_equal(desc->id, id))
+                continue;
+            /* No code, no row: a module left on the card must not show a
+             * switch for a feature the Port cannot carry out. */
+            if (desc->flags & Z63_EXT_FLAG_HIDDEN)
+                return FX_CAPABILITY;
+            id_code = code;
         }
         if (!id_code && !z63_menu2_gate_lookup(port, id, &id_code))
             return FX_ARGUMENT;
@@ -1301,10 +1306,8 @@ static int text_equal(const char *a, const char *b) {
 
 static int video_binding_allowed(const FxNamedBinding *binding) {
     if (!binding || !binding->name) return 0;
-    if (text_equal(binding->name, "camera.video.paired_exposure"))
-        return gate_allows("paired_hdr");
     if (text_equal(binding->name, "camera.video.record_session"))
-        return gate_allows("prores_ctrl") || gate_allows("paired_hdr");
+        return gate_allows("prores_ctrl");
     if (text_equal(binding->name, "camera.video.controls") ||
         text_equal(binding->name, "camera.video.codec_prores"))
         return gate_allows("prores_ctrl");
@@ -1320,7 +1323,7 @@ static const char *video_color_feature(const FxNamedBinding *binding) {
 
 static int video_tone_allowed(void) {
     return gate_allows("video_color_lut") || gate_allows("prores_ctrl") ||
-        gate_allows("nraw_tier") || gate_allows("paired_hdr");
+        gate_allows("nraw_tier");
 }
 
 static int video_bind_subop(const FxServiceRequest *q) {
@@ -1754,7 +1757,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == RECORD_SESSION) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
-            !gate_allows("paired_hdr") && !gate_allows("prores_ctrl"))
+            !gate_allows("prores_ctrl"))
             return FX_CAPABILITY;
         return fx_z63_record_resource(op, owner, token, cookie, q, a);
     }
@@ -1857,8 +1860,6 @@ static const FxNamedBinding bindings[] = {
      .version = FX_Z63_PHOTO_COLOR_VERSION, .capabilities = FX_SDK_BINDING, .address = PHOTO_COLOR},
     {.name = Z63_RECORD_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = Z63_RECORD_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
-    {.name = "camera.video.paired_exposure", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
     {.name = FX_Z63_NRAW_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_NRAW_VERSION, .capabilities = FX_SDK_BINDING, .address = NRAW_TIER},
 #ifdef FX_Z63_H265_QUALITY

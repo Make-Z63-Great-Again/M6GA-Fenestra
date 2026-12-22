@@ -53,7 +53,7 @@
 | `cfgmenu` | `z63.gate`、`z63.menu` | `z63_gate.c`、`z63_menu.c` |
 | `fn3` | `camera.controls.fn3` | `fn3_report` 路由、`z63_fn3.c` |
 | `wav_shutter` | `camera.photo.wav_shutter` | WAV 路由、`z63_wav_shutter.c` |
-| `false_color`、`paired_hdr`、`raw_quality`、`photo_presets` | 旧 `wlm-src/` 只读绑定 | 无站点 |
+| `false_color`、`raw_quality`、`photo_presets` | 旧 `wlm-src/` 只读绑定 | 无站点 |
 
 ### 1.2 归并成通用原语
 

@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 
 BCLASS = (
-    "false_color", "paired_hdr", "photo_presets",
+    "false_color", "photo_presets",
     "raw_quality", "video_color_lut",
 )
 
@@ -75,10 +75,6 @@ def main() -> int:
         "false_color": {
             "switch": {"id": "false_color", "name_zh": "伪色监看", "description": "按亮度显示伪色辅助测光", "default": False, "group": "video"},
             "menu": {"id": "falsecol.gate", "place": "cat_video", "order": 10, "title_zh": "伪色监看", "title_en": "False color", "help_zh": "按亮度显示伪色辅助测光", "help_en": "Colorize luminance for exposure"},
-        },
-        "paired_hdr": {
-            "switch": {"id": "paired_hdr", "name_zh": "双曝光 HDR", "description": "交替短长曝光合成视频", "default": False, "group": "photo"},
-            "menu": {"id": "pairedhd.gate", "place": "cat_photo", "order": 15, "title_zh": "双曝光 HDR", "title_en": "Paired HDR", "help_zh": "交替短长曝光合成视频", "help_en": "Alternate short/long exposures"},
         },
         "photo_presets": {
             "switch": {"id": "photo_presets", "name_zh": "拍照色彩预设", "description": "快速切换常用色彩与白平衡", "default": False, "group": "photo"},
