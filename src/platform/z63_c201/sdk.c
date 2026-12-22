@@ -1,5 +1,6 @@
 #include "sdk.h"
 #include "port.h"
+#include "fenestra_weak.h"
 #include "video_controls.h"
 #include "record_session.h"
 #include "gyro_bridge.h"
@@ -16,9 +17,7 @@
 #include "resources.h"
 #include "sdk_services/z63_r3d_ne.h"
 
-extern FxResult z63_svc_r3d_ne_resource(uint32_t, FxPlatformOwner *, uint64_t,
-                                        uint64_t *, const FxServiceRequest *,
-                                        FxServiceReply *) __attribute__((weak));
+FX_WEAK_DECL(FxResult, z63_svc_r3d_ne_resource, (uint32_t, FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *));
 #include "prores.h"
 #include "fenestra_z63_sdk.h"
 #include "sdk_services/z63_log_curve.h"
@@ -47,141 +46,84 @@ extern FxResult z63_svc_r3d_ne_resource(uint32_t, FxPlatformOwner *, uint64_t,
 #ifdef FX_Z63_EMBEDDED
 extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
 #else
-extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(z63_assets_backend_t *, fx_z63_assets_backend, (FxZ63PortState *));
 #endif
-extern const z63_extension_desc_t *z63_feature_catalog(size_t *) __attribute__((weak));
-extern FxResult z63_svc_font_call(FxZ63PortState *, const FxServiceRequest *,
-                                  FxServiceReply *) __attribute__((weak));
-extern int z63_svc_log_curve_detect(const z63_mem_io_t *) __attribute__((weak));
-extern int z63_svc_log_curve_apply(const z63_mem_io_t *, uint32_t) __attribute__((weak));
-extern int z63_svc_log_curve_apply_custom(const z63_mem_io_t *, uint32_t,
-                                          const uint16_t[229]) __attribute__((weak));
-extern int z63_svc_log_curve_restore(const z63_mem_io_t *, uint32_t) __attribute__((weak));
-extern FxResult z63_svc_video_color_resource(uint32_t, FxPlatformOwner *,
-    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
-extern FxResult z63_svc_photo_log_resource(uint32_t, FxPlatformOwner *,
-    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
-extern FxResult z63_svc_log_display_resource(uint32_t, FxPlatformOwner *,
-    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
-extern FxResult z63_svc_card_config_resource(uint32_t, FxPlatformOwner *,
-    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
-extern FxResult z63_svc_video_tone_resource(uint32_t, FxPlatformOwner *,
-    uint64_t, const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
-extern void z63_svc_video_color_disable(void) __attribute__((weak));
-extern uint64_t z63_svc_view_assist_table(FxZ63PortState *, uint32_t) __attribute__((weak));
-extern void z63_svc_view_assist_sync(FxZ63PortState *, uint32_t) __attribute__((weak));
-extern void z63_svc_view_assist_restore(void) __attribute__((weak));
-extern void z63_svc_view_assist_invalidate(void) __attribute__((weak));
-extern int z63_svc_menu_register(void *, const z63_extension_desc_t *, void **) __attribute__((weak));
-extern int z63_svc_menu_show(void *, void *, int) __attribute__((weak));
-extern int z63_svc_menu_unregister(void *, void *) __attribute__((weak));
-extern int z63_svc_menu_dispatch(void *, void *, uint32_t, uint32_t) __attribute__((weak));
-extern int z63_svc_gate_get(FxZ63PortState *, uint32_t) __attribute__((weak));
-extern int z63_svc_gate_set(FxZ63PortState *, uint32_t, int) __attribute__((weak));
-extern int z63_svc_gate_persist(FxZ63PortState *) __attribute__((weak));
-extern int z63_svc_gate_restore_factory(FxZ63PortState *) __attribute__((weak));
-extern int z63_svc_gate_take_event(uint32_t *, uint32_t *, uint32_t *, uint32_t *)
-    __attribute__((weak));
-extern FxResult z63_svc_nlog_nr_configure(FxZ63PortState *,
-                                          const FxZ63NlogNrPlan *)
-    __attribute__((weak));
-extern FxResult z63_svc_nlog_nr_take_request(FxZ63PortState *, uint32_t *)
-    __attribute__((weak));
-extern FxResult z63_svc_nlog_nr_clear(FxZ63PortState *)
-    __attribute__((weak));
-extern FxResult z63_svc_raw_precapture_status(FxZ63PortState *,
-                                              FxZ63RawPrecaptureStatus *)
-    __attribute__((weak));
-extern FxResult z63_svc_pixel_shift_call(FxZ63PortState *,
-                                         const FxServiceRequest *,
-                                         FxServiceReply *) __attribute__((weak));
-extern FxResult z63_svc_photo_tools_status(FxZ63PortState *,
-                                            FxZ63PhotoToolsStatus *)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_tools_write_area(FxZ63PortState *, uint32_t)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_tools_write_tone(FxZ63PortState *, uint32_t)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_tools_restore(FxZ63PortState *)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_tools_report(FxZ63PortState *,
-                                           const FxZ63PhotoToolsReport *)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_tools_routeb_config(FxZ63PortState *,
-                                                  const FxZ63PhotoToolsRouteB *)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_tools_xmp_chunk(FxZ63PortState *,
-                                              const FxZ63PhotoToolsXmpChunk *,
-                                              uint32_t) __attribute__((weak));
-extern FxResult z63_svc_photo_tools_xmp_commit(FxZ63PortState *,
-                                               const FxZ63PhotoToolsXmpChunk *)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_enhance_status(FxZ63PortState *,
-                                              FxZ63PhotoEnhanceStatus *)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_enhance_write_smoothing(FxZ63PortState *, uint32_t)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_enhance_report(FxZ63PortState *,
-                                              const FxZ63PhotoEnhanceReport *)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_enhance_clear(FxZ63PortState *)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_enhance_config_read(FxZ63PortState *,
-                                                   uint8_t *, uint32_t *)
-    __attribute__((weak));
-extern FxResult z63_svc_photo_enhance_config_write(FxZ63PortState *,
-                                                    const uint8_t *, uint32_t)
-    __attribute__((weak));
+FX_WEAK_DECL(const z63_extension_desc_t *, z63_feature_catalog, (size_t *));
+FX_WEAK_DECL(FxResult, z63_svc_font_call, (FxZ63PortState *, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(int, z63_svc_log_curve_detect, (const z63_mem_io_t *));
+FX_WEAK_DECL(int, z63_svc_log_curve_apply, (const z63_mem_io_t *, uint32_t));
+FX_WEAK_DECL(int, z63_svc_log_curve_apply_custom, (const z63_mem_io_t *, uint32_t, const uint16_t[229]));
+FX_WEAK_DECL(int, z63_svc_log_curve_restore, (const z63_mem_io_t *, uint32_t));
+FX_WEAK_DECL(FxResult, z63_svc_video_color_resource, (uint32_t, FxPlatformOwner *, uint64_t, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_log_resource, (uint32_t, FxPlatformOwner *, uint64_t, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(FxResult, z63_svc_log_display_resource, (uint32_t, FxPlatformOwner *, uint64_t, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(FxResult, z63_svc_card_config_resource, (uint32_t, FxPlatformOwner *, uint64_t, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(FxResult, z63_svc_video_tone_resource, (uint32_t, FxPlatformOwner *, uint64_t, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(void, z63_svc_video_color_disable, (void));
+FX_WEAK_DECL(uint64_t, z63_svc_view_assist_table, (FxZ63PortState *, uint32_t));
+FX_WEAK_DECL(void, z63_svc_view_assist_sync, (FxZ63PortState *, uint32_t));
+FX_WEAK_DECL(void, z63_svc_view_assist_restore, (void));
+FX_WEAK_DECL(void, z63_svc_view_assist_invalidate, (void));
+FX_WEAK_DECL(int, z63_svc_menu_register, (void *, const z63_extension_desc_t *, void **));
+FX_WEAK_DECL(int, z63_svc_menu_show, (void *, void *, int));
+FX_WEAK_DECL(int, z63_svc_menu_unregister, (void *, void *));
+FX_WEAK_DECL(int, z63_svc_menu_dispatch, (void *, void *, uint32_t, uint32_t));
+FX_WEAK_DECL(int, z63_svc_gate_get, (FxZ63PortState *, uint32_t));
+FX_WEAK_DECL(int, z63_svc_gate_set, (FxZ63PortState *, uint32_t, int));
+FX_WEAK_DECL(int, z63_svc_gate_persist, (FxZ63PortState *));
+FX_WEAK_DECL(int, z63_svc_gate_restore_factory, (FxZ63PortState *));
+FX_WEAK_DECL(int, z63_svc_gate_take_event, (uint32_t *, uint32_t *, uint32_t *, uint32_t *));
+FX_WEAK_DECL(FxResult, z63_svc_nlog_nr_configure, (FxZ63PortState *, const FxZ63NlogNrPlan *));
+FX_WEAK_DECL(FxResult, z63_svc_nlog_nr_take_request, (FxZ63PortState *, uint32_t *));
+FX_WEAK_DECL(FxResult, z63_svc_nlog_nr_clear, (FxZ63PortState *));
+FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_status, (FxZ63PortState *, FxZ63RawPrecaptureStatus *));
+FX_WEAK_DECL(FxResult, z63_svc_pixel_shift_call, (FxZ63PortState *, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_tools_status, (FxZ63PortState *, FxZ63PhotoToolsStatus *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_tools_write_area, (FxZ63PortState *, uint32_t));
+FX_WEAK_DECL(FxResult, z63_svc_photo_tools_write_tone, (FxZ63PortState *, uint32_t));
+FX_WEAK_DECL(FxResult, z63_svc_photo_tools_restore, (FxZ63PortState *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_tools_report, (FxZ63PortState *, const FxZ63PhotoToolsReport *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_tools_routeb_config, (FxZ63PortState *, const FxZ63PhotoToolsRouteB *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_tools_xmp_chunk, (FxZ63PortState *, const FxZ63PhotoToolsXmpChunk *, uint32_t));
+FX_WEAK_DECL(FxResult, z63_svc_photo_tools_xmp_commit, (FxZ63PortState *, const FxZ63PhotoToolsXmpChunk *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_enhance_status, (FxZ63PortState *, FxZ63PhotoEnhanceStatus *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_enhance_write_smoothing, (FxZ63PortState *, uint32_t));
+FX_WEAK_DECL(FxResult, z63_svc_photo_enhance_report, (FxZ63PortState *, const FxZ63PhotoEnhanceReport *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_enhance_clear, (FxZ63PortState *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_enhance_config_read, (FxZ63PortState *, uint8_t *, uint32_t *));
+FX_WEAK_DECL(FxResult, z63_svc_photo_enhance_config_write, (FxZ63PortState *, const uint8_t *, uint32_t));
 /* Menu event return path; the real implementation lives in module_worker.c. */
-extern int fx_z63_worker_bind_menu(uint32_t owner, uint32_t feature_id)
-    __attribute__((weak));
-extern int z63_svc_opengate_file_allowed(FxZ63PortState *, uint32_t, uint32_t,
-                                          uint32_t) __attribute__((weak));
-extern uint64_t z63_svc_opengate_prores_row_bps(FxZ63PortState *, uint32_t, uint32_t,
-                                                uint64_t) __attribute__((weak));
-extern uint32_t z63_svc_opengate_record_height(FxZ63PortState *, uint32_t,
-                                               uint32_t) __attribute__((weak));
-extern FxResult z63_svc_opengate_select(FxZ63PortState *, uint32_t, uint32_t,
-                                        uint32_t) __attribute__((weak));
-extern FxResult z63_svc_opengate_clear(FxZ63PortState *) __attribute__((weak));
-extern FxResult z63_svc_opengate_status(FxZ63PortState *, uint32_t,
-                                        FxZ63OpenGateStatus *) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_worker_bind_menu, (uint32_t owner, uint32_t feature_id));
+FX_WEAK_DECL(int, z63_svc_opengate_file_allowed, (FxZ63PortState *, uint32_t, uint32_t, uint32_t));
+FX_WEAK_DECL(uint64_t, z63_svc_opengate_prores_row_bps, (FxZ63PortState *, uint32_t, uint32_t, uint64_t));
+FX_WEAK_DECL(uint32_t, z63_svc_opengate_record_height, (FxZ63PortState *, uint32_t, uint32_t));
+FX_WEAK_DECL(FxResult, z63_svc_opengate_select, (FxZ63PortState *, uint32_t, uint32_t, uint32_t));
+FX_WEAK_DECL(FxResult, z63_svc_opengate_clear, (FxZ63PortState *));
+FX_WEAK_DECL(FxResult, z63_svc_opengate_status, (FxZ63PortState *, uint32_t, FxZ63OpenGateStatus *));
 extern FxResult fx_z63_opengate_resource(uint32_t, FxPlatformOwner *, uint64_t,
                                          uint64_t *, const FxServiceRequest *,
                                          FxServiceReply *);
 extern uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *);
-extern FxResult z63_svc_dehaze_preimage_check(void) __attribute__((weak));
-extern int z63_svc_dehaze_setting_preimage_ok(void) __attribute__((weak));
-extern uint32_t z63_svc_dehaze_setting_get(void) __attribute__((weak));
-extern void z63_svc_dehaze_setting_write(uint32_t,uint32_t *,uint32_t *) __attribute__((weak));
-extern void z63_svc_dehaze_attach(void) __attribute__((weak));
-extern void z63_svc_dehaze_detach(void) __attribute__((weak));
-extern void z63_svc_dehaze_report(const FxZ63DehazeReport *) __attribute__((weak));
-extern uint32_t z63_svc_dehaze_take_toggle(void) __attribute__((weak));
-extern FxResult z63_svc_raw_precapture_snapshot(
-    FxZ63PortState *, FxZ63RawPrecaptureInputs *) __attribute__((weak));
-extern FxResult z63_svc_raw_precapture_configure(
-    FxZ63PortState *, const FxZ63RawPrecapturePlan *) __attribute__((weak));
-extern FxResult z63_svc_raw_precapture_clear(
-    FxZ63PortState *) __attribute__((weak));
-extern FxResult fx_z63_blacklevel_resource(uint32_t, FxPlatformOwner *, uint64_t,
-                                           uint64_t *, const FxServiceRequest *,
-                                           FxServiceReply *) __attribute__((weak));
-extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
-extern FxResult z63_svc_wav_call(FxZ63PortState *, FxPlatformOwner *,
-    const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
-extern void z63_svc_wav_detach(FxZ63PortState *) __attribute__((weak));
-extern FxResult fx_z63_movie_trace_resource(uint32_t, FxPlatformOwner *, uint64_t,
-                                            uint64_t *, const FxServiceRequest *,
-                                            FxServiceReply *) __attribute__((weak));
-extern void fx_z63_movie_trace_clear_policy(void) __attribute__((weak));
-extern FxResult z63_svc_af_call(FxZ63PortState *, FxPlatformOwner *,
-    const FxServiceRequest *, FxServiceReply *) __attribute__((weak));
-extern void z63_svc_af_detach(FxZ63PortState *) __attribute__((weak));
-extern FxResult fx_z63_gyro_resource(void *, uint32_t, const FxNamedBinding *,
-                                     FxPlatformOwner *, uint64_t, uint64_t *,
-                                     const FxServiceRequest *, FxServiceReply *)
-    __attribute__((weak));
+FX_WEAK_DECL(FxResult, z63_svc_dehaze_preimage_check, (void));
+FX_WEAK_DECL(int, z63_svc_dehaze_setting_preimage_ok, (void));
+FX_WEAK_DECL(uint32_t, z63_svc_dehaze_setting_get, (void));
+FX_WEAK_DECL(void, z63_svc_dehaze_setting_write, (uint32_t,uint32_t *,uint32_t *));
+FX_WEAK_DECL(void, z63_svc_dehaze_attach, (void));
+FX_WEAK_DECL(void, z63_svc_dehaze_detach, (void));
+FX_WEAK_DECL(void, z63_svc_dehaze_report, (const FxZ63DehazeReport *));
+FX_WEAK_DECL(uint32_t, z63_svc_dehaze_take_toggle, (void));
+FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_snapshot, (FxZ63PortState *, FxZ63RawPrecaptureInputs *));
+FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_configure, (FxZ63PortState *, const FxZ63RawPrecapturePlan *));
+FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_clear, (FxZ63PortState *));
+FX_WEAK_DECL(FxResult, fx_z63_blacklevel_resource, (uint32_t, FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(void, fx_z63_blacklevel_clear_policy, (void));
+FX_WEAK_DECL(FxResult, z63_svc_wav_call, (FxZ63PortState *, FxPlatformOwner *, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(void, z63_svc_wav_detach, (FxZ63PortState *));
+FX_WEAK_DECL(FxResult, fx_z63_movie_trace_resource, (uint32_t, FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(void, fx_z63_movie_trace_clear_policy, (void));
+FX_WEAK_DECL(FxResult, z63_svc_af_call, (FxZ63PortState *, FxPlatformOwner *, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(void, z63_svc_af_detach, (FxZ63PortState *));
+FX_WEAK_DECL(FxResult, fx_z63_gyro_resource, (void *, uint32_t, const FxNamedBinding *, FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *));
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -412,7 +354,7 @@ static FxResult z63_file_resource(void *context, uint32_t op, const FxNamedBindi
             return FX_ARGUMENT;
         FxFileRequest request;
         memcpy(&request, q->data, sizeof(request));
-        if (!z63_svc_file_path_allowed ||
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_file_path_allowed) ||
             !z63_svc_file_path_allowed(request.name, sizeof(request.name)))
             return FX_CAPABILITY;
     }
@@ -421,7 +363,7 @@ static FxResult z63_file_resource(void *context, uint32_t op, const FxNamedBindi
             return FX_ARGUMENT;
         char name[65] = {0};
         memcpy(name, q->data, q->bytes);
-        if (name[q->bytes] != '\0' || !z63_svc_file_path_allowed ||
+        if (name[q->bytes] != '\0' || !FX_WEAK_HOOK_PRESENT(z63_svc_file_path_allowed) ||
             !z63_svc_file_path_allowed(name, sizeof(name)))
             return FX_CAPABILITY;
     }
@@ -452,7 +394,7 @@ static FxResult z63_gate_result(int rc) {
 }
 
 static const z63_extension_desc_t *z63_feature_desc(uint32_t id_code) {
-    if (!id_code || !z63_feature_catalog)
+    if (!id_code || !FX_WEAK_HOOK_PRESENT(z63_feature_catalog))
         return 0;
     size_t count = 0u;
     const z63_extension_desc_t *entries = z63_feature_catalog(&count);
@@ -481,7 +423,7 @@ static FxResult z63_log_curve_call(FxZ63PortState *port, const FxServiceRequest 
 #ifdef FX_Z63_EMBEDDED
     z63_assets_backend_t *backend = fx_z63_assets_backend(port);
 #else
-    if (!fx_z63_assets_backend)
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_assets_backend))
         return FX_CAPABILITY;
     z63_assets_backend_t *backend = fx_z63_assets_backend(port);
 #endif
@@ -492,7 +434,7 @@ static FxResult z63_log_curve_call(FxZ63PortState *port, const FxServiceRequest 
     if (op == FX_Z63_LOG_CURVE_DETECT) {
         if (q->bytes)
             return FX_ARGUMENT;
-        if (!z63_svc_log_curve_detect)
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_log_curve_detect))
             return FX_CAPABILITY;
         int result = z63_svc_log_curve_detect(&backend->log);
         if (result < 0)
@@ -509,11 +451,11 @@ static FxResult z63_log_curve_call(FxZ63PortState *port, const FxServiceRequest 
             return FX_ARGUMENT;
         int result;
         if (op == FX_Z63_LOG_CURVE_APPLY) {
-            if (!z63_svc_log_curve_apply)
+            if (!FX_WEAK_HOOK_PRESENT(z63_svc_log_curve_apply))
                 return FX_CAPABILITY;
             result = z63_svc_log_curve_apply(&backend->log, request.type);
         } else {
-            if (!z63_svc_log_curve_restore)
+            if (!FX_WEAK_HOOK_PRESENT(z63_svc_log_curve_restore))
                 return FX_CAPABILITY;
             result = z63_svc_log_curve_restore(&backend->log, request.type);
         }
@@ -526,7 +468,7 @@ static FxResult z63_log_curve_call(FxZ63PortState *port, const FxServiceRequest 
         memcpy(&request, q->data, sizeof(request));
         if (request.reserved || request.type > FX_Z63_LOG_CURVE_LOG3G10)
             return FX_ARGUMENT;
-        if (!z63_svc_log_curve_apply_custom)
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_log_curve_apply_custom))
             return FX_CAPABILITY;
         return z63_log_curve_result(
             z63_svc_log_curve_apply_custom(&backend->log, request.type, request.curve));
@@ -547,7 +489,7 @@ static FxResult z63_view_assist_call(FxZ63PortState *port, const FxServiceReques
         memcpy(&request, q->data, sizeof(request));
         if (request.reserved || request.table > FX_Z63_VIEW_ASSIST_TABLE_CURVE_B)
             return FX_ARGUMENT;
-        if (!z63_svc_view_assist_table)
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_view_assist_table))
             return FX_CAPABILITY;
         uint64_t table = z63_svc_view_assist_table(port, request.table);
         a->value[0] = table ? 1u : 0u;
@@ -560,7 +502,7 @@ static FxResult z63_view_assist_call(FxZ63PortState *port, const FxServiceReques
         memcpy(&request, q->data, sizeof(request));
         if (request.reserved || request.log_type > FX_Z63_LOG_CURVE_LOG3G10)
             return FX_ARGUMENT;
-        if (!z63_svc_view_assist_sync)
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_view_assist_sync))
             return FX_CAPABILITY;
         z63_svc_view_assist_sync(port, request.log_type);
         return FX_OK;
@@ -569,11 +511,11 @@ static FxResult z63_view_assist_call(FxZ63PortState *port, const FxServiceReques
         if (q->bytes)
             return FX_ARGUMENT;
         if (op == FX_Z63_VIEW_ASSIST_RESTORE) {
-            if (!z63_svc_view_assist_restore)
+            if (!FX_WEAK_HOOK_PRESENT(z63_svc_view_assist_restore))
                 return FX_CAPABILITY;
             z63_svc_view_assist_restore();
         } else {
-            if (!z63_svc_view_assist_invalidate)
+            if (!FX_WEAK_HOOK_PRESENT(z63_svc_view_assist_invalidate))
                 return FX_CAPABILITY;
             z63_svc_view_assist_invalidate();
         }
@@ -671,7 +613,7 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
                  * colliding with the row bound by z63_extension_gate. */
                 if (request.id_code == 23u &&
                     port->ext_rows[i].desc.control_id != 0x4d32u) {
-                    if (owner && fx_z63_worker_bind_menu)
+                    if (owner && FX_WEAK_HOOK_PRESENT(fx_z63_worker_bind_menu))
                         (void)fx_z63_worker_bind_menu(owner->owner, request.id_code);
                     a->value[0] = (uint64_t)(i + 1u);
                     return FX_OK;
@@ -679,7 +621,7 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
                 return FX_STATE;
             }
         }
-        if (!z63_svc_menu_register)
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_menu_register))
             return FX_CAPABILITY;
         void *handle = 0;
         int result = z63_svc_menu_register(port, desc, &handle);
@@ -696,7 +638,7 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
             return FX_INTEGRITY;
         /* Route later Port menu callbacks for this feature back to the
          * registering EL0 worker as FX_EVENT_ACTION. */
-        if (owner && fx_z63_worker_bind_menu)
+        if (owner && FX_WEAK_HOOK_PRESENT(fx_z63_worker_bind_menu))
             (void)fx_z63_worker_bind_menu(owner->owner, request.id_code);
         a->value[0] = (uint64_t)((uint32_t)slot + 1u);
         return FX_OK;
@@ -709,7 +651,7 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
         if (request.visible > 1u)
             return FX_ARGUMENT;
         int slot = z63_menu_slot(port, request.handle);
-        if (slot < 0 || !z63_svc_menu_show)
+        if (slot < 0 || !FX_WEAK_HOOK_PRESENT(z63_svc_menu_show))
             return slot < 0 ? FX_STALE : FX_CAPABILITY;
         return z63_gate_result(
             z63_svc_menu_show(port, &port->ext_rows[(uint32_t)slot], (int)request.visible));
@@ -722,12 +664,12 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
         if (request.reserved)
             return FX_ARGUMENT;
         int slot = z63_menu_slot(port, request.handle);
-        if (slot < 0 || !z63_svc_menu_unregister)
+        if (slot < 0 || !FX_WEAK_HOOK_PRESENT(z63_svc_menu_unregister))
             return slot < 0 ? FX_STALE : FX_CAPABILITY;
         if (port->ext_rows[(uint32_t)slot].desc.id_code == 23u &&
             port->ext_rows[(uint32_t)slot].desc.control_id != 0x4d32u &&
             gate_allows("desqueeze")) {
-            if (z63_svc_menu_dispatch)
+            if (FX_WEAK_HOOK_PRESENT(z63_svc_menu_dispatch))
                 (void)z63_svc_menu_dispatch(
                     port, &port->ext_rows[(uint32_t)slot], 0u, 0u);
             return FX_OK;
@@ -743,7 +685,7 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
         if (request.reserved)
             return FX_ARGUMENT;
         int slot = z63_menu_slot(port, request.handle);
-        if (slot < 0 || !z63_svc_menu_dispatch)
+        if (slot < 0 || !FX_WEAK_HOOK_PRESENT(z63_svc_menu_dispatch))
             return slot < 0 ? FX_STALE : FX_CAPABILITY;
         return z63_gate_result(z63_svc_menu_dispatch(
             port, &port->ext_rows[(uint32_t)slot], request.event, request.value));
@@ -814,7 +756,7 @@ static FxResult z63_gate_call(FxZ63PortState *port, const FxServiceRequest *q,
         if (!z63_feature_desc(request.id_code))
             return FX_ARGUMENT;
         if (op == FX_Z63_GATE_GET) {
-            if (request.value || !z63_svc_gate_get)
+            if (request.value || !FX_WEAK_HOOK_PRESENT(z63_svc_gate_get))
                 return request.value ? FX_ARGUMENT : FX_CAPABILITY;
             int result = z63_svc_gate_get(port, request.id_code);
             if (result < 0)
@@ -822,7 +764,7 @@ static FxResult z63_gate_call(FxZ63PortState *port, const FxServiceRequest *q,
             a->value[0] = result ? 1u : 0u;
             return FX_OK;
         }
-        if (request.value > 1u || !z63_svc_gate_set)
+        if (request.value > 1u || !FX_WEAK_HOOK_PRESENT(z63_svc_gate_set))
             return request.value > 1u ? FX_ARGUMENT : FX_CAPABILITY;
         return z63_gate_result(
             z63_svc_gate_set(port, request.id_code, (int)request.value));
@@ -831,16 +773,16 @@ static FxResult z63_gate_call(FxZ63PortState *port, const FxServiceRequest *q,
         if (q->bytes)
             return FX_ARGUMENT;
         if (op == FX_Z63_GATE_PERSIST) {
-            if (!z63_svc_gate_persist)
+            if (!FX_WEAK_HOOK_PRESENT(z63_svc_gate_persist))
                 return FX_CAPABILITY;
             return z63_gate_result(z63_svc_gate_persist(port));
         }
-        if (!z63_svc_gate_restore_factory)
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_gate_restore_factory))
             return FX_CAPABILITY;
         return z63_gate_result(z63_svc_gate_restore_factory(port));
     }
     if (op == FX_Z63_GATE_EVENT_POLL) {
-        if (q->bytes || !z63_svc_gate_take_event)
+        if (q->bytes || !FX_WEAK_HOOK_PRESENT(z63_svc_gate_take_event))
             return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
         FxZ63GateEvent event;
         if (!z63_svc_gate_take_event(&event.sequence, &event.kind,
@@ -861,7 +803,7 @@ static FxResult z63_dehaze_call(const FxServiceRequest *q,FxServiceReply *a)
     a->bytes=0u;
     if(op==FX_Z63_DEHAZE_PREIMAGE) {
         if(q->bytes)return FX_ARGUMENT;
-        if(!z63_svc_dehaze_preimage_check)return FX_CAPABILITY;
+        if(!FX_WEAK_HOOK_PRESENT(z63_svc_dehaze_preimage_check))return FX_CAPABILITY;
         FxResult result=z63_svc_dehaze_preimage_check();
         if(result!=FX_OK)return result;
         a->value[0]=1u;
@@ -869,19 +811,19 @@ static FxResult z63_dehaze_call(const FxServiceRequest *q,FxServiceReply *a)
     }
     if(op==FX_Z63_DEHAZE_SETTING_PREIMAGE) {
         if(q->bytes)return FX_ARGUMENT;
-        if(!z63_svc_dehaze_setting_preimage_ok)return FX_CAPABILITY;
+        if(!FX_WEAK_HOOK_PRESENT(z63_svc_dehaze_setting_preimage_ok))return FX_CAPABILITY;
         a->value[0]=z63_svc_dehaze_setting_preimage_ok()?1u:0u;
         return FX_OK;
     }
     if(op==FX_Z63_DEHAZE_GET) {
         if(q->bytes)return FX_ARGUMENT;
-        if(!z63_svc_dehaze_setting_get)return FX_CAPABILITY;
+        if(!FX_WEAK_HOOK_PRESENT(z63_svc_dehaze_setting_get))return FX_CAPABILITY;
         a->value[0]=z63_svc_dehaze_setting_get();
         return FX_OK;
     }
     if(op==FX_Z63_DEHAZE_WRITE) {
         if(q->bytes!=sizeof(FxZ63DehazeWrite))return FX_ARGUMENT;
-        if(!z63_svc_dehaze_setting_write)return FX_CAPABILITY;
+        if(!FX_WEAK_HOOK_PRESENT(z63_svc_dehaze_setting_write))return FX_CAPABILITY;
         FxZ63DehazeWrite request;
         memcpy(&request,q->data,sizeof(request));
         if(request.reserved)return FX_ARGUMENT;
@@ -893,13 +835,13 @@ static FxResult z63_dehaze_call(const FxServiceRequest *q,FxServiceReply *a)
     }
     if(op==FX_Z63_DEHAZE_TAKE_TOGGLE) {
         if(q->bytes)return FX_ARGUMENT;
-        if(!z63_svc_dehaze_take_toggle)return FX_CAPABILITY;
+        if(!FX_WEAK_HOOK_PRESENT(z63_svc_dehaze_take_toggle))return FX_CAPABILITY;
         a->value[0]=z63_svc_dehaze_take_toggle()?1u:0u;
         return FX_OK;
     }
     if(op==FX_Z63_DEHAZE_REPORT) {
         if(q->bytes!=sizeof(FxZ63DehazeReport))return FX_ARGUMENT;
-        if(!z63_svc_dehaze_report)return FX_CAPABILITY;
+        if(!FX_WEAK_HOOK_PRESENT(z63_svc_dehaze_report))return FX_CAPABILITY;
         FxZ63DehazeReport report;
         memcpy(&report,q->data,sizeof(report));
         if(report.reserved || report.active>1u ||
@@ -924,13 +866,13 @@ static FxResult z63_nlog_nr_call(FxZ63PortState *port, const FxServiceRequest *q
             return FX_ARGUMENT;
         FxZ63NlogNrPlan plan;
         memcpy(&plan, q->data, sizeof(plan));
-        return z63_svc_nlog_nr_configure
+        return FX_WEAK_HOOK_PRESENT(z63_svc_nlog_nr_configure)
             ? z63_svc_nlog_nr_configure(port, &plan) : FX_CAPABILITY;
     }
     if (op == FX_Z63_NLOG_NR_TAKE_REQUEST) {
         if (q->bytes)
             return FX_ARGUMENT;
-        if (!z63_svc_nlog_nr_take_request)
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_nlog_nr_take_request))
             return FX_CAPABILITY;
         uint32_t level = 0u;
         FxResult result = z63_svc_nlog_nr_take_request(port, &level);
@@ -949,7 +891,7 @@ static FxResult z63_raw_precapture_call(FxZ63PortState *port,
     const uint32_t op = (uint32_t)q->arg[2];
     a->bytes = 0u;
     if (op == FX_Z63_RAW_PRECAPTURE_STATUS) {
-        if (q->bytes || !z63_svc_raw_precapture_status)
+        if (q->bytes || !FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_status))
             return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
         FxZ63RawPrecaptureStatus status;
         FxResult result = z63_svc_raw_precapture_status(port, &status);
@@ -960,7 +902,7 @@ static FxResult z63_raw_precapture_call(FxZ63PortState *port,
         return result;
     }
     if (op == FX_Z63_RAW_PRECAPTURE_SNAPSHOT) {
-        if (q->bytes || !z63_svc_raw_precapture_snapshot)
+        if (q->bytes || !FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_snapshot))
             return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
         FxZ63RawPrecaptureInputs inputs;
         FxResult result = z63_svc_raw_precapture_snapshot(port, &inputs);
@@ -973,7 +915,7 @@ static FxResult z63_raw_precapture_call(FxZ63PortState *port,
     if (op == FX_Z63_RAW_PRECAPTURE_CONFIGURE) {
         if (q->bytes != (uint32_t)sizeof(FxZ63RawPrecapturePlan))
             return FX_ARGUMENT;
-        if (!z63_svc_raw_precapture_configure)
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_configure))
             return FX_CAPABILITY;
         FxZ63RawPrecapturePlan plan;
         memcpy(&plan, q->data, sizeof(plan));
@@ -984,7 +926,7 @@ static FxResult z63_raw_precapture_call(FxZ63PortState *port,
 
 static FxResult z63_pixel_shift_call(FxZ63PortState *port,
                                      const FxServiceRequest *q, FxServiceReply *a) {
-    return z63_svc_pixel_shift_call
+    return FX_WEAK_HOOK_PRESENT(z63_svc_pixel_shift_call)
         ? z63_svc_pixel_shift_call(port, q, a) : FX_CAPABILITY;
 }
 
@@ -995,7 +937,7 @@ static FxResult z63_photo_tools_call(FxZ63PortState *port,
     uint32_t op = (uint32_t)q->arg[2];
     a->bytes = 0u;
     if (op == FX_Z63_PHOTO_TOOLS_STATUS) {
-        if (q->bytes || !z63_svc_photo_tools_status)
+        if (q->bytes || !FX_WEAK_HOOK_PRESENT(z63_svc_photo_tools_status))
             return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
         FxZ63PhotoToolsStatus status;
         FxResult result = z63_svc_photo_tools_status(port, &status);
@@ -1013,28 +955,28 @@ static FxResult z63_photo_tools_call(FxZ63PortState *port,
         if (request.reserved)
             return FX_ARGUMENT;
         if (op == FX_Z63_PHOTO_TOOLS_WRITE_AREA)
-            return z63_svc_photo_tools_write_area
+            return FX_WEAK_HOOK_PRESENT(z63_svc_photo_tools_write_area)
                 ? z63_svc_photo_tools_write_area(port, request.value) : FX_CAPABILITY;
         if (request.value > 1u)
             return FX_ARGUMENT;
-        return z63_svc_photo_tools_write_tone
+        return FX_WEAK_HOOK_PRESENT(z63_svc_photo_tools_write_tone)
             ? z63_svc_photo_tools_write_tone(port, request.value) : FX_CAPABILITY;
     }
     if (op == FX_Z63_PHOTO_TOOLS_RESTORE) {
         if (q->bytes)
             return FX_ARGUMENT;
-        return z63_svc_photo_tools_restore
+        return FX_WEAK_HOOK_PRESENT(z63_svc_photo_tools_restore)
             ? z63_svc_photo_tools_restore(port) : FX_CAPABILITY;
     }
     if (op == FX_Z63_PHOTO_TOOLS_REPORT) {
-        if (q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsReport) || !z63_svc_photo_tools_report)
+        if (q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsReport) || !FX_WEAK_HOOK_PRESENT(z63_svc_photo_tools_report))
             return q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsReport) ? FX_ARGUMENT : FX_CAPABILITY;
         FxZ63PhotoToolsReport report;
         memcpy(&report, q->data, sizeof(report));
         return z63_svc_photo_tools_report(port, &report);
     }
     if (op == FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG) {
-        if (q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsRouteB) || !z63_svc_photo_tools_routeb_config)
+        if (q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsRouteB) || !FX_WEAK_HOOK_PRESENT(z63_svc_photo_tools_routeb_config))
             return q->bytes != (uint32_t)sizeof(FxZ63PhotoToolsRouteB) ? FX_ARGUMENT : FX_CAPABILITY;
         FxZ63PhotoToolsRouteB config;
         memcpy(&config, q->data, sizeof(config));
@@ -1048,11 +990,11 @@ static FxResult z63_photo_tools_call(FxZ63PortState *port,
         memset(&chunk, 0, sizeof(chunk));
         memcpy(&chunk, q->data, q->bytes);
         if (op == FX_Z63_PHOTO_TOOLS_XMP_COMMIT) {
-            if (q->bytes != header || !z63_svc_photo_tools_xmp_commit)
+            if (q->bytes != header || !FX_WEAK_HOOK_PRESENT(z63_svc_photo_tools_xmp_commit))
                 return q->bytes != header ? FX_ARGUMENT : FX_CAPABILITY;
             return z63_svc_photo_tools_xmp_commit(port, &chunk);
         }
-        if (!z63_svc_photo_tools_xmp_chunk)
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_photo_tools_xmp_chunk))
             return FX_CAPABILITY;
         return z63_svc_photo_tools_xmp_chunk(port, &chunk, q->bytes - header);
     }
@@ -1066,7 +1008,7 @@ static FxResult z63_photo_enhance_call(FxZ63PortState *port,
     uint32_t op = (uint32_t)q->arg[2];
     a->bytes = 0u;
     if (op == FX_Z63_PHOTO_ENHANCE_STATUS) {
-        if (q->bytes || !z63_svc_photo_enhance_status)
+        if (q->bytes || !FX_WEAK_HOOK_PRESENT(z63_svc_photo_enhance_status))
             return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
         FxZ63PhotoEnhanceStatus status;
         FxResult result = z63_svc_photo_enhance_status(port, &status);
@@ -1085,13 +1027,13 @@ static FxResult z63_photo_enhance_call(FxZ63PortState *port,
             return FX_ARGUMENT;
         if (request.level > 1u)
             return FX_ARGUMENT;
-        return z63_svc_photo_enhance_write_smoothing
+        return FX_WEAK_HOOK_PRESENT(z63_svc_photo_enhance_write_smoothing)
             ? z63_svc_photo_enhance_write_smoothing(port, request.level)
             : FX_CAPABILITY;
     }
     if (op == FX_Z63_PHOTO_ENHANCE_REPORT) {
         if (q->bytes != (uint32_t)sizeof(FxZ63PhotoEnhanceReport) ||
-            !z63_svc_photo_enhance_report)
+            !FX_WEAK_HOOK_PRESENT(z63_svc_photo_enhance_report))
             return q->bytes != (uint32_t)sizeof(FxZ63PhotoEnhanceReport)
                 ? FX_ARGUMENT : FX_CAPABILITY;
         FxZ63PhotoEnhanceReport report;
@@ -1101,11 +1043,11 @@ static FxResult z63_photo_enhance_call(FxZ63PortState *port,
     if (op == FX_Z63_PHOTO_ENHANCE_CLEAR) {
         if (q->bytes)
             return FX_ARGUMENT;
-        return z63_svc_photo_enhance_clear
+        return FX_WEAK_HOOK_PRESENT(z63_svc_photo_enhance_clear)
             ? z63_svc_photo_enhance_clear(port) : FX_CAPABILITY;
     }
     if (op == FX_Z63_PHOTO_ENHANCE_CONFIG_READ) {
-        if (q->bytes || !z63_svc_photo_enhance_config_read)
+        if (q->bytes || !FX_WEAK_HOOK_PRESENT(z63_svc_photo_enhance_config_read))
             return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
         uint32_t bytes = 0u;
         FxResult result = z63_svc_photo_enhance_config_read(
@@ -1119,7 +1061,7 @@ static FxResult z63_photo_enhance_call(FxZ63PortState *port,
     }
     if (op == FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE) {
         if (q->bytes != FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES ||
-            !z63_svc_photo_enhance_config_write)
+            !FX_WEAK_HOOK_PRESENT(z63_svc_photo_enhance_config_write))
             return q->bytes != FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES
                 ? FX_ARGUMENT : FX_CAPABILITY;
         return z63_svc_photo_enhance_config_write(
@@ -1143,7 +1085,7 @@ static FxResult z63_opengate_call(FxZ63PortState *port, const FxServiceRequest *
         if (request.reserved)
             return FX_ARGUMENT;
         if (op == FX_Z63_OPENGATE_STATUS) {
-            if (!z63_svc_opengate_status)
+            if (!FX_WEAK_HOOK_PRESENT(z63_svc_opengate_status))
                 return FX_CAPABILITY;
             FxZ63OpenGateStatus status;
             FxResult result = z63_svc_opengate_status(port, request.file_type, &status);
@@ -1154,9 +1096,9 @@ static FxResult z63_opengate_call(FxZ63PortState *port, const FxServiceRequest *
             }
             return result;
         }
-        if (op == FX_Z63_OPENGATE_SELECT && !z63_svc_opengate_select)
+        if (op == FX_Z63_OPENGATE_SELECT && !FX_WEAK_HOOK_PRESENT(z63_svc_opengate_select))
             return FX_CAPABILITY;
-        if (op == FX_Z63_OPENGATE_FILE_ALLOWED && !z63_svc_opengate_file_allowed)
+        if (op == FX_Z63_OPENGATE_FILE_ALLOWED && !FX_WEAK_HOOK_PRESENT(z63_svc_opengate_file_allowed))
             return FX_CAPABILITY;
         if (op == FX_Z63_OPENGATE_SELECT)
             return z63_svc_opengate_select(port, request.file_type, request.kind, request.rate);
@@ -1167,21 +1109,21 @@ static FxResult z63_opengate_call(FxZ63PortState *port, const FxServiceRequest *
     if (op == FX_Z63_OPENGATE_CLEAR) {
         if (q->bytes)
             return FX_ARGUMENT;
-        return z63_svc_opengate_clear ? z63_svc_opengate_clear(port) : FX_CAPABILITY;
+        return FX_WEAK_HOOK_PRESENT(z63_svc_opengate_clear) ? z63_svc_opengate_clear(port) : FX_CAPABILITY;
     }
     if (op == FX_Z63_OPENGATE_RECORD_HEIGHT) {
         FxZ63OpenGateHeight request;
         if (q->bytes != (uint32_t)sizeof(request))
             return FX_ARGUMENT;
         memcpy(&request, q->data, sizeof(request));
-        if (request.reserved || !z63_svc_opengate_record_height)
+        if (request.reserved || !FX_WEAK_HOOK_PRESENT(z63_svc_opengate_record_height))
             return request.reserved ? FX_ARGUMENT : FX_CAPABILITY;
         a->value[0] = z63_svc_opengate_record_height(port, request.file_type, request.kind);
         return FX_OK;
     }
     if (op == FX_Z63_OPENGATE_PRORES_ROW_BPS) {
         FxZ63OpenGateRowBps request;
-        if (q->bytes != (uint32_t)sizeof(request) || !z63_svc_opengate_prores_row_bps)
+        if (q->bytes != (uint32_t)sizeof(request) || !FX_WEAK_HOOK_PRESENT(z63_svc_opengate_prores_row_bps))
             return q->bytes != (uint32_t)sizeof(request) ? FX_ARGUMENT : FX_CAPABILITY;
         memcpy(&request, q->data, sizeof(request));
         const uint64_t stock_bps = (uint64_t)request.bps[0] |
@@ -1193,21 +1135,14 @@ static FxResult z63_opengate_call(FxZ63PortState *port, const FxServiceRequest *
     return FX_ARGUMENT;
 }
 
-extern FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
-                                      uint64_t, uint64_t *, const FxServiceRequest *,
-                                      FxServiceReply *) __attribute__((weak));
-extern FxResult fx_z63_debug_control_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
-                                      uint64_t, uint64_t *, const FxServiceRequest *,
-                                      FxServiceReply *) __attribute__((weak));
+FX_WEAK_DECL(FxResult, fx_z63_debug_resource, (FxZ63PortState *, uint32_t, FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *));
+FX_WEAK_DECL(FxResult, fx_z63_debug_control_resource, (FxZ63PortState *, uint32_t, FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *));
 #ifdef FX_Z63_EMBEDDED
 extern FxResult fx_native_scene_resource(void *, uint32_t, const FxNamedBinding *,
                                           FxPlatformOwner *, uint64_t, uint64_t *,
                                           const FxServiceRequest *, FxServiceReply *);
 #else
-extern FxResult fx_native_scene_resource(void *, uint32_t, const FxNamedBinding *,
-                                          FxPlatformOwner *, uint64_t, uint64_t *,
-                                          const FxServiceRequest *,
-                                          FxServiceReply *) __attribute__((weak));
+FX_WEAK_DECL(FxResult, fx_native_scene_resource, (void *, uint32_t, const FxNamedBinding *, FxPlatformOwner *, uint64_t, uint64_t *, const FxServiceRequest *, FxServiceReply *));
 #endif
 
 static int gate_allows(const char *id) {
@@ -1256,7 +1191,7 @@ static FxResult r3d_resource(uint32_t op, FxPlatformOwner *owner,
                              uint64_t token, uint64_t *cookie,
                              const FxServiceRequest *q, FxServiceReply *a)
 {
-    if (!z63_svc_r3d_ne_resource)
+    if (!FX_WEAK_HOOK_PRESENT(z63_svc_r3d_ne_resource))
         return op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC
             ? FX_OK : FX_CAPABILITY;
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
@@ -1299,7 +1234,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
                          uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
     if (binding->address == Z63_TONE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-        if (!z63_svc_tone_resource) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_tone_resource)) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
@@ -1313,7 +1248,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        return z63_svc_video_tone_resource
+        return FX_WEAK_HOOK_PRESENT(z63_svc_video_tone_resource)
             ? z63_svc_video_tone_resource(op, owner, token, q, a)
             : FX_CAPABILITY;
     }
@@ -1328,13 +1263,13 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
             if (!handler) return FX_OK;
             FxResult released = handler(op, owner, token, q, a);
-            if (z63_svc_video_color_disable &&
+            if (FX_WEAK_HOOK_PRESENT(z63_svc_video_color_disable) &&
                 !gate_allows("video_color_lut"))
                 z63_svc_video_color_disable();
             return released;
         }
         if (!gate_allows("video_color_lut")) {
-            if (z63_svc_video_color_disable)
+            if (FX_WEAK_HOOK_PRESENT(z63_svc_video_color_disable))
                 z63_svc_video_color_disable();
             return FX_CAPABILITY;
         }
@@ -1350,13 +1285,13 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
         if (!gate_allows("video_color_lut")) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
-            return fx_z63_port_admits_modules() && z63_svc_card_config_resource
+            return fx_z63_port_admits_modules() && FX_WEAK_HOOK_PRESENT(z63_svc_card_config_resource)
                 ? FX_OK : (fx_z63_port_admits_modules()
                     ? FX_CAPABILITY : FX_INTERRUPTED);
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        return z63_svc_card_config_resource
+        return FX_WEAK_HOOK_PRESENT(z63_svc_card_config_resource)
             ? z63_svc_card_config_resource(op, owner, token, q, a)
             : FX_CAPABILITY;
     }
@@ -1425,7 +1360,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     if (binding->address == Z63_NLOG_NR) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
             FxZ63PortState *port = fx_z63_port_state();
-            if (port && z63_svc_nlog_nr_clear)
+            if (port && FX_WEAK_HOOK_PRESENT(z63_svc_nlog_nr_clear))
                 (void)z63_svc_nlog_nr_clear(port);
             return FX_OK;
         }
@@ -1440,9 +1375,9 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     if (binding->address == Z63_RAW_PRECAPTURE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
             FxZ63PortState *port = fx_z63_port_state();
-            if (port && z63_svc_raw_precapture_clear) {
-                extern void fx_z63_pc_note_clear(uint32_t) __attribute__((weak));
-                if (fx_z63_pc_note_clear) fx_z63_pc_note_clear(2u);
+            if (port && FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_clear)) {
+                FX_WEAK_DECL(void, fx_z63_pc_note_clear, (uint32_t));
+                if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_note_clear)) fx_z63_pc_note_clear(2u);
                 (void)z63_svc_raw_precapture_clear(port);
             }
             return FX_OK;
@@ -1514,12 +1449,12 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == Z63_DEHAZE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-            if (z63_svc_dehaze_detach) z63_svc_dehaze_detach();
+            if (FX_WEAK_HOOK_PRESENT(z63_svc_dehaze_detach)) z63_svc_dehaze_detach();
             return FX_OK;
         }
         if (op == FX_RESOURCE_ATTACH) {
             if (!fx_z63_port_admits_modules()) return FX_INTERRUPTED;
-            if (!z63_svc_dehaze_attach) return FX_CAPABILITY;
+            if (!FX_WEAK_HOOK_PRESENT(z63_svc_dehaze_attach)) return FX_CAPABILITY;
             z63_svc_dehaze_attach();
             return FX_OK;
         }
@@ -1530,14 +1465,15 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == BLACKLEVEL) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
-            return fx_z63_blacklevel_resource
+            return FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_resource)
                 ? fx_z63_blacklevel_resource(op, owner, token, cookie, q, a)
                 : FX_OK;
         if (!gate_allows("black_level")) {
-            if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
+            if (FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_clear_policy))
+                fx_z63_blacklevel_clear_policy();
             return FX_CAPABILITY;
         }
-        if (!fx_z63_blacklevel_resource) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_resource)) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules()
                 ? fx_z63_blacklevel_resource(op, owner, token, cookie, q, a)
@@ -1550,14 +1486,14 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     if (binding->address == Z63_WAV_SHUTTER) {
         FxZ63PortState *port = fx_z63_port_state();
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-            if (z63_svc_wav_detach) z63_svc_wav_detach(port);
+            if (FX_WEAK_HOOK_PRESENT(z63_svc_wav_detach)) z63_svc_wav_detach(port);
             return FX_OK;
         }
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         if (!port || !z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (!z63_svc_wav_call) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_wav_call)) return FX_CAPABILITY;
         return z63_svc_wav_call(port, owner, q, a);
     }
     if (binding->address == Z63_CALLBACKS) {
@@ -1567,7 +1503,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (!z63_svc_callbacks_call) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_callbacks_call)) return FX_CAPABILITY;
         return z63_svc_callbacks_call(owner, q, a);
     }
     if (binding->address == Z63_FN3) {
@@ -1578,7 +1514,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (!z63_svc_fn3_call) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_fn3_call)) return FX_CAPABILITY;
         return z63_svc_fn3_call(port, owner, q, a);
     }
     if (binding->address == AI_MODEL) {
@@ -1589,19 +1525,19 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (!z63_svc_ai_call) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_ai_call)) return FX_CAPABILITY;
         return z63_svc_ai_call(port, token, q, a);
     }
     if (binding->address == MOVIE_TRACE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
-            return fx_z63_movie_trace_resource
+            return FX_WEAK_HOOK_PRESENT(fx_z63_movie_trace_resource)
                 ? fx_z63_movie_trace_resource(op, owner, token, cookie, q, a)
                 : FX_OK;
         if (!gate_allows("gyro_gcsv") && !gate_allows("thermal_stop")) {
-            if (fx_z63_movie_trace_clear_policy) fx_z63_movie_trace_clear_policy();
+            if (FX_WEAK_HOOK_PRESENT(fx_z63_movie_trace_clear_policy)) fx_z63_movie_trace_clear_policy();
             return FX_CAPABILITY;
         }
-        if (!fx_z63_movie_trace_resource) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(fx_z63_movie_trace_resource)) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules()
                 ? fx_z63_movie_trace_resource(op, owner, token, cookie, q, a)
@@ -1614,14 +1550,14 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     if (binding->address == Z63_AF_OVERLAY) {
         FxZ63PortState *port = fx_z63_port_state();
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-            if (z63_svc_af_detach) z63_svc_af_detach(port);
+            if (FX_WEAK_HOOK_PRESENT(z63_svc_af_detach)) z63_svc_af_detach(port);
             return FX_OK;
         }
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         if (!port || !z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (!z63_svc_af_call) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_af_call)) return FX_CAPABILITY;
         return z63_svc_af_call(port, owner, q, a);
     }
     if (binding->address == Z63_FONT) {
@@ -1631,7 +1567,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (!z63_svc_font_call) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_font_call)) return FX_CAPABILITY;
         return z63_svc_font_call(port, q, a);
     }
     if (binding->address == VIDEO) {
@@ -1681,7 +1617,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
 #ifdef FX_Z63_EMBEDDED
         return fx_native_scene_resource(context, op, binding, owner, token, cookie, q, a);
 #else
-        return fx_native_scene_resource
+        return FX_WEAK_HOOK_PRESENT(fx_native_scene_resource)
             ? fx_native_scene_resource(context, op, binding, owner, token, cookie, q, a)
             : FX_CAPABILITY;
 #endif
@@ -1691,7 +1627,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             !gate_allows("debug_bridge"))
             return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
-        return port && fx_z63_debug_resource
+        return port && FX_WEAK_HOOK_PRESENT(fx_z63_debug_resource)
             ? fx_z63_debug_resource(port, op, owner, token, cookie, q, a)
             : FX_CAPABILITY;
     }
@@ -1700,7 +1636,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             !gate_allows("debug_bridge"))
             return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
-        return port && fx_z63_debug_control_resource
+        return port && FX_WEAK_HOOK_PRESENT(fx_z63_debug_control_resource)
             ? fx_z63_debug_control_resource(port, op, owner, token, cookie, q, a)
             : FX_CAPABILITY;
     }
@@ -1708,11 +1644,11 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         return readonly_extension(video_color_feature(binding), op);
     if (binding->address == MOTION_GYRO) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
-            return fx_z63_gyro_resource
+            return FX_WEAK_HOOK_PRESENT(fx_z63_gyro_resource)
                 ? fx_z63_gyro_resource(context, op, binding, owner, token, cookie, q, a)
                 : FX_OK;
         if (!gate_allows("gyro_gcsv") && !gate_allows("thermal_stop")) return FX_CAPABILITY;
-        if (!fx_z63_gyro_resource) return FX_CAPABILITY;
+        if (!FX_WEAK_HOOK_PRESENT(fx_z63_gyro_resource)) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules()
                 ? fx_z63_gyro_resource(context, op, binding, owner, token, cookie, q, a)

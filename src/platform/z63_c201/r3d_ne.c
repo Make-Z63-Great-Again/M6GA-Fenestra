@@ -2,6 +2,7 @@
 #include "../../../include/z63_a64_emit.h"
 #include <stddef.h>
 #include <stdint.h>
+#include "fenestra_weak.h"
 
 #if defined(__aarch64__)
 #include "../../card_boot_native.h"
@@ -388,25 +389,25 @@ static int live_writable(void *ctx, uint64_t va, uint32_t len) {
     return fx_card_boot_code_writable((uintptr_t)va, len);
 }
 #else
-extern uint32_t fx_test_z63_r3d_word(uintptr_t address) __attribute__((weak));
-extern int32_t fx_test_z63_r3d_patch32(uintptr_t address, uint32_t value) __attribute__((weak));
-extern int32_t fx_test_z63_r3d_patch_block(uintptr_t address, const void *bytes, uint32_t len) __attribute__((weak));
-extern int fx_test_z63_r3d_writable(uintptr_t address, uint32_t bytes) __attribute__((weak));
+FX_WEAK_DECL(uint32_t, fx_test_z63_r3d_word, (uintptr_t address));
+FX_WEAK_DECL(int32_t, fx_test_z63_r3d_patch32, (uintptr_t address, uint32_t value));
+FX_WEAK_DECL(int32_t, fx_test_z63_r3d_patch_block, (uintptr_t address, const void *bytes, uint32_t len));
+FX_WEAK_DECL(int, fx_test_z63_r3d_writable, (uintptr_t address, uint32_t bytes));
 static uint32_t live_read32(void *ctx, uint64_t va) {
     (void)ctx;
-    return fx_test_z63_r3d_word ? fx_test_z63_r3d_word((uintptr_t)va) : 0u;
+    return FX_WEAK_HOOK_PRESENT(fx_test_z63_r3d_word) ? fx_test_z63_r3d_word((uintptr_t)va) : 0u;
 }
 static int32_t live_patch32(void *ctx, uint64_t va, uint32_t v) {
     (void)ctx;
-    return fx_test_z63_r3d_patch32 ? fx_test_z63_r3d_patch32((uintptr_t)va, v) : -1;
+    return FX_WEAK_HOOK_PRESENT(fx_test_z63_r3d_patch32) ? fx_test_z63_r3d_patch32((uintptr_t)va, v) : -1;
 }
 static int32_t live_patch_block(void *ctx, uint64_t va, const void *bytes, uint32_t len) {
     (void)ctx;
-    return fx_test_z63_r3d_patch_block ? fx_test_z63_r3d_patch_block((uintptr_t)va, bytes, len) : -1;
+    return FX_WEAK_HOOK_PRESENT(fx_test_z63_r3d_patch_block) ? fx_test_z63_r3d_patch_block((uintptr_t)va, bytes, len) : -1;
 }
 static int live_writable(void *ctx, uint64_t va, uint32_t len) {
     (void)ctx;
-    return fx_test_z63_r3d_writable ? fx_test_z63_r3d_writable((uintptr_t)va, len) : 1;
+    return FX_WEAK_HOOK_PRESENT(fx_test_z63_r3d_writable) ? fx_test_z63_r3d_writable((uintptr_t)va, len) : 1;
 }
 #endif
 

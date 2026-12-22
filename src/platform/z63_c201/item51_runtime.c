@@ -12,10 +12,10 @@
 #include "save_diag.h"
 #include "../../card_boot_native.h"
 #include <stddef.h>
+#include "fenestra_weak.h"
 
 extern int fx_card_port_card_mounted(void);
-__attribute__((weak)) uint32_t fx_z63_color_read_setting(uint32_t key,
-                                                         uint32_t *value)
+FX_WEAK_DEF(uint32_t, fx_z63_color_read_setting, (uint32_t key, uint32_t *value))
 {
     (void)key;
     if (value) *value = 0u;
@@ -53,7 +53,7 @@ __attribute__((weak)) void fx_z63_bootdiag_set_app_ready(uint32_t app_ready, uin
     (void)t_ms;
     (void)diag_step;
 }
-__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
+FX_WEAK_DEF(uint64_t, fx_card_boot_clock_ms, (void *context))
 {
     (void)context;
     return 0u;

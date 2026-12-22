@@ -12,6 +12,7 @@
 #include "port.h"
 #include "fenestra_memory.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_weak.h"
 
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 extern uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value);
@@ -622,9 +623,8 @@ static uint64_t prores_rate_word(uint32_t row, uint32_t word) {
 #if defined(__aarch64__)
     return fx_z63_prores_stock_rate_word(row, word);
 #else
-    extern uint64_t fx_test_z63_prores_rate_word(uint32_t, uint32_t)
-        __attribute__((weak));
-    return fx_test_z63_prores_rate_word ?
+    FX_WEAK_DECL(uint64_t, fx_test_z63_prores_rate_word, (uint32_t, uint32_t));
+    return FX_WEAK_HOOK_PRESENT(fx_test_z63_prores_rate_word) ?
         fx_test_z63_prores_rate_word(row, word) : 0u;
 #endif
 }

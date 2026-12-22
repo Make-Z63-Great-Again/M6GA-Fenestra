@@ -6,6 +6,7 @@
 #include "item51.h"
 #include "fenestra_memory.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_weak.h"
 
 #define NRAW_REQUEST_SPAN UINT32_C(0xC0)
 #define NRAW_REQUEST_BUDGET UINT32_C(0x88)
@@ -474,9 +475,8 @@ static uint32_t nraw_row_word(uint32_t row, uint32_t word_index) {
 #if defined(__aarch64__)
     return fx_z63_nraw_stock_row_word(row, word_index);
 #else
-    extern uint32_t fx_test_z63_r3d_table_word(uint32_t, uint32_t)
-        __attribute__((weak));
-    return fx_test_z63_r3d_table_word ?
+    FX_WEAK_DECL(uint32_t, fx_test_z63_r3d_table_word, (uint32_t, uint32_t));
+    return FX_WEAK_HOOK_PRESENT(fx_test_z63_r3d_table_word) ?
         fx_test_z63_r3d_table_word(row, word_index) : 0u;
 #endif
 }

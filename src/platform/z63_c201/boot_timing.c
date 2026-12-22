@@ -1,14 +1,15 @@
 #include "boot_timing.h"
 #include "save_diag.h"
 #include "../../card_boot_native.h"
+#include "fenestra_weak.h"
 
 #if !defined(__aarch64__)
-__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
+FX_WEAK_DEF(uint64_t, fx_card_boot_clock_ms, (void *context))
 {
     (void)context;
     return 0u;
 }
-__attribute__((weak)) uint32_t fx_card_boot_close(void *context, int32_t fd)
+FX_WEAK_DEF(uint32_t, fx_card_boot_close, (void *context, int32_t fd))
 {
     (void)context;
     (void)fd;
@@ -29,7 +30,7 @@ static uint32_t s_bd_src;
 static uint32_t s_bd_tms;
 static uint32_t s_bd_diag_step;
 static uint32_t s_bd_diag_valid;
-__attribute__((weak)) uint64_t fx_z63_worker_load_ms(uint32_t index)
+FX_WEAK_DEF(uint64_t, fx_z63_worker_load_ms, (uint32_t index))
 {
     (void)index;
     return 0u;

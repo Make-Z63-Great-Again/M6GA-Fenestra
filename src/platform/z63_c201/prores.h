@@ -5,6 +5,7 @@
 #include "fenestra_prores_service.h"
 #include <stdatomic.h>
 #include <stdint.h>
+#include "fenestra_weak.h"
 
 #define FX_Z63_PRO_RES_FILE_TYPE_KEY UINT32_C(0x06000f06)
 #define FX_Z63_PRO_RES_TONE_KEY UINT32_C(0x06000f3d)
@@ -25,7 +26,7 @@ typedef struct {
 } FxZ63ProResHook;
 
 struct FxZ63PortState;
-void fx_z63_prores_hook_reset(struct FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_prores_hook_reset, (struct FxZ63PortState *));
 int fx_z63_prores_hook_load(const struct FxZ63PortState *, FxZ63ProResPolicySet *);
 FxResult fx_z63_prores_resource(uint32_t, FxPlatformOwner *, uint64_t, uint64_t *,
                                 const FxServiceRequest *, FxServiceReply *);

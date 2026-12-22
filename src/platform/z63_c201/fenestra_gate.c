@@ -1,4 +1,5 @@
 #include "fenestra_gate.h"
+#include "fenestra_weak.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu.h"
 #include "sdk_services/z63_ai.h"
@@ -22,17 +23,16 @@
 #include "fenestra_memory.h"
 #include "save_diag.h"
 #include "gyro_bridge.h"
-extern FxResult z63_svc_raw_precapture_clear(FxZ63PortState *)
-    __attribute__((weak));
+FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_clear, (FxZ63PortState *));
 #include "../../card_boot_native.h"
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
-extern void fx_z63_debug_revoke(FxZ63PortState *) __attribute__((weak));
-extern int fx_z63_debug_arm(FxZ63PortState *) __attribute__((weak));
-extern int fx_z63_debug_write_arm(FxZ63PortState *, int) __attribute__((weak));
-extern void fx_z63_prores_master_off(FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_debug_revoke, (FxZ63PortState *));
+FX_WEAK_DECL(int, fx_z63_debug_arm, (FxZ63PortState *));
+FX_WEAK_DECL(int, fx_z63_debug_write_arm, (FxZ63PortState *, int));
+FX_WEAK_DECL(void, fx_z63_prores_master_off, (FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_blacklevel_clear_policy, (void));
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 extern uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value);
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t);
@@ -214,7 +214,7 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
         (void)z63_svc_nlog_nr_clear(port);
         break;
     case Z63_FEATURE_RAW_PRECAPTURE:
-        if (z63_svc_raw_precapture_clear)
+        if (FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_clear))
             (void)z63_svc_raw_precapture_clear(port);
         break;
     case Z63_FEATURE_LOG_TYPE:
@@ -237,11 +237,11 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
         break;
     case Z63_FEATURE_DEBUG_BRIDGE:
         /* No module UI on this Port: arming the feature is the explicit ENABLE. */
-        if (fx_z63_debug_arm && !fx_z63_debug_arm(port))
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_arm) && !fx_z63_debug_arm(port))
             return Z63_GATE_ERR_ARM;
         break;
     case Z63_FEATURE_CARD_WRITE:
-        if (fx_z63_debug_write_arm && !fx_z63_debug_write_arm(port, 1))
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_write_arm) && !fx_z63_debug_write_arm(port, 1))
             return Z63_GATE_ERR_ARM;
         break;
     case Z63_FEATURE_3D_LUT:
@@ -316,14 +316,14 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         atomic_store_explicit(&port->nraw.bound, 0u, memory_order_release);
         atomic_store_explicit(&port->nraw.phase, FX_Z63_NRAW_IDLE, memory_order_release);
         atomic_store_explicit(&port->nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
-        if (fx_z63_nraw_hook_reset)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_nraw_hook_reset))
             fx_z63_nraw_hook_reset(port);
         break;
     case Z63_FEATURE_H265_QUALITY:
         fx_z63_h265_hook_reset(port);
         break;
     case Z63_FEATURE_PRO_RES_CTRL:
-        if (fx_z63_prores_master_off)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_master_off))
             fx_z63_prores_master_off(port);
         break;
     case Z63_FEATURE_R3D_NE:
@@ -358,11 +358,11 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         fx_z63_item51_clear_opengate(port);
         break;
     case Z63_FEATURE_DEBUG_BRIDGE:
-        if (fx_z63_debug_revoke)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_revoke))
             fx_z63_debug_revoke(port);
         break;
     case Z63_FEATURE_CARD_WRITE:
-        if (fx_z63_debug_write_arm)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_write_arm))
             (void)fx_z63_debug_write_arm(port, 0);
         break;
     case Z63_FEATURE_WAV_SHUTTER:
@@ -376,7 +376,7 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         }
         break;
     case Z63_FEATURE_RAW_PRECAPTURE:
-        if (z63_svc_raw_precapture_clear &&
+        if (FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_clear) &&
             z63_svc_raw_precapture_clear(port) != FX_OK)
             return Z63_GATE_ERR_ROLLBACK;
         break;
@@ -434,20 +434,20 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
     case Z63_FEATURE_NRAW_TIER:
         atomic_store_explicit(&port->nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
         atomic_store_explicit(&port->item51.nraw_tier, 3u, memory_order_release);
-        if (fx_z63_nraw_hook_reset)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_nraw_hook_reset))
             fx_z63_nraw_hook_reset(port);
         break;
     case Z63_FEATURE_H265_QUALITY:
         fx_z63_h265_hook_reset(port);
         break;
     case Z63_FEATURE_PRO_RES_CTRL:
-        if (fx_z63_prores_master_off)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_master_off))
             fx_z63_prores_master_off(port);
         port->prores_grade = 0u;
         port->prores_captured = 0u;
         port->prores_pending = 0u;
         atomic_store_explicit(&port->prores_deferred, 0u, memory_order_release);
-        if (fx_z63_prores_hook_reset)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_hook_reset))
             fx_z63_prores_hook_reset(port);
         break;
     case Z63_FEATURE_DESQUEEZE:
@@ -470,7 +470,8 @@ static int host_feature_reset(void *ctx, const z63_extension_desc_t *desc)
         break;
     case Z63_FEATURE_BLACKLEVEL:
         atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
-        if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_clear_policy))
+            fx_z63_blacklevel_clear_policy();
         break;
     case Z63_FEATURE_THERMAL_STOP:
         fx_z63_item51_reset_thermal_policy(port);
@@ -880,10 +881,10 @@ int fx_z63_fenestra_gate_set_master(FxZ63PortState *port, int on)
     fx_z63_menu_sync_projection(port);
     if (!on) {
         fx_z63_item51_clear_opengate(port);
-        if (fx_z63_prores_master_off)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_master_off))
             fx_z63_prores_master_off(port);
     }
-    if (!on && fx_z63_debug_revoke)
+    if (!on && FX_WEAK_HOOK_PRESENT(fx_z63_debug_revoke))
         fx_z63_debug_revoke(port);
     return rc;
 }
@@ -929,15 +930,16 @@ int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
         return Z63_GATE_ERR_STATE;
     int rc = z63_fenestra_adapter_restore_factory(&port->fenestra_adapter);
     fx_z63_item51_clear_opengate(port);
-    if (fx_z63_prores_master_off)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_master_off))
         fx_z63_prores_master_off(port);
     fx_z63_desq_hook_reset(port);
     atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
-    if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_clear_policy))
+        fx_z63_blacklevel_clear_policy();
     fx_z63_af_overlay_port_reset(port);
     z63_gate_sync_port_mirrors(port);
     fx_z63_menu_sync_projection(port);
-    if (fx_z63_debug_revoke)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_revoke))
         fx_z63_debug_revoke(port);
     return rc;
 }

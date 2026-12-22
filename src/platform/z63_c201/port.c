@@ -1,10 +1,11 @@
 /* Card Port lifecycle and stock Setup integration. */
+#include "fenestra_weak.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "port.h"
 
 #if !defined(__aarch64__)
-__attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker)
+FX_WEAK_DEF(uint64_t, fx_z63_worker_load_ms, (const FxZ63ModuleWorker *worker))
 {
     (void)worker;
     return 0u;

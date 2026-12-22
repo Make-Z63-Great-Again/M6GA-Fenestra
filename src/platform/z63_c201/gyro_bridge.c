@@ -3,23 +3,23 @@
 #include "port.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
+#include "fenestra_weak.h"
 
 #if !defined(__aarch64__)
 __attribute__((weak)) _Atomic uint32_t fx_z63_gyro_hook_armed;
-__attribute__((weak)) int32_t fx_z63_journal_native_open(const char *path, uint32_t flags,
-                                                         uint32_t attributes)
+FX_WEAK_DEF(int32_t, fx_z63_journal_native_open, (const char *path, uint32_t flags, uint32_t attributes))
 {
     (void)path; (void)flags; (void)attributes; return -1;
 }
-__attribute__((weak)) uint32_t fx_card_boot_close(void *context, int32_t fd)
+FX_WEAK_DEF(uint32_t, fx_card_boot_close, (void *context, int32_t fd))
 {
     (void)context; (void)fd; return UINT32_C(0x80000001);
 }
-__attribute__((weak)) uint32_t fx_z63_journal_native_remove(const char *path)
+FX_WEAK_DEF(uint32_t, fx_z63_journal_native_remove, (const char *path))
 {
     (void)path; return UINT32_C(0x80000001);
 }
-__attribute__((weak)) uint32_t fx_z63_pixel_card_rename(const char *from, const char *to)
+FX_WEAK_DEF(uint32_t, fx_z63_pixel_card_rename, (const char *from, const char *to))
 {
     (void)from; (void)to; return UINT32_C(0x80000001);
 }
@@ -32,7 +32,7 @@ __attribute__((weak)) uint32_t fx_z63_pixel_card_rename(const char *from, const 
 #define FX_Z63_GYRO_OPEN_FD_NONE UINT32_C(0xffffffff)
 #define FX_Z63_GYRO_RAW_PATH_MAX 260u
 
-extern int fx_z63_item51_master(const FxZ63Item51 *) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_item51_master, (const FxZ63Item51 *));
 
 static _Atomic uint32_t g_lock, g_bound, g_owner, g_generation, g_revision;
 static _Atomic uint64_t g_lease;
@@ -411,7 +411,7 @@ static void fill_status(const FxZ63PortState *port, FxZ63GyroStatus *out)
     out->start_ticks = atomic_load_explicit(&gyro->start_ticks, memory_order_acquire);
     out->revision = atomic_load_explicit(&g_revision, memory_order_acquire);
     out->writable = atomic_load_explicit(&gyro->app_ready, memory_order_acquire) &&
-        (!fx_z63_item51_master || fx_z63_item51_master(&port->item51)) ? 1u : 0u;
+        (!FX_WEAK_HOOK_PRESENT(fx_z63_item51_master) || fx_z63_item51_master(&port->item51)) ? 1u : 0u;
     out->enabled = atomic_load_explicit(&gyro->enabled, memory_order_acquire);
     out->app_ready = atomic_load_explicit(&gyro->app_ready, memory_order_acquire);
     out->route_installed =

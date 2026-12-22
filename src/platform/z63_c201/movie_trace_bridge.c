@@ -10,6 +10,7 @@
 #include <stdatomic.h>
 #include <stddef.h>
 #include <limits.h>
+#include "fenestra_weak.h"
 
 #define FX_Z63_MOVIE_STATE_ADDRESS UINT64_C(0xa03d857e0)
 #define FX_Z63_REC_FILE_TYPE_ADDRESS UINT64_C(0xa03f0eee0)
@@ -38,8 +39,7 @@ extern uint32_t fx_z63_stock_directory_close(int32_t);
 extern uint32_t fx_z63_stock_pixel_card_rename(const char *, const char *);
 extern uint32_t fx_z63_stock_card_mkdir(const char *);
 extern uint32_t fx_z63_stock_card_seek64(int32_t, int64_t, uint32_t, uint64_t *);
-extern int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port,
-                                           const char *id) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_fenestra_feature_allowed, (const FxZ63PortState *port, const char *id));
 
 static _Atomic uint32_t g_lock, g_bound, g_owner, g_generation, g_revision;
 static _Atomic uint64_t g_lease;
@@ -78,7 +78,7 @@ static int owner_ok(const FxPlatformOwner *owner, uint64_t token)
 
 static int feature_allowed(const FxZ63PortState *port)
 {
-    return !fx_z63_fenestra_feature_allowed ||
+    return !FX_WEAK_HOOK_PRESENT(fx_z63_fenestra_feature_allowed) ||
         fx_z63_fenestra_feature_allowed(port, "gyro_gcsv") ||
         fx_z63_fenestra_feature_allowed(port, "thermal_stop");
 }

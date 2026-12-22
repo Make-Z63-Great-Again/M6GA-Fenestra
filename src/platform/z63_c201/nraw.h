@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "fenestra_weak.h"
 
 enum { Z63_NRAW_STATUS = FX_Z63_NRAW_STATUS, Z63_NRAW_SET = FX_Z63_NRAW_SET,
        Z63_NRAW_CLEAR = FX_Z63_NRAW_CLEAR };
@@ -39,7 +40,7 @@ typedef struct {
 
 struct FxZ63PortState;
 void fx_z63_nraw_init(FxZ63Nraw *);
-void fx_z63_nraw_hook_reset(struct FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_nraw_hook_reset, (struct FxZ63PortState *));
 FxResult fx_z63_nraw_resource(uint32_t, FxPlatformOwner *, uint64_t, uint64_t *,
                               const FxServiceRequest *, FxServiceReply *);
 uint64_t fx_z63_nraw_budget(uint64_t, uint64_t, uint64_t, uint64_t,

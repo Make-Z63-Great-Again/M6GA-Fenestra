@@ -3,6 +3,7 @@
 #include "boot_timing.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
+#include "fenestra_weak.h"
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 extern FxResult fx_card_port_claim_workers(void);
@@ -29,8 +30,8 @@ int fx_z63_port_admits_modules(void) {
 static int safe_mode_requested(void) {
     /* The dedicated DISP/BACK key is sampled by the stock early input path and
      * is not used by card mount. Platform-specific builds may override this. */
-    extern int fx_card_boot_safe_key_held(void) __attribute__((weak));
-    return fx_card_boot_safe_key_held && fx_card_boot_safe_key_held();
+    FX_WEAK_DECL(int, fx_card_boot_safe_key_held, (void));
+    return FX_WEAK_HOOK_PRESENT(fx_card_boot_safe_key_held) && fx_card_boot_safe_key_held();
 }
 
 static void signal_stop(FxZ63PortState *state) {

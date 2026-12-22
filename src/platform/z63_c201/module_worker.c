@@ -7,6 +7,7 @@
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 #include "fenestra_worker_pace.h"
+#include "fenestra_weak.h"
 
 #if !defined(__aarch64__)
 __attribute__((weak)) const uint8_t *fx_z63_session_package_digest(const FxZ63ModuleSession *session)
@@ -17,7 +18,7 @@ __attribute__((weak)) const uint8_t *fx_z63_session_package_digest(const FxZ63Mo
 #endif
 
 /* Present only in the ProRes-enabled Port build. */
-extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_prores_service, (FxZ63PortState *));
 
 struct FxZ63ModuleWorker {
     _Atomic uint32_t phase,stop,entered,ui_puts,resume_uncertain,runtime_enabled;
@@ -159,8 +160,8 @@ static void run(void *context) {
     FxZ63ModuleWorker *w=context;
     if(!running(w)){finish(w,FX_OK); park_on_target(); return;}
     char native[64]=FX_Z63_PLUGIN_PREFIX,logical[9u+NAME_BYTES]="FENESTRA/";
-    extern int fx_z63_catalog_uses_fallback(void) __attribute__((weak));
-    int use_fb = fx_z63_catalog_uses_fallback ? fx_z63_catalog_uses_fallback() : 0;
+    FX_WEAK_DECL(int, fx_z63_catalog_uses_fallback, (void));
+    int use_fb = FX_WEAK_HOOK_PRESENT(fx_z63_catalog_uses_fallback) ? fx_z63_catalog_uses_fallback() : 0;
     memcpy(logical+9u,w->entry.file,NAME_BYTES);
     if(use_fb) {
         char fallback[64]=FX_Z63_PLUGIN_FALLBACK_PREFIX;
@@ -204,7 +205,7 @@ static void run(void *context) {
     while(running(w)) {
         /* Deferred ProRes restores are handed off here when no service request
          * arrives after a lock timeout or a stop drain. */
-        if (fx_z63_prores_service) fx_z63_prores_service(fx_z63_port_state());
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_service)) fx_z63_prores_service(fx_z63_port_state());
         if(atomic_load_explicit(&w->phase,memory_order_acquire)==FX_Z63_WORKER_FINISHED) {
             if((r=fx_card_boot_wait_ms(0,w->entry.period_ms))!=FX_OK)break;
             continue;

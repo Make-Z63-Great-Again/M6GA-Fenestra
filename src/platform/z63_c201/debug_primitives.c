@@ -22,6 +22,7 @@
 #include "item51_runtime.h"
 #include "log_interlock.h"
 #include "view_assist_runtime.h"
+#include "fenestra_weak.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
 #endif
@@ -31,23 +32,21 @@ extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
 extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
 extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint64_t fx_z63_menu_navigate(uint32_t page);
-extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void) __attribute__((weak));
-extern const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void) __attribute__((weak));
-extern const FxZ63SaveDiag *fx_z63_fn3_save_diag(void) __attribute__((weak));
-extern void fx_z63_dehaze_diag(int *preimage, int *provider, int *error,
-                               uint32_t *strength, const char **route)
-    __attribute__((weak));
+FX_WEAK_DECL(const FxZ63SaveDiag *, fx_z63_fenestra_gate_save_diag, (void));
+FX_WEAK_DECL(const FxZ63SaveDiag *, fx_z63_lut3d_save_diag, (void));
+FX_WEAK_DECL(const FxZ63SaveDiag *, fx_z63_fn3_save_diag, (void));
+FX_WEAK_DECL(void, fx_z63_dehaze_diag, (int *preimage, int *provider, int *error, uint32_t *strength, const char **route));
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
-extern uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *) __attribute__((weak));
-extern uint32_t fx_z63_card_mkdir(const char *) __attribute__((weak));
-extern uint32_t fx_z63_directory_open(const char *, int32_t *) __attribute__((weak));
-extern uint32_t fx_z63_directory_next(int32_t, void *) __attribute__((weak));
-extern uint32_t fx_z63_directory_close(int32_t) __attribute__((weak));
-extern int fx_z63_card_write_power_ok(void) __attribute__((weak));
-extern int fx_z63_ui_tap_preimage_ok(void) __attribute__((weak));
-extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t action) __attribute__((weak));
-extern uint32_t fx_z63_nvm_metric(uint32_t) __attribute__((weak));
-extern uint32_t fx_z63_nvm_status(int) __attribute__((weak));
+FX_WEAK_DECL(uint32_t, fx_z63_card_seek64, (int32_t, int64_t, uint32_t, uint64_t *));
+FX_WEAK_DECL(uint32_t, fx_z63_card_mkdir, (const char *));
+FX_WEAK_DECL(uint32_t, fx_z63_directory_open, (const char *, int32_t *));
+FX_WEAK_DECL(uint32_t, fx_z63_directory_next, (int32_t, void *));
+FX_WEAK_DECL(uint32_t, fx_z63_directory_close, (int32_t));
+FX_WEAK_DECL(int, fx_z63_card_write_power_ok, (void));
+FX_WEAK_DECL(int, fx_z63_ui_tap_preimage_ok, (void));
+FX_WEAK_DECL(int, fx_z63_ui_tap_inject, (uint32_t norm_x, uint32_t norm_y, uint32_t action));
+FX_WEAK_DECL(uint32_t, fx_z63_nvm_metric, (uint32_t));
+FX_WEAK_DECL(uint32_t, fx_z63_nvm_status, (int));
 
 #define DEBUG_DIAG_PATH FX_Z63_CONFIG_DIR "\\DIAG.TXT"
 /* 8.3 short name: the stock open path has no long-name alias on exFAT. */
@@ -242,8 +241,8 @@ static uint32_t probe_remote_key(void *context, uint32_t code, uint32_t *mask) {
         return FX_Z63_DEBUG_INTEGRITY;
     ((set_fn)(uintptr_t)FX_Z63_DEBUG_EVENT_SET_FN)(group, selected);
 #else
-    extern int fx_z63_test_debug_key(uint32_t mask) __attribute__((weak));
-    if (!fx_z63_test_debug_key || !fx_z63_test_debug_key(selected))
+    FX_WEAK_DECL(int, fx_z63_test_debug_key, (uint32_t mask));
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_test_debug_key) || !fx_z63_test_debug_key(selected))
         return FX_Z63_DEBUG_NOT_READY;
 #endif
     return FX_Z63_DEBUG_OK;
@@ -739,12 +738,12 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                           atomic_load_explicit(&state->worker_count, memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_save(buf, cap, pos, "gate_save",
-                           fx_z63_fenestra_gate_save_diag ?
+                           FX_WEAK_HOOK_PRESENT(fx_z63_fenestra_gate_save_diag) ?
                            fx_z63_fenestra_gate_save_diag() : 0);
     pos = diag_append_save(buf, cap, pos, " lut_save",
-                           fx_z63_lut3d_save_diag ? fx_z63_lut3d_save_diag() : 0);
+                           FX_WEAK_HOOK_PRESENT(fx_z63_lut3d_save_diag) ? fx_z63_lut3d_save_diag() : 0);
     pos = diag_append_save(buf, cap, pos, " fn3_save",
-                           fx_z63_fn3_save_diag ? fx_z63_fn3_save_diag() : 0);
+                           FX_WEAK_HOOK_PRESENT(fx_z63_fn3_save_diag) ? fx_z63_fn3_save_diag() : 0);
     pos = diag_append_str(buf, cap, pos, " menu_reason=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->menu_install_reason,
@@ -757,10 +756,10 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->app_ready, memory_order_acquire));
     {
-        extern uint32_t fx_z63_port_app_ready_src(void) __attribute__((weak));
+        FX_WEAK_DECL(uint32_t, fx_z63_port_app_ready_src, (void));
         pos = diag_append_str(buf, cap, pos, " ar_src=");
         pos = diag_append_u32(buf, cap, pos,
-                              fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u);
+                              FX_WEAK_HOOK_PRESENT(fx_z63_port_app_ready_src) ? fx_z63_port_app_ready_src() : 0u);
     }
     /* Readiness evidence, so one DIAG read settles which source fired and
      * what the Port saw: APP_READY ms, Sysc event ids 0..127 as a mask, the
@@ -768,9 +767,9 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " t_ready=");
     pos = diag_append_u32(buf, cap, pos, state->boot_app_ready_ms);
     {
-        extern void fx_z63_port_sysc_seen(uint32_t[4]) __attribute__((weak));
-        extern uint32_t fx_z63_port_sysc_event_count(void) __attribute__((weak));
-        if (fx_z63_port_sysc_seen) {
+        FX_WEAK_DECL(void, fx_z63_port_sysc_seen, (uint32_t[4]));
+        FX_WEAK_DECL(uint32_t, fx_z63_port_sysc_event_count, (void));
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_port_sysc_seen)) {
             uint32_t seen[4] = {0};
             fx_z63_port_sysc_seen(seen);
             pos = diag_append_str(buf, cap, pos, " sysc=");
@@ -779,7 +778,7 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
             pos = diag_append_hex32(buf, cap, pos, seen[1]);
             pos = diag_append_hex32(buf, cap, pos, seen[0]);
         }
-        if (fx_z63_port_sysc_event_count) {
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_port_sysc_event_count)) {
             pos = diag_append_str(buf, cap, pos, " sysc_n=");
             pos = diag_append_u32(buf, cap, pos, fx_z63_port_sysc_event_count());
         }
@@ -788,8 +787,8 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->menu_retry_ticks, memory_order_relaxed));
     {
-        extern void fx_z63_startup_diag(FxZ63StartupDiag *) __attribute__((weak));
-        if (fx_z63_startup_diag) {
+        FX_WEAK_DECL(void, fx_z63_startup_diag, (FxZ63StartupDiag *));
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_startup_diag)) {
             FxZ63StartupDiag sd;
             fx_z63_startup_diag(&sd);
             pos = diag_append_str(buf, cap, pos, " start=");
@@ -889,17 +888,17 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, " pc_refuse_why=");
     pos = diag_append_u32(buf, cap, pos, state->precapture.last_refused);
     {
-        extern void fx_z63_pc_diag(const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
-        extern void fx_z63_pc_diag_ex(uint32_t out[9]) __attribute__((weak));
+        FX_WEAK_DECL(void, fx_z63_pc_diag, (const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *));
+        FX_WEAK_DECL(void, fx_z63_pc_diag_ex, (uint32_t out[9]));
         uint32_t pv = 0u, fm = 3u, mc = 0u;
-        if (fx_z63_pc_diag) fx_z63_pc_diag(state, &pv, &fm, &mc);
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_diag)) fx_z63_pc_diag(state, &pv, &fm, &mc);
         pos = diag_append_str(buf, cap, pos, " plan_valid=");
         pos = diag_append_u32(buf, cap, pos, pv);
         pos = diag_append_str(buf, cap, pos, " frame_mode=");
         pos = diag_append_u32(buf, cap, pos, fm);
         pos = diag_append_str(buf, cap, pos, " pc_mark_calls=");
         pos = diag_append_u32(buf, cap, pos, mc);
-        if (fx_z63_pc_diag_ex) {
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_diag_ex)) {
             uint32_t ex[9] = {0};
             fx_z63_pc_diag_ex(ex);
             pos = diag_append_str(buf, cap, pos, " admit_calls=");
@@ -922,8 +921,8 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
             pos = diag_append_u32(buf, cap, pos, ex[8]);
         }
         {
-            extern void fx_z63_pc_strip_diag(uint32_t out[4]) __attribute__((weak));
-            if (fx_z63_pc_strip_diag) {
+            FX_WEAK_DECL(void, fx_z63_pc_strip_diag, (uint32_t out[4]));
+            if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_strip_diag)) {
                 uint32_t st[4] = {0};
                 fx_z63_pc_strip_diag(st);
                 pos = diag_append_str(buf, cap, pos, " strip=");
@@ -979,12 +978,12 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_str(buf, cap, pos, "\n");
     }
     {
-        extern void z63_menu2_reg_stats(uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
-        extern void fx_z63_menu_cat_stats(const FxZ63PortState *, uint32_t[4], uint32_t[4]) __attribute__((weak));
+        FX_WEAK_DECL(void, z63_menu2_reg_stats, (uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *));
+        FX_WEAK_DECL(void, fx_z63_menu_cat_stats, (const FxZ63PortState *, uint32_t[4], uint32_t[4]));
         uint32_t m_ok = 0u, m_fail = 0u, m_last = 0u, m_lfail = 0u, m_use = 0u;
         uint32_t cat[4] = {0}, decl[4] = {0};
-        if (z63_menu2_reg_stats) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
-        if (fx_z63_menu_cat_stats) fx_z63_menu_cat_stats(state, cat, decl);
+        if (FX_WEAK_HOOK_PRESENT(z63_menu2_reg_stats)) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_menu_cat_stats)) fx_z63_menu_cat_stats(state, cat, decl);
         pos = diag_append_str(buf, cap, pos, "menu2_diag rows=");
         pos = diag_append_u32(buf, cap, pos, m_use);
         pos = diag_append_str(buf, cap, pos, " reg=");
@@ -1076,7 +1075,7 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         int dehaze_preimage = 0, dehaze_provider = 0, dehaze_error = 0;
         uint32_t dehaze_strength = 0u;
         const char *dehaze_route = "unknown";
-        if (fx_z63_dehaze_diag)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_dehaze_diag))
             fx_z63_dehaze_diag(&dehaze_preimage, &dehaze_provider, &dehaze_error,
                                &dehaze_strength, &dehaze_route);
         pos = diag_append_str(buf, cap, pos, "dehaze=");
@@ -1178,9 +1177,9 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                           atomic_load_explicit(&state->item51.prores_og_container_hits,
                                                memory_order_relaxed));
     {
-        extern void fx_z63_opengate_classify_diag(uint32_t out[5]) __attribute__((weak));
+        FX_WEAK_DECL(void, fx_z63_opengate_classify_diag, (uint32_t out[5]));
         uint32_t cls[5] = {0};
-        if (fx_z63_opengate_classify_diag) fx_z63_opengate_classify_diag(cls);
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_opengate_classify_diag)) fx_z63_opengate_classify_diag(cls);
         pos = diag_append_str(buf, cap, pos, "\nog_cls=");
         pos = diag_append_u32(buf, cap, pos, cls[0]);
         pos = diag_append_str(buf, cap, pos, ":");
@@ -1193,8 +1192,8 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos, cls[4]);
     }
     {
-        extern uint32_t fx_z63_worker_heap_reserved(void) __attribute__((weak));
-        uint32_t hres = fx_z63_worker_heap_reserved ? fx_z63_worker_heap_reserved() : 0u;
+        FX_WEAK_DECL(uint32_t, fx_z63_worker_heap_reserved, (void));
+        uint32_t hres = FX_WEAK_HOOK_PRESENT(fx_z63_worker_heap_reserved) ? fx_z63_worker_heap_reserved() : 0u;
         pos = diag_append_str(buf, cap, pos, "\nheap_reserved=");
         pos = diag_append_u32(buf, cap, pos, hres);
         pos = diag_append_str(buf, cap, pos, "/");
@@ -1206,8 +1205,8 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_str(buf, cap, pos, " font_active=");
         pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->font_active, memory_order_acquire));
         {
-            extern void fx_z63_assets_font_open_diag(uint32_t out[3]) __attribute__((weak));
-            if (fx_z63_assets_font_open_diag) {
+            FX_WEAK_DECL(void, fx_z63_assets_font_open_diag, (uint32_t out[3]));
+            if (FX_WEAK_HOOK_PRESENT(fx_z63_assets_font_open_diag)) {
                 uint32_t fo[3] = {0};
                 fx_z63_assets_font_open_diag(fo);
                 pos = diag_append_str(buf, cap, pos, " font_open=");
@@ -1420,7 +1419,7 @@ static int native_stat(void *ctx, const char *rel, uint64_t *size) {
     int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
     if (fd < 0) return 1;
     uint64_t total = 0u;
-    if (fx_z63_card_seek64) {
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_card_seek64)) {
         if (!fx_z63_card_seek64(fd, 0, 2u, &total)) {
             (void)fx_card_boot_close(0, fd);
             return -1;
@@ -1453,7 +1452,7 @@ static int native_read_at(void *ctx, const char *rel, uint64_t offset, uint8_t *
     uint64_t size = 0u;
     uint32_t copied = 0u;
     int result = 0;
-    if (fx_z63_card_seek64) {
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_card_seek64)) {
         if (!fx_z63_card_seek64(fd, 0, 2u, &size)) { result = -1; }
         else if (length && offset < size) {
             uint64_t pos = 0u;
@@ -1565,15 +1564,15 @@ static int native_ensure_dir(void *ctx, const char *rel) {
     (void)ctx;
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(rel, path, sizeof(path))) return -1;
-    if (fx_z63_directory_open && fx_z63_directory_close) {
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_directory_open) && FX_WEAK_HOOK_PRESENT(fx_z63_directory_close)) {
         int32_t directory = -1;
         if (fx_z63_directory_open(path, &directory) == 0u && directory >= 0) {
             (void)fx_z63_directory_close(directory);
             return 0;
         }
     }
-    if (fx_z63_card_mkdir) (void)fx_z63_card_mkdir(path);
-    if (fx_z63_directory_open && fx_z63_directory_close) {
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_card_mkdir)) (void)fx_z63_card_mkdir(path);
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_directory_open) && FX_WEAK_HOOK_PRESENT(fx_z63_directory_close)) {
         int32_t directory = -1;
         if (fx_z63_directory_open(path, &directory) == 0u && directory >= 0) {
             (void)fx_z63_directory_close(directory);
@@ -1587,7 +1586,7 @@ static int native_list_dir(void *ctx, const char *dir, uint32_t index,
                            char *name, uint32_t name_capacity, uint64_t *size,
                            uint32_t *is_dir) {
     (void)ctx;
-    if (!fx_z63_directory_open || !fx_z63_directory_next || !fx_z63_directory_close)
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_directory_open) || !FX_WEAK_HOOK_PRESENT(fx_z63_directory_next) || !FX_WEAK_HOOK_PRESENT(fx_z63_directory_close))
         return -1;
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(dir && dir[0] ? dir : "", path, sizeof(path))) return -1;
@@ -1675,7 +1674,7 @@ static uint32_t native_mutation_gate(void *ctx) {
         !atomic_load_explicit(&state->app_ready, memory_order_acquire))
         return FX_Z63_DEBUG_NOT_READY;
     if (fx_z63_item51_record_busy()) return FX_Z63_DEBUG_BUSY;
-    if (fx_z63_card_write_power_ok && !fx_z63_card_write_power_ok())
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_card_write_power_ok) && !fx_z63_card_write_power_ok())
         return FX_Z63_DEBUG_LOW_POWER;
     return FX_Z63_DEBUG_OK;
 }
@@ -2043,9 +2042,9 @@ static uint32_t probe_ui_tap(void *context, uint32_t norm_x, uint32_t norm_y,
     FxZ63PortState *state = context;
     if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
     /* C2.01 touch injection address is intentionally unconfirmed. Never call blindly. */
-    if (!fx_z63_ui_tap_preimage_ok || !fx_z63_ui_tap_preimage_ok())
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_ui_tap_preimage_ok) || !fx_z63_ui_tap_preimage_ok())
         return FX_Z63_DEBUG_UNSUPPORTED;
-    if (!fx_z63_ui_tap_inject || !fx_z63_ui_tap_inject(norm_x, norm_y, action))
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_ui_tap_inject) || !fx_z63_ui_tap_inject(norm_x, norm_y, action))
         return FX_Z63_DEBUG_INTEGRITY;
     out->norm_x = norm_x;
     out->norm_y = norm_y;
@@ -2087,7 +2086,7 @@ static uint32_t probe_ui_state(void *context, FxZ63DebugUiState *out) {
     out->armed_mask = (uint32_t)state->fenestra_armed_mask;
     out->preimage_ok = state->debug.preimage_ok;
     out->flags = (has_menu && menu.installed ? FX_Z63_DEBUG_UI_FLAG_MENU_INSTALLED : 0u) |
-                 ((fx_z63_ui_tap_preimage_ok && fx_z63_ui_tap_preimage_ok())
+                 ((FX_WEAK_HOOK_PRESENT(fx_z63_ui_tap_preimage_ok) && fx_z63_ui_tap_preimage_ok())
                       ? FX_Z63_DEBUG_UI_FLAG_TAP_CONFIRMED
                       : 0u) |
                  (state->debug.preimage_ok ? FX_Z63_DEBUG_UI_FLAG_GOTO_CONFIRMED : 0u) |

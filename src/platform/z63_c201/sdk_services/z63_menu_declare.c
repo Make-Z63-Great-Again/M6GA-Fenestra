@@ -5,6 +5,7 @@
 #include "z63_menu_ids.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
+#include "fenestra_weak.h"
 
 /* Text bank: 6 IDs per slot (title, help, 4 options) right after the Port's
  * own TEXT_BANK_END. menu.c grows the native text bank to z63_menu2_text_end()
@@ -409,8 +410,8 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
     project_ext(port, slot);
     z63_menu2_sync(port);
     if (radio_changed) {
-        extern void fx_z63_menu_radio_sync(FxZ63PortState *, uint32_t) __attribute__((weak));
-        if (fx_z63_menu_radio_sync)
+        FX_WEAK_DECL(void, fx_z63_menu_radio_sync, (FxZ63PortState *, uint32_t));
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_menu_radio_sync))
             fx_z63_menu_radio_sync(port, slot->owner);
     }
     return FX_OK;

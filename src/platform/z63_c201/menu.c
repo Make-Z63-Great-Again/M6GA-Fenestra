@@ -25,6 +25,7 @@
 #include "sdk_services/z63_menu_internal.h"
 #include "sdk_services/z63_menu_declare.h"
 #include "../../card_boot_native.h"
+#include "fenestra_weak.h"
 
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
 
@@ -172,11 +173,11 @@ extern uintptr_t fx_test_z63_stock_descriptor(void);
 extern const FxNativeEvent *fx_test_z63_stock_navigation(void);
 extern _Atomic uintptr_t *fx_test_z63_font_root(void);
 extern _Atomic uintptr_t *fx_test_z63_attribute_root(void);
-extern const FxNativePage *fx_test_z63_video_page(void) __attribute__((weak));
-extern const FxNativeDescriptor *fx_test_z63_video_descriptor(void) __attribute__((weak));
-extern const FxNativePage *fx_test_z63_monitor_page(void) __attribute__((weak));
-extern const FxNativeDescriptor *fx_test_z63_monitor_descriptor(void) __attribute__((weak));
-extern const FxNativeEvent *fx_test_z63_monitor_row29_events(void) __attribute__((weak));
+FX_WEAK_DECL(const FxNativePage *, fx_test_z63_video_page, (void));
+FX_WEAK_DECL(const FxNativeDescriptor *, fx_test_z63_video_descriptor, (void));
+FX_WEAK_DECL(const FxNativePage *, fx_test_z63_monitor_page, (void));
+FX_WEAK_DECL(const FxNativeDescriptor *, fx_test_z63_monitor_descriptor, (void));
+FX_WEAK_DECL(const FxNativeEvent *, fx_test_z63_monitor_row29_events, (void));
 extern uint32_t fx_test_z63_file_type;
 static FxNativePage *setup(void) { return fx_test_z63_setup_page(); }
 static uintptr_t stock_descriptor_addr(void) { return fx_test_z63_stock_descriptor(); }
@@ -1517,17 +1518,17 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         sound = 0;
     }
 #else
-    if (fx_test_z63_video_page && fx_test_z63_video_descriptor) {
+    if (FX_WEAK_HOOK_PRESENT(fx_test_z63_video_page) && FX_WEAK_HOOK_PRESENT(fx_test_z63_video_descriptor)) {
         video = fx_test_z63_video_page();
         video_descriptor = fx_test_z63_video_descriptor();
     }
-    if (fx_test_z63_monitor_page && fx_test_z63_monitor_descriptor) {
+    if (FX_WEAK_HOOK_PRESENT(fx_test_z63_monitor_page) && FX_WEAK_HOOK_PRESENT(fx_test_z63_monitor_descriptor)) {
         monitor = fx_test_z63_monitor_page();
         monitor_descriptor = fx_test_z63_monitor_descriptor();
         if (monitor && monitor_descriptor) {
             monitor_rows = (const FxNativeRow *)monitor_descriptor->rows;
             monitor_events = (const uintptr_t *)monitor_descriptor->events;
-            if (fx_test_z63_monitor_row29_events)
+            if (FX_WEAK_HOOK_PRESENT(fx_test_z63_monitor_row29_events))
                 monitor_row29 = fx_test_z63_monitor_row29_events();
         }
     }
@@ -1913,8 +1914,8 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     if (page == SETUP_PAGE) {
         FxZ63PortState *owner = fx_z63_port_state();
         if (owner) {
-            extern void fx_z63_port_request_late_app_ready(uint32_t) __attribute__((weak));
-            if (fx_z63_port_request_late_app_ready &&
+            FX_WEAK_DECL(void, fx_z63_port_request_late_app_ready, (uint32_t));
+            if (FX_WEAK_HOOK_PRESENT(fx_z63_port_request_late_app_ready) &&
                 !atomic_load_explicit(&owner->app_ready, memory_order_acquire))
                 fx_z63_port_request_late_app_ready(3u);
             fx_z63_menu_install(owner);

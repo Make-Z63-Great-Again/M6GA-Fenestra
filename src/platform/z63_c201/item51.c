@@ -2,12 +2,13 @@
 #include "port.h"
 #include "record_session.h"
 #include "sdk_services/z63_af_overlay.h"
+#include "fenestra_weak.h"
 
-extern void fx_z63_af_overlay_port_reset(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_af_overlay_port_reset, (FxZ63PortState *));
 
 #define FX_Z63_MOVIE_STATE_ADDRESS UINT64_C(0xa03d857e0)
 
-extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_blacklevel_clear_policy, (void));
 
 #if defined(__aarch64__)
 static uint32_t movie_state(void) {
@@ -45,8 +46,9 @@ int fx_z63_item51_toggle_master(FxZ63PortState *port) {
                           memory_order_release);
     if (current == FX_Z63_MASTER_ON) {
         atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
-        if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
-        if (fx_z63_af_overlay_port_reset)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_clear_policy))
+            fx_z63_blacklevel_clear_policy();
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_af_overlay_port_reset))
             fx_z63_af_overlay_port_reset(port);
         else
             atomic_store_explicit(&port->item51.af_overlay, 0u, memory_order_release);

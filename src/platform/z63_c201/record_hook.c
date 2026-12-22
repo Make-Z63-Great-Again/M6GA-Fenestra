@@ -11,9 +11,10 @@
 #include "item51.h"
 #include "fenestra_memory.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_weak.h"
 
 /* Present only in the ProRes-enabled Port build. */
-extern void fx_z63_prores_stop_drained(FxZ63PortState *, uint32_t) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_prores_stop_drained, (FxZ63PortState *, uint32_t));
 
 #ifdef FX_Z63_RECORD_HOST
 extern uintptr_t fx_z63_record_host_slot_word, fx_z63_record_host_base_word;
@@ -627,7 +628,7 @@ uint64_t fx_z63_record_release(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a
                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint64_t result = fx_z63_record_stock_release();
     FxZ63PortState *port = fx_z63_port_state();
-    if (fx_z63_prores_stop_drained)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_stop_drained))
         fx_z63_prores_stop_drained(port, rec_ld32((uintptr_t)REC_MOVIE_STATE));
     if (!port) return result;
     if (!rec_lock_take(port)) return result;

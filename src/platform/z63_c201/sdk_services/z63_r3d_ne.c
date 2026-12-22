@@ -8,10 +8,11 @@
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "fenestra_weak.h"
 
 extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
 extern uint32_t fx_z63_video_native_set(uint32_t, uint32_t);
-extern void fx_z63_r3d_ne_record_result(uint32_t result) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_r3d_ne_record_result, (uint32_t result));
 
 static _Atomic uint32_t s_r3d_revision;
 
@@ -24,7 +25,7 @@ static void r3d_copy(void *dst, const void *src, size_t bytes)
 
 static void r3d_record(uint32_t result)
 {
-    if (fx_z63_r3d_ne_record_result)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_r3d_ne_record_result))
         fx_z63_r3d_ne_record_result(result);
 }
 
