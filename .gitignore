@@ -8,3 +8,4 @@ __pycache__/
 *.zplugin
 .venv/
 AGENTS.host.md
+.DS_Store

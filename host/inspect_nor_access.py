@@ -8,6 +8,11 @@ import struct
 
 BASE = 0x40160000
 PROFILES = {
+    'z63-c201': dict(synchronous_family=True,
+                     mutex=0xa03054d58, create_call=0x40ca80c4, create_target=0x40185064,
+                     lock=0x401854ac, try_lock=0x40185788, unlock=0x40185d18,
+                     post=0x40ca831c, completion_wait=0x40ca835c,
+                     requests=(0x40ca8220, 0x40ca847c, 0x40ca8578, 0x40ca8628)),
     'z63-c202': dict(synchronous_family=True,
                      mutex=0xa03054d58, create_call=0x40ca80c4, create_target=0x40185064,
                      lock=0x401854ac, try_lock=0x40185788, unlock=0x40185d18,
