@@ -48,7 +48,8 @@ A:\FENESTRA\
   PORTS\P_236BBD.BIN               # C2.01 Port
   B_236BBD.FLG                     # 启动激活标记
   S_236BBD.0 / S_236BBD.1          # 启动日志 A/B
-  FONTS\ZH_CN.HIF                  # 可选中文 HIF（MiSans）
+  FONTS\ZH_CN.HIF                  # 可选中文 HIF（MiSans），相机读这一份；出包时由 tools/subset_hif.py 裁出
+  FONTS\ZH_FULL.HIF                # 裁剪前的完整字库，相机不读；加了插件或中文文件名后用它重新裁剪
   *.wlm                            # EL0 插件
 ```
 

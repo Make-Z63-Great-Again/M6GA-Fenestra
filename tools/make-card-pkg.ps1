@@ -16,6 +16,8 @@ param(
 
     [string]$Luts,
 
+    # Keep the whole ZH_CN.HIF instead of cutting it down to the characters in use.
+    [switch]$FullFont,
     [ValidateRange(1, 256)]
     [int]$Jobs = [Environment]::ProcessorCount
 )
@@ -528,6 +530,14 @@ if ($lutsFull) {
     foreach ($item in Get-ChildItem -LiteralPath $lutsFull -Force) {
         Copy-Item -LiteralPath $item.FullName -Destination $outLuts -Recurse -Force
     }
+}
+
+# Last, so that the names of all files in the package are seen too.
+if (-not $FullFont) {
+    Invoke-NativeLogged -Name 'font subset' -Exe $Python -Arguments @(
+        '-B', (Join-Path $script:WorktreeFull 'tools\subset_hif.py'), '--dir', $outFen,
+        '--eg', $StockEg, '--source', $script:WorktreeFull
+    ) -LogPath (Join-Path $logDir 'font-subset.log')
 }
 
 $testingSource = Join-Path $script:WorktreeFull 'TESTING.md'

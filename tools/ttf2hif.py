@@ -14,8 +14,6 @@ from pathlib import Path
 import struct
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from fontTools.ttLib import TTFont
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MISANS_PATH = REPO_ROOT / "fonts" / "MiSans-Regular.ttf"
 DEFAULT_TTF_PATH = DEFAULT_MISANS_PATH
@@ -525,6 +523,8 @@ def build_zh_cn_hif(
     preserve_hif_path: Optional[Path] = None,
 ) -> dict:
     """Build ZH_CN.HIF and return statistics."""
+    from fontTools.ttLib import TTFont  # only converting needs it; subset_hif.py uses the rest without
+
     if not math.isfinite(x_scale) or x_scale <= 0:
         raise ValueError("x_scale must be finite and positive")
     stock_cp_gid, stock_blobs = extract_stock_fid2(eg_path)
