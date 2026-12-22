@@ -1574,10 +1574,6 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_str(buf, cap, pos, ":");
         pos = diag_append_hex32(buf, cap, pos,
                                 atomic_load_explicit(&state->gate_en_mask_seen, memory_order_relaxed));
-        pos = diag_append_str(buf, cap, pos, " late_open=");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->late_open_ms[0], memory_order_relaxed));
-        pos = diag_append_str(buf, cap, pos, ":");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->late_open_ms[1], memory_order_relaxed));
         pos = diag_append_str(buf, cap, pos, " en_mask=");
         pos = diag_append_hex32(buf, cap, pos,
                                 (uint32_t)state->fenestra_adapter.gate.enabled_mask);

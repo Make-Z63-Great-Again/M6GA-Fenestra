@@ -102,22 +102,6 @@ static void write_boot_files(FxZ63PortState *state) {
 
 static int port_ready(FxZ63PortState *state);
 
-/* Opening a file takes ~0.3 s during boot. The same open 30 s later, twice,
- * tells a busy start from a fixed cost of the stock file service (DIAG.TXT). */
-static void measure_late_open(FxZ63PortState *state) {
-    if (!fx_card_port_card_mounted() || fx_card_port_boot_aborted() ||
-        (fx_z63_port_card_quiet && fx_z63_port_card_quiet(state)) ||
-        (fx_z63_item51_record_busy && fx_z63_item51_record_busy())) return;
-    for (uint32_t i = 0u; i < 2u; ++i) {
-        const uint64_t began = fx_card_boot_clock_ms(0);
-        const int32_t fd = fx_card_boot_open(0, FX_Z63_CONFIG_DIR "\\GATE.CFG", FX_TEXT_READ);
-        const uint32_t ms = (uint32_t)(fx_card_boot_clock_ms(0) - began);
-        if (fd < 0) return;
-        (void)fx_card_boot_close(0, fd);
-        atomic_store_explicit(&state->late_open_ms[i], ms + 1u, memory_order_relaxed);
-    }
-}
-
 
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
@@ -197,7 +181,6 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         if (!s_diag_30s_done && state->boot_app_ready_ms &&
             now >= (uint64_t)state->boot_app_ready_ms + 30000u) {
             s_diag_30s_done = 1u;
-            measure_late_open(state);
             s_last_diag_sig = sig;
             s_last_diag_ms = now;
             atomic_fetch_or_explicit(&state->boot_files_pending, 4u, memory_order_release);
