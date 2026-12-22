@@ -18,7 +18,10 @@
 .type \name,%function
 \name:
     ldp x16, x17, [sp], #16
-    stp x29, x30, [sp, #-0xB0]!
+    /* 0x100: x29/x30, x0-x17, nzcv and x19-x28. Every register slot is
+     * 0x10 + 8 * reg, which is also the og_set result slot, so x20 and
+     * x23 land in the frame like the caller-saved registers. */
+    stp x29, x30, [sp, #-0x100]!
     stp x0, x1, [sp, #0x10]
     stp x2, x3, [sp, #0x20]
     stp x4, x5, [sp, #0x30]
@@ -30,6 +33,11 @@
     stp x16, x17, [sp, #0x90]
     mrs x16, nzcv
     str x16, [sp, #0xA0]
+    stp x19, x20, [sp, #0xA8]
+    stp x21, x22, [sp, #0xB8]
+    stp x23, x24, [sp, #0xC8]
+    stp x25, x26, [sp, #0xD8]
+    stp x27, x28, [sp, #0xE8]
 .endm
 
 .macro og_set reg, stock, open, size
@@ -52,7 +60,12 @@
     ldp x12, x13, [sp, #0x70]
     ldp x14, x15, [sp, #0x80]
     ldp x16, x17, [sp, #0x90]
-    ldp x29, x30, [sp], #0xB0
+    ldp x19, x20, [sp, #0xA8]
+    ldp x21, x22, [sp, #0xB8]
+    ldp x23, x24, [sp, #0xC8]
+    ldp x25, x26, [sp, #0xD8]
+    ldp x27, x28, [sp, #0xE8]
+    ldp x29, x30, [sp], #0x100
     b \target
 .size \name, .-\name
 .endm
