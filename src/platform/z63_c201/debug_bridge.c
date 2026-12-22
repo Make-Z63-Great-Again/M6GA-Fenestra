@@ -353,8 +353,9 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
                 keep_enabled && (enforced ? write_feature
                                           : state->debug.write_enabled != 0u);
             if (keep_enabled) {
-                /* C2.01 has no module UI: the gate arm is the explicit enable.
-                 * Card write stays tied to its own separate menu switch. */
+                /* C2.01 has no module UI: the merged Developer Mode menu switch
+                 * arms both debug bridge (24) and card write (31); keep
+                 * write_enabled gated on bit 31 for internal consistency. */
                 state->debug.enabled = 1u;
                 state->debug.write_enabled = keep_write ? 1u : 0u;
                 fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
