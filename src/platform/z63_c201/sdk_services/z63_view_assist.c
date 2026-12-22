@@ -14,7 +14,9 @@ extern const uint16_t fx_z63_slog3_curve[229];
 extern const uint16_t fx_z63_log3g10_curve[229];
 
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
-extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value) __attribute__((weak));
+#if defined(__aarch64__)
+extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value);
+#endif
 extern const uint8_t *z63_svc_video_color_view_assist_record(
     uint32_t *bytes, uint32_t *generation) __attribute__((weak));
 
@@ -384,10 +386,13 @@ static _Atomic uint32_t s_va_rej_ms = UINT32_MAX;
 
 static uint32_t va_read_ctx_key(void)
 {
+#if defined(__aarch64__)
     uint32_t ctx = UINT32_MAX;
-    if (fx_z63_color_read_setting)
-        (void)fx_z63_color_read_setting(UINT32_C(0x06000016), &ctx);
+    (void)fx_z63_color_read_setting(UINT32_C(0x06000016), &ctx);
     return ctx;
+#else
+    return UINT32_MAX;
+#endif
 }
 
 static uint32_t va_read_movie_state(void)
