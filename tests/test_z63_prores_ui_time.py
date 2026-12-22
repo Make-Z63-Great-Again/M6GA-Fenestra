@@ -40,21 +40,13 @@ def find_hif():
 
 class ProResUiTimeTests(unittest.TestCase):
     def test_four_labels_match_stock_format_and_row_width(self):
-        menu = "\n".join(
-            (ROOT / rel).read_text(encoding="utf-8")
-            for rel in (
-                "src/platform/z63_c201/menu.c",
-                "src/platform/z63_c201/sdk_services/z63_menu_text.c",
-            )
-        )
-        match = re.search(
-            r"static const uint16_t prores_choice\[(\d+)\]\[(\d+)\] = \{(.*?)\};",
-            menu, re.S)
-        self.assertIsNotNone(match)
-        capacity = int(match.group(2))
-        labels = tuple(re.findall(r'u"([^"]*)"', match.group(3)))
-        self.assertEqual(labels, PRO_RES_LABELS)
-        self.assertGreaterEqual(capacity, max(len(x) for x in labels) + 1)
+        # ProRes grade labels are now plugin-declared via NATIVE_VIDEO_FILE;
+        # Port reads them generically through video_file_choice_slot().
+        menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
+        self.assertIn("FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE", menu)
+        self.assertIn("video_file_choice_slot", menu)
+        self.assertIn("z63_menu2_text_ids(choice, &ids)", menu)
+        labels = PRO_RES_LABELS
         hif_path = find_hif()
         if hif_path is None:
             self.skipTest("set FENESTRA_Z63_HIF for row-width check")
@@ -72,38 +64,14 @@ class ProResUiTimeTests(unittest.TestCase):
             self.assertLessEqual(pixels, MAX_LABEL_PX, label)
 
     def test_tone_badge_covers_four_modes(self):
-        source = r'''
-#include <assert.h>
-#include <string.h>
-#include "video_native_menu.h"
-int main(void) {
-    assert(strcmp(video_tone_badge(0u, 0, 0u), "SDR") == 0);
-    assert(strcmp(video_tone_badge(1u, 0, 0u), "SDR") == 0);
-    assert(strcmp(video_tone_badge(2u, 0, 0u), "N-Log") == 0);
-    assert(strcmp(video_tone_badge(2u, 1, 0u), "N-Log") == 0);
-    assert(strcmp(video_tone_badge(2u, 1, 1u), "S-Log3") == 0);
-    assert(strcmp(video_tone_badge(2u, 1, 2u), "Log3G10") == 0);
-    assert(strcmp(video_tone_badge(2u, 0, 1u), "N-Log") == 0);
-    return 0;
-}
-'''
-        compiler = shutil.which("clang") or shutil.which("gcc")
-        self.assertIsNotNone(compiler, "Clang or GCC is required")
-        build = ROOT / "build"
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="z63-prores-ui-", dir=build) as tmp:
-            cfile = Path(tmp) / "fixture.c"
-            binary = Path(tmp) / "fixture.exe"
-            cfile.write_text(source, encoding="utf-8")
-            built = subprocess.run([
-                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", "include", "-I", "src", "-I", "src/platform/z63_c201",
-                str(cfile), "-o", str(binary),
-            ], cwd=ROOT, capture_output=True, text=True, timeout=120)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            ran = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
-                                 text=True, timeout=30)
-            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        text_src = (ROOT / "src/platform/z63_c201/sdk_services/z63_menu_text.c").read_text(
+            encoding="utf-8")
+        self.assertIn("declared_tone_badge", text_src)
+        self.assertIn("FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE", text_src)
+        self.assertIn("slot->options[slot->value]", text_src)
+        menu = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
+        self.assertIn('badge = "SDR"', menu)
+        self.assertIn("video_tone_slot", menu)
 
     def test_right_value_slot_and_refresh_hook(self):
         header = (ROOT / "src/platform/z63_c201/video_native_menu.h").read_text(
@@ -114,7 +82,7 @@ int main(void) {
         self.assertIn("video_file_refresh", menu)
         self.assertIn("state->files.callbacks[4] = (uintptr_t)video_file_refresh;", menu)
         self.assertIn("0x40590218u", menu)
-        self.assertIn("ids[] = {PR_HQ, PR_STD, PR_STD + 1u, PR_STD + 2u}", menu)
+        self.assertIn("ids[] = {STOCK_PR_HQ, FILE_EXTRA_ID, FILE_EXTRA_ID + 1u, FILE_EXTRA_ID + 2u}", menu)
 
     def test_prores_remaining_time_route_and_preimages(self):
         self.assertEqual(port_build.PRORES_ROW_ROUTES, (

@@ -1,7 +1,11 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+void *fx_card_boot_allocate(void *c, uint32_t b) { (void)c; return calloc(1u, b ? b : 1u); }
+void fx_card_boot_release(void *c, void *p) { (void)c; free(p); }
 
 #include "../include/fenestra_z63_sdk.h"
 #include "../include/fenestra_text.h"

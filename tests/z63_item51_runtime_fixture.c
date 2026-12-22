@@ -15,6 +15,36 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Host allocator stubs for lut3d dynamic table backing. */
+static uint32_t g_lut_alloc_live;
+static uint32_t g_lut_alloc_calls;
+static uint32_t g_lut_free_calls;
+static uint32_t g_lut_alloc_fail;
+
+void *fx_card_boot_allocate(void *unused, uint32_t bytes)
+{
+    (void)unused;
+    if (g_lut_alloc_fail)
+        return NULL;
+    void *p = calloc(1u, bytes ? bytes : 1u);
+    if (p) {
+        ++g_lut_alloc_live;
+        ++g_lut_alloc_calls;
+    }
+    return p;
+}
+
+void fx_card_boot_release(void *unused, void *memory)
+{
+    (void)unused;
+    if (memory) {
+        if (g_lut_alloc_live)
+            --g_lut_alloc_live;
+        ++g_lut_free_calls;
+        free(memory);
+    }
+}
+
 extern const uint16_t fx_z63_slog3_curve[229];
 extern const uint16_t fx_z63_log3g10_curve[229];
 
@@ -841,7 +871,11 @@ static void assert_seventh_slot(int cave_index, uint32_t type)
             lit_tbl |= (uint64_t)cave[off + 0x20u + j] << (8u * j);
         }
         assert(lit_row == 0xA029EA808ULL);
-        assert(lit_tbl == base + 0x600u);
+        /* Since b981e3c8, NLG_ROW1 points to the 12-bit (>>3) table at +0x320. */
+        assert(lit_tbl == base + 0x320u);
+        const uint16_t first12 = (uint16_t)(cave[0x320u] | (cave[0x321u] << 8));
+        assert(first12 == ((type == Z63_LOG_TYPE_LOG3G10 ? fx_z63_log3g10_curve[0]
+                                                         : fx_z63_slog3_curve[0]) >> 3));
         /* the cave table holds the type's curve (first point) */
         const uint16_t first = (uint16_t)(cave[0x600u] | (cave[0x601u] << 8));
         assert(first == (type == Z63_LOG_TYPE_LOG3G10 ? fx_z63_log3g10_curve[0]
@@ -1266,10 +1300,15 @@ static void check_route1_decode_and_lut(void)
             assert(decode_log[i] >= decode_log[i - 1u]);
         const uint16_t *table = type == FX_Z63_LOG_SLOG3 ?
             fx_z63_slog3_curve : fx_z63_log3g10_curve;
-        uint32_t enc18 = ((uint32_t)table[41] * 65535u + table[228] / 2u) /
-                         table[228];
+        /* Since ff32b910, table[228] sits at EXPEED 7 node 65535 (L=29.49),
+         * whereas k_va_decode_curve[1/2] is normalised to [0, OETF(1.0)]
+         * (Q15 S-Log3(1.0)=19531, Q15 Log3G10(1.0)=16169). Normalising
+         * table[41] (node 416, L=0.1872) against OETF(1.0) checks the exact
+         * Rec.709(0.1872) display mapping (~27408) rather than dividing by L=29.49. */
+        uint32_t ref_one = type == FX_Z63_LOG_SLOG3 ? 19531u : 16169u;
+        uint32_t enc18 = ((uint32_t)table[41] * 65535u + ref_one / 2u) / ref_one;
         uint32_t disp18 = eval_decode_points(decode_log, enc18);
-        assert(disp18 > 25000u && disp18 < 29000u);
+        assert(disp18 > 27000u && disp18 < 27800u);
     }
     uint64_t mtab = fx_z63_view_assist_matrix_table();
     uint64_t atab = fx_z63_view_assist_curve_a_table();
@@ -2638,6 +2677,27 @@ int main(void)
     g_card_buf = NULL;
     g_card_len = 0u;
     g_cfg_present = 0u;
+
+    /* Dynamic lut3d table allocation: zero live on clear, safe OOM disable. */
+    fx_z63_lut3d_clear();
+    assert(g_lut_alloc_live == 0u);
+    {
+        uint32_t dyn_len = 0u;
+        char *dyn_cube = build_cube_text(17u, 2u, &dyn_len);
+        uint32_t before_alloc = g_lut_alloc_calls;
+        uint32_t before_free = g_lut_free_calls;
+        assert(parse_mem(dyn_cube, dyn_len) == 0);
+        assert(fx_z63_lut3d_active() && fx_z63_lut3d_size() == 17u);
+        assert(g_lut_alloc_calls == before_alloc + 1u && g_lut_alloc_live == 1u);
+        fx_z63_lut3d_clear();
+        assert(!fx_z63_lut3d_active() && g_lut_alloc_live == 0u &&
+               g_lut_free_calls == before_free + 1u);
+        g_lut_alloc_fail = 1u;
+        assert(parse_mem(dyn_cube, dyn_len) == FX_Z63_LUT3D_ERR_LIMIT);
+        assert(!fx_z63_lut3d_active() && g_lut_alloc_live == 0u);
+        g_lut_alloc_fail = 0u;
+        free(dyn_cube);
+    }
     return 0;
 }
 
