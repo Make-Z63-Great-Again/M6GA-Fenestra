@@ -8,6 +8,7 @@
 static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
 uint32_t fx_test_z63_media_error;
+int fx_test_z63_boot_card_ready;
 static uint32_t route_word = UINT32_C(0x17c5eae7);
 static char opened[128], removed[128], renamed_from[128], renamed_to[128];
 static uint32_t open_calls, write_calls, close_calls, remove_calls, rename_calls;

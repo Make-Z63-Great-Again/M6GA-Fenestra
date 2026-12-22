@@ -9,6 +9,7 @@ static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
 uint32_t fx_test_z63_rec_file_type, fx_test_z63_rec_size;
 uint32_t fx_test_z63_media_error;
+int fx_test_z63_boot_card_ready;
 int fx_z63_port_media_removed(void) { return 0; }
 void fx_z63_port_media_latch(FxZ63PortState *state, uint32_t error) { (void)state; (void)error; }
 void fx_z63_port_card_io_rejected(void) {}

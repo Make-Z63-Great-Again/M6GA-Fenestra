@@ -23,7 +23,7 @@ class Z63ServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix=prefix, dir=build) as temporary:
             binary = Path(temporary) / "fixture.exe"
             built = subprocess.run([
-                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow",
+                compiler, "-std=c11", "-DFX_Z63_OPEN_GATE_PRORES_422=1", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow",
                 "-I", "include", "-I", "src/platform/z63_c201", *defines, *sources,
                 "-o", str(binary),
             ], cwd=ROOT, capture_output=True, text=True, timeout=120)
