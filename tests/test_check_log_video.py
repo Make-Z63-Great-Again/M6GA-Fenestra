@@ -19,6 +19,7 @@ class CheckLogVideoTests(unittest.TestCase):
         self.assertEqual(mod.tag_kind({
             "color_primaries": "unknown", "color_transfer": "unknown",
             "color_space": "unknown"}), "log_unspecified")
+        self.assertEqual(mod.tag_kind({}), "log_unspecified")
         self.assertEqual(mod.tag_kind({
             "color_primaries": "bt2020", "color_transfer": "arib-std-b67",
             "color_space": "bt2020nc"}), "hlg")

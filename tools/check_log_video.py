@@ -17,7 +17,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-LOG_TRANSFERS = {"unknown", "unspecified", "reserved"}
+# ffprobe omits nclc 2/2/2 (unspecified) tags as empty strings.
+LOG_TRANSFERS = {"", "unknown", "unspecified", "reserved"}
 SDR_TRANSFERS = {"bt709", "smpte170m", "gamma22", "gamma28", "iec61966-2-1"}
 WIDTH = 160
 HEIGHT = 90
