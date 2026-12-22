@@ -352,7 +352,7 @@ void fx_z63_startup_poll_workers(FxZ63PortState *state) {
     s_bg_entered = entered;
     s_bg_timed_out = timed_out;
     s_startup_diag.entered_count = entered;
-    s_startup_diag.failed_count = started >= entered ? started - entered : 0u;
+    s_startup_diag.failed_count = done >= entered ? done - entered : 0u;
     s_startup_diag.timed_out = timed_out;
     if (done >= started) {
         atomic_store_explicit(&s_bg_active, 0u, memory_order_release);
