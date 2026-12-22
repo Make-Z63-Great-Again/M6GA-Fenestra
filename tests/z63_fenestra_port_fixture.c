@@ -138,11 +138,11 @@ static uint32_t g_modules_cfg_len;
 static uint32_t g_modules_cfg_pos;
 static int g_modules_cfg_present;
 static uint32_t g_modules_cfg_opens;
-static uint8_t g_diag_cfg[4096];
+static uint8_t g_diag_cfg[6144];
 static uint32_t g_diag_cfg_len;
 static uint32_t g_diag_cfg_pos;
 static int g_diag_cfg_present;
-static uint8_t g_diag_new[4096];
+static uint8_t g_diag_new[6144];
 static uint32_t g_diag_new_len;
 static uint32_t g_diag_new_pos;
 static int g_diag_new_present;
@@ -2808,16 +2808,16 @@ int main(void) {
     g_diag_cfg_len = 0u;
     assert(fx_z63_diag_dump_now(&state4) == FX_Z63_DEBUG_OK);
     assert(g_diag_cfg_len > 0u && g_diag_cfg_len < sizeof(g_diag_cfg));
-    char diag[4096];
+    char diag[6144];
     memcpy(diag, g_diag_cfg, g_diag_cfg_len);
     diag[g_diag_cfg_len] = 0;
     assert(strstr(diag, "photo_preimage=") != 0);
     assert(strstr(diag, " sdr_effective_mode=") != 0);
     /* Record-only M1 colour probe: absent while stock, and the fixed-field
      * dump must still leave room for at least four debug log lines in the
-     * 4096-byte DIAG.TXT buffer (the ring is truncated, fixed fields are not). */
+     * 6144-byte DIAG.TXT buffer (the ring is truncated, fixed fields are not). */
     assert(strstr(diag, "gamut_probe=none") != 0);
-    assert(g_diag_cfg_len + 384u < 4096u);
+    assert(g_diag_cfg_len + 384u < 6144u);
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();
     reset_gate_faults();
@@ -2937,7 +2937,7 @@ int main(void) {
     assert(g_diag_new_open_flags == 0x302u && g_diag_new_open_attr == 0u);
     assert(g_diag_live_write_opens == 0u);
 
-    uint8_t saved_diag[4096];
+    uint8_t saved_diag[6144];
     uint32_t saved_diag_len = g_diag_cfg_len;
     memcpy(saved_diag, g_diag_cfg, saved_diag_len);
     uint32_t removes_before = g_diag_remove_calls;

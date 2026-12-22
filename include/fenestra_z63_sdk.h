@@ -199,9 +199,10 @@ typedef struct {
 typedef struct { uint32_t op,arg0,arg1,arg2; } FxZ63VideoColorCommand;
 typedef struct {
     uint32_t step,err,retry,menu_state,menu_err,format_type,ready,flags;
+    uint32_t loops,m2_ev,ui_cmd,last_cmd,rej,m2_polls;
     char svc[16];
 } FxZ63VideoColorDiag;
-_Static_assert(sizeof(FxZ63VideoColorDiag)==48u,"Z63 video color diag ABI");
+_Static_assert(sizeof(FxZ63VideoColorDiag)==72u,"Z63 video color diag ABI");
 _Static_assert(sizeof(FxZ63VideoColorDiag)<=FX_SERVICE_BYTES,"Z63 video color diag fits");
 _Static_assert(sizeof(FxZ63VideoColorCurve)==490u,"Z63 video color curve ABI");
 _Static_assert(sizeof(FxZ63VideoColorViewAssist)==296u,"Z63 video color view assist ABI");

@@ -58,5 +58,6 @@ void z63_svc_video_color_ui_clear(void);
 int z63_svc_video_color_diag(FxZ63VideoColorDiag *out, uint32_t *out_seq,
                              int32_t *out_attach_rc, uint32_t *out_attach_fails);
 uint32_t z63_svc_video_color_ui_seq(void);
+void z63_svc_video_color_ui_queue_stats(uint32_t *head, uint32_t *tail);
 
 #endif

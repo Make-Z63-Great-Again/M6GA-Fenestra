@@ -484,13 +484,15 @@ static FxResult color_call(FxZ63PortState *port, FxPlatformOwner *owner,
         FxZ63VideoColorCommand command = {0u, 0u, 0u, 0u};
         if (q->bytes)
             result = FX_ARGUMENT;
-        else {
-            if (s_ui_head != s_ui_tail) {
-                command = s_ui_commands[s_ui_head];
-                s_ui_head = (s_ui_head + 1u) % UI_COMMANDS;
-            }
+        else if (s_ui_head != s_ui_tail) {
+            command = s_ui_commands[s_ui_head];
+            s_ui_head = (s_ui_head + 1u) % UI_COMMANDS;
             memcpy(a->data, &command, sizeof(command));
             a->bytes = (uint32_t)sizeof(command);
+        } else {
+            /* Return FX_EMPTY when idle so the worker sleeps instead of
+             * hammering s_lock at 1 kHz. */
+            result = FX_EMPTY;
         }
         goto done;
     }
@@ -967,7 +969,19 @@ int z63_svc_video_color_ui_view(FxZ63VideoColorView *out)
 
 int z63_svc_video_color_ui_command(uint32_t op, uint32_t arg0)
 {
-    if (!op || !lock_acquire())
+    if (!op)
+        return 0;
+    int locked = 0;
+    for (uint32_t tries = 0u; tries < 1024u; ++tries) {
+        if (lock_acquire()) {
+            locked = 1;
+            break;
+        }
+#if defined(__aarch64__)
+        __asm__ volatile("yield" ::: "memory");
+#endif
+    }
+    if (!locked)
         return 0;
     uint32_t next = (s_ui_tail + 1u) % UI_COMMANDS;
     if (next == s_ui_head) {
@@ -978,6 +992,12 @@ int z63_svc_video_color_ui_command(uint32_t op, uint32_t arg0)
     s_ui_tail = next;
     lock_release();
     return 1;
+}
+
+void z63_svc_video_color_ui_queue_stats(uint32_t *head, uint32_t *tail)
+{
+    if (head) *head = s_ui_head;
+    if (tail) *tail = s_ui_tail;
 }
 
 void z63_svc_video_color_ui_clear(void)

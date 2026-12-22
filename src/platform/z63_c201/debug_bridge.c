@@ -1237,12 +1237,24 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
             extern int z63_svc_video_color_diag(FxZ63VideoColorDiag *, uint32_t *,
                                                 int32_t *, uint32_t *) __attribute__((weak));
             extern uint32_t z63_svc_video_color_ui_seq(void) __attribute__((weak));
+            extern void z63_svc_video_color_ui_queue_stats(uint32_t *, uint32_t *) __attribute__((weak));
             FxZ63VideoColorDiag vd;
             memset(&vd, 0, sizeof(vd));
-            uint32_t dseq = 0u, afails = 0u;
+            uint32_t dseq = 0u, afails = 0u, qh = 0u, qt = 0u;
             int32_t arc = 0;
             if (z63_svc_video_color_diag)
                 (void)z63_svc_video_color_diag(&vd, &dseq, &arc, &afails);
+            if (z63_svc_video_color_ui_queue_stats)
+                z63_svc_video_color_ui_queue_stats(&qh, &qt);
+            const FxZ63Menu2Slot *tsl = 0;
+            for (uint32_t si = 0u; si < Z63_MENU2_ROWS; ++si) {
+                const FxZ63Menu2Slot *sl = &state->menu2.slots[si];
+                if (sl->in_use && sl->visible &&
+                    sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE) {
+                    tsl = sl;
+                    break;
+                }
+            }
             pos = diag_append_str(buf, cap, pos, "\nvcl_diag step=");
             pos = diag_append_u32(buf, cap, pos, vd.step);
             pos = diag_append_str(buf, cap, pos, " svc=");
@@ -1268,6 +1280,28 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
                                   z63_svc_video_color_ui_seq ? z63_svc_video_color_ui_seq() : 0u);
             pos = diag_append_str(buf, cap, pos, ":");
             pos = diag_append_u32(buf, cap, pos, dseq);
+            pos = diag_append_str(buf, cap, pos, " loops=");
+            pos = diag_append_u32(buf, cap, pos, vd.loops);
+            pos = diag_append_str(buf, cap, pos, " m2=");
+            pos = diag_append_u32(buf, cap, pos, vd.m2_ev);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, vd.m2_polls);
+            pos = diag_append_str(buf, cap, pos, " ui=");
+            pos = diag_append_u32(buf, cap, pos, vd.ui_cmd);
+            pos = diag_append_str(buf, cap, pos, " lcmd=0x");
+            pos = diag_append_hex32(buf, cap, pos, vd.last_cmd);
+            pos = diag_append_str(buf, cap, pos, " rej=");
+            pos = diag_append_u32(buf, cap, pos, vd.rej);
+            pos = diag_append_str(buf, cap, pos, " fl=0x");
+            pos = diag_append_hex32(buf, cap, pos, vd.flags);
+            pos = diag_append_str(buf, cap, pos, " q=");
+            pos = diag_append_u32(buf, cap, pos, qh);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, qt);
+            pos = diag_append_str(buf, cap, pos, " ev=");
+            pos = diag_append_u32(buf, cap, pos, tsl ? tsl->event_head : 0u);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, tsl ? tsl->event_count : 0u);
         }
         pos = diag_append_str(buf, cap, pos, "\n");
     }
@@ -1684,7 +1718,9 @@ uint32_t fx_z63_diag_dump_now(FxZ63PortState *state)
 {
     if (!state || fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return diag_store_failed(state, 1u);
-    char text[4096];
+    /* Static buffer avoids 4 KB+ stack pressure and keeps headroom for
+     * menu2_diag + vcl_diag + the debug log ring on 23-plugin cards. */
+    static char text[6144];
     const uint32_t len = diag_build(state, text, sizeof(text));
     if (len == 0u || len + 1u >= sizeof(text)) return diag_store_failed(state, 3u);
     /* Create and verify a fresh file before replacing the live diagnostic. */
