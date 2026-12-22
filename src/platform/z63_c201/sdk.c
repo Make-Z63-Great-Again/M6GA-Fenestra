@@ -3,6 +3,7 @@
 #include "port.h"
 #include "module_services/services.h"
 #include "port_ui_theme.h"
+#include "port_highlight_metering.h"
 #include "port_power_status.h"
 #include "video_controls.h"
 #include "record_session.h"
@@ -1853,6 +1854,8 @@ static const FxNamedBinding bindings[] = {
      .capabilities = FX_SDK_BINDING, .address = FX_Z63_UI_THEME},
     {.name = PORT_POWER_SERVICE, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = PORT_POWER_VERSION,
      .capabilities = FX_SDK_BINDING, .address = FX_Z63_POWER_STATUS},
+    {.name = HIGHLIGHT_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = HIGHLIGHT_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_HIGHLIGHT},
     {.name = "camera.display.scene", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
      .capabilities = FX_SDK_MENU, .address = DISPLAY_SCENE},
     {.name = raw_quality_name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = FX_Z63_RAW_QUALITY_VERSION,

@@ -5,6 +5,7 @@ enum { COUNT = FX_Z63_MODULE_SERVICE_END - FX_Z63_MODULE_SERVICE_FIRST };
 static const FxZ63ModuleService *const services[COUNT] = {
     [FX_Z63_UI_THEME - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_ui_theme_service,
     [FX_Z63_POWER_STATUS - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_power_status_service,
+    [FX_Z63_HIGHLIGHT - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_highlight_service,
 };
 /* The binding that uses the service now; tokens are never 0. */
 static _Atomic uint64_t users[COUNT];

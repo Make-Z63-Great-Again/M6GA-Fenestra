@@ -78,7 +78,7 @@ FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t at, void *data
 NONE(fx_z63_orientation_service); NONE(fx_z63_subjects_service); NONE(fx_z63_record_sound_service);
 NONE(fx_z63_shutter_sound_service); NONE(fx_z63_photo_finish_service); NONE(fx_z63_photo_log_service);
 NONE(fx_z63_app_session_service);
-NONE(fx_z63_stabilizer_service);
+NONE(fx_z63_stabilizer_service); NONE(fx_z63_highlight_service);
 
 typedef struct { uint64_t x[9], lr; } Frame;
 extern void fx_z63_theme_draw(Frame *);

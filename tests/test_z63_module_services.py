@@ -22,7 +22,23 @@ class ModuleServicesTests(unittest.TestCase):
                 cwd=ROOT, check=True, timeout=60)
             subprocess.run([str(exe)], check=True, timeout=20)
 
+    def test_highlight_metering(self):
+        cc = shutil.which('gcc') or shutil.which('clang')
+        self.assertIsNotNone(cc)
+        (ROOT/'build').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT/'build', prefix='z63-highlight-') as tmp:
+            exe = Path(tmp)/'fixture.exe'
+            subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror',
+                '-I', 'include', '-I', 'src', '-I', 'src/platform/z63_c201', SERVICES+'services.c',
+                SERVICES+'highlight_metering.c', 'src/services/highlight_metering.c', 'src/memory.c',
+                'tests/z63_highlight_metering_fixture.c', '-o', str(exe)], cwd=ROOT, check=True, timeout=60)
+            subprocess.run([str(exe)], check=True, timeout=20)
+
     def test_common_part_knows_no_camera(self):
+        for name in ('highlight_metering.c', 'highlight_metering.h'):
+            text = (ROOT/'src/services'/name).read_text(encoding='utf-8')
+            self.assertEqual(re.findall(r'0x[0-9a-fA-F]{7,}', text), [], name)
+            self.assertNotRegex(text, r'fx_z63_|fw_[a-z]+\(|FW_AT|platform/', name)
         for name in ('ui_theme.c', 'ui_theme.h', 'theme_png.h'):
             # marks and CRC-32 only
             text = (ROOT/'src/services'/name).read_text(encoding='utf-8')

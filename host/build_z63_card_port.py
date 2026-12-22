@@ -242,10 +242,13 @@ MODULE_SERVICE_ROUTES = (
     (0x40336590, 0xa9434ff4, 0, 'fx_z63_theme_erase_gate'),
     (0x4032c7a0, 0x9400351c, 1, 'fx_z63_theme_tile_gate'),
     (0x4032c7f0, 0x94003508, 1, 'fx_z63_theme_tile_gate'),
+    # camera.exposure.highlight
+    (0x40d82ddc, 0x97fbce00, 1, 'fx_z63_highlight_rescale'),
     # camera.display.scene
     (0x402b39c4, 0xf9400408, 0, 'fx_z63_layer_switch_gate'),
 )
 MODULE_SERVICE_FLAGS = (
+    '--defsym=fx_z63_highlight_stock_rescale=0x40c765dc',
     '--defsym=fx_z63_theme_alloc=0x40200bcc',
     '--defsym=fx_z63_theme_free=0x40200c1c',
     '--defsym=fx_z63_theme_lock=0x40d328b8',
@@ -1397,6 +1400,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/module_services/services.c', 'src/platform/z63_c201/module_services/gates.S',
         'src/platform/z63_c201/module_services/ui_theme.c', 'src/services/ui_theme.c',
         'src/platform/z63_c201/module_services/power_status.c', 'src/services/power_status.c',
+        'src/platform/z63_c201/module_services/highlight_metering.c', 'src/services/highlight_metering.c',
         'src/platform/z63_c201/module_services/display_scene.c',
         'src/platform/z63_c201/module_services/display_scene_gates.S',
         'src/services/display_scene.c',

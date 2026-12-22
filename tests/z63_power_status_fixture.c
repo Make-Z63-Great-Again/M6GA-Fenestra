@@ -18,8 +18,8 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes)
     return mapped && bytes <= sizeof(rec) ? (const volatile uint8_t *)rec : 0;
 }
 uint64_t fx_test_ticks(void) { return 0u; }
-/* The other row of the service table; not used here. */
-const FxZ63ModuleService fx_z63_ui_theme_service = {0};
+/* The other rows of the service table; not used here. */
+const FxZ63ModuleService fx_z63_ui_theme_service = {0}, fx_z63_highlight_service = {0};
 
 static unsigned checks, failed;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failed; printf("line %d: %s\n", __LINE__, #x); } } while (0)
