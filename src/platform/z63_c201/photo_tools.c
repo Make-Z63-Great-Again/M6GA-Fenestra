@@ -3,6 +3,7 @@
 #include "fenestra_memory.h"
 #include "item51.h"
 #include "port.h"
+#include "route_site.h"
 
 extern uint32_t fx_z63_photo_setting_get(uint32_t);
 extern uint32_t fx_z63_photo_setting_set(uint32_t, uint32_t);
@@ -20,11 +21,14 @@ extern uint32_t fx_z63_photo_setting_set(uint32_t, uint32_t);
 
 
 #if defined(__aarch64__)
+/* photo_enhance routes the setter leaf, so it may hold the Port's branch. */
+extern void fx_z63_photo_exposure_gate(void);
 static int photo_preimage_ok(void) {
     const volatile uint32_t *get = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x403ffcd0);
     const volatile uint32_t *set = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x403ffcd4);
     if (*get != PHOTO_MENU_PREIMAGE_GET_WORD ||
-        *set != PHOTO_MENU_PREIMAGE_SET_WORD ||
+        !fx_z63_route_site_ok(set, PHOTO_MENU_PREIMAGE_SET_WORD,
+                              (uintptr_t)fx_z63_photo_exposure_gate) ||
         *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x410df0bc) != PHOTO_LEAF_GET_WORD ||
         *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x410df3d0) != PHOTO_LEAF_SET_WORD ||
         *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x403c07b8) != PHOTO_UI_FIND_WORD ||

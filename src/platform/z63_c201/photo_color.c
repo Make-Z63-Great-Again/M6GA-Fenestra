@@ -1,6 +1,7 @@
 #include "photo_color.h"
 #include "port.h"
 #include "fenestra_memory.h"
+#include "route_site.h"
 
 #define READ_SETTING UINT64_C(0x41006700)
 #define WRITE_SETTING UINT64_C(0x403ffcd4)
@@ -28,6 +29,14 @@ static uint32_t stock_word(uint64_t address) {
     return *(const volatile uint32_t *)(uintptr_t)address;
 }
 
+extern void fx_z63_photo_exposure_gate(void);
+static int write_site_ok(void) {
+    /* photo_enhance routes this leaf: accept the Port's own branch too. */
+    return fx_z63_route_site_ok((const volatile uint32_t *)(uintptr_t)WRITE_SETTING,
+                                UINT32_C(0x14337dbf),
+                                (uintptr_t)fx_z63_photo_exposure_gate);
+}
+
 static int setting_groups_ready(void) {
     const volatile uint8_t *ready = (const volatile uint8_t *)(uintptr_t)UINT64_C(0xa03f09068);
     /* Group 5 holds the PC/WB/NP3 values read below. The stock leaf itself
@@ -44,6 +53,7 @@ extern int fx_test_z63_color_setting_groups_ready(void);
 extern uint32_t fx_test_z63_color_movie_state;
 extern uint32_t fx_test_z63_color_write_setting(uint32_t, uint32_t);
 #define stock_word fx_test_z63_color_stock_word
+#define write_site_ok() (stock_word(WRITE_SETTING) == UINT32_C(0x14337dbf))
 #define setting_groups_ready fx_test_z63_color_setting_groups_ready
 #define movie_state() fx_test_z63_color_movie_state
 #define fx_z63_color_write_setting fx_test_z63_color_write_setting
@@ -52,7 +62,7 @@ extern uint32_t fx_test_z63_color_write_setting(uint32_t, uint32_t);
 static int preimage(int writing) {
     if (stock_word(READ_SETTING) != UINT32_C(0x2a0003e8)) return 0;
     if (!writing) return 1;
-    return stock_word(WRITE_SETTING) == UINT32_C(0x14337dbf) ? 2 : 3;
+    return write_site_ok() ? 2 : 3;
 }
 
 static FxResult read_state(ColorReply *out) {

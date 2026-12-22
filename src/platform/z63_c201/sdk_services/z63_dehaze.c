@@ -1,4 +1,5 @@
 #include "z63_dehaze.h"
+#include "../route_site.h"
 
 #include <stdatomic.h>
 #include <stdint.h>
@@ -7,10 +8,13 @@ extern uint32_t fx_z63_photo_setting_get(uint32_t);
 extern uint32_t fx_z63_photo_setting_set(uint32_t,uint32_t);
 
 #if defined(__aarch64__)
+extern void fx_z63_photo_exposure_gate(void);
 static int setting_preimage_ok(void)
 {
-    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x403ffcd4) ==
-           UINT32_C(0x14337dbf);
+    /* photo_enhance routes this leaf: accept the Port's own branch too. */
+    return fx_z63_route_site_ok(
+        (const volatile uint32_t *)(uintptr_t)UINT64_C(0x403ffcd4),
+        UINT32_C(0x14337dbf), (uintptr_t)fx_z63_photo_exposure_gate);
 }
 #else
 extern int fx_test_z63_dehaze_setting_preimage_ok __attribute__((weak));
