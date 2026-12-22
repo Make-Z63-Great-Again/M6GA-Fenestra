@@ -1,14 +1,36 @@
 #include "opengate.h"
 #include "item51.h"
+#include "menu_layout.h"
 #include "port.h"
 #include "fenestra_memory.h"
+#include "sdk_services/z63_menu_declare.h"
+#include "../../card_boot_native.h"
 
 #include <stdatomic.h>
 
 extern uint32_t fx_z63_menu_file_type(void);
 extern int fx_z63_record_h265_active(void);
-extern int fx_z63_menu_frame_row_allowed(void *, uint32_t);
-extern uint32_t fx_z63_menu_frame_map_id(void *, uint32_t);
+extern int fx_z63_menu_register_page_override(uint32_t, FxZ63PageOverrideFn) __attribute__((weak));
+extern FxNativePage *fx_z63_page_original(uint32_t, uint32_t) __attribute__((weak));
+extern void *fx_card_boot_allocate(void *, uint32_t) __attribute__((weak));
+
+#define OG_FRAME_PAGE_ADDRESS UINT64_C(0xa02909450)
+#define OG_FRAME_DESCRIPTOR UINT64_C(0xa028cb270)
+#define OG_FRAME_HEADER UINT64_C(0x43cb6138)
+#define OG_FRAME_ROWS_ADDRESS UINT64_C(0x43cb628c)
+#define OG_FRAME_EVENTS_ADDRESS UINT64_C(0x43cb7860)
+#define OG_FRAME_CALLBACKS UINT64_C(0xa028f5900)
+#define OG_FRAME_PAGE_ID 0x118u
+
+typedef struct {
+    FxNativePage page;
+    FxNativeDescriptor descriptor;
+    FxNativeRow rows[FX_Z63_FRAME_ROWS];
+    uintptr_t events[FX_Z63_FRAME_ROWS];
+    uint32_t installed;
+} OgFramePage;
+
+static OgFramePage *s_og_frame_page;
 
 extern uint64_t fx_z63_og_stock_row_state(uint64_t, uint64_t, uint64_t, uint64_t,
                                           uint64_t, uint64_t, uint64_t, uint64_t);
@@ -191,11 +213,163 @@ static int og_policy_valid(const FxZ63OpenGatePolicy *p) {
         return 0;
     if (p->classify_first > p->classify_last)
         return 0;
+    if (p->frame_map_count > 14u)
+        return 0;
+    for (uint32_t i = 0u; i < p->frame_map_count; ++i) {
+        const FxZ63OpenGateRowMap *m = &p->frame_maps[i];
+        if (m->pad || m->index >= FX_Z63_FRAME_ROWS || m->twin_index >= FX_Z63_FRAME_ROWS)
+            return 0;
+    }
     return p->frame_add && p->frame_add <= 0x100u &&
            p->frame8_first <= p->frame8_last &&
            p->frame10_first <= p->frame10_last &&
            p->frame8_last <= UINT32_MAX - p->frame_add &&
            p->frame10_last <= UINT32_MAX - p->frame_add;
+}
+
+int fx_z63_opengate_policy_snapshot(FxZ63OpenGatePolicy *out) {
+    FxZ63PortState *port = fx_z63_port_state();
+    return port && og_policy_load(port, out);
+}
+
+static int og_rate_allowed_policy(const FxZ63OpenGatePolicy *p, uint32_t file_type,
+                                  uint32_t kind, uint32_t rate) {
+    if (!p || rate >= 32u) return 0;
+    uint32_t bit = 1u << rate;
+    if (file_type == p->file_nraw) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K) return (p->rate_nraw_6k_mask & bit) != 0u;
+        if (kind == FX_Z63_NRAW_OPENGATE_4K) return (p->rate_nraw_4k_mask & bit) != 0u;
+        return 0;
+    }
+    if (file_type == p->file_prores_422) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K) return (p->rate_p422_6k_mask & bit) != 0u;
+        if (kind == FX_Z63_NRAW_OPENGATE_4K) return (p->rate_p422_4k_mask & bit) != 0u;
+        return 0;
+    }
+    if (file_type == p->file_prores_raw) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K) return (p->rate_praw_6k_mask & bit) != 0u;
+        if (kind == FX_Z63_NRAW_OPENGATE_4K) return (p->rate_praw_4k_mask & bit) != 0u;
+        return 0;
+    }
+    if ((file_type == p->file_h265_8 || file_type == p->file_h265_10) &&
+        kind == FX_Z63_H265_OPENGATE)
+        return (p->rate_h265_mask & bit) != 0u;
+    return 0;
+}
+
+int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63OpenGatePolicy p;
+    if (!port || !og_policy_load(port, &p)) return 0;
+    return og_rate_allowed_policy(&p, file_type, kind, rate);
+}
+
+static OgFramePage *og_frame_owned(void *context) {
+    if (!s_og_frame_page || !s_og_frame_page->installed || !context)
+        return 0;
+    if (*(const volatile uintptr_t *)((const uint8_t *)context + 0x50u) !=
+        (uintptr_t)&s_og_frame_page->descriptor)
+        return 0;
+    return s_og_frame_page;
+}
+
+static int og_frame_row_allowed(void *context, uint32_t index) {
+    OgFramePage *fp = og_frame_owned(context);
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!fp || !port || index >= FX_Z63_FRAME_ROWS)
+        return 0;
+    return fx_z63_item51_opengate_row_allowed(port, fx_z63_menu_file_type(),
+                                               fp->rows[index].word[6]);
+}
+
+static uint32_t og_frame_map_id(void *context, uint32_t id) {
+    OgFramePage *fp = og_frame_owned(context);
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63OpenGatePolicy p;
+    if (!fp || !port || !og_policy_load(port, &p))
+        return id;
+    uint32_t file_type = fx_z63_menu_file_type();
+    uint32_t kind = 0u, rate = 0u;
+    if (!fx_z63_item51_opengate(port, file_type, &kind, &rate))
+        return id;
+    if (kind == FX_Z63_H265_OPENGATE) {
+        if (file_type == p.file_h265_8 && id >= p.frame8_first + p.frame_add &&
+            id <= p.frame8_last + p.frame_add &&
+            rate == FX_Z63_NRAW_RATE_30 + id - (p.frame8_first + p.frame_add))
+            return p.frame8_first + rate - FX_Z63_NRAW_RATE_30;
+        if (file_type == p.file_h265_10 && id >= p.frame10_first + p.frame_add &&
+            id <= p.frame10_last + p.frame_add &&
+            rate == FX_Z63_NRAW_RATE_30 + id - (p.frame10_first + p.frame_add))
+            return p.frame10_first + rate - FX_Z63_NRAW_RATE_30;
+        return id;
+    }
+    if (id >= 0x3201u && id <= 0x3205u) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K &&
+            rate == FX_Z63_NRAW_RATE_59_94 + id - 0x3201u)
+            return fx_z63_item51_opengate_row_id(kind, rate);
+    } else if (id >= 0x3206u && id <= 0x320au) {
+        if (kind == FX_Z63_NRAW_OPENGATE_4K &&
+            rate == FX_Z63_NRAW_RATE_59_94 + id - 0x3206u)
+            return fx_z63_item51_opengate_row_id(kind, rate);
+    }
+    return id;
+}
+
+static FxNativePage *og_frame_page_override(FxZ63PortState *port, uint32_t page_id) {
+    if (!port || page_id != OG_FRAME_PAGE_ID || !fx_z63_page_original)
+        return 0;
+    if (!fx_z63_item51_opengate_available(port, fx_z63_menu_file_type()))
+        return 0;
+    FxZ63OpenGatePolicy p;
+    if (!og_policy_load(port, &p) || !p.frame_map_count)
+        return 0;
+    if (s_og_frame_page && s_og_frame_page->installed)
+        return &s_og_frame_page->page;
+    FxNativePage *stock = fx_z63_page_original(2u, OG_FRAME_PAGE_ID);
+    if (!stock || stock->identity != UINT32_C(0x01180002))
+        return 0;
+#if defined(__aarch64__)
+    if ((uintptr_t)stock != OG_FRAME_PAGE_ADDRESS ||
+        stock->descriptor != OG_FRAME_DESCRIPTOR ||
+        stock->callbacks != OG_FRAME_CALLBACKS)
+        return 0;
+#endif
+    const FxNativeDescriptor *sd = (const FxNativeDescriptor *)(uintptr_t)stock->descriptor;
+    if (!sd || sd->flags != UINT32_C(0x80001008) || sd->count != FX_Z63_FRAME_ROWS ||
+        !sd->rows || !sd->events)
+        return 0;
+#if defined(__aarch64__)
+    if (sd->header != OG_FRAME_HEADER || sd->rows != OG_FRAME_ROWS_ADDRESS ||
+        sd->events != OG_FRAME_EVENTS_ADDRESS)
+        return 0;
+#endif
+    if (!s_og_frame_page) {
+        if (!fx_card_boot_allocate) return 0;
+        s_og_frame_page = (OgFramePage *)fx_card_boot_allocate(0, (uint32_t)sizeof(OgFramePage));
+        if (!s_og_frame_page) return 0;
+        memset(s_og_frame_page, 0, sizeof(*s_og_frame_page));
+    }
+    OgFramePage *fp = s_og_frame_page;
+    memcpy(fp->rows, (const void *)(uintptr_t)sd->rows, sizeof(fp->rows));
+    memcpy(fp->events, (const void *)(uintptr_t)sd->events, sizeof(fp->events));
+    FxZ63RowRemap maps[14];
+    for (uint32_t i = 0u; i < p.frame_map_count; ++i) {
+        maps[i].index = p.frame_maps[i].index;
+        maps[i].twin_index = p.frame_maps[i].twin_index;
+        maps[i].expected_id = p.frame_maps[i].expected_id;
+        maps[i].twin_id = p.frame_maps[i].twin_id;
+        maps[i].text_id = p.frame_maps[i].text_id;
+    }
+    if (fx_z63_native_remap_rows(fp->rows, FX_Z63_FRAME_ROWS,
+                                 maps, p.frame_map_count) != FX_OK)
+        return 0;
+    fp->page = *stock;
+    fp->descriptor = *sd;
+    fp->descriptor.rows = (uintptr_t)fp->rows;
+    fp->descriptor.events = (uintptr_t)fp->events;
+    fp->page.descriptor = (uintptr_t)&fp->descriptor;
+    fp->installed = 1u;
+    return &fp->page;
 }
 
 static void og_bytes_copy(void *dst, const void *src, uint32_t bytes) {
@@ -497,7 +671,7 @@ int fx_z63_opengate_slots_allow(uint32_t kind) {
             return 0;
         rate = atomic_load_explicit(&state->opengate_rate, memory_order_acquire);
     }
-    return fx_z63_item51_opengate_rate_allowed(file_type, kind, rate);
+    return og_rate_allowed_policy(&p, file_type, kind, rate);
 }
 
 uint32_t fx_z63_opengate_latched_file_type(void) {
@@ -514,29 +688,25 @@ int fx_z63_opengate_prores_geometry(uint32_t file_type, uint32_t kind,
                                     uint32_t *stock_width, uint32_t *stock_height,
                                     uint32_t *open_height) {
     FxZ63PortState *port = fx_z63_port_state();
+    FxZ63OpenGatePolicy p;
     if (!stock_width || !stock_height || !open_height || !port ||
-        !og_policy_ready(port))
+        !og_policy_load(port, &p))
         return 0;
-    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_422) {
-        if (kind == FX_Z63_NRAW_OPENGATE_6K) {
-            *stock_width = 5376u; *stock_height = 3024u; *open_height = 3584u;
-            return 1;
-        }
-        if (kind == FX_Z63_NRAW_OPENGATE_4K) {
-            *stock_width = 3840u; *stock_height = 2160u; *open_height = 2560u;
-            return 1;
-        }
-    } else if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW) {
-        if (kind == FX_Z63_NRAW_OPENGATE_6K) {
-            *stock_width = 6060u; *stock_height = 3410u; *open_height = 4040u;
-            return 1;
-        }
-        if (kind == FX_Z63_NRAW_OPENGATE_4K) {
-            *stock_width = 4040u; *stock_height = 2276u; *open_height = 2692u;
-            return 1;
-        }
+    uint32_t idx = 4u;
+    if (file_type == p.file_prores_422) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K) idx = 0u;
+        else if (kind == FX_Z63_NRAW_OPENGATE_4K) idx = 1u;
+    } else if (file_type == p.file_prores_raw) {
+        if (kind == FX_Z63_NRAW_OPENGATE_6K) idx = 2u;
+        else if (kind == FX_Z63_NRAW_OPENGATE_4K) idx = 3u;
     }
-    return 0;
+    if (idx >= 4u || !p.prores_geom[idx][0] || !p.prores_geom[idx][1] ||
+        !p.prores_geom[idx][2])
+        return 0;
+    *stock_width = p.prores_geom[idx][0];
+    *stock_height = p.prores_geom[idx][1];
+    *open_height = p.prores_geom[idx][2];
+    return 1;
 }
 
 /* ProRes rate row under a latched plan: rewrite the stock row's height to
@@ -617,6 +787,10 @@ static int og_policy_restore(FxZ63PortState *port) {
         og_latch(state, 0u, 0u);
     atomic_thread_fence(memory_order_seq_cst);
     (void)fx_z63_opengate_sync(0u);
+    if (fx_z63_menu_register_page_override)
+        (void)fx_z63_menu_register_page_override(OG_FRAME_PAGE_ID, 0);
+    if (s_og_frame_page)
+        s_og_frame_page->installed = 0u;
     og_policy_clear(port);
     og_fix_leave();
     return 1;
@@ -664,6 +838,11 @@ FxResult fx_z63_opengate_resource(uint32_t op, FxPlatformOwner *owner, uint64_t 
              owner->generation))
         return FX_STALE;
     og_policy_store(port, &set.p);
+    if (s_og_frame_page)
+        s_og_frame_page->installed = 0u;
+    if (fx_z63_menu_register_page_override)
+        (void)fx_z63_menu_register_page_override(OG_FRAME_PAGE_ID,
+                                                 set.p.frame_map_count ? og_frame_page_override : 0);
     atomic_store_explicit(&hook->owner, owner->owner, memory_order_release);
     atomic_store_explicit(&hook->generation, owner->generation, memory_order_release);
     atomic_store_explicit(&hook->lease, token, memory_order_release);
@@ -697,21 +876,21 @@ static uint32_t og_plan_selects(uintptr_t spec, uint32_t flags,
 
 uint64_t fx_z63_frame_row_state(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    if ((uint32_t)a2 == 1u && fx_z63_menu_frame_row_allowed((void *)(uintptr_t)a0,
-                                                            (uint32_t)a1))
+    if ((uint32_t)a2 == 1u && og_frame_row_allowed((void *)(uintptr_t)a0,
+                                                   (uint32_t)a1))
         a2 = 0u;
     return fx_z63_og_stock_row_state(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
 uint64_t fx_z63_frame_cursor(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    a1 = fx_z63_menu_frame_map_id((void *)(uintptr_t)a0, (uint32_t)a1);
+    a1 = og_frame_map_id((void *)(uintptr_t)a0, (uint32_t)a1);
     return fx_z63_og_stock_cursor(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
 uint64_t fx_z63_frame_mark(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                            uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    a1 = fx_z63_menu_frame_map_id((void *)(uintptr_t)a0, (uint32_t)a1);
+    a1 = og_frame_map_id((void *)(uintptr_t)a0, (uint32_t)a1);
     return fx_z63_og_stock_mark(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 

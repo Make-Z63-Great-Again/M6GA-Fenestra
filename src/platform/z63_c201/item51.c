@@ -173,32 +173,18 @@ int fx_z63_item51_select_af_overlay(FxZ63PortState *port, uint32_t on) {
     return 1;
 }
 
-static int opengate_rate_allowed(const FxZ63Item51 *state, uint32_t rate) {
-    /* 30/25/24p only. Full-height readout is 4040 rows against the 3432 the
-     * sensor does at 6K 60p; at 50p that leaves under 2% of line rate and no
-     * margin on the 12-bit link, and 60p needs 17.7% more than stock ever
-     * reads out. Neither is offered until a camera trace shows them safe. */
-    if (rate >= FX_Z63_NRAW_RATE_30 && rate <= FX_Z63_NRAW_RATE_24)
-        return 1;
-    (void)state;
-    return 0;
-}
+extern int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate)
+    __attribute__((weak));
 
-/* Rate policy per movie file type. Every type shares the sensor row-rate
- * limit above (30/25/24p). ProRes RAW 6K additionally stays off at 30p: the
- * stock RAW rate row for 6K 30p is 4.998 Gbit/s and the full-height frame
- * needs about 5.9 Gbit/s, above any rate stock ever allocates for this
- * codec; 25p and 24p stay under it. ProRes 422 6K 30p needs about
- * 2.4 Gbit/s, under the 4.998 Gbit/s stock RAW row, so it is offered. */
+/* Rate policy lives in the opengate plugin and is published via z63.opengate
+ * v2 (POLICY). Without a published policy, fail closed. */
 int fx_z63_item51_opengate_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
     if (!fx_z63_opengate_file_supported(file_type) ||
-        !fx_z63_item51_opengate_kind_allowed(file_type, kind) ||
-        !opengate_rate_allowed(0, rate))
+        !fx_z63_item51_opengate_kind_allowed(file_type, kind))
         return 0;
-    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW && kind == FX_Z63_NRAW_OPENGATE_6K &&
-        rate == FX_Z63_NRAW_RATE_30)
-        return 0;
-    return 1;
+    if (fx_z63_opengate_policy_rate_allowed)
+        return fx_z63_opengate_policy_rate_allowed(file_type, kind, rate);
+    return 0;
 }
 
 int fx_z63_opengate_file_supported(uint32_t file_type) {
@@ -538,28 +524,6 @@ uint32_t fx_z63_item51_af_overlay(const FxZ63PortState *port) {
     if (!port || !fx_z63_item51_master(&port->item51)) return 0u;
     uint32_t value = atomic_load_explicit(&port->item51.af_overlay, memory_order_acquire);
     return value <= 1u ? value : 0u;
-}
-
-const FxZ63RowRemap *fx_z63_item51_frame_row_maps(uint32_t *count) {
-    static const FxZ63RowRemap k_maps[] = {
-        {70u, 75u, 0x3192u, 0x3203u, FX_Z63_ITEM51_OG_TEXT_BASE + 0u},
-        {71u, 76u, 0x3193u, 0x3204u, FX_Z63_ITEM51_OG_TEXT_BASE + 1u},
-        {72u, 77u, 0x3194u, 0x3205u, FX_Z63_ITEM51_OG_TEXT_BASE + 2u},
-        {82u, 87u, 0x3199u, 0x3208u, FX_Z63_ITEM51_OG_TEXT_BASE + 3u},
-        {83u, 88u, 0x319au, 0x3209u, FX_Z63_ITEM51_OG_TEXT_BASE + 4u},
-        {84u, 89u, 0x319bu, 0x320au, FX_Z63_ITEM51_OG_TEXT_BASE + 5u},
-        {69u, 74u, 0x3191u, 0x3202u, FX_Z63_ITEM51_OG_TEXT_BASE + 6u},
-        {81u, 86u, 0x3198u, 0x3207u, FX_Z63_ITEM51_OG_TEXT_BASE + 7u},
-        {12u, 24u, 0x3109u, 0x3110u, FX_Z63_ITEM51_OG_TEXT_BASE + 0u},
-        {13u, 25u, 0x310au, 0x3111u, FX_Z63_ITEM51_OG_TEXT_BASE + 1u},
-        {14u, 26u, 0x310bu, 0x3112u, FX_Z63_ITEM51_OG_TEXT_BASE + 2u},
-        {36u, 48u, 0x311au, 0x3121u, FX_Z63_ITEM51_OG_TEXT_BASE + 3u},
-        {37u, 49u, 0x311bu, 0x3122u, FX_Z63_ITEM51_OG_TEXT_BASE + 4u},
-        {38u, 50u, 0x311cu, 0x3123u, FX_Z63_ITEM51_OG_TEXT_BASE + 5u},
-    };
-    if (count)
-        *count = (uint32_t)(sizeof(k_maps) / sizeof(k_maps[0]));
-    return k_maps;
 }
 
 #include "sdk_services/z63_gate_ops.h"

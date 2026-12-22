@@ -21,6 +21,8 @@ typedef struct {
 FxResult fx_z63_opengate_resource(uint32_t, FxPlatformOwner *, uint64_t, uint64_t *,
                                   const FxServiceRequest *, FxServiceReply *);
 uint32_t fx_z63_opengate_policy_revision(struct FxZ63PortState *);
+int fx_z63_opengate_policy_snapshot(FxZ63OpenGatePolicy *out);
+int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate);
 
 uint64_t fx_z63_frame_row_state(uint64_t, uint64_t, uint64_t, uint64_t,
                                 uint64_t, uint64_t, uint64_t, uint64_t);
