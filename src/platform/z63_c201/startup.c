@@ -9,6 +9,7 @@
 #include "fenestra_gate.h"
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "boot_timing.h"
+#include "boot_package_cache.h"
 #include "save_diag.h"
 
 /* Present only in the ProRes-enabled Port build. */
@@ -25,6 +26,9 @@ extern int fx_z63_stock_menu_ready(void) __attribute__((weak));
 extern int fx_z63_item51_record_busy(void) __attribute__((weak));
 extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_boot_pkg_sync_poll(FxZ63PortState *) __attribute__((weak));
+extern void fx_z63_card_raw_probe_run(uint32_t, const char *) __attribute__((weak));
+extern int fx_card_port_boot_aborted(void);
+extern int fx_card_port_card_mounted(void);
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
@@ -36,9 +40,22 @@ __attribute__((weak)) void fx_z63_debug_orphan_poll(FxZ63PortState *);
  * from the settings worker, never from the Sysc APP_READY dispatch: on the
  * camera a file write issued in that dispatch context returns 0 bytes, while
  * this worker's writes land. */
+#if defined(__aarch64__)
+static void fx_z63_raw_probe_l_task(void *ctx) {
+    _Atomic uint32_t *done = (_Atomic uint32_t *)ctx;
+    if (fx_z63_card_raw_probe_run && !fx_card_port_boot_aborted() && fx_card_port_card_mounted())
+        fx_z63_card_raw_probe_run(0u, "A:\\FENESTRA\\BOOTPKG.BIN");
+    if (done) atomic_store_explicit(done, 1u, memory_order_release);
+}
+#endif
+
 static void write_boot_files(FxZ63PortState *state) {
     uint32_t pending = atomic_load_explicit(&state->boot_files_pending, memory_order_acquire);
     if (!pending) return;
+    /* Owner decision: defer all diagnostic writes until all plugins finish. */
+    FxZ63StartupDiag sd_gate;
+    fx_z63_startup_diag(&sd_gate);
+    if (!sd_gate.bg_done) return;
     if (!atomic_compare_exchange_strong(&state->boot_files_pending, &pending, 0u)) return;
     uint32_t again = 0u;
     if (pending & 8u) {
@@ -55,9 +72,34 @@ static void write_boot_files(FxZ63PortState *state) {
         uint32_t ar_src = fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u;
         uint32_t ar = atomic_load_explicit(&state->app_ready, memory_order_acquire);
         fx_z63_bootdiag_set_app_ready(ar, ar_src, state->boot_app_ready_ms, diag_step);
-        if (fx_z63_bootdiag_write("menu_install") != FX_OK ||
-            fx_z63_timing_write(state->boot_worker_ms, state->boot_worker_count) != FX_OK)
+        if (fx_z63_bootdiag_write("menu_install") != FX_OK)
             again |= 1u;
+        else {
+#if defined(__aarch64__)
+            if (fx_z63_card_raw_probe_run && !fx_card_port_boot_aborted() && fx_card_port_card_mounted()) {
+                /* Run both read-only raw FS baselines strictly AFTER all plugins
+                 * are active and menu_install is done: prio-33 (settings_worker)
+                 * and a one-shot prio-20 task (matching Loader priority on CPU 1). */
+                static _Atomic uint32_t s_rp_done;
+                static _Alignas(16) uint8_t s_rp_stack[8192];
+                fx_z63_card_raw_probe_run(1u, "A:\\FENESTRA\\BOOTPKG.BIN");
+                if (!atomic_load_explicit(&s_rp_done, memory_order_acquire)) {
+                    FxZ63TaskScope task = {0};
+                    if (fx_z63_task_create(&task, fx_z63_raw_probe_l_task, &s_rp_done,
+                            s_rp_stack, (uint32_t)sizeof(s_rp_stack),
+                            20u, 1u, UINT32_MAX) == FX_OK &&
+                        fx_z63_task_resume(&task) == FX_OK) {
+                        for (uint32_t w = 0u; w < 400u; ++w) {
+                            if (atomic_load_explicit(&s_rp_done, memory_order_acquire)) break;
+                            if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
+                        }
+                    }
+                }
+            }
+#endif
+            if (fx_z63_timing_write(state->boot_worker_ms, state->boot_worker_count) != FX_OK)
+                again |= 1u;
+        }
     } else if (again & 4u) {
         uint32_t diag_step = fx_z63_diag_last_step ? fx_z63_diag_last_step() : 0u;
         uint32_t ar_src = fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u;
@@ -182,6 +224,7 @@ int fx_z63_startup_unclean(void) {
     return state ? atomic_load_explicit(&state->stale_flag, memory_order_acquire) != 0u : 0;
 }
 
+#if FX_Z63_BOOT_GUARD
 static void bootdiag(const char *stage, FxResult result) {
     (void)result;
     fx_z63_bootdiag_write(stage);
@@ -195,6 +238,7 @@ static uint32_t read_record(int32_t fd, void *buffer, uint32_t bytes, uint32_t *
     if (!ready()) return INTERRUPTED;
     return fx_card_boot_read_native(0, fd, buffer, bytes, actual);
 }
+#endif
 
 static uint32_t close_record(int32_t fd) { return fx_card_boot_close(0, fd); }
 
@@ -204,6 +248,7 @@ static uint32_t deny_write(int32_t fd, const void *bytes, uint32_t count, uint32
     return INTERRUPTED;
 }
 
+#if FX_Z63_BOOT_GUARD
 static uint32_t deny_remove(const char *path) { (void)path; return INTERRUPTED; }
 
 static int32_t arm_open(const char *path,uint32_t flags,uint32_t attributes) {
@@ -217,14 +262,7 @@ static uint32_t arm_write(int32_t fd,const void *data,uint32_t bytes,uint32_t *d
     if (!fx_z63_port_can_start_workers() || bytes!=FX_STARTUP_RECORD) return INTERRUPTED;
     return fx_z63_journal_native_write(fd,data,bytes,done,arg);
 }
-
-/* Stock never truncates an existing entry on a create-open, so a left-over
- * flag must go before the new record is created (fx_z63_cfg_store does the
- * same for configs). Failing to remove it only leaves the journal un-owned. */
-static uint32_t arm_remove(const char *path) {
-    if (memcmp(path, FLAG_PATH, sizeof(FLAG_PATH)) || !fx_z63_port_can_start_workers()) return INTERRUPTED;
-    return fx_z63_journal_native_remove(path);
-}
+#endif
 
 static int32_t cleanup_open(const char *path,uint32_t flags,uint32_t attributes) {
     if (flags || attributes || memcmp(path,FLAG_PATH,sizeof(FLAG_PATH)) || !fx_card_port_card_mounted())
@@ -253,28 +291,23 @@ static uint32_t journal_status(const FxStartup *journal, FxResult result) {
 static int32_t inspect_open(const char *path, uint32_t flags, uint32_t attributes) {
     return open_record(path, flags, attributes);
 }
-#else
-/* No-guard inspect: the flag never decides whether plugins start, so hide it
- * from the shared journal and record it separately. A damaged flag reads as
- * present (unclean) instead of failing the whole journal as INVALID. The
- * shared journal only accepts a missing-file status as "positively absent". */
-static int32_t inspect_open(const char *path, uint32_t flags, uint32_t attributes) {
-    FxZ63PortState *state = fx_z63_port_state();
-    if (!memcmp(path, FLAG_PATH, sizeof(FLAG_PATH))) {
-        int32_t fd = open_record(path, flags, attributes);
-        if (fd >= 0) {
-            (void)close_record(fd);
-        }
-        /* An open error other than "missing" is uncertain: keep the flag as
-         * unclean so the record says so, but never block activation on it. */
-        if (state) atomic_store_explicit(&state->stale_flag, fd >= 0 ? 1u : 0u, memory_order_release);
-        return (int32_t)UINT32_C(0x80000010);
-    }
-    return open_record(path, flags, attributes);
-}
 #endif
 
 FxResult fx_z63_startup_inspect(FxZ63PortState *state) {
+#if !FX_Z63_BOOT_GUARD
+    /* Default build (owner decision): no startup crash-guard journal at boot.
+     * Leftover S_<TAG>.0/1 and B_<TAG>.FLG are never read, deleted, or allowed
+     * to block plugins. Re-enable with -DFX_Z63_BOOT_GUARD=1. */
+    if (!state) return FX_ARGUMENT;
+    fx_startup_init_profile(&state->startup, 0, 630201u);
+    state->startup.desired = FX_STARTUP_DEMO | FX_STARTUP_AUTO;
+    state->startup.persisted_desired = FX_STARTUP_DEMO | FX_STARTUP_AUTO;
+    state->startup.abnormal_flag = 0u;
+    state->startup.owned = 0u;
+    atomic_store_explicit(&state->stale_flag, 0u, memory_order_release);
+    atomic_store_explicit(&state->journal_status, FX_Z63_JOURNAL_ON, memory_order_release);
+    return FX_OK;
+#else
     static const FxStartupFileProfile profile = {
         inspect_open, read_record, deny_write, close_record, deny_remove,
         JOURNAL_PATHS, UINT32_C(0x80000010),
@@ -290,11 +323,16 @@ FxResult fx_z63_startup_inspect(FxZ63PortState *state) {
     if (r != FX_CLOSE && fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     atomic_store_explicit(&state->journal_status, journal_status(&state->startup, r), memory_order_release);
     return r;
+#endif
 }
 
 FxResult fx_z63_startup_arm(FxZ63PortState *state) {
+#if !FX_Z63_BOOT_GUARD
+    (void)state;
+    return FX_OK;
+#else
     static const FxStartupFileProfile profile={arm_open,read_record,arm_write,close_record,
-        FX_Z63_BOOT_GUARD ? deny_remove : arm_remove,
+        deny_remove,
         JOURNAL_PATHS,UINT32_C(0x80000010)};
     if (state->startup.abnormal_flag || !(state->startup.desired&FX_STARTUP_AUTO) || !fx_z63_port_can_start_workers())
         return FX_STATE;
@@ -303,20 +341,8 @@ FxResult fx_z63_startup_arm(FxZ63PortState *state) {
     FxStartupIO io;
     FxResult r=fx_startup_files(&io,&files);
     if (r!=FX_OK) return r;
-#if !FX_Z63_BOOT_GUARD
-    /* The no-guard inspect hid the flag, so the shared journal will not clear
-     * it: drop the left-over record before it arms a fresh one. */
-    (void)io.remove(io.context,FX_STARTUP_FLAG);
-#endif
     uint64_t token=fx_card_boot_clock_ms(0);
     r=fx_startup_arm(&state->startup,&io,token?token:1u);
-#if !FX_Z63_BOOT_GUARD
-    /* Nothing on the card may veto activation: a flag that cannot be created,
-     * replaced or read back leaves the journal un-owned (so clean shutdown
-     * will not touch it) and the plugins still start. */
-    (void)r;
-    return FX_OK;
-#else
     return r;
 #endif
 }

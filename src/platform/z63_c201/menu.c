@@ -1569,7 +1569,8 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     memset(state, 0, sizeof(*state));
     state->owner = owner;
     state->lut_scanned_log = UINT32_MAX;
-    lut_list_refresh(state);
+    /* Defer LUT directory scan until the user opens the LUT menu (see line ~2024)
+     * or LUT.CFG restore runs (item51_runtime.c); avoids ~342-698 ms during boot. */
     state->layout_mask = UINT32_MAX;
     state->donor_row = &rows[DONOR_ROW];
     state->nav_terminal = 0x3f2u;

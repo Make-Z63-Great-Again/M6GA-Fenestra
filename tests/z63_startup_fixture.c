@@ -200,7 +200,11 @@ void fx_z63_worker_stack_water(const FxZ63ModuleWorker *w,uint32_t *native_used,
 }
 FxResult fx_z63_worker_start(const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out,
                              FxZ63PluginFail *fail) {
+#if FX_Z63_BOOT_GUARD
     assert(fx_z63_data_service_guard_active() && fx_card_port_can_start_workers() && sizes[0]==FX_STARTUP_RECORD);
+#else
+    assert(fx_z63_data_service_guard_active() && fx_card_port_can_start_workers());
+#endif
     assert(owner>=1u && owner<=catalog_count && !strcmp(entry->id,entries[owner-1u].id) && generation==1u && !*out);
     start_order[start_order_n++]=owner;
     ++starts;
@@ -259,6 +263,7 @@ static void short_event(uint32_t id) {
 
 static void event(uint32_t id) { event_slot(id, 0u); }
 
+#if FX_Z63_BOOT_GUARD
 static void run_settings(void) {
     assert(settings_resumes == 1u);
     uintptr_t entry,context;
@@ -266,6 +271,7 @@ static void run_settings(void) {
     memcpy(&entry,settings_task+16,sizeof(entry));
     ((void (*)(void *))entry)((void *)context);
 }
+#endif
 
 static FxResult attach(void) {
     FxResult result = fx_z63_card_port_attach();
@@ -410,8 +416,16 @@ int main(int argc, char **argv) {
     assert(fx_z63_card_port_attach() == FX_TIMEOUT && !port && opens == 0u);
     mounted = 1;
     notify_ready = 1;
+#if FX_Z63_BOOT_GUARD
     assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_OFF);
     assert(opens == 3u && reads == 0u && menu_calls == 1u);
+#else
+    /* No-guard default: zero journal card I/O at boot; AUTO stays enabled. */
+    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_ON);
+    assert(opens == 0u && reads == 0u && removes == 0u && settings_resumes == 1u);
+    event(FX_BOOT_APP_READY);
+    assert(menu_calls == 1u);
+#endif
 
     reset();
     sizes[1] = sizes[2] = FX_STARTUP_RECORD;
@@ -419,7 +433,11 @@ int main(int argc, char **argv) {
     FxZ63PortState *initial = port;
     assert(initial && status() == FX_Z63_JOURNAL_UNCHECKED);
     assert(fx_z63_card_port_attach() == FX_OK && port == initial && status() == FX_Z63_JOURNAL_ON);
+#if FX_Z63_BOOT_GUARD
     assert(port->startup.slot == 1u && closes == 2u && reads == 10u);
+#else
+    assert(opens == 0u && reads == 0u && closes == 0u && !port->startup.owned);
+#endif
 
     reset();
     records[0][0] = 'x';
@@ -430,23 +448,30 @@ int main(int argc, char **argv) {
     assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_ABNORMAL);
     assert(!(port->startup.desired & FX_STARTUP_AUTO) && opens == 3u && closes == 2u);
 #else
-    /* No guard: the damaged flag is recorded, AUTO stays set and plugins arm. */
+    /* No guard: leftover/damaged flag is never opened, read, or deleted; AUTO stays on. */
     assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_ON);
     assert(port->startup.desired & FX_STARTUP_AUTO);
-    assert(fx_z63_startup_unclean() && atomic_load(&port->stale_flag) == 1u);
+    assert(opens == 0u && reads == 0u && removes == 0u && sizes[0] == 1u);
 #endif
 
     reset();
     sizes[2] = FX_STARTUP_RECORD + 1u;
+#if FX_Z63_BOOT_GUARD
     assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_INVALID);
+#else
+    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_ON && opens == 0u);
+#endif
     event(FX_BOOT_APP_READY);
     assert(menu_calls == 1u);
 
     reset();
     deny_open = 1;
+#if FX_Z63_BOOT_GUARD
     assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_IO);
-    /* No guard probes the flag first, so it counts one extra refused open. */
-    assert(opens == (FX_Z63_BOOT_GUARD ? 1u : 2u) && closes == 0u);
+    assert(opens == 1u && closes == 0u);
+#else
+    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_ON && opens == 0u);
+#endif
 
     reset();
     sizes[0] = 1u;
@@ -455,8 +480,7 @@ int main(int argc, char **argv) {
     assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_CLOSE);
     assert(opens == 1u && closes == 1u);
 #else
-    /* No guard: a flag that cannot even be closed does not fail the journal. */
-    assert(fx_z63_card_port_attach() == FX_OK && status() != FX_Z63_JOURNAL_CLOSE);
+    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_ON && opens == 0u && closes == 0u);
 #endif
 
     reset();
@@ -468,10 +492,8 @@ int main(int argc, char **argv) {
     event(FX_BOOT_APP_READY);
     assert(menu_calls == 0u);
 #else
-    /* No guard: the flag is probed without a read, so no shutdown is injected
-     * here; the journal proceeds to the config slots. */
-    assert(fx_z63_card_port_attach() == FX_OK && status() != FX_Z63_JOURNAL_UNCHECKED);
-    assert(reads == 0u && fx_z63_startup_unclean());
+    assert(fx_z63_card_port_attach() == FX_OK && status() == FX_Z63_JOURNAL_ON);
+    assert(opens == 0u && reads == 0u && closes == 0u && removes == 0u);
 #endif
 
     reset();window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
@@ -487,21 +509,33 @@ int main(int argc, char **argv) {
 #if FX_Z63_BOOT_GUARD
     assert(fx_z63_card_port_attach()==FX_OK && writes==1u && !starts && !confirmed);
 #else
-    /* No guard: an unreadable flag leaves the journal un-owned, yet the
-     * plugins still start; shutdown must not touch the foreign record. */
-    assert(fx_z63_card_port_attach()==FX_OK && writes==1u && starts==1u && confirmed);
-    assert(!port->startup.owned && port->startup.phase==FX_STARTUP_IO_ERROR);
+    /* No guard: flag is never touched or written; plugins start immediately. */
+    assert(fx_z63_card_port_attach()==FX_OK && writes==0u && starts==1u && confirmed);
+    assert(!port->startup.owned);
 #endif
     event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
     assert(!removes && sizes[0]==FX_STARTUP_RECORD);
-    assert(arm_removes==(FX_Z63_BOOT_GUARD?0u:1u));
+#else
+    assert(!removes && sizes[0]==0u);
+#endif
+    assert(arm_removes==0u);
 
     reset();guard=window=catalog=close_during_launch=1;sizes[2]=FX_STARTUP_RECORD;
+#if FX_Z63_BOOT_GUARD
     assert(fx_z63_card_port_attach()==FX_OK && writes==1u && starts==1u && !confirmed);
+#else
+    assert(fx_z63_card_port_attach()==FX_OK && writes==0u && starts==1u && !confirmed);
+#endif
     event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
     assert(!removes && sizes[0]==FX_STARTUP_RECORD);
+#else
+    assert(!removes && sizes[0]==0u);
+#endif
 
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
+#if FX_Z63_BOOT_GUARD
     assert(fx_z63_card_port_attach()==FX_OK && writes==1u && starts==1u && confirmed);
     assert(fx_card_port_close_start_window()==FX_OK && claimed && confirmed && closing);
     closing=1;
@@ -509,12 +543,25 @@ int main(int argc, char **argv) {
     event(FX_BOOT_SHUTDOWN);
     assert(!fx_z63_port_admits_modules() && removes==1u && !sizes[0]);
     assert(fx_z63_data_service_guard_active());
+#else
+    assert(fx_z63_card_port_attach()==FX_OK && writes==0u && starts==1u && confirmed);
+    assert(fx_card_port_close_start_window()==FX_OK && claimed && confirmed && closing);
+    closing=1;
+    assert(!fx_z63_port_can_start_workers() && fx_z63_port_admits_modules());
+    event(FX_BOOT_SHUTDOWN);
+    assert(!fx_z63_port_admits_modules() && removes==0u);
+    assert(fx_z63_data_service_guard_active());
+#endif
 
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
     /* APP_READY boot record: one line per plugin plus the journal/media header. */
     assert(fx_z63_boot_record_write(port)==FX_OK && bootrec_writes==1u);
+#if FX_Z63_BOOT_GUARD
     assert(strstr(bootrec,"unclean=0 journal=2 flag_owned=1"));
+#else
+    assert(strstr(bootrec,"unclean=0 journal=2 flag_owned=0"));
+#endif
     assert(strstr(bootrec,"media_removed=0 card_io_rejected="));
     assert(strstr(bootrec,"workers=1"));
     assert(strstr(bootrec,"p0.wlm phase=active result=0 entered=1 load_ms=0 stage_ms=0"));
@@ -552,21 +599,38 @@ int main(int argc, char **argv) {
     atomic_store(&port->catalog_lock,1u);
     release_catalog_after=2u;
     event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
     assert(shutdown_waits==2u && removes==1u && !sizes[0]);
+#else
+    assert(shutdown_waits==2u && removes==0u);
+#endif
     release_catalog_after=0u;
 
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
     atomic_store(&port->catalog_lock,1u);
     event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
     assert(shutdown_waits==100u && !removes && sizes[0]==FX_STARTUP_RECORD);
+#else
+    assert(shutdown_waits==100u && !removes && sizes[0]==0u);
+#endif
 
     reset();guard=window=catalog=shutdown_during_confirm=1;sizes[2]=FX_STARTUP_RECORD;
     assert(fx_z63_card_port_attach()==FX_INTERRUPTED && confirmed);
+#if FX_Z63_BOOT_GUARD
     assert(removes==1u && !sizes[0]);
+#else
+    assert(removes==0u && !sizes[0]);
+#endif
     event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
     assert(removes==1u);
+#else
+    assert(removes==0u);
+#endif
 
+#if FX_Z63_BOOT_GUARD
     reset();
     event(FX_BOOT_APP_READY);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
@@ -645,6 +709,7 @@ int main(int argc, char **argv) {
     mounted=0;
     run_settings();
     assert(status()==FX_Z63_JOURNAL_IO && opens==3u && !writes && !removes && !closes);
+#endif
     /* Plugin fault isolation: one create failure must not stop the others. */
     FxZ63PluginResult plugin;
     reset();guard=window=catalog=1;catalog_count=3u;create_fail_mask=2u;sizes[2]=FX_STARTUP_RECORD;
@@ -659,7 +724,11 @@ int main(int argc, char **argv) {
            !mocks[0].stop && !mocks[2].stop);
     assert(!fx_z63_plugin_result_get(port,3u,&plugin));
     event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
     assert(removes==1u && !sizes[0]);
+#else
+    assert(removes==0u);
+#endif
 
     /* A plugin that faults is isolated alone and no longer holds the shutdown flag. */
     reset();guard=window=catalog=1;catalog_count=2u;fault_mask=2u;sizes[2]=FX_STARTUP_RECORD;
@@ -669,7 +738,11 @@ int main(int argc, char **argv) {
     assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
            mocks[0].phase==FX_Z63_WORKER_ACTIVE && !mocks[0].stop);
     event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
     assert(removes==1u && !sizes[0]);
+#else
+    assert(removes==0u);
+#endif
 
     /* Late plugins share one budget instead of stacking per-worker timeouts,
      * and are stopped on their own once it runs out. */
@@ -682,7 +755,11 @@ int main(int argc, char **argv) {
     assert(fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ENTERED &&
            plugin.elapsed_ms<25000u && mocks[1].phase==FX_Z63_WORKER_ACTIVE && !mocks[1].stop);
     event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
     assert(removes==1u && !sizes[0]);
+#else
+    assert(removes==0u);
+#endif
 
     /* Only when no plugin entered is the whole activation a failure. */
     reset();guard=window=catalog=1;catalog_count=2u;fault_mask=3u;sizes[2]=FX_STARTUP_RECORD;
@@ -690,7 +767,11 @@ int main(int argc, char **argv) {
     assert(fx_z63_plugin_result_get(port,0u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED &&
            fx_z63_plugin_result_get(port,1u,&plugin) && plugin.stage==FX_Z63_PLUGIN_ISOLATED);
     event(FX_BOOT_SHUTDOWN);
+#if FX_Z63_BOOT_GUARD
     assert(!removes && sizes[0]==FX_STARTUP_RECORD);
+#else
+    assert(!removes && sizes[0]==0u);
+#endif
     assert(!fx_z63_plugin_result_count(0) && !fx_z63_plugin_result_get(0,0u,&plugin));
     /* The debug bridge starts first and keeps running while another plugin faults. */
     reset();guard=window=catalog=1;catalog_count=3u;fault_mask=2u;sizes[2]=FX_STARTUP_RECORD;

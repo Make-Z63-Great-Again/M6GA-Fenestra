@@ -1,4 +1,7 @@
 #include "boot_package_cache.h"
+#if defined(__aarch64__)
+#include "card_boot_profile.h"
+#endif
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 
@@ -20,6 +23,25 @@ static _Atomic uint32_t s_close_ms;
 static _Atomic uint32_t s_dir_ms;
 static _Atomic uint32_t s_io_phase_set[FX_Z63_IOP_COUNT];
 static FxZ63CardIoStats s_io_phase[FX_Z63_IOP_COUNT];
+static _Atomic uint32_t s_io_hist[FX_Z63_IO_HIST_BUCKETS];
+static _Atomic uint32_t s_io_min_ms;
+static _Atomic uint32_t s_io_max_ms;
+static _Atomic uint32_t s_io_max_kind;
+static _Atomic uint32_t s_io_first_seen;
+static _Atomic uint32_t s_io_first_ms;
+static _Atomic uint32_t s_io_trace_idx;
+static FxZ63CardIoTraceEntry s_io_trace[FX_Z63_IO_TRACE_SLOTS];
+
+static uint32_t io_hist_bucket(uint32_t ms) {
+    if (ms < 1u) return 0u;
+    if (ms < 5u) return 1u;
+    if (ms < 20u) return 2u;
+    if (ms < 50u) return 3u;
+    if (ms < 80u) return 4u;
+    if (ms < 120u) return 5u;
+    if (ms < 200u) return 6u;
+    return 7u;
+}
 
 static void note_peak(uint32_t bytes) {
     uint32_t prev = atomic_load_explicit(&s_pkg_peak, memory_order_relaxed);
@@ -98,6 +120,35 @@ void fx_z63_boot_pkg_dirent_sample(uint8_t out8[8]) {
 }
 
 void fx_z63_card_io_note(uint32_t kind, uint32_t bytes, uint32_t ms) {
+    if (kind != FX_Z63_CIO_DIR) {
+        atomic_fetch_add_explicit(&s_io_hist[io_hist_bucket(ms)], 1u, memory_order_relaxed);
+        uint32_t zero = 0u;
+        if (atomic_compare_exchange_strong_explicit(&s_io_first_seen, &zero, 1u,
+                                                    memory_order_acq_rel, memory_order_relaxed)) {
+            atomic_store_explicit(&s_io_first_ms, ms, memory_order_release);
+            atomic_store_explicit(&s_io_min_ms, ms + 1u, memory_order_release);
+        } else {
+            uint32_t prev_min = atomic_load_explicit(&s_io_min_ms, memory_order_relaxed);
+            uint32_t enc = ms + 1u;
+            while ((prev_min == 0u || enc < prev_min) &&
+                   !atomic_compare_exchange_weak_explicit(&s_io_min_ms, &prev_min, enc,
+                                                          memory_order_release, memory_order_relaxed)) {
+            }
+        }
+        uint32_t prev_max = atomic_load_explicit(&s_io_max_ms, memory_order_relaxed);
+        while (ms > prev_max &&
+               !atomic_compare_exchange_weak_explicit(&s_io_max_ms, &prev_max, ms,
+                                                      memory_order_release, memory_order_relaxed)) {
+        }
+        if (ms >= prev_max)
+            atomic_store_explicit(&s_io_max_kind, kind, memory_order_release);
+        uint32_t slot = atomic_fetch_add_explicit(&s_io_trace_idx, 1u, memory_order_relaxed);
+        if (slot < FX_Z63_IO_TRACE_SLOTS) {
+            s_io_trace[slot].kind = kind;
+            s_io_trace[slot].ms = ms;
+            s_io_trace[slot].bytes = bytes;
+        }
+    }
     switch (kind) {
     case FX_Z63_CIO_OPEN:
         atomic_fetch_add_explicit(&s_file_ops, 1u, memory_order_relaxed);
@@ -254,4 +305,72 @@ void fx_z63_boot_pkg_sync_stats(FxZ63BootPkgSyncStats *out) {
     out->writes = atomic_load_explicit(&s_sync_writes, memory_order_relaxed);
     out->bytes = atomic_load_explicit(&s_sync_bytes, memory_order_relaxed);
     out->peak_bytes = atomic_load_explicit(&s_sync_peak, memory_order_relaxed);
+}
+
+void fx_z63_card_io_dist(FxZ63CardIoDist *out) {
+    if (!out) return;
+    for (uint32_t i = 0u; i < FX_Z63_IO_HIST_BUCKETS; ++i)
+        out->hist[i] = atomic_load_explicit(&s_io_hist[i], memory_order_relaxed);
+    uint32_t enc_min = atomic_load_explicit(&s_io_min_ms, memory_order_relaxed);
+    out->min_ms = enc_min ? enc_min - 1u : 0u;
+    out->max_ms = atomic_load_explicit(&s_io_max_ms, memory_order_relaxed);
+    out->max_kind = atomic_load_explicit(&s_io_max_kind, memory_order_relaxed);
+    out->first_ms = atomic_load_explicit(&s_io_first_ms, memory_order_relaxed);
+    uint32_t n = atomic_load_explicit(&s_io_trace_idx, memory_order_relaxed);
+    if (n > FX_Z63_IO_TRACE_SLOTS) n = FX_Z63_IO_TRACE_SLOTS;
+    out->trace_count = n;
+    for (uint32_t i = 0u; i < n; ++i)
+        out->trace[i] = s_io_trace[i];
+}
+
+static FxZ63RawProbe s_raw_probe[2];
+static _Atomic uint32_t s_raw_probe_done[2];
+
+void fx_z63_card_raw_probe_run(uint32_t slot, const char *path) {
+    if (slot >= 2u || !path) return;
+    uint32_t expected = 0u;
+    if (!atomic_compare_exchange_strong_explicit(&s_raw_probe_done[slot], &expected, 1u,
+                                                memory_order_acq_rel, memory_order_relaxed))
+        return;
+#if defined(__aarch64__) && defined(FX_BOOT_OPEN) && defined(FX_BOOT_READ) && defined(FX_BOOT_CLOSE)
+    typedef int32_t (*RawOpenFn)(const char *, uint32_t, uint32_t);
+    typedef uint32_t (*RawReadFn)(int32_t, void *, uint32_t, uint32_t *);
+    typedef uint32_t (*RawCloseFn)(int32_t);
+    uint8_t buf[512];
+    FxZ63RawProbe res = {0};
+    res.valid = 1u;
+    uint64_t t0 = fx_card_boot_clock_ms(0);
+    int32_t fd = ((RawOpenFn)(uintptr_t)FX_BOOT_OPEN)(path, 0u, 0u);
+    res.open_ms = (uint32_t)(fx_card_boot_clock_ms(0) - t0);
+    if (fd < 0) {
+        res.rc = 1u;
+        s_raw_probe[slot] = res;
+        return;
+    }
+    uint32_t got = 0u;
+    uint64_t t1 = fx_card_boot_clock_ms(0);
+    uint32_t rr = ((RawReadFn)(uintptr_t)FX_BOOT_READ)(fd, buf, (uint32_t)sizeof(buf), &got);
+    res.read_ms = (uint32_t)(fx_card_boot_clock_ms(0) - t1);
+    uint64_t t2 = fx_card_boot_clock_ms(0);
+    uint32_t cr = ((RawCloseFn)(uintptr_t)FX_BOOT_CLOSE)(fd);
+    res.close_ms = (uint32_t)(fx_card_boot_clock_ms(0) - t2);
+    if (rr != 0u || got == 0u) res.rc = 2u;
+    else if (cr != 0u) res.rc = 3u;
+    else res.rc = 0u;
+    s_raw_probe[slot] = res;
+#else
+    (void)slot; (void)path;
+    s_raw_probe[slot].valid = 0u;
+    s_raw_probe[slot].rc = 4u;
+#endif
+}
+
+void fx_z63_card_raw_probe_get(uint32_t slot, FxZ63RawProbe *out) {
+    if (!out) return;
+    if (slot >= 2u || !atomic_load_explicit(&s_raw_probe_done[slot], memory_order_acquire)) {
+        memset(out, 0, sizeof(*out));
+        out->rc = 4u;
+        return;
+    }
+    *out = s_raw_probe[slot];
 }

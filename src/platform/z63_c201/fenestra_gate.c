@@ -44,6 +44,7 @@ int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t);
 /* Defer legacy GATE.CFG upgrade persistence out of early boot and out of
  * gate_boot so menu_install is never blocked by card I/O or a stalled save. */
 static _Atomic uint32_t s_gate_booting;
+static _Atomic uint32_t s_gate_defer_font;
 static _Atomic uint32_t s_gate_upgrade_pending;
 static void lut_config_restore_on_ready(FxZ63PortState *port)
 {
@@ -196,6 +197,8 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
     }
     switch (desc->id_code) {
     case Z63_FEATURE_ZH_FONT: {
+        if (atomic_load_explicit(&s_gate_defer_font, memory_order_acquire))
+            return Z63_GATE_ERR_ARM;
         int rc = fx_z63_assets_font_boot(port);
         port->fenestra_adapter.font_last_result = rc;
         if (rc < 0)
@@ -686,12 +689,21 @@ int fx_z63_fenestra_gate_persist_pending(FxZ63PortState *port)
     return rc;
 }
 
+int fx_z63_fenestra_gate_boot_defer_font(FxZ63PortState *port)
+{
+    atomic_store_explicit(&s_gate_defer_font, 1u, memory_order_release);
+    int rc = fx_z63_fenestra_gate_boot(port);
+    atomic_store_explicit(&s_gate_defer_font, 0u, memory_order_release);
+    return rc;
+}
+
 int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
 {
     if (!port)
         return Z63_GATE_ERR_INVALID;
     if (atomic_load_explicit(&port->fenestra_booted, memory_order_acquire)) {
-        if (port->fenestra_adapter.gate.master_on &&
+        if (!atomic_load_explicit(&s_gate_defer_font, memory_order_acquire) &&
+            port->fenestra_adapter.gate.master_on &&
             !port->fenestra_adapter.font_armed &&
             fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_ZH_FONT)) {
             int font_rc = fx_z63_assets_font_boot(port);
@@ -729,18 +741,24 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
         .state_load = host_state_load,
         .state_save = host_state_save,
     };
-    port->fenestra_allowed_fn = z63_fenestra_adapter_feature_allowed;
-    atomic_store_explicit(&port->fenestra_gate_enforced, 1u, memory_order_release);
     int rc = z63_fenestra_adapter_init(&port->fenestra_adapter, &host,
                                        &backend->font, Z63_FENESTRA_FONT_PATH);
-    if (rc < 0)
+    if (rc < 0) {
+        port->fenestra_allowed_fn = z63_fenestra_adapter_feature_allowed;
+        atomic_store_explicit(&port->fenestra_gate_enforced, 1u, memory_order_release);
         return rc;
+    }
     atomic_store_explicit(&s_gate_upgrade_pending, 0u, memory_order_release);
     atomic_store_explicit(&s_gate_booting, 1u, memory_order_release);
     rc = z63_fenestra_adapter_boot(&port->fenestra_adapter);
     atomic_store_explicit(&s_gate_booting, 0u, memory_order_release);
     atomic_store_explicit(&port->fenestra_booted, 1u, memory_order_release);
     z63_gate_sync_port_mirrors(port);
+    /* Publish gate enforcement only after GATE.CFG/MODULES.CFG are decoded and
+     * mirrored, so concurrent workers started ahead of gate_boot never observe
+     * an uninitialized (all-denied) gate during slow card I/O. */
+    port->fenestra_allowed_fn = z63_fenestra_adapter_feature_allowed;
+    atomic_store_explicit(&port->fenestra_gate_enforced, 1u, memory_order_release);
     if (rc >= 0)
         lut_config_restore_on_ready(port);
     else

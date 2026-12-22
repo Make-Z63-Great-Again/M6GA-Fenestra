@@ -32,6 +32,11 @@ __attribute__((weak)) int fx_z63_card_io_phase_stats(uint32_t phase, FxZ63CardIo
                out->open_ms = 0u; out->read_ms = 0u; out->close_ms = 0u; out->dir_ms = 0u; }
     return 0;
 }
+__attribute__((weak)) void fx_z63_card_raw_probe_get(uint32_t slot, FxZ63RawProbe *out)
+{
+    (void)slot;
+    if (out) { out->valid = 0u; out->open_ms = 0u; out->read_ms = 0u; out->close_ms = 0u; out->rc = 4u; }
+}
 __attribute__((weak)) void fx_z63_wt_stats(FxZ63WorkerTimingStats *out)
 {
     if (out) {
@@ -46,6 +51,14 @@ __attribute__((weak)) void fx_z63_wt_stats(FxZ63WorkerTimingStats *out)
 __attribute__((weak)) void fx_z63_boot_pkg_sync_stats(FxZ63BootPkgSyncStats *out)
 {
     if (out) { out->status = 0u; out->writes = 0u; out->bytes = 0u; out->peak_bytes = 0u; }
+}
+__attribute__((weak)) void fx_z63_card_io_dist(FxZ63CardIoDist *out)
+{
+    if (out) {
+        for (uint32_t i = 0u; i < FX_Z63_IO_HIST_BUCKETS; ++i) out->hist[i] = 0u;
+        out->min_ms = 0u; out->max_ms = 0u; out->max_kind = 0u;
+        out->first_ms = 0u; out->trace_count = 0u;
+    }
 }
 #endif
 
@@ -211,7 +224,7 @@ FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
     s_ms[FX_T_SYNC_WRITES] = sy.writes;
     s_ms[FX_T_SYNC_BYTES] = sy.bytes;
     s_ms[FX_T_SYNC_PEAK] = sy.peak_bytes;
-    char text[FX_T_SLOTS * 32u + 16u * 12u + 256u];
+    char text[FX_T_SLOTS * 32u + 16u * 12u + 640u];
     uint32_t len = 0u;
     for (uint32_t i = 0u; i < FX_T_SLOTS; ++i) {
         for (uint32_t k = 0u; k_names[i][k] && len < sizeof(text) - 1u; ++k)
@@ -254,6 +267,49 @@ FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
         if (len < sizeof(text) - 1u) text[len++] = '\n';
     }
     if (count > 16u) count = 16u;
+    {
+        FxZ63CardIoDist dist = {0};
+        fx_z63_card_io_dist(&dist);
+        for (const char *s = "io_hist="; *s && len < sizeof(text) - 1u; ++s) text[len++] = *s;
+        for (uint32_t b = 0u; b < FX_Z63_IO_HIST_BUCKETS; ++b) {
+            if (b && len < sizeof(text) - 1u) text[len++] = ',';
+            len = append_u32(text, len, sizeof(text) - 1u, dist.hist[b]);
+        }
+        if (len < sizeof(text) - 1u) text[len++] = '\n';
+        for (const char *s = "io_minmax="; *s && len < sizeof(text) - 1u; ++s) text[len++] = *s;
+        len = append_u32(text, len, sizeof(text) - 1u, dist.min_ms);
+        if (len < sizeof(text) - 1u) text[len++] = ':';
+        len = append_u32(text, len, sizeof(text) - 1u, dist.max_ms);
+        if (len < sizeof(text) - 1u) text[len++] = ':';
+        static const char k_io_ch[4] = {'o', 'r', 'c', 'd'};
+        if (len < sizeof(text) - 1u) text[len++] = k_io_ch[dist.max_kind & 3u];
+        if (len < sizeof(text) - 1u) text[len++] = ':';
+        len = append_u32(text, len, sizeof(text) - 1u, dist.first_ms);
+        if (len < sizeof(text) - 1u) text[len++] = '\n';
+        for (const char *s = "io_first12="; *s && len < sizeof(text) - 1u; ++s) text[len++] = *s;
+        for (uint32_t i = 0u; i < dist.trace_count && i < FX_Z63_IO_TRACE_SLOTS; ++i) {
+            if (i && len < sizeof(text) - 1u) text[len++] = ',';
+            if (len < sizeof(text) - 1u) text[len++] = k_io_ch[dist.trace[i].kind & 3u];
+            len = append_u32(text, len, sizeof(text) - 1u, dist.trace[i].ms);
+            if (len < sizeof(text) - 1u) text[len++] = ':';
+            len = append_u32(text, len, sizeof(text) - 1u, dist.trace[i].bytes);
+        }
+        if (len < sizeof(text) - 1u) text[len++] = '\n';
+        static const char *const k_raw_names[2] = {"io_raw_l=", "io_raw_w="};
+        for (uint32_t s = 0u; s < 2u; ++s) {
+            FxZ63RawProbe rp = {0};
+            fx_z63_card_raw_probe_get(s, &rp);
+            for (const char *p = k_raw_names[s]; *p && len < sizeof(text) - 1u; ++p) text[len++] = *p;
+            len = append_u32(text, len, sizeof(text) - 1u, rp.open_ms);
+            if (len < sizeof(text) - 1u) text[len++] = ':';
+            len = append_u32(text, len, sizeof(text) - 1u, rp.read_ms);
+            if (len < sizeof(text) - 1u) text[len++] = ':';
+            len = append_u32(text, len, sizeof(text) - 1u, rp.close_ms);
+            if (len < sizeof(text) - 1u) text[len++] = ':';
+            len = append_u32(text, len, sizeof(text) - 1u, rp.rc);
+            if (len < sizeof(text) - 1u) text[len++] = '\n';
+        }
+    }
     for (const char *p = "workers="; *p && len < sizeof(text) - 1u; ++p) text[len++] = *p;
     for (uint32_t i = 0u; i < count; ++i) {
         if (i && len < sizeof(text) - 1u) text[len++] = ',';

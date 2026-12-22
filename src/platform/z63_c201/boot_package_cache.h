@@ -137,4 +137,44 @@ typedef struct {
 void fx_z63_boot_pkg_sync_note(uint32_t status, uint32_t writes, uint32_t bytes, uint32_t peak);
 void fx_z63_boot_pkg_sync_stats(FxZ63BootPkgSyncStats *out);
 
+/* Per-card-operation latency histogram & first-12-op trace for LOADTIME.TXT.
+ * Buckets (ms): <1, 1-4, 5-19, 20-49, 50-79, 80-119, 120-199, 200+. */
+enum {
+    FX_Z63_IO_HIST_BUCKETS = 8u,
+    FX_Z63_IO_TRACE_SLOTS = 12u,
+};
+
+typedef struct {
+    uint32_t kind;
+    uint32_t ms;
+    uint32_t bytes;
+} FxZ63CardIoTraceEntry;
+
+typedef struct {
+    uint32_t hist[FX_Z63_IO_HIST_BUCKETS];
+    uint32_t min_ms;
+    uint32_t max_ms;
+    uint32_t max_kind;
+    uint32_t first_ms;
+    uint32_t trace_count;
+    FxZ63CardIoTraceEntry trace[FX_Z63_IO_TRACE_SLOTS];
+} FxZ63CardIoDist;
+
+void fx_z63_card_io_dist(FxZ63CardIoDist *out);
+
+/* One-shot post-precap read-only probe calling stock FS directly (no wrapper,
+ * no z63_boot_read, no io_note) to separate card/FILESRV latency from wrapper
+ * or worker-priority overhead. slot 0 = attach/Loader thread (prio 20),
+ * slot 1 = settings_worker thread (prio 33). */
+typedef struct {
+    uint32_t valid;
+    uint32_t open_ms;
+    uint32_t read_ms;
+    uint32_t close_ms;
+    uint32_t rc;
+} FxZ63RawProbe;
+
+void fx_z63_card_raw_probe_run(uint32_t slot, const char *path);
+void fx_z63_card_raw_probe_get(uint32_t slot, FxZ63RawProbe *out);
+
 #endif

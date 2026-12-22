@@ -25,11 +25,19 @@ __attribute__((weak)) FxResult fx_z63_worker_start_pkg(
     (void)holder; (void)pkg_data; (void)pkg_bytes; (void)pkg_sha256;
     return fx_z63_worker_start(entry, owner, generation, out, fail);
 }
+__attribute__((weak)) void fx_z63_boot_pkg_retain(FxZ63BootPkgHolder *holder) { (void)holder; }
 __attribute__((weak)) void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder) { (void)holder; }
 __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker) {
     (void)worker; return 0u;
 }
 __attribute__((weak)) void fx_z63_card_io_mark_phase(uint32_t phase) { (void)phase; }
+__attribute__((weak)) int fx_z63_catalog_needs_dir_verify(void) { return 0; }
+__attribute__((weak)) FxResult fx_z63_catalog_verify_deferred(
+    FxZ63BootPkgHolder *holder, FxModuleInventory *fallback_out, int *matched_out) {
+    (void)holder; (void)fallback_out;
+    if (matched_out) *matched_out = 1;
+    return FX_OK;
+}
 #endif
 
 static _Atomic uint32_t media_removed_early;
@@ -161,6 +169,42 @@ static uint64_t s_bg_began;
 static uint32_t s_precap_index;
 static uint32_t s_has_precap;
 static _Atomic uint32_t s_precap_recorded;
+enum { DEFERRED_ID_CAP = 64u };
+static FxZ63BootPkgHolder *s_deferred_holder;
+static uint32_t s_deferred_count;
+static char s_deferred_ids[DEFERRED_ID_CAP][FX_MODULE_ID_BYTES];
+
+static void run_deferred_dir_verify(FxZ63PortState *state) {
+    FxZ63BootPkgHolder *holder = s_deferred_holder;
+    if (!holder) return;
+    s_deferred_holder = 0;
+    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) {
+        fx_z63_boot_pkg_release(holder);
+        return;
+    }
+    FxModuleInventory fb = {0};
+    int dir_matched = 1;
+    FxResult vr = fx_z63_catalog_verify_deferred(holder, &fb, &dir_matched);
+    if (vr == FX_OK && !dir_matched && state && state->workers) {
+        /* Stop any worker whose module file disappeared or was disabled on disk;
+         * pkg_status=6 is already recorded by catalog_verify_deferred for next boot. */
+        uint32_t n = s_deferred_count;
+        for (uint32_t i = 0u; i < n; ++i) {
+            if (!state->workers[i] || !s_deferred_ids[i][0]) continue;
+            int present = 0;
+            for (uint32_t j = 0u; j < fb.count; ++j) {
+                if (!memcmp(fb.entries[j].id, s_deferred_ids[i], FX_MODULE_ID_BYTES)) {
+                    present = 1;
+                    break;
+                }
+            }
+            if (!present)
+                fx_z63_worker_request_stop(state->workers[i]);
+        }
+        fx_modules_destroy(&fb);
+    }
+    fx_z63_boot_pkg_release(holder);
+}
 
 void fx_z63_startup_diag(FxZ63StartupDiag *out) {
     if (out) *out = s_startup_diag;
@@ -355,6 +399,9 @@ void fx_z63_startup_poll_workers(FxZ63PortState *state) {
     s_startup_diag.failed_count = done >= entered ? done - entered : 0u;
     s_startup_diag.timed_out = timed_out;
     if (done >= started) {
+        /* Run directory/staleness verification strictly AFTER all plugins have
+         * started and entered from RAM, keeping 0 dir ops on the critical path. */
+        run_deferred_dir_verify(state);
         atomic_store_explicit(&s_bg_active, 0u, memory_order_release);
         s_startup_diag.bg_done = 1u;
         fx_z63_timing_set(FX_T_WORKERS_BG, (uint32_t)(fx_card_boot_clock_ms(0) - s_bg_began));
@@ -489,14 +536,33 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
             }
         }
         int first_entered = (first_idx != UINT32_MAX) ? wait_priority_worker(state, first_idx, began) : 0;
+        /* Owner priority: spawn ALL remaining plugins straight from RAM before
+         * running any directory enumeration/staleness check (~870 ms on camera). */
+        s_deferred_count = 0u;
+        if (first_idx != UINT32_MAX) {
+            for (uint32_t i = 0u; i < inventory->count; ++i) {
+                if (inventory->entries[i].entry_abi == FX_MODULE_ENTRY_SERVICES) {
+                    memcpy(s_deferred_ids[first_idx], inventory->entries[i].id, FX_MODULE_ID_BYTES);
+                    break;
+                }
+            }
+        }
         uint32_t seen_svc = 0u;
         for (uint32_t i = 0u; i < inventory->count; ++i) {
+            if (!fx_z63_port_can_start_workers()) break;
             const FxDiscoveredModule *entry = &inventory->entries[i];
             if (entry->entry_abi != FX_MODULE_ENTRY_SERVICES) continue;
             if (seen_svc++ < started) continue;
             uint32_t index = started++;
+            if (index < DEFERRED_ID_CAP)
+                memcpy(s_deferred_ids[index], entry->id, FX_MODULE_ID_BYTES);
             if (is_precap_id(entry->id)) { s_has_precap = 1u; s_precap_index = index; }
             (void)start_one_worker(state, entry, index, holder, began);
+        }
+        s_deferred_count = started < DEFERRED_ID_CAP ? started : DEFERRED_ID_CAP;
+        if (fx_z63_port_can_start_workers() && fx_z63_catalog_needs_dir_verify()) {
+            fx_z63_boot_pkg_retain(holder);
+            s_deferred_holder = holder;
         }
         uint32_t done = 0u;
         for (uint32_t i = 0u; i < started; ++i) if (recorded(state, i)) ++done;
@@ -512,6 +578,7 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
             s_startup_diag.bg_done = 0u;
             atomic_store_explicit(&s_bg_active, 1u, memory_order_release);
         } else {
+            run_deferred_dir_verify(state);
             s_startup_diag.bg_done = 1u;
             fx_z63_timing_set(FX_T_WORKERS_BG, (uint32_t)(fx_card_boot_clock_ms(0) - began));
         }
@@ -609,6 +676,11 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
     if(!state)return;
     atomic_fetch_or_explicit(&state->settings,FX_Z63_SETTINGS_STOP,memory_order_acq_rel);
     atomic_store_explicit(&s_bg_active, 0u, memory_order_release);
+    if (s_deferred_holder) {
+        FxZ63BootPkgHolder *h = s_deferred_holder;
+        s_deferred_holder = 0;
+        fx_z63_boot_pkg_release(h);
+    }
     signal_stop(state);
     if(atomic_exchange_explicit(&state->cleanup_claimed,1u,memory_order_acq_rel))return;
     int confirmed=fx_card_port_workers_confirmed();

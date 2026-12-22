@@ -163,25 +163,27 @@ FxResult fx_z63_card_port_attach(void) {
     fx_z63_ptp_probe(state);
     /* Reserve FxZ63Menu RAM before plugin workers claim heap (no card/UI I/O). */
     fx_z63_menu_reserve(state);
-#if defined(__aarch64__)
-    /* Boot Fenestra gate (first boot defaults ON -> auto-enables MiSans ZH_CN.HIF
-     * as fid 2; saved OFF keeps stock font). APP_READY retries if early FS fails. */
-    (void)fx_z63_fenestra_gate_boot(state);
-    fx_z63_timing_end(FX_T_GATE_BOOT);
-    fx_z63_timing_begin();
-    (void)fx_z63_assets_font_boot(state);
-#endif
-    fx_z63_timing_end(FX_T_FONT_BOOT);
-    /* Measure locally: workers may run FX_T_LUT_SCAN / FX_T_LUT_CUBE on the
-     * shared timing stopwatch while journal_activate is still in flight. */
+    /* Start RAW pre-capture first: with FX_Z63_BOOT_GUARD=0 startup_inspect
+     * does zero card I/O and startup_activate reads BOOTPKG.BIN in 3 ops
+     * (open + single read + close) before touching GATE.CFG or ZH_CN.HIF. */
     const uint64_t journal_began = fx_card_boot_clock_ms(0);
-    /* The Loader already runs on a card worker. Keep Setup available if the
-     * startup journal is corrupt or unreadable. */
     if (fx_z63_startup_inspect(state) == FX_OK)
         fx_z63_startup_activate(state);
     fx_z63_timing_set(FX_T_JOURNAL, (uint32_t)(fx_card_boot_clock_ms(0) - journal_began));
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
+    fx_z63_timing_begin();
+#if defined(__aarch64__)
+    /* Boot Fenestra gate (first boot defaults ON -> auto-enables MiSans ZH_CN.HIF
+     * as fid 2; saved OFF keeps stock font). Runs after rawprec is started so
+     * GATE.CFG / MODULES.CFG never delay pre-capture readiness, and defers the
+     * ~1000-op HIF load to settings_worker's non-blocking poll so port_attach
+     * reaches phase=4 without blocking on zh_font. */
+    (void)fx_z63_fenestra_gate_boot_defer_font(state);
+    fx_z63_timing_end(FX_T_GATE_BOOT);
+    fx_z63_timing_begin();
+#endif
+    fx_z63_timing_end(FX_T_FONT_BOOT);
     fx_z63_timing_begin();
     fx_z63_startup_settings_start(state);
     /* Read-only: record whether the native R3D NE sites are stock or foreign. */
@@ -249,8 +251,7 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     fx_z63_gyro_mark_app_ready(state);
     fx_z63_timing_begin();
 #if defined(__aarch64__)
-    (void)fx_z63_fenestra_gate_boot(state);
-    (void)fx_z63_assets_font_boot(state);
+    (void)fx_z63_fenestra_gate_boot_defer_font(state);
 #endif
     atomic_store_explicit(&state->app_ready, 1u, memory_order_release);
     fx_z63_note_activity(state, FX_Z63_ACT_APP_READY);
