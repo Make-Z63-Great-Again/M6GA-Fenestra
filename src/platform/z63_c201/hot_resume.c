@@ -42,9 +42,9 @@ enum { UNDO_IDLE, UNDO_RUNNING, UNDO_CLEAN, UNDO_DIRTY };
 static FX_HOT_KEEP struct {
     FxCardPayloadBoot boot;
     uint8_t data[DATA_LIMIT];
-    uint8_t digest[32];
+    FxZ63BootPkgMeta package;
     FxHotInfo info;
-    uint32_t captured, digest_valid, package_dir, generation;
+    uint32_t captured, generation, card_stayed;
     _Atomic uint32_t undo, busy;
 } keep;
 
@@ -177,12 +177,15 @@ void fx_hot_resume_undo_end(int clean) {
     FxZ63BootPkgMeta meta;
     fx_z63_boot_pkg_get_meta(&meta);
     /* A session cut short before it read the package keeps the older digest. */
-    if (meta.valid) {
-        keep.digest_valid = 1u;
-        keep.package_dir = meta.dir_phase;
-        memcpy(keep.digest, meta.digest, sizeof(keep.digest));
-    }
+    if (meta.valid) keep.package = meta;
     atomic_store_explicit(&keep.undo, clean ? UNDO_CLEAN : UNDO_DIRTY, memory_order_release);
+}
+
+int fx_hot_resume_same_card(const uint8_t digest[32], FxZ63BootPkgMeta *meta) {
+    if (!fx_hot_resume_busy() || !keep.card_stayed || !keep.package.valid ||
+        !keep.package.dir_mod_count || memcmp(digest, keep.package.digest, 32u)) return 0;
+    *meta = keep.package;
+    return 1;
 }
 
 /* ---- watcher ------------------------------------------------------------ */
@@ -254,15 +257,15 @@ static int still_on(int installing_early) {
 /* ---- reinstall ---------------------------------------------------------- */
 
 static uint32_t check_card(const FxHotPoll *poll) {
-    if (!keep.digest_valid) return poll->saw_no_card ? FX_HOT_OTHER_CARD : FX_HOT_DONE;
-    const char *path = keep.package_dir ? "A:\\FENESTRA\\BOOTPKG.BIN" : FX_Z63_PLUGIN_PREFIX "BOOTPKG.BIN";
+    if (!keep.package.valid) return poll->saw_no_card ? FX_HOT_OTHER_CARD : FX_HOT_DONE;
+    const char *path = keep.package.dir_phase ? "A:\\FENESTRA\\BOOTPKG.BIN" : FX_Z63_PLUGIN_PREFIX "BOOTPKG.BIN";
     _Alignas(64) uint8_t header[FX_BPKG_HEADER_BYTES];
     uint32_t actual = 0u;
     const int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
     if (fd < 0) return FX_HOT_NO_CARD;
     const uint32_t failed = fx_card_boot_read_native(0, fd, header, sizeof(header), &actual);
     if (fx_card_boot_close(0, fd) || failed || actual != sizeof(header)) return FX_HOT_NO_CARD;
-    return memcmp(header + 72u, keep.digest, sizeof(keep.digest)) ? FX_HOT_OTHER_CARD : FX_HOT_DONE;
+    return memcmp(header + 72u, keep.package.digest, sizeof(keep.package.digest)) ? FX_HOT_OTHER_CARD : FX_HOT_DONE;
 }
 
 static _Atomic uint32_t *control(uintptr_t alias, uint32_t offset) {
@@ -329,6 +332,7 @@ static uint32_t reinstall(FxHotPoll *poll) {
             }
             if (reason == FX_HOT_DONE && !still_on(0)) reason = FX_HOT_POWER_OFF;
             if (reason == FX_HOT_DONE) {
+                keep.card_stayed = !poll->saw_no_card;
                 set_phase(3u, FX_BOOT_STAGE_PORT_ATTACH);
                 if (fx_card_port_attach() != FX_OK) reason = FX_HOT_ATTACH;
             }

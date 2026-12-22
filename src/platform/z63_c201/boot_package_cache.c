@@ -79,6 +79,8 @@ void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder) {
             fx_card_boot_release(0, holder->buffer);
             holder->buffer = 0;
         }
+        for (uint32_t i = 0u; i < FX_BPKG_MAX_ENTRIES; ++i)
+            if (holder->slices[i]) fx_card_boot_release(0, holder->slices[i]);
         fx_card_boot_release(0, holder);
     }
 }

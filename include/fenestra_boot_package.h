@@ -94,6 +94,12 @@ FxResult fx_boot_package_parse_header(FxBootPackageHeader *, const uint8_t *raw,
 FxResult fx_boot_package_parse(FxBootPackage *, const uint8_t *data, uint32_t bytes,
                                const uint8_t identity[32]);
 
+/* Header and entry table only, from the first bytes of the file. The caller
+ * reads the payload piecewise and must check hdr->digest itself: it covers
+ * everything after the header. pkg->data stays NULL. */
+FxResult fx_boot_package_parse_prefix(FxBootPackage *, FxBootPackageHeader *, const uint8_t *data,
+                                      uint32_t bytes, const uint8_t identity[32]);
+
 /* Entry for name (case-sensitive exact match), or NULL. */
 const FxBootPackageEntry *fx_boot_package_find(const FxBootPackage *, const char *name);
 

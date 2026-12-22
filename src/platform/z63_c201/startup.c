@@ -185,6 +185,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             s_last_diag_ms = now;
         }
     }
+    if (state) fx_z63_startup_poll_deferred(state);
     if (state)
         write_boot_files(state);
     if (state && fx_z63_boot_pkg_sync_poll &&
@@ -704,6 +705,19 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
             pos = bootrec_u32(out, pos, cap, sd.entered_count);
             pos = bootrec_str(out, pos, cap, ":");
             pos = bootrec_u32(out, pos, cap, hot.reason);
+            /* Where the time went: package status, then ms for package, plugin
+             * start, all plugins in, settings, ready work; then card opens. */
+            FxZ63CardIoStats io;
+            fx_z63_card_io_stats(&io);
+            const uint32_t parts[] = {fx_z63_boot_pkg_status(), fx_z63_timing_get(FX_T_CATALOG),
+                fx_z63_timing_get(FX_T_WORKERS), fx_z63_timing_get(FX_T_WORKERS_BG),
+                fx_z63_timing_get(FX_T_APP_GATE), fx_z63_timing_get(FX_T_APP_TOTAL),
+                io.open_ops, io.open_ms, io.dir_ops, io.dir_ms};
+            pos = bootrec_str(out, pos, cap, "\r\nhot_parts=");
+            for (uint32_t i = 0u; i < sizeof(parts) / sizeof(parts[0]); ++i) {
+                if (i) pos = bootrec_str(out, pos, cap, ":");
+                pos = bootrec_u32(out, pos, cap, parts[i]);
+            }
         }
 #endif
     }

@@ -37,6 +37,12 @@ class BootPackageCacheTests(unittest.TestCase):
         pkg_bytes, _ = mk.build([("rawprec", wlm_a), ("other", wlm_b)])
         self.pp = folder / "BOOTPKG.BIN"
         self.pp.write_bytes(pkg_bytes)
+        # Crosses several 32 KiB read steps.
+        big = _make_wlm(PORTABLE_IDENTITY, code * 150 + struct.pack("<I", 0xD503201F), required=0x310000)
+        self.pbig = folder / "big.wlm"
+        self.pbig.write_bytes(big)
+        self.pp_big = folder / "BOOTPKG_BIG.BIN"
+        self.pp_big.write_bytes(mk.build([("rawprec", wlm_a), ("other", big)])[0])
         pkg_mt, _ = mk.build([("rawprec", wlm_a), ("other", wlm_b)],
                              mtimes={"rawprec": 1700000123, "other": 1700000123},
                              mtime_kind=mk.MTIME_UNIX_S)
@@ -59,11 +65,17 @@ class BootPackageCacheTests(unittest.TestCase):
         ], cwd=ROOT, capture_output=True, text=True, timeout=120)
         self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
 
-    def run_mode(self, mode, pkg_path=None):
+    def run_mode(self, mode, pkg_path=None, plugins=None):
         p = pkg_path or self.pp
-        ran = subprocess.run([str(self.exe), mode, str(self.pa), str(self.pb), str(p)],
+        a, b = plugins or (self.pa, self.pb)
+        ran = subprocess.run([str(self.exe), mode, str(a), str(b), str(p)],
                              cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(ran.returncode, 0, f"{mode}: {ran.stdout}{ran.stderr}")
+
+    def test_low_memory_reads_package_piecewise(self):
+        for name in ("low_memory", "low_memory_one", "low_memory_corrupt"):
+            self.run_mode(name)
+            self.run_mode(name, self.pp_big, (self.pa, self.pbig))
 
     def test_valid_and_fallback_modes(self):
         for mode in ("ok", "missing", "corrupt", "stale", "size_mismatch",

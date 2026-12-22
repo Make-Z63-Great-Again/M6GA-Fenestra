@@ -45,7 +45,14 @@ FxResult fx_ui_poll_message(FxPlatformOwner *o, void *m, uint32_t cap, uint32_t 
 int fx_card_port_boot_aborted(void) { return 0; }
 int fx_card_port_card_mounted(void) { return 1; }
 FxZ63PortState *fx_z63_port_state(void) { return 0; }
-void *fx_card_boot_allocate(void *ctx, uint32_t bytes) { (void)ctx; ++g_allocs; return calloc(1u, bytes); }
+static uint32_t g_refuse_bytes; /* blocks this large are refused, 0 = none */
+static uint32_t g_refuse_exact;
+void *fx_card_boot_allocate(void *ctx, uint32_t bytes) {
+    (void)ctx;
+    if ((g_refuse_bytes && bytes >= g_refuse_bytes) || (g_refuse_exact && bytes == g_refuse_exact)) return 0;
+    ++g_allocs;
+    return calloc(1u, bytes);
+}
 void fx_card_boot_release(void *ctx, void *p) { (void)ctx; if (p) { ++g_frees; free(p); } }
 uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return 100u; }
 
@@ -154,6 +161,35 @@ int main(int argc, char **argv) {
         fx_z63_boot_pkg_retain(holder);
         fx_z63_boot_pkg_release(holder);
         fx_z63_boot_pkg_release(holder);
+        fx_modules_destroy(&inv);
+        assert(g_allocs == g_frees);
+    } else if (!strcmp(mode, "low_memory") || !strcmp(mode, "low_memory_one") ||
+               !strcmp(mode, "low_memory_corrupt")) {
+        /* The stock heap refuses the whole-package buffer: still one more open,
+         * no directory call, and the same bytes for every plugin. */
+        const int one = !strcmp(mode, "low_memory_one"), bad = !strcmp(mode, "low_memory_corrupt");
+        g_refuse_bytes = 100000u;
+        if (one) g_refuse_exact = nb;
+        if (bad) pkg[np - 1u] ^= 1u;
+        assert(fx_z63_catalog_collect_pkg(&inv, &holder) == FX_OK);
+        assert(inv.count == 2u);
+        if (bad) {
+            assert(holder == 0 && fx_z63_boot_pkg_status() == FX_Z63_BPKG_CORRUPT);
+        } else {
+            assert(holder != 0 && fx_z63_boot_pkg_status() == FX_Z63_BPKG_OK);
+            assert(g_file_opens == 2u && g_file_closes == 2u && g_dir_opens == 0u);
+            assert(fx_z63_catalog_needs_dir_verify());
+            uint32_t bytes = 0u;
+            const FxBootPackageEntry *e = fx_boot_package_find(&holder->pkg, "rawprec");
+            const uint8_t *data = fx_z63_boot_pkg_slice(holder, e, &bytes);
+            assert(bytes == na && !memcmp(data, wa, na));
+            assert(inv.entries[0].bytes == na && !strcmp(inv.entries[0].id, "rawprec"));
+            e = fx_boot_package_find(&holder->pkg, "other");
+            data = fx_z63_boot_pkg_slice(holder, e, &bytes);
+            assert(one ? !data && !bytes : bytes == nb && !memcmp(data, wb, nb));
+            assert(inv.entries[1].bytes == nb && inv.entries[1].image_bytes);
+            fx_z63_boot_pkg_release(holder);
+        }
         fx_modules_destroy(&inv);
         assert(g_allocs == g_frees);
     } else if (!strcmp(mode, "missing")) {

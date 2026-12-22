@@ -369,6 +369,7 @@ typedef struct {
 void fx_z63_startup_diag(FxZ63StartupDiag *out);
 void fx_z63_startup_activate(FxZ63PortState *);
 void fx_z63_startup_poll_workers(FxZ63PortState *);
+void fx_z63_startup_poll_deferred(FxZ63PortState *);
 uint32_t fx_z63_port_ready_mask(FxZ63PortState *);
 uint32_t fx_z63_stock_menu_ready_mask(void);
 void fx_z63_startup_stop(FxZ63PortState *);
