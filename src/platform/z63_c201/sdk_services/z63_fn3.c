@@ -167,7 +167,35 @@ static FxResult install_report(FxZ63PortState *port,
 #endif
 }
 
-static FxResult store_words(const FxServiceRequest *q)
+/* Stock value of each data word changed for the plugin. The camera tables it
+ * changes point at rows the plugin wrote into code pages, so they must not
+ * outlive it. The service runs one call at a time. */
+#define FN3_SAVED_WORDS 32u
+static struct { uint64_t va; uint32_t stock, value; } s_fn3_saved[FN3_SAVED_WORDS];
+static uint32_t s_fn3_saved_count, s_fn3_saved_owner, s_fn3_saved_generation;
+
+static uint32_t saved_index(uint64_t va)
+{
+    uint32_t i = 0u;
+    while (i < s_fn3_saved_count && s_fn3_saved[i].va != va) ++i;
+    return i;
+}
+
+void z63_svc_fn3_detach(const FxPlatformOwner *owner)
+{
+    if (!owner || owner->owner != s_fn3_saved_owner ||
+        owner->generation != s_fn3_saved_generation)
+        return;
+    while (s_fn3_saved_count) {
+        uint32_t i = --s_fn3_saved_count;
+        _Atomic uint32_t *word = (_Atomic uint32_t *)(uintptr_t)s_fn3_saved[i].va;
+        /* Leave a word alone if the camera has changed it since. */
+        if (atomic_load_explicit(word, memory_order_acquire) == s_fn3_saved[i].value)
+            atomic_store_explicit(word, s_fn3_saved[i].stock, memory_order_release);
+    }
+}
+
+static FxResult store_words(const FxPlatformOwner *owner, const FxServiceRequest *q)
 {
     if (!q->bytes || q->bytes > 32u * (uint32_t)sizeof(FxZ63Fn3Word) ||
         q->bytes % (uint32_t)sizeof(FxZ63Fn3Word))
@@ -178,9 +206,27 @@ static FxResult store_words(const FxServiceRequest *q)
     for (uint32_t i = 0u; i < count; ++i)
         if (words[i].reserved || !store_address_ok(words[i].va))
             return FX_ARGUMENT;
+    if (s_fn3_saved_count && (owner->owner != s_fn3_saved_owner ||
+                              owner->generation != s_fn3_saved_generation))
+        return FX_BUSY;
+    uint32_t fresh = 0u;
     for (uint32_t i = 0u; i < count; ++i)
-        atomic_store_explicit((_Atomic uint32_t *)(uintptr_t)words[i].va,
-                              words[i].value, memory_order_release);
+        fresh += saved_index(words[i].va) == s_fn3_saved_count;
+    if (fresh > FN3_SAVED_WORDS - s_fn3_saved_count)
+        return FX_BUSY;
+    s_fn3_saved_owner = owner->owner;
+    s_fn3_saved_generation = owner->generation;
+    for (uint32_t i = 0u; i < count; ++i) {
+        _Atomic uint32_t *word = (_Atomic uint32_t *)(uintptr_t)words[i].va;
+        uint32_t slot = saved_index(words[i].va);
+        if (slot == s_fn3_saved_count) {
+            s_fn3_saved[slot].va = words[i].va;
+            s_fn3_saved[slot].stock = atomic_load_explicit(word, memory_order_acquire);
+            ++s_fn3_saved_count;
+        }
+        s_fn3_saved[slot].value = words[i].value;
+        atomic_store_explicit(word, words[i].value, memory_order_release);
+    }
     return FX_OK;
 }
 
@@ -396,7 +442,7 @@ FxResult z63_svc_fn3_call(FxZ63PortState *port,
     case FX_Z63_FN3_CODE_WRITABLE: return code_writable(q, a);
     case FX_Z63_FN3_CODE_WRITE: return code_write(q);
     case FX_Z63_FN3_INSTALL_REPORT: return install_report(port, q, a);
-    case FX_Z63_FN3_STORE_WORDS: return store_words(q);
+    case FX_Z63_FN3_STORE_WORDS: return store_words(owner, q);
     case FX_Z63_FN3_PATCH_MANY: return patch_many(q);
     case FX_Z63_FN3_SET_REPORT: return set_report(port, q);
     case FX_Z63_FN3_CFG_LOAD: return q->bytes ? FX_ARGUMENT : cfg_load(port, a);

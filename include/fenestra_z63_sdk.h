@@ -1194,6 +1194,22 @@ static inline FxResult fx_sdk_z63_blacklevel_stills(FxSdkClient *c,const FxServi
  * block, applied before the recorder and the audio settings page read it.
  * Coefficients are Q2.30, a0 = 1, in the order b0,b1,b2,a1,a2. SET carries the
  * revision that STATUS returned; unstable stages are refused. */
+/* camera.video.desqueeze v2: rows the rear monitor shows for an anamorphic
+ * movie. One word: normal y0, normal y1, open-gate y0, open-gate y1, each
+ * halved, in 7, 9, 7 and 9 bits from bit 0. The Port draws; the ratio table
+ * and the menu belong to the plugin. Closing the binding restores stock. */
+#define FX_Z63_DESQUEEZE_BINDING "camera.video.desqueeze"
+#define FX_Z63_DESQUEEZE_VERSION 2u
+enum { FX_Z63_DESQUEEZE_SET=1u, FX_Z63_DESQUEEZE_CLEAR=2u };
+static inline FxResult fx_sdk_z63_desqueeze_set(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t rows) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_DESQUEEZE_SET,0u,&rows,(uint32_t)sizeof(rows));
+}
+static inline FxResult fx_sdk_z63_desqueeze_clear(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_DESQUEEZE_CLEAR,0u,0,0u);
+}
+
 #define FX_Z63_AUDIO_FILTER_BINDING "camera.audio.capture_filter"
 #define FX_Z63_AUDIO_FILTER_VERSION 1u
 #define FX_Z63_AUDIO_FILTER_STAGES 6u

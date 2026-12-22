@@ -229,23 +229,19 @@ static void reset_desq_window(FxZ63DesqRect *rect) {
     rect->x0 = 0u; rect->y0 = 54u; rect->x1 = 1024u; rect->y1 = 630u;
 }
 
-static FxZ63NativeExtRow *desq_register(FxZ63PortState *p) {
-    FxZ63NativeExtRow *row = &p->ext_rows[0];
-    memset(row, 0, sizeof(*row));
-    row->in_use = 1u;
-    row->visible = 1u;
-    row->desc.id_code = 23u;
-    return row;
-}
-
-static void desq_dispatch(FxZ63PortState *p, FxZ63NativeExtRow *row,
-                          uint16_t y0, uint16_t y1,
+static void desq_dispatch(uint16_t y0, uint16_t y1,
                           uint16_t open_y0, uint16_t open_y1) {
     uint32_t value = ((uint32_t)y0 >> 1) |
                      (((uint32_t)y1 >> 1) << 7) |
                      (((uint32_t)open_y0 >> 1) << 16) |
                      (((uint32_t)open_y1 >> 1) << 23);
-    assert(fx_z63_menu_ext_event(p, row, FX_INPUT_CHANGE, value) == Z63_GATE_OK);
+    fx_z63_desq_set_rows(value);
+}
+
+/* Forget the rows of the previous test, as a detached plugin would. */
+static void desq_settle(void) {
+    fx_z63_desq_set_rows(0u);
+    (void)fx_z63_desq_mask_bits(0u);
 }
 
 #if 0
@@ -553,8 +549,7 @@ static void test_desqueeze(void) {
     (void)got_af_a7; (void)got_touch_a7;
     fx_z63_item51_init(&p->item51);
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
-    FxZ63NativeExtRow *row = desq_register(p);
-    desq_dispatch(p, row, 198u, 486u, 170u, 510u);
+    desq_dispatch(198u, 486u, 170u, 510u);
 
     FxZ63DesqRect rect;
     reset_desq_window(&rect);
@@ -601,7 +596,7 @@ static void test_desqueeze(void) {
     assert(photo.y0 == 0u && photo.y1 == 682u);
     assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
 
-    desq_dispatch(p, row, 150u, 534u, 114u, 568u);
+    desq_dispatch(150u, 534u, 114u, 568u);
     reset_desq_window(&rect);
     assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u,
                               0u, 0u, 0u) == (void *)(uintptr_t)1u);
@@ -649,7 +644,7 @@ static void test_desq_scope_and_fail_closed(void) {
     window_fail = 0;
     fx_z63_item51_init(&p->item51);
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
-    FxZ63NativeExtRow *row = desq_register(p);
+    desq_settle();
 
     /* No DISPATCH means stock pass-through even with master On. */
     reset_desq_window(&rect);
@@ -658,7 +653,7 @@ static void test_desq_scope_and_fail_closed(void) {
     assert(rect.y0 == 54u && rect.y1 == 630u);
     assert(fx_z63_desq_mask_bits(0u) == 0u);
 
-    desq_dispatch(p, row, 198u, 486u, 170u, 510u);
+    desq_dispatch(198u, 486u, 170u, 510u);
     assert(fx_z63_desq_mask_bits(0u) == 5u);
     assert(fx_z63_desq_mask_bits(0u) == 0u);
     /* AF/touch before the window hook has published a mapping stay stock. */
@@ -715,7 +710,7 @@ static void test_desq_scope_and_fail_closed(void) {
     assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
 
     /* Invalid PUBLISH rows are rejected and leave the stock window intact. */
-    desq_dispatch(p, row, 486u, 198u, 0u, 682u);
+    desq_dispatch(486u, 198u, 0u, 682u);
     reset_desq_window(&rect);
     assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
                               0u, 0u, 0u, 0u) == (void *)(uintptr_t)1u);
@@ -723,7 +718,7 @@ static void test_desq_scope_and_fail_closed(void) {
     assert(atomic_load_explicit(&p->item51.window_rows, memory_order_acquire) == 0u);
 
     /* Feature gate denial fails closed even with a fresh DISPATCH. */
-    desq_dispatch(p, row, 198u, 486u, 170u, 510u);
+    desq_dispatch(198u, 486u, 170u, 510u);
     feature_denied = 1;
     reset_desq_window(&rect);
     assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect,
@@ -750,7 +745,7 @@ static void test_h265_view(void) {
     window_fail = 0;
     fx_z63_item51_init(&p->item51);
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
-    FxZ63NativeExtRow *row = desq_register(p);
+    desq_settle();
 
     FxZ63DesqRect rect;
     reset_desq_window(&rect);
@@ -804,7 +799,7 @@ static void test_h265_view(void) {
     assert(fx_z63_desq_mask_bits(0u) == 0u);
     assert(atomic_load_explicit(&p->item51.h265_view, memory_order_acquire) == 0u);
 
-    desq_dispatch(p, row, 112u, 572u, 68u, 614u);
+    desq_dispatch(112u, 572u, 68u, 614u);
     h265_view_want = 1;
     assert(fx_z63_desq_mask_bits(0u) == 5u);
     assert(atomic_load_explicit(&p->item51.h265_view, memory_order_acquire) == 1u);
@@ -834,6 +829,7 @@ static void test_feature_state(void) {
     fx_test_z63_movie_state = 0u;
     fx_z63_item51_init(&p->item51);
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    desq_settle();
     uint32_t value = 0u;
     assert(fx_z63_item51_select_nlog_nr(p, FX_Z63_NLOG_NR_NORMAL) == 0);
     assert(fx_z63_item51_select_log_type(p, FX_Z63_LOG_SLOG3) == 0);
@@ -1068,6 +1064,7 @@ static void test_opengate_state(void) {
     fx_test_z63_movie_state = 0u;
     fx_z63_item51_init(&p->item51);
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    desq_settle();
 
     assert(fx_z63_item51_opengate_available(p, 6u));
     atomic_store_explicit(&p->fenestra_gate_enforced, 1u, memory_order_release);
@@ -1131,6 +1128,7 @@ static void test_opengate_state(void) {
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_OFF, memory_order_release);
     assert(!fx_z63_item51_opengate(p, 6u, &kind, &rate));
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
+    desq_settle();
     assert(fx_z63_item51_qualify_opengate_50p(p, 0));
     assert(fx_z63_item51_select_opengate_for_file(p, 6u, 6u, 6u));
 

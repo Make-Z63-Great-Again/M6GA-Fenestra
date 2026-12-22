@@ -39,6 +39,7 @@ FX_WEAK_DECL(FxResult, z63_svc_r3d_ne_resource, (uint32_t, FxPlatformOwner *, ui
 #include "sdk_services/z63_wav_shutter.h"
 #include "sdk_services/z63_callbacks.h"
 #include "sdk_services/z63_fn3.h"
+#include "sdk_services/z63_desqueeze.h"
 #include "sdk_services/z63_ai.h"
 #include "sdk_services/z63_af_overlay.h"
 #include "sdk_services/z63_font.h"
@@ -374,7 +375,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        Z63_AF_OVERLAY = 38u, Z63_FONT = 39u, VIDEO_COLOR_V2 = 40u,
        VIDEO_PHOTO_LOG = 41u, VIDEO_LOG_DISPLAY = 42u,
        Z63_CARD_CONFIG = 43u, Z63_VIDEO_TONE = 44u, DEBUG_CONTROL = 45u,
-       AUDIO_CAPTURE_FILTER = 46u };
+       AUDIO_CAPTURE_FILTER = 46u, VIDEO_DESQUEEZE = 47u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -1645,8 +1646,20 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!FX_WEAK_HOOK_PRESENT(z63_svc_callbacks_call)) return FX_CAPABILITY;
         return z63_svc_callbacks_call(owner, q, a);
     }
+    if (binding->address == VIDEO_DESQUEEZE) {
+        if (!FX_WEAK_HOOK_PRESENT(z63_svc_desqueeze_resource)) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH && !fx_z63_port_admits_modules()) return FX_INTERRUPTED;
+        if (op == FX_RESOURCE_CALL) {
+            if (!gate_allows("desqueeze")) return FX_CAPABILITY;
+            if (!z63_service_live(fx_z63_port_state(), owner)) return FX_INTERRUPTED;
+        }
+        return z63_svc_desqueeze_resource(op, owner, token, cookie, q, a);
+    }
     if (binding->address == Z63_FN3) {
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+            if (FX_WEAK_HOOK_PRESENT(z63_svc_fn3_detach)) z63_svc_fn3_detach(owner);
+            return FX_OK;
+        }
         if (!fn3_master_allowed()) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
@@ -1868,8 +1881,9 @@ static const FxNamedBinding bindings[] = {
      .address = Z63_CARD_CONFIG},
     {.name = "camera.video.monitor_lut", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO_COLOR},
-    {.name = "camera.video.desqueeze", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO_COLOR},
+    {.name = FX_Z63_DESQUEEZE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_DESQUEEZE_VERSION, .capabilities = FX_SDK_BINDING,
+     .address = VIDEO_DESQUEEZE},
     {.name = "camera.video.noise", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO_COLOR},
     {.name = FX_Z63_BLACKLEVEL_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,

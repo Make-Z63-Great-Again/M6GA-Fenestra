@@ -52,7 +52,7 @@ EXPECTED_BINDINGS = {
     "video_color_lut": [
         ("camera.video.color", 2),
         ("camera.video.monitor_lut", 1),
-        ("camera.video.desqueeze", 1),
+        ("camera.video.desqueeze", 2),
         ("camera.video.noise", 1),
         ("camera.sensor.black_level", 1),
         ("card.files", 1),

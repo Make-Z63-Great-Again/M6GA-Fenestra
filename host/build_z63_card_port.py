@@ -1342,6 +1342,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
 'src/platform/z63_c201/sdk_services/z63_opengate.c',
         'src/platform/z63_c201/sdk_services/z63_callbacks.c',
         'src/platform/z63_c201/sdk_services/z63_fn3.c',
+        'src/platform/z63_c201/sdk_services/z63_desqueeze.c',
 
         'src/platform/z63_c201/sdk_services/z63_ai.c',
         'src/platform/z63_c201/sdk_services/z63_font.c',

@@ -3,16 +3,14 @@
 #include "item51.h"
 #include "fenestra_gate.h"
 #include "fenestra_platform.h"
-#include "sdk_services/z63_menu.h"
 #include "fenestra_memory.h"
 #include <stddef.h>
 
 /* Desqueeze policy, ratio table, fitted geometry and labels live in the
  * desqueeze WLM, which publishes both normal (54..630) and open-gate
- * (0..682) shown rows in one z63.menu value. This Port file only decodes
+ * (0..682) shown rows in one packed value. This Port file only decodes
  * that value, applies the mandatory stock window/AF/touch/lit hooks, and
  * keeps the firmware h265-view/stop/restore and playback-cap primitives. */
-#define DESQ_FEATURE_ID 23u
 #define DESQ_MOVIE_X1 1024u
 #define DESQ_MOVIE_Y0 54u
 #define DESQ_MOVIE_Y1 630u
@@ -95,27 +93,16 @@ static void h265_view_rect(uint64_t window_class, FxZ63DesqRect *rect) {
     }
 }
 
-static uint32_t menu_generation(FxZ63PortState *port) {
-    uint32_t event, value, generation;
-    return fx_z63_menu_ext_snapshot(port, DESQ_FEATURE_ID, &event, &value, &generation)
-        ? generation : 0u;
+static _Atomic uint32_t s_rows;
+static _Atomic uint32_t s_rows_generation;
+
+static uint32_t rows_generation(void) {
+    return atomic_load_explicit(&s_rows_generation, memory_order_acquire);
 }
 
-/* Return the row selection most recently dispatched by the WLM. The gate
- * and generation barrier make disable/rollback fail closed even if a stale
- * DISPATCH value remains in the menu slot. */
-static int selected_rows(FxZ63PortState *port, DesqSelection *selection) {
-    if (!port || !selection || !fx_z63_item51_master(&port->item51) ||
-        !fx_z63_fenestra_feature_allowed(port, "desqueeze"))
-        return 0;
-    uint32_t event, value, generation;
-    if (!fx_z63_menu_ext_snapshot(port, DESQ_FEATURE_ID, &event, &value, &generation) ||
-        event != FX_INPUT_CHANGE ||
-        generation <= atomic_load_explicit(&port->desq_hook.barrier_generation,
-                                           memory_order_acquire))
-        return 0;
-    /* Plugin value: even row halves packed as normal_y0[6:0],
-     * normal_y1[15:7], open_y0[22:16], open_y1[31:23]. */
+/* Even row halves packed as normal_y0[6:0], normal_y1[15:7],
+ * open_y0[22:16], open_y1[31:23]. */
+static int decode_rows(uint32_t value, DesqSelection *selection) {
     uint16_t y0 = (uint16_t)((value & 0x7fu) << 1);
     uint16_t y1 = (uint16_t)(((value >> 7) & 0x1ffu) << 1);
     uint16_t open_y0 = (uint16_t)(((value >> 16) & 0x7fu) << 1);
@@ -123,11 +110,39 @@ static int selected_rows(FxZ63PortState *port, DesqSelection *selection) {
     if (y0 < DESQ_MOVIE_Y0 || y1 > DESQ_MOVIE_Y1 || y1 <= y0 ||
         open_y1 <= open_y0 || open_y1 > DESQ_OPEN_Y1)
         return 0;
-    selection->generation = generation;
     selection->y0 = y0;
     selection->y1 = y1;
     selection->open_y0 = open_y0;
     selection->open_y1 = open_y1;
+    return 1;
+}
+
+int fx_z63_desq_rows_valid(uint32_t rows) {
+    DesqSelection selection;
+    return decode_rows(rows, &selection);
+}
+
+void fx_z63_desq_set_rows(uint32_t rows) {
+    if (atomic_exchange_explicit(&s_rows, rows, memory_order_acq_rel) != rows)
+        atomic_fetch_add_explicit(&s_rows_generation, 1u, memory_order_release);
+}
+
+/* Return the row selection most recently published by the plugin. The gate
+ * and generation barrier make disable/rollback fail closed even if a stale
+ * value remains. */
+static int selected_rows(FxZ63PortState *port, DesqSelection *selection) {
+    if (!port || !selection || !fx_z63_item51_master(&port->item51) ||
+        !fx_z63_fenestra_feature_allowed(port, "desqueeze"))
+        return 0;
+    uint32_t generation = rows_generation();
+    uint32_t value = atomic_load_explicit(&s_rows, memory_order_acquire);
+    if (!value || generation != rows_generation() ||
+        generation <= atomic_load_explicit(&port->desq_hook.barrier_generation,
+                                           memory_order_acquire))
+        return 0;
+    if (!decode_rows(value, selection))
+        return 0;
+    selection->generation = generation;
     return 1;
 }
 
@@ -315,7 +330,7 @@ uint32_t fx_z63_desq_mask_bits(uint32_t current) {
             bits |= DESQ_MASK_CHANGE_BITS;
         }
     }
-    uint32_t generation = menu_generation(port);
+    uint32_t generation = rows_generation();
     uint32_t barrier = atomic_load_explicit(&port->desq_hook.barrier_generation,
                                             memory_order_acquire);
     uint32_t seen_barrier = atomic_load_explicit(&port->desq_hook.mask_barrier,
@@ -338,7 +353,7 @@ uint32_t fx_z63_desq_mask_bits(uint32_t current) {
 
 void fx_z63_desq_hook_reset(FxZ63PortState *port) {
     if (!port) return;
-    uint32_t generation = menu_generation(port);
+    uint32_t generation = rows_generation();
     atomic_store_explicit(&port->desq_hook.barrier_generation, generation,
                           memory_order_release);
     atomic_store_explicit(&port->desq_hook.window_generation, 0u, memory_order_release);
