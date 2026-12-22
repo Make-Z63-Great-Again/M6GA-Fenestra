@@ -35,6 +35,11 @@ void *fx_z63_photo_routeb_alloc(uint32_t bytes, uint32_t align) {
 }
 
 void fx_z63_photo_routeb_release(void *buffer) { (void)buffer; ++routeb_release_calls; }
+uint64_t fx_z63_photo_routeb_stock_jpeg(uint64_t a, uint64_t b) { (void)a; (void)b; return 0u; }
+uint64_t fx_z63_photo_routeb_stock_heif(uint64_t a, uint64_t b) { (void)a; (void)b; return 0u; }
+uint32_t fx_z63_photo_routeb_stock_lv(uint64_t a, uint64_t b) { (void)a; (void)b; return 0u; }
+uint64_t fx_z63_photo_routeb_stock_af(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e)
+{ (void)a; (void)b; (void)c; (void)d; (void)e; return 0u; }
 int fx_z63_worker_action_feature(uint32_t feature, uint32_t action) { (void)feature; (void)action; return 1; }
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
@@ -261,6 +266,7 @@ static void test_xmp_bridge_and_hook(void) {
     uint8_t entry[16];
     uint32_t bytes = 0u;
     init_port();
+    publish(FX_Z63_PT_R_RAW_UNCROPPED, FX_Z63_PHOTO_AREA_DX, FX_Z63_PHOTO_TOOLS_AREA_239);
     memset(entry, 0, sizeof(entry));
     entry[4] = 0x00u; entry[5] = 0x10u; entry[6] = 0x00u; entry[7] = 0x00u;
     /* No packet committed: the stock XMP record stays untouched. */
