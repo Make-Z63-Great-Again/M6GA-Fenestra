@@ -923,10 +923,21 @@ static uint32_t mock_read32(void *ctx, uint64_t va)
     return 0u;
 }
 
+/* While set: the curve code may only change when no slot branches to it. */
+static int mock_code_needs_stock_slots;
+static void check_code_write(uint64_t va)
+{
+    if (mock_code_needs_stock_slots &&
+        ((va >= MOCK_CAVE_0 && va < MOCK_CAVE_0 + MOCK_CAVE_SIZE) ||
+         (va >= MOCK_CAVE_1 && va < MOCK_CAVE_1 + MOCK_CAVE_SIZE)))
+        assert(!memcmp(mock_slots, mock_slot_stock, sizeof(mock_slots)));
+}
+
 static int32_t mock_patch32(void *ctx, uint64_t va, uint32_t word)
 {
     (void)ctx;
     uint8_t *p = mock_range(va, 4u);
+    check_code_write(va);
     if (p) { store_le32(p, word); return 0; }
     for (uint32_t i = 0u; i < MOCK_SLOT_COUNT; i++) {
         if (va == mock_slot_va[i]) {
@@ -943,6 +954,7 @@ static int32_t mock_patch_block(void *ctx, uint64_t va, const void *src, uint32_
     (void)ctx;
     uint8_t *p = mock_range(va, len);
     if (!p) return -1;
+    check_code_write(va);
     memcpy(p, src, len);
     return 0;
 }
@@ -2697,6 +2709,23 @@ int main(void)
         assert(!fx_z63_lut3d_active() && g_lut_alloc_live == 0u);
         g_lut_alloc_fail = 0u;
         free(dyn_cube);
+    }
+    {
+        /* Rolling back to stock and to an active curve, from another curve. */
+        static z63_log_snapshot_t before, now;
+        const z63_mem_io_t *io = &mock_backend.log;
+        for (uint32_t type = Z63_LOG_TYPE_NLOG; type <= Z63_LOG_TYPE_LOG3G10; ++type) {
+            reset_mock_log();
+            if (type != Z63_LOG_TYPE_NLOG) assert(z63_log_type_apply_io(io, type) == 0);
+            assert(z63_log_type_snapshot_io(io, &before) == 0);
+            assert(z63_log_type_apply_io(io, type == Z63_LOG_TYPE_SLOG3 ?
+                                         Z63_LOG_TYPE_LOG3G10 : Z63_LOG_TYPE_SLOG3) == 0);
+            mock_code_needs_stock_slots = 1;
+            assert(z63_log_type_rollback_io(io, &before) == 0);
+            mock_code_needs_stock_slots = 0;
+            assert(z63_log_type_snapshot_io(io, &now) == 0);
+            assert(!memcmp(&before, &now, sizeof(now)));
+        }
     }
     return 0;
 }

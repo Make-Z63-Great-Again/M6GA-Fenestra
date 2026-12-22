@@ -577,10 +577,16 @@ int z63_log_type_rollback_io(const z63_mem_io_t *io,
             !io->writable(io->ctx, SLOG3_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE))
             return Z63_LOG3G10_ERR_MAPPING;
     }
+    /* Stock words first, so nothing jumps into the code while it changes.
+     * The snapshot can itself be an active curve: its words go in last. */
+    uint32_t stock[LOG3G10_SLOT_COUNT];
+    for (uint32_t i = 0u; i < LOG3G10_SLOT_COUNT; ++i) stock[i] = slots[i].stock;
+    if (write_slot_words(io, slots, stock, LOG3G10_SLOT_COUNT) != 0)
+        return Z63_LOG3G10_ERR_ROLLBACK;
     int cave0 = write_cave_at(io, LOG3G10_CAVE_BASE, snapshot->cave[0]);
     int cave1 = write_cave_at(io, SLOG3_CAVE_BASE, snapshot->cave[1]);
-    int slot = write_slot_words(io, slots, snapshot->slot, LOG3G10_SLOT_COUNT);
-    if (cave0 != 0 || cave1 != 0 || slot != 0)
+    if (cave0 != 0 || cave1 != 0 ||
+        write_slot_words(io, slots, snapshot->slot, LOG3G10_SLOT_COUNT) != 0)
         return Z63_LOG3G10_ERR_ROLLBACK;
     return cave_matches_at(io, LOG3G10_CAVE_BASE, snapshot->cave[0]) &&
            cave_matches_at(io, SLOG3_CAVE_BASE, snapshot->cave[1])
