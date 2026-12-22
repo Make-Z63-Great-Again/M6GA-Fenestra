@@ -46,7 +46,7 @@ int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id) 
     return port == &host_port && host_feature_allowed(&port->fenestra_adapter, id);
 }
 
-int fx_z63_menu_blacklevel_page_active(uint64_t window) {
+int fx_z63_menu_monitor_page_active(uint64_t window) {
     (void)window;
     return menu_page_active;
 }

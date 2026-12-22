@@ -1,5 +1,4 @@
 #include "menu_layout.h"
-#include "item51.h"
 #include "fenestra_memory.h"
 
 static const uint64_t select_events[4] = {0x2b3u, 0x2b8u, 0x2ccu, 0x2dbu};
@@ -49,135 +48,105 @@ static void place_row(FxNativeRow *row, const FxNativeRow *donor,
     row->word[6] = id;
 }
 
-FxResult fx_z63_video_layout_filtered(
-    FxNativeRow rows[FX_Z63_VIDEO_ROWS],
-    uintptr_t events[FX_Z63_VIDEO_ROWS],
-    FxNativeEvent handlers[FX_Z63_MENU_HANDLERS][FX_Z63_MENU_HANDLER_EVENTS],
+FxResult fx_z63_native_page_apply(
+    FxNativeRow *rows,
+    uintptr_t *events,
+    uint32_t out_cap,
+    FxNativeEvent (*handlers)[FX_Z63_MENU_HANDLER_EVENTS],
+    uint32_t handler_cap,
     const FxNativeRow *stock_rows,
     const uintptr_t *stock_events,
     uint32_t stock_count,
-    const FxZ63VideoLayout *layout,
-    uint32_t enabled_features,
+    uint64_t terminal,
+    const FxZ63PageRowOp *ops,
+    uint32_t op_count,
     uint32_t *out_count) {
-    if (!rows || !events || !handlers || !stock_rows || !stock_events ||
-        !layout || !out_count || stock_count != FX_Z63_VIDEO_STOCK_ROWS ||
-        stock_rows[9].word[6] != FX_Z63_VIDEO_NRAW_STOCK_ROW_ID ||
-        stock_rows[19].word[6] != FX_Z63_VIDEO_ISO_STOCK_ROW_ID ||
-        !stock_events[9] || !stock_events[19] ||
-        !layout->action || !layout->terminal ||
-        !layout->nraw_page || !layout->h265_page || !layout->desq_page ||
-        !layout->nraw_row || !layout->h265_row || !layout->desq_row ||
-        !layout->nraw_text || !layout->h265_text || !layout->desq_text)
-        return FX_ARGUMENT;
-    const int do_nraw = (enabled_features & FX_Z63_VIDEO_FEATURE_NRAW) != 0u;
-    const int do_h265 = (enabled_features & FX_Z63_VIDEO_FEATURE_H265) != 0u;
-    const int do_desq = (enabled_features & FX_Z63_VIDEO_FEATURE_DESQ) != 0u;
-    const int do_prores = layout->prores_row && layout->prores_text && layout->prores_page &&
-                          (enabled_features & FX_Z63_VIDEO_FEATURE_PRORES) != 0u;
-    const int do_log = layout->include_log &&
-                       (enabled_features & FX_Z63_VIDEO_FEATURE_LOG) != 0u;
-    const int do_nlog_nr = layout->enable_nlog_nr &&
-                           (enabled_features & FX_Z63_VIDEO_FEATURE_NLOG_NR) != 0u;
-    const int do_lut = layout->include_lut &&
-                       (enabled_features & FX_Z63_VIDEO_FEATURE_LUT3D) != 0u;
-    if (do_nlog_nr && !layout->nlog_nr_page)
-        return FX_ARGUMENT;
-    if (do_log && (!layout->log_page || !layout->log_row || !layout->log_text))
-        return FX_ARGUMENT;
-    if (do_lut && (!layout->lut_page || !layout->lut_row || !layout->lut_text))
+    if (!rows || !events || !stock_rows || !stock_events || !out_count ||
+        !stock_count || stock_count > out_cap || op_count > handler_cap ||
+        (op_count && (!handlers || !ops || !terminal)))
         return FX_ARGUMENT;
 
-    FxResult rc = FX_OK;
-    if (do_nraw)
-        rc = copy_handler(handlers[FX_Z63_HANDLER_NRAW], stock_events, 9u,
-                          layout->terminal, layout->action, layout->nraw_page);
-    if (rc == FX_OK && do_h265)
-        rc = copy_handler(handlers[FX_Z63_HANDLER_H265], stock_events, 9u,
-                          layout->terminal, layout->action, layout->h265_page);
-    if (rc == FX_OK && do_desq)
-        rc = copy_handler(handlers[FX_Z63_HANDLER_DESQ], stock_events, 9u,
-                          layout->terminal, layout->action, layout->desq_page);
-    if (rc == FX_OK && do_prores)
-        rc = copy_handler(handlers[FX_Z63_HANDLER_PRORES], stock_events, 9u,
-                          layout->terminal, layout->action, layout->prores_page);
-    if (rc == FX_OK && do_log)
-        rc = copy_handler(handlers[FX_Z63_HANDLER_LOG], stock_events, 9u,
-                          layout->terminal, layout->action, layout->log_page);
-    if (rc == FX_OK && do_nlog_nr)
-        rc = copy_handler(handlers[FX_Z63_HANDLER_NLOG_NR], stock_events, 19u,
-                          layout->terminal, layout->action, layout->nlog_nr_page);
-    if (rc == FX_OK && do_lut)
-        rc = copy_handler(handlers[FX_Z63_HANDLER_LUT3D], stock_events, 9u,
-                          layout->terminal, layout->action, layout->lut_page);
-    if (rc != FX_OK)
-        return rc;
+    uint32_t inserts = 0u;
+    for (uint32_t i = 0u; i < op_count; ++i) {
+        const FxZ63PageRowOp *op = &ops[i];
+        if (op->index >= stock_count || op->donor_index >= stock_count ||
+            !op->action || !op->next_page || !op->row_id || !op->text_id ||
+            !stock_events[op->donor_index])
+            return FX_ARGUMENT;
+        if (!op->replace)
+            ++inserts;
+    }
+    if (stock_count + inserts > out_cap)
+        return FX_BUDGET;
 
-    memcpy(rows, stock_rows, FX_Z63_VIDEO_STOCK_ROWS * sizeof(*rows));
-    memcpy(events, stock_events, FX_Z63_VIDEO_STOCK_ROWS * sizeof(*events));
-    uint32_t count = FX_Z63_VIDEO_STOCK_ROWS;
-    if (do_nraw) {
-        place_row(&rows[9], &stock_rows[9], layout->nraw_text, layout->nraw_row);
-        events[9] = (uintptr_t)handlers[FX_Z63_HANDLER_NRAW];
+    for (uint32_t i = 0u; i < op_count; ++i) {
+        const FxZ63PageRowOp *op = &ops[i];
+        FxResult rc = copy_handler(handlers[i], stock_events, op->donor_index,
+                                   terminal, op->action, op->next_page);
+        if (rc != FX_OK)
+            return rc;
     }
-    uint32_t at = 10u;
-    if (do_h265) {
-        memmove(&rows[at + 1u], &rows[at], (count - at) * sizeof(*rows));
-        memmove(&events[at + 1u], &events[at], (count - at) * sizeof(*events));
-        place_row(&rows[at], &stock_rows[9], layout->h265_text, layout->h265_row);
-        events[at] = (uintptr_t)handlers[FX_Z63_HANDLER_H265];
-        ++at;
+
+    memcpy(rows, stock_rows, stock_count * sizeof(*rows));
+    memcpy(events, stock_events, stock_count * sizeof(*events));
+    uint32_t count = stock_count;
+
+    /* Apply in-place replacements first so stock indices stay stable. */
+    for (uint32_t i = 0u; i < op_count; ++i) {
+        const FxZ63PageRowOp *op = &ops[i];
+        if (!op->replace)
+            continue;
+        place_row(&rows[op->index], &stock_rows[op->donor_index],
+                  op->text_id, op->row_id);
+        events[op->index] = (uintptr_t)handlers[i];
+    }
+
+    /* Apply insertions, tracking shift for earlier inserts at <= index. */
+    for (uint32_t i = 0u; i < op_count; ++i) {
+        const FxZ63PageRowOp *op = &ops[i];
+        if (op->replace)
+            continue;
+        uint32_t shift = 0u;
+        for (uint32_t j = 0u; j < i; ++j)
+            if (!ops[j].replace && ops[j].index <= op->index)
+                ++shift;
+        uint32_t at = op->index + shift;
+        if (at > count || count >= out_cap)
+            return FX_BUDGET;
+        if (at < count) {
+            memmove(&rows[at + 1u], &rows[at], (count - at) * sizeof(*rows));
+            memmove(&events[at + 1u], &events[at], (count - at) * sizeof(*events));
+        }
+        place_row(&rows[at], &stock_rows[op->donor_index],
+                  op->text_id, op->row_id);
+        events[at] = (uintptr_t)handlers[i];
         ++count;
     }
-    if (do_desq) {
-        memmove(&rows[at + 1u], &rows[at], (count - at) * sizeof(*rows));
-        memmove(&events[at + 1u], &events[at], (count - at) * sizeof(*events));
-        place_row(&rows[at], &stock_rows[9], layout->desq_text, layout->desq_row);
-        events[at] = (uintptr_t)handlers[FX_Z63_HANDLER_DESQ];
-        ++at;
-        ++count;
-    }
-    if (do_prores) {
-        memmove(&rows[at + 1u], &rows[at], (count - at) * sizeof(*rows));
-        memmove(&events[at + 1u], &events[at], (count - at) * sizeof(*events));
-        place_row(&rows[at], &stock_rows[9], layout->prores_text, layout->prores_row);
-        events[at] = (uintptr_t)handlers[FX_Z63_HANDLER_PRORES];
-        ++at;
-        ++count;
-    }
-    if (do_log) {
-        memmove(&rows[at + 1u], &rows[at], (count - at) * sizeof(*rows));
-        memmove(&events[at + 1u], &events[at], (count - at) * sizeof(*events));
-        place_row(&rows[at], &stock_rows[9], layout->log_text, layout->log_row);
-        events[at] = (uintptr_t)handlers[FX_Z63_HANDLER_LOG];
-        ++at;
-        ++count;
-    }
-    if (do_lut) {
-        memmove(&rows[at + 1u], &rows[at], (count - at) * sizeof(*rows));
-        memmove(&events[at + 1u], &events[at], (count - at) * sizeof(*events));
-        place_row(&rows[at], &stock_rows[9], layout->lut_text, layout->lut_row);
-        events[at] = (uintptr_t)handlers[FX_Z63_HANDLER_LUT3D];
-        ++count;
-    }
-    uint32_t inserts = count - FX_Z63_VIDEO_STOCK_ROWS;
-    if (do_nlog_nr)
-        events[19u + inserts] = (uintptr_t)handlers[FX_Z63_HANDLER_NLOG_NR];
+
     *out_count = count;
     return FX_OK;
 }
 
-FxResult fx_z63_video_layout(
-    FxNativeRow rows[FX_Z63_VIDEO_ROWS],
-    uintptr_t events[FX_Z63_VIDEO_ROWS],
-    FxNativeEvent handlers[FX_Z63_MENU_HANDLERS][FX_Z63_MENU_HANDLER_EVENTS],
-    const FxNativeRow *stock_rows,
-    const uintptr_t *stock_events,
-    uint32_t stock_count,
-    const FxZ63VideoLayout *layout,
-    uint32_t *out_count) {
-    return fx_z63_video_layout_filtered(
-        rows, events, handlers, stock_rows, stock_events, stock_count,
-        layout, FX_Z63_VIDEO_FEATURE_ALL, out_count);
+FxResult fx_z63_native_remap_rows(
+    FxNativeRow *rows,
+    uint32_t row_count,
+    const FxZ63RowRemap *maps,
+    uint32_t map_count) {
+    if (!rows || (map_count && !maps))
+        return FX_ARGUMENT;
+    for (uint32_t i = 0u; i < map_count; ++i) {
+        const FxZ63RowRemap *m = &maps[i];
+        if (m->index >= row_count || m->twin_index >= row_count ||
+            rows[m->index].word[6] != m->expected_id ||
+            rows[m->twin_index].word[6] != m->twin_id)
+            return FX_INTEGRITY;
+    }
+    for (uint32_t i = 0u; i < map_count; ++i) {
+        const FxZ63RowRemap *m = &maps[i];
+        rows[m->index].word[0] = m->text_id;
+        rows[m->index].word[5] = rows[m->twin_index].word[5];
+    }
+    return FX_OK;
 }
 
 FxResult fx_z63_monitor_layout(
@@ -186,7 +155,7 @@ FxResult fx_z63_monitor_layout(
     const uintptr_t *stock_events,
     const FxZ63MonitorLayout *layout) {
     if (!events || !handler || !stock_events || !layout ||
-        layout->row != FX_Z63_MONITOR_VIEW_ASSIST_ROW)
+        layout->row >= FX_Z63_MONITOR_STOCK_ROWS)
         return FX_ARGUMENT;
     memcpy(events, stock_events,
            FX_Z63_MONITOR_STOCK_ROWS * sizeof(*events));
@@ -199,57 +168,5 @@ FxResult fx_z63_monitor_layout(
     if (rc != FX_OK)
         return rc;
     events[layout->row] = (uintptr_t)handler;
-    return FX_OK;
-}
-
-FxResult fx_z63_frame_layout_prepare(FxNativeRow rows[FX_Z63_FRAME_ROWS]) {
-    static const uint32_t hidden[FX_Z63_ITEM51_OG_TEXT_COUNT] = {
-        0x3192u, 0x3193u, 0x3194u, 0x3199u, 0x319au, 0x319bu, 0x3191u, 0x3198u,
-    };
-    static const uint32_t index[FX_Z63_ITEM51_OG_TEXT_COUNT] = {
-        70u, 71u, 72u, 82u, 83u, 84u, 69u, 81u,
-    };
-    static const uint32_t twin[FX_Z63_ITEM51_OG_TEXT_COUNT] = {
-        75u, 76u, 77u, 87u, 88u, 89u, 74u, 86u,
-    };
-    static const uint32_t twin_id[FX_Z63_ITEM51_OG_TEXT_COUNT] = {
-        0x3203u, 0x3204u, 0x3205u, 0x3208u, 0x3209u, 0x320au,
-        0x3202u, 0x3207u,
-    };
-    static const uint32_t h265_hidden[6] = {
-        0x3109u, 0x310au, 0x310bu, 0x311au, 0x311bu, 0x311cu,
-    };
-    static const uint32_t h265_index[6] = {
-        12u, 13u, 14u, 36u, 37u, 38u,
-    };
-    static const uint32_t h265_twin[6] = {
-        24u, 25u, 26u, 48u, 49u, 50u,
-    };
-    static const uint32_t h265_twin_id[6] = {
-        0x3110u, 0x3111u, 0x3112u, 0x3121u, 0x3122u, 0x3123u,
-    };
-    if (!rows) return FX_ARGUMENT;
-    for (uint32_t i = 0u; i < FX_Z63_ITEM51_OG_TEXT_COUNT; ++i) {
-        if (index[i] >= FX_Z63_FRAME_ROWS || twin[i] >= FX_Z63_FRAME_ROWS ||
-            rows[index[i]].word[6] != hidden[i] ||
-            rows[twin[i]].word[6] != twin_id[i])
-            return FX_INTEGRITY;
-    }
-    if (rows[68u].word[6] != 0x3190u || rows[80u].word[6] != 0x3197u)
-        return FX_INTEGRITY;
-    for (uint32_t i = 0u; i < 6u; ++i) {
-        if (h265_index[i] >= FX_Z63_FRAME_ROWS || h265_twin[i] >= FX_Z63_FRAME_ROWS ||
-            rows[h265_index[i]].word[6] != h265_hidden[i] ||
-            rows[h265_twin[i]].word[6] != h265_twin_id[i])
-            return FX_INTEGRITY;
-    }
-    for (uint32_t i = 0u; i < FX_Z63_ITEM51_OG_TEXT_COUNT; ++i) {
-        rows[index[i]].word[0] = FX_Z63_ITEM51_OG_TEXT_BASE + i;
-        rows[index[i]].word[5] = rows[twin[i]].word[5];
-    }
-    for (uint32_t i = 0u; i < 6u; ++i) {
-        rows[h265_index[i]].word[0] = FX_Z63_ITEM51_OG_TEXT_BASE + i;
-        rows[h265_index[i]].word[5] = rows[h265_twin[i]].word[5];
-    }
     return FX_OK;
 }

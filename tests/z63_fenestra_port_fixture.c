@@ -1999,6 +1999,8 @@ int main(void) {
     FxNativeMenu *va_menu = (FxNativeMenu *)va_page;
     FxZ63Menu2Event va_ev = {0};
     for (uint32_t m = 0u; m < 4u; ++m) {
+        va_page->selected = (uint16_t)m;
+        va_page->tail = 0u;
         assert(row_select_cb(va_menu, m)(0) == 1u);
         assert(z63_menu2_next_event(&state1, vcl_va_handle, &va_ev) == FX_OK);
         assert(va_ev.value == m);
@@ -2336,9 +2338,13 @@ int main(void) {
     assert(txt_bytes > 0u);
     const FxNativeEvent *bl_events =
         (const FxNativeEvent *)((const uintptr_t *)(uintptr_t)bl_desc->events)[1];
+    bl_option_page->selected = 1u;
+    bl_option_page->tail = 0u;
     uint32_t (*pick_on)(void *) = (uint32_t (*)(void *))(uintptr_t)bl_events[0].callback;
     assert(pick_on(0) == 1u);
-    assert(fx_z63_item51_blacklevel_stills(&state1) == 1u);
+    FxZ63Menu2Event bl_ev = {0};
+    assert(z63_menu2_next_event(&state1, bl_decl_handle, &bl_ev) == FX_OK);
+    assert(bl_ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && bl_ev.value == 1u);
     fx_z63_menu_text(1, (int32_t)bl_rows[1].word[0], &txt, &txt_bytes);
     assert(txt_bytes > 0u);
     assert(z63_menu2_unregister(&state1, bl_decl_handle) == FX_OK);
@@ -3407,7 +3413,7 @@ int main(void) {
         req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_PLACE_INFO;
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert((uint32_t)rep.value[0] == 0x1ffeu); /* places 1..12 */
+        assert((uint32_t)rep.value[0] == 0x3ffeu); /* places 1..12 */
 
         /* Build a toggle row by value: UTF-16LE, NUL terminated, zero padded. */
         FxZ63Menu2Row row;

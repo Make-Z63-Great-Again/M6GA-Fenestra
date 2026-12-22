@@ -36,7 +36,7 @@ extern uint64_t fx_z63_bl_stock_row_state(uint64_t window, uint32_t index, uint3
 extern void *fx_z63_bl_stock_row_value(uint64_t window, uint32_t id, uint32_t widget);
 extern uint32_t fx_z63_bl_stock_addable(uint32_t code);
 extern int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id);
-extern int fx_z63_menu_blacklevel_page_active(uint64_t window);
+extern int fx_z63_menu_monitor_page_active(uint64_t window);
 
 #if defined(FX_Z63_BLACKLEVEL_HOST)
 extern uint8_t *fx_test_bl_context;
@@ -269,7 +269,7 @@ uint32_t fx_z63_blacklevel_capture(uint32_t type, uint64_t ctx)
 uint64_t fx_z63_bl_menu_row_show(uint64_t window, uint32_t index, uint32_t state)
 {
     FxZ63BlacklevelSet cfg;
-    if (policy_active(&cfg) && fx_z63_menu_blacklevel_page_active(window) &&
+    if (policy_active(&cfg) && fx_z63_menu_monitor_page_active(window) &&
         cfg_word(&cfg, offsetof(FxZ63BlacklevelSet, row_hide_limit)) &&
         index < cfg_word(&cfg, offsetof(FxZ63BlacklevelSet, row_hide_limit)))
         state = 0u;
@@ -279,7 +279,7 @@ uint64_t fx_z63_bl_menu_row_show(uint64_t window, uint32_t index, uint32_t state
 void *fx_z63_bl_menu_row_value(uint64_t window, uint32_t id, uint32_t widget)
 {
     FxZ63BlacklevelSet cfg;
-    if (policy_active(&cfg) && fx_z63_menu_blacklevel_page_active(window) &&
+    if (policy_active(&cfg) && fx_z63_menu_monitor_page_active(window) &&
         id == cfg_word(&cfg, offsetof(FxZ63BlacklevelSet, row_value_id)) &&
         widget == cfg_word(&cfg, offsetof(FxZ63BlacklevelSet, row_value_widget)))
         return 0;

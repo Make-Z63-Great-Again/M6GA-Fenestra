@@ -221,7 +221,10 @@ int fx_z63_item51_lut3d_route(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_lut3d_kind(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_lut3d_kind_for_log(const struct FxZ63PortState *, uint32_t, uint32_t *);
 int fx_z63_item51_lut3d_photo_log(const struct FxZ63PortState *, uint32_t *);
+#include "menu_layout.h"
+
 uint32_t fx_z63_item51_blacklevel_stills(const struct FxZ63PortState *);
+const FxZ63RowRemap *fx_z63_item51_frame_row_maps(uint32_t *count);
 uint32_t fx_z63_item51_af_overlay(const struct FxZ63PortState *);
 int fx_z63_item51_opengate(const struct FxZ63PortState *, uint32_t, uint32_t *, uint32_t *);
 int fx_z63_item51_opengate_row_allowed(const struct FxZ63PortState *, uint32_t, uint32_t);

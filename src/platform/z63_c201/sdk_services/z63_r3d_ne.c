@@ -1,4 +1,5 @@
 #include "z63_r3d_ne.h"
+#include "z63_menu_declare.h"
 
 #include "../fenestra_gate.h"
 #include "../item51.h"
@@ -132,6 +133,28 @@ static FxResult r3d_clear(FxZ63PortState *port)
     return FX_OK;
 }
 
+static FxResult r3d_menu_apply_hook(FxZ63PortState *port, uint32_t value)
+{
+    (void)port;
+    if (!value)
+        return FX_OK;
+    uint32_t before = 0u, after = 0u;
+    if (fx_z63_video_native_get(FX_Z63_R3D_NE_FILE_TYPE_KEY, &before) != 1u)
+        return FX_IO;
+    if (fx_z63_video_native_set(FX_Z63_R3D_NE_FILE_TYPE_KEY,
+                                FX_Z63_R3D_NE_FILE_TYPE_NEV) != 1u ||
+        fx_z63_video_native_get(FX_Z63_R3D_NE_FILE_TYPE_KEY, &after) != 1u ||
+        after != FX_Z63_R3D_NE_FILE_TYPE_NEV) {
+        (void)fx_z63_video_native_set(FX_Z63_R3D_NE_FILE_TYPE_KEY, before);
+        return FX_IO;
+    }
+    return FX_OK;
+}
+
+static const FxZ63Menu2PlaceHook k_r3d_menu_hook = {
+    .apply = r3d_menu_apply_hook,
+};
+
 FxResult z63_svc_r3d_ne_resource(uint32_t op, FxPlatformOwner *owner,
                                  uint64_t token, uint64_t *cookie,
                                  const FxServiceRequest *request,
@@ -140,11 +163,17 @@ FxResult z63_svc_r3d_ne_resource(uint32_t op, FxPlatformOwner *owner,
     FxZ63PortState *port = fx_z63_port_state();
     if (!port || !owner || !token || !cookie)
         return FX_ARGUMENT;
-    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+        z63_menu2_bind_place_hook(FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                  FX_Z63_MENU2_CONTROL_TOGGLE, 0);
         return FX_OK;
+    }
     if (op == FX_RESOURCE_ATTACH) {
         if (!fx_z63_port_admits_modules())
             return FX_INTERRUPTED;
+        z63_menu2_bind_place_hook(FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                  FX_Z63_MENU2_CONTROL_TOGGLE,
+                                  &k_r3d_menu_hook);
         *cookie = token;
         return FX_OK;
     }

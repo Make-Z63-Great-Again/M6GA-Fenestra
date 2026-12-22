@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MENU_FILES = [
     ROOT / "src/platform/z63_c201/menu.c",
+    ROOT / "src/platform/z63_c201/menu_layout.c",
     ROOT / "src/platform/z63_c201/sdk_services/z63_menu_text.c",
     ROOT / "src/platform/z63_c201/sdk_services/z63_menu_declare.c",
     ROOT / "src/platform/z63_c201/video_native_menu.h",
@@ -64,6 +65,22 @@ FORBIDDEN_PATTERNS = [
     r"\bNLONR_CHOICE\b",
     r"\bnlonr_menu\b",
     r"\bLUT\b",
+    r"\binstall_wav_menu\b",
+    r"\binstall_blacklevel_menu\b",
+    r"\bbuild_va_option_menu\b",
+    r"\bWAV_CHOICE\b",
+    r"\bBL_CHOICE\b",
+    r"\bVA_MODE_CHOICE\b",
+    r"\bselect_wav_\w+\b",
+    r"\bselect_blacklevel_\w+\b",
+    r"\bselect_va_mode_\w+\b",
+    r"\bfx_z63_prores_\w+\b",
+    r"\bfx_z63_wav_shutter_\w+\b",
+    r"\bfx_z63_item51_blacklevel_stills\b",
+    r"\bfx_z63_item51_select_blacklevel\b",
+    r"\bfx_z63_video_layout_filtered\b",
+    r"\bFX_Z63_HANDLER_(?:NRAW|H265|DESQ|PRORES|LOG|NLOG_NR|LUT3D)\b",
+    r"\bFX_Z63_VIDEO_FEATURE_\w+\b",
 ]
 
 # Matches string literals only when checking feature names/labels.

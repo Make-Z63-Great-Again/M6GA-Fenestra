@@ -199,32 +199,14 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             case CAT_SYSTEM_TITLE_TEXT:
                 *text = category_title[3u][li];
                 break;
-            case BL_TITLE_TEXT: {
-                FxZ63Menu2Slot *mon = z63_menu2_place_slot(state->owner,
-                    FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW);
-                if (mon) {
-                    FxZ63Menu2Text mon_ids = {0};
-                    z63_menu2_text_ids(mon, &mon_ids);
-                    if (z63_menu2_text(language, (int32_t)mon_ids.title, text, bytes))
-                        return;
-                }
-                *text = back[li];
-                break;
-            }
             case BL_OFF_TEXT: {
-                static const uint16_t gen_off[2][2][5] = {
-                    {u"✓ 关闭", u"关闭"}, {u"✓ 關閉", u"關閉"},
-                };
-                uint32_t on = fx_z63_item51_blacklevel_stills(state->owner) != 0u;
-                *text = gen_off[li][on ? 1u : 0u];
+                static const uint16_t opt_off[2][3] = {u"关闭", u"關閉"};
+                *text = opt_off[li];
                 break;
             }
             case BL_ON_TEXT: {
-                static const uint16_t gen_on[2][2][5] = {
-                    {u"✓ 开启", u"开启"}, {u"✓ 開啟", u"開啟"},
-                };
-                uint32_t on = fx_z63_item51_blacklevel_stills(state->owner) != 0u;
-                *text = gen_on[li][on ? 0u : 1u];
+                static const uint16_t opt_on[2][3] = {u"开启", u"開啟"};
+                *text = opt_on[li];
                 break;
             }
             case BACK_TEXT:

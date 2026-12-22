@@ -1158,14 +1158,17 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(DESQ_FLAGS)
     routes.extend(pc_route_words)
     flags.extend(PC_FLAGS)
-    routes.extend(wav_shutter_routes(original))
-    flags.extend(WAV_FLAGS)
+    if 'wav_shutter' not in owner_names:
+        routes.extend(wav_shutter_routes(original))
+        flags.extend(WAV_FLAGS)
+    add_hook_sections('raw_precapture')
     routes.extend(item51_runtime_routes())
     flags.extend(ITEM51_RUNTIME_FLAGS)
     add_hook_sections('item51_runtime')
     # The black-level sites are owned by the blacklevel plugin manifest.
-    routes.extend(af_overlay_routes())
-    flags.extend(AF_OVERLAY_FLAGS)
+    if 'af_overlay' not in owner_names:
+        routes.extend(af_overlay_routes())
+        flags.extend(AF_OVERLAY_FLAGS)
     opengate = opengate_routes(original)
     existing = {row[0] for row in routes}
     overlap = existing & {row[0] for row in opengate}

@@ -889,19 +889,97 @@ uint32_t z63_menu2_select_value(void *context, uint32_t value)
         return 0u;
     if (!atomic_load_explicit(&port->fenestra_master_on, memory_order_acquire))
         return 0u;
-    if (slot->control != FX_Z63_MENU2_CONTROL_CHOICE &&
-        slot->control != FX_Z63_MENU2_CONTROL_RADIO)
+    uint32_t ev = FX_Z63_MENU2_CONTROL_CHOICE;
+    if (slot->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
+        if (value > 1u || slot->event_count >= Z63_MENU2_EVENTS)
+            return 0u;
+        ev = FX_Z63_MENU2_CONTROL_TOGGLE;
+    } else if (slot->control == FX_Z63_MENU2_CONTROL_CHOICE ||
+               slot->control == FX_Z63_MENU2_CONTROL_RADIO) {
+        if (value >= slot->option_count || slot->event_count >= Z63_MENU2_EVENTS)
+            return 0u;
+    } else {
         return 0u;
-    if (value >= slot->option_count || slot->event_count >= Z63_MENU2_EVENTS)
-        return 0u;
+    }
     uint32_t at = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
-    slot->events[at].event = FX_Z63_MENU2_CONTROL_CHOICE;
+    slot->events[at].event = ev;
     slot->events[at].value = value;
     ++slot->event_count;
     /* Show the pressed option at once; the plugin's UPDATE puts the row
      * back on the real value if its apply is refused. */
     slot->value = value;
     return 1u;
+}
+
+#define MENU2_PLACE_HOOKS 4u
+typedef struct {
+    uint32_t place;
+    uint32_t control;
+    _Atomic(const FxZ63Menu2PlaceHook *) hook;
+} FxZ63Menu2PlaceHookEntry;
+static FxZ63Menu2PlaceHookEntry s_place_hooks[MENU2_PLACE_HOOKS];
+
+void z63_menu2_bind_place_hook(uint32_t place, uint32_t control,
+                               const FxZ63Menu2PlaceHook *hook)
+{
+    if (!z63_menu2_place_supported(place))
+        return;
+    for (uint32_t i = 0u; i < MENU2_PLACE_HOOKS; ++i) {
+        if (s_place_hooks[i].place == place && s_place_hooks[i].control == control) {
+            atomic_store_explicit(&s_place_hooks[i].hook, hook, memory_order_release);
+            return;
+        }
+    }
+    if (!hook)
+        return;
+    for (uint32_t i = 0u; i < MENU2_PLACE_HOOKS; ++i) {
+        if (atomic_load_explicit(&s_place_hooks[i].hook, memory_order_acquire) == 0) {
+            s_place_hooks[i].place = place;
+            s_place_hooks[i].control = control;
+            atomic_store_explicit(&s_place_hooks[i].hook, hook, memory_order_release);
+            return;
+        }
+    }
+}
+
+static const FxZ63Menu2PlaceHook *find_place_hook(uint32_t place, uint32_t control)
+{
+    for (uint32_t i = 0u; i < MENU2_PLACE_HOOKS; ++i) {
+        const FxZ63Menu2PlaceHook *h =
+            atomic_load_explicit(&s_place_hooks[i].hook, memory_order_acquire);
+        if (h && s_place_hooks[i].place == place && s_place_hooks[i].control == control)
+            return h;
+    }
+    return 0;
+}
+
+int z63_menu2_place_available(const FxZ63PortState *port, uint32_t place,
+                              uint32_t control)
+{
+    const FxZ63Menu2PlaceHook *h = find_place_hook(place, control);
+    return (h && h->available) ? h->available(port) : 1;
+}
+
+FxResult z63_menu2_place_apply(FxZ63PortState *port, uint32_t place,
+                               uint32_t control, uint32_t value)
+{
+    const FxZ63Menu2PlaceHook *h = find_place_hook(place, control);
+    return (h && h->apply) ? h->apply(port, value) : FX_OK;
+}
+
+void z63_menu2_place_revert(FxZ63PortState *port, uint32_t place,
+                            uint32_t control)
+{
+    const FxZ63Menu2PlaceHook *h = find_place_hook(place, control);
+    if (h && h->revert)
+        h->revert(port);
+}
+
+uint32_t z63_menu2_place_current(const FxZ63PortState *port, uint32_t place,
+                                 uint32_t control, uint32_t fallback)
+{
+    const FxZ63Menu2PlaceHook *h = find_place_hook(place, control);
+    return (h && h->current) ? h->current(port, fallback) : fallback;
 }
 
 void z63_menu2_sync(FxZ63PortState *port)

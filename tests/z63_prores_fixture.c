@@ -2,7 +2,14 @@
 #include "../src/platform/z63_c201/port.h"
 #include "../src/platform/z63_c201/prores.h"
 #include "../src/platform/z63_c201/prores_writer_routes.h"
+#include "../src/platform/z63_c201/sdk_services/z63_menu_declare.h"
 #include <assert.h>
+
+void z63_menu2_bind_place_hook(uint32_t place, uint32_t control,
+                               const FxZ63Menu2PlaceHook *hook)
+{
+    (void)place; (void)control; (void)hook;
+}
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>

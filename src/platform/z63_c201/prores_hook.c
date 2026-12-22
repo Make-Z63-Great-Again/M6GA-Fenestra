@@ -6,6 +6,7 @@
  * release/panic safety.
  */
 #include "prores.h"
+#include "sdk_services/z63_menu_declare.h"
 #include "prores_writer_routes.h"
 #include "opengate.h"
 #include "item51.h"
@@ -524,6 +525,23 @@ FxResult fx_z63_prores_menu_apply(FxZ63PortState *port, uint32_t grade)
     return result;
 }
 
+static uint32_t prores_menu_current(const FxZ63PortState *port, uint32_t fallback)
+{
+    return (port && port->prores_captured) ? (port->prores_grade & 3u) : fallback;
+}
+
+static FxResult prores_menu_apply_hook(FxZ63PortState *port, uint32_t value)
+{
+    return fx_z63_prores_menu_apply(port, value);
+}
+
+static const FxZ63Menu2PlaceHook k_prores_menu_hook = {
+    .available = fx_z63_prores_writer_route_available,
+    .apply = prores_menu_apply_hook,
+    .revert = fx_z63_prores_master_off,
+    .current = prores_menu_current,
+};
+
 FxResult fx_z63_prores_resource(uint32_t resource_op, FxPlatformOwner *owner,
                                 uint64_t token, uint64_t *cookie,
                                 const FxServiceRequest *q, FxServiceReply *a) {
@@ -551,6 +569,9 @@ FxResult fx_z63_prores_resource(uint32_t resource_op, FxPlatformOwner *owner,
             port->prores_writer_ready = 0u;
             port->prores_writer_active = 0u;
 #endif
+            z63_menu2_bind_place_hook(FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                      FX_Z63_MENU2_CONTROL_CHOICE,
+                                      &k_prores_menu_hook);
             *cookie = token;
         }
         prores_give(port);
@@ -588,6 +609,8 @@ FxResult fx_z63_prores_resource(uint32_t resource_op, FxPlatformOwner *owner,
             atomic_store_explicit(&hook->generation, 0u, memory_order_release);
             atomic_store_explicit(&hook->lease, 0u, memory_order_release);
             fx_z63_prores_hook_reset(port);
+            z63_menu2_bind_place_hook(FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                      FX_Z63_MENU2_CONTROL_CHOICE, 0);
             if (resource_op == FX_RESOURCE_DETACH)
                 *cookie = 0u;
         }

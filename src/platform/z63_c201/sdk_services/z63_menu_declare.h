@@ -61,6 +61,25 @@ uint32_t z63_menu2_place_rows(FxZ63PortState *port, uint32_t place,
 /* Queue one event carrying an explicit value (the pressed option index)
  * instead of the rotating CHOICE press. Returns 1 when queued. */
 uint32_t z63_menu2_select_value(void *context, uint32_t value);
+/* Generic synchronous hooks for native-page slots whose owning service must
+ * run immediately on the UI thread (e.g. before a stock submenu opens). Keyed
+ * purely by (place, control); zero feature names live in the menu layer. */
+typedef struct {
+    int (*available)(const FxZ63PortState *port);
+    FxResult (*apply)(FxZ63PortState *port, uint32_t value);
+    void (*revert)(FxZ63PortState *port);
+    uint32_t (*current)(const FxZ63PortState *port, uint32_t fallback);
+} FxZ63Menu2PlaceHook;
+void z63_menu2_bind_place_hook(uint32_t place, uint32_t control,
+                               const FxZ63Menu2PlaceHook *hook);
+int z63_menu2_place_available(const FxZ63PortState *port, uint32_t place,
+                              uint32_t control);
+FxResult z63_menu2_place_apply(FxZ63PortState *port, uint32_t place,
+                               uint32_t control, uint32_t value);
+void z63_menu2_place_revert(FxZ63PortState *port, uint32_t place,
+                            uint32_t control);
+uint32_t z63_menu2_place_current(const FxZ63PortState *port, uint32_t place,
+                                 uint32_t control, uint32_t fallback);
 /* Rows a plugin declared for its own page, sorted by order. */
 uint32_t z63_menu2_own_page(FxZ63PortState *port, uint32_t owner, FxZ63Menu2Slot **out, uint32_t cap);
 /* True when an ext row is a v2 self-declared row. */
