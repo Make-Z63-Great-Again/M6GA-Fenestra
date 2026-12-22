@@ -288,6 +288,25 @@ static uint32_t read_file(int32_t fd, void *data, uint32_t bytes, uint32_t *actu
 
 static uint32_t close_file(int32_t fd) { return fx_card_boot_close(0, fd); }
 
+extern uint32_t fx_z63_directory_open(const char *, int32_t *) __attribute__((weak));
+extern uint32_t fx_z63_directory_next(int32_t, void *) __attribute__((weak));
+extern uint32_t fx_z63_directory_close(int32_t) __attribute__((weak));
+
+static uint32_t dir_open(const char *path, int32_t *directory) {
+    return fx_z63_directory_open
+        ? fx_z63_directory_open(path, directory) : UINT32_C(0x80000001);
+}
+
+static uint32_t dir_next(int32_t directory, void *entry) {
+    return fx_z63_directory_next
+        ? fx_z63_directory_next(directory, entry) : UINT32_C(0x80000001);
+}
+
+static uint32_t dir_close(int32_t directory) {
+    return fx_z63_directory_close
+        ? fx_z63_directory_close(directory) : UINT32_C(0x80000001);
+}
+
 static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,
                            uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
     if (op != FX_RESOURCE_CALL)
@@ -1749,6 +1768,9 @@ static const FxNamedBinding bindings[] = {
     NATIVE_FUNCTION("camera.card.open", open_read),
     NATIVE_FUNCTION("camera.card.read", read_file),
     NATIVE_FUNCTION("camera.card.close", close_file),
+    NATIVE_FUNCTION("camera.card.directory.open", dir_open),
+    NATIVE_FUNCTION("camera.card.directory.next", dir_next),
+    NATIVE_FUNCTION("camera.card.directory.close", dir_close),
     {.name = "card.files", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
      .capabilities = FX_SDK_FILES, .address = CARD_FILES},
     {.name = "camera.display.scene", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
