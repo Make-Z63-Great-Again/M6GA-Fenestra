@@ -526,6 +526,7 @@ static void run_sync(FxZ63PortState *port) {
     atomic_store_explicit(&s_dirty, 0u, memory_order_release);
     fx_card_boot_release(0, temp);
     fx_z63_boot_pkg_sync_note(FX_Z63_BPKG_SYNC_OK, st.write_calls, st.bytes_written, temp_total);
+    atomic_fetch_or_explicit(&port->boot_files_pending, 1u, memory_order_release);
 }
 
 void fx_z63_boot_pkg_sync_poll(FxZ63PortState *port) {
