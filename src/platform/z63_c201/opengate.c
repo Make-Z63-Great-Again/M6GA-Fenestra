@@ -77,6 +77,31 @@ static _Atomic uint32_t s_og_fix_plan, s_og_fix_header, s_og_fix_sens, s_og_fix_
 #define OG_MOVIE_OUT ((uintptr_t)UINT64_C(0xA03324DC8))      /* outstanding movie work */
 #define OG_SENS_COPY1 ((uintptr_t)UINT64_C(0xA04AFCA40))
 #define OG_SENS_COPY2 ((uintptr_t)UINT64_C(0xA04AFCA5C))
+#define OG_MOVIE_STATE ((uintptr_t)UINT64_C(0xA03D857E0))
+#define OG_PHOTO_INPUT ((uintptr_t)UINT64_C(0xA0342657C))
+#define OG_PHOTO_INPUT_BASE ((uintptr_t)UINT64_C(0xA03426560))
+#define OG_PHOTO_STATE_BASE ((uintptr_t)UINT64_C(0xA03D84F40))
+#define OG_PHOTO_STATE ((uintptr_t)UINT64_C(0xA03D84F5C))
+#define OG_PHOTO_RUNNING ((uintptr_t)UINT64_C(0xA03D84F7C))
+#define OG_PHOTO_TIER ((uintptr_t)UINT64_C(0xA03D84FD4))
+#define OG_ENC_RES_BASE ((uintptr_t)UINT64_C(0xA02E63B88))
+#define OG_ENC_SRC_BASE ((uintptr_t)UINT64_C(0xA02E61EB0))
+#define OG_SENS_COPY_BYTES 0x80u
+#define OG_RECORD_BYTES FX_Z63_OGDUMP_RECORD_BYTES
+#define OG_RECORD_CAPACITY 0x140000u
+#define OG_RECORD_BASE UINT64_C(0x47E80000)
+#define OG_RECORD_VERSION 0x2016u
+#define OG_RECORD_PTR_VAR ((uintptr_t)UINT64_C(0xA04CE57F0))
+#define OG_RECORD_DESC_ENTRY ((uintptr_t)UINT64_C(0xA0292ECD0))
+#define OG_RECORD_OBJECT_ENTRY ((uintptr_t)UINT64_C(0xA0292F3E0))
+#define OG_LOOKUP_SCAN_TABLE ((uintptr_t)UINT64_C(0xA02BD4C84))
+#define OG_LOOKUP_SCAN_BYTES 0x368u
+#define OG_LOOKUP_FALLBACK_TABLE ((uintptr_t)UINT64_C(0xA02BD6EE0))
+#define OG_LOOKUP_FALLBACK_BYTES 0x14u
+#define OG_CLASSIFIER_TABLE ((uintptr_t)UINT64_C(0xA02BD5B64))
+#define OG_CLASSIFIER_BYTES 0x4cu
+#define OG_MATRIX_TABLE ((uintptr_t)UINT64_C(0xA02BD50DC))
+#define OG_MATRIX_BYTES 0xc0u
 
 /* The ten geometry table words og_sync exchanges. Each only ever moves between
  * its stock and open value; a word holding neither is FOREIGN and puts the
@@ -103,17 +128,89 @@ static const OgSyncWord OG_SYNC[] = {
 /* Host fixtures set the base so every stock address lands in a private buffer;
  * on target it stays 0 and the stock addresses are used directly. */
 uintptr_t fx_z63_opengate_host_base;
+uint8_t *fx_z63_opengate_host_record;
 const OgSyncWord *fx_z63_opengate_sync_table = OG_SYNC;
 static atomic_flag og_fix_lock = ATOMIC_FLAG_INIT;
 
+typedef struct {
+    _Atomic uint32_t lock;
+    _Atomic uint32_t sequence;
+    _Atomic uint32_t valid;
+    _Atomic uint32_t last_tick;
+    FxZ63OpenGateSnapshot data;
+} OgSnapSlot;
+static OgSnapSlot s_og_snaps[FX_Z63_OGDUMP_SNAPSHOT_COUNT];
+static _Atomic uint32_t s_og_snap_busy;
+static _Atomic uint32_t s_og_snap_generation;
+static _Atomic uint32_t s_og_snap_samples;
+static _Atomic uint32_t s_og_hot_activity;
+static _Atomic uint32_t s_og_last_hot_tick;
+
+static uintptr_t og_addr(uintptr_t address);
+static uint32_t og_ld32(uintptr_t address);
+static uint64_t og_ld64(uintptr_t address);
+
+static void og_zero_bytes(void *dst, uint32_t bytes) {
+    volatile uint8_t *p = (volatile uint8_t *)dst;
+    for (uint32_t i = 0u; i < bytes; ++i) p[i] = 0u;
+}
+
+static void og_copy_addr(uint8_t *dst, uintptr_t address, uint32_t bytes) {
+    const volatile uint8_t *src = (const volatile uint8_t *)(uintptr_t)og_addr(address);
+    for (uint32_t i = 0u; i < bytes; ++i) dst[i] = src[i];
+}
+
+static void og_copy_record(uint8_t *dst, uint32_t offset, uint32_t bytes) {
+    const volatile uint8_t *src = fx_z63_opengate_host_record
+                                     ? (const volatile uint8_t *)fx_z63_opengate_host_record
+                                     : (const volatile uint8_t *)(uintptr_t)OG_RECORD_BASE;
+    for (uint32_t i = 0u; i < bytes; ++i) dst[i] = src[offset + i];
+}
+
+static uint32_t og_record_check(uint32_t *reason) {
+    uint32_t r = 0u;
+#if !defined(__aarch64__)
+    if (!fx_z63_opengate_host_record) r |= 0x4000u;
+#endif
+    if (og_ld32(OG_RECORD_DESC_ENTRY + 0u) != 0x63u) r |= 1u;
+    uint32_t offset = og_ld32(OG_RECORD_DESC_ENTRY + 0x10u);
+    uint32_t length = og_ld32(OG_RECORD_DESC_ENTRY + 0x18u);
+    if (offset != 0u) r |= 2u;
+    if (length != OG_RECORD_BYTES) r |= 4u;
+    if (og_ld32(OG_RECORD_DESC_ENTRY + 0x24u) != 0x2cu) r |= 8u;
+    uint32_t base_lo = og_ld32(OG_RECORD_OBJECT_ENTRY + 0u);
+    uint32_t base_hi = og_ld32(OG_RECORD_OBJECT_ENTRY + 4u);
+    uint32_t capacity = og_ld32(OG_RECORD_OBJECT_ENTRY + 0x10u);
+    uint32_t object_length = og_ld32(OG_RECORD_OBJECT_ENTRY + 0x14u);
+    uint64_t base = ((uint64_t)base_hi << 32) | (uint64_t)base_lo;
+    if (base != OG_RECORD_BASE) r |= 16u;
+    if (capacity != OG_RECORD_CAPACITY || capacity < length ||
+        offset > capacity - length || object_length != length) r |= 32u;
+    if (og_ld32(OG_RECORD_OBJECT_ENTRY + 0x18u) != 1u ||
+        og_ld32(OG_RECORD_OBJECT_ENTRY + 0x20u) != 0x10000u ||
+        og_ld32(OG_RECORD_OBJECT_ENTRY + 0x24u) != 1u) r |= 64u;
+    if (og_ld64(OG_RECORD_PTR_VAR) != OG_RECORD_BASE) r |= 128u;
+    if (!r) {
+        const volatile uint8_t *rec = fx_z63_opengate_host_record
+            ? (const volatile uint8_t *)fx_z63_opengate_host_record
+            : (const volatile uint8_t *)(uintptr_t)OG_RECORD_BASE;
+        uint32_t version = (uint32_t)rec[0] | ((uint32_t)rec[1] << 8) |
+                           ((uint32_t)rec[2] << 16) | ((uint32_t)rec[3] << 24);
+        if (version != OG_RECORD_VERSION) r |= 256u;
+    }
+    if (reason) *reason = r;
+    return r == 0u ? 1u : 0u;
+}
+
 static uintptr_t og_addr(uintptr_t address) {
     /* Host fixtures only: the fixed stock words this file names all lie in
-     * 0xA02980000..0xA04B00000 (records, geometry tables, slot keys, movie
-     * words, sensor copies), so that span is redirected into the fixture
-     * buffer; pointers a caller hands in are used as they are. */
-    return fx_z63_opengate_host_base && address >= UINT64_C(0xA02980000) &&
-                   address < UINT64_C(0xA04B00000)
-               ? fx_z63_opengate_host_base + (address - UINT64_C(0xA02980000))
+     * 0xA02900000..0xA04D00000 (records, geometry tables, slot keys, movie
+     * words, sensor copies, SNOR pointer variable), so that span is
+     * redirected into the fixture buffer; pointers a caller hands in are used
+     * as they are. */
+    return fx_z63_opengate_host_base && address >= UINT64_C(0xA02900000) &&
+                   address < UINT64_C(0xA04D00000)
+               ? fx_z63_opengate_host_base + (address - UINT64_C(0xA02900000))
                : address;
 }
 
@@ -123,6 +220,10 @@ static uint16_t og_ld16(uintptr_t address) {
 
 static uint32_t og_ld32(uintptr_t address) {
     return *(const volatile uint32_t *)og_addr(address);
+}
+
+static uint64_t og_ld64(uintptr_t address) {
+    return *(const volatile uint64_t *)(uintptr_t)og_addr(address);
 }
 
 static void og_st16(uintptr_t address, uint16_t value) {
@@ -781,6 +882,7 @@ uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
  * off and the tables to stock. */
 uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_PLAN);
     FxZ63PortState *port = fx_z63_port_state();
     FxZ63Item51 *state = port ? &port->item51 : 0;
     if (port && atomic_load_explicit(&port->opengate_hook.detached,
@@ -1184,8 +1286,319 @@ uint64_t fx_z63_opengate_diag_sig(void) {
     return h;
 }
 
+
+/* ---- read-only Open Gate runtime dump --------------------------------- */
+
+static int og_snap_movie_active(const FxZ63PortState *port, uint32_t work,
+                                uint32_t out, uint32_t state) {
+    if (work || out || state) return 1;
+    if (!port) return 0;
+    uint32_t phase = atomic_load_explicit(&port->record.phase, memory_order_acquire);
+    if (phase == FX_Z63_RECORD_ACTIVE || phase == FX_Z63_RECORD_STOPPING) return 1;
+    return atomic_load_explicit(&port->record.h265_open, memory_order_acquire) != 0u;
+}
+
+static uint32_t og_record_version(void) {
+    const volatile uint8_t *rec = fx_z63_opengate_host_record
+        ? (const volatile uint8_t *)fx_z63_opengate_host_record
+        : (const volatile uint8_t *)(uintptr_t)OG_RECORD_BASE;
+    return (uint32_t)rec[0] | ((uint32_t)rec[1] << 8) |
+           ((uint32_t)rec[2] << 16) | ((uint32_t)rec[3] << 24);
+}
+
+static uint8_t og_record_u8(uint32_t offset) {
+    const volatile uint8_t *rec = fx_z63_opengate_host_record
+        ? (const volatile uint8_t *)fx_z63_opengate_host_record
+        : (const volatile uint8_t *)(uintptr_t)OG_RECORD_BASE;
+    return rec[offset];
+}
+
+static void og_snapshot_fill(FxZ63OpenGateSnapshot *d, uint32_t kind, uint32_t source,
+                             uint32_t tick, uint32_t sequence, uint32_t plan_kind,
+                             uint32_t record_valid, uint32_t record_why,
+                             const FxZ63PortState *port) {
+    FxZ63Item51 *it = port ? (FxZ63Item51 *)&port->item51 : 0;
+    d->magic = 0x4E53474Fu; /* "OGSN" little endian */
+    d->version = FX_Z63_OGDUMP_VERSION;
+    d->kind = kind;
+    d->sequence = sequence;
+    d->capture_tick = tick;
+    d->trigger = source;
+    d->sample_count = sequence;
+    d->flags = (record_valid ? FX_Z63_OG_SNAP_FLAG_RECORD_VALID : 0u) |
+               (record_why << FX_Z63_OG_SNAP_FLAG_RECORD_WHY_SHIFT);
+    d->policy_revision = fx_z63_opengate_policy_revision((FxZ63PortState *)port);
+    d->policy_ready = og_policy_ready(port) ? 1u : 0u;
+    if (it) {
+        d->latch = atomic_load_explicit(&it->opengate_latch, memory_order_acquire);
+        d->latch_file = atomic_load_explicit(&it->opengate_file_type, memory_order_acquire);
+        d->plan_mode = atomic_load_explicit(&it->opengate_plan_mode, memory_order_acquire);
+        d->rate = atomic_load_explicit(&it->opengate_rate, memory_order_acquire);
+    }
+    d->file_type = og_ld32(OG_SLOT_FILE_TYPE);
+    d->size_slot = og_ld32(OG_SLOT_KEY_0F4E);
+    d->rate_slot = og_ld32(OG_SLOT_KEY_0F50);
+    d->movie_word = og_ld32(OG_MOVIE_WORD);
+    d->pipe_state = og_ld32(OG_PIPE_STATE);
+    d->pipe_class = og_ld32(OG_PIPE_CLASS);
+    d->movie_work = og_ld32(OG_MOVIE_WORK);
+    d->movie_out = og_ld32(OG_MOVIE_OUT);
+    d->movie_state = og_ld32(OG_MOVIE_STATE);
+    d->plan_kind = plan_kind;
+    d->h265_active = fx_z63_record_h265_active() ? 1u : 0u;
+    if (port) {
+        d->record_phase = atomic_load_explicit(&port->record.phase, memory_order_acquire);
+        d->record_token = atomic_load_explicit(&port->record.token, memory_order_acquire);
+        d->record_handle = atomic_load_explicit(&port->record.handle, memory_order_acquire);
+        d->record_kind = port->record.kind;
+        d->record_h265_open =
+            atomic_load_explicit(&port->record.h265_open, memory_order_acquire);
+        d->record_auto_active =
+            atomic_load_explicit(&port->record.auto_active, memory_order_acquire);
+        d->pc_used = port->precapture.used;
+        d->pc_rejected = port->precapture.rejected;
+        d->pc_admitted = port->precapture.admitted;
+        d->pc_kept = port->precapture.kept;
+        d->pc_published = port->precapture.published;
+        d->pc_refused = port->precapture.refused;
+        d->pc_last_refused = port->precapture.last_refused;
+    }
+    d->photo_release_input = og_ld32(OG_PHOTO_INPUT);
+    d->photo_release_state = og_ld32(OG_PHOTO_STATE);
+    d->photo_release_tier = og_ld32(OG_PHOTO_TIER);
+    d->photo_running = og_ld32(OG_PHOTO_RUNNING);
+    for (uint32_t i = 0u; i < 10u; ++i)
+        d->sync[i] = og_ld16(fx_z63_opengate_sync_table[i].address);
+    d->sync_pad = 0u;
+    og_copy_addr(d->sens_copy1, OG_SENS_COPY1, OG_SENS_COPY_BYTES);
+    og_copy_addr(d->sens_copy2, OG_SENS_COPY2, OG_SENS_COPY_BYTES);
+    og_copy_addr(d->rec6, OG_REC6, 0x220u);
+    og_copy_addr(d->rec4, OG_REC4, 0x220u);
+    og_copy_addr(d->enc_res[0], OG_ENC_RES_BASE, 0x470u);
+    og_copy_addr(d->enc_res[1], OG_ENC_RES_BASE + 0x470u, 0x470u);
+    og_copy_addr(d->enc_src[0], OG_ENC_SRC_BASE, 0x220u);
+    og_copy_addr(d->enc_src[1], OG_ENC_SRC_BASE + 0x220u, 0x220u);
+    if (record_valid) {
+        og_copy_record(d->record_head, 0u, 0x40u);
+        og_copy_record(d->record_sel, 0x110840u, 0x40u);
+        og_copy_record(d->record_b00, 0x117b00u, 0x100u);
+        og_copy_record(d->record_600, 0x118600u, 0x100u);
+    }
+    og_copy_addr(d->photo_state_raw, OG_PHOTO_STATE_BASE, 0x40u);
+    og_copy_addr(d->photo_input_raw, OG_PHOTO_INPUT_BASE, 0x20u);
+}
+
+void fx_z63_opengate_snapshot_sample(uint32_t source) {
+    FxZ63PortState *port = fx_z63_port_state();
+    uint32_t tick = port
+        ? atomic_load_explicit(&port->maintenance_ticks, memory_order_relaxed) : 0u;
+    uint32_t movie_work = og_ld32(OG_MOVIE_WORK);
+    uint32_t movie_out = og_ld32(OG_MOVIE_OUT);
+    uint32_t movie_state = og_ld32(OG_MOVIE_STATE);
+    int movie_active = og_snap_movie_active(port, movie_work, movie_out, movie_state);
+    int hot = source == FX_Z63_OG_SAMPLE_PHOTO_MARK || movie_active;
+    if (hot) {
+        (void)atomic_fetch_add_explicit(&s_og_hot_activity, 1u, memory_order_relaxed);
+        atomic_store_explicit(&s_og_last_hot_tick, tick, memory_order_relaxed);
+    }
+    if (atomic_load_explicit(&s_og_snap_busy, memory_order_acquire)) return;
+    uint32_t kind;
+    if (movie_active) {
+        uint32_t latch = port
+            ? atomic_load_explicit(&port->item51.opengate_latch, memory_order_acquire) : 0u;
+        uint32_t latch_file = port
+            ? atomic_load_explicit(&port->item51.opengate_file_type, memory_order_acquire) : 0u;
+        kind = (latch != 0u && latch_file == og_ld32(OG_SLOT_FILE_TYPE))
+                   ? FX_Z63_OG_SNAP_OPEN_GATE : FX_Z63_OG_SNAP_NORMAL_16_9;
+    } else if (source == FX_Z63_OG_SAMPLE_PHOTO_MARK) {
+        kind = FX_Z63_OG_SNAP_BURST;
+    } else {
+        kind = FX_Z63_OG_SNAP_IDLE;
+    }
+    OgSnapSlot *slot = &s_og_snaps[kind];
+    if (atomic_load_explicit(&slot->valid, memory_order_acquire)) {
+        uint32_t last = atomic_load_explicit(&slot->last_tick, memory_order_relaxed);
+        if ((uint32_t)(tick - last) < 20u) return;
+    }
+    uint32_t expected = 0u;
+    if (!atomic_compare_exchange_strong_explicit(&slot->lock, &expected, 1u,
+                                                 memory_order_acquire,
+                                                 memory_order_relaxed)) return;
+    if (atomic_load_explicit(&s_og_snap_busy, memory_order_acquire)) {
+        atomic_store_explicit(&slot->lock, 0u, memory_order_release);
+        return;
+    }
+    uint32_t was_valid = atomic_load_explicit(&slot->valid, memory_order_acquire);
+    uint32_t sequence = atomic_load_explicit(&slot->sequence, memory_order_relaxed) + 1u;
+    uint32_t record_why = 0u;
+    uint32_t record_valid = og_record_check(&record_why);
+    uint32_t plan_kind = fx_z63_opengate_plan_kind();
+    og_zero_bytes(&slot->data, (uint32_t)sizeof(slot->data));
+    og_snapshot_fill(&slot->data, kind, source, tick, sequence, plan_kind,
+                     record_valid, record_why, port);
+    atomic_store_explicit(&slot->sequence, sequence, memory_order_relaxed);
+    atomic_store_explicit(&slot->last_tick, tick, memory_order_relaxed);
+    atomic_store_explicit(&slot->valid, 1u, memory_order_release);
+    atomic_store_explicit(&slot->lock, 0u, memory_order_release);
+    /* Idle refreshes keep the idle snapshot current but must not re-trigger a
+     * card export after the evidence snapshots have already been exported. */
+    if (kind != FX_Z63_OG_SNAP_IDLE || !was_valid)
+        (void)atomic_fetch_add_explicit(&s_og_snap_generation, 1u, memory_order_release);
+    (void)atomic_fetch_add_explicit(&s_og_snap_samples, 1u, memory_order_relaxed);
+}
+
+uint32_t fx_z63_opengate_dump_validate(uint32_t *reason) {
+    return og_record_check(reason);
+}
+
+uint32_t fx_z63_opengate_dump_has_evidence(void) {
+    for (uint32_t i = FX_Z63_OG_SNAP_BURST; i < FX_Z63_OGDUMP_SNAPSHOT_COUNT; ++i)
+        if (atomic_load_explicit(&s_og_snaps[i].valid, memory_order_acquire)) return 1u;
+    return 0u;
+}
+
+uint32_t fx_z63_opengate_dump_generation(void) {
+    return atomic_load_explicit(&s_og_snap_generation, memory_order_acquire);
+}
+
+int fx_z63_opengate_dump_idle(void) {
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port) return 0;
+    if (og_ld32(OG_MOVIE_WORK) || og_ld32(OG_MOVIE_OUT) || og_ld32(OG_MOVIE_STATE))
+        return 0;
+    uint32_t phase = atomic_load_explicit(&port->record.phase, memory_order_acquire);
+    if (phase == FX_Z63_RECORD_ACTIVE || phase == FX_Z63_RECORD_STOPPING) return 0;
+    if (atomic_load_explicit(&port->record.h265_open, memory_order_acquire)) return 0;
+    uint32_t tick = atomic_load_explicit(&port->maintenance_ticks, memory_order_relaxed);
+    uint32_t last = atomic_load_explicit(&s_og_last_hot_tick, memory_order_relaxed);
+    return (uint32_t)(tick - last) >= 90u ? 1 : 0;
+}
+
+int fx_z63_opengate_dump_begin(void) {
+    uint32_t expected = 0u;
+    if (!atomic_compare_exchange_strong_explicit(&s_og_snap_busy, &expected, 1u,
+                                                 memory_order_acq_rel,
+                                                 memory_order_acquire)) return 0;
+    uint32_t spins = 0u;
+    for (;;) {
+        int locked = 0;
+        for (uint32_t i = 0u; i < FX_Z63_OGDUMP_SNAPSHOT_COUNT; ++i)
+            if (atomic_load_explicit(&s_og_snaps[i].lock, memory_order_acquire)) {
+                locked = 1;
+                break;
+            }
+        if (!locked) return 1;
+        if (++spins >= 200000u) {
+            atomic_store_explicit(&s_og_snap_busy, 0u, memory_order_release);
+            return 0;
+        }
+#if defined(__aarch64__)
+        __asm__ volatile("yield" ::: "memory");
+#endif
+    }
+}
+
+void fx_z63_opengate_dump_end(void) {
+    atomic_store_explicit(&s_og_snap_busy, 0u, memory_order_release);
+}
+
+uint32_t fx_z63_opengate_dump_size(void) {
+    return (uint32_t)(FX_Z63_OGDUMP_HEADER_BYTES +
+                      FX_Z63_OGDUMP_SNAPSHOT_COUNT * FX_Z63_OGDUMP_SNAPSHOT_BYTES +
+                      FX_Z63_OGDUMP_RECORD_BYTES);
+}
+
+uint32_t fx_z63_opengate_dump_header(uint8_t *out, uint32_t capacity) {
+    if (!out || capacity < FX_Z63_OGDUMP_HEADER_BYTES ||
+        (((uintptr_t)out) & 7u) != 0u) return 0u;
+    if (!og_record_check(0)) return 0u;
+    og_zero_bytes(out, FX_Z63_OGDUMP_HEADER_BYTES);
+    FxZ63OgDumpHeader *h = (FxZ63OgDumpHeader *)(void *)out;
+    static const uint8_t magic[8] = {'O','G','D','U','M','P','0','1'};
+    for (uint32_t i = 0u; i < 8u; ++i) h->magic[i] = magic[i];
+    h->version = FX_Z63_OGDUMP_VERSION;
+    h->header_bytes = FX_Z63_OGDUMP_HEADER_BYTES;
+    h->snapshot_bytes = FX_Z63_OGDUMP_SNAPSHOT_BYTES;
+    h->snapshot_count = FX_Z63_OGDUMP_SNAPSHOT_COUNT;
+    h->snapshot_offset = FX_Z63_OGDUMP_HEADER_BYTES;
+    h->record_offset = FX_Z63_OGDUMP_HEADER_BYTES +
+                       FX_Z63_OGDUMP_SNAPSHOT_COUNT * FX_Z63_OGDUMP_SNAPSHOT_BYTES;
+    h->record_length = FX_Z63_OGDUMP_RECORD_BYTES;
+    h->record_valid = 1u;
+    h->record_version = og_record_version();
+    int8_t sel = (int8_t)og_record_u8(0x117b11u);
+    h->lookup_fallback_index = (int32_t)sel;
+    h->lookup_fallback_value = (sel >= 0 && sel <= 4)
+        ? og_ld32(OG_LOOKUP_FALLBACK_TABLE + (uintptr_t)((uint32_t)sel * 4u))
+        : 0xffffffffu;
+    h->lookup_scan_key = 0x63u;
+    h->lookup_scan_index = 0xffffffffu;
+    h->lookup_scan_value = 0xffffffffu;
+    for (uint32_t i = 0u; i < 109u; ++i) {
+        if (og_ld16(OG_LOOKUP_SCAN_TABLE + (uintptr_t)(i * 8u)) == 0x63u) {
+            h->lookup_scan_index = i;
+            h->lookup_scan_value =
+                og_ld32(OG_LOOKUP_SCAN_TABLE + (uintptr_t)(i * 8u + 4u));
+            break;
+        }
+    }
+    h->descriptor_id = og_ld32(OG_RECORD_DESC_ENTRY + 0u);
+    h->descriptor_offset = og_ld32(OG_RECORD_DESC_ENTRY + 0x10u);
+    h->descriptor_length = og_ld32(OG_RECORD_DESC_ENTRY + 0x18u);
+    h->descriptor_object_index = og_ld32(OG_RECORD_DESC_ENTRY + 0x24u);
+    h->object_capacity = og_ld32(OG_RECORD_OBJECT_ENTRY + 0x10u);
+    h->object_length = og_ld32(OG_RECORD_OBJECT_ENTRY + 0x14u);
+    h->object_word18 = og_ld32(OG_RECORD_OBJECT_ENTRY + 0x18u);
+    h->object_word20 = og_ld32(OG_RECORD_OBJECT_ENTRY + 0x20u);
+    h->object_word24 = og_ld32(OG_RECORD_OBJECT_ENTRY + 0x24u);
+    h->snapshots_present = 0u;
+    for (uint32_t i = 0u; i < FX_Z63_OGDUMP_SNAPSHOT_COUNT; ++i)
+        if (atomic_load_explicit(&s_og_snaps[i].valid, memory_order_acquire))
+            h->snapshots_present |= 1u << i;
+    h->sample_total = atomic_load_explicit(&s_og_snap_samples, memory_order_relaxed);
+    h->record_ptr_addr = (uint64_t)OG_RECORD_PTR_VAR;
+    h->record_ptr_value = og_ld64(OG_RECORD_PTR_VAR);
+    h->record_base = OG_RECORD_BASE;
+    h->descriptor_entry_addr = (uint64_t)OG_RECORD_DESC_ENTRY;
+    h->object_entry_addr = (uint64_t)OG_RECORD_OBJECT_ENTRY;
+    h->scan_table_addr = (uint64_t)OG_LOOKUP_SCAN_TABLE;
+    h->fallback_table_addr = (uint64_t)OG_LOOKUP_FALLBACK_TABLE;
+    h->classifier_table_addr = (uint64_t)OG_CLASSIFIER_TABLE;
+    h->matrix_table_addr = (uint64_t)OG_MATRIX_TABLE;
+    og_copy_addr(h->descriptor_entry, OG_RECORD_DESC_ENTRY, 0x30u);
+    og_copy_addr(h->object_entry, OG_RECORD_OBJECT_ENTRY, 0x28u);
+    og_copy_addr(h->scan_table, OG_LOOKUP_SCAN_TABLE, OG_LOOKUP_SCAN_BYTES);
+    og_copy_addr(h->fallback_table, OG_LOOKUP_FALLBACK_TABLE, OG_LOOKUP_FALLBACK_BYTES);
+    og_copy_addr(h->classifier_table, OG_CLASSIFIER_TABLE, OG_CLASSIFIER_BYTES);
+    og_copy_addr(h->matrix_table, OG_MATRIX_TABLE, OG_MATRIX_BYTES);
+    h->reserved0 = 0u;
+    return FX_Z63_OGDUMP_HEADER_BYTES;
+}
+
+uint32_t fx_z63_opengate_dump_snapshot_read(uint32_t kind, uint32_t offset,
+                                            uint8_t *out, uint32_t length) {
+    if (kind >= FX_Z63_OGDUMP_SNAPSHOT_COUNT || !out || !length)
+        return 0u;
+    if (offset > FX_Z63_OGDUMP_SNAPSHOT_BYTES ||
+        length > FX_Z63_OGDUMP_SNAPSHOT_BYTES - offset)
+        return 0u;
+    const uint8_t *src = (const uint8_t *)&s_og_snaps[kind].data;
+    for (uint32_t i = 0u; i < length; ++i) out[i] = src[offset + i];
+    return length;
+}
+
+uint32_t fx_z63_opengate_dump_record_read(uint32_t offset, uint8_t *out,
+                                           uint32_t length) {
+    if (!out || !length || offset > OG_RECORD_BYTES ||
+        length > OG_RECORD_BYTES - offset || !og_record_check(0))
+        return 0u;
+    og_copy_record(out, offset, length);
+    return length;
+}
+
 uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_CLASSIFY);
     uintptr_t in = (uintptr_t)a0;
     uint64_t result = fx_z63_og_stock_classify(a0, a1, a2, a3, a4, a5, a6, a7);
     uint64_t mapped = result;

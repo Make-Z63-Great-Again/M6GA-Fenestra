@@ -73,5 +73,44 @@ class LogDiagTests(unittest.TestCase):
         self.assertIn("fx_z63_opengate_diag(FxZ63OpenGateDiag *out)", opengate)
 
 
+    def test_opengate_ogdump_contract(self):
+        bridge = (ROOT / "src/platform/z63_c201/debug_primitives.c").read_text(
+            encoding="utf-8")
+        startup = (ROOT / "src/platform/z63_c201/startup.c").read_text(encoding="utf-8")
+        opengate = (ROOT / "src/platform/z63_c201/opengate.c").read_text(encoding="utf-8")
+        header = (ROOT / "src/platform/z63_c201/opengate.h").read_text(encoding="utf-8")
+        pre = (ROOT / "src/platform/z63_c201/sdk_services/z63_raw_precapture.c").read_text(
+            encoding="utf-8")
+        # Fixed binary layout and fail-closed record boundaries.
+        self.assertIn("FX_Z63_OGDUMP_RECORD_BYTES 0x135000u", header)
+        self.assertIn("FX_Z63_OGDUMP_SNAPSHOT_COUNT 4u", header)
+        self.assertIn("og_record_check", opengate)
+        self.assertIn("OG_RECORD_CAPACITY 0x140000u", opengate)
+        self.assertIn("lookup_scan_index", opengate)
+        self.assertIn("0xA04CE57F0", opengate)
+        self.assertIn("FX_Z63_OG_SNAP_BURST", header)
+        self.assertIn("FX_Z63_OG_SAMPLE_PHOTO_MARK", header)
+        self.assertIn("FX_Z63_OG_SNAP_NORMAL_16_9", header)
+        # Hot paths only sample into RAM; the card writer is post-APP_READY and idle.
+        self.assertIn("fx_z63_opengate_snapshot_sample(0u)", startup)
+        self.assertIn("fx_z63_opengate_snapshot_sample(1u)", pre)
+        self.assertIn("fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_PLAN)", opengate)
+        self.assertIn("fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_CLASSIFY)", opengate)
+        self.assertIn("fx_z63_ogdump_tick", startup)
+        self.assertIn("OGDUMP.BIN", bridge)
+        self.assertIn("OGDUMP.NEW", bridge)
+        self.assertIn("ogdump=", bridge)
+        writer = bridge.split("void fx_z63_ogdump_tick(", 1)[1].split("static uint32_t probe_diag_read(", 1)[0]
+        self.assertIn("fx_card_port_boot_aborted()", writer)
+        self.assertIn("fx_card_port_card_mounted()", writer)
+        self.assertIn("fx_z63_opengate_dump_idle()", writer)
+        self.assertIn("fx_z63_opengate_dump_validate", writer)
+        self.assertIn("fx_z63_opengate_dump_begin()", writer)
+        self.assertIn("fx_z63_opengate_dump_end()", writer)
+        self.assertIn("lock(state)", writer)
+        self.assertNotIn("fx_z63_nvm", writer)
+        self.assertNotIn("fx_z63_flash", writer)
+        self.assertNotIn("fx_z63_port_state", writer)
+
 if __name__ == "__main__":
     unittest.main()

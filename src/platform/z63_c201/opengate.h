@@ -110,9 +110,112 @@ uint64_t fx_z63_af_disp(uint64_t, uint64_t, uint64_t, uint64_t,
                         uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t fx_z63_af_lit(uint64_t, uint64_t, uint64_t, uint64_t,
                        uint64_t, uint64_t, uint64_t, uint64_t);
+
+/* ---- Open Gate read-only runtime dump (diagnostic package only) ---------
+ * Fixed binary layout for FENESTRA\OGDUMP.BIN. Nothing here writes camera
+ * state: snapshots are memory-only copies taken at low rate from the photo
+ * mark and movie plan/classify hooks; the card writer runs from the settings
+ * worker after APP_READY and only while the camera is idle after a recording
+ * or burst. */
+#define FX_Z63_OGDUMP_VERSION 1u
+#define FX_Z63_OGDUMP_HEADER_BYTES 0x600u
+#define FX_Z63_OGDUMP_SNAPSHOT_BYTES 0x1600u
+#define FX_Z63_OGDUMP_SNAPSHOT_COUNT 4u
+#define FX_Z63_OGDUMP_RECORD_BYTES 0x135000u
+
+enum {
+    FX_Z63_OG_SNAP_IDLE = 0u,
+    FX_Z63_OG_SNAP_BURST = 1u,
+    FX_Z63_OG_SNAP_OPEN_GATE = 2u,
+    FX_Z63_OG_SNAP_NORMAL_16_9 = 3u,
+    FX_Z63_OG_SNAP_KINDS = 4u,
+};
+enum {
+    FX_Z63_OG_SAMPLE_IDLE = 0u,
+    FX_Z63_OG_SAMPLE_PHOTO_MARK = 1u,
+    FX_Z63_OG_SAMPLE_PLAN = 2u,
+    FX_Z63_OG_SAMPLE_CLASSIFY = 3u,
+};
+#define FX_Z63_OG_SNAP_FLAG_RECORD_VALID 1u
+#define FX_Z63_OG_SNAP_FLAG_RECORD_WHY_SHIFT 8u
+
+typedef struct {
+    uint32_t magic, version, kind, sequence, capture_tick, trigger, sample_count, flags;
+    uint32_t policy_revision, policy_ready, latch, latch_file, plan_mode, rate;
+    uint32_t file_type, size_slot, rate_slot, movie_word, pipe_state, pipe_class;
+    uint32_t movie_work, movie_out, movie_state, plan_kind, h265_active;
+    uint32_t record_phase, record_token, record_handle, record_kind;
+    uint32_t record_h265_open, record_auto_active;
+    uint32_t photo_release_input, photo_release_state, photo_release_tier, photo_running;
+    uint32_t pc_used, pc_rejected, pc_admitted, pc_kept, pc_published, pc_refused;
+    uint32_t pc_last_refused;
+    uint16_t sync[10];
+    uint16_t sync_pad;
+    uint8_t sens_copy1[0x80];
+    uint8_t sens_copy2[0x80];
+    uint8_t rec6[0x220];
+    uint8_t rec4[0x220];
+    uint8_t enc_res[2][0x470];
+    uint8_t enc_src[2][0x220];
+    uint8_t record_head[0x40];
+    uint8_t record_sel[0x40];
+    uint8_t record_b00[0x100];
+    uint8_t record_600[0x100];
+    uint8_t photo_state_raw[0x40];
+    uint8_t photo_input_raw[0x20];
+} FxZ63OpenGateSnapshot;
+_Static_assert(sizeof(FxZ63OpenGateSnapshot) == FX_Z63_OGDUMP_SNAPSHOT_BYTES,
+               "OGDUMP snapshot layout");
+
+typedef struct {
+    uint8_t magic[8];
+    uint32_t version, header_bytes, snapshot_bytes, snapshot_count;
+    uint32_t snapshot_offset, record_offset, record_length, record_valid;
+    uint32_t record_version;
+    int32_t lookup_fallback_index;
+    uint32_t lookup_fallback_value;
+    uint32_t lookup_scan_key, lookup_scan_index, lookup_scan_value;
+    uint32_t descriptor_id, descriptor_offset, descriptor_length;
+    uint32_t descriptor_object_index;
+    uint32_t object_capacity, object_length, object_word18, object_word20, object_word24;
+    uint32_t snapshots_present, sample_total, reserved0;
+    uint64_t record_ptr_addr, record_ptr_value, record_base;
+    uint64_t descriptor_entry_addr, object_entry_addr;
+    uint64_t scan_table_addr, fallback_table_addr, classifier_table_addr;
+    uint64_t matrix_table_addr;
+    uint8_t descriptor_entry[0x30];
+    uint8_t object_entry[0x28];
+    uint8_t scan_table[0x368];
+    uint8_t fallback_table[0x14];
+    uint8_t classifier_table[0x4c];
+    uint8_t matrix_table[0xc0];
+    uint8_t reserved[0x68];
+} FxZ63OgDumpHeader;
+_Static_assert(sizeof(FxZ63OgDumpHeader) == FX_Z63_OGDUMP_HEADER_BYTES,
+               "OGDUMP header layout");
+
+/* Low-rate memory-only sampling from hot paths. Never performs card or
+ * camera-state writes; safe to call from the movie plan/classify and photo
+ * mark hooks. */
+void fx_z63_opengate_snapshot_sample(uint32_t source);
+/* Fail-closed validation of the static record 0x63 descriptor/object entries,
+ * the runtime pointer variable and the record version. reason is a bitmask. */
+uint32_t fx_z63_opengate_dump_validate(uint32_t *reason);
+uint32_t fx_z63_opengate_dump_has_evidence(void);
+uint32_t fx_z63_opengate_dump_generation(void);
+int fx_z63_opengate_dump_idle(void);
+int fx_z63_opengate_dump_begin(void);
+void fx_z63_opengate_dump_end(void);
+uint32_t fx_z63_opengate_dump_header(uint8_t *out, uint32_t capacity);
+uint32_t fx_z63_opengate_dump_snapshot_read(uint32_t kind, uint32_t offset,
+                                            uint8_t *out, uint32_t length);
+uint32_t fx_z63_opengate_dump_record_read(uint32_t offset, uint8_t *out, uint32_t length);
+uint32_t fx_z63_opengate_dump_size(void);
 /* Non-zero only in host fixtures: redirects the fixed stock span
- * 0xA02980000..0xA04B00000 into a private buffer at
- * base + (address - 0xA02980000). */
+ * 0xA02900000..0xA04D00000 into a private buffer at
+ * base + (address - 0xA02900000). The 0x47E80000 runtime record is redirected
+ * separately through fx_z63_opengate_host_record. */
 extern uintptr_t fx_z63_opengate_host_base;
+extern uint8_t *fx_z63_opengate_host_record;
 
 #endif

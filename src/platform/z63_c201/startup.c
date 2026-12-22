@@ -98,6 +98,9 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             fx_z63_port_menu_try_install(state);
     }
     if (state && atomic_load_explicit(&state->app_ready, memory_order_acquire)) {
+        extern void fx_z63_opengate_snapshot_sample(uint32_t) __attribute__((weak));
+        if (fx_z63_opengate_snapshot_sample)
+            fx_z63_opengate_snapshot_sample(0u); /* idle / movie state sample */
         /* Refresh DIAG.TXT from the settings worker after menu install or a
          * burst/hook update (debounced >= 2s, never before APP_READY, never on
          * the UI thread). */
@@ -145,6 +148,10 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     }
     if (state)
         write_boot_files(state);
+    if (state) {
+        extern void fx_z63_ogdump_tick(FxZ63PortState *) __attribute__((weak));
+        if (fx_z63_ogdump_tick) fx_z63_ogdump_tick(state);
+    }
     if (fx_z63_prores_service) fx_z63_prores_service(state);
     if (state) fx_z63_font_boot_if_attached(state);
     if (state && fx_z63_fn3_boot_if_attached) fx_z63_fn3_boot_if_attached(state);

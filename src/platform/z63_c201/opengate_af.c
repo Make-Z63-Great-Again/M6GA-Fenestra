@@ -40,9 +40,9 @@ extern uint64_t fx_z63_af_stock_lit(uint64_t, uint64_t, uint64_t, uint64_t,
 #define AF_GRID_KINDS UINT64_C(0xA02B91E08)
 
 static uintptr_t af_addr(uintptr_t address) {
-    return fx_z63_opengate_host_base && address >= UINT64_C(0xA02980000) &&
-                   address < UINT64_C(0xA04B00000)
-               ? fx_z63_opengate_host_base + (address - UINT64_C(0xA02980000))
+    return fx_z63_opengate_host_base && address >= UINT64_C(0xA02900000) &&
+                   address < UINT64_C(0xA04D00000)
+               ? fx_z63_opengate_host_base + (address - UINT64_C(0xA02900000))
                : address;
 }
 

@@ -461,6 +461,9 @@ static int pc_admit(FxZ63PortState *port, uint64_t req, uint64_t ids,
 uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
                         uint64_t a3, uint64_t a4, uint64_t a5,
                         uint64_t a6, uint64_t a7) {
+    extern void fx_z63_opengate_snapshot_sample(uint32_t) __attribute__((weak));
+    if (fx_z63_opengate_snapshot_sample)
+        fx_z63_opengate_snapshot_sample(1u); /* FX_Z63_OG_SAMPLE_PHOTO_MARK */
     atomic_fetch_add_explicit(&s_pc_mark_calls, 1u, memory_order_relaxed);
     FxZ63PortState *port = fx_z63_port_state();
     uint32_t mode = FX_Z63_PC_FRAME_MODE_RAWJPEG;
