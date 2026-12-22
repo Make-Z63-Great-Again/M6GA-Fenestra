@@ -53,7 +53,9 @@ extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 extern void fx_card_port_notify_shutdown(void);
 extern void fx_card_port_quiesce(void);
-extern void fx_card_port_uninstall(void);
+extern int fx_card_port_wait_attach_idle(uint32_t max_ms);
+extern void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads_idle);
+extern uint32_t fx_z63_startup_stop_status(void);
 extern FxResult fx_card_port_close_start_window(void);
 extern uint64_t fx_z63_bootstrap_dispatch(void *, uint32_t);
 extern uintptr_t fx_card_port_state_get(void);
@@ -185,7 +187,9 @@ FxResult fx_z63_card_port_attach(void) {
 #endif
     fx_z63_timing_end(FX_T_FONT_BOOT);
     fx_z63_timing_begin();
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     fx_z63_startup_settings_start(state);
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     /* Read-only: record whether the native R3D NE sites are stock or foreign. */
     atomic_store_explicit(&state->r3d_state, (uint32_t)fx_z63_r3d_ne_state(),
                           memory_order_release);
@@ -205,15 +209,23 @@ FxResult fx_z63_card_port_attach(void) {
 
 static void shutdown_port(void) {
     FxZ63PortState *state = fx_z63_port_state();
-    /* Stop new route entries and worker admission before waiting on workers. */
+    /* 1. Latch abort (Port-local + control page) and close gates first. */
     fx_card_port_notify_shutdown();
     fx_card_port_quiesce();
+    /* 2. Wait (bounded) for attach to exit before tearing down state or code pages. */
+    int attach_idle = fx_card_port_wait_attach_idle(500u);
+    uint32_t sd_flags = attach_idle ? 0u : FX_PC_FLAG_ATTACH_TIMEOUT;
+    uint32_t last_act = state ? atomic_load_explicit(&state->last_act_code, memory_order_acquire) : 0u;
     fx_z63_debug_shutdown(state);
 #if FX_Z63_PRO_RES_WRITER
     fx_z63_prores_writer_restore(state);
 #endif
+    /* 3. Stop all workers (even when unconfirmed) and settings_worker (bounded). */
     fx_z63_startup_stop(state);
-    fx_card_port_uninstall();
+    sd_flags |= fx_z63_startup_stop_status();
+    int all_idle = attach_idle && !(sd_flags & (FX_PC_FLAG_WORKERS_TIMEOUT | FX_PC_FLAG_SETTINGS_TIMEOUT));
+    /* 4. Restore routes + code pages, then clear control page ONLY if safe. */
+    fx_card_port_uninstall_ex(sd_flags, last_act, all_idle);
 }
 
 void fx_z63_port_request_late_app_ready(uint32_t src) {

@@ -810,6 +810,25 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
             pos = diag_append_u32(buf, cap, pos, sd.timed_out);
         }
     }
+    {
+        extern int fx_card_port_pc_record_get(FxBootPcRecord *) __attribute__((weak));
+        if (fx_card_port_pc_record_get) {
+            FxBootPcRecord rec;
+            int valid = fx_card_port_pc_record_get(&rec);
+            pos = diag_append_str(buf, cap, pos, " pc_rec=");
+            pos = diag_append_u32(buf, cap, pos, valid ? 1u : 0u);
+            if (valid) {
+                pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, rec.boot_seq);
+                pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, rec.verdict);
+                pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, rec.prev_phase);
+                pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, rec.prev_stage);
+                pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, rec.prev_result);
+                pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, rec.sd_flags);
+                pos = diag_append_str(buf, cap, pos, ":"); pos = diag_append_u32(buf, cap, pos, rec.bad_route_idx);
+                pos = diag_append_str(buf, cap, pos, ":0x"); pos = diag_append_hex32(buf, cap, pos, rec.bad_route_word);
+            }
+        }
+    }
     pos = diag_append_str(buf, cap, pos, "\n");
     pos = diag_append_str(buf, cap, pos, "photo_preimage=");
     pos = diag_append_u32(buf, cap, pos,

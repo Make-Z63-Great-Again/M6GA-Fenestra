@@ -115,6 +115,8 @@ int fx_card_port_attachment_ready(void) { return attached; }
 void fx_card_port_notify_shutdown(void) { aborted = 1; }
 void fx_card_port_quiesce(void) {}
 void fx_card_port_uninstall(void) {}
+int fx_card_port_wait_attach_idle(uint32_t max_ms) { (void)max_ms; return 1; }
+void fx_card_port_uninstall_ex(uint32_t f, uint32_t a, int idle) { (void)f; (void)a; (void)idle; }
 void *fx_card_boot_allocate(void *ctx, uint32_t bytes) {
     (void)ctx;
     void *allocation = malloc(bytes);
@@ -600,9 +602,9 @@ int main(int argc, char **argv) {
     release_catalog_after=2u;
     event(FX_BOOT_SHUTDOWN);
 #if FX_Z63_BOOT_GUARD
-    assert(shutdown_waits==2u && removes==1u && !sizes[0]);
+    assert(shutdown_waits==52u && removes==1u && !sizes[0]);
 #else
-    assert(shutdown_waits==2u && removes==0u);
+    assert(shutdown_waits==52u && removes==0u);
 #endif
     release_catalog_after=0u;
 
@@ -611,9 +613,9 @@ int main(int argc, char **argv) {
     atomic_store(&port->catalog_lock,1u);
     event(FX_BOOT_SHUTDOWN);
 #if FX_Z63_BOOT_GUARD
-    assert(shutdown_waits==100u && !removes && sizes[0]==FX_STARTUP_RECORD);
+    assert(shutdown_waits==150u && !removes && sizes[0]==FX_STARTUP_RECORD);
 #else
-    assert(shutdown_waits==100u && !removes && sizes[0]==0u);
+    assert(shutdown_waits==150u && !removes && sizes[0]==0u);
 #endif
 
     reset();guard=window=catalog=shutdown_during_confirm=1;sizes[2]=FX_STARTUP_RECORD;
@@ -694,7 +696,7 @@ int main(int argc, char **argv) {
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
     shutdown_on_create=1;
     run_settings();
-    assert(aborted && shutdown_waits==100u && !writes && !removes && closes==1u && current<0);
+    assert(aborted && shutdown_waits==150u && !writes && !removes && closes==1u && current<0);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
     reset();
     assert(attach()==FX_OK);

@@ -142,4 +142,55 @@ enum {
     FX_BOOT_STAGE_COMPLETE = 8u,
     FX_BOOT_STAGE_ATTACH_DEFERRED = 9u
 };
+
+/* Retained power-cycle diagnostic record at CONTROL + 192 (outside the
+ * [0, 192) protocol region cleared on clean uninstall). Survives a clean
+ * retained-RAM shutdown so the next boot (including 0-plugin / master=0)
+ * can report the prior shutdown outcome and this boot's verdict. */
+#define FX_BOOT_PC_RECORD_OFFSET     192u
+#define FX_BOOT_PC_RECORD_MAGIC      UINT32_C(0x43505846) /* "FXPC" */
+#define FX_BOOT_PC_RECORD_VER        1u
+
+enum {
+    FX_PC_VERDICT_NONE = 0u,
+    FX_PC_VERDICT_COLD = 1u,          /* no valid prior FXPC record */
+    FX_PC_VERDICT_WARM_CLEAN = 2u,    /* prior shutdown completed cleanly */
+    FX_PC_VERDICT_WARM_UNCLEAN = 3u,  /* prior shutdown incomplete or aborted */
+    FX_PC_VERDICT_STALE_ABORT = 4u,   /* entered Core/Port with stale ABORT bit */
+    FX_PC_VERDICT_STALE_ROUTE = 5u,   /* route site != stock before install */
+    FX_PC_VERDICT_INSTALL_FAIL = 6u   /* Port install failed before commit */
+};
+
+enum {
+    FX_PC_FLAG_CLEAN_UNINSTALL = 1u,
+    FX_PC_FLAG_ATTACH_TIMEOUT = 2u,
+    FX_PC_FLAG_SETTINGS_TIMEOUT = 4u,
+    FX_PC_FLAG_WORKERS_TIMEOUT = 8u,
+    FX_PC_FLAG_ROUTE_RESTORE_FAIL = 16u,
+    FX_PC_FLAG_PAGE_RESTORE_FAIL = 32u,
+    FX_PC_FLAG_STALE_VENEER_HIT = 64u,
+    FX_PC_FLAG_PARTIAL_INSTALL_CLEANED = 128u,
+    FX_PC_FLAG_CTRL_KEPT_ABORT = 256u,
+    FX_PC_FLAG_BUSY_ALIAS_REUSED = 512u
+};
+
+typedef struct {
+    uint32_t magic;            /* +0  FX_BOOT_PC_RECORD_MAGIC */
+    uint32_t version;          /* +4  FX_BOOT_PC_RECORD_VER */
+    uint32_t boot_seq;         /* +8  monotonic counter across retained-RAM boots */
+    uint32_t verdict;          /* +12 FX_PC_VERDICT_* for current boot */
+    uint32_t prev_phase;       /* +16 CTRL+0 observed at shutdown start */
+    uint32_t prev_gate;        /* +20 CTRL+4 observed at shutdown start */
+    uint32_t prev_stage;       /* +24 CTRL+20 observed at shutdown start */
+    uint32_t prev_result;      /* +28 shutdown restore FxResult (0 = FX_OK) */
+    uint32_t sd_flags;         /* +32 FX_PC_FLAG_* bitmask */
+    uint32_t sd_not_restored;  /* +36 route count still != before after uninstall */
+    uint32_t sd_last_act;      /* +40 port_state last_act_code if available */
+    uint32_t bad_route_idx;    /* +44 first mismatched route index (0xffffffff if none) */
+    uint32_t bad_route_word;   /* +48 first mismatched instruction word */
+    uint32_t bad_route_count;  /* +52 total mismatched route sites */
+    uint32_t prev_verdict;     /* +56 verdict from previous boot (if magic matched) */
+    uint32_t reserved;         /* +60 */
+} FxBootPcRecord;
+_Static_assert(sizeof(FxBootPcRecord) == 64u, "FXPC record size");
 #endif

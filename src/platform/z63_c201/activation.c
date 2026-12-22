@@ -11,6 +11,13 @@ extern FxResult fx_card_port_confirm_workers(void);
 extern int fx_card_port_can_start_workers(void);
 extern int fx_card_port_workers_confirmed(void);
 extern int fx_card_port_workers_can_run(void);
+extern int fx_z63_startup_wait_settings_idle(uint32_t max_ms) __attribute__((weak));
+
+static _Atomic uint32_t s_stop_status;
+
+uint32_t fx_z63_startup_stop_status(void) {
+    return atomic_load_explicit(&s_stop_status, memory_order_acquire);
+}
 
 #if !defined(__aarch64__)
 __attribute__((weak)) FxResult fx_z63_catalog_collect_pkg(
@@ -683,26 +690,36 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
     }
     signal_stop(state);
     if(atomic_exchange_explicit(&state->cleanup_claimed,1u,memory_order_acq_rel))return;
+    uint32_t status_bits = 0u;
     int confirmed=fx_card_port_workers_confirmed();
-    uint32_t count=confirmed?atomic_load_explicit(&state->worker_count,memory_order_acquire):0u;
+    /* Wait for ALL spawned workers even if workers_confirmed is still 0
+     * (e.g. BOOTPKG.BIN spawned workers before confirm_workers()). */
+    uint32_t count=state->workers?atomic_load_explicit(&state->worker_count,memory_order_acquire):0u;
+    int workers_done = 0;
     for(uint32_t i=0u;i<100u;++i) {
         uint32_t stopped=0u;
         for(uint32_t j=0u;j<count;++j) {
+            if(!state->workers[j]) { ++stopped; continue; }
             uint32_t phase=fx_z63_worker_phase(state->workers[j]);
             /* A faulted plugin already ran finish() and only parks, so it cannot hold the shutdown flag hostage. */
             if(phase==FX_Z63_WORKER_FAULT || phase==FX_Z63_WORKER_STOPPED)++stopped;
         }
         if(stopped==count) {
+            workers_done = 1;
             /* Own the card until shutdown completes, including flag removal. */
             uint32_t unlocked=0u;
             if(!atomic_compare_exchange_strong(&state->catalog_lock,&unlocked,1u)) {
-                if(fx_card_boot_wait_ms(0,5u)!=FX_OK)return;
+                if(fx_card_boot_wait_ms(0,5u)!=FX_OK)break;
                 continue;
             }
             if(confirmed && atomic_load_explicit(&state->journal_status,memory_order_acquire)!=FX_Z63_JOURNAL_CLOSE)
                 (void)fx_z63_startup_clean_shutdown(state);
-            return;
+            break;
         }
-        if(fx_card_boot_wait_ms(0,5u)!=FX_OK)return;
+        if(fx_card_boot_wait_ms(0,5u)!=FX_OK)break;
     }
+    if (!workers_done) status_bits |= FX_PC_FLAG_WORKERS_TIMEOUT;
+    if (fx_z63_startup_wait_settings_idle && !fx_z63_startup_wait_settings_idle(250u))
+        status_bits |= FX_PC_FLAG_SETTINGS_TIMEOUT;
+    atomic_fetch_or_explicit(&s_stop_status, status_bits, memory_order_release);
 }

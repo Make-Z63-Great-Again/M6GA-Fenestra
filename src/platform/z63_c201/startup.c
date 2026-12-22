@@ -460,6 +460,18 @@ static uint32_t save_settings(FxZ63PortState *state, uint32_t command) {
     return journal.desired & FX_STARTUP_AUTO ? FX_Z63_JOURNAL_NEXT_ON : FX_Z63_JOURNAL_NEXT_OFF;
 }
 
+static _Atomic uint32_t s_settings_running;
+
+int fx_z63_startup_wait_settings_idle(uint32_t max_ms) {
+    uint32_t ticks = (max_ms + 4u) / 5u;
+    if (!atomic_load_explicit(&s_settings_running, memory_order_acquire)) return 1;
+    for (uint32_t i = 0u; i < ticks; ++i) {
+        if (!atomic_load_explicit(&s_settings_running, memory_order_acquire)) return 1;
+        if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
+    }
+    return !atomic_load_explicit(&s_settings_running, memory_order_acquire);
+}
+
 static void settings_worker(void *context) {
     FxZ63PortState *state = context;
     for (;;) {
@@ -488,6 +500,7 @@ static void settings_worker(void *context) {
     }
     fx_z63_gyro_finish(state);
     atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_release);
+    atomic_store_explicit(&s_settings_running, 0u, memory_order_release);
 }
 
 void fx_z63_startup_settings_start(FxZ63PortState *state) {
@@ -505,10 +518,14 @@ void fx_z63_startup_settings_start(FxZ63PortState *state) {
             SETTINGS_STACK, 33u, 1u, UINT32_MAX);
         if (created != FX_OK) fx_card_boot_release(0, allocation);
         /* The RTOS can retain the stack after task creation. */
-        if (created == FX_OK && ready() && fx_z63_task_resume(&task) == FX_OK) {
-            uint32_t starting = FX_Z63_SETTINGS_STARTING;
-            (void)atomic_compare_exchange_strong(&state->settings, &starting, FX_Z63_SETTINGS_IDLE);
-            return;
+        if (created == FX_OK && ready()) {
+            atomic_store_explicit(&s_settings_running, 1u, memory_order_release);
+            if (fx_z63_task_resume(&task) == FX_OK) {
+                uint32_t starting = FX_Z63_SETTINGS_STARTING;
+                (void)atomic_compare_exchange_strong(&state->settings, &starting, FX_Z63_SETTINGS_IDLE);
+                return;
+            }
+            atomic_store_explicit(&s_settings_running, 0u, memory_order_release);
         }
     }
     atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_release);
@@ -616,6 +633,25 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
     pos = bootrec_str(out, pos, cap, "\r\nworkers=");
     const uint32_t count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
     pos = bootrec_u32(out, pos, cap, count);
+    {
+        extern int fx_card_port_pc_record_get(FxBootPcRecord *) __attribute__((weak));
+        if (fx_card_port_pc_record_get) {
+            FxBootPcRecord rec;
+            int valid = fx_card_port_pc_record_get(&rec);
+            pos = bootrec_str(out, pos, cap, "\r\npc_rec=");
+            pos = bootrec_u32(out, pos, cap, valid ? 1u : 0u);
+            if (valid) {
+                pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.boot_seq);
+                pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.verdict);
+                pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.prev_phase);
+                pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.prev_stage);
+                pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.prev_result);
+                pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.sd_flags);
+                pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.sd_not_restored);
+                pos = bootrec_str(out, pos, cap, ":"); pos = bootrec_u32(out, pos, cap, rec.prev_verdict);
+            }
+        }
+    }
     pos = bootrec_str(out, pos, cap, "\r\n");
     const uint32_t rcount = fx_z63_plugin_result_count(state);
     for (uint32_t i = 0u; i < rcount && pos < cap; ++i) {
