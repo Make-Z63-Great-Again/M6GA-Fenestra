@@ -138,6 +138,7 @@ FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result
 }
 int fx_z63_session_pending(const FxZ63ModuleSession *s) { (void)s; return 0; }
 FxResult fx_z63_session_close(FxZ63ModuleSession *s) { assert(s); return FX_OK; }
+FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) { (void)s; return FX_IO; }
 void fx_z63_session_stack_water(const FxZ63ModuleSession *s,uint32_t *native_used,uint32_t *user_used) {
     assert(s); *native_used=1234u; *user_used=5678u;
 }

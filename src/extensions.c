@@ -437,11 +437,11 @@ FxResult fx_extensions_stream(FxExtensionDomain *d, uint64_t token, FxStreamInfo
             r = FX_OK;
             break;
         }
+    if (r == FX_OK && !stream_header_matches(&found))
+        r = FX_INTEGRITY;
     unlock(&d->lock);
     if (r != FX_OK)
         return r;
-    if (!stream_header_matches(&found))
-        return FX_INTEGRITY;
     *out = found;
     return FX_OK;
 }
@@ -475,8 +475,10 @@ static FxResult streams(Client *c, const FxServiceRequest *q, FxServiceReply *a)
     FxResult r = FX_STALE;
     for (Stream *s = d->streams; s; s = s->next)
         if (s->info.token == q->arg[3] && s->owner == c->owner) {
-            s->info.active = 0u;
-            fx_stream_close((void *)(uintptr_t)s->info.address);
+            if (s->info.active) {
+                s->info.active = 0u;
+                fx_stream_close((void *)(uintptr_t)s->info.address);
+            }
             r = FX_OK;
             break;
         }
@@ -710,8 +712,10 @@ FxResult fx_extensions_stop(FxPlatformOwner *o) {
         }
     for (Stream *s = d->streams; s; s = s->next)
         if (s->owner == o) {
-            s->info.active = 0u;
-            fx_stream_close((void *)(uintptr_t)s->info.address);
+            if (s->info.active) {
+                s->info.active = 0u;
+                fx_stream_close((void *)(uintptr_t)s->info.address);
+            }
         }
     unlock(&d->lock);
     return busy ? FX_BUSY : FX_OK;

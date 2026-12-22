@@ -835,7 +835,7 @@ static FxResult input(FxPlatformOwner *s, uint32_t id, uint32_t event, uint32_t 
     ++s->event_count;fx_platform_wake(s);
     if (event == FX_INPUT_CHANGE && (c->kind == FX_UI_SWITCH || c->kind == FX_UI_CHOICE)) {
         uint32_t cmp_opts = c->option_count < FX_UI_OPTIONS ? c->option_count : FX_UI_OPTIONS;
-        int same=c->kind!=FX_UI_CHOICE || (c->option_count==view->option_count &&
+        int same=c->kind!=FX_UI_CHOICE || (c->option_count<=FX_UI_OPTIONS && c->option_count==view->option_count &&
             !memcmp(c->options,view->options,cmp_opts*sizeof(c->options[0])));
         if(same) {
             c->value = value;
@@ -1415,11 +1415,7 @@ FxResult fx_platform_stop(FxPlatformOwner *s, uint32_t panic) {
         /* Latch before attempting either lock: native callbacks can report a
          * fault while the GUI or a resource call owns them. BUSY defers only
          * provider notification, never publication of the fault itself. */
-        uint32_t zero=0u;
-        (void)atomic_compare_exchange_strong(&s->first_error,&zero,FX_STATE);
-        do {
-            if(phase==FX_OWNER_QUIESCED)return FX_OK;
-        } while(!atomic_compare_exchange_strong(&s->phase,&phase,FX_OWNER_FAULT));
+        if(!fx_owner_latch_fault(s,FX_STATE))return FX_OK;
     } else {
         if(phase==FX_OWNER_FAULT)return FX_STATE;
         if(!lock(s))return FX_BUSY;
