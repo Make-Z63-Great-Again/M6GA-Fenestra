@@ -308,6 +308,11 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
         }
         case FX_FILE_READ:
             break;
+        case FX_FILE_READ_MODULE:
+            /* Bulk read into this module's validated writable range only;
+             * native_files.inc enforces handle, mode, and module range. */
+            if (q->arg[3] || q->bytes != sizeof(FxFileModuleRequest)) return FX_ARGUMENT;
+            break;
         case FX_FILE_CLOSE:
             /* Boot abort keeps the stock close path available to release a
              * live handle. Physical media removal fails closed and never
@@ -330,6 +335,7 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
             FxFileInfo info;
             memcpy(&info, a->data, sizeof(info));
             info.operations &= (1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) |
+                (1u << FX_FILE_READ_MODULE) |
                 (1u << FX_FILE_CLOSE) | (1u << FX_FILE_QUERY) |
                 (1u << FX_FILE_DIRECTORY_OPEN) |
                 (1u << FX_FILE_DIRECTORY_NEXT) |
