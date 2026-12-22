@@ -131,9 +131,6 @@ int fx_z63_photo_tools_menu_action(uint32_t action);
 
 /* Firmware hook targets; the generated .S branches to these exact names. */
 uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *);
-uint32_t fx_z63_photo_tools_crop_422(uint32_t area, const uint8_t *src,
-                                     uint64_t pitch, uint64_t capacity,
-                                     uint8_t *dst, uint64_t dst_capacity);
 uint64_t fx_z63_photo_tools_routeb_jpeg(uint64_t channel, uint64_t request,
                                         uint64_t job, uint64_t primary,
                                         uint64_t file);

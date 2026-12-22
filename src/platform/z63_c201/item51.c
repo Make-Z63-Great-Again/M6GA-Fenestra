@@ -292,20 +292,6 @@ uint32_t fx_z63_item51_thermal_policy(const FxZ63PortState *port) {
     return policy < FX_Z63_THERMAL_POLICY_COUNT ? policy : FX_Z63_THERMAL_POLICY_STOCK;
 }
 
-int fx_z63_item51_set_thermal_policy(FxZ63PortState *port, uint32_t policy) {
-    if (!port || !fx_z63_item51_master(&port->item51) ||
-        policy >= FX_Z63_THERMAL_POLICY_COUNT)
-        return 0;
-    atomic_store_explicit(&port->item51.thermal_policy, policy, memory_order_release);
-    return 1;
-}
-
-int fx_z63_item51_cycle_thermal_policy(FxZ63PortState *port) {
-    uint32_t current = fx_z63_item51_thermal_policy(port);
-    if (!port || !fx_z63_item51_master(&port->item51)) return 0;
-    return fx_z63_item51_set_thermal_policy(port, (current + 1u) % FX_Z63_THERMAL_POLICY_COUNT);
-}
-
 void fx_z63_item51_reset_thermal_policy(FxZ63PortState *port) {
     if (port)
         atomic_store_explicit(&port->item51.thermal_policy,
