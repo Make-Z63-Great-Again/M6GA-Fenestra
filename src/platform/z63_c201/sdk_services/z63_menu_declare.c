@@ -779,7 +779,20 @@ uint32_t z63_menu2_select_value(void *context, uint32_t value)
     if (slot->control != FX_Z63_MENU2_CONTROL_CHOICE &&
         slot->control != FX_Z63_MENU2_CONTROL_RADIO)
         return 0u;
-    if (value >= slot->option_count || slot->event_count >= Z63_MENU2_EVENTS)
+    if (value >= slot->option_count)
+        return 0u;
+    /* Coalesce back-to-back CHOICE presses to the latest selection so a slow
+     * plugin poll can never replay a stale intermediate choice or drop the
+     * newest click when the ring is full. */
+    if (slot->event_count > 0u) {
+        uint32_t last = (slot->event_head + slot->event_count - 1u) % Z63_MENU2_EVENTS;
+        if (slot->events[last].event == FX_Z63_MENU2_CONTROL_CHOICE) {
+            slot->events[last].value = value;
+            slot->value = value;
+            return 1u;
+        }
+    }
+    if (slot->event_count >= Z63_MENU2_EVENTS)
         return 0u;
     uint32_t at = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
     slot->events[at].event = FX_Z63_MENU2_CONTROL_CHOICE;

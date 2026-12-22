@@ -455,7 +455,8 @@ static uint64_t video_tone_entry(FxNativePage *p) {
     FxZ63Menu2Slot *tslot = video_tone_slot(s->owner);
     FxZ63VideoColorView view;
     int view_ok = video_color_view_copy(&view);
-    if (view_ok && view.format_type != video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY))
+    if (view_ok && view.format_type != 0u &&
+        view.format_type != video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY))
         (void)z63_svc_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
     uint32_t log = 0u;
     if (tslot && tslot->value > 0u && tslot->value < tslot->option_count)
@@ -518,19 +519,19 @@ static void video_pick(FxNativePage **nav) {
     if (log != 0u) {
         if (!tslot || log >= tslot->option_count || fx_z63_item51_record_busy())
             return;
-        /* Ensure the plugin receives the explicit choice even if its view
-         * has not published yet; also queue the fast UI command. */
+        /* Single authoritative menu2 event (coalesced in z63_menu2_select_value);
+         * avoid dual-enqueueing UI_SELECT_LOG which could race across poll cadences. */
         (void)z63_menu2_select_value(tslot, log);
-        (void)z63_svc_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, log);
         return;
     }
     if (tslot) {
         if (tone == 2u) {
             (void)z63_menu2_select_value(tslot, 0u);
-            (void)z63_svc_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, 0u);
             return;
         }
-        (void)z63_menu2_select_value(tslot, 0u);
+        /* Switching to stock SDR/Vivid: update displayed value directly without
+         * queueing a conflicting N-Log menu2 choice event. */
+        tslot->value = 0u;
         (void)z63_svc_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_STOCK, tone);
         return;
     }
@@ -581,7 +582,7 @@ static uint64_t video_file_refresh(FxNativePage *p) {
     FxZ63VideoColorView view;
     int view_ok = video_color_view_copy(&view);
     uint32_t actual_type = video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY);
-    if (view_ok && view.format_type != actual_type)
+    if (view_ok && view.format_type != 0u && view.format_type != actual_type)
         (void)z63_svc_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
     char badge_buf[16];
     const char *badge = "SDR";
