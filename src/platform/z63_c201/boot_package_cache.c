@@ -5,6 +5,7 @@
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 
+#if FX_Z63_DEV_DIAG
 static _Atomic uint32_t s_pkg_status;
 static _Atomic uint32_t s_pkg_bytes;
 static _Atomic uint32_t s_pkg_peak;
@@ -51,6 +52,7 @@ static void note_peak(uint32_t bytes) {
                                                   memory_order_relaxed)) {
     }
 }
+#endif
 
 FxZ63BootPkgHolder *fx_z63_boot_pkg_create(uint8_t *buffer, uint32_t bytes,
                                            const FxBootPackage *parsed) {
@@ -63,7 +65,9 @@ FxZ63BootPkgHolder *fx_z63_boot_pkg_create(uint8_t *buffer, uint32_t bytes,
     h->pkg = *parsed;
     h->pkg.data = buffer;
     atomic_init(&h->refs, 1u);
+#if FX_Z63_DEV_DIAG
     note_peak(bytes + (uint32_t)sizeof(*h));
+#endif
     return h;
 }
 
@@ -85,6 +89,7 @@ void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder) {
     }
 }
 
+#if FX_Z63_DEV_DIAG
 void fx_z63_boot_pkg_note_status(uint32_t status, uint32_t bytes) {
     atomic_store_explicit(&s_pkg_status, status, memory_order_release);
     atomic_store_explicit(&s_pkg_bytes, bytes, memory_order_release);
@@ -273,10 +278,10 @@ void fx_z63_wt_stats(FxZ63WorkerTimingStats *out) {
 
 static FxZ63BootPkgMeta s_pkg_meta;
 static _Atomic uint32_t s_pkg_meta_gen;
-static _Atomic uint32_t s_sync_status;
-static _Atomic uint32_t s_sync_writes;
-static _Atomic uint32_t s_sync_bytes;
-static _Atomic uint32_t s_sync_peak;
+#else
+static FxZ63BootPkgMeta s_pkg_meta;
+static _Atomic uint32_t s_pkg_meta_gen;
+#endif
 
 void fx_z63_boot_pkg_note_meta(const FxZ63BootPkgMeta *meta) {
     if (!meta) return;
@@ -289,6 +294,12 @@ void fx_z63_boot_pkg_get_meta(FxZ63BootPkgMeta *out) {
     (void)atomic_load_explicit(&s_pkg_meta_gen, memory_order_acquire);
     *out = s_pkg_meta;
 }
+
+#if FX_Z63_DEV_DIAG
+static _Atomic uint32_t s_sync_status;
+static _Atomic uint32_t s_sync_writes;
+static _Atomic uint32_t s_sync_bytes;
+static _Atomic uint32_t s_sync_peak;
 
 void fx_z63_boot_pkg_sync_note(uint32_t status, uint32_t writes, uint32_t bytes, uint32_t peak) {
     atomic_store_explicit(&s_sync_writes, writes, memory_order_relaxed);
@@ -376,3 +387,4 @@ void fx_z63_card_raw_probe_get(uint32_t slot, FxZ63RawProbe *out) {
     }
     *out = s_raw_probe[slot];
 }
+#endif

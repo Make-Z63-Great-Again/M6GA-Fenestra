@@ -5,6 +5,14 @@
 #include <stdatomic.h>
 #include "fenestra_boot_package.h"
 
+#ifndef FX_Z63_DEV_DIAG
+#if defined(__aarch64__)
+#define FX_Z63_DEV_DIAG 0
+#else
+#define FX_Z63_DEV_DIAG 1
+#endif
+#endif
+
 enum {
     FX_Z63_BPKG_NONE = 0u,
     FX_Z63_BPKG_OK = 1u,
@@ -53,12 +61,14 @@ void fx_z63_boot_pkg_retain(FxZ63BootPkgHolder *holder);
 /* Releases one reference; frees buffer and holder when the last ref drops. */
 void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder);
 
+#if FX_Z63_DEV_DIAG
 void fx_z63_boot_pkg_note_status(uint32_t status, uint32_t bytes);
 uint32_t fx_z63_boot_pkg_status(void);
 uint32_t fx_z63_boot_pkg_bytes(void);
 uint32_t fx_z63_boot_pkg_peak_bytes(void);
 void fx_z63_boot_pkg_note_dirent(const uint8_t raw8[8]);
 void fx_z63_boot_pkg_dirent_sample(uint8_t out8[8]);
+#endif
 
 /* Lightweight lock-free card I/O counters for LOADTIME/DIAG. */
 typedef struct {
@@ -80,10 +90,12 @@ enum {
     FX_Z63_IOP_COUNT = 2u,
 };
 
+#if FX_Z63_DEV_DIAG
 void fx_z63_card_io_note(uint32_t kind, uint32_t bytes, uint32_t ms);
 void fx_z63_card_io_stats(FxZ63CardIoStats *out);
 void fx_z63_card_io_mark_phase(uint32_t phase);
 int fx_z63_card_io_phase_stats(uint32_t phase, FxZ63CardIoStats *out);
+#endif
 
 /* Aggregate worker timing stats (first/last/max across all workers). */
 typedef struct {
@@ -101,12 +113,14 @@ typedef struct {
     uint32_t admit_max_ms;
 } FxZ63WorkerTimingStats;
 
+#if FX_Z63_DEV_DIAG
 void fx_z63_wt_note_create(uint32_t t_ms);
 void fx_z63_wt_note_run(uint32_t t_create_ms, uint32_t t_run_ms);
 void fx_z63_wt_note_op(uint32_t kind, uint32_t dur_ms);
 void fx_z63_wt_note_load_done(uint32_t t_ms);
 void fx_z63_wt_note_enter(uint32_t t_load_done_ms, uint32_t t_enter_ms);
 void fx_z63_wt_stats(FxZ63WorkerTimingStats *out);
+#endif
 
 /* Loaded boot-package & directory metadata shared with boot_package_sync.c
  * so the background builder knows without re-scanning whether the package on
@@ -146,8 +160,10 @@ typedef struct {
     uint32_t peak_bytes;
 } FxZ63BootPkgSyncStats;
 
+#if FX_Z63_DEV_DIAG
 void fx_z63_boot_pkg_sync_note(uint32_t status, uint32_t writes, uint32_t bytes, uint32_t peak);
 void fx_z63_boot_pkg_sync_stats(FxZ63BootPkgSyncStats *out);
+#endif
 
 /* Per-card-operation latency histogram & first-12-op trace for LOADTIME.TXT.
  * Buckets (ms): <1, 1-4, 5-19, 20-49, 50-79, 80-119, 120-199, 200+. */
@@ -172,7 +188,9 @@ typedef struct {
     FxZ63CardIoTraceEntry trace[FX_Z63_IO_TRACE_SLOTS];
 } FxZ63CardIoDist;
 
+#if FX_Z63_DEV_DIAG
 void fx_z63_card_io_dist(FxZ63CardIoDist *out);
+#endif
 
 /* One-shot post-precap read-only probe calling stock FS directly (no wrapper,
  * no z63_boot_read, no io_note) to separate card/FILESRV latency from wrapper
@@ -186,7 +204,9 @@ typedef struct {
     uint32_t rc;
 } FxZ63RawProbe;
 
+#if FX_Z63_DEV_DIAG
 void fx_z63_card_raw_probe_run(uint32_t slot, const char *path);
 void fx_z63_card_raw_probe_get(uint32_t slot, FxZ63RawProbe *out);
+#endif
 
 #endif

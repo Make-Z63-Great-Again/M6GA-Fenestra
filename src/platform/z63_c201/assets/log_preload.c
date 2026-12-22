@@ -76,6 +76,7 @@ const uint16_t fx_z63_slog3_curve[229] = {
     0x7C3Eu
 };
 
+#if FX_Z63_DEV_DIAG
 static uint32_t fx_z63_log_curve_hit_counts[Z63_LOG_TYPE_COUNT];
 static uint32_t fx_z63_log_curve_copy_counts[Z63_LOG_TYPE_COUNT];
 typedef struct {
@@ -114,6 +115,7 @@ void fx_z63_log_curve_reset(void)
         fx_z63_log_colr_counts[i].payload_writes = 0u;
     }
 }
+#endif
 
 static void fill_log_type_slots(z63_a64_word_slot_t s[LOG3G10_SLOT_COUNT],
                                 uint64_t cave_base)
@@ -167,12 +169,19 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
      * and tail-branch to memcpy. Non-N-Log rows fall straight through to
      * memcpy with every register intact. */
     {
+#if FX_Z63_DEV_DIAG
         const uint64_t lits[4] = {
             Z63_VA_LOG3G10_NLOG_ROW0,
             LOG3G10_CURVE_TBL,
             (uint64_t)(uintptr_t)&fx_z63_log_curve_hit_counts[type],
             (uint64_t)(uintptr_t)&fx_z63_log_curve_copy_counts[type],
         };
+#else
+        const uint64_t lits[2] = {
+            Z63_VA_LOG3G10_NLOG_ROW0,
+            LOG3G10_CURVE_TBL,
+        };
+#endif
         a64_init_buf(&b, w, LOG3G10_CURVE);
         a64_emit(&b, a64_ldr_lit(16u, a64_pc(&b), LOG3G10_CURVE + 0x40u));
         a64_emit(&b, a64_cmp_x_reg(1u, 16u));
@@ -181,6 +190,7 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         a64_emit(&b, a64_mov_reg(22u, 1u, 1u));
         a64_emit(&b, a64_mov_reg(19u, 1u, 1u));
         a64_emit(&b, a64_mov_reg(20u, 1u, 1u));
+#if FX_Z63_DEV_DIAG
         a64_emit(&b, a64_ldr_lit(9u, a64_pc(&b), LOG3G10_CURVE + 0x50u));
         a64_emit(&b, a64_ldr_w(10u, 9u, 0u));
         a64_emit(&b, a64_add_imm(10u, 10u, 1u, 0u));
@@ -189,6 +199,7 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         a64_emit(&b, a64_ldr_w(10u, 9u, 0u));
         a64_emit(&b, a64_add_imm(10u, 10u, 1u, 0u));
         a64_emit(&b, a64_str_w(10u, 9u, 0u));
+#endif
         a64_emit_b(&b, Z63_VA_LOG3G10_MEMCPY);
         a64_flush_buf(&b, cave, 0x180u);
         for (uint32_t j = 0u; j < (uint32_t)sizeof(lits); j++)
@@ -215,6 +226,7 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         }
     }
 
+#if FX_Z63_DEV_DIAG
     /* LOG3G10_GAMUT @ +0x540 (dormant host-test bytes): record-only probe on the M1 colour-matrix
      * producer. It finishes the stock movk, stores the live cfg pointer,
      * the N-Log flag (w12) and the gamut row index (w14) into the cave, bumps
@@ -245,6 +257,7 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         for (uint32_t j = 0u; j < 8u; j++)
             cave[0x580u + j] = (uint8_t)(lit >> (8u * j));
     }
+#endif
 
     return 0;
 }
@@ -340,6 +353,7 @@ int z63_log_type_detect_io(const z63_mem_io_t *io)
     return (int)type;
 }
 
+#if FX_Z63_DEV_DIAG
 extern void fx_z63_log_pipeline_trace(uint32_t op, uint32_t type,
                                       int32_t rc, uint32_t detail) __attribute__((weak));
 
@@ -348,6 +362,9 @@ static void log_trace(uint32_t op, uint32_t type, int32_t rc, uint32_t detail)
     if (fx_z63_log_pipeline_trace)
         fx_z63_log_pipeline_trace(op, type, rc, detail);
 }
+#else
+#define log_trace(op, type, rc, detail) ((void)0)
+#endif
 
 static int apply_log_type_io(const z63_mem_io_t *io, uint32_t type,
                              const uint16_t *curve_override,
@@ -595,6 +612,7 @@ int z63_log3g10_apply_io(const z63_mem_io_t *io, int enable)
                                              Z63_LOG_TYPE_NLOG);
 }
 
+#if FX_Z63_DEV_DIAG
 static int read_i16_row(const z63_mem_io_t *io, uint64_t va, int16_t row[9])
 {
     uint8_t raw[18];
@@ -672,3 +690,4 @@ int z63_log_gamut_probe_io(const z63_mem_io_t *io, z63_log_gamut_probe_t *out)
     sum_row(out->cct, out->cct_rsum, out->cct_csum);
     return 0;
 }
+#endif

@@ -10,7 +10,16 @@
 
 extern int fx_z63_port_media_removed(void) __attribute__((weak));
 extern void fx_z63_port_card_io_rejected(void) __attribute__((weak));
+#ifndef FX_Z63_DEV_DIAG
+#if defined(__aarch64__)
+#define FX_Z63_DEV_DIAG 0
+#else
+#define FX_Z63_DEV_DIAG 1
+#endif
+#endif
+#if FX_Z63_DEV_DIAG
 extern void fx_z63_card_io_note(uint32_t kind, uint32_t bytes, uint32_t ms) __attribute__((weak));
+#endif
 static int runtime_media_removed(void) {
     return fx_z63_port_media_removed && fx_z63_port_media_removed();
 }
@@ -123,12 +132,16 @@ int32_t fx_card_boot_open(void *context,const char *path,uint32_t mode) {
     if(mode!=FX_TEXT_READ || !path)return -1;
     /* Reject any non-slot-0 boot path during loader/Core bootstrap. */
     if(path[0]!=(char)FX_BOOT_DRIVE || path[1]!=':')return -1;
+#if FX_Z63_DEV_DIAG
     const uint64_t t0 = fx_z63_card_io_note ? fx_card_boot_clock_ms(0) : 0u;
+#endif
     test_card_pace_enter();
     const int32_t fd=NATIVE(FX_BOOT_OPEN,int32_t (*)(const char *,uint32_t,uint32_t))(path,0u,0u);
     test_card_pace_exit();
+#if FX_Z63_DEV_DIAG
     if (fx_z63_card_io_note)
         fx_z63_card_io_note(0u, 0u, (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+#endif
 #ifdef FX_BOOT_TRACE_STAGE
     {   const uintptr_t a=fx_card_boot_active_alias();
         if(a) *(volatile uint32_t *)(uintptr_t)(a+60u)=(uint32_t)fd; }
@@ -143,7 +156,9 @@ uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t 
         if (actual) *actual = 0u;
         return UINT32_C(0x80000001);
     }
+#if FX_Z63_DEV_DIAG
     const uint64_t t0 = fx_z63_card_io_note ? fx_card_boot_clock_ms(0) : 0u;
+#endif
     test_card_pace_enter();
 #ifdef FX_BOOT_Z63
     Z63NativeCardRead read=NATIVE(FX_BOOT_READ,Z63NativeCardRead);
@@ -152,9 +167,11 @@ uint32_t fx_card_boot_read_native(void *unused,int32_t fd,void *buffer,uint32_t 
     const uint32_t r=NATIVE(FX_BOOT_READ,uint32_t (*)(int32_t,void *,uint32_t,uint32_t *))(fd,buffer,bytes,actual);
 #endif
     test_card_pace_exit();
+#if FX_Z63_DEV_DIAG
     if (fx_z63_card_io_note)
         fx_z63_card_io_note(1u, (r == 0u && actual) ? *actual : 0u,
                             (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+#endif
 #ifdef FX_BOOT_TRACE_STAGE
     {   const uintptr_t a=fx_card_boot_active_alias();
         volatile uint32_t *t=(volatile uint32_t *)(uintptr_t)(a+80u);
@@ -177,16 +194,20 @@ uint32_t fx_card_boot_read_large(void *unused,int32_t fd,void *buffer,uint32_t b
     }
     if (fd < 0 || !buffer || !bytes || bytes > (4u * 1024u * 1024u) || !actual)
         return UINT32_C(0x80000001);
+#if FX_Z63_DEV_DIAG
     const uint64_t t0 = fx_z63_card_io_note ? fx_card_boot_clock_ms(0) : 0u;
+#endif
     test_card_pace_enter();
     uint32_t got = UINT32_MAX;
     const uint32_t r=NATIVE(FX_BOOT_READ,uint32_t (*)(int32_t,void *,uint32_t,uint32_t *))(fd,buffer,bytes,&got);
     test_card_pace_exit();
     if (r == 0u && got <= bytes) *actual = got;
     else if (r == 0u) return UINT32_C(0x80000001);
+#if FX_Z63_DEV_DIAG
     if (fx_z63_card_io_note)
         fx_z63_card_io_note(1u, (r == 0u) ? *actual : 0u,
                             (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+#endif
     return r;
 }
 #endif
@@ -194,12 +215,16 @@ uint32_t fx_card_boot_read_large(void *unused,int32_t fd,void *buffer,uint32_t b
 uint32_t fx_card_boot_close(void *unused,int32_t fd) {
     (void)unused;
     if (runtime_media_removed()) { note_rejected_io(); return UINT32_C(0x80000001); }
+#if FX_Z63_DEV_DIAG
     const uint64_t t0 = fx_z63_card_io_note ? fx_card_boot_clock_ms(0) : 0u;
+#endif
     test_card_pace_enter();
     const uint32_t r = NATIVE(FX_BOOT_CLOSE,uint32_t (*)(int32_t))(fd);
     test_card_pace_exit();
+#if FX_Z63_DEV_DIAG
     if (fx_z63_card_io_note)
         fx_z63_card_io_note(2u, 0u, (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+#endif
     return r;
 }
 

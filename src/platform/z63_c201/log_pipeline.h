@@ -3,6 +3,14 @@
 
 #include <stdint.h>
 
+#ifndef FX_Z63_DEV_DIAG
+#if defined(__aarch64__)
+#define FX_Z63_DEV_DIAG 0
+#else
+#define FX_Z63_DEV_DIAG 1
+#endif
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -38,7 +46,16 @@ void fx_z63_log_pipeline_sync(uint32_t type);
 uint32_t fx_z63_log_pipeline_active_type(void);
 
 /* Snapshot counters and status for DIAG.TXT. */
+#if FX_Z63_DEV_DIAG
 void fx_z63_log_pipeline_diag(FxZ63LogPipelineDiag *out);
+#else
+static inline void fx_z63_log_pipeline_diag(FxZ63LogPipelineDiag *out)
+{
+    if (out) {
+        *out = (FxZ63LogPipelineDiag){0};
+    }
+}
+#endif
 
 /* Host-testable core transforms (also called by the AArch64 route thunks). */
 void fx_z63_log_m1_transform_3x3(int16_t mat[9], uint32_t log_type);
@@ -62,10 +79,24 @@ typedef struct FxZ63LogTraceEntry {
 
 #define FX_Z63_LOG_TRACE_SLOTS 8u
 
+#if FX_Z63_DEV_DIAG
 void fx_z63_log_pipeline_trace(uint32_t op, uint32_t type,
                                int32_t rc, uint32_t detail);
 uint32_t fx_z63_log_pipeline_trace_seq(void);
 uint32_t fx_z63_log_pipeline_trace_copy(FxZ63LogTraceEntry out[FX_Z63_LOG_TRACE_SLOTS]);
+#else
+static inline void fx_z63_log_pipeline_trace(uint32_t op, uint32_t type,
+                                             int32_t rc, uint32_t detail)
+{
+    (void)op; (void)type; (void)rc; (void)detail;
+}
+static inline uint32_t fx_z63_log_pipeline_trace_seq(void) { return 0u; }
+static inline uint32_t fx_z63_log_pipeline_trace_copy(FxZ63LogTraceEntry out[FX_Z63_LOG_TRACE_SLOTS])
+{
+    (void)out;
+    return 0u;
+}
+#endif
 
 /* Test reset helper. */
 void fx_z63_log_pipeline_reset_for_test(void);

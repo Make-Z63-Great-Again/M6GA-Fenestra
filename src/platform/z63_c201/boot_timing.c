@@ -1,4 +1,5 @@
 #include "boot_timing.h"
+#if FX_Z63_DEV_DIAG
 #include "boot_package_cache.h"
 #include "save_diag.h"
 #include "../../card_boot_native.h"
@@ -325,3 +326,4 @@ FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
     uint32_t closed = fx_card_boot_close(0, fd);
     return rc == 0u && written == len && closed == 0u ? FX_OK : FX_IO;
 }
+#endif

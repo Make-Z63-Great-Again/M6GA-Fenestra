@@ -7,6 +7,10 @@
 #include "fenestra_memory.h"
 #include "port.h"
 #include "fenestra_sha256.h"
+#if !FX_Z63_DEV_DIAG
+#define fx_z63_boot_pkg_note_status(st, b) ((void)(st), (void)(b))
+#define fx_z63_boot_pkg_note_dirent(r) ((void)(r))
+#endif
 #ifdef FX_HOT_RESUME
 #include "hot_resume.h"
 #endif

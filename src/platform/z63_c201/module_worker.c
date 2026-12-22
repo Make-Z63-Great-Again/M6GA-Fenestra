@@ -26,10 +26,12 @@ __attribute__((weak)) FxResult fx_z63_session_load_memory(
 }
 __attribute__((weak)) void fx_z63_boot_pkg_retain(FxZ63BootPkgHolder *holder) { (void)holder; }
 __attribute__((weak)) void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder) { (void)holder; }
+#if FX_Z63_DEV_DIAG
 __attribute__((weak)) void fx_z63_wt_note_create(uint32_t t_ms) { (void)t_ms; }
 __attribute__((weak)) void fx_z63_wt_note_run(uint32_t t_create_ms, uint32_t t_run_ms) { (void)t_create_ms; (void)t_run_ms; }
 __attribute__((weak)) void fx_z63_wt_note_load_done(uint32_t t_ms) { (void)t_ms; }
 __attribute__((weak)) void fx_z63_wt_note_enter(uint32_t t_load_done_ms, uint32_t t_enter_ms) { (void)t_load_done_ms; (void)t_enter_ms; }
+#endif
 #endif
 
 /* Present only in the ProRes-enabled Port build. */
@@ -257,8 +259,10 @@ static void run(void *context) {
     FxZ63WorkerAux *aux=worker_aux(w);
     const uint32_t t_run=(uint32_t)fx_card_boot_clock_ms(0);
     const uint32_t t_create=aux?aux->t_create_ms:0u;
+#if FX_Z63_DEV_DIAG
     uint32_t t_load_done=0u;
     fx_z63_wt_note_run(t_create,t_run);
+#endif
     if(!running(w)){finish(w,FX_OK); park_on_target(); return;}
     uint64_t load_began=fx_card_boot_clock_ms(0);
     FxResult r;
@@ -306,9 +310,11 @@ static void run(void *context) {
         const uint8_t *digest=fx_z63_session_package_digest(w->session);
         if(digest)memcpy(w->entry.digest,digest,sizeof(w->entry.digest));
         const uint64_t done_now=fx_card_boot_clock_ms(0);
-        t_load_done=(uint32_t)done_now;
         atomic_store_explicit(&w->load_ms,(uint32_t)(done_now-load_began),memory_order_release);
+#if FX_Z63_DEV_DIAG
+        t_load_done=(uint32_t)done_now;
         fx_z63_wt_note_load_done(t_load_done);
+#endif
     }
     if(r==FX_OK)r=fx_platform_bind_module(&w->platform,w->buffers.module,w->buffers.image,w->buffers.image_bytes);
     if(r==FX_OK)r=fx_service_event(&w->service,FX_EVENT_INIT,0u);
@@ -351,7 +357,9 @@ static void run(void *context) {
             const uint32_t enter_now=(uint32_t)fx_card_boot_clock_ms(0);
             const uint32_t base=t_run?t_run:t_create;
             if(aux)atomic_store_explicit(&aux->stage_ms,enter_now>=base?enter_now-base:0u,memory_order_release);
+#if FX_Z63_DEV_DIAG
             fx_z63_wt_note_enter(t_load_done,enter_now);
+#endif
         }
         FxServiceRequest q;
         FxServiceReply a;
@@ -477,7 +485,9 @@ FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *entry,uint32_t owner,
         if(aux) {
             memset(aux,0,sizeof(*aux));
             aux->t_create_ms=(uint32_t)fx_card_boot_clock_ms(0);
+#if FX_Z63_DEV_DIAG
             fx_z63_wt_note_create(aux->t_create_ms);
+#endif
             if(holder) {
                 fx_z63_boot_pkg_retain(holder);
                 aux->holder=holder;
