@@ -26,6 +26,7 @@ FX_WEAK_DECL(void, z63_menu2_refresh_cached, (FxZ63PortState *));
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t);
 
 #define GATE_CFG_PATH FX_Z63_CONFIG_DIR "\\GATE.CFG"
+#define GATE_NEW_PATH FX_Z63_CONFIG_DIR "\\GATE.NEW"
 #define MODULES_CFG_PATH FX_Z63_CONFIG_DIR "\\MODULES.CFG"
 #ifndef FX_BOOT_MISSING_ERROR
 #define FX_BOOT_MISSING_ERROR UINT32_C(0x80000010)
@@ -149,6 +150,31 @@ static uint64_t keep_delivered_font_bit(uint64_t enabled_mask)
     return enabled_mask;
 }
 
+#if defined(__aarch64__)
+_Atomic uint32_t fx_z63_cfg_busy;
+#endif
+
+/* A power cut between removing the old GATE.CFG and renaming the new one
+ * leaves the checked copy as GATE.NEW. Read only: this can run before the
+ * camera is ready. The next save puts the file back under its own name. */
+static int read_gate_new(int *master_on, uint64_t *enabled_mask)
+{
+    uint8_t raw[Z63_GATE_RECORD_BYTES + 1u];
+    uint32_t total = 0u;
+    const int32_t fd = fx_card_boot_open(0, GATE_NEW_PATH, FX_TEXT_READ);
+    if (fd < 0) return 0;
+    while (total < sizeof(raw)) {
+        uint32_t chunk = 0u;
+        const uint32_t rc = fx_card_boot_read_native(0, fd, raw + total,
+                                                     (uint32_t)sizeof(raw) - total, &chunk);
+        if (rc != 0u || chunk == 0u || chunk > sizeof(raw) - total) break;
+        total += chunk;
+    }
+    (void)fx_card_boot_close(0, fd);
+    return total == Z63_GATE_RECORD_BYTES && memcmp(raw, "FXGT4\0\0", 8u) == 0 &&
+        z63_gate_record_decode(raw, total, master_on, enabled_mask) == Z63_GATE_OK;
+}
+
 static int read_gate_file(int *out_master_on,
                            uint64_t *out_enabled_mask)
 {
@@ -159,6 +185,17 @@ static int read_gate_file(int *out_master_on,
      * Open GATE.CFG once and read directly to avoid a wasted probe open/close. */
     int32_t fd = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
     s_gate_open_rc = fd;
+    if ((uint32_t)fd == FX_BOOT_MISSING_ERROR) {
+        int master = 0;
+        uint64_t mask = 0u;
+        if (read_gate_new(&master, &mask)) {
+            *out_master_on = master;
+            *out_enabled_mask = mask;
+            atomic_store_explicit(&s_gate_upgrade_pending, 1u, memory_order_release);
+            note_gate_load(mask, 1);
+            return 1;
+        }
+    }
     int32_t mfd = fd < 0 ? fx_card_boot_open(0, MODULES_CFG_PATH, FX_TEXT_READ) : -1;
     if (mfd >= 0) {
         char text[2049]; uint32_t total = 0u;

@@ -28,9 +28,10 @@ typedef struct {
  * 0x301 and overwriting it left the data in the file-service cache only, so
  * the readback passed and the card kept the old bytes after a power cycle.
  * diag steps: 1 not mounted, 2 open, 3 write, 4 close, 5 readback,
- * 9 remove old, 10 rename, 0 ok. */
+ * 9 remove old, 10 rename, 11 another save still running, 0 ok. */
 #if defined(__aarch64__)
-static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t bytes,
+extern _Atomic uint32_t fx_z63_cfg_busy; /* fenestra_gate.c */
+static inline int cfg_store_locked(const char *path, const void *data, uint32_t bytes,
                             FxZ63SaveDiag *diag)
 {
     char temp[160];
@@ -144,6 +145,24 @@ static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t 
     diag->rc = 0u;
     diag->age_ms = (uint32_t)fx_card_boot_clock_ms(0);
     return 0;
+}
+
+/* One save at a time: two threads saving the same file share its .NEW name,
+ * and one would remove or rename what the other just wrote. */
+static inline int fx_z63_cfg_store(const char *path, const void *data, uint32_t bytes,
+                                   FxZ63SaveDiag *diag)
+{
+    uint32_t idle = 0u;
+    for (uint32_t t = 0u; !atomic_compare_exchange_strong_explicit(&fx_z63_cfg_busy, &idle, 1u,
+             memory_order_acquire, memory_order_relaxed); t += 5u, idle = 0u)
+        if (t >= 1000u || fx_card_boot_wait_ms(0, 5u) != FX_OK) {
+            diag->step = 11u;
+            diag->rc = 0u;
+            return -1;
+        }
+    const int result = cfg_store_locked(path, data, bytes, diag);
+    atomic_store_explicit(&fx_z63_cfg_busy, 0u, memory_order_release);
+    return result;
 }
 #else
 /* Host fixtures model one flat file and no rename; keep the plain

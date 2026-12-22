@@ -55,15 +55,16 @@ int z63_svc_menu_dispatch(void *ctx, void *h, uint32_t e, uint32_t v) {
 void fx_z63_af_overlay_port_reset(FxZ63PortState *p) { (void)p; }
 static uint8_t g_gate_cfg[64];
 static uint32_t g_gate_cfg_len;
+static int g_gate_is_new;
 static uint32_t g_gate_cfg_pos;
 
 int32_t fx_card_boot_open(void *o, const char *p, uint32_t f) {
     (void)o; (void)f;
-    if (p && strstr(p, "GATE.CFG") && g_gate_cfg_len) {
+    if (p && strstr(p, g_gate_is_new ? "GATE.NEW" : "GATE.CFG") && g_gate_cfg_len) {
         g_gate_cfg_pos = 0u;
         return 1;
     }
-    return -1;
+    return g_gate_is_new ? (int32_t)UINT32_C(0x80000010) : -1;
 }
 uint32_t fx_card_boot_read_native(void *o, int32_t fd, void *d, uint32_t n, uint32_t *a) {
     (void)o;
@@ -360,6 +361,23 @@ int main(void)
            fx_z63_fenestra_gate_feature_enabled(&g_port, Z63_FEATURE_SAFE_FORMAT));
 
     puts("PASS gate-table: all 34 feature sequences, error codes, flags, and masks verified");
+    /* 9. Power was cut between removing GATE.CFG and renaming GATE.NEW: the
+     * checked copy counts. A damaged one does not. */
+    for (int damaged = 0; damaged < 2; ++damaged) {
+        const uint64_t only_open_gate = UINT64_C(1) << (Z63_FEATURE_NRAW_OPENGATE - 1u);
+        uint8_t record[Z63_GATE_RECORD_BYTES];
+        assert(z63_gate_record_encode(1, only_open_gate, record) == Z63_GATE_OK);
+        if (damaged) record[12] ^= 1u;
+        memcpy(g_gate_cfg, record, sizeof(record));
+        g_gate_cfg_len = (uint32_t)sizeof(record);
+        g_gate_is_new = 1;
+        memset(&g_port, 0, sizeof(g_port));
+        trace_clear();
+        (void)fx_z63_fenestra_gate_boot_defer_font(&g_port);
+        const uint64_t got = g_port.fenestra_adapter.gate.enabled_mask;
+        assert(damaged ? got != only_open_gate : got == only_open_gate);
+        g_gate_is_new = 0;
+    }
     return 0;
 }
 """
