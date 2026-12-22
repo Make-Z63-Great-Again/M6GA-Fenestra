@@ -71,8 +71,21 @@ static void write_boot_files(FxZ63PortState *state) {
 
 static int port_ready(FxZ63PortState *state);
 
+/* Shutdown serializes against a settings-worker maintenance tick so a card
+ * write already in flight (BOOTREC/LOADTIME/DIAG/FXGT/gyro) completes before
+ * the clean-shutdown flag is removed and routes are uninstalled. A tick that
+ * races with STOP exits without touching the card. */
+static _Atomic uint32_t s_maintenance_active;
+int fx_z63_startup_maintenance_idle(void) {
+    return atomic_load_explicit(&s_maintenance_active, memory_order_acquire) == 0u;
+}
 
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
+    if (state) atomic_fetch_add_explicit(&s_maintenance_active, 1u, memory_order_acq_rel);
+    if (state && (atomic_load_explicit(&state->settings, memory_order_acquire) & FX_Z63_SETTINGS_STOP)) {
+        atomic_fetch_sub_explicit(&s_maintenance_active, 1u, memory_order_release);
+        return;
+    }
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
     if (state && !atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
         fx_z63_port_run_app_ready_once) {
@@ -149,6 +162,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     fx_z63_movie_trace_tick(state);
     if (fx_z63_debug_orphan_poll) fx_z63_debug_orphan_poll(state);
+    if (state) atomic_fetch_sub_explicit(&s_maintenance_active, 1u, memory_order_release);
 }
 
 extern int fx_card_port_boot_aborted(void);
