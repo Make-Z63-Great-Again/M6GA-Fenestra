@@ -2,6 +2,7 @@
 #include "card_boot_profile.h"
 #endif
 #include "card_boot_native.h"
+#include "fenestra_weak.h"
 #include <stdatomic.h>
 
 typedef struct {
@@ -46,9 +47,9 @@ void fx_card_port_diag(uint32_t slot, uint32_t value);
 #endif
 extern _Atomic uint32_t fx_card_port_phase;
 #ifdef FX_BOOT_Z63
-extern int fx_z63_port_media_removed(void) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_port_media_removed, (void));
 static int fx_card_port_runtime_media_removed(void) {
-    return fx_z63_port_media_removed && fx_z63_port_media_removed();
+    return FX_WEAK_HOOK_PRESENT(fx_z63_port_media_removed) && fx_z63_port_media_removed();
 }
 #else
 static int fx_card_port_runtime_media_removed(void) { return 0; }

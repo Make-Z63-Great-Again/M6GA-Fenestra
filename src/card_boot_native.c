@@ -1,17 +1,18 @@
 #include "card_boot_profile.h"
+#include "fenestra_weak.h"
 #include "card_boot_native.h"
 #include "fenestra_memory.h"
 #include "fenestra_mmu_context.h"
 #include "native_translation_impl.h"
 #include <stdatomic.h>
 
-extern int fx_z63_port_media_removed(void) __attribute__((weak));
-extern void fx_z63_port_card_io_rejected(void) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_port_media_removed, (void));
+FX_WEAK_DECL(void, fx_z63_port_card_io_rejected, (void));
 static int runtime_media_removed(void) {
-    return fx_z63_port_media_removed && fx_z63_port_media_removed();
+    return FX_WEAK_HOOK_PRESENT(fx_z63_port_media_removed) && fx_z63_port_media_removed();
 }
 static void note_rejected_io(void) {
-    if (fx_z63_port_card_io_rejected) fx_z63_port_card_io_rejected();
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_port_card_io_rejected)) fx_z63_port_card_io_rejected();
 }
 #ifdef FX_BOOT_Z63
 #include "platform/z63_c201/z63_boot_read.h"
