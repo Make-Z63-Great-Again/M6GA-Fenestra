@@ -47,6 +47,14 @@ class BuildTests(unittest.TestCase):
         offset = mk.HEADER + 2 * mk.ENTRY
         self.assertEqual(image[offset:offset + 301], wlm(1, 301))
 
+    def test_explicit_identity_overrides_portable_wlm_identity(self):
+        target = bytes(range(100, 132))
+        image, identity = mk.build([("a", wlm(1))], identity=target)
+        self.assertEqual(identity, target)
+        self.assertEqual(image[40:72], target)
+        with self.assertRaises(ValueError):
+            mk.build([("a", wlm(1))], identity=b"short")
+
 
 class ParseTests(unittest.TestCase):
     def setUp(self):
