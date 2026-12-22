@@ -1419,6 +1419,52 @@ static void lut_list_refresh(FxZ63Menu *state) {
         state->lut_scanned_log = log;
 }
 
+static _Atomic uintptr_t s_menu_orig_font;
+static _Atomic uintptr_t s_menu_orig_attr;
+static _Atomic uintptr_t s_menu_orig_desc;
+static _Atomic uintptr_t s_menu_new_font;
+static _Atomic uintptr_t s_menu_new_attr;
+static _Atomic uintptr_t s_menu_new_desc;
+
+/* Reverse CAS of the three stock Setup/text roots installed by
+ * fx_z63_menu_install(). Does not free state/bank so any concurrent UI reader
+ * finishes safely against valid memory. Returns bit0=desc, bit1=attr,
+ * bit2=font, bit3=already_absent. */
+uint32_t fx_z63_menu_uninstall(FxZ63PortState *owner) {
+    FxZ63Menu *state = owner ? (FxZ63Menu *)atomic_load_explicit(&owner->menu, memory_order_acquire) : 0;
+    uintptr_t new_desc = atomic_load_explicit(&s_menu_new_desc, memory_order_acquire);
+    uintptr_t new_attr = atomic_load_explicit(&s_menu_new_attr, memory_order_acquire);
+    uintptr_t new_font = atomic_load_explicit(&s_menu_new_font, memory_order_acquire);
+    if (!state && !new_desc && !new_attr && !new_font) return 8u;
+    uint32_t mask = 0u;
+    if (new_desc) {
+        uintptr_t cur = new_desc;
+        uintptr_t orig = atomic_load_explicit(&s_menu_orig_desc, memory_order_acquire);
+        if (atomic_compare_exchange_strong(descriptor(), &cur, orig))
+            mask |= 1u;
+        atomic_store_explicit(&s_menu_new_desc, 0u, memory_order_release);
+    }
+    if (new_attr) {
+        uintptr_t cur = new_attr;
+        uintptr_t orig = atomic_load_explicit(&s_menu_orig_attr, memory_order_acquire);
+        if (atomic_compare_exchange_strong(attribute_root_slot(), &cur, orig))
+            mask |= 2u;
+        atomic_store_explicit(&s_menu_new_attr, 0u, memory_order_release);
+    }
+    if (new_font) {
+        uintptr_t cur = new_font;
+        uintptr_t orig = atomic_load_explicit(&s_menu_orig_font, memory_order_acquire);
+        if (atomic_compare_exchange_strong(font_root_slot(), &cur, orig))
+            mask |= 4u;
+        atomic_store_explicit(&s_menu_new_font, 0u, memory_order_release);
+    }
+    if (state) {
+        atomic_store_explicit(&state->ready, 0u, memory_order_release);
+        atomic_store_explicit(&owner->menu, 0u, memory_order_release);
+    }
+    return mask;
+}
+
 void fx_z63_menu_install(FxZ63PortState *owner) {
     if (!owner || atomic_load_explicit(&owner->menu, memory_order_acquire))
         return;
@@ -1886,6 +1932,12 @@ photo_done:
         if (!fx_card_port_boot_aborted()) {
             atomic_store_explicit(&state->ready, 1u, memory_order_release);
             if (atomic_compare_exchange_strong(descriptor(), &stock_descriptor, (uintptr_t)&state->descriptor)) {
+                atomic_store_explicit(&s_menu_orig_font, (uintptr_t)fonts, memory_order_release);
+                atomic_store_explicit(&s_menu_orig_attr, (uintptr_t)attributes, memory_order_release);
+                atomic_store_explicit(&s_menu_orig_desc, stock_addr, memory_order_release);
+                atomic_store_explicit(&s_menu_new_font, (uintptr_t)bank->fonts, memory_order_release);
+                atomic_store_explicit(&s_menu_new_attr, (uintptr_t)bank->attributes, memory_order_release);
+                atomic_store_explicit(&s_menu_new_desc, (uintptr_t)&state->descriptor, memory_order_release);
                 owner->menu_reserved = 0;
                 menu_note_reason(owner, FX_Z63_MENU_OK);
                 if (fx_z63_item51_master(&owner->item51))

@@ -149,7 +149,9 @@ enum {
  * can report the prior shutdown outcome and this boot's verdict. */
 #define FX_BOOT_PC_RECORD_OFFSET     192u
 #define FX_BOOT_PC_RECORD_MAGIC      UINT32_C(0x43505846) /* "FXPC" */
-#define FX_BOOT_PC_RECORD_VER        1u
+#define FX_BOOT_PC_RECORD_VER        2u
+#define FX_BOOT_PC_STEP_CAP          24u
+#define FX_BOOT_PC_EV_CAP            16u
 
 enum {
     FX_PC_VERDICT_NONE = 0u,
@@ -171,7 +173,41 @@ enum {
     FX_PC_FLAG_STALE_VENEER_HIT = 64u,
     FX_PC_FLAG_PARTIAL_INSTALL_CLEANED = 128u,
     FX_PC_FLAG_CTRL_KEPT_ABORT = 256u,
-    FX_PC_FLAG_BUSY_ALIAS_REUSED = 512u
+    FX_PC_FLAG_BUSY_ALIAS_REUSED = 512u,
+    FX_PC_FLAG_VENEER_MISMATCH = 1024u,
+    FX_PC_FLAG_MENU_UNINSTALLED = 2048u,
+    FX_PC_FLAG_DEFER_TO_EV15 = 4096u,
+    FX_PC_FLAG_HOT_RESUME = 8192u,
+    FX_PC_FLAG_EV15_UNINSTALL = 16384u,
+    FX_PC_FLAG_EV17_UNINSTALL = 32768u,
+    FX_PC_FLAG_PD_POLL_UNINSTALL = 65536u,
+    FX_PC_FLAG_STOCK_DIRECT_FALLBACK = 131072u
+};
+
+enum {
+    FX_PC_STEP_NONE = 0u,
+    FX_PC_STEP_CORE_ENTER = 1u,
+    FX_PC_STEP_PORT_READ = 2u,
+    FX_PC_STEP_PORT_VALIDATE = 3u,
+    FX_PC_STEP_PORT_COPY = 4u,
+    FX_PC_STEP_INSTALL_START = 5u,
+    FX_PC_STEP_PREIMAGE_OK = 6u,
+    FX_PC_STEP_INSTALL_DONE = 7u,
+    FX_PC_STEP_ATTACH_START = 8u,
+    FX_PC_STEP_STARTUP_INSPECT = 9u,
+    FX_PC_STEP_STARTUP_ACTIVATE = 10u,
+    FX_PC_STEP_GATE_BOOT = 11u,
+    FX_PC_STEP_SETTINGS_START = 12u,
+    FX_PC_STEP_ATTACH_DONE = 13u,
+    FX_PC_STEP_APP_READY_START = 14u,
+    FX_PC_STEP_MENU_TRY = 15u,
+    FX_PC_STEP_MENU_OK = 16u,
+    FX_PC_STEP_MENU_FAIL = 17u,
+    FX_PC_STEP_APP_READY_DONE = 18u,
+    FX_PC_STEP_PCT_FLUSH = 19u,
+    FX_PC_STEP_SHUTDOWN_PENDING = 20u,
+    FX_PC_STEP_HOT_RESUME = 21u,
+    FX_PC_STEP_FINAL_UNINSTALL = 22u
 };
 
 typedef struct {
@@ -190,7 +226,22 @@ typedef struct {
     uint32_t bad_route_word;   /* +48 first mismatched instruction word */
     uint32_t bad_route_count;  /* +52 total mismatched route sites */
     uint32_t prev_verdict;     /* +56 verdict from previous boot (if magic matched) */
-    uint32_t reserved;         /* +60 */
+    uint32_t hot_resume_count; /* +60 hot-resume cycles observed in this boot */
+    /* v2 extended trace (CTRL+256..+447): survives clean uninstall. */
+    uint32_t entry_phase;      /* +64 CTRL+0 read on Core entry */
+    uint32_t entry_gate;       /* +68 CTRL+4 read on Core entry */
+    uint32_t entry_stage;      /* +72 CTRL+20 read on Core entry */
+    uint32_t entry_result;     /* +76 CTRL+24 read on Core entry */
+    uint32_t sysctrl_state;    /* +80 last read 0xa035cef28 */
+    uint32_t sysctrl_pending;  /* +84 last read 0xa035cef40 */
+    uint32_t sysctrl_pd_done;  /* +88 last read 0xa035cef35 */
+    uint32_t menu_restore_mask;/* +92 bit0=desc bit1=attr bit2=font bit3=absent */
+    uint32_t step_count;       /* +96 total boot/shutdown steps recorded */
+    uint32_t ev_count;         /* +100 total Sysc power events recorded */
+    uint32_t prev_ev_count;    /* +104 ev_count carried from prior boot */
+    uint32_t prev_step_count;  /* +108 step_count carried from prior boot */
+    uint32_t steps[FX_BOOT_PC_STEP_CAP]; /* +112..+207 (step<<24)|(seq_or_ms24) */
+    uint32_t ev_ring[FX_BOOT_PC_EV_CAP]; /* +208..+271 (seq<<24)|(ev<<16)|(aux16) */
 } FxBootPcRecord;
-_Static_assert(sizeof(FxBootPcRecord) == 64u, "FXPC record size");
+_Static_assert(sizeof(FxBootPcRecord) == 272u, "FXPC record size");
 #endif

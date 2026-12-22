@@ -86,10 +86,13 @@ static int fx_diag_armed;
 static struct {
     uintptr_t alias_base;
     uintptr_t ctrl_alias;
+    uintptr_t veneer_base;
+    uint32_t veneer_cap;
     uintptr_t page_va[ROUTE_COUNT];
     uint16_t route_page[ROUTE_COUNT];
     uint16_t mapped;
     uint8_t route_installed[ROUTE_COUNT];
+    uint8_t use_veneers;
     uint8_t armed;
 } k_undo;
 
@@ -100,6 +103,8 @@ static _Atomic uint32_t s_attach_in_flight;
 static _Atomic uint32_t s_install_claimed;
 static _Atomic uint32_t s_pc_rec_valid;
 static FxBootPcRecord s_pc_rec;
+static uint32_t s_pc_prev_ev_ring[FX_BOOT_PC_EV_CAP];
+static uint32_t s_pc_prev_ev_count;
 
 static void pc_copy(void *dst, const void *src, size_t n) {
     uint8_t *d = dst;
@@ -119,6 +124,8 @@ void fx_card_port_test_reset_latches(void) {
     atomic_store_explicit(&s_install_claimed, 0u, memory_order_release);
     atomic_store_explicit(&s_pc_rec_valid, 0u, memory_order_release);
     pc_zero(&s_pc_rec, sizeof(s_pc_rec));
+    pc_zero(s_pc_prev_ev_ring, sizeof(s_pc_prev_ev_ring));
+    s_pc_prev_ev_count = 0u;
 }
 #endif
 
@@ -145,6 +152,14 @@ static void pc_rec_load_or_init(uintptr_t ctrl_alias, int stale_abort) {
         cur.boot_seq = 1u;
         cur.verdict = FX_PC_VERDICT_COLD;
         cur.bad_route_idx = UINT32_MAX;
+        cur.entry_phase = atomic_load_explicit((const _Atomic uint32_t *)(uintptr_t)FX_BOOT_CONTROL_ADDRESS, memory_order_acquire);
+        cur.entry_gate = atomic_load_explicit((const _Atomic uint32_t *)(uintptr_t)(FX_BOOT_CONTROL_ADDRESS + 4u), memory_order_acquire);
+        cur.entry_stage = atomic_load_explicit((const _Atomic uint32_t *)(uintptr_t)(FX_BOOT_CONTROL_ADDRESS + 20u), memory_order_acquire);
+        cur.entry_result = atomic_load_explicit((const _Atomic uint32_t *)(uintptr_t)(FX_BOOT_CONTROL_ADDRESS + 24u), memory_order_acquire);
+    } else {
+        /* Preserve the prior boot's event ring separately before live events start. */
+        pc_copy(s_pc_prev_ev_ring, cur.ev_ring, sizeof(s_pc_prev_ev_ring));
+        s_pc_prev_ev_count = cur.prev_ev_count;
     }
     if (stale_abort) cur.verdict = FX_PC_VERDICT_STALE_ABORT;
     s_pc_rec = cur;
@@ -165,6 +180,56 @@ int fx_card_port_pc_record_get(FxBootPcRecord *out) {
     if (!out || !atomic_load_explicit(&s_pc_rec_valid, memory_order_acquire)) return 0;
     *out = s_pc_rec;
     return 1;
+}
+
+uint32_t fx_card_port_pc_prev_events(uint32_t out[FX_BOOT_PC_EV_CAP]) {
+    if (!out) return 0u;
+    pc_copy(out, s_pc_prev_ev_ring, sizeof(s_pc_prev_ev_ring));
+    return s_pc_prev_ev_count;
+}
+
+void fx_card_port_pc_step(uint32_t step, uint32_t detail) {
+    if (!atomic_load_explicit(&s_pc_rec_valid, memory_order_acquire)) return;
+    uint32_t n = s_pc_rec.step_count;
+    if (n < FX_BOOT_PC_STEP_CAP)
+        s_pc_rec.steps[n] = (step << 24u) | (detail & UINT32_C(0x00ffffff));
+    s_pc_rec.step_count = n + 1u;
+}
+
+void fx_card_port_pc_event(uint32_t event, uint32_t aux16) {
+    if (!atomic_load_explicit(&s_pc_rec_valid, memory_order_acquire)) return;
+    uint32_t n = s_pc_rec.ev_count;
+    s_pc_rec.ev_ring[n & (FX_BOOT_PC_EV_CAP - 1u)] =
+        ((n & 0xffu) << 24u) | ((event & 0xffu) << 16u) | (aux16 & 0xffffu);
+    s_pc_rec.ev_count = n + 1u;
+}
+
+void fx_card_port_pc_note_flags(uint32_t flags) {
+    if (!atomic_load_explicit(&s_pc_rec_valid, memory_order_acquire)) return;
+    s_pc_rec.sd_flags |= flags;
+}
+
+void fx_card_port_pc_note_hot_resume(uint32_t sys_state, uint32_t sys_pend, uint32_t sys_pd) {
+    if (!atomic_load_explicit(&s_pc_rec_valid, memory_order_acquire)) return;
+    s_pc_rec.hot_resume_count += 1u;
+    s_pc_rec.sd_flags |= FX_PC_FLAG_HOT_RESUME;
+    s_pc_rec.sysctrl_state = sys_state;
+    s_pc_rec.sysctrl_pending = sys_pend;
+    s_pc_rec.sysctrl_pd_done = sys_pd;
+    fx_card_port_pc_step(FX_PC_STEP_HOT_RESUME, s_pc_rec.hot_resume_count);
+}
+
+void fx_card_port_pc_note_sysctrl(uint32_t sys_state, uint32_t sys_pend, uint32_t sys_pd) {
+    if (!atomic_load_explicit(&s_pc_rec_valid, memory_order_acquire)) return;
+    s_pc_rec.sysctrl_state = sys_state;
+    s_pc_rec.sysctrl_pending = sys_pend;
+    s_pc_rec.sysctrl_pd_done = sys_pd;
+}
+
+void fx_card_port_pc_note_menu_restore(uint32_t mask) {
+    if (!atomic_load_explicit(&s_pc_rec_valid, memory_order_acquire)) return;
+    s_pc_rec.menu_restore_mask = mask;
+    if (mask & 7u) s_pc_rec.sd_flags |= FX_PC_FLAG_MENU_UNINSTALLED;
 }
 
 int fx_card_port_wait_attach_idle(uint32_t max_ms) {
@@ -218,6 +283,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
         return fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, ctrl_alias);
     }
     pc_rec_load_or_init(ctrl_alias, 0);
+    fx_card_port_pc_step(FX_PC_STEP_INSTALL_START, (uint32_t)ROUTE_COUNT);
     uint8_t *undo_bytes = (uint8_t *)&k_undo;
     for (size_t clear = 0u; clear < sizeof(k_undo); ++clear) undo_bytes[clear] = 0u;
     k_undo.ctrl_alias = ctrl_alias;
@@ -280,6 +346,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
             pc_rec_flush(ctrl_alias);
             return result;
         }
+        fx_card_port_pc_step(FX_PC_STEP_PREIMAGE_OK, (uint32_t)ROUTE_COUNT);
     }
     if (use_veneers) {
         const uint32_t veneer_bytes = (uint32_t)(ROUTE_COUNT * FX_VENEER_BYTES);
@@ -544,6 +611,9 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 
     if (result == FX_OK && committing) {
         k_undo.alias_base = route_aliases_base;
+        k_undo.veneer_base = veneer_base;
+        k_undo.veneer_cap = veneer_cap;
+        k_undo.use_veneers = (uint8_t)(use_veneers ? 1u : 0u);
         k_undo.mapped = (uint16_t)mapped;
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
 #ifndef FX_PORT_INSTALL_TEST
@@ -556,6 +626,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
         /* PIE Port has real writable .data: publish phase directly without alias churn. */
         atomic_store_explicit(&fx_card_port_phase, 1u, memory_order_release);
         fx_card_boot_sync_instructions();
+        fx_card_port_pc_step(FX_PC_STEP_INSTALL_DONE, (uint32_t)mapped);
         finish_bits |= FX_BOOT_GATE_COMMITTED;
         /* Publication owns these retained routes for the rest of the boot. */
     }
@@ -584,6 +655,7 @@ void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads
         atomic_fetch_or_explicit(GATE_W(ctrl_alias), FX_BOOT_GATE_ABORT, memory_order_release);
     }
     pc_rec_load_or_init(have_ctrl ? ctrl_alias : 0u, 0);
+    fx_card_port_pc_step(FX_PC_STEP_FINAL_UNINSTALL, sd_flags);
     s_pc_rec.prev_phase = atomic_load_explicit(PHASE_R, memory_order_acquire);
     s_pc_rec.prev_gate = atomic_load_explicit(GATE_R, memory_order_acquire);
     s_pc_rec.prev_stage = atomic_load_explicit(
@@ -643,6 +715,7 @@ void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads
             }
         }
         FX_PORT_BOOT_TLB_SYNC();
+        uint32_t veneer_mismatch = 0u;
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
             if (!k_undo.route_installed[i]) continue;
             size_t k = k_undo.route_page[i];
@@ -651,10 +724,26 @@ void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads
                 continue;
             }
             const FxPortRoute *route = &fx_card_port_routes[i];
+            uint32_t cur = *(const volatile uint32_t *)FX_ROUTE_SITE_PTR(route->site);
+            if (cur == route->before) continue;
+            if (k_undo.use_veneers &&
+                !looks_like_veneer_branch(cur, route->site, k_undo.veneer_base, k_undo.veneer_cap)) {
+                /* Do not clobber an instruction that is no longer our branch. */
+                if (!veneer_mismatch) {
+                    s_pc_rec.bad_route_idx = (uint32_t)i;
+                    s_pc_rec.bad_route_word = cur;
+                }
+                ++veneer_mismatch;
+                continue;
+            }
             uintptr_t alias = FX_ROUTE_ALIAS_PTR(k_undo.alias_base, k);
             uintptr_t dst = FX_ROUTE_WRITE_PTR(alias, route->site & (FX_BOOT_PAGE - 1u));
             atomic_store_explicit((_Atomic uint32_t *)dst, route->before, memory_order_relaxed);
             FX_PORT_BOOT_CLEAN_POC(dst, 4u);
+        }
+        if (veneer_mismatch) {
+            s_pc_rec.sd_flags |= FX_PC_FLAG_VENEER_MISMATCH;
+            s_pc_rec.bad_route_count = veneer_mismatch;
         }
         fx_card_boot_sync_instructions();
         for (size_t k = 0u; k < k_undo.mapped; ++k) {
