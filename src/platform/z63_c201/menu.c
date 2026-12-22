@@ -81,6 +81,7 @@ typedef struct {
     FxNativeMenu nlonr_menu, va_menu, bl_menu;
     FxNativeMenu lut_menu, lut_settings_menu;
     uint32_t lut_scanned_log;
+    uint32_t lut_target_log;
     uint32_t lut_list_seq, lut_list_built_count, lut_list_built_log;
     const FxNativePage *lut_video_page;
     const FxNativeRow *lut_video_rows;
@@ -553,6 +554,7 @@ static void video_pick(FxNativePage **nav) {
 #endif
         /* Single authoritative menu2 event (coalesced in z63_menu2_select_value);
          * avoid dual-enqueueing UI_SELECT_LOG which could race across poll cadences. */
+        s->lut_target_log = log;
         if (z63_menu2_select_value(tslot, log)) {
 #if defined(__aarch64__)
             video_wait_display_sync(start_gen, log);
@@ -567,6 +569,7 @@ static void video_pick(FxNativePage **nav) {
             if (z63_svc_video_color_log_display_config)
                 (void)z63_svc_video_color_log_display_config(&start_gen);
 #endif
+            s->lut_target_log = 0u;
             if (z63_menu2_select_value(tslot, 0u)) {
 #if defined(__aarch64__)
                 video_wait_display_sync(start_gen, 0u);
@@ -1506,20 +1509,26 @@ static int build_lut_option_menu(FxZ63Menu *state, uint32_t count,
     return 1;
 }
 
+static uint32_t lut_current_log(const FxZ63PortState *owner);
+
+uint32_t fx_z63_menu_active_lut_log(void) {
+    FxZ63Menu *state = menu_state();
+    if (!state)
+        return FX_Z63_LOG_NLOG;
+    return lut_current_log(state->owner);
+}
+
 static void sync_lut_option_menu(FxZ63Menu *state) {
     if (!state || !state->lut_video_page || !state->lut_video_rows)
         return;
-    uint32_t count = 0u, list_log = 0u, list_seq = 0u;
-    if (!z63_svc_video_color_lut_list(&count, &list_log, &list_seq, 0))
+    uint32_t cur_log = lut_current_log(state->owner);
+    uint32_t count = 0u, list_seq = 0u;
+    if (!z63_svc_video_color_lut_list(cur_log, &count, &list_seq, 0))
         return;
-    FxZ63VideoColorView view;
-    uint32_t cur_log = video_color_view_copy(&view) && view.log_type < FX_Z63_LOG_COUNT
-        ? view.log_type : FX_Z63_LOG_NLOG;
-    uint32_t show_count = (list_log == cur_log) ? count : 0u;
     if (state->lut_list_seq != list_seq ||
         state->lut_list_built_log != cur_log ||
-        state->lut_list_built_count != show_count)
-        (void)build_lut_option_menu(state, show_count, cur_log, list_seq);
+        state->lut_list_built_count != count)
+        (void)build_lut_option_menu(state, count, cur_log, list_seq);
 }
 
 static int install_lut_menus(FxZ63Menu *state,
@@ -1532,6 +1541,7 @@ static int install_lut_menus(FxZ63Menu *state,
     state->lut_video_page = video;
     state->lut_video_rows = video_rows;
     state->lut_scanned_log = UINT32_MAX;
+    state->lut_target_log = UINT32_MAX;
     const uintptr_t callbacks[5] = {
         (uintptr_t)handled, (uintptr_t)handled, 0x403c32c8u,
         (uintptr_t)handled, (uintptr_t)handled,
@@ -1581,10 +1591,22 @@ void fx_z63_menu_reserve(FxZ63PortState *owner) {
 }
 
 static uint32_t lut_current_log(const FxZ63PortState *owner) {
-    (void)owner;
+    FxZ63Menu *state = menu_state();
     FxZ63VideoColorView view;
-    return video_color_view_copy(&view) && view.log_type < FX_Z63_LOG_COUNT
-        ? view.log_type : FX_Z63_LOG_NLOG;
+    int view_ok = video_color_view_copy(&view) && view.log_type < FX_Z63_LOG_COUNT;
+    if (state && state->lut_target_log < FX_Z63_LOG_COUNT) {
+        if (view_ok && view.log_type == state->lut_target_log)
+            state->lut_target_log = UINT32_MAX;
+        else
+            return state->lut_target_log;
+    }
+    if (owner) {
+        FxZ63Menu2Slot *tslot = z63_menu2_place_slot(
+            (FxZ63PortState *)owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE);
+        if (tslot && tslot->value < FX_Z63_LOG_COUNT)
+            return tslot->value;
+    }
+    return view_ok ? view.log_type : FX_Z63_LOG_NLOG;
 }
 
 /* The plugin scans asynchronously. Enqueue once per Log selection; rendering
@@ -2261,19 +2283,18 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0u;
 #if defined(__aarch64__)
     FxZ63Menu *state = menu_state();
-    /* Only enqueue a directory scan when opening the LUT list page. */
+    /* Instant lookup from Port per-Log RAM cache; only enqueue/wait on cold miss. */
     if (state && page == LUT_OPTION_PAGE) {
-        uint32_t cnt = 0u, list_log = 0u, list_seq = 0u;
-        uint32_t start_seq = z63_svc_video_color_lut_list_seq();
+        uint32_t cnt = 0u, list_seq = 0u;
         uint32_t want_log = lut_current_log(state->owner);
-        int have_list = z63_svc_video_color_lut_list(&cnt, &list_log, &list_seq, 0) &&
-                        list_seq != 0u && list_log == want_log;
-        if (!have_list || state->lut_scanned_log != want_log)
-            lut_list_refresh(state);
+        uint32_t start_seq = z63_svc_video_color_lut_list_seq(want_log);
+        int have_list = z63_svc_video_color_lut_list(want_log, &cnt, &list_seq, 0) &&
+                        list_seq != 0u;
         if (!have_list) {
+            lut_list_refresh(state);
             for (uint32_t i = 0u; i < 160u; ++i) {
-                if (z63_svc_video_color_lut_list(&cnt, &list_log, &list_seq, 0) &&
-                    list_seq != start_seq && list_log == want_log)
+                if (z63_svc_video_color_lut_list(want_log, &cnt, &list_seq, 0) &&
+                    list_seq != start_seq)
                     break;
                 if (fx_z63_item51_record_busy() ||
                     fx_card_boot_wait_ms(0, 5u) != FX_OK)

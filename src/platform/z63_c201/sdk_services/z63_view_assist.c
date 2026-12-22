@@ -373,6 +373,13 @@ static int view_assist_custom_lut_allowed(const FxZ63PortState *port)
 /* The plugin publishes a complete 280-byte View Assist record through
  * camera.video.color.  Return a stable slot holding the active record's
  * section pointer so the route hook can join without touching EL0 memory. */
+static _Atomic uint32_t s_va_pub_hits;
+
+uint32_t z63_svc_view_assist_pub_hits(void)
+{
+    return atomic_load_explicit(&s_va_pub_hits, memory_order_acquire);
+}
+
 static uint64_t published_va_table(uint32_t table)
 {
     if (fx_z63_photo_log_context_is_photo())
@@ -388,6 +395,7 @@ static uint64_t published_va_table(uint32_t table)
         z63_svc_video_color_view_assist_record(&bytes, &generation);
     if (!record || bytes != FX_Z63_VIDEO_COLOR_VA_BYTES)
         return 0u;
+    atomic_fetch_add_explicit(&s_va_pub_hits, 1u, memory_order_release);
     static uint64_t published_slots[3];
     uint32_t offset = table == Z63_SVC_VA_TABLE_MATRIX ? 0u :
                       table == Z63_SVC_VA_TABLE_CURVE_A ? 0x18u : 0x98u;

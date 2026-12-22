@@ -72,6 +72,49 @@ static const uint16_t *declared_tone_badge(FxZ63PortState *owner, int32_t id) {
     return slot->options[slot->value];
 }
 
+static int ascii_eq_at(const char *s, uint32_t len, uint32_t pos, const char *lit) {
+    uint32_t i = 0u;
+    while (lit[i]) {
+        if (pos + i >= len || s[pos + i] != lit[i])
+            return 0;
+        ++i;
+    }
+    return 1;
+}
+
+static uint32_t format_lut_label(char out[64], const char *name) {
+    uint32_t nlen = 0u;
+    while (nlen < 63u && name[nlen])
+        ++nlen;
+    if (nlen > 5u && ascii_eq_at(name, nlen, nlen - 5u, ".cube"))
+        nlen -= 5u;
+    else if (nlen > 4u && ascii_eq_at(name, nlen, nlen - 4u, ".cub"))
+        nlen -= 4u;
+    uint32_t start = 0u;
+    if (ascii_eq_at(name, nlen, 0u, "red_") && nlen > 4u)
+        start = 4u;
+    else if (ascii_eq_at(name, nlen, 0u, "slog3sgamut3.cineto") && nlen > 19u)
+        start = 19u;
+    uint32_t end = nlen;
+    if (end - start > 31u && ascii_eq_at(name, end, end - 31u, "_rec2020_n-log_to_rec709_bt1886"))
+        end -= 31u;
+    else if (end - start > 17u && ascii_eq_at(name, end, end - 17u, "_to_rec709_bt1886"))
+        end -= 17u;
+    else if (end - start > 32u && ascii_eq_at(name, end, end - 32u, "_bt2020_to_rec709_bt1886_size_33"))
+        end -= 32u;
+    uint32_t pos = 0u;
+    for (uint32_t i = start; i < end && pos < 63u; ++i)
+        out[pos++] = name[i];
+    if (pos == 0u) {
+        for (uint32_t i = 0u; i < nlen && pos < 63u; ++i)
+            out[pos++] = name[i];
+    }
+    out[pos] = '\0';
+    return pos;
+}
+
+extern uint32_t fx_z63_menu_active_lut_log(void) __attribute__((weak));
+
 void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes) {
     /* Port-owned system UI strings only. Every plugin row resolves via z63_menu2_text(). */
     static const uint16_t title[] = u"扩展功能";
@@ -195,40 +238,34 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                    id < (int32_t)(LUT_LIST_TEXT_BASE + LUT_LIST_MAX)) {
             uint32_t index = (uint32_t)id - LUT_LIST_TEXT_BASE;
             uint16_t *row = lut_list_dyn[index];
-            uint32_t count = 0u, list_log = 0u, list_seq = 0u;
+            uint32_t cur_log = fx_z63_menu_active_lut_log
+                ? fx_z63_menu_active_lut_log()
+                : (view_ok && view.log_type < FX_Z63_LOG_COUNT
+                   ? view.log_type : FX_Z63_LOG_NLOG);
+            uint32_t count = 0u, list_seq = 0u;
             uint32_t pos = 0u;
-            int list_ok = z63_svc_video_color_lut_list(&count, &list_log, &list_seq,
+            int list_ok = z63_svc_video_color_lut_list(cur_log, &count, &list_seq,
                                                        lut_list_names);
             const char *name = (list_ok && index < count) ? lut_list_names[index] : "";
             int name_match = 0;
-            if (view_ok && view.file_name[0] && name[0]) {
+            if (view_ok && view.log_type == cur_log && view.file_name[0] && name[0]) {
                 uint32_t k = 0u;
                 while (k < 63u && name[k] && name[k] == view.file_name[k])
                     ++k;
                 if (name[k] == '\0' && view.file_name[k] == '\0')
                     name_match = 1;
             }
-            int selected = view_ok && view.lut_selected &&
-                (name_match || (list_ok && list_log == view.log_type &&
-                                view.lut_file_idx == index));
+            int selected = view_ok && view.lut_selected && view.log_type == cur_log &&
+                (name_match || view.lut_file_idx == index);
             if (selected) {
                 row[pos++] = 0x2713u;
                 row[pos++] = 0x20u;
             }
             if (name[0]) {
-                uint32_t nlen = 0u;
-                while (nlen < 63u && name[nlen])
-                    ++nlen;
-                if (nlen > 5u && name[nlen - 5u] == '.' &&
-                    name[nlen - 4u] == 'c' && name[nlen - 3u] == 'u' &&
-                    name[nlen - 2u] == 'b' && name[nlen - 1u] == 'e')
-                    nlen -= 5u;
-                else if (nlen > 4u && name[nlen - 4u] == '.' &&
-                         name[nlen - 3u] == 'c' && name[nlen - 2u] == 'u' &&
-                         name[nlen - 1u] == 'b')
-                    nlen -= 4u;
-                for (uint32_t i = 0u; i < nlen && pos < 71u; ++i)
-                    row[pos++] = (uint16_t)(uint8_t)name[i];
+                char short_name[64];
+                uint32_t slen = format_lut_label(short_name, name);
+                for (uint32_t i = 0u; i < slen && pos < 71u; ++i)
+                    row[pos++] = (uint16_t)(uint8_t)short_name[i];
             } else {
                 row[pos++] = '-';
             }
