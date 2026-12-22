@@ -25,6 +25,8 @@
 #include "photo_menu.h"
 #include "card_boot_native.h"
 #include "save_diag.h"
+#include "boot_package_cache.h"
+#include "fenestra_boot_package.h"
 #include "blacklevel_bridge.h"
 #include <assert.h>
 #include <stdio.h>
@@ -410,10 +412,28 @@ uint32_t fx_z63_nlog_nr_stock_level(uint32_t key) {
     return g_video_settings[0];
 }
 
+static uint32_t g_gate_opens;
+static uint32_t fixture_crc32(const uint8_t *data, uint32_t bytes);
+static void put_gate_record(uint32_t master, uint64_t mask) {
+    memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
+    memcpy(g_gate_cfg, "FXGT4\0\0", 8u);
+    memcpy(g_gate_cfg + 8u, &master, 4u);
+    memcpy(g_gate_cfg + 12u, &mask, 8u);
+    uint32_t crc = fixture_crc32(g_gate_cfg, 20u);
+    memcpy(g_gate_cfg + 20u, &crc, 4u);
+    g_gate_cfg_len = 24u;
+    g_gate_cfg_present = 1;
+}
+static uint64_t gate_record_mask(void) {
+    uint64_t mask;
+    memcpy(&mask, g_gate_cfg + 12u, 8u);
+    return mask;
+}
 int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode) {
     (void)ctx; (void)mode;
     if (!path) return -1;
     if (strcmp(path, "A:\\FENESTRA\\GATE.CFG") == 0) {
+        ++g_gate_opens;
         if (!g_gate_cfg_present) return -1;
         g_gate_cfg_pos = 0u;
         return 11;
@@ -3084,6 +3104,65 @@ int main(void) {
     assert(fx_z63_fenestra_gate_boot(&state6) == Z63_GATE_OK);
     assert(state6.fenestra_master_on == 1u);
     assert(fx_z63_fenestra_gate_feature_enabled(&state6, Z63_FEATURE_GYRO_GCSV) == 1);
+
+    /* 8b. A boot package that records its selection brings the gate up without
+     * opening GATE.CFG; the file is compared afterwards and wins. */
+    g_modules_cfg_present = 0;
+    const uint64_t gyro = UINT64_C(1) << 4, other = UINT64_C(1) << 17;
+    static const struct { uint32_t pkg_master, file_master; int present, toggle; } runs[] = {
+        {1u, 1u, 1, 0}, {1u, 1u, 1, 1}, {1u, 0u, 1, 0}, {0u, 1u, 1, 0}, {1u, 1u, 0, 0},
+    };
+    for (uint32_t c = 0u; c < sizeof(runs) / sizeof(runs[0]); ++c) {
+        const uint64_t pkg_mask = c ? (gyro | other) : gyro;
+        const uint64_t file_mask = gyro;
+        init_stock_menu_fixture();
+        reset_gate_faults();
+        put_gate_record(runs[c].file_master, file_mask);
+        g_gate_cfg_present = runs[c].present;
+        FxZ63BootPkgMeta pkg_meta = {0};
+        pkg_meta.valid = 1u;
+        pkg_meta.flags = FX_BPKG_FLAG_SELECTION |
+                           (runs[c].pkg_master ? 0u : (uint32_t)FX_BPKG_FLAG_MASTER_OFF);
+        pkg_meta.selection_mask = pkg_mask;
+        fx_z63_boot_pkg_note_meta(&pkg_meta);
+        static FxZ63PortState fast;
+        memset(&fast, 0, sizeof(fast));
+        g_port = &fast;
+        fx_z63_ptp_init(&fast.ptp);
+        fx_z63_debug_prepare(&fast);
+        fx_z63_ptp_probe(&fast);
+        g_gate_opens = 0u;
+        assert(fx_z63_fenestra_gate_boot(&fast) == Z63_GATE_OK);
+        assert(g_gate_opens == 0u);
+        assert(fast.fenestra_master_on == runs[c].pkg_master);
+        assert(fast.fenestra_adapter.gate.enabled_mask == pkg_mask);
+        fx_z63_fenestra_gate_verify(&fast);
+        assert(g_gate_opens == 0u); /* not before APP_READY */
+        atomic_store(&fast.app_ready, 1u);
+        fx_z63_fenestra_gate_verify(&fast);
+        assert(g_gate_opens == (runs[c].pkg_master ? 0u : 1u)); /* nor before the menu */
+        uint64_t want = file_mask;
+        if (runs[c].toggle) {
+            assert(fx_z63_fenestra_gate_set_feature(&fast, Z63_FEATURE_DESQUEEZE, 1) == Z63_GATE_OK);
+            assert(gate_record_mask() == file_mask); /* the unread file is not overwritten */
+            for (uint32_t i = 0u; i < fast.fenestra_adapter.gate.count; ++i)
+                if (fast.fenestra_adapter.gate.entries[i].desc.id_code == Z63_FEATURE_DESQUEEZE)
+                    want |= UINT64_C(1) << i;
+        }
+        if (!runs[c].present) want = pkg_mask;
+        atomic_store(&fast.menu_retry_ticks, 256u);
+        fx_z63_fenestra_gate_verify(&fast);
+        assert(g_gate_opens == 1u);
+        assert(fast.fenestra_adapter.gate.enabled_mask == want);
+        assert(fast.fenestra_master_on == (runs[c].present ? runs[c].file_master : runs[c].pkg_master));
+        assert((atomic_load(&fast.boot_files_pending) & 8u) != 0u);
+        fx_z63_fenestra_gate_verify(&fast);
+        assert(g_gate_opens == 1u); /* once */
+        assert(fx_z63_fenestra_gate_persist_pending(&fast) == Z63_GATE_OK);
+        if (runs[c].present) assert(g_gate_opens == (runs[c].toggle ? 2u : 1u)); /* unchanged: no rewrite */
+        assert(gate_record_mask() == want);
+    }
+    fx_z63_boot_pkg_note_meta(&(FxZ63BootPkgMeta){0});
 
     /* 9. DIAG exposes module lifecycle, recording events, samples and file I/O results. */
     g_port = &state4;

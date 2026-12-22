@@ -21,6 +21,8 @@
 #include "z63_feature_catalog.h"
 #include "fenestra_memory.h"
 #include "save_diag.h"
+#include "boot_package_cache.h"
+#include "fenestra_boot_package.h"
 #include "gyro_bridge.h"
 extern FxResult z63_svc_raw_precapture_clear(FxZ63PortState *)
     __attribute__((weak));
@@ -34,12 +36,16 @@ extern int fx_z63_debug_write_arm(FxZ63PortState *, int) __attribute__((weak));
 extern void fx_z63_prores_master_off(FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
 extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
+extern void fx_z63_boot_pkg_get_meta(FxZ63BootPkgMeta *) __attribute__((weak));
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 extern uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value);
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t);
 
 #define GATE_CFG_PATH FX_Z63_CONFIG_DIR "\\GATE.CFG"
 #define MODULES_CFG_PATH FX_Z63_CONFIG_DIR "\\MODULES.CFG"
+#ifndef FX_BOOT_MISSING_ERROR
+#define FX_BOOT_MISSING_ERROR UINT32_C(0x80000010)
+#endif
 
 /* Defer legacy GATE.CFG upgrade persistence out of early boot and out of
  * gate_boot so menu_install is never blocked by card I/O or a stalled save. */
@@ -51,6 +57,13 @@ static _Atomic uint32_t s_gate_upgrade_pending;
 static uint8_t s_gate_on_card[Z63_GATE_RECORD_BYTES];
 static _Atomic uint32_t s_gate_on_card_valid;
 static _Atomic uint32_t s_gate_deferred_save;
+/* The gate runs on the selection recorded in the boot package and GATE.CFG has
+ * not been read yet. Every file open costs ~0.3 s on the camera, so the menu
+ * does not wait for it; fx_z63_fenestra_gate_verify settles it afterwards. */
+static _Atomic uint32_t s_gate_unverified;
+static int s_gate_assumed_master;
+static uint64_t s_gate_assumed_mask;
+static int32_t s_gate_open_rc;
 static void lut_config_restore_on_ready(FxZ63PortState *port)
 {
     if (!port || !fx_z63_item51_master(&port->item51) ||
@@ -60,7 +73,8 @@ static void lut_config_restore_on_ready(FxZ63PortState *port)
                                   memory_order_release);
         return;
     }
-    if (atomic_load_explicit(&port->lut_config_restored, memory_order_acquire))
+    if (atomic_load_explicit(&port->lut_config_restored, memory_order_acquire) ||
+        atomic_load_explicit(&s_gate_unverified, memory_order_acquire))
         return;
     int rc = fx_z63_lut3d_config_boot(port);
     atomic_store_explicit(&port->lut_config_restored, rc >= 0 ? 1u : 0u,
@@ -535,18 +549,16 @@ static uint64_t keep_delivered_font_bit(uint64_t enabled_mask)
     return enabled_mask;
 }
 
-static int host_state_load(void *ctx, int *out_master_on,
+static int read_gate_file(int *out_master_on,
                            uint64_t *out_enabled_mask)
 {
-    (void)ctx;
-    if (!out_master_on || !out_enabled_mask)
-        return Z63_GATE_ERR_INVALID;
     atomic_store_explicit(&s_gate_on_card_valid, 0u, memory_order_release);
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
         return Z63_GATE_ERR_STATE;
     /* A persisted GATE.CFG is authoritative. MODULES.CFG is only a package-era fallback.
      * Open GATE.CFG once and read directly to avoid a wasted probe open/close. */
     int32_t fd = fx_card_boot_open(0, GATE_CFG_PATH, FX_TEXT_READ);
+    s_gate_open_rc = fd;
     int32_t mfd = fd < 0 ? fx_card_boot_open(0, MODULES_CFG_PATH, FX_TEXT_READ) : -1;
     if (mfd >= 0) {
         char text[2049]; uint32_t total = 0u;
@@ -612,6 +624,29 @@ static int host_state_load(void *ctx, int *out_master_on,
     return 1;
 }
 
+static int host_state_load(void *ctx, int *out_master_on,
+                           uint64_t *out_enabled_mask)
+{
+    (void)ctx;
+    if (!out_master_on || !out_enabled_mask)
+        return Z63_GATE_ERR_INVALID;
+    atomic_store_explicit(&s_gate_unverified, 0u, memory_order_release);
+    FxZ63BootPkgMeta meta = {0};
+    if (fx_z63_boot_pkg_get_meta) fx_z63_boot_pkg_get_meta(&meta);
+    if (!meta.valid || meta.from_bak ||
+        (meta.flags & (uint32_t)FX_BPKG_FLAG_SELECTION) == 0u ||
+        fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
+        return read_gate_file(out_master_on, out_enabled_mask);
+    atomic_store_explicit(&s_gate_on_card_valid, 0u, memory_order_release);
+    s_gate_assumed_master = (meta.flags & (uint32_t)FX_BPKG_FLAG_MASTER_OFF) == 0u;
+    s_gate_assumed_mask = meta.selection_mask;
+    *out_master_on = s_gate_assumed_master;
+    *out_enabled_mask = s_gate_assumed_mask;
+    atomic_store_explicit(&s_gate_unverified, 1u, memory_order_release);
+    note_gate_load(s_gate_assumed_mask, 1);
+    return 1;
+}
+
 static int gate_verify_exact_record_readback(const uint8_t *expected)
 {
     if (!expected || fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) {
@@ -662,8 +697,10 @@ static int host_state_save(void *ctx, int master_on, uint64_t enabled_mask)
 {
     FxZ63PortState *port = (FxZ63PortState *)ctx;
     if (atomic_load_explicit(&s_gate_booting, memory_order_acquire) ||
+        atomic_load_explicit(&s_gate_unverified, memory_order_acquire) ||
         (port && !atomic_load_explicit(&port->app_ready, memory_order_acquire))) {
-        /* Never write GATE.CFG during boot/before APP_READY; defer cleanly. */
+        /* Never write GATE.CFG during boot/before APP_READY, nor before its
+         * own content has been compared; defer cleanly. */
         atomic_store_explicit(&s_gate_upgrade_pending, 1u, memory_order_release);
         return Z63_GATE_OK;
     }
@@ -789,6 +826,69 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
     if (fx_z63_boot_pkg_sync_notify)
         fx_z63_boot_pkg_sync_notify(port);
     return rc;
+}
+
+/* Settings worker, once the menu is in: GATE.CFG stays the authority. Only the
+ * switches where the file differs from the package are changed, so a row the
+ * user has flipped meanwhile keeps the new value. */
+void fx_z63_fenestra_gate_verify(FxZ63PortState *port)
+{
+    if (!port || !atomic_load_explicit(&s_gate_unverified, memory_order_acquire) ||
+        !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire) ||
+        !atomic_load_explicit(&port->app_ready, memory_order_acquire) ||
+        fx_card_port_boot_aborted() || !fx_card_port_card_mounted() ||
+        fx_z63_item51_record_busy())
+        return;
+    if (!atomic_load_explicit(&port->menu, memory_order_acquire) &&
+        atomic_load_explicit(&port->fenestra_master_on, memory_order_acquire) &&
+        atomic_load_explicit(&port->menu_retry_ticks, memory_order_relaxed) < 256u)
+        return;
+
+    z63_extension_gate_t *gate = &port->fenestra_adapter.gate;
+    uint64_t registered = 0u, defaults = 0u;
+    for (uint32_t i = 0u; i < gate->count; ++i) {
+        registered |= UINT64_C(1) << i;
+        if ((gate->entries[i].desc.flags & Z63_EXT_FLAG_DEFAULT_OFF) == 0u)
+            defaults |= UINT64_C(1) << i;
+    }
+    int master = s_gate_assumed_master;
+    uint64_t mask = s_gate_assumed_mask;
+    int rc = read_gate_file(&master, &mask);
+    if (rc == 0 && (uint32_t)s_gate_open_rc == FX_BOOT_MISSING_ERROR) {
+        master = gate->default_master_on;
+        mask = defaults;
+    } else if (rc <= 0) {
+        /* Unreadable now: the package holds the last selection saved. */
+        master = s_gate_assumed_master;
+        mask = s_gate_assumed_mask;
+    }
+
+    const uint64_t diff = (mask ^ s_gate_assumed_mask) & registered;
+    const int master_diff = !master != !s_gate_assumed_master;
+    if (diff || master_diff) {
+        atomic_store_explicit(&s_gate_defer_font, 1u, memory_order_release);
+        if (gate->master_on && !master_diff) {
+            for (uint32_t i = 0u; i < gate->count; ++i)
+                if (diff & (UINT64_C(1) << i))
+                    (void)fx_z63_fenestra_gate_set_feature(
+                        port, gate->entries[i].desc.id_code,
+                        (mask & (UINT64_C(1) << i)) != 0u);
+        }
+        /* Rows the gate would not switch (hidden, or master off). */
+        gate->enabled_mask = (gate->enabled_mask & ~diff) | (mask & diff);
+        if (master_diff)
+            (void)fx_z63_fenestra_gate_set_master(port, master);
+        atomic_store_explicit(&s_gate_defer_font, 0u, memory_order_release);
+    }
+    atomic_store_explicit(&s_gate_unverified, 0u, memory_order_release);
+    lut_config_restore_on_ready(port);
+    if (diff || master_diff) {
+        fx_z63_menu_sync_projection(port);
+        if (fx_z63_boot_pkg_sync_notify)
+            fx_z63_boot_pkg_sync_notify(port);
+    }
+    if (atomic_load_explicit(&s_gate_upgrade_pending, memory_order_acquire))
+        atomic_fetch_or_explicit(&port->boot_files_pending, 8u, memory_order_release);
 }
 
 int fx_z63_fenestra_gate_r3d_retry(FxZ63PortState *port)
