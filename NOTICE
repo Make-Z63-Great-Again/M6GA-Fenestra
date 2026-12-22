@@ -12,3 +12,16 @@ The project is not affiliated with or endorsed by Nikon or RED.
 The Creative Commons license text is dedicated to the public domain under
 CC0 by Creative Commons, as stated in that text. The photography permission
 is a separate grant by the applicable project rights holders.
+
+Parts from WonderLantern/Fenestra after its commit f1840a4
+
+Upstream Fenestra changed its license to PolyForm Noncommercial License 1.0.0
+at commit f1840a4 (2026-12-22). Changes brought in from later upstream commits
+are named by "(cherry picked from commit ...)" or "Upstream-Commit:" in the
+history of this repository and are provided under those terms. The unmodified
+upstream license, exception and notice are in LICENSES/upstream-fenestra/.
+
+Required Notice: Fenestra (Copyright the Fenestra contributors). Not affiliated with or endorsed by Nikon or RED.
+
+All other project material keeps the license stated above. Moving it to the
+new upstream license needs the consent of the holders of rights in it.
