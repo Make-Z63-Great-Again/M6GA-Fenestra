@@ -25,6 +25,14 @@ int main(void) {
     veneer(0, gate); /* backward branch */
     code[10] = branch(10, 0);
     assert(fx_z63_route_site_ok(&code[10], STOCK, gate));
+    /* The shipped chain: site -> veneer -> pop wrapper -> gate. */
+    veneer(0, (uintptr_t)&code[8]);
+    code[8] = UINT32_C(0xa8c147f0); code[9] = branch(9, 24);
+    assert(fx_z63_route_site_ok(&code[10], STOCK, gate));
+    assert(!fx_z63_route_site_ok(&code[10], STOCK, other));
+    code[8] = UINT32_C(0xd503201f);
+    assert(!fx_z63_route_site_ok(&code[10], STOCK, gate));
+    veneer(0, gate);
     code[0] = 0u;
     assert(!fx_z63_route_site_ok(&code[10], STOCK, gate));
     code[10] = branch(10, 24); /* direct */
