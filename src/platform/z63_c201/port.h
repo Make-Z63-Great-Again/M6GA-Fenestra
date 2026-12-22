@@ -265,8 +265,8 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t menu_retry_ticks;
     /* Appended last: WLM-published Open Gate format policy (keeps earlier offsets). */
     FxZ63OpenGateHook opengate_hook;
-    /* File opens timed 30 s after APP_READY, in ms + 1 (0 = not measured). */
-    _Atomic uint32_t late_open_ms[7];
+    /* Two file opens timed 30 s after APP_READY, in ms + 1 (0 = not measured). */
+    _Atomic uint32_t late_open_ms[2];
 } FxZ63PortState;
 
 /* last_act_code values (0 = none recorded yet). */

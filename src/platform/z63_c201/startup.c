@@ -102,36 +102,20 @@ static void write_boot_files(FxZ63PortState *state) {
 
 static int port_ready(FxZ63PortState *state);
 
-/* Opening a file takes ~0.3 s whatever its size. Each step isolates one part
- * of the stock open (DIAG.TXT late_open=, ms + 1 as stored):
- * 0,1 same file twice; 2 missing name, same folder (lookup only); 3 missing
- * name in the root (shorter lookup); 4 second file while one is held open;
- * 5 the held file again; 6 a file after a 1.5 s idle gap. Read-only. */
+/* Opening a file takes ~0.3 s during boot. The same open 30 s later, twice,
+ * tells a busy start from a fixed cost of the stock file service (DIAG.TXT). */
 static void measure_late_open(FxZ63PortState *state) {
-    static const char *const path[7] = {
-        FX_Z63_CONFIG_DIR "\\GATE.CFG", FX_Z63_CONFIG_DIR "\\GATE.CFG",
-        FX_Z63_CONFIG_DIR "\\NOFILE.BIN", "A:\\NOFILE.BIN",
-        FX_Z63_CONFIG_DIR "\\BOOT.BIN", FX_Z63_CONFIG_DIR "\\GATE.CFG",
-        FX_Z63_CONFIG_DIR "\\GATE.CFG",
-    };
-    int32_t held = -1;
-    for (uint32_t i = 0u; i < 7u; ++i) {
-        if (!fx_card_port_card_mounted() || fx_card_port_boot_aborted() ||
-            (fx_z63_port_card_quiet && fx_z63_port_card_quiet(state)) ||
-            (fx_z63_item51_record_busy && fx_z63_item51_record_busy())) break;
-        if (i == 4u) held = fx_card_boot_open(0, path[0], FX_TEXT_READ);
-        if (i == 6u) {
-            if (held >= 0) (void)fx_card_boot_close(0, held);
-            held = -1;
-            (void)fx_card_boot_wait_ms(0, 1500u);
-        }
+    if (!fx_card_port_card_mounted() || fx_card_port_boot_aborted() ||
+        (fx_z63_port_card_quiet && fx_z63_port_card_quiet(state)) ||
+        (fx_z63_item51_record_busy && fx_z63_item51_record_busy())) return;
+    for (uint32_t i = 0u; i < 2u; ++i) {
         const uint64_t began = fx_card_boot_clock_ms(0);
-        const int32_t fd = fx_card_boot_open(0, path[i], FX_TEXT_READ);
+        const int32_t fd = fx_card_boot_open(0, FX_Z63_CONFIG_DIR "\\GATE.CFG", FX_TEXT_READ);
         const uint32_t ms = (uint32_t)(fx_card_boot_clock_ms(0) - began);
-        if (fd >= 0) (void)fx_card_boot_close(0, fd);
+        if (fd < 0) return;
+        (void)fx_card_boot_close(0, fd);
         atomic_store_explicit(&state->late_open_ms[i], ms + 1u, memory_order_relaxed);
     }
-    if (held >= 0) (void)fx_card_boot_close(0, held);
 }
 
 
