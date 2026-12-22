@@ -41,20 +41,24 @@ FxResult fx_z63_space_map(FxZ63AddressSpace *s,uintptr_t begin,uint32_t bytes,ui
     if(s->sealed)return FX_STATE;
     uintptr_t pool=(uintptr_t)s->tables,pool_end=pool+(uintptr_t)s->capacity*PAGE;
     if((flags&(FX_Z63_MAP_USER|FX_Z63_MAP_EXECUTE)) && begin<pool_end && pool<begin+bytes)return FX_CAPABILITY;
-    for(uintptr_t va=begin;va<begin+bytes;va+=PAGE)
-        if(!s->owned_mapping(s->context,va,flags))return FX_CAPABILITY;
+    /* Single-pass validate+map: one translation probe per page. */
+    uint32_t used_before=s->used;
     /* Share the exact private leaf format checked by the PR #24 Core. */
     uint64_t attributes=FX_EXEC_RW_XN;
     if(!(flags&FX_Z63_MAP_WRITE))attributes|=UINT64_C(2)<<6;
     if(flags&FX_Z63_MAP_USER)attributes|=UINT64_C(1)<<6;
     if(flags&FX_Z63_MAP_EXECUTE)attributes&=~((flags&FX_Z63_MAP_USER)?UXN:PXN);
     for(uintptr_t va=begin;va<begin+bytes;va+=PAGE) {
+        uintptr_t physical=s->owned_mapping(s->context,va,flags);
+        if(!physical || (physical&(PAGE-1u)) || physical>ADDRESS) {
+            /* Nothing was written yet: the view is still usable. */
+            if(va!=begin || s->used!=used_before)s->sealed=2u;
+            return FX_CAPABILITY;
+        }
         uint64_t *pte=leaf(s,va);
         /* Failure poisons the unpublished view; the caller must discard it.
          * Never silently override an existing permission or keep building. */
         if(!pte || *pte){s->sealed=2u;return pte?FX_INTEGRITY:FX_BUDGET;}
-        uintptr_t physical=s->owned_mapping(s->context,va,flags);
-        if(!physical || (physical&(PAGE-1u)) || physical>ADDRESS){s->sealed=2u;return FX_CAPABILITY;}
         *pte=physical|attributes;
     }
     return FX_OK;

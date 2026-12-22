@@ -17,7 +17,7 @@ static void *allocated[200];
 static uint32_t allocations,releases,creates,resumes,invocations,stops;
 static uint32_t delays,delayed_ticks;
 static uint32_t requested_bytes;
-static int admitted,create_failure,resume_failure,close_on_create,primary;
+static int admitted,create_failure,resume_failure,close_on_create,primary,load_failed;
 static FxModuleStacks layout_stacks,init_stacks;
 static uint32_t grace_calls,last_grace_event;
 static int grace_timeout,grace_empty_event;
@@ -58,9 +58,9 @@ static void run_until_park(void) {
     }
 }
 int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
-    (void)ctx; (void)mode;
-    assert(!strcmp(path,FX_Z63_PLUGIN_PREFIX "compose.wlm"));
-    return primary?1:-1;
+    (void)ctx; (void)path; (void)mode;
+    assert(0 && "the worker opens its package only through the session load");
+    return -1;
 }
 uint32_t fx_card_boot_close(void *ctx,int32_t fd) { (void)ctx; (void)fd; return 0u; }
 int32_t fx_z63_native_task_create(const void *args) {
@@ -127,12 +127,14 @@ FxResult fx_z63_session_init_stacks(void *p,uint32_t bytes,uint32_t package,uint
 FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native,const char *logical,uint32_t bytes,
                             const uint8_t digest[32],uint64_t caps) {
     (void)s; (void)bytes; (void)digest; (void)caps;
-    assert(!strcmp(native,primary?FX_Z63_PLUGIN_PREFIX "compose.wlm":FX_Z63_PLUGIN_FALLBACK_PREFIX "compose.wlm"));
+    assert(!strcmp(native,load_failed?FX_Z63_PLUGIN_FALLBACK_PREFIX "compose.wlm":FX_Z63_PLUGIN_PREFIX "compose.wlm"));
     assert(!strcmp(logical,"FENESTRA/compose.wlm"));
+    if(!primary && !load_failed) { load_failed=1; return FX_IO; }
+    load_failed=0;
     return FX_OK;
 }
-/* Not retried in this fixture: the worker takes the first load result. */
-FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) { (void)s; return FX_STATE; }
+/* Only a package missing from the main directory is loaded a second time. */
+FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) { (void)s; assert(load_failed); return FX_OK; }
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
     (void)s; (void)budget; (void)result;
     if(++invocations==4u)return FX_TIMEOUT;
