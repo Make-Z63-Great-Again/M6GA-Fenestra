@@ -1,8 +1,11 @@
 #include "z63_af_overlay.h"
+#include "z63_af_overlay_menu_hook.h"
+#include "z63_menu_declare.h"
 #include "z63_plugin_text.h"
 #include "../fenestra_gate.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
+extern int fx_z63_menu_register_page_override(uint32_t, FxZ63PageOverrideFn) __attribute__((weak));
 #define AF_SPINS 200000u
 #define AF_TEXT_DOMAIN 1u
 typedef struct {
@@ -27,6 +30,12 @@ static int config_ok(const FxZ63AfConfig *c) {
         c->option_page_id&&c->row_text_base&&c->menu_row_id;
 }
 static void clear_all(void) {
+    uint32_t stock_id = fx_z63_af_overlay_config_state.stock_page_id;
+    uint32_t option_id = fx_z63_af_overlay_config_state.option_page_id;
+    if (fx_z63_menu_register_page_override) {
+        if (stock_id) (void)fx_z63_menu_register_page_override(stock_id, 0);
+        if (option_id) (void)fx_z63_menu_register_page_override(option_id, 0);
+    }
     memset(&fx_z63_af_overlay_config_state,0,sizeof(fx_z63_af_overlay_config_state));
     atomic_store_explicit(&af.event,0u,memory_order_release);
     z63_svc_text_clear(AF_TEXT_DOMAIN);
@@ -81,7 +90,17 @@ FxResult z63_svc_af_call(FxZ63PortState *p,FxPlatformOwner *o,
         FxZ63AfConfig c;memcpy(&c,q->data,sizeof(c));
         if(!config_ok(&c))return FX_ARGUMENT;
         if(!take(1u))return FX_BUSY;
+        uint32_t old_stock=fx_z63_af_overlay_config_state.stock_page_id;
+        uint32_t old_opt=fx_z63_af_overlay_config_state.option_page_id;
         fx_z63_af_overlay_config_state=c;give();
+        if(fx_z63_menu_register_page_override) {
+            if(old_stock&&old_stock!=c.stock_page_id)
+                (void)fx_z63_menu_register_page_override(old_stock,0);
+            if(old_opt&&old_opt!=c.option_page_id)
+                (void)fx_z63_menu_register_page_override(old_opt,0);
+            (void)fx_z63_menu_register_page_override(c.stock_page_id,fx_z63_af_overlay_menu_project);
+            (void)fx_z63_menu_register_page_override(c.option_page_id,fx_z63_af_overlay_menu_project);
+        }
         atomic_fetch_add_explicit(&af.observation_generation,1u,memory_order_acq_rel);
         return FX_OK;
     }

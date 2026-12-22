@@ -69,7 +69,8 @@ FxResult fx_z63_native_page_apply(
     uint32_t inserts = 0u;
     for (uint32_t i = 0u; i < op_count; ++i) {
         const FxZ63PageRowOp *op = &ops[i];
-        if (op->index >= stock_count || op->donor_index >= stock_count ||
+        if ((op->replace ? op->index >= stock_count : op->index > stock_count) ||
+            op->donor_index >= stock_count ||
             !op->action || !op->next_page || !op->row_id || !op->text_id ||
             !stock_events[op->donor_index])
             return FX_ARGUMENT;
