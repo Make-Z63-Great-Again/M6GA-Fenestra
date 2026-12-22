@@ -43,6 +43,16 @@ FORBIDDEN_PATTERNS = [
     r'"R3D NE"',
     r'"Log 格式:',
     r'"高码率温控',
+    r'"3D LUT"',
+    r'"3D LUT 设置"',
+    r'"3D LUT 設定"',
+    r'"创意 LUT"',
+    r'"直通 LUT"',
+    r'"照片联动',
+    r'"slog3sgamut3',
+    r'"_to_rec709_bt1886"',
+    r'"_rec2020_n-log',
+    r'"red_"',
 ]
 
 # Matches string literals only when checking feature names/labels.

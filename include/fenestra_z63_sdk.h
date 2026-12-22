@@ -142,7 +142,8 @@ enum {
     FX_Z63_VIDEO_COLOR_UI_VIEW=5u,
     FX_Z63_VIDEO_COLOR_UI_POLL=6u,
     FX_Z63_VIDEO_COLOR_UI_DIAG=7u,
-    FX_Z63_VIDEO_COLOR_UI_LUT_LIST=8u
+    FX_Z63_VIDEO_COLOR_UI_LUT_LIST=8u,
+    FX_Z63_VIDEO_COLOR_UI_LIST_META=9u
 };
 enum {
     FX_Z63_VIDEO_COLOR_STATUS_COMMITTED=1u<<0,
@@ -210,6 +211,19 @@ typedef struct {
     uint32_t log_type,offset,count,total;
     char names[FX_Z63_LUT3D_LIST_PAGE][64];
 } FxZ63VideoColorLutList;
+typedef struct {
+    uint32_t lang,flags;
+    uint32_t strength_values[4];
+    uint16_t title[16];
+    uint16_t off_label[8];
+    uint16_t settings_label[12];
+    uint16_t settings_title[16];
+    uint16_t row_prefix[12];
+    uint16_t strength_labels[4][8];
+    uint16_t kind_labels[2][12];
+    uint16_t photo_labels[2][12];
+} FxZ63VideoColorListMeta;
+_Static_assert(sizeof(FxZ63VideoColorListMeta)<=FX_SERVICE_BYTES,"Z63 video color list meta fits");
 _Static_assert(sizeof(FxZ63VideoColorLutList)<=FX_SERVICE_BYTES,"Z63 video color lut list fits");
 _Static_assert(sizeof(FxZ63VideoColorDiag)==72u,"Z63 video color diag ABI");
 _Static_assert(sizeof(FxZ63VideoColorDiag)<=FX_SERVICE_BYTES,"Z63 video color diag fits");
@@ -269,6 +283,12 @@ static inline FxResult fx_sdk_z63_video_color_ui_lut_list(FxSdkClient *c,
        list->offset>FX_Z63_LUT3D_LIST_MAX)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_UI_LUT_LIST,0u,
                            list,(uint32_t)sizeof(*list));
+}
+static inline FxResult fx_sdk_z63_video_color_ui_list_meta(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63VideoColorListMeta *meta) {
+    if(!meta || meta->lang>1u)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_UI_LIST_META,0u,
+                           meta,(uint32_t)sizeof(*meta));
 }
 static inline FxResult fx_sdk_z63_video_color_ui_take_command(FxServiceReply *reply,
     FxZ63VideoColorCommand *out) {

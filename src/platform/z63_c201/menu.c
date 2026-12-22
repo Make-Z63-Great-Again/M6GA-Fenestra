@@ -156,11 +156,6 @@ static int video_color_view_copy(FxZ63VideoColorView *view) {
     return 1;
 }
 
-static int video_color_view_active(FxZ63VideoColorView *view) {
-    return video_color_view_copy(view) &&
-        (view->flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) != 0u;
-}
-
 #if defined(__aarch64__)
 static FxNativePage *setup(void) {
     return (FxNativePage *)(uintptr_t)SETUP_ADDRESS;
@@ -2256,12 +2251,11 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
                 if (page == VIDEO_PAGE && state->video_feature_mask != 0u)
                     return &state->video_page;
 
-                FxZ63VideoColorView color_view;
                 int has_tone = z63_menu2_place_slot(state->owner,
                     FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE) != 0;
                 int has_assist = z63_menu2_place_slot(state->owner,
                     FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST) != 0;
-                if (has_tone || video_color_view_active(&color_view)) {
+                if (has_tone && z63_svc_video_color_list_meta_ready()) {
                     if (page == LUT_OPTION_PAGE) {
                         if (state->lut_scanned_log !=
                             lut_current_log(state->owner))
@@ -2366,13 +2360,11 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     }
     if (state && fx_z63_item51_master(&state->owner->item51)) {
         int enabled = 0;
-        FxZ63VideoColorView color_view;
-        int color_live = video_color_view_active(&color_view);
         if (state->video_installed) {
             int has_tone = z63_menu2_place_slot(state->owner,
                 FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE) != 0;
             enabled = (page == LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE) &&
-                      (has_tone || color_live);
+                      has_tone && z63_svc_video_color_list_meta_ready();
         }
         if (!enabled && state->monitor_installed) {
             int has_assist = z63_menu2_place_slot(state->owner,

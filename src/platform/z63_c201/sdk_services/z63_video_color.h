@@ -63,5 +63,7 @@ uint32_t z63_svc_video_color_lut_list_seq(uint32_t log_type);
 int z63_svc_video_color_lut_list(uint32_t log_type, uint32_t *out_count,
                                  uint32_t *out_seq,
                                  char out_names[FX_Z63_LUT3D_LIST_MAX][64]);
+int z63_svc_video_color_list_meta(uint32_t lang, FxZ63VideoColorListMeta *out);
+int z63_svc_video_color_list_meta_ready(void);
 
 #endif

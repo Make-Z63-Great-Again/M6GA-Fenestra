@@ -13,6 +13,7 @@ extern const uint16_t fx_z63_slog3_curve[229];
 extern const uint16_t fx_z63_log3g10_curve[229];
 
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
+extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value) __attribute__((weak));
 extern const uint8_t *z63_svc_video_color_view_assist_record(
     uint32_t *bytes, uint32_t *generation) __attribute__((weak));
 
@@ -376,6 +377,25 @@ static int view_assist_custom_lut_allowed(const FxZ63PortState *port)
 static _Atomic uint32_t s_va_pub_hits;
 static _Atomic uint32_t s_va_raw_hits;
 static _Atomic uint32_t s_va_pub_rej;
+static _Atomic uint32_t s_va_rej_ctx = UINT32_MAX;
+static _Atomic uint32_t s_va_rej_ms = UINT32_MAX;
+
+static uint32_t va_read_ctx_key(void)
+{
+    uint32_t ctx = UINT32_MAX;
+    if (fx_z63_color_read_setting)
+        (void)fx_z63_color_read_setting(UINT32_C(0x06000016), &ctx);
+    return ctx;
+}
+
+static uint32_t va_read_movie_state(void)
+{
+#if defined(__aarch64__)
+    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa03d857e0);
+#else
+    return UINT32_MAX;
+#endif
+}
 
 uint32_t z63_svc_view_assist_pub_hits(void)
 {
@@ -383,18 +403,25 @@ uint32_t z63_svc_view_assist_pub_hits(void)
 }
 
 void z63_svc_view_assist_diag(uint32_t *pub, uint32_t *raw, uint32_t *rej,
-                              uint32_t *cache, uint32_t *idx)
+                              uint32_t *cache, uint32_t *idx,
+                              uint32_t *ctx, uint32_t *ms)
 {
     if (pub) *pub = atomic_load_explicit(&s_va_pub_hits, memory_order_acquire);
     if (raw) *raw = atomic_load_explicit(&s_va_raw_hits, memory_order_acquire);
     if (rej) *rej = atomic_load_explicit(&s_va_pub_rej, memory_order_acquire);
     if (cache) *cache = (uint32_t)FX_Z63_VA_CACHE_BYTE;
     if (idx) *idx = (uint32_t)FX_Z63_VA_INDEX;
+    uint32_t rc = atomic_load_explicit(&s_va_rej_ctx, memory_order_acquire);
+    uint32_t rm = atomic_load_explicit(&s_va_rej_ms, memory_order_acquire);
+    if (ctx) *ctx = rc != UINT32_MAX ? rc : va_read_ctx_key();
+    if (ms) *ms = rm != UINT32_MAX ? rm : va_read_movie_state();
 }
 
 static uint64_t published_va_table(uint32_t table)
 {
     if (fx_z63_photo_log_context_is_photo()) {
+        atomic_store_explicit(&s_va_rej_ctx, va_read_ctx_key(), memory_order_release);
+        atomic_store_explicit(&s_va_rej_ms, va_read_movie_state(), memory_order_release);
         atomic_fetch_or_explicit(&s_va_pub_rej, 1u, memory_order_release);
         return 0u;
     }
