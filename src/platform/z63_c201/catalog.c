@@ -96,15 +96,7 @@ static FxResult next_directory(void *context, FxModuleDirectoryEntry *entry) {
     fx_port_translate_module_dirent(raw);
     entry->attributes = raw[0x20e];
     entry->bytes = (uint64_t)read_u32(raw + 0x218) | (uint64_t)read_u32(raw + 0x21c) << 32;
-    int long_name = raw[14] || raw[15];
-    uint32_t limit = long_name ? sizeof(entry->name) : 13u;
-    for (uint32_t i = 0; i < limit; ++i) {
-        uint32_t ch = long_name ? (uint32_t)raw[14u + 2u*i] | (uint32_t)raw[15u + 2u*i] << 8 : raw[i];
-        if (!ch) return FX_OK;
-        if (ch > 127u) break;
-        entry->name[i] = fx_port_ascii_lower((char)ch);
-    }
-    entry->name[0] = 0;
+    fx_port_decode_module_dirent_name(raw, entry->name, sizeof(entry->name));
     return FX_OK;
 }
 
