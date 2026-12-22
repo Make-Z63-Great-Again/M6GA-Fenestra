@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import secrets
 import struct
 import time
 import zlib
@@ -175,6 +176,7 @@ STATUS_NAMES = {
     10: "low_power",
     11: "rollback_failed",
     12: "not_found",
+    13: "timeout",
 }
 REGISTER_NAMES = (
     "CurrentEL", "DAIF", "TTBR0_EL1", "TTBR1_EL1", "TCR_EL1",
@@ -217,7 +219,9 @@ class DebugBridgeClient:
         if protocol not in (None, PROTOCOL_VERSION_V1, PROTOCOL_VERSION):
             raise ValueError("debug bridge protocol must be 1, 2 or None")
         self.client = client
-        self.next_request = 0
+        # The on-card worker replays by request id across host processes, so a
+        # fixed start would collide with the previous command's cached frame.
+        self.next_request = secrets.randbelow(0xFFFFFFFF)
         self.protocol_version = PROTOCOL_VERSION if protocol is None else protocol
 
     def hello(self):
@@ -236,6 +240,10 @@ class DebugBridgeClient:
             raise ValueError("short debug bridge reply")
         magic, echoed_ver, echoed, echoed_id, status, length, flags, sequence, reserved = \
             struct.unpack_from("<4sHHIIIIII", reply)
+        # Shipped debug_bridge.wlm echoes the enclosing FXP2 job id instead of the
+        # FDBG one. parse_response() already matched that id to this job.
+        if echoed_id != request_id and echoed_id == getattr(self.client, "last_id", None):
+            echoed_id = request_id
         return reply, magic, echoed_ver, echoed, echoed_id, status, length, flags, sequence, reserved
 
     def _request(self, operation, *, arg0=0, address=0, arg1=0, data=b""):

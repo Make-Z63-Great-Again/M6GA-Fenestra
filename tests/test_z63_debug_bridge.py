@@ -179,6 +179,7 @@ class BridgeServer:
             struct.unpack_from("<4sHHQIIII", request)
         if (magic, version, backend_op, status) != (b"FXP2", 2, cli.BRIDGE_OPERATION, 0):
             raise AssertionError("unexpected FXP2 submit")
+        self.last_job_id = request_id
         if zlib.crc32(request[:28] + b"\0" * 4 + request[32:]) != crc:
             raise AssertionError("bad FXP2 request CRC")
         reply = self.debug_reply(request[32:32 + length])
@@ -194,6 +195,10 @@ class BridgeServer:
         self.submitted = bytes(payload)
 
     def _reply(self, operation, request_id, status=0, data=b"", *, flags=1, sequence=0):
+        if getattr(self, "echo_override", None) is not None:
+            request_id = self.echo_override
+        elif getattr(self, "legacy_echo", False) and getattr(self, "last_job_id", 0):
+            request_id = self.last_job_id
         return struct.pack(
             "<4sHHIIIIII", b"FDBR", 2, operation, request_id, status,
             len(data), 0 if self.bad_flags else flags, sequence, 0,
@@ -363,6 +368,32 @@ class DebugCliTests(unittest.TestCase):
         self.client = Client(self.transport)
         self.bridge = cli.DebugBridgeClient(self.client)
         self.bridge.hello()
+
+    def test_request_ids_start_random_and_increment(self):
+        other = cli.DebugBridgeClient(Client(BridgeServer()))
+        self.assertIsInstance(self.bridge.next_request, int)
+        self.assertTrue(0 <= self.bridge.next_request < 0xFFFFFFFF)
+        self.assertNotEqual(self.bridge.next_request, other.next_request)
+        seen = []
+        original = self.bridge._exchange
+
+        def spy(*args, **kwargs):
+            seen.append(args[2])
+            return original(*args, **kwargs)
+
+        with mock.patch.object(self.bridge, "_exchange", side_effect=spy):
+            self.bridge.status()
+            self.bridge.status()
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[1], seen[0] + 1)
+
+    def test_legacy_plugin_echoing_outer_job_id_is_accepted(self):
+        self.server.legacy_echo = True
+        self.bridge.status()
+        self.assertGreater(self.client.last_id, 0)
+        self.server.echo_override = 0x7FFFFFFF
+        with self.assertRaises(ValueError):
+            self.bridge.status()
 
     def test_status_registers_and_menu(self):
         status = self.bridge.status()

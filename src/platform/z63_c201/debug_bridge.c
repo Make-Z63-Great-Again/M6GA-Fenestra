@@ -253,7 +253,11 @@ int fx_z63_debug_write_arm(FxZ63PortState *state, int enable) {
  * once per tick; the backend answers debug frames with UNSUPPORTED without
  * touching the card or debug_lock. Runs off the USB task. */
 void fx_z63_debug_orphan_poll(FxZ63PortState *state) {
-    if (!state || state->debug.attached ||
+    if (!state) return;
+    /* Finish deferred abort cleanup (TMP removal and cached handle close) off
+     * the debug_lock path, even while the plugin stays attached. */
+    fx_z63_debug_fs_drain(state);
+    if (state->debug.attached ||
         !atomic_load_explicit(&state->ptp.enabled, memory_order_acquire))
         return;
     fx_z63_ptp_poll();
@@ -281,6 +285,8 @@ void fx_z63_debug_shutdown(FxZ63PortState *state) {
         fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
                          "shutdown revoked debug bridge and resumed workers");
         unlock(state);
+        /* Cleanup runs without debug_lock and never waits on the card. */
+        fx_z63_debug_fs_drain(state);
     }
 }
 FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
@@ -457,13 +463,17 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
  * the USB/session task, shutdown and revoke all need that lock and must never
  * wait behind a slow card job. The decision (attached, enabled) is made under
  * the lock and re-checked after the card call; the card access itself is
- * serialized by debug_card_lock inside the primitives. RAM-only commands and
- * the 512-byte upload steps stay inside: they own fs_write bookkeeping, which
- * disable/abort reset under the same lock. */
+ * serialized by debug_card_lock inside the primitives. Upload steps also run
+ * without debug_lock now; their fs_write bookkeeping and card handle are
+ * serialized by debug_card_lock together with abort cleanup. */
 static int command_touches_card(uint32_t command) {
     switch (command) {
     case FX_Z63_DEBUG_CONTROL_FS_STAT:
     case FX_Z63_DEBUG_CONTROL_FS_READ_CHUNK:
+    case FX_Z63_DEBUG_CONTROL_FS_WRITE_BEGIN:
+    case FX_Z63_DEBUG_CONTROL_FS_WRITE_CHUNK:
+    case FX_Z63_DEBUG_CONTROL_FS_WRITE_COMMIT:
+    case FX_Z63_DEBUG_CONTROL_FS_WRITE_ABORT:
     case FX_Z63_DEBUG_CONTROL_FS_LIST:
     case FX_Z63_DEBUG_CONTROL_FS_DELETE:
     case FX_Z63_DEBUG_CONTROL_FS_BACKUPS:
@@ -485,8 +495,9 @@ static uint32_t typed_call(FxZ63PortState *state, const FxZ63DebugControlCall *c
     uint32_t produced = 0u;
     uint8_t buffer[sizeof(reply->data)];
     const int card = command_touches_card(call->command);
+    const uint32_t epoch = card ? fx_z63_debug_fs_epoch() : 0u;
     if (card) unlock(state);
-    const uint32_t status = fx_z63_debug_control_call(
+    uint32_t status = fx_z63_debug_control_call(
         state, call, call->payload, call->bytes,
         buffer, (uint32_t)sizeof(buffer), &produced);
     if (card) {
@@ -496,6 +507,10 @@ static uint32_t typed_call(FxZ63PortState *state, const FxZ63DebugControlCall *c
             fx_z63_debug_fs_abort(state);
             return FX_Z63_DEBUG_DENIED;
         }
+        /* Session revoke/abort raced this card call: its answer is stale. */
+        if (status == FX_Z63_DEBUG_OK &&
+            fx_z63_debug_fs_epoch() != epoch)
+            status = FX_Z63_DEBUG_STALE;
     }
     if (status == FX_Z63_DEBUG_OK && produced <= sizeof(buffer))
         memcpy(reply->data, buffer, produced);

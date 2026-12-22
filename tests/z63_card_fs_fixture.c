@@ -23,6 +23,7 @@ typedef struct {
     uint32_t fail_write;
     uint32_t total_override_flag;
     uint64_t total_override;
+    uint32_t total_ex_result;
     uint32_t now;
     char audit[2048];
     uint32_t audit_len;
@@ -256,11 +257,21 @@ static uint64_t f_total(void *ctx) {
     return total;
 }
 
+static uint32_t f_total_ex(void *ctx, uint64_t *used) {
+    Fake *f = ctx;
+    if (f->total_ex_result != FX_Z63_DEBUG_OK) {
+        *used = 0u;
+        return f->total_ex_result;
+    }
+    *used = f_total(ctx);
+    return FX_Z63_DEBUG_OK;
+}
+
 static FxZ63CardFsIo make_io(Fake *f) {
     FxZ63CardFsIo io = {
         f, f_stat, f_read_at, f_write_begin, f_write_chunk, f_write_finish,
         f_abort_write, f_rename, f_remove, f_ensure_dir, f_list_dir,
-        f_audit_append, f_now_ms, f_gate, f_total,
+        f_audit_append, f_now_ms, f_gate, f_total, f_total_ex,
     };
     return io;
 }
@@ -334,6 +345,14 @@ int main(void) {
     assert(fx_z63_cardfs_write_begin(&fs, &io, "NEW.WLM", 4u) == FX_Z63_DEBUG_NO_SPACE);
     assert(fake.count == 1u);
     fake.total_override_flag = 0u;
+
+    /* A bounded total scan that times out is reported explicitly, not quota. */
+    fake.total_ex_result = FX_Z63_DEBUG_TIMEOUT;
+    assert(fx_z63_cardfs_write_begin(&fs, &io, "NEW.WLM", 4u) == FX_Z63_DEBUG_TIMEOUT);
+    assert(fake.count == 1u && !fs.active);
+    assert(strstr(fake.audit, "op=write_begin") != 0 &&
+           strstr(fake.audit, "result=13") != 0);
+    fake.total_ex_result = FX_Z63_DEBUG_OK;
 
     /* Checksum mismatch aborts temp and never touches destination or backup. */
     static const uint8_t payload[] = "new";

@@ -1016,8 +1016,20 @@ uint32_t fx_z63_debug_control_call(struct FxZ63PortState *state, const FxZ63Debu
     if (!state || !call || !out || !out_bytes || (payload_bytes && !payload))
         return FX_Z63_DEBUG_ARGUMENT;
     if (payload_bytes > sizeof(call->payload)) return FX_Z63_DEBUG_ARGUMENT;
+    const int write_cmd =
+        call->command == FX_Z63_DEBUG_CONTROL_FS_WRITE_BEGIN ||
+        call->command == FX_Z63_DEBUG_CONTROL_FS_WRITE_CHUNK ||
+        call->command == FX_Z63_DEBUG_CONTROL_FS_WRITE_COMMIT ||
+        call->command == FX_Z63_DEBUG_CONTROL_FS_WRITE_ABORT;
+    if (write_cmd && !fx_z63_debug_card_lock(state)) {
+        *out_bytes = 0u;
+        return FX_Z63_DEBUG_BUSY;
+    }
     FxZ63DebugBackend backend;
     fx_z63_debug_fill_backend(state, &backend);
-    return control_backend_status(state, &backend, call, payload, payload_bytes,
-                                  out, capacity, out_bytes);
+    const uint32_t status = control_backend_status(state, &backend, call, payload,
+                                                   payload_bytes, out, capacity,
+                                                   out_bytes);
+    if (write_cmd) fx_z63_debug_card_unlock(state);
+    return status;
 }

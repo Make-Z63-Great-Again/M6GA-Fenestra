@@ -21,6 +21,9 @@ typedef struct {
     uint32_t (*now_ms)(void *ctx);
     uint32_t (*mutation_gate)(void *ctx);
     uint64_t (*total_bytes)(void *ctx);
+    /* Preferred over total_bytes: reports the scan result explicitly (for
+     * example FX_Z63_DEBUG_TIMEOUT or FX_Z63_DEBUG_BUSY). */
+    uint32_t (*total_bytes_ex)(void *ctx, uint64_t *used);
 } FxZ63CardFsIo;
 
 uint32_t fx_z63_cardfs_stat(const FxZ63CardFsIo *io, const char *rel,

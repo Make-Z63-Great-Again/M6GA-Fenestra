@@ -251,7 +251,11 @@ static uint32_t max_backup_sequence(const FxZ63CardFsIo *io, uint32_t *max_seq) 
 
 static uint32_t total_known(const FxZ63CardFsIo *io, uint64_t *used) {
     if (!io || !used) return FX_Z63_DEBUG_ARGUMENT;
-    *used = io->total_bytes ? io->total_bytes(io->ctx) : 0u;
+    *used = 0u;
+    if (io->total_bytes_ex) return io->total_bytes_ex(io->ctx, used);
+    const uint64_t total = io->total_bytes ? io->total_bytes(io->ctx) : 0u;
+    if (total == UINT64_MAX) return FX_Z63_DEBUG_BUSY;
+    *used = total;
     return FX_Z63_DEBUG_OK;
 }
 
@@ -276,7 +280,8 @@ static uint32_t backup_existing(const FxZ63CardFsIo *io, const char *rel,
     if (rc != 0) return (uint32_t)rc;
     if (max_seq == UINT32_MAX) return FX_Z63_DEBUG_BOUNDS;
     uint64_t used = 0u;
-    (void)total_known(io, &used);
+    const uint32_t total_rc = total_known(io, &used);
+    if (total_rc != FX_Z63_DEBUG_OK) return total_rc;
     if (used > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES ||
         size > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - used)
         return FX_Z63_DEBUG_NO_SPACE;
@@ -531,7 +536,11 @@ uint32_t fx_z63_cardfs_write_begin(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
         return blocked;
     }
     uint64_t used = 0u;
-    (void)total_known(io, &used);
+    const uint32_t total_rc = total_known(io, &used);
+    if (total_rc != FX_Z63_DEBUG_OK) {
+        audit_text(io, "write_begin", rel, total_rc);
+        return total_rc;
+    }
     if (used > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES ||
         total > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - used) {
         audit_text(io, "write_begin", rel, FX_Z63_DEBUG_NO_SPACE);
@@ -709,7 +718,11 @@ uint32_t fx_z63_cardfs_rollback(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
     memcpy(backup_rel, "BACKUP/", 7u);
     memcpy(backup_rel + 7u, best_name, nlen + 1u);
     uint64_t used = 0u;
-    (void)total_known(io, &used);
+    const uint32_t total_rc = total_known(io, &used);
+    if (total_rc != FX_Z63_DEBUG_OK) {
+        audit_text(io, "rollback", rel, total_rc);
+        return total_rc;
+    }
     uint64_t current_size = 0u;
     const int current_rc = io->stat ? io->stat(io->ctx, rel, &current_size) : 1;
     if (current_rc < 0) return FX_Z63_DEBUG_NOT_READY;
@@ -747,10 +760,12 @@ uint32_t fx_z63_cardfs_list(const FxZ63CardFsIo *io, const char *dir, uint32_t c
     if (!limit || limit > FX_Z63_DEBUG_FS_LIST_PAGE) return FX_Z63_DEBUG_ARGUMENT;
     const uint32_t dir_len = dir ? text_len(dir) : 0u;
     const int in_backup = dir_len == 6u && ci_equal_n(dir, "BACKUP", 6u);
-    const uint32_t started = io->now_ms ? io->now_ms(io->ctx) : 0u;
+    uint32_t started = 0u;
     uint32_t seen = 0u;
     for (uint32_t index = 0u; ; ++index) {
-        if (io->now_ms &&
+        /* Entry zero pays for the whole directory pass; budget what follows. */
+        if (index == 1u && io->now_ms) started = io->now_ms(io->ctx);
+        if (index && io->now_ms &&
             (uint32_t)(io->now_ms(io->ctx) - started) > FX_Z63_DEBUG_FS_LIST_BUDGET_MS)
             return FX_Z63_DEBUG_BUSY;
         char name[64];
