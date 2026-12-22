@@ -1526,20 +1526,41 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos,
         ui_view_present && plugin_view.file_name[0] ? plugin_view.file_name : "-");
     {
-        extern uint32_t z63_svc_view_assist_pub_hits(void) __attribute__((weak));
+        extern void z63_svc_view_assist_diag(uint32_t *, uint32_t *, uint32_t *,
+                                             uint32_t *, uint32_t *) __attribute__((weak));
+        extern const uint8_t *z63_svc_video_color_view_assist_record(uint32_t *, uint32_t *) __attribute__((weak));
         uint32_t ll_cnt = 0u, ll_seq = 0u;
         uint32_t ll_log = ui_view_present && ui_log_type < FX_Z63_LOG_COUNT
             ? ui_log_type : FX_Z63_LOG_NLOG;
         (void)z63_svc_video_color_lut_list(ll_log, &ll_cnt, &ll_seq, 0);
+        uint32_t vp = 0u, vr = 0u, vrej = 0u, vc = 0u, vi = 0u, vgen = 0u;
+        int vrec = 0;
+        if (z63_svc_view_assist_diag)
+            z63_svc_view_assist_diag(&vp, &vr, &vrej, &vc, &vi);
+        if (z63_svc_video_color_view_assist_record) {
+            uint32_t vb = 0u;
+            vrec = z63_svc_video_color_view_assist_record(&vb, &vgen) != 0;
+        }
         pos = diag_append_str(buf, cap, pos, "\nlut_list=");
         pos = diag_append_u32(buf, cap, pos, ll_cnt);
         pos = diag_append_str(buf, cap, pos, ":");
         pos = diag_append_u32(buf, cap, pos, ll_log);
         pos = diag_append_str(buf, cap, pos, ":");
         pos = diag_append_u32(buf, cap, pos, ll_seq);
-        pos = diag_append_str(buf, cap, pos, " va_hits=");
-        pos = diag_append_u32(buf, cap, pos,
-            z63_svc_view_assist_pub_hits ? z63_svc_view_assist_pub_hits() : 0u);
+        pos = diag_append_str(buf, cap, pos, " va_diag=");
+        pos = diag_append_u32(buf, cap, pos, vp);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, vr);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, vrej);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, vc);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, vi);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, (uint32_t)vrec);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, vgen);
     }
     pos = diag_append_str(buf, cap, pos, "\nlut_photo_log=");
     pos = diag_append_u32(buf, cap, pos,

@@ -167,7 +167,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         int view_ok = view_copy(&view);
         static const uint16_t lut_title[] = u"3D LUT";
         static const uint16_t lut_off_txt[2][3] = {{u"关闭"}, {u"關閉"}};
-        static const uint16_t lut_off_sel[2][5] = {{u"✓ 关闭"}, {u"✓ 關閉"}};
         static const uint16_t lut_row_prefix[] = u"3D LUT: ";
         static const uint16_t lut_settings_txt[2][10] = {{u"3D LUT 设置"}, {u"3D LUT 設定"}};
         static const uint16_t lut_settings_title[2][12] = {{u"LUT 强度 / 类型"}, {u"LUT 強度 / 類型"}};
@@ -228,8 +227,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id == LUT_TITLE_TEXT) {
             *text = lut_title;
         } else if (id == LUT_OFF_TEXT) {
-            int selected = view_ok && view.lut_selected;
-            *text = !selected ? lut_off_sel[li] : lut_off_txt[li];
+            *text = lut_off_txt[li];
         } else if (id == LUT_SETTINGS_TEXT) {
             *text = lut_settings_txt[li];
         } else if (id == LUT_SETTINGS_TITLE_TEXT) {
@@ -247,20 +245,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             int list_ok = z63_svc_video_color_lut_list(cur_log, &count, &list_seq,
                                                        lut_list_names);
             const char *name = (list_ok && index < count) ? lut_list_names[index] : "";
-            int name_match = 0;
-            if (view_ok && view.log_type == cur_log && view.file_name[0] && name[0]) {
-                uint32_t k = 0u;
-                while (k < 63u && name[k] && name[k] == view.file_name[k])
-                    ++k;
-                if (name[k] == '\0' && view.file_name[k] == '\0')
-                    name_match = 1;
-            }
-            int selected = view_ok && view.lut_selected && view.log_type == cur_log &&
-                (name_match || view.lut_file_idx == index);
-            if (selected) {
-                row[pos++] = 0x2713u;
-                row[pos++] = 0x20u;
-            }
+            /* Active selection is shown by Nikon's native radio highlight and
+             * cursor position rather than a leading checkmark glyph. */
             if (name[0]) {
                 char short_name[64];
                 uint32_t slen = format_lut_label(short_name, name);

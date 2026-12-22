@@ -374,27 +374,47 @@ static int view_assist_custom_lut_allowed(const FxZ63PortState *port)
  * camera.video.color.  Return a stable slot holding the active record's
  * section pointer so the route hook can join without touching EL0 memory. */
 static _Atomic uint32_t s_va_pub_hits;
+static _Atomic uint32_t s_va_raw_hits;
+static _Atomic uint32_t s_va_pub_rej;
 
 uint32_t z63_svc_view_assist_pub_hits(void)
 {
     return atomic_load_explicit(&s_va_pub_hits, memory_order_acquire);
 }
 
+void z63_svc_view_assist_diag(uint32_t *pub, uint32_t *raw, uint32_t *rej,
+                              uint32_t *cache, uint32_t *idx)
+{
+    if (pub) *pub = atomic_load_explicit(&s_va_pub_hits, memory_order_acquire);
+    if (raw) *raw = atomic_load_explicit(&s_va_raw_hits, memory_order_acquire);
+    if (rej) *rej = atomic_load_explicit(&s_va_pub_rej, memory_order_acquire);
+    if (cache) *cache = (uint32_t)FX_Z63_VA_CACHE_BYTE;
+    if (idx) *idx = (uint32_t)FX_Z63_VA_INDEX;
+}
+
 static uint64_t published_va_table(uint32_t table)
 {
-    if (fx_z63_photo_log_context_is_photo())
+    if (fx_z63_photo_log_context_is_photo()) {
+        atomic_fetch_or_explicit(&s_va_pub_rej, 1u, memory_order_release);
         return 0u;
+    }
     uint32_t native = 0u;
     if (fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY, &native) != 1u ||
-        native != FX_Z63_VIEW_ASSIST_ON)
+        native != FX_Z63_VIEW_ASSIST_ON) {
+        atomic_fetch_or_explicit(&s_va_pub_rej, 2u, memory_order_release);
         return 0u;
-    if (!z63_svc_video_color_view_assist_record)
+    }
+    if (!z63_svc_video_color_view_assist_record) {
+        atomic_fetch_or_explicit(&s_va_pub_rej, 4u, memory_order_release);
         return 0u;
+    }
     uint32_t bytes = 0u, generation = 0u;
     const uint8_t *record =
         z63_svc_video_color_view_assist_record(&bytes, &generation);
-    if (!record || bytes != FX_Z63_VIDEO_COLOR_VA_BYTES)
+    if (!record || bytes != FX_Z63_VIDEO_COLOR_VA_BYTES) {
+        atomic_fetch_or_explicit(&s_va_pub_rej, 8u, memory_order_release);
         return 0u;
+    }
     atomic_fetch_add_explicit(&s_va_pub_hits, 1u, memory_order_release);
     static uint64_t published_slots[3];
     uint32_t offset = table == Z63_SVC_VA_TABLE_MATRIX ? 0u :
@@ -405,6 +425,7 @@ static uint64_t published_va_table(uint32_t table)
 
 uint64_t z63_svc_view_assist_table(FxZ63PortState *port, uint32_t table)
 {
+    atomic_fetch_add_explicit(&s_va_raw_hits, 1u, memory_order_release);
     if (!port || table >= Z63_SVC_VA_TABLE_COUNT ||
         FX_Z63_VA_INDEX > 1u || FX_Z63_VA_VARIANT > 1u)
         return 0u;
