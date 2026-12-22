@@ -17,7 +17,6 @@ extern uint32_t fx_z63_directory_open(const char *, int32_t *);
 extern uint32_t fx_z63_directory_next(int32_t, void *);
 extern uint32_t fx_z63_directory_close(int32_t);
 extern int32_t fx_z63_journal_native_open(const char *, uint32_t, uint32_t);
-extern uint32_t fx_z63_journal_native_write(int32_t, const void *, uint32_t, uint32_t *, void *);
 extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint32_t fx_z63_pixel_card_rename(const char *, const char *);
 
