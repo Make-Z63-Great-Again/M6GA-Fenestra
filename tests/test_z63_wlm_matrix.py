@@ -33,7 +33,6 @@ FX_Z63_SDK_CAPS = (
 )
 
 WLM_SOURCES = {
-    "compose": ROOT / "wlm-src" / "compose" / "module.c",
     "false_color": ROOT / "wlm-src" / "false_color.c",
     "paired_hdr": ROOT / "wlm-src" / "paired_hdr.c",
     "photo_presets": ROOT / "wlm-src" / "photo_presets.c",
@@ -43,7 +42,6 @@ WLM_SOURCES = {
 }
 
 EXPECTED_BINDINGS = {
-    "compose": [("camera.display.scene", 1)],
     "false_color": [("camera.video.preview_frame", 1)],
     "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
     "photo_presets": [("camera.photo.color", 1), ("card.files", 1)],
@@ -64,8 +62,6 @@ EXPECTED_BINDINGS = {
 def _parse_source_required_caps(mod_id: str, text: str) -> int:
     m = re.search(r"required\s*=\s*([^;]+);", text)
     if m is None:
-        if mod_id == "compose":
-            return CAP_FLAGS["FX_SDK_MENU"] | CAP_FLAGS["FX_SDK_BINDING"]
         raise AssertionError(f"{mod_id}: could not locate required capability bitmask in source")
     mask = 0
     for token in re.findall(r"FX_SDK_[A-Z_]+", m.group(1)):
@@ -260,9 +256,10 @@ FxResult fx_native_resource(void *c, uint32_t op, const FxNamedBinding *b, FxPla
     (void)c; (void)b; (void)o; (void)t; (void)ck; (void)q; (void)a;
     return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
 }}
-FxResult fx_native_scene_resource(void *ctx, uint32_t op, const FxNamedBinding *b, FxPlatformOwner *o,
-                                  uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) {{
-    (void)ctx; (void)b; (void)o; (void)t; (void)c; (void)q; (void)a;
+void fx_z63_display_scene_off(uint64_t *c) {{ (void)c; }}
+FxResult fx_z63_display_scene_resource(uint32_t op, FxPlatformOwner *o,
+                                       uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) {{
+    (void)o; (void)t; (void)c; (void)q; (void)a;
     return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
 }}
 

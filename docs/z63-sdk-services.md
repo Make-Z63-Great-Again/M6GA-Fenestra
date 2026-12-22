@@ -19,6 +19,19 @@ APP_READY.
 | `camera.video.photo_log` | 1 | `video_color_lut` | `PUBLISH` (474 B cache), `CLEAR` |
 | `camera.video.log_display` | 1 | `video_color_lut` | `CONFIG` (48 B), `ASSET` (764 B, four PNG slots), `COMMIT`, `CLEAR`, `STATUS` |
 | `camera.card.config` | 1 | `video_color_lut` | `READ` / `WRITE` of one 248-byte record: path 1 `A:\FENESTRA\LUT.CFG`, path 2 the calling module's own `A:\FENESTRA\P_<ID>.CFG` |
+| `camera.display.scene` | 1 | `compose` | `QUERY`, `SUBMIT` (global page, transparent clear, solid rectangles), `HIDE`, `STATUS`, `VIEW` (`include/port_scene_view.h`) |
+
+`camera.display.scene` draws into the camera's own OSD layer (1024x682) after
+the camera has drawn it; there is no second plane. It paints only pixels that
+the camera left empty, so icons stay on top, and it remembers per buffer what
+it painted and clears exactly that. At most 32 commands and 32768 pixels in a
+scene. `GLYPH`, `IMAGE`, `TEXT`, an opaque clear, any other page, `CAPACITY`
+and `SET_ZORDER` answer `FX_CAPABILITY`. A scene belongs to the picture area at
+the time of `SUBMIT` (`FX_STATE` without live view); when `VIEW` reports another
+area the module submits again. Lines are hidden in menus, the i menu, the
+information screen and playback. The common part is
+`src/services/display_scene.c`; the addresses, the layer checks and the branch
+at the layer switch are in `src/platform/z63_c201/module_services/display_scene.*`.
 
 Every request/status structure has a fixed size and contains scalar values or
 opaque handles only. No firmware, frame, metadata, buffer or callback address

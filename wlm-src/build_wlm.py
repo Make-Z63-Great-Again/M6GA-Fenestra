@@ -98,18 +98,6 @@ def main() -> int:
         "switch": meta_map[pid]["switch"],
         "menu": meta_map[pid].get("menu"),
     } for pid in BCLASS]
-    specs += [
-        {
-            "id": "compose", "source": HERE / "compose" / "module.c",
-            "required": "0x370000",
-            "includes": (HERE / "compose",),
-            "supports": (HERE / "compose" / "geometry.c",
-                         sdk / "src" / "hud.c"),
-            "feature_id": "org.fenestra.composition_guide",
-            "provides": ("fenestra.compose.guide.v1",),
-            "switch": {"id": "compose", "name_zh": "构图辅助", "description": "显示构图参考线", "default": False, "group": "photo"},
-        },
-    ]
     results = []
     for spec in specs:
         result = build_one(sdk, args.python, out_dir, spec)

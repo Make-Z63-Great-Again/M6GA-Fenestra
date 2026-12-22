@@ -231,6 +231,16 @@ GYRO_ROUTES = (
     (0x41025464, 0x14000009, 0, "fx_z63_gyro_evr_gate"),
 )
 
+# One place per service for portable modules (module_services/). Every handler
+# passes on to the original function while no module uses its service.
+MODULE_SERVICE_ROUTES = (
+    # camera.display.scene
+    (0x402b39c4, 0xf9400408, 0, 'fx_z63_layer_switch_gate'),
+)
+MODULE_SERVICE_FLAGS = (
+    '--defsym=fx_z63_layer_switch_resume=0x402b39c8',
+)
+
 MOVIE_TRACE_ROUTES = (
     (0x402e2704, 0x94000f5c, 1, 'fx_z63_movie_write_trace_gate'),
     # exFAT open/create thunks: track only .MOV/.NEV handles opened while recording.
@@ -905,6 +915,15 @@ def audio_capture_routes(original):
     return [(*AUDIO_CAPTURE_ROUTE, False)]
 
 
+def module_service_routes(original):
+    routes = []
+    for site, before, link, target in MODULE_SERVICE_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 module service preimage differs at {site:#x}')
+        routes.append((site, before, link, target, False))
+    return routes
+
+
 def media_guard_routes(original):
     routes = []
     for site, before, link, gate in MEDIA_GUARD_ROUTES:
@@ -1152,6 +1171,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     safe_format_route_words, safe_format_flag_words = safe_format_routes(original)
     routes.extend(safe_format_route_words)
     flags.extend(safe_format_flag_words)
+    routes.extend(module_service_routes(original))
+    flags.extend(MODULE_SERVICE_FLAGS)
     routes.extend(media_guard_routes(original))
     flags.extend(MEDIA_GUARD_FLAGS)
     gyro_code, gyro_route_words = gyro_routes(original)
@@ -1307,6 +1328,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/boot_package_sync.c',
         'src/platform/z63_c201/sdk.c', 'src/platform/z63_c201/video_controls.c',
         'src/platform/z63_c201/sdk_services/z63_menu_text.c',
+        'src/platform/z63_c201/module_services/display_scene.c',
+        'src/platform/z63_c201/module_services/display_scene_gates.S',
+        'src/services/display_scene.c',
         'src/ptp.c', 'src/ptp_device_info.c', 'src/native_ptp.c',
         'src/z63_debug_card_fs.c', 'src/platform/z63_c201/ptp.c',
         'src/platform/z63_c201/ptp_trampoline.S', 'src/platform/z63_c201/debug_bridge.c',

@@ -40,6 +40,7 @@ FX_WEAK_DECL(FxResult, z63_svc_r3d_ne_resource, (uint32_t, FxPlatformOwner *, ui
 #include "sdk_services/z63_callbacks.h"
 #include "sdk_services/z63_fn3.h"
 #include "sdk_services/z63_desqueeze.h"
+#include "module_services/display_scene.h"
 #include "sdk_services/z63_ai.h"
 #include "sdk_services/z63_af_overlay.h"
 #include "sdk_services/z63_font.h"
@@ -1225,16 +1226,6 @@ FX_WEAK_DECL(FxResult, fx_z63_debug_resource, (FxZ63PortState *, uint32_t, FxPla
 FX_WEAK_DECL(FxResult, fx_z63_debug_control_resource, (FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *));
-#ifdef FX_Z63_EMBEDDED
-extern FxResult fx_native_scene_resource(void *, uint32_t, const FxNamedBinding *,
-                                          FxPlatformOwner *, uint64_t, uint64_t *,
-                                          const FxServiceRequest *, FxServiceReply *);
-#else
-FX_WEAK_DECL(FxResult, fx_native_scene_resource, (void *, uint32_t, const FxNamedBinding *,
-                                          FxPlatformOwner *, uint64_t, uint64_t *,
-                                          const FxServiceRequest *,
-                                          FxServiceReply *));
-#endif
 
 static int gate_allows(const char *id) {
     FxZ63PortState *port = fx_z63_port_state();
@@ -1768,15 +1759,15 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     if (binding->address == ASSETS) return fx_z63_assets_resource(op, q, a);
     if (binding->address == DISPLAY_SCENE) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
-            !gate_allows("compose"))
+            !gate_allows("compose")) {
+            /* switched off while a scene is on the screen */
+            if (op == FX_RESOURCE_CALL && FX_WEAK_HOOK_PRESENT(fx_z63_display_scene_off)) fx_z63_display_scene_off(cookie);
             return FX_CAPABILITY;
-#ifdef FX_Z63_EMBEDDED
-        return fx_native_scene_resource(context, op, binding, owner, token, cookie, q, a);
-#else
-        return FX_WEAK_HOOK_PRESENT(fx_native_scene_resource)
-            ? fx_native_scene_resource(context, op, binding, owner, token, cookie, q, a)
-            : FX_CAPABILITY;
-#endif
+        }
+        if (!FX_WEAK_HOOK_PRESENT(fx_z63_display_scene_resource)) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH && !fx_z63_port_admits_modules()) return FX_INTERRUPTED;
+        if (op == FX_RESOURCE_CALL && !z63_service_live(fx_z63_port_state(), owner)) return FX_INTERRUPTED;
+        return fx_z63_display_scene_resource(op, owner, token, cookie, q, a);
     }
     if (binding->address == DEBUG_BRIDGE) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
