@@ -34,6 +34,9 @@ typedef struct {
     int has_pkg;
     char pkg_name[FX_MODULE_FILE_BYTES];
     uint64_t pkg_bytes;
+    int has_bak;
+    uint64_t bak_bytes;
+    int has_new;
 } Catalog;
 
 static _Atomic int s_uses_fallback;
@@ -243,6 +246,15 @@ static FxResult enumerate_all(Catalog *catalog, int *overflow_out) {
             memcpy(catalog->pkg_name, "BOOTPKG.BIN", sizeof("BOOTPKG.BIN"));
             continue;
         }
+        if (!catalog->has_bak && eq_ascii_ci(item.name, "bootpkg.bak")) {
+            catalog->has_bak = 1;
+            catalog->bak_bytes = item.bytes;
+            continue;
+        }
+        if (eq_ascii_ci(item.name, "bootpkg.new")) {
+            catalog->has_new = 1;
+            continue;
+        }
         uint32_t n = 0u;
         while (n < FX_MODULE_FILE_BYTES && item.name[n]) ++n;
         uint32_t disabled = n > 9u && !memcmp(item.name + n - 9u, ".disabled", 9u);
@@ -280,15 +292,13 @@ static FxResult enumerate_all(Catalog *catalog, int *overflow_out) {
     return r != FX_OK ? r : cr;
 }
 
-static FxResult try_load_boot_package(Catalog *catalog, const uint8_t identity[32],
-                                      FxModuleInventory *inventory,
-                                      FxZ63BootPkgHolder **pkg_out) {
+static FxResult try_load_named_package(Catalog *catalog, const char *pkg_file,
+                                        uint64_t pkg_bytes, int from_bak,
+                                        const uint8_t identity[32],
+                                        FxModuleInventory *inventory,
+                                        FxZ63BootPkgHolder **pkg_out) {
     *pkg_out = 0;
-    if (!catalog->has_pkg) {
-        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISSING, 0u);
-        return FX_EMPTY;
-    }
-    if (catalog->pkg_bytes < FX_BPKG_HEADER_BYTES || catalog->pkg_bytes > FX_Z63_BPKG_RAM_LIMIT) {
+    if (pkg_bytes < FX_BPKG_HEADER_BYTES || pkg_bytes > FX_Z63_BPKG_RAM_LIMIT) {
         fx_z63_boot_pkg_note_status(FX_Z63_BPKG_BAD_HDR, 0u);
         return FX_INTEGRITY;
     }
@@ -302,13 +312,13 @@ static FxResult try_load_boot_package(Catalog *catalog, const uint8_t identity[3
         return FX_INTEGRITY;
     }
     char path[64];
-    build_path(catalog, catalog->pkg_name, path);
+    build_path(catalog, pkg_file, path);
     int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
     if (fd < 0) {
         fx_z63_boot_pkg_note_status(FX_Z63_BPKG_IO, 0u);
         return FX_IO;
     }
-    uint32_t total = (uint32_t)catalog->pkg_bytes;
+    uint32_t total = (uint32_t)pkg_bytes;
     uint8_t *buf = fx_card_boot_allocate(0, total);
     if (!buf) {
         (void)fx_card_boot_close(0, fd);
@@ -364,26 +374,53 @@ static FxResult try_load_boot_package(Catalog *catalog, const uint8_t identity[3
         return r;
     }
     /* Reconcile package entries against the single directory enumeration:
-     * exact count, exact file sizes, and mtime match whenever both sides have one. */
-    if (parsed.count != enabled_count) {
-        fx_card_boot_release(0, buf);
-        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, total);
-        return FX_INTEGRITY;
-    }
-    for (uint32_t i = 0u; i < catalog->mod_count; ++i) {
-        const DirModEntry *de = &catalog->mods[i];
-        if (de->disabled || de->conflict) continue;
-        const FxBootPackageEntry *pe = fx_boot_package_find(&parsed, de->id);
-        if (!pe || pe->bytes != de->bytes) {
+     * v1 (flags==0) requires exact 1:1 count; v2 (SELECTION) checks source_count
+     * and validates every packed entry against disk size/conflict/optional mtime. */
+    if ((parsed.flags & (uint32_t)FX_BPKG_FLAG_SELECTION) != 0u) {
+        if (parsed.source_count != enabled_count) {
             fx_card_boot_release(0, buf);
             fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, total);
             return FX_INTEGRITY;
         }
-        if ((pe->flags & FX_BPKG_ENTRY_FLAG_MTIME) != 0u && de->mtime != 0u &&
-            pe->mtime != de->mtime) {
+        for (uint32_t i = 0u; i < parsed.count; ++i) {
+            const FxBootPackageEntry *pe = &parsed.entries[i];
+            const DirModEntry *de = 0;
+            for (uint32_t j = 0u; j < catalog->mod_count; ++j) {
+                if (!catalog->mods[j].disabled && !catalog->mods[j].conflict &&
+                    !memcmp(catalog->mods[j].id, pe->name, FX_MODULE_ID_BYTES)) {
+                    de = &catalog->mods[j];
+                    break;
+                }
+            }
+            if (!de || pe->bytes != de->bytes ||
+                ((pe->flags & FX_BPKG_ENTRY_FLAG_MTIME) != 0u && de->mtime != 0u &&
+                 pe->mtime != de->mtime)) {
+                fx_card_boot_release(0, buf);
+                fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, total);
+                return FX_INTEGRITY;
+            }
+        }
+    } else {
+        if (parsed.count != enabled_count) {
             fx_card_boot_release(0, buf);
             fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, total);
             return FX_INTEGRITY;
+        }
+        for (uint32_t i = 0u; i < catalog->mod_count; ++i) {
+            const DirModEntry *de = &catalog->mods[i];
+            if (de->disabled || de->conflict) continue;
+            const FxBootPackageEntry *pe = fx_boot_package_find(&parsed, de->id);
+            if (!pe || pe->bytes != de->bytes) {
+                fx_card_boot_release(0, buf);
+                fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, total);
+                return FX_INTEGRITY;
+            }
+            if ((pe->flags & FX_BPKG_ENTRY_FLAG_MTIME) != 0u && de->mtime != 0u &&
+                pe->mtime != de->mtime) {
+                fx_card_boot_release(0, buf);
+                fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, total);
+                return FX_INTEGRITY;
+            }
         }
     }
     FxIndexMemory mem = {0, fx_card_boot_allocate, fx_card_boot_release};
@@ -452,10 +489,53 @@ static FxResult try_load_boot_package(Catalog *catalog, const uint8_t identity[3
         fx_z63_boot_pkg_note_status(FX_Z63_BPKG_OOM, total);
         return FX_BUDGET;
     }
+    FxZ63BootPkgMeta meta = {0};
+    meta.valid = 1u;
+    meta.from_bak = from_bak ? 1u : 0u;
+    meta.flags = parsed.flags;
+    meta.selection_mask = parsed.selection_mask;
+    meta.source_count = parsed.source_count;
+    meta.entry_count = parsed.count;
+    meta.bytes = total;
+    meta.dir_mod_count = enabled_count;
+    meta.dir_phase = (uint32_t)catalog->phase;
+    meta.dir_has_new = catalog->has_new ? 1u : 0u;
+    meta.dir_has_bak = catalog->has_bak ? 1u : 0u;
+    memcpy(meta.digest, buf + 72u, 32u);
+    fx_z63_boot_pkg_note_meta(&meta);
     *inventory = found;
     *pkg_out = holder;
     fx_z63_boot_pkg_note_status(FX_Z63_BPKG_OK, total);
     return FX_OK;
+}
+
+static FxResult try_load_boot_package(Catalog *catalog, const uint8_t identity[32],
+                                      FxModuleInventory *inventory,
+                                      FxZ63BootPkgHolder **pkg_out) {
+    *pkg_out = 0;
+    uint32_t enabled_count = 0u;
+    for (uint32_t i = 0u; i < catalog->mod_count; ++i)
+        if (!catalog->mods[i].disabled && !catalog->mods[i].conflict) ++enabled_count;
+    FxZ63BootPkgMeta miss_meta = {0};
+    miss_meta.dir_mod_count = enabled_count;
+    miss_meta.dir_phase = (uint32_t)catalog->phase;
+    miss_meta.dir_has_new = catalog->has_new ? 1u : 0u;
+    miss_meta.dir_has_bak = catalog->has_bak ? 1u : 0u;
+    FxResult r = FX_EMPTY;
+    if (catalog->has_pkg) {
+        r = try_load_named_package(catalog, catalog->pkg_name, catalog->pkg_bytes, 0,
+                                   identity, inventory, pkg_out);
+        if (r == FX_OK || r == FX_CLOSE || r == FX_INTERRUPTED) return r;
+    } else {
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISSING, 0u);
+    }
+    if (catalog->has_bak) {
+        FxResult br = try_load_named_package(catalog, "BOOTPKG.BAK", catalog->bak_bytes, 1,
+                                             identity, inventory, pkg_out);
+        if (br == FX_OK || br == FX_CLOSE || br == FX_INTERRUPTED) return br;
+    }
+    fx_z63_boot_pkg_note_meta(&miss_meta);
+    return r;
 }
 
 static FxResult preflight_from_list(Catalog *catalog, const uint8_t identity[32],

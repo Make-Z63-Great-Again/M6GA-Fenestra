@@ -1256,6 +1256,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/boot_package.c',
         'src/platform/z63_c201/port.c', 'src/platform/z63_c201/menu.c', 'src/platform/z63_c201/catalog.c',
         'src/platform/z63_c201/boot_package_cache.c',
+        'src/platform/z63_c201/boot_package_sync.c',
         'src/platform/z63_c201/sdk.c', 'src/platform/z63_c201/video_controls.c',
         'src/platform/z63_c201/sdk_services/z63_menu_text.c',
         'src/ptp.c', 'src/ptp_device_info.c', 'src/native_ptp.c',

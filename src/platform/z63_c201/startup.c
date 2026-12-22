@@ -23,6 +23,8 @@ extern void fx_z63_port_menu_try_install(FxZ63PortState *) __attribute__((weak))
  * the stock menu system is up. Checked, never written. */
 extern int fx_z63_stock_menu_ready(void) __attribute__((weak));
 extern int fx_z63_item51_record_busy(void) __attribute__((weak));
+extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
+extern void fx_z63_boot_pkg_sync_poll(FxZ63PortState *) __attribute__((weak));
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
@@ -144,6 +146,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     }
     if (state)
         write_boot_files(state);
+    if (state && fx_z63_boot_pkg_sync_poll) fx_z63_boot_pkg_sync_poll(state);
     if (fx_z63_prores_service) fx_z63_prores_service(state);
     if (state) fx_z63_font_boot_if_attached(state);
     if (state && fx_z63_fn3_boot_if_attached) fx_z63_fn3_boot_if_attached(state);

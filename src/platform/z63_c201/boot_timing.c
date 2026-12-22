@@ -43,6 +43,10 @@ __attribute__((weak)) void fx_z63_wt_stats(FxZ63WorkerTimingStats *out)
         out->close_max_ms = 0u; out->admit_max_ms = 0u;
     }
 }
+__attribute__((weak)) void fx_z63_boot_pkg_sync_stats(FxZ63BootPkgSyncStats *out)
+{
+    if (out) { out->status = 0u; out->writes = 0u; out->bytes = 0u; out->peak_bytes = 0u; }
+}
 #endif
 
 static uint32_t s_ms[FX_T_SLOTS];
@@ -58,6 +62,7 @@ static const char *const k_names[FX_T_SLOTS] = {
     "w_create_span", "w_run_delay", "w_first_run", "w_first_done", "w_last_done",
     "w_first_enter", "w_last_enter", "w_open_max", "w_read_max", "w_close_max",
     "w_admit_max",
+    "sync_status", "sync_writes", "sync_bytes", "sync_peak",
 };
 static volatile int s_bootdiag_enabled;
 static uint32_t s_bd_ar;
@@ -200,6 +205,12 @@ FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
     s_ms[FX_T_W_READ_MAX] = wt.read_max_ms;
     s_ms[FX_T_W_CLOSE_MAX] = wt.close_max_ms;
     s_ms[FX_T_W_ADMIT_MAX] = wt.admit_max_ms;
+    FxZ63BootPkgSyncStats sy = {0};
+    fx_z63_boot_pkg_sync_stats(&sy);
+    s_ms[FX_T_SYNC_STATUS] = sy.status;
+    s_ms[FX_T_SYNC_WRITES] = sy.writes;
+    s_ms[FX_T_SYNC_BYTES] = sy.bytes;
+    s_ms[FX_T_SYNC_PEAK] = sy.peak_bytes;
     char text[FX_T_SLOTS * 32u + 16u * 12u + 256u];
     uint32_t len = 0u;
     for (uint32_t i = 0u; i < FX_T_SLOTS; ++i) {

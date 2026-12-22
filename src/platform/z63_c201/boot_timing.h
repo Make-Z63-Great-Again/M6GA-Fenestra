@@ -48,6 +48,10 @@ enum {
     FX_T_W_READ_MAX,     /* max single worker read() ms */
     FX_T_W_CLOSE_MAX,    /* max single worker close() ms */
     FX_T_W_ADMIT_MAX,    /* max(enter - load_done) ms */
+    FX_T_SYNC_STATUS,    /* camera bootpkg sync status (1=ok, 2=skipped, 3=pending, ...) */
+    FX_T_SYNC_WRITES,    /* write calls in last camera bootpkg rebuild */
+    FX_T_SYNC_BYTES,     /* bytes written in last camera bootpkg rebuild */
+    FX_T_SYNC_PEAK,      /* peak temp RAM bytes in last camera bootpkg rebuild */
     FX_T_SLOTS
 };
 

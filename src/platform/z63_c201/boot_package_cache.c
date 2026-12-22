@@ -217,3 +217,41 @@ void fx_z63_wt_stats(FxZ63WorkerTimingStats *out) {
     out->close_max_ms = atomic_load_explicit(&s_wt_close_max, memory_order_relaxed);
     out->admit_max_ms = atomic_load_explicit(&s_wt_admit_max, memory_order_relaxed);
 }
+
+static FxZ63BootPkgMeta s_pkg_meta;
+static _Atomic uint32_t s_pkg_meta_gen;
+static _Atomic uint32_t s_sync_status;
+static _Atomic uint32_t s_sync_writes;
+static _Atomic uint32_t s_sync_bytes;
+static _Atomic uint32_t s_sync_peak;
+
+void fx_z63_boot_pkg_note_meta(const FxZ63BootPkgMeta *meta) {
+    if (!meta) return;
+    s_pkg_meta = *meta;
+    atomic_fetch_add_explicit(&s_pkg_meta_gen, 1u, memory_order_release);
+}
+
+void fx_z63_boot_pkg_get_meta(FxZ63BootPkgMeta *out) {
+    if (!out) return;
+    (void)atomic_load_explicit(&s_pkg_meta_gen, memory_order_acquire);
+    *out = s_pkg_meta;
+}
+
+void fx_z63_boot_pkg_sync_note(uint32_t status, uint32_t writes, uint32_t bytes, uint32_t peak) {
+    atomic_store_explicit(&s_sync_writes, writes, memory_order_relaxed);
+    atomic_store_explicit(&s_sync_bytes, bytes, memory_order_relaxed);
+    uint32_t prev = atomic_load_explicit(&s_sync_peak, memory_order_relaxed);
+    while (peak > prev &&
+           !atomic_compare_exchange_weak_explicit(&s_sync_peak, &prev, peak,
+                                                  memory_order_release, memory_order_relaxed)) {
+    }
+    atomic_store_explicit(&s_sync_status, status, memory_order_release);
+}
+
+void fx_z63_boot_pkg_sync_stats(FxZ63BootPkgSyncStats *out) {
+    if (!out) return;
+    out->status = atomic_load_explicit(&s_sync_status, memory_order_acquire);
+    out->writes = atomic_load_explicit(&s_sync_writes, memory_order_relaxed);
+    out->bytes = atomic_load_explicit(&s_sync_bytes, memory_order_relaxed);
+    out->peak_bytes = atomic_load_explicit(&s_sync_peak, memory_order_relaxed);
+}

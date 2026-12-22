@@ -33,6 +33,7 @@ extern int fx_z63_debug_arm(FxZ63PortState *) __attribute__((weak));
 extern int fx_z63_debug_write_arm(FxZ63PortState *, int) __attribute__((weak));
 extern void fx_z63_prores_master_off(FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
+extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 extern uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value);
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t);
@@ -746,6 +747,8 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
         atomic_store_explicit(&port->lut_config_restored, 0u,
                               memory_order_release);
     fx_z63_menu_sync_projection(port);
+    if (fx_z63_boot_pkg_sync_notify)
+        fx_z63_boot_pkg_sync_notify(port);
     return rc;
 }
 
@@ -884,6 +887,8 @@ int fx_z63_fenestra_gate_set_master(FxZ63PortState *port, int on)
     }
     if (!on && fx_z63_debug_revoke)
         fx_z63_debug_revoke(port);
+    if (rc >= 0 && fx_z63_boot_pkg_sync_notify)
+        fx_z63_boot_pkg_sync_notify(port);
     return rc;
 }
 
@@ -909,6 +914,8 @@ int fx_z63_fenestra_gate_set_feature(FxZ63PortState *port, uint32_t id_code, int
                                   memory_order_release);
     }
     fx_z63_menu_sync_projection(port);
+    if (rc >= 0 && fx_z63_boot_pkg_sync_notify)
+        fx_z63_boot_pkg_sync_notify(port);
     return rc;
 }
 
@@ -938,6 +945,8 @@ int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
     fx_z63_menu_sync_projection(port);
     if (fx_z63_debug_revoke)
         fx_z63_debug_revoke(port);
+    if (rc >= 0 && fx_z63_boot_pkg_sync_notify)
+        fx_z63_boot_pkg_sync_notify(port);
     return rc;
 }
 

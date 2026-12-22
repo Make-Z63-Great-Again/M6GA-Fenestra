@@ -96,4 +96,45 @@ void fx_z63_wt_note_load_done(uint32_t t_ms);
 void fx_z63_wt_note_enter(uint32_t t_load_done_ms, uint32_t t_enter_ms);
 void fx_z63_wt_stats(FxZ63WorkerTimingStats *out);
 
+/* Loaded boot-package & directory metadata shared with boot_package_sync.c
+ * so the background builder knows without re-scanning whether the package on
+ * card already matches GATE.CFG and the current module set. */
+typedef struct {
+    uint32_t valid;
+    uint32_t from_bak;
+    uint32_t flags;
+    uint64_t selection_mask;
+    uint32_t source_count;
+    uint32_t entry_count;
+    uint32_t bytes;
+    uint32_t dir_mod_count;
+    uint32_t dir_phase;
+    uint32_t dir_has_new;
+    uint32_t dir_has_bak;
+    uint8_t digest[32];
+} FxZ63BootPkgMeta;
+
+void fx_z63_boot_pkg_note_meta(const FxZ63BootPkgMeta *meta);
+void fx_z63_boot_pkg_get_meta(FxZ63BootPkgMeta *out);
+
+enum {
+    FX_Z63_BPKG_SYNC_IDLE = 0u,
+    FX_Z63_BPKG_SYNC_OK = 1u,
+    FX_Z63_BPKG_SYNC_SKIPPED = 2u,
+    FX_Z63_BPKG_SYNC_PENDING = 3u,
+    FX_Z63_BPKG_SYNC_BUILDING = 4u,
+    FX_Z63_BPKG_SYNC_ABORTED = 5u,
+    FX_Z63_BPKG_SYNC_ERROR = 6u,
+};
+
+typedef struct {
+    uint32_t status;
+    uint32_t writes;
+    uint32_t bytes;
+    uint32_t peak_bytes;
+} FxZ63BootPkgSyncStats;
+
+void fx_z63_boot_pkg_sync_note(uint32_t status, uint32_t writes, uint32_t bytes, uint32_t peak);
+void fx_z63_boot_pkg_sync_stats(FxZ63BootPkgSyncStats *out);
+
 #endif
