@@ -1,11 +1,21 @@
 #include "z63_menu_declare.h"
 #include "zh_font_loader.h"
 #include "z63_assets.h"
+#include "../fenestra_gate.h"
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
 #include "z63_menu_ids.h"
 #include "fenestra_memory.h"
+#include "fenestra_boot_package.h"
 #include "../../../card_boot_native.h"
 #include <stdatomic.h>
+
+extern int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t) __attribute__((weak));
+extern int fx_z63_fenestra_gate_set_feature(FxZ63PortState *, uint32_t, int) __attribute__((weak));
+extern void fx_z63_fenestra_gate_mark_dirty(FxZ63PortState *) __attribute__((weak));
+
+/* Parallel mod_id table for cached offline rows (owner == 0). Kept outside
+ * FxZ63Menu2Slot so sizeof(FxZ63Menu2Slot) stays 704 bytes. */
+static char s_cached_mod_id[Z63_MENU2_ROWS][FX_BPKG_MENU_MOD_BYTES];
 
 /* Text bank: 6 IDs per slot (title, help, 4 options) right after the Port's
  * own TEXT_BANK_END, followed by a shared generic dynamic-list text window
@@ -278,7 +288,8 @@ FxResult z63_menu2_validate(const FxZ63Menu2Row *row)
 static int id_taken(FxZ63PortState *port, const char *id)
 {
     for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i)
-        if (port->menu2.slots[i].in_use && id_equal(port->menu2.slots[i].id, id))
+        if (port->menu2.slots[i].in_use && port->menu2.slots[i].owner != 0u &&
+            id_equal(port->menu2.slots[i].id, id))
             return 1;
     /* A plugin row may not shadow a Port catalog feature by name. */
     size_t count = 0u;
@@ -288,6 +299,8 @@ static int id_taken(FxZ63PortState *port, const char *id)
             return 1;
     return 0;
 }
+
+static void evict_cached_id(FxZ63PortState *port, const char *id);
 
 static uint32_t gate_code_alloc(FxZ63PortState *port)
 {
@@ -423,6 +436,8 @@ FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
         record_rej(row, FX_STATE, "dup");
         return record_reg_rc(FX_STATE);
     }
+    /* A live plugin takes over any cached offline toggle row sharing this id. */
+    evict_cached_id(port, row->id);
     FxZ63Menu2Slot *slot = 0;
     for (uint32_t i = 0u; i < Z63_MENU2_ROWS && !slot; ++i)
         if (!port->menu2.slots[i].in_use)
@@ -553,14 +568,33 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
 
 static void clear_slot(FxZ63PortState *port, FxZ63Menu2Slot *slot)
 {
+    uint32_t idx = (uint32_t)(slot - port->menu2.slots);
     list_release_slot(slot->text_slot);
     if (slot->ext_slot < Z63_GATE_MAX_FEATURES)
         memset(&port->ext_rows[slot->ext_slot], 0, sizeof(port->ext_rows[slot->ext_slot]));
-    if (slot->gate_code) {
+    if (slot->gate_code >= Z63_MENU2_GATE_BASE && slot->gate_code <= Z63_MENU2_GATE_MAX) {
         uint64_t bit = UINT64_C(1) << (slot->gate_code - Z63_MENU2_GATE_BASE);
         port->menu2.gate_used &= ~bit;
     }
+    if (idx < Z63_MENU2_ROWS)
+        memset(s_cached_mod_id[idx], 0, sizeof(s_cached_mod_id[idx]));
     memset(slot, 0, sizeof(*slot));
+}
+
+int z63_menu2_is_cached(const FxZ63Menu2Slot *slot)
+{
+    return slot && slot->in_use && slot->owner == 0u &&
+           slot->gate_code >= 1u && slot->gate_code < Z63_MENU2_GATE_BASE;
+}
+
+static void evict_cached_id(FxZ63PortState *port, const char *id)
+{
+    if (!port || !id) return;
+    for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+        FxZ63Menu2Slot *slot = &port->menu2.slots[i];
+        if (z63_menu2_is_cached(slot) && id_equal(slot->id, id))
+            clear_slot(port, slot);
+    }
 }
 
 FxResult z63_menu2_unregister(FxZ63PortState *port, uint32_t handle)
@@ -852,6 +886,19 @@ uint32_t z63_menu2_select(void *context)
         value = (slot->value + 1u) % slot->option_count;
     else if (slot->control == FX_Z63_MENU2_CONTROL_RADIO)
         value = 1u;
+    /* Offline cached toggle rows (unloaded plugin) switch z63.gate directly
+     * and schedule deferred persistence from the settings worker. */
+    if (z63_menu2_is_cached(slot) && slot->control == FX_Z63_MENU2_CONTROL_TOGGLE) {
+        if (!fx_z63_fenestra_gate_set_feature)
+            return 0u;
+        int rc = fx_z63_fenestra_gate_set_feature(port, slot->gate_code, (int)value);
+        if (rc < 0)
+            return 0u;
+        slot->value = value;
+        if (fx_z63_fenestra_gate_mark_dirty)
+            fx_z63_fenestra_gate_mark_dirty(port);
+        return 1u;
+    }
     if (slot->event_count >= Z63_MENU2_EVENTS)
         return 0u;
     uint32_t at = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
@@ -984,8 +1031,149 @@ uint32_t z63_menu2_place_current(const FxZ63PortState *port, uint32_t place,
 
 void z63_menu2_sync(FxZ63PortState *port)
 {
-    if (port)
+    if (!port)
+        return;
+    z63_menu2_refresh_cached(port);
+    fx_z63_menu_sync_projection(port);
+}
+
+static int mod_id_present(const char *mod_id,
+                          const char (*present_ids)[FX_BPKG_MENU_MOD_BYTES],
+                          uint32_t present_count)
+{
+    if (!present_ids) return 1;
+    for (uint32_t i = 0u; i < present_count; ++i) {
+        int eq = 1;
+        for (uint32_t k = 0u; k < FX_BPKG_MENU_MOD_BYTES; ++k) {
+            if (present_ids[i][k] != mod_id[k]) { eq = 0; break; }
+            if (!mod_id[k]) break;
+        }
+        if (eq) return 1;
+    }
+    return 0;
+}
+
+void z63_menu2_refresh_cached(FxZ63PortState *port)
+{
+    if (!port || !fx_z63_fenestra_gate_feature_enabled)
+        return;
+    for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+        FxZ63Menu2Slot *slot = &port->menu2.slots[i];
+        if (!z63_menu2_is_cached(slot)) continue;
+        slot->value = fx_z63_fenestra_gate_feature_enabled(port, slot->gate_code) ? 1u : 0u;
+    }
+}
+
+void z63_menu2_cache_clear(FxZ63PortState *port)
+{
+    if (!port) return;
+    int changed = 0;
+    for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+        if (z63_menu2_is_cached(&port->menu2.slots[i])) {
+            clear_slot(port, &port->menu2.slots[i]);
+            changed = 1;
+        }
+    }
+    if (changed)
         fx_z63_menu_sync_projection(port);
+}
+
+void z63_menu2_prune_missing(FxZ63PortState *port,
+                             const char (*present_ids)[FX_BPKG_MENU_MOD_BYTES],
+                             uint32_t present_count)
+{
+    if (!port || !present_ids) return;
+    int changed = 0;
+    for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+        FxZ63Menu2Slot *slot = &port->menu2.slots[i];
+        if (!z63_menu2_is_cached(slot)) continue;
+        if (!mod_id_present(s_cached_mod_id[i], present_ids, present_count)) {
+            clear_slot(port, slot);
+            changed = 1;
+        }
+    }
+    if (changed)
+        fx_z63_menu_sync_projection(port);
+}
+
+FxResult z63_menu2_load_cache(FxZ63PortState *port, const uint8_t *raw, uint32_t bytes,
+                              const char (*present_ids)[FX_BPKG_MENU_MOD_BYTES],
+                              uint32_t present_count)
+{
+    if (!port || !raw) return FX_ARGUMENT;
+    uint32_t count = 0u;
+    FxResult pr = fx_boot_menu_cache_parse(raw, bytes, 0, 0u, &count);
+    if (pr != FX_OK) return pr;
+    if (count == 0u) return FX_OK;
+    uint32_t buf_bytes = count * (uint32_t)sizeof(FxBootMenuCacheEntry);
+    FxBootMenuCacheEntry *entries = (FxBootMenuCacheEntry *)fx_card_boot_allocate(0, buf_bytes);
+    if (!entries) return FX_BUDGET;
+    pr = fx_boot_menu_cache_parse(raw, bytes, entries, count, &count);
+    if (pr != FX_OK) {
+        fx_card_boot_release(0, entries);
+        return pr;
+    }
+    int changed = 0;
+    for (uint32_t i = 0u; i < count; ++i) {
+        const FxBootMenuCacheEntry *e = &entries[i];
+        if ((e->flags & (uint32_t)FX_BPKG_MENU_FLAG_HAS_MENU) == 0u) continue;
+        if (!z63_menu2_place_supported(e->place)) continue;
+        if (!id_valid(e->row_id)) continue;
+        if (!mod_id_present(e->mod_id, present_ids, present_count)) continue;
+        uint32_t code = z63_feature_code_for_manifest_id(e->feature_id);
+        if (!code || code >= Z63_MENU2_GATE_BASE) continue;
+        /* Never duplicate a live plugin row or an already-cached row. */
+        int exists = 0;
+        for (uint32_t s = 0u; s < Z63_MENU2_ROWS; ++s) {
+            if (port->menu2.slots[s].in_use && id_equal(port->menu2.slots[s].id, e->row_id)) {
+                exists = 1;
+                break;
+            }
+        }
+        if (exists) continue;
+        FxZ63Menu2Slot *slot = 0;
+        for (uint32_t s = 0u; s < Z63_MENU2_ROWS && !slot; ++s)
+            if (!port->menu2.slots[s].in_use)
+                slot = &port->menu2.slots[s];
+        if (!slot) break;
+        uint32_t ext = UINT32_MAX;
+        if (e->place == FX_Z63_MENU_PLACE_NATIVE_SETUP) {
+            for (uint32_t k = 0u; k < Z63_GATE_MAX_FEATURES; ++k)
+                if (!port->ext_rows[k].in_use) { ext = k; break; }
+            if (ext == UINT32_MAX) continue;
+        }
+        uint32_t idx = (uint32_t)(slot - port->menu2.slots);
+        memset(slot, 0, sizeof(*slot));
+        slot->in_use = 1u;
+        slot->owner = 0u;
+        slot->gate_code = code;
+        slot->ext_slot = ext;
+        slot->text_slot = idx;
+        slot->place = e->place;
+        slot->control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        slot->order = (uint32_t)e->order;
+        slot->visible = 1u;
+        slot->enabled = 1u;
+        slot->option_count = 0u;
+        slot->value = (fx_z63_fenestra_gate_feature_enabled &&
+                       fx_z63_fenestra_gate_feature_enabled(port, code)) ? 1u : 0u;
+        memcpy(slot->id, e->row_id, FX_Z63_MENU2_ID_BYTES);
+        for (uint32_t k = 0u; k < FX_Z63_MENU2_TEXT_UTF16; ++k) {
+            slot->title[0][k] = e->title_zh[k];
+            slot->title[1][k] = e->title_en[k];
+        }
+        for (uint32_t k = 0u; k < FX_Z63_MENU2_HELP_UTF16; ++k) {
+            slot->help[0][k] = e->help_zh[k];
+            slot->help[1][k] = e->help_en[k];
+        }
+        memcpy(s_cached_mod_id[idx], e->mod_id, FX_BPKG_MENU_MOD_BYTES);
+        project_ext(port, slot);
+        changed = 1;
+    }
+    fx_card_boot_release(0, entries);
+    if (changed)
+        fx_z63_menu_sync_projection(port);
+    return FX_OK;
 }
 
 int z63_menu2_gate_lookup(FxZ63PortState *port, const char *id, uint32_t *id_code)

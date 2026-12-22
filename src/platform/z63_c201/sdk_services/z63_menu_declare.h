@@ -121,4 +121,19 @@ uint32_t z63_menu2_list_next_text_id(void);
 #define Z63_MENU2_GATE_BASE (Z63_FEATURE_CATALOG_COUNT + 1u)
 #define Z63_MENU2_GATE_MAX 97u
 
+/* Generic offline menu cache (populated from verified FXMC01 in BOOTPKG.BIN).
+ * Unloaded plugins show a CONTROL_TOGGLE row backed by z63.gate; when the
+ * plugin loads and calls z63_menu2_register with the same row id, the live
+ * slot evicts the cached placeholder so two rows never appear. Zero feature
+ * names, text or places live in the Port. */
+int z63_menu2_is_cached(const FxZ63Menu2Slot *slot);
+FxResult z63_menu2_load_cache(FxZ63PortState *port, const uint8_t *raw, uint32_t bytes,
+                              const char (*present_ids)[FX_BPKG_MENU_MOD_BYTES],
+                              uint32_t present_count);
+void z63_menu2_cache_clear(FxZ63PortState *port);
+void z63_menu2_prune_missing(FxZ63PortState *port,
+                             const char (*present_ids)[FX_BPKG_MENU_MOD_BYTES],
+                             uint32_t present_count);
+void z63_menu2_refresh_cached(FxZ63PortState *port);
+
 #endif

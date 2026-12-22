@@ -47,6 +47,9 @@ enum z63_feature_code {
 };
 
 const z63_extension_desc_t *z63_feature_catalog(size_t *count);
+/* Resolve a plugin manifest feature_id (e.g. "org.m6ga.video_color_lut") to
+ * its catalog id_code, or 0 if not mapped. */
+uint32_t z63_feature_code_for_manifest_id(const char *feature_id);
 
 #ifdef __cplusplus
 }

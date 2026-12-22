@@ -666,6 +666,8 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $
         }
         $doc = [IO.File]::ReadAllText($builtManifest, [Text.Encoding]::UTF8) | ConvertFrom-Json
         if ($manifest.switch) { $doc | Add-Member -NotePropertyName switch -NotePropertyValue $manifest.switch -Force }
+        if ($manifest.menu) { $doc | Add-Member -NotePropertyName menu -NotePropertyValue $manifest.menu -Force }
+        if ($null -ne $manifest.always_keep) { $doc | Add-Member -NotePropertyName always_keep -NotePropertyValue ([bool]$manifest.always_keep) -Force }
         [IO.File]::WriteAllText($builtManifest, ($doc | ConvertTo-Json -Depth 20) + "`n", $utf8NoBom)
         Copy-Item -LiteralPath $builtWlm -Destination (Join-Path $wlmFen ($id + '.wlm')) -Force
         Copy-Item -LiteralPath $builtManifest -Destination (Join-Path $wlmFen ($id + '.manifest.json')) -Force
@@ -720,6 +722,12 @@ foreach ($id in $wlmIds) {
     $manifestDoc.file = $cardName + '.wlm'
     if ($pluginOverrides.ContainsKey([string]$id) -and $pluginOverrides[[string]$id].Manifest.switch) {
         $manifestDoc | Add-Member -NotePropertyName switch -NotePropertyValue $pluginOverrides[[string]$id].Manifest.switch -Force
+    }
+    if ($pluginOverrides.ContainsKey([string]$id) -and $pluginOverrides[[string]$id].Manifest.menu) {
+        $manifestDoc | Add-Member -NotePropertyName menu -NotePropertyValue $pluginOverrides[[string]$id].Manifest.menu -Force
+    }
+    if ($pluginOverrides.ContainsKey([string]$id) -and $null -ne $pluginOverrides[[string]$id].Manifest.always_keep) {
+        $manifestDoc | Add-Member -NotePropertyName always_keep -NotePropertyValue ([bool]$pluginOverrides[[string]$id].Manifest.always_keep) -Force
     }
     [IO.File]::WriteAllText((Join-Path $outFen ($cardName + '.manifest.json')),
         ($manifestDoc | ConvertTo-Json -Depth 20) + "`n", $utf8NoBom)

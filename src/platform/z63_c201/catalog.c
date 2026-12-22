@@ -11,6 +11,9 @@
 #define fx_z63_boot_pkg_note_status(st, b) ((void)(st), (void)(b))
 #define fx_z63_boot_pkg_note_dirent(r) ((void)(r))
 #endif
+extern void z63_menu2_prune_missing(FxZ63PortState *port,
+                                    const char (*present_ids)[FX_BPKG_MENU_MOD_BYTES],
+                                    uint32_t present_count) __attribute__((weak));
 #ifdef FX_HOT_RESUME
 #include "hot_resume.h"
 #endif
@@ -515,6 +518,7 @@ static FxResult try_piecewise_boot_package(const uint8_t identity[32],
     FxBootPackageHeader hdr = {.total_bytes = STEP};
     FxSha256 hash;
     uint8_t head[FX_MODULE_HEADER_MAX];
+    uint8_t *menu_buf = 0;
     uint32_t at = 0u, index = 0u;
     while (r == FX_OK && at < hdr.total_bytes) {
         if (fx_card_port_boot_aborted()) { r = FX_INTERRUPTED; break; }
@@ -533,8 +537,20 @@ static FxResult try_piecewise_boot_package(const uint8_t identity[32],
             skip = FX_BPKG_HEADER_BYTES;
             fx_sha256_init(&hash);
             holder->bytes = hdr.total_bytes;
+            if ((hdr.flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u &&
+                hdr.menu_bytes >= FX_BPKG_MENU_HEADER_BYTES &&
+                hdr.menu_bytes <= FX_BPKG_MENU_HEADER_BYTES + FX_BPKG_MAX_ENTRIES * FX_BPKG_MENU_ENTRY_BYTES) {
+                menu_buf = fx_card_boot_allocate(0, hdr.menu_bytes);
+            }
         }
         if (fx_sha256_update(&hash, step + skip, got - skip) != FX_OK) { r = FX_INTEGRITY; break; }
+        if (menu_buf && (hdr.flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u) {
+            uint32_t mend = hdr.menu_offset + hdr.menu_bytes;
+            uint32_t mfrom = hdr.menu_offset > at ? hdr.menu_offset : at;
+            uint32_t mto = mend < at + got ? mend : at + got;
+            if (mfrom < mto)
+                memcpy(menu_buf + (mfrom - hdr.menu_offset), step + (mfrom - at), mto - mfrom);
+        }
         while (index < holder->pkg.count) {
             const FxBootPackageEntry *e = &holder->pkg.entries[index];
             const uint32_t end = e->offset + e->bytes;
@@ -567,10 +583,15 @@ static FxResult try_piecewise_boot_package(const uint8_t identity[32],
         else if (!found.count) { status = FX_Z63_BPKG_MISMATCH; r = FX_INTEGRITY; }
     }
     if (r != FX_OK) {
+        if (menu_buf) fx_card_boot_release(0, menu_buf);
         fx_modules_destroy(&found);
         fx_z63_boot_pkg_release(holder);
         fx_z63_boot_pkg_note_status(status, 0u);
         return r;
+    }
+    if (menu_buf) {
+        fx_z63_boot_pkg_menu_cache_set(menu_buf, hdr.menu_bytes);
+        fx_card_boot_release(0, menu_buf);
     }
     publish_package(&holder->pkg, hdr.digest, phase);
     /* A plugin without a block loads from its own file: the directory is known. */
@@ -675,6 +696,12 @@ static FxResult try_direct_boot_package(const uint8_t identity[32],
         fx_card_boot_release(0, buf);
         fx_z63_boot_pkg_note_status(FX_Z63_BPKG_OOM, total);
         return FX_BUDGET;
+    }
+    {
+        uint32_t mbytes = 0u;
+        const uint8_t *mdata = fx_boot_package_menu_data(&parsed, &mbytes);
+        if (mdata && mbytes)
+            fx_z63_boot_pkg_menu_cache_set(mdata, mbytes);
     }
     publish_package(&parsed, buf + 72u, phase);
     *pkg_out = holder;
@@ -789,6 +816,12 @@ static FxResult try_load_named_package(Catalog *catalog, const char *pkg_file,
     meta.dir_phase = (uint32_t)catalog->phase;
     meta.dir_has_new = catalog->has_new ? 1u : 0u;
     meta.dir_has_bak = catalog->has_bak ? 1u : 0u;
+    {
+        uint32_t mbytes = 0u;
+        const uint8_t *mdata = fx_boot_package_menu_data(&parsed, &mbytes);
+        if (mdata && mbytes)
+            fx_z63_boot_pkg_menu_cache_set(mdata, mbytes);
+    }
     memcpy(meta.digest, buf + 72u, 32u);
     fx_z63_boot_pkg_note_meta(&meta);
     *pkg_out = holder;
@@ -863,6 +896,18 @@ FxResult fx_z63_catalog_verify_deferred(FxZ63BootPkgHolder *holder,
     uint32_t enabled_count = 0u;
     for (uint32_t i = 0u; i < catalog.mod_count; ++i)
         if (!catalog.mods[i].disabled && !catalog.mods[i].conflict) ++enabled_count;
+    if (z63_menu2_prune_missing) {
+        char present[FX_BPKG_MAX_ENTRIES][FX_BPKG_MENU_MOD_BYTES];
+        uint32_t pn = 0u;
+        for (uint32_t i = 0u; i < catalog.mod_count && pn < FX_BPKG_MAX_ENTRIES; ++i) {
+            if (catalog.mods[i].disabled || catalog.mods[i].conflict) continue;
+            memset(present[pn], 0, FX_BPKG_MENU_MOD_BYTES);
+            for (uint32_t k = 0u; k + 1u < FX_BPKG_MENU_MOD_BYTES && catalog.mods[i].id[k]; ++k)
+                present[pn][k] = catalog.mods[i].id[k];
+            ++pn;
+        }
+        z63_menu2_prune_missing(fx_z63_port_state(), present, pn);
+    }
     FxZ63BootPkgMeta meta;
     fx_z63_boot_pkg_get_meta(&meta);
     meta.dir_mod_count = enabled_count;

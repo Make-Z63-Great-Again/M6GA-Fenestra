@@ -35,38 +35,6 @@ enum {
     SYNC_SCRATCH_BYTES = 4096u,
 };
 
-typedef struct {
-    const char *mod_id;
-    uint32_t feature_code;
-    uint8_t keep_for_menu2; /* dynamic menu2 rows require plugin load until menu-decl cache exists */
-} ModGateMap;
-
-static const ModGateMap k_mod_map[] = {
-    {"rawprec",  Z63_FEATURE_RAW_PRECAPTURE,   0u},
-    {"cfgmenu",  Z63_FEATURE_CFGMENU,          1u}, /* always keep settings UI */
-    {"dbgbrdg",  Z63_FEATURE_DEBUG_BRIDGE,     0u},
-    {"afoverly", Z63_FEATURE_AF_SUBJECT_OVERLAY, 0u},
-    {"aimodels", Z63_FEATURE_AI_MODEL_SWITCH,  1u},
-    {"blklvl",   Z63_FEATURE_BLACKLEVEL,       0u},
-    {"desq",     Z63_FEATURE_DESQUEEZE,        1u},
-    {"falsecol", Z63_FEATURE_FALSE_COLOR,      0u},
-    {"gyroside", Z63_FEATURE_GYRO_GCSV,        0u},
-    {"h265q",    Z63_FEATURE_H265_QUALITY,     1u},
-    {"nlog_nr",  Z63_FEATURE_NLOG_NR,          0u},
-    {"nrawtier", Z63_FEATURE_NRAW_TIER,        1u},
-    {"opengate", Z63_FEATURE_NRAW_OPENGATE,    0u},
-    {"pairedhd", Z63_FEATURE_PAIRED_HDR,       0u},
-    {"photenh",  Z63_FEATURE_PHOTO_ENHANCE,    0u},
-    {"photopre", Z63_FEATURE_PHOTO_PRESETS,    0u},
-    {"prorctl",  Z63_FEATURE_PRO_RES_CTRL,     1u},
-    {"pxshift",  Z63_FEATURE_PIXEL_SHIFT,      0u},
-    {"r3d_ne",   Z63_FEATURE_R3D_NE,           1u},
-    {"rawquali", Z63_FEATURE_RAW_QUALITY,      0u},
-    {"vcollut",  Z63_FEATURE_VIDEO_COLOR_LUT,  0u},
-    {"wavshut",  Z63_FEATURE_WAV_SHUTTER,      0u},
-    {"zhfont",   Z63_FEATURE_ZH_FONT,          0u},
-};
-
 static int str_eq(const char *a, const char *b) {
     if (!a || !b) return 0;
     for (uint32_t i = 0u; i < 64u; ++i) {
@@ -87,18 +55,30 @@ static uint64_t feature_bit(uint32_t feature_code) {
     return 0u;
 }
 
+/* Feature-to-module mapping comes strictly from the verified FXMC01 menu cache
+ * embedded in BOOTPKG.BIN (built from plugin manifests). No hardcoded mod map
+ * lives in the Port, so card short names (e.g. videocol) never drift. */
 int fx_z63_boot_pkg_should_include(const char *id, int master_on, uint64_t enabled_mask) {
     if (!id || !id[0]) return 0;
-    if (str_eq(id, "cfgmenu")) return 1; /* always keep Setup config host */
+    uint32_t mbytes = 0u;
+    const uint8_t *mraw = fx_z63_boot_pkg_menu_cache_get(&mbytes);
+    char feature_id[FX_BPKG_MENU_FID_BYTES] = {0};
+    uint32_t mflags = 0u;
+    int cached = (mraw && mbytes)
+        ? fx_boot_menu_cache_lookup_mod(mraw, mbytes, id, feature_id, &mflags)
+        : 0;
+    if (cached && (mflags & (uint32_t)FX_BPKG_MENU_FLAG_ALWAYS_KEEP) != 0u)
+        return 1;
     if (!master_on) return 0;
-    for (uint32_t i = 0u; i < (uint32_t)(sizeof(k_mod_map) / sizeof(k_mod_map[0])); ++i) {
-        if (!str_eq(id, k_mod_map[i].mod_id)) continue;
-        if (k_mod_map[i].keep_for_menu2) return 1;
-        uint64_t bit = feature_bit(k_mod_map[i].feature_code);
-        if (!bit) return 1; /* safe default if catalog code not found */
-        return (enabled_mask & bit) != 0u ? 1 : 0;
+    if (cached && feature_id[0]) {
+        uint32_t code = z63_feature_code_for_manifest_id(feature_id);
+        if (code) {
+            uint64_t bit = feature_bit(code);
+            if (!bit) return 1;
+            return (enabled_mask & bit) != 0u ? 1 : 0;
+        }
     }
-    return 1; /* unmapped third-party plugin: keep included */
+    return 1; /* uncached or unmapped plugin: safe default is to keep included */
 }
 
 static _Atomic uint32_t s_dirty;
@@ -404,7 +384,68 @@ static void run_sync(FxZ63PortState *port) {
         return;
     }
 
-    /* Filter enabled plugins matching (master_on, enabled_mask) and sort priority first. */
+    /* Filter enabled plugins matching (master_on, enabled_mask) and sort priority first.
+     * Preserve FXMC01 menu-cache entries for every enabled .wlm still on card
+     * (including plugins excluded from this package because they are OFF), and
+     * drop entries for plugins removed from the card. */
+    uint32_t prev_mbytes = 0u;
+    const uint8_t *prev_mraw = fx_z63_boot_pkg_menu_cache_get(&prev_mbytes);
+    uint8_t *menu_blob = 0;
+    uint32_t menu_blob_bytes = 0u;
+    if (prev_mraw && prev_mbytes >= FX_BPKG_MENU_HEADER_BYTES) {
+        uint32_t pcount = 0u;
+        if (fx_boot_menu_cache_parse(prev_mraw, prev_mbytes, 0, 0u, &pcount) == FX_OK && pcount > 0u) {
+            uint32_t eb = pcount * (uint32_t)sizeof(FxBootMenuCacheEntry);
+            FxBootMenuCacheEntry *pent = (FxBootMenuCacheEntry *)fx_card_boot_allocate(0, eb);
+            FxBootMenuCacheEntry *kept = (FxBootMenuCacheEntry *)fx_card_boot_allocate(0, eb);
+            if (pent && kept &&
+                fx_boot_menu_cache_parse(prev_mraw, prev_mbytes, pent, pcount, &pcount) == FX_OK) {
+                uint32_t kn = 0u;
+                for (uint32_t i = 0u; i < pcount; ++i) {
+                    int on_card = 0;
+                    for (uint32_t j = 0u; j < total_mods; ++j) {
+                        if (!all_mods[j].disabled && !all_mods[j].conflict &&
+                            str_eq(all_mods[j].id, pent[i].mod_id)) {
+                            on_card = 1;
+                            break;
+                        }
+                    }
+                    if (!on_card) continue;
+                    kept[kn] = pent[i];
+                    /* Refresh title/help from a live plugin row matching row_id if loaded. */
+                    if ((kept[kn].flags & (uint32_t)FX_BPKG_MENU_FLAG_HAS_MENU) != 0u &&
+                        kept[kn].row_id[0]) {
+                        for (uint32_t s = 0u; s < Z63_MENU2_ROWS; ++s) {
+                            const FxZ63Menu2Slot *sl = &port->menu2.slots[s];
+                            if (sl->in_use && sl->owner != 0u && str_eq(sl->id, kept[kn].row_id)) {
+                                kept[kn].place = sl->place;
+                                kept[kn].order = (int32_t)sl->order;
+                                memcpy(kept[kn].title_zh, sl->title[0], sizeof(kept[kn].title_zh));
+                                memcpy(kept[kn].title_en, sl->title[1], sizeof(kept[kn].title_en));
+                                memcpy(kept[kn].help_zh, sl->help[0], sizeof(kept[kn].help_zh));
+                                memcpy(kept[kn].help_en, sl->help[1], sizeof(kept[kn].help_en));
+                                break;
+                            }
+                        }
+                    }
+                    ++kn;
+                }
+                if (kn > 0u) {
+                    uint32_t cap = FX_BPKG_MENU_HEADER_BYTES + kn * FX_BPKG_MENU_ENTRY_BYTES;
+                    menu_blob = (uint8_t *)fx_card_boot_allocate(0, cap);
+                    if (menu_blob &&
+                        fx_boot_menu_cache_encode(kept, kn, menu_blob, cap, &menu_blob_bytes) != FX_OK) {
+                        fx_card_boot_release(0, menu_blob);
+                        menu_blob = 0;
+                        menu_blob_bytes = 0u;
+                    }
+                }
+            }
+            if (pent) fx_card_boot_release(0, pent);
+            if (kept) fx_card_boot_release(0, kept);
+        }
+    }
+
     uint32_t sel_count = 0u;
     for (uint32_t i = 0u; i < total_mods; ++i) {
         if (all_mods[i].disabled || all_mods[i].conflict) continue;
@@ -412,6 +453,7 @@ static void run_sync(FxZ63PortState *port) {
         all_mods[sel_count++] = all_mods[i];
     }
     if (sel_count == 0u) {
+        if (menu_blob) fx_card_boot_release(0, menu_blob);
         fx_card_boot_release(0, temp);
         fx_z63_boot_pkg_sync_note(FX_Z63_BPKG_SYNC_SKIPPED, 0u, 0u, temp_total);
         s_built_gen = gen;
@@ -447,11 +489,14 @@ static void run_sync(FxZ63PortState *port) {
         sync_cb_ver_open, sync_cb_ver_read, sync_cb_ver_close,
     };
     FxBootPackageBuildStats st = {0};
-    r = fx_boot_package_build_streaming(inputs, sel_count, identity,
-                                        want_flags, enabled_mask, enabled_mods,
-                                        &ops, entries, scratch, SYNC_SCRATCH_BYTES, &st);
+    uint32_t build_flags = want_flags | (menu_blob ? (uint32_t)FX_BPKG_FLAG_MENU_CACHE : 0u);
+    r = fx_boot_package_build_streaming_ex(inputs, sel_count, identity,
+                                           build_flags, enabled_mask, enabled_mods,
+                                           menu_blob, menu_blob_bytes,
+                                           &ops, entries, scratch, SYNC_SCRATCH_BYTES, &st);
     if (r != FX_OK) {
         (void)fx_z63_journal_native_remove(ctx.new_path);
+        if (menu_blob) fx_card_boot_release(0, menu_blob);
         fx_card_boot_release(0, temp);
         if (r == FX_INTERRUPTED || sync_aborted_for(port)) {
             fx_z63_boot_pkg_sync_note(FX_Z63_BPKG_SYNC_ABORTED, st.write_calls, st.bytes_written, temp_total);
@@ -465,10 +510,11 @@ static void run_sync(FxZ63PortState *port) {
 
     /* Skip atomic swap if the newly built digest already equals the live package. */
     if (meta.valid && !meta.from_bak &&
-        meta.flags == want_flags && meta.selection_mask == enabled_mask &&
+        meta.flags == build_flags && meta.selection_mask == enabled_mask &&
         meta.source_count == enabled_mods && meta.entry_count == sel_count &&
         !memcmp(meta.digest, st.digest, 32u)) {
         (void)fx_z63_journal_native_remove(ctx.new_path);
+        if (menu_blob) fx_card_boot_release(0, menu_blob);
         fx_card_boot_release(0, temp);
         s_clean_valid = 1u;
         s_clean_flags = want_flags;
@@ -483,6 +529,7 @@ static void run_sync(FxZ63PortState *port) {
     /* Final abort check before atomic swap. */
     if (sync_aborted_for(port)) {
         (void)fx_z63_journal_native_remove(ctx.new_path);
+        if (menu_blob) fx_card_boot_release(0, menu_blob);
         fx_card_boot_release(0, temp);
         fx_z63_boot_pkg_sync_note(FX_Z63_BPKG_SYNC_ABORTED, st.write_calls, st.bytes_written, temp_total);
         return;
@@ -494,6 +541,7 @@ static void run_sync(FxZ63PortState *port) {
     if (has_bin) {
         if (fx_z63_pixel_card_rename(ctx.bin_path, ctx.bak_path) != 0u) {
             (void)fx_z63_journal_native_remove(ctx.new_path);
+            if (menu_blob) fx_card_boot_release(0, menu_blob);
             fx_card_boot_release(0, temp);
             fx_z63_boot_pkg_sync_note(FX_Z63_BPKG_SYNC_ERROR, st.write_calls, st.bytes_written, temp_total);
             s_retry_after_ms = fx_card_boot_clock_ms(0) + SYNC_RETRY_BACKOFF_MS;
@@ -505,6 +553,7 @@ static void run_sync(FxZ63PortState *port) {
     if (fx_z63_pixel_card_rename(ctx.new_path, ctx.bin_path) != 0u) {
         if (moved_old) (void)fx_z63_pixel_card_rename(ctx.bak_path, ctx.bin_path);
         (void)fx_z63_journal_native_remove(ctx.new_path);
+        if (menu_blob) fx_card_boot_release(0, menu_blob);
         fx_card_boot_release(0, temp);
         fx_z63_boot_pkg_sync_note(FX_Z63_BPKG_SYNC_ERROR, st.write_calls, st.bytes_written, temp_total);
         s_retry_after_ms = fx_card_boot_clock_ms(0) + SYNC_RETRY_BACKOFF_MS;
@@ -512,9 +561,14 @@ static void run_sync(FxZ63PortState *port) {
         return;
     }
 
+    if (menu_blob) {
+        fx_z63_boot_pkg_menu_cache_set(menu_blob, menu_blob_bytes);
+        fx_card_boot_release(0, menu_blob);
+    }
+
     meta.valid = 1u;
     meta.from_bak = 0u;
-    meta.flags = want_flags;
+    meta.flags = build_flags;
     meta.selection_mask = enabled_mask;
     meta.source_count = enabled_mods;
     meta.entry_count = sel_count;

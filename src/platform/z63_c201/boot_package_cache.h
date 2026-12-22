@@ -143,6 +143,14 @@ typedef struct {
 void fx_z63_boot_pkg_note_meta(const FxZ63BootPkgMeta *meta);
 void fx_z63_boot_pkg_get_meta(FxZ63BootPkgMeta *out);
 
+/* Compact copy of the verified FXMC01 menu declaration cache extracted from
+ * BOOTPKG.BIN so unloaded plugins can expose generic toggle rows after the
+ * full package buffer is released, and boot_package_sync can preserve entries
+ * for plugins still present on card. */
+void fx_z63_boot_pkg_menu_cache_set(const uint8_t *raw, uint32_t bytes);
+const uint8_t *fx_z63_boot_pkg_menu_cache_get(uint32_t *bytes_out);
+void fx_z63_boot_pkg_menu_cache_clear(void);
+
 enum {
     FX_Z63_BPKG_SYNC_IDLE = 0u,
     FX_Z63_BPKG_SYNC_OK = 1u,

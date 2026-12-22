@@ -9,14 +9,15 @@ enum { VIDEO_FILE = 0x116, VIDEO_TONE = 0x117,
        FILE_EXTRA_ID = 11821, TONE_EXTRA_A = 11824,
        TONE_EXTRA_B = 11826, TONE_EXTRA_B2 = 11828,
        STOCK_PR_HQ = 0x31b9, STOCK_HV10 = 0x31ba,
-       STOCK_RAW_A = 0x3184, STOCK_RAW_B = 0x3185, FILE_SINGLE_ID = 0x31e1 };
+       STOCK_RAW_A = 0x3184, STOCK_RAW_B = 0x3185,
+       FILE_SINGLE_ID = 0x31e1, FILE_SINGLE_ID2 = 0x31e2 };
 typedef struct {
     FxNativePage page;
     FxNativeDescriptor desc;
     uint64_t tail[2];
-    FxNativeRow rows[14];
-    uintptr_t events[14], callbacks[5];
-    FxNativeEvent actions[16], log_events[16], stock[2][16];
+    FxNativeRow rows[15];
+    uintptr_t events[15], callbacks[5];
+    FxNativeEvent actions[16], log_events[16], toggle_events[16], stock[2][16];
 } VideoList;
 
 static inline uint32_t video_hash(const void *data, size_t n) {
@@ -104,8 +105,14 @@ static inline void video_build(VideoList *v, const FxNativePage *p, uintptr_t en
                              UINT32_C(0x0d);
         v->rows[j].word[6] = FILE_SINGLE_ID;
         v->events[j] = (uintptr_t)v->actions;
+        memcpy(v->toggle_events, v->actions, sizeof(v->toggle_events));
+        v->rows[14u] = rows[donor];
+        v->rows[14u].word[4] = (v->rows[14u].word[4] & ~UINT32_C(0x221d)) |
+                               UINT32_C(0x0d);
+        v->rows[14u].word[6] = FILE_SINGLE_ID2;
+        v->events[14u] = (uintptr_t)v->toggle_events;
     }
-    v->desc.count = tone ? 13u : 14u;
+    v->desc.count = tone ? 13u : 15u;
 }
 
 /* All file rows can lead into an added grade. Keep their distinct confirm
@@ -115,11 +122,14 @@ static inline void video_bind_moves(VideoList *v, int tone, uintptr_t move) {
         memcpy(v->stock[0], (void *)v->events[0], sizeof(v->actions));
         memcpy(v->stock[1], (void *)v->events[9], sizeof(v->actions));
         for (unsigned i = 0; i < v->desc.count; ++i)
-            if (v->events[i] != (uintptr_t)v->actions)
+            if (v->events[i] != (uintptr_t)v->actions &&
+                v->events[i] != (uintptr_t)v->toggle_events)
                 v->events[i] = (uintptr_t)v->stock[i >= 9u];
     }
-    for (unsigned j = 0; j < (tone ? 1u : 3u); ++j) {
-        FxNativeEvent *ev = j ? v->stock[j - 1u] : v->actions;
+    for (unsigned j = 0; j < (tone ? 1u : 4u); ++j) {
+        FxNativeEvent *ev = j == 0u ? v->actions
+                          : j == 3u ? v->toggle_events
+                          : v->stock[j - 1u];
         for (unsigned i = 0; i < 16; ++i) {
             if (ev[i].callback == (tone ? 0x40590d74u : 0x40590464u) ||
                 ev[i].callback == (tone ? 0x40590f50u : 0x405904fcu)) ev[i].callback = move;

@@ -295,6 +295,41 @@ void fx_z63_boot_pkg_get_meta(FxZ63BootPkgMeta *out) {
     *out = s_pkg_meta;
 }
 
+static uint8_t *s_menu_cache_buf;
+static uint32_t s_menu_cache_bytes;
+static _Atomic uint32_t s_menu_cache_gen;
+#define FX_Z63_MENU_CACHE_MAX_BYTES (FX_BPKG_MENU_HEADER_BYTES + FX_BPKG_MAX_ENTRIES * FX_BPKG_MENU_ENTRY_BYTES)
+
+void fx_z63_boot_pkg_menu_cache_clear(void) {
+    uint8_t *old = s_menu_cache_buf;
+    s_menu_cache_buf = 0;
+    s_menu_cache_bytes = 0u;
+    atomic_fetch_add_explicit(&s_menu_cache_gen, 1u, memory_order_release);
+    if (old) fx_card_boot_release(0, old);
+}
+
+void fx_z63_boot_pkg_menu_cache_set(const uint8_t *raw, uint32_t bytes) {
+    if (!raw || bytes < FX_BPKG_MENU_HEADER_BYTES || bytes > FX_Z63_MENU_CACHE_MAX_BYTES)
+        return;
+    uint32_t count = 0u;
+    if (fx_boot_menu_cache_parse(raw, bytes, 0, 0u, &count) != FX_OK)
+        return;
+    uint8_t *copy = fx_card_boot_allocate(0, bytes);
+    if (!copy) return;
+    memcpy(copy, raw, bytes);
+    uint8_t *old = s_menu_cache_buf;
+    s_menu_cache_buf = copy;
+    s_menu_cache_bytes = bytes;
+    atomic_fetch_add_explicit(&s_menu_cache_gen, 1u, memory_order_release);
+    if (old) fx_card_boot_release(0, old);
+}
+
+const uint8_t *fx_z63_boot_pkg_menu_cache_get(uint32_t *bytes_out) {
+    (void)atomic_load_explicit(&s_menu_cache_gen, memory_order_acquire);
+    if (bytes_out) *bytes_out = s_menu_cache_buf ? s_menu_cache_bytes : 0u;
+    return s_menu_cache_buf;
+}
+
 #if FX_Z63_DEV_DIAG
 static _Atomic uint32_t s_sync_status;
 static _Atomic uint32_t s_sync_writes;

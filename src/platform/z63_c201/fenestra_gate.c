@@ -1,6 +1,7 @@
 #include "fenestra_gate.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu.h"
+#include "sdk_services/z63_menu_declare.h"
 #include "sdk_services/z63_font.h"
 #include "sdk_services/z63_callbacks.h"
 #include "item51.h"
@@ -17,6 +18,10 @@ extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_boot_pkg_get_meta(FxZ63BootPkgMeta *) __attribute__((weak));
+extern const uint8_t *fx_z63_boot_pkg_menu_cache_get(uint32_t *) __attribute__((weak));
+extern FxResult z63_menu2_load_cache(FxZ63PortState *, const uint8_t *, uint32_t,
+                                     const char (*)[FX_BPKG_MENU_MOD_BYTES], uint32_t) __attribute__((weak));
+extern void z63_menu2_refresh_cached(FxZ63PortState *) __attribute__((weak));
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t);
 
 #define GATE_CFG_PATH FX_Z63_CONFIG_DIR "\\GATE.CFG"
@@ -341,6 +346,13 @@ int fx_z63_fenestra_gate_persist_pending(FxZ63PortState *port)
     return rc;
 }
 
+void fx_z63_fenestra_gate_mark_dirty(FxZ63PortState *port)
+{
+    atomic_store_explicit(&s_gate_upgrade_pending, 1u, memory_order_release);
+    if (port)
+        atomic_fetch_or_explicit(&port->boot_files_pending, 8u, memory_order_release);
+}
+
 int fx_z63_fenestra_gate_boot_defer_font(FxZ63PortState *port)
 {
     atomic_store_explicit(&s_gate_defer_font, 1u, memory_order_release);
@@ -416,6 +428,12 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
     else
         atomic_store_explicit(&port->lut_config_restored, 0u,
                               memory_order_release);
+    if (fx_z63_boot_pkg_menu_cache_get && z63_menu2_load_cache) {
+        uint32_t mbytes = 0u;
+        const uint8_t *mraw = fx_z63_boot_pkg_menu_cache_get(&mbytes);
+        if (mraw && mbytes)
+            (void)z63_menu2_load_cache(port, mraw, mbytes, 0, 0u);
+    }
     fx_z63_menu_sync_projection(port);
     if (fx_z63_boot_pkg_sync_notify)
         fx_z63_boot_pkg_sync_notify(port);
@@ -477,6 +495,7 @@ void fx_z63_fenestra_gate_verify(FxZ63PortState *port)
     atomic_store_explicit(&s_gate_unverified, 0u, memory_order_release);
     lut_config_restore_on_ready(port);
     if (diff || master_diff) {
+        if (z63_menu2_refresh_cached) z63_menu2_refresh_cached(port);
         fx_z63_menu_sync_projection(port);
         if (fx_z63_boot_pkg_sync_notify)
             fx_z63_boot_pkg_sync_notify(port);

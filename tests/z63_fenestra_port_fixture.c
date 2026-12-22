@@ -1386,7 +1386,7 @@ static void native_video_test(void) {
     ev[11] = (FxNativeEvent){0x2db, 0x40590708, 0, 0x713};
     ev[15].event = 0x3f2;
     video_build(&v, &p, 100, 0, 3303);
-    assert(v.desc.count == 14 && v.tail[1] == 2 && v.callbacks[0] == 100 && v.callbacks[4] == 5);
+    assert(v.desc.count == 15 && v.tail[1] == 2 && v.callbacks[0] == 100 && v.callbacks[4] == 5);
     assert(v.rows[5].word[0] == 3305 && v.rows[7].word[6] == 104);
     for (unsigned i = 4; i <= 6; i++) {
         assert(video_grade(v.rows[i].word[6]) == (int)i - 3);
@@ -1397,16 +1397,19 @@ static void native_video_test(void) {
     assert(v.rows[13].word[6] == FILE_SINGLE_ID);
     assert(v.events[13] == (uintptr_t)v.actions);
     assert((v.rows[13].word[4] & UINT32_C(0x0d)) == UINT32_C(0x0d));
-    for (unsigned i = 0; i < 14; i++) assert(v.rows[i].word[6] != 11837u);
+    assert(v.rows[14].word[6] == FILE_SINGLE_ID2);
+    assert(v.events[14] == (uintptr_t)v.toggle_events);
+    assert((v.rows[14].word[4] & UINT32_C(0x0d)) == UINT32_C(0x0d));
+    for (unsigned i = 0; i < 15; i++) assert(v.rows[i].word[6] != 11837u);
     assert(v.actions[6].callback == 0x403c2c5c && v.actions[6].next == 0x117);
     assert(v.actions[11].callback == 0x403c2c5c && v.actions[11].next == 0x117);
     assert(v.actions[9].condition == 0x403c2d14 && v.actions[15].event == 0x3f2);
     assert(ev[6].next == 0x713 && cb[0] == 1 && stock.d.count == 10);
     video_bind_moves(&v, 0, 123);
-    for (unsigned i = 0; i < 14; ++i) {
+    for (unsigned i = 0; i < 15; ++i) {
         const FxNativeEvent *e = (const FxNativeEvent *)v.events[i];
         assert(e[2].callback == 123 && e[12].callback == 123);
-        assert(e[6].next == ((i >= 3 && i <= 6) || i == 13 ? 0x117u : 0x713u));
+        assert(e[6].next == ((i >= 3 && i <= 6) || i == 13 || i == 14 ? 0x117u : 0x713u));
     }
     assert(ev[2].callback == 0x40590464);
     ev[2].callback = 0x40590d74;

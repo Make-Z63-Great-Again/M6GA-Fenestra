@@ -296,14 +296,23 @@ static FxZ63Menu2Slot *video_file_choice_slot(FxZ63PortState *owner) {
     return 0;
 }
 
-static FxZ63Menu2Slot *video_file_single_slot(FxZ63PortState *owner) {
+static FxZ63Menu2Slot *video_file_single_slot_at(FxZ63PortState *owner, uint32_t index) {
     if (!owner) return 0;
     FxZ63Menu2Slot *rows[4] = {0};
     uint32_t n = z63_menu2_place_rows(owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE, rows, 4u);
-    for (uint32_t i = 0u; i < n; ++i)
-        if (rows[i]->control != FX_Z63_MENU2_CONTROL_CHOICE || rows[i]->option_count < 2u)
+    uint32_t seen = 0u;
+    for (uint32_t i = 0u; i < n; ++i) {
+        if (rows[i]->control == FX_Z63_MENU2_CONTROL_CHOICE && rows[i]->option_count >= 2u)
+            continue;
+        if (seen == index)
             return rows[i];
+        ++seen;
+    }
     return 0;
+}
+
+static FxZ63Menu2Slot *video_file_single_slot(FxZ63PortState *owner) {
+    return video_file_single_slot_at(owner, 0u);
 }
 
 static FxZ63Menu2Slot *video_tone_slot(FxZ63PortState *owner) {
@@ -352,7 +361,8 @@ static void video_help(FxNativePage *p) {
     uint32_t id = ((const FxNativeRow *)d->rows)[row].word[6];
     FxZ63Menu2Slot *slot = 0;
     if (p->identity == 0x1160002u) {
-        slot = (id == FILE_SINGLE_ID) ? video_file_single_slot(s->owner)
+        slot = (id == FILE_SINGLE_ID) ? video_file_single_slot_at(s->owner, 0u)
+             : (id == FILE_SINGLE_ID2) ? video_file_single_slot_at(s->owner, 1u)
              : (id >= FILE_EXTRA_ID && id < FILE_EXTRA_ID + 3u) ? video_file_choice_slot(s->owner) : 0;
     } else if (p->identity == 0x1170002u && id >= TONE_EXTRA_A) {
         slot = video_tone_slot(s->owner);
@@ -395,11 +405,17 @@ static void video_sync_file_texts(FxZ63Menu *s) {
         for (unsigned i = 0u; i < 3u && i + 1u < choice->option_count; ++i)
             s->files.rows[4u + i].word[0] = ids.option[i + 1u];
     }
-    FxZ63Menu2Slot *single = video_file_single_slot(s->owner);
+    FxZ63Menu2Slot *single = video_file_single_slot_at(s->owner, 0u);
     if (single) {
         FxZ63Menu2Text ids;
         z63_menu2_text_ids(single, &ids);
         s->files.rows[13u].word[0] = ids.title;
+    }
+    FxZ63Menu2Slot *single2 = video_file_single_slot_at(s->owner, 1u);
+    if (single2) {
+        FxZ63Menu2Text ids;
+        z63_menu2_text_ids(single2, &ids);
+        s->files.rows[14u].word[0] = ids.title;
     }
 }
 
@@ -421,10 +437,12 @@ static uint64_t video_file_entry(FxNativePage *p) {
     uint64_t r = VIDEO_FN(0x4058fe68u, uint64_t (*)(FxNativePage *))(p);
     if (s) {
         int grades = video_grades(s->owner);
-        int single = video_single_row(s->owner);
+        int single = video_file_single_slot_at(s->owner, 0u) != 0;
+        int single2 = video_file_single_slot_at(s->owner, 1u) != 0;
         for (unsigned i = 4u; i <= 6u; i++)
             fx_z63_bl_stock_row_state((uintptr_t)p, i, !grades);
         fx_z63_bl_stock_row_state((uintptr_t)p, 13u, !single);
+        fx_z63_bl_stock_row_state((uintptr_t)p, 14u, !single2);
         if (grades && menu_file_type() == 4u) {
             FxZ63Menu2Slot *choice = video_file_choice_slot(s->owner);
             uint32_t grade = video_grade_shown(s->owner, choice);
@@ -461,6 +479,18 @@ static void video_file_pick(FxNativePage **nav) {
         }
     }
     VIDEO_FN(0x403c2c5cu, void (*)(FxNativePage **))(nav);
+}
+
+static void video_file_toggle_pick(FxNativePage **nav) {
+    FxZ63Menu *s = menu_state();
+    if (!s || !nav || *nav != &s->files.page || s->video_fault ||
+        !fx_z63_item51_master(&s->owner->item51) ||
+        atomic_load(&s->owner->record.requested) ||
+        atomic_load(&s->owner->record.bound) || fx_z63_item51_record_busy())
+        return;
+    FxZ63Menu2Slot *slot = video_file_single_slot_at(s->owner, 1u);
+    if (!slot || slot->control != FX_Z63_MENU2_CONTROL_TOGGLE) return;
+    (void)z63_menu2_select(slot);
 }
 
 static uint64_t video_tone_entry(FxNativePage *p) {
@@ -620,10 +650,12 @@ static uint64_t video_file_refresh(FxNativePage *p) {
     video_sync_file_texts(s);
     {
         int grades = video_grades(s->owner);
-        int single = video_single_row(s->owner);
+        int single = video_file_single_slot_at(s->owner, 0u) != 0;
+        int single2 = video_file_single_slot_at(s->owner, 1u) != 0;
         for (unsigned i = 4u; i <= 6u; i++)
             fx_z63_bl_stock_row_state((uintptr_t)p, i, !grades);
         fx_z63_bl_stock_row_state((uintptr_t)p, 13u, !single);
+        fx_z63_bl_stock_row_state((uintptr_t)p, 14u, !single2);
     }
     FxZ63VideoColorView view;
     int view_ok = video_color_view_copy(&view);
@@ -1838,6 +1870,11 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                 uint32_t event = (uint32_t)state->files.actions[i].event & 0xffffu;
                 if (event == 0x2b8u || event == 0x2dbu)
                     state->files.actions[i].callback = (uintptr_t)video_file_pick;
+                uint32_t tevent = (uint32_t)state->files.toggle_events[i].event & 0xffffu;
+                if (tevent == 0x2b8u || tevent == 0x2dbu) {
+                    state->files.toggle_events[i].callback = (uintptr_t)video_file_toggle_pick;
+                    state->files.toggle_events[i].next = VIDEO_FILE;
+                }
             }
             video_bind_moves(&state->files, 0, (uintptr_t)video_move);
             video_bind_moves(&state->tones, 1, (uintptr_t)video_move);

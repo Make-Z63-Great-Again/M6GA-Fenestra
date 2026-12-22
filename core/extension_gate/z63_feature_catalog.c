@@ -243,3 +243,44 @@ const z63_extension_desc_t *z63_feature_catalog(size_t *count)
     }
     return k_catalog;
 }
+
+static int fid_eq(const char *a, const char *b)
+{
+    if (!a || !b) return 0;
+    while (*a && *a == *b) { ++a; ++b; }
+    return *a == *b;
+}
+
+static int fid_starts_with(const char *s, const char *pfx)
+{
+    if (!s || !pfx) return 0;
+    while (*pfx) {
+        if (*s++ != *pfx++) return 0;
+    }
+    return 1;
+}
+
+uint32_t z63_feature_code_for_manifest_id(const char *feature_id)
+{
+    if (!feature_id || !feature_id[0]) return 0u;
+    const char *short_id = fid_starts_with(feature_id, "org.m6ga.")
+        ? (feature_id + 9u) : feature_id;
+    for (size_t i = 0u; i < Z63_FEATURE_CATALOG_COUNT; ++i) {
+        if (fid_eq(k_catalog[i].id, feature_id) ||
+            fid_eq(k_catalog[i].id, short_id))
+            return k_catalog[i].id_code;
+    }
+    /* Historical manifest feature_id aliases that differ from GATE.CFG catalog ids. */
+    static const struct { const char *alias; uint32_t code; } k_aliases[] = {
+        { "blacklevel",   Z63_FEATURE_BLACKLEVEL },
+        { "gyro_sidecar", Z63_FEATURE_GYRO_GCSV },
+        { "nlog_nr",      Z63_FEATURE_NLOG_NR },
+        { "opengate",     Z63_FEATURE_NRAW_OPENGATE },
+        { "pixel_shift",  Z63_FEATURE_PIXEL_SHIFT },
+    };
+    for (size_t i = 0u; i < sizeof(k_aliases) / sizeof(k_aliases[0]); ++i) {
+        if (fid_eq(short_id, k_aliases[i].alias))
+            return k_aliases[i].code;
+    }
+    return 0u;
+}
