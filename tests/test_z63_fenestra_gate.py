@@ -163,7 +163,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             self.assertNotIn("厂", lit, f"stock font missing glyph '厂' in {name}: {lit}")
             literals.append((name, lit))
         self.assertIn(
-            'static const uint16_t back[2][8] = {u"", u""};',
+            'static const uint16_t back[2][2] = {u"", u""};',
             menu_src,
         )
 
@@ -198,21 +198,14 @@ class Z63FenestraGateTests(unittest.TestCase):
             block = menu[menu.index(start):menu.index(end, menu.index(start))]
             return re.findall(r'u"([^"]*)"', block)
 
-        # The table extent follows the last feature code (FEATURE_HELP_TEXT_COUNT),
-        # so anchor on the declaration and not on a dimension literal.
-        labels = literals("static const uint16_t labels[",
-                          "static const uint16_t *ext_feature_help")
-        helps = literals("static const uint16_t help[",
-                         "void fx_z63_menu_text")
+        # Feature labels/help now live in plugins via z63.menu v2; verify only
+        # the Port-owned system menu help strings here.
         main_help = literals("static const uint16_t main_help[10u]",
                              "uint32_t hid =")
-        self.assertTrue(labels and helps and main_help)
-        self.assertTrue(all(len(text) < 16 for text in labels))
-        self.assertTrue(all(len(text) < 32 for text in helps + main_help))
+        self.assertTrue(main_help)
+        self.assertTrue(all(len(text) < 32 for text in main_help))
 
-        rows = labels + [text + suffix for text in labels
-                         for suffix in (": 关闭", ": 關閉")]
-        checked = rows + helps + main_help
+        checked = main_help
 
         hif = Path(os.environ.get("FENESTRA_W1_HIF") or
                    os.environ.get("FENESTRA_Z63_R5_HIF") or

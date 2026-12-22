@@ -1277,16 +1277,6 @@ static uint32_t category_row(FxNativeMenu *menu, const uint16_t *needle) {
     return 0xffffffffu;
 }
 
-static const uint16_t *category_help(FxNativeMenu *menu, const uint16_t *needle) {
-    static const uint16_t empty[] = u"";
-    uint32_t row = category_row(menu, needle);
-    if (row == 0xffffffffu) return empty;
-    const uint16_t *text = 0;
-    uint32_t bytes = 0u;
-    fx_z63_menu_text(1, (int32_t)menu->rows[row].word[1], &text, &bytes);
-    return bytes ? text : empty;
-}
-
 static void native_video_test(void) {
     struct { FxNativeDescriptor d; uint64_t tail[2]; } stock = {0};
     FxNativeRow rows[10] = {0};
@@ -1320,7 +1310,7 @@ static void native_video_test(void) {
         assert((v.rows[i].word[4] & UINT32_C(0x0d)) == UINT32_C(0x0d));
         assert((v.rows[i].word[4] & UINT32_C(0x2210)) == 0u);
     }
-    assert(v.rows[13].word[6] == R3D_NE_FILE);
+    assert(v.rows[13].word[6] == FILE_SINGLE_ID);
     assert(v.events[13] == (uintptr_t)v.actions);
     assert((v.rows[13].word[4] & UINT32_C(0x0d)) == UINT32_C(0x0d));
     for (unsigned i = 0; i < 14; i++) assert(v.rows[i].word[6] != 11837u);
@@ -1333,9 +1323,8 @@ static void native_video_test(void) {
         const FxNativeEvent *e = (const FxNativeEvent *)v.events[i];
         assert(e[2].callback == 123 && e[12].callback == 123);
         assert(e[6].next == ((i >= 3 && i <= 6) || i == 13 ? 0x117u : 0x713u));
-        assert(video_help_id(v.rows[i].word[6], 3469) == ((i >= 4 && i <= 6) ? 3465u+i : 0u));
     }
-    assert(ev[2].callback == 0x40590464 && !video_help_id(PR_HQ, 3469));
+    assert(ev[2].callback == 0x40590464);
     ev[2].callback = 0x40590d74;
     ev[12].callback = 0x40590f50;
     p.identity = 0x1170002u;
@@ -1344,37 +1333,28 @@ static void native_video_test(void) {
     video_build(&v, &p, 101, 102, 3342);
     assert(v.events[0] == events[0] && v.events[4] == (uintptr_t)v.actions);
     assert(v.actions[5].callback == 102 && v.actions[6].callback == 102 && v.actions[11].callback == 102);
-    assert(v.rows[9].word[0] == 3343 && v.rows[12].word[0] == 3344 && v.rows[12].word[6] == HV_LOG3);
+    assert(v.rows[9].word[0] == 3343 && v.rows[12].word[0] == 3344 && v.rows[12].word[6] == TONE_EXTRA_B2);
     video_bind_moves(&v, 1, 124);
     assert(v.actions[2].callback == 124 && v.actions[12].callback == 124);
     assert(v.events[0] == events[0] && ev[2].callback == 0x40590d74);
     for (unsigned i = 9; i < 13; ++i)
-        assert(video_help_id(v.rows[i].word[6], 3469) == 3472u + (i - 9u) % 2u);
-    for (unsigned i = 9; i < 13; ++i)
         assert((v.rows[i].word[4] & UINT32_C(0x0d)) == 0u);
-    assert(strcmp(video_tone_badge(0u, 0, 0u), "SDR") == 0);
-    assert(strcmp(video_tone_badge(1u, 0, 0u), "SDR") == 0);
-    assert(strcmp(video_tone_badge(2u, 0, 0u), "N-Log") == 0);
-    assert(strcmp(video_tone_badge(2u, 1, 0u), "N-Log") == 0);
-    assert(strcmp(video_tone_badge(2u, 1, 1u), "S-Log3") == 0);
-    assert(strcmp(video_tone_badge(2u, 1, 2u), "Log3G10") == 0);
-    assert(strcmp(video_tone_badge(2u, 0, 1u), "N-Log") == 0);
-    assert(video_admit(PR_STD, 9, 2, 1, 0) && video_admit(HV10, 11, 2, 0, 0));
-    assert(video_admit(PR_STD, 10, 4, 1, 0) && video_admit(HV10, 12, 4, 0, 0));
-    assert(!video_admit(PR_STD, 10, 1, 1, 0) && !video_admit(PR_STD, 10, 4, 1, 1));
-    assert(!video_admit(PR_HQ, 9, 0, 1, 0) && !video_admit(HV10, 10, 1, 1, 0));
+    assert(video_admit(FILE_EXTRA_ID, 9, 2, 1, 0) && video_admit(STOCK_HV10, 11, 2, 0, 0));
+    assert(video_admit(FILE_EXTRA_ID, 10, 4, 1, 0) && video_admit(STOCK_HV10, 12, 4, 0, 0));
+    assert(!video_admit(FILE_EXTRA_ID, 10, 1, 1, 0) && !video_admit(FILE_EXTRA_ID, 10, 4, 1, 1));
+    assert(!video_admit(STOCK_PR_HQ, 9, 0, 1, 0) && !video_admit(STOCK_HV10, 10, 1, 1, 0));
     assert(!video_admit(0x3184, 9, 1, 1, 0) && !video_admit(11837, 4, 1, 1, 0));
-    /* RAW file types keep only stock rows: N-RAW 0/1, ProRes RAW 2/3. */
-    assert(video_admit(NRAW_FILE, 0, 1, 1, 0) && video_admit(NRAW_FILE, 1, 1, 1, 0));
-    assert(video_admit(PRORES_RAW_FILE, 2, 1, 1, 0) &&
-           video_admit(PRORES_RAW_FILE, 3, 1, 1, 0));
-    assert(!video_admit(NRAW_FILE, 2, 1, 1, 0) && !video_admit(NRAW_FILE, 9, 1, 1, 0));
-    assert(!video_admit(PRORES_RAW_FILE, 0, 1, 1, 0) &&
-           !video_admit(PRORES_RAW_FILE, 10, 1, 1, 0));
-    assert(!video_admit(NRAW_FILE, 0, 1, 1, 1));
-    assert(video_admit(R3D_NE_FILE, 0, 1, 0, 0) &&
-           !video_admit(R3D_NE_FILE, 1, 1, 0, 0) &&
-           !video_admit(R3D_NE_FILE, 0, 1, 0, 1));
+    /* RAW file types keep only stock rows: 0x3184 -> 0/1, 0x3185 -> 2/3. */
+    assert(video_admit(STOCK_RAW_A, 0, 1, 1, 0) && video_admit(STOCK_RAW_A, 1, 1, 1, 0));
+    assert(video_admit(STOCK_RAW_B, 2, 1, 1, 0) &&
+           video_admit(STOCK_RAW_B, 3, 1, 1, 0));
+    assert(!video_admit(STOCK_RAW_A, 2, 1, 1, 0) && !video_admit(STOCK_RAW_A, 9, 1, 1, 0));
+    assert(!video_admit(STOCK_RAW_B, 0, 1, 1, 0) &&
+           !video_admit(STOCK_RAW_B, 10, 1, 1, 0));
+    assert(!video_admit(STOCK_RAW_A, 0, 1, 1, 1));
+    assert(video_admit(FILE_SINGLE_ID, 0, 1, 0, 0) &&
+           !video_admit(FILE_SINGLE_ID, 1, 1, 0, 0) &&
+           !video_admit(FILE_SINGLE_ID, 0, 1, 0, 1));
 }
 
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
@@ -1589,39 +1569,25 @@ int main(void) {
     FxNativePage *fen_page = fx_z63_menu_page(2u, 0x7000u);
     assert(fen_page != &g_setup_page);
     FxNativeDescriptor *fen_desc = (FxNativeDescriptor *)(uintptr_t)fen_page->descriptor;
-    assert(fen_desc->count == 8u); /* Switch, Status, Thermal, 4 categories, Restore */
+    assert(fen_desc->count == 8u); /* Switch, Status, DevMode, 4 categories, Restore */
     const uint16_t *txt = 0;
     uint32_t txt_bytes = 0u;
     FxNativeRow *fen_rows = (FxNativeRow *)(uintptr_t)fen_desc->rows;
-    assert(fen_rows[2].word[6] == 0x7ff9u && fen_rows[2].word[0] == 3480u);
-    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_THERMAL_STOP));
+    assert(fen_rows[2].word[6] == 0x7ff9u && fen_rows[2].word[0] == DEV_MODE_TEXT);
     fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 默认"));
-    FxNativeMenu *thermal_menu = (FxNativeMenu *)fen_page;
-    assert(row_select_cb(thermal_menu, 2u)(0) == 1u);
-    fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 仅预警"));
-    assert(fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_THERMAL_STOP) == 1);
-    assert(fx_z63_item51_thermal_policy(&state1) == FX_Z63_THERMAL_POLICY_WARN_ONLY);
-    assert(row_select_cb(thermal_menu, 2u)(0) == 1u);
-    fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 安全停录"));
-    assert(fx_z63_item51_thermal_policy(&state1) == FX_Z63_THERMAL_POLICY_SAFE_STOP);
-    assert(row_select_cb(thermal_menu, 2u)(0) == 1u);
-    fx_z63_menu_text(1, (int32_t)fen_rows[2].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 默认"));
-    assert(fx_z63_item51_thermal_policy(&state1) == FX_Z63_THERMAL_POLICY_STOCK);
-    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_THERMAL_STOP));
+    assert(u16_eq(txt, u"开发者模式: 关闭"));
+    /* With 0 plugins declared, all four Extensions category pages are empty. */
+    {
+        extern void fx_z63_menu_cat_stats(const FxZ63PortState *, uint32_t[4], uint32_t[4]);
+        uint32_t cat[4] = {99u, 99u, 99u, 99u}, decl[4] = {99u, 99u, 99u, 99u};
+        fx_z63_menu_cat_stats(&state1, cat, decl);
+        for (int ci = 0; ci < 4; ++ci)
+            assert(cat[ci] == 0u && decl[ci] == 0u);
+    }
     fx_z63_menu_text(1, 3474, &txt, &txt_bytes);
     assert(u16_eq(txt, u"stock"));
     fx_z63_menu_text(1, 3481, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"stock"));
-    fx_z63_menu_text(1, 3669, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"R3D NE"));
-    fx_z63_menu_text(1, 3480, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 默认"));
-    fx_z63_menu_text(9, 3480, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高码率温控: 默认"));
+    assert(u16_eq(txt, u"开发者模式: 关闭"));
     fx_z63_menu_text(1, (int32_t)fen_rows[3].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"照片功能 >"));
     fx_z63_menu_text(1, (int32_t)fen_rows[4].word[0], &txt, &txt_bytes);
@@ -1631,10 +1597,13 @@ int main(void) {
     fx_z63_menu_text(1, (int32_t)fen_rows[6].word[0], &txt, &txt_bytes);
     assert(u16_eq(txt, u"系统与调试 >"));
     static const uint16_t *const main_help[] = {
-        u"关闭会隐藏扩展并恢复默认行为", u"显示启用数量、失败项和字体状态",
-        u"高码率温控：默认、预警或停录",
-        u"管理RAW预存、照片画幅和曝光增强", u"管理视频编码、Log、LUT与反挤压",
-        u"管理AF主体识别与AI模型切换", u"管理快门声、开发者模式与中文字体",
+        u"关闭会隐藏扩展并恢复默认行为",
+        u"显示当前声明的行数与字体状态",
+        u"允许电脑调试连接并读写卡上文件",
+        u"已加载的照片类插件开关",
+        u"已加载的视频类插件开关",
+        u"已加载的对焦类插件开关",
+        u"已加载的系统类插件开关",
         u"关闭全部扩展并恢复默认设置",
     };
     for (uint32_t i = 0u; i < sizeof(main_help) / sizeof(main_help[0]); ++i) {
@@ -1642,81 +1611,45 @@ int main(void) {
         assert(txt_bytes && u16_eq(txt, main_help[i]));
     }
 
-    FxNativePage *photo_page = fx_z63_menu_page(2u, 0x7014u);
-    FxNativePage *video_cat_page = fx_z63_menu_page(2u, 0x7015u);
-    FxNativePage *focus_page = fx_z63_menu_page(2u, 0x7016u);
-    FxNativePage *system_page = fx_z63_menu_page(2u, 0x7017u);
-    assert(photo_page && photo_page != &g_setup_page);
-    assert(video_cat_page && video_cat_page != &g_setup_page);
-    assert(focus_page && focus_page != &g_setup_page);
-    assert(system_page && system_page != &g_setup_page);
-    /* V4 keeps dedicated submenu entries off the category switch pages.
-     * Dehaze is a visible default-off switch; no C2.01 Haze kernel is linked,
-     * so enabling it fails closed and the switch stays off. */
-    assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 3u);
-    assert(category_row((FxNativeMenu *)photo_page, u"去雾") != 0xffffffffu);
+    /* With zero plugins declared, all four Extensions category pages are empty. */
+    assert(fx_z63_menu_page(2u, 0x7014u) == 0);
+    assert(fx_z63_menu_page(2u, 0x7015u) == 0);
+    assert(fx_z63_menu_page(2u, 0x7016u) == 0);
+    assert(fx_z63_menu_page(2u, 0x7017u) == 0);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
-    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 13u);
-    FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;
-    uint32_t og_row = category_row(video_cat, u"N-RAW Open Gate");
-    assert(og_row != 0xffffffffu);
-    assert(row_select_cb(video_cat, og_row)(0) == 1u);
-    assert(fx_z63_item51_opengate_available(&state1, 6u));
-    assert(row_select_cb(video_cat, og_row)(0) == 1u);
-    assert(!fx_z63_item51_opengate_available(&state1, 6u));
-    assert(((FxNativeDescriptor *)(uintptr_t)focus_page->descriptor)->count == 2u);
-    /* Battery guard, config menu, developer mode, safe format, 2 stock rows. */
-    assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 6u);
-    assert(category_row((FxNativeMenu *)system_page, u"格卡保护") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)photo_page, u"RAW 画质") == 0xffffffffu);
-    assert(category_row((FxNativeMenu *)photo_page, u"像素位移合成") == 0xffffffffu);
-    assert(category_row((FxNativeMenu *)photo_page, u"高速连拍 RAW") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)photo_page, u"照片画幅与格式") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)video_cat_page, u"R3D NE 录制") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)video_cat_page, u"H.265 码率") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)video_cat_page, u"自定义 3D LUT") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)focus_page, u"单点 AF 主体叠加") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)system_page, u"自定义快门声") == 0xffffffffu);
-    assert(category_row((FxNativeMenu *)system_page, u"开发者模式") != 0xffffffffu);
     {
-        FxNativeMenu *sys_menu = (FxNativeMenu *)system_page;
-        assert(category_row(sys_menu, u"卡写入 Card write") == 0xffffffffu);
-        uint32_t dbg_row = category_row(sys_menu, u"开发者模式");
-        assert(dbg_row != 0xffffffffu);
-        /* Default OFF; one toggle opens the debug bridge and card write. */
+        FxNativeMenu *main_menu = (FxNativeMenu *)fen_page;
+        /* Developer Mode lives on the Port main page (row 2), default OFF; one
+         * toggle opens both the debug bridge and card write. */
         assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
         assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
-        assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
+        assert(row_select_cb(main_menu, 2u)(0) == 1u);
         assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
         assert(fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
         assert(state1.debug.write_enabled == 1u);
-        assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
+        assert(row_select_cb(main_menu, 2u)(0) == 1u);
         assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
         assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
         assert(state1.debug.write_enabled == 0u);
         /* Fail closed when the PTP preimage is not ready: arm refused + rolled back. */
         atomic_store(&state1.ptp_ready, 0u);
-        assert(row_select_cb(sys_menu, dbg_row)(0) == 0u);
+        assert(row_select_cb(main_menu, 2u)(0) == 0u);
         assert(!fx_z63_fenestra_feature_allowed(&state1, "debug_bridge"));
         assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
         assert(state1.debug.write_enabled == 0u);
         assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
         atomic_store(&state1.ptp_ready, 1u);
-        assert(row_select_cb(sys_menu, dbg_row)(0) == 1u);
+        assert(row_select_cb(main_menu, 2u)(0) == 1u);
         assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
         assert(fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_CARD_WRITE));
         assert(state1.debug.write_enabled == 1u);
-        /* Power-off must not hang on a bridge stuck in the card driver: with
-         * debug_lock held forever the revoke still returns and closes PTP. */
+        /* Power-off must not hang on a bridge stuck in the card driver. */
         atomic_store(&state1.debug_lock, 1u);
         fx_z63_debug_shutdown(&state1);
         assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
         assert(state1.debug.attached == 0u && state1.debug_token == 0u);
-        assert(atomic_load(&state1.debug_lock) == 1u); /* the stuck holder keeps it */
+        assert(atomic_load(&state1.debug_lock) == 1u);
         atomic_store(&state1.debug_lock, 0u);
-        /* Stored feature is still ON (shutdown only revoked the runtime). With
-         * the lock free, an explicit off then on re-arms through the ordinary
-         * path, and a locked shutdown revokes and frees the lock. */
         assert(fx_z63_fenestra_feature_allowed(&state1, "debug_bridge"));
         assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                                 Z63_FEATURE_DEBUG_BRIDGE, 0) == Z63_GATE_OK);
@@ -1726,41 +1659,15 @@ int main(void) {
         fx_z63_debug_shutdown(&state1);
         assert(state1.debug.enabled == 0u && atomic_load(&state1.ptp.enabled) == 0u);
         assert(atomic_load(&state1.debug_lock) == 0u);
-        /* Back to the state this block started from: stored ON, runtime ON. */
         assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                                 Z63_FEATURE_DEBUG_BRIDGE, 0) == Z63_GATE_OK);
         assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                                 Z63_FEATURE_DEBUG_BRIDGE, 1) == Z63_GATE_OK);
         assert(state1.debug.enabled == 1u && atomic_load(&state1.ptp.enabled) == 1u);
-        /* Shutdown also revoked the runtime card-write grant; Developer Mode
-         * restores it together with the bridge: an already-enabled bit is a
-         * no-op, so the stored bit goes off and back on to re-arm. */
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CARD_WRITE, 0) == Z63_GATE_OK);
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_CARD_WRITE, 1) == Z63_GATE_OK);
         assert(state1.debug.write_enabled == 1u);
     }
-    assert(category_row((FxNativeMenu *)focus_page, u"AI 对焦模型") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)system_page, u"开发者模式") != 0xffffffffu);
-    assert(category_row((FxNativeMenu *)system_page, u"MiSans 中文字体") != 0xffffffffu);
-    struct { FxNativePage *page; const uint16_t *label; const uint16_t *help; } help_rows[] = {
-    { photo_page, u"高速连拍 RAW", u"C15-C120可选RAW/RAW+JPEG" },
-        { photo_page, u"照片画幅与格式", u"当前仍用默认画幅和格式，不新增" },
-        { video_cat_page, u"H.265 码率", u"码率越低文件越小，按需选档" },
-        { video_cat_page, u"N-RAW 画质", u"N-RAW录制档位越高码流越大" },
-        { video_cat_page, u"ProRes 422 档位",
-          u"ProRes 422录制可选HQ/422/LT/Proxy" },
-        { video_cat_page, u"N-Log 高 ISO 降噪", u"高感光度拍摄时选择降噪档位" },
-        { video_cat_page, u"Log 格式", u"录制视频可选N-Log/S-Log3/Log3G10" },
-        { video_cat_page, u"Log 监看辅助", u"Log拍摄时屏幕按正常色彩监看" },
-        { video_cat_page, u"变形反挤压监看", u"变形镜头时按倍率还原屏幕监看" },
-        { video_cat_page, u"自定义 3D LUT", u"用卡上LUT给视频监看或录制套色" },
-        { focus_page, u"AI 对焦模型", u"对焦时可切默认或鸟类AI模型" },
-        { system_page, u"开发者模式", u"允许电脑调试连接并修改卡上FENESTRA文件" },
-        { system_page, u"MiSans 中文字体", u"菜单用MiSans显示，关闭恢复默认" },
-    };
-    for (uint32_t i = 0u; i < sizeof(help_rows) / sizeof(help_rows[0]); ++i)
-        assert(u16_eq(category_help((FxNativeMenu *)help_rows[i].page,
-                                    help_rows[i].label), help_rows[i].help));
     assert(fx_z63_menu_page(2u, FX_Z63_PHOTO_SDR_PAGE) == 0);
 
     FxNativeDescriptor *setup_desc = (FxNativeDescriptor *)(uintptr_t)g_setup_page.descriptor;
@@ -1772,9 +1679,7 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"扩展功能 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    /* R3D NE, safe_format, dehaze and Open Gate add default-off visible rows. */
-    /* One Developer Mode switch replaces the separate bridge and card write rows. */
-    assert(u16_eq(txt, u"状态: 已启用 11/24 已存0m"));
+    assert(u16_eq(txt, u"状态: 已加载 0"));
     /* Dehaze policy lives in its WLM; the Port gate only tracks the switch. */
     assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                              Z63_FEATURE_DEHAZE, 1) == Z63_GATE_OK);
@@ -1785,7 +1690,7 @@ int main(void) {
     fx_z63_menu_text(1, 3288, &txt, &txt_bytes);
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"单点 AF 主体叠加: 关闭"));
+    assert(txt_bytes == 0u);
     assert(vcl_attach());
     FxZ63VideoColorView vcl_view;
     memset(&vcl_view, 0, sizeof(vcl_view));
@@ -1800,34 +1705,33 @@ int main(void) {
     vcl_view.va_mode = FX_Z63_VIEW_ASSIST_ON;
     vcl_view.va_selected = 1u;
     assert(vcl_publish(&vcl_view));
+    /* Hardcoded feature labels and help strings are gone from the Port. */
     fx_z63_menu_text(1, 3338, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Log 格式: Log3G10"));
+    assert(txt_bytes == 0u);
     fx_z63_menu_text(1, 3339, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Log 格式"));
+    assert(txt_bytes == 0u);
     fx_z63_menu_text(1, 3340, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高 ISO 降噪"));
+    assert(txt_bytes == 0u);
     fx_z63_menu_text(1, 3341, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Log 监看辅助"));
-    const uint16_t *help[] = {u"画质与文件大小均衡。", u"码率较低，文件较小。", u"低码率，适合代理剪辑。",
-                              u"后期调色时选用 S-Log3。", u"后期调色时选用 Log3G10。"};
+    assert(txt_bytes == 0u);
     for (int i = 0; i < 5; ++i) {
         fx_z63_menu_text(1, 3469 + i, &txt, &txt_bytes);
-        assert(txt_bytes && u16_eq(txt, help[i]));
+        assert(txt_bytes == 0u);
     }
     fx_z63_menu_text(1, 3343, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"S-Log3"));
+    assert(txt_bytes == 0u);
     fx_z63_menu_text(1, 3345, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"高"));
+    assert(txt_bytes == 0u);
     fx_z63_menu_text(1, 3346, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ 标准"));
+    assert(txt_bytes == 0u);
     fx_z63_menu_text(1, 3350, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ 开启"));
+    assert(txt_bytes == 0u);
 
-    /* Native Video page & row labels 3290-3292, 3338 must resolve even when Setup descriptor is inactive! */
+    /* Native Video page stays untouched until a plugin declares a native video row. */
     uintptr_t saved_setup_desc = g_setup_page.descriptor;
     g_setup_page.descriptor = (uintptr_t)&g_stock_desc;
     FxNativePage *vid_page = fx_z63_menu_page(2u, 0x010au);
-    assert(vid_page && vid_page != &g_video_page);
+    assert(vid_page == &g_video_page);
     const FxNativeDescriptor *vid_desc = (const FxNativeDescriptor *)(uintptr_t)vid_page->descriptor;
     assert(vid_desc->count == FX_Z63_VIDEO_STOCK_ROWS);
     const FxNativeRow *vrows = (const FxNativeRow *)(uintptr_t)vid_desc->rows;
@@ -1835,13 +1739,12 @@ int main(void) {
     assert(vrows[10].word[0] == g_video_rows[10].word[0]);
     assert(!fx_z63_menu_page(2u, 0x7007u) && !fx_z63_menu_page(2u, 0x700au));
     fx_z63_menu_text(1, 3305, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"ProRes 422 LT 10位 (MOV)"));
+    assert(txt_bytes == 0u);
     fx_z63_menu_text(1, 3344, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ Log3G10"));
-    /* Log labels follow the codec-specific tone interlock. */
+    assert(txt_bytes == 0u);
+    /* Without a declared NATIVE_VIDEO_TONE row, stock tone badges stay "stock". */
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
     assert(u16_eq(txt, u"stock"));
-    /* Both custom Logs ride the N-Log carrier; a stray tone 3 is not theirs. */
     g_tone_h265 = FX_Z63_LOG_TONE_LOG3G10;
     fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
     assert(u16_eq(txt, u"stock"));
@@ -1851,7 +1754,7 @@ int main(void) {
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
     assert(u16_eq(txt, u"stock"));
     fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"S-Log3"));
+    assert(u16_eq(txt, u"stock"));
     g_tone_prores = FX_Z63_LOG_TONE_SDR;
     g_tone_h265 = FX_Z63_LOG_TONE_HLG;
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
@@ -1881,7 +1784,40 @@ int main(void) {
     assert(txt_bytes == 0u);
     g_setup_page.descriptor = saved_setup_desc;
 
-    /* LUT pages live under 0x117 only. */
+    /* LUT & VA pages appear once the color plugin declares its tone and assist rows. */
+    uint32_t vcl_tone_handle = 0u, vcl_va_handle = 0u;
+    {
+        FxPlatformOwner vcl_row_owner = {0};
+        vcl_row_owner.owner = 0x56434c01u;
+        FxZ63Menu2Row tone_decl = {0};
+        tone_decl.size = (uint32_t)sizeof(tone_decl);
+        tone_decl.version = FX_Z63_MENU2_VERSION;
+        strcpy(tone_decl.id, "videocol.log");
+        tone_decl.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE;
+        tone_decl.control = FX_Z63_MENU2_CONTROL_CHOICE;
+        tone_decl.order = 10;
+        memcpy(tone_decl.title_zh, u"Log", sizeof(u"Log"));
+        memcpy(tone_decl.title_en, u"Log", sizeof(u"Log"));
+        memcpy(tone_decl.options[0], u"N-Log", sizeof(u"N-Log"));
+        memcpy(tone_decl.options[1], u"S-Log3", sizeof(u"S-Log3"));
+        memcpy(tone_decl.options[2], u"Log3G10", sizeof(u"Log3G10"));
+        tone_decl.option_count = 3u;
+        tone_decl.value = 1u;
+        tone_decl.visible = 1u;
+        tone_decl.enabled = 1u;
+        assert(z63_menu2_register(&state1, &tone_decl, &vcl_row_owner, 0x56434c01u, &vcl_tone_handle) == FX_OK);
+        FxZ63Menu2Row va_decl = tone_decl;
+        strcpy(va_decl.id, "videocol.va");
+        va_decl.place = FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST;
+        va_decl.option_count = 4u;
+        memset(va_decl.options, 0, sizeof(va_decl.options));
+        memcpy(va_decl.options[0], u"关闭", sizeof(u"关闭"));
+        memcpy(va_decl.options[1], u"仅监看", sizeof(u"仅监看"));
+        memcpy(va_decl.options[2], u"仅录制", sizeof(u"仅录制"));
+        memcpy(va_decl.options[3], u"监看+录制", sizeof(u"监看+录制"));
+        va_decl.value = 3u;
+        assert(z63_menu2_register(&state1, &va_decl, &vcl_row_owner, 0x56434c01u, &vcl_va_handle) == FX_OK);
+    }
     FxNativePage *lut_page = fx_z63_menu_page(2u, 0x7019u);
     FxNativePage *lut_settings = fx_z63_menu_page(2u, 0x701bu);
     assert(lut_page && lut_settings);
@@ -1908,7 +1844,9 @@ int main(void) {
     const FxNativeRow *va_rows = (const FxNativeRow *)(uintptr_t)va_desc->rows;
     assert(va_rows[0].word[6] == 0x7e50u && va_rows[1].word[6] == 0x7e51u &&
            va_rows[2].word[6] == 0x7e52u && va_rows[3].word[6] == 0x7e53u);
-    assert(va_rows[0].word[0] == 3497u && va_rows[3].word[0] == 3500u);
+    /* VA option rows come from the plugin's declared menu2 text IDs, not 3497..3500. */
+    assert(va_rows[0].word[0] >= 3670u &&
+           va_rows[3].word[0] == va_rows[0].word[0] + 3u);
     const uint16_t *lut_a = 0;
     const uint16_t *lut_b = 0;
     uint32_t dyn_bytes = 0u;
@@ -1918,7 +1856,7 @@ int main(void) {
     assert(u16_eq(txt, u"3D LUT: 关闭"));
     lut_a = txt;
     fx_z63_menu_text(1, 3483, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Log 还原 LUT"));
+    assert(u16_eq(txt, u"3D LUT"));
     fx_z63_menu_text(1, 3485, &txt, &txt_bytes);
     lut_b = txt;
     assert(lut_a != lut_b);
@@ -1939,11 +1877,11 @@ int main(void) {
     fx_z63_menu_text(1, 3491, &txt, &txt_bytes);
     assert(u16_eq(txt, u"✓ 100%"));
     fx_z63_menu_text(1, 3496, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Log 直通 LUT"));
+    assert(u16_eq(txt, u"直通 LUT"));
     fx_z63_menu_text(1, 3497, &txt, &txt_bytes);
     assert(u16_eq(txt, u"关闭"));
     fx_z63_menu_text(1, 3500, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ 监看加烧录"));
+    assert(u16_eq(txt, u"✓ 监看+录制"));
     FxNativeMenu *va_menu = (FxNativeMenu *)va_page;
     assert(row_select_cb(va_menu, 0u)(0) == 1u);
     assert(vcl_take_route(FX_Z63_VA_MODE_OFF));
@@ -1965,34 +1903,17 @@ int main(void) {
     FxNativeRow *video_rows = (FxNativeRow *)(uintptr_t)video_desc->rows;
     assert(video_rows[9].word[6] == FX_Z63_VIDEO_NRAW_STOCK_ROW_ID);
     assert(video_rows[10].word[0] == g_video_rows[10].word[0]);
-    FxNativeMenu *video_cat_menu = (FxNativeMenu *)video_cat_page;
-    uint32_t h265_row = category_row(video_cat_menu, u"H.265 码率");
-    assert(h265_row != 0xffffffffu);
-
-    /* Video interlock: visible ProRes/Log toggles, default-off R3D NE and LUT,
-     * and SDK bindings that follow the same gate. */
+    /* Video interlock: gate-controlled features (driven directly via gate API,
+     * since menu rows are strictly plugin-declared via z63.menu v2). */
     {
-        uint32_t prores_row = category_row(video_cat_menu, u"ProRes 422 档位");
-        uint32_t log_row = category_row(video_cat_menu, u"Log 格式");
-        uint32_t r3d_row = category_row(video_cat_menu, u"R3D NE 录制");
-        assert(prores_row != 0xffffffffu && log_row != 0xffffffffu);
-        assert(category_row(video_cat_menu, u"Log 监看辅助") != 0xffffffffu);
-        assert(r3d_row != 0xffffffffu);
-        assert(category_row(video_cat_menu, u"Log/View Assist") == 0xffffffffu);
-        fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[r3d_row].word[0],
-                         &txt, &txt_bytes);
-        assert(u16_eq(txt, u"R3D NE 录制: 关闭"));
         /* Verify pre-APP_READY toggle defers R3D patch install until APP_READY. */
         atomic_store(&state1.app_ready, 0u);
-        assert(row_select_cb(video_cat_menu, r3d_row)(0) == 1u);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 1) == Z63_GATE_OK);
         assert(atomic_load(&state1.r3d_pending) == 1u);
         assert(atomic_load(&state1.r3d_written) == 0u);
         assert(fx_z63_fenestra_feature_allowed(&state1, "r3d_ne") == 1);
         assert(z63_fenestra_adapter_feature_enabled(&state1.fenestra_adapter,
                                                     Z63_FEATURE_R3D_NE) == 1);
-        fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[r3d_row].word[0],
-                         &txt, &txt_bytes);
-        assert(u16_eq(txt, u"R3D NE 录制: 开启"));
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIDEO_COLOR_LUT, 1) ==
                Z63_GATE_OK);
         assert(fx_z63_fenestra_feature_allowed(&state1, "video_color_lut") == 1);
@@ -2000,7 +1921,7 @@ int main(void) {
                                                     Z63_FEATURE_VIDEO_COLOR_LUT) == 1);
         /* Verify pre-APP_READY toggle defers R3D patch install until APP_READY. */
         atomic_store(&state1.app_ready, 0u);
-        assert(row_select_cb(video_cat_menu, r3d_row)(0) == 1u);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 0) == Z63_GATE_OK);
         assert(atomic_load(&state1.r3d_pending) == 0u);
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIDEO_COLOR_LUT, 0) ==
                Z63_GATE_OK);
@@ -2098,26 +2019,20 @@ int main(void) {
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 0) ==
                Z63_GATE_OK);
 
-        fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[prores_row].word[0],
-                         &txt, &txt_bytes);
-        assert(u16_eq(txt, u"ProRes 422 档位: 开启"));
         uint32_t restores = g_prores_restore_calls;
-        assert(row_select_cb(video_cat_menu, prores_row)(0) == 1u);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);
         assert(fx_z63_fenestra_feature_allowed(&state1, "prores_ctrl") == 0);
         assert(g_prores_restore_calls > restores);
-        fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[prores_row].word[0],
-                         &txt, &txt_bytes);
-        assert(u16_eq(txt, u"ProRes 422 档位: 关闭"));
-        assert(row_select_cb(video_cat_menu, prores_row)(0) == 1u);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
         assert(fx_z63_fenestra_feature_allowed(&state1, "prores_ctrl") == 1);
 
         uint32_t item_value = 0u;
         assert(fx_z63_item51_log_type(&state1, &item_value) == 1 &&
                item_value == FX_Z63_LOG_LOG3G10);
-        assert(row_select_cb(video_cat_menu, log_row)(0) == 1u);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 0) == Z63_GATE_OK);
         assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 0);
         assert(fx_z63_item51_log_type(&state1, &item_value) == 0);
-        assert(row_select_cb(video_cat_menu, log_row)(0) == 1u);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
         assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 1);
         assert(fx_z63_item51_log_type(&state1, &item_value) == 0);
 
@@ -2140,14 +2055,14 @@ int main(void) {
                                      prores, &owner, 1u, &cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      session, &owner, 1u, &cookie, 0, 0) == FX_OK);
-        assert(row_select_cb(video_cat_menu, prores_row)(0) == 1u);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      prores, &owner, 2u, &cookie, 0, 0) == FX_CAPABILITY);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      session, &owner, 2u, &cookie, 0, 0) == FX_CAPABILITY);
-        assert(row_select_cb(video_cat_menu, prores_row)(0) == 1u);
+        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
     }
-    assert(row_select_cb(video_cat_menu, h265_row)(0) == 1u);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 0);
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
@@ -2155,8 +2070,6 @@ int main(void) {
     video_rows = (FxNativeRow *)(uintptr_t)video_desc->rows;
     assert(video_rows[9].word[6] == FX_Z63_VIDEO_NRAW_STOCK_ROW_ID);
     assert(video_rows[10].word[0] == g_video_rows[10].word[0]);
-    fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[h265_row].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"H.265 码率: 关闭"));
     {
         static FxZ63PortState state_mask;
         memset(&state_mask, 0, sizeof(state_mask));
@@ -2169,7 +2082,7 @@ int main(void) {
         assert(fx_z63_fenestra_feature_allowed(&state_mask, "nraw_tier") == 1);
         g_port = &state1;
     }
-    assert(row_select_cb(video_cat_menu, h265_row)(0) == 1u);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 1);
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
@@ -2183,6 +2096,8 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NLOG_NR, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 0) == Z63_GATE_OK);
+    assert(z63_menu2_unregister(&state1, vcl_tone_handle) == FX_OK);
+    assert(z63_menu2_unregister(&state1, vcl_va_handle) == FX_OK);
     assert(fx_z63_menu_page(2u, 0x10au) == fx_z63_page_original(2u, 0x10au));
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     assert(fx_z63_menu_page(2u, 0x7006u) == 0);
@@ -2213,7 +2128,27 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NLOG_NR, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 1) == Z63_GATE_OK);
-    assert(fx_z63_menu_page(2u, 0x10au) != fx_z63_page_original(2u, 0x10au));
+    /* Gate bits alone never alter the stock Video page; a plugin declaration does. */
+    assert(fx_z63_menu_page(2u, 0x10au) == fx_z63_page_original(2u, 0x10au));
+    {
+        FxPlatformOwner h265_owner = {0};
+        h265_owner.owner = 0x48323635u;
+        FxZ63Menu2Row h265_decl = {0};
+        h265_decl.size = (uint32_t)sizeof(h265_decl);
+        h265_decl.version = FX_Z63_MENU2_VERSION;
+        strcpy(h265_decl.id, "h265q.mode");
+        h265_decl.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
+        h265_decl.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        h265_decl.order = 10;
+        memcpy(h265_decl.title_zh, u"H.265", sizeof(u"H.265"));
+        memcpy(h265_decl.title_en, u"H.265", sizeof(u"H.265"));
+        h265_decl.visible = 1u;
+        h265_decl.enabled = 1u;
+        uint32_t h265_h = 0u;
+        assert(z63_menu2_register(&state1, &h265_decl, &h265_owner, 0x48323635u, &h265_h) == FX_OK);
+        assert(fx_z63_menu_page(2u, 0x10au) != fx_z63_page_original(2u, 0x10au));
+        assert(z63_menu2_unregister(&state1, h265_h) == FX_OK);
+    }
     {
         const FxPlatform *platform = fx_z63_sdk_platform();
         const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
@@ -2232,9 +2167,35 @@ int main(void) {
                 ((const FxNativeDescriptor *)(uintptr_t)
                     fx_z63_menu_page(2u, 0x193u)->descriptor)->rows)[29].word[0] ==
            UINT32_C(0x448));
+    /* Monitor row 29 stays stock until a plugin declares NATIVE_MONITOR_ROW. */
+    FxNativePage *stock_mon = fx_z63_menu_page(2u, 0x193u);
+    assert(((const FxNativeRow *)(uintptr_t)
+                ((const FxNativeDescriptor *)(uintptr_t)stock_mon->descriptor)->rows)[29].word[0] ==
+           UINT32_C(0x448));
+    /* Without a declaring plugin, even blacklevel policy alone does not claim row 29. */
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_BLACKLEVEL, 1) ==
            Z63_GATE_OK);
     fixture_install_blacklevel_policy(&state1);
+    assert(((const FxNativeRow *)(uintptr_t)
+                ((const FxNativeDescriptor *)(uintptr_t)
+                    fx_z63_menu_page(2u, 0x193u)->descriptor)->rows)[29].word[0] ==
+           UINT32_C(0x448));
+    /* Declare NATIVE_MONITOR_ROW via menu2 so the plugin owns row 29. */
+    FxZ63Menu2Row bl_decl = {0};
+    bl_decl.size = (uint32_t)sizeof(bl_decl);
+    bl_decl.version = FX_Z63_MENU2_VERSION;
+    strcpy(bl_decl.id, "blacklvl.stills");
+    bl_decl.place = FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW;
+    bl_decl.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    bl_decl.order = 10;
+    memcpy(bl_decl.title_zh, u"静态照片黑电平", sizeof(u"静态照片黑电平"));
+    memcpy(bl_decl.title_en, u"Black level", sizeof(u"Black level"));
+    bl_decl.visible = 1u;
+    bl_decl.enabled = 1u;
+    uint32_t bl_decl_handle = 0u;
+    FxPlatformOwner bl_owner = {0};
+    bl_owner.owner = 0x424c0001u;
+    assert(z63_menu2_register(&state1, &bl_decl, &bl_owner, 0x424c0001u, &bl_decl_handle) == FX_OK);
     FxNativePage *custom = fx_z63_menu_page(2u, 0x193u);
     assert(custom != 0 && custom != &g_monitor_page);
     FxNativeDescriptor *custom_desc = (FxNativeDescriptor *)(uintptr_t)custom->descriptor;
@@ -2263,18 +2224,15 @@ int main(void) {
     assert(bl_desc->count == 2u);
     const FxNativeRow *bl_rows = (const FxNativeRow *)(uintptr_t)bl_desc->rows;
     fx_z63_menu_text(1, (int32_t)bl_rows[0].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ 关闭"));
+    assert(txt_bytes > 0u);
     const FxNativeEvent *bl_events =
         (const FxNativeEvent *)((const uintptr_t *)(uintptr_t)bl_desc->events)[1];
     uint32_t (*pick_on)(void *) = (uint32_t (*)(void *))(uintptr_t)bl_events[0].callback;
     assert(pick_on(0) == 1u);
     assert(fx_z63_item51_blacklevel_stills(&state1) == 1u);
-    fx_z63_menu_text(1, (int32_t)custom_rows[29].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"静态照片黑电平: 开启"));
-    fx_z63_menu_text(1, (int32_t)bl_rows[0].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"关闭"));
     fx_z63_menu_text(1, (int32_t)bl_rows[1].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ 开启"));
+    assert(txt_bytes > 0u);
+    assert(z63_menu2_unregister(&state1, bl_decl_handle) == FX_OK);
     g_row_state_calls = 0u;
     assert(fx_z63_bl_menu_row_show((uint64_t)(uintptr_t)custom, 29u, 1u) == 0u);
     assert(g_row_state_calls == 1u && g_row_state_last == 0u);
@@ -2573,7 +2531,7 @@ int main(void) {
     fx_z63_ptp_probe(&state3);
     assert(fx_z63_fenestra_gate_boot(&state3) == Z63_GATE_OK);
     FxNativePage *direct_vid = fx_z63_menu_page(2u, 0x010au);
-    assert(direct_vid && direct_vid != &g_video_page);
+    assert(direct_vid == &g_video_page);
     fx_z63_menu_text(1, 3290, &txt, &txt_bytes);
     assert(txt_bytes == 0u);
     fx_z63_menu_text(1, 3292, &txt, &txt_bytes);
@@ -3098,7 +3056,7 @@ int main(void) {
         req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_PLACE_INFO;
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert((uint32_t)rep.value[0] == 0x3feu); /* places 1..9 */
+        assert((uint32_t)rep.value[0] == 0x1ffeu); /* places 1..12 */
 
         /* Build a toggle row by value: UTF-16LE, NUL terminated, zero padded. */
         FxZ63Menu2Row row;
@@ -3172,18 +3130,18 @@ int main(void) {
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_STATE);
 
-        /* The row appears under its declared category, after the Port rows. */
+        /* The row appears under its declared category; no Port feature rows exist. */
         FxNativeMenu *sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
-        assert(sys_menu2->descriptor.count == 7u); /* 6 Port rows + 1 plugin row */
-        assert(category_row(sys_menu2, u"Demo switch: \u5173\u95ed") == 6u);
+        assert(sys_menu2 && sys_menu2->descriptor.count == 1u); /* only the plugin row */
+        assert(category_row(sys_menu2, u"Demo switch: \u5173\u95ed") == 0u);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
         assert(u16_eq(txt, u"Demo switch: \u5173\u95ed"));
 
         /* Pressing it queues one event the plugin reads back over the wire. */
         sys_menu2->page.selected = 0u;
-        sys_menu2->page.tail = 6u;
-        assert(row_select_cb(sys_menu2, 6u)(0) == 1u);
-        assert(category_row(sys_menu2, u"Demo switch: \u5f00\u542f") == 6u);
+        sys_menu2->page.tail = 0u;
+        assert(row_select_cb(sys_menu2, 0u)(0) == 1u);
+        assert(category_row(sys_menu2, u"Demo switch: \u5f00\u542f") == 0u);
         memset(&req, 0, sizeof(req));
         req.operation = FX_RESOURCE_CALL;
         req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT;
@@ -3234,9 +3192,9 @@ int main(void) {
         assert(status_handle == 2u);
         assert(z63_menu2_text(1, 3676, &txt, &txt_bytes) &&
                category_row_text_is(txt, u"Demo status: idle"));
-        /* 1 Fenestra + 50 stock + 1 Port catalog row that master-on revealed + 1 plugin row */
-        assert(setup_desc->count == 53u);
-        assert(sys_menu2->descriptor.count == 7u); /* Setup row is not in the category */
+        /* 1 Fenestra + 50 stock + 1 plugin row (no hardcoded Port catalog rows) */
+        assert(setup_desc->count == 52u);
+        assert(sys_menu2->descriptor.count == 1u); /* Setup row is not in the category */
 
         /* z63.gate resolves the string id to the v2 code and reads the row. */
         memset(&req, 0, sizeof(req));
@@ -3270,12 +3228,13 @@ int main(void) {
 
         /* Master off hides plugin rows; master on brings them back. */
         assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_OK);
-        assert(sys_menu2->descriptor.count == 6u);
-        /* Only the plugin row leaves; the Port's own Setup row is master-independent. */
-        assert(setup_desc->count == 52u);
+        assert(fx_z63_menu_page(2u, 0x7017u) == 0);
+        /* Only the plugin row leaves; no Port catalog rows remain. */
+        assert(setup_desc->count == 51u);
         assert(fx_z63_fenestra_gate_set_master(&state1, 1) == Z63_GATE_OK);
-        assert(sys_menu2->descriptor.count == 7u);
-        assert(setup_desc->count == 53u);
+        sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
+        assert(sys_menu2 && sys_menu2->descriptor.count == 1u);
+        assert(setup_desc->count == 52u);
 
         /* Unregister: the row disappears and its text IDs answer empty. */
         memset(&req, 0, sizeof(req));
@@ -3285,7 +3244,7 @@ int main(void) {
         memcpy(req.data, &toggle_handle, 4u);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert(sys_menu2->descriptor.count == 6u);
+        assert(fx_z63_menu_page(2u, 0x7017u) == 0);
         assert(category_row(sys_menu2, u"Demo switch") == 0xffffffffu);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
         assert(txt_bytes == 0u && txt[0] == 0u);
@@ -3308,7 +3267,8 @@ int main(void) {
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
         assert((uint32_t)rep.value[0] == toggle_handle);
-        assert(category_row(sys_menu2, u"Fresh row: \u5173\u95ed") == 6u);
+        sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
+        assert(sys_menu2 && category_row(sys_menu2, u"Fresh row: \u5173\u95ed") == 0u);
         assert(category_row(sys_menu2, u"Demo switch") == 0xffffffffu);
 
         /* The EL0 side of the ABI: the SDK inline helpers must encode the
@@ -3352,7 +3312,7 @@ int main(void) {
             page_row[0] = category_row(sys_menu2, u"Sdk row one");
             page_row[1] = category_row(sys_menu2, u"Sdk row two");
             assert(page_row[0] != 0xffffffffu && page_row[1] != 0xffffffffu && page_row[0] != page_row[1]);
-            assert(sys_menu2->descriptor.count == 9u);
+            assert(sys_menu2->descriptor.count == 3u);
             /* Both rows resolve through gate LOOKUP to distinct codes. */
             uint32_t code[2] = {0u, 0u};
             for (uint32_t i = 0u; i < 2u; ++i) {
@@ -3423,7 +3383,7 @@ int main(void) {
             assert(fx_z63_menu_page(2u, 0x701du) == 0);
             sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
             uint32_t page_row = category_row(sys_menu2, u"Demo page");
-            assert(page_row == 7u);
+            assert(page_row == 1u);
             sys_menu2->page.selected = 0u;
             sys_menu2->page.tail = page_row;
             assert(row_select_cb(sys_menu2, page_row)(0) == 1u);
@@ -3521,11 +3481,66 @@ int main(void) {
                                         rows, Z63_MENU2_ROWS) == 0u);
         }
 
+        /* Rejection ring buffer records bad declarations and video-color diag
+         * stores the plugin's step/service/error snapshot. */
+        {
+            FxZ63Menu2Rej rej[16];
+            uint32_t rn = z63_menu2_rej_copy(rej, 16u);
+            assert(rn >= 1u);
+            FxZ63Menu2Row tone = {0};
+            FxZ63Menu2Row assist = {0};
+            FxZ63Menu2Slot *rows[Z63_MENU2_ROWS];
+            tone.size = (uint32_t)sizeof(tone);
+            tone.version = FX_Z63_MENU2_VERSION;
+            strcpy(tone.id, "demo.log");
+            tone.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE;
+            tone.control = FX_Z63_MENU2_CONTROL_CHOICE;
+            tone.order = 10;
+            memcpy(tone.title_zh, u"Log", sizeof(u"Log"));
+            memcpy(tone.title_en, u"Log", sizeof(u"Log"));
+            memcpy(tone.options[0], u"N-Log", sizeof(u"N-Log"));
+            memcpy(tone.options[1], u"S-Log3", sizeof(u"S-Log3"));
+            memcpy(tone.options[2], u"Log3G10", sizeof(u"Log3G10"));
+            tone.option_count = 3u;
+            tone.value = 0u;
+            tone.visible = 1u;
+            tone.enabled = 1u;
+            memset(&req, 0, sizeof(req));
+            req.operation = FX_RESOURCE_CALL;
+            req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+            req.bytes = (uint32_t)sizeof(tone);
+            memcpy(req.data, &tone, sizeof(tone));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+            assert(z63_menu2_place_rows(&state1, FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE,
+                                        rows, Z63_MENU2_ROWS) == 1u);
+            assert(z63_menu2_category(&state1, 4u, rows, Z63_MENU2_ROWS) == 2u); /* unchanged */
+
+            assist = tone;
+            strcpy(assist.id, "demo.va");
+            assist.place = FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST;
+            assist.option_count = 4u;
+            memset(assist.options, 0, sizeof(assist.options));
+            memcpy(assist.options[0], u"Off", sizeof(u"Off"));
+            memcpy(assist.options[1], u"Mon", sizeof(u"Mon"));
+            memcpy(assist.options[2], u"Rec", sizeof(u"Rec"));
+            memcpy(assist.options[3], u"Both", sizeof(u"Both"));
+            memset(&req, 0, sizeof(req));
+            req.operation = FX_RESOURCE_CALL;
+            req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+            req.bytes = (uint32_t)sizeof(assist);
+            memcpy(req.data, &assist, sizeof(assist));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+            assert(z63_menu2_place_rows(&state1, FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST,
+                                        rows, Z63_MENU2_ROWS) == 1u);
+        }
+
         /* Detach (or panic) releases every row the plugin declared. */
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
                                      menu_binding, &plugin, 5u, &cookie, 0, 0) == FX_OK);
-        assert(sys_menu2->descriptor.count == 6u);
-        assert(setup_desc->count == 52u); /* the Port catalog row stays */
+        assert(fx_z63_menu_page(2u, 0x7017u) == 0);
+        assert(setup_desc->count == 51u);
         assert(state1.menu2.slots[0].in_use == 0u && state1.menu2.slots[1].in_use == 0u);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
         assert(txt_bytes == 0u);

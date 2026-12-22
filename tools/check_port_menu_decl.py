@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Static check: Port menu sources must not hardcode feature rows, text, or positions.
+
+Allowed exceptions (Port-owned system items only):
+- Z63_FEATURE_DEBUG_BRIDGE / Z63_FEATURE_CARD_WRITE inside toggle_developer_mode()
+  (Port's own USB debug & card-write consent gate).
+- z63_feature_catalog() lookup inside z63_menu_declare.c:id_taken()
+  (prevents plugin row IDs from colliding with legacy GATE.CFG feature IDs).
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MENU_FILES = [
+    ROOT / "src/platform/z63_c201/menu.c",
+    ROOT / "src/platform/z63_c201/sdk_services/z63_menu_text.c",
+    ROOT / "src/platform/z63_c201/sdk_services/z63_menu_declare.c",
+    ROOT / "src/platform/z63_c201/video_native_menu.h",
+]
+
+FORBIDDEN_PATTERNS = [
+    r"\bZ63_FEATURE_(?!DEBUG_BRIDGE\b|CARD_WRITE\b)[A-Z0-9_]+\b",
+    r"\bFEATURE_TOGGLE\s*\(",
+    r"\bfeature_toggle_action\s*\(",
+    r"\bfx_z63_menu_feature_has_category_row\b",
+    r"\bvisible_feature_mask\b",
+    r"\bext_feature_label\b",
+    r"\bext_feature_help\b",
+    r'"S-Log3"',
+    r'"Log3G10"',
+    r'"N-Log"',
+    r'"prores_ctrl"',
+    r'"r3d_ne"',
+    r'"item51\.nlog_nr"',
+    r'"black_level"',
+    r'"video_color_lut"',
+    r'"ProRes 质量',
+    r'"N-RAW 画质',
+    r'"H\.265 码率',
+    r'"R3D NE"',
+    r'"Log 格式:',
+    r'"高码率温控',
+]
+
+# Matches string literals only when checking feature names/labels.
+COMPILED = [re.compile(p) for p in FORBIDDEN_PATTERNS]
+CATALOG_USE = re.compile(r"\bz63_feature_catalog\s*\(")
+GATE_ENTRIES_USE = re.compile(r"gate->entries")
+
+
+def strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    text = re.sub(r"//.*", "", text)
+    return text
+
+
+def scan_file(path: Path) -> list[str]:
+    violations: list[str] = []
+    raw = path.read_text(encoding="utf-8")
+    cleaned = strip_comments(raw)
+    for lineno, line in enumerate(cleaned.splitlines(), 1):
+        for pat in COMPILED:
+            m = pat.search(line)
+            if m:
+                violations.append(f"{path.relative_to(ROOT)}:{lineno}: forbidden token {m.group(0)!r}")
+        if GATE_ENTRIES_USE.search(line):
+            violations.append(f"{path.relative_to(ROOT)}:{lineno}: menu reads gate->entries directly")
+        if CATALOG_USE.search(line) and path.name != "z63_menu_declare.c":
+            violations.append(f"{path.relative_to(ROOT)}:{lineno}: menu reads z63_feature_catalog directly")
+    return violations
+
+
+def main() -> int:
+    violations: list[str] = []
+    for path in MENU_FILES:
+        if not path.is_file():
+            violations.append(f"missing menu source: {path}")
+            continue
+        violations.extend(scan_file(path))
+    if violations:
+        for v in violations:
+            print(v, file=sys.stderr)
+        print(f"check_port_menu_decl: FAIL ({len(violations)} violation(s))", file=sys.stderr)
+        return 1
+    print(f"check_port_menu_decl: OK ({len(MENU_FILES)} files, 0 violations)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

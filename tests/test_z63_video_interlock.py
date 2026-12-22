@@ -42,8 +42,8 @@ class VideoInterlockTests(unittest.TestCase):
             "video_stock_fallback(parent, row)",
             "video_row_tone(parent, row)",
             "video_row_log(row)",
-            "R3D_NE_FILE",
-            "video_r3d(owner)",
+            "FILE_SINGLE_ID",
+            "video_single_row(owner)",
         ):
             self.assertIn(needle, source)
 

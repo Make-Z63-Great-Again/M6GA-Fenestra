@@ -224,15 +224,15 @@ static void test_catalog_and_default_off_gate(void) {
 
 static void test_visible_admit_matrix(void) {
     static const uint32_t parents[] = {
-        PR_HQ, PR_STD, PR_STD + 1u, PR_STD + 2u, HV10,
-        R3D_NE_FILE, 0x3184u, 0x3185u, 0x30f7u, 0x30f8u, 0x30f9u,
+        STOCK_PR_HQ, FILE_EXTRA_ID, FILE_EXTRA_ID + 1u, FILE_EXTRA_ID + 2u, STOCK_HV10,
+        FILE_SINGLE_ID, 0x3184u, 0x3185u, 0x30f7u, 0x30f8u, 0x30f9u,
         0x30fau, 0x31bbu, 0x31bcu, 0u, UINT32_MAX,
     };
-    assert(video_grade(PR_HQ) == 0);
-    assert(video_grade(PR_STD) == 1);
-    assert(video_grade(PR_STD + 1u) == 2);
-    assert(video_grade(PR_STD + 2u) == 3);
-    assert(video_grade(HV10) == -1);
+    assert(video_grade(STOCK_PR_HQ) == 0);
+    assert(video_grade(FILE_EXTRA_ID) == 1);
+    assert(video_grade(FILE_EXTRA_ID + 1u) == 2);
+    assert(video_grade(FILE_EXTRA_ID + 2u) == 3);
+    assert(video_grade(STOCK_HV10) == -1);
     assert(video_grade(0x3184u) == -1);
 
     for (size_t pi = 0u; pi < sizeof(parents) / sizeof(parents[0]); ++pi) {
@@ -242,16 +242,16 @@ static void test_visible_admit_matrix(void) {
             for (int logs = 0; logs <= 3; ++logs) {
                 int visible;
                 if (video_raw(parent))
-                    visible = parent == NRAW_FILE ? (row == 0u || row == 1u)
-                                                  : (row == 2u || row == 3u);
-                else if (parent == R3D_NE_FILE)
+                    visible = parent == STOCK_RAW_A ? (row == 0u || row == 1u)
+                                                    : (row == 2u || row == 3u);
+                else if (parent == FILE_SINGLE_ID)
                     visible = row == 0u;
                 else if (grade >= 0)
                     visible = row == 4u || row == 5u ||
                               ((row == 9u || row == 10u) &&
                                ((uint32_t)logs &
                                 (1u << video_row_log(row))));
-                else if (parent == HV10)
+                else if (parent == STOCK_HV10)
                     visible = (row >= 6u && row <= 8u) ||
                               ((row == 11u || row == 12u) &&
                                ((uint32_t)logs &
@@ -260,8 +260,8 @@ static void test_visible_admit_matrix(void) {
                     visible = 0;
                 assert(video_visible(parent, row, logs) == visible);
                 assert(video_stock_fallback(parent, row) ==
-                       (row < 9u && grade < 0 && parent != HV10 &&
-                        parent != R3D_NE_FILE));
+                       (row < 9u && grade < 0 && parent != STOCK_HV10 &&
+                        parent != FILE_SINGLE_ID));
                 for (int grades = 0; grades <= 1; ++grades) {
                     int admit = visible && (grades || grade <= 0);
                     for (int busy = 0; busy <= 1; ++busy)
@@ -277,9 +277,9 @@ static void test_visible_admit_matrix(void) {
             }
         }
     }
-    assert(video_row_tone(HV10, 11u) ==
+    assert(video_row_tone(STOCK_HV10, 11u) ==
            fx_z63_log_expected_tone(FX_Z63_LOG_FILE_H265_10, 1u));
-    assert(video_row_tone(HV10, 12u) ==
+    assert(video_row_tone(STOCK_HV10, 12u) ==
            fx_z63_log_expected_tone(FX_Z63_LOG_FILE_H265_10, 2u));
 
     static const uint32_t pages[] = {VIDEO_FILE, VIDEO_TONE, 0x118u, 0x10au};
@@ -328,8 +328,8 @@ static void test_video_page_build(void) {
     stock.d.events = (uintptr_t)events;
     stock.d.count = 10u;
     static const uint32_t file_ids[10] = {
-        0x3184u, 0x3185u, 0x30f7u, PR_HQ, 0x30f8u,
-        HV10, 0x30f9u, 0x31bbu, 0x30fau, 0x31bcu,
+        0x3184u, 0x3185u, 0x30f7u, STOCK_PR_HQ, 0x30f8u,
+        STOCK_HV10, 0x30f9u, 0x31bbu, 0x30fau, 0x31bcu,
     };
     for (uint32_t i = 0u; i < 10u; ++i) {
         rows[i].word[6] = file_ids[i];
@@ -347,7 +347,7 @@ static void test_video_page_build(void) {
     for (unsigned i = 0u; i < 4u; ++i) assert(files.rows[i].word[6] == file_ids[i]);
     for (unsigned i = 0u; i < 3u; ++i) {
         unsigned j = 4u + i;
-        assert(files.rows[j].word[6] == PR_STD + i);
+        assert(files.rows[j].word[6] == FILE_EXTRA_ID + i);
         /* Row text is the Port's native "ProRes 422 / LT / Proxy 10位 (MOV)"
          * bank entry right after the HQ entry: text + 1 .. text + 3. */
         assert(files.rows[j].word[0] == 3303u + 1u + i);
@@ -372,7 +372,7 @@ static void test_video_page_build(void) {
     }
     for (unsigned i = 4u; i < 10u; ++i)
         assert(files.rows[i + 3u].word[6] == file_ids[i]);
-    assert(files.rows[13].word[6] == R3D_NE_FILE);
+    assert(files.rows[13].word[6] == FILE_SINGLE_ID);
     assert((files.rows[13].word[4] & UINT32_C(0x221d)) == UINT32_C(0x0d));
     assert(files.events[13] == (uintptr_t)files.actions);
     for (unsigned i = 0u; i < 14u; ++i)
@@ -401,10 +401,10 @@ static void test_video_page_build(void) {
     memset(&tones, 0, sizeof(tones));
     video_build(&tones, &page, 101u, 102u, 3342u);
     assert(tones.desc.count == 13u);
-    assert(tones.rows[9].word[6] == PR_SLOG);
-    assert(tones.rows[10].word[6] == PR_SLOG + 1u);
-    assert(tones.rows[11].word[6] == HV_SLOG);
-    assert(tones.rows[12].word[6] == HV_LOG3);
+    assert(tones.rows[9].word[6] == TONE_EXTRA_A);
+    assert(tones.rows[10].word[6] == TONE_EXTRA_A + 1u);
+    assert(tones.rows[11].word[6] == TONE_EXTRA_B);
+    assert(tones.rows[12].word[6] == TONE_EXTRA_B2);
     for (unsigned i = 9u; i < 13u; ++i) {
         assert((tones.rows[i].word[4] & UINT32_C(0x221d)) == 0u);
         assert((tones.rows[i].word[4] & UINT32_C(0x2210)) == 0u);
