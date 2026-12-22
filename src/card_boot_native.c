@@ -724,14 +724,22 @@ FxResult fx_card_boot_code_write(uintptr_t address,const void *bytes,uint32_t le
         FxResult claimed=claim_code_page(page,1u);
         if(claimed!=FX_OK)return claimed;
         if(code_page_direct(page)) {
-            for(uint32_t i=0u;i<chunk;++i)((volatile uint8_t *)current)[i]=source[off+i];
+            for(uint32_t i=0u;i<chunk;i+=4u) {
+                const uint8_t *p=source+off+i;
+                uint32_t w=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
+                atomic_store_explicit((_Atomic uint32_t *)(current+i),w,memory_order_relaxed);
+            }
             fx_card_boot_clean(current&~(uintptr_t)63u,(chunk+63u)&~(uint32_t)63u);
         } else {
             uintptr_t alias=0u;
             if(!code_page_alias(page,&alias))return FX_CAPABILITY;
             FxResult mapped=fx_card_boot_map_alias(page,alias);
             if(mapped!=FX_OK)return mapped;
-            for(uint32_t i=0u;i<chunk;++i)((volatile uint8_t *)(alias+in_page))[i]=source[off+i];
+            for(uint32_t i=0u;i<chunk;i+=4u) {
+                const uint8_t *p=source+off+i;
+                uint32_t w=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
+                atomic_store_explicit((_Atomic uint32_t *)(alias+in_page+i),w,memory_order_relaxed);
+            }
             fx_card_boot_clean((alias+in_page)&~(uintptr_t)63u,(chunk+63u)&~(uint32_t)63u);
             FxResult unmapped=fx_card_boot_unmap_alias(alias);
             if(unmapped!=FX_OK)return FX_IO;
