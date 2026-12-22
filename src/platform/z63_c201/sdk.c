@@ -1423,7 +1423,11 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
                 ? FX_OK : (fx_z63_port_admits_modules()
                     ? FX_CAPABILITY : FX_INTERRUPTED);
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        if (!gate_allows("video_color_lut")) return FX_CAPABILITY;
+        /* LUT.CFG belongs to one feature; a module's own record only needs the master switch. */
+        FxZ63CardConfigRecord wanted = {0};
+        if (q && q->bytes == sizeof(wanted)) memcpy(&wanted, q->data, sizeof(wanted));
+        if (wanted.path == FX_Z63_CARD_CONFIG_PATH_PLUGIN ? !fn3_master_allowed()
+                                                          : !gate_allows("video_color_lut")) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return FX_WEAK_HOOK_PRESENT(z63_svc_card_config_resource)
@@ -1460,7 +1464,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             z63_menu2_release_owner(fx_z63_port_state(), owner);
             return FX_OK;
         }
-        if (!any_feature_allowed()) return FX_CAPABILITY;
+        if (!fn3_master_allowed()) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
