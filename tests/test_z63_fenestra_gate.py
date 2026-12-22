@@ -77,6 +77,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "core/extension_gate/z63_extension_gate.c",
             "adapters/fenestra/z63_fenestra_adapter.c",
             "src/platform/z63_c201/fenestra_gate.c",
+            "src/platform/z63_c201/sdk_services/z63_gate_features.c",
             "src/platform/z63_c201/sdk_services/z63_dehaze.c",
             "src/platform/z63_c201/gyro_bridge.c",
             "src/platform/z63_c201/catalog.c",

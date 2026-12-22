@@ -1328,6 +1328,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'core/extension_gate/z63_feature_catalog.c',
         'adapters/fenestra/z63_fenestra_adapter.c',
         'src/platform/z63_c201/fenestra_gate.c',
+        'src/platform/z63_c201/sdk_services/z63_gate_features.c',
         'src/nvm_guard.c', 'src/platform/z63_c201/data_service.c', 'src/platform/z63_c201/z63_boot_read.c',
         *worker_sources,
         'src/platform/z63_c201/sdk_services/z63_plugin_text.c',
