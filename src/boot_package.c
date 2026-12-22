@@ -83,7 +83,9 @@ FxResult fx_boot_package_parse_header(FxBootPackageHeader *out, const uint8_t *r
     table_bytes = rd32(raw + 24u);
     total_bytes = rd32(raw + 28u);
     flags = rd32(raw + 32u);
-    const uint32_t allowed_flags = (uint32_t)FX_BPKG_FLAG_SELECTION | (uint32_t)FX_BPKG_FLAG_MASTER_OFF;
+    const uint32_t allowed_flags = (uint32_t)FX_BPKG_FLAG_SELECTION |
+                                   (uint32_t)FX_BPKG_FLAG_MASTER_OFF |
+                                   (uint32_t)FX_BPKG_FLAG_MENU_CACHE;
     if ((flags & ~allowed_flags) != 0u || rd32(raw + 36u) != 0u) return FX_INTEGRITY;
     if ((flags & (uint32_t)FX_BPKG_FLAG_MASTER_OFF) != 0u &&
         (flags & (uint32_t)FX_BPKG_FLAG_SELECTION) == 0u)
@@ -94,13 +96,28 @@ FxResult fx_boot_package_parse_header(FxBootPackageHeader *out, const uint8_t *r
         return FX_INTEGRITY;
     uint64_t sel_mask = 0u;
     uint32_t src_count = 0u;
+    uint32_t menu_off = 0u;
+    uint32_t menu_len = 0u;
     if ((flags & (uint32_t)FX_BPKG_FLAG_SELECTION) != 0u) {
         sel_mask = rd64(raw + 104u);
         src_count = rd32(raw + 112u);
-        for (uint32_t i = 116u; i < FX_BPKG_HEADER_BYTES; ++i) if (raw[i]) return FX_INTEGRITY;
-    } else {
-        for (uint32_t i = 104u; i < FX_BPKG_HEADER_BYTES; ++i) if (raw[i]) return FX_INTEGRITY;
+    } else if (rd64(raw + 104u) != 0u || rd32(raw + 112u) != 0u) {
+        return FX_INTEGRITY;
     }
+    if ((flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u) {
+        menu_off = rd32(raw + 116u);
+        menu_len = rd32(raw + 120u);
+        if (menu_len < FX_BPKG_MENU_HEADER_BYTES ||
+            (menu_off & 3u) != 0u ||
+            menu_off < FX_BPKG_HEADER_BYTES + table_bytes ||
+            menu_off > total_bytes ||
+            menu_len > total_bytes - menu_off ||
+            menu_off + menu_len != total_bytes)
+            return FX_INTEGRITY;
+    } else if (rd32(raw + 116u) != 0u || rd32(raw + 120u) != 0u) {
+        return FX_INTEGRITY;
+    }
+    for (uint32_t i = 124u; i < FX_BPKG_HEADER_BYTES; ++i) if (raw[i]) return FX_INTEGRITY;
     /* Identity is the one thing a rebuild cannot repair in place: a package
      * built for another target must never be used, even if it parses. */
     if (memcmp(raw + 40u, identity, 32u)) return FX_STALE;
@@ -110,6 +127,8 @@ FxResult fx_boot_package_parse_header(FxBootPackageHeader *out, const uint8_t *r
     out->flags = flags;
     out->selection_mask = sel_mask;
     out->source_count = src_count;
+    out->menu_offset = menu_off;
+    out->menu_bytes = menu_len;
     memcpy(out->identity, raw + 40u, 32u);
     memcpy(out->digest, raw + 72u, 32u);
     return FX_OK;
@@ -118,6 +137,9 @@ FxResult fx_boot_package_parse_header(FxBootPackageHeader *out, const uint8_t *r
 /* Decodes the entry table. table is the file image from FX_BPKG_HEADER_BYTES on. */
 static FxResult parse_table(FxBootPackage *pkg, const FxBootPackageHeader *hdr, const uint8_t *table) {
     const uint32_t bytes = hdr->total_bytes, payload_at = FX_BPKG_HEADER_BYTES + hdr->table_bytes;
+    const uint32_t payload_end = (hdr->flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u
+        ? hdr->menu_offset : bytes;
+    if (payload_end < payload_at || payload_end > bytes) return FX_INTEGRITY;
     uint32_t expect = payload_at;
     for (uint32_t i = 0u; i < hdr->entry_count; ++i) {
         FxBootPackageEntry *e = &pkg->entries[i];
@@ -128,17 +150,23 @@ static FxResult parse_table(FxBootPackage *pkg, const FxBootPackageHeader *hdr, 
             if (names_equal(pkg->entries[j].name, e->name)) return FX_INTEGRITY;
         /* Entries are stored in payload order and packed without gaps, so
          * the table cannot alias one entry onto another's bytes. */
-        if (e->offset != expect || !e->bytes || e->bytes > bytes - payload_at || (expect & 3u))
+        if (e->offset != expect || !e->bytes || e->bytes > payload_end - payload_at || (expect & 3u))
             return FX_INTEGRITY;
         expect += e->bytes;
         expect = (expect + 3u) & ~3u;
-        if (expect > bytes) return FX_INTEGRITY;
+        if (expect > payload_end) return FX_INTEGRITY;
     }
-    if (bytes - expect > 3u) return FX_INTEGRITY;
+    if ((hdr->flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u) {
+        if (expect != payload_end) return FX_INTEGRITY;
+    } else if (bytes - expect > 3u) {
+        return FX_INTEGRITY;
+    }
     pkg->bytes = bytes;
     pkg->flags = hdr->flags;
     pkg->selection_mask = hdr->selection_mask;
     pkg->source_count = hdr->source_count;
+    pkg->menu_offset = hdr->menu_offset;
+    pkg->menu_bytes = hdr->menu_bytes;
     pkg->count = hdr->entry_count;
     return FX_OK;
 }
@@ -198,10 +226,192 @@ const uint8_t *fx_boot_package_data(const FxBootPackage *pkg, const FxBootPackag
     return pkg->data + e->offset;
 }
 
+const uint8_t *fx_boot_package_menu_data(const FxBootPackage *pkg, uint32_t *bytes) {
+    if (bytes) *bytes = 0u;
+    if (!pkg || !pkg->data || (pkg->flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) == 0u)
+        return NULL;
+    if (pkg->menu_bytes < FX_BPKG_MENU_HEADER_BYTES ||
+        pkg->menu_offset > pkg->bytes ||
+        pkg->menu_bytes > pkg->bytes - pkg->menu_offset)
+        return NULL;
+    if (bytes) *bytes = pkg->menu_bytes;
+    return pkg->data + pkg->menu_offset;
+}
+
+uint32_t fx_boot_menu_cache_crc32(const uint8_t *data, uint32_t bytes) {
+    uint32_t crc = UINT32_C(0xffffffff);
+    for (uint32_t i = 0u; i < bytes; ++i) {
+        crc ^= data[i];
+        for (uint32_t b = 0u; b < 8u; ++b) {
+            uint32_t m = (uint32_t)(-(int32_t)(crc & 1u));
+            crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & m);
+        }
+    }
+    return ~crc;
+}
+
+static int ascii_z_ok(const char *s, uint32_t cap, int allow_empty) {
+    uint32_t nul = cap;
+    for (uint32_t i = 0u; i < cap; ++i) {
+        uint8_t c = (uint8_t)s[i];
+        if (nul == cap) {
+            if (!c) nul = i;
+            else if (c < 0x20u || c > 0x7eu || i + 1u == cap) return 0;
+        } else if (c != 0u) {
+            return 0;
+        }
+    }
+    if (nul == cap) return 0;
+    return allow_empty ? 1 : (nul > 0u);
+}
+
+static int u16_z_ok(const uint16_t *s, uint32_t cap, int allow_empty) {
+    uint32_t nul = cap;
+    for (uint32_t i = 0u; i < cap; ++i) {
+        uint16_t u = s[i];
+        if (nul == cap) {
+            if (!u) nul = i;
+            else if (u < 0x20u || (u >= 0xd800u && u <= 0xdfffu) ||
+                     u == 0xfffeu || u == 0xffffu || i + 1u == cap) return 0;
+        } else if (u != 0u) {
+            return 0;
+        }
+    }
+    if (nul == cap) return 0;
+    return allow_empty ? 1 : (nul > 0u);
+}
+
+FxResult fx_boot_menu_cache_encode(const FxBootMenuCacheEntry *entries, uint32_t count,
+                                   uint8_t *out, uint32_t cap, uint32_t *bytes_out) {
+    static const uint8_t magic[8] = FX_BPKG_MENU_MAGIC;
+    if (bytes_out) *bytes_out = 0u;
+    if (!out || count > FX_BPKG_MAX_ENTRIES || (count > 0u && !entries)) return FX_ARGUMENT;
+    uint32_t total = FX_BPKG_MENU_HEADER_BYTES + count * FX_BPKG_MENU_ENTRY_BYTES;
+    if (total > cap) return FX_BUDGET;
+    memset(out, 0, total);
+    memcpy(out, magic, sizeof(magic));
+    wr32(out + 8u, FX_BPKG_MENU_VERSION);
+    wr32(out + 12u, count);
+    wr32(out + 16u, 0u);
+    for (uint32_t i = 0u; i < count; ++i) {
+        const FxBootMenuCacheEntry *e = &entries[i];
+        uint8_t *p = out + FX_BPKG_MENU_HEADER_BYTES + i * FX_BPKG_MENU_ENTRY_BYTES;
+        memcpy(p + 0u, e->mod_id, FX_BPKG_MENU_MOD_BYTES);
+        memcpy(p + 16u, e->feature_id, FX_BPKG_MENU_FID_BYTES);
+        memcpy(p + 48u, e->row_id, FX_BPKG_MENU_ROW_BYTES);
+        wr32(p + 80u, e->place);
+        wr32(p + 84u, (uint32_t)e->order);
+        wr32(p + 88u, e->flags);
+        for (uint32_t k = 0u; k < FX_BPKG_MENU_TITLE_UTF16; ++k) {
+            p[92u + k * 2u] = (uint8_t)(e->title_zh[k] & 0xffu);
+            p[93u + k * 2u] = (uint8_t)(e->title_zh[k] >> 8);
+            p[140u + k * 2u] = (uint8_t)(e->title_en[k] & 0xffu);
+            p[141u + k * 2u] = (uint8_t)(e->title_en[k] >> 8);
+        }
+        for (uint32_t k = 0u; k < FX_BPKG_MENU_HELP_UTF16; ++k) {
+            p[188u + k * 2u] = (uint8_t)(e->help_zh[k] & 0xffu);
+            p[189u + k * 2u] = (uint8_t)(e->help_zh[k] >> 8);
+            p[284u + k * 2u] = (uint8_t)(e->help_en[k] & 0xffu);
+            p[285u + k * 2u] = (uint8_t)(e->help_en[k] >> 8);
+        }
+    }
+    uint32_t crc = fx_boot_menu_cache_crc32(out + FX_BPKG_MENU_HEADER_BYTES,
+                                            total - FX_BPKG_MENU_HEADER_BYTES);
+    wr32(out + 20u, crc);
+    if (bytes_out) *bytes_out = total;
+    return FX_OK;
+}
+
+FxResult fx_boot_menu_cache_parse(const uint8_t *raw, uint32_t bytes,
+                                  FxBootMenuCacheEntry *out, uint32_t cap,
+                                  uint32_t *count_out) {
+    static const uint8_t magic[8] = FX_BPKG_MENU_MAGIC;
+    if (count_out) *count_out = 0u;
+    if (!raw || !count_out) return FX_ARGUMENT;
+    if (bytes < FX_BPKG_MENU_HEADER_BYTES) return FX_INTEGRITY;
+    if (memcmp(raw, magic, sizeof(magic)) != 0) return FX_INTEGRITY;
+    if (rd32(raw + 8u) != FX_BPKG_MENU_VERSION) return FX_INTEGRITY;
+    uint32_t count = rd32(raw + 12u);
+    if (rd32(raw + 16u) != 0u) return FX_INTEGRITY;
+    if (count > FX_BPKG_MAX_ENTRIES) return FX_INTEGRITY;
+    uint32_t want = FX_BPKG_MENU_HEADER_BYTES + count * FX_BPKG_MENU_ENTRY_BYTES;
+    if (bytes != want) return FX_INTEGRITY;
+    uint32_t crc = fx_boot_menu_cache_crc32(raw + FX_BPKG_MENU_HEADER_BYTES,
+                                            bytes - FX_BPKG_MENU_HEADER_BYTES);
+    if (rd32(raw + 20u) != crc) return FX_INTEGRITY;
+    if (out && count > cap) return FX_BUDGET;
+    for (uint32_t i = 0u; i < count; ++i) {
+        const uint8_t *p = raw + FX_BPKG_MENU_HEADER_BYTES + i * FX_BPKG_MENU_ENTRY_BYTES;
+        FxBootMenuCacheEntry e;
+        memset(&e, 0, sizeof(e));
+        memcpy(e.mod_id, p + 0u, FX_BPKG_MENU_MOD_BYTES);
+        memcpy(e.feature_id, p + 16u, FX_BPKG_MENU_FID_BYTES);
+        memcpy(e.row_id, p + 48u, FX_BPKG_MENU_ROW_BYTES);
+        e.place = rd32(p + 80u);
+        e.order = (int32_t)rd32(p + 84u);
+        e.flags = rd32(p + 88u);
+        if ((e.flags & ~(uint32_t)(FX_BPKG_MENU_FLAG_HAS_MENU | FX_BPKG_MENU_FLAG_ALWAYS_KEEP)) != 0u)
+            return FX_INTEGRITY;
+        if (rd32(p + 380u) != 0u) return FX_INTEGRITY;
+        if (!ascii_z_ok(e.mod_id, FX_BPKG_MENU_MOD_BYTES, 0)) return FX_INTEGRITY;
+        if (!ascii_z_ok(e.feature_id, FX_BPKG_MENU_FID_BYTES, 1)) return FX_INTEGRITY;
+        int has_menu = (e.flags & (uint32_t)FX_BPKG_MENU_FLAG_HAS_MENU) != 0u;
+        if (!ascii_z_ok(e.row_id, FX_BPKG_MENU_ROW_BYTES, !has_menu)) return FX_INTEGRITY;
+        for (uint32_t k = 0u; k < FX_BPKG_MENU_TITLE_UTF16; ++k) {
+            e.title_zh[k] = (uint16_t)(p[92u + k * 2u] | ((uint16_t)p[93u + k * 2u] << 8));
+            e.title_en[k] = (uint16_t)(p[140u + k * 2u] | ((uint16_t)p[141u + k * 2u] << 8));
+        }
+        for (uint32_t k = 0u; k < FX_BPKG_MENU_HELP_UTF16; ++k) {
+            e.help_zh[k] = (uint16_t)(p[188u + k * 2u] | ((uint16_t)p[189u + k * 2u] << 8));
+            e.help_en[k] = (uint16_t)(p[284u + k * 2u] | ((uint16_t)p[285u + k * 2u] << 8));
+        }
+        if (has_menu) {
+            if (!u16_z_ok(e.title_zh, FX_BPKG_MENU_TITLE_UTF16, 0) ||
+                !u16_z_ok(e.title_en, FX_BPKG_MENU_TITLE_UTF16, 0) ||
+                !u16_z_ok(e.help_zh, FX_BPKG_MENU_HELP_UTF16, 1) ||
+                !u16_z_ok(e.help_en, FX_BPKG_MENU_HELP_UTF16, 1))
+                return FX_INTEGRITY;
+        }
+        if (out) out[i] = e;
+    }
+    *count_out = count;
+    return FX_OK;
+}
+
+int fx_boot_menu_cache_lookup_mod(const uint8_t *raw, uint32_t bytes,
+                                  const char *mod_id,
+                                  char feature_id_out[FX_BPKG_MENU_FID_BYTES],
+                                  uint32_t *flags_out) {
+    if (feature_id_out) memset(feature_id_out, 0, FX_BPKG_MENU_FID_BYTES);
+    if (flags_out) *flags_out = 0u;
+    if (!raw || !mod_id || !mod_id[0]) return 0;
+    uint32_t count = 0u;
+    if (fx_boot_menu_cache_parse(raw, bytes, 0, 0u, &count) != FX_OK || count == 0u)
+        return 0;
+    uint32_t off = FX_BPKG_MENU_HEADER_BYTES;
+    for (uint32_t i = 0u; i < count; ++i) {
+        const uint8_t *p = raw + off + i * FX_BPKG_MENU_ENTRY_BYTES;
+        int eq = 1;
+        for (uint32_t k = 0u; k < FX_BPKG_MENU_MOD_BYTES; ++k) {
+            char c = (char)p[k];
+            if (c != mod_id[k]) { eq = 0; break; }
+            if (!c) break;
+        }
+        if (eq) {
+            if (feature_id_out) memcpy(feature_id_out, p + 16u, FX_BPKG_MENU_FID_BYTES);
+            if (flags_out) *flags_out = rd32(p + 88u);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 FxResult fx_boot_package_header_encode(uint8_t out[FX_BPKG_HEADER_BYTES],
                                        const FxBootPackageHeader *hdr) {
     static const uint8_t magic[8] = FX_BPKG_MAGIC;
-    const uint32_t allowed_flags = (uint32_t)FX_BPKG_FLAG_SELECTION | (uint32_t)FX_BPKG_FLAG_MASTER_OFF;
+    const uint32_t allowed_flags = (uint32_t)FX_BPKG_FLAG_SELECTION |
+                                   (uint32_t)FX_BPKG_FLAG_MASTER_OFF |
+                                   (uint32_t)FX_BPKG_FLAG_MENU_CACHE;
     if (!out || !hdr) return FX_ARGUMENT;
     if (hdr->entry_count == 0u || hdr->entry_count > FX_BPKG_MAX_ENTRIES) return FX_ARGUMENT;
     if (hdr->table_bytes != hdr->entry_count * FX_BPKG_ENTRY_BYTES) return FX_ARGUMENT;
@@ -212,6 +422,14 @@ FxResult fx_boot_package_header_encode(uint8_t out[FX_BPKG_HEADER_BYTES],
     if ((hdr->flags & (uint32_t)FX_BPKG_FLAG_MASTER_OFF) != 0u &&
         (hdr->flags & (uint32_t)FX_BPKG_FLAG_SELECTION) == 0u)
         return FX_ARGUMENT;
+    if ((hdr->flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u) {
+        if (hdr->menu_bytes < FX_BPKG_MENU_HEADER_BYTES ||
+            (hdr->menu_offset & 3u) != 0u ||
+            hdr->menu_offset > hdr->total_bytes ||
+            hdr->menu_bytes > hdr->total_bytes - hdr->menu_offset ||
+            hdr->menu_offset + hdr->menu_bytes != hdr->total_bytes)
+            return FX_ARGUMENT;
+    }
     memset(out, 0, FX_BPKG_HEADER_BYTES);
     memcpy(out, magic, sizeof(magic));
     wr32(out + 8u, FX_BPKG_VERSION);
@@ -226,6 +444,10 @@ FxResult fx_boot_package_header_encode(uint8_t out[FX_BPKG_HEADER_BYTES],
     if ((hdr->flags & (uint32_t)FX_BPKG_FLAG_SELECTION) != 0u) {
         wr64(out + 104u, hdr->selection_mask);
         wr32(out + 112u, hdr->source_count);
+    }
+    if ((hdr->flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u) {
+        wr32(out + 116u, hdr->menu_offset);
+        wr32(out + 120u, hdr->menu_bytes);
     }
     return FX_OK;
 }
@@ -271,14 +493,15 @@ static FxResult write_all(const FxBootPackageBuildOps *ops, const uint8_t *buf, 
     return FX_OK;
 }
 
-FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint32_t count,
-                                         const uint8_t identity[32],
-                                         uint32_t flags, uint64_t selection_mask,
-                                         uint32_t source_count,
-                                         const FxBootPackageBuildOps *ops,
-                                         FxBootPackageEntry *entries_out,
-                                         uint8_t *scratch, uint32_t scratch_bytes,
-                                         FxBootPackageBuildStats *stats_out) {
+FxResult fx_boot_package_build_streaming_ex(const FxBootPackageInput *inputs, uint32_t count,
+                                            const uint8_t identity[32],
+                                            uint32_t flags, uint64_t selection_mask,
+                                            uint32_t source_count,
+                                            const uint8_t *menu_blob, uint32_t menu_bytes,
+                                            const FxBootPackageBuildOps *ops,
+                                            FxBootPackageEntry *entries_out,
+                                            uint8_t *scratch, uint32_t scratch_bytes,
+                                            FxBootPackageBuildStats *stats_out) {
     static const uint8_t zeros[4] = {0, 0, 0, 0};
     if (stats_out) memset(stats_out, 0, sizeof(*stats_out));
     if (!inputs || !count || count > FX_BPKG_MAX_ENTRIES || !identity || !ops ||
@@ -286,6 +509,11 @@ FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint3
         !ops->out_open || !ops->out_write || !ops->out_close ||
         !entries_out || !scratch || scratch_bytes < 1024u)
         return FX_ARGUMENT;
+    if (menu_blob && menu_bytes >= FX_BPKG_MENU_HEADER_BYTES) {
+        flags |= (uint32_t)FX_BPKG_FLAG_MENU_CACHE;
+    } else if (menu_bytes > 0u || (flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u) {
+        return FX_ARGUMENT;
+    }
     const int have_verify = (ops->ver_open && ops->ver_read && ops->ver_close);
     if ((ops->ver_open || ops->ver_read || ops->ver_close) && !have_verify)
         return FX_ARGUMENT;
@@ -357,6 +585,11 @@ FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint3
         cursor += aligned;
     }
 
+    const uint32_t menu_offset = (menu_blob && menu_bytes) ? cursor : 0u;
+    if (menu_blob && menu_bytes) {
+        if (cursor > FX_BPKG_LIMIT - menu_bytes) return FX_INTEGRITY;
+        cursor += menu_bytes;
+    }
     const uint32_t total_bytes = cursor;
     stats.total_bytes = total_bytes;
 
@@ -406,6 +639,9 @@ FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint3
         uint32_t pad = ((entries_out[i].bytes + 3u) & ~3u) - entries_out[i].bytes;
         if (pad && fx_sha256_update(&pkg_hash, zeros, pad) != FX_OK) return FX_INTEGRITY;
     }
+    if (menu_blob && menu_bytes) {
+        if (fx_sha256_update(&pkg_hash, menu_blob, menu_bytes) != FX_OK) return FX_INTEGRITY;
+    }
 
     FxBootPackageHeader hdr = {0};
     hdr.entry_count = count;
@@ -414,6 +650,8 @@ FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint3
     hdr.flags = flags;
     hdr.selection_mask = (flags & (uint32_t)FX_BPKG_FLAG_SELECTION) ? selection_mask : 0u;
     hdr.source_count = (flags & (uint32_t)FX_BPKG_FLAG_SELECTION) ? source_count : 0u;
+    hdr.menu_offset = menu_offset;
+    hdr.menu_bytes = (menu_blob && menu_bytes) ? menu_bytes : 0u;
     memcpy(hdr.identity, identity, 32u);
     fx_sha256_final(&pkg_hash, hdr.digest);
     memcpy(stats.digest, hdr.digest, 32u);
@@ -472,6 +710,8 @@ FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint3
             if (pad) r = write_all(ops, zeros, pad, &stats);
         }
     }
+    if (r == FX_OK && menu_blob && menu_bytes)
+        r = write_all(ops, menu_blob, menu_bytes, &stats);
     FxResult ocr = ops->out_close(ops->ctx);
     if (r == FX_OK && ocr != FX_OK) r = ocr;
     if (r != FX_OK) return r;
@@ -520,7 +760,9 @@ FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint3
         if (r != FX_OK) return r;
         if (vhdr.total_bytes != total_bytes || vhdr.entry_count != count ||
             vhdr.flags != flags || vhdr.selection_mask != hdr.selection_mask ||
-            vhdr.source_count != hdr.source_count)
+            vhdr.source_count != hdr.source_count ||
+            vhdr.menu_offset != hdr.menu_offset ||
+            vhdr.menu_bytes != hdr.menu_bytes)
             return FX_INTEGRITY;
         uint8_t vdigest[32];
         fx_sha256_final(&vh, vdigest);
@@ -530,4 +772,18 @@ FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint3
 
     if (stats_out) *stats_out = stats;
     return FX_OK;
+}
+
+FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint32_t count,
+                                         const uint8_t identity[32],
+                                         uint32_t flags, uint64_t selection_mask,
+                                         uint32_t source_count,
+                                         const FxBootPackageBuildOps *ops,
+                                         FxBootPackageEntry *entries_out,
+                                         uint8_t *scratch, uint32_t scratch_bytes,
+                                         FxBootPackageBuildStats *stats_out) {
+    return fx_boot_package_build_streaming_ex(inputs, count, identity, flags,
+                                              selection_mask, source_count,
+                                              NULL, 0u, ops, entries_out,
+                                              scratch, scratch_bytes, stats_out);
 }

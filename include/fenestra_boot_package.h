@@ -33,7 +33,40 @@ enum {
      * flags == 0 remains strictly compatible with v1 all-module caches. */
     FX_BPKG_FLAG_SELECTION = 1u,
     FX_BPKG_FLAG_MASTER_OFF = 2u,
+    FX_BPKG_FLAG_MENU_CACHE = 4u,
 };
+
+/* Optional menu declaration cache appended after module payloads when
+ * FX_BPKG_FLAG_MENU_CACHE is set in header.flags. Covered by header.digest.
+ * Stores one compact record per plugin on card so unloaded plugins can still
+ * display a generic toggle row via z63.gate and keep their feature_id mapping
+ * without hardcoding tables in the Port. */
+#define FX_BPKG_MENU_MAGIC { 'F','X','M','C','0','1','\0','\0' }
+enum {
+    FX_BPKG_MENU_VERSION = 1u,
+    FX_BPKG_MENU_HEADER_BYTES = 24u,
+    FX_BPKG_MENU_ENTRY_BYTES = 384u,
+    FX_BPKG_MENU_FLAG_HAS_MENU = 1u,
+    FX_BPKG_MENU_FLAG_ALWAYS_KEEP = 2u,
+    FX_BPKG_MENU_MOD_BYTES = 16u,
+    FX_BPKG_MENU_FID_BYTES = 32u,
+    FX_BPKG_MENU_ROW_BYTES = 32u,
+    FX_BPKG_MENU_TITLE_UTF16 = 24u,
+    FX_BPKG_MENU_HELP_UTF16 = 48u,
+};
+
+typedef struct {
+    char mod_id[FX_BPKG_MENU_MOD_BYTES];
+    char feature_id[FX_BPKG_MENU_FID_BYTES];
+    char row_id[FX_BPKG_MENU_ROW_BYTES];
+    uint32_t place;
+    int32_t order;
+    uint32_t flags;
+    uint16_t title_zh[FX_BPKG_MENU_TITLE_UTF16];
+    uint16_t title_en[FX_BPKG_MENU_TITLE_UTF16];
+    uint16_t help_zh[FX_BPKG_MENU_HELP_UTF16];
+    uint16_t help_en[FX_BPKG_MENU_HELP_UTF16];
+} FxBootMenuCacheEntry;
 
 typedef struct {
     uint32_t entry_count;
@@ -44,6 +77,8 @@ typedef struct {
     uint8_t digest[32];
     uint64_t selection_mask; /* valid when (flags & FX_BPKG_FLAG_SELECTION) != 0 */
     uint32_t source_count;   /* total enabled modules seen when built */
+    uint32_t menu_offset;    /* valid when (flags & FX_BPKG_FLAG_MENU_CACHE) != 0 */
+    uint32_t menu_bytes;     /* valid when (flags & FX_BPKG_FLAG_MENU_CACHE) != 0 */
 } FxBootPackageHeader;
 
 typedef struct {
@@ -64,7 +99,9 @@ typedef struct {
  *   +40  target identity[32]   +72 SHA-256(entries || payload)[32]
  *   +104 selection_mask (u64, 0 unless SELECTION)
  *   +112 source_count (u32, 0 unless SELECTION)
- *   +116 reserved (0)
+ *   +116 menu_offset (u32, 0 unless MENU_CACHE)
+ *   +120 menu_bytes  (u32, 0 unless MENU_CACHE)
+ *   +124 reserved (0)
  * Entry wire layout: +0 name[32] NUL-padded, +32 offset, +36 bytes,
  * +40 flags (0 or HAS_MTIME), +44 mtime_kind (0/1/2), +48 mtime (u64),
  * +56 reserved (0), +64 SHA-256 of the entry bytes[32], +96 reserved (0). */
@@ -76,6 +113,8 @@ typedef struct {
     uint32_t flags;
     uint64_t selection_mask;
     uint32_t source_count;
+    uint32_t menu_offset;
+    uint32_t menu_bytes;
     FxBootPackageEntry entries[FX_BPKG_MAX_ENTRIES];
     uint32_t count;
 } FxBootPackage;
@@ -106,6 +145,30 @@ const FxBootPackageEntry *fx_boot_package_find(const FxBootPackage *, const char
 /* Payload pointer and byte count for a validated entry. */
 const uint8_t *fx_boot_package_data(const FxBootPackage *, const FxBootPackageEntry *,
                                     uint32_t *bytes);
+
+/* Raw menu declaration cache slice for a validated package with
+ * FX_BPKG_FLAG_MENU_CACHE, or NULL when absent. */
+const uint8_t *fx_boot_package_menu_data(const FxBootPackage *, uint32_t *bytes);
+
+/* IEEE CRC-32 used by the FXMC01 menu declaration cache. */
+uint32_t fx_boot_menu_cache_crc32(const uint8_t *data, uint32_t bytes);
+
+/* Encode count entries into out (must hold FX_BPKG_MENU_HEADER_BYTES +
+ * count * FX_BPKG_MENU_ENTRY_BYTES bytes). Sets *bytes_out. */
+FxResult fx_boot_menu_cache_encode(const FxBootMenuCacheEntry *entries, uint32_t count,
+                                   uint8_t *out, uint32_t cap, uint32_t *bytes_out);
+
+/* Strictly decode and CRC-verify an FXMC01 blob. Returns FX_OK, FX_ARGUMENT,
+ * or FX_INTEGRITY. Leaves *count_out = 0 on any error. */
+FxResult fx_boot_menu_cache_parse(const uint8_t *raw, uint32_t bytes,
+                                  FxBootMenuCacheEntry *out, uint32_t cap,
+                                  uint32_t *count_out);
+
+/* Lookup feature_id/flags for a card short name from a verified FXMC01 blob. */
+int fx_boot_menu_cache_lookup_mod(const uint8_t *raw, uint32_t bytes,
+                                  const char *mod_id,
+                                  char feature_id_out[FX_BPKG_MENU_FID_BYTES],
+                                  uint32_t *flags_out);
 
 /* Pure encoders for streaming writers. */
 FxResult fx_boot_package_header_encode(uint8_t out[FX_BPKG_HEADER_BYTES],
@@ -147,6 +210,16 @@ typedef struct {
     uint32_t bytes_read;
     uint8_t digest[32];
 } FxBootPackageBuildStats;
+
+FxResult fx_boot_package_build_streaming_ex(const FxBootPackageInput *inputs, uint32_t count,
+                                            const uint8_t identity[32],
+                                            uint32_t flags, uint64_t selection_mask,
+                                            uint32_t source_count,
+                                            const uint8_t *menu_blob, uint32_t menu_bytes,
+                                            const FxBootPackageBuildOps *ops,
+                                            FxBootPackageEntry *entries_out,
+                                            uint8_t *scratch, uint32_t scratch_bytes,
+                                            FxBootPackageBuildStats *stats_out);
 
 FxResult fx_boot_package_build_streaming(const FxBootPackageInput *inputs, uint32_t count,
                                          const uint8_t identity[32],
