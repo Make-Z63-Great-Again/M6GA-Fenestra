@@ -329,7 +329,7 @@ static void make_header(uint8_t *buf, uint32_t kind, int corrupt) {
     uint8_t *ifd = buf + pos + 15u;
     put_le16(ifd, 0x45u);
     put_le16(ifd + 2u, 3u);
-    put_be32(ifd + 4u, 4u);
+    put_le32(ifd + 4u, 4u);
     put_le16(ifd + 8u, (uint16_t)(kind == 6u ? 6u : 4u));
     put_le16(ifd + 10u, 4u);
     put_le16(ifd + 12u, (uint16_t)(kind == 6u ? 6048u : 4032u));
