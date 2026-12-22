@@ -4,6 +4,7 @@
 #include "../../card_boot_native.h"
 #include "fenestra_port_card_shim.h"
 #include "fenestra_services.h"
+#include "fenestra_memory.h"
 #include "port.h"
 
 extern int fx_card_port_boot_aborted(void);
@@ -13,21 +14,60 @@ extern uint32_t fx_z63_directory_next(int32_t, void *);
 extern uint32_t fx_z63_directory_close(int32_t);
 
 typedef struct {
+    char name[FX_MODULE_FILE_BYTES];
+    char id[FX_MODULE_ID_BYTES];
+    uint64_t bytes;
+    uint64_t mtime;
+    uint8_t disabled;
+    uint8_t conflict;
+} DirModEntry;
+
+enum { DIR_MOD_LIMIT = FX_BPKG_MAX_ENTRIES };
+
+typedef struct {
     int32_t directory;
     int uncertain;
     int phase;
     uint32_t entries_seen;
+    uint32_t mod_count;
+    DirModEntry mods[DIR_MOD_LIMIT];
+    int has_pkg;
+    char pkg_name[FX_MODULE_FILE_BYTES];
+    uint64_t pkg_bytes;
 } Catalog;
 
 static _Atomic int s_uses_fallback;
+static _Atomic int s_dir_known;
 
 int fx_z63_catalog_uses_fallback(void) {
     return atomic_load_explicit(&s_uses_fallback, memory_order_acquire);
 }
 
+int fx_z63_catalog_known(void) {
+    return atomic_load_explicit(&s_dir_known, memory_order_acquire);
+}
+
 static void mark(uint32_t value) {
     FxZ63PortState *state = fx_z63_port_state();
     if (state) atomic_store_explicit(&state->maintenance_ticks, value, memory_order_release);
+}
+
+static uint32_t read_u32(const uint8_t *data) {
+    return (uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
+}
+
+static uint64_t read_u64(const uint8_t *data) {
+    return (uint64_t)read_u32(data) | (uint64_t)read_u32(data + 4u) << 32;
+}
+
+static int eq_ascii_ci(const char *a, const char *b) {
+    for (uint32_t i = 0u; i < 64u; ++i) {
+        char ca = fx_port_ascii_lower(a[i]);
+        char cb = fx_port_ascii_lower(b[i]);
+        if (ca != cb) return 0;
+        if (!ca) return 1;
+    }
+    return 0;
 }
 
 static FxResult open_dir_path(Catalog *catalog, const char *dir_path) {
@@ -42,29 +82,32 @@ static FxResult open_dir_path(Catalog *catalog, const char *dir_path) {
     return status || catalog->directory < 0 ? FX_IO : FX_OK;
 }
 
-static FxResult open_directory(void *context) {
-    Catalog *catalog = context;
+static FxResult open_directory(Catalog *catalog) {
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     catalog->phase = 0;
     catalog->entries_seen = 0u;
     FxResult r = open_dir_path(catalog, FX_Z63_PLUGIN_DIR);
     if (r == FX_OK || r == FX_CLOSE || r == FX_INTERRUPTED) {
-        if (r == FX_OK) atomic_store_explicit(&s_uses_fallback, 0, memory_order_release);
+        if (r == FX_OK) {
+            atomic_store_explicit(&s_uses_fallback, 0, memory_order_release);
+            atomic_store_explicit(&s_dir_known, 1, memory_order_release);
+        }
         return r;
     }
     catalog->phase = 1;
     catalog->directory = -1;
     r = open_dir_path(catalog, FX_Z63_PLUGIN_FALLBACK_DIR);
-    if (r == FX_OK) atomic_store_explicit(&s_uses_fallback, 1, memory_order_release);
+    if (r == FX_OK) {
+        atomic_store_explicit(&s_uses_fallback, 1, memory_order_release);
+        atomic_store_explicit(&s_dir_known, 1, memory_order_release);
+    }
     return r;
 }
 
-static uint32_t read_u32(const uint8_t *data) {
-    return (uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
-}
-
-static FxResult next_directory(void *context, FxModuleDirectoryEntry *entry) {
-    Catalog *catalog = context;
+static FxResult next_directory(Catalog *catalog, FxModuleDirectoryEntry *entry, uint64_t *mtime_out,
+                               uint8_t raw_mt[8]) {
+    if (mtime_out) *mtime_out = 0u;
+    if (raw_mt) memset(raw_mt, 0, 8u);
     if (catalog->uncertain) return FX_CLOSE;
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     uint8_t raw[0x220] __attribute__((aligned(8))) = {0};
@@ -82,6 +125,7 @@ static FxResult next_directory(void *context, FxModuleDirectoryEntry *entry) {
             FxResult fr = open_dir_path(catalog, FX_Z63_PLUGIN_FALLBACK_DIR);
             if (fr != FX_OK) return fr;
             atomic_store_explicit(&s_uses_fallback, 1, memory_order_release);
+            atomic_store_explicit(&s_dir_known, 1, memory_order_release);
             mark(0x210u);
             status = fx_z63_directory_next(catalog->directory, raw);
             mark(0x211u | (status & 0x00ffffffu));
@@ -95,11 +139,13 @@ static FxResult next_directory(void *context, FxModuleDirectoryEntry *entry) {
     ++catalog->entries_seen;
     fx_port_translate_module_dirent(raw);
     entry->attributes = raw[0x20e];
-    entry->bytes = (uint64_t)read_u32(raw + 0x218) | (uint64_t)read_u32(raw + 0x21c) << 32;
+    if (raw_mt) memcpy(raw_mt, raw + 0x210u, 8u);
+    if (mtime_out) *mtime_out = read_u64(raw + 0x210u);
+    entry->bytes = read_u64(raw + 0x218u);
     int long_name = raw[14] || raw[15];
     uint32_t limit = long_name ? sizeof(entry->name) : 13u;
     for (uint32_t i = 0; i < limit; ++i) {
-        uint32_t ch = long_name ? (uint32_t)raw[14u + 2u*i] | (uint32_t)raw[15u + 2u*i] << 8 : raw[i];
+        uint32_t ch = long_name ? (uint32_t)raw[14u + 2u * i] | (uint32_t)raw[15u + 2u * i] << 8 : raw[i];
         if (!ch) return FX_OK;
         if (ch > 127u) break;
         entry->name[i] = fx_port_ascii_lower((char)ch);
@@ -108,34 +154,48 @@ static FxResult next_directory(void *context, FxModuleDirectoryEntry *entry) {
     return FX_OK;
 }
 
-static FxResult close_directory(void *context) {
-    Catalog *catalog = context;
+static FxResult close_directory(Catalog *catalog) {
+    if (catalog->directory < 0) return FX_OK;
     if (fx_z63_directory_close(catalog->directory)) catalog->uncertain = 1;
+    catalog->directory = -1;
     return catalog->uncertain ? FX_CLOSE : FX_OK;
 }
 
-static FxResult read_package(void *context, const char *name, uint8_t *out, uint32_t capacity, uint32_t *bytes) {
-    Catalog *catalog = context;
+static void build_path(const Catalog *catalog, const char *name, char out[64]) {
+    memset(out, 0, 64u);
+    if (catalog->phase == 0) {
+        static const char pfx[] = FX_Z63_PLUGIN_PREFIX;
+        memcpy(out, pfx, sizeof(pfx) - 1u);
+        for (uint32_t i = 0u; name[i] && FX_Z63_NAME_OFFSET + i < 63u; ++i)
+            out[FX_Z63_NAME_OFFSET + i] = name[i];
+    } else {
+        static const char pfx[] = FX_Z63_PLUGIN_FALLBACK_PREFIX;
+        memcpy(out, pfx, sizeof(pfx) - 1u);
+        for (uint32_t i = 0u; name[i] && FX_Z63_FALLBACK_NAME_OFFSET + i < 63u; ++i)
+            out[FX_Z63_FALLBACK_NAME_OFFSET + i] = name[i];
+    }
+}
+
+static FxResult read_file_prefix(Catalog *catalog, const char *name, uint8_t *out,
+                                 uint32_t capacity, uint32_t *bytes) {
     *bytes = 0u;
     if (catalog->uncertain) return FX_CLOSE;
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_service_name(name, 32u, 1)) return FX_ARGUMENT;
     mark(0x220u);
-    int32_t fd = -1;
-    if (catalog->phase == 0) {
-        char path[64] = FX_Z63_PLUGIN_PREFIX;
-        for (uint32_t i = 0; name[i]; ++i) path[FX_Z63_NAME_OFFSET + i] = name[i];
-        fd = fx_card_boot_open(0, path, FX_TEXT_READ);
-    }
-    if (fd < 0) {
+    char path[64];
+    build_path(catalog, name, path);
+    int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+    if (fd < 0 && catalog->phase == 0) {
         char fallback[64] = FX_Z63_PLUGIN_FALLBACK_PREFIX;
-        for (uint32_t i = 0; name[i]; ++i) fallback[FX_Z63_FALLBACK_NAME_OFFSET + i] = name[i];
+        for (uint32_t i = 0u; name[i] && FX_Z63_FALLBACK_NAME_OFFSET + i < 63u; ++i)
+            fallback[FX_Z63_FALLBACK_NAME_OFFSET + i] = name[i];
         fd = fx_card_boot_open(0, fallback, FX_TEXT_READ);
     }
     mark(0x221u | ((uint32_t)fd << 16));
     if (fd < 0) return FX_IO;
     FxResult result = FX_OK;
-    for (uint32_t calls = 0; *bytes < capacity; ++calls) {
+    for (uint32_t calls = 0u; *bytes < capacity; ++calls) {
         if (calls == FX_READ_CALL_LIMIT) {
             result = FX_BUDGET;
             break;
@@ -160,19 +220,317 @@ static FxResult read_package(void *context, const char *name, uint8_t *out, uint
     return result;
 }
 
-FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
+static FxResult enumerate_all(Catalog *catalog, int *overflow_out) {
+    *overflow_out = 0;
+    FxResult r = open_directory(catalog);
+    if (r == FX_EMPTY) return FX_OK;
+    if (r != FX_OK) return r;
+    for (uint32_t attempt = 0u; attempt < 65536u; ++attempt) {
+        FxModuleDirectoryEntry item = {0};
+        uint64_t mtime = 0u;
+        uint8_t raw_mt[8] = {0};
+        r = next_directory(catalog, &item, &mtime, raw_mt);
+        if (r == FX_EMPTY) {
+            r = FX_OK;
+            break;
+        }
+        if (r != FX_OK) break;
+        if ((item.attributes & 0x18u) || !item.name[0] || (item.name[0] == '.' && item.name[1] == '_'))
+            continue;
+        if (!catalog->has_pkg && eq_ascii_ci(item.name, "bootpkg.bin")) {
+            catalog->has_pkg = 1;
+            catalog->pkg_bytes = item.bytes;
+            memcpy(catalog->pkg_name, "BOOTPKG.BIN", sizeof("BOOTPKG.BIN"));
+            continue;
+        }
+        uint32_t n = 0u;
+        while (n < FX_MODULE_FILE_BYTES && item.name[n]) ++n;
+        uint32_t disabled = n > 9u && !memcmp(item.name + n - 9u, ".disabled", 9u);
+        uint32_t end = n - (disabled ? 9u : 0u);
+        if (end < 5u || memcmp(item.name + end - 4u, ".wlm", 4u)) continue;
+        if (!fx_service_name(item.name, FX_MODULE_FILE_BYTES, 1)) continue;
+        uint32_t id_bytes = end - 4u;
+        if (id_bytes >= FX_MODULE_ID_BYTES) continue;
+        char id[FX_MODULE_ID_BYTES] = {0};
+        memcpy(id, item.name, id_bytes);
+        if (!fx_service_name(id, FX_MODULE_ID_BYTES, 0)) continue;
+        if (!disabled) fx_z63_boot_pkg_note_dirent(raw_mt);
+        int dup = 0;
+        for (uint32_t i = 0u; i < catalog->mod_count; ++i) {
+            if (!memcmp(catalog->mods[i].id, id, FX_MODULE_ID_BYTES)) {
+                catalog->mods[i].conflict = 1u;
+                dup = 1;
+                break;
+            }
+        }
+        if (dup) continue;
+        if (catalog->mod_count >= DIR_MOD_LIMIT) {
+            *overflow_out = 1;
+            continue;
+        }
+        DirModEntry *e = &catalog->mods[catalog->mod_count++];
+        memset(e, 0, sizeof(*e));
+        memcpy(e->name, item.name, sizeof(e->name));
+        memcpy(e->id, id, sizeof(e->id));
+        e->bytes = item.bytes;
+        e->mtime = mtime;
+        e->disabled = (uint8_t)(disabled ? 1u : 0u);
+    }
+    FxResult cr = close_directory(catalog);
+    return r != FX_OK ? r : cr;
+}
+
+static FxResult try_load_boot_package(Catalog *catalog, const uint8_t identity[32],
+                                      FxModuleInventory *inventory,
+                                      FxZ63BootPkgHolder **pkg_out) {
+    *pkg_out = 0;
+    if (!catalog->has_pkg) {
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISSING, 0u);
+        return FX_EMPTY;
+    }
+    if (catalog->pkg_bytes < FX_BPKG_HEADER_BYTES || catalog->pkg_bytes > FX_Z63_BPKG_RAM_LIMIT) {
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_BAD_HDR, 0u);
+        return FX_INTEGRITY;
+    }
+    uint32_t enabled_count = 0u;
+    for (uint32_t i = 0u; i < catalog->mod_count; ++i) {
+        if (catalog->mods[i].disabled || catalog->mods[i].conflict) continue;
+        ++enabled_count;
+    }
+    if (enabled_count == 0u) {
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, 0u);
+        return FX_INTEGRITY;
+    }
+    char path[64];
+    build_path(catalog, catalog->pkg_name, path);
+    int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+    if (fd < 0) {
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_IO, 0u);
+        return FX_IO;
+    }
+    uint32_t total = (uint32_t)catalog->pkg_bytes;
+    uint8_t *buf = fx_card_boot_allocate(0, total);
+    if (!buf) {
+        (void)fx_card_boot_close(0, fd);
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_OOM, 0u);
+        return FX_BUDGET;
+    }
+    uint32_t got_total = 0u;
+    FxResult r = FX_OK;
+    while (got_total < total) {
+        if (fx_card_port_boot_aborted()) { r = FX_INTERRUPTED; break; }
+        uint32_t want = total - got_total;
+        if (want > 65536u) want = 65536u;
+        uint32_t actual = 0u;
+        if (fx_card_boot_read_native(0, fd, buf + got_total, want, &actual) || actual > want) {
+            r = FX_IO;
+            break;
+        }
+        if (!actual) { r = FX_INTEGRITY; break; }
+        if (got_total == 0u) {
+            /* Early header gate on chunk 0: reject corrupt or stale packages
+             * before issuing the remaining 64 KiB read calls. */
+            FxBootPackageHeader hdr;
+            FxResult hr = fx_boot_package_parse_header(&hdr, buf, actual, identity);
+            if (hr != FX_OK) {
+                fx_z63_boot_pkg_note_status(hr == FX_STALE ? FX_Z63_BPKG_STALE : FX_Z63_BPKG_BAD_HDR, 0u);
+                r = hr;
+                break;
+            }
+            if (hdr.total_bytes != total) {
+                fx_z63_boot_pkg_note_status(FX_Z63_BPKG_BAD_HDR, 0u);
+                r = FX_INTEGRITY;
+                break;
+            }
+        }
+        got_total += actual;
+    }
+    if (fx_card_boot_close(0, fd)) {
+        catalog->uncertain = 1;
+        fx_card_boot_release(0, buf);
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_IO, 0u);
+        return FX_CLOSE;
+    }
+    if (r != FX_OK || got_total != total) {
+        fx_card_boot_release(0, buf);
+        if (r == FX_IO) fx_z63_boot_pkg_note_status(FX_Z63_BPKG_IO, 0u);
+        return r != FX_OK ? r : FX_INTEGRITY;
+    }
+    FxBootPackage parsed;
+    r = fx_boot_package_parse(&parsed, buf, total, identity);
+    if (r != FX_OK) {
+        fx_card_boot_release(0, buf);
+        fx_z63_boot_pkg_note_status(r == FX_STALE ? FX_Z63_BPKG_STALE : FX_Z63_BPKG_CORRUPT, 0u);
+        return r;
+    }
+    /* Reconcile package entries against the single directory enumeration:
+     * exact count, exact file sizes, and mtime match whenever both sides have one. */
+    if (parsed.count != enabled_count) {
+        fx_card_boot_release(0, buf);
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, total);
+        return FX_INTEGRITY;
+    }
+    for (uint32_t i = 0u; i < catalog->mod_count; ++i) {
+        const DirModEntry *de = &catalog->mods[i];
+        if (de->disabled || de->conflict) continue;
+        const FxBootPackageEntry *pe = fx_boot_package_find(&parsed, de->id);
+        if (!pe || pe->bytes != de->bytes) {
+            fx_card_boot_release(0, buf);
+            fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, total);
+            return FX_INTEGRITY;
+        }
+        if ((pe->flags & FX_BPKG_ENTRY_FLAG_MTIME) != 0u && de->mtime != 0u &&
+            pe->mtime != de->mtime) {
+            fx_card_boot_release(0, buf);
+            fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, total);
+            return FX_INTEGRITY;
+        }
+    }
+    FxIndexMemory mem = {0, fx_card_boot_allocate, fx_card_boot_release};
+    FxModuleInventory found = {0};
+    r = fx_module_index_init(&found.index, mem, (uint32_t)sizeof(FxDiscoveredModule), FX_MODULE_INDEX_BUDGET);
+    if (r != FX_OK) {
+        fx_card_boot_release(0, buf);
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_OOM, total);
+        return r;
+    }
+    /* Build inventory in the package's own entry order (priority modules first). */
+    for (uint32_t i = 0u; i < parsed.count; ++i) {
+        const FxBootPackageEntry *pe = &parsed.entries[i];
+        uint32_t slice_bytes = 0u;
+        const uint8_t *slice = fx_boot_package_data(&parsed, pe, &slice_bytes);
+        if (!slice || slice_bytes <= FX_MODULE_HEADER || slice_bytes > FX_NATIVE_MODULE_PACKAGE_LIMIT)
+            continue;
+        FxModule module;
+        uint32_t hlen = slice_bytes < FX_MODULE_HEADER_MAX ? slice_bytes : FX_MODULE_HEADER_MAX;
+        if (fx_module_preflight_metadata(slice, hlen, slice_bytes, identity, FX_Z63_SDK_CAPS, &module, 0) != FX_OK)
+            continue;
+        if (module.entry_abi != FX_MODULE_ENTRY_SERVICES && module.entry_abi != FX_MODULE_ENTRY_NATIVE)
+            continue;
+        if ((module.required_capabilities & ~(uint64_t)FX_Z63_SDK_CAPS) != 0u)
+            continue;
+        const DirModEntry *de = 0;
+        for (uint32_t j = 0u; j < catalog->mod_count; ++j) {
+            if (!catalog->mods[j].disabled && !catalog->mods[j].conflict &&
+                !memcmp(catalog->mods[j].id, pe->name, FX_MODULE_ID_BYTES)) {
+                de = &catalog->mods[j];
+                break;
+            }
+        }
+        if (!de) continue;
+        FxDiscoveredModule d = {0};
+        memcpy(d.id, de->id, FX_MODULE_ID_BYTES);
+        memcpy(d.file, de->name, FX_MODULE_FILE_BYTES);
+        memcpy(d.digest, pe->sha256, 32u);
+        d.enabled = 1u;
+        d.bytes = slice_bytes;
+        d.image_bytes = module.bytes;
+        d.required = (uint32_t)module.required_capabilities;
+        d.optional = module.optional_capabilities;
+        d.stacks = module.stacks;
+        d.entry_abi = module.entry_abi;
+        d.explicit_stacks = module.explicit_stacks;
+        d.period_ms = module.period_ms ? module.period_ms : FX_MODULE_PERIOD_DEFAULT;
+        d.budget_ms = module.budget_ms ? module.budget_ms : FX_MODULE_BUDGET_DEFAULT;
+        uint32_t slot = 0u;
+        r = fx_module_index_add(&found.index, d.id, &slot);
+        if (r != FX_OK) break;
+        found.entries = found.index.records;
+        found.entries[slot] = d;
+        found.count = found.index.count;
+    }
+    if (r != FX_OK) {
+        fx_modules_destroy(&found);
+        fx_card_boot_release(0, buf);
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_OOM, total);
+        return r;
+    }
+    FxZ63BootPkgHolder *holder = fx_z63_boot_pkg_create(buf, total, &parsed);
+    if (!holder) {
+        fx_modules_destroy(&found);
+        fx_card_boot_release(0, buf);
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_OOM, total);
+        return FX_BUDGET;
+    }
+    *inventory = found;
+    *pkg_out = holder;
+    fx_z63_boot_pkg_note_status(FX_Z63_BPKG_OK, total);
+    return FX_OK;
+}
+
+static FxResult preflight_from_list(Catalog *catalog, const uint8_t identity[32],
+                                    FxModuleInventory *inventory) {
+    FxIndexMemory mem = {0, fx_card_boot_allocate, fx_card_boot_release};
+    FxModuleInventory found = {0};
+    FxResult r = fx_module_index_init(&found.index, mem, (uint32_t)sizeof(FxDiscoveredModule), FX_MODULE_INDEX_BUDGET);
+    if (r != FX_OK) return r;
+    uint8_t hdr[FX_MODULE_HEADER_MAX];
+    for (uint32_t i = 0u; i < catalog->mod_count; ++i) {
+        const DirModEntry *de = &catalog->mods[i];
+        if (de->disabled || de->conflict) continue;
+        if (de->bytes <= FX_MODULE_HEADER || de->bytes > FX_NATIVE_MODULE_PACKAGE_LIMIT) continue;
+        uint32_t want = de->bytes < FX_MODULE_HEADER_MAX ? (uint32_t)de->bytes : FX_MODULE_HEADER_MAX;
+        uint32_t got = 0u;
+        r = read_file_prefix(catalog, de->name, hdr, want, &got);
+        if (r == FX_IO || r == FX_CLOSE || r == FX_BUDGET || r == FX_INTERRUPTED) break;
+        if (r != FX_OK || got < FX_MODULE_HEADER) { r = FX_OK; continue; }
+        FxModule module;
+        r = fx_module_preflight_metadata(hdr, got, de->bytes, identity, FX_Z63_SDK_CAPS, &module, 0);
+        if (r != FX_OK) { r = FX_OK; continue; }
+        if (module.entry_abi != FX_MODULE_ENTRY_SERVICES && module.entry_abi != FX_MODULE_ENTRY_NATIVE) continue;
+        if ((module.required_capabilities & ~(uint64_t)FX_Z63_SDK_CAPS) != 0u) continue;
+        FxDiscoveredModule d = {0};
+        memcpy(d.id, de->id, FX_MODULE_ID_BYTES);
+        memcpy(d.file, de->name, FX_MODULE_FILE_BYTES);
+        d.enabled = 1u;
+        d.preflight_only = 1u;
+        d.bytes = (uint32_t)de->bytes;
+        d.image_bytes = module.bytes;
+        d.required = (uint32_t)module.required_capabilities;
+        d.optional = module.optional_capabilities;
+        d.stacks = module.stacks;
+        d.entry_abi = module.entry_abi;
+        d.explicit_stacks = module.explicit_stacks;
+        d.period_ms = module.period_ms ? module.period_ms : FX_MODULE_PERIOD_DEFAULT;
+        d.budget_ms = module.budget_ms ? module.budget_ms : FX_MODULE_BUDGET_DEFAULT;
+        uint32_t slot = 0u;
+        r = fx_module_index_add(&found.index, d.id, &slot);
+        if (r != FX_OK) break;
+        found.entries = found.index.records;
+        found.entries[slot] = d;
+        found.count = found.index.count;
+    }
+    if (r != FX_OK) {
+        fx_modules_destroy(&found);
+        return r;
+    }
+    *inventory = found;
+    return FX_OK;
+}
+
+FxResult fx_z63_catalog_collect_pkg(FxModuleInventory *inventory, FxZ63BootPkgHolder **pkg_out) {
+    if (pkg_out) *pkg_out = 0;
     if (!inventory) return FX_ARGUMENT;
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
+    const uint8_t *identity = fx_z63_sdk_platform()->module_identity;
     Catalog catalog = {.directory = -1};
-    const FxModuleDirectory io = {&catalog, open_directory, next_directory, close_directory, read_package};
-    uint8_t scratch[FX_MODULE_HEADER + 1u];
-    /* Header-only preflight per package; the worker's single-pass load still
-     * verifies the embedded body SHA-256 before anything executes. */
-    FxResult result = fx_modules_discover_preflight(&io, fx_z63_sdk_platform()->module_identity, FX_Z63_SDK_CAPS,
-                                                    scratch, sizeof(scratch), inventory,
-                                                    (FxIndexMemory){0, fx_card_boot_allocate, fx_card_boot_release});
-    return catalog.uncertain ? FX_CLOSE : result;
+    int overflow = 0;
+    FxResult r = enumerate_all(&catalog, &overflow);
+    if (r != FX_OK) return catalog.uncertain ? FX_CLOSE : r;
+    if (pkg_out && !overflow) {
+        FxResult pr = try_load_boot_package(&catalog, identity, inventory, pkg_out);
+        if (pr == FX_OK) return FX_OK;
+        if (pr == FX_CLOSE || pr == FX_INTERRUPTED) return pr;
+    } else if (overflow) {
+        fx_z63_boot_pkg_note_status(FX_Z63_BPKG_MISMATCH, 0u);
+    }
+    r = preflight_from_list(&catalog, identity, inventory);
+    return catalog.uncertain ? FX_CLOSE : r;
+}
+
+FxResult fx_z63_catalog_collect(FxModuleInventory *inventory) {
+    return fx_z63_catalog_collect_pkg(inventory, 0);
 }
 
 FxResult fx_z63_catalog_scan(uint32_t *el0_count) {

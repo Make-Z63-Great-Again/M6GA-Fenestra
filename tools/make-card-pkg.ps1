@@ -26,6 +26,8 @@ param(
     # Optional prebuilt card-core directory (FENESTRA\BOOT.BIN, core.json,
     # main.bin). Business/Port-only changes must reuse it instead of rebuilding.
     [string]$CoreInput,
+    # Skip generating FENESTRA\BOOTPKG.BIN (for A/B testing fallback load).
+    [switch]$NoBootPkg,
     [ValidateRange(1, 256)]
     [int]$Jobs = [Environment]::ProcessorCount
 )
@@ -473,6 +475,7 @@ $portEnvToken = 'PRORES=' + $env:FENESTRA_Z63_PRO_RES_WRITER +
     ';ROUTE_KEEP=' + $env:FENESTRA_Z63_ROUTE_KEEP +
     ';DISPATCH_PASSTHROUGH=' + $env:FENESTRA_Z63_DISPATCH_PASSTHROUGH +
     ';NO_CODE_ALIAS=' + $env:FX_Z63_NO_CODE_ALIAS +
+    ';CARD_PACE=' + $env:FENESTRA_CARD_TEST_PACE_MS +
     ';HOOKS=' + (($hookManifests | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant() }) -join ',')
 $portFp = Get-SourceFingerprint -Paths @(
     (Join-Path $script:WorktreeFull 'include'),
@@ -722,6 +725,14 @@ foreach ($id in $wlmIds) {
     }
     [IO.File]::WriteAllText((Join-Path $outFen ($cardName + '.manifest.json')),
         ($manifestDoc | ConvertTo-Json -Depth 20) + "`n", $utf8NoBom)
+}
+if (-not $NoBootPkg -and $wlmIds.Count -gt 0) {
+    $bootPkgTool = Join-Path $script:WorktreeFull 'tools\make-boot-package.py'
+    if (Test-Path -LiteralPath $bootPkgTool -PathType Leaf) {
+        Invoke-NativeLogged -Name 'boot package' -Exe $Python -Arguments @(
+            '-B', $bootPkgTool, '--dir', $outFen, '--first', 'rawprec,cfgmenu,dbgbrdg'
+        ) -LogPath (Join-Path $logDir 'boot-package.log')
+    }
 }
 Copy-Item -LiteralPath $ResolvedHif -Destination (Join-Path $outFen 'FONTS\ZH_CN.HIF') -Force
 # Fn3 is opt-in. A valid assignment record is written by the camera after the

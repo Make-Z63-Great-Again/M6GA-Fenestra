@@ -1793,10 +1793,12 @@ int main(int argc, char **argv) {
            offset == FX_MODULE_HEADER_MAX);
     conflict = 1;
     assert(fx_z63_catalog_scan(&count) == FX_OK && count == 0u);
-    assert(opens == 2u && closes == 2u && dir_closes == 2u);
+    /* Single-pass directory enum sees .disabled before opening any file. */
+    assert(opens == 1u && closes == 1u && dir_closes == 2u);
+    conflict = 0;
     close_error = 1;
     assert(fx_z63_catalog_scan(&count) == FX_CLOSE && count == 0u);
-    assert(opens == 3u && closes == 3u && dir_closes == 3u &&
+    assert(opens == 2u && closes == 2u && dir_closes == 3u &&
            offset == FX_MODULE_HEADER_MAX);
     test_sdk();
     test_video();

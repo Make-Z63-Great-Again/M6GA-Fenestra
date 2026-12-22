@@ -171,12 +171,14 @@ FxResult fx_z63_card_port_attach(void) {
     (void)fx_z63_assets_font_boot(state);
 #endif
     fx_z63_timing_end(FX_T_FONT_BOOT);
-    fx_z63_timing_begin();
+    /* Measure locally: workers may run FX_T_LUT_SCAN / FX_T_LUT_CUBE on the
+     * shared timing stopwatch while journal_activate is still in flight. */
+    const uint64_t journal_began = fx_card_boot_clock_ms(0);
     /* The Loader already runs on a card worker. Keep Setup available if the
      * startup journal is corrupt or unreadable. */
     if (fx_z63_startup_inspect(state) == FX_OK)
         fx_z63_startup_activate(state);
-    fx_z63_timing_end(FX_T_JOURNAL);
+    fx_z63_timing_set(FX_T_JOURNAL, (uint32_t)(fx_card_boot_clock_ms(0) - journal_began));
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
     fx_z63_timing_begin();

@@ -198,19 +198,28 @@ static _Atomic uintptr_t *descriptor(void) {
  * publishes, plus the font/attribute roots that the text bank needs, so
  * APP_READY is not raised on a camera whose Setup page, descriptor or text
  * roots are still being initialised. Never writes; false means "not yet". */
-int fx_z63_stock_menu_ready(void) {
+uint32_t fx_z63_stock_menu_ready_mask(void) {
+    uint32_t mask = 0u;
     FxNativePage *page = setup();
     uintptr_t stock_addr = stock_descriptor_addr();
-    if ((page->identity >> 16) != SETUP_PAGE ||
-        atomic_load_explicit(descriptor(), memory_order_acquire) != stock_addr)
-        return 0;
-    if (!stock_descriptor_valid((const FxNativeDescriptor *)stock_addr)) return 0;
+    if ((page->identity >> 16) == SETUP_PAGE) mask |= 1u << 0;
+    if (atomic_load_explicit(descriptor(), memory_order_acquire) == stock_addr) mask |= 1u << 1;
+    if (stock_descriptor_valid((const FxNativeDescriptor *)stock_addr)) mask |= 1u << 2;
     const uint8_t *fonts = (const uint8_t *)atomic_load_explicit(font_root_slot(), memory_order_acquire);
     const uintptr_t *attributes = (const uintptr_t *)atomic_load_explicit(attribute_root_slot(), memory_order_acquire);
-    if (!fonts || !attributes) return 0;
-    for (uint32_t language = 0u; language < 29u; ++language)
-        if (!attributes[language]) return 0;
-    return 1;
+    if (fonts) mask |= 1u << 3;
+    if (attributes) {
+        mask |= 1u << 4;
+        uint32_t all = 1u;
+        for (uint32_t language = 0u; language < 29u; ++language)
+            if (!attributes[language]) { all = 0u; break; }
+        if (all) mask |= 1u << 5;
+    }
+    return mask;
+}
+
+int fx_z63_stock_menu_ready(void) {
+    return (fx_z63_stock_menu_ready_mask() & 0x3fu) == 0x3fu;
 }
 
 /*

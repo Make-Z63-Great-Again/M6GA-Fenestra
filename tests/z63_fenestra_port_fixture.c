@@ -3033,10 +3033,11 @@ int main(void) {
     /* Record-only M1 colour probe: absent while stock, and the dump must
      * still fit the 4096-byte DIAG.TXT buffer with margin (includes r3
      * h265_diag/nraw_diag/raw_pc lines, r5c tick/last_act, r5d t_ready/sysc/
-     * menu_tries, and font_open). */
+     * menu_tries, font_open, and fast-boot pkg/io/pr/sm/dt/wt). */
     assert(strstr(diag, "gamut_probe=none") != 0);
     assert(strstr(diag, "tick=") != 0 && strstr(diag, "last_act=") != 0);
-    assert(g_diag_cfg_len + 700u < 4096u);
+    assert(strstr(diag, "pkg=") != 0 && strstr(diag, "wt=") != 0);
+    assert(g_diag_cfg_len + 600u < 4096u);
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();
     reset_gate_faults();

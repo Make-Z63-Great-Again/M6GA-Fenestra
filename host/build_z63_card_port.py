@@ -1253,7 +1253,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'module_worker.c', 'module_session.c', 'module_stage.c', 'address_space.c',
         'exec_context.c', 'private_call.S', 'user_call.S'))
     sources = (source, 'src/card_boot_native.c', 'src/card_port_install.c',
+        'src/boot_package.c',
         'src/platform/z63_c201/port.c', 'src/platform/z63_c201/menu.c', 'src/platform/z63_c201/catalog.c',
+        'src/platform/z63_c201/boot_package_cache.c',
         'src/platform/z63_c201/sdk.c', 'src/platform/z63_c201/video_controls.c',
         'src/platform/z63_c201/sdk_services/z63_menu_text.c',
         'src/ptp.c', 'src/ptp_device_info.c', 'src/native_ptp.c',
@@ -1340,6 +1342,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                  'FX_Z63_EMBEDDED=1', 'FX_PORT_HAS_PREIMAGE_CHECK=1', *no_alias,
                  *(('FX_Z63_QEMU_CARD_FS_TEST=1',)
                    if os.environ.get('FX_Z63_QEMU_CARD_FS_TEST') == '1' else ()),
+                 *(('FX_CARD_TEST_PACE_MS=' + str(int(os.environ['FENESTRA_CARD_TEST_PACE_MS'])),)
+                   if os.environ.get('FENESTRA_CARD_TEST_PACE_MS') else ()),
                  *(('FX_ROUTE_SKIP=' + os.environ['FX_ROUTE_SKIP'],)
                    if os.environ.get('FX_ROUTE_SKIP') else ()),
                  *((('FX_ROUTE_KEEP_ALL=0', 'FX_ROUTE_KEEP=' + os.environ['FENESTRA_Z63_ROUTE_KEEP'])

@@ -223,17 +223,7 @@ static void *load_allocate(void *context,uint32_t bytes) {
 static void load_release(void *context,void *data) {
     (void)context;FN(UINT64_C(0x40d32d40),void (*)(void *))(data);
 }
-FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native_path,const char *logical_path,
-                           uint32_t bytes,const uint8_t digest[32],uint64_t caps) {
-    if(!s || s->closed || s->busy || s->phase!=EMPTY)return FX_STATE;
-    if(!worker_stack(s))return fail(s,FX_CAPABILITY);
-    s->busy=1u;uint64_t clock=now();
-    FxResult r=clock==UINT64_MAX?FX_CAPABILITY:fx_module_load_buffer_open(&s->load_buffer,
-        (FxIndexMemory){0,load_allocate,load_release},s->layout.package_bytes);
-    if(r==FX_OK)r=fx_z63_module_stage(&s->stage,native_path,logical_path,bytes,digest,caps,
-        s->load_buffer.data,s->load_buffer.bytes,s->load_buffer.data,s->layout.package_bytes,s->image,s->layout.image_bytes,clock);
-    FxResult cleanup=fx_module_load_buffer_finish(&s->load_buffer,&s->stage.file,&s->stage.loader.card,r);
-    if(r==FX_OK)r=cleanup;
+static FxResult finish_session_load(FxZ63ModuleSession *s,FxResult r) {
     if(r==FX_OK)r=fx_loader_source_released(&s->stage.loader);
     if(r==FX_OK && s->stage.loader.module.entry_abi!=FX_MODULE_ENTRY_SERVICES)r=FX_CAPABILITY;
     if(r==FX_OK && s->stage.loader.module.explicit_stacks &&
@@ -259,6 +249,29 @@ FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native_path,const
     if(r==FX_OK){s->phase=STAGED;s->operation=0u;r=fx_z63_exec_call(&s->exec,s->private_root,operation);}
     if(r==FX_OK && !s->exec.diagnostics.faults)s->phase=READY;else r=fail(s,r==FX_OK?FX_INTEGRITY:r);
     s->busy=0u;return r;
+}
+FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native_path,const char *logical_path,
+                           uint32_t bytes,const uint8_t digest[32],uint64_t caps) {
+    if(!s || s->closed || s->busy || s->phase!=EMPTY)return FX_STATE;
+    if(!worker_stack(s))return fail(s,FX_CAPABILITY);
+    s->busy=1u;uint64_t clock=now();
+    FxResult r=clock==UINT64_MAX?FX_CAPABILITY:fx_module_load_buffer_open(&s->load_buffer,
+        (FxIndexMemory){0,load_allocate,load_release},s->layout.package_bytes);
+    if(r==FX_OK)r=fx_z63_module_stage(&s->stage,native_path,logical_path,bytes,digest,caps,
+        s->load_buffer.data,s->load_buffer.bytes,s->load_buffer.data,s->layout.package_bytes,s->image,s->layout.image_bytes,clock);
+    FxResult cleanup=fx_module_load_buffer_finish(&s->load_buffer,&s->stage.file,&s->stage.loader.card,r);
+    if(r==FX_OK)r=cleanup;
+    return finish_session_load(s,r);
+}
+FxResult fx_z63_session_load_memory(FxZ63ModuleSession *s,const uint8_t *package_data,
+                                  uint32_t bytes,const uint8_t expected_sha256[32],
+                                  uint64_t caps) {
+    if(!s || s->closed || s->busy || s->phase!=EMPTY)return FX_STATE;
+    if(!worker_stack(s))return fail(s,FX_CAPABILITY);
+    s->busy=1u;uint64_t clock=now();
+    FxResult r=clock==UINT64_MAX?FX_CAPABILITY:fx_z63_module_stage_memory(
+        &s->stage,package_data,bytes,expected_sha256,caps,s->image,s->layout.image_bytes,clock);
+    return finish_session_load(s,r);
 }
 FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) {
     if(!s || s->closed || s->busy || s->phase==READY || s->exec.continuation[34])

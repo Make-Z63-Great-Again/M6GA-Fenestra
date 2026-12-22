@@ -522,6 +522,8 @@ uint32_t fx_z63_journal_native_remove(const char *path)
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
     return fx_z63_stock_journal_native_remove(path);
 }
+extern void fx_z63_card_io_note(uint32_t kind, uint32_t bytes, uint32_t ms) __attribute__((weak));
+extern uint64_t fx_card_boot_clock_ms(void *) __attribute__((weak));
 uint32_t fx_z63_directory_open(const char *path, int32_t *directory)
 {
     if (media_io_blocked()) {
@@ -529,17 +531,29 @@ uint32_t fx_z63_directory_open(const char *path, int32_t *directory)
         if (directory) *directory = -1;
         return FX_Z63_MEDIA_IO_INTERRUPTED;
     }
-    return fx_z63_stock_directory_open(path, directory);
+    const uint64_t t0 = (fx_z63_card_io_note && fx_card_boot_clock_ms) ? fx_card_boot_clock_ms(0) : 0u;
+    const uint32_t r = fx_z63_stock_directory_open(path, directory);
+    if (fx_z63_card_io_note && fx_card_boot_clock_ms)
+        fx_z63_card_io_note(3u, 0u, (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+    return r;
 }
 uint32_t fx_z63_directory_next(int32_t directory, void *entry)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
-    return fx_z63_stock_directory_next(directory, entry);
+    const uint64_t t0 = (fx_z63_card_io_note && fx_card_boot_clock_ms) ? fx_card_boot_clock_ms(0) : 0u;
+    const uint32_t r = fx_z63_stock_directory_next(directory, entry);
+    if (fx_z63_card_io_note && fx_card_boot_clock_ms)
+        fx_z63_card_io_note(3u, 0u, (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+    return r;
 }
 uint32_t fx_z63_directory_close(int32_t directory)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
-    return fx_z63_stock_directory_close(directory);
+    const uint64_t t0 = (fx_z63_card_io_note && fx_card_boot_clock_ms) ? fx_card_boot_clock_ms(0) : 0u;
+    const uint32_t r = fx_z63_stock_directory_close(directory);
+    if (fx_z63_card_io_note && fx_card_boot_clock_ms)
+        fx_z63_card_io_note(3u, 0u, (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+    return r;
 }
 uint32_t fx_z63_pixel_card_rename(const char *from, const char *to)
 {

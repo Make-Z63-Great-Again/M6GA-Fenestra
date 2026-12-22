@@ -74,6 +74,7 @@ static int port_ready(FxZ63PortState *state);
 
 void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
+    if (state) fx_z63_startup_poll_workers(state);
     if (state && !atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
         fx_z63_port_run_app_ready_once) {
         if (fx_card_port_app_ready_seen && fx_card_port_app_ready_seen())
@@ -342,17 +343,22 @@ static int settings_ready(void) {
  * and not a delay. Until it holds the card-I/O gate stays shut exactly as
  * before. */
 static int port_ready(FxZ63PortState *state) {
-    if (!state || atomic_load_explicit(&state->app_ready, memory_order_acquire)) return 0;
-    if (!fx_card_port_attachment_ready() || !ready()) return 0;
-    if (fx_z63_port_media_removed()) return 0;
-    /* Until activation returns a plugin may still be loading. */
+    return (fx_z63_port_ready_mask(state) & 0x3fu) == 0x3fu;
+}
+
+uint32_t fx_z63_port_ready_mask(FxZ63PortState *state) {
+    if (!state) return 0u;
+    uint32_t mask = 0u;
+    if (fx_card_port_attachment_ready()) mask |= 1u << 0;
+    if (ready()) mask |= 1u << 1;
+    if (!fx_z63_port_media_removed()) mask |= 1u << 2;
     FxZ63StartupDiag sd;
     fx_z63_startup_diag(&sd);
-    if (!sd.finished) return 0;
-    if (fx_z63_stock_menu_ready && !fx_z63_stock_menu_ready()) return 0;
-    /* Do not trigger APP_READY hooks mid-recording (movie_state != 0). */
-    if (fx_z63_item51_record_busy && fx_z63_item51_record_busy()) return 0;
-    return 1;
+    if (sd.finished) mask |= 1u << 3;
+    if (!fx_z63_stock_menu_ready || fx_z63_stock_menu_ready()) mask |= 1u << 4;
+    if (!fx_z63_item51_record_busy || !fx_z63_item51_record_busy()) mask |= 1u << 5;
+    if (atomic_load_explicit(&state->app_ready, memory_order_acquire)) mask |= 1u << 6;
+    return mask;
 }
 
 static int32_t settings_open(const char *path, uint32_t flags, uint32_t attributes) {

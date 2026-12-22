@@ -1,5 +1,7 @@
 /* C2.01 controlled debug bridge. Flash/NVM/firmware writes stay outside this interface. */
 #include "debug_bridge.h"
+#include "boot_package_cache.h"
+#include "boot_timing.h"
 #include "fenestra_debug_control.h"
 #include "port.h"
 #include "ptp.h"
@@ -1194,11 +1196,75 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     }
     {
         extern uint32_t fx_z63_worker_heap_reserved(void) __attribute__((weak));
+        extern uint32_t fx_z63_boot_pkg_status(void) __attribute__((weak));
+        extern uint32_t fx_z63_boot_pkg_bytes(void) __attribute__((weak));
+        extern uint32_t fx_z63_boot_pkg_peak_bytes(void) __attribute__((weak));
+        extern void fx_z63_boot_pkg_dirent_sample(uint8_t out8[8]) __attribute__((weak));
+        extern void fx_z63_card_io_stats(FxZ63CardIoStats *out) __attribute__((weak));
+        extern void fx_z63_wt_stats(FxZ63WorkerTimingStats *out) __attribute__((weak));
+        extern uint32_t fx_z63_timing_get(uint32_t slot) __attribute__((weak));
+        extern uint32_t fx_z63_port_ready_mask(FxZ63PortState *) __attribute__((weak));
+        extern uint32_t fx_z63_stock_menu_ready_mask(void) __attribute__((weak));
         uint32_t hres = fx_z63_worker_heap_reserved ? fx_z63_worker_heap_reserved() : 0u;
         pos = diag_append_str(buf, cap, pos, "\nheap_reserved=");
         pos = diag_append_u32(buf, cap, pos, hres);
         pos = diag_append_str(buf, cap, pos, "/");
         pos = diag_append_u32(buf, cap, pos, FX_Z63_PLUGIN_HEAP_BUDGET);
+        {
+            uint32_t ps = fx_z63_boot_pkg_status ? fx_z63_boot_pkg_status() : 0u;
+            uint32_t pb = fx_z63_boot_pkg_bytes ? fx_z63_boot_pkg_bytes() : 0u;
+            uint32_t pp = fx_z63_boot_pkg_peak_bytes ? fx_z63_boot_pkg_peak_bytes() : 0u;
+            uint32_t tp = fx_z63_timing_get ? fx_z63_timing_get(FX_T_PRECAP) : 0u;
+            FxZ63CardIoStats cio = {0};
+            if (fx_z63_card_io_stats) fx_z63_card_io_stats(&cio);
+            uint32_t prdy = fx_z63_port_ready_mask ? fx_z63_port_ready_mask((FxZ63PortState *)state) : 0u;
+            uint32_t smr = fx_z63_stock_menu_ready_mask ? fx_z63_stock_menu_ready_mask() : 0u;
+            uint8_t dt[8] = {0};
+            if (fx_z63_boot_pkg_dirent_sample) fx_z63_boot_pkg_dirent_sample(dt);
+            pos = diag_append_str(buf, cap, pos, "\npkg=");
+            pos = diag_append_u32(buf, cap, pos, ps);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, pb);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, pp);
+            pos = diag_append_str(buf, cap, pos, " pc=");
+            pos = diag_append_u32(buf, cap, pos, tp);
+            pos = diag_append_str(buf, cap, pos, " io=");
+            pos = diag_append_u32(buf, cap, pos, cio.file_ops);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, cio.read_bytes);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, cio.dir_ops);
+            pos = diag_append_str(buf, cap, pos, " pr=");
+            pos = diag_append_u32(buf, cap, pos, prdy);
+            pos = diag_append_str(buf, cap, pos, " sm=");
+            pos = diag_append_u32(buf, cap, pos, smr);
+            pos = diag_append_str(buf, cap, pos, " dt=");
+            pos = diag_append_hex32(buf, cap, pos,
+                (uint32_t)dt[4] | (uint32_t)dt[5] << 8 | (uint32_t)dt[6] << 16 | (uint32_t)dt[7] << 24);
+            pos = diag_append_hex32(buf, cap, pos,
+                (uint32_t)dt[0] | (uint32_t)dt[1] << 8 | (uint32_t)dt[2] << 16 | (uint32_t)dt[3] << 24);
+            FxZ63WorkerTimingStats wt = {0};
+            if (fx_z63_wt_stats) fx_z63_wt_stats(&wt);
+            pos = diag_append_str(buf, cap, pos, " wt=");
+            pos = diag_append_u32(buf, cap, pos, wt.run_delay_max_ms);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, wt.open_max_ms);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, wt.read_max_ms);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, wt.close_max_ms);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, wt.admit_max_ms);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, wt.first_run_ms);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, wt.first_load_done_ms);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, wt.last_load_done_ms);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, wt.last_enter_ms);
+        }
         pos = diag_append_str(buf, cap, pos, "\nfont_armed=");
         pos = diag_append_u32(buf, cap, pos, state->fenestra_adapter.font_armed ? 1u : 0u);
         pos = diag_append_str(buf, cap, pos, ":");

@@ -32,6 +32,10 @@ FxResult fx_z63_session_init_stacks(void *allocation,uint32_t bytes,uint32_t pac
                              FxModuleStacks,FxZ63ModuleSession **,FxZ63SessionBuffers *);
 FxResult fx_z63_session_load(FxZ63ModuleSession *,const char *native_path,const char *logical_path,
                            uint32_t module_bytes,const uint8_t digest[32],uint64_t capabilities);
+/* Zero-copy load from an already-read immutable package slice (boot package cache). */
+FxResult fx_z63_session_load_memory(FxZ63ModuleSession *,const uint8_t *package_data,
+                                  uint32_t module_bytes,const uint8_t expected_sha256[32],
+                                  uint64_t capabilities);
 /* Safe single retry before bind/invoke when load returned FX_TIMEOUT. */
 FxResult fx_z63_session_retry_load(FxZ63ModuleSession *);
 /* Caller writes the fixed read-only API page only before a NEW invocation.

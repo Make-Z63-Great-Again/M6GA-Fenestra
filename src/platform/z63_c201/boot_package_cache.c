@@ -1,0 +1,189 @@
+#include "boot_package_cache.h"
+#include "../../card_boot_native.h"
+#include "fenestra_memory.h"
+
+static _Atomic uint32_t s_pkg_status;
+static _Atomic uint32_t s_pkg_bytes;
+static _Atomic uint32_t s_pkg_peak;
+static uint8_t s_dirent_sample[8];
+static _Atomic uint32_t s_dirent_recorded;
+
+static _Atomic uint32_t s_file_ops;
+static _Atomic uint32_t s_read_bytes;
+static _Atomic uint32_t s_dir_ops;
+static _Atomic uint32_t s_open_ms;
+static _Atomic uint32_t s_read_ms;
+static _Atomic uint32_t s_close_ms;
+static _Atomic uint32_t s_dir_ms;
+
+static void note_peak(uint32_t bytes) {
+    uint32_t prev = atomic_load_explicit(&s_pkg_peak, memory_order_relaxed);
+    while (bytes > prev &&
+           !atomic_compare_exchange_weak_explicit(&s_pkg_peak, &prev, bytes,
+                                                  memory_order_release,
+                                                  memory_order_relaxed)) {
+    }
+}
+
+FxZ63BootPkgHolder *fx_z63_boot_pkg_create(uint8_t *buffer, uint32_t bytes,
+                                           const FxBootPackage *parsed) {
+    if (!buffer || !bytes || !parsed) return 0;
+    FxZ63BootPkgHolder *h = fx_card_boot_allocate(0, (uint32_t)sizeof(*h));
+    if (!h) return 0;
+    memset(h, 0, sizeof(*h));
+    h->buffer = buffer;
+    h->bytes = bytes;
+    h->pkg = *parsed;
+    h->pkg.data = buffer;
+    atomic_init(&h->refs, 1u);
+    note_peak(bytes + (uint32_t)sizeof(*h));
+    return h;
+}
+
+void fx_z63_boot_pkg_retain(FxZ63BootPkgHolder *holder) {
+    if (!holder) return;
+    atomic_fetch_add_explicit(&holder->refs, 1u, memory_order_relaxed);
+}
+
+void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder) {
+    if (!holder) return;
+    if (atomic_fetch_sub_explicit(&holder->refs, 1u, memory_order_acq_rel) == 1u) {
+        if (holder->buffer) {
+            fx_card_boot_release(0, holder->buffer);
+            holder->buffer = 0;
+        }
+        fx_card_boot_release(0, holder);
+    }
+}
+
+void fx_z63_boot_pkg_note_status(uint32_t status, uint32_t bytes) {
+    atomic_store_explicit(&s_pkg_status, status, memory_order_release);
+    atomic_store_explicit(&s_pkg_bytes, bytes, memory_order_release);
+    if (bytes) note_peak(bytes);
+}
+
+uint32_t fx_z63_boot_pkg_status(void) {
+    return atomic_load_explicit(&s_pkg_status, memory_order_acquire);
+}
+
+uint32_t fx_z63_boot_pkg_bytes(void) {
+    return atomic_load_explicit(&s_pkg_bytes, memory_order_acquire);
+}
+
+uint32_t fx_z63_boot_pkg_peak_bytes(void) {
+    return atomic_load_explicit(&s_pkg_peak, memory_order_acquire);
+}
+
+void fx_z63_boot_pkg_note_dirent(const uint8_t raw8[8]) {
+    if (!raw8) return;
+    uint32_t expected = 0u;
+    if (atomic_compare_exchange_strong_explicit(&s_dirent_recorded, &expected, 1u,
+                                                memory_order_acq_rel,
+                                                memory_order_relaxed)) {
+        memcpy(s_dirent_sample, raw8, sizeof(s_dirent_sample));
+    }
+}
+
+void fx_z63_boot_pkg_dirent_sample(uint8_t out8[8]) {
+    if (!out8) return;
+    if (atomic_load_explicit(&s_dirent_recorded, memory_order_acquire))
+        memcpy(out8, s_dirent_sample, 8u);
+    else
+        memset(out8, 0, 8u);
+}
+
+void fx_z63_card_io_note(uint32_t kind, uint32_t bytes, uint32_t ms) {
+    switch (kind) {
+    case FX_Z63_CIO_OPEN:
+        atomic_fetch_add_explicit(&s_file_ops, 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_open_ms, ms, memory_order_relaxed);
+        break;
+    case FX_Z63_CIO_READ:
+        atomic_fetch_add_explicit(&s_file_ops, 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_read_bytes, bytes, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_read_ms, ms, memory_order_relaxed);
+        break;
+    case FX_Z63_CIO_CLOSE:
+        atomic_fetch_add_explicit(&s_file_ops, 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_close_ms, ms, memory_order_relaxed);
+        break;
+    case FX_Z63_CIO_DIR:
+        atomic_fetch_add_explicit(&s_dir_ops, 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_dir_ms, ms, memory_order_relaxed);
+        break;
+    default:
+        break;
+    }
+}
+
+void fx_z63_card_io_stats(FxZ63CardIoStats *out) {
+    if (!out) return;
+    out->file_ops = atomic_load_explicit(&s_file_ops, memory_order_relaxed);
+    out->read_bytes = atomic_load_explicit(&s_read_bytes, memory_order_relaxed);
+    out->dir_ops = atomic_load_explicit(&s_dir_ops, memory_order_relaxed);
+    out->open_ms = atomic_load_explicit(&s_open_ms, memory_order_relaxed);
+    out->read_ms = atomic_load_explicit(&s_read_ms, memory_order_relaxed);
+    out->close_ms = atomic_load_explicit(&s_close_ms, memory_order_relaxed);
+    out->dir_ms = atomic_load_explicit(&s_dir_ms, memory_order_relaxed);
+}
+
+static _Atomic uint32_t s_wt_first_create, s_wt_last_create;
+static _Atomic uint32_t s_wt_first_run, s_wt_run_delay_max;
+static _Atomic uint32_t s_wt_first_load_done, s_wt_last_load_done;
+static _Atomic uint32_t s_wt_first_enter, s_wt_last_enter;
+static _Atomic uint32_t s_wt_open_max, s_wt_read_max, s_wt_close_max, s_wt_admit_max;
+
+static void wt_min(_Atomic uint32_t *slot, uint32_t v) {
+    if (!v) v = 1u;
+    uint32_t prev = atomic_load_explicit(slot, memory_order_relaxed);
+    while ((prev == 0u || v < prev) &&
+           !atomic_compare_exchange_weak_explicit(slot, &prev, v,
+                                                  memory_order_release, memory_order_relaxed)) {
+    }
+}
+static void wt_max(_Atomic uint32_t *slot, uint32_t v) {
+    uint32_t prev = atomic_load_explicit(slot, memory_order_relaxed);
+    while (v > prev &&
+           !atomic_compare_exchange_weak_explicit(slot, &prev, v,
+                                                  memory_order_release, memory_order_relaxed)) {
+    }
+}
+
+void fx_z63_wt_note_create(uint32_t t_ms) {
+    wt_min(&s_wt_first_create, t_ms);
+    wt_max(&s_wt_last_create, t_ms);
+}
+void fx_z63_wt_note_run(uint32_t t_create_ms, uint32_t t_run_ms) {
+    wt_min(&s_wt_first_run, t_run_ms);
+    if (t_run_ms >= t_create_ms) wt_max(&s_wt_run_delay_max, t_run_ms - t_create_ms);
+}
+void fx_z63_wt_note_op(uint32_t kind, uint32_t dur_ms) {
+    if (kind == FX_Z63_CIO_OPEN) wt_max(&s_wt_open_max, dur_ms);
+    else if (kind == FX_Z63_CIO_READ) wt_max(&s_wt_read_max, dur_ms);
+    else if (kind == FX_Z63_CIO_CLOSE) wt_max(&s_wt_close_max, dur_ms);
+}
+void fx_z63_wt_note_load_done(uint32_t t_ms) {
+    wt_min(&s_wt_first_load_done, t_ms);
+    wt_max(&s_wt_last_load_done, t_ms);
+}
+void fx_z63_wt_note_enter(uint32_t t_load_done_ms, uint32_t t_enter_ms) {
+    wt_min(&s_wt_first_enter, t_enter_ms);
+    wt_max(&s_wt_last_enter, t_enter_ms);
+    if (t_load_done_ms && t_enter_ms >= t_load_done_ms)
+        wt_max(&s_wt_admit_max, t_enter_ms - t_load_done_ms);
+}
+void fx_z63_wt_stats(FxZ63WorkerTimingStats *out) {
+    if (!out) return;
+    out->first_create_ms = atomic_load_explicit(&s_wt_first_create, memory_order_relaxed);
+    out->last_create_ms = atomic_load_explicit(&s_wt_last_create, memory_order_relaxed);
+    out->first_run_ms = atomic_load_explicit(&s_wt_first_run, memory_order_relaxed);
+    out->run_delay_max_ms = atomic_load_explicit(&s_wt_run_delay_max, memory_order_relaxed);
+    out->first_load_done_ms = atomic_load_explicit(&s_wt_first_load_done, memory_order_relaxed);
+    out->last_load_done_ms = atomic_load_explicit(&s_wt_last_load_done, memory_order_relaxed);
+    out->first_enter_ms = atomic_load_explicit(&s_wt_first_enter, memory_order_relaxed);
+    out->last_enter_ms = atomic_load_explicit(&s_wt_last_enter, memory_order_relaxed);
+    out->open_max_ms = atomic_load_explicit(&s_wt_open_max, memory_order_relaxed);
+    out->read_max_ms = atomic_load_explicit(&s_wt_read_max, memory_order_relaxed);
+    out->close_max_ms = atomic_load_explicit(&s_wt_close_max, memory_order_relaxed);
+    out->admit_max_ms = atomic_load_explicit(&s_wt_admit_max, memory_order_relaxed);
+}

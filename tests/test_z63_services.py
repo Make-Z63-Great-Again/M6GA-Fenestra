@@ -173,6 +173,8 @@ class Z63ServiceTests(unittest.TestCase):
             binary = folder / "fixture.exe"
             sources = [
                 "src/platform/z63_c201/catalog.c",
+                "src/platform/z63_c201/boot_package_cache.c",
+                "src/boot_package.c",
                 "src/platform/z63_c201/sdk.c",
                 "src/platform/z63_c201/gyro_bridge.c",
                 "src/platform/z63_c201/module_stage.c",

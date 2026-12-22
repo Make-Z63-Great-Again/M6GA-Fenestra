@@ -80,6 +80,8 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_dehaze.c",
             "src/platform/z63_c201/gyro_bridge.c",
             "src/platform/z63_c201/catalog.c",
+            "src/platform/z63_c201/boot_package_cache.c",
+            "src/boot_package.c",
             "src/platform/z63_c201/item51.c",
             "src/platform/z63_c201/item51_runtime.c",
             "src/platform/z63_c201/lut3d.c",

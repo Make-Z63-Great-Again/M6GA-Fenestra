@@ -361,11 +361,16 @@ typedef struct {
     uint32_t timed_out;
     /* 1 once fx_z63_startup_activate returned on any path (plugins started,
      * none to start, safe mode or journal off). The Port-judged APP_READY
-     * waits on this so it never fires while a plugin is still loading. */
+     * waits on this so it never fires while activation is running. */
     uint32_t finished;
+    /* 1 once every started worker (including background workers) finished. */
+    uint32_t bg_done;
 } FxZ63StartupDiag;
 void fx_z63_startup_diag(FxZ63StartupDiag *out);
 void fx_z63_startup_activate(FxZ63PortState *);
+void fx_z63_startup_poll_workers(FxZ63PortState *);
+uint32_t fx_z63_port_ready_mask(FxZ63PortState *);
+uint32_t fx_z63_stock_menu_ready_mask(void);
 void fx_z63_startup_stop(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);
 int fx_z63_assets_font_restore(FxZ63PortState *);

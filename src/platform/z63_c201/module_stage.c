@@ -1,18 +1,36 @@
 #include "storage_paths.h"
 #include "module_stage.h"
+#include "boot_package_cache.h"
 #include "sdk.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 
+#if !defined(__aarch64__)
+__attribute__((weak)) void fx_z63_wt_note_op(uint32_t kind, uint32_t dur_ms) { (void)kind; (void)dur_ms; }
+__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context) { (void)context; return 0u; }
+#endif
+
 static int32_t open_module(void *context,const char *path,uint32_t mode) {
     if(fx_card_port_boot_aborted() || !fx_card_port_card_mounted())return -1;
-    return fx_card_boot_open(context,path,mode);
+    uint64_t t0=fx_card_boot_clock_ms(0);
+    int32_t fd=fx_card_boot_open(context,path,mode);
+    fx_z63_wt_note_op(FX_Z63_CIO_OPEN,(uint32_t)(fx_card_boot_clock_ms(0)-t0));
+    return fd;
 }
 static uint32_t read_module(void *context,int32_t fd,void *out,uint32_t bytes,uint32_t *actual) {
     if(fx_card_port_boot_aborted() || !fx_card_port_card_mounted())return UINT32_C(0x80000001);
-    return fx_card_boot_read_native(context,fd,out,bytes,actual);
+    uint64_t t0=fx_card_boot_clock_ms(0);
+    uint32_t r=fx_card_boot_read_native(context,fd,out,bytes,actual);
+    fx_z63_wt_note_op(FX_Z63_CIO_READ,(uint32_t)(fx_card_boot_clock_ms(0)-t0));
+    return r;
+}
+static uint32_t close_module(void *context,int32_t fd) {
+    uint64_t t0=fx_card_boot_clock_ms(0);
+    uint32_t r=fx_card_boot_close(context,fd);
+    fx_z63_wt_note_op(FX_Z63_CIO_CLOSE,(uint32_t)(fx_card_boot_clock_ms(0)-t0));
+    return r;
 }
 static int overlap(const void *a,uint32_t an,const void *b,uint32_t bn) {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
@@ -70,7 +88,7 @@ FxResult fx_z63_module_stage(FxZ63ModuleStage *s,const char *native_path,const c
     int pinned=digest!=NULL;
     if(pinned)memcpy(pin,digest,sizeof(pin));
     s->attempted=1u;
-    const FxTextFiles files={0,open_module,0,read_module,fx_card_boot_close};
+    const FxTextFiles files={0,open_module,0,read_module,close_module};
     FxCardIO io;
     memcpy(s->module_path,logical,sizeof(logical));
     FxResult r=fx_file_card_load_observed(&s->file,&files,native,s->module_path,file_buffer,file_capacity,bytes,s->file_observer);
@@ -86,5 +104,26 @@ FxResult fx_z63_module_stage(FxZ63ModuleStage *s,const char *native_path,const c
                                               image,image_capacity,now,25000u);
         if(r==FX_OK)memcpy(s->digest,s->loader.package_sha256,sizeof(s->digest));
     }
+    return r;
+}
+
+FxResult fx_z63_module_stage_memory(FxZ63ModuleStage *s,const uint8_t *package_data,
+                                    uint32_t bytes,const uint8_t expected_sha256[32],
+                                    uint64_t capabilities,uint8_t *image,
+                                    uint32_t image_capacity,uint64_t now) {
+    if(!s || !package_data || !bytes || bytes>FX_CARD_LIMIT ||
+       !image || !image_capacity || image_capacity>FX_MODULE_MEMORY_LIMIT ||
+       ((uintptr_t)image&4095u) || now>UINT64_MAX-25000u ||
+       (capabilities&~(uint64_t)FX_Z63_SDK_CAPS) ||
+       overlap(package_data,bytes,image,image_capacity) ||
+       overlap(s,(uint32_t)sizeof(*s),package_data,bytes) ||
+       overlap(s,(uint32_t)sizeof(*s),image,image_capacity))
+        return FX_ARGUMENT;
+    if(s->attempted)return FX_BUSY;
+    s->attempted=1u;
+    fx_loader_init(&s->loader,capabilities,(uint64_t)image_capacity);
+    FxResult r=fx_loader_prepare_memory(&s->loader,package_data,bytes,expected_sha256,
+        fx_z63_sdk_platform()->module_identity,image,image_capacity,now,25000u);
+    if(r==FX_OK)memcpy(s->digest,s->loader.package_sha256,sizeof(s->digest));
     return r;
 }

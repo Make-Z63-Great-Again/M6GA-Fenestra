@@ -1,4 +1,5 @@
 #include "boot_timing.h"
+#include "boot_package_cache.h"
 #include "save_diag.h"
 #include "../../card_boot_native.h"
 
@@ -14,6 +15,25 @@ __attribute__((weak)) uint32_t fx_card_boot_close(void *context, int32_t fd)
     (void)fd;
     return 0u;
 }
+__attribute__((weak)) uint32_t fx_z63_boot_pkg_status(void) { return 0u; }
+__attribute__((weak)) uint32_t fx_z63_boot_pkg_bytes(void) { return 0u; }
+__attribute__((weak)) uint32_t fx_z63_boot_pkg_peak_bytes(void) { return 0u; }
+__attribute__((weak)) void fx_z63_card_io_stats(FxZ63CardIoStats *out)
+{
+    if (out) { out->file_ops = 0u; out->read_bytes = 0u; out->dir_ops = 0u;
+               out->open_ms = 0u; out->read_ms = 0u; out->close_ms = 0u; out->dir_ms = 0u; }
+}
+__attribute__((weak)) void fx_z63_wt_stats(FxZ63WorkerTimingStats *out)
+{
+    if (out) {
+        out->first_create_ms = 0u; out->last_create_ms = 0u;
+        out->first_run_ms = 0u; out->run_delay_max_ms = 0u;
+        out->first_load_done_ms = 0u; out->last_load_done_ms = 0u;
+        out->first_enter_ms = 0u; out->last_enter_ms = 0u;
+        out->open_max_ms = 0u; out->read_max_ms = 0u;
+        out->close_max_ms = 0u; out->admit_max_ms = 0u;
+    }
+}
 #endif
 
 static uint32_t s_ms[FX_T_SLOTS];
@@ -22,6 +42,13 @@ static const char *const k_names[FX_T_SLOTS] = {
     "gate_boot", "font_boot", "journal_activate", "wait_window", "catalog", "workers",
     "settings", "attach_total", "app_gate", "menu_install", "app_total",
     "lut_cfg", "lut_cube", "lut_scan",
+    "t_precap", "workers_bg_done",
+    "pkg_status", "pkg_bytes", "pkg_peak",
+    "card_ops", "card_bytes", "card_dir_ops",
+    "card_open_ms", "card_read_ms", "card_close_ms", "card_dir_ms",
+    "w_create_span", "w_run_delay", "w_first_run", "w_first_done", "w_last_done",
+    "w_first_enter", "w_last_enter", "w_open_max", "w_read_max", "w_close_max",
+    "w_admit_max",
 };
 static volatile int s_bootdiag_enabled;
 static uint32_t s_bd_ar;
@@ -134,6 +161,33 @@ static uint32_t append_u32(char *out, uint32_t pos, uint32_t cap, uint32_t value
 }
 
 FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
+    /* Refresh live boot-package and card-IO counters right before writing. */
+    s_ms[FX_T_PKG_STATUS] = fx_z63_boot_pkg_status();
+    s_ms[FX_T_PKG_BYTES] = fx_z63_boot_pkg_bytes();
+    s_ms[FX_T_PKG_PEAK] = fx_z63_boot_pkg_peak_bytes();
+    FxZ63CardIoStats io = {0};
+    fx_z63_card_io_stats(&io);
+    s_ms[FX_T_CARD_OPS] = io.file_ops;
+    s_ms[FX_T_CARD_BYTES] = io.read_bytes;
+    s_ms[FX_T_CARD_DIR_OPS] = io.dir_ops;
+    s_ms[FX_T_CARD_OPEN_MS] = io.open_ms;
+    s_ms[FX_T_CARD_READ_MS] = io.read_ms;
+    s_ms[FX_T_CARD_CLOSE_MS] = io.close_ms;
+    s_ms[FX_T_CARD_DIR_MS] = io.dir_ms;
+    FxZ63WorkerTimingStats wt = {0};
+    fx_z63_wt_stats(&wt);
+    s_ms[FX_T_W_CREATE_SPAN] = wt.last_create_ms >= wt.first_create_ms
+        ? wt.last_create_ms - wt.first_create_ms : 0u;
+    s_ms[FX_T_W_RUN_DELAY] = wt.run_delay_max_ms;
+    s_ms[FX_T_W_FIRST_RUN] = wt.first_run_ms;
+    s_ms[FX_T_W_FIRST_DONE] = wt.first_load_done_ms;
+    s_ms[FX_T_W_LAST_DONE] = wt.last_load_done_ms;
+    s_ms[FX_T_W_FIRST_ENTER] = wt.first_enter_ms;
+    s_ms[FX_T_W_LAST_ENTER] = wt.last_enter_ms;
+    s_ms[FX_T_W_OPEN_MAX] = wt.open_max_ms;
+    s_ms[FX_T_W_READ_MAX] = wt.read_max_ms;
+    s_ms[FX_T_W_CLOSE_MAX] = wt.close_max_ms;
+    s_ms[FX_T_W_ADMIT_MAX] = wt.admit_max_ms;
     char text[FX_T_SLOTS * 32u + 16u * 12u];
     uint32_t len = 0u;
     for (uint32_t i = 0u; i < FX_T_SLOTS; ++i) {
