@@ -343,7 +343,7 @@ void fx_z63_gyro_set_enabled(FxZ63PortState *port, int on)
     atomic_store_explicit(&gyro->last_live, 0u, memory_order_release);
 }
 
-void fx_z63_gyro_status(FxZ63PortState *port, uint32_t out[4])
+static void gyro_status(FxZ63PortState *port, uint32_t out[4])
 {
     FxZ63GyroSidecar *gyro = port ? &port->gyro : 0;
     if (!gyro) {
@@ -500,7 +500,7 @@ FxResult fx_z63_gyro_resource(void *context, uint32_t op, const FxNamedBinding *
     if (command == FX_Z63_GYRO_STATUS) {
         if (request->bytes || !reply) return FX_ARGUMENT;
         uint32_t status[4];
-        fx_z63_gyro_status(port, status);
+        gyro_status(port, status);
         memcpy(reply->data, status, sizeof(status));
         reply->bytes = (uint32_t)sizeof(status);
         return FX_OK;
