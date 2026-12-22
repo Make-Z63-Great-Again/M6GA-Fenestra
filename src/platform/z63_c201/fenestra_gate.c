@@ -30,6 +30,7 @@ extern void fx_z63_debug_revoke(FxZ63PortState *) __attribute__((weak));
 extern int fx_z63_debug_arm(FxZ63PortState *) __attribute__((weak));
 extern int fx_z63_debug_write_arm(FxZ63PortState *, int) __attribute__((weak));
 extern void fx_z63_prores_master_off(FxZ63PortState *) __attribute__((weak));
+extern void z63_svc_video_color_disable(void) __attribute__((weak));
 extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 extern uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value);
@@ -339,6 +340,8 @@ static int host_feature_rollback(void *ctx, const z63_extension_desc_t *desc)
         atomic_store_explicit(&port->record.bound, 0u, memory_order_release);
         break;
     case Z63_FEATURE_VIDEO_COLOR_LUT:
+        if (z63_svc_video_color_disable)
+            z63_svc_video_color_disable();
         if (fx_z63_assets_log_rollback(port) < 0)
             return Z63_GATE_ERR_ROLLBACK;
         break;
@@ -820,6 +823,9 @@ int fx_z63_fenestra_gate_set_feature(FxZ63PortState *port, uint32_t id_code, int
         atomic_load_explicit(&port->r3d_written, memory_order_acquire))
         return Z63_GATE_ERR_STATE;
     int rc = z63_fenestra_adapter_set_feature(&port->fenestra_adapter, id_code, on);
+    if (rc >= 0 && !on && id_code == Z63_FEATURE_VIDEO_COLOR_LUT &&
+        z63_svc_video_color_disable)
+        z63_svc_video_color_disable();
     z63_gate_sync_port_mirrors(port);
     if (rc >= 0 && id_code == Z63_FEATURE_3D_LUT) {
         if (on)

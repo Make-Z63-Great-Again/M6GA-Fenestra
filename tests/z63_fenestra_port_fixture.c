@@ -21,6 +21,7 @@
 #include "sdk_services/z63_menu_ids.h"
 #include "sdk_services/z63_af_overlay.h"
 #include "sdk_services/z63_plugin_text.h"
+#include "sdk_services/z63_video_color.h"
 #include "photo_menu.h"
 #include "card_boot_native.h"
 #include "save_diag.h"
@@ -325,6 +326,45 @@ int fx_card_port_boot_aborted(void) { return g_aborted; }
 int fx_card_port_card_mounted(void) { return g_mounted; }
 int fx_card_port_attachment_ready(void) { return 1; }
 int fx_z63_port_admits_modules(void) { return g_mounted && !g_aborted; }
+static FxPlatformOwner g_vcl_owner;
+static int vcl_attach(void) {
+    int saved = g_mounted;
+    g_mounted = 1;
+    FxResult r = z63_svc_video_color_resource(
+        FX_RESOURCE_ATTACH, &g_vcl_owner, 1u, 0, 0);
+    g_mounted = saved;
+    return r == FX_OK;
+}
+static int vcl_publish(const FxZ63VideoColorView *view) {
+    FxServiceRequest q = {0};
+    FxServiceReply a = {0};
+    q.arg[2] = FX_Z63_VIDEO_COLOR_UI_VIEW;
+    q.bytes = (uint32_t)sizeof(*view);
+    memcpy(q.data, view, sizeof(*view));
+    return z63_svc_video_color_resource(
+        FX_RESOURCE_CALL, &g_vcl_owner, 1u, &q, &a) == FX_OK;
+}
+static int vcl_poll(FxZ63VideoColorCommand *out) {
+    FxServiceRequest q = {0};
+    FxServiceReply a = {0};
+    q.arg[2] = FX_Z63_VIDEO_COLOR_UI_POLL;
+    if (z63_svc_video_color_resource(
+            FX_RESOURCE_CALL, &g_vcl_owner, 1u, &q, &a) != FX_OK ||
+        a.bytes != (uint32_t)sizeof(*out))
+        return 0;
+    memcpy(out, a.data, sizeof(*out));
+    return 1;
+}
+static int vcl_take_route(uint32_t mode) {
+    FxZ63VideoColorCommand c;
+    for (int i = 0; i < 16 && vcl_poll(&c); ++i) {
+        if (c.op == 0u)
+            break;
+        if (c.op == FX_Z63_VIDEO_COLOR_UI_ROUTE && c.arg0 == mode)
+            return 1;
+    }
+    return 0;
+}
 void fx_card_port_notify_shutdown(void) { g_aborted = 1; }
 void fx_card_port_quiesce(void) {}
 void fx_card_port_uninstall(void) {}
@@ -670,6 +710,7 @@ uint32_t fx_z63_photo_setting_set(uint32_t k, uint32_t v) {
     return 1u;
 }
 FxResult fx_z63_dehaze_preimage_check(void) { return FX_OK; }
+int fx_test_z63_dehaze_setting_preimage_ok = 1;
 uint32_t fx_z63_photo_ui_find(FxNativePage *p, uint32_t item) {
     (void)p; (void)item; return 0u;
 }
@@ -827,6 +868,8 @@ static uint32_t mock_log_read32(void *ctx, uint64_t va) {
     if (va == Z63_VA_LOG3G10_CURVE_ENTRY)    return 0xA9BD5FFEu;
     if (va == Z63_VA_LOG3G10_NLG_A_ENTRY)    return 0x941467C3u;
     if (va == Z63_VA_LOG3G10_NLG_B_ENTRY)    return 0x9414573Bu;
+    if (va == Z63_VA_LOG3G10_COLR_LEN)        return 0xB40000E0u;
+    if (va == Z63_VA_LOG3G10_COLR_PAY)        return 0xF81E0FFEu;
     if (va == Z63_VA_LOG3G10_GAMUT_ENTRY)    return 0xF2E0000Du;
     return 0u;
 }
@@ -1316,8 +1359,9 @@ static void native_video_test(void) {
     assert(strcmp(video_tone_badge(2u, 1, 1u), "S-Log3") == 0);
     assert(strcmp(video_tone_badge(2u, 1, 2u), "Log3G10") == 0);
     assert(strcmp(video_tone_badge(2u, 0, 1u), "N-Log") == 0);
-    assert(video_admit(PR_STD, 10, 1, 1, 0) && video_admit(HV10, 12, 1, 0, 0));
-    assert(!video_admit(PR_STD, 10, 1, 0, 0) && !video_admit(PR_STD, 10, 1, 1, 1));
+    assert(video_admit(PR_STD, 9, 2, 1, 0) && video_admit(HV10, 11, 2, 0, 0));
+    assert(video_admit(PR_STD, 10, 4, 1, 0) && video_admit(HV10, 12, 4, 0, 0));
+    assert(!video_admit(PR_STD, 10, 1, 1, 0) && !video_admit(PR_STD, 10, 4, 1, 1));
     assert(!video_admit(PR_HQ, 9, 0, 1, 0) && !video_admit(HV10, 10, 1, 1, 0));
     assert(!video_admit(0x3184, 9, 1, 1, 0) && !video_admit(11837, 4, 1, 1, 0));
     /* RAW file types keep only stock rows: N-RAW 0/1, ProRes RAW 2/3. */
@@ -1742,6 +1786,20 @@ int main(void) {
     assert(u16_eq(txt, u"恢复默认设置"));
     fx_z63_menu_text(1, (int32_t)FX_Z63_AF_OVERLAY_TEXT_BASE, &txt, &txt_bytes);
     assert(u16_eq(txt, u"单点 AF 主体叠加: 关闭"));
+    assert(vcl_attach());
+    FxZ63VideoColorView vcl_view;
+    memset(&vcl_view, 0, sizeof(vcl_view));
+    vcl_view.flags = FX_Z63_VIDEO_COLOR_VIEW_ACTIVE;
+    vcl_view.log_type = FX_Z63_LOG_LOG3G10;
+    vcl_view.log_selected = 1u;
+    vcl_view.supported_logs = 7u;
+    vcl_view.format_type = FX_Z63_LOG_FILE_H265_10;
+    vcl_view.lut_route = FX_Z63_VA_MODE_BOTH;
+    vcl_view.lut_strength = FX_Z63_LUT3D_STRENGTH_100;
+    vcl_view.lut_file_idx = FX_Z63_LUT3D_FILE_OFF;
+    vcl_view.va_mode = FX_Z63_VIEW_ASSIST_ON;
+    vcl_view.va_selected = 1u;
+    assert(vcl_publish(&vcl_view));
     fx_z63_menu_text(1, 3338, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Log 格式: Log3G10"));
     fx_z63_menu_text(1, 3339, &txt, &txt_bytes);
@@ -1779,18 +1837,19 @@ int main(void) {
     fx_z63_menu_text(1, 3305, &txt, &txt_bytes);
     assert(u16_eq(txt, u"ProRes 422 LT 10位 (MOV)"));
     fx_z63_menu_text(1, 3344, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Log3G10"));
+    assert(u16_eq(txt, u"✓ Log3G10"));
     /* Log labels follow the codec-specific tone interlock. */
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"Log3G10"));
+    assert(u16_eq(txt, u"stock"));
     /* Both custom Logs ride the N-Log carrier; a stray tone 3 is not theirs. */
     g_tone_h265 = FX_Z63_LOG_TONE_LOG3G10;
     fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
     assert(u16_eq(txt, u"stock"));
     g_tone_h265 = FX_Z63_LOG_TONE_NLOG;
-    assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_SLOG3));
+    vcl_view.log_type = FX_Z63_LOG_SLOG3;
+    assert(vcl_publish(&vcl_view));
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"S-Log3"));
+    assert(u16_eq(txt, u"stock"));
     fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
     assert(u16_eq(txt, u"S-Log3"));
     g_tone_prores = FX_Z63_LOG_TONE_SDR;
@@ -1799,16 +1858,22 @@ int main(void) {
     assert(u16_eq(txt, u"stock"));
     fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
     assert(u16_eq(txt, u"stock"));
-    assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_LOG3G10));
+    vcl_view.log_type = FX_Z63_LOG_LOG3G10;
+    assert(vcl_publish(&vcl_view));
     g_tone_prores = g_tone_h265 = FX_Z63_LOG_TONE_NLOG;
-    atomic_store(&state1.item51.master, FX_Z63_MASTER_OFF);
+    vcl_view.flags = 0u;
+    vcl_view.log_selected = 0u;
+    assert(vcl_publish(&vcl_view));
     fx_z63_menu_text(1, 0x30fc, &txt, &txt_bytes);
     assert(u16_eq(txt, u"stock"));
-    atomic_store(&state1.item51.master, FX_Z63_MASTER_ON);
-    assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_NLOG));
+    vcl_view.flags = FX_Z63_VIDEO_COLOR_VIEW_ACTIVE;
+    vcl_view.log_selected = 1u;
+    vcl_view.log_type = FX_Z63_LOG_NLOG;
+    assert(vcl_publish(&vcl_view));
     fx_z63_menu_text(1, 0x30ff, &txt, &txt_bytes);
     assert(u16_eq(txt, u"stock"));
-    assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_LOG3G10));
+    vcl_view.log_type = FX_Z63_LOG_LOG3G10;
+    assert(vcl_publish(&vcl_view));
     g_tone_prores = g_tone_h265 = 0u;
     FxNativePage *h265_opt_page = fx_z63_menu_page(2u, 0x7004u);
     assert(h265_opt_page == 0);
@@ -1847,9 +1912,10 @@ int main(void) {
     const uint16_t *lut_a = 0;
     const uint16_t *lut_b = 0;
     uint32_t dyn_bytes = 0u;
-    assert(fx_z63_lut3d_error() == FX_Z63_LUT3D_ERR_INPUT);
+    assert(vcl_view.lut_error == 0u && vcl_view.lut_selected == 0u &&
+           vcl_view.lut_file_idx == FX_Z63_LUT3D_FILE_OFF);
     fx_z63_menu_text(1, 3482, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"! 本模式 LUT 文件夹为空 (NLOG/SLOG3/LOG3G10): 关闭"));
+    assert(u16_eq(txt, u"3D LUT: 关闭"));
     lut_a = txt;
     fx_z63_menu_text(1, 3483, &txt, &txt_bytes);
     assert(u16_eq(txt, u"Log 还原 LUT"));
@@ -1859,12 +1925,17 @@ int main(void) {
     fx_z63_menu_text(1, 3486, &txt, &dyn_bytes);
     assert(lut_a != lut_b);
     static const char last_name[] = "abcdefghijklmnopqrstuvwxyz.cube";
-    memcpy(state1.item51.lut3d_name[3], last_name, sizeof(last_name));
-    atomic_store(&state1.item51.lut3d_name_count, FX_Z63_LUT3D_SLOTS);
+    memcpy(vcl_view.slot_names[3], last_name, sizeof(last_name));
+    vcl_view.lut_file_count = FX_Z63_LUT3D_SLOTS;
+    vcl_view.lut_name_count = FX_Z63_LUT3D_SLOTS;
+    assert(vcl_publish(&vcl_view));
     fx_z63_menu_text(1, 3488, &txt, &dyn_bytes);
     assert(u16_eq(txt, u"abcdefghijklmnopqrstuvwxyz.cube"));
     assert(u16_eq(lut_b, u"LUT 1"));
-    atomic_store(&state1.item51.lut3d_name_count, 0u);
+    vcl_view.lut_file_count = 0u;
+    vcl_view.lut_name_count = 0u;
+    memset(vcl_view.slot_names[3], 0, sizeof(vcl_view.slot_names[3]));
+    assert(vcl_publish(&vcl_view));
     fx_z63_menu_text(1, 3491, &txt, &txt_bytes);
     assert(u16_eq(txt, u"✓ 100%"));
     fx_z63_menu_text(1, 3496, &txt, &txt_bytes);
@@ -1874,22 +1945,17 @@ int main(void) {
     fx_z63_menu_text(1, 3500, &txt, &txt_bytes);
     assert(u16_eq(txt, u"✓ 监看加烧录"));
     FxNativeMenu *va_menu = (FxNativeMenu *)va_page;
-    uint32_t route = 99u;
     assert(row_select_cb(va_menu, 0u)(0) == 1u);
-    assert(fx_z63_item51_lut3d_route(&state1, &route) == 1 &&
-           route == FX_Z63_VA_MODE_OFF);
+    assert(vcl_take_route(FX_Z63_VA_MODE_OFF));
     assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
     assert(row_select_cb(va_menu, 1u)(0) == 1u);
-    assert(fx_z63_item51_lut3d_route(&state1, &route) == 1 &&
-           route == FX_Z63_VA_MODE_MONITOR);
+    assert(vcl_take_route(FX_Z63_VA_MODE_MONITOR));
     assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
     assert(row_select_cb(va_menu, 2u)(0) == 1u);
-    assert(fx_z63_item51_lut3d_route(&state1, &route) == 1 &&
-           route == FX_Z63_VA_MODE_BURN);
+    assert(vcl_take_route(FX_Z63_VA_MODE_BURN));
     assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
     assert(row_select_cb(va_menu, 3u)(0) == 1u);
-    assert(fx_z63_item51_lut3d_route(&state1, &route) == 1 &&
-           route == FX_Z63_VA_MODE_BOTH);
+    assert(vcl_take_route(FX_Z63_VA_MODE_BOTH));
     assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
     /* Per-feature switches: H.265 off hides its native row/option page and hook. */
     FxNativePage *video_page = fx_z63_menu_page(2u, 0x10au);
@@ -2064,8 +2130,10 @@ int main(void) {
         assert(color && desq && prores && session);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      r3d, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
+        /* The color plugin may attach while gated off to publish stock UI;
+         * mutating calls stay gated until video_color_lut is enabled. */
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     color, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
+                                     color, &owner, 1u, &cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      desq, &owner, 1u, &cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
@@ -2125,9 +2193,9 @@ int main(void) {
     assert(fx_z63_menu_page(2u, 0x701au) == 0);
     assert(fx_z63_menu_page(2u, 0x701bu) == 0);
     assert(fx_z63_menu_page(2u, 0x701cu) == 0);
-    FxNativeDescriptor *va_off_desc = (FxNativeDescriptor *)(uintptr_t)
-        fx_z63_menu_page(2u, 0x700bu)->descriptor;
-    assert(va_off_desc->count == 4u);
+    /* The color plugin owns the VA page. With its main gate off the Port
+     * must expose only stock pages rather than a stale plugin view. */
+    assert(fx_z63_menu_page(2u, 0x700bu) == 0);
 
     {
         const FxPlatform *platform = fx_z63_sdk_platform();
@@ -2761,7 +2829,9 @@ int main(void) {
     memcpy(g_fake_name, "cfgmenu", 7u);
     assert_diag_contains("gate_save=8:00000000:25");
     assert_diag_contains("dehaze=disabled dehaze_preimage=unknown dehaze_provider=none dehaze_error=capability");
-    assert_diag_contains(" lut_save=2:FFFFFFFF:0");
+    /* LUT.CFG persistence moved to the plugin's card.config service; the
+     * legacy Port writer is no longer driven by the video menu. */
+    assert_diag_contains(" lut_save=0:00000000:0");
     reset_gate_faults();
     assert(fx_z63_fenestra_gate_set_master(&state4, 1) == Z63_GATE_OK);
     assert(save_diag->step == 0u && save_diag->rc == 0u &&
@@ -2785,11 +2855,11 @@ int main(void) {
     diag[g_diag_cfg_len] = 0;
     assert(strstr(diag, "photo_preimage=") != 0);
     assert(strstr(diag, " sdr_effective_mode=") != 0);
-    /* Record-only M1 colour probe: absent while stock, and the dump must
-     * still fit the 4096-byte DIAG.TXT buffer with margin (includes r3
-     * h265_diag/nraw_diag/raw_pc lines). */
+    /* Record-only M1 colour probe: absent while stock, and the fixed-field
+     * dump must still leave room for at least four debug log lines in the
+     * 4096-byte DIAG.TXT buffer (the ring is truncated, fixed fields are not). */
     assert(strstr(diag, "gamut_probe=none") != 0);
-    assert(g_diag_cfg_len + 900u < 4096u);
+    assert(g_diag_cfg_len + 384u < 4096u);
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();
     reset_gate_faults();

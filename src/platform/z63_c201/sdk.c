@@ -23,7 +23,6 @@ extern FxResult z63_svc_r3d_ne_resource(uint32_t, FxPlatformOwner *, uint64_t,
 #include "fenestra_z63_sdk.h"
 #include "sdk_services/z63_log_curve.h"
 #include "sdk_services/z63_view_assist.h"
-#include "sdk_services/z63_video_color.h"
 #include "sdk_services/z63_card_config.h"
 #include "sdk_services/z63_menu.h"
 #include "sdk_services/z63_gate.h"
@@ -1339,31 +1338,31 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             ? z63_svc_video_tone_resource(op, owner, token, q, a)
             : FX_CAPABILITY;
     }
-    if (binding->address == VIDEO_COLOR_V2 ||
-        binding->address == VIDEO_PHOTO_LOG ||
-        binding->address == VIDEO_LOG_DISPLAY) {
-        FxResult (*handler)(uint32_t, FxPlatformOwner *, uint64_t,
-            const FxServiceRequest *, FxServiceReply *) =
-            binding->address == VIDEO_COLOR_V2 ? z63_svc_video_color_resource :
-            binding->address == VIDEO_PHOTO_LOG ? z63_svc_photo_log_resource :
-            z63_svc_log_display_resource;
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-            if (!handler) return FX_OK;
-            FxResult released = handler(op, owner, token, q, a);
-            if (z63_svc_video_color_disable)
-                z63_svc_video_color_disable();
-            return released;
-        }
-        if (op == FX_RESOURCE_ATTACH)
-            return fx_z63_port_admits_modules() && handler
-                ? handler(op, owner, token, q, a) : FX_CAPABILITY;
-        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        if (!video_gate_allows_resource_call((uint32_t)binding->address, q))
-            return FX_CAPABILITY;
-        FxZ63PortState *port = fx_z63_port_state();
-        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        return handler ? handler(op, owner, token, q, a) : FX_CAPABILITY;
+    /* Direct symbol references keep weak imports weak on PE/COFF; storing
+     * them in a local function pointer turns them into hard undefined refs. */
+#define VIDEO_COLOR_DISPATCH(ADDR, FN) \
+    if (binding->address == (ADDR)) { \
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) { \
+            if (!(FN)) return FX_OK; \
+            FxResult released = (FN)(op, owner, token, q, a); \
+            if (z63_svc_video_color_disable) \
+                z63_svc_video_color_disable(); \
+            return released; \
+        } \
+        if (op == FX_RESOURCE_ATTACH) \
+            return fx_z63_port_admits_modules() && (FN) \
+                ? (FN)(op, owner, token, q, a) : FX_CAPABILITY; \
+        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY; \
+        if (!video_gate_allows_resource_call((uint32_t)binding->address, q)) \
+            return FX_CAPABILITY; \
+        FxZ63PortState *port = fx_z63_port_state(); \
+        if (!z63_service_live(port, owner)) return FX_INTERRUPTED; \
+        return (FN) ? (FN)(op, owner, token, q, a) : FX_CAPABILITY; \
     }
+    VIDEO_COLOR_DISPATCH(VIDEO_COLOR_V2, z63_svc_video_color_resource)
+    VIDEO_COLOR_DISPATCH(VIDEO_PHOTO_LOG, z63_svc_photo_log_resource)
+    VIDEO_COLOR_DISPATCH(VIDEO_LOG_DISPLAY, z63_svc_log_display_resource)
+#undef VIDEO_COLOR_DISPATCH
     if (binding->address == Z63_CARD_CONFIG) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
         if (op == FX_RESOURCE_ATTACH)

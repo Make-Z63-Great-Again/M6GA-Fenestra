@@ -239,7 +239,7 @@ static void test_visible_admit_matrix(void) {
         uint32_t parent = parents[pi];
         int grade = video_grade(parent);
         for (unsigned row = 0u; row <= 13u; ++row) {
-            for (int logs = 0; logs <= 1; ++logs) {
+            for (int logs = 0; logs <= 3; ++logs) {
                 int visible;
                 if (video_raw(parent))
                     visible = parent == NRAW_FILE ? (row == 0u || row == 1u)
@@ -248,10 +248,14 @@ static void test_visible_admit_matrix(void) {
                     visible = row == 0u;
                 else if (grade >= 0)
                     visible = row == 4u || row == 5u ||
-                              (logs && (row == 9u || row == 10u));
+                              ((row == 9u || row == 10u) &&
+                               ((uint32_t)logs &
+                                (1u << video_row_log(row))));
                 else if (parent == HV10)
                     visible = (row >= 6u && row <= 8u) ||
-                              (logs && (row == 11u || row == 12u));
+                              ((row == 11u || row == 12u) &&
+                               ((uint32_t)logs &
+                                (1u << video_row_log(row))));
                 else
                     visible = 0;
                 assert(video_visible(parent, row, logs) == visible);

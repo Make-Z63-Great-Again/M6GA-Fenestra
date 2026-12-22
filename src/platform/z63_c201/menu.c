@@ -142,6 +142,20 @@ extern void *fx_z63_bl_stock_row_value(uint64_t, uint32_t, uint32_t);
 extern void fx_z63_bl_stock_cs_offset(uint32_t, uint32_t);
 extern uint32_t fx_z63_bl_stock_addable(uint32_t);
 
+static int video_color_view_copy(FxZ63VideoColorView *view) {
+    if (!view || !z63_svc_video_color_ui_view(view) || view->sequence == 0u) {
+        if (view)
+            memset(view, 0, sizeof(*view));
+        return 0;
+    }
+    return 1;
+}
+
+static int video_color_view_active(FxZ63VideoColorView *view) {
+    return video_color_view_copy(view) &&
+        (view->flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) != 0u;
+}
+
 #if defined(__aarch64__)
 static FxNativePage *setup(void) {
     return (FxNativePage *)(uintptr_t)SETUP_ADDRESS;
@@ -233,20 +247,6 @@ static uint32_t video_parent(void) {
 static int video_grades(FxZ63PortState *owner) {
     (void)owner;
     return 0;
-}
-
-static int video_color_view_copy(FxZ63VideoColorView *view) {
-    if (!view || !z63_svc_video_color_ui_view(view) || view->sequence == 0u) {
-        if (view)
-            memset(view, 0, sizeof(*view));
-        return 0;
-    }
-    return 1;
-}
-
-static int video_color_view_active(FxZ63VideoColorView *view) {
-    return video_color_view_copy(view) &&
-        (view->flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) != 0u;
 }
 
 static int video_logs(FxZ63PortState *owner) {

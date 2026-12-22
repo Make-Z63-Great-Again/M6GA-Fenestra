@@ -135,7 +135,8 @@ _Static_assert(LUT_NEXT_TEXT + 1u <= TEXT_BANK_END,
 #include "../video_native_menu.h"
 
 enum { R3D_FILE_TEXT = 3669u };
-_Static_assert(R3D_FILE_TEXT > LUT_NEXT_TEXT && R3D_FILE_TEXT < TEXT_BANK_END,
+_Static_assert((uint32_t)R3D_FILE_TEXT > (uint32_t)LUT_NEXT_TEXT &&
+               (uint32_t)R3D_FILE_TEXT < (uint32_t)TEXT_BANK_END,
                "R3D file text ID must use the free tail of the menu text bank");
 
 #define CATEGORY_BUF_CHARS 48u

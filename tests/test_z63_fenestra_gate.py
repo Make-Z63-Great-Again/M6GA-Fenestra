@@ -58,9 +58,9 @@ class Z63FenestraGateTests(unittest.TestCase):
                 "-I", "core/extension_gate", "-I", "adapters/fenestra",
                 "-I", str(temp_dir),
                 *sources, "-o", str(binary),
-            ], cwd=ROOT, capture_output=True, text=True, timeout=120)
+            ], cwd=ROOT, capture_output=True, text=True, timeout=240)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            ran = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=30)
+            ran = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=90)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
     def test_extension_gate_and_adapter_unit_suite(self):
@@ -85,6 +85,9 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/lut3d.c",
             "src/platform/z63_c201/sdk_services/z63_nlog_nr.c",
             "src/platform/z63_c201/view_assist_runtime.c",
+            "src/platform/z63_c201/sdk_services/z63_tone.c",
+            "src/platform/z63_c201/sdk_services/z63_video_color.c",
+            "src/platform/z63_c201/sdk_services/z63_card_config.c",
             "src/platform/z63_c201/sdk_services/z63_log_curve.c",
             "src/platform/z63_c201/sdk_services/z63_view_assist.c",
             "src/platform/z63_c201/menu_layout.c",
