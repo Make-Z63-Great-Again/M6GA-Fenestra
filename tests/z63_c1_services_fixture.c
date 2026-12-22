@@ -996,11 +996,16 @@ static int corrupt_readback;
 int fx_card_port_card_mounted(void) { return card_mounted; }
 uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return 0u; }
 
+static const char *card_path = FX_Z63_LUT3D_CFG_PATH, *owner_id;
+const char *fx_z63_worker_owner_id(const FxPlatformOwner *owner)
+{
+    return owner == &owner1 ? owner_id : 0;
+}
 int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode)
 {
     (void)ctx;
     if (mode != FX_TEXT_READ || !path ||
-        strcmp(path, FX_Z63_LUT3D_CFG_PATH) != 0 || !card_cfg_present)
+        strcmp(path, card_path) != 0 || !card_cfg_present)
         return -1;
     card_cfg_pos_read = 0u;
     return 9;
@@ -1032,7 +1037,7 @@ int32_t fx_z63_journal_native_open(const char *path, uint32_t flags,
                                    uint32_t attributes)
 {
     (void)attributes;
-    if (!path || strcmp(path, FX_Z63_LUT3D_CFG_PATH) != 0 ||
+    if (!path || strcmp(path, card_path) != 0 ||
         flags != 0x301u)
         return -1;
     return 9;
@@ -1104,9 +1109,27 @@ static void test_card_config(void)
     fx_test_z63_movie_state = 0u;
 
     FxZ63CardConfigRecord bad = record;
-    bad.path = 2u;
+    bad.path = 3u;
     assert(svc_call(z63_svc_card_config_resource, &owner1, 11u,
                     FX_Z63_CARD_CONFIG_WRITE, &bad, bytes, 0) == FX_ARGUMENT);
+    /* The module's own file: named by the Port, never by the caller. */
+    bad.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN;
+    assert(svc_call(z63_svc_card_config_resource, &owner1, 11u,
+                    FX_Z63_CARD_CONFIG_WRITE, &bad, bytes, 0) == FX_CAPABILITY);
+    owner_id = "..\\gate";
+    assert(svc_call(z63_svc_card_config_resource, &owner1, 11u,
+                    FX_Z63_CARD_CONFIG_WRITE, &bad, bytes, 0) == FX_CAPABILITY);
+    owner_id = "theme";
+    card_path = "A:\\FENESTRA\\P_THEME.CFG";
+    assert(svc_call(z63_svc_card_config_resource, &owner1, 11u,
+                    FX_Z63_CARD_CONFIG_WRITE, &bad, bytes, &reply) == FX_OK);
+    memcpy(&read_reply, reply.data, sizeof(read_reply));
+    assert(read_reply.path == FX_Z63_CARD_CONFIG_PATH_PLUGIN && !read_reply.rc);
+    assert(svc_call(z63_svc_card_config_resource, &owner2, 11u,
+                    FX_Z63_CARD_CONFIG_WRITE, &bad, bytes, 0) == FX_CAPABILITY);
+    card_path = FX_Z63_LUT3D_CFG_PATH;
+    owner_id = 0;
+    card_mock_reset();
     bad = record;
     bad.bytes--;
     assert(svc_call(z63_svc_card_config_resource, &owner1, 11u,

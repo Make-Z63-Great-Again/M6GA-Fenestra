@@ -611,6 +611,13 @@ FxResult fx_z63_worker_result(const FxZ63ModuleWorker *w) {
 const char *fx_z63_worker_name(const FxZ63ModuleWorker *w) {
     return w?w->entry.file:"";
 }
+const char *fx_z63_worker_owner_id(const FxPlatformOwner *owner) {
+    const FxZ63PortState *state = fx_z63_port_state();
+    const uint32_t count = state && state->workers ? atomic_load_explicit(&state->worker_count, memory_order_acquire) : 0u;
+    for (uint32_t i = 0u; owner && i < count; ++i)
+        if (state->workers[i] && &state->workers[i]->platform == owner) return state->workers[i]->entry.id;
+    return 0;
+}
 
 uint32_t fx_z63_worker_ui_receipts(const FxZ63ModuleWorker *w) {
     return w?atomic_load_explicit(&w->ui_puts,memory_order_acquire):0u;
