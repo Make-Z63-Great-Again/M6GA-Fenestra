@@ -3,6 +3,14 @@
 #include <stdint.h>
 #include "fenestra.h"
 
+#ifndef FX_Z63_DEV_DIAG
+#if defined(__aarch64__)
+#define FX_Z63_DEV_DIAG 0
+#else
+#define FX_Z63_DEV_DIAG 1
+#endif
+#endif
+
 /* Boot phase stopwatch. Each slot keeps the elapsed milliseconds (or counter)
  * of one named phase so a real-camera boot can be read back from
  * A:\FENESTRA\LOADTIME.TXT. */
@@ -55,6 +63,7 @@ enum {
     FX_T_SLOTS
 };
 
+#if FX_Z63_DEV_DIAG
 /* Marks the start of a phase; fx_z63_timing_end(slot) stores its duration. */
 /* FX_OK when the stage table reached the card; diagnostics never change boot. */
 FxResult fx_z63_bootdiag_write(const char *stage);
@@ -70,4 +79,5 @@ uint32_t fx_z63_timing_get(uint32_t slot);
  * per-module load times (count may be 0); silently keeps going when the card
  * cannot take the file so diagnostics never change boot behaviour. */
 FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count);
+#endif
 #endif

@@ -127,6 +127,8 @@ def main():
     port.add_argument('--no-native-capture', action='store_true', help='ZR only: omit optional capture hooks')
     port.add_argument('--sensor-trace', action='store_true', help='ZR only: include passive SPI sensor trace hooks')
     port.add_argument('--event-trace', action='store_true', help='ZR only: include passive event trace hooks')
+    port.add_argument('--dev-diag', action='store_true',
+                      help='Z63 C2.01 only: include developer diagnostics and boot/timing card logs')
 
     args = p.parse_args()
     if getattr(args, 'timeout', 1) < 1:
@@ -274,6 +276,7 @@ def main():
             from build_z63_card_port import build as build_z63_card_port
             print(json.dumps(build_z63_card_port(
                 args.firmware, args.core, args.output,
+                dev_diag=args.dev_diag or None,
                 overwrite=args.overwrite, timeout=args.timeout), indent=2))
             return
         report = (build_core(args.output, overwrite=args.overwrite, timeout=args.timeout) if args.command == 'card-core'

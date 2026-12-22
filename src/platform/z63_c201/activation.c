@@ -37,7 +37,9 @@ __attribute__((weak)) void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder) {
 __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker) {
     (void)worker; return 0u;
 }
+#if FX_Z63_DEV_DIAG
 __attribute__((weak)) void fx_z63_card_io_mark_phase(uint32_t phase) { (void)phase; }
+#endif
 __attribute__((weak)) int fx_z63_catalog_needs_dir_verify(void) { return 0; }
 __attribute__((weak)) FxResult fx_z63_catalog_verify_deferred(
     FxZ63BootPkgHolder *holder, FxModuleInventory *fallback_out, int *matched_out) {
@@ -173,9 +175,11 @@ static uint32_t s_bg_entered;
 static uint32_t s_bg_done;
 static uint32_t s_bg_timed_out;
 static uint64_t s_bg_began;
+#if FX_Z63_DEV_DIAG
 static uint32_t s_precap_index;
 static uint32_t s_has_precap;
 static _Atomic uint32_t s_precap_recorded;
+#endif
 enum { DEFERRED_ID_CAP = 64u };
 static FxZ63BootPkgHolder *s_deferred_holder;
 static uint32_t s_deferred_count;
@@ -291,6 +295,7 @@ static void prioritize_inventory(FxModuleInventory *inventory) {
 }
 
 static void note_precap_entered(uint32_t index) {
+#if FX_Z63_DEV_DIAG
     if (s_has_precap && index == s_precap_index) {
         uint32_t expected = 0u;
         if (atomic_compare_exchange_strong_explicit(&s_precap_recorded, &expected, 1u,
@@ -299,6 +304,9 @@ static void note_precap_entered(uint32_t index) {
             fx_z63_card_io_mark_phase(FX_Z63_IOP_PRECAP);
         }
     }
+#else
+    (void)index;
+#endif
 }
 
 static FxResult start_one_worker(FxZ63PortState *state, const FxDiscoveredModule *entry,
@@ -355,11 +363,15 @@ static int wait_priority_worker(FxZ63PortState *state, uint32_t index, uint64_t 
 }
 
 static void refresh_worker_ms(FxZ63PortState *state) {
+#if FX_Z63_DEV_DIAG
     uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
     if (workers > 16u) workers = 16u;
     for (uint32_t i = 0u; i < workers; ++i)
         state->boot_worker_ms[i] = (uint32_t)fx_z63_worker_load_ms(state->workers[i]);
     state->boot_worker_count = workers;
+#else
+    (void)state;
+#endif
 }
 
 /* Background completion poll: called every ~33 ms from the settings worker.
@@ -408,7 +420,9 @@ void fx_z63_startup_poll_workers(FxZ63PortState *state) {
     s_startup_diag.failed_count = done >= entered ? done - entered : 0u;
     s_startup_diag.timed_out = timed_out;
     if (done >= started) {
+#if FX_Z63_DEV_DIAG
         fx_z63_timing_set(FX_T_WORKERS_BG, (uint32_t)(fx_card_boot_clock_ms(0) - s_bg_began));
+#endif
         refresh_worker_ms(state);
         atomic_store_explicit(&s_finish_due, 1u, memory_order_release);
         atomic_store_explicit(&s_bg_active, 0u, memory_order_release);
@@ -475,7 +489,9 @@ static FxResult wait_entries(FxZ63PortState *state,uint32_t started,uint64_t beg
     s_startup_diag.failed_count=started>=entered?started-entered:0u;
     s_startup_diag.timed_out=timed_out;
     s_startup_diag.bg_done=1u;
+#if FX_Z63_DEV_DIAG
     fx_z63_timing_set(FX_T_WORKERS_BG, (uint32_t)(fx_card_boot_clock_ms(0) - began));
+#endif
     if(interrupted && (fx_card_port_boot_aborted() || fx_z63_port_media_removed()))
         return FX_INTERRUPTED;
     return entered?FX_OK:(interrupted?FX_INTERRUPTED:FX_IO);
@@ -541,9 +557,11 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
     if(state->plugin_results)
         atomic_store_explicit(&state->plugin_result_count,count,memory_order_release);
     prioritize_inventory(inventory);
+#if FX_Z63_DEV_DIAG
     s_has_precap = 0u;
     s_precap_index = 0u;
     atomic_store_explicit(&s_precap_recorded, 0u, memory_order_release);
+#endif
     uint32_t started = 0u;
     if (holder) {
         /* Boot-package fast path: run worker 0 (rawprec when present) uncontended
@@ -553,7 +571,11 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
             const FxDiscoveredModule *entry = &inventory->entries[i];
             if (entry->entry_abi != FX_MODULE_ENTRY_SERVICES) continue;
             uint32_t index = started++;
-            if (is_precap_id(entry->id)) { s_has_precap = 1u; s_precap_index = index; }
+            if (is_precap_id(entry->id)) {
+#if FX_Z63_DEV_DIAG
+                s_has_precap = 1u; s_precap_index = index;
+#endif
+            }
             (void)start_one_worker(state, entry, index, holder, began);
             if (first_idx == UINT32_MAX) {
                 first_idx = index;
@@ -581,7 +603,11 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
             uint32_t index = started++;
             if (index < DEFERRED_ID_CAP)
                 memcpy(s_deferred_ids[index], entry->id, FX_MODULE_ID_BYTES);
-            if (is_precap_id(entry->id)) { s_has_precap = 1u; s_precap_index = index; }
+            if (is_precap_id(entry->id)) {
+#if FX_Z63_DEV_DIAG
+                s_has_precap = 1u; s_precap_index = index;
+#endif
+            }
             (void)start_one_worker(state, entry, index, holder, began);
         }
         s_deferred_count = started < DEFERRED_ID_CAP ? started : DEFERRED_ID_CAP;
@@ -604,7 +630,9 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
             atomic_store_explicit(&s_bg_active, 1u, memory_order_release);
         } else {
             s_startup_diag.bg_done = 0u;
+#if FX_Z63_DEV_DIAG
             fx_z63_timing_set(FX_T_WORKERS_BG, (uint32_t)(fx_card_boot_clock_ms(0) - began));
+#endif
             atomic_store_explicit(&s_finish_due, 1u, memory_order_release);
         }
         if (first_entered) {
@@ -627,7 +655,11 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
             const FxDiscoveredModule *entry = &inventory->entries[i];
             if (entry->entry_abi != FX_MODULE_ENTRY_SERVICES) continue;
             uint32_t index = started++;
-            if (is_precap_id(entry->id)) { s_has_precap = 1u; s_precap_index = index; }
+            if (is_precap_id(entry->id)) {
+#if FX_Z63_DEV_DIAG
+                s_has_precap = 1u; s_precap_index = index;
+#endif
+            }
             (void)start_one_worker(state, entry, index, 0, began);
         }
         r = wait_entries(state, started, began);
@@ -666,25 +698,37 @@ void fx_z63_startup_activate(FxZ63PortState *state) {
     /* Measure locally: the shared begin/end pair in port.c is still open
      * around this call (FX_T_JOURNAL), so a nested fx_z63_timing_begin would
      * re-arm it and make journal_activate read as the tail of workers. */
+#if FX_Z63_DEV_DIAG
     uint64_t phase_began = fx_card_boot_clock_ms(0);
+#endif
     FxResult window = wait_for_window();
+#if FX_Z63_DEV_DIAG
     fx_z63_timing_set(FX_T_WAIT_WINDOW, (uint32_t)(fx_card_boot_clock_ms(0) - phase_began));
+#endif
     s_startup_diag.window_rc=(uint32_t)window;
     atomic_store_explicit(&state->maintenance_ticks, 0x120u | (uint32_t)window, memory_order_release);
     if(window!=FX_OK) { s_startup_diag.finished = 1u; s_startup_diag.bg_done = 1u; return; }
     FxModuleInventory inventory={0};
     FxZ63BootPkgHolder *pkg_holder = 0;
     atomic_store_explicit(&state->maintenance_ticks, 0x130u, memory_order_release);
+#if FX_Z63_DEV_DIAG
     phase_began = fx_card_boot_clock_ms(0);
+#endif
     FxResult r=fx_z63_catalog_collect_pkg(&inventory, &pkg_holder);
+#if FX_Z63_DEV_DIAG
     fx_z63_timing_set(FX_T_CATALOG, (uint32_t)(fx_card_boot_clock_ms(0) - phase_began));
+#endif
     s_startup_diag.catalog_rc=(uint32_t)r;
     atomic_store_explicit(&state->maintenance_ticks, 0x140u | (uint32_t)r, memory_order_release);
     if(r==FX_OK) {
         atomic_store_explicit(&state->maintenance_ticks, 0x150u, memory_order_release);
+#if FX_Z63_DEV_DIAG
         phase_began = fx_card_boot_clock_ms(0);
+#endif
         r=start_inventory(state,&inventory,pkg_holder);
+#if FX_Z63_DEV_DIAG
         fx_z63_timing_set(FX_T_WORKERS, (uint32_t)(fx_card_boot_clock_ms(0) - phase_began));
+#endif
         s_startup_diag.start_rc=(uint32_t)r;
         atomic_store_explicit(&state->maintenance_ticks, 0x160u | (uint32_t)r, memory_order_release);
     }

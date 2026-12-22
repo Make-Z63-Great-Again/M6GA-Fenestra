@@ -1,5 +1,8 @@
 #include "boot_package_sync.h"
 #include "boot_package_cache.h"
+#if !FX_Z63_DEV_DIAG
+#define fx_z63_boot_pkg_sync_note(st, w, b, p) ((void)(st), (void)(w), (void)(b), (void)(p))
+#endif
 #include "sdk.h"
 #include "storage_paths.h"
 #include "../../card_boot_native.h"

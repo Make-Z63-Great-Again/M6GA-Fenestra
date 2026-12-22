@@ -8,29 +8,43 @@ extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 
 #if !defined(__aarch64__)
+#if FX_Z63_DEV_DIAG
 __attribute__((weak)) void fx_z63_wt_note_op(uint32_t kind, uint32_t dur_ms) { (void)kind; (void)dur_ms; }
+#endif
 __attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context) { (void)context; return 0u; }
 #endif
 
 static int32_t open_module(void *context,const char *path,uint32_t mode) {
     if(fx_card_port_boot_aborted() || !fx_card_port_card_mounted())return -1;
+#if FX_Z63_DEV_DIAG
     uint64_t t0=fx_card_boot_clock_ms(0);
     int32_t fd=fx_card_boot_open(context,path,mode);
     fx_z63_wt_note_op(FX_Z63_CIO_OPEN,(uint32_t)(fx_card_boot_clock_ms(0)-t0));
     return fd;
+#else
+    return fx_card_boot_open(context,path,mode);
+#endif
 }
 static uint32_t read_module(void *context,int32_t fd,void *out,uint32_t bytes,uint32_t *actual) {
     if(fx_card_port_boot_aborted() || !fx_card_port_card_mounted())return UINT32_C(0x80000001);
+#if FX_Z63_DEV_DIAG
     uint64_t t0=fx_card_boot_clock_ms(0);
     uint32_t r=fx_card_boot_read_native(context,fd,out,bytes,actual);
     fx_z63_wt_note_op(FX_Z63_CIO_READ,(uint32_t)(fx_card_boot_clock_ms(0)-t0));
     return r;
+#else
+    return fx_card_boot_read_native(context,fd,out,bytes,actual);
+#endif
 }
 static uint32_t close_module(void *context,int32_t fd) {
+#if FX_Z63_DEV_DIAG
     uint64_t t0=fx_card_boot_clock_ms(0);
     uint32_t r=fx_card_boot_close(context,fd);
     fx_z63_wt_note_op(FX_Z63_CIO_CLOSE,(uint32_t)(fx_card_boot_clock_ms(0)-t0));
     return r;
+#else
+    return fx_card_boot_close(context,fd);
+#endif
 }
 static int overlap(const void *a,uint32_t an,const void *b,uint32_t bn) {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;

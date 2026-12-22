@@ -44,6 +44,7 @@ static const char k_label_log3g10[]   = "Log3G10";
 /* Lock-free runtime state read from ISP / writer / UI hooks. */
 static _Atomic uint32_t s_active_type;
 static _Atomic uint32_t s_prores_key_short;
+#if FX_Z63_DEV_DIAG
 static _Atomic uint32_t s_m1_hits;
 static _Atomic uint32_t s_m1_applied;
 static _Atomic uint32_t s_prores_kc_hits;
@@ -54,6 +55,10 @@ static _Atomic uint32_t s_label_hits;
 static _Atomic uint32_t s_nctg_installed;
 static _Atomic uint32_t s_trace_seq;
 static FxZ63LogTraceEntry s_trace_ring[FX_Z63_LOG_TRACE_SLOTS];
+#define LP_BUMP(counter) atomic_fetch_add_explicit(&(counter), 1u, memory_order_relaxed)
+#else
+#define LP_BUMP(counter) ((void)0)
+#endif
 
 static int16_t clamp_i16(int64_t v)
 {
@@ -105,7 +110,7 @@ void fx_z63_log_m1_post(void *ctx)
 
     if (type != Z63_LOG_TYPE_SLOG3 && type != Z63_LOG_TYPE_LOG3G10)
         return;
-    atomic_fetch_add_explicit(&s_m1_hits, 1u, memory_order_relaxed);
+    LP_BUMP(s_m1_hits);
     if (!ctx)
         return;
 
@@ -122,14 +127,14 @@ void fx_z63_log_m1_post(void *ctx)
 
     /* Final 3x3 row-major int16 output matrix lives at out + 0x12. */
     fx_z63_log_m1_transform_3x3((int16_t *)(out + 0x12u), type);
-    atomic_fetch_add_explicit(&s_m1_applied, 1u, memory_order_relaxed);
+    LP_BUMP(s_m1_applied);
 }
 
 uint32_t fx_z63_log_prores_kc_filter(uint32_t key_count)
 {
     uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
     if (type == Z63_LOG_TYPE_LOG3G10 && key_count == 3u) {
-        atomic_fetch_add_explicit(&s_prores_kc_hits, 1u, memory_order_relaxed);
+        LP_BUMP(s_prores_kc_hits);
         return 2u;
     }
     return key_count;
@@ -143,7 +148,7 @@ const void *fx_z63_log_prores_copy_filter(const void *src, uint64_t *len_inout)
         len_inout && *len_inout == 0x16u) {
         *len_inout = 0x14u;
         atomic_store_explicit(&s_prores_key_short, 1u, memory_order_release);
-        atomic_fetch_add_explicit(&s_prores_copy_hits, 1u, memory_order_relaxed);
+        LP_BUMP(s_prores_copy_hits);
         return k_prores_sony_key;
     }
     return src;
@@ -164,11 +169,11 @@ const char *fx_z63_log_label_filter(const char *src)
     if (!is_nlog_label(src))
         return src;
     if (type == Z63_LOG_TYPE_SLOG3) {
-        atomic_fetch_add_explicit(&s_label_hits, 1u, memory_order_relaxed);
+        LP_BUMP(s_label_hits);
         return k_label_slog3;
     }
     if (type == Z63_LOG_TYPE_LOG3G10) {
-        atomic_fetch_add_explicit(&s_label_hits, 1u, memory_order_relaxed);
+        LP_BUMP(s_label_hits);
         return k_label_log3g10;
     }
     return src;
@@ -182,7 +187,7 @@ uint32_t fx_z63_log_nctg_tone_tag(void *src, void *dst)
         uint32_t *tag = (uint32_t *)((uint8_t *)dst + 0xB0u);
         if (*tag == 2u) {
             *tag = 1u;
-            atomic_fetch_add_explicit(&s_nctg_tag_hits, 1u, memory_order_relaxed);
+            LP_BUMP(s_nctg_tag_hits);
         }
     }
     return rc;
@@ -208,7 +213,7 @@ uint32_t fx_z63_log_nctg_pc_name(void *src, void *dst)
             name_field[i] = (uint8_t)label[i];
         for (; i < 20u; ++i)
             name_field[i] = 0u;
-        atomic_fetch_add_explicit(&s_nctg_name_hits, 1u, memory_order_relaxed);
+        LP_BUMP(s_nctg_name_hits);
     }
     return rc;
 }
@@ -255,7 +260,11 @@ void fx_z63_log_pipeline_sync(uint32_t type)
     if (swap_ram_fn_ptr(Z63_VA_NCTG_DESC56_FN, Z63_VA_NCTG_STOCK_NAME,
                         (uint64_t)(uintptr_t)&fx_z63_log_nctg_pc_name, install))
         mask |= 2u;
+#if FX_Z63_DEV_DIAG
     atomic_store_explicit(&s_nctg_installed, mask, memory_order_release);
+#else
+    (void)mask;
+#endif
 }
 
 uint32_t fx_z63_log_pipeline_active_type(void)
@@ -263,6 +272,7 @@ uint32_t fx_z63_log_pipeline_active_type(void)
     return atomic_load_explicit(&s_active_type, memory_order_acquire);
 }
 
+#if FX_Z63_DEV_DIAG
 void fx_z63_log_pipeline_diag(FxZ63LogPipelineDiag *out)
 {
     if (!out) return;
@@ -307,11 +317,13 @@ uint32_t fx_z63_log_pipeline_trace_copy(FxZ63LogTraceEntry out[FX_Z63_LOG_TRACE_
         out[i] = s_trace_ring[(start + i) % FX_Z63_LOG_TRACE_SLOTS];
     return n;
 }
+#endif
 
 void fx_z63_log_pipeline_reset_for_test(void)
 {
     atomic_store_explicit(&s_active_type, 0u, memory_order_release);
     atomic_store_explicit(&s_prores_key_short, 0u, memory_order_release);
+#if FX_Z63_DEV_DIAG
     atomic_store_explicit(&s_m1_hits, 0u, memory_order_relaxed);
     atomic_store_explicit(&s_m1_applied, 0u, memory_order_relaxed);
     atomic_store_explicit(&s_prores_kc_hits, 0u, memory_order_relaxed);
@@ -328,4 +340,5 @@ void fx_z63_log_pipeline_reset_for_test(void)
         s_trace_ring[i].rc = 0;
         s_trace_ring[i].detail = 0u;
     }
+#endif
 }

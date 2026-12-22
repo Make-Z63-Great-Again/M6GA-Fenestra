@@ -1061,9 +1061,12 @@ def routeb_routes(original):
 
 
 def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=None,
-          overwrite=False, timeout=180):
+          dev_diag=None, overwrite=False, timeout=180):
     if prores_writer is None:
         prores_writer = os.environ.get('FENESTRA_Z63_PRO_RES_WRITER') != '0'
+    if dev_diag is None:
+        dev_diag = os.environ.get('FENESTRA_Z63_DEV_DIAG') == '1'
+    dev_diag = bool(dev_diag)
     # Item 51 makes the five H.265 tiers part of the C2.01 video menu.  The
     # Fenestra master switch, which defaults Off, still keeps stock active.
     h265_quality = True
@@ -1360,7 +1363,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/log_pipeline.c',
         'src/platform/z63_c201/log_pipeline_routes.S',
         'src/platform/z63_c201/startup.c', 'src/platform/z63_c201/activation.c',
-        'src/platform/z63_c201/boot_timing.c',
+        *(('src/platform/z63_c201/boot_timing.c',) if dev_diag else ()),
         'core/extension_gate/z63_extension_gate.c',
         'core/extension_gate/z63_feature_catalog.c',
         'adapters/fenestra/z63_fenestra_adapter.c',
@@ -1376,6 +1379,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         defines=('FX_CARD_PORT_INPUTS=1', 'FX_CARD_PORT_ATTACH=fx_z63_card_port_attach',
                  'FX_Z63_EMBEDDED=1', 'FX_PORT_HAS_PREIMAGE_CHECK=1', *no_alias,
                  'FX_HOT_RESUME=1',
+                 'FX_Z63_DEV_DIAG=1' if dev_diag else 'FX_Z63_DEV_DIAG=0',
                  *(('FX_Z63_RESUME_TRIGGER=' + str(int(os.environ['FENESTRA_Z63_RESUME_TRIGGER'])),)
                    if os.environ.get('FENESTRA_Z63_RESUME_TRIGGER') else ()),
                  *(('FX_Z63_QEMU_CARD_FS_TEST=1',)
@@ -1459,7 +1463,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                   ptp_hook_version=1, ptp_capabilities=515,
                   ptp_preimages=ptp_report,
                   safe_format_protection=True, nvm_persistence_guard=True,
-                  nvm_virtual_persistence=False, module_activation=False, runtime_verified=False)
+                  nvm_virtual_persistence=False, module_activation=False, runtime_verified=False,
+                  dev_diag=dev_diag)
     result["debug_preimages"] = debug_report
     (out/'build.json').write_text(json.dumps(result, indent=2)+'\n', encoding='ascii')
     return result

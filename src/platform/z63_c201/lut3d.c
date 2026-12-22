@@ -427,9 +427,13 @@ int fx_z63_lut3d_load_card(const char *path)
     }
     CardLut c = {fd};
     uint32_t size = 0u;
+#if FX_Z63_DEV_DIAG
     fx_z63_timing_begin();
+#endif
     int rc = fx_z63_lut3d_parse_stream(card_read, &c, &size);
+#if FX_Z63_DEV_DIAG
     fx_z63_timing_end(FX_T_LUT_CUBE);
+#endif
     if (fx_card_boot_close(0, fd) != 0u) {
         fx_z63_lut3d_clear();
         return FX_Z63_LUT3D_ERR_IO;

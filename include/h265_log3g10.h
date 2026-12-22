@@ -105,7 +105,16 @@ int z63_log_type_rollback_io(const z63_mem_io_t *io,
  * (stock words for type 0). Unlike detect, it does not rebuild the cave. */
 int z63_log_type_verify_slots_io(const z63_mem_io_t *io, uint32_t type);
 
+#ifndef FX_Z63_DEV_DIAG
+#if defined(__aarch64__)
+#define FX_Z63_DEV_DIAG 0
+#else
+#define FX_Z63_DEV_DIAG 1
+#endif
+#endif
+
 /* Runtime evidence written by the injected Log curve cave. */
+#if FX_Z63_DEV_DIAG
 uint32_t fx_z63_log_curve_hits(uint32_t type);
 uint32_t fx_z63_log_curve_copies(uint32_t type);
 uint32_t fx_z63_log_colr_len_hits(uint32_t type);
@@ -119,6 +128,18 @@ void fx_z63_log_curve_reset(void);
  * cfg pointer is not a DDR address.
  */
 int z63_log_gamut_probe_io(const z63_mem_io_t *io, z63_log_gamut_probe_t *out);
+#else
+static inline uint32_t fx_z63_log_curve_hits(uint32_t type) { (void)type; return 0u; }
+static inline uint32_t fx_z63_log_curve_copies(uint32_t type) { (void)type; return 0u; }
+static inline uint32_t fx_z63_log_colr_len_hits(uint32_t type) { (void)type; return 0u; }
+static inline uint32_t fx_z63_log_colr_payload_writes(uint32_t type) { (void)type; return 0u; }
+static inline void fx_z63_log_curve_reset(void) {}
+static inline int z63_log_gamut_probe_io(const z63_mem_io_t *io, z63_log_gamut_probe_t *out)
+{
+    (void)io; (void)out;
+    return -1;
+}
+#endif
 
 #ifdef __cplusplus
 }
