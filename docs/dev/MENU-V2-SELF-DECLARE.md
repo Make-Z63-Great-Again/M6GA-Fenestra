@@ -212,7 +212,7 @@ v1 的挂点是 `z63_feature_catalog.c` 写死的 `native_area/native_page/nativ
 | h265_quality | `h265_quality` (6) | VIDEO 行 10 | 等视频页开放；现在可放 `CAT_VIDEO` 单选 |
 | ai_model_switch | `ai_model_switch` (7) | AF 行 10 | 等 AF 页开放；现在可放 `CAT_FOCUS` 单选 |
 | nraw_tier | `nraw_tier` (8) | VIDEO 行 20 | 同 h265_quality |
-| paired_hdr | `paired_hdr` (9) | PHOTO，无原生行 | `CAT_PHOTO` 开关 |
+| paired_hdr | `paired_hdr` (9) | 隐藏位，无菜单行 | 无：Port 没有逐帧曝光服务 |
 | photo_presets | `photo_presets` (10) | PHOTO，无原生行 | `CAT_PHOTO` 单选 |
 | prores_ctrl | `prores_ctrl` (11) | VIDEO 行 30 | 同 h265_quality |
 | r3d_ne | `r3d_ne` (12) | VIDEO 行 50 | 同 h265_quality |

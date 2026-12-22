@@ -35,7 +35,6 @@ FX_Z63_SDK_CAPS = (
 WLM_SOURCES = {
     "compose": ROOT / "wlm-src" / "compose" / "module.c",
     "false_color": ROOT / "wlm-src" / "false_color.c",
-    "paired_hdr": ROOT / "wlm-src" / "paired_hdr.c",
     "photo_presets": ROOT / "wlm-src" / "photo_presets.c",
     "raw_quality": ROOT / "wlm-src" / "raw_quality.c",
     "video_color_lut": ROOT / "wlm-src" / "video_color_lut.c",
@@ -45,7 +44,6 @@ WLM_SOURCES = {
 EXPECTED_BINDINGS = {
     "compose": [("camera.display.scene", 1)],
     "false_color": [("camera.video.preview_frame", 1)],
-    "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
     "photo_presets": [("camera.photo.color", 1), ("card.files", 1)],
 
     "raw_quality": [("camera.photo.raw_quality", 1), ("card.files", 1)],
@@ -111,7 +109,7 @@ def _parse_opened_bindings(text: str, extra_macros: dict[str, str]) -> set[tuple
 @unittest.skipUnless(CARD_DIR.is_dir(), "requires built C2.01 card payload")
 class Z63WlmMatrixTests(unittest.TestCase):
     def test_remaining_wlm_manifests_and_headers_match_sources(self):
-        self.assertEqual(len(WLM_SOURCES), 7)
+        self.assertEqual(len(WLM_SOURCES), 6)
         for mod_id, src_path in WLM_SOURCES.items():
             src_text = src_path.read_text(encoding="utf-8")
             src_req = _parse_source_required_caps(mod_id, src_text)
@@ -298,7 +296,7 @@ static int ready_binding(const char *name) {{
         "camera.ai.model", "card.files", "camera.video.quality",
         "camera.video.codec_nraw", "camera.sensor.window",
         "camera.video.controls", "camera.video.codec_prores",
-        "camera.video.record_session", "camera.video.paired_exposure",
+        "camera.video.record_session",
         "camera.video.desqueeze",
         /* z63.debug.bridge is default-off in the catalog. */
     }};

@@ -55,9 +55,9 @@ python -B host\fenestra_devtools.py smoke
   SHA-256/CRC32 校验 -> 旧版本复制并校验到 `A:\FENESTRA\BACKUP\` ->
   删除旧文件后用同目录 rename 替换 -> 再回读校验。断线会丢弃未提交临时
   文件，重连后重新上传即可。删除先备份；`rollback` 把最新备份原子恢复。
-- 录像活跃、卡忙或已有写事务时拒绝修改；预留了弱符号低电量钩子
-  `fx_z63_card_write_power_ok()`，但 C2.01 电池阈值尚未绑定，真机在补齐前
-  不会因低电量自动拒绝。
+- 录像活跃、卡忙或已有写事务时拒绝修改；`fx_z63_card_write_power_ok()` 在
+  相机自己判定电池耗尽时（电量等级 5 以上）也拒绝，外接供电或读不到电量时
+  照常允许。读取地址由固件代码核实，模拟器改值验证过，真机未测。
 - 操作与拒绝记录写入 `A:\FENESTRA\AUDIT.LOG`。
 - Flash/NOR/NAND 写擦除、内部 NVM 写、固件刷写、任意地址写与任意
   native/shell 调用始终禁止。

@@ -3590,6 +3590,11 @@ int main(void) {
             assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                          gate_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
             assert((uint32_t)rep.value[0] == Z63_FEATURE_DEBUG_BRIDGE);
+            /* A hidden feature has no code, so an old module shows no row. */
+            memset(req.data, 0, sizeof(req.data));
+            strcpy((char *)req.data, "paired_hdr");
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         gate_binding, &plugin, 5u, &cookie, &req, &rep) == FX_CAPABILITY);
         }
 
         /* Master off hides plugin rows; master on brings them back. */

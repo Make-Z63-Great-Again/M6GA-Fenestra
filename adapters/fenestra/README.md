@@ -19,7 +19,7 @@ Port 每次执行 `feature_arm`、Provider 请求或菜单事件前，应从 `z6
 |---|---|---|---|
 | `raw_quality` | `camera.photo.raw_quality` | `photo.shoot.quality.raw`（照片拍摄 > 图像品质/RAW） | Provider |
 | `photo_presets` | `camera.photo.color` | `photo.shoot.color.presets`（照片拍摄 > 优化校准/白平衡） | Provider |
-| `paired_hdr` | `camera.video.paired_exposure` | `photo.shoot.exposure.paired_hdr`（照片拍摄 > 曝光） | Provider |
+| `paired_hdr` | 无（隐藏位，见 `docs/z63-record-session.md`） | 不显示 | 保留位号 |
 | `h265_quality` | `camera.video.quality` | `video.record.quality.h265`（视频记录 > H.265 质量） | Provider |
 | `nraw_tier` | `camera.video.codec_nraw` | `video.record.quality.nraw`（视频记录 > N-RAW 质量） | Provider |
 | `prores_ctrl` | `camera.video.controls` | `video.record.quality.prores`（视频记录 > ProRes 质量） | Provider |

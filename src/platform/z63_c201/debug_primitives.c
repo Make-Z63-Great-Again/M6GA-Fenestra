@@ -358,7 +358,7 @@ static uint32_t probe_remote_key(void *context, uint32_t code, uint32_t *mask) {
 static int module_allowed(const char *name) {
     static const char *const allowed[] = {
         "ai_model_switch", "battery_guard", "cfgmenu", "compose", "debug_bridge",
-        "false_color", "gyro_gcsv", "h265_quality", "nraw_tier", "paired_hdr",
+        "false_color", "gyro_gcsv", "h265_quality", "nraw_tier",
         "photo_presets", "prores_ctrl", "r3d_ne", "raw_quality", "video_color_lut",
     };
     if (!name || !*name) return 0;

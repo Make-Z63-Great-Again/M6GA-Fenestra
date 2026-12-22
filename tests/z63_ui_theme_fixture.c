@@ -7,6 +7,9 @@
 #include <string.h>
 #include <stdlib.h>
 
+/* The other row of the service table; not used here. */
+const FxZ63ModuleService fx_z63_power_status_service = {0};
+
 enum { W = 720, H = 480, PIXELS = W * H * 3, ELEMENT = 68 };
 #define ICON_VAR UINT64_C(0xa0305f8c0)
 #define ICONS_AT UINT64_C(0x43315698)

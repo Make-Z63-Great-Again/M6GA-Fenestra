@@ -4,6 +4,7 @@
 enum { COUNT = FX_Z63_MODULE_SERVICE_END - FX_Z63_MODULE_SERVICE_FIRST };
 static const FxZ63ModuleService *const services[COUNT] = {
     [FX_Z63_UI_THEME - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_ui_theme_service,
+    [FX_Z63_POWER_STATUS - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_power_status_service,
 };
 /* The binding that uses the service now; tokens are never 0. */
 static _Atomic uint64_t users[COUNT];
@@ -12,7 +13,7 @@ FxResult fx_z63_module_service(uint32_t service, uint32_t op, FxPlatformOwner *o
                                const FxServiceRequest *q, FxServiceReply *a)
 {
     const uint32_t i = service - FX_Z63_MODULE_SERVICE_FIRST;
-    if (i >= COUNT || !token) return FX_ARGUMENT;
+    if (i >= COUNT || !services[i] || !token) return FX_ARGUMENT;
     FxResult (*const shared)(uint32_t, FxPlatformOwner *, uint64_t, const FxServiceRequest *, FxServiceReply *) = services[i]->shared;
     uint64_t user = atomic_load_explicit(&users[i], memory_order_acquire);
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
