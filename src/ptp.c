@@ -52,11 +52,36 @@ uint32_t fx_ptp_attach_buffers(FxPtp *p,uint8_t *request_buf,uint8_t *response_b
     if(p->job==FX_PTP_QUEUED || p->job==FX_PTP_RUNNING || atomic_load_explicit(&p->completed,memory_order_acquire)) {
         unlock(p);return FX_PTP_BUSY;
     }
-    p->ext_request=request_buf;p->ext_response=response_buf;p->ext_completion=completion_buf;
-    p->ext_payload=payload_bytes;
     memset(request_buf,0,fl);
     memset(response_buf,0,fl);
     memset(completion_buf,0,fl);
+    /* Preserve an un-fetched DONE response (e.g. FS_CAPS reply) when switching
+     * from the static 1 KiB response buffer to the newly attached bulk buffer. */
+    if(p->job==FX_PTP_DONE && p->response_bytes && p->response_bytes<=fl && !p->ext_response)
+        memcpy(response_buf,p->response,p->response_bytes);
+    else if(p->job==FX_PTP_DONE && p->response_bytes && p->response_bytes<=fl && p->ext_response)
+        memcpy(response_buf,p->ext_response,p->response_bytes);
+    p->ext_request=request_buf;p->ext_response=response_buf;p->ext_completion=completion_buf;
+    p->ext_payload=payload_bytes;
+    unlock(p);return FX_PTP_OK;
+}
+uint32_t fx_ptp_detach_buffers(FxPtp *p,uint8_t **request_out,uint8_t **response_out,
+                               uint8_t **completion_out) {
+    if(request_out) *request_out=0;
+    if(response_out) *response_out=0;
+    if(completion_out) *completion_out=0;
+    if(!p) return FX_PTP_ARGUMENT;
+    if(!lock(p)) return FX_PTP_BUSY;
+    if(p->job==FX_PTP_QUEUED || p->job==FX_PTP_RUNNING ||
+       atomic_load_explicit(&p->completed,memory_order_acquire)) {
+        unlock(p);return FX_PTP_BUSY;
+    }
+    if(request_out) *request_out=p->ext_request;
+    if(response_out) *response_out=p->ext_response;
+    if(completion_out) *completion_out=p->ext_completion;
+    p->ext_request=0;p->ext_response=0;p->ext_completion=0;
+    p->ext_payload=0u;
+    p->request_bytes=p->response_bytes=p->completion_bytes=0u;
     unlock(p);return FX_PTP_OK;
 }
 /* Call only after the worker relinquishes RUNNING storage. */
@@ -304,6 +329,63 @@ uint32_t fx_ptp_peek_request(FxPtp *p,uint32_t *generation,uint64_t *session,
             *session=p->session;
             *request_id=p->request_id;
             *bytes=body;
+        }
+    }
+    unlock(p);return r;
+}
+uint32_t fx_ptp_peek_request_head(FxPtp *p,uint32_t *generation,uint64_t *session,
+                                  uint32_t *request_id,uint8_t *head_out,
+                                  uint32_t head_capacity,uint32_t *copied_bytes,
+                                  uint32_t *total_bytes) {
+    if(generation) *generation=0u;
+    if(session) *session=0u;
+    if(request_id) *request_id=0u;
+    if(copied_bytes) *copied_bytes=0u;
+    if(total_bytes) *total_bytes=0u;
+    if(!p || !generation || !session || !request_id || !copied_bytes || !total_bytes ||
+       (head_capacity && !head_out))
+        return FX_PTP_ARGUMENT;
+    if(!lock(p)) return FX_PTP_BUSY;
+    uint32_t r=sync_gate(p);
+    if(r==FX_PTP_OK) {
+        if(p->job!=FX_PTP_QUEUED || p->cancel_requested) r=FX_PTP_EMPTY;
+        else if(p->request_bytes<FX_PTP_HEADER || p->request_bytes>frame_limit(p)) r=FX_PTP_INTEGRITY;
+        else {
+            uint32_t body=p->request_bytes-FX_PTP_HEADER;
+            uint32_t take=body<head_capacity?body:head_capacity;
+            if(take) memcpy(head_out,req_buf(p)+FX_PTP_HEADER,take);
+            *generation=p->observed_generation;
+            *session=p->session;
+            *request_id=p->request_id;
+            *copied_bytes=take;
+            *total_bytes=body;
+        }
+    }
+    unlock(p);return r;
+}
+uint32_t fx_ptp_copy_queued_body(FxPtp *p,uint32_t generation,uint64_t session,
+                                 uint32_t request_id,uint32_t offset,
+                                 uint8_t *out,uint32_t capacity,uint32_t *bytes_out) {
+    if(bytes_out) *bytes_out=0u;
+    if(!p || !bytes_out || (capacity && !out)) return FX_PTP_ARGUMENT;
+    if(!lock(p)) return FX_PTP_BUSY;
+    uint32_t r=sync_gate(p);
+    if(r==FX_PTP_OK && (p->job!=FX_PTP_QUEUED || p->cancel_requested ||
+       p->observed_generation!=generation || !session || p->session!=session ||
+       !request_id || p->request_id!=request_id)) r=FX_PTP_STALE;
+    if(r==FX_PTP_OK) {
+        if(p->request_bytes<FX_PTP_HEADER || p->request_bytes>frame_limit(p)) r=FX_PTP_INTEGRITY;
+        else {
+            uint32_t body=p->request_bytes-FX_PTP_HEADER;
+            if(offset>body) r=FX_PTP_ARGUMENT;
+            else {
+                uint32_t avail=body-offset;
+                if(avail>capacity) r=FX_PTP_ARGUMENT;
+                else {
+                    if(avail) memcpy(out,req_buf(p)+FX_PTP_HEADER+offset,avail);
+                    *bytes_out=avail;
+                }
+            }
         }
     }
     unlock(p);return r;

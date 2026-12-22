@@ -61,6 +61,8 @@ void fx_ptp_init_target(FxPtp *,const FxPtpIdentity *);
 uint32_t fx_ptp_payload_limit(const FxPtp *);
 uint32_t fx_ptp_attach_buffers(FxPtp *,uint8_t *request_buf,uint8_t *response_buf,
                                uint8_t *completion_buf,uint32_t payload_bytes);
+uint32_t fx_ptp_detach_buffers(FxPtp *,uint8_t **request_out,uint8_t **response_out,
+                               uint8_t **completion_out);
 uint32_t fx_ptp_identity(const FxPtp *,const uint8_t *,uint32_t,uint8_t *,uint32_t *);
 void fx_ptp_enable(FxPtp *,int);
 void fx_ptp_disconnect(FxPtp *);
@@ -75,6 +77,17 @@ uint32_t fx_ptp_poll(FxPtp *,FxPtpBackend,void *);
 uint32_t fx_ptp_peek_request(FxPtp *,uint32_t *generation,uint64_t *session,
                              uint32_t *request_id,uint8_t *out,uint32_t capacity,
                              uint32_t *bytes);
+/* Copy up to head_capacity bytes of the queued FXP2 body and report its full
+ * length in *total_bytes. Used by the bulk fast path so large frames stay in
+ * Port RAM instead of crossing a fixed-size EL0 mailbox. */
+uint32_t fx_ptp_peek_request_head(FxPtp *,uint32_t *generation,uint64_t *session,
+                                  uint32_t *request_id,uint8_t *head_out,
+                                  uint32_t head_capacity,uint32_t *copied_bytes,
+                                  uint32_t *total_bytes);
+/* Copy a slice of the queued FXP2 body after verifying generation/session/id. */
+uint32_t fx_ptp_copy_queued_body(FxPtp *,uint32_t generation,uint64_t session,
+                                 uint32_t request_id,uint32_t offset,
+                                 uint8_t *out,uint32_t capacity,uint32_t *bytes_out);
 uint32_t fx_ptp_commit_request(FxPtp *,uint32_t generation,uint64_t session,
                                uint32_t request_id,const uint8_t *payload,
                                uint32_t payload_bytes,uint32_t status);

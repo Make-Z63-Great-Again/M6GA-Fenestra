@@ -1381,7 +1381,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         out, 'port', sources,
         defines=('FX_CARD_PORT_INPUTS=1', 'FX_CARD_PORT_ATTACH=fx_z63_card_port_attach',
                  'FX_Z63_EMBEDDED=1', 'FX_PORT_HAS_PREIMAGE_CHECK=1', *no_alias,
-                 'FX_HOT_RESUME=1',
+                 'FX_HOT_RESUME=1', 'FX_Z63_PORT_SLIM_DEBUG=1',
                  'FX_Z63_DEV_DIAG=1' if dev_diag else 'FX_Z63_DEV_DIAG=0',
                  *(('FX_Z63_RESUME_TRIGGER=' + str(int(os.environ['FENESTRA_Z63_RESUME_TRIGGER'])),)
                    if os.environ.get('FENESTRA_Z63_RESUME_TRIGGER') else ()),

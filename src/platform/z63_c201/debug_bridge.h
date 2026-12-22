@@ -30,6 +30,21 @@ int fx_z63_debug_write_arm(FxZ63PortState *, int);
 void fx_z63_debug_revoke(FxZ63PortState *);
 void fx_z63_debug_shutdown(FxZ63PortState *);
 void fx_z63_debug_orphan_poll(FxZ63PortState *);
+/* True when the debug bridge is enabled, attached and recently active so the
+ * module worker uses its responsive poll cadence instead of 100 ms idle sleep. */
+int fx_z63_debug_busy_poll(void);
+void fx_z63_debug_note_activity(void);
+uint32_t fx_z63_debug_negotiated_chunk(void);
+uint32_t fx_z63_debug_fs_caps_negotiate(FxZ63PortState *, uint32_t host_max,
+                                        FxZ63DebugFsCaps *out);
+void fx_z63_debug_ext_poll(FxZ63PortState *);
+void fx_z63_debug_ext_release(FxZ63PortState *);
+void fx_z63_debug_dir_cache_release(FxZ63PortState *) __attribute__((weak));
+uint32_t fx_z63_debug_raw_dir_page(FxZ63PortState *, const char *dir, uint32_t cursor,
+                                   uint32_t limit, FxZ63DebugFsListEntry *entries,
+                                   uint32_t *count, uint32_t *total) __attribute__((weak));
+/* Borrow the currently allocated bulk scratch buffer (or NULL when inactive). */
+uint8_t *fx_z63_debug_io_scratch(uint32_t *cap_out);
 /* Best-effort APP_READY diagnostic export to FENESTRA\DIAG.TXT. */
 uint32_t fx_z63_diag_dump_now(FxZ63PortState *);
 uint32_t fx_z63_diag_last_step(void);

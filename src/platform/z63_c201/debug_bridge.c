@@ -54,12 +54,205 @@ extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t actio
 
 
 enum { FX_Z63_LOG_INFO = 1u, FX_Z63_LOG_WARNING = 2u, FX_Z63_LOG_ERROR = 3u };
+/* On-demand bulk transfer buffers: 0 bytes allocated when Developer Mode is
+ * off, when idle, or when talking to a legacy host. Released immediately on
+ * disable/detach/disconnect/shutdown or after idle timeout. */
+#define FX_Z63_DEBUG_EXT_IDLE_MS 10000u
+#define FX_Z63_DEBUG_BUSY_POLL_MS 5000u
+#define FX_Z63_DEBUG_EXT_HEADROOM 128u
+static struct {
+    uint8_t *req;
+    uint8_t *resp;
+    uint8_t *comp;
+    uint8_t *scratch;
+    uint32_t payload_bytes;   /* multiple of 64, passed to fx_ptp_attach_buffers */
+    uint32_t max_chunk;       /* negotiated FS chunk (512 when inactive) */
+    uint32_t attached;        /* 1 while mounted on state->ptp */
+    uint32_t pending_attach;
+    uint32_t pending_detach;
+    _Atomic uint32_t last_activity_ms;
+    _Atomic uint32_t activity_seen;
+    _Atomic uint32_t busy_active;
+} debug_ext;
 extern int fx_card_port_boot_aborted(void);
 extern uint32_t fx_z63_color_read_setting(uint32_t, uint32_t *);
 extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
 
 static uint32_t now_ms(void) {
     return (uint32_t)fx_card_boot_clock_ms(0);
+}
+
+void fx_z63_debug_note_activity(void) {
+    atomic_store_explicit(&debug_ext.last_activity_ms, now_ms(), memory_order_release);
+    atomic_store_explicit(&debug_ext.activity_seen, 1u, memory_order_release);
+}
+
+int fx_z63_debug_busy_poll(void) {
+    if (!atomic_load_explicit(&debug_ext.busy_active, memory_order_acquire))
+        return 0;
+    if (!atomic_load_explicit(&debug_ext.activity_seen, memory_order_acquire))
+        return 0;
+    const uint32_t last = atomic_load_explicit(&debug_ext.last_activity_ms, memory_order_acquire);
+    return (uint32_t)(now_ms() - last) < FX_Z63_DEBUG_BUSY_POLL_MS;
+}
+
+uint32_t fx_z63_debug_negotiated_chunk(void) {
+    return debug_ext.max_chunk >= FX_Z63_DEBUG_FS_CHUNK
+               ? debug_ext.max_chunk
+               : FX_Z63_DEBUG_FS_CHUNK;
+}
+
+uint8_t *fx_z63_debug_io_scratch(uint32_t *cap_out) {
+    if (cap_out) *cap_out = 0u;
+    if (!debug_ext.scratch || !debug_ext.payload_bytes) return 0;
+    if (cap_out) *cap_out = debug_ext.payload_bytes;
+    return debug_ext.scratch;
+}
+
+static void ext_free_storage(void) {
+    if (debug_ext.req) { fx_card_boot_release(0, debug_ext.req); debug_ext.req = 0; }
+    if (debug_ext.resp) { fx_card_boot_release(0, debug_ext.resp); debug_ext.resp = 0; }
+    if (debug_ext.comp) { fx_card_boot_release(0, debug_ext.comp); debug_ext.comp = 0; }
+    if (debug_ext.scratch) { fx_card_boot_release(0, debug_ext.scratch); debug_ext.scratch = 0; }
+    debug_ext.payload_bytes = 0u;
+    debug_ext.max_chunk = FX_Z63_DEBUG_FS_CHUNK;
+    debug_ext.attached = 0u;
+    debug_ext.pending_attach = 0u;
+    debug_ext.pending_detach = 0u;
+}
+
+void fx_z63_debug_ext_release(FxZ63PortState *state) {
+    debug_ext.max_chunk = FX_Z63_DEBUG_FS_CHUNK;
+    debug_ext.pending_attach = 0u;
+    if (state && fx_z63_debug_dir_cache_release)
+        fx_z63_debug_dir_cache_release(state);
+    if (!debug_ext.req && !debug_ext.resp && !debug_ext.comp && !debug_ext.scratch) {
+        debug_ext.pending_detach = 0u;
+        debug_ext.attached = 0u;
+        debug_ext.payload_bytes = 0u;
+        return;
+    }
+    if (debug_ext.attached && state) {
+        uint8_t *rq = 0, *rs = 0, *cp = 0;
+        const uint32_t rc = fx_ptp_detach_buffers(&state->ptp, &rq, &rs, &cp);
+        if (rc == FX_PTP_BUSY) {
+            debug_ext.pending_detach = 1u;
+            return;
+        }
+        debug_ext.attached = 0u;
+    }
+    ext_free_storage();
+}
+
+void fx_z63_debug_ext_poll(FxZ63PortState *state) {
+    if (!state) return;
+    atomic_store_explicit(&debug_ext.busy_active,
+                          (state->debug.attached && state->debug.enabled) ? 1u : 0u,
+                          memory_order_release);
+    if (debug_ext.pending_detach) {
+        uint8_t *rq = 0, *rs = 0, *cp = 0;
+        if (fx_ptp_detach_buffers(&state->ptp, &rq, &rs, &cp) == FX_PTP_OK) {
+            debug_ext.attached = 0u;
+            ext_free_storage();
+        }
+        return;
+    }
+    if (debug_ext.pending_attach && debug_ext.req && debug_ext.resp &&
+        debug_ext.comp && debug_ext.payload_bytes) {
+        if (fx_ptp_attach_buffers(&state->ptp, debug_ext.req, debug_ext.resp,
+                                  debug_ext.comp, debug_ext.payload_bytes) == FX_PTP_OK) {
+            debug_ext.attached = 1u;
+            debug_ext.pending_attach = 0u;
+        }
+        return;
+    }
+    if (debug_ext.attached &&
+        (!state->debug.attached || !state->debug.enabled ||
+         (atomic_load_explicit(&debug_ext.activity_seen, memory_order_acquire) &&
+          (uint32_t)(now_ms() - atomic_load_explicit(&debug_ext.last_activity_ms,
+                                                     memory_order_acquire)) >
+              FX_Z63_DEBUG_EXT_IDLE_MS))) {
+        fx_z63_debug_ext_release(state);
+    }
+}
+
+uint32_t fx_z63_debug_fs_caps_negotiate(FxZ63PortState *state, uint32_t host_max,
+                                        FxZ63DebugFsCaps *out) {
+    if (!state || !out) return FX_Z63_DEBUG_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+    const uint32_t base_flags = FX_Z63_DEBUG_FS_CAPS_FLAG_UNBOUNDED_READ;
+    if (host_max <= FX_Z63_DEBUG_FS_CHUNK || !state->debug.enabled ||
+        !state->debug.preimage_ok) {
+        fx_z63_debug_ext_release(state);
+        out->max_chunk = FX_Z63_DEBUG_FS_CHUNK;
+        out->ptp_payload_limit = FX_PTP_PAYLOAD;
+        out->flags = base_flags;
+        return FX_Z63_DEBUG_OK;
+    }
+    uint32_t want = host_max;
+    if (want > FX_Z63_DEBUG_FS_BULK_CHUNK_MAX) want = FX_Z63_DEBUG_FS_BULK_CHUNK_MAX;
+    if (want > FX_Z63_DEBUG_FS_CHUNK) {
+        /* If already allocated at >= want, reuse without reallocating. */
+        if (debug_ext.req && debug_ext.resp && debug_ext.comp &&
+            debug_ext.scratch && debug_ext.payload_bytes >= want + FX_Z63_DEBUG_EXT_HEADROOM) {
+            debug_ext.max_chunk = want;
+            fx_z63_debug_note_activity();
+            out->max_chunk = want;
+            out->ptp_payload_limit = debug_ext.payload_bytes;
+            out->flags = base_flags |
+                         FX_Z63_DEBUG_FS_CAPS_FLAG_READ_BULK |
+                         FX_Z63_DEBUG_FS_CAPS_FLAG_WRITE_BULK |
+                         FX_Z63_DEBUG_FS_CAPS_FLAG_DIAG_AUDIT_BULK;
+            return FX_Z63_DEBUG_OK;
+        }
+        /* Try descending chunk sizes on demand so a tight heap falls back cleanly. */
+        static const uint32_t tiers[] = { 32768u, 16384u, 8192u, 4096u };
+        uint32_t chosen = 0u;
+        uint32_t pl = 0u;
+        uint8_t *rq = 0, *rs = 0, *cp = 0, *sc = 0;
+        for (uint32_t i = 0u; i < sizeof(tiers) / sizeof(tiers[0]); ++i) {
+            if (tiers[i] > want) continue;
+            uint32_t need_pl = (tiers[i] + FX_Z63_DEBUG_EXT_HEADROOM + 63u) & ~63u;
+            uint32_t frame_bytes = FX_PTP_HEADER + need_pl;
+            rq = fx_card_boot_allocate(0, frame_bytes);
+            rs = rq ? fx_card_boot_allocate(0, frame_bytes) : 0;
+            cp = rs ? fx_card_boot_allocate(0, frame_bytes) : 0;
+            sc = cp ? fx_card_boot_allocate(0, need_pl) : 0;
+            if (rq && rs && cp && sc) {
+                chosen = tiers[i];
+                pl = need_pl;
+                break;
+            }
+            if (rq) { fx_card_boot_release(0, rq); rq = 0; }
+            if (rs) { fx_card_boot_release(0, rs); rs = 0; }
+            if (cp) { fx_card_boot_release(0, cp); cp = 0; }
+            if (sc) { fx_card_boot_release(0, sc); sc = 0; }
+        }
+        if (chosen) {
+            fx_z63_debug_ext_release(state);
+            debug_ext.req = rq;
+            debug_ext.resp = rs;
+            debug_ext.comp = cp;
+            debug_ext.scratch = sc;
+            debug_ext.payload_bytes = pl;
+            debug_ext.max_chunk = chosen;
+            debug_ext.pending_attach = 1u;
+            debug_ext.pending_detach = 0u;
+            fx_z63_debug_note_activity();
+            out->max_chunk = chosen;
+            out->ptp_payload_limit = pl;
+            out->flags = base_flags |
+                         FX_Z63_DEBUG_FS_CAPS_FLAG_READ_BULK |
+                         FX_Z63_DEBUG_FS_CAPS_FLAG_WRITE_BULK |
+                         FX_Z63_DEBUG_FS_CAPS_FLAG_DIAG_AUDIT_BULK;
+            return FX_Z63_DEBUG_OK;
+        }
+    }
+    fx_z63_debug_ext_release(state);
+    out->max_chunk = FX_Z63_DEBUG_FS_CHUNK;
+    out->ptp_payload_limit = FX_PTP_PAYLOAD;
+    out->flags = base_flags;
+    return FX_Z63_DEBUG_OK;
 }
 
 
@@ -114,13 +307,22 @@ static void resume_workers(FxZ63PortState *state) {
 
 void fx_z63_debug_disable_locked(FxZ63PortState *state, const char *reason) {
     fx_ptp_enable(&state->ptp, 0);
+    fx_z63_debug_ext_release(state);
+    atomic_store_explicit(&debug_ext.busy_active, 0u, memory_order_release);
     state->debug.enabled = 0u;
     state->debug.write_enabled = 0u;
     state->debug.trigger_pending = 0u;
     state->debug.trigger_action = 0u;
     fx_z63_debug_fs_abort(state);
     resume_workers(state);
-    fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(), reason);
+    if (reason) fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(), reason);
+}
+
+static void debug_unbind_locked(FxZ63PortState *state, const char *reason) {
+    state->debug.attached = 0u;
+    state->debug_owner = 0u;
+    state->debug_token = 0u;
+    fx_z63_debug_disable_locked(state, reason);
 }
 
 /* Shared by BIND_ENABLE and the menu arm path; caller holds debug_lock. */
@@ -173,6 +375,7 @@ void fx_z63_debug_set_preimage(FxZ63PortState *state, int ready) {
 void fx_z63_debug_session_changed(FxZ63PortState *state) {
     if (!state) return;
     if (!lock(state)) return;
+    fx_z63_debug_ext_release(state);
     state->debug.trigger_pending = 0u;
     state->debug.trigger_action = 0u;
     fx_z63_debug_fs_abort(state);
@@ -257,6 +460,7 @@ void fx_z63_debug_orphan_poll(FxZ63PortState *state) {
     /* Finish deferred abort cleanup (TMP removal and cached handle close) off
      * the debug_lock path, even while the plugin stays attached. */
     fx_z63_debug_fs_drain(state);
+    fx_z63_debug_ext_poll(state);
     if (state->debug.attached ||
         !atomic_load_explicit(&state->ptp.enabled, memory_order_acquire))
         return;
@@ -270,6 +474,8 @@ void fx_z63_debug_shutdown(FxZ63PortState *state) {
      * power-off until the battery is pulled. Revoke without the lock if so. */
     const int held = lock(state);
     fx_ptp_enable(&state->ptp, 0);
+    fx_z63_debug_ext_release(state);
+    atomic_store_explicit(&debug_ext.busy_active, 0u, memory_order_release);
     state->debug.enabled = 0u;
     state->debug.write_enabled = 0u;
     state->debug.attached = 0u;
@@ -378,21 +584,11 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
         if (!binding_match(state, owner, token)) {
             result = state->debug.attached ? FX_STALE : FX_OK;
         } else {
-            fx_ptp_enable(&state->ptp, 0);
-            state->debug.enabled = 0u;
-            state->debug.write_enabled = 0u;
-            state->debug.attached = 0u;
-            state->debug.trigger_pending = 0u;
-            state->debug.trigger_action = 0u;
-            state->debug_owner = 0u;
-            state->debug_token = 0u;
-            fx_z63_debug_fs_abort(state);
-            resume_workers(state);
             if (operation == FX_RESOURCE_DETACH) *cookie = 0u;
-            fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                             operation == FX_RESOURCE_PANIC
-                                 ? "module panic revoked debug bridge"
-                                 : "module binding detached; bridge disabled");
+            debug_unbind_locked(state,
+                operation == FX_RESOURCE_PANIC
+                    ? "module panic revoked debug bridge"
+                    : "module binding detached; bridge disabled");
         }
     } else if (operation != FX_RESOURCE_CALL) {
         result = FX_CAPABILITY;
@@ -412,16 +608,8 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
         } else if (command == FX_Z63_DEBUG_BIND_DISABLE) {
             if (request->bytes || request->arg[3]) result = FX_ARGUMENT;
             else {
-                fx_ptp_enable(&state->ptp, 0);
-                state->debug.enabled = 0u;
-                state->debug.write_enabled = 0u;
-                state->debug.trigger_pending = 0u;
-                state->debug.trigger_action = 0u;
-                fx_z63_debug_fs_abort(state);
-                resume_workers(state);
+                fx_z63_debug_disable_locked(state, "USB debug disabled; session closed");
                 result = copy_status(state, reply);
-                fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                                 "USB debug disabled; session closed");
             }
         } else if (command == FX_Z63_DEBUG_BIND_POLL) {
             if (request->bytes || request->arg[3]) result = FX_ARGUMENT;
@@ -475,6 +663,7 @@ static int command_touches_card(uint32_t command) {
     case FX_Z63_DEBUG_CONTROL_FS_WRITE_COMMIT:
     case FX_Z63_DEBUG_CONTROL_FS_WRITE_ABORT:
     case FX_Z63_DEBUG_CONTROL_FS_LIST:
+    case FX_Z63_DEBUG_CONTROL_FS_RAW_DIR:
     case FX_Z63_DEBUG_CONTROL_FS_DELETE:
     case FX_Z63_DEBUG_CONTROL_FS_BACKUPS:
     case FX_Z63_DEBUG_CONTROL_FS_ROLLBACK:
@@ -566,6 +755,7 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
             if (keep_enabled) {
                 state->debug.enabled = 1u;
                 state->debug.write_enabled = keep_write ? 1u : 0u;
+                atomic_store_explicit(&debug_ext.busy_active, 1u, memory_order_release);
                 fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
                                  "Plan A WLM attached; gate-armed debug bridge kept");
             } else {
@@ -579,21 +769,11 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
         if (!binding_match(state, owner, token)) {
             result = state->debug.attached ? FX_STALE : FX_OK;
         } else {
-            fx_ptp_enable(&state->ptp, 0);
-            state->debug.enabled = 0u;
-            state->debug.write_enabled = 0u;
-            state->debug.attached = 0u;
-            state->debug.trigger_pending = 0u;
-            state->debug.trigger_action = 0u;
-            state->debug_owner = 0u;
-            state->debug_token = 0u;
-            fx_z63_debug_fs_abort(state);
-            resume_workers(state);
             if (operation == FX_RESOURCE_DETACH) *cookie = 0u;
-            fx_z63_debug_log(&state->debug, FX_Z63_LOG_INFO, now_ms(),
-                             operation == FX_RESOURCE_PANIC
-                                 ? "Plan A WLM panic revoked debug bridge"
-                                 : "Plan A WLM detached; bridge disabled");
+            debug_unbind_locked(state,
+                operation == FX_RESOURCE_PANIC
+                    ? "Plan A WLM panic revoked debug bridge"
+                    : "Plan A WLM detached; bridge disabled");
         }
     } else if (operation != FX_RESOURCE_CALL) {
         result = FX_CAPABILITY;
@@ -616,14 +796,37 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
         if (command == FX_Z63_DEBUG_CONTROL_PTP_NEXT) {
             if (request->bytes) result = FX_ARGUMENT;
             else {
+                fx_z63_debug_ext_poll(state);
                 FxZ63DebugControlPtpRequest out;
                 memset(&out, 0, sizeof(out));
-                uint32_t bytes = 0u;
-                const uint32_t rc = fx_ptp_peek_request(
+                uint32_t copied = 0u, total = 0u;
+                const uint32_t rc = fx_ptp_peek_request_head(
                     &state->ptp, &out.generation, &out.session, &out.request_id,
-                    out.frame, sizeof(out.frame), &bytes);
+                    out.frame, sizeof(out.frame), &copied, &total);
                 out.result = rc;
-                out.frame_bytes = rc == FX_PTP_OK ? bytes : 0u;
+                if (rc == FX_PTP_OK) {
+                    fx_z63_debug_note_activity();
+                    int is_bulk = total > sizeof(out.frame);
+                    if (!is_bulk && copied >= FX_Z63_DEBUG_HEADER) {
+                        const uint32_t fop = (uint32_t)out.frame[6] | ((uint32_t)out.frame[7] << 8);
+                        const uint32_t farg0 = (uint32_t)out.frame[12] |
+                                               ((uint32_t)out.frame[13] << 8) |
+                                               ((uint32_t)out.frame[14] << 16) |
+                                               ((uint32_t)out.frame[15] << 24);
+                        const uint32_t farg1 = (uint32_t)out.frame[24] |
+                                               ((uint32_t)out.frame[25] << 8) |
+                                               ((uint32_t)out.frame[26] << 16) |
+                                               ((uint32_t)out.frame[27] << 24);
+                        if ((fop == FX_Z63_DEBUG_FS_READ_CHUNK && farg0 > FX_Z63_DEBUG_FS_CHUNK) ||
+                            (fop == FX_Z63_DEBUG_FS_AUDIT && farg1 > FX_Z63_DEBUG_FS_CHUNK) ||
+                            (fop == FX_Z63_DEBUG_DIAG_READ && farg1 > FX_Z63_DEBUG_FS_CHUNK) ||
+                            (fop == FX_Z63_DEBUG_FS_WRITE_CHUNK &&
+                             total > FX_Z63_DEBUG_HEADER + FX_Z63_DEBUG_FS_CHUNK))
+                            is_bulk = 1;
+                    }
+                    out.frame_bytes = is_bulk ? copied : total;
+                    out.reserved = is_bulk ? FX_Z63_DEBUG_CONTROL_FLAG_BULK : 0u;
+                }
                 memcpy(reply->data, &out, sizeof(out));
                 reply->bytes = (uint32_t)sizeof(out);
                 reply->value[0] = rc;
@@ -640,6 +843,8 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
                         &state->ptp, commit.generation, commit.session, commit.request_id,
                         commit.payload, commit.payload_bytes, commit.status);
                     reply->value[0] = rc;
+                    fx_z63_debug_note_activity();
+                    fx_z63_debug_ext_poll(state);
                 }
             }
         } else if (command == FX_Z63_DEBUG_CONTROL_PTP_DROP) {
@@ -649,6 +854,33 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
                 memcpy(&drop, request->data, sizeof(drop));
                 reply->value[0] = fx_ptp_drop_request(
                     &state->ptp, drop.generation, drop.session, drop.request_id);
+            }
+        } else if (command == FX_Z63_DEBUG_CONTROL_CAPS) {
+            if (request->bytes != sizeof(FxZ63DebugControlCall)) result = FX_ARGUMENT;
+            else {
+                FxZ63DebugControlCall call;
+                memcpy(&call, request->data, sizeof(call));
+                FxZ63DebugFsCaps caps;
+                const uint32_t st = fx_z63_debug_fs_caps_negotiate(state, call.arg0, &caps);
+                if (st == FX_Z63_DEBUG_OK) {
+                    memcpy(reply->data, &caps, sizeof(caps));
+                    reply->bytes = (uint32_t)sizeof(caps);
+                }
+                reply->value[0] = st;
+            }
+        } else if (command == FX_Z63_DEBUG_CONTROL_BULK_EXEC) {
+            if (request->bytes != sizeof(FxZ63DebugControlBulkExec)) result = FX_ARGUMENT;
+            else {
+                FxZ63DebugControlBulkExec exec;
+                memcpy(&exec, request->data, sizeof(exec));
+                uint32_t ptp_rc = FX_PTP_OK;
+                unlock(state);
+                const uint32_t st = fx_z63_debug_control_bulk_exec(state, &exec, &ptp_rc);
+                if (!lock(state)) return FX_BUSY;
+                reply->value[0] = st;
+                reply->value[1] = ptp_rc;
+                fx_z63_debug_note_activity();
+                fx_z63_debug_ext_poll(state);
             }
         } else {
             if (request->bytes != sizeof(FxZ63DebugControlCall)) result = FX_ARGUMENT;
@@ -662,18 +894,16 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
                     else if (!fx_z63_ptp_ready() || fx_card_port_boot_aborted())
                         result = FX_INTEGRITY;
                     else if (!enable_locked(state)) { result = FX_STATE; reply->value[0] = FX_Z63_DEBUG_NOT_READY; }
-                    else { result = copy_status(state, reply); reply->value[0] = FX_Z63_DEBUG_OK; }
+                    else {
+                        atomic_store_explicit(&debug_ext.busy_active, 1u, memory_order_release);
+                        result = copy_status(state, reply);
+                        reply->value[0] = FX_Z63_DEBUG_OK;
+                    }
                 } else if (call.command == FX_Z63_DEBUG_CONTROL_DISABLE) {
                     if (call.bytes || call.arg0 || call.arg1 || call.address)
                         result = FX_ARGUMENT;
                     else {
-                        fx_ptp_enable(&state->ptp, 0);
-                        state->debug.enabled = 0u;
-                        state->debug.write_enabled = 0u;
-                        state->debug.trigger_pending = 0u;
-                        state->debug.trigger_action = 0u;
-                        fx_z63_debug_fs_abort(state);
-                        resume_workers(state);
+                        fx_z63_debug_disable_locked(state, 0);
                         result = copy_status(state, reply);
                         reply->value[0] = FX_Z63_DEBUG_OK;
                     }

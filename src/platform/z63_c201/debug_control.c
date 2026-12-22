@@ -5,8 +5,20 @@
 #include "fenestra_debug_control.h"
 #include "debug_bridge.h"
 #include "fenestra_memory.h"
+#include "fenestra_ptp.h"
 #include "fenestra_sha256.h"
 #include "z63_debug_card_fs.h"
+
+extern uint32_t fx_z63_debug_negotiated_chunk(void) __attribute__((weak));
+extern uint8_t *fx_z63_debug_io_scratch(uint32_t *cap_out) __attribute__((weak));
+extern uint32_t fx_z63_debug_fs_caps_negotiate(FxZ63PortState *, uint32_t, FxZ63DebugFsCaps *)
+    __attribute__((weak));
+extern uint32_t fx_z63_debug_raw_dir_page(FxZ63PortState *, const char *, uint32_t, uint32_t,
+                                          FxZ63DebugFsListEntry *, uint32_t *, uint32_t *)
+    __attribute__((weak));
+extern int fx_z63_debug_card_lock(FxZ63PortState *) __attribute__((weak));
+extern void fx_z63_debug_card_unlock(FxZ63PortState *) __attribute__((weak));
+extern uint32_t fx_z63_debug_fs_epoch(void) __attribute__((weak));
 
 static uint32_t get32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
@@ -401,8 +413,8 @@ static uint32_t handle_diag_dump(FxZ63DebugState *state, const FxZ63DebugBackend
 }
 
 static uint32_t handle_diag_read(const FxZ63DebugBackend *backend, uint32_t offset,
-                                 uint32_t length, uint8_t *out, uint32_t *bytes) {
-    if (!length || length > FX_Z63_DEBUG_FS_CHUNK) return FX_Z63_DEBUG_ARGUMENT;
+                                 uint32_t length, uint32_t max_chunk, uint8_t *out, uint32_t *bytes) {
+    if (!length || length > max_chunk) return FX_Z63_DEBUG_ARGUMENT;
     if (!backend || !backend->diag_read) return FX_Z63_DEBUG_UNSUPPORTED;
     uint32_t actual = 0u, total = 0u, crc = 0u;
     const uint32_t result = backend->diag_read(backend->context, offset, length,
@@ -455,9 +467,9 @@ static uint32_t handle_fs_stat(const FxZ63DebugBackend *backend, const uint8_t *
 }
 
 static uint32_t handle_fs_read_chunk(const FxZ63DebugBackend *backend, uint32_t length,
-                                     uint64_t offset, const uint8_t *payload,
+                                     uint32_t max_chunk, uint64_t offset, const uint8_t *payload,
                                      uint32_t name_len, uint8_t *out, uint32_t *bytes) {
-    if (!length || length > FX_Z63_DEBUG_FS_CHUNK) return FX_Z63_DEBUG_ARGUMENT;
+    if (!length || length > max_chunk) return FX_Z63_DEBUG_ARGUMENT;
     if (!fx_z63_debug_fs_valid_path((const char *)payload, name_len, 0))
         return FX_Z63_DEBUG_DENIED;
     if (!backend || !backend->fs_read_chunk) return FX_Z63_DEBUG_UNSUPPORTED;
@@ -498,7 +510,7 @@ static uint32_t handle_fs_write_begin(FxZ63DebugState *state, const FxZ63DebugBa
     const uint32_t check_mode = get32(payload + 12);
     const uint32_t name_len = get32(payload + 16);
     const uint32_t reserved = get32(payload + 20);
-    if (reserved || total > FX_Z63_DEBUG_FS_MAX_FILE_BYTES) return FX_Z63_DEBUG_BOUNDS;
+    if (reserved) return FX_Z63_DEBUG_BOUNDS;
     if (!(check_mode & (FX_Z63_DEBUG_FS_CHECK_CRC32 | FX_Z63_DEBUG_FS_CHECK_SHA256)) ||
         (check_mode & ~(FX_Z63_DEBUG_FS_CHECK_CRC32 | FX_Z63_DEBUG_FS_CHECK_SHA256)))
         return FX_Z63_DEBUG_ARGUMENT;
@@ -527,8 +539,11 @@ static uint32_t handle_fs_write_begin(FxZ63DebugState *state, const FxZ63DebugBa
     FxSha256 sha;
     fx_sha256_init(&sha);
     fs_sha_save(&state->fs_write, &sha);
+    const uint32_t granted = fx_z63_debug_negotiated_chunk
+                                 ? fx_z63_debug_negotiated_chunk()
+                                 : FX_Z63_DEBUG_FS_CHUNK;
     put32(out, sid);
-    put32(out + 4, FX_Z63_DEBUG_FS_CHUNK);
+    put32(out + 4, granted);
     put32(out + 8, 1u);
     put32(out + 12, 0u);
     *bytes = sizeof(FxZ63DebugFsSession);
@@ -538,8 +553,8 @@ static uint32_t handle_fs_write_begin(FxZ63DebugState *state, const FxZ63DebugBa
 static uint32_t handle_fs_write_chunk(FxZ63DebugState *state, const FxZ63DebugBackend *backend,
                                       uint32_t session_id, uint64_t offset,
                                       const uint8_t *payload, uint32_t length,
-                                      uint8_t *out, uint32_t *bytes) {
-    if (!length || length > FX_Z63_DEBUG_FS_CHUNK) return FX_Z63_DEBUG_ARGUMENT;
+                                      uint32_t max_chunk, uint8_t *out, uint32_t *bytes) {
+    if (!length || length > max_chunk) return FX_Z63_DEBUG_ARGUMENT;
     if (!card_write_allowed(state)) {
         if (state->fs_write.active && backend && backend->fs_write_abort)
             (void)backend->fs_write_abort(backend->context, state->fs_write.name);
@@ -650,6 +665,7 @@ static void put_fs_entry(uint8_t *out, const FxZ63DebugFsListEntry *entry) {
     put32(out + FX_Z63_DEBUG_FS_MAX_NAME + 12u, entry->reserved);
 }
 
+#if !defined(FX_Z63_PORT_SLIM_DEBUG)
 static uint32_t handle_fs_list(const FxZ63DebugBackend *backend, uint32_t cursor,
                                const uint8_t *payload, uint32_t dir_len,
                                uint8_t *out, uint32_t *bytes) {
@@ -667,6 +683,33 @@ static uint32_t handle_fs_list(const FxZ63DebugBackend *backend, uint32_t cursor
                                              entries, &count, &total);
     if (result != FX_Z63_DEBUG_OK) return result;
     if (count > FX_Z63_DEBUG_FS_LIST_PAGE) return FX_Z63_DEBUG_INTEGRITY;
+    put32(out, total);
+    put32(out + 4, count);
+    for (uint32_t i = 0u; i < count; ++i)
+        put_fs_entry(out + 8u + i * sizeof(FxZ63DebugFsListEntry), &entries[i]);
+    *bytes = 8u + count * sizeof(FxZ63DebugFsListEntry);
+    return FX_Z63_DEBUG_OK;
+}
+#endif
+
+static uint32_t handle_fs_raw_dir(FxZ63PortState *state, uint32_t cursor,
+                                  const uint8_t *payload, uint32_t dir_len,
+                                  uint8_t *out, uint32_t capacity, uint32_t *bytes) {
+    if (!fx_z63_debug_fs_valid_dir((const char *)payload, dir_len, 0))
+        return FX_Z63_DEBUG_DENIED;
+    if (!fx_z63_debug_raw_dir_page) return FX_Z63_DEBUG_UNSUPPORTED;
+    if (capacity < 8u + FX_Z63_DEBUG_RAW_DIR_PAGE * sizeof(FxZ63DebugFsListEntry))
+        return FX_Z63_DEBUG_INTEGRITY;
+    char dir[16];
+    memset(dir, 0, sizeof(dir));
+    if (dir_len) memcpy(dir, payload, dir_len);
+    FxZ63DebugFsListEntry entries[FX_Z63_DEBUG_RAW_DIR_PAGE];
+    memset(entries, 0, sizeof(entries));
+    uint32_t count = 0u, total = 0u;
+    const uint32_t result = fx_z63_debug_raw_dir_page(
+        state, dir, cursor, FX_Z63_DEBUG_RAW_DIR_PAGE, entries, &count, &total);
+    if (result != FX_Z63_DEBUG_OK) return result;
+    if (count > FX_Z63_DEBUG_RAW_DIR_PAGE) return FX_Z63_DEBUG_INTEGRITY;
     put32(out, total);
     put32(out + 4, count);
     for (uint32_t i = 0u; i < count; ++i)
@@ -699,6 +742,7 @@ static uint32_t handle_fs_delete(FxZ63DebugState *state, const FxZ63DebugBackend
     return FX_Z63_DEBUG_OK;
 }
 
+#if !defined(FX_Z63_PORT_SLIM_DEBUG)
 static uint32_t handle_fs_backups(const FxZ63DebugBackend *backend, uint32_t cursor,
                                   const uint8_t *payload, uint32_t filter_len,
                                   uint8_t *out, uint32_t *bytes) {
@@ -730,6 +774,7 @@ static uint32_t handle_fs_backups(const FxZ63DebugBackend *backend, uint32_t cur
     *bytes = 8u + count * sizeof(FxZ63DebugBackupRecord);
     return FX_Z63_DEBUG_OK;
 }
+#endif
 
 static uint32_t handle_fs_rollback(FxZ63DebugState *state, const FxZ63DebugBackend *backend,
                                    const uint8_t *payload, uint32_t name_len,
@@ -753,8 +798,8 @@ static uint32_t handle_fs_rollback(FxZ63DebugState *state, const FxZ63DebugBacke
 }
 
 static uint32_t handle_fs_audit(const FxZ63DebugBackend *backend, uint32_t length,
-                                uint64_t offset, uint8_t *out, uint32_t *bytes) {
-    if (!length || length > FX_Z63_DEBUG_FS_CHUNK) return FX_Z63_DEBUG_ARGUMENT;
+                                uint32_t max_chunk, uint64_t offset, uint8_t *out, uint32_t *bytes) {
+    if (!length || length > max_chunk) return FX_Z63_DEBUG_ARGUMENT;
     if (!backend || !backend->fs_audit_read) return FX_Z63_DEBUG_UNSUPPORTED;
     uint32_t actual = 0u;
     uint64_t total = 0u;
@@ -931,7 +976,7 @@ static uint32_t control_backend_status(FxZ63PortState *state, const FxZ63DebugBa
         break;
     case FX_Z63_DEBUG_CONTROL_DIAG_READ:
         if (address || payload_bytes) status = FX_Z63_DEBUG_ARGUMENT;
-        else status = handle_diag_read(backend, arg0, arg1, out, &bytes);
+        else status = handle_diag_read(backend, arg0, arg1, FX_Z63_DEBUG_FS_CHUNK, out, &bytes);
         break;
     case FX_Z63_DEBUG_CONTROL_FLAG_CLEAR:
         if (address || arg1 || payload_bytes) status = FX_Z63_DEBUG_ARGUMENT;
@@ -945,7 +990,7 @@ static uint32_t control_backend_status(FxZ63PortState *state, const FxZ63DebugBa
     case FX_Z63_DEBUG_CONTROL_FS_READ_CHUNK:
         if (arg1 != payload_bytes || !payload_bytes ||
             payload_bytes >= FX_Z63_DEBUG_FS_MAX_NAME) status = FX_Z63_DEBUG_ARGUMENT;
-        else status = handle_fs_read_chunk(backend, arg0, address, payload, arg1, out, &bytes);
+        else status = handle_fs_read_chunk(backend, arg0, FX_Z63_DEBUG_FS_CHUNK, address, payload, arg1, out, &bytes);
         break;
     case FX_Z63_DEBUG_CONTROL_FS_WRITE_BEGIN:
         if (arg0 || address || arg1 != payload_bytes) status = FX_Z63_DEBUG_ARGUMENT;
@@ -955,7 +1000,7 @@ static uint32_t control_backend_status(FxZ63PortState *state, const FxZ63DebugBa
     case FX_Z63_DEBUG_CONTROL_FS_WRITE_CHUNK:
         if (payload_bytes != arg1) status = FX_Z63_DEBUG_ARGUMENT;
         else status = handle_fs_write_chunk(&state->debug, backend, arg0, address,
-                                            payload, arg1, out, &bytes);
+                                            payload, arg1, FX_Z63_DEBUG_FS_CHUNK, out, &bytes);
         break;
     case FX_Z63_DEBUG_CONTROL_FS_WRITE_COMMIT:
         if (address || arg1 || payload_bytes) status = FX_Z63_DEBUG_ARGUMENT;
@@ -977,9 +1022,18 @@ static uint32_t control_backend_status(FxZ63PortState *state, const FxZ63DebugBa
         if (arg0 || arg1 || address || payload_bytes) status = FX_Z63_DEBUG_ARGUMENT;
         else status = handle_ui_state(backend, out, &bytes);
         break;
+    case FX_Z63_DEBUG_CONTROL_FS_RAW_DIR:
+        if (address || arg1 != payload_bytes || arg1 > 12u) status = FX_Z63_DEBUG_ARGUMENT;
+        else status = handle_fs_raw_dir((FxZ63PortState *)backend->context,
+                                        arg0, payload, arg1, out, capacity, &bytes);
+        break;
     case FX_Z63_DEBUG_CONTROL_FS_LIST:
+#if !defined(FX_Z63_PORT_SLIM_DEBUG)
         if (address || arg1 != payload_bytes || arg1 > 12u) status = FX_Z63_DEBUG_ARGUMENT;
         else status = handle_fs_list(backend, arg0, payload, arg1, out, &bytes);
+#else
+        status = FX_Z63_DEBUG_UNSUPPORTED;
+#endif
         break;
     case FX_Z63_DEBUG_CONTROL_FS_DELETE:
         if (arg0 || address || arg1 != payload_bytes || !payload_bytes ||
@@ -987,9 +1041,13 @@ static uint32_t control_backend_status(FxZ63PortState *state, const FxZ63DebugBa
         else status = handle_fs_delete(&state->debug, backend, payload, arg1, out, &bytes);
         break;
     case FX_Z63_DEBUG_CONTROL_FS_BACKUPS:
+#if !defined(FX_Z63_PORT_SLIM_DEBUG)
         if (address || arg1 != payload_bytes || arg1 >= FX_Z63_DEBUG_FS_MAX_NAME)
             status = FX_Z63_DEBUG_ARGUMENT;
         else status = handle_fs_backups(backend, arg0, payload, arg1, out, &bytes);
+#else
+        status = FX_Z63_DEBUG_UNSUPPORTED;
+#endif
         break;
     case FX_Z63_DEBUG_CONTROL_FS_ROLLBACK:
         if (arg0 || address || arg1 != payload_bytes || !payload_bytes ||
@@ -998,7 +1056,7 @@ static uint32_t control_backend_status(FxZ63PortState *state, const FxZ63DebugBa
         break;
     case FX_Z63_DEBUG_CONTROL_FS_AUDIT:
         if (arg0 || payload_bytes) status = FX_Z63_DEBUG_ARGUMENT;
-        else status = handle_fs_audit(backend, arg1, address, out, &bytes);
+        else status = handle_fs_audit(backend, arg1, FX_Z63_DEBUG_FS_CHUNK, address, out, &bytes);
         break;
     default:
         status = FX_Z63_DEBUG_UNSUPPORTED;
@@ -1031,5 +1089,124 @@ uint32_t fx_z63_debug_control_call(struct FxZ63PortState *state, const FxZ63Debu
                                                    payload_bytes, out, capacity,
                                                    out_bytes);
     if (write_cmd) fx_z63_debug_card_unlock(state);
+    return status;
+}
+
+static void put_fdbr_header(uint8_t *out, uint32_t opcode, uint32_t req_id,
+                            uint32_t status, uint32_t data_bytes) {
+    memset(out, 0, FX_Z63_DEBUG_HEADER);
+    memcpy(out, "FDBR", 4u);
+    out[4] = (uint8_t)FX_Z63_DEBUG_PROTOCOL_VERSION;
+    out[5] = 0u;
+    out[6] = (uint8_t)opcode;
+    out[7] = (uint8_t)(opcode >> 8);
+    put32(out + 8, req_id);
+    put32(out + 12, status);
+    put32(out + 16, data_bytes);
+    put32(out + 20, 1u);
+}
+
+/* Execute a bulk FS request directly against the Port's on-demand scratch
+ * buffer and commit the FDBR response frame via fx_ptp_commit_request.
+ * Caller holds debug_lock; card work runs under debug_card_lock only. */
+uint32_t fx_z63_debug_control_bulk_exec(struct FxZ63PortState *state,
+                                        const FxZ63DebugControlBulkExec *exec,
+                                        uint32_t *ptp_rc_out) {
+    if (ptp_rc_out) *ptp_rc_out = FX_PTP_OK;
+    if (!state || !exec) return FX_Z63_DEBUG_ARGUMENT;
+    uint32_t scratch_cap = 0u;
+    uint8_t *scratch = fx_z63_debug_io_scratch ? fx_z63_debug_io_scratch(&scratch_cap) : 0;
+    const uint32_t max_chunk = fx_z63_debug_negotiated_chunk
+                                   ? fx_z63_debug_negotiated_chunk()
+                                   : FX_Z63_DEBUG_FS_CHUNK;
+    uint32_t status = FX_Z63_DEBUG_OK;
+    uint32_t out_data_bytes = 0u;
+    if (!scratch || scratch_cap < FX_Z63_DEBUG_HEADER + 16u + FX_Z63_DEBUG_FS_CHUNK) {
+        uint8_t err_frame[FX_Z63_DEBUG_HEADER];
+        put_fdbr_header(err_frame, exec->opcode, exec->echoed_id, FX_Z63_DEBUG_NOT_READY, 0u);
+        const uint32_t rc = fx_ptp_commit_request(
+            &state->ptp, exec->generation, exec->session, exec->request_id,
+            err_frame, sizeof(err_frame), FX_PTP_OK);
+        if (ptp_rc_out) *ptp_rc_out = rc;
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+
+    const uint32_t epoch = fx_z63_debug_fs_epoch ? fx_z63_debug_fs_epoch() : 0u;
+    const uint32_t body_cap = scratch_cap - FX_Z63_DEBUG_HEADER;
+    uint8_t *body_out = scratch + FX_Z63_DEBUG_HEADER;
+    FxZ63DebugBackend backend;
+    fx_z63_debug_fill_backend(state, &backend);
+
+    if (exec->opcode == FX_Z63_DEBUG_FS_WRITE_CHUNK) {
+        if (exec->arg1 == 0u || exec->arg1 > max_chunk ||
+            exec->arg1 > scratch_cap - FX_Z63_DEBUG_HEADER) {
+            status = FX_Z63_DEBUG_ARGUMENT;
+        } else if (!card_write_allowed(&state->debug)) {
+            status = FX_Z63_DEBUG_DENIED;
+        } else {
+            uint32_t copied = 0u;
+            uint8_t *payload_buf = scratch + FX_Z63_DEBUG_HEADER;
+            const uint32_t prc = fx_ptp_copy_queued_body(
+                &state->ptp, exec->generation, exec->session, exec->request_id,
+                FX_Z63_DEBUG_HEADER, payload_buf, exec->arg1, &copied);
+            if (prc != FX_PTP_OK || copied != exec->arg1) {
+                status = prc == FX_PTP_STALE ? FX_Z63_DEBUG_STALE : FX_Z63_DEBUG_ARGUMENT;
+            } else {
+                const int locked = fx_z63_debug_card_lock ? fx_z63_debug_card_lock(state) : 1;
+                if (!locked) {
+                    status = FX_Z63_DEBUG_BUSY;
+                } else {
+                    uint8_t progress[16];
+                    status = handle_fs_write_chunk(
+                        &state->debug, &backend, exec->arg0, exec->address,
+                        payload_buf, copied, max_chunk, progress, &out_data_bytes);
+                    if (fx_z63_debug_card_unlock) fx_z63_debug_card_unlock(state);
+                    if (status == FX_Z63_DEBUG_OK && out_data_bytes <= sizeof(progress))
+                        memcpy(body_out, progress, out_data_bytes);
+                    else if (status == FX_Z63_DEBUG_OK)
+                        status = FX_Z63_DEBUG_INTEGRITY;
+                }
+            }
+        }
+    } else if (exec->opcode == FX_Z63_DEBUG_FS_READ_CHUNK) {
+        if (!exec->arg0 || exec->arg0 > max_chunk ||
+            exec->arg0 + 16u > body_cap ||
+            exec->bytes != exec->arg1 || !exec->bytes || exec->bytes >= FX_Z63_DEBUG_FS_MAX_NAME) {
+            status = FX_Z63_DEBUG_ARGUMENT;
+        } else {
+            status = handle_fs_read_chunk(
+                &backend, exec->arg0, max_chunk, exec->address,
+                exec->payload, exec->bytes, body_out, &out_data_bytes);
+        }
+    } else if (exec->opcode == FX_Z63_DEBUG_FS_AUDIT) {
+        if (!exec->arg1 || exec->arg1 > max_chunk || exec->arg1 + 16u > body_cap ||
+            exec->arg0 || exec->bytes) {
+            status = FX_Z63_DEBUG_ARGUMENT;
+        } else {
+            status = handle_fs_audit(
+                &backend, exec->arg1, max_chunk, exec->address, body_out, &out_data_bytes);
+        }
+    } else if (exec->opcode == FX_Z63_DEBUG_DIAG_READ) {
+        if (!exec->arg1 || exec->arg1 > max_chunk || exec->arg1 + 16u > body_cap ||
+            exec->address || exec->bytes) {
+            status = FX_Z63_DEBUG_ARGUMENT;
+        } else {
+            status = handle_diag_read(
+                &backend, exec->arg0, exec->arg1, max_chunk, body_out, &out_data_bytes);
+        }
+    } else {
+        status = FX_Z63_DEBUG_UNSUPPORTED;
+    }
+
+    if (status == FX_Z63_DEBUG_OK && fx_z63_debug_fs_epoch &&
+        fx_z63_debug_fs_epoch() != epoch) {
+        status = FX_Z63_DEBUG_STALE;
+    }
+    if (status != FX_Z63_DEBUG_OK) out_data_bytes = 0u;
+    put_fdbr_header(scratch, exec->opcode, exec->echoed_id, status, out_data_bytes);
+    const uint32_t rc = fx_ptp_commit_request(
+        &state->ptp, exec->generation, exec->session, exec->request_id,
+        scratch, FX_Z63_DEBUG_HEADER + out_data_bytes, FX_PTP_OK);
+    if (ptp_rc_out) *ptp_rc_out = rc;
     return status;
 }
