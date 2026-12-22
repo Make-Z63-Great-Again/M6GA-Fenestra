@@ -324,6 +324,8 @@ int fx_z63_item51_opengate_available(const FxZ63PortState *port, uint32_t file_t
     if (!port || !opengate_file_supported(file_type) ||
         !fx_z63_item51_master(&port->item51))
         return 0;
+    /* No 3:2 rows to show either while every ProRes 422 rate is refused. */
+    if (!FX_Z63_OPEN_GATE_PRORES_422 && file_type == FX_Z63_OPENGATE_FILE_PRORES_422) return 0;
     if (!feature_allowed(port, "nraw_opengate")) return 0;
 #if !defined(__aarch64__)
     return 1;

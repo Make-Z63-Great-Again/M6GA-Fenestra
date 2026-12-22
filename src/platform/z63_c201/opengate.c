@@ -337,7 +337,7 @@ static FxNativePage *og_frame_page_override(FxZ63PortState *port, uint32_t page_
         return 0;
 #endif
     const FxNativeDescriptor *sd = (const FxNativeDescriptor *)(uintptr_t)stock->descriptor;
-    if (!sd || sd->flags != UINT32_C(0x80001008) || sd->count != FX_Z63_FRAME_ROWS ||
+    if (!sd || sd->flags != UINT32_C(0x80001000) || sd->count != FX_Z63_FRAME_ROWS ||
         !sd->rows || !sd->events)
         return 0;
 #if defined(__aarch64__)

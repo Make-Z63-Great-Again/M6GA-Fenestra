@@ -136,7 +136,7 @@ static void init_stock_frame_page(void) {
         stock_frame_rows[h265_twin[i]].word[6] = h265_twin_ids[i];
         stock_frame_rows[h265_twin[i]].word[5] = 0x1800u + i;
     }
-    stock_frame_desc.flags = UINT32_C(0x80001008);
+    stock_frame_desc.flags = UINT32_C(0x80001000);
     stock_frame_desc.count = FX_Z63_FRAME_ROWS;
     stock_frame_desc.rows = (uintptr_t)stock_frame_rows;
     stock_frame_desc.events = (uintptr_t)stock_frame_events;

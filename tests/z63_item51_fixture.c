@@ -1073,7 +1073,7 @@ static void test_opengate_state(void) {
     assert(fx_z63_item51_opengate_available(p, 6u));
     assert(fx_z63_item51_opengate_available(p, 2u));
     assert(fx_z63_item51_opengate_available(p, 3u));
-    assert(fx_z63_item51_opengate_available(p, 4u)); /* ProRes 422 rides the same switch */
+    assert(!fx_z63_item51_opengate_available(p, 4u)); /* ProRes 422 3:2 is closed */
     assert(!fx_z63_item51_opengate_available(p, 1u)); /* H.264 stays fail-closed */
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3190u)); /* 6K 59.94p off */
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3191u)); /* 6K 50p off */
@@ -1082,7 +1082,7 @@ static void test_opengate_state(void) {
     assert(!fx_z63_item51_opengate_row_allowed(p, 6u, 0x3196u)); /* 4K 50p off */
     assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x3199u));  /* 4K 30p */
     assert(fx_z63_item51_opengate_row_allowed(p, 6u, 0x319bu));  /* 4K 24p */
-    assert(fx_z63_item51_opengate_row_allowed(p, 4u, 0x3192u));  /* ProRes 422 6K 30p */
+    assert(!fx_z63_item51_opengate_row_allowed(p, 4u, 0x3192u)); /* ProRes 422 closed */
     assert(fx_z63_item51_opengate_row_allowed(p, 5u, 0x3193u));  /* ProRes RAW 6K 25p */
     assert(!fx_z63_item51_opengate_row_allowed(p, 5u, 0x3192u)); /* ProRes RAW 6K 30p off */
     assert(!fx_z63_item51_opengate_row_allowed(p, 2u, 0x3192u));
@@ -1091,10 +1091,8 @@ static void test_opengate_state(void) {
     assert(fx_z63_item51_choose_opengate_row(p, 6u, 0x3192u));
     assert(fx_z63_item51_opengate(p, 6u, &kind, &rate));
     assert(kind == FX_Z63_NRAW_OPENGATE_6K && rate == FX_Z63_NRAW_RATE_30);
-    assert(fx_z63_item51_choose_opengate_row(p, 4u, 0x3192u));
-    assert(fx_z63_item51_opengate(p, 4u, &kind, &rate));
-    assert(kind == FX_Z63_NRAW_OPENGATE_6K && rate == FX_Z63_NRAW_RATE_30);
-    assert(!fx_z63_item51_opengate(p, 6u, &kind, &rate));
+    assert(!fx_z63_item51_choose_opengate_row(p, 4u, 0x3192u));
+    assert(!fx_z63_item51_opengate(p, 4u, &kind, &rate));
     assert(fx_z63_item51_opengate_row_id(6u, 6u) == 0x3192u);
     assert(fx_z63_item51_opengate_imenu_slot(6u, 6u) == 0u);
     assert(fx_z63_item51_opengate_imenu_slot(6u, 7u) == 1u);
