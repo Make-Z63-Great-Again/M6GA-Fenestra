@@ -1,3 +1,4 @@
+#include "port_drive.h"
 #include "movie_trace_bridge.h"
 
 #include "gyro_bridge.h"
@@ -505,6 +506,9 @@ uint64_t fx_z63_media_remount_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64
 int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t attributes)
 {
     if (media_io_blocked()) { media_io_rejected(); return -1; }
+    char routed[Z63_PATH_SIZE];
+    path = z63_route_path(z63_port_drive(), path, routed);
+    if (!path) return -1;
     return fx_z63_stock_journal_native_open(path, flags, attributes);
 }
 uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
@@ -520,6 +524,9 @@ uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t byte
 uint32_t fx_z63_journal_native_remove(const char *path)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    char routed[Z63_PATH_SIZE];
+    path = z63_route_path(z63_port_drive(), path, routed);
+    if (!path) return FX_Z63_MEDIA_IO_INTERRUPTED;
     return fx_z63_stock_journal_native_remove(path);
 }
 #if FX_Z63_DEV_DIAG
@@ -533,6 +540,9 @@ uint32_t fx_z63_directory_open(const char *path, int32_t *directory)
         if (directory) *directory = -1;
         return FX_Z63_MEDIA_IO_INTERRUPTED;
     }
+    char routed[Z63_PATH_SIZE];
+    path = z63_route_path(z63_port_drive(), path, routed);
+    if (!path) return FX_Z63_MEDIA_IO_INTERRUPTED;
 #if FX_Z63_DEV_DIAG
     const uint64_t t0 = (FX_WEAK_HOOK_PRESENT(fx_z63_card_io_note) && FX_WEAK_HOOK_PRESENT(fx_card_boot_clock_ms)) ? fx_card_boot_clock_ms(0) : 0u;
     const uint32_t r = fx_z63_stock_directory_open(path, directory);
@@ -572,11 +582,18 @@ uint32_t fx_z63_directory_close(int32_t directory)
 uint32_t fx_z63_pixel_card_rename(const char *from, const char *to)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    char routed_from[Z63_PATH_SIZE], routed_to[Z63_PATH_SIZE];
+    from = z63_route_path(z63_port_drive(), from, routed_from);
+    to = z63_route_path(z63_port_drive(), to, routed_to);
+    if (!from || !to) return FX_Z63_MEDIA_IO_INTERRUPTED;
     return fx_z63_stock_pixel_card_rename(from, to);
 }
 uint32_t fx_z63_card_mkdir(const char *path)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
+    char routed[Z63_PATH_SIZE];
+    path = z63_route_path(z63_port_drive(), path, routed);
+    if (!path) return FX_Z63_MEDIA_IO_INTERRUPTED;
     return fx_z63_stock_card_mkdir(path);
 }
 uint32_t fx_z63_card_seek64(int32_t fd, int64_t offset, uint32_t whence, uint64_t *position)

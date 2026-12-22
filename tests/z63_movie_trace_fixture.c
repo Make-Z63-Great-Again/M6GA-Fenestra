@@ -1,4 +1,5 @@
 #include "movie_trace_bridge.h"
+#include "port_drive.h"
 #include "port.h"
 
 #include <assert.h>
@@ -88,21 +89,34 @@ uint64_t fx_z63_media_stock_xlate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
 uint32_t fx_z63_media_stock_remount(const void *context) {
     (void)context; return stock_remount_result;
 }
+static char boot_drive = 'A';
+char fx_z63_boot_drive(void) { return boot_drive; }
+static char seen[2][64];
+static void see(uint32_t i, const char *p) {
+    uint32_t n = 0u;
+    while (p[n] && n < 63u) { seen[i][n] = p[n]; ++n; }
+    seen[i][n] = 0;
+}
+static int saw(uint32_t i, const char *p) {
+    uint32_t n = 0u;
+    while (p[n] && seen[i][n] == p[n]) ++n;
+    return p[n] == seen[i][n];
+}
 int32_t fx_z63_stock_journal_native_open(const char *p, uint32_t f, uint32_t a) {
-    (void)p; (void)f; (void)a; return 7;
+    see(0u, p); (void)f; (void)a; return 7;
 }
 uint32_t fx_z63_stock_journal_native_write(int32_t fd, const void *d, uint32_t n,
                                            uint32_t *done, void *arg) {
     (void)fd; (void)d; (void)arg; if (done) *done = n; return 0u;
 }
-uint32_t fx_z63_stock_journal_native_remove(const char *p) { (void)p; return 0u; }
-uint32_t fx_z63_stock_directory_open(const char *p, int32_t *d) { (void)p; *d = 3; return 0u; }
+uint32_t fx_z63_stock_journal_native_remove(const char *p) { see(0u, p); return 0u; }
+uint32_t fx_z63_stock_directory_open(const char *p, int32_t *d) { see(0u, p); *d = 3; return 0u; }
 uint32_t fx_z63_stock_directory_next(int32_t d, void *e) { (void)d; (void)e; return 0u; }
 uint32_t fx_z63_stock_directory_close(int32_t d) { (void)d; return 0u; }
 uint32_t fx_z63_stock_pixel_card_rename(const char *a, const char *b) {
-    (void)a; (void)b; return 0u;
+    see(0u, a); see(1u, b); return 0u;
 }
-uint32_t fx_z63_stock_card_mkdir(const char *p) { (void)p; return 0u; }
+uint32_t fx_z63_stock_card_mkdir(const char *p) { see(0u, p); return 0u; }
 uint32_t fx_z63_stock_card_seek64(int32_t fd, int64_t off, uint32_t w, uint64_t *pos) {
     (void)fd; (void)off; (void)w; if (pos) *pos = 99u; return 0u;
 }
@@ -309,7 +323,34 @@ static void test_watchdog_force_and_record_edges(void) {
     (void)status;
 }
 
+static void test_boot_drive(void) {
+    const char *file = "A:\\FENESTRA\\GATE.CFG";
+    int32_t dir = -1;
+    char longest[400], out[Z63_PATH_SIZE];
+    assert(z63_boot_slot('A', 0u) && !z63_boot_slot('A', 1u));
+    assert(z63_boot_slot('B', 1u) && !z63_boot_slot('B', 0u) && !z63_boot_slot('B', UINT32_MAX));
+    assert(fx_z63_journal_native_open(file, 0u, 0u) == 7 && saw(0u, file));
+    boot_drive = 0; /* an old Loader says nothing */
+    assert(fx_z63_journal_native_open(file, 0u, 0u) == 7 && saw(0u, file));
+    boot_drive = 'B';
+    assert(fx_z63_journal_native_open(file, 0u, 0u) == 7 && saw(0u, "B:\\FENESTRA\\GATE.CFG"));
+    assert(!fx_z63_journal_native_remove("A:\\fenestra\\X") && saw(0u, "B:\\fenestra\\X"));
+    assert(!fx_z63_directory_open("A:\\FENESTRA", &dir) && dir == 3 && saw(0u, "B:\\FENESTRA"));
+    assert(!fx_z63_card_mkdir("A:\\FENESTRA\\LUTS") && saw(0u, "B:\\FENESTRA\\LUTS"));
+    assert(!fx_z63_pixel_card_rename("A:\\FENESTRA\\G.TMP", file) &&
+           saw(0u, "B:\\FENESTRA\\G.TMP") && saw(1u, "B:\\FENESTRA\\GATE.CFG"));
+    /* Stock media paths and look-alikes stay on the card they name. */
+    assert(!fx_z63_directory_open("A:\\DCIM", &dir) && saw(0u, "A:\\DCIM"));
+    assert(!fx_z63_directory_open("A:\\FENESTRA2", &dir) && saw(0u, "A:\\FENESTRA2"));
+    for (uint32_t i = 0u; i < sizeof(longest); ++i) longest[i] = 'a';
+    for (uint32_t i = 0u; i < 12u; ++i) longest[i] = file[i];
+    longest[sizeof(longest) - 1u] = 0;
+    assert(!z63_route_path('B', longest, out));
+    boot_drive = 'A';
+}
+
 int main(void) {
+    test_boot_drive();
     test_service_and_mechanical_hooks();
     test_thermal_observations_do_not_enforce_policy();
     test_watchdog_force_and_record_edges();

@@ -37,6 +37,7 @@ FX_WEAK_DEF(int, fx_z63_worker_action_feature, (uint32_t feature_id, uint32_t ac
 #include "ptp.h"
 #include "debug_bridge.h"
 #include "fn3.h"
+#include "port_drive.h"
 #include "prores.h"
 #include "prores_writer_routes.h"
 #include "r3d_ne.h"
@@ -424,12 +425,12 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     uint32_t slot = UINT32_MAX;
     if (message && media_event)
         slot = *(const uint32_t *)((const uint8_t *)message + 40u);
-    const int slot0 = media_event && slot == 0u;
-    const int removed_event = slot0 &&
+    const int boot_slot = media_event && z63_boot_slot(z63_port_drive(), slot);
+    const int removed_event = boot_slot &&
         (event == FX_BOOT_CARD_REMOVE || event == FX_BOOT_CARD_MOUNT_ERROR ||
          event == FX_BOOT_CARD_UNMOUNT_COMPLETE ||
          event == FX_BOOT_CARD_UNMOUNT_ERROR);
-    const int mount_event = slot0 && event == FX_BOOT_CARD_MOUNT;
+    const int mount_event = boot_slot && event == FX_BOOT_CARD_MOUNT;
     const int removed_before_mount = mount_event && fx_z63_port_media_removed();
     if (removed_event)
         fx_z63_port_media_latch(fx_z63_port_state(), FX_Z63_MEDIA_REMOVED_ERROR);

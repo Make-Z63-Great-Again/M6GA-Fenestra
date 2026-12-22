@@ -46,6 +46,7 @@ static FX_HOT_KEEP struct {
     FxHotInfo info;
     uint32_t captured, generation, card_stayed;
     _Atomic uint32_t undo, busy;
+    char boot_drive;
 } keep;
 
 /* ---- allocation ledger -------------------------------------------------- */
@@ -133,6 +134,9 @@ static void heap_retire(void) {
 
 void fx_hot_resume_capture(const FxCardPayloadBoot *boot) {
     const uint32_t bytes = (uint32_t)(DATA_END - DATA_BEGIN);
+    /* Needed even when the image is not kept: every FENESTRA path uses it. */
+    if (!keep.captured && boot && boot->bytes >= FX_CARD_BOOT_V3_MIN_BYTES)
+        keep.boot_drive = (char)boot->boot_drive;
     if (keep.captured || !boot || !boot->copy || bytes > DATA_LIMIT ||
         boot->bytes < FX_CARD_BOOT_V2_MIN_BYTES || boot->bytes > sizeof(keep.boot))
         return;
@@ -145,6 +149,11 @@ void fx_hot_resume_capture(const FxCardPayloadBoot *boot) {
     memcpy(keep.data, DATA_BEGIN, bytes);
     keep.generation = 1u;
     keep.captured = 1u;
+}
+
+/* Older Loaders leave the field 0 and only ever start from A. */
+char fx_z63_boot_drive(void) {
+    return keep.boot_drive == 'B' ? 'B' : 'A';
 }
 
 __attribute__((noinline)) static void reset_image(void) {
@@ -292,7 +301,7 @@ static int open_control(void) {
         atomic_load_explicit(control(alias, 4u), memory_order_acquire) ||
         *(const volatile uint64_t *)(alias + 8u)) return 0;
     *(volatile uint64_t *)(alias + 40u) = alias;
-    atomic_store_explicit(control(alias, 16u), FX_BOOT_DRIVE_MAGIC | (uint32_t)FX_BOOT_DRIVE, memory_order_relaxed);
+    atomic_store_explicit(control(alias, 16u), FX_BOOT_DRIVE_MAGIC | (uint32_t)(uint8_t)fx_z63_boot_drive(), memory_order_relaxed);
     atomic_store_explicit(control(alias, 20u), FX_BOOT_STAGE_PORT_INSTALL, memory_order_relaxed);
     atomic_store_explicit(control(alias, 24u), FX_OK, memory_order_relaxed);
     atomic_store_explicit(control(alias, 28u), FX_BOOT_LOADER_ABI, memory_order_relaxed);

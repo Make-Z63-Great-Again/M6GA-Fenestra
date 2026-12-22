@@ -1,3 +1,6 @@
+#ifdef FX_BOOT_ROUTE_DRIVE
+#include "platform/z63_c201/port_drive.h"
+#endif
 #include "card_boot_profile.h"
 #include "fenestra_weak.h"
 #include "card_boot_native.h"
@@ -133,6 +136,11 @@ int32_t fx_card_boot_open(void *context,const char *path,uint32_t mode) {
     if(mode!=FX_TEXT_READ || !path)return -1;
     /* Reject any non-slot-0 boot path during loader/Core bootstrap. */
     if(path[0]!=(char)FX_BOOT_DRIVE || path[1]!=':')return -1;
+#ifdef FX_BOOT_ROUTE_DRIVE
+    char routed[Z63_PATH_SIZE];
+    path=z63_route_path(z63_port_drive(),path,routed);
+    if(!path)return -1;
+#endif
 #if FX_Z63_DEV_DIAG
     const uint64_t t0 = FX_WEAK_HOOK_PRESENT(fx_z63_card_io_note) ? fx_card_boot_clock_ms(0) : 0u;
 #endif

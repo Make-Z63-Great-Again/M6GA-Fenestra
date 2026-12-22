@@ -1,3 +1,4 @@
+#include "port_drive.h"
 #include "boot_package_cache.h"
 #if defined(__aarch64__)
 #include "card_boot_profile.h"
@@ -388,6 +389,9 @@ void fx_z63_card_raw_probe_run(uint32_t slot, const char *path) {
     FxZ63RawProbe res = {0};
     res.valid = 1u;
     uint64_t t0 = fx_card_boot_clock_ms(0);
+    char routed[Z63_PATH_SIZE];
+    path = z63_route_path(z63_port_drive(), path, routed);
+    if (!path) return;
     int32_t fd = ((RawOpenFn)(uintptr_t)FX_BOOT_OPEN)(path, 0u, 0u);
     res.open_ms = (uint32_t)(fx_card_boot_clock_ms(0) - t0);
     if (fd < 0) {
