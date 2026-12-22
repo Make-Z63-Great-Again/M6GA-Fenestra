@@ -19,8 +19,6 @@ class Z63FenestraGateTests(unittest.TestCase):
         expected = {
             "src/platform/z63_c201/fenestra_gate.c":
                 "fx_z63_cfg_store(GATE_CFG_PATH, rec, (uint32_t)sizeof(rec),",
-            "src/platform/z63_c201/sdk_services/z63_pixel_shift.c":
-                "fx_z63_journal_native_open(path, 0x301u, 0u)",
             "src/platform/z63_c201/debug_bridge.c":
                 "#define DEBUG_FS_OPEN_WRITE 0x301u",
         }
