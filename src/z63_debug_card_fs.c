@@ -500,8 +500,6 @@ uint32_t fx_z63_cardfs_stat(const FxZ63CardFsIo *io, const char *rel,
     if (!io->read_at) return FX_Z63_DEBUG_UNSUPPORTED;
     /* Single pass: avoid calling io->stat() first because native_stat scans
      * the whole file when the stock 64-bit seek ABI is unavailable. */
-    uint8_t probe = 0u;
-    uint32_t actual = 0u;
     uint64_t total = 0u;
     const uint32_t rc = digest_file(io, rel, out, 1);
     if (rc == FX_Z63_DEBUG_NOT_READY && io->stat) {
@@ -510,9 +508,6 @@ uint32_t fx_z63_cardfs_stat(const FxZ63CardFsIo *io, const char *rel,
             memset(out, 0, sizeof(*out));
             return FX_Z63_DEBUG_OK;
         }
-    } else if (rc == FX_Z63_DEBUG_NOT_READY) {
-        (void)probe;
-        (void)actual;
     }
     return rc;
 }

@@ -82,7 +82,7 @@ static int f_read_at(void *ctx, const char *rel, uint64_t offset, uint8_t *out,
 
 static int f_write_begin(void *ctx, const char *rel, uint64_t total) {
     Fake *f = ctx;
-    if (total > MAX_FILE_BYTES || f->total_override_flag) return 1;
+    if (total > MAX_FILE_BYTES) return 1;
     /* Mirror the stock open: the basename must be a single-extension 8.3 name. */
     const char *base = strrchr(rel, '/');
     base = base ? base + 1 : rel;
@@ -339,11 +339,12 @@ int main(void) {
     assert(fake.count == 1u);
     fake.gate = 0u;
 
-    /* Insufficient total quota refuses before writing. */
+    /* There is no size quota: only a really full card (failed write) refuses. */
     fake.total_override_flag = 1u;
     fake.total_override = FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES;
-    assert(fx_z63_cardfs_write_begin(&fs, &io, "NEW.WLM", 4u) == FX_Z63_DEBUG_NO_SPACE);
-    assert(fake.count == 1u);
+    assert(fx_z63_cardfs_write_begin(&fs, &io, "NEW.WLM", 4u) == FX_Z63_DEBUG_OK);
+    assert(fx_z63_cardfs_write_abort(&fs, &io) == FX_Z63_DEBUG_OK);
+    assert(fake.count == 1u && !fs.active);
     fake.total_override_flag = 0u;
 
     /* A bounded total scan that times out is reported explicitly, not quota. */
