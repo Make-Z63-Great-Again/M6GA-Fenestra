@@ -75,6 +75,15 @@ enum {
 #ifndef FX_Z63_OPEN_GATE_50P
 #define FX_Z63_OPEN_GATE_50P 0
 #endif
+/* ProRes 422 3:2 stays closed. Movie frames other than RAW go through the
+ * id 0x50 ring as width * rows / 2 bytes (0x40E67E5C). 6064x4040 needs
+ * 12,249,088 bytes, the stock slot has 10,433,536, and the writer does not
+ * check it (0x40CC065C): every frame would run 1.8 MB past its slot. The
+ * H.265 session has its own larger ring and encoder surfaces; ProRes 422 has
+ * neither. Set to 1 only for work on that. */
+#ifndef FX_Z63_OPEN_GATE_PRORES_422
+#define FX_Z63_OPEN_GATE_PRORES_422 0
+#endif
 
 typedef struct {
     _Atomic uint32_t master;

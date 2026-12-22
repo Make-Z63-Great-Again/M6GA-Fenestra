@@ -243,6 +243,7 @@ static int og_rate_allowed_policy(const FxZ63OpenGatePolicy *p, uint32_t file_ty
         return 0;
     }
     if (file_type == p->file_prores_422) {
+        if (!FX_Z63_OPEN_GATE_PRORES_422) return 0;
         if (kind == FX_Z63_NRAW_OPENGATE_6K) return (p->rate_p422_6k_mask & bit) != 0u;
         if (kind == FX_Z63_NRAW_OPENGATE_4K) return (p->rate_p422_4k_mask & bit) != 0u;
         return 0;

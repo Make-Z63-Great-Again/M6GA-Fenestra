@@ -865,6 +865,7 @@ static void test_leaf_adapters(void) {
  * latch as N-RAW. Their stock admission words are the ProRes start request;
  * the rate row gets the full height and the sample-description writer sees
  * it for the length of its call only. ProRes RAW 6K 30p stays closed. */
+#if FX_Z63_OPEN_GATE_PRORES_422
 static void test_prores_opengate(void) {
     uint32_t object[0x520u / 4u];
     uint64_t row[3];
@@ -949,6 +950,7 @@ static void test_prores_opengate(void) {
     assert(fx_z63_opengate_prores_row(row, &num, &den) == 0);
     assert((uint16_t)(row[0] >> 16) == 3410u);
 }
+#endif
 
 /* The H.265 3:2 session (3840 x 2560 from the 6064 x 4040 readout): every
  * 4040-row adapter acts on fx_z63_record_h265_active() alone, with no N-RAW
@@ -1075,6 +1077,7 @@ static void test_nraw_opengate_replan_guard(void) {
      * the tables back to stock: this is the #22 lowering path. */
     assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
     assert(latch() == 0u && plan_mode() == 0u && tables_are(STOCK_ROWS));
+#if FX_Z63_OPEN_GATE_PRORES_422
     /* Stale latch: raised for N-RAW, the user has left for ProRes 422. The
      * re-plan reads the live file-type slot and lowers (readers then go
      * stock through fx_z63_opengate_plan_kind). */
@@ -1100,6 +1103,7 @@ static void test_nraw_opengate_replan_guard(void) {
     set32(PRORES_SIZE, 5u); /* outside stock's 422 admission range */
     assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
     assert(latch() == 0u && tables_are(STOCK_ROWS));
+#endif
 }
 
 /* AF, zoom, display size and lit points follow the latched N-RAW plan only:
@@ -1255,6 +1259,33 @@ static void test_policy_lifecycle(void) {
     assert(fx_z63_opengate_policy_revision(&host_port) == revision + 1u);
 }
 
+#if !FX_Z63_OPEN_GATE_PRORES_422
+/* Default build: the published policy lists every ProRes 422 rate, the Port
+ * still refuses them, and a choice left in the state never moves geometry. */
+static void test_prores_422_closed(void) {
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set32(SLOT_FILE_TYPE, 4u);
+    set32(PRORES_SIZE, 1u);
+    set32(PRORES_RATE, 1u);
+    for (uint32_t kind = FX_Z63_NRAW_OPENGATE_4K; kind <= FX_Z63_NRAW_OPENGATE_6K; kind += 2u)
+        for (uint32_t rate = FX_Z63_NRAW_RATE_59_94; rate <= FX_Z63_NRAW_RATE_24; ++rate) {
+            assert(!fx_z63_item51_opengate_rate_allowed(4u, kind, rate));
+            assert(!fx_z63_item51_select_opengate_for_file(
+                &host_port, FX_Z63_OPENGATE_FILE_PRORES_422, kind, rate));
+            atomic_store_explicit(&host_port.item51.opengate_kind, kind, memory_order_release);
+            atomic_store_explicit(&host_port.item51.opengate_rate, rate, memory_order_release);
+            atomic_store_explicit(&host_port.item51.opengate_file_type, 4u, memory_order_release);
+            (void)fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u);
+            assert(latch() == 0u && tables_are(STOCK_ROWS));
+            assert(!fx_z63_opengate_slots_allow(kind));
+        }
+    assert(fx_z63_item51_opengate_rate_allowed(6u, FX_Z63_NRAW_OPENGATE_6K, FX_Z63_NRAW_RATE_30));
+    assert(fx_z63_item51_opengate_rate_allowed(5u, FX_Z63_NRAW_OPENGATE_4K, FX_Z63_NRAW_RATE_30));
+    assert(!container_calls && !container_height_seen);
+}
+#endif
+
 int main(void) {
     stock_words = calloc(1u, SPAN_BYTES);
     assert(stock_words);
@@ -1267,7 +1298,11 @@ int main(void) {
         {"consumers", test_consumers},             {"leaf_adapters", test_leaf_adapters},
         {"h265_geometry", test_h265_geometry},     {"af_open_gate", test_af_open_gate},
         {"nraw_opengate_replan_guard", test_nraw_opengate_replan_guard},
+#if FX_Z63_OPEN_GATE_PRORES_422
         {"prores_opengate", test_prores_opengate},
+#else
+        {"prores_422_closed", test_prores_422_closed},
+#endif
         {"policy_lifecycle", test_policy_lifecycle}};
     for (uint32_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         current_test = (int)i;

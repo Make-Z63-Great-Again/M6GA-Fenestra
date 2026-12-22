@@ -174,6 +174,12 @@ class Item51Tests(unittest.TestCase):
             self.assertNotIn("slot10 equivalence: skipped", run.stdout)
 
     def test_opengate_geometry_and_header_fixture(self):
+        # 0: the default build, ProRes 422 3:2 refused. 1: its geometry.
+        for prores_422 in (0, 1):
+            with self.subTest(prores_422=prores_422):
+                self._run_opengate_fixture(prores_422)
+
+    def _run_opengate_fixture(self, prores_422):
         compiler = shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(compiler, "Clang or GCC is required")
         build = ROOT / "build"
@@ -182,7 +188,8 @@ class Item51Tests(unittest.TestCase):
             binary = Path(temporary) / "fixture.exe"
             command = [
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
+                "-Wshadow", f"-DFX_Z63_OPEN_GATE_PRORES_422={prores_422}",
+                "-I", "include", "-I", "src/platform/z63_c201",
                 "src/platform/z63_c201/item51.c",
                 "src/platform/z63_c201/menu_layout.c",
                 "src/platform/z63_c201/opengate.c",
