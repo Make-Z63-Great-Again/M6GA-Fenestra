@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define Z63_GATE_MAX_FEATURES 33u
+#define Z63_GATE_MAX_FEATURES 34u
 
 #define Z63_EXT_FLAG_UI_ROW              (1u << 0)
 #define Z63_EXT_FLAG_DEFAULT_ON          (1u << 1)

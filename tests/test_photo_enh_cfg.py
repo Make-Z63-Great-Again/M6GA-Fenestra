@@ -24,7 +24,7 @@ class PhotoEnhCfgTests(unittest.TestCase):
         catalog_header = (
             ROOT / "core/extension_gate/z63_feature_catalog.h"
         ).read_text(encoding="utf-8")
-        self.assertIn("#define Z63_FEATURE_CATALOG_COUNT 33u", catalog_header)
+        self.assertIn("#define Z63_FEATURE_CATALOG_COUNT 34u", catalog_header)
         self.assertIn("Z63_FEATURE_PIXEL_SHIFT = 25", catalog_header)
         self.assertIn("Z63_FEATURE_PHOTO_ENHANCE = 26", catalog_header)
         self.assertIn("Z63_FEATURE_3D_LUT = 27", catalog_header)

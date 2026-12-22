@@ -1190,6 +1190,36 @@ static inline FxResult fx_sdk_z63_blacklevel_stills(FxSdkClient *c,const FxServi
                            &request,sizeof(request));
 }
 
+/* camera.audio.capture_filter v1: biquad cascade on the 48 kHz stereo capture
+ * block, applied before the recorder and the audio settings page read it.
+ * Coefficients are Q2.30, a0 = 1, in the order b0,b1,b2,a1,a2. SET carries the
+ * revision that STATUS returned; unstable stages are refused. */
+#define FX_Z63_AUDIO_FILTER_BINDING "camera.audio.capture_filter"
+#define FX_Z63_AUDIO_FILTER_VERSION 1u
+#define FX_Z63_AUDIO_FILTER_STAGES 6u
+enum { FX_Z63_AUDIO_FILTER_STATUS=0u, FX_Z63_AUDIO_FILTER_SET=1u, FX_Z63_AUDIO_FILTER_CLEAR=2u };
+typedef struct {
+    uint32_t revision,active,stages,reserved;
+    int32_t coefficients[FX_Z63_AUDIO_FILTER_STAGES][5];
+} FxZ63AudioFilterSet;
+typedef struct { uint32_t revision,active,writable,blocks,filtered,refused; } FxZ63AudioFilterStatus;
+_Static_assert(sizeof(FxZ63AudioFilterSet)==136u,"Z63 audio filter set ABI");
+_Static_assert(sizeof(FxZ63AudioFilterStatus)==24u,"Z63 audio filter status ABI");
+static inline FxResult fx_sdk_z63_audio_filter_status(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AUDIO_FILTER_STATUS,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_audio_filter_set(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63AudioFilterSet *set) {
+    if(!set)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AUDIO_FILTER_SET,0u,
+                           set,(uint32_t)sizeof(*set));
+}
+static inline FxResult fx_sdk_z63_audio_filter_clear(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AUDIO_FILTER_CLEAR,0u,0,0u);
+}
+
 /* z63.callbacks v1: Port-originated lifecycle requests delivered to a plugin.
  * The plugin owns the work; Port keeps only a feature tag, request sequence,
  * ACK result and bounded wait. One feature may be attached by one live owner. */

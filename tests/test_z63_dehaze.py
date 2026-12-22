@@ -24,7 +24,7 @@ class Z63DehazeTests(unittest.TestCase):
         build = (ROOT / "host/build_z63_card_port.py").read_text(encoding="utf-8")
         diag = (ROOT / "src/platform/z63_c201/debug_primitives.c").read_text(
             encoding="utf-8")
-        self.assertIn("#define Z63_FEATURE_CATALOG_COUNT 33u", header)
+        self.assertIn("#define Z63_FEATURE_CATALOG_COUNT 34u", header)
         self.assertIn("Z63_FEATURE_DEHAZE = 33", header)
         self.assertIn('"dehaze", "z63.c201.dehaze"', catalog)
         dehaze_entry = catalog[catalog.index('"dehaze", "z63.c201.dehaze"'):]

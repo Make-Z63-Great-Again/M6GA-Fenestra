@@ -149,6 +149,8 @@ FX_WEAK_DECL(FxResult, fx_z63_blacklevel_resource, (uint32_t, FxPlatformOwner *,
                                            uint64_t *, const FxServiceRequest *,
                                            FxServiceReply *));
 FX_WEAK_DECL(void, fx_z63_blacklevel_clear_policy, (void));
+FX_WEAK_DECL(FxResult, fx_z63_audio_filter_resource, (uint32_t, FxPlatformOwner *, uint64_t,
+             uint64_t *, const FxServiceRequest *, FxServiceReply *));
 FX_WEAK_DECL(FxResult, z63_svc_wav_call, (FxZ63PortState *, FxPlatformOwner *,
     const FxServiceRequest *, FxServiceReply *));
 FX_WEAK_DECL(void, z63_svc_wav_detach, (FxZ63PortState *));
@@ -371,7 +373,8 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        Z63_CALLBACKS = 35u, Z63_FN3 = 36u, MOVIE_TRACE = 37u,
        Z63_AF_OVERLAY = 38u, Z63_FONT = 39u, VIDEO_COLOR_V2 = 40u,
        VIDEO_PHOTO_LOG = 41u, VIDEO_LOG_DISPLAY = 42u,
-       Z63_CARD_CONFIG = 43u, Z63_VIDEO_TONE = 44u, DEBUG_CONTROL = 45u };
+       Z63_CARD_CONFIG = 43u, Z63_VIDEO_TONE = 44u, DEBUG_CONTROL = 45u,
+       AUDIO_CAPTURE_FILTER = 46u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -1613,6 +1616,12 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return fx_z63_blacklevel_resource(op, owner, token, cookie, q, a);
     }
+    if (binding->address == AUDIO_CAPTURE_FILTER) {
+        if (!FX_WEAK_HOOK_PRESENT(fx_z63_audio_filter_resource)) return FX_CAPABILITY;
+        if (op == FX_RESOURCE_ATTACH && !fx_z63_port_admits_modules()) return FX_INTERRUPTED;
+        if (op == FX_RESOURCE_CALL && !z63_service_live(fx_z63_port_state(), owner)) return FX_INTERRUPTED;
+        return fx_z63_audio_filter_resource(op, owner, token, cookie, q, a);
+    }
     if (binding->address == Z63_WAV_SHUTTER) {
         FxZ63PortState *port = fx_z63_port_state();
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
@@ -1866,6 +1875,9 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_BLACKLEVEL_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_BLACKLEVEL_VERSION, .capabilities = FX_SDK_BINDING,
      .address = BLACKLEVEL},
+    {.name = FX_Z63_AUDIO_FILTER_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = FX_Z63_AUDIO_FILTER_VERSION, .capabilities = FX_SDK_BINDING,
+     .address = AUDIO_CAPTURE_FILTER},
     {.name = FX_Z63_MOVIE_TRACE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_MOVIE_TRACE_VERSION, .capabilities = FX_SDK_BINDING,
      .address = MOVIE_TRACE},

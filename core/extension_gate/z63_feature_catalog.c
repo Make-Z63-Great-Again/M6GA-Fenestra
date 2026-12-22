@@ -1,5 +1,8 @@
 #include "z63_feature_catalog.h"
 
+_Static_assert(Z63_FEATURE_CATALOG_COUNT <= Z63_GATE_MAX_FEATURES,
+               "every catalog entry needs a gate slot");
+
 static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_BATTERY_GUARD, "battery_guard", 0,
@@ -233,6 +236,13 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_PHOTO, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_PHOTO
+    },
+    {
+        Z63_FEATURE_NOISEFLT, "noiseflt", "camera.audio.capture_filter",
+        "video.audio.noise_filter", Z63_EXT_KIND_PROVIDER,
+        Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
+        Z63_CATEGORY_VIDEO
     }
 };
 
@@ -275,6 +285,7 @@ uint32_t z63_feature_code_for_manifest_id(const char *feature_id)
         { "blacklevel",   Z63_FEATURE_BLACKLEVEL },
         { "gyro_sidecar", Z63_FEATURE_GYRO_GCSV },
         { "nlog_nr",      Z63_FEATURE_NLOG_NR },
+        { "noise_filter", Z63_FEATURE_NOISEFLT },
         { "opengate",     Z63_FEATURE_NRAW_OPENGATE },
         { "pixel_shift",  Z63_FEATURE_PIXEL_SHIFT },
     };

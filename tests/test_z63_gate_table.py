@@ -154,27 +154,28 @@ DEFINE_SPY(7)  DEFINE_SPY(8)  DEFINE_SPY(9)  DEFINE_SPY(10) DEFINE_SPY(11) DEFIN
 DEFINE_SPY(13) DEFINE_SPY(14) DEFINE_SPY(15) DEFINE_SPY(16) DEFINE_SPY(17) DEFINE_SPY(18)
 DEFINE_SPY(19) DEFINE_SPY(20) DEFINE_SPY(21) DEFINE_SPY(22) DEFINE_SPY(23) DEFINE_SPY(24)
 DEFINE_SPY(25) DEFINE_SPY(26) DEFINE_SPY(27) DEFINE_SPY(28) DEFINE_SPY(29) DEFINE_SPY(30)
-DEFINE_SPY(31) DEFINE_SPY(32) DEFINE_SPY(33)
+DEFINE_SPY(31) DEFINE_SPY(32) DEFINE_SPY(33) DEFINE_SPY(34)
 
-static int (*const k_spies[33])(FxZ63PortState *, uint32_t) = {
+static int (*const k_spies[34])(FxZ63PortState *, uint32_t) = {
     spy_1,  spy_2,  spy_3,  spy_4,  spy_5,  spy_6,  spy_7,  spy_8,  spy_9,  spy_10, spy_11,
     spy_12, spy_13, spy_14, spy_15, spy_16, spy_17, spy_18, spy_19, spy_20, spy_21, spy_22,
     spy_23, spy_24, spy_25, spy_26, spy_27, spy_28, spy_29, spy_30, spy_31, spy_32, spy_33,
+    spy_34,
 };
 
-static z63_gate_feature_ops_t *k_ops_objs[33] = {
+static z63_gate_feature_ops_t *k_ops_objs[34] = {
     &g_spy_ops_1,  &g_spy_ops_2,  &g_spy_ops_3,  &g_spy_ops_4,  &g_spy_ops_5,  &g_spy_ops_6,
     &g_spy_ops_7,  &g_spy_ops_8,  &g_spy_ops_9,  &g_spy_ops_10, &g_spy_ops_11, &g_spy_ops_12,
     &g_spy_ops_13, &g_spy_ops_14, &g_spy_ops_15, &g_spy_ops_16, &g_spy_ops_17, &g_spy_ops_18,
     &g_spy_ops_19, &g_spy_ops_20, &g_spy_ops_21, &g_spy_ops_22, &g_spy_ops_23, &g_spy_ops_24,
     &g_spy_ops_25, &g_spy_ops_26, &g_spy_ops_27, &g_spy_ops_28, &g_spy_ops_29, &g_spy_ops_30,
-    &g_spy_ops_31, &g_spy_ops_32, &g_spy_ops_33,
+    &g_spy_ops_31, &g_spy_ops_32, &g_spy_ops_33, &g_spy_ops_34,
 };
 
 static void register_all_spies(void)
 {
     z63_gate_feature_clear_dynamic();
-    for (uint32_t i = 0u; i < 33u; ++i) {
+    for (uint32_t i = 0u; i < 34u; ++i) {
         uint32_t id = i + 1u;
         uint16_t flags = Z63_GATE_FF_NONE;
         if (id == Z63_FEATURE_NRAW_OPENGATE) flags |= Z63_GATE_FF_BUSY_BLOCK_SET;
@@ -191,7 +192,7 @@ static void register_all_spies(void)
         };
         assert(z63_gate_feature_register(k_ops_objs[i]) == Z63_GATE_OK);
     }
-    assert(z63_gate_feature_count() == 33u);
+    assert(z63_gate_feature_count() == 34u);
 }
 
 static uint64_t fbit(uint32_t id) { return UINT64_C(1) << id; }
@@ -200,7 +201,7 @@ int main(void)
 {
     size_t cat_count = 0u;
     const z63_extension_desc_t *cat = z63_feature_catalog(&cat_count);
-    assert(cat_count == 33u);
+    assert(cat_count == 34u);
 
     register_all_spies();
     memset(&g_port, 0, sizeof(g_port));
@@ -211,7 +212,7 @@ int main(void)
      *    default-on non-hidden entries arm strictly in catalog order. */
     trace_clear();
     assert(fx_z63_fenestra_gate_boot_defer_font(&g_port) == Z63_GATE_OK);
-    TraceEvent expected_boot[33];
+    TraceEvent expected_boot[34];
     uint32_t expected_boot_n = 0u;
     for (size_t i = 0u; i < cat_count; ++i) {
         if ((cat[i].flags & Z63_EXT_FLAG_HIDDEN) != 0u ||
@@ -324,24 +325,24 @@ int main(void)
     assert(fx_z63_fenestra_gate_set_feature(&g_port, Z63_FEATURE_3D_LUT, 1) == Z63_GATE_OK);
     assert(g_lut_boot_calls == 1);
 
-    /* 4. Master OFF rolls back ALL 33 catalog entries in reverse order. */
+    /* 4. Master OFF rolls back ALL 34 catalog entries in reverse order. */
     trace_clear();
     assert(fx_z63_fenestra_gate_set_master(&g_port, 0) == Z63_GATE_OK);
-    assert(g_trace_len == 33u);
-    for (uint32_t i = 0u; i < 33u; ++i) {
-        assert(g_trace[i].id_code == cat[32u - i].id_code);
+    assert(g_trace_len == 34u);
+    for (uint32_t i = 0u; i < 34u; ++i) {
+        assert(g_trace[i].id_code == cat[33u - i].id_code);
         assert(g_trace[i].op == Z63_GATE_OP_ROLLBACK);
     }
     assert(g_port.fenestra_armed_mask == 0u);
 
-    /* 5. Restore factory runs rollback for all 33 entries and reset for all
-     *    32 non-font entries in reverse order (adapter skips Z63_EXT_KIND_FONT). */
+    /* 5. Restore factory runs rollback for all 34 entries and reset for all
+     *    33 non-font entries in reverse order (adapter skips Z63_EXT_KIND_FONT). */
     trace_clear();
     assert(fx_z63_fenestra_gate_restore_factory(&g_port) == Z63_GATE_OK);
-    assert(g_trace_len == 65u);
+    assert(g_trace_len == 67u);
     uint32_t ti = 0u;
-    for (uint32_t i = 0u; i < 33u; ++i) {
-        const z63_extension_desc_t *e = &cat[32u - i];
+    for (uint32_t i = 0u; i < 34u; ++i) {
+        const z63_extension_desc_t *e = &cat[33u - i];
         assert(g_trace[ti].id_code == e->id_code && g_trace[ti].op == Z63_GATE_OP_ROLLBACK);
         ++ti;
         if (e->kind != Z63_EXT_KIND_FONT) {
@@ -349,7 +350,7 @@ int main(void)
             ++ti;
         }
     }
-    assert(ti == 65u);
+    assert(ti == 67u);
     assert(g_port.fenestra_armed_mask == 0u);
 
     /* 6. Unregistered feature with NULL ops is a clean no-op for is_enabled fallback. */
@@ -358,7 +359,7 @@ int main(void)
     assert(z63_gate_feature_is_enabled(&g_port, Z63_FEATURE_SAFE_FORMAT) ==
            fx_z63_fenestra_gate_feature_enabled(&g_port, Z63_FEATURE_SAFE_FORMAT));
 
-    puts("PASS gate-table: all 33 feature sequences, error codes, flags, and masks verified");
+    puts("PASS gate-table: all 34 feature sequences, error codes, flags, and masks verified");
     return 0;
 }
 """

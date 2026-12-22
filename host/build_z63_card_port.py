@@ -891,6 +891,20 @@ def movie_trace_routes(original):
     return routes
 
 
+# Stock audio-control message 0x111 (capture block ready), first instruction of
+# the arm, plus the handler window the hook relies on.
+AUDIO_CAPTURE_ROUTE = (0x40c814c8, 0xd29f4b08, 0, 'z63_audio_capture_gate')
+AUDIO_CAPTURE_WINDOW = (0x40c81400, 0x200,
+    'f9245120a574f40a914688b6a901bc0e157cfe1ec0a36b9056bba95b3ff7426e')
+
+
+def audio_capture_routes(original):
+    address, size, digest = AUDIO_CAPTURE_WINDOW
+    if sha(original[address-BASE:address-BASE+size]) != digest:
+        raise ValueError('Z6III C2.01 audio capture handler preimage differs')
+    return [(*AUDIO_CAPTURE_ROUTE, False)]
+
+
 def media_guard_routes(original):
     routes = []
     for site, before, link, gate in MEDIA_GUARD_ROUTES:
@@ -1132,6 +1146,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(RECORD_FLAGS)
     flags.extend(LOG_DISPLAY_FLAGS)
     routes.extend(movie_trace_routes(original))
+    routes.extend(audio_capture_routes(original))
     flags.extend(MOVIE_TRACE_FLAGS)
     safe_format_route_words, safe_format_flag_words = safe_format_routes(original)
     routes.extend(safe_format_route_words)
@@ -1298,6 +1313,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/debug_state.c',
         'src/platform/z63_c201/record_hook.c', 'src/platform/z63_c201/record_routes.S',
         'src/platform/z63_c201/movie_trace_bridge.c', 'src/platform/z63_c201/movie_trace_routes.S',
+        'src/platform/z63_c201/audio_capture_filter.c', 'src/platform/z63_c201/audio_capture_routes.S',
         'src/platform/z63_c201/safe_format.c', 'src/platform/z63_c201/safe_format_routes.S',
         'src/card_safe_format.c', 'src/memory.c',
         'src/platform/z63_c201/gyro_bridge.c',
