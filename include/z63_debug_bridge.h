@@ -19,6 +19,11 @@
 #define FX_Z63_DEBUG_PROBE_BYTES 256u
 #define FX_Z63_DEBUG_TEST_PAGE 24u
 #define FX_Z63_DEBUG_FS_CHUNK 512u
+#define FX_Z63_DEBUG_FS_BULK_CHUNK_MAX 32768u
+#define FX_Z63_DEBUG_FS_CAPS_FLAG_READ_BULK (1u << 0)
+#define FX_Z63_DEBUG_FS_CAPS_FLAG_WRITE_BULK (1u << 1)
+#define FX_Z63_DEBUG_FS_CAPS_FLAG_UNBOUNDED_READ (1u << 2)
+#define FX_Z63_DEBUG_FS_CAPS_FLAG_DIAG_AUDIT_BULK (1u << 3)
 #define FX_Z63_DEBUG_FS_MAX_NAME 48u
 #define FX_Z63_DEBUG_FS_MAX_FILE_BYTES (16u * 1024u * 1024u)
 #define FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES (64u * 1024u * 1024u)
@@ -94,6 +99,7 @@ enum {
     FX_Z63_DEBUG_FS_ROLLBACK,
     FX_Z63_DEBUG_FS_AUDIT,
     FX_Z63_DEBUG_PLUGIN_RESULTS,
+    FX_Z63_DEBUG_FS_CAPS,
 };
 enum {
     FX_Z63_DEBUG_OK = 0u,
@@ -215,6 +221,11 @@ typedef struct {
     uint32_t session_id, max_chunk, active, reserved;
 } FxZ63DebugFsSession;
 _Static_assert(sizeof(FxZ63DebugFsSession) == 16u, "Z63 debug fs session ABI");
+
+typedef struct {
+    uint32_t max_chunk, ptp_payload_limit, flags, reserved;
+} FxZ63DebugFsCaps;
+_Static_assert(sizeof(FxZ63DebugFsCaps) == 16u, "Z63 debug fs caps ABI");
 
 typedef struct {
     uint32_t session_id, received_lo, received_hi, crc32;

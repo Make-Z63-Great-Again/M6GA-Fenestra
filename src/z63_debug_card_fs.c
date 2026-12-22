@@ -4,7 +4,22 @@
 
 #define FS_CHUNK FX_Z63_DEBUG_FS_CHUNK
 #define FS_REL_CAP FX_Z63_DEBUG_FS_PATH_MAX
-#define FX_Z63_DEBUG_FS_LIST_BUDGET_MS 2000u
+#define FX_Z63_DEBUG_FS_LIST_BUDGET_MS 8000u
+
+extern uint8_t *fx_z63_debug_io_scratch(uint32_t *cap_out) __attribute__((weak));
+
+static uint8_t *pick_io_buf(uint8_t fallback[FS_CHUNK], uint32_t *cap_out) {
+    if (fx_z63_debug_io_scratch) {
+        uint32_t cap = 0u;
+        uint8_t *ext = fx_z63_debug_io_scratch(&cap);
+        if (ext && cap >= FS_CHUNK) {
+            *cap_out = cap;
+            return ext;
+        }
+    }
+    *cap_out = FS_CHUNK;
+    return fallback;
+}
 
 typedef struct {
     FxSha256 sha;
@@ -126,24 +141,26 @@ static uint32_t parent_dir(const char *rel, char out[16]) {
 static uint32_t digest_file(const FxZ63CardFsIo *io, const char *rel,
                             FxZ63DebugFsStat *out, int include_sha) {
     if (!io || !io->read_at || !out) return FX_Z63_DEBUG_NOT_READY;
-    uint8_t chunk[FS_CHUNK];
+    uint8_t stack_chunk[FS_CHUNK];
+    uint32_t chunk_cap = 0u;
+    uint8_t *chunk = pick_io_buf(stack_chunk, &chunk_cap);
     FxCardDigest d;
     digest_init(&d);
     uint64_t offset = 0u;
     uint64_t total = 0u;
     for (;;) {
         uint32_t actual = 0u;
-        const int rc = io->read_at(io->ctx, rel, offset, chunk, sizeof(chunk),
+        const int rc = io->read_at(io->ctx, rel, offset, chunk, chunk_cap,
                                    &actual, &total);
         if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
         if (rc == 1) return FX_Z63_DEBUG_NOT_READY;
-        if (actual > sizeof(chunk)) return FX_Z63_DEBUG_INTEGRITY;
+        if (actual > chunk_cap) return FX_Z63_DEBUG_INTEGRITY;
         if (!actual) break;
         digest_update(&d, chunk, actual);
+        if (offset > UINT64_MAX - actual) return FX_Z63_DEBUG_BOUNDS;
         offset += actual;
-        if (offset > FX_Z63_DEBUG_FS_MAX_FILE_BYTES) return FX_Z63_DEBUG_BOUNDS;
-        if (offset == total) break;
-        if (offset > total) return FX_Z63_DEBUG_INTEGRITY;
+        if (total && offset == total) break;
+        if (total && offset > total) return FX_Z63_DEBUG_INTEGRITY;
     }
     memset(out, 0, sizeof(*out));
     out->size = d.bytes;
@@ -243,7 +260,7 @@ static uint32_t max_backup_sequence(const FxZ63CardFsIo *io, uint32_t *max_seq) 
         if (parse_backup_name(name, text_len(name), &seq)) {
             if (seq > best) best = seq;
         }
-        if (index > 1024u) return FX_Z63_DEBUG_BOUNDS;
+        if (index > 16384u) return FX_Z63_DEBUG_BOUNDS;
     }
     if (max_seq) *max_seq = best;
     return FX_Z63_DEBUG_OK;
@@ -272,7 +289,6 @@ static uint32_t backup_existing(const FxZ63CardFsIo *io, const char *rel,
     int rc = io->stat(io->ctx, rel, &size);
     if (rc == 1) return FX_Z63_DEBUG_OK; /* nothing to back up */
     if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
-    if (size > FX_Z63_DEBUG_FS_MAX_FILE_BYTES) return FX_Z63_DEBUG_BOUNDS;
     const uint32_t dir_rc = ensure_backup_dir(io);
     if (dir_rc != FX_Z63_DEBUG_OK) return dir_rc;
     uint32_t max_seq = 0u;
@@ -282,8 +298,7 @@ static uint32_t backup_existing(const FxZ63CardFsIo *io, const char *rel,
     uint64_t used = 0u;
     const uint32_t total_rc = total_known(io, &used);
     if (total_rc != FX_Z63_DEBUG_OK) return total_rc;
-    if (used > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES ||
-        size > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - used)
+    if (size > UINT64_MAX - used)
         return FX_Z63_DEBUG_NO_SPACE;
     char backup[FS_REL_CAP];
     char base[16], tail[16];
@@ -330,8 +345,7 @@ static uint32_t restore_backup_copy(const FxZ63CardFsIo *io, const char *backup,
         !io->rename_path || !io->remove_path)
         return FX_Z63_DEBUG_UNSUPPORTED;
     uint64_t size = 0u;
-    if (io->stat(io->ctx, backup, &size) != 0 ||
-        size > FX_Z63_DEBUG_FS_MAX_FILE_BYTES)
+    if (io->stat(io->ctx, backup, &size) != 0)
         return FX_Z63_DEBUG_ROLLBACK_FAILED;
     char tmp[FS_REL_CAP];
     if (!make_tmp(io, rel, tmp)) return FX_Z63_DEBUG_ROLLBACK_FAILED;
@@ -402,7 +416,9 @@ static uint32_t read_all_into_temp(const FxZ63CardFsIo *io, const char *src,
     if (!io || !io->read_at || !io->write_begin || !io->write_chunk || !io->write_finish)
         return FX_Z63_DEBUG_UNSUPPORTED;
     if (io->write_begin(io->ctx, tmp, expected_size) != 0) return FX_Z63_DEBUG_NO_SPACE;
-    uint8_t chunk[FS_CHUNK];
+    uint8_t stack_chunk[FS_CHUNK];
+    uint32_t chunk_cap = 0u;
+    uint8_t *chunk = pick_io_buf(stack_chunk, &chunk_cap);
     FxCardDigest d;
     digest_init(&d);
     uint64_t offset = 0u;
@@ -410,12 +426,12 @@ static uint32_t read_all_into_temp(const FxZ63CardFsIo *io, const char *src,
     uint32_t result = FX_Z63_DEBUG_OK;
     for (;;) {
         uint32_t actual = 0u;
-        const int rc = io->read_at(io->ctx, src, offset, chunk, sizeof(chunk), &actual, &total);
+        const int rc = io->read_at(io->ctx, src, offset, chunk, chunk_cap, &actual, &total);
         if (rc < 0 || rc == 1) {
-            result = rc == 1 ? FX_Z63_DEBUG_NOT_READY : FX_Z63_DEBUG_NOT_READY;
+            result = FX_Z63_DEBUG_NOT_READY;
             break;
         }
-        if (actual > sizeof(chunk)) {
+        if (actual > chunk_cap) {
             result = FX_Z63_DEBUG_INTEGRITY;
             break;
         }
@@ -482,22 +498,23 @@ uint32_t fx_z63_cardfs_stat(const FxZ63CardFsIo *io, const char *rel,
     if (!io || !out || !rel) return FX_Z63_DEBUG_ARGUMENT;
     memset(out, 0, sizeof(*out));
     if (!io->read_at) return FX_Z63_DEBUG_UNSUPPORTED;
-    uint64_t size = 0u;
-    if (io->stat) {
-        const int rc = io->stat(io->ctx, rel, &size);
-        if (rc == 1) return FX_Z63_DEBUG_OK;
-        if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
-    } else {
-        uint8_t scratch[1];
-        uint32_t actual = 0u;
-        uint64_t total = 0u;
-        const int rc = io->read_at(io->ctx, rel, 0u, scratch, 0u, &actual, &total);
-        if (rc == 1) return FX_Z63_DEBUG_OK;
-        if (rc < 0) return FX_Z63_DEBUG_NOT_READY;
-        size = total;
+    /* Single pass: avoid calling io->stat() first because native_stat scans
+     * the whole file when the stock 64-bit seek ABI is unavailable. */
+    uint8_t probe = 0u;
+    uint32_t actual = 0u;
+    uint64_t total = 0u;
+    const uint32_t rc = digest_file(io, rel, out, 1);
+    if (rc == FX_Z63_DEBUG_NOT_READY && io->stat) {
+        int exists_rc = io->stat(io->ctx, rel, &total);
+        if (exists_rc == 1) {
+            memset(out, 0, sizeof(*out));
+            return FX_Z63_DEBUG_OK;
+        }
+    } else if (rc == FX_Z63_DEBUG_NOT_READY) {
+        (void)probe;
+        (void)actual;
     }
-    if (size > FX_Z63_DEBUG_FS_MAX_FILE_BYTES) return FX_Z63_DEBUG_BOUNDS;
-    return digest_file(io, rel, out, 1);
+    return rc;
 }
 
 uint32_t fx_z63_cardfs_read_chunk(const FxZ63CardFsIo *io, const char *rel,
@@ -529,7 +546,6 @@ uint32_t fx_z63_cardfs_write_begin(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
         return FX_Z63_DEBUG_UNSUPPORTED;
     const uint32_t len = text_len(rel);
     if (!fx_z63_debug_fs_valid_path(rel, len, 1)) return FX_Z63_DEBUG_DENIED;
-    if (total > FX_Z63_DEBUG_FS_MAX_FILE_BYTES) return FX_Z63_DEBUG_BOUNDS;
     const uint32_t blocked = gate(io);
     if (blocked) {
         audit_text(io, "write_begin", rel, blocked);
@@ -541,8 +557,7 @@ uint32_t fx_z63_cardfs_write_begin(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
         audit_text(io, "write_begin", rel, total_rc);
         return total_rc;
     }
-    if (used > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES ||
-        total > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - used) {
+    if (total > UINT64_MAX - used) {
         audit_text(io, "write_begin", rel, FX_Z63_DEBUG_NO_SPACE);
         return FX_Z63_DEBUG_NO_SPACE;
     }
@@ -706,13 +721,12 @@ uint32_t fx_z63_cardfs_rollback(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
             memcpy(best_name, name, text_len(name) + 1u);
             best_size = size;
         }
-        if (index > 1024u) return FX_Z63_DEBUG_BOUNDS;
+        if (index > 16384u) return FX_Z63_DEBUG_BOUNDS;
     }
     if (!best_seq) {
         audit_text(io, "rollback", rel, FX_Z63_DEBUG_NOT_FOUND);
         return FX_Z63_DEBUG_NOT_FOUND;
     }
-    if (best_size > FX_Z63_DEBUG_FS_MAX_FILE_BYTES) return FX_Z63_DEBUG_BOUNDS;
     char backup_rel[FS_REL_CAP];
     const uint32_t nlen = text_len(best_name);
     memcpy(backup_rel, "BACKUP/", 7u);
@@ -726,9 +740,8 @@ uint32_t fx_z63_cardfs_rollback(FxZ63CardFs *fs, const FxZ63CardFsIo *io,
     uint64_t current_size = 0u;
     const int current_rc = io->stat ? io->stat(io->ctx, rel, &current_size) : 1;
     if (current_rc < 0) return FX_Z63_DEBUG_NOT_READY;
-    if (used > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES ||
-        best_size > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - used ||
-        (current_rc == 0 && current_size > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - used))
+    if (best_size > UINT64_MAX - used ||
+        (current_rc == 0 && current_size > UINT64_MAX - used))
         return FX_Z63_DEBUG_NO_SPACE;
     char tmp[FS_REL_CAP];
     if (!make_tmp(io, rel, tmp)) return FX_Z63_DEBUG_BOUNDS;

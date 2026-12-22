@@ -236,7 +236,20 @@ static int running(FxZ63ModuleWorker *w) {
  * continued at once; only the wait after an idle reply grows. */
 #define FX_Z63_SETTLE_MS 3000u
 #define FX_Z63_IDLE_POLL_MS 100u
+extern int fx_z63_debug_busy_poll(void) __attribute__((weak));
+static int is_debug_bridge_worker(const FxZ63ModuleWorker *w) {
+    if (!w) return 0;
+    const char *id = w->entry.id;
+    const char *file = w->entry.file;
+    if (id[0] == 'd' && !memcmp(id, "debug_bridge", 12u)) return 1;
+    if (file[0] == 'd' && (!memcmp(file, "dbgbrdg", 7u) || !memcmp(file, "debugbri", 8u) ||
+                           !memcmp(file, "debug_bridge", 12u)))
+        return 1;
+    return 0;
+}
 static uint32_t idle_wait_ms(const FxZ63ModuleWorker *w,uint64_t active_at,uint64_t now) {
+    if(is_debug_bridge_worker(w) && fx_z63_debug_busy_poll && fx_z63_debug_busy_poll())
+        return 2u;
     if(w->entry.period_ms>=FX_Z63_IDLE_POLL_MS || now<active_at || now-active_at<FX_Z63_SETTLE_MS)
         return w->entry.period_ms;
     return FX_Z63_IDLE_POLL_MS;

@@ -95,7 +95,7 @@ class DebugHostProtocolParityTests(unittest.TestCase):
             "FS_WRITE_COMMIT": 26, "FS_WRITE_ABORT": 27, "UI_TAP": 28,
             "UI_GOTO": 29, "UI_STATE": 30, "FS_LIST": 31, "FS_DELETE": 32,
             "FS_BACKUPS": 33, "FS_ROLLBACK": 34, "FS_AUDIT": 35,
-            "PLUGIN_RESULTS": 36,
+            "PLUGIN_RESULTS": 36, "FS_CAPS": 37,
         })
         self.assertEqual(cli.BRIDGE_OPERATION, 10)
         self.assertEqual(cli.PROTOCOL_VERSION, 2)

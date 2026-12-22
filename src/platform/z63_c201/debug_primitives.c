@@ -73,7 +73,7 @@ static uint32_t debug_last_page_id = 690u;
  * single directory cache and one reusable read handle are enough. Both are
  * dropped on any mutation, revoke, session change or shutdown. */
 #define FX_Z63_DEBUG_DIR_CACHE_MAX 256u
-#define FX_Z63_DEBUG_FS_SCAN_BUDGET_MS 4000u
+#define FX_Z63_DEBUG_FS_SCAN_BUDGET_MS 15000u
 typedef struct {
     char name[FX_Z63_DEBUG_FS_MAX_NAME];
     uint64_t size;
@@ -96,7 +96,7 @@ static uint32_t debug_fs_size_valid;
 static uint32_t debug_fs_size_at;
 /* The Port itself rewrites card files (DIAG.TXT, GATE.CFG), so a transfer only
  * reuses a size measured this recently when it starts at offset zero. */
-#define FX_Z63_DEBUG_FS_SIZE_FRESH_MS 2000u
+#define FX_Z63_DEBUG_FS_SIZE_FRESH_MS 10000u
 static _Atomic uint32_t debug_fs_abort_epoch = 1u;
 static _Atomic uint32_t debug_fs_abort_pending = 0u;
 
@@ -1757,7 +1757,13 @@ static uint32_t read_path_chunk(const char *path, uint64_t offset, uint32_t leng
         return FX_Z63_DEBUG_NOT_READY;
     int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
     if (fd < 0) return FX_Z63_DEBUG_NOT_READY;
-    uint8_t scratch[FX_Z63_DEBUG_FS_CHUNK];
+    uint8_t stack_scratch[FX_Z63_DEBUG_FS_CHUNK];
+    uint32_t scratch_cap = 0u;
+    uint8_t *scratch = fx_z63_debug_io_scratch(&scratch_cap);
+    if (!scratch || scratch_cap < FX_Z63_DEBUG_FS_CHUNK) {
+        scratch = stack_scratch;
+        scratch_cap = (uint32_t)sizeof(stack_scratch);
+    }
     uint64_t pos = 0u;
     uint32_t copied = 0u;
     uint32_t crc = UINT32_C(0xffffffff);
@@ -1765,7 +1771,7 @@ static uint32_t read_path_chunk(const char *path, uint64_t offset, uint32_t leng
     if (sha_out) fx_sha256_init(&sha);
     for (;;) {
         uint32_t got = 0u;
-        uint32_t rc = fx_card_boot_read_native(0, fd, scratch, sizeof(scratch), &got);
+        uint32_t rc = fx_card_boot_read_native(0, fd, scratch, scratch_cap, &got);
         if (rc != 0u || got == 0u) break;
         if (crc_out) crc = fx_z63_debug_crc32_update(crc, scratch, got);
         if (sha_out) (void)fx_sha256_update(&sha, scratch, got);
@@ -1855,15 +1861,46 @@ static int32_t debug_fs_open_read(const char *path) {
 /* Serial read fallback: the stock 64-bit seek ABI is not relied on, so a
  * cached handle is walked sequentially. Chunked devtools reads are strictly
  * increasing, so they keep one handle for the whole transfer. */
+static int debug_fs_dir_lookup_size(const char *path, uint64_t *size_out) {
+    if (!debug_fs_dir_cache.valid || !path || !size_out) return 0;
+    const uint32_t dir_len = text_len(debug_fs_dir_cache.path);
+    const uint32_t path_len = text_len(path);
+    if (!dir_len || path_len <= dir_len + 1u) return 0;
+    if (memcmp(path, debug_fs_dir_cache.path, dir_len) != 0 || path[dir_len] != '\\') return 0;
+    const char *base = path + dir_len + 1u;
+    for (uint32_t i = 0u; i < debug_fs_dir_cache.count; ++i) {
+        const DebugFsDirEntry *e = &debug_fs_dir_cache.entries[i];
+        if (!e->is_dir && debug_text_same(e->name, base)) {
+            *size_out = e->size;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int debug_fs_read_scan_size(const char *path) {
+    uint64_t cached_size = 0u;
+    if (debug_fs_dir_lookup_size(path, &cached_size)) {
+        debug_text_copy(debug_fs_size_path, sizeof(debug_fs_size_path), path);
+        debug_fs_size_value = cached_size;
+        debug_fs_size_at = now_ms();
+        debug_fs_size_valid = 1u;
+        return 0;
+    }
     debug_fs_read_close_locked();
     const int32_t fd = debug_fs_open_read(path);
     if (fd < 0) return 1;
     uint64_t total = 0u;
-    uint8_t scratch[FX_Z63_DEBUG_FS_CHUNK];
+    uint8_t stack_scratch[FX_Z63_DEBUG_FS_CHUNK];
+    uint32_t scratch_cap = 0u;
+    uint8_t *scratch = fx_z63_debug_io_scratch(&scratch_cap);
+    if (!scratch || scratch_cap < FX_Z63_DEBUG_FS_CHUNK) {
+        scratch = stack_scratch;
+        scratch_cap = (uint32_t)sizeof(stack_scratch);
+    }
     for (;;) {
         uint32_t got = 0u;
-        if (fx_card_boot_read_native(0, fd, scratch, (uint32_t)sizeof(scratch), &got) != 0u) {
+        if (fx_card_boot_read_native(0, fd, scratch, scratch_cap, &got) != 0u) {
             debug_fs_read_close_locked();
             return -1;
         }
@@ -1901,9 +1938,48 @@ static int native_read_at(void *ctx, const char *rel, uint64_t offset, uint8_t *
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     if (!native_cards_path(rel, path, sizeof(path))) return -1;
     if (!debug_fs_size_valid || !debug_text_same(debug_fs_size_path, path)) {
-        const int rc = debug_fs_read_scan_size(path);
-        if (rc < 0) return -1;
-        if (rc == 1) return 1;
+        uint64_t cached_size = 0u;
+        if (debug_fs_dir_lookup_size(path, &cached_size)) {
+            debug_text_copy(debug_fs_size_path, sizeof(debug_fs_size_path), path);
+            debug_fs_size_value = cached_size;
+            debug_fs_size_at = now_ms();
+            debug_fs_size_valid = 1u;
+        } else if (length >= FX_Z63_DEBUG_FS_CHUNK &&
+                   (offset == 0u ||
+                    (debug_fs_read_fd >= 0 && debug_fs_read_pos_valid &&
+                     debug_fs_read_pos == offset &&
+                     debug_text_same(debug_fs_read_path, path)))) {
+            /* Stream directly without a separate full-file size-scan pass. */
+            int32_t fd = debug_fs_open_read(path);
+            if (fd < 0) return 1;
+            uint32_t copied = 0u;
+            while (copied < length) {
+                uint32_t got = 0u;
+                const uint32_t rc = fx_card_boot_read_native(0, fd, out + copied, length - copied, &got);
+                if (rc != 0u) { debug_fs_read_close_locked(); return -1; }
+                if (!got) break;
+                if (got > length - copied) { debug_fs_read_close_locked(); return -1; }
+                copied += got;
+                debug_fs_read_pos += got;
+            }
+            if (copied < length) {
+                const uint64_t final_size = debug_fs_read_pos;
+                debug_fs_read_close_locked();
+                debug_text_copy(debug_fs_size_path, sizeof(debug_fs_size_path), path);
+                debug_fs_size_value = final_size;
+                debug_fs_size_at = now_ms();
+                debug_fs_size_valid = 1u;
+                *total = final_size;
+            } else {
+                *total = 0u;
+            }
+            *actual = copied;
+            return 0;
+        } else {
+            const int rc = debug_fs_read_scan_size(path);
+            if (rc < 0) return -1;
+            if (rc == 1) return 1;
+        }
     }
     const uint64_t size = debug_fs_size_value;
     int32_t fd = debug_fs_open_read(path);
@@ -1914,9 +1990,15 @@ static int native_read_at(void *ctx, const char *rel, uint64_t offset, uint8_t *
         fd = debug_fs_open_read(path);
         if (fd < 0) return 1;
         uint64_t skip = offset;
-        uint8_t discard[FX_Z63_DEBUG_FS_CHUNK];
+        uint8_t stack_discard[FX_Z63_DEBUG_FS_CHUNK];
+        uint32_t discard_cap = 0u;
+        uint8_t *discard = fx_z63_debug_io_scratch(&discard_cap);
+        if (!discard || discard_cap < FX_Z63_DEBUG_FS_CHUNK) {
+            discard = stack_discard;
+            discard_cap = (uint32_t)sizeof(stack_discard);
+        }
         while (skip) {
-            uint32_t want = skip > sizeof(discard) ? (uint32_t)sizeof(discard) : (uint32_t)skip;
+            uint32_t want = skip > discard_cap ? discard_cap : (uint32_t)skip;
             uint32_t got = 0u;
             if (fx_card_boot_read_native(0, fd, discard, want, &got) != 0u) {
                 debug_fs_read_close_locked();
@@ -2198,9 +2280,9 @@ static uint32_t native_scan_total(const char *dir, uint32_t depth,
         if ((name[0] == '.' && name[1] == 0) ||
             (name[0] == '.' && name[1] == '.' && name[2] == 0))
             continue;
-        if (++*seen_entries > 512u) { result = FX_Z63_DEBUG_BOUNDS; break; }
+        if (++*seen_entries > 16384u) { result = FX_Z63_DEBUG_BOUNDS; break; }
         if (attr & 0x10u) {
-            if (depth >= 2u) continue;
+            if (depth >= 4u) continue;
             char child[FX_Z63_DEBUG_FS_PATH_MAX];
             uint32_t dlen = 0u;
             while (dir && dir[dlen]) ++dlen;
@@ -2219,8 +2301,7 @@ static uint32_t native_scan_total(const char *dir, uint32_t depth,
             if (child_rc != FX_Z63_DEBUG_OK) { result = child_rc; break; }
         } else {
             const uint64_t size = read_u64_le(raw + 0x218);
-            if (size > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES ||
-                *sum > FX_Z63_DEBUG_FS_MAX_TOTAL_BYTES - size) {
+            if (*sum > UINT64_MAX - size) {
                 result = FX_Z63_DEBUG_NO_SPACE;
                 break;
             }
@@ -2472,6 +2553,15 @@ static uint32_t probe_fs_stat(void *context, const char *name, FxZ63DebugFsStat 
     const FxZ63CardFsIo io = debug_cardfs_io(state);
     debug_fs_size_clear();
     const uint32_t result = fx_z63_cardfs_stat(&io, name, out);
+    if (result == FX_Z63_DEBUG_OK && out->exists) {
+        char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
+        if (native_cards_path(name, path, sizeof(path))) {
+            debug_text_copy(debug_fs_size_path, sizeof(debug_fs_size_path), path);
+            debug_fs_size_value = out->size;
+            debug_fs_size_at = now_ms();
+            debug_fs_size_valid = 1u;
+        }
+    }
     unlock_card(state);
     return result;
 }
