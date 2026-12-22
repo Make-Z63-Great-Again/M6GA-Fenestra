@@ -12,10 +12,11 @@ sys.path.insert(0, str(ROOT / 'host'))
 import module_header
 
 CARD = ROOT / 'build/c201-integrated/card/FENESTRA'
+OPEN = 1
 CLIENTS = ('compose', 'false_color', 'photo_presets', 'raw_quality')
 
 
-def replay(path, result):
+def replay(path, result, limit=8000):
     data = path.read_bytes()
     h = module_header.validate_package(data, module_header.PORTABLE_IDENTITY, capabilities=0x370000)
     cpu = Uc(UC_ARCH_ARM64, UC_MODE_LITTLE_ENDIAN)
@@ -41,33 +42,51 @@ def replay(path, result):
         assert cpu.reg_read(UC_ARM64_REG_PC) == stop
         return cpu.reg_read(UC_ARM64_REG_X0), struct.unpack('<4IQ', cpu.mem_read(exchange, 24))
 
-    rc, request = invoke(10)
-    assert rc == 0 and request == (1,22,1,64,1), (rc, request)
-    binding = bytes(cpu.mem_read(exchange+48,64)).split(bytes(1))[0].decode()
-    cpu.mem_write(exchange+816, struct.pack('<4IQ',1,result,0,0,0 if result else 71))
-    rc, second = invoke(50)
-    if rc or result != 3:
-        return binding, rc, second, None
-    assert invoke(100) == (0,request)
-    retry = invoke(5100)
-    cpu.mem_write(exchange+816, struct.pack('<4IQ',2,0,0,0,71))
-    assert invoke(5150) == (0,(3,22,1,0,3))
-    return binding, rc, second, retry
+    # Three of the modules also run a menu switch and ask for the feature gate
+    # first. That is denied here, so only the camera binding decides the result.
+    opens, answered, gate = [], 0, 'z63.gate'
+    for ms in range(10, limit, 50):
+        rc, request = invoke(ms)
+        if rc:
+            return opens, rc, request
+        if request[0] == answered:
+            continue
+        answered = request[0]
+        if request[4] != OPEN:
+            return opens, rc, request
+        name = bytes(cpu.mem_read(exchange+48, 64)).split(bytes(1))[0].decode()
+        code = 3 if name == gate else result
+        if name != gate:
+            opens.append((name, ms))
+            if len(opens) > 1:
+                code = 0
+        cpu.mem_write(exchange+816, struct.pack('<4IQ', answered, code, 0, 0, 0 if code else 71))
+    return opens, rc, None
 
 
 @unittest.skipUnless(CARD.is_dir(), "requires built C2.01 card payload")
 class HiddenBindingTest(unittest.TestCase):
-    def test_gate_denial_waits_then_retries(self):
+    def test_denial_waits_five_seconds_then_retries(self):
         for name in CLIENTS:
             with self.subTest(name=name):
-                binding, rc, second, retry = replay(CARD / (name+'.wlm'), 3)
-                self.assertEqual(rc, 0, binding)
-                self.assertEqual(second, (1,22,1,64,1))
-                self.assertEqual(retry, (0,(2,22,1,64,1)))
+                opens, rc, request = replay(CARD / (name+'.wlm'), 3)
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(opens), 2, opens)
+                self.assertEqual(opens[0][0], opens[1][0])
+                self.assertTrue(opens[0][0].startswith('camera.'), opens)
+                self.assertGreaterEqual(opens[1][1] - opens[0][1], 5000)
+                self.assertLess(opens[1][1] - opens[0][1], 5200)
+                self.assertIsNotNone(request, 'no call after the binding opened')
 
     def test_success_and_integrity_error(self):
         for name in CLIENTS:
             with self.subTest(name=name):
                 path = CARD / (name+'.wlm')
-                self.assertEqual(replay(path, 0)[1:3], (0,(2,22,1,0,3)))
+                opens, rc, request = replay(path, 0)
+                self.assertEqual((len(opens), rc), (1, 0))
+                self.assertIsNotNone(request)
                 self.assertNotEqual(replay(path, 10)[1], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()
