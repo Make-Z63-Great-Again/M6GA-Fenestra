@@ -36,7 +36,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\w1-verify.ps1 -Workt
 
 1. `card-core` → `core\FENESTRA\BOOT.BIN`、`card-core.log`
 2. `card-port --target z63-c201 --firmware <FENESTRA_Z63_ORIGINAL>` → `port\FENESTRA\PORTS\P_236BBD.BIN`、`card-port.log`
-3. 全部 WLM：`wlm-src\build_wlm.py` 构建 14 个本地化模块；若存在 `modules\debug_bridge\module.c` 则用 `--emit-manifest` 额外构建 `debug_bridge.wlm` 及 manifest，共 15 个 → `card\FENESTRA\`、`wlm-build.log`、`wlm-debug-bridge.log`、`wlm-verify.log`。同时把 BOOT/Port 与 MiSans `ZH_CN.HIF` 放入 `card\FENESTRA\`，并镜像到测试约定的 `build\c201-integrated\card\FENESTRA\`（`test-card-mirror.log`）。
+3. 全部 WLM：`wlm-src\build_wlm.py` 构建剩余 6 个旧本地化模块；若存在 `modules\debug_bridge\module.c` 则用 `--emit-manifest` 额外构建 `debug_bridge.wlm` 及 manifest，共 7 个 → `card\FENESTRA\`、`wlm-build.log`、`wlm-debug-bridge.log`、`wlm-verify.log`。同时把 BOOT/Port 与 MiSans `ZH_CN.HIF` 放入 `card\FENESTRA\`，并镜像到测试约定的 `build\c201-integrated\card\FENESTRA\`（`test-card-mirror.log`）。
 4. 宿主全量 unittest：`python -B -m unittest discover -s tests -v` → `host-unittest.log`
 5. `check_zh_ui.py --card-dir <card>\FENESTRA --wlm-src <Worktree>\wlm-src` → `check-zh-ui.log`
 6. QEMU 冷启一次：用 `FENESTRA_QEMU_LOCK` 互斥（最多等 30 分钟，结束必删自己的锁）。以夹具原厂镜像 + `loader.zplugin` + `S_236BBD.0` + `GYRO.ON` 和刚构建的 FENESTRA 目录生成独立虚拟卡，调用 `<FENESTRA_QEMU_FIXTURES>\scripts\fenestra_flow.py`（`--style default`）与 `FENESTRA_QEMU` 指定的可执行文件冷启，记录 `qemu-install.log`、`qemu-card.log`、`qemu-run.log`、`qemu-judge.log` 与 `qemu\run\result.json`。

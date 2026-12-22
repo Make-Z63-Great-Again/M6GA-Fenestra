@@ -1,6 +1,6 @@
 # Fenestra 卡包编译与写卡
 
-`make-card-pkg.ps1` 在一条命令内编译 `card-core`、`card-port`、14 个本地化 WLM 和 `debug_bridge`（共 15 个 WLM），再组装卡包。它不运行 host 测试、`check_zh_ui` 或 QEMU，也不触碰 Flash/NVM。
+`make-card-pkg.ps1` 在一条命令内编译 `card-core`、`card-port`、其余旧 WLM（6 个本地化模块）和 `debug_bridge`（共 7 个 WLM），再组装卡包。它不运行 host 测试、`check_zh_ui` 或 QEMU，也不触碰 Flash/NVM。
 
 ## 生成卡包
 
@@ -50,7 +50,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\make-card-pkg.ps1 `
 
 缓存位于 `<Worktree>\build\card-pkg`。脚本用源码、构建脚本和工具链的内容/版本指纹判断 `core`、`port`、15 个 WLM 是否需要重建；命中时直接复用，未命中只重建对应组件，不删除整个 `build` 目录。首次全量编译目标 5 分钟内，无改动或小改动目标 1 分钟内。
 
-`card-core` 和 `card-port` 的 C/汇编对象编译使用 `-j`（默认 `[Environment]::ProcessorCount`，经 `FENESTRA_JOBS` 传入）；14 个 WLM 由 `build_wlm.py` 顺序构建，`-j` 对它不生效。
+`card-core` 和 `card-port` 的 C/汇编对象编译使用 `-j`（默认 `[Environment]::ProcessorCount`，经 `FENESTRA_JOBS` 传入）；其余旧 WLM 由 `build_wlm.py` 顺序构建，`-j` 对它不生效。
 
 ## 写入卡
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the localized UI sources, 14 .wlm packages and MiSans ZH_CN.HIF."""
+"""Verify the localized UI sources, remaining legacy .wlm packages and MiSans ZH_CN.HIF."""
 
 from __future__ import annotations
 
@@ -15,9 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HIF_MAX_ASSET_BYTES = 0x00200000  # resources.c ASSET_FILE_MAX
 STOCK_PUA = (0xE78D, 0xE78E, 0xE78F, 0xE790, 0xE791, 0xE793, 0xE796)
 WLMS = (
-    "ai_model_switch", "battery_guard", "cfgmenu", "compose", "false_color",
-    "gyro_gcsv", "h265_quality", "nraw_tier", "paired_hdr", "photo_presets",
-    "prores_ctrl", "r3d_ne", "raw_quality", "video_color_lut",
+    "compose", "false_color", "paired_hdr", "photo_presets",
+    "raw_quality", "video_color_lut",
 )
 LEGACY_ENGLISH = (
     b"Check modules", b"Checking modules", b"Restart to check modules",

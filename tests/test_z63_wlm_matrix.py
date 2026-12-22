@@ -1,4 +1,4 @@
-"""Host regressions for all 13 C2.01 WLMs: manifest capabilities & sdk.c binding coverage."""
+"""Host regressions for remaining legacy C2.01 WLMs and debug_bridge: capabilities & sdk.c binding coverage."""
 from pathlib import Path
 import json
 import re
@@ -33,31 +33,21 @@ FX_Z63_SDK_CAPS = (
 )
 
 WLM_SOURCES = {
-    "battery_guard": ROOT / "wlm-src" / "battery_guard" / "module.c",
-    "cfgmenu": ROOT / "wlm-src" / "cfgmenu" / "module.c",
     "compose": ROOT / "wlm-src" / "compose" / "module.c",
     "false_color": ROOT / "wlm-src" / "false_color.c",
-    "gyro_gcsv": ROOT / "wlm-src" / "gyro_gcsv.c",
-    "h265_quality": ROOT / "wlm-src" / "h265_quality.c",
     "paired_hdr": ROOT / "wlm-src" / "paired_hdr.c",
     "photo_presets": ROOT / "wlm-src" / "photo_presets.c",
-    "r3d_ne": ROOT / "wlm-src" / "r3d_ne.c",
     "raw_quality": ROOT / "wlm-src" / "raw_quality.c",
     "video_color_lut": ROOT / "wlm-src" / "video_color_lut.c",
     "debug_bridge": ROOT / "modules" / "debug_bridge" / "module.c",
 }
 
 EXPECTED_BINDINGS = {
-    "battery_guard": [],
-    "cfgmenu": [("card.files", 1)],
     "compose": [("camera.display.scene", 1)],
     "false_color": [("camera.video.preview_frame", 1)],
-    "gyro_gcsv": [("camera.motion.gyro", 1)],
-    "h265_quality": [("camera.video.quality", 1), ("card.files", 1)],
     "paired_hdr": [("camera.video.paired_exposure", 1), ("card.files", 1)],
     "photo_presets": [("camera.photo.color", 1), ("card.files", 1)],
 
-    "r3d_ne": [("camera.video.r3d_ne", 1), ("card.files", 1)],
     "raw_quality": [("camera.photo.raw_quality", 1), ("card.files", 1)],
     "video_color_lut": [
         ("camera.video.color", 2),
@@ -74,8 +64,6 @@ EXPECTED_BINDINGS = {
 def _parse_source_required_caps(mod_id: str, text: str) -> int:
     m = re.search(r"required\s*=\s*([^;]+);", text)
     if m is None:
-        if mod_id == "battery_guard":
-            return CAP_FLAGS["FX_SDK_MENU"]
         if mod_id == "compose":
             return CAP_FLAGS["FX_SDK_MENU"] | CAP_FLAGS["FX_SDK_BINDING"]
         raise AssertionError(f"{mod_id}: could not locate required capability bitmask in source")
@@ -122,8 +110,8 @@ def _parse_opened_bindings(text: str, extra_macros: dict[str, str]) -> set[tuple
 
 @unittest.skipUnless(CARD_DIR.is_dir(), "requires built C2.01 card payload")
 class Z63WlmMatrixTests(unittest.TestCase):
-    def test_all_15_wlm_manifests_and_headers_match_sources(self):
-        self.assertEqual(len(WLM_SOURCES), 13)
+    def test_remaining_wlm_manifests_and_headers_match_sources(self):
+        self.assertEqual(len(WLM_SOURCES), 7)
         for mod_id, src_path in WLM_SOURCES.items():
             src_text = src_path.read_text(encoding="utf-8")
             src_req = _parse_source_required_caps(mod_id, src_text)
@@ -152,7 +140,7 @@ class Z63WlmMatrixTests(unittest.TestCase):
             else:
                 self.assertEqual(man_req, FX_Z63_SDK_CAPS, f"{mod_id}: expected 0x370000")
 
-    def test_all_15_wlm_bindings_present_and_gate_aligned_in_sdk(self):
+    def test_remaining_wlm_bindings_present_and_gate_aligned_in_sdk(self):
         dbg_hdr = (ROOT / "include" / "z63_debug_bridge.h").read_text(encoding="utf-8")
         hdr_macros: dict[str, str] = {}
         for m in re.finditer(r'#define\s+([A-Za-z_][A-Za-z0-9_]*)\s+"([^"]+)"', dbg_hdr):

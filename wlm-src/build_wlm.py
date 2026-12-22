@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild the 14 localized portable .wlm clients and copy them into a card dir."""
+"""Rebuild the remaining portable legacy .wlm clients and copy them into a card dir."""
 
 from __future__ import annotations
 
@@ -15,9 +15,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 
 BCLASS = (
-    "false_color", "gyro_gcsv", "h265_quality",
-    "paired_hdr", "photo_presets",
-    "r3d_ne", "raw_quality", "video_color_lut",
+    "false_color", "paired_hdr", "photo_presets",
+    "raw_quality", "video_color_lut",
 )
 
 
@@ -76,19 +75,6 @@ def main() -> int:
         "switch": {"id": pid, "name_zh": pid, "description": "Extensions feature", "default": False, "group": "general"},
     } for pid in BCLASS]
     specs += [
-        {
-            "id": "battery_guard", "source": HERE / "battery_guard" / "module.c",
-            "required": "0x370000",
-            "switch": {"id": "battery_guard", "name_zh": "电池保护", "description": "电池状态保护", "default": False, "group": "system"},
-        },
-        {
-            "id": "cfgmenu", "source": HERE / "cfgmenu" / "module.c",
-            "required": "0x370000",
-            "includes": (HERE / "cfgmenu",),
-            "supports": (HERE / "cfgmenu" / "config_codec.c",
-                         HERE / "cfgmenu" / "gcsv_codec.c"),
-            "switch": {"id": "cfgmenu", "name_zh": "配置菜单", "description": "查看扩展配置", "default": False, "group": "system"},
-        },
         {
             "id": "compose", "source": HERE / "compose" / "module.c",
             "required": "0x370000",
