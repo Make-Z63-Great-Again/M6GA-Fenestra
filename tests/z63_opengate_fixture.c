@@ -13,10 +13,10 @@ static int allow_row, map_called, row_state_called;
 static uint32_t got_row_state, got_cursor_id;
 static int opengate_enabled;
 
-/* opengate.c redirects 0xA02980000..0xA04B00000 into fx_z63_opengate_host_base;
+/* opengate.c redirects 0xA02900000..0xA04D00000 into fx_z63_opengate_host_base;
  * this buffer stands in for that span of stock RAM. */
-#define SPAN_LO UINT64_C(0xA02980000)
-#define SPAN_BYTES 0x2180000u
+#define SPAN_LO UINT64_C(0xA02900000)
+#define SPAN_BYTES 0x2400000u
 static uint8_t *stock_words;
 static int current_test;
 static int h265_active;
@@ -59,6 +59,21 @@ static void set64(uintptr_t address, uint64_t value) {
 #define BLOCK_OPEN UINT64_C(0xA02BC8070)
 #define SENS_COPY1 UINT64_C(0xA04AFCA40)
 #define SENS_COPY2 UINT64_C(0xA04AFCA5C)
+#define RECORD_PTR_VAR UINT64_C(0xA04CE57F0)
+#define RECORD_DESC UINT64_C(0xA0292ECD0)
+#define RECORD_OBJECT UINT64_C(0xA0292F3E0)
+#define LOOKUP_SCAN UINT64_C(0xA02BD4C84)
+#define LOOKUP_FALLBACK UINT64_C(0xA02BD6EE0)
+#define CLASSIFIER_TABLE UINT64_C(0xA02BD5B64)
+#define MATRIX_TABLE UINT64_C(0xA02BD50DC)
+#define MOVIE_STATE UINT64_C(0xA03D857E0)
+#define PHOTO_INPUT UINT64_C(0xA0342657C)
+#define PHOTO_STATE UINT64_C(0xA03D84F5C)
+#define PHOTO_RUNNING UINT64_C(0xA03D84F7C)
+#define PHOTO_TIER UINT64_C(0xA03D84FD4)
+#define ENC_RES_BASE UINT64_C(0xA02E63B88)
+#define ENC_SRC_BASE UINT64_C(0xA02E61EB0)
+static uint8_t *host_record;
 
 static const uintptr_t TABLE_AT[10] = {
     UINT64_C(0xA02BC7944), UINT64_C(0xA02BC7970), UINT64_C(0xA0298EEBE), UINT64_C(0xA0298F05A),
@@ -422,6 +437,37 @@ static void publish_default_policy(void) {
 
 static void reset(void) {
     memset(stock_words, 0, SPAN_BYTES);
+    memset(host_record, 0, FX_Z63_OGDUMP_RECORD_BYTES);
+    host_record[0] = 0x16u;
+    host_record[1] = 0x20u;
+    host_record[0x117b11u] = 4u;
+    for (uint32_t i = 0u; i < 0x40u; ++i) {
+        host_record[0x110840u + i] = (uint8_t)(0x40u + i);
+        host_record[i] = i == 0u ? 0x16u : i == 1u ? 0x20u : 0u;
+    }
+    host_record[0x40u] = 0xaa;
+    host_record[0x117b82u] = 0x3au;
+    host_record[0x118600u] = 0xf6;
+    set64(RECORD_PTR_VAR, UINT64_C(0x47E80000));
+    set32(RECORD_DESC + 0u, 0x63u);
+    set32(RECORD_DESC + 0x10u, 0u);
+    set32(RECORD_DESC + 0x18u, FX_Z63_OGDUMP_RECORD_BYTES);
+    set32(RECORD_DESC + 0x24u, 0x2cu);
+    set32(RECORD_OBJECT + 0u, 0x47e80000u);
+    set32(RECORD_OBJECT + 4u, 0u);
+    set32(RECORD_OBJECT + 0x10u, 0x140000u);
+    set32(RECORD_OBJECT + 0x14u, FX_Z63_OGDUMP_RECORD_BYTES);
+    set32(RECORD_OBJECT + 0x18u, 1u);
+    set32(RECORD_OBJECT + 0x20u, 0x10000u);
+    set32(RECORD_OBJECT + 0x24u, 1u);
+    set16(LOOKUP_SCAN + 71u * 8u, 0x63u);
+    set32(LOOKUP_SCAN + 71u * 8u + 4u, 3u);
+    for (uint32_t i = 0u; i < 5u; ++i)
+        set32(LOOKUP_FALLBACK + (uintptr_t)(i * 4u), 0x100u + i);
+    for (uint32_t i = 0u; i < 0x4cu; ++i)
+        *at(CLASSIFIER_TABLE + i) = (uint8_t)i;
+    for (uint32_t i = 0u; i < 0xc0u; ++i)
+        *at(MATRIX_TABLE + i) = (uint8_t)(0x80u + i);
     memset(&host_port, 0, sizeof(host_port));
     host_port.fenestra_allowed_fn = gate_feature;
     atomic_store_explicit(&host_port.fenestra_gate_enforced, 1u, memory_order_release);
@@ -1192,10 +1238,261 @@ static void test_policy_lifecycle(void) {
     assert(fx_z63_opengate_policy_revision(&host_port) == revision + 1u);
 }
 
+
+static void test_ogdump(void) {
+    reset();
+    atomic_store_explicit(&host_port.maintenance_ticks, 1000u, memory_order_relaxed);
+    set16(SENS_COPY1, 6064u);
+    set16(SENS_COPY1 + 2u, 3432u);
+    set16(SENS_COPY2, 4040u);
+    set16(SENS_COPY2 + 2u, 2268u);
+    set32(PHOTO_INPUT, 0x1234u);
+    set32(PHOTO_STATE, 0x5678u);
+    set32(PHOTO_RUNNING, 1u);
+    set32(PHOTO_TIER, 2u);
+    set32(ENC_RES_BASE, 0x0a0b0c0du);
+    set32(ENC_SRC_BASE, 0x01020304u);
+    set32(MOVIE_STATE, 0u);
+    host_port.precapture.used = 2u;
+    host_port.precapture.admitted = 3u;
+    host_port.precapture.kept = 4u;
+    host_port.precapture.published = 5u;
+    host_port.precapture.refused = 6u;
+    host_port.precapture.last_refused = 7u;
+
+    uint32_t why = 0xffffffffu;
+    assert(fx_z63_opengate_dump_validate(&why) == 1u && why == 0u);
+    uint32_t gen = fx_z63_opengate_dump_generation();
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_IDLE);
+    assert(fx_z63_opengate_dump_generation() >= gen);
+    FxZ63OpenGateSnapshot snap;
+    memset(&snap, 0, sizeof(snap));
+    assert(fx_z63_opengate_dump_snapshot_read(FX_Z63_OG_SNAP_IDLE, 0u,
+                                              (uint8_t *)&snap, (uint32_t)sizeof(snap)) ==
+           FX_Z63_OGDUMP_SNAPSHOT_BYTES);
+    assert(snap.magic == 0x4E53474Fu && snap.version == FX_Z63_OGDUMP_VERSION);
+    assert(snap.kind == FX_Z63_OG_SNAP_IDLE && snap.trigger == FX_Z63_OG_SAMPLE_IDLE);
+    assert(snap.capture_tick == 1000u && snap.flags == FX_Z63_OG_SNAP_FLAG_RECORD_VALID);
+    assert(snap.policy_ready == 1u && snap.policy_revision != 0u);
+    assert(snap.file_type == 6u && snap.plan_kind == 0u);
+    for (uint32_t i = 0u; i < 10u; ++i) assert(snap.sync[i] == STOCK_ROWS[i]);
+    assert(memcmp(snap.rec6, at(REC6), 0x220u) == 0);
+    assert(memcmp(snap.rec4, at(REC4), 0x220u) == 0);
+    assert(memcmp(snap.sens_copy1, at(SENS_COPY1), 0x80u) == 0);
+    assert(memcmp(snap.sens_copy2, at(SENS_COPY2), 0x80u) == 0);
+    assert(memcmp(snap.enc_res[0], at(ENC_RES_BASE), 0x470u) == 0);
+    assert(memcmp(snap.enc_res[1], at(ENC_RES_BASE + 0x470u), 0x470u) == 0);
+    assert(memcmp(snap.enc_src[0], at(ENC_SRC_BASE), 0x220u) == 0);
+    assert(memcmp(snap.enc_src[1], at(ENC_SRC_BASE + 0x220u), 0x220u) == 0);
+    assert(memcmp(snap.record_head, host_record, 0x40u) == 0);
+    assert(memcmp(snap.record_sel, host_record + 0x110840u, 0x40u) == 0);
+    assert(memcmp(snap.record_b00, host_record + 0x117b00u, 0x100u) == 0);
+    assert(memcmp(snap.record_600, host_record + 0x118600u, 0x100u) == 0);
+    assert(memcmp(snap.photo_state_raw, at(0xA03D84F40), 0x40u) == 0);
+    assert(memcmp(snap.photo_input_raw, at(0xA03426560), 0x20u) == 0);
+    assert(snap.record_sel[0] == 0x40u && snap.record_b00[0x11u] == 4u &&
+           snap.record_b00[0x82u] == 0x3au && snap.record_600[0] == 0xf6u);
+    assert(snap.photo_release_input == 0x1234u && snap.photo_release_state == 0x5678u &&
+           snap.photo_release_tier == 2u && snap.photo_running == 1u);
+    assert(snap.pc_used == 2u && snap.pc_admitted == 3u && snap.pc_kept == 4u &&
+           snap.pc_published == 5u && snap.pc_refused == 6u && snap.pc_last_refused == 7u);
+
+    /* Burst sample: hot activity blocks idle until 90 ticks have passed. */
+    assert(fx_z63_opengate_dump_has_evidence() == 0u);
+    uint32_t gen_before_burst = fx_z63_opengate_dump_generation();
+    atomic_store_explicit(&host_port.maintenance_ticks, 1200u, memory_order_relaxed);
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_PHOTO_MARK);
+    assert(fx_z63_opengate_dump_generation() == gen_before_burst + 1u);
+    assert(fx_z63_opengate_dump_has_evidence() == 1u);
+    assert(fx_z63_opengate_dump_idle() == 0);
+    memset(&snap, 0, sizeof(snap));
+    assert(fx_z63_opengate_dump_snapshot_read(FX_Z63_OG_SNAP_BURST, 0u,
+                                              (uint8_t *)&snap, (uint32_t)sizeof(snap)) ==
+           FX_Z63_OGDUMP_SNAPSHOT_BYTES);
+    assert(snap.kind == FX_Z63_OG_SNAP_BURST && snap.trigger == FX_Z63_OG_SAMPLE_PHOTO_MARK);
+    assert(snap.capture_tick == 1200u && snap.flags == FX_Z63_OG_SNAP_FLAG_RECORD_VALID);
+    atomic_store_explicit(&host_port.maintenance_ticks, 1290u, memory_order_relaxed);
+    assert(fx_z63_opengate_dump_idle() == 1);
+
+    /* Open Gate movie sample: active movie + matching latch/type. */
+    set32(MOVIE_WORK, 1u);
+    set32(MOVIE_WORD, 1u);
+    set32(SLOT_FILE_TYPE, FX_Z63_OPENGATE_FILE_NRAW);
+    set_latch(FX_Z63_NRAW_OPENGATE_6K, 1u);
+    atomic_store_explicit(&host_port.item51.opengate_file_type, FX_Z63_OPENGATE_FILE_NRAW,
+                          memory_order_release);
+    atomic_store_explicit(&host_port.maintenance_ticks, 2000u, memory_order_relaxed);
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_PLAN);
+    memset(&snap, 0, sizeof(snap));
+    assert(fx_z63_opengate_dump_snapshot_read(FX_Z63_OG_SNAP_OPEN_GATE, 0u,
+                                              (uint8_t *)&snap, (uint32_t)sizeof(snap)) ==
+           FX_Z63_OGDUMP_SNAPSHOT_BYTES);
+    assert(snap.kind == FX_Z63_OG_SNAP_OPEN_GATE && snap.capture_tick == 2000u);
+    assert(snap.movie_work == 1u && snap.latch == FX_Z63_NRAW_OPENGATE_6K &&
+           snap.latch_file == FX_Z63_OPENGATE_FILE_NRAW &&
+           snap.file_type == FX_Z63_OPENGATE_FILE_NRAW && snap.plan_kind == FX_Z63_NRAW_OPENGATE_6K);
+
+    /* Normal 16:9 movie sample: movie active but latch is cleared. */
+    atomic_store_explicit(&host_port.item51.opengate_latch, 0u, memory_order_release);
+    atomic_store_explicit(&host_port.maintenance_ticks, 3000u, memory_order_relaxed);
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_CLASSIFY);
+    memset(&snap, 0, sizeof(snap));
+    assert(fx_z63_opengate_dump_snapshot_read(FX_Z63_OG_SNAP_NORMAL_16_9, 0u,
+                                              (uint8_t *)&snap, (uint32_t)sizeof(snap)) ==
+           FX_Z63_OGDUMP_SNAPSHOT_BYTES);
+    assert(snap.kind == FX_Z63_OG_SNAP_NORMAL_16_9 && snap.trigger == FX_Z63_OG_SAMPLE_CLASSIFY);
+    assert(snap.capture_tick == 3000u && snap.movie_work == 1u && snap.latch == 0u);
+    uint32_t seq = snap.sequence;
+
+    /* Per-slot throttle: 20 ticks must pass before the same slot updates. */
+    atomic_store_explicit(&host_port.maintenance_ticks, 3010u, memory_order_relaxed);
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_CLASSIFY);
+    memset(&snap, 0, sizeof(snap));
+    assert(fx_z63_opengate_dump_snapshot_read(FX_Z63_OG_SNAP_NORMAL_16_9, 0u,
+                                              (uint8_t *)&snap, (uint32_t)sizeof(snap)) ==
+           FX_Z63_OGDUMP_SNAPSHOT_BYTES);
+    assert(snap.sequence == seq && snap.capture_tick == 3000u);
+    atomic_store_explicit(&host_port.maintenance_ticks, 3020u, memory_order_relaxed);
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_CLASSIFY);
+    memset(&snap, 0, sizeof(snap));
+    assert(fx_z63_opengate_dump_snapshot_read(FX_Z63_OG_SNAP_NORMAL_16_9, 0u,
+                                              (uint8_t *)&snap, (uint32_t)sizeof(snap)) ==
+           FX_Z63_OGDUMP_SNAPSHOT_BYTES);
+    assert(snap.sequence == seq + 1u && snap.capture_tick == 3020u);
+
+    /* Export freeze excludes new samples and rejects a second begin. */
+    assert(fx_z63_opengate_dump_begin() == 1);
+    atomic_store_explicit(&host_port.maintenance_ticks, 4000u, memory_order_relaxed);
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_PHOTO_MARK);
+    assert(fx_z63_opengate_dump_begin() == 0);
+    memset(&snap, 0, sizeof(snap));
+    assert(fx_z63_opengate_dump_snapshot_read(FX_Z63_OG_SNAP_NORMAL_16_9, 0u,
+                                              (uint8_t *)&snap, (uint32_t)sizeof(snap)) ==
+           FX_Z63_OGDUMP_SNAPSHOT_BYTES);
+    assert(snap.sequence == seq + 1u && snap.capture_tick == 3020u);
+    fx_z63_opengate_dump_end();
+    set32(MOVIE_WORK, 0u);
+    atomic_store_explicit(&host_port.maintenance_ticks, 5000u, memory_order_relaxed);
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_PHOTO_MARK);
+    memset(&snap, 0, sizeof(snap));
+    assert(fx_z63_opengate_dump_snapshot_read(FX_Z63_OG_SNAP_BURST, 0u,
+                                              (uint8_t *)&snap, (uint32_t)sizeof(snap)) ==
+           FX_Z63_OGDUMP_SNAPSHOT_BYTES);
+    assert(snap.kind == FX_Z63_OG_SNAP_BURST && snap.capture_tick == 5000u);
+    uint32_t gen_after_evidence = fx_z63_opengate_dump_generation();
+    atomic_store_explicit(&host_port.maintenance_ticks, 6000u, memory_order_relaxed);
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_IDLE);
+    assert(fx_z63_opengate_dump_generation() == gen_after_evidence);
+    atomic_store_explicit(&host_port.maintenance_ticks, 7000u, memory_order_relaxed);
+    fx_z63_opengate_snapshot_sample(FX_Z63_OG_SAMPLE_IDLE);
+    assert(fx_z63_opengate_dump_generation() == gen_after_evidence);
+
+    _Alignas(8) uint8_t header[FX_Z63_OGDUMP_HEADER_BYTES];
+    assert(fx_z63_opengate_dump_size() ==
+           FX_Z63_OGDUMP_HEADER_BYTES + 4u * FX_Z63_OGDUMP_SNAPSHOT_BYTES +
+               FX_Z63_OGDUMP_RECORD_BYTES);
+    assert(fx_z63_opengate_dump_header(header, (uint32_t)sizeof(header) - 1u) == 0u);
+    assert(fx_z63_opengate_dump_header(header + 1u, (uint32_t)sizeof(header)) == 0u);
+    assert(fx_z63_opengate_dump_header(header, (uint32_t)sizeof(header)) ==
+           FX_Z63_OGDUMP_HEADER_BYTES);
+    FxZ63OgDumpHeader *h = (FxZ63OgDumpHeader *)(void *)header;
+    assert(memcmp(h->magic, "OGDUMP01", 8u) == 0);
+    assert(h->version == FX_Z63_OGDUMP_VERSION &&
+           h->header_bytes == FX_Z63_OGDUMP_HEADER_BYTES &&
+           h->snapshot_bytes == FX_Z63_OGDUMP_SNAPSHOT_BYTES &&
+           h->snapshot_count == FX_Z63_OGDUMP_SNAPSHOT_COUNT &&
+           h->snapshot_offset == FX_Z63_OGDUMP_HEADER_BYTES &&
+           h->record_offset == FX_Z63_OGDUMP_HEADER_BYTES +
+                                   4u * FX_Z63_OGDUMP_SNAPSHOT_BYTES &&
+           h->record_length == FX_Z63_OGDUMP_RECORD_BYTES);
+    assert(h->record_valid == 1u && h->record_version == 0x2016u);
+    assert(h->lookup_fallback_index == 4 && h->lookup_fallback_value == 0x104u);
+    assert(h->lookup_scan_key == 0x63u && h->lookup_scan_index == 71u &&
+           h->lookup_scan_value == 3u);
+    assert(h->descriptor_id == 0x63u && h->descriptor_offset == 0u &&
+           h->descriptor_length == FX_Z63_OGDUMP_RECORD_BYTES &&
+           h->descriptor_object_index == 0x2cu);
+    assert(h->object_capacity == 0x140000u && h->object_length == FX_Z63_OGDUMP_RECORD_BYTES &&
+           h->object_word18 == 1u && h->object_word20 == 0x10000u && h->object_word24 == 1u);
+    assert(h->record_ptr_addr == RECORD_PTR_VAR && h->record_ptr_value == 0x47E80000u &&
+           h->record_base == 0x47E80000u);
+    assert(h->descriptor_entry_addr == RECORD_DESC && h->object_entry_addr == RECORD_OBJECT &&
+           h->scan_table_addr == LOOKUP_SCAN && h->fallback_table_addr == LOOKUP_FALLBACK &&
+           h->classifier_table_addr == CLASSIFIER_TABLE && h->matrix_table_addr == MATRIX_TABLE);
+    assert((h->snapshots_present & 0xfu) == 0xfu && h->sample_total >= 4u);
+    assert(memcmp(h->descriptor_entry, at(RECORD_DESC), 0x30u) == 0);
+    assert(memcmp(h->object_entry, at(RECORD_OBJECT), 0x28u) == 0);
+    assert(memcmp(h->scan_table, at(LOOKUP_SCAN), 0x368u) == 0);
+    assert(memcmp(h->fallback_table, at(LOOKUP_FALLBACK), 0x14u) == 0);
+    assert(memcmp(h->classifier_table, at(CLASSIFIER_TABLE), 0x4cu) == 0);
+    assert(memcmp(h->matrix_table, at(MATRIX_TABLE), 0xc0u) == 0);
+
+    uint8_t buf[0x100];
+    assert(fx_z63_opengate_dump_record_read(0u, buf, 64u) == 64u);
+    assert(memcmp(buf, host_record, 64u) == 0);
+    assert(fx_z63_opengate_dump_record_read(0x117b00u, buf, 0x100u) == 0x100u);
+    assert(memcmp(buf, host_record + 0x117b00u, 0x100u) == 0);
+    assert(fx_z63_opengate_dump_record_read(FX_Z63_OGDUMP_RECORD_BYTES, buf, 1u) == 0u);
+    assert(fx_z63_opengate_dump_record_read(FX_Z63_OGDUMP_RECORD_BYTES - 8u, buf, 16u) == 0u);
+    assert(fx_z63_opengate_dump_snapshot_read(4u, 0u, buf, 4u) == 0u);
+    assert(fx_z63_opengate_dump_snapshot_read(0u, FX_Z63_OGDUMP_SNAPSHOT_BYTES, buf, 1u) == 0u);
+    assert(fx_z63_opengate_dump_snapshot_read(0u, FX_Z63_OGDUMP_SNAPSHOT_BYTES - 4u, buf, 4u) == 4u);
+
+    /* Fail-closed validation: every static/runtime mismatch refuses export. */
+    reset();
+    atomic_store_explicit(&host_port.maintenance_ticks, 6000u, memory_order_relaxed);
+    const uintptr_t desc_cases[] = {0u, 0x10u, 0x18u, 0x24u};
+    const uint32_t desc_orig[4] = {0x63u, 0u, FX_Z63_OGDUMP_RECORD_BYTES, 0x2cu};
+    const uint32_t desc_bad[4] = {0x64u, 4u, FX_Z63_OGDUMP_RECORD_BYTES + 1u, 0x2du};
+    const uint32_t desc_bits[4] = {1u, 2u, 4u, 8u};
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        set32(RECORD_DESC + desc_cases[i], desc_bad[i]);
+        assert(fx_z63_opengate_dump_validate(&why) == 0u && (why & desc_bits[i]) != 0u);
+        assert(fx_z63_opengate_dump_header(header, (uint32_t)sizeof(header)) == 0u);
+        assert(fx_z63_opengate_dump_record_read(0u, buf, 4u) == 0u);
+        set32(RECORD_DESC + desc_cases[i], desc_orig[i]);
+        assert(fx_z63_opengate_dump_validate(&why) == 1u && why == 0u);
+    }
+    set32(RECORD_OBJECT + 0u, 0x47e81000u);
+    assert(fx_z63_opengate_dump_validate(&why) == 0u && (why & 16u) != 0u);
+    set32(RECORD_OBJECT + 0u, 0x47e80000u);
+    set32(RECORD_OBJECT + 0x10u, 0x120000u);
+    assert(fx_z63_opengate_dump_validate(&why) == 0u && (why & 32u) != 0u);
+    set32(RECORD_OBJECT + 0x10u, 0x140000u);
+    set32(RECORD_OBJECT + 0x14u, FX_Z63_OGDUMP_RECORD_BYTES - 1u);
+    assert(fx_z63_opengate_dump_validate(&why) == 0u && (why & 32u) != 0u);
+    set32(RECORD_OBJECT + 0x14u, FX_Z63_OGDUMP_RECORD_BYTES);
+    const uintptr_t obj_cases[] = {0x18u, 0x20u, 0x24u};
+    const uint32_t obj_bad[3] = {0u, 0x20000u, 2u};
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        uint32_t orig = i == 0u ? 1u : i == 1u ? 0x10000u : 1u;
+        set32(RECORD_OBJECT + obj_cases[i], obj_bad[i]);
+        assert(fx_z63_opengate_dump_validate(&why) == 0u && (why & 64u) != 0u);
+        set32(RECORD_OBJECT + obj_cases[i], orig);
+        assert(fx_z63_opengate_dump_validate(&why) == 1u && why == 0u);
+    }
+    set64(RECORD_PTR_VAR, UINT64_C(0x47E80004));
+    assert(fx_z63_opengate_dump_validate(&why) == 0u && (why & 128u) != 0u);
+    set64(RECORD_PTR_VAR, UINT64_C(0x47E80000));
+    host_record[0] = 0x17u;
+    assert(fx_z63_opengate_dump_validate(&why) == 0u && (why & 256u) != 0u);
+    host_record[0] = 0x16u;
+    fx_z63_opengate_host_record = 0;
+    assert(fx_z63_opengate_dump_validate(&why) == 0u && (why & 0x4000u) != 0u);
+    assert(fx_z63_opengate_dump_header(header, (uint32_t)sizeof(header)) == 0u);
+    fx_z63_opengate_host_record = host_record;
+    assert(fx_z63_opengate_dump_validate(&why) == 1u && why == 0u);
+    assert(fx_z63_opengate_dump_header(header, (uint32_t)sizeof(header)) ==
+           FX_Z63_OGDUMP_HEADER_BYTES);
+}
+
 int main(void) {
     stock_words = calloc(1u, SPAN_BYTES);
     assert(stock_words);
+    host_record = calloc(1u, FX_Z63_OGDUMP_RECORD_BYTES);
+    assert(host_record);
     fx_z63_opengate_host_base = (uintptr_t)stock_words;
+    fx_z63_opengate_host_record = host_record;
     struct { const char *name; void (*run)(void); } tests[] = {
         {"plan_record", test_plan_record},         {"nraw_header", test_nraw_header},
         {"frame_adapters", test_frame_adapters},   {"plan_kind_rule", test_plan_kind_rule},
@@ -1206,12 +1503,14 @@ int main(void) {
         {"nraw_opengate_replan_guard", test_nraw_opengate_replan_guard},
         {"prores_opengate", test_prores_opengate},
         {"opengate_diag", test_opengate_diag},
+        {"ogdump", test_ogdump},
         {"policy_lifecycle", test_policy_lifecycle}};
     for (uint32_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         current_test = (int)i;
         fprintf(stderr, "test %s\n", tests[i].name);
         tests[i].run();
     }
+    free(host_record);
     free(stock_words);
     return 0;
 }

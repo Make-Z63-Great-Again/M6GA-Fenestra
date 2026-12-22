@@ -55,6 +55,9 @@ extern uint32_t fx_z63_nvm_status(int) __attribute__((weak));
 #define DEBUG_DIAG_PATH FX_Z63_CONFIG_DIR "\\DIAG.TXT"
 /* 8.3 short name: the stock open path has no long-name alias on exFAT. */
 #define DEBUG_DIAG_TEMP_PATH FX_Z63_CONFIG_DIR "\\DIAG.NEW"
+#define DEBUG_OGDUMP_PATH FX_Z63_CONFIG_DIR "\\OGDUMP.BIN"
+#define DEBUG_OGDUMP_TEMP_PATH FX_Z63_CONFIG_DIR "\\OGDUMP.NEW"
+#define DEBUG_OGDUMP_CHUNK 2048u
 #define DEBUG_FLAG_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".FLG"
 #define DEBUG_FLAG_BAK_PATH FX_Z63_CONFIG_DIR "\\B_" FX_BOOT_FIRMWARE_TAG ".BAK"
 #define DEBUG_CARD_PREFIX FX_Z63_CONFIG_DIR "\\"
@@ -92,6 +95,12 @@ extern int fx_card_port_boot_aborted(void);
  * 4 write/close, 5 readback, 6 remove old, 7 rename. Kept in RAM so the
  * next store (or the bridge log) shows why an earlier one was lost. */
 static uint32_t debug_diag_step;
+static uint32_t debug_ogdump_step;
+static uint32_t debug_ogdump_gen;
+static uint32_t debug_ogdump_done_gen;
+static uint32_t debug_ogdump_bytes;
+static uint32_t debug_ogdump_fail_gen;
+static uint32_t debug_ogdump_retry_tick;
 
 static uint32_t diag_store_failed(FxZ63PortState *state, uint32_t step) {
     /* One log line per new failure so the ring is not flooded by retries. */
@@ -1279,6 +1288,14 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos, og.fix_sens);
         pos = diag_append_str(buf, cap, pos, ":");
         pos = diag_append_u32(buf, cap, pos, og.fix_dims);
+        pos = diag_append_str(buf, cap, pos, "\nogdump=");
+        pos = diag_append_u32(buf, cap, pos, debug_ogdump_gen);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, debug_ogdump_done_gen);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, debug_ogdump_step);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, debug_ogdump_bytes);
     }
     {
         extern uint32_t fx_z63_worker_heap_reserved(void) __attribute__((weak));
@@ -2007,6 +2024,149 @@ uint32_t fx_z63_diag_dump_now(FxZ63PortState *context) {
     FxZ63DebugDiagInfo out;
     memset(&out, 0, sizeof(out));
     return probe_diag_dump(context, 0u, &out);
+}
+
+/* Read-only Open Gate runtime export. Sampling stays in memory on the frame
+ * and recording paths; this writer only runs from the settings worker after
+ * APP_READY, while the camera is idle, under the card lock. It never writes
+ * any camera register, Flash, NOR or NVM. */
+void fx_z63_ogdump_tick(FxZ63PortState *state) {
+    if (!state || fx_card_port_boot_aborted() || !fx_card_port_card_mounted() ||
+        !atomic_load_explicit(&state->app_ready, memory_order_acquire))
+        return;
+    uint32_t gen = fx_z63_opengate_dump_generation();
+    if (!gen || gen == debug_ogdump_done_gen) return;
+    if (!fx_z63_opengate_dump_has_evidence()) return;
+    if (!fx_z63_opengate_dump_idle()) return;
+    uint32_t tick = atomic_load_explicit(&state->maintenance_ticks, memory_order_relaxed);
+    if (debug_ogdump_fail_gen == gen &&
+        (uint32_t)(tick - debug_ogdump_retry_tick) < 900u) return;
+    if (!lock(state)) {
+        debug_ogdump_step = 12u; /* card busy */
+        debug_ogdump_fail_gen = gen;
+        debug_ogdump_retry_tick = tick;
+        return;
+    }
+    uint32_t why = 0u;
+    if (fx_z63_opengate_dump_generation() != gen ||
+        !fx_z63_opengate_dump_has_evidence() ||
+        !fx_z63_opengate_dump_idle() ||
+        !fx_z63_opengate_dump_validate(&why)) {
+        debug_ogdump_step = 11u; /* state moved before export */
+        unlock(state);
+        return;
+    }
+    if (!fx_z63_opengate_dump_begin()) {
+        debug_ogdump_step = 3u; /* sampling lock busy */
+        debug_ogdump_fail_gen = gen;
+        debug_ogdump_retry_tick = tick;
+        unlock(state);
+        return;
+    }
+    _Alignas(8) uint8_t header[FX_Z63_OGDUMP_HEADER_BYTES];
+    uint8_t chunk[DEBUG_OGDUMP_CHUNK];
+    uint32_t step = 0u;
+    uint32_t total = 0u;
+    int32_t fd = -1;
+    uint32_t rc = 0u;
+    uint32_t written = 0u;
+    uint32_t closed = 0u;
+    if (fx_z63_opengate_dump_header(header, (uint32_t)sizeof(header)) !=
+        FX_Z63_OGDUMP_HEADER_BYTES) {
+        step = 4u;
+        goto done;
+    }
+    (void)fx_z63_journal_native_remove(DEBUG_OGDUMP_TEMP_PATH);
+    fd = fx_z63_journal_native_open(DEBUG_OGDUMP_TEMP_PATH, DEBUG_DIAG_OPEN_CREATE, 0u);
+    if (fd < 0) { step = 5u; goto done; }
+    written = 0u;
+    rc = fx_z63_journal_native_write(fd, header, (uint32_t)sizeof(header), &written, 0);
+    if (rc != 0u || written != (uint32_t)sizeof(header)) { step = 6u; goto close_fail; }
+    total += (uint32_t)sizeof(header);
+    for (uint32_t kind = 0u; kind < FX_Z63_OGDUMP_SNAPSHOT_COUNT; ++kind) {
+        for (uint32_t off = 0u; off < FX_Z63_OGDUMP_SNAPSHOT_BYTES;) {
+            uint32_t len = FX_Z63_OGDUMP_SNAPSHOT_BYTES - off;
+            if (len > DEBUG_OGDUMP_CHUNK) len = DEBUG_OGDUMP_CHUNK;
+            if (!fx_z63_opengate_dump_idle() || !fx_z63_opengate_dump_validate(&why)) {
+                step = 11u; goto close_fail;
+            }
+            if (fx_z63_opengate_dump_snapshot_read(kind, off, chunk, len) != len) {
+                step = 4u; goto close_fail;
+            }
+            written = 0u;
+            rc = fx_z63_journal_native_write(fd, chunk, len, &written, 0);
+            if (rc != 0u || written != len) { step = 6u; goto close_fail; }
+            off += len;
+            total += len;
+        }
+    }
+    for (uint32_t off = 0u; off < FX_Z63_OGDUMP_RECORD_BYTES;) {
+        uint32_t len = FX_Z63_OGDUMP_RECORD_BYTES - off;
+        if (len > DEBUG_OGDUMP_CHUNK) len = DEBUG_OGDUMP_CHUNK;
+        if (!fx_z63_opengate_dump_idle() || !fx_z63_opengate_dump_validate(&why)) {
+            step = 11u; goto close_fail;
+        }
+        if (fx_z63_opengate_dump_record_read(off, chunk, len) != len) {
+            step = 4u; goto close_fail;
+        }
+        written = 0u;
+        rc = fx_z63_journal_native_write(fd, chunk, len, &written, 0);
+        if (rc != 0u || written != len) { step = 6u; goto close_fail; }
+        off += len;
+        total += len;
+    }
+    closed = fx_card_boot_close(0, fd);
+    fd = -1;
+    if (closed != 0u) { step = 7u; goto done; }
+    /* Verify the exported header prefix from the card before replacing the
+     * previous file. A partial or mismatched file is discarded. */
+    fd = fx_card_boot_open(0, DEBUG_OGDUMP_TEMP_PATH, FX_TEXT_READ);
+    if (fd < 0) { step = 8u; goto done; }
+    {
+        uint32_t got = 0u;
+        rc = fx_card_boot_read_native(0, fd, chunk,
+                                      FX_Z63_OGDUMP_HEADER_BYTES, &got);
+        closed = fx_card_boot_close(0, fd);
+        fd = -1;
+        if (rc != 0u || closed != 0u || got != FX_Z63_OGDUMP_HEADER_BYTES ||
+            memcmp(chunk, header, FX_Z63_OGDUMP_HEADER_BYTES) != 0) {
+            step = 8u; goto done;
+        }
+    }
+    {
+        int old_exists = 0;
+        fd = fx_card_boot_open(0, DEBUG_OGDUMP_PATH, FX_TEXT_READ);
+        if (fd >= 0) {
+            (void)fx_card_boot_close(0, fd);
+            old_exists = 1;
+        }
+        if (old_exists && fx_z63_journal_native_remove(DEBUG_OGDUMP_PATH) != 0u) {
+            step = 9u; goto done;
+        }
+        rc = fx_z63_pixel_card_rename(DEBUG_OGDUMP_TEMP_PATH, DEBUG_OGDUMP_PATH);
+        if (rc != 0u && fx_z63_pixel_card_rename(DEBUG_OGDUMP_TEMP_PATH, DEBUG_OGDUMP_PATH) != 0u) {
+            step = 10u; goto done;
+        }
+    }
+    debug_ogdump_bytes = total;
+    debug_ogdump_step = 0u;
+    debug_ogdump_gen = gen;
+    debug_ogdump_done_gen = gen;
+    debug_ogdump_fail_gen = 0u;
+    fx_z63_opengate_dump_end();
+    unlock(state);
+    return;
+close_fail:
+    if (fd >= 0) (void)fx_card_boot_close(0, fd);
+    fd = -1;
+done:
+    if (fd >= 0) (void)fx_card_boot_close(0, fd);
+    (void)fx_z63_journal_native_remove(DEBUG_OGDUMP_TEMP_PATH);
+    debug_ogdump_step = step;
+    debug_ogdump_fail_gen = gen;
+    debug_ogdump_retry_tick = tick;
+    fx_z63_opengate_dump_end();
+    unlock(state);
 }
 
 static uint32_t probe_diag_read(void *context, uint32_t offset, uint32_t length,
