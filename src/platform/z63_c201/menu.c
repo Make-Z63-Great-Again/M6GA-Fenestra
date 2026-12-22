@@ -1410,8 +1410,30 @@ static void lut_list_refresh(FxZ63Menu *state) {
         state->lut_scanned_log = log;
 }
 
-void fx_z63_menu_install(FxZ63PortState *owner) {
+/* One install at a time: the settings worker and the Setup page getter can
+ * race before owner->menu is published. The full text bank is built once
+ * inside this section (no dynamic text_ensure table), so the lock also
+ * protects the shared menu state and font-root publication/rollback. */
+static _Atomic uint32_t s_menu_install_lock;
+static int menu_install_begin(FxZ63PortState *owner) {
     if (!owner || atomic_load_explicit(&owner->menu, memory_order_acquire))
+        return 0;
+    uint32_t expected = 0u;
+    if (!atomic_compare_exchange_strong_explicit(&s_menu_install_lock, &expected, 1u,
+            memory_order_acq_rel, memory_order_acquire))
+        return 0;
+    if (atomic_load_explicit(&owner->menu, memory_order_acquire)) {
+        atomic_store_explicit(&s_menu_install_lock, 0u, memory_order_release);
+        return 0;
+    }
+    return 1;
+}
+static void menu_install_end(void) {
+    atomic_store_explicit(&s_menu_install_lock, 0u, memory_order_release);
+}
+
+void fx_z63_menu_install(FxZ63PortState *owner) {
+    if (!menu_install_begin(owner))
         return;
     atomic_store_explicit(&owner->menu_install_subfail, 0u, memory_order_release);
     FxNativePage *page = setup();
@@ -1419,17 +1441,20 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     if ((page->identity >> 16) != SETUP_PAGE ||
         atomic_load_explicit(descriptor(), memory_order_acquire) != stock_addr) {
         menu_note_reason(owner, FX_Z63_MENU_ERR_SETUP_PAGE);
+        menu_install_end();
         return;
     }
     const FxNativeDescriptor *stock = (const FxNativeDescriptor *)stock_addr;
     if (!stock_descriptor_valid(stock)) {
         menu_note_reason(owner, FX_Z63_MENU_ERR_SETUP_DESC);
+        menu_install_end();
         return;
     }
     const FxNativeRow *rows = (const FxNativeRow *)stock->rows;
     const FxNativeEvent *navigation = stock_navigation();
     if (rows[DONOR_ROW].word[0] != 912u || navigation[55].event != 0x3f2u) {
         menu_note_reason(owner, FX_Z63_MENU_ERR_DONOR_ROW);
+        menu_install_end();
         return;
     }
     _Atomic uintptr_t *font_root = font_root_slot();
@@ -1546,6 +1571,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     }
     if (!fonts || !attributes || !attributes[1]) {
         menu_note_reason(owner, FX_Z63_MENU_ERR_FONTS);
+        menu_install_end();
         return;
     }
 
@@ -1555,6 +1581,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         : fx_card_boot_allocate(0, (uint32_t)sizeof(*state));
     if (!state) {
         menu_note_reason(owner, FX_Z63_MENU_ERR_ALLOC);
+        menu_install_end();
         return;
     }
     memset(state, 0, sizeof(*state));
@@ -1602,6 +1629,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                             (uintptr_t)handled, FENESTRA_PAGE) != FX_OK) {
         if (!used_reserved) fx_card_boot_release(0, state);
         menu_note_reason(owner, FX_Z63_MENU_ERR_MAIN_BUILD);
+        menu_install_end();
         return;
     }
     for (uint32_t i = 0u; i < 8u; ++i)
@@ -1616,6 +1644,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                              CAT_SYSTEM_TITLE_TEXT, Z63_CATEGORY_SYSTEM, callbacks)) {
         if (!used_reserved) fx_card_boot_release(0, state);
         menu_note_reason(owner, FX_Z63_MENU_ERR_CATEGORY_BUILD);
+        menu_install_end();
         return;
     }
     if (video && video_descriptor && video_rows && video_events) {
@@ -1852,6 +1881,7 @@ photo_done:
                                    ((const uint8_t *)attributes[1])[912], &bank) != FX_OK) {
         if (!used_reserved) fx_card_boot_release(0, state);
         menu_note_reason(owner, FX_Z63_MENU_ERR_TEXT_BANK);
+        menu_install_end();
         return;
     }
     uintptr_t empty = 0u;
@@ -1859,6 +1889,7 @@ photo_done:
         fx_card_boot_release(0, bank);
         if (!used_reserved) fx_card_boot_release(0, state);
         menu_note_reason(owner, FX_Z63_MENU_ERR_PUBLISH_MENU);
+        menu_install_end();
         return;
     }
     uintptr_t stock_font = (uintptr_t)fonts;
@@ -1869,6 +1900,7 @@ photo_done:
         atomic_store_explicit(&owner->menu, 0u, memory_order_release);
         if (!used_reserved) fx_card_boot_release(0, state);
         menu_note_reason(owner, FX_Z63_MENU_ERR_PUBLISH_FONTS);
+        menu_install_end();
         return;
     }
     if (atomic_compare_exchange_strong(attribute_root, &stock_attributes, (uintptr_t)bank->attributes)) {
@@ -1880,6 +1912,7 @@ photo_done:
                 menu_note_reason(owner, FX_Z63_MENU_OK);
                 if (fx_z63_item51_master(&owner->item51))
                     fx_z63_imenu_prepare(owner);
+                menu_install_end();
                 return;
             }
             atomic_store_explicit(&state->ready, 0u, memory_order_release);
@@ -1893,6 +1926,7 @@ photo_done:
     atomic_store_explicit(&owner->menu, 0u, memory_order_release);
     if (!used_reserved) fx_card_boot_release(0, state);
     menu_note_reason(owner, FX_Z63_MENU_ERR_PUBLISH_DESC);
+    menu_install_end();
 }
 
 static int custom_option_page(uint32_t page) {

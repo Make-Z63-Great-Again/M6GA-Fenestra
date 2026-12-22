@@ -274,29 +274,67 @@ FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) {
     s->image_leaf=0;
     return FX_OK;
 }
-FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
-    if(!s || !result || !budget || budget>100u)return FX_ARGUMENT;
+static FxResult arm_budget(FxZ63ModuleSession *s,uint64_t allowance_ms) {
+    if(!allowance_ms)allowance_ms=1u;
+    /* Deadlines are short (worker grace is 200 ms); cap so the frequency
+     * multiply below cannot overflow even with an unexpected caller value. */
+    if(allowance_ms>1000u)allowance_ms=1000u;
+    uint64_t frequency;__asm__ volatile("mrs %0,cntfrq_el0":"=r"(frequency));
+    if(!frequency || frequency>UINT32_MAX)return FX_CAPABILITY;
+    uint64_t ticks=frequency*allowance_ms/1000u;
+    if(!ticks)ticks=1u;
+    if(!s->exec.continuation[34])s->exec.active_ticks=0u;
+    if(ticks>UINT64_MAX-s->exec.active_ticks)ticks=UINT64_MAX-s->exec.active_ticks;
+    s->exec.active_limit=s->exec.active_ticks+ticks;
+    return FX_OK;
+}
+static int lease_live(const FxRuntime *r,FxLease lease) {
+    if(!lease.id || lease.generation!=r->generation)return 0;
+    for(uint32_t i=0u;i<FX_MAX_LEASES;++i)
+        if(r->leases[i].id==lease.id && r->leases[i].generation==lease.generation)return 1;
+    return 0;
+}
+static FxResult session_invoke_ex(FxZ63ModuleSession *s,uint32_t budget,uint64_t grace_deadline,
+                                  int has_grace,int *result) {
+    if(!s || !result || (!has_grace && (!budget || budget>100u)))return FX_ARGUMENT;
     *result=0;if(s->closed || s->busy || s->phase!=READY)return FX_STATE;
     if(!worker_stack(s))return fail(s,FX_CAPABILITY);
     const FxModuleServices *api=(const FxModuleServices *)s->api;
     if(api->abi!=FX_ABI || api->bytes<sizeof(*api) || api->bytes>4096u || api->context || api->log)return fail(s,FX_ARGUMENT);
-    uint64_t clock=now();if(clock==UINT64_MAX || clock>UINT64_MAX-budget)return fail(s,FX_CAPABILITY);
+    uint64_t clock=now();if(clock==UINT64_MAX || (!has_grace && clock>UINT64_MAX-budget))return fail(s,FX_CAPABILITY);
+    if(has_grace && clock>=grace_deadline)return FX_TIMEOUT;
     s->busy=1u;FxResult r=FX_OK;
+    int entered=0;
     if(!s->exec.continuation[34]) {
         r=fx_execution_resume(&s->stage.loader.runtime,clock);
-        if(r==FX_OK)r=fx_acquire(&s->stage.loader.runtime,s->stage.loader.runtime.generation,clock,&s->lease);
-        uint64_t frequency;__asm__ volatile("mrs %0,cntfrq_el0":"=r"(frequency));
-        if(!frequency || frequency>UINT32_MAX)r=FX_CAPABILITY;
-        s->exec.active_limit=frequency*budget/1000u;
-        if(!s->exec.active_limit)s->exec.active_limit=1u;
-        s->exec.active_ticks=0u;
+        if(r==FX_OK)
+            r=fx_acquire(&s->stage.loader.runtime,s->stage.loader.runtime.generation,clock,&s->lease);
+        if(r==FX_OK)r=arm_budget(s,has_grace?(grace_deadline>clock?grace_deadline-clock:1u):(uint64_t)budget);
+    } else if(has_grace) {
+        r=arm_budget(s,grace_deadline>clock?grace_deadline-clock:1u);
     }
     s->operation=1u;
-    if(r==FX_OK)r=fx_z63_exec_call(&s->exec,s->private_root,operation);
+    if(r==FX_OK) {entered=1;r=fx_z63_exec_call(&s->exec,s->private_root,operation);}
     if(r==FX_OK && s->exec.diagnostics.faults)r=FX_INTEGRITY;
     if(r==FX_OK)*result=s->module_result;
-    else if(r!=FX_INTERRUPTED)r=fail(s,r);
+    else if(has_grace && entered && r==FX_TIMEOUT && s->stage.loader.runtime.phase!=FX_PANIC) {
+        /* Grace deadline expired: treat a slow cooperative return as a clean
+         * stop. Release the lease only when no continuation remains; a live
+         * continuation keeps its invocation state retained until reboot. */
+        if(!s->exec.continuation[34] && lease_live(&s->stage.loader.runtime,s->lease)) {
+            uint64_t rel_clock=now();
+            FxResult cr=rel_clock==UINT64_MAX?FX_CAPABILITY:fx_release(&s->stage.loader.runtime,s->lease,rel_clock);
+            if(cr==FX_OK)cr=fx_execution_idle(&s->stage.loader.runtime,rel_clock);
+            if(cr!=FX_OK)r=fail(s,cr);
+        }
+    } else if(r!=FX_INTERRUPTED)r=fail(s,r);
     s->busy=0u;return r;
+}
+FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
+    return session_invoke_ex(s,budget,0u,0,result);
+}
+FxResult fx_z63_session_invoke_grace(FxZ63ModuleSession *s,uint64_t deadline_ms,int *result) {
+    return session_invoke_ex(s,0u,deadline_ms,1,result);
 }
 int fx_z63_session_pending(const FxZ63ModuleSession *s){return s && s->exec.continuation[34]!=0;}
 const uint8_t *fx_z63_session_package_digest(const FxZ63ModuleSession *s) {
