@@ -16,6 +16,7 @@
 #define FN3_STORE_LO 0xA00000000ULL
 
 static FxZ63SaveDiag s_fn3_save_diag;
+static _Atomic uint32_t s_fn3_boot_pending;
 
 const FxZ63SaveDiag *fx_z63_fn3_save_diag(void)
 {
@@ -40,8 +41,27 @@ void fx_z63_fn3_boot(FxZ63PortState *port)
 {
     if (!port || !fn3_allowed(port))
         return;
-    (void)fx_z63_callback_call(FX_Z63_CB_FN3, FX_Z63_CB_FN3_BOOT,
-                               0u, 0u, 3000u);
+    if (!fx_z63_callback_attached(FX_Z63_CB_FN3)) {
+        atomic_store_explicit(&s_fn3_boot_pending, 1u, memory_order_release);
+        return;
+    }
+    FxResult rc = fx_z63_callback_call(FX_Z63_CB_FN3, FX_Z63_CB_FN3_BOOT,
+                                        0u, 0u, 3000u);
+    if (rc == FX_CAPABILITY)
+        atomic_store_explicit(&s_fn3_boot_pending, 1u, memory_order_release);
+    else
+        atomic_store_explicit(&s_fn3_boot_pending, 0u, memory_order_release);
+}
+
+void fx_z63_fn3_boot_if_attached(FxZ63PortState *port)
+{
+    if (!port || !atomic_load_explicit(&s_fn3_boot_pending, memory_order_acquire))
+        return;
+    if (!fn3_allowed(port) || !fx_z63_callback_attached(FX_Z63_CB_FN3))
+        return;
+    /* fx_z63_callback_post returns > 0 sequence on enqueue, < 0 FxResult on error. */
+    if (fx_z63_callback_post(FX_Z63_CB_FN3, FX_Z63_CB_FN3_BOOT, 0u, 0u) > 0)
+        atomic_store_explicit(&s_fn3_boot_pending, 0u, memory_order_release);
 }
 
 void fx_z63_fn3_restore(FxZ63PortState *port)

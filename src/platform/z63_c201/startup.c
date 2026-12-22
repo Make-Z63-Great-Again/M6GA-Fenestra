@@ -13,6 +13,7 @@
 
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
+extern void fx_z63_fn3_boot_if_attached(FxZ63PortState *) __attribute__((weak));
 extern int fx_card_port_app_ready_seen(void) __attribute__((weak));
 extern void fx_z63_port_run_app_ready_once(FxZ63PortState *, uint32_t) __attribute__((weak));
 extern uint32_t fx_z63_port_take_late_app_ready(void) __attribute__((weak));
@@ -144,6 +145,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         write_boot_files(state);
     if (fx_z63_prores_service) fx_z63_prores_service(state);
     if (state) fx_z63_font_boot_if_attached(state);
+    if (state && fx_z63_fn3_boot_if_attached) fx_z63_fn3_boot_if_attached(state);
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     fx_z63_movie_trace_tick(state);
     if (fx_z63_debug_orphan_poll) fx_z63_debug_orphan_poll(state);
