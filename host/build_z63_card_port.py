@@ -202,6 +202,27 @@ PHOTO_LOG_FLAGS = (
     '--defsym=fx_z63_photo_log_stock_curve=0x41127250',
 )
 
+# Clean-room custom Log colour-matrix (M1), ProRes 422 colour keys, and
+# file-type menu label slots 0/1 (slots 2/3 stay in LOG_DISPLAY_ROUTES).
+LOG_PIPELINE_ROUTES = (
+    (0x4111C7A8, 0x9400016E, 1, 'fx_z63_log_m1_gate'),
+    (0x4111EA5C, 0x97FFF8C1, 1, 'fx_z63_log_m1_gate'),
+    (0x406F4EF0, 0x14000005, 0, 'fx_z63_log_prores_kc_gate'),
+    (0x406F54A8, 0x943D1846, 1, 'fx_z63_log_prores_copy_gate'),
+    (0x406F54B0, 0x14000033, 0, 'fx_z63_log_prores_next_gate'),
+    (0x40590294, 0x97F9D90D, 1, 'fx_z63_log_label_gate'),
+    (0x40590304, 0x97F9D8F1, 1, 'fx_z63_log_label_gate'),
+)
+LOG_PIPELINE_FLAGS = (
+    '--defsym=fx_z63_log_stock_m1=0x4111CD60',
+    '--defsym=fx_z63_log_stock_memcpy=0x4163B5C0',
+    '--defsym=fx_z63_log_stock_text_store=0x404066C8',
+    '--defsym=fx_z63_log_stock_nctg_tag=0x40707108',
+    '--defsym=fx_z63_log_stock_nctg_name=0x40707EA8',
+    '--defsym=fx_z63_log_prores_stock_kc=0x406F4F04',
+    '--defsym=fx_z63_log_prores_stock_next=0x406F557C',
+)
+
 # Card-slot task op-8 arm: the one BL 0x402E6474 every recorded byte goes
 # through. The gate only counts when the Fenestra master switch is On.
 # e-VR msg10 gyro hook. Keep the route gated until the Port is admitted.
@@ -854,6 +875,15 @@ def photo_log_routes(original):
     return routes
 
 
+def log_pipeline_routes(original):
+    routes = []
+    for site, before, link, target in LOG_PIPELINE_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 Log pipeline preimage differs at {site:#x}')
+        routes.append((site, before, link, target, False))
+    return routes
+
+
 def gyro_routes(original):
     code, routes = [], []
     for site, before, _link, gate_name in GYRO_ROUTES:
@@ -1146,6 +1176,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(PHOTO_SDR_FLAGS)
     routes.extend(photo_log_routes(original))
     flags.extend(PHOTO_LOG_FLAGS)
+    routes.extend(log_pipeline_routes(original))
+    flags.extend(LOG_PIPELINE_FLAGS)
     if h265_quality:
         routes.extend(h265_routes(original))
         flags.extend(H265_FLAGS)
@@ -1346,6 +1378,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/resources.c',
         'src/platform/z63_c201/task.c',
         'src/platform/z63_c201/assets/log_preload.c',
+        'src/platform/z63_c201/log_pipeline.c',
+        'src/platform/z63_c201/log_pipeline_routes.S',
         'src/platform/z63_c201/startup.c', 'src/platform/z63_c201/activation.c',
         'src/platform/z63_c201/boot_timing.c',
         'core/extension_gate/z63_extension_gate.c',

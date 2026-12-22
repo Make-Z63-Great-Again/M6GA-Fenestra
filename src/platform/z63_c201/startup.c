@@ -10,6 +10,7 @@
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "boot_timing.h"
 #include "save_diag.h"
+#include "log_pipeline.h"
 #include "fenestra_z63_sdk.h"
 
 /* Present only in the ProRes-enabled Port build. */
@@ -83,10 +84,14 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         extern void fx_z63_pc_diag_ex(uint32_t out[9]) __attribute__((weak));
         extern int z63_svc_video_color_diag(FxZ63VideoColorDiag *, uint32_t *, int32_t *, uint32_t *) __attribute__((weak));
         extern uint32_t z63_svc_video_color_ui_seq(void) __attribute__((weak));
+        extern uint32_t fx_z63_log_curve_hits(uint32_t) __attribute__((weak));
+        extern void fx_z63_log_pipeline_diag(FxZ63LogPipelineDiag *) __attribute__((weak));
         static uint64_t s_last_diag_sig, s_last_diag_ms;
         static uint32_t s_diag_30s_done;
         uint32_t m_ok = 0u, m_fail = 0u, m_last = 0u, m_lfail = 0u, m_use = 0u;
         uint32_t pv = 0u, fm = 0u, mc = 0u, vd_seq = 0u, vd_af = 0u, ui_seq = 0u;
+        uint32_t lc_hits = 0u;
+        FxZ63LogPipelineDiag lp = {0};
         int32_t vd_arc = 0;
         uint32_t pex[9] = {0};
         if (z63_menu2_reg_stats) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
@@ -94,6 +99,8 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         if (fx_z63_pc_diag_ex) fx_z63_pc_diag_ex(pex);
         if (z63_svc_video_color_diag) (void)z63_svc_video_color_diag(0, &vd_seq, &vd_arc, &vd_af);
         if (z63_svc_video_color_ui_seq) ui_seq = z63_svc_video_color_ui_seq();
+        if (fx_z63_log_curve_hits) lc_hits = fx_z63_log_curve_hits(1u) + fx_z63_log_curve_hits(2u);
+        if (fx_z63_log_pipeline_diag) fx_z63_log_pipeline_diag(&lp);
         uint64_t now = fx_card_boot_clock_ms(0);
         uint64_t sig = (uint64_t)atomic_load_explicit(&state->menu, memory_order_acquire) ^
             ((uint64_t)m_use << 1) ^ ((uint64_t)(m_ok + m_fail) << 7) ^
@@ -106,6 +113,8 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             ((uint64_t)pex[7] << 33) ^
             ((uint64_t)ui_seq << 31) ^ ((uint64_t)vd_seq << 43) ^
             ((uint64_t)vd_af << 51) ^
+            ((uint64_t)lc_hits << 13) ^
+            ((uint64_t)(lp.m1_applied + lp.nctg_name_hits + lp.prores_copy_hits + lp.prores_kc_hits) << 39) ^
             ((uint64_t)atomic_load_explicit(&state->nraw.last_bytes, memory_order_relaxed) << 5) ^
             ((uint64_t)atomic_load_explicit(&state->nraw.last_index, memory_order_relaxed) << 41) ^
             ((uint64_t)atomic_load_explicit(&state->h265.applied, memory_order_relaxed) << 49) ^
