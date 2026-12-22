@@ -490,9 +490,9 @@ static void test_catalog(void)
     }
     assert(pixel_shift);
     static const char *const visible_ids[] = {
-        "battery_guard", "cfgmenu", "compose", "false_color", "gyro_gcsv",
+        "cfgmenu", "false_color", "gyro_gcsv",
         "h265_quality", "ai_model_switch", "nraw_tier", "prores_ctrl",
-        "paired_hdr", "photo_presets", "r3d_ne", "raw_quality",
+        "r3d_ne", "raw_quality", "photo_presets",
         "video_color_lut", "zh_font", "raw_precapture", "wav_shutter",
         "item51.nlog_nr", "item51.log_type",
         "item51.view_assist", "desqueeze", "debug_bridge", "af_subject_overlay",
@@ -509,9 +509,22 @@ static void test_catalog(void)
         }
         assert(found);
     }
+    static const char *const hidden_ids[] = {
+        "battery_guard", "compose", "paired_hdr"
+    };
+    for (size_t k = 0u; k < sizeof(hidden_ids) / sizeof(hidden_ids[0]); ++k) {
+        int found = 0;
+        for (size_t i = 0u; i < count; ++i) {
+            if (strcmp(catalog[i].id, hidden_ids[k]) == 0) {
+                assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) != 0u);
+                assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
+                found = 1;
+            }
+        }
+        assert(found);
+    }
     static const char *const ready_off_ids[] = {
-        "battery_guard", "cfgmenu", "compose", "false_color", "gyro_gcsv",
-        "af_subject_overlay"
+        "cfgmenu", "false_color", "gyro_gcsv", "af_subject_overlay"
     };
     for (size_t k = 0u; k < sizeof(ready_off_ids) / sizeof(ready_off_ids[0]); ++k) {
         int found = 0;
@@ -537,8 +550,9 @@ static void test_catalog(void)
     }
     assert(photo_tools_default_off);
     const uint64_t all_catalog = (UINT64_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
-    assert(catalog_mask(0) == all_catalog);
-    assert(catalog_mask(1) == 0u);
+    const uint64_t hidden_catalog = UINT64_C(0x105); /* bits 0, 2, 8 */
+    assert(catalog_mask(0) == (all_catalog & ~hidden_catalog));
+    assert(catalog_mask(1) == hidden_catalog);
     assert(catalog[26].id_code == Z63_FEATURE_NRAW_OPENGATE);
     assert((catalog[26].flags & Z63_EXT_FLAG_HIDDEN) == 0u);
     assert((catalog[26].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);

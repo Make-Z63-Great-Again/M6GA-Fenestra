@@ -1676,7 +1676,7 @@ int main(void) {
     assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 3u);
     assert(category_row((FxNativeMenu *)photo_page, u"去雾") != 0xffffffffu);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
-    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 13u);
+    assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 12u);
     FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;
     uint32_t og_row = category_row(video_cat, u"N-RAW Open Gate");
     assert(og_row != 0xffffffffu);
@@ -1685,8 +1685,8 @@ int main(void) {
     assert(row_select_cb(video_cat, og_row)(0) == 1u);
     assert(!fx_z63_item51_opengate_available(&state1, 6u));
     assert(((FxNativeDescriptor *)(uintptr_t)focus_page->descriptor)->count == 2u);
-    /* Battery guard, config menu, developer mode, safe format, 2 stock rows. */
-    assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 6u);
+    /* Config menu, developer mode, safe format, 2 stock rows (battery guard hidden). */
+    assert(((FxNativeDescriptor *)(uintptr_t)system_page->descriptor)->count == 5u);
     assert(category_row((FxNativeMenu *)system_page, u"格卡保护") != 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"RAW 画质") == 0xffffffffu);
     assert(category_row((FxNativeMenu *)photo_page, u"像素位移合成") == 0xffffffffu);
@@ -1794,7 +1794,7 @@ int main(void) {
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     /* R3D NE, safe_format, dehaze and Open Gate add default-off visible rows. */
     /* One Developer Mode switch replaces the separate bridge and card write rows. */
-    assert(u16_eq(txt, u"状态: 已启用 11/24 已存0m"));
+    assert(u16_eq(txt, u"状态: 已启用 11/22 已存0m"));
     /* Dehaze policy lives in its WLM; the Port gate only tracks the switch. */
     assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                              Z63_FEATURE_DEHAZE, 1) == Z63_GATE_OK);
@@ -3351,16 +3351,16 @@ int main(void) {
 
         /* The row appears under its declared category, after the Port rows. */
         FxNativeMenu *sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
-        assert(sys_menu2->descriptor.count == 7u); /* 6 Port rows + 1 plugin row */
-        assert(category_row(sys_menu2, u"Demo switch: \u5173\u95ed") == 6u);
+        assert(sys_menu2->descriptor.count == 6u); /* 5 Port rows + 1 plugin row */
+        assert(category_row(sys_menu2, u"Demo switch: \u5173\u95ed") == 5u);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
         assert(u16_eq(txt, u"Demo switch: \u5173\u95ed"));
 
         /* Pressing it queues one event the plugin reads back over the wire. */
         sys_menu2->page.selected = 0u;
-        sys_menu2->page.tail = 6u;
-        assert(row_select_cb(sys_menu2, 6u)(0) == 1u);
-        assert(category_row(sys_menu2, u"Demo switch: \u5f00\u542f") == 6u);
+        sys_menu2->page.tail = 5u;
+        assert(row_select_cb(sys_menu2, 5u)(0) == 1u);
+        assert(category_row(sys_menu2, u"Demo switch: \u5f00\u542f") == 5u);
         memset(&req, 0, sizeof(req));
         req.operation = FX_RESOURCE_CALL;
         req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT;
@@ -3413,7 +3413,7 @@ int main(void) {
                category_row_text_is(txt, u"Demo status: idle"));
         /* 1 Fenestra + 50 stock + 1 Port catalog row that master-on revealed + 1 plugin row */
         assert(setup_desc->count == 53u);
-        assert(sys_menu2->descriptor.count == 7u); /* Setup row is not in the category */
+        assert(sys_menu2->descriptor.count == 6u); /* Setup row is not in the category */
 
         /* z63.gate resolves the string id to the v2 code and reads the row. */
         memset(&req, 0, sizeof(req));
@@ -3447,11 +3447,11 @@ int main(void) {
 
         /* Master off hides plugin rows; master on brings them back. */
         assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_OK);
-        assert(sys_menu2->descriptor.count == 6u);
+        assert(sys_menu2->descriptor.count == 5u);
         /* Only the plugin row leaves; the Port's own Setup row is master-independent. */
         assert(setup_desc->count == 52u);
         assert(fx_z63_fenestra_gate_set_master(&state1, 1) == Z63_GATE_OK);
-        assert(sys_menu2->descriptor.count == 7u);
+        assert(sys_menu2->descriptor.count == 6u);
         assert(setup_desc->count == 53u);
 
         /* Unregister: the row disappears and its text IDs answer empty. */
@@ -3462,7 +3462,7 @@ int main(void) {
         memcpy(req.data, &toggle_handle, 4u);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert(sys_menu2->descriptor.count == 6u);
+        assert(sys_menu2->descriptor.count == 5u);
         assert(category_row(sys_menu2, u"Demo switch") == 0xffffffffu);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
         assert(txt_bytes == 0u && txt[0] == 0u);
@@ -3485,7 +3485,7 @@ int main(void) {
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
         assert((uint32_t)rep.value[0] == toggle_handle);
-        assert(category_row(sys_menu2, u"Fresh row: \u5173\u95ed") == 6u);
+        assert(category_row(sys_menu2, u"Fresh row: \u5173\u95ed") == 5u);
         assert(category_row(sys_menu2, u"Demo switch") == 0xffffffffu);
 
         /* The EL0 side of the ABI: the SDK inline helpers must encode the
@@ -3529,7 +3529,7 @@ int main(void) {
             page_row[0] = category_row(sys_menu2, u"Sdk row one");
             page_row[1] = category_row(sys_menu2, u"Sdk row two");
             assert(page_row[0] != 0xffffffffu && page_row[1] != 0xffffffffu && page_row[0] != page_row[1]);
-            assert(sys_menu2->descriptor.count == 9u);
+            assert(sys_menu2->descriptor.count == 8u);
             /* Both rows resolve through gate LOOKUP to distinct codes. */
             uint32_t code[2] = {0u, 0u};
             for (uint32_t i = 0u; i < 2u; ++i) {
@@ -3600,7 +3600,7 @@ int main(void) {
             assert(fx_z63_menu_page(2u, 0x701du) == 0);
             sys_menu2 = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7017u);
             uint32_t page_row = category_row(sys_menu2, u"Demo page");
-            assert(page_row == 7u);
+            assert(page_row == 6u);
             sys_menu2->page.selected = 0u;
             sys_menu2->page.tail = page_row;
             assert(row_select_cb(sys_menu2, page_row)(0) == 1u);
@@ -3628,7 +3628,7 @@ int main(void) {
         /* Detach (or panic) releases every row the plugin declared. */
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
                                      menu_binding, &plugin, 5u, &cookie, 0, 0) == FX_OK);
-        assert(sys_menu2->descriptor.count == 6u);
+        assert(sys_menu2->descriptor.count == 5u);
         assert(setup_desc->count == 52u); /* the Port catalog row stays */
         assert(state1.menu2.slots[0].in_use == 0u && state1.menu2.slots[1].in_use == 0u);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);

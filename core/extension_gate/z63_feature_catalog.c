@@ -4,7 +4,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_BATTERY_GUARD, "battery_guard", 0,
         "setup.status.battery_guard", Z63_EXT_KIND_STATUS,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN,
         Z63_MENU_AREA_SETUP, 690u, 110, 0x4901u, 0x4a01u, 0x4b01u,
         Z63_CATEGORY_SYSTEM
     },
@@ -18,7 +18,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_COMPOSE, "compose", "camera.display.scene",
         "shooting.display.composition_guide", Z63_EXT_KIND_OVERLAY,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN,
         Z63_MENU_AREA_DISPLAY, 0u, 20, 0x4903u, 0x4a03u, 0x4b03u,
         Z63_CATEGORY_VIDEO
     },
@@ -60,7 +60,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_PAIRED_HDR, "paired_hdr", "camera.video.paired_exposure",
         "photo.shoot.exposure.paired_hdr", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN,
         Z63_MENU_AREA_PHOTO, 0u, 30, 0x4909u, 0x4a09u, 0x4b09u,
         Z63_CATEGORY_PHOTO
     },
