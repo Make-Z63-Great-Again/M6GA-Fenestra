@@ -1204,16 +1204,28 @@ static int sync_layouts(FxZ63Menu *state) {
     if (enable_lut)
         feature_mask |= FX_Z63_VIDEO_FEATURE_LUT3D;
     const int enable_bl = state->bl_installed && mon_row_slot != 0;
-    const uint32_t combined = feature_mask |
+    const uint32_t combined = (feature_mask |
                               (enable_va ? UINT32_C(0x100) : 0u) |
                               (enable_bl ? UINT32_C(0x200) : 0u) |
                               (enable_lut ? UINT32_C(0x400) : 0u) |
                               (nraw_slot ? ((nraw_slot->text_slot + 1u) << 12) : 0u) |
                               (h265_slot ? ((h265_slot->text_slot + 1u) << 18) : 0u) |
-                              (assist_slot ? ((assist_slot->text_slot + 1u) << 24) : 0u);
-    if (state->layout_mask == combined)
+                              (assist_slot ? ((assist_slot->text_slot + 1u) << 24) : 0u)) ^
+                              (tone_slot ? ((tone_slot->text_slot + 1u) << 27) : 0u);
+    if (state->layout_mask == combined) {
+#if defined(__aarch64__)
+        if (state->video_installed) {
+            video_sync_file_texts(state);
+            video_sync_tone_texts(state);
+        }
+#endif
         return 1;
+    }
     if (state->video_installed && state->stock_video_rows && state->stock_video_events) {
+#if defined(__aarch64__)
+        video_sync_file_texts(state);
+        video_sync_tone_texts(state);
+#endif
         FxZ63Menu2Text nraw_ids = {0}, h265_ids = {0};
         if (nraw_slot) z63_menu2_text_ids(nraw_slot, &nraw_ids);
         if (h265_slot) z63_menu2_text_ids(h265_slot, &h265_ids);
