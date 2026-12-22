@@ -140,7 +140,8 @@ enum {
     FX_Z63_VIDEO_COLOR_RESTORE=3u,
     FX_Z63_VIDEO_COLOR_STATUS=4u,
     FX_Z63_VIDEO_COLOR_UI_VIEW=5u,
-    FX_Z63_VIDEO_COLOR_UI_POLL=6u
+    FX_Z63_VIDEO_COLOR_UI_POLL=6u,
+    FX_Z63_VIDEO_COLOR_UI_DIAG=7u
 };
 enum {
     FX_Z63_VIDEO_COLOR_STATUS_COMMITTED=1u<<0,
@@ -196,6 +197,12 @@ typedef struct {
     char file_name[64];
 } FxZ63VideoColorView;
 typedef struct { uint32_t op,arg0,arg1,arg2; } FxZ63VideoColorCommand;
+typedef struct {
+    uint32_t step,err,retry,menu_state,menu_err,format_type,ready,flags;
+    char svc[16];
+} FxZ63VideoColorDiag;
+_Static_assert(sizeof(FxZ63VideoColorDiag)==48u,"Z63 video color diag ABI");
+_Static_assert(sizeof(FxZ63VideoColorDiag)<=FX_SERVICE_BYTES,"Z63 video color diag fits");
 _Static_assert(sizeof(FxZ63VideoColorCurve)==490u,"Z63 video color curve ABI");
 _Static_assert(sizeof(FxZ63VideoColorViewAssist)==296u,"Z63 video color view assist ABI");
 _Static_assert(sizeof(FxZ63VideoColorCommit)==24u,"Z63 video color commit ABI");
@@ -239,6 +246,12 @@ static inline FxResult fx_sdk_z63_video_color_ui_publish(FxSdkClient *c,
 static inline FxResult fx_sdk_z63_video_color_ui_poll(FxSdkClient *c,
     const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_UI_POLL,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_video_color_ui_diag(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63VideoColorDiag *diag) {
+    if(!diag)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_UI_DIAG,0u,
+                           diag,(uint32_t)sizeof(*diag));
 }
 static inline FxResult fx_sdk_z63_video_color_ui_take_command(FxServiceReply *reply,
     FxZ63VideoColorCommand *out) {
@@ -476,6 +489,9 @@ enum {
      * option index is the effective value). Row text comes from the Port's
      * own native text bank so the page stays pixel-identical to stock. */
     FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE,   /* camera Video tone page (0x117) */
+    FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST,/* camera Monitor view-assist slot (0x193) */
+    FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW,  /* camera Monitor extra slot (0x193) */
     FX_Z63_MENU_PLACE_COUNT
 };
 enum {
