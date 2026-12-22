@@ -52,6 +52,8 @@ static _Atomic uint32_t s_nctg_tag_hits;
 static _Atomic uint32_t s_nctg_name_hits;
 static _Atomic uint32_t s_label_hits;
 static _Atomic uint32_t s_nctg_installed;
+static _Atomic uint32_t s_trace_seq;
+static FxZ63LogTraceEntry s_trace_ring[FX_Z63_LOG_TRACE_SLOTS];
 
 static int16_t clamp_i16(int64_t v)
 {
@@ -277,6 +279,35 @@ void fx_z63_log_pipeline_diag(FxZ63LogPipelineDiag *out)
     out->nctg_installed = atomic_load_explicit(&s_nctg_installed, memory_order_relaxed);
 }
 
+void fx_z63_log_pipeline_trace(uint32_t op, uint32_t type,
+                               int32_t rc, uint32_t detail)
+{
+    uint32_t seq = atomic_fetch_add_explicit(&s_trace_seq, 1u,
+                                             memory_order_acq_rel) + 1u;
+    FxZ63LogTraceEntry *e = &s_trace_ring[(seq - 1u) % FX_Z63_LOG_TRACE_SLOTS];
+    e->seq = seq;
+    e->op = op;
+    e->type = type;
+    e->rc = rc;
+    e->detail = detail;
+}
+
+uint32_t fx_z63_log_pipeline_trace_seq(void)
+{
+    return atomic_load_explicit(&s_trace_seq, memory_order_acquire);
+}
+
+uint32_t fx_z63_log_pipeline_trace_copy(FxZ63LogTraceEntry out[FX_Z63_LOG_TRACE_SLOTS])
+{
+    if (!out) return 0u;
+    uint32_t seq = atomic_load_explicit(&s_trace_seq, memory_order_acquire);
+    uint32_t n = seq < FX_Z63_LOG_TRACE_SLOTS ? seq : FX_Z63_LOG_TRACE_SLOTS;
+    uint32_t start = seq - n;
+    for (uint32_t i = 0u; i < n; ++i)
+        out[i] = s_trace_ring[(start + i) % FX_Z63_LOG_TRACE_SLOTS];
+    return n;
+}
+
 void fx_z63_log_pipeline_reset_for_test(void)
 {
     atomic_store_explicit(&s_active_type, 0u, memory_order_release);
@@ -289,4 +320,12 @@ void fx_z63_log_pipeline_reset_for_test(void)
     atomic_store_explicit(&s_nctg_name_hits, 0u, memory_order_relaxed);
     atomic_store_explicit(&s_label_hits, 0u, memory_order_relaxed);
     atomic_store_explicit(&s_nctg_installed, 0u, memory_order_relaxed);
+    atomic_store_explicit(&s_trace_seq, 0u, memory_order_release);
+    for (uint32_t i = 0u; i < FX_Z63_LOG_TRACE_SLOTS; ++i) {
+        s_trace_ring[i].seq = 0u;
+        s_trace_ring[i].op = 0u;
+        s_trace_ring[i].type = 0u;
+        s_trace_ring[i].rc = 0;
+        s_trace_ring[i].detail = 0u;
+    }
 }

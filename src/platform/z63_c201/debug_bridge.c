@@ -18,6 +18,7 @@
 #include "raw_precapture.h"
 #include "z63_assets.h"
 #include "h265_log3g10.h"
+#include "z63_fw_addrs.h"
 #include "item51_runtime.h"
 #include "log_interlock.h"
 #include "view_assist_runtime.h"
@@ -1480,6 +1481,20 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos, pipe.nctg_installed);
         pos = diag_append_str(buf, cap, pos, " lbl=");
         pos = diag_append_u32(buf, cap, pos, pipe.label_hits);
+        FxZ63LogTraceEntry tr[FX_Z63_LOG_TRACE_SLOTS];
+        uint32_t tn = fx_z63_log_pipeline_trace_copy(tr);
+        pos = diag_append_str(buf, cap, pos, "\nlog_trace n=");
+        pos = diag_append_u32(buf, cap, pos, fx_z63_log_pipeline_trace_seq());
+        for (uint32_t i = 0u; i < tn; ++i) {
+            pos = diag_append_str(buf, cap, pos, i == 0u ? " " : ",");
+            pos = diag_append_u32(buf, cap, pos, tr[i].op);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, tr[i].type);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_i32(buf, cap, pos, tr[i].rc);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_hex32(buf, cap, pos, tr[i].detail);
+        }
     }
     pos = diag_append_str(buf, cap, pos, "\nlut_selected=");
     pos = diag_append_u32(buf, cap, pos,
@@ -1733,6 +1748,45 @@ static uint32_t diag_store_failed(FxZ63PortState *state, uint32_t step)
     }
     debug_diag_step = step;
     return FX_Z63_DEBUG_NOT_READY;
+}
+
+/* One-shot read-only dump of stock C2.01 229-point N-Log RAM tables after
+ * APP_READY (never before APP_READY, never writes firmware RAM). */
+uint32_t fx_z63_dump_nlog_table_once(FxZ63PortState *state)
+{
+    static uint32_t s_done;
+    if (s_done || !state || fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
+        return FX_Z63_DEBUG_NOT_READY;
+    if (!atomic_load_explicit(&state->app_ready, memory_order_acquire))
+        return FX_Z63_DEBUG_NOT_READY;
+#if defined(__aarch64__)
+    const uint64_t row0 = Z63_VA_LOG3G10_NLOG_ROW0;
+    const uint64_t row1 = Z63_VA_LOG3G10_NLG_ROW1;
+    if (!fx_card_boot_translation((uintptr_t)row0, 0u) ||
+        !fx_card_boot_translation((uintptr_t)(row0 + 1373u), 0u) ||
+        !fx_card_boot_translation((uintptr_t)row1, 0u) ||
+        !fx_card_boot_translation((uintptr_t)(row1 + 457u), 0u)) {
+        return FX_Z63_DEBUG_NOT_READY;
+    }
+    static uint8_t blob[8u + 1374u + 458u];
+    memcpy(blob, "NLTB0001", 8u);
+    memcpy(blob + 8u, (const void *)(uintptr_t)row0, 1374u);
+    memcpy(blob + 8u + 1374u, (const void *)(uintptr_t)row1, 458u);
+    const char *path = FX_Z63_CONFIG_DIR "\\NLOGTBL.BIN";
+    (void)fx_z63_journal_native_remove(path);
+    int32_t fd = fx_z63_journal_native_open(path, DEBUG_DIAG_OPEN_CREATE, 0u);
+    if (fd < 0) return FX_Z63_DEBUG_NOT_READY;
+    uint32_t written = 0u;
+    uint32_t rc = fx_z63_journal_native_write(fd, blob, (uint32_t)sizeof(blob), &written, 0);
+    uint32_t closed = fx_card_boot_close(0, fd);
+    if (rc != 0u || written != (uint32_t)sizeof(blob) || closed != 0u)
+        return FX_Z63_DEBUG_NOT_READY;
+    s_done = 1u;
+    return FX_OK;
+#else
+    s_done = 1u;
+    return FX_OK;
+#endif
 }
 
 uint32_t fx_z63_diag_dump_now(FxZ63PortState *state)

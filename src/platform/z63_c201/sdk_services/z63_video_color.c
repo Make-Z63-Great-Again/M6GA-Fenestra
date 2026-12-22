@@ -329,6 +329,7 @@ static FxResult color_commit(FxZ63PortState *port, const FxServiceRequest *q,
 
     FxResult result = apply_color_curve_locked(backend);
     if (result != FX_OK) {
+        fx_z63_log_pipeline_trace(1u, commit.log_type, (int32_t)result, 16u);
         if (rollback_log_snapshot(backend) != FX_OK) {
             s_committed = 1u;
             s_fault = 1u;
@@ -342,6 +343,7 @@ static FxResult color_commit(FxZ63PortState *port, const FxServiceRequest *q,
     result = z63_svc_tone_apply(tone_key, FX_Z63_VIDEO_COLOR_TONE_LOG,
                                 old_tone_generation, 1, &tone_generation);
     if (result != FX_OK) {
+        fx_z63_log_pipeline_trace(6u, commit.log_type, (int32_t)result, 17u);
         if (rollback_log_snapshot(backend) != FX_OK) {
             s_committed = 1u;
             s_fault = 1u;
@@ -374,6 +376,9 @@ static FxResult color_commit(FxZ63PortState *port, const FxServiceRequest *q,
                   observed_tone == FX_Z63_VIDEO_COLOR_TONE_LOG &&
                   observed_generation == tone_generation;
     if (!slots_ok || !tone_ok) {
+        fx_z63_log_pipeline_trace(5u, commit.log_type,
+                                  (int32_t)((slots_ok ? 0 : 1) | (tone_ok ? 0 : 2)),
+                                  18u);
         if (rollback_color_after_tone(port, tone_generation) != FX_OK)
             return FX_INTEGRITY;
         return FX_INTEGRITY;
@@ -384,6 +389,7 @@ static FxResult color_commit(FxZ63PortState *port, const FxServiceRequest *q,
     s_curve_staged = 0u;
     s_va_staged = 0u;
     fx_z63_log_pipeline_sync(commit.log_type);
+    fx_z63_log_pipeline_trace(1u, commit.log_type, 0, 20u);
     ++s_generation;
     a->value[0] = s_generation;
     a->value[1] = commit.log_type;

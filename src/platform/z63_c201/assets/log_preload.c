@@ -333,6 +333,15 @@ int z63_log_type_detect_io(const z63_mem_io_t *io)
     return (int)type;
 }
 
+extern void fx_z63_log_pipeline_trace(uint32_t op, uint32_t type,
+                                      int32_t rc, uint32_t detail) __attribute__((weak));
+
+static void log_trace(uint32_t op, uint32_t type, int32_t rc, uint32_t detail)
+{
+    if (fx_z63_log_pipeline_trace)
+        fx_z63_log_pipeline_trace(op, type, rc, detail);
+}
+
 static int apply_log_type_io(const z63_mem_io_t *io, uint32_t type,
                              const uint16_t *curve_override,
                              const char *name_override, int force)
@@ -346,24 +355,32 @@ static int apply_log_type_io(const z63_mem_io_t *io, uint32_t type,
     uint64_t active_base = 0u;
 
     if (!io || !io->read32 || !io->patch32 || !io->patch_block ||
-        type >= Z63_LOG_TYPE_COUNT)
+        type >= Z63_LOG_TYPE_COUNT) {
+        log_trace(4u, type, Z63_LOG3G10_ERR_PREIMAGE, 0x00010000u);
         return Z63_LOG3G10_ERR_PREIMAGE;
+    }
     fx_z63_log_curve_reset();
     int slot_state = inspect_log_slots(io, &active_type, &active_base);
-    if (slot_state < 0)
+    if (slot_state < 0) {
+        log_trace(4u, type, Z63_LOG3G10_ERR_PREIMAGE, 0x00020000u);
         return Z63_LOG3G10_ERR_PREIMAGE;
+    }
     if (type == Z63_LOG_TYPE_NLOG && slot_state == 0) {
         if (!force)
             return 0;
         if (io->writable &&
             (!io->writable(io->ctx, LOG3G10_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE) ||
-             !io->writable(io->ctx, SLOG3_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE)))
+             !io->writable(io->ctx, SLOG3_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE))) {
+            log_trace(4u, type, Z63_LOG3G10_ERR_MAPPING, 0x00030000u);
             return Z63_LOG3G10_ERR_MAPPING;
+        }
         int zero0 = z63_a64_zero_range(io, LOG3G10_CAVE_BASE,
                                        Z63_LOG3G10_CAVE_SIZE) == 0;
         int zero1 = z63_a64_zero_range(io, SLOG3_CAVE_BASE,
                                        Z63_LOG3G10_CAVE_SIZE) == 0;
-        return (zero0 && zero1) ? 0 : Z63_LOG3G10_ERR_IO;
+        int rc0 = (zero0 && zero1) ? 0 : Z63_LOG3G10_ERR_IO;
+        log_trace(rc0 ? 4u : 2u, type, rc0, 0x00040000u);
+        return rc0;
     }
     fill_log_type_slots(slots, slot_state ? active_base : LOG3G10_CAVE_BASE);
     if (type == Z63_LOG_TYPE_NLOG && slot_state == 0)
@@ -372,14 +389,20 @@ static int apply_log_type_io(const z63_mem_io_t *io, uint32_t type,
     if (io->writable) {
         if (type == Z63_LOG_TYPE_NLOG) {
             if (!io->writable(io->ctx, LOG3G10_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE) ||
-                !io->writable(io->ctx, SLOG3_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE))
+                !io->writable(io->ctx, SLOG3_CAVE_BASE, Z63_LOG3G10_CAVE_SIZE)) {
+                log_trace(4u, type, Z63_LOG3G10_ERR_MAPPING, 0x00050000u);
                 return Z63_LOG3G10_ERR_MAPPING;
+            }
         } else if (!io->writable(io->ctx, cave_for_type(type), Z63_LOG3G10_CAVE_SIZE)) {
+            log_trace(4u, type, Z63_LOG3G10_ERR_MAPPING,
+                      0x00060000u | (uint32_t)(cave_for_type(type) & 0xffffu));
             return Z63_LOG3G10_ERR_MAPPING;
         }
         for (uint32_t i = 0u; i < LOG3G10_SLOT_COUNT; i++) {
-            if (!io->writable(io->ctx, slots[i].va, 4u))
+            if (!io->writable(io->ctx, slots[i].va, 4u)) {
+                log_trace(4u, type, Z63_LOG3G10_ERR_MAPPING, 0x00070000u | i);
                 return Z63_LOG3G10_ERR_MAPPING;
+            }
         }
     }
 
@@ -398,43 +421,59 @@ static int apply_log_type_io(const z63_mem_io_t *io, uint32_t type,
         if (z63_a64_read_bytes(io, active_base, original_cave,
                                Z63_LOG3G10_CAVE_SIZE) != 0 ||
             z63_a64_read_bytes(io, other, other_cave,
-                               Z63_LOG3G10_CAVE_SIZE) != 0)
+                               Z63_LOG3G10_CAVE_SIZE) != 0) {
+            log_trace(4u, type, Z63_LOG3G10_ERR_PREIMAGE, 0x00080000u);
             return Z63_LOG3G10_ERR_PREIMAGE;
+        }
         fill_log_type_slots(slots, LOG3G10_CAVE_BASE);
         if (z63_a64_write_slots(io, slots, LOG3G10_SLOT_COUNT, 0) != 0) {
             (void)write_slot_words(io, slots, original_slots, LOG3G10_SLOT_COUNT);
+            log_trace(4u, type, Z63_LOG3G10_ERR_IO, 0x00090000u);
             return Z63_LOG3G10_ERR_IO;
         }
         int zero0 = z63_a64_zero_range(io, LOG3G10_CAVE_BASE,
                                        Z63_LOG3G10_CAVE_SIZE) == 0;
         int zero1 = z63_a64_zero_range(io, SLOG3_CAVE_BASE,
                                        Z63_LOG3G10_CAVE_SIZE) == 0;
-        if (zero0 && zero1)
+        if (zero0 && zero1) {
+            log_trace(2u, type, 0, 0x000a0000u | (uint32_t)(active_base & 0xffffu));
             return 0;
+        }
         int restore0 = write_cave_at(io, LOG3G10_CAVE_BASE,
                                      LOG3G10_CAVE_BASE == active_base ?
                                          original_cave : other_cave) == 0;
         int restore1 = write_cave_at(io, SLOG3_CAVE_BASE,
                                      SLOG3_CAVE_BASE == active_base ?
                                          original_cave : other_cave) == 0;
-        return (restore0 && restore1) ? Z63_LOG3G10_ERR_IO :
-                                        Z63_LOG3G10_ERR_ROLLBACK;
+        int rcr = (restore0 && restore1) ? Z63_LOG3G10_ERR_IO :
+                                           Z63_LOG3G10_ERR_ROLLBACK;
+        log_trace(4u, type, rcr, 0x000b0000u);
+        return rcr;
     }
 
     uint64_t target = cave_for_type(type);
     if (z63_a64_read_bytes(io, target, original_cave,
                            Z63_LOG3G10_CAVE_SIZE) != 0 ||
         build_log_type_cave(io, type, target, cave, curve_override,
-                            name_override) != 0)
+                            name_override) != 0) {
+        log_trace(4u, type, Z63_LOG3G10_ERR_PREIMAGE,
+                  0x000c0000u | (uint32_t)(target & 0xffffu));
         return Z63_LOG3G10_ERR_PREIMAGE;
+    }
     if (!cave_matches_at(io, target, cave) &&
         write_cave_at(io, target, cave) != 0) {
+        log_trace(7u, type, Z63_LOG3G10_ERR_IO,
+                  0x000d0000u | (uint32_t)(target & 0xffffu));
         return write_cave_at(io, target, original_cave) == 0
                    ? Z63_LOG3G10_ERR_IO : Z63_LOG3G10_ERR_ROLLBACK;
     }
     fill_log_type_slots(slots, target);
-    if (z63_a64_write_slots(io, slots, LOG3G10_SLOT_COUNT, 1) == 0)
+    if (z63_a64_write_slots(io, slots, LOG3G10_SLOT_COUNT, 1) == 0) {
+        log_trace(3u, type, 0, 0x000e0000u | (uint32_t)(target & 0xffffu));
         return 0;
+    }
+    log_trace(4u, type, Z63_LOG3G10_ERR_IO,
+              0x000f0000u | (uint32_t)(target & 0xffffu));
     if (write_slot_words(io, slots, original_slots, LOG3G10_SLOT_COUNT) != 0)
         return Z63_LOG3G10_ERR_ROLLBACK;
     (void)write_cave_at(io, target, original_cave);
