@@ -3,6 +3,7 @@
 
 #include "../port.h"
 #include "../save_diag.h"
+#include "z63_gate_ops.h"
 #include <stddef.h>
 
 /*

@@ -423,3 +423,44 @@ uint64_t z63_svc_view_assist_table(FxZ63PortState *port, uint32_t table)
         ? (uint64_t)(uintptr_t)&matrix_tables[4u * (type - 1u)]
         : (uint64_t)(uintptr_t)&curve_tables[4u * (type - 1u)];
 }
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+extern int fx_z63_view_assist_restore(FxZ63PortState *) __attribute__((weak));
+
+static int view_assist_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_ARM) {
+        uint32_t native = 0u;
+        if (fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY, &native) == 1u) {
+            atomic_store_explicit(&port->item51.view_assist,
+                                  native == 1u ? FX_Z63_VIEW_ASSIST_ON : FX_Z63_VIEW_ASSIST_OFF,
+                                  memory_order_release);
+            atomic_store_explicit(&port->item51.view_assist_selected, 1u,
+                                  memory_order_release);
+        }
+        atomic_fetch_or_explicit(&port->item51.allowed, FX_Z63_ITEM51_ALLOW_VIEW_ASSIST,
+                                 memory_order_release);
+        return 0;
+    }
+    if (op == Z63_GATE_OP_ROLLBACK) {
+        int restored = fx_z63_view_assist_restore ? fx_z63_view_assist_restore(port) : 0;
+        atomic_fetch_and_explicit(&port->item51.allowed, ~FX_Z63_ITEM51_ALLOW_VIEW_ASSIST,
+                                  memory_order_release);
+        atomic_store_explicit(&port->item51.view_assist, FX_Z63_VIEW_ASSIST_OFF,
+                              memory_order_release);
+        atomic_store_explicit(&port->item51.view_assist_selected, 0u, memory_order_release);
+        return restored < 0 ? -1 : 0;
+    }
+    if (op == Z63_GATE_OP_IS_ENABLED)
+        return port && (atomic_load_explicit(&port->item51.allowed, memory_order_acquire) &
+                        FX_Z63_ITEM51_ALLOW_VIEW_ASSIST) != 0u;
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(view_assist, {
+    .id_code = Z63_FEATURE_VIEW_ASSIST,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_IS_ENABLED,
+    .control = view_assist_gate_ctrl,
+});

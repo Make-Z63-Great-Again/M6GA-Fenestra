@@ -443,3 +443,19 @@ void *fx_z63_desq_pb_fit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     pb_cap(fitted, own);
     return result;
 }
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int desq_gate_ctrl(struct FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_desq_hook_reset(port);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(desqueeze, {
+    .id_code = Z63_FEATURE_DESQUEEZE,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
+    .control = desq_gate_ctrl,
+});

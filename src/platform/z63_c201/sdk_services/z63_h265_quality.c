@@ -349,3 +349,19 @@ FxResult fx_z63_h265_quality_resource(uint32_t op, FxPlatformOwner *owner, uint6
     h265_give(quality);
     return result;
 }
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+static int h265_gate_ctrl(struct FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_h265_hook_reset(port);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(h265_quality, {
+    .id_code = Z63_FEATURE_H265_QUALITY,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
+    .control = h265_gate_ctrl,
+});

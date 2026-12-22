@@ -1393,3 +1393,86 @@ int fx_z63_lut3d_record_sample_q16(FxZ63PortState *port,
         return 0;
     return fx_z63_lut3d_pipeline_sample_q16(port, r, g, b, out);
 }
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static void reset_lut3d_state(FxZ63PortState *port)
+{
+    atomic_store_explicit(&port->item51.lut3d_slot, FX_Z63_LUT3D_OFF,
+                          memory_order_release);
+    for (uint32_t log = 0u; log < FX_Z63_LOG_COUNT; log++)
+        atomic_store_explicit(&port->item51.lut3d_slots[log],
+                              FX_Z63_LUT3D_OFF, memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_kind_mask, 0u,
+                          memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_selected, 0u, memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_strength,
+                          FX_Z63_LUT3D_STRENGTH_DEFAULT, memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_route,
+                          FX_Z63_LUT3D_ROUTE_DEFAULT, memory_order_release);
+    atomic_store_explicit(&port->item51.lut3d_photo_log, 0u,
+                          memory_order_release);
+}
+
+static int log_type_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_ARM) {
+        atomic_fetch_or_explicit(&port->item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_TYPE,
+                                 memory_order_release);
+        return 0;
+    }
+    if (op == Z63_GATE_OP_ROLLBACK) {
+        int restored = fx_z63_item51_log_restore(port);
+        atomic_fetch_and_explicit(&port->item51.allowed, ~FX_Z63_ITEM51_ALLOW_LOG_TYPE,
+                                  memory_order_release);
+        atomic_store_explicit(&port->item51.log_type, FX_Z63_LOG_NLOG, memory_order_release);
+        atomic_store_explicit(&port->item51.log_type_selected, 0u, memory_order_release);
+        return restored < 0 ? -1 : 0;
+    }
+    if (op == Z63_GATE_OP_IS_ENABLED)
+        return port && (atomic_load_explicit(&port->item51.allowed, memory_order_acquire) &
+                        FX_Z63_ITEM51_ALLOW_LOG_TYPE) != 0u;
+    return 0;
+}
+
+static int lut3d_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_ARM) {
+        atomic_fetch_or_explicit(&port->item51.allowed, FX_Z63_ITEM51_ALLOW_LUT3D,
+                                 memory_order_release);
+        atomic_store_explicit(&port->lut_config_restored, 0u, memory_order_release);
+        return 0;
+    }
+    if (op == Z63_GATE_OP_ROLLBACK) {
+        int restored = fx_z63_lut3d_restore(port);
+        atomic_store_explicit(&port->lut_config_restored, 0u, memory_order_release);
+        atomic_fetch_and_explicit(&port->item51.allowed, ~FX_Z63_ITEM51_ALLOW_LUT3D,
+                                  memory_order_release);
+        reset_lut3d_state(port);
+        return restored < 0 ? -1 : 0;
+    }
+    if (op == Z63_GATE_OP_RESET) {
+        reset_lut3d_state(port);
+        atomic_store_explicit(&port->lut_config_restored, 0u, memory_order_release);
+        return 0;
+    }
+    if (op == Z63_GATE_OP_IS_ENABLED)
+        return port && (atomic_load_explicit(&port->item51.allowed, memory_order_acquire) &
+                        FX_Z63_ITEM51_ALLOW_LUT3D) != 0u;
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(log_type, {
+    .id_code = Z63_FEATURE_LOG_TYPE,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_IS_ENABLED,
+    .control = log_type_gate_ctrl,
+});
+
+Z63_GATE_REGISTER_FEATURE(lut3d, {
+    .id_code = Z63_FEATURE_3D_LUT,
+    .flags = Z63_GATE_FF_LUT_CONFIG_SYNC,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK |
+                Z63_GATE_HAS_RESET | Z63_GATE_HAS_IS_ENABLED,
+    .control = lut3d_gate_ctrl,
+});

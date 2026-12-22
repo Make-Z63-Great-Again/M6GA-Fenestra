@@ -12,7 +12,7 @@ class DebugStartupReadinessTests(unittest.TestCase):
         attach = port.split("FxResult fx_z63_card_port_attach(void)", 1)[1].split(
             "uint64_t fx_z63_card_port_dispatch", 1)[0]
         self.assertLess(attach.index("fx_z63_ptp_probe(state);"),
-                        attach.index("(void)fx_z63_fenestra_gate_boot(state);"))
+                        attach.index("(void)fx_z63_fenestra_gate_boot_defer_font(state);"))
         bridge = (ROOT / "src" / "platform" / "z63_c201" / "debug_bridge.c").read_text(
             encoding="utf-8")
         arm = bridge.split("int fx_z63_debug_arm(FxZ63PortState *state)", 1)[1].split(

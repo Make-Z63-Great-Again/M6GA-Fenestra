@@ -198,8 +198,6 @@ int fx_z63_item51_select_lut3d_kind(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_lut3d_photo_log(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_blacklevel(struct FxZ63PortState *, uint32_t);
 uint32_t fx_z63_item51_thermal_policy(const struct FxZ63PortState *);
-int fx_z63_item51_set_thermal_policy(struct FxZ63PortState *, uint32_t);
-int fx_z63_item51_cycle_thermal_policy(struct FxZ63PortState *);
 void fx_z63_item51_reset_thermal_policy(struct FxZ63PortState *);
 int fx_z63_item51_select_af_overlay(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_qualify_opengate_50p(struct FxZ63PortState *, int);

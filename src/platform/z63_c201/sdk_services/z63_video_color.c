@@ -1035,3 +1035,24 @@ uint32_t z63_svc_video_color_ui_seq(void)
 {
     return s_ui_sequence;
 }
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+extern int fx_z63_assets_log_rollback(FxZ63PortState *) __attribute__((weak));
+
+static int video_color_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    z63_svc_video_color_disable();
+    if (fx_z63_assets_log_rollback && fx_z63_assets_log_rollback(port) < 0)
+        return -1;
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(video_color_lut, {
+    .id_code = Z63_FEATURE_VIDEO_COLOR_LUT,
+    .flags = Z63_GATE_FF_ROLLBACK_ON_OFF,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK,
+    .control = video_color_gate_ctrl,
+});

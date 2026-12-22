@@ -717,3 +717,20 @@ void fx_z63_pc_strip_diag(uint32_t out[4]) {
     out[2] = atomic_load_explicit(&s_pc_strip_pay_lo, memory_order_relaxed);
     out[3] = atomic_load_explicit(&s_pc_strip_pay_hi, memory_order_relaxed);
 }
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+static int raw_precap_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    FxResult r = z63_svc_raw_precapture_clear(port);
+    if (op == Z63_GATE_OP_ROLLBACK && r != FX_OK)
+        return -1;
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(raw_precapture, {
+    .id_code = Z63_FEATURE_RAW_PRECAPTURE,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK,
+    .control = raw_precap_gate_ctrl,
+});

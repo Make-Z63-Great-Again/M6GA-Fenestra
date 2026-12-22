@@ -988,25 +988,20 @@ uint64_t fx_z63_photo_tools_routeb_af_route(uint64_t a0, uint64_t a1,
     wide_stage_mark(&port->photo, FX_Z63_WIDE_STAGE_AF);
     return result;
 }
-
-/* FX L packed 8-bit 4:2:2 wide crop. Mechanical copy of the published ROI;
- * returns the tight output height or zero for stock. */
-uint32_t fx_z63_photo_tools_crop_422(uint32_t area, const uint8_t *src,
-                                     uint64_t pitch, uint64_t capacity,
-                                     uint8_t *dst, uint64_t dst_capacity) {
-    const FxZ63PhotoToolsRouteB *r = fx_z63_photo_tools_routeb();
-    FxZ63PhotoRoiRect roi;
-    uint64_t y;
-    if (!r || !src || !dst || r->selector != area ||
-        r->roi_x != 0u || r->roi_w != FX_Z63_PHOTO_ROI_FX_L_W ||
-        pitch < (uint64_t)FX_Z63_PHOTO_ROI_FX_L_W * 2u ||
-        capacity < (uint64_t)FX_Z63_PHOTO_ROI_FX_L_H * pitch ||
-        dst_capacity < (uint64_t)r->roi_h * pitch)
-        return 0u;
-    roi.x = r->roi_x; roi.y = r->roi_y; roi.w = r->roi_w; roi.h = r->roi_h;
-    for (y = 0u; y < roi.h; ++y)
-        memcpy(dst + y * pitch, src + ((uint64_t)roi.y + y) * pitch,
-               (size_t)FX_Z63_PHOTO_ROI_FX_L_W * 2u);
-    return roi.h;
-}
 #endif
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int photo_tools_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_photo_tools_arm(port);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(photo_tools, {
+    .id_code = Z63_FEATURE_PHOTO_TOOLS,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
+    .control = photo_tools_gate_ctrl,
+});

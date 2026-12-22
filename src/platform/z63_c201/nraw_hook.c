@@ -534,3 +534,27 @@ uint64_t fx_z63_r3d_nraw_row_bps(uint32_t row_index, uint64_t stock_bps) {
     int64_t result = (int64_t)norm + scaled;
     return result > 0 ? (uint64_t)result : stock_bps;
 }
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int nraw_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_IS_ENABLED)
+        return port && atomic_load_explicit(&port->nraw.bound, memory_order_acquire) != 0u;
+    if (op == Z63_GATE_OP_ROLLBACK) {
+        atomic_store_explicit(&port->nraw.bound, 0u, memory_order_release);
+        atomic_store_explicit(&port->nraw.phase, FX_Z63_NRAW_IDLE, memory_order_release);
+    } else if (op == Z63_GATE_OP_RESET) {
+        atomic_store_explicit(&port->item51.nraw_tier, 3u, memory_order_release);
+    }
+    atomic_store_explicit(&port->nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    fx_z63_nraw_hook_reset(port);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(nraw_tier, {
+    .id_code = Z63_FEATURE_NRAW_TIER,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET | Z63_GATE_HAS_IS_ENABLED,
+    .control = nraw_gate_ctrl,
+});

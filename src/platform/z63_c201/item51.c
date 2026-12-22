@@ -292,20 +292,6 @@ uint32_t fx_z63_item51_thermal_policy(const FxZ63PortState *port) {
     return policy < FX_Z63_THERMAL_POLICY_COUNT ? policy : FX_Z63_THERMAL_POLICY_STOCK;
 }
 
-int fx_z63_item51_set_thermal_policy(FxZ63PortState *port, uint32_t policy) {
-    if (!port || !fx_z63_item51_master(&port->item51) ||
-        policy >= FX_Z63_THERMAL_POLICY_COUNT)
-        return 0;
-    atomic_store_explicit(&port->item51.thermal_policy, policy, memory_order_release);
-    return 1;
-}
-
-int fx_z63_item51_cycle_thermal_policy(FxZ63PortState *port) {
-    uint32_t current = fx_z63_item51_thermal_policy(port);
-    if (!port || !fx_z63_item51_master(&port->item51)) return 0;
-    return fx_z63_item51_set_thermal_policy(port, (current + 1u) % FX_Z63_THERMAL_POLICY_COUNT);
-}
-
 void fx_z63_item51_reset_thermal_policy(FxZ63PortState *port) {
     if (port)
         atomic_store_explicit(&port->item51.thermal_policy,
@@ -553,3 +539,33 @@ uint32_t fx_z63_item51_af_overlay(const FxZ63PortState *port) {
     uint32_t value = atomic_load_explicit(&port->item51.af_overlay, memory_order_acquire);
     return value <= 1u ? value : 0u;
 }
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int thermal_stop_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_item51_reset_thermal_policy(port);
+    return 0;
+}
+
+static int opengate_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_item51_clear_opengate(port);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(thermal_stop, {
+    .id_code = Z63_FEATURE_THERMAL_STOP,
+    .ops_mask = Z63_GATE_HAS_RESET,
+    .control = thermal_stop_gate_ctrl,
+});
+
+Z63_GATE_REGISTER_FEATURE(nraw_opengate, {
+    .id_code = Z63_FEATURE_NRAW_OPENGATE,
+    .flags = Z63_GATE_FF_BUSY_BLOCK_SET,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK,
+    .control = opengate_gate_ctrl,
+});

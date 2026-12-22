@@ -677,8 +677,40 @@ void fx_z63_startup_activate(FxZ63PortState *p) { (void)p; }
 void fx_z63_startup_settings_start(FxZ63PortState *p) { (void)p; }
 void fx_z63_startup_stop(FxZ63PortState *p) { (void)p; }
 FxResult fx_z63_boot_record_write(FxZ63PortState *p) { (void)p; return FX_OK; }
+#include "sdk_services/z63_gate_ops.h"
 void fx_z63_record_session_init(FxZ63RecordSession *r) { memset(r, 0, sizeof(*r)); }
+static int fixture_paired_hdr_gate_ctrl(FxZ63PortState *p, uint32_t op) {
+    if (op == Z63_GATE_OP_ROLLBACK) {
+        if (atomic_load_explicit(&p->record.phase, memory_order_acquire) == FX_Z63_RECORD_ARMED)
+            atomic_store_explicit(&p->record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
+        atomic_store_explicit(&p->record.bound, 0u, memory_order_release);
+    } else if (op == Z63_GATE_OP_RESET) {
+        p->record.cfg_lo = 0u;
+        p->record.cfg_hi = 0u;
+    }
+    return 0;
+}
+Z63_GATE_REGISTER_FEATURE(paired_hdr_stub, {
+    .id_code = Z63_FEATURE_PAIRED_HDR,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
+    .control = fixture_paired_hdr_gate_ctrl,
+});
 void fx_z63_nraw_init(FxZ63Nraw *n) { memset(n, 0, sizeof(*n)); }
+static int fixture_nraw_gate_ctrl(FxZ63PortState *p, uint32_t op) {
+    if (op == Z63_GATE_OP_ROLLBACK) {
+        atomic_store_explicit(&p->nraw.bound, 0u, memory_order_release);
+        atomic_store_explicit(&p->nraw.phase, FX_Z63_NRAW_IDLE, memory_order_release);
+    } else if (op == Z63_GATE_OP_RESET) {
+        atomic_store_explicit(&p->item51.nraw_tier, 3u, memory_order_release);
+    }
+    atomic_store_explicit(&p->nraw.tier, FX_Z63_NRAW_NONE, memory_order_release);
+    return 0;
+}
+Z63_GATE_REGISTER_FEATURE(nraw_tier_stub, {
+    .id_code = Z63_FEATURE_NRAW_TIER,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
+    .control = fixture_nraw_gate_ctrl,
+});
 void fx_z63_prores_master_off(FxZ63PortState *p) {
     ++g_prores_restore_calls;
     if (p) {
@@ -688,6 +720,16 @@ void fx_z63_prores_master_off(FxZ63PortState *p) {
         atomic_store_explicit(&p->prores_deferred, 0u, memory_order_release);
     }
 }
+static int fixture_prores_gate_ctrl(FxZ63PortState *p, uint32_t op) {
+    (void)op;
+    fx_z63_prores_master_off(p);
+    return 0;
+}
+Z63_GATE_REGISTER_FEATURE(prores_ctrl_stub, {
+    .id_code = Z63_FEATURE_PRO_RES_CTRL,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
+    .control = fixture_prores_gate_ctrl,
+});
 int fx_z63_prores_bridge_read(FxZ63PortState *p, uint32_t *v, uint32_t *r, uint32_t *w,
                               uint32_t movie) {
     (void)p;

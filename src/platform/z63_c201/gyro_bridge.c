@@ -643,3 +643,33 @@ FxResult fx_z63_gyro_resource(void *context, uint32_t op, const FxNamedBinding *
     reply->value[0] = fx_z63_pixel_card_rename(rename_request.from, rename_request.to);
     return FX_OK;
 }
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int gyro_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_ARM) {
+        fx_z63_gyro_set_enabled(port, 1);
+        if (atomic_load_explicit(&port->gyro.app_ready, memory_order_acquire) &&
+            fx_z63_gyro_route_set(port, 1) < 0) {
+            fx_z63_gyro_set_enabled(port, 0);
+            return -1;
+        }
+        return 0;
+    }
+    if (op == Z63_GATE_OP_ROLLBACK) {
+        fx_z63_gyro_set_enabled(port, 0);
+        (void)fx_z63_gyro_route_set(port, 0);
+        return 0;
+    }
+    if (op == Z63_GATE_OP_IS_ENABLED)
+        return port && atomic_load_explicit(&port->gyro.enabled, memory_order_acquire) != 0u;
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(gyro_gcsv, {
+    .id_code = Z63_FEATURE_GYRO_GCSV,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_IS_ENABLED,
+    .control = gyro_gate_ctrl,
+});

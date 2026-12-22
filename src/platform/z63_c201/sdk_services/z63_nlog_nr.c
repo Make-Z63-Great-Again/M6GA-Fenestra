@@ -158,3 +158,20 @@ int fx_z63_nlog_nr_apply(FxZ63PortState *port, uint32_t level)
     atomic_store_explicit(&s_request, level + 1u, memory_order_release);
     return 0;
 }
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+static int nlog_nr_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    FxResult r = z63_svc_nlog_nr_clear(port);
+    if (op == Z63_GATE_OP_ROLLBACK && r != FX_OK)
+        return -1;
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(nlog_nr, {
+    .id_code = Z63_FEATURE_NLOG_NR,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK,
+    .control = nlog_nr_gate_ctrl,
+});
