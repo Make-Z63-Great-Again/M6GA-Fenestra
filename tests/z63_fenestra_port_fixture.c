@@ -873,6 +873,7 @@ static uint32_t mock_log_read32(void *ctx, uint64_t va) {
     if (va == Z63_VA_LOG3G10_E4084_ENTRY)    return 0x12003C08u;
     if (va == Z63_VA_LOG3G10_E2BE8_ENTRY)    return 0x12003C08u;
     if (va == Z63_VA_LOG3G10_CURVE_ENTRY)    return 0xA9BD5FFEu;
+    if (va == Z63_VA_LOG3G10_RGB_COPY)       return 0x941450BCu;
     if (va == Z63_VA_LOG3G10_NLG_A_ENTRY)    return 0x941467C3u;
     if (va == Z63_VA_LOG3G10_NLG_B_ENTRY)    return 0x9414573Bu;
     if (va == Z63_VA_LOG3G10_COLR_LEN)        return 0xB40000E0u;
@@ -1433,7 +1434,7 @@ static void assert_diag_contains(const char *needle) {
     assert(bytes == 32u + 16u);
     assert(g_diag_cfg_present == 1 && g_diag_new_present == 0);
     assert(g_diag_live_write_opens == 0u);
-    char text[4097];
+    char text[8193];
     uint32_t offset = 0u;
     uint32_t total = 0u;
     for (;;) {

@@ -5,6 +5,7 @@
 #include "../log_interlock.h"
 #include "z63_log_curve.h"
 #include "z63_tone.h"
+#include "../log_pipeline.h"
 #include "fenestra_memory.h"
 
 #include <stdatomic.h>
@@ -147,6 +148,7 @@ static FxResult rollback_color_after_tone(FxZ63PortState *port,
         s_tone_applied = 0u;
         s_curve_staged = 0u;
         s_va_staged = 0u;
+        fx_z63_log_pipeline_sync(0u);
         if (s_generation != UINT32_MAX)
             ++s_generation;
     } else {
@@ -156,6 +158,7 @@ static FxResult rollback_color_after_tone(FxZ63PortState *port,
         z63_assets_backend_t *backend = fx_z63_assets_backend(port);
         if (backend)
             (void)z63_svc_log_curve_restore(&backend->log, Z63_LOG_TYPE_NLOG);
+        fx_z63_log_pipeline_sync(0u);
     }
     return overall;
 }
@@ -380,6 +383,7 @@ static FxResult color_commit(FxZ63PortState *port, const FxServiceRequest *q,
     s_fault = 0u;
     s_curve_staged = 0u;
     s_va_staged = 0u;
+    fx_z63_log_pipeline_sync(commit.log_type);
     ++s_generation;
     a->value[0] = s_generation;
     a->value[1] = commit.log_type;

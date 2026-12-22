@@ -108,6 +108,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_r3d_ne.c",
             "src/platform/z63_c201/debug_bridge.c",
             "src/platform/z63_c201/debug_primitives.c",
+            "src/platform/z63_c201/log_pipeline.c",
             "src/platform/z63_c201/debug_control.c",
             "src/platform/z63_c201/debug_state.c",
             "src/z63_debug_card_fs.c",

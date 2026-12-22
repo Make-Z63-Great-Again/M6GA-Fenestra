@@ -124,11 +124,12 @@ class Z63ServiceTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_view_assist.c",
             "src/platform/z63_c201/sdk_services/z63_tone.c",
             "src/platform/z63_c201/sdk_services/z63_video_color.c",
+            "src/platform/z63_c201/log_pipeline.c",
             "src/platform/z63_c201/sdk_services/z63_card_config.c",
             "src/sha256.c",
             "src/memory.c",
             "tests/z63_c1_services_fixture.c",
-        ])
+        ], ["-DFX_LOG_PIPELINE_HOST=1"])
 
     def test_sdk_services_menu_and_gate(self):
         self.build_and_run("z63-sdk-menu-gate-", [

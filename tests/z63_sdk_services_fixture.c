@@ -125,7 +125,7 @@ static void mock_log_reset(void)
      * EG image by test_z63_item51's slot-preimage assertion). */
     static const uint32_t k_stock_words[MOCK_SLOT_COUNT] = {
         0x7100091Fu, 0x9A890179u, 0x12003C08u, 0x7107D41Fu, 0x540000A1u,
-        0x12003C08u, 0x12003C08u, 0xA9BD5FFEu, 0x941467C3u, 0x9414573Bu,
+        0x12003C08u, 0x12003C08u, 0x941450BCu, 0x941467C3u, 0x9414573Bu,
         0xB40000E0u, 0xF81E0FFEu, 0xF2E0000Du
     };
     static const uint64_t k_slot_va[MOCK_SLOT_COUNT] = {
@@ -133,7 +133,7 @@ static void mock_log_reset(void)
         Z63_VA_LOG3G10_MAP_ENTRY,
         Z63_VA_LOG3G10_TPL_SITE + 0u, Z63_VA_LOG3G10_TPL_SITE + 4u,
         Z63_VA_LOG3G10_E4084_ENTRY, Z63_VA_LOG3G10_E2BE8_ENTRY,
-        Z63_VA_LOG3G10_CURVE_ENTRY,
+        Z63_VA_LOG3G10_RGB_COPY,
         Z63_VA_LOG3G10_NLG_A_ENTRY, Z63_VA_LOG3G10_NLG_B_ENTRY,
         Z63_VA_LOG3G10_COLR_LEN, Z63_VA_LOG3G10_COLR_PAY,
         Z63_VA_LOG3G10_GAMUT_ENTRY

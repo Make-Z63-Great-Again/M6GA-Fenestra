@@ -23,6 +23,7 @@
 #include "h265_log3g10.h"
 #include "item51_runtime.h"
 #include "log_interlock.h"
+#include "log_pipeline.h"
 #include "view_assist_runtime.h"
 #include "sdk_services/z63_video_color.h"
 #include "sdk_services/z63_menu_declare.h"
@@ -1259,13 +1260,11 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
             fx_z63_log_curve_hits(curve_type) : 0u;
         uint32_t copies = curve_type < Z63_LOG_TYPE_COUNT ?
             fx_z63_log_curve_copies(curve_type) : 0u;
-        uint32_t colr = curve_type < Z63_LOG_TYPE_COUNT ?
-            fx_z63_log_colr_payload_writes(curve_type) : 0u;
         uint32_t chain_ok = log_selected &&
             (log_type == FX_Z63_LOG_NLOG ? log_detect == 0 :
                 (log_detect == (int32_t)(log_type == FX_Z63_LOG_SLOG3 ? 1 : 2) &&
                  tone_write_ok && ui_curve_active && curve_type == log_type &&
-                 hits > 0u && copies > 0u && colr > 0u)) ? 1u : 0u;
+                 hits > 0u && copies > 0u)) ? 1u : 0u;
         pos = diag_append_str(buf, cap, pos, "log_type=");
         pos = diag_append_u32(buf, cap, pos, log_type);
         pos = diag_append_str(buf, cap, pos, "\nlog_selected=");
@@ -1314,10 +1313,32 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos, colr_len);
         pos = diag_append_str(buf, cap, pos, "\ncolr_hook_payload_writes=");
         pos = diag_append_u32(buf, cap, pos, colr_writes);
-        /* Policy field, not an observation: 0 = no custom gamut matrix. */
-        pos = diag_append_str(buf, cap, pos,
-            "\nlog_gamut=0\nlog_gamut_applied=0\nfile_color_tag=");
-        pos = diag_append_u32(buf, cap, pos, colr_writes ? 222u : 0u);
+        FxZ63LogPipelineDiag pipe = {0};
+        fx_z63_log_pipeline_diag(&pipe);
+        pos = diag_append_str(buf, cap, pos, "\nlog_gamut=");
+        pos = diag_append_u32(buf, cap, pos, pipe.gamut_id);
+        pos = diag_append_str(buf, cap, pos, "\nlog_gamut_applied=");
+        pos = diag_append_u32(buf, cap, pos, pipe.m1_applied ? 1u : 0u);
+        pos = diag_append_str(buf, cap, pos, "\nfile_color_tag=");
+        pos = diag_append_u32(buf, cap, pos,
+            (pipe.nctg_tag_hits || pipe.nctg_name_hits || pipe.prores_copy_hits ||
+             pipe.prores_kc_hits) ? pipe.active_type : (colr_writes ? 222u : 0u));
+        pos = diag_append_str(buf, cap, pos, "\nlog_pipe m1=");
+        pos = diag_append_u32(buf, cap, pos, pipe.m1_hits);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, pipe.m1_applied);
+        pos = diag_append_str(buf, cap, pos, " prores=");
+        pos = diag_append_u32(buf, cap, pos, pipe.prores_kc_hits);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, pipe.prores_copy_hits);
+        pos = diag_append_str(buf, cap, pos, " nctg=");
+        pos = diag_append_u32(buf, cap, pos, pipe.nctg_tag_hits);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, pipe.nctg_name_hits);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, pipe.nctg_installed);
+        pos = diag_append_str(buf, cap, pos, " lbl=");
+        pos = diag_append_u32(buf, cap, pos, pipe.label_hits);
     }
     pos = diag_append_str(buf, cap, pos, "\nlut_selected=");
     pos = diag_append_u32(buf, cap, pos,

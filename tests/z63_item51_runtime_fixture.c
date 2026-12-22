@@ -786,12 +786,12 @@ static void check_synthetic_lut_samples(const char *dir)
 
 static const uint64_t mock_slot_va[MOCK_SLOT_COUNT] = {
     0x410A248CULL, 0x410A2490ULL, 0x410A47A0ULL, 0x410A1BE4ULL, 0x410A1BE8ULL,
-    0x410A4084ULL, 0x410A2BE8ULL, 0x41127250ULL, 0x411216B4ULL, 0x411258D4ULL,
+    0x410A4084ULL, 0x410A2BE8ULL, 0x411272D0ULL, 0x411216B4ULL, 0x411258D4ULL,
     0x40CE95BCULL, 0x40CE9238ULL, 0x4111D12CULL,
 };
 static const uint32_t mock_slot_stock[MOCK_SLOT_COUNT] = {
     0x7100091FU, 0x9A890179U, 0x12003C08U, 0x7107D41FU, 0x540000A1U,
-    0x12003C08U, 0x12003C08U, 0xA9BD5FFEU, 0x941467C3U, 0x9414573BU,
+    0x12003C08U, 0x12003C08U, 0x941450BCU, 0x941467C3U, 0x9414573BU,
     0xB40000E0U, 0xF81E0FFEU, 0xF2E0000DU,
 };
 static uint32_t mock_slots[MOCK_SLOT_COUNT];
@@ -809,17 +809,31 @@ static uint32_t load_le32(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-/* Seventh-slot swap: both caller memcpys (slots 8/9) must branch into the
- * type's cave, whose NLG trampolines carry the stock N-Log row as the compare
- * literal and the cave curve table (+0x600) as the replacement literal. */
+/* Minimal 3-site bl-memcpy swap: slots 7/8/9 MUST use a64_bl (opcode
+ * top-6 bits 0x25, never a64_b 0x05) so x30 returns cleanly after each
+ * trampoline tail-branches to memcpy. Stock N-Log template/colr/probe stay
+ * untouched. */
 static void assert_seventh_slot(int cave_index, uint32_t type)
 {
     const uint8_t *cave = mock_cave[cave_index];
+    const uint64_t base = cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0;
+    /* slot 7 (0x411272D0) = BL into +0x180 */
+    assert((mock_slots[7u] >> 26) == 0x25u);
+    assert(mock_slots[7u] == a64_bl(mock_slot_va[7u], base + 0x180u));
+    {
+        uint64_t lit_row0 = 0u, lit_tbl0 = 0u;
+        for (uint32_t j = 0u; j < 8u; j++) {
+            lit_row0 |= (uint64_t)cave[0x180u + 0x40u + j] << (8u * j);
+            lit_tbl0 |= (uint64_t)cave[0x180u + 0x48u + j] << (8u * j);
+        }
+        assert(lit_row0 == 0xA029E93CCULL);
+        assert(lit_tbl0 == base + 0x600u);
+    }
     for (uint32_t i = 0u; i < 2u; i++) {
         const uint32_t off = 0x280u + i * 0x40u;
-        const uint64_t base = cave_index ? MOCK_CAVE_1 : MOCK_CAVE_0;
-        /* slot 8/9 = B into this cave's trampoline */
-        assert(mock_slots[8u + i] == a64_b(mock_slot_va[8u + i], base + off));
+        /* slot 8/9 = BL into this cave's trampoline */
+        assert((mock_slots[8u + i] >> 26) == 0x25u);
+        assert(mock_slots[8u + i] == a64_bl(mock_slot_va[8u + i], base + off));
         /* ldr x16, =NLG_ROW1 ; cmp x1, x16 ; b.ne memcpy ; ldr x1, =tbl ; b memcpy */
         uint64_t lit_row = 0u, lit_tbl = 0u;
         for (uint32_t j = 0u; j < 8u; j++) {
@@ -1036,9 +1050,12 @@ static void assert_gamut_probe(int cave_index)
     for (uint32_t i = 0u; i < sizeof(mock_tbl); i++) after = after * 31u + mock_tbl[i];
     for (uint32_t i = 0u; i < sizeof(mock_cfg); i++) after = after * 31u + mock_cfg[i];
     assert(before == after);
-    for (uint32_t i = 0u; i < 12u; i++)
-        assert(mock_slots[i] != mock_slot_stock[i]);
-    assert(mock_slots[12u] == mock_slot_stock[12u]);
+    for (uint32_t i = 0u; i < MOCK_SLOT_COUNT; i++) {
+        if (i >= 7u && i <= 9u)
+            assert(mock_slots[i] != mock_slot_stock[i]);
+        else
+            assert(mock_slots[i] == mock_slot_stock[i]);
+    }
 }
 
 /* Slot-10 trampoline equivalence: run stock 0x4111D12C and the cave trampoline
@@ -1326,7 +1343,7 @@ static void check_va_four_modes(void)
                                            16384u, rgb) == 0);
     assert(fx_z63_lut3d_record_sample_q16(&host_port, 16384u, 16384u,
                                           16384u, rgb) == 0);
-    assert(mock_slots[0] == mock_slot_stock[0]);
+    assert(mock_slots[7] == mock_slot_stock[7]);
 
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_MONITOR) == 0);
     assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
@@ -1335,7 +1352,7 @@ static void check_va_four_modes(void)
                                            16384u, rgb) == 1);
     assert(fx_z63_lut3d_record_sample_q16(&host_port, 16384u, 16384u,
                                           16384u, rgb) == 0);
-    assert(mock_slots[0] == mock_slot_stock[0]);
+    assert(mock_slots[7] == mock_slot_stock[7]);
 
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_BURN) == 0);
     assert(settings[1] == FX_Z63_VIEW_ASSIST_OFF);
@@ -1344,7 +1361,7 @@ static void check_va_four_modes(void)
                                            16384u, rgb) == 0);
     assert(fx_z63_lut3d_record_sample_q16(&host_port, 16384u, 16384u,
                                           16384u, rgb) == 1);
-    assert(mock_slots[0] != mock_slot_stock[0]);
+    assert(mock_slots[7] != mock_slot_stock[7]);
 
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_BOTH) == 0);
     assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
@@ -1353,7 +1370,7 @@ static void check_va_four_modes(void)
                                            16384u, rgb) == 1);
     assert(fx_z63_lut3d_record_sample_q16(&host_port, 16384u, 16384u,
                                           16384u, rgb) == 1);
-    assert(mock_slots[0] != mock_slot_stock[0]);
+    assert(mock_slots[7] != mock_slot_stock[7]);
     assert(fx_z63_view_assist_lut_restore(&host_port) == 0);
     settings[1] = FX_Z63_VIEW_ASSIST_ON;
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_MONITOR) == 0);
@@ -1529,7 +1546,7 @@ int main(void)
     reset_va_cache();
     uint32_t saved_slots[MOCK_SLOT_COUNT];
     memcpy(saved_slots, mock_slots, sizeof(saved_slots));
-    mock_slots[3] ^= 0xFFFFFFFFu;
+    mock_slots[7] ^= 0xFFFFFFFFu;
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
     assert(fx_z63_item51_log_type(&host_port, &value) == 1 &&
            value == FX_Z63_LOG_LOG3G10);
@@ -1541,7 +1558,7 @@ int main(void)
     uint16_t custom_curve[229];
     memcpy(custom_curve, fx_z63_slog3_curve, sizeof(custom_curve));
     custom_curve[0] ^= 1u;
-    mock_slot_write_drop_va = mock_slot_va[0];
+    mock_slot_write_drop_va = mock_slot_va[7];
     assert(z63_log_type_apply_custom_curve_io(&mock_backend.log, custom_curve) ==
            Z63_LOG3G10_ERR_IO);
     mock_slot_write_drop_va = 0u;
@@ -1552,7 +1569,7 @@ int main(void)
     for (uint32_t c = 0u; c < 2u; c++)
         for (uint32_t j = 0u; j < MOCK_CAVE_SIZE; j++)
             assert(mock_cave[c][j] == saved_caves[c][j]);
-    mock_slot_write_drop_va = mock_slot_va[0];
+    mock_slot_write_drop_va = mock_slot_va[7];
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
     mock_slot_write_drop_va = 0u;
     assert(fx_z63_item51_log_type(&host_port, &value) == 1 &&
@@ -1882,7 +1899,7 @@ int main(void)
     fx_test_z63_va_cache_byte = 0u;
     assert(fx_z63_lut3d_apply(&host_port, 0u) == 0);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
-    assert(mock_slots[0] != mock_slot_stock[0]);
+    assert(mock_slots[7] != mock_slot_stock[7]);
     assert(mock_cave[1][0x600u + 2u * 100u] != 0u);
     assert(z63_log_type_detect_io(&mock_backend.log) == -1);
     uint32_t lut_slot = FX_Z63_LUT3D_OFF;
@@ -1916,7 +1933,7 @@ int main(void)
     fx_test_z63_va_cache_byte = 0u;
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_LUT3D_ROUTE_DUAL) == 0);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
-    assert(mock_slots[0] != mock_slot_stock[0]);
+    assert(mock_slots[7] != mock_slot_stock[7]);
     assert(mock_cave[1][0x600u + 2u * 100u] != 0u);
     uint32_t strength_value = 0u;
     fx_test_z63_va_cache_byte = 0u;
@@ -2563,7 +2580,7 @@ int main(void)
         reset_mock_log();
         assert(fx_z63_lut3d_scan(&host_port) == 2);
         assert(fx_z63_lut3d_apply(&host_port, 0u) == 0);
-        assert(fx_z63_lut3d_active() && mock_slots[0] != mock_slot_stock[0]);
+        assert(fx_z63_lut3d_active() && mock_slots[7] != mock_slot_stock[7]);
         assert(z63_log_type_detect_io(&mock_backend.log) == -1);
         uint16_t lut_curve[229];
         assert(fx_z63_lut3d_resample_curve229_q15(FX_Z63_LUT3D_STRENGTH_100, lut_curve));
