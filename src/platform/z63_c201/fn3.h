@@ -7,7 +7,6 @@
 #include "save_diag.h"
 
 void fx_z63_fn3_boot(FxZ63PortState *port);
-void fx_z63_fn3_restore(FxZ63PortState *port);
 const FxZ63SaveDiag *fx_z63_fn3_save_diag(void);
 
 #endif
