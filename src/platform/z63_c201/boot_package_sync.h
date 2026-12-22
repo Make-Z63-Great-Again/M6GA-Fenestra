@@ -21,6 +21,12 @@
  * Coalesces rapid menu toggles with a debounce window before rebuilding. */
 void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *port);
 
+/* The same, after a plugin file itself was replaced: the selection and the file
+ * count may be unchanged, so the package is rebuilt and compared by content. */
+void fx_z63_boot_pkg_sync_refresh(const FxZ63PortState *port);
+/* 1 while a change still waits to be written and a write can still happen. */
+int fx_z63_boot_pkg_sync_waiting(void);
+
 /* Polled periodically from fx_z63_startup_maintenance (settings_worker). */
 void fx_z63_boot_pkg_sync_poll(FxZ63PortState *port);
 

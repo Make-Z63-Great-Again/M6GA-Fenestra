@@ -1387,7 +1387,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'exec_context.c', 'private_call.S', 'user_call.S'))
     sources = (source, 'src/card_boot_native.c', 'src/card_port_install.c',
         'src/boot_package.c',
-        'src/platform/z63_c201/port.c', 'src/platform/z63_c201/hot_resume.c', 'src/platform/z63_c201/menu.c', 'src/platform/z63_c201/catalog.c',
+        'src/platform/z63_c201/port.c', 'src/platform/z63_c201/hot_resume.c', 'src/platform/z63_c201/hot_load.c', 'src/platform/z63_c201/menu.c', 'src/platform/z63_c201/catalog.c',
         'src/platform/z63_c201/boot_package_cache.c',
         'src/platform/z63_c201/boot_package_sync.c',
         'src/platform/z63_c201/sdk.c', 'src/platform/z63_c201/video_controls.c',
@@ -1513,7 +1513,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     iat_objects = compile_pie_sources(out, 'iat', (iat_source,), timeout=timeout)
     elf, pie, table = link_pie(
         out, 'port', (*port_objects, *iat_objects), 'fx_card_port_install',
-        flags=(*link_flags, *worker_flags, '--undefined=fx_z63_gyro_debug_snapshot',
+        flags=(*link_flags, *worker_flags, '--undefined=fx_z63_gyro_debug_snapshot', '--undefined=fx_z63_hot_snapshot',
                '--undefined=fx_core_import_hashes', '--undefined=fx_core_iat'),
         tail_rx='__fx_z63_exec_end = ALIGN(., 4096);',
         # Survives a cancelled power-off; everything after the mark is reset.

@@ -23,6 +23,22 @@ int fx_z63_catalog_needs_dir_verify(void);
 FxResult fx_z63_catalog_verify_deferred(FxZ63BootPkgHolder *holder,
                                         FxModuleInventory *fallback_out,
                                         int *matched_out);
+/* Runtime plugin replacement (hot_load.c). Settings worker only. */
+typedef struct {
+    char id[FX_MODULE_ID_BYTES];
+    char file[FX_MODULE_FILE_BYTES];
+    uint32_t bytes;
+} FxZ63CatalogFile;
+/* The enabled .wlm files on the card now; names that occur twice are left out. */
+FxResult fx_z63_catalog_list(FxZ63CatalogFile *out, uint32_t capacity, uint32_t *count);
+/* Reads one whole package into RAM and checks header, target, capabilities and
+ * the embedded SHA-256. *out holds the bytes, *entry what starts them. */
+FxResult fx_z63_catalog_read(const FxZ63CatalogFile *, FxDiscoveredModule *entry, FxZ63BootPkgHolder **out);
+/* The same package from BOOTPKG.BIN or BOOTPKG.BAK, found by its digest: the
+ * copy that is running, after its own file was replaced. FX_EMPTY if neither
+ * package has it. */
+FxResult fx_z63_catalog_read_kept(const char *id, const uint8_t digest[32], uint32_t bytes,
+                                  FxZ63BootPkgHolder **out);
 /* 1 once discovery confirmed plugins live in FX_Z63_PLUGIN_FALLBACK_DIR. */
 int fx_z63_catalog_uses_fallback(void);
 /* 1 once discovery resolved either the primary or fallback directory. */

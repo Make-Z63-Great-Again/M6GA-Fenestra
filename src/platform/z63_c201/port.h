@@ -373,6 +373,11 @@ void fx_z63_startup_poll_deferred(FxZ63PortState *);
 uint32_t fx_z63_port_ready_mask(FxZ63PortState *);
 uint32_t fx_z63_stock_menu_ready_mask(void);
 void fx_z63_startup_stop(FxZ63PortState *);
+/* state->workers has this many places; the free ones are for plugins loaded later. */
+uint32_t fx_z63_startup_worker_capacity(void);
+/* Rewrites one plugin's line in the boot record (hot_load.c). */
+void fx_z63_startup_record(FxZ63PortState *, uint32_t index, const char *name, uint32_t stage, FxResult result,
+                           uint32_t phase, uint64_t began, const FxZ63PluginFail *fail);
 int fx_z63_assets_font_boot(FxZ63PortState *);
 int fx_z63_assets_font_restore(FxZ63PortState *);
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);

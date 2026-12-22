@@ -42,6 +42,16 @@ FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *,uint32_t owner,uint3
                                  uint32_t pkg_bytes,const uint8_t pkg_sha256[32],
                                  FxZ63ModuleWorker **out,FxZ63PluginFail *fail);
 void fx_z63_worker_request_stop(FxZ63ModuleWorker *);
+/* Settings worker only. Gives a stopped plugin's memory back to the heap; its
+ * thread and record stay for the next plugin. FX_BUSY: call again later.
+ * FX_STATE: a provider did not let go, so the memory stays until a restart.
+ * After FX_OK the pointer names no plugin and must be dropped. */
+FxResult fx_z63_worker_unload(FxZ63ModuleWorker *);
+/* Before the stop: sets aside what the unload needs, so that it cannot fail for
+ * lack of memory once the plugin is down. FX_STATE: this one cannot be unloaded. */
+FxResult fx_z63_worker_unload_prepare(FxZ63ModuleWorker *);
+/* What was started; digest is the SHA-256 of the whole package file. */
+const FxDiscoveredModule *fx_z63_worker_entry(const FxZ63ModuleWorker *);
 uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *);
 /* Result recorded by finish(); meaningful once the phase is FAULT/STOPPED. */
 FxResult fx_z63_worker_result(const FxZ63ModuleWorker *);

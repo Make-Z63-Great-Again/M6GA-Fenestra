@@ -690,6 +690,25 @@ int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *port, uint32_t id
     return z63_fenestra_adapter_feature_enabled(&port->fenestra_adapter, id_code);
 }
 
+void fx_z63_fenestra_gate_module(FxZ63PortState *port, uint32_t id_code, int present)
+{
+    static uint64_t undone;
+    const uint64_t bit = feature_bit(id_code);
+    size_t count = 0u;
+    const z63_extension_desc_t *catalog = z63_feature_catalog(&count), *desc = 0;
+    for (size_t i = 0u; catalog && id_code && i < count; ++i)
+        if (catalog[i].id_code == id_code) desc = &catalog[i];
+    if (!port || !bit || !desc) return;
+    if (present) {
+        if ((undone & bit) != 0u && fx_z63_fenestra_gate_feature_enabled(port, id_code))
+            (void)host_feature_arm(port, desc);
+        undone &= ~bit;
+    } else if (fx_z63_fenestra_gate_feature_enabled(port, id_code)) {
+        (void)host_feature_rollback(port, desc);
+        undone |= bit;
+    }
+}
+
 int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
 {
     if (!port || !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire))

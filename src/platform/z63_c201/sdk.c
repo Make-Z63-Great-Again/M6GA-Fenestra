@@ -77,6 +77,8 @@ FX_WEAK_DECL(uint64_t, z63_svc_view_assist_table, (FxZ63PortState *, uint32_t));
 FX_WEAK_DECL(void, z63_svc_view_assist_sync, (FxZ63PortState *, uint32_t));
 FX_WEAK_DECL(void, z63_svc_view_assist_restore, (void));
 FX_WEAK_DECL(void, z63_svc_view_assist_invalidate, (void));
+FX_WEAK_DECL(void, fx_z63_menu_ext_owner_set, (uint32_t slot, uint32_t owner));
+FX_WEAK_DECL(void, fx_z63_menu_ext_release_owner, (FxZ63PortState *, uint32_t owner));
 FX_WEAK_DECL(int, z63_svc_menu_register, (void *, const z63_extension_desc_t *, void **));
 FX_WEAK_DECL(int, z63_svc_menu_show, (void *, void *, int));
 FX_WEAK_DECL(int, z63_svc_menu_unregister, (void *, void *));
@@ -728,6 +730,8 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
          * registering EL0 worker as FX_EVENT_ACTION. */
         if (owner && FX_WEAK_HOOK_PRESENT(fx_z63_worker_bind_menu))
             (void)fx_z63_worker_bind_menu(owner->owner, request.id_code);
+        if (owner && FX_WEAK_HOOK_PRESENT(fx_z63_menu_ext_owner_set))
+            fx_z63_menu_ext_owner_set((uint32_t)slot, owner->owner);
         a->value[0] = (uint64_t)((uint32_t)slot + 1u);
         return FX_OK;
     }
@@ -1459,6 +1463,8 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     if (binding->address == Z63_MENU) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
             z63_menu2_release_owner(fx_z63_port_state(), owner);
+            if (FX_WEAK_HOOK_PRESENT(fx_z63_menu_ext_release_owner))
+                fx_z63_menu_ext_release_owner(fx_z63_port_state(), owner->owner);
             return FX_OK;
         }
         if (!fn3_master_allowed()) return FX_CAPABILITY;
@@ -1638,7 +1644,10 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         return z63_svc_wav_call(port, owner, q, a);
     }
     if (binding->address == Z63_CALLBACKS) {
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+            if (FX_WEAK_HOOK_PRESENT(z63_svc_callbacks_release)) z63_svc_callbacks_release(owner);
+            return FX_OK;
+        }
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;

@@ -62,6 +62,8 @@ static const uint16_t *declared_tone_badge(FxZ63PortState *owner, int32_t id) {
     return slot->options[slot->value];
 }
 
+FX_WEAK_DECL(uint32_t, fx_z63_hot_ui, (void)); /* hot_load.c */
+
 void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes) {
     /* Port-owned system UI strings only. Every plugin row resolves via z63_menu2_text(). */
     static const uint16_t title[] = u"扩展功能";
@@ -103,7 +105,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         return;
 
     if (state && ((id >= (int32_t)FENESTRA_TEXT && id < (int32_t)VIDEO_HELP_END) ||
-                  id == (int32_t)DEV_MODE_TEXT ||
+                  id == (int32_t)DEV_MODE_TEXT || id == (int32_t)HOT_LOAD_TEXT ||
                   (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END))) {
         uint32_t li = language == 9 ? 1u : 0u;
         if (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END) {
@@ -119,14 +121,39 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                 {u"", u""},
                 {u"关闭全部扩展并恢复默认设置", u"關閉全部擴展，恢復預設設定"},
             };
+            /* FX_Z63_HOT_UI_*: the last line that was asked for, or its result. */
+            static const uint16_t hot_help[6u][2u][20u] = {
+                {u"不用重启，按开关和卡上文件更新", u"不用重啟，按開關和卡上档案更新"},
+                {u"请稍候，重新进入本页看结果", u"请稍候，重新进入本页看结果"},
+                {u"插件已更新，再按可再次更新", u"插件已更新，再按可再次更新"},
+                {u"部分插件没有更新成功", u"部分插件没有更新成功"},
+                {u"请重启相机以完成更新", u"请重啟相机以完成更新"},
+                {u"现在不能更新，请停止录制后再试", u"现在不能更新，请停止錄製后再试"},
+            };
+            const uint32_t hot = FX_WEAK_HOOK_PRESENT(fx_z63_hot_ui) ? fx_z63_hot_ui() : 0u;
             uint32_t hid = (uint32_t)id - (uint32_t)FEATURE_HELP_TEXT_BASE;
-            *text = (hid >= FEATURE_HELP_TEXT_COUNT && hid - FEATURE_HELP_TEXT_COUNT < 10u)
+            *text = hid == FEATURE_HELP_TEXT_COUNT + 8u ? hot_help[hot < 6u ? hot : 0u][li] :
+                (hid >= FEATURE_HELP_TEXT_COUNT && hid - FEATURE_HELP_TEXT_COUNT < 10u)
                 ? main_help[hid - FEATURE_HELP_TEXT_COUNT][li] : back[li];
         } else {
             switch (id) {
             case FENESTRA_TEXT:
                 *text = title;
                 break;
+            case HOT_LOAD_TEXT: {
+                /* FX_Z63_HOT_UI_* */
+                static const uint16_t hot_title[6u][2u][16u] = {
+                    {u"立即更新插件", u"立即更新插件"},
+                    {u"更新插件: 已开始", u"更新插件: 已开始"},
+                    {u"更新插件: 完成", u"更新插件: 完成"},
+                    {u"更新插件: 部分失败", u"更新插件: 部分失败"},
+                    {u"更新插件: 需要重启", u"更新插件: 需要重啟"},
+                    {u"更新插件: 现在不能更新", u"更新插件: 现在不能更新"},
+                };
+                const uint32_t hot = FX_WEAK_HOOK_PRESENT(fx_z63_hot_ui) ? fx_z63_hot_ui() : 0u;
+                *text = hot_title[hot < 6u ? hot : 0u][li];
+                break;
+            }
             case MASTER_SWITCH_TEXT: {
                 int on = atomic_load_explicit(&state->owner->fenestra_master_on,
                                               memory_order_acquire) != 0u;

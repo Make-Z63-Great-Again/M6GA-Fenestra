@@ -157,6 +157,66 @@ static void reset(void) {
     admitted=create_failure=resume_failure=close_on_create=0;
 }
 
+#ifdef FX_HOT_RESUME
+/* Unload and load again: the thread and the record stay, everything else goes
+ * back to the heap, and it does so every time. */
+int fx_z63_worker_threads_parked(void); /* as port.c declares it */
+const FxNamedBinding *fx_platform_binding(const FxPlatformOwner *o,uint32_t i) { (void)o; (void)i; return 0; }
+void fx_hot_heap_forget(void *p) { (void)p; }
+static uint32_t live(void) {
+    uint32_t n=0u;
+    for(uint32_t i=0u;i<allocations;++i)n+=allocated[i]!=0;
+    return n;
+}
+static void unload(FxZ63ModuleWorker *w) {
+    assert(fx_z63_worker_unload(w)==FX_BUSY);   /* still running */
+    assert(fx_z63_worker_unload_prepare(w)==FX_OK);
+    fx_z63_worker_request_stop(w);
+    run_until_park();
+    assert(fx_z63_worker_unload(w)==FX_BUSY);   /* its thread has to step off the scope first */
+    assert(!fx_z63_worker_threads_parked());
+    run_until_park();
+    assert(fx_z63_worker_unload(w)==FX_OK && fx_z63_worker_threads_parked());
+}
+int main(void) {
+    FxDiscoveredModule entry={.file="sample.wlm",.bytes=512u,.image_bytes=4096u,.required=FX_Z63_SDK_CAPS,
+        .enabled=1u,.period_ms=33u,.budget_ms=100u,.entry_abi=FX_MODULE_ENTRY_SERVICES,
+        .stacks={FX_MODULE_STACK_DEFAULT,FX_MODULE_STACK_DEFAULT}};
+    FxZ63ModuleWorker *worker=0,*first=0,*other=0;
+    admitted=1;
+    assert(fx_z63_worker_unload(0)==FX_ARGUMENT && fx_z63_worker_unload_prepare(0)==FX_STATE);
+    assert(fx_z63_worker_start(&entry,1u,1u,&worker,0)==FX_OK);
+    first=worker;
+    const uint32_t loaded=fx_z63_worker_heap_reserved(), blocks=live();
+    unload(worker);
+    /* What stays: the worker record and the small stack the thread idles on. */
+    assert(live()==blocks);
+    const uint32_t kept=fx_z63_worker_heap_reserved();
+    assert(kept<loaded && loaded-kept==69632u-8208u);
+    for(uint32_t round=2u;round<=21u;++round) {
+        worker=0;
+        entry.image_bytes=round&1u?4096u:20480u;  /* another file may need another size */
+        assert(fx_z63_worker_start(&entry,1u,round,&worker,0)==FX_OK && worker==first && creates==1u);
+        assert(live()==blocks+1u);
+        unload(worker);
+        assert(fx_z63_worker_heap_reserved()==kept && live()==blocks);
+    }
+    /* A failed start gives its scope back and leaves the slot usable. */
+    worker=0;admitted=0;
+    assert(fx_z63_worker_start(&entry,1u,30u,&worker,0)==FX_CAPABILITY && !worker);
+    admitted=1;
+    assert(fx_z63_worker_heap_reserved()==kept && live()==blocks);
+    assert(fx_z63_worker_start(&entry,1u,31u,&worker,0)==FX_OK && worker==first);
+    fx_z63_worker_request_stop(worker);
+    run_until_park();
+    /* A second plugin gets its own thread; the menu reaches only live ones. */
+    assert(fx_z63_worker_start(&entry,2u,31u,&other,0)==FX_OK && other!=first && creates==2u);
+    assert(fx_z63_worker_bind_menu(2u,21u)==1 && fx_z63_worker_action_feature(21u,7u)==1);
+    unload(other);
+    assert(fx_z63_worker_action_feature(21u,7u)==0);
+    return 0;
+}
+#else
 int main(void) {
     const FxDiscoveredModule entry={.file="sample.wlm",.bytes=512u,.image_bytes=4096u,.required=FX_Z63_SDK_CAPS,
         .enabled=1u,.period_ms=33u,.budget_ms=100u,.entry_abi=FX_MODULE_ENTRY_SERVICES,
@@ -276,3 +336,5 @@ int main(void) {
     reset();
     return 0;
 }
+
+#endif

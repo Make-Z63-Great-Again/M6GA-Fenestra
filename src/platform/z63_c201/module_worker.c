@@ -86,8 +86,14 @@ static void release_pkg(FxZ63ModuleWorker *w) {
 
 #ifdef FX_HOT_RESUME
 /* Parked plugin threads and their scopes, reused by the next session. The RTOS
- * has no safe way to delete a parked task or take its stack back. */
-enum { HOT_FREE, HOT_CREATED, HOT_RUNNING, HOT_PARKED, HOT_GO, HOT_LOST, HOT_WORKERS = 64u };
+ * has no safe way to delete a parked task or take its stack back.
+ *
+ * A thread normally idles on the native stack inside its plugin's scope. Only
+ * when the plugin is unloaded does it move to a small stack of its own (the
+ * carrier), so that the scope can go back to the heap: PARKED -> MOVE -> EMPTY.
+ * An EMPTY slot (thread and worker record, no scope) takes any later plugin. */
+enum { HOT_FREE, HOT_CREATED, HOT_RUNNING, HOT_PARKED, HOT_GO, HOT_LOST, HOT_MOVE, HOT_EMPTY,
+       HOT_WORKERS = 64u, HOT_CARRIER_BYTES = 8192u };
 typedef struct {
     FxZ63ModuleWorker *worker;
     uint8_t *scope;
@@ -96,6 +102,7 @@ typedef struct {
     FxModuleStacks stacks;
     FxZ63TaskScope task;
     _Atomic uint32_t state;
+    uint8_t *carrier; /* set for good once the thread has moved off its scope */
 } HotWorker;
 static FX_HOT_KEEP HotWorker hot_workers[HOT_WORKERS];
 static FX_HOT_KEEP _Atomic uint32_t heap_reserved;
@@ -105,7 +112,7 @@ static uint8_t hot_used[HOT_WORKERS];
 int fx_z63_worker_threads_parked(void) {
     for(uint32_t i=0u;i<HOT_WORKERS;++i) {
         const uint32_t state=atomic_load_explicit(&hot_workers[i].state,memory_order_acquire);
-        if(state!=HOT_FREE && state!=HOT_PARKED && state!=HOT_CREATED)return 0;
+        if(state!=HOT_FREE && state!=HOT_PARKED && state!=HOT_CREATED && state!=HOT_EMPTY)return 0;
     }
     return 1;
 }
@@ -122,7 +129,25 @@ static HotWorker *hot_find(const FxDiscoveredModule *entry,FxModuleStacks stacks
     return 0;
 }
 
+/* EMPTY slots only: the thread no longer stands on the scope. */
+static void hot_drop_scope(HotWorker *slot) {
+    if(!slot->scope)return;
+    fx_card_boot_release(0,slot->scope);
+    atomic_fetch_sub_explicit(&heap_reserved,slot->scope_bytes,memory_order_release);
+    slot->scope=0;
+    slot->scope_bytes=0u;
+}
+
+static HotWorker *hot_of(const FxZ63ModuleWorker *w) {
+    for(uint32_t i=0u;w && i<HOT_WORKERS;++i)
+        if(hot_workers[i].worker==w)return &hot_workers[i];
+    return 0;
+}
+
 static HotWorker *hot_free(void) {
+    /* A thread that lost its plugin first: threads are never given back. */
+    for(uint32_t i=0u;i<HOT_WORKERS;++i)
+        if(atomic_load_explicit(&hot_workers[i].state,memory_order_acquire)==HOT_EMPTY)return &hot_workers[i];
     for(uint32_t i=0u;i<HOT_WORKERS;++i)
         if(atomic_load_explicit(&hot_workers[i].state,memory_order_acquire)==HOT_FREE)return &hot_workers[i];
     return 0;
@@ -147,6 +172,18 @@ static void owner_register(FxZ63ModuleWorker *w) {
             atomic_store_explicit(&owner_slots[i].worker,(uintptr_t)w,memory_order_release);
             return;
         }
+    }
+}
+
+/* An unloaded plugin's owner number and menu action route go to its successor. */
+static void owner_unregister(const FxZ63ModuleWorker *w) {
+    for(uint32_t i=0u;i<MENU_BINDINGS;++i) {
+        uintptr_t mine=(uintptr_t)w;
+        (void)atomic_compare_exchange_strong_explicit(&menu_bindings[i].worker,&mine,0u,
+            memory_order_acq_rel,memory_order_relaxed);
+        if(atomic_load_explicit(&owner_slots[i].worker,memory_order_acquire)!=(uintptr_t)w)continue;
+        atomic_store_explicit(&owner_slots[i].worker,0u,memory_order_release);
+        atomic_store_explicit(&owner_slots[i].owner,0u,memory_order_release);
     }
 }
 
@@ -396,22 +433,108 @@ static void run(void *context) {
 }
 
 #ifdef FX_HOT_RESUME
-static void worker_entry(void *context) {
+static void worker_loop(HotWorker *slot,int moved);
+
+#if defined(__aarch64__)
+/* x0 = argument, x1 = stack top, x2 = function. The caller's frame stays on its
+ * own stack; when this returns nothing is left on the other one. */
+__attribute__((naked)) static void call_on_stack(void *argument,void *top,void (*fn)(void *)) {
+    __asm__ volatile(
+        "stp x29, x30, [sp, #-32]!\n"
+        "str x19, [sp, #16]\n"
+        "mov x29, sp\n"
+        "mov x19, sp\n"
+        "mov sp, x1\n"
+        "blr x2\n"
+        "mov sp, x19\n"
+        "ldr x19, [sp, #16]\n"
+        "ldp x29, x30, [sp], #32\n"
+        "ret");
+}
+#else
+static void call_on_stack(void *argument,void *top,void (*fn)(void *)) { (void)top; fn(argument); }
+#endif
+
+static void carrier_entry(void *context) {
     HotWorker *slot=context;
+    atomic_store_explicit(&slot->state,HOT_EMPTY,memory_order_release);
+    worker_loop(slot,1);
+}
+
+/* moved: this thread idles on its carrier instead of the plugin's scope. */
+static void worker_loop(HotWorker *slot,int moved) {
     for(;;) {
         uint32_t go=HOT_GO;
         if(atomic_compare_exchange_strong_explicit(&slot->state,&go,HOT_RUNNING,
                memory_order_acq_rel,memory_order_relaxed)) {
-            run(slot->worker);
+            if(moved)call_on_stack(slot->worker,(uint8_t *)slot->stack+slot->stack_bytes,run);
+            else run(slot->worker);
             atomic_store_explicit(&slot->state,HOT_PARKED,memory_order_release);
+        } else if(atomic_load_explicit(&slot->state,memory_order_acquire)==HOT_MOVE) {
+            if(moved)atomic_store_explicit(&slot->state,HOT_EMPTY,memory_order_release);
+            else call_on_stack(slot,slot->carrier+HOT_CARRIER_BYTES,carrier_entry); /* no return */
         }
         (void)fx_card_boot_wait_ms(0,100u);
     }
 }
 
+static void worker_entry(void *context) { worker_loop(context,0); }
+
+/* Every hook and device lease given back, or answered by its provider when the
+ * plugin faulted. Anything else keeps the plugin's memory until a restart. */
+static int leases_released(FxZ63ModuleWorker *w) {
+    FxBindingStore *store=&w->platform.bindings;
+    if(fx_z63_worker_phase(w)==FX_Z63_WORKER_STOPPED)return !store->active;
+    if(atomic_load_explicit(&w->platform.phase,memory_order_acquire)!=FX_OWNER_FAULT)return 0;
+    for(uint32_t i=0u;i<store->lease_capacity;++i) {
+        FxBindingLease *l=fx_binding_store_lease_at(store,i);
+        if(!l || !l->token)continue;
+        const FxNamedBinding *b=fx_platform_binding(&w->platform,l->index);
+        if(!b || ((b->kind==FX_BIND_HOOK || b->kind==FX_BIND_DEVICE) && l->panic_status!=(uint32_t)FX_OK+1u))
+            return 0;
+        if(fx_binding_store_release(store,l)!=FX_OK)return 0;
+    }
+    return 1;
+}
+
+FxResult fx_z63_worker_unload_prepare(FxZ63ModuleWorker *w) {
+    HotWorker *slot=hot_of(w);
+    const uint32_t state=slot?atomic_load_explicit(&slot->state,memory_order_acquire):HOT_LOST;
+    if(state==HOT_LOST || state==HOT_CREATED)return FX_STATE; /* its thread never ran */
+    if(slot->carrier)return FX_OK;
+    uint8_t *carrier=fx_card_boot_allocate(0,HOT_CARRIER_BYTES+16u);
+    if(!carrier)return FX_BUDGET;
+    fx_hot_heap_forget(carrier); /* the thread keeps it for good */
+    slot->carrier=(uint8_t *)(((uintptr_t)carrier+15u)&~(uintptr_t)15u);
+    atomic_fetch_add_explicit(&heap_reserved,HOT_CARRIER_BYTES+16u,memory_order_release);
+    return FX_OK;
+}
+
+FxResult fx_z63_worker_unload(FxZ63ModuleWorker *w) {
+    HotWorker *slot=hot_of(w);
+    if(!slot)return FX_ARGUMENT;
+    const uint32_t phase=fx_z63_worker_phase(w);
+    if(phase!=FX_Z63_WORKER_STOPPED && phase!=FX_Z63_WORKER_FAULT)return FX_BUSY;
+    const uint32_t state=atomic_load_explicit(&slot->state,memory_order_acquire);
+    if(state==HOT_RUNNING || state==HOT_GO || state==HOT_MOVE)return FX_BUSY;
+    if(state==HOT_PARKED) {
+        if(!leases_released(w))return FX_STATE;
+        const FxResult ready=fx_z63_worker_unload_prepare(w);
+        if(ready!=FX_OK)return ready;
+        atomic_store_explicit(&slot->state,HOT_MOVE,memory_order_release);
+        return FX_BUSY;
+    }
+    if(state!=HOT_EMPTY)return FX_STATE; /* never started, or lost to the RTOS */
+    owner_unregister(w);
+    if(w->platform.bindings.bucket_count)(void)fx_binding_store_destroy(&w->platform.bindings);
+    hot_drop_scope(slot);
+    hot_used[slot-hot_workers]=0u;
+    return FX_OK;
+}
+
 static FxResult worker_launch(HotWorker *slot,FxZ63ModuleWorker *w) {
     const uint32_t before=atomic_exchange_explicit(&slot->state,HOT_GO,memory_order_acq_rel);
-    if(before==HOT_PARKED)return FX_OK;
+    if(before==HOT_PARKED || before==HOT_EMPTY)return FX_OK;
     const FxResult r=fx_z63_task_resume(&w->task);
     slot->task=w->task;
     /* It may or may not run later: nothing may reuse its memory. */
@@ -448,16 +571,18 @@ FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *entry,uint32_t owner,
         return FX_BUDGET;
     }
     if(reused)hot_used[slot-hot_workers]=1u;
+    /* An unloaded slot keeps its thread and record; it only needs a scope. */
+    const int threaded=!reused && atomic_load_explicit(&slot->state,memory_order_acquire)==HOT_EMPTY;
+    if(threaded)hot_drop_scope(slot);
 #else
-    enum { reused=0 };
+    enum { reused=0,threaded=0 };
 #endif
-    const uint32_t claim=reused?0u:scope_bytes+worker_bytes;
+    const uint32_t claim=reused?0u:scope_bytes+(threaded?0u:worker_bytes);
     /* Refuse before asking the stock allocator, so the heap is never drained
      * to the point where a stock task gets NULL. */
     uint32_t reserved=atomic_load_explicit(&heap_reserved,memory_order_acquire);
-    if(!reused && (reserved>FX_Z63_PLUGIN_HEAP_BUDGET || scope_bytes>FX_Z63_PLUGIN_HEAP_BUDGET-reserved ||
-       worker_bytes>FX_Z63_PLUGIN_HEAP_BUDGET-reserved-scope_bytes)) {
-        fail->kind=FX_Z63_PLUGIN_FAIL_BUDGET;fail->requested=scope_bytes+worker_bytes;
+    if(!reused && (reserved>FX_Z63_PLUGIN_HEAP_BUDGET || claim>FX_Z63_PLUGIN_HEAP_BUDGET-reserved)) {
+        fail->kind=FX_Z63_PLUGIN_FAIL_BUDGET;fail->requested=claim;
         return FX_BUDGET;
     }
     /* Claim first: workers start in parallel with nothing else allocating on
@@ -473,7 +598,7 @@ FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *entry,uint32_t owner,
         r=FX_BUDGET;
     }
 #ifdef FX_HOT_RESUME
-    FxZ63ModuleWorker *w=reused?slot->worker:r==FX_OK?fx_card_boot_allocate(0,worker_bytes):0;
+    FxZ63ModuleWorker *w=reused || threaded?slot->worker:r==FX_OK?fx_card_boot_allocate(0,worker_bytes):0;
 #else
     FxZ63ModuleWorker *w=r==FX_OK?fx_card_boot_allocate(0,worker_bytes):0;
 #endif
@@ -531,11 +656,11 @@ FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *entry,uint32_t owner,
                  * writes. Still strictly ahead of prio 36..40 (BTS/GENNORBK/
                  * WTDG/DBG), avoiding the ~1.7 s/call starvation of prio 100. */
 #ifdef FX_HOT_RESUME
-                if(reused)w->task=slot->task;
+                if(reused || threaded)w->task=slot->task;
                 else r=fx_z63_task_create(&w->task,worker_entry,slot,w->buffers.kernel_stack,
                                           w->buffers.stack_bytes,35u,1u,UINT32_MAX);
                 if(r==FX_OK && !reused) {
-                    /* The task owns both blocks for good. */
+                    /* The task owns both blocks until the plugin is unloaded. */
                     fx_hot_heap_forget(scope);
                     fx_hot_heap_forget(w);
                     slot->worker=w;
@@ -548,7 +673,7 @@ FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *entry,uint32_t owner,
                     slot->stack_bytes=(uint32_t)w->buffers.stack_bytes;
                     slot->task=w->task;
                     hot_used[slot-hot_workers]=1u;
-                    atomic_store_explicit(&slot->state,HOT_CREATED,memory_order_release);
+                    if(!threaded)atomic_store_explicit(&slot->state,HOT_CREATED,memory_order_release);
                 }
 #else
                 r=fx_z63_task_create(&w->task,run,w,w->buffers.kernel_stack,
@@ -581,7 +706,8 @@ FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *entry,uint32_t owner,
         }
         release_pkg(w);
     }
-    if(w && !reused)fx_card_boot_release(0,w);
+    if(w && !*out)owner_unregister(w);
+    if(w && !reused && !threaded)fx_card_boot_release(0,w);
     if(scope && !reused)fx_card_boot_release(0,scope);
     /* Nothing was created: give the claim back. *out set above keeps its claim. */
     if(!*out)atomic_fetch_sub_explicit(&heap_reserved,claim,memory_order_release);
@@ -670,3 +796,5 @@ uint32_t fx_z63_worker_runtime_enabled(const FxZ63ModuleWorker *w) {
 uint32_t fx_z63_worker_heap_reserved(void) {
     return atomic_load_explicit(&heap_reserved,memory_order_acquire);
 }
+
+const FxDiscoveredModule *fx_z63_worker_entry(const FxZ63ModuleWorker *w) { return &w->entry; }

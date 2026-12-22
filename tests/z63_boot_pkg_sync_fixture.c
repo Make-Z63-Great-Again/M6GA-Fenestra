@@ -431,6 +431,21 @@ static void run_tests(void) {
     assert(mc_raw && fx_boot_menu_cache_parse(mc_raw, mc_bytes, 0, 0u, &mc_count) == FX_OK);
     assert(mc_count == 22u);
     assert(!fx_boot_menu_cache_lookup_mod(mc_raw, mc_bytes, "h265q", NULL, NULL));
+
+    /* 10. Same selection, new bytes: a plain notify skips, a refresh rebuilds. */
+    VFile *mod = find_file("desq.wlm");
+    assert(mod && !fx_z63_boot_pkg_sync_waiting());
+    fx_z63_boot_pkg_sync_refresh(&g_port);
+    assert(fx_z63_boot_pkg_sync_waiting());
+    const uint32_t before = g_writes_this_run;
+    g_clock_ms += 5000u;
+    fx_z63_boot_pkg_sync_poll(&g_port);
+    assert(!fx_z63_boot_pkg_sync_waiting() && g_writes_this_run > before);
+    const uint32_t rebuilt = g_writes_this_run;
+    fx_z63_boot_pkg_sync_notify(&g_port);
+    g_clock_ms += 5000u;
+    fx_z63_boot_pkg_sync_poll(&g_port);
+    assert(g_writes_this_run == rebuilt);
 }
 
 int main(int argc, char **argv) {

@@ -1,4 +1,5 @@
 /* Setup page, Fenestra gate control page, and Item 51 native video menus for C2.01. */
+#include "hot_load.h"
 #include "fenestra_memory.h"
 #include "fenestra_native_font.h"
 #include "fenestra_native_menu.h"
@@ -1090,6 +1091,15 @@ static uint32_t restore_factory(void *context) {
     return 1u;
 }
 
+/* Only posts the request; the settings worker reads the card. */
+static uint32_t hot_load_apply(void *context) {
+    (void)context;
+    FX_WEAK_DECL(uint32_t, fx_z63_hot_request, (FxZ63PortState *, uint32_t, const char *));
+    FxZ63Menu *state = menu_state();
+    if (!state || !state->owner || !FX_WEAK_HOOK_PRESENT(fx_z63_hot_request)) return 0u;
+    return fx_z63_hot_request(state->owner, FX_Z63_HOT_APPLY, 0) == FX_Z63_HOT_OK ? 1u : 0u;
+}
+
 static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
                                uint32_t page_id, uint32_t title_text,
                                uint32_t category,
@@ -2005,12 +2015,14 @@ static void menu_install_locked(FxZ63PortState *owner) {
         {CAT_FOCUS_TEXT, 0x7ff5u, 1u, 0u, (uintptr_t)handled, FOCUS_CATEGORY_PAGE},
         {CAT_SYSTEM_TEXT, 0x7ff6u, 1u, 0u, (uintptr_t)handled, SYSTEM_CATEGORY_PAGE},
         {RESTORE_FACTORY_TEXT, 0x7ff7u, 0u, 0u, (uintptr_t)restore_factory, FENESTRA_PAGE},
+        {HOT_LOAD_TEXT, 0x7ffau, 0u, 0u, (uintptr_t)hot_load_apply, FENESTRA_PAGE},
     };
-    static const uint16_t main_help[8u] = {
+    static const uint16_t main_help[9u] = {
         MAIN_HELP_TEXT_BASE, MAIN_HELP_TEXT_BASE + 7u,
         MAIN_HELP_TEXT_BASE + 1u, MAIN_HELP_TEXT_BASE + 3u,
         MAIN_HELP_TEXT_BASE + 4u, MAIN_HELP_TEXT_BASE + 5u,
         MAIN_HELP_TEXT_BASE + 6u, MAIN_HELP_TEXT_BASE + 9u,
+        MAIN_HELP_TEXT_BASE + 8u,
     };
     if (fx_native_menu_build(&state->menu, &main_profile, FENESTRA_PAGE, FENESTRA_TEXT,
                              main_entries, (uint32_t)(sizeof(main_entries) / sizeof(*main_entries)), callbacks) != FX_OK ||
@@ -2020,7 +2032,7 @@ static void menu_install_locked(FxZ63PortState *owner) {
         menu_note_reason(owner, FX_Z63_MENU_ERR_MAIN_BUILD);
         return;
     }
-    for (uint32_t i = 0u; i < 8u; ++i)
+    for (uint32_t i = 0u; i < sizeof(main_help) / sizeof(main_help[0]); ++i)
         state->menu.rows[i].word[1] = main_help[i];
     if (!build_category_menu(state, &state->photo_menu, PHOTO_CATEGORY_PAGE,
                              CAT_PHOTO_TITLE_TEXT, Z63_CATEGORY_PHOTO, callbacks) ||

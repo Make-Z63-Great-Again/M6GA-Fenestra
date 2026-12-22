@@ -33,6 +33,19 @@ class Z63WorkerTests(unittest.TestCase):
                 'src/memory.c', 'tests/z63_worker_fixture.c', '-o', str(exe)], cwd=ROOT, check=True, timeout=60)
             subprocess.run([str(exe)], check=True, timeout=10)
 
+    def test_unload_gives_the_scope_back_every_time(self):
+        cc = shutil.which('clang') or shutil.which('gcc')
+        self.assertIsNotNone(cc)
+        (ROOT/'build').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT/'build', prefix='z63-unload-') as tmp:
+            exe = Path(tmp)/'fixture.exe'
+            subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
+                '-Wno-unused', '-DFX_HOT_RESUME=1',
+                '-DFX_Z63_TEST_PARK', '-I', 'include', '-I', 'src/platform/z63_c201', 'src/platform/z63_c201/module_worker.c',
+                'src/platform/z63_c201/task.c', 'src/binding_store.c',
+                'src/memory.c', 'tests/z63_worker_fixture.c', '-o', str(exe)], cwd=ROOT, check=True, timeout=60)
+            subprocess.run([str(exe)], check=True, timeout=10)
+
     def test_private_page_descriptors_match_the_pr24_core(self):
         cc = shutil.which('clang') or shutil.which('gcc')
         self.assertIsNotNone(cc)
