@@ -559,7 +559,7 @@ static void test_catalog(void)
     }
     assert(photo_tools_default_off);
     const uint64_t all_catalog = (UINT64_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
-    const uint64_t hidden_catalog = UINT64_C(0x105); /* bits 0, 2, 8 */
+    const uint64_t hidden_catalog = UINT64_C(0x5); /* bits 0, 2 */
     assert(catalog_mask(0) == (all_catalog & ~hidden_catalog));
     assert(catalog_mask(1) == hidden_catalog);
     assert(catalog[26].id_code == Z63_FEATURE_NRAW_OPENGATE);
