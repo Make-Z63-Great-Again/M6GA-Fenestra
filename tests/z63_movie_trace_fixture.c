@@ -35,6 +35,7 @@ int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id) 
     return port == &host_port && feature_enabled && id && strcmp(id, "gyro_gcsv") == 0;
 }
 int fx_z63_port_media_removed(void) { return media_removed; }
+int fx_test_z63_boot_card_ready;
 void fx_z63_port_card_io_rejected(void) { ++rejected_calls; }
 void fx_z63_port_media_latch(FxZ63PortState *port, uint32_t error) {
     (void)port;
@@ -313,10 +314,18 @@ static void test_watchdog_force_and_record_edges(void) {
            status.thermal_armed == 0u && status.watermark_limit == 0u);
 
     media_removed = 1;
-    assert(fx_z63_movie_write_gate(0, 0, 1, 0, 0, 0, 0, 0) == UINT32_C(0x80000001));
-    assert(rejected_calls == 1u && stock_write_calls == 0u);
-    assert(fx_z63_media_suspend_gate(0, 0, 0, 0, 0, 0, 0, 0) == FX_Z63_MEDIA_SUSPENDED);
-    assert(fx_z63_media_remount_gate(0, 0, 0, 0, 0, 0, 0, 0) == UINT32_C(0x80001003));
+    /* Our card is out, the camera records on the other one. */
+    const uint32_t opens = stock_open_calls, closes = stock_close_calls;
+    assert(fx_z63_movie_write_gate(0, 0, 1, 0, 0, 0, 0, 0) == 0u && stock_write_calls == 1u);
+    assert(fx_z63_movie_close_gate(3u) == 0u && stock_close_calls == closes + 1u);
+    assert(!((uint32_t)fx_z63_movie_open_gate((uint64_t)(uintptr_t)"B:\\DCIM\\X.MOV", 0, 0, 0) >> 31));
+    assert(stock_open_calls == opens + 1u && rejected_calls == 0u);
+    assert(fx_z63_media_suspend_gate(0, 0, 0, 0, 0, 0, 0, 0) == 0u);
+    assert(fx_z63_media_remount_gate(0, 0, 0, 0, 0, 0, 0, 0) == 0u);
+    /* Files on our own card, by the camera or by us, still stop here. */
+    assert(fx_z63_movie_open_gate((uint64_t)(uintptr_t)"a:\\DCIM\\X.MOV", 0, 0, 0) == UINT32_C(0x80000001));
+    assert(stock_open_calls == opens + 1u && rejected_calls == 1u);
+    assert(fx_z63_journal_native_open("A:\\X", 0x302u, 0u) == -1 && rejected_calls == 2u);
     media_removed = 0;
     assert(fx_z63_journal_native_open("A:\\X", 0x302u, 0u) == 7);
     *(&status) = status_now();

@@ -19,7 +19,6 @@
 #define FX_Z63_STOCK_HANDLE_SENTINEL UINT32_C(0x7fff0000)
 #define FX_Z63_EXFAT_MAX_HANDLE 29u
 #define FX_Z63_MEDIA_IO_INTERRUPTED UINT32_C(0x80000001)
-#define FX_Z63_MEDIA_REMOUNT_REJECTED UINT32_C(0x80001003)
 #define FX_Z63_REC_PRORES_FILE_TYPE 4u
 
 extern uint64_t fx_z63_thermal_stock_sample(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -144,7 +143,16 @@ static uint32_t media_error_latch(void)
 {
     return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa02fb6018);
 }
+/* The camera's drive number and drive status calls: two memory reads. */
+static int boot_card_ready(void)
+{
+    const char spec[3] = {z63_port_drive(), ':', 0};
+    const uint32_t drive = ((uint32_t (*)(const char *))(uintptr_t)UINT32_C(0x4090cbb4))(spec);
+    return drive <= 7u && ((uint32_t (*)(uint32_t))(uintptr_t)UINT32_C(0x4090cb54))(drive) == 0u;
+}
 #else
+extern int fx_test_z63_boot_card_ready;
+static int boot_card_ready(void) { return fx_test_z63_boot_card_ready; }
 extern uint32_t fx_test_z63_media_error;
 static uint32_t media_error_latch(void) { return fx_test_z63_media_error; }
 #endif
@@ -304,7 +312,12 @@ static int movie_recording_context(void)
 uint64_t fx_z63_movie_open_gate(uint64_t path, uint64_t flags, uint64_t mode,
                                 uint64_t create_flag)
 {
-    if (fx_z63_port_media_removed()) {
+    /* This is the camera's own open, for either card. Refuse only files on
+     * the card that was taken out. The calls below that take a handle go to
+     * stock, which knows what card the handle is on. */
+    const char *name = (const char *)(uintptr_t)path;
+    if (fx_z63_port_media_removed() && name &&
+        ascii_case_equal(name[0], z63_port_drive() == 'B' ? 'b' : 'a') && name[1] == ':') {
         fx_z63_port_card_io_rejected();
         return FX_Z63_MEDIA_IO_INTERRUPTED;
     }
@@ -334,10 +347,6 @@ uint64_t fx_z63_movie_open_gate(uint64_t path, uint64_t flags, uint64_t mode,
 
 uint64_t fx_z63_movie_close_gate(uint64_t handle64)
 {
-    if (fx_z63_port_media_removed()) {
-        fx_z63_port_card_io_rejected();
-        return FX_Z63_MEDIA_IO_INTERRUPTED;
-    }
     FxZ63PortState *port = fx_z63_port_state();
     uint32_t handle = (uint32_t)handle64;
     if (port) {
@@ -367,10 +376,6 @@ uint64_t fx_z63_movie_close_gate(uint64_t handle64)
 uint64_t fx_z63_movie_write_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
 {
-    if (fx_z63_port_media_removed()) {
-        fx_z63_port_card_io_rejected();
-        return FX_Z63_MEDIA_IO_INTERRUPTED;
-    }
     FxZ63PortState *port = fx_z63_port_state();
     uint64_t result = fx_z63_movie_stock_write(a0, a1, a2, a3, a4, a5, a6, a7);
     if (port && fx_z63_item51_master(&port->item51)) {
@@ -430,7 +435,7 @@ static void mechanical_stop_step(FxZ63PortState *port)
         return;
     if (!atomic_load_explicit(&trace->thermal_stop_pending, memory_order_acquire))
         return;
-    if (fx_z63_port_media_removed()) {
+    if (fx_z63_port_media_removed() && !movie_state()) {
         uint32_t expected = 0u;
         if (atomic_compare_exchange_strong_explicit(&trace->thermal_stop_started, &expected, 1u,
                                                     memory_order_acq_rel, memory_order_relaxed)) {
@@ -466,15 +471,12 @@ void fx_z63_movie_trace_tick(FxZ63PortState *port)
 uint64_t fx_z63_media_suspend_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
 {
-    if (fx_z63_port_media_removed()) {
-        fx_z63_port_card_io_rejected();
-        return FX_Z63_MEDIA_SUSPENDED;
-    }
     FxZ63PortState *port = fx_z63_port_state();
     uint64_t result = fx_z63_media_stock_xlate(a0, a1, a2, a3, a4, a5, a6, a7);
     uint32_t code = (uint32_t)result;
     const uint32_t error = media_error_latch();
-    if (media_status(error)) {
+    /* The word does not say which card. Our own card also sends a slot event. */
+    if (media_status(error) && !boot_card_ready()) {
         if (!port) fx_z63_port_media_latch(0, error);
         else {
             const uint32_t previous = atomic_exchange_explicit(
@@ -496,10 +498,6 @@ uint64_t fx_z63_media_remount_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64
                                    uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
 {
     (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
-    if (media_io_blocked()) {
-        media_io_rejected();
-        return FX_Z63_MEDIA_REMOUNT_REJECTED;
-    }
     return fx_z63_media_stock_remount((const void *)(uintptr_t)a0);
 }
 
