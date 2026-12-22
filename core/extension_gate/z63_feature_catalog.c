@@ -233,6 +233,13 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_PHOTO, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_PHOTO
+    },
+    {
+        Z63_FEATURE_NOISEFLT, "noiseflt", "camera.audio.capture",
+        "shooting.audio.noise_filter", Z63_EXT_KIND_PROVIDER,
+        Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
+        Z63_CATEGORY_SYSTEM
     }
 };
 

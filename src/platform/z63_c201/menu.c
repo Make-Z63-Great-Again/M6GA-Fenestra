@@ -145,6 +145,11 @@ _Static_assert(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT == CAT
                "category text IDs follow AF overlay text IDs");
 #define FEATURE_HELP_TEXT_BASE (CAT_ROW_TEXT_EXTRA + 1u)
 #define FEATURE_HELP_TEXT_COUNT (Z63_FEATURE_DEHAZE + 1u)
+/* Label/help tables are indexed by feature code; keep them large enough for
+ * the highest code without moving FEATURE_HELP_TEXT_END (text IDs are a
+ * persisted ABI, see the _Static_asserts above). */
+#define EXT_TABLE_COUNT (Z63_FEATURE_NOISEFLT + 1u)
+_Static_assert(EXT_TABLE_COUNT >= FEATURE_HELP_TEXT_COUNT, "ext tables cover help texts");
 #define FEATURE_HELP_TEXT_END (FEATURE_HELP_TEXT_BASE + FEATURE_HELP_TEXT_COUNT)
 #define MAIN_HELP_TEXT_BASE FEATURE_HELP_TEXT_END
 #define MAIN_HELP_TEXT_END (MAIN_HELP_TEXT_BASE + 10u)
@@ -874,6 +879,7 @@ FEATURE_TOGGLE(toggle_blacklevel, Z63_FEATURE_BLACKLEVEL)
 FEATURE_TOGGLE(toggle_thermal_stop, Z63_FEATURE_THERMAL_STOP)
 FEATURE_TOGGLE(toggle_photo_enhance, Z63_FEATURE_PHOTO_ENHANCE)
 FEATURE_TOGGLE(toggle_safe_format, Z63_FEATURE_SAFE_FORMAT)
+FEATURE_TOGGLE(toggle_noiseflt, Z63_FEATURE_NOISEFLT)
 
 static uint32_t toggle_dehaze(void *context)
 {
@@ -925,6 +931,7 @@ static uintptr_t feature_toggle_action(uint32_t id_code) {
     case Z63_FEATURE_PHOTO_ENHANCE: return (uintptr_t)toggle_photo_enhance;
     case Z63_FEATURE_SAFE_FORMAT: return (uintptr_t)toggle_safe_format;
     case Z63_FEATURE_DEHAZE: return (uintptr_t)toggle_dehaze;
+    case Z63_FEATURE_NOISEFLT: return (uintptr_t)toggle_noiseflt;
     default: return 0u;
     }
 }
@@ -2292,7 +2299,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
 }
 
 static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
-    static const uint16_t labels[FEATURE_HELP_TEXT_COUNT][2][16] = {
+    static const uint16_t labels[EXT_TABLE_COUNT][2][16] = {
         [Z63_FEATURE_BATTERY_GUARD]   = {u"电池保护",     u"電池保護"},
         [Z63_FEATURE_CFGMENU]         = {u"Z63 配置菜单", u"Z63 配置選單"},
         [Z63_FEATURE_COMPOSE]         = {u"构图向导",     u"構圖嚮導"},
@@ -2326,14 +2333,15 @@ static const uint16_t *ext_feature_label(uint32_t id_code, uint32_t li) {
         [Z63_FEATURE_SAFE_FORMAT]     = {u"格卡保护", u"格卡保護"},
         [Z63_FEATURE_DEHAZE]          = {u"去雾", u"去霧"},
         [Z63_FEATURE_NRAW_OPENGATE]   = {u"N-RAW Open Gate", u"N-RAW Open Gate"},
+        [Z63_FEATURE_NOISEFLT]        = {u"录音底噪滤波",   u"錄音底噪濾波"},
     };
-    if (id_code >= 1u && id_code < FEATURE_HELP_TEXT_COUNT && labels[id_code][li][0])
+    if (id_code >= 1u && id_code < EXT_TABLE_COUNT && labels[id_code][li][0])
         return labels[id_code][li];
     return u"扩展功能";
 }
 
 static const uint16_t *ext_feature_help(uint32_t id_code, uint32_t li) {
-    static const uint16_t help[FEATURE_HELP_TEXT_COUNT][2][32u] = {
+    static const uint16_t help[EXT_TABLE_COUNT][2][32u] = {
         [Z63_FEATURE_BATTERY_GUARD]   = {u"低电量保护，防止异常关机丢数据",
                                          u"低電量保護，防止異常關機"},
         [Z63_FEATURE_CFGMENU]         = {u"查看与管理卡内扩展配置参数",
@@ -2383,7 +2391,7 @@ u"C15-C120預拍可選RAW/JPEG"},
         [Z63_FEATURE_DEHAZE]          = {u"去雾：减少远景雾气，保留层次。",
                                          u"去霧：減少遠景霧氣，保留層次。"},
     };
-    if (id_code < FEATURE_HELP_TEXT_COUNT && help[id_code][li][0])
+    if (id_code < EXT_TABLE_COUNT && help[id_code][li][0])
         return help[id_code][li];
     return u"";
 }

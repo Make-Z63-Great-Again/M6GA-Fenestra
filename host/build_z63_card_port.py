@@ -55,6 +55,9 @@ from z63_wav_shutter_preimages import SITES as WAV_SITES
 from z63_wav_shutter_preimages import assembly_rows as wav_assembly_rows
 from z63_wav_shutter_preimages import validate as validate_wav_shutter
 import z63_safe_format_preimages as safe_format_preimages
+from z63_audio_pcm_preimages import ENTRY_SITE as AUDIO_NF_ENTRY_SITE
+from z63_audio_pcm_preimages import assembly_rows as audio_nf_assembly_rows
+from z63_audio_pcm_preimages import validate as validate_audio_pcm
 import z63_c6_preimages as c6_preimages_mod
 import z63_c24_preimages as c24_preimages_mod
 import z63_dehaze_preimages as dehaze_preimages_mod
@@ -395,6 +398,10 @@ H265_FLAGS = (
 WAV_FLAGS = (
     '--defsym=fx_z63_wav_stock_play=0x40e40b2c',
 )
+
+# AUCTRL msg 0x111 PCM capture hook: site is a movz (not BL), so link=0 and
+# the gate itself executes the displaced instruction chain before resuming.
+AUDIO_NF_FLAGS = ()
 
 OPENGATE_ROUTES = (
     ('frame.cursor', 'fx_z63_frame_cursor'),
@@ -1241,6 +1248,15 @@ def wav_shutter_routes(original):
     return routes
 
 
+def audio_nf_route(original):
+    name, site, before, _resume = AUDIO_NF_ENTRY_SITE
+    word = int.from_bytes(original[site-BASE:site-BASE+4], 'little')
+    if word != before:
+        raise ValueError(f'Z6III C2.01 audio PCM hook preimage differs at {site:#x}: {name}')
+    return (site, word, 0, 'z63_audio_nf_gate', False)
+    return routes
+
+
 def item51_runtime_routes():
     words = {name: (site, before, link) for name, site, before, _target, link in ITEM51_SITES}
     routes = []
@@ -1355,6 +1371,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     debug_preimages = debug_preimage_rows(original)
     pc_preimages = validate_raw_precapture(original)
     wav_preimages = validate_wav_shutter(original)
+    audio_pcm_preimages = validate_audio_pcm(original)
     c6_preimages = c6_preimages_mod.validate(original)
     c24_preimages = c24_preimages_mod.validate(original)
     dehaze_preimages = dehaze_preimages_mod.validate(original)
@@ -1425,7 +1442,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(PC_FLAGS)
     add_routes(wav_shutter_routes(original), 'WAV_SHUTTER')
     flags.extend(WAV_FLAGS)
-    add_routes(item51_runtime_routes(), 'NLOG_NR LOG_TYPE VIEW_ASSIST 3D_LUT VIDEO_COLOR_LUT')
+    add_routes([audio_nf_route(original)], 'NOISEFLT')
     flags.extend(ITEM51_RUNTIME_FLAGS)
     add_routes(blacklevel_routes(), 'BLACKLEVEL')
     flags.extend(BL_FLAGS)
@@ -1523,6 +1540,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         *pc_assembly_rows(pc_preimages),
         '.section .rodata.z63_wav_shutter_preimages,"a",%progbits',
         *wav_assembly_rows(wav_preimages),
+        '.section .rodata.z63_audio_pcm_preimages,"a",%progbits',
+        *audio_nf_assembly_rows(audio_pcm_preimages),
         '.section .rodata.z63_c6_preimages,"a",%progbits',
         *c6_preimages_mod.assembly_rows(c6_preimages),
         '.section .rodata.z63_c24_preimages,"a",%progbits',
@@ -1552,6 +1571,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/ptp_trampoline.S', 'src/platform/z63_c201/debug_bridge.c',
         'src/platform/z63_c201/record_session.c', 'src/platform/z63_c201/record_routes.S',
         'src/platform/z63_c201/movie_trace.c', 'src/platform/z63_c201/movie_trace_routes.S',
+        'src/platform/z63_c201/audio_nf.c', 'src/platform/z63_c201/audio_nf_routes.S',
         'src/platform/z63_c201/safe_format.c', 'src/platform/z63_c201/safe_format_routes.S',
         'src/card_safe_format.c', 'src/memory.c',
         'src/platform/z63_c201/gyro_sidecar.c',
