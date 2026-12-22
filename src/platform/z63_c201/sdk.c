@@ -1,6 +1,8 @@
 #include "sdk.h"
 #include "fenestra_weak.h"
 #include "port.h"
+#include "module_services/services.h"
+#include "port_ui_theme.h"
 #include "video_controls.h"
 #include "record_session.h"
 #include "gyro_bridge.h"
@@ -1732,8 +1734,15 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             return FX_CAPABILITY;
         return fx_z63_video_resource(op, owner, token, cookie, q, a);
     }
+    if (binding->address >= FX_Z63_MODULE_SERVICE_FIRST && binding->address < FX_Z63_MODULE_SERVICE_END) {
+        if (!FX_WEAK_HOOK_PRESENT(fx_z63_module_service)) return FX_CAPABILITY;
+        return fx_z63_module_service((uint32_t)binding->address, op, owner, token,
+            fn3_master_allowed() && z63_service_live(fx_z63_port_state(), owner), q, a);
+    }
     if (binding->address == CARD_FILES) {
-        if (op == FX_RESOURCE_CALL && !any_feature_allowed())
+        /* A module without a feature switch (camera.ui.theme) reads its files
+         * and shows its page whenever the master switch is on. */
+        if (op == FX_RESOURCE_CALL && !fn3_master_allowed())
             return FX_CAPABILITY;
         if (op == FX_RESOURCE_DETACH && z63_other_file_lease(owner, token))
             return FX_OK;
@@ -1836,6 +1845,8 @@ static const FxNamedBinding bindings[] = {
     NATIVE_FUNCTION("camera.card.directory.close", dir_close),
     {.name = "card.files", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
      .capabilities = FX_SDK_FILES, .address = CARD_FILES},
+    {.name = PORT_THEME_SERVICE, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = PORT_THEME_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_UI_THEME},
     {.name = "camera.display.scene", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
      .capabilities = FX_SDK_MENU, .address = DISPLAY_SCENE},
     {.name = raw_quality_name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = FX_Z63_RAW_QUALITY_VERSION,
