@@ -241,6 +241,8 @@ MODULE_SERVICE_ROUTES = (
     (0x40336590, 0xa9434ff4, 0, 'fx_z63_theme_erase_gate'),
     (0x4032c7a0, 0x9400351c, 1, 'fx_z63_theme_tile_gate'),
     (0x4032c7f0, 0x94003508, 1, 'fx_z63_theme_tile_gate'),
+    # camera.display.scene
+    (0x402b39c4, 0xf9400408, 0, 'fx_z63_layer_switch_gate'),
 )
 MODULE_SERVICE_FLAGS = (
     '--defsym=fx_z63_theme_alloc=0x40200bcc',
@@ -254,6 +256,7 @@ MODULE_SERVICE_FLAGS = (
     '--defsym=fx_z63_theme_erase_resume=0x40336594',
     '--defsym=fx_z63_theme_faded_resume=0x406c89e0',
     '--defsym=fx_z63_theme_colour=0x40339c10',
+    '--defsym=fx_z63_layer_switch_resume=0x402b39c8',
 )
 
 MOVIE_TRACE_ROUTES = (
@@ -1392,6 +1395,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/module_services/services.c', 'src/platform/z63_c201/module_services/gates.S',
         'src/platform/z63_c201/module_services/ui_theme.c', 'src/services/ui_theme.c',
         'src/platform/z63_c201/module_services/power_status.c', 'src/services/power_status.c',
+        'src/platform/z63_c201/module_services/display_scene.c',
+        'src/platform/z63_c201/module_services/display_scene_gates.S',
+        'src/services/display_scene.c',
         'src/ptp.c', 'src/ptp_device_info.c', 'src/native_ptp.c',
         'src/z63_debug_card_fs.c', 'src/platform/z63_c201/ptp.c',
         'src/platform/z63_c201/ptp_trampoline.S', 'src/platform/z63_c201/debug_bridge.c',

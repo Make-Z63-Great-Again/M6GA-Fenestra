@@ -27,7 +27,7 @@ Port 每次执行 `feature_arm`、Provider 请求或菜单事件前，应从 `z6
 | `r3d_ne` | `camera.video.r3d_ne` | `video.record.quality.r3d_ne`（视频记录 > R3D NE） | Provider |
 | `ai_model_switch` | `camera.ai.model` | `af.subject_detection.model`（AF > 主体侦测模型） | Provider |
 | `false_color` | `camera.video.preview_frame` | `shooting.display.false_color`（拍摄/显示 > 伪色） | Overlay |
-| `compose` | `camera.display.scene` | `shooting.display.composition_guide`（拍摄/显示 > 构图向导） | Overlay |
+| `compose` | `camera.display.scene` | `compose.menu`（扩展功能 > 视频功能 > 构图辅助；插件在 M6GA-Plugins `plugins/compose`） | Overlay |
 | `gyro_gcsv` | `camera.motion.gyro` | `shooting.display.gyro_gcsv`（拍摄/显示 > 陀螺仪导出） | Provider |
 | `battery_guard` | 无 | `setup.status.battery_guard`（Setup `690`） | Status |
 | `cfgmenu` | `card.files` | `setup.status.z63_config`（Setup `690`） | Diagnostic |

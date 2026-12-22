@@ -13,7 +13,7 @@ import module_header
 
 CARD = ROOT / 'build/c201-integrated/card/FENESTRA'
 OPEN = 1
-CLIENTS = ('compose', 'false_color', 'photo_presets', 'raw_quality')
+CLIENTS = ('false_color', 'photo_presets', 'raw_quality')
 
 
 def replay(path, result, limit=8000):

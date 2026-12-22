@@ -7,7 +7,7 @@
 ## 本基线已包含
 
 - **C2.01 `FX_SDK_NATIVE`（`core.hooks` 能力位）与 `FDBG v2`** 调试桥协议/CLI，以及卡 IO devtools：标准 PTP/MTP 读全卡、FDBG 卡 FS 回退、`A:\FENESTRA` 受控写入/备份/回滚/闭环部署。
-- **门禁与生命周期**：隐藏项拒绝激活；可见开关中 `h265_quality`、`desqueeze` 与 `cfgmenu`、`false_color`、`gyro_gcsv`、`af_subject_overlay` 等默认关闭，旧 `GATE.CFG` 已保存的开关状态仍按原值加载、不被默认值覆盖；已停用的旧开关 `battery_guard`（bit 0）、`compose`（bit 2）、`paired_hdr`（bit 8）标为隐藏位，位号保留、旧 `GATE.CFG` 仍可读取并忽略这些位；新增默认关闭的 `card_write`（仅相机菜单可开启，主机无法远程开启）。
+- **门禁与生命周期**：隐藏项拒绝激活；可见开关中 `h265_quality`、`desqueeze` 与 `cfgmenu`、`false_color`、`gyro_gcsv`、`af_subject_overlay`、`compose` 等默认关闭，旧 `GATE.CFG` 已保存的开关状态仍按原值加载、不被默认值覆盖；已停用的旧开关 `battery_guard`（bit 0）、`paired_hdr`（bit 8）标为隐藏位，位号保留、旧 `GATE.CFG` 仍可读取并忽略这些位；新增默认关闭的 `card_write`（仅相机菜单可开启，主机无法远程开启）。
 - **隐藏服务首次打开被拒绝后的等待重试（hidden-open 15/15）**：六个 EL0 客户端不再因首次 `FX_CAPABILITY` 直接 FAULT。
 - **`01-worker` 32 B 修复**，以及 15 个 C2.01 WLM 的显式能力/绑定矩阵。
 - **视频菜单与文案**：`0x116` ProRes 422/HQ/LT/Proxy 档位与 `10-bit (MOV)` 文件类型、`0x117` N-RAW Open Gate 入口、View Assist 4 档位与卡上 33³ LUT 槽位；自定义子页不显示“返回”行，菜单与帮助文案已人话化。

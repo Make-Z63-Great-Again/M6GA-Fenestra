@@ -519,7 +519,7 @@ if ($WlmIds.Count -gt 0) {
     }
 } else {
     $wlmIds = @(
-        'compose', 'debug_bridge', 'false_color',
+        'debug_bridge', 'false_color',
         'photo_presets', 'raw_quality', 'video_color_lut'
     )
     foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
@@ -528,7 +528,7 @@ if ($WlmIds.Count -gt 0) {
 }
 foreach ($id in $wlmIds) {
     if ($pluginOverrides.ContainsKey($id) -or
-        @('compose', 'debug_bridge', 'false_color',
+        @('debug_bridge', 'false_color',
           'photo_presets', 'raw_quality', 'video_color_lut') -contains $id) {
         continue
     }
