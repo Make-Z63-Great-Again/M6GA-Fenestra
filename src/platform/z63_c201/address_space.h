@@ -2,6 +2,7 @@
 #define FX_Z63_C201_ADDRESS_SPACE_H
 #include "fenestra.h"
 #define FX_Z63_TABLES 64u
+#define FX_Z63_BLOCK ((uintptr_t)1u<<21) /* covered by one leaf table */
 #define FX_Z63_MAP_READ 1u
 #define FX_Z63_MAP_WRITE 2u
 #define FX_Z63_MAP_EXECUTE 4u
@@ -17,5 +18,10 @@ typedef struct {
 FxResult fx_z63_space_init(FxZ63AddressSpace *,void *tables,uint32_t capacity,
                          void *context,uintptr_t (*probe)(void *,uintptr_t,uint32_t));
 FxResult fx_z63_space_map(FxZ63AddressSpace *,uintptr_t,uint32_t bytes,uint32_t flags);
+/* Point one 2 MiB block at a finished leaf table owned by another sealed view.
+ * The block must hold nothing private to this view. */
+FxResult fx_z63_space_link(FxZ63AddressSpace *,uintptr_t block,uintptr_t table);
+/* The leaf table of one block in a sealed view, for fx_z63_space_link. */
+FxResult fx_z63_space_leaf_table(FxZ63AddressSpace *,uintptr_t block,uintptr_t *table);
 FxResult fx_z63_space_seal(FxZ63AddressSpace *,uintptr_t *root);
 #endif

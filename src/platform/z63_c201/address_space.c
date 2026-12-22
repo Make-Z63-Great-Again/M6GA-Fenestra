@@ -7,18 +7,24 @@
 #define UXN (UINT64_C(1)<<54)
 #define PXN (UINT64_C(1)<<53)
 
+/* The next-level table an entry points at, taken from the owned pool when the
+ * entry is still empty. A shared leaf table is outside the pool, so it can be
+ * linked but never written through this view. */
+static uint64_t *next_table(FxZ63AddressSpace *s,uint64_t *entry) {
+    if(!*entry) {
+        if(s->used>=s->capacity)return 0;
+        *entry=(uintptr_t)s->tables[s->used++]|3u;
+    }
+    if((*entry&3u)!=3u)return 0;
+    uintptr_t next=(uintptr_t)(*entry&ADDRESS),begin=(uintptr_t)s->tables;
+    if(next<begin || next>=begin+(uintptr_t)s->used*PAGE || (next&(PAGE-1u)))return 0;
+    return (uint64_t *)next;
+}
 static uint64_t *leaf(FxZ63AddressSpace *s,uintptr_t va) {
     uint64_t *table=s->tables[0];
     for(uint32_t shift=30u;shift>12u;shift-=9u) {
-        uint64_t *entry=&table[(va>>shift)&511u];
-        if(!*entry) {
-            if(s->used>=s->capacity)return 0;
-            *entry=(uintptr_t)s->tables[s->used++]|3u;
-        }
-        if((*entry&3u)!=3u)return 0;
-        uintptr_t next=(uintptr_t)(*entry&ADDRESS),begin=(uintptr_t)s->tables;
-        if(next<begin || next>=begin+(uintptr_t)s->used*PAGE || (next&(PAGE-1u)))return 0;
-        table=(uint64_t *)next;
+        table=next_table(s,&table[(va>>shift)&511u]);
+        if(!table)return 0;
     }
     return &table[(va>>12)&511u];
 }
@@ -58,6 +64,24 @@ FxResult fx_z63_space_map(FxZ63AddressSpace *s,uintptr_t begin,uint32_t bytes,ui
         *pte=physical|attributes;
     }
     return FX_OK;
+}
+FxResult fx_z63_space_link(FxZ63AddressSpace *s,uintptr_t block,uintptr_t table) {
+    if(!s || !s->tables || (block&(FX_Z63_BLOCK-1u)) || block>=LIMIT || !table ||
+       (table&(PAGE-1u)) || table>ADDRESS)return FX_ARGUMENT;
+    if(s->sealed)return FX_STATE;
+    uint64_t *l2=next_table(s,&s->tables[0][(block>>30)&511u]);
+    if(!l2){s->sealed=2u;return FX_BUDGET;}
+    uint64_t *entry=&l2[(block>>21)&511u];
+    if(*entry && *entry!=(table|3u)){s->sealed=2u;return FX_INTEGRITY;}
+    *entry=table|3u;return FX_OK;
+}
+FxResult fx_z63_space_leaf_table(FxZ63AddressSpace *s,uintptr_t block,uintptr_t *table) {
+    if(!s || !table || !s->tables || s->sealed!=1u)return FX_STATE;
+    uint64_t entry=s->tables[0][(block>>30)&511u];
+    if((entry&3u)!=3u)return FX_BOUNDS;
+    entry=((uint64_t *)(uintptr_t)(entry&ADDRESS))[(block>>21)&511u];
+    if((entry&3u)!=3u)return FX_BOUNDS;
+    *table=(uintptr_t)(entry&ADDRESS);return FX_OK;
 }
 FxResult fx_z63_space_seal(FxZ63AddressSpace *s,uintptr_t *root) {
     if(!s || !root || !s->tables)return FX_ARGUMENT;

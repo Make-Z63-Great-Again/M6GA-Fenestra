@@ -5,6 +5,8 @@
 #include "fenestra_module_load_buffer.h"
 #include "fenestra_core_port.h"
 #include "table_footprint.h"
+#include "hot_resume.h"
+#include <stdatomic.h>
 #define FN(a,t) ((t)(uintptr_t)(a))
 #define PACKAGE FX_NATIVE_MODULE_PACKAGE_LIMIT
 #define IMAGE FX_NATIVE_MODULE_IMAGE_LIMIT
@@ -56,18 +58,132 @@ static int in_rw_bounds(const FxImageBounds *b,uintptr_t va) {
     return (va>=b->core_rw_begin && va<b->core_rw_end) ||
            (va>=b->port_rw_begin && va<b->port_rw_end);
 }
-static uintptr_t identity(void *context,uintptr_t va,uint32_t flags) {
-    FxZ63ModuleSession *s=context;uint64_t par;
-    if(!((va>=s->base && va<=s->end-4096u) ||
-         (!(flags&FX_Z63_MAP_WRITE) && in_rx_bounds(&s->image_bounds,va)) ||
-         (!(flags&(FX_Z63_MAP_USER|FX_Z63_MAP_EXECUTE)) && in_rw_bounds(&s->image_bounds,va))))return 0;
+static uintptr_t translate(uintptr_t base,uintptr_t end,const FxImageBounds *bounds,uintptr_t va,uint32_t flags) {
+    uint64_t par;
+    if(!((va>=base && va<=end-4096u) ||
+         (!(flags&FX_Z63_MAP_WRITE) && in_rx_bounds(bounds,va)) ||
+         (!(flags&(FX_Z63_MAP_USER|FX_Z63_MAP_EXECUTE)) && in_rw_bounds(bounds,va))))return 0;
     if(flags&FX_Z63_MAP_WRITE)
         __asm__ volatile("at s1e1w,%1; isb; mrs %0,par_el1":"=r"(par):"r"(va):"memory");
     else __asm__ volatile("at s1e1r,%1; isb; mrs %0,par_el1":"=r"(par):"r"(va):"memory");
     if((par&1u) || (par>>56)!=255u)return 0;
     uintptr_t physical=(uintptr_t)(par&FX_EXEC_PA_MASK);
-    if(va>=s->base && va<=s->end-4096u && physical!=va)return 0;
+    if(va>=base && va<=end-4096u && physical!=va)return 0;
     return physical;
+}
+/* Core and Port look the same to every module, so their leaf tables are built
+ * once and linked into each view instead of being copied per module. Only the
+ * blocks that also hold a module's own allocation keep a private copy. The
+ * kernel view sees the tables read-only, because Core walks every table of a
+ * view before it publishes module code; the user view does not see them. */
+enum {VIEW_KERNEL,VIEW_USER,VIEWS,SHARED_BLOCKS=16};
+enum {SHARED_NONE,SHARED_BUILDING,SHARED_READY};
+typedef struct {
+    _Atomic uint32_t state;uint32_t count;
+    FxImageBounds bounds;uintptr_t base,end;
+    uintptr_t block[SHARED_BLOCKS],table[VIEWS][SHARED_BLOCKS];
+} SharedTables;
+static FX_HOT_KEEP SharedTables shared;
+
+static uintptr_t identity(void *context,uintptr_t va,uint32_t flags) {
+    const FxZ63ModuleSession *s=context;
+    if(flags==FX_Z63_MAP_READ && va>=shared.base && va<shared.end)
+        return translate(shared.base,shared.end,&s->image_bounds,va,flags);
+    return translate(s->base,s->end,&s->image_bounds,va,flags);
+}
+static uintptr_t shared_probe(void *context,uintptr_t va,uint32_t flags) {
+    (void)context;return translate(shared.base,shared.end,&shared.bounds,va,flags);
+}
+/* Maps [begin,end) of Core or Port page by page into one view. */
+static FxResult map_image_pages(FxZ63AddressSpace *space,uint32_t view,uintptr_t begin,uintptr_t end,uint32_t flags) {
+    const uintptr_t trampoline=(uintptr_t)fx_z63_user_return;
+    if(view!=VIEW_USER || trampoline<begin || trampoline>=end)
+        return fx_z63_space_map(space,begin,(uint32_t)(end-begin),flags);
+    FxResult r=begin<trampoline?fx_z63_space_map(space,begin,(uint32_t)(trampoline-begin),flags):FX_OK;
+    if(r==FX_OK)r=fx_z63_space_map(space,trampoline,4096u,flags|FX_Z63_MAP_USER);
+    if(r==FX_OK && trampoline+4096u<end)
+        r=fx_z63_space_map(space,trampoline+4096u,(uint32_t)(end-trampoline-4096u),flags);
+    return r;
+}
+static FxResult link_shared(FxZ63AddressSpace *space,uint32_t view,uintptr_t block) {
+    for(uint32_t i=0u;i<shared.count;++i)
+        if(shared.block[i]==block)return fx_z63_space_link(space,block,shared.table[view][i]);
+    return FX_INTEGRITY;
+}
+/* s is NULL while the shared tables themselves are being built. */
+static FxResult map_images(FxZ63AddressSpace *space,uint32_t view,const FxImageBounds *b,const FxZ63ModuleSession *s) {
+    const struct {uintptr_t begin,end;uint32_t flags;} part[]={
+        {b->core_rx_begin,b->core_rx_end,FX_Z63_MAP_READ|FX_Z63_MAP_EXECUTE},
+        {b->port_rx_begin,b->port_rx_end,FX_Z63_MAP_READ|FX_Z63_MAP_EXECUTE},
+        {b->core_rw_begin,b->core_rw_end,FX_Z63_MAP_READ|FX_Z63_MAP_WRITE},
+        {b->port_rw_begin,b->port_rw_end,FX_Z63_MAP_READ|FX_Z63_MAP_WRITE},
+        {shared.base,view==VIEW_KERNEL?shared.end:shared.base,FX_Z63_MAP_READ}};
+    for(uint32_t i=0u;i<sizeof(part)/sizeof(*part);++i) {
+        for(uintptr_t at=part[i].begin;at<part[i].end;) {
+            const uintptr_t block=at&~(FX_Z63_BLOCK-1u);
+            uintptr_t next=block+FX_Z63_BLOCK;
+            if(next>part[i].end)next=part[i].end;
+            const int own=!s || (block<s->end && s->base<block+FX_Z63_BLOCK);
+            FxResult r=own?map_image_pages(space,view,at,next,part[i].flags):link_shared(space,view,block);
+            if(r!=FX_OK)return r;
+            at=next;
+        }
+    }
+    return FX_OK;
+}
+static int image_footprint(const FxImageBounds *b,FxZ63TableFootprint *f) {
+    return fx_z63_footprint_add(f,b->core_rx_begin,b->core_rx_end) &&
+           fx_z63_footprint_add(f,b->core_rw_begin,b->core_rw_end) &&
+           fx_z63_footprint_add(f,b->port_rx_begin,b->port_rx_end) &&
+           fx_z63_footprint_add(f,b->port_rw_begin,b->port_rw_end);
+}
+static FxResult build_shared(void) {
+    FxZ63TableFootprint f={{0},0u,{0},0u};
+    if(!image_footprint(&shared.bounds,&f) ||
+       !fx_z63_footprint_remember(f.g1,&f.g1_count,FX_Z63_FOOTPRINT_1G,FX_Z63_SCOPE_WINDOW_1G))return FX_BUDGET;
+    /* The tables map themselves too and may straddle one block boundary. */
+    const uint32_t tables=1u+f.g1_count+f.m2_count+2u,bytes=VIEWS*tables*4096u;
+    void *memory=fx_card_boot_allocate(0,bytes+4096u);
+    if(!memory)return FX_BUDGET;
+    shared.base=align((uintptr_t)memory);shared.end=shared.base+bytes;
+    FxResult r=fx_z63_footprint_add(&f,shared.base,shared.end) && f.g1_count+f.m2_count<tables &&
+               f.m2_count<=SHARED_BLOCKS?FX_OK:FX_BUDGET;
+    shared.count=f.m2_count;
+    for(uint32_t view=0u;view<VIEWS && r==FX_OK;++view) {
+        FxZ63AddressSpace space={0};uintptr_t root=0u;
+        r=fx_z63_space_init(&space,(void *)(shared.base+view*tables*4096u),tables,0,shared_probe);
+        if(r==FX_OK)r=map_images(&space,view,&shared.bounds,0);
+        if(r==FX_OK)r=fx_z63_space_seal(&space,&root);
+        for(uint32_t i=0u;i<f.m2_count && r==FX_OK;++i) {
+            shared.block[i]=(uintptr_t)f.m2[i]<<21;
+            shared.table[view][i]=0u;
+            r=fx_z63_space_leaf_table(&space,shared.block[i],&shared.table[view][i]);
+            if(r==FX_BOUNDS && view==VIEW_USER)r=FX_OK; /* tables only: never linked */
+        }
+    }
+#ifdef FX_HOT_RESUME
+    /* Parked workers may still hold views that point here: never recycle. */
+    if(r==FX_OK)fx_hot_heap_forget(memory);
+#endif
+    if(r!=FX_OK)fx_card_boot_release(0,memory);
+    return r;
+}
+static FxResult prepare_shared(void) {
+    FxImageBounds bounds;memset(&bounds,0,sizeof(bounds));fx_core_image_bounds(&bounds);
+    uint32_t seen=SHARED_NONE;
+    if(atomic_compare_exchange_strong_explicit(&shared.state,&seen,SHARED_BUILDING,
+                                               memory_order_acq_rel,memory_order_acquire)) {
+        shared.bounds=bounds;
+        const FxResult r=build_shared();
+        atomic_store_explicit(&shared.state,r==FX_OK?SHARED_READY:SHARED_NONE,memory_order_release);
+        return r;
+    }
+    if(seen!=SHARED_READY)return FX_BUSY;
+    const FxImageBounds *a=&shared.bounds,*b=&bounds;
+    return a->core_rx_begin==b->core_rx_begin && a->core_rx_end==b->core_rx_end &&
+           a->core_rw_begin==b->core_rw_begin && a->core_rw_end==b->core_rw_end &&
+           a->port_rx_begin==b->port_rx_begin && a->port_rx_end==b->port_rx_end &&
+           a->port_rw_begin==b->port_rw_begin && a->port_rw_end==b->port_rw_end?FX_OK:FX_INTEGRITY;
 }
 static volatile uint64_t *image_leaf(FxZ63ModuleSession *s) {
     uint64_t *table=s->private_tables[0];uintptr_t va=(uintptr_t)s->image;
@@ -88,18 +204,16 @@ FxResult fx_z63_session_layout(uint32_t package,uint32_t image,FxExecLayout *lay
 FxResult fx_z63_session_layout_stacks(uint32_t package,uint32_t image,FxModuleStacks stacks,FxExecLayout *layout) {
     if(!layout)return FX_ARGUMENT;
     if(package>PACKAGE || image>IMAGE)return FX_BOUNDS;
-    /* One private root + one table per distinct 1 GiB and 2 MiB block touched
-     * by this view. The shift window in init_stacks keeps every scope in the
-     * single 1 GiB block 0xa00000000..0xa3ffffff; allow for an unaligned
-     * crossing of one more 2 MiB block. */
+    /* One private root, one table per distinct 1 GiB block and one per 2 MiB
+     * block the allocation itself may touch; Core and Port leaf tables outside
+     * those blocks are shared. The shift window in init_stacks keeps every
+     * scope in the single 1 GiB block 0xa00000000..0xa3ffffff; allow for an
+     * unaligned crossing of one more 2 MiB block. */
     FxImageBounds b;fx_core_image_bounds(&b);
     FxZ63TableFootprint f={{0},0u,{0},0u};
-    if(fx_z63_footprint_add(&f,b.core_rx_begin,b.core_rx_end) &&
-       fx_z63_footprint_add(&f,b.core_rw_begin,b.core_rw_end) &&
-       fx_z63_footprint_add(&f,b.port_rx_begin,b.port_rx_end) &&
-       fx_z63_footprint_add(&f,b.port_rw_begin,b.port_rw_end) &&
+    if(image_footprint(&b,&f) &&
        fx_z63_footprint_remember(f.g1,&f.g1_count,FX_Z63_FOOTPRINT_1G,FX_Z63_SCOPE_WINDOW_1G)) {
-        uint32_t base=1u+f.g1_count+f.m2_count;
+        uint32_t base=1u+f.g1_count;
         for(uint32_t tables=base+1u;tables<=FX_Z63_TABLES;) {
             FxExecLayout p;
             FxResult r=fx_exec_layout_stacks_tables((uint32_t)sizeof(FxZ63ModuleSession),
@@ -131,6 +245,7 @@ FxResult fx_z63_session_init_stacks(void *allocation,uint32_t bytes,uint32_t pac
        overlaps((uintptr_t)out,sizeof(*out),(uintptr_t)buffers,sizeof(*buffers)))return FX_ARGUMENT;
     uintptr_t base=align((uintptr_t)allocation),end=base+layout.bytes;
     if(end>(uintptr_t)allocation+bytes)return FX_BOUNDS;
+    planned=prepare_shared();if(planned!=FX_OK)return planned;
     FxZ63ModuleSession *s=(FxZ63ModuleSession *)base;
     if(s->exec.diagnostics.magic==0x465a3953u && s->exec.diagnostics.version==1u)return FX_BUSY;
     memset(s,0,sizeof(*s));s->base=base;s->end=end;s->layout=layout;
@@ -164,24 +279,7 @@ static FxResult user_view(FxZ63ModuleSession *s) {
         }
         r=fx_z63_space_map(&s->user_space,va,4096u,flags);if(r!=FX_OK)return r;
     }
-    for(uintptr_t va=s->image_bounds.core_rx_begin;va<s->image_bounds.core_rx_end;va+=4096u) {
-        r=fx_z63_space_map(&s->user_space,va,4096u,FX_Z63_MAP_READ|FX_Z63_MAP_EXECUTE);if(r!=FX_OK)return r;
-    }
-    for(uintptr_t va=s->image_bounds.port_rx_begin;va<s->image_bounds.port_rx_end;va+=4096u) {
-        uint32_t flags=FX_Z63_MAP_READ|FX_Z63_MAP_EXECUTE;
-        if(va==trampoline)flags|=FX_Z63_MAP_USER;
-        r=fx_z63_space_map(&s->user_space,va,4096u,flags);if(r!=FX_OK)return r;
-    }
-    if(s->image_bounds.core_rw_end>s->image_bounds.core_rw_begin) {
-        r=fx_z63_space_map(&s->user_space,s->image_bounds.core_rw_begin,
-            (uint32_t)(s->image_bounds.core_rw_end-s->image_bounds.core_rw_begin),FX_Z63_MAP_READ|FX_Z63_MAP_WRITE);
-        if(r!=FX_OK)return r;
-    }
-    if(s->image_bounds.port_rw_end>s->image_bounds.port_rw_begin) {
-        r=fx_z63_space_map(&s->user_space,s->image_bounds.port_rw_begin,
-            (uint32_t)(s->image_bounds.port_rw_end-s->image_bounds.port_rw_begin),FX_Z63_MAP_READ|FX_Z63_MAP_WRITE);
-        if(r!=FX_OK)return r;
-    }
+    r=map_images(&s->user_space,VIEW_USER,&s->image_bounds,s);if(r!=FX_OK)return r;
     return fx_z63_space_seal(&s->user_space,&s->user_root);
 }
 static int operation(FxZ63ExecContext *context) {
@@ -234,16 +332,7 @@ static FxResult finish_session_load(FxZ63ModuleSession *s,FxResult r) {
         r=fx_z63_space_init(&s->private_space,s->private_tables,s->layout.tables,s,identity);
     }
     if(r==FX_OK)r=fx_z63_space_map(&s->private_space,s->base,s->layout.bytes,FX_Z63_MAP_READ|FX_Z63_MAP_WRITE);
-    if(r==FX_OK)r=fx_z63_space_map(&s->private_space,s->image_bounds.core_rx_begin,
-        (uint32_t)(s->image_bounds.core_rx_end-s->image_bounds.core_rx_begin),FX_Z63_MAP_READ|FX_Z63_MAP_EXECUTE);
-    if(r==FX_OK)r=fx_z63_space_map(&s->private_space,s->image_bounds.port_rx_begin,
-        (uint32_t)(s->image_bounds.port_rx_end-s->image_bounds.port_rx_begin),FX_Z63_MAP_READ|FX_Z63_MAP_EXECUTE);
-    if(r==FX_OK && s->image_bounds.core_rw_end>s->image_bounds.core_rw_begin)
-        r=fx_z63_space_map(&s->private_space,s->image_bounds.core_rw_begin,
-            (uint32_t)(s->image_bounds.core_rw_end-s->image_bounds.core_rw_begin),FX_Z63_MAP_READ|FX_Z63_MAP_WRITE);
-    if(r==FX_OK && s->image_bounds.port_rw_end>s->image_bounds.port_rw_begin)
-        r=fx_z63_space_map(&s->private_space,s->image_bounds.port_rw_begin,
-            (uint32_t)(s->image_bounds.port_rw_end-s->image_bounds.port_rw_begin),FX_Z63_MAP_READ|FX_Z63_MAP_WRITE);
+    if(r==FX_OK)r=map_images(&s->private_space,VIEW_KERNEL,&s->image_bounds,s);
     if(r==FX_OK) {s->image_leaf=image_leaf(s);if(!s->image_leaf)r=FX_CAPABILITY;}
     if(r==FX_OK)r=fx_z63_space_seal(&s->private_space,&s->private_root);
     if(r==FX_OK){s->phase=STAGED;s->operation=0u;r=fx_z63_exec_call(&s->exec,s->private_root,operation);}
