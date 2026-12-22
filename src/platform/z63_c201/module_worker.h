@@ -3,6 +3,7 @@
 
 #include "fenestra_services.h"
 #include "z63_debug_bridge.h"
+#include "boot_package_cache.h"
 
 typedef struct FxZ63ModuleWorker FxZ63ModuleWorker;
 enum {FX_Z63_WORKER_LOADING, FX_Z63_WORKER_ACTIVE, FX_Z63_WORKER_FINISHED, FX_Z63_WORKER_STOPPED, FX_Z63_WORKER_FAULT};
@@ -33,6 +34,12 @@ enum { FX_Z63_PLUGIN_HEAP_BUDGET = 4u * 1024u * 1024u };
 /* *fail (optional) says which stock call failed and with what value. */
 FxResult fx_z63_worker_start(const FxDiscoveredModule *,uint32_t owner,uint32_t generation,FxZ63ModuleWorker **out,
                              FxZ63PluginFail *fail);
+/* Same as fx_z63_worker_start, but loads from a borrowed immutable boot
+ * package slice and releases the holder reference as soon as load completes. */
+FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *,uint32_t owner,uint32_t generation,
+                                 FxZ63BootPkgHolder *holder,const uint8_t *pkg_data,
+                                 uint32_t pkg_bytes,const uint8_t pkg_sha256[32],
+                                 FxZ63ModuleWorker **out,FxZ63PluginFail *fail);
 void fx_z63_worker_request_stop(FxZ63ModuleWorker *);
 uint32_t fx_z63_worker_phase(const FxZ63ModuleWorker *);
 /* Result recorded by finish(); meaningful once the phase is FAULT/STOPPED. */

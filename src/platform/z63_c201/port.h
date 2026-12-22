@@ -4,6 +4,7 @@
 #include "fenestra_startup.h"
 #include "module_worker.h"
 #include "record_session.h"
+#include "opengate.h"
 #include "nraw.h"
 #include "prores.h"
 #include "sdk_services/z63_h265_quality.h"
@@ -245,9 +246,45 @@ typedef struct FxZ63PortState {
     /* Last boot-record attempt, one rc per step: remove, open, write, close;
      * write bytes follow. Debug readback only. */
     volatile uint32_t bootrec_rc[5];
-    /* Appended last: WLM-published record-session policy. */
+    /* Appended: WLM-published record-session policy, then the debug card I/O
+     * serializer (card_fs, fs_write temp). debug_card_lock is never taken
+     * together with debug_lock, so card I/O never holds debug_lock. */
     FxZ63RecordHook record_hook;
+    _Atomic uint32_t debug_card_lock;
+    /* Appended last: last-activity trail for post-mortem of a random freeze.
+     * Memory only; never written to the card outside the existing DIAG dump. */
+    _Atomic uint32_t last_act_code;
+    _Atomic uint32_t last_act_tick;
+    /* Appended last: what host_state_load actually read from GATE.CFG
+     * (low 32 bits of enabled_mask, and the load result) so DIAG can tell
+     * "the card never had the bit" from "the Port dropped it later". */
+    _Atomic uint32_t gate_en_mask_seen;
+    _Atomic uint32_t gate_load_rc;
+    /* Menu install retries from the settings worker after APP_READY; resets
+     * with the state so each boot gets a full budget. Port-internal only. */
+    _Atomic uint32_t menu_retry_ticks;
+    /* Appended last: WLM-published Open Gate format policy (keeps earlier offsets). */
+    FxZ63OpenGateHook opengate_hook;
 } FxZ63PortState;
+
+/* last_act_code values (0 = none recorded yet). */
+enum {
+    FX_Z63_ACT_APP_READY = 1u,
+    FX_Z63_ACT_MENU = 2u,
+    FX_Z63_ACT_REC_START = 3u,
+    FX_Z63_ACT_REC_STOP = 4u,
+    FX_Z63_ACT_SHUTDOWN = 5u,
+    FX_Z63_ACT_FONT_RETRY = 6u
+};
+
+static inline void fx_z63_note_activity(FxZ63PortState *state, uint32_t code)
+{
+    if (!state) return;
+    atomic_store_explicit(&state->last_act_code, code, memory_order_relaxed);
+    atomic_store_explicit(&state->last_act_tick,
+                          atomic_load_explicit(&state->maintenance_ticks, memory_order_relaxed),
+                          memory_order_relaxed);
+}
 
 /* menu_install_reason codes (0 = installed OK). */
 enum {
@@ -295,6 +332,12 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src);
 void fx_z63_port_request_late_app_ready(uint32_t src);
 uint32_t fx_z63_port_take_late_app_ready(void);
 uint32_t fx_z63_port_app_ready_src(void);
+/* Idempotent menu install; retries safely from the settings worker. */
+void fx_z63_port_menu_try_install(FxZ63PortState *state);
+/* Sysc event ids observed through the Port dispatch, as a 128-bit mask
+ * (out[4]) plus the total event count. Diagnostics only. */
+void fx_z63_port_sysc_seen(uint32_t out[4]);
+uint32_t fx_z63_port_sysc_event_count(void);
 void fx_z63_menu_reserve(FxZ63PortState *);
 void fx_z63_menu_install(FxZ63PortState *);
 FxResult fx_z63_startup_inspect(FxZ63PortState *);
@@ -316,9 +359,18 @@ typedef struct {
     uint32_t entered_count;
     uint32_t failed_count;
     uint32_t timed_out;
+    /* 1 once fx_z63_startup_activate returned on any path (plugins started,
+     * none to start, safe mode or journal off). The Port-judged APP_READY
+     * waits on this so it never fires while activation is running. */
+    uint32_t finished;
+    /* 1 once every started worker (including background workers) finished. */
+    uint32_t bg_done;
 } FxZ63StartupDiag;
 void fx_z63_startup_diag(FxZ63StartupDiag *out);
 void fx_z63_startup_activate(FxZ63PortState *);
+void fx_z63_startup_poll_workers(FxZ63PortState *);
+uint32_t fx_z63_port_ready_mask(FxZ63PortState *);
+uint32_t fx_z63_stock_menu_ready_mask(void);
 void fx_z63_startup_stop(FxZ63PortState *);
 int fx_z63_assets_font_boot(FxZ63PortState *);
 int fx_z63_assets_font_restore(FxZ63PortState *);

@@ -33,7 +33,8 @@ class StartupJournalTests(unittest.TestCase):
                 *(('-DFX_Z63_BOOT_GUARD=1',) if guard else ()),
                 'src/platform/z63_c201/startup.c', 'src/platform/z63_c201/port.c', 'src/platform/z63_c201/activation.c',
                 'src/platform/z63_c201/gyro_bridge.c', 'src/platform/z63_c201/task.c',
-                'src/startup_files.c', 'src/startup.c', 'src/memory.c', 'tests/z63_startup_fixture.c', '-o', str(binary),
+                'src/startup_files.c', 'src/startup.c', 'src/boot_package.c', 'src/sha256.c',
+                'src/platform/z63_c201/boot_package_cache.c', 'src/memory.c', 'tests/z63_startup_fixture.c', '-o', str(binary),
             ], cwd=ROOT, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = subprocess.run([str(binary), *map(str, configs)], cwd=ROOT, capture_output=True, text=True, timeout=10)

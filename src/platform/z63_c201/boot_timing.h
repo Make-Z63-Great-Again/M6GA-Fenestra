@@ -3,15 +3,16 @@
 #include <stdint.h>
 #include "fenestra.h"
 
-/* Boot phase stopwatch. Each slot keeps the elapsed milliseconds of one named
- * phase so a real-camera boot can be read back from A:\FENESTRA\LOADTIME.TXT. */
+/* Boot phase stopwatch. Each slot keeps the elapsed milliseconds (or counter)
+ * of one named phase so a real-camera boot can be read back from
+ * A:\FENESTRA\LOADTIME.TXT. */
 enum {
     FX_T_GATE_BOOT,      /* first gate boot: feature arm + GATE.CFG */
     FX_T_FONT_BOOT,      /* first ZH_CN.HIF load */
     FX_T_JOURNAL,        /* startup FLAG/CFG0/CFG1 inspect + activate (window+catalog+workers) */
     FX_T_WAIT_WINDOW,    /* wait for the stock worker-claim window */
-    FX_T_CATALOG,        /* PLUGINS directory + header preflight */
-    FX_T_WORKERS,        /* start all workers + wait until each entered */
+    FX_T_CATALOG,        /* PLUGINS directory + BOOTPKG.BIN / header preflight */
+    FX_T_WORKERS,        /* priority worker launch/wait (+ arm) */
     FX_T_SETTINGS,       /* settings worker start + R3D/ProRes probes */
     FX_T_ATTACH_TOTAL,   /* whole attach() */
     FX_T_APP_GATE,       /* APP_READY gate/font retry */
@@ -20,6 +21,37 @@ enum {
     FX_T_LUT_CFG,        /* LUT.CFG read + scan + apply saved cube */
     FX_T_LUT_CUBE,       /* parse of the selected .cube from card */
     FX_T_LUT_SCAN,       /* LUTS directory enumeration */
+    FX_T_PRECAP,         /* ms since boot when rawprec entered (0 if absent) */
+    FX_T_MENU_MS,        /* ms since boot when menu install finished */
+    FX_T_WORKERS_BG,     /* ms from workers start until last bg worker finished */
+    FX_T_PKG_STATUS,     /* FxZ63BootPkg status code (1=ok, 2=missing, ...) */
+    FX_T_PKG_BYTES,      /* BOOTPKG.BIN bytes read */
+    FX_T_PKG_PEAK,       /* peak temporary RAM allocated for BOOTPKG.BIN */
+    FX_T_CARD_OPS,       /* total file open+read+close calls */
+    FX_T_CARD_OPEN_OPS,  /* total file open calls */
+    FX_T_CARD_READ_OPS,  /* total file read calls */
+    FX_T_CARD_CLOSE_OPS, /* total file close calls */
+    FX_T_CARD_BYTES,     /* total bytes read through fx_card_boot_read_native */
+    FX_T_CARD_DIR_OPS,   /* total dir open+next+close calls */
+    FX_T_CARD_OPEN_MS,   /* cumulative ms inside open() */
+    FX_T_CARD_READ_MS,   /* cumulative ms inside read() */
+    FX_T_CARD_CLOSE_MS,  /* cumulative ms inside close() */
+    FX_T_CARD_DIR_MS,    /* cumulative ms inside dir calls */
+    FX_T_W_CREATE_SPAN,  /* last - first worker create ms */
+    FX_T_W_RUN_DELAY,    /* max(first_run - create) ms */
+    FX_T_W_FIRST_RUN,    /* boot ms when earliest worker began run() */
+    FX_T_W_FIRST_DONE,   /* boot ms when earliest worker finished load */
+    FX_T_W_LAST_DONE,    /* boot ms when latest worker finished load */
+    FX_T_W_FIRST_ENTER,  /* boot ms when earliest worker entered EL0 */
+    FX_T_W_LAST_ENTER,   /* boot ms when latest worker entered EL0 */
+    FX_T_W_OPEN_MAX,     /* max single worker open() ms */
+    FX_T_W_READ_MAX,     /* max single worker read() ms */
+    FX_T_W_CLOSE_MAX,    /* max single worker close() ms */
+    FX_T_W_ADMIT_MAX,    /* max(enter - load_done) ms */
+    FX_T_SYNC_STATUS,    /* camera bootpkg sync status (1=ok, 2=skipped, 3=pending, ...) */
+    FX_T_SYNC_WRITES,    /* write calls in last camera bootpkg rebuild */
+    FX_T_SYNC_BYTES,     /* bytes written in last camera bootpkg rebuild */
+    FX_T_SYNC_PEAK,      /* peak temp RAM bytes in last camera bootpkg rebuild */
     FX_T_SLOTS
 };
 
@@ -31,7 +63,7 @@ void fx_z63_bootdiag_set_app_ready(uint32_t app_ready, uint32_t ar_src,
                                    uint32_t t_ms, uint32_t diag_step);
 void fx_z63_timing_begin(void);
 void fx_z63_timing_end(uint32_t slot);
-/* Absolute ms (uint32) for a value that is not a begin/end pair. */
+/* Absolute ms/counter (uint32) for a value that is not a begin/end pair. */
 void fx_z63_timing_set(uint32_t slot, uint32_t ms);
 uint32_t fx_z63_timing_get(uint32_t slot);
 /* Writes every slot as "name=ms" lines, then one "workers=a,b,c" line of the

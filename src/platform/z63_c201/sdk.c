@@ -145,6 +145,10 @@ extern FxResult z63_svc_opengate_select(FxZ63PortState *, uint32_t, uint32_t,
 extern FxResult z63_svc_opengate_clear(FxZ63PortState *) __attribute__((weak));
 extern FxResult z63_svc_opengate_status(FxZ63PortState *, uint32_t,
                                         FxZ63OpenGateStatus *) __attribute__((weak));
+extern FxResult fx_z63_opengate_resource(uint32_t, FxPlatformOwner *, uint64_t,
+                                         uint64_t *, const FxServiceRequest *,
+                                         FxServiceReply *);
+extern uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *);
 extern FxResult z63_svc_dehaze_preimage_check(void) __attribute__((weak));
 extern int z63_svc_dehaze_setting_preimage_ok(void) __attribute__((weak));
 extern uint32_t z63_svc_dehaze_setting_get(void) __attribute__((weak));
@@ -361,7 +365,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        Z63_CALLBACKS = 35u, Z63_FN3 = 36u, MOVIE_TRACE = 37u,
        Z63_AF_OVERLAY = 38u, Z63_FONT = 39u, VIDEO_COLOR_V2 = 40u,
        VIDEO_PHOTO_LOG = 41u, VIDEO_LOG_DISPLAY = 42u,
-       Z63_CARD_CONFIG = 43u, Z63_VIDEO_TONE = 44u };
+       Z63_CARD_CONFIG = 43u, Z63_VIDEO_TONE = 44u, DEBUG_CONTROL = 45u };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -581,6 +585,7 @@ static FxResult z63_view_assist_call(FxZ63PortState *port, const FxServiceReques
 }
 
 static int text_equal(const char *a, const char *b);
+static int gate_allows(const char *id);
 
 static int z63_menu_slot(FxZ63PortState *port, uint32_t handle) {
     if (!port || !handle || handle > (uint32_t)Z63_GATE_MAX_FEATURES)
@@ -662,8 +667,19 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
             return FX_ARGUMENT;
         for (uint32_t i = 0u; i < (uint32_t)Z63_GATE_MAX_FEATURES; ++i) {
             if (port->ext_rows[i].in_use &&
-                port->ext_rows[i].desc.id_code == request.id_code)
+                port->ext_rows[i].desc.id_code == request.id_code) {
+                /* Reuse the gate-owned catalog row for desqueeze so the WLM
+                 * can publish packed rows to desqueeze_hook.c without
+                 * colliding with the row bound by z63_extension_gate. */
+                if (request.id_code == 23u &&
+                    port->ext_rows[i].desc.control_id != 0x4d32u) {
+                    if (owner && fx_z63_worker_bind_menu)
+                        (void)fx_z63_worker_bind_menu(owner->owner, request.id_code);
+                    a->value[0] = (uint64_t)(i + 1u);
+                    return FX_OK;
+                }
                 return FX_STATE;
+            }
         }
         if (!z63_svc_menu_register)
             return FX_CAPABILITY;
@@ -710,6 +726,14 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
         int slot = z63_menu_slot(port, request.handle);
         if (slot < 0 || !z63_svc_menu_unregister)
             return slot < 0 ? FX_STALE : FX_CAPABILITY;
+        if (port->ext_rows[(uint32_t)slot].desc.id_code == 23u &&
+            port->ext_rows[(uint32_t)slot].desc.control_id != 0x4d32u &&
+            gate_allows("desqueeze")) {
+            if (z63_svc_menu_dispatch)
+                (void)z63_svc_menu_dispatch(
+                    port, &port->ext_rows[(uint32_t)slot], 0u, 0u);
+            return FX_OK;
+        }
         return z63_gate_result(
             z63_svc_menu_unregister(port, &port->ext_rows[(uint32_t)slot]));
     }
@@ -1126,6 +1150,7 @@ static FxResult z63_opengate_call(FxZ63PortState *port, const FxServiceRequest *
             FxZ63OpenGateStatus status;
             FxResult result = z63_svc_opengate_status(port, request.file_type, &status);
             if (result == FX_OK) {
+                status.revision = fx_z63_opengate_policy_revision(port);
                 memcpy(a->data, &status, sizeof(status));
                 a->bytes = (uint32_t)sizeof(status);
             }
@@ -1171,6 +1196,9 @@ static FxResult z63_opengate_call(FxZ63PortState *port, const FxServiceRequest *
 }
 
 extern FxResult fx_z63_debug_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
+                                      uint64_t, uint64_t *, const FxServiceRequest *,
+                                      FxServiceReply *) __attribute__((weak));
+extern FxResult fx_z63_debug_control_resource(FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *) __attribute__((weak));
 #ifdef FX_Z63_EMBEDDED
@@ -1514,15 +1542,20 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         return z63_photo_enhance_call(port, q, a);
     }
     if (binding->address == Z63_OPENGATE) {
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-        /* The feature is default-off: with the switch off every op answers
-         * FX_CAPABILITY before any state is read or written. */
+        /* Detach and panic always run so a bound policy is retired and the
+         * stock geometry restored even if the feature gate has been pulled. */
+        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
+            return fx_z63_opengate_resource(op, owner, token, cookie, q, a);
+        /* The feature is default-off: with the switch off every other op
+         * answers FX_CAPABILITY before any state is read or written. */
         if (!gate_allows("nraw_opengate")) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
+        if (q && q->arg[2] == FX_Z63_OPENGATE_POLICY)
+            return fx_z63_opengate_resource(op, owner, token, cookie, q, a);
         return z63_opengate_call(port, q, a);
     }
     if (binding->address == Z63_DEHAZE) {
@@ -1610,7 +1643,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             return fx_z63_movie_trace_resource
                 ? fx_z63_movie_trace_resource(op, owner, token, cookie, q, a)
                 : FX_OK;
-        if (!gate_allows("gyro_gcsv")) {
+        if (!gate_allows("gyro_gcsv") && !gate_allows("thermal_stop")) {
             if (fx_z63_movie_trace_clear_policy) fx_z63_movie_trace_clear_policy();
             return FX_CAPABILITY;
         }
@@ -1708,6 +1741,15 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             ? fx_z63_debug_resource(port, op, owner, token, cookie, q, a)
             : FX_CAPABILITY;
     }
+    if (binding->address == DEBUG_CONTROL) {
+        if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
+            !gate_allows("debug_bridge"))
+            return FX_CAPABILITY;
+        FxZ63PortState *port = fx_z63_port_state();
+        return port && fx_z63_debug_control_resource
+            ? fx_z63_debug_control_resource(port, op, owner, token, cookie, q, a)
+            : FX_CAPABILITY;
+    }
     if (binding->address == VIDEO_COLOR)
         return readonly_extension(video_color_feature(binding), op);
     if (binding->address == MOTION_GYRO) {
@@ -1715,7 +1757,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             return fx_z63_gyro_resource
                 ? fx_z63_gyro_resource(context, op, binding, owner, token, cookie, q, a)
                 : FX_OK;
-        if (!gate_allows("gyro_gcsv")) return FX_CAPABILITY;
+        if (!gate_allows("gyro_gcsv") && !gate_allows("thermal_stop")) return FX_CAPABILITY;
         if (!fx_z63_gyro_resource) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules()
@@ -1864,6 +1906,8 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_FONT_BINDING, .kind = FX_BIND_DEVICE,
      .abi = FX_CALL_DEVICE, .version = FX_Z63_FONT_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_FONT},
+    {.name = "camera.debug.control", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+     .version = 1u, .capabilities = FX_SDK_BINDING, .address = DEBUG_CONTROL},
 };
 
 static FxResult sdk_resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,

@@ -8,7 +8,9 @@
 static FxZ63PortState host_port;
 static uint32_t level_value, file_type_value;
 static uint32_t level_set_calls, level_set_key, level_set_value;
-static int level_set_fail;
+static int level_set_fail, record_busy;
+
+int fx_z63_item51_record_busy(void) { return record_busy; }
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 
@@ -82,6 +84,7 @@ static void reset_state(void)
     file_type_value = 3u;
     level_set_calls = level_set_key = level_set_value = 0u;
     level_set_fail = 0;
+    record_busy = 0;
     const FxZ63NlogNrPlan zero = {0};
     assert(z63_svc_nlog_nr_configure(&host_port, &zero) == FX_OK);
     uint32_t discarded = 0u;
@@ -122,6 +125,13 @@ static void test_plan_and_request(void)
     assert(fx_z63_nlog_nr_apply(&host_port, 2u) == 0);
     assert(z63_svc_nlog_nr_take_request(&host_port, &level) == FX_OK && level == 2u);
     assert(z63_svc_nlog_nr_take_request(&host_port, &level) == FX_EMPTY);
+    /* Recording-busy guard: apply and take_request must refuse while recording. */
+    assert(fx_z63_nlog_nr_apply(&host_port, 1u) == 0);
+    record_busy = 1;
+    assert(fx_z63_nlog_nr_apply(&host_port, 2u) == -1);
+    assert(z63_svc_nlog_nr_take_request(&host_port, &level) == FX_BUSY);
+    record_busy = 0;
+    assert(z63_svc_nlog_nr_take_request(&host_port, &level) == FX_OK && level == 1u);
 }
 
 static void test_r115_and_frame_hooks(void)

@@ -4,6 +4,7 @@
 #include "fenestra_nraw_service.h"
 #include "fenestra_prores_service.h"
 #include "fenestra_record_service.h"
+#include "fenestra_opengate_service.h"
 /* Z6III (C 2.01) Port bindings served from P_236BBD.BIN. Open by name with
  * fx_sdk_open(); every call submits one copied exchange, so take the reply
  * before the next call. Both services are default-off behind the Fenestra
@@ -1023,7 +1024,7 @@ static inline FxResult fx_sdk_z63_photo_enhance_config_write(FxSdkClient *c,
                            raw,bytes);
 }
 
-/* z63.opengate v1: Open Gate (3:2 full-sensor) recording for N-RAW, ProRes
+/* z63.opengate v2: Open Gate (3:2 full-sensor) recording for N-RAW, ProRes
  * 422, ProRes RAW and H.265 8/10-bit, behind the default-off
  * "nraw_opengate" switch. Every exchange carries numbers only: a movie file
  * type code (N-RAW 6, ProRes 422 4, ProRes RAW 5, H.265 8-bit 2, 10-bit 3),
@@ -1034,9 +1035,10 @@ static inline FxResult fx_sdk_z63_photo_enhance_config_write(FxSdkClient *c,
  * (FX_CAPABILITY). ProRes RAW 6K 30p and 50p/60p stay closed and answer
  * FX_CAPABILITY. Every request struct is a fixed 16-byte all-uint32 layout
  * so it needs no padding rule; bitrates travel as a little-endian
- * (low, high) uint32 pair. */
+ * (low, high) uint32 pair. v2 adds POLICY: the plugin publishes the compact
+ * format/tier policy once; Port validates it and fails closed until bound. */
 #define FX_Z63_OPENGATE_BINDING "z63.opengate"
-#define FX_Z63_OPENGATE_VERSION 1u
+#define FX_Z63_OPENGATE_VERSION 2u
 #define FX_Z63_OG_FILE_H265_8BIT 2u
 #define FX_Z63_OG_FILE_H265_10BIT 3u
 #define FX_Z63_OG_FILE_PRORES_422 4u
@@ -1049,15 +1051,14 @@ static inline FxResult fx_sdk_z63_photo_enhance_config_write(FxSdkClient *c,
 #define FX_Z63_OG_RATE_30 6u
 #define FX_Z63_OG_RATE_25 7u
 #define FX_Z63_OG_RATE_24 8u
-enum { FX_Z63_OPENGATE_STATUS=0u, FX_Z63_OPENGATE_SELECT=1u, FX_Z63_OPENGATE_CLEAR=2u,
-       FX_Z63_OPENGATE_FILE_ALLOWED=3u, FX_Z63_OPENGATE_RECORD_HEIGHT=4u,
-       FX_Z63_OPENGATE_PRORES_ROW_BPS=5u };
+/* Op codes FX_Z63_OPENGATE_STATUS..FX_Z63_OPENGATE_POLICY live in
+ * fenestra_opengate_service.h, included above. */
 typedef struct { uint32_t file_type,kind,rate,reserved; } FxZ63OpenGateSelect;
 typedef struct { uint32_t file_type,kind,reserved,open_height; } FxZ63OpenGateHeight;
 typedef struct { uint32_t file_type,kind; uint32_t bps[2]; } FxZ63OpenGateRowBps;
 typedef struct {
     uint32_t file_type,allowed,kind,rate;
-    uint32_t plan_kind,latched_file_type,reserved,reserved2;
+    uint32_t plan_kind,latched_file_type,reserved,revision;
 } FxZ63OpenGateStatus;
 _Static_assert(sizeof(FxZ63OpenGateSelect)==16u,"Z63 Open Gate select ABI");
 _Static_assert(sizeof(FxZ63OpenGateHeight)==16u,"Z63 Open Gate height ABI");
@@ -1093,6 +1094,11 @@ static inline FxResult fx_sdk_z63_opengate_prores_row_bps(FxSdkClient *c,const F
     const FxZ63OpenGateRowBps request={
         file_type,kind,{(uint32_t)stock_bps,(uint32_t)(stock_bps>>32)}};
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_OPENGATE_PRORES_ROW_BPS,0u,&request,sizeof(request));
+}
+static inline FxResult fx_sdk_z63_opengate_policy(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,const FxZ63OpenGatePolicySet *policy) {
+    if(!policy)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_OPENGATE_POLICY,0u,policy,(uint32_t)sizeof(*policy));
 }
 
 /* camera.sensor.black_level v1: plugin-owned C2.01 black-level settling and

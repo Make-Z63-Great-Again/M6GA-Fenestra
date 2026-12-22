@@ -13,6 +13,8 @@ extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
 extern uint32_t fx_z63_video_native_set(uint32_t, uint32_t);
 extern void fx_z63_r3d_ne_record_result(uint32_t result) __attribute__((weak));
 
+static _Atomic uint32_t s_r3d_revision;
+
 static void r3d_copy(void *dst, const void *src, size_t bytes)
 {
     uint8_t *d = (uint8_t *)dst;
@@ -35,7 +37,7 @@ static FxResult r3d_reply(FxZ63PortState *port, FxServiceReply *reply)
         return FX_IO;
     int state = fx_z63_r3d_ne_state();
     FxZ63R3dNeStatus status = {
-        .revision = 0u,
+        .revision = atomic_load_explicit(&s_r3d_revision, memory_order_acquire),
         .state = (uint32_t)state,
         .enabled = type == FX_Z63_R3D_NE_FILE_TYPE_NEV ? 1u : 0u,
         .mode_id = state == FX_Z63_R3D_ARMED ? FX_Z63_R3D_NE_FILE_TYPE_NEV : type,
@@ -112,6 +114,7 @@ static FxResult r3d_enable(FxZ63PortState *port)
     atomic_store_explicit(&port->r3d_pending, 0u, memory_order_release);
     atomic_store_explicit(&port->r3d_state, FX_Z63_R3D_ARMED, memory_order_release);
     atomic_store_explicit(&port->r3d_last_result, FX_OK, memory_order_release);
+    (void)atomic_fetch_add_explicit(&s_r3d_revision, 1u, memory_order_acq_rel);
     r3d_record(FX_OK);
     return FX_OK;
 }
@@ -124,6 +127,7 @@ static FxResult r3d_clear(FxZ63PortState *port)
     if (rc != Z63_GATE_OK)
         return FX_IO;
     atomic_store_explicit(&port->r3d_pending, 0u, memory_order_release);
+    (void)atomic_fetch_add_explicit(&s_r3d_revision, 1u, memory_order_acq_rel);
     r3d_record(FX_OK);
     return FX_OK;
 }
@@ -164,6 +168,9 @@ FxResult z63_svc_r3d_ne_resource(uint32_t op, FxPlatformOwner *owner,
         if (!set.enabled || set.mode_selector != FX_Z63_R3D_NE_FILE_TYPE_NEV ||
             set.flags != 0u)
             return FX_ARGUMENT;
+        if (set.expected_revision !=
+            atomic_load_explicit(&s_r3d_revision, memory_order_acquire))
+            return FX_STALE;
         result = r3d_enable(port);
         if (result == FX_OK)
             result = r3d_reply(port, reply);

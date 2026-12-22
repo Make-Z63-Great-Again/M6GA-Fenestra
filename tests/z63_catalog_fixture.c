@@ -157,6 +157,13 @@ int fx_z63_opengate_prores_geometry(uint32_t file_type, uint32_t kind,
 }
 uint32_t fx_z63_opengate_plan_kind(void) { return 0u; }
 uint32_t fx_z63_opengate_latched_file_type(void) { return 0u; }
+uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *port) { (void)port; return 0u; }
+FxResult fx_z63_opengate_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token,
+                                  uint64_t *cookie, const FxServiceRequest *q,
+                                  FxServiceReply *a) {
+    (void)owner; (void)token; (void)cookie; (void)q; (void)a;
+    return (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
+}
 int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
 uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
                                      uint32_t *done, void *arg) {
@@ -931,7 +938,7 @@ FxResult z63_svc_opengate_status(FxZ63PortState *port, uint32_t file_type,
     status->plan_kind = 0u;
     status->latched_file_type = 0u;
     status->reserved = 0u;
-    status->reserved2 = 0u;
+    status->revision = 0u;
     return FX_OK;
 }
 
@@ -1218,18 +1225,15 @@ static void test_photo_color(void) {
     memcpy(result, a.data, sizeof(result));
     assert(result[0] == 2u && result[1] == 0u && result[2] == 2u && result[3] == 0u);
     assert(color_writes == 1u);
+    /* op 2 collides with legacy photo_presets COLOR_RESTORE: must not write WB. */
     q.arg[2] = 2u;
-    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_OK && a.bytes == 16u);
-    memcpy(result, a.data, sizeof(result));
-    assert(result[0] == 2u && result[1] == 1u && result[2] == UINT32_MAX);
+    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_CAPABILITY && !a.bytes);
+    assert(color_writes == 1u);
     q.arg[2] = 3u;
-    assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_STATE && !a.bytes);
-    mode = 0u;
-    auto_type = 2u;
     assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_OK && a.bytes == 16u);
     memcpy(result, a.data, sizeof(result));
     assert(result[0] == 2u && result[2] == 0u);
-    assert(color_writes == 3u);
+    assert(color_writes == 2u);
 
     /* Former NEXT_NP3 now fails closed: 0x07000526 is a flash setting. */
     q.arg[2] = 4u;
@@ -1237,12 +1241,12 @@ static void test_photo_color(void) {
     uint32_t mask = 1u;
     memcpy(q.data, &mask, sizeof(mask));
     assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_CAPABILITY);
-    assert(color_writes == 3u);
+    assert(color_writes == 2u);
     q.bytes = 0u;
 
     /* Recording and firmware changes keep the write path closed. */
     fx_test_z63_color_movie_state = 1u;
-    q.arg[2] = 2u;
+    q.arg[2] = 1u;
     assert(color_resource(color, FX_RESOURCE_CALL, &q, &a) == FX_STATE);
     fx_test_z63_color_movie_state = 0u;
     bad_setter = 1;
@@ -1789,10 +1793,12 @@ int main(int argc, char **argv) {
            offset == FX_MODULE_HEADER_MAX);
     conflict = 1;
     assert(fx_z63_catalog_scan(&count) == FX_OK && count == 0u);
-    assert(opens == 2u && closes == 2u && dir_closes == 2u);
+    /* Single-pass directory enum sees .disabled before opening any file. */
+    assert(opens == 1u && closes == 1u && dir_closes == 2u);
+    conflict = 0;
     close_error = 1;
     assert(fx_z63_catalog_scan(&count) == FX_CLOSE && count == 0u);
-    assert(opens == 3u && closes == 3u && dir_closes == 3u &&
+    assert(opens == 2u && closes == 2u && dir_closes == 3u &&
            offset == FX_MODULE_HEADER_MAX);
     test_sdk();
     test_video();

@@ -94,6 +94,7 @@ FxResult z63_svc_af_call(FxZ63PortState *p,FxPlatformOwner *o,
     }
     case FX_Z63_AF_OP_SELECT: {
         if(q->bytes!=(uint32_t)sizeof(FxZ63AfRequest))return FX_ARGUMENT;
+        if(!fx_z63_af_overlay_allowed_port(p))return FX_CAPABILITY;
         FxZ63AfRequest r;memcpy(&r,q->data,sizeof(r));
         if(r.reserved||r.on>1u)return FX_ARGUMENT;
         if(!fx_z63_af_overlay_config_state.setting_af_area_key)return FX_STATE;

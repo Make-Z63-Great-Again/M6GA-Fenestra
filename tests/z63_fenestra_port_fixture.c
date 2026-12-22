@@ -8,6 +8,7 @@
 #include "fenestra_hooks.h"
 #include "prores.h"
 #include "debug_bridge.h"
+#include "fenestra_debug_control.h"
 #include "ptp.h"
 #include "resources.h"
 #include "r3d_ne.h"
@@ -63,6 +64,7 @@ void *fx_z63_desq_stock_memcmp(void *a, const void *b, uint64_t c) {
 #include "video_native_menu.h"
 #include "fenestra_z63_sdk.h"
 #include "sdk_services/z63_menu_declare.h"
+#include "sdk_services/z63_gate.h"
 
 static FxZ63PortState *g_port;
 static int g_aborted;
@@ -368,6 +370,9 @@ static int vcl_take_route(uint32_t mode) {
 void fx_card_port_notify_shutdown(void) { g_aborted = 1; }
 void fx_card_port_quiesce(void) {}
 void fx_card_port_uninstall(void) {}
+int fx_card_port_wait_attach_idle(uint32_t max_ms) { (void)max_ms; return 1; }
+void fx_card_port_uninstall_ex(uint32_t f, uint32_t a, int idle) { (void)f; (void)a; (void)idle; }
+uint32_t fx_z63_startup_stop_status(void) { return 0u; }
 FxResult fx_card_port_close_start_window(void) { return FX_OK; }
 uint64_t fx_z63_bootstrap_dispatch(void *m, uint32_t s) { (void)m; (void)s; return 0u; }
 uintptr_t fx_card_port_state_get(void) { return (uintptr_t)g_port; }
@@ -694,6 +699,8 @@ FxResult fx_z63_video_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint6
 FxResult fx_z63_photo_color(uint32_t o, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)q; (void)a; return FX_OK; }
 FxResult fx_z63_record_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 FxResult fx_z63_nraw_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
+uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *p) { (void)p; return 0u; }
+FxResult fx_z63_opengate_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 uint32_t fx_z63_raw_setting_get(uint32_t k) { (void)k; return 0u; }
 uint32_t fx_z63_pc_hsfc(void) { return 1u; }
 int fx_test_z63_photo_preimage_ok = 1;
@@ -1071,6 +1078,41 @@ FxResult fx_z63_callback_call(uint32_t feature, uint32_t kind,
     if (kind == FX_Z63_CB_FONT_BOOT || kind == FX_Z63_CB_FONT_APPLY)
         return (FxResult)fixture_font_boot(port);
     return FX_ARGUMENT;
+}
+
+/* Split form used by the non-blocking late font load: the request is answered
+ * on the first poll after it was posted, like a plugin worker tick. */
+static uint32_t g_fixture_font_posted_sequence;
+static uint32_t g_fixture_font_posted_kind;
+
+int32_t fx_z63_callback_post(uint32_t feature, uint32_t kind,
+                             uint32_t arg0, uint32_t arg1)
+{
+    if (!g_fixture_font_plugin || feature != FX_Z63_CB_ZH_FONT)
+        return (int32_t)FX_CAPABILITY;
+    (void)arg0;
+    (void)arg1;
+    g_fixture_font_posted_sequence++;
+    g_fixture_font_posted_kind = kind;
+    return (int32_t)g_fixture_font_posted_sequence;
+}
+
+FxResult fx_z63_callback_result(uint32_t feature, uint32_t sequence)
+{
+    if (!g_fixture_font_plugin || feature != FX_Z63_CB_ZH_FONT)
+        return FX_ARGUMENT;
+    if (sequence != g_fixture_font_posted_sequence)
+        return FX_BUSY;
+    /* Acknowledge once, then the slot is quiet again. */
+    g_fixture_font_posted_sequence = 0u;
+    if (g_fixture_font_timeout)
+        return FX_TIMEOUT;
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port)
+        return FX_STATE;
+    if (g_fixture_font_posted_kind == FX_Z63_CB_FONT_RESTORE)
+        return (FxResult)fixture_font_restore(port);
+    return (FxResult)fixture_font_boot(port);
 }
 
 static void build_valid_hif(void) {
@@ -1484,6 +1526,31 @@ int main(void) {
         assert((late_font.fenestra_armed_mask & font_mask) == 0u);
         assert(g_hif_opens == 0u);
         g_fixture_font_plugin = 1;
+        /* The maintenance-worker late load must never block: the first tick
+         * only posts the callback request, the next tick collects the ACK. */
+        atomic_store_explicit(&late_font.app_ready, 1u, memory_order_release);
+        late_font.maintenance_ticks = 10u;
+        fx_z63_font_boot_if_attached(&late_font);
+        assert(late_font.fenestra_adapter.font_armed == 0);
+        assert(late_font.font_active == 0u);
+        assert(g_hif_opens == 0u);
+        late_font.maintenance_ticks = 11u;
+        fx_z63_font_boot_if_attached(&late_font);
+        assert(late_font.fenestra_adapter.font_armed == 1);
+        assert(late_font.font_active == 1u);
+        assert(late_font.fenestra_adapter.font_last_result == Z63_FONT_OK);
+        assert((late_font.fenestra_armed_mask & font_mask) != 0u);
+        assert(g_hif_opens == 1u);
+        /* Armed now: further ticks neither post nor touch the HIF again. */
+        fx_z63_font_boot_if_attached(&late_font);
+        assert(g_hif_opens == 1u);
+        assert(fx_z63_assets_font_restore(&late_font) == Z63_FONT_OK);
+        assert(late_font.font_active == 0u);
+        assert(g_ptrs_slot == (uint64_t)(uintptr_t)g_stock_ptrs);
+        late_font.fenestra_adapter.font_armed = 0u;
+        late_font.fenestra_armed_mask &= ~font_mask;
+        atomic_store_explicit(&late_font.app_ready, 0u, memory_order_release);
+        g_hif_opens = 0u;
         assert(fx_z63_fenestra_gate_boot(&late_font) == Z63_GATE_OK);
         assert(late_font.font_active == 1u);
         assert(late_font.fenestra_adapter.font_armed == 1);
@@ -2353,6 +2420,115 @@ int main(void) {
     assert(state1.debug.attached == 1u && state1.debug.enabled == 1u);
     assert(state1.debug.write_enabled == 0u);
     dbg_req.arg[2] = FX_Z63_DEBUG_BIND_ENABLE;
+
+    /* Plan A: the on-card WLM owner drives the same backend through
+     * camera.debug.control. Every card command must return with both
+     * debug_lock and debug_card_lock released: the CALL path holds
+     * debug_lock, so a probe that re-takes it self-deadlocks the only
+     * debug worker (the real-camera hang on the first FS_LIST). */
+    {
+        static uint8_t wlm_image[128];
+        static FxPlatformOwner wlm_owner_rec;
+        wlm_owner_rec.module_image = wlm_image;
+        wlm_owner_rec.module_bytes = (uint32_t)sizeof(wlm_image);
+        wlm_owner_rec.module_segment_count = 1u;
+        wlm_owner_rec.module_entry_abi = FX_ABI;
+        uint64_t wlm_cookie = 0u;
+        static FxServiceRequest creq;
+        static FxServiceReply crep;
+        static FxZ63DebugControlCall call;
+        /* The legacy owner is still attached: a second owner is refused BUSY. */
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_ATTACH, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_BUSY);
+        assert(fx_z63_debug_resource(&state1, FX_RESOURCE_DETACH, &dbg_owner, 42u,
+                                     &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_ATTACH, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_OK);
+        assert(wlm_cookie == 7u && state1.debug.attached == 1u);
+        assert(atomic_load(&state1.debug_lock) == 0u);
+        const uint32_t card_commands[] = {
+            FX_Z63_DEBUG_CONTROL_FS_LIST, FX_Z63_DEBUG_CONTROL_FS_STAT,
+            FX_Z63_DEBUG_CONTROL_FS_READ_CHUNK, FX_Z63_DEBUG_CONTROL_FS_BACKUPS,
+            FX_Z63_DEBUG_CONTROL_FS_AUDIT, FX_Z63_DEBUG_CONTROL_DIAG_READ,
+        };
+        for (size_t i = 0u; i < sizeof(card_commands) / sizeof(card_commands[0]); ++i) {
+            memset(&call, 0, sizeof(call));
+            call.command = card_commands[i];
+            /* Empty relative name: the path validator answers before any card I/O. */
+            call.bytes = 0u;
+            creq.bytes = (uint32_t)sizeof(call);
+            memcpy(creq.data, &call, sizeof(call));
+            (void)fx_z63_debug_control_resource(&state1, FX_RESOURCE_CALL, &wlm_owner_rec, 7u,
+                                              &wlm_cookie, &creq, &crep);
+            assert(atomic_load(&state1.debug_lock) == 0u);
+            assert(atomic_load(&state1.debug_card_lock) == 0u);
+        }
+        /* A card lock held by another task fails closed (BUSY), never spins. */
+        atomic_store_explicit(&state1.debug_card_lock, 1u, memory_order_release);
+        memset(&call, 0, sizeof(call));
+        call.command = FX_Z63_DEBUG_CONTROL_FS_LIST;
+        call.bytes = 0u;
+        memcpy(creq.data, &call, sizeof(call));
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_CALL, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_OK);
+        assert(crep.value[0] != FX_Z63_DEBUG_OK);
+        atomic_store_explicit(&state1.debug_card_lock, 0u, memory_order_release);
+        assert(atomic_load(&state1.debug_lock) == 0u);
+        /* RAM-only commands still answer under the lock. */
+        memset(&call, 0, sizeof(call));
+        call.command = FX_Z63_DEBUG_CONTROL_STATUS;
+        memcpy(creq.data, &call, sizeof(call));
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_CALL, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_OK);
+        assert(crep.value[0] == FX_Z63_DEBUG_OK && crep.bytes == 56u);
+        assert(fx_z63_debug_control_resource(&state1, FX_RESOURCE_DETACH, &wlm_owner_rec, 7u,
+                                             &wlm_cookie, &creq, &crep) == FX_OK);
+        assert(state1.debug.attached == 0u && wlm_cookie == 0u);
+        assert(atomic_load(&state1.debug_lock) == 0u);
+
+        /* With no owner attached a queued debug frame must not sit in the queue
+         * forever: the settings worker tick drains it (production answers
+         * UNSUPPORTED) so the USB side sees a reply instead of a dead endpoint. */
+        assert(fx_z63_debug_arm(&state1) == 1);
+        assert(atomic_load(&state1.ptp.enabled) == 1u);
+        uint8_t orphan_frame[64];
+        memset(orphan_frame, 0, sizeof(orphan_frame));
+        memcpy(orphan_frame, "FXP2", 4u);
+        orphan_frame[4] = FX_PTP_VERSION;
+        orphan_frame[6] = 10u;
+        uint8_t orphan_hello[64];
+        assert(fx_ptp_hello(&state1.ptp, orphan_hello) == FX_PTP_OK);
+        uint64_t orphan_session = 0u;
+        for (uint32_t i = 0u; i < 8u; ++i)
+            orphan_session |= (uint64_t)orphan_hello[8u + i] << (8u * i);
+        for (uint32_t i = 0u; i < 8u; ++i)
+            orphan_frame[8u + i] = (uint8_t)(orphan_session >> (8u * i));
+        fx_ptp_put32(orphan_frame + 16, 1u);
+        fx_ptp_put32(orphan_frame + 20, 32u);
+        memcpy(orphan_frame + 32, "FDBG", 4u);
+        orphan_frame[36] = 2u;
+        orphan_frame[38] = (uint8_t)FX_Z63_DEBUG_STATUS;
+        fx_ptp_put32(orphan_frame + 28, fx_ptp_crc(orphan_frame, sizeof(orphan_frame)));
+        assert(fx_ptp_submit(&state1.ptp, orphan_frame, sizeof(orphan_frame)) == FX_PTP_OK);
+        fx_z63_debug_orphan_poll(&state1);
+        uint8_t orphan_reply[FX_PTP_FRAME];
+        uint32_t orphan_bytes = 0u;
+        assert(fx_ptp_fetch(&state1.ptp, orphan_session, 1u, 0u, orphan_reply,
+                            sizeof(orphan_reply), &orphan_bytes) == FX_PTP_OK);
+        /* The fixture ptp backend answers the frame; what matters is that the
+         * queue is drained without an owner instead of staying BUSY forever. */
+        assert(orphan_bytes == FX_PTP_HEADER + 32u);
+        /* An attached owner keeps its frames: the tick must not steal them. */
+        assert(fx_z63_debug_resource(&state1, FX_RESOURCE_ATTACH, &dbg_owner, 42u,
+                                    &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
+        fx_ptp_put32(orphan_frame + 16, 2u);
+        fx_ptp_put32(orphan_frame + 28, fx_ptp_crc(orphan_frame, sizeof(orphan_frame)));
+        assert(fx_ptp_submit(&state1.ptp, orphan_frame, sizeof(orphan_frame)) == FX_PTP_OK);
+        assert(state1.ptp.job == FX_PTP_QUEUED);
+        fx_z63_debug_orphan_poll(&state1);
+        assert(state1.ptp.job == FX_PTP_QUEUED);
+        assert(state1.debug.attached == 1u && state1.debug.enabled == 1u);
+    }
     uint8_t debug_frame[96] = {0};
     uint8_t debug_reply[801] = {0};
     uint32_t debug_reply_bytes = sizeof(debug_reply);
@@ -2630,6 +2806,77 @@ int main(void) {
     assert(atomic_load(&devmode.ptp.enabled) == 1u);
     assert(count_write_enable_logs(&devmode) == 1u);
 
+    /* 6a-bis. The r5 camera run: GATE.CFG 0x402EC4E0 (zh_font bit 14 on),
+     * the plugin attached but the HIF open failing with -4. Whatever the
+     * boot path does with the failed arm, the persisted record must still
+     * carry bit 14 so the next boot retries the font. */
+    g_fixture_font_plugin = 1;
+    g_fixture_font_fail = Z63_FONT_ERR_OPEN;
+    g_fixture_font_timeout = 0;
+    g_gate_cfg_present = 1;
+    g_gate_cfg_len = 24u;
+    memset(g_gate_cfg, 0, sizeof(g_gate_cfg));
+    memcpy(g_gate_cfg, "FXGT4\0\0", 8u);
+    uint32_t r5_master = 1u;
+    uint32_t r5_mask = UINT32_C(0x402EC4E0);
+    uint32_t r5_high = 0u;
+    memcpy(g_gate_cfg + 8u, &r5_master, sizeof(r5_master));
+    memcpy(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask));
+    memcpy(g_gate_cfg + 16u, &r5_high, sizeof(r5_high));
+    uint32_t r5_crc = fixture_crc32(g_gate_cfg, 20u);
+    memcpy(g_gate_cfg + 20u, &r5_crc, sizeof(r5_crc));
+    static FxZ63PortState r5cam;
+    memset(&r5cam, 0, sizeof(r5cam));
+    g_port = &r5cam;
+    fx_z63_ptp_init(&r5cam.ptp);
+    fx_z63_debug_prepare(&r5cam);
+    fx_z63_ptp_probe(&r5cam);
+    assert(fx_z63_fenestra_gate_boot(&r5cam) == Z63_GATE_OK);
+    assert(r5cam.fenestra_master_on == 1u);
+    assert(fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
+    assert(r5cam.fenestra_adapter.font_armed == 0);
+    /* DIAG can show that the card delivered bit 14 and the gate kept it. */
+    assert(atomic_load(&r5cam.gate_load_rc) == 1u);
+    assert(atomic_load(&r5cam.gate_en_mask_seen) == r5_mask);
+    assert((uint32_t)r5cam.fenestra_adapter.gate.enabled_mask == r5_mask);
+    /* The boot arm failed; its rollback reports "nothing to restore" and
+     * overwrites font_last_result, so the gate error is the visible trace. */
+    assert(r5cam.fenestra_adapter.last_result == Z63_GATE_ERR_ARM);
+    assert((r5cam.fenestra_adapter.gate.failed_arm_mask &
+            (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u))) != 0u);
+    /* No card write before APP_READY. */
+    assert(memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
+    assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
+    atomic_store(&r5cam.app_ready, 1u);
+    assert(fx_z63_fenestra_gate_persist_pending(&r5cam) == Z63_GATE_OK);
+    /* Force a real save: the camera wrote GATE.CFG at 00:44:31 with the bit
+     * gone while the host could not reproduce any Port path clearing it. */
+    assert(z63_svc_gate_persist(&r5cam) == Z63_GATE_OK);
+    /* The persisted record: master, mask, high, CRC. */
+    assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
+    assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
+    assert(memcmp(g_gate_cfg + 16u, &r5_high, sizeof(r5_high)) == 0);
+    uint32_t r5_stored_crc = 0u;
+    memcpy(&r5_stored_crc, g_gate_cfg + 20u, sizeof(r5_stored_crc));
+    assert(fixture_crc32(g_gate_cfg, 20u) == r5_stored_crc);
+    assert(fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
+
+    /* Even if the RAM bit disappears without a user action, a save must put
+     * the delivered bit back so the next boot retries the font. */
+    r5cam.fenestra_adapter.gate.enabled_mask &= ~(UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
+    assert(z63_svc_gate_persist(&r5cam) == Z63_GATE_OK);
+    assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
+    assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
+    r5cam.fenestra_adapter.gate.enabled_mask |= (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
+
+    /* An explicit user OFF is the only thing allowed to persist bit 14 = 0. */
+    assert(fx_z63_fenestra_gate_set_feature(&r5cam, Z63_FEATURE_ZH_FONT, 0) == Z63_GATE_OK);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
+    uint32_t r5_mask_off = r5_mask & ~(UINT32_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
+    assert(g_gate_cfg_len == 24u);
+    assert(memcmp(g_gate_cfg + 12u, &r5_mask_off, sizeof(r5_mask_off)) == 0);
+    g_fixture_font_fail = 0;
+
     /* 6b. Persisted GATE.CFG stays authoritative over an older MODULES.CFG. */
     g_gate_cfg_present = 1;
     g_gate_cfg_len = 16u;
@@ -2659,6 +2906,7 @@ int main(void) {
     static FxZ63PortState state4;
     memset(&state4, 0, sizeof(state4));
     g_port = &state4;
+    atomic_store(&state4.app_ready, 1u);
     fx_z63_ptp_init(&state4.ptp);
     fx_z63_debug_prepare(&state4);
     fx_z63_ptp_probe(&state4);
@@ -2817,6 +3065,8 @@ int main(void) {
      * dump must still leave room for at least four debug log lines in the
      * 6144-byte DIAG.TXT buffer (the ring is truncated, fixed fields are not). */
     assert(strstr(diag, "gamut_probe=none") != 0);
+    assert(strstr(diag, "tick=") != 0 && strstr(diag, "last_act=") != 0);
+    assert(strstr(diag, "pkg=") != 0 && strstr(diag, "wt=") != 0);
     assert(g_diag_cfg_len + 384u < 6144u);
     /* 8. GATE.CFG is authoritative; MODULES.CFG is fallback only when GATE.CFG is absent. */
     init_stock_menu_fixture();

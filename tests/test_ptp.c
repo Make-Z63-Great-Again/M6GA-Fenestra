@@ -35,6 +35,26 @@ static uint32_t backend(void *ctx,uint16_t op,const uint8_t *in,uint32_t bytes,u
 int main(void) {
     fx_ptp_init(&p);
     assert(fx_ptp_hello(&p,hello)==FX_PTP_CLOSED);
+    /* Plan A worker handoff: peek hands over the FXP2 body only (the on-card
+     * worker validates "FDBG" at byte 0), commit wraps the FDBR body back. */
+    {
+    fx_ptp_enable(&p,1);assert(fx_ptp_hello(&p,hello)==0);
+    uint64_t worker_session=fx_ptp_get64(hello+8);
+    uint32_t worker_n=make(worker_session,7,10,(const uint8_t *)"FDBG",4),worker_got=0;
+    assert(fx_ptp_submit(&p,request,worker_n)==0);
+    uint32_t generation=0,request_id=0,bytes=1;uint64_t seen=0;unsigned worker_calls=calls;
+    assert(fx_ptp_peek_request(&p,&generation,&seen,&request_id,reply,3,&bytes)==FX_PTP_ARGUMENT);
+    assert(fx_ptp_peek_request(&p,&generation,&seen,&request_id,reply,sizeof(reply),&bytes)==0);
+    assert(bytes==4 && !memcmp(reply,"FDBG",4) && request_id==7 && seen==worker_session && generation==p.observed_generation);
+    assert(fx_ptp_commit_request(&p,generation,seen,request_id,(const uint8_t *)"FDBR",4,0)==0 && p.job==FX_PTP_DONE);
+    assert(fx_ptp_poll(&p,backend,0)==0 && calls==worker_calls);
+    assert(fx_ptp_fetch(&p,worker_session,7,0,reply,sizeof(reply),&worker_got)==0 && worker_got==36);
+    assert(!memcmp(reply,"FXP2",4) && reply[6]==10 && !reply[7] && fx_ptp_get32(reply+16)==7 && fx_ptp_get32(reply+20)==4);
+    assert(!memcmp(reply+32,"FDBR",4) && fx_ptp_get32(reply+24)==0x80000000u);
+    assert(fx_ptp_crc(reply,36)==fx_ptp_get32(reply+28));
+    assert(fx_ptp_commit_request(&p,generation,seen,request_id,(const uint8_t *)"FDBR",4,0)==FX_PTP_STALE);
+    fx_ptp_disconnect(&p);fx_ptp_enable(&p,0);assert(p.job==FX_PTP_IDLE && !p.request_id);
+    }
     fx_ptp_enable(&p,1);assert(fx_ptp_hello(&p,hello)==0);
     uint64_t session=fx_ptp_get64(hello+8);
     assert(session && fx_ptp_get32(hello+16)==1024 && fx_ptp_get32(hello+32)==0);

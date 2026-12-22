@@ -22,4 +22,10 @@ FxResult fx_z63_module_stage(FxZ63ModuleStage *,const char *native_path,const ch
                           uint8_t *file_buffer,uint32_t file_capacity,
                           uint8_t *package,uint32_t package_capacity,
                           uint8_t *image,uint32_t image_capacity,uint64_t now);
+/* Zero-copy stage from an already-read immutable package slice (boot package
+ * cache). No card I/O and no temporary load buffer. */
+FxResult fx_z63_module_stage_memory(FxZ63ModuleStage *,const uint8_t *package_data,
+                                    uint32_t bytes,const uint8_t expected_sha256[32],
+                                    uint64_t capabilities,uint8_t *image,
+                                    uint32_t image_capacity,uint64_t now);
 #endif

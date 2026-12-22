@@ -70,6 +70,7 @@ class Z63ServiceTests(unittest.TestCase):
             + (ROOT / "include/fenestra_nraw_service.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_prores_service.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_record_service.h").read_text(encoding="utf-8")
+            + (ROOT / "include/fenestra_opengate_service.h").read_text(encoding="utf-8")
         )
         self.assertNotIn("uintptr_t", header)
         self.assertNotIn("uint64_t address", header)
@@ -172,6 +173,8 @@ class Z63ServiceTests(unittest.TestCase):
             binary = folder / "fixture.exe"
             sources = [
                 "src/platform/z63_c201/catalog.c",
+                "src/platform/z63_c201/boot_package_cache.c",
+                "src/boot_package.c",
                 "src/platform/z63_c201/sdk.c",
                 "src/platform/z63_c201/gyro_bridge.c",
                 "src/platform/z63_c201/module_stage.c",

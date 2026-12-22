@@ -107,11 +107,18 @@ class DebugHostProtocolParityTests(unittest.TestCase):
         self.assertEqual(cli.FS_MAX_FILE_BYTES, 16 * 1024 * 1024)
         self.assertEqual(cli.FS_MAX_TOTAL_BYTES, 64 * 1024 * 1024)
         self.assertEqual(cli.FS_LIST_PAGE, 8)
-        self.assertEqual(cli.CARD_ALLOWED_DIRS, ("FONTS", "PORTS", "SND", "PLUGINS"))
-        self.assertEqual(cli.CARD_ALLOWED_EXTS, (
-            ".cfg", ".txt", ".log", ".bin", ".wlm", ".hif", ".jsn", ".json",
-            ".nor", ".0", ".1", ".wav",
-        ))
+        # The whole A:\FENESTRA\ subtree is writable (owner decision);
+        # the guard is behavioural, not a directory/extension whitelist.
+        for name in ("GATE.CFG", "BOOT.BIN", "PORTS/P_236BBD.BIN", "FONTS/ZH_CN.HIF",
+                     "LUTS/FUJI.CUBE", "SUB/CUSTOM.DAT", "plugins/debug_bridge.wlm"):
+            self.assertEqual(cli.validate_card_name(name), name.encode("ascii"))
+        for bad in ("../GATE.CFG", "A:\\GATE.CFG", "/GATE.CFG", "BACKUP/GATE.CFG",
+                    "AUDIT.LOG", "PORTS/../X.BIN", "PORTS//X.BIN", "CON.WLM",
+                    "PORTS/COM1.TXT", "x.TXT:stream", "a b.CFG", ".CFG"):
+            with self.assertRaises(ValueError, msg=bad):
+                cli.validate_card_name(bad)
+        self.assertEqual(cli.validate_card_read_path("BACKUP/00000001_GATE.CFG.BAK"),
+                         b"BACKUP/00000001_GATE.CFG.BAK")
         self.assertEqual(devtools.REQUIRED_PROTOCOL, 2)
         self.assertEqual(devtools.BRIDGE_FEATURE_ID, 24)
         self.assertEqual(devtools.CARD_WRITE_FEATURE_ID, 31)
@@ -334,7 +341,9 @@ class DebugProtocolTests(unittest.TestCase):
             command = [
                 _compiler(), "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-Wconversion", "-Wshadow", "-I", str(ROOT / "include"),
-                str(ROOT / "src" / "z63_debug_protocol.c"),
+                str(ROOT / "tests" / "support" / "z63_debug_protocol_legacy.c"),
+                str(ROOT / "src" / "z63_debug_card_fs.c"),
+                str(ROOT / "src" / "platform" / "z63_c201" / "debug_state.c"),
                 str(ROOT / "src" / "sha256.c"),
                 str(ROOT / "src" / "memory.c"),
                 str(ROOT / "tests" / "z63_debug_protocol_fixture.c"),
@@ -438,8 +447,13 @@ class DebugCliTests(unittest.TestCase):
                          (9, 8, 1))
 
     def test_config_and_probe_scratch_roundtrip(self):
-        self.assertEqual(self.bridge.config_set(3, 0x12345678)["value"], 0x12345678)
-        self.assertEqual(self.bridge.config_get(3)["value"], 0x12345678)
+        written = self.bridge.config_set(3, 0x12345678)
+        read_back = self.bridge.config_get(3)
+        self.assertEqual(written["value"], 0x12345678)
+        self.assertEqual(read_back["value"], 0x12345678)
+        self.assertEqual(read_back["name"], "debug.config[3]")
+        self.assertEqual(read_back["storage"], "volatile_ram")
+        self.assertTrue(read_back["volatile"])
         payload = bytes(range(80))
         written = self.bridge.probe_write(12, payload)
         self.assertEqual(written["bytes"], len(payload))
@@ -767,12 +781,22 @@ class DebugExtendedOpsTests(unittest.TestCase):
 
     def test_validate_card_name_allowlist_and_rejections(self):
         for good in ("GATE.CFG", "DIAG.TXT", "run.LOG", "data.BIN",
-                     "mod.wlm", "font.HIF", "cfg.json", "S_236BBD.0"):
+                     "mod.wlm", "font.HIF", "cfg.json", "S_236BBD.0",
+                     "sub/a.CFG", "B_236BBD.FLG", "tmp.TMP", "bak.BAK",
+                     "evil.exe", "noext", "BOOT.BIN", "LUTS/FUJI.CUBE",
+                     "SUB/CUSTOM.DAT", "A/B/C/D/E.TXT"):
             cli.validate_card_name(good)
-        for bad in ("../GATE.CFG", "A:\\GATE.CFG", "sub/a.CFG", "B_236BBD.FLG",
-                    "tmp.TMP", "bak.BAK", "evil.exe", ".CFG", "noext", "a b.CFG"):
+        for bad in ("../GATE.CFG", "A:\\GATE.CFG", "/GATE.CFG",
+                    "BACKUP/GATE.CFG", "AUDIT.LOG", "PORTS/../GATE.CFG",
+                    "PORTS//X.BIN", ".CFG", "a b.CFG", "CON.WLM",
+                    "PORTS/CON.WLM", "COM1.TXT", "x" * 44 + ".WLM",
+                    "bad%name.TXT", "bad~name.TXT", "A/B/C/D/E/F/G/H/I",
+                    "x.TXT.", "PORTS/x.txt:stream"):
             with self.assertRaises(ValueError, msg=bad):
                 cli.validate_card_name(bad)
+        for name in ("B_236BBD.FLG", "AUDIT.LOG", "BOOT.BIN", "LUTS/FUJI.CUBE",
+                     "BACKUP/00000001_GATE.CFG.BAK"):
+            cli.validate_card_read_path(name)
 
     def test_gate_diag_flag_and_ui_ops(self):
         st = self.bridge.gate_set(2, True, persist=True)

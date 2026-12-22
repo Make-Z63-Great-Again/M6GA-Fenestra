@@ -73,5 +73,6 @@ FxResult z63_svc_opengate_status(struct FxZ63PortState *port, uint32_t file_type
     status->plan_kind = fx_z63_opengate_plan_kind();
     status->latched_file_type = fx_z63_opengate_latched_file_type();
     status->reserved = 0u;
+    status->revision = 0u;
     return FX_OK;
 }

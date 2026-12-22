@@ -205,7 +205,7 @@ def read_raw_pc(gc, port_base: int, syms: dict[str, int], ps: int) -> dict:
         gc.call(port_base + syms["fx_z63_pc_diag_ex"], ex_buf, timeout=5.0)
         diag_ex = list(struct.unpack("<9I", gc.read(ex_buf, 36)))
     hsfc = x0_int(gc.call(port_base + syms["fx_z63_pc_hsfc"], timeout=5.0))
-    sh = gc.MSG + 0x500
+    sh = gc.MSG + 0x100
     gc.write(sh, b"\0" * 0x400)
     gc.write(sh + 0x0c, struct.pack("<I", 0))
     gc.write(sh + 0xdc, struct.pack("<I", 3))
@@ -440,7 +440,8 @@ def main() -> int:
     stage = stage_root / "FENESTRA"
     if stage_root.exists():
         shutil.rmtree(stage_root)
-    shutil.copytree(args.package / "FENESTRA", stage)
+    shutil.copytree(args.package / "FENESTRA", stage,
+                    ignore=shutil.ignore_patterns("*.manifest.json"))
     for name in ("GATE.CFG", "MODULES.CFG", "LUT.CFG", "FN3.CFG", "S_236BBD.0", "B_236BBD.FLG"):
         src = args.cfgs / name
         if src.exists():

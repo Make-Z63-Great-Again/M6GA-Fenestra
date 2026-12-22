@@ -26,6 +26,8 @@ param(
     # Optional prebuilt card-core directory (FENESTRA\BOOT.BIN, core.json,
     # main.bin). Business/Port-only changes must reuse it instead of rebuilding.
     [string]$CoreInput,
+    # Skip generating FENESTRA\BOOTPKG.BIN (for A/B testing fallback load).
+    [switch]$NoBootPkg,
     [ValidateRange(1, 256)]
     [int]$Jobs = [Environment]::ProcessorCount
 )
@@ -395,6 +397,21 @@ foreach ($dir in $PluginDir) {
     }
     $pluginOverrides[[string]$manifest.id] = @{ Path = $pluginFull; Manifest = $manifest }
 }
+# A plugin that hooks firmware ships hooks.json (m6ga.hooks/v1) beside
+# plugin.json.  The Port build reads the list through this variable; the
+# file is validated against the stock image there and never enters the card.
+$hookManifests = @()
+foreach ($id in @($pluginOverrides.Keys | Sort-Object)) {
+    $hooksFile = Join-Path $pluginOverrides[$id].Path 'hooks.json'
+    if (Test-Path -LiteralPath $hooksFile -PathType Leaf) {
+        $hooksOwner = ([IO.File]::ReadAllText($hooksFile, [Text.Encoding]::UTF8) | ConvertFrom-Json).owner
+        if ([string]$hooksOwner -ne [string]$id) {
+            throw "hooks.json owner must equal plugin.json id: $hooksFile"
+        }
+        $hookManifests += $hooksFile
+    }
+}
+$env:FENESTRA_Z63_HOOK_MANIFESTS = $hookManifests -join ';'
 
 $scriptFingerprint = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $toolchainToken = Get-ToolchainToken
@@ -457,7 +474,9 @@ $portEnvToken = 'PRORES=' + $env:FENESTRA_Z63_PRO_RES_WRITER +
     ';ROUTE_SKIP=' + $env:FX_ROUTE_SKIP +
     ';ROUTE_KEEP=' + $env:FENESTRA_Z63_ROUTE_KEEP +
     ';DISPATCH_PASSTHROUGH=' + $env:FENESTRA_Z63_DISPATCH_PASSTHROUGH +
-    ';NO_CODE_ALIAS=' + $env:FX_Z63_NO_CODE_ALIAS
+    ';NO_CODE_ALIAS=' + $env:FX_Z63_NO_CODE_ALIAS +
+    ';CARD_PACE=' + $env:FENESTRA_CARD_TEST_PACE_MS +
+    ';HOOKS=' + (($hookManifests | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant() }) -join ',')
 $portFp = Get-SourceFingerprint -Paths @(
     (Join-Path $script:WorktreeFull 'include'),
     (Join-Path $script:WorktreeFull 'src'),
@@ -706,6 +725,14 @@ foreach ($id in $wlmIds) {
     }
     [IO.File]::WriteAllText((Join-Path $outFen ($cardName + '.manifest.json')),
         ($manifestDoc | ConvertTo-Json -Depth 20) + "`n", $utf8NoBom)
+}
+if (-not $NoBootPkg -and $wlmIds.Count -gt 0) {
+    $bootPkgTool = Join-Path $script:WorktreeFull 'tools\make-boot-package.py'
+    if (Test-Path -LiteralPath $bootPkgTool -PathType Leaf) {
+        Invoke-NativeLogged -Name 'boot package' -Exe $Python -Arguments @(
+            '-B', $bootPkgTool, '--dir', $outFen, '--first', 'rawprec,cfgmenu,dbgbrdg'
+        ) -LogPath (Join-Path $logDir 'boot-package.log')
+    }
 }
 Copy-Item -LiteralPath $ResolvedHif -Destination (Join-Path $outFen 'FONTS\ZH_CN.HIF') -Force
 # Fn3 is opt-in. A valid assignment record is written by the camera after the

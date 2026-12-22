@@ -82,6 +82,14 @@ static int f_read_at(void *ctx, const char *rel, uint64_t offset, uint8_t *out,
 static int f_write_begin(void *ctx, const char *rel, uint64_t total) {
     Fake *f = ctx;
     if (total > MAX_FILE_BYTES || f->total_override_flag) return 1;
+    /* Mirror the stock open: the basename must be a single-extension 8.3 name. */
+    const char *base = strrchr(rel, '/');
+    base = base ? base + 1 : rel;
+    const char *dot = strrchr(base, '.');
+    const uint32_t stem = (uint32_t)((dot ? dot : base + slen(base)) - base);
+    if (!dot || strchr(dot + 1, '.') || stem == 0u || stem > 8u ||
+        slen(dot + 1) > 3u)
+        return 1;
     (void)remove_entry(f, rel);
     if (f->count >= MAX_FILES) return 1;
     Entry *e = &f->files[f->count++];
@@ -277,19 +285,25 @@ int main(void) {
     assert(fx_z63_debug_fs_valid_path("SND/SHUT1.WAV", 13u, 1));
     assert(fx_z63_debug_fs_valid_path("data.NOR", 8u, 1));
     assert(fx_z63_debug_fs_valid_path("B_236BBD.FLG", 12u, 0));
+    /* Plan A owner decision: the whole A:FENESTRA subtree is writable. */
+    assert(fx_z63_debug_fs_valid_path("SUB/x.CFG", 9u, 1));
+    assert(fx_z63_debug_fs_valid_path("LUTS/FUJI.CUBE", 14u, 1));
+    assert(fx_z63_debug_fs_valid_path("BOOT.BIN", 8u, 1));
+    assert(fx_z63_debug_fs_valid_path("evil.exe", 8u, 1));
+    assert(fx_z63_debug_fs_valid_path("x.TMP", 5u, 1));
+    assert(fx_z63_debug_fs_valid_path("A/B/C/D/E.TXT", 13u, 1));
     assert(!fx_z63_debug_fs_valid_path("../GATE.CFG", 11u, 1));
     assert(!fx_z63_debug_fs_valid_path("A:\\GATE.CFG", 11u, 1));
     assert(!fx_z63_debug_fs_valid_path("/GATE.CFG", 9u, 1));
     assert(!fx_z63_debug_fs_valid_path("PORTS/../GATE.CFG", 18u, 1));
     assert(!fx_z63_debug_fs_valid_path("PORTS//X.BIN", 13u, 1));
-    assert(!fx_z63_debug_fs_valid_path("SUB/x.CFG", 9u, 1));
     assert(!fx_z63_debug_fs_valid_path("BACKUP/x.CFG", 14u, 1));
     assert(!fx_z63_debug_fs_valid_path("AUDIT.LOG", 9u, 1));
-    assert(!fx_z63_debug_fs_valid_path("evil.exe", 8u, 1));
-    assert(!fx_z63_debug_fs_valid_path("x.TMP", 5u, 1));
-    assert(!fx_z63_debug_fs_valid_path("x.BAK", 5u, 1));
     assert(!fx_z63_debug_fs_valid_path("CON.WLM", 7u, 1));
     assert(!fx_z63_debug_fs_valid_path("PORTS/CON.WLM", 13u, 1));
+    assert(!fx_z63_debug_fs_valid_path("x*name.CFG", 10u, 1));
+    assert(!fx_z63_debug_fs_valid_path("a b.CFG", 7u, 1));
+    assert(!fx_z63_debug_fs_valid_path(".CFG", 4u, 1));
 
     Fake fake;
     memset(&fake, 0, sizeof(fake));
@@ -355,11 +369,13 @@ int main(void) {
     assert(gate && gate->len == 3u && memcmp(gate->data, "old", 3u) == 0);
     uint32_t leftovers = 0u;
     for (uint32_t i = 0u; i < fake.count; ++i)
-        if (strstr(fake.files[i].name, ".TMP") != 0) ++leftovers;
+        if (strstr(fake.files[i].name, ".NEW") != 0) ++leftovers;
     assert(leftovers == 0u);
 
     /* Successful replace backs up old content; rollback restores it. */
     assert(fx_z63_cardfs_write_begin(&fs, &io, "GATE.CFG", 3u) == FX_Z63_DEBUG_OK);
+    assert(fs.tmp[0] == 'F' && fs.tmp[1] == 'X' && slen(fs.tmp) == 12u &&
+           strstr(fs.tmp, ".NEW") == fs.tmp + 8u);
     assert(fx_z63_cardfs_write_chunk(&fs, &io, payload, 3u) == FX_Z63_DEBUG_OK);
     assert(fx_z63_cardfs_write_commit(&fs, &io, crc,
                                       FX_Z63_DEBUG_FS_CHECK_CRC32 |
@@ -371,8 +387,18 @@ int main(void) {
     uint32_t count = 0u, total = 0u;
     assert(fx_z63_cardfs_backups(&io, "GATE.CFG", 0u, 8u, backups, &count, &total)
            == FX_Z63_DEBUG_OK);
-    assert(total == 1u && count == 1u &&
+    assert(total == 1u && count == 1u && backups[0].sequence == 1u &&
            strcmp(backups[0].target, "GATE.CFG") == 0 && backups[0].size == 3u);
+    /* Backups are 8.3 pairs the stock exFAT open accepts: <8hex>.BAK + .TXT */
+    assert(find_entry(&fake, "BACKUP/00000001.BAK", 0) != 0 &&
+           find_entry(&fake, "BACKUP/00000001.TXT", 0) != 0);
+    for (uint32_t i = 0u; i < fake.count; ++i) {
+        const char *base = strrchr(fake.files[i].name, '/');
+        base = base ? base + 1 : fake.files[i].name;
+        const char *dot = strrchr(base, '.');
+        assert(dot && !strchr(dot + 1, '.') && (uint32_t)(dot - base) <= 8u &&
+               slen(dot + 1) <= 3u);
+    }
     assert(fx_z63_cardfs_rollback(&fs, &io, "GATE.CFG", &st) == FX_Z63_DEBUG_OK);
     gate = find_entry(&fake, "GATE.CFG", 0);
     assert(gate && gate->len == 3u && memcmp(gate->data, "old", 3u) == 0);

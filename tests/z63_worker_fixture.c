@@ -121,6 +121,8 @@ FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native,const char
     assert(!strcmp(logical,"FENESTRA/compose.wlm"));
     return FX_OK;
 }
+/* Not retried in this fixture: the worker takes the first load result. */
+FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) { (void)s; return FX_STATE; }
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
     (void)s; (void)budget; (void)result;
     if(++invocations==4u)return FX_TIMEOUT;

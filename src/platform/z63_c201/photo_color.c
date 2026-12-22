@@ -110,9 +110,10 @@ static FxResult access(const FxServiceRequest *q, FxServiceReply *a, FxZ63PortSt
         result = write_verify(PICTURE_CONTROL, (current.picture_control + 1u) % PC_BASE_STYLES);
         break;
     case COLOR_NEXT_WB:
-        if (current.wb_mode > WB_MAX) return FX_STATE;
-        result = write_verify(WB_MODE, (current.wb_mode + 1u) % (WB_MAX + 1u));
-        break;
+        /* Legacy photo_presets WLM sends op 2 as COLOR_RESTORE with 0 bytes.
+         * Fail closed so RESTORE cannot silently mutate the user's WB setting
+         * until the plugin/Port opcode contract is realigned and tested. */
+        return FX_CAPABILITY;
     case COLOR_NEXT_WB_VARIANT:
         if (current.wb_mode != 0u || current.wb_variant > 2u) return FX_STATE;
         result = write_verify(WB_AUTO_TYPE, (current.wb_variant + 1u) % 3u);

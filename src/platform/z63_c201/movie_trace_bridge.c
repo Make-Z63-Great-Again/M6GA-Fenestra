@@ -79,7 +79,8 @@ static int owner_ok(const FxPlatformOwner *owner, uint64_t token)
 static int feature_allowed(const FxZ63PortState *port)
 {
     return !fx_z63_fenestra_feature_allowed ||
-        fx_z63_fenestra_feature_allowed(port, "gyro_gcsv");
+        fx_z63_fenestra_feature_allowed(port, "gyro_gcsv") ||
+        fx_z63_fenestra_feature_allowed(port, "thermal_stop");
 }
 
 static void clear_commands(FxZ63MovieTrace *trace)
@@ -521,6 +522,8 @@ uint32_t fx_z63_journal_native_remove(const char *path)
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
     return fx_z63_stock_journal_native_remove(path);
 }
+extern void fx_z63_card_io_note(uint32_t kind, uint32_t bytes, uint32_t ms) __attribute__((weak));
+extern uint64_t fx_card_boot_clock_ms(void *) __attribute__((weak));
 uint32_t fx_z63_directory_open(const char *path, int32_t *directory)
 {
     if (media_io_blocked()) {
@@ -528,17 +531,29 @@ uint32_t fx_z63_directory_open(const char *path, int32_t *directory)
         if (directory) *directory = -1;
         return FX_Z63_MEDIA_IO_INTERRUPTED;
     }
-    return fx_z63_stock_directory_open(path, directory);
+    const uint64_t t0 = (fx_z63_card_io_note && fx_card_boot_clock_ms) ? fx_card_boot_clock_ms(0) : 0u;
+    const uint32_t r = fx_z63_stock_directory_open(path, directory);
+    if (fx_z63_card_io_note && fx_card_boot_clock_ms)
+        fx_z63_card_io_note(3u, 0u, (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+    return r;
 }
 uint32_t fx_z63_directory_next(int32_t directory, void *entry)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
-    return fx_z63_stock_directory_next(directory, entry);
+    const uint64_t t0 = (fx_z63_card_io_note && fx_card_boot_clock_ms) ? fx_card_boot_clock_ms(0) : 0u;
+    const uint32_t r = fx_z63_stock_directory_next(directory, entry);
+    if (fx_z63_card_io_note && fx_card_boot_clock_ms)
+        fx_z63_card_io_note(3u, 0u, (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+    return r;
 }
 uint32_t fx_z63_directory_close(int32_t directory)
 {
     if (media_io_blocked()) { media_io_rejected(); return FX_Z63_MEDIA_IO_INTERRUPTED; }
-    return fx_z63_stock_directory_close(directory);
+    const uint64_t t0 = (fx_z63_card_io_note && fx_card_boot_clock_ms) ? fx_card_boot_clock_ms(0) : 0u;
+    const uint32_t r = fx_z63_stock_directory_close(directory);
+    if (fx_z63_card_io_note && fx_card_boot_clock_ms)
+        fx_z63_card_io_note(3u, 0u, (uint32_t)(fx_card_boot_clock_ms(0) - t0));
+    return r;
 }
 uint32_t fx_z63_pixel_card_rename(const char *from, const char *to)
 {
@@ -563,6 +578,7 @@ uint32_t fx_z63_card_seek64(int32_t fd, int64_t offset, uint32_t whence, uint64_
 void fx_z63_movie_record_started(FxZ63PortState *port)
 {
     if (!port || !fx_z63_item51_master(&port->item51)) return;
+    fx_z63_note_activity(port, FX_Z63_ACT_REC_START);
     FxZ63MovieTrace *trace = &port->movie_trace;
     clear_commands(trace);
     atomic_store_explicit(&trace->suspended, 0u, memory_order_relaxed);
@@ -572,6 +588,7 @@ void fx_z63_movie_record_started(FxZ63PortState *port)
 void fx_z63_movie_record_stopped(FxZ63PortState *port)
 {
     if (!port) return;
+    fx_z63_note_activity(port, FX_Z63_ACT_REC_STOP);
     FxZ63MovieTrace *trace = &port->movie_trace;
     clear_commands(trace);
     atomic_fetch_add_explicit(&trace->session_epoch, 1u, memory_order_acq_rel);
@@ -603,9 +620,19 @@ uint64_t fx_z63_thermal_event_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64
 {
     uint64_t result = fx_z63_thermal_stock_event(a0, a1, a2, a3, a4, a5, a6, a7);
     FxZ63PortState *port = fx_z63_port_state();
-    if (port && fx_z63_item51_master(&port->item51) && result != 0u)
+    if (port && fx_z63_item51_master(&port->item51) && result != 0u) {
         (void)atomic_fetch_add_explicit(&g_thermal_event_sequence, 1u,
                                         memory_order_release);
+        if (atomic_load_explicit(&g_thermal_armed, memory_order_acquire) &&
+            fx_z63_item51_thermal_policy(port) == FX_Z63_THERMAL_POLICY_SAFE_STOP &&
+            atomic_load_explicit(&g_thermal_state, memory_order_acquire) >=
+                (uint32_t)FX_Z63_THERMAL_CRITICAL &&
+            !atomic_load_explicit(&port->movie_trace.thermal_stop_started,
+                                  memory_order_acquire)) {
+            atomic_store_explicit(&port->movie_trace.thermal_stop_pending, 1u,
+                                  memory_order_release);
+        }
+    }
     return result;
 }
 

@@ -92,6 +92,10 @@ typedef struct {
     uintptr_t sound_events[FX_Z63_SOUND_ROWS];
     FxNativeEvent sound_extra[FX_NATIVE_EVENTS];
     FxNativeMenu wav_menu;
+    const FxNativePage *stock_sound_page;
+    const FxNativeDescriptor *stock_sound_descriptor;
+    const FxNativeRow *stock_sound_rows;
+    const uintptr_t *stock_sound_events;
     uint32_t sound_installed;
     FxNativePage af_page;
     FxNativeDescriptor af_descriptor;
@@ -203,6 +207,35 @@ static uint32_t menu_file_type(void) { return fx_test_z63_file_type; }
 
 static _Atomic uintptr_t *descriptor(void) {
     return (_Atomic uintptr_t *)&setup()->descriptor;
+}
+
+/* Read-only "the stock menu system is up" probe for the Port-judged
+ * APP_READY. Mirrors the checks fx_z63_menu_install makes before it
+ * publishes, plus the font/attribute roots that the text bank needs, so
+ * APP_READY is not raised on a camera whose Setup page, descriptor or text
+ * roots are still being initialised. Never writes; false means "not yet". */
+uint32_t fx_z63_stock_menu_ready_mask(void) {
+    uint32_t mask = 0u;
+    FxNativePage *page = setup();
+    uintptr_t stock_addr = stock_descriptor_addr();
+    if ((page->identity >> 16) == SETUP_PAGE) mask |= 1u << 0;
+    if (atomic_load_explicit(descriptor(), memory_order_acquire) == stock_addr) mask |= 1u << 1;
+    if (stock_descriptor_valid((const FxNativeDescriptor *)stock_addr)) mask |= 1u << 2;
+    const uint8_t *fonts = (const uint8_t *)atomic_load_explicit(font_root_slot(), memory_order_acquire);
+    const uintptr_t *attributes = (const uintptr_t *)atomic_load_explicit(attribute_root_slot(), memory_order_acquire);
+    if (fonts) mask |= 1u << 3;
+    if (attributes) {
+        mask |= 1u << 4;
+        uint32_t all = 1u;
+        for (uint32_t language = 0u; language < 29u; ++language)
+            if (!attributes[language]) { all = 0u; break; }
+        if (all) mask |= 1u << 5;
+    }
+    return mask;
+}
+
+int fx_z63_stock_menu_ready(void) {
+    return (fx_z63_stock_menu_ready_mask() & 0x3fu) == 0x3fu;
 }
 
 /*
@@ -1181,9 +1214,23 @@ static int build_va_option_menu(FxZ63Menu *state) {
                                 callbacks) == FX_OK;
 }
 
+static int install_wav_menu(FxZ63Menu *state, const FxNativePage *sound,
+    const FxNativeDescriptor *desc, const FxNativeRow *stock_rows,
+    const uintptr_t *stock_events);
+static void menu_note_subfail(FxZ63PortState *owner, uint32_t bit);
+
 static int sync_layouts(FxZ63Menu *state) {
     if (!state || !state->owner)
         return 0;
+    if (!state->sound_installed && state->stock_sound_rows &&
+        fx_z63_wav_shutter_config_state.sound_id) {
+        if (!install_wav_menu(state, state->stock_sound_page,
+                              state->stock_sound_descriptor,
+                              state->stock_sound_rows,
+                              state->stock_sound_events)) {
+            menu_note_subfail(state->owner, FX_Z63_MENU_SUB_WAV);
+        }
+    }
     uint32_t feature_mask = 0u;
     FxZ63Menu2Slot *nraw_slot =
         z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW);
@@ -1468,6 +1515,52 @@ static void lut_list_refresh(FxZ63Menu *state) {
         state->lut_scanned_log = log;
 }
 
+static _Atomic uintptr_t s_menu_orig_font;
+static _Atomic uintptr_t s_menu_orig_attr;
+static _Atomic uintptr_t s_menu_orig_desc;
+static _Atomic uintptr_t s_menu_new_font;
+static _Atomic uintptr_t s_menu_new_attr;
+static _Atomic uintptr_t s_menu_new_desc;
+
+/* Reverse CAS of the three stock Setup/text roots installed by
+ * fx_z63_menu_install(). Does not free state/bank so any concurrent UI reader
+ * finishes safely against valid memory. Returns bit0=desc, bit1=attr,
+ * bit2=font, bit3=already_absent. */
+uint32_t fx_z63_menu_uninstall(FxZ63PortState *owner) {
+    FxZ63Menu *state = owner ? (FxZ63Menu *)atomic_load_explicit(&owner->menu, memory_order_acquire) : 0;
+    uintptr_t new_desc = atomic_load_explicit(&s_menu_new_desc, memory_order_acquire);
+    uintptr_t new_attr = atomic_load_explicit(&s_menu_new_attr, memory_order_acquire);
+    uintptr_t new_font = atomic_load_explicit(&s_menu_new_font, memory_order_acquire);
+    if (!state && !new_desc && !new_attr && !new_font) return 8u;
+    uint32_t mask = 0u;
+    if (new_desc) {
+        uintptr_t cur = new_desc;
+        uintptr_t orig = atomic_load_explicit(&s_menu_orig_desc, memory_order_acquire);
+        if (atomic_compare_exchange_strong(descriptor(), &cur, orig))
+            mask |= 1u;
+        atomic_store_explicit(&s_menu_new_desc, 0u, memory_order_release);
+    }
+    if (new_attr) {
+        uintptr_t cur = new_attr;
+        uintptr_t orig = atomic_load_explicit(&s_menu_orig_attr, memory_order_acquire);
+        if (atomic_compare_exchange_strong(attribute_root_slot(), &cur, orig))
+            mask |= 2u;
+        atomic_store_explicit(&s_menu_new_attr, 0u, memory_order_release);
+    }
+    if (new_font) {
+        uintptr_t cur = new_font;
+        uintptr_t orig = atomic_load_explicit(&s_menu_orig_font, memory_order_acquire);
+        if (atomic_compare_exchange_strong(font_root_slot(), &cur, orig))
+            mask |= 4u;
+        atomic_store_explicit(&s_menu_new_font, 0u, memory_order_release);
+    }
+    if (state) {
+        atomic_store_explicit(&state->ready, 0u, memory_order_release);
+        atomic_store_explicit(&owner->menu, 0u, memory_order_release);
+    }
+    return mask;
+}
+
 void fx_z63_menu_install(FxZ63PortState *owner) {
     if (!owner || atomic_load_explicit(&owner->menu, memory_order_acquire))
         return;
@@ -1618,7 +1711,8 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     memset(state, 0, sizeof(*state));
     state->owner = owner;
     state->lut_scanned_log = UINT32_MAX;
-    lut_list_refresh(state);
+    /* Defer LUT directory scan until the user opens the LUT menu (see line ~2024)
+     * or LUT.CFG restore runs (item51_runtime.c); avoids ~342-698 ms during boot. */
     state->layout_mask = UINT32_MAX;
     state->donor_row = &rows[DONOR_ROW];
     state->nav_terminal = 0x3f2u;
@@ -1764,6 +1858,10 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     }
     (void)sync_layouts(state);
     if (sound && sound_descriptor && sound_rows && sound_events) {
+        state->stock_sound_page = sound;
+        state->stock_sound_descriptor = sound_descriptor;
+        state->stock_sound_rows = sound_rows;
+        state->stock_sound_events = sound_events;
         if (!install_wav_menu(state, sound, sound_descriptor,
                               sound_rows, sound_events)) {
             menu_note_subfail(owner, FX_Z63_MENU_SUB_WAV);
@@ -1938,6 +2036,12 @@ photo_done:
         if (!fx_card_port_boot_aborted()) {
             atomic_store_explicit(&state->ready, 1u, memory_order_release);
             if (atomic_compare_exchange_strong(descriptor(), &stock_descriptor, (uintptr_t)&state->descriptor)) {
+                atomic_store_explicit(&s_menu_orig_font, (uintptr_t)fonts, memory_order_release);
+                atomic_store_explicit(&s_menu_orig_attr, (uintptr_t)attributes, memory_order_release);
+                atomic_store_explicit(&s_menu_orig_desc, stock_addr, memory_order_release);
+                atomic_store_explicit(&s_menu_new_font, (uintptr_t)bank->fonts, memory_order_release);
+                atomic_store_explicit(&s_menu_new_attr, (uintptr_t)bank->attributes, memory_order_release);
+                atomic_store_explicit(&s_menu_new_desc, (uintptr_t)&state->descriptor, memory_order_release);
                 owner->menu_reserved = 0;
                 menu_note_reason(owner, FX_Z63_MENU_OK);
                 if (fx_z63_item51_master(&owner->item51))
@@ -2130,7 +2234,9 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0u;
 #if defined(__aarch64__)
     FxZ63Menu *state = menu_state();
-    /* Only the pages that show the LUT list enqueue a scan. */
+    if (state && state->owner) fx_z63_note_activity(state->owner, FX_Z63_ACT_MENU);
+    /* This runs on the UI thread: only the pages that show the LUT list
+     * enqueue a scan. */
     if (state && (page == LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE))
         lut_list_refresh(state);
     if (state && (page == PHOTO_CATEGORY_PAGE || page == VIDEO_CATEGORY_PAGE ||
