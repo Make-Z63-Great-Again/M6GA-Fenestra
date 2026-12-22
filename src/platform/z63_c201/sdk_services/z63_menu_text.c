@@ -23,6 +23,7 @@
 #include "z63_af_overlay.h"
 #include "z63_af_overlay_menu_hook.h"
 #include "z63_wav_shutter.h"
+#include "z63_video_color.h"
 
 extern uint32_t fx_z63_menu_file_type(void);
 
@@ -112,10 +113,25 @@ static uint32_t nlog_nr_current(const FxZ63MenuTextState *state) {
     return level < FX_Z63_NLOG_NR_COUNT ? level : FX_Z63_NLOG_NR_OFF;
 }
 
+static int log_view(const FxZ63PortState *owner, FxZ63VideoColorView *view) {
+    (void)owner;
+    if (!view || !z63_svc_video_color_ui_view(view) ||
+        view->sequence == 0u) {
+        if (view)
+            fx_memset(view, 0, sizeof(*view));
+        return 0;
+    }
+    return 1;
+}
+
 static uint32_t log_current(const FxZ63MenuTextState *state) {
-    uint32_t type = FX_Z63_LOG_NLOG;
-    (void)fx_z63_item51_log_type(state->owner, &type);
-    return type < FX_Z63_LOG_COUNT ? type : FX_Z63_LOG_NLOG;
+    FxZ63VideoColorView view;
+    if (state && log_view(state->owner, &view) &&
+        (view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) &&
+        view.log_selected && view.log_type < FX_Z63_LOG_COUNT &&
+        (view.supported_logs & (1u << view.log_type)))
+        return view.log_type;
+    return FX_Z63_LOG_NLOG;
 }
 
 /* Stock 0x30fc/0x30ff are the ProRes/H.265 N-Log value labels. */
@@ -123,53 +139,62 @@ static uint32_t log_label_type(const FxZ63PortState *owner, int32_t id)
 {
     if (!owner || (id != 0x30fc && id != 0x30ff))
         return FX_Z63_LOG_COUNT;
-    uint32_t type = 0u, tone = 0u;
+    FxZ63VideoColorView view;
+    if (!log_view(owner, &view) ||
+        !(view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) ||
+        !view.log_selected || view.log_type == FX_Z63_LOG_NLOG ||
+        view.log_type >= FX_Z63_LOG_COUNT ||
+        !(view.supported_logs & (1u << view.log_type)))
+        return FX_Z63_LOG_COUNT;
+    uint32_t tone = 0u;
     uint32_t key = id == 0x30fc ? FX_Z63_PRO_RES_TONE_KEY
                                 : FX_Z63_NLOG_NR_TONE_H265;
-    if (!fx_z63_item51_log_type(owner, &type) ||
-        type == FX_Z63_LOG_NLOG || type >= FX_Z63_LOG_COUNT)
-        return FX_Z63_LOG_COUNT;
     uint32_t file_type = id == 0x30fc ? FX_Z63_LOG_FILE_PRORES :
                                        FX_Z63_LOG_FILE_H265_10;
     return fx_z63_video_native_get(key, &tone) == 1u &&
-           tone == fx_z63_log_expected_tone(file_type, type) ? type :
-                                                               FX_Z63_LOG_COUNT;
+           tone == fx_z63_log_expected_tone(file_type, view.log_type)
+               ? view.log_type : FX_Z63_LOG_COUNT;
 }
 
 static uint32_t va_current(const FxZ63MenuTextState *state) {
-    uint32_t enabled = FX_Z63_VIEW_ASSIST_OFF;
-    (void)fx_z63_item51_view_assist(state->owner, &enabled);
-    return enabled < FX_Z63_VIEW_ASSIST_COUNT ? enabled : FX_Z63_VIEW_ASSIST_OFF;
-}
-
-static uint32_t lut_current(const FxZ63MenuTextState *state) {
-    uint32_t slot = FX_Z63_LUT3D_OFF;
-    (void)fx_z63_item51_lut3d_slot(state->owner, &slot);
-    return slot <= FX_Z63_LUT3D_OFF ? slot : FX_Z63_LUT3D_OFF;
+    FxZ63VideoColorView view;
+    if (!state || !log_view(state->owner, &view))
+        return FX_Z63_VIEW_ASSIST_OFF;
+    return view.va_mode < FX_Z63_VIEW_ASSIST_COUNT
+        ? view.va_mode : FX_Z63_VIEW_ASSIST_OFF;
 }
 
 static uint32_t lut_strength_current(const FxZ63MenuTextState *state) {
-    uint32_t strength = FX_Z63_LUT3D_STRENGTH_DEFAULT;
-    (void)fx_z63_item51_lut3d_strength(state->owner, &strength);
-    return strength;
+    FxZ63VideoColorView view;
+    if (!state || !log_view(state->owner, &view))
+        return FX_Z63_LUT3D_STRENGTH_DEFAULT;
+    return view.lut_strength;
 }
 
 static uint32_t lut_route_current(const FxZ63MenuTextState *state) {
-    uint32_t route = FX_Z63_LUT3D_ROUTE_DEFAULT;
-    (void)fx_z63_item51_lut3d_route(state->owner, &route);
-    return route < FX_Z63_LUT3D_ROUTE_COUNT ? route : FX_Z63_LUT3D_ROUTE_DEFAULT;
+    FxZ63VideoColorView view;
+    if (!state || !log_view(state->owner, &view))
+        return FX_Z63_LUT3D_ROUTE_DEFAULT;
+    return view.lut_route < FX_Z63_LUT3D_ROUTE_COUNT
+        ? view.lut_route : FX_Z63_LUT3D_ROUTE_DEFAULT;
 }
 
 static uint32_t lut_kind_current(const FxZ63MenuTextState *state) {
-    uint32_t kind = FX_Z63_LUT3D_KIND_CREATIVE;
-    (void)fx_z63_item51_lut3d_kind(state->owner, &kind);
-    return kind < FX_Z63_LUT3D_KIND_COUNT ? kind : FX_Z63_LUT3D_KIND_CREATIVE;
+    FxZ63VideoColorView view;
+    if (!state || !log_view(state->owner, &view))
+        return FX_Z63_LUT3D_KIND_CREATIVE;
+    uint32_t log = log_current(state);
+    return log < FX_Z63_LOG_COUNT &&
+           (view.lut_kind_mask & (1u << log))
+        ? FX_Z63_LUT3D_KIND_PASSTHROUGH
+        : FX_Z63_LUT3D_KIND_CREATIVE;
 }
 
 static uint32_t lut_photo_log_current(const FxZ63MenuTextState *state) {
-    uint32_t enabled = 0u;
-    (void)fx_z63_item51_lut3d_photo_log(state->owner, &enabled);
-    return enabled <= 1u ? enabled : 0u;
+    FxZ63VideoColorView view;
+    if (!state || !log_view(state->owner, &view))
+        return 0u;
+    return view.lut_photo_log <= 1u ? view.lut_photo_log : 0u;
 }
 
 static uint32_t prores_current(const FxZ63MenuTextState *state) {
@@ -410,6 +435,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     if (state && ((id >= (int32_t)LUT_ROW_TEXT && id < (int32_t)LUT_TEXT_END) ||
                   id == (int32_t)LUT_PREV_TEXT || id == (int32_t)LUT_NEXT_TEXT)) {
         static uint16_t lut_dyn[3u + FX_Z63_LUT3D_SLOTS][72];
+        FxZ63VideoColorView view;
+        int view_ok = log_view(state->owner, &view);
         static const uint16_t lut_title[] = u"Log 还原 LUT";
         static const uint16_t lut_off_txt[2][3] = {
             {u"关闭"}, {u"關閉"},
@@ -439,7 +466,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             {u"✓ 关闭", u"关闭"},
             {u"✓ 仅监看", u"仅监看"},
             {u"✓ 仅烧录", u"仅烧录"},
-            {u"✓ 监看+烧录", u"监看+烧录"},
+            {u"✓ 监看加烧录", u"监看加烧录"},
         };
         /* A failed load keeps its row selected and names the cause here so a
          * real-camera test shows where the chain broke instead of "Off". */
@@ -481,7 +508,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         if (id == LUT_ROW_TEXT) {
             uint16_t *row = lut_dyn[0];
             uint32_t pos = 0u;
-            int lerr = fx_z63_lut3d_error();
+            int lerr = view_ok ? (int32_t)view.lut_error : 0;
             const uint16_t *err_prefix = NULL;
             if (lerr == FX_Z63_LUT3D_ERR_IO)
                 err_prefix = lut_err_io[li];
@@ -504,15 +531,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                 for (uint32_t i = 0u; i < 8u && pos < 70u; i++)
                     row[pos++] = lut_row_prefix[i];
             }
-            uint32_t fcount = fx_z63_lut3d_file_count(state->owner);
-            uint32_t fidx = fx_z63_lut3d_file_selected(state->owner);
-            uint32_t slot = lut_current(state);
-            const char *active_name = "";
-            if (fcount > 0u && fidx < fcount) {
-                active_name = fx_z63_lut3d_file_name(state->owner, fidx);
-            } else if (slot < FX_Z63_LUT3D_SLOTS) {
-                active_name = fx_z63_lut3d_slot_name(state->owner, slot);
-            }
+            const char *active_name = view_ok ? view.file_name : "";
             if (active_name[0]) {
                 for (uint32_t i = 0u; active_name[i] && pos < 71u; i++)
                     row[pos++] = (uint16_t)(uint8_t)active_name[i];
@@ -525,11 +544,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id == LUT_TITLE_TEXT) {
             *text = lut_title;
         } else if (id == LUT_OFF_TEXT) {
-            uint32_t fcount = fx_z63_lut3d_file_count(state->owner);
-            int file_active = fcount > 0u &&
-                              fx_z63_lut3d_file_selected(state->owner) < fcount;
-            int slot_active = lut_current(state) != FX_Z63_LUT3D_OFF;
-            *text = (!file_active && !slot_active)
+            int selected = view_ok && view.lut_selected;
+            *text = !selected
                         ? lut_off_sel[li] : lut_off_txt[li];
         } else if (id == LUT_SETTINGS_TEXT) {
             *text = lut_settings_txt[li];
@@ -540,19 +556,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             uint32_t index = (uint32_t)id - LUT_OPT_TEXT;
             uint16_t *row = lut_dyn[1u + index];
             uint32_t pos = 0u;
-            uint32_t fcount = fx_z63_lut3d_file_count(state->owner);
-            const char *name = "";
-            int selected = 0;
-            if (fcount > 0u) {
-                uint32_t fidx = fx_z63_lut3d_page(state->owner) * FX_Z63_LUT3D_PAGE_SLOTS + index;
-                if (fidx < fcount) {
-                    name = fx_z63_lut3d_file_name(state->owner, fidx);
-                    selected = fx_z63_lut3d_file_selected(state->owner) == fidx;
-                }
-            } else {
-                name = fx_z63_lut3d_slot_name(state->owner, index);
-                selected = lut_current(state) == index;
-            }
+            uint32_t fcount = view_ok ? view.lut_file_count : 0u;
+            const char *name = view_ok ? view.slot_names[index] : "";
+            int selected = view_ok && view.lut_selected &&
+                ((fcount > 0u &&
+                  view.lut_file_idx == view.page_base + index) ||
+                 (fcount == 0u && view.lut_slot == index));
             if (selected) {
                 row[pos++] = 0x2713u;
                 row[pos++] = 0x20u;
@@ -580,8 +589,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             uint32_t pos = append_u16(row, 72u, 0u,
                                       id == (int32_t)LUT_PREV_TEXT
                                           ? prev_prefix[li] : next_prefix[li]);
-            uint32_t p = fx_z63_lut3d_page(state->owner) + 1u;
-            uint32_t total = fx_z63_lut3d_page_count(state->owner);
+            uint32_t p = (view_ok ? view.lut_page : 0u) + 1u;
+            uint32_t total = view_ok ? view.lut_page_count : 0u;
             pos = append_u32(row, 72u, pos, p);
             if (pos + 1u < 72u) row[pos++] = (uint16_t)'/';
             pos = append_u32(row, 72u, pos, total);
@@ -747,7 +756,8 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                 li, 0);
         } else if (id >= (int32_t)LOG_OPT_TEXT && id < (int32_t)LOG_OPT_TEXT + (int32_t)FX_Z63_LOG_COUNT) {
             uint32_t index = (uint32_t)id - LOG_OPT_TEXT;
-            *text = log_choice[index][1];
+            *text = log_choice[index][
+                log_current(state) == index ? 0u : 1u];
         } else if (id >= (int32_t)NLONR_OPT_TEXT &&
                    id < (int32_t)NLONR_OPT_TEXT + (int32_t)FX_Z63_NLOG_NR_COUNT) {
             uint32_t index = (uint32_t)id - NLONR_OPT_TEXT;

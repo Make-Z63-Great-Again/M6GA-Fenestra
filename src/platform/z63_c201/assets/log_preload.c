@@ -16,6 +16,7 @@
 #define LOG3G10_COLR_LEN   (LOG3G10_CAVE_BASE + 0x300ULL)
 #define LOG3G10_COLR_PAY   (LOG3G10_CAVE_BASE + 0x380ULL)
 #define LOG3G10_RWG_TPL    (LOG3G10_CAVE_BASE + 0x400ULL)
+#define LOG3G10_COLR_COUNT_LIT (LOG3G10_CAVE_BASE + 0x510ULL)
 #define LOG3G10_GAMUT      (LOG3G10_CAVE_BASE + 0x540ULL)
 #define LOG3G10_GAMUT_ST   (LOG3G10_CAVE_BASE + 0x7D0ULL) /* M1 probe record */
 #define LOG3G10_CURVE_TBL  (LOG3G10_CAVE_BASE + 0x600ULL)
@@ -71,6 +72,45 @@ const uint16_t fx_z63_slog3_curve[229] = {
     0x4B88u,     0x4B99u,     0x4BA9u,     0x4BBAu,     0x4BCAu,     0x4BDAu,     0x4BEBu,     0x4BFBu,     0x4C0Bu,     0x4C1Bu,     0x4C2Bu,     0x4C3Bu,
     0x4C4Bu,
 };
+
+static uint32_t fx_z63_log_curve_hit_counts[Z63_LOG_TYPE_COUNT];
+static uint32_t fx_z63_log_curve_copy_counts[Z63_LOG_TYPE_COUNT];
+typedef struct {
+    uint32_t len_hits;
+    uint32_t payload_writes;
+} z63_log_colr_counts_t;
+static z63_log_colr_counts_t fx_z63_log_colr_counts[Z63_LOG_TYPE_COUNT];
+
+uint32_t fx_z63_log_curve_hits(uint32_t type)
+{
+    return type < Z63_LOG_TYPE_COUNT ? fx_z63_log_curve_hit_counts[type] : 0u;
+}
+
+uint32_t fx_z63_log_curve_copies(uint32_t type)
+{
+    return type < Z63_LOG_TYPE_COUNT ? fx_z63_log_curve_copy_counts[type] : 0u;
+}
+
+uint32_t fx_z63_log_colr_len_hits(uint32_t type)
+{
+    return type < Z63_LOG_TYPE_COUNT ? fx_z63_log_colr_counts[type].len_hits : 0u;
+}
+
+uint32_t fx_z63_log_colr_payload_writes(uint32_t type)
+{
+    return type < Z63_LOG_TYPE_COUNT ?
+        fx_z63_log_colr_counts[type].payload_writes : 0u;
+}
+
+void fx_z63_log_curve_reset(void)
+{
+    for (uint32_t i = 0u; i < Z63_LOG_TYPE_COUNT; ++i) {
+        fx_z63_log_curve_hit_counts[i] = 0u;
+        fx_z63_log_curve_copy_counts[i] = 0u;
+        fx_z63_log_colr_counts[i].len_hits = 0u;
+        fx_z63_log_colr_counts[i].payload_writes = 0u;
+    }
+}
 
 static void fill_log_type_slots(z63_a64_word_slot_t s[LOG3G10_SLOT_COUNT],
                                 uint64_t cave_base)
@@ -233,6 +273,10 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         a64_emit(&b, a64_mov_reg(19u, 0u, 1u));
         a64_emit(&b, a64_ldr_x(20u, 19u, 0x50u));
         a64_buf_mov64(&b, 21u, LOG3G10_CURVE_TBL);
+        a64_buf_mov64(&b, 9u, (uint64_t)(uintptr_t)&fx_z63_log_curve_hit_counts[type]);
+        a64_emit(&b, a64_ldr_w(10u, 9u, 0u));
+        a64_emit(&b, a64_add_imm(10u, 10u, 1u, 0u));
+        a64_emit(&b, a64_str_w(10u, 9u, 0u));
         for (i = 0u; i < 6u; i++) {
             a64_emit(&b, a64_movz(9u, k_curve_slots[i], 0u, 1u));
             a64_emit(&b, a64_add_reg(0u, 20u, 9u, 1u));
@@ -240,6 +284,10 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
             a64_emit(&b, a64_movz(2u, 0x1CAu, 0u, 0u));
             a64_emit_bl(&b, Z63_VA_LOG3G10_MEMCPY);
         }
+        a64_buf_mov64(&b, 9u, (uint64_t)(uintptr_t)&fx_z63_log_curve_copy_counts[type]);
+        a64_emit(&b, a64_ldr_w(10u, 9u, 0u));
+        a64_emit(&b, a64_add_imm(10u, 10u, 1u, 0u));
+        a64_emit(&b, a64_str_w(10u, 9u, 0u));
         a64_emit(&b, a64_ldp_off(20u, 21u, 31u, 0x10));
         a64_emit(&b, a64_ldp_off(30u, 19u, 31u, 0));
         a64_emit(&b, a64_add_imm(31u, 31u, 0x20u, 1u));
@@ -289,6 +337,10 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         b4 = a64_emit(&b, 0u);
         a64_emit(&b, a64_movz(10u, 10u, 0u, 0u));
         a64_emit(&b, a64_str_w(10u, 1u, 0u));
+        a64_emit(&b, a64_ldr_lit(9u, a64_pc(&b), LOG3G10_COLR_COUNT_LIT));
+        a64_emit(&b, a64_ldr_w(10u, 9u, 0u));
+        a64_emit(&b, a64_add_imm(10u, 10u, 1u, 0u));
+        a64_emit(&b, a64_str_w(10u, 9u, 0u));
         a64_emit(&b, a64_movz(0u, 0u, 0u, 0u));
         a64_emit(&b, Z63_A64_RET);
         a64_patch_bcond_here(&b, b1, Z63_CC_NE);
@@ -323,6 +375,10 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         a64_emit(&b, a64_str_w(10u, 1u, 4u));
         a64_emit(&b, a64_movz(10u, 0x0200u, 0u, 0u));
         a64_emit(&b, a64_str_w(10u, 1u, 8u));
+        a64_emit(&b, a64_ldr_lit(9u, a64_pc(&b), LOG3G10_COLR_COUNT_LIT));
+        a64_emit(&b, a64_ldr_w(10u, 9u, 4u));
+        a64_emit(&b, a64_add_imm(10u, 10u, 1u, 0u));
+        a64_emit(&b, a64_str_w(10u, 9u, 4u));
         a64_emit(&b, a64_movz(0u, 0u, 0u, 0u));
         a64_emit(&b, Z63_A64_RET);
         a64_patch_bcond_here(&b, b1, Z63_CC_NE);
@@ -333,6 +389,12 @@ static int build_log_type_cave(const z63_mem_io_t *io, uint32_t type, uint64_t c
         a64_emit(&b, a64_str_x(30u, 31u, 0u));
         a64_emit_b(&b, Z63_VA_LOG3G10_COLR_PAY_C);
         a64_flush_buf(&b, cave, 0x380u);
+    }
+    {
+        const uint64_t counts =
+            (uint64_t)(uintptr_t)&fx_z63_log_colr_counts[type];
+        for (uint32_t j = 0u; j < 8u; j++)
+            cave[0x510u + j] = (uint8_t)(counts >> (8u * j));
     }
 
     /* LOG3G10_GAMUT @ +0x540 (dormant host-test bytes): record-only probe on the M1 colour-matrix
@@ -475,6 +537,7 @@ static int apply_log_type_io(const z63_mem_io_t *io, uint32_t type,
     if (!io || !io->read32 || !io->patch32 || !io->patch_block ||
         type >= Z63_LOG_TYPE_COUNT)
         return Z63_LOG3G10_ERR_PREIMAGE;
+    fx_z63_log_curve_reset();
     int slot_state = inspect_log_slots(io, &active_type, &active_base);
     if (slot_state < 0)
         return Z63_LOG3G10_ERR_PREIMAGE;

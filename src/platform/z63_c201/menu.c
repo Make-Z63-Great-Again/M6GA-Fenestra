@@ -24,6 +24,7 @@
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu_internal.h"
 #include "sdk_services/z63_menu_declare.h"
+#include "sdk_services/z63_video_color.h"
 #include "../../card_boot_native.h"
 
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
@@ -234,8 +235,24 @@ static int video_grades(FxZ63PortState *owner) {
     return 0;
 }
 
+static int video_color_view_copy(FxZ63VideoColorView *view) {
+    if (!view || !z63_svc_video_color_ui_view(view) || view->sequence == 0u) {
+        if (view)
+            memset(view, 0, sizeof(*view));
+        return 0;
+    }
+    return 1;
+}
+
+static int video_color_view_active(FxZ63VideoColorView *view) {
+    return video_color_view_copy(view) &&
+        (view->flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) != 0u;
+}
+
 static int video_logs(FxZ63PortState *owner) {
-    return fx_z63_fenestra_feature_allowed(owner, "item51.log_type");
+    (void)owner;
+    FxZ63VideoColorView view;
+    return video_color_view_active(&view) ? (int)view.supported_logs : 0;
 }
 
 static int video_r3d(FxZ63PortState *owner) {
@@ -321,7 +338,17 @@ static uint64_t video_tone_entry(FxNativePage *p) {
     uint32_t log = 0;
     uint32_t file_type = parent == HV10 ? FX_Z63_LOG_FILE_H265_10 :
                                          FX_Z63_LOG_FILE_PRORES;
-    if (logs && fx_z63_item51_log_type(s->owner, &log) && log && log < 3u &&
+    FxZ63VideoColorView view;
+    int view_ok = video_color_view_copy(&view);
+    if (view_ok && view.format_type != video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY))
+        (void)z63_svc_video_color_ui_command(
+            FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
+    if (view_ok && (view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) &&
+        view.log_selected && view.log_type > 0u && view.log_type < 3u &&
+        (view.supported_logs & (1u << view.log_type))) {
+        log = view.log_type;
+    }
+    if (log && (logs & (int)(1u << log)) &&
         tone == fx_z63_log_expected_tone(file_type, log))
         i = (parent == HV10 ? 10u : 8u) + log;
     if (!video_visible(parent, i, logs)) return 0;
@@ -371,14 +398,35 @@ static void video_pick(FxNativePage **nav) {
     uint32_t type = parent == HV10 ? 3u : 4u;
     uint32_t tone = video_row_tone(parent, row);
     uint32_t log = video_row_log(row);
-    uint32_t prior = video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY), before = video_get(key), old = 0;
+    uint32_t prior = video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY), before = video_get(key);
     if (prior < 1u || prior > 6u || before > (parent == HV10 ? 3u : 2u)) return;
-    if (logs) (void)fx_z63_item51_log_type(s->owner, &old);
-    if (old != log && fx_z63_item51_apply_log_type(s->owner, log)) return;
+    FxZ63VideoColorView view;
+    int view_ok = video_color_view_copy(&view);
+    if (log != 0u) {
+        if (!view_ok || !(view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) ||
+            !(view.supported_logs & (1u << log)) ||
+            fx_z63_item51_record_busy())
+            return;
+        (void)z63_svc_video_color_ui_command(
+            FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, log);
+        return;
+    }
+    if (view_ok && (view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE)) {
+        /* The N-Log row keeps the plugin active (it may carry an N-Log LUT);
+         * SDR/HLG are stock delivery rows, so unwind completely and write
+         * the exact tone the user picked. */
+        if (tone == 2u) {
+            (void)z63_svc_video_color_ui_command(
+                FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, FX_Z63_LOG_NLOG);
+            return;
+        }
+        (void)z63_svc_video_color_ui_command(
+            FX_Z63_VIDEO_COLOR_UI_STOCK, tone);
+        return;
+    }
     int applied = video_pair(key, type, tone);
     if (!applied) {
         if (!video_pair(key, prior, before)) s->video_fault = 1u;
-        if (old != log && fx_z63_item51_apply_log_type(s->owner, old)) s->video_fault = 1u;
         return;
     }
     if (prior != type) {
@@ -404,7 +452,18 @@ static uint64_t video_file_refresh(FxNativePage *p) {
         fx_z63_bl_stock_row_state((uintptr_t)p, 13u, !r3d);
     }
     uint32_t log = 0u;
-    int log_ok = fx_z63_item51_log_type(s->owner, &log);
+    FxZ63VideoColorView view;
+    int view_ok = video_color_view_copy(&view);
+    uint32_t actual_type = video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY);
+    if (view_ok && view.format_type != actual_type)
+        (void)z63_svc_video_color_ui_command(
+            FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
+    int log_ok = view_ok &&
+        (view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) &&
+        view.log_selected && view.log_type < FX_Z63_LOG_COUNT &&
+        (view.supported_logs & (1u << view.log_type));
+    if (log_ok)
+        log = view.log_type;
     const char *badge = video_tone_badge(video_get(FX_Z63_PRO_RES_TONE_KEY), log_ok, log);
     VIDEO_FN(0x404066c8u, uint64_t (*)(const char *, uint32_t, uint32_t))(
         badge, 4u, 0x46u);
@@ -500,8 +559,8 @@ static uint32_t handled(void *context) {
 #define VA_MODE_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
-        FxZ63Menu *state = menu_state(); \
-        if (state) (void)fx_z63_lut3d_apply_route(state->owner, (value)); \
+        (void)z63_svc_video_color_ui_command( \
+            FX_Z63_VIDEO_COLOR_UI_ROUTE, (value)); \
         return 1u; \
     }
 #define BL_CHOICE(name, value) \
@@ -514,50 +573,43 @@ static uint32_t handled(void *context) {
 #define LUT_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
-        FxZ63Menu *state = menu_state(); \
-        if (!state) return 1u; \
-        if ((value) == FX_Z63_LUT3D_OFF) { \
-            (void)fx_z63_lut3d_apply_file(state->owner, FX_Z63_LUT3D_FILE_OFF); \
-        } else if (fx_z63_lut3d_file_count(state->owner) > 0u) { \
-            uint32_t idx = fx_z63_lut3d_page(state->owner) * FX_Z63_LUT3D_PAGE_SLOTS + (value); \
-            if (idx < fx_z63_lut3d_file_count(state->owner)) \
-                (void)fx_z63_lut3d_apply_file(state->owner, idx); \
-        } else { \
-            (void)fx_z63_lut3d_apply(state->owner, (value)); \
-        } \
+        uint32_t slot = (value) == FX_Z63_LUT3D_OFF ? \
+            FX_Z63_LUT3D_SLOTS : (uint32_t)(value); \
+        (void)z63_svc_video_color_ui_command( \
+            FX_Z63_VIDEO_COLOR_UI_SELECT_LUT, slot); \
         return 1u; \
     }
 static uint32_t select_lut_prev_page(void *context) {
     (void)context;
-    FxZ63Menu *state = menu_state();
-    if (state) fx_z63_lut3d_page_step(state->owner, -1);
+    (void)z63_svc_video_color_ui_command(
+        FX_Z63_VIDEO_COLOR_UI_PAGE_STEP, 0u);
     return 1u;
 }
 static uint32_t select_lut_next_page(void *context) {
     (void)context;
-    FxZ63Menu *state = menu_state();
-    if (state) fx_z63_lut3d_page_step(state->owner, 1);
+    (void)z63_svc_video_color_ui_command(
+        FX_Z63_VIDEO_COLOR_UI_PAGE_STEP, 1u);
     return 1u;
 }
 #define LUT_STRENGTH_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
-        FxZ63Menu *state = menu_state(); \
-        if (state) (void)fx_z63_lut3d_apply_strength(state->owner, (value)); \
+        (void)z63_svc_video_color_ui_command( \
+            FX_Z63_VIDEO_COLOR_UI_STRENGTH, (value)); \
         return 1u; \
     }
 #define LUT_KIND_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
-        FxZ63Menu *state = menu_state(); \
-        if (state) (void)fx_z63_lut3d_apply_kind(state->owner, (value)); \
+        (void)z63_svc_video_color_ui_command( \
+            FX_Z63_VIDEO_COLOR_UI_KIND, (value)); \
         return 1u; \
     }
 #define LUT_PHOTO_LOG_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
-        FxZ63Menu *state = menu_state(); \
-        if (state) (void)fx_z63_lut3d_apply_photo_log(state->owner, (value)); \
+        (void)z63_svc_video_color_ui_command( \
+            FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG, (value)); \
         return 1u; \
     }
 
@@ -1118,10 +1170,10 @@ static int sync_layouts(FxZ63Menu *state) {
         feature_mask |= FX_Z63_VIDEO_FEATURE_H265;
     if (fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
         feature_mask |= FX_Z63_VIDEO_FEATURE_NLOG_NR;
-    const int enable_va =
-        fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist") != 0;
-    const int enable_lut =
-        fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut") != 0;
+    FxZ63VideoColorView color_view;
+    const int color_live = video_color_view_active(&color_view);
+    const int enable_va = color_live;
+    const int enable_lut = color_live;
     if (enable_lut)
         feature_mask |= FX_Z63_VIDEO_FEATURE_LUT3D;
     const int enable_bl =
@@ -1359,16 +1411,20 @@ void fx_z63_menu_reserve(FxZ63PortState *owner) {
 }
 
 static uint32_t lut_current_log(const FxZ63PortState *owner) {
-    uint32_t log = FX_Z63_LOG_NLOG;
-    (void)fx_z63_item51_log_type(owner, &log);
-    return log < FX_Z63_LOG_COUNT ? log : FX_Z63_LOG_NLOG;
+    (void)owner;
+    FxZ63VideoColorView view;
+    return video_color_view_copy(&view) && view.log_type < FX_Z63_LOG_COUNT
+        ? view.log_type : FX_Z63_LOG_NLOG;
 }
 
-/* An empty folder is a finished scan too: without that the page getter would
- * read the card again on every call. */
+/* The plugin scans asynchronously. Enqueue once per Log selection; rendering
+ * never blocks the UI thread on card I/O. */
 static void lut_list_refresh(FxZ63Menu *state) {
     const uint32_t log = lut_current_log(state->owner);
-    if (fx_z63_lut3d_scan(state->owner) >= 0)
+    FxZ63VideoColorView view;
+    if (video_color_view_copy(&view) &&
+        z63_svc_video_color_ui_command(
+            FX_Z63_VIDEO_COLOR_UI_SCAN, log))
         state->lut_scanned_log = log;
 }
 
@@ -1968,23 +2024,24 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
                 if (page == NLONR_OPTION_PAGE &&
                     fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr"))
                     return &state->nlonr_menu.page;
-                if (page == LUT_OPTION_PAGE &&
-                    fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut")) {
-                    if (state->lut_scanned_log != lut_current_log(state->owner))
-                        lut_list_refresh(state);
-                    return &state->lut_menu.page;
+                FxZ63VideoColorView color_view;
+                if (video_color_view_active(&color_view)) {
+                    if (page == LUT_OPTION_PAGE) {
+                        if (state->lut_scanned_log !=
+                            lut_current_log(state->owner))
+                            lut_list_refresh(state);
+                        return &state->lut_menu.page;
+                    }
+                    if (page == LUT_SETTINGS_PAGE)
+                        return &state->lut_settings_menu.page;
+                    if (page == VA_OPTION_PAGE && state->monitor_installed)
+                        return &state->va_menu.page;
                 }
-                if (page == LUT_SETTINGS_PAGE &&
-                    fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut"))
-                    return &state->lut_settings_menu.page;
             }
             if (state->monitor_installed) {
                 if (page == MONITOR_PAGE &&
                     (state->monitor_feature_mask != 0u || state->bl_installed))
                     return &state->monitor_page;
-                if (page == VA_OPTION_PAGE &&
-                    fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist"))
-                    return &state->va_menu.page;
                 if (page == BL_OPTION_PAGE && state->bl_installed)
                     return &state->bl_menu.page;
             }
@@ -2022,18 +2079,9 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0u;
 #if defined(__aarch64__)
     FxZ63Menu *state = menu_state();
-    /* This runs on the UI thread and a scan reads the card, so only the pages
-     * that show the LUT list pay for it. */
+    /* Only the pages that show the LUT list enqueue a scan. */
     if (state && (page == LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE))
         lut_list_refresh(state);
-    if (state && page == VA_OPTION_PAGE &&
-        fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist")) {
-        uint32_t native = 0u;
-        if (fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY, &native) == 1u)
-            (void)fx_z63_item51_select_view_assist(
-                state->owner, native == 1u ? FX_Z63_VIEW_ASSIST_ON :
-                                             FX_Z63_VIEW_ASSIST_OFF);
-    }
     if (state && (page == FENESTRA_PAGE || page == PHOTO_CATEGORY_PAGE ||
                   page == VIDEO_CATEGORY_PAGE || page == FOCUS_CATEGORY_PAGE ||
                   page == SYSTEM_CATEGORY_PAGE))
@@ -2054,23 +2102,18 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     }
     if (state && fx_z63_item51_master(&state->owner->item51)) {
         int enabled = 0;
+        FxZ63VideoColorView color_view;
+        int color_live = video_color_view_active(&color_view);
         if (state->video_installed) {
             enabled =
-
                 (page == NLONR_OPTION_PAGE &&
                  fx_z63_fenestra_feature_allowed(state->owner, "item51.nlog_nr")) ||
-                (page == LUT_OPTION_PAGE &&
-                 fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut")) ||
-                (page == LUT_SETTINGS_PAGE &&
-                 fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut"));
+                ((page == LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE) &&
+                 color_live);
         }
         if (!enabled && state->monitor_installed) {
-            enabled = (page == VA_OPTION_PAGE &&
-                       fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist")) ||
-                      (page == BL_OPTION_PAGE && state->bl_installed) ||
-                      ((0) &&
-                       fx_z63_fenestra_feature_allowed(state->owner, "item51.custom_lut") &&
-                       fx_z63_fenestra_feature_allowed(state->owner, "item51.view_assist"));
+            enabled = (page == VA_OPTION_PAGE && color_live) ||
+                      (page == BL_OPTION_PAGE && state->bl_installed);
         }
         if (enabled)
             return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);

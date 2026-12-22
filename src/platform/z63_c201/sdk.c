@@ -293,7 +293,10 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
                            uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
     if (op != FX_RESOURCE_CALL)
         return fx_native_resource(context, op, binding, owner, token, cookie, q, a);
-    if (!q || !a || q->arg[3]) return FX_ARGUMENT;
+    if (!q || !a) return FX_ARGUMENT;
+    if (q->arg[3] && q->arg[2] != FX_FILE_DIRECTORY_NEXT &&
+        q->arg[2] != FX_FILE_DIRECTORY_CLOSE)
+        return FX_ARGUMENT;
     switch (q->arg[2]) {
         case FX_FILE_OPEN: {
             if (q->bytes != sizeof(FxFileRequest)) return FX_ARGUMENT;
@@ -1267,6 +1270,52 @@ static int video_tone_allowed(void) {
         gate_allows("nraw_tier") || gate_allows("paired_hdr");
 }
 
+static int video_bind_subop(const FxServiceRequest *q) {
+    return q && q->operation == FX_S_PLATFORM &&
+        q->arg[0] == FX_BIND_CALL && q->arg[2] <= UINT32_MAX
+        ? (int)(uint32_t)q->arg[2] : -1;
+}
+
+static int video_tone_gate_allows_call(const FxServiceRequest *q) {
+    if (video_tone_allowed())
+        return 1;
+    int subop = video_bind_subop(q);
+    if (subop == (int)FX_Z63_VIDEO_TONE_GET)
+        return 1;
+    if (subop == (int)FX_Z63_VIDEO_TONE_SET &&
+        q->bytes == (uint32_t)sizeof(FxZ63VideoToneRequest)) {
+        FxZ63VideoToneRequest r;
+        memcpy(&r, q->data, sizeof(r));
+        return r.key == FX_Z63_TONE_KEY_VIEW_ASSIST && r.value <= 1u;
+    }
+    if (subop == (int)FX_Z63_VIDEO_TONE_CAS &&
+        q->bytes == (uint32_t)sizeof(FxZ63VideoToneCas)) {
+        FxZ63VideoToneCas r;
+        memcpy(&r, q->data, sizeof(r));
+        return r.key == FX_Z63_TONE_KEY_VIEW_ASSIST && r.value <= 1u &&
+               r.reserved == 0u;
+    }
+    return 0;
+}
+
+static int video_gate_allows_resource_call(uint32_t address,
+                                           const FxServiceRequest *q) {
+    if (gate_allows("video_color_lut"))
+        return 1;
+    int subop = video_bind_subop(q);
+    if (address == VIDEO_COLOR_V2)
+        return subop == (int)FX_Z63_VIDEO_COLOR_RESTORE ||
+            subop == (int)FX_Z63_VIDEO_COLOR_STATUS ||
+            subop == (int)FX_Z63_VIDEO_COLOR_UI_VIEW ||
+            subop == (int)FX_Z63_VIDEO_COLOR_UI_POLL;
+    if (address == VIDEO_PHOTO_LOG)
+        return subop == (int)FX_Z63_VIDEO_PHOTO_LOG_CLEAR;
+    if (address == VIDEO_LOG_DISPLAY)
+        return subop == (int)FX_Z63_VIDEO_LOG_DISPLAY_CLEAR ||
+            subop == (int)FX_Z63_VIDEO_LOG_DISPLAY_STATUS;
+    return 0;
+}
+
 static FxResult resource(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,
                          uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a) {
     if (binding->address == Z63_TONE) {
@@ -1279,10 +1328,11 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == Z63_VIDEO_TONE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-        if (!video_tone_allowed()) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        if (!video_tone_gate_allows_call(q))
+            return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_svc_video_tone_resource
@@ -1300,32 +1350,28 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
             if (!handler) return FX_OK;
             FxResult released = handler(op, owner, token, q, a);
-            if (z63_svc_video_color_disable &&
-                !gate_allows("video_color_lut"))
-                z63_svc_video_color_disable();
-            return released;
-        }
-        if (!gate_allows("video_color_lut")) {
             if (z63_svc_video_color_disable)
                 z63_svc_video_color_disable();
-            return FX_CAPABILITY;
+            return released;
         }
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() && handler
                 ? handler(op, owner, token, q, a) : FX_CAPABILITY;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        if (!video_gate_allows_resource_call((uint32_t)binding->address, q))
+            return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return handler ? handler(op, owner, token, q, a) : FX_CAPABILITY;
     }
     if (binding->address == Z63_CARD_CONFIG) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-        if (!gate_allows("video_color_lut")) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() && z63_svc_card_config_resource
                 ? FX_OK : (fx_z63_port_admits_modules()
                     ? FX_CAPABILITY : FX_INTERRUPTED);
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
+        if (!gate_allows("video_color_lut")) return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_svc_card_config_resource

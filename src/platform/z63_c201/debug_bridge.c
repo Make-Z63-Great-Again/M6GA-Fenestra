@@ -20,6 +20,7 @@
 #include "item51_runtime.h"
 #include "log_interlock.h"
 #include "view_assist_runtime.h"
+#include "sdk_services/z63_video_color.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
 #endif
@@ -746,7 +747,20 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     uint32_t lut_slot = FX_Z63_LUT3D_OFF;
     uint32_t lut_kind = FX_Z63_LUT3D_KIND_CREATIVE;
     uint32_t lut_route = FX_Z63_LUT3D_ROUTE_DEFAULT;
-    const int log_selected = fx_z63_item51_log_type(state, &log_type);
+    FxZ63VideoColorView plugin_view;
+    memset(&plugin_view, 0, sizeof(plugin_view));
+    const uint32_t ui_view_present =
+        z63_svc_video_color_ui_view(&plugin_view) &&
+        plugin_view.sequence != 0u ? 1u : 0u;
+    const uint32_t ui_view_active = ui_view_present &&
+        (plugin_view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) ? 1u : 0u;
+    int log_selected = 0;
+    if (ui_view_present) {
+        log_type = plugin_view.log_type;
+        log_selected = plugin_view.log_selected ? 1 : 0;
+    } else {
+        log_selected = fx_z63_item51_log_type(state, &log_type);
+    }
     const int file_read_ok = fx_z63_color_read_setting(FX_Z63_LOG_FILE_TYPE_KEY,
                                                        &file_type) == 1u;
     if (file_read_ok)
@@ -766,6 +780,27 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     (void)fx_z63_item51_lut3d_slot(state, &lut_slot);
     (void)fx_z63_item51_lut3d_route(state, &lut_route);
     (void)fx_z63_item51_lut3d_kind(state, &lut_kind);
+    const uint32_t ui_log_type = plugin_view.log_type;
+    const uint32_t ui_log_selected = plugin_view.log_selected;
+    const uint32_t ui_file_type = plugin_view.format_type;
+    const uint32_t ui_lut_selected = plugin_view.lut_selected;
+    const uint32_t ui_lut_file_idx = plugin_view.lut_file_idx;
+    const uint32_t ui_lut_size = plugin_view.lut_size;
+    const uint32_t ui_lut_route = plugin_view.lut_route;
+    const int32_t ui_lut_error = (int32_t)plugin_view.lut_error;
+    const int32_t ui_log_error = (int32_t)plugin_view.log_error;
+    const uint32_t ui_curve_type = plugin_view.curve_type;
+    const uint32_t ui_curve_active = plugin_view.curve_active;
+    const uint32_t ui_lut_active = plugin_view.lut_active;
+    const uint32_t ui_va_active = plugin_view.va_active;
+    if (ui_view_present) {
+        log_type = plugin_view.log_type;
+        log_selected = plugin_view.log_selected ? 1 : 0;
+        lut_slot = plugin_view.lut_slot;
+        lut_route = plugin_view.lut_route;
+        lut_kind = ((plugin_view.lut_kind_mask >> (log_type & 3u)) & 1u) ?
+            FX_Z63_LUT3D_KIND_PASSTHROUGH : FX_Z63_LUT3D_KIND_CREATIVE;
+    }
     pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\ndiag_step=");
     pos = diag_append_u32(buf, cap, pos, debug_diag_step);
     pos = diag_append_str(buf, cap, pos, " master=");
@@ -1264,22 +1299,33 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos, dehaze_strength);
         pos = diag_append_str(buf, cap, pos, "\n");
     }
-    pos = diag_append_str(buf, cap, pos, "log_type=");
-    pos = diag_append_u32(buf, cap, pos, log_type);
-    pos = diag_append_str(buf, cap, pos, "\nlog_selected=");
-    pos = diag_append_u32(buf, cap, pos, log_selected ? 1u : 0u);
-    pos = diag_append_str(buf, cap, pos, "\nlog_detect=");
-    pos = diag_append_i32(buf, cap, pos, log_detect);
-    pos = diag_append_str(buf, cap, pos, "\nlog_chain_ok=");
     {
+        uint32_t curve_type = ui_view_active && ui_curve_active ?
+            ui_curve_type : (log_detect > 0 ? (uint32_t)log_detect :
+                                                  (uint32_t)FX_Z63_LOG_NLOG);
+        uint32_t hits = curve_type < Z63_LOG_TYPE_COUNT ?
+            fx_z63_log_curve_hits(curve_type) : 0u;
+        uint32_t copies = curve_type < Z63_LOG_TYPE_COUNT ?
+            fx_z63_log_curve_copies(curve_type) : 0u;
+        uint32_t colr = curve_type < Z63_LOG_TYPE_COUNT ?
+            fx_z63_log_colr_payload_writes(curve_type) : 0u;
         uint32_t chain_ok = log_selected &&
             (log_type == FX_Z63_LOG_NLOG ? log_detect == 0 :
                 (log_detect == (int32_t)(log_type == FX_Z63_LOG_SLOG3 ? 1 : 2) &&
-                 tone_write_ok)) ? 1u : 0u;
+                 tone_write_ok && ui_curve_active && curve_type == log_type &&
+                 hits > 0u && copies > 0u && colr > 0u)) ? 1u : 0u;
+        pos = diag_append_str(buf, cap, pos, "log_type=");
+        pos = diag_append_u32(buf, cap, pos, log_type);
+        pos = diag_append_str(buf, cap, pos, "\nlog_selected=");
+        pos = diag_append_u32(buf, cap, pos, log_selected ? 1u : 0u);
+        pos = diag_append_str(buf, cap, pos, "\nlog_detect=");
+        pos = diag_append_i32(buf, cap, pos, log_detect);
+        pos = diag_append_str(buf, cap, pos, "\nlog_chain_ok=");
         pos = diag_append_u32(buf, cap, pos, chain_ok);
     }
     pos = diag_append_str(buf, cap, pos, "\nlog_last_error=");
-    pos = diag_append_i32(buf, cap, pos, fx_z63_item51_log_last_error());
+    pos = diag_append_i32(buf, cap, pos,
+        ui_view_present ? ui_log_error : fx_z63_item51_log_last_error());
     pos = diag_append_str(buf, cap, pos, "\nfile_type=");
     pos = diag_append_u32(buf, cap, pos, file_type);
     pos = diag_append_str(buf, cap, pos, "\ntone_key=");
@@ -1290,38 +1336,101 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, tone_read_ok ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, "\ntone_write_ok=");
     pos = diag_append_u32(buf, cap, pos, tone_write_ok);
+    {
+        uint32_t probe_type = ui_view_active && ui_curve_active ?
+            ui_curve_type : (log_detect > 0 ? (uint32_t)log_detect :
+                                                  (uint32_t)FX_Z63_LOG_NLOG);
+        uint32_t hits = probe_type < Z63_LOG_TYPE_COUNT ?
+            fx_z63_log_curve_hits(probe_type) : 0u;
+        uint32_t copies = probe_type < Z63_LOG_TYPE_COUNT ?
+            fx_z63_log_curve_copies(probe_type) : 0u;
+        uint32_t colr_len = probe_type < Z63_LOG_TYPE_COUNT ?
+            fx_z63_log_colr_len_hits(probe_type) : 0u;
+        uint32_t colr_writes = probe_type < Z63_LOG_TYPE_COUNT ?
+            fx_z63_log_colr_payload_writes(probe_type) : 0u;
+        pos = diag_append_str(buf, cap, pos, "\ncurve_type_effective=");
+        pos = diag_append_u32(buf, cap, pos, probe_type);
+        pos = diag_append_str(buf, cap, pos, "\ncurve_active=");
+        pos = diag_append_u32(buf, cap, pos,
+            ui_view_present ? ui_curve_active :
+                (log_detect > 0 ? 1u : 0u));
+        pos = diag_append_str(buf, cap, pos, "\ncurve_hook_hits=");
+        pos = diag_append_u32(buf, cap, pos, hits);
+        pos = diag_append_str(buf, cap, pos, "\ncurve_hook_copies=");
+        pos = diag_append_u32(buf, cap, pos, copies);
+        pos = diag_append_str(buf, cap, pos, "\ncolr_hook_len_hits=");
+        pos = diag_append_u32(buf, cap, pos, colr_len);
+        pos = diag_append_str(buf, cap, pos, "\ncolr_hook_payload_writes=");
+        pos = diag_append_u32(buf, cap, pos, colr_writes);
+        /* Policy field, not an observation: 0 = no custom gamut matrix. */
+        pos = diag_append_str(buf, cap, pos,
+            "\nlog_gamut=0\nlog_gamut_applied=0\nfile_color_tag=");
+        pos = diag_append_u32(buf, cap, pos, colr_writes ? 222u : 0u);
+    }
     pos = diag_append_str(buf, cap, pos, "\nlut_selected=");
     pos = diag_append_u32(buf, cap, pos,
-                          atomic_load_explicit(&state->item51.lut3d_selected,
-                                               memory_order_acquire));
+        ui_view_present ? ui_lut_selected :
+            atomic_load_explicit(&state->item51.lut3d_selected,
+                                 memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\nlut_file_idx=");
-    pos = diag_append_u32(buf, cap, pos, fx_z63_lut3d_file_selected(state));
+    pos = diag_append_u32(buf, cap, pos,
+        ui_view_present ? ui_lut_file_idx : fx_z63_lut3d_file_selected(state));
     pos = diag_append_str(buf, cap, pos, "\nlut_slot=");
     pos = diag_append_u32(buf, cap, pos, lut_slot);
     pos = diag_append_str(buf, cap, pos, "\nlut_active=");
-    pos = diag_append_u32(buf, cap, pos, fx_z63_lut3d_active() ? 1u : 0u);
+    pos = diag_append_u32(buf, cap, pos,
+        ui_view_present ? ui_lut_active : (fx_z63_lut3d_active() ? 1u : 0u));
     pos = diag_append_str(buf, cap, pos, "\nlut_size=");
-    pos = diag_append_u32(buf, cap, pos, fx_z63_lut3d_size());
+    pos = diag_append_u32(buf, cap, pos,
+        ui_view_present ? ui_lut_size : fx_z63_lut3d_size());
     pos = diag_append_str(buf, cap, pos, "\nlut_generation=");
     pos = diag_append_u64(buf, cap, pos, fx_z63_lut3d_generation());
     pos = diag_append_str(buf, cap, pos, "\nlut_route=");
-    pos = diag_append_u32(buf, cap, pos, lut_route);
+    pos = diag_append_u32(buf, cap, pos,
+        ui_view_present ? ui_lut_route : lut_route);
     pos = diag_append_str(buf, cap, pos, "\nlut_kind=");
     pos = diag_append_u32(buf, cap, pos, lut_kind);
     pos = diag_append_str(buf, cap, pos, "\nlut_error=");
-    pos = diag_append_i32(buf, cap, pos, (int32_t)fx_z63_lut3d_error());
+    pos = diag_append_i32(buf, cap, pos,
+        ui_view_present ? ui_lut_error : (int32_t)fx_z63_lut3d_error());
+    pos = diag_append_str(buf, cap, pos, "\nlut_file=");
+    pos = diag_append_str(buf, cap, pos,
+        ui_view_present && plugin_view.file_name[0] ? plugin_view.file_name : "-");
+    pos = diag_append_str(buf, cap, pos, "\nlut_photo_log=");
+    pos = diag_append_u32(buf, cap, pos,
+        ui_view_present ? plugin_view.lut_photo_log : 0u);
+    pos = diag_append_str(buf, cap, pos, "\nui_view_present=");
+    pos = diag_append_u32(buf, cap, pos, ui_view_present);
+    pos = diag_append_str(buf, cap, pos, "\nui_view_active=");
+    pos = diag_append_u32(buf, cap, pos, ui_view_active);
+    pos = diag_append_str(buf, cap, pos, "\nui_log_type=");
+    pos = diag_append_u32(buf, cap, pos, ui_log_type);
+    pos = diag_append_str(buf, cap, pos, "\nui_log_selected=");
+    pos = diag_append_u32(buf, cap, pos, ui_log_selected);
+    pos = diag_append_str(buf, cap, pos, "\nui_file_type=");
+    pos = diag_append_u32(buf, cap, pos, ui_file_type);
+    pos = diag_append_str(buf, cap, pos, "\nui_log_error=");
+    pos = diag_append_i32(buf, cap, pos, ui_log_error);
+    pos = diag_append_str(buf, cap, pos, "\nui_lut_error=");
+    pos = diag_append_i32(buf, cap, pos, ui_lut_error);
+    pos = diag_append_str(buf, cap, pos, "\nui_lut_active=");
+    pos = diag_append_u32(buf, cap, pos, ui_lut_active);
+    pos = diag_append_str(buf, cap, pos, "\nui_va_active=");
+    pos = diag_append_u32(buf, cap, pos, ui_va_active);
     pos = diag_append_str(buf, cap, pos, "\nlut_empty_folder=");
     pos = diag_append_u32(buf, cap, pos,
-                          (fx_z63_lut3d_error() == -7 &&
-                           !fx_z63_lut3d_active()) ? 1u : 0u);
+        ((ui_view_present ? ui_lut_error : (int32_t)fx_z63_lut3d_error()) == -7 &&
+         !(ui_view_present ? ui_lut_active : (fx_z63_lut3d_active() ? 1u : 0u))) ? 1u : 0u);
     pos = diag_append_str(buf, cap, pos, "\nva_mirror=");
     pos = diag_append_u32(buf, cap, pos,
-                          atomic_load_explicit(&state->item51.view_assist,
-                                               memory_order_acquire));
+        ui_view_present ? plugin_view.va_mode :
+            atomic_load_explicit(&state->item51.view_assist,
+                                 memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\nva_selected=");
     pos = diag_append_u32(buf, cap, pos,
-                          atomic_load_explicit(&state->item51.view_assist_selected,
-                                               memory_order_acquire));
+        ui_view_present ? plugin_view.va_selected :
+            atomic_load_explicit(&state->item51.view_assist_selected,
+                                 memory_order_acquire));
     pos = diag_append_str(buf, cap, pos, "\nva_native=");
     pos = diag_append_u32(buf, cap, pos, va_native);
     pos = diag_append_str(buf, cap, pos, "\nva_native_ok=");

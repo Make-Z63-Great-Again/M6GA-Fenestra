@@ -6,6 +6,7 @@
 #include "../include/fenestra_z63_sdk.h"
 #include "../include/fenestra_text.h"
 #include "../include/h265_log3g10.h"
+#include "../include/z63_a64_emit.h"
 #include "../include/z63_fw_addrs.h"
 #include "../src/platform/z63_c201/port.h"
 #include "../src/platform/z63_c201/item51.h"
@@ -343,6 +344,14 @@ static uint32_t cave_curve_at(uint32_t cave, uint32_t index)
            ((uint32_t)mock_caves[cave][0x600u + 2u * index + 1u] << 8);
 }
 
+static uint32_t cave_word_at(uint32_t cave, uint32_t off)
+{
+    return (uint32_t)mock_caves[cave][off] |
+           ((uint32_t)mock_caves[cave][off + 1u] << 8) |
+           ((uint32_t)mock_caves[cave][off + 2u] << 16) |
+           ((uint32_t)mock_caves[cave][off + 3u] << 24);
+}
+
 static void assert_stock_log(void)
 {
     assert(z63_svc_log_curve_detect(&mock_io) == 0);
@@ -456,6 +465,18 @@ static void test_color_lifecycle_and_commit(void)
     for (uint32_t i = 0u; i < FX_Z63_VIDEO_COLOR_POINTS; ++i)
         assert(cave_curve_at(1u, i) == curve.curve[i]);
     assert(memcmp(&mock_caves[1][0x408u], "C1CURVE", 7u) == 0);
+    {
+        const uint64_t base = Z63_VA_LOG3G10_CAVE + 0x800ULL;
+        assert(cave_word_at(1u, 0x27cu) ==
+               a64_b(base + 0x27cu, Z63_VA_LOG3G10_CURVE_CONT));
+        assert(cave_word_at(1u, 0x37cu) == 0u);
+        assert(cave_word_at(1u, 0x3fcu) ==
+               a64_b(base + 0x3fcu, Z63_VA_LOG3G10_COLR_PAY_C));
+        uint64_t counts = 0u;
+        for (uint32_t i = 0u; i < 8u; ++i)
+            counts |= (uint64_t)mock_caves[1][0x510u + i] << (8u * i);
+        assert(counts != 0u);
+    }
     assert(mock_slots[12].value == 0xF2E0000Du);
     uint32_t va_record_bytes = 0u, va_generation = 0u;
     const uint8_t *published = z63_svc_video_color_view_assist_record(

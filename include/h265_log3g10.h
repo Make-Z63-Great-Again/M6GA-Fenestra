@@ -103,6 +103,13 @@ int z63_log_type_rollback_io(const z63_mem_io_t *io,
  * (stock words for type 0). Unlike detect, it does not rebuild the cave. */
 int z63_log_type_verify_slots_io(const z63_mem_io_t *io, uint32_t type);
 
+/* Runtime evidence written by the injected Log curve cave. */
+uint32_t fx_z63_log_curve_hits(uint32_t type);
+uint32_t fx_z63_log_curve_copies(uint32_t type);
+uint32_t fx_z63_log_colr_len_hits(uint32_t type);
+uint32_t fx_z63_log_colr_payload_writes(uint32_t type);
+void fx_z63_log_curve_reset(void);
+
 /*
  * Host reader for the former record-only M1 probe and the three RAM tables.
  * The live patch leaves slot 10 stock, so DIAG reports none until the record

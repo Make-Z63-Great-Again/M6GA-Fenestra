@@ -1872,7 +1872,7 @@ int main(void) {
     fx_z63_menu_text(1, 3497, &txt, &txt_bytes);
     assert(u16_eq(txt, u"关闭"));
     fx_z63_menu_text(1, 3500, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"✓ 监看+烧录"));
+    assert(u16_eq(txt, u"✓ 监看加烧录"));
     FxNativeMenu *va_menu = (FxNativeMenu *)va_page;
     uint32_t route = 99u;
     assert(row_select_cb(va_menu, 0u)(0) == 1u);

@@ -190,8 +190,13 @@ static inline int video_visible(uint32_t parent, unsigned row, int logs) {
         return parent == NRAW_FILE ? (row == 0u || row == 1u)
                                    : (row == 2u || row == 3u);
     if (video_grade(parent) >= 0)
-        return row == 4u || row == 5u || (logs && (row == 9u || row == 10u));
-    return parent == HV10 && ((row >= 6u && row <= 8u) || (logs && (row == 11u || row == 12u)));
+        return row == 4u || row == 5u ||
+               ((row == 9u || row == 10u) &&
+                ((uint32_t)logs & (1u << video_row_log(row))));
+    return parent == HV10 &&
+           ((row >= 6u && row <= 8u) ||
+            ((row == 11u || row == 12u) &&
+             ((uint32_t)logs & (1u << video_row_log(row)))));
 }
 
 static inline int video_admit(uint32_t parent, unsigned row, int logs, int grades, int busy) {

@@ -26,10 +26,14 @@ class LogDiagTests(unittest.TestCase):
         for field in (
             "log_type=", "log_selected=", "log_detect=", "file_type=",
             "tone_key=", "tone=", "tone_read_ok=", "tone_write_ok=",
-            "log_chain_ok=", "log_last_error=",
+            "log_chain_ok=", "log_last_error=", "curve_type_effective=",
+            "curve_hook_hits=", "curve_hook_copies=", "colr_hook_len_hits=",
+            "colr_hook_payload_writes=", "log_gamut=", "log_gamut_applied=",
+            "file_color_tag=",
             "lut_selected=", "lut_file_idx=", "lut_slot=", "lut_active=",
             "lut_size=", "lut_generation=", "lut_route=", "lut_kind=",
-            "lut_error=", "lut_empty_folder=", "va_mirror=", "va_selected=", "va_native=",
+            "lut_error=", "lut_file=", "lut_empty_folder=", "ui_view_present=",
+            "ui_view_active=", "va_mirror=", "va_selected=", "va_native=",
             "va_native_ok=", "assets_log_cave_read=", "assets_log_cave_write=",
             "gamut_probe=", "gamut_row", "gamut_cct=", "gamut_gain=",
         ):

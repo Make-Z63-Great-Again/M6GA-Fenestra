@@ -165,7 +165,9 @@ enum {
     FX_Z63_VIDEO_COLOR_UI_SCAN=8u,
     FX_Z63_VIDEO_COLOR_UI_RESTORE=9u,
     FX_Z63_VIDEO_COLOR_UI_SAVE=10u,
-    FX_Z63_VIDEO_COLOR_UI_BOOT=11u
+    FX_Z63_VIDEO_COLOR_UI_BOOT=11u,
+    FX_Z63_VIDEO_COLOR_UI_REFRESH=12u,
+    FX_Z63_VIDEO_COLOR_UI_STOCK=13u
 };
 typedef struct {
     uint32_t type,curve_kind,name_kind,reserved;
@@ -187,6 +189,8 @@ typedef struct {
     uint32_t lut_slots[3],lut_file_idx_by_log[3];
     uint32_t lut_kind_mask,lut_strength,lut_route,lut_photo_log,lut_error;
     uint32_t page_base,lut_active,lut_size,reserved[2];
+    uint32_t supported_logs,format_type,curve_type,curve_active;
+    uint32_t log_error,va_active;
     char slot_names[4][32];
     char page_names[4][64];
     char file_name[64];
