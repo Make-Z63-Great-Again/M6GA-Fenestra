@@ -141,7 +141,8 @@ enum {
     FX_Z63_VIDEO_COLOR_STATUS=4u,
     FX_Z63_VIDEO_COLOR_UI_VIEW=5u,
     FX_Z63_VIDEO_COLOR_UI_POLL=6u,
-    FX_Z63_VIDEO_COLOR_UI_DIAG=7u
+    FX_Z63_VIDEO_COLOR_UI_DIAG=7u,
+    FX_Z63_VIDEO_COLOR_UI_LUT_LIST=8u
 };
 enum {
     FX_Z63_VIDEO_COLOR_STATUS_COMMITTED=1u<<0,
@@ -168,7 +169,8 @@ enum {
     FX_Z63_VIDEO_COLOR_UI_SAVE=10u,
     FX_Z63_VIDEO_COLOR_UI_BOOT=11u,
     FX_Z63_VIDEO_COLOR_UI_REFRESH=12u,
-    FX_Z63_VIDEO_COLOR_UI_STOCK=13u
+    FX_Z63_VIDEO_COLOR_UI_STOCK=13u,
+    FX_Z63_VIDEO_COLOR_UI_SELECT_LUT_IDX=14u
 };
 typedef struct {
     uint32_t type,curve_kind,name_kind,reserved;
@@ -202,6 +204,13 @@ typedef struct {
     uint32_t loops,m2_ev,ui_cmd,last_cmd,rej,m2_polls;
     char svc[16];
 } FxZ63VideoColorDiag;
+#define FX_Z63_LUT3D_LIST_MAX 32u
+#define FX_Z63_LUT3D_LIST_PAGE 8u
+typedef struct {
+    uint32_t log_type,offset,count,total;
+    char names[FX_Z63_LUT3D_LIST_PAGE][64];
+} FxZ63VideoColorLutList;
+_Static_assert(sizeof(FxZ63VideoColorLutList)<=FX_SERVICE_BYTES,"Z63 video color lut list fits");
 _Static_assert(sizeof(FxZ63VideoColorDiag)==72u,"Z63 video color diag ABI");
 _Static_assert(sizeof(FxZ63VideoColorDiag)<=FX_SERVICE_BYTES,"Z63 video color diag fits");
 _Static_assert(sizeof(FxZ63VideoColorCurve)==490u,"Z63 video color curve ABI");
@@ -253,6 +262,13 @@ static inline FxResult fx_sdk_z63_video_color_ui_diag(FxSdkClient *c,
     if(!diag)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_UI_DIAG,0u,
                            diag,(uint32_t)sizeof(*diag));
+}
+static inline FxResult fx_sdk_z63_video_color_ui_lut_list(FxSdkClient *c,
+    const FxServiceModule *a,uint64_t binding,const FxZ63VideoColorLutList *list) {
+    if(!list || list->count>FX_Z63_LUT3D_LIST_PAGE ||
+       list->offset>FX_Z63_LUT3D_LIST_MAX)return FX_ARGUMENT;
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_COLOR_UI_LUT_LIST,0u,
+                           list,(uint32_t)sizeof(*list));
 }
 static inline FxResult fx_sdk_z63_video_color_ui_take_command(FxServiceReply *reply,
     FxZ63VideoColorCommand *out) {

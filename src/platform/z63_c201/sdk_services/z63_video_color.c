@@ -68,6 +68,10 @@ static FxZ63VideoColorCommand s_ui_commands[UI_COMMANDS];
 static uint32_t s_ui_head, s_ui_tail;
 static FxZ63VideoColorDiag s_ui_diag;
 static uint32_t s_ui_diag_seq;
+static char s_lut_list[FX_Z63_LUT3D_LIST_MAX][64];
+static uint32_t s_lut_list_count;
+static uint32_t s_lut_list_log;
+static uint32_t s_lut_list_seq;
 static int32_t s_last_attach_rc;
 static uint32_t s_attach_fails;
 
@@ -85,6 +89,10 @@ static void ui_clear_locked(void)
     s_ui_sequence = 0u;
     s_ui_head = 0u;
     s_ui_tail = 0u;
+    memset(s_lut_list, 0, sizeof(s_lut_list));
+    s_lut_list_count = 0u;
+    s_lut_list_log = 0u;
+    ++s_lut_list_seq;
 }
 
 static void lock_release(void)
@@ -438,7 +446,7 @@ static FxResult color_call(FxZ63PortState *port, FxPlatformOwner *owner,
     if (!port || !owner || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
         return FX_ARGUMENT;
     uint32_t subop = (uint32_t)q->arg[2];
-    if (subop > FX_Z63_VIDEO_COLOR_UI_DIAG)
+    if (subop > FX_Z63_VIDEO_COLOR_UI_LUT_LIST)
         return FX_ARGUMENT;
     if (!lock_acquire())
         return FX_BUSY;
@@ -488,6 +496,33 @@ static FxResult color_call(FxZ63PortState *port, FxPlatformOwner *owner,
             s_ui_diag.svc[sizeof(s_ui_diag.svc) - 1u] = '\0';
             ++s_ui_diag_seq;
         }
+        goto done;
+    }
+    if (subop == FX_Z63_VIDEO_COLOR_UI_LUT_LIST) {
+        FxZ63VideoColorLutList list;
+        if (q->bytes != (uint32_t)sizeof(list)) {
+            result = FX_ARGUMENT;
+            goto done;
+        }
+        memcpy(&list, q->data, sizeof(list));
+        if (list.log_type > Z63_LOG_TYPE_LOG3G10 ||
+            list.count > FX_Z63_LUT3D_LIST_PAGE ||
+            list.offset > FX_Z63_LUT3D_LIST_MAX ||
+            list.total > FX_Z63_LUT3D_LIST_MAX) {
+            result = FX_ARGUMENT;
+            goto done;
+        }
+        if (list.offset == 0u) {
+            memset(s_lut_list, 0, sizeof(s_lut_list));
+            s_lut_list_log = list.log_type;
+            s_lut_list_count = list.total;
+        }
+        for (uint32_t i = 0u; i < list.count && list.offset + i < FX_Z63_LUT3D_LIST_MAX; ++i) {
+            memcpy(s_lut_list[list.offset + i], list.names[i], 64u);
+            s_lut_list[list.offset + i][63] = '\0';
+        }
+        if (list.offset + list.count >= list.total)
+            ++s_lut_list_seq;
         goto done;
     }
     if (subop == FX_Z63_VIDEO_COLOR_UI_POLL) {
@@ -1034,4 +1069,23 @@ int z63_svc_video_color_diag(FxZ63VideoColorDiag *out, uint32_t *out_seq,
 uint32_t z63_svc_video_color_ui_seq(void)
 {
     return s_ui_sequence;
+}
+
+uint32_t z63_svc_video_color_lut_list_seq(void)
+{
+    return s_lut_list_seq;
+}
+
+int z63_svc_video_color_lut_list(uint32_t *out_count, uint32_t *out_log,
+                                 uint32_t *out_seq,
+                                 char out_names[FX_Z63_LUT3D_LIST_MAX][64])
+{
+    if (!lock_acquire())
+        return 0;
+    if (out_count) *out_count = s_lut_list_count;
+    if (out_log) *out_log = s_lut_list_log;
+    if (out_seq) *out_seq = s_lut_list_seq;
+    if (out_names) memcpy(out_names, s_lut_list, sizeof(s_lut_list));
+    lock_release();
+    return 1;
 }

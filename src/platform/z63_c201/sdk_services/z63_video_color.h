@@ -59,5 +59,9 @@ int z63_svc_video_color_diag(FxZ63VideoColorDiag *out, uint32_t *out_seq,
                              int32_t *out_attach_rc, uint32_t *out_attach_fails);
 uint32_t z63_svc_video_color_ui_seq(void);
 void z63_svc_video_color_ui_queue_stats(uint32_t *head, uint32_t *tail);
+uint32_t z63_svc_video_color_lut_list_seq(void);
+int z63_svc_video_color_lut_list(uint32_t *out_count, uint32_t *out_log,
+                                 uint32_t *out_seq,
+                                 char out_names[FX_Z63_LUT3D_LIST_MAX][64]);
 
 #endif

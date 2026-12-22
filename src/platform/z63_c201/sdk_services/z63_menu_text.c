@@ -114,8 +114,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
 
     /* Generic dynamic 3D LUT file picker & settings page driven by plugin view. */
     if (state && ((id >= (int32_t)LUT_ROW_TEXT && id < (int32_t)LUT_TEXT_END) ||
+                  (id >= (int32_t)LUT_LIST_TEXT_BASE &&
+                   id < (int32_t)(LUT_LIST_TEXT_BASE + LUT_LIST_MAX)) ||
                   id == (int32_t)LUT_PREV_TEXT || id == (int32_t)LUT_NEXT_TEXT)) {
         static uint16_t lut_dyn[3u + FX_Z63_LUT3D_SLOTS][72];
+        static uint16_t lut_list_dyn[FX_Z63_LUT3D_LIST_MAX][72];
+        static char lut_list_names[FX_Z63_LUT3D_LIST_MAX][64];
         FxZ63VideoColorView view;
         int view_ok = view_copy(&view);
         static const uint16_t lut_title[] = u"3D LUT";
@@ -187,6 +191,49 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             *text = lut_settings_txt[li];
         } else if (id == LUT_SETTINGS_TITLE_TEXT) {
             *text = lut_settings_title[li];
+        } else if (id >= (int32_t)LUT_LIST_TEXT_BASE &&
+                   id < (int32_t)(LUT_LIST_TEXT_BASE + LUT_LIST_MAX)) {
+            uint32_t index = (uint32_t)id - LUT_LIST_TEXT_BASE;
+            uint16_t *row = lut_list_dyn[index];
+            uint32_t count = 0u, list_log = 0u, list_seq = 0u;
+            uint32_t pos = 0u;
+            int list_ok = z63_svc_video_color_lut_list(&count, &list_log, &list_seq,
+                                                       lut_list_names);
+            const char *name = (list_ok && index < count) ? lut_list_names[index] : "";
+            int name_match = 0;
+            if (view_ok && view.file_name[0] && name[0]) {
+                uint32_t k = 0u;
+                while (k < 63u && name[k] && name[k] == view.file_name[k])
+                    ++k;
+                if (name[k] == '\0' && view.file_name[k] == '\0')
+                    name_match = 1;
+            }
+            int selected = view_ok && view.lut_selected &&
+                (name_match || (list_ok && list_log == view.log_type &&
+                                view.lut_file_idx == index));
+            if (selected) {
+                row[pos++] = 0x2713u;
+                row[pos++] = 0x20u;
+            }
+            if (name[0]) {
+                uint32_t nlen = 0u;
+                while (nlen < 63u && name[nlen])
+                    ++nlen;
+                if (nlen > 5u && name[nlen - 5u] == '.' &&
+                    name[nlen - 4u] == 'c' && name[nlen - 3u] == 'u' &&
+                    name[nlen - 2u] == 'b' && name[nlen - 1u] == 'e')
+                    nlen -= 5u;
+                else if (nlen > 4u && name[nlen - 4u] == '.' &&
+                         name[nlen - 3u] == 'c' && name[nlen - 2u] == 'u' &&
+                         name[nlen - 1u] == 'b')
+                    nlen -= 4u;
+                for (uint32_t i = 0u; i < nlen && pos < 71u; ++i)
+                    row[pos++] = (uint16_t)(uint8_t)name[i];
+            } else {
+                row[pos++] = '-';
+            }
+            row[pos] = 0u;
+            *text = row;
         } else if (id >= (int32_t)LUT_OPT_TEXT &&
                    id < (int32_t)LUT_OPT_TEXT + (int32_t)FX_Z63_LUT3D_SLOTS) {
             uint32_t index = (uint32_t)id - LUT_OPT_TEXT;

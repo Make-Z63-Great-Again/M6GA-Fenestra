@@ -81,6 +81,9 @@ typedef struct {
     FxNativeMenu nlonr_menu, va_menu, bl_menu;
     FxNativeMenu lut_menu, lut_settings_menu;
     uint32_t lut_scanned_log;
+    uint32_t lut_list_seq, lut_list_built_count, lut_list_built_log;
+    const FxNativePage *lut_video_page;
+    const FxNativeRow *lut_video_rows;
     FxNativeMenu photo_menu, video_category_menu, focus_menu, system_menu;
     uint32_t video_installed, monitor_installed, bl_installed;
     uint32_t video_feature_mask, monitor_feature_mask;
@@ -754,27 +757,6 @@ static uint32_t handled(void *context) {
         if (state) (void)fx_z63_item51_select_blacklevel(state->owner, (value)); \
         return 1u; \
     }
-#define LUT_CHOICE(name, value) \
-    static uint32_t name(void *context) { \
-        (void)context; \
-        uint32_t slot = (value) == FX_Z63_LUT3D_OFF ? \
-            FX_Z63_LUT3D_SLOTS : (uint32_t)(value); \
-        (void)z63_svc_video_color_ui_command( \
-            FX_Z63_VIDEO_COLOR_UI_SELECT_LUT, slot); \
-        return 1u; \
-    }
-static uint32_t select_lut_prev_page(void *context) {
-    (void)context;
-    (void)z63_svc_video_color_ui_command(
-        FX_Z63_VIDEO_COLOR_UI_PAGE_STEP, 0u);
-    return 1u;
-}
-static uint32_t select_lut_next_page(void *context) {
-    (void)context;
-    (void)z63_svc_video_color_ui_command(
-        FX_Z63_VIDEO_COLOR_UI_PAGE_STEP, 1u);
-    return 1u;
-}
 #define LUT_STRENGTH_CHOICE(name, value) \
     static uint32_t name(void *context) { \
         (void)context; \
@@ -810,11 +792,69 @@ VA_MODE_CHOICE(select_va_mode_off, FX_Z63_VA_MODE_OFF)
 VA_MODE_CHOICE(select_va_mode_monitor, FX_Z63_VA_MODE_MONITOR)
 VA_MODE_CHOICE(select_va_mode_burn, FX_Z63_VA_MODE_BURN)
 VA_MODE_CHOICE(select_va_mode_both, FX_Z63_VA_MODE_BOTH)
-LUT_CHOICE(select_lut_off, FX_Z63_LUT3D_OFF)
-LUT_CHOICE(select_lut_slot0, 0u)
-LUT_CHOICE(select_lut_slot1, 1u)
-LUT_CHOICE(select_lut_slot2, 2u)
-LUT_CHOICE(select_lut_slot3, 3u)
+#define LUT_IDX_CHOICE(name, value) \
+    static uint32_t name(void *context) { \
+        (void)context; \
+        (void)z63_svc_video_color_ui_command( \
+            FX_Z63_VIDEO_COLOR_UI_SELECT_LUT_IDX, (uint32_t)(value)); \
+        return 1u; \
+    }
+static uint32_t select_lut_off(void *context) {
+    (void)context;
+    (void)z63_svc_video_color_ui_command(
+        FX_Z63_VIDEO_COLOR_UI_SELECT_LUT_IDX, UINT32_MAX);
+    return 1u;
+}
+LUT_IDX_CHOICE(select_lut_idx_0, 0u)
+LUT_IDX_CHOICE(select_lut_idx_1, 1u)
+LUT_IDX_CHOICE(select_lut_idx_2, 2u)
+LUT_IDX_CHOICE(select_lut_idx_3, 3u)
+LUT_IDX_CHOICE(select_lut_idx_4, 4u)
+LUT_IDX_CHOICE(select_lut_idx_5, 5u)
+LUT_IDX_CHOICE(select_lut_idx_6, 6u)
+LUT_IDX_CHOICE(select_lut_idx_7, 7u)
+LUT_IDX_CHOICE(select_lut_idx_8, 8u)
+LUT_IDX_CHOICE(select_lut_idx_9, 9u)
+LUT_IDX_CHOICE(select_lut_idx_10, 10u)
+LUT_IDX_CHOICE(select_lut_idx_11, 11u)
+LUT_IDX_CHOICE(select_lut_idx_12, 12u)
+LUT_IDX_CHOICE(select_lut_idx_13, 13u)
+LUT_IDX_CHOICE(select_lut_idx_14, 14u)
+LUT_IDX_CHOICE(select_lut_idx_15, 15u)
+LUT_IDX_CHOICE(select_lut_idx_16, 16u)
+LUT_IDX_CHOICE(select_lut_idx_17, 17u)
+LUT_IDX_CHOICE(select_lut_idx_18, 18u)
+LUT_IDX_CHOICE(select_lut_idx_19, 19u)
+LUT_IDX_CHOICE(select_lut_idx_20, 20u)
+LUT_IDX_CHOICE(select_lut_idx_21, 21u)
+LUT_IDX_CHOICE(select_lut_idx_22, 22u)
+LUT_IDX_CHOICE(select_lut_idx_23, 23u)
+LUT_IDX_CHOICE(select_lut_idx_24, 24u)
+LUT_IDX_CHOICE(select_lut_idx_25, 25u)
+LUT_IDX_CHOICE(select_lut_idx_26, 26u)
+LUT_IDX_CHOICE(select_lut_idx_27, 27u)
+LUT_IDX_CHOICE(select_lut_idx_28, 28u)
+LUT_IDX_CHOICE(select_lut_idx_29, 29u)
+LUT_IDX_CHOICE(select_lut_idx_30, 30u)
+LUT_IDX_CHOICE(select_lut_idx_31, 31u)
+static const uintptr_t k_lut_idx_actions[FX_Z63_LUT3D_LIST_MAX] = {
+    (uintptr_t)select_lut_idx_0, (uintptr_t)select_lut_idx_1,
+    (uintptr_t)select_lut_idx_2, (uintptr_t)select_lut_idx_3,
+    (uintptr_t)select_lut_idx_4, (uintptr_t)select_lut_idx_5,
+    (uintptr_t)select_lut_idx_6, (uintptr_t)select_lut_idx_7,
+    (uintptr_t)select_lut_idx_8, (uintptr_t)select_lut_idx_9,
+    (uintptr_t)select_lut_idx_10, (uintptr_t)select_lut_idx_11,
+    (uintptr_t)select_lut_idx_12, (uintptr_t)select_lut_idx_13,
+    (uintptr_t)select_lut_idx_14, (uintptr_t)select_lut_idx_15,
+    (uintptr_t)select_lut_idx_16, (uintptr_t)select_lut_idx_17,
+    (uintptr_t)select_lut_idx_18, (uintptr_t)select_lut_idx_19,
+    (uintptr_t)select_lut_idx_20, (uintptr_t)select_lut_idx_21,
+    (uintptr_t)select_lut_idx_22, (uintptr_t)select_lut_idx_23,
+    (uintptr_t)select_lut_idx_24, (uintptr_t)select_lut_idx_25,
+    (uintptr_t)select_lut_idx_26, (uintptr_t)select_lut_idx_27,
+    (uintptr_t)select_lut_idx_28, (uintptr_t)select_lut_idx_29,
+    (uintptr_t)select_lut_idx_30, (uintptr_t)select_lut_idx_31,
+};
 LUT_STRENGTH_CHOICE(select_lut_strength_100, FX_Z63_LUT3D_STRENGTH_100)
 LUT_STRENGTH_CHOICE(select_lut_strength_75, FX_Z63_LUT3D_STRENGTH_75)
 LUT_STRENGTH_CHOICE(select_lut_strength_50, FX_Z63_LUT3D_STRENGTH_50)
@@ -1424,6 +1464,64 @@ int fx_z63_menu_blacklevel_page_active(uint64_t window) {
            (uintptr_t)&state->monitor_descriptor;
 }
 
+static int build_lut_option_menu(FxZ63Menu *state, uint32_t count,
+                                 uint32_t list_log, uint32_t list_seq) {
+    if (!state || !state->lut_video_page || !state->lut_video_rows)
+        return 0;
+    if (count > FX_Z63_LUT3D_LIST_MAX)
+        count = FX_Z63_LUT3D_LIST_MAX;
+    const uintptr_t callbacks[5] = {
+        (uintptr_t)handled, (uintptr_t)handled, 0x403c32c8u,
+        (uintptr_t)handled, (uintptr_t)handled,
+    };
+    const FxNativeMenuProfile video_profile = {
+        state->lut_video_page, &state->lut_video_rows[NRAW_DONOR_ROW],
+        state->navigation, state->nav_terminal, 0x2abu,
+        {state->select_events[0], state->select_events[1],
+         state->select_events[2], state->select_events[3]},
+        0x712u, VIDEO_PAGE,
+    };
+    FxNativeEntry lut_entries[FX_NATIVE_ROWS];
+    uint32_t n = 0u;
+    lut_entries[n++] = (FxNativeEntry){
+        LUT_OFF_TEXT, 0x7e70u, 0u, 0u, (uintptr_t)select_lut_off, LUT_OPTION_PAGE
+    };
+    for (uint32_t i = 0u; i < count && n + 1u < FX_NATIVE_ROWS; ++i) {
+        lut_entries[n++] = (FxNativeEntry){
+            LUT_LIST_TEXT_BASE + i, 0x7ea0u + i, 0u, 0u,
+            k_lut_idx_actions[i], LUT_OPTION_PAGE
+        };
+    }
+    lut_entries[n++] = (FxNativeEntry){
+        LUT_SETTINGS_TEXT, 0x7e79u, 0u, 0u, (uintptr_t)handled, LUT_SETTINGS_PAGE
+    };
+    memset(&state->lut_menu, 0, sizeof(state->lut_menu));
+    if (fx_native_menu_build(&state->lut_menu, &video_profile,
+                             LUT_OPTION_PAGE, LUT_TITLE_TEXT,
+                             lut_entries, n, callbacks) != FX_OK)
+        return 0;
+    state->lut_list_seq = list_seq;
+    state->lut_list_built_count = count;
+    state->lut_list_built_log = list_log;
+    return 1;
+}
+
+static void sync_lut_option_menu(FxZ63Menu *state) {
+    if (!state || !state->lut_video_page || !state->lut_video_rows)
+        return;
+    uint32_t count = 0u, list_log = 0u, list_seq = 0u;
+    if (!z63_svc_video_color_lut_list(&count, &list_log, &list_seq, 0))
+        return;
+    FxZ63VideoColorView view;
+    uint32_t cur_log = video_color_view_copy(&view) && view.log_type < FX_Z63_LOG_COUNT
+        ? view.log_type : FX_Z63_LOG_NLOG;
+    uint32_t show_count = (list_log == cur_log) ? count : 0u;
+    if (state->lut_list_seq != list_seq ||
+        state->lut_list_built_log != cur_log ||
+        state->lut_list_built_count != show_count)
+        (void)build_lut_option_menu(state, show_count, cur_log, list_seq);
+}
+
 static int install_lut_menus(FxZ63Menu *state,
                              const FxNativePage *video,
                              const FxNativeRow *video_rows,
@@ -1431,6 +1529,9 @@ static int install_lut_menus(FxZ63Menu *state,
                              const FxNativeRow *monitor_rows) {
     if (!state || !video || !video_rows || !monitor || !monitor_rows)
         return 0;
+    state->lut_video_page = video;
+    state->lut_video_rows = video_rows;
+    state->lut_scanned_log = UINT32_MAX;
     const uintptr_t callbacks[5] = {
         (uintptr_t)handled, (uintptr_t)handled, 0x403c32c8u,
         (uintptr_t)handled, (uintptr_t)handled,
@@ -1442,16 +1543,6 @@ static int install_lut_menus(FxZ63Menu *state,
          state->select_events[2], state->select_events[3]},
         0x712u, VIDEO_PAGE,
     };
-    const FxNativeEntry lut_entries[] = {
-        {LUT_OFF_TEXT, 0x7e70u, 0u, 0u, (uintptr_t)select_lut_off, LUT_OPTION_PAGE},
-        {LUT_OPT_TEXT, 0x7e71u, 0u, 0u, (uintptr_t)select_lut_slot0, LUT_OPTION_PAGE},
-        {LUT_OPT_TEXT + 1u, 0x7e72u, 0u, 0u, (uintptr_t)select_lut_slot1, LUT_OPTION_PAGE},
-        {LUT_OPT_TEXT + 2u, 0x7e73u, 0u, 0u, (uintptr_t)select_lut_slot2, LUT_OPTION_PAGE},
-        {LUT_OPT_TEXT + 3u, 0x7e74u, 0u, 0u, (uintptr_t)select_lut_slot3, LUT_OPTION_PAGE},
-        {LUT_PREV_TEXT, 0x7e7au, 0u, 0u, (uintptr_t)select_lut_prev_page, LUT_OPTION_PAGE},
-        {LUT_NEXT_TEXT, 0x7e7bu, 0u, 0u, (uintptr_t)select_lut_next_page, LUT_OPTION_PAGE},
-        {LUT_SETTINGS_TEXT, 0x7e79u, 0u, 0u, (uintptr_t)handled, LUT_SETTINGS_PAGE},
-    };
     const FxNativeEntry lut_settings_entries[] = {
         {LUT_STRENGTH_OPT_TEXT, 0x7e80u, 0u, 0u, (uintptr_t)select_lut_strength_100, LUT_SETTINGS_PAGE},
         {LUT_STRENGTH_OPT_TEXT + 1u, 0x7e81u, 0u, 0u, (uintptr_t)select_lut_strength_75, LUT_SETTINGS_PAGE},
@@ -1462,11 +1553,7 @@ static int install_lut_menus(FxZ63Menu *state,
         {LUT_PHOTO_LOG_TEXT, 0x7e86u, 0u, 0u, (uintptr_t)select_lut_photo_log_off, LUT_SETTINGS_PAGE},
         {LUT_PHOTO_LOG_TEXT + 1u, 0x7e87u, 0u, 0u, (uintptr_t)select_lut_photo_log_on, LUT_SETTINGS_PAGE},
     };
-    return fx_native_menu_build(&state->lut_menu, &video_profile,
-                                LUT_OPTION_PAGE, LUT_TITLE_TEXT,
-                                lut_entries,
-                                (uint32_t)(sizeof(lut_entries) / sizeof(*lut_entries)),
-                                callbacks) == FX_OK &&
+    return build_lut_option_menu(state, 0u, FX_Z63_LOG_NLOG, 0u) &&
            fx_native_menu_build(&state->lut_settings_menu, &video_profile,
                                 LUT_SETTINGS_PAGE, LUT_SETTINGS_TITLE_TEXT,
                                 lut_settings_entries,
@@ -2122,6 +2209,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
                         if (state->lut_scanned_log !=
                             lut_current_log(state->owner))
                             lut_list_refresh(state);
+                        sync_lut_option_menu(state);
                         return &state->lut_menu.page;
                     }
                     if (page == LUT_SETTINGS_PAGE)
@@ -2174,8 +2262,23 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
 #if defined(__aarch64__)
     FxZ63Menu *state = menu_state();
     /* Only the pages that show the LUT list enqueue a scan. */
-    if (state && (page == LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE))
+    if (state && (page == LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE)) {
+        uint32_t start_seq = z63_svc_video_color_lut_list_seq();
+        uint32_t want_log = lut_current_log(state->owner);
         lut_list_refresh(state);
+        if (page == LUT_OPTION_PAGE) {
+            for (uint32_t i = 0u; i < 60u; ++i) {
+                uint32_t cnt = 0u, list_log = 0u, list_seq = 0u;
+                if (z63_svc_video_color_lut_list(&cnt, &list_log, &list_seq, 0) &&
+                    list_seq != start_seq && list_log == want_log)
+                    break;
+                if (fx_z63_item51_record_busy() ||
+                    fx_card_boot_wait_ms(0, 5u) != FX_OK)
+                    break;
+            }
+            sync_lut_option_menu(state);
+        }
+    }
     if (state && (page == PHOTO_CATEGORY_PAGE || page == VIDEO_CATEGORY_PAGE ||
                   page == FOCUS_CATEGORY_PAGE || page == SYSTEM_CATEGORY_PAGE)) {
         sync_declared_pages(state);
