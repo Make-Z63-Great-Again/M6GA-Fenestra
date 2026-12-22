@@ -1826,7 +1826,7 @@ uint32_t fx_z63_menu_uninstall(FxZ63PortState *owner) {
     return mask;
 }
 
-void fx_z63_menu_install(FxZ63PortState *owner) {
+static void menu_install_locked(FxZ63PortState *owner) {
     if (!owner || atomic_load_explicit(&owner->menu, memory_order_acquire))
         return;
     atomic_store_explicit(&owner->menu_install_subfail, 0u, memory_order_release);
@@ -2160,6 +2160,19 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     atomic_store_explicit(&owner->menu, 0u, memory_order_release);
     if (!used_reserved) fx_card_boot_release(0, state);
     menu_note_reason(owner, FX_Z63_MENU_ERR_PUBLISH_DESC);
+}
+
+/* The settings worker and the Setup page getter can both get here before
+ * owner->menu is published, and they would fill the same reserved block. The
+ * later one leaves; every page open tries again. */
+void fx_z63_menu_install(FxZ63PortState *owner) {
+    static _Atomic uint32_t busy;
+    uint32_t expected = 0u;
+    if (!owner || !atomic_compare_exchange_strong_explicit(&busy, &expected, 1u,
+            memory_order_acquire, memory_order_relaxed))
+        return;
+    menu_install_locked(owner);
+    atomic_store_explicit(&busy, 0u, memory_order_release);
 }
 
 static int custom_option_page(uint32_t page) {
