@@ -1,4 +1,5 @@
 #include "storage_paths.h"
+#include "fenestra_weak.h"
 #include "port.h"
 #include "task.h"
 #include "../../card_boot_native.h"
@@ -18,31 +19,31 @@
 #endif
 
 /* Present only in the ProRes-enabled Port build. */
-extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_fn3_boot_if_attached(FxZ63PortState *) __attribute__((weak));
-extern int fx_card_port_app_ready_seen(void) __attribute__((weak));
-extern void fx_z63_port_run_app_ready_once(FxZ63PortState *, uint32_t) __attribute__((weak));
-extern uint32_t fx_z63_port_take_late_app_ready(void) __attribute__((weak));
-extern uint32_t fx_z63_port_app_ready_src(void) __attribute__((weak));
-extern void fx_z63_port_menu_try_install(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_prores_service, (FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_fn3_boot_if_attached, (FxZ63PortState *));
+FX_WEAK_DECL(int, fx_card_port_app_ready_seen, (void));
+FX_WEAK_DECL(void, fx_z63_port_run_app_ready_once, (FxZ63PortState *, uint32_t));
+FX_WEAK_DECL(uint32_t, fx_z63_port_take_late_app_ready, (void));
+FX_WEAK_DECL(uint32_t, fx_z63_port_app_ready_src, (void));
+FX_WEAK_DECL(void, fx_z63_port_menu_try_install, (FxZ63PortState *));
 /* Stock Setup page and its published font/attribute roots: non-zero only once
  * the stock menu system is up. Checked, never written. */
-extern int fx_z63_stock_menu_ready(void) __attribute__((weak));
-extern int fx_z63_item51_record_busy(void) __attribute__((weak));
-extern void fx_z63_fenestra_gate_verify(FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_boot_pkg_sync_poll(FxZ63PortState *) __attribute__((weak));
-extern int fx_z63_port_card_quiet(const FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_stock_menu_ready, (void));
+FX_WEAK_DECL(int, fx_z63_item51_record_busy, (void));
+FX_WEAK_DECL(void, fx_z63_fenestra_gate_verify, (FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_boot_pkg_sync_notify, (const FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_boot_pkg_sync_poll, (FxZ63PortState *));
+FX_WEAK_DECL(int, fx_z63_port_card_quiet, (const FxZ63PortState *));
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
 #if FX_Z63_DEV_DIAG
-__attribute__((weak)) uint32_t fx_z63_diag_dump_now(FxZ63PortState *state);
-__attribute__((weak)) uint32_t fx_z63_diag_last_step(void);
+FX_WEAK_DECL(uint32_t, fx_z63_diag_dump_now, (FxZ63PortState *state));
+FX_WEAK_DECL(uint32_t, fx_z63_diag_last_step, (void));
 #endif
-__attribute__((weak)) void fx_z63_debug_orphan_poll(FxZ63PortState *);
+FX_WEAK_DECL(void, fx_z63_debug_orphan_poll, (FxZ63PortState *));
 
 /* LOADTIME/BOOTREC/DIAG and any deferred FXGT upgrade save are written here,
  * from the settings worker, never from the Sysc APP_READY dispatch: on the
@@ -66,7 +67,7 @@ static void write_boot_files(FxZ63PortState *state) {
     FxZ63StartupDiag sd_gate;
     fx_z63_startup_diag(&sd_gate);
     if (!sd_gate.bg_done) return;
-    if (fx_z63_port_card_quiet && fx_z63_port_card_quiet(state)) return;
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_port_card_quiet) && fx_z63_port_card_quiet(state)) return;
     if (!atomic_compare_exchange_strong(&state->boot_files_pending, &pending, 0u)) return;
     uint32_t again = 0u;
     if (pending & 8u) {
@@ -76,12 +77,12 @@ static void write_boot_files(FxZ63PortState *state) {
         if (fx_z63_boot_record_write(state) != FX_OK) again |= 2u;
     }
 #if FX_Z63_DEV_DIAG
-    if ((pending & 4u) && fx_z63_diag_dump_now) {
+    if ((pending & 4u) && FX_WEAK_HOOK_PRESENT(fx_z63_diag_dump_now)) {
         if (fx_z63_diag_dump_now(state) != FX_OK) again |= 4u;
     }
     if (pending & 1u) {
-        uint32_t diag_step = fx_z63_diag_last_step ? fx_z63_diag_last_step() : 0u;
-        uint32_t ar_src = fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u;
+        uint32_t diag_step = FX_WEAK_HOOK_PRESENT(fx_z63_diag_last_step) ? fx_z63_diag_last_step() : 0u;
+        uint32_t ar_src = FX_WEAK_HOOK_PRESENT(fx_z63_port_app_ready_src) ? fx_z63_port_app_ready_src() : 0u;
         uint32_t ar = atomic_load_explicit(&state->app_ready, memory_order_acquire);
         fx_z63_bootdiag_set_app_ready(ar, ar_src, state->boot_app_ready_ms, diag_step);
         if (fx_z63_bootdiag_write("menu_install") != FX_OK)
@@ -91,8 +92,8 @@ static void write_boot_files(FxZ63PortState *state) {
                 again |= 1u;
         }
     } else if (again & 4u) {
-        uint32_t diag_step = fx_z63_diag_last_step ? fx_z63_diag_last_step() : 0u;
-        uint32_t ar_src = fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u;
+        uint32_t diag_step = FX_WEAK_HOOK_PRESENT(fx_z63_diag_last_step) ? fx_z63_diag_last_step() : 0u;
+        uint32_t ar_src = FX_WEAK_HOOK_PRESENT(fx_z63_port_app_ready_src) ? fx_z63_port_app_ready_src() : 0u;
         uint32_t ar = atomic_load_explicit(&state->app_ready, memory_order_acquire);
         fx_z63_bootdiag_set_app_ready(ar, ar_src, state->boot_app_ready_ms, diag_step);
         again |= 1u;
@@ -111,10 +112,10 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) atomic_fetch_add_explicit(&state->maintenance_ticks, 1u, memory_order_relaxed);
     if (state) fx_z63_startup_poll_workers(state);
     if (state && !atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
-        fx_z63_port_run_app_ready_once) {
-        if (fx_card_port_app_ready_seen && fx_card_port_app_ready_seen())
+        FX_WEAK_HOOK_PRESENT(fx_z63_port_run_app_ready_once)) {
+        if (FX_WEAK_HOOK_PRESENT(fx_card_port_app_ready_seen) && fx_card_port_app_ready_seen())
             fx_z63_port_run_app_ready_once(state, 2u);
-        else if (fx_z63_port_take_late_app_ready) {
+        else if (FX_WEAK_HOOK_PRESENT(fx_z63_port_take_late_app_ready)) {
             uint32_t req = fx_z63_port_take_late_app_ready();
             if (req) fx_z63_port_run_app_ready_once(state, req);
         }
@@ -127,7 +128,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
      * the user to open Setup. Bounded so a broken card never spins here. */
     if (state && atomic_load_explicit(&state->app_ready, memory_order_acquire) &&
         !atomic_load_explicit(&state->menu, memory_order_acquire) &&
-        fx_z63_port_menu_try_install) {
+        FX_WEAK_HOOK_PRESENT(fx_z63_port_menu_try_install)) {
         /* 256 ticks at 33 ms is ~8 s of retries, enough for the roots to
          * come up; after that the Setup page getter still retries on use. */
         if (atomic_fetch_add_explicit(&state->menu_retry_ticks, 1u, memory_order_relaxed) < 256u)
@@ -138,13 +139,13 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         /* Refresh DIAG.TXT from the settings worker after menu install or a
          * burst/hook update (debounced >= 2s, never before APP_READY, never on
          * the UI thread). */
-        extern void z63_menu2_reg_stats(uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
-        extern void fx_z63_pc_diag(const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
-        extern void fx_z63_pc_diag_ex(uint32_t out[9]) __attribute__((weak));
-        extern int z63_svc_video_color_diag(FxZ63VideoColorDiag *, uint32_t *, int32_t *, uint32_t *) __attribute__((weak));
-        extern uint32_t z63_svc_video_color_ui_seq(void) __attribute__((weak));
-        extern uint32_t fx_z63_log_curve_hits(uint32_t) __attribute__((weak));
-        extern void fx_z63_log_pipeline_diag(FxZ63LogPipelineDiag *) __attribute__((weak));
+        FX_WEAK_DECL(void, z63_menu2_reg_stats, (uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *));
+        FX_WEAK_DECL(void, fx_z63_pc_diag, (const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *));
+        FX_WEAK_DECL(void, fx_z63_pc_diag_ex, (uint32_t out[9]));
+        FX_WEAK_DECL(int, z63_svc_video_color_diag, (FxZ63VideoColorDiag *, uint32_t *, int32_t *, uint32_t *));
+        FX_WEAK_DECL(uint32_t, z63_svc_video_color_ui_seq, (void));
+        FX_WEAK_DECL(uint32_t, fx_z63_log_curve_hits, (uint32_t));
+        FX_WEAK_DECL(void, fx_z63_log_pipeline_diag, (FxZ63LogPipelineDiag *));
         static uint64_t s_last_diag_sig, s_last_diag_ms;
         static uint32_t s_diag_30s_done;
         uint32_t m_ok = 0u, m_fail = 0u, m_last = 0u, m_lfail = 0u, m_use = 0u;
@@ -153,13 +154,13 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         FxZ63LogPipelineDiag lp = {0};
         int32_t vd_arc = 0;
         uint32_t pex[9] = {0};
-        if (z63_menu2_reg_stats) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
-        if (fx_z63_pc_diag) fx_z63_pc_diag(state, &pv, &fm, &mc);
-        if (fx_z63_pc_diag_ex) fx_z63_pc_diag_ex(pex);
-        if (z63_svc_video_color_diag) (void)z63_svc_video_color_diag(0, &vd_seq, &vd_arc, &vd_af);
-        if (z63_svc_video_color_ui_seq) ui_seq = z63_svc_video_color_ui_seq();
-        if (fx_z63_log_curve_hits) lc_hits = fx_z63_log_curve_hits(1u) + fx_z63_log_curve_hits(2u);
-        if (fx_z63_log_pipeline_diag) fx_z63_log_pipeline_diag(&lp);
+        if (FX_WEAK_HOOK_PRESENT(z63_menu2_reg_stats)) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_diag)) fx_z63_pc_diag(state, &pv, &fm, &mc);
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_diag_ex)) fx_z63_pc_diag_ex(pex);
+        if (FX_WEAK_HOOK_PRESENT(z63_svc_video_color_diag)) (void)z63_svc_video_color_diag(0, &vd_seq, &vd_arc, &vd_af);
+        if (FX_WEAK_HOOK_PRESENT(z63_svc_video_color_ui_seq)) ui_seq = z63_svc_video_color_ui_seq();
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_log_curve_hits)) lc_hits = fx_z63_log_curve_hits(1u) + fx_z63_log_curve_hits(2u);
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_log_pipeline_diag)) fx_z63_log_pipeline_diag(&lp);
         uint64_t now = fx_card_boot_clock_ms(0);
         uint64_t sig = (uint64_t)atomic_load_explicit(&state->menu, memory_order_acquire) ^
             ((uint64_t)m_use << 1) ^ ((uint64_t)(m_ok + m_fail) << 7) ^
@@ -201,18 +202,18 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         }
     }
 #endif
-    if (state && fx_z63_fenestra_gate_verify) fx_z63_fenestra_gate_verify(state);
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_fenestra_gate_verify)) fx_z63_fenestra_gate_verify(state);
     if (state) fx_z63_startup_poll_deferred(state);
     if (state)
         write_boot_files(state);
-    if (state && fx_z63_boot_pkg_sync_poll &&
-        !(fx_z63_port_card_quiet && fx_z63_port_card_quiet(state))) fx_z63_boot_pkg_sync_poll(state);
-    if (fx_z63_prores_service) fx_z63_prores_service(state);
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_poll) &&
+        !(FX_WEAK_HOOK_PRESENT(fx_z63_port_card_quiet) && fx_z63_port_card_quiet(state))) fx_z63_boot_pkg_sync_poll(state);
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_service)) fx_z63_prores_service(state);
     if (state) fx_z63_font_boot_if_attached(state);
-    if (state && fx_z63_fn3_boot_if_attached) fx_z63_fn3_boot_if_attached(state);
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_fn3_boot_if_attached)) fx_z63_fn3_boot_if_attached(state);
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     fx_z63_movie_trace_tick(state);
-    if (fx_z63_debug_orphan_poll) fx_z63_debug_orphan_poll(state);
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_orphan_poll)) fx_z63_debug_orphan_poll(state);
 }
 
 extern int fx_card_port_boot_aborted(void);
@@ -409,8 +410,8 @@ uint32_t fx_z63_port_ready_mask(FxZ63PortState *state) {
     FxZ63StartupDiag sd;
     fx_z63_startup_diag(&sd);
     if (sd.finished) mask |= 1u << 3;
-    if (!fx_z63_stock_menu_ready || fx_z63_stock_menu_ready()) mask |= 1u << 4;
-    if (!fx_z63_item51_record_busy || !fx_z63_item51_record_busy()) mask |= 1u << 5;
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_stock_menu_ready) || fx_z63_stock_menu_ready()) mask |= 1u << 4;
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_item51_record_busy) || !fx_z63_item51_record_busy()) mask |= 1u << 5;
     if (atomic_load_explicit(&state->app_ready, memory_order_acquire)) mask |= 1u << 6;
     return mask;
 }
@@ -637,12 +638,12 @@ FxResult fx_z63_startup_settings_request(FxZ63PortState *state, uint32_t command
 /* Owned by module_worker.c: final FxResult and how long the plugin took from
  * task start to its last phase change. Weak so the record links before the
  * worker side publishes them. */
-__attribute__((weak)) FxResult fx_z63_worker_result(const FxZ63ModuleWorker *worker)
+FX_WEAK_DEF(FxResult, fx_z63_worker_result, (const FxZ63ModuleWorker *worker))
 {
     (void)worker;
     return FX_STATE;
 }
-__attribute__((weak)) uint32_t fx_z63_worker_stage_ms(const FxZ63ModuleWorker *worker)
+FX_WEAK_DEF(uint32_t, fx_z63_worker_stage_ms, (const FxZ63ModuleWorker *worker))
 {
     (void)worker;
     return 0u;
@@ -679,8 +680,8 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
 #if !FX_Z63_DEV_DIAG
     /* Release minimal error record: previous boot stop step + failed plugins. */
     uint32_t pos = 0u;
-    extern int fx_card_port_pc_record_get(FxBootPcRecord *) __attribute__((weak));
-    if (fx_card_port_pc_record_get) {
+    FX_WEAK_DECL(int, fx_card_port_pc_record_get, (FxBootPcRecord *));
+    if (FX_WEAK_HOOK_PRESENT(fx_card_port_pc_record_get)) {
         FxBootPcRecord rec;
         if (fx_card_port_pc_record_get(&rec)) {
             pos = bootrec_str(out, pos, cap, "prev=");
@@ -758,7 +759,7 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
     pos = bootrec_str(out, pos, cap, " app_ready=");
     pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->app_ready, memory_order_acquire));
     pos = bootrec_str(out, pos, cap, " ar_src=");
-    pos = bootrec_u32(out, pos, cap, fx_z63_port_app_ready_src ? fx_z63_port_app_ready_src() : 0u);
+    pos = bootrec_u32(out, pos, cap, FX_WEAK_HOOK_PRESENT(fx_z63_port_app_ready_src) ? fx_z63_port_app_ready_src() : 0u);
     pos = bootrec_str(out, pos, cap, " menu_reason=");
     pos = bootrec_u32(out, pos, cap, atomic_load_explicit(&state->menu_install_reason, memory_order_acquire));
     pos = bootrec_str(out, pos, cap, " menu_subfail=");
@@ -814,8 +815,8 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
     const uint32_t count = atomic_load_explicit(&state->worker_count, memory_order_acquire);
     pos = bootrec_u32(out, pos, cap, count);
     {
-        extern int fx_card_port_pc_record_get(FxBootPcRecord *) __attribute__((weak));
-        if (fx_card_port_pc_record_get) {
+        FX_WEAK_DECL(int, fx_card_port_pc_record_get, (FxBootPcRecord *));
+        if (FX_WEAK_HOOK_PRESENT(fx_card_port_pc_record_get)) {
             FxBootPcRecord rec;
             int valid = fx_card_port_pc_record_get(&rec);
             pos = bootrec_str(out, pos, cap, "\r\npc_rec=");

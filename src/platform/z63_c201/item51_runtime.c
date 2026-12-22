@@ -1,4 +1,5 @@
 #include "item51_runtime.h"
+#include "fenestra_weak.h"
 #include "item51.h"
 #include "port.h"
 #include "boot_timing.h"
@@ -14,15 +15,15 @@
 #include <stddef.h>
 
 extern int fx_card_port_card_mounted(void);
-__attribute__((weak)) uint32_t fx_z63_color_read_setting(uint32_t key,
-                                                         uint32_t *value)
+FX_WEAK_DEF(uint32_t, fx_z63_color_read_setting, (uint32_t key,
+                                                         uint32_t *value))
 {
     (void)key;
     if (value) *value = 0u;
     return 0u;
 }
-__attribute__((weak)) uint32_t fx_z63_color_write_setting(uint32_t key,
-                                                          uint32_t value)
+FX_WEAK_DEF(uint32_t, fx_z63_color_write_setting, (uint32_t key,
+                                                          uint32_t value))
 {
     (void)key;
     (void)value;
@@ -31,23 +32,23 @@ __attribute__((weak)) uint32_t fx_z63_color_write_setting(uint32_t key,
 
 #if !defined(__aarch64__)
 #if FX_Z63_DEV_DIAG
-__attribute__((weak)) void fx_z63_timing_begin(void) {}
-__attribute__((weak)) void fx_z63_timing_end(uint32_t slot) { (void)slot; }
-__attribute__((weak)) void fx_z63_timing_set(uint32_t slot, uint32_t ms)
+FX_WEAK_DEF(void, fx_z63_timing_begin, (void)) {}
+FX_WEAK_DEF(void, fx_z63_timing_end, (uint32_t slot)) { (void)slot; }
+FX_WEAK_DEF(void, fx_z63_timing_set, (uint32_t slot, uint32_t ms))
 {
     (void)slot;
     (void)ms;
 }
-__attribute__((weak)) FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count)
+FX_WEAK_DEF(FxResult, fx_z63_timing_write, (const uint32_t *worker_ms, uint32_t count))
 {
     (void)worker_ms;
     (void)count;
     return FX_OK;
 }
-__attribute__((weak)) void fx_z63_bootdiag_enable(void) {}
-__attribute__((weak)) FxResult fx_z63_bootdiag_write(const char *stage) { (void)stage; return FX_OK; }
-__attribute__((weak)) void fx_z63_bootdiag_set_app_ready(uint32_t app_ready, uint32_t ar_src,
-                                                         uint32_t t_ms, uint32_t diag_step)
+FX_WEAK_DEF(void, fx_z63_bootdiag_enable, (void)) {}
+FX_WEAK_DEF(FxResult, fx_z63_bootdiag_write, (const char *stage)) { (void)stage; return FX_OK; }
+FX_WEAK_DEF(void, fx_z63_bootdiag_set_app_ready, (uint32_t app_ready, uint32_t ar_src,
+                                                         uint32_t t_ms, uint32_t diag_step))
 {
     (void)app_ready;
     (void)ar_src;
@@ -55,7 +56,7 @@ __attribute__((weak)) void fx_z63_bootdiag_set_app_ready(uint32_t app_ready, uin
     (void)diag_step;
 }
 #endif
-__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
+FX_WEAK_DEF(uint64_t, fx_card_boot_clock_ms, (void *context))
 {
     (void)context;
     return 0u;

@@ -22,9 +22,10 @@ enum {
     FX_Z63_NRAW_TIER_NORMAL = 2u,
     FX_Z63_NRAW_TIER_HIGH = 3u,
 };
-enum {
-    FX_Z63_NRAW_NONE = UINT32_MAX,
-};
+/* Keep the invalid-tier sentinel an unsigned constant on every ABI. An enum
+ * value of UINT32_MAX is forced to signed int by the MSVC-target C ABI,
+ * which changes signedness in comparisons and ternaries. */
+#define FX_Z63_NRAW_NONE UINT32_MAX
 
 typedef struct {
     uint32_t expected_revision, tier, reserved;

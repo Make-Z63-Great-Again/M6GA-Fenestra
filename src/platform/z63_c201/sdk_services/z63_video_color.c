@@ -1,4 +1,5 @@
 #include "z63_video_color.h"
+#include "fenestra_weak.h"
 #include "../port.h"
 #include "../item51.h"
 #include "h265_log3g10.h"
@@ -1099,13 +1100,13 @@ uint32_t z63_svc_video_color_ui_seq(void)
 #include "z63_gate_ops.h"
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
 
-extern int fx_z63_assets_log_rollback(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_assets_log_rollback, (FxZ63PortState *));
 
 static int video_color_gate_ctrl(FxZ63PortState *port, uint32_t op)
 {
     (void)op;
     z63_svc_video_color_disable();
-    if (fx_z63_assets_log_rollback && fx_z63_assets_log_rollback(port) < 0)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_assets_log_rollback) && fx_z63_assets_log_rollback(port) < 0)
         return -1;
     return 0;
 }

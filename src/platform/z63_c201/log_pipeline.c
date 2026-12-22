@@ -1,4 +1,5 @@
 #include "log_pipeline.h"
+#include "fenestra_weak.h"
 #include "h265_log3g10.h"
 
 #include <stdatomic.h>
@@ -13,8 +14,8 @@
 #define Z63_VA_NCTG_STOCK_NAME   UINT64_C(0x40707EA8)
 
 /* Stock entry points linked via --defsym in build_z63_card_port.py. */
-extern uint32_t fx_z63_log_stock_nctg_tag(void *src, void *dst) __attribute__((weak));
-extern uint32_t fx_z63_log_stock_nctg_name(void *src, void *dst) __attribute__((weak));
+FX_WEAK_DECL(uint32_t, fx_z63_log_stock_nctg_tag, (void *src, void *dst));
+FX_WEAK_DECL(uint32_t, fx_z63_log_stock_nctg_name, (void *src, void *dst));
 
 /*
  * Exact Q15 3x3 gamut-conversion matrices derived from published CIE 1931 xy
@@ -181,7 +182,7 @@ const char *fx_z63_log_label_filter(const char *src)
 
 uint32_t fx_z63_log_nctg_tone_tag(void *src, void *dst)
 {
-    uint32_t rc = fx_z63_log_stock_nctg_tag ? fx_z63_log_stock_nctg_tag(src, dst) : 0u;
+    uint32_t rc = FX_WEAK_HOOK_PRESENT(fx_z63_log_stock_nctg_tag) ? fx_z63_log_stock_nctg_tag(src, dst) : 0u;
     uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
     if (dst && (type == Z63_LOG_TYPE_SLOG3 || type == Z63_LOG_TYPE_LOG3G10)) {
         uint32_t *tag = (uint32_t *)((uint8_t *)dst + 0xB0u);
@@ -197,7 +198,7 @@ uint32_t fx_z63_log_nctg_pc_name(void *src, void *dst)
 {
     /* Call stock first: 0x40707EA8 copies the 20-byte PictureControl name
      * from src+0x300 into dst+0x360 (overwriting anything written before it). */
-    uint32_t rc = fx_z63_log_stock_nctg_name ? fx_z63_log_stock_nctg_name(src, dst) : 0u;
+    uint32_t rc = FX_WEAK_HOOK_PRESENT(fx_z63_log_stock_nctg_name) ? fx_z63_log_stock_nctg_name(src, dst) : 0u;
     uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
     const char *label = NULL;
 

@@ -1,4 +1,5 @@
 #include "z63_debug_card_fs.h"
+#include "fenestra_weak.h"
 #include "fenestra_memory.h"
 #include "fenestra_sha256.h"
 
@@ -6,10 +7,10 @@
 #define FS_REL_CAP FX_Z63_DEBUG_FS_PATH_MAX
 #define FX_Z63_DEBUG_FS_LIST_BUDGET_MS 8000u
 
-extern uint8_t *fx_z63_debug_io_scratch(uint32_t *cap_out) __attribute__((weak));
+FX_WEAK_DECL(uint8_t *, fx_z63_debug_io_scratch, (uint32_t *cap_out));
 
 static uint8_t *pick_io_buf(uint8_t fallback[FS_CHUNK], uint32_t *cap_out) {
-    if (fx_z63_debug_io_scratch) {
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_io_scratch)) {
         uint32_t cap = 0u;
         uint8_t *ext = fx_z63_debug_io_scratch(&cap);
         if (ext && cap >= FS_CHUNK) {

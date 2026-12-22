@@ -1,4 +1,5 @@
 /* Card Port lifecycle and stock Setup integration. */
+#include "fenestra_weak.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "port.h"
@@ -6,25 +7,25 @@
 #include "hot_resume.h"
 extern int fx_card_port_undone(void);
 extern void fx_z63_startup_watch_start(FxZ63PortState *);
-extern void fx_z63_font_detach(FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_imenu_detach(FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_opengate_detach(void) __attribute__((weak));
-extern void fx_z63_log_pipeline_sync(uint32_t type) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_font_detach, (FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_imenu_detach, (FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_opengate_detach, (void));
+FX_WEAK_DECL(void, fx_z63_log_pipeline_sync, (uint32_t type));
 #endif
 
 #if !defined(__aarch64__)
-__attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker)
+FX_WEAK_DEF(uint64_t, fx_z63_worker_load_ms, (const FxZ63ModuleWorker *worker))
 {
     (void)worker;
     return 0u;
 }
-__attribute__((weak)) int fx_z63_worker_bind_menu(uint32_t owner, uint32_t feature_id)
+FX_WEAK_DEF(int, fx_z63_worker_bind_menu, (uint32_t owner, uint32_t feature_id))
 {
     (void)owner;
     (void)feature_id;
     return 0;
 }
-__attribute__((weak)) int fx_z63_worker_action_feature(uint32_t feature_id, uint32_t action)
+FX_WEAK_DEF(int, fx_z63_worker_action_feature, (uint32_t feature_id, uint32_t action))
 {
     (void)feature_id;
     (void)action;
@@ -53,10 +54,10 @@ __attribute__((weak)) int fx_z63_worker_action_feature(uint32_t feature_id, uint
 #include "boot_timing.h"
 #include "boot_package_cache.h"
 
-__attribute__((weak)) void fx_z63_photo_enhance_init(FxZ63PhotoEnhance *photo) { (void)photo; }
-__attribute__((weak)) int fx_z63_photo_enhance_menu_allowed(const FxZ63PortState *port) { (void)port; return 0; }
-__attribute__((weak)) void fx_z63_photo_enhance_arm(FxZ63PortState *port) { (void)port; }
-__attribute__((weak)) void fx_z63_photo_enhance_reset(FxZ63PortState *port) { (void)port; }
+FX_WEAK_DEF(void, fx_z63_photo_enhance_init, (FxZ63PhotoEnhance *photo)) { (void)photo; }
+FX_WEAK_DEF(int, fx_z63_photo_enhance_menu_allowed, (const FxZ63PortState *port)) { (void)port; return 0; }
+FX_WEAK_DEF(void, fx_z63_photo_enhance_arm, (FxZ63PortState *port)) { (void)port; }
+FX_WEAK_DEF(void, fx_z63_photo_enhance_reset, (FxZ63PortState *port)) { (void)port; }
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -65,7 +66,7 @@ extern void fx_card_port_quiesce(void);
 extern int fx_card_port_wait_attach_idle(uint32_t max_ms);
 extern void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads_idle);
 extern uint32_t fx_z63_startup_stop_status(void);
-extern uint32_t fx_z63_menu_uninstall(FxZ63PortState *owner) __attribute__((weak));
+FX_WEAK_DECL(uint32_t, fx_z63_menu_uninstall, (FxZ63PortState *owner));
 extern FxResult fx_card_port_close_start_window(void);
 extern uint64_t fx_z63_bootstrap_dispatch(void *, uint32_t);
 extern uintptr_t fx_card_port_state_get(void);
@@ -273,16 +274,16 @@ static void shutdown_port(void) {
     /* 3. Give the stock Setup/font/attribute roots back, then stop all workers
      * (even when unconfirmed) and settings_worker (bounded). The second call
      * catches an install that was already past its abort check. */
-    if (state && fx_z63_menu_uninstall) (void)fx_z63_menu_uninstall(state);
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_menu_uninstall)) (void)fx_z63_menu_uninstall(state);
     fx_z63_startup_stop(state);
-    if (state && fx_z63_menu_uninstall) (void)fx_z63_menu_uninstall(state);
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_menu_uninstall)) (void)fx_z63_menu_uninstall(state);
 #ifdef FX_HOT_RESUME
     /* Stock objects that may still hold a pointer into Port memory. The camera
      * keeps running after a cancel, so they go back too. */
-    if (state && fx_z63_font_detach) fx_z63_font_detach(state);
-    if (state && fx_z63_imenu_detach) fx_z63_imenu_detach(state);
-    if (state && fx_z63_opengate_detach) fx_z63_opengate_detach();
-    if (state && fx_z63_log_pipeline_sync) fx_z63_log_pipeline_sync(0u); /* two NCTG function slots */
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_font_detach)) fx_z63_font_detach(state);
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_imenu_detach)) fx_z63_imenu_detach(state);
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_opengate_detach)) fx_z63_opengate_detach();
+    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_log_pipeline_sync)) fx_z63_log_pipeline_sync(0u); /* two NCTG function slots */
 #endif
     sd_flags |= fx_z63_startup_stop_status();
     int all_idle = attach_idle && !(sd_flags & (FX_PC_FLAG_WORKERS_TIMEOUT | FX_PC_FLAG_SETTINGS_TIMEOUT));

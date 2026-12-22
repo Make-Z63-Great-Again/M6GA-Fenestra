@@ -1,4 +1,5 @@
 #include "boot_package_sync.h"
+#include "fenestra_weak.h"
 #include "boot_package_cache.h"
 #if !FX_Z63_DEV_DIAG
 #define fx_z63_boot_pkg_sync_note(st, w, b, p) ((void)(st), (void)(w), (void)(b), (void)(p))
@@ -24,8 +25,8 @@ extern uint32_t fx_z63_journal_native_remove(const char *);
 extern uint32_t fx_z63_pixel_card_rename(const char *, const char *);
 
 #if !defined(__aarch64__)
-__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return 0u; }
-__attribute__((weak)) int fx_z63_item51_record_busy(void) { return 0; }
+FX_WEAK_DEF(uint64_t, fx_card_boot_clock_ms, (void *ctx)) { (void)ctx; return 0u; }
+FX_WEAK_DEF(int, fx_z63_item51_record_busy, (void)) { return 0; }
 #endif
 
 enum {
@@ -100,10 +101,10 @@ void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *port) {
 }
 
 static int sync_aborted_for(const FxZ63PortState *port) {
-    extern void fx_z63_startup_diag(FxZ63StartupDiag *) __attribute__((weak));
+    FX_WEAK_DECL(void, fx_z63_startup_diag, (FxZ63StartupDiag *));
     if (!port) return 1;
     if (!atomic_load_explicit(&port->app_ready, memory_order_acquire)) return 1;
-    if (fx_z63_startup_diag) {
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_startup_diag)) {
         FxZ63StartupDiag sd;
         fx_z63_startup_diag(&sd);
         if (!sd.bg_done) return 1;

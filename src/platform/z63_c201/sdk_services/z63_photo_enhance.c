@@ -12,14 +12,14 @@
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "fenestra_weak.h"
 
 #define PHOTO_ENHANCE_RELEASE_ADDRESS UINT32_C(0x2026)
 #define PHOTO_ENHANCE_CFG_PATH FX_Z63_CONFIG_DIR "\\PHOTOENH.CFG"
 
 extern uint32_t fx_z63_photo_setting_get(uint32_t key);
 extern uint32_t fx_z63_photo_setting_set(uint32_t key, uint32_t value);
-extern void z63_svc_gate_publish_setting(uint32_t key, uint32_t value)
-    __attribute__((weak));
+FX_WEAK_DECL(void, z63_svc_gate_publish_setting, (uint32_t key, uint32_t value));
 
 #if defined(__aarch64__)
 static uint32_t photo_cfg_read_raw(uint8_t *out, uint32_t capacity)
@@ -47,15 +47,15 @@ static FxResult photo_cfg_write_raw(const uint8_t *data, uint32_t bytes)
                             &photo_save_diag) == 0 ? FX_OK : FX_IO;
 }
 #else
-__attribute__((weak)) uint32_t fx_test_z63_photo_enhance_cfg_read(
-    uint8_t *out, uint32_t capacity)
+FX_WEAK_DEF(uint32_t, fx_test_z63_photo_enhance_cfg_read, (
+    uint8_t *out, uint32_t capacity))
 {
     (void)out;
     (void)capacity;
     return 0u;
 }
-__attribute__((weak)) uint32_t fx_test_z63_photo_enhance_cfg_write(
-    const uint8_t *data, uint32_t bytes)
+FX_WEAK_DEF(uint32_t, fx_test_z63_photo_enhance_cfg_write, (
+    const uint8_t *data, uint32_t bytes))
 {
     (void)data;
     return bytes;
@@ -328,7 +328,7 @@ FxResult z63_svc_photo_enhance_config_write(FxZ63PortState *port,
 
 uint32_t fx_z63_photo_exposure_filter(uint32_t key, uint32_t value)
 {
-    if (z63_svc_gate_publish_setting)
+    if (FX_WEAK_HOOK_PRESENT(z63_svc_gate_publish_setting))
         z63_svc_gate_publish_setting(key, value);
     int index = exposure_index(key);
     if (index < 0) return value;

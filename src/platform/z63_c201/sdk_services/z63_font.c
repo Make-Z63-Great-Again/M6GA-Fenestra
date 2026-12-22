@@ -1,4 +1,5 @@
 #include "z63_font.h"
+#include "fenestra_weak.h"
 
 #include "../fenestra_gate.h"
 #include "../port.h"
@@ -545,13 +546,13 @@ FxResult z63_svc_font_call(FxZ63PortState *port,
 
 #include "z63_gate_ops.h"
 
-extern int fx_z63_assets_font_boot(FxZ63PortState *) __attribute__((weak));
-extern int fx_z63_assets_font_restore(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_assets_font_boot, (FxZ63PortState *));
+FX_WEAK_DECL(int, fx_z63_assets_font_restore, (FxZ63PortState *));
 
 static int font_gate_ctrl(FxZ63PortState *port, uint32_t op)
 {
     if (op == Z63_GATE_OP_ARM) {
-        if (!fx_z63_assets_font_boot)
+        if (!FX_WEAK_HOOK_PRESENT(fx_z63_assets_font_boot))
             return -1;
         int rc = fx_z63_assets_font_boot(port);
         port->fenestra_adapter.font_last_result = rc;
@@ -561,7 +562,7 @@ static int font_gate_ctrl(FxZ63PortState *port, uint32_t op)
         return 0;
     }
     if (op == Z63_GATE_OP_ROLLBACK) {
-        if (!fx_z63_assets_font_restore)
+        if (!FX_WEAK_HOOK_PRESENT(fx_z63_assets_font_restore))
             return 0;
         int rc = fx_z63_assets_font_restore(port);
         port->fenestra_adapter.font_last_result = rc;

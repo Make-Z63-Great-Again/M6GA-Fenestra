@@ -1,4 +1,5 @@
 #include "storage_paths.h"
+#include "fenestra_weak.h"
 #include "module_worker.h"
 #include "module_session.h"
 #include "port.h"
@@ -12,30 +13,30 @@
 #endif
 
 #if !defined(__aarch64__)
-__attribute__((weak)) const uint8_t *fx_z63_session_package_digest(const FxZ63ModuleSession *session)
+FX_WEAK_DEF(const uint8_t *, fx_z63_session_package_digest, (const FxZ63ModuleSession *session))
 {
     (void)session;
     return 0;
 }
-__attribute__((weak)) FxResult fx_z63_session_load_memory(
+FX_WEAK_DEF(FxResult, fx_z63_session_load_memory, (
     FxZ63ModuleSession *session, const uint8_t *package_data,
-    uint32_t bytes, const uint8_t expected_sha256[32], uint64_t caps)
+    uint32_t bytes, const uint8_t expected_sha256[32], uint64_t caps))
 {
     (void)session; (void)package_data; (void)bytes; (void)expected_sha256; (void)caps;
     return FX_STATE;
 }
-__attribute__((weak)) void fx_z63_boot_pkg_retain(FxZ63BootPkgHolder *holder) { (void)holder; }
-__attribute__((weak)) void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder) { (void)holder; }
+FX_WEAK_DEF(void, fx_z63_boot_pkg_retain, (FxZ63BootPkgHolder *holder)) { (void)holder; }
+FX_WEAK_DEF(void, fx_z63_boot_pkg_release, (FxZ63BootPkgHolder *holder)) { (void)holder; }
 #if FX_Z63_DEV_DIAG
-__attribute__((weak)) void fx_z63_wt_note_create(uint32_t t_ms) { (void)t_ms; }
-__attribute__((weak)) void fx_z63_wt_note_run(uint32_t t_create_ms, uint32_t t_run_ms) { (void)t_create_ms; (void)t_run_ms; }
-__attribute__((weak)) void fx_z63_wt_note_load_done(uint32_t t_ms) { (void)t_ms; }
-__attribute__((weak)) void fx_z63_wt_note_enter(uint32_t t_load_done_ms, uint32_t t_enter_ms) { (void)t_load_done_ms; (void)t_enter_ms; }
+FX_WEAK_DEF(void, fx_z63_wt_note_create, (uint32_t t_ms)) { (void)t_ms; }
+FX_WEAK_DEF(void, fx_z63_wt_note_run, (uint32_t t_create_ms, uint32_t t_run_ms)) { (void)t_create_ms; (void)t_run_ms; }
+FX_WEAK_DEF(void, fx_z63_wt_note_load_done, (uint32_t t_ms)) { (void)t_ms; }
+FX_WEAK_DEF(void, fx_z63_wt_note_enter, (uint32_t t_load_done_ms, uint32_t t_enter_ms)) { (void)t_load_done_ms; (void)t_enter_ms; }
 #endif
 #endif
 
 /* Present only in the ProRes-enabled Port build. */
-extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_prores_service, (FxZ63PortState *));
 
 struct FxZ63ModuleWorker {
     _Atomic uint32_t phase,stop,entered,ui_puts,resume_uncertain,runtime_enabled;
@@ -236,7 +237,7 @@ static int running(FxZ63ModuleWorker *w) {
  * continued at once; only the wait after an idle reply grows. */
 #define FX_Z63_SETTLE_MS 3000u
 #define FX_Z63_IDLE_POLL_MS 100u
-extern int fx_z63_debug_busy_poll(void) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_debug_busy_poll, (void));
 static int is_debug_bridge_worker(const FxZ63ModuleWorker *w) {
     if (!w) return 0;
     const char *id = w->entry.id;
@@ -248,7 +249,7 @@ static int is_debug_bridge_worker(const FxZ63ModuleWorker *w) {
     return 0;
 }
 static uint32_t idle_wait_ms(const FxZ63ModuleWorker *w,uint64_t active_at,uint64_t now) {
-    if(is_debug_bridge_worker(w) && fx_z63_debug_busy_poll && fx_z63_debug_busy_poll())
+    if(is_debug_bridge_worker(w) && FX_WEAK_HOOK_PRESENT(fx_z63_debug_busy_poll) && fx_z63_debug_busy_poll())
         return 2u;
     if(w->entry.period_ms>=FX_Z63_IDLE_POLL_MS || now<active_at || now-active_at<FX_Z63_SETTLE_MS)
         return w->entry.period_ms;
@@ -285,10 +286,10 @@ static void run(void *context) {
         release_pkg(w);
     } else {
         char native[64]=FX_Z63_PLUGIN_PREFIX,logical[9u+NAME_BYTES]="FENESTRA/";
-        extern int fx_z63_catalog_uses_fallback(void) __attribute__((weak));
-        extern int fx_z63_catalog_known(void) __attribute__((weak));
-        int dir_known = fx_z63_catalog_known ? fx_z63_catalog_known() : 0;
-        int use_fb = fx_z63_catalog_uses_fallback ? fx_z63_catalog_uses_fallback() : 0;
+        FX_WEAK_DECL(int, fx_z63_catalog_uses_fallback, (void));
+        FX_WEAK_DECL(int, fx_z63_catalog_known, (void));
+        int dir_known = FX_WEAK_HOOK_PRESENT(fx_z63_catalog_known) ? fx_z63_catalog_known() : 0;
+        int use_fb = FX_WEAK_HOOK_PRESENT(fx_z63_catalog_uses_fallback) ? fx_z63_catalog_uses_fallback() : 0;
         memcpy(logical+9u,w->entry.file,NAME_BYTES);
         if(use_fb) {
             char fallback[64]=FX_Z63_PLUGIN_FALLBACK_PREFIX;
@@ -340,7 +341,7 @@ static void run(void *context) {
     while(running(w)) {
         /* Deferred ProRes restores are handed off here when no service request
          * arrives after a lock timeout or a stop drain. */
-        if (fx_z63_prores_service) fx_z63_prores_service(fx_z63_port_state());
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_service)) fx_z63_prores_service(fx_z63_port_state());
         if(atomic_load_explicit(&w->phase,memory_order_acquire)==FX_Z63_WORKER_FINISHED) {
             if((r=fx_card_boot_wait_ms(0,w->entry.period_ms))!=FX_OK)break;
             continue;

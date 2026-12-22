@@ -2,6 +2,7 @@
 #define FENESTRA_Z63_GATE_OPS_H
 
 #include <stdint.h>
+#include "fenestra_weak.h"
 
 struct FxZ63PortState;
 
@@ -72,14 +73,13 @@ const z63_gate_feature_ops_t *z63_gate_feature_at(uint32_t index);
     static const z63_gate_feature_ops_t z63_gate_ops_entry_##sym = __VA_ARGS__
 #else
 #ifndef Z63_GATE_OPS_IMPL
-extern int z63_gate_feature_register(const z63_gate_feature_ops_t *ops)
-    __attribute__((weak));
+FX_WEAK_DECL(int, z63_gate_feature_register, (const z63_gate_feature_ops_t *ops));
 #endif
 #define Z63_GATE_REGISTER_FEATURE(sym, ...)                                   \
     static const z63_gate_feature_ops_t z63_gate_ops_entry_##sym = __VA_ARGS__; \
     __attribute__((constructor))                                              \
     static void z63_gate_ops_ctor_##sym(void) {                               \
-        if (z63_gate_feature_register)                                        \
+        if (FX_WEAK_HOOK_PRESENT(z63_gate_feature_register))                                        \
             (void)z63_gate_feature_register(&z63_gate_ops_entry_##sym);       \
     }
 #endif

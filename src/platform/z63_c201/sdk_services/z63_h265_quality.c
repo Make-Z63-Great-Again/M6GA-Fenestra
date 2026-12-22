@@ -1,4 +1,5 @@
 #include "z63_h265_quality.h"
+#include "fenestra_weak.h"
 #include "../port.h"
 #include "../record_session.h"
 #include "fenestra_memory.h"
@@ -9,12 +10,12 @@
 extern uint32_t fx_test_z63_movie_state;
 #define H265_MOVIE_STATE fx_test_z63_movie_state
 #if !defined(FX_Z63_H265_HOST_HOOKS)
-__attribute__((weak)) void *fx_z63_h265_stock_copy(void *out, const void *input,
-                                                    uint64_t bytes) {
+FX_WEAK_DEF(void *, fx_z63_h265_stock_copy, (void *out, const void *input,
+                                                    uint64_t bytes)) {
     (void)out; (void)input; (void)bytes;
     return 0;
 }
-__attribute__((weak)) uint32_t fx_z63_h265_hook_selector_key(void) { return 0u; }
+FX_WEAK_DEF(uint32_t, fx_z63_h265_hook_selector_key, (void)) { return 0u; }
 #endif
 #endif
 

@@ -1,4 +1,5 @@
 #include "storage_paths.h"
+#include "fenestra_weak.h"
 #include "module_stage.h"
 #include "boot_package_cache.h"
 #include "sdk.h"
@@ -9,9 +10,9 @@ extern int fx_card_port_card_mounted(void);
 
 #if !defined(__aarch64__)
 #if FX_Z63_DEV_DIAG
-__attribute__((weak)) void fx_z63_wt_note_op(uint32_t kind, uint32_t dur_ms) { (void)kind; (void)dur_ms; }
+FX_WEAK_DEF(void, fx_z63_wt_note_op, (uint32_t kind, uint32_t dur_ms)) { (void)kind; (void)dur_ms; }
 #endif
-__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context) { (void)context; return 0u; }
+FX_WEAK_DEF(uint64_t, fx_card_boot_clock_ms, (void *context)) { (void)context; return 0u; }
 #endif
 
 static int32_t open_module(void *context,const char *path,uint32_t mode) {

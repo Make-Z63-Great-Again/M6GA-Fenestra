@@ -3,6 +3,7 @@
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
 #include "fenestra_memory.h"
+#include "fenestra_weak.h"
 
 #define FX_Z63_PIXEL_DIR_NOT_FOUND UINT32_C(0x80000010)
 #define FX_Z63_PIXEL_DIR_END UINT32_C(0x80000030)
@@ -31,55 +32,49 @@ static uint32_t preferred_raw(void)
     return fx_z63_raw_setting_get(FX_Z63_PIXEL_PREF_KEY);
 }
 #else
-extern uint32_t fx_z63_test_pixel_shift_dir_open(const char *, int32_t *)
-    __attribute__((weak));
-extern uint32_t fx_z63_test_pixel_shift_dir_next(int32_t, void *)
-    __attribute__((weak));
-extern uint32_t fx_z63_test_pixel_shift_dir_close(int32_t)
-    __attribute__((weak));
-extern uint32_t fx_z63_test_pixel_shift_preferred(void)
-    __attribute__((weak));
+FX_WEAK_DECL(uint32_t, fx_z63_test_pixel_shift_dir_open, (const char *, int32_t *));
+FX_WEAK_DECL(uint32_t, fx_z63_test_pixel_shift_dir_next, (int32_t, void *));
+FX_WEAK_DECL(uint32_t, fx_z63_test_pixel_shift_dir_close, (int32_t));
+FX_WEAK_DECL(uint32_t, fx_z63_test_pixel_shift_preferred, (void));
 static uint32_t dir_open(const char *path, int32_t *fd)
 {
-    return fx_z63_test_pixel_shift_dir_open
+    return FX_WEAK_HOOK_PRESENT(fx_z63_test_pixel_shift_dir_open)
         ? fx_z63_test_pixel_shift_dir_open(path, fd)
         : UINT32_C(0x80000001);
 }
 static uint32_t dir_next(int32_t fd, void *entry)
 {
-    return fx_z63_test_pixel_shift_dir_next
+    return FX_WEAK_HOOK_PRESENT(fx_z63_test_pixel_shift_dir_next)
         ? fx_z63_test_pixel_shift_dir_next(fd, entry)
         : UINT32_C(0x80000001);
 }
 static uint32_t dir_close(int32_t fd)
 {
-    return fx_z63_test_pixel_shift_dir_close
+    return FX_WEAK_HOOK_PRESENT(fx_z63_test_pixel_shift_dir_close)
         ? fx_z63_test_pixel_shift_dir_close(fd)
         : UINT32_C(0x80000001);
 }
 static uint32_t preferred_raw(void)
 {
-    return fx_z63_test_pixel_shift_preferred
+    return FX_WEAK_HOOK_PRESENT(fx_z63_test_pixel_shift_preferred)
         ? fx_z63_test_pixel_shift_preferred()
         : UINT32_MAX;
 }
 #endif
 
 #if !defined(__aarch64__)
-__attribute__((weak)) int32_t fx_z63_journal_native_open(const char *path,
-                                                         uint32_t flags,
-                                                         uint32_t attributes)
+FX_WEAK_DEF(int32_t, fx_z63_journal_native_open, (const char *path, uint32_t flags, uint32_t attributes))
 {
     (void)path;
     (void)flags;
     (void)attributes;
     return -1;
 }
-__attribute__((weak)) uint32_t fx_z63_journal_native_write(int32_t fd,
+FX_WEAK_DEF(uint32_t, fx_z63_journal_native_write, (int32_t fd,
                                                            const void *bytes,
                                                            uint32_t length,
                                                            uint32_t *done,
-                                                           void *ctx)
+                                                           void *ctx))
 {
     (void)fd;
     (void)bytes;
@@ -89,27 +84,26 @@ __attribute__((weak)) uint32_t fx_z63_journal_native_write(int32_t fd,
         *done = 0u;
     return UINT32_C(0x80000001);
 }
-__attribute__((weak)) uint32_t fx_z63_journal_native_remove(const char *path)
+FX_WEAK_DEF(uint32_t, fx_z63_journal_native_remove, (const char *path))
 {
     (void)path;
     return UINT32_C(0x80000001);
 }
-__attribute__((weak)) uint32_t fx_z63_pixel_card_rename(const char *from,
-                                                         const char *to)
+FX_WEAK_DEF(uint32_t, fx_z63_pixel_card_rename, (const char *from, const char *to))
 {
     (void)from;
     (void)to;
     return UINT32_C(0x80000001);
 }
-__attribute__((weak)) int32_t fx_card_boot_open(void *context, const char *path,
-                                                uint32_t mode)
+FX_WEAK_DEF(int32_t, fx_card_boot_open, (void *context, const char *path,
+                                                uint32_t mode))
 {
     (void)context;
     (void)path;
     (void)mode;
     return -1;
 }
-__attribute__((weak)) uint32_t fx_card_boot_close(void *context, int32_t fd)
+FX_WEAK_DEF(uint32_t, fx_card_boot_close, (void *context, int32_t fd))
 {
     (void)context;
     (void)fd;

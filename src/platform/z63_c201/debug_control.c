@@ -2,6 +2,7 @@
  * not parse or encode FDBG frames; it executes bounded primitive commands and
  * returns the same fixed-size records the typed contract exposes. */
 #include "z63_debug_bridge.h"
+#include "fenestra_weak.h"
 #include "fenestra_debug_control.h"
 #include "debug_bridge.h"
 #include "fenestra_memory.h"
@@ -9,16 +10,14 @@
 #include "fenestra_sha256.h"
 #include "z63_debug_card_fs.h"
 
-extern uint32_t fx_z63_debug_negotiated_chunk(void) __attribute__((weak));
-extern uint8_t *fx_z63_debug_io_scratch(uint32_t *cap_out) __attribute__((weak));
-extern uint32_t fx_z63_debug_fs_caps_negotiate(FxZ63PortState *, uint32_t, FxZ63DebugFsCaps *)
-    __attribute__((weak));
-extern uint32_t fx_z63_debug_raw_dir_page(FxZ63PortState *, const char *, uint32_t, uint32_t,
-                                          FxZ63DebugFsListEntry *, uint32_t *, uint32_t *)
-    __attribute__((weak));
-extern int fx_z63_debug_card_lock(FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_debug_card_unlock(FxZ63PortState *) __attribute__((weak));
-extern uint32_t fx_z63_debug_fs_epoch(void) __attribute__((weak));
+FX_WEAK_DECL(uint32_t, fx_z63_debug_negotiated_chunk, (void));
+FX_WEAK_DECL(uint8_t *, fx_z63_debug_io_scratch, (uint32_t *cap_out));
+FX_WEAK_DECL(uint32_t, fx_z63_debug_fs_caps_negotiate, (FxZ63PortState *, uint32_t, FxZ63DebugFsCaps *));
+FX_WEAK_DECL(uint32_t, fx_z63_debug_raw_dir_page, (FxZ63PortState *, const char *, uint32_t, uint32_t,
+                                          FxZ63DebugFsListEntry *, uint32_t *, uint32_t *));
+FX_WEAK_DECL(int, fx_z63_debug_card_lock, (FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_debug_card_unlock, (FxZ63PortState *));
+FX_WEAK_DECL(uint32_t, fx_z63_debug_fs_epoch, (void));
 
 static uint32_t get32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
@@ -539,7 +538,7 @@ static uint32_t handle_fs_write_begin(FxZ63DebugState *state, const FxZ63DebugBa
     FxSha256 sha;
     fx_sha256_init(&sha);
     fs_sha_save(&state->fs_write, &sha);
-    const uint32_t granted = fx_z63_debug_negotiated_chunk
+    const uint32_t granted = FX_WEAK_HOOK_PRESENT(fx_z63_debug_negotiated_chunk)
                                  ? fx_z63_debug_negotiated_chunk()
                                  : FX_Z63_DEBUG_FS_CHUNK;
     put32(out, sid);
@@ -697,7 +696,7 @@ static uint32_t handle_fs_raw_dir(FxZ63PortState *state, uint32_t cursor,
                                   uint8_t *out, uint32_t capacity, uint32_t *bytes) {
     if (!fx_z63_debug_fs_valid_dir((const char *)payload, dir_len, 0))
         return FX_Z63_DEBUG_DENIED;
-    if (!fx_z63_debug_raw_dir_page) return FX_Z63_DEBUG_UNSUPPORTED;
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_debug_raw_dir_page)) return FX_Z63_DEBUG_UNSUPPORTED;
     if (capacity < 8u + FX_Z63_DEBUG_RAW_DIR_PAGE * sizeof(FxZ63DebugFsListEntry))
         return FX_Z63_DEBUG_INTEGRITY;
     char dir[16];
@@ -1115,8 +1114,8 @@ uint32_t fx_z63_debug_control_bulk_exec(struct FxZ63PortState *state,
     if (ptp_rc_out) *ptp_rc_out = FX_PTP_OK;
     if (!state || !exec) return FX_Z63_DEBUG_ARGUMENT;
     uint32_t scratch_cap = 0u;
-    uint8_t *scratch = fx_z63_debug_io_scratch ? fx_z63_debug_io_scratch(&scratch_cap) : 0;
-    const uint32_t max_chunk = fx_z63_debug_negotiated_chunk
+    uint8_t *scratch = FX_WEAK_HOOK_PRESENT(fx_z63_debug_io_scratch) ? fx_z63_debug_io_scratch(&scratch_cap) : 0;
+    const uint32_t max_chunk = FX_WEAK_HOOK_PRESENT(fx_z63_debug_negotiated_chunk)
                                    ? fx_z63_debug_negotiated_chunk()
                                    : FX_Z63_DEBUG_FS_CHUNK;
     uint32_t status = FX_Z63_DEBUG_OK;
@@ -1131,7 +1130,7 @@ uint32_t fx_z63_debug_control_bulk_exec(struct FxZ63PortState *state,
         return FX_Z63_DEBUG_NOT_READY;
     }
 
-    const uint32_t epoch = fx_z63_debug_fs_epoch ? fx_z63_debug_fs_epoch() : 0u;
+    const uint32_t epoch = FX_WEAK_HOOK_PRESENT(fx_z63_debug_fs_epoch) ? fx_z63_debug_fs_epoch() : 0u;
     const uint32_t body_cap = scratch_cap - FX_Z63_DEBUG_HEADER;
     uint8_t *body_out = scratch + FX_Z63_DEBUG_HEADER;
     FxZ63DebugBackend backend;
@@ -1152,7 +1151,7 @@ uint32_t fx_z63_debug_control_bulk_exec(struct FxZ63PortState *state,
             if (prc != FX_PTP_OK || copied != exec->arg1) {
                 status = prc == FX_PTP_STALE ? FX_Z63_DEBUG_STALE : FX_Z63_DEBUG_ARGUMENT;
             } else {
-                const int locked = fx_z63_debug_card_lock ? fx_z63_debug_card_lock(state) : 1;
+                const int locked = FX_WEAK_HOOK_PRESENT(fx_z63_debug_card_lock) ? fx_z63_debug_card_lock(state) : 1;
                 if (!locked) {
                     status = FX_Z63_DEBUG_BUSY;
                 } else {
@@ -1160,7 +1159,7 @@ uint32_t fx_z63_debug_control_bulk_exec(struct FxZ63PortState *state,
                     status = handle_fs_write_chunk(
                         &state->debug, &backend, exec->arg0, exec->address,
                         payload_buf, copied, max_chunk, progress, &out_data_bytes);
-                    if (fx_z63_debug_card_unlock) fx_z63_debug_card_unlock(state);
+                    if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_card_unlock)) fx_z63_debug_card_unlock(state);
                     if (status == FX_Z63_DEBUG_OK && out_data_bytes <= sizeof(progress))
                         memcpy(body_out, progress, out_data_bytes);
                     else if (status == FX_Z63_DEBUG_OK)
@@ -1198,7 +1197,7 @@ uint32_t fx_z63_debug_control_bulk_exec(struct FxZ63PortState *state,
         status = FX_Z63_DEBUG_UNSUPPORTED;
     }
 
-    if (status == FX_Z63_DEBUG_OK && fx_z63_debug_fs_epoch &&
+    if (status == FX_Z63_DEBUG_OK && FX_WEAK_HOOK_PRESENT(fx_z63_debug_fs_epoch) &&
         fx_z63_debug_fs_epoch() != epoch) {
         status = FX_Z63_DEBUG_STALE;
     }

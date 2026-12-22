@@ -8,10 +8,11 @@
 #include "fenestra_boot_package.h"
 #include "../../../card_boot_native.h"
 #include <stdatomic.h>
+#include "fenestra_weak.h"
 
-extern int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t) __attribute__((weak));
-extern int fx_z63_fenestra_gate_set_feature(FxZ63PortState *, uint32_t, int) __attribute__((weak));
-extern void fx_z63_fenestra_gate_mark_dirty(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_fenestra_gate_feature_enabled, (const FxZ63PortState *, uint32_t));
+FX_WEAK_DECL(int, fx_z63_fenestra_gate_set_feature, (FxZ63PortState *, uint32_t, int));
+FX_WEAK_DECL(void, fx_z63_fenestra_gate_mark_dirty, (FxZ63PortState *));
 
 /* Parallel mod_id table for cached offline rows (owner == 0). Kept outside
  * FxZ63Menu2Slot so sizeof(FxZ63Menu2Slot) stays 704 bytes. */
@@ -559,8 +560,8 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
     project_ext(port, slot);
     z63_menu2_sync(port);
     if (radio_changed) {
-        extern void fx_z63_menu_radio_sync(FxZ63PortState *, uint32_t) __attribute__((weak));
-        if (fx_z63_menu_radio_sync)
+        FX_WEAK_DECL(void, fx_z63_menu_radio_sync, (FxZ63PortState *, uint32_t));
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_menu_radio_sync))
             fx_z63_menu_radio_sync(port, slot->owner);
     }
     return FX_OK;
@@ -872,12 +873,12 @@ int z63_menu2_text(int32_t language, int32_t id, const uint16_t **text, uint32_t
  * schedule deferred persistence: no plugin is there to take an event. */
 static uint32_t cached_toggle_set(FxZ63PortState *port, FxZ63Menu2Slot *slot, uint32_t value)
 {
-    if (value > 1u || fx_z63_item51_record_busy() || !fx_z63_fenestra_gate_set_feature)
+    if (value > 1u || fx_z63_item51_record_busy() || !FX_WEAK_HOOK_PRESENT(fx_z63_fenestra_gate_set_feature))
         return 0u;
     if (fx_z63_fenestra_gate_set_feature(port, slot->gate_code, (int)value) < 0)
         return 0u;
     slot->value = value;
-    if (fx_z63_fenestra_gate_mark_dirty)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_fenestra_gate_mark_dirty))
         fx_z63_fenestra_gate_mark_dirty(port);
     return 1u;
 }
@@ -1073,7 +1074,7 @@ static int mod_id_present(const char *mod_id,
 
 void z63_menu2_refresh_cached(FxZ63PortState *port)
 {
-    if (!port || !fx_z63_fenestra_gate_feature_enabled)
+    if (!port || !FX_WEAK_HOOK_PRESENT(fx_z63_fenestra_gate_feature_enabled))
         return;
     for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
         FxZ63Menu2Slot *slot = &port->menu2.slots[i];
@@ -1173,7 +1174,7 @@ FxResult z63_menu2_load_cache(FxZ63PortState *port, const uint8_t *raw, uint32_t
         slot->visible = 1u;
         slot->enabled = 1u;
         slot->option_count = 0u;
-        slot->value = (fx_z63_fenestra_gate_feature_enabled &&
+        slot->value = (FX_WEAK_HOOK_PRESENT(fx_z63_fenestra_gate_feature_enabled) &&
                        fx_z63_fenestra_gate_feature_enabled(port, code)) ? 1u : 0u;
         memcpy(slot->id, e->row_id, FX_Z63_MENU2_ID_BYTES);
         for (uint32_t k = 0u; k < FX_Z63_MENU2_TEXT_UTF16; ++k) {

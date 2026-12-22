@@ -1,5 +1,6 @@
 ﻿#include "h265_log3g10.h"
 #include "z63_fw_addrs.h"
+#include "fenestra_weak.h"
 #include "z63_a64_emit.h"
 #include "fenestra_memory.h"
 
@@ -354,12 +355,12 @@ int z63_log_type_detect_io(const z63_mem_io_t *io)
 }
 
 #if FX_Z63_DEV_DIAG
-extern void fx_z63_log_pipeline_trace(uint32_t op, uint32_t type,
-                                      int32_t rc, uint32_t detail) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_log_pipeline_trace, (uint32_t op, uint32_t type,
+                                      int32_t rc, uint32_t detail));
 
 static void log_trace(uint32_t op, uint32_t type, int32_t rc, uint32_t detail)
 {
-    if (fx_z63_log_pipeline_trace)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_log_pipeline_trace))
         fx_z63_log_pipeline_trace(op, type, rc, detail);
 }
 #else

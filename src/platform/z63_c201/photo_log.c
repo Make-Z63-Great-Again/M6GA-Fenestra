@@ -2,11 +2,12 @@
 #include "port.h"
 #include "sdk_services/z63_video_color.h"
 #include "view_assist_runtime.h"
+#include "fenestra_weak.h"
 
 extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value);
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 #if !defined(__aarch64__)
-__attribute__((weak)) uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value)
+FX_WEAK_DEF(uint32_t, fx_z63_color_read_setting, (uint32_t key, uint32_t *value))
 {
     (void)key; (void)value;
     return 0u;

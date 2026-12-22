@@ -3,6 +3,7 @@
 #include "boot_timing.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
+#include "fenestra_weak.h"
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
 extern FxResult fx_card_port_claim_workers(void);
@@ -11,7 +12,7 @@ extern FxResult fx_card_port_confirm_workers(void);
 extern int fx_card_port_can_start_workers(void);
 extern int fx_card_port_workers_confirmed(void);
 extern int fx_card_port_workers_can_run(void);
-extern int fx_z63_startup_wait_settings_idle(uint32_t max_ms) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_startup_wait_settings_idle, (uint32_t max_ms));
 
 static _Atomic uint32_t s_stop_status;
 
@@ -20,29 +21,29 @@ uint32_t fx_z63_startup_stop_status(void) {
 }
 
 #if !defined(__aarch64__)
-__attribute__((weak)) FxResult fx_z63_catalog_collect_pkg(
-    FxModuleInventory *inventory, FxZ63BootPkgHolder **pkg_out) {
+FX_WEAK_DEF(FxResult, fx_z63_catalog_collect_pkg, (
+    FxModuleInventory *inventory, FxZ63BootPkgHolder **pkg_out)) {
     if (pkg_out) *pkg_out = 0;
     return fx_z63_catalog_collect(inventory);
 }
-__attribute__((weak)) FxResult fx_z63_worker_start_pkg(
+FX_WEAK_DEF(FxResult, fx_z63_worker_start_pkg, (
     const FxDiscoveredModule *entry, uint32_t owner, uint32_t generation,
     FxZ63BootPkgHolder *holder, const uint8_t *pkg_data, uint32_t pkg_bytes,
-    const uint8_t pkg_sha256[32], FxZ63ModuleWorker **out, FxZ63PluginFail *fail) {
+    const uint8_t pkg_sha256[32], FxZ63ModuleWorker **out, FxZ63PluginFail *fail)) {
     (void)holder; (void)pkg_data; (void)pkg_bytes; (void)pkg_sha256;
     return fx_z63_worker_start(entry, owner, generation, out, fail);
 }
-__attribute__((weak)) void fx_z63_boot_pkg_retain(FxZ63BootPkgHolder *holder) { (void)holder; }
-__attribute__((weak)) void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder) { (void)holder; }
-__attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker) {
+FX_WEAK_DEF(void, fx_z63_boot_pkg_retain, (FxZ63BootPkgHolder *holder)) { (void)holder; }
+FX_WEAK_DEF(void, fx_z63_boot_pkg_release, (FxZ63BootPkgHolder *holder)) { (void)holder; }
+FX_WEAK_DEF(uint64_t, fx_z63_worker_load_ms, (const FxZ63ModuleWorker *worker)) {
     (void)worker; return 0u;
 }
 #if FX_Z63_DEV_DIAG
-__attribute__((weak)) void fx_z63_card_io_mark_phase(uint32_t phase) { (void)phase; }
+FX_WEAK_DEF(void, fx_z63_card_io_mark_phase, (uint32_t phase)) { (void)phase; }
 #endif
-__attribute__((weak)) int fx_z63_catalog_needs_dir_verify(void) { return 0; }
-__attribute__((weak)) FxResult fx_z63_catalog_verify_deferred(
-    FxZ63BootPkgHolder *holder, FxModuleInventory *fallback_out, int *matched_out) {
+FX_WEAK_DEF(int, fx_z63_catalog_needs_dir_verify, (void)) { return 0; }
+FX_WEAK_DEF(FxResult, fx_z63_catalog_verify_deferred, (
+    FxZ63BootPkgHolder *holder, FxModuleInventory *fallback_out, int *matched_out)) {
     (void)holder; (void)fallback_out;
     if (matched_out) *matched_out = 1;
     return FX_OK;
@@ -66,8 +67,8 @@ int fx_z63_port_admits_modules(void) {
 static int safe_mode_requested(void) {
     /* The dedicated DISP/BACK key is sampled by the stock early input path and
      * is not used by card mount. Platform-specific builds may override this. */
-    extern int fx_card_boot_safe_key_held(void) __attribute__((weak));
-    return fx_card_boot_safe_key_held && fx_card_boot_safe_key_held();
+    FX_WEAK_DECL(int, fx_card_boot_safe_key_held, (void));
+    return FX_WEAK_HOOK_PRESENT(fx_card_boot_safe_key_held) && fx_card_boot_safe_key_held();
 }
 
 static void signal_stop(FxZ63PortState *state) {
@@ -791,7 +792,7 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
         if(fx_card_boot_wait_ms(0,5u)!=FX_OK)break;
     }
     if (!workers_done) status_bits |= FX_PC_FLAG_WORKERS_TIMEOUT;
-    if (fx_z63_startup_wait_settings_idle && !fx_z63_startup_wait_settings_idle(250u))
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_startup_wait_settings_idle) && !fx_z63_startup_wait_settings_idle(250u))
         status_bits |= FX_PC_FLAG_SETTINGS_TIMEOUT;
     atomic_fetch_or_explicit(&s_stop_status, status_bits, memory_order_release);
 }

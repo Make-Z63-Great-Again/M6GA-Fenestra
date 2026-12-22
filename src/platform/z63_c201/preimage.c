@@ -4,6 +4,7 @@
 #include "fenestra_platform.h"
 #include "preimage.h"
 #include <stdint.h>
+#include "fenestra_weak.h"
 
 enum {
     FX_Z63_PREIMAGE_DEFERRED = 1u,
@@ -48,14 +49,14 @@ static int preimage_range_mapped(uint64_t address, uint32_t bytes,
     return 1;
 }
 #else
-int fx_z63_test_preimage_mapped(uint64_t address, uint32_t bytes) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_test_preimage_mapped, (uint64_t address, uint32_t bytes));
 
 static int preimage_range_mapped(uint64_t address, uint32_t bytes,
                                  int allow_firmware_text) {
     (void)allow_firmware_text;
     if (!bytes || bytes > UINT32_C(0x100000) || address > UINT64_MAX - bytes)
         return 0;
-    if (fx_z63_test_preimage_mapped)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_test_preimage_mapped))
         return fx_z63_test_preimage_mapped(address, bytes);
     return 1;
 }

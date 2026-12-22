@@ -1,4 +1,5 @@
 #include "opengate.h"
+#include "fenestra_weak.h"
 #include "item51.h"
 #include "menu_layout.h"
 #include "port.h"
@@ -10,9 +11,9 @@
 
 extern uint32_t fx_z63_menu_file_type(void);
 extern int fx_z63_record_h265_active(void);
-extern int fx_z63_menu_register_page_override(uint32_t, FxZ63PageOverrideFn) __attribute__((weak));
-extern FxNativePage *fx_z63_page_original(uint32_t, uint32_t) __attribute__((weak));
-extern void *fx_card_boot_allocate(void *, uint32_t) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_menu_register_page_override, (uint32_t, FxZ63PageOverrideFn));
+FX_WEAK_DECL(FxNativePage *, fx_z63_page_original, (uint32_t, uint32_t));
+FX_WEAK_DECL(void *, fx_card_boot_allocate, (void *, uint32_t));
 
 #define OG_FRAME_PAGE_ADDRESS UINT64_C(0xa02909450)
 #define OG_FRAME_DESCRIPTOR UINT64_C(0xa028cb270)
@@ -316,7 +317,7 @@ static uint32_t og_frame_map_id(void *context, uint32_t id) {
 }
 
 static FxNativePage *og_frame_page_override(FxZ63PortState *port, uint32_t page_id) {
-    if (!port || page_id != OG_FRAME_PAGE_ID || !fx_z63_page_original)
+    if (!port || page_id != OG_FRAME_PAGE_ID || !FX_WEAK_HOOK_PRESENT(fx_z63_page_original))
         return 0;
     if (!fx_z63_item51_opengate_available(port, fx_z63_menu_file_type()))
         return 0;
@@ -344,7 +345,7 @@ static FxNativePage *og_frame_page_override(FxZ63PortState *port, uint32_t page_
         return 0;
 #endif
     if (!s_og_frame_page) {
-        if (!fx_card_boot_allocate) return 0;
+        if (!FX_WEAK_HOOK_PRESENT(fx_card_boot_allocate)) return 0;
         s_og_frame_page = (OgFramePage *)fx_card_boot_allocate(0, (uint32_t)sizeof(OgFramePage));
         if (!s_og_frame_page) return 0;
         memset(s_og_frame_page, 0, sizeof(*s_og_frame_page));
@@ -787,7 +788,7 @@ static int og_policy_restore(FxZ63PortState *port) {
         og_latch(state, 0u, 0u);
     atomic_thread_fence(memory_order_seq_cst);
     (void)fx_z63_opengate_sync(0u);
-    if (fx_z63_menu_register_page_override)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_menu_register_page_override))
         (void)fx_z63_menu_register_page_override(OG_FRAME_PAGE_ID, 0);
     if (s_og_frame_page)
         s_og_frame_page->installed = 0u;
@@ -840,7 +841,7 @@ FxResult fx_z63_opengate_resource(uint32_t op, FxPlatformOwner *owner, uint64_t 
     og_policy_store(port, &set.p);
     if (s_og_frame_page)
         s_og_frame_page->installed = 0u;
-    if (fx_z63_menu_register_page_override)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_menu_register_page_override))
         (void)fx_z63_menu_register_page_override(OG_FRAME_PAGE_ID,
                                                  set.p.frame_map_count ? og_frame_page_override : 0);
     atomic_store_explicit(&hook->owner, owner->owner, memory_order_release);

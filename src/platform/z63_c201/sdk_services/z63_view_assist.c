@@ -1,4 +1,5 @@
 #include "z63_view_assist.h"
+#include "fenestra_weak.h"
 #include "../view_assist_runtime.h"
 #include "../item51.h"
 #include "../item51_runtime.h"
@@ -17,12 +18,12 @@ extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 #if defined(__aarch64__)
 extern uint32_t fx_z63_color_read_setting(uint32_t key, uint32_t *value);
 #endif
-extern const uint8_t *z63_svc_video_color_view_assist_record(
-    uint32_t *bytes, uint32_t *generation) __attribute__((weak));
+FX_WEAK_DECL(const uint8_t *, z63_svc_video_color_view_assist_record, (
+    uint32_t *bytes, uint32_t *generation));
 
 #if !defined(__aarch64__)
-__attribute__((weak)) int fx_z63_photo_log_context_is_photo(void) { return 0; }
-__attribute__((weak)) int fx_z63_photo_log_effective(const FxZ63PortState *port)
+FX_WEAK_DEF(int, fx_z63_photo_log_context_is_photo, (void)) { return 0; }
+FX_WEAK_DEF(int, fx_z63_photo_log_effective, (const FxZ63PortState *port))
 {
     (void)port;
     return 0;
@@ -450,7 +451,7 @@ static uint64_t published_va_table(uint32_t table)
 #endif
         return 0u;
     }
-    if (!z63_svc_video_color_view_assist_record) {
+    if (!FX_WEAK_HOOK_PRESENT(z63_svc_video_color_view_assist_record)) {
 #if FX_Z63_DEV_DIAG
         atomic_fetch_or_explicit(&s_va_pub_rej, 4u, memory_order_release);
 #endif
@@ -510,7 +511,7 @@ uint64_t z63_svc_view_assist_table(FxZ63PortState *port, uint32_t table)
 #include "z63_gate_ops.h"
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
 
-extern int fx_z63_view_assist_restore(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(int, fx_z63_view_assist_restore, (FxZ63PortState *));
 
 static int view_assist_gate_ctrl(FxZ63PortState *port, uint32_t op)
 {
@@ -528,7 +529,7 @@ static int view_assist_gate_ctrl(FxZ63PortState *port, uint32_t op)
         return 0;
     }
     if (op == Z63_GATE_OP_ROLLBACK) {
-        int restored = fx_z63_view_assist_restore ? fx_z63_view_assist_restore(port) : 0;
+        int restored = FX_WEAK_HOOK_PRESENT(fx_z63_view_assist_restore) ? fx_z63_view_assist_restore(port) : 0;
         atomic_fetch_and_explicit(&port->item51.allowed, ~FX_Z63_ITEM51_ALLOW_VIEW_ASSIST,
                                   memory_order_release);
         atomic_store_explicit(&port->item51.view_assist, FX_Z63_VIEW_ASSIST_OFF,

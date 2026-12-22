@@ -1,6 +1,7 @@
 #ifndef FENESTRA_Z63_C201_DEBUG_BRIDGE_H
 #define FENESTRA_Z63_C201_DEBUG_BRIDGE_H
 #include "z63_debug_bridge.h"
+#include "fenestra_weak.h"
 #include "port.h"
 #include "fenestra_services.h"
 
@@ -39,10 +40,10 @@ uint32_t fx_z63_debug_fs_caps_negotiate(FxZ63PortState *, uint32_t host_max,
                                         FxZ63DebugFsCaps *out);
 void fx_z63_debug_ext_poll(FxZ63PortState *);
 void fx_z63_debug_ext_release(FxZ63PortState *);
-void fx_z63_debug_dir_cache_release(FxZ63PortState *) __attribute__((weak));
-uint32_t fx_z63_debug_raw_dir_page(FxZ63PortState *, const char *dir, uint32_t cursor,
+FX_WEAK_DECL(void, fx_z63_debug_dir_cache_release, (FxZ63PortState *));
+FX_WEAK_DECL(uint32_t, fx_z63_debug_raw_dir_page, (FxZ63PortState *, const char *dir, uint32_t cursor,
                                    uint32_t limit, FxZ63DebugFsListEntry *entries,
-                                   uint32_t *count, uint32_t *total) __attribute__((weak));
+                                   uint32_t *count, uint32_t *total));
 /* Borrow the currently allocated bulk scratch buffer (or NULL when inactive). */
 uint8_t *fx_z63_debug_io_scratch(uint32_t *cap_out);
 /* Best-effort APP_READY diagnostic export to FENESTRA\DIAG.TXT. */

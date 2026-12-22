@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "fenestra_platform.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_weak.h"
 #include "z63_platform.h"
 
 /*
@@ -22,8 +23,8 @@ int z63_svc_tone_key_allowed(uint32_t key);
 /* Wire handler: q->arg[2] = FX_Z63_TONE_GET|FX_Z63_TONE_SET, q->data carries
  * {uint32 key, uint32 value}. GET replies with the value in data. Weak: a
  * build that links sdk.c without this object fails closed in sdk.c. */
-FxResult z63_svc_tone_resource(const FxServiceRequest *q, FxServiceReply *a)
-    __attribute__((weak));
+FX_WEAK_DECL(FxResult, z63_svc_tone_resource,
+             (const FxServiceRequest *q, FxServiceReply *a));
 
 /* Read the current value and generation of a whitelisted key. */
 FxResult z63_svc_tone_state(uint32_t key, uint32_t *value, uint32_t *generation);

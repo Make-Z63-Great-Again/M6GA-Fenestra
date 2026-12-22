@@ -21,27 +21,26 @@
 #include "item51_runtime.h"
 #include "log_interlock.h"
 #include "view_assist_runtime.h"
+#include "fenestra_weak.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
 #endif
 
 extern int fx_card_port_card_mounted(void);
 extern uint64_t fx_z63_menu_navigate(uint32_t page);
-extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void) __attribute__((weak));
-extern const FxZ63SaveDiag *fx_z63_lut3d_save_diag(void) __attribute__((weak));
-extern const FxZ63SaveDiag *fx_z63_fn3_save_diag(void) __attribute__((weak));
-extern void fx_z63_dehaze_diag(int *preimage, int *provider, int *error,
-                               uint32_t *strength, const char **route)
-    __attribute__((weak));
+FX_WEAK_DECL(const FxZ63SaveDiag *, fx_z63_fenestra_gate_save_diag, (void));
+FX_WEAK_DECL(const FxZ63SaveDiag *, fx_z63_lut3d_save_diag, (void));
+FX_WEAK_DECL(const FxZ63SaveDiag *, fx_z63_fn3_save_diag, (void));
+FX_WEAK_DECL(void, fx_z63_dehaze_diag, (int *preimage, int *provider, int *error, uint32_t *strength, const char **route));
 /* Unconfirmed C2.01 ABIs stay fail-closed behind weak/preimage-gated hooks. */
-extern uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *) __attribute__((weak));
-extern uint32_t fx_z63_card_mkdir(const char *) __attribute__((weak));
-extern uint32_t fx_z63_directory_open(const char *, int32_t *) __attribute__((weak));
-extern uint32_t fx_z63_directory_next(int32_t, void *) __attribute__((weak));
-extern uint32_t fx_z63_directory_close(int32_t) __attribute__((weak));
-extern int fx_z63_card_write_power_ok(void) __attribute__((weak));
-extern int fx_z63_ui_tap_preimage_ok(void) __attribute__((weak));
-extern int fx_z63_ui_tap_inject(uint32_t norm_x, uint32_t norm_y, uint32_t action) __attribute__((weak));
+FX_WEAK_DECL(uint32_t, fx_z63_card_seek64, (int32_t, int64_t, uint32_t, uint64_t *));
+FX_WEAK_DECL(uint32_t, fx_z63_card_mkdir, (const char *));
+FX_WEAK_DECL(uint32_t, fx_z63_directory_open, (const char *, int32_t *));
+FX_WEAK_DECL(uint32_t, fx_z63_directory_next, (int32_t, void *));
+FX_WEAK_DECL(uint32_t, fx_z63_directory_close, (int32_t));
+FX_WEAK_DECL(int, fx_z63_card_write_power_ok, (void));
+FX_WEAK_DECL(int, fx_z63_ui_tap_preimage_ok, (void));
+FX_WEAK_DECL(int, fx_z63_ui_tap_inject, (uint32_t norm_x, uint32_t norm_y, uint32_t action));
 
 #define DEBUG_DIAG_PATH FX_Z63_CONFIG_DIR "\\DIAG.TXT"
 #define DEBUG_DIAG_TEMP_PATH FX_Z63_CONFIG_DIR "\\DIAG.NEW"

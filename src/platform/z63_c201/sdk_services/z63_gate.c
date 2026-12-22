@@ -2,6 +2,7 @@
 #include "z63_gate.h"
 #include "z63_af_overlay.h"
 #include "../fenestra_gate.h"
+#include "fenestra_weak.h"
 #include "fenestra_memory.h"
 #include "fenestra_z63_sdk.h"
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
@@ -185,7 +186,7 @@ int z63_svc_gate_take_event(uint32_t *sequence, uint32_t *kind,
     return taken;
 }
 
-extern void fx_z63_blacklevel_clear_policy(void) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_blacklevel_clear_policy, (void));
 
 void z63_gate_diag_set(uint32_t step, uint32_t rc, uint32_t bytes)
 {
@@ -219,7 +220,8 @@ void z63_gate_sync_port_mirrors(FxZ63PortState *port)
                           memory_order_release);
     if (!port->fenestra_adapter.gate.master_on) {
         atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
-        if (fx_z63_blacklevel_clear_policy) fx_z63_blacklevel_clear_policy();
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_clear_policy))
+            fx_z63_blacklevel_clear_policy();
         fx_z63_af_overlay_port_reset(port);
     }
 }
@@ -352,17 +354,17 @@ int z63_gate_feature_is_enabled(const FxZ63PortState *port, uint32_t id_code)
 
 /* Debug bridge descriptors live here via weak symbols so debug_bridge.c
  * remains untouched by gate refactors. */
-extern void fx_z63_debug_revoke(FxZ63PortState *) __attribute__((weak));
-extern int fx_z63_debug_arm(FxZ63PortState *) __attribute__((weak));
-extern int fx_z63_debug_write_arm(FxZ63PortState *, int) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_debug_revoke, (FxZ63PortState *));
+FX_WEAK_DECL(int, fx_z63_debug_arm, (FxZ63PortState *));
+FX_WEAK_DECL(int, fx_z63_debug_write_arm, (FxZ63PortState *, int));
 
 static int debug_bridge_gate_ctrl(FxZ63PortState *port, uint32_t op)
 {
     if (op == Z63_GATE_OP_ARM) {
-        if (fx_z63_debug_arm && !fx_z63_debug_arm(port))
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_arm) && !fx_z63_debug_arm(port))
             return -1;
     } else if (op == Z63_GATE_OP_ROLLBACK) {
-        if (fx_z63_debug_revoke)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_revoke))
             fx_z63_debug_revoke(port);
     }
     return 0;
@@ -371,10 +373,10 @@ static int debug_bridge_gate_ctrl(FxZ63PortState *port, uint32_t op)
 static int card_write_gate_ctrl(FxZ63PortState *port, uint32_t op)
 {
     if (op == Z63_GATE_OP_ARM) {
-        if (fx_z63_debug_write_arm && !fx_z63_debug_write_arm(port, 1))
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_write_arm) && !fx_z63_debug_write_arm(port, 1))
             return -1;
     } else if (op == Z63_GATE_OP_ROLLBACK) {
-        if (fx_z63_debug_write_arm)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_write_arm))
             (void)fx_z63_debug_write_arm(port, 0);
     }
     return 0;

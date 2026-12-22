@@ -3,29 +3,30 @@
 #include "boot_package_cache.h"
 #include "save_diag.h"
 #include "../../card_boot_native.h"
+#include "fenestra_weak.h"
 
 #if !defined(__aarch64__)
-__attribute__((weak)) uint64_t fx_card_boot_clock_ms(void *context)
+FX_WEAK_DEF(uint64_t, fx_card_boot_clock_ms, (void *context))
 {
     (void)context;
     return 0u;
 }
-__attribute__((weak)) uint32_t fx_card_boot_close(void *context, int32_t fd)
+FX_WEAK_DEF(uint32_t, fx_card_boot_close, (void *context, int32_t fd))
 {
     (void)context;
     (void)fd;
     return 0u;
 }
-__attribute__((weak)) uint32_t fx_z63_boot_pkg_status(void) { return 0u; }
-__attribute__((weak)) uint32_t fx_z63_boot_pkg_bytes(void) { return 0u; }
-__attribute__((weak)) uint32_t fx_z63_boot_pkg_peak_bytes(void) { return 0u; }
-__attribute__((weak)) void fx_z63_card_io_stats(FxZ63CardIoStats *out)
+FX_WEAK_DEF(uint32_t, fx_z63_boot_pkg_status, (void)) { return 0u; }
+FX_WEAK_DEF(uint32_t, fx_z63_boot_pkg_bytes, (void)) { return 0u; }
+FX_WEAK_DEF(uint32_t, fx_z63_boot_pkg_peak_bytes, (void)) { return 0u; }
+FX_WEAK_DEF(void, fx_z63_card_io_stats, (FxZ63CardIoStats *out))
 {
     if (out) { out->file_ops = 0u; out->open_ops = 0u; out->read_ops = 0u; out->close_ops = 0u;
                out->read_bytes = 0u; out->dir_ops = 0u;
                out->open_ms = 0u; out->read_ms = 0u; out->close_ms = 0u; out->dir_ms = 0u; }
 }
-__attribute__((weak)) int fx_z63_card_io_phase_stats(uint32_t phase, FxZ63CardIoStats *out)
+FX_WEAK_DEF(int, fx_z63_card_io_phase_stats, (uint32_t phase, FxZ63CardIoStats *out))
 {
     (void)phase;
     if (out) { out->file_ops = 0u; out->open_ops = 0u; out->read_ops = 0u; out->close_ops = 0u;
@@ -33,12 +34,12 @@ __attribute__((weak)) int fx_z63_card_io_phase_stats(uint32_t phase, FxZ63CardIo
                out->open_ms = 0u; out->read_ms = 0u; out->close_ms = 0u; out->dir_ms = 0u; }
     return 0;
 }
-__attribute__((weak)) void fx_z63_card_raw_probe_get(uint32_t slot, FxZ63RawProbe *out)
+FX_WEAK_DEF(void, fx_z63_card_raw_probe_get, (uint32_t slot, FxZ63RawProbe *out))
 {
     (void)slot;
     if (out) { out->valid = 0u; out->open_ms = 0u; out->read_ms = 0u; out->close_ms = 0u; out->rc = 4u; }
 }
-__attribute__((weak)) void fx_z63_wt_stats(FxZ63WorkerTimingStats *out)
+FX_WEAK_DEF(void, fx_z63_wt_stats, (FxZ63WorkerTimingStats *out))
 {
     if (out) {
         out->first_create_ms = 0u; out->last_create_ms = 0u;
@@ -49,11 +50,11 @@ __attribute__((weak)) void fx_z63_wt_stats(FxZ63WorkerTimingStats *out)
         out->close_max_ms = 0u; out->admit_max_ms = 0u;
     }
 }
-__attribute__((weak)) void fx_z63_boot_pkg_sync_stats(FxZ63BootPkgSyncStats *out)
+FX_WEAK_DEF(void, fx_z63_boot_pkg_sync_stats, (FxZ63BootPkgSyncStats *out))
 {
     if (out) { out->status = 0u; out->writes = 0u; out->bytes = 0u; out->peak_bytes = 0u; }
 }
-__attribute__((weak)) void fx_z63_card_io_dist(FxZ63CardIoDist *out)
+FX_WEAK_DEF(void, fx_z63_card_io_dist, (FxZ63CardIoDist *out))
 {
     if (out) {
         for (uint32_t i = 0u; i < FX_Z63_IO_HIST_BUCKETS; ++i) out->hist[i] = 0u;
@@ -84,7 +85,7 @@ static uint32_t s_bd_src;
 static uint32_t s_bd_tms;
 static uint32_t s_bd_diag_step;
 static uint32_t s_bd_diag_valid;
-__attribute__((weak)) uint64_t fx_z63_worker_load_ms(uint32_t index)
+FX_WEAK_DEF(uint64_t, fx_z63_worker_load_ms, (uint32_t index))
 {
     (void)index;
     return 0u;

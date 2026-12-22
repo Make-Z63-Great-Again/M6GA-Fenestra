@@ -17,7 +17,7 @@ class R3DProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="z63-r3d-probe-", dir=build) as temporary:
             binary = Path(temporary) / "fixture.exe"
             command = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                       "-Wshadow", "-I", "src/platform/z63_c201",
+                       "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
                        "src/platform/z63_c201/r3d_ne.c",
                        "tests/z63_r3d_probe_fixture.c", "-o", str(binary)]
             built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)

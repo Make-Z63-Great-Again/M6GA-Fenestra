@@ -1,4 +1,5 @@
 #include "fenestra_gate.h"
+#include "fenestra_weak.h"
 #include "sdk_services/z63_gate.h"
 #include "sdk_services/z63_menu.h"
 #include "sdk_services/z63_menu_declare.h"
@@ -16,12 +17,12 @@
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
-extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
-extern void fx_z63_boot_pkg_get_meta(FxZ63BootPkgMeta *) __attribute__((weak));
-extern const uint8_t *fx_z63_boot_pkg_menu_cache_get(uint32_t *) __attribute__((weak));
-extern FxResult z63_menu2_load_cache(FxZ63PortState *, const uint8_t *, uint32_t,
-                                     const char (*)[FX_BPKG_MENU_MOD_BYTES], uint32_t) __attribute__((weak));
-extern void z63_menu2_refresh_cached(FxZ63PortState *) __attribute__((weak));
+FX_WEAK_DECL(void, fx_z63_boot_pkg_sync_notify, (const FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_boot_pkg_get_meta, (FxZ63BootPkgMeta *));
+FX_WEAK_DECL(const uint8_t *, fx_z63_boot_pkg_menu_cache_get, (uint32_t *));
+FX_WEAK_DECL(FxResult, z63_menu2_load_cache, (FxZ63PortState *, const uint8_t *, uint32_t,
+                                     const char (*)[FX_BPKG_MENU_MOD_BYTES], uint32_t));
+FX_WEAK_DECL(void, z63_menu2_refresh_cached, (FxZ63PortState *));
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *, uint32_t);
 
 #define GATE_CFG_PATH FX_Z63_CONFIG_DIR "\\GATE.CFG"
@@ -231,7 +232,7 @@ static int host_state_load(void *ctx, int *out_master_on,
         return Z63_GATE_ERR_INVALID;
     atomic_store_explicit(&s_gate_unverified, 0u, memory_order_release);
     FxZ63BootPkgMeta meta = {0};
-    if (fx_z63_boot_pkg_get_meta) fx_z63_boot_pkg_get_meta(&meta);
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_get_meta)) fx_z63_boot_pkg_get_meta(&meta);
     if (!meta.valid || meta.from_bak ||
         (meta.flags & (uint32_t)FX_BPKG_FLAG_SELECTION) == 0u ||
         fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
@@ -428,14 +429,14 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port)
     else
         atomic_store_explicit(&port->lut_config_restored, 0u,
                               memory_order_release);
-    if (fx_z63_boot_pkg_menu_cache_get && z63_menu2_load_cache) {
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_menu_cache_get) && FX_WEAK_HOOK_PRESENT(z63_menu2_load_cache)) {
         uint32_t mbytes = 0u;
         const uint8_t *mraw = fx_z63_boot_pkg_menu_cache_get(&mbytes);
         if (mraw && mbytes)
             (void)z63_menu2_load_cache(port, mraw, mbytes, 0, 0u);
     }
     fx_z63_menu_sync_projection(port);
-    if (fx_z63_boot_pkg_sync_notify)
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_notify))
         fx_z63_boot_pkg_sync_notify(port);
     return rc;
 }
@@ -495,9 +496,9 @@ void fx_z63_fenestra_gate_verify(FxZ63PortState *port)
     atomic_store_explicit(&s_gate_unverified, 0u, memory_order_release);
     lut_config_restore_on_ready(port);
     if (diff || master_diff) {
-        if (z63_menu2_refresh_cached) z63_menu2_refresh_cached(port);
+        if (FX_WEAK_HOOK_PRESENT(z63_menu2_refresh_cached)) z63_menu2_refresh_cached(port);
         fx_z63_menu_sync_projection(port);
-        if (fx_z63_boot_pkg_sync_notify)
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_notify))
             fx_z63_boot_pkg_sync_notify(port);
     }
     if (atomic_load_explicit(&s_gate_upgrade_pending, memory_order_acquire))
@@ -606,7 +607,7 @@ int fx_z63_fenestra_gate_set_master(FxZ63PortState *port, int on)
         atomic_store_explicit(&port->lut_config_restored, 0u,
                               memory_order_release);
     fx_z63_menu_sync_projection(port);
-    if (rc >= 0 && fx_z63_boot_pkg_sync_notify)
+    if (rc >= 0 && FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_notify))
         fx_z63_boot_pkg_sync_notify(port);
     return rc;
 }
@@ -640,7 +641,7 @@ int fx_z63_fenestra_gate_set_feature(FxZ63PortState *port, uint32_t id_code, int
                                   memory_order_release);
     }
     fx_z63_menu_sync_projection(port);
-    if (rc >= 0 && fx_z63_boot_pkg_sync_notify)
+    if (rc >= 0 && FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_notify))
         fx_z63_boot_pkg_sync_notify(port);
     return rc;
 }
@@ -662,7 +663,7 @@ int fx_z63_fenestra_gate_restore_factory(FxZ63PortState *port)
     int rc = z63_fenestra_adapter_restore_factory(&port->fenestra_adapter);
     z63_gate_sync_port_mirrors(port);
     fx_z63_menu_sync_projection(port);
-    if (rc >= 0 && fx_z63_boot_pkg_sync_notify)
+    if (rc >= 0 && FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_notify))
         fx_z63_boot_pkg_sync_notify(port);
     return rc;
 }

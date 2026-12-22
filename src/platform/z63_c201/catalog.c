@@ -1,4 +1,5 @@
 #include "storage_paths.h"
+#include "fenestra_weak.h"
 #include "catalog.h"
 #include "sdk.h"
 #include "../../card_boot_native.h"
@@ -11,9 +12,9 @@
 #define fx_z63_boot_pkg_note_status(st, b) ((void)(st), (void)(b))
 #define fx_z63_boot_pkg_note_dirent(r) ((void)(r))
 #endif
-extern void z63_menu2_prune_missing(FxZ63PortState *port,
+FX_WEAK_DECL(void, z63_menu2_prune_missing, (FxZ63PortState *port,
                                     const char (*present_ids)[FX_BPKG_MENU_MOD_BYTES],
-                                    uint32_t present_count) __attribute__((weak));
+                                    uint32_t present_count));
 #ifdef FX_HOT_RESUME
 #include "hot_resume.h"
 #endif
@@ -896,7 +897,7 @@ FxResult fx_z63_catalog_verify_deferred(FxZ63BootPkgHolder *holder,
     uint32_t enabled_count = 0u;
     for (uint32_t i = 0u; i < catalog.mod_count; ++i)
         if (!catalog.mods[i].disabled && !catalog.mods[i].conflict) ++enabled_count;
-    if (z63_menu2_prune_missing) {
+    if (FX_WEAK_HOOK_PRESENT(z63_menu2_prune_missing)) {
         char present[FX_BPKG_MAX_ENTRIES][FX_BPKG_MENU_MOD_BYTES];
         uint32_t pn = 0u;
         for (uint32_t i = 0u; i < catalog.mod_count && pn < FX_BPKG_MAX_ENTRIES; ++i) {
