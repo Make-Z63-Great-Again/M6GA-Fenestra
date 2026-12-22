@@ -170,6 +170,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             s_last_diag_ms = fx_card_boot_clock_ms(0);
         }
     }
+    if (state) fx_z63_startup_poll_deferred(state);
     if (state)
         write_boot_files(state);
     if (state && fx_z63_boot_pkg_sync_poll &&

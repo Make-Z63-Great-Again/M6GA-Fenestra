@@ -179,6 +179,8 @@ static _Atomic uint32_t s_precap_recorded;
 enum { DEFERRED_ID_CAP = 64u };
 static FxZ63BootPkgHolder *s_deferred_holder;
 static uint32_t s_deferred_count;
+/* Plugins are settled; the directory check and bg_done are still owed. */
+static _Atomic uint32_t s_finish_due;
 static char s_deferred_ids[DEFERRED_ID_CAP][FX_MODULE_ID_BYTES];
 
 static void run_deferred_dir_verify(FxZ63PortState *state) {
@@ -406,16 +408,32 @@ void fx_z63_startup_poll_workers(FxZ63PortState *state) {
     s_startup_diag.failed_count = done >= entered ? done - entered : 0u;
     s_startup_diag.timed_out = timed_out;
     if (done >= started) {
-        /* Run directory/staleness verification strictly AFTER all plugins have
-         * started and entered from RAM, keeping 0 dir ops on the critical path. */
-        run_deferred_dir_verify(state);
-        atomic_store_explicit(&s_bg_active, 0u, memory_order_release);
-        s_startup_diag.bg_done = 1u;
         fx_z63_timing_set(FX_T_WORKERS_BG, (uint32_t)(fx_card_boot_clock_ms(0) - s_bg_began));
         refresh_worker_ms(state);
-        if (atomic_load_explicit(&state->app_ready, memory_order_acquire))
-            atomic_fetch_or_explicit(&state->boot_files_pending, 7u, memory_order_release);
+        atomic_store_explicit(&s_finish_due, 1u, memory_order_release);
+        atomic_store_explicit(&s_bg_active, 0u, memory_order_release);
     }
+}
+
+/* The directory check costs about a second of card I/O on this same worker, so
+ * it waits for the menu install. It still runs without a menu: master switch
+ * off, install retries used up, or MENU_WAIT_MS after the plugins started.
+ * bg_done stays 0 until then, which holds back the boot files and the package
+ * sync that depend on the check's result. */
+enum { MENU_WAIT_MS = 15000u };
+void fx_z63_startup_poll_deferred(FxZ63PortState *state) {
+    if (!state || !atomic_load_explicit(&s_finish_due, memory_order_acquire)) return;
+    int app = atomic_load_explicit(&state->app_ready, memory_order_acquire) != 0u;
+    int settled = atomic_load_explicit(&state->menu, memory_order_acquire) != 0 ||
+        (app && !atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire)) ||
+        atomic_load_explicit(&state->menu_retry_ticks, memory_order_relaxed) >= 256u ||
+        fx_card_boot_clock_ms(0) - s_bg_began >= MENU_WAIT_MS ||
+        !fx_z63_port_can_start_workers();
+    if (!settled) return;
+    atomic_store_explicit(&s_finish_due, 0u, memory_order_release);
+    run_deferred_dir_verify(state);
+    s_startup_diag.bg_done = 1u;
+    if (app) atomic_fetch_or_explicit(&state->boot_files_pending, 7u, memory_order_release);
 }
 
 /* Waits for every started worker inside one shared budget (used on per-file
@@ -585,9 +603,9 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
             s_startup_diag.bg_done = 0u;
             atomic_store_explicit(&s_bg_active, 1u, memory_order_release);
         } else {
-            run_deferred_dir_verify(state);
-            s_startup_diag.bg_done = 1u;
+            s_startup_diag.bg_done = 0u;
             fx_z63_timing_set(FX_T_WORKERS_BG, (uint32_t)(fx_card_boot_clock_ms(0) - began));
+            atomic_store_explicit(&s_finish_due, 1u, memory_order_release);
         }
         if (first_entered) {
             fx_startup_running(&state->startup);
@@ -692,6 +710,7 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
     if(!state)return;
     atomic_fetch_or_explicit(&state->settings,FX_Z63_SETTINGS_STOP,memory_order_acq_rel);
     atomic_store_explicit(&s_bg_active, 0u, memory_order_release);
+    atomic_store_explicit(&s_finish_due, 0u, memory_order_release);
     if (s_deferred_holder) {
         FxZ63BootPkgHolder *h = s_deferred_holder;
         s_deferred_holder = 0;
