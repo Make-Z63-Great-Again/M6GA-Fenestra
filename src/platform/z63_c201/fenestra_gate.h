@@ -7,6 +7,7 @@ int fx_z63_fenestra_gate_boot(FxZ63PortState *port);
 int fx_z63_fenestra_gate_boot_defer_font(FxZ63PortState *port);
 void fx_z63_font_boot_if_attached(FxZ63PortState *port);
 int fx_z63_fenestra_gate_persist_pending(FxZ63PortState *port);
+void fx_z63_fenestra_gate_verify(FxZ63PortState *port);
 int fx_z63_fenestra_gate_r3d_retry(FxZ63PortState *port);
 int fx_z63_fenestra_gate_r3d_clear(FxZ63PortState *port);
 int fx_z63_fenestra_gate_r3d_restore(FxZ63PortState *port);

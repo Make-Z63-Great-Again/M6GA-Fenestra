@@ -29,6 +29,7 @@ extern void fx_z63_port_menu_try_install(FxZ63PortState *) __attribute__((weak))
  * the stock menu system is up. Checked, never written. */
 extern int fx_z63_stock_menu_ready(void) __attribute__((weak));
 extern int fx_z63_item51_record_busy(void) __attribute__((weak));
+extern void fx_z63_fenestra_gate_verify(FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_boot_pkg_sync_notify(const FxZ63PortState *) __attribute__((weak));
 extern void fx_z63_boot_pkg_sync_poll(FxZ63PortState *) __attribute__((weak));
 extern int fx_z63_port_card_quiet(const FxZ63PortState *) __attribute__((weak));
@@ -194,6 +195,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             s_last_diag_ms = now;
         }
     }
+    if (state && fx_z63_fenestra_gate_verify) fx_z63_fenestra_gate_verify(state);
     if (state) fx_z63_startup_poll_deferred(state);
     if (state)
         write_boot_files(state);
