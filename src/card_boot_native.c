@@ -1,5 +1,8 @@
 #include "card_boot_profile.h"
 #include "card_boot_native.h"
+#ifdef FX_HOT_RESUME
+#include "platform/z63_c201/hot_resume.h"
+#endif
 #include "fenestra_memory.h"
 #include "fenestra_mmu_context.h"
 #include "native_translation_impl.h"
@@ -95,11 +98,22 @@ FxResult fx_card_boot_wait_ms(void *unused,uint32_t ticks) {
 
 void *fx_card_boot_allocate(void *unused,uint32_t bytes) {
     (void)unused;
+#ifdef FX_HOT_RESUME
+    void *memory=fx_hot_heap_reuse(bytes);
+    if(memory)return memory;
+    memory=NATIVE(FX_BOOT_ALLOCATE,void *(*)(uint32_t,uint32_t))(bytes,0u);
+    fx_hot_heap_note(memory,bytes);
+    return memory;
+#else
     return NATIVE(FX_BOOT_ALLOCATE,void *(*)(uint32_t,uint32_t))(bytes,0u);
+#endif
 }
 
 void fx_card_boot_release(void *unused,void *memory) {
     (void)unused;
+#ifdef FX_HOT_RESUME
+    fx_hot_heap_forget(memory);
+#endif
     NATIVE(FX_BOOT_FREE,void (*)(void *))(memory);
 }
 

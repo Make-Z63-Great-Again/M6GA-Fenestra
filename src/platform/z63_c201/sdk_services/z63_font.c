@@ -7,6 +7,9 @@
 #include "fenestra_memory.h"
 #include "zh_font_loader.h"
 #include "z63_callbacks.h"
+#ifdef FX_HOT_RESUME
+#include "../hot_resume.h"
+#endif
 
 #define FONT_BLOCKS 2u
 #define FONT_FILE_HANDLE 1u
@@ -20,6 +23,34 @@ typedef struct {
 } FontBlock;
 
 static FontBlock blocks[FONT_BLOCKS];
+
+#ifdef FX_HOT_RESUME
+/* The stock font cache keeps pointing into a font it has opened, also after the
+ * slots are stock again. So the block stays put across a resume, and the font
+ * loaded the second time may only confirm bytes that are already there. */
+typedef struct { void *raw; uint32_t payload, file_size, complete; } FontPin;
+static FX_HOT_KEEP FontPin pins[FONT_BLOCKS];
+
+static FontPin *pin_of(const void *raw)
+{
+    for (uint32_t i = 0u; raw && i < FONT_BLOCKS; ++i)
+        if (pins[i].raw == raw) return &pins[i];
+    return 0;
+}
+
+static int pin_idle(const FontPin *pin)
+{
+    for (uint32_t i = 0u; i < FONT_BLOCKS; ++i)
+        if (blocks[i].used && blocks[i].raw == pin->raw) return 0;
+    return 1;
+}
+
+static void pin_drop(const void *raw)
+{
+    FontPin *pin = pin_of(raw);
+    if (pin) *pin = (FontPin){0};
+}
+#endif
 static int file_fd = -1;
 static uint32_t file_size;
 
@@ -120,8 +151,32 @@ static FxResult font_alloc(FxZ63PortState *port, const FxServiceRequest *q,
     if (slot == FONT_BLOCKS) return FX_BUDGET;
     uint32_t cap = (request.bytes + 63u) & ~63u;
     uint32_t payload = (uint32_t)sizeof(struct z63_font_block_hdr) + cap;
+#ifdef FX_HOT_RESUME
+    FontPin *pin = 0;
+    for (uint32_t i = 0u; i < FONT_BLOCKS && !pin; ++i)
+        if (pins[i].raw && pin_idle(&pins[i]) && pins[i].payload == payload &&
+            pins[i].file_size == request.bytes) pin = &pins[i];
+    const int complete = pin && pin->complete;
+    void *raw = pin ? pin->raw : 0;
+    if (!pin) {
+        for (uint32_t i = 0u; i < FONT_BLOCKS && !pin; ++i) {
+            if (pins[i].raw && !pins[i].complete && pin_idle(&pins[i])) {
+                if (b->font.free_persist) b->font.free_persist(b->font.ctx, pins[i].raw);
+                pins[i] = (FontPin){0};
+            }
+            if (!pins[i].raw) pin = &pins[i];
+        }
+        if (!pin) return FX_BUDGET;
+        raw = b->font.alloc_persist(b->font.ctx, payload + 64u);
+        if (!raw) return FX_BUDGET;
+        fx_hot_heap_forget(raw);
+        *pin = (FontPin){raw, payload, request.bytes, 0u};
+    }
+#else
+    const int complete = 0;
     void *raw = b->font.alloc_persist(b->font.ctx, payload + 64u);
     if (!raw) return FX_BUDGET;
+#endif
     uintptr_t aligned = ((uintptr_t)raw + 63u) & ~(uintptr_t)63u;
     FontBlock *block = &blocks[slot];
     block->used = 1u;
@@ -130,7 +185,7 @@ static FxResult font_alloc(FxZ63PortState *port, const FxServiceRequest *q,
     block->raw = raw;
     block->blk = (struct z63_font_block_hdr *)aligned;
     block->hif = (uint8_t *)(block->blk + 1);
-    memset(block->blk, 0, payload);
+    if (!complete) memset(block->blk, 0, payload);
     a->value[0] = slot + 1u;
     a->value[1] = cap;
     return FX_OK;
@@ -147,6 +202,11 @@ static FxResult font_write(FxZ63PortState *port, const FxServiceRequest *q)
         q->bytes != 16u + request.size || request.offset > block->file_size ||
         request.size > block->file_size - request.offset)
         return FX_ARGUMENT;
+#ifdef FX_HOT_RESUME
+    const FontPin *pin = pin_of(block->raw);
+    if (pin && pin->complete)
+        return memcmp(block->hif + request.offset, q->data + 16u, request.size) ? FX_INTEGRITY : FX_OK;
+#endif
     memcpy(block->hif + request.offset, q->data + 16u, request.size);
     return FX_OK;
 }
@@ -205,6 +265,10 @@ static FxResult font_publish(FxZ63PortState *port, const FxServiceRequest *q)
     FontBlock *block = block_of(request.handle);
     z63_assets_backend_t *b = port ? fx_z63_assets_backend(port) : 0;
     if (!block || request.reserved || !b) return FX_ARGUMENT;
+#ifdef FX_HOT_RESUME
+    FontPin *pin = pin_of(block->raw);
+    if (pin) pin->complete = 1u;
+#endif
     if (b->font.mem_barrier) b->font.mem_barrier();
     *b->font.sizes_slot = (uint64_t)(uintptr_t)&block->blk->ram_sizes[0];
     if (b->font.mem_barrier) b->font.mem_barrier();
@@ -224,6 +288,14 @@ static FxResult font_free(FxZ63PortState *port, const FxServiceRequest *q)
     if (!block || request.reserved || !b) return FX_ARGUMENT;
     if (*b->font.ptrs_slot == (uint64_t)(uintptr_t)&block->blk->ram_ptrs[0])
         return FX_BUSY;
+#ifdef FX_HOT_RESUME
+    const FontPin *pin = pin_of(block->raw);
+    if (pin && pin->complete) { /* published before: the stock cache may hold it */
+        memset(block, 0, sizeof(*block));
+        return FX_OK;
+    }
+    pin_drop(block->raw);
+#endif
     if (b->font.free_persist) b->font.free_persist(b->font.ctx, block->raw);
     memset(block, 0, sizeof(*block));
     return FX_OK;
@@ -252,11 +324,36 @@ static FxResult font_restore(FxZ63PortState *port, const FxServiceRequest *q)
     if (ops->mem_barrier) ops->mem_barrier();
     atomic_store_explicit(&port->font_active, 0u, memory_order_release);
     if (raw && !cache_holds(ops, hif_ptr)) {
+#ifdef FX_HOT_RESUME
+        pin_drop(raw);
+#endif
         if (ops->free_persist) ops->free_persist(ops->ctx, raw);
         memset(block, 0, sizeof(*block));
     }
     return FX_OK;
 }
+
+#ifdef FX_HOT_RESUME
+/* Power-off: point both slots back at the stock tables without the plugin,
+ * whose thread has already stopped. The block itself stays allocated. */
+void fx_z63_font_detach(FxZ63PortState *port)
+{
+    z63_assets_backend_t *b = fx_z63_assets_backend(port);
+    if (!b) return;
+    const struct z63_font_ops *ops = &b->font;
+    for (uint32_t i = 0u; i < FONT_BLOCKS; ++i) {
+        const FontBlock *block = &blocks[i];
+        if (!block->used) continue;
+        if (*ops->sizes_slot == (uint64_t)(uintptr_t)&block->blk->ram_sizes[0])
+            *ops->sizes_slot = ops->stock_sizes_va;
+        atomic_thread_fence(memory_order_seq_cst);
+        if (*ops->ptrs_slot == (uint64_t)(uintptr_t)&block->blk->ram_ptrs[0])
+            *ops->ptrs_slot = ops->stock_ptrs_va;
+        atomic_thread_fence(memory_order_seq_cst);
+    }
+    atomic_store_explicit(&port->font_active, 0u, memory_order_release);
+}
+#endif
 
 static FxResult font_file_open(FxZ63PortState *port, const FxServiceRequest *q)
 {

@@ -12,6 +12,9 @@
 #include "boot_package_cache.h"
 #include "save_diag.h"
 #include "fenestra_z63_sdk.h"
+#ifdef FX_HOT_RESUME
+#include "hot_resume.h"
+#endif
 
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
@@ -44,6 +47,17 @@ __attribute__((weak)) void fx_z63_debug_orphan_poll(FxZ63PortState *);
 static void write_boot_files(FxZ63PortState *state) {
     uint32_t pending = atomic_load_explicit(&state->boot_files_pending, memory_order_acquire);
     if (!pending) return;
+#ifdef FX_HOT_RESUME
+    /* A resumed session only refreshes BOOTREC (one result line) and a pending
+     * gate save; the cold-boot timing and DIAG files stay as they are. */
+    FxHotInfo hot;
+    fx_hot_resume_info(&hot);
+    if (hot.count && (pending & 5u)) {
+        atomic_fetch_and_explicit(&state->boot_files_pending, ~5u, memory_order_acq_rel);
+        pending &= ~5u;
+        if (!pending) return;
+    }
+#endif
     /* Owner decision: defer all diagnostic writes until all plugins finish. */
     FxZ63StartupDiag sd_gate;
     fx_z63_startup_diag(&sd_gate);
@@ -463,6 +477,11 @@ int fx_z63_startup_wait_settings_idle(uint32_t max_ms) {
 
 static void settings_worker(void *context) {
     FxZ63PortState *state = context;
+#ifdef FX_HOT_RESUME
+    /* Created early in the attach: idle until the attach has finished. */
+    while (atomic_load_explicit(&state->settings, memory_order_acquire) == FX_Z63_SETTINGS_STARTING)
+        if (fx_card_boot_wait_ms(0, 33u) != FX_OK) break;
+#endif
     for (;;) {
         uint32_t command = atomic_load_explicit(&state->settings, memory_order_acquire);
         if (command & FX_Z63_SETTINGS_STOP) break;
@@ -492,6 +511,58 @@ static void settings_worker(void *context) {
     atomic_store_explicit(&s_settings_running, 0u, memory_order_release);
 }
 
+#ifdef FX_HOT_RESUME
+void fx_z63_startup_adopt_settings(void) {
+    atomic_store_explicit(&s_settings_running, 1u, memory_order_release);
+}
+
+void fx_z63_startup_settings_ended(void) {
+    atomic_store_explicit(&s_settings_running, 0u, memory_order_release);
+}
+
+/* One thread for the life of the Port: the settings worker of each session,
+ * and between sessions the watcher that brings the next one up. */
+static void settings_thread(void *context) {
+    FxZ63PortState *state = context;
+    do {
+        if (state) settings_worker(state);
+        else fx_z63_startup_settings_ended();
+    } while (fx_hot_resume_wait() && ((state = fx_z63_port_state()), 1));
+}
+
+void fx_z63_startup_watch_start(FxZ63PortState *state) {
+    /* The reinstall runs on this thread, so it needs the Loader worker's stack. */
+    enum { SETTINGS_STACK = 32768u };
+    uint32_t empty = 0u;
+    (void)atomic_compare_exchange_strong(&state->settings, &empty, FX_Z63_SETTINGS_STARTING);
+    if (atomic_load_explicit(&s_settings_running, memory_order_acquire)) return;
+    void *allocation = fx_card_boot_allocate(0, SETTINGS_STACK + 15u);
+    if (allocation) {
+        FxZ63TaskScope task = {0};
+        FxResult created = fx_z63_task_create(&task, settings_thread, state,
+            (void *)(((uintptr_t)allocation + 15u) & ~(uintptr_t)15u),
+            SETTINGS_STACK, 33u, 1u, UINT32_MAX);
+        if (created != FX_OK) fx_card_boot_release(0, allocation);
+        else {
+            fx_hot_heap_forget(allocation); /* the thread keeps it for good */
+            fx_z63_startup_adopt_settings();
+            if (fx_z63_task_resume(&task) == FX_OK) return;
+            fx_z63_startup_settings_ended();
+        }
+    }
+    atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_release);
+}
+
+void fx_z63_startup_settings_start(FxZ63PortState *state) {
+    const uint32_t status = atomic_load_explicit(&state->journal_status, memory_order_acquire);
+    uint32_t starting = FX_Z63_SETTINGS_STARTING;
+    if ((settings_command_allowed(status, FX_Z63_SETTINGS_TOGGLE) ||
+         settings_command_allowed(status, FX_Z63_SETTINGS_RESET)) && ready())
+        (void)atomic_compare_exchange_strong(&state->settings, &starting, FX_Z63_SETTINGS_IDLE);
+    else
+        atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_release);
+}
+#else
 void fx_z63_startup_settings_start(FxZ63PortState *state) {
     enum { SETTINGS_STACK = 16384u };
     uint32_t status = atomic_load_explicit(&state->journal_status, memory_order_acquire);
@@ -519,6 +590,7 @@ void fx_z63_startup_settings_start(FxZ63PortState *state) {
     }
     atomic_fetch_or_explicit(&state->settings, FX_Z63_SETTINGS_STOP, memory_order_release);
 }
+#endif
 
 FxResult fx_z63_startup_settings_request(FxZ63PortState *state, uint32_t command) {
     if (!state || (command != FX_Z63_SETTINGS_TOGGLE && command != FX_Z63_SETTINGS_RESET) ||
@@ -618,6 +690,22 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
         pos = bootrec_u32(out, pos, cap, sd.failed_count);
         pos = bootrec_str(out, pos, cap, " timed_out=");
         pos = bootrec_u32(out, pos, cap, sd.timed_out);
+#ifdef FX_HOT_RESUME
+        /* Times resumed since the cold start : ms until ready : plugins in :
+         * reason (1 = resumed). */
+        FxHotInfo hot;
+        fx_hot_resume_info(&hot);
+        if (hot.count) {
+            pos = bootrec_str(out, pos, cap, "\r\nhot_resume=");
+            pos = bootrec_u32(out, pos, cap, hot.count);
+            pos = bootrec_str(out, pos, cap, ":");
+            pos = bootrec_u32(out, pos, cap, state->boot_app_ready_ms - hot.began_ms);
+            pos = bootrec_str(out, pos, cap, ":");
+            pos = bootrec_u32(out, pos, cap, sd.entered_count);
+            pos = bootrec_str(out, pos, cap, ":");
+            pos = bootrec_u32(out, pos, cap, hot.reason);
+        }
+#endif
     }
     pos = bootrec_str(out, pos, cap, "\r\nworkers=");
     const uint32_t count = atomic_load_explicit(&state->worker_count, memory_order_acquire);

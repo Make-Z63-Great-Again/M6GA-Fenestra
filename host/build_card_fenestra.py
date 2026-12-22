@@ -247,7 +247,7 @@ def compile_pie_sources(out, name, sources, *, defines=(), include_dirs=(), time
     return inputs
 
 
-def link_pie(out, name, objects, entry, *, flags=(), tail_rx='', timeout=180):
+def link_pie(out, name, objects, entry, *, flags=(), tail_rx='', bss_head='', timeout=180):
     script = out / f'{name}.ld'
     script.write_text(f'''ENTRY({entry})
 SECTIONS {{
@@ -261,7 +261,7 @@ SECTIONS {{
   .data : {{ *(.data*) }}
   . = ALIGN(4);
   __fx_pie_rw_file_end = .;
-  .bss : {{ *(.bss*) *(COMMON) }}
+  .bss : {{ {bss_head}*(.bss*) *(COMMON) }}
   __fx_pie_mem_end = .;
   .dynamic : {{ *(.dynamic) }}
   .rela.dyn : {{ *(.rela.dyn) *(.rela.*) }}

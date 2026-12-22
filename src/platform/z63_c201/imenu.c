@@ -157,6 +157,23 @@ uint64_t fx_z63_imenu_strip(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     return fx_z63_im_stock_strip(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
+#ifdef FX_HOT_RESUME
+/* Power-off: an open strip must not keep arrays that live in the Port state. */
+void fx_z63_imenu_detach(FxZ63PortState *port) {
+    if (!port) return;
+    const uint64_t icons = im_ld64(IM_STRIP_REC + 0x18u);
+    const uint64_t high = (uint64_t)(uintptr_t)port->item51.imenu_icons_high;
+    const uint64_t normal = (uint64_t)(uintptr_t)port->item51.imenu_icons_normal;
+    if (icons == high || icons == normal) {
+        im_st32(IM_STRIP_REC, FX_Z63_IMENU_STOCK);
+        if (im_ld32(IM_STRIP_REC + 8u) >= FX_Z63_IMENU_STOCK) im_st32(IM_STRIP_REC + 8u, 0u);
+        im_st64(IM_STRIP_REC + 0x18u, icons == high ? IM_STOCK_ICONS_HIGH : IM_STOCK_ICONS_NORMAL);
+    }
+    if (im_ld64(IM_LABEL_LIST) == (uint64_t)(uintptr_t)port->item51.imenu_labels)
+        im_st64(IM_LABEL_LIST, IM_STOCK_LABELS);
+}
+#endif
+
 uint64_t fx_z63_imenu_labels(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     FxZ63PortState *port = fx_z63_port_state();

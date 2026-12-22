@@ -679,6 +679,15 @@ void fx_z63_startup_activate(FxZ63PortState *state) {
     s_startup_diag.finished = 1u;
 }
 
+#ifdef FX_HOT_RESUME
+/* A power-off that hit a reinstall can time out on the reinstalling thread.
+ * That thread then repeats the stop itself, when nothing is running any more. */
+void fx_z63_startup_stop_again(FxZ63PortState *state) {
+    if (state) atomic_store_explicit(&state->cleanup_claimed, 0u, memory_order_release);
+    atomic_store_explicit(&s_stop_status, 0u, memory_order_release);
+}
+#endif
+
 void fx_z63_startup_stop(FxZ63PortState *state) {
     if(!state)return;
     atomic_fetch_or_explicit(&state->settings,FX_Z63_SETTINGS_STOP,memory_order_acq_rel);
