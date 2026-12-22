@@ -94,7 +94,14 @@ def main():
     locator = commands.add_parser('locate-profile', help='auto-locate EXPEED 7 firmware bindings and layout by structural signatures')
     locator.add_argument('--firmware', type=Path, required=True)
     locator.add_argument('--compare-target', choices=targets)
+    locator.add_argument('--partial', action='store_true', help='report each part on its own, with the reason when one is not found')
     locator.add_argument('--output', type=Path)
+
+    carry = commands.add_parser('locate-contacts', help='carry the firmware addresses of a built Port to another firmware image')
+    carry.add_argument('--reference', type=Path, required=True, help='MAIN image the Port was built for')
+    carry.add_argument('--port-build', type=Path, required=True, help='card-port output folder for that image')
+    carry.add_argument('--firmware', type=Path, required=True, help='MAIN image to search')
+    carry.add_argument('--output', type=Path, required=True, help='JSON report; a .md table is written beside it')
 
     manifest_cmd = commands.add_parser('manifest', help='resolve module manifests, dependencies, conflicts, and multi-target identities for a card')
     manifest_cmd.add_argument('inputs', nargs='+', type=Path, help='manifest JSON file(s) or directory containing *.manifest.json')
@@ -180,16 +187,20 @@ def main():
         print(json.dumps(parse_nor(args.file.resolve(strict=True).read_bytes()), indent=2))
         return
     if args.command == 'locate-profile':
-        from file_io import atomic_new
-        from locate_profile import _hex_json, compare_against_target, locate_profile, normalize_locate_firmware
-        raw = normalize_locate_firmware(args.firmware.resolve(strict=True).read_bytes(), args.compare_target)
-        located = locate_profile(raw)
+        from locate_profile import main as locate_main
+        options = ['--firmware', str(args.firmware)]
         if args.compare_target:
-            located['comparison'] = compare_against_target(located, args.compare_target)
-        rendered = json.dumps(_hex_json(located), indent=2)
+            options += ['--compare-target', args.compare_target]
+        if args.partial:
+            options.append('--partial')
         if args.output:
-            atomic_new(args.output, (rendered + '\n').encode('utf-8'))
-        print(rendered)
+            options += ['--output', str(args.output)]
+        locate_main(options)
+        return
+    if args.command == 'locate-contacts':
+        from locate_contacts import main as contacts_main
+        contacts_main(['--reference', str(args.reference), '--port-build', str(args.port_build),
+                       '--firmware', str(args.firmware), '--output', str(args.output)])
         return
     if args.command == 'nor-module':
         import hashlib
