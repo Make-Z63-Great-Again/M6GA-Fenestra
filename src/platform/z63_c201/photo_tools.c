@@ -4,6 +4,7 @@
 #include "item51.h"
 #include "port.h"
 #include "route_site.h"
+#include "r3d_ne.h"
 
 extern uint32_t fx_z63_photo_setting_get(uint32_t);
 extern uint32_t fx_z63_photo_setting_set(uint32_t, uint32_t);
@@ -25,9 +26,8 @@ extern uint32_t fx_z63_photo_setting_set(uint32_t, uint32_t);
 extern void fx_z63_photo_exposure_gate(void);
 static int photo_preimage_ok(void) {
     const volatile uint32_t *get = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x403ffcd0);
-    const volatile uint32_t *set = (const volatile uint32_t *)(uintptr_t)UINT64_C(0x403ffcd4);
     if (*get != PHOTO_MENU_PREIMAGE_GET_WORD ||
-        !fx_z63_route_site_ok(set, PHOTO_MENU_PREIMAGE_SET_WORD,
+        !fx_z63_route_site_ok((const volatile uint32_t *)(uintptr_t)UINT64_C(0x403ffcd4), PHOTO_MENU_PREIMAGE_SET_WORD,
                               (uintptr_t)fx_z63_photo_exposure_gate) ||
         *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x410df0bc) != PHOTO_LEAF_GET_WORD ||
         *(const volatile uint32_t *)(uintptr_t)UINT64_C(0x410df3d0) != PHOTO_LEAF_SET_WORD ||
@@ -149,7 +149,8 @@ static int photo_sdr_preimage_ok(void) {
         PHOTO_SDR_READ_WORD(0x40e818f8) == PHOTO_SDR_WORD_PLAN_MODE &&
         PHOTO_SDR_READ_WORD(0x40e818fc) == PHOTO_SDR_WORD_PLAN_CMP &&
         PHOTO_SDR_READ_WORD(0x40e81900) == PHOTO_SDR_WORD_PLAN_CSET &&
-        PHOTO_SDR_READ_WORD(0x408bc518) == PHOTO_SDR_WORD_NAMING_RANGE &&
+        /* R3D NE also patches this one; its stub keeps the stock file types. */
+        fx_z63_r3d_ne_site_intact(UINT64_C(0x408bc518), PHOTO_SDR_WORD_NAMING_RANGE) &&
         PHOTO_SDR_READ_WORD(0x408bc558) == PHOTO_SDR_WORD_NAMING_HIF &&
         PHOTO_SDR_READ_WORD(0x40e91e44) == PHOTO_SDR_WORD_CONTAINER_DISPATCH &&
         PHOTO_SDR_READ_WORD(0x442763d0) == PHOTO_SDR_WORD_HIF_SUFFIX &&

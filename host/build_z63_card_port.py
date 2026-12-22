@@ -57,6 +57,7 @@ import z63_c24_preimages as c24_preimages_mod
 import z63_dehaze_preimages as dehaze_preimages_mod
 import z63_fn3_layout
 import z63_hook_manifest as hook_manifest
+import z63_route_site_checks as route_site_checks
 
 
 MENU_ROUTES = (
@@ -1379,6 +1380,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         '.global fx_card_port_routes', 'fx_card_port_routes:',
         *route_rows, '',
     )), encoding='ascii')
+    route_site_checks.validate(ROOT / 'src' / 'platform' / 'z63_c201', [row[0] for row in routes] + list(R3D_NE_SITES))
     (out/'card_port_routes.h').write_text(
         f'extern const FxPortRoute fx_card_port_routes[{len(routes)}];\n', encoding='ascii')
     no_alias = ('FX_Z63_NO_CODE_ALIAS=1',) if os.environ.get('FX_Z63_NO_CODE_ALIAS') else ()

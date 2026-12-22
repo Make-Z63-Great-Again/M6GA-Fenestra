@@ -22,6 +22,11 @@ enum {
     FX_Z63_R3D_ARMED = 2,    /* 26 target words and the expected cave image */
 };
 
+/* 1 when the word at `va` is `stock`, or is exactly the word this feature
+ * writes over `stock` with its stub in place. For services that check code R3D
+ * NE also patches: its stubs run the stock instruction for every stock value. */
+int fx_z63_r3d_ne_site_intact(uint64_t va, uint32_t stock);
+
 /* Live probe used by the Port attach diagnostics (read-only). */
 int fx_z63_r3d_ne_state(void);
 

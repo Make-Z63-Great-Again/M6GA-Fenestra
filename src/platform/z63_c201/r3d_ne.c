@@ -282,6 +282,21 @@ int fx_z63_r3d_ne_state(void) {
     return fx_z63_r3d_ne_detect(&io);
 }
 
+int fx_z63_r3d_ne_site_intact(uint64_t va, uint32_t stock) {
+    z63_mem_io_t io;
+    (void)fx_z63_r3d_ne_io(&io);
+    if (!io.read32) return 0;
+    const uint32_t word = io.read32(io.ctx, va);
+    if (word == stock) return 1;
+    z63_a64_word_slot_t slots[Z63_R3D_SLOTS];
+    fill_slots(slots);
+    for (uint32_t i = 0u; i < Z63_R3D_SLOTS; ++i)
+        if (slots[i].va == va)
+            return slots[i].stock == stock && slots[i].target == word &&
+                   !cave_all_zero(&io);
+    return 0;
+}
+
 static int cave_writable(const z63_mem_io_t *io) {
     if (!io->writable) return 1;
     return io->writable(io->ctx, R3D_CAVE_BASE, Z63_R3D_CAVE_BYTES);

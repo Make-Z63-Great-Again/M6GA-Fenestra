@@ -86,6 +86,7 @@ static int fx_diag_armed;
 static struct {
     uintptr_t alias_base;
     uintptr_t ctrl_alias;
+    uintptr_t veneer_base;      /* 0: routes branch straight to their gates */
     uintptr_t page_va[ROUTE_COUNT];
     uint16_t route_page[ROUTE_COUNT];
     uint16_t mapped;
@@ -555,6 +556,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 
     if (result == FX_OK && committing) {
         k_undo.alias_base = route_aliases_base;
+        k_undo.veneer_base = use_veneers ? veneer_base : 0u;
         k_undo.mapped = (uint16_t)mapped;
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
 #ifndef FX_PORT_INSTALL_TEST
@@ -573,6 +575,30 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     if (committing)
         gate_finish_commit(ctrl_alias, finish_bits);
     return result;
+}
+
+/* 1 when the instruction at `site` is `stock`, or is exactly the branch this
+ * Port's own route table wrote over `stock` in the current install. Runtime
+ * checks of firmware code use this instead of comparing with the stock word:
+ * a site the Port patches itself would otherwise refuse the Port's own services.
+ * Anything else (another patch, an unknown firmware) still answers 0. */
+int fx_card_port_site_intact(uintptr_t site, uint32_t stock) {
+    const uint32_t word = *(const volatile uint32_t *)FX_ROUTE_SITE_PTR(site);
+    if (word == stock) return 1;
+    if (!k_undo.armed) return 0;
+    for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+        const FxPortRoute *route = &fx_card_port_routes[i];
+        if (route->site != site) continue;
+        /* Ours only when this install put it there, over the word the caller
+         * expects, and it still is exactly the branch that was written. */
+        if (!k_undo.route_installed[i] || route->before != stock) return 0;
+        const uintptr_t to = k_undo.veneer_base ? k_undo.veneer_base + i * FX_VENEER_BYTES
+                                                : (uintptr_t)route->gate;
+        const int64_t delta = (int64_t)to - (int64_t)site;
+        return word == ((route->link ? UINT32_C(0x94000000) : UINT32_C(0x14000000)) |
+                        ((uint32_t)(delta / 4) & UINT32_C(0x3ffffff)));
+    }
+    return 0;
 }
 
 void fx_card_port_quiesce(void) {

@@ -813,13 +813,21 @@ static int find_attach_spec(uint32_t page_id) {
 }
 
 static uint32_t attached_row_select(void *context) {
-    (void)context;
     FxZ63Menu *state = menu_state();
-    if (!state || !state->owner || state->active_attach_idx >= ATTACH_SPEC_COUNT)
-        return 0u;
+    if (!state || !state->owner) return 0u;
+    /* The event record starts with the page the camera has open. Its cursor is
+     * the real one; our template's never moves and the page resolved last need
+     * not be the page on screen. */
+    const FxNativePage *live = context ? *(const FxNativePage *const *)context : 0;
+    for (uint32_t i = 0u; live && i < ATTACH_SPEC_COUNT; ++i)
+        if (state->attached_pages[i] &&
+            live->descriptor == (uintptr_t)&state->attached_pages[i]->descriptor)
+            state->active_attach_idx = i;
+    if (state->active_attach_idx >= ATTACH_SPEC_COUNT) return 0u;
     FxZ63AttachedPage *ap = state->attached_pages[state->active_attach_idx];
     if (!ap) return 0u;
-    uint32_t idx = fx_native_page_row_index(&ap->page);
+    if (!live || live->descriptor != (uintptr_t)&ap->descriptor) live = &ap->page;
+    uint32_t idx = fx_native_page_row_index(live);
     if (idx >= ap->descriptor.count) return 0u;
     uint32_t row_id = ap->rows[idx].word[6];
     FxZ63Menu2Slot *slot = 0;
@@ -895,7 +903,10 @@ static FxNativePage *resolve_attached_page(FxZ63Menu *state, uint32_t spec_idx) 
         for (uint32_t i = 0u; i < count; ++i) {
             FxZ63Menu2Text ids = {0};
             z63_menu2_text_ids(slots[i], &ids);
-            uint32_t row_id = 0x7f00u + (spec_idx << 3) + i;
+            /* A replaced row keeps its stock id: the page's own enter callback
+             * looks the current value's row up by id and faults without it. */
+            uint32_t row_id = sp->replace ? srows[sp->op_index].word[6]
+                                          : 0x7f00u + (spec_idx << 3) + i;
             uint64_t next = sp->page_id;
             if (slots[i]->control == FX_Z63_MENU2_CONTROL_SUBPAGE)
                 next = MENU2_OWN_PAGE;
