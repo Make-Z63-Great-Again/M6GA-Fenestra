@@ -86,7 +86,9 @@ PUBLIC_SDK_HEADERS=(
     'include/fenestra_nraw_service.h',
     'include/fenestra_prores_service.h',
     'include/fenestra_record_service.h',
+    'include/fenestra_opengate_service.h',
     'include/fenestra_z63_sdk.h',
+    'include/port_power_status.h',
     'include/fenestra_z63_raw_quality.h',
 )
 
