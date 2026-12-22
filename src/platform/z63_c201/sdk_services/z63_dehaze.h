@@ -24,7 +24,6 @@ void z63_svc_dehaze_report(const FxZ63DehazeReport *);
 uint32_t z63_svc_dehaze_take_toggle(void);
 int fx_z63_dehaze_request_toggle(void);
 uint32_t fx_z63_dehaze_strength(void);
-const char *fx_z63_dehaze_route(void);
 void fx_z63_dehaze_diag(int *preimage,int *provider,int *error,
                         uint32_t *strength,const char **route);
 void fx_z63_dehaze_reset(void);
