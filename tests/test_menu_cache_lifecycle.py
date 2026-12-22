@@ -85,7 +85,58 @@ static void make_entry(FxBootMenuCacheEntry *e, const char *mod, const char *fid
     put_u16(e->title_en, title);
 }
 
+/* A caller may pass one entry just to ask "are there rows"; the list must keep
+ * the first rows by order and never touch the entry behind the capacity. */
+static void test_short_lists(void) {
+    static FxZ63Menu2Slot fence;
+    memset(&g_port, 0, sizeof(g_port));
+    atomic_store(&g_port.fenestra_master_on, 1u);
+    for (uint32_t i = 0u; i < 5u; ++i) {
+        FxZ63Menu2Slot *slot = &g_port.menu2.slots[i];
+        slot->in_use = slot->visible = slot->enabled = 1u;
+        slot->owner = 4u;
+        slot->place = FX_Z63_MENU_PLACE_OWN_PAGE;
+        slot->order = 50 - (int32_t)i * 10;
+    }
+    fence.order = 1000;
+    FxZ63Menu2Slot *out[3] = {&fence, &fence, &fence};
+    assert(z63_menu2_own_page(&g_port, 4u, out, 1u) == 1u);
+    assert(out[0] == &g_port.menu2.slots[4] && out[1] == &fence);
+    assert(z63_menu2_own_page(&g_port, 4u, out, 2u) == 2u);
+    assert(out[0] == &g_port.menu2.slots[4] && out[1] == &g_port.menu2.slots[3] &&
+           out[2] == &fence);
+    /* Entries behind the capacity may be anything, also no pointer at all. */
+    out[1] = (FxZ63Menu2Slot *)(uintptr_t)0x1000u;
+    assert(z63_menu2_own_page(&g_port, 4u, out, 1u) == 1u);
+    for (uint32_t i = 0u; i < 5u; ++i)
+        g_port.menu2.slots[i].place = FX_Z63_MENU_PLACE_CAT_PHOTO;
+    assert(z63_menu2_category(&g_port, FX_Z63_MENU_PLACE_CAT_PHOTO, out, 1u) == 1u);
+    assert(out[0] == &g_port.menu2.slots[4]);
+}
+
+/* The rows a plugin adds to the image area page exclude each other. */
+static void test_photo_area_rows_are_exclusive(void) {
+    memset(&g_port, 0, sizeof(g_port));
+    atomic_store(&g_port.fenestra_master_on, 1u);
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        FxZ63Menu2Slot *slot = &g_port.menu2.slots[i];
+        slot->in_use = slot->visible = slot->enabled = 1u;
+        slot->owner = 4u;
+        slot->control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        slot->place = i < 2u ? FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA
+                             : FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE;
+    }
+    FxZ63Menu2Slot *a = &g_port.menu2.slots[0], *b = &g_port.menu2.slots[1];
+    g_port.menu2.slots[2].value = 1u;
+    assert(z63_menu2_select(a) == 1u && a->value == 1u && b->value == 0u);
+    assert(z63_menu2_select(b) == 1u && a->value == 0u && b->value == 1u);
+    assert(z63_menu2_select(b) == 1u && a->value == 0u && b->value == 0u);
+    assert(g_port.menu2.slots[2].value == 1u);
+}
+
 int main(void) {
+    test_short_lists();
+    test_photo_area_rows_are_exclusive();
     memset(&g_port, 0, sizeof(g_port));
     atomic_store(&g_port.fenestra_master_on, 1u);
 

@@ -653,6 +653,23 @@ static int slot_visible(const FxZ63PortState *port, const FxZ63Menu2Slot *slot)
     return atomic_load_explicit(&port->fenestra_master_on, memory_order_acquire) != 0u;
 }
 
+/* Insert by order into out[cap], keeping the first `cap` rows. Callers may pass
+ * a single entry just to ask "is there any row", so never look past it. */
+static uint32_t insert_by_order(FxZ63Menu2Slot **out, uint32_t count, uint32_t cap,
+                                FxZ63Menu2Slot *slot)
+{
+    uint32_t at = count;
+    while (at > 0u && out[at - 1u]->order > slot->order)
+        --at;
+    if (at >= cap)
+        return count;
+    uint32_t last = count < cap ? count : cap - 1u;
+    for (uint32_t k = last; k > at; --k)
+        out[k] = out[k - 1u];
+    out[at] = slot;
+    return count < cap ? count + 1u : count;
+}
+
 static uint32_t collect(FxZ63PortState *port, uint32_t place_min, uint32_t place_max,
                         FxZ63Menu2Slot **out, uint32_t cap)
 {
@@ -661,17 +678,9 @@ static uint32_t collect(FxZ63PortState *port, uint32_t place_min, uint32_t place
         FxZ63Menu2Slot *slot = &port->menu2.slots[i];
         if (!slot_visible(port, slot) || slot->place < place_min || slot->place > place_max)
             continue;
-        uint32_t at = count;
-        while (at > 0u && out[at - 1u]->order > slot->order)
-            --at;
-        if (count < cap) {
-            for (uint32_t k = count; k > at; --k)
-                out[k] = out[k - 1u];
-            out[at] = slot;
-        }
-        ++count;
+        count = insert_by_order(out, count, cap, slot);
     }
-    return count > cap ? cap : count;
+    return count;
 }
 
 uint32_t z63_menu2_category(FxZ63PortState *port, uint32_t category,
@@ -725,17 +734,9 @@ uint32_t z63_menu2_own_page(FxZ63PortState *port, uint32_t owner, FxZ63Menu2Slot
         if (!slot_visible(port, slot) || slot->owner != owner ||
             slot->place != FX_Z63_MENU_PLACE_OWN_PAGE)
             continue;
-        uint32_t at = count;
-        while (at > 0u && out[at - 1u]->order > slot->order)
-            --at;
-        if (count < cap) {
-            for (uint32_t k = count; k > at; --k)
-                out[k] = out[k - 1u];
-            out[at] = slot;
-        }
-        ++count;
+        count = insert_by_order(out, count, cap, slot);
     }
-    return count > cap ? cap : count;
+    return count;
 }
 
 /* Compose "<title>" or "<title>: <value>" into a Port-owned per-slot buffer. */
@@ -915,6 +916,18 @@ uint32_t z63_menu2_select(void *context)
     if (slot->control == FX_Z63_MENU2_CONTROL_TOGGLE ||
         slot->control == FX_Z63_MENU2_CONTROL_CHOICE) {
         slot->value = value;
+        /* The image area page picks one frame: turning a row on turns the
+         * plugin's other rows there off before the page is drawn again. */
+        if (slot->control == FX_Z63_MENU2_CONTROL_TOGGLE && value &&
+            slot->place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA) {
+            for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+                FxZ63Menu2Slot *other = &port->menu2.slots[i];
+                if (other != slot && other->in_use &&
+                    other->owner == slot->owner && other->place == slot->place &&
+                    other->control == FX_Z63_MENU2_CONTROL_TOGGLE)
+                    other->value = 0u;
+            }
+        }
     } else if (slot->control == FX_Z63_MENU2_CONTROL_RADIO &&
                slot->place == FX_Z63_MENU_PLACE_OWN_PAGE) {
         for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {

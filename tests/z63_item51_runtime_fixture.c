@@ -2578,6 +2578,23 @@ int main(void)
         for (uint32_t j = 0u; j < MOCK_CAVE_SIZE; j++)
             assert(mock_cave[i][j] == 0u);
 
+    /* Still-photo Log saved as on with no LUT selected cannot run at boot. It
+     * stays off, and the file must keep the choice for the menu. */
+    make_cfg_record(g_cfg_buf, "", FX_Z63_LUT3D_STRENGTH_25,
+                    FX_Z63_LUT3D_ROUTE_DUAL);
+    g_cfg_buf[16] = 8u;
+    {
+        uint32_t crc = test_crc32(g_cfg_buf, digest_off + 32u);
+        for (uint32_t i = 0u; i < 4u; i++)
+            g_cfg_buf[digest_off + 32u + i] = (uint8_t)(crc >> (8u * i));
+    }
+    g_cfg_len = FX_Z63_LUT3D_CFG_BYTES;
+    g_cfg_present = 1u;
+    uint32_t photo_writes = g_cfg_writes;
+    assert(fx_z63_lut3d_config_boot(&host_port) == 0);
+    assert(fx_z63_item51_lut3d_photo_log(&host_port, &value) == 1 && value == 0u);
+    assert(g_cfg_writes == photo_writes && g_cfg_buf[16] == 8u);
+
     /* A transient directory error fails closed at runtime without erasing
      * the persisted filename that a later boot can retry. */
     reset_mock_log();

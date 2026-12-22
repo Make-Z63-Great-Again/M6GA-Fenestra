@@ -543,12 +543,12 @@ int fx_z63_lut3d_config_boot(FxZ63PortState *port)
     }
     if (rc != 0)
         return lut_cfg_fail_closed(port);
+    /* The saved choice cannot always run at boot, e.g. with no LUT selected.
+     * It stays off then, but the file keeps it: the menu owns LUT.CFG. */
     if (((rec.reserved >> 3) & 1u) != 0u &&
-        fx_z63_lut3d_apply_photo_log(port, 1u) != 0) {
+        fx_z63_lut3d_apply_photo_log(port, 1u) != 0)
         atomic_store_explicit(&port->item51.lut3d_photo_log, 0u,
                               memory_order_release);
-        (void)fx_z63_lut3d_config_save(port);
-    }
     return 0;
 }
 

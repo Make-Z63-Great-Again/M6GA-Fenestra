@@ -129,12 +129,16 @@ static inline int cfg_store_locked(const char *path, const void *data, uint32_t 
     }
     diag->step = 9u;
     rc = fx_z63_journal_native_remove(path);
-    /* First save has no old record. Only tolerate Nikon's missing-file
-     * status here. Write, readback, close and rename errors stay fatal. */
+    /* The very first save has no old file: Nikon answers "missing". For any
+     * other status stop only if the old file is still there. */
     if (rc != 0u && rc != UINT32_C(0x80000010)) {
-        diag->rc = rc;
-        (void)fx_z63_journal_native_remove(temp);
-        return -1;
+        fd = fx_card_boot_open(0, path, FX_TEXT_READ);
+        if (fd >= 0) {
+            (void)fx_card_boot_close(0, fd);
+            diag->rc = rc;
+            (void)fx_z63_journal_native_remove(temp);
+            return -1;
+        }
     }
     diag->step = 10u;
     rc = fx_z63_pixel_card_rename(temp, path);

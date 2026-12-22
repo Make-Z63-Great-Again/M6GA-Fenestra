@@ -15,6 +15,16 @@ otherwise the arm fails closed and the switch rolls back to off. Enabling a
 healthy Route B build sets strength low and reports the stock Picture Control
 route; real-camera output comparison remains mandatory before acceptance.
 
+## Checked against the stock program (2026-12-22): do not wire this route
+
+`0x05000590` is Active D-Lighting, not Picture Control (`0x07000f12`). The
+stock reader at `0x40606B78` turns the value into text through the byte table
+at `0x42BD7C58`: 0 = `HIGH`, 1 = `NORM`, 2 = `LOW`, 3 = `OFF`. The levels
+1/2/3 used here for low/medium/high therefore mean normal/low/off, so "high"
+switches Active D-Lighting off. The camera menu already offers this setting,
+and it is not haze removal. The plugin entry stays a placeholder until there is
+a real algorithm.
+
 ## Why the ZR Haze kernel is not ported
 
 The ZR 2.00 / Zf 3.01 Haze chain runs on the CEVA-XM6 image DSP. Porting it to

@@ -611,7 +611,10 @@ static void video_pick(FxNativePage **nav) {
         FxZ63Menu2Slot *own_rows[1];
         if (z63_menu2_own_page(s->owner, tslot->owner, own_rows, 1u) > 0u) {
             s->owner->menu2.own_page_owner = tslot->owner;
+            FxZ63Menu2Text ids = {0};
+            z63_menu2_text_ids(tslot, &ids);
             s->decl_own_parent = VIDEO_TONE;
+            s->decl_own_title = ids.title;
         }
 #if defined(__aarch64__)
         uint32_t start_gen = 0u;
@@ -631,7 +634,10 @@ static void video_pick(FxNativePage **nav) {
         FxZ63Menu2Slot *own_rows[1];
         if (tone == 2u && z63_menu2_own_page(s->owner, tslot->owner, own_rows, 1u) > 0u) {
             s->owner->menu2.own_page_owner = tslot->owner;
+            FxZ63Menu2Text ids = {0};
+            z63_menu2_text_ids(tslot, &ids);
             s->decl_own_parent = VIDEO_TONE;
+            s->decl_own_title = ids.title;
         }
         if (tone == 2u) {
 #if defined(__aarch64__)
@@ -1290,6 +1296,7 @@ static int build_own_page(FxZ63Menu *state, uint32_t owner, uint32_t page_id,
     for (uint32_t i = 0u; i < count; ++i)
         sig = (sig * UINT64_C(1099511628211)) ^ (uint64_t)(state->decl_own[i]->text_slot + 1u) ^
               ((uint64_t)state->decl_own[i]->control << 8);
+    sig = (sig * UINT64_C(1099511628211)) ^ title_text;
     /* Avoid rebuilding (and resetting cursor) when nothing structurally changed. */
     if (state->decl_own_owner == owner && state->decl_own_page_id == page_id &&
         state->decl_own_sig == sig && state->own_page_menu.page.identity != 0u) {
