@@ -1,7 +1,7 @@
 /* A look is one block of the camera's heap with copies of the tables that hold the module's replacements; COMMIT points
  * the camera's variables at it. After a change the cache of decoded icons is emptied under its own lock, twice: a
  * lookup made just before the change can bring an old icon back once.
- * A look that was replaced is freed when both flushes were done. Changed element lists and fonts are never freed: a
+ * A look that was replaced is freed when both of its flushes were done. Changed element lists and fonts are never freed: a
  * screen may be building from one, and the camera's font cache is never emptied. */
 #include "ui_theme.h"
 #include "fenestra_memory.h"
@@ -30,7 +30,7 @@ enum {
 typedef struct { uint32_t place, screen; uint8_t *records; } Change;
 typedef struct Look {
     struct Look *before;
-    uint32_t key, places, tab, png_bytes, has_colours, has_fonts, planned, used;
+    uint32_t key, places, tab, png_bytes, has_colours, has_fonts, planned, used, flush; /* flush: the one after which nothing draws with it */
     char name[40];
     uint8_t *png, *pixels, *work;
     Change place[PLACES_MAX];
@@ -122,7 +122,13 @@ static void free_all(Look **list)
 static void collect(void)
 {
     free_all(&trash);
-    if (atomic_load(&flush_done) == atomic_load(&flush_wanted)) free_all(&old);
+    const uint32_t done = atomic_load(&flush_done);
+    for (Look **at = &old; *at;) {
+        Look *l = *at;
+        if ((int32_t)(done - l->flush) < 0) { at = &l->before; continue; }
+        *at = l->before;
+        fx_theme_free(l);
+    }
 }
 /* the firmware started again under us: its heap and its variables are new, only the Port's memory is not */
 static void restarted(void)
@@ -156,6 +162,7 @@ static int our_copy(uint32_t screen, uint64_t records)
     return 0;
 }
 static void ask_flush(void) { barrier(); atomic_fetch_add(&flush_wanted, 2u); }
+static void retire(Look *l) { l->flush = atomic_load(&flush_wanted); l->before = old; old = l; }
 static void home_colours(void)
 {
     if (!shown || fx_theme_now(FX_THEME_COLOURS) != here(shown->colour)) return;
@@ -187,7 +194,7 @@ static void revert(void)
     picture_off();
     if (ours(fx_theme_now(FX_THEME_ICONS))) { barrier(); fx_theme_use(FX_THEME_ICONS, fx_theme_stock(FX_THEME_ICONS)); }
     ask_flush();
-    shown->before = old; old = shown; shown = 0;
+    retire(shown); shown = 0;
 }
 
 static int sane_fonts(uint64_t table, uint64_t sizes)
@@ -261,7 +268,7 @@ static FxResult commit(FxServiceReply *a)
     barrier();
     fx_theme_use(FX_THEME_ICONS, here(l->icon));
     ask_flush();
-    if (shown) { shown->before = old; old = shown; }
+    if (shown) retire(shown);
     shown = l;
     a->value[0] = t.left;
     t.look = 0; t.number = 0u;

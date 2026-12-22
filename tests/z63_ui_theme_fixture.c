@@ -366,6 +366,18 @@ static void owner_and_restart(void)
     fx_z63_module_service(FX_Z63_UI_THEME, FX_RESOURCE_DETACH, 0, 7u, 1, 0, 0);
     assert(fx_z63_module_service(FX_Z63_UI_THEME, FX_RESOURCE_ATTACH, 0, 7u, 1, 0, 0) == FX_OK);
     frames(20); stock();
+    /* loaded again and again without a restart: only the last look waits for its flushes, not every one before it */
+    info();
+    const uint32_t idle = blocks;
+    for (uint32_t n = 0u; n < 5u; ++n) {
+        t = begin(40u + n, 0); colour(t, 1, 2); assert(end(t) == FX_OK);
+        assert(blocks <= idle + 2u);
+        frames(5);                                      /* four flushes: two changes */
+        fx_z63_module_service(FX_Z63_UI_THEME, FX_RESOURCE_DETACH, 0, 7u, 1, 0, 0);
+        assert(fx_z63_module_service(FX_Z63_UI_THEME, FX_RESOURCE_ATTACH, 0, 7u, 1, 0, 0) == FX_OK);
+        info(); assert(blocks == idle + 1u);
+    }
+    frames(3); info(); assert(blocks == idle);
     /* the camera started again under the Port: its variables are stock, its heap is empty, one place still has our list */
     t = begin(32, 0); assert(layout(t, 0x43100000u, 4, PLACE(10), PLACE(30), 1) == FX_OK && end(t) == FX_OK);
     *q64(ICON_VAR) = ICONS_AT; *q64(PLACE_RAM(30)) = 0x43100000u;
