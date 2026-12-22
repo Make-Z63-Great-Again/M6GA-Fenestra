@@ -779,6 +779,103 @@ static void test_master_off_and_stop_drain(void)
     assert(detach_service(FX_RESOURCE_DETACH) == FX_OK);
 }
 
+/* The stock file-type page applies a pressed grade on behalf of the lease
+ * holder: no caller-side revision or flags, the user's own format is the
+ * restore snapshot, and every refusal leaves the camera untouched. */
+static void test_menu_apply(void)
+{
+    /* No lease yet: nothing is applied. */
+    assert(fx_z63_prores_menu_apply(&host_port, FX_Z63_PRO_RES_GRADE_422) == FX_STALE);
+    assert(native_type == 2u && host_port.prores_captured == 0u);
+    assert(fx_z63_prores_menu_apply(&host_port, FX_Z63_PRO_RES_GRADE_COUNT) == FX_ARGUMENT);
+
+    assert(attach_service() == FX_OK);
+    /* Attached but no policy published: refused, nothing captured. */
+    assert(fx_z63_prores_menu_apply(&host_port, FX_Z63_PRO_RES_GRADE_422) == FX_STATE);
+    assert(host_port.prores_captured == 0u && native_type == 2u);
+    FxZ63ProResStatus status = get_status();
+    publish_policy(status.revision);
+
+#if !FX_Z63_PRO_RES_WRITER
+    /* Without the writer route no added grade can be honoured: the pick is
+     * refused and nothing is captured (the menu shows the stock page). */
+    assert(fx_z63_prores_menu_apply(&host_port, FX_Z63_PRO_RES_GRADE_422) == FX_CAPABILITY);
+    assert(fx_z63_prores_menu_apply(&host_port, FX_Z63_PRO_RES_GRADE_PROXY) == FX_CAPABILITY);
+    assert(host_port.prores_captured == 0u && native_type == 2u);
+    assert(detach_service(FX_RESOURCE_DETACH) == FX_OK);
+    return;
+#endif
+
+    /* Four grades straight from the menu; the first pick snapshots the
+     * user's H.265 8-bit format (type 2, tone 0), not ProRes. */
+    static const uint32_t order[FX_Z63_PRO_RES_GRADE_COUNT] = {
+        FX_Z63_PRO_RES_GRADE_422, FX_Z63_PRO_RES_GRADE_LT,
+        FX_Z63_PRO_RES_GRADE_PROXY, FX_Z63_PRO_RES_GRADE_HQ,
+    };
+    for (uint32_t i = 0u; i < FX_Z63_PRO_RES_GRADE_COUNT; ++i) {
+        assert(fx_z63_prores_menu_apply(&host_port, order[i]) == FX_OK);
+        status = get_status();
+        assert(status.grade == order[i]);
+        assert(status.file_type == FX_Z63_PRO_RES_TYPE && status.tone <= 2u);
+        assert(status.captured == 1u && status.active == 1u);
+        assert(host_port.prores_saved_type == 2u && host_port.prores_saved_tone == 0u);
+        assert(host_port.prores_grade == order[i] && host_port.prores_pending == 0u);
+        assert(atomic_load_explicit(&host_port.prores_deferred,
+                                    memory_order_acquire) == 0u);
+    }
+    /* The plugin's own service path still agrees afterwards: its next apply
+     * must re-read the revision the menu pick produced. */
+    status = get_status();
+    assert(apply_grade(status.revision - 1u, FX_Z63_PRO_RES_GRADE_LT,
+                       FX_Z63_PRO_RES_APPLY_WRITER_INSTALL, 4u, 0u) == FX_STALE);
+
+    /* A movie in progress refuses the pick and keeps the current grade. */
+    fx_test_z63_movie_state = 1u;
+    assert(fx_z63_prores_menu_apply(&host_port, FX_Z63_PRO_RES_GRADE_PROXY) == FX_BUSY);
+    assert(host_port.prores_grade == FX_Z63_PRO_RES_GRADE_HQ);
+    fx_test_z63_movie_state = 0u;
+
+    /* A tone outside the ProRes range is reset by the pick; when that
+     * verified write fails the pick is refused and, because the rollback
+     * write fails too, the snapshot is kept pending for the deferred
+     * service pass instead of being dropped. */
+    native_tone = 3u;
+    native_tone_fail = 1;
+    assert(fx_z63_prores_menu_apply(&host_port, FX_Z63_PRO_RES_GRADE_LT) != FX_OK);
+    assert(host_port.prores_pending == 1u && host_port.prores_captured == 1u);
+    assert(atomic_load_explicit(&host_port.prores_hook.last_result,
+                                memory_order_acquire) != 0u);
+    assert(atomic_load_explicit(&host_port.prores_deferred,
+                                memory_order_acquire) == 1u);
+    native_tone_fail = 0;
+    fx_z63_prores_service(&host_port);
+    assert(host_port.prores_captured == 0u && host_port.prores_pending == 0u);
+    assert(native_type == 2u && native_tone == 0u);
+    assert(atomic_load_explicit(&host_port.prores_deferred,
+                                memory_order_acquire) == 0u);
+
+    /* Master Off restores the user's own format. */
+    assert(fx_z63_prores_menu_apply(&host_port, FX_Z63_PRO_RES_GRADE_PROXY) == FX_OK);
+    assert(native_type == 4u && host_port.prores_captured == 1u);
+    fx_z63_prores_master_off(&host_port);
+    status = get_status();
+    assert(status.captured == 0u && status.file_type == 2u && status.tone == 0u);
+    assert(status.grade == FX_Z63_PRO_RES_GRADE_HQ && status.pending == 0u);
+    assert(native_type == 2u && host_port.prores_pending == 0u);
+
+    assert(detach_service(FX_RESOURCE_DETACH) == FX_OK);
+    /* After the plugin is gone the page is refused again. */
+    assert(fx_z63_prores_menu_apply(&host_port, FX_Z63_PRO_RES_GRADE_422) == FX_STALE);
+    /* DIAG counters: four grades + Proxy applied; BUSY, the failed tone
+     * write and the post-detach pick were refused. */
+    {
+        uint32_t picks[2] = {0u, 0u};
+        fx_z63_prores_menu_stats(picks);
+        assert(picks[0] == 5u);
+        assert(picks[1] == 3u);
+    }
+}
+
 int main(void)
 {
     setup();
@@ -790,6 +887,8 @@ int main(void)
     test_restore_and_rollback();
     setup();
     test_master_off_and_stop_drain();
-    puts("prores v2 hook fixture: policy, apply/restore, writer gates and row bps");
+    setup();
+    test_menu_apply();
+    puts("prores v2 hook fixture: policy, apply/restore, writer gates, row bps and menu pick");
     return 0;
 }

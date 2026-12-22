@@ -348,9 +348,27 @@ static void test_video_page_build(void) {
     for (unsigned i = 0u; i < 3u; ++i) {
         unsigned j = 4u + i;
         assert(files.rows[j].word[6] == PR_STD + i);
+        /* Row text is the Port's native "ProRes 422 / LT / Proxy 10位 (MOV)"
+         * bank entry right after the HQ entry: text + 1 .. text + 3. */
+        assert(files.rows[j].word[0] == 3303u + 1u + i);
         assert((files.rows[j].word[4] & UINT32_C(0x221d)) == UINT32_C(0x0d));
         assert((files.rows[j].word[4] & UINT32_C(0x2210)) == 0u);
         assert(files.events[j] == (uintptr_t)files.actions);
+    }
+    /* The built-in HQ row and the three added grades share one action table,
+     * so one Port callback covers OK on all four; Nikon's confirm opens the
+     * tone page exactly as it does for the stock HQ row. */
+    assert(files.events[3] == (uintptr_t)files.actions);
+    {
+        unsigned confirms = 0u;
+        for (unsigned i = 0u; i < 16u; ++i) {
+            if (files.actions[i].event == 0x2b8u || files.actions[i].event == 0x2dbu) {
+                assert(files.actions[i].callback == 0x403c2c5cu);
+                assert(files.actions[i].next == VIDEO_TONE);
+                ++confirms;
+            }
+        }
+        assert(confirms == 1u); /* only 0x2b8 is present in this stock table */
     }
     for (unsigned i = 4u; i < 10u; ++i)
         assert(files.rows[i + 3u].word[6] == file_ids[i]);

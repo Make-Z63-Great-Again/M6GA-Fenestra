@@ -38,6 +38,39 @@ ProRes 与 Log 是可见、但受总开关/分项/录像忙/前像门控的运�
 - `video_pick()` 进入前还要求总开关开、无 `video_fault`、`record.requested/bound` 为 0；`video_admit()` 要求录像不忙（record session 空闲且 movie state=0）。
 - 选择普通 tone 行（4..8）会把自定义 Log 复位为 N-Log；选择 9/11 为 S-Log3，10/12 为 Log3G10；ProRes/Log 写入任一步失败时回滚 `video_pair` 与旧 Log，ProRes 再走 pending/deferred 恢复。
 
+## 原厂「文件类型」页上的 ProRes 四档（2026-12-22 起）
+
+`prores_ctrl` 插件不再在「扩展功能 › 视频功能」里放 ProRes 页；它用 z63.menu v2 的
+`FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE`（位置 9）声明一行 `prorctl.grade`（CHOICE，4 个选项），这一行只是
+"声明 + 状态镜像"，不会被投影到任何分类页。Port 的 `video_grades()` 以该位置的可见行是否存在作为
+`0x116` 自定义页的条件之一；四个档位直接列在原厂 `0x116` 页：
+`ProRes 422 HQ 10位 (MOV)`（原厂行 `0x31b9`）之后依次是 `ProRes 422 10位 (MOV)`、`ProRes 422 LT 10位 (MOV)`、
+`ProRes 422 Proxy 10位 (MOV)`（`PR_STD..+2`），文案取 Port 原厂文案库 `PRORES_OPT_TEXT+1..3`，不含
+"原厂 / 未选 / 已生效" 等提示。
+
+- **按下即生效**：`0x116` 四个 ProRes 行的 OK 键（`0x2b8/0x2db`）统一指向 `menu.c video_file_pick()`，
+  它先在 UI 线程同步调用 Port 原语 `fx_z63_prores_menu_apply(owner, grade)`（代表 hook 中记录的租约持有者，
+  flags 规则与插件 `prc_plan_apply` 相同：未捕获则 CAPTURE、非 ProRes 则 SET_TYPE、tone 超范围则
+  RESET_TONE、HQ 用 WRITER_RESTORE / 其余用 WRITER_INSTALL），成功后把 place 9 行的 `value` 置为所按档位，
+  再调用尼康自己的确认 `0x403c2c5c` 进入 `0x117` 色调页——与原厂 HQ 行完全一致。当前色调保持不变。
+- **选中标记**：`video_file_entry()` 在文件类型为 ProRes 时清除 HQ 标记，并把标记放到 `PR_STD+grade-1`
+  （`0x403c0f8c/0x403c0ffc`，与原厂同一套写法）；档位显示值先取 place 9 行的 `value`，插件随后用
+  500 ms 状态轮询的 UPDATE 确认同一值。进入/退出菜单后标记保持。
+- **右键进子页**：用右键（`0x2b3/0x2cc`）从档位行进入 `0x117` 再选色调时，`video_pick()` 同样先
+  `fx_z63_prores_menu_apply()` 再写色调（先捕获用户原格式，再改写），不会把快照记成 ProRes。
+- **回原厂**：总开关关、`prores_ctrl` 分项关、插件缺失（无 place 9 行）、无 ProRes 租约（`hook.bound=0`
+  → `FX_STALE`）、writer 前像不符、录像中（`FX_BUSY`）任一成立时 `0x116` 返回原厂页，按 OK 不写任何设置。
+  apply 失败置 `video_fault`，页面回原厂。
+- **关机/总开关关**：`fx_z63_prores_master_off()` 用快照还原用户原格式与 tone、恢复原厂 writer、复位档位。
+
+宿主证据：`tests/z63_prores_fixture.c test_menu_apply()`（四档逐一、快照为用户原格式、录像中拒绝、
+写失败回滚并保留快照延后恢复、总开关关还原、插件卸载后拒绝）、`tests/z63_fenestra_port_fixture.c`
+（place 9 注册 / 按值事件 / 总开关关不列出 / 卸载即清）、`tests/z63_video_interlock_fixture.c`
+（`0x116` 追加行文字与 OK 键）。真机待确认：`0x116` 四行可见、点选后 `DIAG.TXT` 的一行
+`pr=<grade>:<captured>:<saved_type>:<saved_tone>:<pending>:<writer_active><writer_ready>:<last_result>:<picks_ok>:<picks_refused>`
+（期望：所选档位 `grade=1/2/3`、`captured=1`、`saved_*` 为进入前的文件类型与 tone、`pending=0`、
+`writer_active=1`、`last_result=0`、`picks_ok` 递增；总开关关后 `grade=0`、`captured=0`），以及成片 FourCC。
+
 ## 隐藏规则汇总
 
 1. **总开关 OFF**：所有特性 `allowed=0`；ProRes 调 `fx_z63_prores_master_off()`，Log 调 `fx_z63_item51_log_restore()` 回 N-Log；`0x116/0x117` 与 `0x10A` 回原厂页，字体/扩展行不投影。

@@ -13,6 +13,7 @@
 #include "nlog_nr_runtime.h"
 #include "view_assist_runtime.h"
 #include "prores.h"
+#include "prores_writer_routes.h"
 #include "imenu.h"
 #include "z63_feature_catalog.h"
 #include "zh_font_loader.h"
@@ -244,9 +245,34 @@ static uint32_t video_parent(void) {
     return d && i < d->count ? ((const FxNativeRow *)d->rows)[i].word[6] : 0u;
 }
 
+/* ProRes grades are offered on the stock file-type page only while a plugin
+ * declared rows for that page, its feature is allowed and the writer
+ * preimage matches. Otherwise the camera serves its own page untouched. */
+static FxZ63Menu2Slot *video_grade_slot(FxZ63PortState *owner) {
+#if defined(__aarch64__)
+    if (!owner || !fx_z63_fenestra_feature_allowed(owner, "prores_ctrl") ||
+        !fx_z63_prores_writer_route_available(owner))
+        return 0;
+#else
+    if (!owner || !fx_z63_fenestra_feature_allowed(owner, "prores_ctrl"))
+        return 0;
+#endif
+    FxZ63Menu2Slot *rows[1] = {0};
+    return z63_menu2_place_rows(owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                rows, 1u) ? rows[0] : 0;
+}
+
 static int video_grades(FxZ63PortState *owner) {
-    (void)owner;
-    return 0;
+    return video_grade_slot(owner) != 0;
+}
+
+/* Grade shown on the stock page: the pressed row at once, then the value the
+ * plugin confirms through its UPDATE. */
+static uint32_t video_grade_shown(FxZ63PortState *owner, const FxZ63Menu2Slot *slot) {
+    if (slot && slot->option_count == FX_Z63_PRO_RES_GRADE_COUNT &&
+        slot->value < FX_Z63_PRO_RES_GRADE_COUNT)
+        return slot->value;
+    return owner->prores_captured ? (owner->prores_grade & 3u) : FX_Z63_PRO_RES_GRADE_HQ;
 }
 
 static int video_logs(FxZ63PortState *owner) {
@@ -307,9 +333,42 @@ static uint64_t video_file_entry(FxNativePage *p) {
         for (unsigned i = 4u; i <= 6u; i++)
             fx_z63_bl_stock_row_state((uintptr_t)p, i, !grades);
         fx_z63_bl_stock_row_state((uintptr_t)p, 13u, !r3d);
+        if (grades && menu_file_type() == 4u) {
+            uint32_t grade = video_grade_shown(s->owner, video_grade_slot(s->owner));
+            if (grade && grade < FX_Z63_PRO_RES_GRADE_COUNT) {
+                video_mark(p, PR_HQ, 0u);
+                r = video_mark(p, PR_STD + grade - 1u, 1u);
+            }
+        }
     }
     video_help(p);
     return r;
+}
+
+/* OK on a stock file-type row: the grade is applied at once (the tone the
+ * camera already holds is kept), then Nikon's own confirm runs and opens the
+ * tone page exactly as it does for the built-in ProRes 422 HQ row. */
+static void video_file_pick(FxNativePage **nav) {
+    FxZ63Menu *s = menu_state();
+    if (s && nav && *nav == &s->files.page && !s->video_fault &&
+        fx_z63_item51_master(&s->owner->item51) &&
+        !atomic_load(&s->owner->record.requested) &&
+        !atomic_load(&s->owner->record.bound) && !fx_z63_item51_record_busy()) {
+        uint32_t row = fx_native_page_row_index(*nav);
+        int grade = row == 3u ? 0 : (row >= 4u && row <= 6u) ? (int)(row - 3u) : -1;
+        FxZ63Menu2Slot *slot = video_grade_slot(s->owner);
+        if (grade >= 0 && slot) {
+            uint32_t prior = slot->value;
+            if ((uint32_t)grade != prior &&
+                fx_z63_prores_menu_apply(s->owner, (uint32_t)grade) != FX_OK) {
+                s->video_fault = 1u;
+                return;
+            }
+            if ((uint32_t)grade < slot->option_count)
+                slot->value = (uint32_t)grade;
+        }
+    }
+    VIDEO_FN(0x403c2c5cu, void (*)(FxNativePage **))(nav);
 }
 
 static uint64_t video_tone_entry(FxNativePage *p) {
@@ -424,8 +483,33 @@ static void video_pick(FxNativePage **nav) {
             FX_Z63_VIDEO_COLOR_UI_STOCK, tone);
         return;
     }
-    int applied = video_pair(key, type, tone);
+    int grade = video_grade(parent);
+    FxZ63Menu2Slot *grade_slot = grade >= 0 ? video_grade_slot(s->owner) : 0;
+    /* The grade row the user confirmed owns the writer route even when the
+     * tone page was opened with Right (no OK on the file-type page). Apply
+     * the grade first so the restore snapshot holds the user's own format. */
+    int applied = 1;
+    int graded = 0;
+    if (grade >= 0 && grades && grade_slot) {
+        graded = fx_z63_prores_menu_apply(s->owner, (uint32_t)grade) == FX_OK;
+        if (graded && (uint32_t)grade < grade_slot->option_count)
+            grade_slot->value = (uint32_t)grade;
+        if (!graded) {
+            applied = 0;
+            s->video_fault = 1u;
+        }
+    }
+    if (applied)
+        applied = video_pair(key, type, tone);
     if (!applied) {
+        /* The grade was already applied on top of the user's format: undo it
+         * from the same snapshot instead of leaving a writer route behind on
+         * a non-ProRes format. */
+        if (graded) {
+            fx_z63_prores_master_off(s->owner);
+            if (grade_slot)
+                grade_slot->value = FX_Z63_PRO_RES_GRADE_HQ;
+        }
         if (!video_pair(key, prior, before)) s->video_fault = 1u;
         return;
     }
@@ -1671,6 +1755,13 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                 state->files.rows[13].word[0] = R3D_FILE_TEXT;
                 video_build(&state->tones, tn, (uintptr_t)video_tone_entry, (uintptr_t)video_pick, LOG_OPT_TEXT);
                 state->files.callbacks[4] = (uintptr_t)video_file_refresh;
+                /* OK on the four ProRes rows applies the pressed grade before
+                 * Nikon's confirm opens the tone page. */
+                for (unsigned i = 0u; i < 16u; ++i) {
+                    uint32_t event = (uint32_t)state->files.actions[i].event & 0xffffu;
+                    if (event == 0x2b8u || event == 0x2dbu)
+                        state->files.actions[i].callback = (uintptr_t)video_file_pick;
+                }
                 video_bind_moves(&state->files, 0, (uintptr_t)video_move);
                 video_bind_moves(&state->tones, 1, (uintptr_t)video_move);
                 state->video_ready = 1u;

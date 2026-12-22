@@ -1478,6 +1478,32 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos, cls[4]);
     }
     {
+        extern void fx_z63_prores_menu_stats(uint32_t out[2]) __attribute__((weak));
+        uint32_t picks[2] = {0};
+        if (fx_z63_prores_menu_stats) fx_z63_prores_menu_stats(picks);
+        pos = diag_append_str(buf, cap, pos, "\npr=");
+        pos = diag_append_u32(buf, cap, pos, state->prores_grade);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, state->prores_captured);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, state->prores_saved_type);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, state->prores_saved_tone);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, state->prores_pending);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, state->prores_writer_active);
+        pos = diag_append_u32(buf, cap, pos, state->prores_writer_ready);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos,
+                              atomic_load_explicit(&state->prores_hook.last_result,
+                                                   memory_order_acquire));
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, picks[0]);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, picks[1]);
+    }
+    {
         extern uint32_t fx_z63_worker_heap_reserved(void) __attribute__((weak));
         uint32_t hres = fx_z63_worker_heap_reserved ? fx_z63_worker_heap_reserved() : 0u;
         pos = diag_append_str(buf, cap, pos, "\nheap_reserved=");

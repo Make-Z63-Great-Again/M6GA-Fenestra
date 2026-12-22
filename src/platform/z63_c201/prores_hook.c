@@ -457,6 +457,73 @@ static FxResult prores_apply_locked(FxZ63PortState *port, FxPlatformOwner *owner
     return FX_OK;
 }
 
+/* Stock page picks that applied / were refused (DIAG.TXT, monotonic). */
+static _Atomic uint32_t s_prores_menu_ok, s_prores_menu_fail;
+
+void fx_z63_prores_menu_stats(uint32_t out[2])
+{
+    if (!out)
+        return;
+    out[0] = atomic_load_explicit(&s_prores_menu_ok, memory_order_acquire);
+    out[1] = atomic_load_explicit(&s_prores_menu_fail, memory_order_acquire);
+}
+
+/* Stock-menu pick. The camera's own file-type page runs on the UI thread and
+ * cannot queue an SDK event, so Port applies on behalf of the plugin that
+ * holds the ProRes lease recorded in the hook. The flag rule restates the
+ * plugin's prc_plan_apply rule for this synchronous path; the owner, token,
+ * revision and movie checks are the ones the service path already runs. */
+FxResult fx_z63_prores_menu_apply(FxZ63PortState *port, uint32_t grade)
+{
+    if (!port || grade >= FX_Z63_PRO_RES_GRADE_COUNT)
+        return FX_ARGUMENT;
+    if (!prores_take(port))
+        return FX_BUSY;
+    const FxZ63ProResHook *hook = &port->prores_hook;
+    if (!atomic_load_explicit(&hook->bound, memory_order_acquire)) {
+        prores_give(port);
+        return FX_STALE;
+    }
+    FxPlatformOwner lease = {
+        .owner = atomic_load_explicit(&hook->owner, memory_order_acquire),
+        .generation = atomic_load_explicit(&hook->generation, memory_order_acquire),
+    };
+    uint64_t token = atomic_load_explicit(&hook->lease, memory_order_acquire);
+    FxZ63ProResPolicySet policy;
+    uint32_t type = 0u, tone = 0u;
+    FxZ63ProResApply request = {
+        .expected_revision = prores_revision(port),
+        .grade = grade,
+    };
+    FxResult result = FX_OK;
+    if (!fx_z63_prores_hook_load(port, &policy) ||
+        !prores_get(FX_Z63_PRO_RES_FILE_TYPE_KEY, &type) ||
+        !prores_get(FX_Z63_PRO_RES_TONE_KEY, &tone)) {
+        result = FX_STATE;
+    } else {
+        request.saved_type = type;
+        request.saved_tone = tone;
+        if (!port->prores_captured)
+            request.flags |= FX_Z63_PRO_RES_APPLY_CAPTURE;
+        if (type != policy.file_type_prores)
+            request.flags |= FX_Z63_PRO_RES_APPLY_SET_TYPE;
+        if (tone > policy.tone_max)
+            request.flags |= FX_Z63_PRO_RES_APPLY_RESET_TONE;
+        request.flags |= grade == FX_Z63_PRO_RES_GRADE_HQ
+                             ? FX_Z63_PRO_RES_APPLY_WRITER_RESTORE
+                             : FX_Z63_PRO_RES_APPLY_WRITER_INSTALL;
+        result = prores_apply_locked(port, &lease, token, &request, 0);
+    }
+    atomic_store_explicit(&port->prores_hook.last_result, (uint32_t)result,
+                          memory_order_release);
+    prores_give(port);
+    if (result == FX_OK)
+        atomic_fetch_add_explicit(&s_prores_menu_ok, 1u, memory_order_relaxed);
+    else
+        atomic_fetch_add_explicit(&s_prores_menu_fail, 1u, memory_order_relaxed);
+    return result;
+}
+
 FxResult fx_z63_prores_resource(uint32_t resource_op, FxPlatformOwner *owner,
                                 uint64_t token, uint64_t *cookie,
                                 const FxServiceRequest *q, FxServiceReply *a) {
