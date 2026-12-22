@@ -536,6 +536,14 @@ uint32_t z63_menu2_place_owner(FxZ63PortState *port, uint32_t place)
     return slot ? slot->owner : 0u;
 }
 
+uint32_t z63_menu2_place_rows(FxZ63PortState *port, uint32_t place,
+                              FxZ63Menu2Slot **out, uint32_t cap)
+{
+    if (!port || !out || !cap || !z63_menu2_place_supported(place))
+        return 0u;
+    return collect(port, place, place, out, cap);
+}
+
 uint32_t z63_menu2_own_page(FxZ63PortState *port, uint32_t owner, FxZ63Menu2Slot **out, uint32_t cap)
 {
     uint32_t count = 0u;
@@ -701,6 +709,29 @@ uint32_t z63_menu2_select(void *context)
         }
         slot->value = 1u;
     }
+    return 1u;
+}
+
+uint32_t z63_menu2_select_value(void *context, uint32_t value)
+{
+    FxZ63Menu2Slot *slot = (FxZ63Menu2Slot *)context;
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !slot || !slot->in_use || !slot->visible || !slot->enabled)
+        return 0u;
+    if (!atomic_load_explicit(&port->fenestra_master_on, memory_order_acquire))
+        return 0u;
+    if (slot->control != FX_Z63_MENU2_CONTROL_CHOICE &&
+        slot->control != FX_Z63_MENU2_CONTROL_RADIO)
+        return 0u;
+    if (value >= slot->option_count || slot->event_count >= Z63_MENU2_EVENTS)
+        return 0u;
+    uint32_t at = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
+    slot->events[at].event = FX_Z63_MENU2_CONTROL_CHOICE;
+    slot->events[at].value = value;
+    ++slot->event_count;
+    /* Show the pressed option at once; the plugin's UPDATE puts the row
+     * back on the real value if its apply is refused. */
+    slot->value = value;
     return 1u;
 }
 

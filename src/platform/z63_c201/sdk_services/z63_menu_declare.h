@@ -52,6 +52,15 @@ uint32_t z63_menu2_native(FxZ63PortState *port, FxZ63Menu2Slot **out, uint32_t c
 /* First visible slot claiming a fixed native menu place, or 0. */
 FxZ63Menu2Slot *z63_menu2_place_slot(FxZ63PortState *port, uint32_t place);
 uint32_t z63_menu2_place_owner(FxZ63PortState *port, uint32_t place);
+/* Every visible slot a plugin declared for one fixed native menu place,
+ * sorted by order then registration; returns count. This is the generic
+ * "plugin declares the target page" projection: a native page lists the
+ * rows it adds from this list instead of one Port enum per feature. */
+uint32_t z63_menu2_place_rows(FxZ63PortState *port, uint32_t place,
+                              FxZ63Menu2Slot **out, uint32_t cap);
+/* Queue one event carrying an explicit value (the pressed option index)
+ * instead of the rotating CHOICE press. Returns 1 when queued. */
+uint32_t z63_menu2_select_value(void *context, uint32_t value);
 /* Rows a plugin declared for its own page, sorted by order. */
 uint32_t z63_menu2_own_page(FxZ63PortState *port, uint32_t owner, FxZ63Menu2Slot **out, uint32_t cap);
 /* True when an ext row is a v2 self-declared row. */

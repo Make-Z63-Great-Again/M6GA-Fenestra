@@ -3098,7 +3098,7 @@ int main(void) {
         req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_PLACE_INFO;
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert((uint32_t)rep.value[0] == 0x1feu); /* places 1..6 */
+        assert((uint32_t)rep.value[0] == 0x3feu); /* places 1..9 */
 
         /* Build a toggle row by value: UTF-16LE, NUL terminated, zero padded. */
         FxZ63Menu2Row row;
@@ -3446,6 +3446,79 @@ int main(void) {
             assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_OK);
             assert(fx_z63_menu_page(2u, 0x701du) == 0);
             assert(fx_z63_fenestra_gate_set_master(&state1, 1) == Z63_GATE_OK);
+        }
+
+        /* Generic native-page declaration: a plugin names the stock Video
+         * file type page and the Port lists its rows from that place, with
+         * no per-feature Port enum. The pressed option is delivered by
+         * value and shown at once; the row leaves with the plugin. */
+        {
+            FxZ63Menu2Row grade = {0};
+            uint32_t grade_handle = 0u;
+            FxZ63Menu2Slot *rows[Z63_MENU2_ROWS];
+            grade.size = (uint32_t)sizeof(grade);
+            grade.version = FX_Z63_MENU2_VERSION;
+            strcpy(grade.id, "prorctl.grade");
+            grade.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE;
+            grade.control = FX_Z63_MENU2_CONTROL_CHOICE;
+            grade.order = 40;
+            memcpy(grade.title_zh, u"ProRes", sizeof(u"ProRes"));
+            memcpy(grade.title_en, u"ProRes", sizeof(u"ProRes"));
+            memcpy(grade.options[0], u"HQ", sizeof(u"HQ"));
+            memcpy(grade.options[1], u"422", sizeof(u"422"));
+            memcpy(grade.options[2], u"LT", sizeof(u"LT"));
+            memcpy(grade.options[3], u"Proxy", sizeof(u"Proxy"));
+            grade.option_count = 4u;
+            grade.value = 0u;
+            grade.visible = 1u;
+            grade.enabled = 1u;
+            assert(z63_menu2_place_rows(&state1, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                        rows, Z63_MENU2_ROWS) == 0u);
+            /* An option label past the Port's 12-unit limit is refused, so a
+             * plugin cannot silently lose its stock-page rows. */
+            {
+                FxZ63Menu2Row long_option = grade;
+                memcpy(long_option.options[3], u"ProRes 422 Proxy", 34u);
+                memset(&req, 0, sizeof(req));
+                req.operation = FX_RESOURCE_CALL;
+                req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+                req.bytes = sizeof(long_option);
+                memcpy(req.data, &long_option, sizeof(long_option));
+                assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                             menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_ARGUMENT);
+            }
+            memset(&req, 0, sizeof(req));
+            req.operation = FX_RESOURCE_CALL;
+            req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER;
+            req.bytes = sizeof(grade);
+            memcpy(req.data, &grade, sizeof(grade));
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
+                                         menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
+            grade_handle = (uint32_t)rep.value[0];
+            assert(grade_handle);
+            /* The place never reaches an Extensions category page. */
+            assert(z63_menu2_category(&state1, 2u, rows, Z63_MENU2_ROWS) == 0u);
+            assert(z63_menu2_place_rows(&state1, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                        rows, Z63_MENU2_ROWS) == 1u);
+            FxZ63Menu2Slot *slot = rows[0];
+            assert(slot == z63_menu2_slot(&state1, grade_handle));
+            /* Pressing option 2 (LT) queues an explicit value, not a rotation. */
+            assert(z63_menu2_select_value(slot, 2u) == 1u);
+            assert(slot->value == 2u);
+            assert(z63_menu2_select_value(slot, 4u) == 0u); /* out of range */
+            FxZ63Menu2Event ev;
+            assert(z63_menu2_next_event(&state1, grade_handle, &ev) == FX_OK);
+            assert(ev.event == FX_Z63_MENU2_CONTROL_CHOICE && ev.value == 2u);
+            assert(z63_menu2_next_event(&state1, grade_handle, &ev) == FX_EMPTY);
+            /* Master off hides the row: the camera serves its stock page. */
+            assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_OK);
+            assert(z63_menu2_place_rows(&state1, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                        rows, Z63_MENU2_ROWS) == 0u);
+            assert(z63_menu2_select_value(slot, 1u) == 0u);
+            assert(fx_z63_fenestra_gate_set_master(&state1, 1) == Z63_GATE_OK);
+            assert(z63_menu2_unregister(&state1, grade_handle) == FX_OK);
+            assert(z63_menu2_place_rows(&state1, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                        rows, Z63_MENU2_ROWS) == 0u);
         }
 
         /* Detach (or panic) releases every row the plugin declared. */

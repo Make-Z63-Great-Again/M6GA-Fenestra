@@ -14,8 +14,9 @@ QEMU 不等于真机；真机看 `DIAG.TXT` 的 `worker_count` 与 Setup/扩展�
 选项和当前值。Port 内置目录里没有你的功能也行，不用改 Port。v1（`fx_sdk_z63_menu_register`
 只传 `id_code`）继续可用，行为不变。
 
-**先看位置名单（§2）。** 你只能填 `FX_Z63_MENU_PLACE_*` 六个常量之一。填别的返回 `FX_ARGUMENT`，
-不会悄悄放到别处。视频/监视器/AF 原生页目前不开放。
+**先看位置名单（§2）。** 你只能填 `FX_Z63_MENU_PLACE_*` 名单里的常量之一。填别的返回 `FX_ARGUMENT`，
+不会悄悄放到别处。已开放的原生页：Setup 菜单、照片菜单 › 视频录制的 N-RAW / H.265 槽位、
+视频菜单 › 文件类型（`0x116`）。监视器/AF 原生页目前不开放。
 
 **最小示例：在「扩展功能 › 系统与调试」下加一个动作行。**
 
@@ -86,14 +87,19 @@ Port 自动注销你的全部行，用户停在你的子页时安全回到「扩
 | `FX_Z63_MENU_PLACE_CAT_SYSTEM` | 扩展功能 › 系统与调试 | 同上，`Z63_CATEGORY_SYSTEM` | 是 |
 | `FX_Z63_MENU_PLACE_OWN_PAGE` | 插件自己的子页（Port 页 id `0x701d`，插件不可见） | `fx_native_menu_build()` 复制页 + `fx_z63_menu_page()` 路由 | 是 |
 | `FX_Z63_MENU_PLACE_NATIVE_SETUP` | 相机 Setup 菜单，Fenestra 行之后的扩展行区 | `menu.c sync_setup_rows()` 把 `ext_rows` 投影到 `SETUP_PAGE`，按 `native_order` 稳定排序 | 是 |
-| （未定义） | 相机照片菜单 › 视频录制 | `menu_layout.c fx_z63_video_layout_filtered()` 只改写已有行的 handler，不新增行 | 否 |
+| `FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW` | 相机照片菜单 › 视频录制，第 9 行（`0x31B5`）| `menu.c sync_layouts()` + `menu_layout.c fx_z63_video_layout_filtered()` | 是（单槽） |
+| `FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265` | 相机照片菜单 › 视频录制，N-RAW 行之后 | 同上 | 是（单槽） |
+| `FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE` | 相机视频菜单 › 文件类型（`0x116`），ProRes 422 HQ 行之后 | `menu.c video_grades()` 用 `z63_menu2_place_rows()` 列出该位置的全部行；行文字取 Port 原厂文案库，`value` = 当前档位；Port 在原厂页回调里同步调用 `fx_z63_prores_menu_apply()`，按下即生效，不依赖事件轮询 | 是（CHOICE，多行按 `order`） |
 | （未定义） | 监视器/显示页面 | `fx_z63_monitor_layout()` 只替换固定行的事件表 | 否 |
 | （未定义） | 帧率/片门页 | `fx_z63_frame_layout_prepare()` 只改既有行文字 | 否 |
 | （未定义） | AF 页 | `fx_z63_af_overlay_menu_page()` 固定行合并，无扩展行区 | 否 |
 
-未开放的位置在 SDK 头里不定义常量；Port 端 `place` 不在 `1..6` 一律 `FX_ARGUMENT`。
-以后要开放视频/监视器页，必须先在 Port 里给出"复制页 + 稳定行区"的证据再增加常量。
-`fx_sdk_z63_menu2_place_info` 返回位图，bit n = 位置 n 是否支持（本 Port 为 `0x7e`）。
+未开放的位置在 SDK 头里不定义常量；Port 端 `place` 不在 `1..FX_Z63_MENU_PLACE_COUNT-1` 一律 `FX_ARGUMENT`。
+以后要开放监视器/AF 页，必须先在 Port 里给出"复制页 + 稳定行区"的证据再增加常量。
+`fx_sdk_z63_menu2_place_info` 返回位图，bit n = 位置 n 是否支持（本 Port 为 `0x3fe`）。
+
+原生页（place 7..9）与分类页不同：行**不会**再出现在「扩展功能」任何分类里，同一功能只保留这一版入口。
+插件缺失、功能开关关闭或前像不符时 Port 不投影该行，原厂页原样返回。
 
 **系统保留项。** 「扩展功能」主页的总开关、恢复原厂、返回和插件管理是系统项，
 v2 没有任何位置能落到主页，所以插件无法覆盖、隐藏或重排它们。遵守现有规则：

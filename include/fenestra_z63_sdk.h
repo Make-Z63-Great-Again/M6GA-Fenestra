@@ -472,6 +472,10 @@ enum {
     FX_Z63_MENU_PLACE_NATIVE_SETUP,     /* camera Setup menu, after Fenestra */
     FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW,/* camera Movie menu, row 9 (0x31B5) */
     FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265,/* camera Movie menu, after N-RAW */
+    /* Video file type page (one row per option the plugin contributes; the
+     * option index is the effective value). Row text comes from the Port's
+     * own native text bank so the page stays pixel-identical to stock. */
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
     FX_Z63_MENU_PLACE_COUNT
 };
 enum {
