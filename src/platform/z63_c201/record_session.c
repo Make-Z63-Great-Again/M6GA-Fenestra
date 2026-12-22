@@ -82,6 +82,10 @@ extern uint64_t fx_z63_record_stock_release(void);
 uint64_t fx_z63_record_nctg(uint64_t, uint64_t, uint64_t, uint64_t,
                             uint64_t, uint64_t, uint64_t, uint64_t);
 
+static uint8_t rec_ld8(uintptr_t address) {
+    return *(const volatile uint8_t *)address;
+}
+
 static uint32_t rec_ld32(uintptr_t address) {
     return *(const volatile uint32_t *)address;
 }
@@ -193,12 +197,12 @@ static int rec_auto_eligible(uintptr_t cfg, uint32_t count) {
         return 0;
     if (rec_ld32((uintptr_t)REC_MODE) != 2u ||
         rec_ld32((uintptr_t)REC_SLOT_WORD) != REC_STOCK_SLOT ||
-        rec_ld32((uintptr_t)REC_FLAG) != 0u)
+        rec_ld8((uintptr_t)REC_FLAG) != 0u)
         return 0;
     if (rec_ld32(cfg + UINT32_C(0x3a4)) == 5u) return 0;
 #ifndef FX_Z63_RECORD_HOST
     uintptr_t table = (uintptr_t)rec_ld64((uintptr_t)REC_TABLE2);
-    if (!table || table + UINT32_C(0x280) != (uintptr_t)REC_REC50) return 0;
+    if (!table || (uintptr_t)rec_ld64(table + UINT32_C(0x280)) != (uintptr_t)REC_REC50) return 0;
 #endif
     return 1;
 }
@@ -245,7 +249,7 @@ int fx_z63_record_active(void) {
         return 0;
     uint32_t token = atomic_load_explicit(&s->token, memory_order_acquire);
     return token && rec_ld32((uintptr_t)REC_HANDLE) == token &&
-           rec_ld32((uintptr_t)REC_FLAG) == 1u &&
+           rec_ld8((uintptr_t)REC_FLAG) == 1u &&
            rec_ld32((uintptr_t)REC_MODE) == 2u;
 }
 
@@ -254,7 +258,7 @@ int fx_z63_record_h265_active(void) {
     if (!s || s->kind != FX_Z63_RECORD_KIND_H265 ||
         !atomic_load_explicit(&s->h265_open, memory_order_acquire))
         return 0;
-    uint32_t flag = rec_ld32((uintptr_t)REC_FLAG);
+    uint32_t flag = rec_ld8((uintptr_t)REC_FLAG);
     uint32_t handle = rec_ld32((uintptr_t)REC_HANDLE);
     if (atomic_load_explicit(&s->auto_active, memory_order_acquire))
         return flag == 1u && handle != 0u &&
@@ -271,7 +275,7 @@ static FxResult rec_reserve(uintptr_t cfg, uint32_t slot, uint32_t count, int la
     rec_st32((uintptr_t)REC_SLOT_WORD, (uint32_t)s->stock_slot);
     if ((result & UINT64_C(1)) == 0u) return FX_IO;
     uint32_t handle = rec_ld32((uintptr_t)REC_HANDLE);
-    if (rec_ld32((uintptr_t)REC_FLAG) != 1u || !rec_node_ok(handle, slot, count)) {
+    if (rec_ld8((uintptr_t)REC_FLAG) != 1u || !rec_node_ok(handle, slot, count)) {
         (void)fx_z63_record_stock_release();
         return FX_INTEGRITY;
     }
@@ -325,7 +329,7 @@ static FxResult rec_begin_locked(FxPlatformOwner *owner, uint64_t token) {
     if (phase == FX_Z63_RECORD_ACTIVE || phase == FX_Z63_RECORD_ARMED) return FX_BUSY;
     if (rec_ld32((uintptr_t)REC_MOVIE_STATE) != 0u) return FX_BUSY;
     if (!rec_choice_ok()) return FX_CAPABILITY;
-    uint32_t flag = rec_ld32((uintptr_t)REC_FLAG);
+    uint32_t flag = rec_ld8((uintptr_t)REC_FLAG);
     uint32_t handle = rec_ld32((uintptr_t)REC_HANDLE);
     if (!flag) {
         rec_bind(s, owner, token);
@@ -349,7 +353,7 @@ static FxResult rec_begin_locked(FxPlatformOwner *owner, uint64_t token) {
     }
     rec_bind(s, owner, token);
     (void)fx_z63_record_stock_release();
-    if (rec_ld32((uintptr_t)REC_FLAG) != 0u || rec_ld32((uintptr_t)REC_HANDLE) != 0u) {
+    if (rec_ld8((uintptr_t)REC_FLAG) != 0u || rec_ld32((uintptr_t)REC_HANDLE) != 0u) {
         rec_unbind(s);
         return FX_IO;
     }
@@ -406,7 +410,7 @@ static FxResult rec_stop_locked(FxPlatformOwner *owner, uint64_t token) {
         return FX_INTEGRITY;
     atomic_store_explicit(&s->phase, FX_Z63_RECORD_STOPPING, memory_order_release);
     (void)fx_z63_record_stock_release();
-    if (rec_ld32((uintptr_t)REC_FLAG) != 0u || rec_ld32((uintptr_t)REC_HANDLE) != 0u) {
+    if (rec_ld8((uintptr_t)REC_FLAG) != 0u || rec_ld32((uintptr_t)REC_HANDLE) != 0u) {
         atomic_store_explicit(&s->phase, FX_Z63_RECORD_FAULT, memory_order_release);
         return FX_IO;
     }
@@ -446,7 +450,7 @@ uint64_t fx_z63_record_release(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a
     if (!rec_video_take(port)) return result;
     FxZ63RecordSession *s = &port->record;
     if (atomic_load_explicit(&s->phase, memory_order_acquire) == FX_Z63_RECORD_ACTIVE &&
-        rec_ld32((uintptr_t)REC_FLAG) == 0u && rec_ld32((uintptr_t)REC_HANDLE) == 0u) {
+        rec_ld8((uintptr_t)REC_FLAG) == 0u && rec_ld32((uintptr_t)REC_HANDLE) == 0u) {
         atomic_store_explicit(&s->token, 0u, memory_order_release);
         atomic_store_explicit(&s->handle, 0u, memory_order_release);
         atomic_store_explicit(&s->requested, 0u, memory_order_release);
@@ -457,7 +461,7 @@ uint64_t fx_z63_record_release(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a
         rec_unbind(s);
     }
     if (atomic_load_explicit(&s->auto_active, memory_order_acquire) &&
-        rec_ld32((uintptr_t)REC_FLAG) == 0u && rec_ld32((uintptr_t)REC_HANDLE) == 0u) {
+        rec_ld8((uintptr_t)REC_FLAG) == 0u && rec_ld32((uintptr_t)REC_HANDLE) == 0u) {
         atomic_store_explicit(&s->auto_active, 0u, memory_order_release);
         atomic_store_explicit(&s->h265_open, 0u, memory_order_release);
         atomic_store_explicit(&s->handle, 0u, memory_order_release);
@@ -523,7 +527,7 @@ static FxResult rec_owner_close(FxPlatformOwner *owner, uint64_t token) {
         return FX_INTEGRITY;
     atomic_store_explicit(&s->phase, FX_Z63_RECORD_STOPPING, memory_order_release);
     (void)fx_z63_record_stock_release();
-    if (rec_ld32((uintptr_t)REC_FLAG) != 0u || rec_ld32((uintptr_t)REC_HANDLE) != 0u) {
+    if (rec_ld8((uintptr_t)REC_FLAG) != 0u || rec_ld32((uintptr_t)REC_HANDLE) != 0u) {
         atomic_store_explicit(&s->phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
         return FX_BUSY;
     }
@@ -614,7 +618,7 @@ static uint64_t rec_resv_locked(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
         rec_st32((uintptr_t)REC_SLOT_WORD, REC_STOCK_SLOT);
         uint32_t handle = rec_ld32((uintptr_t)REC_HANDLE);
         if ((result & UINT64_C(1)) != 0u &&
-            rec_ld32((uintptr_t)REC_FLAG) == 1u && handle &&
+            rec_ld8((uintptr_t)REC_FLAG) == 1u && handle &&
             rec_node_ok(handle, REC_OPEN_SLOT, REC_OPEN_COUNT)) {
             atomic_store_explicit(&s->handle, handle, memory_order_release);
             s->kind = FX_Z63_RECORD_KIND_H265;
@@ -624,7 +628,7 @@ static uint64_t rec_resv_locked(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
             fx_z63_movie_record_started(port);
             return result;
         }
-        if (rec_ld32((uintptr_t)REC_FLAG) == 1u)
+        if (rec_ld8((uintptr_t)REC_FLAG) == 1u)
             (void)fx_z63_record_stock_release();
         atomic_store_explicit(&s->result, (uint32_t)FX_IO, memory_order_release);
         return fx_z63_record_stock_reserve(a0, REC_STOCK_COUNT, a2, a3, a4, a5, a6, a7);
@@ -642,7 +646,7 @@ static uint64_t rec_resv_locked(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
         rec_st32((uintptr_t)REC_SLOT_WORD, REC_STOCK_SLOT);
         if ((result & UINT64_C(1)) != 0u) {
             uint32_t handle = rec_ld32((uintptr_t)REC_HANDLE);
-            if (rec_ld32((uintptr_t)REC_FLAG) == 1u && rec_node_ok(handle, REC_OPEN_SLOT, REC_OPEN_COUNT)) {
+            if (rec_ld8((uintptr_t)REC_FLAG) == 1u && rec_node_ok(handle, REC_OPEN_SLOT, REC_OPEN_COUNT)) {
                 atomic_store_explicit(&s->handle, handle, memory_order_release);
                 atomic_store_explicit(&s->token, handle, memory_order_release);
                 atomic_store_explicit(&s->phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
@@ -651,7 +655,7 @@ static uint64_t rec_resv_locked(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
                 fx_z63_movie_record_started(port);
                 return result;
             }
-            if (rec_ld32((uintptr_t)REC_FLAG) == 1u) (void)fx_z63_record_stock_release();
+            if (rec_ld8((uintptr_t)REC_FLAG) == 1u) (void)fx_z63_record_stock_release();
         }
         atomic_store_explicit(&s->phase, FX_Z63_RECORD_IDLE, memory_order_release);
         s->kind = FX_Z63_RECORD_KIND_NONE;
@@ -663,7 +667,7 @@ static uint64_t rec_resv_locked(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
         a1 == REC_STOCK_COUNT && rec_choice_ok()) {
         uint64_t result = fx_z63_record_stock_reserve(a0, a1, a2, a3, a4, a5, a6, a7);
         uint32_t handle = rec_ld32((uintptr_t)REC_HANDLE);
-        if ((result & UINT64_C(1)) != 0u && rec_ld32((uintptr_t)REC_FLAG) == 1u &&
+        if ((result & UINT64_C(1)) != 0u && rec_ld8((uintptr_t)REC_FLAG) == 1u &&
             rec_node_ok(handle, REC_STOCK_SLOT, REC_STOCK_COUNT)) {
             atomic_store_explicit(&s->handle, handle, memory_order_release);
             atomic_store_explicit(&s->token, handle, memory_order_release);
