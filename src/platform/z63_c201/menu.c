@@ -2261,14 +2261,17 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE) return 0u;
 #if defined(__aarch64__)
     FxZ63Menu *state = menu_state();
-    /* Only the pages that show the LUT list enqueue a scan. */
-    if (state && (page == LUT_OPTION_PAGE || page == LUT_SETTINGS_PAGE)) {
+    /* Only enqueue a directory scan when opening the LUT list page. */
+    if (state && page == LUT_OPTION_PAGE) {
+        uint32_t cnt = 0u, list_log = 0u, list_seq = 0u;
         uint32_t start_seq = z63_svc_video_color_lut_list_seq();
         uint32_t want_log = lut_current_log(state->owner);
-        lut_list_refresh(state);
-        if (page == LUT_OPTION_PAGE) {
-            for (uint32_t i = 0u; i < 60u; ++i) {
-                uint32_t cnt = 0u, list_log = 0u, list_seq = 0u;
+        int have_list = z63_svc_video_color_lut_list(&cnt, &list_log, &list_seq, 0) &&
+                        list_seq != 0u && list_log == want_log;
+        if (!have_list || state->lut_scanned_log != want_log)
+            lut_list_refresh(state);
+        if (!have_list) {
+            for (uint32_t i = 0u; i < 160u; ++i) {
                 if (z63_svc_video_color_lut_list(&cnt, &list_log, &list_seq, 0) &&
                     list_seq != start_seq && list_log == want_log)
                     break;
@@ -2276,8 +2279,8 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
                     fx_card_boot_wait_ms(0, 5u) != FX_OK)
                     break;
             }
-            sync_lut_option_menu(state);
         }
+        sync_lut_option_menu(state);
     }
     if (state && (page == PHOTO_CATEGORY_PAGE || page == VIDEO_CATEGORY_PAGE ||
                   page == FOCUS_CATEGORY_PAGE || page == SYSTEM_CATEGORY_PAGE)) {

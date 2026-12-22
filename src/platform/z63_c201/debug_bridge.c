@@ -1525,6 +1525,16 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, "\nlut_file=");
     pos = diag_append_str(buf, cap, pos,
         ui_view_present && plugin_view.file_name[0] ? plugin_view.file_name : "-");
+    {
+        uint32_t ll_cnt = 0u, ll_log = 0u, ll_seq = 0u;
+        (void)z63_svc_video_color_lut_list(&ll_cnt, &ll_log, &ll_seq, 0);
+        pos = diag_append_str(buf, cap, pos, "\nlut_list=");
+        pos = diag_append_u32(buf, cap, pos, ll_cnt);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, ll_log);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, ll_seq);
+    }
     pos = diag_append_str(buf, cap, pos, "\nlut_photo_log=");
     pos = diag_append_u32(buf, cap, pos,
         ui_view_present ? plugin_view.lut_photo_log : 0u);
