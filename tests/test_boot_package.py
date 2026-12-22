@@ -109,6 +109,10 @@ class ParseTests(unittest.TestCase):
         struct.pack_into("<Q", bad_mt, 128 + 48, 12345)
         self.run_fixture(image, bytes([3]) + resign_digest(bad_mt))
 
+    def test_streaming_builder_round_trip_and_guards(self):
+        image, _ = mk.build([("rawprec", wlm(1)), ("b", wlm(2, 133))])
+        self.run_fixture(image, bytes([7]))
+
 
 if __name__ == "__main__":
     unittest.main()
