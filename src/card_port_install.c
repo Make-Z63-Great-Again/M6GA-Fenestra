@@ -583,52 +583,10 @@ void fx_card_port_quiesce(void) {
         atomic_fetch_or_explicit(GATE_W(alias), FX_BOOT_GATE_ABORT, memory_order_release);
 }
 
-void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads_idle) {
-    FxResult result = FX_OK;
-    atomic_store_explicit(&s_shutdown_latched, 1u, memory_order_release);
-    atomic_store_explicit(&fx_card_port_phase, 0u, memory_order_release);
-
-    uintptr_t ctrl_alias = k_undo.ctrl_alias ? k_undo.ctrl_alias : FX_ACTIVE_ALIAS();
-    const int have_ctrl = (fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, ctrl_alias) == FX_OK);
-    if (have_ctrl) {
-        /* Keep FX_BOOT_GATE_ABORT asserted across the entire cleanup window. */
-        atomic_fetch_or_explicit(GATE_W(ctrl_alias), FX_BOOT_GATE_ABORT, memory_order_release);
-    }
-    pc_rec_load_or_init(have_ctrl ? ctrl_alias : 0u, 0);
-    s_pc_rec.prev_phase = atomic_load_explicit(PHASE_R, memory_order_acquire);
-    s_pc_rec.prev_gate = atomic_load_explicit(GATE_R, memory_order_acquire);
-    s_pc_rec.prev_stage = atomic_load_explicit(
-        (const _Atomic uint32_t *)(uintptr_t)FX_BOOT_STAGE_ADDRESS, memory_order_acquire);
-    s_pc_rec.sd_last_act = last_act;
-    s_pc_rec.sd_flags |= sd_flags;
-
-    if (threads_idle < 0) {
-        threads_idle = fx_card_port_wait_attach_idle(500u);
-        if (!threads_idle) s_pc_rec.sd_flags |= FX_PC_FLAG_ATTACH_TIMEOUT;
-    }
-
-    if (!threads_idle) {
-        /* Do NOT unmap code pages or wipe FX_BOOT_GATE_ABORT/phase while a
-         * thread may still be executing Port code: keeping ABORT latched lets
-         * it exit cleanly when its blocking call returns and tells the next
-         * warm boot that the previous shutdown was incomplete. */
-        s_pc_rec.prev_result = (uint32_t)FX_BUSY;
-        s_pc_rec.sd_flags |= FX_PC_FLAG_CTRL_KEPT_ABORT;
-        pc_rec_flush(have_ctrl ? ctrl_alias : 0u);
-        return;
-    }
-
-    /* If shutdown interrupted an in-flight Loader worker (phase == HANDED_OFF),
-     * give the unmodified Loader worker a short bounded window after attach
-     * exits to finish its trailing `CTRL+0 = READY (4)` store so it does not
-     * stamp phase=4 onto the control page AFTER we clear [0, 192). */
-    if (s_pc_rec.prev_phase == 3u) {
-        for (uint32_t w = 0u; w < 10u; ++w) {
-            if (atomic_load_explicit(PHASE_R, memory_order_acquire) == 4u) break;
-            if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
-        }
-    }
-
+/* Put the stock word back at every installed route. Returns how many sites do
+ * not read back as stock; *result keeps the first error. */
+static uint32_t restore_routes(FxResult *result_out) {
+    FxResult result = *result_out;
     uint32_t not_restored = 0u;
     if (k_undo.armed) {
         uint8_t page_open[ROUTE_COUNT] = {0};
@@ -691,6 +649,60 @@ void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads
             if (result == FX_OK) result = FX_INTEGRITY;
         }
     }
+    *result_out = result;
+    return not_restored;
+}
+
+void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads_idle) {
+    FxResult result = FX_OK;
+    atomic_store_explicit(&s_shutdown_latched, 1u, memory_order_release);
+    atomic_store_explicit(&fx_card_port_phase, 0u, memory_order_release);
+
+    uintptr_t ctrl_alias = k_undo.ctrl_alias ? k_undo.ctrl_alias : FX_ACTIVE_ALIAS();
+    const int have_ctrl = (fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, ctrl_alias) == FX_OK);
+    if (have_ctrl) {
+        /* Keep FX_BOOT_GATE_ABORT asserted across the entire cleanup window. */
+        atomic_fetch_or_explicit(GATE_W(ctrl_alias), FX_BOOT_GATE_ABORT, memory_order_release);
+    }
+    pc_rec_load_or_init(have_ctrl ? ctrl_alias : 0u, 0);
+    s_pc_rec.prev_phase = atomic_load_explicit(PHASE_R, memory_order_acquire);
+    s_pc_rec.prev_gate = atomic_load_explicit(GATE_R, memory_order_acquire);
+    s_pc_rec.prev_stage = atomic_load_explicit(
+        (const _Atomic uint32_t *)(uintptr_t)FX_BOOT_STAGE_ADDRESS, memory_order_acquire);
+    s_pc_rec.sd_last_act = last_act;
+    s_pc_rec.sd_flags |= sd_flags;
+
+    if (threads_idle < 0) {
+        threads_idle = fx_card_port_wait_attach_idle(500u);
+        if (!threads_idle) s_pc_rec.sd_flags |= FX_PC_FLAG_ATTACH_TIMEOUT;
+    }
+
+    if (!threads_idle) {
+        /* Do NOT unmap code pages or wipe FX_BOOT_GATE_ABORT/phase while a
+         * thread may still be executing Port code: keeping ABORT latched lets
+         * it exit cleanly when its blocking call returns and tells the next
+         * warm boot that the previous shutdown was incomplete.
+         * The route words themselves can go back: with phase 0 each gate
+         * already falls through to stock, so this only stops new entries. */
+        s_pc_rec.sd_not_restored = restore_routes(&result);
+        s_pc_rec.prev_result = (uint32_t)FX_BUSY;
+        s_pc_rec.sd_flags |= FX_PC_FLAG_CTRL_KEPT_ABORT;
+        pc_rec_flush(have_ctrl ? ctrl_alias : 0u);
+        return;
+    }
+
+    /* If shutdown interrupted an in-flight Loader worker (phase == HANDED_OFF),
+     * give the unmodified Loader worker a short bounded window after attach
+     * exits to finish its trailing `CTRL+0 = READY (4)` store so it does not
+     * stamp phase=4 onto the control page AFTER we clear [0, 192). */
+    if (s_pc_rec.prev_phase == 3u) {
+        for (uint32_t w = 0u; w < 10u; ++w) {
+            if (atomic_load_explicit(PHASE_R, memory_order_acquire) == 4u) break;
+            if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
+        }
+    }
+
+    uint32_t not_restored = restore_routes(&result);
 
     /* Always restore copy-on-remap code pages once threads are idle, even when
      * k_undo.armed == 0 (e.g. partial install before COMMITTING). */
