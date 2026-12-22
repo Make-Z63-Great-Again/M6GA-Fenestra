@@ -1360,9 +1360,33 @@ int main(void) {
     /* V4 keeps dedicated submenu entries off the category switch pages.
      * Dehaze is a visible default-off switch; no C2.01 Haze kernel is linked,
      * so enabling it fails closed and the switch stays off. */
-    assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 3u);
+    /* 3 photo switches plus the opt-in photo waveform settings subpage. */
+    assert(((FxNativeDescriptor *)(uintptr_t)photo_page->descriptor)->count == 4u);
     assert(category_row((FxNativeMenu *)photo_page, u"去雾") != 0xffffffffu);
+    assert(category_row((FxNativeMenu *)photo_page, u"波形图设置") != 0xffffffffu);
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
+    FxNativePage *wf_page = fx_z63_menu_page(2u, 0x701Du);
+    assert(wf_page && ((FxNativeDescriptor *)(uintptr_t)wf_page->descriptor)->count == 4u);
+    assert(fx_z63_photo_waveform_get_mode(&state1) == PWF_MODE_OFF);
+    assert(atomic_load(&fx_z63_wf_armed) == 0u);
+    FxNativeMenu *wf_menu = (FxNativeMenu *)wf_page;
+    assert(row_select_cb(wf_menu, 0u)(0) == 1u);
+    assert(fx_z63_photo_waveform_get_mode(&state1) == PWF_MODE_LUMA);
+    assert(atomic_load(&fx_z63_wf_armed) == 1u);
+    assert(row_select_cb(wf_menu, 1u)(0) == 1u);
+    assert(fx_z63_photo_waveform_get_size(&state1) == PWF_SIZE_LARGE);
+    assert(row_select_cb(wf_menu, 2u)(0) == 1u);
+    assert(fx_z63_photo_waveform_get_position(&state1) == PWF_POS_BOTTOM_LEFT);
+    assert(row_select_cb(wf_menu, 3u)(0) == 1u);
+    assert(fx_z63_photo_waveform_get_transparency(&state1) == 3u);
+    /* Cycle back to OFF and verify hook disarms cleanly. */
+    assert(row_select_cb(wf_menu, 0u)(0) == 1u);
+    assert(row_select_cb(wf_menu, 0u)(0) == 1u);
+    assert(row_select_cb(wf_menu, 0u)(0) == 1u);
+    assert(fx_z63_photo_waveform_get_mode(&state1) == PWF_MODE_OFF);
+    assert(atomic_load(&fx_z63_wf_armed) == 0u);
+    /* Restore defaults for downstream checks. */
+    fx_z63_photo_waveform_stop(&state1);
     /* main's 12 video rows plus the visible N-RAW Open Gate switch. */
     assert(((FxNativeDescriptor *)(uintptr_t)video_cat_page->descriptor)->count == 13u);
     FxNativeMenu *video_cat = (FxNativeMenu *)video_cat_page;

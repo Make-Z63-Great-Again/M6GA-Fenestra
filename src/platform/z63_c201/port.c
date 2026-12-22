@@ -96,6 +96,7 @@ static FxZ63PortState *ensure_state(void) {
     fx_z63_pixel_shift_init(&state->pixel_shift);
     fx_z63_photo_tools_init(&state->photo);
     fx_z63_photo_enhance_init(&state->photo_enhance);
+    fx_z63_photo_waveform_init(state);
     fx_z63_gyro_init(state);
     FxZ63PortState *published = (FxZ63PortState *)fx_card_port_state_publish((uintptr_t)state);
     if (published != state) {
@@ -376,6 +377,7 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
         FxZ63PortState *state = fx_z63_port_state();
         fx_card_port_notify_shutdown();
         fx_z63_startup_stop(state);
+        fx_z63_photo_waveform_stop(state);
 #ifdef FX_Z63_EMBEDDED
         fx_z63_power_detach(state);
 #if FX_Z63_PRO_RES_WRITER

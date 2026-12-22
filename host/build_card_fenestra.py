@@ -61,6 +61,8 @@ SHARED = tuple('src/' + name for name in '''
 FEATURES = ('FX_PLATFORM_PROFILE=1', 'FX_NATIVE_SCENE=1', 'FX_NATIVE_TASKS=1', 'FX_NATIVE_UI_INPUT=1')
 HOT_CORE_SOURCES = frozenset({
     'src/memory.c', 'src/sha256.c', 'src/native_nor_redirect.c', 'src/scene.c',
+    'src/platform/z63_c201/photo_waveform_core.c',
+    'src/platform/z63_c201/photo_waveform.c',
 })
 CORE_INTERNAL_SKIP = frozenset({
     *IMPORTS,

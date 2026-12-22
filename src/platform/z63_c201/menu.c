@@ -51,6 +51,7 @@ enum {
     PRORES_OPTION_PAGE = 0x7007u,
     LUT_OPTION_PAGE = 0x7019u,
     LUT_SETTINGS_PAGE = 0x701Bu,
+    WAVEFORM_SETTINGS_PAGE = 0x701Du,
     STOCK_ROWS = 50u,
     MONITOR_STOCK_ROWS = FX_Z63_MONITOR_STOCK_ROWS,
     MONITOR_BL_ROW = 29u,
@@ -150,6 +151,13 @@ _Static_assert(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT == CAT
 #define MAIN_HELP_TEXT_END (MAIN_HELP_TEXT_BASE + 10u)
 #define LUT_PREV_TEXT MAIN_HELP_TEXT_END
 #define LUT_NEXT_TEXT (MAIN_HELP_TEXT_END + 1u)
+#define WF_ENTRY_TEXT (LUT_NEXT_TEXT + 2u)
+#define WF_TITLE_TEXT (WF_ENTRY_TEXT + 1u)
+#define WF_MODE_TEXT  (WF_ENTRY_TEXT + 2u)
+#define WF_SIZE_TEXT  (WF_ENTRY_TEXT + 3u)
+#define WF_POS_TEXT   (WF_ENTRY_TEXT + 4u)
+#define WF_TRANSP_TEXT (WF_ENTRY_TEXT + 5u)
+#define WF_TEXT_END   (WF_ENTRY_TEXT + 6u)
 _Static_assert(LUT_NEXT_TEXT + 1u <= TEXT_BANK_END,
                "Fenestra help and LUT paging text IDs fit before text bank end");
 
@@ -158,6 +166,8 @@ _Static_assert(LUT_NEXT_TEXT + 1u <= TEXT_BANK_END,
 enum { R3D_FILE_TEXT = 3669u };
 _Static_assert(R3D_FILE_TEXT > LUT_NEXT_TEXT && R3D_FILE_TEXT < TEXT_BANK_END,
                "R3D file text ID must use the free tail of the menu text bank");
+_Static_assert(WF_TEXT_END <= R3D_FILE_TEXT,
+               "Photo waveform text IDs must fit before R3D_FILE_TEXT");
 
 #define CATEGORY_BUF_CHARS 48u
 
@@ -211,6 +221,7 @@ typedef struct {
     FxNativeEvent bl_handlers[BL_EVENT_COUNT];
     FxNativeMenu h265_menu, nraw_menu, desq_menu, nlonr_menu, va_menu, bl_menu;
     FxNativeMenu lut_menu, lut_settings_menu;
+    FxNativeMenu waveform_menu;
     uint32_t lut_scanned_log;
     FxNativeMenu photo_menu, video_category_menu, focus_menu, system_menu;
     uint32_t video_installed, monitor_installed, bl_installed;
@@ -890,6 +901,30 @@ static uint32_t toggle_dehaze(void *context)
                Z63_GATE_OK ? 1u : 0u;
 }
 
+static uint32_t cycle_wf_mode(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    return state ? fx_z63_photo_waveform_cycle_mode(state->owner) : 0u;
+}
+
+static uint32_t cycle_wf_size(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    return state ? fx_z63_photo_waveform_cycle_size(state->owner) : 0u;
+}
+
+static uint32_t cycle_wf_pos(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    return state ? fx_z63_photo_waveform_cycle_position(state->owner) : 0u;
+}
+
+static uint32_t cycle_wf_transp(void *context) {
+    (void)context;
+    FxZ63Menu *state = menu_state();
+    return state ? fx_z63_photo_waveform_cycle_transparency(state->owner) : 0u;
+}
+
 static uintptr_t feature_toggle_action(uint32_t id_code) {
     switch (id_code) {
     case Z63_FEATURE_BATTERY_GUARD: return (uintptr_t)toggle_battery_guard;
@@ -1172,8 +1207,8 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
                                uint32_t category,
                                const uintptr_t callbacks[5]) {
     if (!state || !menu || !state->owner || !callbacks) return 0;
-    FxNativeEntry entries[Z63_GATE_MAX_FEATURES + 1u];
-    uint32_t help[Z63_GATE_MAX_FEATURES + 1u];
+    FxNativeEntry entries[Z63_GATE_MAX_FEATURES + 2u];
+    uint32_t help[Z63_GATE_MAX_FEATURES + 2u];
     const z63_extension_gate_t *gate = &state->owner->fenestra_adapter.gate;
     uint32_t count = 0u;
     for (uint32_t i = 0u; i < gate->count && i < Z63_GATE_MAX_FEATURES; ++i) {
@@ -1196,6 +1231,13 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
         entries[count].action = action;
         entries[count].next = page_id;
         help[count] = FEATURE_HELP_TEXT_BASE + entry->desc.id_code;
+        ++count;
+    }
+    if (category == Z63_CATEGORY_PHOTO && count < Z63_GATE_MAX_FEATURES + 2u) {
+        entries[count] = (FxNativeEntry){
+            WF_ENTRY_TEXT, 0x7e90u, 1u, 0u, (uintptr_t)handled, WAVEFORM_SETTINGS_PAGE
+        };
+        help[count] = MAIN_HELP_TEXT_BASE + 3u;
         ++count;
     }
     if (!count) return 1; /* empty categories have no parent link */
@@ -1767,6 +1809,12 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
                 selected[main_count]=(FxNativeEntry){CAT_ROW_TEXT_BASE+j,0x7fa0u+j,0u,0u,action,FENESTRA_PAGE};
                 help_ids[main_count++]=(uint16_t)(FEATURE_HELP_TEXT_BASE+id);
             }
+            if (main_count < FX_NATIVE_ROWS - 1u) {
+                selected[main_count] = (FxNativeEntry){
+                    WF_ENTRY_TEXT, 0x7e90u, 1u, 0u, (uintptr_t)handled, WAVEFORM_SETTINGS_PAGE
+                };
+                help_ids[main_count++] = (uint16_t)(MAIN_HELP_TEXT_BASE + 3u);
+            }
         }
         if (i >= 2u && i <= 6u) continue;
 #endif
@@ -1783,6 +1831,28 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
     }
     for (uint32_t i = 0; i < main_count; ++i)
         state->menu.rows[i].word[1] = help_ids[i];
+    {
+        const FxNativeEntry wf_entries[] = {
+            {WF_MODE_TEXT,   0x7e91u, 0u, 0u, (uintptr_t)cycle_wf_mode,   WAVEFORM_SETTINGS_PAGE},
+            {WF_SIZE_TEXT,   0x7e92u, 0u, 0u, (uintptr_t)cycle_wf_size,   WAVEFORM_SETTINGS_PAGE},
+            {WF_POS_TEXT,    0x7e93u, 0u, 0u, (uintptr_t)cycle_wf_pos,    WAVEFORM_SETTINGS_PAGE},
+            {WF_TRANSP_TEXT, 0x7e94u, 0u, 0u, (uintptr_t)cycle_wf_transp, WAVEFORM_SETTINGS_PAGE},
+        };
+        FxNativeMenuProfile wf_profile = main_profile;
+#ifdef FX_Z63_EMBEDDED
+        wf_profile.back = FENESTRA_PAGE;
+#else
+        wf_profile.back = PHOTO_CATEGORY_PAGE;
+#endif
+        if (fx_native_menu_build(&state->waveform_menu, &wf_profile,
+                                 WAVEFORM_SETTINGS_PAGE, WF_TITLE_TEXT,
+                                 wf_entries,
+                                 (uint32_t)(sizeof(wf_entries) / sizeof(*wf_entries)),
+                                 callbacks) != FX_OK) {
+            fx_card_boot_release(0, state);
+            return;
+        }
+    }
     if (video && video_descriptor && video_rows && video_events) {
         const FxNativeEntry h265_entries[] = {
             {H265_OPT_TEXT, 0x7e00u, 0u, 0u, (uintptr_t)select_h265_100, H265_OPTION_PAGE},
@@ -2130,7 +2200,7 @@ static int custom_option_page(uint32_t page) {
            page == NLONR_OPTION_PAGE ||
            page == LOG_OPTION_PAGE || page == VA_OPTION_PAGE ||
            page == BL_OPTION_PAGE || page == LUT_OPTION_PAGE ||
-           0 || page == LUT_SETTINGS_PAGE ||
+           0 || page == LUT_SETTINGS_PAGE || page == WAVEFORM_SETTINGS_PAGE ||
            0;
 }
 
@@ -2148,6 +2218,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
         if (page == VIDEO_CATEGORY_PAGE) return &state->video_category_menu.page;
         if (page == FOCUS_CATEGORY_PAGE) return &state->focus_menu.page;
         if (page == SYSTEM_CATEGORY_PAGE) return &state->system_menu.page;
+        if (page == WAVEFORM_SETTINGS_PAGE) return &state->waveform_menu.page;
         (void)sync_layouts(state);
         if (state->photo_installed &&
             fx_z63_photo_tools_menu_allowed(state->owner)) {
@@ -2563,6 +2634,44 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     };
 
     FxZ63Menu *state = menu_state();
+    if (state && id >= (int32_t)WF_ENTRY_TEXT && id < (int32_t)WF_TEXT_END) {
+        uint32_t li = language == 9 ? 1u : 0u;
+        static const uint16_t wf_entry_txt[2][12] = {u"波形图设置", u"波形圖設定"};
+        static const uint16_t wf_title_txt[2][12] = {u"拍照波形图", u"拍照波形圖"};
+        static const uint16_t wf_mode_txt[2][4][20] = {
+            {u"模式: 关闭", u"模式: 亮度", u"模式: RGB 分量", u"模式: RGB 叠加"},
+            {u"模式: 關閉", u"模式: 亮度", u"模式: RGB 分量", u"模式: RGB 疊加"},
+        };
+        static const uint16_t wf_size_txt[2][2][16] = {
+            {u"尺寸: 标准", u"尺寸: 大"},
+            {u"尺寸: 標準", u"尺寸: 大"},
+        };
+        static const uint16_t wf_pos_txt[2][4][16] = {
+            {u"位置: 右下", u"位置: 左下", u"位置: 右上", u"位置: 左上"},
+            {u"位置: 右下", u"位置: 左下", u"位置: 右上", u"位置: 左上"},
+        };
+        static const uint16_t wf_tr_txt[2][3][16] = {
+            {u"透明: 1", u"透明: 2", u"透明: 3"},
+            {u"透明: 1", u"透明: 2", u"透明: 3"},
+        };
+        switch ((uint32_t)id) {
+        case WF_ENTRY_TEXT:  *text = wf_entry_txt[li]; break;
+        case WF_TITLE_TEXT:  *text = wf_title_txt[li]; break;
+        case WF_MODE_TEXT:   *text = wf_mode_txt[li][fx_z63_photo_waveform_get_mode(state->owner) & 3u]; break;
+        case WF_SIZE_TEXT:   *text = wf_size_txt[li][fx_z63_photo_waveform_get_size(state->owner) & 1u]; break;
+        case WF_POS_TEXT:    *text = wf_pos_txt[li][fx_z63_photo_waveform_get_position(state->owner) & 3u]; break;
+        case WF_TRANSP_TEXT:
+        default: {
+            uint32_t tr = fx_z63_photo_waveform_get_transparency(state->owner);
+            *text = wf_tr_txt[li][(tr >= 1u && tr <= 3u) ? (tr - 1u) : 1u];
+            break;
+        }
+        }
+        uint32_t length = 0u;
+        while ((*text)[length]) ++length;
+        *bytes = length * (uint32_t)sizeof(uint16_t);
+        return;
+    }
     if (state && ((id >= (int32_t)LUT_ROW_TEXT && id < (int32_t)LUT_TEXT_END) ||
                   id == (int32_t)LUT_PREV_TEXT || id == (int32_t)LUT_NEXT_TEXT)) {
         static uint16_t lut_dyn[3u + FX_Z63_LUT3D_SLOTS][72];
@@ -3171,7 +3280,7 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     }
     if (state && (page == FENESTRA_PAGE || page == PHOTO_CATEGORY_PAGE ||
                   page == VIDEO_CATEGORY_PAGE || page == FOCUS_CATEGORY_PAGE ||
-                  page == SYSTEM_CATEGORY_PAGE))
+                  page == SYSTEM_CATEGORY_PAGE || page == WAVEFORM_SETTINGS_PAGE))
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     if (state && fx_z63_item51_master(&state->owner->item51)) {
         int enabled = 0;

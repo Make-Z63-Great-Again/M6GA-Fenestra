@@ -16,6 +16,7 @@
 #include "af_codec_gate_core.h"
 #include "pixel_shift.h"
 #include "photo_tools.h"
+#include "photo_waveform.h"
 #include "safe_format.h"
 #include "z63_assets.h"
 #include "../../../adapters/fenestra/z63_fenestra_adapter.h"
@@ -193,6 +194,8 @@ typedef struct FxZ63PortState {
     uint32_t scan_step, scan_mode, scan_rows, scan_headers, scan_files, scan_valid;
     uint32_t scan_rc, scan_count, scan_io, scan_size, font_read_bytes;
     uint32_t deferred_boot;
+    /* Appended at tail so existing PortState offsets remain unchanged. */
+    FxZ63PhotoWaveform waveform;
 } FxZ63PortState;
 #if defined(FX_Z63_EMBEDDED) && (!defined(FX_Z63_MENU_PASS) || FX_Z63_MENU_PASS == 8)
 FxZ63PortState *fx_z63_cached_menu_owner(void);

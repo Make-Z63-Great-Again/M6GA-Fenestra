@@ -210,6 +210,11 @@ PHOTO_LOG_FLAGS = (
     '--defsym=fx_z63_photo_log_stock_curve=0x41127250',
 )
 
+# Display layer-request pre-hook for opt-in photo waveform overlay (slot0).
+PHOTO_WAVEFORM_ROUTES = (
+    (0x402B39C4, 0xF9400408, 0, 'fx_z63_wf_layer_request'),
+)
+
 # Card-slot task op-8 arm: the one BL 0x402E6474 every recorded byte goes
 # through. The gate only counts when the Fenestra master switch is On.
 # e-VR msg10 gyro hook. Keep the route gated until the Port is admitted.
@@ -1127,6 +1132,18 @@ def photo_log_routes(original):
     return routes
 
 
+def photo_waveform_routes(original):
+    routes = []
+    for site, before, link, target in PHOTO_WAVEFORM_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 display_layer_request preimage differs at {site:#x}')
+        # Confirm stock slot0 commit store at site + 0x3c.
+        if int.from_bytes(original[site+0x3C-BASE:site+0x40-BASE], 'little') != 0xB9268509:
+            raise ValueError(f'Z6III C2.01 display_layer_request store differs at {site+0x3C:#x}')
+        routes.append((site, before, link, target, False))
+    return routes
+
+
 def gyro_routes(original):
     code, routes = [], []
     for site, before, _link, gate_name in GYRO_ROUTES:
@@ -1416,6 +1433,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(PHOTO_SDR_FLAGS)
     add_routes(photo_log_routes(original), 'PHOTO_PRESETS')
     flags.extend(PHOTO_LOG_FLAGS)
+    add_routes(photo_waveform_routes(original), '*')
     if h265_quality:
         add_routes(h265_routes(original), 'H265_QUALITY')
         flags.extend(H265_FLAGS)
@@ -1581,6 +1599,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/photo_enhance_routes.S',
         'src/platform/z63_c201/photo_enhance_menu.c',
         'src/platform/z63_c201/photo_log.c', 'src/platform/z63_c201/photo_log_routes.S',
+        'src/platform/z63_c201/photo_waveform_core.c',
+        'src/platform/z63_c201/photo_waveform.c',
+        'src/platform/z63_c201/photo_waveform_routes.S',
         'src/platform/z63_c201/photo_roi.c',
         *(('src/platform/z63_c201/photo_routeb_routes.S',)
           if routeb_enabled() else ()),

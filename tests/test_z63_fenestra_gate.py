@@ -29,6 +29,8 @@ C201_PORT_GATE_SOURCES = [
     "src/platform/z63_c201/menu_layout.c",
     "src/platform/z63_c201/wav_shutter_core.c",
     "src/platform/z63_c201/wav_shutter.c",
+    "src/platform/z63_c201/photo_waveform_core.c",
+    "src/platform/z63_c201/photo_waveform.c",
     "src/platform/z63_c201/sound_layout.c",
     "src/platform/z63_c201/ai_models.c",
     "src/platform/z63_c201/ai_menu.c",
