@@ -1041,6 +1041,26 @@ static int allow_opengate(const z63_fenestra_adapter_t *adapter, const char *id)
     return strcmp(id, "nraw_opengate") == 0;
 }
 
+/* Policy stub standing in for the opengate plugin in this standalone fixture. */
+int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
+    if (rate >= 32u) return 0;
+    uint32_t bit = 1u << rate;
+    uint32_t std = (1u << FX_Z63_NRAW_RATE_30) | (1u << FX_Z63_NRAW_RATE_25) |
+                   (1u << FX_Z63_NRAW_RATE_24);
+    uint32_t praw6 = (1u << FX_Z63_NRAW_RATE_25) | (1u << FX_Z63_NRAW_RATE_24);
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW && kind == FX_Z63_NRAW_OPENGATE_6K)
+        return (praw6 & bit) != 0u;
+    if (file_type == FX_Z63_OPENGATE_FILE_NRAW ||
+        file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
+        file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW)
+        return (std & bit) != 0u &&
+               (kind == FX_Z63_NRAW_OPENGATE_6K || kind == FX_Z63_NRAW_OPENGATE_4K);
+    if (file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
+        file_type == FX_Z63_OPENGATE_FILE_H265_10BIT)
+        return (std & bit) != 0u && kind == FX_Z63_H265_OPENGATE;
+    return 0;
+}
+
 static void test_opengate_state(void) {
     FxZ63PortState *p = &host_port;
     memset(p, 0, sizeof(*p));
@@ -1167,8 +1187,23 @@ static void test_frame_layout_prepare(void) {
         rows[h265_twin[i]].word[6] = h265_twin_ids[i];
         rows[h265_twin[i]].word[5] = 0x1800u + i;
     }
-    uint32_t map_count = 0u;
-    const FxZ63RowRemap *maps = fx_z63_item51_frame_row_maps(&map_count);
+    static const FxZ63RowRemap maps[] = {
+        {70u, 75u, 0x3192u, 0x3203u, FX_Z63_ITEM51_OG_TEXT_BASE + 0u},
+        {71u, 76u, 0x3193u, 0x3204u, FX_Z63_ITEM51_OG_TEXT_BASE + 1u},
+        {72u, 77u, 0x3194u, 0x3205u, FX_Z63_ITEM51_OG_TEXT_BASE + 2u},
+        {82u, 87u, 0x3199u, 0x3208u, FX_Z63_ITEM51_OG_TEXT_BASE + 3u},
+        {83u, 88u, 0x319au, 0x3209u, FX_Z63_ITEM51_OG_TEXT_BASE + 4u},
+        {84u, 89u, 0x319bu, 0x320au, FX_Z63_ITEM51_OG_TEXT_BASE + 5u},
+        {69u, 74u, 0x3191u, 0x3202u, FX_Z63_ITEM51_OG_TEXT_BASE + 6u},
+        {81u, 86u, 0x3198u, 0x3207u, FX_Z63_ITEM51_OG_TEXT_BASE + 7u},
+        {12u, 24u, 0x3109u, 0x3110u, FX_Z63_ITEM51_OG_TEXT_BASE + 0u},
+        {13u, 25u, 0x310au, 0x3111u, FX_Z63_ITEM51_OG_TEXT_BASE + 1u},
+        {14u, 26u, 0x310bu, 0x3112u, FX_Z63_ITEM51_OG_TEXT_BASE + 2u},
+        {36u, 48u, 0x311au, 0x3121u, FX_Z63_ITEM51_OG_TEXT_BASE + 3u},
+        {37u, 49u, 0x311bu, 0x3122u, FX_Z63_ITEM51_OG_TEXT_BASE + 4u},
+        {38u, 50u, 0x311cu, 0x3123u, FX_Z63_ITEM51_OG_TEXT_BASE + 5u},
+    };
+    uint32_t map_count = (uint32_t)(sizeof(maps) / sizeof(maps[0]));
     assert(fx_z63_native_remap_rows(rows, FX_Z63_FRAME_ROWS, maps, map_count) == FX_OK);
     assert(rows[68u].word[0] == 0x448u && rows[80u].word[0] == 0x448u);
     assert(rows[70u].word[0] == FX_Z63_ITEM51_OG_TEXT_BASE);

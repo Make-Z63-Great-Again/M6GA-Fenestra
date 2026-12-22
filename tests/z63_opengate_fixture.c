@@ -1,6 +1,7 @@
 #include "../src/platform/z63_c201/opengate.h"
 #include "../src/platform/z63_c201/item51.h"
 #include "../src/platform/z63_c201/port.h"
+#include "../src/platform/z63_c201/sdk_services/z63_menu_declare.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -9,9 +10,17 @@
 
 static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
-static int allow_row, map_called, row_state_called;
+static int allow_row, row_state_called;
 static uint32_t got_row_state, got_cursor_id;
 static int opengate_enabled;
+static FxNativePage stock_frame_page;
+static FxNativeDescriptor stock_frame_desc;
+static FxNativeRow stock_frame_rows[FX_Z63_FRAME_ROWS];
+static uintptr_t stock_frame_events[FX_Z63_FRAME_ROWS];
+static FxZ63PageOverrideFn registered_frame_override;
+static uint32_t registered_frame_page_id;
+static uint8_t og_boot_buf[16384];
+static uint32_t og_boot_used;
 
 /* opengate.c redirects 0xA02980000..0xA04B00000 into fx_z63_opengate_host_base;
  * this buffer stands in for that span of stock RAM. */
@@ -82,14 +91,57 @@ FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return 0; }
 int fx_z63_record_h265_active(void) { return h265_active; }
 uint32_t fx_z63_menu_file_type(void) { return 6u; }
-int fx_z63_menu_frame_row_allowed(void *context, uint32_t index) {
-    (void)context;
-    return allow_row && index == 70u;
+int fx_z63_menu_register_page_override(uint32_t page_id, FxZ63PageOverrideFn fn) {
+    registered_frame_page_id = page_id;
+    registered_frame_override = fn;
+    return 1;
 }
-uint32_t fx_z63_menu_frame_map_id(void *context, uint32_t id) {
-    (void)context;
-    ++map_called;
-    return id == 0x3203u ? 0x3192u : id;
+FxNativePage *fx_z63_page_original(uint32_t group, uint32_t id) {
+    (void)group;
+    return id == 0x118u ? &stock_frame_page : 0;
+}
+void *fx_card_boot_allocate(void *unused, uint32_t bytes) {
+    (void)unused;
+    uint32_t aligned = (bytes + 15u) & ~15u;
+    if (og_boot_used + aligned > sizeof(og_boot_buf)) return 0;
+    void *ptr = og_boot_buf + og_boot_used;
+    og_boot_used += aligned;
+    return ptr;
+}
+static void init_stock_frame_page(void) {
+    memset(&stock_frame_page, 0, sizeof(stock_frame_page));
+    memset(&stock_frame_desc, 0, sizeof(stock_frame_desc));
+    memset(stock_frame_rows, 0, sizeof(stock_frame_rows));
+    memset(stock_frame_events, 0, sizeof(stock_frame_events));
+    const uint32_t idx[10] = {68u, 69u, 70u, 71u, 72u, 80u, 81u, 82u, 83u, 84u};
+    const uint32_t ids[10] = {
+        0x3190u, 0x3191u, 0x3192u, 0x3193u, 0x3194u,
+        0x3197u, 0x3198u, 0x3199u, 0x319au, 0x319bu,
+    };
+    for (uint32_t i = 0u; i < 10u; ++i) {
+        stock_frame_rows[idx[i]].word[6] = ids[i];
+        stock_frame_rows[idx[i]].word[0] = 0x448u;
+        stock_frame_rows[idx[i]].word[5] = 0x1600u + i;
+        stock_frame_rows[idx[i] + 5u].word[6] = 0x3201u + i;
+        stock_frame_rows[idx[i] + 5u].word[5] = 0x1800u + i;
+    }
+    const uint32_t h265_idx[6] = {12u, 13u, 14u, 36u, 37u, 38u};
+    const uint32_t h265_ids[6] = {0x3109u, 0x310au, 0x310bu, 0x311au, 0x311bu, 0x311cu};
+    const uint32_t h265_twin[6] = {24u, 25u, 26u, 48u, 49u, 50u};
+    const uint32_t h265_twin_ids[6] = {0x3110u, 0x3111u, 0x3112u, 0x3121u, 0x3122u, 0x3123u};
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        stock_frame_rows[h265_idx[i]].word[6] = h265_ids[i];
+        stock_frame_rows[h265_idx[i]].word[0] = 0x448u;
+        stock_frame_rows[h265_idx[i]].word[5] = 0x1600u + i;
+        stock_frame_rows[h265_twin[i]].word[6] = h265_twin_ids[i];
+        stock_frame_rows[h265_twin[i]].word[5] = 0x1800u + i;
+    }
+    stock_frame_desc.flags = UINT32_C(0x80001008);
+    stock_frame_desc.count = FX_Z63_FRAME_ROWS;
+    stock_frame_desc.rows = (uintptr_t)stock_frame_rows;
+    stock_frame_desc.events = (uintptr_t)stock_frame_events;
+    stock_frame_page.identity = UINT32_C(0x01180002);
+    stock_frame_page.descriptor = (uintptr_t)&stock_frame_desc;
 }
 
 /* ---- the stock functions, as the tests need them ---- */
@@ -408,6 +460,43 @@ static void publish_default_policy(void) {
     p->frame8_first = 0x3109u; p->frame8_last = 0x310bu;
     p->frame10_first = 0x311au; p->frame10_last = 0x311cu;
     p->frame_add = 7u;
+    const uint32_t std_rates = (1u << FX_Z63_NRAW_RATE_30) | (1u << FX_Z63_NRAW_RATE_25) |
+                               (1u << FX_Z63_NRAW_RATE_24);
+    const uint32_t praw6_rates = (1u << FX_Z63_NRAW_RATE_25) | (1u << FX_Z63_NRAW_RATE_24);
+    p->rate_nraw_6k_mask = std_rates;
+    p->rate_nraw_4k_mask = std_rates;
+    p->rate_p422_6k_mask = std_rates;
+    p->rate_p422_4k_mask = std_rates;
+    p->rate_praw_6k_mask = praw6_rates;
+    p->rate_praw_4k_mask = std_rates;
+    p->rate_h265_mask = std_rates;
+    p->prores_geom[0][0] = 5376u; p->prores_geom[0][1] = 3024u; p->prores_geom[0][2] = 3584u;
+    p->prores_geom[1][0] = 3840u; p->prores_geom[1][1] = 2160u; p->prores_geom[1][2] = 2560u;
+    p->prores_geom[2][0] = 6060u; p->prores_geom[2][1] = 3410u; p->prores_geom[2][2] = 4040u;
+    p->prores_geom[3][0] = 4040u; p->prores_geom[3][1] = 2276u; p->prores_geom[3][2] = 2692u;
+    p->af_6k_mask = (1u << 10) | (1u << 12);
+    p->af_4k_mask = (1u << 11) | (1u << 13);
+    p->af_bounds[0] = (FxZ63OpenGateAfBound){1024u, 682u, 0u, 54u, 1024u, 630u, 0u, 682u};
+    p->af_bounds[1] = (FxZ63OpenGateAfBound){1600u, 1200u, 0u, 152u, 1600u, 1052u, 66u, 1132u};
+    p->af_bounds[2] = (FxZ63OpenGateAfBound){1600u, 1200u, 160u, 238u, 1440u, 958u, 174u, 1026u};
+    static const FxZ63OpenGateRowMap k_maps[14] = {
+        {70u, 75u, 0x3192u, 0x3203u, FX_Z63_ITEM51_OG_TEXT_BASE + 0u, 0u},
+        {71u, 76u, 0x3193u, 0x3204u, FX_Z63_ITEM51_OG_TEXT_BASE + 1u, 0u},
+        {72u, 77u, 0x3194u, 0x3205u, FX_Z63_ITEM51_OG_TEXT_BASE + 2u, 0u},
+        {82u, 87u, 0x3199u, 0x3208u, FX_Z63_ITEM51_OG_TEXT_BASE + 3u, 0u},
+        {83u, 88u, 0x319au, 0x3209u, FX_Z63_ITEM51_OG_TEXT_BASE + 4u, 0u},
+        {84u, 89u, 0x319bu, 0x320au, FX_Z63_ITEM51_OG_TEXT_BASE + 5u, 0u},
+        {69u, 74u, 0x3191u, 0x3202u, FX_Z63_ITEM51_OG_TEXT_BASE + 6u, 0u},
+        {81u, 86u, 0x3198u, 0x3207u, FX_Z63_ITEM51_OG_TEXT_BASE + 7u, 0u},
+        {12u, 24u, 0x3109u, 0x3110u, FX_Z63_ITEM51_OG_TEXT_BASE + 0u, 0u},
+        {13u, 25u, 0x310au, 0x3111u, FX_Z63_ITEM51_OG_TEXT_BASE + 1u, 0u},
+        {14u, 26u, 0x310bu, 0x3112u, FX_Z63_ITEM51_OG_TEXT_BASE + 2u, 0u},
+        {36u, 48u, 0x311au, 0x3121u, FX_Z63_ITEM51_OG_TEXT_BASE + 3u, 0u},
+        {37u, 49u, 0x311bu, 0x3122u, FX_Z63_ITEM51_OG_TEXT_BASE + 4u, 0u},
+        {38u, 50u, 0x311cu, 0x3123u, FX_Z63_ITEM51_OG_TEXT_BASE + 5u, 0u},
+    };
+    p->frame_map_count = 14u;
+    memcpy(p->frame_maps, k_maps, sizeof(k_maps));
     FxServiceRequest request;
     memset(&request, 0, sizeof(request));
     request.arg[2] = FX_Z63_OPENGATE_POLICY;
@@ -484,22 +573,31 @@ static void test_nraw_header(void) {
 }
 
 static void test_frame_adapters(void) {
-    allow_row = 1;
-    row_state_called = 0;
-    assert(fx_z63_frame_row_state(0u, 70u, 1u, 0u, 0u, 0u, 0u, 0u) == 7u);
-    assert(row_state_called == 1 && got_row_state == 0u);
-    allow_row = 0;
-    assert(fx_z63_frame_row_state(0u, 70u, 1u, 0u, 0u, 0u, 0u, 0u) == 7u);
-    assert(got_row_state == 1u);
-    map_called = 0;
-    assert(fx_z63_frame_cursor(0u, 0x3203u, 0u, 0u, 0u, 0u, 0u, 0u) == 11u);
-    assert(map_called == 1 && got_cursor_id == 0x3192u);
-    /* The stock rows stay hidden unless the feature and master allow them. */
+    (void)allow_row;
+    init_stock_frame_page();
+    assert(registered_frame_page_id == 0x118u && registered_frame_override != 0);
+    /* Feature off: override returns NULL so page stays stock. */
     opengate_enabled = 0;
+    assert(registered_frame_override(&host_port, 0x118u) == 0);
     assert(!fx_z63_item51_opengate_row_allowed(&host_port, 6u, 0x3192u));
     assert(!fx_z63_item51_choose_opengate_row(&host_port, 6u, 0x3192u));
     (void)fx_z63_frame_select(0u, 127u, 24u, 0x3192u, ~0u, 0u, 0u, 0u);
+    /* Feature on: lazy frame_page is built and remapped from published policy. */
     opengate_enabled = 1;
+    FxNativePage *fp = registered_frame_override(&host_port, 0x118u);
+    assert(fp && fp != &stock_frame_page);
+    uint8_t ctx[0x60];
+    memset(ctx, 0, sizeof(ctx));
+    memcpy(ctx + 0x50u, &fp->descriptor, sizeof(fp->descriptor));
+    row_state_called = 0;
+    assert(fx_z63_frame_row_state((uintptr_t)ctx, 70u, 1u, 0u, 0u, 0u, 0u, 0u) == 7u);
+    assert(row_state_called == 1 && got_row_state == 0u);
+    assert(fx_z63_frame_row_state((uintptr_t)ctx, 68u, 1u, 0u, 0u, 0u, 0u, 0u) == 7u);
+    assert(got_row_state == 1u);
+    assert(fx_z63_item51_select_opengate_for_file(&host_port, 6u, 6u, FX_Z63_NRAW_RATE_30));
+    assert(fx_z63_frame_cursor((uintptr_t)ctx, 0x3203u, 0u, 0u, 0u, 0u, 0u, 0u) == 11u);
+    assert(got_cursor_id == 0x3192u);
+    fx_z63_item51_clear_opengate(&host_port);
 }
 
 static void test_plan_kind_rule(void) {

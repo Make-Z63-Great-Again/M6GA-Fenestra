@@ -96,7 +96,6 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_plugin_text.c",
             "src/platform/z63_c201/sdk_services/z63_wav_shutter.c",
             "src/platform/z63_c201/photo_tools.c",
-            "src/platform/z63_c201/photo_menu.c",
             "src/platform/z63_c201/sdk_services/z63_photo_enhance.c",
             "src/platform/z63_c201/menu.c",
             "src/platform/z63_c201/blacklevel_bridge.c",

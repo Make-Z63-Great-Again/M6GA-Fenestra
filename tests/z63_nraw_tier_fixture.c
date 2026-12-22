@@ -20,6 +20,24 @@ uint32_t fx_test_z63_movie_state;
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return &host_record; }
+int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
+    if (rate >= 32u) return 0;
+    uint32_t bit = 1u << rate;
+    uint32_t std = (1u << FX_Z63_NRAW_RATE_30) | (1u << FX_Z63_NRAW_RATE_25) |
+                   (1u << FX_Z63_NRAW_RATE_24);
+    uint32_t praw6 = (1u << FX_Z63_NRAW_RATE_25) | (1u << FX_Z63_NRAW_RATE_24);
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW && kind == FX_Z63_NRAW_OPENGATE_6K)
+        return (praw6 & bit) != 0u;
+    if (file_type == FX_Z63_OPENGATE_FILE_NRAW ||
+        file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
+        file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW)
+        return (std & bit) != 0u &&
+               (kind == FX_Z63_NRAW_OPENGATE_6K || kind == FX_Z63_NRAW_OPENGATE_4K);
+    if (file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
+        file_type == FX_Z63_OPENGATE_FILE_H265_10BIT)
+        return (std & bit) != 0u && kind == FX_Z63_H265_OPENGATE;
+    return 0;
+}
 uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value) {
     if (!value || !host_get_file_type_ok) return 0u;
     if (key == UINT32_C(0x06000f06)) {

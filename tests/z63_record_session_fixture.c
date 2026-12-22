@@ -61,6 +61,25 @@ static int allow_opengate(const z63_fenestra_adapter_t *adapter, const char *id)
     (void)adapter;
     return strcmp(id, "nraw_opengate") == 0;
 }
+
+int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
+    if (rate >= 32u) return 0;
+    uint32_t bit = 1u << rate;
+    uint32_t std = (1u << FX_Z63_NRAW_RATE_30) | (1u << FX_Z63_NRAW_RATE_25) |
+                   (1u << FX_Z63_NRAW_RATE_24);
+    uint32_t praw6 = (1u << FX_Z63_NRAW_RATE_25) | (1u << FX_Z63_NRAW_RATE_24);
+    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW && kind == FX_Z63_NRAW_OPENGATE_6K)
+        return (praw6 & bit) != 0u;
+    if (file_type == FX_Z63_OPENGATE_FILE_NRAW ||
+        file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
+        file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW)
+        return (std & bit) != 0u &&
+               (kind == FX_Z63_NRAW_OPENGATE_6K || kind == FX_Z63_NRAW_OPENGATE_4K);
+    if (file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
+        file_type == FX_Z63_OPENGATE_FILE_H265_10BIT)
+        return (std & bit) != 0u && kind == FX_Z63_H265_OPENGATE;
+    return 0;
+}
 uint8_t fx_record_ram[0x4000];
 uintptr_t fx_z63_record_host_slot_word;
 uintptr_t fx_z63_record_host_base_word;
