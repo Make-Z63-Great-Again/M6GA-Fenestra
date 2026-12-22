@@ -729,7 +729,8 @@ int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num,
     if (!fx_z63_opengate_prores_geometry(file_type, kind, &stock_w, &stock_h, &open) ||
         width != stock_w || height != stock_h)
         return 0;
-    *(volatile uint64_t *)row = (row[0] & 0xffffu) | ((uint64_t)open << 16);
+    /* Bits 32..63 hold the frame-rate numerator: replace the height only. */
+    *(volatile uint64_t *)row = (row[0] & ~UINT64_C(0xffff0000)) | ((uint64_t)open << 16);
     (void)atomic_fetch_add_explicit(
         &og_state()->prores_og_row_hits, 1u, memory_order_relaxed);
     *num = open;

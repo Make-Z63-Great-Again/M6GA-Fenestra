@@ -35,7 +35,7 @@ int fx_z63_prores_bridge_read(struct FxZ63PortState *, uint32_t *value,
                               uint32_t *readable, uint32_t *writable,
                               uint32_t movie);
 uint64_t fx_z63_prores_row_bps(const volatile uint64_t *row, uint64_t stock_bps);
-uint32_t fx_z63_prores_stock_rate_word(uint32_t row, uint32_t word);
+uint64_t fx_z63_prores_stock_rate_word(uint32_t row, uint32_t word);
 void fx_z63_prores_master_off(struct FxZ63PortState *);
 /* Synchronous stock-menu pick on behalf of the lease holder (see .c). */
 FxResult fx_z63_prores_menu_apply(struct FxZ63PortState *, uint32_t grade);

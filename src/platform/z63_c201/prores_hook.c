@@ -709,6 +709,10 @@ int fx_z63_prores_bridge_read(FxZ63PortState *port, uint32_t *value,
     return 1;
 }
 
+/* The table words are 64-bit; a narrower return never matches a stock row. */
+_Static_assert(sizeof(fx_z63_prores_stock_rate_word(0u, 0u)) == sizeof(uint64_t),
+               "ProRes rate table words are 64-bit");
+
 static uint64_t prores_rate_word(uint32_t row, uint32_t word) {
 #if defined(__aarch64__)
     return fx_z63_prores_stock_rate_word(row, word);

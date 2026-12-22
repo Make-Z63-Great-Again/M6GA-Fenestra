@@ -879,21 +879,27 @@ static void test_prores_opengate(void) {
     set_latch(6u, 0u);
     assert(fx_z63_opengate_plan_kind() == 6u);
     assert(fx_z63_opengate_slots_allow(6u));
-    row[0] = 5376u | ((uint64_t)3024u << 16);
-    row[1] = 30000u | ((uint64_t)1001u << 32);
+    /* Stock row 0 of 0x42B72828, byte for byte: word 0 is width, height and
+     * the frame-rate numerator (30000), word 1 the denominator (1001). */
+    row[0] = UINT64_C(0x75300bd01500);
+    row[1] = UINT64_C(0x1000003e9);
     row[2] = UINT64_C(0x78000000);
     uint64_t num = 0u, den = 0u;
     assert(fx_z63_opengate_prores_row(row, &num, &den) == 1);
     assert(num == 3584u && den == 3024u);
     assert((uint16_t)(row[0] >> 16) == 3584u && (uint16_t)row[0] == 5376u);
+    /* Only the height changes: a cleared numerator records at 0 fps. */
+    assert((uint32_t)(row[0] >> 32) == 30000u);
+    assert(row[1] == UINT64_C(0x1000003e9) && row[2] == UINT64_C(0x78000000));
     /* A row that is not the plan's stock 16:9 row is left alone. */
-    row[0] = 3840u | ((uint64_t)2160u << 16);
+    row[0] = UINT64_C(0x61a808700f00);
     assert(fx_z63_opengate_prores_row(row, &num, &den) == 0);
     assert((uint16_t)(row[0] >> 16) == 2160u);
     /* The 4K plan maps the 422 4K row 3840x2160 -> 3840x2560. */
     set_latch(4u, 0u);
     assert(fx_z63_opengate_plan_kind() == 4u && fx_z63_opengate_slots_allow(4u));
     assert(fx_z63_opengate_prores_row(row, &num, &den) == 1 && num == 2560u);
+    assert(row[0] == UINT64_C(0x61a80a000f00));
     /* Admission words outside stock's ProRes 422 range (1..3) refuse. */
     set32(PRORES_SIZE, 5u);
     assert(!fx_z63_opengate_slots_allow(4u));
@@ -926,13 +932,15 @@ static void test_prores_opengate(void) {
     assert(!fx_z63_item51_opengate_rate_allowed(5u, 6u, FX_Z63_NRAW_RATE_30));
     atomic_store_explicit(&host_port.item51.opengate_rate, FX_Z63_NRAW_RATE_25, memory_order_release);
     assert(fx_z63_opengate_slots_allow(6u));
-    row[0] = 6060u | ((uint64_t)3410u << 16);
+    row[0] = 6060u | ((uint64_t)3410u << 16) | ((uint64_t)25000u << 32);
     assert(fx_z63_opengate_prores_row(row, &num, &den) == 1 && num == 4040u && den == 3410u);
+    assert(row[0] == (6060u | ((uint64_t)4040u << 16) | ((uint64_t)25000u << 32)));
     set32(PRORES_SIZE, 4u);
     set_latch(4u, 0u);
     atomic_store_explicit(&host_port.item51.opengate_rate, FX_Z63_NRAW_RATE_30, memory_order_release);
-    row[0] = 4040u | ((uint64_t)2276u << 16);
+    row[0] = 4040u | ((uint64_t)2276u << 16) | ((uint64_t)30000u << 32);
     assert(fx_z63_opengate_prores_row(row, &num, &den) == 1 && num == 2692u);
+    assert(row[0] == (4040u | ((uint64_t)2692u << 16) | ((uint64_t)30000u << 32)));
     set32(PRORES_RATE, 6u);
     assert(!fx_z63_opengate_slots_allow(4u));
     /* No plan: the stock row is untouched. */
