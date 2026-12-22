@@ -13,7 +13,14 @@
 #define FN3_WORD_READ_LIMIT 128u
 #define FN3_CODE_LIMIT 0x43000000ULL
 #define FN3_WORD_LIMIT 0xA40000000ULL
-#define FN3_STORE_LO 0xA00000000ULL
+
+/* Every address the service may change is fixed at build time from the stock
+ * image: the plugin chooses when, the Port decides where and what. */
+typedef struct { uint32_t va, stock, target; } FxZ63Fn3Site;
+#include "fn3_sites.h"
+#define FN3_COUNT(a) ((uint32_t)(sizeof(a) / sizeof((a)[0])))
+
+extern int fx_card_port_boot_aborted(void);
 
 static FxZ63SaveDiag s_fn3_save_diag;
 static _Atomic uint32_t s_fn3_boot_pending;
@@ -80,10 +87,32 @@ static int read_address_ok(uint64_t va, uint32_t bytes)
         (uint64_t)bytes <= FN3_WORD_LIMIT - va;
 }
 
-static int store_address_ok(uint64_t va)
+static int store_word_ok(uint64_t va, uint32_t value)
 {
-    return (va & 3ULL) == 0ULL && va >= FN3_STORE_LO &&
-        va <= FN3_WORD_LIMIT - 4ULL;
+    for (uint32_t i = 0u; i < FN3_COUNT(fn3_page_words); ++i)
+        if (fn3_page_words[i].va == va)
+            return value == fn3_page_words[i].stock || value == fn3_page_words[i].target;
+    return 0;
+}
+
+static int code_range_ok(uint64_t va, uint32_t bytes)
+{
+    for (uint32_t i = 0u; i < FN3_COUNT(fn3_blobs); ++i)
+        if (va >= fn3_blobs[i].va && bytes <= fn3_blobs[i].bytes &&
+            va - fn3_blobs[i].va <= fn3_blobs[i].bytes - bytes)
+            return 1;
+    return 0;
+}
+
+static int patch_ok(const FxZ63Fn3Patch *patch)
+{
+    for (uint32_t i = 0u; i < FN3_COUNT(fn3_sites); ++i) {
+        const FxZ63Fn3Site *site = &fn3_sites[i];
+        if (site->va == patch->va)
+            return (patch->expected == site->stock && patch->target == site->target) ||
+                (patch->expected == site->target && patch->target == site->stock);
+    }
+    return 0;
 }
 
 static FxResult read_words(const FxServiceRequest *q, FxServiceReply *a)
@@ -130,8 +159,7 @@ static FxResult code_write(const FxServiceRequest *q)
     memcpy(&bytes, q->data + 8u, 4u);
     memcpy(&reserved, q->data + 12u, 4u);
     if (reserved || !bytes || bytes > 512u || q->bytes != 16u + bytes ||
-        (va & 3ULL) || va < UINT64_C(0x40000000) || va > FN3_CODE_LIMIT ||
-        (uint64_t)bytes > FN3_CODE_LIMIT - va ||
+        (va & 3ULL) || !code_range_ok(va, bytes) ||
         !fx_card_boot_code_writable((uintptr_t)va, bytes))
         return FX_ARGUMENT;
     return fx_card_boot_code_write((uintptr_t)va, q->data + 16u, bytes);
@@ -148,7 +176,8 @@ static FxResult install_report(FxZ63PortState *port,
     memcpy(&request, q->data, sizeof(request));
     uint32_t size = report_size();
     if (request.reserved || size < 16u || size > 256u ||
-        (request.va & 3ULL) || !fx_card_boot_code_writable((uintptr_t)request.va, size))
+        request.va != FN3_REPORT_SITE ||
+        !fx_card_boot_code_writable((uintptr_t)request.va, size))
         return FX_ARGUMENT;
     FxResult result = fx_card_boot_code_write((uintptr_t)request.va,
                                               fx_z63_fn3_report, size);
@@ -173,6 +202,7 @@ static FxResult install_report(FxZ63PortState *port,
 #define FN3_SAVED_WORDS 32u
 static struct { uint64_t va; uint32_t stock, value; } s_fn3_saved[FN3_SAVED_WORDS];
 static uint32_t s_fn3_saved_count, s_fn3_saved_owner, s_fn3_saved_generation;
+static uint32_t s_fn3_code_live;
 
 static uint32_t saved_index(uint64_t va)
 {
@@ -181,11 +211,39 @@ static uint32_t saved_index(uint64_t va)
     return i;
 }
 
+static int held_by_other(const FxPlatformOwner *owner)
+{
+    return (s_fn3_saved_count || s_fn3_code_live) && s_fn3_saved_owner &&
+        (owner->owner != s_fn3_saved_owner || owner->generation != s_fn3_saved_generation);
+}
+
+static void claim(const FxPlatformOwner *owner)
+{
+    s_fn3_saved_owner = owner->owner;
+    s_fn3_saved_generation = owner->generation;
+}
+
 void z63_svc_fn3_detach(const FxPlatformOwner *owner)
 {
     if (!owner || owner->owner != s_fn3_saved_owner ||
         owner->generation != s_fn3_saved_generation)
         return;
+    /* The code goes first: it points into the rows. A power-off restores all
+     * code pages at once, so it is skipped here to keep that path short. */
+    if (s_fn3_code_live && !fx_card_port_boot_aborted()) {
+        s_fn3_code_live = 0u;
+        for (uint32_t i = 0u; i < FN3_COUNT(fn3_sites); ++i) {
+            const FxZ63Fn3Site *site = &fn3_sites[i];
+            if (*(const volatile uint32_t *)(uintptr_t)site->va == site->target &&
+                fx_card_boot_code_write((uintptr_t)site->va, &site->stock, 4u) != FX_OK)
+                s_fn3_code_live = 1u;
+        }
+        /* Rows still in use must stay reachable. The next owner may retry. */
+        if (s_fn3_code_live) {
+            s_fn3_saved_owner = 0u;
+            return;
+        }
+    }
     while (s_fn3_saved_count) {
         uint32_t i = --s_fn3_saved_count;
         _Atomic uint32_t *word = (_Atomic uint32_t *)(uintptr_t)s_fn3_saved[i].va;
@@ -204,18 +262,16 @@ static FxResult store_words(const FxPlatformOwner *owner, const FxServiceRequest
     FxZ63Fn3Word words[32];
     memcpy(words, q->data, q->bytes);
     for (uint32_t i = 0u; i < count; ++i)
-        if (words[i].reserved || !store_address_ok(words[i].va))
+        if (words[i].reserved || !store_word_ok(words[i].va, words[i].value))
             return FX_ARGUMENT;
-    if (s_fn3_saved_count && (owner->owner != s_fn3_saved_owner ||
-                              owner->generation != s_fn3_saved_generation))
+    if (held_by_other(owner))
         return FX_BUSY;
     uint32_t fresh = 0u;
     for (uint32_t i = 0u; i < count; ++i)
         fresh += saved_index(words[i].va) == s_fn3_saved_count;
     if (fresh > FN3_SAVED_WORDS - s_fn3_saved_count)
         return FX_BUSY;
-    s_fn3_saved_owner = owner->owner;
-    s_fn3_saved_generation = owner->generation;
+    claim(owner);
     for (uint32_t i = 0u; i < count; ++i) {
         _Atomic uint32_t *word = (_Atomic uint32_t *)(uintptr_t)words[i].va;
         uint32_t slot = saved_index(words[i].va);
@@ -230,7 +286,7 @@ static FxResult store_words(const FxPlatformOwner *owner, const FxServiceRequest
     return FX_OK;
 }
 
-static FxResult patch_many(const FxServiceRequest *q)
+static FxResult patch_many(const FxPlatformOwner *owner, const FxServiceRequest *q)
 {
     if (!q->bytes || q->bytes > 32u * (uint32_t)sizeof(FxZ63Fn3Patch) ||
         q->bytes % (uint32_t)sizeof(FxZ63Fn3Patch))
@@ -240,12 +296,16 @@ static FxResult patch_many(const FxServiceRequest *q)
     memcpy(patches, q->data, q->bytes);
     for (uint32_t i = 0u; i < count; ++i) {
         uint64_t va = patches[i].va;
-        if ((va & 3ULL) || va < UINT64_C(0x40000000) || va > FN3_CODE_LIMIT - 4ULL)
+        if (!patch_ok(&patches[i]))
             return FX_ARGUMENT;
         uint32_t current = *(const volatile uint32_t *)(uintptr_t)va;
         if (current != patches[i].expected && current != patches[i].target)
             return FX_STALE;
     }
+    if (held_by_other(owner))
+        return FX_BUSY;
+    claim(owner);
+    s_fn3_code_live = 1u;
     for (uint32_t i = 0u; i < count; ++i) {
         uint64_t va = patches[i].va;
         uint32_t current = *(const volatile uint32_t *)(uintptr_t)va;
@@ -443,7 +503,7 @@ FxResult z63_svc_fn3_call(FxZ63PortState *port,
     case FX_Z63_FN3_CODE_WRITE: return code_write(q);
     case FX_Z63_FN3_INSTALL_REPORT: return install_report(port, q, a);
     case FX_Z63_FN3_STORE_WORDS: return store_words(owner, q);
-    case FX_Z63_FN3_PATCH_MANY: return patch_many(q);
+    case FX_Z63_FN3_PATCH_MANY: return patch_many(owner, q);
     case FX_Z63_FN3_SET_REPORT: return set_report(port, q);
     case FX_Z63_FN3_CFG_LOAD: return q->bytes ? FX_ARGUMENT : cfg_load(port, a);
     case FX_Z63_FN3_CFG_STORE: return cfg_store(port, q);

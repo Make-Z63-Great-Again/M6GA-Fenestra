@@ -1126,8 +1126,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     out = new_output(destination, overwrite=overwrite)
     # Fn3: every redirected stock word is carried with its preimage; the
     # generator refuses any EG whose bytes differ from the pinned C2.01 image.
-    z63_fn3_layout.write_header(out / 'fn3_layout.h', original,
-                                z63_fn3_layout.build_candidate(original))
+    fn3_plan = z63_fn3_layout.build_candidate(original)
+    z63_fn3_layout.write_header(out / 'fn3_layout.h', original, fn3_plan)
+    z63_fn3_layout.write_sites(out / 'fn3_sites.h', fn3_plan)
     site, _ = native_inputs(TARGET, profile, original, out)
     boot_before = int.from_bytes(branch(site, LOADER), 'little')
     dispatch = 'fx_z63_card_port_dispatch'
