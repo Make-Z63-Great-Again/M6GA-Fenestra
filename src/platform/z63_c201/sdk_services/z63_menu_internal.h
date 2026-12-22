@@ -10,6 +10,7 @@ typedef struct {
 } FxZ63MenuTextState;
 
 int fx_z63_menu_ready_state(FxZ63MenuTextState *out);
-int fx_z63_menu_feature_has_category_row(uint32_t id_code);
+uint32_t fx_z63_menu_declared_count(const FxZ63PortState *owner);
+uint32_t fx_z63_menu_dev_mode_enabled(const FxZ63PortState *owner);
 
 #endif

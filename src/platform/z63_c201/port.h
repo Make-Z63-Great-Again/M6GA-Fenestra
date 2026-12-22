@@ -24,7 +24,7 @@
 #include <stdatomic.h>
 
 /* z63.menu v2 self-declared row registry; see sdk_services/z63_menu_declare.h. */
-#define Z63_MENU2_ROWS 24u
+#define Z63_MENU2_ROWS 32u
 #define Z63_MENU2_EVENTS 8u
 #define Z63_MENU2_TEXT_BUF 64u
 typedef struct FxZ63Menu2Slot {
@@ -39,7 +39,7 @@ typedef struct FxZ63Menu2Slot {
 } FxZ63Menu2Slot;
 typedef struct FxZ63Menu2State {
     FxZ63Menu2Slot slots[Z63_MENU2_ROWS];
-    uint32_t gate_used;
+    uint64_t gate_used;
     /* Owner whose SUBPAGE row was entered; 0 when no plugin page is open. */
     uint32_t own_page_owner;
 } FxZ63Menu2State;

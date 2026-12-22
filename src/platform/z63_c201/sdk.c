@@ -1306,7 +1306,8 @@ static int video_gate_allows_resource_call(uint32_t address,
         return subop == (int)FX_Z63_VIDEO_COLOR_RESTORE ||
             subop == (int)FX_Z63_VIDEO_COLOR_STATUS ||
             subop == (int)FX_Z63_VIDEO_COLOR_UI_VIEW ||
-            subop == (int)FX_Z63_VIDEO_COLOR_UI_POLL;
+            subop == (int)FX_Z63_VIDEO_COLOR_UI_POLL ||
+            subop == (int)FX_Z63_VIDEO_COLOR_UI_DIAG;
     if (address == VIDEO_PHOTO_LOG)
         return subop == (int)FX_Z63_VIDEO_PHOTO_LOG_CLEAR;
     if (address == VIDEO_LOG_DISPLAY)

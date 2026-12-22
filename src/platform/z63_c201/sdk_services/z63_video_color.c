@@ -65,6 +65,10 @@ static FxZ63VideoColorView s_ui_view;
 static uint32_t s_ui_sequence;
 static FxZ63VideoColorCommand s_ui_commands[UI_COMMANDS];
 static uint32_t s_ui_head, s_ui_tail;
+static FxZ63VideoColorDiag s_ui_diag;
+static uint32_t s_ui_diag_seq;
+static int32_t s_last_attach_rc;
+static uint32_t s_attach_fails;
 
 static int lock_acquire(void)
 {
@@ -201,21 +205,32 @@ static uint32_t color_status_flags(void)
 static FxResult color_attach(FxZ63PortState *port, FxPlatformOwner *owner,
                              uint64_t token)
 {
-    if (!port || !owner || !fx_z63_port_admits_modules())
+    if (!port || !owner || !fx_z63_port_admits_modules()) {
+        s_last_attach_rc = (int32_t)FX_INTERRUPTED;
+        ++s_attach_fails;
         return FX_INTERRUPTED;
-    if (!atomic_load_explicit(&port->app_ready, memory_order_acquire))
+    }
+    if (!atomic_load_explicit(&port->app_ready, memory_order_acquire)) {
+        s_last_attach_rc = (int32_t)FX_INTERRUPTED;
+        ++s_attach_fails;
         return FX_INTERRUPTED;
-    if (!lock_acquire())
+    }
+    if (!lock_acquire()) {
+        s_last_attach_rc = (int32_t)FX_BUSY;
+        ++s_attach_fails;
         return FX_BUSY;
+    }
     FxResult result = FX_OK;
     if (s_attached &&
-        !owner_matches((uintptr_t)owner, token, s_owner, s_token))
+        !owner_matches((uintptr_t)owner, token, s_owner, s_token)) {
         result = FX_BUSY;
-    else {
+        ++s_attach_fails;
+    } else {
         s_owner = (uintptr_t)owner;
         s_token = token;
         s_attached = 1u;
     }
+    s_last_attach_rc = (int32_t)result;
     lock_release();
     return result;
 }
@@ -413,7 +428,7 @@ static FxResult color_call(FxZ63PortState *port, FxPlatformOwner *owner,
     if (!port || !owner || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
         return FX_ARGUMENT;
     uint32_t subop = (uint32_t)q->arg[2];
-    if (subop > FX_Z63_VIDEO_COLOR_UI_POLL)
+    if (subop > FX_Z63_VIDEO_COLOR_UI_DIAG)
         return FX_ARGUMENT;
     if (!lock_acquire())
         return FX_BUSY;
@@ -452,6 +467,16 @@ static FxResult color_call(FxZ63PortState *port, FxPlatformOwner *owner,
                 view.sequence = ++s_ui_sequence;
                 s_ui_view = view;
             }
+        }
+        goto done;
+    }
+    if (subop == FX_Z63_VIDEO_COLOR_UI_DIAG) {
+        if (q->bytes != (uint32_t)sizeof(s_ui_diag))
+            result = FX_ARGUMENT;
+        else {
+            memcpy(&s_ui_diag, q->data, sizeof(s_ui_diag));
+            s_ui_diag.svc[sizeof(s_ui_diag.svc) - 1u] = '\0';
+            ++s_ui_diag_seq;
         }
         goto done;
     }
@@ -961,4 +986,22 @@ void z63_svc_video_color_ui_clear(void)
         return;
     ui_clear_locked();
     lock_release();
+}
+
+int z63_svc_video_color_diag(FxZ63VideoColorDiag *out, uint32_t *out_seq,
+                             int32_t *out_attach_rc, uint32_t *out_attach_fails)
+{
+    if (out_attach_rc) *out_attach_rc = s_last_attach_rc;
+    if (out_attach_fails) *out_attach_fails = s_attach_fails;
+    if (!out || !lock_acquire())
+        return 0;
+    *out = s_ui_diag;
+    if (out_seq) *out_seq = s_ui_diag_seq;
+    lock_release();
+    return 1;
+}
+
+uint32_t z63_svc_video_color_ui_seq(void)
+{
+    return s_ui_sequence;
 }

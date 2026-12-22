@@ -4,9 +4,12 @@
 #define FX_Z63_VIDEO_NATIVE_MENU_H
 #include "fenestra_native_menu.h"
 
-enum { VIDEO_FILE = 0x116, VIDEO_TONE = 0x117, PR_STD = 11821, PR_SLOG = 11824,
-       HV_SLOG = 11826, HV_LOG3 = 11828, PR_HQ = 0x31b9, HV10 = 0x31ba,
-       NRAW_FILE = 0x3184, PRORES_RAW_FILE = 0x3185, R3D_NE_FILE = 0x31e1 };
+/* Stock 0x116/0x117 extra row IDs (geometry slots, independent of any plugin). */
+enum { VIDEO_FILE = 0x116, VIDEO_TONE = 0x117,
+       FILE_EXTRA_ID = 11821, TONE_EXTRA_A = 11824,
+       TONE_EXTRA_B = 11826, TONE_EXTRA_B2 = 11828,
+       STOCK_PR_HQ = 0x31b9, STOCK_HV10 = 0x31ba,
+       STOCK_RAW_A = 0x3184, STOCK_RAW_B = 0x3185, FILE_SINGLE_ID = 0x31e1 };
 typedef struct {
     FxNativePage page;
     FxNativeDescriptor desc;
@@ -82,7 +85,7 @@ static inline void video_build(VideoList *v, const FxNativePage *p, uintptr_t en
             v->events[j] = (uintptr_t)v->log_events;
         }
     }
-    const uint32_t ids[] = {PR_SLOG, PR_SLOG + 1u, HV_SLOG, HV_LOG3};
+    const uint32_t ids[] = {TONE_EXTRA_A, TONE_EXTRA_A + 1u, TONE_EXTRA_B, TONE_EXTRA_B2};
     for (unsigned i = 0; i < (tone ? 4u : 3u); i++) {
         unsigned j = tone ? 9u + i : 4u + i;
         v->rows[j] = rows[tone && i >= 2u ? 8u : donor];
@@ -91,7 +94,7 @@ static inline void video_build(VideoList *v, const FxNativePage *p, uintptr_t en
          * 0x117 additions stay label-only for now. */
         v->rows[j].word[4] = (v->rows[j].word[4] & ~UINT32_C(0x221d)) |
                              (tone ? UINT32_C(0x40) : UINT32_C(0x0d));
-        v->rows[j].word[6] = tone ? ids[i] : PR_STD + i;
+        v->rows[j].word[6] = tone ? ids[i] : FILE_EXTRA_ID + i;
         v->events[j] = tone ? (uintptr_t)v->log_events : (uintptr_t)v->actions;
     }
     if (!tone) {
@@ -99,18 +102,10 @@ static inline void video_build(VideoList *v, const FxNativePage *p, uintptr_t en
         v->rows[j] = rows[donor];
         v->rows[j].word[4] = (v->rows[j].word[4] & ~UINT32_C(0x221d)) |
                              UINT32_C(0x0d);
-        v->rows[j].word[6] = R3D_NE_FILE;
+        v->rows[j].word[6] = FILE_SINGLE_ID;
         v->events[j] = (uintptr_t)v->actions;
     }
     v->desc.count = tone ? 13u : 14u;
-}
-
-/* Right-side tone badge for the ProRes 0x116 rows. */
-static inline const char *video_tone_badge(uint32_t tone, int log_valid, uint32_t log) {
-    if (tone != 2u) return "SDR";
-    if (log_valid && log == 1u) return "S-Log3";
-    if (log_valid && log == 2u) return "Log3G10";
-    return "N-Log";
 }
 
 /* All file rows can lead into an added grade. Keep their distinct confirm
@@ -139,33 +134,26 @@ static inline void video_bind_moves(VideoList *v, int tone, uintptr_t move) {
     }
 }
 
-static inline unsigned video_help_id(uint32_t id, unsigned base) {
-    if (id >= PR_STD && id < PR_STD + 3u) return base + id - PR_STD;
-    if (id == PR_SLOG || id == HV_SLOG) return base + 3u;
-    if (id == PR_SLOG + 1u || id == HV_LOG3) return base + 4u;
-    return 0;
-}
-
 static inline int video_grade(uint32_t id) {
-    if (id == PR_HQ) return 0;
-    if (id >= PR_STD && id < PR_STD + 3u) return (int)(id - PR_STD + 1u);
+    if (id == STOCK_PR_HQ) return 0;
+    if (id >= FILE_EXTRA_ID && id < FILE_EXTRA_ID + 3u)
+        return (int)(id - FILE_EXTRA_ID + 1u);
     return -1;
 }
 
 /* The custom 0x116/0x117 copies are only served while the master and at
- * least one owning video feature are live. */
+ * least one plugin declared rows for that page. */
 static inline int video_custom_page(uint32_t page, int master, int ready, int fault,
-                                    int grades, int logs, int r3d) {
+                                    int grades, int logs, int single_row) {
     if (!master || !ready || fault || (page != VIDEO_FILE && page != VIDEO_TONE))
         return 0;
-    return page == VIDEO_FILE ? (grades != 0 || r3d != 0)
-                              : (grades != 0 || logs != 0 || r3d != 0);
+    return page == VIDEO_FILE ? (grades != 0 || single_row != 0)
+                              : (grades != 0 || logs != 0 || single_row != 0);
 }
 
-/* Non-ProRes / non-H.265-10-bit file rows keep the stock tone confirm path. */
 static inline int video_stock_fallback(uint32_t parent, unsigned row) {
-    return row < 9u && video_grade(parent) < 0 && parent != HV10 &&
-           parent != R3D_NE_FILE;
+    return row < 9u && video_grade(parent) < 0 && parent != STOCK_HV10 &&
+           parent != FILE_SINGLE_ID;
 }
 
 static inline uint32_t video_row_tone(uint32_t parent, unsigned row) {
@@ -177,23 +165,23 @@ static inline uint32_t video_row_log(unsigned row) {
     return row >= 9u ? 1u + (row - 9u) % 2u : 0u;
 }
 
-/* Stock 0x117 exposes only SDR/N-Log for the two RAW file types. */
+/* Stock 0x117 exposes only two rows for the two RAW file types. */
 static inline int video_raw(uint32_t parent) {
-    return parent == NRAW_FILE || parent == PRORES_RAW_FILE;
+    return parent == STOCK_RAW_A || parent == STOCK_RAW_B;
 }
 
-/* The raw families retain their stock entry and event handlers. */
+/* Visibility follows plugin-declared bitmasks directly. */
 static inline int video_visible(uint32_t parent, unsigned row, int logs) {
-    if (parent == R3D_NE_FILE)
+    if (parent == FILE_SINGLE_ID)
         return row == 0u;
     if (video_raw(parent))
-        return parent == NRAW_FILE ? (row == 0u || row == 1u)
-                                   : (row == 2u || row == 3u);
+        return parent == STOCK_RAW_A ? (row == 0u || row == 1u)
+                                     : (row == 2u || row == 3u);
     if (video_grade(parent) >= 0)
         return row == 4u || row == 5u ||
                ((row == 9u || row == 10u) &&
                 ((uint32_t)logs & (1u << video_row_log(row))));
-    return parent == HV10 &&
+    return parent == STOCK_HV10 &&
            ((row >= 6u && row <= 8u) ||
             ((row == 11u || row == 12u) &&
              ((uint32_t)logs & (1u << video_row_log(row)))));

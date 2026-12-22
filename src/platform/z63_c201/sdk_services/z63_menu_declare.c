@@ -157,39 +157,47 @@ static int control_valid(uint32_t control)
     return control >= FX_Z63_MENU2_CONTROL_TOGGLE && control <= FX_Z63_MENU2_CONTROL_RADIO;
 }
 
-FxResult z63_menu2_validate(const FxZ63Menu2Row *row)
+const char *z63_menu2_validate_reason(const FxZ63Menu2Row *row)
 {
-    if (!row || row->size != (uint32_t)sizeof(*row) || row->version != FX_Z63_MENU2_VERSION ||
-        row->reserved || row->visible > 1u || row->enabled > 1u)
-        return FX_ARGUMENT;
-    if (!id_valid(row->id))
-        return FX_ARGUMENT;
-    if (!z63_menu2_place_supported(row->place) || !control_valid(row->control))
-        return FX_ARGUMENT;
+    if (!row) return "null";
+    if (row->size != (uint32_t)sizeof(*row)) return "size";
+    if (row->version != FX_Z63_MENU2_VERSION) return "ver";
+    if (row->reserved) return "resv";
+    if (row->visible > 1u) return "vis";
+    if (row->enabled > 1u) return "en";
+    if (!id_valid(row->id)) return "id";
+    if (!z63_menu2_place_supported(row->place)) return "place";
+    if (!control_valid(row->control)) return "ctrl";
     if (!text_ok(row->title_zh, FX_Z63_MENU2_TEXT_UTF16, MENU2_TITLE_MAX, 0) ||
-        !text_ok(row->title_en, FX_Z63_MENU2_TEXT_UTF16, MENU2_TITLE_MAX, 0) ||
-        !text_ok(row->help_zh, FX_Z63_MENU2_HELP_UTF16, MENU2_HELP_MAX, 1) ||
+        !text_ok(row->title_en, FX_Z63_MENU2_TEXT_UTF16, MENU2_TITLE_MAX, 0))
+        return "title";
+    if (!text_ok(row->help_zh, FX_Z63_MENU2_HELP_UTF16, MENU2_HELP_MAX, 1) ||
         !text_ok(row->help_en, FX_Z63_MENU2_HELP_UTF16, MENU2_HELP_MAX, 1))
-        return FX_ARGUMENT;
+        return "help";
     if (row->control == FX_Z63_MENU2_CONTROL_CHOICE) {
-        if (row->option_count == 0u || row->option_count > FX_Z63_MENU2_OPTIONS ||
-            row->value >= row->option_count)
-            return FX_ARGUMENT;
+        if (row->option_count == 0u || row->option_count > FX_Z63_MENU2_OPTIONS)
+            return "opt_cnt";
+        if (row->value >= row->option_count) return "val";
     } else if (row->control == FX_Z63_MENU2_CONTROL_RADIO) {
-        if (row->option_count < 2u || row->option_count > 3u ||
-            row->value >= row->option_count)
-            return FX_ARGUMENT;
+        if (row->option_count < 2u || row->option_count > 3u) return "opt_cnt";
+        if (row->value >= row->option_count) return "val";
     } else if (row->control == FX_Z63_MENU2_CONTROL_STATUS) {
-        /* A status row shows one text the plugin refreshes via UPDATE. */
-        if (row->option_count != 1u || row->value)
-            return FX_ARGUMENT;
+        if (row->option_count != 1u) return "opt_cnt";
+        if (row->value) return "val";
     } else if (row->option_count || row->value > 1u) {
-        return FX_ARGUMENT;
+        return row->option_count ? "opt_cnt" : "val";
     }
     for (uint32_t i = 0u; i < row->option_count; ++i)
         if (!text_ok(row->options[i], FX_Z63_MENU2_OPTION_UTF16, MENU2_OPTION_MAX, 0))
-            return FX_ARGUMENT;
-    return FX_OK;
+            return "opt_txt";
+    return "ok";
+}
+
+FxResult z63_menu2_validate(const FxZ63Menu2Row *row)
+{
+    const char *reason = z63_menu2_validate_reason(row);
+    return (reason[0] == 'o' && reason[1] == 'k' && reason[2] == '\0')
+        ? FX_OK : FX_ARGUMENT;
 }
 
 static int id_taken(FxZ63PortState *port, const char *id)
@@ -211,7 +219,7 @@ static uint32_t gate_code_alloc(FxZ63PortState *port)
     /* Codes above the catalog identify a v2 row to z63.gate; they never
      * enter the catalog's enabled_mask or GATE.CFG. */
     for (uint32_t code = Z63_MENU2_GATE_BASE; code <= Z63_MENU2_GATE_MAX; ++code) {
-        uint32_t bit = 1u << (code - Z63_MENU2_GATE_BASE);
+        uint64_t bit = UINT64_C(1) << (code - Z63_MENU2_GATE_BASE);
         if (!(port->menu2.gate_used & bit)) {
             port->menu2.gate_used |= bit;
             return code;
@@ -240,9 +248,11 @@ static void copy_row(FxZ63Menu2Slot *slot, const FxZ63Menu2Row *row)
 }
 
 /* The Port's Setup projection (sync_setup_rows) only lists ext rows that are
- * visible, so a v2 row is visible there exactly when it belongs to Setup. */
+ * visible, so a v2 row occupies an ext_rows slot only when it targets Setup. */
 static void project_ext(FxZ63PortState *port, FxZ63Menu2Slot *slot)
 {
+    if (slot->ext_slot >= Z63_GATE_MAX_FEATURES)
+        return;
     FxZ63NativeExtRow *ext = &port->ext_rows[slot->ext_slot];
     memset(ext, 0, sizeof(*ext));
     ext->in_use = 1u;
@@ -258,7 +268,39 @@ static void project_ext(FxZ63PortState *port, FxZ63Menu2Slot *slot)
 }
 
 /* Registry diagnostics for DIAG.TXT (monotonic counters, no card I/O). */
+#define MENU2_REJ_CAP 16u
 static _Atomic uint32_t s_m2_reg_ok, s_m2_reg_fail, s_m2_reg_last_rc, s_m2_reg_last_fail_rc;
+static FxZ63Menu2Rej s_m2_rej[MENU2_REJ_CAP];
+static _Atomic uint32_t s_m2_rej_count;
+
+static void record_rej(const FxZ63Menu2Row *row, FxResult rc, const char *reason)
+{
+    uint32_t idx = atomic_fetch_add_explicit(&s_m2_rej_count, 1u, memory_order_relaxed) % MENU2_REJ_CAP;
+    FxZ63Menu2Rej *e = &s_m2_rej[idx];
+    uint32_t i = 0u;
+    for (; i + 1u < FX_Z63_MENU2_ID_BYTES && row && row->id[i]; ++i) {
+        char c = row->id[i];
+        e->id[i] = (c >= 0x21 && c <= 0x7e && c != ',' && c != ':') ? c : '?';
+    }
+    e->id[i] = '\0';
+    for (i = 0u; i + 1u < sizeof(e->reason) && reason && reason[i]; ++i)
+        e->reason[i] = reason[i];
+    e->reason[i] = '\0';
+    e->place = row ? row->place : 0u;
+    e->rc = (int32_t)rc;
+}
+
+uint32_t z63_menu2_rej_copy(FxZ63Menu2Rej *out, uint32_t cap)
+{
+    if (!out || !cap) return 0u;
+    uint32_t total = atomic_load_explicit(&s_m2_rej_count, memory_order_acquire);
+    uint32_t n = total < MENU2_REJ_CAP ? total : MENU2_REJ_CAP;
+    if (n > cap) n = cap;
+    uint32_t start = total >= n ? (total - n) % MENU2_REJ_CAP : 0u;
+    for (uint32_t i = 0u; i < n; ++i)
+        out[i] = s_m2_rej[(start + i) % MENU2_REJ_CAP];
+    return n;
+}
 
 static FxResult record_reg_rc(FxResult rc)
 {
@@ -292,31 +334,45 @@ void z63_menu2_reg_stats(uint32_t *ok, uint32_t *fail, uint32_t *last_rc,
 FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
                             FxPlatformOwner *owner, uint64_t token, uint32_t *handle)
 {
-    if (!port || !handle)
+    if (!port || !handle) {
+        record_rej(row, FX_ARGUMENT, "null");
         return record_reg_rc(FX_ARGUMENT);
+    }
     *handle = 0u;
-    FxResult result = z63_menu2_validate(row);
-    if (result != FX_OK)
-        return record_reg_rc(result);
-    if (id_taken(port, row->id))
+    const char *reason = z63_menu2_validate_reason(row);
+    if (!(reason[0] == 'o' && reason[1] == 'k' && reason[2] == '\0')) {
+        record_rej(row, FX_ARGUMENT, reason);
+        return record_reg_rc(FX_ARGUMENT);
+    }
+    if (id_taken(port, row->id)) {
+        record_rej(row, FX_STATE, "dup");
         return record_reg_rc(FX_STATE);
+    }
     FxZ63Menu2Slot *slot = 0;
     for (uint32_t i = 0u; i < Z63_MENU2_ROWS && !slot; ++i)
         if (!port->menu2.slots[i].in_use)
             slot = &port->menu2.slots[i];
-    if (!slot)
+    if (!slot) {
+        record_rej(row, FX_BUDGET, "budget");
         return record_reg_rc(FX_BUDGET);
+    }
     uint32_t ext = UINT32_MAX;
-    for (uint32_t i = 0u; i < Z63_GATE_MAX_FEATURES; ++i)
-        if (!port->ext_rows[i].in_use) {
-            ext = i;
-            break;
+    if (row->place == FX_Z63_MENU_PLACE_NATIVE_SETUP) {
+        for (uint32_t i = 0u; i < Z63_GATE_MAX_FEATURES; ++i)
+            if (!port->ext_rows[i].in_use) {
+                ext = i;
+                break;
+            }
+        if (ext == UINT32_MAX) {
+            record_rej(row, FX_BUDGET, "ext_full");
+            return record_reg_rc(FX_BUDGET);
         }
-    if (ext == UINT32_MAX)
-        return record_reg_rc(FX_BUDGET);
+    }
     uint32_t gate = gate_code_alloc(port);
-    if (!gate)
+    if (!gate) {
+        record_rej(row, FX_BUDGET, "gate_full");
         return record_reg_rc(FX_BUDGET);
+    }
     memset(slot, 0, sizeof(*slot));
     slot->place = row->place;
     slot->control = row->control;
@@ -421,7 +477,7 @@ static void clear_slot(FxZ63PortState *port, FxZ63Menu2Slot *slot)
     if (slot->ext_slot < Z63_GATE_MAX_FEATURES)
         memset(&port->ext_rows[slot->ext_slot], 0, sizeof(port->ext_rows[slot->ext_slot]));
     if (slot->gate_code) {
-        uint32_t bit = 1u << (slot->gate_code - Z63_MENU2_GATE_BASE);
+        uint64_t bit = UINT64_C(1) << (slot->gate_code - Z63_MENU2_GATE_BASE);
         port->menu2.gate_used &= ~bit;
     }
     memset(slot, 0, sizeof(*slot));

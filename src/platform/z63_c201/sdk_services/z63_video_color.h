@@ -55,5 +55,8 @@ const uint8_t *z63_svc_video_color_log_display_asset(uint32_t index,
 int z63_svc_video_color_ui_view(FxZ63VideoColorView *out);
 int z63_svc_video_color_ui_command(uint32_t op, uint32_t arg0);
 void z63_svc_video_color_ui_clear(void);
+int z63_svc_video_color_diag(FxZ63VideoColorDiag *out, uint32_t *out_seq,
+                             int32_t *out_attach_rc, uint32_t *out_attach_fails);
+uint32_t z63_svc_video_color_ui_seq(void);
 
 #endif

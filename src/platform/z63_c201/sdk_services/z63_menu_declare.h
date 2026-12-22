@@ -75,10 +75,18 @@ uint32_t z63_menu2_text_end(void);
 void z63_menu2_text_ids(const FxZ63Menu2Slot *slot, FxZ63Menu2Text *out);
 void z63_menu2_reg_stats(uint32_t *ok, uint32_t *fail, uint32_t *last_rc,
                          uint32_t *last_fail_rc, uint32_t *in_use);
+const char *z63_menu2_validate_reason(const FxZ63Menu2Row *row);
+typedef struct {
+    char id[FX_Z63_MENU2_ID_BYTES];
+    char reason[12];
+    uint32_t place;
+    int32_t rc;
+} FxZ63Menu2Rej;
+uint32_t z63_menu2_rej_copy(FxZ63Menu2Rej *out, uint32_t cap);
 
 /* Gate by string id: resolve `id` to the numeric code a v2 row answers to. */
 int z63_menu2_gate_lookup(FxZ63PortState *port, const char *id, uint32_t *id_code);
 #define Z63_MENU2_GATE_BASE (Z63_FEATURE_CATALOG_COUNT + 1u)
-#define Z63_MENU2_GATE_MAX 63u
+#define Z63_MENU2_GATE_MAX 97u
 
 #endif
