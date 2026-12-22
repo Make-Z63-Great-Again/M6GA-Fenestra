@@ -112,6 +112,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         if (z63_menu2_reg_stats) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
         if (fx_z63_pc_diag) fx_z63_pc_diag(state, &pv, &fm, &mc);
         if (fx_z63_pc_diag_ex) fx_z63_pc_diag_ex(pex);
+        extern uint64_t fx_z63_opengate_diag_sig(void) __attribute__((weak));
         uint64_t sig = (uint64_t)atomic_load_explicit(&state->menu, memory_order_acquire) ^
             ((uint64_t)m_use << 1) ^ ((uint64_t)(m_ok + m_fail) << 7) ^
             ((uint64_t)mc << 17) ^ ((uint64_t)state->precapture.admitted << 29) ^
@@ -130,6 +131,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             ((uint64_t)(uint32_t)state->fenestra_adapter.font_armed << 15) ^
             ((uint64_t)atomic_load_explicit(&state->font_active, memory_order_acquire) << 21) ^
             ((uint64_t)(uint32_t)state->fenestra_adapter.font_last_result << 31);
+        if (fx_z63_opengate_diag_sig) sig ^= fx_z63_opengate_diag_sig();
         if (s_last_diag_sig && sig != s_last_diag_sig) {
             uint64_t now = fx_card_boot_clock_ms(0);
             if (now >= s_last_diag_ms + 2000u) {

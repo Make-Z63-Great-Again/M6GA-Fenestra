@@ -754,6 +754,58 @@ static void test_leaf_adapters(void) {
     assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 10u);
 }
 
+static void test_opengate_diag(void) {
+    reset();
+    set32(MOVIE_WORD, 1u);
+    set32(PIPE_STATE, 2u);
+    set32(PIPE_CLASS, 7u);
+    assert(fx_z63_item51_select_opengate_for_file(&host_port, FX_Z63_OPENGATE_FILE_NRAW,
+                                                  FX_Z63_NRAW_OPENGATE_6K,
+                                                  FX_Z63_NRAW_RATE_30));
+    stock_slots(6u, FX_Z63_NRAW_RATE_30);
+    assert(fx_z63_opengate_replan(0x55u, 0x11u, 0u, 0u, 0u, 0u, 0u, 0x77u) == 0x1234u);
+    FxZ63OpenGateDiag d, before;
+    fx_z63_opengate_diag(&d);
+    assert(d.policy_ready == 1u && d.policy_revision != 0u);
+    assert(d.latch == FX_Z63_NRAW_OPENGATE_6K && d.latch_file == FX_Z63_OPENGATE_FILE_NRAW);
+    assert(d.plan_mode == 1u && d.rate == FX_Z63_NRAW_RATE_30);
+    assert(d.file_type == 6u && d.size_slot == 6u && d.rate_slot == FX_Z63_NRAW_RATE_30);
+    assert(d.movie_word == 1u && d.pipe_state == 2u && d.pipe_class == 7u);
+    assert(d.sync[0] == 4040u && d.sync[1] == 4040u && d.sync[5] == 4040u &&
+           d.sync[6] == 4032u && d.sync[8] == 2268u);
+    assert(d.rec6_w == 6064u && d.rec6_row0 == 3432u);
+    before = d;
+    uint64_t sig_before = fx_z63_opengate_diag_sig();
+    assert(fx_z63_opengate_fix_plan_record(REC6, BLOCK_STOCK, BLOCK_OPEN, 6u));
+    uint8_t header[0x400];
+    make_header(header, 6u, 0);
+    assert(fx_z63_opengate_fix_nraw_header((uintptr_t)header, 6u));
+    uint8_t in[0x30];
+    memset(in, 0, sizeof(in));
+    put_le32(in, 5u);
+    put_le32(in + 4u, 5u);
+    /* Active latch + type-5 in[4]=5: stock 12 maps to 8 and is captured. */
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 8u);
+    /* An active call with another in[0] is captured separately, not mapped. */
+    put_le32(in, 8u);
+    put_le32(in + 4u, 8u);
+    assert(fx_z63_opengate_classify((uintptr_t)in, 0u, 0u, 0u, 0u, 0u, 0u, 0u) == 3u);
+    fx_z63_opengate_diag(&d);
+    assert(d.fix_plan == before.fix_plan + 1u);
+    assert(d.fix_header == before.fix_header + 1u);
+    assert(d.rec6_row0 == 4040u && d.rec6_row19e == 4040u && d.rec6_row1f4 == 4040u);
+    assert(d.rec6_blk0 == 0x2222u);
+    assert(d.cls_calls == before.cls_calls + 2u);
+    assert(d.cls_type5 == before.cls_type5 + 1u);
+    assert(d.cls_active == before.cls_active + 2u);
+    assert(d.cls_hits == before.cls_hits + 1u);
+    assert(d.cls5_in0 == 5u && d.cls5_in4 == 5u && d.cls5_stock == 12u &&
+           d.cls5_out == 8u && d.cls5_hits == before.cls5_hits + 1u);
+    assert(d.cls_act_in0 == 8u && d.cls_act_in4 == 8u &&
+           d.cls_act_stock == 3u && d.cls_act_out == 3u);
+    assert(fx_z63_opengate_diag_sig() != sig_before);
+}
+
 /* ProRes Open Gate: file types 4 (422) and 5 (RAW) ride the same geometry
  * latch as N-RAW. Their stock admission words are the ProRes start request;
  * the rate row gets the full height and the sample-description writer sees
@@ -1153,6 +1205,7 @@ int main(void) {
         {"h265_geometry", test_h265_geometry},     {"af_open_gate", test_af_open_gate},
         {"nraw_opengate_replan_guard", test_nraw_opengate_replan_guard},
         {"prores_opengate", test_prores_opengate},
+        {"opengate_diag", test_opengate_diag},
         {"policy_lifecycle", test_policy_lifecycle}};
     for (uint32_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         current_test = (int)i;

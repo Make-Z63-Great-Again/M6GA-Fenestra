@@ -58,6 +58,20 @@ class LogDiagTests(unittest.TestCase):
         self.assertNotIn(
             "s[10] = (z63_a64_word_slot_t){Z63_VA_LOG3G10_GAMUT_ENTRY", preload)
 
+    def test_opengate_diag_is_dumped_and_refreshes_signature(self):
+        bridge = (ROOT / "src/platform/z63_c201/debug_primitives.c").read_text(
+            encoding="utf-8")
+        startup = (ROOT / "src/platform/z63_c201/startup.c").read_text(encoding="utf-8")
+        opengate = (ROOT / "src/platform/z63_c201/opengate.c").read_text(encoding="utf-8")
+        for field in (
+            "og_policy=", "og_live=", "og_sync=", "og_sens=", "og_rec=",
+            "og_cls5=", "og_cls_act=", "og_cls_n=", "og_fix=",
+        ):
+            self.assertIn(field, bridge)
+        self.assertIn("fx_z63_opengate_diag_sig", startup)
+        self.assertIn("fx_z63_opengate_diag_sig", opengate)
+        self.assertIn("fx_z63_opengate_diag(FxZ63OpenGateDiag *out)", opengate)
+
 
 if __name__ == "__main__":
     unittest.main()
