@@ -570,6 +570,15 @@ static void test_nraw_header(void) {
     assert((uint16_t)(buf[85u + 6u] | ((uint16_t)buf[85u + 7u] << 8)) == 2688u);
     make_header(buf, 4u, 1);
     assert(!fx_z63_opengate_fix_nraw_header((uintptr_t)buf, 4u));
+    /* Real hardware writes payload_size + 0x400 into the NRAW box size. */
+    make_header(buf, 6u, 0);
+    put_be32(buf + 0u, 0x00461000u);
+    assert(fx_z63_opengate_fix_nraw_header((uintptr_t)buf, 6u));
+    assert(buf[0x1cu + 15u] == 0x0fu && buf[0x1cu + 16u] == 0xc8u);
+    /* Reject an NRAW box smaller than the 0x400 header buffer. */
+    make_header(buf, 6u, 0);
+    put_be32(buf + 0u, 0x3ffu);
+    assert(!fx_z63_opengate_fix_nraw_header((uintptr_t)buf, 6u));
 }
 
 static void test_frame_adapters(void) {
