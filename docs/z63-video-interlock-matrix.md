@@ -15,7 +15,7 @@ ProRes 与 Log 是可见、但受总开关/分项/录像忙/前像门控的运�
 | Log 类型 | `item51.log_type` / `Z63_FEATURE_LOG_TYPE` | 无（可见开关，不绑独立原生行） | `Z63_CATEGORY_VIDEO`；`video.record.log_type`；原生 `0x117` 追加 S-Log3/Log3G10 行 | 无独立 WLM；由 Port 原生菜单消费 `item51.allowed` 的 `ALLOW_LOG_TYPE` 位 | 首次开机默认开启；具体类型默认 N-Log，需在 `0x117` 选择 | 关闭时回滚 cave 到 N-Log、清 `allowed` 与 `log_type_selected`；S-Log3/Log3G10 行隐藏，重开不保留旧选择 |
 | R3D NE | r3d_ne / Z63_FEATURE_R3D_NE | UI_ROW \| DEFAULT_OFF | Z63_CATEGORY_VIDEO；video.record.quality.r3d_ne | r3d_ne.wlm；绑定 camera.video.r3d_ne、card.files（开启后 SDK 可写） | 分类页可见但默认关闭；Port attach 只读探测 26 站点与 W2 cave，APP_READY 后空闲时才安装 | 关闭时恢复保存的 MovieFileType、26 个 stock 字和 cave；录像中拒绝关闭并保留 pending/诊断状态 |
 | 旧 Log/View Assist WLM | `video_color_lut` / `Z63_FEATURE_VIDEO_COLOR_LUT` | `UI_ROW \| DEFAULT_OFF` | `Z63_CATEGORY_VIDEO`；`video.record.color.log_lut` | `video_color_lut.wlm`；绑定 `camera.video.color`、`monitor_lut`、`noise`、`black_level`（`desqueeze` 绑定改看 `desqueeze`） | 可见但默认关闭，卡包存在，显式开启后才 arm | 同上；`camera.video.color` 等关闭的绑定 attach 返回 `FX_CAPABILITY`；`camera.video.desqueeze` 按独立的 `desqueeze` 特性门控 |
-| 关联可见视频项 | `item51.nlog_nr`、`item51.view_assist`、`desqueeze`、`h265_quality`、`nraw_tier` | 均为可见（见 catalog） | 各自原生入口；与 ProRes/Log 行没有互斥复用 | 对应 WLM 按各自绑定名门控 | 首次开机默认开启 | 各自关闭只回滚自身，不改变 `0x116/0x117` 的 ProRes/Log 行归属 |
+| 关联可见视频项 | `item51.nlog_nr`、`item51.view_assist`、`desqueeze`、`h265_quality`、`nraw_tier` | 均为可见（见 catalog） | 各自原生入口；与 ProRes/Log 行没有互斥复用 | 对应 WLM 按各自绑定名门控 | `h265_quality`、`desqueeze` 首次开机默认关闭，其余默认开启；已保存 `GATE.CFG` 保持原状态 | 各自关闭只回滚自身，不改变 `0x116/0x117` 的 ProRes/Log 行归属 |
 
 ## 原生 `0x116` / `0x117` 互锁
 

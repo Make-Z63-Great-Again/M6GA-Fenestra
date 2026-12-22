@@ -1794,7 +1794,7 @@ int main(void) {
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
     /* R3D NE, safe_format, dehaze and Open Gate add default-off visible rows. */
     /* One Developer Mode switch replaces the separate bridge and card write rows. */
-    assert(u16_eq(txt, u"状态: 已启用 11/22 已存0m"));
+    assert(u16_eq(txt, u"状态: 已启用 9/22 已存0m"));
     /* Dehaze policy lives in its WLM; the Port gate only tracks the switch. */
     assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                              Z63_FEATURE_DEHAZE, 1) == Z63_GATE_OK);
@@ -2131,7 +2131,7 @@ int main(void) {
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      color, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     desq, &owner, 1u, &cookie, 0, 0) == FX_OK);
+                                     desq, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      prores, &owner, 1u, &cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
@@ -2143,7 +2143,6 @@ int main(void) {
                                      session, &owner, 2u, &cookie, 0, 0) == FX_CAPABILITY);
         assert(row_select_cb(video_cat_menu, prores_row)(0) == 1u);
     }
-    assert(row_select_cb(video_cat_menu, h265_row)(0) == 1u);
     assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 0);
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
@@ -2167,6 +2166,8 @@ int main(void) {
     }
     assert(row_select_cb(video_cat_menu, h265_row)(0) == 1u);
     assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 1);
+    fx_z63_menu_text(1, (int32_t)video_cat_menu->rows[h265_row].word[0], &txt, &txt_bytes);
+    assert(u16_eq(txt, u"H.265 码率: 开启"));
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
     assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS);
