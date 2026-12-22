@@ -419,12 +419,16 @@ void z63_svc_view_assist_diag(uint32_t *pub, uint32_t *raw, uint32_t *rej,
 
 static uint64_t published_va_table(uint32_t table)
 {
-    if (fx_z63_photo_log_context_is_photo()) {
-        atomic_store_explicit(&s_va_rej_ctx, va_read_ctx_key(), memory_order_release);
-        atomic_store_explicit(&s_va_rej_ms, va_read_movie_state(), memory_order_release);
-        atomic_fetch_or_explicit(&s_va_pub_rej, 1u, memory_order_release);
-        return 0u;
-    }
+    uint32_t ctx = va_read_ctx_key();
+    uint32_t ms = va_read_movie_state();
+    atomic_store_explicit(&s_va_rej_ctx, ctx, memory_order_release);
+    atomic_store_explicit(&s_va_rej_ms, ms, memory_order_release);
+    /* Record when 0x06000016 reads 0 (flag 0x10), but do not drop an active
+     * plugin-published View Assist record solely on that key: on Z6III C2.01
+     * real-camera video standby hits this hook with 0x06000016 == 0 and
+     * movie_state == 0 while m1 is active (va_diag=0:64:1:255:0:1:14:0:0). */
+    if (fx_z63_photo_log_context_is_photo())
+        atomic_fetch_or_explicit(&s_va_pub_rej, 0x10u, memory_order_release);
     uint32_t native = 0u;
     if (fx_z63_video_native_get(FX_Z63_VIEW_ASSIST_KEY, &native) != 1u ||
         native != FX_Z63_VIEW_ASSIST_ON) {

@@ -1,11 +1,12 @@
 /* Stock picks the View Assist matrix/curve record through two table families
  * (0x402D8E54 / 0x402D8F98): device index 0/1 walks the 12-entry IX table,
- * 2/3 walks the variant table.  The old hooks sat on the dev-2/3 rear branch
- * only and never fired for the other three caller combinations, so a custom
- * LUT silently stayed unloaded.  Both families converge before the record is
- * dereferenced; hook that join and swap the final pointers: x19 (matrix),
- * x9 (curve A) and x20 (curve B).  The displaced instructions are PC
- * independent and replayed here. */
+ * 2/3 walks the variant table.  Both families converge before the record is
+ * dereferenced; hook both joins and swap the selected table slots:
+ *   0x402D8EE4: x19 = &matrix_slot (ldr x9, [x19]).
+ *   0x402D9078: x21 = *matrix_slot (ldr x21, [x9]),
+ *               x20 = &curve_a_slot (ldr x1, [x20]),
+ *               x19 = &curve_b_slot (ldr x1, [x19]).
+ * The displaced instructions are PC independent and replayed here. */
 .text
 .p2align 2
 .global fx_z63_view_assist_matrix
@@ -65,20 +66,22 @@ fx_z63_view_assist_curves:
     str x30, [sp, #0xa0]
     mrs x16, nzcv
     str x16, [sp, #0xa8]
-    /* Displaced 0x402D9078 (ldr x21,[x9]): x21 keeps the matrix record. */
+    /* Displaced 0x402D9078 (ldr x21,[x9]): x21 holds the matrix record
+     * pointer directly, x20 holds &curve_a_slot, and x19 holds &curve_b_slot. */
     ldr x21, [x9]
     str x21, [sp, #0xb0]
     bl fx_z63_view_assist_matrix_table
     cbz x0, 1f
+    ldr x0, [x0]
     str x0, [sp, #0xb0]
 1:
     bl fx_z63_view_assist_curve_a_table
     cbz x0, 2f
-    str x0, [sp, #0x48]
+    str x0, [sp, #0x98]
 2:
     bl fx_z63_view_assist_curve_table
     cbz x0, 3f
-    str x0, [sp, #0x98]
+    str x0, [sp, #0x90]
 3:
     ldr x16, [sp, #0xa8]
     msr nzcv, x16
