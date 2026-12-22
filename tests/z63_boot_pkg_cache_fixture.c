@@ -197,7 +197,9 @@ int main(int argc, char **argv) {
         assert(fx_z63_catalog_collect_pkg(&inv, &holder) == FX_OK);
         assert(holder == 0 && inv.count == 2u);
         assert(fx_z63_boot_pkg_status() == FX_Z63_BPKG_MISSING);
-        assert(g_file_opens == 2u && g_file_closes == 2u);
+        /* Fast path probes PLUGINS\BOOTPKG.BIN and FENESTRA\BOOTPKG.BIN before
+         * falling back to directory scan + opening the 2 .wlm files. */
+        assert(g_file_opens == 4u && g_file_closes == 2u);
         fx_modules_destroy(&inv);
         assert(g_allocs == g_frees);
     } else if (!strcmp(mode, "corrupt")) {
@@ -217,38 +219,62 @@ int main(int argc, char **argv) {
     } else if (!strcmp(mode, "size_mismatch")) {
         g_files[1].bytes = nb + 4u;
         assert(fx_z63_catalog_collect_pkg(&inv, &holder) == FX_OK);
-        assert(holder == 0);
-        assert(fx_z63_boot_pkg_status() == FX_Z63_BPKG_MISMATCH);
+        assert(holder != 0 && fx_z63_catalog_needs_dir_verify());
+        FxModuleInventory fallback = {0};
+        int matched = -1;
+        assert(fx_z63_catalog_verify_deferred(holder, &fallback, &matched) == FX_OK);
+        assert(matched == 0 && fx_z63_boot_pkg_status() == FX_Z63_BPKG_MISMATCH);
+        fx_modules_destroy(&fallback);
+        fx_z63_boot_pkg_release(holder);
         fx_modules_destroy(&inv);
         assert(g_allocs == g_frees);
     } else if (!strcmp(mode, "extra_wlm")) {
         g_files[3] = (FakeFile){"extra.wlm", wb, nb, 0u, 0x20u};
         g_file_count = 4u;
         assert(fx_z63_catalog_collect_pkg(&inv, &holder) == FX_OK);
-        assert(holder == 0);
-        assert(fx_z63_boot_pkg_status() == FX_Z63_BPKG_MISMATCH);
+        assert(holder != 0 && fx_z63_catalog_needs_dir_verify());
+        FxModuleInventory fallback = {0};
+        int matched = -1;
+        assert(fx_z63_catalog_verify_deferred(holder, &fallback, &matched) == FX_OK);
+        assert(matched == 0 && fx_z63_boot_pkg_status() == FX_Z63_BPKG_MISMATCH);
+        fx_modules_destroy(&fallback);
+        fx_z63_boot_pkg_release(holder);
         fx_modules_destroy(&inv);
         assert(g_allocs == g_frees);
     } else if (!strcmp(mode, "disabled_conflict")) {
         g_files[3] = (FakeFile){"other.wlm.disabled", wb, nb, 0u, 0x20u};
         g_file_count = 4u;
         assert(fx_z63_catalog_collect_pkg(&inv, &holder) == FX_OK);
-        assert(holder == 0 && inv.count == 1u);
+        assert(holder != 0 && fx_z63_catalog_needs_dir_verify());
+        FxModuleInventory fallback = {0};
+        int matched = -1;
+        assert(fx_z63_catalog_verify_deferred(holder, &fallback, &matched) == FX_OK);
+        assert(matched == 0 && fallback.count == 1u);
         assert(fx_z63_boot_pkg_status() == FX_Z63_BPKG_MISMATCH);
+        fx_modules_destroy(&fallback);
+        fx_z63_boot_pkg_release(holder);
         fx_modules_destroy(&inv);
         assert(g_allocs == g_frees);
     } else if (!strcmp(mode, "mtime_mismatch")) {
         g_files[0].mtime = UINT64_C(1700000999);
         assert(fx_z63_catalog_collect_pkg(&inv, &holder) == FX_OK);
-        assert(holder == 0 && inv.count == 2u);
+        assert(holder != 0 && fx_z63_catalog_needs_dir_verify());
+        FxModuleInventory fallback = {0};
+        int matched = -1;
+        assert(fx_z63_catalog_verify_deferred(holder, &fallback, &matched) == FX_OK);
+        assert(matched == 0 && fallback.count == 2u);
         assert(fx_z63_boot_pkg_status() == FX_Z63_BPKG_MISMATCH);
+        fx_modules_destroy(&fallback);
+        fx_z63_boot_pkg_release(holder);
         fx_modules_destroy(&inv);
         assert(g_allocs == g_frees);
     } else if (!strcmp(mode, "mtime_zero_ok")) {
         g_files[0].mtime = 0u;
         assert(fx_z63_catalog_collect_pkg(&inv, &holder) == FX_OK);
-        assert(holder != 0 && inv.count == 2u);
-        assert(fx_z63_boot_pkg_status() == FX_Z63_BPKG_OK);
+        assert(holder != 0 && inv.count == 2u && fx_z63_catalog_needs_dir_verify());
+        int matched = -1;
+        assert(fx_z63_catalog_verify_deferred(holder, 0, &matched) == FX_OK);
+        assert(matched == 1 && fx_z63_boot_pkg_status() == FX_Z63_BPKG_OK);
         fx_z63_boot_pkg_release(holder);
         fx_modules_destroy(&inv);
         assert(g_allocs == g_frees);
