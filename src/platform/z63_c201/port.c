@@ -42,6 +42,7 @@ __attribute__((weak)) int fx_z63_worker_action_feature(uint32_t feature_id, uint
 #include "fenestra_native_ui_dispatch.h"
 #include "fenestra_platform_native.h"
 #include "boot_timing.h"
+#include "boot_package_cache.h"
 
 __attribute__((weak)) void fx_z63_photo_enhance_init(FxZ63PhotoEnhance *photo) { (void)photo; }
 __attribute__((weak)) int fx_z63_photo_enhance_menu_allowed(const FxZ63PortState *port) { (void)port; return 0; }
@@ -272,6 +273,8 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     fx_z63_fn3_boot(state);
 #endif
     fx_z63_timing_end(FX_T_MENU_INSTALL);
+    fx_z63_timing_set(FX_T_MENU_MS, (uint32_t)fx_card_boot_clock_ms(0));
+    fx_z63_card_io_mark_phase(FX_Z63_IOP_MENU);
     fx_z63_timing_set(FX_T_APP_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - app_began));
     uint32_t workers = atomic_load_explicit(&state->worker_count, memory_order_acquire);
     if (workers > 16u) workers = 16u;

@@ -20,8 +20,17 @@ __attribute__((weak)) uint32_t fx_z63_boot_pkg_bytes(void) { return 0u; }
 __attribute__((weak)) uint32_t fx_z63_boot_pkg_peak_bytes(void) { return 0u; }
 __attribute__((weak)) void fx_z63_card_io_stats(FxZ63CardIoStats *out)
 {
-    if (out) { out->file_ops = 0u; out->read_bytes = 0u; out->dir_ops = 0u;
+    if (out) { out->file_ops = 0u; out->open_ops = 0u; out->read_ops = 0u; out->close_ops = 0u;
+               out->read_bytes = 0u; out->dir_ops = 0u;
                out->open_ms = 0u; out->read_ms = 0u; out->close_ms = 0u; out->dir_ms = 0u; }
+}
+__attribute__((weak)) int fx_z63_card_io_phase_stats(uint32_t phase, FxZ63CardIoStats *out)
+{
+    (void)phase;
+    if (out) { out->file_ops = 0u; out->open_ops = 0u; out->read_ops = 0u; out->close_ops = 0u;
+               out->read_bytes = 0u; out->dir_ops = 0u;
+               out->open_ms = 0u; out->read_ms = 0u; out->close_ms = 0u; out->dir_ms = 0u; }
+    return 0;
 }
 __attribute__((weak)) void fx_z63_wt_stats(FxZ63WorkerTimingStats *out)
 {
@@ -42,9 +51,9 @@ static const char *const k_names[FX_T_SLOTS] = {
     "gate_boot", "font_boot", "journal_activate", "wait_window", "catalog", "workers",
     "settings", "attach_total", "app_gate", "menu_install", "app_total",
     "lut_cfg", "lut_cube", "lut_scan",
-    "t_precap", "workers_bg_done",
+    "t_precap", "t_menu", "workers_bg_done",
     "pkg_status", "pkg_bytes", "pkg_peak",
-    "card_ops", "card_bytes", "card_dir_ops",
+    "card_ops", "card_open_ops", "card_read_ops", "card_close_ops", "card_bytes", "card_dir_ops",
     "card_open_ms", "card_read_ms", "card_close_ms", "card_dir_ms",
     "w_create_span", "w_run_delay", "w_first_run", "w_first_done", "w_last_done",
     "w_first_enter", "w_last_enter", "w_open_max", "w_read_max", "w_close_max",
@@ -168,6 +177,9 @@ FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
     FxZ63CardIoStats io = {0};
     fx_z63_card_io_stats(&io);
     s_ms[FX_T_CARD_OPS] = io.file_ops;
+    s_ms[FX_T_CARD_OPEN_OPS] = io.open_ops;
+    s_ms[FX_T_CARD_READ_OPS] = io.read_ops;
+    s_ms[FX_T_CARD_CLOSE_OPS] = io.close_ops;
     s_ms[FX_T_CARD_BYTES] = io.read_bytes;
     s_ms[FX_T_CARD_DIR_OPS] = io.dir_ops;
     s_ms[FX_T_CARD_OPEN_MS] = io.open_ms;
@@ -188,13 +200,46 @@ FxResult fx_z63_timing_write(const uint32_t *worker_ms, uint32_t count) {
     s_ms[FX_T_W_READ_MAX] = wt.read_max_ms;
     s_ms[FX_T_W_CLOSE_MAX] = wt.close_max_ms;
     s_ms[FX_T_W_ADMIT_MAX] = wt.admit_max_ms;
-    char text[FX_T_SLOTS * 32u + 16u * 12u];
+    char text[FX_T_SLOTS * 32u + 16u * 12u + 256u];
     uint32_t len = 0u;
     for (uint32_t i = 0u; i < FX_T_SLOTS; ++i) {
         for (uint32_t k = 0u; k_names[i][k] && len < sizeof(text) - 1u; ++k)
             text[len++] = k_names[i][k];
         if (len < sizeof(text) - 1u) text[len++] = '=';
         len = append_u32(text, len, sizeof(text) - 1u, s_ms[i]);
+        if (len < sizeof(text) - 1u) text[len++] = '\n';
+    }
+    FxZ63CardIoStats io_pc = {0}, io_mn = {0};
+    int have_pc = fx_z63_card_io_phase_stats(FX_Z63_IOP_PRECAP, &io_pc);
+    int have_mn = fx_z63_card_io_phase_stats(FX_Z63_IOP_MENU, &io_mn);
+    const char *phase_names[3] = {"io_precap=", "io_menu=", "io_bg="};
+    FxZ63CardIoStats phase_vals[3];
+    phase_vals[0] = io_pc;
+    phase_vals[1] = io_mn;
+    if (have_mn) {
+        phase_vals[2].file_ops = io.file_ops >= io_mn.file_ops ? io.file_ops - io_mn.file_ops : 0u;
+        phase_vals[2].open_ops = io.open_ops >= io_mn.open_ops ? io.open_ops - io_mn.open_ops : 0u;
+        phase_vals[2].read_ops = io.read_ops >= io_mn.read_ops ? io.read_ops - io_mn.read_ops : 0u;
+        phase_vals[2].close_ops = io.close_ops >= io_mn.close_ops ? io.close_ops - io_mn.close_ops : 0u;
+        phase_vals[2].dir_ops = io.dir_ops >= io_mn.dir_ops ? io.dir_ops - io_mn.dir_ops : 0u;
+        phase_vals[2].read_bytes = io.read_bytes >= io_mn.read_bytes ? io.read_bytes - io_mn.read_bytes : 0u;
+    } else {
+        phase_vals[2] = io;
+    }
+    (void)have_pc;
+    for (uint32_t p = 0u; p < 3u; ++p) {
+        for (const char *s = phase_names[p]; *s && len < sizeof(text) - 1u; ++s) text[len++] = *s;
+        len = append_u32(text, len, sizeof(text) - 1u, phase_vals[p].file_ops);
+        if (len < sizeof(text) - 1u) text[len++] = ':';
+        len = append_u32(text, len, sizeof(text) - 1u, phase_vals[p].open_ops);
+        if (len < sizeof(text) - 1u) text[len++] = ':';
+        len = append_u32(text, len, sizeof(text) - 1u, phase_vals[p].read_ops);
+        if (len < sizeof(text) - 1u) text[len++] = ':';
+        len = append_u32(text, len, sizeof(text) - 1u, phase_vals[p].close_ops);
+        if (len < sizeof(text) - 1u) text[len++] = ':';
+        len = append_u32(text, len, sizeof(text) - 1u, phase_vals[p].dir_ops);
+        if (len < sizeof(text) - 1u) text[len++] = ':';
+        len = append_u32(text, len, sizeof(text) - 1u, phase_vals[p].read_bytes);
         if (len < sizeof(text) - 1u) text[len++] = '\n';
     }
     if (count > 16u) count = 16u;

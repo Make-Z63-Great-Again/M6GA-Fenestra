@@ -1872,7 +1872,7 @@ static uint32_t probe_diag_dump(void *context, uint32_t flags, FxZ63DebugDiagInf
         (void)fx_z63_journal_native_remove(DEBUG_DIAG_TEMP_PATH);
         return FX_Z63_DEBUG_NOT_READY;
     }
-    char verify[64];
+    char verify[1024];
     uint32_t checked = 0u;
     int exact = 1;
     for (;;) {

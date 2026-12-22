@@ -9,12 +9,17 @@ static uint8_t s_dirent_sample[8];
 static _Atomic uint32_t s_dirent_recorded;
 
 static _Atomic uint32_t s_file_ops;
+static _Atomic uint32_t s_open_ops;
+static _Atomic uint32_t s_read_ops;
+static _Atomic uint32_t s_close_ops;
 static _Atomic uint32_t s_read_bytes;
 static _Atomic uint32_t s_dir_ops;
 static _Atomic uint32_t s_open_ms;
 static _Atomic uint32_t s_read_ms;
 static _Atomic uint32_t s_close_ms;
 static _Atomic uint32_t s_dir_ms;
+static _Atomic uint32_t s_io_phase_set[FX_Z63_IOP_COUNT];
+static FxZ63CardIoStats s_io_phase[FX_Z63_IOP_COUNT];
 
 static void note_peak(uint32_t bytes) {
     uint32_t prev = atomic_load_explicit(&s_pkg_peak, memory_order_relaxed);
@@ -96,15 +101,18 @@ void fx_z63_card_io_note(uint32_t kind, uint32_t bytes, uint32_t ms) {
     switch (kind) {
     case FX_Z63_CIO_OPEN:
         atomic_fetch_add_explicit(&s_file_ops, 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_open_ops, 1u, memory_order_relaxed);
         atomic_fetch_add_explicit(&s_open_ms, ms, memory_order_relaxed);
         break;
     case FX_Z63_CIO_READ:
         atomic_fetch_add_explicit(&s_file_ops, 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_read_ops, 1u, memory_order_relaxed);
         atomic_fetch_add_explicit(&s_read_bytes, bytes, memory_order_relaxed);
         atomic_fetch_add_explicit(&s_read_ms, ms, memory_order_relaxed);
         break;
     case FX_Z63_CIO_CLOSE:
         atomic_fetch_add_explicit(&s_file_ops, 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_close_ops, 1u, memory_order_relaxed);
         atomic_fetch_add_explicit(&s_close_ms, ms, memory_order_relaxed);
         break;
     case FX_Z63_CIO_DIR:
@@ -119,12 +127,34 @@ void fx_z63_card_io_note(uint32_t kind, uint32_t bytes, uint32_t ms) {
 void fx_z63_card_io_stats(FxZ63CardIoStats *out) {
     if (!out) return;
     out->file_ops = atomic_load_explicit(&s_file_ops, memory_order_relaxed);
+    out->open_ops = atomic_load_explicit(&s_open_ops, memory_order_relaxed);
+    out->read_ops = atomic_load_explicit(&s_read_ops, memory_order_relaxed);
+    out->close_ops = atomic_load_explicit(&s_close_ops, memory_order_relaxed);
     out->read_bytes = atomic_load_explicit(&s_read_bytes, memory_order_relaxed);
     out->dir_ops = atomic_load_explicit(&s_dir_ops, memory_order_relaxed);
     out->open_ms = atomic_load_explicit(&s_open_ms, memory_order_relaxed);
     out->read_ms = atomic_load_explicit(&s_read_ms, memory_order_relaxed);
     out->close_ms = atomic_load_explicit(&s_close_ms, memory_order_relaxed);
     out->dir_ms = atomic_load_explicit(&s_dir_ms, memory_order_relaxed);
+}
+
+void fx_z63_card_io_mark_phase(uint32_t phase) {
+    if (phase >= FX_Z63_IOP_COUNT) return;
+    uint32_t expected = 0u;
+    if (atomic_compare_exchange_strong_explicit(&s_io_phase_set[phase], &expected, 1u,
+                                                memory_order_acq_rel, memory_order_relaxed)) {
+        fx_z63_card_io_stats(&s_io_phase[phase]);
+    }
+}
+
+int fx_z63_card_io_phase_stats(uint32_t phase, FxZ63CardIoStats *out) {
+    if (!out || phase >= FX_Z63_IOP_COUNT) return 0;
+    if (!atomic_load_explicit(&s_io_phase_set[phase], memory_order_acquire)) {
+        memset(out, 0, sizeof(*out));
+        return 0;
+    }
+    *out = s_io_phase[phase];
+    return 1;
 }
 
 static _Atomic uint32_t s_wt_first_create, s_wt_last_create;

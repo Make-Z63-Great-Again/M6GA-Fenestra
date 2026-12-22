@@ -22,11 +22,15 @@ enum {
     FX_T_LUT_CUBE,       /* parse of the selected .cube from card */
     FX_T_LUT_SCAN,       /* LUTS directory enumeration */
     FX_T_PRECAP,         /* ms since boot when rawprec entered (0 if absent) */
+    FX_T_MENU_MS,        /* ms since boot when menu install finished */
     FX_T_WORKERS_BG,     /* ms from workers start until last bg worker finished */
     FX_T_PKG_STATUS,     /* FxZ63BootPkg status code (1=ok, 2=missing, ...) */
     FX_T_PKG_BYTES,      /* BOOTPKG.BIN bytes read */
     FX_T_PKG_PEAK,       /* peak temporary RAM allocated for BOOTPKG.BIN */
     FX_T_CARD_OPS,       /* total file open+read+close calls */
+    FX_T_CARD_OPEN_OPS,  /* total file open calls */
+    FX_T_CARD_READ_OPS,  /* total file read calls */
+    FX_T_CARD_CLOSE_OPS, /* total file close calls */
     FX_T_CARD_BYTES,     /* total bytes read through fx_card_boot_read_native */
     FX_T_CARD_DIR_OPS,   /* total dir open+next+close calls */
     FX_T_CARD_OPEN_MS,   /* cumulative ms inside open() */

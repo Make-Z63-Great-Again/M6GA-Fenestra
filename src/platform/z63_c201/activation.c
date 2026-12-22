@@ -29,6 +29,7 @@ __attribute__((weak)) void fx_z63_boot_pkg_release(FxZ63BootPkgHolder *holder) {
 __attribute__((weak)) uint64_t fx_z63_worker_load_ms(const FxZ63ModuleWorker *worker) {
     (void)worker; return 0u;
 }
+__attribute__((weak)) void fx_z63_card_io_mark_phase(uint32_t phase) { (void)phase; }
 #endif
 
 static _Atomic uint32_t media_removed_early;
@@ -242,6 +243,7 @@ static void note_precap_entered(uint32_t index) {
         if (atomic_compare_exchange_strong_explicit(&s_precap_recorded, &expected, 1u,
                                                     memory_order_acq_rel, memory_order_relaxed)) {
             fx_z63_timing_set(FX_T_PRECAP, (uint32_t)fx_card_boot_clock_ms(0));
+            fx_z63_card_io_mark_phase(FX_Z63_IOP_PRECAP);
         }
     }
 }

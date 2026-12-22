@@ -51,6 +51,9 @@ void fx_z63_boot_pkg_dirent_sample(uint8_t out8[8]);
 /* Lightweight lock-free card I/O counters for LOADTIME/DIAG. */
 typedef struct {
     uint32_t file_ops;
+    uint32_t open_ops;
+    uint32_t read_ops;
+    uint32_t close_ops;
     uint32_t read_bytes;
     uint32_t dir_ops;
     uint32_t open_ms;
@@ -59,8 +62,16 @@ typedef struct {
     uint32_t dir_ms;
 } FxZ63CardIoStats;
 
+enum {
+    FX_Z63_IOP_PRECAP = 0u,
+    FX_Z63_IOP_MENU = 1u,
+    FX_Z63_IOP_COUNT = 2u,
+};
+
 void fx_z63_card_io_note(uint32_t kind, uint32_t bytes, uint32_t ms);
 void fx_z63_card_io_stats(FxZ63CardIoStats *out);
+void fx_z63_card_io_mark_phase(uint32_t phase);
+int fx_z63_card_io_phase_stats(uint32_t phase, FxZ63CardIoStats *out);
 
 /* Aggregate worker timing stats (first/last/max across all workers). */
 typedef struct {
