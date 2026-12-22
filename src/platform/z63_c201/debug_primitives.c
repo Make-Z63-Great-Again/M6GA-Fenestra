@@ -18,6 +18,7 @@
 #include "z63_debug_card_fs.h"
 #include "raw_precapture.h"
 #include "z63_assets.h"
+#include "opengate.h"
 #include "h265_log3g10.h"
 #include "item51_runtime.h"
 #include "log_interlock.h"
@@ -1191,6 +1192,91 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         pos = diag_append_u32(buf, cap, pos, cls[3]);
         pos = diag_append_str(buf, cap, pos, ":");
         pos = diag_append_u32(buf, cap, pos, cls[4]);
+    }
+    {
+        extern void fx_z63_opengate_diag(FxZ63OpenGateDiag *out) __attribute__((weak));
+        FxZ63OpenGateDiag og;
+        memset(&og, 0, sizeof(og));
+        if (fx_z63_opengate_diag) fx_z63_opengate_diag(&og);
+        pos = diag_append_str(buf, cap, pos, "\nog_policy=");
+        pos = diag_append_u32(buf, cap, pos, og.policy_revision);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.policy_ready);
+        pos = diag_append_str(buf, cap, pos, "\nog_live=");
+        pos = diag_append_u32(buf, cap, pos, og.file_type);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.size_slot);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.rate_slot);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.movie_word);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.pipe_state);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.pipe_class);
+        pos = diag_append_str(buf, cap, pos, "\nog_sync=");
+        for (uint32_t i = 0u; i < 10u; ++i) {
+            if (i) pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, og.sync[i]);
+        }
+        pos = diag_append_str(buf, cap, pos, "\nog_sens=");
+        pos = diag_append_u32(buf, cap, pos, og.sens_copy1_w);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.sens_copy1_rows);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.sens_copy2_w);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.sens_copy2_rows);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.sens_copy2_rows58);
+        pos = diag_append_str(buf, cap, pos, "\nog_rec=");
+        pos = diag_append_u32(buf, cap, pos, og.rec6_w);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.rec6_row0);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.rec6_row19e);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.rec6_row1f4);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.rec6_blk0);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.rec6_blk1);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.rec4_blk0);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.rec4_blk1);
+        pos = diag_append_str(buf, cap, pos, "\nog_cls5=");
+        pos = diag_append_u32(buf, cap, pos, og.cls5_in0);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.cls5_in4);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.cls5_stock);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.cls5_out);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.cls5_hits);
+        pos = diag_append_str(buf, cap, pos, "\nog_cls_act=");
+        pos = diag_append_u32(buf, cap, pos, og.cls_act_in0);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.cls_act_in4);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.cls_act_stock);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.cls_act_out);
+        pos = diag_append_str(buf, cap, pos, "\nog_cls_n=");
+        pos = diag_append_u32(buf, cap, pos, og.cls_calls);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.cls_type5);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.cls_active);
+        pos = diag_append_str(buf, cap, pos, "\nog_fix=");
+        pos = diag_append_u32(buf, cap, pos, og.fix_plan);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.fix_header);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.fix_sens);
+        pos = diag_append_str(buf, cap, pos, ":");
+        pos = diag_append_u32(buf, cap, pos, og.fix_dims);
     }
     {
         extern uint32_t fx_z63_worker_heap_reserved(void) __attribute__((weak));

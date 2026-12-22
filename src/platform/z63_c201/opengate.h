@@ -56,6 +56,32 @@ uint64_t fx_z63_opengate_classify(uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t);
 void fx_z63_opengate_classify_diag(uint32_t out[5]);
 
+/* Read-only Open Gate trace for DIAG.TXT: the latched plan, the live stock
+ * words it was raised against, the ten geometry table words, the sensor and
+ * record copies, the classifier inputs/outputs and the adapter hit counts.
+ * All fields are sampled atomically or from the fixed stock words; nothing
+ * here writes camera state. */
+typedef struct {
+    uint32_t policy_revision, policy_ready;
+    uint32_t latch, latch_file, plan_mode, rate;
+    uint32_t file_type, size_slot, rate_slot;
+    uint32_t movie_word, pipe_state, pipe_class;
+    uint16_t sync[10];
+    uint16_t sens_copy1_w, sens_copy1_rows;
+    uint16_t sens_copy2_w, sens_copy2_rows, sens_copy2_rows58;
+    uint16_t rec6_w, rec6_row0, rec6_row19e, rec6_row1f4;
+    uint16_t rec6_blk0, rec6_blk1, rec4_blk0, rec4_blk1;
+    uint32_t cls_in0, cls_in4, cls_stock, cls_out, cls_hits;
+    uint32_t cls5_in0, cls5_in4, cls5_stock, cls5_out, cls5_hits;
+    uint32_t cls_act_in0, cls_act_in4, cls_act_stock, cls_act_out;
+    uint32_t cls_calls, cls_type5, cls_active;
+    uint32_t fix_plan, fix_header, fix_sens, fix_dims;
+    uint32_t prores_rows, prores_samples;
+} FxZ63OpenGateDiag;
+
+void fx_z63_opengate_diag(FxZ63OpenGateDiag *out);
+uint64_t fx_z63_opengate_diag_sig(void);
+
 int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
                                     uintptr_t open_block, uint32_t kind);
 int fx_z63_opengate_fix_nraw_header(uintptr_t buffer, uint32_t kind);

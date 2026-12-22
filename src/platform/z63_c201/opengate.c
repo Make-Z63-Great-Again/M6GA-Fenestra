@@ -46,6 +46,17 @@ extern uint64_t fx_z63_og_stock_classify(uint64_t, uint64_t, uint64_t, uint64_t,
 #define OG_RECORD_BLOCK_OFF 0x202u
 #define OG_NRAW_BUFFER_SIZE 0x400u
 
+static _Atomic uint32_t s_og_cls_in0, s_og_cls_in4, s_og_cls_stock, s_og_cls_out, s_og_cls_hits;
+static _Atomic uint32_t s_og_cls5_in0, s_og_cls5_in4, s_og_cls5_stock, s_og_cls5_out,
+    s_og_cls5_hits;
+static _Atomic uint32_t s_og_cls_act_in0, s_og_cls_act_in4, s_og_cls_act_stock,
+    s_og_cls_act_out;
+static _Atomic uint32_t s_og_cls_calls, s_og_cls_type5, s_og_cls_active;
+/* Adapter hit counters: each increments only when the adapter actually
+ * rewrote its output, so a zero proves the hook never fired on camera. */
+static _Atomic uint32_t s_og_fix_plan, s_og_fix_header, s_og_fix_sens, s_og_fix_dims;
+
+
 /* Stock words the latch rule reads (C2.01 facts, verified against the image).
  * The size/rate SETTING_GET slots come from the stock resolver 0x41006700
  * replayed on the image: group table 0x440D9F28, entry table 0x440BF1F8. The
@@ -281,6 +292,7 @@ int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
         og_rec6_rows(4040u);
     }
     og_put_block(record + OG_RECORD_BLOCK_OFF, open_block);
+    atomic_fetch_add_explicit(&s_og_fix_plan, 1u, memory_order_relaxed);
     return 1;
 }
 
@@ -414,6 +426,7 @@ int fx_z63_opengate_fix_nraw_header(uintptr_t address, uint32_t kind) {
     } else {
         og_put_le16(ifd + 6u, 4032u);
     }
+    atomic_fetch_add_explicit(&s_og_fix_header, 1u, memory_order_relaxed);
     return 1;
 }
 
@@ -899,8 +912,10 @@ uint64_t fx_z63_opengate_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     if ((h265 || (fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K &&
                   fx_z63_opengate_slots_allow(FX_Z63_NRAW_OPENGATE_6K))) &&
         og_ld16(out) == 6064u &&
-        og_ld16(out + 2u) == 3432u)
+        og_ld16(out + 2u) == 3432u) {
         og_st16(out + 2u, 4040u);
+        atomic_fetch_add_explicit(&s_og_fix_dims, 1u, memory_order_relaxed);
+    }
     og_fix_leave();
     return result;
 }
@@ -914,6 +929,7 @@ uint64_t fx_z63_opengate_sens(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
         return result;
     int h265 = fx_z63_record_h265_active();
     uint32_t kind = fx_z63_opengate_plan_kind();
+    int applied = 0;
     if (h265 && (uintptr_t)a1 == OG_REC6 + 0x19Cu) {
         if (og_ld16(OG_SENS_COPY1 + 6u) == 6064u &&
             og_row_mixed(OG_SENS_COPY1 + 2u) && og_row_mixed(OG_SENS_COPY2 + 2u) &&
@@ -923,6 +939,7 @@ uint64_t fx_z63_opengate_sens(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
             og_st16(OG_SENS_COPY2 + 2u, 4040u);
             og_st16(OG_SENS_COPY2 + 0x58u, 4040u);
             og_put_block(OG_SENS_COPY2 + 0x66u, OG_BLOCK_OPEN);
+            applied = 1;
         }
     } else if (kind && fx_z63_opengate_slots_allow(kind)) {
         if (kind == FX_Z63_NRAW_OPENGATE_6K && (uintptr_t)a1 == OG_REC6 + 0x19Cu) {
@@ -934,13 +951,17 @@ uint64_t fx_z63_opengate_sens(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
                 og_st16(OG_SENS_COPY2 + 2u, 4040u);
                 og_st16(OG_SENS_COPY2 + 0x58u, 4040u);
                 og_put_block(OG_SENS_COPY2 + 0x66u, OG_BLOCK_OPEN);
+                applied = 1;
             }
         } else if (kind == FX_Z63_NRAW_OPENGATE_4K &&
                    (uintptr_t)a1 == OG_REC4 + 0x19Cu &&
                    og_block_known(OG_SENS_COPY2 + 0x66u, OG_BLOCK_STOCK, OG_BLOCK_OPEN)) {
             og_put_block(OG_SENS_COPY2 + 0x66u, OG_BLOCK_OPEN);
+            applied = 1;
         }
     }
+    if (applied)
+        atomic_fetch_add_explicit(&s_og_fix_sens, 1u, memory_order_relaxed);
     og_fix_leave();
     return result;
 }
@@ -1072,8 +1093,6 @@ uint64_t fx_z63_opengate_leaf_ee00(uint64_t a0, uint64_t a1, uint64_t a2, uint64
  * z63patch rule, derived against an emulator fixture) left real-camera
  * movie readings whose in[4] is 4..6 on a 16:9 mode while the record and
  * display geometry were already at 4040 rows, which stretches the picture. */
-static _Atomic uint32_t s_og_cls_in0, s_og_cls_in4, s_og_cls_stock, s_og_cls_out, s_og_cls_hits;
-
 void fx_z63_opengate_classify_diag(uint32_t out[5]) {
     if (!out) return;
     out[0] = atomic_load_explicit(&s_og_cls_in0, memory_order_relaxed);
@@ -1081,6 +1100,88 @@ void fx_z63_opengate_classify_diag(uint32_t out[5]) {
     out[2] = atomic_load_explicit(&s_og_cls_stock, memory_order_relaxed);
     out[3] = atomic_load_explicit(&s_og_cls_out, memory_order_relaxed);
     out[4] = atomic_load_explicit(&s_og_cls_hits, memory_order_relaxed);
+}
+
+static uint32_t og_atomic(const _Atomic uint32_t *value) {
+    return atomic_load_explicit(value, memory_order_relaxed);
+}
+
+void fx_z63_opengate_diag(FxZ63OpenGateDiag *out) {
+    if (!out) return;
+    {
+        uint8_t *zero = (uint8_t *)out;
+        for (size_t i = 0u; i < sizeof(*out); ++i) zero[i] = 0u;
+    }
+    FxZ63PortState *port = fx_z63_port_state();
+    FxZ63Item51 *state = og_state();
+    out->policy_revision = fx_z63_opengate_policy_revision(port);
+    out->policy_ready = (uint32_t)og_policy_ready(port);
+    if (state) {
+        out->latch = atomic_load_explicit(&state->opengate_latch, memory_order_acquire);
+        out->latch_file =
+            atomic_load_explicit(&state->opengate_file_type, memory_order_acquire);
+        out->plan_mode =
+            atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
+        out->rate = atomic_load_explicit(&state->opengate_rate, memory_order_acquire);
+        out->prores_rows =
+            atomic_load_explicit(&state->prores_og_row_hits, memory_order_relaxed);
+        out->prores_samples =
+            atomic_load_explicit(&state->prores_og_container_hits, memory_order_relaxed);
+    }
+    out->file_type = og_ld32(OG_SLOT_FILE_TYPE);
+    out->size_slot = og_ld32(OG_SLOT_KEY_0F4E);
+    out->rate_slot = og_ld32(OG_SLOT_KEY_0F50);
+    out->movie_word = og_ld32(OG_MOVIE_WORD);
+    out->pipe_state = og_ld32(OG_PIPE_STATE);
+    out->pipe_class = og_ld32(OG_PIPE_CLASS);
+    for (uint32_t i = 0u; i < 10u; ++i)
+        out->sync[i] = og_ld16(fx_z63_opengate_sync_table[i].address);
+    out->sens_copy1_w = og_ld16(OG_SENS_COPY1 + 6u);
+    out->sens_copy1_rows = og_ld16(OG_SENS_COPY1 + 2u);
+    out->sens_copy2_w = og_ld16(OG_SENS_COPY2 + 6u);
+    out->sens_copy2_rows = og_ld16(OG_SENS_COPY2 + 2u);
+    out->sens_copy2_rows58 = og_ld16(OG_SENS_COPY2 + 0x58u);
+    out->rec6_w = og_ld16(OG_REC6 + 6u);
+    out->rec6_row0 = og_ld16(OG_REC6 + 2u);
+    out->rec6_row19e = og_ld16(OG_REC6 + 0x19Eu);
+    out->rec6_row1f4 = og_ld16(OG_REC6 + 0x1F4u);
+    out->rec6_blk0 = og_ld16(OG_REC6 + OG_RECORD_BLOCK_OFF);
+    out->rec6_blk1 = og_ld16(OG_REC6 + OG_RECORD_BLOCK_OFF + 2u);
+    out->rec4_blk0 = og_ld16(OG_REC4 + OG_RECORD_BLOCK_OFF);
+    out->rec4_blk1 = og_ld16(OG_REC4 + OG_RECORD_BLOCK_OFF + 2u);
+    out->cls_in0 = og_atomic(&s_og_cls_in0);
+    out->cls_in4 = og_atomic(&s_og_cls_in4);
+    out->cls_stock = og_atomic(&s_og_cls_stock);
+    out->cls_out = og_atomic(&s_og_cls_out);
+    out->cls_hits = og_atomic(&s_og_cls_hits);
+    out->cls5_in0 = og_atomic(&s_og_cls5_in0);
+    out->cls5_in4 = og_atomic(&s_og_cls5_in4);
+    out->cls5_stock = og_atomic(&s_og_cls5_stock);
+    out->cls5_out = og_atomic(&s_og_cls5_out);
+    out->cls5_hits = og_atomic(&s_og_cls5_hits);
+    out->cls_act_in0 = og_atomic(&s_og_cls_act_in0);
+    out->cls_act_in4 = og_atomic(&s_og_cls_act_in4);
+    out->cls_act_stock = og_atomic(&s_og_cls_act_stock);
+    out->cls_act_out = og_atomic(&s_og_cls_act_out);
+    out->cls_calls = og_atomic(&s_og_cls_calls);
+    out->cls_type5 = og_atomic(&s_og_cls_type5);
+    out->cls_active = og_atomic(&s_og_cls_active);
+    out->fix_plan = og_atomic(&s_og_fix_plan);
+    out->fix_header = og_atomic(&s_og_fix_header);
+    out->fix_sens = og_atomic(&s_og_fix_sens);
+    out->fix_dims = og_atomic(&s_og_fix_dims);
+}
+
+uint64_t fx_z63_opengate_diag_sig(void) {
+    FxZ63OpenGateDiag d;
+    fx_z63_opengate_diag(&d);
+    const uint8_t *p = (const uint8_t *)&d;
+    uint64_t h = UINT64_C(1469598103934665603);
+    for (size_t i = 0u; i < sizeof(d); ++i) {
+        h ^= (uint64_t)p[i];
+        h *= UINT64_C(1099511628211);
+    }
+    return h;
 }
 
 uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -1093,15 +1194,32 @@ uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
     FxZ63PortState *port = fx_z63_port_state();
     FxZ63OpenGatePolicy p;
     if (port && og_policy_load(port, &p)) {
+        atomic_fetch_add_explicit(&s_og_cls_calls, 1u, memory_order_relaxed);
         uint32_t kind = fx_z63_opengate_plan_kind();
-        if (((kind == FX_Z63_NRAW_OPENGATE_4K || kind == FX_Z63_NRAW_OPENGATE_6K) ||
-             fx_z63_record_h265_active()) &&
-            in && in0 == p.classify_in0 &&
-            (uint32_t)result >= p.classify_first &&
-            (uint32_t)result <= p.classify_last) {
-            mapped = p.classify_mode;
-            atomic_fetch_add_explicit(&s_og_cls_hits, 1u, memory_order_relaxed);
+        int active = kind == FX_Z63_NRAW_OPENGATE_4K ||
+                     kind == FX_Z63_NRAW_OPENGATE_6K ||
+                     fx_z63_record_h265_active();
+        if (active) {
+            atomic_fetch_add_explicit(&s_og_cls_active, 1u, memory_order_relaxed);
+            atomic_store_explicit(&s_og_cls_act_in0, in0, memory_order_relaxed);
+            atomic_store_explicit(&s_og_cls_act_in4, in4, memory_order_relaxed);
+            atomic_store_explicit(&s_og_cls_act_stock, (uint32_t)result, memory_order_relaxed);
         }
+        if (in && in0 == p.classify_in0) {
+            atomic_fetch_add_explicit(&s_og_cls_type5, 1u, memory_order_relaxed);
+            if (active && (uint32_t)result >= p.classify_first &&
+                (uint32_t)result <= p.classify_last) {
+                mapped = p.classify_mode;
+                atomic_fetch_add_explicit(&s_og_cls_hits, 1u, memory_order_relaxed);
+                atomic_fetch_add_explicit(&s_og_cls5_hits, 1u, memory_order_relaxed);
+            }
+            atomic_store_explicit(&s_og_cls5_in0, in0, memory_order_relaxed);
+            atomic_store_explicit(&s_og_cls5_in4, in4, memory_order_relaxed);
+            atomic_store_explicit(&s_og_cls5_stock, (uint32_t)result, memory_order_relaxed);
+            atomic_store_explicit(&s_og_cls5_out, (uint32_t)mapped, memory_order_relaxed);
+        }
+        if (active)
+            atomic_store_explicit(&s_og_cls_act_out, (uint32_t)mapped, memory_order_relaxed);
     }
     atomic_store_explicit(&s_og_cls_in0, in0, memory_order_relaxed);
     atomic_store_explicit(&s_og_cls_in4, in4, memory_order_relaxed);
