@@ -502,10 +502,21 @@ enum {
     FX_Z63_MENU2_CONTROL_ACTION,        /* each press dispatches an event */
     FX_Z63_MENU2_CONTROL_STATUS,        /* read only; option_count=1, shows options[0] */
     FX_Z63_MENU2_CONTROL_SUBPAGE,       /* enters the plugin's own page */
-    FX_Z63_MENU2_CONTROL_RADIO          /* exclusive radio row on own page: 0=off, 1=selected, 2=failed */
+    FX_Z63_MENU2_CONTROL_RADIO,         /* exclusive radio row on own page: 0=off, 1=selected, 2=failed */
+    FX_Z63_MENU2_CONTROL_LIST           /* dynamic single-select list page populated via LIST_SET */
 };
 enum { FX_Z63_MENU2_REGISTER=0u,FX_Z63_MENU2_UPDATE=1u,FX_Z63_MENU2_UNREGISTER=2u,
-       FX_Z63_MENU2_PLACE_INFO=3u,FX_Z63_MENU2_EVENT=4u };
+       FX_Z63_MENU2_PLACE_INFO=3u,FX_Z63_MENU2_EVENT=4u,
+       FX_Z63_MENU2_LIST_SET=5u,FX_Z63_MENU2_LIST_CLEAR=6u };
+#define FX_Z63_MENU2_LIST_MAX 65u
+#define FX_Z63_MENU2_LIST_LABEL_UTF16 24u
+#define FX_Z63_MENU2_LIST_CHUNK 12u
+#define FX_Z63_MENU2_LIST_NO_SELECTION UINT32_MAX
+/* Chunked upload for a CONTROL_LIST row. total==0 clears and frees the buffer. */
+typedef struct {
+    uint32_t handle,total,offset,count,selected,reserved;
+    uint16_t labels[FX_Z63_MENU2_LIST_CHUNK][FX_Z63_MENU2_LIST_LABEL_UTF16];
+} FxZ63Menu2ListChunk;
 /* All strings are UTF-16LE, NUL terminated, zero padded to the field. */
 typedef struct {
     uint32_t size,version;
@@ -525,11 +536,26 @@ typedef struct { uint32_t handle,event,value,reserved; } FxZ63Menu2Event;
 _Static_assert(sizeof(FxZ63Menu2Row)==488u,"Z63 menu2 row ABI");
 _Static_assert(sizeof(FxZ63Menu2Update)==148u,"Z63 menu2 update ABI");
 _Static_assert(sizeof(FxZ63Menu2Event)==16u,"Z63 menu2 event ABI");
+_Static_assert(sizeof(FxZ63Menu2ListChunk)==600u,"Z63 menu2 list chunk ABI");
 _Static_assert(sizeof(FxZ63Menu2Row)<=FX_SERVICE_BYTES,"Z63 menu2 row fits one exchange");
+_Static_assert(sizeof(FxZ63Menu2ListChunk)<=FX_SERVICE_BYTES,"Z63 menu2 list chunk fits one exchange");
 static inline FxResult fx_sdk_z63_menu2(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
     uint32_t op,const void *data,uint32_t bytes) {
-    if(op>FX_Z63_MENU2_EVENT)return FX_ARGUMENT;
+    if(op>FX_Z63_MENU2_LIST_CLEAR)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_MENU2_VERSION*256u+op,0u,data,bytes);
+}
+static inline FxResult fx_sdk_z63_menu2_list_set(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    const FxZ63Menu2ListChunk *chunk) {
+    if(!chunk || !chunk->handle || chunk->reserved ||
+       chunk->total>FX_Z63_MENU2_LIST_MAX || chunk->count>FX_Z63_MENU2_LIST_CHUNK)
+        return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c,a,binding,FX_Z63_MENU2_LIST_SET,chunk,(uint32_t)sizeof(*chunk));
+}
+static inline FxResult fx_sdk_z63_menu2_list_clear(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
+    uint32_t handle) {
+    const uint32_t request[2]={handle,0u};
+    if(!handle)return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c,a,binding,FX_Z63_MENU2_LIST_CLEAR,request,sizeof(request));
 }
 /* Like v1, every helper only submits (FX_OK = queued). Take the reply on a
  * later invocation with fx_sdk_take, then unwrap it with the matching

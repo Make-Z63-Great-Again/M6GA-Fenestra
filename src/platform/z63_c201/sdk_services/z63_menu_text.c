@@ -9,7 +9,6 @@
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
 #include "z63_menu_declare.h"
-#include "z63_video_color.h"
 
 extern const FxZ63SaveDiag *fx_z63_fenestra_gate_save_diag(void);
 extern void fx_z63_text_original(int32_t, int32_t, const uint16_t **, uint32_t *);
@@ -45,15 +44,6 @@ static uint32_t append_hex32(uint16_t *dst, uint32_t cap, uint32_t pos, uint32_t
         dst[pos++] = (uint16_t)hex[(val >> shift) & 0xfu];
     dst[pos] = 0u;
     return pos;
-}
-
-static int view_copy(FxZ63VideoColorView *view) {
-    if (!view || !z63_svc_video_color_ui_view(view) || view->sequence == 0u) {
-        if (view)
-            fx_memset(view, 0, sizeof(*view));
-        return 0;
-    }
-    return 1;
 }
 
 /* Override the stock tone badge on 0x116/0x117 using the plugin-declared
@@ -108,154 +98,9 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
     FxZ63MenuTextState text_state;
     FxZ63MenuTextState *state = fx_z63_menu_ready_state(&text_state) ? &text_state : 0;
 
-    /* z63.menu v2 rows own the text bank tail; answer them first. */
+    /* z63.menu v2 rows and dynamic lists own the text bank tail. */
     if (z63_menu2_text(language, id, text, bytes))
         return;
-
-    /* Generic dynamic 3D LUT file picker & settings page driven by plugin view. */
-    if (state && ((id >= (int32_t)LUT_ROW_TEXT && id < (int32_t)LUT_TEXT_END) ||
-                  id == (int32_t)LUT_PREV_TEXT || id == (int32_t)LUT_NEXT_TEXT)) {
-        static uint16_t lut_dyn[3u + FX_Z63_LUT3D_SLOTS][72];
-        FxZ63VideoColorView view;
-        int view_ok = view_copy(&view);
-        static const uint16_t lut_title[] = u"3D LUT";
-        static const uint16_t lut_off_txt[2][3] = {{u"关闭"}, {u"關閉"}};
-        static const uint16_t lut_off_sel[2][5] = {{u"✓ 关闭"}, {u"✓ 關閉"}};
-        static const uint16_t lut_row_prefix[] = u"3D LUT: ";
-        static const uint16_t lut_settings_txt[2][10] = {{u"3D LUT 设置"}, {u"3D LUT 設定"}};
-        static const uint16_t lut_settings_title[2][12] = {{u"LUT 强度 / 类型"}, {u"LUT 強度 / 類型"}};
-        static const uint16_t lut_strength_choice[4][2][7] = {
-            {u"✓ 100%", u"100%"}, {u"✓ 75%", u"75%"},
-            {u"✓ 50%", u"50%"}, {u"✓ 25%", u"25%"},
-        };
-        static const uint16_t lut_kind_choice[2][2][11] = {
-            {u"✓ 创意 LUT", u"创意 LUT"},
-            {u"✓ 直通 LUT", u"直通 LUT"},
-        };
-        static const uint16_t lut_mode_choice[4][2][8] = {
-            {u"✓ 关闭", u"关闭"},
-            {u"✓ 仅监看", u"仅监看"},
-            {u"✓ 仅录制", u"仅录制"},
-            {u"✓ 监看+录制", u"监看+录制"},
-        };
-        static const uint16_t lut_err_io[2][10] = {{u"! 读不到文件: "}, {u"! 讀不到檔案: "}};
-        static const uint16_t lut_err_format[2][8] = {{u"! 格式错: "}, {u"! 格式錯: "}};
-        static const uint16_t lut_err_install[2][9] = {{u"! 安装失败: "}, {u"! 安裝失敗: "}};
-        static const uint16_t lut_err_save[2][9] = {{u"! 保存失败: "}, {u"! 儲存失敗: "}};
-        static const uint16_t lut_err_range[2][9] = {{u"! 数值越界: "}, {u"! 數值越界: "}};
-        static const uint16_t lut_err_limit[2][9] = {{u"! 文件过大: "}, {u"! 檔案過大: "}};
-        static const uint16_t lut_err_input[2][10] = {{u"! 文件夹为空: "}, {u"! 資料夾為空: "}};
-        static const uint16_t lut_photo_off[2][2][10] = {
-            {u"✓ 照片联动关", u"照片联动关"}, {u"✓ 照片聯動關", u"照片聯動關"},
-        };
-        static const uint16_t lut_photo_on[2][2][10] = {
-            {u"✓ 照片联动开", u"照片联动开"}, {u"✓ 照片聯動開", u"照片聯動開"},
-        };
-        static const uint32_t lut_strength_values[4] = {
-            FX_Z63_LUT3D_STRENGTH_100, FX_Z63_LUT3D_STRENGTH_75,
-            FX_Z63_LUT3D_STRENGTH_50, FX_Z63_LUT3D_STRENGTH_25,
-        };
-        uint32_t li = language == 9 ? 1u : 0u;
-        if (id == LUT_ROW_TEXT) {
-            uint16_t *row = lut_dyn[0];
-            uint32_t pos = 0u;
-            int lerr = view_ok ? (int32_t)view.lut_error : 0;
-            const uint16_t *prefix = lut_row_prefix;
-            if (lerr == FX_Z63_LUT3D_ERR_IO) prefix = lut_err_io[li];
-            else if (lerr == FX_Z63_LUT3D_ERR_FORMAT) prefix = lut_err_format[li];
-            else if (lerr == FX_Z63_LUT3D_ERR_INSTALL) prefix = lut_err_install[li];
-            else if (lerr == FX_Z63_LUT3D_ERR_SAVE) prefix = lut_err_save[li];
-            else if (lerr == FX_Z63_LUT3D_ERR_RANGE) prefix = lut_err_range[li];
-            else if (lerr == FX_Z63_LUT3D_ERR_LIMIT) prefix = lut_err_limit[li];
-            else if (lerr == FX_Z63_LUT3D_ERR_INPUT) prefix = lut_err_input[li];
-            pos = append_u16(row, 72u, pos, prefix);
-            const char *active_name = view_ok ? view.file_name : "";
-            if (active_name[0]) {
-                for (uint32_t i = 0u; active_name[i] && pos < 71u; ++i)
-                    row[pos++] = (uint16_t)(uint8_t)active_name[i];
-                row[pos] = 0u;
-            } else {
-                (void)append_u16(row, 72u, pos, lut_off_txt[li]);
-            }
-            *text = row;
-        } else if (id == LUT_TITLE_TEXT) {
-            *text = lut_title;
-        } else if (id == LUT_OFF_TEXT) {
-            int selected = view_ok && view.lut_selected;
-            *text = !selected ? lut_off_sel[li] : lut_off_txt[li];
-        } else if (id == LUT_SETTINGS_TEXT) {
-            *text = lut_settings_txt[li];
-        } else if (id == LUT_SETTINGS_TITLE_TEXT) {
-            *text = lut_settings_title[li];
-        } else if (id >= (int32_t)LUT_OPT_TEXT &&
-                   id < (int32_t)LUT_OPT_TEXT + (int32_t)FX_Z63_LUT3D_SLOTS) {
-            uint32_t index = (uint32_t)id - LUT_OPT_TEXT;
-            uint16_t *row = lut_dyn[1u + index];
-            uint32_t pos = 0u;
-            uint32_t fcount = view_ok ? view.lut_file_count : 0u;
-            const char *name = view_ok ? view.slot_names[index] : "";
-            int selected = view_ok && view.lut_selected &&
-                ((fcount > 0u && view.lut_file_idx == view.page_base + index) ||
-                 (fcount == 0u && view.lut_slot == index));
-            if (selected) {
-                row[pos++] = 0x2713u;
-                row[pos++] = 0x20u;
-            }
-            if (name[0]) {
-                for (uint32_t i = 0u; name[i] && pos < 71u; ++i)
-                    row[pos++] = (uint16_t)(uint8_t)name[i];
-            } else if (fcount == 0u) {
-                row[pos++] = 'L'; row[pos++] = 'U'; row[pos++] = 'T';
-                row[pos++] = ' '; row[pos++] = (uint16_t)('1' + index);
-            } else {
-                row[pos++] = '-';
-            }
-            row[pos] = 0u;
-            *text = row;
-        } else if (id == (int32_t)LUT_PREV_TEXT || id == (int32_t)LUT_NEXT_TEXT) {
-            static const uint16_t prev_prefix[2][8] = {{u"上一页 ("}, {u"上一頁 ("}};
-            static const uint16_t next_prefix[2][8] = {{u"下一页 ("}, {u"下一頁 ("}};
-            uint32_t buf_idx = id == (int32_t)LUT_PREV_TEXT
-                ? (1u + FX_Z63_LUT3D_SLOTS) : (2u + FX_Z63_LUT3D_SLOTS);
-            uint16_t *row = lut_dyn[buf_idx];
-            uint32_t pos = append_u16(row, 72u, 0u,
-                                      id == (int32_t)LUT_PREV_TEXT ? prev_prefix[li] : next_prefix[li]);
-            pos = append_u32(row, 72u, pos, (view_ok ? view.lut_page : 0u) + 1u);
-            if (pos + 1u < 72u) row[pos++] = '/';
-            pos = append_u32(row, 72u, pos, view_ok ? view.lut_page_count : 0u);
-            if (pos + 1u < 72u) row[pos++] = ')';
-            row[pos] = 0u;
-            *text = row;
-        } else if (id >= (int32_t)LUT_STRENGTH_OPT_TEXT &&
-                   id < (int32_t)LUT_STRENGTH_OPT_TEXT + 4) {
-            uint32_t index = (uint32_t)id - LUT_STRENGTH_OPT_TEXT;
-            uint32_t cur = view_ok ? view.lut_strength : FX_Z63_LUT3D_STRENGTH_DEFAULT;
-            *text = lut_strength_choice[index][cur == lut_strength_values[index] ? 0u : 1u];
-        } else if (id >= (int32_t)LUT_KIND_OPT_TEXT &&
-                   id < (int32_t)LUT_KIND_OPT_TEXT + (int32_t)FX_Z63_LUT3D_KIND_COUNT) {
-            uint32_t index = (uint32_t)id - LUT_KIND_OPT_TEXT;
-            uint32_t cur_log = view_ok && view.log_type < FX_Z63_LOG_COUNT ? view.log_type : 0u;
-            uint32_t kind = view_ok && (view.lut_kind_mask & (1u << cur_log)) ? 1u : 0u;
-            *text = lut_kind_choice[index][kind == index ? 0u : 1u];
-        } else if (id >= (int32_t)LUT_MODE_OPT_TEXT &&
-                   id < (int32_t)LUT_MODE_OPT_TEXT + (int32_t)FX_Z63_VA_MODE_COUNT) {
-            uint32_t index = (uint32_t)id - LUT_MODE_OPT_TEXT;
-            uint32_t route = view_ok && view.lut_route < FX_Z63_LUT3D_ROUTE_COUNT
-                ? view.lut_route : FX_Z63_LUT3D_ROUTE_DEFAULT;
-            *text = lut_mode_choice[index][route == index ? 0u : 1u];
-        } else if (id == (int32_t)LUT_PHOTO_LOG_TEXT ||
-                   id == (int32_t)LUT_PHOTO_LOG_TEXT + 1) {
-            uint32_t index = (uint32_t)id - LUT_PHOTO_LOG_TEXT;
-            uint32_t enabled = view_ok && view.lut_photo_log <= 1u ? view.lut_photo_log : 0u;
-            *text = (index == 0u ? lut_photo_off[li] : lut_photo_on[li])[enabled == index ? 0u : 1u];
-        } else {
-            *text = back[li];
-        }
-        uint32_t length = 0u;
-        while ((*text)[length]) ++length;
-        *bytes = length * (uint32_t)sizeof(uint16_t);
-        return;
-    }
 
     if (state && ((id >= (int32_t)FENESTRA_TEXT && id < (int32_t)VIDEO_HELP_END) ||
                   id == (int32_t)DEV_MODE_TEXT ||
