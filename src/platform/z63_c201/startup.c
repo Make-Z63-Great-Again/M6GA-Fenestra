@@ -10,6 +10,7 @@
 #include "../../../core/extension_gate/z63_feature_catalog.h"
 #include "boot_timing.h"
 #include "save_diag.h"
+#include "fenestra_z63_sdk.h"
 
 /* Present only in the ProRes-enabled Port build. */
 extern void fx_z63_prores_service(FxZ63PortState *) __attribute__((weak));
@@ -80,13 +81,20 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         extern void z63_menu2_reg_stats(uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
         extern void fx_z63_pc_diag(const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *) __attribute__((weak));
         extern void fx_z63_pc_diag_ex(uint32_t out[9]) __attribute__((weak));
+        extern int z63_svc_video_color_diag(FxZ63VideoColorDiag *, uint32_t *, int32_t *, uint32_t *) __attribute__((weak));
+        extern uint32_t z63_svc_video_color_ui_seq(void) __attribute__((weak));
         static uint64_t s_last_diag_sig, s_last_diag_ms;
+        static uint32_t s_diag_30s_done;
         uint32_t m_ok = 0u, m_fail = 0u, m_last = 0u, m_lfail = 0u, m_use = 0u;
-        uint32_t pv = 0u, fm = 0u, mc = 0u;
+        uint32_t pv = 0u, fm = 0u, mc = 0u, vd_seq = 0u, vd_af = 0u, ui_seq = 0u;
+        int32_t vd_arc = 0;
         uint32_t pex[9] = {0};
         if (z63_menu2_reg_stats) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
         if (fx_z63_pc_diag) fx_z63_pc_diag(state, &pv, &fm, &mc);
         if (fx_z63_pc_diag_ex) fx_z63_pc_diag_ex(pex);
+        if (z63_svc_video_color_diag) (void)z63_svc_video_color_diag(0, &vd_seq, &vd_arc, &vd_af);
+        if (z63_svc_video_color_ui_seq) ui_seq = z63_svc_video_color_ui_seq();
+        uint64_t now = fx_card_boot_clock_ms(0);
         uint64_t sig = (uint64_t)atomic_load_explicit(&state->menu, memory_order_acquire) ^
             ((uint64_t)m_use << 1) ^ ((uint64_t)(m_ok + m_fail) << 7) ^
             ((uint64_t)mc << 17) ^ ((uint64_t)state->precapture.admitted << 29) ^
@@ -96,14 +104,21 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             ((uint64_t)pex[0] << 11) ^ ((uint64_t)pex[1] << 3) ^
             ((uint64_t)pex[5] << 19) ^ ((uint64_t)pex[6] << 27) ^
             ((uint64_t)pex[7] << 33) ^
+            ((uint64_t)ui_seq << 31) ^ ((uint64_t)vd_seq << 43) ^
+            ((uint64_t)vd_af << 51) ^
             ((uint64_t)atomic_load_explicit(&state->nraw.last_bytes, memory_order_relaxed) << 5) ^
             ((uint64_t)atomic_load_explicit(&state->nraw.last_index, memory_order_relaxed) << 41) ^
             ((uint64_t)atomic_load_explicit(&state->h265.applied, memory_order_relaxed) << 49) ^
             ((uint64_t)atomic_load_explicit(&state->h265.last_target_bps, memory_order_relaxed) << 9) ^
             ((uint64_t)atomic_load_explicit(&state->h265_hook.sequence, memory_order_acquire) << 53) ^
             ((uint64_t)atomic_load_explicit(&state->nraw_hook.revision, memory_order_acquire) << 59);
-        if (s_last_diag_sig && sig != s_last_diag_sig) {
-            uint64_t now = fx_card_boot_clock_ms(0);
+        if (!s_diag_30s_done && state->boot_app_ready_ms &&
+            now >= (uint64_t)state->boot_app_ready_ms + 30000u) {
+            s_diag_30s_done = 1u;
+            s_last_diag_sig = sig;
+            s_last_diag_ms = now;
+            atomic_fetch_or_explicit(&state->boot_files_pending, 4u, memory_order_release);
+        } else if (s_last_diag_sig && sig != s_last_diag_sig) {
             if (now >= s_last_diag_ms + 2000u) {
                 s_last_diag_sig = sig;
                 s_last_diag_ms = now;
@@ -111,7 +126,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             }
         } else if (!s_last_diag_sig) {
             s_last_diag_sig = sig;
-            s_last_diag_ms = fx_card_boot_clock_ms(0);
+            s_last_diag_ms = now;
         }
     }
     if (state)

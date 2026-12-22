@@ -21,6 +21,7 @@
 #include "log_interlock.h"
 #include "view_assist_runtime.h"
 #include "sdk_services/z63_video_color.h"
+#include "sdk_services/z63_menu_declare.h"
 #if defined(__aarch64__)
 #include "z63_debug_profile.h"
 #endif
@@ -1204,11 +1205,69 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         }
         pos = diag_append_str(buf, cap, pos, " ids=");
         uint32_t listed = 0u;
-        for (uint32_t si = 0u; si < Z63_MENU2_ROWS && pos + 40u < cap; ++si) {
+        for (uint32_t si = 0u; si < Z63_MENU2_ROWS && pos + 48u < cap; ++si) {
             const FxZ63Menu2Slot *sl = &state->menu2.slots[si];
             if (!sl->in_use) continue;
             if (listed++) pos = diag_append_str(buf, cap, pos, ",");
             pos = diag_append_str(buf, cap, pos, sl->id);
+            pos = diag_append_str(buf, cap, pos, "@");
+            pos = diag_append_u32(buf, cap, pos, sl->place);
+            pos = diag_append_str(buf, cap, pos, "=");
+            pos = diag_append_u32(buf, cap, pos, sl->value);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, sl->visible);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, sl->enabled);
+        }
+        FxZ63Menu2Rej rej[16];
+        uint32_t rn = z63_menu2_rej_copy(rej, 16u);
+        pos = diag_append_str(buf, cap, pos, "\nmenu2_rej n=");
+        pos = diag_append_u32(buf, cap, pos, rn);
+        for (uint32_t ri = 0u; ri < rn && pos + 48u < cap; ++ri) {
+            pos = diag_append_str(buf, cap, pos, " ");
+            pos = diag_append_str(buf, cap, pos, rej[ri].id[0] ? rej[ri].id : "-");
+            pos = diag_append_str(buf, cap, pos, "@");
+            pos = diag_append_u32(buf, cap, pos, rej[ri].place);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_i32(buf, cap, pos, rej[ri].rc);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_str(buf, cap, pos, rej[ri].reason);
+        }
+        {
+            extern int z63_svc_video_color_diag(FxZ63VideoColorDiag *, uint32_t *,
+                                                int32_t *, uint32_t *) __attribute__((weak));
+            extern uint32_t z63_svc_video_color_ui_seq(void) __attribute__((weak));
+            FxZ63VideoColorDiag vd;
+            memset(&vd, 0, sizeof(vd));
+            uint32_t dseq = 0u, afails = 0u;
+            int32_t arc = 0;
+            if (z63_svc_video_color_diag)
+                (void)z63_svc_video_color_diag(&vd, &dseq, &arc, &afails);
+            pos = diag_append_str(buf, cap, pos, "\nvcl_diag step=");
+            pos = diag_append_u32(buf, cap, pos, vd.step);
+            pos = diag_append_str(buf, cap, pos, " svc=");
+            pos = diag_append_str(buf, cap, pos, vd.svc[0] ? vd.svc : "-");
+            pos = diag_append_str(buf, cap, pos, " err=");
+            pos = diag_append_i32(buf, cap, pos, (int32_t)vd.err);
+            pos = diag_append_str(buf, cap, pos, " retry=");
+            pos = diag_append_u32(buf, cap, pos, vd.retry);
+            pos = diag_append_str(buf, cap, pos, " menu=");
+            pos = diag_append_u32(buf, cap, pos, vd.menu_state);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_i32(buf, cap, pos, (int32_t)vd.menu_err);
+            pos = diag_append_str(buf, cap, pos, " fmt=");
+            pos = diag_append_u32(buf, cap, pos, vd.format_type);
+            pos = diag_append_str(buf, cap, pos, " ready=");
+            pos = diag_append_u32(buf, cap, pos, vd.ready);
+            pos = diag_append_str(buf, cap, pos, " att=");
+            pos = diag_append_i32(buf, cap, pos, arc);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, afails);
+            pos = diag_append_str(buf, cap, pos, " seq=");
+            pos = diag_append_u32(buf, cap, pos,
+                                  z63_svc_video_color_ui_seq ? z63_svc_video_color_ui_seq() : 0u);
+            pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, dseq);
         }
         pos = diag_append_str(buf, cap, pos, "\n");
     }
