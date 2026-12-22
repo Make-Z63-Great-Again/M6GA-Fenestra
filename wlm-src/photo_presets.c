@@ -1,6 +1,19 @@
 /* Interactive photo preset choice and explicit stock restore with persistence. */
 #include "fenestra_sdk.h"
 #include "b_interactive.h"
+#include "b_menu2_toggle.h"
+
+static BMenu2Toggle m2;
+static const BMenu2Spec k_m2_spec = {
+    .row_id = "photopre.gate",
+    .gate_id = "photo_presets",
+    .place = FX_Z63_MENU_PLACE_CAT_PHOTO,
+    .order = 20,
+    .title_zh = u"拍照色彩预设",
+    .title_en = u"Photo presets",
+    .help_zh = u"快速切换常用色彩与白平衡",
+    .help_en = u"Quick color and WB presets",
+};
 
 #define PHOTO_BINDING "camera.photo.color"
 #define PHOTO_CONFIG "A:/DCIM/100NCZ63/b_photo.cfg"
@@ -115,6 +128,8 @@ int fenestra_module_entry(const FxModuleServices *base) {
     const uint32_t required = FX_SDK_QUERY | FX_SDK_MENU |
                               FX_SDK_BINDING | FX_SDK_FILES;
     if ((api->capabilities & required) != required) return FX_CAPABILITY;
+
+    if (!client.pending && bm2_step(&m2, api, &k_m2_spec)) return 0;
 
     /* A hidden provider can deny OPEN. Leave the cached request idle until retry. */
     static uint64_t retry_at;

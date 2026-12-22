@@ -1,6 +1,19 @@
 /* Interactive paired-exposure switch with explicit ON/OFF retention/restore. */
 #include "fenestra_sdk.h"
 #include "b_interactive.h"
+#include "b_menu2_toggle.h"
+
+static BMenu2Toggle m2;
+static const BMenu2Spec k_m2_spec = {
+    .row_id = "pairedhd.gate",
+    .gate_id = "paired_hdr",
+    .place = FX_Z63_MENU_PLACE_CAT_PHOTO,
+    .order = 15,
+    .title_zh = u"双曝光 HDR",
+    .title_en = u"Paired HDR",
+    .help_zh = u"交替短长曝光合成视频",
+    .help_en = u"Alternate short/long exposures",
+};
 
 #define PAIRED_BINDING "camera.video.paired_exposure"
 #define PAIRED_CONFIG "A:/DCIM/100NCZ63/b_hdr.cfg"
@@ -85,6 +98,11 @@ int fenestra_module_entry(const FxModuleServices *base) {
                               FX_SDK_BINDING | FX_SDK_FILES;
     if ((api->capabilities & required) != required) return FX_CAPABILITY;
 
+    if (!client.pending && bm2_step(&m2, api, &k_m2_spec)) return 0;
+
+    static uint64_t retry_at;
+    if (api->time_ms < retry_at) return 0;
+
     if (client.pending) {
         FxServiceReply reply;
         int taken = b_take(&client, api, &reply);
@@ -93,6 +111,11 @@ int fenestra_module_entry(const FxModuleServices *base) {
         last_result = reply.result;
 
         if (phase == PH_OPEN_WAIT) {
+            if (reply.result == FX_CAPABILITY && !reply.value[0]) {
+                retry_at = api->time_ms + 5000u;
+                phase = PH_START;
+                return 0;
+            }
             if (reply.result != FX_OK || !reply.value[0]) return reply.result == FX_OK ? 4 : (int)reply.result;
             binding = reply.value[0];
             return submit_status(api, STATUS_BOOT);

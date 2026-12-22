@@ -47,7 +47,9 @@ def build_one(fenestra_sdk: Path, python: str, out_dir: Path, spec: dict) -> dic
             doc = json.loads(manifest.read_text(encoding="utf-8"))
             if spec.get("switch"):
                 doc["switch"] = spec["switch"]
-            (out_dir / manifest.name).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+            if spec.get("menu"):
+                doc["menu"] = spec["menu"]
+            (out_dir / manifest.name).write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         data = json.loads((work / "module.json").read_text(encoding="utf-8"))
     return {
         "id": spec["id"],
@@ -69,10 +71,32 @@ def main() -> int:
     sdk = args.fenestra_sdk.resolve(strict=True)
     out_dir = args.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
+    meta_map = {
+        "false_color": {
+            "switch": {"id": "false_color", "name_zh": "伪色监看", "description": "按亮度显示伪色辅助测光", "default": False, "group": "video"},
+            "menu": {"id": "falsecol.gate", "place": "cat_video", "order": 10, "title_zh": "伪色监看", "title_en": "False color", "help_zh": "按亮度显示伪色辅助测光", "help_en": "Colorize luminance for exposure"},
+        },
+        "paired_hdr": {
+            "switch": {"id": "paired_hdr", "name_zh": "双曝光 HDR", "description": "交替短长曝光合成视频", "default": False, "group": "photo"},
+            "menu": {"id": "pairedhd.gate", "place": "cat_photo", "order": 15, "title_zh": "双曝光 HDR", "title_en": "Paired HDR", "help_zh": "交替短长曝光合成视频", "help_en": "Alternate short/long exposures"},
+        },
+        "photo_presets": {
+            "switch": {"id": "photo_presets", "name_zh": "拍照色彩预设", "description": "快速切换常用色彩与白平衡", "default": False, "group": "photo"},
+            "menu": {"id": "photopre.gate", "place": "cat_photo", "order": 20, "title_zh": "拍照色彩预设", "title_en": "Photo presets", "help_zh": "快速切换常用色彩与白平衡", "help_en": "Quick color and WB presets"},
+        },
+        "raw_quality": {
+            "switch": {"id": "raw_quality", "name_zh": "RAW 画质档位", "description": "调节照片 RAW 压缩画质", "default": False, "group": "photo"},
+            "menu": {"id": "rawquali.gate", "place": "cat_photo", "order": 25, "title_zh": "RAW 画质档位", "title_en": "RAW quality", "help_zh": "调节照片 RAW 压缩画质", "help_en": "Adjust RAW compression quality"},
+        },
+        "video_color_lut": {
+            "switch": {"id": "video_color_lut", "name_zh": "Log 与 3D LUT", "description": "视频 Log 曲线与 LUT 监看", "default": False, "group": "video"},
+        },
+    }
     specs = [{
         "id": pid, "source": HERE / f"{pid}.c", "required": "0x370000",
         "includes": (HERE,),
-        "switch": {"id": pid, "name_zh": pid, "description": "Extensions feature", "default": False, "group": "general"},
+        "switch": meta_map[pid]["switch"],
+        "menu": meta_map[pid].get("menu"),
     } for pid in BCLASS]
     specs += [
         {

@@ -1,6 +1,19 @@
 /* Interactive false-color page: Auto-refresh switch, Refresh action, IRE readback. */
 #include "fenestra_sdk.h"
 #include "b_interactive.h"
+#include "b_menu2_toggle.h"
+
+static BMenu2Toggle m2;
+static const BMenu2Spec k_m2_spec = {
+    .row_id = "falsecol.gate",
+    .gate_id = "false_color",
+    .place = FX_Z63_MENU_PLACE_CAT_VIDEO,
+    .order = 10,
+    .title_zh = u"伪色监看",
+    .title_en = u"False color",
+    .help_zh = u"按亮度显示伪色辅助测光",
+    .help_en = u"Colorize luminance for exposure",
+};
 
 #define PREVIEW_BINDING "camera.video.preview_frame"
 #define PREVIEW_STATUS 0u
@@ -74,6 +87,8 @@ int fenestra_module_entry(const FxModuleServices *base) {
     if (checked) return checked;
     const uint32_t required = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
     if ((api->capabilities & required) != required) return FX_CAPABILITY;
+
+    if (!client.pending && bm2_step(&m2, api, &k_m2_spec)) return 0;
 
     /* A hidden provider can deny OPEN. Leave the cached request idle until retry. */
     static uint64_t retry_at;

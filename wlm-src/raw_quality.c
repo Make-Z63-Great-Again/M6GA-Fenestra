@@ -1,6 +1,19 @@
 /* Interactive RAW-quality choice with explicit apply and reboot restore. */
 #include "fenestra_sdk.h"
 #include "b_interactive.h"
+#include "b_menu2_toggle.h"
+
+static BMenu2Toggle m2;
+static const BMenu2Spec k_m2_spec = {
+    .row_id = "rawquali.gate",
+    .gate_id = "raw_quality",
+    .place = FX_Z63_MENU_PLACE_CAT_PHOTO,
+    .order = 25,
+    .title_zh = u"RAW 画质档位",
+    .title_en = u"RAW quality",
+    .help_zh = u"调节照片 RAW 压缩画质",
+    .help_en = u"Adjust RAW compression quality",
+};
 
 #define RAWQ_BINDING "camera.photo.raw_quality"
 #define RAWQ_CONFIG "A:/DCIM/100NCZ63/b_rawq.cfg"
@@ -97,6 +110,8 @@ int fenestra_module_entry(const FxModuleServices *base) {
     const uint32_t required = FX_SDK_QUERY | FX_SDK_MENU |
                               FX_SDK_BINDING | FX_SDK_FILES;
     if ((api->capabilities & required) != required) return FX_CAPABILITY;
+
+    if (!client.pending && bm2_step(&m2, api, &k_m2_spec)) return 0;
 
     /* A hidden provider can deny OPEN. Leave the cached request idle until retry. */
     static uint64_t retry_at;
