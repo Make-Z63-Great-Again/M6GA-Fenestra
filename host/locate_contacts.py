@@ -123,6 +123,7 @@ def cross_check(matcher: Matcher) -> list[dict]:
 def locate(reference: bytes, target: bytes, contacts: list[dict]) -> dict:
     matcher = Matcher(Image(reference), Image(target))
     group(contacts)
+    matcher.follow(sorted({row['address'] for row in contacts}))
     cache = {}
     for row in contacts:
         key = row['address'], row['bytes'] if row['kind'] == 'window' else 0

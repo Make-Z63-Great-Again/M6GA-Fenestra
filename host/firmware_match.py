@@ -371,7 +371,8 @@ class Matcher:
         self.refused = set()
         self._graph = None
         self._like = {}
-        self._linked = None
+        self._linked = self._places = None
+        self._seeds = []
         self._by_hash(0, MIN_STRICT, 'signature')
         self._by_hash(1, MIN_LOOSE, 'signature-loose')
         self._grow()
@@ -713,7 +714,8 @@ class Matcher:
             known, order = self._references()
             self._linked = links = defaultdict(Counter)
             ours, theirs = self.source, self.target
-            queue, seen = [], set()
+            queue, seen = list(self._seeds), set()
+            cells = set()                       # walks can overlap: one pointer, one vote
             for address in order:
                 best, number, rival = self._voted(address)
                 if rival * 4 <= number:
@@ -735,31 +737,49 @@ class Matcher:
                     if x == y and not self._is_data(ours, x):
                         continue
                     if self._is_data(ours, x) and self._is_data(theirs, y):
-                        links[x][y] += 1
-                        queue.append((x, y))
+                        if (at + step, to + step) not in cells:
+                            cells.add((at + step, to + step))
+                            links[x][y] += 1
+                            queue.append((x, y))
                     elif not (ours.base <= x < ours.code_end and theirs.base <= y < theirs.code_end):
                         strange += 1
                         if strange * 6 > step // 8 + 6:
                             break
         return self._linked
 
+    def follow(self, addresses) -> None:
+        """Also follow the pointers inside data places that are already resolved.
+
+        A menu descriptor, for example, is found by its contents while nothing in
+        matched code refers to it; its rows and handlers hang on its pointers.
+        """
+        for address in addresses:
+            if not self.source.base <= address < self.source.code_end:
+                row = self.data_address(address)
+                if row['status'] in ('found', 'likely'):
+                    self._seeds.append((address, row['address']))
+        self._linked = self._places = None
+
     @staticmethod
     def _is_data(image, value):
         return image.code_end <= value < image.base + len(image.data) or 0xa00000000 <= value < 0xa07000000
 
     def _shift_near(self, address, reach=0x10000):
-        """Common shift of the nearest resolved references on both sides."""
-        order = self._references()[1]
+        """Shifts of the nearest resolved places on both sides: (shift, distance)."""
+        if self._places is None:
+            places = {}
+            for table in (self._walk_tables(), self._references()[0]):
+                for ours, count in table.items():
+                    (best, number), *rest = count.most_common(2)
+                    if not rest or rest[0][1] * 4 <= number:
+                        places[ours] = best
+            self._places = places, sorted(places)
+        places, order = self._places
         at = bisect_left(order, address)
         sides = []
-        for places in (range(at - 1, -1, -1), range(at, len(order))):
-            for i in places:
-                if abs(order[i] - address) > reach:
-                    break
-                best, number, rival = self._voted(order[i])
-                if rival * 4 <= number:
-                    sides.append((best - order[i], abs(order[i] - address)))
-                    break
+        for i in (at - 1, at):
+            if 0 <= i < len(order) and abs(order[i] - address) <= reach:
+                sides.append((places[order[i]] - order[i], abs(order[i] - address)))
         return sides
 
     def data_address(self, address: int, size: int = 0) -> dict:

@@ -1,4 +1,5 @@
 """Carrying addresses between images, on synthetic code only (no firmware)."""
+from hashlib import sha256
 from pathlib import Path
 import random
 import struct
@@ -6,11 +7,12 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'host'))
+sys.path[:0] = [str(ROOT / 'host'), str(ROOT / 'tools')]
 
 from firmware_match import BASE, RET, Image, Matcher, align, branch_target, normalise
 from locate_contacts import feature, group, summary
 from port_contacts import code_constants, parse_port_source
+from retarget_experiment import Retarget
 
 GAP = 0x50000
 DATA = 0x100000                 # file offset of the data block
@@ -118,6 +120,22 @@ class CarryTests(unittest.TestCase):
         self.assertEqual(row['address'], new[1]['f7'])
         self.assertEqual(row['constants_changed'], 1)
 
+    def test_descriptor_without_references_is_followed(self):
+        """A descriptor that only its contents identify leads to its two tables."""
+        functions, tables = program()
+        rng = random.Random(9)
+        lists = [('rows', [2] * 12), ('events', [2] * 12)]              # nothing to recognise
+        head = [rng.getrandbits(40) | 1 << 50 for _ in range(6)]
+        old = make(functions, [*tables, *lists, ('descriptor', [*head, 'rows', 'events', *head])])
+        new = make(functions, [*tables, ('added', [7] * 9), *lists,
+                               ('descriptor', [*head, 'rows', 'events', *head])], pad=0x40)
+        matcher = self.match(old, new)
+        self.assertNotEqual(matcher.carry(old[1]['rows'])['status'], 'found')
+        matcher.follow([old[1]['descriptor']])
+        for name in ('rows', 'events'):
+            row = matcher.carry(old[1][name])
+            self.assertEqual((row['status'], row['address']), ('likely', new[1][name]), name)
+
     def test_twins_and_removed_code_are_not_guessed(self):
         functions, tables = program()
         twin = body(random.Random(3), 20)
@@ -150,6 +168,38 @@ class CarryTests(unittest.TestCase):
                 self.assertTrue(row['other_compiler'])
                 good += 1
         self.assertGreater(good, len(functions) * 0.9)
+
+
+class RetargetTests(unittest.TestCase):
+    """Text rules of tools/retarget_experiment.py."""
+
+    def setUp(self):
+        functions, tables = program()
+        self.old, self.new = make(functions, tables), make(functions, tables, pad=0x40)
+        self.work = Retarget(self.old[0], self.new[0])
+
+    def test_address_word_digest_and_pair(self):
+        a, b = self.old[1]['f9'], self.new[1]['f9']
+        size = 24
+
+        def digest(image, at):
+            return sha256(image[at - BASE:at - BASE + size]).hexdigest()
+
+        def word(image, at):
+            return struct.unpack_from('<I', image, at - BASE)[0]
+        source = '("x", {0:#x}, {1:#x}, "{2}"),\n({0:#x}, 0x{3:08x})\nmovz x9, #{4:#x}\n    movk x9, #{5:#x}, lsl #16\n'
+        text = source.format(a, size, digest(self.old[0], a), word(self.old[0], a), a & 0xffff, a >> 16)
+        want = source.format(b, size, digest(self.new[0], b), word(self.new[0], b), b & 0xffff, b >> 16)
+        self.assertEqual(self.work.text('x.py', text, None), want)
+        self.assertEqual(self.work.stale, [])
+
+    def test_unknown_digest_is_reported_and_ids_need_a_rule(self):
+        text = 'id = 0x3109; size = 0x3000; hash = "' + '5' * 64 + '"'
+        self.assertEqual(self.work.text('menu.c', text, None), text)
+        self.assertEqual(len(self.work.stale), 1)
+        rule = (0x2988, 0x5000, -2, r'^menu')
+        self.assertEqual(self.work.text('menu.c', text, rule), text.replace('0x3109', '0x3107'))
+        self.assertEqual(self.work.text('other.c', text, rule), text)
 
 
 class PartTests(unittest.TestCase):
