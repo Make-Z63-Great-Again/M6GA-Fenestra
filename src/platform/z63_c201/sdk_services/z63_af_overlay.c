@@ -128,3 +128,19 @@ uint32_t fx_z63_af_overlay_gate_context(uint32_t mode,void *out) {
 }
 typedef struct { uint32_t (*gate_context)(uint32_t,void *); } FxZ63AfHookTable;
 const FxZ63AfHookTable fx_z63_af_overlay_hooks={fx_z63_af_overlay_gate_context};
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+static int af_overlay_gate_ctrl(FxZ63PortState *p, uint32_t op)
+{
+    (void)op;
+    fx_z63_af_overlay_port_reset(p);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(af_subject_overlay, {
+    .id_code = Z63_FEATURE_AF_SUBJECT_OVERLAY,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK,
+    .control = af_overlay_gate_ctrl,
+});

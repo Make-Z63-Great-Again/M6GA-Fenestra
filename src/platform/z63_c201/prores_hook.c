@@ -745,3 +745,33 @@ uint64_t fx_z63_prores_row_bps(const volatile uint64_t *row, uint64_t stock_bps)
     }
     return bps;
 }
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int prores_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_ARM) {
+#if FX_Z63_PRO_RES_WRITER
+        fx_z63_prores_writer_probe(port);
+#else
+        (void)port;
+#endif
+        return 0;
+    }
+    fx_z63_prores_master_off(port);
+    if (op == Z63_GATE_OP_RESET) {
+        port->prores_grade = 0u;
+        port->prores_captured = 0u;
+        port->prores_pending = 0u;
+        atomic_store_explicit(&port->prores_deferred, 0u, memory_order_release);
+        fx_z63_prores_hook_reset(port);
+    }
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(prores_ctrl, {
+    .id_code = Z63_FEATURE_PRO_RES_CTRL,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
+    .control = prores_gate_ctrl,
+});

@@ -254,7 +254,7 @@ SECTIONS {{
   . = 0x0;
   .blob : {{ KEEP(*(.fx_card_header)) }}
   .text : {{ *(.text*) }}
-  .rodata : {{ *(.rodata*) *(.data.rel.ro*) *(.got*) }}
+  .rodata : {{ *(.rodata*) . = ALIGN(8); __z63_gate_ops_start = .; KEEP(*(.data.rel.ro.z63_gate_ops*)) __z63_gate_ops_end = .; *(.data.rel.ro*) *(.got*) }}
   {tail_rx}
   . = ALIGN(4096);
   __fx_pie_rx_end = .;

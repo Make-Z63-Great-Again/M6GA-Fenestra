@@ -193,3 +193,19 @@ typedef struct {
     uint64_t (*play)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 } FxZ63WavHookTable;
 const FxZ63WavHookTable fx_z63_wav_shutter_hooks={fx_z63_wav_shutter_play};
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+static int wav_shutter_gate_ctrl(FxZ63PortState *p, uint32_t op)
+{
+    (void)op;
+    fx_z63_wav_shutter_port_reset(p);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(wav_shutter, {
+    .id_code = Z63_FEATURE_WAV_SHUTTER,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK,
+    .control = wav_shutter_gate_ctrl,
+});

@@ -542,3 +542,42 @@ FxResult z63_svc_font_call(FxZ63PortState *port,
     default: return FX_ARGUMENT;
     }
 }
+
+#include "z63_gate_ops.h"
+
+extern int fx_z63_assets_font_boot(FxZ63PortState *) __attribute__((weak));
+extern int fx_z63_assets_font_restore(FxZ63PortState *) __attribute__((weak));
+
+static int font_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_ARM) {
+        if (!fx_z63_assets_font_boot)
+            return -1;
+        int rc = fx_z63_assets_font_boot(port);
+        port->fenestra_adapter.font_last_result = rc;
+        if (rc < 0)
+            return -1;
+        port->fenestra_adapter.font_armed = 1u;
+        return 0;
+    }
+    if (op == Z63_GATE_OP_ROLLBACK) {
+        if (!fx_z63_assets_font_restore)
+            return 0;
+        int rc = fx_z63_assets_font_restore(port);
+        port->fenestra_adapter.font_last_result = rc;
+        if (rc != Z63_FONT_OK && rc != Z63_FONT_ERR_NOT_ACTIVE)
+            return -1;
+        port->fenestra_adapter.font_armed = 0u;
+        return 0;
+    }
+    if (op == Z63_GATE_OP_IS_ENABLED)
+        return port && port->fenestra_adapter.font_armed != 0;
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(zh_font, {
+    .id_code = Z63_FEATURE_ZH_FONT,
+    .flags = Z63_GATE_FF_DEFER_FONT | Z63_GATE_FF_USER_OFF_STICKY,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_IS_ENABLED,
+    .control = font_gate_ctrl,
+});

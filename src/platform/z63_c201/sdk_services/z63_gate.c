@@ -1,8 +1,10 @@
+#define Z63_GATE_OPS_IMPL 1
 #include "z63_gate.h"
 #include "z63_af_overlay.h"
 #include "../fenestra_gate.h"
 #include "fenestra_memory.h"
 #include "fenestra_z63_sdk.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
 
 #include <stdatomic.h>
 #include <stddef.h>
@@ -255,3 +257,137 @@ int z63_svc_gate_restore_factory(FxZ63PortState *port)
 {
     return fx_z63_fenestra_gate_restore_factory(port);
 }
+
+#if defined(__aarch64__) && defined(FX_Z63_EMBEDDED)
+extern const z63_gate_feature_ops_t __z63_gate_ops_start[];
+extern const z63_gate_feature_ops_t __z63_gate_ops_end[];
+
+int z63_gate_feature_register(const z63_gate_feature_ops_t *ops)
+{
+    (void)ops;
+    return Z63_GATE_ERR_STATE;
+}
+
+void z63_gate_feature_clear_dynamic(void)
+{
+}
+
+uint32_t z63_gate_feature_count(void)
+{
+    return (uint32_t)(__z63_gate_ops_end - __z63_gate_ops_start);
+}
+
+const z63_gate_feature_ops_t *z63_gate_feature_at(uint32_t index)
+{
+    if (index >= z63_gate_feature_count())
+        return 0;
+    return &__z63_gate_ops_start[index];
+}
+
+const z63_gate_feature_ops_t *z63_gate_feature_lookup(uint32_t id_code)
+{
+    for (const z63_gate_feature_ops_t *p = __z63_gate_ops_start;
+         p < __z63_gate_ops_end; ++p) {
+        if (p->id_code == id_code)
+            return p;
+    }
+    return 0;
+}
+#else
+enum { Z63_GATE_OPS_CAP = 64u };
+static const z63_gate_feature_ops_t *s_gate_ops[Z63_GATE_OPS_CAP];
+static uint32_t s_gate_ops_count;
+
+int z63_gate_feature_register(const z63_gate_feature_ops_t *ops)
+{
+    if (!ops || !ops->id_code)
+        return Z63_GATE_ERR_INVALID;
+    for (uint32_t i = 0u; i < s_gate_ops_count; ++i) {
+        if (s_gate_ops[i] && s_gate_ops[i]->id_code == ops->id_code) {
+            s_gate_ops[i] = ops;
+            return Z63_GATE_OK;
+        }
+    }
+    if (s_gate_ops_count >= Z63_GATE_OPS_CAP)
+        return Z63_GATE_ERR_FULL;
+    s_gate_ops[s_gate_ops_count++] = ops;
+    return Z63_GATE_OK;
+}
+
+void z63_gate_feature_clear_dynamic(void)
+{
+    s_gate_ops_count = 0u;
+}
+
+uint32_t z63_gate_feature_count(void)
+{
+    return s_gate_ops_count;
+}
+
+const z63_gate_feature_ops_t *z63_gate_feature_at(uint32_t index)
+{
+    return index < s_gate_ops_count ? s_gate_ops[index] : 0;
+}
+
+const z63_gate_feature_ops_t *z63_gate_feature_lookup(uint32_t id_code)
+{
+    for (uint32_t i = 0u; i < s_gate_ops_count; ++i) {
+        if (s_gate_ops[i] && s_gate_ops[i]->id_code == id_code)
+            return s_gate_ops[i];
+    }
+    return 0;
+}
+#endif
+
+int z63_gate_feature_is_enabled(const FxZ63PortState *port, uint32_t id_code)
+{
+    if (!port)
+        return 0;
+    const z63_gate_feature_ops_t *ops = z63_gate_feature_lookup(id_code);
+    if (ops && ops->control && (ops->ops_mask & Z63_GATE_HAS_IS_ENABLED) != 0u)
+        return ops->control((FxZ63PortState *)(uintptr_t)port,
+                            Z63_GATE_OP_IS_ENABLED);
+    return fx_z63_fenestra_gate_feature_enabled(port, id_code);
+}
+
+/* Debug bridge descriptors live here via weak symbols so debug_bridge.c
+ * remains untouched by gate refactors. */
+extern void fx_z63_debug_revoke(FxZ63PortState *) __attribute__((weak));
+extern int fx_z63_debug_arm(FxZ63PortState *) __attribute__((weak));
+extern int fx_z63_debug_write_arm(FxZ63PortState *, int) __attribute__((weak));
+
+static int debug_bridge_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_ARM) {
+        if (fx_z63_debug_arm && !fx_z63_debug_arm(port))
+            return -1;
+    } else if (op == Z63_GATE_OP_ROLLBACK) {
+        if (fx_z63_debug_revoke)
+            fx_z63_debug_revoke(port);
+    }
+    return 0;
+}
+
+static int card_write_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_ARM) {
+        if (fx_z63_debug_write_arm && !fx_z63_debug_write_arm(port, 1))
+            return -1;
+    } else if (op == Z63_GATE_OP_ROLLBACK) {
+        if (fx_z63_debug_write_arm)
+            (void)fx_z63_debug_write_arm(port, 0);
+    }
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(debug_bridge, {
+    .id_code = Z63_FEATURE_DEBUG_BRIDGE,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK,
+    .control = debug_bridge_gate_ctrl,
+});
+
+Z63_GATE_REGISTER_FEATURE(card_write, {
+    .id_code = Z63_FEATURE_CARD_WRITE,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK,
+    .control = card_write_gate_ctrl,
+});

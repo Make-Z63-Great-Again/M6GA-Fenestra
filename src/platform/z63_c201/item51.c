@@ -553,3 +553,33 @@ uint32_t fx_z63_item51_af_overlay(const FxZ63PortState *port) {
     uint32_t value = atomic_load_explicit(&port->item51.af_overlay, memory_order_acquire);
     return value <= 1u ? value : 0u;
 }
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int thermal_stop_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_item51_reset_thermal_policy(port);
+    return 0;
+}
+
+static int opengate_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_item51_clear_opengate(port);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(thermal_stop, {
+    .id_code = Z63_FEATURE_THERMAL_STOP,
+    .ops_mask = Z63_GATE_HAS_RESET,
+    .control = thermal_stop_gate_ctrl,
+});
+
+Z63_GATE_REGISTER_FEATURE(nraw_opengate, {
+    .id_code = Z63_FEATURE_NRAW_OPENGATE,
+    .flags = Z63_GATE_FF_BUSY_BLOCK_SET,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK,
+    .control = opengate_gate_ctrl,
+});

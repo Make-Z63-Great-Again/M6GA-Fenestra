@@ -394,3 +394,19 @@ uint32_t fx_z63_photo_lenr_should_run(uint32_t stock_on, uint32_t exposure_units
         &port->photo_enhance.dark_current_stock, memory_order_acquire);
     return floor && exposure_units >= floor ? 1u : 0u;
 }
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+static int photo_enhance_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_photo_enhance_reset(port);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(photo_enhance, {
+    .id_code = Z63_FEATURE_PHOTO_ENHANCE,
+    .ops_mask = Z63_GATE_HAS_RESET,
+    .control = photo_enhance_gate_ctrl,
+});

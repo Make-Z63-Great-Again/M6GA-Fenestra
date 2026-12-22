@@ -130,3 +130,20 @@ void fx_z63_dehaze_reset(void)
     atomic_store_explicit(&s_toggle_pending,0u,memory_order_release);
     clear_report();
 }
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+static int dehaze_gate_ctrl(struct FxZ63PortState *port, uint32_t op)
+{
+    (void)port;
+    (void)op;
+    fx_z63_dehaze_reset();
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(dehaze, {
+    .id_code = Z63_FEATURE_DEHAZE,
+    .ops_mask = Z63_GATE_HAS_RESET,
+    .control = dehaze_gate_ctrl,
+});

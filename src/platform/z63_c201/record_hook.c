@@ -1105,3 +1105,27 @@ uint64_t fx_z63_record_nctg(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
         rec_st32(record + UINT32_C(0xc4), policy.nctg_out);
     return result;
 }
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int paired_hdr_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    if (op == Z63_GATE_OP_ROLLBACK) {
+        if (atomic_load_explicit(&port->record.phase, memory_order_acquire) == FX_Z63_RECORD_ARMED)
+            atomic_store_explicit(&port->record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
+        atomic_store_explicit(&port->record.bound, 0u, memory_order_release);
+    } else if (op == Z63_GATE_OP_RESET) {
+        port->record.cfg_lo = 0u;
+        port->record.cfg_hi = 0u;
+    } else if (op == Z63_GATE_OP_IS_ENABLED) {
+        return port && atomic_load_explicit(&port->record.bound, memory_order_acquire) != 0u;
+    }
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(paired_hdr, {
+    .id_code = Z63_FEATURE_PAIRED_HDR,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET | Z63_GATE_HAS_IS_ENABLED,
+    .control = paired_hdr_gate_ctrl,
+});

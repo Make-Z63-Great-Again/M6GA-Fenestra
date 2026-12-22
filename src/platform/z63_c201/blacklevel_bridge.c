@@ -423,3 +423,20 @@ FxResult fx_z63_blacklevel_resource(uint32_t op, FxPlatformOwner *owner,
     bridge_give();
     return result;
 }
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int blacklevel_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
+    fx_z63_blacklevel_clear_policy();
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(blacklevel, {
+    .id_code = Z63_FEATURE_BLACKLEVEL,
+    .ops_mask = Z63_GATE_HAS_RESET,
+    .control = blacklevel_gate_ctrl,
+});

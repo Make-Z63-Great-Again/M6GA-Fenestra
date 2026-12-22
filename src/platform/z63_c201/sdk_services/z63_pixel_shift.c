@@ -730,3 +730,19 @@ const FxZ63PixelShiftFileOps *fx_z63_pixel_shift_card_ops(void)
     return 0;
 }
 #endif
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+static int pixel_shift_gate_ctrl(struct FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_pixel_shift_hook_reset(port);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(pixel_shift_merge, {
+    .id_code = Z63_FEATURE_PIXEL_SHIFT,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
+    .control = pixel_shift_gate_ctrl,
+});

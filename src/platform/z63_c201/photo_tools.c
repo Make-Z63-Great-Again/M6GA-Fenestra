@@ -1010,3 +1010,19 @@ uint32_t fx_z63_photo_tools_crop_422(uint32_t area, const uint8_t *src,
     return roi.h;
 }
 #endif
+
+#include "sdk_services/z63_gate_ops.h"
+#include "../../../core/extension_gate/z63_feature_catalog.h"
+
+static int photo_tools_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    fx_z63_photo_tools_arm(port);
+    return 0;
+}
+
+Z63_GATE_REGISTER_FEATURE(photo_tools, {
+    .id_code = Z63_FEATURE_PHOTO_TOOLS,
+    .ops_mask = Z63_GATE_HAS_ARM | Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
+    .control = photo_tools_gate_ctrl,
+});

@@ -482,3 +482,18 @@ FxResult z63_svc_ai_call(FxZ63PortState *port, uint64_t token,
     }
     return FX_ARGUMENT;
 }
+
+#include "z63_gate_ops.h"
+#include "../../../../core/extension_gate/z63_feature_catalog.h"
+
+static int ai_gate_ctrl(FxZ63PortState *port, uint32_t op)
+{
+    (void)op;
+    return fx_z63_ai_rollback(port);
+}
+
+Z63_GATE_REGISTER_FEATURE(ai_model_switch, {
+    .id_code = Z63_FEATURE_AI_MODEL_SWITCH,
+    .ops_mask = Z63_GATE_HAS_ROLLBACK,
+    .control = ai_gate_ctrl,
+});
