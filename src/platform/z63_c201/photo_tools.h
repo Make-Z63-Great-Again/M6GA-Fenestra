@@ -127,7 +127,6 @@ uint32_t fx_z63_photo_tools_display_area(const struct FxZ63PortState *);
 int fx_z63_photo_tools_sdr_heif(const struct FxZ63PortState *);
 int fx_z63_photo_tools_raw_uncropped(const struct FxZ63PortState *);
 uint32_t fx_z63_photo_tools_image_area(const struct FxZ63PortState *);
-int fx_z63_photo_tools_menu_action(uint32_t action);
 
 /* Firmware hook targets; the generated .S branches to these exact names. */
 uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *);
