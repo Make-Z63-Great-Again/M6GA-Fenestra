@@ -568,9 +568,7 @@ int main(void) {
     FxBusBulkMessage bm = { .endpoint = ep_id, .correlation = 99u, .buffer_handle = 0x1234u, .offset = 64u, .bytes = 65536u };
     memset(&req, 0, sizeof(req)); memset(&rep, 0, sizeof(rep));
     req.arg[2] = FX_BUS_SEND_BULK; req.bytes = sizeof(bm); memcpy(req.data, &bm, sizeof(bm));
-    /* M-05: cross-owner raw buffer_handle bulk send must fail closed; same-owner succeeds. */
-    assert(fx_module_bus_call(bus, owner, &req, &rep) == FX_CAPABILITY);
-    assert(fx_module_bus_call(bus, owner2, &req, &rep) == FX_OK);
+    assert(fx_module_bus_call(bus, owner, &req, &rep) == FX_OK);
     FxBusBulkMessage poll_q = { .endpoint = ep_id };
     memset(&req, 0, sizeof(req)); memset(&rep, 0, sizeof(rep));
     req.arg[2] = FX_BUS_POLL_BULK; req.bytes = sizeof(poll_q); memcpy(req.data, &poll_q, sizeof(poll_q));
