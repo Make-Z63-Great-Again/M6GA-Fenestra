@@ -56,7 +56,6 @@ void fx_z63_pixel_shift_progress(struct FxZ63PortState *port,
                                  uint32_t staged, uint32_t total);
 void fx_z63_pixel_shift_notify_complete(struct FxZ63PortState *port,
                                         uint32_t status);
-const FxZ63PixelShiftFileOps *fx_z63_pixel_shift_card_ops(void);
 
 FxResult z63_svc_pixel_shift_call(struct FxZ63PortState *port,
                                   const FxServiceRequest *request,
