@@ -39,6 +39,10 @@ static uint32_t s_tone_applied;
 static uint8_t s_va_records[2][FX_Z63_VIDEO_COLOR_VA_BYTES];
 static _Atomic uint32_t s_va_active = VA_NONE;
 static _Atomic uint32_t s_va_generation = 1u;
+static _Atomic uint32_t s_va_commits;
+static _Atomic uint32_t s_no_va_commits;
+static _Atomic uint32_t s_va_last_row0[3];
+static _Atomic uint32_t s_va_last_en;
 
 /* camera.video.photo_log published cache, double-buffered. */
 static FxZ63PhotoLogCache s_photo_slots[2];
@@ -375,9 +379,20 @@ static FxResult color_commit(FxZ63PortState *port, const FxServiceRequest *q,
         uint32_t target = old_va_active <= 1u ? (old_va_active ^ 1u) : 0u;
         memcpy(s_va_records[target], s_va.record,
                FX_Z63_VIDEO_COLOR_VA_BYTES);
+        atomic_store_explicit(&s_va_last_en,
+            ((uint32_t)s_va.record[0] << 8) | (uint32_t)s_va.record[1],
+            memory_order_release);
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            int16_t v = (int16_t)((uint16_t)s_va.record[2u + 2u * c] |
+                                  ((uint16_t)s_va.record[3u + 2u * c] << 8));
+            atomic_store_explicit(&s_va_last_row0[c], (uint32_t)(int32_t)v,
+                                  memory_order_release);
+        }
+        atomic_fetch_add_explicit(&s_va_commits, 1u, memory_order_release);
         atomic_store_explicit(&s_va_active, target, memory_order_release);
         atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
     } else {
+        atomic_fetch_add_explicit(&s_no_va_commits, 1u, memory_order_release);
         atomic_store_explicit(&s_va_active, VA_NONE, memory_order_release);
         atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
     }
@@ -965,6 +980,11 @@ void z63_svc_video_color_reset(void)
     memset(s_va_records, 0, sizeof(s_va_records));
     atomic_store_explicit(&s_va_active, VA_NONE, memory_order_release);
     atomic_store_explicit(&s_va_generation, 1u, memory_order_release);
+    atomic_store_explicit(&s_va_commits, 0u, memory_order_release);
+    atomic_store_explicit(&s_no_va_commits, 0u, memory_order_release);
+    atomic_store_explicit(&s_va_last_en, 0u, memory_order_release);
+    for (uint32_t c = 0u; c < 3u; ++c)
+        atomic_store_explicit(&s_va_last_row0[c], 0u, memory_order_release);
     memset(s_photo_slots, 0, sizeof(s_photo_slots));
     atomic_store_explicit(&s_photo_active, VA_NONE, memory_order_release);
     atomic_store_explicit(&s_photo_generation, 1u, memory_order_release);
@@ -998,6 +1018,24 @@ const uint8_t *z63_svc_video_color_view_assist_record(uint32_t *bytes,
                                            memory_order_acquire);
     uint32_t active = atomic_load_explicit(&s_va_active, memory_order_acquire);
     return active <= 1u ? s_va_records[active] : 0;
+}
+
+void z63_svc_video_color_va_commit_diag(uint32_t *va_commits,
+                                        uint32_t *no_va_commits,
+                                        uint32_t *last_en,
+                                        int32_t row0[3])
+{
+    if (va_commits)
+        *va_commits = atomic_load_explicit(&s_va_commits, memory_order_acquire);
+    if (no_va_commits)
+        *no_va_commits = atomic_load_explicit(&s_no_va_commits, memory_order_acquire);
+    if (last_en)
+        *last_en = atomic_load_explicit(&s_va_last_en, memory_order_acquire);
+    if (row0) {
+        for (uint32_t c = 0u; c < 3u; ++c)
+            row0[c] = (int32_t)atomic_load_explicit(&s_va_last_row0[c],
+                                                    memory_order_acquire);
+    }
 }
 
 const FxZ63PhotoLogCache *z63_svc_video_color_photo_log_active(
