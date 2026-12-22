@@ -693,9 +693,26 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
             pos = bootrec_u32(out, pos, cap, rec.prev_stage);
             pos = bootrec_str(out, pos, cap, ":");
             pos = bootrec_u32(out, pos, cap, rec.prev_result);
+            /* Last power-off: shutdown flags (1 = clean) : hooks left in place. */
+            pos = bootrec_str(out, pos, cap, "\r\noff=");
+            pos = bootrec_u32(out, pos, cap, rec.sd_flags);
+            pos = bootrec_str(out, pos, cap, ":");
+            pos = bootrec_u32(out, pos, cap, rec.sd_not_restored);
             pos = bootrec_str(out, pos, cap, "\r\n");
         }
     }
+#ifdef FX_HOT_RESUME
+    /* Times resumed since the cold start : reason (1 = resumed). */
+    FxHotInfo hot;
+    fx_hot_resume_info(&hot);
+    if (hot.count) {
+        pos = bootrec_str(out, pos, cap, "hot=");
+        pos = bootrec_u32(out, pos, cap, hot.count);
+        pos = bootrec_str(out, pos, cap, ":");
+        pos = bootrec_u32(out, pos, cap, hot.reason);
+        pos = bootrec_str(out, pos, cap, "\r\n");
+    }
+#endif
     FxZ63StartupDiag sd;
     fx_z63_startup_diag(&sd);
     pos = bootrec_str(out, pos, cap, "rc=");

@@ -117,6 +117,7 @@ int main(void) {
 
     g_pc = (FxBootPcRecord){
         .boot_seq = 5u, .verdict = 2u, .prev_phase = 4u, .prev_stage = 9u, .prev_result = 3u,
+        .sd_flags = 1u, .sd_not_restored = 7u,
     };
     g_sd = (FxZ63StartupDiag){
         .window_rc = 0u, .catalog_rc = 0u, .arm_rc = 0u, .start_rc = 0u,
@@ -139,7 +140,7 @@ int main(void) {
     fx_z63_startup_maintenance(&g_port);
     assert(g_writes == 1 && g_written_len > 0u && g_written_len < 128u);
     assert(strstr(g_written_path, "BOOTREC.TXT") != NULL);
-    assert(strstr(g_written_buf, "prev=5:2:4:9:3\r\n") != NULL);
+    assert(strstr(g_written_buf, "prev=5:2:4:9:3\r\noff=1:7\r\n") != NULL);
     assert(strstr(g_written_buf, "rc=0:0:0:0 failed=1 to=0\r\n") != NULL);
     assert(strstr(g_written_buf, "badplug.wlm st=1 rc=") != NULL);
     assert(strstr(g_written_buf, "rawprec.wlm") == NULL);
