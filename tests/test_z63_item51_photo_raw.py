@@ -77,7 +77,9 @@ class Item51PhotoRawTests(unittest.TestCase):
             binary = Path(temporary) / "fixture.exe"
             command = [
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-Wconversion", "-Wshadow", "-I", "include", "-I", "src",
+                "-Wconversion", "-Wshadow",
+                "-DFENESTRA_PHOTO_TOOLS_TEST", "-DFX_Z63_ROUTE_B_PRODUCTION=1",
+                "-I", "include", "-I", "src",
                 "-I", "src/platform/z63_c201", "-I", "core/extension_gate",
                 "-I", "adapters/fenestra",
                 "src/platform/z63_c201/item51.c",

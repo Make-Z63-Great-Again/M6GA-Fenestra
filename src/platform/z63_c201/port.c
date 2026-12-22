@@ -230,10 +230,9 @@ void fx_z63_port_run_app_ready_once(FxZ63PortState *state, uint32_t src) {
     if (!state || fx_card_port_boot_aborted()) return;
     if (atomic_exchange_explicit(&s_app_ready_claimed, 1u, memory_order_acq_rel)) return;
     atomic_store_explicit(&s_app_ready_src, src, memory_order_release);
-    const char *label = src == 1u ? "app_ready" : src == 2u ? "app_ready_late_gate" :
-                        src == 4u ? "app_ready_port" : "app_ready_late_ui";
     /* Table only: card I/O starts once the settings worker runs. */
-    fx_z63_bootdiag_write(label);
+    fx_z63_bootdiag_write(src == 1u ? "app_ready" : src == 2u ? "app_ready_late_gate" :
+                          src == 4u ? "app_ready_port" : "app_ready_late_ui");
     fx_z63_bootdiag_enable();
     /* Boot record in the ring log so a DIAG.TXT store that fails at
      * APP_READY still leaves a readable trace (DIAG head / bridge). */
