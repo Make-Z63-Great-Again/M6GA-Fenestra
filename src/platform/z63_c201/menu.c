@@ -607,9 +607,46 @@ static void video_pick(FxNativePage **nav) {
     uint32_t prior = video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY), before = video_get(key);
     if (prior < 1u || prior > 6u || before > (parent == STOCK_HV10 ? 3u : 2u)) return;
     FxZ63Menu2Slot *tslot = video_tone_slot(s->owner);
+    if (log != 0u && (!tslot || log >= tslot->option_count || fx_z63_item51_record_busy()))
+        return;
+    /* File type, quality and tone first: the Log plugin works on the file type
+     * it finds and never changes it. */
+    int grade = video_grade(parent);
+    FxZ63Menu2Slot *grade_slot = grade >= 0 ? video_file_choice_slot(s->owner) : 0;
+    int applied = 1;
+    int graded = 0;
+    if (grade >= 0 && grades && grade_slot) {
+        FxResult changed = z63_menu2_place_apply(
+            s->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+            FX_Z63_MENU2_CONTROL_CHOICE, (uint32_t)grade);
+        if (changed == FX_BUSY) return; /* nothing written yet */
+        graded = changed == FX_OK;
+        if (graded && (uint32_t)grade < grade_slot->option_count)
+            (void)z63_menu2_select_value(grade_slot, (uint32_t)grade);
+        if (!graded) {
+            applied = 0;
+            s->video_fault = 1u;
+        }
+    }
+    if (applied && (prior != type || before != tone || !tslot))
+        applied = video_pair(key, type, tone);
+    if (!applied) {
+        if (graded) {
+            z63_menu2_place_revert(s->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+                                   FX_Z63_MENU2_CONTROL_CHOICE);
+            if (grade_slot)
+                (void)z63_menu2_select_value(grade_slot, 0u);
+        }
+        if (!video_pair(key, prior, before)) s->video_fault = 1u;
+        return;
+    }
+    if (prior != type) {
+        VIDEO_FN(0x403e5e70u, void (*)(uint32_t))(0x16du);
+        VIDEO_FN(0x40403ad0u, void (*)(uintptr_t, uint32_t, uint32_t))(0x40403a6cu, 3u, 7u);
+        VIDEO_FN(0x403fba54u, void (*)(uint32_t))(0x1388u);
+        VIDEO_FN(0x403e6ea8u, void (*)(void))();
+    }
     if (log != 0u) {
-        if (!tslot || log >= tslot->option_count || fx_z63_item51_record_busy())
-            return;
         /* Route Right press on 0x117 to the declaring plugin's own page if it
          * registered any FX_Z63_MENU_PLACE_OWN_PAGE rows. */
         FxZ63Menu2Slot *own_rows[1];
@@ -661,41 +698,6 @@ static void video_pick(FxNativePage **nav) {
         tslot->value = 0u;
         (void)z63_svc_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_STOCK, tone);
         return;
-    }
-    int grade = video_grade(parent);
-    FxZ63Menu2Slot *grade_slot = grade >= 0 ? video_file_choice_slot(s->owner) : 0;
-    int applied = 1;
-    int graded = 0;
-    if (grade >= 0 && grades && grade_slot) {
-        FxResult changed = z63_menu2_place_apply(
-            s->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
-            FX_Z63_MENU2_CONTROL_CHOICE, (uint32_t)grade);
-        if (changed == FX_BUSY) return; /* nothing written yet */
-        graded = changed == FX_OK;
-        if (graded && (uint32_t)grade < grade_slot->option_count)
-            (void)z63_menu2_select_value(grade_slot, (uint32_t)grade);
-        if (!graded) {
-            applied = 0;
-            s->video_fault = 1u;
-        }
-    }
-    if (applied)
-        applied = video_pair(key, type, tone);
-    if (!applied) {
-        if (graded) {
-            z63_menu2_place_revert(s->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
-                                   FX_Z63_MENU2_CONTROL_CHOICE);
-            if (grade_slot)
-                (void)z63_menu2_select_value(grade_slot, 0u);
-        }
-        if (!video_pair(key, prior, before)) s->video_fault = 1u;
-        return;
-    }
-    if (prior != type) {
-        VIDEO_FN(0x403e5e70u, void (*)(uint32_t))(0x16du);
-        VIDEO_FN(0x40403ad0u, void (*)(uintptr_t, uint32_t, uint32_t))(0x40403a6cu, 3u, 7u);
-        VIDEO_FN(0x403fba54u, void (*)(uint32_t))(0x1388u);
-        VIDEO_FN(0x403e6ea8u, void (*)(void))();
     }
 }
 
