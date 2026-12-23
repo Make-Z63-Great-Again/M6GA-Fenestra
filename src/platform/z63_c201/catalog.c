@@ -880,6 +880,27 @@ static FxResult preflight_from_list(Catalog *catalog, const uint8_t identity[32]
     return FX_OK;
 }
 
+/* Size and name do not tell a new build from an old one of the same size, and
+ * the camera-side builder records no times. A module header carries the digest
+ * of everything behind it, so comparing the headers compares the files. */
+static int headers_match(const FxZ63BootPkgHolder *holder, Catalog *catalog) {
+    for (uint32_t i = 0u; i < holder->pkg.count; ++i) {
+        const FxBootPackageEntry *pe = &holder->pkg.entries[i];
+        uint32_t bytes = 0u, got = 0u;
+        const uint8_t *packed = fx_z63_boot_pkg_slice(holder, pe, &bytes);
+        if (!packed || bytes < FX_MODULE_HEADER) continue; /* left out for lack of memory */
+        for (uint32_t j = 0u; j < catalog->mod_count; ++j) {
+            const DirModEntry *de = &catalog->mods[j];
+            if (de->disabled || de->conflict || memcmp(de->id, pe->name, FX_MODULE_ID_BYTES)) continue;
+            uint8_t header[FX_MODULE_HEADER];
+            if (read_file_prefix(catalog, de->name, header, (uint32_t)sizeof(header), &got) == FX_OK &&
+                got == sizeof(header) && memcmp(header, packed, sizeof(header))) return 0;
+            break;
+        }
+    }
+    return 1;
+}
+
 FxResult fx_z63_catalog_verify_deferred(FxZ63BootPkgHolder *holder,
                                         FxModuleInventory *fallback_out,
                                         int *matched_out) {
@@ -917,7 +938,8 @@ FxResult fx_z63_catalog_verify_deferred(FxZ63BootPkgHolder *holder,
     meta.dir_has_bak = catalog.has_bak ? 1u : 0u;
     if (!overflow && enabled_count > 0u &&
         (uint32_t)catalog.phase == s_direct_phase &&
-        parsed_matches_catalog(&holder->pkg, &catalog, enabled_count)) {
+        parsed_matches_catalog(&holder->pkg, &catalog, enabled_count) &&
+        headers_match(holder, &catalog)) {
         fx_z63_boot_pkg_note_meta(&meta);
         if (matched_out) *matched_out = 1;
         return FX_OK;

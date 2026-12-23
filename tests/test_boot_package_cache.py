@@ -78,7 +78,7 @@ class BootPackageCacheTests(unittest.TestCase):
             self.run_mode(name, self.pp_big, (self.pa, self.pbig))
 
     def test_valid_and_fallback_modes(self):
-        for mode in ("ok", "missing", "corrupt", "stale", "size_mismatch",
+        for mode in ("ok", "missing", "corrupt", "stale", "size_mismatch", "same_size",
                      "extra_wlm", "disabled_conflict"):
             self.run_mode(mode)
         self.run_mode("mtime_mismatch", self.pp_mt)

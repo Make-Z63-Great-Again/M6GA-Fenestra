@@ -228,6 +228,19 @@ int main(int argc, char **argv) {
         fx_z63_boot_pkg_release(holder);
         fx_modules_destroy(&inv);
         assert(g_allocs == g_frees);
+    } else if (!strcmp(mode, "same_size")) {
+        /* Another build of the same length: only the digest in its header differs. */
+        wb[0x38] ^= 1u;
+        assert(fx_z63_catalog_collect_pkg(&inv, &holder) == FX_OK);
+        assert(holder != 0 && fx_z63_catalog_needs_dir_verify());
+        int matched = -1;
+        assert(fx_z63_catalog_verify_deferred(holder, 0, &matched) == FX_OK);
+        FxZ63BootPkgMeta meta;
+        fx_z63_boot_pkg_get_meta(&meta);
+        assert(matched == 0 && !meta.valid && fx_z63_boot_pkg_status() == FX_Z63_BPKG_MISMATCH);
+        fx_z63_boot_pkg_release(holder);
+        fx_modules_destroy(&inv);
+        assert(g_allocs == g_frees);
     } else if (!strcmp(mode, "extra_wlm")) {
         g_files[3] = (FakeFile){"extra.wlm", wb, nb, 0u, 0x20u};
         g_file_count = 4u;
