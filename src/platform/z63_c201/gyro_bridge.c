@@ -815,6 +815,7 @@ FxResult fx_z63_gyro_resource(void *context, uint32_t op, const FxNamedBinding *
         if (request->bytes != sizeof(handle)) return FX_ARGUMENT;
         memcpy(&handle, request->data, sizeof(handle));
         uint32_t expected = atomic_load_explicit(&g_open_fd, memory_order_acquire);
+        if (handle.handle == FX_Z63_GYRO_HANDLE_ANY) handle.handle = expected;
         if (handle.handle != expected || expected == FX_Z63_GYRO_OPEN_FD_NONE)
             return FX_STALE;
         if (!atomic_compare_exchange_strong_explicit(&g_open_fd, &expected,

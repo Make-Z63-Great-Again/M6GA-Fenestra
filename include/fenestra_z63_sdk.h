@@ -1446,6 +1446,9 @@ enum {
     FX_Z63_GYRO_CLIP_SAMPLES=12u, /* its samples in order; value[0]=count, 0 at the end */
     FX_Z63_GYRO_CLIP_RELEASE=13u, /* done with it; samples not read are dropped */
 };
+/* FILE_CLOSE with this handle closes the file this binding has open, for a
+ * caller that lost the reply to its FILE_OPEN. */
+#define FX_Z63_GYRO_HANDLE_ANY UINT32_C(0xffffffff)
 #define FX_Z63_GYRO_VIDEO_PATH_BYTES 260u
 #define FX_Z63_GYRO_PATH_BYTES 96u
 #define FX_Z63_GYRO_WRITE_BYTES 752u

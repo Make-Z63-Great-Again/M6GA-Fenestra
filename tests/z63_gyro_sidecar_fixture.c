@@ -378,10 +378,27 @@ static void test_full_buffer(void) {
            clip.start_ticks == 24000000u);
 }
 
+static void test_close_without_the_handle(void) {
+    FxServiceReply reply;
+    FxZ63GyroFileOpen open;
+    FxZ63GyroFileHandle any = { FX_Z63_GYRO_HANDLE_ANY, 0u };
+    reset_all();
+    arm();
+    attach();
+    assert(call(FX_Z63_GYRO_FILE_CLOSE, &any, sizeof(any), &reply) == FX_STALE);
+    memset(&open, 0, sizeof(open));
+    strcpy(open.path, "A:\\DCIM\\100NV\\DSC_0001.tmp");
+    open.flags = 0x302u;
+    assert(call(FX_Z63_GYRO_FILE_OPEN, &open, sizeof(open), &reply) == FX_OK);
+    assert(call(FX_Z63_GYRO_FILE_CLOSE, &any, sizeof(any), &reply) == FX_OK && close_calls == 1u);
+    assert(call(FX_Z63_GYRO_FILE_CLOSE, &any, sizeof(any), &reply) == FX_STALE && close_calls == 1u);
+}
+
 int main(void) {
     test_recordings_stay_apart();
     test_too_many_recordings();
     test_full_buffer();
+    test_close_without_the_handle();
     test_routing_and_raw_capture();
     test_file_primitives_and_publish();
     return 0;
