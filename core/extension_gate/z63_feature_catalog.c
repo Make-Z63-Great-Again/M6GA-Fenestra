@@ -245,6 +245,13 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_EXT_FLAG_DEFAULT_OFF,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_VIDEO
+    },
+    {
+        Z63_FEATURE_BURST_C40, "burst_c40", "z63.c201.burst_c40",
+        "photo.shoot.release_c60.c40", Z63_EXT_KIND_PROVIDER,
+        Z63_EXT_FLAG_DEFAULT_OFF,
+        Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
+        Z63_CATEGORY_PHOTO
     }
 };
 

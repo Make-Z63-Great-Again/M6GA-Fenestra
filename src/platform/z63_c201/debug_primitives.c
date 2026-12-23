@@ -24,6 +24,7 @@
 #include "h265_log3g10.h"
 #include "item51_runtime.h"
 #include "log_interlock.h"
+#include "burst_c40.h"
 #include "log_pipeline.h"
 #include "view_assist_runtime.h"
 #include "sdk_services/z63_video_color.h"
@@ -850,6 +851,19 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_str(buf, cap, pos, ":");
     pos = diag_append_hex32(buf, cap, pos,
                             atomic_load_explicit(&state->safe_format.last_status, memory_order_relaxed));
+    /* C40: requested:state:kept:skipped:stock:base index:last gap. */
+    {
+        FX_WEAK_DECL(void, fx_z63_burst_c40_status, (FxZ63BurstC40Status *));
+        FxZ63BurstC40Status c40 = {0};
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_burst_c40_status)) fx_z63_burst_c40_status(&c40);
+        const uint32_t c40_values[] = {c40.requested, c40.state, c40.kept, c40.skipped,
+                                       c40.stock, c40.last_base_index, c40.last_gap};
+        pos = diag_append_str(buf, cap, pos, " burst_c40=");
+        for (uint32_t i = 0u; i < sizeof(c40_values) / sizeof(c40_values[0]); ++i) {
+            if (i) pos = diag_append_str(buf, cap, pos, ":");
+            pos = diag_append_u32(buf, cap, pos, c40_values[i]);
+        }
+    }
     pos = diag_append_str(buf, cap, pos, " r3d_state=");
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&state->r3d_state, memory_order_acquire));

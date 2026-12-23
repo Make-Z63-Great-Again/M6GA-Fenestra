@@ -206,6 +206,15 @@ PHOTO_LOG_FLAGS = (
 
 # Clean-room custom Log colour-matrix (M1), ProRes 422 colour keys, and
 # file-type menu label slots 0/1 (slots 2/3 stay in LOG_DISPLAY_ROUTES).
+# C40: both callers of the high-speed frame divider 0x40f6d8bc.
+BURST_C40_ROUTES = (
+    (0x40F6AB60, 0x94000B57, 1, 'fx_z63_burst_c40_skip'),
+    (0x40F6B244, 0x9400099E, 1, 'fx_z63_burst_c40_skip'),
+)
+BURST_C40_FLAGS = (
+    '--defsym=fx_z63_burst_stock_skip=0x40F6D8BC',
+)
+
 LOG_PIPELINE_ROUTES = (
     (0x4111C7A8, 0x9400016E, 1, 'fx_z63_log_m1_gate'),
     (0x4111EA5C, 0x97FFF8C1, 1, 'fx_z63_log_m1_gate'),
@@ -876,6 +885,15 @@ def photo_log_routes(original):
     return routes
 
 
+def burst_c40_routes(original):
+    routes = []
+    for site, before, link, target in BURST_C40_ROUTES:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 burst divider preimage differs at {site:#x}')
+        routes.append((site, before, link, target, False))
+    return routes
+
+
 def log_pipeline_routes(original):
     routes = []
     for site, before, link, target in LOG_PIPELINE_ROUTES:
@@ -1256,6 +1274,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     flags.extend(PHOTO_SDR_FLAGS)
     routes.extend(photo_log_routes(original))
     flags.extend(PHOTO_LOG_FLAGS)
+    routes.extend(burst_c40_routes(original))
+    flags.extend(BURST_C40_FLAGS)
     routes.extend(log_pipeline_routes(original))
     flags.extend(LOG_PIPELINE_FLAGS)
     add_hook_sections('photo_log')
@@ -1464,6 +1484,8 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/prores_writer_routes.c',
         'src/platform/z63_c201/prores_writer_routes.S',
         'src/platform/z63_c201/prores_row_routes.S',
+        'src/platform/z63_c201/burst_c40.c',
+        'src/platform/z63_c201/burst_c40_port.c',
         'src/platform/z63_c201/r3d_ne.c',
         'src/platform/z63_c201/sdk_services/z63_r3d_ne.c',
         'src/platform/z63_c201/log_display.c',

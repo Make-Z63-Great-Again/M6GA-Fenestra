@@ -13,6 +13,7 @@
 #include "boot_package_cache.h"
 #include "save_diag.h"
 #include "log_pipeline.h"
+#include "burst_c40.h"
 #include "fenestra_z63_sdk.h"
 #ifdef FX_HOT_RESUME
 #include "hot_resume.h"
@@ -45,6 +46,7 @@ FX_WEAK_DECL(uint32_t, fx_z63_diag_dump_now, (FxZ63PortState *state));
 FX_WEAK_DECL(uint32_t, fx_z63_diag_last_step, (void));
 #endif
 FX_WEAK_DECL(void, fx_z63_debug_orphan_poll, (FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_burst_c40_tick, (FxZ63PortState *));
 
 /* LOADTIME/BOOTREC/DIAG and any deferred FXGT upgrade save are written here,
  * from the settings worker, never from the Sysc APP_READY dispatch: on the
@@ -147,6 +149,9 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         FX_WEAK_DECL(uint32_t, z63_svc_video_color_ui_seq, (void));
         FX_WEAK_DECL(uint32_t, fx_z63_log_curve_hits, (uint32_t));
         FX_WEAK_DECL(void, fx_z63_log_pipeline_diag, (FxZ63LogPipelineDiag *));
+        FX_WEAK_DECL(void, fx_z63_burst_c40_status, (FxZ63BurstC40Status *));
+        FxZ63BurstC40Status c40 = {0};
+        if (FX_WEAK_HOOK_PRESENT(fx_z63_burst_c40_status)) fx_z63_burst_c40_status(&c40);
         static uint64_t s_last_diag_sig, s_last_diag_ms;
         static uint32_t s_diag_30s_done;
         uint32_t m_ok = 0u, m_fail = 0u, m_last = 0u, m_lfail = 0u, m_use = 0u;
@@ -175,6 +180,8 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             ((uint64_t)ui_seq << 31) ^ ((uint64_t)vd_seq << 43) ^
             ((uint64_t)vd_af << 51) ^
             ((uint64_t)lc_hits << 13) ^
+            ((uint64_t)c40.state << 47) ^ ((uint64_t)(c40.last_base_index & 15u) << 35) ^
+            ((uint64_t)(c40.last_gap & 15u) << 25) ^
             ((uint64_t)(lp.m1_applied + lp.nctg_name_hits + lp.prores_copy_hits + lp.prores_kc_hits) << 39) ^
             ((uint64_t)atomic_load_explicit(&state->nraw.last_bytes, memory_order_relaxed) << 5) ^
             ((uint64_t)atomic_load_explicit(&state->nraw.last_index, memory_order_relaxed) << 41) ^
@@ -214,6 +221,7 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state) fx_z63_font_boot_if_attached(state);
     if (state && FX_WEAK_HOOK_PRESENT(fx_z63_fn3_boot_if_attached)) fx_z63_fn3_boot_if_attached(state);
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_burst_c40_tick)) fx_z63_burst_c40_tick(state);
     fx_z63_movie_trace_tick(state);
     if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_orphan_poll)) fx_z63_debug_orphan_poll(state);
 }
