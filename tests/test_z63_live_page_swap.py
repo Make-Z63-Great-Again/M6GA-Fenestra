@@ -31,7 +31,7 @@ static uint64_t probe(uintptr_t va, uint64_t access) {
     int i = index_of(va);
     if (i >= 0) return !g_pa[i] || (access && (g_attr[i] & 1u)) ? 1u : g_pa[i];
     if (va == (uintptr_t)g_ctrl) return UINT64_C(0xa10000000);
-    if (g_lo && va >= g_lo && va < g_hi) return UINT64_C(0xa40000000) + (va - g_lo);
+    if (g_lo && va >= g_lo && va < g_hi) return UINT64_C(0xa30000000) + (va - g_lo);
     return 1u;
 }
 static int32_t attributes(uintptr_t va, uint32_t *out) {
@@ -46,8 +46,8 @@ static int32_t map(uintptr_t va, uint64_t len, uint64_t pa, uint32_t attr) {
     assert(i >= 0 && len == 4096u);
     if (++g_maps == g_map_fail_on) return -35;
     /* The new page must already hold the code: other cores run it at once. */
-    if (g_live && pa >= UINT64_C(0xa40000000))
-        assert(!memcmp((void *)(g_lo + (uintptr_t)(pa - UINT64_C(0xa40000000))),
+    if (g_live && pa >= UINT64_C(0xa30000000))
+        assert(!memcmp((void *)(g_lo + (uintptr_t)(pa - UINT64_C(0xa30000000))),
                        (void *)va, 4096u));
     g_pa[i] = pa; g_attr[i] = attr;
     return 0;
