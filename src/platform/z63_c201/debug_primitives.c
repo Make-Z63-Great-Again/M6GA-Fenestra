@@ -75,7 +75,8 @@ static uint32_t debug_last_page_id = 690u;
  * single directory cache (allocated on demand and freed when Developer Mode
  * is off, detached, disconnected, shut down or idle) and one reusable read
  * handle are enough. Permanent Port BSS is zero when debug is inactive. */
-#define FX_Z63_DEBUG_DIR_CACHE_MAX 256u
+#define FX_Z63_DEBUG_DIR_CACHE_MIN 256u /* first size; doubles when full */
+#define FX_Z63_DEBUG_DIR_CACHE_MAX 4096u
 #define FX_Z63_DEBUG_FS_SCAN_BUDGET_MS 15000u
 typedef struct {
     char name[FX_Z63_DEBUG_FS_MAX_NAME];
@@ -87,7 +88,9 @@ typedef struct {
     char path[FX_Z63_DEBUG_FS_PATH_MAX + 16u];
     uint32_t valid;
     uint32_t count;
-    DebugFsDirEntry entries[FX_Z63_DEBUG_DIR_CACHE_MAX];
+    uint32_t capacity;
+    uint32_t reserved;
+    DebugFsDirEntry entries[];
 } DebugFsDirCache;
 static DebugFsDirCache *debug_fs_dir_cache;
 static _Atomic uint32_t debug_fs_dir_release_pending = 0u;
@@ -2238,13 +2241,28 @@ static int native_ensure_dir(void *ctx, const char *rel) {
 /* Fill the single-entry directory cache with one open and one forward pass.
  * cardfs calls list_dir with increasing indices for one page/list; the cache
  * turns that (and every BACKUP scan) into memory lookups. */
+static uint32_t dir_cache_bytes(uint32_t capacity) {
+    return (uint32_t)(sizeof(DebugFsDirCache) + capacity * sizeof(DebugFsDirEntry));
+}
+static int dir_cache_grow(uint32_t count) {
+    const uint32_t capacity = debug_fs_dir_cache->capacity * 2u;
+    if (capacity > FX_Z63_DEBUG_DIR_CACHE_MAX) return 0;
+    DebugFsDirCache *larger = fx_card_boot_allocate(0, dir_cache_bytes(capacity));
+    if (!larger) return 0;
+    memcpy(larger, debug_fs_dir_cache, dir_cache_bytes(count));
+    larger->capacity = capacity;
+    fx_card_boot_release(0, debug_fs_dir_cache);
+    debug_fs_dir_cache = larger;
+    return 1;
+}
 static int native_dir_cache_load(const char *path) {
     if (!FX_WEAK_HOOK_PRESENT(fx_z63_directory_open) || !FX_WEAK_HOOK_PRESENT(fx_z63_directory_next) || !FX_WEAK_HOOK_PRESENT(fx_z63_directory_close))
         return -1;
     if (!debug_fs_dir_cache) {
-        debug_fs_dir_cache = fx_card_boot_allocate(0, (uint32_t)sizeof(*debug_fs_dir_cache));
+        debug_fs_dir_cache = fx_card_boot_allocate(0, dir_cache_bytes(FX_Z63_DEBUG_DIR_CACHE_MIN));
         if (!debug_fs_dir_cache) return -1;
         memset(debug_fs_dir_cache, 0, sizeof(*debug_fs_dir_cache));
+        debug_fs_dir_cache->capacity = FX_Z63_DEBUG_DIR_CACHE_MIN;
     }
     int32_t directory = -1;
     const uint32_t opened = fx_z63_directory_open(path, &directory);
@@ -2266,7 +2284,7 @@ static int native_dir_cache_load(const char *path) {
             continue;
         const uint32_t nlen = text_len(entry);
         if (!nlen || nlen >= FX_Z63_DEBUG_FS_MAX_NAME) continue;
-        if (count >= FX_Z63_DEBUG_DIR_CACHE_MAX) { result = -1; break; }
+        if (count >= debug_fs_dir_cache->capacity && !dir_cache_grow(count)) { result = -1; break; }
         DebugFsDirEntry *slot = &debug_fs_dir_cache->entries[count++];
         memset(slot, 0, sizeof(*slot));
         memcpy(slot->name, entry, nlen + 1u);
