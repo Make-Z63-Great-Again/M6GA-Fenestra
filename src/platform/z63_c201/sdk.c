@@ -56,6 +56,7 @@ extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *);
 FX_WEAK_DECL(z63_assets_backend_t *, fx_z63_assets_backend, (FxZ63PortState *));
 #endif
 FX_WEAK_DECL(const z63_extension_desc_t *, z63_feature_catalog, (size_t *));
+FX_WEAK_DECL(int, fx_card_port_card_mounted, (void));
 FX_WEAK_DECL(FxResult, z63_svc_font_call, (FxZ63PortState *, const FxServiceRequest *,
                                   FxServiceReply *));
 FX_WEAK_DECL(int, z63_svc_log_curve_detect, (const z63_mem_io_t *));
@@ -451,6 +452,18 @@ static int z63_service_live(FxZ63PortState *port, FxPlatformOwner *owner) {
     return port && owner &&
         atomic_load_explicit(&owner->phase, memory_order_acquire) == FX_OWNER_RUNNING &&
         fx_z63_port_admits_modules();
+}
+
+/* While the Port stops, plugins get no service. The one exception is a sidecar
+ * file already begun: it may be closed and given its name, or removed. Nothing
+ * is opened or written then, and nothing happens once the card is gone. */
+static int gyro_file_can_finish(FxPlatformOwner *owner, const FxServiceRequest *q) {
+    return owner && q &&
+        atomic_load_explicit(&owner->phase, memory_order_acquire) == FX_OWNER_RUNNING &&
+        fx_z63_data_service_guard_active() &&
+        FX_WEAK_HOOK_PRESENT(fx_card_port_card_mounted) && fx_card_port_card_mounted() &&
+        (q->arg[2] == FX_Z63_GYRO_FILE_CLOSE || q->arg[2] == FX_Z63_GYRO_FILE_REMOVE ||
+         q->arg[2] == FX_Z63_GYRO_FILE_RENAME);
 }
 
 static FxResult z63_gate_result(int rc) {
@@ -1826,7 +1839,8 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
                 ? fx_z63_gyro_resource(context, op, binding, owner, token, cookie, q, a)
                 : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        if (!z63_service_live(fx_z63_port_state(), owner)) return FX_INTERRUPTED;
+        if (!z63_service_live(fx_z63_port_state(), owner) && !gyro_file_can_finish(owner, q))
+            return FX_INTERRUPTED;
         return fx_z63_gyro_resource(context, op, binding, owner, token, cookie, q, a);
     }
     if (binding->address == R3D_NE)

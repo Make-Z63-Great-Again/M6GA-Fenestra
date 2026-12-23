@@ -334,6 +334,7 @@ uint32_t fx_z63_directory_close(int32_t fd) {
 }
 int fx_card_port_boot_aborted(void) { return g_aborted; }
 int fx_card_port_card_mounted(void) { return g_mounted; }
+int fx_z63_data_service_guard_active(void) { return 1; }
 int fx_card_port_attachment_ready(void) { return 1; }
 int fx_z63_port_admits_modules(void) { return g_mounted && !g_aborted; }
 static FxPlatformOwner g_vcl_owner;
@@ -2279,6 +2280,35 @@ int main(void) {
         assert(atomic_load(&state1.r3d_written) == 0u);
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_R3D_NE, 0) ==
                Z63_GATE_OK);
+
+        /* While the Port stops, a sidecar file may be closed, named or removed; nothing else is served. */
+        {
+            const int saved_mounted = g_mounted, saved_aborted = g_aborted;
+            const FxNamedBinding *gyro = find_binding(platform, "camera.motion.gyro");
+            FxPlatformOwner gyro_owner = {0};
+            FxServiceRequest gyro_req = {0};
+            FxServiceReply gyro_reply = {0};
+            uint64_t gyro_cookie = 0u;
+            assert(gyro);
+            assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_GYRO_GCSV, 1) == Z63_GATE_OK);
+            atomic_store(&gyro_owner.phase, FX_OWNER_RUNNING);
+            g_mounted = 1;
+            g_aborted = 1;
+            for (uint32_t op = FX_Z63_GYRO_STATUS; op <= FX_Z63_GYRO_CLIP_RELEASE; ++op) {
+                const int finishes = op == FX_Z63_GYRO_FILE_CLOSE || op == FX_Z63_GYRO_FILE_REMOVE ||
+                    op == FX_Z63_GYRO_FILE_RENAME;
+                gyro_req.arg[2] = op;
+                const FxResult served = platform->io.resource(platform->io.context, FX_RESOURCE_CALL, gyro,
+                    &gyro_owner, 1u, &gyro_cookie, &gyro_req, &gyro_reply);
+                assert((served != FX_INTERRUPTED) == finishes);
+            }
+            g_mounted = 0;
+            gyro_req.arg[2] = FX_Z63_GYRO_FILE_CLOSE;
+            assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL, gyro, &gyro_owner, 1u,
+                                         &gyro_cookie, &gyro_req, &gyro_reply) == FX_INTERRUPTED);
+            g_mounted = saved_mounted;
+            g_aborted = saved_aborted;
+        }
 
         uint32_t restores = g_prores_restore_calls;
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);

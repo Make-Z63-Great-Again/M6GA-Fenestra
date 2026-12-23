@@ -165,6 +165,7 @@ FxResult fx_z63_opengate_resource(uint32_t op, FxPlatformOwner *owner, uint64_t 
     return (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
 }
 int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
+int fx_z63_data_service_guard_active(void) { return 1; }
 uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
                                      uint32_t *done, void *arg) {
     (void)fd; (void)data; (void)bytes; (void)done; (void)arg;
