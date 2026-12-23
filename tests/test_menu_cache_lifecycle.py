@@ -13,7 +13,6 @@ PLUGINS_ROOT = Path(os.environ["M6GA_PLUGINS_DIR"]) if os.environ.get("M6GA_PLUG
 EXPECTED_CARD_PLUGINS = {
     "afoverly": ("af_overlay", "cat_focus"),
     "aimodels": ("ai_model_switch", "cat_focus"),
-    "blklvl":   ("blacklevel", "native_monitor_row"),
     "cfgmenu":  ("cfgmenu", "native_setup"),
     "gyroside": ("gyro_sidecar", "cat_system"),
     "h265q":    ("h265_quality", "native_video_h265"),
@@ -153,7 +152,7 @@ int main(void) {
 
     /* Feature_id resolution covers org.m6ga.* prefix and legacy aliases. */
     assert(z63_feature_code_for_manifest_id("org.m6ga.video_color_lut") == Z63_FEATURE_VIDEO_COLOR_LUT);
-    assert(z63_feature_code_for_manifest_id("org.m6ga.blacklevel") == Z63_FEATURE_BLACKLEVEL);
+    assert(z63_feature_code_for_manifest_id("org.m6ga.blacklevel") == Z63_FEATURE_RETIRED_28);
     assert(z63_feature_code_for_manifest_id("org.m6ga.gyro_sidecar") == Z63_FEATURE_GYRO_GCSV);
     assert(z63_feature_code_for_manifest_id("org.m6ga.nlog_nr") == Z63_FEATURE_NLOG_NR);
     assert(z63_feature_code_for_manifest_id("org.m6ga.opengate") == Z63_FEATURE_RETIRED_30);

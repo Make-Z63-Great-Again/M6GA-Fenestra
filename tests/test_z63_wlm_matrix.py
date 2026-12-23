@@ -49,7 +49,6 @@ EXPECTED_BINDINGS = {
         ("camera.video.color", 2),
         ("camera.video.monitor_lut", 1),
         ("camera.video.noise", 1),
-        ("camera.sensor.black_level", 1),
         ("card.files", 1),
     ],
     "debug_bridge": [("z63.debug.bridge", 1)],

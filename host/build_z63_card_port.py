@@ -999,7 +999,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     routes.extend(item51_runtime_routes())
     flags.extend(ITEM51_RUNTIME_FLAGS)
     add_hook_sections('item51_runtime')
-    # The black-level sites are owned by the blacklevel plugin manifest.
     if 'af_overlay' not in owner_names:
         routes.extend(af_overlay_routes())
         flags.extend(AF_OVERLAY_FLAGS)
@@ -1167,7 +1166,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/photo_log.c', 'src/platform/z63_c201/photo_log_routes.S',
         *(('src/platform/z63_c201/photo_routeb_routes.S',)
           if routeb_enabled() else ()),
-        'src/platform/z63_c201/blacklevel_bridge.c',
         'src/platform/z63_c201/preimage.c',
         'src/platform/z63_c201/dehaze_preimage.c',
         'src/platform/z63_c201/sdk_services/z63_dehaze.c',

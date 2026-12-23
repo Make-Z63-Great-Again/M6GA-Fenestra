@@ -28,7 +28,6 @@
 #include "save_diag.h"
 #include "boot_package_cache.h"
 #include "fenestra_boot_package.h"
-#include "blacklevel_bridge.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,59 +51,6 @@ static uint32_t g_gate_write_short;
 static uint32_t g_gate_write_error;
 static uint32_t g_gate_close_error;
 
-static void fixture_install_blacklevel_policy(FxZ63PortState *state)
-{
-    (void)state;
-    FxPlatformOwner owner;
-    FxServiceRequest request;
-    FxServiceReply reply;
-    uint64_t cookie = 0u;
-    memset(&owner, 0, sizeof(owner));
-    memset(&request, 0, sizeof(request));
-    memset(&reply, 0, sizeof(reply));
-    owner.owner = 77u;
-    owner.generation = 1u;
-    owner.capabilities = FX_SDK_BINDING;
-    assert(fx_z63_blacklevel_resource(FX_RESOURCE_ATTACH, &owner, 0x7777u,
-                                      &cookie, &request, &reply) == FX_OK);
-    assert(cookie == 0x7777u);
-    FxZ63BlacklevelSet set;
-    memset(&set, 0, sizeof(set));
-    set.revision = 1u;
-    set.active = 1u;
-    set.mode_first = 8u;
-    set.mode_last = 16u;
-    set.mode_inhibit_mask = 0xffu;
-    set.gain_action = FX_Z63_BLACKLEVEL_SEND_FAST;
-    set.publish_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
-    set.pass_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
-    set.start_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
-    set.capture_action = FX_Z63_BLACKLEVEL_SEND_SLOW;
-    set.publish_selector = 1u;
-    set.publish_step_blocked = 2u;
-    set.publish_flags_mask = 4u;
-    set.publish_flags_blocked = 4u;
-    set.publish_skip_mask = 1u;
-    set.publish_skip_blocked = 1u;
-    set.publish_aux_mask = 0xffffffffu;
-    set.publish_aux_blocked = 1u;
-    set.pass_step_before = 2u;
-    set.fast_packet = UINT32_C(0x08302881);
-    set.slow_packet = UINT32_C(0x01302881);
-    set.lens_word = UINT32_C(0x00000004);
-    set.row_hide_limit = 97u;
-    set.row_value_id = 0x3487u;
-    set.row_value_widget = 0x4dc0u;
-    set.offset_group = 3u;
-    set.offset_from = 2u;
-    set.offset_to = 1u;
-    set.blocked_code = 0x4033u;
-    request.arg[2] = FX_Z63_BLACKLEVEL_SET;
-    request.bytes = (uint32_t)sizeof(set);
-    memcpy(request.data, &set, sizeof(set));
-    assert(fx_z63_blacklevel_resource(FX_RESOURCE_CALL, &owner, 0x7777u,
-                                      &cookie, &request, &reply) == FX_OK);
-}
 static uint32_t g_gate_read_extra;
 static int32_t g_gate_read_mutate = -1;
 static uint8_t g_gate_read_xor;
@@ -197,10 +143,6 @@ static uint32_t g_tone_prores, g_tone_h265;
 uint8_t fx_test_z63_va_index;
 uint32_t fx_test_z63_va_variant;
 uint8_t fx_test_z63_va_cache_byte;
-static uint32_t g_row_state_calls, g_row_state_last;
-static uint32_t g_row_value_calls;
-static uint32_t g_offset_calls, g_offset_group, g_offset_value;
-static uint32_t g_addable_calls, g_addable_code;
 uint32_t fx_test_z63_file_type = 0u;
 
 static const uintptr_t g_r3d_sites[26] = {
@@ -831,40 +773,11 @@ const FxNativePage *fx_test_z63_video_page(void) { return &g_video_page; }
 const FxNativeDescriptor *fx_test_z63_video_descriptor(void) { return &g_video_desc; }
 const FxNativePage *fx_test_z63_monitor_page(void) { return &g_monitor_page; }
 const FxNativeDescriptor *fx_test_z63_monitor_descriptor(void) { return &g_monitor_desc; }
-const FxNativeEvent *fx_test_z63_monitor_row29_events(void) { return g_monitor_row29; }
 const FxNativePage *fx_test_z63_sound_page(void) { return &g_sound_page; }
 
-uint64_t fx_z63_bl_stock_row_state(uint64_t window, uint32_t index, uint32_t state) {
-    (void)window; (void)index;
-    ++g_row_state_calls; g_row_state_last = state; return 0u;
+uint64_t fx_z63_stock_row_state(uint64_t window, uint32_t index, uint32_t state) {
+    (void)window; (void)index; (void)state; return 0u;
 }
-void *fx_z63_bl_stock_row_value(uint64_t window, uint32_t id, uint32_t widget) {
-    (void)window; (void)id; (void)widget;
-    ++g_row_value_calls; return (void *)(uintptr_t)0x55u;
-}
-void fx_z63_bl_stock_cs_offset(uint32_t group, uint32_t offset) {
-    ++g_offset_calls; g_offset_group = group; g_offset_value = offset;
-}
-uint32_t fx_z63_bl_stock_addable(uint32_t code) {
-    ++g_addable_calls; g_addable_code = code; return 1u;
-}
-uint32_t fx_z63_bl_stock_gain(uint32_t type, uint64_t ctx) {
-    (void)type; (void)ctx; return 0u;
-}
-uint32_t fx_z63_bl_stock_publish(uint32_t sel, uint32_t flags) {
-    (void)sel; (void)flags; return 0u;
-}
-uint32_t fx_z63_bl_stock_pass(void) { return 0u; }
-uint32_t fx_z63_bl_stock_dispatch(uint32_t type, uint64_t ctx) {
-    (void)type; (void)ctx; return 0u;
-}
-uint32_t fx_z63_bl_stock_send(uint64_t bytes, uint64_t lens) {
-    (void)bytes; (void)lens; return 0u;
-}
-uint64_t fx_z63_bl_menu_row_show(uint64_t, uint32_t, uint32_t);
-void *fx_z63_bl_menu_row_value(uint64_t, uint32_t, uint32_t);
-void fx_z63_bl_menu_offset(uint32_t, uint32_t);
-uint32_t fx_z63_bl_menu_addable(uint32_t);
 
 static uint32_t mock_log_read32(void *ctx, uint64_t va) {
     (void)ctx;
@@ -1141,10 +1054,6 @@ static void init_stock_menu_fixture(void) {
     memset(g_video_rows, 0, sizeof(g_video_rows));
     memset(g_video_events, 0, sizeof(g_video_events));
     memset(g_video_nav, 0, sizeof(g_video_nav));
-    g_row_state_calls = g_row_state_last = 0u;
-    g_row_value_calls = 0u;
-    g_offset_calls = g_offset_group = g_offset_value = 0u;
-    g_addable_calls = g_addable_code = 0u;
     g_stock_rows[47].word[0] = 912u;
     g_stock_nav[0].event = 0x2b3u;
     g_stock_nav[1].event = 0x2abu;
@@ -2388,100 +2297,24 @@ int main(void) {
     }
     open_page_keeps_its_widgets(&state1);
 
-    /* Black-level stills switch lives in native Custom Settings > Shooting/display. */
-    assert(!fx_z63_fenestra_feature_allowed(&state1, "black_level"));
-    assert(((const FxNativeRow *)(uintptr_t)
-                ((const FxNativeDescriptor *)(uintptr_t)
-                    fx_z63_menu_page(2u, 0x193u)->descriptor)->rows)[29].word[0] ==
-           UINT32_C(0x448));
-    /* Monitor row 29 stays stock until a plugin declares NATIVE_MONITOR_ROW. */
-    FxNativePage *stock_mon = fx_z63_menu_page(2u, 0x193u);
-    assert(((const FxNativeRow *)(uintptr_t)
-                ((const FxNativeDescriptor *)(uintptr_t)stock_mon->descriptor)->rows)[29].word[0] ==
-           UINT32_C(0x448));
-    /* Without a declaring plugin, even blacklevel policy alone does not claim row 29. */
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_BLACKLEVEL, 1) ==
-           Z63_GATE_OK);
-    fixture_install_blacklevel_policy(&state1);
-    assert(((const FxNativeRow *)(uintptr_t)
-                ((const FxNativeDescriptor *)(uintptr_t)
-                    fx_z63_menu_page(2u, 0x193u)->descriptor)->rows)[29].word[0] ==
-           UINT32_C(0x448));
-    /* Declare NATIVE_MONITOR_ROW via menu2 so the plugin owns row 29. */
-    FxZ63Menu2Row bl_decl = {0};
-    bl_decl.size = (uint32_t)sizeof(bl_decl);
-    bl_decl.version = FX_Z63_MENU2_VERSION;
-    strcpy(bl_decl.id, "blacklvl.stills");
-    bl_decl.place = FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW;
-    bl_decl.control = FX_Z63_MENU2_CONTROL_TOGGLE;
-    bl_decl.order = 10;
-    memcpy(bl_decl.title_zh, u"静态照片黑电平", sizeof(u"静态照片黑电平"));
-    memcpy(bl_decl.title_en, u"Black level", sizeof(u"Black level"));
-    bl_decl.visible = 1u;
-    bl_decl.enabled = 1u;
-    uint32_t bl_decl_handle = 0u;
-    FxPlatformOwner bl_owner = {0};
-    bl_owner.owner = 0x424c0001u;
-    assert(z63_menu2_register(&state1, &bl_decl, &bl_owner, 0x424c0001u, &bl_decl_handle) == FX_OK);
-    FxNativePage *custom = fx_z63_menu_page(2u, 0x193u);
-    assert(custom != 0 && custom != &g_monitor_page);
-    FxNativeDescriptor *custom_desc = (FxNativeDescriptor *)(uintptr_t)custom->descriptor;
-    assert(custom_desc->count == 97u && custom_desc->rows != (uintptr_t)g_monitor_rows);
-    const FxNativeRow *custom_rows = (const FxNativeRow *)(uintptr_t)custom_desc->rows;
-    assert(custom_rows[29].word[6] == 0x3487u && custom_rows[29].word[0] != 0x448u &&
-           (custom_rows[29].word[4] & UINT32_C(0x225d)) == UINT32_C(0x40) &&
-           custom_rows[29].word[5] == 0xffffu);
-    fx_z63_menu_text(1, (int32_t)custom_rows[29].word[0], &txt, &txt_bytes);
-    assert(u16_eq(txt, u"静态照片黑电平: 关闭"));
-    const FxNativeEvent *row29_events =
-        (const FxNativeEvent *)((const uintptr_t *)(uintptr_t)custom_desc->events)[29];
-    assert(row29_events[22].event == 0x3f2u);
-    uint32_t opens = 0u;
-    for (uint32_t i = 0u; i < 23u; ++i) {
-        uint32_t event = (uint32_t)row29_events[i].event & 65535u;
-        if (event == 0x2b3u || event == 0x2b8u || event == 0x2ccu || event == 0x2dbu) {
-            assert(row29_events[i].next == 0x700cu);
-            ++opens;
-        }
+    /* A retired place is refused, so its page keeps the stock rows. */
+    {
+        FxZ63Menu2Row old_decl = {0};
+        FxPlatformOwner old_owner = {0};
+        uint32_t old_handle = 0u;
+        old_decl.size = (uint32_t)sizeof(old_decl);
+        old_decl.version = FX_Z63_MENU2_VERSION;
+        strcpy(old_decl.id, "blacklvl.stills");
+        old_decl.place = FX_Z63_MENU_PLACE_RETIRED_12;
+        old_decl.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        memcpy(old_decl.title_zh, u"old", sizeof(u"old"));
+        memcpy(old_decl.title_en, u"old", sizeof(u"old"));
+        old_decl.visible = old_decl.enabled = 1u;
+        old_owner.owner = 0x424c0001u;
+        assert(!(z63_menu2_place_mask() & (1u << FX_Z63_MENU_PLACE_RETIRED_12)));
+        assert(z63_menu2_register(&state1, &old_decl, &old_owner, 1u, &old_handle) != FX_OK);
+        assert(fx_z63_menu_page(2u, 0x193u) == &g_monitor_page);
     }
-    assert(opens == 4u);
-    FxNativePage *bl_option_page = fx_z63_menu_page(2u, 0x700cu);
-    assert(bl_option_page != 0 && bl_option_page != custom);
-    FxNativeDescriptor *bl_desc = (FxNativeDescriptor *)(uintptr_t)bl_option_page->descriptor;
-    assert(bl_desc->count == 2u);
-    const FxNativeRow *bl_rows = (const FxNativeRow *)(uintptr_t)bl_desc->rows;
-    fx_z63_menu_text(1, (int32_t)bl_rows[0].word[0], &txt, &txt_bytes);
-    assert(txt_bytes > 0u);
-    const FxNativeEvent *bl_events =
-        (const FxNativeEvent *)((const uintptr_t *)(uintptr_t)bl_desc->events)[1];
-    bl_option_page->selected = 1u;
-    bl_option_page->tail = 0u;
-    uint32_t (*pick_on)(void *) = (uint32_t (*)(void *))(uintptr_t)bl_events[0].callback;
-    assert(pick_on(0) == 1u);
-    FxZ63Menu2Event bl_ev = {0};
-    assert(z63_menu2_next_event(&state1, bl_decl_handle, &bl_ev) == FX_OK);
-    assert(bl_ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && bl_ev.value == 1u);
-    fx_z63_menu_text(1, (int32_t)bl_rows[1].word[0], &txt, &txt_bytes);
-    assert(txt_bytes > 0u);
-    assert(z63_menu2_unregister(&state1, bl_decl_handle) == FX_OK);
-    g_row_state_calls = 0u;
-    assert(fx_z63_bl_menu_row_show((uint64_t)(uintptr_t)custom, 29u, 1u) == 0u);
-    assert(g_row_state_calls == 1u && g_row_state_last == 0u);
-    g_row_value_calls = 0u;
-    assert(fx_z63_bl_menu_row_value((uint64_t)(uintptr_t)custom, 0x3487u, 0x4dc0u) == 0);
-    assert(g_row_value_calls == 0u);
-    assert(fx_z63_bl_menu_row_value((uint64_t)(uintptr_t)custom, 0x1234u, 0x4dc0u) ==
-           (void *)(uintptr_t)0x55u);
-    assert(g_row_value_calls == 1u);
-    g_offset_calls = 0u;
-    fx_z63_bl_menu_offset(3u, 2u);
-    assert(g_offset_calls == 1u && g_offset_group == 3u && g_offset_value == 1u);
-    fx_z63_bl_menu_offset(2u, 2u);
-    assert(g_offset_calls == 2u && g_offset_group == 2u && g_offset_value == 2u);
-    g_addable_calls = 0u;
-    assert(fx_z63_bl_menu_addable(0x4033u) == 0u && g_addable_calls == 0u);
-    assert(fx_z63_bl_menu_addable(0x4034u) == 1u && g_addable_calls == 1u);
-    assert(g_addable_code == 0x4034u);
 
     assert(fx_z63_fenestra_feature_allowed(&state1, "nraw_tier") == 1);
     FxServiceRequest asset_req = {.operation = FX_RESOURCE_CALL, .arg = {0u, 0u, Z63_ASSETS_GET, Z63_ASSETS_FONT}};
@@ -2776,7 +2609,6 @@ int main(void) {
     assert(row_select_cb(fen_menu, 0u)(0) == 1u);
     assert(state1.fenestra_master_on == 0u);
     assert(fx_z63_item51_master(&state1.item51) == 0);
-    assert(fx_z63_item51_blacklevel_stills(&state1) == 0u);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.nlog_nr") == 0);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 0);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.view_assist") == 0);
@@ -2803,16 +2635,6 @@ int main(void) {
     assert(fx_z63_debug_resource(&state1, FX_RESOURCE_DETACH, &dbg_owner, 42u, &dbg_cookie, &dbg_req, &dbg_rep) == FX_OK);
     assert(fx_z63_debug_resource(&state1, FX_RESOURCE_ATTACH, &dbg_owner, 43u, &dbg_cookie, &dbg_req, &dbg_rep) == FX_CAPABILITY);
     assert(fx_z63_menu_page(2u, 0x193u) == &g_monitor_page);
-    assert(fx_z63_menu_page(2u, 0x700cu) == 0);
-    g_row_state_calls = 0u;
-    assert(fx_z63_bl_menu_row_show((uint64_t)(uintptr_t)&g_monitor_page, 29u, 1u) == 0u);
-    assert(g_row_state_calls == 1u && g_row_state_last == 1u);
-    g_row_value_calls = 0u;
-    assert(fx_z63_bl_menu_row_value((uint64_t)(uintptr_t)&g_monitor_page,
-                                    0x3487u, 0x4dc0u) == (void *)(uintptr_t)0x55u);
-    assert(g_row_value_calls == 1u);
-    g_addable_calls = 0u;
-    assert(fx_z63_bl_menu_addable(0x4033u) == 1u && g_addable_calls == 1u);
     assert(fx_z63_menu_font(1, 3285) == 1); /* Reverted to stock font */
     fx_z63_menu_text(1, 3285, &txt, &txt_bytes);
     assert(u16_eq(txt, u"扩展功能"));
@@ -3529,7 +3351,7 @@ int main(void) {
         req.arg[2] = FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_PLACE_INFO;
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert((uint32_t)rep.value[0] == 0x3fffeu); /* places 1..17 */
+        assert((uint32_t)rep.value[0] == 0x3effeu); /* places 1..17 */
 
         /* Build a toggle row by value: UTF-16LE, NUL terminated, zero padded. */
         FxZ63Menu2Row row;

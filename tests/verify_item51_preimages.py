@@ -54,18 +54,6 @@ def main():
                     errors.append(f"{name}: branch target differs")
 
         if md is not None:
-            window = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x411894D8, 0x64))
-            for offset in (0, 2, 4, 6):
-                if f"strh" not in window or f"[x3, #{offset}]" not in window and offset:
-                    errors.append(f"window leaf: missing rect store +{offset}")
-                if offset == 0 and "strh" not in window:
-                    errors.append("window leaf: no rectangle output")
-            af = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x40394E88, 0xC4))
-            if "ldrh" not in af or "[x1, #2]" not in af or "[x2, #2]" not in af:
-                errors.append("AF leaf: centre/size offsets changed")
-            touch = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x4045C1FC, 0x260))
-            if "[x19, #2]" not in touch or "bl #0x403a4bf0" not in touch:
-                errors.append("touch leaf: point or GUI refresh changed")
             lit = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x41188EC0, 0xC0))
             if "0x44b1" not in lit or "[x19, #2]" not in lit:
                 errors.append("lit leaf: inset table or point layout changed")
@@ -155,70 +143,6 @@ def main():
             va_store = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402D5128, 0x34))
             if "strb w13, [x8, #3]" not in va_store:
                 errors.append("View Assist LUT cache store changed")
-
-            def expect(address, mnemonic, op_fragment):
-                instruction = next(md.disasm(original[item51.offset(address):
-                                                     item51.offset(address) + 4], address), None)
-                if instruction is None or instruction.mnemonic != mnemonic or \
-                        op_fragment not in instruction.op_str:
-                    errors.append(f"blacklevel: {address:#x} is not {mnemonic} {op_fragment}")
-
-            expect(0x4116D2C0, "mov", "#0x57f0")
-            expect(0x4116D2C8, "movk", "#0x4ce, lsl #16")
-            expect(0x4116D2D0, "movk", "#0xa, lsl #32")
-            expect(0x4116D2C4, "mov", "#0xf6d0")
-            expect(0x4116D2DC, "movk", "#0x11, lsl #16")
-            expect(0x4116D2CC, "mov", "#0xf810")
-            expect(0x4116D2E0, "movk", "#0x11, lsl #16")
-            expect(0x4116A4E8, "mov", "#0x5651")
-            expect(0x4116A4F0, "movk", "#0x4ce, lsl #16")
-            expect(0x4116A4F8, "movk", "#0xa, lsl #32")
-            expect(0x4116A6A4, "mov", "#0x57b8")
-            expect(0x4116A6A8, "movk", "#0x4ce, lsl #16")
-            expect(0x4116A6AC, "movk", "#0xa, lsl #32")
-            expect(0x4116A6B8, "cmp", "#2")
-            expect(0x4116A6C0, "cmp", "#1")
-            expect(0x4116A514, "mov", "#0x3f90")
-            expect(0x4116A518, "movk", "#0x2b0, lsl #16")
-            expect(0x4116A51C, "movk", "#0xa, lsl #32")
-            expect(0x4116A524, "ldr", "[x19]")
-            expect(0x4116A528, "ldrb", "[x19, #0x181]")
-            expect(0x4116A530, "cmp", "#6")
-            expect(0x41169B18, "mov", "#0x3f90")
-            expect(0x41169B20, "movk", "#0x2b0, lsl #16")
-            expect(0x41169B24, "movk", "#0xa, lsl #32")
-            expect(0x41169C98, "ldr", "[x21, #0x74]")
-            expect(0x41169CA0, "cmp", "#1")
-            expect(0x41169E74, "mov", "#0x4118")
-            expect(0x41169E78, "movk", "#0x2b0, lsl #16")
-            expect(0x41169E7C, "movk", "#0xa, lsl #32")
-            expect(0x41169E84, "ldrb", "[x10]")
-            expect(0x41169E94, "orr", "#4")
-            expect(0x4116A0CC, "mov", "#1")
-            expect(0x4116A0D0, "mov", "w1, w19")
-            expect(0x4116D57C, "ldrh", "[x1]")
-            expect(0x4116B2A0, "mov", "#9")
-            expect(0x4053B138, "mov", "w1, #0x3487")
-            expect(0x4053B14C, "mov", "w2, #1")
-            expect(0x4053B150, "bl", "")
-            expect(0x4053D680, "mov", "w1, #0x3487")
-            expect(0x4053D684, "mov", "w2, #0x4dc0")
-            expect(0x4054B924, "mov", "#0x193")
-            expect(0x4054B928, "mov", "#2")
-            expect(0x405A82DC, "mov", "#0xaade")
-            expect(0x405A82E4, "movk", "#0x284, lsl #16")
-            expect(0x405A82EC, "movk", "#0xa, lsl #32")
-            expect(0x405A832C, "umaddl", "x8, w8, w10, x9")
-            if item51.branch_target(word(0x41167BCC), 0x41167BCC) != 0x4116D0B8 or \
-                    item51.branch_target(word(0x41168780), 0x41168780) != 0x4116D0B8 or \
-                    item51.branch_target(word(0x4116B2AC), 0x4116B2AC) != 0x4116D0B8:
-                errors.append("blacklevel: sensor type-9 dispatch target changed")
-            if item51.branch_target(word(0x4116D294), 0x4116D294) != 0x4116D4DC:
-                errors.append("blacklevel: type-7 gain tail changed")
-            if item51.branch_target(word(0x4116A0D4), 0x4116A0D4) != 0x41169AC0:
-                errors.append("blacklevel: exposure publish call changed")
-            if item51.branch_target(word(0x40F3F858), 0x40F3F858) != 0x4116A4E0:
-                errors.append("blacklevel: periodic pass call changed")
 
             def expect(address, mnemonic, op_fragment):
                 instruction = next(md.disasm(

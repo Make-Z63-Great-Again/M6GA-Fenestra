@@ -193,13 +193,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_CATEGORY_VIDEO
     },
     RETIRED_ROW(Z63_FEATURE_RETIRED_30, "nraw_opengate", Z63_CATEGORY_VIDEO),
-    {
-        Z63_FEATURE_BLACKLEVEL, "black_level", "z63.c201.blacklevel",
-        "shooting.custom.black_level", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
-        Z63_MENU_AREA_SHOOTING, 0x193u, 130, 0x3487u, 0u, 0x4dc0u,
-        Z63_CATEGORY_PHOTO
-    },
+    RETIRED_ROW(Z63_FEATURE_RETIRED_28, "black_level", Z63_CATEGORY_PHOTO),
     {
         Z63_FEATURE_THERMAL_STOP, "thermal_stop", "z63.c201.thermal_stop",
         "video.record.thermal_stop", Z63_EXT_KIND_STATUS,
@@ -289,7 +283,7 @@ uint32_t z63_feature_code_for_manifest_id(const char *feature_id)
     }
     /* Historical manifest feature_id aliases that differ from GATE.CFG catalog ids. */
     static const struct { const char *alias; uint32_t code; } k_aliases[] = {
-        { "blacklevel",   Z63_FEATURE_BLACKLEVEL },
+        { "blacklevel",   Z63_FEATURE_RETIRED_28 },
         { "gyro_sidecar", Z63_FEATURE_GYRO_GCSV },
         { "nlog_nr",      Z63_FEATURE_NLOG_NR },
         { "noise_filter", Z63_FEATURE_NOISEFLT },

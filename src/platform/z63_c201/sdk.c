@@ -137,10 +137,6 @@ FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_configure, (
     FxZ63PortState *, const FxZ63RawPrecapturePlan *));
 FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_clear, (
     FxZ63PortState *));
-FX_WEAK_DECL(FxResult, fx_z63_blacklevel_resource, (uint32_t, FxPlatformOwner *, uint64_t,
-                                           uint64_t *, const FxServiceRequest *,
-                                           FxServiceReply *));
-FX_WEAK_DECL(void, fx_z63_blacklevel_clear_policy, (void));
 FX_WEAK_DECL(FxResult, fx_z63_audio_filter_resource, (uint32_t, FxPlatformOwner *, uint64_t,
              uint64_t *, const FxServiceRequest *, FxServiceReply *));
 FX_WEAK_DECL(FxResult, z63_svc_wav_call, (FxZ63PortState *, FxPlatformOwner *,
@@ -361,7 +357,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        Z63_GATE = 23u, Z63_PRO_RES = 24u,
        Z63_NLOG_NR = 26u, Z63_RAW_PRECAPTURE = 27u, Z63_PIXEL_SHIFT = 28u,
        Z63_PHOTO_TOOLS = 29u, Z63_PHOTO_ENHANCE = 30u, /* 31 is retired. */
-       Z63_DEHAZE = 32u, BLACKLEVEL = 33u, Z63_WAV_SHUTTER = 34u,
+       Z63_DEHAZE = 32u, /* 33 is retired. */ Z63_WAV_SHUTTER = 34u,
        Z63_CALLBACKS = 35u, Z63_FN3 = 36u, MOVIE_TRACE = 37u,
        Z63_AF_OVERLAY = 38u, Z63_FONT = 39u, VIDEO_COLOR_V2 = 40u,
        VIDEO_PHOTO_LOG = 41u, VIDEO_LOG_DISPLAY = 42u,
@@ -1497,25 +1493,6 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_dehaze_call(q, a);
     }
-    if (binding->address == BLACKLEVEL) {
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
-            return FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_resource)
-                ? fx_z63_blacklevel_resource(op, owner, token, cookie, q, a)
-                : FX_OK;
-        if (!gate_allows("black_level")) {
-            if (FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_clear_policy)) fx_z63_blacklevel_clear_policy();
-            return FX_CAPABILITY;
-        }
-        if (!FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_resource)) return FX_CAPABILITY;
-        if (op == FX_RESOURCE_ATTACH)
-            return fx_z63_port_admits_modules()
-                ? fx_z63_blacklevel_resource(op, owner, token, cookie, q, a)
-                : FX_INTERRUPTED;
-        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        FxZ63PortState *port = fx_z63_port_state();
-        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        return fx_z63_blacklevel_resource(op, owner, token, cookie, q, a);
-    }
     if (binding->address == AUDIO_CAPTURE_FILTER) {
         if (!FX_WEAK_HOOK_PRESENT(fx_z63_audio_filter_resource)) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH && !fx_z63_port_admits_modules()) return FX_INTERRUPTED;
@@ -1788,9 +1765,6 @@ static const FxNamedBinding bindings[] = {
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO_COLOR},
     {.name = "camera.video.noise", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO_COLOR},
-    {.name = FX_Z63_BLACKLEVEL_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = FX_Z63_BLACKLEVEL_VERSION, .capabilities = FX_SDK_BINDING,
-     .address = BLACKLEVEL},
     {.name = FX_Z63_AUDIO_FILTER_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_AUDIO_FILTER_VERSION, .capabilities = FX_SDK_BINDING,
      .address = AUDIO_CAPTURE_FILTER},

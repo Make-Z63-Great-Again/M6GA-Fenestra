@@ -44,7 +44,6 @@ PLACE_MAP = {
     "native_video_file": 9,
     "native_video_tone": 10,
     "native_monitor_assist": 11,
-    "native_monitor_row": 12,
     "native_sound_row": 13,
 }
 

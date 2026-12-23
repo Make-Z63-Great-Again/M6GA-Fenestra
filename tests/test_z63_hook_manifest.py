@@ -170,16 +170,16 @@ class HookManifestTests(unittest.TestCase):
         has_out = out is not None and out.is_dir()
         paths = [str(ROOT / "host" / "z63_port_hooks.json")]
         if has_out:
-            paths += [str(out / "blacklevel.hooks.json"), str(out / "h265_quality.hooks.json")]
+            paths += [str(out / "af_overlay.hooks.json"), str(out / "wav_shutter.hooks.json")]
         sections, owners, names, flags = hooks.read_manifests(paths, original, BASE)
         routes = [row for _after, rows in sections for row in rows]
         self.assertEqual(names[0], "port")
-        self.assertEqual(len(routes), 13 if has_out else 0)
+        self.assertEqual(len(routes), 3 if has_out else 0)
         if has_out:
-            self.assertEqual(sum(1 for o in owners.values() if o == "blacklevel"), 11)
-            self.assertEqual(sum(1 for o in owners.values() if o == "h265_quality"), 2)
+            self.assertEqual(sum(1 for o in owners.values() if o == "af_overlay"), 2)
+            self.assertEqual(sum(1 for o in owners.values() if o == "wav_shutter"), 1)
             self.assertEqual({after for after, _rows in sections},
-                             {"photo_log", "item51_runtime"})
+                             {"item51_runtime", "raw_precapture"})
 
 
 if __name__ == "__main__":

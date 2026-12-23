@@ -186,8 +186,6 @@ int z63_svc_gate_take_event(uint32_t *sequence, uint32_t *kind,
     return taken;
 }
 
-FX_WEAK_DECL(void, fx_z63_blacklevel_clear_policy, (void));
-
 void z63_gate_diag_set(uint32_t step, uint32_t rc, uint32_t bytes)
 {
     s_gate_save_diag.step = step;
@@ -219,9 +217,6 @@ void z63_gate_sync_port_mirrors(FxZ63PortState *port)
                           port->fenestra_adapter.gate.master_on ? FX_Z63_MASTER_ON : FX_Z63_MASTER_OFF,
                           memory_order_release);
     if (!port->fenestra_adapter.gate.master_on) {
-        atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
-        if (FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_clear_policy))
-            fx_z63_blacklevel_clear_policy();
         fx_z63_af_overlay_port_reset(port);
     }
 }

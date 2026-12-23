@@ -167,8 +167,6 @@ static void test_gate_port_mirrors(void)
     memset(&g_port, 0, sizeof(g_port));
     g_port.fenestra_adapter.font_armed = 1;
     g_port.fenestra_adapter.gate.master_on = 1;
-    atomic_store_explicit(&g_port.item51.blacklevel_stills, 1u,
-                          memory_order_release);
     atomic_store_explicit(&g_port.item51.af_overlay, 1u, memory_order_release);
     z63_gate_sync_port_mirrors(&g_port);
     assert(atomic_load_explicit(&g_port.font_active, memory_order_acquire) == 1u);
@@ -176,8 +174,6 @@ static void test_gate_port_mirrors(void)
                                 memory_order_acquire) == 1u);
     assert(atomic_load_explicit(&g_port.item51.master,
                                 memory_order_acquire) == FX_Z63_MASTER_ON);
-    assert(atomic_load_explicit(&g_port.item51.blacklevel_stills,
-                                memory_order_acquire) == 1u);
     assert(atomic_load_explicit(&g_port.item51.af_overlay,
                                 memory_order_acquire) == 1u);
 
@@ -187,8 +183,6 @@ static void test_gate_port_mirrors(void)
                                 memory_order_acquire) == 0u);
     assert(atomic_load_explicit(&g_port.item51.master,
                                 memory_order_acquire) == FX_Z63_MASTER_OFF);
-    assert(atomic_load_explicit(&g_port.item51.blacklevel_stills,
-                                memory_order_acquire) == 0u);
     assert(atomic_load_explicit(&g_port.item51.af_overlay,
                                 memory_order_acquire) == 0u);
 }

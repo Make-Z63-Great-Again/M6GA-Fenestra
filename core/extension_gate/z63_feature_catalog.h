@@ -38,7 +38,7 @@ enum z63_feature_code {
     Z63_FEATURE_PIXEL_SHIFT = 25,
     Z63_FEATURE_PHOTO_ENHANCE = 26,
     Z63_FEATURE_3D_LUT = 27,
-    Z63_FEATURE_BLACKLEVEL = 28,
+    Z63_FEATURE_RETIRED_28 = 28, /* was black level; do not reuse */
     Z63_FEATURE_THERMAL_STOP = 29,
     Z63_FEATURE_RETIRED_30 = 30, /* was 3:2 recording; do not reuse */
     Z63_FEATURE_CARD_WRITE = 31,
@@ -53,6 +53,7 @@ static inline int z63_feature_is_retired(uint32_t code)
 {
     switch (code) {
     case Z63_FEATURE_RETIRED_23:
+    case Z63_FEATURE_RETIRED_28:
     case Z63_FEATURE_RETIRED_30:
         return 1;
     default:

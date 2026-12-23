@@ -12,7 +12,7 @@ Manifest format (``m6ga.hooks/v1``)::
     {"schema": "m6ga.hooks/v1", "owner": "<plugin id>",
      "routes": [{"site": "0x4116d294", "before": "0x14000092",
                  "target": "0x4116d4dc", "kind": "tail",
-                 "handler": "fx_z63_blacklevel_gain"}]}
+                 "handler": "fx_z63_example_gate"}]}
 
 ``site``/``before``/``target`` accept ``0x`` strings or integers.  ``kind`` is
 one of the frozen gate kinds.  ``handler`` names a Port-side thin hook that is

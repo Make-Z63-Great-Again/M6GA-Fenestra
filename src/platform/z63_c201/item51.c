@@ -8,7 +8,6 @@ FX_WEAK_DECL(void, fx_z63_af_overlay_port_reset, (FxZ63PortState *));
 
 #define FX_Z63_MOVIE_STATE_ADDRESS UINT64_C(0xa03d857e0)
 
-FX_WEAK_DECL(void, fx_z63_blacklevel_clear_policy, (void));
 
 #if defined(__aarch64__)
 static uint32_t movie_state(void) {
@@ -44,9 +43,6 @@ int fx_z63_item51_toggle_master(FxZ63PortState *port) {
                           current == FX_Z63_MASTER_ON ? FX_Z63_MASTER_OFF : FX_Z63_MASTER_ON,
                           memory_order_release);
     if (current == FX_Z63_MASTER_ON) {
-        atomic_store_explicit(&port->item51.blacklevel_stills, 0u, memory_order_release);
-        if (FX_WEAK_HOOK_PRESENT(fx_z63_blacklevel_clear_policy))
-            fx_z63_blacklevel_clear_policy();
         if (FX_WEAK_HOOK_PRESENT(fx_z63_af_overlay_port_reset))
             fx_z63_af_overlay_port_reset(port);
         else
@@ -157,13 +153,6 @@ int fx_z63_item51_select_lut3d_photo_log(FxZ63PortState *port, uint32_t on) {
     if (!feature_selectable(port, FX_Z63_ITEM51_ALLOW_LUT3D) || on > 1u)
         return 0;
     atomic_store_explicit(&port->item51.lut3d_photo_log, on, memory_order_release);
-    return 1;
-}
-
-int fx_z63_item51_select_blacklevel(FxZ63PortState *port, uint32_t on) {
-    if (!selectable(port, "black_level") || on > 1u)
-        return 0;
-    atomic_store_explicit(&port->item51.blacklevel_stills, on, memory_order_release);
     return 1;
 }
 
@@ -290,14 +279,6 @@ int fx_z63_item51_lut3d_photo_log(const FxZ63PortState *port, uint32_t *on) {
         return 0;
     *on = value;
     return 1;
-}
-
-uint32_t fx_z63_item51_blacklevel_stills(const FxZ63PortState *port) {
-    if (!port || !fx_z63_item51_master(&port->item51) ||
-        !feature_allowed(port, "black_level"))
-        return 0u;
-    uint32_t value = atomic_load_explicit(&port->item51.blacklevel_stills, memory_order_acquire);
-    return value <= 1u ? value : 0u;
 }
 
 uint32_t fx_z63_item51_af_overlay(const FxZ63PortState *port) {

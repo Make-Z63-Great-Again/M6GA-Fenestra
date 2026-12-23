@@ -245,12 +245,12 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             case CAT_SYSTEM_TITLE_TEXT:
                 *text = category_title[3u][li];
                 break;
-            case BL_OFF_TEXT: {
+            case TOGGLE_OFF_TEXT: {
                 static const uint16_t opt_off[2][3] = {u"关闭", u"關閉"};
                 *text = opt_off[li];
                 break;
             }
-            case BL_ON_TEXT: {
+            case TOGGLE_ON_TEXT: {
                 static const uint16_t opt_on[2][3] = {u"开启", u"開啟"};
                 *text = opt_on[li];
                 break;

@@ -20,7 +20,6 @@ FX_Z63_PREIMAGE_HOST_VERIFIED = 2
 # firmware runtime initialization before stage-6 PORT_INSTALL (QEMU dump proof).
 RUNTIME_MUTATED_DDR_WINDOWS = (
     (0xA029988F4, 0x8),    # log.type.pc_id
-    (0xA0284AADE, 0x47E),  # bl.registry
 )
 DATA_VA = 0xA02808000
 DATA_OFFSET = 0x5095000
@@ -92,37 +91,7 @@ WINDOWS = (
     ("viewassist.stock_m0", 0xA02810CB8, 0x30, "db4739794759df49cd654eddfdfd8f463e07571db423728b11724b2991e6d59a"),
     ("viewassist.stock_b0", 0xA02811E48, 0x100, "ed0cfd98a6ff0ee5db6efece90183abd82a3bcf4c460ab7665f27b4367afcff7"),
     ("viewassist.stock_pointers", 0x41876B70, 0x180, "1953d190b90e39fcfb483bd90f6e6ca84520af48e714f8aba42fcfbece9cbc7f"),
-    ("bl.settings.page", 0xA0290C270, 0x60, "f19c9279159817593011343589ed9ccda6a3be824e11fdda84ad4a81119ef493"),
-    ("bl.settings.descriptor", 0xA028C1F40, 0x40, "2b73cf684323067f199bf23709af53919cef84c823920e6f52e15ba00a4286ec"),
-    ("bl.settings.header", 0x43B48558, 0x110, "738287a950dbd9ece76e9751f70c6aae563fd4aebad371ca9a66d1f53f26e40b"),
-    ("bl.settings.rows", 0x43B486F0, 0x10AC, "bafa73f71b8248839a51e4f858294d5cc5538c13424c0cc2cb141c93c39af003"),
-    ("bl.settings.events", 0x43B497A0, 0x308, "a9ac8c1a639f7d2bcf2e4b8478c77e29ecb67347eb5e627705b395e3c2cb4a54"),
-    ("bl.settings.row29_events", 0x43B827E8, 0x2E0, "c6e5a95bef8d94bac0c319746b6017b56cdf06d01a597b103d4f32114095d6c8"),
-    ("bl.settings.callbacks", 0xA028F6CB0, 0x28, "72469984c5be5eb574362de9d59b5b6a49eca05d6029b796e0959563fc1f9271"),
-    ("bl.settings.groups", 0x42BC0E78, 0x38, "c3907f279ab8f16988b8e6da00e5f1e42d9b4fa18656b81b1c326f41e3ffbe6b"),
-    ("bl.registry", 0xA0284AADE, 0x47E, "1f9d3976485ecce0a34227cd5cbd0bf48859d8a1d325f61e0273c9ad9b364112"),
-    ("bl.menu.entry", 0x4053B07C, 0x100, "c6e80bf3b971db33764fa0579700c621adaf5d6fce94915850a1008ce13bfbff"),
-    ("bl.menu.leave", 0x4053B39C, 0x88, "e36f60d9b18390bb2625a535d0202d9e9ecef65e221439cd7fa4d65013e4a384"),
-    ("bl.menu.refresh", 0x4053D5D0, 0xF0, "ac3f0257abda8a95c237c4763a4421227e8facf286ad94f6cfd5f63889c100aa"),
-    ("bl.menu.addable_a", 0x405A7C5C, 0x110, "7ea7539b75380b96a960c25b97a3e65321ae60b710b3370b1c24e2fb0d8d6089"),
-    ("bl.menu.addable_b", 0x405A8B6C, 0xA0, "d4048cc4296d586ad8d0f9a20fe58b35b5ebfbdf68d0de034883b3468b026895"),
-    ("bl.menu.addable_fn", 0x405A81D8, 0x50, "a533aeab5940f99eb493106b1f56c65e567aac4f3f8955a2a2753aec19fb2e15"),
-    ("bl.menu.row_state", 0x403C2F78, 0x100, "9fc3642e66c45e999acbba3f999497792e32d9f3b22b816baa521a91fcc22829"),
-    ("bl.menu.row_value", 0x4052C900, 0x40, "9f974e3bcd028666b75a3e58c95b986f318b5b2a125c361c3e00db827f932b00"),
-    ("bl.menu.offset_impl", 0x4052E988, 0x18, "092ab930cc68a64589bf9a052cc9c42996bd06c3131f8dc1053c66999f9d9715"),
-    ("bl.sensor.gain_site", 0x4116D288, 0x60, "5d759a0794d9648b82dcf11a189881c9fb10591698f9ce84064e1889259407aa"),
-    ("bl.sensor.gain_fn", 0x4116D4DC, 0x94, "a174596eb52fcaa6b43f9506318ce3258e6594e725d2b19733f13fae3cc9a7f8"),
-    ("bl.sensor.send_fn", 0x4116D570, 0x58, "6de20b6fb6b8de0404611943b865c8c7ed631a4c2c842f0a4505311a892fa375"),
-    ("bl.sensor.dispatch", 0x4116D0B8, 0x424, "57846fd5448e75e4a9ef2d401fc6a011096038a62dcb5286312189673d150757"),
-    ("bl.sensor.publish", 0x41169AC0, 0x2BC, "73c6de2e7a939d143ff93292c53486feabf9d9c5af92d46fe1e6a0e4a5a60139"),
-    ("bl.sensor.exposure", 0x41169D7C, 0x388, "9295cbd16152a9dc4ce631053aa83aad5f3e26f9854e04ed85974d1459aed394"),
-    ("bl.sensor.pass_site", 0x40F3F840, 0x30, "ab116beaec29526ccabc486bb78f5eadb40e1ee791b9a1e8e70f1009e1299215"),
-    ("bl.sensor.pass", 0x4116A4E0, 0x27C, "ace90fc28d95a88a4ef24f9a451f7cb29b9acb03414d915c9ab210db00d17b25"),
-    ("bl.sensor.start_a", 0x41167B90, 0x60, "10e5b68b19d129eb28ec52b13afb8b85cbae9d18dbbd2471f72bc703d33da625"),
-    ("bl.sensor.start_b", 0x41168740, 0x70, "9e1a5e96083fad01ea95aa2533c8e15aa013c8c16d76734339399ae4aa928995"),
-    ("bl.sensor.capture", 0x4116B1E0, 0x100, "f5162bca9064ab08fc77ca990acf9f12b8fe66e066cb3d80ee4bc2b5e66c8e3a"),
-    ("bl.sensor.modes", 0xA02BD5848, 0x4C, "64e402e7d8f13d589722d4368ad99bc4134c7b4f479b01925e258b03358bc87c"),
-    ("bl.sensor.typerows", 0xA02BC9010, 0x100, "6eb30eea536b128b9febf02fdd3d8036111954df4da04f63df7330803590d3dd"),
+    ("menu.row_state", 0x403C2F78, 0x100, "9fc3642e66c45e999acbba3f999497792e32d9f3b22b816baa521a91fcc22829"),
     ("af.subject.page", 0xA02906210, 0x60, "cd3af16ab9bf951104f998155d4728354d52398f2e8e01582968119fb8e76a81"),
     ("af.subject.descriptor", 0xA028DA590, 0x40, "0dcd94ac6897fabc81d4c8b549a952273f2220ffa64156272e788270e6056b7d"),
     ("af.subject.header", 0x43EC97A8, 0x110, "8678080998640d225ec74c50c2d80add0d68f1872ac4c88c1f8c707a9ebe46f7"),
@@ -264,17 +233,6 @@ SITES = (
     # variant table) so a custom table reaches all four caller combinations.
     ("viewassist.matrix", 0x402D8EE4, 0xD289C508, None, False),
     ("viewassist.curve", 0x402D9078, 0xF9400135, None, False),
-    ("bl.gain", 0x4116D294, 0x14000092, 0x4116D4DC, False),
-    ("bl.publish", 0x4116A0D4, 0x97FFFE7B, 0x41169AC0, True),
-    ("bl.pass", 0x40F3F858, 0x9408AB22, 0x4116A4E0, True),
-    ("bl.start.a", 0x41167BCC, 0x9400153B, 0x4116D0B8, True),
-    ("bl.start.b", 0x41168780, 0x9400124E, 0x4116D0B8, True),
-    ("bl.capture", 0x4116B2AC, 0x94000783, 0x4116D0B8, True),
-    ("bl.menu.row_show", 0x4053B150, 0x97FA1F8A, 0x403C2F78, True),
-    ("bl.menu.row_value", 0x4053D68C, 0x97FFBC9D, 0x4052C900, True),
-    ("bl.menu.offset", 0x4053B420, 0x97FFCD5A, 0x4052E988, True),
-    ("bl.menu.addable.a", 0x405A7D2C, 0x9400012B, 0x405A81D8, True),
-    ("bl.menu.addable.b", 0x405A8BAC, 0x97FFFD8B, 0x405A81D8, True),
     ("af.gate.photo", 0x4047CA6C, 0x9402345C, 0x40509BDC, True),
     ("af.gate.video", 0x404B0A9C, 0x94016450, 0x40509BDC, True),
     ("photo.setting_get", 0x403FFCD0, 0x14337CFB, 0x410DF0BC, False),
@@ -382,42 +340,6 @@ def validate(original):
     factors = struct.unpack_from("<9I", original, offset(0x45501514))
     if factors != NRAW_FACTORS:
         raise ValueError("stock N-RAW factor table differs")
-    custom_page = struct.unpack_from("<12Q", original, offset(0xA0290C270))
-    if custom_page[:2] != (0x01930002, 0xA02902BB0) or custom_page[5] != 0xA028F6CB0:
-        raise ValueError("stock custom-settings page differs")
-    custom_desc = struct.unpack_from("<8Q", original, offset(0xA028C1F40))
-    if custom_desc[:5] != (0x80001200, 0x43B48558, 0x43B486F0, 0x43B497A0,
-                           0x2C4003A004C0061) or (custom_desc[4] & 0xFFFF) != 97:
-        raise ValueError("stock custom-settings descriptor differs")
-    custom_rows = offset(0x43B486F0)
-    if struct.unpack_from("<I", original, custom_rows + 29 * 44 + 24)[0] != 0x3487:
-        raise ValueError("stock custom-settings row 29 differs")
-    if struct.unpack_from("<I", original, custom_rows + 27 * 44 + 24)[0] != 0x32A6 or \
-            struct.unpack_from("<I", original, custom_rows + 28 * 44 + 24)[0] != 0x32AB:
-        raise ValueError("stock custom-settings Shooting/display group rows differ")
-    group_rows = struct.unpack_from("<7I", original, offset(0x42BC0E94))
-    group_first = struct.unpack_from("<7I", original, offset(0x42BC0E78))
-    if group_rows[3] != 0x32A6 or group_first[3] != 0x32A5:
-        raise ValueError("stock custom-settings group d boundary differs")
-    custom_events = offset(0x43B497A0)
-    if struct.unpack_from("<Q", original, custom_events + 29 * 8)[0] != 0x43B827E8:
-        raise ValueError("stock custom-settings row 29 events differ")
-    row29_events = offset(0x43B827E8)
-    if struct.unpack_from("<I", original, row29_events + 22 * 32)[0] != 0x3F2:
-        raise ValueError("stock custom-settings row 29 terminator differs")
-    opened = [struct.unpack_from("<4Q", original, row29_events + 32 * index)
-              for index in range(23) if struct.unpack_from("<Q", original, row29_events + 32 * index)[0] & 0xFFFF in SELECT_EVENTS]
-    if len(opened) != 4 or any(entry[1:] != (0x403C2C5C, 0, 0x1BF) for entry in opened):
-        raise ValueError("stock custom-settings row 29 select events differ")
-    registry = offset(0xA0284AADE)
-    if struct.unpack_from("<5H", original, registry + 51 * 10) != (0x3487, 0x3F55, 0x193, 0x1BF, 1):
-        raise ValueError("stock custom-settings row 29 registry record differs")
-    if (0x4033 & 0xFFF) != 51:
-        raise ValueError("stock custom-settings row 29 registry code differs")
-    type_rows = offset(0xA02BC9010) + 9 * 0x13
-    mode_rows = [original[type_rows + mode] for mode in range(19)]
-    if mode_rows[6:19] != list(range(0, 13)):
-        raise ValueError("stock type-9 mode table differs")
     subject_page = struct.unpack_from("<12Q", original, offset(0xA02906210))
     if subject_page[:2] != (0x920002, 0xA02902BB0) or subject_page[5] != 0xA028F45A0 or \
             subject_page[10] != 0xA028DA590:

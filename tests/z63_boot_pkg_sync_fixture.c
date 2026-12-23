@@ -295,6 +295,7 @@ static void seed_all_23(void) {
     seed_menu_cache_23();
 }
 
+#define RETIRED ((uint32_t)(sizeof(retired) / sizeof(retired[0])))
 static void run_tests(void) {
     for (uint32_t i = 0u; i < 32u; ++i) { g_identity[i] = g_wlm_tpl[24u + i]; g_platform.module_identity[i] = g_identity[i]; }
     reset_fs();
@@ -305,8 +306,10 @@ static void run_tests(void) {
     assert(fx_z63_boot_pkg_should_include("rawprec", 1, only_pc) == 1);
     assert(fx_z63_boot_pkg_should_include("blklvl", 1, only_pc) == 0);
     assert(fx_z63_boot_pkg_should_include("opengate", 1, only_pc) == 0);
-    /* Retired: an old card may still carry the plugin and its saved bit. */
-    assert(fx_z63_boot_pkg_should_include("opengate", 1, cat_bit(Z63_FEATURE_RETIRED_30)) == 0);
+    /* Retired: an old card may still carry the plugins and their saved bits. */
+    static const char *const retired[] = {"blklvl", "desq", "opengate"};
+    for (uint32_t i = 0u; i < RETIRED; ++i)
+        assert(fx_z63_boot_pkg_should_include(retired[i], 1, UINT64_MAX) == 0);
     assert(fx_z63_boot_pkg_should_include("zhfont", 1, cat_bit(Z63_FEATURE_ZH_FONT)) == 1);
     assert(fx_z63_boot_pkg_should_include("cfgmenu", 0, 0u) == 1);
     assert(fx_z63_boot_pkg_should_include("rawprec", 0, only_pc) == 0);
@@ -380,9 +383,9 @@ static void run_tests(void) {
     assert(ss.status == FX_Z63_BPKG_SYNC_SKIPPED && g_total_writes == prev_w);
 
     /* 5. Debounce coalesces rapid toggles, then rebuilds all but
-     * the retired plugin and preserves .BAK. */
+     * the retired plugins and preserves .BAK. */
     uint64_t all_mask = UINT64_C(0x1ffffffff);
-    g_port.fenestra_adapter.gate.enabled_mask = only_pc | cat_bit(Z63_FEATURE_BLACKLEVEL);
+    g_port.fenestra_adapter.gate.enabled_mask = only_pc | cat_bit(Z63_FEATURE_FALSE_COLOR);
     fx_z63_boot_pkg_sync_notify(&g_port);
     g_clock_ms += 1000u;
     fx_z63_boot_pkg_sync_poll(&g_port);
@@ -398,7 +401,7 @@ static void run_tests(void) {
     assert(bin && bak);
     assert(fx_boot_package_parse(&parsed, bin->data, bin->len, g_identity) == FX_OK);
     uint32_t bin_count = parsed.count;
-    assert(bin_count == 22u && strcmp(parsed.entries[0].name, "rawprec") == 0);
+    assert(bin_count == 23u - RETIRED && strcmp(parsed.entries[0].name, "rawprec") == 0);
     assert(fx_boot_package_parse(&parsed, bak->data, bak->len, g_identity) == FX_OK);
     assert(parsed.count == 2u);
     printf("ALL entries=%u pkg_bytes=%u writes=%u bytes_written=%u peak=%u\n",

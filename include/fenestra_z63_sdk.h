@@ -513,7 +513,7 @@ enum {
     FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
     FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE,   /* camera Video tone page (0x117) */
     FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST,/* camera Monitor view-assist slot (0x193) */
-    FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW,  /* camera Monitor extra slot (0x193) */
+    FX_Z63_MENU_PLACE_RETIRED_12,          /* number not in use; refused */
     FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW,    /* camera Sound menu extra slot (0x2EF) */
     FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE,  /* camera photo image-area page (0x2B) */
     FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA,   /* camera photo choose-area page (0x2C) */
@@ -1073,64 +1073,6 @@ static inline FxResult fx_sdk_z63_photo_enhance_config_write(FxSdkClient *c,
     if(!raw || bytes!=FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE,0u,
                            raw,bytes);
-}
-
-/* camera.sensor.black_level v1: plugin-owned C2.01 black-level settling and
- * stills-capture policy. The Port keeps only stock calls and mechanical
- * packet sends; every comparison and target comes from the copied SET record.
- * SEND_* references the plugin-supplied packet slot, never an address. */
-#define FX_Z63_BLACKLEVEL_BINDING "camera.sensor.black_level"
-#define FX_Z63_BLACKLEVEL_VERSION 1u
-#define FX_Z63_BLACKLEVEL_SEND_NONE 0u
-#define FX_Z63_BLACKLEVEL_SEND_FAST 1u
-#define FX_Z63_BLACKLEVEL_SEND_SLOW 2u
-enum {
-    FX_Z63_BLACKLEVEL_STATUS=0u,
-    FX_Z63_BLACKLEVEL_SET=1u,
-    FX_Z63_BLACKLEVEL_CLEAR=2u,
-    FX_Z63_BLACKLEVEL_STILLS=3u,
-};
-typedef struct { uint32_t value,reserved; } FxZ63BlacklevelChoice;
-typedef struct {
-    uint32_t revision,active;
-    uint32_t mode_first,mode_last,mode_inhibit_mask,mode_inhibit_allowed;
-    uint32_t capture_inhibit_mask,capture_inhibit_allowed;
-    uint32_t gain_action,publish_action,pass_action,start_action,capture_action;
-    uint32_t publish_selector,publish_step_blocked;
-    uint32_t publish_flags_mask,publish_flags_blocked;
-    uint32_t publish_skip_mask,publish_skip_blocked;
-    uint32_t publish_aux_mask,publish_aux_blocked;
-    uint32_t pass_step_before,pass_step_after;
-    uint32_t fast_packet,slow_packet,lens_word;
-    uint32_t row_hide_limit,row_value_id,row_value_widget;
-    uint32_t offset_group,offset_from,offset_to,blocked_code;
-} FxZ63BlacklevelSet;
-typedef struct {
-    uint32_t revision,active,writable,stills_opt_in;
-} FxZ63BlacklevelStatus;
-_Static_assert(sizeof(FxZ63BlacklevelSet)==132u,"Z63 blacklevel set ABI");
-_Static_assert(sizeof(FxZ63BlacklevelStatus)==16u,"Z63 blacklevel status ABI");
-_Static_assert(sizeof(FxZ63BlacklevelChoice)==8u,"Z63 blacklevel choice ABI");
-static inline FxResult fx_sdk_z63_blacklevel_status(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_BLACKLEVEL_STATUS,0u,0,0u);
-}
-static inline FxResult fx_sdk_z63_blacklevel_set(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding,const FxZ63BlacklevelSet *set) {
-    if(!set)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_BLACKLEVEL_SET,0u,
-                           set,(uint32_t)sizeof(*set));
-}
-static inline FxResult fx_sdk_z63_blacklevel_clear(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_BLACKLEVEL_CLEAR,0u,0,0u);
-}
-static inline FxResult fx_sdk_z63_blacklevel_stills(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding,uint32_t value) {
-    const FxZ63BlacklevelChoice request={value,0u};
-    if(value>1u)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_BLACKLEVEL_STILLS,0u,
-                           &request,sizeof(request));
 }
 
 /* camera.audio.capture_filter v1: biquad cascade on the 48 kHz stereo capture

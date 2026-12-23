@@ -2,7 +2,7 @@
 #include "fenestra_sdk.h"
 #include "b_interactive.h"
 
-#define SERVICES 4u
+#define SERVICES 3u
 #define COLOR_OPTIONS 2u
 #define COLOR_CONFIG "A:/DCIM/100NCZ63/b_col.cfg"
 #define COLOR_MAGIC 0x434f4c31u
@@ -16,13 +16,12 @@ _Static_assert(sizeof(VideoColorSet) == 24u, "camera.video.color SET ABI");
 static const char *const service_names[SERVICES] = {
     "camera.video.color",
     "camera.video.monitor_lut",
-    "camera.video.noise",
-    "camera.sensor.black_level"
+    "camera.video.noise"
 };
-static const uint8_t min_status_bytes[SERVICES] = {40u, 24u, 24u, 20u};
+static const uint8_t min_status_bytes[SERVICES] = {40u, 24u, 24u};
 /* camera.video.color moved to the v2 transaction shell; the other
  * placeholder color services stay v1. */
-static const uint32_t service_versions[SERVICES] = {2u, 1u, 1u, 1u};
+static const uint32_t service_versions[SERVICES] = {2u, 1u, 1u};
 
 enum {
     PH_START, PH_OPEN_WAIT, PH_STATUS_WAIT, PH_CFG_LOAD_WAIT, PH_SET_WAIT,

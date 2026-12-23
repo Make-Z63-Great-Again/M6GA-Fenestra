@@ -157,12 +157,13 @@ void z63_menu2_text_ids(const FxZ63Menu2Slot *slot, FxZ63Menu2Text *out)
 
 int z63_menu2_place_supported(uint32_t place)
 {
-    return place >= FX_Z63_MENU_PLACE_CAT_PHOTO && place < FX_Z63_MENU_PLACE_COUNT;
+    return place < FX_Z63_MENU_PLACE_COUNT && ((z63_menu2_place_mask() >> place) & 1u);
 }
 
 uint32_t z63_menu2_place_mask(void)
 {
-    return (1u << FX_Z63_MENU_PLACE_COUNT) - (1u << FX_Z63_MENU_PLACE_CAT_PHOTO);
+    return ((1u << FX_Z63_MENU_PLACE_COUNT) - (1u << FX_Z63_MENU_PLACE_CAT_PHOTO)) &
+           ~(1u << FX_Z63_MENU_PLACE_RETIRED_12);
 }
 
 static uint32_t utf16_length(const uint16_t *text, uint32_t cap)

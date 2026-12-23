@@ -390,7 +390,7 @@ int main(void)
      * nothing, and the features saved around it keep their own bits. */
     {
         const uint64_t retired = UINT64_C(1) << 26;
-        const uint64_t others = (UINT64_C(1) << 25) | (UINT64_C(1) << 27);
+        const uint64_t others = (UINT64_C(1) << 25) | (UINT64_C(1) << 28);
         assert(z63_feature_catalog(0)[26].id_code == Z63_FEATURE_RETIRED_30);
         uint8_t record[Z63_GATE_RECORD_BYTES];
         assert(z63_gate_record_encode(1, retired | others, record) == Z63_GATE_OK);

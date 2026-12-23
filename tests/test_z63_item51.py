@@ -67,7 +67,6 @@ class Item51Tests(unittest.TestCase):
         self.assertEqual(deferred_names, expected_deferred)
         self.assertIn("nraw.factor", deferred_names)
         self.assertIn("log.type.pc_id", deferred_names)
-        self.assertIn("bl.registry", deferred_names)
         self.assertIn("video.template", deferred_names)
         self.assertIn("monitor.template", deferred_names)
         self.assertIn("menu.page", deferred_names)
@@ -86,7 +85,6 @@ class Item51Tests(unittest.TestCase):
         self.assertIn(".quad 0x452f0b70\n.word 0x60,0x3", asm)
         self.assertIn(".quad 0xa028d8560\n.word 0x40,0x0", asm)
         self.assertIn(".quad 0xa029988f4\n.word 0x8,0x3", asm)
-        self.assertIn(".quad 0xa0284aade\n.word 0x47e,0x3", asm)
 
     def test_runtime_switch_and_rollback_fixture(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
