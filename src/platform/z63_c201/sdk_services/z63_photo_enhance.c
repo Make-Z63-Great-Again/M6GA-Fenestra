@@ -229,6 +229,21 @@ void fx_z63_photo_enhance_reset(FxZ63PortState *port)
     reset_exposure_tracks(photo);
 }
 
+/* The camera's own smoothing setting from before the first write, plus one, and
+ * the value written last, plus one. */
+static _Atomic uint32_t s_smoothing_own, s_smoothing_set;
+
+/* Runs when the switch goes off, where the plugin may no longer write. A value
+ * the user has picked since then stays. */
+static void restore_smoothing(void)
+{
+    const uint32_t own = atomic_exchange_explicit(&s_smoothing_own, 0u, memory_order_acq_rel);
+    const uint32_t set = atomic_exchange_explicit(&s_smoothing_set, 0u, memory_order_acq_rel);
+    if (own && set && own != set && preimage_ok() &&
+        read_stock(FX_Z63_KEY_EXPOSURE_SMOOTHING) == set - 1u)
+        (void)write_verified(FX_Z63_KEY_EXPOSURE_SMOOTHING, own - 1u);
+}
+
 FxResult z63_svc_photo_enhance_status(FxZ63PortState *port,
                                       FxZ63PhotoEnhanceStatus *status)
 {
@@ -266,6 +281,11 @@ FxResult z63_svc_photo_enhance_write_smoothing(FxZ63PortState *port,
         return FX_BUSY;
     if (!ordinary_photo_mode())
         return FX_STATE;
+    uint32_t none = 0u;
+    (void)atomic_compare_exchange_strong_explicit(
+        &s_smoothing_own, &none, read_stock(FX_Z63_KEY_EXPOSURE_SMOOTHING) + 1u,
+        memory_order_acq_rel, memory_order_acquire);
+    atomic_store_explicit(&s_smoothing_set, stock_value + 1u, memory_order_release);
     return write_verified(FX_Z63_KEY_EXPOSURE_SMOOTHING, stock_value);
 }
 
@@ -301,6 +321,7 @@ FxResult z63_svc_photo_enhance_clear(FxZ63PortState *port)
 {
     if (!port)
         return FX_ARGUMENT;
+    restore_smoothing();
     fx_z63_photo_enhance_reset(port);
     return FX_OK;
 }
@@ -401,6 +422,7 @@ uint32_t fx_z63_photo_lenr_should_run(uint32_t stock_on, uint32_t exposure_units
 static int photo_enhance_gate_ctrl(FxZ63PortState *port, uint32_t op)
 {
     (void)op;
+    restore_smoothing();
     fx_z63_photo_enhance_reset(port);
     return 0;
 }

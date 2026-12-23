@@ -104,6 +104,12 @@ int main(void)
     assert(atomic_load(&g_port.photo_enhance.flicker_smooth) == 0u);
     assert(fx_z63_photo_exposure_filter(FX_Z63_KEY_SHUTTER_SPEED, 140u) == 140u);
     assert(fx_z63_photo_lenr_should_run(0u, 400u) == 0u);
+    /* The first write above found 0: switching off gives that back. */
+    assert(fx_test_z63_photo_enhance_stock[0] == 0u);
+    assert(z63_svc_photo_enhance_write_smoothing(&g_port, 1u) == FX_OK);
+    fx_test_z63_photo_enhance_stock[0] = 2u; /* the user, in the camera menu */
+    assert(z63_svc_photo_enhance_clear(&g_port) == FX_OK);
+    assert(fx_test_z63_photo_enhance_stock[0] == 2u);
     puts("PASS photo enhance service primitives and hooks");
     return 0;
 }
