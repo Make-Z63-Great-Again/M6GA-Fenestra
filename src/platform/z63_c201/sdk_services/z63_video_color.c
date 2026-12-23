@@ -145,7 +145,8 @@ static FxResult rollback_log_snapshot(z63_assets_backend_t *backend)
 }
 
 static FxResult rollback_color_after_tone(FxZ63PortState *port,
-                                          uint32_t tone_generation)
+                                          uint32_t tone_generation,
+                                          int invalidate_va)
 {
     FxResult overall = rollback_log_snapshot(fx_z63_assets_backend(port));
     if (s_tone_applied) {
@@ -158,7 +159,7 @@ static FxResult rollback_color_after_tone(FxZ63PortState *port,
     }
     atomic_store_explicit(&s_va_active, s_old_va_active, memory_order_release);
     atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
-    if (z63_svc_view_assist_invalidate)
+    if (invalidate_va && z63_svc_view_assist_invalidate)
         z63_svc_view_assist_invalidate();
     if (overall == FX_OK) {
         s_committed = 0u;
@@ -410,7 +411,7 @@ static FxResult color_commit(FxZ63PortState *port, const FxServiceRequest *q,
         fx_z63_log_pipeline_trace(5u, commit.log_type,
                                   (int32_t)((slots_ok ? 0 : 1) | (tone_ok ? 0 : 2)),
                                   18u);
-        if (rollback_color_after_tone(port, tone_generation) != FX_OK)
+        if (rollback_color_after_tone(port, tone_generation, 1) != FX_OK)
             return FX_INTEGRITY;
         return FX_INTEGRITY;
     }
@@ -436,7 +437,7 @@ static FxResult color_restore_locked(FxZ63PortState *port)
         s_tone_applied = 0u;
         return FX_OK;
     }
-    return rollback_color_after_tone(port, s_tone_generation);
+    return rollback_color_after_tone(port, s_tone_generation, 0);
 }
 
 static FxResult color_release(FxZ63PortState *port, FxPlatformOwner *owner,
@@ -450,7 +451,7 @@ static FxResult color_release(FxZ63PortState *port, FxPlatformOwner *owner,
     if (s_attached &&
         owner_matches((uintptr_t)owner, token, s_owner, s_token)) {
         if (s_committed)
-            result = rollback_color_after_tone(port, s_tone_generation);
+            result = rollback_color_after_tone(port, s_tone_generation, 1);
         ui_clear_locked();
         s_attached = 0u;
         s_owner = 0u;
@@ -859,6 +860,8 @@ static FxResult log_display_call(FxZ63PortState *port, FxPlatformOwner *owner,
     } else {
         if (q->bytes) { result = FX_ARGUMENT; goto done; }
         log_display_clear_locked(1u);
+        if (!s_committed && z63_svc_view_assist_invalidate)
+            z63_svc_view_assist_invalidate();
         a->value[0] =
             atomic_load_explicit(&s_display_generation, memory_order_acquire);
     }
@@ -936,7 +939,7 @@ void z63_svc_video_color_disable(void)
     FxZ63PortState *port = fx_z63_port_state();
     if (lock_acquire()) {
         if (s_committed)
-            (void)rollback_color_after_tone(port, s_tone_generation);
+            (void)rollback_color_after_tone(port, s_tone_generation, 1);
         s_attached = 0u;
         s_owner = 0u;
         s_token = 0u;

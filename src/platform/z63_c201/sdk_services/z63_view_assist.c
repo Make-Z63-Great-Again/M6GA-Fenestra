@@ -377,8 +377,10 @@ static int view_assist_custom_lut_allowed(const FxZ63PortState *port)
 static _Atomic uint32_t s_va_pub_hits;
 static _Atomic uint32_t s_va_raw_hits;
 static _Atomic uint32_t s_va_pub_rej;
-static _Atomic uint32_t s_va_rej_ctx = UINT32_MAX;
-static _Atomic uint32_t s_va_rej_ms = UINT32_MAX;
+static _Atomic uint64_t s_published_slots[3];
+
+_Static_assert(sizeof(_Atomic uint64_t) == sizeof(uint64_t),
+               "atomic published slot must match pointer-sized slot");
 
 static uint32_t va_read_ctx_key(void)
 {
@@ -411,18 +413,12 @@ void z63_svc_view_assist_diag(uint32_t *pub, uint32_t *raw, uint32_t *rej,
     if (rej) *rej = atomic_load_explicit(&s_va_pub_rej, memory_order_acquire);
     if (cache) *cache = (uint32_t)FX_Z63_VA_CACHE_BYTE;
     if (idx) *idx = (uint32_t)FX_Z63_VA_INDEX;
-    uint32_t rc = atomic_load_explicit(&s_va_rej_ctx, memory_order_acquire);
-    uint32_t rm = atomic_load_explicit(&s_va_rej_ms, memory_order_acquire);
-    if (ctx) *ctx = rc != UINT32_MAX ? rc : va_read_ctx_key();
-    if (ms) *ms = rm != UINT32_MAX ? rm : va_read_movie_state();
+    if (ctx) *ctx = va_read_ctx_key();
+    if (ms) *ms = va_read_movie_state();
 }
 
 static uint64_t published_va_table(uint32_t table)
 {
-    uint32_t ctx = va_read_ctx_key();
-    uint32_t ms = va_read_movie_state();
-    atomic_store_explicit(&s_va_rej_ctx, ctx, memory_order_release);
-    atomic_store_explicit(&s_va_rej_ms, ms, memory_order_release);
     /* Record when 0x06000016 reads 0 (flag 0x10), but do not drop an active
      * plugin-published View Assist record solely on that key: on Z6III C2.01
      * real-camera video standby hits this hook with 0x06000016 == 0 and
@@ -447,11 +443,12 @@ static uint64_t published_va_table(uint32_t table)
         return 0u;
     }
     atomic_fetch_add_explicit(&s_va_pub_hits, 1u, memory_order_release);
-    static uint64_t published_slots[3];
     uint32_t offset = table == Z63_SVC_VA_TABLE_MATRIX ? 0u :
                       table == Z63_SVC_VA_TABLE_CURVE_A ? 0x18u : 0x98u;
-    published_slots[table] = (uint64_t)(uintptr_t)(record + offset);
-    return (uint64_t)(uintptr_t)&published_slots[table];
+    atomic_store_explicit(&s_published_slots[table],
+                          (uint64_t)(uintptr_t)(record + offset),
+                          memory_order_release);
+    return (uint64_t)(uintptr_t)&s_published_slots[table];
 }
 
 uint64_t z63_svc_view_assist_table(FxZ63PortState *port, uint32_t table)
