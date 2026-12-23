@@ -109,6 +109,8 @@ typedef struct {
     const uintptr_t *stock_sound_events;
     uint32_t sound_installed;
     uint32_t sound_active;
+    uint32_t sound_title;
+    uint64_t sound_next;
     VideoList files, tones;
     uint32_t video_ready, video_fault;
     /* Generic lazy stock-page attachment buffers (allocated only when a
@@ -195,6 +197,7 @@ FX_WEAK_DECL(const FxNativeDescriptor *, fx_test_z63_video_descriptor, (void));
 FX_WEAK_DECL(const FxNativePage *, fx_test_z63_monitor_page, (void));
 FX_WEAK_DECL(const FxNativeDescriptor *, fx_test_z63_monitor_descriptor, (void));
 FX_WEAK_DECL(const FxNativeEvent *, fx_test_z63_monitor_row29_events, (void));
+FX_WEAK_DECL(const FxNativePage *, fx_test_z63_sound_page, (void));
 extern uint32_t fx_test_z63_file_type;
 static FxNativePage *setup(void) { return fx_test_z63_setup_page(); }
 static uintptr_t stock_descriptor_addr(void) { return fx_test_z63_stock_descriptor(); }
@@ -937,7 +940,15 @@ static FxNativePage *resolve_attached_page(FxZ63Menu *state, uint32_t spec_idx) 
                                      srows, sevents, sp->stock_count,
                                      0x3f2u, ops, count, &out_count) != FX_OK)
             return 0;
+        /* The camera also looks this page up while it is open: keep the
+         * widget pointers it stored on entry. */
+        const uint64_t surface = ap->page.surface, content = ap->page.content;
+        const int entered = ap->page.identity == sp->identity;
         ap->page = *stock;
+        if (entered) {
+            ap->page.surface = surface;
+            ap->page.content = content;
+        }
         ap->descriptor = *sd;
         ap->descriptor.rows = (uintptr_t)ap->rows;
         ap->descriptor.events = (uintptr_t)ap->events;
@@ -1084,9 +1095,12 @@ static void sync_setup_rows(FxZ63Menu *state) {
     }
     state->ext_count = count;
     __atomic_store_n(&state->descriptor.count, (uint16_t)(STOCK_ROWS + 1u + count), __ATOMIC_RELEASE);
-    sync_declared_pages(state);
 }
 
+/* Runs on whatever task changed a row, usually a plugin worker, and the page
+ * it affects may be on screen. A page object must keep its engine-owned
+ * surface/content pointers here, so the category pages are left alone: they
+ * are rebuilt when the menu task next enters one (fx_z63_menu_page). */
 void fx_z63_menu_sync_projection(FxZ63PortState *owner) {
     if (!owner) return;
     FxZ63Menu *state = (FxZ63Menu *)atomic_load_explicit(&owner->menu, memory_order_acquire);
@@ -1172,8 +1186,8 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
 
 /* Select handler for a plugin row inside a category page. Nikon calls a row
  * callback without arguments, so the row comes from the active category page
- * (recorded by fx_z63_menu_page) and its current row index. The page is
- * rebuilt whenever the row set changes, so index and slot always agree. */
+ * (recorded by fx_z63_menu_page) and its current row index. Rows only move
+ * when the page is entered again, so the index matches what is on screen. */
 static uint32_t declared_row_select(void *context) {
     (void)context;
     FxZ63Menu *state = menu_state();
@@ -1188,7 +1202,9 @@ static uint32_t declared_row_select(void *context) {
     if (idx < port_rows || idx - port_rows >= state->decl_cat_count[category - 1u])
         return 0u;
     FxZ63Menu2Slot *slot = state->decl_cat[category - 1u][idx - port_rows];
-    if (!slot || !slot->in_use) return 0u;
+    /* The row may be gone, or its slot reused for another place, since this
+     * page was built. */
+    if (!slot || !slot->in_use || !slot->visible || slot->place != category) return 0u;
     uint32_t result = z63_menu2_select(slot);
     if (result && slot->control == FX_Z63_MENU2_CONTROL_SUBPAGE) {
         FxZ63Menu2Text ids = {0};
@@ -1200,19 +1216,27 @@ static uint32_t declared_row_select(void *context) {
     return result;
 }
 
-/* Rebuild the four category pages when a plugin row was added, removed or
- * re-ordered. Native widgets keep the page pointer, so the page identity and
- * backing storage stay put; only rows change. */
-static void sync_declared_pages(FxZ63Menu *state) {
-    if (!state || !state->owner) return;
-    /* Master state and every row's (slot, place, order, visibility, value)
-     * decide the page contents; anything else must not trigger a rebuild. */
+/* Master state and every row's (slot, place, order, visibility, value)
+ * decide the page contents; anything else must not trigger a rebuild. */
+static uint64_t declared_signature(const FxZ63Menu *state) {
     uint64_t signature = atomic_load_explicit(&state->owner->fenestra_master_on, memory_order_acquire);
     for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
         const FxZ63Menu2Slot *slot = &state->owner->menu2.slots[i];
         signature = signature * 131u + (slot->in_use ? slot->text_slot * 7u + slot->place * 3u +
                                         slot->order + slot->visible * 5u + slot->value * 11u : 0u);
     }
+    return signature;
+}
+
+/* Rebuild the four category pages when a plugin row was added, removed or
+ * re-ordered. The build clears the whole page object, including the widget
+ * pointers the menu engine stored when it entered the page, and the engine
+ * dereferences those on the next key press. Call this only before the first
+ * entry (install) or from the menu task when it is about to enter a page,
+ * never from a plugin or settings worker. */
+static void sync_declared_pages(FxZ63Menu *state) {
+    if (!state || !state->owner) return;
+    const uint64_t signature = declared_signature(state);
     if (signature == state->decl_signature && state->decl_own_built)
         return;
     const uintptr_t callbacks[5] = {
@@ -1723,7 +1747,15 @@ static int sync_sound_page(FxZ63Menu *state) {
     z63_menu2_text_ids(slot, &ids);
     uint64_t next = slot->control == FX_Z63_MENU2_CONTROL_SUBPAGE
                         ? MENU2_OWN_PAGE : WAV_OPTION_PAGE;
-    state->sound_page = *state->stock_sound_page;
+    /* This runs on every native page lookup, also while the Sound page is
+     * open. Copy the stock page once only: a later copy would drop the widget
+     * pointers the menu engine stored in ours when it entered the page. */
+    if (state->sound_installed && state->sound_title == ids.title && state->sound_next == next) {
+        state->sound_active = 1u;
+        return 1;
+    }
+    if (!state->sound_installed)
+        state->sound_page = *state->stock_sound_page;
     state->sound_descriptor = *state->stock_sound_descriptor;
     memcpy(state->sound_rows, state->stock_sound_rows,
            SOUND_STOCK_ROWS * sizeof(state->sound_rows[0]));
@@ -1746,6 +1778,8 @@ static int sync_sound_page(FxZ63Menu *state) {
     state->sound_descriptor.events = (uintptr_t)state->sound_events;
     state->sound_descriptor.count = SOUND_ROWS;
     state->sound_page.descriptor = (uintptr_t)&state->sound_descriptor;
+    state->sound_title = ids.title;
+    state->sound_next = next;
     state->sound_installed = 1u;
     state->sound_active = 1u;
     return 1;
@@ -1975,6 +2009,11 @@ static void menu_install_locked(FxZ63PortState *owner) {
                 monitor_row29 = fx_test_z63_monitor_row29_events();
         }
     }
+    if (FX_WEAK_HOOK_PRESENT(fx_test_z63_sound_page) && (sound = fx_test_z63_sound_page()) != 0) {
+        sound_descriptor = (const FxNativeDescriptor *)sound->descriptor;
+        sound_rows = (const FxNativeRow *)sound_descriptor->rows;
+        sound_events = (const uintptr_t *)sound_descriptor->events;
+    }
 #endif
     if (video && video_descriptor) {
         video_rows = (const FxNativeRow *)video_descriptor->rows;
@@ -2135,6 +2174,7 @@ static void menu_install_locked(FxZ63PortState *owner) {
     state->descriptor.rows = (uintptr_t)state->rows;
     state->descriptor.events = (uintptr_t)state->events;
     sync_setup_rows(state);
+    sync_declared_pages(state);
     (void)sync_layouts(state);
 
     FxNativeTextBank *bank = 0;
@@ -2462,14 +2502,17 @@ void fx_z63_menu_cat_stats(const FxZ63PortState *owner, uint32_t cat[4], uint32_
     (void)owner;
     FxZ63Menu *state = menu_state();
     if (!state) return;
-    if (cat) {
-        cat[0] = state->photo_menu.descriptor.count;
-        cat[1] = state->video_category_menu.descriptor.count;
-        cat[2] = state->focus_menu.descriptor.count;
-        cat[3] = state->system_menu.descriptor.count;
-    }
-    if (decl) {
-        for (uint32_t i = 0u; i < 4u; ++i)
-            decl[i] = state->decl_cat_count[i];
+    /* Pages follow the declared rows when they are next entered. Until then
+     * report the rows that entry will show, not the previous build. */
+    const int current = state->owner && declared_signature(state) == state->decl_signature;
+    const FxNativeMenu *menus[4] = {&state->photo_menu, &state->video_category_menu,
+                                    &state->focus_menu, &state->system_menu};
+    FxZ63Menu2Slot *rows[Z63_MENU2_ROWS];
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        uint32_t live = current || !state->owner ? state->decl_cat_count[i]
+            : z63_menu2_category(state->owner, i + 1u, rows,
+                                 FX_NATIVE_ROWS < Z63_MENU2_ROWS ? FX_NATIVE_ROWS : Z63_MENU2_ROWS);
+        if (cat) cat[i] = current ? menus[i]->descriptor.count : live;
+        if (decl) decl[i] = live;
     }
 }

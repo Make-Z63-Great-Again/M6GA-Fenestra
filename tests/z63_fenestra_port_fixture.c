@@ -206,6 +206,12 @@ static uintptr_t g_monitor_events[FX_Z63_MONITOR_STOCK_ROWS];
 static FxNativeEvent g_monitor_nav[FX_Z63_MENU_HANDLER_EVENTS];
 static FxNativeEvent g_monitor_row29[23];
 static uintptr_t g_monitor_callbacks[5] = {1u, 1u, 1u, 1u, 1u};
+#define SOUND_STOCK 6u
+static FxNativePage g_sound_page, g_photo_page;
+static FxNativeDescriptor g_sound_desc, g_photo_desc;
+static FxNativeRow g_sound_rows[SOUND_STOCK], g_photo_rows[2];
+static uintptr_t g_sound_events[SOUND_STOCK], g_photo_events[2];
+static FxNativeEvent g_sound_nav[2];
 static uint8_t g_stock_fonts[3285];
 static uint8_t g_stock_attr_lang1[3285];
 static uintptr_t g_stock_attrs[29];
@@ -855,6 +861,8 @@ FxNativePage *fx_z63_page_original(uint32_t g, uint32_t id) {
     (void)g;
     if ((id & 0xffffu) == 0x010au) return &g_video_page;
     if ((id & 0xffffu) == 0x0193u) return &g_monitor_page;
+    if ((id & 0xffffu) == 0x02efu) return &g_sound_page;
+    if ((id & 0xffffu) == 0x002bu) return &g_photo_page;
     return &g_setup_page;
 }
 void fx_z63_text_original(int32_t l, int32_t id, const uint16_t **t, uint32_t *b) { (void)l; (void)id; static const uint16_t s[] = u"stock"; *t = s; *b = 10u; }
@@ -873,6 +881,7 @@ const FxNativeDescriptor *fx_test_z63_video_descriptor(void) { return &g_video_d
 const FxNativePage *fx_test_z63_monitor_page(void) { return &g_monitor_page; }
 const FxNativeDescriptor *fx_test_z63_monitor_descriptor(void) { return &g_monitor_desc; }
 const FxNativeEvent *fx_test_z63_monitor_row29_events(void) { return g_monitor_row29; }
+const FxNativePage *fx_test_z63_sound_page(void) { return &g_sound_page; }
 
 uint64_t fx_z63_bl_stock_row_state(uint64_t window, uint32_t index, uint32_t state) {
     (void)window; (void)index;
@@ -1254,6 +1263,21 @@ static void init_stock_menu_fixture(void) {
     g_monitor_page.descriptor = (uintptr_t)&g_monitor_desc;
     g_monitor_page.callbacks = (uintptr_t)g_monitor_callbacks;
 
+    memset(&g_sound_page, 0, sizeof(g_sound_page));
+    memset(&g_photo_page, 0, sizeof(g_photo_page));
+    for (uint32_t i = 0u; i < SOUND_STOCK; ++i) g_sound_events[i] = (uintptr_t)g_sound_nav;
+    g_sound_nav[0].event = 0x2b3u;
+    g_sound_nav[1].event = 0x3f2u;
+    for (uint32_t i = 0u; i < 2u; ++i) g_photo_events[i] = (uintptr_t)g_monitor_row29;
+    g_sound_desc = (FxNativeDescriptor){.flags = UINT32_C(0x80001002), .header = (uintptr_t)g_monitor_header,
+        .rows = (uintptr_t)g_sound_rows, .events = (uintptr_t)g_sound_events, .count = SOUND_STOCK};
+    g_sound_page.identity = UINT32_C(0x02ef0002);
+    g_sound_page.descriptor = (uintptr_t)&g_sound_desc;
+    g_photo_desc = (FxNativeDescriptor){.flags = UINT32_C(0x80001000), .header = (uintptr_t)g_monitor_header,
+        .rows = (uintptr_t)g_photo_rows, .events = (uintptr_t)g_photo_events, .count = 2u};
+    g_photo_page.identity = UINT32_C(0x002b0002);
+    g_photo_page.descriptor = (uintptr_t)&g_photo_desc;
+
     for (uint32_t i = 0u; i < Z63_FONT_TABLE_ENTRIES; ++i) {
         g_stock_ptrs[i] = UINT64_C(0x100000) + (uint64_t)i * 0x1000u;
         g_stock_sizes[i] = 0x800u + i;
@@ -1523,6 +1547,101 @@ static uint32_t count_write_enable_logs(const FxZ63PortState *state) {
             ++count;
     }
     return count;
+}
+
+void fx_z63_menu_cat_stats(const FxZ63PortState *owner, uint32_t cat[4], uint32_t decl[4]);
+static FxZ63Menu2Row live_row(const char *id, uint32_t place, int32_t order) {
+    FxZ63Menu2Row row = {0};
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    strcpy(row.id, id);
+    row.place = place;
+    row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    row.order = order;
+    memcpy(row.title_zh, u"A", sizeof(u"A"));
+    memcpy(row.title_en, u"A", sizeof(u"A"));
+    row.visible = 1u;
+    row.enabled = 1u;
+    return row;
+}
+
+/* The menu engine stores its widgets in a page when it enters it and reads
+ * them back on every key press. Nothing a plugin does from its own task, and
+ * no lookup of another page, may drop them while the page is open. */
+static void open_page_keeps_its_widgets(FxZ63PortState *port) {
+    static uint8_t surface, content;
+    static const uint32_t pages[4] = {0x7014u, 0x7015u, 0x7016u, 0x7017u};
+    static const uint32_t extra_place[2] = {FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE,
+                                            FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW};
+    FxPlatformOwner owner = {0};
+    owner.owner = 0x4c495645u;
+    for (uint32_t c = 0u; c < 4u; ++c) {
+        uint32_t cat[4], decl[4];
+        fx_z63_menu_cat_stats(port, cat, decl);
+        const uint32_t before = cat[c];
+        uint32_t first = 0u, more[3] = {0u};
+        FxZ63Menu2Row row = live_row("live.first", c + 1u, -100);
+        assert(z63_menu2_register(port, &row, &owner, 0x4c495645u, &first) == FX_OK);
+        FxNativePage *page = fx_z63_menu_page(2u, pages[c]);
+        assert(page);
+        const FxNativeDescriptor *desc = (const FxNativeDescriptor *)page->descriptor;
+        assert(desc->count == before + 1u);
+        /* entered */
+        page->surface = (uintptr_t)&surface;
+        page->content = (uintptr_t)&content;
+        page->selected = 0u;
+        const FxNativeRow top = ((const FxNativeRow *)desc->rows)[0];
+        /* switched on: the worker declares more rows, here and elsewhere */
+        row = live_row("live.same", c + 1u, -200);
+        assert(z63_menu2_register(port, &row, &owner, 0x4c495645u, &more[0]) == FX_OK);
+        for (uint32_t i = 0u; i < 2u; ++i) {
+            row = live_row(i ? "live.sound" : "live.photo", extra_place[i], 5);
+            assert(z63_menu2_register(port, &row, &owner, 0x4c495645u, &more[i + 1u]) == FX_OK);
+        }
+        FxZ63Menu2Update change = {.handle = first, .value = 1u, .visible = 1u, .enabled = 1u};
+        assert(z63_menu2_update(port, first, &change) == FX_OK);
+        assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
+        assert(page->identity >> 16 == pages[c] && desc->count == before + 1u);
+        assert(!memcmp(&top, (const FxNativeRow *)desc->rows, sizeof(top)));
+        /* diagnostics already count the row that the next entry will show */
+        fx_z63_menu_cat_stats(port, cat, decl);
+        assert(cat[c] == before + 2u && decl[c] == before + 2u);
+        /* switched off again, still on the same page */
+        for (uint32_t i = 0u; i < 3u; ++i)
+            assert(z63_menu2_unregister(port, more[i]) == FX_OK);
+        assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
+        /* the next entry shows the current rows */
+        assert(z63_menu2_unregister(port, first) == FX_OK);
+        assert(page->surface == (uintptr_t)&surface);
+        page = fx_z63_menu_page(2u, pages[c]);
+        assert((page ? ((const FxNativeDescriptor *)page->descriptor)->count : 0u) == before);
+    }
+    /* Stock pages that carry a plugin row: the camera looks every page up
+     * again each time it opens one, also the page that is already open. */
+    static const uint32_t stock[2] = {0x2bu, 0x2efu};
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        uint32_t handle[2] = {0u};
+        FxZ63Menu2Row row = live_row("live.one", extra_place[i], 5);
+        assert(z63_menu2_register(port, &row, &owner, 0x4c495645u, &handle[0]) == FX_OK);
+        FxNativePage *page = fx_z63_menu_page(2u, stock[i]);
+        assert(page && page != fx_z63_page_original(2u, stock[i]));
+        page->surface = (uintptr_t)&surface;
+        page->content = (uintptr_t)&content;
+        (void)fx_z63_menu_page(2u, 0x10au);
+        assert(fx_z63_menu_page(2u, stock[i]) == page);
+        assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
+        row = live_row("live.two", extra_place[i], 1);
+        assert(z63_menu2_register(port, &row, &owner, 0x4c495645u, &handle[1]) == FX_OK);
+        assert(z63_menu2_unregister(port, handle[0]) == FX_OK);
+        assert(fx_z63_menu_page(2u, stock[i]) == page);
+        assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
+        const FxNativeDescriptor *desc = (const FxNativeDescriptor *)page->descriptor;
+        FxZ63Menu2Text ids;
+        z63_menu2_text_ids(z63_menu2_slot(port, handle[1]), &ids);
+        assert(((const FxNativeRow *)desc->rows)[desc->count - 1u].word[0] == ids.title);
+        assert(z63_menu2_unregister(port, handle[1]) == FX_OK);
+        assert(fx_z63_menu_page(2u, stock[i]) == fx_z63_page_original(2u, stock[i]));
+    }
 }
 
 int main(void) {
@@ -2278,6 +2397,7 @@ int main(void) {
         assert(fx_z63_menu_page(2u, 0x10au) != fx_z63_page_original(2u, 0x10au));
         assert(z63_menu2_unregister(&state1, h265_h) == FX_OK);
     }
+    open_page_keeps_its_widgets(&state1);
     {
         const FxPlatform *platform = fx_z63_sdk_platform();
         const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
