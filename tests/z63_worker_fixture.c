@@ -42,7 +42,9 @@ void fx_card_boot_release(void *ctx,void *p) {
     ++releases;
     free(p);
 }
-uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return 1u; }
+static uint64_t clock_ms=1u;
+static uint32_t grace_steps_ms,grace_refused;
+uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return clock_ms; }
 FxResult fx_card_boot_wait_ms(void *ctx,uint32_t n) {
     (void)ctx;
     if(n==100u)longjmp(parked,1);
@@ -101,6 +103,10 @@ FxResult fx_service_event(FxServiceOwner *s,uint32_t event,uint32_t value) {
 }
 FxResult fx_service_dispatch(FxServiceOwner *s,const FxServiceRequest *q,FxServiceReply *a) {
     s->last_sequence=q->sequence;
+    if(grace_steps_ms && grace_calls) { /* a card step that takes a while */
+        clock_ms+=grace_steps_ms;
+        if(grace_refused) { *a=(FxServiceReply){.sequence=q->sequence,.result=FX_IO}; return FX_IO; }
+    }
     if(q->operation==FX_S_EVENT) {
         *a=(FxServiceReply){.sequence=q->sequence,.result=FX_EMPTY};
         return FX_EMPTY;
@@ -156,6 +162,7 @@ FxResult fx_z63_session_invoke_grace(FxZ63ModuleSession *s,uint64_t deadline,int
     ++grace_calls;
     if(api_slot) last_grace_event=api_slot->event;
     if(grace_timeout)return FX_TIMEOUT;
+    if(grace_steps_ms)exchange.request=(FxServiceRequest){.sequence=invocations+grace_calls,.operation=FX_S_PLATFORM};
     if(grace_empty_event) {
         /* Draining FX_S_EVENT with an empty queue acknowledges STOP. */
         exchange.request=(FxServiceRequest){.sequence=invocations,.operation=FX_S_EVENT};
@@ -180,6 +187,7 @@ static void reset(void) {
     requested_bytes=0u;
     grace_calls=last_grace_event=0u;
     grace_timeout=grace_empty_event=0;
+    clock_ms=1u;grace_steps_ms=grace_refused=0u;
     admitted=create_failure=resume_failure=close_on_create=0;
 }
 
@@ -346,6 +354,19 @@ int main(void) {
     stop_on_action=0;
     assert(grace_calls==1u && last_grace_event==FX_EVENT_STOP);
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u);
+    /* Card steps of 90 ms: each served one renews the 200 ms, for 500 ms in all.
+     * Refused ones renew nothing. */
+    for(uint32_t refused=0u;refused<2u;++refused) {
+        reset();admitted=1;worker=0;grace_steps_ms=90u;grace_refused=refused;
+        assert(fx_z63_worker_start(&compose,1u,1u,&worker,0)==FX_OK && worker);
+        assert(fx_z63_worker_bind_menu(1u,21u)==1);
+        assert(fx_z63_worker_action_feature(21u,7u)==1);
+        stop_on_action=worker;
+        run_until_park();
+        stop_on_action=0;
+        assert(grace_calls==(refused?3u:6u) && last_grace_event==FX_EVENT_STOP);
+        assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u);
+    }
     /* FX_S_EVENT -> FX_EMPTY with no queued events ends the grace loop early. */
     reset();admitted=1;worker=0;grace_empty_event=1;
     assert(fx_z63_worker_start(&compose,1u,1u,&worker,0)==FX_OK && worker);
@@ -380,9 +401,9 @@ int main(void) {
     }
     /* scope (65536+4096) plus the worker record. */
     assert(unit>69632u);
-    /* The nine workers created above still hold their claims, as on the
+    /* The eleven workers created above still hold their claims, as on the
      * camera until reboot. */
-    assert(started+9u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
+    assert(started+11u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
     reset();
     return 0;
 }

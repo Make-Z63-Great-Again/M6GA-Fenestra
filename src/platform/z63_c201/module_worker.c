@@ -280,13 +280,17 @@ static FxResult owner_fault(FxZ63ModuleWorker *w) {
  * grace window, then stop services. Local variables keep FxZ63ModuleWorker
  * (and therefore heap_reserved) unchanged from r7b. */
 #define FX_Z63_STOP_NOTIFIED 16u
+/* Time to stop. Every request that is served starts it again, up to the total: a
+ * module that closes and names a file waits for the card at each step. */
 #define FX_Z63_STOP_GRACE_MS 200u
+#define FX_Z63_STOP_TOTAL_MS 500u
 static FxResult graceful_stop(FxZ63ModuleWorker *w) {
     FxServiceModule *api=w->buffers.api;
     FxServiceExchange *exchange=w->buffers.exchange;
     uint64_t now=fx_card_boot_clock_ms(0);
-    if(now==UINT64_MAX || now>UINT64_MAX-FX_Z63_STOP_GRACE_MS)return FX_CAPABILITY;
+    if(now==UINT64_MAX || now>UINT64_MAX-2u*FX_Z63_STOP_TOTAL_MS)return FX_CAPABILITY;
     uint64_t deadline=now+FX_Z63_STOP_GRACE_MS;
+    const uint64_t last=now+FX_Z63_STOP_TOTAL_MS;
     (void)fx_service_event(&w->service,FX_EVENT_STOP,0u);
     if(!fx_z63_session_pending(w->session) && exchange)
         memset(&exchange->reply,0,sizeof(FxServiceReply));
@@ -324,6 +328,10 @@ static FxResult graceful_stop(FxZ63ModuleWorker *w) {
                    (q.operation==FX_S_EVENT && a.result==FX_EMPTY && w->service.events_count==0u))
                     notified=1;
                 if(w->service.fault)return FX_INTEGRITY;
+                if(a.result==FX_OK && (now=fx_card_boot_clock_ms(0))<last) {
+                    deadline=now+FX_Z63_STOP_GRACE_MS;
+                    if(deadline>last)deadline=last;
+                }
             }
         } else if(r==FX_TIMEOUT) {
             /* Grace deadline expired (or was reached): clean stop, no panic. */

@@ -821,7 +821,7 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
      * (e.g. BOOTPKG.BIN spawned workers before confirm_workers()). */
     uint32_t count=state->workers?atomic_load_explicit(&state->worker_count,memory_order_acquire):0u;
     int workers_done = 0;
-    /* Workers get up to 200 ms grace + up to 2000 ms service stop; wait ~2.5 s
+    /* Workers get 200 ms grace, 500 ms while they finish a file, + up to 2000 ms service stop; wait ~2.5 s
      * so clean shutdown and route uninstall never race a still-running worker
      * or a settings-worker card write. */
     for(uint32_t i=0u;i<500u;++i) {
