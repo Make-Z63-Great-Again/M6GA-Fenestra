@@ -719,8 +719,8 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
     if (!state || !owner || !cookie || (!closing && (!request || !reply))) return FX_ARGUMENT;
     if (closing) {
         if (atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) return FX_BUSY;
-    } else {
-        lock(state);
+    } else if (!lock(state)) {
+        return FX_BUSY;
     }
     FxResult result = FX_OK;
     if (operation == FX_RESOURCE_ATTACH) {
