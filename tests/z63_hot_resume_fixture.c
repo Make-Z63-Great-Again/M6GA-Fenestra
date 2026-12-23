@@ -899,14 +899,27 @@ static void e_stuck(void) {
     atomic_store(&stuck_plugin, 5u);
     fx_card_boot_wait_ms(0, 300u);
     power_off();
-    /* Same as without this feature: the entries stay, aborted. */
+    /* The ev-8 path ran out of time: the code pages stay, aborted... */
     CHECK(atomic_load(&CTRL32(4)) & 4u);
+    atomic_store(&stuck_plugin, UINT32_MAX);
+    /* ...until the last plugin has ended and the watcher gives them back. */
+    WAIT_FOR(!atomic_load(&CTRL32(4)), 5000u);
+    check_stock();
     cancel(800u);
-    WAIT_FOR(reason() == FX_HOT_UNDO_DIRTY, 3000u);
-    fx_card_boot_wait_ms(0, 4000u);
-    EQUAL(resumes(), 0u);
-    EQUAL(plugins_running(), 0u);
-    for (uint32_t p = 0u; p < PLUGINS; ++p) EQUAL(atomic_load(&starts[p]), 1u);
+    WAIT_FOR(resumes() == 1u, 9000u);
+    check_up();
+}
+/* The cancel is over before the stuck plugin ends. */
+static void e_stuck_long(void) {
+    cold_boot();
+    atomic_store(&stuck_ms, 6000u);
+    atomic_store(&stuck_plugin, 5u);
+    fx_card_boot_wait_ms(0, 300u);
+    power_off();
+    atomic_store(&stuck_plugin, UINT32_MAX);
+    cancel(500u);
+    WAIT_FOR(resumes() == 1u, 15000u);
+    check_up();
 }
 /* A plugin that faulted on its own is parked too and gets a fresh start. */
 static void e_faulted(void) {
@@ -1007,6 +1020,7 @@ int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } plain[] = {
         {"a_once", a_once}, {"a_five", a_five}, {"b_completed", b_completed}, {"c_request", c_request},
         {"c_queued", c_queued}, {"d_before_commit", d_before_commit}, {"e_stuck", e_stuck},
+        {"e_stuck_long", e_stuck_long},
         {"e_faulted", e_faulted}, {"f_removed", f_removed}, {"f_swapped", f_swapped},
         {"f_swapped_no_package", f_swapped_no_package}, {"f_no_package", f_no_package},
         {"g_stuck_two", g_stuck_two}, {"g_bad_state", g_bad_state}, {"g_unreadable", g_unreadable},

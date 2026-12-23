@@ -97,6 +97,9 @@ void fx_z63_startup_adopt_settings(void);
 void fx_z63_startup_settings_ended(void);
 /* activation.c */
 void fx_z63_startup_stop_again(struct FxZ63PortState *);
+void fx_z63_startup_stop_settled(struct FxZ63PortState *);
+/* card_port_install.c */
+int fx_card_port_wait_attach_idle(uint32_t max_ms);
 /* port.c */
 void fx_z63_port_undo(void);
 

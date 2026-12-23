@@ -35,7 +35,7 @@ extern uint8_t __fx_rw_reset_begin[], __fx_pie_mem_end[];
 enum {
     POLL_MS = 50u, IDLE_POLL_MS = 200u, STABLE_READS = 3u, BAD_READS = 3u,
     FROZEN_MS = 3000u, GIVE_UP_MS = 60000u, THREAD_WAIT_MS = 3000u,
-    UNDO_WAIT_MS = 2000u, DATA_LIMIT = 256u,
+    UNDO_WAIT_MS = 2000u, LATE_UNDO_MS = 60000u, LATE_UNDO_TRIES = 3u, DATA_LIMIT = 256u,
 };
 enum { UNDO_IDLE, UNDO_RUNNING, UNDO_CLEAN, UNDO_DIRTY };
 
@@ -385,15 +385,41 @@ static void note_give_up(uint32_t reason) {
     fx_card_boot_clean_poc((uintptr_t)record, (uint32_t)sizeof(*record));
 }
 
+/* The ev-8 path waits about two seconds for the Port's threads. One that needed
+ * longer kept every code page in place, and nobody came back for them. This
+ * thread does, as soon as the last of the others has ended. */
+static int undo_late(void) {
+    uint64_t last = fx_card_boot_clock_ms(0);
+    for (uint32_t waited = 0u; !fx_z63_worker_threads_parked() || !fx_card_port_wait_attach_idle(0u);
+         waited += POLL_MS) {
+        if (waited >= LATE_UNDO_MS || fx_card_boot_wait_ms(0, POLL_MS) != FX_OK) return 0;
+        const uint64_t now = fx_card_boot_clock_ms(0);
+        if (now < last || now - last > FROZEN_MS) return 0; /* see fx_hot_poll */
+        last = now;
+    }
+    for (uint32_t tries = 0u; tries < LATE_UNDO_TRIES; ++tries) {
+        fx_z63_startup_stop_settled(fx_z63_port_state());
+        fx_z63_port_undo();
+        if (atomic_load_explicit(&keep.undo, memory_order_acquire) == UNDO_CLEAN) return 1;
+        if (fx_card_boot_wait_ms(0, IDLE_POLL_MS) != FX_OK) return 0;
+    }
+    return 0;
+}
+
 int fx_hot_resume_wait(void) {
     for (;;) {
-        uint32_t undo;
+        uint32_t undo, late = 0u;
         while ((undo = atomic_load_explicit(&keep.undo, memory_order_acquire)) != UNDO_CLEAN) {
-            if (undo == UNDO_DIRTY) { note_give_up(FX_HOT_UNDO_DIRTY); return 0; }
+            if (undo == UNDO_DIRTY) {
+                if (!undo_late()) { note_give_up(FX_HOT_UNDO_DIRTY); return 0; }
+                late = 1u;
+                continue;
+            }
             if (fx_card_boot_wait_ms(0, IDLE_POLL_MS) != FX_OK) return 0;
         }
         if (!keep.captured) { note_give_up(FX_HOT_NOT_CAPTURED); return 0; }
-        FxHotPoll poll = {0};
+        /* The cancel may be over already, so the power-off counts as seen. */
+        FxHotPoll poll = {.seen_off = late};
         uint32_t reason = watch(&poll, FX_Z63_RESUME_TRIGGER, 0);
         if (reason == FX_HOT_GO) reason = reinstall(&poll);
         if (reason == FX_HOT_DONE) { keep.info.reason = reason; return 1; }

@@ -768,6 +768,14 @@ void fx_z63_startup_stop_again(FxZ63PortState *state) {
     if (state) atomic_store_explicit(&state->cleanup_claimed, 0u, memory_order_release);
     atomic_store_explicit(&s_stop_status, 0u, memory_order_release);
 }
+
+/* The caller has seen every plugin thread parked and is the settings thread
+ * itself: what timed out before is over. The card is not touched again, the
+ * camera may have unmounted it by now. */
+void fx_z63_startup_stop_settled(FxZ63PortState *state) {
+    if (state) atomic_store_explicit(&state->cleanup_claimed, 1u, memory_order_release);
+    atomic_store_explicit(&s_stop_status, 0u, memory_order_release);
+}
 #endif
 
 static int stop_late_workers(FxZ63PortState *state) {
