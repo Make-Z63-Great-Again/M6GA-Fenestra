@@ -319,7 +319,7 @@ def build_core(destination, *, overwrite=False, timeout=180):
 
     # Compute canonical semantic Core<->Port ABI SHA-256 directly from Core's compiled descriptor (SL-33).
     desc_addr, desc_size, _ = table['fx_core_abi_descriptor']
-    if desc_size != 40 or desc_addr + desc_size > pie['rx_bytes']:
+    if desc_size < 40 or (desc_size % 4) != 0 or desc_addr + desc_size > pie['rx_bytes']:
         raise ValueError('invalid fx_core_abi_descriptor in Core ELF')
     desc_bytes = pie['image'][desc_addr:desc_addr + desc_size]
     core_abi_sha = hashlib.sha256(b'FXPORT-ABI-v2:' + desc_bytes).hexdigest()
@@ -369,8 +369,10 @@ def read_core(out):
     pie = extract_pie_image(out / 'main.elf', table)
     if sha(image) != sha(pie['image']) or core['entry'] != table['fx_universal_core_start'][0]:
         raise ValueError('Core ELF does not match main.bin')
-    desc_addr = table['fx_core_abi_descriptor'][0]
-    want_abi = hashlib.sha256(b'FXPORT-ABI-v2:' + pie['image'][desc_addr:desc_addr + 40]).hexdigest()
+    desc_addr, desc_size, _ = table['fx_core_abi_descriptor']
+    if desc_size < 40 or (desc_size % 4) != 0 or desc_addr + desc_size > pie['rx_bytes']:
+        raise ValueError('invalid fx_core_abi_descriptor in Core ELF')
+    want_abi = hashlib.sha256(b'FXPORT-ABI-v2:' + pie['image'][desc_addr:desc_addr + desc_size]).hexdigest()
     if core['core_abi_sha256'] != want_abi:
         raise ValueError('Core semantic ABI hash mismatch')
     for name, hex_hash in core['exports'].items():
@@ -744,16 +746,22 @@ def make_port_source(out, plan, core, original, boot_site):
         f'    .tag6 = "{nvm_tag6}",\n'
         f'    .target_sha256 = {{{app_sha_bytes}}},\n'
         '};\n'
-        'void fx_card_port_nvm_on_latch(void) {\n'
-        '    (void)fx_nvm_virtual_activate(&fx_port_nvm_store, &fx_port_nvm_io,\n'
-        '        fx_port_nvm_replay_specs, (uint32_t)(sizeof(fx_port_nvm_replay_specs) / sizeof(fx_port_nvm_replay_specs[0])));\n'
+        'int fx_card_port_nvm_on_latch(void) {\n'
+        '    uint32_t spec_n = (uint32_t)(sizeof(fx_port_nvm_replay_specs) / sizeof(fx_port_nvm_replay_specs[0]));\n'
+        '    FxResult r = fx_nvm_virtual_activate(&fx_port_nvm_store, &fx_port_nvm_io, fx_port_nvm_replay_specs, spec_n);\n'
+        f'    int32_t (*delay_fn)(uint32_t) = (int32_t (*)(uint32_t))(uintptr_t)UINT64_C({port_cfg["TASK_DELAY"]:#x});\n'
+        '    for (uint32_t wait = 0u; r == FX_BUSY && wait < 5000u; ++wait) {\n'
+        '        (void)delay_fn(1u);\n'
+        '        r = fx_nvm_virtual_activate(&fx_port_nvm_store, &fx_port_nvm_io, fx_port_nvm_replay_specs, spec_n);\n'
+        '    }\n'
+        '    return (int)r;\n'
         '}\n'
-        'void fx_card_port_nvm_poll(uint64_t now_ms, int force_all) {\n'
+        'int fx_card_port_nvm_poll(uint64_t now_ms, int force_all) {\n'
         '    if (!now_ms && !force_all) now_ms = fx_port_nvm_now_ms();\n'
-        '    (void)fx_nvm_virtual_poll_flush(&fx_port_nvm_store, now_ms, force_all);\n'
+        '    return (int)fx_nvm_virtual_poll_flush(&fx_port_nvm_store, now_ms, force_all);\n'
         '}\n'
-        'void fx_card_port_nvm_clear(void) {\n'
-        '    (void)fx_nvm_virtual_clear(&fx_port_nvm_store,\n'
+        'int fx_card_port_nvm_clear(void) {\n'
+        '    return (int)fx_nvm_virtual_clear(&fx_port_nvm_store,\n'
         '        fx_port_nvm_replay_specs, (uint32_t)(sizeof(fx_port_nvm_replay_specs) / sizeof(fx_port_nvm_replay_specs[0])));\n'
         '}\n'
         'uint32_t fx_card_port_nvm_status(int clearing) {\n'

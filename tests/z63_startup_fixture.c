@@ -53,11 +53,11 @@ int fx_z63_fenestra_gate_set_feature(FxZ63PortState *state, uint32_t id_code, in
 int fx_z63_fenestra_gate_r3d_retry(FxZ63PortState *state) {
     (void)state; return 0;
 }
+void fx_z63_font_boot_if_attached(FxZ63PortState *state) { (void)state; }
 void fx_z63_ai_init(FxZ63AiModels *state) { (void)state; }
 void fx_z63_photo_tools_init(FxZ63PhotoTools *photo) { (void)photo; }
 void fx_z63_pixel_shift_service_init(FxZ63PixelShiftService *service) { (void)service; }
 void fx_z63_movie_trace_tick(FxZ63PortState *state) { (void)state; }
-void fx_z63_font_boot_if_attached(FxZ63PortState *state) { (void)state; }
 #include "card_boot_profile.h"
 #include "fenestra_text.h"
 #include "save_diag.h"
@@ -614,15 +614,21 @@ int main(int argc, char **argv) {
     assert(shutdown_waits==52u && removes==0u);
 #endif
     release_catalog_after=0u;
+    /* Once STOP is set a late maintenance tick must not start another card
+     * write while shutdown owns the flag removal. */
+    uint32_t bootrec_before=bootrec_writes;
+    atomic_store(&port->boot_files_pending,2u);
+    fx_z63_startup_maintenance(port);
+    assert(bootrec_writes==bootrec_before && atomic_load(&port->boot_files_pending)==2u);
 
     reset();guard=window=catalog=1;sizes[2]=FX_STARTUP_RECORD;
     assert(attach()==FX_OK && confirmed);
     atomic_store(&port->catalog_lock,1u);
     event(FX_BOOT_SHUTDOWN);
 #if FX_Z63_BOOT_GUARD
-    assert(shutdown_waits==150u && !removes && sizes[0]==FX_STARTUP_RECORD);
+    assert(shutdown_waits==550u && !removes && sizes[0]==FX_STARTUP_RECORD);
 #else
-    assert(shutdown_waits==150u && !removes && sizes[0]==0u);
+    assert(shutdown_waits==550u && !removes && sizes[0]==0u);
 #endif
 
     reset();guard=window=catalog=shutdown_during_confirm=1;sizes[2]=FX_STARTUP_RECORD;
@@ -703,7 +709,7 @@ int main(int argc, char **argv) {
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_OK);
     shutdown_on_create=1;
     run_settings();
-    assert(aborted && shutdown_waits==150u && !writes && !removes && closes==1u && current<0);
+    assert(aborted && shutdown_waits==550u && !writes && !removes && closes==1u && current<0);
     assert(fx_z63_startup_settings_request(port,FX_Z63_SETTINGS_TOGGLE)==FX_STATE);
     reset();
     assert(attach()==FX_OK);

@@ -1,29 +1,38 @@
 #include "fenestra_startup_service.h"
+#include "fenestra_startup_files.h"
 #include "fenestra_memory.h"
 void fx_startup_service_init(FxStartupService *s,uint32_t identity,FxStartupBackend backend) {
     memset(s,0,sizeof(*s));fx_startup_init_profile(&s->journal,0,identity);
     s->backend=backend;atomic_store(&s->desired,s->journal.desired);
 }
 static void activate(FxStartupService *s) {
-    if(s->journal.phase!=FX_STARTUP_READY || atomic_load(&s->shutdown))return;
+    if(s->journal.phase!=FX_STARTUP_READY || fx_startup_service_shutting_down(s))return;
     uint64_t token=s->backend.token(s->backend.context);
     FxResult r=fx_startup_arm(&s->journal,&s->io,token?token:1u);
-    if(r==FX_OK)r=atomic_load(&s->shutdown)?FX_STATE:s->backend.activate(s->backend.context);
+    if(r==FX_OK)r=fx_startup_service_shutting_down(s)?FX_STATE:s->backend.activate(s->backend.context);
     if(r!=FX_OK)s->journal.error=r;
 }
 void fx_startup_service_tick(FxStartupService *s) {
-    if(atomic_load_explicit(&s->shutdown,memory_order_acquire)) {
-        if(!atomic_load(&s->shutdown_done)) {
+    uint32_t ep=atomic_load_explicit(&s->shutdown_epoch,memory_order_acquire);
+    if(fx_sd_is_active_word(ep)) {
+        if(!fx_sd_completed(&s->shutdown_done_epoch,ep)) {
             if(s->journal.phase==FX_STARTUP_ARMED && s->backend.health &&
                s->backend.health(s->backend.context)==FX_OK)
                 fx_startup_running(&s->journal);
-            FxResult stopped=s->backend.stop(s->backend.context);
-            if(stopped!=FX_BUSY) {
-                if(stopped==FX_OK && atomic_load(&s->cleanup_window) && s->journal.phase==FX_STARTUP_RUNNING)
+            FxResult stopped=s->backend.stop(s->backend.context,ep);
+            if(stopped!=FX_BUSY && fx_sd_same_active(&s->shutdown_epoch,ep)) {
+                int cw_ok=fx_sd_cleanup_open(&s->shutdown_epoch,ep);
+                if(stopped==FX_OK && cw_ok && s->journal.phase==FX_STARTUP_RUNNING) {
+                    fx_startup_files_set_clean_epoch(&s->io,ep);
                     (void)fx_startup_clean_shutdown(&s->journal,&s->io,1);
-                else if(stopped!=FX_OK)
+                    fx_startup_files_set_clean_epoch(&s->io,0u);
+                } else if(stopped!=FX_OK) {
                     s->journal.error=stopped;
-                atomic_store_explicit(&s->shutdown_done,1u,memory_order_release);
+                } else if(!cw_ok && s->journal.phase==FX_STARTUP_RUNNING) {
+                    s->journal.error=FX_TIMEOUT;
+                }
+                if(fx_sd_same_active(&s->shutdown_epoch,ep))
+                    atomic_store_explicit(&s->shutdown_done_epoch,fx_sd_gen(ep),memory_order_release);
             }
         }
     } else {
@@ -81,7 +90,7 @@ void fx_startup_service_tick(FxStartupService *s) {
         atomic_store_explicit(&s->phase,s->journal.phase,memory_order_release);
         /* Keep s->command non-zero until journal I/O and state publication
          * complete so Saving reflects active I/O and overlapping requests
-         * consistently return FX_BUSY across both ZR and Z9 ports (START-06). */
+         * consistently return FX_BUSY across ZR, Z9, and Z6III ports (START-06). */
         if(command)atomic_store_explicit(&s->command,0u,memory_order_release);
         return;
     }
@@ -91,7 +100,7 @@ void fx_startup_service_tick(FxStartupService *s) {
     atomic_store_explicit(&s->phase,s->journal.phase,memory_order_release);
 }
 FxResult fx_startup_service_request(FxStartupService *s,uint32_t command) {
-    if(!s || command<FX_START_AUTO_ON || command>FX_START_RESET || atomic_load(&s->shutdown))return FX_STATE;
+    if(!s || command<FX_START_AUTO_ON || command>FX_START_RESET || fx_startup_service_shutting_down(s))return FX_STATE;
     uint32_t empty=0;
     return atomic_compare_exchange_strong(&s->command,&empty,command)?FX_OK:FX_BUSY;
 }

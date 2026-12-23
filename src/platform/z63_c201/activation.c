@@ -821,7 +821,10 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
      * (e.g. BOOTPKG.BIN spawned workers before confirm_workers()). */
     uint32_t count=state->workers?atomic_load_explicit(&state->worker_count,memory_order_acquire):0u;
     int workers_done = 0;
-    for(uint32_t i=0u;i<100u;++i) {
+    /* Workers get up to 200 ms grace + up to 2000 ms service stop; wait ~2.5 s
+     * so clean shutdown and route uninstall never race a still-running worker
+     * or a settings-worker card write. */
+    for(uint32_t i=0u;i<500u;++i) {
         uint32_t stopped=0u;
         for(uint32_t j=0u;j<count;++j) {
             if(!state->workers[j]) { ++stopped; continue; }
@@ -829,7 +832,7 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
             /* A faulted plugin already ran finish() and only parks, so it cannot hold the shutdown flag hostage. */
             if(phase==FX_Z63_WORKER_FAULT || phase==FX_Z63_WORKER_STOPPED)++stopped;
         }
-        if(stopped==count) {
+        if(stopped==count && fx_z63_startup_maintenance_idle()) {
             workers_done = 1;
             /* Own the card until shutdown completes, including flag removal. */
             uint32_t unlocked=0u;
@@ -837,6 +840,7 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
                 if(fx_card_boot_wait_ms(0,5u)!=FX_OK)break;
                 continue;
             }
+            fx_z63_gyro_finish(state);
             if(confirmed && atomic_load_explicit(&state->journal_status,memory_order_acquire)!=FX_Z63_JOURNAL_CLOSE)
                 (void)fx_z63_startup_clean_shutdown(state);
             break;

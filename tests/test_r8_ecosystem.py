@@ -15,26 +15,26 @@ sys.path.insert(0, str(ROOT / 'host'))
 
 import build_card_loader
 import build_dist
-import card_payload
 import export_sdk
 import module_manifest
 import platform_profiles
 import ptp_contract
 import ptp_identity
+from _native_runner import require_sanitizers
 
 
 def _compiler() -> str:
     cc = shutil.which('clang') or shutil.which('gcc')
     if not cc:
+        if require_sanitizers():
+            raise AssertionError('clang or gcc required (FENESTRA_REQUIRE_SANITIZERS=1)')
         raise unittest.SkipTest('clang or gcc required')
     return cc
 
 
 def _compile_and_run(test_case: unittest.TestCase, prefix: str, sources: list[str], fixture_c: str) -> None:
     cc = _compiler()
-    build = ROOT / 'build'
-    build.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=prefix, dir=build) as tmp:
+    with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
         folder = Path(tmp)
         src = folder / 'fixture.c'
         src.write_text('#define _CRT_SECURE_NO_WARNINGS\n' + fixture_c, encoding='ascii')
@@ -294,7 +294,7 @@ int main(void) {
     assert(intercepted == 1);
     assert(status == FX_SAFE_FORMAT_ERROR);
     assert(g_setattr_calls >= 2u);
-    assert(g_setattr_vals[0] == 0u);
+    assert(g_setattr_vals[0] == 0x20u);
     assert(g_setattr_vals[g_setattr_calls - 1u] == 0x21u);
     assert(strcmp(g_setattr_paths[g_setattr_calls - 1u], "A:\\DCIM\\LOCKED.NEF") == 0);
     return 0;
@@ -619,9 +619,7 @@ int main(void) {
 
     def test_build12_embedded_failure_cleans_partial_output(self):
         """BUILD-12: failed embedded build removes partial staging directory instead of leaving stale files."""
-        build = ROOT / 'build'
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='r8-build12-', dir=build) as tmp:
+        with tempfile.TemporaryDirectory(prefix='r8-build12-') as tmp:
             out = Path(tmp) / 'embedded-zr-c110'
             fw_dummy = Path(tmp) / 'dummy.bin'
             fw_dummy.write_bytes(b'fw')
@@ -652,14 +650,16 @@ int main(void) {
         fixture = r'''
 #include "fenestra_version.h"
 #include "fenestra_manifest.h"
+#include "fenestra_module_index.h"
 #include <assert.h>
 
 int main(void) {
     assert(FX_SDK_VERSION_AT_LEAST(1u, 0u));
     assert(!FX_SDK_VERSION_AT_LEAST(1u, 1u));
     assert(!FX_SDK_VERSION_AT_LEAST(2u, 0u));
-    assert(sizeof(FxModuleIdentityRecord) == 184u);
-    assert(sizeof(FxModuleDependencyStatus) == 200u);
+    assert(FX_PACKAGE_ID_MAX == FX_MODULE_ID_BYTES);
+    assert(sizeof(FxModuleIdentityRecord) == 200u);
+    assert(sizeof(FxModuleDependencyStatus) == 216u);
     return 0;
 }
 '''
@@ -667,9 +667,7 @@ int main(void) {
 
     def test_sdk01_export_sdk_and_portable_preflight_with_manifest(self):
         """SDK-01 + ROAD-01 + ROAD-04: export_sdk bundles new libs and portable build preflights all targets + emits manifest."""
-        build = ROOT / 'build'
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='r8-sdk01-', dir=build) as tmp:
+        with tempfile.TemporaryDirectory(prefix='r8-sdk01-') as tmp:
             tmp_path = Path(tmp)
             sdk_out = tmp_path / 'sdk'
             export_sdk.export(sdk_out)
@@ -683,6 +681,35 @@ int main(void) {
                 'host/module_manifest.py',
             ):
                 self.assertTrue((sdk_out / rel).is_file(), f'SDK export missing {rel}')
+            # F-09 #3: verify exported SDK excludes dead internal headers and every exported header/source compiles cleanly.
+            for excluded in ('include/fenestra_exfat.h', 'include/fenestra_lzss.h', 'include/fenestra_nef_metadata.h'):
+                self.assertFalse((sdk_out / excluded).exists(), f'SDK export leaked {excluded}')
+            import os as _os
+            import shutil as _shutil
+            host_clang = _os.environ.get('FENESTRA_CLANG') or _shutil.which('clang')
+            if not host_clang:
+                if require_sanitizers():
+                    self.fail('clang required for SDK export compile closure (FENESTRA_REQUIRE_SANITIZERS=1)')
+                self.skipTest('host clang unavailable for SDK export compile closure')
+            sdk_objs = tmp_path / 'sdk-objs'
+            sdk_objs.mkdir()
+            sdk_hdrs = sorted((sdk_out / 'include').glob('*.h'))
+            sdk_srcs = sorted((sdk_out / 'src').glob('*.c'))
+            for hdr in sdk_hdrs:
+                probe = sdk_objs / f'{hdr.stem}.c'
+                probe.write_text(f'#include "{hdr.name}"\nint fx_sdk_hdr_{hdr.stem}(void) {{ return 0; }}\n', encoding='ascii')
+                cr = subprocess.run([host_clang, '--target=aarch64-none-elf', '-mgeneral-regs-only', '-ffreestanding',
+                                     '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(sdk_out / 'include'),
+                                     '-c', str(probe), '-o', str(sdk_objs / f'{hdr.stem}.o')],
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(cr.returncode, 0, f'SDK header {hdr.name} failed:\n{cr.stderr}')
+            for src in sdk_srcs:
+                cr = subprocess.run([host_clang, '--target=aarch64-none-elf', '-mgeneral-regs-only', '-ffreestanding',
+                                     '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(sdk_out / 'include'),
+                                     '-c', str(src), '-o', str(sdk_objs / f'{src.stem}.o')],
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(cr.returncode, 0, f'SDK source {src.name} failed:\n{cr.stderr}')
+            print(f'SDK_COMPILE_OK headers={len(sdk_hdrs)} srcs={len(sdk_srcs)}')
 
             # Build a minimal portable module with manifest metadata.
             mod_c = tmp_path / 'meter.c'
@@ -763,6 +790,16 @@ int main(void) {
         self.assertIn('MISSING_NOR_OVERLAY', {e['code'] for e in missing_nor['errors']})
 
         # Duplicate feature_id on same target fails.
+
+        # MEDIUM-1/2: reject trailing-dot path segments while permitting internal double dots across manifest & nor_file.
+        import nor_file  # noqa: E402
+        self.assertEqual(module_manifest._check_safe_rel_path('NOR/a..b.nor', 'p'), 'NOR/a..b.nor')
+        self.assertEqual(nor_file.validate_nor_relpath('NOR/a..b.nor'), 'NOR/a..b.nor')
+        for bad_rel in ('foo./a.nor', 'NOR/foo.', 'foo./bar/a.nor'):
+            with self.assertRaises(ValueError):
+                module_manifest._check_safe_rel_path(bad_rel, 'p')
+            with self.assertRaises(ValueError):
+                nor_file.validate_nor_relpath(bad_rel)
         dup_feat = module_manifest.build_manifest(
             package_id='raw_port', feature_id='com.example.raw', version='1.0.0', target='portable',
         )
@@ -808,8 +845,6 @@ int main(void) {
     def test_compat_loader_handoff_core_port_and_day0_profile(self):
         """COMPAT-01 / COMPAT-03: FxCardPayloadBoot v2 runtime layout/drive negotiation, v1 prefix compat, and Day-0 ddr_range."""
         cc = _compiler()
-        build = ROOT / 'build'
-        build.mkdir(exist_ok=True)
         fixture = r'''
 #include <assert.h>
 #include <stdatomic.h>
@@ -932,7 +967,7 @@ int main(void) {
     return 0;
 }
 '''
-        with tempfile.TemporaryDirectory(prefix='compat-handoff-', dir=build) as tmp:
+        with tempfile.TemporaryDirectory(prefix='compat-handoff-') as tmp:
             folder = Path(tmp)
             src = folder / 'fixture.c'
             src.write_text('#define _CRT_SECURE_NO_WARNINGS\n' + fixture, encoding='ascii')

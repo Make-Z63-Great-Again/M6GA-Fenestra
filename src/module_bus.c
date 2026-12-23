@@ -24,6 +24,13 @@ FxResult fx_module_bus_init(FxModuleBus *b,FxIndexMemory memory) {
     }
     unlock(b);return r;
 }
+FxResult fx_module_bus_memory(FxModuleBus *b,FxIndexMemory *out) {
+    if(!b || !out)return FX_ARGUMENT;
+    if(!lock(b))return FX_BUSY;
+    FxResult r=b->endpoints.stride?FX_OK:FX_EMPTY;
+    if(r==FX_OK)*out=b->endpoints.memory;
+    unlock(b);return r;
+}
 static int running(const FxModuleEndpoint *e){return e && e->owner && e->owner->phase==FX_OWNER_RUNNING;}
 static uint32_t hash(const char *name,uint32_t version) {
     uint32_t h=2166136261u^version;
@@ -162,6 +169,7 @@ static FxResult call(FxModuleBus *b,FxPlatformOwner *o,const FxServiceRequest *q
         FxModuleEndpoint *e=fx_slot_pool_get(&b->endpoints,bulk.endpoint);
         if(!running(e))return FX_STALE;
         if(op==FX_BUS_SEND_BULK) {
+            if(e->owner!=o)return FX_CAPABILITY; /* buffer_handle is owner-private until handle leases exist (M-05). */
             if(!bulk.buffer_handle || !bulk.bytes || bulk.reserved)return FX_ARGUMENT;
             if(e->count==e->limit)return FX_BUSY;
             if(e->count==e->capacity) {

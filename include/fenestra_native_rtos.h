@@ -9,6 +9,7 @@
 #define FX_RTOS_COMMAND_BYTES 2048u
 #define FX_RTOS_OP_RECOVER 10u
 #define FX_RTOS_OP_CALL_EXT 11u
+#define FX_RTOS_OP_CALL_EXT_RESULT 12u
 enum { FX_RTOS_IDLE,FX_RTOS_QUEUED,FX_RTOS_RUNNING,FX_RTOS_DONE,
        FX_RTOS_EXPIRED,FX_RTOS_REVOKED };
 enum { FX_RTOS_BIN_EMPTY=0u,FX_RTOS_BIN_RW=1u,FX_RTOS_BIN_RX=2u,FX_RTOS_BIN_DIRTY=3u };
@@ -22,6 +23,7 @@ typedef struct {
     _Atomic uint32_t phase,closed,output_lock,output_bytes,dropped,worker_busy;
     uint32_t job,generation,timeout_ms,kind;
     int32_t task;
+    _Atomic uint32_t rejected; /* CPACR_EL1 preflight rejection; occupies prior 4 B hole at offset 44. */
     uint64_t session,deadline,result,address,args[8];
     FxNativeCallFrame ext_call;
     char command[FX_RTOS_COMMAND_BYTES];
@@ -36,6 +38,7 @@ typedef struct {
 } FxRtosNativeTask;
 _Static_assert(sizeof(FxRtosNativeTask)==56 && offsetof(FxRtosNativeTask,entry)==16 &&
     offsetof(FxRtosNativeTask,stack)==40 && offsetof(FxRtosNativeTask,affinity)==52,"native task ABI");
+_Static_assert(offsetof(FxRtos,rejected)==44u && offsetof(FxRtos,session)==48u,"FxRtos rejected padding ABI");
 typedef struct {
     FxRtos *(*state)(void);
     FxPtp *(*ptp)(void);

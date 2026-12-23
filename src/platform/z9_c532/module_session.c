@@ -127,6 +127,8 @@ FxResult fx_z9_session_init_stacks(void *allocation,uint32_t bytes,uint32_t pack
     s->native_stack=(uint8_t *)(base+layout.native_stack);s->api=(uint8_t *)(base+layout.api);
     s->exchange=(uint8_t *)(base+layout.exchange);s->user_stack=(uint8_t *)(base+layout.user_stack);
     s->image=(uint8_t *)(base+layout.image);
+    memset(s->native_stack,0,layout.native_stack_bytes);
+    memset(s->user_stack,0,layout.user_stack_bytes);
     memset(s->api,0,4096u);memset(s->exchange,0,EXCHANGE);
     s->exec.diagnostics.magic=0x465a3953u;s->exec.diagnostics.version=1u;
     *buffers=(FxZ9SessionBuffers){s->api,s->exchange,s->native_stack,EXCHANGE,layout.native_stack_bytes,&s->stage.loader.module,s->image,layout.image_bytes};
@@ -209,7 +211,8 @@ static int operation(FxZ9ExecContext *context) {
         if(r==FX_OK)r=fx_execution_idle(&s->stage.loader.runtime,now());
         return (int)r;
     }
-    uint64_t clock=now();if(clock==UINT64_MAX || clock>=s->deadline)return FX_TIMEOUT;
+    uint64_t clock=now();if(clock==UINT64_MAX)return FX_CAPABILITY;
+    if(clock>=s->deadline)return FX_TIMEOUT;
     r=fx_exec_live(&s->arena);if(r!=FX_OK)return (int)r;
     r=fx_heartbeat(&s->stage.loader.runtime,clock);if(r!=FX_OK)return (int)r;
     s->module_result=fx_z9_user_call((uintptr_t)s->image+s->stage.loader.module.entry_offset,
@@ -256,30 +259,47 @@ FxResult fx_z9_session_load(FxZ9ModuleSession *s,const char *native_path,const c
     if(r==FX_OK)r=map_z9_images(&s->private_space,0u);
     if(r==FX_OK) {s->image_leaf=image_leaf(s);if(!s->image_leaf)r=FX_CAPABILITY;}
     if(r==FX_OK)r=fx_z9_space_seal(&s->private_space,&s->private_root);
-    s->exec.simd_enabled=(s->stage.loader.module.required_capabilities&FX_SDK_SIMD)?1u:0u;
+    s->exec.simd_enabled=(((s->stage.loader.module.required_capabilities|s->stage.loader.module.optional_capabilities)&caps&FX_SDK_SIMD)!=0u)?1u:0u;
     if(r==FX_OK){s->phase=STAGED;s->operation=0u;r=fx_z9_exec_call(&s->exec,s->private_root,operation);}
     if(r==FX_OK && !s->exec.diagnostics.faults)s->phase=READY;else r=fail(s,r==FX_OK?FX_INTEGRITY:r);
     s->busy=0u;return r;
 }
-FxResult fx_z9_session_invoke(FxZ9ModuleSession *s,uint32_t budget,int *result) {
-    if(!s || !result || !budget || budget>FX_MODULE_BUDGET_MAX)return FX_ARGUMENT;
+static FxResult session_invoke_ex(FxZ9ModuleSession *s,uint32_t budget,uint64_t grace_deadline,int has_grace,int *result) {
+    if(!s || !result || (!has_grace && (!budget || budget>FX_MODULE_BUDGET_MAX)))return FX_ARGUMENT;
     *result=0;if(s->closed || s->busy || s->phase!=READY)return FX_STATE;
     if(!worker_stack(s))return fail(s,FX_CAPABILITY);
     const FxModuleServices *api=(const FxModuleServices *)s->api;
     if(api->abi!=FX_ABI || api->bytes<sizeof(*api) || api->bytes>4096u || api->context || api->log)return fail(s,FX_ARGUMENT);
-    uint64_t clock=now();if(clock==UINT64_MAX || clock>UINT64_MAX-budget)return fail(s,FX_CAPABILITY);
+    uint64_t clock=now();if(clock==UINT64_MAX || (!has_grace && clock>UINT64_MAX-budget))return fail(s,FX_CAPABILITY);
+    if(has_grace && clock>=grace_deadline)return FX_TIMEOUT;
     s->busy=1u;FxResult r=FX_OK;
+    int acquired=0,op_entered=0;
     if(!s->exec.continuation[34]) {
         r=fx_execution_resume(&s->stage.loader.runtime,clock);
-        if(r==FX_OK)r=fx_acquire(&s->stage.loader.runtime,s->stage.loader.runtime.generation,clock,&s->lease);
-        s->deadline=clock+budget;
+        if(r==FX_OK){r=fx_acquire(&s->stage.loader.runtime,s->stage.loader.runtime.generation,clock,&s->lease);acquired=(r==FX_OK);}
+        s->deadline=has_grace?grace_deadline:clock+budget;
+    } else if(has_grace) {
+        s->deadline=grace_deadline;
     }
     s->operation=1u;
-    if(r==FX_OK)r=fx_z9_exec_call(&s->exec,s->private_root,operation);
+    if(r==FX_OK){op_entered=1;r=fx_z9_exec_call(&s->exec,s->private_root,operation);}
     if(r==FX_OK && s->exec.diagnostics.faults)r=FX_INTEGRITY;
     if(r==FX_OK)*result=s->module_result;
-    else if(r!=FX_INTERRUPTED)r=fail(s,r);
+    else if(has_grace && op_entered && r==FX_TIMEOUT && s->stage.loader.runtime.phase!=FX_PANIC) {
+        if(acquired && !s->exec.continuation[34]) {
+            uint64_t rel_clock=now();
+            FxResult cr=rel_clock==UINT64_MAX?FX_CAPABILITY:fx_release(&s->stage.loader.runtime,s->lease,rel_clock);
+            if(cr==FX_OK)cr=fx_execution_idle(&s->stage.loader.runtime,rel_clock);
+            if(cr!=FX_OK)r=fail(s,cr);
+        }
+    } else if(r!=FX_INTERRUPTED)r=fail(s,r);
     s->busy=0u;return r;
+}
+FxResult fx_z9_session_invoke(FxZ9ModuleSession *s,uint32_t budget,int *result) {
+    return session_invoke_ex(s,budget,0u,0,result);
+}
+FxResult fx_z9_session_invoke_grace(FxZ9ModuleSession *s,uint64_t deadline_ms,int *result) {
+    return session_invoke_ex(s,0u,deadline_ms,1,result);
 }
 int fx_z9_session_pending(const FxZ9ModuleSession *s){return s && s->exec.continuation[34]!=0;}
 FxResult fx_z9_session_close(FxZ9ModuleSession *s) {

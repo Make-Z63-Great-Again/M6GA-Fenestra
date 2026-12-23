@@ -8,6 +8,7 @@
  *   2: failed after detaching a prior overlay; target reverted to underlying file.
  *   3: replacement is active, but post-publish staging cleanup failed. */
 #define _GNU_SOURCE
+#define _FILE_OFFSET_BITS 64
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -19,6 +20,8 @@
 #include <sys/statfs.h>
 #include <unistd.h>
 #include "fenestra_overlay_ranges.h"
+
+_Static_assert(sizeof(off_t) >= 8, "64-bit off_t required for FNR2 overlays");
 
 #define TMPFS_MAGIC 0x01021994L
 #define RAMFS_MAGIC 0x858458f6L
@@ -110,19 +113,24 @@ static ssize_t read_retry(int fd,void *data,size_t bytes) {
     return result;
 }
 
-static int read_recipe(int fd,uint8_t *data,uint32_t bytes,const uint8_t expected[32]) {
-    uint32_t loaded=0u;
+static int read_recipe(int fd,uint8_t *data,size_t bytes,const uint8_t expected[32]) {
+    size_t loaded=0u;
+    FxSha256 hash;
+    fx_sha256_init(&hash);
     while(loaded<bytes) {
-        ssize_t count=read_retry(fd,data+loaded,bytes-loaded);
+        size_t chunk=bytes-loaded;
+        if(chunk>65536u)chunk=65536u;
+        ssize_t count=read_retry(fd,data+loaded,chunk);
         if(count<0)return -1;
         if(!count){errno=EBADMSG;return -1;}
-        loaded+=(uint32_t)count;
+        if(fx_sha256_update(&hash,data+loaded,(size_t)count)!=FX_OK){errno=EOVERFLOW;return -1;}
+        loaded+=(size_t)count;
     }
     uint8_t extra,actual[32];
     ssize_t trailing=read_retry(fd,&extra,1u);
     if(trailing<0)return -1;
     if(trailing){errno=EBADMSG;return -1;}
-    fx_sha256(data,bytes,actual);
+    fx_sha256_final(&hash,actual);
     if(memcmp(expected,actual,sizeof(actual))) {
         errno=EBADMSG;
         return -1;
@@ -130,13 +138,18 @@ static int read_recipe(int fd,uint8_t *data,uint32_t bytes,const uint8_t expecte
     return 0;
 }
 
-static int write_fragment(int fd,uint64_t offset,const uint8_t *data,uint32_t bytes) {
-    uint32_t written=0u;
+static int write_fragment(int fd,uint64_t offset,const uint8_t *data,uint64_t bytes) {
+    if(offset>(uint64_t)INT64_MAX || bytes>(uint64_t)INT64_MAX-offset) {
+        errno=EOVERFLOW;
+        return -1;
+    }
+    uint64_t written=0u;
     while(written<bytes) {
-        ssize_t count=pwrite(fd,data+written,bytes-written,(off_t)(offset+written));
+        size_t chunk=bytes-written>65536u?65536u:(size_t)(bytes-written);
+        ssize_t count=pwrite(fd,data+written,chunk,(off_t)(offset+written));
         if(count<0){if(errno==EINTR)continue;return -1;}
         if(!count){errno=EIO;return -1;}
-        written+=(uint32_t)count;
+        written+=(uint64_t)count;
     }
     return 0;
 }
@@ -154,22 +167,22 @@ static FxResult read_snapshot(void *context,uint64_t offset,void *data,uint32_t 
 
 static int load_recipe_checked(int source,const struct stat *source_stat,const uint8_t digest[32],
                                const uint8_t identity[32],uint64_t limit,
-                               uint8_t **recipe_out,uint32_t *recipe_bytes_out,
-                               FxOverlayRangeRegion *region_out) {
-    if(source_stat->st_size<FX_RANGE_HEADER_BYTES ||
-       (uint64_t)source_stat->st_size>UINT32_MAX ||
+                               uint8_t **recipe_out,uint64_t *recipe_bytes_out,
+                               FxOverlayRangeRegion64 *region_out) {
+    if(source_stat->st_size<(off_t)FX_RANGE_HEADER_BYTES ||
+       (uint64_t)source_stat->st_size>SIZE_MAX ||
        (uint64_t)source_stat->st_size>limit) {
         errno=EFBIG;
         return -1;
     }
-    uint32_t recipe_bytes=(uint32_t)source_stat->st_size;
-    uint8_t *recipe=malloc(recipe_bytes);
+    uint64_t recipe_bytes=(uint64_t)source_stat->st_size;
+    uint8_t *recipe=malloc((size_t)recipe_bytes);
     if(!recipe)return -1;
-    if(read_recipe(source,recipe,recipe_bytes,digest)) {
+    if(read_recipe(source,recipe,(size_t)recipe_bytes,digest)) {
         int saved=errno;free(recipe);errno=saved;return -1;
     }
-    FxOverlayRangeRegion region;
-    FxResult selection=fx_overlay_ranges_region(recipe,recipe_bytes,identity,&region);
+    FxOverlayRangeRegion64 region;
+    FxResult selection=fx_overlay_ranges_region64(recipe,recipe_bytes,identity,&region);
     if(selection!=FX_OK) {
         free(recipe);
         errno=selection==FX_EMPTY?ENOENT:EBADMSG;
@@ -179,16 +192,15 @@ static int load_recipe_checked(int source,const struct stat *source_stat,const u
     return 0;
 }
 
-static int compose_ranges_loaded(const uint8_t *recipe,uint32_t recipe_bytes,
-                                 const FxOverlayRangeRegion *region,
+static int compose_ranges_loaded(const uint8_t *recipe,uint64_t recipe_bytes,
+                                 const FxOverlayRangeRegion64 *region,
                                  int target,int stage,const struct stat *target_stat,
                                  const uint8_t identity[32],uint64_t limit) {
-    if(target_stat->st_size<=0 || (uint64_t)target_stat->st_size>limit ||
-       (uint64_t)target_stat->st_size>SIZE_MAX) {
+    if(target_stat->st_size<=0 || (uint64_t)target_stat->st_size>limit) {
         errno=EFBIG;
         return -1;
     }
-    size_t snapshot_bytes=(size_t)target_stat->st_size;
+    uint64_t snapshot_bytes=(uint64_t)target_stat->st_size;
     if(region->offset>snapshot_bytes || region->bytes>snapshot_bytes-region->offset) {
         errno=EBADMSG;
         return -1;
@@ -204,39 +216,130 @@ static int compose_ranges_loaded(const uint8_t *recipe,uint32_t recipe_bytes,
         errno=ESTALE;
         return -1;
     }
-    FxOverlayRangeOriginal original={.bytes=region->bytes,.offset=region->offset};
+    FxOverlayRangeOriginal64 original={.bytes=region->bytes,.offset=region->offset};
     memcpy(original.application_sha256,identity,sizeof(original.application_sha256));
     FxOverlayRangeIO io={.context=&stage,.read=read_snapshot};
     FxOverlayRangeView view;
-    FxResult verified=fx_overlay_ranges_init_io(&view,recipe,recipe_bytes,&original,&io);
+    FxResult verified=fx_overlay_ranges_init_io64(&view,recipe,recipe_bytes,&original,&io);
     if(verified==FX_OK) {
         uint8_t scratch[4096];
         do {verified=fx_overlay_ranges_verify_io(&view,scratch,sizeof(scratch));} while(verified==FX_BUSY);
     }
     if(verified!=FX_OK){errno=EBADMSG;return -1;}
     for(uint32_t i=0;i<view.segment_count;++i) {
-        uint32_t offset,bytes;
-        const uint8_t *fragment;
-        if(fx_overlay_ranges_fragment(&view,i,&offset,&fragment,&bytes)!=FX_OK) {
+        uint64_t offset=0u;
+        uint64_t bytes=0u;
+        const uint8_t *fragment=NULL;
+        if(fx_overlay_ranges_fragment64(&view,i,&offset,&fragment,&bytes)!=FX_OK) {
             errno=EBADMSG;
             return -1;
         }
+        if(offset>UINT64_MAX-region->offset){errno=EOVERFLOW;return -1;}
         if(write_fragment(stage,region->offset+offset,fragment,bytes))return -1;
     }
     return 0;
 }
 
+static int open_noatime_fallback(const char *path,int base_flags) {
+    int fd=open(path,base_flags|O_NOATIME);
+    if(fd<0 && errno==EPERM) {
+        fd=open(path,base_flags);
+        if(fd>=0)errno=0;
+    }
+    return fd;
+}
+
+static int unescape_mountinfo(const char *src,size_t len,char *dst,size_t cap) {
+    size_t out=0u;
+    for(size_t i=0u;i<len;++i) {
+        char ch=src[i];
+        if(ch=='\\') {
+            if(i+3u>=len){errno=EILSEQ;return -1;}
+            unsigned a=(unsigned)(src[i+1u]-'0');
+            unsigned b=(unsigned)(src[i+2u]-'0');
+            unsigned c=(unsigned)(src[i+3u]-'0');
+            if(a>3u || b>7u || c>7u){errno=EILSEQ;return -1;}
+            ch=(char)((a<<6)|(b<<3)|c);
+            if(ch=='\0'){errno=EILSEQ;return -1;}
+            i+=3u;
+        }
+        if(out+1u>=cap){errno=ENAMETOOLONG;return -1;}
+        dst[out++]=ch;
+    }
+    dst[out]='\0';
+    return 0;
+}
+
 static int is_file_mountpoint(const char *path,const struct stat *st) {
-    const char *slash=strrchr(path,'/');
-    if(!slash)return 0;
-    char parent[4096];
-    size_t plen=(slash==path)?1u:(size_t)(slash-path);
-    if(plen>=sizeof(parent))return 0;
-    memcpy(parent,path,plen);
-    parent[plen]='\0';
-    struct stat pst;
-    if(lstat(parent,&pst))return 0;
-    return pst.st_dev!=st->st_dev;
+    /* Resolve path via realpath() instead of readlink("/proc/self/fd/N"):
+     * after publishing and unlinking staging payload, st_nlink==0 and kernel
+     * d_path() appends " (deleted)" which breaks exact mountinfo comparison. */
+    char *target_canon=realpath(path,NULL);
+    if(!target_canon)return -1;
+    struct stat lst;
+    if(lstat(target_canon,&lst)) {
+        int saved=errno;free(target_canon);errno=saved;return -1;
+    }
+    if(lst.st_dev!=st->st_dev || lst.st_ino!=st->st_ino) {
+        free(target_canon);errno=ESTALE;return -1;
+    }
+    FILE *mi=fopen("/proc/self/mountinfo","re");
+    if(!mi){int saved=errno;free(target_canon);errno=saved;return -1;}
+    char *line=NULL,*mp=NULL;
+    size_t cap=0u,mp_cap=0u;
+    ssize_t n;
+    int found=0,err=0;
+    while((n=getline(&line,&cap,mi))>=0) {
+        const char *p=line;
+        /* Skip fields 1..4 (mount_id, parent_id, dev, root) to reach field 5 (mount_point). */
+        for(int f=0;f<4;++f) {
+            const char *sp=strchr(p,' ');
+            if(!sp){err=EIO;break;}
+            p=sp+1;
+        }
+        if(err)break;
+        const char *end=strchr(p,' ');
+        if(!end){err=EIO;break;}
+        size_t flen=(size_t)(end-p);
+        if(flen+1u>mp_cap) {
+            char *next=realloc(mp,flen+1u);
+            if(!next){err=errno?errno:ENOMEM;break;}
+            mp=next;mp_cap=flen+1u;
+        }
+        if(unescape_mountinfo(p,flen,mp,mp_cap)){err=errno?errno:EIO;break;}
+        if(!strcmp(mp,target_canon)){found=1;break;}
+    }
+    if(!err && ferror(mi))err=EIO;
+    free(mp);
+    free(line);
+    free(target_canon);
+    if(fclose(mi) && !err)err=errno;
+    if(err){errno=err;return -1;}
+    return found;
+}
+
+static int detach_prior_overlays(const char *path,int *target_fd,struct stat *orig_stat,
+                                 int *target_mounted,int *detached,const char **step) {
+    for(int layer=0;*target_mounted>0;++layer) {
+        if(layer>=64){errno=ELOOP;return -1;}
+        *step="detach prior overlay";
+        if(umount2(path,MNT_DETACH))return -1;
+        *detached=1;
+        *step="reopen underlying original";
+        int under=open_noatime_fallback(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW);
+        struct stat under_stat;
+        if(under<0 || regular(under,&under_stat)) {
+            if(under>=0)close(under);
+            return -1;
+        }
+        close(*target_fd);
+        *target_fd=under;
+        *orig_stat=under_stat;
+        *step="inspect mountinfo";
+        *target_mounted=is_file_mountpoint(path,orig_stat);
+        if(*target_mounted<0)return -1;
+    }
+    return 0;
 }
 
 int main(int argc,char **argv) {
@@ -280,17 +383,19 @@ int main(int argc,char **argv) {
     int source=-1,target=-1,root=-1,directory=-1,payload=-1;
     int directory_mounted=0,file_mounted=0,detached=0,published=0,result=1;
     uint8_t *recipe=NULL;
-    uint32_t recipe_bytes=0u;
-    FxOverlayRangeRegion range_region={0};
+    uint64_t recipe_bytes=0u;
+    FxOverlayRangeRegion64 range_region={0};
     const char *step="open source";
     char root_path[64],directory_path[128]="",file_path[96]="",target_path[64],name[48]="";
     struct stat original,source_stat;
-    source=open(argv[1],O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW|O_NOATIME);
+    source=open_noatime_fallback(argv[1],O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW);
     if(source<0 || regular(source,&source_stat))goto cleanup;
     step="open original";
-    target=open(argv[2],O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW|O_NOATIME);
+    target=open_noatime_fallback(argv[2],O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW);
     if(target<0 || regular(target,&original))goto cleanup;
+    step="inspect mountinfo";
     int target_mounted=is_file_mountpoint(argv[2],&original);
+    if(target_mounted<0)goto cleanup;
     step="open RAM directory";
     root=open(argv[4],O_PATH|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
     if(root<0 || ram_storage(root))goto cleanup;
@@ -321,28 +426,20 @@ int main(int argc,char **argv) {
     payload=openat(directory,"payload",access|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
     if(payload<0)goto cleanup;
     if(ranges && target_mounted) {
-        /* Live replacement in --ranges mode: detach prior overlay and reopen the true underlying file (SL-31). */
-        step="detach prior overlay";
-        if(umount2(argv[2],MNT_DETACH))goto cleanup;
-        detached=1;
-        target_mounted=0;
-        step="reopen underlying original";
-        int under=open(argv[2],O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW|O_NOATIME);
-        struct stat under_stat;
-        if(under<0 || regular(under,&under_stat)) {
-            if(under>=0)close(under);
-            goto cleanup;
-        }
-        close(target);
-        target=under;
-        original=under_stat;
+        /* Live replacement in --ranges mode: detach prior overlay(s) and reopen the true underlying file (SL-31). */
+        if(detach_prior_overlays(argv[2],&target,&original,&target_mounted,&detached,&step))goto cleanup;
     }
     step="copy and verify replacement";
     if(ranges) {
         if(compose_ranges_loaded(recipe,recipe_bytes,&range_region,target,payload,&original,identity,limit))goto cleanup;
     } else if(copy_verified(source,payload,expected,limit))goto cleanup;
+    if(target_mounted) {
+        /* Detach prior overlay(s) before applying metadata so uid/gid/mode and
+         * MS_NOEXEC always come from the true underlying file, not a prior overlay. */
+        if(detach_prior_overlays(argv[2],&target,&original,&target_mounted,&detached,&step))goto cleanup;
+    }
     step="set snapshot ownership";
-    /* Preserve original file execute permissions in --ranges mode so executables/.so stay runnable (SL-31). */
+    /* Preserve true underlying file permissions (incl. execute bit) across hot-replace (SL-31). */
     mode_t mode=original.st_mode&0777u;
     if(fchown(payload,original.st_uid,original.st_gid) || fchmod(payload,mode))goto cleanup;
     step="close snapshot";
@@ -358,18 +455,6 @@ int main(int argc,char **argv) {
     if((original.st_mode&0111u)==0u)flags|=MS_NOEXEC;
     if(mount(NULL,file_path,NULL,flags,NULL))goto cleanup;
     step="publish RAM snapshot";
-    if(target_mounted) {
-        if(umount2(argv[2],MNT_DETACH))goto cleanup;
-        detached=1;
-        int under=open(argv[2],O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOFOLLOW|O_NOATIME);
-        struct stat check;
-        if(under<0 || regular(under,&check) || proc_path(target_path,sizeof(target_path),under,"")) {
-            if(under>=0)close(under);
-            goto cleanup;
-        }
-        close(target);
-        target=under;
-    }
     if(mount(file_path,target_path,NULL,MS_MOVE,NULL))goto cleanup;
     file_mounted=0;
     published=1;

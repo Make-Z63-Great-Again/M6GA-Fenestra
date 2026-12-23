@@ -47,6 +47,11 @@ FxResult fx_z63_session_retry_load(FxZ63ModuleSession *);
  * Backend services/rendering run only after a completed return, on original
  * tables, after validating/copying fixed exchange storage. */
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *,uint32_t budget_ms,int *module_result);
+/* Cooperative shutdown notice: bounded by an absolute millisecond deadline.
+ * FX_TIMEOUT means the deadline expired (or was already reached) without
+ * latching a panic/close; a completed invocation with no continuation releases
+ * its lease so shutdown can proceed. Caller still owns service stop/close. */
+FxResult fx_z63_session_invoke_grace(FxZ63ModuleSession *,uint64_t deadline_ms,int *module_result);
 int fx_z63_session_pending(const FxZ63ModuleSession *);
 /* Whole-package SHA-256 verified by the last successful load; NULL before one. */
 const uint8_t *fx_z63_session_package_digest(const FxZ63ModuleSession *);

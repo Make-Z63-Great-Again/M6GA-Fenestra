@@ -1,5 +1,5 @@
 """Independent image reconstruction and linked-entry checks, without a camera."""
-import argparse,hashlib,json,shutil,struct,subprocess,sys
+import argparse,hashlib,json,os,shutil,struct,subprocess,sys
 from pathlib import Path
 from file_io import resolve_source_path
 from platform_profiles import ROOT,BASE,load,target_build_descriptor
@@ -10,7 +10,7 @@ def main():
     profile,original=load(a.target,a.firmware);build=a.build.resolve(strict=True)
     desc=target_build_descriptor(a.target)
     namespace_output=a.output.with_suffix('.namespace.json')
-    if a.output.exists() or namespace_output.exists():raise ValueError('new owned verification outputs required')
+    if os.path.lexists(a.output) or os.path.lexists(namespace_output):raise ValueError('new owned verification outputs required')
     report=json.loads((build/'build.json').read_text())
     for name,digest in report['source_sha256'].items():
         path=resolve_source_path(name,ROOT,build)
@@ -66,13 +66,13 @@ def main():
         verify((build/desc['candidate_file']).read_bytes(),build/'build.json')
         # Both direct official-input builds and historical analysis transfers
         # reconstruct the exact independently pinned original image.
-        checks=['existing exact native image/source verification','explicit original C1.10 application identity']
+        checks=['existing exact native image/source verification',f'explicit original {a.target} application identity']
         if report.get('source_kind')=='official-c110-eg':
             from native_binding_check import binding_evidence,verify_binding_windows
             if (build/'candidate.json').is_file():
-                binding_evidence(report,json.loads((build/'candidate.json').read_text()),original,build_dir=build)
+                binding_evidence(report,json.loads((build/'candidate.json').read_text()),original,build_dir=build,target=a.target)
             else:
-                verify_binding_windows(report,original,build_dir=build)
+                verify_binding_windows(report,original,build_dir=build,target=a.target)
                 code=(build/desc['bin_file']).read_bytes()
                 if (len(code)!=report['code_bytes'] or
                     (build/desc['candidate_file']).read_bytes()[0x40000:0x40000+len(code)]!=code):

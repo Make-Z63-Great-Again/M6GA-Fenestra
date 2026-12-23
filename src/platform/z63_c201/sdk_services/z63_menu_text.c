@@ -64,6 +64,11 @@ static const uint16_t *declared_tone_badge(FxZ63PortState *owner, int32_t id) {
 
 FX_WEAK_DECL(uint32_t, fx_z63_hot_ui, (void)); /* hot_load.c */
 
+/* Same version as FX_ABOUT_VERSION_STRING in fenestra_about.h. */
+#define FX_ABOUT_VERSION_U16 u"1.0.0"
+/* License of this repository's own code; see LICENSE and NOTICE. */
+#define FX_Z63_ABOUT_LICENSE u"CC BY-NC-SA 4.0"
+
 void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes) {
     /* Port-owned system UI strings only. Every plugin row resolves via z63_menu2_text(). */
     static const uint16_t title[] = u"扩展功能";
@@ -106,9 +111,24 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
 
     if (state && ((id >= (int32_t)FENESTRA_TEXT && id < (int32_t)VIDEO_HELP_END) ||
                   id == (int32_t)DEV_MODE_TEXT || id == (int32_t)HOT_LOAD_TEXT ||
+                  (id >= (int32_t)ABOUT_TEXT && id < (int32_t)ABOUT_TEXT_END) ||
                   (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END))) {
         uint32_t li = language == 9 ? 1u : 0u;
-        if (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END) {
+        if (id >= (int32_t)ABOUT_TEXT && id < (int32_t)ABOUT_TEXT_END) {
+            /* Entry, then the rows of the About page: label and help. The last
+             * row repeats the Required Notice of the upstream project. One text
+             * serves both Chinese settings because the menu font lacks most
+             * of the traditional glyphs. */
+            static const uint16_t *const about[2u + ABOUT_ROWS * 2u] = {
+                u"关于 Fenestra", u"查看版本、许可证和版权说明",
+                u"版本: Fenestra " FX_ABOUT_VERSION_U16, u"相机扩展平台，不是原厂功能",
+                u"机型: Z6III C2.01", u"只适用于这个机型和固件版本",
+                u"许可证: " FX_Z63_ABOUT_LICENSE, u"全文在项目的 LICENSE 文件",
+                u"许可证: PolyForm NC", u"用于新合入的 Fenestra 代码",
+                u"版权: Fenestra contributors", u"与 Nikon、RED 无关，未获其认可",
+            };
+            *text = about[(uint32_t)id - ABOUT_TEXT];
+        } else if (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END) {
             static const uint16_t main_help[10u][2u][20u] = {
                 {u"关闭会隐藏扩展并恢复默认行为", u"關閉即停用擴展，回到預設"},
                 {u"允许电脑调试连接并读写卡上文件", u"允許電腦偵錯連線並讀寫檔案"},

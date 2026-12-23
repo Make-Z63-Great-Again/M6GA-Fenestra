@@ -54,7 +54,7 @@ class MultiCameraCardTests(unittest.TestCase):
         self.assertEqual(port_target_tag('z9-c532', z9_sha), 'P_6380DE')
         # Tag uniqueness validation across profiles (DIST-03).
         tags = validate_unique_firmware_tags()
-        self.assertEqual(set(tags.keys()), {'606D61', '6380DE', '38285B'})
+        self.assertEqual(set(tags.keys()), {'606D61', '3816AE', '6380DE', '21EE53', '38285B'})
         with self.assertRaises(ValueError):
             validate_unique_firmware_tags({
                 'cam-a': {'sha256': 'abcdef' + '0' * 58},

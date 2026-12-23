@@ -46,9 +46,13 @@ def _check_non_bool_int(value, name: str, lo: int, hi: int) -> int:
 def _check_safe_rel_path(path: str, name: str) -> str:
     if not isinstance(path, str) or not path or '\\' in path or ':' in path or path.startswith('/'):
         raise ValueError(f'invalid {name}: {path!r}')
-    parts = path.split('/')
-    if any(not part or part in ('.', '..') for part in parts):
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f or ch in '*?"<>|' for ch in path):
         raise ValueError(f'invalid {name}: {path!r}')
+    parts = path.split('/')
+    for part in parts:
+        stem = part.split('.', 1)[0].rstrip(' ').lower()
+        if not part or part in ('.', '..') or part[-1] in '. ' or stem in _WINDOWS_RESERVED_IDS:
+            raise ValueError(f'invalid {name}: {path!r}')
     return path
 
 
@@ -168,7 +172,9 @@ def build_manifest(
         ov_opt = ov.get('optional', False)
         if not isinstance(ov_opt, bool):
             raise ValueError(f'nor_overlays.optional must be boolean: {ov!r}')
-        ov_sha = ov.get('sha256', '')
+        ov_sha = ov.get('sha256')
+        if ov_sha is None:
+            ov_sha = ''
         if not isinstance(ov_sha, str) or (ov_sha != '' and not SHA256_RE.fullmatch(ov_sha)):
             raise ValueError(f'invalid nor_overlays.sha256: {ov!r}')
         ov_mt = ov.get('multi_target', False)
@@ -179,6 +185,8 @@ def build_manifest(
             entry['multi_target'] = True
         if ov_sha:
             entry['sha256'] = ov_sha.lower()
+        else:
+            entry.pop('sha256', None)
         norm_nor.append(entry)
     if target == 'portable':
         if entry_abi != 1:

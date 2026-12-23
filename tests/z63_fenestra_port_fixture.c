@@ -1809,7 +1809,7 @@ int main(void) {
     FxNativePage *fen_page = fx_z63_menu_page(2u, 0x7000u);
     assert(fen_page != &g_setup_page);
     FxNativeDescriptor *fen_desc = (FxNativeDescriptor *)(uintptr_t)fen_page->descriptor;
-    assert(fen_desc->count == 9u); /* Switch, Status, DevMode, 4 categories, Restore, Update plugins */
+    assert(fen_desc->count == 10u); /* Switch, Status, DevMode, 4 categories, Restore, Update plugins, About */
     const uint16_t *txt = 0;
     uint32_t txt_bytes = 0u;
     FxNativeRow *fen_rows = (FxNativeRow *)(uintptr_t)fen_desc->rows;
@@ -1846,10 +1846,24 @@ int main(void) {
         u"已加载的系统类插件开关",
         u"关闭全部扩展并恢复默认设置",
         u"不用重启，按开关和卡上文件更新",
+        u"查看版本、许可证和版权说明",
     };
     for (uint32_t i = 0u; i < sizeof(main_help) / sizeof(main_help[0]); ++i) {
         fx_z63_menu_text(1, (int32_t)fen_rows[i].word[1], &txt, &txt_bytes);
         assert(txt_bytes && u16_eq(txt, main_help[i]));
+    }
+
+    /* About page: built on first use, then the same page every time. */
+    FxNativePage *about = fx_z63_menu_page(2u, 0x7002u);
+    assert(about && about != &g_setup_page && fx_z63_menu_page(2u, 0x7002u) == about);
+    FxNativeDescriptor *about_desc = (FxNativeDescriptor *)(uintptr_t)about->descriptor;
+    assert(about_desc->count == 5u);
+    for (uint32_t i = 0u; i < about_desc->count; ++i) {
+        const FxNativeRow *row = (const FxNativeRow *)(uintptr_t)about_desc->rows + i;
+        fx_z63_menu_text(1, (int32_t)row->word[0], &txt, &txt_bytes);
+        assert(txt_bytes);
+        fx_z63_menu_text(1, (int32_t)row->word[1], &txt, &txt_bytes);
+        assert(txt_bytes);
     }
 
     /* With zero plugins declared, all four Extensions category pages are empty. */

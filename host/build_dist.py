@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import uuid
@@ -12,7 +11,7 @@ import uuid
 from build_card_fenestra import build_core as build_card_core, build_port as build_card_port
 from build_card_loader import CONTROL, LOADER, build as build_loader
 from card_payload import ADDRESS, CAPACITY, PIE_MAX_BYTES
-from file_io import atomic_new, prepare_output_dir, sha
+from file_io import atomic_new, prepare_output_dir, replace_dir_atomic, rmtree_force, sha, validate_output_dir
 from platform_profiles import (
     FENESTRA_VERSION,
     PROFILES,
@@ -86,7 +85,7 @@ def build_embedded(
         atomic_new(out / 'zplugin.json', (json.dumps(receipt, indent=2) + '\n').encode('utf-8'))
         return receipt
     except BaseException:
-        shutil.rmtree(out, ignore_errors=True)
+        rmtree_force(out, ignore_errors=True)
         raise
 
 
@@ -110,13 +109,7 @@ def build_dist(
             raise ValueError('Z6III C2.01 only supports --no-embedded')
         if target not in PROFILES and target != Z63_TARGET:
             raise ValueError(f'unknown target {target!r}')
-    out = prepare_output_dir(output, root=ROOT, overwrite=False, create=False) if not overwrite else (
-        prepare_output_dir(output, root=ROOT, overwrite=False, create=False)
-        if not (Path(output).resolve().exists() or Path(output).resolve().is_symlink())
-        else Path(output).resolve()
-    )
-    if out == ROOT.resolve() or out == out.parent or ROOT.resolve().is_relative_to(out) or out == ROOT.resolve() / 'build':
-        raise ValueError(f'refusing unsafe output directory: {out}')
+    out = validate_output_dir(output, root=ROOT, overwrite=overwrite)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     staging = out.parent / f'.{out.name}.staging-{os.getpid()}-{uuid.uuid4().hex[:8]}'
@@ -250,7 +243,10 @@ def build_dist(
                     nvm_persistence_guard=False,
                 ))
 
-        shutil.rmtree(work)
+        rmtree_force(work)
+        license_files = ('LICENSE', 'EXCEPTIONS.md', 'NOTICE')
+        for lic_name in license_files:
+            atomic_new(staging / lic_name, (ROOT / lic_name).read_bytes())
         boot_drives = sorted({p['boot_drive'] for p in plugin_entries if p['kind'] == 'card-loader'})
         manifest = dict(
             schema='fenestra.anyzcam-dist/v1',
@@ -265,6 +261,7 @@ def build_dist(
             targets=sorted(targets_firmwares.keys()),
             core_sha256=core_report['core_sha256'],
             core_bytes=core_report['core_bytes'],
+            license_files=list(license_files),
             arena_budget=dict(
                 address=ADDRESS,
                 capacity=CAPACITY,
@@ -288,16 +285,9 @@ def build_dist(
             flashable=False,
         )
         atomic_new(staging / 'manifest.json', (json.dumps(manifest, indent=2) + '\n').encode('utf-8'))
-        if out.exists() or out.is_symlink():
-            if not overwrite:
-                raise FileExistsError(f'output directory already exists: {out}')
-            if out.is_symlink() or out.is_file():
-                out.unlink()
-            else:
-                shutil.rmtree(out)
-        staging.rename(out)
+        replace_dir_atomic(staging, out, overwrite=overwrite)
         published = True
         return manifest
     finally:
         if not published:
-            shutil.rmtree(staging, ignore_errors=True)
+            rmtree_force(staging, ignore_errors=True)

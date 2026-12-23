@@ -351,6 +351,8 @@ void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
 /* Settings-worker tick: late APP_READY, gyro, deferred boot files, ProRes, R3D retry, trace. */
 void fx_z63_startup_maintenance(FxZ63PortState *);
+/* 1 when no settings-worker maintenance card operation is in progress. */
+int fx_z63_startup_maintenance_idle(void);
 typedef struct {
     uint32_t window_rc;
     uint32_t catalog_rc;

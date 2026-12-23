@@ -1,6 +1,27 @@
 /* Normal original card functions only. Allows subdirectories under <boot>:\FENESTRA\
- * as well as explicit <boot>:/, A:/, or B:/ card paths up to 256-byte UTF-8 (SL-14)
+ * as well as explicit <boot>:/, A:/, or B:/ card paths up to 255 bytes (ASCII and
+ * Latin-1 U+0080..U+00FF transcoded to 1 byte for narrow PrFILE2; >U+00FF rejected)
  * while blocking ".." traversal, control characters, wildcards, and non-card volumes. */
+static int card_path_reserved(const char *seg, uint32_t seg_len) {
+    uint32_t stem = 0u;
+    while (stem < seg_len && seg[stem] != '.') ++stem;
+    while (stem && seg[stem - 1u] == ' ') --stem;
+    char low[5];
+    if (stem < 3u || stem > 4u) return 0;
+    for (uint32_t i = 0u; i < stem; ++i) {
+        char ch = seg[i];
+        low[i] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
+    }
+    low[stem] = '\0';
+    if (stem == 3u)
+        return (low[0] == 'c' && low[1] == 'o' && low[2] == 'n') ||
+               (low[0] == 'p' && low[1] == 'r' && low[2] == 'n') ||
+               (low[0] == 'a' && low[1] == 'u' && low[2] == 'x') ||
+               (low[0] == 'n' && low[1] == 'u' && low[2] == 'l');
+    return ((low[0] == 'c' && low[1] == 'o' && low[2] == 'm') ||
+            (low[0] == 'l' && low[1] == 'p' && low[2] == 't')) &&
+           low[3] >= '1' && low[3] <= '9';
+}
 static int card_path_n(char out[280], const char *name, uint32_t name_cap) {
     if (!name || !out || !name_cap || name_cap > FX_FILE_PATH_BYTES) return 0;
     uint32_t len = 0u;
@@ -16,8 +37,14 @@ static int card_path_n(char out[280], const char *name, uint32_t name_cap) {
         out[2] = '\\';
         src = 3u;
         dst = 3u;
+        if (len > 3u && (name[len - 1u] == '/' || name[len - 1u] == '\\') &&
+            name[len - 2u] != '/' && name[len - 2u] != '\\')
+            --len;
         if (src == len) { out[dst] = 0; return 1; }
     } else {
+        if (len > 1u && (name[len - 1u] == '/' || name[len - 1u] == '\\') &&
+            name[len - 2u] != '/' && name[len - 2u] != '\\')
+            --len;
         memcpy(out, "A:\\FENESTRA\\", 12u);
         out[0] = boot_drv;
         dst = 12u;
@@ -32,7 +59,9 @@ static int card_path_n(char out[280], const char *name, uint32_t name_cap) {
             uint32_t slen = i - seg_start;
             if (!slen) return 0;
             if ((slen == 1u && name[seg_start] == '.') ||
-                (slen == 2u && name[seg_start] == '.' && name[seg_start + 1u] == '.'))
+                (slen == 2u && name[seg_start] == '.' && name[seg_start + 1u] == '.') ||
+                name[i - 1u] == '.' || name[i - 1u] == ' ' ||
+                card_path_reserved(name + seg_start, slen))
                 return 0;
             if (dst >= 279u) return 0;
             out[dst++] = '\\';
@@ -43,26 +72,24 @@ static int card_path_n(char out[280], const char *name, uint32_t name_cap) {
             out[dst++] = (char)c;
             ++i;
         } else {
-            uint32_t cp = c, extra = 0u, min_cp = 0u;
-            if (c >= 0xc2u && c < 0xe0u) { cp &= 31u; extra = 1u; min_cp = 128u; }
-            else if (c >= 0xe0u && c < 0xf0u) { cp &= 15u; extra = 2u; min_cp = 2048u; }
-            else if (c >= 0xf0u && c < 0xf5u) { cp &= 7u; extra = 3u; min_cp = 65536u; }
-            else return 0;
-            if (extra >= len - i || dst + 1u + extra > 279u) return 0;
-            out[dst++] = (char)c;
-            ++i;
-            for (uint32_t j = 0u; j < extra; ++j) {
-                unsigned char b = (unsigned char)name[i++];
-                if ((b & 0xc0u) != 0x80u) return 0;
-                cp = (cp << 6) | (b & 0x3fu);
-                out[dst++] = (char)b;
-            }
-            if (cp < min_cp || cp > 0x10ffffu || (cp >= 0xd800u && cp <= 0xdfffu)) return 0;
+            /* Narrow PrFILE2 path API zero-extends 0x80..0xFF as Latin-1:
+             * transcode valid 2-byte UTF-8 for U+0080..U+00FF to one byte and
+             * fail closed on any codepoint > U+00FF or malformed UTF-8. */
+            if (c != 0xc2u && c != 0xc3u) return 0;
+            if (1u >= len - i || dst >= 279u) return 0;
+            unsigned char b = (unsigned char)name[i + 1u];
+            if ((b & 0xc0u) != 0x80u) return 0;
+            uint32_t cp = ((uint32_t)(c & 0x1fu) << 6) | (uint32_t)(b & 0x3fu);
+            if (cp < 0x80u || cp > 0xffu) return 0;
+            out[dst++] = (char)cp;
+            i += 2u;
         }
     }
     uint32_t last_len = len - seg_start;
     if (!last_len || (last_len == 1u && name[seg_start] == '.') ||
-        (last_len == 2u && name[seg_start] == '.' && name[seg_start + 1u] == '.'))
+        (last_len == 2u && name[seg_start] == '.' && name[seg_start + 1u] == '.') ||
+        name[len - 1u] == '.' || name[len - 1u] == ' ' ||
+        card_path_reserved(name + seg_start, last_len))
         return 0;
     out[dst] = 0;
     return 1;
@@ -223,9 +250,22 @@ static FxResult extended_file_call(FxPlatformOwner *o, Resources *s, const FxSer
         for (uint32_t i = 0u; i < 255u; ++i)
             entry.name[i] = (uint16_t)((uint16_t)raw[14u + 2u * i] | (uint16_t)raw[15u + 2u * i] << 8);
         entry.name[255] = 0u;
-        if (!entry.name[0])
-            for (uint32_t i = 0u; i < 13u && raw[i]; ++i)
-                entry.name[i] = raw[i];
+        if (!entry.name[0]) {
+            /* Keep empty-LFN SFN fallback strictly ASCII, matching card_safe_format.c,
+             * so OEM codepage bytes (>=0x80) are never zero-extended as Latin-1. */
+            int sfn_ok = 1;
+            uint32_t sfn_len = 0u;
+            for (; sfn_len < 12u && raw[sfn_len]; ++sfn_len) {
+                uint8_t c = raw[sfn_len];
+                if (c < 0x20u || c >= 0x7fu || c == '\\' || c == '/') {
+                    sfn_ok = 0;
+                    break;
+                }
+            }
+            if (sfn_ok && sfn_len > 0u && raw[sfn_len] == 0u)
+                for (uint32_t i = 0u; i < sfn_len; ++i)
+                    entry.name[i] = raw[i];
+        }
         memcpy(a->data, &entry, sizeof(entry));
         a->bytes = sizeof(entry);
         return FX_OK;

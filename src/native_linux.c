@@ -35,29 +35,6 @@ static char *hex(char *p,uint64_t value,uint32_t digits) {
     for(uint32_t i=digits;i;--i)*p++="0123456789abcdef"[(value>>((i-1u)*4u))&15u];
     return p;
 }
-static int contains_ci(const uint8_t *hay,uint32_t hlen,const char *needle) {
-    uint32_t nlen=0u;while(needle[nlen])++nlen;
-    if(!nlen || nlen>hlen)return 0;
-    for(uint32_t i=0u;i<=hlen-nlen;++i) {
-        uint32_t j=0u;
-        for(;j<nlen;++j) {
-            uint8_t a=hay[i+j],b=(uint8_t)needle[j];
-            if(a>='A' && a<='Z')a=(uint8_t)(a+32u);
-            if(b>='A' && b<='Z')b=(uint8_t)(b+32u);
-            if(a!=b)break;
-        }
-        if(j==nlen)return 1;
-    }
-    return 0;
-}
-static uint32_t raw_sh_may_map_shared(const FxLinuxBridge *s,const uint8_t *in,uint32_t bytes) {
-    char addr_hex[17];
-    char *end=hex(addr_hex,(uintptr_t)s->shared,16u);*end=0;
-    const char *trimmed=addr_hex;
-    while(*trimmed=='0' && trimmed[1])++trimmed;
-    return (uint32_t)(contains_ci(in,bytes,"memhelper") || contains_ci(in,bytes,"/dev/mem") ||
-                      contains_ci(in,bytes,trimmed));
-}
 static uint32_t bootstrap(FxLinuxBridge *s,const uint8_t *in,uint32_t bytes,char *out) {
     if(bytes<8u)return 0;
     uint32_t stage=fx_ptp_get32(in),serial=fx_ptp_get32(in+4);in+=8;bytes-=8;
@@ -139,6 +116,24 @@ static void invalidate(uint8_t *p,uint32_t n) {
     (void)p;(void)n;
 #endif
 }
+static void read_invalidate(uint8_t *p,uint32_t n) {
+#if defined(__aarch64__)
+    uintptr_t line=dcache_line();
+    uintptr_t start=(uintptr_t)p,end=start+n;
+    for(uintptr_t at=start&~(line-1u);at<end;at+=line) {
+        /* Use dc ivac only on fully covered interior lines so DMA data is
+         * never overwritten; use dc civac on partial edge lines so adjacent
+         * RTOS heap/metadata dirty bytes are preserved. */
+        if(at>=start && at+line<=end)
+            __asm__ volatile("dc ivac, %0"::"r"(at):"memory");
+        else
+            __asm__ volatile("dc civac, %0"::"r"(at):"memory");
+    }
+    __asm__ volatile("dsb sy":::"memory");
+#else
+    (void)p;(void)n;
+#endif
+}
 static uint32_t receive(uint32_t opcode,const uint8_t *payload) {
     FxLinuxBridge *s=fx_native_linux_profile.state();
     FxTransferClaim released={0};
@@ -151,11 +146,11 @@ static uint32_t receive(uint32_t opcode,const uint8_t *payload) {
         if((offset || fx_native_linux_profile.release_zero_offset) && offset<=POOL_BYTES-64u)
             released=fx_transfers_claim(&s->transfers,(uintptr_t)(POOL+offset));
     }
-    if(s && opcode==1u && atomic_load_explicit(&s->command_running,memory_order_acquire)) {
+    if(s && opcode==1u && (atomic_load_explicit(&s->command_running,memory_order_acquire)&1u)) {
         uint32_t offset=fx_ptp_get32(payload);
         if(offset<=POOL_BYTES-96u && take(s)) {
             const uint8_t *text=(const uint8_t *)(uintptr_t)(POOL+offset);
-            invalidate((uint8_t *)(uintptr_t)text,96u);
+            read_invalidate((uint8_t *)(uintptr_t)text,96u);
             /* LaMainApp prefixes EACH 88-byte fragment, including fragments
              * that split our marker. Strip only that per-packet prefix. */
             uint32_t first=memcmp(text,"[Linux]",7u)==0?7u:0u;
@@ -165,7 +160,7 @@ static uint32_t receive(uint32_t opcode,const uint8_t *payload) {
     }
     if(s && opcode==2u) {
         atomic_fetch_add_explicit(&s->command_completions,1u,memory_order_relaxed);
-        atomic_store_explicit(&s->command_running,0u,memory_order_release);
+        atomic_fetch_and_explicit(&s->command_running,~1u,memory_order_release);
     }
     uint32_t result=fx_native_linux_profile.receive(opcode,payload);
     if(s)fx_transfers_complete(&s->transfers,&released);
@@ -190,18 +185,23 @@ static int send_command(const uint8_t *command,uint32_t bytes) {
     uintptr_t block=*(volatile uintptr_t *)(queue+8u);
     if(block<POOL || block>=fx_native_linux_profile.queue_block_end)return 0;
     void *lock=(void *)(block+0x30u);
-    uint8_t *input=fx_native_linux_profile.allocate(bytes+4u);
+    /* Round TX packet allocation to a 64 B cache-line multiple to minimize
+     * false sharing with adjacent RX DMA lines; true isolation still depends
+     * on the native POOL allocator's base alignment (unverified on host). */
+    uint32_t raw_len=bytes+4u,alloc_len=(raw_len+63u)&~63u;
+    uint8_t *input=fx_native_linux_profile.allocate(alloc_len);
     if(!input)return 0;
     FxLinuxBridge *s=fx_native_linux_profile.state();
-    FxTransferClaim owned=fx_transfers_begin(s?&s->transfers:0,(uintptr_t)input,bytes+4u);
+    FxTransferClaim owned=fx_transfers_begin(s?&s->transfers:0,(uintptr_t)input,alloc_len);
     memcpy(input,"sh ",3u);memcpy(input+3u,command,bytes);input[bytes+3u]=0;
+    if(alloc_len>raw_len)memset(input+raw_len,0,alloc_len-raw_len);
     int32_t offset=fx_native_linux_profile.offset(input);
     if(offset<0 || fx_native_linux_profile.try_lock(lock)!=0) {
         fx_native_linux_profile.release(input);if(s)fx_transfers_cancel(&s->transfers,&owned);return 0;
     }
     uint8_t message[36];memset(message,0,sizeof(message));
     /* No reply requested: sequence is not entered in the native wait queue. */
-    message[6]=3u;fx_ptp_put32(message+8,(uint32_t)offset);clean(input,bytes+4u);
+    message[6]=3u;fx_ptp_put32(message+8,(uint32_t)offset);clean(input,alloc_len);
     int32_t result=fx_native_linux_profile.enqueue(queue,message,0u);
     if(result==0)(void)fx_native_linux_profile.notify(queue);
     (void)fx_native_linux_profile.unlock(lock);
@@ -209,23 +209,50 @@ static int send_command(const uint8_t *command,uint32_t bytes) {
     /* Once queued, LaMainApp owns input and frees it through original op4. */
     return result==0;
 }
+static void reclaim_stage_if_quiesced(FxLinuxBridge *s);
 void fx_linux_tick(uint64_t session,uint32_t generation,int enabled) {
     FxLinuxBridge *s=fx_native_linux_profile.state();if(!s)return;
     if(s->shared && (!enabled || s->generation!=generation || s->session!=session)) {
         atomic_store_explicit((_Atomic uint32_t *)(s->shared+72),1u,memory_order_release);
         clean(s->shared+64,64u);
     }
+    if(s->shared && atomic_load_explicit((_Atomic uint32_t *)(s->shared+72),memory_order_acquire))
+        reclaim_stage_if_quiesced(s);
     if(!enabled)return;
     if(!s->shared){s->generation=generation;s->session=session;return;}
     if(s->generation!=generation || s->session!=session)return;
     atomic_store_explicit((_Atomic uint64_t *)(s->shared+64),++s->heartbeat,memory_order_release);
     clean(s->shared+64,64u);
 }
+static int agent_quiesced(FxLinuxBridge *s) {
+    if(!s->shared)return 1;
+    invalidate(s->shared+FX_LINUX_STATUS_OFF,64u);
+    uint32_t agent=atomic_load_explicit((_Atomic uint32_t *)(s->shared+FX_LINUX_STATUS_OFF+32u),memory_order_acquire);
+    return agent==2u || (agent==0u && !atomic_load_explicit(&s->launch_possible,memory_order_seq_cst));
+}
+static void reclaim_stage_if_quiesced(FxLinuxBridge *s) {
+    if(!__atomic_load_n(&s->stage_raw,__ATOMIC_SEQ_CST))return;
+    uint32_t zero=0u;
+    if(!atomic_compare_exchange_strong_explicit(&s->command_running,&zero,2u,
+            memory_order_seq_cst,memory_order_seq_cst))return;
+    uint8_t *raw=__atomic_load_n(&s->stage_raw,__ATOMIC_ACQUIRE);
+    if(raw && agent_quiesced(s)) {
+        uint32_t old_span=((s->stage_cap+4095u)&~4095u)+4096u;
+        fx_native_linux_profile.release(raw);
+        fx_allocation_observe(s->observer,old_span,FX_ALLOC_FREE_PUBLISHED);
+        __atomic_store_n(&s->stage_raw,0,__ATOMIC_SEQ_CST);
+        s->stage_buf=0;s->stage_cap=0u;s->stage_bytes=0u;
+    }
+    atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);
+}
 void fx_linux_revoke(void) {
     fx_rtos_revoke();
-    FxLinuxBridge *s=fx_native_linux_profile.state();if(!s || !s->shared)return;
-    atomic_store_explicit((_Atomic uint32_t *)(s->shared+72),1u,memory_order_release);
-    clean(s->shared+64,64u);
+    FxLinuxBridge *s=fx_native_linux_profile.state();if(!s)return;
+    if(s->shared) {
+        atomic_store_explicit((_Atomic uint32_t *)(s->shared+72),1u,memory_order_seq_cst);
+        clean(s->shared+64,64u);
+    }
+    reclaim_stage_if_quiesced(s);
 }
 uint32_t fx_linux_ready(void) {
     FxLinuxBridge *s=fx_native_linux_profile.state();if(!s || !s->shared)return 0;
@@ -235,6 +262,8 @@ uint32_t fx_linux_ready(void) {
 }
 uint32_t fx_linux_request(const uint8_t *in,uint32_t bytes,uint8_t *out,uint32_t *n) {
     FxLinuxBridge *s=fx_native_linux_profile.state();if(!s || bytes<4u)return FX_PTP_ARGUMENT;
+    /* Note: *n is out-only (callers reuse it across commands; fx_ptp_poll provides >=1024 B). */
+    *n=0u;
     uint32_t op=fx_ptp_get32(in);in+=4u;bytes-=4u;
     FxPtp *ptp_cur=fx_native_linux_profile.ptp?fx_native_linux_profile.ptp():0;
     uint32_t max_payload=ptp_cur?fx_ptp_payload_limit(ptp_cur):FX_PTP_PAYLOAD;
@@ -255,7 +284,8 @@ uint32_t fx_linux_request(const uint8_t *in,uint32_t bytes,uint8_t *out,uint32_t
             invalidate(s->shared+FX_LINUX_STATUS_OFF,64u);
             if(s->nonce==nonce && !atomic_load((_Atomic uint32_t *)(s->shared+72))){*n=0;return FX_PTP_OK;}
             /* Never recycle memory while a former Linux process may map it. */
-            if(!fx_linux_quiesced())return FX_PTP_BUSY;
+            reclaim_stage_if_quiesced(s);
+            if(__atomic_load_n(&s->stage_raw,__ATOMIC_SEQ_CST) || !fx_linux_quiesced())return FX_PTP_BUSY;
         } else {
             /* A failed native span remains owned, but never gets replaced by
              * another allocation while its original ownership is uncertain. */
@@ -284,70 +314,104 @@ uint32_t fx_linux_request(const uint8_t *in,uint32_t bytes,uint8_t *out,uint32_t
     }
     if(op==8u) { /* Fast binary shared-memory staging for Linux agent ELF (SL-35). */
         if(!s->hooked || !s->shared)return FX_PTP_CLOSED;
-        if(atomic_load((_Atomic uint32_t *)(s->shared+72)))return FX_PTP_CLOSED;
         if(bytes<4u)return FX_PTP_ARGUMENT;
         uint32_t sub=fx_ptp_get32(in);in+=4u;bytes-=4u;
+        if(sub>2u)return FX_PTP_UNSUPPORTED;
+        if((sub==0u && bytes!=4u) || (sub==1u && bytes<5u) || (sub==2u && bytes))return FX_PTP_ARGUMENT;
+        /* Claim exclusive command_running state 2u (never log_lock) with seq_cst Dekker pair. */
+        uint32_t zero=0u;
+        if(!atomic_compare_exchange_strong_explicit(&s->command_running,&zero,2u,
+                memory_order_seq_cst,memory_order_seq_cst))return FX_PTP_BUSY;
+        if(atomic_load_explicit((_Atomic uint32_t *)(s->shared+72),memory_order_seq_cst)) {
+            atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);
+            return FX_PTP_CLOSED;
+        }
+        if(!agent_quiesced(s)) {
+            atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);
+            return FX_PTP_BUSY;
+        }
+        uint32_t rc=FX_PTP_OK;
         if(sub==0u) {
-            if(bytes!=4u)return FX_PTP_ARGUMENT;
             uint32_t total=fx_ptp_get32(in);
             uint32_t max_stage=POOL_BYTES/2u;
             if(max_stage>FX_LINUX_STAGE_MAX_BYTES)max_stage=FX_LINUX_STAGE_MAX_BYTES;
-            if(!total || total>max_stage)return FX_PTP_ARGUMENT;
-            if(s->stage_raw) {
-                if(!fx_linux_quiesced())return FX_PTP_BUSY;
-                fx_native_linux_profile.release(s->stage_raw);
-                s->stage_raw=0;s->stage_buf=0;s->stage_cap=0u;s->stage_bytes=0u;
+            if(!total || total>max_stage){rc=FX_PTP_ARGUMENT;goto stage_done;}
+            uint8_t *old_raw=__atomic_load_n(&s->stage_raw,__ATOMIC_ACQUIRE);
+            if(old_raw) {
+                uint32_t old_span=((s->stage_cap+4095u)&~4095u)+4096u;
+                fx_native_linux_profile.release(old_raw);
+                fx_allocation_observe(s->observer,old_span,FX_ALLOC_FREE_PUBLISHED);
+                __atomic_store_n(&s->stage_raw,0,__ATOMIC_SEQ_CST);
+                s->stage_buf=0;s->stage_cap=0u;s->stage_bytes=0u;
             }
             uint32_t span=(total+4095u)&~4095u;
             uint8_t *raw=fx_native_linux_profile.allocate(span+4096u);
-            if(!raw)return FX_PTP_BUSY;
+            if(!raw){rc=FX_PTP_BUSY;goto stage_done;}
+            fx_allocation_observe(s->observer,span+4096u,FX_ALLOC_REQUESTED);
             uintptr_t base=((uintptr_t)raw+4095u)&~UINT64_C(4095);
             if(span>POOL_BYTES || base<POOL || base-POOL>POOL_BYTES-span) {
-                fx_native_linux_profile.release(raw);return FX_PTP_INTEGRITY;
+                fx_native_linux_profile.release(raw);
+                fx_allocation_observe(s->observer,span+4096u,FX_ALLOC_FREE_PENDING);
+                rc=FX_PTP_INTEGRITY;goto stage_done;
             }
+            fx_allocation_observe(s->observer,span+4096u,FX_ALLOC_PUBLISHED);
             memset((void *)base,0,span);clean((uint8_t *)base,span);
-            s->stage_raw=raw;s->stage_buf=(uint8_t *)base;s->stage_cap=total;s->stage_bytes=0u;
-            fx_ptp_put64(out,(uint64_t)base);fx_ptp_put32(out+8u,total);*n=12u;return FX_PTP_OK;
-        }
-        if(sub==1u) {
-            if(!s->stage_buf || bytes<5u)return FX_PTP_ARGUMENT;
+            __atomic_store_n(&s->stage_raw,raw,__ATOMIC_SEQ_CST);
+            s->stage_buf=(uint8_t *)base;s->stage_cap=total;s->stage_bytes=0u;
+            fx_ptp_put64(out,(uint64_t)base);fx_ptp_put32(out+8u,total);*n=12u;
+        } else if(sub==1u) {
+            if(!s->stage_buf){rc=FX_PTP_ARGUMENT;goto stage_done;}
             uint32_t off=fx_ptp_get32(in);in+=4u;bytes-=4u;
-            if(off>s->stage_bytes || off>s->stage_cap || bytes>s->stage_cap-off)return FX_PTP_ARGUMENT;
+            if(off>s->stage_bytes || off>s->stage_cap || bytes>s->stage_cap-off){rc=FX_PTP_ARGUMENT;goto stage_done;}
             memcpy(s->stage_buf+off,in,bytes);
             clean(s->stage_buf+off,bytes);
             if(off+bytes>s->stage_bytes)s->stage_bytes=off+bytes;
-            fx_ptp_put32(out,s->stage_bytes);*n=4u;return FX_PTP_OK;
-        }
-        if(sub==2u) {
-            if(bytes || !s->stage_buf || s->stage_bytes!=s->stage_cap)return FX_PTP_ARGUMENT;
+            fx_ptp_put32(out,s->stage_bytes);*n=4u;
+        } else {
+            if(!s->stage_buf || s->stage_bytes!=s->stage_cap){rc=FX_PTP_ARGUMENT;goto stage_done;}
             uint32_t crc=stage_crc32(s->stage_buf,s->stage_bytes);
             fx_ptp_put64(out,(uint64_t)(uintptr_t)s->stage_buf);
-            fx_ptp_put32(out+8u,s->stage_bytes);fx_ptp_put32(out+12u,crc);*n=16u;return FX_PTP_OK;
+            fx_ptp_put32(out+8u,s->stage_bytes);fx_ptp_put32(out+12u,crc);*n=16u;
         }
-        return FX_PTP_UNSUPPORTED;
+    stage_done:
+        atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);
+        return rc;
     }
     if(op==2u || op==7u) { /* Original sh queue, raw or typed bootstrap. */
         if(!s->hooked || !s->shared)return FX_PTP_CLOSED;
-        if(atomic_load((_Atomic uint32_t *)(s->shared+72)))return FX_PTP_CLOSED;
+        uint32_t zero=0u;
+        if(!atomic_compare_exchange_strong_explicit(&s->command_running,&zero,1u,
+                memory_order_seq_cst,memory_order_seq_cst))return FX_PTP_BUSY;
+        if(atomic_load_explicit((_Atomic uint32_t *)(s->shared+72),memory_order_seq_cst)) {
+            atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);return FX_PTP_CLOSED;
+        }
         char command[1024];
         uint32_t stage_id=(op==7u && bytes>=4u)?fx_ptp_get32(in):0u;
+        /* Unconstrained raw shell (op==2) may map s->shared or stage_raw via
+         * arbitrary quoting/variables/indirection; latch launch_possible
+         * unconditionally (fail-closed) instead of relying on substring checks. */
         uint32_t may_launch=(op==7u)
             ?(uint32_t)(stage_id==3u || stage_id==4u)
-            :raw_sh_may_map_shared(s,in,bytes);
+            :1u;
         if(op==7u) {
-            if(atomic_load(&s->launch_possible))return FX_PTP_CLOSED;
+            if(atomic_load_explicit(&s->launch_possible,memory_order_seq_cst)) {
+                atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);return FX_PTP_CLOSED;
+            }
             bytes=bootstrap(s,in,bytes,command);in=(const uint8_t *)command;
         }
-        if(!bytes || bytes>1000u || (op==2u && bytes>900u))return FX_PTP_ARGUMENT;
-        for(uint32_t i=0;i<bytes;++i)if(!in[i])return FX_PTP_ARGUMENT;
-        if(atomic_exchange_explicit(&s->command_running,1u,memory_order_acq_rel))return FX_PTP_BUSY;
-        if(atomic_load((_Atomic uint32_t *)(s->shared+72))){atomic_store(&s->command_running,0u);return FX_PTP_CLOSED;}
-        if(!take(s)){atomic_store(&s->command_running,0u);return FX_PTP_BUSY;}
+        if(!bytes || bytes>1000u || (op==2u && bytes>900u)) {
+            atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);return FX_PTP_ARGUMENT;
+        }
+        for(uint32_t i=0;i<bytes;++i)if(!in[i]) {
+            atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);return FX_PTP_ARGUMENT;
+        }
+        if(!take(s)){atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);return FX_PTP_BUSY;}
         s->log_end=0;atomic_store(&s->dropped,0u);give(s);
-        uint32_t previous=atomic_load(&s->launch_possible);
-        if(may_launch)atomic_store_explicit(&s->launch_possible,1u,memory_order_release);
+        uint32_t previous=atomic_load_explicit(&s->launch_possible,memory_order_seq_cst);
+        if(may_launch)atomic_store_explicit(&s->launch_possible,1u,memory_order_seq_cst);
         if(!send_command(in,bytes)){
-            atomic_store(&s->launch_possible,previous);atomic_store(&s->command_running,0u);return FX_PTP_BUSY;
+            atomic_store_explicit(&s->launch_possible,previous,memory_order_seq_cst);
+            atomic_store_explicit(&s->command_running,0u,memory_order_seq_cst);return FX_PTP_BUSY;
         }
         *n=0;return FX_PTP_OK;
     }
@@ -358,7 +422,7 @@ uint32_t fx_linux_request(const uint8_t *in,uint32_t bytes,uint8_t *out,uint32_t
         if(offset<base || offset>s->log_end){give(s);return FX_PTP_STALE;}
         uint32_t log_cap=max_payload>32u?max_payload-32u:992u;
         uint32_t count=(uint32_t)(s->log_end-offset);if(count>log_cap)count=log_cap;
-        fx_ptp_put64(out,base);fx_ptp_put64(out+8,s->log_end);fx_ptp_put32(out+16,atomic_load(&s->command_running));
+        fx_ptp_put64(out,base);fx_ptp_put64(out+8,s->log_end);fx_ptp_put32(out+16,atomic_load(&s->command_running)&1u);
         fx_ptp_put32(out+20,atomic_load(&s->dropped));fx_ptp_put32(out+24,count);
         for(uint32_t i=0;i<count;++i)out[32u+i]=s->log[(offset+i)%FX_USB_LOG];
         give(s);*n=32u+count;return FX_PTP_OK;
@@ -390,7 +454,11 @@ uint32_t fx_linux_request(const uint8_t *in,uint32_t bytes,uint8_t *out,uint32_t
     }
     if(op==6u) {
         if(bytes)return FX_PTP_ARGUMENT;
-        if(s->shared){atomic_store((_Atomic uint32_t *)(s->shared+72),1u);clean(s->shared+64,64u);}
+        if(s->shared){
+            atomic_store_explicit((_Atomic uint32_t *)(s->shared+72),1u,memory_order_seq_cst);
+            clean(s->shared+64,64u);
+            reclaim_stage_if_quiesced(s);
+        }
         *n=0;return FX_PTP_OK;
     }
     return FX_PTP_UNSUPPORTED;
@@ -398,9 +466,9 @@ uint32_t fx_linux_request(const uint8_t *in,uint32_t bytes,uint8_t *out,uint32_t
 
 int fx_linux_quiesced(void) {
     FxLinuxBridge *s=fx_native_linux_profile.state();if(!s)return 1;
-    if(atomic_load_explicit(&s->command_running,memory_order_acquire))return 0;
-    if(!s->shared)return 1;
-    invalidate(s->shared+FX_LINUX_STATUS_OFF,64u);
-    uint32_t agent=atomic_load_explicit((_Atomic uint32_t *)(s->shared+FX_LINUX_STATUS_OFF+32u),memory_order_acquire);
-    return agent==2u || (agent==0u && !atomic_load_explicit(&s->launch_possible,memory_order_acquire));
+    if(atomic_load_explicit(&s->command_running,memory_order_seq_cst))return 0;
+    uint8_t *raw=__atomic_load_n(&s->stage_raw,__ATOMIC_SEQ_CST);
+    if(!s->shared)return raw==0;
+    if(atomic_load_explicit((_Atomic uint32_t *)(s->shared+72),memory_order_seq_cst) && raw)return 0;
+    return agent_quiesced(s);
 }

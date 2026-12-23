@@ -169,7 +169,7 @@ int main(void) {
     fx_native_l3_pool_init(&pool, 24u);
     assert(fx_native_l3_pool_available(&pool) == 24u);
     assert(fx_native_l3_pool_ensure(&pool, 10u, arena_alloc, arena_free, arena_va_to_pa, NULL) == FX_OK);
-    assert(pool.free_tables >= 10u);
+    assert(fx_native_l3_pool_free(&pool) >= 10u);
 
     /* Allocate 4-level root (L0 -> L1 with 1 GiB block at VA 0x40000000 -> PA 0x40000000). */
     uint64_t l0_va = (uint64_t)(uintptr_t)arena_alloc(4096u, 0u);
@@ -411,6 +411,7 @@ static FxPlatformOwner g_owner;
 static FxNamedBinding g_binds[2];
 
 FxCapacityDomain *fx_capacity_find(FxCapacityRegistry *r, const char *name) { (void)r; (void)name; return NULL; }
+FxCapacityDomain *fx_capacity_find_card_domain(FxCapacityRegistry *r) { (void)r; return NULL; }
 FxCapacityClaim fx_capacity_file_open(FxCapacityDomain *d, int32_t res) { (void)d; (void)res; return (FxCapacityClaim){0}; }
 void fx_capacity_release(FxCapacityClaim *c, uint32_t res) { (void)c; (void)res; }
 const FxNamedBinding *fx_platform_find(const FxPlatformOwner *o, const char *name) {
@@ -657,7 +658,7 @@ static int32_t m_open(const char *path, uint32_t flags, uint32_t attr) {
     (void)attr; ++g_card_io_calls;
     int is_write = (flags & 1u) != 0u;
     MemFile *mf = find_file(path, is_write);
-    if (!mf) return -1;
+    if (!mf) return (int32_t)UINT32_C(0x80000010);
     if (is_write && (flags & 0x200u)) mf->len = 0u;
     for (int fd = 1; fd < 16; ++fd) {
         if (!g_open_fd_used[fd]) {
@@ -1102,6 +1103,7 @@ static FxNorCpuPort make_cpu(const void *c) {
 }
 static FxNamedBinding g_auto_binds[5];
 FxCapacityDomain *fx_capacity_find(FxCapacityRegistry *r, const char *name) { (void)r; (void)name; return NULL; }
+FxCapacityDomain *fx_capacity_find_card_domain(FxCapacityRegistry *r) { (void)r; return NULL; }
 FxCapacityClaim fx_capacity_file_open(FxCapacityDomain *d, int32_t res) { (void)d; (void)res; return (FxCapacityClaim){0}; }
 void fx_capacity_release(FxCapacityClaim *c, uint32_t res) { (void)c; (void)res; }
 const FxNamedBinding *fx_platform_find(const FxPlatformOwner *o, const char *name) {

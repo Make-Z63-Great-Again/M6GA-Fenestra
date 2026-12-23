@@ -20,8 +20,9 @@ class LogDiagTests(unittest.TestCase):
         self.assertIn("boot_files_pending, 15u", port)
         self.assertNotIn("fx_z63_diag_dump_now(state)", port)
         # app_ready is recorded before the enable, so that call cannot write.
-        self.assertIn('const char *label = src == 1u ? "app_ready"', port)
-        self.assertLess(port.index("fx_z63_bootdiag_write(label)"),
+        record = 'fx_z63_bootdiag_write(src == 1u ? "app_ready"'
+        self.assertIn(record, port)
+        self.assertLess(port.index(record),
                         port.index("fx_z63_bootdiag_enable()"))
         startup = (ROOT / "src/platform/z63_c201/startup.c").read_text(encoding="utf-8")
         self.assertIn("fx_z63_diag_dump_now(state)", startup)

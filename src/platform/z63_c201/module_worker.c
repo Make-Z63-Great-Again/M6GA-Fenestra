@@ -11,6 +11,7 @@
 #ifdef FX_HOT_RESUME
 #include "hot_resume.h"
 #endif
+#include "fenestra_native_scene.h"
 
 #if !defined(__aarch64__)
 FX_WEAK_DEF(const uint8_t *, fx_z63_session_package_digest, (const FxZ63ModuleSession *session))
@@ -268,6 +269,74 @@ static int running(FxZ63ModuleWorker *w) {
     return !atomic_load_explicit(&w->stop,memory_order_acquire) && fx_z63_port_admits_modules();
 }
 
+static FxResult owner_fault(FxZ63ModuleWorker *w) {
+    if(atomic_load_explicit(&w->platform.phase,memory_order_acquire)!=FX_OWNER_FAULT)
+        return FX_OK;
+    uint32_t error=atomic_load_explicit(&w->platform.first_error,memory_order_acquire);
+    return error?(FxResult)error:FX_INTEGRITY;
+}
+
+/* Normal stop loop: deliver FX_EVENT_STOP, allow a short bounded cooperative
+ * grace window, then stop services. Local variables keep FxZ63ModuleWorker
+ * (and therefore heap_reserved) unchanged from r7b. */
+#define FX_Z63_STOP_NOTIFIED 16u
+#define FX_Z63_STOP_GRACE_MS 200u
+static FxResult graceful_stop(FxZ63ModuleWorker *w) {
+    FxServiceModule *api=w->buffers.api;
+    FxServiceExchange *exchange=w->buffers.exchange;
+    uint64_t now=fx_card_boot_clock_ms(0);
+    if(now==UINT64_MAX || now>UINT64_MAX-FX_Z63_STOP_GRACE_MS)return FX_CAPABILITY;
+    uint64_t deadline=now+FX_Z63_STOP_GRACE_MS;
+    (void)fx_service_event(&w->service,FX_EVENT_STOP,0u);
+    if(!fx_z63_session_pending(w->session) && exchange)
+        memset(&exchange->reply,0,sizeof(FxServiceReply));
+    uint32_t steps=0u;
+    int notified=0;
+    FxResult r=FX_OK;
+    while(steps<FX_Z63_STOP_NOTIFIED) {
+        now=fx_card_boot_clock_ms(0);
+        if(now==UINT64_MAX)return FX_CAPABILITY;
+        if(now>=deadline)break;
+        r=owner_fault(w);if(r!=FX_OK)return r;
+        fx_native_scene_poll(&w->platform);
+        int pending=fx_z63_session_pending(w->session);
+        if(!pending) {
+            ++steps;
+            memset(api,0,sizeof(*api));
+            api->base.abi=FX_ABI;api->base.bytes=sizeof(*api);
+            api->service_abi=FX_SERVICE_ABI;api->owner=w->service.owner;
+            api->generation=w->service.generation;api->capabilities=w->service.capabilities;
+            api->time_ms=now;api->exchange=exchange;api->event=FX_EVENT_STOP;
+        }
+        uint32_t prev=w->service.last_sequence;
+        int stop_result=0;
+        r=fx_z63_session_invoke_grace(w->session,deadline,&stop_result);
+        if(r==FX_OK) {
+            if(stop_result)return FX_INTEGRITY;
+            FxServiceRequest q;
+            FxServiceReply a;
+            fx_ram_copy(&q,&exchange->request,sizeof(q));
+            if(q.sequence && q.sequence!=prev) {
+                w->service.time_ms=now;
+                (void)fx_service_dispatch(&w->service,&q,&a);
+                fx_ram_copy(&exchange->reply,&a,sizeof(a));
+                if((a.result==FX_OK && q.operation==FX_S_LIFECYCLE && q.arg[0]==FX_LIFE_FINISH) ||
+                   (q.operation==FX_S_EVENT && a.result==FX_EMPTY && w->service.events_count==0u))
+                    notified=1;
+                if(w->service.fault)return FX_INTEGRITY;
+            }
+        } else if(r==FX_TIMEOUT) {
+            /* Grace deadline expired (or was reached): clean stop, no panic. */
+            notified=1;
+        } else if(r!=FX_INTERRUPTED) {
+            return r;
+        }
+        if(notified)break;
+        if((r=fx_card_boot_wait_ms(0,1u))!=FX_OK)return r;
+    }
+    return FX_OK;
+}
+
 /* Most modules poll for a setting change every period, which costs an EL0 round
  * trip each. Once a module has settled, idle polling backs off so that a full
  * card of plugins does not compete with the stock UI. Successful work is still
@@ -293,11 +362,20 @@ static uint32_t idle_wait_ms(const FxZ63ModuleWorker *w,uint64_t active_at,uint6
     return FX_Z63_IDLE_POLL_MS;
 }
 
-static void park_on_target(void) {
+/* Leave only when nothing of this plugin is pending any more: a deferred fault
+ * notice or an open drawing scene still needs this thread. */
+static void park_on_target(FxZ63ModuleWorker *w) {
+#if defined(FX_HOT_RESUME) || defined(__aarch64__) || defined(FX_Z63_TEST_PARK)
+    for(;;) {
+        fx_service_fault_poll(&w->service);
+        fx_native_scene_poll(&w->platform);
+        const int pending=w->service.stop_state==FX_SERVICE_STOP_FAULT_PENDING;
+        const int scene=fx_native_scene_needs_poll(&w->platform)!=0;
 #ifdef FX_HOT_RESUME
-    return; /* worker_entry parks */
-#elif defined(__aarch64__) || defined(FX_Z63_TEST_PARK)
-    for(;;) fx_card_boot_wait_ms(0, 100u);
+        if(!pending && !scene)return; /* worker_entry parks */
+#endif
+        (void)fx_card_boot_wait_ms(0,!pending && scene?1u:100u);
+    }
 #endif
 }
 
@@ -314,7 +392,7 @@ static void run(void *context) {
     uint32_t t_load_done=0u;
     fx_z63_wt_note_run(t_create,t_run);
 #endif
-    if(!running(w)){finish(w,FX_OK); park_on_target(); return;}
+    if(!running(w)){finish(w,FX_OK); park_on_target(w); return;}
     uint64_t load_began=fx_card_boot_clock_ms(0);
     FxResult r;
     if(aux && aux->active && aux->data) {
@@ -322,34 +400,28 @@ static void run(void *context) {
                                      w->entry.digest,w->service.capabilities);
         release_pkg(w);
     } else {
-        char native[64]=FX_Z63_PLUGIN_PREFIX,logical[9u+NAME_BYTES]="FENESTRA/";
+        /* The load itself is the only open. While the plugin folder is not known
+         * yet, a package that cannot be read from the main directory is looked
+         * up once in the fallback directory. */
+        char native[64]=FX_Z63_PLUGIN_PREFIX,fallback[64]=FX_Z63_PLUGIN_FALLBACK_PREFIX,logical[9u+NAME_BYTES]="FENESTRA/";
         FX_WEAK_DECL(int, fx_z63_catalog_uses_fallback, (void));
         FX_WEAK_DECL(int, fx_z63_catalog_known, (void));
-        int dir_known = FX_WEAK_HOOK_PRESENT(fx_z63_catalog_known) ? fx_z63_catalog_known() : 0;
-        int use_fb = FX_WEAK_HOOK_PRESENT(fx_z63_catalog_uses_fallback) ? fx_z63_catalog_uses_fallback() : 0;
+        const int dir_known = FX_WEAK_HOOK_PRESENT(fx_z63_catalog_known) ? fx_z63_catalog_known() : 0;
+        const int use_fb = FX_WEAK_HOOK_PRESENT(fx_z63_catalog_uses_fallback) ? fx_z63_catalog_uses_fallback() : 0;
         memcpy(logical+9u,w->entry.file,NAME_BYTES);
-        if(use_fb) {
-            char fallback[64]=FX_Z63_PLUGIN_FALLBACK_PREFIX;
-            memcpy(fallback+FX_Z63_FALLBACK_NAME_OFFSET,w->entry.file,NAME_BYTES);
-            memcpy(native,fallback,sizeof(fallback));
-        } else {
-            memcpy(native+FX_Z63_NAME_OFFSET,w->entry.file,NAME_BYTES);
-            if(!dir_known) {
-                int32_t probe_fd=fx_card_boot_open(0,native,FX_TEXT_READ);
-                if(probe_fd>=0) {
-                    (void)fx_card_boot_close(0,probe_fd);
-                } else {
-                    char fallback[64]=FX_Z63_PLUGIN_FALLBACK_PREFIX;
-                    memcpy(fallback+FX_Z63_FALLBACK_NAME_OFFSET,w->entry.file,NAME_BYTES);
-                    memcpy(native,fallback,sizeof(fallback));
-                }
-            }
-        }
+        memcpy(native+FX_Z63_NAME_OFFSET,w->entry.file,NAME_BYTES);
+        memcpy(fallback+FX_Z63_FALLBACK_NAME_OFFSET,w->entry.file,NAME_BYTES);
+        if(use_fb)memcpy(native,fallback,sizeof(fallback));
         load_began=fx_card_boot_clock_ms(0);
         /* Preflighted entries carry no boot-time pin; the session verifies the
          * embedded body SHA-256 on the single pass that reads the package. */
         const uint8_t *pin=w->entry.preflight_only?NULL:w->entry.digest;
         r=fx_z63_session_load(w->session,native,logical,w->entry.bytes,pin,w->service.capabilities);
+        if(r==FX_IO && !use_fb && !dir_known && running(w) && fx_z63_session_retry_load(w->session)==FX_OK) {
+            memcpy(native,fallback,sizeof(fallback));
+            load_began=fx_card_boot_clock_ms(0);
+            r=fx_z63_session_load(w->session,native,logical,w->entry.bytes,pin,w->service.capabilities);
+        }
         /* Single automatic retry on transient FX_TIMEOUT before any module code
          * runs, reusing the worker's own session buffer (zero extra heap). */
         if(r==FX_TIMEOUT && running(w) && fx_z63_session_retry_load(w->session)==FX_OK) {
@@ -369,7 +441,7 @@ static void run(void *context) {
     }
     if(r==FX_OK)r=fx_platform_bind_module(&w->platform,w->buffers.module,w->buffers.image,w->buffers.image_bytes);
     if(r==FX_OK)r=fx_service_event(&w->service,FX_EVENT_INIT,0u);
-    if(r!=FX_OK){finish(w,r); park_on_target(); return;}
+    if(r!=FX_OK){finish(w,r); park_on_target(w); return;}
     atomic_store_explicit(&w->phase,FX_Z63_WORKER_ACTIVE,memory_order_release);
     FxWorkerPace pace={0};
     const uint64_t active_at=fx_card_boot_clock_ms(0);
@@ -379,12 +451,17 @@ static void run(void *context) {
         /* Deferred ProRes restores are handed off here when no service request
          * arrives after a lock timeout or a stop drain. */
         if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_service)) fx_z63_prores_service(fx_z63_port_state());
+        fx_service_fault_poll(&w->service);
+        fx_native_scene_poll(&w->platform);
+        r=owner_fault(w);if(r!=FX_OK)break;
         if(atomic_load_explicit(&w->phase,memory_order_acquire)==FX_Z63_WORKER_FINISHED) {
-            if((r=fx_card_boot_wait_ms(0,w->entry.period_ms))!=FX_OK)break;
+            uint32_t pause=fx_native_scene_needs_poll(&w->platform)?1u:w->entry.period_ms;
+            if((r=fx_card_boot_wait_ms(0,pause))!=FX_OK)break;
             continue;
         }
         if(!atomic_load_explicit(&w->runtime_enabled,memory_order_acquire)) {
-            if((r=fx_card_boot_wait_ms(0,w->entry.period_ms))!=FX_OK)break;
+            uint32_t pause=fx_native_scene_needs_poll(&w->platform)?1u:w->entry.period_ms;
+            if((r=fx_card_boot_wait_ms(0,pause))!=FX_OK)break;
             continue;
         }
         uint64_t now=fx_card_boot_clock_ms(0);
@@ -420,16 +497,25 @@ static void run(void *context) {
         (void)fx_service_dispatch(&w->service,&q,&a);
         fx_ram_copy(&exchange->reply,&a,sizeof(a));
         if(w->service.fault){r=FX_INTEGRITY;break;}
+        r=owner_fault(w);if(r!=FX_OK)break;
         if(a.result==FX_OK && prev!=w->service.last_sequence) {
             if(q.operation==FX_S_UI && q.arg[0]==FX_UI_PUT)atomic_fetch_add_explicit(&w->ui_puts,1u,memory_order_release);
             if(q.operation==FX_S_LIFECYCLE && q.arg[0]==FX_LIFE_FINISH)
                 atomic_store_explicit(&w->phase,FX_Z63_WORKER_FINISHED,memory_order_release);
         }
         uint32_t pacing=fx_worker_pace_reply(&pace,prev,q.sequence,&a);
-        if(pacing!=FX_WORKER_CONTINUE && (r=fx_card_boot_wait_ms(0,pacing==FX_WORKER_YIELD?1u:idle_wait_ms(w,active_at,now)))!=FX_OK)break;
+        if(pacing!=FX_WORKER_CONTINUE) {
+            uint32_t pause=pacing==FX_WORKER_YIELD?1u:idle_wait_ms(w,active_at,now);
+            if(fx_native_scene_needs_poll(&w->platform))pause=1u;
+            if((r=fx_card_boot_wait_ms(0,pause))!=FX_OK)break;
+        }
     }
+    if(r==FX_OK && !running(w) &&
+       atomic_load_explicit(&w->phase,memory_order_acquire)==FX_Z63_WORKER_ACTIVE &&
+       w->session && w->service.active && !w->service.fault)
+        r=graceful_stop(w);
     finish(w,r);
-    park_on_target();
+    park_on_target(w);
 }
 
 #ifdef FX_HOT_RESUME

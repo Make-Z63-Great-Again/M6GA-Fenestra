@@ -97,6 +97,7 @@ static struct {
 /* Port-local monotonic shutdown latch: survives clearing the control page so
  * any late thread in this Port instance still sees boot_aborted() == 1. */
 static _Atomic uint32_t s_shutdown_latched;
+static _Atomic uint32_t g_shutdown_aborted; /* this Port raised ABORT itself */
 static _Atomic uint32_t s_attach_in_flight;
 static _Atomic uint32_t s_install_claimed;
 static _Atomic uint32_t s_pc_rec_valid;
@@ -116,6 +117,7 @@ static void pc_zero(void *dst, size_t n) {
 #ifdef FX_PORT_INSTALL_TEST
 void fx_card_port_test_reset_latches(void) {
     atomic_store_explicit(&s_shutdown_latched, 0u, memory_order_release);
+    atomic_store_explicit(&g_shutdown_aborted, 0u, memory_order_release);
     atomic_store_explicit(&s_attach_in_flight, 0u, memory_order_release);
     atomic_store_explicit(&s_install_claimed, 0u, memory_order_release);
     atomic_store_explicit(&s_pc_rec_valid, 0u, memory_order_release);
@@ -318,25 +320,12 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     uint16_t route_page[ROUTE_COUNT];
     uint16_t route_off[ROUTE_COUNT];
     uint32_t branches[ROUTE_COUNT];
+    size_t unique_pages = 0u;
     size_t mapped = 0u;
     int pages_touched = 0;
     const uintptr_t route_aliases_base = FX_ROUTE_ALIASES_BASE(ctrl_alias);
 
-    for (size_t i = 0u; i < sizeof(k_log_pages)/sizeof(k_log_pages[0]); ++i) {
-        pages_touched = 1;
-        result = fx_card_boot_ensure_ddr_copy(k_log_pages[i], FX_BOOT_PAGE, 1u);
-        if (result != FX_OK) {
-            if (fx_card_boot_restore_code_pages() == FX_OK)
-                s_pc_rec.sd_flags |= FX_PC_FLAG_PARTIAL_INSTALL_CLEANED;
-            else
-                s_pc_rec.sd_flags |= FX_PC_FLAG_PAGE_RESTORE_FAIL;
-            s_pc_rec.verdict = FX_PC_VERDICT_INSTALL_FAIL;
-            pc_rec_flush(ctrl_alias);
-            return result;
-        }
-    }
-
-    /* Batch raw alias mappings and perform ONE TLB invalidation before verifying preimages (P1-03). */
+    /* Validate all preimages and gather unique route pages before any MMU mutation. */
     for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
         const FxPortRoute *route = &fx_card_port_routes[i];
         uintptr_t site_ptr = FX_ROUTE_SITE_PTR(route->site);
@@ -354,32 +343,47 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
             result = FX_INTEGRITY;
             break;
         }
-        size_t pi = mapped;
-        for (size_t k = 0u; k < mapped; ++k) {
+        size_t pi = unique_pages;
+        for (size_t k = 0u; k < unique_pages; ++k) {
             if (page_va[k] == page) { pi = k; break; }
         }
-        if (pi == mapped) {
-            uintptr_t alias = FX_ROUTE_ALIAS_PTR(route_aliases_base, mapped);
-            k_undo.page_va[mapped] = page;
-#ifndef FX_PORT_INSTALL_TEST
-            /* If a route page lives in SPI NOR XIP (PA == VA), migrate non-MMU pages
-             * to a private DDR copy first; origin is journaled for shutdown restore. */
-            result = fx_card_boot_ensure_ddr_copy(page, FX_BOOT_PAGE, 1u);
-            if (result != FX_OK) break;
-            result = fx_card_boot_map_alias_raw(page, alias);
-#else
-            result = fx_card_boot_map_alias(page, alias);
-#endif
-            if (result != FX_OK) break;
-            page_va[mapped] = page;
-            page_alias[mapped] = alias;
-            page_open[mapped] = 1u;
-            ++mapped;
+        if (pi == unique_pages) {
+            page_va[unique_pages] = page;
+            page_alias[unique_pages] = FX_ROUTE_ALIAS_PTR(route_aliases_base, unique_pages);
+            page_open[unique_pages] = 0u;
+            k_undo.page_va[unique_pages] = page;
+            ++unique_pages;
         }
         route_page[i] = (uint16_t)pi;
         route_off[i] = (uint16_t)(site_ptr - page);
         branches[i] = (route->link ? UINT32_C(0x94000000) : UINT32_C(0x14000000)) |
                       ((uint32_t)(delta / 4) & UINT32_C(0x3ffffff));
+    }
+
+    for (size_t i = 0u; result == FX_OK && i < sizeof(k_log_pages)/sizeof(k_log_pages[0]); ++i) {
+        pages_touched = 1;
+        result = fx_card_boot_ensure_ddr_copy(k_log_pages[i], FX_BOOT_PAGE, 1u);
+    }
+    /* Migrate one 4 KiB route page at a time so multiple live XIP pages are never
+     * simultaneously unmapped during early boot (C-03). Each page goes to a private
+     * DDR copy; its origin is journaled for shutdown restore. */
+#ifndef FX_PORT_INSTALL_TEST
+    for (size_t i = 0u; i < unique_pages && result == FX_OK; ++i)
+        result = fx_card_boot_ensure_ddr_copy(page_va[i], FX_BOOT_PAGE, 1u);
+#endif
+
+    /* Batch raw alias mappings and perform ONE TLB invalidation before verifying preimages (P1-03). */
+    if (result == FX_OK) {
+        for (size_t k = 0u; k < unique_pages; ++k) {
+#ifndef FX_PORT_INSTALL_TEST
+            result = fx_card_boot_map_alias_raw(page_va[k], page_alias[k]);
+#else
+            result = fx_card_boot_map_alias(page_va[k], page_alias[k]);
+#endif
+            if (result != FX_OK) break;
+            page_open[k] = 1u;
+            ++mapped;
+        }
     }
 
 #ifndef FX_PORT_INSTALL_TEST
@@ -802,11 +806,25 @@ uintptr_t fx_card_port_state_publish(uintptr_t candidate) {
 }
 
 void fx_card_port_notify_shutdown(void) {
+    /* Always latch the Port-owned flag even if a private TTBR0 root lacks the alias (M-11). */
     atomic_store_explicit(&s_shutdown_latched, 1u, memory_order_release);
     uintptr_t alias = FX_ACTIVE_ALIAS();
     if (atomic_load_explicit(PHASE_R, memory_order_acquire) != 0u &&
-        fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias) == FX_OK)
-        atomic_fetch_or_explicit(GATE_W(alias), FX_BOOT_GATE_ABORT, memory_order_release);
+        fx_card_boot_alias_live(FX_BOOT_CONTROL_ADDRESS, alias)) {
+        uint32_t prev = atomic_fetch_or_explicit(GATE_W(alias), FX_BOOT_GATE_ABORT, memory_order_acq_rel);
+        if (!(prev & FX_BOOT_GATE_ABORT))
+            atomic_store_explicit(&g_shutdown_aborted, 1u, memory_order_release);
+    }
+}
+
+void fx_card_port_cancel_shutdown(void) {
+    atomic_store_explicit(&s_shutdown_latched, 0u, memory_order_release);
+    uintptr_t alias = FX_ACTIVE_ALIAS();
+    if (!atomic_exchange_explicit(&g_shutdown_aborted, 0u, memory_order_acq_rel))
+        return;
+    if (atomic_load_explicit(PHASE_R, memory_order_acquire) != 0u &&
+        fx_card_boot_alias_live(FX_BOOT_CONTROL_ADDRESS, alias))
+        atomic_fetch_and_explicit(GATE_W(alias), ~(uint32_t)FX_BOOT_GATE_ABORT, memory_order_release);
 }
 
 int fx_card_port_boot_aborted(void) {
@@ -882,6 +900,7 @@ void fx_card_port_wait_boot(void) {
 #endif
     uint32_t phase = atomic_load_explicit(PHASE_R, memory_order_acquire);
     if (phase == 0u || phase == 2u || phase == 4u) return;
+    if (atomic_load_explicit(&s_shutdown_latched, memory_order_acquire) != 0u) return;
     if (atomic_load_explicit(GATE_R, memory_order_acquire) &
         (FX_BOOT_GATE_READY | FX_BOOT_GATE_ABORT | FX_BOOT_GATE_BARRIER_EXPIRED))
         return;
@@ -900,6 +919,7 @@ void fx_card_port_wait_boot(void) {
 #endif
         phase = atomic_load_explicit(PHASE_R, memory_order_acquire);
         if (phase == 0u || phase == 2u || phase == 4u) return;
+        if (atomic_load_explicit(&s_shutdown_latched, memory_order_acquire) != 0u) return;
         uint32_t gate = atomic_load_explicit(GATE_R, memory_order_acquire);
         if (gate & (FX_BOOT_GATE_READY | FX_BOOT_GATE_ABORT | FX_BOOT_GATE_BARRIER_EXPIRED)) return;
         if (phase == 1u && fx_card_boot_mount_state(0) == FX_CARD_MOUNT_FAILED) return;

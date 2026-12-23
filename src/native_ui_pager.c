@@ -287,6 +287,7 @@ static FxNativeUi *make_view(Page *page) {
     /* GUI writers serialize reservations. Font/text readers only see immutable
      * bucket links and an acquire-published view; no history-wide lookup. */
     uint32_t first=text>>10,last=(end-1u)>>10;
+    _Static_assert(FX_NATIVE_UI_TEXTS+2u<=1024u,"text_routes span fits two buckets");
     for(uint32_t bucket=first;bucket<=last;++bucket) {
         TextRoute *route=&page->text_routes[bucket-first];route->page=page;
         route->next=(void *)atomic_load_explicit(&s->text_routes[bucket],memory_order_acquire);
@@ -410,7 +411,7 @@ int fx_native_ui_pager_text(FxNativeUiSpace *space,uint32_t id,const uint16_t **
     static const uint16_t empty[]=u"";
     if(!view || view->text_base>id || id-view->text_base>=FX_NATIVE_UI_TEXTS+2u){*out=empty;*bytes=0u;return 1;}
     if(id-view->text_base>=FX_NATIVE_UI_TEXTS) {
-        *out=view->contribution_title;uint32_t n=0u;while(n<FX_UI_TEXT && (*out)[n])++n;*bytes=n*2u;return 1;
+        *out=view->contribution_title;uint32_t n=0u;while(n<FX_UI_TEXT_V2 && (*out)[n])++n;*bytes=n*2u;return 1;
     }
     return fx_native_ui_text(view,id,out,bytes);
 }

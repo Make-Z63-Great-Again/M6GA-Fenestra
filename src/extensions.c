@@ -437,11 +437,11 @@ FxResult fx_extensions_stream(FxExtensionDomain *d, uint64_t token, FxStreamInfo
             r = FX_OK;
             break;
         }
+    if (r == FX_OK && !stream_header_matches(&found))
+        r = FX_INTEGRITY;
     unlock(&d->lock);
     if (r != FX_OK)
         return r;
-    if (!stream_header_matches(&found))
-        return FX_INTEGRITY;
     *out = found;
     return FX_OK;
 }
@@ -475,8 +475,10 @@ static FxResult streams(Client *c, const FxServiceRequest *q, FxServiceReply *a)
     FxResult r = FX_STALE;
     for (Stream *s = d->streams; s; s = s->next)
         if (s->info.token == q->arg[3] && s->owner == c->owner) {
-            s->info.active = 0u;
-            fx_stream_close((void *)(uintptr_t)s->info.address);
+            if (s->info.active) {
+                s->info.active = 0u;
+                fx_stream_close((void *)(uintptr_t)s->info.address);
+            }
             r = FX_OK;
             break;
         }
@@ -685,6 +687,8 @@ void fx_extensions_pulse(FxPlatformOwner *o, uint64_t now) {
         fx_platform_wake(o);
 }
 FxResult fx_extensions_stop(FxPlatformOwner *o) {
+    if (!o)
+        return FX_ARGUMENT;
     Client *c = (void *)atomic_load_explicit(&o->extensions, memory_order_acquire);
     if (!c)
         return FX_OK;
@@ -695,10 +699,21 @@ FxResult fx_extensions_stop(FxPlatformOwner *o) {
         c->timers_armed = 0u;
         atomic_fetch_sub(&o->tick_subscriptions, 1u);
     }
-    for (Timer *t = c->timers; t; t = t->next)
-        t->info.armed = 0u;
+    FxLogRecord *old_logs = c->logs;
+    uint32_t old_log_cap = c->log_capacity;
+    c->logs = NULL;
+    c->log_capacity = 0u;
+    Timer *old_timers = c->timers;
+    c->timers = NULL;
     unlock(&c->lock);
     FxExtensionDomain *d = c->domain;
+    if (old_logs)
+        release_unlocked(d, old_logs, old_log_cap * (uint32_t)sizeof(FxLogRecord));
+    while (old_timers) {
+        Timer *next = old_timers->next;
+        release_unlocked(d, old_timers, (uint32_t)sizeof(*old_timers));
+        old_timers = next;
+    }
     if (!lock(&d->lock))
         return FX_BUSY;
     uint32_t busy = 0u;
@@ -710,8 +725,10 @@ FxResult fx_extensions_stop(FxPlatformOwner *o) {
         }
     for (Stream *s = d->streams; s; s = s->next)
         if (s->owner == o) {
-            s->info.active = 0u;
-            fx_stream_close((void *)(uintptr_t)s->info.address);
+            if (s->info.active) {
+                s->info.active = 0u;
+                fx_stream_close((void *)(uintptr_t)s->info.address);
+            }
         }
     unlock(&d->lock);
     return busy ? FX_BUSY : FX_OK;

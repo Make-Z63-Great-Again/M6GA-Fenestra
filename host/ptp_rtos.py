@@ -8,6 +8,7 @@ native code.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import time
@@ -71,7 +72,7 @@ class RtosDebug:
     def job_status(self):
         raw=self.request(4)
         if len(raw)!=64 or raw[:8]!=b'FXS1\x01\0\0\0':raise ValueError('RTOS job schema')
-        caps,phase,job,task=struct.unpack_from('<4I',raw,8)
+        caps,phase,job,task=struct.unpack_from('<3Ii',raw,8)
         if phase>5:raise ValueError('unknown RTOS job phase')
         result,produced,dropped,session,generation,closed,timeout,kind=struct.unpack_from('<QIIQ4I',raw,24)
         if produced>OUTPUT_MAX_BYTES or kind>2 or closed>1:raise ValueError('RTOS job bounds')
@@ -96,6 +97,13 @@ class RtosDebug:
         raw=self.request(11,struct.pack('<QI',address,timeout_ms)+bytes(frame_bytes))
         if len(raw)!=4 or not (job:=struct.unpack('<I',raw)[0]):raise ValueError('RTOS job identifier')
         return job
+
+    def call_ext_result(self,job):
+        if not 0<job<1<<32:raise ValueError('RTOS job identifier')
+        raw=self.request(12,struct.pack('<I',job))
+        if len(raw)!=80:raise ValueError('RTOS extended result schema')
+        r0,r1,v0,v1,v2,v3=struct.unpack('<QQ16s16s16s16s',raw)
+        return dict(result=(r0,r1),vector_results=(v0,v1,v2,v3))
 
     def recover(self):
         """Recover revoked/closed state without reboot when worker task is not inside native code."""
@@ -243,7 +251,7 @@ def main():
     if a.command=='bin-free' and a.slot is None:p.error('bin-free requires --slot')
     if not 0<=a.timeout_ms<1<<32:p.error('uint32 timeout required; 0 waits without a host deadline')
     if a.command=='write' and not a.hex:p.error('write requires --hex')
-    if a.output and (a.output.exists() or a.output.is_symlink()):p.error('output already exists')
+    if a.output and os.path.lexists(a.output):p.error('output already exists')
     if a.output and a.command not in ('read','dump'):p.error('--output requires read/dump')
     if a.command=='dump' and a.output is None:p.error('dump requires --output')
     if a.command in ('read','dump'):

@@ -40,7 +40,10 @@ static FxNorCpuNativeState *state(void) {
 FxNativeL3Pool *fx_native_mmu_l3_pool(void) {
     FxNorCpuNativeState *s=state();
     if(!s)return NULL;
-    if(!s->l3_pool.max_tables)fx_native_l3_pool_init(&s->l3_pool,FX_MMU_L3_DEFAULT_MAX_TABLES);
+    uint32_t z=0u;
+    (void)atomic_compare_exchange_strong_explicit(
+        &s->l3_pool.max_tables,&z,FX_MMU_L3_DEFAULT_MAX_TABLES,
+        memory_order_release,memory_order_relaxed);
     return &s->l3_pool;
 }
 static void ensure_spinlock_ready(FxNorCpuNativeState *s) {
@@ -322,7 +325,7 @@ static FxResult map(void *context,uint64_t root,uint64_t va,uint64_t pa,uint32_t
 static FxResult unmap(void *context,uint64_t root,uint64_t va) {
     const FxNorCpuNativeProfile *p=context;
     FxNativeL3Pool *pool=fx_native_mmu_l3_pool();
-    if(p && p->mmu && pool && pool->total_tables) {
+    if(p && p->mmu && pool && fx_native_l3_pool_total(pool)) {
         FxNativeMmuGeometry geo;
         if(fx_native_mmu_geometry(&geo)==FX_OK) {
             uint64_t *pte=NULL;
@@ -419,9 +422,27 @@ static FxResult target_live_data(void *context,uint64_t va,uint32_t bytes) {
 #endif
     if(p->mmu && overlaps(va,bytes,(uint64_t)(uintptr_t)p->mmu,sizeof(*p->mmu)))return FX_CAPABILITY;
     if(p->mmu && p->mmu->root && overlaps(va,bytes,(uint64_t)p->mmu->root,FX_NOR_CPU_PAGE))return FX_CAPABILITY;
+    if(p->mmu && p->mmu->private_roots) {
+        for(uint32_t i=0u;i<3u;++i) {
+            if(p->mmu->roots[i] && overlaps(va,bytes,(uint64_t)p->mmu->roots[i],FX_NOR_CPU_PAGE))
+                return FX_CAPABILITY;
+        }
+    }
     if(p->mmu && p->mmu->pool) {
         uint64_t pbytes=(uint64_t)(p->mmu->pages?p->mmu->pages:160u)*FX_NOR_CPU_PAGE;
         if(overlaps(va,bytes,(uint64_t)p->mmu->pool,pbytes))return FX_CAPABILITY;
+    }
+    FxNativeL3Pool *pool=fx_native_mmu_l3_pool();
+    if(pool) {
+        for(const FxNativeL3Chunk *c=atomic_load_explicit(&pool->chunks,memory_order_acquire);c;c=c->next) {
+            if(overlaps(va,bytes,(uint64_t)(uintptr_t)c,sizeof(*c)))return FX_CAPABILITY;
+            if(c->raw_alloc && c->alloc_bytes && overlaps(va,bytes,(uint64_t)(uintptr_t)c->raw_alloc,c->alloc_bytes))
+                return FX_CAPABILITY;
+            for(uint32_t i=0u;i<c->count;++i) {
+                if(c->entries[i].va && overlaps(va,bytes,c->entries[i].va,FX_NOR_CPU_PAGE))
+                    return FX_CAPABILITY;
+            }
+        }
     }
     return check_protected_and_self(p,va,bytes,0);
 }

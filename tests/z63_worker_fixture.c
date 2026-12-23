@@ -17,8 +17,10 @@ static void *allocated[200];
 static uint32_t allocations,releases,creates,resumes,invocations,stops;
 static uint32_t delays,delayed_ticks;
 static uint32_t requested_bytes;
-static int admitted,create_failure,resume_failure,close_on_create,primary;
+static int admitted,create_failure,resume_failure,close_on_create,primary,load_failed;
 static FxModuleStacks layout_stacks,init_stacks;
+static uint32_t grace_calls,last_grace_event;
+static int grace_timeout,grace_empty_event;
 static uint32_t last_event,last_event_value,action_events;
 static FxServiceModule *api_slot;
 static FxZ63ModuleWorker *stop_on_action;
@@ -56,9 +58,9 @@ static void run_until_park(void) {
     }
 }
 int32_t fx_card_boot_open(void *ctx,const char *path,uint32_t mode) {
-    (void)ctx; (void)mode;
-    assert(!strcmp(path,FX_Z63_PLUGIN_PREFIX "compose.wlm"));
-    return primary?1:-1;
+    (void)ctx; (void)path; (void)mode;
+    assert(0 && "the worker opens its package only through the session load");
+    return -1;
 }
 uint32_t fx_card_boot_close(void *ctx,int32_t fd) { (void)ctx; (void)fd; return 0u; }
 int32_t fx_z63_native_task_create(const void *args) {
@@ -91,17 +93,25 @@ FxResult fx_platform_bind_module(FxPlatformOwner *o,const FxModule *m,void *p,ui
 }
 void fx_service_fault(FxServiceOwner *s) { s->fault=1u; }
 void fx_service_init(FxServiceOwner *s,uint32_t owner,uint32_t generation,uint32_t caps,FxServiceBackend b) {
-    s->owner=owner;s->generation=generation;s->capabilities=caps;s->backend=b;
+    memset(s,0,sizeof(*s));
+    s->owner=owner;s->generation=generation;s->capabilities=caps;s->backend=b;s->active=1u;
 }
 FxResult fx_service_event(FxServiceOwner *s,uint32_t event,uint32_t value) {
     (void)s; (void)event; (void)value; return FX_OK;
 }
 FxResult fx_service_dispatch(FxServiceOwner *s,const FxServiceRequest *q,FxServiceReply *a) {
     s->last_sequence=q->sequence;
+    if(q->operation==FX_S_EVENT) {
+        *a=(FxServiceReply){.sequence=q->sequence,.result=FX_EMPTY};
+        return FX_EMPTY;
+    }
     *a=(FxServiceReply){.sequence=q->sequence,.result=FX_OK};
     return FX_OK;
 }
 FxResult fx_service_stop(FxServiceOwner *s) { (void)s; ++stops; return FX_OK; }
+void fx_service_fault_poll(FxServiceOwner *s) { (void)s; }
+void fx_native_scene_poll(FxPlatformOwner *owner) { (void)owner; }
+int fx_native_scene_needs_poll(FxPlatformOwner *owner) { (void)owner; return 0; }
 FxResult fx_z63_session_layout_stacks(uint32_t package,uint32_t image,FxModuleStacks stacks,FxExecLayout *l) {
     (void)package; (void)image; layout_stacks=stacks; l->bytes=65536u; return FX_OK;
 }
@@ -117,12 +127,14 @@ FxResult fx_z63_session_init_stacks(void *p,uint32_t bytes,uint32_t package,uint
 FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native,const char *logical,uint32_t bytes,
                             const uint8_t digest[32],uint64_t caps) {
     (void)s; (void)bytes; (void)digest; (void)caps;
-    assert(!strcmp(native,primary?FX_Z63_PLUGIN_PREFIX "compose.wlm":FX_Z63_PLUGIN_FALLBACK_PREFIX "compose.wlm"));
+    assert(!strcmp(native,load_failed?FX_Z63_PLUGIN_FALLBACK_PREFIX "compose.wlm":FX_Z63_PLUGIN_PREFIX "compose.wlm"));
     assert(!strcmp(logical,"FENESTRA/compose.wlm"));
+    if(!primary && !load_failed) { load_failed=1; return FX_IO; }
+    load_failed=0;
     return FX_OK;
 }
-/* Not retried in this fixture: the worker takes the first load result. */
-FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) { (void)s; return FX_STATE; }
+/* Only a package missing from the main directory is loaded a second time. */
+FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) { (void)s; assert(load_failed); return FX_OK; }
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
     (void)s; (void)budget; (void)result;
     if(++invocations==4u)return FX_TIMEOUT;
@@ -138,6 +150,18 @@ FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result
 }
 int fx_z63_session_pending(const FxZ63ModuleSession *s) { (void)s; return 0; }
 FxResult fx_z63_session_close(FxZ63ModuleSession *s) { assert(s); return FX_OK; }
+FxResult fx_z63_session_invoke_grace(FxZ63ModuleSession *s,uint64_t deadline,int *result) {
+    (void)s; (void)deadline;
+    *result=0;
+    ++grace_calls;
+    if(api_slot) last_grace_event=api_slot->event;
+    if(grace_timeout)return FX_TIMEOUT;
+    if(grace_empty_event) {
+        /* Draining FX_S_EVENT with an empty queue acknowledges STOP. */
+        exchange.request=(FxServiceRequest){.sequence=invocations,.operation=FX_S_EVENT};
+    }
+    return FX_OK;
+}
 void fx_z63_session_stack_water(const FxZ63ModuleSession *s,uint32_t *native_used,uint32_t *user_used) {
     assert(s); *native_used=1234u; *user_used=5678u;
 }
@@ -154,6 +178,8 @@ static void reset(void) {
     allocations=releases=creates=resumes=invocations=stops=0u;
     delays=delayed_ticks=0u;
     requested_bytes=0u;
+    grace_calls=last_grace_event=0u;
+    grace_timeout=grace_empty_event=0;
     admitted=create_failure=resume_failure=close_on_create=0;
 }
 
@@ -304,8 +330,32 @@ int main(void) {
     run_until_park();
     stop_on_action=0;
     assert(action_events==1u && last_event==FX_EVENT_ACTION && last_event_value==7u);
+    /* Normal stop first sends the cooperative FX_EVENT_STOP notice and gives
+     * the module the bounded grace window before stopping services. */
+    assert(last_grace_event==FX_EVENT_STOP && grace_calls==16u);
+    assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u);
     /* A stopped worker no longer accepts menu actions. */
     assert(fx_z63_worker_action_feature(21u,8u)==0);
+    /* Grace deadline expiry is a clean stop, not a fault. */
+    reset();admitted=1;worker=0;grace_timeout=1;
+    assert(fx_z63_worker_start(&compose,1u,1u,&worker,0)==FX_OK && worker);
+    assert(fx_z63_worker_bind_menu(1u,21u)==1);
+    assert(fx_z63_worker_action_feature(21u,7u)==1);
+    stop_on_action=worker;
+    run_until_park();
+    stop_on_action=0;
+    assert(grace_calls==1u && last_grace_event==FX_EVENT_STOP);
+    assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u);
+    /* FX_S_EVENT -> FX_EMPTY with no queued events ends the grace loop early. */
+    reset();admitted=1;worker=0;grace_empty_event=1;
+    assert(fx_z63_worker_start(&compose,1u,1u,&worker,0)==FX_OK && worker);
+    assert(fx_z63_worker_bind_menu(1u,21u)==1);
+    assert(fx_z63_worker_action_feature(21u,7u)==1);
+    stop_on_action=worker;
+    run_until_park();
+    stop_on_action=0;
+    assert(grace_calls==1u && last_grace_event==FX_EVENT_STOP);
+    assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u);
     /* The stock-heap reserve: once the running total would cross the budget a
      * worker is refused before the stock allocator is asked, and named as a
      * budget refusal rather than a task failure. */
@@ -330,9 +380,9 @@ int main(void) {
     }
     /* scope (65536+4096) plus the worker record. */
     assert(unit>69632u);
-    /* The seven workers created above still hold their claims, as on the
+    /* The nine workers created above still hold their claims, as on the
      * camera until reboot. */
-    assert(started+7u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
+    assert(started+9u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
     reset();
     return 0;
 }

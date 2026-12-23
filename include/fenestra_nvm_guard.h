@@ -20,15 +20,17 @@ typedef struct {
 int fx_nvm_guard_should_block(const FxNvmGuard *guard, uint32_t block_id);
 
 /* Provided by each platform port. fx_port_nvm_guard_latch() is monotonic for
- * the lifetime of the current boot (never cleared before reset/power-off). */
-void fx_port_nvm_guard_latch(void);
+ * the lifetime of the current boot (never cleared before reset/power-off).
+ * Returns 0 (FX_OK) only when the guard is latched and active; callers MUST
+ * fail closed and abort module loading on any non-zero return. */
+int fx_port_nvm_guard_latch(void);
 int fx_port_nvm_guard_active(void);
 
 #ifdef FX_CARD_PORT_INPUTS
 /* Card-port Virtual NVM lifecycle hooks (implemented in generated card_nvm_guard_port.c). */
-void fx_card_port_nvm_on_latch(void);
-void fx_card_port_nvm_poll(uint64_t now_ms, int force_all);
-void fx_card_port_nvm_clear(void);
+int fx_card_port_nvm_on_latch(void);
+int fx_card_port_nvm_poll(uint64_t now_ms, int force_all);
+int fx_card_port_nvm_clear(void);
 uint32_t fx_card_port_nvm_status(int clearing);
 #endif
 

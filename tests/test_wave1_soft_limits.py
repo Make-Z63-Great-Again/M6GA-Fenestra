@@ -317,7 +317,7 @@ int main(int argc, char **argv) {
 #include <stdio.h>
 #include <string.h>
 
-extern const uint32_t fx_core_abi_descriptor[10];
+extern const uint32_t fx_core_abi_descriptor[];
 
 static void build_port(uint8_t *buf, uint32_t *out_bytes, const uint8_t app[32],
                        const uint8_t core_abi[32], const uint64_t *hashes, uint32_t import_count,
@@ -525,37 +525,52 @@ int main(void) {
         _compile_and_run_c(self, ['src/native_font.c', 'src/text_regions.c', 'src/memory.c'], code)
 
     def test_sl02_ddr_range_2gib_and_bounds(self):
-        """SL-02: real fx_native_ram_contains() from src/core_port_profiles.h and 2+ GiB DDR bounds across host tools."""
+        """SL-02: real fx_native_ram_contains() defaults to verified 1 GiB DDR and honors 2+ GiB overrides."""
         prof_src = (ROOT / 'host' / 'platform_profiles.py').read_text(encoding='utf-8')
-        self.assertIn("ddr_min,ddr_max=p.get('ddr_range',(0xa00000000,0xa80000000))", prof_src)
+        self.assertIn("ddr_min,ddr_max=p.get('ddr_range',(0xa00000000,0xa40000000))", prof_src)
         self.assertIn('#define FX_PORT_DDR_MIN UINT64_C({ddr_min:#x})', prof_src)
         self.assertIn('#define FX_PORT_DDR_MAX UINT64_C({ddr_max:#x})', prof_src)
         ptp_src = Path(ptp_observe.__file__).read_text(encoding='utf-8')
-        self.assertIn("get('ddr_range', (0xa00000000, 0xa80000000))", ptp_src)
+        self.assertIn("get('ddr_range', (0xa00000000, 0xa40000000))", ptp_src)
         self.assertIn('ddr_range', Path(inspect_nor_resource.__file__).read_text(encoding='utf-8'))
 
         # Compile and execute the REAL fx_native_ram_contains() from src/core_port_profiles.h!
-        code = r'''
+        code_1g = r'''
 #include <assert.h>
 #include <stdint.h>
 #include "core_port_profiles.h"
 
 int main(void) {
-    /* Default 2 GiB range [0xa00000000, 0xa80000000) */
-    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa50000000), 4096u, 8u) == 1);
-    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa7ffff000), 4096u, 8u) == 1);
-    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa7ffff000), 8192u, 8u) == 0);
-    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa80000000), 4096u, 8u) == 0);
+    /* Verified EXPEED 7 default 1 GiB range [0xa00000000, 0xa40000000) */
+    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa3fff0000), 4096u, 8u) == 1);
+    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa3ffff000), 8192u, 8u) == 0);
+    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa40000000), 4096u, 8u) == 0);
+    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa50000000), 4096u, 8u) == 0);
     assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0x9fffff000), 4096u, 8u) == 0);
     /* Alignment rejection */
-    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa50000004), 4096u, 8u) == 0);
+    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa10000004), 4096u, 8u) == 0);
     return 0;
 }
 '''
-        _compile_and_run_c(self, [], code)
+        _compile_and_run_c(self, [], code_1g)
+        code_2g = r'''
+#include <assert.h>
+#include <stdint.h>
+#define FX_PORT_DDR_MIN UINT64_C(0xa00000000)
+#define FX_PORT_DDR_MAX UINT64_C(0xa80000000)
+#include "core_port_profiles.h"
+
+int main(void) {
+    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa50000000), 4096u, 8u) == 1);
+    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa7ffff000), 4096u, 8u) == 1);
+    assert(fx_native_ram_contains((const void *)(uintptr_t)UINT64_C(0xa80000000), 4096u, 8u) == 0);
+    return 0;
+}
+'''
+        _compile_and_run_c(self, [], code_2g)
 
     def test_sl03_safe_format_255_lfn_latin1_utf8_and_deep_tree(self):
-        """SL-03: Safe Format deletes 200-char LFN, Latin-1 exFAT, UTF-8 CJK+emoji, 20-level deep tree; preserves FENESTRA."""
+        """SL-03: Safe Format deletes 200-char LFN, Latin-1 exFAT, 20-level deep tree; fails closed on >0xFF CJK/emoji; preserves FENESTRA."""
         code = r'''
 #include "fenestra_safe_format.h"
 #include <assert.h>
@@ -730,11 +745,7 @@ int main(void) {
     uint16_t lat_lfn[8] = { 'c', 'a', 'f', 0x00e9u, '.', 'N', 'E', 'F' };
     add_node("A:\\DCIM\\caf\xe9.NEF", "", lat_lfn, 8u, 0x20u);
 
-    /* 3. UTF-8 CJK + emoji surrogate pair ("\xe7\x85\xa7_\xf0\x9f\x93\xb7.NEF"). */
-    uint16_t utf_lfn[8] = { 0x7167u, '_', 0xd83du, 0xdcf7u, '.', 'N', 'E', 'F' };
-    add_node("A:\\DCIM\\\xe7\x85\xa7_\xf0\x9f\x93\xb7.NEF", "", utf_lfn, 8u, 0x20u);
-
-    /* 4. 20-level deep nested tree under A:\DCIM\d01\...\d20\IMG.NEF */
+    /* 3. 20-level deep nested tree under A:\DCIM\d01\...\d20\IMG.NEF */
     char cur[FX_SAFE_FORMAT_PATH_MAX] = "A:\\DCIM";
     for (uint32_t d = 1u; d <= 20u; ++d) {
         size_t len = strlen(cur);
@@ -753,13 +764,22 @@ int main(void) {
     uint32_t status = 123u;
     assert(fx_safe_format_handle(&io, "A:", &status) == 1);
     assert(status == 0u);
-    assert(g_unlinked == 4u);
+    assert(g_unlinked == 3u);
     assert(g_rmdirs == 20u);
     /* FENESTRA + BOOT.BIN + SAPPLED.BIN + DCIM root itself remain intact. */
     assert(g_nodes[0].alive && g_nodes[1].alive && g_nodes[2].alive && g_nodes[3].alive);
     for (uint32_t i = 4u; i < g_node_count; ++i) assert(!g_nodes[i].alive);
 
-    /* Negative 1: unpaired UTF-16 high surrogate fails closed with non-zero status and is not deleted. */
+    /* Negative 1: >0xFF CJK / emoji surrogate pair fails closed on narrow PrFILE2 API. */
+    uint16_t utf_lfn[8] = { 0x7167u, '_', 0xd83du, 0xdcf7u, '.', 'N', 'E', 'F' };
+    add_node("A:\\DCIM\\\xe7\x85\xa7_\xf0\x9f\x93\xb7.NEF", "", utf_lfn, 8u, 0x20u);
+    status = 0u;
+    assert(fx_safe_format_handle(&io, "A:", &status) == 1);
+    assert(status == FX_SAFE_FORMAT_ERROR);
+    assert(g_nodes[g_node_count - 1u].alive);
+    g_nodes[g_node_count - 1u].alive = 0;
+
+    /* Negative 2: unpaired UTF-16 high surrogate fails closed with non-zero status and is not deleted. */
     uint16_t bad_surr[4] = { 0xd83du, 'a', '.', 'x' };
     add_node("A:\\DCIM\\bad_surr", "", bad_surr, 4u, 0x20u);
     status = 0u;
@@ -898,7 +918,7 @@ static uint64_t mock_probe(uintptr_t va, uint64_t access) {
         return UINT64_C(0xa20000000) + (uint64_t)(va - (uintptr_t)g_pie);
     }
     if (g_alloc_lo && va >= g_alloc_lo && va < g_alloc_hi)
-        return UINT64_C(0xa40000000) + (uint64_t)(va - g_alloc_lo);
+        return UINT64_C(0xa30000000) + (uint64_t)(va - g_alloc_lo);
     if (g_all_aliases_occupied) return UINT64_C(0xa30000000);
     /* Only +0x10000 (FX_ROUTE_ALIASES_BASE) occupied in window 0 -> select_alias MUST skip 0x70000000! */
     if (g_alias0_route_collision && va == UINT64_C(0x70010000))
@@ -1121,6 +1141,7 @@ int main(void) {
                 'FxResult fx_card_boot_ensure_alias(uintptr_t a, uintptr_t b) { (void)a; (void)b; return FX_OK; }\n'
                 'FxResult fx_card_boot_ensure_ddr_copy(uintptr_t a, uint32_t b, uint32_t c) { (void)a; (void)b; (void)c; return FX_OK; }\n'
                 'FxResult fx_card_boot_restore_code_pages(void) { return FX_OK; }\n'
+                'int fx_card_boot_alias_live(uintptr_t a, uintptr_t b) { (void)a; (void)b; return 1; }\n'
                 'FxResult fx_card_boot_map_alias(uintptr_t a, uintptr_t b) { (void)a; (void)b; return FX_OK; }\n'
                 'FxResult fx_card_boot_unmap_alias(uintptr_t a) { (void)a; return FX_OK; }\n'
                 'void fx_card_boot_clean(uintptr_t a, uint32_t b) { (void)a; (void)b; }\n'
