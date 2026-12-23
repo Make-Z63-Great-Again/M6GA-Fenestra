@@ -471,11 +471,12 @@ static void video_file_pick(FxNativePage **nav) {
         FxZ63Menu2Slot *slot = video_file_choice_slot(s->owner);
         if (grade >= 0 && slot) {
             uint32_t prior = slot->value;
-            if ((uint32_t)grade != prior &&
+            FxResult changed = (uint32_t)grade == prior ? FX_OK :
                 z63_menu2_place_apply(s->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
-                                      FX_Z63_MENU2_CONTROL_CHOICE,
-                                      (uint32_t)grade) != FX_OK) {
-                s->video_fault = 1u;
+                                      FX_Z63_MENU2_CONTROL_CHOICE, (uint32_t)grade);
+            if (changed != FX_OK) {
+                /* Busy means nothing was written: the next press may try again. */
+                if (changed != FX_BUSY) s->video_fault = 1u;
                 return;
             }
             if ((uint32_t)grade < slot->option_count)
@@ -666,9 +667,11 @@ static void video_pick(FxNativePage **nav) {
     int applied = 1;
     int graded = 0;
     if (grade >= 0 && grades && grade_slot) {
-        graded = z63_menu2_place_apply(s->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
-                                       FX_Z63_MENU2_CONTROL_CHOICE,
-                                       (uint32_t)grade) == FX_OK;
+        FxResult changed = z63_menu2_place_apply(
+            s->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+            FX_Z63_MENU2_CONTROL_CHOICE, (uint32_t)grade);
+        if (changed == FX_BUSY) return; /* nothing written yet */
+        graded = changed == FX_OK;
         if (graded && (uint32_t)grade < grade_slot->option_count)
             (void)z63_menu2_select_value(grade_slot, (uint32_t)grade);
         if (!graded) {
