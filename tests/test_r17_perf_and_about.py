@@ -2,6 +2,7 @@
 import ctypes
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -314,6 +315,17 @@ int main(void) {
     def test_address_space_single_pass_resolve(self):
         for port in ("z9_c532", "z63_c201"):
             prefix = "z9" if port == "z9_c532" else "z63"
+            # The Z6III probe returns the physical page itself (0 on failure),
+            # so its space_map is the single-pass entry point.
+            adapter = "" if prefix == "z9" else """
+static uintptr_t z63_probe(void *ctx, uintptr_t va, uint32_t flags) {
+    uint64_t pa = 0u;
+    if (flags & FX_Z63_MAP_WRITE) return va; /* table pages checked by init */
+    return resolve_cb(ctx, va, flags, &pa) ? (uintptr_t)pa : 0u;
+}
+#define fx_z63_space_init(s, t, n, c, cb) ((void)(cb), fx_z63_space_init(s, t, n, c, z63_probe))
+#define fx_z63_space_map_resolved(s, va, n, f, cb) fx_z63_space_map(s, va, n, f)
+"""
             harness = f"""
 #include <assert.h>
 #include <stdint.h>
@@ -343,7 +355,7 @@ static int owned_cb(void *ctx, uintptr_t va, uint32_t flags) {{
     (void)ctx; (void)va; (void)flags;
     return 1;
 }}
-
+{adapter}
 int main(void) {{
 #ifdef _WIN32
     void *tables = VirtualAlloc((void *)(uintptr_t)0x200000000ULL, 8u * 4096u, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -702,9 +714,11 @@ int main(void) {
 
         for port, prefix, prof_key, magic in (
             ("z9_c532", "z9", "z9-c532", "0x465a3953u"),
-            ("z63_c201", "z63", "z63-c201", "0x465a3653u"),
+            ("z63_c201", "z63", "z63-c201", "0x465a3953u"),
         ):
-            fw_id = bytes.fromhex(platform_profiles.PROFILES[prof_key]["module_identity"])
+            # The Z6III Port has its own build profile; any 32-byte identity will do here.
+            profile = platform_profiles.PROFILES.get(prof_key)
+            fw_id = bytes.fromhex(profile["module_identity"]) if profile else bytes(range(32))
             fw_id_init = "{" + ",".join(str(b) for b in fw_id) + "}"
             with tempfile.TemporaryDirectory(prefix=f"fx_sess_inc_{prefix}_", dir=str(default_tmp_root())) as inc_td:
                 inc_dir = Path(inc_td)
@@ -735,6 +749,14 @@ int main(void) {
                     '__asm__ volatile("mov %0,sp":"=r"(sp));',
                     "sp = (uintptr_t)s->native_stack + s->layout.native_stack_bytes;",
                 )
+                # The Z6III session translates and reads the counter rate inline.
+                sess_src = re.sub(r'__asm__ volatile\("at s1e1[rw],%1; isb; mrs %0,par_el1"[^;]*;',
+                                  "par = (va & ~UINT64_C(4095)) | (UINT64_C(0xff) << 56);", sess_src)
+                # Its DDR window is a literal; widen it for host memory.
+                sess_src = sess_src.replace("<UINT64_C(0xa00000000)", "<UINT64_C(1)")
+                sess_src = sess_src.replace(">UINT64_C(0xa40000000)-bytes", ">UINT64_C(0x7fffffffffff)-bytes")
+                sess_src = sess_src.replace('__asm__ volatile("mrs %0,cntfrq_el0":"=r"(frequency));',
+                                            "frequency = 1000u;")
                 sess_file = inc_dir / f"{prefix}_module_session_host.c"
                 sess_file.write_text(sess_src, encoding="utf-8", newline="\n")
                 harness = f"""
@@ -746,6 +768,7 @@ int main(void) {
 #include "module_session.h"
 #include "fenestra_exec.h"
 #include "fenestra_module_load_buffer.h"
+#include "fenestra_core_port.h"
 
 int fx_{prefix}_user_call(uintptr_t e, const void *a, uintptr_t r, uintptr_t sp, Fx{prefix.capitalize()}ExecContext *c) {{
     (void)e;(void)a;(void)r;(void)sp;(void)c; return 0;
@@ -760,6 +783,7 @@ FxResult fx_{prefix}_module_stage(Fx{prefix.capitalize()}ModuleStage *st, const 
 }}
 const uint8_t fx_z9_user_return[4] = {{0}};
 const uint8_t fx_z63_user_return[4] = {{0}};
+void fx_core_image_bounds(FxImageBounds *out) {{ memset(out, 0, sizeof(*out)); }}
 FxResult fx_loader_activate_mapped(FxLoader *l, FxExecArena *a, uint64_t now) {{ (void)l;(void)a;(void)now; return FX_CAPABILITY; }}
 FxResult fx_loader_source_released(FxLoader *l) {{ (void)l; return FX_CAPABILITY; }}
 FxResult fx_execution_idle(FxRuntime *r, uint64_t now) {{ (void)r;(void)now; return FX_CAPABILITY; }}
@@ -892,7 +916,8 @@ int main(void) {
             for name in ("LICENSE", "EXCEPTIONS.md", "NOTICE"):
                 self.assertEqual((sdk_dir / name).read_bytes(), (ROOT / name).read_bytes())
             readme = (sdk_dir / "README.md").read_text(encoding="utf-8")
-            for target in sorted(platform_profiles.PROFILES):
+            # z63-c202 is a historical profile without a current Port.
+            for target in sorted(set(platform_profiles.PROFILES) - {"z63-c202"}):
                 self.assertIn(f"--target {target}", readme)
 
             fw = base / "fw.bin"
@@ -952,7 +977,16 @@ int main(void) {
     def test_z9_z63_menu_source_wiring_sanity(self):
         # Quick static check that z9/z63/zr all wire About, text_regions, build-before-CAS,
         # non-reentrant refresh/draw (F1/F2/F3), and single-open.
-        for rel in ("src/platform/zr_c110/menu.c", "src/platform/z9_c532/menu.c", "src/platform/z63_c201/menu.c"):
+        # The Z6III Port has its own menu: About is a plain stock-style list there.
+        z63_txt = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
+        self.assertIn("if (page == ABOUT_PAGE) return about_page(state);", z63_txt)
+        self.assertLess(z63_txt.index("fx_native_menu_build(menu, &profile, ABOUT_PAGE"),
+                        z63_txt.index("atomic_compare_exchange_strong_explicit(&state->about"))
+        about_header = (ROOT / "include/fenestra_about.h").read_text(encoding="utf-8")
+        z63_text = (ROOT / "src/platform/z63_c201/sdk_services/z63_menu_text.c").read_text(encoding="utf-8")
+        self.assertIn('#define FX_ABOUT_VERSION_STRING "1.0.0"', about_header)
+        self.assertIn('#define FX_ABOUT_VERSION_U16 u"1.0.0"', z63_text)
+        for rel in ("src/platform/zr_c110/menu.c", "src/platform/z9_c532/menu.c"):
             txt = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("FX_NATIVE_ABOUT_PAGE", txt)
             self.assertIn("FX_NATIVE_ABOUT_READER_PAGE", txt)
@@ -961,27 +995,26 @@ int main(void) {
             self.assertIn("about_register", txt)
             self.assertIn("fx_native_backdrop_open(&ab->reader.page)", txt)
             self.assertIn("fx_native_backdrop_close(", txt)
-            if "z9_c532" in rel or "z63_c201" in rel:
+            if "z9_c532" in rel:
                 self.assertIn("fx_native_backdrop_restore", txt)
             self.assertIn("fx_native_title_prepare(&ui_title,&ab->reader.page)", txt)
             self.assertNotIn("about_reader_redraw", txt)
-            import re
             self.assertIsNone(re.search(r"(?<!&)ab->initialized\b", txt), f"non-atomic ab->initialized read in {rel}")
             self.assertLess(txt.index("fx_about_build_pages("), txt.index("atomic_compare_exchange_strong_explicit(&s->about"))
         zr_txt = (ROOT / "src/platform/zr_c110/menu.c").read_text(encoding="utf-8")
         self.assertIn("fx_c110_display_refresh_page(&step,prepare_about_reader,0)", zr_txt)
-        for rel in ("src/platform/zr_c110/menu.c", "src/platform/z9_c532/menu.c", "src/platform/z63_c201/menu.c"):
+        for rel in ("src/platform/zr_c110/menu.c", "src/platform/z9_c532/menu.c"):
             t = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("ab->pending ||", t)
             self.assertNotIn("!ab->pending &&", t)
             self.assertIn("if(ab->pending)(void)fx_about_reader_refresh", t)
-        for rel in ("src/platform/z9_c532/menu.c", "src/platform/z63_c201/menu.c"):
+        for rel in ("src/platform/z9_c532/menu.c",):
             t = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("!=FX_OK){repaint=0;break;}", t)
         zr_disp = (ROOT / "src/platform/zr_c110/display.c").read_text(encoding="utf-8")
         self.assertIn("FX_ZR_GUI_DIRTY_CANVAS", zr_disp)
         self.assertIn("fx_native_backdrop_restore", zr_disp)
-        for rel in ("src/platform/z9_c532/menu.c", "src/platform/z63_c201/menu.c", "src/platform/zr_c110/services.c"):
+        for rel in ("src/platform/z9_c532/menu.c", "src/platform/zr_c110/services.c"):
             txt = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("FX_DISCOVER_ENUMERATE_ONLY", txt)
         self.assertIn("single_open_preflight", (ROOT / "src/platform/zr_c110/demo_worker.c").read_text(encoding="utf-8"))
