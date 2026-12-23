@@ -3,6 +3,7 @@
 #include "fenestra_memory.h"
 #include "fenestra_native_font.h"
 #include "fenestra_native_menu.h"
+#include <stddef.h>
 #include "fenestra_gate.h"
 #include "port.h"
 #include "menu_layout.h"
@@ -870,6 +871,43 @@ static uint32_t attached_row_select(void *context) {
     return z63_menu2_select(slot);
 }
 
+/* The menu engine keeps its widgets in the page object while a page is open:
+ * surface, content and, at +0x48, the set of row cells. It gives them back
+ * itself when it leaves the page, and only through these fields (0x403befd4).
+ * The cells come from a pool of 140 for the whole camera, and stock code stops
+ * for good when it is empty (0x403a90a8), so a page that is built again must
+ * hand them over. Entering the page that is already open is such a case: every
+ * switch does it. */
+typedef struct {
+    uintptr_t surface, content;
+    uint64_t cells[3];
+} FxZ63PageHold;
+_Static_assert(offsetof(FxNativePage, unknown) + 2u * sizeof(uint64_t) == 0x48u, "row cells of a native page");
+_Static_assert(sizeof(((FxNativePage *)0)->unknown) == sizeof(((FxZ63PageHold *)0)->cells), "engine fields of a native page");
+
+static FxZ63PageHold page_hold(const FxNativePage *page) {
+    FxZ63PageHold held = {page->surface, page->content, {0}};
+    memcpy(held.cells, page->unknown, sizeof(held.cells));
+    return held;
+}
+
+static void page_give(FxNativePage *page, const FxZ63PageHold *held) {
+    page->surface = held->surface;
+    page->content = held->content;
+    memcpy(page->unknown, held->cells, sizeof(held->cells));
+}
+
+/* fx_native_menu_build refuses a page that already has an identity. */
+static FxResult menu_rebuild(FxNativeMenu *menu, const FxNativeMenuProfile *profile,
+                             uint32_t page_id, uint32_t title, const FxNativeEntry *entries,
+                             uint32_t count, const uintptr_t callbacks[5]) {
+    const FxZ63PageHold held = page_hold(&menu->page);
+    memset(menu, 0, sizeof(*menu));
+    const FxResult result = fx_native_menu_build(menu, profile, page_id, title, entries, count, callbacks);
+    page_give(&menu->page, &held);
+    return result;
+}
+
 static FxNativePage *resolve_attached_page(FxZ63Menu *state, uint32_t spec_idx) {
     if (!state || !state->owner || spec_idx >= ATTACH_SPEC_COUNT)
         return 0;
@@ -945,14 +983,11 @@ static FxNativePage *resolve_attached_page(FxZ63Menu *state, uint32_t spec_idx) 
                                      0x3f2u, ops, count, &out_count) != FX_OK)
             return 0;
         /* The camera also looks this page up while it is open: keep the
-         * widget pointers it stored on entry. */
-        const uint64_t surface = ap->page.surface, content = ap->page.content;
+         * widgets it stored on entry. */
+        const FxZ63PageHold held = page_hold(&ap->page);
         const int entered = ap->page.identity == sp->identity;
         ap->page = *stock;
-        if (entered) {
-            ap->page.surface = surface;
-            ap->page.content = content;
-        }
+        if (entered) page_give(&ap->page, &held);
         ap->descriptor = *sd;
         ap->descriptor.rows = (uintptr_t)ap->rows;
         ap->descriptor.events = (uintptr_t)ap->events;
@@ -1162,7 +1197,9 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
     if (count == 0u) {
         /* Empty category: 0 plugin rows declared. Keep descriptor.count == 0
          * so DIAG reports cat=0 and navigation refuses an empty native list. */
+        const FxZ63PageHold held = page_hold(&menu->page);
         memset(menu, 0, sizeof(*menu));
+        page_give(&menu->page, &held);
         return 1;
     }
     const FxNativeMenuProfile profile = {
@@ -1171,10 +1208,7 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
                  state->select_events[2], state->select_events[3]},
         0x712u, FENESTRA_PAGE,
     };
-    /* fx_native_menu_build refuses a page that already has an identity. */
-    memset(menu, 0, sizeof(*menu));
-    if (fx_native_menu_build(menu, &profile, page_id, title_text,
-                             entries, count, callbacks) != FX_OK) {
+    if (menu_rebuild(menu, &profile, page_id, title_text, entries, count, callbacks) != FX_OK) {
         /* A failed page has no rows, so no index may map to a plugin slot. */
         state->decl_cat_count[category - 1u] = 0u;
         return 0;
@@ -1363,9 +1397,7 @@ static int build_own_page(FxZ63Menu *state, uint32_t owner, uint32_t page_id,
                  state->select_events[2], state->select_events[3]},
         0x712u, parent_page,
     };
-    memset(&state->own_page_menu, 0, sizeof(state->own_page_menu));
-    if (fx_native_menu_build(&state->own_page_menu, &profile, page_id,
-                             title_text, entries, count, callbacks) != FX_OK)
+    if (menu_rebuild(&state->own_page_menu, &profile, page_id, title_text, entries, count, callbacks) != FX_OK)
         return 0;
     for (uint32_t i = 0u; i < count; ++i)
         state->own_page_menu.rows[i].word[1] = help[i];
@@ -1444,9 +1476,7 @@ static int build_list_page(FxZ63Menu *state, FxZ63Menu2Slot *slot, uint32_t page
                  state->select_events[2], state->select_events[3]},
         0x712u, parent_page,
     };
-    memset(&state->list_page_menu, 0, sizeof(state->list_page_menu));
-    if (fx_native_menu_build(&state->list_page_menu, &profile, MENU2_LIST_PAGE,
-                             ids.title, entries, n, callbacks) != FX_OK)
+    if (menu_rebuild(&state->list_page_menu, &profile, MENU2_LIST_PAGE, ids.title, entries, n, callbacks) != FX_OK)
         return 0;
     state->decl_list_slot = slot;
     state->decl_list_page = page;
@@ -1605,9 +1635,7 @@ static int build_place_option_menu(FxZ63Menu *state, uint32_t place,
          state->select_events[2], state->select_events[3]},
         0x712u, parent_page,
     };
-    memset(&state->native_opt_menu, 0, sizeof(state->native_opt_menu));
-    if (fx_native_menu_build(&state->native_opt_menu, &profile, page_id,
-                             ids.title, entries, count, callbacks) != FX_OK)
+    if (menu_rebuild(&state->native_opt_menu, &profile, page_id, ids.title, entries, count, callbacks) != FX_OK)
         return 0;
     state->native_opt_place = place;
     state->native_opt_page_id = page_id;

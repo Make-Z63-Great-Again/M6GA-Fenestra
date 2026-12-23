@@ -52,6 +52,20 @@ FxResult z63_menu2_load_cache(FxZ63PortState *s, const uint8_t *r, uint32_t b,
                               const char (*p)[FX_BPKG_MENU_MOD_BYTES], uint32_t n) {
     (void)s; (void)r; (void)b; (void)p; (void)n; return FX_OK;
 }
+/* One row of the menu that was switched on without a running plugin. */
+static const char *row_id;
+static int row_state; /* 0 nothing to do, 1 wanted, 2 after a restart */
+int z63_menu2_next_load(FxZ63PortState *s, char id[FX_BPKG_MENU_MOD_BYTES]) {
+    (void)s;
+    if (row_state != 1) return 0;
+    strcpy(id, row_id);
+    return 1;
+}
+void z63_menu2_load_result(FxZ63PortState *s, const char *id, int loaded) {
+    (void)s;
+    assert(!strcmp(id, row_id));
+    if (row_state == 1) row_state = loaded ? 0 : 2;
+}
 void z63_menu2_prune_missing(FxZ63PortState *s, const char (*p)[FX_BPKG_MENU_MOD_BYTES], uint32_t n) {
     (void)s; (void)p; (void)n; ++prunes;
 }
@@ -196,6 +210,59 @@ static void refusals(void) {
     assert(fx_z63_hot_request(0, FX_Z63_HOT_APPLY, 0) == FX_Z63_HOT_ERR_NOT_READY);
 }
 
+static FxZ63HotSnapshot settle(uint32_t steps) {
+    FxZ63HotSnapshot s;
+    while (steps--) step();
+    fx_z63_hot_snapshot(port, &s);
+    return s;
+}
+
+/* A switch turned on in the menu loads its plugin without another key press. */
+static void switched_on(void) {
+    const uint64_t kept_mask = port->fenestra_adapter.gate.enabled_mask;
+    FxZ63HotSnapshot s = run(FX_Z63_HOT_STOP, "beta");
+    FxZ63ModuleWorker *const alpha = places[0];
+    const uint32_t ui = s.ui, loads = s.loads;
+    assert(!places[1]);
+    row_id = "beta";
+    card[1].kind = GOOD;
+
+    /* A recording holds it back and does not use up the wish. */
+    recording = 1u; row_state = 1;
+    s = settle(100u);
+    assert(!places[1] && !s.active && row_state == 1 && s.loads == loads);
+    recording = 0u;
+    s = settle(400u);
+    assert(places[1] && places[1]->phase == FX_Z63_WORKER_ACTIVE && row_state == 0);
+    assert(s.loads == loads + 1u && places[0] == alpha && !alpha->stop && s.ui == ui && !live_blocks && !live_holders);
+
+    /* It does not run: said once, not tried again and again. */
+    s = run(FX_Z63_HOT_STOP, "beta");
+    card[1].kind = NO_MEMORY; row_state = 1;
+    s = settle(400u);
+    assert(!places[1] && row_state == 2 && !s.active && s.failed);
+    const uint32_t failed = s.failed;
+    s = settle(400u);
+    assert(s.failed == failed && row_state == 2);
+    card[1].kind = GOOD;
+
+    /* Nothing can be started any more before the next power-on. */
+    may_start = 0u; row_state = 1;
+    s = settle(5u);
+    assert(row_state == 2 && !places[1] && s.failed == failed);
+    may_start = 1u;
+
+    /* Off again before the load began: the switch wins. */
+    port->fenestra_adapter.gate.enabled_mask = kept_mask & ~UINT64_C(2);
+    row_state = 1;
+    s = settle(5u);
+    assert(!places[1] && !s.active);
+    row_state = 0;
+    port->fenestra_adapter.gate.enabled_mask = kept_mask;
+    s = run(FX_Z63_HOT_LOAD, "beta");
+    assert(places[1]);
+}
+
 int main(void) {
     FxZ63HotSnapshot s;
     port = calloc(1u, sizeof(*port));
@@ -276,6 +343,8 @@ int main(void) {
     assert(places[1]->generation > generation && places[0] == alpha && !s.last_error);
     s = run(FX_Z63_HOT_LOAD, "delta"); /* its switch is off */
     assert(!places[3] && s.last_error == FX_Z63_HOT_ERR_ARGUMENT);
+
+    switched_on();
 
     /* A plugin that faulted by itself is started again. */
     places[2]->phase = FX_Z63_WORKER_FAULT;
