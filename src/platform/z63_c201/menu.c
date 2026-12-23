@@ -1257,6 +1257,19 @@ static void sync_declared_pages(FxZ63Menu *state) {
     state->decl_own_built = 1u;
 }
 
+/* Page of a category (1..4), rebuilt for entry; 0 when it has no rows. Check
+ * that before the rebuild: a refused entry leaves the user on the page that is
+ * open, which can be this one if its plugin has just stopped. */
+static FxNativePage *enter_category(FxZ63Menu *state, uint32_t category) {
+    FxNativeMenu *menus[4] = {&state->photo_menu, &state->video_category_menu,
+                              &state->focus_menu, &state->system_menu};
+    FxZ63Menu2Slot *row;
+    if (!category || category > 4u ||
+        !z63_menu2_category(state->owner, category, &row, 1u)) return 0;
+    sync_declared_pages(state);
+    return menus[category - 1u]->descriptor.count ? &menus[category - 1u]->page : 0;
+}
+
 /* Port-owned page listing one plugin's own rows. It is rebuilt on entry, so
  * a plugin that disappeared leaves nothing behind: the caller answers 0 and
  * the stock router keeps the user on the category page. */
@@ -2282,10 +2295,12 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     FxZ63Menu *state = menu_state();
     if (state) {
         if (page == FENESTRA_PAGE) return &state->menu.page;
-        if (page == PHOTO_CATEGORY_PAGE) { sync_declared_pages(state); if (!state->photo_menu.descriptor.count) return 0; state->decl_active_category = 1u; return &state->photo_menu.page; }
-        if (page == VIDEO_CATEGORY_PAGE) { sync_declared_pages(state); if (!state->video_category_menu.descriptor.count) return 0; state->decl_active_category = 2u; return &state->video_category_menu.page; }
-        if (page == FOCUS_CATEGORY_PAGE) { sync_declared_pages(state); if (!state->focus_menu.descriptor.count) return 0; state->decl_active_category = 3u; return &state->focus_menu.page; }
-        if (page == SYSTEM_CATEGORY_PAGE) { sync_declared_pages(state); if (!state->system_menu.descriptor.count) return 0; state->decl_active_category = 4u; return &state->system_menu.page; }
+        if (page >= PHOTO_CATEGORY_PAGE && page <= SYSTEM_CATEGORY_PAGE) {
+            const uint32_t category = page - PHOTO_CATEGORY_PAGE + 1u;
+            FxNativePage *entered = enter_category(state, category);
+            if (entered) state->decl_active_category = category;
+            return entered;
+        }
         if (page == MENU2_OWN_PAGE) {
             uint32_t plugin = state->owner->menu2.own_page_owner;
             state->decl_active_category = 0u;
@@ -2419,12 +2434,7 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
     if (state && state->owner) fx_z63_note_activity(state->owner, FX_Z63_ACT_MENU);
     if (state && (page == PHOTO_CATEGORY_PAGE || page == VIDEO_CATEGORY_PAGE ||
                   page == FOCUS_CATEGORY_PAGE || page == SYSTEM_CATEGORY_PAGE)) {
-        sync_declared_pages(state);
-        uint32_t cnt = page == PHOTO_CATEGORY_PAGE ? state->photo_menu.descriptor.count
-                     : page == VIDEO_CATEGORY_PAGE ? state->video_category_menu.descriptor.count
-                     : page == FOCUS_CATEGORY_PAGE ? state->focus_menu.descriptor.count
-                     : state->system_menu.descriptor.count;
-        if (!cnt) return 0u;
+        if (!enter_category(state, page - PHOTO_CATEGORY_PAGE + 1u)) return 0u;
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     }
     if (state && page == FENESTRA_PAGE)

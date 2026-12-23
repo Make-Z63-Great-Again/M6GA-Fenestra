@@ -1610,6 +1610,13 @@ static void open_page_keeps_its_widgets(FxZ63PortState *port) {
         for (uint32_t i = 0u; i < 3u; ++i)
             assert(z63_menu2_unregister(port, more[i]) == FX_OK);
         assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
+        /* no row left while the page is open: entering again is refused and
+         * the open page stays usable */
+        atomic_store(&port->fenestra_master_on, 0u);
+        assert(!fx_z63_menu_page(2u, pages[c]));
+        atomic_store(&port->fenestra_master_on, 1u);
+        assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
+        assert(page->identity >> 16 == pages[c] && desc->count == before + 1u);
         /* the next entry shows the current rows */
         assert(z63_menu2_unregister(port, first) == FX_OK);
         assert(page->surface == (uintptr_t)&surface);
