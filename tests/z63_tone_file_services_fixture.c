@@ -57,26 +57,12 @@ static void test_tone_whitelist(void)
     assert(z63_svc_tone_key_allowed(FX_Z63_VIEW_ASSIST_KEY));
     assert(z63_svc_tone_key_allowed(0x03000f33u));
     assert(z63_svc_tone_key_allowed(0x05000f55u));
-    assert(z63_svc_tone_key_allowed(FX_Z63_TONE_KEY_NLOG_NR_LEVEL));
+    assert(!z63_svc_tone_key_allowed(0x40000301u));
     /* Not in the table: never reaches the native accessor. */
     assert(!z63_svc_tone_key_allowed(0x06000502u));
     assert(!z63_svc_tone_key_allowed(0u));
     assert(!z63_svc_tone_key_allowed(UINT32_MAX));
 
-    /* Recording-busy guard on N-Log NR level key. */
-    {
-        FxServiceRequest bq;
-        FxServiceReply ba;
-        memset(&ba, 0, sizeof(ba));
-        atomic_store_explicit(&g_port.app_ready, 1u, memory_order_release);
-        g_record_busy = 1;
-        mock_set_calls = 0;
-        tone_request(&bq, FX_Z63_TONE_SET, FX_Z63_TONE_KEY_NLOG_NR_LEVEL, 2u);
-        assert(z63_svc_tone_resource(&bq, &ba) == FX_BUSY);
-        assert(mock_set_calls == 0);
-        g_record_busy = 0;
-        atomic_store_explicit(&g_port.app_ready, 0u, memory_order_release);
-    }
 
     FxServiceRequest q;
     FxServiceReply a;

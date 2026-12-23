@@ -71,14 +71,6 @@ static int feature_selectable(FxZ63PortState *port, uint32_t feature) {
 }
 
 
-int fx_z63_item51_select_nlog_nr(FxZ63PortState *port, uint32_t level) {
-    if (!feature_selectable(port, FX_Z63_ITEM51_ALLOW_NLOG_NR) ||
-        level >= FX_Z63_NLOG_NR_COUNT) return 0;
-    atomic_store_explicit(&port->item51.nlog_nr, level, memory_order_release);
-    atomic_store_explicit(&port->item51.nlog_nr_selected, 1u, memory_order_release);
-    return 1;
-}
-
 int fx_z63_item51_select_log_type(FxZ63PortState *port, uint32_t type) {
     if (!feature_selectable(port, FX_Z63_ITEM51_ALLOW_LOG_TYPE) ||
         type >= FX_Z63_LOG_COUNT) return 0;
@@ -174,17 +166,6 @@ static void item51_reset_thermal_policy(FxZ63PortState *port) {
     if (port)
         atomic_store_explicit(&port->item51.thermal_policy,
                               FX_Z63_THERMAL_POLICY_STOCK, memory_order_release);
-}
-
-int fx_z63_item51_nlog_nr(const FxZ63PortState *port, uint32_t *level) {
-    if (!port || !level ||
-        !fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_NLOG_NR) ||
-        !atomic_load_explicit(&port->item51.nlog_nr_selected, memory_order_acquire))
-        return 0;
-    uint32_t value = atomic_load_explicit(&port->item51.nlog_nr, memory_order_acquire);
-    if (value >= FX_Z63_NLOG_NR_COUNT) return 0;
-    *level = value;
-    return 1;
 }
 
 int fx_z63_item51_log_type(const FxZ63PortState *port, uint32_t *type) {

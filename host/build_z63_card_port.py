@@ -309,15 +309,10 @@ MEDIA_GUARD_FLAGS = (
 )
 
 ITEM51_RUNTIME_TARGETS = {
-    'nlog.nr.r115': ('fx_z63_nlog_nr_r115', 1),
-    'nlog.nr.frame': ('fx_z63_nlog_nr_frame', 1),
     'viewassist.matrix': ('fx_z63_view_assist_matrix', 0),
     'viewassist.curve': ('fx_z63_view_assist_curves', 0),
 }
 ITEM51_RUNTIME_FLAGS = (
-    '--defsym=fx_z63_nlog_nr_stock_r115=0x403ffcd0',
-    '--defsym=fx_z63_nlog_nr_stock_level=0x40f0c1d8',
-    '--defsym=fx_z63_nlog_nr_stock_frame=0x40f1d988',
     '--defsym=fx_z63_view_assist_matrix_resume=0x402d8ee8',
     '--defsym=fx_z63_view_assist_curve_resume=0x402d907c',
 )
@@ -1078,8 +1073,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
         'src/platform/z63_c201/fn3_report.S',
         'src/platform/z63_c201/item51_runtime.c',
         'src/platform/z63_c201/lut3d.c',
-        'src/platform/z63_c201/sdk_services/z63_nlog_nr.c',
-        'src/platform/z63_c201/nlog_nr_routes.S',
         'src/platform/z63_c201/view_assist_runtime.c', 'src/platform/z63_c201/view_assist_routes.S',
         'src/platform/z63_c201/sdk_services/z63_log_curve.c',
         'src/platform/z63_c201/sdk_services/z63_view_assist.c',

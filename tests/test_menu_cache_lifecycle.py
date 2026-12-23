@@ -15,7 +15,6 @@ EXPECTED_CARD_PLUGINS = {
     "aimodels": ("ai_model_switch", "cat_focus"),
     "cfgmenu":  ("cfgmenu", "native_setup"),
     "gyroside": ("gyro_sidecar", "cat_system"),
-    "nlog_nr":  ("nlog_nr", "cat_video"),
     "nrawtier": ("nraw_tier", "native_video_nraw"),
     "photenh":  ("photo_enhance", "cat_photo"),
     "prorctl":  ("prores_ctrl", "native_video_file"),
@@ -152,7 +151,7 @@ int main(void) {
     assert(z63_feature_code_for_manifest_id("org.m6ga.video_color_lut") == Z63_FEATURE_VIDEO_COLOR_LUT);
     assert(z63_feature_code_for_manifest_id("org.m6ga.blacklevel") == Z63_FEATURE_RETIRED_28);
     assert(z63_feature_code_for_manifest_id("org.m6ga.gyro_sidecar") == Z63_FEATURE_GYRO_GCSV);
-    assert(z63_feature_code_for_manifest_id("org.m6ga.nlog_nr") == Z63_FEATURE_NLOG_NR);
+    assert(z63_feature_code_for_manifest_id("org.m6ga.nlog_nr") == Z63_FEATURE_RETIRED_18);
     assert(z63_feature_code_for_manifest_id("org.m6ga.opengate") == Z63_FEATURE_RETIRED_30);
     assert(z63_feature_code_for_manifest_id("org.m6ga.desqueeze") == Z63_FEATURE_RETIRED_23);
     assert(z63_feature_code_for_manifest_id("org.m6ga.pixel_shift") == Z63_FEATURE_PIXEL_SHIFT);

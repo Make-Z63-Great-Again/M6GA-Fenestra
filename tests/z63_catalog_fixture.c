@@ -18,7 +18,6 @@
 #include "sdk_services/z63_menu.h"
 
 #include "sdk_services/z63_view_assist.h"
-#include "sdk_services/z63_nlog_nr.h"
 #include "sdk_services/z63_pixel_shift.h"
 #include "sdk_services/z63_photo_tools.h"
 #include "sdk_services/z63_photo_enhance.h"
@@ -654,23 +653,6 @@ FxResult fx_z63_prores_resource(uint32_t resource_op, FxPlatformOwner *owner,
     return FX_ARGUMENT;
 }
 
-static uint32_t named_nlog_configure_calls, named_nlog_take_calls;
-static FxZ63NlogNrPlan named_nlog_plan;
-
-FxResult z63_svc_nlog_nr_configure(FxZ63PortState *port,
-                                   const FxZ63NlogNrPlan *plan) {
-    assert(port == &port_state && plan);
-    named_nlog_plan = *plan;
-    named_nlog_configure_calls++;
-    return plan->active == 1u ? FX_OK : FX_ARGUMENT;
-}
-
-FxResult z63_svc_nlog_nr_take_request(FxZ63PortState *port, uint32_t *level) {
-    assert(port == &port_state && level);
-    named_nlog_take_calls++;
-    return FX_EMPTY;
-}
-
 FxResult z63_svc_pixel_shift_call(FxZ63PortState *port,
                                   const FxServiceRequest *request,
                                   FxServiceReply *reply) {
@@ -1202,7 +1184,6 @@ static void test_named_service_bindings(void) {
         {FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION},
         {FX_Z63_PRO_RES_BINDING, FX_Z63_PRO_RES_VERSION},
         {FX_Z63_NRAW_BINDING, FX_Z63_NRAW_VERSION},
-        {FX_Z63_NLOG_NR_BINDING, FX_Z63_NLOG_NR_VERSION},
         {FX_Z63_PIXEL_SHIFT_BINDING, FX_Z63_PIXEL_SHIFT_VERSION},
         {FX_Z63_PHOTO_TOOLS_BINDING, FX_Z63_PHOTO_TOOLS_VERSION},
         {FX_Z63_PHOTO_ENHANCE_BINDING, FX_Z63_PHOTO_ENHANCE_VERSION},
@@ -1224,32 +1205,6 @@ static void test_named_service_bindings(void) {
                     sizeof(tone), &reply) == FX_OK);
     assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_TONE_GET, tone,
                     sizeof(tone) - 1u, &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
-
-    token = named_open(&owner, FX_Z63_NLOG_NR_BINDING, FX_Z63_NLOG_NR_VERSION);
-    FxZ63NlogNrPlan nlog_plan;
-    memset(&nlog_plan, 0, sizeof(nlog_plan));
-    nlog_plan.active = 1u;
-    nlog_plan.r115_stock_result = 2u;
-    nlog_plan.r115_key0 = 0x6000f3eu;
-    nlog_plan.r115_key1 = 0x6000f3du;
-    nlog_plan.frame_tone = 2u;
-    nlog_plan.file_type_key = 0x6000f06u;
-    nlog_plan.file_type0 = 3u;
-    nlog_plan.file_type1 = 4u;
-    nlog_plan.level_key = 0x40000301u;
-    nlog_plan.level_count = 4u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_CONFIGURE,
-                    &nlog_plan, sizeof(nlog_plan), &reply) == FX_OK);
-    assert(named_nlog_configure_calls == 1u &&
-           named_nlog_plan.active == 1u &&
-           named_nlog_plan.level_count == 4u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_TAKE_REQUEST,
-                    0, 0u, &reply) == FX_EMPTY);
-    assert(named_nlog_take_calls == 1u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NLOG_NR_CONFIGURE,
-                    &nlog_plan, sizeof(nlog_plan) - 1u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 
@@ -1497,7 +1452,6 @@ static void test_named_service_bindings(void) {
         FX_Z63_LOG_CURVE_BINDING, FX_Z63_VIEW_ASSIST_BINDING,
         FX_Z63_MENU_BINDING, FX_Z63_GATE_BINDING,
         FX_Z63_PRO_RES_BINDING, FX_Z63_NRAW_BINDING,
-        FX_Z63_NLOG_NR_BINDING,
         FX_Z63_PIXEL_SHIFT_BINDING, FX_Z63_PHOTO_TOOLS_BINDING,
         FX_Z63_PHOTO_ENHANCE_BINDING,
     };

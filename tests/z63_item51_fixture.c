@@ -75,18 +75,14 @@ static void test_feature_state(void) {
     fx_z63_item51_init(&p->item51);
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_ON, memory_order_release);
     uint32_t value = 0u;
-    assert(fx_z63_item51_select_nlog_nr(p, FX_Z63_NLOG_NR_NORMAL) == 0);
     assert(fx_z63_item51_select_log_type(p, FX_Z63_LOG_SLOG3) == 0);
     assert(fx_z63_item51_select_view_assist(p, FX_Z63_VIEW_ASSIST_ON) == 0);
     atomic_store_explicit(&p->item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_ALL,
                           memory_order_release);
-    assert(fx_z63_item51_select_nlog_nr(p, FX_Z63_NLOG_NR_NORMAL) == 1);
-    assert(fx_z63_item51_nlog_nr(p, &value) == 1 && value == FX_Z63_NLOG_NR_NORMAL);
     assert(fx_z63_item51_select_log_type(p, FX_Z63_LOG_LOG3G10) == 1);
     assert(fx_z63_item51_log_type(p, &value) == 1 && value == FX_Z63_LOG_LOG3G10);
     assert(fx_z63_item51_select_view_assist(p, FX_Z63_VIEW_ASSIST_ON) == 1);
     assert(fx_z63_item51_view_assist(p, &value) == 1 && value == FX_Z63_VIEW_ASSIST_ON);
-    assert(fx_z63_item51_select_nlog_nr(p, FX_Z63_NLOG_NR_COUNT) == 0);
     assert(fx_z63_item51_select_log_type(p, FX_Z63_LOG_COUNT) == 0);
     assert(fx_z63_item51_select_view_assist(p, FX_Z63_VIEW_ASSIST_COUNT) == 0);
     atomic_store_explicit(&p->item51.allowed,
@@ -97,12 +93,10 @@ static void test_feature_state(void) {
     atomic_store_explicit(&p->item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_ALL,
                           memory_order_release);
     atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
-    assert(fx_z63_item51_select_nlog_nr(p, FX_Z63_NLOG_NR_HIGH) == 0);
     assert(fx_z63_item51_select_log_type(p, FX_Z63_LOG_SLOG3) == 0);
     assert(fx_z63_item51_select_view_assist(p, FX_Z63_VIEW_ASSIST_OFF) == 0);
     atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
     atomic_store_explicit(&p->item51.master, FX_Z63_MASTER_OFF, memory_order_release);
-    assert(fx_z63_item51_nlog_nr(p, &value) == 0);
     assert(fx_z63_item51_log_type(p, &value) == 0);
     assert(fx_z63_item51_view_assist(p, &value) == 0);
 }

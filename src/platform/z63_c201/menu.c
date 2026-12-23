@@ -10,7 +10,7 @@
 #include "nraw.h"
 #include "item51_runtime.h"
 #include "log_interlock.h"
-#include "nlog_nr_runtime.h"
+
 #include "view_assist_runtime.h"
 #include "z63_feature_catalog.h"
 #include "zh_font_loader.h"
@@ -514,7 +514,7 @@ static uint64_t video_tone_entry(FxNativePage *p) {
     int logs = video_logs(s->owner);
     for (unsigned i = 0; i < 13; i++)
         fx_z63_stock_row_state((uintptr_t)p, i, !video_visible(parent, i, logs));
-    uint32_t tone = video_get(parent == STOCK_HV10 ? FX_Z63_NLOG_NR_TONE_H265 : FX_Z63_PRO_RES_TONE_KEY);
+    uint32_t tone = video_get(parent == STOCK_HV10 ? FX_Z63_LOG_TONE_KEY_H265 : FX_Z63_PRO_RES_TONE_KEY);
     uint32_t i = parent == STOCK_HV10 ? (tone <= 2u ? 6u + tone : 6u) : (tone == 2u ? 5u : 4u);
     FxZ63Menu2Slot *tslot = video_tone_slot(s->owner);
     FxZ63VideoColorView view;
@@ -594,7 +594,7 @@ static void video_pick(FxNativePage **nav) {
         VIDEO_FN(0x40590fc0u, void (*)(FxNativePage **))(nav);
         return;
     }
-    uint32_t key = parent == STOCK_HV10 ? FX_Z63_NLOG_NR_TONE_H265 : FX_Z63_PRO_RES_TONE_KEY;
+    uint32_t key = parent == STOCK_HV10 ? FX_Z63_LOG_TONE_KEY_H265 : FX_Z63_PRO_RES_TONE_KEY;
     uint32_t type = parent == STOCK_HV10 ? 3u : 4u;
     uint32_t tone = video_row_tone(parent, row);
     uint32_t log = video_row_log(row);

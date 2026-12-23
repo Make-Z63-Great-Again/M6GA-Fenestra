@@ -28,7 +28,7 @@ enum z63_feature_code {
     Z63_FEATURE_ZH_FONT,
     Z63_FEATURE_RETIRED_16 = 16, /* was RAW pre-capture; do not reuse */
     Z63_FEATURE_WAV_SHUTTER = 17,
-    Z63_FEATURE_NLOG_NR = 18,
+    Z63_FEATURE_RETIRED_18 = 18, /* was N-Log high ISO noise reduction; do not reuse */
     Z63_FEATURE_LOG_TYPE = 19,
     Z63_FEATURE_VIEW_ASSIST = 20,
     Z63_FEATURE_PHOTO_TOOLS = 21,
@@ -56,6 +56,7 @@ static inline int z63_feature_is_retired(uint32_t code)
     case Z63_FEATURE_RETIRED_28:
     case Z63_FEATURE_RETIRED_6:
     case Z63_FEATURE_RETIRED_16:
+    case Z63_FEATURE_RETIRED_18:
     case Z63_FEATURE_RETIRED_30:
         return 1;
     default:

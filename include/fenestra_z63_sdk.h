@@ -23,7 +23,6 @@ enum { FX_Z63_TONE_GET=0u,FX_Z63_TONE_SET=1u };
 #define FX_Z63_TONE_KEY_VIEW_ASSIST     0x06001862u /* View Assist on/off */
 #define FX_Z63_TONE_KEY_MONITOR_VOLUME  0x03000f33u
 #define FX_Z63_TONE_KEY_NRAW_QUALITY    0x05000f55u
-#define FX_Z63_TONE_KEY_NLOG_NR_LEVEL   0x40000301u
 
 static inline FxResult fx_sdk_z63_tone(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
     uint32_t get_or_set,uint32_t key,uint32_t value) {
@@ -741,27 +740,6 @@ static inline FxResult fx_sdk_z63_nraw_set(FxSdkClient *c,const FxServiceModule 
 }
 static inline FxResult fx_sdk_z63_nraw_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NRAW_CLEAR,0u,0,0u);
-}
-
-/* z63.nlog_nr v2: plugin-owned policy published as a scalar hook plan. */
-#define FX_Z63_NLOG_NR_BINDING "z63.nlog_nr"
-#define FX_Z63_NLOG_NR_VERSION 2u
-enum { FX_Z63_NLOG_NR_CONFIGURE=0u,FX_Z63_NLOG_NR_TAKE_REQUEST=1u };
-typedef struct {
-    uint32_t active,r115_stock_result,r115_key0,r115_key1;
-    uint32_t frame_tone,file_type_key,file_type0,file_type1;
-    uint32_t level_key,level_count,rollback_level,rollback_valid;
-    uint32_t mirror_allowed,mirror_selected,mirror_level,reserved;
-} FxZ63NlogNrPlan;
-_Static_assert(sizeof(FxZ63NlogNrPlan)==64u,"Z63 N-Log NR plan ABI");
-static inline FxResult fx_sdk_z63_nlog_nr_configure(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding,const FxZ63NlogNrPlan *plan) {
-    if(!plan)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NLOG_NR_CONFIGURE,0u,plan,sizeof(*plan));
-}
-static inline FxResult fx_sdk_z63_nlog_nr_take_request(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NLOG_NR_TAKE_REQUEST,0u,0,0u);
 }
 
 /* camera.photo.pixel_shift v2: the pixel_shift WLM owns group/selection,

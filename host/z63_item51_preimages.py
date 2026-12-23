@@ -57,12 +57,6 @@ WINDOWS = (
     ("movie.dispatch", 0x402E34C0, 0x30, "eef8648073aeaadcdd08fb6a8b945ff581f075cceab46e26a15a95fb2ea5fbb5"),
     ("movie.block_write", 0x402E4D60, 0x40, "d2040904705673bf8ffffa7dda08eb283eb4fea44935a89c6d0d2c837cf4d21d"),
     ("movie.file_write", 0x402E6474, 0x40, "274875f025951c69d06a180296dce5014aa6219b8a9843e3a497e117eed8c4c1"),
-    ("nlog.nr.r115_site", 0x403B0394, 0x10, "0c24d3ca5272d665fe614c042f5aa18338b279ecbedb4bdcf292adcb6d39b377"),
-    ("nlog.nr.frame_site", 0x40F10F10, 0x18, "0693ecd5a09bd62cb9ff6b7eb139c8617b07294511df46ab76fab02d79a55708"),
-    ("nlog.nr.stock_level", 0x40F0C1D8, 0x20, "bdf5a8fe41400b840f1dae4222a66bb2631cc1395de98937a62c06103faf4e38"),
-    ("nlog.nr.stock_frame", 0x40F1D988, 0x20, "c969db266efcf15922ecad89a8ef32adaa0eed4000b663e0ab11e29ce55e2eb5"),
-    ("nlog.nr.tdnr_array", 0x4427ABE8, 0x20, "c93bb30e74695b475c824e94b212d291720d5c589a460424241d0292af5d895d"),
-    ("nlog.nr.tables", 0xA02ADF38E, 0x11D0, "5f9865632a4dfbdb0611b573e7ac15687572b5e4f7aa4dfdcc48c0ce7dfbdb34"),
     ("log.type.tone_site", 0x410A248C, 0x10, "df8a9321361272a7ab8c9cd06ea834235d43b79904c3de7c002920ec1b877977"),
     ("log.type.map_entry", 0x410A47A0, 0x10, "1555c919ca17b1d76c204bf6093ff43293805eeca1aa8ad3727b53d2ea384478"),
     ("log.type.tpl_site", 0x410A1BE4, 0x18, "00c52162f1ac136fda8f61e11031d2e7a5eab9aa5cbcaf0f1c555f195fd9a169"),
@@ -221,8 +215,6 @@ SITES = (
     ("nraw.primary", 0x40E678C4, 0x94000112, 0x40E67D0C, True),
     ("nraw.secondary", 0x40E67A4C, 0x940000B0, 0x40E67D0C, True),
     ("movie.write_arm", 0x402E2704, 0x94000F5C, 0x402E6474, True),
-    ("nlog.nr.r115", 0x403B0394, 0x94013E4F, 0x403FFCD0, True),
-    ("nlog.nr.frame", 0x40F10F10, 0x9400329E, 0x40F1D988, True),
     # Join points after every stock select path (dev 0/1 table and dev 2/3
     # variant table) so a custom table reaches all four caller combinations.
     ("viewassist.matrix", 0x402D8EE4, 0xD289C508, None, False),

@@ -18,13 +18,6 @@ enum {
     FX_Z63_MASTER_ON = 1u,
 };
 enum {
-    FX_Z63_NLOG_NR_OFF = 0u,
-    FX_Z63_NLOG_NR_LOW = 1u,
-    FX_Z63_NLOG_NR_NORMAL = 2u,
-    FX_Z63_NLOG_NR_HIGH = 3u,
-    FX_Z63_NLOG_NR_COUNT = 4u,
-};
-enum {
     FX_Z63_LOG_NLOG = 0u,
     FX_Z63_LOG_SLOG3 = 1u,
     FX_Z63_LOG_LOG3G10 = 2u,
@@ -36,12 +29,11 @@ enum {
     FX_Z63_VIEW_ASSIST_COUNT = 2u,
 };
 enum {
-    FX_Z63_ITEM51_ALLOW_NLOG_NR = 1u << 0,
+    /* Bit 0 is retired. */
     FX_Z63_ITEM51_ALLOW_LOG_TYPE = 1u << 1,
     FX_Z63_ITEM51_ALLOW_VIEW_ASSIST = 1u << 2,
     FX_Z63_ITEM51_ALLOW_LUT3D = 1u << 3,
-    FX_Z63_ITEM51_ALLOW_LOG_ALL = FX_Z63_ITEM51_ALLOW_NLOG_NR |
-                                 FX_Z63_ITEM51_ALLOW_LOG_TYPE |
+    FX_Z63_ITEM51_ALLOW_LOG_ALL = FX_Z63_ITEM51_ALLOW_LOG_TYPE |
                                  FX_Z63_ITEM51_ALLOW_VIEW_ASSIST |
                                  FX_Z63_ITEM51_ALLOW_LUT3D,
 };
@@ -50,7 +42,6 @@ typedef struct {
     _Atomic uint32_t nraw_tier;
     _Atomic uint32_t thermal_policy;
     _Atomic uint32_t allowed;
-    _Atomic uint32_t nlog_nr, nlog_nr_selected;
     _Atomic uint32_t log_type, log_type_selected;
     _Atomic uint32_t view_assist, view_assist_selected;
     _Atomic uint32_t view_assist_saved, view_assist_saved_valid;
@@ -74,8 +65,6 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     atomic_init(&state->nraw_tier, 3u);
     atomic_init(&state->thermal_policy, FX_Z63_THERMAL_POLICY_STOCK);
     atomic_init(&state->allowed, 0u);
-    atomic_init(&state->nlog_nr, FX_Z63_NLOG_NR_OFF);
-    atomic_init(&state->nlog_nr_selected, 0u);
     atomic_init(&state->log_type, FX_Z63_LOG_NLOG);
     atomic_init(&state->log_type_selected, 0u);
     atomic_init(&state->view_assist, FX_Z63_VIEW_ASSIST_OFF);
@@ -111,7 +100,6 @@ int fx_z63_item51_feature_allowed(const FxZ63Item51 *, uint32_t);
 int fx_z63_item51_record_busy(void);
 int fx_z63_item51_toggle_master(struct FxZ63PortState *);
 
-int fx_z63_item51_select_nlog_nr(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_log_type(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_view_assist(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_lut3d(struct FxZ63PortState *, uint32_t);
@@ -123,7 +111,6 @@ int fx_z63_item51_select_lut3d_photo_log(struct FxZ63PortState *, uint32_t);
 uint32_t fx_z63_item51_thermal_policy(const struct FxZ63PortState *);
 int fx_z63_item51_select_af_overlay(struct FxZ63PortState *, uint32_t);
 
-int fx_z63_item51_nlog_nr(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_log_type(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_view_assist(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_lut3d_slot(const struct FxZ63PortState *, uint32_t *);

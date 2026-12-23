@@ -15,7 +15,7 @@
  * Each key carries a Port-owned generation that advances on every
  * successful write; camera.video.tone CAS refuses a stale generation.
  */
-enum { Z63_TONE_KEY_COUNT = 9u };
+enum { Z63_TONE_KEY_COUNT = 8u };
 
 /* Returns 1 when key is in the closed whitelist. */
 int z63_svc_tone_key_allowed(uint32_t key);

@@ -34,7 +34,6 @@ FEATURES = (
     ('ProRes', r'prores'),
     ('R3D NE', r'r3d'),
     ('N-RAW tiers', r'nraw'),
-    ('N-Log noise reduction', r'nlog_nr'),
     ('view assist and LUT', r'view_assist|lut3d'),
     ('Log curve and colour', r'log_|photo_log|z63_tone'),
     ('video menu controls', r'video_controls'),

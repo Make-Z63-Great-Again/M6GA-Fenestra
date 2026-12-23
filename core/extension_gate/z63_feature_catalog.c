@@ -123,13 +123,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_SYSTEM
     },
-    {
-        Z63_FEATURE_NLOG_NR, "item51.nlog_nr", "camera.video.noise",
-        "video.record.high_iso_nr", Z63_EXT_KIND_PROVIDER,
-        0u,
-        Z63_MENU_AREA_VIDEO, 0x10au, 100, 0x3006u, 876u, 0u,
-        Z63_CATEGORY_VIDEO
-    },
+    RETIRED_ROW(Z63_FEATURE_RETIRED_18, "item51.nlog_nr", Z63_CATEGORY_VIDEO),
     {
         Z63_FEATURE_LOG_TYPE, "item51.log_type", "camera.video.log_type",
         "video.record.log_type", Z63_EXT_KIND_PROVIDER,
@@ -273,7 +267,7 @@ uint32_t z63_feature_code_for_manifest_id(const char *feature_id)
     static const struct { const char *alias; uint32_t code; } k_aliases[] = {
         { "blacklevel",   Z63_FEATURE_RETIRED_28 },
         { "gyro_sidecar", Z63_FEATURE_GYRO_GCSV },
-        { "nlog_nr",      Z63_FEATURE_NLOG_NR },
+        { "nlog_nr",      Z63_FEATURE_RETIRED_18 },
         { "noise_filter", Z63_FEATURE_NOISEFLT },
         { "opengate",     Z63_FEATURE_RETIRED_30 },
         { "pixel_shift",  Z63_FEATURE_PIXEL_SHIFT },

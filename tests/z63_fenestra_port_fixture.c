@@ -16,7 +16,6 @@
 #include "sdk_services/z63_font.h"
 #include "z63_fw_addrs.h"
 #include "z63_feature_catalog.h"
-#include "nlog_nr_runtime.h"
 #include "view_assist_runtime.h"
 #include "log_interlock.h"
 #include "sdk_services/z63_menu_ids.h"
@@ -327,7 +326,6 @@ uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *out) {
         *out = fx_test_z63_file_type;
         return 1u;
     }
-    if (key == FX_Z63_TONE_KEY_NLOG_NR_LEVEL) { *out = g_video_settings[0]; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { *out = g_video_settings[1]; return 1u; }
     if (key == FX_Z63_PRO_RES_TONE_KEY) { *out = g_tone_prores; return 1u; }
     if (key == FX_Z63_TONE_KEY_TONE_H265) { *out = g_tone_h265; return 1u; }
@@ -339,16 +337,8 @@ uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value) {
         fx_test_z63_file_type = value;
         return 1u;
     }
-    if (key == FX_Z63_TONE_KEY_NLOG_NR_LEVEL) { g_video_settings[0] = value & 3u; return 1u; }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { g_video_settings[1] = value & 1u; return 1u; }
     return 0u;
-}
-uint32_t fx_z63_nlog_nr_stock_r115(uint32_t key) {
-    return (key == FX_Z63_TONE_KEY_TONE_H265 || key == FX_Z63_TONE_KEY_TONE_PRORES) ? 2u : 0u;
-}
-uint32_t fx_z63_nlog_nr_stock_level(uint32_t key) {
-    (void)key;
-    return g_video_settings[0];
 }
 
 static uint32_t g_gate_opens;
@@ -1635,31 +1625,12 @@ int main(void) {
     assert(fx_z63_fenestra_feature_allowed(&state1, "debug_bridge") == 0);
     assert(state1.debug.enabled == 0u);
     assert(atomic_load(&state1.ptp.enabled) == 0u);
-    assert(fx_z63_fenestra_feature_allowed(&state1, "item51.nlog_nr") == 1);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 0);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.view_assist") == 0);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.custom_lut") == 0);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_VIEW_ASSIST, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 1) == Z63_GATE_OK);
-    FxZ63NlogNrPlan nlog_plan;
-    memset(&nlog_plan, 0, sizeof(nlog_plan));
-    nlog_plan.active = 1u;
-    nlog_plan.r115_stock_result = 2u;
-    nlog_plan.r115_key0 = FX_Z63_TONE_KEY_TONE_H265;
-    nlog_plan.r115_key1 = FX_Z63_TONE_KEY_TONE_PRORES;
-    nlog_plan.frame_tone = 2u;
-    nlog_plan.file_type_key = FX_Z63_TONE_KEY_FILE_TYPE;
-    nlog_plan.file_type0 = 3u;
-    nlog_plan.file_type1 = 4u;
-    nlog_plan.level_key = FX_Z63_TONE_KEY_NLOG_NR_LEVEL;
-    nlog_plan.level_count = FX_Z63_NLOG_NR_COUNT;
-    nlog_plan.mirror_allowed = 1u;
-    nlog_plan.mirror_selected = 1u;
-    nlog_plan.mirror_level = FX_Z63_NLOG_NR_NORMAL;
-    assert(z63_svc_nlog_nr_configure(&state1, &nlog_plan) == FX_OK);
-    assert(atomic_load_explicit(&state1.item51.nlog_nr, memory_order_acquire) ==
-           FX_Z63_NLOG_NR_NORMAL);
     assert(fx_z63_item51_select_log_type(&state1, FX_Z63_LOG_LOG3G10) == 1);
     assert(fx_z63_item51_apply_view_assist(&state1, FX_Z63_VIEW_ASSIST_ON) == 0);
     assert(g_video_settings[1] == FX_Z63_VIEW_ASSIST_ON);
@@ -2249,7 +2220,6 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_TIER, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 0) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NLOG_NR, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 0) == Z63_GATE_OK);
     assert(z63_menu2_unregister(&state1, vcl_tone_handle) == FX_OK);
     assert(z63_menu2_unregister(&state1, vcl_va_handle) == FX_OK);
@@ -2271,7 +2241,6 @@ int main(void) {
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_TIER, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NLOG_NR, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 1) == Z63_GATE_OK);
     /* Gate bits alone never alter the stock Video page; a plugin declaration does. */
     assert(fx_z63_menu_page(2u, 0x10au) == fx_z63_page_original(2u, 0x10au));
@@ -2608,14 +2577,11 @@ int main(void) {
     assert(row_select_cb(fen_menu, 0u)(0) == 1u);
     assert(state1.fenestra_master_on == 0u);
     assert(fx_z63_item51_master(&state1.item51) == 0);
-    assert(fx_z63_fenestra_feature_allowed(&state1, "item51.nlog_nr") == 0);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.log_type") == 0);
     assert(fx_z63_fenestra_feature_allowed(&state1, "item51.view_assist") == 0);
     uint32_t item_value = 0u;
-    assert(fx_z63_item51_nlog_nr(&state1, &item_value) == 0);
     assert(fx_z63_item51_log_type(&state1, &item_value) == 0);
     assert(fx_z63_item51_view_assist(&state1, &item_value) == 0);
-    assert(g_video_settings[0] == 1u);
     assert(g_video_settings[1] == 0u);
     assert(state1.font_active == 0u);
     assert(setup_desc->count == 51u); /* Extension rows hidden/removed */

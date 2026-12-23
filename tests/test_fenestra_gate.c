@@ -482,7 +482,7 @@ static void test_catalog(void)
         "ai_model_switch", "nraw_tier", "prores_ctrl",
         "r3d_ne", "raw_quality", "photo_presets",
         "video_color_lut", "zh_font", "wav_shutter",
-        "item51.nlog_nr", "item51.log_type",
+        "item51.log_type",
         "item51.view_assist", "debug_bridge", "af_subject_overlay",
         "photo_tools", "item51.custom_lut", "pixel_shift_merge",
         "thermal_stop", "photo_enhance", "card_write", "dehaze"
@@ -499,7 +499,8 @@ static void test_catalog(void)
     }
     static const char *const hidden_ids[] = {
         "battery_guard", "paired_hdr", "nraw_opengate", "desqueeze",
-        "black_level", "h265_quality", "raw_precapture"
+        "black_level", "h265_quality", "raw_precapture",
+        "item51.nlog_nr"
     };
     for (size_t k = 0u; k < sizeof(hidden_ids) / sizeof(hidden_ids[0]); ++k) {
         int found = 0;
@@ -540,7 +541,7 @@ static void test_catalog(void)
     }
     assert(photo_tools_default_off);
     const uint64_t all_catalog = (UINT64_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
-    const uint64_t hidden_catalog = UINT64_C(0xc108121); /* bits 0, 5, 8, 15, 20, 26, 27 */
+    const uint64_t hidden_catalog = UINT64_C(0xc128121); /* bits 0, 5, 8, 15, 17, 20, 26, 27 */
     assert(catalog_mask(0) == (all_catalog & ~hidden_catalog));
     assert(catalog_mask(1) == hidden_catalog);
     /* A retired row keeps its place, so GATE.CFG bits after it do not move. */
@@ -556,7 +557,7 @@ static void test_catalog(void)
     assert(catalog[20].id_code == Z63_FEATURE_RETIRED_23);
     assert(catalog[31].id_code == Z63_FEATURE_SAFE_FORMAT);
     assert(catalog[32].id_code == Z63_FEATURE_DEHAZE);
-    assert(catalog_default_mask() == UINT64_C(0x000244c0));
+    assert(catalog_default_mask() == UINT64_C(0x000044c0));
     printf("PASS catalog: stable IDs, hidden shells and confirmed menu entries\n");
 }
 
