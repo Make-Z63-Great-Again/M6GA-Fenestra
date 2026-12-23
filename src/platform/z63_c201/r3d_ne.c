@@ -234,8 +234,8 @@ static int r3d_ne_build_cave(const z63_mem_io_t *io,
     br = a64_emit(&b, 0u);
     a64_emit_b(&b, UINT64_C(0x40ceb370));
     a64_patch_bcond_here(&b, br, Z63_CC_NE);
-    a64_emit(&b, a64_movz(8u, 0x524eu, 0u, 0u));
-    a64_emit(&b, a64_movk(8u, 0x4433u, 16u, 0u));
+    a64_emit(&b, a64_movz(8u, 0x3344u, 0u, 0u));
+    a64_emit(&b, a64_movk(8u, 0x4e52u, 16u, 0u));
     a64_emit(&b, a64_cmp_reg(0u, 8u));
     br = a64_emit(&b, 0u);
     a64_emit_b(&b, UINT64_C(0x40ceb330));
