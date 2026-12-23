@@ -1,4 +1,4 @@
-/* Menu background picture: one PNG made from rows of RGB pixels. SPDX-License-Identifier: CC-BY-NC-SA-4.0.
+/* Menu background picture: one PNG made from rows of RGB pixels. SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0.
  *
  * The includer defines u8 and u32.
  * The PNG is 8-bit RGB, unfiltered, its row bytes in one stored (uncompressed) deflate block, so making it costs

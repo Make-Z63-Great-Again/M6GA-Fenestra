@@ -77,4 +77,11 @@ python -B -m unittest \
 - 自动化检查不连接相机、不写卡、不启动 QEMU。
 - `SHA256SUMS.txt` 是本快照在本地用原厂镜像构建出的卡包产物校验清单（`BOOT.BIN`、`PORTS/P_236BBD.BIN`、15 个 `.wlm`/manifest、loader `.zplugin`）；用户自备的 `FONTS/ZH_CN.HIF` 不在清单内。
 
-项目材料沿用 [LICENSE](LICENSE)、[NOTICE](NOTICE) 与 [EXCEPTIONS.md](EXCEPTIONS.md) 中的许可和商业摄影例外。
+## 许可证
+
+本项目使用 [PolyForm Noncommercial 1.0.0](LICENSE)，另附[商业摄影例外](EXCEPTIONS.md)，与上游 Fenestra 一致。版权和署名声明见 [NOTICE](NOTICE)。
+
+- 可以非商业使用、修改和分享；分享时要一并附上许可证（或其网址）和 `NOTICE` 里以 `Required Notice:` 开头的那一行。
+- 可以用于付费拍摄、商业影片等工作，拍出的照片和视频不受本许可证约束。
+- 不可以出售本软件或模块，也不可以提供收费的安装、刷写服务。
+- 含有 Fenestra 代码的 `.wlm` 模块同样适用本许可证和例外；另有许可证的第三方部分仍按各自的条款。

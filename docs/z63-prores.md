@@ -91,4 +91,4 @@ writer Port 现由 `host/build_z63_card_port.py` 默认启用（设 `FENESTRA_Z6
 
 ## 许可
 
-Fenestra SDK 与运行时按 `release/v1.0` 的 CC BY-NC-SA 4.0 与 `EXCEPTIONS.md` 使用。z63patch 的 AGPL-3.0-only `prores.c` 仅作为只读事实参考，未复制进本树、未链接进 Port。
+Fenestra SDK 与运行时按仓库 `LICENSE`（PolyForm Noncommercial 1.0.0）与 `EXCEPTIONS.md` 使用。z63patch 的 AGPL-3.0-only `prores.c` 仅作为只读事实参考，未复制进本树、未链接进 Port。

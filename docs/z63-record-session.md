@@ -171,7 +171,7 @@ One non-blocking detail: `FxZ63RecordSession.handle` keeps the last handle
 after `STOP`; the pool globals and `STATUS` are authoritative, and the session
 is unbound (`bound=0`, `token=0`).
 
-Fenestra source remains CC BY-NC-SA 4.0 with `EXCEPTIONS.md`. z63patch is
+Fenestra source is under PolyForm Noncommercial 1.0.0 with `EXCEPTIONS.md`. z63patch is
 AGPL-3.0-only and is not part of this tree or artifact.
 
 ## Paired exposure (`paired_hdr`) is not provided

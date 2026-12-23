@@ -63,4 +63,4 @@ The remaining gates are the native 3:2 menu/i-menu entries, the stored-choice re
 
 ## License
 
-The implementation, tests and this note are Fenestra project material under CC BY-NC-SA 4.0 with the photography exception in `EXCEPTIONS.md`. The stock addresses, row layout and tier percentages are behavior facts checked against the pinned image. The comparison source is RdWing `z63patch` v0.2.1-c201 at `9ccef10`, `docs/features/h265-quality.md`, AGPL-3.0-only. No z63patch source, table data or build artifact is copied into this tree.
+The implementation, tests and this note are Fenestra project material under PolyForm Noncommercial 1.0.0 with the photography exception in `EXCEPTIONS.md`. The stock addresses, row layout and tier percentages are behavior facts checked against the pinned image. The comparison source is RdWing `z63patch` v0.2.1-c201 at `9ccef10`, `docs/features/h265-quality.md`, AGPL-3.0-only. No z63patch source, table data or build artifact is copied into this tree.

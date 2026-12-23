@@ -57,7 +57,7 @@ photo page to the stock implementation.
   crop remains fail-closed.
 - Provenance: adapted from `J-X-C-Z` internal wide-crop package
   (`bluegill` commit `27c5691`, integrated as `570e04b`, author `J-X-C-Z`)
-  onto baseline `cc35389`; project license CC-BY-NC-SA-4.0 as recorded in
+  onto baseline `cc35389`; project license PolyForm-Noncommercial-1.0.0 as recorded in
   `PUBLICATION.json`, with no third-party code added.
 
 ## Preimages

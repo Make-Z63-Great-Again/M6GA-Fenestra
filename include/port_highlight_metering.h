@@ -1,5 +1,5 @@
 /* "camera.exposure.highlight" version 1: a wider fine-tuning of the camera's highlight-weighted metering.
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
  * Cameras have a menu item that shifts this metering by up to 1 EV. The Port adds an extra amount to the copy of
  * that value which the metering works with. The camera's saved setting is never changed, and matrix, centre and spot

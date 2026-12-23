@@ -9,7 +9,7 @@ unchanged by this slice.
 Adapted from the J-X-C-Z Round 5 photo_enhance chain on
 `J-X-C-Z/ds-photoenh-r5` (`e973747`, `7ae22a6`, `c3e07db`, `ad5428c`,
 `49cb039`), rebased onto the integrated C2.01 baseline `cc35389`. Upstream
-author: J-X-C-Z. License: CC BY-NC-SA 4.0 with the project photography
+author: J-X-C-Z. License: PolyForm Noncommercial 1.0.0 with the project photography
 permission in `EXCEPTIONS.md` (see `LICENSE`/`NOTICE`).
 
 ## Catalog, flags and native placement

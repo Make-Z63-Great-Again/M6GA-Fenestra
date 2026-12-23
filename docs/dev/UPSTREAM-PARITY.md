@@ -78,7 +78,7 @@
 | `164c3c7` | `52b61fa` | fix: fail-close raw shell launch latch, guard FXEC/1 mask width, document HW gates | 原样合入 |
 | `627fc17` | `e74b3e3` | fix: unify strict printable-ASCII dirent decode across core, shim, and 3 ports | 合入；Z6III 目录扫描改用同一个文件名解码函数 |
 | `b3e7da5` | `64e30b7` | test,docs: add R14 regression tests, align h05 assertion, and sync inventory | 合入 |
-| `f1840a4` | `6fff70f` | license: switch to PolyForm Noncommercial 1.0.0 with commercial photography exception | 只放入上游许可证原文和 NOTICE 说明，本仓库许可证不变，见下文 |
+| `f1840a4` | `6fff70f` | license: switch to PolyForm Noncommercial 1.0.0 with commercial photography exception | 同步时只放入上游许可证原文；整体切换另做，见下文 |
 | `2a1a359` | `421ee7c` | z9-c533: add verified displaced, inspector, UI and font site tables | 原样合入 |
 | `e65e1bb` | `ddfeccc` | z9-c533: add coexisting Nikon Z9 C 5.33 profile and parameterize shared Z9 port | 合入；保留本仓库的 z63-c202 档案 |
 | `e56eab4` | `78729a8` | perf(core): add enumerate-only discover, header scan, single-SHA resident, skip unchanged protect | 原样合入 |
@@ -115,7 +115,7 @@
 
 ### 许可证
 
-上游从 `f1840a4` 起改用 PolyForm Noncommercial 1.0.0。原文在 `LICENSES/upstream-fenestra/`。本仓库自己的代码仍是 CC BY-NC-SA 4.0；整体切换要先得到各位作者同意。
+上游从 `f1840a4` 起改用 PolyForm Noncommercial 1.0.0。本仓库 2026-12-23 整体切换到同一许可证：根目录的 `LICENSE`、`NOTICE`、`EXCEPTIONS.md` 与上游 `00c83d8` 逐字节相同。以前按 CC BY-NC-SA 4.0 发出的副本，已给出的许可不变。
 
 ### 证据边界
 
