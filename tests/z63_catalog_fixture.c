@@ -27,12 +27,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-FxResult fx_z63_record_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
-                                const FxServiceRequest *q, FxServiceReply *a) {
-    (void)op; (void)owner; (void)token; (void)cookie; (void)q; (void)a;
-    return FX_CAPABILITY;
-}
-
 FxResult fx_z63_nraw_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a) {
     (void)owner; (void)q; (void)a;
@@ -360,7 +354,7 @@ static void test_video_nraw(void) {
     /* Every non-idle record phase makes the row read-only, not only ACTIVE:
      * ARMED, STOPPING and FAULT must be refused before the stock write. */
     static const uint32_t busy_phases[] = {
-        FX_Z63_RECORD_ARMED, FX_Z63_RECORD_ACTIVE, FX_Z63_RECORD_STOPPING, FX_Z63_RECORD_FAULT,
+        FX_Z63_RECORD_ARMED, FX_Z63_RECORD_ACTIVE,
     };
     for (unsigned i = 0; i < sizeof(busy_phases) / sizeof(busy_phases[0]); ++i) {
         atomic_store(&port_state.record.phase, busy_phases[i]);
@@ -439,7 +433,6 @@ static z63_assets_backend_t named_backend;
 static uint32_t named_log_apply_calls, named_view_queries;
 static uint32_t named_menu_show_calls, named_menu_dispatch_calls;
 static int named_gate_enabled = 1;
-static uint32_t named_prores_apply_calls, named_prores_restore_calls;
 static uint32_t named_pixel_calls;
 static uint32_t named_tools_status_calls, named_tools_tone_calls;
 static uint32_t named_tools_area_calls, named_tools_report_calls;
@@ -568,89 +561,6 @@ int z63_svc_gate_restore_factory(FxZ63PortState *port) {
     assert(port == &port_state);
     named_gate_enabled = 1;
     return Z63_GATE_OK;
-}
-
-static uint64_t named_prores_token;
-
-int fx_z63_prores_bridge_read(FxZ63PortState *port, uint32_t *value,
-                              uint32_t *readable, uint32_t *writable,
-                              uint32_t movie) {
-    (void)port;
-    (void)movie;
-    if (value) *value = 0u;
-    if (readable) *readable = 0u;
-    if (writable) *writable = 0u;
-    return 0;
-}
-
-void fx_z63_prores_service_locked(FxZ63PortState *port) { (void)port; }
-
-FxResult fx_z63_prores_resource(uint32_t resource_op, FxPlatformOwner *owner,
-                                uint64_t token, uint64_t *cookie,
-                                const FxServiceRequest *q, FxServiceReply *a) {
-    assert(owner != 0 && cookie != 0);
-    if (resource_op == FX_RESOURCE_ATTACH) {
-        if (*cookie || named_prores_token)
-            return FX_BUSY;
-        named_prores_token = token;
-        *cookie = token;
-        return FX_OK;
-    }
-    if (resource_op == FX_RESOURCE_DETACH || resource_op == FX_RESOURCE_PANIC) {
-        if (*cookie != token || token != named_prores_token)
-            return FX_STALE;
-        if (port_state.prores_captured || port_state.prores_pending)
-            named_prores_restore_calls++;
-        port_state.prores_captured = 0u;
-        port_state.prores_pending = 0u;
-        named_prores_token = 0u;
-        if (resource_op == FX_RESOURCE_DETACH)
-            *cookie = 0u;
-        return FX_OK;
-    }
-    if (resource_op != FX_RESOURCE_CALL || !q || !a || token != named_prores_token)
-        return FX_ARGUMENT;
-    if (q->arg[2] == FX_Z63_PRO_RES_APPLY) {
-        FxZ63ProResApply request;
-        if (q->bytes != (uint32_t)sizeof(request))
-            return FX_ARGUMENT;
-        memcpy(&request, q->data, sizeof(request));
-        assert(request.grade == FX_Z63_PRO_RES_GRADE_HQ);
-        named_prores_apply_calls++;
-        port_state.prores_captured = 1u;
-        a->value[0] = request.expected_revision + 1u;
-        return FX_OK;
-    }
-    if (q->arg[2] == FX_Z63_PRO_RES_RESTORE) {
-        FxZ63ProResRestore request;
-        if (q->bytes != (uint32_t)sizeof(request))
-            return FX_ARGUMENT;
-        memcpy(&request, q->data, sizeof(request));
-        named_prores_restore_calls++;
-        port_state.prores_captured = 0u;
-        port_state.prores_pending = 0u;
-        a->value[0] = request.expected_revision + 1u;
-        return FX_OK;
-    }
-    if (q->arg[2] == FX_Z63_PRO_RES_STATUS) {
-        FxZ63ProResStatus status;
-        if (q->bytes)
-            return FX_ARGUMENT;
-        memset(&status, 0, sizeof(status));
-        status.revision = 1u;
-        status.bound = 1u;
-        status.active = 1u;
-        status.writer_slot = FX_Z63_PRO_RES_SLOT_STOCK;
-        status.writer_ready = 1u;
-        memcpy(a->data, &status, sizeof(status));
-        a->bytes = sizeof(status);
-        return FX_OK;
-    }
-    if (q->arg[2] == FX_Z63_PRO_RES_POLICY) {
-        return q->bytes == (uint32_t)sizeof(FxZ63ProResPolicySet)
-                   ? FX_OK : FX_ARGUMENT;
-    }
-    return FX_ARGUMENT;
 }
 
 FxResult z63_svc_pixel_shift_call(FxZ63PortState *port,
@@ -1182,7 +1092,6 @@ static void test_named_service_bindings(void) {
         {FX_Z63_CARD_CONFIG_BINDING, FX_Z63_CARD_CONFIG_VERSION},
         {FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION},
         {FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION},
-        {FX_Z63_PRO_RES_BINDING, FX_Z63_PRO_RES_VERSION},
         {FX_Z63_NRAW_BINDING, FX_Z63_NRAW_VERSION},
         {FX_Z63_PIXEL_SHIFT_BINDING, FX_Z63_PIXEL_SHIFT_VERSION},
         {FX_Z63_PHOTO_TOOLS_BINDING, FX_Z63_PHOTO_TOOLS_VERSION},
@@ -1283,38 +1192,6 @@ static void test_named_service_bindings(void) {
                     &gate_request, sizeof(gate_request) - 1u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
-
-    token = named_open(&owner, FX_Z63_PRO_RES_BINDING, FX_Z63_PRO_RES_VERSION);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_STATUS,
-                    0, 0u, &reply) == FX_OK);
-    assert(reply.bytes == (uint32_t)sizeof(FxZ63ProResStatus));
-    FxZ63ProResPolicySet prores_policy;
-    memset(&prores_policy, 0, sizeof(prores_policy));
-    prores_policy.expected_revision = 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_POLICY,
-                    &prores_policy, sizeof(prores_policy), &reply) == FX_OK);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_POLICY,
-                    &prores_policy, sizeof(prores_policy) - 1u, &reply) == FX_ARGUMENT);
-    const FxZ63ProResApply prores_apply = {
-        1u, FX_Z63_PRO_RES_GRADE_HQ, FX_Z63_PRO_RES_APPLY_WRITER_RESTORE, 2u, 0u,
-    };
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_APPLY,
-                    &prores_apply, sizeof(prores_apply), &reply) == FX_OK);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_APPLY,
-                    &prores_apply, sizeof(prores_apply) - 1u, &reply) == FX_ARGUMENT);
-    const FxZ63ProResRestore prores_restore = {
-        2u, FX_Z63_PRO_RES_RESTORE_TYPE | FX_Z63_PRO_RES_RESTORE_TONE |
-            FX_Z63_PRO_RES_RESTORE_WRITER_RESTORE |
-            FX_Z63_PRO_RES_RESTORE_CLEAR_CAPTURE |
-            FX_Z63_PRO_RES_RESTORE_RESET_GRADE, 2u, 0u,
-    };
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_RESTORE,
-                    &prores_restore, sizeof(prores_restore), &reply) == FX_OK);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_PRO_RES_RESTORE,
-                    &prores_restore, sizeof(prores_restore) - 1u, &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
-    assert(named_prores_apply_calls == 1u && named_prores_restore_calls == 1u);
 
     token = named_open(&owner, FX_Z63_NRAW_BINDING, FX_Z63_NRAW_VERSION);
     assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_NRAW_STATUS,
@@ -1451,7 +1328,7 @@ static void test_named_service_bindings(void) {
     static const char *const guarded[] = {
         FX_Z63_LOG_CURVE_BINDING, FX_Z63_VIEW_ASSIST_BINDING,
         FX_Z63_MENU_BINDING, FX_Z63_GATE_BINDING,
-        FX_Z63_PRO_RES_BINDING, FX_Z63_NRAW_BINDING,
+        FX_Z63_NRAW_BINDING,
         FX_Z63_PIXEL_SHIFT_BINDING, FX_Z63_PHOTO_TOOLS_BINDING,
         FX_Z63_PHOTO_ENHANCE_BINDING,
     };

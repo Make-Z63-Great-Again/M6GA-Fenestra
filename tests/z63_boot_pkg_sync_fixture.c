@@ -307,7 +307,7 @@ static void run_tests(void) {
     assert(fx_z63_boot_pkg_should_include("blklvl", 1, only_font) == 0);
     assert(fx_z63_boot_pkg_should_include("opengate", 1, only_font) == 0);
     /* Retired: an old card may still carry the plugins and their saved bits. */
-    static const char *const retired[] = {"blklvl", "desq", "h265q", "nlog_nr", "opengate", "rawprec"};
+    static const char *const retired[] = {"blklvl", "desq", "h265q", "nlog_nr", "opengate", "prorctl", "rawprec"};
     for (uint32_t i = 0u; i < RETIRED; ++i)
         assert(fx_z63_boot_pkg_should_include(retired[i], 1, UINT64_MAX) == 0);
     assert(fx_z63_boot_pkg_should_include("videocol", 1, only_font) == 0);

@@ -4,7 +4,6 @@
 #include "fenestra_native_menu.h"
 #include "../fenestra_gate.h"
 #include "../port.h"
-#include "../prores.h"
 #include "../log_interlock.h"
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
@@ -55,7 +54,7 @@ static const uint16_t *declared_tone_badge(FxZ63PortState *owner, int32_t id) {
     if (!slot || slot->option_count < 2u || slot->value == 0u ||
         slot->value >= slot->option_count)
         return 0;
-    uint32_t key = id == 0x30fc ? FX_Z63_PRO_RES_TONE_KEY : FX_Z63_LOG_TONE_KEY_H265;
+    uint32_t key = id == 0x30fc ? FX_Z63_LOG_TONE_KEY_PRORES : FX_Z63_LOG_TONE_KEY_H265;
     uint32_t tone = 0u;
     if (fx_z63_video_native_get(key, &tone) != 1u || tone != 2u)
         return 0;

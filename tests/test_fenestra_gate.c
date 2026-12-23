@@ -403,13 +403,13 @@ static void test_catalog(void)
     static const char *const expected[14] = {
         "battery_guard", "cfgmenu", "compose", "false_color",
         "gyro_gcsv", "ai_model_switch", "nraw_tier",
-        "paired_hdr", "photo_presets", "prores_ctrl", "r3d_ne",
+        "paired_hdr", "photo_presets", "r3d_ne",
         "raw_quality", "video_color_lut", "af_subject_overlay"
     };
     size_t count = 0u;
     const z63_extension_desc_t *catalog = z63_feature_catalog(&count);
     assert(catalog != NULL && count == Z63_FEATURE_CATALOG_COUNT);
-    for (size_t i = 0u; i < 14u; ++i) {
+    for (size_t i = 0u; i < 13u; ++i) {
         int found = 0;
         for (size_t j = 0u; j < count; ++j) {
             if (strcmp(catalog[j].id, expected[i]) == 0) {
@@ -479,7 +479,7 @@ static void test_catalog(void)
     assert(pixel_shift);
     static const char *const visible_ids[] = {
         "cfgmenu", "compose", "false_color", "gyro_gcsv",
-        "ai_model_switch", "nraw_tier", "prores_ctrl",
+        "ai_model_switch", "nraw_tier",
         "r3d_ne", "raw_quality", "photo_presets",
         "video_color_lut", "zh_font", "wav_shutter",
         "item51.log_type",
@@ -499,7 +499,7 @@ static void test_catalog(void)
     }
     static const char *const hidden_ids[] = {
         "battery_guard", "paired_hdr", "nraw_opengate", "desqueeze",
-        "black_level", "h265_quality", "raw_precapture",
+        "black_level", "h265_quality", "raw_precapture", "prores_ctrl",
         "item51.nlog_nr"
     };
     for (size_t k = 0u; k < sizeof(hidden_ids) / sizeof(hidden_ids[0]); ++k) {
@@ -541,7 +541,7 @@ static void test_catalog(void)
     }
     assert(photo_tools_default_off);
     const uint64_t all_catalog = (UINT64_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
-    const uint64_t hidden_catalog = UINT64_C(0xc128121); /* bits 0, 5, 8, 15, 17, 20, 26, 27 */
+    const uint64_t hidden_catalog = UINT64_C(0xc128521); /* bits 0, 5, 8, 10, 15, 17, 20, 26, 27 */
     assert(catalog_mask(0) == (all_catalog & ~hidden_catalog));
     assert(catalog_mask(1) == hidden_catalog);
     /* A retired row keeps its place, so GATE.CFG bits after it do not move. */
@@ -557,7 +557,7 @@ static void test_catalog(void)
     assert(catalog[20].id_code == Z63_FEATURE_RETIRED_23);
     assert(catalog[31].id_code == Z63_FEATURE_SAFE_FORMAT);
     assert(catalog[32].id_code == Z63_FEATURE_DEHAZE);
-    assert(catalog_default_mask() == UINT64_C(0x000044c0));
+    assert(catalog_default_mask() == UINT64_C(0x000040c0));
     printf("PASS catalog: stable IDs, hidden shells and confirmed menu entries\n");
 }
 
@@ -579,11 +579,11 @@ static void test_first_boot_and_gate(void)
     const uint64_t visible_mask = catalog_mask(0) & default_mask;
     assert(adapter.gate.enabled_mask == default_mask);
     assert(adapter.gate.armed_mask == visible_mask);
-    assert(h.active_rows == 3 && h.visible_rows == 3);
+    assert(h.active_rows == 2 && h.visible_rows == 2);
     assert(!host_has_active_row(&h, "h265_quality"));
     assert(host_has_active_row(&h, "ai_model_switch"));
     assert(host_has_active_row(&h, "nraw_tier"));
-    assert(host_has_active_row(&h, "prores_ctrl"));
+    assert(!host_has_active_row(&h, "prores_ctrl"));
     assert(!host_has_active_row(&h, "desqueeze"));
     assert(!host_has_active_row(&h, "raw_quality"));
     assert(!host_has_active_row(&h, "false_color"));
@@ -670,7 +670,7 @@ static void test_first_boot_and_gate(void)
     assert(z63_fenestra_adapter_set_master(&adapter, 1) == 0);
     assert(adapter.gate.master_on == 1);
     assert(h.ptrs_slot != (uint64_t)(uintptr_t)h.stock_ptrs);
-    assert(h.active_rows == 3 && h.visible_rows == 3);
+    assert(h.active_rows == 2 && h.visible_rows == 2);
     assert(h.font_open_count == 2);
 
     int resets_before = h.reset_calls;
@@ -716,7 +716,7 @@ static void test_saved_off_and_missing_font(void)
     assert((adapter.gate.armed_mask &
             (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u))) == 0u);
     assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
-    assert(h.active_rows == 3 && h.visible_rows == 3);
+    assert(h.active_rows == 2 && h.visible_rows == 2);
     assert(host_has_active_row(&h, "ai_model_switch"));
     assert(!host_has_active_row(&h, "h265_quality"));
     assert(z63_fenestra_adapter_set_master(&adapter, 0) == 0);
@@ -772,16 +772,16 @@ static void test_feature_toggle_and_persistence(void)
     assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_FALSE_COLOR));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "false_color"));
     assert(h.saved_mask == all);
-    assert(h.active_rows == 3 && h.visible_rows == 3);
+    assert(h.active_rows == 2 && h.visible_rows == 2);
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_FALSE_COLOR, 1) == 0);
     assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_FALSE_COLOR));
     assert(z63_fenestra_adapter_feature_allowed(&adapter, "false_color"));
     assert(h.saved_mask == (all | sample));
-    assert(h.active_rows == 4 && h.visible_rows == 4);
+    assert(h.active_rows == 3 && h.visible_rows == 3);
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_FALSE_COLOR, 0) == 0);
     assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_FALSE_COLOR));
     assert(h.saved_mask == all);
-    assert(h.active_rows == 3 && h.visible_rows == 3);
+    assert(h.active_rows == 2 && h.visible_rows == 2);
 
     assert(z63_fenestra_adapter_set_master(&adapter, 0) == 0);
     assert(h.saved_mask == all);
@@ -802,12 +802,12 @@ static void test_feature_toggle_and_persistence(void)
     assert(z63_fenestra_adapter_set_master(&adapter, 1) == 0);
     assert(adapter.gate.master_on == 1);
     assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_FALSE_COLOR));
-    assert(h2.active_rows == 3 && h2.visible_rows == 3);
+    assert(h2.active_rows == 2 && h2.visible_rows == 2);
     assert(adapter.gate.armed_mask == (catalog_mask(0) & all));
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_FALSE_COLOR, 1) == 0);
     assert(z63_fenestra_adapter_feature_allowed(&adapter, "false_color"));
     assert(h2.saved_mask == (all | sample));
-    assert(h2.active_rows == 4 && h2.visible_rows == 4);
+    assert(h2.active_rows == 3 && h2.visible_rows == 3);
     printf("PASS features: independent switches arm/unregister/rollback and persist mask\n");
 }
 

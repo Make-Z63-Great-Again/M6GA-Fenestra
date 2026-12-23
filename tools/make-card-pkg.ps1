@@ -467,8 +467,7 @@ if ($externalCore) {
 
 $coreBootSha = (Get-FileHash -LiteralPath (Join-Path $coreDir 'FENESTRA\BOOT.BIN') -Algorithm SHA256).Hash.ToLowerInvariant()
 $stockEgSha = (Get-FileHash -LiteralPath $StockEg -Algorithm SHA256).Hash.ToLowerInvariant()
-$portEnvToken = 'PRORES=' + $env:FENESTRA_Z63_PRO_RES_WRITER +
-    ';BOOT_GUARD=' + $env:FENESTRA_Z63_BOOT_GUARD +
+$portEnvToken = 'BOOT_GUARD=' + $env:FENESTRA_Z63_BOOT_GUARD +
     ';ROUTE_B=' + $env:FENESTRA_Z63_ROUTE_B +
     ';ROUTE_SKIP=' + $env:FX_ROUTE_SKIP +
     ';ROUTE_KEEP=' + $env:FENESTRA_Z63_ROUTE_KEEP +

@@ -4,7 +4,6 @@
 #include "gyro_bridge.h"
 #include "item51.h"
 #include "port.h"
-#include "prores.h"
 #include "record_session.h"
 #include "fenestra_memory.h"
 
@@ -19,7 +18,6 @@
 #define FX_Z63_STOCK_HANDLE_SENTINEL UINT32_C(0x7fff0000)
 #define FX_Z63_EXFAT_MAX_HANDLE 29u
 #define FX_Z63_MEDIA_IO_INTERRUPTED UINT32_C(0x80000001)
-#define FX_Z63_REC_PRORES_FILE_TYPE 4u
 
 extern uint64_t fx_z63_thermal_stock_sample(uint64_t, uint64_t, uint64_t, uint64_t,
                                             uint64_t, uint64_t, uint64_t, uint64_t);
@@ -684,8 +682,6 @@ static void fill_status(FxZ63PortState *port, FxZ63MovieTraceStatus *out)
     out->file_type = rec_file_type();
     out->rec_size = rec_size();
     out->tier = atomic_load_explicit(&port->item51.nraw_tier, memory_order_acquire);
-    if (out->file_type == FX_Z63_REC_PRORES_FILE_TYPE)
-        out->tier = port->prores_grade & 3u;
     out->thermal_policy = fx_z63_item51_thermal_policy(port);
     for (uint32_t i = 0u; i < 4u; ++i)
         out->temp[i] = atomic_load_explicit(&g_temp[i], memory_order_relaxed);

@@ -33,5 +33,4 @@ jobs:
           tests.test_z63_wlm_matrix
           tests.test_z63_worker
           tests.test_z63_hidden_open
-          tests.test_z63_prores_ui_time
           -v

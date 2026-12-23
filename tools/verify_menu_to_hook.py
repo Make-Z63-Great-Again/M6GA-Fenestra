@@ -97,7 +97,7 @@ __attribute__((section(".offs"))) const uint32_t k_offs[16] = {
         clang, "--target=aarch64-none-elf",
         "-std=c11", "-Oz", "-ffreestanding", "-DFX_FREESTANDING=1",
         "-DFX_CARD_PORT_INPUTS=1", "-DFX_Z63_EMBEDDED=1",
-        "-DFX_PORT_HAS_PREIMAGE_CHECK=1", "-DFX_Z63_PRO_RES_WRITER=1",
+        "-DFX_PORT_HAS_PREIMAGE_CHECK=1",
         "-DFX_Z63_ROUTE_B_PRODUCTION=1",
         f"-I{repo_root}", f"-I{repo_root / 'include'}", f"-I{repo_root / 'core'}",
         f"-I{repo_root / 'src'}", f"-I{repo_root / 'src/platform/z63_c201'}",

@@ -1,11 +1,9 @@
 #include "video_controls.h"
 #include "port.h"
-#include "prores.h"
 #include "fenestra_memory.h"
 
 #define MONITOR_VOLUME_KEY UINT32_C(0x03000f33)
 #define MONITOR_VOLUME_BIT (1u << Z63_VIDEO_MONITOR_VOLUME)
-#define PRORES_BIT (1u << Z63_VIDEO_PRORES_422)
 #define NRAW_QUALITY_KEY UINT32_C(0x05000f55)
 #define NRAW_QUALITY_BIT (1u << Z63_VIDEO_NRAW_BITRATE)
 #define NRAW_QUALITY_MAX 1u
@@ -33,7 +31,6 @@ extern uint32_t fx_test_z63_monitor_active, fx_test_z63_monitor_applied;
 
 typedef struct {
     uint32_t volume, mon_readable, mon_writable;
-    uint32_t grade, pr_readable, pr_writable;
     uint32_t nraw, nw_readable, nw_writable;
     uint32_t readable, writable, observed;
 } VideoView;
@@ -83,44 +80,19 @@ static int can_set_nraw(FxZ63PortState *port)
 
 static int video_view(FxZ63PortState *port, uint32_t movie, VideoView *view)
 {
-    uint32_t volume = 0u, grade = 0u, pr_readable = 0u, pr_writable = 0u;
+    uint32_t volume = 0u;
     view->volume = 0u;
     view->mon_readable = read_monitor(&volume) ? MONITOR_VOLUME_BIT : 0u;
     view->mon_writable = movie == 0u && can_set_monitor() ? view->mon_readable : 0u;
     if (view->mon_readable) view->volume = volume;
-    /* A dead ProRes getter hides only the ProRes row; the headphone volume
-     * keeps its own readiness and stays writable on an idle camera. */
-    if (!fx_z63_prores_bridge_read(port, &grade, &pr_readable, &pr_writable, movie)) {
-        grade = 0u;
-        pr_readable = 0u;
-        pr_writable = 0u;
-    }
-    view->grade = grade;
-    view->pr_readable = pr_readable ? PRORES_BIT : 0u;
-    view->pr_writable = pr_writable ? PRORES_BIT : 0u;
     uint32_t nraw = 0u;
     view->nw_readable = read_nraw(&nraw) ? NRAW_QUALITY_BIT : 0u;
     view->nw_writable = can_set_nraw(port) ? view->nw_readable : 0u;
     view->nraw = view->nw_readable ? nraw : 0u;
-    view->readable = view->mon_readable | view->pr_readable | view->nw_readable;
-    view->writable = view->mon_writable | view->pr_writable | view->nw_writable;
+    view->readable = view->mon_readable | view->nw_readable;
+    view->writable = view->mon_writable | view->nw_writable;
     view->observed = view->readable | (view->writable << 1) | ((view->volume & 31u) << 8) |
-        ((movie ? 1u : 0u) << 16) | ((view->grade & 3u) << 20) |
-        ((port->prores_captured ? 1u : 0u) << 24) | ((view->nraw & 1u) << 26);
-    return 1;
-}
-
-/* CALL refuses a busy lock with FX_BUSY; DETACH/PANIC and the record release
- * hook must not drop their one restoration attempt, so they spin briefly. */
-static int video_spin_lock(FxZ63PortState *port)
-{
-    uint32_t spins = 0u;
-    while (atomic_exchange_explicit(&port->video_lock, 1u, memory_order_acquire)) {
-        if (++spins >= 200000u) return 0;
-#if defined(__aarch64__)
-        __asm__ volatile("yield");
-#endif
-    }
+        ((movie ? 1u : 0u) << 16) | ((view->nraw & 1u) << 26);
     return 1;
 }
 
@@ -139,7 +111,6 @@ static void make_status(FxZ63PortState *port, const VideoView *view, FxServiceRe
     Z63VideoStatus status = {.revision = port->video_revision,
                              .readable = view->readable, .writable = view->writable};
     if (view->mon_readable) status.value[Z63_VIDEO_MONITOR_VOLUME] = (uint8_t)view->volume;
-    if (view->pr_readable) status.value[Z63_VIDEO_PRORES_422] = (uint8_t)view->grade;
     if (view->nw_readable) status.value[Z63_VIDEO_NRAW_BITRATE] = (uint8_t)view->nraw;
     memcpy(reply->data, &status, sizeof(status));
     reply->bytes = sizeof(status);
@@ -198,9 +169,6 @@ static FxResult access_video(FxZ63PortState *port, FxPlatformOwner *owner, uint6
 {
     (void)token;
     if (!admitted(port, owner)) return FX_INTERRUPTED;
-    /* Complete any deferred restore (recording drain or a DETACH that could
-     * not take the lock) before publishing a new view. */
-    fx_z63_prores_service_locked(port);
     const uint32_t movie = MOVIE_STATE;
     VideoView view;
     if (!video_view(port, movie, &view)) return FX_STATE;
@@ -223,8 +191,6 @@ static FxResult access_video(FxZ63PortState *port, FxPlatformOwner *owner, uint6
             (void)bump_revision(port, view.observed);
         return result;
     }
-    /* camera.video.controls keeps the legacy ProRes status row read-only.
-     * Grade changes belong to the owned z63.prores/v2 plugin service. */
     return FX_CAPABILITY;
 }
 
@@ -233,15 +199,8 @@ FxResult fx_z63_video_resource(uint32_t op, FxPlatformOwner *owner, uint64_t tok
 {
     (void)cookie;
     FxZ63PortState *port = fx_z63_port_state();
-    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-        if (!port) return FX_OK;
-        if (video_spin_lock(port)) {
-            fx_z63_prores_service_locked(port);
-            atomic_store_explicit(&port->video_lock, 0u, memory_order_release);
-        }
+    if (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
         return FX_OK;
-    }
-    if (op == FX_RESOURCE_ATTACH) return FX_OK;
     if (op != FX_RESOURCE_CALL || !request || !reply || request->arg[3]) return FX_ARGUMENT;
     if (!owner || !(owner->capabilities & FX_SDK_BINDING)) return FX_CAPABILITY;
     Z63VideoSet set;
@@ -250,13 +209,11 @@ FxResult fx_z63_video_resource(uint32_t op, FxPlatformOwner *owner, uint64_t tok
         if (request->bytes != sizeof(set)) return FX_ARGUMENT;
         memcpy(&set, request->data, sizeof(set));
         if (set.control >= Z63_VIDEO_CONTROL_COUNT) return FX_ARGUMENT;
-        if (set.control != Z63_VIDEO_MONITOR_VOLUME && set.control != Z63_VIDEO_PRORES_422 &&
-            set.control != Z63_VIDEO_NRAW_BITRATE)
+        if (set.control != Z63_VIDEO_MONITOR_VOLUME && set.control != Z63_VIDEO_NRAW_BITRATE)
             return FX_CAPABILITY;
         if (!set.expected_revision) return FX_ARGUMENT;
         if (set.control == Z63_VIDEO_MONITOR_VOLUME && set.value > Z63_VIDEO_MONITOR_MAX)
             return FX_ARGUMENT;
-        if (set.control == Z63_VIDEO_PRORES_422 && set.value >= 4u) return FX_ARGUMENT;
         if (set.control == Z63_VIDEO_NRAW_BITRATE && set.value > NRAW_QUALITY_MAX)
             return FX_ARGUMENT;
         change = &set;

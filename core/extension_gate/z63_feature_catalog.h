@@ -21,7 +21,7 @@ enum z63_feature_code {
     Z63_FEATURE_NRAW_TIER,
     Z63_FEATURE_PAIRED_HDR,
     Z63_FEATURE_PHOTO_PRESETS,
-    Z63_FEATURE_PRO_RES_CTRL,
+    Z63_FEATURE_RETIRED_11 = 11, /* was prores_ctrl; do not reuse */
     Z63_FEATURE_R3D_NE,
     Z63_FEATURE_RAW_QUALITY,
     Z63_FEATURE_VIDEO_COLOR_LUT,
@@ -57,6 +57,7 @@ static inline int z63_feature_is_retired(uint32_t code)
     case Z63_FEATURE_RETIRED_6:
     case Z63_FEATURE_RETIRED_16:
     case Z63_FEATURE_RETIRED_18:
+    case Z63_FEATURE_RETIRED_11:
     case Z63_FEATURE_RETIRED_30:
         return 1;
     default:

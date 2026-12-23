@@ -31,7 +31,6 @@ FEATURES = (
     ('AI models', r'z63_c6|z63_ai'),
     ('dehaze', r'dehaze'),
     ('Fn3 key', r'fn3'),
-    ('ProRes', r'prores'),
     ('R3D NE', r'r3d'),
     ('N-RAW tiers', r'nraw'),
     ('view assist and LUT', r'view_assist|lut3d'),

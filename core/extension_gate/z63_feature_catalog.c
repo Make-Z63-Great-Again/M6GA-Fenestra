@@ -80,13 +80,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_MENU_AREA_PHOTO, 0u, 20, 0x490au, 0x4a0au, 0x4b0au,
         Z63_CATEGORY_PHOTO
     },
-    {
-        Z63_FEATURE_PRO_RES_CTRL, "prores_ctrl", "camera.video.controls",
-        "video.record.quality.prores", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW,
-        Z63_MENU_AREA_VIDEO, 0u, 30, 0x490bu, 0x4a0bu, 0x4b0bu,
-        Z63_CATEGORY_VIDEO
-    },
+    RETIRED_ROW(Z63_FEATURE_RETIRED_11, "prores_ctrl", Z63_CATEGORY_VIDEO),
     {
         Z63_FEATURE_R3D_NE, "r3d_ne", "camera.video.r3d_ne",
         "video.record.quality.r3d_ne", Z63_EXT_KIND_PROVIDER,

@@ -325,23 +325,6 @@ RECORD_FLAGS = (
     '--defsym=fx_z63_record_stock_release=0x41046ba0',
 )
 
-PRO_RES_SITES = (
-    (0x40d22b7c, 0x40d220d4, 'fx_z63_prores_type_gate'),
-    (0x40cefd38, 0x40ce5c60, 'fx_z63_prores_template_gate'),
-)
-PRO_RES_FLAGS = (
-    '--defsym=fx_z63_prores_stock_type=0x40d220d4',
-    '--defsym=fx_z63_prores_stock_template=0x40ce5c60',
-    '--defsym=fx_z63_prores_stock_fourcc=0x40ce5e04',
-    '--defsym=fx_z63_prores_stock_nctg=0x40707038',
-)
-PRORES_ROW_ROUTES = (
-    (0x40d223f0, 0xf9000a68, 0, 'fx_z63_prores_row_store_gate'),
-)
-PRORES_ROW_FLAGS = (
-    '--defsym=fx_z63_prores_row_epilog=0x40d223f4',
-)
-
 # Route B (2.39:1 / 65:24 still crop). The code ships in every package so the
 # default-off `photo_tools` catalog feature has something to arm; setting
 # FENESTRA_Z63_ROUTE_B=0 compiles it out. Only the four verified private
@@ -365,7 +348,7 @@ ROUTE_B_FLAGS = (
 
 # R3D NE is applied/restored at runtime (extension gate), never as a route-table
 # entry.  These 26 sites and the 0x400-byte W2 cave must stay disjoint from
-# every link-time route (record, N-RAW, H.265, ProRes, PTP).
+# every link-time route (record, N-RAW, PTP).
 R3D_NE_SITES = (
     0x40519a20, 0x40519a28, 0x40519a30, 0x40519a38, 0x40519a44,
     0x403b3d0c, 0x406ddc14, 0x406ddc38, 0x40e99364, 0x40761cd0,
@@ -789,25 +772,6 @@ def bl_word_target(word, site):
     return (site + (immediate << 2)) & 0xffffffffffffffff
 
 
-def prores_routes(original):
-    routes = []
-    for site, target, gate in PRO_RES_SITES:
-        word = int.from_bytes(original[site-BASE:site-BASE+4], 'little')
-        if word >> 26 != 0x25 or bl_word_target(word, site) != target:
-            raise ValueError(f'Z6III C2.01 ProRes writer preimage differs at {site:#x}')
-        routes.append((site, word, 1, gate, False))
-    return routes
-
-
-def prores_row_routes(original):
-    routes = []
-    for site, before, link, gate in PRORES_ROW_ROUTES:
-        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
-            raise ValueError(f'Z6III C2.01 ProRes row preimage differs at {site:#x}')
-        routes.append((site, before, link, gate, False))
-    return routes
-
-
 def routeb_enabled():
     return os.environ.get('FENESTRA_Z63_ROUTE_B', '1') != '0'
 
@@ -822,10 +786,7 @@ def routeb_routes(original):
     return routes
 
 
-def build(firmware, core_dir, destination, *, prores_writer=None,
-          dev_diag=None, overwrite=False, timeout=180):
-    if prores_writer is None:
-        prores_writer = os.environ.get('FENESTRA_Z63_PRO_RES_WRITER') != '0'
+def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, timeout=180):
     if dev_diag is None:
         dev_diag = os.environ.get('FENESTRA_Z63_DEV_DIAG') == '1'
     dev_diag = bool(dev_diag)
@@ -927,11 +888,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
     if 'af_overlay' not in owner_names:
         routes.extend(af_overlay_routes())
         flags.extend(AF_OVERLAY_FLAGS)
-    if prores_writer:
-        routes.extend(prores_routes(original))
-        flags.extend(PRO_RES_FLAGS)
-        routes.extend(prores_row_routes(original))
-        flags.extend(PRORES_ROW_FLAGS)
     if routeb_enabled():
         routes.extend(routeb_routes(original))
         flags.extend(ROUTE_B_FLAGS)
@@ -1088,10 +1044,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
         'src/platform/z63_c201/preimage.c',
         'src/platform/z63_c201/dehaze_preimage.c',
         'src/platform/z63_c201/sdk_services/z63_dehaze.c',
-        'src/platform/z63_c201/prores_hook.c',
-        'src/platform/z63_c201/prores_writer_routes.c',
-        'src/platform/z63_c201/prores_writer_routes.S',
-        'src/platform/z63_c201/prores_row_routes.S',
         'src/platform/z63_c201/burst_c40.c',
         'src/platform/z63_c201/burst_c40_port.c',
         'src/platform/z63_c201/r3d_ne.c',
@@ -1133,7 +1085,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
                    if os.environ.get('FENESTRA_Z63_ROUTE_KEEP') is not None else ())),
                  *(('FX_Z63_PORT_DISPATCH_PASSTHROUGH=1',)
                    if os.environ.get('FENESTRA_Z63_DISPATCH_PASSTHROUGH') == '1' else ()),
-                 *(('FX_Z63_PRO_RES_WRITER=1',) if prores_writer else ()),
                  *(('FX_Z63_ROUTE_B_PRODUCTION=1',) if routeb_enabled() else ()),
                  *(('FX_Z63_BOOT_GUARD=1',)
                    if os.environ.get('FENESTRA_Z63_BOOT_GUARD') == '1' else ())),

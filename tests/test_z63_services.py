@@ -38,7 +38,7 @@ class Z63ServiceTests(unittest.TestCase):
             "src/platform/z63_c201/gyro_bridge.c",
             "src/platform/z63_c201/item51.c",
             "tests/z63_record_session_fixture.c",
-        ], ["-DFX_Z63_RECORD_HOST=1"])
+        ], [])
 
     def test_nraw_budget_and_tier_fixture(self):
         self.build_and_run("z63-nraw-", [
@@ -60,15 +60,12 @@ class Z63ServiceTests(unittest.TestCase):
         header = (
             (ROOT / "include/fenestra_z63_sdk.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_nraw_service.h").read_text(encoding="utf-8")
-            + (ROOT / "include/fenestra_prores_service.h").read_text(encoding="utf-8")
-            + (ROOT / "include/fenestra_record_service.h").read_text(encoding="utf-8")
         )
         self.assertNotIn("uintptr_t", header)
         self.assertNotIn("uint64_t address", header)
         for name in (
             "z63.log_curve", "z63.view_assist", "z63.menu",
-            "z63.gate", "z63.prores", "camera.video.codec_nraw",
-            "camera.video.record_session",
+            "z63.gate", "camera.video.codec_nraw",
             "camera.video.color", "camera.video.tone",
             "camera.video.photo_log", "camera.video.log_display",
             "camera.card.config",

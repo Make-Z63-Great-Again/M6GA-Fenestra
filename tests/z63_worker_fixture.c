@@ -26,7 +26,6 @@ static FxServiceModule *api_slot;
 static FxZ63ModuleWorker *stop_on_action;
 
 FxZ63PortState *fx_z63_port_state(void) { return 0; }
-void fx_z63_prores_service(FxZ63PortState *state) { (void)state; }
 
 int fx_z63_port_admits_modules(void) { return admitted; }
 int fx_z63_port_can_start_workers(void) { return admitted; }

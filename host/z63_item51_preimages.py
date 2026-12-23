@@ -145,13 +145,6 @@ WINDOWS = (
     ("photo.nef45_leaf", 0x4071D868, 0x100, "a3708501968092656e83e769f10122591001717a0eb099955b3a57685cdde4a3"),
     ("photo.nef0b_leaf", 0x4071B0C0, 0x100, "d0829588f2028fa1d1afa914abf03e2f9b0ced24dd51730210ed7d70da380cda"),
     ("photo.nef_xmp_leaf", 0x40718C3C, 0xC0, "e9f0c940605bbdeb8b1fab38b83df8cab6c43001aa109403c094be5b8881a85f"),
-    ("prores.type", 0x40D22B40, 0x60, "5bfa3d32d824a4fff72ae559b5a8669f7fe2bddfd1405afe64f2ffe0faa55a7b"),
-    ("prores.template", 0x40CEFD1C, 0x40, "55669e8d23b763fdc41e3316dbaa2d0a8b10c50fd47a3ccf0de5233ba0262b60"),
-    ("prores.fourcc", 0x40CEB2C0, 0x38, "294d0a2fea141ce9b4c2a566f9d49c07e5be67ba4228d8ef26d2035717cd5913"),
-    ("prores.nctg", 0x40707038, 0x80, "d10be1f0c78c4600041ef4a0dd57ba3d30a121a8c8feee19d15a799c70b19e0c"),
-    ("prores.nctg_ptr", 0xA02993530, 0x8, "e52651d4d70f241476fe5876dfd59de34087e00edf2c314ffd9006cd0e8539a9"),
-    ("prores.row_copy", 0x40D223B4, 0x48, "164837939186dafe24e378759bd14bdfb927929cb5732a9a8702cd9c4ccd6455"),
-    ("prores.rate_table", 0x42B72828, 0x120, "c8d7af68d0eeb3196ecf3a453850442d0522940078923ebd8361189b24a11c61"),
     ('movie.card_guard', 0x402e4000, 0x40, '21fcfb73de59dc22b2e85d9b6d4ad4e5ff1330e98db48382ff35f7de778c2a9e'),
     ('movie.suspend_xlate', 0x402e4bc0, 0x30, '59bfe4f3392a1063a1389e4199af2301e6fa94a063d7714f3cf829d27f6c1494'),
     ('movie.flush', 0x402e6318, 0x48, '80940b684e2ed36f966ede401409685649fc11a4583dea831ec55cb20307d723'),
@@ -226,8 +219,6 @@ SITES = (
     ("photo.nef45", 0x4071D868, 0xD10103FF, None, False),
     ("photo.nef0b", 0x4071B0C0, 0xD10103FF, None, False),
     ("photo.nefxmp", 0x40718C3C, 0xF81D0FFE, None, False),
-    ("prores.type", 0x40D22B7C, 0x97FFFD56, 0x40D220D4, True),
-    ("prores.template", 0x40CEFD38, 0x97FFD7CA, 0x40CE5C60, True),
     ('movie.exfat_open', 0x40905b48, 0x2a1f03e3, None, False),
     ('movie.exfat_create', 0x40905de0, 0x52800023, None, False),
     ('movie.close', 0x402e6240, 0xf81e0ffe, None, False),
@@ -402,8 +393,6 @@ def validate(original):
         raise ValueError("photo area handler table differs")
     if struct.unpack_from("<Q", original, offset(0x43EAC2E8))[0] != 0x43F0B660:
         raise ValueError("photo SDR handler table differs")
-    if struct.unpack_from("<Q", original, offset(0xA02993530))[0] != 0x40707038:
-        raise ValueError("ProRes NCTG stock pointer differs")
     return rows
 
 

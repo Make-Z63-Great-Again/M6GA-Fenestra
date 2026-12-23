@@ -17,7 +17,6 @@ EXPECTED_CARD_PLUGINS = {
     "gyroside": ("gyro_sidecar", "cat_system"),
     "nrawtier": ("nraw_tier", "native_video_nraw"),
     "photenh":  ("photo_enhance", "cat_photo"),
-    "prorctl":  ("prores_ctrl", "native_video_file"),
     "pxshift":  ("pixel_shift", "cat_photo"),
     "r3d_ne":   ("r3d_ne", "native_video_file"),
     "videocol": ("video_color_lut", "native_video_tone"),
@@ -295,7 +294,7 @@ class MenuCacheLifecycleTests(unittest.TestCase):
         if not PLUGINS_ROOT or not PLUGINS_ROOT.is_dir():
             self.skipTest("M6GA_PLUGINS_DIR not set")
         for name in ("ai_model_switch", "nraw_tier",
-                     "prores_ctrl", "r3d_ne", "video_color_lut"):
+                     "r3d_ne", "video_color_lut"):
             doc = json.loads((PLUGINS_ROOT / name / "plugin.json").read_text(encoding="utf-8-sig"))
             self.assertIs(doc.get("always_keep"), True, name)
 

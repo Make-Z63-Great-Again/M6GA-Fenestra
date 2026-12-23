@@ -362,7 +362,7 @@ static int module_allowed(const char *name) {
     static const char *const allowed[] = {
         "ai_model_switch", "battery_guard", "cfgmenu", "compose", "debug_bridge",
         "false_color", "gyro_gcsv", "nraw_tier",
-        "photo_presets", "prores_ctrl", "r3d_ne", "raw_quality", "video_color_lut",
+        "photo_presets", "r3d_ne", "raw_quality", "video_color_lut",
     };
     if (!name || !*name) return 0;
     for (uint32_t i = 0u; i < sizeof(allowed) / sizeof(allowed[0]); ++i) {
@@ -1497,32 +1497,6 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos, va_native);
     pos = diag_append_str(buf, cap, pos, "\nva_native_ok=");
     pos = diag_append_u32(buf, cap, pos, va_native_ok);
-    {
-        FX_WEAK_DECL(void, fx_z63_prores_menu_stats, (uint32_t out[2]));
-        uint32_t picks[2] = {0};
-        if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_menu_stats)) fx_z63_prores_menu_stats(picks);
-        pos = diag_append_str(buf, cap, pos, "\npr=");
-        pos = diag_append_u32(buf, cap, pos, state->prores_grade);
-        pos = diag_append_str(buf, cap, pos, ":");
-        pos = diag_append_u32(buf, cap, pos, state->prores_captured);
-        pos = diag_append_str(buf, cap, pos, ":");
-        pos = diag_append_u32(buf, cap, pos, state->prores_saved_type);
-        pos = diag_append_str(buf, cap, pos, ":");
-        pos = diag_append_u32(buf, cap, pos, state->prores_saved_tone);
-        pos = diag_append_str(buf, cap, pos, ":");
-        pos = diag_append_u32(buf, cap, pos, state->prores_pending);
-        pos = diag_append_str(buf, cap, pos, ":");
-        pos = diag_append_u32(buf, cap, pos, state->prores_writer_active);
-        pos = diag_append_u32(buf, cap, pos, state->prores_writer_ready);
-        pos = diag_append_str(buf, cap, pos, ":");
-        pos = diag_append_u32(buf, cap, pos,
-                              atomic_load_explicit(&state->prores_hook.last_result,
-                                                   memory_order_acquire));
-        pos = diag_append_str(buf, cap, pos, ":");
-        pos = diag_append_u32(buf, cap, pos, picks[0]);
-        pos = diag_append_str(buf, cap, pos, ":");
-        pos = diag_append_u32(buf, cap, pos, picks[1]);
-    }
     {
         FX_WEAK_DECL(uint32_t, fx_z63_worker_heap_reserved, (void));
         FX_WEAK_DECL(uint32_t, fx_z63_boot_pkg_status, (void));

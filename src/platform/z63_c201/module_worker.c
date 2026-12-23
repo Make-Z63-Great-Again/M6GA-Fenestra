@@ -36,8 +36,6 @@ FX_WEAK_DEF(void, fx_z63_wt_note_enter, (uint32_t t_load_done_ms, uint32_t t_ent
 #endif
 #endif
 
-/* Present only in the ProRes-enabled Port build. */
-FX_WEAK_DECL(void, fx_z63_prores_service, (FxZ63PortState *));
 
 struct FxZ63ModuleWorker {
     _Atomic uint32_t phase,stop,entered,ui_puts,resume_uncertain,runtime_enabled;
@@ -456,9 +454,6 @@ static void run(void *context) {
     FxServiceModule *api=w->buffers.api;
     FxServiceExchange *exchange=w->buffers.exchange;
     while(running(w)) {
-        /* Deferred ProRes restores are handed off here when no service request
-         * arrives after a lock timeout or a stop drain. */
-        if (FX_WEAK_HOOK_PRESENT(fx_z63_prores_service)) fx_z63_prores_service(fx_z63_port_state());
         fx_service_fault_poll(&w->service);
         fx_native_scene_poll(&w->platform);
         r=owner_fault(w);if(r!=FX_OK)break;

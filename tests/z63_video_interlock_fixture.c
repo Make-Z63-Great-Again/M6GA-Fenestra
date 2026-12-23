@@ -105,20 +105,12 @@ static const z63_extension_desc_t *find_desc(const char *id) {
 }
 
 static void test_catalog_and_default_off_gate(void) {
-    const z63_extension_desc_t *prores = find_desc("prores_ctrl");
     const z63_extension_desc_t *log_type = find_desc("item51.log_type");
     const z63_extension_desc_t *view_assist = find_desc("item51.view_assist");
     const z63_extension_desc_t *custom_lut = find_desc("item51.custom_lut");
     const z63_extension_desc_t *r3d = find_desc("r3d_ne");
     const z63_extension_desc_t *color = find_desc("video_color_lut");
-    assert(prores && log_type && view_assist && custom_lut && r3d && color);
-
-    assert(prores->id_code == Z63_FEATURE_PRO_RES_CTRL);
-    assert(prores->kind == Z63_EXT_KIND_PROVIDER && prores->category == Z63_CATEGORY_VIDEO);
-    assert((prores->flags & Z63_EXT_FLAG_UI_ROW) != 0u);
-    assert((prores->flags & Z63_EXT_FLAG_HIDDEN) == 0u);
-    assert(strcmp(prores->provider, "camera.video.controls") == 0);
-    assert(strcmp(prores->native_location, "video.record.quality.prores") == 0);
+    assert(log_type && view_assist && custom_lut && r3d && color);
 
     assert(log_type->id_code == Z63_FEATURE_LOG_TYPE);
     assert(log_type->kind == Z63_EXT_KIND_PROVIDER && log_type->category == Z63_CATEGORY_VIDEO);
@@ -164,15 +156,14 @@ static void test_catalog_and_default_off_gate(void) {
     for (size_t i = 0u; i < count; ++i)
         assert(z63_extension_gate_register(&gate, &catalog[i]) == (int)i);
     assert(z63_extension_gate_boot(&gate) == Z63_GATE_OK);
-    assert(gate.master_on == 1 && mock.visible_rows == 3 && mock.register_calls == 3);
+    assert(gate.master_on == 1 && mock.visible_rows == 2 && mock.register_calls == 2);
     assert(z63_extension_gate_feature_allowed(&gate, "h265_quality") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "desqueeze") == 0);
 
-    assert(z63_extension_gate_feature_allowed(&gate, "prores_ctrl") == 1);
+    assert(z63_extension_gate_feature_allowed(&gate, "prores_ctrl") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "item51.log_type") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "r3d_ne") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "video_color_lut") == 0);
-    assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_PRO_RES_CTRL) == 1);
     assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_LOG_TYPE) == 0);
     assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_R3D_NE) == 0);
     assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_VIDEO_COLOR_LUT) == 0);
@@ -199,14 +190,6 @@ static void test_catalog_and_default_off_gate(void) {
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_R3D_NE, 0) == Z63_GATE_OK);
     assert(gate.last_result == 0);
 
-    int rollbacks = mock.rollback_calls;
-    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);
-    assert(mock.rollback_calls > rollbacks);
-    assert(z63_extension_gate_feature_allowed(&gate, "prores_ctrl") == 0);
-    assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_PRO_RES_CTRL) == 0);
-    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
-    assert(z63_extension_gate_feature_allowed(&gate, "prores_ctrl") == 1);
-
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_LOG_TYPE, 0) == Z63_GATE_OK);
     assert(z63_extension_gate_feature_allowed(&gate, "item51.log_type") == 0);
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
@@ -217,7 +200,7 @@ static void test_catalog_and_default_off_gate(void) {
     assert(z63_extension_gate_feature_allowed(&gate, "item51.log_type") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "desqueeze") == 0);
     assert(z63_extension_gate_set_master(&gate, 1) == Z63_GATE_OK);
-    assert(z63_extension_gate_feature_allowed(&gate, "prores_ctrl") == 1);
+    assert(z63_extension_gate_feature_allowed(&gate, "prores_ctrl") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "item51.log_type") == 1);
     assert(z63_extension_gate_feature_allowed(&gate, "r3d_ne") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "video_color_lut") == 0);

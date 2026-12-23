@@ -279,8 +279,7 @@ static int ready_binding(const char *name) {{
     static const char *const ready[] = {{
         "camera.ai.model", "card.files", "camera.video.quality",
         "camera.video.codec_nraw", "camera.sensor.window",
-        "camera.video.controls", "camera.video.codec_prores",
-        "camera.video.record_session",
+        "camera.video.controls",
         /* z63.debug.bridge is default-off in the catalog. */
     }};
     for (size_t i = 0u; i < sizeof(ready) / sizeof(ready[0]); ++i) {{

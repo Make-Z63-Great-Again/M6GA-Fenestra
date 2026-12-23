@@ -6,7 +6,6 @@
 #include "fenestra_native_menu.h"
 #include "fenestra_native_font.h"
 #include "fenestra_hooks.h"
-#include "prores.h"
 #include "debug_bridge.h"
 #include "fenestra_debug_control.h"
 #include "ptp.h"
@@ -136,7 +135,6 @@ static _Atomic uintptr_t g_attr_root;
 static z63_assets_backend_t g_backend;
 
 static uint32_t g_log_words[4];
-static uint32_t g_prores_restore_calls;
 static uint32_t g_video_settings[2];
 static uint32_t g_tone_prores, g_tone_h265;
 uint8_t fx_test_z63_va_index;
@@ -327,7 +325,7 @@ uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *out) {
         return 1u;
     }
     if (key == FX_Z63_VIEW_ASSIST_KEY) { *out = g_video_settings[1]; return 1u; }
-    if (key == FX_Z63_PRO_RES_TONE_KEY) { *out = g_tone_prores; return 1u; }
+    if (key == FX_Z63_LOG_TONE_KEY_PRORES) { *out = g_tone_prores; return 1u; }
     if (key == FX_Z63_TONE_KEY_TONE_H265) { *out = g_tone_h265; return 1u; }
     return 0u;
 }
@@ -600,54 +598,8 @@ Z63_GATE_REGISTER_FEATURE(nraw_tier_stub, {
     .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
     .control = fixture_nraw_gate_ctrl,
 });
-void fx_z63_prores_master_off(FxZ63PortState *p) {
-    ++g_prores_restore_calls;
-    if (p) {
-        p->prores_captured = 0u;
-        p->prores_pending = 0u;
-        p->prores_grade = FX_Z63_PRO_RES_HQ;
-        atomic_store_explicit(&p->prores_deferred, 0u, memory_order_release);
-    }
-}
-static int fixture_prores_gate_ctrl(FxZ63PortState *p, uint32_t op) {
-    (void)op;
-    fx_z63_prores_master_off(p);
-    return 0;
-}
-Z63_GATE_REGISTER_FEATURE(prores_ctrl_stub, {
-    .id_code = Z63_FEATURE_PRO_RES_CTRL,
-    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
-    .control = fixture_prores_gate_ctrl,
-});
-int fx_z63_prores_bridge_read(FxZ63PortState *p, uint32_t *v, uint32_t *r, uint32_t *w,
-                              uint32_t movie) {
-    (void)p;
-    (void)movie;
-    if (v) *v = 0u;
-    if (r) *r = 1u;
-    if (w) *w = 0u;
-    return 1;
-}
-FxResult fx_z63_prores_resource(uint32_t op, FxPlatformOwner *owner,
-                                uint64_t token, uint64_t *cookie,
-                                const FxServiceRequest *q, FxServiceReply *a) {
-    (void)owner; (void)q; (void)a;
-    if (!cookie) return FX_ARGUMENT;
-    if (op == FX_RESOURCE_ATTACH) {
-        if (*cookie) return FX_BUSY;
-        *cookie = token;
-        return FX_OK;
-    }
-    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-        if (*cookie != token) return FX_STALE;
-        if (op == FX_RESOURCE_DETACH) *cookie = 0u;
-        return FX_OK;
-    }
-    return op == FX_RESOURCE_CALL ? FX_CAPABILITY : FX_ARGUMENT;
-}
 FxResult fx_z63_video_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 FxResult fx_z63_photo_color(uint32_t o, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)q; (void)a; return FX_OK; }
-FxResult fx_z63_record_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 FxResult fx_z63_nraw_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 uint32_t fx_z63_raw_setting_get(uint32_t k) { (void)k; return 0u; }
 int fx_test_z63_photo_preimage_ok = 1;
@@ -2149,13 +2101,6 @@ int main(void) {
             g_aborted = saved_aborted;
         }
 
-        uint32_t restores = g_prores_restore_calls;
-        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);
-        assert(fx_z63_fenestra_feature_allowed(&state1, "prores_ctrl") == 0);
-        assert(g_prores_restore_calls > restores);
-        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
-        assert(fx_z63_fenestra_feature_allowed(&state1, "prores_ctrl") == 1);
-
         uint32_t item_value = 0u;
         assert(fx_z63_item51_log_type(&state1, &item_value) == 1 &&
                item_value == FX_Z63_LOG_LOG3G10);
@@ -2167,27 +2112,15 @@ int main(void) {
         assert(fx_z63_item51_log_type(&state1, &item_value) == 0);
 
         const FxNamedBinding *color = find_binding(platform, "camera.video.color");
-        const FxNamedBinding *prores = find_binding(platform, "camera.video.codec_prores");
-        const FxNamedBinding *session = find_binding(platform, "camera.video.record_session");
         FxPlatformOwner owner = {0};
         uint64_t cookie = 0u;
-        assert(color && prores && session);
+        assert(color);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      r3d, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
         /* The color plugin may attach while gated off to publish stock UI;
          * mutating calls stay gated until video_color_lut is enabled. */
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      color, &owner, 1u, &cookie, 0, 0) == FX_OK);
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     prores, &owner, 1u, &cookie, 0, 0) == FX_OK);
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     session, &owner, 1u, &cookie, 0, 0) == FX_OK);
-        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     prores, &owner, 2u, &cookie, 0, 0) == FX_CAPABILITY);
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     session, &owner, 2u, &cookie, 0, 0) == FX_CAPABILITY);
-        assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
     }
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_FALSE_COLOR, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_feature_allowed(&state1, "false_color") == 0);
@@ -2218,7 +2151,6 @@ int main(void) {
     /* Disabling all video features removes those rows and restores stock video page. */
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_FALSE_COLOR, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_TIER, 0) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 0) == Z63_GATE_OK);
     assert(z63_menu2_unregister(&state1, vcl_tone_handle) == FX_OK);
@@ -2239,7 +2171,6 @@ int main(void) {
 
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_FALSE_COLOR, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_TIER, 1) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_3D_LUT, 1) == Z63_GATE_OK);
     /* Gate bits alone never alter the stock Video page; a plugin declaration does. */
@@ -2587,7 +2518,6 @@ int main(void) {
     assert(setup_desc->count == 51u); /* Extension rows hidden/removed */
     assert(atomic_load(&state1.nraw.bound) == 0u);
     assert(atomic_load(&state1.record.bound) == 0u);
-    assert(g_prores_restore_calls >= 1u);
     assert(fx_z63_fenestra_feature_allowed(&state1, "nraw_tier") == 0);
     assert(fx_z63_fenestra_feature_allowed(&state1, "zh_font") == 0);
     assert(fx_z63_assets_resource(FX_RESOURCE_CALL, &asset_req, &asset_rep) == FX_CAPABILITY);
@@ -2636,7 +2566,6 @@ int main(void) {
     assert(state2.font_active == 1u);
     assert(setup_desc->count == 51u);
     atomic_store(&state2.nraw.tier, FX_Z63_NRAW_HIGH);
-    state2.prores_grade = 3u;
     state2.record.cfg_lo = 0x1234u;
     assert(row_select_cb(fen_menu, 7u)(0) == 1u);
     assert(state2.fenestra_master_on == 0u);
@@ -2644,7 +2573,6 @@ int main(void) {
     assert(state2.font_active == 0u);
     assert(setup_desc->count == 51u);
     assert(atomic_load(&state2.nraw.tier) == (uint32_t)FX_Z63_NRAW_NONE);
-    assert(state2.prores_grade == 0u);
     assert(state2.record.cfg_lo == 0u);
 
     /* 5. Direct Video page open before visiting Setup still installs menu & resolves row texts. */

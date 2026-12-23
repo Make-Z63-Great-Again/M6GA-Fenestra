@@ -277,9 +277,6 @@ static uint32_t video_parent(void) {
     return d && i < d->count ? ((const FxNativeRow *)d->rows)[i].word[6] : 0u;
 }
 
-/* ProRes grades are offered on the stock file-type page only while a plugin
- * declared rows for that page, its feature is allowed and the writer
- * preimage matches. Otherwise the camera serves its own page untouched. */
 /* Generic slot lookup for stock page 0x116 (Video file type):
  * - A CHOICE row with >= 2 options populates the multi-row variant block.
  * - Any other row (TOGGLE/ACTION/STATUS or single-option CHOICE) populates
@@ -514,13 +511,13 @@ static uint64_t video_tone_entry(FxNativePage *p) {
     int logs = video_logs(s->owner);
     for (unsigned i = 0; i < 13; i++)
         fx_z63_stock_row_state((uintptr_t)p, i, !video_visible(parent, i, logs));
-    uint32_t tone = video_get(parent == STOCK_HV10 ? FX_Z63_LOG_TONE_KEY_H265 : FX_Z63_PRO_RES_TONE_KEY);
+    uint32_t tone = video_get(parent == STOCK_HV10 ? FX_Z63_LOG_TONE_KEY_H265 : FX_Z63_LOG_TONE_KEY_PRORES);
     uint32_t i = parent == STOCK_HV10 ? (tone <= 2u ? 6u + tone : 6u) : (tone == 2u ? 5u : 4u);
     FxZ63Menu2Slot *tslot = video_tone_slot(s->owner);
     FxZ63VideoColorView view;
     int view_ok = video_color_view_copy(&view);
     if (view_ok && view.format_type != 0u &&
-        view.format_type != video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY))
+        view.format_type != video_get(FX_Z63_LOG_FILE_TYPE_KEY))
         (void)z63_svc_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
     uint32_t log = 0u;
     if (tslot && tslot->value > 0u && tslot->value < tslot->option_count)
@@ -538,7 +535,7 @@ static uint64_t video_tone_entry(FxNativePage *p) {
 }
 
 static int video_pair(uint32_t key, uint32_t type, uint32_t tone) {
-    uint32_t keys[] = {FX_Z63_PRO_RES_FILE_TYPE_KEY, key}, values[] = {type, tone};
+    uint32_t keys[] = {FX_Z63_LOG_FILE_TYPE_KEY, key}, values[] = {type, tone};
     uint32_t result = VIDEO_FN(0x403ffcecu, uint32_t (*)(uint32_t *, uint32_t *, uint32_t))(
         keys, values, 2u);
     return (result & 1u) && video_get(keys[0]) == type && video_get(key) == tone;
@@ -594,11 +591,11 @@ static void video_pick(FxNativePage **nav) {
         VIDEO_FN(0x40590fc0u, void (*)(FxNativePage **))(nav);
         return;
     }
-    uint32_t key = parent == STOCK_HV10 ? FX_Z63_LOG_TONE_KEY_H265 : FX_Z63_PRO_RES_TONE_KEY;
+    uint32_t key = parent == STOCK_HV10 ? FX_Z63_LOG_TONE_KEY_H265 : FX_Z63_LOG_TONE_KEY_PRORES;
     uint32_t type = parent == STOCK_HV10 ? 3u : 4u;
     uint32_t tone = video_row_tone(parent, row);
     uint32_t log = video_row_log(row);
-    uint32_t prior = video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY), before = video_get(key);
+    uint32_t prior = video_get(FX_Z63_LOG_FILE_TYPE_KEY), before = video_get(key);
     if (prior < 1u || prior > 6u || before > (parent == STOCK_HV10 ? 3u : 2u)) return;
     FxZ63Menu2Slot *tslot = video_tone_slot(s->owner);
     if (log != 0u && (!tslot || log >= tslot->option_count || fx_z63_item51_record_busy()))
@@ -711,12 +708,12 @@ static uint64_t video_file_refresh(FxNativePage *p) {
     }
     FxZ63VideoColorView view;
     int view_ok = video_color_view_copy(&view);
-    uint32_t actual_type = video_get(FX_Z63_PRO_RES_FILE_TYPE_KEY);
+    uint32_t actual_type = video_get(FX_Z63_LOG_FILE_TYPE_KEY);
     if (view_ok && view.format_type != 0u && view.format_type != actual_type)
         (void)z63_svc_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
     char badge_buf[16];
     const char *badge = "SDR";
-    uint32_t tone = video_get(FX_Z63_PRO_RES_TONE_KEY);
+    uint32_t tone = video_get(FX_Z63_LOG_TONE_KEY_PRORES);
     if (tone == 2u) {
         FxZ63Menu2Slot *tslot = video_tone_slot(s->owner);
         if (tslot && tslot->value < tslot->option_count) {
@@ -2119,7 +2116,7 @@ static void menu_install_locked(FxZ63PortState *owner) {
             video_build(&state->files, ft, (uintptr_t)video_file_entry, 0, PRORES_OPT_TEXT);
             video_build(&state->tones, tn, (uintptr_t)video_tone_entry, (uintptr_t)video_pick, LOG_OPT_TEXT);
             state->files.callbacks[4] = (uintptr_t)video_file_refresh;
-            /* OK on the four ProRes rows applies the pressed grade before
+            /* OK on a declared file-type row applies its choice before
              * Nikon's confirm opens the tone page. */
             for (unsigned i = 0u; i < 16u; ++i) {
                 uint32_t event = (uint32_t)state->files.actions[i].event & 0xffffu;

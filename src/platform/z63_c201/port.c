@@ -30,8 +30,6 @@ FX_WEAK_DEF(int, fx_z63_worker_action_feature, (uint32_t feature_id, uint32_t ac
 #include "debug_bridge.h"
 #include "fn3.h"
 #include "port_drive.h"
-#include "prores.h"
-#include "prores_writer_routes.h"
 #include "r3d_ne.h"
 #include "fenestra_hooks.h"
 #include "fenestra_memory.h"
@@ -229,11 +227,6 @@ FxResult fx_z63_card_port_attach(void) {
     /* Read-only: record whether the native R3D NE sites are stock or foreign. */
     atomic_store_explicit(&state->r3d_state, (uint32_t)fx_z63_r3d_ne_state(),
                           memory_order_release);
-#if FX_Z63_PRO_RES_WRITER
-    /* Availability is the stock NCTG preimage; the pointer itself is only
-     * swapped while a lease has selected ProRes. */
-    fx_z63_prores_writer_probe(state);
-#endif
 #if FX_Z63_DEV_DIAG
     fx_z63_timing_end(FX_T_SETTINGS);
     fx_z63_timing_set(FX_T_ATTACH_TOTAL, (uint32_t)(fx_card_boot_clock_ms(0) - attach_began));
@@ -261,9 +254,6 @@ static void shutdown_port(void) {
     uint32_t sd_flags = attach_idle ? 0u : FX_PC_FLAG_ATTACH_TIMEOUT;
     uint32_t last_act = state ? atomic_load_explicit(&state->last_act_code, memory_order_acquire) : 0u;
     fx_z63_debug_shutdown(state);
-#if FX_Z63_PRO_RES_WRITER
-    fx_z63_prores_writer_restore(state);
-#endif
     /* 3. Give the stock Setup/font/attribute roots back, then stop all workers
      * (even when unconfirmed) and settings_worker (bounded). The second call
      * catches an install that was already past its abort check. */

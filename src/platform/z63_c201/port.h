@@ -5,7 +5,6 @@
 #include "module_worker.h"
 #include "record_session.h"
 #include "nraw.h"
-#include "prores.h"
 #include "item51.h"
 #include "photo_enhance.h"
 #include "movie_trace_bridge.h"
@@ -52,13 +51,6 @@ enum {
     FX_Z63_SETTINGS_NEXT_ON, FX_Z63_SETTINGS_NEXT_OFF,
     FX_Z63_SETTINGS_BUSY = 8u, FX_Z63_SETTINGS_STOP = 16u, FX_Z63_SETTINGS_STARTING = 32u,
 };
-#define FX_Z63_PRO_RES_RETIRE_SLOTS 4u
-typedef struct {
-    _Atomic uint32_t state;              /* 0 free, 1 writing, 2 ready */
-    _Atomic uintptr_t owner;
-    _Atomic uint64_t token;
-} FxZ63ProresRetire;
-
 typedef struct {
     z63_extension_desc_t desc;
     uint32_t in_use;
@@ -151,15 +143,6 @@ typedef struct FxZ63PortState {
     uint32_t assets_log_reserved;
     uint64_t assets_log_cave_read;
     uint64_t assets_log_cave_write;
-    uint32_t prores_grade, prores_saved_type, prores_saved_tone;
-    uint32_t prores_captured, prores_restore;
-    uintptr_t prores_owner;
-    uint64_t prores_token;
-    uint32_t prores_pending;
-    /* Lock-free mirrors for contexts that cannot take video_lock. */
-    _Atomic uint32_t prores_deferred;
-    FxZ63ProresRetire prores_retire[FX_Z63_PRO_RES_RETIRE_SLOTS];
-    uint32_t prores_nctg_installed, prores_writer_ready, prores_writer_active;
     _Atomic uint32_t r3d_state;
     _Atomic uint32_t maintenance_ticks;
     _Atomic uint32_t activation_pending;
@@ -216,8 +199,6 @@ typedef struct FxZ63PortState {
     /* Appended after the V4 state tail: plugin-published hook policy. */
     /* Appended after the V4 state tail: WLM-published N-RAW hook policy. */
     FxZ63NrawHook nraw_hook;
-    /* Appended after the N-RAW slot: WLM-published ProRes hook policy. */
-    FxZ63ProResHook prores_hook;
     /* z63.menu v2 self-declared rows. Appended last; earlier offsets stay stable. */
     FxZ63Menu2State menu2;
     /* Pre-reserved menu state (allocated before plugin workers start) and
@@ -238,10 +219,9 @@ typedef struct FxZ63PortState {
     /* Last boot-record attempt, one rc per step: remove, open, write, close;
      * write bytes follow. Debug readback only. */
     volatile uint32_t bootrec_rc[5];
-    /* Appended: WLM-published record-session policy, then the debug card I/O
+    /* Appended: the debug card I/O
      * serializer (card_fs, fs_write temp). debug_card_lock is never taken
      * together with debug_lock, so card I/O never holds debug_lock. */
-    FxZ63RecordHook record_hook;
     _Atomic uint32_t debug_card_lock;
     /* Appended last: last-activity trail for post-mortem of a random freeze.
      * Memory only; never written to the card outside the existing DIAG dump. */
@@ -339,7 +319,7 @@ int fx_z63_startup_unclean(void);
 FxResult fx_z63_boot_record_write(FxZ63PortState *);
 void fx_z63_startup_settings_start(FxZ63PortState *);
 FxResult fx_z63_startup_settings_request(FxZ63PortState *, uint32_t);
-/* Settings-worker tick: late APP_READY, gyro, deferred boot files, ProRes, R3D retry, trace. */
+/* Settings-worker tick: late APP_READY, gyro, deferred boot files, R3D retry, trace. */
 void fx_z63_startup_maintenance(FxZ63PortState *);
 /* 1 when no settings-worker maintenance card operation is in progress. */
 int fx_z63_startup_maintenance_idle(void);

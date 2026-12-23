@@ -2,8 +2,6 @@
 #define FENESTRA_PUBLIC_Z63_SDK_H
 #include "fenestra_sdk.h"
 #include "fenestra_nraw_service.h"
-#include "fenestra_prores_service.h"
-#include "fenestra_record_service.h"
 /* Z6III (C 2.01) Port bindings served from P_236BBD.BIN. Open by name with
  * fx_sdk_open(); every call submits one copied exchange, so take the reply
  * before the next call. Both services are default-off behind the Fenestra
@@ -273,7 +271,7 @@ static inline FxResult fx_sdk_z63_video_color_take_status(FxServiceReply *reply,
 
 /* camera.video.tone v1: canonical name for the closed tone whitelist. GET
  * and SET reuse the legacy 8-byte {key,value} request; CAS adds the
- * expected generation (16 bytes) so a stale ProRes/N-RAW/Log rollback is
+ * expected generation (16 bytes) so a stale N-RAW/Log rollback is
  * refused with FX_STALE. Every op replies FxZ63VideoToneState. The photo
  * context and photo tone keys are readable/writable for plugin policy; the
  * Port does not decide conditions. */
@@ -673,43 +671,6 @@ static inline FxResult fx_sdk_z63_gate_restore_factory(FxSdkClient *c,const FxSe
 }
 static inline FxResult fx_sdk_z63_gate_event_poll(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GATE_EVENT_POLL,0u,0,0u);
-}
-
-/* z63.prores v2: status, policy publication, bounded apply and restore. */
-static inline FxResult fx_sdk_z63_prores_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_STATUS,0u,0,0u);
-}
-static inline FxResult fx_sdk_z63_prores_policy(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
-    const FxZ63ProResPolicySet *policy) {
-    if(!policy || policy->reserved[0] || policy->reserved[1] || policy->reserved[2])return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_POLICY,0u,policy,(uint32_t)sizeof(*policy));
-}
-static inline FxResult fx_sdk_z63_prores_apply(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
-    const FxZ63ProResApply *request) {
-    if(!request || request->grade>=FX_Z63_PRO_RES_GRADE_COUNT)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_APPLY,0u,request,(uint32_t)sizeof(*request));
-}
-static inline FxResult fx_sdk_z63_prores_restore(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
-    const FxZ63ProResRestore *request) {
-    if(!request)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_PRO_RES_RESTORE,0u,request,(uint32_t)sizeof(*request));
-}
-
-/* camera.video.record_session v2: STATUS/BEGIN/STOP plus one policy publish. */
-static inline FxResult fx_sdk_z63_record_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_STATUS,0u,0,0u);
-}
-static inline FxResult fx_sdk_z63_record_begin(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_BEGIN,0u,0,0u);
-}
-static inline FxResult fx_sdk_z63_record_stop(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_STOP,0u,0,0u);
-}
-static inline FxResult fx_sdk_z63_record_policy(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
-    const FxZ63RecordPolicySet *policy) {
-    if(!policy || policy->reserved[0] || policy->reserved[1] || policy->reserved[2] || policy->reserved[3])
-        return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RECORD_POLICY,0u,policy,(uint32_t)sizeof(*policy));
 }
 
 /* camera.video.codec_nraw v2: the WLM publishes the complete N-RAW policy
