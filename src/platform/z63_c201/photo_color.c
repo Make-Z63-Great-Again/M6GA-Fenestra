@@ -1,4 +1,5 @@
 #include "photo_color.h"
+#include "item51.h"
 #include "port.h"
 #include "fenestra_memory.h"
 #include "route_site.h"
@@ -104,7 +105,7 @@ static FxResult access(const FxServiceRequest *q, FxServiceReply *a, FxZ63PortSt
     if (pre == 3) return FX_CAPABILITY;
     if (writing) {
         uint32_t context;
-        if (movie_state() != 0u) return FX_STATE;
+        if (movie_state() != 0u || fx_z63_item51_movie_file_open()) return FX_STATE;
         if (!fx_z63_color_read_setting(PHOTO_CONTEXT, &context) || context != 0u)
             return FX_STATE;
     }

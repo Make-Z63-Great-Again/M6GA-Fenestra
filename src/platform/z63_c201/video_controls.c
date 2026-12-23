@@ -1,4 +1,5 @@
 #include "video_controls.h"
+#include "item51.h"
 #include "port.h"
 #include "fenestra_memory.h"
 
@@ -54,9 +55,14 @@ static int read_nraw(uint32_t *value)
     return fx_z63_video_native_get(NRAW_QUALITY_KEY, value) == 1u && *value <= NRAW_QUALITY_MAX;
 }
 
+static uint32_t movie_busy(void)
+{
+    return MOVIE_STATE != 0u || fx_z63_item51_movie_file_open();
+}
+
 static int can_set_monitor(void)
 {
-    return MOVIE_STATE == 0u && MONITOR_ACTIVE == 1u && MONITOR_DISPATCH > 0 && MONITOR_ACK > 0;
+    return !movie_busy() && MONITOR_ACTIVE == 1u && MONITOR_DISPATCH > 0 && MONITOR_ACK > 0;
 }
 
 /* fx_z63_record_active() only reports the ACTIVE phase, so the session block
@@ -75,7 +81,7 @@ static int record_busy(FxZ63PortState *port)
  * while a stock recording or a Fenestra record lease is active. */
 static int can_set_nraw(FxZ63PortState *port)
 {
-    return MOVIE_STATE == 0u && !record_busy(port);
+    return !movie_busy() && !record_busy(port);
 }
 
 static int video_view(FxZ63PortState *port, uint32_t movie, VideoView *view)
@@ -169,7 +175,7 @@ static FxResult access_video(FxZ63PortState *port, FxPlatformOwner *owner, uint6
 {
     (void)token;
     if (!admitted(port, owner)) return FX_INTERRUPTED;
-    const uint32_t movie = MOVIE_STATE;
+    const uint32_t movie = movie_busy();
     VideoView view;
     if (!video_view(port, movie, &view)) return FX_STATE;
     FxResult result = bump_revision(port, view.observed);

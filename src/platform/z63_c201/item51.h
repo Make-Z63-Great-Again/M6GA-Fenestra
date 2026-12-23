@@ -98,6 +98,12 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
 int fx_z63_item51_master(const FxZ63Item51 *);
 int fx_z63_item51_feature_allowed(const FxZ63Item51 *, uint32_t);
 int fx_z63_item51_record_busy(void);
+/* Movie files the camera itself holds open for writing. The open and close
+ * gates report every file; only .MOV, .NEV and .MP4 opened for writing count. */
+void fx_z63_item51_file_opened(const char *path, uint32_t flags, uint32_t create,
+                               uint32_t handle);
+void fx_z63_item51_file_closed(uint32_t handle);
+int fx_z63_item51_movie_file_open(void);
 int fx_z63_item51_toggle_master(struct FxZ63PortState *);
 
 int fx_z63_item51_select_log_type(struct FxZ63PortState *, uint32_t);

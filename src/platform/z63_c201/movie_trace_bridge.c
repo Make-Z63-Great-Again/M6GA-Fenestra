@@ -324,6 +324,8 @@ uint64_t fx_z63_movie_open_gate(uint64_t path, uint64_t flags, uint64_t mode,
                                                  memory_order_acquire) : 0u;
     uint64_t result = fx_z63_movie_stock_open(path, flags, mode, create_flag);
     uint32_t handle = (uint32_t)result;
+    if (!(handle & UINT32_C(0x80000000)))
+        fx_z63_item51_file_opened(name, (uint32_t)flags, (uint32_t)create_flag, handle);
     if (port && ((uint32_t)result & UINT32_C(0x80000000)) == 0u && create_flag &&
         movie_state() != 0u)
         fx_z63_gyro_note_video_open((const char *)(uintptr_t)path, 1);
@@ -361,6 +363,8 @@ uint64_t fx_z63_movie_close_gate(uint64_t handle64)
                                   memory_order_release);
         }
     }
+    /* Before the close: afterwards the camera may give the handle to another file. */
+    fx_z63_item51_file_closed(handle);
     uint64_t result = fx_z63_movie_stock_close(handle64);
     if (port && ((uint32_t)result & UINT32_C(0x80000000)) == 0u) {
         FxZ63MovieTrace *trace = &port->movie_trace;

@@ -256,6 +256,48 @@ static void test_service_and_mechanical_hooks(void) {
            status.watermark_limit == 0u);
 }
 
+/* Button recordings leave the movie request word at 0: the open file counts. */
+static void test_open_movie_file_is_a_recording(void) {
+    reset_all();
+    fx_test_z63_movie_state = 0u;
+    for (uint32_t h = 0u; h < 30u; ++h) fx_z63_item51_file_closed(h);
+    assert(!fx_z63_item51_record_busy());
+    uint64_t mov = (uint64_t)(uintptr_t)"A:\\DCIM\\100NZ6_3\\DSC_0436.MOV";
+    (void)fx_z63_movie_open_gate(mov, 0u, 0, 0u);         /* playback */
+    assert(!fx_z63_item51_record_busy());
+    uint32_t h = (uint32_t)fx_z63_movie_open_gate(mov, 0x101u, 0, 0u);
+    assert(fx_z63_item51_record_busy());
+    (void)fx_z63_movie_open_gate((uint64_t)(uintptr_t)"A:\\DCIM\\DSC_0436.WAV", 0x101u, 0, 0u);
+    (void)fx_z63_movie_close_gate(h + 1u);
+    assert(fx_z63_item51_record_busy());
+    (void)fx_z63_movie_close_gate(h);
+    assert(!fx_z63_item51_record_busy());
+    h = (uint32_t)fx_z63_movie_open_gate((uint64_t)(uintptr_t)"B:\\DCIM\\DSC_0437.N~V", 2u, 0, 0u);
+    assert(!fx_z63_item51_record_busy());
+    const char *names[] = {"B:\\X.NEV", "B:\\X.mp4", "B:\\X.~EV", "B:\\X.~OV", "B:\\X.~P4"};
+    for (uint32_t i = 0u; i < 5u; ++i) {
+        fx_z63_item51_file_opened(names[i], 2u, 0u, 0x10000u + i);
+        assert(fx_z63_item51_record_busy());
+        fx_z63_item51_file_closed(0x10000u + i);
+        assert(!fx_z63_item51_record_busy());
+    }
+    /* A missed close: the handle now belongs to another file. */
+    fx_z63_item51_file_opened("A:\\X.MOV", 0x101u, 0u, 0u);
+    assert(fx_z63_item51_record_busy());
+    fx_z63_item51_file_opened("A:\\X.NEF", 0x101u, 0u, 0u);
+    assert(!fx_z63_item51_record_busy());
+    /* A missed close: the file object is no longer in use. */
+    fx_z63_item51_file_opened("B:\\X.MOV", 0x101u, 0u, 0x1001du);
+    assert(!fx_z63_item51_record_busy());
+    /* Handles that are not handles, and more files than there are slots. */
+    fx_z63_item51_file_opened("B:\\X.MOV", 0x101u, 0u, 0x20000u);
+    fx_z63_item51_file_opened("B:\\X.MOV", 0x101u, 0u, 30u);
+    assert(!fx_z63_item51_record_busy());
+    for (uint32_t i = 0u; i < 12u; ++i) fx_z63_item51_file_opened("A:\\X.MOV", 1u, 0u, i);
+    for (uint32_t i = 0u; i < 12u; ++i) fx_z63_item51_file_closed(i);
+    assert(!fx_z63_item51_record_busy());
+}
+
 static void test_thermal_observations_do_not_enforce_policy(void) {
     reset_all();
     FxZ63MovieTraceSet set = base_set();
@@ -361,6 +403,7 @@ static void test_boot_drive(void) {
 int main(void) {
     test_boot_drive();
     test_service_and_mechanical_hooks();
+    test_open_movie_file_is_a_recording();
     test_thermal_observations_do_not_enforce_policy();
     test_watchdog_force_and_record_edges();
     return 0;

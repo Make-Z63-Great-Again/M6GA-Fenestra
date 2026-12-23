@@ -18,6 +18,84 @@ extern uint32_t fx_test_z63_movie_state;
 static uint32_t movie_state(void) { return fx_test_z63_movie_state; }
 #endif
 
+/* The movie request word above stays 0 when the recording is started with the
+ * button, so the open movie files are the second sign of a recording. */
+#define MOVIE_FILES 8u
+#define FILE_VOLUMES 2u
+#define FILE_OBJECTS 30u
+static _Atomic uint32_t s_movie_files[MOVIE_FILES]; /* handle + 1, 0 = free */
+
+static int file_handle_ok(uint32_t handle) {
+    return (handle >> 16) < FILE_VOLUMES && (handle & UINT32_C(0xffff)) < FILE_OBJECTS;
+}
+
+#if defined(__aarch64__)
+/* The same test as the stock handle lookup 0x40905A1C and the stock
+ * "open for writing" query 0x409092D8, without the drive status call. */
+static int file_live(uint32_t handle) {
+    const uintptr_t object = (uintptr_t)(UINT64_C(0xa04d51048) +
+        (uint64_t)(handle >> 16) * UINT64_C(0x3f570) +
+        (uint64_t)(handle & UINT32_C(0xffff)) * UINT64_C(0x21c8));
+    const uint32_t state = *(const volatile uint16_t *)object;
+    const uint32_t mode = *(const volatile uint8_t *)(object + 2u);
+    return (state & 1u) != 0u && (state & 0x40u) == 0u && (mode & 0x32u) != 0u;
+}
+#else
+static int file_live(uint32_t handle) { return handle != UINT32_C(0x1001d); }
+#endif
+
+static int movie_name(const char *path) {
+    uint32_t n = 0u;
+    if (!path) return 0;
+    while (n < 260u && path[n]) ++n;
+    if (n < 4u || n >= 260u || path[n - 4u] != '.') return 0;
+    const char a = path[n - 3u], b = path[n - 2u], c = path[n - 1u];
+    const char lb = (char)(b | 0x20), lc = (char)(c | 0x20);
+    if (a == '~') /* the name a movie has until it is complete */
+        return (b == 'O' && c == 'V') || (b == 'E' && c == 'V') || (b == 'P' && c == '4');
+    const char la = (char)(a | 0x20);
+    return (la == 'm' && lb == 'o' && lc == 'v') || (la == 'n' && lb == 'e' && lc == 'v') ||
+           (la == 'm' && lb == 'p' && c == '4');
+}
+
+void fx_z63_item51_file_closed(uint32_t handle) {
+    for (uint32_t i = 0u; i < MOVIE_FILES; ++i) {
+        uint32_t expected = handle + 1u;
+        if (expected)
+            (void)atomic_compare_exchange_strong_explicit(&s_movie_files[i], &expected, 0u,
+                                                          memory_order_acq_rel, memory_order_relaxed);
+    }
+}
+
+void fx_z63_item51_file_opened(const char *path, uint32_t flags, uint32_t create,
+                               uint32_t handle) {
+    if (!file_handle_ok(handle)) return;
+    /* A close that was not seen must not leave this handle marked. */
+    fx_z63_item51_file_closed(handle);
+    if ((!create && !(flags & 3u)) || !movie_name(path)) return;
+    (void)fx_z63_item51_movie_file_open(); /* drops slots of files that are gone */
+    for (uint32_t i = 0u; i < MOVIE_FILES; ++i) {
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(&s_movie_files[i], &expected, handle + 1u,
+                                                    memory_order_acq_rel, memory_order_relaxed))
+            return;
+    }
+}
+
+int fx_z63_item51_movie_file_open(void) {
+    int open = 0;
+    for (uint32_t i = 0u; i < MOVIE_FILES; ++i) {
+        uint32_t held = atomic_load_explicit(&s_movie_files[i], memory_order_acquire);
+        if (!held) continue;
+        if (file_live(held - 1u))
+            open = 1;
+        else
+            (void)atomic_compare_exchange_strong_explicit(&s_movie_files[i], &held, 0u,
+                                                          memory_order_acq_rel, memory_order_relaxed);
+    }
+    return open;
+}
+
 int fx_z63_item51_master(const FxZ63Item51 *state) {
     return state &&
         atomic_load_explicit(&state->master, memory_order_acquire) == FX_Z63_MASTER_ON;
@@ -33,7 +111,7 @@ int fx_z63_item51_record_busy(void) {
     if (record &&
         atomic_load_explicit(&record->phase, memory_order_acquire) != FX_Z63_RECORD_IDLE)
         return 1;
-    return movie_state() != 0u;
+    return movie_state() != 0u || fx_z63_item51_movie_file_open();
 }
 
 int fx_z63_item51_toggle_master(FxZ63PortState *port) {
