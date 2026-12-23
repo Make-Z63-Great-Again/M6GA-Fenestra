@@ -1571,6 +1571,7 @@ static FxZ63Menu2Row live_row(const char *id, uint32_t place, int32_t order) {
  * no lookup of another page, may drop them while the page is open. */
 static void open_page_keeps_its_widgets(FxZ63PortState *port) {
     static uint8_t surface, content;
+    const uint64_t cells[3] = {UINT64_C(0x1111), UINT64_C(0x2222), UINT64_C(0x3333)};
     static const uint32_t pages[4] = {0x7014u, 0x7015u, 0x7016u, 0x7017u};
     static const uint32_t extra_place[2] = {FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE,
                                             FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW};
@@ -1590,7 +1591,18 @@ static void open_page_keeps_its_widgets(FxZ63PortState *port) {
         /* entered */
         page->surface = (uintptr_t)&surface;
         page->content = (uintptr_t)&content;
+        memcpy(page->unknown, cells, sizeof(cells));
         page->selected = 0u;
+        /* A switch enters the open page again, and its new value builds the
+         * page again. The engine gives its cells back only through the page:
+         * lost ones are lost until the camera restarts. */
+        for (uint32_t v = 1u; v <= 12u; ++v) {
+            FxZ63Menu2Update flip = {.handle = first, .value = v & 1u, .visible = 1u, .enabled = 1u};
+            assert(z63_menu2_update(port, first, &flip) == FX_OK);
+            assert(fx_z63_menu_page(2u, pages[c]) == page);
+            assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
+            assert(!memcmp(page->unknown, cells, sizeof(cells)));
+        }
         const FxNativeRow top = ((const FxNativeRow *)desc->rows)[0];
         /* switched on: the worker declares more rows, here and elsewhere */
         row = live_row("live.same", c + 1u, -200);
@@ -1621,6 +1633,8 @@ static void open_page_keeps_its_widgets(FxZ63PortState *port) {
         /* the next entry shows the current rows */
         assert(z63_menu2_unregister(port, first) == FX_OK);
         assert(page->surface == (uintptr_t)&surface);
+        (void)fx_z63_menu_page(2u, pages[c]);
+        assert(!memcmp(page->unknown, cells, sizeof(cells)));
         page = fx_z63_menu_page(2u, pages[c]);
         assert((page ? ((const FxNativeDescriptor *)page->descriptor)->count : 0u) == before);
     }
@@ -1635,6 +1649,7 @@ static void open_page_keeps_its_widgets(FxZ63PortState *port) {
         assert(page && page != fx_z63_page_original(2u, stock[i]));
         page->surface = (uintptr_t)&surface;
         page->content = (uintptr_t)&content;
+        memcpy(page->unknown, cells, sizeof(cells));
         (void)fx_z63_menu_page(2u, 0x10au);
         assert(fx_z63_menu_page(2u, stock[i]) == page);
         assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
@@ -1643,6 +1658,7 @@ static void open_page_keeps_its_widgets(FxZ63PortState *port) {
         assert(z63_menu2_unregister(port, handle[0]) == FX_OK);
         assert(fx_z63_menu_page(2u, stock[i]) == page);
         assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
+        assert(!memcmp(page->unknown, cells, sizeof(cells)));
         const FxNativeDescriptor *desc = (const FxNativeDescriptor *)page->descriptor;
         FxZ63Menu2Text ids;
         z63_menu2_text_ids(z63_menu2_slot(port, handle[1]), &ids);
