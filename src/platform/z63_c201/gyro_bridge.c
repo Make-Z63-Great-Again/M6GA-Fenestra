@@ -99,37 +99,9 @@ static int card_removed(void)
 
 #if !defined(__aarch64__)
 __attribute__((weak)) uint32_t fx_test_z63_movie_state;
-__attribute__((weak)) int fx_test_z63_media_removed;
+__attribute__((weak)) int fx_test_z63_media_removed, fx_test_z63_video_file_dead;
+__attribute__((weak)) uint64_t fx_test_z63_ticks = 24000000ULL;
 #endif
-
-/* The word above belongs to another recording path: it stays 0 while the button
- * on the camera records. What always happens is that the camera makes a video
- * file and closes it at the end, so that is what counts. One bit per open file,
- * in one word per card; the camera's handle is the card << 16 | the bit. */
-static _Atomic uint32_t g_video_files[2];
-
-static uint32_t video_file_bit(uint32_t handle)
-{
-    return (handle >> 16) < 2u && (handle & 0xffffu) < 32u ? UINT32_C(1) << (handle & 0xffffu) : 0u;
-}
-
-static void video_files_forget(void)
-{
-    atomic_store_explicit(&g_video_files[0], 0u, memory_order_release);
-    atomic_store_explicit(&g_video_files[1], 0u, memory_order_release);
-}
-
-/* 0 idle, 1 starting, 2 recording, 3 stopping, as in the camera's own word. */
-static uint32_t recorder_state(void)
-{
-    if (atomic_load_explicit(&g_video_files[0], memory_order_acquire) |
-        atomic_load_explicit(&g_video_files[1], memory_order_acquire)) {
-        /* No close may come for a file on a card that was taken out. */
-        if (!card_removed()) return 2u;
-        video_files_forget();
-    }
-    return movie_state();
-}
 
 static uint64_t tick_count(void)
 {
@@ -138,7 +110,8 @@ static uint64_t tick_count(void)
     __asm__ volatile("mrs %0,cntpct_el0" : "=r"(value));
     return value;
 #else
-    return 24000000ULL;
+    extern uint64_t fx_test_z63_ticks;
+    return fx_test_z63_ticks;
 #endif
 }
 
@@ -157,6 +130,99 @@ static uint32_t tick_ms(void)
 {
     uint64_t rate = tick_rate();
     return rate < 1000u ? 0u : (uint32_t)(tick_count() / (rate / 1000u));
+}
+
+/* The word above belongs to another recording path: it stays 0 while the button
+ * on the camera records. What always happens is that the camera makes a video
+ * file, so the files say when a recording runs. One bit per open file, in one
+ * word per card; the camera's handle is the card << 16 | the bit.
+ *
+ * The camera may first make a file only to hold the name, close it at once and
+ * open it again to write. A file closed within SHORT_MS therefore keeps the
+ * recording open for GAP_MS, in which the same name may come back. */
+#define GYRO_FILE_SHORT_MS 1000u
+#define GYRO_FILE_GAP_MS 5000u
+static _Atomic uint32_t g_video_files[2], g_files_since, g_gap_until, g_dead_since;
+static char g_video_stem[FX_Z63_GYRO_RAW_PATH_MAX];
+
+static uint32_t video_file_bit(uint32_t handle)
+{
+    return (handle >> 16) < 2u && (handle & 0xffffu) < 32u ? UINT32_C(1) << (handle & 0xffffu) : 0u;
+}
+
+static uint32_t video_files_open(void)
+{
+    return atomic_load_explicit(&g_video_files[0], memory_order_acquire) |
+        atomic_load_explicit(&g_video_files[1], memory_order_acquire);
+}
+
+static void video_files_forget(void)
+{
+    atomic_store_explicit(&g_video_files[0], 0u, memory_order_release);
+    atomic_store_explicit(&g_video_files[1], 0u, memory_order_release);
+    atomic_store_explicit(&g_gap_until, 0u, memory_order_release);
+    atomic_store_explicit(&g_dead_since, 0u, memory_order_release);
+}
+
+/* Reads the camera's own table of open files: bit 0 in use, bit 6 not valid
+ * any more. A file whose close was never seen must not keep a recording open. */
+static int video_file_alive(void)
+{
+#if defined(__aarch64__)
+    for (uint32_t card = 0u; card < 2u; ++card) {
+        uint32_t bits = atomic_load_explicit(&g_video_files[card], memory_order_acquire);
+        for (uint32_t i = 0u; i < 30u; ++i) {
+            if (!(bits & (UINT32_C(1) << i))) continue;
+            uint32_t flags = *(const volatile uint16_t *)(uintptr_t)(UINT64_C(0xa04d51048) +
+                (uint64_t)card * 0x3f570u + (uint64_t)i * 0x21c8u);
+            if ((flags & 0x41u) == 1u) return 1;
+        }
+    }
+    return 0;
+#else
+    extern int fx_test_z63_video_file_dead;
+    return !fx_test_z63_video_file_dead;
+#endif
+}
+
+/* 0 idle, 1 starting, 2 recording, 3 stopping, as in the camera's own word. */
+static uint32_t recorder_state(void)
+{
+    if (video_files_open()) {
+        if (!card_removed()) {
+            if (video_file_alive()) {
+                if (atomic_load_explicit(&g_dead_since, memory_order_relaxed))
+                    atomic_store_explicit(&g_dead_since, 0u, memory_order_relaxed);
+                return 2u;
+            }
+            /* The camera clears its entry a moment before the close is seen here. */
+            uint32_t now = tick_ms() | 1u, since = 0u;
+            if (atomic_compare_exchange_strong_explicit(&g_dead_since, &since, now,
+                    memory_order_relaxed, memory_order_relaxed) || now - since < GYRO_FILE_GAP_MS)
+                return 2u;
+        }
+        video_files_forget();
+    } else {
+        uint32_t until = atomic_load_explicit(&g_gap_until, memory_order_acquire);
+        if (until) {
+            if ((int32_t)(tick_ms() - until) < 0) return 2u;
+            (void)atomic_compare_exchange_strong_explicit(&g_gap_until, &until, 0u,
+                memory_order_acq_rel, memory_order_relaxed);
+        }
+    }
+    return movie_state();
+}
+
+/* The same recording: only the card and the ending may differ. */
+static int video_same_name(const char *path)
+{
+    uint32_t n = 0u;
+    if (!path[0] || !g_video_stem[0]) return 0;
+    for (n = 1u; n < FX_Z63_GYRO_RAW_PATH_MAX; ++n) {
+        if (path[n] != g_video_stem[n]) return 0;
+        if (!path[n] || path[n] == '.') return path[n] == '.';
+    }
+    return 0;
 }
 
 static void trace_state(uint32_t state)
@@ -500,12 +566,23 @@ void fx_z63_gyro_video_opened(const char *path, uint32_t flags, int stream,
     int created = stream || (flags & UINT32_C(0x300)) != 0u;
     int video = movie_name(path);
     uint32_t bit = result & UINT32_C(0x80000000) ? 0u : video_file_bit(result);
-    int named = created && video && bit;
-    if (state == 0u && !(created && video)) return;
+    int writes = created || (flags & 3u) != 0u;
+    int same = video && video_same_name(path);
+    /* Playback and later changes to a finished video open the file as well. */
+    int named = video && bit && (created || (writes && same && recorder_state() == 2u));
+    if (state == 0u && !(writes && video)) return;
     if (named) {
-        /* A second file of the same recording changes nothing here. */
+        int first = !video_files_open();
+        if (first && !same) atomic_store_explicit(&g_gap_until, 0u, memory_order_release);
         (void)clip_observe(recorder_state());
+        if (first) atomic_store_explicit(&g_files_since, tick_ms(), memory_order_relaxed);
         atomic_fetch_or_explicit(&g_video_files[result >> 16], bit, memory_order_acq_rel);
+        atomic_store_explicit(&g_gap_until, 0u, memory_order_release);
+        if (first) {
+            uint32_t n = 0u;
+            for (; n + 1u < FX_Z63_GYRO_RAW_PATH_MAX && path[n]; ++n) g_video_stem[n] = path[n];
+            g_video_stem[n] = '\0';
+        }
         fx_z63_gyro_note_video_open(path, 1);
     }
     if (!created && !video) return;
@@ -529,11 +606,27 @@ void fx_z63_gyro_video_opened(const char *path, uint32_t flags, int stream,
  * the camera is done with the file either way. */
 void fx_z63_gyro_video_closed(uint32_t handle)
 {
-    uint32_t bit = video_file_bit(handle);
-    if (!bit || !(atomic_fetch_and_explicit(&g_video_files[handle >> 16], ~bit,
-                                            memory_order_acq_rel) & bit))
+    uint32_t bit = video_file_bit(handle), now = tick_ms();
+    if (!bit || !(atomic_load_explicit(&g_video_files[handle >> 16], memory_order_acquire) & bit))
         return;
+    /* The gap is set before the file is taken off, so that no one looks between. */
+    if (now - atomic_load_explicit(&g_files_since, memory_order_relaxed) < GYRO_FILE_SHORT_MS)
+        atomic_store_explicit(&g_gap_until, (now + GYRO_FILE_GAP_MS) | 1u, memory_order_release);
+    (void)atomic_fetch_and_explicit(&g_video_files[handle >> 16], ~bit, memory_order_acq_rel);
     (void)clip_observe(recorder_state());
+    if (atomic_exchange_explicit(&g_open_lock, 1u, memory_order_acquire)) return;
+    uint32_t count = atomic_load_explicit(&g_open_count, memory_order_relaxed);
+    for (uint32_t back = 1u; back <= FX_Z63_GYRO_TRACE_OPENS && back <= count; ++back) {
+        FxZ63GyroTraceOpen *entry = &g_opens[(count - back) % FX_Z63_GYRO_TRACE_OPENS];
+        if (entry->result != handle || !(entry->kind & FX_Z63_GYRO_OPEN_NAMED)) continue;
+        if (!(entry->kind & FX_Z63_GYRO_OPEN_CLOSED)) {
+            uint32_t ms = now - entry->ms;
+            entry->kind |= FX_Z63_GYRO_OPEN_CLOSED |
+                (ms > 0xffffffu ? 0xffffffu : ms) << FX_Z63_GYRO_OPEN_MS_SHIFT;
+        }
+        break;
+    }
+    atomic_store_explicit(&g_open_lock, 0u, memory_order_release);
 }
 
 static void fill_trace(const FxZ63PortState *port, FxZ63GyroTrace *out)

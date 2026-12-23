@@ -1228,7 +1228,9 @@ typedef struct { uint32_t id,max_samples; } FxZ63GyroClipRequest;
 #define FX_Z63_GYRO_TRACE_PATH_BYTES 60u
 #define FX_Z63_GYRO_OPEN_NEW 1u      /* the camera asked for a new file */
 #define FX_Z63_GYRO_OPEN_STREAM 2u   /* through its second way to make one */
-#define FX_Z63_GYRO_OPEN_NAMED 4u    /* its name was kept as that of a recording */
+#define FX_Z63_GYRO_OPEN_NAMED 4u    /* it counts as the file of a recording */
+#define FX_Z63_GYRO_OPEN_CLOSED 8u   /* closed again; how long it was open is in the upper bits */
+#define FX_Z63_GYRO_OPEN_MS_SHIFT 8u
 typedef struct { uint32_t ms,state; } FxZ63GyroTraceState;
 typedef struct {
     uint32_t ms,state,flags,result,kind;  /* kind: FX_Z63_GYRO_OPEN_* */

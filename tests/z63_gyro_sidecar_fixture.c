@@ -7,14 +7,19 @@
 
 static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
-int fx_test_z63_media_removed;
+int fx_test_z63_media_removed, fx_test_z63_video_file_dead;
+uint64_t fx_test_z63_ticks = 24000000ULL;
+static void later(uint32_t ms) { fx_test_z63_ticks += (uint64_t)ms * 24000u; }
 /* The camera is idle again and has closed every file. */
 static void stop_movie(void) {
+    const uint64_t now = fx_test_z63_ticks;
     fx_test_z63_movie_state = 0u;
+    later(2000u);
     for (uint32_t i = 0u; i < 32u; ++i) {
         fx_z63_gyro_video_closed(i);
         fx_z63_gyro_video_closed(1u << 16 | i);
     }
+    fx_test_z63_ticks = now;
 }
 uint32_t fx_test_z63_media_error;
 int fx_test_z63_boot_card_ready;
@@ -110,6 +115,7 @@ static FxZ63GyroStatus status_now(void) {
 }
 
 static void reset_all(void) {
+    fx_test_z63_ticks = 24000000ULL;
     memset(&host_port, 0, sizeof(host_port));
     stop_movie();
     route_word = UINT32_C(0x17c5eae7);
@@ -434,7 +440,7 @@ static void test_both_ways_to_make_a_file(void) {
     assert(trace.hook_calls[2] == before.hook_calls[2] + 5u);
     const FxZ63GyroTraceOpen *open = &trace.opens[before.open_count % FX_Z63_GYRO_TRACE_OPENS];
     assert(open->state == 1u && open->flags == 0x301u && open->result == 5u &&
-           open->kind == (FX_Z63_GYRO_OPEN_NEW | FX_Z63_GYRO_OPEN_NAMED));
+           (open->kind & 7u) == (FX_Z63_GYRO_OPEN_NEW | FX_Z63_GYRO_OPEN_NAMED));
     assert(strcmp(open->path, "A:\\DCIM\\100NV\\DSC_0001.NEV") == 0);
 
     fx_test_z63_movie_state = 1u;
@@ -479,6 +485,7 @@ static void test_files_alone(void) {
     fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0001.NEV", 0x101u, 0, 0u);
     sample(1, 5u);
     fx_z63_gyro_video_opened("B:\\DCIM\\100NV\\DSC_0001.NEV", 0x101u, 0, 0x10000u);
+    later(2000u);
     fx_z63_gyro_video_closed(7u);                   /* some other file */
     fx_z63_gyro_video_closed(0u);
     sample(1, 5u);
@@ -510,7 +517,60 @@ static void test_files_alone(void) {
     assert(trace_now().movie_state == 0u && !clip_get(&clip));
 }
 
+/* The name is made, closed at once, and opened again to write. */
+static void test_file_made_only_for_its_name(void) {
+    FxZ63GyroClip clip;
+    reset_all();
+    arm();
+    attach();
+    uint32_t opens = trace_now().open_count;
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0001.MOV", 0x101u, 0, 0u);
+    sample(1, 2u);
+    later(50u);
+    fx_z63_gyro_video_closed(0u);
+    later(900u);
+    sample(1, 3u);
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0001.~OV", 0x2u, 0, 4u);
+    later(8000u);
+    sample(1, 5u);
+    assert(!clip_get(&clip));
+    fx_z63_gyro_video_closed(4u);
+    assert(clip_get(&clip) && clip.samples == 10u && clip_release(clip.id) == FX_OK);
+    assert(strcmp(clip.path, "A:\\DCIM\\100NV\\DSC_0001.MOV") == 0);
+    FxZ63GyroTrace trace = trace_now();
+    assert(trace.opens[opens % FX_Z63_GYRO_TRACE_OPENS].kind >> FX_Z63_GYRO_OPEN_MS_SHIFT == 50u);
+    assert(trace.opens[(opens + 1u) % FX_Z63_GYRO_TRACE_OPENS].kind >> FX_Z63_GYRO_OPEN_MS_SHIFT == 8000u);
+    /* A later change to the finished video is no recording. */
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0001.MOV", 0x2u, 0, 4u);
+    assert(trace_now().movie_state == 0u);
+    fx_z63_gyro_video_closed(4u);
+
+    /* A very short recording ends once the name does not come back... */
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0002.MOV", 0x101u, 0, 1u);
+    sample(2, 2u);
+    later(500u);
+    fx_z63_gyro_video_closed(1u);
+    assert(!clip_get(&clip));
+    later(5100u);
+    assert(clip_get(&clip) && clip.samples == 2u && clip_release(clip.id) == FX_OK);
+    /* ...or as soon as another one begins. */
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0003.MOV", 0x101u, 0, 1u);
+    sample(3, 2u);
+    fx_z63_gyro_video_closed(1u);
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0004.MOV", 0x101u, 0, 1u);
+    sample(4, 2u);
+    assert(clip_get(&clip) && clip.samples == 2u && clip.path[21] == '3' && clip_release(clip.id) == FX_OK);
+    /* A close that was never seen. */
+    fx_test_z63_video_file_dead = 1;
+    assert(!clip_get(&clip));
+    later(5100u);
+    assert(clip_get(&clip) && clip.path[21] == '4' && clip_release(clip.id) == FX_OK);
+    fx_test_z63_video_file_dead = 0;
+    assert(trace_now().movie_state == 0u);
+}
+
 int main(void) {
+    test_file_made_only_for_its_name();
     test_files_alone();
     test_both_ways_to_make_a_file();
     test_recordings_stay_apart();
