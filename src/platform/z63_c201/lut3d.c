@@ -13,6 +13,7 @@
 /* 0 = inactive (BSS zero-safe across hot resume), 1 = slot 0, 2 = slot 1. */
 #define LUT_ACTIVE_NONE 0u
 #define LUT_RETIRE_SPINS 100000u
+#define LUT_LOCK_SPINS 1000u
 
 /* On-demand LUT buffers: zero bytes held when inactive; 17^3 uses ~29 KB,
  * 33^3 uses ~211 KB. Only allocated via fx_card_boot_allocate once
@@ -26,13 +27,22 @@ static _Atomic uint32_t s_readers[2];
 static _Atomic uint32_t s_retire[2];
 static _Atomic uint32_t s_writer_lock;
 static _Atomic uint64_t s_generation;
+/* Every load and every clear takes a number; a load publishes only while its
+ * number is still the newest, so the last request always wins. */
+static _Atomic uint32_t s_request;
 
+/* Held for a table swap only, never across card reads. The wait lets a
+ * lower-priority holder run. */
 static void writer_lock(void)
 {
-    uint32_t expected = 0u;
+    uint32_t expected = 0u, spins = 0u;
     while (!atomic_compare_exchange_weak_explicit(
         &s_writer_lock, &expected, 1u, memory_order_acquire, memory_order_relaxed)) {
         expected = 0u;
+        if (++spins >= LUT_LOCK_SPINS) {
+            spins = 0u;
+            (void)fx_card_boot_wait_ms(0, 1u);
+        }
     }
 }
 
@@ -294,6 +304,7 @@ static void clear_locked(void)
 
 void fx_z63_lut3d_clear(void)
 {
+    (void)atomic_fetch_add_explicit(&s_request, 1u, memory_order_acq_rel);
     writer_lock();
     clear_locked();
     writer_unlock();
@@ -316,6 +327,51 @@ uint64_t fx_z63_lut3d_generation(void)
     return atomic_load_explicit(&s_generation, memory_order_acquire);
 }
 
+/* 0 once the table is live, or when a newer request has replaced this one. */
+static int publish(uint16_t *table, uint32_t bytes, uint32_t grid, uint32_t request)
+{
+    int rc = 0;
+    writer_lock();
+    if (atomic_load_explicit(&s_request, memory_order_acquire) == request) {
+        const uint32_t cur = atomic_load_explicit(&s_active, memory_order_acquire);
+        const uint32_t target = cur == 1u ? 1u : 0u;
+        retire_slot_locked(target, 1);
+        if (s_table[target]) {
+            rc = FX_Z63_LUT3D_ERR_LIMIT; /* a reader still holds the older table */
+        } else {
+            /* Publish the new slot before retiring the active one, so live
+             * readers always see either the old valid buffer or the new one. */
+            s_table[target] = table;
+            s_table_bytes[target] = bytes;
+            s_table_grid[target] = grid;
+            table = 0;
+            atomic_store_explicit(&s_retire[target], 0u, memory_order_release);
+            atomic_store_explicit(&s_size, grid, memory_order_release);
+            atomic_store_explicit(&s_active, target + 1u, memory_order_release);
+            (void)atomic_fetch_add_explicit(&s_generation, 1u, memory_order_release);
+            if (cur == 1u || cur == 2u)
+                retire_slot_locked(cur - 1u, 1);
+        }
+    }
+    writer_unlock();
+    if (table) fx_card_boot_release(0, table);
+    return rc;
+}
+
+/* A failed load leaves no LUT behind. Its error is of no interest once a newer
+ * request has taken over: the caller would answer it by clearing that one. */
+static int load_failed(uint16_t *table, uint32_t request, int err)
+{
+    if (table) fx_card_boot_release(0, table);
+    writer_lock();
+    if (atomic_load_explicit(&s_request, memory_order_acquire) == request)
+        clear_locked();
+    else
+        err = 0;
+    writer_unlock();
+    return err;
+}
+
 int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *out_size)
 {
     if (!read)
@@ -325,10 +381,7 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
     s.read = read;
     s.ctx = ctx;
 
-    writer_lock();
-    uint32_t cur = atomic_load_explicit(&s_active, memory_order_acquire);
-    uint32_t target = (cur == 1u) ? 1u : 0u;
-    retire_slot_locked(target, 1);
+    const uint32_t request = atomic_fetch_add_explicit(&s_request, 1u, memory_order_acq_rel) + 1u;
     uint16_t *table = 0;
     uint32_t table_bytes = 0u;
 
@@ -436,33 +489,15 @@ int fx_z63_lut3d_parse_stream(fx_z63_lut3d_read_fn read, void *ctx, uint32_t *ou
         }
         entries++;
     }
-    if (rc < 0 || s.failed) {
-        if (table) fx_card_boot_release(0, table);
-        clear_locked();
-        writer_unlock();
-        return s.limited ? FX_Z63_LUT3D_ERR_LIMIT : FX_Z63_LUT3D_ERR_IO;
-    }
+    if (rc < 0 || s.failed)
+        return load_failed(table, request, s.limited ? FX_Z63_LUT3D_ERR_LIMIT : FX_Z63_LUT3D_ERR_IO);
     if (!seen_size || entries != total || !table)
         goto bad;
-    /* Publish target slot before retiring the previous active slot so live
-     * readers always see either the old valid buffer or the new valid one. */
-    s_table[target] = table;
-    s_table_bytes[target] = table_bytes;
-    s_table_grid[target] = target_grid;
-    atomic_store_explicit(&s_retire[target], 0u, memory_order_release);
-    atomic_store_explicit(&s_size, target_grid, memory_order_release);
-    atomic_store_explicit(&s_active, target + 1u, memory_order_release);
-    (void)atomic_fetch_add_explicit(&s_generation, 1u, memory_order_release);
-    if (cur == 1u || cur == 2u)
-        retire_slot_locked(cur - 1u, 1);
-    writer_unlock();
-    if (out_size) *out_size = target_grid;
-    return 0;
+    rc = publish(table, table_bytes, target_grid, request);
+    if (rc == 0 && out_size) *out_size = target_grid;
+    return rc;
 bad:
-    if (table) fx_card_boot_release(0, table);
-    clear_locked();
-    writer_unlock();
-    return err;
+    return load_failed(table, request, err);
 }
 
 typedef struct {

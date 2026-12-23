@@ -34,6 +34,8 @@ void *fx_card_boot_allocate(void *unused, uint32_t bytes)
     return p;
 }
 
+FxResult fx_card_boot_wait_ms(void *unused, uint32_t ms) { (void)unused; (void)ms; return FX_OK; }
+
 void fx_card_boot_release(void *unused, void *memory)
 {
     (void)unused;
@@ -410,6 +412,67 @@ static int parse_mem(const char *text, uint32_t len)
     MemRead m = {text, len, 0u};
     uint32_t size = 0u;
     return fx_z63_lut3d_parse_stream(mem_read, &m, &size);
+}
+
+/* The card read of one load, with another request arriving in the middle. */
+typedef struct {
+    MemRead text;
+    int (*meanwhile)(void);
+} InterruptedRead;
+
+static int interrupted_read(void *ctx, uint8_t *dst, uint32_t cap)
+{
+    InterruptedRead *r = (InterruptedRead *)ctx;
+    if (r->meanwhile) {
+        int (*now)(void) = r->meanwhile;
+        r->meanwhile = NULL;
+        assert(now() == 0);
+    }
+    return mem_read(&r->text, dst, cap);
+}
+
+static char *cube17(const char *row, uint32_t *len)
+{
+    const uint32_t rows = 17u * 17u * 17u, bytes = (uint32_t)strlen(row);
+    char *text = malloc(32u + (size_t)rows * bytes);
+    assert(text);
+    *len = (uint32_t)sprintf(text, "LUT_3D_SIZE 17\n");
+    for (uint32_t i = 0u; i < rows; ++i, *len += bytes)
+        memcpy(text + *len, row, bytes);
+    return text;
+}
+
+static int meanwhile_clear(void) { fx_z63_lut3d_clear(); return 0; }
+static int meanwhile_load(void)
+{
+    uint32_t len;
+    char *text = cube17("1 1 1\n", &len);
+    int rc = parse_mem(text, len);
+    free(text);
+    return rc;
+}
+
+/* The lock is not held while the card is read, and the last request wins. */
+static void check_lut_requests(void)
+{
+    uint32_t len, size = 0u;
+    uint16_t rgb[3];
+    char *text = cube17("0 0 0\n", &len);
+    const uint32_t live = g_lut_alloc_live;
+    InterruptedRead r = {{text, len, 0u}, meanwhile_clear};
+    assert(fx_z63_lut3d_parse_stream(interrupted_read, &r, &size) == 0);
+    assert(!fx_z63_lut3d_active() && g_lut_alloc_live == live);
+    r = (InterruptedRead){{text, len, 0u}, meanwhile_load};
+    assert(fx_z63_lut3d_parse_stream(interrupted_read, &r, &size) == 0);
+    assert(fx_z63_lut3d_sample_q16(0u, 0u, 0u, rgb) == 1 && rgb[0] == 65535u);
+    assert(g_lut_alloc_live == live + 1u);
+    r = (InterruptedRead){{text, 20u, 0u}, meanwhile_load};
+    assert(fx_z63_lut3d_parse_stream(interrupted_read, &r, &size) == 0);
+    assert(fx_z63_lut3d_active() && g_lut_alloc_live == live + 1u);
+    r = (InterruptedRead){{text, 20u, 0u}, NULL};
+    assert(fx_z63_lut3d_parse_stream(interrupted_read, &r, &size) == FX_Z63_LUT3D_ERR_FORMAT);
+    assert(!fx_z63_lut3d_active() && g_lut_alloc_live == live);
+    free(text);
 }
 
 typedef struct {
@@ -1450,6 +1513,7 @@ int main(void)
     reset_va_cache();
     settings[0] = FX_Z63_NLOG_NR_LOW;
     settings[1] = FX_Z63_VIEW_ASSIST_ON;
+    check_lut_requests();
     check_route1_decode_and_lut();
     check_va_four_modes();
     memset(&host_port, 0, sizeof(host_port));
