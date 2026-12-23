@@ -671,6 +671,9 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
              * by confirming only once at least one worker enters. */
             r = wait_entries(state, started, began);
             atomic_store_explicit(&s_bg_active, 0u, memory_order_release);
+            /* The directory check is still owed here as well. */
+            s_startup_diag.bg_done = 0u;
+            atomic_store_explicit(&s_finish_due, 1u, memory_order_release);
             if (r == FX_OK) {
                 fx_startup_running(&state->startup);
                 r = fx_card_port_confirm_workers();
@@ -764,6 +767,11 @@ void fx_z63_startup_activate(FxZ63PortState *state) {
     if(r==FX_CLOSE)atomic_store_explicit(&state->journal_status,FX_Z63_JOURNAL_CLOSE,memory_order_release);
     if(r!=FX_OK)signal_stop(state);
     atomic_store_explicit(&state->maintenance_ticks, 0x1ffu, memory_order_release);
+    /* Nothing was started and nobody will report later: no plugins, no memory,
+     * an unreadable card. The settings and the package still have to be saved. */
+    if (!atomic_load_explicit(&s_bg_active, memory_order_acquire) &&
+        !atomic_load_explicit(&s_finish_due, memory_order_acquire))
+        s_startup_diag.bg_done = 1u;
     s_startup_diag.finished = 1u;
 }
 
