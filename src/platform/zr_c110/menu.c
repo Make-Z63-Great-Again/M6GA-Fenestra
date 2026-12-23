@@ -145,6 +145,7 @@ typedef struct {
     uint64_t events[9],callbacks[5];
     Event row_events[9][18];
     _Atomic(FxNativeTextBank *) text_bank;
+    _Atomic uint32_t text_lock;
     _Atomic(FxC110Demo *) demo;
     Page wonder_page;
     Descriptor wonder_descriptor;
@@ -208,13 +209,35 @@ static void *map_allocate(void *context,uint32_t bytes){(void)context;return FN(
 static void map_release(void *context,void *memory){(void)context;FN(FX_PORT_HEAP_RELEASE,void (*)(void *))(memory);}
 static int text_ensure(State *s,uint32_t required) {
     if(!s || !atomic_load_explicit(&s->menu_attached,memory_order_acquire))return 0;
+    uint32_t locked=0u;
+    for(uint32_t tries=0u;tries<500u;++tries) {
+        uint32_t expected=0u;
+        if(atomic_compare_exchange_strong_explicit(&s->text_lock,&expected,1u,memory_order_acquire,memory_order_relaxed)) {
+            locked=1u;break;
+        }
+        (void)FN(FX_PORT_TASK_DELAY,int32_t (*)(uint32_t))(1u);
+    }
+    if(!locked)return 0;
+    if(!atomic_load_explicit(&s->menu_attached,memory_order_acquire)) {
+        atomic_store_explicit(&s->text_lock,0u,memory_order_release);
+        return 0;
+    }
     FxNativeTextBank *old=atomic_load_explicit(&s->text_bank,memory_order_acquire),*bank=0;
-    if(fx_native_text_bank_grow((FxIndexMemory){0,map_allocate,map_release},old,required,&bank)!=FX_OK)return 0;
-    if(bank==old)return 1;
+    FxResult grow=fx_native_text_bank_grow((FxIndexMemory){0,map_allocate,map_release},old,required,&bank);
+    if(grow!=FX_OK) {
+        atomic_store_explicit(&s->text_lock,0u,memory_order_release);
+        return 0;
+    }
+    if(bank==old) {
+        atomic_store_explicit(&s->text_lock,0u,memory_order_release);
+        return 1;
+    }
+    __asm__ volatile("dmb ish":::"memory");
     *(volatile uintptr_t *)(uintptr_t)FX_PORT_FONT_MAP_ROOT=(uintptr_t)bank->fonts;
     *(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_ATTR_ROOT=(uintptr_t)bank->attributes;
     __asm__ volatile("dmb ish":::"memory");
     atomic_store_explicit(&s->text_bank,bank,memory_order_seq_cst);
+    atomic_store_explicit(&s->text_lock,0u,memory_order_release);
 #ifdef FX_PLATFORM_PROFILE
     fx_retained_account(fx_shared_text_account(&s->accounting),&bank->accounted,bank->bytes);
 #endif
@@ -528,7 +551,7 @@ static FxResult apps_entry(void *context,uint32_t index,const FxNativePage *pare
     if(selected && controls && !fx_native_ui_root_visible(u))return FX_EMPTY;
     *entry=(FxNativeAppEntry){u->text_base+FX_NATIVE_UI_TEXTS,legacy?u->text_base+FX_NATIVE_UI_TEXTS+1u:0u,
         legacy?(uint32_t)u->profile.stay:u->page_base,
-        !atomic_load(&s->startup.shutdown) && (owner->phase==FX_OWNER_RUNNING || (!legacy && owner->phase==FX_OWNER_FINISHED)),&u->app_links,u->observer};
+        !fx_c110_startup_shutting_down(&s->startup) && (owner->phase==FX_OWNER_RUNNING || (!legacy && owner->phase==FX_OWNER_FINISHED)),&u->app_links,u->observer};
     return FX_OK;
 }
 static FxResult apps_action(void *context,uint32_t index){State *s=context;return fx_c110_module_action(s->demo,index);}
@@ -542,7 +565,7 @@ static FxNativePage *apps_page(State *s,uint32_t page) {
             WONDER_LABEL_ID,APPS_PREVIOUS_ID,APPS_NEXT_ID,APPS_EMPTY_ID,BACK_ID,
             APPS_UNAVAILABLE_ID,APPS_RETRY_ID)!=FX_OK)return 0;
         apps->capture_task=fx_native_ui_capture_task;
-        apps->embedded=1u;apps->account=fx_shared_ui_account(&s->accounting);s->apps=apps;fx_native_apps_account_retained(apps);
+        apps->embedded=1u;apps->account=fx_shared_ui_account(&s->accounting);atomic_store_explicit(&s->apps,apps,memory_order_release);fx_native_apps_account_retained(apps);
     }
     FxNativePage *result=fx_native_apps_page(s->apps,page);
     return result;
@@ -567,13 +590,13 @@ static int module_text(State *s,uint32_t id,const uint16_t **text,uint32_t *byte
         return 1;
     }
     if(offset==FX_NATIVE_UI_TEXTS) {
-        *text=u->contribution_title;uint32_t n=0u;while(n<FX_UI_TEXT && (*text)[n])++n;*bytes=n*2u;
+        *text=u->contribution_title;uint32_t n=0u;while(n<FX_UI_TEXT_V2 && (*text)[n])++n;*bytes=n*2u;
     }
     return 1;
 }
 
 static uint32_t manage_modules(void *p) {
-    (void)p;State *s=state();if(!s || atomic_load(&s->startup.shutdown))return 0u;
+    (void)p;State *s=state();if(!s || fx_c110_startup_shutting_down(&s->startup))return 0u;
     if(!s->management) {
         FxNativeModules *m=ui_allocate((uint32_t)sizeof(*m));if(!m)return 0u;
         FxNativeMenuProfile profile={(FxNativePage *)&s->page,(const FxNativeRow *)&s->setup_rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX+2u],
@@ -589,7 +612,7 @@ static uint32_t manage_modules(void *p) {
         m->file_observer=fx_capacity_file_observer(&s->capacity_registry);
         if(atomic_load_explicit(&s->accounting.ready,memory_order_acquire))
             (void)fx_module_manager_account(&m->manager,fx_account_observer(&s->accounting.indexes),fx_account_observer(&s->accounting.inspect));
-        s->management=m;
+        atomic_store_explicit(&s->management,m,memory_order_release);
         fx_retained_account(fx_shared_ui_account(&s->accounting),&s->management_accounted,(uint32_t)sizeof(*m));
     }
     if(fx_ui_dispatch_register(&s->ui_dispatch,&s->management->manager.ui)!=FX_OK ||
@@ -642,7 +665,10 @@ static FxResult start_core(void *context,uint32_t selection) {
     }
 #endif
 #ifdef FX_C110_FAULT_TEST
-    if(selection&FX_STARTUP_DEMO)fx_port_nvm_guard_latch();
+    if(selection&FX_STARTUP_DEMO) {
+        int nvm_rc=fx_port_nvm_guard_latch();
+        if(nvm_rc!=FX_OK)return (FxResult)nvm_rc;
+    }
 #endif
     FxResult result=fx_c110_demo_start(&s->settings,&d,&s->page,&s->wonder_page,selection);
     atomic_store_explicit(&s->demo,d,memory_order_release);
@@ -680,7 +706,7 @@ static uint32_t startup_action(uint32_t command) {
 }
 static uint32_t auto_toggle(void *context) {
     (void)context;State *s=state();
-    if(!s || atomic_load(&s->startup.shutdown))return s?1u:0u;
+    if(!s || fx_c110_startup_shutting_down(&s->startup))return s?1u:0u;
     uint32_t boot=atomic_load(&s->startup.phase);
     if(!fx_startup_enable_interactive(0,boot))return 1u;
     uint32_t r=startup_action(FX_BOOT_AUTO_TOGGLE);
@@ -784,42 +810,60 @@ struct FxC110Demo *fx_c110_menu_demo(void) {
 int fx_c110_menu_modules_active(void) {
     State *s=state();
     FxC110Demo *d=s?atomic_load_explicit(&s->demo,memory_order_acquire):0;
-    if(!d || atomic_load(&s->startup.shutdown)) return 0;
+    if(!d || fx_c110_startup_shutting_down(&s->startup)) return 0;
     uint32_t phase=fx_c110_demo_phase(d);
     return phase==2u || phase==3u || phase==4u;
 }
 int fx_c110_menu_ptp_active(void) {
     State *s=state();
-    return s && !atomic_load(&s->startup.shutdown);
+    return s && !fx_c110_startup_shutting_down(&s->startup);
 }
-void fx_port_nvm_guard_latch(void) {
+int fx_port_nvm_guard_latch(void) {
     State *s=state();
-    if(!s)return;
-    uint32_t prev=atomic_exchange_explicit(&s->nvm_guard_latched,1u,memory_order_acq_rel);
-    __asm__ volatile("dmb ish":::"memory");
+    if(!s)return FX_STATE;
+    for(uint32_t spins=0u;spins<6000u;++spins) {
+        uint32_t cur=atomic_load_explicit(&s->nvm_guard_latched,memory_order_acquire);
+        if(cur==1u)return FX_OK;
+        if(cur==2u){(void)FN(FX_PORT_TASK_DELAY,int32_t (*)(uint32_t))(1u);continue;}
+        uint32_t zero=0u;
+        if(atomic_compare_exchange_weak_explicit(&s->nvm_guard_latched,&zero,2u,
+                memory_order_acq_rel,memory_order_acquire)) {
+            int rc=FX_OK;
 #ifdef FX_CARD_PORT_INPUTS
-    if(!prev)fx_card_port_nvm_on_latch();
-#else
-    (void)prev;
+            rc=fx_card_port_nvm_on_latch();
 #endif
+            if(rc!=FX_OK) {
+                atomic_store_explicit(&s->nvm_guard_latched,0u,memory_order_release);
+                return rc;
+            }
+            __asm__ volatile("dmb ish":::"memory");
+            atomic_store_explicit(&s->nvm_guard_latched,1u,memory_order_release);
+            return FX_OK;
+        }
+    }
+    return FX_BUSY;
 }
 int fx_port_nvm_guard_active(void) {
     State *s=state();
-    return s && atomic_load_explicit(&s->nvm_guard_latched,memory_order_acquire)!=0u;
+    return s && atomic_load_explicit(&s->nvm_guard_latched,memory_order_acquire)==1u;
 }
-void fx_c110_menu_nvm_poll(int force_all) {
+int fx_c110_menu_nvm_poll(int force_all) {
     State *s=state();
-    if(!s)return;
+    if(!s)return FX_OK;
 #ifdef FX_CARD_PORT_INPUTS
-    if(atomic_exchange_explicit(&s->clear_nvm_requested,0u,memory_order_acq_rel)) {
-        fx_card_port_nvm_clear();
-        refresh_startup(s);
+    int sd=fx_c110_startup_shutting_down(&s->startup);
+    if(!sd && atomic_exchange_explicit(&s->clear_nvm_requested,0u,memory_order_acq_rel)) {
+        if(fx_card_port_nvm_clear()==FX_BUSY)
+            atomic_store_explicit(&s->clear_nvm_requested,1u,memory_order_release);
+        else if(!fx_c110_startup_shutting_down(&s->startup))
+            refresh_startup(s);
     }
-    if(atomic_load_explicit(&s->nvm_guard_latched,memory_order_acquire))
-        fx_card_port_nvm_poll(0u,force_all);
+    if(atomic_load_explicit(&s->nvm_guard_latched,memory_order_acquire)==1u)
+        return fx_card_port_nvm_poll(0u,force_all);
 #else
     (void)force_all;
 #endif
+    return FX_OK;
 }
 static uint32_t usb_toggle(void *context) {
     (void)context;State *s=state();
@@ -849,7 +893,7 @@ static uint32_t safe_format_toggle(void *context) {
 }
 static uint32_t clear_nvm_action(void *context) {
     (void)context;State *s=state();
-    if(s && !atomic_load(&s->startup.shutdown) && fx_port_nvm_guard_active()) {
+    if(s && !fx_c110_startup_shutting_down(&s->startup) && fx_port_nvm_guard_active()) {
         atomic_store_explicit(&s->clear_nvm_requested,1u,memory_order_release);
         refresh_startup(s);
     }
@@ -1084,33 +1128,46 @@ static int attach(void) {
     s->wonder_rows[0]=s->wonder_back;s->wonder_events[0]=s->wonder_back_event;
     s->wonder_descriptor.count=1u;
 #endif
+    uint32_t tlock=0u;
+    if(!atomic_compare_exchange_strong_explicit(&s->text_lock,&tlock,1u,memory_order_acquire,memory_order_relaxed)) {
+        atomic_store_explicit(&s->menu_claiming,0u,memory_order_release);
+        return 0;
+    }
     FxNativeTextBank *bank=0;
     if(fx_native_text_bank_create((FxIndexMemory){0,map_allocate,map_release},font_map,attribute_roots,
         STOCK_TEXT_COUNT,STOCK_LANGUAGE_COUNT,STOCK_TEXT_COUNT+CUSTOM_TEXT_COUNT,font_map[FX_PORT_SETUP_TEMPLATE_TEXT_ID],
-        ((const uint8_t *)attribute_roots[1])[FX_PORT_SETUP_FIRST_TEXT_ID],&bank)!=FX_OK){atomic_store(&s->menu_claiming,0u);return 0;}
-    atomic_store_explicit(&s->text_bank,bank,memory_order_seq_cst);
-#ifdef FX_PLATFORM_PROFILE
-    if(atomic_load_explicit(&s->accounting.ready,memory_order_acquire))
-        fx_retained_account(fx_shared_text_account(&s->accounting),&bank->accounted,bank->bytes);
-#endif
+        ((const uint8_t *)attribute_roots[1])[FX_PORT_SETUP_FIRST_TEXT_ID],&bank)!=FX_OK) {
+        atomic_store_explicit(&s->text_lock,0u,memory_order_release);
+        atomic_store_explicit(&s->menu_claiming,0u,memory_order_release);
+        return 0;
+    }
     uintptr_t prev_font_root=*(volatile uintptr_t *)(uintptr_t)FX_PORT_FONT_MAP_ROOT;
     uintptr_t prev_attr_root=*(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_ATTR_ROOT;
     __asm__ volatile("dmb ish":::"memory");
     *(volatile uintptr_t *)(uintptr_t)FX_PORT_FONT_MAP_ROOT=(uintptr_t)bank->fonts;
     *(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_ATTR_ROOT=(uintptr_t)bank->attributes;
     __asm__ volatile("dmb ish":::"memory");
-    atomic_store_explicit(&s->menu_attached,1u,memory_order_release);
-    __asm__ volatile("dmb ish":::"memory");
+    atomic_store_explicit(&s->text_bank,bank,memory_order_release);
     uint64_t expected=FX_PORT_SETUP_DESCRIPTOR;
     if(!atomic_compare_exchange_strong_explicit((_Atomic uint64_t *)&p->descriptor,&expected,(uintptr_t)s,
         memory_order_release,memory_order_acquire)) {
-        atomic_store_explicit(&s->menu_attached,0u,memory_order_release);
+        atomic_store_explicit(&s->text_bank,0,memory_order_release);
         *(volatile uintptr_t *)(uintptr_t)FX_PORT_FONT_MAP_ROOT=prev_font_root;
         *(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_ATTR_ROOT=prev_attr_root;
         __asm__ volatile("dmb ish":::"memory");
+        /* Retain bank intentionally: root pointers were already published above;
+         * releasing without a global GUI quiesce barrier would risk UAF. */
+        atomic_store_explicit(&s->text_lock,0u,memory_order_release);
         atomic_store_explicit(&s->menu_claiming,0u,memory_order_release);
         return fx_c110_menu_ui_ready();
     }
+    atomic_store_explicit(&s->menu_attached,1u,memory_order_release);
+    __asm__ volatile("dmb ish":::"memory");
+    atomic_store_explicit(&s->text_lock,0u,memory_order_release);
+#ifdef FX_PLATFORM_PROFILE
+    if(atomic_load_explicit(&s->accounting.ready,memory_order_acquire))
+        fx_retained_account(fx_shared_text_account(&s->accounting),&bank->accounted,bank->bytes);
+#endif
     return 1;
 }
 
@@ -1228,12 +1285,12 @@ uint32_t fx_c110_menu_row_state(uint32_t row_id,int *enabled) {
     }
 #endif
     uint32_t boot=atomic_load(&s->startup.phase),phase=fx_c110_demo_phase(s->demo);
-    int active=s->demo && phase>=2u && phase<=4u && !atomic_load(&s->startup.shutdown);
+    int active=s->demo && phase>=2u && phase<=4u && !fx_c110_startup_shutting_down(&s->startup);
     if(row_id>=0x7fc0u && row_id<0x7fc4u) {
 #ifdef FX_PLATFORM_PROFILE
         FxNativeUi *u=module_ui(row_id-0x7fc0u,0);
         if(u && u->count) {
-            *enabled=!atomic_load(&s->startup.shutdown) && active &&
+            *enabled=!fx_c110_startup_shutting_down(&s->startup) && active &&
                 (u->owner->phase==FX_OWNER_RUNNING || u->owner->phase==FX_OWNER_FINISHED);
             return 0u;
         }
@@ -1243,18 +1300,18 @@ uint32_t fx_c110_menu_row_state(uint32_t row_id,int *enabled) {
         return PLUGIN_VALUE_BASE+row_id-0x7fc0u;
     }
     switch(row_id) {
-    case 0x7ff1u:*enabled=fx_startup_enable_interactive((int)atomic_load(&s->startup.shutdown),boot);return VALUE_BASE;
+    case 0x7ff1u:*enabled=fx_startup_enable_interactive(fx_c110_startup_shutting_down(&s->startup),boot);return VALUE_BASE;
     case 0x7ff2u:case 0x7ff6u:*enabled=active && fx_c110_module_loaded(s->demo,"demo");return 0;
     case 0x7ff3u:*enabled=fx_c110_menu_ptp_active();return VALUE_BASE+1u;
     case 0x7ff9u:return VALUE_BASE+3u;
 #ifdef FX_CARD_PORT_INPUTS
     case 0x7ffau:return VALUE_BASE+4u;
     case 0x7ffdu:*enabled=0;return VALUE_BASE+2u;
-    case 0x7ffeu:*enabled=!atomic_load(&s->startup.shutdown) && fx_port_nvm_guard_active() &&
+    case 0x7ffeu:*enabled=!fx_c110_startup_shutting_down(&s->startup) && fx_port_nvm_guard_active() &&
         !atomic_load_explicit(&s->clear_nvm_requested,memory_order_acquire);return 0;
 #endif
     case 0x7ffbu:
-        *enabled=!atomic_load(&s->startup.shutdown) &&
+        *enabled=!fx_c110_startup_shutting_down(&s->startup) &&
             boot==FX_STARTUP_IO_ERROR &&
             atomic_load(&s->startup.error)==(uint32_t)FX_INTEGRITY;
         return 0;
@@ -1300,7 +1357,7 @@ static void fx_c110_menu_text_impl(int32_t language,int32_t id,const uint16_t **
 #ifdef FX_PLATFORM_PROFILE
             FxNativeUi *u=module_ui(index,0);
             if(u && id<(int32_t)PLUGIN_VALUE_BASE && u->count) {
-                *text=u->labels[0];uint32_t length=0;while(length<FX_UI_TEXT && (*text)[length])++length;
+                *text=u->labels[0];uint32_t length=0;while(length<FX_UI_TEXT_V2 && (*text)[length])++length;
                 *bytes=length*2u;return;
             }
 #endif
@@ -1355,7 +1412,7 @@ static void fx_c110_menu_text_impl(int32_t language,int32_t id,const uint16_t **
             uint32_t cmd=atomic_load(&s->startup.command);
             uint32_t eff_boot=(boot==FX_STARTUP_IO_ERROR || phase==9u)?FX_STARTUP_IO_ERROR:boot;
             FxEnableState st=fx_startup_enable_state(
-                atomic_load(&s->startup.shutdown)!=0u,eff_boot,desired,
+                fx_c110_startup_shutting_down(&s->startup),eff_boot,desired,
                 atomic_load(&s->startup.abnormal_flag),
                 cmd==FX_BOOT_AUTO_TOGGLE || cmd==FX_BOOT_DEMO_TOGGLE || cmd==FX_BOOT_RESET,
                 atomic_load(&s->startup.config_error),
@@ -1412,6 +1469,7 @@ static void fx_c110_menu_text_impl(int32_t language,int32_t id,const uint16_t **
     uint32_t index=(count>0 && (uint32_t)id<(uint32_t)count)?(uint32_t)id:0u;
     const uint32_t *offsets=((const uint32_t *const *)(uintptr_t)(*(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_OFFSETS_ROOT))[language];
     const uint8_t *pool=((const uint8_t *const *)(uintptr_t)(*(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_POOL_ROOT))[language];
+    if(!offsets || !pool){static const uint16_t empty[]=u"";*text=empty;*bytes=0u;return;}
     *text=(const uint16_t *)(const void *)(pool+(int32_t)offsets[index]);
     *bytes=offsets[index+1u]-offsets[index];
 }
@@ -1473,6 +1531,12 @@ void fx_c110_menu_system_event(uint32_t event,int before) {
         }
         return;
     }
+    if(event==FX_PORT_EVT_SHUTDOWN_CANCEL) {
+        State *s=state();
+        if(s && fx_c110_startup_shutting_down(&s->startup))
+            (void)fx_c110_startup_cancel_shutdown(&s->startup);
+        return;
+    }
     if(event==FX_PORT_EVT_APP_READY) {
         /* Original AppFirstStartComplete handlers have already returned.
          * AllAppReadySyncHook and CardMountComplete are not substitutes:
@@ -1496,7 +1560,7 @@ static FxResult wait_boot_ready_status(void) {
     __asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0":"=r"(start),"=r"(hz));
     uint64_t budget=hz?(hz*8u):0u;
     for(uint32_t step=0u;step<1600u;++step) {
-        if(atomic_load_explicit(&s->startup.shutdown,memory_order_acquire) ||
+        if(fx_c110_startup_shutting_down(&s->startup) ||
            fx_card_port_boot_aborted())return FX_INTERRUPTED;
         if(atomic_load_explicit(&s->startup.boot_inspected,memory_order_acquire)) {
             uint32_t boot=atomic_load_explicit(&s->startup.phase,memory_order_acquire);
@@ -1518,9 +1582,9 @@ void fx_c110_menu_wait_boot_ready(void) {
     (void)wait_boot_ready_status();
 #endif
 }
-const uint32_t fx_c110_startup_metadata[]={0x46584231u,1u,offsetof(State,startup),
+const uint32_t fx_c110_startup_metadata[]={0x46584231u,2u,offsetof(State,startup),
     sizeof(FxC110Startup),offsetof(FxC110Startup,phase),offsetof(FxC110Startup,desired),
-    offsetof(FxC110Startup,shutdown),offsetof(FxC110Startup,shutdown_done)};
+    offsetof(FxC110Startup,shutdown_epoch),offsetof(FxC110Startup,shutdown_done_epoch)};
 
 const uint32_t fx_c110_ptp_owner_metadata[]={0x4658504fu,1u,offsetof(State,ptp),offsetof(State,usb)};
 #ifdef FX_C110_CAPTURE_EXPERIMENT

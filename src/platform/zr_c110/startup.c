@@ -6,6 +6,7 @@
 #include "platform_port_profile.h"
 #ifdef FX_CARD_PORT_INPUTS
 extern int fx_card_port_boot_aborted(void);
+extern int fx_card_port_card_mounted(void);
 #endif
 #define FN(a,t) ((t)(uintptr_t)(a))
 typedef struct {
@@ -14,18 +15,21 @@ typedef struct {
     uint32_t processor,reserved3;
 } Task;
 _Static_assert(sizeof(Task)==56,"C1.10 task record");
+extern int fx_c110_ptp_quiesced(void);
 static void publish(FxC110Startup *s) {
     atomic_store(&s->desired,s->journal.desired);
     atomic_store(&s->activation,s->journal.activation);
     atomic_store(&s->error,(uint32_t)s->journal.error);
     atomic_store(&s->abnormal_flag,s->journal.abnormal_flag);
     atomic_store_explicit(&s->phase,s->journal.phase,memory_order_release);
-    s->refresh(s->context);
+    /* Avoid acquiring GUI_MUTEX from the shutdown worker (lock inversion with GUI task). */
+    if(!fx_c110_startup_shutting_down(s))
+        s->refresh(s->context);
 }
 static void activate(FxC110Startup *s) {
     if(s->journal.phase==FX_STARTUP_UNCHECKED || s->journal.phase==FX_STARTUP_IO_ERROR)
         (void)fx_startup_inspect(&s->journal,&s->io);
-    if(atomic_load(&s->shutdown))return;
+    if(fx_c110_startup_shutting_down(s))return;
     if(s->journal.phase==FX_STARTUP_ARMED && s->core_phase(s->context)==9u) {
         FxResult retry=s->activate(s->context,s->journal.activation);
         if(retry!=FX_OK)s->journal.error=retry;
@@ -34,7 +38,7 @@ static void activate(FxC110Startup *s) {
     if(s->journal.phase!=FX_STARTUP_READY)return;
     uint64_t counter;__asm__ volatile("mrs %0,cntpct_el0":"=r"(counter));
     FxResult r=fx_startup_arm(&s->journal,&s->io,counter?counter:1u);
-    if(r==FX_OK && !atomic_load(&s->shutdown))r=s->activate(s->context,s->journal.activation);
+    if(r==FX_OK && !fx_c110_startup_shutting_down(s))r=s->activate(s->context,s->journal.activation);
     else if(r==FX_OK)r=FX_STATE;
     if(r!=FX_OK)s->journal.error=r;
 }
@@ -42,7 +46,7 @@ static void worker(void *argument) {
     FxC110Startup *s=argument;
     /* Readiness notifications can precede card mounting. A bounded read-only
      * retry window covers normal startup; no repeated module activation. */
-    for(uint32_t attempt=0;attempt<500u && !atomic_load(&s->shutdown);++attempt) {
+    for(uint32_t attempt=0;attempt<500u && !fx_c110_startup_shutting_down(s);++attempt) {
 #ifdef FX_CARD_PORT_INPUTS
         if(fx_card_port_boot_aborted())break;
 #endif
@@ -52,37 +56,63 @@ static void worker(void *argument) {
         (void)FN(FX_PORT_TASK_DELAY,int32_t (*)(uint32_t))(10u);
     }
     s->automatic_attempted=1u;
-    if(!atomic_load(&s->shutdown) && s->journal.phase==FX_STARTUP_READY &&
+    if(!fx_c110_startup_shutting_down(s) && s->journal.phase==FX_STARTUP_READY &&
        (s->journal.desired&FX_STARTUP_AUTO))
         activate(s);
     publish(s);
     atomic_store_explicit(&s->boot_inspected,1u,memory_order_release);
     uint32_t last_nvm=(uint32_t)fx_port_nvm_guard_active();
-    uint32_t last_ptp_exec=0u,ptp_hot=0u;
+    uint32_t last_ptp_exec=0u,ptp_hot=0u,last_sd_ep=0u;
+    int modules_stopped=0;
     for(;;) {
         /* Single persistent polling owner for USB Debug (decoupled from module
          * activation) and its RTOS / Linux bridge sub-services. Still depends
          * on the Nikon scheduler running; not a hardware watchdog. */
         fx_c110_ptp_poll(fx_c110_menu_demo());
         FxPtp *ptp=fx_c110_menu_ptp();
-        if(atomic_load_explicit(&s->shutdown,memory_order_acquire) && !atomic_load(&s->shutdown_done)) {
-            if(s->journal.phase==FX_STARTUP_ARMED) {
-                uint32_t core=s->core_phase(s->context);
-                if(core>=2u && core<=4u)fx_startup_running(&s->journal);
+        uint32_t ep=atomic_load_explicit(&s->shutdown_epoch,memory_order_acquire);
+        if(fx_sd_is_active_word(ep)) {
+            if(!fx_sd_completed(&s->shutdown_done_epoch,ep)) {
+                if(!modules_stopped) {
+                    if(s->journal.phase==FX_STARTUP_ARMED) {
+                        uint32_t core=s->core_phase(s->context);
+                        if(core>=2u && core<=4u)fx_startup_running(&s->journal);
+                    }
+                    if(s->stop(s->context))modules_stopped=1;
+                }
+                if(modules_stopped && (!ptp || fx_c110_ptp_quiesced())) {
+                    int cw_ok=fx_sd_cleanup_open(&s->shutdown_epoch,ep);
+                    int nvm_polled=0,nvm_rc=FX_OK;
+                    if(cw_ok) {
+                        for(uint32_t i=0u;i<250u;++i) {
+                            if(!fx_sd_cleanup_open(&s->shutdown_epoch,ep)){cw_ok=0;break;}
+                            nvm_polled=1;
+                            nvm_rc=fx_c110_menu_nvm_poll(1);
+                            if(nvm_rc!=FX_BUSY)break;
+                            (void)FN(FX_PORT_TASK_DELAY,int32_t (*)(uint32_t))(2u);
+                        }
+                        if(cw_ok)cw_ok=fx_sd_cleanup_open(&s->shutdown_epoch,ep);
+                    }
+                    if(cw_ok && nvm_polled && nvm_rc==FX_OK && s->journal.phase==FX_STARTUP_RUNNING) {
+                        fx_startup_files_set_clean_epoch(&s->io,ep);
+                        (void)fx_startup_clean_shutdown(&s->journal,&s->io,1);
+                        fx_startup_files_set_clean_epoch(&s->io,0u);
+                    } else if(fx_sd_same_active(&s->shutdown_epoch,ep)) {
+                        if(!cw_ok && s->journal.phase==FX_STARTUP_RUNNING)
+                            s->journal.error=FX_TIMEOUT;
+                        else if(nvm_polled && nvm_rc!=FX_OK)
+                            s->journal.error=(nvm_rc==FX_BUSY)?FX_TIMEOUT:(FxResult)nvm_rc;
+                    }
+                    if(fx_sd_same_active(&s->shutdown_epoch,ep)) {
+                        publish(s);
+                        last_sd_ep=ep;
+                        atomic_store_explicit(&s->shutdown_done_epoch,fx_sd_gen(ep),memory_order_release);
+                    }
+                }
             }
-            int stopped=s->stop(s->context);
-            if(stopped && atomic_load(&s->cleanup_window)) {
-                fx_c110_menu_nvm_poll(1);
-                if(s->journal.phase==FX_STARTUP_RUNNING)
-                    (void)fx_startup_clean_shutdown(&s->journal,&s->io,1);
-            }
-            if(stopped) {
-                publish(s);atomic_store_explicit(&s->shutdown_done,1u,memory_order_release);
-            }
-        } else if(atomic_load_explicit(&s->shutdown,memory_order_acquire)) {
-            /* Flush any late DataService shutdown writes while card stays mounted. */
-            fx_c110_menu_nvm_poll(1);
         } else {
+            int ep_changed=(ep!=last_sd_ep);
+            last_sd_ep=ep;
             uint32_t command=atomic_load_explicit(&s->command,memory_order_acquire);
             uint32_t inspect=atomic_exchange_explicit(&s->inspect_requested,0u,memory_order_acquire);
             if((command==FX_BOOT_INSPECT || inspect) && (s->journal.phase==FX_STARTUP_UNCHECKED || s->journal.phase==FX_STARTUP_IO_ERROR))
@@ -104,14 +134,19 @@ static void worker(void *argument) {
                 else if(phase==5u || phase==6u)s->journal.error=FX_INTEGRITY;
             } else if(s->journal.phase==FX_STARTUP_RUNNING && s->core_phase(s->context)==5u)
                 s->journal.error=FX_INTEGRITY;
-            fx_c110_menu_nvm_poll(0);
+#ifdef FX_CARD_PORT_INPUTS
+            if(!ep || fx_card_port_card_mounted())
+                (void)fx_c110_menu_nvm_poll(0);
+#else
+            (void)fx_c110_menu_nvm_poll(0);
+#endif
             uint32_t cur_nvm=
 #ifdef FX_CARD_PORT_INPUTS
                 fx_card_port_nvm_status(0);
 #else
                 (uint32_t)fx_port_nvm_guard_active();
 #endif
-            if(command || inspect || cur_nvm!=last_nvm || atomic_load(&s->phase)!=s->journal.phase ||
+            if(ep_changed || command || inspect || cur_nvm!=last_nvm || atomic_load(&s->phase)!=s->journal.phase ||
                atomic_load(&s->error)!=(uint32_t)s->journal.error ||
                atomic_load(&s->abnormal_flag)!=s->journal.abnormal_flag) {
                 last_nvm=cur_nvm;
@@ -149,26 +184,32 @@ FxResult fx_c110_startup_start(FxC110Startup *s) {
     return FX_OK;
 }
 FxResult fx_c110_startup_request(FxC110Startup *s,uint32_t command) {
-    if(!s || s->task<=0 || atomic_load(&s->shutdown) || command<1u || command>FX_BOOT_RESET)return FX_STATE;
+    if(!s || s->task<=0 || fx_c110_startup_shutting_down(s) || command<1u || command>FX_BOOT_RESET)return FX_STATE;
     /* Card-ready notification must not be lost behind a pending UI command. */
     if(command==FX_BOOT_INSPECT){atomic_store_explicit(&s->inspect_requested,1u,memory_order_release);return FX_OK;}
     uint32_t empty=0;
     return atomic_compare_exchange_strong(&s->command,&empty,command)?FX_OK:FX_BUSY;
 }
 void fx_c110_startup_shutdown(FxC110Startup *s) {
-    if(!s || !s->started || s->task<=0)return;
-    atomic_store(&s->cleanup_window,1u);
-    atomic_store_explicit(&s->shutdown,1u,memory_order_release);
-    /* Bounded shutdown wait (SL-10): up to ~2 s so multi-module/NVM flushes finish cleanly. */
-    for(uint32_t i=0;i<60u && !atomic_load_explicit(&s->shutdown_done,memory_order_acquire);++i)
-        (void)FN(FX_PORT_TASK_DELAY,int32_t (*)(uint32_t))(33u);
-    atomic_store(&s->cleanup_window,0u);
+    if(!s)return;
+    /* Single-owner shutdown: always advance shutdown_epoch so PTP and startup
+     * file gates close uniformly even if the worker never started. */
+    uint32_t ep=fx_c110_startup_begin_shutdown(s);
+    if(atomic_load_explicit(&s->started,memory_order_acquire) &&
+       atomic_load_explicit(&s->task,memory_order_acquire)>0) {
+        for(uint32_t i=0;i<60u && !fx_c110_startup_shutdown_completed(s,ep);++i) {
+            if(!fx_sd_same_active(&s->shutdown_epoch,ep))break;
+            (void)FN(FX_PORT_TASK_DELAY,int32_t (*)(uint32_t))(33u);
+        }
+    }
+    fx_c110_startup_end_cleanup(s,ep);
 }
 extern uint64_t fx_c110_system_original(void *,uint32_t);
 extern void fx_c110_menu_try_attach(void);
 #ifdef FX_CARD_PORT_INPUTS
 extern void fx_card_port_wait_boot(void);
 extern void fx_card_port_notify_shutdown(void);
+extern void fx_card_port_cancel_shutdown(void);
 #endif
 uint64_t fx_c110_system_dispatch(void *event,uint32_t synchronous) {
     uint32_t id=event?*(const uint32_t *)((const uint8_t *)event+32u):UINT32_MAX;
@@ -177,6 +218,11 @@ uint64_t fx_c110_system_dispatch(void *event,uint32_t synchronous) {
         fx_card_port_notify_shutdown();
 #endif
         fx_c110_menu_system_event(id,1);
+    } else if(id==FX_PORT_EVT_SHUTDOWN_CANCEL) {
+#ifdef FX_CARD_PORT_INPUTS
+        fx_card_port_cancel_shutdown();
+#endif
+        fx_c110_menu_system_event(id,0);
     }
 #ifdef FX_CARD_PORT_INPUTS
     /* Block all non-card-mount-dependent Stage-4 boot events until card
