@@ -470,6 +470,17 @@ static void run_tests(void) {
     fx_z63_boot_pkg_sync_poll(&g_port);
     assert(g_writes_this_run == rebuilt);
 
+    /* After a restart only the package itself tells that it is up to date. Its
+     * menu cache is no reason to write it again. */
+    fx_z63_boot_pkg_get_meta(&meta);
+    assert(meta.valid && (meta.flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u);
+    meta.selection_mask = g_port.fenestra_adapter.gate.enabled_mask = only_pc;
+    fx_z63_boot_pkg_note_meta(&meta);
+    fx_z63_boot_pkg_sync_notify(&g_port);
+    g_clock_ms += 5000u;
+    fx_z63_boot_pkg_sync_poll(&g_port);
+    assert(!fx_z63_boot_pkg_sync_waiting() && g_writes_this_run == rebuilt);
+
     /* 11. A package in the folder without plugins must not be found any more. */
     put_file("PLUGINS\\BOOTPKG.BIN", (const uint8_t *)"older", 5u);
     put_file("PLUGINS\\BOOTPKG.BAK", (const uint8_t *)"oldest", 6u);

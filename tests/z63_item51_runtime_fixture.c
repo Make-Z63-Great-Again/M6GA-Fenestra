@@ -1645,6 +1645,11 @@ int main(void)
     color_file_type = FX_Z63_LOG_FILE_H265_10;
     assert(fx_z63_item51_log_restore(&host_port) == 0);
     assert(color_tone_h265 == FX_Z63_LOG_TONE_NLOG);
+    /* The user's own SDR survives the feature going off. */
+    color_tone_h265 = FX_Z63_LOG_TONE_SDR;
+    assert(fx_z63_item51_log_restore(&host_port) == 0);
+    assert(color_tone_h265 == FX_Z63_LOG_TONE_SDR);
+    color_tone_h265 = FX_Z63_LOG_TONE_NLOG;
     assert(z63_log_type_detect_io(&mock_backend.log) == (int)Z63_LOG_TYPE_NLOG);
     /* back to stock: both caller memcpys are the stock bl memcpy again */
     assert(mock_slots[8] == 0x941467C3U && mock_slots[9] == 0x9414573BU);

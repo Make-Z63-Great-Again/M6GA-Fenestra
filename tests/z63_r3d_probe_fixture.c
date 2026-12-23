@@ -152,6 +152,16 @@ int main(void)
     assert(fx_z63_r3d_ne_apply(&io, 1) == 0);
     assert(fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED);
     assert(fx_z63_r3d_ne_state() == FX_Z63_R3D_ARMED);
+    /* The two tag tests: movz w8, movk w8 for "NRAW", then for "NR3D". */
+    {
+        unsigned tags = 0u;
+        for (unsigned i = 0x240u / 4u; i + 1u < 0x280u / 4u; ++i) {
+            if ((cave[i] & 0xffe0001fu) != 0x52800008u || (cave[i + 1u] & 0xffe0001fu) != 0x72a00008u) continue;
+            const uint32_t tag = ((cave[i] >> 5) & 0xffffu) | (((cave[i + 1u] >> 5) & 0xffffu) << 16);
+            assert(tag == (tags++ ? 0x4e523344u : 0x4e524157u));
+        }
+        assert(tags == 2u);
+    }
     assert(fx_z63_r3d_ne_apply(&io, 0) == 0);
     assert(fx_z63_r3d_ne_state() == FX_Z63_R3D_STOCK);
 

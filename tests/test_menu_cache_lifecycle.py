@@ -49,6 +49,7 @@ static int g_sync_calls;
 FxZ63PortState *fx_z63_port_state(void) { return &g_port; }
 void *fx_card_boot_allocate(void *ctx, uint32_t bytes) { (void)ctx; return calloc(1u, bytes ? bytes : 1u); }
 void fx_card_boot_release(void *ctx, void *p) { (void)ctx; free(p); }
+uint32_t fx_card_boot_wait_ms(void *ctx, uint32_t ms) { (void)ctx; (void)ms; return 0u; }
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *p) { (void)p; return NULL; }
 int z63_font_glyph_present(const struct z63_font_ops *ops, uint32_t cp) { (void)ops; (void)cp; return 1; }
 int fx_z63_item51_record_busy(void) { return 0; }

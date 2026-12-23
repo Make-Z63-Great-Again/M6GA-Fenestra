@@ -737,6 +737,21 @@ static void test_restore_and_rollback(void)
     assert(host_cookie == 0u && native_type == 2u);
     assert(host_port.prores_captured == 0u);
     assert(host_port.prores_writer_active == 0u);
+
+    /* A type picked after that is the user's and stays. */
+    assert(attach_service() == FX_OK);
+    status = get_status();
+    publish_policy(status.revision);
+    status = get_status();
+    assert(apply_grade(status.revision, FX_Z63_PRO_RES_GRADE_HQ,
+                       FX_Z63_PRO_RES_APPLY_CAPTURE |
+                       FX_Z63_PRO_RES_APPLY_SET_TYPE |
+                       FX_Z63_PRO_RES_APPLY_WRITER_RESTORE, 2u, 0u) == FX_OK);
+    assert(native_type == 4u);
+    native_type = 3u;
+    assert(detach_service(FX_RESOURCE_DETACH) == FX_OK);
+    assert(native_type == 3u && host_port.prores_captured == 0u);
+    native_type = 2u;
 }
 
 static void test_master_off_and_stop_drain(void)

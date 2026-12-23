@@ -98,11 +98,13 @@ uintptr_t fx_z63_record_host_movie;
 
 static uint32_t reservations, releases;
 static uint32_t prores_drains;
+static int lock_stuck; /* the test holds video_lock itself */
 /* Strong override of the ProRes weak hook: the record release route must call
  * it without holding video_lock, and this stub proves the lock is free and
  * can be taken before it returns. */
 void fx_z63_prores_stop_drained(FxZ63PortState *port, uint32_t movie) {
     assert(port);
+    if (lock_stuck) return;
     assert(atomic_load(&port->video_lock) == 0u);
     uint32_t expected = 0u;
     assert(atomic_compare_exchange_strong(&port->video_lock, &expected, 1u));
@@ -633,6 +635,26 @@ int main(void) {
     (void)fx_z63_record_nctg((uintptr_t)nctg_context, (uintptr_t)nctg_record,
                              0, 0, 0, 0, 0, 0);
     assert(*(uint32_t *)(void *)(nctg_record + 0xc4u) == UINT32_C(0x0a000f00));
+    assert(fx_z63_record_release(0, 0, 0, 0, 0, 0, 0, 0) == 1u);
+
+    /* Nobody gives the lock back: the camera still records, unchanged. */
+    setup();
+    enable_open_choice();
+    atomic_store(&host_port.video_lock, 1u);
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(rd32((uintptr_t)node + 0x1cu) == 5u && !fx_z63_record_h265_active());
+    atomic_store(&host_port.video_lock, 0u);
+    assert(fx_z63_record_release(0, 0, 0, 0, 0, 0, 0, 0) == 1u);
+    /* A release that missed the lock does not spoil the next recording. */
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(rd32((uintptr_t)node + 0x1cu) == 4u);
+    atomic_store(&host_port.video_lock, 1u);
+    lock_stuck = 1;
+    assert(fx_z63_record_release(0, 0, 0, 0, 0, 0, 0, 0) == 1u);
+    lock_stuck = 0;
+    atomic_store(&host_port.video_lock, 0u);
+    assert(fx_z63_record_resv((uintptr_t)descriptor, 5u, 0, 0, 0, 0, 0, 0) == 1u);
+    assert(rd32((uintptr_t)node + 0x1cu) == 4u && fx_z63_record_h265_active());
     assert(fx_z63_record_release(0, 0, 0, 0, 0, 0, 0, 0) == 1u);
 
     setup();

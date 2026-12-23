@@ -189,6 +189,7 @@ void fx_z63_raw_index_set(uint32_t index) {
 }
 void *fx_card_boot_allocate(void *ctx, uint32_t bytes) { (void)ctx; return malloc(bytes); }
 void fx_card_boot_release(void *ctx, void *p) { (void)ctx; free(p); }
+FxResult fx_card_boot_wait_ms(void *ctx, uint32_t ms) { (void)ctx; (void)ms; return FX_OK; }
 
 uint32_t fx_z63_directory_open(const char *path, int32_t *fd) {
     assert(mounted && !aborted && strcmp(path, "A:\\FENESTRA") == 0);
