@@ -38,7 +38,7 @@ class BootPackageSyncTests(unittest.TestCase):
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
             print(ran.stdout.strip())
             self.assertIn("RAWPREC_ONLY entries=2 menu_cache=23", ran.stdout)
-            self.assertIn("ALL_23 entries=23", ran.stdout)
+            self.assertIn("ALL entries=22", ran.stdout)
 
 
 if __name__ == "__main__":

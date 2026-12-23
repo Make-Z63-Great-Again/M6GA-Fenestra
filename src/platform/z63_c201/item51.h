@@ -45,46 +45,6 @@ enum {
                                  FX_Z63_ITEM51_ALLOW_VIEW_ASSIST |
                                  FX_Z63_ITEM51_ALLOW_LUT3D,
 };
-enum {
-    FX_Z63_NRAW_OPENGATE_OFF = 0u,
-    FX_Z63_H265_OPENGATE = 2u,
-    FX_Z63_NRAW_OPENGATE_4K = 4u,
-    FX_Z63_NRAW_OPENGATE_6K = 6u,
-};
-/* Movie file types that share the Open Gate sensor geometry. The latch keeps
- * the type it was raised for so a stale N-RAW latch cannot follow a ProRes
- * recording, or the other way round. */
-enum {
-    FX_Z63_OPENGATE_FILE_PRORES_422 = 4u,
-    FX_Z63_OPENGATE_FILE_PRORES_RAW = 5u,
-    FX_Z63_OPENGATE_FILE_NRAW = 6u,
-    FX_Z63_OPENGATE_FILE_H265_8BIT = 2u,
-    FX_Z63_OPENGATE_FILE_H265_10BIT = 3u,
-};
-enum {
-    FX_Z63_NRAW_RATE_59_94 = 4u,
-    FX_Z63_NRAW_RATE_50 = 5u,
-    FX_Z63_NRAW_RATE_30 = 6u,
-    FX_Z63_NRAW_RATE_25 = 7u,
-    FX_Z63_NRAW_RATE_24 = 8u,
-};
-#define FX_Z63_ITEM51_OG_TEXT_BASE UINT32_C(3319)
-#define FX_Z63_ITEM51_OG_TEXT_COUNT 8u
-#define FX_Z63_IMENU_STOCK 17u
-#define FX_Z63_IMENU_MAX 25u
-#ifndef FX_Z63_OPEN_GATE_50P
-#define FX_Z63_OPEN_GATE_50P 0
-#endif
-/* ProRes 422 3:2 stays closed. Movie frames other than RAW go through the
- * id 0x50 ring as width * rows / 2 bytes (0x40E67E5C). 6064x4040 needs
- * 12,249,088 bytes, the stock slot has 10,433,536, and the writer does not
- * check it (0x40CC065C): every frame would run 1.8 MB past its slot. The
- * H.265 session has its own larger ring and encoder surfaces; ProRes 422 has
- * neither. Set to 1 only for work on that. */
-#ifndef FX_Z63_OPEN_GATE_PRORES_422
-#define FX_Z63_OPEN_GATE_PRORES_422 0
-#endif
-
 typedef struct {
     _Atomic uint32_t master;
     _Atomic uint32_t desqueeze;
@@ -108,36 +68,12 @@ typedef struct {
     char lut3d_file_name[FX_Z63_LUT3D_MAX_FILES][FX_Z63_LUT3D_FILE_NAME_MAX];
     _Atomic uint32_t last_mask_ratio;
     _Atomic uint64_t window_rows;
-    /* 3:2 view state of an H.265 open-gate recording (see desqueeze_hook.c). */
     _Atomic uint32_t blacklevel_stills;
     _Atomic uint32_t af_overlay;
-    _Atomic uint32_t opengate_kind, opengate_rate;
-    _Atomic uint32_t opengate_file_type;
-    /* DIAG counters: ProRes rate rows and sample descriptions rewritten. */
-    _Atomic uint32_t prores_og_row_hits, prores_og_container_hits;
-    _Atomic uint32_t opengate_50p_qualified;
-    /* Plan latch: the kind every geometry reader uses. Written only where stock
-     * re-plans (the live-view applier) or the plan post-fix lowers it, never from
-     * the live menu choice. See opengate.c for the reader rule. */
-    _Atomic uint32_t opengate_latch, opengate_plan_mode;
-    _Atomic uint32_t imenu_cur, imenu_next, imenu_dir;
-    uint32_t imenu_ready, imenu_count;
-    uint16_t imenu_icons_high[FX_Z63_IMENU_MAX];
-    uint16_t imenu_icons_normal[FX_Z63_IMENU_MAX];
-    uint32_t imenu_conditions[FX_Z63_IMENU_MAX];
-    uint32_t imenu_labels[FX_Z63_IMENU_MAX];
 } FxZ63Item51;
 
 static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     if (!state) return;
-    state->imenu_ready = 0u;
-    state->imenu_count = 0u;
-    for (uint32_t i = 0u; i < FX_Z63_IMENU_MAX; ++i) {
-        state->imenu_icons_high[i] = 0u;
-        state->imenu_icons_normal[i] = 0u;
-        state->imenu_conditions[i] = 0u;
-        state->imenu_labels[i] = 0u;
-    }
     atomic_init(&state->master, FX_Z63_MASTER_OFF);
     atomic_init(&state->desqueeze, 0u);
     atomic_init(&state->nraw_tier, 3u);
@@ -177,17 +113,6 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     atomic_init(&state->window_rows, 0u);
     atomic_init(&state->blacklevel_stills, 0u);
     atomic_init(&state->af_overlay, 0u);
-    atomic_init(&state->opengate_kind, FX_Z63_NRAW_OPENGATE_OFF);
-    atomic_init(&state->opengate_rate, 0u);
-    atomic_init(&state->opengate_file_type, FX_Z63_OPENGATE_FILE_NRAW);
-    atomic_init(&state->prores_og_row_hits, 0u);
-    atomic_init(&state->prores_og_container_hits, 0u);
-    atomic_init(&state->opengate_50p_qualified, FX_Z63_OPEN_GATE_50P ? 1u : 0u);
-    atomic_init(&state->opengate_latch, FX_Z63_NRAW_OPENGATE_OFF);
-    atomic_init(&state->opengate_plan_mode, 0u);
-    atomic_init(&state->imenu_cur, UINT32_MAX);
-    atomic_init(&state->imenu_next, UINT32_MAX);
-    atomic_init(&state->imenu_dir, 0u);
 }
 int fx_z63_item51_master(const FxZ63Item51 *);
 int fx_z63_item51_feature_allowed(const FxZ63Item51 *, uint32_t);
@@ -206,14 +131,6 @@ int fx_z63_item51_select_lut3d_photo_log(struct FxZ63PortState *, uint32_t);
 int fx_z63_item51_select_blacklevel(struct FxZ63PortState *, uint32_t);
 uint32_t fx_z63_item51_thermal_policy(const struct FxZ63PortState *);
 int fx_z63_item51_select_af_overlay(struct FxZ63PortState *, uint32_t);
-int fx_z63_item51_qualify_opengate_50p(struct FxZ63PortState *, int);
-int fx_z63_item51_opengate_available(const struct FxZ63PortState *, uint32_t file_type);
-int fx_z63_item51_opengate_kind_allowed(uint32_t file_type, uint32_t kind);
-int fx_z63_item51_opengate_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate);
-int fx_z63_item51_select_opengate_for_file(struct FxZ63PortState *, uint32_t, uint32_t,
-                                           uint32_t);
-int fx_z63_item51_choose_opengate_row(struct FxZ63PortState *, uint32_t, uint32_t);
-void fx_z63_item51_clear_opengate(struct FxZ63PortState *);
 
 int fx_z63_item51_nlog_nr(const struct FxZ63PortState *, uint32_t *);
 int fx_z63_item51_log_type(const struct FxZ63PortState *, uint32_t *);
@@ -229,12 +146,5 @@ int fx_z63_item51_lut3d_photo_log(const struct FxZ63PortState *, uint32_t *);
 
 uint32_t fx_z63_item51_blacklevel_stills(const struct FxZ63PortState *);
 uint32_t fx_z63_item51_af_overlay(const struct FxZ63PortState *);
-int fx_z63_item51_opengate(const struct FxZ63PortState *, uint32_t, uint32_t *, uint32_t *);
-int fx_z63_item51_opengate_row_allowed(const struct FxZ63PortState *, uint32_t, uint32_t);
-uint32_t fx_z63_item51_opengate_row_id(uint32_t, uint32_t);
-uint32_t fx_z63_item51_opengate_imenu_slot(uint32_t, uint32_t);
-int fx_z63_item51_opengate_from_imenu(uint32_t, uint32_t *, uint32_t *);
-int fx_z63_imenu_build(FxZ63Item51 *, const uint16_t *, const uint16_t *,
-                       const uint32_t *, const uint32_t *);
 
 #endif

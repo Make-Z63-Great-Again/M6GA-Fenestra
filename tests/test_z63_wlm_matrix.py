@@ -219,12 +219,6 @@ FxResult fx_z63_nraw_resource(uint32_t op, FxPlatformOwner *o, uint64_t t, uint6
     (void)o; (void)t; (void)c; (void)q; (void)a;
     return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
 }}
-uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *p) {{ (void)p; return 0u; }}
-FxResult fx_z63_opengate_resource(uint32_t op, FxPlatformOwner *o, uint64_t t, uint64_t *c,
-                                  const FxServiceRequest *q, FxServiceReply *a) {{
-    (void)o; (void)t; (void)c; (void)q; (void)a;
-    return (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
-}}
 FxResult fx_z63_h265_quality_resource(uint32_t op, FxPlatformOwner *o, uint64_t t, uint64_t *c,
                                       const FxServiceRequest *q, FxServiceReply *a) {{
     (void)o; (void)t; (void)c; (void)q; (void)a;

@@ -128,28 +128,6 @@ FxResult fx_z63_native_page_apply(
     return FX_OK;
 }
 
-FxResult fx_z63_native_remap_rows(
-    FxNativeRow *rows,
-    uint32_t row_count,
-    const FxZ63RowRemap *maps,
-    uint32_t map_count) {
-    if (!rows || (map_count && !maps))
-        return FX_ARGUMENT;
-    for (uint32_t i = 0u; i < map_count; ++i) {
-        const FxZ63RowRemap *m = &maps[i];
-        if (m->index >= row_count || m->twin_index >= row_count ||
-            rows[m->index].word[6] != m->expected_id ||
-            rows[m->twin_index].word[6] != m->twin_id)
-            return FX_INTEGRITY;
-    }
-    for (uint32_t i = 0u; i < map_count; ++i) {
-        const FxZ63RowRemap *m = &maps[i];
-        rows[m->index].word[0] = m->text_id;
-        rows[m->index].word[5] = rows[m->twin_index].word[5];
-    }
-    return FX_OK;
-}
-
 FxResult fx_z63_monitor_layout(
     uintptr_t events[FX_Z63_MONITOR_STOCK_ROWS],
     FxNativeEvent handler[FX_Z63_MENU_HANDLER_EVENTS],

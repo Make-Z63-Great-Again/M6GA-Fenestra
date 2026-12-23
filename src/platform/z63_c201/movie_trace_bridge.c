@@ -719,7 +719,7 @@ static void fill_status(FxZ63PortState *port, FxZ63MovieTraceStatus *out)
 static int set_valid(const FxZ63MovieTraceSet *set)
 {
     return set && set->track_mask <= 0x1fu && set->thermal_armed <= 1u &&
-        set->thermal_profile <= FX_Z63_THERMAL_PROFILE_OPEN_GATE &&
+        set->thermal_profile <= FX_Z63_THERMAL_PROFILE_RETIRED_3 &&
         set->thermal_state <= FX_Z63_THERMAL_CRITICAL;
 }
 

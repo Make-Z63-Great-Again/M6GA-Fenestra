@@ -737,13 +737,10 @@ FxResult fx_z63_prores_resource(uint32_t op, FxPlatformOwner *owner,
     }
     return op == FX_RESOURCE_CALL ? FX_CAPABILITY : FX_ARGUMENT;
 }
-void fx_z63_imenu_prepare(FxZ63PortState *p) { (void)p; }
 FxResult fx_z63_video_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 FxResult fx_z63_photo_color(uint32_t o, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)q; (void)a; return FX_OK; }
 FxResult fx_z63_record_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 FxResult fx_z63_nraw_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
-uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *p) { (void)p; return 0u; }
-FxResult fx_z63_opengate_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 uint32_t fx_z63_raw_setting_get(uint32_t k) { (void)k; return 0u; }
 uint32_t fx_z63_pc_hsfc(void) { return 1u; }
 int fx_test_z63_photo_preimage_ok = 1;
@@ -761,24 +758,6 @@ uint32_t fx_z63_photo_setting_set(uint32_t k, uint32_t v) {
 }
 FxResult fx_z63_dehaze_preimage_check(void) { return FX_OK; }
 int fx_test_z63_dehaze_setting_preimage_ok = 1;
-int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
-    if (rate >= 32u) return 0;
-    uint32_t bit = 1u << rate;
-    uint32_t std = (1u << FX_Z63_NRAW_RATE_30) | (1u << FX_Z63_NRAW_RATE_25) |
-                   (1u << FX_Z63_NRAW_RATE_24);
-    uint32_t praw6 = (1u << FX_Z63_NRAW_RATE_25) | (1u << FX_Z63_NRAW_RATE_24);
-    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW && kind == FX_Z63_NRAW_OPENGATE_6K)
-        return (praw6 & bit) != 0u;
-    if (file_type == FX_Z63_OPENGATE_FILE_NRAW ||
-        file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
-        file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW)
-        return (std & bit) != 0u &&
-               (kind == FX_Z63_NRAW_OPENGATE_6K || kind == FX_Z63_NRAW_OPENGATE_4K);
-    if (file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
-        file_type == FX_Z63_OPENGATE_FILE_H265_10BIT)
-        return (std & bit) != 0u && kind == FX_Z63_H265_OPENGATE;
-    return 0;
-}
 uint32_t fx_z63_raw_index_get(void) { return 0u; }
 void fx_z63_raw_index_set(uint32_t i) { (void)i; }
 void fx_z63_ptp_init(FxPtp *ptp) {
@@ -1744,20 +1723,14 @@ int main(void) {
     atomic_store(&state1.app_ready, 1u);
     assert(state1.fenestra_master_on == 1u);
     assert(fx_z63_item51_master(&state1.item51) == 1);
-    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_NRAW_OPENGATE));
-    assert(!fx_z63_item51_opengate_available(&state1, 6u));
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_OK);
-    assert(fx_z63_item51_choose_opengate_row(&state1, 6u, 0x319bu));
+    /* The master and factory reset refuse while a movie is recording. */
     fx_test_z63_movie_state = 1u;
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_ERR_STATE);
     assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_ERR_STATE);
     assert(fx_z63_fenestra_gate_restore_factory(&state1) == Z63_GATE_ERR_STATE);
-    assert(fx_z63_item51_opengate(&state1, 6u, 0, 0));
     fx_test_z63_movie_state = 0u;
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_OK);
-    assert(!fx_z63_item51_opengate(&state1, 6u, 0, 0));
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_OK);
+    /* The retired bit cannot be switched on. */
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_RETIRED_30, 1) != Z63_GATE_OK);
+    assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_RETIRED_30));
     /* Debug bridge is default-off; the System menu toggle is the explicit arm. */
     assert(fx_z63_fenestra_feature_allowed(&state1, "debug_bridge") == 0);
     assert(state1.debug.enabled == 0u);
@@ -2967,7 +2940,7 @@ int main(void) {
     assert(fx_z63_fenestra_feature_allowed(&legacy, "nraw_tier") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "desqueeze") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "debug_bridge") == 0);
-    assert(!fx_z63_fenestra_gate_feature_enabled(&legacy, Z63_FEATURE_NRAW_OPENGATE));
+    assert(!fx_z63_fenestra_gate_feature_enabled(&legacy, Z63_FEATURE_RETIRED_30));
     assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
 
     /* 6a. Legacy FXGT3 combinations of debug/write bits never re-open the

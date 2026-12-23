@@ -233,12 +233,12 @@ class PartTests(unittest.TestCase):
         self.assertIn(0x40400123, code_constants(struct.pack('<2I', 0x52802468, 0x72a80808)))
 
     def test_feature_table(self):
-        rows = [dict(kind='route', address=0x40400000, bytes=4, name='g', sources=['opengate.c'],
+        rows = [dict(kind='route', address=0x40400000, bytes=4, name='g', sources=['nraw_hook.c'],
                      result=dict(status='found')),
                 dict(kind='window', address=0x403ffff0, bytes=64, name='z63_item51',
                      sources=['preimages/z63_item51'], result=dict(status='missing'))]
         group(rows)
-        self.assertEqual(rows[1]['features'], ['Open Gate'])
+        self.assertEqual(rows[1]['features'], ['N-RAW tiers'])
         [line] = summary(rows)
         self.assertEqual((line['places'], line['found'], line['missing']), (2, 1, 1))
         self.assertEqual(feature(['z63_wav_shutter.c']), 'shutter sound')

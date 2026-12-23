@@ -6,7 +6,6 @@
 
 #define FX_Z63_VIDEO_STOCK_ROWS 45u
 #define FX_Z63_VIDEO_ROWS 50u
-#define FX_Z63_FRAME_ROWS 127u
 #define FX_Z63_MONITOR_STOCK_ROWS 97u
 #define FX_Z63_MENU_HANDLER_EVENTS 45u
 #define FX_Z63_MENU_HANDLERS 8u
@@ -29,17 +28,6 @@ typedef struct {
     uintptr_t action;
 } FxZ63PageRowOp;
 
-/* Generic hidden-row twin remap descriptor: validates word[6] against
- * expected_id and twin_id, then copies word[5] from twin_index and assigns
- * text_id to word[0]. */
-typedef struct {
-    uint32_t index;
-    uint32_t twin_index;
-    uint32_t expected_id;
-    uint32_t twin_id;
-    uint32_t text_id;
-} FxZ63RowRemap;
-
 typedef struct {
     uint32_t row;
     uint64_t terminal, page;
@@ -60,12 +48,6 @@ FxResult fx_z63_native_page_apply(
     const FxZ63PageRowOp *ops,
     uint32_t op_count,
     uint32_t *out_count);
-
-FxResult fx_z63_native_remap_rows(
-    FxNativeRow *rows,
-    uint32_t row_count,
-    const FxZ63RowRemap *maps,
-    uint32_t map_count);
 
 FxResult fx_z63_monitor_layout(
     uintptr_t events[FX_Z63_MONITOR_STOCK_ROWS],

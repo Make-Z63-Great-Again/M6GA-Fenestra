@@ -39,7 +39,6 @@ FX_WEAK_DECL(FxResult, z63_svc_r3d_ne_resource, (uint32_t, FxPlatformOwner *, ui
 #include "sdk_services/z63_pixel_shift.h"
 #include "sdk_services/z63_photo_tools.h"
 #include "sdk_services/z63_photo_enhance.h"
-#include "sdk_services/z63_opengate.h"
 #include "sdk_services/z63_wav_shutter.h"
 #include "sdk_services/z63_callbacks.h"
 #include "sdk_services/z63_fn3.h"
@@ -125,21 +124,6 @@ FX_WEAK_DECL(FxResult, z63_svc_photo_enhance_config_write, (FxZ63PortState *,
                                                     const uint8_t *, uint32_t));
 /* Menu event return path; the real implementation lives in module_worker.c. */
 FX_WEAK_DECL(int, fx_z63_worker_bind_menu, (uint32_t owner, uint32_t feature_id));
-FX_WEAK_DECL(int, z63_svc_opengate_file_allowed, (FxZ63PortState *, uint32_t, uint32_t,
-                                          uint32_t));
-FX_WEAK_DECL(uint64_t, z63_svc_opengate_prores_row_bps, (FxZ63PortState *, uint32_t, uint32_t,
-                                                uint64_t));
-FX_WEAK_DECL(uint32_t, z63_svc_opengate_record_height, (FxZ63PortState *, uint32_t,
-                                               uint32_t));
-FX_WEAK_DECL(FxResult, z63_svc_opengate_select, (FxZ63PortState *, uint32_t, uint32_t,
-                                        uint32_t));
-FX_WEAK_DECL(FxResult, z63_svc_opengate_clear, (FxZ63PortState *));
-FX_WEAK_DECL(FxResult, z63_svc_opengate_status, (FxZ63PortState *, uint32_t,
-                                        FxZ63OpenGateStatus *));
-extern FxResult fx_z63_opengate_resource(uint32_t, FxPlatformOwner *, uint64_t,
-                                         uint64_t *, const FxServiceRequest *,
-                                         FxServiceReply *);
-extern uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *);
 FX_WEAK_DECL(FxResult, z63_svc_dehaze_preimage_check, (void));
 FX_WEAK_DECL(int, z63_svc_dehaze_setting_preimage_ok, (void));
 FX_WEAK_DECL(uint32_t, z63_svc_dehaze_setting_get, (void));
@@ -377,7 +361,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        Z63_LOG_CURVE = 20u, Z63_VIEW_ASSIST = 21u, Z63_MENU = 22u,
        Z63_GATE = 23u, Z63_PRO_RES = 24u,
        Z63_NLOG_NR = 26u, Z63_RAW_PRECAPTURE = 27u, Z63_PIXEL_SHIFT = 28u,
-       Z63_PHOTO_TOOLS = 29u, Z63_PHOTO_ENHANCE = 30u, Z63_OPENGATE = 31u,
+       Z63_PHOTO_TOOLS = 29u, Z63_PHOTO_ENHANCE = 30u, /* 31 is retired. */
        Z63_DEHAZE = 32u, BLACKLEVEL = 33u, Z63_WAV_SHUTTER = 34u,
        Z63_CALLBACKS = 35u, Z63_FN3 = 36u, MOVIE_TRACE = 37u,
        Z63_AF_OVERLAY = 38u, Z63_FONT = 39u, VIDEO_COLOR_V2 = 40u,
@@ -1181,71 +1165,6 @@ static FxResult z63_photo_enhance_call(FxZ63PortState *port,
     return FX_ARGUMENT;
 }
 
-static FxResult z63_opengate_call(FxZ63PortState *port, const FxServiceRequest *q,
-                                  FxServiceReply *a) {
-    if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
-        return FX_ARGUMENT;
-    uint32_t op = (uint32_t)q->arg[2];
-    a->bytes = 0u;
-    if (op == FX_Z63_OPENGATE_STATUS || op == FX_Z63_OPENGATE_SELECT ||
-        op == FX_Z63_OPENGATE_FILE_ALLOWED) {
-        FxZ63OpenGateSelect request;
-        if (q->bytes != (uint32_t)sizeof(request))
-            return FX_ARGUMENT;
-        memcpy(&request, q->data, sizeof(request));
-        if (request.reserved)
-            return FX_ARGUMENT;
-        if (op == FX_Z63_OPENGATE_STATUS) {
-            if (!FX_WEAK_HOOK_PRESENT(z63_svc_opengate_status))
-                return FX_CAPABILITY;
-            FxZ63OpenGateStatus status;
-            FxResult result = z63_svc_opengate_status(port, request.file_type, &status);
-            if (result == FX_OK) {
-                status.revision = fx_z63_opengate_policy_revision(port);
-                memcpy(a->data, &status, sizeof(status));
-                a->bytes = (uint32_t)sizeof(status);
-            }
-            return result;
-        }
-        if (op == FX_Z63_OPENGATE_SELECT && !FX_WEAK_HOOK_PRESENT(z63_svc_opengate_select))
-            return FX_CAPABILITY;
-        if (op == FX_Z63_OPENGATE_FILE_ALLOWED && !FX_WEAK_HOOK_PRESENT(z63_svc_opengate_file_allowed))
-            return FX_CAPABILITY;
-        if (op == FX_Z63_OPENGATE_SELECT)
-            return z63_svc_opengate_select(port, request.file_type, request.kind, request.rate);
-        a->value[0] = (uint64_t)(uint32_t)z63_svc_opengate_file_allowed(
-            port, request.file_type, request.kind, request.rate);
-        return FX_OK;
-    }
-    if (op == FX_Z63_OPENGATE_CLEAR) {
-        if (q->bytes)
-            return FX_ARGUMENT;
-        return FX_WEAK_HOOK_PRESENT(z63_svc_opengate_clear) ? z63_svc_opengate_clear(port) : FX_CAPABILITY;
-    }
-    if (op == FX_Z63_OPENGATE_RECORD_HEIGHT) {
-        FxZ63OpenGateHeight request;
-        if (q->bytes != (uint32_t)sizeof(request))
-            return FX_ARGUMENT;
-        memcpy(&request, q->data, sizeof(request));
-        if (request.reserved || !FX_WEAK_HOOK_PRESENT(z63_svc_opengate_record_height))
-            return request.reserved ? FX_ARGUMENT : FX_CAPABILITY;
-        a->value[0] = z63_svc_opengate_record_height(port, request.file_type, request.kind);
-        return FX_OK;
-    }
-    if (op == FX_Z63_OPENGATE_PRORES_ROW_BPS) {
-        FxZ63OpenGateRowBps request;
-        if (q->bytes != (uint32_t)sizeof(request) || !FX_WEAK_HOOK_PRESENT(z63_svc_opengate_prores_row_bps))
-            return q->bytes != (uint32_t)sizeof(request) ? FX_ARGUMENT : FX_CAPABILITY;
-        memcpy(&request, q->data, sizeof(request));
-        const uint64_t stock_bps = (uint64_t)request.bps[0] |
-            ((uint64_t)request.bps[1] << 32);
-        a->value[0] = z63_svc_opengate_prores_row_bps(
-            port, request.file_type, request.kind, stock_bps);
-        return FX_OK;
-    }
-    return FX_ARGUMENT;
-}
-
 FX_WEAK_DECL(FxResult, fx_z63_debug_resource, (FxZ63PortState *, uint32_t, FxPlatformOwner *,
                                       uint64_t, uint64_t *, const FxServiceRequest *,
                                       FxServiceReply *));
@@ -1587,23 +1506,6 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_photo_enhance_call(port, q, a);
-    }
-    if (binding->address == Z63_OPENGATE) {
-        /* Detach and panic always run so a bound policy is retired and the
-         * stock geometry restored even if the feature gate has been pulled. */
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
-            return fx_z63_opengate_resource(op, owner, token, cookie, q, a);
-        /* The feature is default-off: with the switch off every other op
-         * answers FX_CAPABILITY before any state is read or written. */
-        if (!gate_allows("nraw_opengate")) return FX_CAPABILITY;
-        if (op == FX_RESOURCE_ATTACH)
-            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
-        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        FxZ63PortState *port = fx_z63_port_state();
-        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        if (q && q->arg[2] == FX_Z63_OPENGATE_POLICY)
-            return fx_z63_opengate_resource(op, owner, token, cookie, q, a);
-        return z63_opengate_call(port, q, a);
     }
     if (binding->address == Z63_DEHAZE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
@@ -1972,9 +1874,6 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_PHOTO_ENHANCE_BINDING, .kind = FX_BIND_DEVICE,
      .abi = FX_CALL_DEVICE, .version = FX_Z63_PHOTO_ENHANCE_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_PHOTO_ENHANCE},
-    {.name = FX_Z63_OPENGATE_BINDING, .kind = FX_BIND_DEVICE,
-     .abi = FX_CALL_DEVICE, .version = FX_Z63_OPENGATE_VERSION,
-     .capabilities = FX_SDK_BINDING, .address = Z63_OPENGATE},
     {.name = FX_Z63_DEHAZE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_DEHAZE_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_DEHAZE},

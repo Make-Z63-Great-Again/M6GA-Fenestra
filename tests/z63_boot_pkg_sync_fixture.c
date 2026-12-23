@@ -305,7 +305,8 @@ static void run_tests(void) {
     assert(fx_z63_boot_pkg_should_include("rawprec", 1, only_pc) == 1);
     assert(fx_z63_boot_pkg_should_include("blklvl", 1, only_pc) == 0);
     assert(fx_z63_boot_pkg_should_include("opengate", 1, only_pc) == 0);
-    assert(fx_z63_boot_pkg_should_include("opengate", 1, cat_bit(Z63_FEATURE_NRAW_OPENGATE)) == 1);
+    /* Retired: an old card may still carry the plugin and its saved bit. */
+    assert(fx_z63_boot_pkg_should_include("opengate", 1, cat_bit(Z63_FEATURE_RETIRED_30)) == 0);
     assert(fx_z63_boot_pkg_should_include("zhfont", 1, cat_bit(Z63_FEATURE_ZH_FONT)) == 1);
     assert(fx_z63_boot_pkg_should_include("cfgmenu", 0, 0u) == 1);
     assert(fx_z63_boot_pkg_should_include("rawprec", 0, only_pc) == 0);
@@ -378,7 +379,8 @@ static void run_tests(void) {
     fx_z63_boot_pkg_sync_stats(&ss);
     assert(ss.status == FX_Z63_BPKG_SYNC_SKIPPED && g_total_writes == prev_w);
 
-    /* 5. Debounce coalesces rapid toggles, then rebuilds ALL 23 and preserves .BAK. */
+    /* 5. Debounce coalesces rapid toggles, then rebuilds all but
+     * the retired plugin and preserves .BAK. */
     uint64_t all_mask = UINT64_C(0x1ffffffff);
     g_port.fenestra_adapter.gate.enabled_mask = only_pc | cat_bit(Z63_FEATURE_BLACKLEVEL);
     fx_z63_boot_pkg_sync_notify(&g_port);
@@ -396,10 +398,10 @@ static void run_tests(void) {
     assert(bin && bak);
     assert(fx_boot_package_parse(&parsed, bin->data, bin->len, g_identity) == FX_OK);
     uint32_t bin_count = parsed.count;
-    assert(bin_count == 23u && strcmp(parsed.entries[0].name, "rawprec") == 0);
+    assert(bin_count == 22u && strcmp(parsed.entries[0].name, "rawprec") == 0);
     assert(fx_boot_package_parse(&parsed, bak->data, bak->len, g_identity) == FX_OK);
     assert(parsed.count == 2u);
-    printf("ALL_23 entries=%u pkg_bytes=%u writes=%u bytes_written=%u peak=%u\n",
+    printf("ALL entries=%u pkg_bytes=%u writes=%u bytes_written=%u peak=%u\n",
            bin_count, bin->len, ss.writes, ss.bytes, ss.peak_bytes);
 
     /* 6. Mid-build abort (simulated power cut/shutdown) preserves live BOOTPKG.BIN and deletes .NEW. */

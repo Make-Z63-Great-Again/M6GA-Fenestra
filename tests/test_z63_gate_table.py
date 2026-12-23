@@ -179,7 +179,7 @@ static void register_all_spies(void)
     for (uint32_t i = 0u; i < 35u; ++i) {
         uint32_t id = i + 1u;
         uint16_t flags = Z63_GATE_FF_NONE;
-        if (id == Z63_FEATURE_NRAW_OPENGATE) flags |= Z63_GATE_FF_BUSY_BLOCK_SET;
+        if (id == Z63_FEATURE_DEHAZE) flags |= Z63_GATE_FF_BUSY_BLOCK_SET;
         if (id == Z63_FEATURE_R3D_NE)        flags |= Z63_GATE_FF_BUSY_BLOCK_OFF_IF_ACTIVE;
         if (id == Z63_FEATURE_ZH_FONT)       flags |= Z63_GATE_FF_DEFER_FONT | Z63_GATE_FF_USER_OFF_STICKY;
         if (id == Z63_FEATURE_VIDEO_COLOR_LUT) flags |= Z63_GATE_FF_ROLLBACK_ON_OFF;
@@ -302,10 +302,10 @@ int main(void)
 
     /* 3. Flag semantics: BUSY_BLOCK_SET, BUSY_BLOCK_OFF_IF_ACTIVE, ROLLBACK_ON_OFF,
      *    LUT_CONFIG_SYNC, and z63_gate_feature_is_enabled probe. */
-    assert(fx_z63_fenestra_gate_set_feature(&g_port, Z63_FEATURE_NRAW_OPENGATE, 0) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_set_feature(&g_port, Z63_FEATURE_DEHAZE, 0) == Z63_GATE_OK);
     g_record_busy = 1;
     trace_clear();
-    assert(fx_z63_fenestra_gate_set_feature(&g_port, Z63_FEATURE_NRAW_OPENGATE, 1) == Z63_GATE_ERR_STATE);
+    assert(fx_z63_fenestra_gate_set_feature(&g_port, Z63_FEATURE_DEHAZE, 1) == Z63_GATE_ERR_STATE);
     assert(g_trace_len == 0u);
     g_active_id = Z63_FEATURE_R3D_NE;
     assert(z63_gate_feature_is_enabled(&g_port, Z63_FEATURE_R3D_NE) == 1);
@@ -371,9 +371,9 @@ int main(void)
     /* 9. Power was cut between removing GATE.CFG and renaming GATE.NEW: the
      * checked copy counts. A damaged one does not. */
     for (int damaged = 0; damaged < 2; ++damaged) {
-        const uint64_t only_open_gate = UINT64_C(1) << (Z63_FEATURE_NRAW_OPENGATE - 1u);
+        const uint64_t only_one = UINT64_C(1) << (Z63_FEATURE_DEHAZE - 1u);
         uint8_t record[Z63_GATE_RECORD_BYTES];
-        assert(z63_gate_record_encode(1, only_open_gate, record) == Z63_GATE_OK);
+        assert(z63_gate_record_encode(1, only_one, record) == Z63_GATE_OK);
         if (damaged) record[12] ^= 1u;
         memcpy(g_gate_cfg, record, sizeof(record));
         g_gate_cfg_len = (uint32_t)sizeof(record);
@@ -382,8 +382,29 @@ int main(void)
         trace_clear();
         (void)fx_z63_fenestra_gate_boot_defer_font(&g_port);
         const uint64_t got = g_port.fenestra_adapter.gate.enabled_mask;
-        assert(damaged ? got != only_open_gate : got == only_open_gate);
+        assert(damaged ? got != only_one : got == only_one);
         g_gate_is_new = 0;
+    }
+
+    /* 10. A file written while 3:2 recording still existed: its bit loads
+     * nothing, and the features saved around it keep their own bits. */
+    {
+        const uint64_t retired = UINT64_C(1) << 26;
+        const uint64_t others = (UINT64_C(1) << 25) | (UINT64_C(1) << 27);
+        assert(z63_feature_catalog(0)[26].id_code == Z63_FEATURE_RETIRED_30);
+        uint8_t record[Z63_GATE_RECORD_BYTES];
+        assert(z63_gate_record_encode(1, retired | others, record) == Z63_GATE_OK);
+        memcpy(g_gate_cfg, record, sizeof(record));
+        g_gate_cfg_len = (uint32_t)sizeof(record);
+        memset(&g_port, 0, sizeof(g_port));
+        trace_clear();
+        (void)fx_z63_fenestra_gate_boot_defer_font(&g_port);
+        assert(g_port.fenestra_master_on == 1u);
+        assert((g_port.fenestra_adapter.gate.enabled_mask & others) == others);
+        assert(!fx_z63_fenestra_gate_feature_enabled(&g_port, Z63_FEATURE_RETIRED_30));
+        assert(!fx_z63_fenestra_feature_allowed(&g_port, "nraw_opengate"));
+        for (uint32_t i = 0u; i < g_trace_len; ++i)
+            assert(g_trace[i].id_code != Z63_FEATURE_RETIRED_30);
     }
     return 0;
 }

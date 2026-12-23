@@ -57,7 +57,7 @@ enum {
     PRORES_OPT_TEXT = H265_OPT_TEXT + 5u,
     NRAW_OPT_TEXT = PRORES_OPT_TEXT + 4u,
     DESQ_OPT_TEXT = NRAW_OPT_TEXT + 4u,
-    OG_OPT_TEXT = FX_Z63_ITEM51_OG_TEXT_BASE,
+    /* 3319..3326 are free: a retired feature used them. */
     WAV_TITLE_TEXT = 3327u,
     WAV_ROW_TEXT,
     WAV_OPT_TEXT,
@@ -116,9 +116,7 @@ _Static_assert(LUT_ROW_TEXT == 3482u && LUT_TEXT_END <= TEXT_BANK_END,
                "LUT texts must use the reserved tail of the menu bank");
 _Static_assert(THERMAL_SWITCH_TEXT == 3480u && THERMAL_SWITCH_TEXT < LUT_ROW_TEXT,
                "thermal text must follow the reserved C4 WAV text block");
-_Static_assert(OG_OPT_TEXT == DESQ_OPT_TEXT + 8u, "Open Gate text IDs follow Desqueeze");
-_Static_assert(OG_OPT_TEXT + FX_Z63_ITEM51_OG_TEXT_COUNT == WAV_TITLE_TEXT,
-               "Open Gate text IDs fit before WAV title");
+_Static_assert(DESQ_OPT_TEXT + 16u == WAV_TITLE_TEXT, "menu text IDs must not move");
 _Static_assert(RAW_UNCROP_ROW_TEXT + 1u <= EXT_TEXT_BASE,
                "photo text IDs fit before extension text IDs");
 _Static_assert(EXT_TEXT_END == FX_Z63_AF_OVERLAY_TEXT_BASE,

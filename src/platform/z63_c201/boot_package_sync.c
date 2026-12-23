@@ -80,6 +80,7 @@ int fx_z63_boot_pkg_should_include(const char *id, int master_on, uint64_t enabl
     if (!master_on) return 0;
     if (cached && feature_id[0]) {
         uint32_t code = z63_feature_code_for_manifest_id(feature_id);
+        if (code == Z63_FEATURE_RETIRED_30) return 0; /* an old plugin file */
         if (code) {
             uint64_t bit = feature_bit(code);
             if (!bit) return 1;

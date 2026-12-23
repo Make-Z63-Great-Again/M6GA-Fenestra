@@ -83,7 +83,6 @@ class Item51Tests(unittest.TestCase):
         self.assertIn("nraw.factor", deferred_names)
         self.assertIn("log.type.pc_id", deferred_names)
         self.assertIn("bl.registry", deferred_names)
-        self.assertIn("geom.rec6", deferred_names)
         self.assertIn("video.template", deferred_names)
         self.assertIn("monitor.template", deferred_names)
         self.assertIn("menu.page", deferred_names)
@@ -104,9 +103,6 @@ class Item51Tests(unittest.TestCase):
         self.assertIn(".quad 0xa028d8560\n.word 0x40,0x0", asm)
         self.assertIn(".quad 0xa029988f4\n.word 0x8,0x3", asm)
         self.assertIn(".quad 0xa0284aade\n.word 0x47e,0x3", asm)
-        self.assertIn(".quad 0xa0298eca0\n.word 0x230,0x3", asm)
-        self.assertEqual(preimages.window_flags(0xA0298ECA0, 0x230), 3)
-        self.assertEqual(preimages.window_flags(0xA0298EEBC, 0x230), 0)
 
     def test_runtime_switch_and_rollback_fixture(self):
         compiler = shutil.which("clang") or shutil.which("gcc")
@@ -172,36 +168,6 @@ class Item51Tests(unittest.TestCase):
             self.assertEqual(run.stdout.count("slot10 equivalence: ok cave="), 2, run.stdout)
             self.assertIn("slot stock preimages: 13 match the local image", run.stdout)
             self.assertNotIn("slot10 equivalence: skipped", run.stdout)
-
-    def test_opengate_geometry_and_header_fixture(self):
-        # 0: the default build, ProRes 422 3:2 refused. 1: its geometry.
-        for prores_422 in (0, 1):
-            with self.subTest(prores_422=prores_422):
-                self._run_opengate_fixture(prores_422)
-
-    def _run_opengate_fixture(self, prores_422):
-        compiler = shutil.which("clang") or shutil.which("gcc")
-        self.assertIsNotNone(compiler, "Clang or GCC is required")
-        build = ROOT / "build"
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="z63-opengate-", dir=build) as temporary:
-            binary = Path(temporary) / "fixture.exe"
-            command = [
-                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                "-Wshadow", f"-DFX_Z63_OPEN_GATE_PRORES_422={prores_422}",
-                "-I", "include", "-I", "src/platform/z63_c201",
-                "src/platform/z63_c201/item51.c",
-                "src/platform/z63_c201/menu_layout.c",
-                "src/platform/z63_c201/opengate.c",
-                "src/platform/z63_c201/opengate_af.c",
-                "src/memory.c",
-                "tests/z63_opengate_fixture.c",
-                "-o", str(binary),
-            ]
-            built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            run = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=10)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     @unittest.skipUnless(os.environ.get("FENESTRA_Z63_ORIGINAL") or os.environ.get("Z63_STOCK_EG_201"),
                          "set FENESTRA_Z63_ORIGINAL or Z63_STOCK_EG_201 to a C2.01 EG image")

@@ -41,7 +41,6 @@ FEATURES = (
     ('N-Log noise reduction', r'nlog_nr'),
     ('view assist and LUT', r'view_assist|lut3d'),
     ('Log curve and colour', r'log_|photo_log|z63_tone'),
-    ('Open Gate', r'opengate|imenu'),
     ('video menu controls', r'video_controls'),
     ('recording and card trace', r'record_|movie_trace|audio_capture'),
     ('gyro', r'gyro'),

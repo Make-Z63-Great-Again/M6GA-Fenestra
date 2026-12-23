@@ -20,7 +20,6 @@ EXPECTED_CARD_PLUGINS = {
     "h265q":    ("h265_quality", "native_video_h265"),
     "nlog_nr":  ("nlog_nr", "cat_video"),
     "nrawtier": ("nraw_tier", "native_video_nraw"),
-    "opengate": ("opengate", "native_video_file"),
     "photenh":  ("photo_enhance", "cat_photo"),
     "prorctl":  ("prores_ctrl", "native_video_file"),
     "pxshift":  ("pixel_shift", "cat_photo"),
@@ -146,7 +145,7 @@ int main(void) {
     assert(z63_feature_code_for_manifest_id("org.m6ga.blacklevel") == Z63_FEATURE_BLACKLEVEL);
     assert(z63_feature_code_for_manifest_id("org.m6ga.gyro_sidecar") == Z63_FEATURE_GYRO_GCSV);
     assert(z63_feature_code_for_manifest_id("org.m6ga.nlog_nr") == Z63_FEATURE_NLOG_NR);
-    assert(z63_feature_code_for_manifest_id("org.m6ga.opengate") == Z63_FEATURE_NRAW_OPENGATE);
+    assert(z63_feature_code_for_manifest_id("org.m6ga.opengate") == Z63_FEATURE_RETIRED_30);
     assert(z63_feature_code_for_manifest_id("org.m6ga.pixel_shift") == Z63_FEATURE_PIXEL_SHIFT);
     assert(z63_feature_code_for_manifest_id("org.m6ga.nonexistent") == 0u);
 

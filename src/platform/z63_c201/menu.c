@@ -11,7 +11,6 @@
 #include "log_interlock.h"
 #include "nlog_nr_runtime.h"
 #include "view_assist_runtime.h"
-#include "imenu.h"
 #include "z63_feature_catalog.h"
 #include "zh_font_loader.h"
 #include "save_diag.h"
@@ -200,7 +199,6 @@ FX_WEAK_DECL(const FxNativePage *, fx_test_z63_monitor_page, (void));
 FX_WEAK_DECL(const FxNativeDescriptor *, fx_test_z63_monitor_descriptor, (void));
 FX_WEAK_DECL(const FxNativeEvent *, fx_test_z63_monitor_row29_events, (void));
 FX_WEAK_DECL(const FxNativePage *, fx_test_z63_sound_page, (void));
-extern uint32_t fx_test_z63_file_type;
 static FxNativePage *setup(void) { return fx_test_z63_setup_page(); }
 static uintptr_t stock_descriptor_addr(void) { return fx_test_z63_stock_descriptor(); }
 static const FxNativeEvent *stock_navigation(void) { return fx_test_z63_stock_navigation(); }
@@ -209,7 +207,6 @@ static _Atomic uintptr_t *attribute_root_slot(void) { return fx_test_z63_attribu
 static int stock_descriptor_valid(const FxNativeDescriptor *stock) {
     return stock && stock->count == STOCK_ROWS && stock->header && stock->rows && stock->events;
 }
-static uint32_t menu_file_type(void) { return fx_test_z63_file_type; }
 #endif
 
 static _Atomic uintptr_t *descriptor(void) {
@@ -966,10 +963,6 @@ static FxNativePage *resolve_attached_page(FxZ63Menu *state, uint32_t spec_idx) 
     }
     state->active_attach_idx = spec_idx;
     return &ap->page;
-}
-
-uint32_t fx_z63_menu_file_type(void) {
-    return menu_file_type();
 }
 
 static uint32_t handled(void *context) {
@@ -1743,10 +1736,6 @@ static int sync_layouts(FxZ63Menu *state) {
         }
         state->monitor_feature_mask = (enable_va ? 1u : 0u) | (enable_mon_row ? 2u : 0u);
     }
-    if (atomic_load_explicit(&state->ready, memory_order_acquire) &&
-        fx_z63_item51_master(&state->owner->item51) &&
-        !state->owner->item51.imenu_ready)
-        fx_z63_imenu_prepare(state->owner);
     state->layout_mask = combined;
     return 1;
 }
@@ -2278,8 +2267,6 @@ static void menu_install_locked(FxZ63PortState *owner) {
                 atomic_store_explicit(&s_menu_new_desc, (uintptr_t)&state->descriptor, memory_order_release);
                 owner->menu_reserved = 0;
                 menu_note_reason(owner, FX_Z63_MENU_OK);
-                if (fx_z63_item51_master(&owner->item51))
-                    fx_z63_imenu_prepare(owner);
                 return;
             }
             atomic_store_explicit(&state->ready, 0u, memory_order_release);

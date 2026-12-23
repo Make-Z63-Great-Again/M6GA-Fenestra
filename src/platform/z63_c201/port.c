@@ -8,8 +8,6 @@
 extern int fx_card_port_undone(void);
 extern void fx_z63_startup_watch_start(FxZ63PortState *);
 FX_WEAK_DECL(void, fx_z63_font_detach, (FxZ63PortState *));
-FX_WEAK_DECL(void, fx_z63_imenu_detach, (FxZ63PortState *));
-FX_WEAK_DECL(void, fx_z63_opengate_detach, (void));
 FX_WEAK_DECL(void, fx_z63_log_pipeline_sync, (uint32_t type));
 #endif
 
@@ -278,8 +276,6 @@ static void shutdown_port(void) {
     /* Stock objects that may still hold a pointer into Port memory. The camera
      * keeps running after a cancel, so they go back too. */
     if (state && FX_WEAK_HOOK_PRESENT(fx_z63_font_detach)) fx_z63_font_detach(state);
-    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_imenu_detach)) fx_z63_imenu_detach(state);
-    if (state && FX_WEAK_HOOK_PRESENT(fx_z63_opengate_detach)) fx_z63_opengate_detach();
     if (state && FX_WEAK_HOOK_PRESENT(fx_z63_log_pipeline_sync)) fx_z63_log_pipeline_sync(0u); /* two NCTG function slots */
 #endif
     sd_flags |= fx_z63_startup_stop_status();

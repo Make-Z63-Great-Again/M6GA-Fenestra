@@ -189,9 +189,12 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_CATEGORY_VIDEO
     },
     {
-        Z63_FEATURE_NRAW_OPENGATE, "nraw_opengate", "camera.video.codec_nraw.opengate",
-        "video.record.geometry.opengate_3_2", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_DEFAULT_OFF,
+        /* Retired. GATE.CFG stores one bit per catalog position, so the row
+         * stays where it is and an old file still reads correctly. Hidden and
+         * without a provider: the bit cannot be switched on and loads nothing. */
+        Z63_FEATURE_RETIRED_30, "nraw_opengate", 0,
+        "video.record.geometry.retired", Z63_EXT_KIND_PROVIDER,
+        Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN,
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_VIDEO
     },
@@ -295,7 +298,7 @@ uint32_t z63_feature_code_for_manifest_id(const char *feature_id)
         { "gyro_sidecar", Z63_FEATURE_GYRO_GCSV },
         { "nlog_nr",      Z63_FEATURE_NLOG_NR },
         { "noise_filter", Z63_FEATURE_NOISEFLT },
-        { "opengate",     Z63_FEATURE_NRAW_OPENGATE },
+        { "opengate",     Z63_FEATURE_RETIRED_30 },
         { "pixel_shift",  Z63_FEATURE_PIXEL_SHIFT },
     };
     for (size_t i = 0u; i < sizeof(k_aliases) / sizeof(k_aliases[0]); ++i) {

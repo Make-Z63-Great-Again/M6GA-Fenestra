@@ -397,156 +397,6 @@ SERVICE_HOOK_TARGETS = {
     'z63_af_gate_hook': ('fx_z63_af_overlay_hooks', 0),
 }
 
-OPENGATE_ROUTES = (
-    ('frame.cursor', 'fx_z63_frame_cursor'),
-    ('frame.mark', 'fx_z63_frame_mark'),
-    ('frame.select', 'fx_z63_frame_select'),
-    ('frame.row.50k6', 'fx_z63_frame_row_state'),
-    ('frame.row.30k6', 'fx_z63_frame_row_state'),
-    ('frame.row.25k6', 'fx_z63_frame_row_state'),
-    ('frame.row.24k6', 'fx_z63_frame_row_state'),
-    ('frame.row.504k', 'fx_z63_frame_row_state'),
-    ('frame.row.304k', 'fx_z63_frame_row_state'),
-    ('frame.row.254k', 'fx_z63_frame_row_state'),
-    ('frame.row.244k', 'fx_z63_frame_row_state'),
-    ('frame.row.h8.30', 'fx_z63_frame_row_state'),
-    ('frame.row.h8.25', 'fx_z63_frame_row_state'),
-    ('frame.row.h8.24', 'fx_z63_frame_row_state'),
-    ('frame.row.h10.30', 'fx_z63_frame_row_state'),
-    ('frame.row.h10.25', 'fx_z63_frame_row_state'),
-    ('frame.row.h10.24', 'fx_z63_frame_row_state'),
-    ('geom.plan.bl', 'fx_z63_opengate_plan'),
-    ('geom.plan.tail', 'fx_z63_opengate_plan'),
-    ('nraw.header.0', 'fx_z63_opengate_nraw_header'),
-    ('nraw.header.1', 'fx_z63_opengate_nraw_header'),
-    ('geom.replan', 'fx_z63_opengate_replan'),
-    ('geom.sens_copy', 'fx_z63_opengate_sens'),
-    ('geom.dims.0', 'fx_z63_opengate_dims'),
-    ('geom.dims.1', 'fx_z63_opengate_dims'),
-    ('geom.dims.2', 'fx_z63_opengate_dims'),
-    ('geom.dims.3', 'fx_z63_opengate_dims'),
-    ('geom.dims.4', 'fx_z63_opengate_dims'),
-    ('geom.tail.d78c', 'fx_z63_og_tail_d78c'),
-    ('geom.tail.d804', 'fx_z63_og_tail_d804'),
-    ('geom.tail.da18', 'fx_z63_og_tail_da18'),
-    ('geom.eb40.0', 'fx_z63_opengate_leaf_eb40'),
-    ('geom.eb40.1', 'fx_z63_opengate_leaf_eb40'),
-    ('geom.eb40.2', 'fx_z63_opengate_leaf_eb40'),
-    ('geom.eb40.3', 'fx_z63_opengate_leaf_eb40'),
-    ('geom.eb40.4', 'fx_z63_opengate_leaf_eb40'),
-    ('geom.ebc0.0', 'fx_z63_opengate_leaf_ebc0'),
-    ('geom.ebc0.1', 'fx_z63_opengate_leaf_ebc0'),
-    ('geom.ec38.0', 'fx_z63_opengate_leaf_ec38'),
-    ('geom.ec38.1', 'fx_z63_opengate_leaf_ec38'),
-    ('geom.ec38.2', 'fx_z63_opengate_leaf_ec38'),
-    ('geom.ee00.0', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00.1', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00.2', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00.3', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00.4', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00.5', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00.6', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00.7', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00.8', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00t.0', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00t.1', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.ee00t.2', 'fx_z63_opengate_leaf_ee00'),
-    ('geom.cls.0', 'fx_z63_opengate_classify'),
-    ('geom.cls.1', 'fx_z63_opengate_classify'),
-    ('geom.cls.2', 'fx_z63_opengate_classify'),
-    ('geom.cls.3', 'fx_z63_opengate_classify'),
-    ('geom.cls.4', 'fx_z63_opengate_classify'),
-    ('geom.cls.5', 'fx_z63_opengate_classify'),
-    ('geom.cls.6', 'fx_z63_opengate_classify'),
-    ('geom.cls.7', 'fx_z63_opengate_classify'),
-    ('geom.cls.8', 'fx_z63_opengate_classify'),
-    ('geom.cls.9', 'fx_z63_opengate_classify'),
-    ('geom.cls.10', 'fx_z63_opengate_classify'),
-    ('geom.cls.11', 'fx_z63_opengate_classify'),
-    ('geom.cls.12', 'fx_z63_opengate_classify'),
-    ('geom.cls.13', 'fx_z63_opengate_classify'),
-    ('geom.cls.14', 'fx_z63_opengate_classify'),
-    ('geom.cls.15', 'fx_z63_opengate_classify'),
-    ('geom.cls.16', 'fx_z63_opengate_classify'),
-    ('imenu.strip', 'fx_z63_imenu_strip'),
-    ('imenu.labels', 'fx_z63_imenu_labels'),
-    ('imenu.title0', 'fx_z63_imenu_bind0'),
-    ('imenu.title1', 'fx_z63_imenu_bind1'),
-    ('imenu.cur', 'fx_z63_imenu_dial_cur_gate'),
-    ('imenu.prev', 'fx_z63_imenu_prev'),
-    ('imenu.next', 'fx_z63_imenu_next'),
-    ('imenu.apply', 'fx_z63_imenu_apply'),
-    ('imenu.match', 'fx_z63_imenu_match'),
-    ('af.family.0', 'fx_z63_af_family'),
-    ('af.family.1', 'fx_z63_af_family'),
-    ('af.family.2', 'fx_z63_af_family'),
-    ('af.family.3', 'fx_z63_af_family'),
-    ('af.family.4', 'fx_z63_af_family'),
-    ('af.family.5', 'fx_z63_af_family'),
-    ('af.family.6', 'fx_z63_af_family'),
-    ('af.area.get', 'fx_z63_af_area'),
-    ('af.grid.0', 'fx_z63_af_grid'),
-    ('af.grid.1', 'fx_z63_af_grid'),
-    ('af.grid.2', 'fx_z63_af_grid'),
-    ('af.grid.3', 'fx_z63_af_grid'),
-    ('af.grid.4', 'fx_z63_af_grid'),
-    ('af.grid.5', 'fx_z63_af_grid'),
-    ('af.grid.6', 'fx_z63_af_grid'),
-    ('af.grid.7', 'fx_z63_af_grid'),
-    ('af.grid.8', 'fx_z63_af_grid'),
-    ('af.grid.9', 'fx_z63_af_grid'),
-    ('af.grid.10', 'fx_z63_af_grid'),
-    ('af.grid.11', 'fx_z63_af_grid'),
-    ('af.grid.12', 'fx_z63_af_grid'),
-    ('af.zoom.0', 'fx_z63_af_zoom'),
-    ('af.zoom.1', 'fx_z63_af_zoom'),
-    ('af.zoom.2', 'fx_z63_af_zoom'),
-    ('af.zoom.3', 'fx_z63_af_zoom'),
-    ('af.zoom.4', 'fx_z63_af_zoom'),
-    ('af.bounds.0', 'fx_z63_af_bounds'),
-    ('af.bounds.1', 'fx_z63_af_bounds'),
-    ('af.display', 'fx_z63_af_disp'),
-    ('af.lit', 'fx_z63_af_lit'),
-)
-OPENGATE_FLAGS = (
-    '--defsym=fx_z63_af_stock_family=0x4105d31c',
-    '--defsym=fx_z63_af_stock_prop=0x40f0c0b0',
-    '--defsym=fx_z63_af_stock_grid=0x40f286ac',
-    '--defsym=fx_z63_af_stock_zoom_get=0x403ffcd0',
-    '--defsym=fx_z63_af_stock_bounds=0x403973a4',
-    '--defsym=fx_z63_af_stock_disp=0x4105aa10',
-    '--defsym=fx_z63_af_stock_lit=0x40f1605c',
-    '--defsym=fx_z63_og_stock_row_state=0x403c2f78',
-    '--defsym=fx_z63_og_stock_cursor=0x403c0f8c',
-    '--defsym=fx_z63_og_stock_mark=0x403c0ffc',
-    '--defsym=fx_z63_og_stock_lookup=0x403fefe0',
-    '--defsym=fx_z63_og_stock_plan=0x4105d07c',
-    '--defsym=fx_z63_og_stock_nraw_header=0x4109e61c',
-    '--defsym=fx_z63_og_stock_prores_container=0x40cefc9c',
-    '--defsym=fx_z63_og_stock_prores_raw_container=0x40cefeb8',
-    '--defsym=fx_z63_og_stock_applier=0x40f6f014',
-    '--defsym=fx_z63_og_stock_dims=0x4105b32c',
-    '--defsym=fx_z63_og_stock_memcpy=0x4163b5c0',
-    '--defsym=fx_z63_og_stock_leaf_eb40=0x4105eb40',
-    '--defsym=fx_z63_og_stock_leaf_ebc0=0x4105ebc0',
-    '--defsym=fx_z63_og_stock_leaf_ec38=0x4105ec38',
-    '--defsym=fx_z63_og_stock_leaf_ee00=0x4105ee00',
-    '--defsym=fx_z63_og_stock_classify=0x41175e5c',
-    '--defsym=fx_z63_og_stock_sz_dd44=0x4105dd44',
-    '--defsym=fx_z63_og_stock_sz_e078=0x4105e078',
-    '--defsym=fx_z63_og_stock_sz_e184=0x4105e184',
-    '--defsym=fx_z63_im_stock_strip=0x404c5e28',
-    '--defsym=fx_z63_im_stock_labels=0x404793e4',
-    '--defsym=fx_z63_im_stock_match=0x40506010',
-    '--defsym=fx_z63_im_stock_prev=0x40504c14',
-    '--defsym=fx_z63_im_stock_next=0x40504c88',
-    '--defsym=fx_z63_im_stock_apply=0x403ffcec',
-    '--defsym=fx_z63_im_stock_bind=0x404054fc',
-    '--defsym=fx_z63_im_stock_clear=0x40405598',
-    '--defsym=fx_z63_im_stock_set=0x40409f44',
-    '--defsym=fx_z63_im_stock_text_store=0x404066c8',
-)
-
 RECORD_FLAGS = (
     '--defsym=fx_z63_record_stock_release=0x41046ba0',
 )
@@ -591,7 +441,7 @@ ROUTE_B_FLAGS = (
 
 # R3D NE is applied/restored at runtime (extension gate), never as a route-table
 # entry.  These 26 sites and the 0x400-byte W2 cave must stay disjoint from
-# every link-time route (record/OpenGate, N-RAW, H.265, ProRes, Desqueeze, PTP).
+# every link-time route (record, N-RAW, H.265, ProRes, Desqueeze, PTP).
 R3D_NE_SITES = (
     0x40519a20, 0x40519a28, 0x40519a30, 0x40519a38, 0x40519a44,
     0x403b3d0c, 0x406ddc14, 0x406ddc38, 0x40e99364, 0x40761cd0,
@@ -1046,21 +896,6 @@ def af_overlay_routes():
     return routes
 
 
-def opengate_routes(original):
-    by_name = {name: (site, word, link)
-               for name, site, word, _target, link in ITEM51_SITES}
-    routes = []
-    for name, target in OPENGATE_ROUTES:
-        site, word, link = by_name[name]
-        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != word:
-            raise ValueError(f'Z6III C2.01 Open Gate preimage differs at {site:#x}')
-        # The size-function tail adapters pop the veneer themselves and leave
-        # by a branch to the stock target, so they must not get the pop wrapper.
-        checked = target.startswith('fx_z63_og_tail_')
-        routes.append((site, word, 1 if link else 0, target, checked))
-    return routes
-
-
 def bl_word_target(word, site):
     immediate = word & 0x03ffffff
     if immediate & 0x02000000:
@@ -1217,13 +1052,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     if 'af_overlay' not in owner_names:
         routes.extend(af_overlay_routes())
         flags.extend(AF_OVERLAY_FLAGS)
-    opengate = opengate_routes(original)
-    existing = {row[0] for row in routes}
-    overlap = existing & {row[0] for row in opengate}
-    if overlap:
-        raise ValueError(f'Open Gate route overlaps another adapter at {min(overlap):#x}')
-    routes.extend(opengate)
-    flags.extend(OPENGATE_FLAGS)
     if prores_writer:
         routes.extend(prores_routes(original))
         flags.extend(PRO_RES_FLAGS)
@@ -1378,7 +1206,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/sdk_services/z63_pixel_shift.c',
         'src/platform/z63_c201/sdk_services/z63_photo_tools.c',
         'src/platform/z63_c201/sdk_services/z63_photo_enhance.c',
-'src/platform/z63_c201/sdk_services/z63_opengate.c',
         'src/platform/z63_c201/sdk_services/z63_callbacks.c',
         'src/platform/z63_c201/sdk_services/z63_fn3.c',
         'src/platform/z63_c201/sdk_services/z63_desqueeze.c',
@@ -1391,9 +1218,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/photo_log.c', 'src/platform/z63_c201/photo_log_routes.S',
         *(('src/platform/z63_c201/photo_routeb_routes.S',)
           if routeb_enabled() else ()),
-        'src/platform/z63_c201/opengate.c', 'src/platform/z63_c201/opengate_routes.S',
-        'src/platform/z63_c201/opengate_af.c',
-        'src/platform/z63_c201/imenu.c',
         'src/platform/z63_c201/desqueeze_hook.c', 'src/platform/z63_c201/desqueeze_routes.S',
         'src/platform/z63_c201/blacklevel_bridge.c',
         'src/platform/z63_c201/preimage.c',
@@ -1449,10 +1273,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                    if os.environ.get('FENESTRA_Z63_DISPATCH_PASSTHROUGH') == '1' else ()),
                  *(('FX_Z63_PRO_RES_WRITER=1',) if prores_writer else ()),
                  *(('FX_Z63_ROUTE_B_PRODUCTION=1',) if routeb_enabled() else ()),
-                 *(('FX_Z63_OPEN_GATE_50P=1',)
-                   if os.environ.get('FENESTRA_Z63_OPEN_GATE_50P') == '1' else ()),
-                 *(('FX_Z63_OPEN_GATE_PRORES_422=1',)
-                   if os.environ.get('FENESTRA_Z63_OPEN_GATE_PRORES_422') == '1' else ()),
                  *(('FX_Z63_BOOT_GUARD=1',)
                    if os.environ.get('FENESTRA_Z63_BOOT_GUARD') == '1' else ()),
                  *(('FX_Z63_H265_QUALITY=1',) if h265_quality else ())),

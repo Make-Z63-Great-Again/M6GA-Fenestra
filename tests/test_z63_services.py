@@ -23,7 +23,7 @@ class Z63ServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix=prefix, dir=build) as temporary:
             binary = Path(temporary) / "fixture.exe"
             built = subprocess.run([
-                compiler, "-std=c11", "-DFX_Z63_OPEN_GATE_PRORES_422=1", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow",
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow",
                 "-I", "include", "-I", "src/platform/z63_c201", *defines, *sources,
                 "-o", str(binary),
             ], cwd=ROOT, capture_output=True, text=True, timeout=120)
@@ -48,17 +48,10 @@ class Z63ServiceTests(unittest.TestCase):
         ], ["-DFX_Z63_NRAW_HOST=1"])
 
 
-    def test_sdk_services_opengate(self):
-        self.build_and_run("z63-sdk-opengate-", [
-            "src/platform/z63_c201/sdk_services/z63_opengate.c",
-            "src/platform/z63_c201/item51.c",
-            "tests/z63_opengate_services_fixture.c",
-        ])
-
     def test_sdk_services_extended_headers_hide_addresses(self):
         for name in ("z63_nlog_nr.h", "z63_raw_precapture.h",
                      "z63_pixel_shift.h", "z63_photo_tools.h",
-                     "z63_photo_enhance.h", "z63_opengate.h"):
+                     "z63_photo_enhance.h"):
             header = (ROOT / "src/platform/z63_c201/sdk_services" / name).read_text(
                 encoding="utf-8")
             self.assertNotIn("uintptr_t", header, name)
@@ -70,7 +63,6 @@ class Z63ServiceTests(unittest.TestCase):
             + (ROOT / "include/fenestra_nraw_service.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_prores_service.h").read_text(encoding="utf-8")
             + (ROOT / "include/fenestra_record_service.h").read_text(encoding="utf-8")
-            + (ROOT / "include/fenestra_opengate_service.h").read_text(encoding="utf-8")
         )
         self.assertNotIn("uintptr_t", header)
         self.assertNotIn("uint64_t address", header)
@@ -83,7 +75,7 @@ class Z63ServiceTests(unittest.TestCase):
             "camera.card.config",
             "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
             "camera.photo.tools", "camera.photo.enhance",
-            "z63.opengate", "z63.dehaze", "camera.photo.wav_shutter",
+            "z63.dehaze", "camera.photo.wav_shutter",
             "camera.af.subject_overlay",
         ):
             self.assertIn(f'"{name}"', header)

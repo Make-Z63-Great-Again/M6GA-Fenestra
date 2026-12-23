@@ -124,7 +124,7 @@ int z63_gate_record_decode(const uint8_t *raw, size_t bytes,
         if (rec.crc32 != expected_crc)
             return Z63_GATE_ERR_STATE;
         *out_master_on = rec.master_on != 0u ? 1 : 0;
-        /* FXGT1 predates independently opt-in debug bridge, LUT, Open Gate and card write. */
+        /* FXGT1 predates independently opt-in debug bridge, LUT and card write. */
         *out_enabled_mask = developer_mode_mask(UINT64_C(0x01dfffff), 1);
         return Z63_GATE_OK;
     }

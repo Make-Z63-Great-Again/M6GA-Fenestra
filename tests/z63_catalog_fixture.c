@@ -23,7 +23,6 @@
 #include "sdk_services/z63_pixel_shift.h"
 #include "sdk_services/z63_photo_tools.h"
 #include "sdk_services/z63_photo_enhance.h"
-#include "sdk_services/z63_opengate.h"
 #include <assert.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -126,44 +125,6 @@ void fx_z63_video_native_monitor(uint32_t active) {
 int fx_card_port_boot_aborted(void) { return aborted; }
 int fx_card_port_card_mounted(void) { return mounted; }
 FxZ63PortState *fx_z63_port_state(void) { return &port_state; }
-/* No opengate.c in this fixture: the ProRes rate row keeps its stock values. */
-int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num, uint64_t *den)
-{
-    (void)row; (void)num; (void)den;
-    return 0;
-}
-/* The stock ProRes geometry table is the only opengate.c part the service
- * reads; the plan latch stays off so STATUS reports no latched plan. */
-int fx_z63_opengate_prores_geometry(uint32_t file_type, uint32_t kind,
-                                    uint32_t *stock_width, uint32_t *stock_height,
-                                    uint32_t *open_height) {
-    if (file_type == FX_Z63_OG_FILE_PRORES_422 && kind == FX_Z63_OG_KIND_6K) {
-        *stock_width = 5376u; *stock_height = 3024u; *open_height = 3584u;
-        return 1;
-    }
-    if (file_type == FX_Z63_OG_FILE_PRORES_422 && kind == FX_Z63_OG_KIND_4K) {
-        *stock_width = 3840u; *stock_height = 2160u; *open_height = 2560u;
-        return 1;
-    }
-    if (file_type == FX_Z63_OG_FILE_PRORES_RAW && kind == FX_Z63_OG_KIND_6K) {
-        *stock_width = 6060u; *stock_height = 3410u; *open_height = 4040u;
-        return 1;
-    }
-    if (file_type == FX_Z63_OG_FILE_PRORES_RAW && kind == FX_Z63_OG_KIND_4K) {
-        *stock_width = 4040u; *stock_height = 2276u; *open_height = 2692u;
-        return 1;
-    }
-    return 0;
-}
-uint32_t fx_z63_opengate_plan_kind(void) { return 0u; }
-uint32_t fx_z63_opengate_latched_file_type(void) { return 0u; }
-uint32_t fx_z63_opengate_policy_revision(FxZ63PortState *port) { (void)port; return 0u; }
-FxResult fx_z63_opengate_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token,
-                                  uint64_t *cookie, const FxServiceRequest *q,
-                                  FxServiceReply *a) {
-    (void)owner; (void)token; (void)cookie; (void)q; (void)a;
-    return (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) ? FX_OK : FX_CAPABILITY;
-}
 int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
 int fx_z63_data_service_guard_active(void) { return 1; }
 uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
@@ -888,61 +849,6 @@ FxResult z63_svc_photo_enhance_config_write(FxZ63PortState *port,
     return FX_OK;
 }
 
-static uint32_t named_og_select_calls, named_og_file_type, named_og_kind, named_og_rate;
-static uint32_t named_og_clear_calls, named_og_status_calls, named_og_allow_value = 1u;
-static uint32_t named_og_height;
-static uint64_t named_og_bps;
-static FxResult named_og_select_result = FX_OK;
-
-int z63_svc_opengate_file_allowed(FxZ63PortState *port, uint32_t file_type,
-                                  uint32_t kind, uint32_t rate) {
-    assert(port == &port_state);
-    named_og_file_type = file_type; named_og_kind = kind; named_og_rate = rate;
-    return (int)named_og_allow_value;
-}
-
-uint64_t z63_svc_opengate_prores_row_bps(FxZ63PortState *port, uint32_t file_type,
-                                         uint32_t kind, uint64_t stock_bps) {
-    assert(port == &port_state);
-    named_og_file_type = file_type; named_og_kind = kind; named_og_bps = stock_bps;
-    return stock_bps * 2u;
-}
-
-uint32_t z63_svc_opengate_record_height(FxZ63PortState *port, uint32_t file_type,
-                                        uint32_t kind) {
-    assert(port == &port_state);
-    named_og_file_type = file_type; named_og_kind = kind;
-    return named_og_height;
-}
-
-FxResult z63_svc_opengate_select(FxZ63PortState *port, uint32_t file_type,
-                                 uint32_t kind, uint32_t rate) {
-    assert(port == &port_state);
-    named_og_select_calls++;
-    named_og_file_type = file_type; named_og_kind = kind; named_og_rate = rate;
-    return named_og_select_result;
-}
-
-FxResult z63_svc_opengate_clear(FxZ63PortState *port) {
-    assert(port == &port_state);
-    named_og_clear_calls++;
-    return FX_OK;
-}
-
-FxResult z63_svc_opengate_status(FxZ63PortState *port, uint32_t file_type,
-                                 FxZ63OpenGateStatus *status) {
-    assert(port == &port_state && status);
-    named_og_status_calls++;
-    status->file_type = file_type;
-    status->allowed = named_og_allow_value;
-    status->kind = named_og_kind;
-    status->rate = named_og_rate;
-    status->plan_kind = 0u;
-    status->latched_file_type = 0u;
-    status->reserved = 0u;
-    status->revision = 0u;
-    return FX_OK;
-}
 
 static uint32_t named_raw_snapshot_calls, named_raw_configure_calls;
 static uint32_t named_raw_clear_calls;
@@ -1350,7 +1256,6 @@ static void test_named_service_bindings(void) {
         {FX_Z63_PIXEL_SHIFT_BINDING, FX_Z63_PIXEL_SHIFT_VERSION},
         {FX_Z63_PHOTO_TOOLS_BINDING, FX_Z63_PHOTO_TOOLS_VERSION},
         {FX_Z63_PHOTO_ENHANCE_BINDING, FX_Z63_PHOTO_ENHANCE_VERSION},
-        {FX_Z63_OPENGATE_BINDING, FX_Z63_OPENGATE_VERSION},
     };
     for (size_t i = 0u; i < sizeof(services) / sizeof(services[0]); ++i) {
         const FxNamedBinding *binding = fx_platform_find(&owner, services[i].name);
@@ -1681,79 +1586,6 @@ static void test_named_service_bindings(void) {
     assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
 
 
-    /* z63.opengate: fixed 16-byte requests, numeric-only replies, reserved
-     * words refused, unknown ops refused, and the binding itself refused
-     * while the default-off nraw_opengate switch is off. */
-    token = named_open(&owner, FX_Z63_OPENGATE_BINDING, FX_Z63_OPENGATE_VERSION);
-    FxZ63OpenGateSelect og_request = {FX_Z63_OG_FILE_NRAW, FX_Z63_OG_KIND_6K,
-                                      FX_Z63_OG_RATE_25, 0u};
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_STATUS,
-                    &og_request, sizeof(og_request), &reply) == FX_OK);
-    FxZ63OpenGateStatus og_status;
-    memcpy(&og_status, reply.data, sizeof(og_status));
-    assert(reply.bytes == sizeof(og_status) && named_og_status_calls == 1u &&
-           og_status.file_type == FX_Z63_OG_FILE_NRAW && og_status.allowed == 1u &&
-           og_status.kind == 0u && og_status.rate == 0u);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_FILE_ALLOWED,
-                    &og_request, sizeof(og_request), &reply) == FX_OK);
-    assert(reply.value[0] == 1u && named_og_file_type == FX_Z63_OG_FILE_NRAW &&
-           named_og_kind == FX_Z63_OG_KIND_6K && named_og_rate == FX_Z63_OG_RATE_25);
-    named_og_allow_value = 0u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_FILE_ALLOWED,
-                    &og_request, sizeof(og_request), &reply) == FX_OK);
-    assert(reply.value[0] == 0u);
-    named_og_allow_value = 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_SELECT,
-                    &og_request, sizeof(og_request), &reply) == FX_OK);
-    assert(named_og_select_calls == 1u && named_og_kind == FX_Z63_OG_KIND_6K);
-    named_og_select_result = FX_BUSY;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_SELECT,
-                    &og_request, sizeof(og_request), &reply) == FX_BUSY);
-    named_og_select_result = FX_OK;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_CLEAR,
-                    0, 0u, &reply) == FX_OK && named_og_clear_calls == 1u);
-    FxZ63OpenGateHeight og_height = {FX_Z63_OG_FILE_PRORES_422, FX_Z63_OG_KIND_6K, 0u, 0u};
-    named_og_height = 3584u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_RECORD_HEIGHT,
-                    &og_height, sizeof(og_height), &reply) == FX_OK);
-    assert(reply.value[0] == 3584u && named_og_file_type == FX_Z63_OG_FILE_PRORES_422);
-    FxZ63OpenGateRowBps og_row = {FX_Z63_OG_FILE_PRORES_422, FX_Z63_OG_KIND_6K,
-                                  {0x12345678u, 0x9u}};
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_PRORES_ROW_BPS,
-                    &og_row, sizeof(og_row), &reply) == FX_OK);
-    assert(named_og_bps == (UINT64_C(0x9) << 32 | 0x12345678u) &&
-           reply.value[0] == named_og_bps * 2u);
-    /* Wrong size, reserved word, unknown op: refused before the service. */
-    uint32_t calls_before = named_og_select_calls;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_SELECT,
-                    &og_request, sizeof(og_request) - 1u, &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_SELECT,
-                    &og_request, sizeof(og_request) + 1u, &reply) == FX_ARGUMENT);
-    og_request.reserved = 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_SELECT,
-                    &og_request, sizeof(og_request), &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_STATUS,
-                    &og_request, sizeof(og_request), &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_FILE_ALLOWED,
-                    &og_request, sizeof(og_request), &reply) == FX_ARGUMENT);
-    og_request.reserved = 0u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_CLEAR,
-                    &og_request, 4u, &reply) == FX_ARGUMENT);
-    og_height.reserved = 1u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_RECORD_HEIGHT,
-                    &og_height, sizeof(og_height), &reply) == FX_ARGUMENT);
-    og_height.reserved = 0u;
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_RECORD_HEIGHT,
-                    &og_height, sizeof(og_height) - 1u, &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_OPENGATE_PRORES_ROW_BPS,
-                    &og_row, sizeof(og_row) - 1u, &reply) == FX_ARGUMENT);
-    assert(dispatch(&owner, FX_BIND_CALL, token, 99u, 0, 0u, &reply) == FX_ARGUMENT);
-    assert(named_og_select_calls == calls_before);
-    /* Wrong version: the binding refuses before any op. */
-    assert(named_open_result(&owner, FX_Z63_OPENGATE_BINDING,
-                             FX_Z63_OPENGATE_VERSION + 1u, &reply) == FX_CAPABILITY);
-    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0u, 0u, &reply) == FX_OK);
-
     atomic_store_explicit(&port_state.fenestra_gate_enforced, 1u, memory_order_release);
     port_state.fenestra_allowed_fn = named_deny_feature;
     static const char *const guarded[] = {
@@ -1762,7 +1594,7 @@ static void test_named_service_bindings(void) {
         FX_Z63_PRO_RES_BINDING, FX_Z63_NRAW_BINDING,
         FX_Z63_NLOG_NR_BINDING, FX_Z63_RAW_PRECAPTURE_BINDING,
         FX_Z63_PIXEL_SHIFT_BINDING, FX_Z63_PHOTO_TOOLS_BINDING,
-        FX_Z63_PHOTO_ENHANCE_BINDING, FX_Z63_OPENGATE_BINDING,
+        FX_Z63_PHOTO_ENHANCE_BINDING,
     };
     for (size_t i = 0u; i < sizeof(guarded) / sizeof(guarded[0]); ++i)
         assert(named_open_result(&owner, guarded[i], 1u, &reply) == FX_CAPABILITY);
