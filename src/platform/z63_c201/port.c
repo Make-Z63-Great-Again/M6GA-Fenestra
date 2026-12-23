@@ -6,6 +6,7 @@
 #ifdef FX_HOT_RESUME
 #include "hot_resume.h"
 extern int fx_card_port_undone(void);
+extern void fx_card_port_keep_loader_out(void);
 extern void fx_z63_startup_watch_start(FxZ63PortState *);
 FX_WEAK_DECL(void, fx_z63_font_detach, (FxZ63PortState *));
 FX_WEAK_DECL(void, fx_z63_log_pipeline_sync, (uint32_t type));
@@ -415,6 +416,10 @@ uint64_t fx_z63_card_port_dispatch(void *message, uint32_t synchronous) {
     if (removed_event)
         fx_z63_port_media_latch(fx_z63_port_state(), FX_Z63_MEDIA_REMOVED_ERROR);
     uint64_t result = fx_z63_bootstrap_dispatch(message, synchronous);
+#ifdef FX_HOT_RESUME
+    /* After the Loader's own ev-8 handler, which sets the mark. */
+    if (event == FX_BOOT_SHUTDOWN) fx_card_port_keep_loader_out();
+#endif
     if (removed_before_mount)
         fx_z63_port_media_reinsert(fx_z63_port_state());
     if (event == FX_BOOT_APP_READY && !fx_card_port_boot_aborted()) {

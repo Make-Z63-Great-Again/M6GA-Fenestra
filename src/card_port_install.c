@@ -774,6 +774,23 @@ int fx_card_port_undone(void) {
     return !k_undo.armed && !atomic_load_explicit(GATE_R, memory_order_acquire) &&
         !atomic_load_explicit(STATE_R, memory_order_acquire);
 }
+
+/* The Port could not give everything back: a second one must not be loaded on
+ * top of it. Loader v0.1.4 clears ABORT and loads BOOT.BIN again when a cancelled
+ * power-off finds the phase finished (2 or 4) and its shutdown mark set. The mark
+ * alone is not enough, the Port is no longer called at the next power-off. No
+ * Loader starts from phase 3, and a later complete undo clears the page. */
+void fx_card_port_keep_loader_out(void) {
+    if (fx_card_port_undone()) return;
+    uintptr_t alias = FX_ACTIVE_ALIAS();
+    if (fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias) != FX_OK) return;
+    if (!(atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT)) return;
+    _Atomic uint32_t *phase = (_Atomic uint32_t *)alias;
+    uint32_t seen = atomic_load_explicit(phase, memory_order_acquire);
+    while ((seen == 2u || seen == 4u) &&
+           !atomic_compare_exchange_weak_explicit(phase, &seen, 3u, memory_order_acq_rel, memory_order_acquire)) {}
+    atomic_store_explicit((_Atomic uint32_t *)(alias + FX_BOOT_SHUTDOWN_SEEN_OFFSET), 0u, memory_order_release);
+}
 #endif
 
 void fx_card_port_uninstall(void) {

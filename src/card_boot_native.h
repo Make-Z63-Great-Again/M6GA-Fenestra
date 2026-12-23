@@ -18,6 +18,8 @@
  * the worker's mount_state poll so it never opens before the filesystem is live. */
 #define FX_BOOT_MOUNT_LATCH_ADDRESS  (FX_BOOT_CONTROL_ADDRESS + 48u)
 #define FX_BOOT_OPEN_TRACE_ADDRESS   (FX_BOOT_CONTROL_ADDRESS + 60u)
+/* Loader v0.1.4: set at a power-off (ev 8) when a load was started before. */
+#define FX_BOOT_SHUTDOWN_SEEN_OFFSET 64u
 enum { FX_BOOT_MOUNT_PENDING = 0u, FX_BOOT_MOUNT_READY = 1u, FX_BOOT_MOUNT_FAILED = 2u };
 #define FX_BOOT_LOADER_ABI           3u
 #define FX_BOOT_DRIVE_MAGIC          UINT32_C(0x46584400)
