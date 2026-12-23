@@ -70,10 +70,8 @@ def get_port_offsets(repo_root: Path, clang: str, objcopy: str, work_dir: Path) 
 #include <stdint.h>
 #include "src/platform/z63_c201/port.h"
 #include "include/fenestra_nraw_service.h"
-__attribute__((section(".offs"))) const uint32_t k_offs[18] = {
+__attribute__((section(".offs"))) const uint32_t k_offs[16] = {
     (uint32_t)offsetof(FxZ63PortState, nraw),
-    (uint32_t)offsetof(FxZ63PortState, h265),
-    (uint32_t)offsetof(FxZ63PortState, h265_hook),
     (uint32_t)offsetof(FxZ63PortState, nraw_hook),
     (uint32_t)offsetof(FxZ63PortState, menu2),
     (uint32_t)sizeof(FxZ63Menu2Slot),
@@ -100,7 +98,7 @@ __attribute__((section(".offs"))) const uint32_t k_offs[18] = {
         "-std=c11", "-Oz", "-ffreestanding", "-DFX_FREESTANDING=1",
         "-DFX_CARD_PORT_INPUTS=1", "-DFX_Z63_EMBEDDED=1",
         "-DFX_PORT_HAS_PREIMAGE_CHECK=1", "-DFX_Z63_PRO_RES_WRITER=1",
-        "-DFX_Z63_ROUTE_B_PRODUCTION=1", "-DFX_Z63_H265_QUALITY=1",
+        "-DFX_Z63_ROUTE_B_PRODUCTION=1",
         f"-I{repo_root}", f"-I{repo_root / 'include'}", f"-I{repo_root / 'core'}",
         f"-I{repo_root / 'src'}", f"-I{repo_root / 'src/platform/z63_c201'}",
         f"-I{repo_root / 'src/platform/z63_c201/sdk_services'}",
@@ -110,9 +108,9 @@ __attribute__((section(".offs"))) const uint32_t k_offs[18] = {
     subprocess.check_call([
         objcopy, "-O", "binary", "--only-section=.offs", str(obj), str(binp),
     ], env=env)
-    vals = struct.unpack("<18I", binp.read_bytes())
+    vals = struct.unpack("<16I", binp.read_bytes())
     keys = (
-        "nraw", "h265", "h265_hook", "nraw_hook", "menu2", "menu2_stride",
+        "nraw", "nraw_hook", "menu2", "menu2_stride",
         "menu2_id", "menu2_val", "app_ready", "armed_mask",
         "nh_words", "ps_tier", "ps_fden", "ps_ousable", "ps_cap",
         "ps_f10", "ps_lmap", "ps_omap",
@@ -139,19 +137,6 @@ def list_menu2(gc, ps: int, off: dict[str, int]) -> dict[str, dict]:
             "order": order, "opt_cnt": opt_cnt, "val": val, "vis": vis, "en": en, "owner": owner,
         }
     return slots
-
-
-def read_h265(gc, port_base: int, syms: dict[str, int], ps: int, off: dict[str, int]) -> dict:
-    del port_base, syms
-    raw_q = gc.read(ps + off["h265"], 52)
-    lock, rev, st, owner, gen, bound, lease, lidx, lsrc, ltgt, lres, app = struct.unpack("<6IQ5I", raw_q)
-    raw_h = gc.read(ps + off["h265_hook"], 40)
-    seq, act, num, den, rmin, rmax, key, pad, rows = struct.unpack("<8IQ", raw_h)
-    return {
-        "bound": bound, "rev": rev, "tier": st & 7, "hook_seq": seq,
-        "hook_active": act, "num": num, "den": den,
-        "eligible_rows": hex(rows), "last_src": lsrc, "last_tgt": ltgt, "applied": app,
-    }
 
 
 def read_nraw(gc, port_base: int, syms: dict[str, int], ps: int, off: dict[str, int]) -> dict:
@@ -320,7 +305,7 @@ def run_verify(qc, gdb_port: int, qmp, syms: dict[str, int], off: dict[str, int]
         res["armed_mask"] = hex(struct.unpack("<Q", gc.read(ps + off["armed_mask"], 8))[0])
         menu_pages = {}
         for key, pid in (("setup", 690), ("ext", 0x7000), ("video_cat", 0x7015),
-                         ("video_native", 0x10a), ("nraw_opt", 0x7005), ("h265_opt", 0x7004)):
+                         ("video_native", 0x10a), ("nraw_opt", 0x7005)):
             pg = x0_int(gc.call(port_base + syms["fx_z63_menu_page"], 2, pid, timeout=10.0))
             desc = struct.unpack("<Q", gc.read(pg + 0x50, 8))[0] if pg else 0
             cnt = struct.unpack("<H", gc.read(desc + 0x20, 2))[0] if desc else 0
@@ -346,19 +331,6 @@ def run_verify(qc, gdb_port: int, qmp, syms: dict[str, int], off: dict[str, int]
     finally:
         gc.close()
 
-    h265_ids = ("h265.t100", "h265.t60", "h265.t45", "h265.t30", "h265.t20")
-    h265_expect = (
-        ("h265.t60", lambda s: s["hook_active"] == 1 and s["tier"] == 1 and s["num"] == 60 and s["den"] == 100),
-        ("h265.t45", lambda s: s["hook_active"] == 1 and s["tier"] == 2 and s["num"] == 45 and s["den"] == 100),
-        ("h265.t30", lambda s: s["hook_active"] == 1 and s["tier"] == 3 and s["num"] == 30 and s["den"] == 100),
-        ("h265.t20", lambda s: s["hook_active"] == 1 and s["tier"] == 4 and s["num"] == 20 and s["den"] == 100),
-        ("h265.t100", lambda s: s["hook_active"] == 0 and s["tier"] == 0 and s["num"] == 1 and s["den"] == 1),
-    )
-    res["h265_steps"] = [
-        click_and_settle(qc, gdb_port, qmp, port_base, syms, ps, off, rid, read_h265, h265_ids, fn)
-        for rid, fn in h265_expect
-    ]
-
     nraw_ids = ("nraw.off", "nraw.high", "nraw.fine", "nraw.norm", "nraw.bas")
     nraw_expect = (
         ("nraw.high", lambda s: s["hook_valid"] == 1 and s["tier"] == 3 and s["bytes_6060x3410_orig2"] == 7749632 and s["bytes_6060x4040_og_orig2"] == 6120960),
@@ -371,11 +343,8 @@ def run_verify(qc, gdb_port: int, qmp, syms: dict[str, int], off: dict[str, int]
         click_and_settle(qc, gdb_port, qmp, port_base, syms, ps, off, rid, read_nraw, nraw_ids, fn)
         for rid, fn in nraw_expect
     ]
-    res["any_double_highlight"] = any(s.get("imm_double") for s in (res["h265_steps"] + res["nraw_steps"]))
-    res["all_menu_steps_settled"] = (
-        all(s.get("settled") for s in res["h265_steps"]) and
-        all(s.get("settled") for s in res["nraw_steps"])
-    )
+    res["any_double_highlight"] = any(s.get("imm_double") for s in res["nraw_steps"])
+    res["all_menu_steps_settled"] = all(s.get("settled") for s in res["nraw_steps"])
 
     gc = qc.GuestCall(gdb_port)
     try:

@@ -199,9 +199,6 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
             ((uint64_t)(lp.m1_applied + lp.nctg_name_hits + lp.prores_copy_hits + lp.prores_kc_hits) << 39) ^
             ((uint64_t)atomic_load_explicit(&state->nraw.last_bytes, memory_order_relaxed) << 5) ^
             ((uint64_t)atomic_load_explicit(&state->nraw.last_index, memory_order_relaxed) << 41) ^
-            ((uint64_t)atomic_load_explicit(&state->h265.applied, memory_order_relaxed) << 49) ^
-            ((uint64_t)atomic_load_explicit(&state->h265.last_target_bps, memory_order_relaxed) << 9) ^
-            ((uint64_t)atomic_load_explicit(&state->h265_hook.sequence, memory_order_acquire) << 53) ^
             ((uint64_t)atomic_load_explicit(&state->nraw_hook.revision, memory_order_acquire) << 59) ^
             ((uint64_t)(uint32_t)state->fenestra_adapter.font_armed << 15) ^
             ((uint64_t)atomic_load_explicit(&state->font_active, memory_order_acquire) << 21) ^

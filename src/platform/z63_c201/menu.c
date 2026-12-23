@@ -1648,8 +1648,8 @@ static int sync_layouts(FxZ63Menu *state) {
     uint32_t feature_mask = 0u;
     FxZ63Menu2Slot *nraw_slot =
         z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW);
-    FxZ63Menu2Slot *h265_slot =
-        z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265);
+    FxZ63Menu2Slot *extra_slot =
+        z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA);
     FxZ63Menu2Slot *tone_slot =
         z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE);
     FxZ63Menu2Slot *assist_slot =
@@ -1658,14 +1658,14 @@ static int sync_layouts(FxZ63Menu *state) {
         z63_menu2_place_slot(state->owner, FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW);
     if (nraw_slot)
         feature_mask |= 1u;
-    if (h265_slot)
+    if (extra_slot)
         feature_mask |= 2u;
     const int enable_va = assist_slot != 0;
     const uint32_t combined = (feature_mask |
                               (enable_va ? UINT32_C(0x100) : 0u) |
                               (sound_row_slot ? UINT32_C(0x400) : 0u) |
                               (nraw_slot ? ((nraw_slot->text_slot + 1u) << 12) : 0u) |
-                              (h265_slot ? ((h265_slot->text_slot + 1u) << 18) : 0u) |
+                              (extra_slot ? ((extra_slot->text_slot + 1u) << 18) : 0u) |
                               (assist_slot ? ((assist_slot->text_slot + 1u) << 24) : 0u)) ^
                               (tone_slot ? ((tone_slot->text_slot + 1u) << 27) : 0u);
     if (state->layout_mask == combined) {
@@ -1693,13 +1693,13 @@ static int sync_layouts(FxZ63Menu *state) {
                 .next_page = NRAW_OPTION_PAGE, .action = (uintptr_t)handled,
             };
         }
-        if (h265_slot) {
+        if (extra_slot) {
             FxZ63Menu2Text ids = {0};
-            z63_menu2_text_ids(h265_slot, &ids);
+            z63_menu2_text_ids(extra_slot, &ids);
             ops[op_count++] = (FxZ63PageRowOp){
                 .index = 10u, .replace = 0u, .donor_index = 9u,
                 .row_id = 0x7f41u, .text_id = ids.title,
-                .next_page = H265_OPTION_PAGE, .action = (uintptr_t)handled,
+                .next_page = VIDEO_EXTRA_PAGE, .action = (uintptr_t)handled,
             };
         }
         uint32_t row_count = 0u;
@@ -2242,7 +2242,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
 }
 
 static int custom_option_page(uint32_t page) {
-    return page == H265_OPTION_PAGE || page == NRAW_OPTION_PAGE ||
+    return page == VIDEO_EXTRA_PAGE || page == NRAW_OPTION_PAGE ||
            page == PRORES_OPTION_PAGE || page == LOG_OPTION_PAGE ||
            page == VA_OPTION_PAGE;
 }
@@ -2268,7 +2268,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     int attach_idx = find_attach_spec(page);
     if (owner && !menu_state() &&
         (page == FENESTRA_PAGE || page == VIDEO_PAGE || page == MONITOR_PAGE ||
-         page == H265_OPTION_PAGE || page == NRAW_OPTION_PAGE ||
+         page == VIDEO_EXTRA_PAGE || page == NRAW_OPTION_PAGE ||
          page == VIDEO_FILE || page == VIDEO_TONE ||
          page == VA_OPTION_PAGE ||
          page == MENU2_OPT_PAGE || page == MENU2_OWN_PAGE || page == MENU2_LIST_PAGE ||
@@ -2315,10 +2315,10 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
                 return 0;
             return &state->native_opt_menu.page;
         }
-        if (page == NRAW_OPTION_PAGE || page == H265_OPTION_PAGE) {
+        if (page == NRAW_OPTION_PAGE || page == VIDEO_EXTRA_PAGE) {
             uint32_t place = page == NRAW_OPTION_PAGE
                 ? FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW
-                : FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
+                : FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA;
             FxZ63Menu2Slot *slot = z63_menu2_place_slot(state->owner, place);
             if (!slot || !fx_z63_item51_master(&state->owner->item51)) return 0;
             FxZ63Menu2Text ids;
@@ -2429,10 +2429,10 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
         if (!state->native_opt_place) return 0u;
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
     }
-    if (state && (page == NRAW_OPTION_PAGE || page == H265_OPTION_PAGE)) {
+    if (state && (page == NRAW_OPTION_PAGE || page == VIDEO_EXTRA_PAGE)) {
         uint32_t place = page == NRAW_OPTION_PAGE
             ? FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW
-            : FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
+            : FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA;
         if (!fx_z63_item51_master(&state->owner->item51) ||
             !z63_menu2_place_owner(state->owner, place))
             return 0u;

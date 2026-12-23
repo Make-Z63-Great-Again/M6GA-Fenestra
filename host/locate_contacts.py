@@ -27,7 +27,6 @@ FEATURES = (
     ('USB and debug bridge', r'ptp|debug_'),
     ('safe format', r'safe_format'),
     ('AF overlay', r'af_overlay|z63_af_gate'),
-    ('H.265 quality', r'h265'),
     ('shutter sound', r'wav_'),
     ('RAW precapture', r'raw_precapture|_pc_'),
     ('AI models', r'z63_c6|z63_ai'),

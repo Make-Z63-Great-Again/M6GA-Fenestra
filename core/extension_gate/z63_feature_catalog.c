@@ -49,13 +49,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_MENU_AREA_SHOOTING, 0u, 40, 0x4905u, 0x4a05u, 0x4b05u,
         Z63_CATEGORY_SYSTEM
     },
-    {
-        Z63_FEATURE_H265_QUALITY, "h265_quality", "camera.video.quality",
-        "video.record.quality.h265", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
-        Z63_MENU_AREA_VIDEO, 0u, 10, 0x4906u, 0x4a06u, 0x4b06u,
-        Z63_CATEGORY_VIDEO
-    },
+    RETIRED_ROW(Z63_FEATURE_RETIRED_6, "h265_quality", Z63_CATEGORY_VIDEO),
     {
         Z63_FEATURE_AI_MODEL_SWITCH, "ai_model_switch", "camera.ai.model",
         "af.subject_detection.model", Z63_EXT_KIND_PROVIDER,

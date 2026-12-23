@@ -15,9 +15,6 @@
 #include "fenestra_z63_raw_quality.h"
 #include "photo_color.h"
 #include "nraw.h"
-#ifdef FX_Z63_H265_QUALITY
-#include "sdk_services/z63_h265_quality.h"
-#endif
 #include "resources.h"
 #include "sdk_services/z63_r3d_ne.h"
 
@@ -349,7 +346,7 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
 }
 
 enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
-       RECORD_SESSION = 6u, NRAW_TIER = 7u, ASSETS = 8u, H265_QUALITY = 9u,
+       RECORD_SESSION = 6u, NRAW_TIER = 7u, ASSETS = 8u, /* 9 is retired. */
        DEBUG_BRIDGE = 10u, DISPLAY_SCENE = 11u, AI_MODEL = 12u,
        PREVIEW_FRAME = 13u, MOTION_GYRO = 14u, R3D_NE = 15u,
        SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, Z63_TONE = 18u, Z63_FILE = 19u,
@@ -1630,14 +1627,6 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             return FX_CAPABILITY;
         return fx_z63_nraw_resource(op, owner, token, cookie, q, a);
     }
-#ifdef FX_Z63_H265_QUALITY
-    if (binding->address == H265_QUALITY) {
-        if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
-            !gate_allows("h265_quality"))
-            return FX_CAPABILITY;
-        return fx_z63_h265_quality_resource(op, owner, token, cookie, q, a);
-    }
-#endif
     if (binding->address == ASSETS) return fx_z63_assets_resource(op, q, a);
     if (binding->address == DISPLAY_SCENE) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC &&
@@ -1730,10 +1719,6 @@ static const FxNamedBinding bindings[] = {
      .version = Z63_RECORD_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = RECORD_SESSION},
     {.name = FX_Z63_NRAW_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_NRAW_VERSION, .capabilities = FX_SDK_BINDING, .address = NRAW_TIER},
-#ifdef FX_Z63_H265_QUALITY
-    {.name = Z63_H265_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = Z63_H265_BINDING_VERSION, .capabilities = FX_SDK_BINDING, .address = H265_QUALITY},
-#endif
     {.name = assets_name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_ASSETS_VERSION, .capabilities = FX_SDK_BINDING, .address = ASSETS},
     {.name = "camera.ai.model", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,

@@ -889,16 +889,13 @@ def routeb_routes(original):
     return routes
 
 
-def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=None,
+def build(firmware, core_dir, destination, *, prores_writer=None,
           dev_diag=None, overwrite=False, timeout=180):
     if prores_writer is None:
         prores_writer = os.environ.get('FENESTRA_Z63_PRO_RES_WRITER') != '0'
     if dev_diag is None:
         dev_diag = os.environ.get('FENESTRA_Z63_DEV_DIAG') == '1'
     dev_diag = bool(dev_diag)
-    # Item 51 makes the five H.265 tiers part of the C2.01 video menu.  The
-    # Fenestra master switch, which defaults Off, still keeps stock active.
-    h265_quality = True
     firmware = Path(firmware).resolve(strict=True)
     core_dir = Path(core_dir).resolve(strict=True)
     profile, original = load(firmware)
@@ -1169,8 +1166,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/preimage.c',
         'src/platform/z63_c201/dehaze_preimage.c',
         'src/platform/z63_c201/sdk_services/z63_dehaze.c',
-        *(('src/platform/z63_c201/sdk_services/z63_h265_quality.c',
-           'src/platform/z63_c201/h265_routes.S') if h265_quality else ()),
         'src/platform/z63_c201/prores_hook.c',
         'src/platform/z63_c201/prores_writer_routes.c',
         'src/platform/z63_c201/prores_writer_routes.S',
@@ -1220,8 +1215,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
                  *(('FX_Z63_PRO_RES_WRITER=1',) if prores_writer else ()),
                  *(('FX_Z63_ROUTE_B_PRODUCTION=1',) if routeb_enabled() else ()),
                  *(('FX_Z63_BOOT_GUARD=1',)
-                   if os.environ.get('FENESTRA_Z63_BOOT_GUARD') == '1' else ()),
-                 *(('FX_Z63_H265_QUALITY=1',) if h265_quality else ())),
+                   if os.environ.get('FENESTRA_Z63_BOOT_GUARD') == '1' else ())),
         include_dirs=(ROOT / 'core' / 'extension_gate', ROOT / 'adapters' / 'fenestra', out),
         timeout=timeout)
     iat_source, imported_core_syms = build_port_iat_source(out, core['exports'], port_objects)

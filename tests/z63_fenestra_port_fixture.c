@@ -1907,8 +1907,8 @@ int main(void) {
     vcl_view.log_type = FX_Z63_LOG_LOG3G10;
     assert(vcl_publish(&vcl_view));
     g_tone_prores = g_tone_h265 = 0u;
-    FxNativePage *h265_opt_page = fx_z63_menu_page(2u, 0x7004u);
-    assert(h265_opt_page == 0);
+    FxNativePage *extra_opt_page = fx_z63_menu_page(2u, 0x7004u);
+    assert(extra_opt_page == 0);
     fx_z63_menu_text(1, 3298, &txt, &txt_bytes);
     assert(txt_bytes == 0u);
     g_setup_page.descriptor = saved_setup_desc;
@@ -2219,8 +2219,8 @@ int main(void) {
                                      session, &owner, 2u, &cookie, 0, 0) == FX_CAPABILITY);
         assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
     }
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 0) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 0);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_FALSE_COLOR, 0) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_feature_allowed(&state1, "false_color") == 0);
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
     assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS);
@@ -2234,19 +2234,19 @@ int main(void) {
         assert(fx_z63_fenestra_gate_boot(&state_mask) == Z63_GATE_OK);
         assert(state_mask.fenestra_master_on == 1u);
         assert(!z63_fenestra_adapter_feature_enabled(&state_mask.fenestra_adapter,
-                                                     Z63_FEATURE_H265_QUALITY));
-        assert(fx_z63_fenestra_feature_allowed(&state_mask, "h265_quality") == 0);
+                                                     Z63_FEATURE_FALSE_COLOR));
+        assert(fx_z63_fenestra_feature_allowed(&state_mask, "false_color") == 0);
         assert(fx_z63_fenestra_feature_allowed(&state_mask, "nraw_tier") == 1);
         g_port = &state1;
     }
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 1) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_feature_allowed(&state1, "h265_quality") == 1);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_FALSE_COLOR, 1) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_feature_allowed(&state1, "false_color") == 1);
     assert(fx_z63_menu_page(2u, 0x7004u) == 0);
     video_desc = (FxNativeDescriptor *)(uintptr_t)fx_z63_menu_page(2u, 0x10au)->descriptor;
     assert(video_desc->count == FX_Z63_VIDEO_STOCK_ROWS);
 
     /* Disabling all video features removes those rows and restores stock video page. */
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 0) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_FALSE_COLOR, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_TIER, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 0) == Z63_GATE_OK);
@@ -2268,7 +2268,7 @@ int main(void) {
      * must expose only stock pages rather than a stale plugin view. */
     assert(fx_z63_menu_page(2u, 0x700bu) == 0);
 
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 1) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_FALSE_COLOR, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_TIER, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
@@ -2277,23 +2277,23 @@ int main(void) {
     /* Gate bits alone never alter the stock Video page; a plugin declaration does. */
     assert(fx_z63_menu_page(2u, 0x10au) == fx_z63_page_original(2u, 0x10au));
     {
-        FxPlatformOwner h265_owner = {0};
-        h265_owner.owner = 0x48323635u;
-        FxZ63Menu2Row h265_decl = {0};
-        h265_decl.size = (uint32_t)sizeof(h265_decl);
-        h265_decl.version = FX_Z63_MENU2_VERSION;
-        strcpy(h265_decl.id, "h265q.mode");
-        h265_decl.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
-        h265_decl.control = FX_Z63_MENU2_CONTROL_TOGGLE;
-        h265_decl.order = 10;
-        memcpy(h265_decl.title_zh, u"H.265", sizeof(u"H.265"));
-        memcpy(h265_decl.title_en, u"H.265", sizeof(u"H.265"));
-        h265_decl.visible = 1u;
-        h265_decl.enabled = 1u;
-        uint32_t h265_h = 0u;
-        assert(z63_menu2_register(&state1, &h265_decl, &h265_owner, 0x48323635u, &h265_h) == FX_OK);
+        FxPlatformOwner extra_owner = {0};
+        extra_owner.owner = 0x48323635u;
+        FxZ63Menu2Row extra_decl = {0};
+        extra_decl.size = (uint32_t)sizeof(extra_decl);
+        extra_decl.version = FX_Z63_MENU2_VERSION;
+        strcpy(extra_decl.id, "sample.mode");
+        extra_decl.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA;
+        extra_decl.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        extra_decl.order = 10;
+        memcpy(extra_decl.title_zh, u"Extra", sizeof(u"Extra"));
+        memcpy(extra_decl.title_en, u"Extra", sizeof(u"Extra"));
+        extra_decl.visible = 1u;
+        extra_decl.enabled = 1u;
+        uint32_t extra_h = 0u;
+        assert(z63_menu2_register(&state1, &extra_decl, &extra_owner, 0x48323635u, &extra_h) == FX_OK);
         assert(fx_z63_menu_page(2u, 0x10au) != fx_z63_page_original(2u, 0x10au));
-        assert(z63_menu2_unregister(&state1, h265_h) == FX_OK);
+        assert(z63_menu2_unregister(&state1, extra_h) == FX_OK);
     }
     open_page_keeps_its_widgets(&state1);
 
@@ -2717,7 +2717,7 @@ int main(void) {
     atomic_store(&legacy.app_ready, 1u);
     assert(fx_z63_fenestra_gate_set_master(&legacy, 1) == Z63_GATE_OK);
     assert(g_gate_open_flags == 0x301u);
-    assert(fx_z63_fenestra_feature_allowed(&legacy, "h265_quality") == 1);
+    assert(fx_z63_fenestra_feature_allowed(&legacy, "false_color") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "nraw_tier") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "desqueeze") == 0); /* retired */
     assert(fx_z63_fenestra_feature_allowed(&legacy, "debug_bridge") == 0);

@@ -15,7 +15,6 @@ EXPECTED_CARD_PLUGINS = {
     "aimodels": ("ai_model_switch", "cat_focus"),
     "cfgmenu":  ("cfgmenu", "native_setup"),
     "gyroside": ("gyro_sidecar", "cat_system"),
-    "h265q":    ("h265_quality", "native_video_h265"),
     "nlog_nr":  ("nlog_nr", "cat_video"),
     "nrawtier": ("nraw_tier", "native_video_nraw"),
     "photenh":  ("photo_enhance", "cat_photo"),
@@ -161,7 +160,7 @@ int main(void) {
     assert(z63_feature_code_for_manifest_id("org.m6ga.nonexistent") == 0u);
 
     FxBootMenuCacheEntry ents[3];
-    make_entry(&ents[0], "h265q",    "org.m6ga.h265_quality",    "h265.tier",    FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265, 10, "H265");
+    make_entry(&ents[0], "rawqual",    "org.m6ga.raw_quality",    "rawq.tier",    FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA, 10, "RAWQ");
     make_entry(&ents[1], "videocol", "org.m6ga.video_color_lut", "videocol.log", FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE, 40, "LUT");
     make_entry(&ents[2], "falsecol", "false_color",              "falsecol.on",  FX_Z63_MENU_PLACE_CAT_VIDEO,         30, "False");
 
@@ -180,39 +179,39 @@ int main(void) {
     assert(z63_menu2_load_cache(&g_port, blob, bytes - 1u, NULL, 0u) == FX_INTEGRITY);
 
     /* Valid load with all 3 unloaded (feature OFF): all 3 appear as TOGGLE rows. */
-    char present[3][FX_BPKG_MENU_MOD_BYTES] = {"h265q", "videocol", "falsecol"};
+    char present[3][FX_BPKG_MENU_MOD_BYTES] = {"rawqual", "videocol", "falsecol"};
     assert(z63_menu2_load_cache(&g_port, blob, bytes, present, 3u) == FX_OK);
-    FxZ63Menu2Slot *h265_slot = z63_menu2_place_slot(&g_port, FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265);
-    assert(h265_slot && z63_menu2_is_cached(h265_slot));
-    assert(h265_slot->control == FX_Z63_MENU2_CONTROL_TOGGLE && h265_slot->value == 0u);
+    FxZ63Menu2Slot *raw_slot = z63_menu2_place_slot(&g_port, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA);
+    assert(raw_slot && z63_menu2_is_cached(raw_slot));
+    assert(raw_slot->control == FX_Z63_MENU2_CONTROL_TOGGLE && raw_slot->value == 0u);
 
     /* Click cached offline toggle -> flips ON immediately, updates gate, marks dirty. */
-    assert(z63_menu2_select(h265_slot) == 1u);
-    assert(h265_slot->value == 1u);
-    assert(g_gate_enabled[Z63_FEATURE_H265_QUALITY] == 1u);
+    assert(z63_menu2_select(raw_slot) == 1u);
+    assert(raw_slot->value == 1u);
+    assert(g_gate_enabled[Z63_FEATURE_RAW_QUALITY] == 1u);
     assert(g_gate_dirty_calls == 1);
 
     /* Native option pages press by value: same gate path, no queued event. */
-    assert(z63_menu2_select_value(h265_slot, 2u) == 0u);
-    assert(z63_menu2_select_value(h265_slot, 0u) == 1u);
-    assert(h265_slot->value == 0u && h265_slot->event_count == 0u);
-    assert(g_gate_enabled[Z63_FEATURE_H265_QUALITY] == 0u);
-    assert(z63_menu2_select_value(h265_slot, 1u) == 1u);
-    assert(g_gate_enabled[Z63_FEATURE_H265_QUALITY] == 1u && g_gate_dirty_calls == 3);
+    assert(z63_menu2_select_value(raw_slot, 2u) == 0u);
+    assert(z63_menu2_select_value(raw_slot, 0u) == 1u);
+    assert(raw_slot->value == 0u && raw_slot->event_count == 0u);
+    assert(g_gate_enabled[Z63_FEATURE_RAW_QUALITY] == 0u);
+    assert(z63_menu2_select_value(raw_slot, 1u) == 1u);
+    assert(g_gate_enabled[Z63_FEATURE_RAW_QUALITY] == 1u && g_gate_dirty_calls == 3);
 
     /* Switched on without a running plugin: it is to be loaded, once. Off again takes the wish back. */
     char wanted[FX_BPKG_MENU_MOD_BYTES];
-    assert(z63_menu2_next_load(&g_port, wanted) == 1 && !strcmp(wanted, "h265q"));
-    assert(has_note(h265_slot, 0x8f7du) && !has_note(h265_slot, 0x91cdu));
-    assert(z63_menu2_select_value(h265_slot, 0u) == 1u && !z63_menu2_next_load(&g_port, wanted));
-    assert(!has_note(h265_slot, 0x8f7du));
-    assert(z63_menu2_select_value(h265_slot, 1u) == 1u && z63_menu2_next_load(&g_port, wanted) == 1);
+    assert(z63_menu2_next_load(&g_port, wanted) == 1 && !strcmp(wanted, "rawqual"));
+    assert(has_note(raw_slot, 0x8f7du) && !has_note(raw_slot, 0x91cdu));
+    assert(z63_menu2_select_value(raw_slot, 0u) == 1u && !z63_menu2_next_load(&g_port, wanted));
+    assert(!has_note(raw_slot, 0x8f7du));
+    assert(z63_menu2_select_value(raw_slot, 1u) == 1u && z63_menu2_next_load(&g_port, wanted) == 1);
     z63_menu2_load_result(&g_port, "videocol", 0); /* another plugin */
     assert(z63_menu2_next_load(&g_port, wanted) == 1);
-    z63_menu2_load_result(&g_port, "h265q", 0);
-    assert(!z63_menu2_next_load(&g_port, wanted) && has_note(h265_slot, 0x91cdu));
-    z63_menu2_load_result(&g_port, "h265q", 1);
-    assert(!has_note(h265_slot, 0x91cdu));
+    z63_menu2_load_result(&g_port, "rawqual", 0);
+    assert(!z63_menu2_next_load(&g_port, wanted) && has_note(raw_slot, 0x91cdu));
+    z63_menu2_load_result(&g_port, "rawqual", 1);
+    assert(!has_note(raw_slot, 0x91cdu));
 
     /* It registered its row and then failed: the row that comes back from the cache says so too. */
     {
@@ -220,33 +219,33 @@ int main(void) {
         memset(&begun, 0, sizeof(begun));
         begun.size = sizeof(begun);
         begun.version = FX_Z63_MENU2_VERSION;
-        strcpy(begun.id, "h265.tier");
-        begun.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
+        strcpy(begun.id, "rawq.tier");
+        begun.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA;
         begun.control = FX_Z63_MENU2_CONTROL_TOGGLE;
-        put_u16(begun.title_zh, "H265");
-        put_u16(begun.title_en, "H265");
+        put_u16(begun.title_zh, "RAWQ");
+        put_u16(begun.title_en, "RAWQ");
         begun.visible = begun.enabled = 1u;
         FxPlatformOwner who = {.owner = 41u};
         uint32_t h = 0u;
         FxZ63Menu2Text ids = {0};
         const uint16_t *shown_text = 0;
         uint32_t shown_bytes = 0u;
-        assert(z63_menu2_select_value(h265_slot, 0u) && z63_menu2_select_value(h265_slot, 1u));
-        z63_menu2_text_ids(h265_slot, &ids);
+        assert(z63_menu2_select_value(raw_slot, 0u) && z63_menu2_select_value(raw_slot, 1u));
+        z63_menu2_text_ids(raw_slot, &ids);
         assert(z63_menu2_text(0, (int32_t)ids.title, &shown_text, &shown_bytes));
         assert(z63_menu2_register(&g_port, &begun, &who, 1u, &h) == FX_OK);
-        assert(&g_port.menu2.slots[h - 1u] == h265_slot); /* the open page keeps its row */
+        assert(&g_port.menu2.slots[h - 1u] == raw_slot); /* the open page keeps its row */
         /* and its text: the camera draws the old length from the same buffer */
-        assert(h265_slot->text_buf == shown_text && !memcmp(shown_text, "H\0002\0006\0005\000", 8));
+        assert(raw_slot->text_buf == shown_text && !memcmp(shown_text, "R\000A\000W\000Q\000", 8));
         for (uint32_t i = 0u; i < shown_bytes / 2u; ++i)
             assert(shown_text[i] && shown_text[i] != 0x8f7du && shown_text[i] != 0x91cdu);
         assert(z63_menu2_unregister(&g_port, h) == FX_OK);
         for (uint32_t i = 0u; i < shown_bytes / 2u; ++i) assert(shown_text[i]);
         assert(z63_menu2_load_cache(&g_port, blob, bytes, present, 3u) == FX_OK);
-        h265_slot = z63_menu2_place_slot(&g_port, FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265);
-        assert(h265_slot && z63_menu2_is_cached(h265_slot) && h265_slot->value == 1u);
-        z63_menu2_load_result(&g_port, "h265q", 0);
-        assert(has_note(h265_slot, 0x91cdu) && !z63_menu2_next_load(&g_port, wanted));
+        raw_slot = z63_menu2_place_slot(&g_port, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA);
+        assert(raw_slot && z63_menu2_is_cached(raw_slot) && raw_slot->value == 1u);
+        z63_menu2_load_result(&g_port, "rawqual", 0);
+        assert(has_note(raw_slot, 0x91cdu) && !z63_menu2_next_load(&g_port, wanted));
     }
 
     /* Simulate next boot: live plugin registers same row_id -> evicts cached slot (no duplicate). */
@@ -254,22 +253,22 @@ int main(void) {
     memset(&live, 0, sizeof(live));
     live.size = sizeof(live);
     live.version = FX_Z63_MENU2_VERSION;
-    strcpy(live.id, "h265.tier");
-    live.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
+    strcpy(live.id, "rawq.tier");
+    live.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA;
     live.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
     live.order = 10;
-    put_u16(live.title_zh, "H265Live");
-    put_u16(live.title_en, "H265Live");
+    put_u16(live.title_zh, "RAWQLive");
+    put_u16(live.title_en, "RAWQLive");
     live.visible = 1u; live.enabled = 1u;
     FxPlatformOwner owner = {.owner = 42u};
     uint32_t handle = 0u;
     assert(z63_menu2_register(&g_port, &live, &owner, 1u, &handle) == FX_OK && handle > 0u);
     FxZ63Menu2Slot *rows[8];
-    assert(z63_menu2_place_rows(&g_port, FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265, rows, 8u) == 1u);
+    assert(z63_menu2_place_rows(&g_port, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA, rows, 8u) == 1u);
     assert(!z63_menu2_is_cached(rows[0]) && rows[0]->control == FX_Z63_MENU2_CONTROL_SUBPAGE);
 
     /* Uninstalled plugin (falsecol removed from card): prune removes its cached row. */
-    char still_present[2][FX_BPKG_MENU_MOD_BYTES] = {"h265q", "videocol"};
+    char still_present[2][FX_BPKG_MENU_MOD_BYTES] = {"rawqual", "videocol"};
     z63_menu2_prune_missing(&g_port, still_present, 2u);
     assert(z63_menu2_place_rows(&g_port, FX_Z63_MENU_PLACE_CAT_VIDEO, rows, 8u) == 0u);
     assert(z63_menu2_place_rows(&g_port, FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE, rows, 8u) == 1u);
@@ -297,7 +296,7 @@ class MenuCacheLifecycleTests(unittest.TestCase):
         must stay in the boot package or that page cannot be opened again."""
         if not PLUGINS_ROOT or not PLUGINS_ROOT.is_dir():
             self.skipTest("M6GA_PLUGINS_DIR not set")
-        for name in ("ai_model_switch", "h265_quality", "nraw_tier",
+        for name in ("ai_model_switch", "nraw_tier",
                      "prores_ctrl", "r3d_ne", "video_color_lut"):
             doc = json.loads((PLUGINS_ROOT / name / "plugin.json").read_text(encoding="utf-8-sig"))
             self.assertIs(doc.get("always_keep"), True, name)

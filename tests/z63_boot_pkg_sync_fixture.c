@@ -307,14 +307,14 @@ static void run_tests(void) {
     assert(fx_z63_boot_pkg_should_include("blklvl", 1, only_pc) == 0);
     assert(fx_z63_boot_pkg_should_include("opengate", 1, only_pc) == 0);
     /* Retired: an old card may still carry the plugins and their saved bits. */
-    static const char *const retired[] = {"blklvl", "desq", "opengate"};
+    static const char *const retired[] = {"blklvl", "desq", "h265q", "opengate"};
     for (uint32_t i = 0u; i < RETIRED; ++i)
         assert(fx_z63_boot_pkg_should_include(retired[i], 1, UINT64_MAX) == 0);
     assert(fx_z63_boot_pkg_should_include("zhfont", 1, cat_bit(Z63_FEATURE_ZH_FONT)) == 1);
     assert(fx_z63_boot_pkg_should_include("cfgmenu", 0, 0u) == 1);
     assert(fx_z63_boot_pkg_should_include("rawprec", 0, only_pc) == 0);
     assert(fx_z63_boot_pkg_should_include("custommod", 1, 0u) == 1);
-    assert(fx_z63_boot_pkg_should_include("h265q", 1, 0u) == 0); /* excluded when off; kept in FXMC01 cache */
+    assert(fx_z63_boot_pkg_should_include("falsecol", 1, 0u) == 0); /* excluded when off; kept in FXMC01 cache */
     assert(fx_z63_boot_pkg_should_include("videocol", 1, 0u) == 0);
     assert(fx_z63_boot_pkg_should_include("videocol", 1, cat_bit(Z63_FEATURE_VIDEO_COLOR_LUT)) == 1);
 
@@ -446,7 +446,7 @@ static void run_tests(void) {
     fx_modules_destroy(&inv);
 
     /* 9. Removing a plugin (.wlm) from the card drops its entry from rebuilt FXMC01. */
-    del_file("h265q.wlm");
+    del_file("photopre.wlm");
     g_port.fenestra_adapter.gate.enabled_mask = only_pc | cat_bit(Z63_FEATURE_FALSE_COLOR);
     fx_z63_boot_pkg_sync_notify(&g_port);
     g_clock_ms += 5000u;
@@ -458,7 +458,7 @@ static void run_tests(void) {
     mc_raw = fx_boot_package_menu_data(&parsed, &mc_bytes);
     assert(mc_raw && fx_boot_menu_cache_parse(mc_raw, mc_bytes, 0, 0u, &mc_count) == FX_OK);
     assert(mc_count == 22u);
-    assert(!fx_boot_menu_cache_lookup_mod(mc_raw, mc_bytes, "h265q", NULL, NULL));
+    assert(!fx_boot_menu_cache_lookup_mod(mc_raw, mc_bytes, "photopre", NULL, NULL));
 
     /* 10. Same selection, new bytes: a plain notify skips, a refresh rebuilds. */
     VFile *mod = find_file("falsecol.wlm");

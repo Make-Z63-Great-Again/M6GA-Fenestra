@@ -506,7 +506,7 @@ enum {
     FX_Z63_MENU_PLACE_OWN_PAGE,         /* the plugin's own sub page */
     FX_Z63_MENU_PLACE_NATIVE_SETUP,     /* camera Setup menu, after Fenestra */
     FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW,/* camera Movie menu, row 9 (0x31B5) */
-    FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265,/* camera Movie menu, after N-RAW */
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA,/* camera Movie menu, one more row after N-RAW */
     /* Video file type page (one row per option the plugin contributes; the
      * option index is the effective value). Row text comes from the Port's
      * own native text bank so the page stays pixel-identical to stock. */
@@ -1666,41 +1666,6 @@ static inline FxResult fx_sdk_z63_font_file_close(FxSdkClient *c,const FxService
 }
 
 /* z63.dehaze is deferred. */
-/* camera.video.quality v2: plugin-owned H.265 policy published as a bounded
- * scaling rule and selector mask. The Port hook only applies the published
- * parameters to a copied stock row; no row tables or tier percentages live
- * on the camera side of this ABI. */
-#define FX_Z63_H265_QUALITY_BINDING "camera.video.quality"
-#define FX_Z63_H265_QUALITY_VERSION 2u
-enum { FX_Z63_H265_STATUS=0u,FX_Z63_H265_SET=1u,FX_Z63_H265_CLEAR=2u };
-enum {
-    FX_Z63_H265_TIER_100=0u,FX_Z63_H265_TIER_60=1u,FX_Z63_H265_TIER_45=2u,
-    FX_Z63_H265_TIER_30=3u,FX_Z63_H265_TIER_20=4u,FX_Z63_H265_TIER_COUNT=5u,
-};
-typedef struct {
-    uint32_t revision,readable,writable,tier,active;
-    uint32_t last_index,last_source_bps,last_target_bps,last_result,applied;
-} FxZ63H265QualityStatus;
-typedef struct {
-    uint32_t expected_revision,tier,reserved;
-    uint32_t scale_numerator,scale_denominator;
-    uint32_t rate_min_inclusive,rate_max_exclusive,selector_key_expected;
-    uint64_t eligible_rows;
-} FxZ63H265QualitySet;
-_Static_assert(sizeof(FxZ63H265QualityStatus)==40u,"Z63 H265 status ABI");
-_Static_assert(sizeof(FxZ63H265QualitySet)==40u,"Z63 H265 set ABI");
-static inline FxResult fx_sdk_z63_h265_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_H265_STATUS,0u,0,0u);
-}
-static inline FxResult fx_sdk_z63_h265_set(FxSdkClient *c,const FxServiceModule *a,uint64_t binding,
-                                           const FxZ63H265QualitySet *request) {
-    if(!request || request->tier==0u || request->tier>=FX_Z63_H265_TIER_COUNT)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_H265_SET,0u,request,(uint32_t)sizeof(*request));
-}
-static inline FxResult fx_sdk_z63_h265_clear(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_H265_CLEAR,0u,0,0u);
-}
-
 /* z63.dehaze v1: C2.01 preimage checks and the single verified stock
  * Picture Control setting. Policy and menu cycling stay in the WLM. */
 #define FX_Z63_DEHAZE_BINDING "z63.dehaze"

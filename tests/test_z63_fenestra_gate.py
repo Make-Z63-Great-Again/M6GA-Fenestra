@@ -113,7 +113,6 @@ class Z63FenestraGateTests(unittest.TestCase):
             "src/platform/z63_c201/sdk_services/z63_menu.c",
             "src/platform/z63_c201/sdk_services/z63_menu_declare.c",
             "src/platform/z63_c201/sdk_services/z63_gate.c",
-            "src/platform/z63_c201/sdk_services/z63_h265_quality.c",
             "src/platform/z63_c201/sdk_services/z63_pixel_shift.c",
             "src/platform/z63_c201/assets/log_preload.c",
             "src/platform/z63_c201/sdk_services/z63_ai.c",

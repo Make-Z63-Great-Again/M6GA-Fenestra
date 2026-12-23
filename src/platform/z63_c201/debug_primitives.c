@@ -362,7 +362,7 @@ static uint32_t probe_remote_key(void *context, uint32_t code, uint32_t *mask) {
 static int module_allowed(const char *name) {
     static const char *const allowed[] = {
         "ai_model_switch", "battery_guard", "cfgmenu", "compose", "debug_bridge",
-        "false_color", "gyro_gcsv", "h265_quality", "nraw_tier",
+        "false_color", "gyro_gcsv", "nraw_tier",
         "photo_presets", "prores_ctrl", "r3d_ne", "raw_quality", "video_color_lut",
     };
     if (!name || !*name) return 0;
@@ -1113,28 +1113,6 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         }
     }
     pos = diag_append_str(buf, cap, pos, "\n");
-    {
-        const uint32_t hst = atomic_load_explicit(&state->h265.state, memory_order_acquire);
-        pos = diag_append_str(buf, cap, pos, "h265_diag bound=");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.bound, memory_order_acquire));
-        pos = diag_append_str(buf, cap, pos, " rev=");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.revision, memory_order_acquire));
-        pos = diag_append_str(buf, cap, pos, " tier=");
-        pos = diag_append_u32(buf, cap, pos, hst & 7u);
-        pos = diag_append_str(buf, cap, pos, " active=");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265_hook.active, memory_order_acquire));
-        pos = diag_append_str(buf, cap, pos, " num=");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265_hook.scale_numerator, memory_order_acquire));
-        pos = diag_append_str(buf, cap, pos, " den=");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265_hook.scale_denominator, memory_order_acquire));
-        pos = diag_append_str(buf, cap, pos, " last_src=");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.last_source_bps, memory_order_relaxed));
-        pos = diag_append_str(buf, cap, pos, " last_tgt=");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.last_target_bps, memory_order_relaxed));
-        pos = diag_append_str(buf, cap, pos, " applied=");
-        pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->h265.applied, memory_order_relaxed));
-        pos = diag_append_str(buf, cap, pos, "\n");
-    }
     {
         pos = diag_append_str(buf, cap, pos, "nraw_diag bound=");
         pos = diag_append_u32(buf, cap, pos, atomic_load_explicit(&state->nraw.bound, memory_order_acquire));

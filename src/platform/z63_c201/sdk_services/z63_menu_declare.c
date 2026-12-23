@@ -1247,7 +1247,7 @@ FxResult z63_menu2_load_cache(FxZ63PortState *port, const uint8_t *raw, uint32_t
         if (!id_valid(e->row_id)) continue;
         if (!mod_id_present(e->mod_id, present_ids, present_count)) continue;
         uint32_t code = z63_feature_code_for_manifest_id(e->feature_id);
-        if (!code || code >= Z63_MENU2_GATE_BASE) continue;
+        if (!code || code >= Z63_MENU2_GATE_BASE || z63_feature_is_retired(code)) continue;
         /* Never duplicate a live plugin row or an already-cached row. */
         int exists = 0;
         for (uint32_t s = 0u; s < Z63_MENU2_ROWS; ++s) {

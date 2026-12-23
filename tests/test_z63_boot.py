@@ -123,8 +123,6 @@ class Z63BootTests(unittest.TestCase):
                 "FX_Z63_PTP_LOOKUP_RESUME": PTP_HOOKS[0][1] + 4,
                 "FX_Z63_PTP_SESSION_RESUME": PTP_HOOKS[1][1] + 4,
                 "FX_Z63_PTP_OPERATIONS_RESUME": PTP_HOOKS[2][1] + 4,
-                "fx_z63_h265_stock_copy": 0x4163b5c0,
-                "fx_z63_h265_stock_rate": 0x402ffa48,
                 "fx_z63_af_overlay_stock_context": 0x40509bdc,
                 "fx_z63_af_overlay_stock_setting_get": 0x403ffcd0,
                 **{f"z63_nvm_{name}_tail": nvm_spec[f"{name}_site"] + 4

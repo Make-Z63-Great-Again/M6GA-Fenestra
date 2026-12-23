@@ -16,7 +16,7 @@ enum z63_feature_code {
     Z63_FEATURE_COMPOSE,
     Z63_FEATURE_FALSE_COLOR,
     Z63_FEATURE_GYRO_GCSV,
-    Z63_FEATURE_H265_QUALITY,
+    Z63_FEATURE_RETIRED_6 = 6, /* was H.265 bit rate tiers; do not reuse */
     Z63_FEATURE_AI_MODEL_SWITCH,
     Z63_FEATURE_NRAW_TIER,
     Z63_FEATURE_PAIRED_HDR,
@@ -54,6 +54,7 @@ static inline int z63_feature_is_retired(uint32_t code)
     switch (code) {
     case Z63_FEATURE_RETIRED_23:
     case Z63_FEATURE_RETIRED_28:
+    case Z63_FEATURE_RETIRED_6:
     case Z63_FEATURE_RETIRED_30:
         return 1;
     default:

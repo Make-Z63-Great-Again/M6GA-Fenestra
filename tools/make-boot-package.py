@@ -40,7 +40,7 @@ PLACE_MAP = {
     "own_page": 5,
     "native_setup": 6, "setup": 6,
     "native_video_nraw": 7,
-    "native_video_h265": 8,
+    "native_video_extra": 8,
     "native_video_file": 9,
     "native_video_tone": 10,
     "native_monitor_assist": 11,

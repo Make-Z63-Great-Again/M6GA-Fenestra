@@ -13,7 +13,7 @@ enum {
     MONITOR_PAGE = 0x193u,
     FENESTRA_PAGE = 0x7000u,
     ABOUT_PAGE = FX_NATIVE_ABOUT_PAGE,
-    H265_OPTION_PAGE = 0x7004u,
+    VIDEO_EXTRA_PAGE = 0x7004u,
     NRAW_OPTION_PAGE = 0x7005u,
     /* 0x7006 is free: a retired feature used it. */
     PHOTO_CATEGORY_PAGE = 0x7014u,
@@ -41,14 +41,11 @@ enum {
     MASTER_STATUS_TEXT,
     RESTORE_FACTORY_TEXT,
     BACK_TEXT,
-    H265_ROW_TEXT,
-    NRAW_ROW_TEXT,
+    NRAW_ROW_TEXT = 3291u,
     PRORES_ROW_TEXT = NRAW_ROW_TEXT + 2u, /* the numbers in between are free */
-    H265_TITLE_TEXT,
-    NRAW_TITLE_TEXT,
+    NRAW_TITLE_TEXT = 3295u,
     PRORES_TITLE_TEXT = NRAW_TITLE_TEXT + 2u,
-    H265_OPT_TEXT,
-    PRORES_OPT_TEXT = H265_OPT_TEXT + 5u,
+    PRORES_OPT_TEXT = 3303u,
     NRAW_OPT_TEXT = PRORES_OPT_TEXT + 4u,
     /* 3311..3326 are free: a retired feature used them. */
     WAV_TITLE_TEXT = 3327u,

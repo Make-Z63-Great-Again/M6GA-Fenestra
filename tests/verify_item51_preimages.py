@@ -60,12 +60,6 @@ def main():
             budget = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x40E67D0C, 0x2E0))
             if "#0xb8" not in budget or "#0x88" not in budget:
                 errors.append("N-RAW budget: factor or result offset changed")
-            h265 = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402FBF00, 0xD0))
-            if "0x42ac" not in h265 or "0x24" not in h265:
-                errors.append("H.265 selector: table/row stride changed")
-            rate = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x402FF230, 0x110))
-            if "#0x752" not in rate or "#0x320" not in rate or "#0x190" not in rate:
-                errors.append("H.265 rate rule: divisor thresholds changed")
             opener = " ; ".join(f"{i.mnemonic} {i.op_str}" for i in disasm(0x403BE714, 0x34))
             if "str x30, [sp, #-0x10]!" not in opener or "bl #0x403be748" not in opener or \
                     "b #0x40403ad0" not in opener:
@@ -213,22 +207,6 @@ def main():
                 if target not in area_enter:
                     errors.append(f"photo image-area enter: missing {target}")
 
-        table = item51.offset(0x42AC02FC)
-        eligible = []
-        eight_k = []
-        for index in range(61):
-            raw = struct.unpack_from("<9I", original, table + index * 36)
-            flags, shape, height, _rn, _rd, _x, _y, bps, _z = raw
-            if index >= 13 and flags == 1:
-                local = (index - 13) % 24
-                if 5 <= local <= 7:
-                    eight_k.append(index)
-                else:
-                    eligible.append((index, shape >> 16, height, shape & 0xffff, bps))
-        if len(eligible) != 42 or eight_k != [18, 19, 20, 42, 43, 44]:
-            errors.append("H.265 table: eligible/8K row set changed")
-        if any(not bps for _i, _w, _h, _d, bps in eligible):
-            errors.append("H.265 table: zero target bitrate")
 
     report = {
         "schema": "fenestra.z63-item51-preimages/v1",

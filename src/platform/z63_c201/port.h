@@ -6,7 +6,6 @@
 #include "record_session.h"
 #include "nraw.h"
 #include "prores.h"
-#include "sdk_services/z63_h265_quality.h"
 #include "item51.h"
 #include "photo_enhance.h"
 #include "movie_trace_bridge.h"
@@ -139,7 +138,6 @@ typedef struct FxZ63PortState {
      * unchanged until Z1 can remove the legacy span. */
     FxZ63PixelShiftSlot pixel_shift;
     FxZ63PhotoTools photo;
-    FxZ63H265Quality h265;
     _Atomic uint32_t assets_lock;
     struct {
         uint32_t init;
@@ -218,7 +216,6 @@ typedef struct FxZ63PortState {
     /* Appended after the V4 state tail: generic hook publication slots. */
     _Atomic uint32_t menu_ext_generation[Z63_GATE_MAX_FEATURES];
     /* Appended after the V4 state tail: plugin-published hook policy. */
-    FxZ63H265Hook h265_hook;
     /* Appended after the V4 state tail: WLM-published N-RAW hook policy. */
     FxZ63NrawHook nraw_hook;
     /* Appended after the N-RAW slot: WLM-published ProRes hook policy. */

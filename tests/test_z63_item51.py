@@ -42,7 +42,6 @@ class Item51Tests(unittest.TestCase):
             command = [
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wconversion",
                 "-Wshadow", "-I", "include", "-I", "src/platform/z63_c201",
-                "-DFX_Z63_H265_QUALITY=1",
                 "src/platform/z63_c201/item51.c",
                 "src/platform/z63_c201/sdk_services/z63_menu.c",
                 "src/platform/z63_c201/menu_layout.c",
