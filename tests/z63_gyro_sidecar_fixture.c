@@ -238,7 +238,150 @@ static void test_file_primitives_and_publish(void) {
     assert(diag[4] == 0u && diag[6] == 3u && diag[7] == 2u && diag[9] == 12u);
 }
 
+static uint8_t evr_block[0x1300];
+
+/* n samples whose first axis is `mark`. */
+static void sample(int16_t mark, uint32_t n) {
+    memcpy(evr_block + 0x1210u, &mark, sizeof(mark));
+    while (n--) (void)fx_z63_gyro_evr_hook((uint64_t)(uintptr_t)evr_block);
+}
+
+static void movie_open(const char *path) { fx_z63_gyro_note_video_open(path, 1); }
+
+static void record(int16_t mark, uint32_t n, const char *path) {
+    fx_test_z63_movie_state = 1u;
+    movie_open(path);
+    fx_test_z63_movie_state = 2u;
+    sample(mark, n);
+    fx_test_z63_movie_state = 0u;
+    sample(mark, 1u);
+}
+
+static uint32_t clip_get(FxZ63GyroClip *clip) {
+    FxServiceReply reply;
+    assert(call(FX_Z63_GYRO_CLIP_GET, 0, 0, &reply) == FX_OK);
+    if (!reply.value[0]) { assert(reply.bytes == 0u); return 0u; }
+    assert(reply.bytes == sizeof(*clip));
+    memcpy(clip, reply.data, sizeof(*clip));
+    return 1u;
+}
+
+/* Reads recording `id` to its end; every sample must carry `mark`. */
+static uint32_t clip_read(uint32_t id, int16_t mark) {
+    FxServiceReply reply;
+    FxZ63GyroClipRequest request = { id, 48u };
+    uint32_t total = 0u;
+    for (;;) {
+        assert(call(FX_Z63_GYRO_CLIP_SAMPLES, &request, sizeof(request), &reply) == FX_OK);
+        uint32_t n = (uint32_t)reply.value[0];
+        assert(reply.bytes == n * sizeof(FxZ63GyroSampleWire));
+        if (!n) return total;
+        for (uint32_t i = 0u; i < n; ++i) {
+            FxZ63GyroSampleWire wire;
+            memcpy(&wire, reply.data + i * sizeof(wire), sizeof(wire));
+            assert(wire.v[0] == mark);
+        }
+        total += n;
+    }
+}
+
+static FxResult clip_release(uint32_t id) {
+    FxServiceReply reply;
+    FxZ63GyroClipRequest request = { id, 0u };
+    return call(FX_Z63_GYRO_CLIP_RELEASE, &request, sizeof(request), &reply);
+}
+
+static void test_recordings_stay_apart(void) {
+    FxZ63GyroClip clip;
+    FxServiceReply reply;
+    reset_all();
+    arm();
+    attach();
+    assert(!clip_get(&clip));
+    fx_test_z63_movie_state = 1u;
+    movie_open("A:\\DCIM\\100NV\\DSC_0001.~OV");
+    fx_test_z63_movie_state = 2u;
+    sample(11, 100u);
+    assert(!clip_get(&clip));                       /* still being recorded */
+    movie_open("B:\\DCIM\\100NV\\DSC_0001.~OV");     /* the second card */
+    movie_open("A:\\MISC\\INDEX.DAT");
+    fx_test_z63_movie_state = 0u;
+    record(22, 60u, "A:\\DCIM\\100NV\\DSC_0002.~EV");  /* begins before the first is read */
+    assert(clip_get(&clip) && clip.samples == 100u && clip.dropped == 0u &&
+           clip.tick_hz == 24000000u && clip.start_ticks == 24000000u);
+    assert(strcmp(clip.path, "A:\\DCIM\\100NV\\DSC_0001.~OV") == 0);
+    FxZ63GyroClipRequest wrong = { clip.id + 1u, 48u };
+    assert(call(FX_Z63_GYRO_CLIP_SAMPLES, &wrong, sizeof(wrong), &reply) == FX_STALE);
+    wrong.id = clip.id; wrong.max_samples = 49u;
+    assert(call(FX_Z63_GYRO_CLIP_SAMPLES, &wrong, sizeof(wrong), &reply) == FX_ARGUMENT);
+    assert(clip_read(clip.id, 11) == 100u);
+    assert(clip_release(clip.id) == FX_OK && clip_release(clip.id) == FX_STALE);
+    assert(clip_get(&clip) && clip.samples == 60u);
+    assert(strcmp(clip.path, "A:\\DCIM\\100NV\\DSC_0002.~EV") == 0);
+    assert(clip_release(clip.id) == FX_OK);         /* unread samples go with it */
+    assert(!clip_get(&clip) && status_now().ring_count == 0u);
+
+    /* A name from a start that recorded nothing does not reach the next one. */
+    record(0, 0u, "A:\\DCIM\\100NV\\DSC_0003.~OV");
+    fx_test_z63_movie_state = 2u;
+    sample(33, 5u);
+    fx_test_z63_movie_state = 0u;
+    assert(clip_get(&clip) && clip.samples == 0u && clip.start_ticks == UINT64_MAX);
+    assert(clip_release(clip.id) == FX_OK);
+    assert(clip_get(&clip) && clip.samples == 5u && clip.path[0] == '\0');
+
+    /* Switching off forgets the recordings and their numbers. */
+    uint32_t old = clip.id;
+    fx_z63_gyro_set_enabled(&host_port, 0);
+    fx_z63_gyro_set_enabled(&host_port, 1);
+    assert(!clip_get(&clip) && clip_release(old) == FX_STALE);
+}
+
+static void test_too_many_recordings(void) {
+    FxZ63GyroClip clip;
+    char path[] = "A:\\DCIM\\100NV\\DSC_0000.~OV";
+    reset_all();
+    arm();
+    attach();
+    for (int16_t i = 0; i < 12; ++i) {
+        path[17] = (char)('a' + i);
+        record(i, 10u, path);
+    }
+    /* While another is recorded, all that were kept can be read, no more. */
+    fx_test_z63_movie_state = 2u;
+    sample(50, 10u);
+    int16_t got = 0;
+    while (clip_get(&clip)) {
+        assert(clip_read(clip.id, got) == 10u && clip.path[17] == (char)('a' + got));
+        assert(clip_release(clip.id) == FX_OK);
+        ++got;
+    }
+    assert(got == 8);
+    /* The one in progress has lost its start, so it is left out as a whole. */
+    sample(50, 10u);
+    fx_test_z63_movie_state = 0u;
+    assert(!clip_get(&clip));
+    record(60, 10u, "A:\\DCIM\\100NV\\DSC_0060.~OV");
+    assert(clip_get(&clip) && clip_read(clip.id, 60) == 10u);
+}
+
+static void test_full_buffer(void) {
+    FxZ63GyroClip clip;
+    reset_all();
+    arm();
+    attach();
+    record(1, FX_Z63_GYRO_RING_CAP + 20u, "A:\\DCIM\\100NV\\DSC_0001.~OV");
+    record(2, 7u, "A:\\DCIM\\100NV\\DSC_0002.~OV");
+    assert(clip_get(&clip) && clip.samples == FX_Z63_GYRO_RING_CAP - 1u && clip.dropped == 21u);
+    assert(clip_read(clip.id, 1) == clip.samples && clip_release(clip.id) == FX_OK);
+    assert(clip_get(&clip) && clip.samples == 0u && clip.dropped == 7u &&
+           clip.start_ticks == 24000000u);
+}
+
 int main(void) {
+    test_recordings_stay_apart();
+    test_too_many_recordings();
+    test_full_buffer();
     test_routing_and_raw_capture();
     test_file_primitives_and_publish();
     return 0;

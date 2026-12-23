@@ -1424,7 +1424,10 @@ static inline FxResult fx_sdk_z63_fn3_block_state(FxSdkClient *c,const FxService
  * route gate and raw video-path event; the plugin owns .gcsv policy, path
  * derivation, formatting, timeline and clip lifecycle. Op 0 stays the legacy
  * 16-byte status for existing callers; new callers use op 1+. File commands
- * are narrow privileged primitives admitted only after APP_READY. */
+ * are narrow privileged primitives admitted only after APP_READY.
+ * Ops 11-13 keep recordings apart: each has its own name, start time and
+ * samples, so one can be written while the next is recorded. A Port without
+ * them answers FX_ARGUMENT. Use either these or ops 2-4, not both. */
 #define FX_Z63_GYRO_BINDING "camera.motion.gyro"
 #define FX_Z63_GYRO_VERSION 1u
 enum {
@@ -1439,7 +1442,11 @@ enum {
     FX_Z63_GYRO_FILE_CLOSE=8u,
     FX_Z63_GYRO_FILE_REMOVE=9u,
     FX_Z63_GYRO_FILE_RENAME=10u,
+    FX_Z63_GYRO_CLIP_GET=11u,     /* the oldest finished recording; value[0]=1, or 0 for none */
+    FX_Z63_GYRO_CLIP_SAMPLES=12u, /* its samples in order; value[0]=count, 0 at the end */
+    FX_Z63_GYRO_CLIP_RELEASE=13u, /* done with it; samples not read are dropped */
 };
+#define FX_Z63_GYRO_VIDEO_PATH_BYTES 260u
 #define FX_Z63_GYRO_PATH_BYTES 96u
 #define FX_Z63_GYRO_WRITE_BYTES 752u
 typedef struct {
@@ -1472,11 +1479,36 @@ typedef struct { char path[FX_Z63_GYRO_PATH_BYTES]; } FxZ63GyroFilePath;
 typedef struct {
     char from[FX_Z63_GYRO_PATH_BYTES],to[FX_Z63_GYRO_PATH_BYTES];
 } FxZ63GyroFileRename;
+typedef struct {
+    uint64_t start_ticks;          /* UINT64_MAX when it has no samples */
+    uint32_t id,tick_hz,samples;   /* samples kept for it when it ended */
+    uint32_t dropped;              /* samples that found the buffer full */
+    char path[FX_Z63_GYRO_VIDEO_PATH_BYTES]; /* first video file; empty if none was seen */
+    uint32_t reserved;
+} FxZ63GyroClip;
+typedef struct { uint32_t id,max_samples; } FxZ63GyroClipRequest;
 _Static_assert(sizeof(FxZ63GyroStatus)==112u,"Z63 gyro status ABI");
 _Static_assert(sizeof(FxZ63GyroSampleWire)==16u,"Z63 gyro sample ABI");
 _Static_assert(sizeof(FxZ63GyroFileOpen)==104u,"Z63 gyro file open ABI");
 _Static_assert(sizeof(FxZ63GyroFileWrite)==760u,"Z63 gyro file write ABI");
 _Static_assert(sizeof(FxZ63GyroFileRename)==192u,"Z63 gyro file rename ABI");
+_Static_assert(sizeof(FxZ63GyroClip)==288u,"Z63 gyro clip ABI");
+static inline FxResult fx_sdk_z63_gyro_clip_get(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_CLIP_GET,0u,0,0u);
+}
+static inline FxResult fx_sdk_z63_gyro_clip_samples(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t id,uint32_t max_samples) {
+    const FxZ63GyroClipRequest request={id,max_samples};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_CLIP_SAMPLES,0u,
+                           &request,(uint32_t)sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_clip_release(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding,uint32_t id) {
+    const FxZ63GyroClipRequest request={id,0u};
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_CLIP_RELEASE,0u,
+                           &request,(uint32_t)sizeof(request));
+}
 static inline FxResult fx_sdk_z63_gyro_status(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_STATUS,0u,0,0u);

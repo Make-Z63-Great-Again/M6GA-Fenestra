@@ -40,6 +40,24 @@ static _Atomic uint32_t g_open_fd;
 static _Atomic uint32_t g_video_path_seq;
 static char g_video_path[FX_Z63_GYRO_RAW_PATH_MAX];
 
+/* Recordings are numbered. Samples carry the number, and name and start time
+ * are kept per number until the plugin releases it. g_clip holds the number
+ * being recorded and what it has so far, in one word, so that the hook, the
+ * thread that opens the video and the plugin's thread agree without a lock. */
+#define GYRO_CLIPS 8u
+#define GYRO_CLIP_HAS_PATH 1u
+#define GYRO_CLIP_HAS_SAMPLES 2u
+#define GYRO_CLIP_SKIP 4u     /* ended, and no room for the next: it is left out */
+#define GYRO_CLIP_SHIFT 3u
+#define GYRO_CLIP_MASK (UINT32_MAX >> GYRO_CLIP_SHIFT)
+typedef struct {
+    _Atomic uint64_t start_ticks;
+    _Atomic uint32_t tick_hz, samples, dropped;
+    char path[FX_Z63_GYRO_RAW_PATH_MAX];
+} GyroClipSlot;
+static GyroClipSlot g_clips[GYRO_CLIPS];
+static _Atomic uint32_t g_clip, g_clip_oldest;
+
 extern uint64_t fx_z63_gyro_evr_gate(uint64_t);
 #if !defined(__aarch64__)
 FX_WEAK_DEF(uint64_t, fx_z63_gyro_evr_gate, (uint64_t evr_obj))
@@ -133,6 +151,86 @@ static int route_is_installed(void)
            target < (int64_t)FX_Z63_GYRO_VENEER_END;
 }
 
+static uint32_t clip_id(uint32_t word) { return word >> GYRO_CLIP_SHIFT; }
+
+static uint32_t clip_distance(uint32_t newer, uint32_t older)
+{
+    return (newer - older) & GYRO_CLIP_MASK;
+}
+
+static void clip_clear(uint32_t id)
+{
+    GyroClipSlot *slot = &g_clips[id % GYRO_CLIPS];
+    atomic_store_explicit(&slot->start_ticks, UINT64_MAX, memory_order_relaxed);
+    atomic_store_explicit(&slot->tick_hz, 0u, memory_order_relaxed);
+    atomic_store_explicit(&slot->samples, 0u, memory_order_relaxed);
+    atomic_store_explicit(&slot->dropped, 0u, memory_order_relaxed);
+    slot->path[0] = '\0';
+}
+
+/* Anyone who looks at the movie state calls this: once the camera has stopped,
+ * what was collected belongs to a finished recording and the next number
+ * begins. A name without samples stays while the camera is only starting. */
+static uint32_t clip_observe(uint32_t state)
+{
+    uint32_t word = atomic_load_explicit(&g_clip, memory_order_acquire);
+    while (state != 2u) {
+        uint32_t used = state == 1u ? GYRO_CLIP_HAS_SAMPLES :
+            GYRO_CLIP_HAS_SAMPLES | GYRO_CLIP_HAS_PATH;
+        if (!(word & (used | GYRO_CLIP_SKIP))) break;
+        uint32_t next = (clip_id(word) + 1u) & GYRO_CLIP_MASK;
+        uint32_t wanted = clip_distance(next, atomic_load_explicit(
+            &g_clip_oldest, memory_order_acquire)) < GYRO_CLIPS ?
+            next << GYRO_CLIP_SHIFT : word | GYRO_CLIP_SKIP;
+        if (wanted == word) break;
+        if (atomic_compare_exchange_weak_explicit(&g_clip, &word, wanted,
+                memory_order_acq_rel, memory_order_acquire))
+            return wanted;
+    }
+    return word;
+}
+
+/* Sets one flag on the recording in `word`. 0 if another has begun since. */
+static int clip_flag(uint32_t word, uint32_t flag)
+{
+    uint32_t now = word;
+    while (!atomic_compare_exchange_weak_explicit(&g_clip, &now, now | flag,
+               memory_order_acq_rel, memory_order_acquire))
+        if (clip_id(now) != clip_id(word) || (now & GYRO_CLIP_SKIP)) return 0;
+    return 1;
+}
+
+/* The oldest finished recording. 0 when there is none. */
+static int clip_finished(uint32_t *id)
+{
+    uint32_t word = clip_observe(movie_state());
+    *id = atomic_load_explicit(&g_clip_oldest, memory_order_acquire);
+    uint32_t behind = clip_distance(clip_id(word), *id);
+    return behind ? behind < GYRO_CLIPS : (word & GYRO_CLIP_SKIP) != 0u;
+}
+
+/* Only while nothing is captured. Numbers go on, so an old one is never valid. */
+static void clips_reset(void)
+{
+    uint32_t next = (clip_id(atomic_load_explicit(&g_clip, memory_order_acquire)) + 1u) &
+        GYRO_CLIP_MASK;
+    for (uint32_t i = 0u; i < GYRO_CLIPS; ++i) clip_clear(i);
+    atomic_store_explicit(&g_clip_oldest, next, memory_order_release);
+    atomic_store_explicit(&g_clip, next << GYRO_CLIP_SHIFT, memory_order_release);
+}
+
+/* .MOV and .NEV, and the names the camera uses while it is still recording. */
+static int movie_name(const char *path)
+{
+    uint32_t n = 0u;
+    while (n < FX_Z63_GYRO_RAW_PATH_MAX && path[n]) ++n;
+    if (n < 4u || n >= FX_Z63_GYRO_RAW_PATH_MAX || path[n - 4u] != '.') return 0;
+    char a = path[n - 3u], b = path[n - 2u], c = path[n - 1u];
+    if (a == '~') return (b == 'O' && c == 'V') || (b == 'E' && c == 'V') || (b == 'P' && c == '4');
+    a = (char)(a | 0x20); b = (char)(b | 0x20); c = (char)(c | 0x20);
+    return (a == 'm' && b == 'o' && c == 'v') || (a == 'n' && b == 'e' && c == 'v');
+}
+
 int fx_z63_gyro_route_set(FxZ63PortState *port, int on)
 {
     if (!port) return -1;
@@ -169,6 +267,23 @@ static uint32_t ring_push(FxZ63GyroRing *ring, const FxZ63GyroSample *sample)
     return 1u;
 }
 
+/* The next sample of recording `id`. Leftovers of older ones are dropped, a
+ * newer one ends the search. */
+static uint32_t ring_pop_clip(FxZ63GyroRing *ring, uint32_t id, FxZ63GyroSample *out)
+{
+    for (;;) {
+        uint32_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
+        uint32_t tail = atomic_load_explicit(&ring->tail, memory_order_relaxed);
+        if (tail == head) return 0u;
+        uint32_t ahead = clip_distance(ring->items[tail].clip, id);
+        if (ahead && ahead < GYRO_CLIPS) return 0u;
+        *out = ring->items[tail];
+        atomic_store_explicit(&ring->tail, (tail + 1u) % FX_Z63_GYRO_RING_CAP,
+                              memory_order_release);
+        if (!ahead) return 1u;
+    }
+}
+
 static uint32_t ring_pop(FxZ63GyroRing *ring, FxZ63GyroSample *out)
 {
     uint32_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
@@ -184,6 +299,7 @@ static void reset_capture(FxZ63GyroSidecar *gyro)
 {
     FxZ63GyroSample sample;
     while (ring_pop(&gyro->ring, &sample)) {}
+    clips_reset();
     atomic_store_explicit(&gyro->capturing, 0u, memory_order_release);
     atomic_store_explicit(&gyro->start_ticks, UINT64_MAX, memory_order_release);
     atomic_store_explicit(&gyro->tick_hz, 0u, memory_order_release);
@@ -224,8 +340,15 @@ uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
     FxZ63GyroSidecar *gyro = port ? &port->gyro : 0;
     if (gyro && atomic_load_explicit(&fx_z63_gyro_hook_armed, memory_order_acquire) &&
         atomic_load_explicit(&gyro->app_ready, memory_order_acquire) &&
-        atomic_load_explicit(&gyro->enabled, memory_order_acquire) &&
-        movie_state() == 2u) {
+        atomic_load_explicit(&gyro->enabled, memory_order_acquire)) {
+        uint32_t state = movie_state();
+        uint32_t clip = clip_observe(state);
+        if (state != 2u) return UINT64_C(0x41025488);
+        if (clip & GYRO_CLIP_SKIP) {
+            atomic_fetch_add_explicit(&gyro->ring.dropped, 1u, memory_order_relaxed);
+            return UINT64_C(0x41025488);
+        }
+        GyroClipSlot *slot = &g_clips[clip_id(clip) % GYRO_CLIPS];
         FxZ63GyroSample sample;
         uint64_t base = evr_obj + UINT64_C(0x1210);
         sample.ticks = tick_count();
@@ -234,7 +357,17 @@ uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
                 (const volatile uint16_t *)(uintptr_t)(base + axis * 2u);
             sample.v[axis] = (int16_t)*p;
         }
-        if (ring_push(&gyro->ring, &sample)) {
+        sample.clip = clip_id(clip);
+        if (!(clip & GYRO_CLIP_HAS_SAMPLES)) {
+            /* The start counts even if the buffer has no room for this one. */
+            atomic_store_explicit(&slot->start_ticks, sample.ticks, memory_order_relaxed);
+            atomic_store_explicit(&slot->tick_hz, (uint32_t)tick_rate(), memory_order_relaxed);
+            if (!clip_flag(clip, GYRO_CLIP_HAS_SAMPLES)) return UINT64_C(0x41025488);
+        }
+        if (!ring_push(&gyro->ring, &sample)) {
+            atomic_fetch_add_explicit(&slot->dropped, 1u, memory_order_relaxed);
+        } else {
+            atomic_fetch_add_explicit(&slot->samples, 1u, memory_order_relaxed);
             atomic_fetch_add_explicit(&gyro->samples, 1u, memory_order_relaxed);
             if (atomic_fetch_add_explicit(&gyro->capturing, 1u, memory_order_acq_rel) == 0u) {
                 atomic_store_explicit(&gyro->start_ticks, sample.ticks,
@@ -254,8 +387,11 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
     if (!gyro || !path ||
         !atomic_load_explicit(&gyro->app_ready, memory_order_acquire) ||
         !atomic_load_explicit(&gyro->enabled, memory_order_acquire) ||
-        !created || movie_state() == 0u)
+        !created)
         return;
+    uint32_t state = movie_state();
+    uint32_t clip = clip_observe(state);
+    if (state == 0u) return;
     uint32_t seq = atomic_load_explicit(&g_video_path_seq, memory_order_acquire);
     if (seq & 1u) return;
     if (!atomic_compare_exchange_strong_explicit(&g_video_path_seq, &seq, seq + 1u,
@@ -264,6 +400,13 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
     uint32_t i = 0u;
     for (; i + 1u < FX_Z63_GYRO_RAW_PATH_MAX && path[i]; ++i) g_video_path[i] = path[i];
     g_video_path[i] = '\0';
+    /* One recording can open several files: a proxy, the second card, the next
+     * part of a long one. The first name goes with the first sample. */
+    if (state <= 2u && !(clip & (GYRO_CLIP_SKIP | GYRO_CLIP_HAS_PATH)) && movie_name(g_video_path)) {
+        GyroClipSlot *slot = &g_clips[clip_id(clip) % GYRO_CLIPS];
+        for (uint32_t k = 0u; k <= i; ++k) slot->path[k] = g_video_path[k];
+        (void)clip_flag(clip, GYRO_CLIP_HAS_PATH);
+    }
     atomic_store_explicit(&g_video_path_seq, seq + 2u, memory_order_release);
     atomic_fetch_add_explicit(&gyro->path_captured, 1u, memory_order_relaxed);
 }
@@ -274,6 +417,7 @@ void fx_z63_gyro_init(FxZ63PortState *port)
     atomic_store_explicit(&fx_z63_gyro_hook_armed, 0u, memory_order_release);
     atomic_store_explicit(&g_open_fd, FX_Z63_GYRO_OPEN_FD_NONE, memory_order_release);
     clear_video_path();
+    clips_reset();
     FxZ63GyroSidecar *gyro = &port->gyro;
     gyro->fd = -1;
     gyro->used = 0u;
@@ -551,6 +695,58 @@ FxResult fx_z63_gyro_resource(void *context, uint32_t op, const FxNamedBinding *
         if (request->bytes) return FX_ARGUMENT;
         reset_capture(&port->gyro);
         clear_video_path();
+        return FX_OK;
+    }
+    if (command == FX_Z63_GYRO_CLIP_GET) {
+        if (request->bytes) return FX_ARGUMENT;
+        uint32_t id;
+        if (!clip_finished(&id)) return FX_OK;
+        GyroClipSlot *slot = &g_clips[id % GYRO_CLIPS];
+        FxZ63GyroClip clip;
+        memset(&clip, 0, sizeof(clip));
+        clip.id = id;
+        clip.start_ticks = atomic_load_explicit(&slot->start_ticks, memory_order_acquire);
+        clip.tick_hz = atomic_load_explicit(&slot->tick_hz, memory_order_acquire);
+        clip.samples = atomic_load_explicit(&slot->samples, memory_order_acquire);
+        clip.dropped = atomic_load_explicit(&slot->dropped, memory_order_acquire);
+        memcpy(clip.path, slot->path, sizeof(clip.path));
+        clip.path[sizeof(clip.path) - 1u] = '\0';
+        memcpy(reply->data, &clip, sizeof(clip));
+        reply->value[0] = 1u;
+        reply->bytes = (uint32_t)sizeof(clip);
+        return FX_OK;
+    }
+    if (command == FX_Z63_GYRO_CLIP_SAMPLES || command == FX_Z63_GYRO_CLIP_RELEASE) {
+        FxZ63GyroClipRequest wanted;
+        uint32_t id, count = 0u;
+        FxZ63GyroSample sample;
+        if (request->bytes != sizeof(wanted)) return FX_ARGUMENT;
+        memcpy(&wanted, request->data, sizeof(wanted));
+        if (!clip_finished(&id) || wanted.id != id) return FX_STALE;
+        if (command == FX_Z63_GYRO_CLIP_RELEASE) {
+            if (wanted.max_samples) return FX_ARGUMENT;
+            while (ring_pop_clip(&port->gyro.ring, id, &sample)) {}
+            clip_clear(id);
+            uint32_t word = atomic_load_explicit(&g_clip, memory_order_acquire);
+            atomic_store_explicit(&g_clip_oldest, (id + 1u) & GYRO_CLIP_MASK,
+                                  memory_order_release);
+            /* It was the newest too, so nothing follows until the camera is idle. */
+            if (id == clip_id(word)) (void)clip_observe(movie_state());
+            return FX_OK;
+        }
+        if (!wanted.max_samples ||
+            wanted.max_samples > FX_SERVICE_BYTES / sizeof(FxZ63GyroSampleWire))
+            return FX_ARGUMENT;
+        while (count < wanted.max_samples && ring_pop_clip(&port->gyro.ring, id, &sample)) {
+            FxZ63GyroSampleWire wire;
+            memset(&wire, 0, sizeof(wire));
+            wire.ticks = sample.ticks;
+            for (uint32_t axis = 0u; axis < 3u; ++axis) wire.v[axis] = sample.v[axis];
+            memcpy(reply->data + count * sizeof(wire), &wire, sizeof(wire));
+            ++count;
+        }
+        reply->value[0] = count;
+        reply->bytes = count * (uint32_t)sizeof(FxZ63GyroSampleWire);
         return FX_OK;
     }
     if (command == FX_Z63_GYRO_PUBLISH) {

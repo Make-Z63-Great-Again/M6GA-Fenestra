@@ -26,7 +26,9 @@ struct FxZ63PortState;
 typedef struct {
     uint64_t ticks;
     int16_t v[6];
+    uint32_t clip;   /* the recording it belongs to */
 } FxZ63GyroSample;
+_Static_assert(sizeof(FxZ63GyroSample) == 24u, "gyro sample size");
 
 typedef struct {
     _Atomic uint32_t head, tail, dropped;
