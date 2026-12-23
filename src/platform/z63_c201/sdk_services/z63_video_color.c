@@ -14,8 +14,6 @@
 extern z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *port);
 
 #define VA_NONE UINT32_C(0xffffffff)
-#define DISPLAY_DATA_BYTES FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES
-#define DISPLAY_ASSETS FX_Z63_VIDEO_LOG_DISPLAY_ASSETS
 
 static _Atomic uint32_t s_lock;
 
@@ -57,11 +55,7 @@ static uint32_t s_photo_attached;
 /* camera.video.log_display staged and published generations. */
 static FxZ63LogDisplayConfig s_display_config_staged;
 static FxZ63LogDisplayConfig s_display_config_active;
-static uint8_t s_display_data_staged[DISPLAY_ASSETS][DISPLAY_DATA_BYTES];
-static uint8_t s_display_data_active[DISPLAY_ASSETS][DISPLAY_DATA_BYTES];
-static uint32_t s_display_bytes_staged[DISPLAY_ASSETS];
-static uint32_t s_display_bytes_active[DISPLAY_ASSETS];
-static uint32_t s_display_config_valid, s_display_asset_mask;
+static uint32_t s_display_config_valid;
 static _Atomic uint32_t s_display_active_valid;
 static _Atomic uint32_t s_display_generation = 1u;
 static uintptr_t s_display_owner;
@@ -694,7 +688,6 @@ static void log_display_clear_locked(uint32_t bump_generation)
                                   memory_order_release);
     atomic_store_explicit(&s_display_active_valid, 0u, memory_order_release);
     s_display_config_valid = 0u;
-    s_display_asset_mask = 0u;
 }
 
 static FxResult log_display_call(FxZ63PortState *port, FxPlatformOwner *owner,
@@ -704,7 +697,7 @@ static FxResult log_display_call(FxZ63PortState *port, FxPlatformOwner *owner,
     if (!owner || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
         return FX_ARGUMENT;
     uint32_t subop = (uint32_t)q->arg[2];
-    if (subop > FX_Z63_VIDEO_LOG_DISPLAY_STATUS)
+    if (subop > FX_Z63_VIDEO_LOG_DISPLAY_STATUS || subop == 1u)
         return FX_ARGUMENT;
     if (!lock_acquire())
         return FX_BUSY;
@@ -726,8 +719,7 @@ static FxResult log_display_call(FxZ63PortState *port, FxPlatformOwner *owner,
             atomic_load_explicit(&s_display_generation, memory_order_acquire);
         status.flags = (atomic_load_explicit(&s_display_active_valid,
                                              memory_order_acquire) ? 1u : 0u) |
-                       (s_display_config_valid ? 2u : 0u) |
-                       ((s_display_asset_mask & 0xfu) << 2);
+                       (s_display_config_valid ? 2u : 0u);
         memcpy(a->data, &status, sizeof(status));
         a->bytes = (uint32_t)sizeof(status);
         goto done;
@@ -744,7 +736,7 @@ static FxResult log_display_call(FxZ63PortState *port, FxPlatformOwner *owner,
         }
         FxZ63LogDisplayConfig config;
         memcpy(&config, q->data, sizeof(config));
-        if (config.flags || config.reserved || config.fill > 0xffffu ||
+        if (config.flags || config.reserved || config.retired ||
             config.selected > Z63_LOG_TYPE_LOG3G10 ||
             !has_nul(config.label[0], FX_Z63_VIDEO_LOG_DISPLAY_LABEL_BYTES) ||
             !has_nul(config.label[1], FX_Z63_VIDEO_LOG_DISPLAY_LABEL_BYTES)) {
@@ -753,26 +745,9 @@ static FxResult log_display_call(FxZ63PortState *port, FxPlatformOwner *owner,
         }
         s_display_config_staged = config;
         s_display_config_valid = 1u;
-    } else if (subop == FX_Z63_VIDEO_LOG_DISPLAY_ASSET) {
-        if (q->bytes != (uint32_t)sizeof(FxZ63LogDisplayAsset)) {
-            result = FX_ARGUMENT;
-            goto done;
-        }
-        FxZ63LogDisplayAsset asset;
-        memcpy(&asset, q->data, sizeof(asset));
-        if (asset.reserved || asset.index >= DISPLAY_ASSETS ||
-            !asset.bytes || asset.bytes > DISPLAY_DATA_BYTES) {
-            result = FX_ARGUMENT;
-            goto done;
-        }
-        memset(s_display_data_staged[asset.index], 0, DISPLAY_DATA_BYTES);
-        memcpy(s_display_data_staged[asset.index], asset.data, asset.bytes);
-        s_display_bytes_staged[asset.index] = asset.bytes;
-        s_display_asset_mask |= 1u << asset.index;
     } else if (subop == FX_Z63_VIDEO_LOG_DISPLAY_COMMIT) {
         if (q->bytes) { result = FX_ARGUMENT; goto done; }
-        if (!s_display_config_valid ||
-            s_display_asset_mask != (1u << DISPLAY_ASSETS) - 1u) {
+        if (!s_display_config_valid) {
             result = FX_STATE;
             goto done;
         }
@@ -784,12 +759,7 @@ static FxResult log_display_call(FxZ63PortState *port, FxPlatformOwner *owner,
         }
         ++generation;
         s_display_config_active = s_display_config_staged;
-        memcpy(s_display_data_active, s_display_data_staged,
-               sizeof(s_display_data_active));
-        memcpy(s_display_bytes_active, s_display_bytes_staged,
-               sizeof(s_display_bytes_active));
         s_display_config_valid = 0u;
-        s_display_asset_mask = 0u;
         atomic_store_explicit(&s_display_generation, generation,
                               memory_order_release);
         atomic_store_explicit(&s_display_active_valid, 1u,
@@ -934,12 +904,7 @@ void z63_svc_video_color_reset(void)
     s_photo_attached = 0u;
     memset(&s_display_config_staged, 0, sizeof(s_display_config_staged));
     memset(&s_display_config_active, 0, sizeof(s_display_config_active));
-    memset(s_display_data_staged, 0, sizeof(s_display_data_staged));
-    memset(s_display_data_active, 0, sizeof(s_display_data_active));
-    memset(s_display_bytes_staged, 0, sizeof(s_display_bytes_staged));
-    memset(s_display_bytes_active, 0, sizeof(s_display_bytes_active));
     s_display_config_valid = 0u;
-    s_display_asset_mask = 0u;
     atomic_store_explicit(&s_display_active_valid, 0u, memory_order_release);
     atomic_store_explicit(&s_display_generation, 1u, memory_order_release);
     s_display_owner = 0u;
@@ -1000,21 +965,6 @@ const FxZ63LogDisplayConfig *z63_svc_video_color_log_display_config(
                                            memory_order_acquire);
     return atomic_load_explicit(&s_display_active_valid, memory_order_acquire)
                ? &s_display_config_active : 0;
-}
-
-const uint8_t *z63_svc_video_color_log_display_asset(uint32_t index,
-                                                     uint32_t *bytes,
-                                                     uint32_t *generation)
-{
-    if (generation)
-        *generation = atomic_load_explicit(&s_display_generation,
-                                           memory_order_acquire);
-    if (!atomic_load_explicit(&s_display_active_valid, memory_order_acquire) ||
-        index >= DISPLAY_ASSETS)
-        return 0;
-    if (bytes)
-        *bytes = s_display_bytes_active[index];
-    return s_display_data_active[index];
 }
 
 int z63_svc_video_color_ui_view(FxZ63VideoColorView *out)

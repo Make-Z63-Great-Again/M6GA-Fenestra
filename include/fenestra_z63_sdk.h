@@ -336,45 +336,29 @@ static inline FxResult fx_sdk_z63_video_photo_log_clear(FxSdkClient *c,
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_PHOTO_LOG_CLEAR,0u,0,0u);
 }
 
-/* camera.video.log_display v1: stage the 48-byte Config and up to four
- * bounded PNG assets (12-byte header + 752-byte data = 764 bytes each), then
- * Commit flips the published generation in one step. Clear drops it. */
+/* camera.video.log_display v2: stage the 48-byte Config with the selected Log
+ * type and its two menu labels, then Commit publishes it in one step. Clear
+ * drops it. Operation 1 (v1 icon assets) is retired. */
 #define FX_Z63_VIDEO_LOG_DISPLAY_BINDING "camera.video.log_display"
-#define FX_Z63_VIDEO_LOG_DISPLAY_VERSION 1u
-#define FX_Z63_VIDEO_LOG_DISPLAY_ASSETS 4u
+#define FX_Z63_VIDEO_LOG_DISPLAY_VERSION 2u
 #define FX_Z63_VIDEO_LOG_DISPLAY_LABEL_BYTES 16u
-#define FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES 752u
 enum {
     FX_Z63_VIDEO_LOG_DISPLAY_CONFIG=0u,
-    FX_Z63_VIDEO_LOG_DISPLAY_ASSET=1u,
     FX_Z63_VIDEO_LOG_DISPLAY_COMMIT=2u,
     FX_Z63_VIDEO_LOG_DISPLAY_CLEAR=3u,
     FX_Z63_VIDEO_LOG_DISPLAY_STATUS=4u
 };
 typedef struct {
-    uint32_t fill,selected,flags,reserved;
+    uint32_t retired,selected,flags,reserved;
     uint8_t label[2][FX_Z63_VIDEO_LOG_DISPLAY_LABEL_BYTES];
 } FxZ63LogDisplayConfig;
-typedef struct {
-    uint32_t index,bytes,reserved;
-    uint8_t data[FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES];
-} FxZ63LogDisplayAsset;
 typedef struct { uint32_t generation,flags; } FxZ63LogDisplayStatus;
 _Static_assert(sizeof(FxZ63LogDisplayConfig)==48u,"Z63 log display config ABI");
-_Static_assert(sizeof(FxZ63LogDisplayAsset)==764u,"Z63 log display asset ABI");
-_Static_assert(sizeof(FxZ63LogDisplayAsset)<=FX_SERVICE_BYTES,"Z63 log display asset fits");
 static inline FxResult fx_sdk_z63_video_log_display_config(FxSdkClient *c,
     const FxServiceModule *a,uint64_t binding,const FxZ63LogDisplayConfig *config) {
-    if(!config || config->flags || config->reserved)return FX_ARGUMENT;
+    if(!config || config->retired || config->flags || config->reserved)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_LOG_DISPLAY_CONFIG,0u,
                            config,(uint32_t)sizeof(*config));
-}
-static inline FxResult fx_sdk_z63_video_log_display_asset(FxSdkClient *c,
-    const FxServiceModule *a,uint64_t binding,const FxZ63LogDisplayAsset *asset) {
-    if(!asset || asset->reserved || !asset->bytes ||
-       asset->bytes>FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_VIDEO_LOG_DISPLAY_ASSET,0u,
-                           asset,(uint32_t)sizeof(*asset));
 }
 static inline FxResult fx_sdk_z63_video_log_display_commit(FxSdkClient *c,
     const FxServiceModule *a,uint64_t binding) {

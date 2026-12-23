@@ -547,7 +547,7 @@ static int video_pair(uint32_t key, uint32_t type, uint32_t tone) {
 #if defined(__aarch64__)
 FX_WEAK_DECL(const FxZ63LogDisplayConfig *, z63_svc_video_color_log_display_config, (uint32_t *generation));
 
-/* Wait briefly for the worker to publish the selected curve and HUD badge
+/* Wait briefly for the worker to publish the selected curve and labels
  * before returning to Live View, so the first preview transition shows the
  * new state without requiring a second MENU enter/exit cycle. */
 static void video_wait_display_sync(uint32_t start_gen, uint32_t want) {

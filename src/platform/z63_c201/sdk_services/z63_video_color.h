@@ -25,7 +25,7 @@ FxResult z63_svc_photo_log_resource(uint32_t op, FxPlatformOwner *owner,
                                     const FxServiceRequest *q,
                                     FxServiceReply *a);
 
-/* camera.video.log_display v1: double-buffered Config + four PNG assets. */
+/* camera.video.log_display v2: double-buffered Config. */
 FxResult z63_svc_log_display_resource(uint32_t op, FxPlatformOwner *owner,
                                       uint64_t token,
                                       const FxServiceRequest *q,
@@ -46,9 +46,6 @@ const FxZ63PhotoLogCache *z63_svc_video_color_photo_log_active(
     uint32_t *generation);
 const FxZ63LogDisplayConfig *z63_svc_video_color_log_display_config(
     uint32_t *generation);
-const uint8_t *z63_svc_video_color_log_display_asset(uint32_t index,
-                                                     uint32_t *bytes,
-                                                     uint32_t *generation);
 
 /* Thin menu projection/mailbox. Business policy lives in video_color_lut;
  * menu.c only renders the last published view and enqueues index changes. */

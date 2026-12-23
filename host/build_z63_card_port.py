@@ -111,22 +111,11 @@ VIDEO_CALLS = (
 )
 
 LOG_DISPLAY_ROUTES = (
-    (0x402f844c, 0x9400033d, 1, 'fx_log_value1'),
-    (0x402f87dc, 0x940002c7, 1, 'fx_log_value2'),
-    (0x40329cb4, 0x94003f6b, 1, 'fx_log_index'),
-    (0x40336db4, 0x94000b2b, 1, 'fx_log_index'),
-    (0x40336f3c, 0x94000ac9, 1, 'fx_log_index'),
-    (0x4034eaec, 0x97ffabdd, 1, 'fx_log_index'),
     (0x4059037c, 0x97f9d8d3, 1, 'fx_log_label'),
     (0x4059043c, 0x97f9d8a3, 1, 'fx_log_label'),
-    (0x404310a8, 0x14000040, 0, 'fx_log_lv'),
 )
 LOG_DISPLAY_FLAGS = (
     '--defsym=fx_log_stock_label=0x404066c8',
-    '--defsym=fx_log_stock_lv=0x404311a8',
-    '--defsym=fx_log_stock_index=0x40339a60',
-    '--defsym=fx_log_stock_value1=0x402f9140',
-    '--defsym=fx_log_stock_value2=0x402f92f8',
 )
 PHOTO_ENHANCE_ROUTES = (
     (0x403ffcd4, 0x14337dbf, 0, 'fx_z63_photo_exposure_gate'),
@@ -1108,7 +1097,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
         'src/platform/z63_c201/r3d_ne.c',
         'src/platform/z63_c201/sdk_services/z63_r3d_ne.c',
         'src/platform/z63_c201/log_display.c',
-        'src/platform/z63_c201/log_display_gate.S',
         'src/platform/z63_c201/photo_color.c',
         'src/platform/z63_c201/resources.c',
         'src/platform/z63_c201/task.c',

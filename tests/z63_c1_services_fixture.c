@@ -876,12 +876,11 @@ static void test_photo_log_and_log_display(void)
     assert((uint32_t)reply.value[0] > generation2);
     assert(z63_svc_video_color_photo_log_active(0) == 0);
 
-    /* Log display: stage all four assets and Config, then flip once. */
+    /* Log display: stage the Config, then flip once. */
     assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
                     FX_Z63_VIDEO_LOG_DISPLAY_COMMIT, 0, 0u, 0) == FX_STATE);
     FxZ63LogDisplayConfig config;
     memset(&config, 0, sizeof(config));
-    config.fill = 0x7015u;
     config.selected = FX_Z63_LOG_SLOG3;
     memcpy(config.label[0], "S-Log3", 7u);
     memcpy(config.label[1], "Log3G10", 8u);
@@ -889,6 +888,14 @@ static void test_photo_log_and_log_display(void)
                     FX_Z63_VIDEO_LOG_DISPLAY_CONFIG, &config,
                     (uint32_t)sizeof(config) - 1u, 0) == FX_ARGUMENT);
     FxZ63LogDisplayConfig bad_config = config;
+    bad_config.retired = 0x7015u;
+    assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
+                    FX_Z63_VIDEO_LOG_DISPLAY_CONFIG, &bad_config,
+                    (uint32_t)sizeof(bad_config), 0) == FX_ARGUMENT);
+    /* The retired icon operation is refused. */
+    assert(svc_call(z63_svc_log_display_resource, &owner1, 11u, 1u, 0, 0u, 0)
+           == FX_ARGUMENT);
+    bad_config = config;
     memset(bad_config.label[0], 'A', FX_Z63_VIDEO_LOG_DISPLAY_LABEL_BYTES);
     assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
                     FX_Z63_VIDEO_LOG_DISPLAY_CONFIG, &bad_config,
@@ -896,36 +903,7 @@ static void test_photo_log_and_log_display(void)
     assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
                     FX_Z63_VIDEO_LOG_DISPLAY_CONFIG, &config,
                     (uint32_t)sizeof(config), 0) == FX_OK);
-    static const uint32_t png_sizes[4] = {523u, 746u, 540u, 730u};
-    FxZ63LogDisplayAsset asset;
-    for (uint32_t n = 0u; n < 4u; ++n) {
-        memset(&asset, 0, sizeof(asset));
-        asset.index = n;
-        asset.bytes = png_sizes[n];
-        for (uint32_t i = 0u; i < asset.bytes; ++i)
-            asset.data[i] = (uint8_t)(0x30u + n * 0x20u + i);
-        if (n == 0u) {
-            FxZ63LogDisplayAsset over = asset;
-            over.bytes = FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES + 1u;
-            assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
-                            FX_Z63_VIDEO_LOG_DISPLAY_ASSET, &over,
-                            (uint32_t)sizeof(over), 0) == FX_ARGUMENT);
-            over.index = 4u;
-            over.bytes = 10u;
-            assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
-                            FX_Z63_VIDEO_LOG_DISPLAY_ASSET, &over,
-                            (uint32_t)sizeof(over), 0) == FX_ARGUMENT);
-        }
-        assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
-                        FX_Z63_VIDEO_LOG_DISPLAY_ASSET, &asset,
-                        (uint32_t)sizeof(asset), 0) == FX_OK);
-        if (n == 0u) {
-            assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
-                            FX_Z63_VIDEO_LOG_DISPLAY_COMMIT, 0, 0u, 0)
-                   == FX_STATE);
-            assert(z63_svc_video_color_log_display_config(0) == 0);
-        }
-    }
+    assert(z63_svc_video_color_log_display_config(0) == 0);
     assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
                     FX_Z63_VIDEO_LOG_DISPLAY_COMMIT, 0, 0u, &reply) == FX_OK);
     uint32_t display_gen1 = (uint32_t)reply.value[0];
@@ -933,27 +911,18 @@ static void test_photo_log_and_log_display(void)
     const FxZ63LogDisplayConfig *published =
         z63_svc_video_color_log_display_config(&display_read_gen);
     assert(published && display_read_gen == display_gen1 &&
-           published->fill == 0x7015u && published->selected == FX_Z63_LOG_SLOG3 &&
+           published->selected == FX_Z63_LOG_SLOG3 &&
            memcmp(published->label[0], "S-Log3", 7u) == 0 &&
            memcmp(published->label[1], "Log3G10", 8u) == 0);
-    for (uint32_t n = 0u; n < 4u; ++n) {
-        uint32_t bytes = 0u;
-        const uint8_t *data = z63_svc_video_color_log_display_asset(
-            n, &bytes, &display_read_gen);
-        assert(data && bytes == png_sizes[n] && display_read_gen == display_gen1);
-        for (uint32_t i = 0u; i < bytes; ++i)
-            assert(data[i] == (uint8_t)(0x30u + n * 0x20u + i));
-    }
     assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
                     FX_Z63_VIDEO_LOG_DISPLAY_STATUS, 0, 0u, &reply) == FX_OK);
     FxZ63LogDisplayStatus display_status;
     assert(fx_sdk_z63_video_log_display_take_status(&reply, &display_status) == FX_OK);
     assert(display_status.generation == display_gen1 &&
            (display_status.flags & 1u) != 0u &&
-           ((display_status.flags >> 2) & 0xfu) == 0u);
+           (display_status.flags & ~3u) == 0u);
 
     /* Re-stage without disturbing the published generation. */
-    config.fill = 0x7017u;
     config.selected = FX_Z63_LOG_LOG3G10;
     assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
                     FX_Z63_VIDEO_LOG_DISPLAY_CONFIG, &config,
@@ -967,7 +936,6 @@ static void test_photo_log_and_log_display(void)
     assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
                     FX_Z63_VIDEO_LOG_DISPLAY_CLEAR, 0, 0u, &reply) == FX_OK);
     assert(z63_svc_video_color_log_display_config(0) == 0);
-    assert(z63_svc_video_color_log_display_asset(0, 0, 0) == 0);
 
     /* Re-publish both caches, then DETACH clears them. */
     assert(svc_call(z63_svc_photo_log_resource, &owner1, 11u,
@@ -1237,23 +1205,12 @@ static void test_disable_clears_published_state(void)
            == FX_OK);
     FxZ63LogDisplayConfig config;
     memset(&config, 0, sizeof(config));
-    config.fill = 0x7015u;
     config.selected = 1u;
     memcpy(config.label[0], "S-Log3", 7u);
     memcpy(config.label[1], "Log3G10", 8u);
     assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
                     FX_Z63_VIDEO_LOG_DISPLAY_CONFIG, &config,
                     (uint32_t)sizeof(config), 0) == FX_OK);
-    FxZ63LogDisplayAsset asset;
-    for (uint32_t n = 0u; n < 4u; ++n) {
-        memset(&asset, 0, sizeof(asset));
-        asset.index = n;
-        asset.bytes = 64u;
-        memset(asset.data, (int)(0x40u + n), asset.bytes);
-        assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
-                        FX_Z63_VIDEO_LOG_DISPLAY_ASSET, &asset,
-                        (uint32_t)sizeof(asset), 0) == FX_OK);
-    }
     assert(svc_call(z63_svc_log_display_resource, &owner1, 11u,
                     FX_Z63_VIDEO_LOG_DISPLAY_COMMIT, 0, 0u, 0) == FX_OK);
     assert(z63_svc_video_color_photo_log_active(0) != 0);
