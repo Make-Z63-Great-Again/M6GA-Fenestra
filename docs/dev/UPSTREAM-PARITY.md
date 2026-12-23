@@ -67,3 +67,56 @@
 ### 证据边界
 
 本轮验证均为宿主测试、静态编译与出包检查（详见本次完工报告）；QEMU 与真机结果需分开记录，宿主/QEMU 通过不等于真机通过。真机需检查 DIAG.TXT 的 APP_READY 阶段、启动/关机步骤、卡访问阶段与 PATH/LOAD 字段。
+
+## 2026-12-23 上游同步（release/v1.0 `00c83d8`）
+
+基线：`J-X-C-Z/upstream-align`（`8e1695f`）。它是当前唯一已做过上一轮上游对齐的分支。先把上一轮暂缓的公共部分补到 `f936442`（5 个提交：`35413b2`、`a30f152`、`78a2947`、`fefab48`、`f01f0d2`），再按顺序合入 `f936442..00c83d8` 的 29 个提交。每个提交保留原作者、原日期和上游提交号。
+
+| 上游提交 | 本地提交 | 标题 | 处理 |
+|---|---|---|---|
+| `7d568de` | `f74de8b` | fix: clear sticky display error, preserve unrestored baseline, unify attached atomics | 原样合入 |
+| `164c3c7` | `52b61fa` | fix: fail-close raw shell launch latch, guard FXEC/1 mask width, document HW gates | 原样合入 |
+| `627fc17` | `e74b3e3` | fix: unify strict printable-ASCII dirent decode across core, shim, and 3 ports | 合入；Z6III 目录扫描改用同一个文件名解码函数 |
+| `b3e7da5` | `64e30b7` | test,docs: add R14 regression tests, align h05 assertion, and sync inventory | 合入 |
+| `f1840a4` | `6fff70f` | license: switch to PolyForm Noncommercial 1.0.0 with commercial photography exception | 只放入上游许可证原文和 NOTICE 说明，本仓库许可证不变，见下文 |
+| `2a1a359` | `421ee7c` | z9-c533: add verified displaced, inspector, UI and font site tables | 原样合入 |
+| `e65e1bb` | `ddfeccc` | z9-c533: add coexisting Nikon Z9 C 5.33 profile and parameterize shared Z9 port | 合入；保留本仓库的 z63-c202 档案 |
+| `e56eab4` | `78729a8` | perf(core): add enumerate-only discover, header scan, single-SHA resident, skip unchanged protect | 原样合入 |
+| `b8c576c` | `7ec098a` | perf(port): add single-open preflight, single-pass map, event wait, and load timing (P2a) | 合入；Z6III 按同样做法改：页表一次走完，插件包只打开一次，读失败时到备用目录重试一次 |
+| `6401f8c` | `c303e65` | perf(port): wire enumerate-only, single-open, and event wait on Z6III and ZR (P2b) | 合入；Z6III 菜单本来就没有这处扫描，不用改 |
+| `5c3a589` | `fdc6b1d` | feat(ui): add Fenestra About page (0x7002) and reader (0x7003) across ZR/Z9/Z6III | 合入 ZR、Z9 和公共头文件；Z6III 见“关于”页一行 |
+| `2935430` | `83eb182` | fix(port): replace freestanding strcmp with bounded single_open_same_name helper | 合入；Z6III 没有对应代码 |
+| `6800a8f` | `b3a01f4` | zr-c200: add verified profile, displaced, inspector, and font site tables | 原样合入 |
+| `419b0fa` | `e40200c` | zr-c200: parameterize ZR builder, inspectors, and add zr_target_addrs.h | 原样合入 |
+| `557773f` | `aca212e` | zr-c200: parameterize ZR trampolines, services, text, and PTP | 原样合入 |
+| `177bed7` | `45501f9` | zr-c200: parameterize USB debug, observation, RTOS shell, worker, and display | 原样合入 |
+| `633955d` | `43f8680` | zr-c200: parameterize ZR menu, editor, layout, dialog, and UI events | 原样合入 |
+| `718afbb` | `91c5e23` | fix(zr): expand ZR address macros via FX_ZR_U64 before UINT64_C paste (1/2) | 原样合入 |
+| `6dcb596` | `46edafd` | fix(zr,test): finish FX_ZR_U64 fix, target check label, and update stale assertions | 合入；测试里的 Z6III 标签按本仓库档案填写 |
+| `c955da7` | `b3b1e17` | chore: sync SOURCE-INVENTORY.json for R17 targets, perf, About page, and license | 空提交：只改 SOURCE-INVENTORY.json，本仓库没有这个文件 |
+| `a86c299` | `75575a3` | fix(zr-c200): set verified STOCK_TEXT_COUNT=3491 and editor event pairs 0x335/0x337 | 原样合入 |
+| `c0a68d8` | `6170d80` | fix(about,display): preserve backdrop, fix ZR dirty/backdrop/retry, text_regions, build-before-CAS, license URL | 合入；Z6III 见“关于”页一行 |
+| `d7cd66f` | `98e4755` | fix(session,file): zero native/user stacks, restore fd<0 clear, tighten timing counters | 合入；Z6III 会话初始化也显式清零两个栈 |
+| `37139c7` | `b8fc416` | fix(dist,sdk,test): ship license notices in dist, list all 5 targets, harden R17 tests | 合入；导出说明不列 z63-c201，因为本仓库的 Z6III 有自己的构建入口 |
+| `b6d26d9` | `ab66ce5` | chore: sync SOURCE-INVENTORY.json after R18 red-team fixes | 空提交：只改 SOURCE-INVENTORY.json，本仓库没有这个文件 |
+| `9f42daa` | `944dad6` | fix(about): eliminate ZR GUI mutex self-deadlock, FX_BUSY lockout, shade stacking, and registration race | 合入；Z6III 见“关于”页一行 |
+| `d27455f` | `29bf624` | chore: sync SOURCE-INVENTORY.json after R19 About reader fixes | 空提交：只改 SOURCE-INVENTORY.json，本仓库没有这个文件 |
+| `e3ddadd` | `1d6f6d9` | fix(about): enforce canonical 3-state reader FSM, validate bounds, check text_prepare | 合入；Z6III 见“关于”页一行 |
+| `00c83d8` | `ad24ae5` | chore: sync SOURCE-INVENTORY.json after R20 About FSM fixes | 空提交：只改 SOURCE-INVENTORY.json，本仓库没有这个文件 |
+
+### Z6III 的差别
+
+- **“关于”页**（`341688d`）：本仓库的 Z6III Port 有自己的菜单，没有上游的模块界面绘图层，所以做成原厂样式的列表，放在“扩展功能”最后一行。内容相同：版本、机型固件、两份许可证、版权和声明。没有图标，也没有翻页阅读器。首次打开时才分配内存。
+- **上游的 Z6III Port**：仍不采用，本仓库保留自己的 Port。
+- **Loader**：`src/card_boot_entry.c`、`host/build_card_loader.py`、`host/build_z63_core.py` 的上游改动没有合入，Loader 继续用正式的 v0.1.1。
+- **没有跟进的文件**：`.gitattributes`、`SOURCE-INVENTORY.json`、`.github/workflows/`、`README.md`、`PUBLICATION.json`、`fenestra.py` 的上游改动。它们描述的是上游仓库自己的文件清单、发布方式和检查流程。
+- **ASID 页表切换**：上游 Z6III Port 用 ASID，本仓库用整表刷新。只影响速度，不在这 29 个提交内，没有改。
+- `z63_c202` 是历史目录，用的是旧启动接口，不能再编译。
+
+### 许可证
+
+上游从 `f1840a4` 起改用 PolyForm Noncommercial 1.0.0。原文在 `LICENSES/upstream-fenestra/`。本仓库自己的代码仍是 CC BY-NC-SA 4.0；整体切换要先得到各位作者同意。
+
+### 证据边界
+
+宿主测试、静态编译和模拟器结果分开记录。以上都没有在真机上验证。
