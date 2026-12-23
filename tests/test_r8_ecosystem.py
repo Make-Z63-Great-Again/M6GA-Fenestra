@@ -790,6 +790,16 @@ int main(void) {
         self.assertIn('MISSING_NOR_OVERLAY', {e['code'] for e in missing_nor['errors']})
 
         # Duplicate feature_id on same target fails.
+
+        # MEDIUM-1/2: reject trailing-dot path segments while permitting internal double dots across manifest & nor_file.
+        import nor_file  # noqa: E402
+        self.assertEqual(module_manifest._check_safe_rel_path('NOR/a..b.nor', 'p'), 'NOR/a..b.nor')
+        self.assertEqual(nor_file.validate_nor_relpath('NOR/a..b.nor'), 'NOR/a..b.nor')
+        for bad_rel in ('foo./a.nor', 'NOR/foo.', 'foo./bar/a.nor'):
+            with self.assertRaises(ValueError):
+                module_manifest._check_safe_rel_path(bad_rel, 'p')
+            with self.assertRaises(ValueError):
+                nor_file.validate_nor_relpath(bad_rel)
         dup_feat = module_manifest.build_manifest(
             package_id='raw_port', feature_id='com.example.raw', version='1.0.0', target='portable',
         )
