@@ -828,16 +828,8 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
             return -1;
         s_lut_curve_installed = 1;
     }
-    uint32_t file_type = 0u, tone_key = 0u, tone = 0u;
-    if (fx_z63_color_read_setting(FX_Z63_LOG_FILE_TYPE_KEY, &file_type) == 1u &&
-        (tone_key = fx_z63_log_tone_key(file_type)) != 0u) {
-        uint32_t wanted_tone = fx_z63_log_expected_tone(file_type, 0u);
-        if (wanted_tone == UINT32_MAX ||
-            fx_z63_color_write_setting(tone_key, wanted_tone) != 1u ||
-            fx_z63_color_read_setting(tone_key, &tone) != 1u ||
-            tone != wanted_tone)
-            return -1;
-    }
+    /* The tone setting stays: a custom Log already records under N-Log, and
+     * any other value is the user's own SDR or HLG. */
     fx_z63_view_assist_lut_invalidate();
     return 0;
 }
