@@ -28,7 +28,6 @@ FEATURES = (
     ('safe format', r'safe_format'),
     ('AF overlay', r'af_overlay|z63_af_gate'),
     ('shutter sound', r'wav_'),
-    ('RAW precapture', r'raw_precapture|_pc_'),
     ('AI models', r'z63_c6|z63_ai'),
     ('dehaze', r'dehaze'),
     ('Fn3 key', r'fn3'),

@@ -179,7 +179,7 @@ class HookManifestTests(unittest.TestCase):
             self.assertEqual(sum(1 for o in owners.values() if o == "af_overlay"), 2)
             self.assertEqual(sum(1 for o in owners.values() if o == "wav_shutter"), 1)
             self.assertEqual({after for after, _rows in sections},
-                             {"item51_runtime", "raw_precapture"})
+                             {"item51_runtime", "photo_log"})
 
 
 if __name__ == "__main__":

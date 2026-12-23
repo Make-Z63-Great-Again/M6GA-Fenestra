@@ -174,7 +174,7 @@ static FxResult wait_for_window(void) {
 /* One shared budget for every entry: a late or stuck plugin never adds its
  * own timeout to the others, and at worst is isolated below. 25s matches
  * the loader stage deadline when 23 plugins contend on a slow real-card FS. */
-enum { ENTRY_WAIT_TICKS=5000u, ENTRY_WAIT_MS=5u, BG_DEADLINE_MS=25000u, PRECAP_WAIT_TICKS=1000u };
+enum { ENTRY_WAIT_TICKS=5000u, ENTRY_WAIT_MS=5u, BG_DEADLINE_MS=25000u, FIRST_WAIT_TICKS=1000u };
 
 static FxZ63StartupDiag s_startup_diag;
 static _Atomic uint32_t s_bg_active;
@@ -183,11 +183,6 @@ static uint32_t s_bg_entered;
 static uint32_t s_bg_done;
 static uint32_t s_bg_timed_out;
 static uint64_t s_bg_began;
-#if FX_Z63_DEV_DIAG
-static uint32_t s_precap_index;
-static uint32_t s_has_precap;
-static _Atomic uint32_t s_precap_recorded;
-#endif
 enum { DEFERRED_ID_CAP = 64u };
 static _Atomic(FxZ63BootPkgHolder *) s_deferred_holder;
 static uint32_t s_deferred_count;
@@ -262,11 +257,6 @@ static uint32_t recorded(const FxZ63PortState *state,uint32_t index) {
     return state->plugin_results && atomic_load_explicit(&state->plugin_results[index].stage,memory_order_acquire);
 }
 
-static int is_precap_id(const char id[FX_MODULE_ID_BYTES]) {
-    return !memcmp(id, "rawprec", sizeof("rawprec")) ||
-           !memcmp(id, "raw_precapture", sizeof("raw_precapture"));
-}
-
 static int is_cfgmenu_id(const char id[FX_MODULE_ID_BYTES]) {
     return !memcmp(id, "cfgmenu", sizeof("cfgmenu"));
 }
@@ -290,17 +280,11 @@ static void move_ahead(FxModuleInventory *inventory, uint32_t dest, int (*pred)(
     }
 }
 
-/* Shortest path for RAW pre-capture, then cfgmenu state, then debug bridge.
+/* cfgmenu state first, then the debug bridge.
  * Order of the remaining modules is preserved. */
 static void prioritize_inventory(FxModuleInventory *inventory) {
     if (!inventory || !inventory->entries || inventory->count < 2u) return;
     uint32_t dest = 0u;
-    if (inventory->count > dest) {
-        uint32_t prev_has = 0u;
-        for (uint32_t i = 0u; i < inventory->count; ++i)
-            if (is_precap_id(inventory->entries[i].id)) { prev_has = 1u; break; }
-        if (prev_has) { move_ahead(inventory, dest, is_precap_id); ++dest; }
-    }
     if (inventory->count > dest) {
         uint32_t has = 0u;
         for (uint32_t i = dest; i < inventory->count; ++i)
@@ -313,21 +297,6 @@ static void prioritize_inventory(FxModuleInventory *inventory) {
             if (is_bridge_id(inventory->entries[i].id)) { has = 1u; break; }
         if (has) { move_ahead(inventory, dest, is_bridge_id); }
     }
-}
-
-static void note_precap_entered(uint32_t index) {
-#if FX_Z63_DEV_DIAG
-    if (s_has_precap && index == s_precap_index) {
-        uint32_t expected = 0u;
-        if (atomic_compare_exchange_strong_explicit(&s_precap_recorded, &expected, 1u,
-                                                    memory_order_acq_rel, memory_order_relaxed)) {
-            fx_z63_timing_set(FX_T_PRECAP, (uint32_t)fx_card_boot_clock_ms(0));
-            fx_z63_card_io_mark_phase(FX_Z63_IOP_PRECAP);
-        }
-    }
-#else
-    (void)index;
-#endif
 }
 
 static FxResult start_one_worker(FxZ63PortState *state, const FxDiscoveredModule *entry,
@@ -356,14 +325,14 @@ static FxResult start_one_worker(FxZ63PortState *state, const FxDiscoveredModule
     return r;
 }
 
-/* Waits for worker 0 (RAW precapture when present) to enter before spawning
+/* Waits for worker 0 to enter before spawning
  * background workers when loading from the in-memory boot package, so the
  * priority module never contends with the rest for CPU or memory. */
 static int wait_priority_worker(FxZ63PortState *state, uint32_t index, uint64_t began) {
     if (recorded(state, index)) return 0;
     FxZ63ModuleWorker *worker = state->workers[index];
     if (!worker) return 0;
-    for (uint32_t tick = 0u; tick < PRECAP_WAIT_TICKS; ++tick) {
+    for (uint32_t tick = 0u; tick < FIRST_WAIT_TICKS; ++tick) {
         if (!fx_z63_port_can_start_workers()) return 0;
         uint32_t phase = fx_z63_worker_phase(worker);
         if (phase == FX_Z63_WORKER_FAULT || phase == FX_Z63_WORKER_STOPPED) {
@@ -375,7 +344,6 @@ static int wait_priority_worker(FxZ63PortState *state, uint32_t index, uint64_t 
         if (fx_z63_worker_entered(worker)) {
             record(state, index, fx_z63_worker_name(worker), FX_Z63_PLUGIN_ENTERED,
                    FX_OK, phase, began, 0);
-            note_precap_entered(index);
             return 1;
         }
         if (fx_card_boot_wait_ms(0, ENTRY_WAIT_MS) != FX_OK) return 0;
@@ -424,7 +392,6 @@ void fx_z63_startup_poll_workers(FxZ63PortState *state) {
         } else if (fx_z63_worker_entered(worker)) {
             record(state, i, fx_z63_worker_name(worker), FX_Z63_PLUGIN_ENTERED,
                    FX_OK, phase, s_bg_began, 0);
-            note_precap_entered(i);
             ++done; ++entered;
         } else if (expired) {
             fx_z63_worker_request_stop(worker);
@@ -491,7 +458,6 @@ static FxResult wait_entries(FxZ63PortState *state,uint32_t started,uint64_t beg
                 ++done;
             } else if(fx_z63_worker_entered(worker)) {
                 record(state,i,fx_z63_worker_name(worker),FX_Z63_PLUGIN_ENTERED,FX_OK,phase,began,0);
-                note_precap_entered(i);
                 ++done;++entered;
             }
         }
@@ -581,25 +547,15 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
     if(state->plugin_results)
         atomic_store_explicit(&state->plugin_result_count,count,memory_order_release);
     prioritize_inventory(inventory);
-#if FX_Z63_DEV_DIAG
-    s_has_precap = 0u;
-    s_precap_index = 0u;
-    atomic_store_explicit(&s_precap_recorded, 0u, memory_order_release);
-#endif
     uint32_t started = 0u;
     if (holder) {
-        /* Boot-package fast path: run worker 0 (rawprec when present) uncontended
+        /* Boot-package fast path: run worker 0 uncontended
          * in memory first, then spawn the rest in the background and confirm. */
         uint32_t first_idx = UINT32_MAX;
         for (uint32_t i = 0u; i < inventory->count; ++i) {
             const FxDiscoveredModule *entry = &inventory->entries[i];
             if (entry->entry_abi != FX_MODULE_ENTRY_SERVICES) continue;
             uint32_t index = started++;
-            if (is_precap_id(entry->id)) {
-#if FX_Z63_DEV_DIAG
-                s_has_precap = 1u; s_precap_index = index;
-#endif
-            }
             (void)start_one_worker(state, entry, index, holder, began);
             if (first_idx == UINT32_MAX) {
                 first_idx = index;
@@ -627,11 +583,6 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
             uint32_t index = started++;
             if (index < DEFERRED_ID_CAP)
                 memcpy(s_deferred_ids[index], entry->id, FX_MODULE_ID_BYTES);
-            if (is_precap_id(entry->id)) {
-#if FX_Z63_DEV_DIAG
-                s_has_precap = 1u; s_precap_index = index;
-#endif
-            }
             (void)start_one_worker(state, entry, index, holder, began);
         }
         s_deferred_count = started < DEFERRED_ID_CAP ? started : DEFERRED_ID_CAP;
@@ -684,11 +635,6 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
             const FxDiscoveredModule *entry = &inventory->entries[i];
             if (entry->entry_abi != FX_MODULE_ENTRY_SERVICES) continue;
             uint32_t index = started++;
-            if (is_precap_id(entry->id)) {
-#if FX_Z63_DEV_DIAG
-                s_has_precap = 1u; s_precap_index = index;
-#endif
-            }
             (void)start_one_worker(state, entry, index, 0, began);
         }
         r = wait_entries(state, started, began);

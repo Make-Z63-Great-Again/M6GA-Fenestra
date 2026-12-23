@@ -37,8 +37,8 @@ class BootPackageSyncTests(unittest.TestCase):
             ran = subprocess.run([str(exe), str(wlm_tpl)], capture_output=True, text=True, timeout=30)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
             print(ran.stdout.strip())
-            self.assertIn("RAWPREC_ONLY entries=2 menu_cache=23", ran.stdout)
-            self.assertIn("ALL entries=19", ran.stdout)
+            self.assertIn("FONT_ONLY entries=2 menu_cache=23", ran.stdout)
+            self.assertIn("ALL entries=18", ran.stdout)
 
 
 if __name__ == "__main__":

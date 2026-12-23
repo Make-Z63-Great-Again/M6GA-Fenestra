@@ -236,7 +236,7 @@ def order(names, first):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", required=True, type=Path, help="FENESTRA directory holding .wlm files")
-    parser.add_argument("--first", default="rawprec,cfgmenu,dbgbrdg",
+    parser.add_argument("--first", default="cfgmenu,dbgbrdg",
                         help="comma-separated module names loaded first")
     parser.add_argument("--identity", help="32-byte target firmware identity as 64 hex chars")
     parser.add_argument("--port", type=Path, help="card port binary (PORTS/P_*.BIN) supplying target identity")

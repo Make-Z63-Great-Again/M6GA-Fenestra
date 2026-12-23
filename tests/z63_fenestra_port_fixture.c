@@ -660,7 +660,6 @@ FxResult fx_z63_photo_color(uint32_t o, const FxServiceRequest *q, FxServiceRepl
 FxResult fx_z63_record_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 FxResult fx_z63_nraw_resource(uint32_t o, FxPlatformOwner *w, uint64_t t, uint64_t *c, const FxServiceRequest *q, FxServiceReply *a) { (void)o; (void)w; (void)t; (void)c; (void)q; (void)a; return FX_OK; }
 uint32_t fx_z63_raw_setting_get(uint32_t k) { (void)k; return 0u; }
-uint32_t fx_z63_pc_hsfc(void) { return 1u; }
 int fx_test_z63_photo_preimage_ok = 1;
 int fx_test_z63_photo_tools_sdr_wired = 0;
 int fx_test_z63_photo_tools_sdr_preimage_ok = 0;

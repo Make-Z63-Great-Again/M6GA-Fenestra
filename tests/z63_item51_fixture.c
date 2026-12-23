@@ -13,19 +13,12 @@ typedef struct {
 } TestPreimage;
 
 static uint8_t preimage_sample[4] = {1u, 2u, 3u, 4u};
-static uint8_t raw_preimage_sample[4] = {5u, 6u, 7u, 8u};
 static uint8_t wav_preimage_sample[4] = {9u, 10u, 11u, 12u};
 TestPreimage fx_z63_item51_preimages[3] = {
     {(uint64_t)(uintptr_t)preimage_sample, 4u, 0u,
      {159u, 100u, 167u, 71u, 225u, 185u, 127u, 19u, 31u, 171u, 182u, 180u, 71u, 41u, 108u, 155u,
       111u, 2u, 1u, 231u, 159u, 179u, 197u, 53u, 110u, 108u, 119u, 232u, 155u, 106u, 128u, 106u}},
     {UINT64_C(0x45501514), 0x24u, 3u, {0}},
-    {0u, 0u, 0u, {0}},
-};
-TestPreimage fx_z63_raw_precapture_preimages[2] = {
-    {(uint64_t)(uintptr_t)raw_preimage_sample, 4u, 0u,
-     {85u, 229u, 80u, 159u, 128u, 82u, 153u, 130u, 148u, 38u, 110u, 229u, 181u, 12u, 181u, 146u,
-      147u, 129u, 145u, 251u, 93u, 103u, 247u, 60u, 172u, 46u, 96u, 176u, 39u, 107u, 27u, 221u}},
     {0u, 0u, 0u, {0}},
 };
 TestPreimage fx_z63_wav_shutter_preimages[2] = {
@@ -46,7 +39,6 @@ TestPreimage fx_z63_c24_preimages[2] = {
 int fx_z63_test_preimage_mapped(uint64_t address, uint32_t bytes) {
     return bytes == 4u &&
         (address == (uint64_t)(uintptr_t)preimage_sample ||
-         address == (uint64_t)(uintptr_t)raw_preimage_sample ||
          address == (uint64_t)(uintptr_t)wav_preimage_sample);
 }
 
@@ -259,13 +251,6 @@ static void test_preimage(void) {
     preimage_sample[0] = 0u;
     assert(fx_card_port_preimage_check() == FX_INTEGRITY);
     preimage_sample[0] = 1u;
-    assert(fx_card_port_preimage_check() == FX_OK);
-    raw_preimage_sample[0] = 0u;
-    assert(fx_card_port_preimage_check() == FX_INTEGRITY);
-    raw_preimage_sample[0] = 5u;
-    fx_z63_raw_precapture_preimages[0].flags = 1u;
-    assert(fx_card_port_preimage_check() == FX_INTEGRITY);
-    fx_z63_raw_precapture_preimages[0].flags = 0u;
     assert(fx_card_port_preimage_check() == FX_OK);
     wav_preimage_sample[0] = 0u;
     assert(fx_card_port_preimage_check() == FX_INTEGRITY);

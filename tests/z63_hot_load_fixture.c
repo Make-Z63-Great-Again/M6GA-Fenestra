@@ -202,9 +202,6 @@ static void refusals(void) {
         assert(fx_z63_hot_request(port, FX_Z63_HOT_APPLY, 0) == state[i].expect);
         atomic_store(state[i].word, state[i].good);
     }
-    port->precapture.used = 1u;
-    assert(fx_z63_hot_request(port, FX_Z63_HOT_APPLY, 0) == FX_Z63_HOT_ERR_BUSY);
-    port->precapture.used = 0u;
     assert(fx_z63_hot_request(port, 0u, 0) == FX_Z63_HOT_ERR_ARGUMENT);
     assert(fx_z63_hot_request(port, FX_Z63_HOT_LOAD, "") == FX_Z63_HOT_ERR_ARGUMENT);
     assert(fx_z63_hot_request(0, FX_Z63_HOT_APPLY, 0) == FX_Z63_HOT_ERR_NOT_READY);

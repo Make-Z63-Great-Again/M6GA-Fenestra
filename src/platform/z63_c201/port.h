@@ -10,7 +10,6 @@
 #include "photo_enhance.h"
 #include "movie_trace_bridge.h"
 #include "gyro_bridge.h"
-#include "raw_precapture.h"
 #include "z63_ai_types.h"
 #include "sdk_services/z63_pixel_shift.h"
 #include "photo_tools.h"
@@ -123,7 +122,6 @@ typedef struct FxZ63PortState {
     FxZ63PhotoEnhance photo_enhance;
     FxZ63MovieTrace movie_trace;
     FxZ63GyroSidecar gyro;
-    FxZ63PcRing precapture;
     FxZ63WavShutterSlot wav_shutter;
     FxZ63AiModels ai;
     struct FxZ63AfOverlayMenu *af_overlay_menu;

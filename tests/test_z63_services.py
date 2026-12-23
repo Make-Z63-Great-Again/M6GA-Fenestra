@@ -49,7 +49,7 @@ class Z63ServiceTests(unittest.TestCase):
 
 
     def test_sdk_services_extended_headers_hide_addresses(self):
-        for name in ("z63_nlog_nr.h", "z63_raw_precapture.h",
+        for name in ("z63_nlog_nr.h",
                      "z63_pixel_shift.h", "z63_photo_tools.h",
                      "z63_photo_enhance.h"):
             header = (ROOT / "src/platform/z63_c201/sdk_services" / name).read_text(
@@ -73,7 +73,7 @@ class Z63ServiceTests(unittest.TestCase):
             "camera.video.color", "camera.video.tone",
             "camera.video.photo_log", "camera.video.log_display",
             "camera.card.config",
-            "z63.nlog_nr", "z63.raw.precapture", "camera.photo.pixel_shift",
+            "z63.nlog_nr", "camera.photo.pixel_shift",
             "camera.photo.tools", "camera.photo.enhance",
             "z63.dehaze", "camera.photo.wav_shutter",
             "camera.af.subject_overlay",

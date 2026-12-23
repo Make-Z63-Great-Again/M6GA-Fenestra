@@ -19,7 +19,6 @@ enum {
 #define FX_Z63_STAGE6_DDR_END    UINT64_C(0xa40000000)
 
 extern const FxZ63Preimage fx_z63_item51_preimages[];
-extern const FxZ63Preimage fx_z63_raw_precapture_preimages[];
 extern const FxZ63Preimage fx_z63_wav_shutter_preimages[];
 extern const FxZ63Preimage fx_z63_c6_preimages[];
 extern const FxZ63Preimage fx_z63_c24_preimages[];
@@ -89,7 +88,6 @@ static FxResult check_preimages(const FxZ63Preimage *item) {
 FxResult fx_card_port_preimage_check(void) {
     static const FxZ63Preimage * const tables[] = {
         fx_z63_item51_preimages,
-        fx_z63_raw_precapture_preimages,
         fx_z63_wav_shutter_preimages,
         fx_z63_c6_preimages,
         fx_z63_c24_preimages,

@@ -442,14 +442,6 @@ static void test_catalog(void)
             assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_ON) != 0u);
             assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
         }
-        if (catalog[i].id_code == Z63_FEATURE_RAW_PRECAPTURE) {
-            assert(catalog[i].kind == Z63_EXT_KIND_PROVIDER);
-            assert(catalog[i].category == Z63_CATEGORY_PHOTO);
-            assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
-            assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
-            assert(catalog[i].native_location != NULL);
-            assert(strcmp(catalog[i].id, "raw_precapture") == 0);
-        }
         if (catalog[i].id_code == Z63_FEATURE_WAV_SHUTTER) {
             assert(catalog[i].kind == Z63_EXT_KIND_PROVIDER);
             assert(catalog[i].category == Z63_CATEGORY_SYSTEM);
@@ -489,7 +481,7 @@ static void test_catalog(void)
         "cfgmenu", "compose", "false_color", "gyro_gcsv",
         "ai_model_switch", "nraw_tier", "prores_ctrl",
         "r3d_ne", "raw_quality", "photo_presets",
-        "video_color_lut", "zh_font", "raw_precapture", "wav_shutter",
+        "video_color_lut", "zh_font", "wav_shutter",
         "item51.nlog_nr", "item51.log_type",
         "item51.view_assist", "debug_bridge", "af_subject_overlay",
         "photo_tools", "item51.custom_lut", "pixel_shift_merge",
@@ -507,7 +499,7 @@ static void test_catalog(void)
     }
     static const char *const hidden_ids[] = {
         "battery_guard", "paired_hdr", "nraw_opengate", "desqueeze",
-        "black_level", "h265_quality"
+        "black_level", "h265_quality", "raw_precapture"
     };
     for (size_t k = 0u; k < sizeof(hidden_ids) / sizeof(hidden_ids[0]); ++k) {
         int found = 0;
@@ -548,7 +540,7 @@ static void test_catalog(void)
     }
     assert(photo_tools_default_off);
     const uint64_t all_catalog = (UINT64_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
-    const uint64_t hidden_catalog = UINT64_C(0xc100121); /* bits 0, 5, 8, 20, 26, 27 */
+    const uint64_t hidden_catalog = UINT64_C(0xc108121); /* bits 0, 5, 8, 15, 20, 26, 27 */
     assert(catalog_mask(0) == (all_catalog & ~hidden_catalog));
     assert(catalog_mask(1) == hidden_catalog);
     /* A retired row keeps its place, so GATE.CFG bits after it do not move. */
@@ -598,12 +590,6 @@ static void test_first_boot_and_gate(void)
     assert(h.saved_master == 1 && h.save_calls >= 1);
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "h265_quality"));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "desqueeze"));
-    /* RAW pre-capture is default-off; the owner turns it on from the menu. */
-    assert(!z63_fenestra_adapter_feature_allowed(&adapter, "raw_precapture"));
-    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_RAW_PRECAPTURE, 1) == 0);
-    assert(z63_fenestra_adapter_feature_allowed(&adapter, "raw_precapture"));
-    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_RAW_PRECAPTURE, 0) == 0);
-    assert(adapter.gate.enabled_mask == default_mask);
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "wav_shutter"));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "raw_quality"));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "r3d_ne"));
@@ -678,7 +664,6 @@ static void test_first_boot_and_gate(void)
                                          0x51u, 5u) == Z63_GATE_ERR_GATED);
     assert((uint32_t)h.event_calls == events_before);
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "h265_quality"));
-    assert(!z63_fenestra_adapter_feature_allowed(&adapter, "raw_precapture"));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "wav_shutter"));
 
     assert(z63_fenestra_adapter_set_master(&adapter, 1) == 0);

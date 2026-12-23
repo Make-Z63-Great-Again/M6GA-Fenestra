@@ -44,10 +44,6 @@ from z63_debug_preimages import (
     rows as debug_preimage_rows,
     verify as verify_debug_preimages,
 )
-from z63_raw_precapture_preimages import ENTRY_SITES as PC_ENTRY_SITES
-from z63_raw_precapture_preimages import SITES as PC_SITES
-from z63_raw_precapture_preimages import assembly_rows as pc_assembly_rows
-from z63_raw_precapture_preimages import validate as validate_raw_precapture
 from z63_wav_shutter_preimages import SITES as WAV_SITES
 from z63_wav_shutter_preimages import assembly_rows as wav_assembly_rows
 from z63_wav_shutter_preimages import validate as validate_wav_shutter
@@ -311,30 +307,6 @@ MEDIA_GUARD_FLAGS = (
     '--defsym=fx_z63_media_stock_xlate=0x402e4b84',
     '--defsym=fx_z63_media_stock_remount=0x402e62d0',
 )
-
-PC_TARGETS = {
-    'pc.mark': 'fx_z63_pc_mark',
-    'pc.keep': 'fx_z63_pc_keep_gate',
-    'pc.restore': 'fx_z63_pc_restore_gate',
-    'pc.fill': 'fx_z63_pc_fill',
-    'pc.qmenu_icon_read': 'fx_z63_pc_quality_read',
-    'pc.view_q_read_a': 'fx_z63_pc_quality_read',
-    'pc.view_q_read_b': 'fx_z63_pc_quality_read',
-    'pc.ui_batch_get': 'fx_z63_pc_quality_batch',
-}
-PC_FLAGS = (
-    '--defsym=fx_z63_pc_stock_mark=0x40f703d4',
-    '--defsym=fx_z63_pc_stock_free=0x41045c14',
-    '--defsym=fx_z63_pc_stock_now=0x40c7a5f0',
-    '--defsym=fx_z63_pc_stock_fill=0x40e91e44',
-    '--defsym=fx_z63_pc_stock_setting_get=0x403ffcd0',
-    '--defsym=fx_z63_pc_stock_batch_get=0x406d9b90',
-)
-PC_ENTRY_GATES = {
-    'pc.hsfc_entry': ('pc_hsfc', 'fx_z63_pc_hsfc'),
-    'pc.star': ('pc_star', 'fx_z63_pc_star_gate'),
-    'pc.tier': ('pc_tier', 'fx_z63_pc_tier_gate'),
-}
 
 ITEM51_RUNTIME_TARGETS = {
     'nlog.nr.r115': ('fx_z63_nlog_nr_r115', 1),
@@ -792,29 +764,6 @@ def validate_route_and_defsym_uniqueness(routes, flags):
         seen_symbols[name] = flag
 
 
-def raw_precapture_routes(original):
-    routes = []
-    for name, site, before, _stock_target, link in PC_SITES:
-        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
-            raise ValueError(f'Z6III C2.01 RAW pre-capture preimage differs at {site:#x}')
-        routes.append((site, before, 1 if link else 0, PC_TARGETS[name], False))
-    code = []
-    for name, site, first, resume in PC_ENTRY_SITES:
-        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != first:
-            raise ValueError(f'Z6III C2.01 RAW pre-capture entry differs at {site:#x}')
-        gate_name, target = PC_ENTRY_GATES[name]
-        original_name = f'fx_z63_{gate_name}_original'
-        resume_name = f'fx_z63_{gate_name}_resume'
-        code.extend((
-            *gate(gate_name, target, original_name),
-            f'.global {original_name}', f'{original_name}:',
-            f'.inst {first:#x}', f'b {resume_name}',
-            *abs_stub(resume_name, resume),
-        ))
-        routes.append((site, first, 0, f'z63_{gate_name}_gate', True))
-    return code, routes
-
-
 def wav_shutter_routes(original):
     routes = []
     for name, site, before, target, link in WAV_SITES:
@@ -926,7 +875,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
     item51_preimages = validate_item51(original)
     debug_report = verify_debug_preimages(original)
     debug_preimages = debug_preimage_rows(original)
-    pc_preimages = validate_raw_precapture(original)
     wav_preimages = validate_wav_shutter(original)
     c6_preimages = c6_preimages_mod.validate(original)
     c24_preimages = c24_preimages_mod.validate(original)
@@ -947,7 +895,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
     entries = ('fx_card_port_install', 'fx_card_port_attach', dispatch, *IMPORTS)
     ident = bytes.fromhex(profile['sha256'] + core['core_abi_sha256'])
     menu_code, routes, flags = menu_routes(original)
-    pc_code, pc_route_words = raw_precapture_routes(original)
     debug_profile(out)
     ptp_code, ptp_route_words, ptp_flags, ptp_report = ptp_routes(original, out)
     nvm_code, nvm_route_words, nvm_flags = nvm_routes(original, out)
@@ -987,12 +934,9 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
     routes.extend(log_pipeline_routes(original))
     flags.extend(LOG_PIPELINE_FLAGS)
     add_hook_sections('photo_log')
-    routes.extend(pc_route_words)
-    flags.extend(PC_FLAGS)
     if 'wav_shutter' not in owner_names:
         routes.extend(wav_shutter_routes(original))
         flags.extend(WAV_FLAGS)
-    add_hook_sections('raw_precapture')
     routes.extend(item51_runtime_routes())
     flags.extend(ITEM51_RUNTIME_FLAGS)
     add_hook_sections('item51_runtime')
@@ -1080,8 +1024,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
         'fx_z63_gyro_hook_armed:', '.word 0',
         '.section .rodata.z63_item51_preimages,"a",%progbits',
         *item51_assembly_rows(item51_preimages + debug_preimages),
-        '.section .rodata.z63_raw_precapture_preimages,"a",%progbits',
-        *pc_assembly_rows(pc_preimages),
         '.section .rodata.z63_wav_shutter_preimages,"a",%progbits',
         *wav_assembly_rows(wav_preimages),
         '.section .rodata.z63_c6_preimages,"a",%progbits',
@@ -1094,7 +1036,7 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
         '.section .text.z63_port_gate,"ax",%progbits',
         *gate('port', dispatch, 'fx_z63_bootstrap_dispatch'),
         *stub_code, *menu_code, *ptp_code, *nvm_code, *photo_code, *sdr_code,
-        *pc_code, *gyro_code, *wrappers,
+        *gyro_code, *wrappers,
         '.section .data.rel.ro.card_port_routes,"aw",%progbits', '.p2align 3',
         '.global fx_card_port_routes', 'fx_card_port_routes:',
         *route_rows, '',
@@ -1133,8 +1075,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None,
         'src/platform/z63_c201/gyro_bridge.c',
         'src/platform/z63_c201/nraw_hook.c', 'src/platform/z63_c201/nraw_routes.S',
         'src/platform/z63_c201/item51.c', 'src/platform/z63_c201/menu_layout.c',
-        'src/platform/z63_c201/sdk_services/z63_raw_precapture.c',
-        'src/platform/z63_c201/raw_precapture_routes.S',
         'src/platform/z63_c201/fn3_report.S',
         'src/platform/z63_c201/item51_runtime.c',
         'src/platform/z63_c201/lut3d.c',

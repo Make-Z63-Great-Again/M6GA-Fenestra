@@ -764,48 +764,6 @@ static inline FxResult fx_sdk_z63_nlog_nr_take_request(FxSdkClient *c,const FxSe
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_NLOG_NR_TAKE_REQUEST,0u,0,0u);
 }
 
-/* z63.raw.precapture v1: inputs, plugin plan and scalar status. */
-#define FX_Z63_RAW_PRECAPTURE_BINDING "z63.raw.precapture"
-#define FX_Z63_RAW_PRECAPTURE_VERSION 1u
-#define FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG 0u
-#define FX_Z63_RAW_PRECAPTURE_FRAME_RAW 1u
-#define FX_Z63_RAW_PRECAPTURE_FRAME_JPEG 3u
-enum {
-    FX_Z63_RAW_PRECAPTURE_STATUS=0u,
-    FX_Z63_RAW_PRECAPTURE_SNAPSHOT=1u,
-    FX_Z63_RAW_PRECAPTURE_CONFIGURE=2u
-};
-typedef struct {
-    uint32_t control_on,hdr_mode,raw_lossless,release;
-    uint32_t quality,compression,jpeg_tier,star;
-} FxZ63RawPrecaptureInputs;
-_Static_assert(sizeof(FxZ63RawPrecaptureInputs)==32u,"Z63 RAW pre-capture inputs ABI");
-typedef struct {
-    uint32_t valid,control_on,hdr_mode,raw_lossless,release;
-    uint32_t quality,compression,jpeg_tier,star;
-    uint32_t hsfc_result,combo_enabled,display_valid,display_quality;
-    uint32_t selected,selected_mode,status_hsfc,status_frame_mode,reserved;
-} FxZ63RawPrecapturePlan;
-_Static_assert(sizeof(FxZ63RawPrecapturePlan)==72u,"Z63 RAW pre-capture plan ABI");
-typedef struct {
-    uint32_t allowed,release,quality,compression,frame_mode,hsfc;
-    uint32_t ring_used,ring_rejected,admitted,kept,published,refused,last_refused;
-} FxZ63RawPrecaptureStatus;
-_Static_assert(sizeof(FxZ63RawPrecaptureStatus)==52u,"Z63 RAW pre-capture status ABI");
-static inline FxResult fx_sdk_z63_raw_precapture_status(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RAW_PRECAPTURE_STATUS,0u,0,0u);
-}
-static inline FxResult fx_sdk_z63_raw_precapture_snapshot(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding) {
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RAW_PRECAPTURE_SNAPSHOT,0u,0,0u);
-}
-static inline FxResult fx_sdk_z63_raw_precapture_configure(FxSdkClient *c,const FxServiceModule *a,
-    uint64_t binding,const FxZ63RawPrecapturePlan *plan) {
-    if(!plan)return FX_ARGUMENT;
-    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_RAW_PRECAPTURE_CONFIGURE,0u,plan,sizeof(*plan));
-}
-
 /* camera.photo.pixel_shift v2: the pixel_shift WLM owns group/selection,
  * policy and menu state. The Port exposes only bounded privileged helpers:
  * directory scan, selected scan-index handoff, one merge step per call and

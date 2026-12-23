@@ -175,35 +175,6 @@ def read_nraw(gc, port_base: int, syms: dict[str, int], ps: int, off: dict[str, 
     }
 
 
-def read_raw_pc(gc, port_base: int, syms: dict[str, int], ps: int) -> dict:
-    pbuf = gc.MSG + 0x400
-    gc.write(pbuf, b"raw_precapture\0\0")
-    allowed = x0_int(gc.call(port_base + syms["fx_z63_fenestra_feature_allowed"], ps, pbuf, timeout=5.0))
-    pv_buf = gc.MSG + 0x440
-    gc.write(pv_buf, b"\0" * 16)
-    gc.call(port_base + syms["fx_z63_pc_diag"], ps, pv_buf, pv_buf + 4, pv_buf + 8, timeout=5.0)
-    pv, fm, mc = struct.unpack("<3I", gc.read(pv_buf, 12))
-    diag_ex = []
-    if "fx_z63_pc_diag_ex" in syms:
-        ex_buf = gc.MSG + 0x460
-        gc.write(ex_buf, b"\0" * 40)
-        gc.call(port_base + syms["fx_z63_pc_diag_ex"], ex_buf, timeout=5.0)
-        diag_ex = list(struct.unpack("<9I", gc.read(ex_buf, 36)))
-    hsfc = x0_int(gc.call(port_base + syms["fx_z63_pc_hsfc"], timeout=5.0))
-    sh = gc.MSG + 0x100
-    gc.write(sh, b"\0" * 0x400)
-    gc.write(sh + 0x0c, struct.pack("<I", 0))
-    gc.write(sh + 0xdc, struct.pack("<I", 3))
-    c_rawjpeg = x0_int(gc.call(port_base + syms["fx_z63_pc_combo_enabled"], 6, sh, timeout=5.0))
-    gc.write(sh + 0x0c, struct.pack("<I", 1))
-    c_rawonly = x0_int(gc.call(port_base + syms["fx_z63_pc_combo_enabled"], 6, sh, timeout=5.0))
-    return {
-        "allowed": allowed, "plan_valid": pv, "frame_mode": fm, "mark_calls": mc,
-        "hsfc": hsfc, "combo_rawjpeg_c15": c_rawjpeg, "combo_rawonly_c15": c_rawonly,
-        "diag_ex": diag_ex,
-    }
-
-
 def click_and_settle(qc, gdb_port: int, qmp, port_base: int, syms: dict[str, int], ps: int,
                      off: dict[str, int], row_id: str, reader, group_ids, match_fn,
                      max_polls: int = 12, poll_s: float = 1.8) -> dict:
@@ -326,7 +297,6 @@ def run_verify(qc, gdb_port: int, qmp, syms: dict[str, int], off: dict[str, int]
         res["menu2_rows"] = sorted(m2.keys())
         res["menu2_count"] = len(m2)
         res["menu2_meta"] = {k: {"place": v["place"], "ctrl": v["ctrl"], "val": v["val"]} for k, v in sorted(m2.items())}
-        res["raw_pc"] = read_raw_pc(gc, port_base, syms, ps)
         gc.restore()
     finally:
         gc.close()

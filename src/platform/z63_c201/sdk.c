@@ -32,7 +32,6 @@ FX_WEAK_DECL(FxResult, z63_svc_r3d_ne_resource, (uint32_t, FxPlatformOwner *, ui
 #include "sdk_services/z63_tone.h"
 #include "sdk_services/z63_file.h"
 #include "sdk_services/z63_nlog_nr.h"
-#include "sdk_services/z63_raw_precapture.h"
 #include "sdk_services/z63_pixel_shift.h"
 #include "sdk_services/z63_photo_tools.h"
 #include "sdk_services/z63_photo_enhance.h"
@@ -89,8 +88,6 @@ FX_WEAK_DECL(FxResult, z63_svc_nlog_nr_configure, (FxZ63PortState *,
                                           const FxZ63NlogNrPlan *));
 FX_WEAK_DECL(FxResult, z63_svc_nlog_nr_take_request, (FxZ63PortState *, uint32_t *));
 FX_WEAK_DECL(FxResult, z63_svc_nlog_nr_clear, (FxZ63PortState *));
-FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_status, (FxZ63PortState *,
-                                              FxZ63RawPrecaptureStatus *));
 FX_WEAK_DECL(FxResult, z63_svc_pixel_shift_call, (FxZ63PortState *,
                                          const FxServiceRequest *,
                                          FxServiceReply *));
@@ -128,12 +125,6 @@ FX_WEAK_DECL(void, z63_svc_dehaze_attach, (void));
 FX_WEAK_DECL(void, z63_svc_dehaze_detach, (void));
 FX_WEAK_DECL(void, z63_svc_dehaze_report, (const FxZ63DehazeReport *));
 FX_WEAK_DECL(uint32_t, z63_svc_dehaze_take_toggle, (void));
-FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_snapshot, (
-    FxZ63PortState *, FxZ63RawPrecaptureInputs *));
-FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_configure, (
-    FxZ63PortState *, const FxZ63RawPrecapturePlan *));
-FX_WEAK_DECL(FxResult, z63_svc_raw_precapture_clear, (
-    FxZ63PortState *));
 FX_WEAK_DECL(FxResult, fx_z63_audio_filter_resource, (uint32_t, FxPlatformOwner *, uint64_t,
              uint64_t *, const FxServiceRequest *, FxServiceReply *));
 FX_WEAK_DECL(FxResult, z63_svc_wav_call, (FxZ63PortState *, FxPlatformOwner *,
@@ -352,7 +343,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        SENSOR_WINDOW = 16u, VIDEO_COLOR = 17u, Z63_TONE = 18u, Z63_FILE = 19u,
        Z63_LOG_CURVE = 20u, Z63_VIEW_ASSIST = 21u, Z63_MENU = 22u,
        Z63_GATE = 23u, Z63_PRO_RES = 24u,
-       Z63_NLOG_NR = 26u, Z63_RAW_PRECAPTURE = 27u, Z63_PIXEL_SHIFT = 28u,
+       Z63_NLOG_NR = 26u, /* 27 is retired. */ Z63_PIXEL_SHIFT = 28u,
        Z63_PHOTO_TOOLS = 29u, Z63_PHOTO_ENHANCE = 30u, /* 31 is retired. */
        Z63_DEHAZE = 32u, /* 33 is retired. */ Z63_WAV_SHUTTER = 34u,
        Z63_CALLBACKS = 35u, Z63_FN3 = 36u, MOVIE_TRACE = 37u,
@@ -952,47 +943,6 @@ static FxResult z63_nlog_nr_call(FxZ63PortState *port, const FxServiceRequest *q
     return FX_ARGUMENT;
 }
 
-static FxResult z63_raw_precapture_call(FxZ63PortState *port,
-                                        const FxServiceRequest *q,
-                                        FxServiceReply *a) {
-    if (!port || !q || !a || q->arg[3] || q->arg[2] > UINT32_MAX)
-        return FX_ARGUMENT;
-    const uint32_t op = (uint32_t)q->arg[2];
-    a->bytes = 0u;
-    if (op == FX_Z63_RAW_PRECAPTURE_STATUS) {
-        if (q->bytes || !FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_status))
-            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
-        FxZ63RawPrecaptureStatus status;
-        FxResult result = z63_svc_raw_precapture_status(port, &status);
-        if (result == FX_OK) {
-            memcpy(a->data, &status, sizeof(status));
-            a->bytes = (uint32_t)sizeof(status);
-        }
-        return result;
-    }
-    if (op == FX_Z63_RAW_PRECAPTURE_SNAPSHOT) {
-        if (q->bytes || !FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_snapshot))
-            return q->bytes ? FX_ARGUMENT : FX_CAPABILITY;
-        FxZ63RawPrecaptureInputs inputs;
-        FxResult result = z63_svc_raw_precapture_snapshot(port, &inputs);
-        if (result == FX_OK) {
-            memcpy(a->data, &inputs, sizeof(inputs));
-            a->bytes = (uint32_t)sizeof(inputs);
-        }
-        return result;
-    }
-    if (op == FX_Z63_RAW_PRECAPTURE_CONFIGURE) {
-        if (q->bytes != (uint32_t)sizeof(FxZ63RawPrecapturePlan))
-            return FX_ARGUMENT;
-        if (!FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_configure))
-            return FX_CAPABILITY;
-        FxZ63RawPrecapturePlan plan;
-        memcpy(&plan, q->data, sizeof(plan));
-        return z63_svc_raw_precapture_configure(port, &plan);
-    }
-    return FX_ARGUMENT;
-}
-
 static FxResult z63_pixel_shift_call(FxZ63PortState *port,
                                      const FxServiceRequest *q, FxServiceReply *a) {
     return FX_WEAK_HOOK_PRESENT(z63_svc_pixel_shift_call)
@@ -1416,24 +1366,6 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
         return z63_nlog_nr_call(port, q, a);
     }
-    if (binding->address == Z63_RAW_PRECAPTURE) {
-        if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-            FxZ63PortState *port = fx_z63_port_state();
-            if (port && FX_WEAK_HOOK_PRESENT(z63_svc_raw_precapture_clear)) {
-                FX_WEAK_DECL(void, fx_z63_pc_note_clear, (uint32_t));
-                if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_note_clear)) fx_z63_pc_note_clear(2u);
-                (void)z63_svc_raw_precapture_clear(port);
-            }
-            return FX_OK;
-        }
-        if (!gate_allows("raw_precapture")) return FX_CAPABILITY;
-        if (op == FX_RESOURCE_ATTACH)
-            return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
-        if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        FxZ63PortState *port = fx_z63_port_state();
-        if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
-        return z63_raw_precapture_call(port, q, a);
-    }
     if (binding->address == Z63_PIXEL_SHIFT) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
         if (!gate_allows("pixel_shift_merge")) return FX_CAPABILITY;
@@ -1783,9 +1715,6 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_NLOG_NR_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_NLOG_NR_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_NLOG_NR},
-    {.name = FX_Z63_RAW_PRECAPTURE_BINDING, .kind = FX_BIND_DEVICE,
-     .abi = FX_CALL_DEVICE, .version = FX_Z63_RAW_PRECAPTURE_VERSION,
-     .capabilities = FX_SDK_BINDING, .address = Z63_RAW_PRECAPTURE},
     {.name = FX_Z63_PIXEL_SHIFT_BINDING, .kind = FX_BIND_DEVICE,
      .abi = FX_CALL_DEVICE, .version = FX_Z63_PIXEL_SHIFT_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_PIXEL_SHIFT},

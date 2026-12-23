@@ -44,7 +44,6 @@ static const struct {
 
 FxZ63Preimage fx_z63_dehaze_preimages[6];
 FxZ63Preimage fx_z63_item51_preimages[1] = {{0u, 0u, 0u, {0}}};
-FxZ63Preimage fx_z63_raw_precapture_preimages[1] = {{0u, 0u, 0u, {0}}};
 FxZ63Preimage fx_z63_wav_shutter_preimages[1] = {{0u, 0u, 0u, {0}}};
 FxZ63Preimage fx_z63_c6_preimages[1] = {{0u, 0u, 0u, {0}}};
 FxZ63Preimage fx_z63_c24_preimages[1] = {{0u, 0u, 0u, {0}}};

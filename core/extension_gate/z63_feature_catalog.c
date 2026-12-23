@@ -115,13 +115,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
         Z63_CATEGORY_SYSTEM
     },
-    {
-        Z63_FEATURE_RAW_PRECAPTURE, "raw_precapture", "camera.photo.raw_precapture",
-        "photo.shoot.release_c15_c30.quality.raw_he", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_DEFAULT_OFF,
-        Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
-        Z63_CATEGORY_PHOTO
-    },
+    RETIRED_ROW(Z63_FEATURE_RETIRED_16, "raw_precapture", Z63_CATEGORY_PHOTO),
     {
         Z63_FEATURE_WAV_SHUTTER, "wav_shutter", "camera.photo.wav_shutter",
         "shooting.custom.camera_sounds.shutter_sound", Z63_EXT_KIND_PROVIDER,

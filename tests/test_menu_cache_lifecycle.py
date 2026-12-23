@@ -21,7 +21,6 @@ EXPECTED_CARD_PLUGINS = {
     "prorctl":  ("prores_ctrl", "native_video_file"),
     "pxshift":  ("pixel_shift", "cat_photo"),
     "r3d_ne":   ("r3d_ne", "native_video_file"),
-    "rawprec":  ("raw_precapture", "cat_photo"),
     "videocol": ("video_color_lut", "native_video_tone"),
     "wavshut":  ("wav_shutter", "native_sound_row"),
     "zhfont":   ("zh_font", "cat_system"),

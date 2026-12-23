@@ -252,7 +252,6 @@ static FxResult sync_cb_ver_close(void *c) {
 }
 
 static int priority_rank(const char *id) {
-    if (str_eq(id, "rawprec") || str_eq(id, "raw_precapture")) return 0;
     if (str_eq(id, "cfgmenu")) return 1;
     if (str_eq(id, "dbgbrdg") || str_eq(id, "debug_bridge")) return 2;
     return 10;

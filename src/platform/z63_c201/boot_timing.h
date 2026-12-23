@@ -29,7 +29,7 @@ enum {
     FX_T_LUT_CFG,        /* LUT.CFG read + scan + apply saved cube */
     FX_T_LUT_CUBE,       /* parse of the selected .cube from card */
     FX_T_LUT_SCAN,       /* LUTS directory enumeration */
-    FX_T_PRECAP,         /* ms since boot when rawprec entered (0 if absent) */
+    FX_T_PRECAP,         /* slot of a removed feature, always 0 */
     FX_T_MENU_MS,        /* ms since boot when menu install finished */
     FX_T_WORKERS_BG,     /* ms from workers start until last bg worker finished */
     FX_T_PKG_STATUS,     /* FxZ63BootPkg status code (1=ok, 2=missing, ...) */

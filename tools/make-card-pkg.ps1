@@ -735,7 +735,7 @@ if (-not $NoBootPkg -and $wlmIds.Count -gt 0) {
     $bootPkgTool = Join-Path $script:WorktreeFull 'tools\make-boot-package.py'
     if (Test-Path -LiteralPath $bootPkgTool -PathType Leaf) {
         Invoke-NativeLogged -Name 'boot package' -Exe $Python -Arguments @(
-            '-B', $bootPkgTool, '--dir', $outFen, '--first', 'rawprec,cfgmenu,dbgbrdg'
+            '-B', $bootPkgTool, '--dir', $outFen, '--first', 'cfgmenu,dbgbrdg'
         ) -LogPath (Join-Path $logDir 'boot-package.log')
     }
 }

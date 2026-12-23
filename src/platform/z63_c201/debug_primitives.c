@@ -19,7 +19,6 @@
 #include "fenestra_resident.h"
 #include "save_diag.h"
 #include "z63_debug_card_fs.h"
-#include "raw_precapture.h"
 #include "z63_assets.h"
 #include "h265_log3g10.h"
 #include "item51_runtime.h"
@@ -1035,83 +1034,6 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
     pos = diag_append_u32(buf, cap, pos,
                           atomic_load_explicit(&photo->diag_last_ctx_mode,
                                                memory_order_relaxed));
-    pos = diag_append_str(buf, cap, pos, "\n");
-    /* RAW pre-capture state.  release/quality/compression are the ordinary
-     * setting keys; hsfc=0 means the Port is holding the stock JPEG-only
-     * predicate open for this mode.  pc_admit/pc_keep/pc_fill/pc_refuse are
-     * monotonic counters and pc_refuse_why is the DIAG code of the last
-     * refused frame (1 frame, 2 strip address, 3 format pair, 4 dimensions,
-     * 5 length, 6 payload). */
-    pos = diag_append_str(buf, cap, pos, "raw_pc release=");
-    pos = diag_append_u32(buf, cap, pos, fx_z63_raw_setting_get(FX_Z63_PC_KEY_RELEASE));
-    pos = diag_append_str(buf, cap, pos, " quality=");
-    pos = diag_append_u32(buf, cap, pos, fx_z63_raw_setting_get(FX_Z63_PC_KEY_QUALITY));
-    pos = diag_append_str(buf, cap, pos, " compression=");
-    pos = diag_append_u32(buf, cap, pos, fx_z63_raw_setting_get(FX_Z63_PC_KEY_COMPRESSION));
-    pos = diag_append_str(buf, cap, pos, " hsfc=");
-    pos = diag_append_u32(buf, cap, pos, fx_z63_pc_hsfc());
-    pos = diag_append_str(buf, cap, pos, " ring_used=");
-    pos = diag_append_u32(buf, cap, pos, state->precapture.used);
-    pos = diag_append_str(buf, cap, pos, " ring_rejected=");
-    pos = diag_append_u32(buf, cap, pos, state->precapture.rejected);
-    pos = diag_append_str(buf, cap, pos, " pc_admit=");
-    pos = diag_append_u32(buf, cap, pos, state->precapture.admitted);
-    pos = diag_append_str(buf, cap, pos, " pc_keep=");
-    pos = diag_append_u32(buf, cap, pos, state->precapture.kept);
-    pos = diag_append_str(buf, cap, pos, " pc_fill=");
-    pos = diag_append_u32(buf, cap, pos, state->precapture.published);
-    pos = diag_append_str(buf, cap, pos, " pc_refuse=");
-    pos = diag_append_u32(buf, cap, pos, state->precapture.refused);
-    pos = diag_append_str(buf, cap, pos, " pc_refuse_why=");
-    pos = diag_append_u32(buf, cap, pos, state->precapture.last_refused);
-    {
-        FX_WEAK_DECL(void, fx_z63_pc_diag, (const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *));
-        FX_WEAK_DECL(void, fx_z63_pc_diag_ex, (uint32_t out[9]));
-        uint32_t pv = 0u, fm = 3u, mc = 0u;
-        if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_diag)) fx_z63_pc_diag(state, &pv, &fm, &mc);
-        pos = diag_append_str(buf, cap, pos, " plan_valid=");
-        pos = diag_append_u32(buf, cap, pos, pv);
-        pos = diag_append_str(buf, cap, pos, " frame_mode=");
-        pos = diag_append_u32(buf, cap, pos, fm);
-        pos = diag_append_str(buf, cap, pos, " pc_mark_calls=");
-        pos = diag_append_u32(buf, cap, pos, mc);
-        if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_diag_ex)) {
-            uint32_t ex[9] = {0};
-            fx_z63_pc_diag_ex(ex);
-            pos = diag_append_str(buf, cap, pos, " admit_calls=");
-            pos = diag_append_u32(buf, cap, pos, ex[0]);
-            pos = diag_append_str(buf, cap, pos, " admit_why=");
-            pos = diag_append_u32(buf, cap, pos, ex[1]);
-            pos = diag_append_str(buf, cap, pos, " last_rqc=");
-            pos = diag_append_u32(buf, cap, pos, ex[2]);
-            pos = diag_append_str(buf, cap, pos, ":");
-            pos = diag_append_u32(buf, cap, pos, ex[3]);
-            pos = diag_append_str(buf, cap, pos, ":");
-            pos = diag_append_u32(buf, cap, pos, ex[4]);
-            pos = diag_append_str(buf, cap, pos, " not_jpeg=");
-            pos = diag_append_u32(buf, cap, pos, ex[5]);
-            pos = diag_append_str(buf, cap, pos, " no_raw=");
-            pos = diag_append_u32(buf, cap, pos, ex[6]);
-            pos = diag_append_str(buf, cap, pos, " clr=");
-            pos = diag_append_u32(buf, cap, pos, ex[7]);
-            pos = diag_append_str(buf, cap, pos, ":");
-            pos = diag_append_u32(buf, cap, pos, ex[8]);
-        }
-        {
-            FX_WEAK_DECL(void, fx_z63_pc_strip_diag, (uint32_t out[4]));
-            if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_strip_diag)) {
-                uint32_t st[4] = {0};
-                fx_z63_pc_strip_diag(st);
-                pos = diag_append_str(buf, cap, pos, " strip=");
-                pos = diag_append_hex32(buf, cap, pos, st[0]);
-                pos = diag_append_str(buf, cap, pos, ":");
-                pos = diag_append_hex32(buf, cap, pos, st[1]);
-                pos = diag_append_str(buf, cap, pos, ":");
-                pos = diag_append_hex32(buf, cap, pos, st[3]);
-                pos = diag_append_hex32(buf, cap, pos, st[2]);
-            }
-        }
-    }
     pos = diag_append_str(buf, cap, pos, "\n");
     {
         pos = diag_append_str(buf, cap, pos, "nraw_diag bound=");

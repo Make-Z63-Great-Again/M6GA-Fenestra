@@ -157,8 +157,6 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
          * burst/hook update (debounced >= 2s, never before APP_READY, never on
          * the UI thread). */
         FX_WEAK_DECL(void, z63_menu2_reg_stats, (uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *));
-        FX_WEAK_DECL(void, fx_z63_pc_diag, (const FxZ63PortState *, uint32_t *, uint32_t *, uint32_t *));
-        FX_WEAK_DECL(void, fx_z63_pc_diag_ex, (uint32_t out[9]));
         FX_WEAK_DECL(int, z63_svc_video_color_diag, (FxZ63VideoColorDiag *, uint32_t *, int32_t *, uint32_t *));
         FX_WEAK_DECL(uint32_t, z63_svc_video_color_ui_seq, (void));
         FX_WEAK_DECL(uint32_t, fx_z63_log_curve_hits, (uint32_t));
@@ -169,14 +167,11 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         static uint64_t s_last_diag_sig, s_last_diag_ms;
         static uint32_t s_diag_30s_done;
         uint32_t m_ok = 0u, m_fail = 0u, m_last = 0u, m_lfail = 0u, m_use = 0u;
-        uint32_t pv = 0u, fm = 0u, mc = 0u, vd_seq = 0u, vd_af = 0u, ui_seq = 0u;
+        uint32_t vd_seq = 0u, vd_af = 0u, ui_seq = 0u;
         uint32_t lc_hits = 0u;
         FxZ63LogPipelineDiag lp = {0};
         int32_t vd_arc = 0;
-        uint32_t pex[9] = {0};
         if (FX_WEAK_HOOK_PRESENT(z63_menu2_reg_stats)) z63_menu2_reg_stats(&m_ok, &m_fail, &m_last, &m_lfail, &m_use);
-        if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_diag)) fx_z63_pc_diag(state, &pv, &fm, &mc);
-        if (FX_WEAK_HOOK_PRESENT(fx_z63_pc_diag_ex)) fx_z63_pc_diag_ex(pex);
         if (FX_WEAK_HOOK_PRESENT(z63_svc_video_color_diag)) (void)z63_svc_video_color_diag(0, &vd_seq, &vd_arc, &vd_af);
         if (FX_WEAK_HOOK_PRESENT(z63_svc_video_color_ui_seq)) ui_seq = z63_svc_video_color_ui_seq();
         if (FX_WEAK_HOOK_PRESENT(fx_z63_log_curve_hits)) lc_hits = fx_z63_log_curve_hits(1u) + fx_z63_log_curve_hits(2u);
@@ -184,13 +179,6 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
         uint64_t now = fx_card_boot_clock_ms(0);
         uint64_t sig = (uint64_t)atomic_load_explicit(&state->menu, memory_order_acquire) ^
             ((uint64_t)m_use << 1) ^ ((uint64_t)(m_ok + m_fail) << 7) ^
-            ((uint64_t)mc << 17) ^ ((uint64_t)state->precapture.admitted << 29) ^
-            ((uint64_t)state->precapture.kept << 37) ^
-            ((uint64_t)state->precapture.refused << 45) ^
-            ((uint64_t)state->precapture.published << 23) ^
-            ((uint64_t)pex[0] << 11) ^ ((uint64_t)pex[1] << 3) ^
-            ((uint64_t)pex[5] << 19) ^ ((uint64_t)pex[6] << 27) ^
-            ((uint64_t)pex[7] << 33) ^
             ((uint64_t)ui_seq << 31) ^ ((uint64_t)vd_seq << 43) ^
             ((uint64_t)vd_af << 51) ^
             ((uint64_t)lc_hits << 13) ^

@@ -302,17 +302,17 @@ static void run_tests(void) {
     seed_all_23();
 
     /* 1. Selector policy uses catalog bit positions, not id_code - 1. */
-    uint64_t only_pc = cat_bit(Z63_FEATURE_RAW_PRECAPTURE);
-    assert(fx_z63_boot_pkg_should_include("rawprec", 1, only_pc) == 1);
-    assert(fx_z63_boot_pkg_should_include("blklvl", 1, only_pc) == 0);
-    assert(fx_z63_boot_pkg_should_include("opengate", 1, only_pc) == 0);
+    uint64_t only_font = cat_bit(Z63_FEATURE_ZH_FONT);
+    assert(fx_z63_boot_pkg_should_include("zhfont", 1, only_font) == 1);
+    assert(fx_z63_boot_pkg_should_include("blklvl", 1, only_font) == 0);
+    assert(fx_z63_boot_pkg_should_include("opengate", 1, only_font) == 0);
     /* Retired: an old card may still carry the plugins and their saved bits. */
-    static const char *const retired[] = {"blklvl", "desq", "h265q", "opengate"};
+    static const char *const retired[] = {"blklvl", "desq", "h265q", "opengate", "rawprec"};
     for (uint32_t i = 0u; i < RETIRED; ++i)
         assert(fx_z63_boot_pkg_should_include(retired[i], 1, UINT64_MAX) == 0);
-    assert(fx_z63_boot_pkg_should_include("zhfont", 1, cat_bit(Z63_FEATURE_ZH_FONT)) == 1);
+    assert(fx_z63_boot_pkg_should_include("videocol", 1, only_font) == 0);
     assert(fx_z63_boot_pkg_should_include("cfgmenu", 0, 0u) == 1);
-    assert(fx_z63_boot_pkg_should_include("rawprec", 0, only_pc) == 0);
+    assert(fx_z63_boot_pkg_should_include("zhfont", 0, only_font) == 0);
     assert(fx_z63_boot_pkg_should_include("custommod", 1, 0u) == 1);
     assert(fx_z63_boot_pkg_should_include("falsecol", 1, 0u) == 0); /* excluded when off; kept in FXMC01 cache */
     assert(fx_z63_boot_pkg_should_include("videocol", 1, 0u) == 0);
@@ -346,13 +346,13 @@ static void run_tests(void) {
     assert(!h);
     fx_modules_destroy(&inv);
     atomic_store(&g_port.fenestra_master_on, 1u);
-    g_port.fenestra_adapter.gate.enabled_mask = only_pc;
+    g_port.fenestra_adapter.gate.enabled_mask = only_font;
     fx_z63_boot_pkg_sync_notify(&g_port);
     g_clock_ms += 5000u;
     fx_z63_boot_pkg_sync_poll(&g_port);
     assert(g_total_writes == 0u && find_file("BOOTPKG.BIN") == NULL);
 
-    /* 3. First-time generation: rawprec-only (+ always_keep cfgmenu = 2 entries),
+    /* 3. First-time generation: zhfont-only (+ always_keep cfgmenu = 2 entries),
      * while FXMC01 menu cache preserves all 23 on-card plugin declarations. */
     atomic_store(&g_port.app_ready, 1u);
     fx_z63_boot_pkg_sync_poll(&g_port);
@@ -364,15 +364,15 @@ static void run_tests(void) {
     assert(bin && !find_file("BOOTPKG.NEW"));
     FxBootPackage parsed;
     assert(fx_boot_package_parse(&parsed, bin->data, bin->len, g_identity) == FX_OK);
-    assert(parsed.count == 2u && strcmp(parsed.entries[0].name, "rawprec") == 0);
-    assert(parsed.source_count == 23u && parsed.selection_mask == only_pc);
+    assert(parsed.count == 2u && strcmp(parsed.entries[0].name, "cfgmenu") == 0);
+    assert(parsed.source_count == 23u && parsed.selection_mask == only_font);
     uint32_t mc_bytes = 0u, mc_count = 0u;
     const uint8_t *mc_raw = fx_boot_package_menu_data(&parsed, &mc_bytes);
     assert(mc_raw && fx_boot_menu_cache_parse(mc_raw, mc_bytes, 0, 0u, &mc_count) == FX_OK);
     assert(mc_count == 23u);
-    uint32_t pc_only_bytes = ss.bytes, pc_only_writes = ss.writes;
-    printf("RAWPREC_ONLY entries=%u menu_cache=%u pkg_bytes=%u writes=%u bytes_written=%u peak=%u\n",
-           parsed.count, mc_count, bin->len, pc_only_writes, pc_only_bytes, ss.peak_bytes);
+    uint32_t font_only_bytes = ss.bytes, font_only_writes = ss.writes;
+    printf("FONT_ONLY entries=%u menu_cache=%u pkg_bytes=%u writes=%u bytes_written=%u peak=%u\n",
+           parsed.count, mc_count, bin->len, font_only_writes, font_only_bytes, ss.peak_bytes);
 
     /* 4. Unchanged skip: zero writes when selection and card match. */
     uint32_t prev_w = g_total_writes;
@@ -385,7 +385,7 @@ static void run_tests(void) {
     /* 5. Debounce coalesces rapid toggles, then rebuilds all but
      * the retired plugins and preserves .BAK. */
     uint64_t all_mask = UINT64_C(0x1ffffffff);
-    g_port.fenestra_adapter.gate.enabled_mask = only_pc | cat_bit(Z63_FEATURE_FALSE_COLOR);
+    g_port.fenestra_adapter.gate.enabled_mask = only_font | cat_bit(Z63_FEATURE_FALSE_COLOR);
     fx_z63_boot_pkg_sync_notify(&g_port);
     g_clock_ms += 1000u;
     fx_z63_boot_pkg_sync_poll(&g_port);
@@ -401,7 +401,7 @@ static void run_tests(void) {
     assert(bin && bak);
     assert(fx_boot_package_parse(&parsed, bin->data, bin->len, g_identity) == FX_OK);
     uint32_t bin_count = parsed.count;
-    assert(bin_count == 23u - RETIRED && strcmp(parsed.entries[0].name, "rawprec") == 0);
+    assert(bin_count == 23u - RETIRED && strcmp(parsed.entries[0].name, "cfgmenu") == 0);
     assert(fx_boot_package_parse(&parsed, bak->data, bak->len, g_identity) == FX_OK);
     assert(parsed.count == 2u);
     printf("ALL entries=%u pkg_bytes=%u writes=%u bytes_written=%u peak=%u\n",
@@ -409,7 +409,7 @@ static void run_tests(void) {
 
     /* 6. Mid-build abort (simulated power cut/shutdown) preserves live BOOTPKG.BIN and deletes .NEW. */
     uint32_t good_len = bin->len;
-    g_port.fenestra_adapter.gate.enabled_mask = only_pc;
+    g_port.fenestra_adapter.gate.enabled_mask = only_font;
     fx_z63_boot_pkg_sync_notify(&g_port);
     g_clock_ms += 5000u;
     g_writes_this_run = 0u;
@@ -447,7 +447,7 @@ static void run_tests(void) {
 
     /* 9. Removing a plugin (.wlm) from the card drops its entry from rebuilt FXMC01. */
     del_file("photopre.wlm");
-    g_port.fenestra_adapter.gate.enabled_mask = only_pc | cat_bit(Z63_FEATURE_FALSE_COLOR);
+    g_port.fenestra_adapter.gate.enabled_mask = only_font | cat_bit(Z63_FEATURE_FALSE_COLOR);
     fx_z63_boot_pkg_sync_notify(&g_port);
     g_clock_ms += 5000u;
     fx_z63_boot_pkg_sync_poll(&g_port);
@@ -479,7 +479,7 @@ static void run_tests(void) {
      * menu cache is no reason to write it again. */
     fx_z63_boot_pkg_get_meta(&meta);
     assert(meta.valid && (meta.flags & (uint32_t)FX_BPKG_FLAG_MENU_CACHE) != 0u);
-    meta.selection_mask = g_port.fenestra_adapter.gate.enabled_mask = only_pc;
+    meta.selection_mask = g_port.fenestra_adapter.gate.enabled_mask = only_font;
     fx_z63_boot_pkg_note_meta(&meta);
     fx_z63_boot_pkg_sync_notify(&g_port);
     g_clock_ms += 5000u;

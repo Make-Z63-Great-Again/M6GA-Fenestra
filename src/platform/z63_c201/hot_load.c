@@ -97,8 +97,7 @@ uint32_t fx_z63_hot_refusal(const FxZ63PortState *state) {
     if (fx_z63_item51_record_busy() ||
         atomic_load_explicit(&state->record.requested, memory_order_acquire) ||
         atomic_load_explicit(&state->record.bound, memory_order_acquire) ||
-        atomic_load_explicit(&state->photo.routeb_buffer, memory_order_acquire) ||
-        state->precapture.used)
+        atomic_load_explicit(&state->photo.routeb_buffer, memory_order_acquire))
         return FX_Z63_HOT_ERR_BUSY;
     return FX_Z63_HOT_OK;
 }

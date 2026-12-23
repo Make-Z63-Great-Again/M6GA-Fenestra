@@ -15,7 +15,6 @@
 #include "fenestra_sha256.h"
 #include "save_diag.h"
 #include "z63_debug_card_fs.h"
-#include "raw_precapture.h"
 #include "z63_assets.h"
 #include "h265_log3g10.h"
 #include "item51_runtime.h"
