@@ -197,7 +197,11 @@ static void test_gate_service(void)
 {
     memset(&g_port, 0, sizeof(g_port));
 
+    /* Before the saved switches are loaded there is no answer to give. */
     gate_enabled_result = 1;
+    assert(z63_svc_gate_get(&g_port, 0x22u) == Z63_GATE_ERR_STATE);
+    assert(gate_enabled_calls == 0);
+    atomic_store_explicit(&g_port.fenestra_booted, 1u, memory_order_release);
     assert(z63_svc_gate_get(&g_port, 0x22u) == 1);
     assert(gate_enabled_calls == 1 && gate_port_seen == &g_port);
     assert(gate_id_seen == 0x22u);

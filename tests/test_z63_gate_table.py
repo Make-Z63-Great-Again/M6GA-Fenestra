@@ -212,7 +212,14 @@ int main(void)
      *    arm_entry immediately rolls it back after Z63_GATE_ERR_ARM; all other
      *    default-on non-hidden entries arm strictly in catalog order. */
     trace_clear();
+    /* A plugin that asks before the saved switches are loaded is told to ask
+     * again. It must not be told "off". */
+    for (size_t i = 0u; i < cat_count; ++i)
+        assert(z63_svc_gate_get(&g_port, cat[i].id_code) == Z63_GATE_ERR_STATE);
     assert(fx_z63_fenestra_gate_boot_defer_font(&g_port) == Z63_GATE_OK);
+    for (size_t i = 0u; i < cat_count; ++i)
+        assert(z63_svc_gate_get(&g_port, cat[i].id_code) ==
+               fx_z63_fenestra_gate_feature_enabled(&g_port, cat[i].id_code));
     TraceEvent expected_boot[34];
     uint32_t expected_boot_n = 0u;
     for (size_t i = 0u; i < cat_count; ++i) {

@@ -228,6 +228,13 @@ void z63_gate_sync_port_mirrors(FxZ63PortState *port)
 
 int z63_svc_gate_get(FxZ63PortState *port, uint32_t id_code)
 {
+    if (!port)
+        return Z63_GATE_ERR_INVALID;
+    /* Plugins start before the saved switches are loaded. "Off" would be a
+     * wrong answer that a plugin asking once keeps showing: let it ask again. */
+    if (!atomic_load_explicit(&port->fenestra_booted, memory_order_acquire) &&
+        !atomic_load_explicit(&port->fenestra_gate_enforced, memory_order_acquire))
+        return Z63_GATE_ERR_STATE;
     return fx_z63_fenestra_gate_feature_enabled(port, id_code);
 }
 
