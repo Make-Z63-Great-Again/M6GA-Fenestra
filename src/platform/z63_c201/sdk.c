@@ -1482,7 +1482,9 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
     }
     if (binding->address == Z63_GATE) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) return FX_OK;
-        if (!any_feature_allowed()) return FX_CAPABILITY;
+        /* Only the main switch closes this service: a plugin whose switch was
+         * the last one on must be able to turn it on again. */
+        if (!fn3_master_allowed()) return FX_CAPABILITY;
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;

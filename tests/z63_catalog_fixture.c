@@ -1765,6 +1765,18 @@ static void test_named_service_bindings(void) {
     };
     for (size_t i = 0u; i < sizeof(guarded) / sizeof(guarded[0]); ++i)
         assert(named_open_result(&owner, guarded[i], 1u, &reply) == FX_CAPABILITY);
+    /* Main switch on, every feature off: a plugin can still turn its own
+     * switch back on. */
+    atomic_store_explicit(&port_state.fenestra_master_on, 1u, memory_order_release);
+    port_state.fenestra_adapter.gate.master_on = 1;
+    port_state.fenestra_adapter.gate.armed_mask = 0u;
+    token = named_open(&owner, FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION);
+    gate_request.value = 1u;
+    assert(dispatch(&owner, FX_BIND_CALL, token, FX_Z63_GATE_SET,
+                    &gate_request, sizeof(gate_request), &reply) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_CLOSE, token, 0u, 0, 0u, &reply) == FX_OK);
+    port_state.fenestra_adapter.gate.master_on = 0;
+    atomic_store_explicit(&port_state.fenestra_master_on, 0u, memory_order_release);
     atomic_store_explicit(&port_state.fenestra_gate_enforced, 0u, memory_order_release);
     port_state.fenestra_allowed_fn = 0;
 }
