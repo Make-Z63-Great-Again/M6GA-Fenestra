@@ -4,6 +4,7 @@
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
 #include "fenestra_startup_files.h"
+#include "fenestra_shutdown_epoch.h"
 #include "fenestra_memory.h"
 #include "movie_trace_bridge.h"
 #include "fenestra_gate.h"
@@ -290,7 +291,7 @@ FxResult fx_z63_startup_inspect(FxZ63PortState *state) {
         JOURNAL_PATHS, UINT32_C(0x80000010),
     };
     const _Atomic uint32_t disabled = 0u;
-    FxStartupFiles files = {.profile = &profile, .shutdown = &disabled, .cleanup_window = &disabled};
+    FxStartupFiles files = {.profile = &profile, .shutdown_epoch = &disabled};
     FxStartupIO io;
     FxResult r = fx_startup_files(&io, &files);
     bootdiag("startup_files", r);
@@ -309,7 +310,7 @@ FxResult fx_z63_startup_arm(FxZ63PortState *state) {
     if (state->startup.abnormal_flag || !(state->startup.desired&FX_STARTUP_AUTO) || !fx_z63_port_can_start_workers())
         return FX_STATE;
     const _Atomic uint32_t disabled=0u;
-    FxStartupFiles files={.profile=&profile,.shutdown=&disabled,.cleanup_window=&disabled};
+    FxStartupFiles files={.profile=&profile,.shutdown_epoch=&disabled};
     FxStartupIO io;
     FxResult r=fx_startup_files(&io,&files);
     if (r!=FX_OK) return r;
@@ -335,8 +336,9 @@ FxResult fx_z63_startup_clean_shutdown(FxZ63PortState *state) {
     fx_z63_note_activity(state, FX_Z63_ACT_SHUTDOWN);
     static const FxStartupFileProfile profile={cleanup_open,cleanup_read,deny_write,close_record,cleanup_remove,
         JOURNAL_PATHS,UINT32_C(0x80000010)};
-    const _Atomic uint32_t enabled=1u;
-    FxStartupFiles files={.profile=&profile,.shutdown=&enabled,.cleanup_window=&enabled};
+    /* Shutdown active with its cleanup window open: only the owned flag may go. */
+    const _Atomic uint32_t enabled=FX_SD_STEP|FX_SD_ACTIVE|FX_SD_CLEANUP;
+    FxStartupFiles files={.profile=&profile,.shutdown_epoch=&enabled};
     FxStartupIO io;
     FxResult r=fx_startup_files(&io,&files);
     return r==FX_OK ? fx_startup_clean_shutdown(&state->startup,&io,1) : r;
@@ -403,7 +405,7 @@ static uint32_t save_settings(FxZ63PortState *state, uint32_t command) {
         JOURNAL_PATHS, UINT32_C(0x80000010),
     };
     const _Atomic uint32_t disabled = 0u;
-    FxStartupFiles files = {.profile = &profile, .shutdown = &disabled, .cleanup_window = &disabled};
+    FxStartupFiles files = {.profile = &profile, .shutdown_epoch = &disabled};
     FxStartupIO io;
     FxResult result = fx_startup_files(&io, &files);
     if (result != FX_OK) return FX_Z63_JOURNAL_SAVE_ERROR;
