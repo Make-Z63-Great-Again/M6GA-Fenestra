@@ -50,7 +50,8 @@ enum {
     WAV_TITLE_TEXT = 3327u,
     WAV_ROW_TEXT,
     WAV_OPT_TEXT,
-    /* 3334 and 3335 are free. */
+    CAT_EMPTY_TEXT = 3334u, /* the only row of a category page without plugins */
+    /* 3335 is free. */
     TOGGLE_OFF_TEXT = 3336u,
     TOGGLE_ON_TEXT,
     LOG_ROW_TEXT = 3338u,
@@ -128,6 +129,7 @@ enum {
     ABOUT_ROW_TEXT,
     ABOUT_TEXT_END = ABOUT_ROW_TEXT + ABOUT_ROWS * 2u,
     ABOUT_ENTRY_ROW_ID = 0x7ffcu,
+    CAT_EMPTY_ROW_ID = 0x7ffbu,
     ABOUT_ROW_ID = 0x7fe0u
 };
 _Static_assert(ABOUT_TEXT > LUT_NEXT_TEXT && ABOUT_TEXT_END <= 3669u,

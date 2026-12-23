@@ -87,6 +87,7 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         {u"狀態: 已關閉 (預設模式)", u"狀態: 已關閉 (回滾異常)"},
     };
     static const uint16_t restore_txt[2][7] = {u"恢复默认设置", u"恢復預設設定"};
+    static const uint16_t empty_txt[2][8] = {u"无已加载的插件", u"無已載入的插件"};
     static const uint16_t back[2][2] = {u"", u""};
     static const uint16_t category_entry[4][2][8] = {
         {u"照片功能 >", u"相片功能 >"},
@@ -219,6 +220,9 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
             }
             case RESTORE_FACTORY_TEXT:
                 *text = restore_txt[li];
+                break;
+            case CAT_EMPTY_TEXT:
+                *text = empty_txt[li];
                 break;
             case CAT_PHOTO_TEXT:
                 *text = category_entry[0u][li];

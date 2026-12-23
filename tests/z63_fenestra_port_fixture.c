@@ -1178,6 +1178,16 @@ static int category_row_text_is(const uint16_t *text, const uint16_t *expected) 
     }
 }
 
+/* only the row that says there is no plugin */
+static int category_is_empty(uint32_t page) {
+    const uint16_t *text = 0;
+    uint32_t bytes = 0u;
+    FxNativeMenu *menu = (FxNativeMenu *)fx_z63_menu_page(2u, page);
+    if (!menu || menu->descriptor.count != 1u) return 0;
+    fx_z63_menu_text(1, (int32_t)menu->rows[0].word[0], &text, &bytes);
+    return category_row_text_is(text, u"\u65e0\u5df2\u52a0\u8f7d\u7684\u63d2\u4ef6");
+}
+
 static uint32_t category_row(FxNativeMenu *menu, const uint16_t *needle) {
     for (uint32_t i = 0u; i < menu->descriptor.count; ++i) {
         const uint16_t *text = 0;
@@ -1423,20 +1433,24 @@ static void open_page_keeps_its_widgets(FxZ63PortState *port) {
         for (uint32_t i = 0u; i < 3u; ++i)
             assert(z63_menu2_unregister(port, more[i]) == FX_OK);
         assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
-        /* no row left while the page is open: entering again is refused and
-         * the open page stays usable */
+        /* no row left while the page is open: entering again shows the row
+         * that says so, and the engine keeps its fields of the page */
         atomic_store(&port->fenestra_master_on, 0u);
-        assert(!fx_z63_menu_page(2u, pages[c]));
+        assert(fx_z63_menu_page(2u, pages[c]) == page);
+        assert(desc->count == 1u);
+        assert(!memcmp(page->unknown, cells, sizeof(cells)));
+        fx_z63_menu_cat_stats(port, cat, decl);
+        assert(cat[c] == 0u && decl[c] == 0u);
         atomic_store(&port->fenestra_master_on, 1u);
         assert(page->surface == (uintptr_t)&surface && page->content == (uintptr_t)&content);
-        assert(page->identity >> 16 == pages[c] && desc->count == before + 1u);
+        assert(page->identity >> 16 == pages[c]);
         /* the next entry shows the current rows */
         assert(z63_menu2_unregister(port, first) == FX_OK);
         assert(page->surface == (uintptr_t)&surface);
         (void)fx_z63_menu_page(2u, pages[c]);
         assert(!memcmp(page->unknown, cells, sizeof(cells)));
         page = fx_z63_menu_page(2u, pages[c]);
-        assert((page ? ((const FxNativeDescriptor *)page->descriptor)->count : 0u) == before);
+        assert(page && ((const FxNativeDescriptor *)page->descriptor)->count == (before ? before : 1u));
     }
     /* Stock pages that carry a plugin row: the camera looks every page up
      * again each time it opens one, also the page that is already open. */
@@ -1659,10 +1673,11 @@ int main(void) {
     }
 
     /* With zero plugins declared, all four Extensions category pages are empty. */
-    assert(fx_z63_menu_page(2u, 0x7014u) == 0);
-    assert(fx_z63_menu_page(2u, 0x7015u) == 0);
-    assert(fx_z63_menu_page(2u, 0x7016u) == 0);
-    assert(fx_z63_menu_page(2u, 0x7017u) == 0);
+    /* Each opens with one row that says so; pressing it does nothing. */
+    for (uint32_t page = 0x7014u; page <= 0x7017u; ++page) {
+        assert(category_is_empty(page));
+        assert(row_select_cb((FxNativeMenu *)fx_z63_menu_page(2u, page), 0u)(0) == 1u);
+    }
     assert(!fx_z63_fenestra_gate_feature_enabled(&state1, Z63_FEATURE_DEHAZE));
     {
         FxNativeMenu *main_menu = (FxNativeMenu *)fen_page;
@@ -3421,7 +3436,7 @@ int main(void) {
 
         /* Master off hides plugin rows; master on brings them back. */
         assert(fx_z63_fenestra_gate_set_master(&state1, 0) == Z63_GATE_OK);
-        assert(fx_z63_menu_page(2u, 0x7017u) == 0);
+        assert(category_is_empty(0x7017u));
         /* Only the plugin row leaves; no Port catalog rows remain. */
         assert(setup_desc->count == 51u);
         assert(fx_z63_fenestra_gate_set_master(&state1, 1) == Z63_GATE_OK);
@@ -3437,7 +3452,7 @@ int main(void) {
         memcpy(req.data, &toggle_handle, 4u);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_CALL,
                                      menu_binding, &plugin, 5u, &cookie, &req, &rep) == FX_OK);
-        assert(fx_z63_menu_page(2u, 0x7017u) == 0);
+        assert(category_is_empty(0x7017u));
         assert(category_row(sys_menu2, u"Demo switch") == 0xffffffffu);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);
         assert(txt_bytes == 0u && txt[0] == 0u);
@@ -3737,7 +3752,7 @@ int main(void) {
         /* Detach (or panic) releases every row the plugin declared. */
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
                                      menu_binding, &plugin, 5u, &cookie, 0, 0) == FX_OK);
-        assert(fx_z63_menu_page(2u, 0x7017u) == 0);
+        assert(category_is_empty(0x7017u));
         assert(setup_desc->count == 51u);
         assert(state1.menu2.slots[0].in_use == 0u && state1.menu2.slots[1].in_use == 0u);
         fx_z63_menu_text(1, 3670u, &txt, &txt_bytes);

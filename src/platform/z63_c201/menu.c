@@ -1186,12 +1186,15 @@ static int build_category_menu(FxZ63Menu *state, FxNativeMenu *menu,
     }
     state->decl_cat_count[category - 1u] = declared_count;
     if (count == 0u) {
-        /* Empty category: 0 plugin rows declared. Keep descriptor.count == 0
-         * so DIAG reports cat=0 and navigation refuses an empty native list. */
-        const FxZ63PageHold held = page_hold(&menu->page);
-        memset(menu, 0, sizeof(*menu));
-        page_give(&menu->page, &held);
-        return 1;
+        /* No plugin row here. A page that refuses to open looks like a dead
+         * key, so it opens with one row that says so. */
+        entries[0] = (FxNativeEntry){0};
+        entries[0].text = CAT_EMPTY_TEXT;
+        entries[0].row = CAT_EMPTY_ROW_ID;
+        entries[0].action = (uintptr_t)handled;
+        entries[0].next = page_id;
+        help[0] = CAT_EMPTY_TEXT;
+        count = 1u;
     }
     const FxNativeMenuProfile profile = {
         setup(), state->donor_row, state->navigation, state->nav_terminal,
@@ -1282,15 +1285,11 @@ static void sync_declared_pages(FxZ63Menu *state) {
     state->decl_own_built = 1u;
 }
 
-/* Page of a category (1..4), rebuilt for entry; 0 when it has no rows. Check
- * that before the rebuild: a refused entry leaves the user on the page that is
- * open, which can be this one if its plugin has just stopped. */
+/* Page of a category (1..4), rebuilt for entry; 0 only when it cannot be built. */
 static FxNativePage *enter_category(FxZ63Menu *state, uint32_t category) {
     FxNativeMenu *menus[4] = {&state->photo_menu, &state->video_category_menu,
                               &state->focus_menu, &state->system_menu};
-    FxZ63Menu2Slot *row;
-    if (!category || category > 4u ||
-        !z63_menu2_category(state->owner, category, &row, 1u)) return 0;
+    if (!category || category > 4u) return 0;
     sync_declared_pages(state);
     return menus[category - 1u]->descriptor.count ? &menus[category - 1u]->page : 0;
 }
@@ -2493,7 +2492,8 @@ void fx_z63_menu_cat_stats(const FxZ63PortState *owner, uint32_t cat[4], uint32_
         uint32_t live = current || !state->owner ? state->decl_cat_count[i]
             : z63_menu2_category(state->owner, i + 1u, rows,
                                  FX_NATIVE_ROWS < Z63_MENU2_ROWS ? FX_NATIVE_ROWS : Z63_MENU2_ROWS);
-        if (cat) cat[i] = current ? menus[i]->descriptor.count : live;
+        /* without the row that says there is no plugin */
+        if (cat) cat[i] = current && live ? menus[i]->descriptor.count : live;
         if (decl) decl[i] = live;
     }
 }
