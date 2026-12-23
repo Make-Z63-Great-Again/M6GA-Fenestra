@@ -74,7 +74,7 @@ def main() -> int:
     meta_map = {
         "false_color": {
             "switch": {"id": "false_color", "name_zh": "伪色监看", "description": "按亮度显示伪色辅助测光", "default": False, "group": "video"},
-            "menu": {"id": "falsecol.gate", "place": "cat_video", "order": 10, "title_zh": "伪色监看", "title_en": "False color", "help_zh": "按亮度显示伪色辅助测光", "help_en": "Colorize luminance for exposure"},
+            "menu": {"id": "falsecol.gate", "place": "cat_video", "order": 10, "title_zh": "伪色监看", "title_en": "False color", "help_zh": "按亮度显示伪色辅助测光", "help_en": "Color luminance for exposure"},
         },
         "photo_presets": {
             "switch": {"id": "photo_presets", "name_zh": "拍照色彩预设", "description": "快速切换常用色彩与白平衡", "default": False, "group": "photo"},

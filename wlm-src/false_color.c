@@ -12,7 +12,7 @@ static const BMenu2Spec k_m2_spec = {
     .title_zh = u"伪色监看",
     .title_en = u"False color",
     .help_zh = u"按亮度显示伪色辅助测光",
-    .help_en = u"Colorize luminance for exposure",
+    .help_en = u"Color luminance for exposure",
 };
 
 #define PREVIEW_BINDING "camera.video.preview_frame"
