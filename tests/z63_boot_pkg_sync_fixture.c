@@ -327,6 +327,15 @@ static void run_tests(void) {
     }
     assert(fx_z63_boot_pkg_should_include("pairedhd", 1, 0u) == 0);
 
+    /* Plugins copied by hand, no menu cache: the module name decides. */
+    fx_z63_boot_pkg_menu_cache_clear();
+    assert(fx_z63_boot_pkg_should_include("zh_font", 1, 0u) == 0);
+    assert(fx_z63_boot_pkg_should_include("zh_font", 1, cat_bit(Z63_FEATURE_ZH_FONT)) == 1);
+    assert(fx_z63_boot_pkg_should_include("custommod", 1, 0u) == 1);
+    assert(fx_z63_boot_pkg_should_include("custommod", 0, 0u) == 0);
+    assert(fx_z63_boot_pkg_should_include("cfgmenu", 0, 0u) == 1);
+    seed_menu_cache_23();
+
     /* 2. APP_READY guard: zero writes before APP_READY. */
     FxModuleInventory inv = {0};
     FxZ63BootPkgHolder *h = NULL;

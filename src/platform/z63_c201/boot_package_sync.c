@@ -58,9 +58,11 @@ static uint64_t feature_bit(uint32_t feature_code) {
     return 0u;
 }
 
-/* Feature-to-module mapping comes strictly from the verified FXMC01 menu cache
- * embedded in BOOTPKG.BIN (built from plugin manifests). No hardcoded mod map
- * lives in the Port, so card short names (e.g. videocol) never drift. */
+/* Feature-to-module mapping comes from the verified FXMC01 menu cache embedded
+ * in BOOTPKG.BIN (built from plugin manifests). No hardcoded mod map lives in
+ * the Port, so card short names (e.g. videocol) never drift. Only the PC tools
+ * write that cache; a plugin copied by hand is not in it, and is matched by its
+ * own module name if that is a feature name. */
 int fx_z63_boot_pkg_should_include(const char *id, int master_on, uint64_t enabled_mask) {
     if (!id || !id[0]) return 0;
     uint32_t mbytes = 0u;
@@ -72,9 +74,11 @@ int fx_z63_boot_pkg_should_include(const char *id, int master_on, uint64_t enabl
         : 0;
     if (cached && (mflags & (uint32_t)FX_BPKG_MENU_FLAG_ALWAYS_KEEP) != 0u)
         return 1;
+    /* The settings menu is the way back in: it stays with or without a cache. */
+    if (str_eq(id, "cfgmenu")) return 1;
     if (!master_on) return 0;
-    if (cached && feature_id[0]) {
-        uint32_t code = z63_feature_code_for_manifest_id(feature_id);
+    if (!cached || feature_id[0]) {
+        uint32_t code = z63_feature_code_for_manifest_id(cached ? feature_id : id);
         if (code) {
             uint64_t bit = feature_bit(code);
             if (!bit) return 1;
