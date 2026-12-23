@@ -513,6 +513,7 @@ static uint32_t handle_fs_write_begin(FxZ63DebugState *state, const FxZ63DebugBa
     if (!(check_mode & (FX_Z63_DEBUG_FS_CHECK_CRC32 | FX_Z63_DEBUG_FS_CHECK_SHA256)) ||
         (check_mode & ~(FX_Z63_DEBUG_FS_CHECK_CRC32 | FX_Z63_DEBUG_FS_CHECK_SHA256)))
         return FX_Z63_DEBUG_ARGUMENT;
+    if (name_len >= FX_Z63_DEBUG_FS_MAX_NAME) return FX_Z63_DEBUG_ARGUMENT;
     const char *raw_name = (const char *)(payload + 56);
     if (!fx_z63_debug_fs_valid_path(raw_name, name_len, 1)) return FX_Z63_DEBUG_DENIED;
     for (uint32_t i = name_len; i < FX_Z63_DEBUG_FS_MAX_NAME; ++i) {
