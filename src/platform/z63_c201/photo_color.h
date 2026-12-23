@@ -7,7 +7,7 @@
 #define FX_Z63_PHOTO_COLOR_VERSION 1u
 
 /* Keys proven from the C2.01 DSID -> setting-ID table.  The previous
- * 0x05000590 value is Active D-Lighting (HIGH/NORM/LOW/OFF), and
+ * 0x05000590 value is skin softening (High/Normal/Low/Off), and
  * 0x07000526 is flash TTL compensation; neither is Picture Control. */
 #define FX_Z63_KEY_PICTURE_CONTROL UINT32_C(0x07000f12)
 #define FX_Z63_KEY_WB_MODE         UINT32_C(0x07000510)

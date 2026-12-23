@@ -8,7 +8,7 @@
 
 | 键 | 原厂身份 | 可见静态证据 |
 | --- | --- | --- |
-| `0x05000590` | Active D-Lighting | `0x40606B78…0x40606BD8` 读取该键并把 0–3 格式化为 `HIGH`、`NORM`、`LOW`、`OFF`；旧文档把它叫 Picture Control 是冲突来源。 |
+| `0x05000590` | 美肤效果（Skin softening） | 2026-12-23 更正，此前误写为 Active D-Lighting。菜单行 `0x2DEA…0x2DED`（表在 `0x43EC18C0`）的原厂文字是 High、Normal、Low、Off，帮助标题是 Skin softening；`0x40615F54` 把“行号减 `0x2DEA`”写入该键，`0x40606B78…0x40606BD8` 按同一顺序显示。 |
 | `0x07000526` | 外置闪光灯 TTL 闪光补偿 | DSID 顺序表中是 `ExtFlashTTLFlashCompensation`；照片选择值 `0x1C..0x24` 没有由此键证明。 |
 | `0x07000F12` | Picture Control | 原厂 DSID 名称和设置表一致；stock UI 的 Picture Control 操作会取得此键。 |
 | `0x07000510` | 照片白平衡模式 | `0x40608864…0x4060886C` 读取；原厂菜单分支对 0–9 和手动设置路径写入。 |

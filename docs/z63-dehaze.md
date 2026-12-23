@@ -15,13 +15,17 @@ otherwise the arm fails closed and the switch rolls back to off. Enabling a
 healthy Route B build sets strength low and reports the stock Picture Control
 route; real-camera output comparison remains mandatory before acceptance.
 
-## Checked against the stock program (2026-12-22): do not wire this route
+## Checked against the stock program (corrected 2026-12-23): do not wire this route
 
-`0x05000590` is Active D-Lighting, not Picture Control (`0x07000f12`). The
+`0x05000590` is the photo setting **Skin softening**. It is neither Picture
+Control (`0x07000f12`) nor Active D-Lighting (`0x07000f14`), as this page said
+before. The menu rows `0x2DEA`..`0x2DED` at `0x43EC18C0` carry the stock texts
+High / Normal / Low / Off with the help title "Skin softening", and their
+handler at `0x40615F54` writes row minus `0x2DEA` to this key. The
 stock reader at `0x40606B78` turns the value into text through the byte table
 at `0x42BD7C58`: 0 = `HIGH`, 1 = `NORM`, 2 = `LOW`, 3 = `OFF`. The levels
 1/2/3 used here for low/medium/high therefore mean normal/low/off, so "high"
-switches Active D-Lighting off. The camera menu already offers this setting,
+switches skin softening off. The camera menu already offers this setting,
 and it is not haze removal. The plugin entry stays a placeholder until there is
 a real algorithm.
 
