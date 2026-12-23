@@ -102,7 +102,13 @@ FxResult z63_svc_nlog_nr_clear(FxZ63PortState *port)
     if (was_active && plan_word(&s_plan.rollback_valid)) {
         const uint32_t key = plan_word(&s_plan.level_key);
         const uint32_t level = plan_word(&s_plan.rollback_level);
-        if (key)
+        uint32_t current = 0u;
+        /* A level picked in the camera menu since then is the user's own. */
+        const int picked =
+            atomic_load_explicit(&port->item51.nlog_nr_selected, memory_order_acquire) &&
+            fx_z63_video_native_get(key, &current) == 1u &&
+            current != atomic_load_explicit(&port->item51.nlog_nr, memory_order_acquire);
+        if (key && !picked)
             restore = fx_z63_video_native_set(key, level) == 1u
                 ? FX_OK : FX_IO;
     }

@@ -190,6 +190,13 @@ static void test_clear_rollback(void)
     assert(z63_svc_nlog_nr_clear(&host_port) == FX_OK);
     assert(level_set_calls == 1u);
 
+    /* The camera menu picked another level after the plugin wrote its own. */
+    reset_state();
+    assert(z63_svc_nlog_nr_configure(&host_port, &plan) == FX_OK);
+    level_value = 3u;
+    assert(z63_svc_nlog_nr_clear(&host_port) == FX_OK);
+    assert(level_set_calls == 0u && level_value == 3u);
+
     reset_state();
     plan = valid_plan();
     plan.rollback_valid = 0u;
