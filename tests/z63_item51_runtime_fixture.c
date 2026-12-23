@@ -1504,26 +1504,12 @@ int main(void)
     assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     reset_va_cache();
-    uint64_t slo3_m = fx_z63_view_assist_matrix_table();
-    uint64_t slo3_c = fx_z63_view_assist_curve_table();
-    assert(slo3_m != 0u);
-    assert(slo3_c != 0u);
-    assert(fx_z63_view_assist_matrix_table() == slo3_m);
-    assert(fx_z63_view_assist_curve_table() == slo3_c);
-    fx_test_z63_va_index = 2u;
+    /* Without a LUT no Log type redirects the camera's own tables. */
     assert(fx_z63_view_assist_matrix_table() == 0u);
     assert(fx_z63_view_assist_curve_table() == 0u);
-    fx_test_z63_va_index = 0u;
-    fx_test_z63_va_variant = 2u;
-    assert(fx_z63_view_assist_matrix_table() == 0u);
-    assert(fx_z63_view_assist_curve_table() == 0u);
-    reset_va_cache();
     assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_LOG3G10) == 1);
-    uint64_t lg10_m = fx_z63_view_assist_matrix_table();
-    uint64_t lg10_c = fx_z63_view_assist_curve_table();
-    assert(lg10_m == slo3_m + 0x20u);
-    assert(lg10_c == slo3_c + 0x20u);
-    assert(fx_z63_view_assist_matrix_table() == lg10_m);
+    assert(fx_z63_view_assist_matrix_table() == 0u);
+    assert(fx_z63_view_assist_curve_table() == 0u);
     assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_NLOG) == 1);
     assert(fx_z63_view_assist_matrix_table() == 0u);
     assert(fx_z63_view_assist_curve_table() == 0u);
@@ -1535,7 +1521,7 @@ int main(void)
     assert(fx_z63_item51_log_type(&host_port, &value) == 1 &&
            value == FX_Z63_LOG_SLOG3);
     assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
-    assert(fx_z63_view_assist_matrix_table() == slo3_m);
+    assert(fx_z63_view_assist_matrix_table() == 0u);
     assert(fx_test_z63_va_cache_byte == 0xFFu);
     reset_va_cache();
     assert_seventh_slot(1, Z63_LOG_TYPE_SLOG3);
@@ -1661,7 +1647,7 @@ int main(void)
 
     assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_SLOG3) == 1);
     assert(fx_z63_item51_apply_view_assist(&host_port, FX_Z63_VIEW_ASSIST_ON) == 0);
-    assert(fx_z63_view_assist_matrix_table() != 0u);
+    assert(fx_z63_view_assist_matrix_table() == 0u);
     assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_NLOG) == 1);
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_OFF,
                           memory_order_release);
@@ -1683,23 +1669,6 @@ int main(void)
     assert(fx_z63_view_assist_curve_table() == 0u);
     assert(fx_z63_item51_apply_view_assist(&host_port, FX_Z63_VIEW_ASSIST_OFF) == -1);
     assert(fx_z63_item51_apply_log_type(&host_port, FX_Z63_LOG_SLOG3) == -1);
-
-    /* View Assist follows the native key only after an explicit selection. */
-    atomic_store_explicit(&host_port.item51.allowed, FX_Z63_ITEM51_ALLOW_LOG_ALL,
-                          memory_order_release);
-    assert(fx_z63_item51_select_log_type(&host_port, FX_Z63_LOG_SLOG3) == 1);
-    atomic_store_explicit(&host_port.item51.view_assist_selected, 0u,
-                          memory_order_release);
-    settings[1] = FX_Z63_VIEW_ASSIST_ON;
-    assert(fx_z63_view_assist_matrix_table() == 0u);
-    assert(fx_z63_item51_apply_view_assist(&host_port, FX_Z63_VIEW_ASSIST_ON) == 0);
-    assert(fx_z63_view_assist_matrix_table() != 0u);
-    settings[1] = FX_Z63_VIEW_ASSIST_OFF;
-    assert(fx_z63_view_assist_matrix_table() == 0u);
-    atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_OFF,
-                          memory_order_release);
-    settings[1] = FX_Z63_VIEW_ASSIST_ON;
-    assert(fx_z63_view_assist_matrix_table() == 0u);
 
     static const char *const bad_cubes[] = {
         "LUT_3D_SIZE 16\n",

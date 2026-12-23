@@ -6,9 +6,9 @@
 struct FxZ63PortState;
 
 /*
- * z63.view_assist SDK service: owns View Assist matrix/curve table
- * selection, the custom-LUT record cache, and the stock LUT cache
- * invalidation. The join hooks in view_assist_routes.S keep calling the
+ * z63.view_assist SDK service: owns the custom-LUT View Assist record and
+ * the stock LUT cache invalidation. Without an active LUT the camera keeps
+ * its own View Assist tables, whatever Log type is selected. The join hooks in view_assist_routes.S keep calling the
  * unchanged fx_z63_view_assist_*_table() symbols in
  * view_assist_runtime.c, which now read back through this service.
  * Only table pointers are returned; no address write capability is

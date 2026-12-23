@@ -276,13 +276,11 @@ static void test_view_assist_service(void)
     assert(z63_svc_view_assist_table(&host_port, Z63_SVC_VA_TABLE_CURVE_A) == 0u);
     assert(z63_svc_view_assist_table(&host_port, Z63_SVC_VA_TABLE_CURVE_B) == 0u);
 
-    /* S-Log3 selects the stock service matrix/curve-B tables; curve A only
-     * exists for a custom LUT. */
+    /* Other Log types without a LUT keep the stock tables as well. */
     va_setup(FX_Z63_LOG_SLOG3);
-    uint64_t m = z63_svc_view_assist_table(&host_port, Z63_SVC_VA_TABLE_MATRIX);
-    uint64_t b = z63_svc_view_assist_table(&host_port, Z63_SVC_VA_TABLE_CURVE_B);
-    assert(m != 0u && b != 0u);
+    assert(z63_svc_view_assist_table(&host_port, Z63_SVC_VA_TABLE_MATRIX) == 0u);
     assert(z63_svc_view_assist_table(&host_port, Z63_SVC_VA_TABLE_CURVE_A) == 0u);
+    assert(z63_svc_view_assist_table(&host_port, Z63_SVC_VA_TABLE_CURVE_B) == 0u);
 
     /* invalidate forces the stock cache byte. */
     fx_test_z63_va_cache_byte = 0u;
@@ -292,7 +290,7 @@ static void test_view_assist_service(void)
     /* restore drops a published custom record back to stock. */
     z63_svc_view_assist_sync(&host_port, FX_Z63_LOG_SLOG3);
     z63_svc_view_assist_restore();
-    assert(z63_svc_view_assist_table(&host_port, Z63_SVC_VA_TABLE_MATRIX) == m);
+    assert(z63_svc_view_assist_table(&host_port, Z63_SVC_VA_TABLE_MATRIX) == 0u);
 
     /* inactive (View Assist off) reads stay on stock. */
     va_setup(FX_Z63_LOG_SLOG3);
