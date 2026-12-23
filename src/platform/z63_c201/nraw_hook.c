@@ -13,11 +13,6 @@
 #define NRAW_REQUEST_FACTOR UINT32_C(0xB8)
 #define NRAW_FILE_TYPE_KEY UINT32_C(0x06000f06)
 #define NRAW_FILE_TYPE UINT32_C(6)
-/* Fail-closed Open Gate bound when no WLM policy is published. */
-#define NRAW_SAFETY_OPEN_ROWS UINT32_C(4040)
-#define NRAW_SAFETY_WIDTH_MIN UINT32_C(4000)
-#define NRAW_SAFETY_WIDTH_MAX UINT32_C(6064)
-#define NRAW_SAFETY_CAP_INDEX UINT32_C(1)
 
 extern uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value);
 
@@ -47,13 +42,6 @@ static void nraw_st32(uintptr_t address, uint32_t value) {
     *(volatile uint32_t *)address = value;
 }
 
-static int nraw_open_geometry(const FxZ63NrawPolicySet *policy, uint32_t dims) {
-    uint32_t width = dims & UINT32_C(0xffff);
-    uint32_t rows = dims >> 16;
-    return policy && rows == policy->open_rows &&
-        width >= policy->open_width_min && width <= policy->open_width_max;
-}
-
 static uint32_t nraw_bytes(const FxZ63NrawPolicySet *policy, uint32_t index,
                            uint32_t dims) {
     if (!policy || index >= policy->index_count || !policy->factor_den ||
@@ -72,8 +60,7 @@ static int nraw_policy_valid(const FxZ63NrawPolicySet *set) {
         !set->type || !set->index_count ||
         set->index_count > FX_Z63_NRAW_MAP_INDICES || !set->factor_den ||
         !set->bytes_align || (set->bytes_align & (set->bytes_align - 1u)) ||
-        set->open_width_max < set->open_width_min ||
-        set->cap_index >= set->index_count || !set->row_count ||
+        !set->row_count ||
         !set->row_pair || set->row_pair >= set->row_count ||
         set->row_high_index >= set->index_count ||
         set->row_norm_index >= set->index_count ||
@@ -84,8 +71,7 @@ static int nraw_policy_valid(const FxZ63NrawPolicySet *set) {
             return 0;
     for (uint32_t tier = 0u; tier < FX_Z63_NRAW_TIER_COUNT; ++tier)
         for (uint32_t i = 0u; i < set->index_count; ++i)
-            if (set->lease_map[tier][i] >= set->index_count ||
-                set->open_lease_map[tier][i] >= set->index_count)
+            if (set->lease_map[tier][i] >= set->index_count)
                 return 0;
     return 1;
 }
@@ -373,19 +359,6 @@ FxResult fx_z63_nraw_resource(uint32_t resource_op, FxPlatformOwner *owner,
     return result;
 }
 
-static int nraw_policy_cap(const FxZ63NrawPolicySet *policy, uint32_t index,
-                           uint32_t dims, int *capped) {
-    if (capped)
-        *capped = 0;
-    if (nraw_open_geometry(policy, dims) && index < policy->index_count &&
-        nraw_bytes(policy, index, dims) > policy->open_usable_bytes) {
-        if (capped)
-            *capped = policy->cap_index != index;
-        return 1;
-    }
-    return 0;
-}
-
 uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                             uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     FxZ63PortState *port = fx_z63_port_state();
@@ -393,48 +366,25 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     FxZ63NrawPolicySet policy;
     const int have_policy = nraw_hook_load(port, &policy);
     const uintptr_t request = (uintptr_t)a0;
-    if (!port || !n || !fx_z63_item51_master(&port->item51) ||
+    if (!port || !n || !have_policy || !fx_z63_item51_master(&port->item51) ||
         !NRAW_REQUEST_OK(request))
         return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
     uint32_t type = nraw_ld32(request);
-    if ((have_policy && type != policy.type) || (!have_policy && type != 10u))
+    if (type != policy.type)
         return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
     const uint32_t tier = atomic_load_explicit(&n->tier, memory_order_acquire);
-    const int tier_active = have_policy && nraw_feature_allowed(port) &&
-        atomic_load_explicit(&n->bound, memory_order_acquire) &&
-        tier < FX_Z63_NRAW_TIER_COUNT;
-    const int open_gate = fx_z63_item51_opengate(port, 6u, 0, 0);
-    if (!tier_active && !open_gate)
+    if (!nraw_feature_allowed(port) ||
+        !atomic_load_explicit(&n->bound, memory_order_acquire) ||
+        tier >= FX_Z63_NRAW_TIER_COUNT)
         return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
     uint32_t primary = nraw_ld32(request + 0x30u) | nraw_ld32(request + 0x34u);
     uint32_t secondary = nraw_ld32(request + 0x80u) | nraw_ld32(request + 0x84u);
     uint32_t dims = primary ? nraw_ld32(request + 0x1au) :
                     secondary ? nraw_ld32(request + 0x78u) : 0u;
     uint32_t index = nraw_ld32(request + NRAW_REQUEST_FACTOR);
-    uint32_t next = index;
-    int capped = 0;
-    if (tier_active) {
-        if (index >= policy.index_count)
-            return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
-        next = nraw_open_geometry(&policy, dims) ?
-            policy.open_lease_map[tier][index] : policy.lease_map[tier][index];
-    }
-    if (tier_active || open_gate) {
-        if (have_policy) {
-            if (nraw_policy_cap(&policy, next, dims, &capped))
-                next = policy.cap_index;
-        } else {
-            uint32_t width = dims & UINT32_C(0xffff);
-            uint32_t rows = dims >> 16;
-            if (rows == NRAW_SAFETY_OPEN_ROWS &&
-                width >= NRAW_SAFETY_WIDTH_MIN &&
-                width <= NRAW_SAFETY_WIDTH_MAX &&
-                index > NRAW_SAFETY_CAP_INDEX) {
-                next = NRAW_SAFETY_CAP_INDEX;
-                capped = 1;
-            }
-        }
-    }
+    if (index >= policy.index_count)
+        return NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
+    uint32_t next = policy.lease_map[tier][index];
     uint64_t result;
     if (next == index) {
         result = NRAW_STOCK(a0, a1, a2, a3, a4, a5, a6, a7);
@@ -457,17 +407,14 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
             result = (uint64_t)request;
         atomic_fetch_add_explicit(&n->gate_copies, 1u, memory_order_relaxed);
     }
-    if (tier_active || next != index) {
-        atomic_store_explicit(&n->last_type, type, memory_order_release);
-        atomic_store_explicit(&n->last_dims, dims, memory_order_release);
-        atomic_store_explicit(&n->last_index, next, memory_order_release);
-        atomic_store_explicit(&n->last_bytes,
-            have_policy ? nraw_bytes(&policy, next, dims) : 0u,
-            memory_order_release);
-        atomic_store_explicit(&n->last_result, (uint32_t)result, memory_order_release);
-        atomic_store_explicit(&n->capped, (uint32_t)(capped != 0), memory_order_release);
-        atomic_store_explicit(&n->source_index, index, memory_order_release);
-    }
+    atomic_store_explicit(&n->last_type, type, memory_order_release);
+    atomic_store_explicit(&n->last_dims, dims, memory_order_release);
+    atomic_store_explicit(&n->last_index, next, memory_order_release);
+    atomic_store_explicit(&n->last_bytes, nraw_bytes(&policy, next, dims),
+                          memory_order_release);
+    atomic_store_explicit(&n->last_result, (uint32_t)result, memory_order_release);
+    atomic_store_explicit(&n->capped, 0u, memory_order_release);
+    atomic_store_explicit(&n->source_index, index, memory_order_release);
     return result;
 }
 
@@ -515,12 +462,7 @@ uint64_t fx_z63_r3d_nraw_row_bps(uint32_t row_index, uint64_t stock_bps) {
         policy.row_high_index : policy.row_norm_index;
     if (base_index >= policy.index_count)
         return stock_bps;
-    uint32_t next = nraw_open_geometry(&policy, dims) ?
-        policy.open_lease_map[tier][base_index] :
-        policy.lease_map[tier][base_index];
-    int capped = 0;
-    if (nraw_policy_cap(&policy, next, dims, &capped))
-        next = policy.cap_index;
+    uint32_t next = policy.lease_map[tier][base_index];
     if (next >= policy.index_count)
         return stock_bps;
     uint64_t high = nraw_row_qword(high_row, 2u);

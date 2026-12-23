@@ -27,6 +27,9 @@ enum {
  * which changes signedness in comparisons and ternaries. */
 #define FX_Z63_NRAW_NONE UINT32_MAX
 
+/* The open_* fields and cap_index belonged to 3:2 recording, which this Port
+ * no longer has. They stay so that the layout is unchanged; the Port accepts
+ * any value in them and does not read them. */
 typedef struct {
     uint32_t expected_revision, tier, reserved;
     uint32_t type, index_count, factor_den, bytes_align;

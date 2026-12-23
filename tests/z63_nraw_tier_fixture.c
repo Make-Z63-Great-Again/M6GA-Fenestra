@@ -20,24 +20,6 @@ uint32_t fx_test_z63_movie_state;
 
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return &host_record; }
-int fx_z63_opengate_policy_rate_allowed(uint32_t file_type, uint32_t kind, uint32_t rate) {
-    if (rate >= 32u) return 0;
-    uint32_t bit = 1u << rate;
-    uint32_t std = (1u << FX_Z63_NRAW_RATE_30) | (1u << FX_Z63_NRAW_RATE_25) |
-                   (1u << FX_Z63_NRAW_RATE_24);
-    uint32_t praw6 = (1u << FX_Z63_NRAW_RATE_25) | (1u << FX_Z63_NRAW_RATE_24);
-    if (file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW && kind == FX_Z63_NRAW_OPENGATE_6K)
-        return (praw6 & bit) != 0u;
-    if (file_type == FX_Z63_OPENGATE_FILE_NRAW ||
-        file_type == FX_Z63_OPENGATE_FILE_PRORES_422 ||
-        file_type == FX_Z63_OPENGATE_FILE_PRORES_RAW)
-        return (std & bit) != 0u &&
-               (kind == FX_Z63_NRAW_OPENGATE_6K || kind == FX_Z63_NRAW_OPENGATE_4K);
-    if (file_type == FX_Z63_OPENGATE_FILE_H265_8BIT ||
-        file_type == FX_Z63_OPENGATE_FILE_H265_10BIT)
-        return (std & bit) != 0u && kind == FX_Z63_H265_OPENGATE;
-    return 0;
-}
 uint32_t fx_z63_video_native_get(uint32_t key, uint32_t *value) {
     if (!value || !host_get_file_type_ok) return 0u;
     if (key == UINT32_C(0x06000f06)) {
@@ -72,7 +54,7 @@ uint64_t fx_z63_nraw_host_stock(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
     if (a0) memcpy(&host_stock_index, (const void *)(uintptr_t)(a0 + 0xb8u), sizeof(host_stock_index));
     if (host_stock_index > host_stock_max) host_stock_max = host_stock_index;
     if (host_original &&
-        *(const uint32_t *)(const void *)(host_original + 0xb8u) == 8u)
+        *(const uint32_t *)(const void *)(host_original + 0xb8u) == 2u)
         ++host_original_untouched;
     if (a0) {
         if (host_skip_store) {
@@ -104,11 +86,11 @@ static void fill_policy(FxZ63NrawPolicySet *p, uint32_t tier, uint32_t revision)
     p->index_count = 9u;
     p->factor_den = 80u;
     p->bytes_align = 512u;
-    p->open_rows = 4040u;
-    p->open_width_min = 4000u;
-    p->open_width_max = 6064u;
-    p->open_usable_bytes = UINT32_C(0x670E00);
-    p->cap_index = 1u;
+    /* Retired 3:2 fields: older plugins fill them, the Port must not care. */
+    p->open_rows = 3410u;
+    p->open_width_min = UINT32_MAX;
+    p->open_usable_bytes = 1u;
+    p->cap_index = UINT32_MAX;
     p->row_count = 46u;
     p->row_pair = 23u;
     p->row_high_index = 2u;
@@ -119,15 +101,12 @@ static void fill_policy(FxZ63NrawPolicySet *p, uint32_t tier, uint32_t revision)
     for (uint32_t t = 0u; t < FX_Z63_NRAW_TIER_COUNT; ++t) {
         for (uint32_t i = 0u; i < 9u; ++i) {
             p->lease_map[t][i] = i;
-            p->open_lease_map[t][i] = i;
+            p->open_lease_map[t][i] = UINT32_MAX;
         }
     }
     p->lease_map[FX_Z63_NRAW_TIER_BASIC][7] = 0u;
-    p->open_lease_map[FX_Z63_NRAW_TIER_BASIC][7] = 0u;
     p->lease_map[FX_Z63_NRAW_TIER_FINE][2] = 1u;
-    p->open_lease_map[FX_Z63_NRAW_TIER_FINE][2] = 1u;
     p->lease_map[FX_Z63_NRAW_TIER_HIGH][2] = 2u;
-    p->open_lease_map[FX_Z63_NRAW_TIER_HIGH][2] = 8u;
 }
 
 static FxResult status_call(FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
@@ -192,27 +171,18 @@ int main(void) {
     *(uint32_t *)(void *)(request_buffer + 0x00) = 10u;
     *(uint32_t *)(void *)(request_buffer + 0x10) = 6u;
     *(uint16_t *)(void *)(request_buffer + 0x1a) = 6060u;
-    *(uint16_t *)(void *)(request_buffer + 0x1c) = 4040u;
+    *(uint16_t *)(void *)(request_buffer + 0x1c) = 3410u;
     *(uint64_t *)(void *)(request_buffer + 0x30) = UINT64_C(0xa10000000);
-    *(uint32_t *)(void *)(request_buffer + 0xb8) = 8u;
+    *(uint32_t *)(void *)(request_buffer + 0xb8) = 2u;
     host_original = (uintptr_t)request_buffer;
 
-    /* With no WLM policy the Open Gate 6K safety bound still lowers index 8. */
-    atomic_store_explicit(&host_port.item51.opengate_kind,
-                          FX_Z63_NRAW_OPENGATE_6K, memory_order_release);
-    atomic_store_explicit(&host_port.item51.opengate_rate,
-                          FX_Z63_NRAW_RATE_30, memory_order_release);
-    atomic_store_explicit(&host_port.item51.opengate_file_type,
-                          FX_Z63_OPENGATE_FILE_NRAW, memory_order_release);
+    /* Without a published policy the stock request passes through. */
     assert(fx_z63_nraw_budget((uintptr_t)request_buffer, 0, 0, 0, 0, 0, 0, 0) ==
            (uint64_t)(uintptr_t)request_buffer);
-    assert(host_stock_index == 1u);
-    assert(*(uint32_t *)(void *)(request_buffer + 0xb8) == 8u);
-    assert(atomic_load(&host_port.nraw.capped) == 1u);
-    atomic_store(&host_port.nraw.gate_copies, 0u);
+    assert(host_stock_index == 2u);
+    assert(atomic_load(&host_port.nraw.gate_copies) == 0u);
     host_original_untouched = 0;
     host_stock_max = 0u;
-    atomic_store_explicit(&host_port.item51.opengate_kind, 0u, memory_order_release);
 
     assert(set_call(&owner_a, token, &cookie, FX_Z63_NRAW_FINE) == FX_OK);
     FxServiceReply stale_reply = {0};
@@ -227,11 +197,11 @@ int main(void) {
     assert(fx_z63_nraw_budget((uintptr_t)request_buffer, 0, 0, 0, 0, 0, 0, 0) ==
            (uint64_t)(uintptr_t)request_buffer);
     assert(host_stock_index == 1u);
-    assert(*(uint32_t *)(void *)(request_buffer + 0xb8) == 8u);
+    assert(*(uint32_t *)(void *)(request_buffer + 0xb8) == 2u);
     assert(atomic_load(&host_port.nraw.last_index) == 1u);
-    assert(atomic_load(&host_port.nraw.source_index) == 8u);
-    assert(atomic_load(&host_port.nraw.last_bytes) == UINT32_C(6120960));
-    assert(atomic_load(&host_port.nraw.capped) == 1u);
+    assert(atomic_load(&host_port.nraw.source_index) == 2u);
+    assert(atomic_load(&host_port.nraw.last_bytes) == UINT32_C(5166592));
+    assert(atomic_load(&host_port.nraw.capped) == 0u);
     assert(atomic_load(&host_port.nraw.gate_copies) == 1u);
     assert(host_original_untouched == 1);
     assert(*(uint32_t *)(void *)(request_buffer + 0x88) == 1000u);
@@ -271,18 +241,16 @@ int main(void) {
            (uint64_t)(uintptr_t)uhd_buffer);
     assert(host_stock_index == 2u && atomic_load(&host_port.nraw.gate_copies) == 5u);
     assert(atomic_load(&host_port.nraw.capped) == 0u);
-    *(uint32_t *)(void *)(request_buffer + 0xb8) = 8u;
     assert(fx_z63_nraw_budget((uintptr_t)request_buffer, 0, 0, 0, 0, 0, 0, 0) ==
            (uint64_t)(uintptr_t)request_buffer);
-    assert(host_stock_index == 1u && atomic_load(&host_port.nraw.capped) == 1u);
-    assert(atomic_load(&host_port.nraw.gate_copies) == 6u);
+    assert(host_stock_index == 2u && atomic_load(&host_port.nraw.gate_copies) == 5u);
 
     assert(clear_call(&owner_a, token, &cookie) == FX_OK);
     assert(status_call(&owner_a, token, &cookie, &status) == FX_OK);
     assert(status.tier == FX_Z63_NRAW_NONE && status.active == 0u);
     assert(fx_z63_nraw_budget((uintptr_t)request_buffer, 0, 0, 0, 0, 0, 0, 0) ==
            (uint64_t)(uintptr_t)request_buffer);
-    assert(host_stock_index == 8u);
+    assert(host_stock_index == 2u);
     assert(fx_z63_nraw_resource(FX_RESOURCE_DETACH, &owner_a, token, &cookie, 0, 0) == FX_OK);
     assert(cookie == 0u);
     assert(fx_z63_nraw_resource(FX_RESOURCE_DETACH, &owner_a, token, &cookie, 0, 0) == FX_STALE);
@@ -297,7 +265,6 @@ int main(void) {
     memset(host_row_table, 0, sizeof(host_row_table));
     set_pair(4u, 6060u, 3410u, UINT64_C(1518000000), UINT64_C(778000000));
     set_pair(18u, 3996u, 2248u, UINT64_C(678000000), UINT64_C(358000000));
-    set_pair(20u, 6060u, 4040u, UINT64_C(1800000000), UINT64_C(900000000));
     set_pair(22u, 3840u, 2160u, UINT64_C(9000000), UINT64_C(5000000));
     host_file_type = 6u;
     host_get_file_type_ok = 1;
@@ -316,13 +283,10 @@ int main(void) {
 
     assert(set_call(&owner_a, token2, &cookie, FX_Z63_NRAW_HIGH) == FX_OK);
     assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
-    uint64_t cap_high = scale_expected(1800000000, 900000000, 20u);
-    assert(fx_z63_r3d_nraw_row_bps(20u, UINT64_C(1800000000)) == cap_high);
     assert(fx_z63_r3d_nraw_row_bps(45u, UINT64_C(5000000)) == UINT64_C(5000000));
     assert(set_call(&owner_a, token2, &cookie, FX_Z63_NRAW_BASIC) == FX_OK);
-    assert(fx_z63_r3d_nraw_row_bps(20u, UINT64_C(1800000000)) == cap_high);
-    assert(fx_z63_r3d_nraw_row_bps(43u, UINT64_C(900000000)) ==
-           scale_expected(1800000000, 900000000, 10u));
+    assert(fx_z63_r3d_nraw_row_bps(27u, UINT64_C(778000000)) ==
+           scale_expected(1518000000, 778000000, 10u));
     host_file_type = 3u;
     assert(fx_z63_r3d_nraw_row_bps(4u, UINT64_C(1518000000)) == UINT64_C(1518000000));
     host_file_type = 6u;
