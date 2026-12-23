@@ -35,7 +35,7 @@ extern uint8_t __fx_rw_reset_begin[], __fx_pie_mem_end[];
 enum {
     POLL_MS = 50u, IDLE_POLL_MS = 200u, STABLE_READS = 3u, BAD_READS = 3u,
     FROZEN_MS = 3000u, GIVE_UP_MS = 60000u, THREAD_WAIT_MS = 3000u,
-    UNDO_WAIT_MS = 2000u, LATE_UNDO_MS = 60000u, LATE_UNDO_TRIES = 3u, DATA_LIMIT = 256u,
+    LOADER_STOP_MS = 6000u, UNDO_WAIT_MS = 2000u, LATE_UNDO_MS = 60000u, LATE_UNDO_TRIES = 3u, DATA_LIMIT = 256u,
 };
 enum { UNDO_IDLE, UNDO_RUNNING, UNDO_CLEAN, UNDO_DIRTY };
 
@@ -287,11 +287,39 @@ static void set_phase(uint32_t phase, uint32_t stage) {
     atomic_store_explicit(control(alias, 0u), phase, memory_order_release);
 }
 
+/* A card that is mounted again while the power-off is being cancelled (ev 25)
+ * makes the Loader start a worker of its own: the page is clear, so to it this
+ * looks like a first start. A second Port next to this one would find no memory
+ * and leave the camera without a menu. The worker checks ABORT until it hands
+ * over, and an install that sees ABORT changes nothing. Returns 0 when the
+ * other Port is already in. */
+static int stop_loader_worker(void) {
+    const uintptr_t alias = keep.boot.alias_address ? (uintptr_t)keep.boot.alias_address
+                                                    : fx_card_boot_active_alias();
+    if (!fx_card_boot_control_ready() ||
+        fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias) != FX_OK) return 0;
+    uint32_t phase = atomic_load_explicit(control(alias, 0u), memory_order_acquire);
+    if (phase != 1u && phase != 3u) return 1; /* open_control judges the rest */
+    if (atomic_fetch_or_explicit(control(alias, 4u), FX_BOOT_GATE_ABORT, memory_order_acq_rel) &
+        (FX_BOOT_GATE_COMMITTING | FX_BOOT_GATE_COMMITTED)) return 0;
+    for (uint32_t t = 0u; phase == 1u || phase == 3u; t += POLL_MS) {
+        if (t >= LOADER_STOP_MS || fx_card_boot_wait_ms(0, POLL_MS) != FX_OK) return 0;
+        phase = atomic_load_explicit(control(alias, 0u), memory_order_acquire);
+    }
+    if (*(const volatile uint64_t *)(alias + 8u) ||
+        (atomic_load_explicit(control(alias, 4u), memory_order_acquire) & FX_BOOT_GATE_COMMITTED)) return 0;
+    for (uint32_t off = 188u; off; off -= 4u)
+        atomic_store_explicit(control(alias, off), 0u, memory_order_relaxed);
+    atomic_store_explicit(control(alias, 0u), 0u, memory_order_release);
+    return 1;
+}
+
 /* The page is zero after a clean undo, apart from what the Loader may add on
  * its own: a late phase from an interrupted boot and the mount latch. Rebuild
  * the fields the Loader writes at a cold start; phase goes last because it is
  * what makes the Loader's ev-8 handler raise ABORT. */
 static int open_control(void) {
+    if (!stop_loader_worker()) return 0;
     const uintptr_t alias = keep.boot.alias_address ? (uintptr_t)keep.boot.alias_address
                                                     : fx_card_boot_active_alias();
     if (!fx_card_boot_control_ready() ||
@@ -319,6 +347,9 @@ static uint32_t reinstall(FxHotPoll *poll) {
     if (atomic_load_explicit(&heap_overflow, memory_order_acquire)) return FX_HOT_MEMORY;
     for (uint32_t t = 0u; !fx_z63_worker_threads_parked(); t += POLL_MS)
         if (t >= THREAD_WAIT_MS || fx_card_boot_wait_ms(0, POLL_MS) != FX_OK) return FX_HOT_THREADS;
+    /* Before the card check, which takes longer than the Loader needs to load. */
+    if (!still_on(early)) return FX_HOT_POWER_OFF;
+    if (!stop_loader_worker()) return FX_HOT_CONTROL;
     uint32_t card = early ? FX_HOT_DONE : check_card(poll);
     /* Before the commit nothing is changed, so a new power-off needs no undo. */
     if (!still_on(early)) return FX_HOT_POWER_OFF;
