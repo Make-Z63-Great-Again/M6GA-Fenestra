@@ -28,15 +28,24 @@ The branch is rebased onto the C2.01 Open Gate/RAW base `0c15162`, so the Port n
 
 ## File provenance and rights
 
+J·X·C·Z's own files in this table are published under PolyForm Noncommercial
+1.0.0 with the photography permission in `EXCEPTIONS.md`. Basis: J·X·C·Z's
+consent as passed on by the project owner on 2026-12-23. The consent covers
+J·X·C·Z's own work only. It does not cover the YCX81 AI models, Nikon firmware
+bytes or RED material.
+
+Files that have since moved to the plugin repository are marked "moved".
+
 | File | Origin / version | Rights boundary |
 | --- | --- | --- |
-| `include/z63_fw_addrs.h`, `include/z63_platform.h`, `include/z63_a64_emit.h` | Local J-X-C-Z Z63-Ultra `73f9c74` / `113b2cb`; C2.01 addresses also researched in Z-Firmware-Analysis `fe33a1f`. | Local source has no declared general public redistribution license. Nikon firmware bytes are not included. |
-| `include/h265_log3g10.h`, `src/platform/z63_c201/assets/log_preload.c` | Local Ultra `core/h265_log3g10` at `73f9c74`; the 229-point Q15 curve and cave emitter are local code. | No third-party code copied. Local redistribution terms undeclared. RED Log3G10 is a public transfer-function reference; no RED binary is included. |
-| `include/zh_font_loader.h`, `src/platform/z63_c201/assets/font_loader.c` | Local Ultra `core/zh_font` at `73f9c74`, with the C2.01 fid-2 fallback/bridge research. | Local redistribution terms undeclared. No external font or Nikon HIF is committed; the test HIF is synthetic. FontTools (MIT) is only a test-time tool. |
-| `include/ipu_models.h`, `src/platform/z63_c201/assets/ipu_models.c` | Local Ultra `core/ipu_models` at `73f9c74`; C2.01 pool/mutex addresses; C6 YCX81 V3_CAL/V4 metadata and native AF adaptation in `src/platform/z63_c201/ai_models.c`, `ai_menu.c` (see `docs/z63-c6-ai-models.md`). | YCX81 `expeed7-models` `ba7270a658793eb3cb0d1136e5aa2241d54ccb0c` declares AGPL-3.0-only for `measurement/`; optimized weights and Nikon model rights are unconfirmed. No weight or model binary is committed; QEMU uses a synthetic Z8M1 fixture. |
-| `include/z63_assets.h`, `src/platform/z63_c201/resources.c`, `resources.h`, `adapters/fenestra/assets_module.c`, `tests/test_z63_assets.c` | New local J-X-C-Z code on this branch. | Local redistribution terms undeclared. The copied-header structs are ABI descriptions only. |
+| `include/z63_fw_addrs.h`, `include/z63_platform.h`, `include/z63_a64_emit.h` | Local J-X-C-Z Z63-Ultra `73f9c74` / `113b2cb`; C2.01 addresses also researched in Z-Firmware-Analysis `fe33a1f`. | PolyForm Noncommercial 1.0.0 with `EXCEPTIONS.md` (consent of J·X·C·Z, see above). Nikon firmware bytes are not included. |
+| `include/h265_log3g10.h`, `src/platform/z63_c201/assets/log_preload.c` | Local Ultra `core/h265_log3g10` at `73f9c74`; the 229-point Q15 curve and cave emitter are local code. | PolyForm Noncommercial 1.0.0 with `EXCEPTIONS.md` (consent of J·X·C·Z, see above). No third-party code copied. RED Log3G10 is a public transfer-function reference; no RED binary is included. |
+| `include/zh_font_loader.h`, `src/platform/z63_c201/assets/font_loader.c` (moved) | Local Ultra `core/zh_font` at `73f9c74`, with the C2.01 fid-2 fallback/bridge research. | PolyForm Noncommercial 1.0.0 with `EXCEPTIONS.md` (consent of J·X·C·Z, see above). No external font or Nikon HIF is committed; the test HIF is synthetic. FontTools (MIT) is only a test-time tool. |
+| `include/ipu_models.h`, `src/platform/z63_c201/assets/ipu_models.c` (moved) | Local Ultra `core/ipu_models` at `73f9c74`; C2.01 pool/mutex addresses. | PolyForm Noncommercial 1.0.0 with `EXCEPTIONS.md` (consent of J·X·C·Z, see above). Loader code only; the YCX81 model checksums it held belong to the next row. |
+| **YCX81 AI models (not covered by the consent above)**: C6 V3_CAL/V4 model metadata and the native AF adaptation; `YCX81_MODELS` in `host/z63_c6_preimages.py` (`ai_models.c`, `ai_menu.c` moved; see `docs/z63-c6-ai-models.md`) | YCX81 `expeed7-models` `ba7270a658793eb3cb0d1136e5aa2241d54ccb0c`. | **Unresolved.** That repository declares AGPL-3.0-only for `measurement/`; the rights to the optimized weights and the Nikon models are unconfirmed. No weight or model binary is committed; QEMU uses a synthetic Z8M1 fixture. |
+| `include/z63_assets.h`, `src/platform/z63_c201/resources.c`, `resources.h`, `adapters/fenestra/assets_module.c`, `tests/test_z63_assets.c` | New local J-X-C-Z code on this branch. | PolyForm Noncommercial 1.0.0 with `EXCEPTIONS.md` (consent of J·X·C·Z, see above). The copied-header structs are ABI descriptions only. |
 | `src/platform/z63_c201/port.h`, `sdk.c`; `host/build_card_fenestra.py`, `host/build_z63_card_port.py` | Fenestra v1.0 `c88c51d0710f84f50798f618972809796ac30c93`, attributed to WonderLantern, R3tr0ooo and contributors; local edits add the assets binding/sources and the `assets/` relaxed warning policy. | Fenestra `EXCEPTIONS.md`/`NOTICE`: PolyForm Noncommercial 1.0.0 plus a separate commercial photography permission (CC BY-NC-SA 4.0 at the revision named here). No Fenestra demo binary is replaced or redistributed. |
-| `docs/z63-c201-assets.md` | New local documentation. | Same local terms; no third-party text copied. |
+| `docs/z63-c201-assets.md` | New local documentation. | PolyForm Noncommercial 1.0.0 with `EXCEPTIONS.md` (consent of J·X·C·Z, see above). No third-party text copied. |
 
 The shared Fenestra `master`/fixture images, the private C2.01 EG/NOR/card, the synthetic HIF/model payloads and all QEMU run evidence remain outside this commit. No flash, physical card, camera, push, or publication is included. The host fixture uses a synthetic zero-weight model and a synthetic HIF; those are local test material, not distributable assets.
 

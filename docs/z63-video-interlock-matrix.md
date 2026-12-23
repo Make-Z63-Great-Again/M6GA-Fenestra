@@ -84,7 +84,7 @@ ProRes 与 Log 是可见、但受总开关/分项/录像忙/前像门控的运�
 
 - 基线：`J-X-C-Z/c201-integrated-20261219 @ cc35389`；C2.01 原厂 EG `<stock-image-sha256>`。
 - 本项代码：`src/platform/z63_c201/video_native_menu.h`、`menu.c` 的互锁规则与 `video_pick` 原厂回退；本地 Z63-Ultra 自研，未复制第三方实现。
-- R3D NE 站点事实数据：Z63-Ultra `73f9c74` `core/r3d_ne/r3d_ne.c`（自研，仓库未声明通用许可证）；ProRes writer 参考 `RdWing/z63patch v0.2.1-c201`（AGPL，仅作外部事实参考，不复制不链接）；RED Log3G10 为公开传递函数参考，无 RED 二进制。
+- R3D NE 站点事实数据：Z63-Ultra `73f9c74` `core/r3d_ne/r3d_ne.c`（J·X·C·Z 自研，PolyForm Noncommercial 1.0.0，依据见 `z63-c201-assets.md`）；ProRes writer 参考 `RdWing/z63patch v0.2.1-c201`（AGPL，仅作外部事实参考，不复制不链接）；RED Log3G10 为公开传递函数参考，无 RED 二进制。
 - 运行框架：Fenestra SDK/runtime，按仓库 `LICENSE`（PolyForm Noncommercial 1.0.0）与 `EXCEPTIONS.md` 使用。
 
 ## 验证与边界
