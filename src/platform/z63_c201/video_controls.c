@@ -62,11 +62,9 @@ static int can_set_monitor(void)
     return MOVIE_STATE == 0u && MONITOR_ACTIVE == 1u && MONITOR_DISPATCH > 0 && MONITOR_ACK > 0;
 }
 
-/* fx_z63_record_active() only reports the ACTIVE phase whose three stock
- * fields still match, so ARMED, STOPPING, FAULT, a bound lease, a BEGIN that
- * already asked the stock path and the reserve/release window all slip
- * through it. The session block itself is the authority here: any phase other
- * than IDLE, a pending request or a bound lease keeps the tier read-only. */
+/* fx_z63_record_active() only reports the ACTIVE phase, so the session block
+ * itself is the authority here: any phase other than IDLE, a pending request
+ * or a bound lease keeps the tier read-only. */
 static int record_busy(FxZ63PortState *port)
 {
     if (atomic_load_explicit(&port->record.phase, memory_order_acquire) != FX_Z63_RECORD_IDLE)

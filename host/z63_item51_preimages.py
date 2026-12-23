@@ -315,7 +315,6 @@ SITES = (
     ("nraw.secondary", 0x40E67A4C, 0x940000B0, 0x40E67D0C, True),
     ("desq.window.view", 0x40F1BAD4, 0x9409B681, 0x411894D8, True),
     ("desq.window.frame", 0x40F1E160, 0x9409ACDE, 0x411894D8, True),
-    ("desq.stop.event", 0x40F6E398, 0x97FFD0F4, 0x40F62768, True),
     ("desq.mask.a", 0x40F1B7F0, 0x941C7EF4, 0x4163B3C0, True),
     ("desq.mask.b", 0x40F1B880, 0x941C7ED0, 0x4163B3C0, True),
     ("desq.af.0", 0x40394324, 0x940002D9, 0x40394E88, True),

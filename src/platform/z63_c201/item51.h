@@ -109,7 +109,6 @@ typedef struct {
     _Atomic uint32_t last_mask_ratio;
     _Atomic uint64_t window_rows;
     /* 3:2 view state of an H.265 open-gate recording (see desqueeze_hook.c). */
-    _Atomic uint32_t h265_view;
     _Atomic uint32_t blacklevel_stills;
     _Atomic uint32_t af_overlay;
     _Atomic uint32_t opengate_kind, opengate_rate;
@@ -176,7 +175,6 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     }
     atomic_init(&state->last_mask_ratio, 0u);
     atomic_init(&state->window_rows, 0u);
-    atomic_init(&state->h265_view, 0u);
     atomic_init(&state->blacklevel_stills, 0u);
     atomic_init(&state->af_overlay, 0u);
     atomic_init(&state->opengate_kind, FX_Z63_NRAW_OPENGATE_OFF);

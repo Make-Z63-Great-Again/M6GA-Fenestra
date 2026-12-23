@@ -10,7 +10,6 @@
 #include <stdatomic.h>
 
 extern uint32_t fx_z63_menu_file_type(void);
-extern int fx_z63_record_h265_active(void);
 FX_WEAK_DECL(int, fx_z63_menu_register_page_override, (uint32_t, FxZ63PageOverrideFn));
 FX_WEAK_DECL(FxNativePage *, fx_z63_page_original, (uint32_t, uint32_t));
 FX_WEAK_DECL(void *, fx_card_boot_allocate, (void *, uint32_t));
@@ -931,7 +930,7 @@ uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
                                      memory_order_acquire))
         (void)og_policy_restore(port);
     FxZ63OpenGatePolicy p;
-    if (state && port && og_policy_load(port, &p) && !fx_z63_record_h265_active() &&
+    if (state && port && og_policy_load(port, &p) && !0 &&
         !og_ld32(OG_MOVIE_WORK) && !og_ld32(OG_MOVIE_OUT) && og_fix_enter()) {
         uint32_t mode = atomic_load_explicit(&state->opengate_plan_mode, memory_order_acquire);
         if (og_ld32(OG_MOVIE_WORD) == p.movie_ready) {
@@ -975,7 +974,7 @@ uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     uint64_t result = fx_z63_og_stock_plan(a0, a1, a2, a3, a4, a5, a6, a7);
     if (!selects || !og_fix_enter()) return result;
     uint32_t path = og_plan_path(spec, &p);
-    if (fx_z63_record_h265_active()) {
+    if (0) {
         if (path == FX_Z63_NRAW_OPENGATE_6K && result == (uint64_t)OG_REC6)
             (void)fx_z63_opengate_fix_plan_record(OG_REC6, OG_BLOCK_STOCK,
                                                   OG_BLOCK_OPEN,
@@ -1089,7 +1088,7 @@ uint64_t fx_z63_opengate_dims(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     if (!have || path != FX_Z63_NRAW_OPENGATE_6K || !(uint32_t)result || !out ||
         !og_fix_enter())
         return result;
-    int h265 = fx_z63_record_h265_active();
+    int h265 = 0;
     if ((h265 || (fx_z63_opengate_plan_kind() == FX_Z63_NRAW_OPENGATE_6K &&
                   fx_z63_opengate_slots_allow(FX_Z63_NRAW_OPENGATE_6K))) &&
         og_ld16(out) == 6064u &&
@@ -1106,7 +1105,7 @@ uint64_t fx_z63_opengate_sens(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     if ((uintptr_t)a0 != OG_SENS_COPY2 || a2 != 0x78u || !port ||
         !og_policy_ready(port) || !og_fix_enter())
         return result;
-    int h265 = fx_z63_record_h265_active();
+    int h265 = 0;
     uint32_t kind = fx_z63_opengate_plan_kind();
     if (h265 && (uintptr_t)a1 == OG_REC6 + 0x19Cu) {
         if (og_ld16(OG_SENS_COPY1 + 6u) == 6064u &&
@@ -1162,7 +1161,7 @@ uint64_t fx_z63_opengate_leaf_eb40(uint64_t a0, uint64_t a1, uint64_t a2, uint64
     uint64_t result = fx_z63_og_stock_leaf_eb40(a0, a1, a2, a3, a4, a5, a6, a7);
     FxZ63PortState *port = fx_z63_port_state();
     if (!port || !og_policy_ready(port) || !og_apart(in, out)) return result;
-    if (fx_z63_record_h265_active() && !og_in8(in) &&
+    if (0 && !og_in8(in) &&
         og_ld32(in + 4u) == 3u &&
         !(og_leaf_base(in) && og_ld32(in + 0x20u) == 4u) &&
         og_ld16(out) == 6064u && og_ld16(out + 2u) == 3432u) {
@@ -1183,7 +1182,7 @@ uint64_t fx_z63_opengate_leaf_ebc0(uint64_t a0, uint64_t a1, uint64_t a2, uint64
     uint64_t result = fx_z63_og_stock_leaf_ebc0(a0, a1, a2, a3, a4, a5, a6, a7);
     FxZ63PortState *port = fx_z63_port_state();
     if (!port || !og_policy_ready(port) || !og_apart(in, out)) return result;
-    if (fx_z63_record_h265_active() && !og_in8(in) &&
+    if (0 && !og_in8(in) &&
         og_ld32(in + 4u) == 3u && og_ld16(out) == 6064u &&
         og_ld16(out + 2u) == 3432u) {
         og_st16(out + 2u, 4040u);
@@ -1247,7 +1246,7 @@ uint64_t fx_z63_opengate_leaf_ee00(uint64_t a0, uint64_t a1, uint64_t a2, uint64
     uint64_t result = fx_z63_og_stock_leaf_ee00(a0, a1, a2, a3, a4, a5, a6, a7);
     FxZ63PortState *port = fx_z63_port_state();
     if (!port || !og_policy_ready(port) || !og_apart(in, out)) return result;
-    if (fx_z63_record_h265_active() && og_hv_ee00_path(in) &&
+    if (0 && og_hv_ee00_path(in) &&
         og_ld16(out) == 5760u && og_ld16(out + 2u) == 3240u) {
         og_st16(out + 2u, 3840u);
         return result;
@@ -1289,7 +1288,7 @@ uint64_t fx_z63_opengate_classify(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
     if (port && og_policy_load(port, &p)) {
         uint32_t kind = fx_z63_opengate_plan_kind();
         if (((kind == FX_Z63_NRAW_OPENGATE_4K || kind == FX_Z63_NRAW_OPENGATE_6K) ||
-             fx_z63_record_h265_active()) &&
+             0) &&
             in && in0 == p.classify_in0 &&
             (uint32_t)result >= p.classify_first &&
             (uint32_t)result <= p.classify_last) {

@@ -95,7 +95,6 @@ uint32_t fx_z63_directory_close(int32_t);
 uint32_t fx_z63_pixel_card_rename(const char *, const char *);
 uint32_t fx_z63_card_mkdir(const char *);
 uint32_t fx_z63_card_seek64(int32_t, int64_t, uint32_t, uint64_t *);
-void fx_z63_movie_record_started(struct FxZ63PortState *port);
 void fx_z63_movie_record_stopped(struct FxZ63PortState *port);
 uint64_t fx_z63_thermal_sample_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7);

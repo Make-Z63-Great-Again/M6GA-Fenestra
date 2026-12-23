@@ -32,8 +32,7 @@ int fx_z63_item51_feature_allowed(const FxZ63Item51 *state, uint32_t feature) {
 int fx_z63_item51_record_busy(void) {
     FxZ63RecordSession *record = fx_z63_record_session_state();
     if (record &&
-        (atomic_load_explicit(&record->phase, memory_order_acquire) != FX_Z63_RECORD_IDLE ||
-         atomic_load_explicit(&record->auto_active, memory_order_acquire)))
+        atomic_load_explicit(&record->phase, memory_order_acquire) != FX_Z63_RECORD_IDLE)
         return 1;
     return movie_state() != 0u;
 }

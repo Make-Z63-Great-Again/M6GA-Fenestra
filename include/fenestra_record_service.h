@@ -3,10 +3,10 @@
 
 #include <stdint.h>
 
-/* camera.video.record_session v2. The WLM publishes the complete H.265 3:2
- * recording-session policy once; Port validates and mechanically applies it to
- * the stock reservation/geometry/writer routes and keeps the shared session
- * fields and lease bridge. */
+/* camera.video.record_session v2. It carried the 3:2 recording policy, which
+ * this Port no longer has. STATUS answers; POLICY is accepted when size and
+ * revision match and then ignored; BEGIN returns FX_CAPABILITY. The layouts
+ * stay as they were so that existing plugins still attach. */
 #define FX_Z63_RECORD_BINDING "camera.video.record_session"
 #define FX_Z63_RECORD_VERSION 2u
 #define FX_Z63_RECORD_REG_RULES 2u

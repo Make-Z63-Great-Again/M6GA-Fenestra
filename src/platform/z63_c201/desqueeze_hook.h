@@ -31,8 +31,6 @@ void *fx_z63_desq_lit(uint64_t, uint64_t, uint64_t, uint64_t,
 void *fx_z63_desq_pb_fit(uint64_t, uint64_t, uint64_t, uint64_t,
                         uint64_t, uint64_t, uint64_t, uint64_t);
 uint32_t fx_z63_desq_mask_bits(uint32_t current);
-uint64_t fx_z63_desq_stop_event(uint64_t, uint64_t, uint64_t, uint64_t,
-                                uint64_t, uint64_t, uint64_t, uint64_t);
 void fx_z63_desq_hook_reset(struct FxZ63PortState *port);
 /* Packed rows from the plugin; 0 shows the stock rows. */
 int fx_z63_desq_rows_valid(uint32_t rows);
@@ -50,8 +48,5 @@ void *fx_z63_desq_stock_lit(uint64_t, uint64_t, uint64_t, uint64_t,
 void *fx_z63_desq_stock_pb_fit(uint64_t, uint64_t, uint64_t, uint64_t,
                                uint64_t, uint64_t, uint64_t, uint64_t);
 void *fx_z63_desq_stock_memcmp(void *, const void *, uint64_t);
-uint64_t fx_z63_desq_stock_mode(uint64_t, uint64_t, uint64_t, uint64_t,
-                                uint64_t, uint64_t, uint64_t, uint64_t);
-extern int fx_z63_record_h265_active(void);
 
 #endif

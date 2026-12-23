@@ -34,15 +34,10 @@
 #include <stdlib.h>
 
 int16_t fx_z63_desq_stock_inset(uint32_t output) { return output == 0u ? 2 : 0; }
-uint64_t fx_z63_desq_stock_mode(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
-                                uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
-    (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h; return 0;
-}
 void *fx_z63_desq_stock_pb_fit(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
                                uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
     (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h; return 0;
 }
-int fx_z63_record_h265_active(void) { return 0; }
 void *fx_z63_desq_stock_window(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
                                uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
     (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h; return 0;

@@ -7,28 +7,23 @@
 #include <stddef.h>
 
 /* Desqueeze policy, ratio table, fitted geometry and labels live in the
- * desqueeze WLM, which publishes both normal (54..630) and open-gate
- * (0..682) shown rows in one packed value. This Port file only decodes
- * that value, applies the mandatory stock window/AF/touch/lit hooks, and
- * keeps the firmware h265-view/stop/restore and playback-cap primitives. */
+ * desqueeze WLM, which publishes shown rows for the 16:9 view (54..630) and
+ * for a full-height view (0..682) in one packed value. This Port file only
+ * decodes that value, applies the mandatory stock window/AF/touch/lit hooks,
+ * and keeps the playback-cap primitive. */
 #define DESQ_MOVIE_X1 1024u
 #define DESQ_MOVIE_Y0 54u
 #define DESQ_MOVIE_Y1 630u
-#define DESQ_OPEN_Y1 682u
+#define DESQ_FULL_Y1 682u
 #define DESQ_BASE_HEIGHT (DESQ_MOVIE_X1 * 9u / 16u)
 #define DESQ_PB_SLOT UINT64_C(0x20f800)
 #define DESQ_LIT_MAX_POINTS 0x12bu
 #define DESQ_MASK_CHANGE_BITS 5u
 
-#ifdef FX_Z63_DESQ_HOST
-extern int fx_z63_desq_host_h265_view_want(void);
-extern uint64_t *fx_z63_desq_host_window(void);
-#endif
-
 typedef struct {
     uint32_t generation;
     uint16_t y0, y1;
-    uint16_t open_y0, open_y1;
+    uint16_t full_y0, full_y1;
 } DesqSelection;
 
 static int32_t round_div(int64_t numerator, int32_t denominator) {
@@ -42,57 +37,6 @@ static uint32_t pack_rows(uint16_t y0, uint16_t y1) {
     return (uint32_t)y0 | (uint32_t)y1 << 16;
 }
 
-static uint64_t rect_word(uint16_t y0, uint16_t y1) {
-    return (uint64_t)y0 << 16 | (uint64_t)DESQ_MOVIE_X1 << 32 |
-           (uint64_t)y1 << 48;
-}
-
-#ifndef FX_Z63_DESQ_HOST
-#define FX_Z63_LV_WINDOW UINT64_C(0xa03d75e78)
-#define FX_Z63_LV_MODE UINT64_C(0xa03d804ac)
-#define FX_Z63_LV_MODE_REC 8u
-#define FX_Z63_MOVIE_READY UINT64_C(0xa048bb160)
-#define FX_Z63_MOVIE_WORK UINT64_C(0xa03324ce0)
-#define FX_Z63_MOVIE_OUT UINT64_C(0xa03324dc8)
-#define FX_Z63_PIPE_STATE UINT64_C(0xa03d42100)
-#define FX_Z63_PIPE_CLASS UINT64_C(0xa03d42108)
-
-static uint32_t ld32(uintptr_t address) {
-    return *(const volatile uint32_t *)address;
-}
-#endif
-
-static int h265_view_want(uint32_t state) {
-    if (state) return 0;
-#ifdef FX_Z63_DESQ_HOST
-    return fx_z63_desq_host_h265_view_want();
-#else
-    if (ld32((uintptr_t)FX_Z63_LV_MODE) != FX_Z63_LV_MODE_REC) return 0;
-    if (ld32((uintptr_t)FX_Z63_MOVIE_READY) != 1u ||
-        ld32((uintptr_t)FX_Z63_MOVIE_WORK) || ld32((uintptr_t)FX_Z63_MOVIE_OUT))
-        return 0;
-    uint32_t pipeline = ld32((uintptr_t)FX_Z63_PIPE_STATE);
-    uint32_t klass = ld32((uintptr_t)FX_Z63_PIPE_CLASS);
-    if (pipeline != 2u || klass >= 32u || !((0xFC0u >> klass) & 1u))
-        return 0;
-    return fx_z63_record_h265_active();
-#endif
-}
-
-static void h265_view_rect(uint64_t window_class, FxZ63DesqRect *rect) {
-    FxZ63PortState *port = fx_z63_port_state();
-    if (!port || window_class != 1u ||
-        rect->x0 != 0u || rect->x1 != DESQ_MOVIE_X1 ||
-        rect->y0 != DESQ_MOVIE_Y0 || rect->y1 != DESQ_MOVIE_Y1)
-        return;
-    uint32_t state = atomic_load_explicit(&port->item51.h265_view,
-                                          memory_order_acquire);
-    if (state == 1u) {
-        rect->y0 = 0u;
-        rect->y1 = DESQ_OPEN_Y1;
-    }
-}
-
 static _Atomic uint32_t s_rows;
 static _Atomic uint32_t s_rows_generation;
 
@@ -101,19 +45,19 @@ static uint32_t rows_generation(void) {
 }
 
 /* Even row halves packed as normal_y0[6:0], normal_y1[15:7],
- * open_y0[22:16], open_y1[31:23]. */
+ * full_y0[22:16], full_y1[31:23]. */
 static int decode_rows(uint32_t value, DesqSelection *selection) {
     uint16_t y0 = (uint16_t)((value & 0x7fu) << 1);
     uint16_t y1 = (uint16_t)(((value >> 7) & 0x1ffu) << 1);
-    uint16_t open_y0 = (uint16_t)(((value >> 16) & 0x7fu) << 1);
-    uint16_t open_y1 = (uint16_t)(((value >> 23) & 0x1ffu) << 1);
+    uint16_t full_y0 = (uint16_t)(((value >> 16) & 0x7fu) << 1);
+    uint16_t full_y1 = (uint16_t)(((value >> 23) & 0x1ffu) << 1);
     if (y0 < DESQ_MOVIE_Y0 || y1 > DESQ_MOVIE_Y1 || y1 <= y0 ||
-        open_y1 <= open_y0 || open_y1 > DESQ_OPEN_Y1)
+        full_y1 <= full_y0 || full_y1 > DESQ_FULL_Y1)
         return 0;
     selection->y0 = y0;
     selection->y1 = y1;
-    selection->open_y0 = open_y0;
-    selection->open_y1 = open_y1;
+    selection->full_y0 = full_y0;
+    selection->full_y1 = full_y1;
     return 1;
 }
 
@@ -212,10 +156,9 @@ void *fx_z63_desq_window(uint64_t output, uint64_t window_class, uint64_t flags,
         return result;
     }
     FxZ63DesqRect *rect = (FxZ63DesqRect *)(uintptr_t)rect_pointer;
-    h265_view_rect(window_class, rect);
     if (window_class != 1u || rect->x0 != 0u || rect->x1 != DESQ_MOVIE_X1 ||
         !((rect->y0 == DESQ_MOVIE_Y0 && rect->y1 == DESQ_MOVIE_Y1) ||
-          (rect->y0 == 0u && rect->y1 == DESQ_OPEN_Y1))) {
+          (rect->y0 == 0u && rect->y1 == DESQ_FULL_Y1))) {
         clear_window(port);
         return result;
     }
@@ -225,8 +168,8 @@ void *fx_z63_desq_window(uint64_t output, uint64_t window_class, uint64_t flags,
         uint16_t y0 = selection.y0;
         uint16_t y1 = selection.y1;
         if (native != pack_rows(DESQ_MOVIE_Y0, DESQ_MOVIE_Y1)) {
-            y0 = selection.open_y0;
-            y1 = selection.open_y1;
+            y0 = selection.full_y0;
+            y1 = selection.full_y1;
         }
         rect->y0 = y0;
         rect->y1 = y1;
@@ -237,7 +180,7 @@ void *fx_z63_desq_window(uint64_t output, uint64_t window_class, uint64_t flags,
                               memory_order_release);
         atomic_store_explicit(&port->desq_hook.window_generation, selection.generation,
                               memory_order_release);
-    } else if (rect->y0 == 0u && rect->y1 == DESQ_OPEN_Y1) {
+    } else if (rect->y0 == 0u && rect->y1 == DESQ_FULL_Y1) {
         uint64_t map = ((uint64_t)native << 32) | native;
         atomic_store_explicit(&port->item51.window_rows, map, memory_order_release);
         atomic_store_explicit(&port->desq_hook.policy_rows, 0u, memory_order_release);
@@ -317,19 +260,6 @@ uint32_t fx_z63_desq_mask_bits(uint32_t current) {
     (void)current;
     FxZ63PortState *port = fx_z63_port_state();
     if (!port) return 0u;
-    uint32_t bits = 0u;
-    uint32_t h265 = atomic_load_explicit(&port->item51.h265_view,
-                                         memory_order_acquire);
-    if (h265 == 2u)
-        atomic_store_explicit(&port->item51.h265_view, 0u, memory_order_release);
-    else {
-        uint32_t view = h265_view_want(h265) ? 1u : 0u;
-        if (view != h265) {
-            atomic_store_explicit(&port->item51.h265_view, view,
-                                  memory_order_release);
-            bits |= DESQ_MASK_CHANGE_BITS;
-        }
-    }
     uint32_t generation = rows_generation();
     uint32_t barrier = atomic_load_explicit(&port->desq_hook.barrier_generation,
                                             memory_order_acquire);
@@ -342,13 +272,13 @@ uint32_t fx_z63_desq_mask_bits(uint32_t current) {
     if (seen_barrier != barrier) {
         atomic_store_explicit(&port->desq_hook.mask_barrier, barrier, memory_order_release);
         atomic_store_explicit(&port->desq_hook.mask_generation, boundary, memory_order_release);
-        return bits | DESQ_MASK_CHANGE_BITS;
+        return DESQ_MASK_CHANGE_BITS;
     }
     uint32_t seen = atomic_load_explicit(&port->desq_hook.mask_generation,
                                          memory_order_acquire);
-    if (seen == boundary) return bits;
+    if (seen == boundary) return 0u;
     atomic_store_explicit(&port->desq_hook.mask_generation, boundary, memory_order_release);
-    return bits | DESQ_MASK_CHANGE_BITS;
+    return DESQ_MASK_CHANGE_BITS;
 }
 
 void fx_z63_desq_hook_reset(FxZ63PortState *port) {
@@ -361,45 +291,6 @@ void fx_z63_desq_hook_reset(FxZ63PortState *port) {
     atomic_store_explicit(&port->item51.window_rows, 0u, memory_order_release);
     atomic_store_explicit(&port->item51.desqueeze, 0u, memory_order_release);
     atomic_store_explicit(&port->item51.last_mask_ratio, 0u, memory_order_release);
-}
-
-uint64_t fx_z63_desq_stop_event(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    FxZ63PortState *port = fx_z63_port_state();
-#ifdef FX_Z63_DESQ_HOST
-    uint64_t *window = fx_z63_desq_host_window();
-#else
-    volatile uint64_t *window = (volatile uint64_t *)(uintptr_t)FX_Z63_LV_WINDOW;
-#endif
-    if (port && a0 == 9u && window &&
-        atomic_load_explicit(&port->item51.h265_view, memory_order_acquire) == 1u) {
-        uint64_t current = *window;
-        uint64_t map = atomic_load_explicit(&port->item51.window_rows,
-                                            memory_order_acquire);
-        uint32_t shown = (uint32_t)map;
-        uint32_t policy = atomic_load_explicit(&port->desq_hook.policy_rows,
-                                               memory_order_acquire);
-        if ((current & UINT64_C(0xffff0000ffff)) ==
-            ((uint64_t)DESQ_MOVIE_X1 << 32)) {
-            uint16_t cy0 = (uint16_t)(current >> 16);
-            uint16_t cy1 = (uint16_t)(current >> 48);
-            uint32_t rows = pack_rows(cy0, cy1);
-            if (map && rows == shown) {
-                uint16_t y0 = (uint16_t)policy, y1 = (uint16_t)(policy >> 16);
-                if (!policy) {
-                    y0 = DESQ_MOVIE_Y0;
-                    y1 = DESQ_MOVIE_Y1;
-                }
-                if (policy || ((uint16_t)shown == 0u &&
-                               (uint16_t)(shown >> 16) == DESQ_OPEN_Y1))
-                    *window = rect_word(y0, y1);
-            } else if (cy0 == 0u && cy1 == DESQ_OPEN_Y1) {
-                *window = rect_word(DESQ_MOVIE_Y0, DESQ_MOVIE_Y1);
-            }
-        }
-        atomic_store_explicit(&port->item51.h265_view, 2u, memory_order_release);
-    }
-    return fx_z63_desq_stock_mode(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
 static int16_t pb_ld16(const volatile uint8_t *bytes) {

@@ -143,33 +143,7 @@ PHOTO_ENHANCE_FLAGS = (
 )
 
 RECORD_ROUTES = (
-    (0x40e705bc, 0x9407592c, 1, 'fx_z63_record_resv_gate'),
     (0x40e709f0, 0x9407586c, 1, 'fx_z63_record_release_gate'),
-    (0x40e7eb10, 0x94076ef7, 1, 'fx_z63_record_pair_gate'),
-    (0x4104452c, 0x94005870, 1, 'fx_z63_record_pair_gate'),
-    (0x41058bcc, 0x940006c8, 1, 'fx_z63_record_pair_gate'),
-    (0x41058e20, 0x94000633, 1, 'fx_z63_record_pair_gate'),
-    (0x4105a338, 0x940000ed, 1, 'fx_z63_record_pair_gate'),
-    (0x4105ee5c, 0x97ffee24, 1, 'fx_z63_record_pair_gate'),
-    (0x4105f1e4, 0x97ffed42, 1, 'fx_z63_record_pair_gate'),
-    (0x40412770, 0x14311fdf, 0, 'fx_z63_record_pair_gate'),
-    (0x40cc56a0, 0x97feb1f2, 1, 'fx_z63_record_reg_gate'),
-    (0x40cc4e60, 0x97feb402, 1, 'fx_z63_record_bld_gate'),
-    (0x40e5ad54, 0x97f9a6fa, 1, 'fx_z63_record_stop_gate'),
-    (0x41054498, 0x9400298e, 1, 'fx_z63_record_ead0_gate'),
-    (0x41054e68, 0x9400271a, 1, 'fx_z63_record_ead0_gate'),
-    (0x41054f50, 0x940026e0, 1, 'fx_z63_record_ead0_gate'),
-    (0x41055374, 0x940025d7, 1, 'fx_z63_record_ead0_gate'),
-    (0x410555f8, 0x94002536, 1, 'fx_z63_record_ead0_gate'),
-    (0x41054d38, 0x94002777, 1, 'fx_z63_record_eb14_gate'),
-    (0x41054e20, 0x9400273d, 1, 'fx_z63_record_eb14_gate'),
-    (0x402fcd78, 0x97fffc3b, 1, 'fx_z63_record_rate_gate'),
-    (0x402fd5ac, 0x97fffa2e, 1, 'fx_z63_record_rate_gate'),
-    (0x402ffe0c, 0x97fff016, 1, 'fx_z63_record_rate_gate'),
-    (0x402fb934, 0x1400014c, 0, 'fx_z63_record_rate_gate'),
-    (0x4105d738, 0x1400016a, 0, 'fx_z63_record_geom_d738'),
-    (0x4105dcf0, 0x14000126, 0, 'fx_z63_record_geom_dcf0'),
-    (0x4105df5c, 0x14000085, 0, 'fx_z63_record_geom_df5c'),
 )
 
 NRAW_ROUTES = (
@@ -365,7 +339,6 @@ PC_ENTRY_GATES = {
 DESQ_TARGETS = {
     'desq.window.view': 'fx_z63_desq_window',
     'desq.window.frame': 'fx_z63_desq_window',
-    'desq.stop.event': 'fx_z63_desq_stop_event',
     'desq.mask.a': 'fx_z63_desq_mask_gate',
     'desq.mask.b': 'fx_z63_desq_mask_gate',
     'desq.af.0': 'fx_z63_desq_af',
@@ -394,7 +367,6 @@ DESQ_FLAGS = (
     '--defsym=fx_z63_desq_stock_lit=0x403ff1b0',
     '--defsym=fx_z63_desq_stock_pb_fit=0x4074aa30',
     '--defsym=fx_z63_desq_stock_memcmp=0x4163b3c0',
-    '--defsym=fx_z63_desq_stock_mode=0x40f62768',
 )
 ITEM51_RUNTIME_TARGETS = {
     'nlog.nr.r115': ('fx_z63_nlog_nr_r115', 1),
@@ -576,19 +548,7 @@ OPENGATE_FLAGS = (
 )
 
 RECORD_FLAGS = (
-    '--defsym=fx_z63_record_stock_reserve=0x41046a6c',
-    '--defsym=fx_z63_record_stock_pair=0x4105a6ec',
-    '--defsym=fx_z63_record_stock_writer=0x40c71e68',
-    '--defsym=fx_z63_record_stock_stop=0x40cc493c',
-    '--defsym=fx_z63_record_stock_ead0=0x4105ead0',
-    '--defsym=fx_z63_record_stock_eb14=0x4105eb14',
-    '--defsym=fx_z63_record_stock_rate=0x402fbe64',
-    '--defsym=fx_z63_record_stock_nctg=0x40707244',
     '--defsym=fx_z63_record_stock_release=0x41046ba0',
-    '--defsym=fx_z63_record_geom_dce0=0x4105dce0',
-    '--defsym=fx_z63_record_geom_e188=0x4105e188',
-    '--defsym=fx_z63_record_geom_e184=0x4105e184',
-    '--defsym=fx_z63_record_geom_e170=0x4105e170',
 )
 
 PRO_RES_SITES = (
