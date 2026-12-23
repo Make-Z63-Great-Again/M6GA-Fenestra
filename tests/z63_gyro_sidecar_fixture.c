@@ -394,7 +394,72 @@ static void test_close_without_the_handle(void) {
     assert(call(FX_Z63_GYRO_FILE_CLOSE, &any, sizeof(any), &reply) == FX_STALE && close_calls == 1u);
 }
 
+static FxZ63GyroTrace trace_now(void) {
+    FxServiceReply reply;
+    FxZ63GyroTrace trace;
+    assert(call(FX_Z63_GYRO_TRACE, 0, 0, &reply) == FX_OK && reply.bytes == sizeof(trace));
+    memcpy(&trace, reply.data, sizeof(trace));
+    return trace;
+}
+
+/* The camera can make a video file in two ways. Both give the recording its
+ * name, and only new videos do. */
+static void test_both_ways_to_make_a_file(void) {
+    FxZ63GyroClip clip;
+    reset_all();
+    arm();
+    attach();
+    FxZ63GyroTrace before = trace_now();
+    fx_test_z63_movie_state = 1u;
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0001.NEV", 0x301u, 0, 5u);
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0001.MP4", 0x301u, 0, 6u);
+    fx_test_z63_movie_state = 2u;
+    sample(1, 5u);
+    fx_test_z63_movie_state = 0u;
+    assert(clip_get(&clip) && clip.samples == 5u);
+    assert(strcmp(clip.path, "A:\\DCIM\\100NV\\DSC_0001.NEV") == 0);
+    assert(clip_release(clip.id) == FX_OK);
+    FxZ63GyroTrace trace = trace_now();
+    assert(trace.open_count == before.open_count + 2u && trace.state_count == before.state_count + 3u);
+    assert(trace.revision == trace.open_count + trace.state_count);
+    assert(trace.hook_calls[2] == before.hook_calls[2] + 5u);
+    const FxZ63GyroTraceOpen *open = &trace.opens[before.open_count % FX_Z63_GYRO_TRACE_OPENS];
+    assert(open->state == 1u && open->flags == 0x301u && open->result == 5u &&
+           open->kind == (FX_Z63_GYRO_OPEN_NEW | FX_Z63_GYRO_OPEN_NAMED));
+    assert(strcmp(open->path, "A:\\DCIM\\100NV\\DSC_0001.NEV") == 0);
+
+    fx_test_z63_movie_state = 1u;
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0002.MOV", 0u, 1, 5u);
+    fx_test_z63_movie_state = 2u;
+    sample(2, 5u);
+    fx_test_z63_movie_state = 0u;
+    assert(clip_get(&clip) && strcmp(clip.path, "A:\\DCIM\\100NV\\DSC_0002.MOV") == 0);
+    assert(clip_release(clip.id) == FX_OK);
+
+    /* Playback, a failed open and a file that is no video give no name. */
+    before = trace_now();
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0002.MOV", 0u, 0, 5u);
+    assert(trace_now().open_count == before.open_count);
+    fx_test_z63_movie_state = 1u;
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0002.MOV", 0u, 0, 5u);
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0003.MOV", 0x301u, 0, UINT32_C(0x80000001));
+    fx_z63_gyro_video_opened("A:\\NIKON\\X.LOG", 0x302u, 0, 5u);
+    fx_test_z63_movie_state = 2u;
+    sample(3, 5u);
+    fx_test_z63_movie_state = 0u;
+    assert(clip_get(&clip) && clip.path[0] == '\0' && clip_release(clip.id) == FX_OK);
+    trace = trace_now();
+    assert(trace.open_count == before.open_count + 3u);
+
+    /* Switched off, nothing is looked at. */
+    fx_z63_gyro_set_enabled(&host_port, 0);
+    fx_test_z63_movie_state = 1u;
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0004.MOV", 0x301u, 0, 5u);
+    assert(trace_now().open_count == trace.open_count);
+}
+
 int main(void) {
+    test_both_ways_to_make_a_file();
     test_recordings_stay_apart();
     test_too_many_recordings();
     test_full_buffer();

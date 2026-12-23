@@ -43,8 +43,12 @@ void fx_z63_port_media_latch(FxZ63PortState *port, uint32_t error) {
 }
 void fx_z63_port_media_reinsert(FxZ63PortState *port) { (void)port; }
 void fx_z63_port_merge_early_media(FxZ63PortState *port) { (void)port; }
-void fx_z63_gyro_note_video_open(const char *path, int created) {
-    (void)path; (void)created; ++gyro_note_calls;
+static uint32_t opened_flags, opened_result;
+static int opened_stream;
+void fx_z63_gyro_video_opened(const char *path, uint32_t flags, int stream, uint32_t result) {
+    assert(path);
+    opened_flags = flags; opened_stream = stream; opened_result = result;
+    ++gyro_note_calls;
 }
 
 uint64_t fx_z63_movie_stock_write(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
@@ -221,7 +225,10 @@ static void test_service_and_mechanical_hooks(void) {
     uint64_t path = (uint64_t)(uintptr_t)"A:\\DCIM\\100NV\\DSC_0001.MOV";
     assert(fx_z63_movie_open_gate(path, 0, 0, 1u) == 1u);
     assert(atomic_load(&host_port.movie_trace.handle_count) == 1u);
-    assert(gyro_note_calls == 1u);
+    assert(gyro_note_calls == 1u && opened_stream && opened_result == 1u);
+    uint64_t jpg = (uint64_t)(uintptr_t)"A:\\DCIM\\100NV\\DSC_0001.JPG";
+    assert(!((uint32_t)fx_z63_movie_open_gate(jpg, 0x301u, 0x20u, 0u) >> 31));
+    assert(gyro_note_calls == 2u && !opened_stream && opened_flags == 0x301u);
     uint64_t txt = (uint64_t)(uintptr_t)"A:\\DCIM\\README.TXT";
     (void)fx_z63_movie_open_gate(txt, 0, 0, 0u);
     assert(atomic_load(&host_port.movie_trace.handle_count) == 1u);

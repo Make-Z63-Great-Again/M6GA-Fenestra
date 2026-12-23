@@ -63,6 +63,11 @@ typedef struct {
 static GyroClipSlot g_clips[GYRO_CLIPS];
 static _Atomic uint32_t g_clip, g_clip_oldest;
 
+/* For the status record only: what was seen since the camera started. */
+static _Atomic uint32_t g_hook_calls[4], g_state_count, g_last_state, g_open_count, g_open_lock;
+static struct { _Atomic uint32_t ms, state; } g_states[FX_Z63_GYRO_TRACE_STATES];
+static FxZ63GyroTraceOpen g_opens[FX_Z63_GYRO_TRACE_OPENS];
+
 extern uint64_t fx_z63_gyro_evr_gate(uint64_t);
 #if !defined(__aarch64__)
 FX_WEAK_DEF(uint64_t, fx_z63_gyro_evr_gate, (uint64_t evr_obj))
@@ -106,6 +111,23 @@ static uint64_t tick_rate(void)
 #else
     return 24000000ULL;
 #endif
+}
+
+static uint32_t tick_ms(void)
+{
+    uint64_t rate = tick_rate();
+    return rate < 1000u ? 0u : (uint32_t)(tick_count() / (rate / 1000u));
+}
+
+static void trace_state(uint32_t state)
+{
+    if (atomic_load_explicit(&g_last_state, memory_order_relaxed) == state ||
+        atomic_exchange_explicit(&g_last_state, state, memory_order_acq_rel) == state)
+        return;
+    uint32_t n = atomic_fetch_add_explicit(&g_state_count, 1u, memory_order_acq_rel) %
+        FX_Z63_GYRO_TRACE_STATES;
+    atomic_store_explicit(&g_states[n].ms, tick_ms(), memory_order_relaxed);
+    atomic_store_explicit(&g_states[n].state, state, memory_order_release);
 }
 
 static int bridge_take(void)
@@ -178,6 +200,7 @@ static void clip_clear(uint32_t id)
  * begins. A name without samples stays while the camera is only starting. */
 static uint32_t clip_observe(uint32_t state)
 {
+    trace_state(state);
     uint32_t word = atomic_load_explicit(&g_clip, memory_order_acquire);
     while (state != 2u) {
         uint32_t used = state == 1u ? GYRO_CLIP_HAS_SAMPLES :
@@ -354,6 +377,7 @@ uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
         atomic_load_explicit(&gyro->enabled, memory_order_acquire)) {
         uint32_t state = movie_state();
         uint32_t clip = clip_observe(state);
+        atomic_fetch_add_explicit(&g_hook_calls[state & 3u], 1u, memory_order_relaxed);
         if (state != 2u) return UINT64_C(0x41025488);
         if (clip & GYRO_CLIP_SKIP) {
             atomic_fetch_add_explicit(&gyro->ring.dropped, 1u, memory_order_relaxed);
@@ -420,6 +444,68 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
     }
     atomic_store_explicit(&g_video_path_seq, seq + 2u, memory_order_release);
     atomic_fetch_add_explicit(&gyro->path_captured, 1u, memory_order_relaxed);
+}
+
+void fx_z63_gyro_video_opened(const char *path, uint32_t flags, int stream,
+                              uint32_t result)
+{
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !path ||
+        !atomic_load_explicit(&port->gyro.app_ready, memory_order_acquire) ||
+        !atomic_load_explicit(&port->gyro.enabled, memory_order_acquire))
+        return;
+    uint32_t state = movie_state();
+    /* The camera makes a file either through its own call for that, or with an
+     * ordinary open that asks for a new one. A recording can come from both. */
+    int created = stream || (flags & UINT32_C(0x300)) != 0u;
+    int video = movie_name(path);
+    int named = created && video && state != 0u && !(result & UINT32_C(0x80000000));
+    if (state == 0u && !(created && video)) return;
+    if (named) fx_z63_gyro_note_video_open(path, 1);
+    if (!created && !video) return;
+    /* Two threads can open files. An entry is left out rather than waited for. */
+    if (atomic_exchange_explicit(&g_open_lock, 1u, memory_order_acquire)) return;
+    uint32_t count = atomic_load_explicit(&g_open_count, memory_order_relaxed), i = 0u;
+    FxZ63GyroTraceOpen *entry = &g_opens[count % FX_Z63_GYRO_TRACE_OPENS];
+    entry->ms = tick_ms();
+    entry->state = state;
+    entry->flags = flags;
+    entry->result = result;
+    entry->kind = (created ? FX_Z63_GYRO_OPEN_NEW : 0u) |
+        (stream ? FX_Z63_GYRO_OPEN_STREAM : 0u) | (named ? FX_Z63_GYRO_OPEN_NAMED : 0u);
+    for (; i + 1u < FX_Z63_GYRO_TRACE_PATH_BYTES && path[i]; ++i) entry->path[i] = path[i];
+    for (; i < FX_Z63_GYRO_TRACE_PATH_BYTES; ++i) entry->path[i] = '\0';
+    atomic_store_explicit(&g_open_count, count + 1u, memory_order_release);
+    atomic_store_explicit(&g_open_lock, 0u, memory_order_release);
+}
+
+static void fill_trace(const FxZ63PortState *port, FxZ63GyroTrace *out)
+{
+    const FxZ63GyroSidecar *gyro = &port->gyro;
+    memset(out, 0, sizeof(*out));
+    out->movie_state = movie_state();
+    trace_state(out->movie_state);
+    out->now_ms = tick_ms();
+    out->tick_hz = (uint32_t)tick_rate();
+    out->enabled = atomic_load_explicit(&gyro->enabled, memory_order_acquire);
+    out->app_ready = atomic_load_explicit(&gyro->app_ready, memory_order_acquire);
+    out->route_installed = atomic_load_explicit(&gyro->route_installed, memory_order_acquire);
+    out->hook_armed = atomic_load_explicit(&fx_z63_gyro_hook_armed, memory_order_acquire);
+    for (uint32_t i = 0u; i < 4u; ++i)
+        out->hook_calls[i] = atomic_load_explicit(&g_hook_calls[i], memory_order_relaxed);
+    out->samples = atomic_load_explicit(&gyro->samples, memory_order_acquire);
+    out->ring_dropped = atomic_load_explicit(&gyro->ring.dropped, memory_order_acquire);
+    out->state_count = atomic_load_explicit(&g_state_count, memory_order_acquire);
+    for (uint32_t i = 0u; i < FX_Z63_GYRO_TRACE_STATES; ++i) {
+        out->states[i].state = atomic_load_explicit(&g_states[i].state, memory_order_acquire);
+        out->states[i].ms = atomic_load_explicit(&g_states[i].ms, memory_order_relaxed);
+    }
+    if (!atomic_exchange_explicit(&g_open_lock, 1u, memory_order_acquire)) {
+        out->open_count = atomic_load_explicit(&g_open_count, memory_order_relaxed);
+        memcpy(out->opens, g_opens, sizeof(out->opens));
+        atomic_store_explicit(&g_open_lock, 0u, memory_order_release);
+    }
+    out->revision = out->state_count + out->open_count;
 }
 
 void fx_z63_gyro_init(FxZ63PortState *port)
@@ -731,6 +817,14 @@ FxResult fx_z63_gyro_resource(void *context, uint32_t op, const FxNamedBinding *
         memcpy(reply->data, &clip, sizeof(clip));
         reply->value[0] = 1u;
         reply->bytes = (uint32_t)sizeof(clip);
+        return FX_OK;
+    }
+    if (command == FX_Z63_GYRO_TRACE) {
+        if (request->bytes) return FX_ARGUMENT;
+        FxZ63GyroTrace trace;
+        fill_trace(port, &trace);
+        memcpy(reply->data, &trace, sizeof(trace));
+        reply->bytes = (uint32_t)sizeof(trace);
         return FX_OK;
     }
     if (command == FX_Z63_GYRO_CLIP_SAMPLES || command == FX_Z63_GYRO_CLIP_RELEASE) {

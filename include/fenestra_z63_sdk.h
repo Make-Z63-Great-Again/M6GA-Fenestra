@@ -1157,7 +1157,9 @@ static inline FxResult fx_sdk_z63_fn3_block_state(FxSdkClient *c,const FxService
  * are narrow privileged primitives admitted only after APP_READY.
  * Ops 11-13 keep recordings apart: each has its own name, start time and
  * samples, so one can be written while the next is recorded. A Port without
- * them answers FX_ARGUMENT. Use either these or ops 2-4, not both. */
+ * them answers FX_ARGUMENT. Use either these or ops 2-4, not both.
+ * Op 14 tells what the recorder saw since the camera started, for a status
+ * record; it changes nothing. */
 #define FX_Z63_GYRO_BINDING "camera.motion.gyro"
 #define FX_Z63_GYRO_VERSION 1u
 enum {
@@ -1175,6 +1177,7 @@ enum {
     FX_Z63_GYRO_CLIP_GET=11u,     /* the oldest finished recording; value[0]=1, or 0 for none */
     FX_Z63_GYRO_CLIP_SAMPLES=12u, /* its samples in order; value[0]=count, 0 at the end */
     FX_Z63_GYRO_CLIP_RELEASE=13u, /* done with it; samples not read are dropped */
+    FX_Z63_GYRO_TRACE=14u,        /* FxZ63GyroTrace */
 };
 /* FILE_CLOSE with this handle closes the file this binding has open, for a
  * caller that lost the reply to its FILE_OPEN. */
@@ -1220,12 +1223,38 @@ typedef struct {
     uint32_t reserved;
 } FxZ63GyroClip;
 typedef struct { uint32_t id,max_samples; } FxZ63GyroClipRequest;
+#define FX_Z63_GYRO_TRACE_STATES 12u
+#define FX_Z63_GYRO_TRACE_OPENS 7u
+#define FX_Z63_GYRO_TRACE_PATH_BYTES 60u
+#define FX_Z63_GYRO_OPEN_NEW 1u      /* the camera asked for a new file */
+#define FX_Z63_GYRO_OPEN_STREAM 2u   /* through its second way to make one */
+#define FX_Z63_GYRO_OPEN_NAMED 4u    /* its name was kept as that of a recording */
+typedef struct { uint32_t ms,state; } FxZ63GyroTraceState;
+typedef struct {
+    uint32_t ms,state,flags,result,kind;  /* kind: FX_Z63_GYRO_OPEN_* */
+    char path[FX_Z63_GYRO_TRACE_PATH_BYTES];
+} FxZ63GyroTraceOpen;
+/* Entry n (from 0) of a list is at n % its size; the last ones are kept. */
+typedef struct {
+    uint32_t revision;             /* changes when a list gets an entry */
+    uint32_t now_ms,movie_state,tick_hz;
+    uint32_t enabled,app_ready,route_installed,hook_armed;
+    uint32_t hook_calls[4];        /* by movie state: idle, starting, recording, stopping */
+    uint32_t samples,ring_dropped,state_count,open_count;
+    FxZ63GyroTraceState states[FX_Z63_GYRO_TRACE_STATES];
+    FxZ63GyroTraceOpen opens[FX_Z63_GYRO_TRACE_OPENS];
+} FxZ63GyroTrace;
 _Static_assert(sizeof(FxZ63GyroStatus)==112u,"Z63 gyro status ABI");
 _Static_assert(sizeof(FxZ63GyroSampleWire)==16u,"Z63 gyro sample ABI");
 _Static_assert(sizeof(FxZ63GyroFileOpen)==104u,"Z63 gyro file open ABI");
 _Static_assert(sizeof(FxZ63GyroFileWrite)==760u,"Z63 gyro file write ABI");
 _Static_assert(sizeof(FxZ63GyroFileRename)==192u,"Z63 gyro file rename ABI");
 _Static_assert(sizeof(FxZ63GyroClip)==288u,"Z63 gyro clip ABI");
+_Static_assert(sizeof(FxZ63GyroTrace)==720u,"Z63 gyro trace ABI");
+static inline FxResult fx_sdk_z63_gyro_trace(FxSdkClient *c,const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_TRACE,0u,0,0u);
+}
 static inline FxResult fx_sdk_z63_gyro_clip_get(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding) {
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_GYRO_CLIP_GET,0u,0,0u);

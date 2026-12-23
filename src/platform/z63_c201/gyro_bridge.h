@@ -76,6 +76,11 @@ extern _Atomic uint32_t fx_z63_gyro_hook_armed;
 uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj);
 /* Capture the raw created movie path for the plugin. */
 void fx_z63_gyro_note_video_open(const char *path, int created);
+/* A file the camera opened itself, successful or not. It keeps the name of a
+ * new video, whichever of its two ways the camera makes the file, and what the
+ * status record needs. */
+void fx_z63_gyro_video_opened(const char *path, uint32_t flags, int stream,
+                              uint32_t result);
 /* Startup (settings worker entry) and shutdown (worker exit). */
 void fx_z63_gyro_init(struct FxZ63PortState *port);
 void fx_z63_gyro_finish(struct FxZ63PortState *port);
