@@ -48,8 +48,9 @@ uint64_t fx_z63_module_bit(const char *id) {
 }
 
 /* Once a saved gate configuration exists it is the boot allowlist; keep the
- * historical first-boot behavior when no config has been saved yet. Unknown
- * package names and corrupt configs fail closed. */
+ * historical first-boot behavior when no config has been saved yet. Corrupt
+ * configs fail closed; unknown package names are admitted at discovery so
+ * startup.c enforces FX_MODULE_ENTRY_NATIVE && fenestra_master_on. */
 static int module_boot_enabled(const char *name) {
     if (!name) return 0;
     size_t count = 0u;
@@ -65,7 +66,10 @@ static int module_boot_enabled(const char *name) {
             return fx_z63_fenestra_gate_module_eligible(fx_z63_port_state(), catalog[i].id_code);
         }
     }
-    return 0;
+    /* Allow standalone third-party .wlm packages to be inspected at discovery time;
+     * startup.c enforces FX_MODULE_ENTRY_NATIVE && fenestra_master_on (and still
+     * rejects unknown FX_MODULE_ENTRY_SERVICES packages with module_bit == 0). */
+    return 1;
 }
 
 static void mark(uint32_t value) {
@@ -291,6 +295,10 @@ FxResult fx_z63_catalog_start_resident(FxResident **out, const FxDiscoveredModul
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (!fx_card_port_card_mounted()) return FX_TIMEOUT;
     Catalog catalog = {.directory = -1};
+#ifdef FX_Z63_EMBEDDED
+    catalog.diag = fx_z63_port_state();
+    if (!catalog.diag) return FX_STATE;
+#endif
     const FxModuleDirectory io = {&catalog, open_directory, next_directory, close_directory, read_package};
     FxResult result = fx_resident_start(out, fx_z63_sdk_platform(), entry, owner, 1u, &io, host);
     return catalog.uncertain ? FX_CLOSE : result;

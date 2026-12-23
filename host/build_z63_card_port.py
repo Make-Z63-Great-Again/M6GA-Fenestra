@@ -798,6 +798,7 @@ def nvm_routes(original, out, profile):
         for bid, ram, sz in spec['replay_blocks']
     )
     app_sha_bytes = ', '.join(str(b) for b in bytes.fromhex(profile['sha256']))
+    tag6 = firmware_tag(profile['sha256'])
     (out / 'z63_nvm_virtual_port.c').write_text(
         '#include "fenestra_nvm_guard.h"\n'
         '#include "fenestra_nvm_virtual.h"\n'
@@ -840,7 +841,7 @@ def nvm_routes(original, out, profile):
         '    .now_ms = fx_z63_nvm_now_ms,\n'
         '    .ram_writable = fx_z63_nvm_ram_writable,\n'
         '    .drive = \'A\',\n'
-        '    .tag6 = "236BBD",\n'
+        f'    .tag6 = "{tag6}",\n'
         f'    .target_sha256 = {{{app_sha_bytes}}},\n'
         '};\n'
         'int fx_z63_nvm_write_schema(uint32_t block_id, const void *desc) {\n'
@@ -931,12 +932,20 @@ def nor_routes(original, out):
     code = []
     for i, target in enumerate(('fx_card_nor_0_redirect', 'fx_card_nor_1_redirect',
                                 'fx_card_nor_rom_redirect')):
+        before_word = int.from_bytes(bytes.fromhex(befores[i]), 'little')
+        if (before_word & 0xfc000000) == 0x14000000:
+            imm26 = before_word & 0x03ffffff
+            if imm26 & 0x02000000:
+                imm26 -= 0x04000000
+            fallback_target = sites[i] + (imm26 << 2)
+            fallback_seq = ('1:', 'ldr x16,2f', 'br x16', '.balign 8', f'2: .quad {fallback_target:#x}')
+        else:
+            fallback_seq = ('1:', f'.inst {before_word:#x}', 'ldr x16,2f', 'br x16', '.balign 8', f'2: .quad {sites[i] + 4:#x}')
         code.extend((
             '.p2align 2', f'z63_nor_gate_{i}:',
             'adrp x16,fx_card_port_phase', 'add x16,x16,:lo12:fx_card_port_phase',
             'ldar w17,[x16]', 'cbz w17,1f', f'b {target}',
-            '1:', f'.inst {int.from_bytes(bytes.fromhex(befores[i]), "little"):#x}',
-            'ldr x16,2f', 'br x16', '.balign 8', f'2: .quad {sites[i] + 4:#x}',
+            *fallback_seq,
         ))
     for gate in ('fx_card_nor_0_redirect', 'fx_card_nor_1_redirect'):
         inner = resource['inner']
@@ -1000,18 +1009,20 @@ def nor_routes(original, out):
             f'.inst {int.from_bytes(bytes.fromhex(before), "little"):#x}',
             'ldr x16,1f', 'br x16', '.balign 8', f'1: .quad {site + 4:#x}',
             f'{gate}_on:',
-            'stp x29,x30,[sp,#-96]!', 'stp x19,x20,[sp,#16]',
+            'stp x29,x30,[sp,#-112]!', 'stp x19,x20,[sp,#16]',
             'stp x0,x1,[sp,#32]', 'stp x2,x3,[sp,#48]', 'stp x4,x5,[sp,#64]', 'stp x6,x7,[sp,#80]',
-            'mov x1,x0', 'adrp x0,fx_z63_nor_cpu_profile', 'add x0,x0,:lo12:fx_z63_nor_cpu_profile',
+            'stp x8,x9,[sp,#96]',
+            'mov x1,xzr', 'adrp x0,fx_z63_nor_cpu_profile', 'add x0,x0,:lo12:fx_z63_nor_cpu_profile',
             'bl fx_native_nor_mmu_enter', 'mov x19,x0',
             f'tbnz x19,#63,{gate}_fail',
             'ldp x0,x1,[sp,#32]', 'ldp x2,x3,[sp,#48]', 'ldp x4,x5,[sp,#64]', 'ldp x6,x7,[sp,#80]',
+            'ldp x8,x9,[sp,#96]',
             f'bl {orig}', 'mov x20,x0',
             'mov x0,x19', 'adrp x1,fx_z63_nor_cpu_profile', 'add x1,x1,:lo12:fx_z63_nor_cpu_profile',
-            'ldr x2,[sp,#32]', 'bl fx_native_nor_mmu_leave',
+            'mov x2,xzr', 'bl fx_native_nor_mmu_leave',
             'cmp x0,#0', 'csel x0,x20,x0,eq',
-            'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#96', 'ret',
-            f'{gate}_fail:', 'mov x0,x19', 'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#96', 'ret',
+            'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#112', 'ret',
+            f'{gate}_fail:', 'mov x0,x19', 'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#112', 'ret',
             '.p2align 2', f'.global {orig}', f'{orig}:',
             f'.inst {int.from_bytes(bytes.fromhex(before), "little"):#x}',
             'ldr x16,1f', 'br x16', '.balign 8', f'1: .quad {site + 4:#x}',
@@ -1030,10 +1041,43 @@ def nor_routes(original, out):
         *cpu['protected_ranges'], *resource_ranges,
         *[(site, site + 4) for site in sites],
     ])
-    ctx = 0xa053e3648
+    def _decode_b_target(pc):
+        w = int.from_bytes(original[pc - BASE:pc - BASE + 4], 'little')
+        if (w & 0xfc000000) != 0x14000000:
+            return None
+        imm26 = w & 0x03ffffff
+        if imm26 & 0x02000000:
+            imm26 -= 0x04000000
+        return pc + (imm26 << 2)
+
+    def _decode_mov64_near(start_va, span=0x40):
+        regs = {}
+        for off in range(0, span, 4):
+            w = int.from_bytes(original[start_va - BASE + off:start_va - BASE + off + 4], 'little')
+            rd = w & 0x1f
+            if (w & 0xff800000) == 0xd2800000:  # movz xN, #imm, lsl #(hw*16)
+                hw = (w >> 21) & 3
+                imm16 = (w >> 5) & 0xffff
+                regs[rd] = (imm16 << (hw * 16), 1 << hw)
+            elif (w & 0xff800000) == 0xf2800000 and rd in regs:  # movk xN, #imm, lsl #(hw*16)
+                hw = (w >> 21) & 3
+                imm16 = (w >> 5) & 0xffff
+                val, mask = regs[rd]
+                val = (val & ~(0xffff << (hw * 16))) | (imm16 << (hw * 16))
+                regs[rd] = (val, mask | (1 << hw))
+        for val, mask in regs.values():
+            if (mask & 0x7) == 0x7 and 0xa00000000 <= val < 0xa80000000:
+                return val
+        raise ValueError(f'failed to decode MMU context table address near {start_va:#x}')
+
+    ctx = _decode_mov64_near(cpu['mmu_map'])
+    mmu_map_inner = _decode_b_target(cpu['mmu_map'] + 0x30)
+    mmu_unmap_inner = _decode_b_target(cpu['mmu_unmap'] + 0x20)
+    if not mmu_map_inner or not mmu_unmap_inner:
+        raise ValueError(f'failed to decode inner MMU map/unmap targets from wrappers {cpu["mmu_map"]:#x}/{cpu["mmu_unmap"]:#x}')
     cpu_ptrs = (
         f'{ctx:#x}', f'{cpu["mmu_translate"]:#x}', f'{cpu["mmu_attributes"]:#x}',
-        'z63_nor_mmu_map_orig', 'z63_nor_mmu_unmap_orig', f'{cpu["mmu_invalidate"]:#x}',
+        f'{mmu_map_inner:#x}', f'{mmu_unmap_inner:#x}', f'{cpu["mmu_invalidate"]:#x}',
         f'{cpu["spin_init"]:#x}', f'{cpu["spin_try"]:#x}', f'{cpu["spin_unlock"]:#x}',
         f'{cpu["mutex"]:#x}', f'{cpu["event"]:#x}', f'{cpu["callback"]:#x}',
         f'{cpu["mutex_lock"]:#x}', f'{cpu["mutex_try_lock"]:#x}', f'{cpu["mutex_unlock"]:#x}',
