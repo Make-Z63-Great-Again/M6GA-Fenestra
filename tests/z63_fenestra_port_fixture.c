@@ -2170,8 +2170,13 @@ int main(void) {
          * mutating calls stay gated until video_color_lut is enabled. */
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      color, &owner, 1u, &cookie, 0, 0) == FX_OK);
+        /* camera.video.desqueeze may attach while gated off; only its calls
+         * check the switch. Released again so that the next owner can attach. */
+        uint64_t desq_cookie = 0u;
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     desq, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
+                                     desq, &owner, 1u, &desq_cookie, 0, 0) == FX_OK);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
+                                     desq, &owner, 1u, &desq_cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      prores, &owner, 1u, &cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
@@ -2237,10 +2242,13 @@ int main(void) {
         const FxPlatform *platform = fx_z63_sdk_platform();
         const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
         FxPlatformOwner owner = {0};
-        uint64_t cookie = 0u;
         assert(desq != 0);
+        /* Attaching never depends on the switch; the calls do. */
+        uint64_t desq_cookie = 0u;
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     desq, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
+                                     desq, &owner, 1u, &desq_cookie, 0, 0) == FX_OK);
+        assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
+                                     desq, &owner, 1u, &desq_cookie, 0, 0) == FX_OK);
     }
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_TIER, 1) == Z63_GATE_OK);
