@@ -8,10 +8,8 @@ Pinned unmodified EG:
 sites (exact word and branch target). `tests/verify_item51_preimages.py`
 re-disassembles the sites against the same image.
 
-2026-12-18 第二批（N-RAW Open Gate + ProRes 422）把同一表扩展到 69 个窗口和
-47 条站点，新增的 `frame.*`、`geom.*`、`nraw.header*`、`imenu.*`、`prores.*`
-与 `stock.*` 窗口及站点均由原版 C2.01 `<stock-image.bin>` 的独立反汇编/哈希生成；下表保留
-首批条目，完整清单以 `host/z63_item51_preimages.py` 为准。
+下表保留首批条目，完整清单（109 个窗口、61 条站点）以
+`host/z63_item51_preimages.py` 为准。
 
 | Window | VA | Bytes | SHA-256 |
 | --- | --- | ---: | --- |
@@ -170,4 +168,4 @@ re-disassembles the sites against the same image.
 | photo.ui_back | `0x403c32c8` | 96 | `e206a55d12d2aedf1a1a95d08d7c9849207bff4fd02cccd4254616550b285a60` |
 | photo.ui_enter | `0x406087a0` | 144 | `7b0f3e7ddf39a98673285715578fbb94859efc001eea22a83ad02d37e8fb38cb` |
 
-Open Gate / ProRes 422 (`frame.*`, `geom.*`, `imenu.*`, `prores.*`, `stock.*`) windows and sites are pinned in `host/z63_item51_preimages.py` and summarized in [z63-item51-open-gate-prores.md](z63-item51-open-gate-prores.md).
+ProRes 422 (`prores.*`) windows and sites are pinned in `host/z63_item51_preimages.py`.

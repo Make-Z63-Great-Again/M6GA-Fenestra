@@ -4,8 +4,8 @@ This is the thin C2.01 N-RAW hook after the tier/menu/policy migration.
 The `nraw_tier` WLM in M6GA-Plugins owns the menu, tier tables, budget
 factors, 6K/4K mapping and remaining-time formula; it publishes them through
 `camera.video.codec_nraw` v2. The Port keeps only the fixed stock hooks,
-request copying, the owner/token lease and the fail-closed 6K Open Gate
-safety bound used before any WLM policy arrives. It does not install an
+request copying and the owner/token lease; before a WLM policy arrives the
+stock request passes through unchanged. It does not install an
 encoder, DMA or writer and does not claim a real N-RAW recording.
 
 ## Stock facts
@@ -43,16 +43,20 @@ policy only when the lease is bound:
 
 - Fine maps stock High (`index 2`) to `index 1`.
 - Basic maps stock Normal (`index 7`) to `index 0`.
-- High leaves stock High for 16:9 and uses `index 8` for 6K open gate.
-- At 6K open-gate dims any planned index whose bytes exceed 6,753,792 is
-  lowered to `index 1`; the request's `+0xB8` is the only stock memory
-  written.
+- High leaves stock High (`index 2`).
+- There is no byte cap. The former one applied to 3:2 sizes only, which are
+  not part of this Port, so 16:9 requests are handled as before. The policy's
+  `open_*` fields and `cap_index` are accepted and ignored, and `STATUS`
+  always reports `capped = 0`.
+
+Runs quoted below with 6060x4040 requests were made while the Port still had
+the 3:2 cap. They are kept as evidence for the lease and the request copy, not
+as a description of today's byte limits.
 
 The route gate is `fx_z63_nraw_budget_gate`; it replaces the two stock BL
 sites and calls the stock budget exactly once. Without a bound lease, a
-non-type-10 request, or non-6K dims, the gate is a pure stock pass-through.
-The buffer pointer and dims are read-only in the route; the cap only limits
-the factor index.
+non-type-10 request, the gate is a pure stock pass-through.
+The buffer pointer and dims are read-only in the route.
 
 ## Index lifetime
 

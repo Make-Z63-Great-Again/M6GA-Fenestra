@@ -4,7 +4,7 @@
 
 ## 三条硬规则
 
-1. **扩展功能菜单只做开关和管理。** 启用/禁用、状态、重置、Back 和模块管理可以放在扩展功能页面；具体拍摄/视频/画质参数挂到 Nikon 原生菜单的对应位置。当前 `src/platform/z63_c201/menu.c:145-151` 的 Open Gate/N-RAW 行是占位示例，不是把参数塞进扩展功能的理由。原生菜单扩展的可复用构造见 `include/fenestra_native_menu.h:37-52`、`src/native_menu.c:33-97` 和 `src/platform/z63_c201/menu.c:109-208`。
+1. **扩展功能菜单只做开关和管理。** 启用/禁用、状态、重置、Back 和模块管理可以放在扩展功能页面；具体拍摄/视频/画质参数挂到 Nikon 原生菜单的对应位置。当前 `src/platform/z63_c201/menu.c:145-151` 的 N-RAW 行是占位示例，不是把参数塞进扩展功能的理由。原生菜单扩展的可复用构造见 `include/fenestra_native_menu.h:37-52`、`src/native_menu.c:33-97` 和 `src/platform/z63_c201/menu.c:109-208`。
 2. **中文默认开启，但不要在仓库提交字体。** 交付约定使用 MiSans 生成的 `ZH_CN.HIF`，卡上路径是 `A:\FENESTRA\FONTS\ZH_CN.HIF`，通过 C2.01 fid=2 的字体表启用（`include/zh_font_loader.h:11-29`, `include/z63_assets.h:95-99`）。`include/z63_fw_addrs.h:12-14` 的 `Z63_UI_ZH` 默认值为 1。当前 Port 提供 `z63.c201.assets` 的 `FONT APPLY/RESTORE`（`src/platform/z63_c201/resources.c:578-593`），`adapters/fenestra/assets_module.c:116-133` 提供界面按钮；当前分支没有在启动阶段自动调用 APPLY 的代码，所以“默认开启”必须由你的组合启动逻辑/首启配置实现并验收，失败时回退 stock fid=2，不要卡住菜单。字体文件不在 `docs/z63-c201-assets.md:35` 的可提交资源内。
 3. **所有固件地址都必须先验前像。** 不从 `z63_c202` 复制地址，不从报告里只抄数字；按 [C201-ADDRESS-TABLE.md](C201-ADDRESS-TABLE.md) 要求核对完整 C2.01 EG SHA-256、窗口 SHA-256 或原字节。
 

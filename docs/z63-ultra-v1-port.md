@@ -1,5 +1,7 @@
 # Z63-Ultra 展开 Fenestra v1.0 移植
 
+> 2026-12-23：3:2（Open Gate）录制已从本仓移除，下文提到它的地方只作历史记录。
+
 行为基线为 12-10 的 `73f9c74`、z63patch `9ccef1092237865dd7c9237cfd51b9210c7da987` 和 Open Gate 补丁。Fenestra 采用 `release/v1.0` 的 `c88c51d0710f84f50798f618972809796ac30c93`，已有 C2.01 Port `91a3873` 及验收记录 `da909cb` 作为回归参考。Fenestra 作者为 WonderLantern、R3tr0ooo 与贡献者，许可为 CC BY-NC-SA 4.0 及 `EXCEPTIONS.md`。 [Fenestra v1.0](https://github.com/WonderLantern/Fenestra/tree/c88c51d0710f84f50798f618972809796ac30c93)
 
 | 分组 | 功能与来源 | 难度 | QEMU 范围 |

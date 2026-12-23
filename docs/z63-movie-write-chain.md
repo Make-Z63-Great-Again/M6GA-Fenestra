@@ -46,4 +46,3 @@
 
 - 真实 DMA 写盘、CFexpress 上实际落卡：未起 QEMU、未上真机。
 - 路由门在卡槽任务上下文的实际开销与中断延迟：未测。
-- Open Gate 几何修正：capricorn 分支 `J-X-C-Z/item51-open-gate-prores` @ `599e775` 已有 `opengate.c` 决策逻辑，本分支未引入（避免与该分支冲突）；引入时需在其 `og_active()` 上叠加总开关条件，该函数当前只看 `fx_z63_item51_opengate`。

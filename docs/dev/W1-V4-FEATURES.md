@@ -1,5 +1,7 @@
 # Z63 C2.01 第一波与 V4 对照
 
+> 2026-12-23：3:2（Open Gate）录制已从本仓移除，下文提到它的地方只作历史记录。
+
 基线 57d9553，分支 J-X-C-Z/w1-v4-features。以 git merge-base --is-ancestor、git cherry 和当前代码核对。已在主线仅表示代码已入树，不代表真机验收。原始清单由 0b6c4a9 的 REPORT.md 指向 <WorkSpace>/...
 
 | 线或清单条目 | 对 57d9553 的结论 | 处理及证据 |

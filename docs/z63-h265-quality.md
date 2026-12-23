@@ -50,17 +50,6 @@ The selector adapter calls the stock copy first and only then reads one packed a
 - The 200/240p threshold path is built and host checked but not driven at runtime.
 - Real-length clips, heat, card throughput and camera acceptance remain.
 
-## G10 H.265 3:2 reuse
-
-The Fenestra Open Gate session already reserves four stock slots at `0xBB5600` (`open_count=4`) and restores the five-slot `0x9F3400` reservation on stop, using the same `0x40E705BC` id 0x50 reservation. G10 H.265 3:2 can reuse that session and reservation as follows:
-
-1. Keep the stock H.265 file type and size code (`2` = 3840x2160 for 8/10-bit, `7` = 5376x3024 for the 10-bit large class) and add the 30/25/24 pair as the stored 3:2 choice. This is the same rule as the existing Open Gate stored word.
-2. In the four-slot session, override the class pair `0x4105A6EC` for class 2 to `{3840, 2560}`; for the large class, class 7 to `{4800, 3200}`, and require the id 0x49 encoder input surface to be at least `0xE10000`.
-3. Patch the encoder table writer `0x40C71E68` at the registration `0x40CC56A0` and builder `0x40CC4E60` descriptors from the stock UHD/5.4K values to the taller rows, and map the stop surface class (`0x40E5AD54`) from 2560 rows to class 2 and 3200 rows to class 0.
-4. Apply the five-tier row scaling to the underlying stock row before the taller geometry is used. The tier row remains the stock UHD/5.4K row, so the tier arithmetic does not change; the encoder budget must include the taller rows.
-
-The remaining gates are the native 3:2 menu/i-menu entries, the stored-choice record, the id 0x49 surface check, and the real sensor/encoder acceptance. The 4800x3200 class has only about 2 MB of calculated encoder-memory margin and froze in 2 of 20 emulator runs at that size; 50/60p is not built. Fenestra's current Open Gate path does not yet patch the class pair, the encoder descriptors, the stop class, or the stored choice, so G10 is documented here but not implemented in this candidate.
-
 ## License
 
 The implementation, tests and this note are Fenestra project material under PolyForm Noncommercial 1.0.0 with the photography exception in `EXCEPTIONS.md`. The stock addresses, row layout and tier percentages are behavior facts checked against the pinned image. The comparison source is RdWing `z63patch` v0.2.1-c201 at `9ccef10`, `docs/features/h265-quality.md`, AGPL-3.0-only. No z63patch source, table data or build artifact is copied into this tree.

@@ -223,5 +223,5 @@ v1 的挂点是 `z63_feature_catalog.c` 写死的 `native_area/native_page/nativ
 
 其余目录项（`raw_precapture`、`wav_shutter`、`nlog_nr`、`log_type`、`view_assist`、
 `photo_tools`、`af_subject_overlay`、`desqueeze`、`pixel_shift`、`photo_enhance`、`3d_lut`、
-`blacklevel`、`thermal_stop`、`nraw_opengate`、`card_write`、`safe_format`、`dehaze`）
+`blacklevel`、`thermal_stop`、`card_write`、`safe_format`、`dehaze`）
 保持 Port 内置，不迁移。

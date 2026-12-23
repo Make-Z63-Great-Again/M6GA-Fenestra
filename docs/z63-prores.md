@@ -1,5 +1,7 @@
 # Z6III C2.01 ProRes 422 档位（独立 ProRes 线）
 
+> 2026-12-23：3:2（Open Gate）录制已从本仓移除，下文提到它的地方只作历史记录。
+
 本分支从 `ext/fenestra-v1-c201` 的 `2986507`（`port/z63-c201-v1`）开工，并已 rebase 到本地集成 `0c15162`（Open Gate 会话 + RAW 基座 + inventory 刷新；含色彩、GCSV 与普通 RAW 写入），分支为 `ds-native-prores/fenestra-v1`。行为基线沿用 12-10 的 Z63-Ultra `73f9c74`、Ultra `113b2cb`、fw-D `47c98e8` 与 Ultra `0a4ed88`；z63patch `9ccef10` 的 AGPL 源只在外部作为事实参考，不复制、不链接。N-RAW 不在本分支内；R3D NE 的原生站点核对见 [z63-r3d-ne](z63-r3d-ne.md)，预拍只列下一段可执行入口。
 
 ## 原厂路径

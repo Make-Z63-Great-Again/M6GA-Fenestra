@@ -1,9 +1,8 @@
 # Z6III C2.01 Item 51: native video menu slice and black-level fix
 
 Status: C2.01 Port compiles and host tests pass; no QEMU, real camera,
-recording, playback, or NLE validation has been run. 第二批 N-RAW Open Gate
-与 ProRes 422 档位的实现和前像表见
-[z63-item51-open-gate-prores.md](z63-item51-open-gate-prores.md)。
+recording, playback, or NLE validation has been run. ProRes 422 档位见
+[z63-prores.md](z63-prores.md)。
 Log 类型 × View Assist 的互锁与图标门控见
 [z63-log-view-assist.md](z63-log-view-assist.md)。
 
@@ -61,15 +60,14 @@ suppressed only while the projected row is allowed.
   integer truncation.  Tier 100 leaves the row unchanged; the 200/240p
   selector-key rate rule is retained.
 - N-RAW maps the native-menu tiers to absolute budget factor indices
-  `{Basic 0, Fine 1, Normal 7, High 2}`; 6K Open Gate High uses index 8 and
-  falls back to index 1 when the stock `0x670E00` usable region is exceeded.
+  `{Basic 0, Fine 1, Normal 7, High 2}`.
   The lease-based N-RAW mapping now arrives through
   `camera.video.codec_nraw` v2 from the `nraw_tier` WLM; the Port hook keeps
-  only the mechanical apply and Open Gate safety bound.
+  only the mechanical apply.
 - Desqueeze changes only the rear output 0, class 1, full-width 1024x682
   movie window with stock rows 54..630.  The recorded frame is untouched.
   AF centre/height, touch rows (on stack copies), and lit AF points follow the
-  shown window.  Photo live view, EVF, HDMI, Open Gate 3:2, playback and
+  shown window.  Photo live view, EVF, HDMI, playback and
   paused preview deliberately stay on the stock path.  The view mask is
   nudged only when the effective ratio changes.
 - N-Log High ISO NR redirects the reason-115 tone read (`0x403B0394`) and the
@@ -180,7 +178,7 @@ python -B -m unittest tests.test_z63_blacklevel tests.test_z63_item51 `
 - No real H.265 bitrate/file-size, N-RAW encoder/NLE, or AF/touch/lit-point
   screen-position check.  The native menu rows are visible regardless of the
   current movie file type.
-- Open Gate Desqueeze, EVF/HDMI, playback, paused preview, QEMU interaction
+- Desqueeze on EVF/HDMI, playback, paused preview, QEMU interaction
   and all physical-camera checks remain pending.
 remain unverified; the menu switch does not claim hardware acceptance.
 - The photo-tools menu slice (`docs/z63-item51-photo-tools.md`) covers SDR

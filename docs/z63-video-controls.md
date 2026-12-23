@@ -19,7 +19,6 @@ The Port lock serializes Fenestra callers. Nikon's record trigger, native menu a
 
 | Control | Required evidence before writes are enabled |
 | --- | --- |
-| H.265 Open Gate | G2/G10 payload readiness and ownership, exact current FX size/rate twin, setter and publication readback, then recording-start exclusion and stop/drain covering local, remote and HDMI start. |
 | ProRes 422 grades | Type/Tone and G2 saved grade/G4 published grade must agree. Verify encoder request and writer FourCC per grade. |
 | N-RAW crop and bitrate | Preserve 12-10 geometry and the 6K buffer cap and validate the active source descriptors. Require the encoder and DMA to be stopped before installing or restoring hooks. |
 | RAW pre-capture | C15/C30 need G11 live and verified image-quality routing. The native RAW-quality setting alone does not activate G11. Half-press buffering and deferred NEF writes require still-release and writer coordination. |
