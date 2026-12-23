@@ -336,7 +336,7 @@ static inline int bm2_run(BMenu2Toggle *m, const FxServiceModule *api,
 static inline int bm2_waiting(const BMenu2Toggle *m, const FxServiceModule *api) {
     return m->owner == api->owner && m->generation == api->generation &&
            m->client.pending && api->exchange &&
-           api->exchange->reply.sequence != m->client.pending;
+           api->exchange->reply.sequence < m->client.pending;
 }
 
 /* Returns 1 when a menu exchange is in flight, 0 when idle.
