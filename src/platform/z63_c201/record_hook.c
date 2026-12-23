@@ -942,7 +942,8 @@ uint64_t fx_z63_record_resv(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                             uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     FxZ63PortState *port = fx_z63_port_state();
     if (!port) return fx_z63_record_stock_reserve(a0, a1, a2, a3, a4, a5, a6, a7);
-    if (!rec_lock_take(port)) return 0u;
+    /* Record without the 3:2 changes rather than not at all. */
+    if (!rec_lock_take(port)) return fx_z63_record_stock_reserve(a0, a1, a2, a3, a4, a5, a6, a7);
     FxZ63RecordPolicySet policy;
     const int have_policy = rec_policy_load(port, &policy);
     uint64_t result = rec_resv_locked(a0, a1, a2, a3, a4, a5, a6, a7,
