@@ -18,6 +18,7 @@ extern void fx_z63_nvm_poll(uint64_t, int) __attribute__((weak));
 extern void fx_z63_nvm_on_app_ready(void) __attribute__((weak));
 extern void fx_z63_nvm_shutdown(void) __attribute__((weak));
 extern uint32_t fx_z63_diag_dump_now(void *) __attribute__((weak));
+extern void fx_z63_photo_waveform_persist_poll(FxZ63PortState *) __attribute__((weak));
 
 /* One lifetime-covered Port tick: runs from the persistent settings worker for
  * the whole attach, independent of module workers. */
@@ -33,6 +34,8 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (active & z63_wlm_bit(Z63_FEATURE_THERMAL_STOP)) fx_z63_movie_trace_tick(state);
     if (atomic_load_explicit(&state->app_ready, memory_order_acquire) && fx_z63_nvm_poll)
         fx_z63_nvm_poll(0u, 0);
+    if (atomic_load_explicit(&state->app_ready, memory_order_acquire) && fx_z63_photo_waveform_persist_poll)
+        fx_z63_photo_waveform_persist_poll(state);
 }
 
 extern int fx_card_port_boot_aborted(void);

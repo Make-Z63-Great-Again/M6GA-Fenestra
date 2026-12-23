@@ -3,15 +3,75 @@
 #include "photo_log.h"
 #include "port.h"
 #include "card_boot_native.h"
-#include "task.h"
+#include "save_diag.h"
+#include "storage_paths.h"
+#include <stddef.h>
+#if !defined(__aarch64__)
+#include <string.h>
+#endif
 #ifdef FX_HOT_RESUME
 #include "hot_resume.h"
 #else
 #define FX_HOT_KEEP
-static inline void fx_hot_heap_forget(void *p) { (void)p; }
+static inline void __attribute__((unused)) fx_hot_heap_forget(void *p) { (void)p; }
 #endif
 
 extern int fx_card_port_boot_aborted(void);
+extern int fx_card_port_card_mounted(void);
+extern int fx_z63_item51_record_busy(void) __attribute__((weak));
+
+#define WF_CFG_PATH        FX_Z63_CONFIG_DIR "\\PWF.CFG"
+#define WF_CFG_MAGIC       "FXPWF1\0\0"
+#define WF_CFG_VERSION     1u
+#define WF_CFG_DEBOUNCE_MS 250u
+#define WF_CFG_RETRY_MS    1000u
+#define WF_CFG_MAX_RETRIES 8u
+
+typedef struct {
+    char     magic[8];
+    uint32_t version;
+    uint32_t mode;
+    uint32_t size;
+    uint32_t position;
+    uint32_t transparency;
+    uint32_t flags;
+    uint32_t crc32;
+} PwfCfgRecord;
+_Static_assert(sizeof(PwfCfgRecord) == 36u, "PWF.CFG record size");
+
+static _Atomic uint32_t s_wf_cfg_loaded = 0u;
+static _Atomic uint32_t s_wf_cfg_dirty = 0u;
+static _Atomic uint32_t s_wf_cfg_gen = 0u;
+static _Atomic uint32_t s_wf_cfg_saved_gen = 0u;
+static _Atomic uint64_t s_wf_cfg_dirty_ms = 0u;
+static _Atomic uint64_t s_wf_cfg_retry_ms = 0u;
+static _Atomic uint32_t s_wf_cfg_retries = 0u;
+static _Atomic uint32_t s_wf_cfg_load_err = 0u;
+static FxZ63SaveDiag s_wf_save_diag;
+
+static uint32_t __attribute__((unused)) wf_crc32(const void *data, size_t bytes)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t crc = UINT32_C(0xffffffff);
+    for (size_t i = 0u; i < bytes; ++i) {
+        crc ^= p[i];
+        for (uint32_t bit = 0u; bit < 8u; ++bit) {
+            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
+            crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & mask);
+        }
+    }
+    return ~crc;
+}
+
+static void wf_mark_cfg_dirty(void)
+{
+    atomic_store_explicit(&s_wf_cfg_loaded, 1u, memory_order_release);
+    atomic_fetch_add_explicit(&s_wf_cfg_gen, 1u, memory_order_acq_rel);
+    atomic_store_explicit(&s_wf_cfg_dirty_ms, fx_card_boot_clock_ms(0), memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_retry_ms, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_retries, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_dirty, 1u, memory_order_release);
+}
 
 /* Read-only mirror for zero-overhead assembly fast path at 0x402b39c4. */
 _Atomic uint32_t fx_z63_wf_armed = 0u;
@@ -26,6 +86,7 @@ static FX_HOT_KEEP _Atomic uint32_t s_wf_thread_busy = 0u;
 #define WF_DDR_MIN          UINT64_C(0xa00000000)
 #define WF_DDR_MAX          UINT64_C(0xa80000000)
 #define WF_MOVIE_STATE_ADDR UINT64_C(0xa03d857e0) /* 0=idle, 1=start, 2=live, 3=stop */
+#define WF_SHOOT_MODE_ADDR  UINT64_C(0xa033939a0) /* key 0x06000004: 0=photo, 1=video */
 #define WF_MARGIN_X         16u
 #define WF_MARGIN_Y         20u
 #define WF_WORKER_STACK     16384u
@@ -52,6 +113,7 @@ enum {
 #if defined(__aarch64__)
 static inline void wf_clean_dma_nodsb(const void *addr, uint32_t bytes)
 {
+    if (!bytes) return;
     uintptr_t p = ((uintptr_t)addr) & ~(uintptr_t)UINT64_C(63);
     uintptr_t end = (uintptr_t)addr + bytes;
     for (; p < end; p += 64u)
@@ -92,16 +154,20 @@ static uint32_t wf_shooting_photo_check(void)
         return WF_SKIP_MOVIE_STATE;
     if (!fx_z63_photo_log_context_is_photo())
         return WF_SKIP_PHOTO_CTX;
-    /* Menu / iMenu exclusion (verified C2.01 0x403ee214). */
+    /* Only show on the root photo/video Live View page (grp=5, id=0x65c).
+     * Measured live on Z6III C2.01 UI stack (0xa03420de8):
+     *   [0] LCD/EVF live view:        grp=5, id=0x65c (ctx=0xa0343cc20)
+     *   [1] i-Menu L1:                grp=5, id=0x65d (ctx=0xa03483180)
+     *   [2] i-Menu L2 (e.g. metering): grp=5, id=0x661 (ctx=0xa03483180)
+     * Main menu uses grp=2. Allowlisting (5, 0x65c) hides the waveform on
+     * i-Menu L1, all L2 sub-menus, main menu, and any overlay page. */
     const uint8_t *menu = ((const uint8_t *(*)(void))(uintptr_t)0x403ee214u)();
-    if (menu) {
-        uint16_t grp = *(const uint16_t *)menu;
-        uint16_t id  = *(const uint16_t *)(menu + 2u);
-        if (grp == 2u)
-            return WF_SKIP_MENU;
-        if ((grp == 4u || grp == 5u) && id == 0x65du)
-            return WF_SKIP_MENU;
-    }
+    if (!menu)
+        return WF_SKIP_MENU;
+    uint16_t grp = *(const uint16_t *)menu;
+    uint16_t id  = *(const uint16_t *)(menu + 2u);
+    if (grp != 5u || id != 0x65cu)
+        return WF_SKIP_MENU;
     /* View exclusion: only show in shooting view (id == 3). */
     uintptr_t vp = *(const volatile uintptr_t *)(uintptr_t)UINT64_C(0xa03393110);
     if (!vp || vp < WF_DDR_MIN || vp >= WF_DDR_MAX - 0x60u)
@@ -181,13 +247,20 @@ static void wf_erase_saved_box(FxZ63WfSavedBox *box)
         return;
     uint8_t *cp = 0, *ap = 0;
     uint32_t sw = 0, sh = 0, cs = 0, as = 0;
-    if (wf_read_slot0_info(box->unit, &cp, &ap, &sw, &sh, &cs, &as)) {
-        pwf_erase_slot0_alpha(ap, as, box->ox, box->oy, box->w, box->h, sw, sh);
-        uint32_t ye = (box->oy + box->h > sh) ? sh : (box->oy + box->h);
-        uint32_t xw = (box->ox + box->w > sw) ? (sw - box->ox) : box->w;
-        for (uint32_t y = box->oy; y < ye; ++y)
-            wf_clean_dma_nodsb(ap + (uint64_t)y * as + box->ox, xw);
-        __asm__ volatile("dsb sy" : : : "memory");
+    if ((box->unit == WF_DISP0_BASE || box->unit == WF_DISP1_BASE) &&
+        wf_read_slot0_info(box->unit, &cp, &ap, &sw, &sh, &cs, &as)) {
+        /* Never erase coordinates recorded for a different viewport size
+         * (e.g. EVF 1600x1200 -> LCD 1024x682), and guard against unsigned
+         * underflow before cleaning D-cache lines. */
+        if (box->sw == sw && box->sh == sh &&
+            box->ox < sw && box->oy < sh && box->w > 0u && box->h > 0u) {
+            pwf_erase_slot0_alpha(ap, as, box->ox, box->oy, box->w, box->h, sw, sh);
+            uint32_t ye = (box->oy + box->h > sh) ? sh : (box->oy + box->h);
+            uint32_t xw = (box->ox + box->w > sw) ? (sw - box->ox) : box->w;
+            for (uint32_t y = box->oy; y < ye; ++y)
+                wf_clean_dma_nodsb(ap + (uint64_t)y * as + box->ox, xw);
+            __asm__ volatile("dsb sy" : : : "memory");
+        }
     }
     box->valid = 0u;
 }
@@ -298,17 +371,24 @@ static int wf_ensure_worker(FxZ63PhotoWaveform *wf)
     void *allocation = fx_card_boot_allocate(0, WF_WORKER_STACK + 15u);
     if (!allocation) return 0;
     void *stack = (void *)(((uintptr_t)allocation + 15u) & ~(uintptr_t)15u);
-    FxZ63TaskScope task = {0};
-    FxResult created = fx_z63_task_create(&task, wf_worker_entry, 0, stack,
-                                          WF_WORKER_STACK, WF_WORKER_PRIO, 1u, UINT32_MAX);
-    if (created != FX_OK) {
+    FxZ63NativeTask task = {
+        .context     = 0u,
+        .entry       = (uintptr_t)wf_worker_entry,
+        .priority    = WF_WORKER_PRIO,
+        .stack_bytes = WF_WORKER_STACK,
+        .stack       = (uintptr_t)stack,
+        .processor   = 1u,
+        .affinity    = UINT32_MAX,
+    };
+    int32_t id = fx_z63_native_task_create(&task);
+    if (id < 1) {
         fx_card_boot_release(0, allocation);
         return 0;
     }
     fx_hot_heap_forget(allocation); /* persistent across FX_HOT_RESUME */
     atomic_store_explicit(&s_wf_thread_stop, 0u, memory_order_release);
     atomic_store_explicit(&s_wf_thread_started, 1u, memory_order_release);
-    if (fx_z63_task_resume(&task) != FX_OK) {
+    if (fx_z63_native_task_resume(id) != 0) {
         atomic_store_explicit(&s_wf_thread_stop, 1u, memory_order_release);
         return 0;
     }
@@ -363,7 +443,7 @@ void fx_z63_photo_waveform_init(FxZ63PortState *port)
     FxZ63PhotoWaveform *wf = &port->waveform;
     atomic_store_explicit(&wf->mode, PWF_MODE_OFF, memory_order_release);
     atomic_store_explicit(&wf->size, PWF_SIZE_STANDARD, memory_order_release);
-    atomic_store_explicit(&wf->position, PWF_POS_BOTTOM_LEFT, memory_order_release);
+    atomic_store_explicit(&wf->position, PWF_POS_BOTTOM_RIGHT, memory_order_release);
     atomic_store_explicit(&wf->transparency, 2u, memory_order_release);
     atomic_store_explicit(&wf->busy, 0u, memory_order_release);
     atomic_store_explicit(&wf->swap_uv, 0u, memory_order_release);
@@ -399,6 +479,18 @@ void fx_z63_photo_waveform_init(FxZ63PortState *port)
     wf->last_nv_ctrl = 0u;
     wf->frames_drawn = 0u;
     wf->frames_rendered = 0u;
+    atomic_store_explicit(&s_wf_cfg_loaded, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_dirty, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_gen, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_saved_gen, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_dirty_ms, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_retry_ms, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_retries, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_load_err, 0u, memory_order_release);
+    s_wf_save_diag.step = 0u;
+    s_wf_save_diag.rc = 0u;
+    s_wf_save_diag.bytes = 0u;
+    s_wf_save_diag.age_ms = 0u;
     atomic_store_explicit(&s_wf_thread_stop, 0u, memory_order_release);
     atomic_store_explicit(&fx_z63_wf_armed, 0u, memory_order_release);
 }
@@ -429,6 +521,135 @@ static int wf_master_on(const FxZ63PortState *port)
     return port && fx_z63_item51_master(&port->item51);
 }
 
+static void __attribute__((unused)) wf_cfg_load_once(FxZ63PortState *port)
+{
+#if defined(__aarch64__)
+    if (!port || !wf_master_on(port)) return;
+    if (atomic_load_explicit(&s_wf_cfg_loaded, memory_order_acquire)) return;
+    if (!fx_card_port_card_mounted() || fx_card_port_boot_aborted()) return;
+    if (fx_z63_item51_record_busy && fx_z63_item51_record_busy()) return;
+
+    int32_t fd = fx_card_boot_open(0, WF_CFG_PATH, FX_TEXT_READ);
+    if (fd < 0) {
+        /* Absent config on first run: stay DEFAULT_OFF cleanly. */
+        atomic_store_explicit(&s_wf_cfg_load_err, 0u, memory_order_release);
+        atomic_store_explicit(&s_wf_cfg_loaded, 1u, memory_order_release);
+        return;
+    }
+    uint8_t raw[sizeof(PwfCfgRecord) + 1u];
+    uint32_t total = 0u;
+    uint32_t rc = 0u;
+    while (total < sizeof(raw)) {
+        uint32_t chunk = 0u;
+        rc = fx_card_boot_read_native(0, fd, raw + total,
+                                      (uint32_t)(sizeof(raw) - total), &chunk);
+        if (rc != 0u || chunk == 0u) break;
+        total += chunk;
+    }
+    (void)fx_card_boot_close(0, fd);
+
+    /* Never clobber a setting changed while the read was in flight. */
+    if (atomic_load_explicit(&s_wf_cfg_gen, memory_order_acquire) != 0u) {
+        atomic_store_explicit(&s_wf_cfg_loaded, 1u, memory_order_release);
+        return;
+    }
+    if (rc != 0u || total != sizeof(PwfCfgRecord)) {
+        atomic_store_explicit(&s_wf_cfg_load_err, 1u, memory_order_release);
+        atomic_store_explicit(&s_wf_cfg_loaded, 1u, memory_order_release);
+        return;
+    }
+    PwfCfgRecord rec;
+    memcpy(&rec, raw, sizeof(rec));
+    uint32_t expected_crc = wf_crc32(&rec, offsetof(PwfCfgRecord, crc32));
+    if (memcmp(rec.magic, WF_CFG_MAGIC, 8u) != 0 ||
+        rec.version != WF_CFG_VERSION ||
+        rec.mode >= PWF_MODE_COUNT ||
+        rec.size >= PWF_SIZE_COUNT ||
+        rec.position >= PWF_POS_COUNT ||
+        rec.transparency < 1u || rec.transparency > 3u ||
+        rec.flags != 0u ||
+        rec.crc32 != expected_crc) {
+        atomic_store_explicit(&s_wf_cfg_load_err, 2u, memory_order_release);
+        atomic_store_explicit(&s_wf_cfg_loaded, 1u, memory_order_release);
+        return;
+    }
+
+    FxZ63PhotoWaveform *wf = &port->waveform;
+    atomic_store_explicit(&wf->size, rec.size, memory_order_release);
+    atomic_store_explicit(&wf->position, rec.position, memory_order_release);
+    atomic_store_explicit(&wf->transparency, rec.transparency, memory_order_release);
+    if (rec.mode != PWF_MODE_OFF) {
+        if (!wf_ensure_buffers(wf) || !wf_ensure_worker(wf)) {
+            wf->last_skip = WF_SKIP_WORKER;
+            atomic_store_explicit(&s_wf_cfg_load_err, 3u, memory_order_release);
+            atomic_store_explicit(&s_wf_cfg_loaded, 1u, memory_order_release);
+            return;
+        }
+        atomic_store_explicit(&s_wf_thread_stop, 0u, memory_order_release);
+        atomic_store_explicit(&wf->mode, rec.mode, memory_order_release);
+        wf_invalidate(wf);
+        atomic_store_explicit(&fx_z63_wf_armed, 1u, memory_order_release);
+    } else {
+        atomic_store_explicit(&wf->mode, PWF_MODE_OFF, memory_order_release);
+        wf_invalidate(wf);
+    }
+    atomic_store_explicit(&s_wf_cfg_load_err, 0u, memory_order_release);
+    atomic_store_explicit(&s_wf_cfg_loaded, 1u, memory_order_release);
+#else
+    (void)port;
+#endif
+}
+
+void fx_z63_photo_waveform_persist_poll(FxZ63PortState *port)
+{
+#if defined(__aarch64__)
+    if (!port || !atomic_load_explicit(&port->app_ready, memory_order_acquire))
+        return;
+    if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted())
+        return;
+    if (fx_z63_item51_record_busy && fx_z63_item51_record_busy())
+        return;
+    if (!atomic_load_explicit(&s_wf_cfg_loaded, memory_order_acquire)) {
+        wf_cfg_load_once(port);
+        return;
+    }
+    if (!atomic_load_explicit(&s_wf_cfg_dirty, memory_order_acquire))
+        return;
+    uint32_t retries = atomic_load_explicit(&s_wf_cfg_retries, memory_order_acquire);
+    if (retries >= WF_CFG_MAX_RETRIES)
+        return;
+    uint64_t now = fx_card_boot_clock_ms(0);
+    uint64_t dirty_ms = atomic_load_explicit(&s_wf_cfg_dirty_ms, memory_order_acquire);
+    uint64_t retry_ms = atomic_load_explicit(&s_wf_cfg_retry_ms, memory_order_acquire);
+    if (now < dirty_ms + WF_CFG_DEBOUNCE_MS || now < retry_ms)
+        return;
+
+    uint32_t gen = atomic_load_explicit(&s_wf_cfg_gen, memory_order_acquire);
+    PwfCfgRecord rec;
+    memset(&rec, 0, sizeof(rec));
+    memcpy(rec.magic, WF_CFG_MAGIC, 8u);
+    rec.version = WF_CFG_VERSION;
+    rec.mode = fx_z63_photo_waveform_get_mode(port);
+    rec.size = fx_z63_photo_waveform_get_size(port);
+    rec.position = fx_z63_photo_waveform_get_position(port);
+    rec.transparency = fx_z63_photo_waveform_get_transparency(port);
+    rec.flags = 0u;
+    rec.crc32 = wf_crc32(&rec, offsetof(PwfCfgRecord, crc32));
+
+    if (fx_z63_cfg_store(WF_CFG_PATH, &rec, (uint32_t)sizeof(rec), &s_wf_save_diag) == 0) {
+        atomic_store_explicit(&s_wf_cfg_saved_gen, gen, memory_order_release);
+        atomic_store_explicit(&s_wf_cfg_retries, 0u, memory_order_release);
+        if (atomic_load_explicit(&s_wf_cfg_gen, memory_order_acquire) == gen)
+            atomic_store_explicit(&s_wf_cfg_dirty, 0u, memory_order_release);
+    } else {
+        atomic_store_explicit(&s_wf_cfg_retries, retries + 1u, memory_order_release);
+        atomic_store_explicit(&s_wf_cfg_retry_ms, now + WF_CFG_RETRY_MS, memory_order_release);
+    }
+#else
+    (void)port;
+#endif
+}
+
 uint32_t fx_z63_photo_waveform_cycle_mode(FxZ63PortState *port)
 {
     if (!wf_master_on(port)) return 0u;
@@ -451,6 +672,7 @@ uint32_t fx_z63_photo_waveform_cycle_mode(FxZ63PortState *port)
     } else {
         atomic_store_explicit(&fx_z63_wf_armed, 1u, memory_order_release);
     }
+    wf_mark_cfg_dirty();
     return 1u;
 }
 
@@ -461,6 +683,7 @@ uint32_t fx_z63_photo_waveform_cycle_size(FxZ63PortState *port)
     uint32_t next = (atomic_load_explicit(&wf->size, memory_order_acquire) + 1u) % PWF_SIZE_COUNT;
     atomic_store_explicit(&wf->size, next, memory_order_release);
     wf_invalidate(wf);
+    wf_mark_cfg_dirty();
     return 1u;
 }
 
@@ -471,6 +694,7 @@ uint32_t fx_z63_photo_waveform_cycle_position(FxZ63PortState *port)
     uint32_t next = (atomic_load_explicit(&wf->position, memory_order_acquire) + 1u) % PWF_POS_COUNT;
     atomic_store_explicit(&wf->position, next, memory_order_release);
     wf_invalidate(wf);
+    wf_mark_cfg_dirty();
     return 1u;
 }
 
@@ -483,6 +707,7 @@ uint32_t fx_z63_photo_waveform_cycle_transparency(FxZ63PortState *port)
     uint32_t next = (cur >= 3u) ? 1u : (cur + 1u);
     atomic_store_explicit(&wf->transparency, next, memory_order_release);
     wf_invalidate(wf);
+    wf_mark_cfg_dirty();
     return 1u;
 }
 
@@ -502,9 +727,9 @@ uint32_t fx_z63_photo_waveform_get_size(const FxZ63PortState *port)
 
 uint32_t fx_z63_photo_waveform_get_position(const FxZ63PortState *port)
 {
-    if (!port) return PWF_POS_BOTTOM_LEFT;
+    if (!port) return PWF_POS_BOTTOM_RIGHT;
     uint32_t v = atomic_load_explicit(&port->waveform.position, memory_order_acquire);
-    return v < PWF_POS_COUNT ? v : PWF_POS_BOTTOM_LEFT;
+    return v < PWF_POS_COUNT ? v : PWF_POS_BOTTOM_RIGHT;
 }
 
 uint32_t fx_z63_photo_waveform_get_transparency(const FxZ63PortState *port)
@@ -571,6 +796,101 @@ uint32_t fx_z63_photo_waveform_diag(uint8_t out[128])
         wf_put32(out + i * 4u, w[i]);
     return 128u;
 }
+
+#if defined(__aarch64__)
+static void wf_compute_box(uint32_t pos, uint32_t wfw, uint32_t wfh,
+                           uint32_t sw, uint32_t sh, uint32_t is_video,
+                           uint32_t *ox_out, uint32_t *oy_out)
+{
+    if (sw == 1024u && sh == 682u) {
+        uint32_t ox = 0u, oy = 0u;
+        if (is_video) {
+            /* Measured directly from live Z6III C2.01 Video LCD slot0 alpha buffer:
+             *   Top bar icons:           y=4..113
+             *   Top-left ASSIST/icon:    x=6..101, y=127..179; row3 x=5..57, y=193..238
+             *   Top-right 60p/icon:      x=847..1018, y=127..179; row3 x=919..994, y=190..241
+             *   Virtual horizon line:    y=337..344
+             *   Left VR/touch-AF/icons:  VR x=5..57; [touch] AF x=5..119, y=437..506
+             *   Right [i] touch button:  x=927..1018, y=462..531
+             *   Bottom bar (audio/exp):  y=600..676
+             */
+            if (pos == PWF_POS_BOTTOM_RIGHT) {
+                ox = (916u > wfw) ? (916u - wfw) : 0u;
+                oy = (590u > wfh) ? (590u - wfh) : 0u;
+            } else if (pos == PWF_POS_BOTTOM_LEFT) {
+                ox = 130u;
+                oy = (590u > wfh) ? (590u - wfh) : 0u;
+            } else if (pos == PWF_POS_TOP_RIGHT) {
+                ox = (836u > wfw) ? (836u - wfw) : 0u;
+                oy = 128u;
+            } else {
+                ox = 112u;
+                oy = 128u;
+            }
+        } else {
+            /* Measured directly from live Z6III C2.01 Photo LCD slot0 alpha buffer:
+             *   Top bar icons:           bottom at y=119
+             *   Left [A]/IBIS icons:     x=0..57
+             *   Right +/- exp indicator: active bar x=964..984, ticks x=985..1016 (y=208..470)
+             *   Battery/wireless icons:  y=565..600
+             *   Bottom exposure bar:     y=605..680
+             *   Virtual horizon line:    y=329..346
+             */
+            if (pos == PWF_POS_BOTTOM_RIGHT) {
+                /* Clear right exp indicator (964) with 10 px gap and battery row (565). */
+                ox = (954u > wfw) ? (954u - wfw) : 0u;
+                oy = (555u > wfh) ? (555u - wfh) : 0u;
+            } else if (pos == PWF_POS_BOTTOM_LEFT) {
+                /* Clear left [A]/IBIS icons (0..57) and bottom bar (605..). */
+                ox = 72u;
+                oy = (580u > wfh) ? (580u - wfh) : 0u;
+            } else if (pos == PWF_POS_TOP_RIGHT) {
+                /* Clear right exp indicator (964) with 10 px gap and top bar (119);
+                 * LRG (199px) ends at y=326, just above horizon line (329..346). */
+                ox = (954u > wfw) ? (954u - wfw) : 0u;
+                oy = 128u;
+            } else {
+                ox = 72u;
+                oy = 128u;
+            }
+        }
+        *ox_out = ox & ~1u;
+        *oy_out = oy;
+        return;
+    }
+    if (sw == 1600u && sh == 1200u) {
+        /* Measured directly from live Z6III C2.01 EVF slot0 alpha buffer:
+         *   Battery/wireless icons:  y=1085..1110, x=1488..1530
+         *   No side exposure meter on EVF (horizontal meter is bottom center).
+         */
+        uint32_t ox = 0u, oy = 0u;
+        if (pos == PWF_POS_BOTTOM_RIGHT) {
+            ox = (1568u > wfw) ? (1568u - wfw) : 0u;
+            oy = (1024u > wfh) ? (1024u - wfh) : 0u;
+        } else if (pos == PWF_POS_BOTTOM_LEFT) {
+            ox = 48u;
+            oy = (1024u > wfh) ? (1024u - wfh) : 0u;
+        } else if (pos == PWF_POS_TOP_RIGHT) {
+            ox = (1568u > wfw) ? (1568u - wfw) : 0u;
+            oy = 104u;
+        } else {
+            ox = 48u;
+            oy = 104u;
+        }
+        *ox_out = ox & ~1u;
+        *oy_out = oy;
+        return;
+    }
+    /* Proportional fallback for any other viewport size. */
+    uint32_t is_top  = (pos == PWF_POS_TOP_LEFT || pos == PWF_POS_TOP_RIGHT);
+    uint32_t is_left = (pos == PWF_POS_BOTTOM_LEFT || pos == PWF_POS_TOP_LEFT);
+    uint32_t margin_x = is_left ? ((sw * 8u) / 100u) : ((sw * 6u) / 100u);
+    if (margin_x < WF_MARGIN_X) margin_x = WF_MARGIN_X;
+    uint32_t margin_y = is_top ? ((sh * 12u) / 100u) : ((sh * 20u) / 100u);
+    if (margin_y < WF_MARGIN_Y) margin_y = WF_MARGIN_Y;
+    pwf_place_in_viewport((PwfPosition)pos, wfw, wfh, sw, sh, margin_x, margin_y, ox_out, oy_out);
+}
+#endif
 
 void fx_z63_wf_on_layer_request(void *device, uint32_t request)
 {
@@ -702,16 +1022,12 @@ void fx_z63_wf_on_layer_request(void *device, uint32_t request)
         goto out;
     }
 
-    uint32_t is_top  = (pos == PWF_POS_TOP_LEFT || pos == PWF_POS_TOP_RIGHT);
-    uint32_t is_left = (pos == PWF_POS_BOTTOM_LEFT || pos == PWF_POS_TOP_LEFT);
-    uint32_t margin_x = is_left ? ((sw * 6u) / 100u) : WF_MARGIN_X;
-    if (margin_x < WF_MARGIN_X) margin_x = WF_MARGIN_X;
-    uint32_t margin_y = is_top ? ((sh * 10u) / 100u) : ((sh * 15u) / 100u);
-    if (margin_y < WF_MARGIN_Y) margin_y = WF_MARGIN_Y;
-    pwf_place_in_viewport((PwfPosition)pos, wfw, wfh, sw, sh, margin_x, margin_y, &ox, &oy);
+    uint32_t is_video = (*(const volatile uint32_t *)(uintptr_t)WF_SHOOT_MODE_ADDR != 0u) ? 1u : 0u;
+    wf_compute_box(pos, wfw, wfh, sw, sh, is_video, &ox, &oy);
 
     if (wf->saved[idx].valid &&
-        (wf->saved[idx].ox != ox || wf->saved[idx].oy != oy ||
+        (wf->saved[idx].sw != sw || wf->saved[idx].sh != sh ||
+         wf->saved[idx].ox != ox || wf->saved[idx].oy != oy ||
          wf->saved[idx].w != wfw || wf->saved[idx].h != wfh)) {
         wf_erase_saved_box(&wf->saved[idx]);
     }
@@ -720,11 +1036,13 @@ void fx_z63_wf_on_layer_request(void *device, uint32_t request)
                           wfw, wfh, cp, cs, ap, as, ox, oy, sw, sh);
     atomic_store_explicit(&wf->blit_idx, 0u, memory_order_release);
 
-    uint32_t ye = (oy + wfh > sh) ? sh : (oy + wfh);
-    uint32_t xw = (ox + wfw > sw) ? (sw - ox) : wfw;
-    for (uint32_t y = oy; y < ye; ++y) {
-        wf_clean_dma_nodsb(cp + (uint64_t)y * cs + (uint64_t)ox * 2u, xw * 2u);
-        wf_clean_dma_nodsb(ap + (uint64_t)y * as + ox, xw);
+    if (ox < sw && oy < sh) {
+        uint32_t ye = (oy + wfh > sh) ? sh : (oy + wfh);
+        uint32_t xw = (ox + wfw > sw) ? (sw - ox) : wfw;
+        for (uint32_t y = oy; y < ye; ++y) {
+            wf_clean_dma_nodsb(cp + (uint64_t)y * cs + (uint64_t)ox * 2u, xw * 2u);
+            wf_clean_dma_nodsb(ap + (uint64_t)y * as + ox, xw);
+        }
     }
     __asm__ volatile("dsb sy" : : : "memory");
     wf->last_skip = WF_SKIP_NONE;
@@ -734,6 +1052,8 @@ void fx_z63_wf_on_layer_request(void *device, uint32_t request)
     wf->saved[idx].oy = oy;
     wf->saved[idx].w = wfw;
     wf->saved[idx].h = wfh;
+    wf->saved[idx].sw = sw;
+    wf->saved[idx].sh = sh;
     wf->last_slot_w = sw;
     wf->last_slot_h = sh;
     wf->frames_drawn++;

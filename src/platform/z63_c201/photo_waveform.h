@@ -11,6 +11,7 @@ typedef struct {
     uint32_t valid;
     uintptr_t unit;
     uint32_t ox, oy, w, h;
+    uint32_t sw, sh;
 } FxZ63WfSavedBox;
 
 typedef struct {
@@ -36,7 +37,7 @@ typedef struct {
 typedef struct {
     _Atomic uint32_t mode;         /* PwfMode, DEFAULT_OFF = 0 */
     _Atomic uint32_t size;         /* PwfSize, default = STANDARD (0) */
-    _Atomic uint32_t position;     /* PwfPosition, default = BOTTOM_LEFT (1) */
+    _Atomic uint32_t position;     /* PwfPosition, default = BOTTOM_RIGHT (0) */
     _Atomic uint32_t transparency; /* 1..3, default = 2 */
     _Atomic uint32_t busy;         /* foreground hook reentrancy guard */
     _Atomic uint32_t swap_uv;      /* 0=NV12, 1=NV21 (tunable for bring-up) */
@@ -83,6 +84,9 @@ extern _Atomic uint32_t fx_z63_wf_armed;
 
 void fx_z63_photo_waveform_init(struct FxZ63PortState *port);
 void fx_z63_photo_waveform_stop(struct FxZ63PortState *port);
+/* Background settings-worker poll: loads A:\FENESTRA\PWF.CFG once after APP_READY
+ * and persists dirty setting changes asynchronously via atomic rename. */
+void fx_z63_photo_waveform_persist_poll(struct FxZ63PortState *port);
 
 /* Menu cycling actions (all DEFAULT_OFF / fail-closed when master is off). */
 uint32_t fx_z63_photo_waveform_cycle_mode(struct FxZ63PortState *port);
