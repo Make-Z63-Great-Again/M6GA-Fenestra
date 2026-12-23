@@ -51,6 +51,8 @@ static const char *base_name(const char *path) {
     const char *p = path;
     for (const char *s = path; *s; ++s)
         if (*s == '\\' || *s == '/') p = s + 1;
+    /* A package in the other plugin folder is a file of its own. */
+    if (p - path >= 8 && !memcmp(p - 8, "PLUGINS\\", 8u) && !memcmp(p, "BOOTPKG", 7u)) return p - 8;
     return p;
 }
 static VFile *find_file(const char *path) {
@@ -179,7 +181,7 @@ uint32_t fx_z63_directory_next(int32_t dir, void *entry) {
     memset(raw, 0, 0x220u);
     while (g_dir_idx < MAX_VFILES) {
         VFile *f = &g_files[g_dir_idx++];
-        if (!f->used) continue;
+        if (!f->used || strchr(f->name, '\\')) continue;
         size_t n = strlen(f->name);
         for (size_t i = 0u; i < n; ++i) {
             raw[14u + 2u * i] = (uint8_t)f->name[i];
@@ -459,6 +461,15 @@ static void run_tests(void) {
     g_clock_ms += 5000u;
     fx_z63_boot_pkg_sync_poll(&g_port);
     assert(g_writes_this_run == rebuilt);
+
+    /* 11. A package in the folder without plugins must not be found any more. */
+    put_file("PLUGINS\\BOOTPKG.BIN", (const uint8_t *)"older", 5u);
+    put_file("PLUGINS\\BOOTPKG.BAK", (const uint8_t *)"oldest", 6u);
+    fx_z63_boot_pkg_sync_refresh(&g_port);
+    g_clock_ms += 5000u;
+    fx_z63_boot_pkg_sync_poll(&g_port);
+    assert(!find_file("PLUGINS\\BOOTPKG.BIN") && find_file("BOOTPKG.BIN"));
+    assert(find_file("PLUGINS\\BOOTPKG.BAK")->len == 5u);
 }
 
 int main(int argc, char **argv) {

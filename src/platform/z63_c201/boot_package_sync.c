@@ -327,6 +327,21 @@ static FxResult enumerate_mods(uint32_t phase, SyncDirMod *mods, uint32_t cap,
     return FX_OK;
 }
 
+/* The boot path looks in both plugin folders, and the PC tools may have put a
+ * package into the one that holds no plugins. Found first, it would keep
+ * starting its old plugins whatever is written here. It stays as a .BAK that
+ * nothing reads. */
+static void retire_other_package(uint32_t phase) {
+    char bin[64], bak[64];
+    build_dir_path(phase ? 0u : 1u, "BOOTPKG.BIN", bin);
+    const int32_t fd = fx_card_boot_open(0, bin, FX_TEXT_READ);
+    if (fd < 0) return;
+    if (fx_card_boot_close(0, fd) != 0u) return;
+    build_dir_path(phase ? 0u : 1u, "BOOTPKG.BAK", bak);
+    (void)fx_z63_journal_native_remove(bak);
+    (void)fx_z63_pixel_card_rename(bin, bak);
+}
+
 static void run_sync(FxZ63PortState *port) {
     if (sync_aborted_for(port)) return;
     FxZ63BootPkgMeta meta;
@@ -530,6 +545,7 @@ static void run_sync(FxZ63PortState *port) {
         meta.source_count == enabled_mods && meta.entry_count == sel_count &&
         !memcmp(meta.digest, st.digest, 32u)) {
         (void)fx_z63_journal_native_remove(ctx.new_path);
+        retire_other_package(ctx.phase);
         if (menu_blob) fx_card_boot_release(0, menu_blob);
         fx_card_boot_release(0, temp);
         s_clean_valid = 1u;
@@ -577,6 +593,8 @@ static void run_sync(FxZ63PortState *port) {
         ++s_retries;
         return;
     }
+
+    retire_other_package(ctx.phase);
 
     if (menu_blob) {
         fx_z63_boot_pkg_menu_cache_set(menu_blob, menu_blob_bytes);
