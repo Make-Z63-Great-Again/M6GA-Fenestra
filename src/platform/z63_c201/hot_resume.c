@@ -408,18 +408,19 @@ static int undo_late(void) {
 
 int fx_hot_resume_wait(void) {
     for (;;) {
-        uint32_t undo, late = 0u;
+        uint32_t undo;
         while ((undo = atomic_load_explicit(&keep.undo, memory_order_acquire)) != UNDO_CLEAN) {
             if (undo == UNDO_DIRTY) {
                 if (!undo_late()) { note_give_up(FX_HOT_UNDO_DIRTY); return 0; }
-                late = 1u;
                 continue;
             }
             if (fx_card_boot_wait_ms(0, IDLE_POLL_MS) != FX_OK) return 0;
         }
         if (!keep.captured) { note_give_up(FX_HOT_NOT_CAPTURED); return 0; }
-        /* The cancel may be over already, so the power-off counts as seen. */
-        FxHotPoll poll = {.seen_off = late};
+        /* Only a power-off undoes the Port, and the state word changes before
+         * that starts. A quick cancel can be over by now, so do not wait to see
+         * the power-off itself. */
+        FxHotPoll poll = {.seen_off = 1u};
         uint32_t reason = watch(&poll, FX_Z63_RESUME_TRIGGER, 0);
         if (reason == FX_HOT_GO) reason = reinstall(&poll);
         if (reason == FX_HOT_DONE) { keep.info.reason = reason; return 1; }
