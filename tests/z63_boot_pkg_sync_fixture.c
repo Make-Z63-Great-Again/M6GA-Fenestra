@@ -444,7 +444,7 @@ static void run_tests(void) {
 
     /* 9. Removing a plugin (.wlm) from the card drops its entry from rebuilt FXMC01. */
     del_file("h265q.wlm");
-    g_port.fenestra_adapter.gate.enabled_mask = only_pc | cat_bit(Z63_FEATURE_DESQUEEZE);
+    g_port.fenestra_adapter.gate.enabled_mask = only_pc | cat_bit(Z63_FEATURE_FALSE_COLOR);
     fx_z63_boot_pkg_sync_notify(&g_port);
     g_clock_ms += 5000u;
     fx_z63_boot_pkg_sync_poll(&g_port);
@@ -458,7 +458,7 @@ static void run_tests(void) {
     assert(!fx_boot_menu_cache_lookup_mod(mc_raw, mc_bytes, "h265q", NULL, NULL));
 
     /* 10. Same selection, new bytes: a plain notify skips, a refresh rebuilds. */
-    VFile *mod = find_file("desq.wlm");
+    VFile *mod = find_file("falsecol.wlm");
     assert(mod && !fx_z63_boot_pkg_sync_waiting());
     fx_z63_boot_pkg_sync_refresh(&g_port);
     assert(fx_z63_boot_pkg_sync_waiting());

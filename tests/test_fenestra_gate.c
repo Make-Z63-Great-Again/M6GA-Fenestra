@@ -465,12 +465,6 @@ static void test_catalog(void)
             assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) == 0u);
             assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
         }
-        if (catalog[i].id_code == Z63_FEATURE_DESQUEEZE) {
-            assert(catalog[i].category == Z63_CATEGORY_VIDEO);
-            assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) != 0u);
-            assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) == 0u);
-            assert((catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
-        }
         if (catalog[i].id_code == Z63_FEATURE_DEBUG_BRIDGE) {
             assert(catalog[i].category == Z63_CATEGORY_SYSTEM);
             assert((catalog[i].flags & Z63_EXT_FLAG_UI_ROW) == 0u);
@@ -503,7 +497,7 @@ static void test_catalog(void)
         "r3d_ne", "raw_quality", "photo_presets",
         "video_color_lut", "zh_font", "raw_precapture", "wav_shutter",
         "item51.nlog_nr", "item51.log_type",
-        "item51.view_assist", "desqueeze", "debug_bridge", "af_subject_overlay",
+        "item51.view_assist", "debug_bridge", "af_subject_overlay",
         "photo_tools", "item51.custom_lut", "pixel_shift_merge", "black_level",
         "thermal_stop", "photo_enhance", "card_write", "dehaze"
     };
@@ -518,7 +512,7 @@ static void test_catalog(void)
         assert(found);
     }
     static const char *const hidden_ids[] = {
-        "battery_guard", "paired_hdr", "nraw_opengate"
+        "battery_guard", "paired_hdr", "nraw_opengate", "desqueeze"
     };
     for (size_t k = 0u; k < sizeof(hidden_ids) / sizeof(hidden_ids[0]); ++k) {
         int found = 0;
@@ -533,7 +527,7 @@ static void test_catalog(void)
     }
     static const char *const ready_off_ids[] = {
         "cfgmenu", "compose", "false_color", "gyro_gcsv", "h265_quality",
-        "desqueeze", "af_subject_overlay"
+        "af_subject_overlay"
     };
     for (size_t k = 0u; k < sizeof(ready_off_ids) / sizeof(ready_off_ids[0]); ++k) {
         int found = 0;
@@ -559,14 +553,20 @@ static void test_catalog(void)
     }
     assert(photo_tools_default_off);
     const uint64_t all_catalog = (UINT64_C(1) << Z63_FEATURE_CATALOG_COUNT) - 1u;
-    const uint64_t hidden_catalog = UINT64_C(0x4000101); /* bits 0, 8, 26 */
+    const uint64_t hidden_catalog = UINT64_C(0x4100101); /* bits 0, 8, 20, 26 */
     assert(catalog_mask(0) == (all_catalog & ~hidden_catalog));
     assert(catalog_mask(1) == hidden_catalog);
     /* A retired row keeps its place, so GATE.CFG bits after it do not move. */
     assert(catalog[26].id_code == Z63_FEATURE_RETIRED_30 && !catalog[26].provider);
     assert((catalog[26].flags & Z63_EXT_FLAG_HIDDEN) != 0u);
-    assert(catalog[27].id_code == Z63_FEATURE_BLACKLEVEL);
     assert((catalog[26].flags & Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
+    for (size_t i = 0u; i < count; ++i) {
+        if (!z63_feature_is_retired(catalog[i].id_code)) continue;
+        assert(catalog[i].id_code == i + 1u || i >= 15u); /* the first 15 are in code order */
+        assert(!catalog[i].provider && !(catalog[i].flags & Z63_EXT_FLAG_UI_ROW));
+        assert((catalog[i].flags & Z63_EXT_FLAG_HIDDEN) && (catalog[i].flags & Z63_EXT_FLAG_DEFAULT_OFF));
+    }
+    assert(catalog[20].id_code == Z63_FEATURE_RETIRED_23);
     assert(catalog[31].id_code == Z63_FEATURE_SAFE_FORMAT);
     assert(catalog[32].id_code == Z63_FEATURE_DEHAZE);
     assert(catalog_default_mask() == UINT64_C(0x000244c0));

@@ -3,6 +3,16 @@
 _Static_assert(Z63_FEATURE_CATALOG_COUNT <= Z63_GATE_MAX_FEATURES,
                "every catalog entry needs a gate slot");
 
+/* GATE.CFG stores one bit per catalog position, so the row of a removed feature
+ * stays where it is and an old file still reads correctly. Hidden and without
+ * a provider: the bit cannot be switched on and loads nothing. */
+#define RETIRED_ROW(code, id, category) \
+    { \
+        code, id, 0, "retired." id, Z63_EXT_KIND_PROVIDER, \
+        Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN, \
+        Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u, category \
+    }
+
 static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
     {
         Z63_FEATURE_BATTERY_GUARD, "battery_guard", 0,
@@ -146,13 +156,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_MENU_AREA_DISPLAY, 0x193u, 120, 0x33d1u, 1512u, 0u,
         Z63_CATEGORY_VIDEO
     },
-    {
-        Z63_FEATURE_DESQUEEZE, "desqueeze", "camera.video.desqueeze",
-        "video.record.display.desqueeze", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_UI_ROW | Z63_EXT_FLAG_DEFAULT_OFF,
-        Z63_MENU_AREA_VIDEO, 0u, 55, 0x490fu, 0x4a0fu, 0x4b0fu,
-        Z63_CATEGORY_VIDEO
-    },
+    RETIRED_ROW(Z63_FEATURE_RETIRED_23, "desqueeze", Z63_CATEGORY_VIDEO),
     {
         Z63_FEATURE_DEBUG_BRIDGE, "debug_bridge", "z63.debug.bridge",
         "system.debug.bridge", Z63_EXT_KIND_DIAGNOSTIC,
@@ -188,16 +192,7 @@ static const z63_extension_desc_t k_catalog[Z63_FEATURE_CATALOG_COUNT] = {
         Z63_MENU_AREA_VIDEO, 0x10au, 130, 0x7f45u, 0u, 0u,
         Z63_CATEGORY_VIDEO
     },
-    {
-        /* Retired. GATE.CFG stores one bit per catalog position, so the row
-         * stays where it is and an old file still reads correctly. Hidden and
-         * without a provider: the bit cannot be switched on and loads nothing. */
-        Z63_FEATURE_RETIRED_30, "nraw_opengate", 0,
-        "video.record.geometry.retired", Z63_EXT_KIND_PROVIDER,
-        Z63_EXT_FLAG_DEFAULT_OFF | Z63_EXT_FLAG_HIDDEN,
-        Z63_MENU_AREA_NONE, 0u, 0, 0u, 0u, 0u,
-        Z63_CATEGORY_VIDEO
-    },
+    RETIRED_ROW(Z63_FEATURE_RETIRED_30, "nraw_opengate", Z63_CATEGORY_VIDEO),
     {
         Z63_FEATURE_BLACKLEVEL, "black_level", "z63.c201.blacklevel",
         "shooting.custom.black_level", Z63_EXT_KIND_PROVIDER,

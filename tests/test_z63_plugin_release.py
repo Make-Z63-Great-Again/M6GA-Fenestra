@@ -27,7 +27,6 @@ class PluginReleaseTests(unittest.TestCase):
             built = subprocess.run(
                 [compiler, "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror",
                  "-I", temporary, "-I", "include", "-I", str(PORT), "-I", str(PORT / "sdk_services"),
-                 str(PORT / "sdk_services" / "z63_desqueeze.c"),
                  "src/memory.c", "tests/z63_plugin_release_fixture.c", "-o", str(binary)],
                 cwd=ROOT, capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

@@ -8,7 +8,6 @@
 #include "prores.h"
 #include "sdk_services/z63_h265_quality.h"
 #include "item51.h"
-#include "desqueeze_hook.h"
 #include "photo_enhance.h"
 #include "movie_trace_bridge.h"
 #include "gyro_bridge.h"
@@ -220,7 +219,6 @@ typedef struct FxZ63PortState {
     _Atomic uint32_t menu_ext_generation[Z63_GATE_MAX_FEATURES];
     /* Appended after the V4 state tail: plugin-published hook policy. */
     FxZ63H265Hook h265_hook;
-    FxZ63DesqHook desq_hook;
     /* Appended after the V4 state tail: WLM-published N-RAW hook policy. */
     FxZ63NrawHook nraw_hook;
     /* Appended after the N-RAW slot: WLM-published ProRes hook policy. */

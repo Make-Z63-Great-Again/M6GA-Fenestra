@@ -42,7 +42,6 @@ FX_WEAK_DECL(FxResult, z63_svc_r3d_ne_resource, (uint32_t, FxPlatformOwner *, ui
 #include "sdk_services/z63_wav_shutter.h"
 #include "sdk_services/z63_callbacks.h"
 #include "sdk_services/z63_fn3.h"
-#include "sdk_services/z63_desqueeze.h"
 #include "module_services/display_scene.h"
 #include "sdk_services/z63_ai.h"
 #include "sdk_services/z63_af_overlay.h"
@@ -367,7 +366,7 @@ enum { CARD_FILES = 1u, RAW_QUALITY = 3u, VIDEO = 4u, PHOTO_COLOR = 5u,
        Z63_AF_OVERLAY = 38u, Z63_FONT = 39u, VIDEO_COLOR_V2 = 40u,
        VIDEO_PHOTO_LOG = 41u, VIDEO_LOG_DISPLAY = 42u,
        Z63_CARD_CONFIG = 43u, Z63_VIDEO_TONE = 44u, DEBUG_CONTROL = 45u,
-       AUDIO_CAPTURE_FILTER = 46u, VIDEO_DESQUEEZE = 47u };
+       AUDIO_CAPTURE_FILTER = 46u /* 47 is retired. */ };
 
 static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     if (!owner)
@@ -696,16 +695,6 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
         for (uint32_t i = 0u; i < (uint32_t)Z63_GATE_MAX_FEATURES; ++i) {
             if (port->ext_rows[i].in_use &&
                 port->ext_rows[i].desc.id_code == request.id_code) {
-                /* Reuse the gate-owned catalog row for desqueeze so the WLM
-                 * can publish packed rows to desqueeze_hook.c without
-                 * colliding with the row bound by z63_extension_gate. */
-                if (request.id_code == 23u &&
-                    port->ext_rows[i].desc.control_id != 0x4d32u) {
-                    if (owner && FX_WEAK_HOOK_PRESENT(fx_z63_worker_bind_menu))
-                        (void)fx_z63_worker_bind_menu(owner->owner, request.id_code);
-                    a->value[0] = (uint64_t)(i + 1u);
-                    return FX_OK;
-                }
                 return FX_STATE;
             }
         }
@@ -756,14 +745,6 @@ static FxResult z63_menu_call(FxZ63PortState *port, FxPlatformOwner *owner,
         int slot = z63_menu_slot(port, request.handle);
         if (slot < 0 || !FX_WEAK_HOOK_PRESENT(z63_svc_menu_unregister))
             return slot < 0 ? FX_STALE : FX_CAPABILITY;
-        if (port->ext_rows[(uint32_t)slot].desc.id_code == 23u &&
-            port->ext_rows[(uint32_t)slot].desc.control_id != 0x4d32u &&
-            gate_allows("desqueeze")) {
-            if (FX_WEAK_HOOK_PRESENT(z63_svc_menu_dispatch))
-                (void)z63_svc_menu_dispatch(
-                    port, &port->ext_rows[(uint32_t)slot], 0u, 0u);
-            return FX_OK;
-        }
         return z63_gate_result(
             z63_svc_menu_unregister(port, &port->ext_rows[(uint32_t)slot]));
     }
@@ -1243,13 +1224,6 @@ static int video_binding_allowed(const FxNamedBinding *binding) {
     return gate_allows("prores_ctrl") || gate_allows("video_color_lut");
 }
 
-static const char *video_color_feature(const FxNamedBinding *binding) {
-    if (binding && binding->name &&
-        text_equal(binding->name, "camera.video.desqueeze"))
-        return "desqueeze";
-    return "video_color_lut";
-}
-
 static int video_tone_allowed(void) {
     return gate_allows("video_color_lut") || gate_allows("prores_ctrl") ||
         gate_allows("nraw_tier");
@@ -1404,9 +1378,9 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (op == FX_RESOURCE_ATTACH)
             return fx_z63_port_admits_modules() ? FX_OK : FX_INTERRUPTED;
         if (op != FX_RESOURCE_CALL) return FX_CAPABILITY;
-        /* z63.menu v2 is shared by any enabled feature plugin; v1 stays gated on cfgmenu (or desqueeze for its DISPATCH hook). */
+        /* z63.menu v2 is shared by any enabled feature plugin; v1 stays gated on cfgmenu. */
         if (q && q->arg[2] < FX_Z63_MENU2_VERSION * 256u &&
-            !gate_allows("cfgmenu") && !gate_allows("desqueeze"))
+            !gate_allows("cfgmenu"))
             return FX_CAPABILITY;
         FxZ63PortState *port = fx_z63_port_state();
         if (!z63_service_live(port, owner)) return FX_INTERRUPTED;
@@ -1574,15 +1548,6 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
         if (!FX_WEAK_HOOK_PRESENT(z63_svc_callbacks_call)) return FX_CAPABILITY;
         return z63_svc_callbacks_call(owner, q, a);
     }
-    if (binding->address == VIDEO_DESQUEEZE) {
-        if (!FX_WEAK_HOOK_PRESENT(z63_svc_desqueeze_resource)) return FX_CAPABILITY;
-        if (op == FX_RESOURCE_ATTACH && !fx_z63_port_admits_modules()) return FX_INTERRUPTED;
-        if (op == FX_RESOURCE_CALL) {
-            if (!gate_allows("desqueeze")) return FX_CAPABILITY;
-            if (!z63_service_live(fx_z63_port_state(), owner)) return FX_INTERRUPTED;
-        }
-        return z63_svc_desqueeze_resource(op, owner, token, cookie, q, a);
-    }
     if (binding->address == Z63_FN3) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
             if (FX_WEAK_HOOK_PRESENT(z63_svc_fn3_detach)) z63_svc_fn3_detach(owner);
@@ -1728,7 +1693,7 @@ static FxResult resource(void *context, uint32_t op, const FxNamedBinding *bindi
             : FX_CAPABILITY;
     }
     if (binding->address == VIDEO_COLOR)
-        return readonly_extension(video_color_feature(binding), op);
+        return readonly_extension("video_color_lut", op);
     if (binding->address == MOTION_GYRO) {
         if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
             return FX_WEAK_HOOK_PRESENT(fx_z63_gyro_resource)
@@ -1821,9 +1786,6 @@ static const FxNamedBinding bindings[] = {
      .address = Z63_CARD_CONFIG},
     {.name = "camera.video.monitor_lut", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO_COLOR},
-    {.name = FX_Z63_DESQUEEZE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-     .version = FX_Z63_DESQUEEZE_VERSION, .capabilities = FX_SDK_BINDING,
-     .address = VIDEO_DESQUEEZE},
     {.name = "camera.video.noise", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = 1u, .capabilities = FX_SDK_BINDING, .address = VIDEO_COLOR},
     {.name = FX_Z63_BLACKLEVEL_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,

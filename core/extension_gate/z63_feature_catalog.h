@@ -33,7 +33,7 @@ enum z63_feature_code {
     Z63_FEATURE_VIEW_ASSIST = 20,
     Z63_FEATURE_PHOTO_TOOLS = 21,
     Z63_FEATURE_AF_SUBJECT_OVERLAY = 22,
-    Z63_FEATURE_DESQUEEZE = 23,
+    Z63_FEATURE_RETIRED_23 = 23, /* was anamorphic desqueeze; do not reuse */
     Z63_FEATURE_DEBUG_BRIDGE = 24,
     Z63_FEATURE_PIXEL_SHIFT = 25,
     Z63_FEATURE_PHOTO_ENHANCE = 26,
@@ -47,6 +47,18 @@ enum z63_feature_code {
     Z63_FEATURE_NOISEFLT = 34,
     Z63_FEATURE_BURST_C40 = 35
 };
+
+/* A removed feature: an old plugin file for it is neither packed nor loaded. */
+static inline int z63_feature_is_retired(uint32_t code)
+{
+    switch (code) {
+    case Z63_FEATURE_RETIRED_23:
+    case Z63_FEATURE_RETIRED_30:
+        return 1;
+    default:
+        return 0;
+    }
+}
 
 const z63_extension_desc_t *z63_feature_catalog(size_t *count);
 /* Resolve a plugin manifest feature_id (e.g. "org.m6ga.video_color_lut") to

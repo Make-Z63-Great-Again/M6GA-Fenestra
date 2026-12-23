@@ -32,7 +32,6 @@ FEATURES = (
     ('shutter sound', r'wav_'),
     ('RAW precapture', r'raw_precapture|_pc_'),
     ('AI models', r'z63_c6|z63_ai'),
-    ('desqueeze', r'desqueeze|z63_c24'),
     ('dehaze', r'dehaze'),
     ('Fn3 key', r'fn3'),
     ('ProRes', r'prores'),

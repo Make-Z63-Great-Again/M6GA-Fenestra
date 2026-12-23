@@ -33,30 +33,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-int16_t fx_z63_desq_stock_inset(uint32_t output) { return output == 0u ? 2 : 0; }
-void *fx_z63_desq_stock_pb_fit(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
-                               uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
-    (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h; return 0;
-}
-void *fx_z63_desq_stock_window(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
-                               uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
-    (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h; return 0;
-}
-void *fx_z63_desq_stock_af(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
-                           uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
-    (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h; return 0;
-}
-void *fx_z63_desq_stock_touch(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
-                              uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
-    (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h; return 0;
-}
-void *fx_z63_desq_stock_lit(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
-                            uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
-    (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h; return 0;
-}
-void *fx_z63_desq_stock_memcmp(void *a, const void *b, uint64_t c) {
-    (void)a;(void)b;(void)c; return 0;
-}
 #include <string.h>
 #include "video_native_menu.h"
 #include "fenestra_z63_sdk.h"
@@ -2312,25 +2288,17 @@ int main(void) {
         assert(fx_z63_item51_log_type(&state1, &item_value) == 0);
 
         const FxNamedBinding *color = find_binding(platform, "camera.video.color");
-        const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
         const FxNamedBinding *prores = find_binding(platform, "camera.video.codec_prores");
         const FxNamedBinding *session = find_binding(platform, "camera.video.record_session");
         FxPlatformOwner owner = {0};
         uint64_t cookie = 0u;
-        assert(color && desq && prores && session);
+        assert(color && prores && session);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      r3d, &owner, 1u, &cookie, 0, 0) == FX_CAPABILITY);
         /* The color plugin may attach while gated off to publish stock UI;
          * mutating calls stay gated until video_color_lut is enabled. */
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      color, &owner, 1u, &cookie, 0, 0) == FX_OK);
-        /* camera.video.desqueeze may attach while gated off; only its calls
-         * check the switch. Released again so that the next owner can attach. */
-        uint64_t desq_cookie = 0u;
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     desq, &owner, 1u, &desq_cookie, 0, 0) == FX_OK);
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
-                                     desq, &owner, 1u, &desq_cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
                                      prores, &owner, 1u, &cookie, 0, 0) == FX_OK);
         assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
@@ -2371,7 +2339,6 @@ int main(void) {
     /* Disabling all video features removes those rows and restores stock video page. */
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_TIER, 0) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_DESQUEEZE, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 0) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NLOG_NR, 0) == Z63_GATE_OK);
@@ -2392,21 +2359,8 @@ int main(void) {
      * must expose only stock pages rather than a stale plugin view. */
     assert(fx_z63_menu_page(2u, 0x700bu) == 0);
 
-    {
-        const FxPlatform *platform = fx_z63_sdk_platform();
-        const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
-        FxPlatformOwner owner = {0};
-        assert(desq != 0);
-        /* Attaching never depends on the switch; the calls do. */
-        uint64_t desq_cookie = 0u;
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     desq, &owner, 1u, &desq_cookie, 0, 0) == FX_OK);
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
-                                     desq, &owner, 1u, &desq_cookie, 0, 0) == FX_OK);
-    }
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_H265_QUALITY, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NRAW_TIER, 1) == Z63_GATE_OK);
-    assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_DESQUEEZE, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_PRO_RES_CTRL, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_LOG_TYPE, 1) == Z63_GATE_OK);
     assert(fx_z63_fenestra_gate_set_feature(&state1, Z63_FEATURE_NLOG_NR, 1) == Z63_GATE_OK);
@@ -2433,17 +2387,6 @@ int main(void) {
         assert(z63_menu2_unregister(&state1, h265_h) == FX_OK);
     }
     open_page_keeps_its_widgets(&state1);
-    {
-        const FxPlatform *platform = fx_z63_sdk_platform();
-        const FxNamedBinding *desq = find_binding(platform, "camera.video.desqueeze");
-        FxPlatformOwner owner = {0};
-        uint64_t cookie = 0u;
-        assert(desq != 0);
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_ATTACH,
-                                     desq, &owner, 2u, &cookie, 0, 0) == FX_OK);
-        assert(platform->io.resource(platform->io.context, FX_RESOURCE_DETACH,
-                                     desq, &owner, 2u, &cookie, 0, 0) == FX_OK);
-    }
 
     /* Black-level stills switch lives in native Custom Settings > Shooting/display. */
     assert(!fx_z63_fenestra_feature_allowed(&state1, "black_level"));
@@ -2954,7 +2897,7 @@ int main(void) {
     assert(g_gate_open_flags == 0x301u);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "h265_quality") == 1);
     assert(fx_z63_fenestra_feature_allowed(&legacy, "nraw_tier") == 1);
-    assert(fx_z63_fenestra_feature_allowed(&legacy, "desqueeze") == 1);
+    assert(fx_z63_fenestra_feature_allowed(&legacy, "desqueeze") == 0); /* retired */
     assert(fx_z63_fenestra_feature_allowed(&legacy, "debug_bridge") == 0);
     assert(!fx_z63_fenestra_gate_feature_enabled(&legacy, Z63_FEATURE_RETIRED_30));
     assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
@@ -3371,10 +3314,10 @@ int main(void) {
         assert(g_gate_opens == (runs[c].pkg_master ? 0u : 1u)); /* nor before the menu */
         uint64_t want = file_mask;
         if (runs[c].toggle) {
-            assert(fx_z63_fenestra_gate_set_feature(&fast, Z63_FEATURE_DESQUEEZE, 1) == Z63_GATE_OK);
+            assert(fx_z63_fenestra_gate_set_feature(&fast, Z63_FEATURE_FALSE_COLOR, 1) == Z63_GATE_OK);
             assert(gate_record_mask() == file_mask); /* the unread file is not overwritten */
             for (uint32_t i = 0u; i < fast.fenestra_adapter.gate.count; ++i)
-                if (fast.fenestra_adapter.gate.entries[i].desc.id_code == Z63_FEATURE_DESQUEEZE)
+                if (fast.fenestra_adapter.gate.entries[i].desc.id_code == Z63_FEATURE_FALSE_COLOR)
                     want |= UINT64_C(1) << i;
         }
         if (!runs[c].present) want = pkg_mask;

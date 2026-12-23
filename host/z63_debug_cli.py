@@ -85,7 +85,6 @@ UI_PAGE_ALIASES = {
     "fenestra": 0x7000,
     "h265": 0x7004,
     "nraw": 0x7005,
-    "desqueeze": 0x7006,
 }
 
 
@@ -1137,7 +1136,7 @@ def main(argv=None):
     parser.add_argument("--y", type=int, help="ui-tap: normalized Y (0..10000)")
     parser.add_argument("--tap-action", choices=sorted(UI_ACTIONS), default="tap",
                         help="ui-tap: tap/press/release")
-    parser.add_argument("--page", help="ui-goto: setup/fenestra/h265/nraw/desqueeze or page id")
+    parser.add_argument("--page", help="ui-goto: setup/fenestra/h265/nraw or page id")
     parser.add_argument("--serial")
     parser.add_argument("--device-index", type=int)
     parser.add_argument("--detach-kernel-driver", action="store_true")

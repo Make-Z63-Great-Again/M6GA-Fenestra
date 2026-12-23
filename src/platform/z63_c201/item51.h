@@ -47,7 +47,6 @@ enum {
 };
 typedef struct {
     _Atomic uint32_t master;
-    _Atomic uint32_t desqueeze;
     _Atomic uint32_t nraw_tier;
     _Atomic uint32_t thermal_policy;
     _Atomic uint32_t allowed;
@@ -66,8 +65,6 @@ typedef struct {
     char lut3d_name[FX_Z63_LUT3D_SLOTS][FX_Z63_LUT3D_NAME_MAX];
     uint8_t lut3d_file_src[FX_Z63_LUT3D_MAX_FILES];
     char lut3d_file_name[FX_Z63_LUT3D_MAX_FILES][FX_Z63_LUT3D_FILE_NAME_MAX];
-    _Atomic uint32_t last_mask_ratio;
-    _Atomic uint64_t window_rows;
     _Atomic uint32_t blacklevel_stills;
     _Atomic uint32_t af_overlay;
 } FxZ63Item51;
@@ -75,7 +72,6 @@ typedef struct {
 static inline void fx_z63_item51_init(FxZ63Item51 *state) {
     if (!state) return;
     atomic_init(&state->master, FX_Z63_MASTER_OFF);
-    atomic_init(&state->desqueeze, 0u);
     atomic_init(&state->nraw_tier, 3u);
     atomic_init(&state->thermal_policy, FX_Z63_THERMAL_POLICY_STOCK);
     atomic_init(&state->allowed, 0u);
@@ -109,8 +105,6 @@ static inline void fx_z63_item51_init(FxZ63Item51 *state) {
         state->lut3d_file_src[i] = 0u;
         state->lut3d_file_name[i][0] = '\0';
     }
-    atomic_init(&state->last_mask_ratio, 0u);
-    atomic_init(&state->window_rows, 0u);
     atomic_init(&state->blacklevel_stills, 0u);
     atomic_init(&state->af_overlay, 0u);
 }

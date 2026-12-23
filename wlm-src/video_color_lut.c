@@ -1,7 +1,8 @@
-/* Interactive five-service color/LUT surface with real Log3G10 write and refresh. */
+/* Interactive color/LUT surface with real Log3G10 write and refresh. */
 #include "fenestra_sdk.h"
 #include "b_interactive.h"
 
+#define SERVICES 4u
 #define COLOR_OPTIONS 2u
 #define COLOR_CONFIG "A:/DCIM/100NCZ63/b_col.cfg"
 #define COLOR_MAGIC 0x434f4c31u
@@ -12,17 +13,16 @@ typedef struct {
 } VideoColorSet;
 _Static_assert(sizeof(VideoColorSet) == 24u, "camera.video.color SET ABI");
 
-static const char *const service_names[5] = {
+static const char *const service_names[SERVICES] = {
     "camera.video.color",
     "camera.video.monitor_lut",
-    "camera.video.desqueeze",
     "camera.video.noise",
     "camera.sensor.black_level"
 };
-static const uint8_t min_status_bytes[5] = {40u, 24u, 24u, 24u, 20u};
-/* camera.video.color moved to the v2 transaction shell; the other four
+static const uint8_t min_status_bytes[SERVICES] = {40u, 24u, 24u, 20u};
+/* camera.video.color moved to the v2 transaction shell; the other
  * placeholder color services stay v1. */
-static const uint32_t service_versions[5] = {2u, 1u, 1u, 1u, 1u};
+static const uint32_t service_versions[SERVICES] = {2u, 1u, 1u, 1u};
 
 enum {
     PH_START, PH_OPEN_WAIT, PH_STATUS_WAIT, PH_CFG_LOAD_WAIT, PH_SET_WAIT,
@@ -33,10 +33,10 @@ enum { STATUS_BOOT, STATUS_CONFIG_VERIFY, STATUS_USER_VERIFY, STATUS_REFRESH };
 static FxSdkClient client;
 static BInteractiveUi ui;
 static BCardConfig config;
-static uint64_t bindings[5];
+static uint64_t bindings[SERVICES];
 static uint32_t phase, status_job, status_svc, opening_svc, retries;
 static int ui_ready;
-static volatile uint32_t available_mask, observed[5][10];
+static volatile uint32_t available_mask, observed[SERVICES][10];
 static volatile uint32_t color_revision, color_writable, color_active, target_log;
 static volatile uint32_t reload, changed, last_result;
 
@@ -117,7 +117,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
         if (phase == PH_OPEN_WAIT) {
             if (reply.result != FX_OK || !reply.value[0]) {
                 ++opening_svc;
-                if (opening_svc >= 5u) {
+                if (opening_svc >= SERVICES) {
                     b_ui_copy(ui.status_text, "色彩服务不可用");
                     return begin_ui(api, 0);
                 }
@@ -128,7 +128,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
             }
             bindings[opening_svc] = reply.value[0];
             ++opening_svc;
-            if (opening_svc < 5u) {
+            if (opening_svc < SERVICES) {
                 phase = PH_OPEN_WAIT;
                 if (fx_sdk_open(&client, api, service_names[opening_svc],
                                 service_versions[opening_svc]) != FX_OK) return 5;
@@ -149,7 +149,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
                 }
             }
             ++status_svc;
-            if (status_svc < 5u) {
+            if (status_svc < SERVICES) {
                 phase = PH_STATUS_WAIT;
                 if (b_status(&client, api, bindings[status_svc]) != FX_OK) return 6;
                 return 0;

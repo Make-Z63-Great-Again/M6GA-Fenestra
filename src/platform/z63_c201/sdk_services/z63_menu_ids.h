@@ -15,7 +15,7 @@ enum {
     ABOUT_PAGE = FX_NATIVE_ABOUT_PAGE,
     H265_OPTION_PAGE = 0x7004u,
     NRAW_OPTION_PAGE = 0x7005u,
-    DESQ_OPTION_PAGE = 0x7006u,
+    /* 0x7006 is free: a retired feature used it. */
     PHOTO_CATEGORY_PAGE = 0x7014u,
     VIDEO_CATEGORY_PAGE = 0x7015u,
     FOCUS_CATEGORY_PAGE = 0x7016u,
@@ -47,17 +47,14 @@ enum {
     BACK_TEXT,
     H265_ROW_TEXT,
     NRAW_ROW_TEXT,
-    DESQ_ROW_TEXT,
-    PRORES_ROW_TEXT,
+    PRORES_ROW_TEXT = NRAW_ROW_TEXT + 2u, /* the numbers in between are free */
     H265_TITLE_TEXT,
     NRAW_TITLE_TEXT,
-    DESQ_TITLE_TEXT,
-    PRORES_TITLE_TEXT,
+    PRORES_TITLE_TEXT = NRAW_TITLE_TEXT + 2u,
     H265_OPT_TEXT,
     PRORES_OPT_TEXT = H265_OPT_TEXT + 5u,
     NRAW_OPT_TEXT = PRORES_OPT_TEXT + 4u,
-    DESQ_OPT_TEXT = NRAW_OPT_TEXT + 4u,
-    /* 3319..3326 are free: a retired feature used them. */
+    /* 3311..3326 are free: a retired feature used them. */
     WAV_TITLE_TEXT = 3327u,
     WAV_ROW_TEXT,
     WAV_OPT_TEXT,
@@ -116,7 +113,7 @@ _Static_assert(LUT_ROW_TEXT == 3482u && LUT_TEXT_END <= TEXT_BANK_END,
                "LUT texts must use the reserved tail of the menu bank");
 _Static_assert(THERMAL_SWITCH_TEXT == 3480u && THERMAL_SWITCH_TEXT < LUT_ROW_TEXT,
                "thermal text must follow the reserved C4 WAV text block");
-_Static_assert(DESQ_OPT_TEXT + 16u == WAV_TITLE_TEXT, "menu text IDs must not move");
+_Static_assert(NRAW_OPT_TEXT + 20u == WAV_TITLE_TEXT, "menu text IDs must not move");
 _Static_assert(RAW_UNCROP_ROW_TEXT + 1u <= EXT_TEXT_BASE,
                "photo text IDs fit before extension text IDs");
 _Static_assert(EXT_TEXT_END == FX_Z63_AF_OVERLAY_TEXT_BASE,

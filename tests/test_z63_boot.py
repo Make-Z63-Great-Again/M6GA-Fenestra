@@ -125,11 +125,6 @@ class Z63BootTests(unittest.TestCase):
                 "FX_Z63_PTP_OPERATIONS_RESUME": PTP_HOOKS[2][1] + 4,
                 "fx_z63_h265_stock_copy": 0x4163b5c0,
                 "fx_z63_h265_stock_rate": 0x402ffa48,
-                "fx_z63_desq_stock_window": 0x411894d8,
-                "fx_z63_desq_stock_af": 0x40394e88,
-                "fx_z63_desq_stock_touch": 0x4045c1fc,
-                "fx_z63_desq_stock_lit": 0x403ff1b0,
-                "fx_z63_desq_stock_memcmp": 0x4163b3c0,
                 "fx_z63_af_overlay_stock_context": 0x40509bdc,
                 "fx_z63_af_overlay_stock_setting_get": 0x403ffcd0,
                 **{f"z63_nvm_{name}_tail": nvm_spec[f"{name}_site"] + 4

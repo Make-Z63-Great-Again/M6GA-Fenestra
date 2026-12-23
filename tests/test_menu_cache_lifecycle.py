@@ -15,7 +15,6 @@ EXPECTED_CARD_PLUGINS = {
     "aimodels": ("ai_model_switch", "cat_focus"),
     "blklvl":   ("blacklevel", "native_monitor_row"),
     "cfgmenu":  ("cfgmenu", "native_setup"),
-    "desq":     ("desqueeze", "cat_video"),
     "gyroside": ("gyro_sidecar", "cat_system"),
     "h265q":    ("h265_quality", "native_video_h265"),
     "nlog_nr":  ("nlog_nr", "cat_video"),
@@ -158,13 +157,14 @@ int main(void) {
     assert(z63_feature_code_for_manifest_id("org.m6ga.gyro_sidecar") == Z63_FEATURE_GYRO_GCSV);
     assert(z63_feature_code_for_manifest_id("org.m6ga.nlog_nr") == Z63_FEATURE_NLOG_NR);
     assert(z63_feature_code_for_manifest_id("org.m6ga.opengate") == Z63_FEATURE_RETIRED_30);
+    assert(z63_feature_code_for_manifest_id("org.m6ga.desqueeze") == Z63_FEATURE_RETIRED_23);
     assert(z63_feature_code_for_manifest_id("org.m6ga.pixel_shift") == Z63_FEATURE_PIXEL_SHIFT);
     assert(z63_feature_code_for_manifest_id("org.m6ga.nonexistent") == 0u);
 
     FxBootMenuCacheEntry ents[3];
     make_entry(&ents[0], "h265q",    "org.m6ga.h265_quality",    "h265.tier",    FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265, 10, "H265");
     make_entry(&ents[1], "videocol", "org.m6ga.video_color_lut", "videocol.log", FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE, 40, "LUT");
-    make_entry(&ents[2], "desq",     "org.m6ga.desqueeze",       "desq.mode",    FX_Z63_MENU_PLACE_CAT_VIDEO,         30, "Desq");
+    make_entry(&ents[2], "falsecol", "false_color",              "falsecol.on",  FX_Z63_MENU_PLACE_CAT_VIDEO,         30, "False");
 
     uint8_t blob[FX_BPKG_MENU_HEADER_BYTES + 3u * FX_BPKG_MENU_ENTRY_BYTES];
     uint32_t bytes = 0u;
@@ -181,7 +181,7 @@ int main(void) {
     assert(z63_menu2_load_cache(&g_port, blob, bytes - 1u, NULL, 0u) == FX_INTEGRITY);
 
     /* Valid load with all 3 unloaded (feature OFF): all 3 appear as TOGGLE rows. */
-    char present[3][FX_BPKG_MENU_MOD_BYTES] = {"h265q", "videocol", "desq"};
+    char present[3][FX_BPKG_MENU_MOD_BYTES] = {"h265q", "videocol", "falsecol"};
     assert(z63_menu2_load_cache(&g_port, blob, bytes, present, 3u) == FX_OK);
     FxZ63Menu2Slot *h265_slot = z63_menu2_place_slot(&g_port, FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265);
     assert(h265_slot && z63_menu2_is_cached(h265_slot));
@@ -269,7 +269,7 @@ int main(void) {
     assert(z63_menu2_place_rows(&g_port, FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265, rows, 8u) == 1u);
     assert(!z63_menu2_is_cached(rows[0]) && rows[0]->control == FX_Z63_MENU2_CONTROL_SUBPAGE);
 
-    /* Uninstalled plugin (desq removed from card): prune removes its cached row. */
+    /* Uninstalled plugin (falsecol removed from card): prune removes its cached row. */
     char still_present[2][FX_BPKG_MENU_MOD_BYTES] = {"h265q", "videocol"};
     z63_menu2_prune_missing(&g_port, still_present, 2u);
     assert(z63_menu2_place_rows(&g_port, FX_Z63_MENU_PLACE_CAT_VIDEO, rows, 8u) == 0u);
@@ -298,7 +298,7 @@ class MenuCacheLifecycleTests(unittest.TestCase):
         must stay in the boot package or that page cannot be opened again."""
         if not PLUGINS_ROOT or not PLUGINS_ROOT.is_dir():
             self.skipTest("M6GA_PLUGINS_DIR not set")
-        for name in ("ai_model_switch", "desqueeze", "h265_quality", "nraw_tier",
+        for name in ("ai_model_switch", "h265_quality", "nraw_tier",
                      "prores_ctrl", "r3d_ne", "video_color_lut"):
             doc = json.loads((PLUGINS_ROOT / name / "plugin.json").read_text(encoding="utf-8-sig"))
             self.assertIs(doc.get("always_keep"), True, name)

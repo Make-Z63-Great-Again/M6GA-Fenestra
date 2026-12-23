@@ -336,38 +336,6 @@ PC_ENTRY_GATES = {
     'pc.tier': ('pc_tier', 'fx_z63_pc_tier_gate'),
 }
 
-DESQ_TARGETS = {
-    'desq.window.view': 'fx_z63_desq_window',
-    'desq.window.frame': 'fx_z63_desq_window',
-    'desq.mask.a': 'fx_z63_desq_mask_gate',
-    'desq.mask.b': 'fx_z63_desq_mask_gate',
-    'desq.af.0': 'fx_z63_desq_af',
-    'desq.af.1': 'fx_z63_desq_af',
-    'desq.af.2': 'fx_z63_desq_af',
-    'desq.af.3': 'fx_z63_desq_af',
-    'desq.touch.0': 'fx_z63_desq_touch',
-    'desq.touch.1': 'fx_z63_desq_touch',
-    'desq.touch.2': 'fx_z63_desq_touch',
-    'desq.touch.3': 'fx_z63_desq_touch',
-    'desq.touch.4': 'fx_z63_desq_touch',
-    'desq.lit': 'fx_z63_desq_lit',
-    'desq.pb.0': 'fx_z63_desq_pb_fit',
-    'desq.pb.1': 'fx_z63_desq_pb_fit',
-    'desq.pb.2': 'fx_z63_desq_pb_fit',
-    'desq.pb.3': 'fx_z63_desq_pb_fit',
-    'desq.pb.4': 'fx_z63_desq_pb_fit',
-    'desq.pb.5': 'fx_z63_desq_pb_fit',
-    'desq.pb.6': 'fx_z63_desq_pb_fit',
-    'desq.pb.7': 'fx_z63_desq_pb_fit',
-}
-DESQ_FLAGS = (
-    '--defsym=fx_z63_desq_stock_window=0x411894d8',
-    '--defsym=fx_z63_desq_stock_af=0x40394e88',
-    '--defsym=fx_z63_desq_stock_touch=0x4045c1fc',
-    '--defsym=fx_z63_desq_stock_lit=0x403ff1b0',
-    '--defsym=fx_z63_desq_stock_pb_fit=0x4074aa30',
-    '--defsym=fx_z63_desq_stock_memcmp=0x4163b3c0',
-)
 ITEM51_RUNTIME_TARGETS = {
     'nlog.nr.r115': ('fx_z63_nlog_nr_r115', 1),
     'nlog.nr.frame': ('fx_z63_nlog_nr_frame', 1),
@@ -441,7 +409,7 @@ ROUTE_B_FLAGS = (
 
 # R3D NE is applied/restored at runtime (extension gate), never as a route-table
 # entry.  These 26 sites and the 0x400-byte W2 cave must stay disjoint from
-# every link-time route (record, N-RAW, H.265, ProRes, Desqueeze, PTP).
+# every link-time route (record, N-RAW, H.265, ProRes, PTP).
 R3D_NE_SITES = (
     0x40519a20, 0x40519a28, 0x40519a30, 0x40519a38, 0x40519a44,
     0x403b3d0c, 0x406ddc14, 0x406ddc38, 0x40e99364, 0x40761cd0,
@@ -824,21 +792,6 @@ def validate_route_and_defsym_uniqueness(routes, flags):
         seen_symbols[name] = flag
 
 
-def desqueeze_routes():
-    words = {name: (site, before, link) for name, site, before, _target, link in ITEM51_SITES}
-    routes = []
-    seen = set()
-    for name, target in DESQ_TARGETS.items():
-        site, before, link = words[name]
-        if not link:
-            raise ValueError(f'{name} is not a BL site')
-        if site in seen:
-            raise ValueError(f'{name} duplicates Desqueeze route {site:#x}')
-        seen.add(site)
-        routes.append((site, before, 1, target, False))
-    return routes
-
-
 def raw_precapture_routes(original):
     routes = []
     for name, site, before, _stock_target, link in PC_SITES:
@@ -1037,8 +990,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
     routes.extend(log_pipeline_routes(original))
     flags.extend(LOG_PIPELINE_FLAGS)
     add_hook_sections('photo_log')
-    routes.extend(desqueeze_routes())
-    flags.extend(DESQ_FLAGS)
     routes.extend(pc_route_words)
     flags.extend(PC_FLAGS)
     if 'wav_shutter' not in owner_names:
@@ -1208,8 +1159,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/sdk_services/z63_photo_enhance.c',
         'src/platform/z63_c201/sdk_services/z63_callbacks.c',
         'src/platform/z63_c201/sdk_services/z63_fn3.c',
-        'src/platform/z63_c201/sdk_services/z63_desqueeze.c',
-
         'src/platform/z63_c201/sdk_services/z63_ai.c',
         'src/platform/z63_c201/sdk_services/z63_font.c',
         'src/platform/z63_c201/photo_tools.c',
@@ -1218,7 +1167,6 @@ def build(firmware, core_dir, destination, *, prores_writer=None, h265_quality=N
         'src/platform/z63_c201/photo_log.c', 'src/platform/z63_c201/photo_log_routes.S',
         *(('src/platform/z63_c201/photo_routeb_routes.S',)
           if routeb_enabled() else ()),
-        'src/platform/z63_c201/desqueeze_hook.c', 'src/platform/z63_c201/desqueeze_routes.S',
         'src/platform/z63_c201/blacklevel_bridge.c',
         'src/platform/z63_c201/preimage.c',
         'src/platform/z63_c201/dehaze_preimage.c',

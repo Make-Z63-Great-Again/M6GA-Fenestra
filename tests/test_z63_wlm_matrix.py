@@ -48,7 +48,6 @@ EXPECTED_BINDINGS = {
     "video_color_lut": [
         ("camera.video.color", 2),
         ("camera.video.monitor_lut", 1),
-        ("camera.video.desqueeze", 2),
         ("camera.video.noise", 1),
         ("camera.sensor.black_level", 1),
         ("card.files", 1),
@@ -288,7 +287,6 @@ static int ready_binding(const char *name) {{
         "camera.video.codec_nraw", "camera.sensor.window",
         "camera.video.controls", "camera.video.codec_prores",
         "camera.video.record_session",
-        "camera.video.desqueeze",
         /* z63.debug.bridge is default-off in the catalog. */
     }};
     for (size_t i = 0u; i < sizeof(ready) / sizeof(ready[0]); ++i) {{

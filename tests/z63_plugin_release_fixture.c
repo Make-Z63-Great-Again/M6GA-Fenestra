@@ -1,5 +1,5 @@
-/* What the Port puts back when a plugin goes away: Fn3 table words and the
- * desqueeze rows. */
+/* What the Port puts back when a plugin goes away: the Fn3
+ * table words. */
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -7,8 +7,6 @@
 #include <sys/mman.h>
 #endif
 #include "../src/platform/z63_c201/sdk_services/z63_fn3.c"
-#include "../src/platform/z63_c201/sdk_services/z63_desqueeze.h"
-#include "../src/platform/z63_c201/desqueeze_hook.h"
 
 #undef NDEBUG
 #include <assert.h>
@@ -46,10 +44,6 @@ uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t byte
 }
 uint32_t fx_card_boot_close(void *context, int32_t fd) { (void)context; (void)fd; return 0u; }
 uint64_t fx_card_boot_clock_ms(void *context) { (void)context; return 0u; }
-
-static uint32_t shown_rows;
-int fx_z63_desq_rows_valid(uint32_t rows) { return rows != 7u; }
-void fx_z63_desq_set_rows(uint32_t rows) { shown_rows = rows; }
 
 static FxResult store(const FxPlatformOwner *owner, uint64_t va, uint32_t value) {
     FxZ63Fn3Word word = {0};
@@ -141,39 +135,8 @@ static void test_fn3(void) {
     aborted = 0;
 }
 
-static void test_desqueeze(void) {
-    FxPlatformOwner owner = {0};
-    FxServiceRequest set = {0}, clear = {0};
-    FxServiceReply reply = {0};
-    uint64_t mine = 0u, second = 0u;
-    uint32_t rows = 0x1234u;
-    owner.owner = 3u;
-    set.arg[2] = FX_Z63_DESQUEEZE_SET;
-    set.bytes = 4u;
-    memcpy(set.data, &rows, 4u);
-    clear.arg[2] = FX_Z63_DESQUEEZE_CLEAR;
-    assert(z63_svc_desqueeze_resource(FX_RESOURCE_CALL, &owner, 11u, &mine, &set, &reply) == FX_STALE);
-    assert(z63_svc_desqueeze_resource(FX_RESOURCE_ATTACH, &owner, 11u, &mine, 0, 0) == FX_OK);
-    assert(z63_svc_desqueeze_resource(FX_RESOURCE_ATTACH, &owner, 12u, &second, 0, 0) == FX_BUSY);
-    assert(z63_svc_desqueeze_resource(FX_RESOURCE_CALL, &owner, 11u, &mine, &set, &reply) == FX_OK);
-    assert(shown_rows == rows);
-    rows = 7u;
-    memcpy(set.data, &rows, 4u);
-    assert(z63_svc_desqueeze_resource(FX_RESOURCE_CALL, &owner, 11u, &mine, &set, &reply) == FX_ARGUMENT);
-    assert(shown_rows == 0x1234u);
-    assert(z63_svc_desqueeze_resource(FX_RESOURCE_CALL, &owner, 11u, &mine, &clear, &reply) == FX_OK);
-    assert(shown_rows == 0u);
-    shown_rows = 5u;
-    assert(z63_svc_desqueeze_resource(FX_RESOURCE_DETACH, &owner, 12u, &second, 0, 0) == FX_OK);
-    assert(shown_rows == 5u);
-    assert(z63_svc_desqueeze_resource(FX_RESOURCE_PANIC, &owner, 11u, &mine, 0, 0) == FX_OK);
-    assert(shown_rows == 0u && !mine);
-    assert(z63_svc_desqueeze_resource(FX_RESOURCE_ATTACH, &owner, 12u, &second, 0, 0) == FX_OK);
-}
-
 int main(void) {
     test_fn3();
-    test_desqueeze();
     puts("PASS plugin release");
     return 0;
 }
