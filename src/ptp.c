@@ -184,6 +184,8 @@ uint32_t fx_ptp_submit(FxPtp *p,const uint8_t *in,uint32_t bytes) {
        fx_ptp_get32(in+24)!=0u || !fx_ptp_get32(in+16)) return FX_PTP_ARGUMENT;
     if(fx_ptp_crc(in,bytes)!=fx_ptp_get32(in+28)) return FX_PTP_INTEGRITY;
     if(!lock(p)) return FX_PTP_BUSY;
+    /* The large buffers may have been taken away since the check above. */
+    if(bytes>frame_limit(p)) {unlock(p);return FX_PTP_ARGUMENT;}
     uint32_t r=sync_gate(p),id=fx_ptp_get32(in+16);
     if(r==FX_PTP_OK && (!p->session || fx_ptp_get64(in+8)!=p->session)) r=FX_PTP_STALE;
     if(r==FX_PTP_OK && id==p->request_id) {
