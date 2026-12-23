@@ -2,8 +2,10 @@
 
 Every runtime hook or stock table this feature consumes is pinned here.  The
 Port installer hashes these windows before it commits any route; a mismatch
-aborts installation with FX_INTEGRITY.  The addresses came from independent
-disassembly of the unmodified C2.01 image, not from z63patch.
+aborts installation with FX_INTEGRITY.  Every window and word was
+read from the unmodified C2.01 image. RdWing/z63patch v0.2.1-c201
+(AGPL-3.0-only) served as a reference for which places to look at, and the
+N-RAW sites are the same ones it uses; no code of it is in this tree.
 """
 from hashlib import sha256
 import os

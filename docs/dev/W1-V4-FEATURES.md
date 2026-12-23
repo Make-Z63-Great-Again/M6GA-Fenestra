@@ -1,6 +1,6 @@
 # Z63 C2.01 第一波与 V4 对照
 
-> 2026-12-23：3:2（Open Gate）录制已从本仓移除，下文提到它的地方只作历史记录。
+> 2026-12-23：下列功能已从本仓拿掉，本文提到它们的地方只作历史记录：3:2（Open Gate）录制、ProRes 422/LT/Proxy 档位、H.265 码率档、变形还原、黑电平修正、RAW 预拍、N-Log 高 ISO 降噪、S-Log3/Log3G10 监看还原表、自定义 Log 图标。见 [z63-removed-features.md](../z63-removed-features.md)。
 
 基线 57d9553，分支 J-X-C-Z/w1-v4-features。以 git merge-base --is-ancestor、git cherry 和当前代码核对。已在主线仅表示代码已入树，不代表真机验收。原始清单由 0b6c4a9 的 REPORT.md 指向 <WorkSpace>/...
 

@@ -39,14 +39,6 @@
 2. 进入 SDR-J 子页选 HEIF 拍一张，确认卡上新增 `.HIF` 且相机可回放；再改选 JPEG 拍一张，确认新增 `.JPG`。两类各拍 3 张。
 3. 只读复制 `DIAG.TXT` 和这几组成片；记录 `tone_set_rc`、`tone_readback`、`sdr_result`、`sdr_heif`、`sdr_route_ready`、`ctx_callbacks`、`ctx_combo`、`ctx_mode`、`sdr_effective_mode`。卡住或无 `.HIF` 立即停测。
 
-### 3. C60 / C120 RAW 预拍
-
-开关：总开关 + `照片功能 > 高速连拍 RAW`。
-
-1. 设 C60、RAW+JPEG、RAW 记录 HE★；半按对焦约 1 秒后全按拍一组，再切 C120 重复一次。
-2. 回放确认 NEF+JPG 成对，NEF 可用 NX Studio 打开，张数符合预拍设置。
-3. 只读复制 `DIAG.TXT` 和一组 NEF+JPG；查看 `raw_pc` 行的 `release`（C120/C60 应为 4/5）、`quality`、`compression`、`hsfc`、`pc_admit`、`pc_refuse`、`pc_refuse_why`、`ring_used`。`pc_refuse>0` 时停止并回报。
-
 ### 4. Safe Format 格卡保护
 
 开关：总开关 + `系统与调试 > 格卡保护`（默认关闭）。
@@ -152,7 +144,6 @@ Log 两列由公开公式按 10-bit full range 算出（宿主测试核对）；
 3. 关闭 `Log 格式` 分项并重启，再录一段确认与原厂相同。普通 N-Log 用户不受影响。
 4. 找一段有饱和红、绿、蓝的景物（色卡最好）分别用两种 Log 各录一段回传；本版不预期颜色与 RWG/S-Gamut3.Cine 一致，这两段用于核对色域方向。
 5. 3D LUT 的目录隔离、`MONITOR`/`BURN`/`BOTH`/`OFF` 测试沿用 0e7d887 基线包说明；`FENESTRA\LUTS\LOG3G10` 已带 RED LUT，公开仓不含 `.cube`。
-6. 切到 ProRes 422 10-bit 分别选两个自定义 Log，确认 `tone=2`、`log_detect` 与所选一致。
 
 真机观察必须单独记录，不能以宿主夹具或 QEMU 结果代替；测完关闭各分项并重启，确认回到原厂菜单、Log 与 View Assist 行为。
 

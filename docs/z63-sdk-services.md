@@ -8,15 +8,13 @@ APP_READY.
 
 | Binding | Version | Gate | Operations |
 | --- | ---: | --- | --- |
-| `z63.nlog_nr` | 1 | `item51.nlog_nr` | `APPLY(level)`, `RESTORE` |
-| `z63.raw.precapture` | 1 | `raw_precapture` | read-only `STATUS` |
 | `camera.photo.pixel_shift` | 2 | `pixel_shift_merge` | `STATUS`, `SCAN_BEGIN`, `SCAN_NEXT(max_entries)`, `SCAN_END`, `SELECT(frames)`, `RUN`, `STEP`, `CANCEL` |
 | `z63.photo.tools` | 1 | `photo_tools` | `STATUS`, `SELECT_SDR(mode)`, `SELECT_AREA(area)`, `TOGGLE_RAW`, `RESTORE` |
 | `camera.photo.enhance` | 1 | `photo_enhance` | `STATUS`, `SELECT_FLICKER(level)`, `SELECT_DARK_CURRENT(level)`, `RESTORE` |
 | `camera.video.color` | 2 | `video_color_lut` | `STAGE_CURVE`, `STAGE_VIEW_ASSIST`, `COMMIT`, `RESTORE`, `STATUS` |
-| `camera.video.tone` | 1 | `video_color_lut` / `prores_ctrl` / `nraw_tier` | `GET`, `SET`, `CAS(expected_generation)` over the closed tone-key whitelist |
+| `camera.video.tone` | 1 | `video_color_lut` / `nraw_tier` | `GET`, `SET`, `CAS(expected_generation)` over the closed tone-key whitelist |
 | `camera.video.photo_log` | 1 | `video_color_lut` | `PUBLISH` (474 B cache), `CLEAR` |
-| `camera.video.log_display` | 1 | `video_color_lut` | `CONFIG` (48 B), `ASSET` (764 B, four PNG slots), `COMMIT`, `CLEAR`, `STATUS` |
+| `camera.video.log_display` | 2 | `video_color_lut` | `CONFIG` (48 B), `COMMIT`, `CLEAR`, `STATUS` |
 | `camera.card.config` | 1 | `video_color_lut` | `READ` / `WRITE` of one 248-byte record: path 1 `A:\FENESTRA\LUT.CFG`, path 2 the calling module's own `A:\FENESTRA\P_<ID>.CFG` |
 | `camera.power.status` | 1 | master switch only | `READ` (percentage, supply, held or not), `FLOOR(percent)`: below it the Port refuses new files outside `FENESTRA` that Fenestra or a module would write; `include/port_power_status.h` |
 | `camera.display.scene` | 1 | `compose` | `QUERY`, `SUBMIT` (global page, transparent clear, solid rectangles), `HIDE`, `STATUS`, `VIEW` (`include/port_scene_view.h`) |

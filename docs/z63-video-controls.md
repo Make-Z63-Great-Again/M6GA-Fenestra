@@ -19,13 +19,11 @@ The Port lock serializes Fenestra callers. Nikon's record trigger, native menu a
 
 | Control | Required evidence before writes are enabled |
 | --- | --- |
-| ProRes 422 grades | Type/Tone and G2 saved grade/G4 published grade must agree. Verify encoder request and writer FourCC per grade. |
 | N-RAW crop and bitrate | Preserve 12-10 geometry and the 6K buffer cap and validate the active source descriptors. Require the encoder and DMA to be stopped before installing or restoring hooks. |
-| RAW pre-capture | C15/C30 need G11 live and verified image-quality routing. The native RAW-quality setting alone does not activate G11. Half-press buffering and deferred NEF writes require still-release and writer coordination. |
 | R3D NE | Preserve the N-RAW encoder and validate independent format selection, R3D writer hooks and clean `.NEV` restoration. |
 | C40 | Stock target table contains C15/C30/C60/C120. No C40 release state or sensor timing has been verified. |
 
-Keep the Fenestra Port and SDK component under the existing Fenestra license with its photography exception. RdWing z63patch and its AGPL/GPL dependencies remain external. No codec payload or Nikon firmware content is linked into this service. [License](../LICENSE) · [Additional permission](../EXCEPTIONS.md)
+Keep the Fenestra Port and SDK component under the existing Fenestra license with its photography exception. No codec payload or Nikon firmware content is linked into this service. [License](../LICENSE) · [Additional permission](../EXCEPTIONS.md)
 
 ## Verification
 

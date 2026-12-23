@@ -4,11 +4,11 @@ Pinned unmodified EG:
 `<stock-image-sha256>`
 (88,830,365 bytes).
 
-`host/z63_item51_preimages.py` validates all combined Item 51, N-Log/VA, black-level, C5 AF, and photo tools windows and instruction
+`host/z63_item51_preimages.py` validates all combined Item 51, N-Log/VA, C5 AF, and photo tools windows and instruction
 sites (exact word and branch target). `tests/verify_item51_preimages.py`
 re-disassembles the sites against the same image.
 
-下表保留首批条目，完整清单（109 个窗口、61 条站点）以
+下表保留首批条目，完整清单以
 `host/z63_item51_preimages.py` 为准。
 
 | Window | VA | Bytes | SHA-256 |
@@ -35,30 +35,9 @@ re-disassembles the sites against the same image.
 | setup.rows | `0x43e2a6f0` | 2200 | `af932d33669a7ee214cb269d24d02ba23339a5abceb542a1ed7c626fccd6f1fc` |
 | setup.events | `0x43e2af88` | 400 | `3b2580a7edd0d9ac093221b8c2da053a28ac5398c5ac5fc056febde539a265e7` |
 | setup.navigation | `0x43e5c558` | 1792 | `7fd517712d2fe3694cacb95e210dcf9e5d58a95e18ddcfdd042caf20629828b0` |
-| h265.selector | `0x402fbf00` | 208 | `63ac42f25ff7f11a87dba7679e9d4bf1411cd66f881c41b13415b68b8fb2cfa9` |
-| h265.rate | `0x402ff230` | 272 | `bc7a095f554ab47a7ff6d0fc1e42fdcfb8fb49571392c950a6bacd88f41b0cf0` |
-| h265.rate_leaf | `0x402ffa48` | 40 | `64e584936fb7db741cc83f0dcf4b65b4d7e35f4eff8ef76ac8d6a8ec124fd416` |
-| h265.table | `0x42ac02fc` | 2196 | `1a9dc170c4ece2b1456e504c9574320b83409b6c5ec819cf9f94c5ed0cd63be5` |
 | nraw.callers | `0x40e67880` | 496 | `910eaca852d9a3333735ba18090101abc4ef643ca28604463001dbb65d5b8828` |
 | nraw.budget | `0x40e67d0c` | 736 | `575d82233eed885b9770ad8c7b6d74a794b74cf78ba05a3bdc56b2a702fb93f3` |
 | nraw.factor (deferred: outside `0x41800000-0x451f8fff`) | `0x45501514` | 36 | `e7ffc24dceb03a023f83023118c287d551b7aa0cb8d986b15d1c72201eec2f6d` |
-| desq.window_leaf | `0x411894d8` | 100 | `9328fb8fcd6ec5bf94cb9db70e6d4b19b2ab2e80146e0be227f8e4106742cad1` |
-| desq.view | `0x40f1b700` | 992 | `59580540c3275e0c6c6c88930ef03c9be3e06fbb8c2a47cbfb08e6a3c79ae288` |
-| desq.window_builder | `0x40f1e0e0` | 144 | `8454bc5f8530c5d7455f558679089e03c71fc8b9d250b11393bb2e0c8b1da73c` |
-| desq.memcmp | `0x4163b3c0` | 172 | `0cb8c7585dfa74d39c648a48bd35d47dc903ac1b24b8a3a82d91015cf42b312b` |
-| desq.af_calls | `0x40394200` | 4096 | `85d017db9a1b22f8a68055cb00da76457fab80ba1065f13eafab8d81e05695f8` |
-| desq.af_leaf | `0x40394e88` | 196 | `2cb3f8319eb8d0ae15b06907ce9e0df46b87ff5a0c0664d3c86c476124c15d06` |
-| desq.touch_calls | `0x4045be00` | 768 | `0f6b47db24b83a29eb45787bac488fadf591f17c2635bf4049cf0fea78171724` |
-| desq.touch_leaf | `0x4045c1fc` | 608 | `9c38433e098acdb36040f9980860c8ee586019a9ea600fa46b79624d18c6d33e` |
-| desq.lit_leaf | `0x41188ec0` | 192 | `967fd746b49384472801ce1c79bac1e6b2462dc1c7896623097406c062649c5e` |
-| desq.lit_thunk | `0x403ff1b0` | 28 | `eef82755636da3e36352f5ec2a7898d6c2e9bf5e8211ce3da804fb8c42b9e2f4` |
-| desq.inset | `0x44b189a8` | 32 | `7e728493fabb84203508ff3bdfde4a098662f7af28583d5dff3cee09d57d6dba` |
-| nlog.nr.r115_site | `0x403b0394` | 16 | `0c24d3ca5272d665fe614c042f5aa18338b279ecbedb4bdcf292adcb6d39b377` |
-| nlog.nr.frame_site | `0x40f10f10` | 24 | `0693ecd5a09bd62cb9ff6b7eb139c8617b07294511df46ab76fab02d79a55708` |
-| nlog.nr.stock_level | `0x40f0c1d8` | 32 | `bdf5a8fe41400b840f1dae4222a66bb2631cc1395de98937a62c06103faf4e38` |
-| nlog.nr.stock_frame | `0x40f1d988` | 32 | `c969db266efcf15922ecad89a8ef32adaa0eed4000b663e0ab11e29ce55e2eb5` |
-| nlog.nr.tdnr_array | `0x4427abe8` | 32 | `c93bb30e74695b475c824e94b212d291720d5c589a460424241d0292af5d895d` |
-| nlog.nr.tables | `0xa02adf38e` | 4560 | `5f9865632a4dfbdb0611b573e7ac15687572b5e4f7aa4dfdcc48c0ce7dfbdb34` |
 | log.type.tone_site | `0x410a248c` | 16 | `df8a9321361272a7ab8c9cd06ea834235d43b79904c3de7c002920ec1b877977` |
 | log.type.map_entry | `0x410a47a0` | 16 | `1555c919ca17b1d76c204bf6093ff43293805eeca1aa8ad3727b53d2ea384478` |
 | log.type.tpl_site | `0x410a1be4` | 24 | `00c52162f1ac136fda8f61e11031d2e7a5eab9aa5cbcaf0f1c555f195fd9a169` |
@@ -80,37 +59,6 @@ re-disassembles the sites against the same image.
 | viewassist.stock_m0 | `0xa02810cb8` | 48 | `db4739794759df49cd654eddfdfd8f463e07571db423728b11724b2991e6d59a` |
 | viewassist.stock_b0 | `0xa02811e48` | 256 | `ed0cfd98a6ff0ee5db6efece90183abd82a3bcf4c460ab7665f27b4367afcff7` |
 | viewassist.stock_pointers | `0x41876b70` | 384 | `1953d190b90e39fcfb483bd90f6e6ca84520af48e714f8aba42fcfbece9cbc7f` |
-| bl.settings.page | `0xa0290c270` | 96 | `f19c9279159817593011343589ed9ccda6a3be824e11fdda84ad4a81119ef493` |
-| bl.settings.descriptor | `0xa028c1f40` | 64 | `2b73cf684323067f199bf23709af53919cef84c823920e6f52e15ba00a4286ec` |
-| bl.settings.header | `0x43b48558` | 272 | `738287a950dbd9ece76e9751f70c6aae563fd4aebad371ca9a66d1f53f26e40b` |
-| bl.settings.rows | `0x43b486f0` | 4268 | `bafa73f71b8248839a51e4f858294d5cc5538c13424c0cc2cb141c93c39af003` |
-| bl.settings.events | `0x43b497a0` | 776 | `a9ac8c1a639f7d2bcf2e4b8478c77e29ecb67347eb5e627705b395e3c2cb4a54` |
-| bl.settings.row29_events | `0x43b827e8` | 736 | `c6e5a95bef8d94bac0c319746b6017b56cdf06d01a597b103d4f32114095d6c8` |
-| bl.settings.callbacks | `0xa028f6cb0` | 40 | `72469984c5be5eb574362de9d59b5b6a49eca05d6029b796e0959563fc1f9271` |
-| bl.settings.groups | `0x42bc0e78` | 56 | `c3907f279ab8f16988b8e6da00e5f1e42d9b4fa18656b81b1c326f41e3ffbe6b` |
-| bl.registry | `0xa0284aade` | 1150 | `1f9d3976485ecce0a34227cd5cbd0bf48859d8a1d325f61e0273c9ad9b364112` |
-| bl.menu.entry | `0x4053b07c` | 256 | `c6e80bf3b971db33764fa0579700c621adaf5d6fce94915850a1008ce13bfbff` |
-| bl.menu.leave | `0x4053b39c` | 136 | `e36f60d9b18390bb2625a535d0202d9e9ecef65e221439cd7fa4d65013e4a384` |
-| bl.menu.refresh | `0x4053d5d0` | 240 | `ac3f0257abda8a95c237c4763a4421227e8facf286ad94f6cfd5f63889c100aa` |
-| bl.menu.addable_a | `0x405a7c5c` | 272 | `7ea7539b75380b96a960c25b97a3e65321ae60b710b3370b1c24e2fb0d8d6089` |
-| bl.menu.addable_b | `0x405a8b6c` | 160 | `d4048cc4296d586ad8d0f9a20fe58b35b5ebfbdf68d0de034883b3468b026895` |
-| bl.menu.addable_fn | `0x405a81d8` | 80 | `a533aeab5940f99eb493106b1f56c65e567aac4f3f8955a2a2753aec19fb2e15` |
-| bl.menu.row_state | `0x403c2f78` | 256 | `9fc3642e66c45e999acbba3f999497792e32d9f3b22b816baa521a91fcc22829` |
-| bl.menu.row_value | `0x4052c900` | 64 | `9f974e3bcd028666b75a3e58c95b986f318b5b2a125c361c3e00db827f932b00` |
-| bl.menu.offset_impl | `0x4052e988` | 24 | `092ab930cc68a64589bf9a052cc9c42996bd06c3131f8dc1053c66999f9d9715` |
-| bl.sensor.gain_site | `0x4116d288` | 96 | `5d759a0794d9648b82dcf11a189881c9fb10591698f9ce84064e1889259407aa` |
-| bl.sensor.gain_fn | `0x4116d4dc` | 148 | `a174596eb52fcaa6b43f9506318ce3258e6594e725d2b19733f13fae3cc9a7f8` |
-| bl.sensor.send_fn | `0x4116d570` | 88 | `6de20b6fb6b8de0404611943b865c8c7ed631a4c2c842f0a4505311a892fa375` |
-| bl.sensor.dispatch | `0x4116d0b8` | 1060 | `57846fd5448e75e4a9ef2d401fc6a011096038a62dcb5286312189673d150757` |
-| bl.sensor.publish | `0x41169ac0` | 700 | `73c6de2e7a939d143ff93292c53486feabf9d9c5af92d46fe1e6a0e4a5a60139` |
-| bl.sensor.exposure | `0x41169d7c` | 904 | `9295cbd16152a9dc4ce631053aa83aad5f3e26f9854e04ed85974d1459aed394` |
-| bl.sensor.pass_site | `0x40f3f840` | 48 | `ab116beaec29526ccabc486bb78f5eadb40e1ee791b9a1e8e70f1009e1299215` |
-| bl.sensor.pass | `0x4116a4e0` | 636 | `ace90fc28d95a88a4ef24f9a451f7cb29b9acb03414d915c9ab210db00d17b25` |
-| bl.sensor.start_a | `0x41167b90` | 96 | `10e5b68b19d129eb28ec52b13afb8b85cbae9d18dbbd2471f72bc703d33da625` |
-| bl.sensor.start_b | `0x41168740` | 112 | `9e1a5e96083fad01ea95aa2533c8e15aa013c8c16d76734339399ae4aa928995` |
-| bl.sensor.capture | `0x4116b1e0` | 256 | `f5162bca9064ab08fc77ca990acf9f12b8fe66e066cb3d80ee4bc2b5e66c8e3a` |
-| bl.sensor.modes | `0xa02bd5848` | 76 | `64e402e7d8f13d589722d4368ad99bc4134c7b4f479b01925e258b03358bc87c` |
-| bl.sensor.typerows | `0xa02bc9010` | 256 | `6eb30eea536b128b9febf02fdd3d8036111954df4da04f63df7330803590d3dd` |
 | af.subject.page | `0xa02906210` | 96 | `cd3af16ab9bf951104f998155d4728354d52398f2e8e01582968119fb8e76a81` |
 | af.subject.descriptor | `0xa028da590` | 64 | `0dcd94ac6897fabc81d4c8b549a952273f2220ffa64156272e788270e6056b7d` |
 | af.subject.header | `0x43ec97a8` | 272 | `8678080998640d225ec74c50c2d80add0d68f1872ac4c88c1f8c707a9ebe46f7` |

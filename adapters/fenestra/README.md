@@ -4,7 +4,7 @@
 
 ## 接口边界
 
-- `core/extension_gate/z63_feature_catalog.*`：固定 14 个现有 `.wlm`、`desqueeze`、`debug_bridge` 与内建 `zh_font` 的稳定 ID、分类、Provider 绑定、语义原生菜单落点和行/控件 ID。
+- `core/extension_gate/z63_feature_catalog.*`：固定 14 个现有 `.wlm`、`debug_bridge` 与内建 `zh_font` 的稳定 ID、分类、Provider 绑定、语义原生菜单落点和行/控件 ID。
 - `core/extension_gate/z63_extension_gate.*`：总开关和单功能开关状态机。总开关打开时只 arm/注册已选功能；关闭时先隐藏并注销全部扩展行，再按反序对全部已登记功能执行原厂回滚，但保留单功能选择掩码。单功能关闭时只注销该功能原生行并回滚该功能。
 - `adapters/fenestra/z63_fenestra_adapter.*`：把总开关接到 Port 的 `z63_fenestra_host_t` 回调；`zh_font` 复用现有 `core/zh_font/zh_font_loader`，首启自动对 `A:\FENESTRA\FONTS\ZH_CN.HIF` 执行 fid=2 激活。
 - `tests/test_fenestra_gate.c`：宿主夹具验证目录唯一性、总开关顺序、错误继续、行 gating、状态保存、字体默认启用/缺失回退及恢复原厂。
@@ -20,9 +20,7 @@ Port 每次执行 `feature_arm`、Provider 请求或菜单事件前，应从 `z6
 | `raw_quality` | `camera.photo.raw_quality` | `photo.shoot.quality.raw`（照片拍摄 > 图像品质/RAW） | Provider |
 | `photo_presets` | `camera.photo.color` | `photo.shoot.color.presets`（照片拍摄 > 优化校准/白平衡） | Provider |
 | `paired_hdr` | 无（隐藏位，见 `docs/z63-record-session.md`） | 不显示 | 保留位号 |
-| `h265_quality` | `camera.video.quality` | `video.record.quality.h265`（视频记录 > H.265 质量） | Provider |
 | `nraw_tier` | `camera.video.codec_nraw` | `video.record.quality.nraw`（视频记录 > N-RAW 质量） | Provider |
-| `prores_ctrl` | `camera.video.controls` | `video.record.quality.prores`（视频记录 > ProRes 质量） | Provider |
 | `video_color_lut` | `camera.video.color` | `video.record.color.log_lut`（视频记录 > Log/色彩） | Provider |
 | `r3d_ne` | `camera.video.r3d_ne` | `video.record.quality.r3d_ne`（视频记录 > R3D NE） | Provider |
 | `ai_model_switch` | `camera.ai.model` | `af.subject_detection.model`（AF > 主体侦测模型） | Provider |
@@ -32,7 +30,6 @@ Port 每次执行 `feature_arm`、Provider 请求或菜单事件前，应从 `z6
 | `battery_guard` | 无 | `setup.status.battery_guard`（Setup `690`） | Status |
 | `cfgmenu` | `card.files` | `setup.status.z63_config`（Setup `690`） | Diagnostic |
 | `zh_font`（内建） | `z63.c201.assets` | 无菜单行；随总开关默认启用，恢复原厂时回退 fid=2 | Font |
-| `desqueeze`（内建能力） | `camera.video.desqueeze` | `video.record.display.desqueeze`（视频页变形反压缩行） | Provider |
 | `debug_bridge`（内建/WLM） | `z63.debug.bridge` | `system.debug.bridge`（管理页开关；绑定受总开关和本开关双重门禁） | Diagnostic |
 
 星标、选中状态、选项值和父子关系由 Port 的原生菜单库 profile 保存/同步，不复制到扩展功能管理页。扩展功能主页只保留总开关、总状态、四个分类入口（照片功能、视频功能、对焦与模型、系统与调试）、恢复默认与返回；分类子页只放逐项开关，开启后的参数仍在对应尼康原生页调整。总开关关闭时分类页所有开关显示关闭且拒绝切换，原生注入行全部撤下。

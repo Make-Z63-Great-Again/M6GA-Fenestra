@@ -1,5 +1,7 @@
 # z63.menu v2：插件自声明菜单
 
+> 2026-12-23：下列功能已从本仓拿掉，本文提到它们的地方只作历史记录：3:2（Open Gate）录制、ProRes 422/LT/Proxy 档位、H.265 码率档、变形还原、黑电平修正、RAW 预拍、N-Log 高 ISO 降噪、S-Log3/Log3G10 监看还原表、自定义 Log 图标。见 [z63-removed-features.md](../z63-removed-features.md)。
+
 状态：已实现（基线 `0e7d887`，p4-menu-shrink 之后）。宿主测试 15 项通过；QEMU 冷启
 `phase=4 stage=8 result=0`，示例插件 `menuv2.wlm` 在内（`worker_count` 4，去掉它为 3）。
 QEMU 不等于真机；真机看 `DIAG.TXT` 的 `worker_count` 与 Setup/扩展功能里的两行。

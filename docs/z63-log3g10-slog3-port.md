@@ -17,9 +17,11 @@ uses the continuous low branch and the 0.19 high-branch reference constant.
 The .cube path is a software implementation. Z6III C2.01 has no native
 NlogLut product chain in DSP tasks 37 and 38, so this port parses the cube on
 the card, samples it in the host-side runtime, and projects a neutral-axis
-229-point curve into the existing Log slot chain for record output. View Assist
-uses the existing C2.01 matrix and 33/31-point curve consumers for monitor
-preview.
+229-point curve into the existing Log slot chain for record output. A LUT
+on a monitor route replaces the View Assist matrix and 33/31-point curves for
+the preview. Without a LUT the camera's own N-Log tables stay in use, so View
+Assist does not match S-Log3 or Log3G10; see
+[z63-removed-features.md](z63-removed-features.md).
 
 The feature remains behind the existing extension gate. No Flash, NVM, or
 physical card write is part of this port or its validation.
@@ -64,7 +66,7 @@ R3D NE chains are absent on Z6III.
 ## Runtime behavior
 
 The menu exposes N-Log, S-Log3, and Log3G10 through the existing Log row. The
-display label and icon are accepted only when the selected Log type agrees with
+display label is accepted only when the selected Log type agrees with
 the active codec-specific tone key. A stale selection therefore falls back to
 the stock label.
 
@@ -112,7 +114,7 @@ Host evidence is provided by the following fixtures.
   preservation.
 * tests/test_z63_video_interlock.py checks codec-specific menu and tone
   gating.
-* tests/test_z63_log_display.py checks Log labels and icons.
+* tests/test_z63_log_display.py checks Log labels.
 * tests/test_z63_log_diag.py checks the APP_READY call and diagnostic field
   contract.
 * tests/test_z63_fenestra_gate.py checks the C2.01 gate and port integration.

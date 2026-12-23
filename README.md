@@ -7,12 +7,14 @@
 ## 本基线已包含
 
 - **C2.01 `FX_SDK_NATIVE`（`core.hooks` 能力位）与 `FDBG v2`** 调试桥协议/CLI，以及卡 IO devtools：标准 PTP/MTP 读全卡、FDBG 卡 FS 回退、`A:\FENESTRA` 受控写入/备份/回滚/闭环部署。
-- **门禁与生命周期**：隐藏项拒绝激活；可见开关中 `h265_quality`、`desqueeze` 与 `cfgmenu`、`false_color`、`gyro_gcsv`、`af_subject_overlay`、`compose` 等默认关闭，旧 `GATE.CFG` 已保存的开关状态仍按原值加载、不被默认值覆盖；已停用的旧开关 `battery_guard`（bit 0）、`paired_hdr`（bit 8）标为隐藏位，位号保留、旧 `GATE.CFG` 仍可读取并忽略这些位；新增默认关闭的 `card_write`（仅相机菜单可开启，主机无法远程开启）。
+- **门禁与生命周期**：隐藏项拒绝激活；可见开关中 `cfgmenu`、`false_color`、`gyro_gcsv`、`af_subject_overlay`、`compose` 等默认关闭，旧 `GATE.CFG` 已保存的开关状态仍按原值加载、不被默认值覆盖；已停用的旧开关 `battery_guard`（bit 0）、`paired_hdr`（bit 8）标为隐藏位，位号保留、旧 `GATE.CFG` 仍可读取并忽略这些位；新增默认关闭的 `card_write`（仅相机菜单可开启，主机无法远程开启）。
 - **隐藏服务首次打开被拒绝后的等待重试（hidden-open 15/15）**：六个 EL0 客户端不再因首次 `FX_CAPABILITY` 直接 FAULT。
 - **`01-worker` 32 B 修复**，以及 15 个 C2.01 WLM 的显式能力/绑定矩阵。
-- **视频菜单与文案**：`0x116` ProRes 422/HQ/LT/Proxy 档位与 `10-bit (MOV)` 文件类型、View Assist 4 档位与卡上 33³ LUT 槽位；自定义子页不显示“返回”行，菜单与帮助文案已人话化。
+- **视频菜单与文案**：View Assist 与卡上 33³ LUT 槽位；自定义子页不显示“返回”行，菜单与帮助文案已人话化。
 - **3D LUT 与字体工具**：`src/platform/z63_c201/lut3d.c`（33³ `.cube`，4 槽 + OFF）；`tools/ttf2hif.py`、`tools/verify_hif_metrics.py` 与字体校验夹具（仓库不含字体文件）。
-- 照片/视频工具、N-RAW、H.265/ProRes、像素位移、WAV 快门、HEIF/NEFX 等 C2.01 Port 与宿主测试。
+- 照片/视频工具、N-RAW、像素位移、WAV 快门、HEIF/NEFX 等 C2.01 Port 与宿主测试。
+
+首次发布前拿掉的功能见 [docs/z63-removed-features.md](docs/z63-removed-features.md)。
 
 公开扩展仍须遵守前像、owner/generation 租约、回滚与生命周期门禁；Flash/NOR/NAND 写擦除、内部 NVM 写、刷机与任意地址写均被禁止。卡写入默认关闭，仅允许 `A:\FENESTRA\` 下受控文件操作（单文件 16 MiB、总量 64 MiB），主机无法远程开启。
 
@@ -63,8 +65,7 @@ python -B -m unittest \
   tests.test_z63_item51 \
   tests.test_z63_wlm_matrix \
   tests.test_z63_worker \
-  tests.test_z63_hidden_open \
-  tests.test_z63_prores_ui_time -v
+  tests.test_z63_hidden_open -v
 ```
 
 构建 C 夹具需要 PATH 中有 `clang` 或 `gcc`。需要本地原厂镜像或已构建 C2.01 卡包的测试会在缺少输入时自动跳过，不会伪造通过。

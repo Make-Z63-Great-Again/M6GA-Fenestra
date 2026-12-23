@@ -1,34 +1,16 @@
-# Z6III C2.01 `camera.video.record_session`
+# Z6III C2.01 end of recording and paired exposure
 
-This binding used to carry a policy for 3:2 (full sensor height) recording.
-That feature was removed from the Port on 2026-12-23, with its geometry, menu,
-live-view, H.265 and ProRes parts. Stock 16:9 recording is not touched: the
-buffer reservation, the picture size and the encoder tables are the camera's
-own.
-
-What is left:
-
-| Op | Result |
-| --- | --- |
-| `STATUS` | `FxZ63RecordStatus`; the phase is always idle |
-| `BEGIN` | `FX_CAPABILITY` |
-| `STOP` | answers with the status, changes nothing |
-| `POLICY` | accepted when size and revision match, then ignored |
-
-The binding stays so that a plugin built against it still attaches. The only
-stock call site the Port keeps here is the release at `0x40E709F0`
-(`record_hook.c`): it runs the stock release first and then tells the ProRes
-writer and the movie trace that the recording is over.
-
-The feature number 30 (`nraw_opengate`) and its catalog position are retired,
-not reused. `GATE.CFG` stores one bit per position, so a file written by an
-older package still reads correctly; the old bit enables nothing.
+The binding `camera.video.record_session` carried the policy for 3:2
+recording. Both are gone (see [z63-removed-features.md](z63-removed-features.md)).
+What is left of the recording code is one stock call site, the release at
+`0x40E709F0` (`record_hook.c`): it runs the stock release first and then tells
+the movie trace that the recording is over.
 
 ## Paired exposure (`paired_hdr`) is not provided
 
 `paired_hdr` keeps its catalog bit but is hidden, and the Port no longer
-publishes `camera.video.paired_exposure`. That name used to point at this
-recording session, whose operations are `STATUS`, `BEGIN`, `STOP` and `POLICY`;
+publishes `camera.video.paired_exposure`. That name used to point at the
+old recording session, whose operations are `STATUS`, `BEGIN`, `STOP` and `POLICY`;
 the module expected "enable" plus a short and a long shutter time. Nothing in
 the Port could change an exposure, so the switch could not work.
 
