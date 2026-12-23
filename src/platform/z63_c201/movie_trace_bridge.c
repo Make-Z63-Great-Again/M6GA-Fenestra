@@ -329,8 +329,8 @@ uint64_t fx_z63_movie_open_gate(uint64_t path, uint64_t flags, uint64_t mode,
         fx_z63_item51_file_opened(name, (uint32_t)flags, (uint32_t)create_flag, handle);
         if (FX_WEAK_HOOK_PRESENT(fx_z63_recording_files_changed)) fx_z63_recording_files_changed();
     }
-    if (port && ((uint32_t)result & UINT32_C(0x80000000)) == 0u && create_flag &&
-        movie_state() != 0u)
+    if (port && ((uint32_t)result & UINT32_C(0x80000000)) == 0u &&
+        (create_flag || (flags & UINT64_C(0x300))) && movie_state() != 0u)
         fx_z63_gyro_note_video_open((const char *)(uintptr_t)path, 1);
     uint32_t track = atomic_load_explicit(&g_track_mask, memory_order_acquire);
     if (port && ((uint32_t)result & UINT32_C(0x80000000)) == 0u &&
