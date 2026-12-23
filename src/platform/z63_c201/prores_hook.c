@@ -8,7 +8,6 @@
 #include "prores.h"
 #include "sdk_services/z63_menu_declare.h"
 #include "prores_writer_routes.h"
-#include "opengate.h"
 #include "item51.h"
 #include "port.h"
 #include "fenestra_memory.h"
@@ -761,13 +760,6 @@ uint64_t fx_z63_prores_row_bps(const volatile uint64_t *row, uint64_t stock_bps)
                 }
             }
         }
-    }
-    uint64_t open_num = 0u, open_den = 0u;
-    if (fx_z63_opengate_prores_row(row, &open_num, &open_den) && open_den) {
-        uint64_t scaled_open = bps / open_den * open_num +
-            (bps % open_den) * open_num / open_den;
-        if (scaled_open)
-            bps = scaled_open;
     }
     return bps;
 }

@@ -26,8 +26,6 @@ static int native_set_fail;
 static int native_set_ignores;
 static int native_tone_fail;
 static int native_type_get_fail;
-static int open_gate_row_enabled;
-static uint64_t open_gate_num = 1u, open_gate_den = 1u;
 
 uint32_t fx_test_z63_movie_state;
 int32_t fx_test_z63_monitor_dispatch = 1, fx_test_z63_monitor_ack = 1;
@@ -94,15 +92,6 @@ int fx_z63_port_admits_modules(void) { return 1; }
 FxZ63PortState *fx_z63_port_state(void) { return &host_port; }
 FxZ63RecordSession *fx_z63_record_session_state(void) { return 0; }
 int fx_z63_record_active(void) { return 0; }
-
-int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num, uint64_t *den)
-{
-    (void)row;
-    if (!open_gate_row_enabled) return 0;
-    if (num) *num = open_gate_num;
-    if (den) *den = open_gate_den;
-    return 1;
-}
 
 uintptr_t fx_test_z63_prores_template_address;
 uintptr_t fx_test_z63_prores_nctg_pointer;
@@ -173,9 +162,6 @@ static void setup(void)
     native_set_ignores = 0;
     native_tone_fail = 0;
     native_type_get_fail = 0;
-    open_gate_row_enabled = 0;
-    open_gate_num = 1u;
-    open_gate_den = 1u;
     fx_test_z63_movie_state = 0u;
     fx_test_z63_monitor_dispatch = 1;
     fx_test_z63_monitor_ack = 1;
@@ -604,7 +590,7 @@ static void test_non_hq_apply_and_writer_routes(void)
     atomic_store_explicit(&host_port.item51.master, FX_Z63_MASTER_ON,
                           memory_order_release);
 
-    /* Remaining-time rows scale with the published policy, then Open Gate. */
+    /* Remaining-time rows scale with the published policy. */
     uint64_t row[3] = {
         fx_test_z63_prores_rate_word(0u, 0u),
         fx_test_z63_prores_rate_word(0u, 1u),
@@ -615,12 +601,6 @@ static void test_non_hq_apply_and_writer_routes(void)
     fx_test_z63_prores_type_range2 = 2u;
     fx_test_z63_prores_type_value = 0u;
     assert(fx_z63_prores_row_bps(row, row[2]) == UINT64_C(0x50300000));
-    open_gate_row_enabled = 1;
-    open_gate_num = 5u;
-    open_gate_den = 4u;
-    assert(fx_z63_prores_row_bps(row, row[2]) ==
-           UINT64_C(0x643c0000));
-    open_gate_row_enabled = 0;
     uint64_t foreign_row[3] = {1u, 2u, row[2]};
     assert(fx_z63_prores_row_bps(foreign_row, foreign_row[2]) ==
            foreign_row[2]);

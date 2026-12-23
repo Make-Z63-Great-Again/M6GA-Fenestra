@@ -1,10 +1,9 @@
-/* C2.01 ProRes remaining-time row store gates.
+/* C2.01 ProRes remaining-time row store gate.
  *
- * Stock 0x40D223F0 (ProRes 422 row) and 0x40D224B0 (ProRes RAW row) store
- * the copied rate row's bps word after stp wrote its first 16 bytes.
- * Recompute it from the active ProRes 422/LT/Proxy grade and the latched
- * open-gate plan, write the same field and jump to the stock epilog;
- * HQ/master-off/no-plan returns stock bps. */
+ * Stock 0x40D223F0 (ProRes 422 row) stores the copied rate row's bps word
+ * after stp wrote its first 16 bytes. Recompute it from the active ProRes
+ * 422/LT/Proxy grade, write the same field and jump to the stock epilog;
+ * HQ/master-off returns stock bps. */
 
 .section .data.rel.ro.fx_z63_prores_row_service,"aw",%progbits
 .p2align 3
@@ -29,20 +28,6 @@ fx_z63_prores_row_store_gate:
     str x8, [x19, #0x10]
     b fx_z63_prores_row_epilog
 .size fx_z63_prores_row_store_gate, .-fx_z63_prores_row_store_gate
-
-.global fx_z63_prores_raw_row_store_gate
-.type fx_z63_prores_raw_row_store_gate,%function
-fx_z63_prores_raw_row_store_gate:
-    mov x1, x8
-    mov x0, x19
-    adrp x16, fx_z63_prores_row_service
-    add x16, x16, :lo12:fx_z63_prores_row_service
-    ldr x16, [x16]
-    blr x16
-    mov x8, x0
-    str x8, [x19, #0x10]
-    b fx_z63_prores_raw_row_epilog
-.size fx_z63_prores_raw_row_store_gate, .-fx_z63_prores_raw_row_store_gate
 
 /* Stock ProRes rate table 0x42B72828: 12 rows of three u64 words. */
 .p2align 2
