@@ -66,8 +66,8 @@ FX_WEAK_DECL(uint32_t, fx_z63_hot_ui, (void)); /* hot_load.c */
 
 /* Same version as FX_ABOUT_VERSION_STRING in fenestra_about.h. */
 #define FX_ABOUT_VERSION_U16 u"1.0.0"
-/* License of this repository's own code; see LICENSE and NOTICE. */
-#define FX_Z63_ABOUT_LICENSE u"CC BY-NC-SA 4.0"
+/* PolyForm Noncommercial License 1.0.0; see LICENSE, EXCEPTIONS.md and NOTICE. */
+#define FX_Z63_ABOUT_LICENSE u"PolyForm NC 1.0.0"
 
 void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes) {
     /* Port-owned system UI strings only. Every plugin row resolves via z63_menu2_text(). */
@@ -124,7 +124,6 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                 u"版本: Fenestra " FX_ABOUT_VERSION_U16, u"相机扩展平台，不是原厂功能",
                 u"机型: Z6III C2.01", u"只适用于这个机型和固件版本",
                 u"许可证: " FX_Z63_ABOUT_LICENSE, u"全文在项目的 LICENSE 文件",
-                u"许可证: PolyForm NC", u"用于新合入的 Fenestra 代码",
                 u"版权: Fenestra contributors", u"与 Nikon、RED 无关，未获其认可",
             };
             *text = about[(uint32_t)id - ABOUT_TEXT];

@@ -997,6 +997,8 @@ int main(void) {
         z63_text = (ROOT / "src/platform/z63_c201/sdk_services/z63_menu_text.c").read_text(encoding="utf-8")
         self.assertIn('#define FX_ABOUT_VERSION_STRING "1.0.0"', about_header)
         self.assertIn('#define FX_ABOUT_VERSION_U16 u"1.0.0"', z63_text)
+        self.assertIn('#define FX_Z63_ABOUT_LICENSE u"PolyForm NC 1.0.0"', z63_text)
+        self.assertNotIn("CC BY", z63_text)
         for rel in ("src/platform/zr_c110/menu.c", "src/platform/z9_c532/menu.c"):
             txt = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("FX_NATIVE_ABOUT_PAGE", txt)
