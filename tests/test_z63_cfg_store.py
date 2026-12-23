@@ -79,6 +79,8 @@ uint32_t fx_card_boot_read_native(void *ctx, int32_t fd, void *out, uint32_t byt
 }
 uint32_t fx_card_boot_close(void *ctx, int32_t fd) { (void)ctx; (void)fd; return 0u; }
 uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return 77u; }
+FxResult fx_card_boot_wait_ms(void *ctx, uint32_t ms) { (void)ctx; (void)ms; return FX_OK; }
+_Atomic uint32_t fx_z63_cfg_busy;
 
 int main(void) {
     FxZ63SaveDiag diag;

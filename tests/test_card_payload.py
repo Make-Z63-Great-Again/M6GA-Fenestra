@@ -107,7 +107,7 @@ class CardPayloadTests(unittest.TestCase):
                 '    uint32_t page = (s - 0x40200000u) >> 12;\n'
                 '    return (uintptr_t)&g_test_pages[page][s & 0xfffu];\n'
                 '}\n'
-                '#define FX_ROUTE_SITE_PTR(s) fx_test_site_ptr((s))\n'
+                '#define FX_ROUTE_SITE_PTR(s) fx_test_site_ptr((uint32_t)(s))\n'
                 '#define FX_ROUTE_ALIAS_PTR(base, idx) ((uintptr_t)((base) + (idx) * 4096u))\n'
                 'uintptr_t fx_test_write_ptr(uintptr_t alias_base, uintptr_t off);\n'
                 '#define FX_ROUTE_WRITE_PTR(a, o) fx_test_write_ptr((a), (o))\n'
