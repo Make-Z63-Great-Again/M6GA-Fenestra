@@ -47,11 +47,10 @@ def native_optimization(source):
         'src/native_ui_routes.c','src/native_ui_pager.c','src/native_ui_editor.c','src/tasks.c',
         'src/native_resources.c','src/worker_wait.c','src/capacity.c','src/slot_pool.c',
         'src/module_manager.c','src/native_modules.c','src/platform/z9_c532/menu.c',
-        'src/platform/zr_c110/menu.c','src/startup.c','src/startup_files.c','src/startup_service.c',
+        'src/platform/zr_c110/menu.c','src/platform/z63_c201/menu.c','src/startup.c','src/startup_files.c','src/startup_service.c',
         'src/platform/zr_c110/demo_worker.c','src/platform/zr_c110/capture_menu.c',
         'src/platform/zr_c110/capture_hooks.c','src/platform/zr_c110/capture_quick.c',
         'src/platform/zr_c110/services.c','src/platform/zr_c110/text.c',
-        'src/platform/zr_c110/startup_files.c','src/platform/z9_c532/startup_files.c',
         'src/platform/zr_c110/event_trace.c','src/platform/zr_c110/event_trace_native.c',
         'src/platform/zr_c110/sensor_trace.c','src/platform/zr_c110/sensor_trace_native.c',
         'src/platform/zr_c110/frame_debug.c','src/platform/zr_c110/display.c',
@@ -59,6 +58,7 @@ def native_optimization(source):
         'src/debug.c','src/observation.c','src/settings.c',
         'src/platform/zr_c110/rtos_shell.c','src/platform/zr_c110/rtos_debug.c',
         'src/platform/zr_c110/ptp.c','src/platform/zr_c110/usb_debug.c',
+        'src/platform/z63_c201/ptp.c',
         'src/native_nor_redirect.c','src/native_nor.c','src/native_nor_cpu.c',
         'src/native_rtos.c','src/native_linux.c','src/native_rtos_monitor.c',
         'src/hooks.c','src/module.c','src/services.c','src/module_bus.c',
@@ -66,8 +66,8 @@ def native_optimization(source):
         'src/overlay.c','src/overlay_bulk.c','src/overlay_file.c',
         'src/native_scene.c','src/native_display.c','src/native_font.c',
         'src/native_menu.c','src/native_ui_reader.c','src/native_editor.c',
-        'src/extensions.c','src/ptp.c','src/resident.c','src/mmu_engine.c',
-        'src/virtual_nvm.c','src/safe_format.c')
+        'src/extensions.c','src/ptp.c','src/resident.c','src/native_mmu_engine.c',
+        'src/nvm_virtual.c','src/card_safe_format.c')
     return '-Oz' if source in cold else '-O2'
 
 PROFILES={
@@ -120,7 +120,7 @@ PROFILES={
    CARD_OPEN=0x402e883c,CARD_READ=0x402e8a0c,CARD_WRITE=0x402e8ad0,
    CARD_CLOSE=0x402e889c,CARD_UNLINK=0x402e8d98,
    CARD_DIR_OPEN=0x402e8fb8,CARD_DIR_NEXT=0x402e9068,CARD_DIR_CLOSE=0x402e90b8,
-   EVT_CREATE_2ND=1,EVT_INIT_2ND=6,EVT_SHUTDOWN=11,
+   EVT_CREATE_2ND=1,EVT_INIT_2ND=6,EVT_SHUTDOWN=8,EVT_SHUTDOWN_CANCEL=9,
    EVT_ALL_APP_READY=18,EVT_APP_READY_SYNC=19,EVT_APP_READY=20,EVT_CARD_MOUNT=25,
    SETUP_PAGE_ID=708,SETUP_DESCRIPTOR=0xa028e70d0,SETUP_HEADER=0x4403fae0,
    SETUP_ROWS=0x4403fbf0,SETUP_EVENTS=0x44040510,
@@ -210,7 +210,7 @@ PROFILES={
    CARD_OPEN=0x402dc960,CARD_READ=0x402dcb30,CARD_WRITE=0x402dcbf4,
    CARD_CLOSE=0x402dc9c0,CARD_UNLINK=0x402dceb4,
    CARD_DIR_OPEN=0x402dd0d4,CARD_DIR_NEXT=0x402dd184,CARD_DIR_CLOSE=0x402dd1d4,
-   EVT_CREATE_2ND=0,EVT_INIT_2ND=5,EVT_SHUTDOWN=7,
+   EVT_CREATE_2ND=0,EVT_INIT_2ND=5,EVT_SHUTDOWN=7,EVT_SHUTDOWN_CANCEL=8,
    EVT_ALL_APP_READY=17,EVT_APP_READY_SYNC=18,EVT_APP_READY=19,EVT_CARD_MOUNT=24,
    SETUP_PAGE_ID=638,SETUP_DESCRIPTOR=0xa028d1a10,SETUP_HEADER=0x4317e310,
    SETUP_ROWS=0x4317e420,SETUP_EVENTS=0x4317ebe0,
@@ -708,7 +708,7 @@ def generate(target,firmware,output,overwrite=False):
                         native_provider=True,conditional='FX_NATIVE_TASKS'))
     tag=firmware_tag(p['sha256'])
     boot_drive=p.get('boot_drive','A')
-    ddr_min,ddr_max=p.get('ddr_range',(0xa00000000,0xa80000000))
+    ddr_min,ddr_max=p.get('ddr_range',(0xa00000000,0xa40000000))
     rec_id=p.get('build',{}).get('record_identity')
     if rec_id is None:
         rec_id=int(p['sha256'][:8],16)
