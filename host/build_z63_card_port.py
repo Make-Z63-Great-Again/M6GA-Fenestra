@@ -291,24 +291,26 @@ MOVIE_TRACE_FLAGS = (
     '--defsym=fx_z63_movie_stock_flush=0x402e6318',
 )
 
-# In-camera Safe Format: the A:/SD storage class dispatches its format through
-# the single BL 0x40328388 -> 0x402e428c (file-service opcode 0x1e). Slot 1
-# (B:/XQD, opcode 0x18 at 0x403284f4) is never routed and stays stock.
-SAFE_FORMAT_GATE = 'fx_z63_safe_format_gate_thunk'
-SAFE_FORMAT_SYMBOLS = {'rmdir': 'fx_z63_safe_format_rmdir',
-                       'setattr': 'fx_z63_safe_format_setattr'}
+# In-camera Safe Format. Each storage class dispatches its format through one BL:
+# CFexpress (A:) 0x403284f4 -> 0x402e3d28 (file-service opcode 0x18), SD (B:)
+# 0x40328388 -> 0x402e428c (opcode 0x1e). "Full format" erases the whole card
+# first (BL 0x40327e78 -> 0x40328aa4).
+SAFE_FORMAT_GATES = ('fx_z63_safe_format_gate_thunk', 'fx_z63_safe_format_sd_gate_thunk')
+SAFE_FORMAT_ERASE_GATE = 'fx_z63_safe_format_erase_gate_thunk'
+SAFE_FORMAT_SYMBOLS = {name: f'fx_z63_safe_format_{name}'
+                       for name in ('rmdir', 'setattr', 'mount', 'unmount')}
 
 def safe_format_routes(original):
     sites = safe_format_preimages.validate(original)
-    # Only the slot-0 site is routed; format.slot1 stays stock by design.
-    _name, site, _target, word, _function, _digest = sites[0]
-    routes = [(site, word, 1, SAFE_FORMAT_GATE, False)]
+    routes = [(site, word, 1, gate, False) for (_name, site, _target, word, _function, _digest), gate
+              in zip(sites, SAFE_FORMAT_GATES, strict=True)]
+    erase_site, _target, erase_word = safe_format_preimages.ERASE_SITE
+    routes.append((erase_site, erase_word, 1, SAFE_FORMAT_ERASE_GATE, False))
     flags = []
-    table = safe_format_preimages.SLOT_CONTEXT_TABLE
-    stride = safe_format_preimages.SLOT_CONTEXT_STRIDE
+    volume, media = safe_format_preimages.VOLUME_TABLE, safe_format_preimages.MEDIA_TABLE
     route_source = (ROOT / 'src/platform/z63_c201/safe_format_routes.S').read_text(encoding='ascii')
-    if f'.quad {table:#x}, {table + stride:#x}' not in route_source:
-        raise ValueError('safe_format_routes.S slot rows drifted from the pinned getter')
+    if f'.quad {volume:#x}, {media:#x}' not in route_source:
+        raise ValueError('safe_format_routes.S volume tables drifted from the pinned addresses')
     for name, address, size, digest in safe_format_preimages.FS_CALLS:
         if sha(original[address - BASE:address - BASE + size]) != digest:
             raise ValueError(f'Z6III C2.01 safe-format {name} preimage differs')
