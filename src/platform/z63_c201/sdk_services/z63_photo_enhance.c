@@ -429,6 +429,7 @@ static int photo_enhance_gate_ctrl(FxZ63PortState *port, uint32_t op)
 
 Z63_GATE_REGISTER_FEATURE(photo_enhance, {
     .id_code = Z63_FEATURE_PHOTO_ENHANCE,
-    .ops_mask = Z63_GATE_HAS_RESET,
+    /* The menu switch rolls back; only a factory reset sends RESET. */
+    .ops_mask = Z63_GATE_HAS_ROLLBACK | Z63_GATE_HAS_RESET,
     .control = photo_enhance_gate_ctrl,
 });

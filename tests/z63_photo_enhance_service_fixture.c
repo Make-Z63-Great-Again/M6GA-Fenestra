@@ -1,6 +1,7 @@
 #include "../src/platform/z63_c201/port.h"
 #include "../src/platform/z63_c201/photo_enhance.h"
 #include "../src/platform/z63_c201/sdk_services/z63_photo_enhance.h"
+#include "../src/platform/z63_c201/sdk_services/z63_gate_ops.h"
 
 #include <assert.h>
 #include <stdint.h>
@@ -19,6 +20,13 @@ static int g_busy;
 static uint8_t g_cfg[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES];
 static uint32_t g_cfg_len, g_cfg_reads, g_cfg_writes;
 static uint32_t g_event_key, g_event_value, g_event_calls;
+
+static const z63_gate_feature_ops_t *g_ops;
+int z63_gate_feature_register(const z63_gate_feature_ops_t *ops)
+{
+    g_ops = ops;
+    return 0;
+}
 
 FxZ63PortState *fx_z63_port_state(void) { return &g_port; }
 int fx_z63_fenestra_feature_allowed(const FxZ63PortState *port, const char *id)
@@ -110,6 +118,17 @@ int main(void)
     fx_test_z63_photo_enhance_stock[0] = 2u; /* the user, in the camera menu */
     assert(z63_svc_photo_enhance_clear(&g_port) == FX_OK);
     assert(fx_test_z63_photo_enhance_stock[0] == 2u);
+    /* The menu switch only sends ROLLBACK, a factory reset only RESET. */
+    const uint32_t off[2] = {Z63_GATE_OP_ROLLBACK, Z63_GATE_OP_RESET};
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        fx_test_z63_photo_enhance_stock[0] = 0u;
+        assert(z63_svc_photo_enhance_write_smoothing(&g_port, 1u) == FX_OK);
+        assert(fx_test_z63_photo_enhance_stock[0] == 1u);
+        atomic_store(&g_port.photo_enhance.flicker_smooth, 1u);
+        assert(g_ops && z63_gate_ops_call(g_ops, &g_port, off[i]) == 0);
+        assert(fx_test_z63_photo_enhance_stock[0] == 0u);
+        assert(atomic_load(&g_port.photo_enhance.flicker_smooth) == 0u);
+    }
     puts("PASS photo enhance service primitives and hooks");
     return 0;
 }
