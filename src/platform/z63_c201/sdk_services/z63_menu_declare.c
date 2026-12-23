@@ -53,10 +53,12 @@ static uint16_t s_list_prev_buf[16];
 static uint16_t s_list_next_buf[16];
 
 static void list_lock(void) {
-    uint32_t expected = 0u;
+    uint32_t expected = 0u, spins = 0u;
     while (!atomic_compare_exchange_weak_explicit(
         &s_list_lock, &expected, 1u, memory_order_acquire, memory_order_relaxed)) {
         expected = 0u;
+        /* The holder may be a task of lower priority: let it run. */
+        if (++spins % 256u == 0u) (void)fx_card_boot_wait_ms(0, 1u);
     }
 }
 static void list_unlock(void) {
