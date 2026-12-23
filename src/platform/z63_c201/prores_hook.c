@@ -219,7 +219,8 @@ static FxResult prores_restore_snapshot_locked(FxZ63PortState *port, uint32_t fl
         }
         /* No longer the type this feature set: the user has picked another. */
         FxZ63ProResPolicySet policy;
-        if (type != (fx_z63_prores_hook_load(port, &policy) ? policy.file_type_prores : 4u))
+        if (type != port->prores_saved_type &&
+            type != (fx_z63_prores_hook_load(port, &policy) ? policy.file_type_prores : 4u))
             flags &= ~(uint32_t)(FX_Z63_PRO_RES_RESTORE_TYPE | FX_Z63_PRO_RES_RESTORE_TONE);
         FxResult result = FX_OK;
         if ((flags & FX_Z63_PRO_RES_RESTORE_TYPE) &&
