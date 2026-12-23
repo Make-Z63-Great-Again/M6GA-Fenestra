@@ -18,6 +18,8 @@ extern int fx_z63_item51_record_busy(void);
 extern int fx_z63_port_card_quiet(const FxZ63PortState *);
 extern FxResult z63_menu2_load_cache(FxZ63PortState *, const uint8_t *, uint32_t,
                                      const char (*)[FX_BPKG_MENU_MOD_BYTES], uint32_t);
+extern int z63_menu2_next_load(FxZ63PortState *, char [FX_BPKG_MENU_MOD_BYTES]);
+extern void z63_menu2_load_result(FxZ63PortState *, const char *, int);
 extern void z63_menu2_prune_missing(FxZ63PortState *, const char (*)[FX_BPKG_MENU_MOD_BYTES], uint32_t);
 
 enum {
@@ -37,6 +39,7 @@ static _Atomic uint32_t s_request;
 static char s_request_id[FX_MODULE_ID_BYTES];
 static _Atomic uint32_t s_ui;
 static FxZ63HotSnapshot s_count;
+static uint32_t s_auto, s_auto_ui; /* the request in hand was made here, not by a person */
 static uint32_t s_generation = 1u; /* every plugin of the start has 1 */
 
 static struct {
@@ -406,6 +409,17 @@ static void finish(FxZ63PortState *state) {
     job.op = 0u;
     job.step = STEP_IDLE;
     ++s_count.requests;
+    if (s_auto) {
+        /* The menu line belongs to the person. A load that a recording or a
+         * card change got in the way of is simply tried again. */
+        const uint32_t failed = s_count.failed != job.failed_before;
+        if (!failed || (s_count.last_error != FX_Z63_HOT_ERR_BUSY && s_count.last_error != FX_Z63_HOT_ERR_NOT_READY))
+            z63_menu2_load_result(state, s_request_id, !failed);
+        s_auto = 0u;
+        atomic_store_explicit(&s_ui, s_auto_ui, memory_order_release);
+        atomic_store_explicit(&s_request, 0u, memory_order_release);
+        return;
+    }
     atomic_store_explicit(&s_ui,
         s_count.needs_restart ? FX_Z63_HOT_UI_RESTART :
         s_count.failed != job.failed_before ? FX_Z63_HOT_UI_FAILED : FX_Z63_HOT_UI_DONE, memory_order_release);
@@ -442,7 +456,27 @@ static void begin(FxZ63PortState *state, uint32_t op) {
     job.step = job.resume = op == FX_Z63_HOT_APPLY || op == FX_Z63_HOT_STOP ? STEP_STOPS : STEP_FILES;
 }
 
+/* A switch turned on in the menu whose plugin is not running: load it now, so
+ * that "on" means on. One at a time; the running plugins are not touched. */
+static void load_switched_on(FxZ63PortState *state) {
+    char id[FX_BPKG_MENU_MOD_BYTES];
+    FxZ63StartupDiag start;
+    if (!z63_menu2_next_load(state, id)) return;
+    if (fx_z63_hot_refusal(state) != FX_Z63_HOT_OK) {
+        /* No plugin ran at the start: nothing can be started before the next one. */
+        fx_z63_startup_diag(&start);
+        if (start.bg_done && !fx_z63_port_can_start_workers()) z63_menu2_load_result(state, id, 0);
+        return;
+    }
+    const uint32_t ui = fx_z63_hot_ui();
+    if (fx_z63_hot_request(state, FX_Z63_HOT_LOAD, id) != FX_Z63_HOT_OK) return;
+    s_auto = 1u;
+    s_auto_ui = ui;
+    atomic_store_explicit(&s_ui, ui, memory_order_release);
+}
+
 void fx_z63_hot_tick(FxZ63PortState *state) {
+    if (state && !atomic_load_explicit(&s_request, memory_order_acquire)) load_switched_on(state);
     const uint32_t request = atomic_load_explicit(&s_request, memory_order_acquire);
     if (request < 2u) return;
     if (job.step == STEP_IDLE || job.step == STEP_STOPS || job.step == STEP_FILES) {

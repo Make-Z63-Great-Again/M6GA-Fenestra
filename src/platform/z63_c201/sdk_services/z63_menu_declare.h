@@ -127,6 +127,11 @@ uint32_t z63_menu2_list_next_text_id(void);
  * slot evicts the cached placeholder so two rows never appear. Zero feature
  * names, text or places live in the Port. */
 int z63_menu2_is_cached(const FxZ63Menu2Slot *slot);
+/* The next plugin whose cached row was switched on and that is not loaded yet.
+ * 0 when there is none. */
+int z63_menu2_next_load(FxZ63PortState *port, char id[FX_BPKG_MENU_MOD_BYTES]);
+/* How that ended. The row says so when the plugin has to wait for a restart. */
+void z63_menu2_load_result(FxZ63PortState *port, const char *id, int loaded);
 FxResult z63_menu2_load_cache(FxZ63PortState *port, const uint8_t *raw, uint32_t bytes,
                               const char (*present_ids)[FX_BPKG_MENU_MOD_BYTES],
                               uint32_t present_count);

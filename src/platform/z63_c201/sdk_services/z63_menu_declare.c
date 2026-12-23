@@ -8,6 +8,7 @@
 #include "fenestra_boot_package.h"
 #include "../../../card_boot_native.h"
 #include <stdatomic.h>
+#include <stddef.h>
 #include "fenestra_weak.h"
 
 FX_WEAK_DECL(int, fx_z63_fenestra_gate_feature_enabled, (const FxZ63PortState *, uint32_t));
@@ -17,6 +18,13 @@ FX_WEAK_DECL(void, fx_z63_fenestra_gate_mark_dirty, (FxZ63PortState *));
 /* Parallel mod_id table for cached offline rows (owner == 0). Kept outside
  * FxZ63Menu2Slot so sizeof(FxZ63Menu2Slot) stays 704 bytes. */
 static char s_cached_mod_id[Z63_MENU2_ROWS][FX_BPKG_MENU_MOD_BYTES];
+/* A cached row that was switched on: its plugin is to be loaded, or could not
+ * be and comes with the next start. Set by the menu, answered by hot_load.c. */
+enum { CACHED_LOAD_NONE, CACHED_LOAD_WANTED, CACHED_LOAD_FAILED };
+static _Atomic uint8_t s_cached_load[Z63_MENU2_ROWS];
+/* What the camera last fetched for a row. An open page keeps drawing from
+ * text_buf with that length and does not ask again. */
+static struct { uint8_t length, language; } s_shown[Z63_MENU2_ROWS];
 
 /* Text bank: 6 IDs per slot (title, help, 4 options) right after the Port's
  * own TEXT_BANK_END, followed by a shared generic dynamic-list text window
@@ -303,7 +311,9 @@ static int id_taken(FxZ63PortState *port, const char *id)
     return 0;
 }
 
-static void evict_cached_id(FxZ63PortState *port, const char *id);
+static FxZ63Menu2Slot *evict_cached_id(FxZ63PortState *port, const char *id);
+static void wipe_slot(FxZ63Menu2Slot *slot);
+static void refresh_shown_text(FxZ63Menu2Slot *slot);
 
 static uint32_t gate_code_alloc(FxZ63PortState *port)
 {
@@ -439,9 +449,10 @@ FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
         record_rej(row, FX_STATE, "dup");
         return record_reg_rc(FX_STATE);
     }
-    /* A live plugin takes over any cached offline toggle row sharing this id. */
-    evict_cached_id(port, row->id);
-    FxZ63Menu2Slot *slot = 0;
+    /* A live plugin takes over any cached offline toggle row sharing this id,
+     * in the same slot: the page that shows it can be open at this moment. */
+    FxZ63Menu2Slot *slot = evict_cached_id(port, row->id);
+    const int takeover = slot != 0;
     for (uint32_t i = 0u; i < Z63_MENU2_ROWS && !slot; ++i)
         if (!port->menu2.slots[i].in_use)
             slot = &port->menu2.slots[i];
@@ -466,7 +477,7 @@ FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
         record_rej(row, FX_BUDGET, "gate_full");
         return record_reg_rc(FX_BUDGET);
     }
-    memset(slot, 0, sizeof(*slot));
+    wipe_slot(slot);
     slot->place = row->place;
     slot->control = row->control;
     slot->order = (uint32_t)row->order;
@@ -480,6 +491,7 @@ FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
     slot->owner = owner ? owner->owner : 0u;
     slot->token = token;
     project_ext(port, slot);
+    if (takeover) refresh_shown_text(slot);
     z63_menu2_sync(port);
     *handle = slot->text_slot + 1u;
     return record_reg_rc(FX_OK);
@@ -569,6 +581,14 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
     return FX_OK;
 }
 
+/* Everything but the text: an open page may still draw it. */
+static void wipe_slot(FxZ63Menu2Slot *slot)
+{
+    memset(slot, 0, offsetof(FxZ63Menu2Slot, text_buf));
+    uint8_t *rest = (uint8_t *)slot->text_buf + sizeof(slot->text_buf);
+    memset(rest, 0, (size_t)((uint8_t *)(slot + 1) - rest));
+}
+
 static void clear_slot(FxZ63PortState *port, FxZ63Menu2Slot *slot)
 {
     uint32_t idx = (uint32_t)(slot - port->menu2.slots);
@@ -581,7 +601,9 @@ static void clear_slot(FxZ63PortState *port, FxZ63Menu2Slot *slot)
     }
     if (idx < Z63_MENU2_ROWS)
         memset(s_cached_mod_id[idx], 0, sizeof(s_cached_mod_id[idx]));
-    memset(slot, 0, sizeof(*slot));
+    if (idx < Z63_MENU2_ROWS)
+        atomic_store_explicit(&s_cached_load[idx], CACHED_LOAD_NONE, memory_order_release);
+    wipe_slot(slot);
 }
 
 int z63_menu2_is_cached(const FxZ63Menu2Slot *slot)
@@ -590,13 +612,45 @@ int z63_menu2_is_cached(const FxZ63Menu2Slot *slot)
            slot->gate_code >= 1u && slot->gate_code < Z63_MENU2_GATE_BASE;
 }
 
-static void evict_cached_id(FxZ63PortState *port, const char *id)
+static FxZ63Menu2Slot *evict_cached_id(FxZ63PortState *port, const char *id)
+{
+    FxZ63Menu2Slot *freed = 0;
+    if (!port || !id) return 0;
+    for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+        FxZ63Menu2Slot *slot = &port->menu2.slots[i];
+        if (z63_menu2_is_cached(slot) && id_equal(slot->id, id)) {
+            clear_slot(port, slot);
+            freed = slot;
+        }
+    }
+    return freed;
+}
+
+int z63_menu2_next_load(FxZ63PortState *port, char id[FX_BPKG_MENU_MOD_BYTES])
+{
+    if (!port || !id) return 0;
+    for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
+        if (atomic_load_explicit(&s_cached_load[i], memory_order_acquire) != CACHED_LOAD_WANTED ||
+            !z63_menu2_is_cached(&port->menu2.slots[i]) || !s_cached_mod_id[i][0])
+            continue;
+        memcpy(id, s_cached_mod_id[i], FX_BPKG_MENU_MOD_BYTES);
+        id[FX_BPKG_MENU_MOD_BYTES - 1u] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+void z63_menu2_load_result(FxZ63PortState *port, const char *id, int loaded)
 {
     if (!port || !id) return;
     for (uint32_t i = 0u; i < Z63_MENU2_ROWS; ++i) {
         FxZ63Menu2Slot *slot = &port->menu2.slots[i];
-        if (z63_menu2_is_cached(slot) && id_equal(slot->id, id))
-            clear_slot(port, slot);
+        if (!z63_menu2_is_cached(slot) || !id_equal(s_cached_mod_id[i], id)) continue;
+        /* A plugin that began and then failed took its row away; this is a new
+         * one from the cache that knows only the switch. */
+        atomic_store_explicit(&s_cached_load[i], !loaded && slot->value ? CACHED_LOAD_FAILED : CACHED_LOAD_NONE,
+                              memory_order_release);
+        refresh_shown_text(slot);
     }
 }
 
@@ -770,6 +824,19 @@ static const uint16_t *row_text(FxZ63Menu2Slot *slot, int32_t language, uint32_t
     if (suffix)
         while (*suffix && pos + 1u < cap)
             buffer[pos++] = *suffix++;
+    const uint32_t row = (uint32_t)(slot - fx_z63_port_state()->menu2.slots);
+    const uint32_t load = slot->value && row < Z63_MENU2_ROWS && z63_menu2_is_cached(slot)
+        ? atomic_load_explicit(&s_cached_load[row], memory_order_acquire) : CACHED_LOAD_NONE;
+    if (load != CACHED_LOAD_NONE) {
+        static const uint16_t wait_zh[] = {' ', '(', 0x8f7du, 0x5165u, 0x4e2du, ')', ' ', 0u};
+        static const uint16_t next_zh[] = {' ', '(', 0x91cdu, 0x542fu, 0x751fu, 0x6548u, ')', 0u};
+        static const uint16_t wait_tw[] = {' ', '(', 0x8f09u, 0x5165u, 0x4e2du, ')', ' ', 0u};
+        static const uint16_t next_tw[] = {' ', '(', 0x91cdu, 0x555fu, 0x751fu, 0x6548u, ')', 0u};
+        static const uint16_t *const note[2][2] = {{wait_zh, next_zh}, {wait_tw, next_tw}};
+        const uint16_t *text = note[li][load == CACHED_LOAD_FAILED];
+        while (*text && pos + 1u < cap)
+            buffer[pos++] = *text++;
+    }
     if ((slot->control == FX_Z63_MENU2_CONTROL_CHOICE ||
          slot->control == FX_Z63_MENU2_CONTROL_STATUS) && slot->value < slot->option_count) {
         const uint16_t *option = slot->options[slot->value];
@@ -811,7 +878,27 @@ static const uint16_t *row_text(FxZ63Menu2Slot *slot, int32_t language, uint32_t
     }
     buffer[pos] = 0u;
     *bytes = pos * 2u;
+    if (row < Z63_MENU2_ROWS) {
+        s_shown[row].length = (uint8_t)pos;
+        s_shown[row].language = (uint8_t)li;
+    }
     return buffer;
+}
+
+/* A row that changed without a key press: an open page draws the new text the
+ * next time it draws the row, so it must fill the length the page knows. */
+static void refresh_shown_text(FxZ63Menu2Slot *slot)
+{
+    const uint32_t row = (uint32_t)(slot - fx_z63_port_state()->menu2.slots);
+    if (row >= Z63_MENU2_ROWS || !s_shown[row].length) return;
+    const uint8_t length = s_shown[row].length;
+    uint32_t bytes = 0u;
+    (void)row_text(slot, s_shown[row].language ? 9 : 0, &bytes);
+    uint32_t pos = bytes / 2u;
+    if (pos >= length) return;
+    while (pos < length) slot->text_buf[pos++] = ' ';
+    slot->text_buf[pos] = 0u;
+    s_shown[row].length = length;
 }
 
 int z63_menu2_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes)
@@ -881,6 +968,10 @@ static uint32_t cached_toggle_set(FxZ63PortState *port, FxZ63Menu2Slot *slot, ui
     if (fx_z63_fenestra_gate_set_feature(port, slot->gate_code, (int)value) < 0)
         return 0u;
     slot->value = value;
+    const uint32_t row = (uint32_t)(slot - port->menu2.slots);
+    if (row < Z63_MENU2_ROWS)
+        atomic_store_explicit(&s_cached_load[row], value ? CACHED_LOAD_WANTED : CACHED_LOAD_NONE,
+                              memory_order_release);
     if (FX_WEAK_HOOK_PRESENT(fx_z63_fenestra_gate_mark_dirty))
         fx_z63_fenestra_gate_mark_dirty(port);
     return 1u;
@@ -1177,7 +1268,7 @@ FxResult z63_menu2_load_cache(FxZ63PortState *port, const uint8_t *raw, uint32_t
             if (ext == UINT32_MAX) continue;
         }
         uint32_t idx = (uint32_t)(slot - port->menu2.slots);
-        memset(slot, 0, sizeof(*slot));
+        wipe_slot(slot);
         slot->in_use = 1u;
         slot->owner = 0u;
         slot->gate_code = code;
