@@ -72,6 +72,9 @@ static struct {
     _Atomic uint32_t last_activity_ms;
     _Atomic uint32_t activity_seen;
     _Atomic uint32_t busy_active;
+    /* Calls that use the buffers while debug_lock is not held. Raised under
+     * the lock; the buffers are only freed under it while this is zero. */
+    _Atomic uint32_t users;
 } debug_ext;
 extern int fx_card_port_boot_aborted(void);
 extern uint32_t fx_z63_color_read_setting(uint32_t, uint32_t *);
@@ -131,6 +134,10 @@ void fx_z63_debug_ext_release(FxZ63PortState *state) {
         debug_ext.payload_bytes = 0u;
         return;
     }
+    if (atomic_load_explicit(&debug_ext.users, memory_order_acquire)) {
+        debug_ext.pending_detach = 1u;
+        return;
+    }
     if (debug_ext.attached && state) {
         uint8_t *rq = 0, *rs = 0, *cp = 0;
         const uint32_t rc = fx_ptp_detach_buffers(&state->ptp, &rq, &rs, &cp);
@@ -149,6 +156,7 @@ void fx_z63_debug_ext_poll(FxZ63PortState *state) {
                           (state->debug.attached && state->debug.enabled) ? 1u : 0u,
                           memory_order_release);
     if (debug_ext.pending_detach) {
+        if (atomic_load_explicit(&debug_ext.users, memory_order_acquire)) return;
         uint8_t *rq = 0, *rs = 0, *cp = 0;
         if (fx_ptp_detach_buffers(&state->ptp, &rq, &rs, &cp) == FX_PTP_OK) {
             debug_ext.attached = 0u;
@@ -229,6 +237,16 @@ uint32_t fx_z63_debug_fs_caps_negotiate(FxZ63PortState *state, uint32_t host_max
         }
         if (chosen) {
             fx_z63_debug_ext_release(state);
+            if (debug_ext.pending_detach) { /* the old ones are still in use */
+                fx_card_boot_release(0, rq);
+                fx_card_boot_release(0, rs);
+                fx_card_boot_release(0, cp);
+                fx_card_boot_release(0, sc);
+                out->max_chunk = FX_Z63_DEBUG_FS_CHUNK;
+                out->ptp_payload_limit = FX_PTP_PAYLOAD;
+                out->flags = base_flags;
+                return FX_Z63_DEBUG_OK;
+            }
             debug_ext.req = rq;
             debug_ext.resp = rs;
             debug_ext.comp = cp;
@@ -459,7 +477,10 @@ void fx_z63_debug_orphan_poll(FxZ63PortState *state) {
     /* Finish deferred abort cleanup (TMP removal and cached handle close) off
      * the debug_lock path, even while the plugin stays attached. */
     fx_z63_debug_fs_drain(state);
-    fx_z63_debug_ext_poll(state);
+    if (!atomic_exchange_explicit(&state->debug_lock, 1u, memory_order_acquire)) {
+        fx_z63_debug_ext_poll(state);
+        unlock(state);
+    }
     if (state->debug.attached ||
         !atomic_load_explicit(&state->ptp.enabled, memory_order_acquire))
         return;
@@ -473,7 +494,7 @@ void fx_z63_debug_shutdown(FxZ63PortState *state) {
      * power-off until the battery is pulled. Revoke without the lock if so. */
     const int held = lock(state);
     fx_ptp_enable(&state->ptp, 0);
-    fx_z63_debug_ext_release(state);
+    if (held) fx_z63_debug_ext_release(state);
     atomic_store_explicit(&debug_ext.busy_active, 0u, memory_order_release);
     state->debug.enabled = 0u;
     state->debug.write_enabled = 0u;
@@ -515,8 +536,10 @@ FxResult fx_z63_debug_resource(FxZ63PortState *state, uint32_t operation,
             return FX_CAPABILITY;
         }
         const int enabled = state->debug.enabled != 0u;
+        atomic_fetch_add_explicit(&debug_ext.users, 1u, memory_order_acq_rel);
         unlock(state);
         if (enabled) fx_z63_ptp_poll();
+        atomic_fetch_sub_explicit(&debug_ext.users, 1u, memory_order_acq_rel);
         if (!lock(state)) return FX_BUSY;
         FxResult polled = FX_OK;
         if (!state->debug.attached || !binding_match(state, owner, token))
@@ -684,11 +707,15 @@ static uint32_t typed_call(FxZ63PortState *state, const FxZ63DebugControlCall *c
     uint8_t buffer[sizeof(reply->data)];
     const int card = command_touches_card(call->command);
     const uint32_t epoch = card ? fx_z63_debug_fs_epoch() : 0u;
-    if (card) unlock(state);
+    if (card) {
+        atomic_fetch_add_explicit(&debug_ext.users, 1u, memory_order_acq_rel);
+        unlock(state);
+    }
     uint32_t status = fx_z63_debug_control_call(
         state, call, call->payload, call->bytes,
         buffer, (uint32_t)sizeof(buffer), &produced);
     if (card) {
+        atomic_fetch_sub_explicit(&debug_ext.users, 1u, memory_order_acq_rel);
         if (!lock(state)) return FX_Z63_DEBUG_BUSY;
         /* Revoked or disabled while the card was busy: drop the answer. */
         if (!state->debug.attached || !state->debug.enabled) {
@@ -873,8 +900,10 @@ FxResult fx_z63_debug_control_resource(FxZ63PortState *state, uint32_t operation
                 FxZ63DebugControlBulkExec exec;
                 memcpy(&exec, request->data, sizeof(exec));
                 uint32_t ptp_rc = FX_PTP_OK;
+                atomic_fetch_add_explicit(&debug_ext.users, 1u, memory_order_acq_rel);
                 unlock(state);
                 const uint32_t st = fx_z63_debug_control_bulk_exec(state, &exec, &ptp_rc);
+                atomic_fetch_sub_explicit(&debug_ext.users, 1u, memory_order_acq_rel);
                 if (!lock(state)) return FX_BUSY;
                 reply->value[0] = st;
                 reply->value[1] = ptp_rc;
