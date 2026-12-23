@@ -130,6 +130,8 @@ typedef struct {
     uint64_t decl_signature;
     /* Category page (1..4) the user last entered via fx_z63_menu_page. */
     uint32_t decl_active_category;
+    /* About page, allocated the first time the user opens it. */
+    FxNativeMenu *_Atomic about;
 } FxZ63Menu;
 _Static_assert(offsetof(FxZ63Menu, descriptor) == 0u, "published state starts with the descriptor");
 
@@ -1410,6 +1412,47 @@ static void lut_list_refresh(FxZ63Menu *state) {
         state->lut_scanned_log = log;
 }
 
+/* About page (page 0x7002). Plain information rows in the stock list style:
+ * the label carries the fact and the help line under the list explains it, so
+ * no new drawing path is needed. Built on first use to keep the boot-time menu
+ * allocation unchanged. */
+static FxNativePage *about_page(FxZ63Menu *state) {
+    FxNativeMenu *menu = atomic_load_explicit(&state->about, memory_order_acquire);
+    if (menu) return &menu->page;
+    if (!state->donor_row) return 0;
+    FxNativeEntry entries[ABOUT_ROWS];
+    for (uint32_t i = 0u; i < ABOUT_ROWS; ++i)
+        entries[i] = (FxNativeEntry){ABOUT_ROW_TEXT + i * 2u, ABOUT_ROW_ID + i,
+                                     0u, 0u, (uintptr_t)handled, ABOUT_PAGE};
+    const uintptr_t callbacks[5] = {
+        (uintptr_t)handled, (uintptr_t)handled, 0x403c32c8u,
+        (uintptr_t)handled, (uintptr_t)handled,
+    };
+    const FxNativeMenuProfile profile = {
+        setup(), state->donor_row, state->navigation, state->nav_terminal,
+        0x2abu, {state->select_events[0], state->select_events[1],
+                 state->select_events[2], state->select_events[3]},
+        0x712u, FENESTRA_PAGE,
+    };
+    menu = fx_card_boot_allocate(0, (uint32_t)sizeof(*menu));
+    if (!menu) return 0;
+    memset(menu, 0, sizeof(*menu));
+    if (fx_native_menu_build(menu, &profile, ABOUT_PAGE, ABOUT_TEXT, entries,
+                             ABOUT_ROWS, callbacks) != FX_OK) {
+        fx_card_boot_release(0, menu);
+        return 0;
+    }
+    for (uint32_t i = 0u; i < ABOUT_ROWS; ++i)
+        menu->rows[i].word[1] = ABOUT_ROW_TEXT + i * 2u + 1u;
+    FxNativeMenu *expected = 0;
+    if (!atomic_compare_exchange_strong_explicit(&state->about, &expected, menu,
+            memory_order_acq_rel, memory_order_acquire)) {
+        fx_card_boot_release(0, menu);
+        menu = expected;
+    }
+    return &menu->page;
+}
+
 /* One install at a time: the settings worker and the Setup page getter can
  * race before owner->menu is published. The full text bank is built once
  * inside this section (no dynamic text_ensure table), so the lock also
@@ -1616,12 +1659,14 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         {CAT_FOCUS_TEXT, 0x7ff5u, 1u, 0u, (uintptr_t)handled, FOCUS_CATEGORY_PAGE},
         {CAT_SYSTEM_TEXT, 0x7ff6u, 1u, 0u, (uintptr_t)handled, SYSTEM_CATEGORY_PAGE},
         {RESTORE_FACTORY_TEXT, 0x7ff7u, 0u, 0u, (uintptr_t)restore_factory, FENESTRA_PAGE},
+        {ABOUT_TEXT, ABOUT_ENTRY_ROW_ID, 1u, 0u, (uintptr_t)handled, ABOUT_PAGE},
     };
-    static const uint16_t main_help[8u] = {
+    static const uint16_t main_help[9u] = {
         MAIN_HELP_TEXT_BASE, MAIN_HELP_TEXT_BASE + 7u,
         MAIN_HELP_TEXT_BASE + 1u, MAIN_HELP_TEXT_BASE + 3u,
         MAIN_HELP_TEXT_BASE + 4u, MAIN_HELP_TEXT_BASE + 5u,
         MAIN_HELP_TEXT_BASE + 6u, MAIN_HELP_TEXT_BASE + 9u,
+        ABOUT_HELP_TEXT,
     };
     if (fx_native_menu_build(&state->menu, &main_profile, FENESTRA_PAGE, FENESTRA_TEXT,
                              main_entries, (uint32_t)(sizeof(main_entries) / sizeof(*main_entries)), callbacks) != FX_OK ||
@@ -1632,7 +1677,7 @@ void fx_z63_menu_install(FxZ63PortState *owner) {
         menu_install_end();
         return;
     }
-    for (uint32_t i = 0u; i < 8u; ++i)
+    for (uint32_t i = 0u; i < 9u; ++i)
         state->menu.rows[i].word[1] = main_help[i];
     if (!build_category_menu(state, &state->photo_menu, PHOTO_CATEGORY_PAGE,
                              CAT_PHOTO_TITLE_TEXT, Z63_CATEGORY_PHOTO, callbacks) ||
@@ -1973,6 +2018,7 @@ FxNativePage *fx_z63_menu_page(uint32_t group, uint32_t id) {
     FxZ63Menu *state = menu_state();
     if (state) {
         if (page == FENESTRA_PAGE) return &state->menu.page;
+        if (page == ABOUT_PAGE) return about_page(state);
         if (page == PHOTO_CATEGORY_PAGE) { sync_declared_pages(state); state->decl_active_category = 1u; return &state->photo_menu.page; }
         if (page == VIDEO_CATEGORY_PAGE) { sync_declared_pages(state); state->decl_active_category = 2u; return &state->video_category_menu.page; }
         if (page == FOCUS_CATEGORY_PAGE) { sync_declared_pages(state); state->decl_active_category = 3u; return &state->focus_menu.page; }
@@ -2115,6 +2161,9 @@ uint64_t fx_z63_menu_navigate(uint32_t page) {
                   page == VIDEO_CATEGORY_PAGE || page == FOCUS_CATEGORY_PAGE ||
                   page == SYSTEM_CATEGORY_PAGE))
         return ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page);
+    if (state && page == ABOUT_PAGE)
+        return about_page(state)
+            ? ((uint64_t (*)(uint32_t, uint32_t))(uintptr_t)0x403be714u)(2u, page) : 0u;
     if (state && page == MENU2_OWN_PAGE) {
         uint32_t plugin = state->owner->menu2.own_page_owner;
         if (!plugin) return 0u;

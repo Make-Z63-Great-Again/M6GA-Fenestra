@@ -5,12 +5,14 @@
 #include "../menu_layout.h"
 #include "../../../../core/extension_gate/z63_feature_catalog.h"
 #include "fenestra_memory.h"
+#include "fenestra_native_namespace.h"
 
 enum {
     SETUP_PAGE = 690u,
     VIDEO_PAGE = 0x10Au,
     MONITOR_PAGE = 0x193u,
     FENESTRA_PAGE = 0x7000u,
+    ABOUT_PAGE = FX_NATIVE_ABOUT_PAGE,
     H265_OPTION_PAGE = 0x7004u,
     NRAW_OPTION_PAGE = 0x7005u,
     DESQ_OPTION_PAGE = 0x7006u,
@@ -131,6 +133,19 @@ _Static_assert(FX_Z63_AF_OVERLAY_TEXT_BASE + FX_Z63_AF_OVERLAY_TEXT_COUNT == CAT
 #define LUT_NEXT_TEXT (MAIN_HELP_TEXT_END + 1u)
 _Static_assert(LUT_NEXT_TEXT + 1u <= TEXT_BANK_END,
                "Fenestra help and LUT paging text IDs fit before text bank end");
+
+/* About page: entry label, entry help, then one (label, help) pair per row. */
+enum {
+    ABOUT_ROWS = 5u,
+    ABOUT_TEXT = 3640u,
+    ABOUT_HELP_TEXT,
+    ABOUT_ROW_TEXT,
+    ABOUT_TEXT_END = ABOUT_ROW_TEXT + ABOUT_ROWS * 2u,
+    ABOUT_ENTRY_ROW_ID = 0x7ffcu,
+    ABOUT_ROW_ID = 0x7fe0u
+};
+_Static_assert(ABOUT_TEXT > LUT_NEXT_TEXT && ABOUT_TEXT_END <= 3669u,
+               "About text IDs use the free tail of the menu text bank");
 
 #include "../video_native_menu.h"
 

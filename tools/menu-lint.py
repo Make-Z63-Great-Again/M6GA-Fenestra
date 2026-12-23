@@ -39,11 +39,11 @@ def main() -> int:
     ]
     source_text = "\n".join(menu.read_text(encoding="utf8") for menu in menus)
     main_rows = re.search(r"main_entries\[\] = \{(.*?)\n    \};", source_text, re.S)
-    main_help = re.search(r"static const uint16_t main_help\[8u\] = \{(.*?)\n    \};",
+    main_help = re.search(r"static const uint16_t main_help\[9u\] = \{(.*?)\n    \};",
                           source_text, re.S)
     if not main_rows or not main_help:
         errors.append("main menu row/help tables are missing")
-    elif main_rows.group(1).count("{") != main_help.group(1).count("MAIN_HELP_TEXT_BASE"):
+    elif main_rows.group(1).count("{") != main_help.group(1).count("HELP_TEXT"):
         errors.append("main menu rows and help entries are out of sync")
     if "id == (int32_t)THERMAL_SWITCH_TEXT" not in source_text:
         errors.append("thermal menu row has no text resolver")
