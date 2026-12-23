@@ -1,4 +1,4 @@
-"""C2.01 in-camera Safe Format: pinned preimages, slot-0 identity and gate decisions."""
+"""C2.01 in-camera Safe Format: pinned preimages, slot identity and gate decisions."""
 import os
 import shutil
 import subprocess
@@ -24,31 +24,65 @@ class SafeFormatPreimageTests(unittest.TestCase):
             self.skipTest(STOCK_IMAGE)
         sites = preimages.validate(EG.read_bytes())
         self.assertEqual([s[0] for s in sites], ["format.slot0", "format.slot1"])
-        self.assertEqual(sites[0][1:4], (0x40328388, 0x402E428C, 0x97FEEFC1))
-        self.assertEqual(sites[1][1:4], (0x403284F4, 0x402E3D28, 0x97FEEE0D))
+        # Slot 0 is the CFexpress slot (A:), slot 1 the SD slot (B:).
+        self.assertEqual(sites[0][1:4], (0x403284F4, 0x402E3D28, 0x97FEEE0D))
+        self.assertEqual(sites[1][1:4], (0x40328388, 0x402E428C, 0x97FEEFC1))
 
     def test_drift_is_rejected(self):
         if EG is None:
             self.skipTest(STOCK_IMAGE)
         image = bytearray(EG.read_bytes())
-        image[0x40328388 - preimages.BASE] ^= 0xFF
-        with self.assertRaises(ValueError):
-            preimages.validate(bytes(image))
-        image = bytearray(EG.read_bytes())
-        image[0x42B6B860 - preimages.BASE + 0x90] ^= 0x01
-        with self.assertRaises(ValueError):
-            preimages.validate(bytes(image))
+        for address in (0x403284F4, 0x40328388, 0x42B6B7A8 + 8, 0x42B6B7A8 + 0x28,
+                        0x42B6B8C8 + 0x10, 0x403288E4, 0x40327B50, 0x40327E78, 0x40327E80):
+            with self.subTest(hex(address)):
+                offset = address - preimages.BASE
+                image[offset] ^= 0x01
+                with self.assertRaises(ValueError):
+                    preimages.validate(bytes(image))
+                image[offset] ^= 0x01
 
-    def test_build_routes_only_slot0_and_pins_rmdir_setattr(self):
+    def test_called_functions_are_entries(self):
+        """0x402e692c, the address used before, is inside the rmdir wrapper."""
+        if EG is None:
+            self.skipTest(STOCK_IMAGE)
+        image = EG.read_bytes()
+        at = 0x402E692C - preimages.BASE
+        old = ("rmdir", 0x402E692C, 80, preimages.sha256(image[at:at + 80]).hexdigest())
+        calls = preimages.FS_CALLS
+        try:
+            preimages.FS_CALLS = (old,)
+            with self.assertRaisesRegex(ValueError, "not a function entry"):
+                preimages.validate(image)
+        finally:
+            preimages.FS_CALLS = calls
+
+    def test_build_routes_both_slots_and_pins_calls(self):
+        if EG is not None:
+            import build_z63_card_port as port_build
+            routes, flags = port_build.safe_format_routes(EG.read_bytes())
+            self.assertEqual([r[:2] for r in routes], [
+                (0x403284F4, 0x97FEEE0D), (0x40328388, 0x97FEEFC1), (0x40327E78, 0x9400030B)])
+            self.assertEqual([r[3] for r in routes], [
+                "fx_z63_safe_format_gate_thunk", "fx_z63_safe_format_sd_gate_thunk",
+                "fx_z63_safe_format_erase_gate_thunk"])
+            self.assertEqual(set(flags), {
+                "--defsym=fx_z63_safe_format_rmdir=0x402e6914",
+                "--defsym=fx_z63_safe_format_setattr=0x402e687c",
+                "--defsym=fx_z63_safe_format_mount=0x402e35c8",
+                "--defsym=fx_z63_safe_format_unmount=0x402e3628"})
         build = (ROOT / "host/build_z63_card_port.py").read_text(encoding="utf-8")
         self.assertIn("safe_format_preimages.validate(original)", build)
-        self.assertIn("'fx_z63_safe_format_rmdir'", build)
-        self.assertIn("'fx_z63_safe_format_setattr'", build)
         self.assertIn("'src/card_safe_format.c', 'src/memory.c'", build)
         routes = (ROOT / "src/platform/z63_c201/safe_format_routes.S").read_text(encoding="ascii")
-        self.assertIn(".quad 0xa0305dd28, 0xa0305ddb8", routes)
-        self.assertNotIn("403284f4", routes.lower())
-        self.assertNotIn("0x402e3d28", routes.lower())
+        self.assertIn(".quad 0xa0305db30, 0xa0305db60", routes)
+        self.assertIn("ldr x16, 1f", routes)
+        self.assertIn("1:  .quad 0x402e3d28", routes)
+        self.assertIn("1:  .quad 0x402e428c", routes)
+        # The Port's own file wrappers may redirect A:\\FENESTRA to the boot card.
+        source = (ROOT / "src/platform/z63_c201/safe_format.c").read_text(encoding="utf-8")
+        for name in ("fx_z63_journal_native_remove", "fx_z63_card_mkdir", "fx_z63_directory_open",
+                     "fx_z63_directory_next", "fx_z63_directory_close", "port_drive()"):
+            self.assertNotIn(name, source)
 
 
 FIXTURE = r"""
@@ -62,36 +96,84 @@ FIXTURE = r"""
 #include <string.h>
 
 static FxZ63PortState g_port;
-static int g_master = 1, g_feature = 1, g_mounted = 1, g_aborted = 0;
+static int g_master = 1, g_feature = 1, g_mounted = 0, g_aborted = 0;
 static uint32_t g_stock_calls = 0u;
 static int g_fenestra_exists = 1, g_dcim_exists = 1;
 static uint32_t g_unlinks = 0u, g_rmdirs = 0u, g_mkdirs = 0u;
 
-static uintptr_t g_row0[0x90 / 8], g_row1[0x90 / 8];
-const uintptr_t fx_z63_safe_format_slot_rows[2] = {
-    (uintptr_t)g_row0, (uintptr_t)g_row1
+/* CardService data of the two slots; the volumes start unmounted. g_slot is the
+ * card the test formats: a call for the other one is an error. */
+static uint32_t g_slot = 0u;
+static uint8_t g_volume[2][0x20];
+static uint8_t *g_volume_row[2] = {g_volume[0], g_volume[1]};
+static uint64_t g_media[2][3] = {{11u, 22u, 33u}, {44u, 55u, 66u}};
+static uint64_t *g_media_row[2] = {g_media[0], g_media[1]};
+uintptr_t const fx_z63_safe_format_volume[2] = {
+    (uintptr_t)g_volume_row, (uintptr_t)g_media_row
 };
-#define SLOT0_CTX ((uint64_t)0xAAAA0000u)
-#define SLOT1_CTX ((uint64_t)0xBBBB0000u)
+static uint32_t g_mount_calls = 0u, g_unmount_calls = 0u, g_mount_status[2];
+#define SLOT0_CTX ((uint64_t)(uintptr_t)"A:")
+#define SLOT1_CTX ((uint64_t)(uintptr_t)"B:")
+#define CTX (g_slot ? SLOT1_CTX : SLOT0_CTX)
+
+static void check_drive(const char *path) {
+    assert(path[0] == (g_slot ? 'B' : 'A') && path[1] == ':');
+}
+uint32_t fx_z63_safe_format_mount(const char *drive, void *volume, const uint64_t *media) {
+    check_drive(drive);
+    assert(!drive[2] && volume == g_volume[g_slot]);
+    assert(media != g_media[g_slot] && !memcmp(media, g_media[g_slot], sizeof(g_media[0])));
+    uint32_t status = g_mount_status[g_mount_calls++ & 1u];
+    g_mounted = !status;
+    return status;
+}
+uint32_t fx_z63_safe_format_unmount(const char *drive) {
+    check_drive(drive);
+    assert(!drive[2]);
+    g_unmount_calls += (uint32_t)g_mounted;
+    g_mounted = 0;
+    return 0u;
+}
 
 FxZ63PortState *fx_z63_port_state(void) { return &g_port; }
 int fx_z63_item51_master(const FxZ63Item51 *s) { (void)s; return g_master; }
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *p, uint32_t id) {
     (void)p; return id == Z63_FEATURE_SAFE_FORMAT ? g_feature : 0;
 }
-int fx_card_port_card_mounted(void) { return g_mounted; }
 int fx_card_port_boot_aborted(void) { return g_aborted; }
 void *fx_card_boot_allocate(void *c, uint32_t n) { (void)c; return malloc(n); }
 void fx_card_boot_release(void *c, void *p) { (void)c; free(p); }
 
+static uint64_t stock(uint32_t slot, uint64_t a0, uint64_t a7) {
+    assert(!g_mounted); /* the stock format expects an unmounted volume */
+    assert(slot == g_slot && a0 && a7 == 7u);
+    ++g_stock_calls;
+    return 0u;
+}
 uint64_t fx_z63_safe_format_stock(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
-    ++g_stock_calls;
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6;
+    return stock(0u, a0, a7);
+}
+uint64_t fx_z63_safe_format_sd_stock(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6;
+    return stock(1u, a0, a7);
+}
+static uint64_t format(uint64_t context) {
+    return (g_slot ? fx_z63_safe_format_sd_gate : fx_z63_safe_format_gate)(context, 1, 2, 3, 4, 5, 6, 7);
+}
+
+static uint32_t g_erases = 0u, g_card_state = 0u;
+uint64_t fx_z63_safe_format_erase_stock(uint32_t slot, uint32_t *state) {
+    assert(slot == g_slot && state == &g_card_state && !g_mounted);
+    ++g_erases;
     return 0u;
 }
 
 static uint32_t mock_dir_open(const char *path, int32_t *fd) {
+    assert(g_mounted);
+    check_drive(path);
     if (strstr(path, "FENESTRA")) {
         if (!g_fenestra_exists) return FX_SAFE_FORMAT_MISSING;
     } else if (strstr(path, "MISC")) {
@@ -105,76 +187,119 @@ static uint32_t mock_dir_open(const char *path, int32_t *fd) {
 static uint32_t mock_dir_next(int32_t fd, void *entry) {
     (void)fd; (void)entry; return FX_SAFE_FORMAT_DIR_END;
 }
-uint32_t fx_z63_journal_native_remove(const char *p) { (void)p; ++g_unlinks; return 0u; }
-uint32_t fx_z63_safe_format_rmdir(const char *p) { (void)p; ++g_rmdirs; return 0u; }
-uint32_t fx_z63_card_mkdir(const char *p) { (void)p; ++g_mkdirs; return 0u; }
+uint32_t fx_z63_stock_journal_native_remove(const char *p) { check_drive(p); ++g_unlinks; return 0u; }
+uint32_t fx_z63_safe_format_rmdir(const char *p) { check_drive(p); ++g_rmdirs; return 0u; }
+uint32_t fx_z63_stock_card_mkdir(const char *p) { check_drive(p); ++g_mkdirs; return 0u; }
 uint32_t fx_z63_safe_format_setattr(const char *p, uint32_t a) { (void)p; (void)a; return 0u; }
-uint32_t fx_z63_directory_open(const char *p, int32_t *fd) { return mock_dir_open(p, fd); }
-uint32_t fx_z63_directory_next(int32_t fd, void *e) { return mock_dir_next(fd, e); }
-uint32_t fx_z63_directory_close(int32_t fd) { (void)fd; return 0u; }
+uint32_t fx_z63_stock_directory_open(const char *p, int32_t *fd) { return mock_dir_open(p, fd); }
+uint32_t fx_z63_stock_directory_next(int32_t fd, void *e) { return mock_dir_next(fd, e); }
+uint32_t fx_z63_stock_directory_close(int32_t fd) { (void)fd; return 0u; }
 
-int main(void) {
+/* Every decision, for the card in one slot. */
+static void check_slot(uint32_t slot) {
+    g_slot = slot;
     memset(&g_port, 0, sizeof(g_port));
-    g_row0[1] = (uintptr_t)SLOT0_CTX;
-    g_row1[1] = (uintptr_t)SLOT1_CTX;
+    memset(g_volume, 0, sizeof(g_volume));
+    g_stock_calls = g_erases = g_mkdirs = g_mount_calls = g_unmount_calls = 0u;
 
-    assert(fx_z63_safe_format_is_slot0(SLOT0_CTX) == 1);
-    assert(fx_z63_safe_format_is_slot0(SLOT1_CTX) == 0);
-    assert(fx_z63_safe_format_is_slot0(0u) == 0);
-    assert(fx_z63_safe_format_is_slot0(0xDEAD0000u) == 0);
-
-    /* 1. Slot 0, on, A:\FENESTRA present: intercepted, stock never runs. */
-    g_feature = 1; g_fenestra_exists = 1; g_mounted = 1;
-    assert(fx_z63_safe_format_gate(SLOT0_CTX, 1, 2, 3, 4, 5, 6, 7) == 0u);
+    /* 1. On, FENESTRA folder present: intercepted, stock never runs. */
+    g_feature = 1; g_fenestra_exists = 1;
+    assert(format(CTX) == 0u);
     assert(g_stock_calls == 0u);
     assert(atomic_load(&g_port.safe_format.intercepts) == 1u);
+    assert(g_mount_calls == 1u && g_unmount_calls == 1u && !g_mounted);
     assert(g_mkdirs == 0u); /* DCIM already exists: not re-created */
 
     /* 1b. DCIM missing: re-created so the camera sees a usable card. */
     g_dcim_exists = 0;
-    assert(fx_z63_safe_format_gate(SLOT0_CTX, 1, 2, 3, 4, 5, 6, 7) == 0u);
+    assert(format(CTX) == 0u);
     assert(g_stock_calls == 0u);
     assert(g_mkdirs == 1u);
     assert(atomic_load(&g_port.safe_format.intercepts) == 2u);
     g_dcim_exists = 1;
 
-    /* 2. Slot 1 with the feature on: stock runs. */
-    assert(fx_z63_safe_format_gate(SLOT1_CTX, 1, 2, 3, 4, 5, 6, 7) == 0u);
+    /* 2. The name of the other drive or an unknown one: stock runs. */
+    assert(format(slot ? SLOT0_CTX : SLOT1_CTX) == 0u);
     assert(g_stock_calls == 1u);
     assert(atomic_load(&g_port.safe_format.hits) == 2u);
+    assert(g_mount_calls == 2u);
 
-    /* 3. Feature off: stock runs even on slot 0. */
+    /* 3. Feature off: stock runs. */
     g_feature = 0;
-    assert(fx_z63_safe_format_gate(SLOT0_CTX, 1, 2, 3, 4, 5, 6, 7) == 0u);
+    assert(format(CTX) == 0u);
     assert(g_stock_calls == 2u);
     assert(atomic_load(&g_port.safe_format.hits) == 2u);
 
     /* 4. Master off behaves like feature off. */
     g_feature = 1; g_master = 0;
-    assert(fx_z63_safe_format_gate(SLOT0_CTX, 1, 2, 3, 4, 5, 6, 7) == 0u);
+    assert(format(CTX) == 0u);
     assert(g_stock_calls == 3u);
     g_master = 1;
 
-    /* 5. A card without A:\FENESTRA is a plain card: stock format passes. */
+    /* 5. A card without the folder is a plain card: stock format passes. */
     g_fenestra_exists = 0;
-    assert(fx_z63_safe_format_gate(SLOT0_CTX, 1, 2, 3, 4, 5, 6, 7) == 0u);
+    assert(format(CTX) == 0u);
     assert(g_stock_calls == 4u);
     assert(atomic_load(&g_port.safe_format.passes) == 1u);
     g_fenestra_exists = 1;
 
-    /* 6. Card not mounted / boot aborted: fail closed, stock never runs. */
-    g_mounted = 0;
-    assert(fx_z63_safe_format_gate(SLOT0_CTX, 1, 2, 3, 4, 5, 6, 7) == FX_SAFE_FORMAT_ERROR);
-    assert(g_stock_calls == 4u);
+    /* 6. Card I/O error or boot aborted: fail closed, stock never runs. */
+    g_mount_calls = 0u; g_mount_status[0] = UINT32_C(0x80005011);
+    assert(format(CTX) == 0x80005011u);
+    assert(g_stock_calls == 4u && g_mount_calls == 1u);
     assert(atomic_load(&g_port.safe_format.errors) == 1u);
-    g_mounted = 1; g_aborted = 1;
-    assert(fx_z63_safe_format_gate(SLOT0_CTX, 1, 2, 3, 4, 5, 6, 7) == FX_SAFE_FORMAT_ERROR);
-    assert(g_stock_calls == 4u);
+    g_mount_calls = 0u; g_mount_status[0] = 0u; g_aborted = 1;
+    assert(format(CTX) == FX_SAFE_FORMAT_ERROR);
+    assert(g_stock_calls == 4u && g_mount_calls == 0u);
     g_aborted = 0;
 
-    /* 7. Unknown context object: never treated as slot 0. */
-    assert(fx_z63_safe_format_gate(0xDEAD0000u, 1, 2, 3, 4, 5, 6, 7) == 0u);
-    assert(g_stock_calls == 5u);
+    /* 6b. No volume data yet: also refused. */
+    g_volume_row[slot] = 0;
+    assert(format(CTX) == FX_SAFE_FORMAT_ERROR);
+    assert(g_stock_calls == 4u && g_mount_calls == 0u);
+    g_volume_row[slot] = g_volume[slot];
+
+    /* 7. Second mount try, as in the stock code: works, then protected. */
+    uint32_t kept = atomic_load(&g_port.safe_format.intercepts);
+    g_mount_status[0] = UINT32_C(0x80001006);
+    assert(format(CTX) == 0u);
+    assert(g_stock_calls == 4u && g_mount_calls == 2u && g_volume[slot][0x15] == 0x0bu);
+    assert(atomic_load(&g_port.safe_format.intercepts) == kept + 1u);
+
+    /* 8. Unformatted card: no folder to keep, stock formats it. */
+    g_mount_calls = 0u; g_mount_status[1] = UINT32_C(0x80001006);
+    assert(format(CTX) == 0u);
+    assert(g_stock_calls == 5u && g_mount_calls == 2u);
+    g_mount_status[0] = g_mount_status[1] = 0u;
+
+    /* 9. Full format: the erase is skipped only for a card with the folder. */
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(g_erases == 0u && !g_mounted);
+    g_mount_calls = 0u;
+    g_feature = 0;
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(g_erases == 1u && g_mount_calls == 0u);
+    g_feature = 1; g_fenestra_exists = 0;
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(g_erases == 2u && !g_mounted);
+    g_fenestra_exists = 1; g_mount_calls = 0u;
+    g_mount_status[0] = UINT32_C(0x80005010); /* card error: erase nothing */
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(g_erases == 2u);
+    g_mount_calls = 0u; g_mount_status[0] = g_mount_status[1] = UINT32_C(0x80001006);
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(g_erases == 3u); /* unformatted */
+    g_mount_status[0] = g_mount_status[1] = 0u;
+
+}
+
+int main(void) {
+    assert(fx_z63_safe_format_is_drive(SLOT0_CTX, 0u) && fx_z63_safe_format_is_drive(SLOT1_CTX, 1u));
+    assert(!fx_z63_safe_format_is_drive(SLOT1_CTX, 0u) && !fx_z63_safe_format_is_drive(SLOT0_CTX, 1u));
+    assert(!fx_z63_safe_format_is_drive(0u, 0u) && !fx_z63_safe_format_is_drive(SLOT0_CTX, 2u));
+    assert(!fx_z63_safe_format_is_drive((uint64_t)(uintptr_t)"A:X", 0u));
+    check_slot(0u);
+    check_slot(1u);
     (void)g_unlinks; (void)g_rmdirs;
     return 0;
 }
