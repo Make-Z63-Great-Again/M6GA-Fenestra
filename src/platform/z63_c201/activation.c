@@ -189,16 +189,20 @@ static uint32_t s_has_precap;
 static _Atomic uint32_t s_precap_recorded;
 #endif
 enum { DEFERRED_ID_CAP = 64u };
-static FxZ63BootPkgHolder *s_deferred_holder;
+static _Atomic(FxZ63BootPkgHolder *) s_deferred_holder;
 static uint32_t s_deferred_count;
 /* Plugins are settled; the directory check and bg_done are still owed. */
 static _Atomic uint32_t s_finish_due;
 static char s_deferred_ids[DEFERRED_ID_CAP][FX_MODULE_ID_BYTES];
 
+/* The settings worker and the power-off path both want this reference: one gets it. */
+static FxZ63BootPkgHolder *take_deferred_holder(void) {
+    return atomic_exchange_explicit(&s_deferred_holder, (FxZ63BootPkgHolder *)0, memory_order_acq_rel);
+}
+
 static void run_deferred_dir_verify(FxZ63PortState *state) {
-    FxZ63BootPkgHolder *holder = s_deferred_holder;
+    FxZ63BootPkgHolder *holder = take_deferred_holder();
     if (!holder) return;
-    s_deferred_holder = 0;
     if (fx_card_port_boot_aborted() || !fx_card_port_card_mounted()) {
         fx_z63_boot_pkg_release(holder);
         return;
@@ -633,7 +637,9 @@ static FxResult start_inventory(FxZ63PortState *state,FxModuleInventory *invento
         s_deferred_count = started < DEFERRED_ID_CAP ? started : DEFERRED_ID_CAP;
         if (fx_z63_port_can_start_workers() && fx_z63_catalog_needs_dir_verify()) {
             fx_z63_boot_pkg_retain(holder);
-            s_deferred_holder = holder;
+            atomic_store_explicit(&s_deferred_holder, holder, memory_order_release);
+            /* A power-off since the check above has already looked for it. */
+            if (!fx_z63_port_can_start_workers()) fx_z63_boot_pkg_release(take_deferred_holder());
         }
         uint32_t done = 0u;
         for (uint32_t i = 0u; i < started; ++i) if (recorded(state, i)) ++done;
@@ -798,11 +804,7 @@ void fx_z63_startup_stop(FxZ63PortState *state) {
     atomic_fetch_or_explicit(&state->settings,FX_Z63_SETTINGS_STOP,memory_order_acq_rel);
     atomic_store_explicit(&s_bg_active, 0u, memory_order_release);
     atomic_store_explicit(&s_finish_due, 0u, memory_order_release);
-    if (s_deferred_holder) {
-        FxZ63BootPkgHolder *h = s_deferred_holder;
-        s_deferred_holder = 0;
-        fx_z63_boot_pkg_release(h);
-    }
+    fx_z63_boot_pkg_release(take_deferred_holder());
     signal_stop(state);
     if(atomic_exchange_explicit(&state->cleanup_claimed,1u,memory_order_acq_rel))return;
     uint32_t status_bits = 0u;
