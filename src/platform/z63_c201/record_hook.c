@@ -848,6 +848,14 @@ static uint64_t rec_resv_locked(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
     FxZ63PortState *port = fx_z63_port_state();
     FxZ63RecordSession *s = port ? &port->record : 0;
     if (!s || !policy) return fx_z63_record_stock_reserve(a0, a1, a2, a3, a4, a5, a6, a7);
+    /* The release of the last recording may have missed the lock. */
+    if (atomic_load_explicit(&s->auto_active, memory_order_acquire) &&
+        rec_ld8((uintptr_t)REC_FLAG) == 0u && rec_ld32((uintptr_t)REC_HANDLE) == 0u) {
+        atomic_store_explicit(&s->auto_active, 0u, memory_order_release);
+        atomic_store_explicit(&s->h265_open, 0u, memory_order_release);
+        atomic_store_explicit(&s->handle, 0u, memory_order_release);
+        s->kind = FX_Z63_RECORD_KIND_NONE;
+    }
     if (atomic_load_explicit(&s->phase, memory_order_acquire) == FX_Z63_RECORD_ACTIVE ||
         atomic_load_explicit(&s->auto_active, memory_order_acquire) ||
         atomic_load_explicit(&s->h265_open, memory_order_acquire))
