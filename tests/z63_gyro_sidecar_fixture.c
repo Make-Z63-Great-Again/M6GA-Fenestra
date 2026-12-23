@@ -7,6 +7,15 @@
 
 static FxZ63PortState host_port;
 uint32_t fx_test_z63_movie_state;
+int fx_test_z63_media_removed;
+/* The camera is idle again and has closed every file. */
+static void stop_movie(void) {
+    fx_test_z63_movie_state = 0u;
+    for (uint32_t i = 0u; i < 32u; ++i) {
+        fx_z63_gyro_video_closed(i);
+        fx_z63_gyro_video_closed(1u << 16 | i);
+    }
+}
 uint32_t fx_test_z63_media_error;
 int fx_test_z63_boot_card_ready;
 static uint32_t route_word = UINT32_C(0x17c5eae7);
@@ -102,7 +111,7 @@ static FxZ63GyroStatus status_now(void) {
 
 static void reset_all(void) {
     memset(&host_port, 0, sizeof(host_port));
-    fx_test_z63_movie_state = 0u;
+    stop_movie();
     route_word = UINT32_C(0x17c5eae7);
     open_calls = write_calls = close_calls = remove_calls = rename_calls = 0u;
     open_result = 7;
@@ -253,7 +262,7 @@ static void record(int16_t mark, uint32_t n, const char *path) {
     movie_open(path);
     fx_test_z63_movie_state = 2u;
     sample(mark, n);
-    fx_test_z63_movie_state = 0u;
+    stop_movie();
     sample(mark, 1u);
 }
 
@@ -305,7 +314,7 @@ static void test_recordings_stay_apart(void) {
     assert(!clip_get(&clip));                       /* still being recorded */
     movie_open("B:\\DCIM\\100NV\\DSC_0001.~OV");     /* the second card */
     movie_open("A:\\MISC\\INDEX.DAT");
-    fx_test_z63_movie_state = 0u;
+    stop_movie();
     record(22, 60u, "A:\\DCIM\\100NV\\DSC_0002.~EV");  /* begins before the first is read */
     assert(clip_get(&clip) && clip.samples == 100u && clip.dropped == 0u &&
            clip.tick_hz == 24000000u && clip.start_ticks == 24000000u);
@@ -325,7 +334,7 @@ static void test_recordings_stay_apart(void) {
     record(0, 0u, "A:\\DCIM\\100NV\\DSC_0003.~OV");
     fx_test_z63_movie_state = 2u;
     sample(33, 5u);
-    fx_test_z63_movie_state = 0u;
+    stop_movie();
     assert(clip_get(&clip) && clip.samples == 0u && clip.start_ticks == UINT64_MAX);
     assert(clip_release(clip.id) == FX_OK);
     assert(clip_get(&clip) && clip.samples == 5u && clip.path[0] == '\0');
@@ -359,7 +368,7 @@ static void test_too_many_recordings(void) {
     assert(got == 8);
     /* The one in progress has lost its start, so it is left out as a whole. */
     sample(50, 10u);
-    fx_test_z63_movie_state = 0u;
+    stop_movie();
     assert(!clip_get(&clip));
     record(60, 10u, "A:\\DCIM\\100NV\\DSC_0060.~OV");
     assert(clip_get(&clip) && clip_read(clip.id, 60) == 10u);
@@ -415,7 +424,7 @@ static void test_both_ways_to_make_a_file(void) {
     fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0001.MP4", 0x301u, 0, 6u);
     fx_test_z63_movie_state = 2u;
     sample(1, 5u);
-    fx_test_z63_movie_state = 0u;
+    stop_movie();
     assert(clip_get(&clip) && clip.samples == 5u);
     assert(strcmp(clip.path, "A:\\DCIM\\100NV\\DSC_0001.NEV") == 0);
     assert(clip_release(clip.id) == FX_OK);
@@ -432,7 +441,7 @@ static void test_both_ways_to_make_a_file(void) {
     fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0002.MOV", 0u, 1, 5u);
     fx_test_z63_movie_state = 2u;
     sample(2, 5u);
-    fx_test_z63_movie_state = 0u;
+    stop_movie();
     assert(clip_get(&clip) && strcmp(clip.path, "A:\\DCIM\\100NV\\DSC_0002.MOV") == 0);
     assert(clip_release(clip.id) == FX_OK);
 
@@ -446,7 +455,7 @@ static void test_both_ways_to_make_a_file(void) {
     fx_z63_gyro_video_opened("A:\\NIKON\\X.LOG", 0x302u, 0, 5u);
     fx_test_z63_movie_state = 2u;
     sample(3, 5u);
-    fx_test_z63_movie_state = 0u;
+    stop_movie();
     assert(clip_get(&clip) && clip.path[0] == '\0' && clip_release(clip.id) == FX_OK);
     trace = trace_now();
     assert(trace.open_count == before.open_count + 3u);
@@ -458,7 +467,51 @@ static void test_both_ways_to_make_a_file(void) {
     assert(trace_now().open_count == trace.open_count);
 }
 
+/* The button on the camera records without ever changing the movie state word:
+ * only the files say when a recording begins and ends. */
+static void test_files_alone(void) {
+    FxZ63GyroClip clip;
+    reset_all();
+    arm();
+    attach();
+    sample(9, 3u);                                  /* live view */
+    FxZ63GyroTrace before = trace_now();
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0001.NEV", 0x101u, 0, 0u);
+    sample(1, 5u);
+    fx_z63_gyro_video_opened("B:\\DCIM\\100NV\\DSC_0001.NEV", 0x101u, 0, 0x10000u);
+    fx_z63_gyro_video_closed(7u);                   /* some other file */
+    fx_z63_gyro_video_closed(0u);
+    sample(1, 5u);
+    assert(!clip_get(&clip) && trace_now().movie_state == 2u);
+    fx_z63_gyro_video_closed(0x10000u);
+    sample(9, 3u);
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0002.MOV", 0x101u, 0, 3u);
+    sample(2, 4u);
+    assert(clip_get(&clip) && clip.samples == 10u && clip_read(clip.id, 1) == 10u);
+    assert(strcmp(clip.path, "A:\\DCIM\\100NV\\DSC_0001.NEV") == 0);
+    assert(clip_release(clip.id) == FX_OK && !clip_get(&clip));
+    /* The card goes away, and no close ever comes. */
+    fx_test_z63_media_removed = 1;
+    assert(clip_get(&clip) && clip.samples == 4u && clip_release(clip.id) == FX_OK);
+    fx_test_z63_media_removed = 0;
+    assert(trace_now().movie_state == 0u);
+    FxZ63GyroTrace trace = trace_now();
+    assert(trace.hook_calls[2] == before.hook_calls[2] + 14u && trace.state_count == before.state_count + 4u);
+    assert(trace.opens[before.open_count % FX_Z63_GYRO_TRACE_OPENS].state == 0u &&
+           (trace.opens[before.open_count % FX_Z63_GYRO_TRACE_OPENS].kind & FX_Z63_GYRO_OPEN_NAMED));
+    /* Playback opens the same names, but makes no file. */
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0002.MOV", 0x1u, 0, 3u);
+    assert(trace_now().movie_state == 0u);
+    /* Closed while the switch was off. */
+    fx_z63_gyro_video_opened("A:\\DCIM\\100NV\\DSC_0003.MOV", 0x101u, 0, 3u);
+    fx_z63_gyro_set_enabled(&host_port, 0);
+    fx_z63_gyro_video_closed(3u);
+    fx_z63_gyro_set_enabled(&host_port, 1);
+    assert(trace_now().movie_state == 0u && !clip_get(&clip));
+}
+
 int main(void) {
+    test_files_alone();
     test_both_ways_to_make_a_file();
     test_recordings_stay_apart();
     test_too_many_recordings();

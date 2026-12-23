@@ -51,6 +51,9 @@ void fx_z63_gyro_video_opened(const char *path, uint32_t flags, int stream, uint
     ++gyro_note_calls;
 }
 
+static uint32_t gyro_closed = UINT32_MAX;
+void fx_z63_gyro_video_closed(uint32_t handle) { gyro_closed = handle; }
+
 uint64_t fx_z63_movie_stock_write(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;
@@ -367,6 +370,7 @@ static void test_watchdog_force_and_record_edges(void) {
     const uint32_t opens = stock_open_calls, closes = stock_close_calls;
     assert(fx_z63_movie_write_gate(0, 0, 1, 0, 0, 0, 0, 0) == 0u && stock_write_calls == 1u);
     assert(fx_z63_movie_close_gate(3u) == 0u && stock_close_calls == closes + 1u);
+    assert(gyro_closed == 3u);
     assert(!((uint32_t)fx_z63_movie_open_gate((uint64_t)(uintptr_t)"B:\\DCIM\\X.MOV", 0, 0, 0) >> 31));
     assert(stock_open_calls == opens + 1u && rejected_calls == 0u);
     assert(fx_z63_media_suspend_gate(0, 0, 0, 0, 0, 0, 0, 0) == 0u);

@@ -81,6 +81,9 @@ void fx_z63_gyro_note_video_open(const char *path, int created);
  * status record needs. */
 void fx_z63_gyro_video_opened(const char *path, uint32_t flags, int stream,
                               uint32_t result);
+/* The camera closed a file of its own. The recording ends with its last one. */
+void fx_z63_gyro_video_closed(uint32_t handle);
+
 /* Startup (settings worker entry) and shutdown (worker exit). */
 void fx_z63_gyro_init(struct FxZ63PortState *port);
 void fx_z63_gyro_finish(struct FxZ63PortState *port);

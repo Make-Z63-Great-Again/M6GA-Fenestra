@@ -87,9 +87,49 @@ static uint32_t movie_state(void)
 #endif
 }
 
+static int card_removed(void)
+{
+#if defined(__aarch64__)
+    return fx_z63_port_media_removed();
+#else
+    extern int fx_test_z63_media_removed;
+    return fx_test_z63_media_removed;
+#endif
+}
+
 #if !defined(__aarch64__)
 __attribute__((weak)) uint32_t fx_test_z63_movie_state;
+__attribute__((weak)) int fx_test_z63_media_removed;
 #endif
+
+/* The word above belongs to another recording path: it stays 0 while the button
+ * on the camera records. What always happens is that the camera makes a video
+ * file and closes it at the end, so that is what counts. One bit per open file,
+ * in one word per card; the camera's handle is the card << 16 | the bit. */
+static _Atomic uint32_t g_video_files[2];
+
+static uint32_t video_file_bit(uint32_t handle)
+{
+    return (handle >> 16) < 2u && (handle & 0xffffu) < 32u ? UINT32_C(1) << (handle & 0xffffu) : 0u;
+}
+
+static void video_files_forget(void)
+{
+    atomic_store_explicit(&g_video_files[0], 0u, memory_order_release);
+    atomic_store_explicit(&g_video_files[1], 0u, memory_order_release);
+}
+
+/* 0 idle, 1 starting, 2 recording, 3 stopping, as in the camera's own word. */
+static uint32_t recorder_state(void)
+{
+    if (atomic_load_explicit(&g_video_files[0], memory_order_acquire) |
+        atomic_load_explicit(&g_video_files[1], memory_order_acquire)) {
+        /* No close may come for a file on a card that was taken out. */
+        if (!card_removed()) return 2u;
+        video_files_forget();
+    }
+    return movie_state();
+}
 
 static uint64_t tick_count(void)
 {
@@ -231,7 +271,7 @@ static int clip_flag(uint32_t word, uint32_t flag)
 /* The oldest finished recording. 0 when there is none. */
 static int clip_finished(uint32_t *id)
 {
-    uint32_t word = clip_observe(movie_state());
+    uint32_t word = clip_observe(recorder_state());
     *id = atomic_load_explicit(&g_clip_oldest, memory_order_acquire);
     uint32_t behind = clip_distance(clip_id(word), *id);
     return behind ? behind < GYRO_CLIPS : (word & GYRO_CLIP_SKIP) != 0u;
@@ -375,7 +415,7 @@ uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj)
     if (gyro && atomic_load_explicit(&fx_z63_gyro_hook_armed, memory_order_acquire) &&
         atomic_load_explicit(&gyro->app_ready, memory_order_acquire) &&
         atomic_load_explicit(&gyro->enabled, memory_order_acquire)) {
-        uint32_t state = movie_state();
+        uint32_t state = recorder_state();
         uint32_t clip = clip_observe(state);
         atomic_fetch_add_explicit(&g_hook_calls[state & 3u], 1u, memory_order_relaxed);
         if (state != 2u) return UINT64_C(0x41025488);
@@ -424,7 +464,7 @@ void fx_z63_gyro_note_video_open(const char *path, int created)
         !atomic_load_explicit(&gyro->enabled, memory_order_acquire) ||
         !created)
         return;
-    uint32_t state = movie_state();
+    uint32_t state = recorder_state();
     uint32_t clip = clip_observe(state);
     if (state == 0u) return;
     uint32_t seq = atomic_load_explicit(&g_video_path_seq, memory_order_acquire);
@@ -459,9 +499,15 @@ void fx_z63_gyro_video_opened(const char *path, uint32_t flags, int stream,
      * ordinary open that asks for a new one. A recording can come from both. */
     int created = stream || (flags & UINT32_C(0x300)) != 0u;
     int video = movie_name(path);
-    int named = created && video && state != 0u && !(result & UINT32_C(0x80000000));
+    uint32_t bit = result & UINT32_C(0x80000000) ? 0u : video_file_bit(result);
+    int named = created && video && bit;
     if (state == 0u && !(created && video)) return;
-    if (named) fx_z63_gyro_note_video_open(path, 1);
+    if (named) {
+        /* A second file of the same recording changes nothing here. */
+        (void)clip_observe(recorder_state());
+        atomic_fetch_or_explicit(&g_video_files[result >> 16], bit, memory_order_acq_rel);
+        fx_z63_gyro_note_video_open(path, 1);
+    }
     if (!created && !video) return;
     /* Two threads can open files. An entry is left out rather than waited for. */
     if (atomic_exchange_explicit(&g_open_lock, 1u, memory_order_acquire)) return;
@@ -479,11 +525,22 @@ void fx_z63_gyro_video_opened(const char *path, uint32_t flags, int stream,
     atomic_store_explicit(&g_open_lock, 0u, memory_order_release);
 }
 
+/* Also when the switch was turned off meanwhile, and when the close failed:
+ * the camera is done with the file either way. */
+void fx_z63_gyro_video_closed(uint32_t handle)
+{
+    uint32_t bit = video_file_bit(handle);
+    if (!bit || !(atomic_fetch_and_explicit(&g_video_files[handle >> 16], ~bit,
+                                            memory_order_acq_rel) & bit))
+        return;
+    (void)clip_observe(recorder_state());
+}
+
 static void fill_trace(const FxZ63PortState *port, FxZ63GyroTrace *out)
 {
     const FxZ63GyroSidecar *gyro = &port->gyro;
     memset(out, 0, sizeof(*out));
-    out->movie_state = movie_state();
+    out->movie_state = recorder_state();
     trace_state(out->movie_state);
     out->now_ms = tick_ms();
     out->tick_hz = (uint32_t)tick_rate();
@@ -514,6 +571,7 @@ void fx_z63_gyro_init(FxZ63PortState *port)
     atomic_store_explicit(&fx_z63_gyro_hook_armed, 0u, memory_order_release);
     atomic_store_explicit(&g_open_fd, FX_Z63_GYRO_OPEN_FD_NONE, memory_order_release);
     clear_video_path();
+    video_files_forget();
     clips_reset();
     FxZ63GyroSidecar *gyro = &port->gyro;
     gyro->fd = -1;
@@ -583,6 +641,7 @@ void fx_z63_gyro_set_enabled(FxZ63PortState *port, int on)
     }
     atomic_store_explicit(&gyro->enabled, 0u, memory_order_release);
     atomic_store_explicit(&fx_z63_gyro_hook_armed, 0u, memory_order_release);
+    video_files_forget();
     close_open_fd(port);
     atomic_store_explicit(&gyro->recording, 0u, memory_order_release);
     reset_capture(gyro);
@@ -668,7 +727,7 @@ static void fill_status(const FxZ63PortState *port, FxZ63GyroStatus *out)
     out->clips_done = atomic_load_explicit(&gyro->clips_done, memory_order_acquire);
     out->rows = atomic_load_explicit(&gyro->rows, memory_order_acquire);
     out->last_error = atomic_load_explicit(&gyro->last_result, memory_order_acquire);
-    out->movie_state = movie_state();
+    out->movie_state = recorder_state();
     out->samples = atomic_load_explicit(&gyro->samples, memory_order_acquire);
     out->ring_dropped = atomic_load_explicit(&gyro->ring.dropped, memory_order_acquire);
     uint32_t head = atomic_load_explicit(&gyro->ring.head, memory_order_acquire);
@@ -842,7 +901,7 @@ FxResult fx_z63_gyro_resource(void *context, uint32_t op, const FxNamedBinding *
             atomic_store_explicit(&g_clip_oldest, (id + 1u) & GYRO_CLIP_MASK,
                                   memory_order_release);
             /* It was the newest too, so nothing follows until the camera is idle. */
-            if (id == clip_id(word)) (void)clip_observe(movie_state());
+            if (id == clip_id(word)) (void)clip_observe(recorder_state());
             return FX_OK;
         }
         if (!wanted.max_samples ||

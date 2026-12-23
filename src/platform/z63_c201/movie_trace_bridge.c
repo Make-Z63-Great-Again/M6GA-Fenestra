@@ -368,6 +368,7 @@ uint64_t fx_z63_movie_close_gate(uint64_t handle64)
     fx_z63_item51_file_closed(handle);
     uint64_t result = fx_z63_movie_stock_close(handle64);
     if (FX_WEAK_HOOK_PRESENT(fx_z63_recording_files_changed)) fx_z63_recording_files_changed();
+    if (port) fx_z63_gyro_video_closed(handle);
     if (port && ((uint32_t)result & UINT32_C(0x80000000)) == 0u) {
         FxZ63MovieTrace *trace = &port->movie_trace;
         movie_handle_lock(trace);
