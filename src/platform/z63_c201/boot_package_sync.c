@@ -376,7 +376,7 @@ static void run_sync(FxZ63PortState *port) {
     }
     if (!s_refresh && meta.valid && !meta.from_bak &&
         (meta.flags & (uint32_t)FX_BPKG_FLAG_SELECTION) != 0u &&
-        meta.flags == want_flags && meta.selection_mask == enabled_mask &&
+        (meta.flags & ~(uint32_t)FX_BPKG_FLAG_MENU_CACHE) == want_flags && meta.selection_mask == enabled_mask &&
         meta.source_count == meta.dir_mod_count && meta.dir_mod_count > 0u) {
         s_clean_valid = 1u;
         s_clean_flags = want_flags;
