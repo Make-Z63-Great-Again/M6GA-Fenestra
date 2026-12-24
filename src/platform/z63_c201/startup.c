@@ -6,6 +6,7 @@
 #include "card_boot_profile.h"
 #include "fenestra_startup_files.h"
 #include "fenestra_shutdown_epoch.h"
+#include "rewrite_port.h"
 #include "fenestra_memory.h"
 #include "movie_trace_bridge.h"
 #include "fenestra_gate.h"
@@ -46,6 +47,8 @@ FX_WEAK_DECL(uint32_t, fx_z63_diag_last_step, (void));
 #endif
 FX_WEAK_DECL(void, fx_z63_debug_orphan_poll, (FxZ63PortState *));
 FX_WEAK_DECL(void, fx_z63_burst_c40_tick, (FxZ63PortState *));
+FX_WEAK_DECL(void, fx_z63_recording_files_changed, (void));
+FX_WEAK_DECL(void, fx_z63_stabilizer_tick, (void)); /* module_services/stabilizer_guide.c */
 
 /* LOADTIME/BOOTREC/DIAG and any deferred FXGT upgrade save are written here,
  * from the settings worker, never from the Sysc APP_READY dispatch: on the
@@ -214,10 +217,14 @@ void fx_z63_startup_maintenance(FxZ63PortState *state) {
     if (state && FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_poll) &&
         !(FX_WEAK_HOOK_PRESENT(fx_z63_port_card_quiet) && fx_z63_port_card_quiet(state))) fx_z63_boot_pkg_sync_poll(state);
     if (state && FX_WEAK_HOOK_PRESENT(fx_z63_hot_tick)) fx_z63_hot_tick(state);
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_stabilizer_tick)) fx_z63_stabilizer_tick();
     if (state) fx_z63_font_boot_if_attached(state);
     if (state && FX_WEAK_HOOK_PRESENT(fx_z63_fn3_boot_if_attached)) fx_z63_fn3_boot_if_attached(state);
     if (state) (void)fx_z63_fenestra_gate_r3d_retry(state);
     if (FX_WEAK_HOOK_PRESENT(fx_z63_burst_c40_tick)) fx_z63_burst_c40_tick(state);
+    /* Ends a recording whose last file was closed on a path the Port does not see. */
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_recording_files_changed)) fx_z63_recording_files_changed();
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_rewrite_tick)) fx_z63_rewrite_tick();
     fx_z63_movie_trace_tick(state);
     if (FX_WEAK_HOOK_PRESENT(fx_z63_debug_orphan_poll)) fx_z63_debug_orphan_poll(state);
     if (state) atomic_fetch_sub_explicit(&s_maintenance_active, 1u, memory_order_release);

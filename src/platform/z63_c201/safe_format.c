@@ -93,11 +93,15 @@ static uint32_t sf_mount(uint32_t slot)
     return status;
 }
 
-/* 0x80005010..12 are card I/O errors. The stock code reports every other mount
- * failure as an unformatted card, which has no FENESTRA folder to keep. */
+/* The two mount results that say what is on the card: 0x80001006 = no usable
+ * boot record, also after the second try; 0x80006003 = a partition type that is
+ * neither FAT nor exFAT. Such a card has no FENESTRA folder to keep. The stock
+ * code also reports a damaged exFAT header (0x80008002), a busy file system and
+ * a full mount table as "unformatted"; none of them shows that the folder is
+ * gone, so here they refuse. */
 static int sf_unformatted(uint32_t status)
 {
-    return status && status - UINT32_C(0x80005010) >= 3u;
+    return status == UINT32_C(0x80001006) || status == UINT32_C(0x80006003);
 }
 
 /* 1 when the card holds the FENESTRA folder or when that cannot be told. */
@@ -148,7 +152,7 @@ static int run_safe_format(FxZ63PortState *port, uint32_t slot, uint32_t *status
 uint64_t fx_z63_safe_format_erase_gate(uint32_t slot, uint32_t *card_state)
 {
     /* The stock caller does not read the result. */
-    if (slot < 2u && fx_z63_port_state() && sf_enabled() && sf_must_keep(slot)) return 0u;
+    if (fx_z63_port_state() && sf_enabled() && (slot >= 2u || sf_must_keep(slot))) return 0u;
     return fx_z63_safe_format_erase_stock(slot, card_state);
 }
 
@@ -156,8 +160,15 @@ uint64_t fx_z63_safe_format_erase_gate(uint32_t slot, uint32_t *card_state)
 static int sf_gate(uint32_t slot, uint64_t context, uint32_t *status)
 {
     FxZ63PortState *port = fx_z63_port_state();
-    return !port || !sf_enabled() || !fx_z63_safe_format_is_drive(context, slot) ||
-           run_safe_format(port, slot, status);
+    if (!port || !sf_enabled()) return 1;
+    if (!fx_z63_safe_format_is_drive(context, slot)) {
+        /* On, but which card this is cannot be told. */
+        atomic_store_explicit(&port->safe_format.last_status, FX_SAFE_FORMAT_ERROR, memory_order_relaxed);
+        atomic_fetch_add_explicit(&port->safe_format.errors, 1u, memory_order_relaxed);
+        *status = FX_SAFE_FORMAT_ERROR;
+        return 0;
+    }
+    return run_safe_format(port, slot, status);
 }
 
 uint64_t fx_z63_safe_format_gate(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,

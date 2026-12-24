@@ -349,6 +349,7 @@ static FxResult graceful_stop(FxZ63ModuleWorker *w) {
  * continued at once; only the wait after an idle reply grows. */
 #define FX_Z63_SETTLE_MS 3000u
 #define FX_Z63_IDLE_POLL_MS 100u
+#define FX_Z63_COMPUTE_SLICE_MS 10u
 FX_WEAK_DECL(int, fx_z63_debug_busy_poll, (void));
 static int is_debug_bridge_worker(const FxZ63ModuleWorker *w) {
     if (!w) return 0;
@@ -451,6 +452,7 @@ static void run(void *context) {
     atomic_store_explicit(&w->phase,FX_Z63_WORKER_ACTIVE,memory_order_release);
     FxWorkerPace pace={0};
     const uint64_t active_at=fx_card_boot_clock_ms(0);
+    uint64_t slept_at=active_at;
     FxServiceModule *api=w->buffers.api;
     FxServiceExchange *exchange=w->buffers.exchange;
     while(running(w)) {
@@ -478,7 +480,15 @@ static void run(void *context) {
         int module_result=0;
         r=fx_z63_session_invoke(w->session,w->entry.budget_ms,&module_result);
         if(r==FX_INTERRUPTED) {
-            if((r=fx_card_boot_wait_ms(0,1u))!=FX_OK)break;
+            /* Any interrupt ends the EL0 slice, the system tick too. Stock tasks
+             * of a higher priority have run by now; sleeping every time would
+             * cost a computing module half of its time. The sleep is for the
+             * few stock tasks below this priority. */
+            const uint64_t after=fx_card_boot_clock_ms(0);
+            if(after<slept_at || after-slept_at>=FX_Z63_COMPUTE_SLICE_MS) {
+                if((r=fx_card_boot_wait_ms(0,1u))!=FX_OK)break;
+                slept_at=fx_card_boot_clock_ms(0);
+            }
             continue;
         }
         if(r!=FX_OK)break;
@@ -695,6 +705,14 @@ FxResult fx_z63_worker_start_pkg(const FxDiscoveredModule *entry,uint32_t owner,
         fail->kind=FX_Z63_PLUGIN_FAIL_WORKER_MEMORY;fail->requested=worker_bytes;
         r=FX_BUDGET;
     }
+    if(r==FX_OK && !reused) {
+        void *left=fx_card_boot_allocate(0,FX_Z63_STOCK_HEAP_RESERVE);
+        if(left)fx_card_boot_release(0,left);
+        else {
+            fail->kind=FX_Z63_PLUGIN_FAIL_BUDGET;fail->requested=scope_bytes+worker_bytes;
+            r=FX_BUDGET;
+        }
+    }
     if(r==FX_OK) {
         memset(w,0,sizeof(*w));
 #ifdef FX_HOT_RESUME
@@ -832,6 +850,15 @@ const char *fx_z63_worker_owner_id(const FxPlatformOwner *owner) {
     for (uint32_t i = 0u; owner && i < count; ++i)
         if (state->workers[i] && &state->workers[i]->platform == owner) return state->workers[i]->entry.id;
     return 0;
+}
+
+FxResult fx_z63_worker_lend(FxPlatformOwner *owner,uintptr_t address,uint32_t bytes,int add) {
+    const FxZ63PortState *state=fx_z63_port_state();
+    const uint32_t count=state && state->workers?atomic_load_explicit(&state->worker_count,memory_order_acquire):0u;
+    for(uint32_t i=0u;owner && i<count;++i)
+        if(state->workers[i] && &state->workers[i]->platform==owner)
+            return state->workers[i]->session?fx_z63_session_lend(state->workers[i]->session,address,bytes,add):FX_STATE;
+    return FX_STALE;
 }
 
 uint32_t fx_z63_worker_ui_receipts(const FxZ63ModuleWorker *w) {

@@ -25,11 +25,12 @@ typedef struct {
     uint32_t kind, requested, native, created;
 } FxZ63PluginFail;
 /* Stock-heap reserve. The stock allocator exposes no "bytes left" call, so
- * workers stop being created once this boot's running total would cross this
- * budget; the stock tasks that allocate after us must still get memory.
- * shortcut: a fixed budget measured on C2.01, raise/lower once the real heap
- * size is documented. */
-enum { FX_Z63_PLUGIN_HEAP_BUDGET = 4u * 1024u * 1024u };
+ * workers stop being created once this boot's running total would cross the
+ * budget. The pool ('General') has 11 MiB, of which the stock firmware used
+ * 1.0 to 1.6 MiB in the emulator. The stock tasks that allocate after us must
+ * still get memory: a worker is also refused unless FX_Z63_STOCK_HEAP_RESERVE
+ * can be had in one piece after its own memory was taken. */
+enum { FX_Z63_PLUGIN_HEAP_BUDGET = 7u * 1024u * 1024u, FX_Z63_STOCK_HEAP_RESERVE = 2u * 1024u * 1024u };
 
 /* If the RTOS owns a task after a failed resume, *out remains owned until reboot. */
 /* *fail (optional) says which stock call failed and with what value. */
@@ -59,6 +60,8 @@ FxResult fx_z63_worker_result(const FxZ63ModuleWorker *);
 const char *fx_z63_worker_name(const FxZ63ModuleWorker *);
 /* Id of the module a platform owner belongs to; 0 when it is no running worker's. */
 const char *fx_z63_worker_owner_id(const FxPlatformOwner *);
+/* Whole pages of ordinary memory for one module (add 1), or no longer (0). For services, on the module's own task. */
+FxResult fx_z63_worker_lend(FxPlatformOwner *,uintptr_t address,uint32_t bytes,int add);
 int fx_z63_worker_entered(const FxZ63ModuleWorker *);
 uint32_t fx_z63_worker_ui_receipts(const FxZ63ModuleWorker *);
 /* Milliseconds the worker spent reading, hashing and mapping its package. */

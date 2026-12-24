@@ -62,6 +62,8 @@ FEATURES = ('FX_PLATFORM_PROFILE=1', 'FX_NATIVE_SCENE=1', 'FX_NATIVE_TASKS=1', '
 HOT_CORE_SOURCES = frozenset({
     'src/memory.c', 'src/sha256.c', 'src/native_nor_redirect.c', 'src/scene.c',
 })
+# Runs in tasks of the firmware that use the floating point registers themselves.
+FLOAT_SOURCES = frozenset({'src/services/record_sound_dsp.c'})
 CORE_INTERNAL_SKIP = frozenset({
     *IMPORTS,
     'fx_universal_core_start',
@@ -223,7 +225,8 @@ def extract_pie_image(elf_path: Path, table: dict) -> dict:
     )
 
 
-def compile_pie_sources(out, name, sources, *, defines=(), include_dirs=(), timeout=180):
+def compile_pie_sources(out, name, sources, *, defines=(), include_dirs=(), prelude={}, timeout=180):
+    # prelude: {source: header read before it}
     extra_inc = [item for inc in include_dirs for item in ('-I', inc)]
     inputs = []
     for i, source in enumerate(sources):
@@ -235,12 +238,15 @@ def compile_pie_sources(out, name, sources, *, defines=(), include_dirs=(), time
             args = [
                 '-std=c11', *opt_flags, '-fpie', '-fvisibility=hidden',
                 '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
-                '-DFX_FREESTANDING=1', '-ffreestanding', '-fno-builtin', '-mgeneral-regs-only',
-                '-mstrict-align', '-fno-stack-protector', '-fno-unwind-tables',
+                '-DFX_FREESTANDING=1', '-ffreestanding', '-fno-builtin',
+                *(() if rel in FLOAT_SOURCES else ('-mgeneral-regs-only',)),
+                '-mno-outline-atomics', '-mstrict-align', '-fno-stack-protector', '-fno-unwind-tables',
                 '-fno-asynchronous-unwind-tables', '-ffunction-sections', '-fdata-sections',
             ]
         else:
             args = []
+        if rel in prelude:
+            args += ['-include', prelude[rel]]
         run('clang', '--target=aarch64-none-elf', *args, *['-D' + value for value in defines],
             '-I', ROOT / 'include', '-I', ROOT / 'src', *extra_inc, '-I', out, '-c', path, '-o', obj, timeout=timeout)
         inputs.append(obj)

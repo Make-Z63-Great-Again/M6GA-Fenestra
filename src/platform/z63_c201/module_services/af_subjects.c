@@ -1,0 +1,110 @@
+/* camera.af.subjects v1 on the Z6III C2.01; the service itself is src/services/af_subjects.c. Reads only.
+ *
+ * The detection's table is at *0xa03d927e0. A subject has up to one part per class (0 face, 2 head); the parts are in
+ * arrays per class behind the subjects. The images are in a ring of six at 0xa03d927e8: count, the entry written next,
+ * then per entry the frame number and four image descriptions. The parts' places are in pixels of the third one:
+ * 0x40ff09c8 takes a small part out of it with the numbers of the table, and reads one byte of brightness per pixel.
+ * The DSP writes the pictures; 0x41188954 tells how its addresses are seen by the processor. */
+#include "services.h"
+#include "af_firmware.h"
+#include "services/af_subjects.h"
+
+#define TABLE UINT64_C(0xa03d927e0)
+#define RING UINT64_C(0xa03d927e8)
+#define REQUEST UINT64_C(0xa03ab8a70)
+#define READY UINT64_C(0xa04b86200)
+#define REGIONS UINT64_C(0xa04cf3098)       /* 16 bytes each: start, how it is seen */
+#define DSP_VIEW UINT64_C(0x840000000)
+#define CPU_VIEW UINT64_C(0xc40000000)
+enum { ENTRIES = 6, ENTRY = 0x1a0, FRAME = 8, IMAGE = 0xd0, PITCH = 0x28, WIDTH = 0x36, HEIGHT = 0x38, PLANE = 0x50,
+       PARTS = 0x848, CLASS = 0x4ac8, PART = 0x2e0, PARTS_MAX = 26, REGIONS_MAX = 16, SIDE_MIN = 16, SIDE_MAX = 1024 };
+
+static int32_t half(const volatile uint8_t *p, uint32_t at) { return *(const volatile int16_t *)(const volatile void *)(p + at); }
+
+/* one entry of the ring, seen from its start in RING */
+static const volatile uint8_t *entry(uint32_t i) { return fw_view(RING + (uint64_t)i * ENTRY, ENTRY + 8u); }
+static int newest(uint32_t *i)
+{
+    const volatile uint8_t *r = fw_view(RING, 8u);
+    if (!r || !af_word(r, 0u) || af_word(r, 4u) >= ENTRIES) return 0;
+    *i = (af_word(r, 4u) + ENTRIES - 2u) % ENTRIES;            /* one before the last: the DSP is done with it */
+    return 1;
+}
+static uint64_t seen(uint64_t at)
+{
+    if (at < DSP_VIEW || at >= CPU_VIEW) return at;
+    const volatile uint8_t *r = fw_view(REGIONS, (REGIONS_MAX + 1u) * 16u);
+    for (uint32_t i = 0u; r && i < REGIONS_MAX; ++i)           /* the region ends where the next one starts */
+        if (at < *(const volatile uint64_t *)(const volatile void *)(r + 16u * (i + 1u))) return af_word(r, 16u * i + 8u) == 1u ? at - DSP_VIEW + CPU_VIEW : at;
+    return 0u;
+}
+
+int fx_subjects_image(uint32_t frame, FxSubjectsImage *o)
+{
+    uint32_t i;
+    if (!newest(&i)) return 0;
+    const volatile uint8_t *e = entry(i);
+    for (uint32_t n = 0u; frame && n < ENTRIES && (!e || af_word(e, FRAME) != frame); ++n) e = entry(i = (i + 1u) % ENTRIES);
+    if (!e || !af_word(e, FRAME) || (frame && af_word(e, FRAME) != frame)) return 0;
+    const volatile uint8_t *d = e + IMAGE;
+    *o = (FxSubjectsImage){.frame = af_word(e, FRAME), .place = i, .pitch = half(d, PITCH) & 0xffff, .width = half(d, WIDTH), .height = half(d, HEIGHT)};
+    if (o->width < SIDE_MIN || o->height < SIDE_MIN || o->width > SIDE_MAX || o->height > SIDE_MAX || o->pitch < o->width || o->pitch > 4 * SIDE_MAX) return 0;
+    const uint64_t at = seen(*(const volatile uint64_t *)(const volatile void *)(d + PLANE)), bytes = (uint64_t)(uint32_t)(o->pitch * o->height);
+    o->luma = fw_view(at, bytes);
+    if (o->luma) fw_flush(at, bytes);                          /* the processor's own copy may be an older picture */
+    return 1;
+}
+int fx_subjects_image_same(const FxSubjectsImage *i)
+{
+    const volatile uint8_t *e = entry(i->place);
+    return e && af_word(e, FRAME) == i->frame;
+}
+uint32_t fx_subjects_entry(uint32_t *frame, uint32_t *words, uint32_t room)
+{
+    uint32_t i;
+    const volatile uint8_t *e = newest(&i) ? entry(i) : 0;
+    if (!e) return 0u;
+    if (room > ENTRY / 4u) room = ENTRY / 4u;
+    for (uint32_t k = 0u; k < room; ++k) words[k] = af_word(e, FRAME + 4u * k);
+    *frame = af_word(e, FRAME);
+    return room;
+}
+
+int fx_subjects_state(SubjectsLook *l)
+{
+    const volatile uint8_t *t = af_subjects(af_pointer(TABLE));
+    if (!t) return 0;
+    FxSubjectsImage image;
+    if (fx_subjects_image(0u, &image)) { l->frame = image.frame; l->width = image.width; l->height = image.height; }
+    l->total = af_word(t, AF_COUNT_AT);
+    l->af_request = FW_AT(uint32_t, REQUEST + 0x188u);
+    l->af_mode = FW_AT(uint32_t, REQUEST + 0x190u);
+    l->af_id = FW_AT(uint32_t, AF_CURRENT) == AF_VALID ? FW_AT(int32_t, AF_CURRENT + 4u) : -1;
+    l->af_ready = FW_AT(uint8_t, READY);
+    return 1;
+}
+int fx_subjects_next(uint32_t *at, Subject *s)
+{
+    const uint64_t table = af_pointer(TABLE);
+    const volatile uint8_t *t = af_subjects(table);
+    for (; t && *at < AF_SUBJECTS; ++*at) {
+        const volatile uint8_t *e = t + *at * AF_SUBJECT_BYTES;
+        if (af_word(e, AF_S_STATE) != AF_VALID) continue;
+        s->birth = af_birth(e); s->number = *at; s->id = (int32_t)af_word(e, AF_S_ID);
+        s->role = af_word(e, AF_S_ROLE); s->kind = af_word(e, AF_S_KIND); s->blocked = e[AF_S_BLOCKED];
+        for (uint32_t c = 0u; c < SUBJECT_CLASSES; ++c) {
+            const uint32_t k = e[AF_S_PART + c];
+            const volatile uint8_t *p = k < PARTS_MAX ? fw_view(table + PARTS + (uint64_t)c * CLASS + (uint64_t)k * PART, PART) : 0;
+            if (!p) continue;                                  /* 0xff: none */
+            const uint32_t from = af_word(p, 0x2a0u), sized = af_word(p, 0x298u);
+            const uint32_t centre = from == 1u ? 0xd0u : from == 2u ? 0x260u : 0x234u, size = sized == 1u ? 0xd4u : sized == 2u ? 0x264u : 0x230u;
+            s->parts |= 1u << c;
+            s->part[c] = (SubjectPart){(int16_t)half(p, centre), (int16_t)half(p, centre + 2u), (int16_t)half(p, size), (int16_t)half(p, size + 2u), from};
+        }
+        ++*at;
+        return 1;
+    }
+    return 0;
+}
+
+const FxZ63ModuleService fx_z63_subjects_service = {.call = fx_subjects_call, .stop = fx_subjects_stop};

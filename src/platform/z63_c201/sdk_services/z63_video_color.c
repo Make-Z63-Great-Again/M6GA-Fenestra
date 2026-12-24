@@ -37,6 +37,9 @@ static uint32_t s_tone_applied;
 static uint8_t s_va_records[2][FX_Z63_VIDEO_COLOR_VA_BYTES];
 static _Atomic uint32_t s_va_active = VA_NONE;
 static _Atomic uint32_t s_va_generation = 1u;
+/* The custom Log curve that recordings use now; 0 also when the committed
+ * curve has a LUT in it, because that is no longer the named Log curve. */
+static _Atomic uint32_t s_pure_log_type;
 #if FX_Z63_DEV_DIAG
 static _Atomic uint32_t s_va_commits;
 static _Atomic uint32_t s_no_va_commits;
@@ -150,6 +153,7 @@ static FxResult rollback_color_after_tone(FxZ63PortState *port,
         s_curve_staged = 0u;
         s_va_staged = 0u;
         fx_z63_log_pipeline_sync(0u);
+        atomic_store_explicit(&s_pure_log_type, 0u, memory_order_release);
         if (s_generation != UINT32_MAX)
             ++s_generation;
     } else {
@@ -160,6 +164,7 @@ static FxResult rollback_color_after_tone(FxZ63PortState *port,
         if (backend)
             (void)z63_svc_log_curve_restore(&backend->log, Z63_LOG_TYPE_NLOG);
         fx_z63_log_pipeline_sync(0u);
+        atomic_store_explicit(&s_pure_log_type, 0u, memory_order_release);
     }
     return overall;
 }
@@ -405,6 +410,10 @@ static FxResult color_commit(FxZ63PortState *port, const FxServiceRequest *q,
     s_curve_staged = 0u;
     s_va_staged = 0u;
     fx_z63_log_pipeline_sync(commit.log_type);
+    atomic_store_explicit(&s_pure_log_type,
+        s_curve.curve_kind == FX_Z63_VIDEO_COLOR_CURVE_CUSTOM &&
+        s_curve.name_kind == FX_Z63_VIDEO_COLOR_NAME_LUT ? 0u : commit.log_type,
+        memory_order_release);
     fx_z63_log_pipeline_trace(1u, commit.log_type, 0, 20u);
     ++s_generation;
     a->value[0] = s_generation;
@@ -912,6 +921,11 @@ void z63_svc_video_color_reset(void)
     s_display_attached = 0u;
     ui_clear_locked();
     lock_release();
+}
+
+uint32_t z63_svc_video_color_pure_log_type(void)
+{
+    return atomic_load_explicit(&s_pure_log_type, memory_order_acquire);
 }
 
 const uint8_t *z63_svc_video_color_view_assist_record(uint32_t *bytes,

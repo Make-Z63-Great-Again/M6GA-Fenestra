@@ -793,7 +793,7 @@ enum { FX_Z63_PHOTO_TOOLS_STATUS=0u,FX_Z63_PHOTO_TOOLS_WRITE_AREA=1u,
 #define FX_Z63_PT_F_PREIMAGE      2u   /* menu/setting preimages hold */
 #define FX_Z63_PT_F_SDR_PREIMAGE  4u   /* SDR HEIF encode-chain preimages hold */
 #define FX_Z63_PT_F_ROUTEB_PREIMAGE 8u /* Route B route preimages hold */
-#define FX_Z63_PT_F_ORDINARY      16u  /* release mode <= 2 */
+#define FX_Z63_PT_F_ORDINARY      16u  /* release mode <= 2: single or ordinary continuous */
 #define FX_Z63_PT_F_RECORD_BUSY   32u
 #define FX_Z63_PT_F_ROUTEB_BUFFER_BUSY 64u
 #define FX_Z63_PT_F_BOOTED        128u /* APP_READY passed; card/config allowed */
@@ -806,7 +806,8 @@ typedef struct {
 #define FX_Z63_PT_R_RAW_UNCROPPED   2u
 #define FX_Z63_PT_R_ROUTEB_ACTIVE   4u
 #define FX_Z63_PT_R_WIDE_DIRTY      8u  /* stock ImageFrame currently forced to FX */
-#define FX_Z63_PT_R_SDR_READY       16u /* plugin verified tone=SDR, ordinary, not busy */
+#define FX_Z63_PT_R_SDR_READY       16u /* the plugin's own answer, for diagnosis; the Port checks tone,
+                                         * release mode, recording and RAW_UNCROPPED again at each photo */
 /* Catalog feature id (z63_feature_catalog) used for menu registration and
  * for routing Port menu callbacks back to this plugin. */
 #define FX_Z63_PHOTO_TOOLS_FEATURE_ID 21u

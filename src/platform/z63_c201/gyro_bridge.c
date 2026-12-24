@@ -11,6 +11,11 @@ FX_WEAK_DEF(int32_t, fx_z63_journal_native_open, (const char *path, uint32_t fla
 {
     (void)path; (void)flags; (void)attributes; return -1;
 }
+FX_WEAK_DEF(void *, fx_card_boot_allocate, (void *context, uint32_t bytes))
+{
+    static _Alignas(8) uint8_t samples[FX_Z63_GYRO_RING_CAP * sizeof(FxZ63GyroSample)];
+    (void)context; return bytes <= sizeof(samples) ? samples : 0;
+}
 FX_WEAK_DEF(uint32_t, fx_card_boot_close, (void *context, int32_t fd))
 {
     (void)context; (void)fd; return UINT32_C(0x80000001);
@@ -262,7 +267,9 @@ static uint32_t ring_push(FxZ63GyroRing *ring, const FxZ63GyroSample *sample)
         atomic_fetch_add_explicit(&ring->dropped, 1u, memory_order_relaxed);
         return 0u;
     }
-    ring->items[head] = *sample;
+    FxZ63GyroSample *items = atomic_load_explicit(&ring->items, memory_order_acquire);
+    if (!items) return 0u;
+    items[head] = *sample;
     atomic_store_explicit(&ring->head, next, memory_order_release);
     return 1u;
 }
@@ -271,13 +278,15 @@ static uint32_t ring_push(FxZ63GyroRing *ring, const FxZ63GyroSample *sample)
  * newer one ends the search. */
 static uint32_t ring_pop_clip(FxZ63GyroRing *ring, uint32_t id, FxZ63GyroSample *out)
 {
+    const FxZ63GyroSample *items = atomic_load_explicit(&ring->items, memory_order_acquire);
+    if (!items) return 0u;
     for (;;) {
         uint32_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
         uint32_t tail = atomic_load_explicit(&ring->tail, memory_order_relaxed);
         if (tail == head) return 0u;
-        uint32_t ahead = clip_distance(ring->items[tail].clip, id);
+        uint32_t ahead = clip_distance(items[tail].clip, id);
         if (ahead && ahead < GYRO_CLIPS) return 0u;
-        *out = ring->items[tail];
+        *out = items[tail];
         atomic_store_explicit(&ring->tail, (tail + 1u) % FX_Z63_GYRO_RING_CAP,
                               memory_order_release);
         if (!ahead) return 1u;
@@ -289,7 +298,9 @@ static uint32_t ring_pop(FxZ63GyroRing *ring, FxZ63GyroSample *out)
     uint32_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
     uint32_t tail = atomic_load_explicit(&ring->tail, memory_order_relaxed);
     if (tail == head) return 0u;
-    *out = ring->items[tail];
+    const FxZ63GyroSample *items = atomic_load_explicit(&ring->items, memory_order_acquire);
+    if (!items) return 0u;
+    *out = items[tail];
     atomic_store_explicit(&ring->tail, (tail + 1u) % FX_Z63_GYRO_RING_CAP,
                           memory_order_release);
     return 1u;
@@ -468,6 +479,12 @@ void fx_z63_gyro_set_enabled(FxZ63PortState *port, int on)
     FxZ63GyroSidecar *gyro = &port->gyro;
     if (on) {
         if (!atomic_load_explicit(&gyro->app_ready, memory_order_acquire)) return;
+        if (!atomic_load_explicit(&gyro->ring.items, memory_order_acquire)) {
+            FxZ63GyroSample *items = fx_card_boot_allocate(
+                0, FX_Z63_GYRO_RING_CAP * (uint32_t)sizeof(*items));
+            if (!items) return;
+            atomic_store_explicit(&gyro->ring.items, items, memory_order_release);
+        }
         reset_capture(gyro);
         clear_video_path();
         atomic_store_explicit(&gyro->recording, 0u, memory_order_release);

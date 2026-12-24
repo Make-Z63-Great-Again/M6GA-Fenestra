@@ -27,6 +27,7 @@ fx_z63_view_assist_matrix:
     mrs x16, nzcv
     str x16, [sp, #0xa8]
     bl fx_z63_view_assist_matrix_table
+    str x0, [sp, #0xb0]
     cbz x0, 1f
     str x0, [sp, #0x90]
 1:
@@ -43,7 +44,11 @@ fx_z63_view_assist_matrix:
     ldp x16, x17, [sp, #0x80]
     ldp x19, x20, [sp, #0x90]
     ldr x30, [sp, #0xa0]
+    /* No user LUT: the View Assist code for custom Log, which does the
+     * displaced instruction itself. x8 is free: that instruction sets it. */
+    ldr x8, [sp, #0xb0]
     add sp, sp, #0xc0
+    cbz x8, rwva_entry_matrix
     mov x8, #0x4e28
     b fx_z63_view_assist_matrix_resume
 .size fx_z63_view_assist_matrix, .-fx_z63_view_assist_matrix
@@ -71,6 +76,7 @@ fx_z63_view_assist_curves:
     ldr x21, [x9]
     str x21, [sp, #0xb0]
     bl fx_z63_view_assist_matrix_table
+    str x0, [sp, #0xb8]
     cbz x0, 1f
     ldr x0, [x0]
     str x0, [sp, #0xb0]
@@ -83,6 +89,9 @@ fx_z63_view_assist_curves:
     cbz x0, 3f
     str x0, [sp, #0x90]
 3:
+    ldr x16, [sp, #0xb8]
+    orr x16, x16, x0
+    cbz x16, 4f
     ldr x16, [sp, #0xa8]
     msr nzcv, x16
     ldp x0, x1, [sp, #0x00]
@@ -99,4 +108,24 @@ fx_z63_view_assist_curves:
     ldr x21, [sp, #0xb0]
     add sp, sp, #0xc0
     b fx_z63_view_assist_curve_resume
+    /* No user LUT: hand the site to the View Assist code for custom Log with
+     * the registers and flags stock left (x21 is what the displaced
+     * instruction is about to load). It replays the displaced
+     * instruction itself and goes back to 0x402D907C. */
+4:
+    ldr x16, [sp, #0xa8]
+    msr nzcv, x16
+    ldp x0, x1, [sp, #0x00]
+    ldp x2, x3, [sp, #0x10]
+    ldp x4, x5, [sp, #0x20]
+    ldp x6, x7, [sp, #0x30]
+    ldp x8, x9, [sp, #0x40]
+    ldp x10, x11, [sp, #0x50]
+    ldp x12, x13, [sp, #0x60]
+    ldp x14, x15, [sp, #0x70]
+    ldp x16, x17, [sp, #0x80]
+    ldr x30, [sp, #0xa0]
+    ldr x21, [sp, #0xb0]
+    add sp, sp, #0xc0
+    b rwva_entry_full
 .size fx_z63_view_assist_curves, .-fx_z63_view_assist_curves

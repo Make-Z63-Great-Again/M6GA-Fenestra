@@ -1,5 +1,5 @@
 /* camera.power.status with a made-up power record: supply kinds, floors of several modules, what is refused. */
-#include "module_services/services.h"
+#include "z63_other_services.h"
 #include "port_power_status.h"
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +19,7 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes)
 }
 uint64_t fx_test_ticks(void) { return 0u; }
 /* The other rows of the service table; not used here. */
+const FxZ63ModuleService fx_z63_h265_rate_service = {0}, fx_z63_prores_grade_service = {0};
 const FxZ63ModuleService fx_z63_ui_theme_service = {0}, fx_z63_highlight_service = {0};
 
 static unsigned checks, failed;

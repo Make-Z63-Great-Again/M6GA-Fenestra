@@ -92,3 +92,73 @@ FxResult fx_z63_space_seal(FxZ63AddressSpace *s,uintptr_t *root) {
     if(s->sealed)return FX_STATE;
     s->sealed=1u;*root=(uintptr_t)s->tables;return FX_OK;
 }
+
+/* The level-2 entry of a block; its table is this view's own. */
+static uint64_t *block_entry(FxZ63AddressSpace *s,uintptr_t va) {
+    if(!s->tables[0][(va>>30)&511u])return 0;
+    uint64_t *l2=next_table(s,&s->tables[0][(va>>30)&511u]);
+    return l2?&l2[(va>>21)&511u]:0;
+}
+/* The leaf table an entry points at when it may be written: this view's or the loan's. */
+static uint64_t *own_leaf(const FxZ63AddressSpace *s,const FxZ63SpaceLoan *l,uint64_t entry) {
+    const uintptr_t at=(uintptr_t)(entry&ADDRESS),own=(uintptr_t)s->tables,lent=(uintptr_t)l->tables;
+    if((entry&3u)!=3u)return 0;
+    if(at>=own && at<own+(uintptr_t)s->used*PAGE)return (uint64_t *)at;
+    if(at>=lent && at<lent+(uintptr_t)l->blocks*PAGE)return (uint64_t *)at;
+    return 0;
+}
+static void publish(void) {
+#if defined(__aarch64__)
+    __asm__ volatile("dsb ish; isb":::"memory");
+#endif
+}
+static int loan_arguments(const FxZ63AddressSpace *s,const FxZ63SpaceLoan *l,uintptr_t begin,uint32_t bytes) {
+    return s && l && s->tables && l->tables && !((uintptr_t)l->tables&(PAGE-1u)) && bytes &&
+           !((begin|bytes)&(PAGE-1u)) && begin<LIMIT && bytes<=LIMIT-begin;
+}
+/* Puts back the entries of blocks above `keep`; their tables hold no lent page. */
+static void drop_blocks(FxZ63SpaceLoan *l,uint32_t keep) {
+    while(l->blocks>keep){--l->blocks;*l->block[l->blocks].entry=l->block[l->blocks].before;}
+    publish();
+}
+FxResult fx_z63_space_lend(FxZ63AddressSpace *s,FxZ63SpaceLoan *l,uintptr_t begin,uint32_t bytes,
+                         void *context,uintptr_t (*probe)(void *,uintptr_t,uint32_t)) {
+    if(!loan_arguments(s,l,begin,bytes) || !probe)return FX_ARGUMENT;
+    if(s->sealed!=1u)return FX_STATE;
+    for(uintptr_t va=begin;va<begin+bytes;va+=PAGE)
+        if(probe(context,va,FX_Z63_MAP_READ|FX_Z63_MAP_WRITE)!=va)return FX_CAPABILITY;
+    const uint32_t blocks=l->blocks;FxResult r=FX_OK;
+    for(uintptr_t at=begin&~(FX_Z63_BLOCK-1u);at<begin+bytes && r==FX_OK;at+=FX_Z63_BLOCK) {
+        uint64_t *entry=block_entry(s,at),*table;
+        if(!entry){r=FX_CAPABILITY;break;}
+        table=own_leaf(s,l,*entry);
+        if(!table) {
+            if(*entry && (*entry&3u)!=3u){r=FX_INTEGRITY;break;}
+            if(l->blocks==FX_Z63_LOAN_BLOCKS){r=FX_BUDGET;break;}
+            table=l->tables[l->blocks];
+            if(*entry)memcpy(table,(const void *)(uintptr_t)(*entry&ADDRESS),PAGE);else memset(table,0,PAGE);
+            l->block[l->blocks].entry=entry;l->block[l->blocks].before=*entry;++l->blocks;
+            publish();*entry=(uintptr_t)table|3u;
+        }
+        for(uintptr_t va=at<begin?begin:at;va<at+FX_Z63_BLOCK && va<begin+bytes;va+=PAGE)
+            if(table[(va>>12)&511u]){r=FX_INTEGRITY;break;}
+    }
+    if(r!=FX_OK){drop_blocks(l,blocks);return r;}
+    for(uintptr_t va=begin;va<begin+bytes;va+=PAGE)
+        own_leaf(s,l,*block_entry(s,va))[(va>>12)&511u]=va|FX_EXEC_RW_XN|(UINT64_C(1)<<6);
+    l->pages+=bytes/PAGE;publish();return FX_OK;
+}
+FxResult fx_z63_space_unlend(FxZ63AddressSpace *s,FxZ63SpaceLoan *l,uintptr_t begin,uint32_t bytes) {
+    if(!loan_arguments(s,l,begin,bytes))return FX_ARGUMENT;
+    if(s->sealed!=1u)return FX_STATE;
+    for(uint32_t clear=0u;clear<2u;++clear)
+        for(uintptr_t va=begin;va<begin+bytes;va+=PAGE) {
+            const uint64_t *entry=block_entry(s,va);
+            uint64_t *table=entry?own_leaf(s,l,*entry):0;
+            if(!table || (!clear && table[(va>>12)&511u]!=(va|FX_EXEC_RW_XN|(UINT64_C(1)<<6))))return FX_INTEGRITY;
+            if(clear)table[(va>>12)&511u]=0u;
+        }
+    l->pages-=bytes/PAGE;
+    if(!l->pages)drop_blocks(l,0u);
+    publish();return FX_OK;
+}

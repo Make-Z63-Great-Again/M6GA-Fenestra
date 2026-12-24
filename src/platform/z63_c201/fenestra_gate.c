@@ -71,6 +71,8 @@ static uint64_t feature_bit(uint32_t id_code)
     return id_code < 64u ? (UINT64_C(1) << id_code) : 0u;
 }
 
+void fx_z63_font_boot_request(FxZ63PortState *port);
+
 static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
 {
     FxZ63PortState *port = (FxZ63PortState *)ctx;
@@ -81,6 +83,14 @@ static int host_feature_arm(void *ctx, const z63_extension_desc_t *desc)
         if ((ops->flags & Z63_GATE_FF_DEFER_FONT) != 0u &&
             atomic_load_explicit(&s_gate_defer_font, memory_order_acquire))
             return Z63_GATE_ERR_ARM;
+        /* Turned on later: the switch belongs to the plugin that also reads the
+         * file, so waiting for the font here would wait for the caller. The
+         * maintenance worker asks the plugin next; the armed mirrors follow. */
+        if ((ops->flags & Z63_GATE_FF_DEFER_FONT) != 0u &&
+            atomic_load_explicit(&port->fenestra_booted, memory_order_acquire)) {
+            fx_z63_font_boot_request(port);
+            return Z63_GATE_OK;
+        }
         if (z63_gate_ops_call(ops, port, Z63_GATE_OP_ARM) < 0)
             return Z63_GATE_ERR_ARM;
     }
@@ -551,10 +561,19 @@ void fx_z63_fenestra_gate_verify(FxZ63PortState *port)
  * user's enabled_mask on failure. It never blocks this worker: the HIF load
  * is ~1000 plugin round trips, and a synchronous wait here used to stall
  * DIAG writes, the R3D retry and the movie trace for up to 8 s per attempt. */
+static _Atomic uint32_t s_font_attempts;
+static _Atomic uint64_t s_font_next_try_ms;
+
+/* The switch was turned on: up to three new attempts, starting now. */
+void fx_z63_font_boot_request(FxZ63PortState *port)
+{
+    (void)port;
+    atomic_store_explicit(&s_font_next_try_ms, 0u, memory_order_release);
+    atomic_store_explicit(&s_font_attempts, 0u, memory_order_release);
+}
+
 void fx_z63_font_boot_if_attached(FxZ63PortState *port)
 {
-    static _Atomic uint32_t s_attempts;
-    static _Atomic uint64_t s_next_try_ms;
     static _Atomic uint32_t s_sequence;
     static _Atomic uint32_t s_posted_at_tick;
 
@@ -580,7 +599,11 @@ void fx_z63_font_boot_if_attached(FxZ63PortState *port)
         atomic_store_explicit(&s_sequence, 0u, memory_order_release);
         port->fenestra_adapter.font_last_result = font_rc;
         fx_z63_note_activity(port, FX_Z63_ACT_FONT_RETRY);
-        if (font_rc >= 0) {
+        if (font_rc >= 0 && (!port->fenestra_adapter.gate.master_on ||
+                             !fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_ZH_FONT))) {
+            /* Turned off while the file was being read. */
+            (void)fx_z63_assets_font_restore(port);
+        } else if (font_rc >= 0) {
             port->fenestra_adapter.font_armed = 1;
             port->fenestra_armed_mask |= feature_bit(Z63_FEATURE_ZH_FONT);
             for (uint32_t i = 0u; i < port->fenestra_adapter.gate.count; ++i) {
@@ -606,16 +629,16 @@ void fx_z63_font_boot_if_attached(FxZ63PortState *port)
         port->fenestra_adapter.font_armed ||
         !fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_ZH_FONT))
         return;
-    if (atomic_load_explicit(&s_attempts, memory_order_acquire) >= 3u)
+    if (atomic_load_explicit(&s_font_attempts, memory_order_acquire) >= 3u)
         return;
     uint64_t now = fx_card_boot_clock_ms(0);
-    uint64_t next = atomic_load_explicit(&s_next_try_ms, memory_order_acquire);
+    uint64_t next = atomic_load_explicit(&s_font_next_try_ms, memory_order_acquire);
     if (next && now < next)
         return;
     if (!fx_z63_callback_attached(FX_Z63_CB_ZH_FONT))
         return;
-    atomic_fetch_add_explicit(&s_attempts, 1u, memory_order_relaxed);
-    atomic_store_explicit(&s_next_try_ms, now + 3000u, memory_order_release);
+    atomic_fetch_add_explicit(&s_font_attempts, 1u, memory_order_relaxed);
+    atomic_store_explicit(&s_font_next_try_ms, now + 3000u, memory_order_release);
     int32_t posted = fx_z63_callback_post(FX_Z63_CB_ZH_FONT, FX_Z63_CB_FONT_BOOT,
                                           0u, 0u);
     if (posted < 0) {

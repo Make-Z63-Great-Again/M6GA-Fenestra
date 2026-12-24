@@ -24,4 +24,18 @@ FxResult fx_z63_space_link(FxZ63AddressSpace *,uintptr_t block,uintptr_t table);
 /* The leaf table of one block in a sealed view, for fx_z63_space_link. */
 FxResult fx_z63_space_leaf_table(FxZ63AddressSpace *,uintptr_t block,uintptr_t *table);
 FxResult fx_z63_space_seal(FxZ63AddressSpace *,uintptr_t *root);
+/* Pages lent to a sealed user view for a while. The one exception to "never
+ * edit": the caller runs on original tables, the view is not active, and it is
+ * entered with a full local TLB invalidate. A 2 MiB block whose leaf table this
+ * view does not own gets one from `tables`, a copy if there was one; the entry
+ * before comes back with the last page of all. Identity-mapped, user
+ * read/write, never executable. A refused request changes nothing. */
+#define FX_Z63_LOAN_BLOCKS 8u
+typedef struct {
+    void *memory;uint64_t (*tables)[512];uint32_t blocks,pages;
+    struct {uint64_t *entry,before;} block[FX_Z63_LOAN_BLOCKS];
+} FxZ63SpaceLoan;
+FxResult fx_z63_space_lend(FxZ63AddressSpace *,FxZ63SpaceLoan *,uintptr_t begin,uint32_t bytes,
+                         void *context,uintptr_t (*probe)(void *,uintptr_t,uint32_t));
+FxResult fx_z63_space_unlend(FxZ63AddressSpace *,FxZ63SpaceLoan *,uintptr_t begin,uint32_t bytes);
 #endif

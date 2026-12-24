@@ -16,7 +16,7 @@ enum {EMPTY,STAGED,READY,FAILED,CLOSED};
 struct FxZ63ModuleSession {
     FxZ63ExecContext exec;FxZ63ModuleStage stage;FxExecArena arena;
     FxZ63AddressSpace private_space,user_space;FxLease lease;
-    FxImageBounds image_bounds;
+    FxImageBounds image_bounds;FxZ63SpaceLoan loan;
     uintptr_t base,end,private_root,user_root;
     uint8_t *api,*exchange,*native_stack,*user_stack,*image;
     FxModuleLoadBuffer load_buffer;
@@ -327,7 +327,7 @@ static void *load_allocate(void *context,uint32_t bytes) {
 static void load_release(void *context,void *data) {
     (void)context;FN(UINT64_C(0x40d32d40),void (*)(void *))(data);
 }
-static FxResult finish_session_load(FxZ63ModuleSession *s,FxResult r) {
+static FxResult finish_session_load(FxZ63ModuleSession *s,FxResult r,uint64_t caps) {
     if(r==FX_OK)r=fx_loader_source_released(&s->stage.loader);
     if(r==FX_OK && s->stage.loader.module.entry_abi!=FX_MODULE_ENTRY_SERVICES)r=FX_CAPABILITY;
     if(r==FX_OK && s->stage.loader.module.explicit_stacks &&
@@ -341,6 +341,9 @@ static FxResult finish_session_load(FxZ63ModuleSession *s,FxResult r) {
     if(r==FX_OK)r=map_images(&s->private_space,VIEW_KERNEL,&s->image_bounds,s);
     if(r==FX_OK) {s->image_leaf=image_leaf(s);if(!s->image_leaf)r=FX_CAPABILITY;}
     if(r==FX_OK)r=fx_z63_space_seal(&s->private_space,&s->private_root);
+    /* Q0..Q31 are saved and restored around every EL0 call in any case; EL0 may
+     * use them only when the module asks for them and the Port offers them. */
+    s->exec.simd_enabled=(((s->stage.loader.module.required_capabilities|s->stage.loader.module.optional_capabilities)&caps&FX_SDK_SIMD)!=0u)?1u:0u;
     if(r==FX_OK){s->phase=STAGED;s->operation=0u;r=fx_z63_exec_call(&s->exec,s->private_root,operation);}
     if(r==FX_OK && !s->exec.diagnostics.faults)s->phase=READY;else r=fail(s,r==FX_OK?FX_INTEGRITY:r);
     s->busy=0u;return r;
@@ -356,7 +359,7 @@ FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native_path,const
         s->load_buffer.data,s->load_buffer.bytes,s->load_buffer.data,s->layout.package_bytes,s->image,s->layout.image_bytes,clock);
     FxResult cleanup=fx_module_load_buffer_finish(&s->load_buffer,&s->stage.file,&s->stage.loader.card,r);
     if(r==FX_OK)r=cleanup;
-    return finish_session_load(s,r);
+    return finish_session_load(s,r,caps);
 }
 FxResult fx_z63_session_load_memory(FxZ63ModuleSession *s,const uint8_t *package_data,
                                   uint32_t bytes,const uint8_t expected_sha256[32],
@@ -366,7 +369,7 @@ FxResult fx_z63_session_load_memory(FxZ63ModuleSession *s,const uint8_t *package
     s->busy=1u;uint64_t clock=now();
     FxResult r=clock==UINT64_MAX?FX_CAPABILITY:fx_z63_module_stage_memory(
         &s->stage,package_data,bytes,expected_sha256,caps,s->image,s->layout.image_bytes,clock);
-    return finish_session_load(s,r);
+    return finish_session_load(s,r,caps);
 }
 FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) {
     if(!s || s->closed || s->busy || s->phase==READY || s->exec.continuation[34])
@@ -453,6 +456,34 @@ FxResult fx_z63_session_close(FxZ63ModuleSession *s) {
     if(s->busy)return FX_BUSY;
     s->closed=1u;s->retained=1u;if(s->phase!=FAILED)s->phase=CLOSED;
     return FX_OK; /* Admission closed; native services/DMA still require their own stop ACK. */
+}
+typedef struct {const FxImageBounds *bounds;uintptr_t begin,end;} LentPages;
+static uintptr_t lent_page(void *context,uintptr_t va,uint32_t flags) {
+    const LentPages *p=context;return translate(p->begin,p->end,p->bounds,va,flags);
+}
+FxResult fx_z63_session_lend(FxZ63ModuleSession *s,uintptr_t address,uint32_t bytes,int add) {
+    if(!s || !bytes || ((address|bytes)&4095u))return FX_ARGUMENT;
+    if(s->busy || !s->user_root)return FX_STATE;
+    if(!add) {
+        const FxResult r=fx_z63_space_unlend(&s->user_space,&s->loan,address,bytes);
+        if(r==FX_OK && !s->loan.pages && s->loan.memory) {
+            fx_card_boot_release(0,s->loan.memory);s->loan.memory=0;s->loan.tables=0;
+        }
+        return r;
+    }
+    if(s->closed || s->phase!=READY)return FX_STATE;
+    if(!s->loan.memory) {
+        /* Room for the leaf tables; goes back with the last page. */
+        s->loan.memory=fx_card_boot_allocate(0,(FX_Z63_LOAN_BLOCKS+1u)*4096u);
+        if(!s->loan.memory)return FX_BUDGET;
+        s->loan.tables=(uint64_t (*)[512])align((uintptr_t)s->loan.memory);
+    }
+    LentPages pages={&s->image_bounds,address,address+bytes};
+    const FxResult r=fx_z63_space_lend(&s->user_space,&s->loan,address,bytes,&pages,lent_page);
+    if(r!=FX_OK && !s->loan.pages) {
+        fx_card_boot_release(0,s->loan.memory);s->loan.memory=0;s->loan.tables=0;
+    }
+    return r;
 }
 const uint32_t fx_native_load_buffer_metadata[]={0x46584c42u,1u,
     offsetof(FxZ63ModuleSession,load_buffer),offsetof(FxModuleLoadBuffer,data),offsetof(FxModuleLoadBuffer,bytes),

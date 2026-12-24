@@ -475,7 +475,10 @@ uint32_t fx_z63_photo_tools_stock_area(void) {
     return stock_area(area) ? area : FX_Z63_PHOTO_AREA_FX;
 }
 
+/* 0 single or low speed, 1 and 2 the ordinary high speeds, 3..6 high-speed frame capture. The camera's own test for
+ * the last group (0x403bdd94) asks DRIVE first: without that, a single shot after C30 was still taken for C30. */
 uint32_t fx_z63_photo_tools_release_mode(void) {
+    if (fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_DRIVE) != 1u) return 0u;
     return fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_RELEASE);
 }
 
@@ -554,15 +557,22 @@ void fx_z63_photo_tools_reset(FxZ63PortState *port) {
     fx_z63_photo_tools_arm(port);
 }
 
-/* Firmware hook. The plugin publishes whether SDR HEIF is route-ready; this
- * hook only projects that decision onto the capture context. */
+/* The plugin reports what the user chose; whether a photo can be HEIF is read here, at the photo. The plugin's own
+ * READY flag may be a second old, and was only sent when an option changed. */
+static int sdr_heif_now(const FxZ63PhotoToolsReport *r) {
+    return r && (r->flags & FX_Z63_PT_R_SDR_HEIF) && !(r->flags & FX_Z63_PT_R_RAW_UNCROPPED) &&
+           fx_z63_photo_setting_get(FX_Z63_PHOTO_KEY_TONE_MODE) == 0u &&
+           fx_z63_photo_tools_release_mode() <= 2u && !fx_z63_item51_record_busy();
+}
+
+/* Firmware hook: projects the choice onto the capture context. */
 uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx) {
     uint8_t *base;
     volatile uint32_t *combo;
     volatile uint32_t *mode;
     uint32_t stock, combo_value, effective;
     FxZ63PortState *port;
-    const FxZ63PhotoToolsReport *r;
+    int ready;
     if (!ctx) return FX_Z63_PHOTO_SDR_MODE_JPEG;
     base = (uint8_t *)ctx;
     combo = (volatile uint32_t *)(void *)(base + FX_Z63_PHOTO_CTX_COMBO_OFFSET);
@@ -570,12 +580,12 @@ uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx) {
     stock = *mode;
     combo_value = *combo;
     port = fx_z63_port_state();
-    r = fx_z63_photo_tools_report();
+    ready = sdr_heif_now(fx_z63_photo_tools_report());
     effective = stock;
     /* Same mapping the Port applied before the split: only combos 0 and 3
      * carry the SDR HEIF plan, HEIF stays HEIF, JPEG becomes HEIF, and any
      * other stock mode is left untouched. */
-    if (r && (r->flags & FX_Z63_PT_R_SDR_READY) &&
+    if (ready &&
         (combo_value == 0u || combo_value == 3u) &&
         (stock == FX_Z63_PHOTO_SDR_MODE_JPEG || stock == FX_Z63_PHOTO_SDR_MODE_HEIF))
         effective = FX_Z63_PHOTO_SDR_MODE_HEIF;
@@ -589,7 +599,7 @@ uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx) {
         atomic_store_explicit(&port->photo.diag_last_ctx_effective, effective,
                               memory_order_relaxed);
         atomic_store_explicit(&port->photo.diag_last_route_ready,
-            r && (r->flags & FX_Z63_PT_R_SDR_READY) ? 1u : 0u, memory_order_relaxed);
+            ready ? 1u : 0u, memory_order_relaxed);
     }
     if (effective != stock) *mode = effective;
     return effective;

@@ -6,6 +6,7 @@
 int fx_z63_fenestra_gate_boot(FxZ63PortState *port);
 int fx_z63_fenestra_gate_boot_defer_font(FxZ63PortState *port);
 void fx_z63_font_boot_if_attached(FxZ63PortState *port);
+void fx_z63_font_boot_request(FxZ63PortState *port);
 int fx_z63_fenestra_gate_persist_pending(FxZ63PortState *port);
 /* Schedule GATE.CFG persistence from the settings worker without doing card I/O
  * on the UI thread. Safe before and after APP_READY. */

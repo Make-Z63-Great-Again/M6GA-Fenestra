@@ -165,6 +165,8 @@ class Z63ServiceTests(unittest.TestCase):
                 "src/platform/z63_c201/boot_package_cache.c",
                 "src/boot_package.c",
                 "src/platform/z63_c201/sdk.c",
+                "src/platform/z63_c201/sdk_services/z63_file.c",
+                "src/platform/z63_c201/sdk_services/z63_card_write.c",
                 "src/platform/z63_c201/gyro_bridge.c",
                 "src/platform/z63_c201/module_stage.c",
                 "src/platform/z63_c201/video_controls.c",

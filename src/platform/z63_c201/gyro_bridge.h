@@ -32,7 +32,10 @@ _Static_assert(sizeof(FxZ63GyroSample) == 24u, "gyro sample size");
 
 typedef struct {
     _Atomic uint32_t head, tail, dropped;
-    FxZ63GyroSample items[FX_Z63_GYRO_RING_CAP];
+    /* FX_Z63_GYRO_RING_CAP samples (1.5 MiB). Taken from the stock heap when the
+     * recorder is switched on for the first time and kept from then on, because
+     * the e-VR hook may still be in it when the recorder is switched off. */
+    FxZ63GyroSample *_Atomic items;
 } FxZ63GyroRing;
 
 typedef struct {
@@ -78,7 +81,8 @@ void fx_z63_gyro_init(struct FxZ63PortState *port);
 void fx_z63_gyro_finish(struct FxZ63PortState *port);
 /* Must be called by the Port only after FX_BOOT_APP_READY succeeds. */
 void fx_z63_gyro_mark_app_ready(struct FxZ63PortState *port);
-/* Feature arm/rollback: on = capture armed; off closes any open sidecar. */
+/* Feature arm/rollback: on = capture armed; off closes any open sidecar. It
+ * stays off when there is no memory for the samples. */
 void fx_z63_gyro_set_enabled(struct FxZ63PortState *port, int on);
 int fx_z63_gyro_route_set(struct FxZ63PortState *port, int on);
 /* QEMU/read-only diagnostics. out[0..15] is a stable scalar snapshot. */

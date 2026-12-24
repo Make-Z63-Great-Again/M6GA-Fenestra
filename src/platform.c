@@ -45,7 +45,10 @@ FxResult fx_platform_module_range(FxPlatformOwner *o,uint64_t address,uint32_t b
     if(!o || !bytes || write_to_module>1u)return FX_ARGUMENT;
     if(!o->module_image || o->phase!=FX_OWNER_RUNNING)return FX_STATE;
     uint64_t base=(uintptr_t)o->module_image;
-    if(address<base || address-base>=o->module_bytes || bytes>o->module_bytes-(address-base))return FX_BOUNDS;
+    if(address<base || address-base>=o->module_bytes || bytes>o->module_bytes-(address-base)) {
+        const uintptr_t lent=atomic_load_explicit(&o->lent_range,memory_order_acquire);
+        return lent?((FxResult (*)(FxPlatformOwner *,uint64_t,uint32_t))lent)(o,address,bytes):FX_BOUNDS;
+    }
     uint32_t at=(uint32_t)(address-base),remaining=bytes;
     /* A validated range may span adjacent permitted segments, but never
      * image holes, text writes or another owner's allocation. No partial IO. */
@@ -240,7 +243,7 @@ FxResult fx_platform_init(FxPlatformOwner *s, const FxPlatform *p, uint32_t owne
             !b->address || b->address > UINT64_MAX - b->bytes)
             return FX_INTEGRITY;
         for (uint32_t j = 0; j < i; ++j)
-            if (equal(b->name, p->bindings[j].name))
+            if (b->version == p->bindings[j].version && equal(b->name, p->bindings[j].name))
                 return FX_INTEGRITY;
     }
     memset(s, 0, sizeof(*s));
@@ -377,6 +380,9 @@ static FxResult binding(FxPlatformOwner *s, const FxServiceRequest *q, FxService
             return FX_ARGUMENT;
         uint32_t index=0u;const FxNamedBinding *b=find_binding(s,(const char *)q->data,&index);
         if(!b)return FX_CAPABILITY;
+        /* A platform may offer a name in more than one version. */
+        for(uint32_t i=index+1u;q->arg[1] && b->version!=q->arg[1] && i<s->platform->count;++i)
+            if(s->platform->bindings[i].version==q->arg[1] && equal(s->platform->bindings[i].name,b->name)){b=&s->platform->bindings[i];index=i;}
         if((b->capabilities&~s->capabilities) || (q->arg[1] && q->arg[1]!=b->version))return FX_CAPABILITY;
         FxBindingLease *l=q->arg[2]?0:fx_binding_store_existing(&s->bindings,index);
         if(l){a->value[0]=l->token;a->value[1]=b->kind;a->value[2]=b->abi;return l->attached==1u?FX_OK:FX_STATE;}

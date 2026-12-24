@@ -200,22 +200,19 @@ static const uint32_t MENU2_TITLE_MAX = 16u;
 static const uint32_t MENU2_HELP_MAX = 30u;
 static const uint32_t MENU2_OPTION_MAX = 12u;
 
-static int glyphs_present(const uint16_t *text, uint32_t cap)
+/* The first character the user's own font cannot draw, or 0. */
+static uint16_t glyph_missing(const uint16_t *text, uint32_t cap)
 {
     const struct z63_font_ops *ops = font_ops();
-    for (uint32_t i = 0u; i < cap && text[i]; ++i) {
-        if (text[i] < 0x80u)
-            continue;
-        if (!z63_font_glyph_present(ops, text[i]))
-            return 0;
-    }
-    return 1;
+    for (uint32_t i = 0u; i < cap && text[i]; ++i)
+        if (text[i] >= 0x80u && !z63_font_glyph_present(ops, text[i]))
+            return text[i];
+    return 0u;
 }
 
 static int text_ok(const uint16_t *text, uint32_t cap, uint32_t max, int allow_empty)
 {
-    return utf16_valid(text, cap, allow_empty) &&
-           (utf16_length(text, cap) <= max) && glyphs_present(text, cap);
+    return utf16_valid(text, cap, allow_empty) && utf16_length(text, cap) <= max;
 }
 
 static int id_valid(const char *id)
@@ -404,6 +401,20 @@ uint32_t z63_menu2_rej_copy(FxZ63Menu2Rej *out, uint32_t cap)
     return n;
 }
 
+/* A gap in the user's font must not take a row away: the row stays, and DIAG.TXT names the character. */
+static void note_glyphs(const FxZ63Menu2Row *row)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    uint16_t cp = glyph_missing(row->title_zh, FX_Z63_MENU2_TEXT_UTF16);
+    if (!cp) cp = glyph_missing(row->help_zh, FX_Z63_MENU2_HELP_UTF16);
+    for (uint32_t i = 0u; i < row->option_count && !cp; ++i)
+        cp = glyph_missing(row->options[i], FX_Z63_MENU2_OPTION_UTF16);
+    if (!cp) return;
+    char reason[] = "glyph_0000";
+    for (uint32_t i = 0u; i < 4u; ++i) reason[6u + i] = hex[cp >> (12u - 4u * i) & 15u];
+    record_rej(row, FX_OK, reason);
+}
+
 static FxResult record_reg_rc(FxResult rc)
 {
     atomic_store_explicit(&s_m2_reg_last_rc, (uint32_t)rc, memory_order_release);
@@ -495,6 +506,7 @@ FxResult z63_menu2_register(FxZ63PortState *port, const FxZ63Menu2Row *row,
     if (takeover) refresh_shown_text(slot);
     z63_menu2_sync(port);
     *handle = slot->text_slot + 1u;
+    note_glyphs(row);
     return record_reg_rc(FX_OK);
 }
 

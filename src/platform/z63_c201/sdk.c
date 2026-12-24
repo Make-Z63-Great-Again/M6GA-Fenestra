@@ -5,6 +5,15 @@
 #include "port_ui_theme.h"
 #include "port_highlight_metering.h"
 #include "port_power_status.h"
+#include "port_orientation.h"
+#include "port_module_memory.h"
+#include "port_record_sound.h"
+#include "port_wav_shutter.h"
+#include "port_photo_finish.h"
+#include "port_stabilizer_guide.h"
+#include "port_video_rates.h"
+#include "port_subjects.h"
+#include "port_subject_prefer.h"
 #include "video_controls.h"
 #include "record_session.h"
 #include "gyro_bridge.h"
@@ -30,6 +39,7 @@ FX_WEAK_DECL(FxResult, z63_svc_r3d_ne_resource, (uint32_t, FxPlatformOwner *, ui
 #include "sdk_services/z63_menu_declare.h"
 #include "sdk_services/z63_tone.h"
 #include "sdk_services/z63_file.h"
+#include "sdk_services/z63_card_write.h"
 #include "sdk_services/z63_pixel_shift.h"
 #include "sdk_services/z63_photo_tools.h"
 #include "sdk_services/z63_photo_enhance.h"
@@ -234,34 +244,88 @@ static void *allocate(uint32_t bytes, uint32_t pool) {
 
 static void release(void *p) { fx_card_boot_release(0, p); }
 
-static int32_t open_read(const char *path, uint32_t flags, uint32_t attributes) {
-    if (flags || attributes) return -1;
-    return fx_card_boot_open(0, path, FX_TEXT_READ);
+static int32_t open_file(const char *path, uint32_t flags, uint32_t attributes) {
+    if (attributes) return -1;
+    if (!flags) return fx_card_boot_open(0, path, FX_TEXT_READ);
+    return FX_WEAK_HOOK_PRESENT(z63_svc_card_write_open) ? z63_svc_card_write_open(path, flags) : -1;
 }
 
+/* One native read is limited to 64 KiB (z63_boot_read.c). A failure after the
+ * first piece ends the read there; the next call reports it. */
 static uint32_t read_file(int32_t fd, void *data, uint32_t bytes, uint32_t *actual) {
-    return fx_card_boot_read_native(0, fd, data, bytes, actual);
+    uint32_t done = 0u, status = 0u;
+    do {
+        const uint32_t want = bytes - done < 65536u ? bytes - done : 65536u;
+        uint32_t got = 0u;
+        status = fx_card_boot_read_native(0, fd, (uint8_t *)data + done, want, &got);
+        if (status) break;
+        done += got;
+        if (got < want) break;
+    } while (done < bytes);
+    if (actual) *actual = done;
+    return done ? 0u : status;
 }
 
 static uint32_t close_file(int32_t fd) { return fx_card_boot_close(0, fd); }
 
+/* Card functions behind the media guard (movie_trace_bridge.c). Weak: a host
+ * fixture without them has no such operation. */
+FX_WEAK_DECL(uint32_t, fx_z63_card_seek64, (int32_t, int64_t, uint32_t, uint64_t *));
 FX_WEAK_DECL(uint32_t, fx_z63_directory_open, (const char *, int32_t *));
 FX_WEAK_DECL(uint32_t, fx_z63_directory_next, (int32_t, void *));
 FX_WEAK_DECL(uint32_t, fx_z63_directory_close, (int32_t));
+#define CARD_REFUSED UINT32_MAX
 
-static uint32_t dir_open(const char *path, int32_t *directory) {
-    return FX_WEAK_HOOK_PRESENT(fx_z63_directory_open)
-        ? fx_z63_directory_open(path, directory) : UINT32_C(0x80000001);
+static uint32_t write_file(int32_t fd, const void *data, uint32_t bytes, uint32_t *actual, void *extra) {
+    if (extra || !FX_WEAK_HOOK_PRESENT(z63_svc_card_write_bytes)) return CARD_REFUSED;
+    return z63_svc_card_write_bytes(fd, data, bytes, actual);
 }
 
-static uint32_t dir_next(int32_t directory, void *entry) {
-    return FX_WEAK_HOOK_PRESENT(fx_z63_directory_next)
-        ? fx_z63_directory_next(directory, entry) : UINT32_C(0x80000001);
+/* The firmware answers nonzero for success. The media guard answers with an
+ * error number, also nonzero, and position 0: that must not read as "moved". */
+static uint32_t seek_file(int32_t fd, int64_t offset, uint32_t whence, uint64_t *position) {
+    if (!FX_WEAK_HOOK_PRESENT(fx_z63_card_seek64)) return 0u;
+    const uint32_t moved = fx_z63_card_seek64(fd, offset, whence, position);
+    return moved < UINT32_C(0x80000000) ? moved : 0u;
 }
 
-static uint32_t dir_close(int32_t directory) {
-    return FX_WEAK_HOOK_PRESENT(fx_z63_directory_close)
-        ? fx_z63_directory_close(directory) : UINT32_C(0x80000001);
+static uint32_t rename_file(const char *from, const char *to) {
+    return FX_WEAK_HOOK_PRESENT(z63_svc_card_write_rename) ? z63_svc_card_write_rename(from, to) : CARD_REFUSED;
+}
+
+static uint32_t directory_open(const char *path, int32_t *directory) {
+    return FX_WEAK_HOOK_PRESENT(fx_z63_directory_open) ? fx_z63_directory_open(path, directory) : CARD_REFUSED;
+}
+static uint32_t directory_next(int32_t directory, void *entry) {
+    return FX_WEAK_HOOK_PRESENT(fx_z63_directory_next) ? fx_z63_directory_next(directory, entry) : CARD_REFUSED;
+}
+static uint32_t directory_close(int32_t directory) {
+    return FX_WEAK_HOOK_PRESENT(fx_z63_directory_close) ? fx_z63_directory_close(directory) : CARD_REFUSED;
+}
+
+static uint32_t card_operations(void) {
+    uint32_t ops = (1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) | (1u << FX_FILE_CLOSE) |
+        (1u << FX_FILE_QUERY) | (1u << FX_FILE_READ_MODULE) | (1u << FX_FILE_OPEN_EXT);
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_card_seek64)) ops |= 1u << FX_FILE_SEEK;
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_directory_open) && FX_WEAK_HOOK_PRESENT(fx_z63_directory_next) && FX_WEAK_HOOK_PRESENT(fx_z63_directory_close))
+        ops |= (1u << FX_FILE_DIRECTORY_OPEN) | (1u << FX_FILE_DIRECTORY_NEXT) |
+            (1u << FX_FILE_DIRECTORY_CLOSE);
+    if (FX_WEAK_HOOK_PRESENT(z63_svc_card_write_bytes) && FX_WEAK_HOOK_PRESENT(z63_svc_card_write_open) && FX_WEAK_HOOK_PRESENT(z63_svc_card_write_rename))
+        ops |= (1u << FX_FILE_WRITE) | (1u << FX_FILE_WRITE_MODULE) | (1u << FX_FILE_RENAME);
+    return ops;
+}
+
+/* What an open asks for, checked before it reaches the shared provider. */
+static FxResult card_open_allowed(uint32_t mode, const char *name, uint32_t name_bytes) {
+    /* Slot 2 stays closed to modules. */
+    if ((name[0] == 'B' || name[0] == 'b') && name[1] == ':') return FX_CAPABILITY;
+    if (mode == FX_FILE_READ_ONLY) return FX_OK;
+    /* No READ_WRITE and no raw flags: changing a file in place does not
+     * survive a power cycle on this camera (save_diag.h). */
+    if (mode != FX_FILE_CREATE_EXCLUSIVE && mode != FX_FILE_WRITE_TRUNCATE) return FX_CAPABILITY;
+    if (!FX_WEAK_HOOK_PRESENT(z63_svc_card_write_allowed) || !FX_WEAK_HOOK_PRESENT(z63_svc_card_write_ready) ||
+        !z63_svc_card_write_allowed(name, name_bytes)) return FX_CAPABILITY;
+    return z63_svc_card_write_ready();
 }
 
 static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *binding, FxPlatformOwner *owner,
@@ -277,12 +341,40 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
             if (q->bytes != sizeof(FxFileRequest)) return FX_ARGUMENT;
             FxFileRequest request;
             memcpy(&request, q->data, sizeof(request));
-            if (request.mode != FX_FILE_READ_ONLY) return FX_CAPABILITY;
             /* Relative names resolve below A:\FENESTRA in the shared provider. */
-            if ((request.name[0] == 'B' || request.name[0] == 'b') && request.name[1] == ':') return FX_CAPABILITY;
+            const FxResult allowed = card_open_allowed(request.mode, request.name, sizeof(request.name));
+            if (allowed != FX_OK) return allowed;
+            break;
+        }
+        case FX_FILE_OPEN_EXT: {
+            if (q->bytes != sizeof(FxFilePathRequest)) return FX_ARGUMENT;
+            FxFilePathRequest request;
+            memcpy(&request, q->data, sizeof(request));
+            const FxResult allowed = card_open_allowed(request.mode, request.name, sizeof(request.name));
+            if (allowed != FX_OK) return allowed;
+            break;
+        }
+        case FX_FILE_RENAME: {
+            if (q->bytes != sizeof(FxFileRename)) return FX_ARGUMENT;
+            FxFileRename request;
+            memcpy(&request, q->data, sizeof(request));
+            if (!FX_WEAK_HOOK_PRESENT(z63_svc_card_write_allowed) || !FX_WEAK_HOOK_PRESENT(z63_svc_card_write_ready) ||
+                !z63_svc_card_write_allowed(request.from, sizeof(request.from)) ||
+                !z63_svc_card_write_allowed(request.to, sizeof(request.to))) return FX_CAPABILITY;
+            const FxResult ready = z63_svc_card_write_ready();
+            if (ready != FX_OK) return ready;
+            break;
+        }
+        case FX_FILE_WRITE:
+        case FX_FILE_WRITE_MODULE: {
+            if (!FX_WEAK_HOOK_PRESENT(z63_svc_card_write_ready)) return FX_CAPABILITY;
+            /* FX_BUSY while a movie is recorded: nothing written, repeat. */
+            const FxResult ready = z63_svc_card_write_ready();
+            if (ready != FX_OK) return ready;
             break;
         }
         case FX_FILE_READ:
+        case FX_FILE_SEEK:
             break;
         case FX_FILE_READ_MODULE:
             /* Bulk read into this module's validated writable range only;
@@ -310,12 +402,7 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
             if (a->bytes != sizeof(FxFileInfo)) return FX_INTEGRITY;
             FxFileInfo info;
             memcpy(&info, a->data, sizeof(info));
-            info.operations &= (1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) |
-                (1u << FX_FILE_READ_MODULE) |
-                (1u << FX_FILE_CLOSE) | (1u << FX_FILE_QUERY) |
-                (1u << FX_FILE_DIRECTORY_OPEN) |
-                (1u << FX_FILE_DIRECTORY_NEXT) |
-                (1u << FX_FILE_DIRECTORY_CLOSE);
+            info.operations &= card_operations();
             memcpy(a->data, &info, sizeof(info));
             return FX_OK;
         }
@@ -361,6 +448,8 @@ static int z63_other_file_lease(const FxPlatformOwner *owner, uint64_t token) {
     return 0;
 }
 
+#define CARD_WRITE_OPERATIONS ((1u << FX_FILE_WRITE) | (1u << FX_FILE_WRITE_MODULE) | (1u << FX_FILE_RENAME))
+
 /* z63.file: read-only FENESTRA subset shared by enabled extensions. */
 static FxResult z63_file_resource(void *context, uint32_t op, const FxNamedBinding *binding,
                                   FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
@@ -388,11 +477,26 @@ static FxResult z63_file_resource(void *context, uint32_t op, const FxNamedBindi
         return FX_CAPABILITY;
     if (!q || !a)
         return FX_ARGUMENT;
+    /* card.files writes; this service does not. */
+    if (q->arg[2] == FX_FILE_OPEN_EXT ||
+        (q->arg[2] < 32u && ((1u << q->arg[2]) & CARD_WRITE_OPERATIONS)))
+        return FX_CAPABILITY;
+    if (q->arg[2] == FX_FILE_QUERY) {
+        const FxResult result = card_files(context, op, card_binding, owner, token, cookie, q, a);
+        if (result != FX_OK) return result;
+        FxFileInfo info;
+        memcpy(&info, a->data, sizeof(info));
+        info.operations &= ~(CARD_WRITE_OPERATIONS | (1u << FX_FILE_OPEN_EXT));
+        memcpy(a->data, &info, sizeof(info));
+        return FX_OK;
+    }
     if (q->arg[2] == FX_FILE_OPEN) {
         if (q->bytes != sizeof(FxFileRequest))
             return FX_ARGUMENT;
         FxFileRequest request;
         memcpy(&request, q->data, sizeof(request));
+        if (request.mode != FX_FILE_READ_ONLY)
+            return FX_CAPABILITY;
         if (!FX_WEAK_HOOK_PRESENT(z63_svc_file_path_allowed) ||
             !z63_svc_file_path_allowed(request.name, sizeof(request.name)))
             return FX_CAPABILITY;
@@ -1554,12 +1658,15 @@ static const char assets_name[] = FX_Z63_ASSETS_BINDING;
 static const FxNamedBinding bindings[] = {
     NATIVE_FUNCTION("rtos.memory.allocate", allocate),
     NATIVE_FUNCTION("rtos.memory.release", release),
-    NATIVE_FUNCTION("camera.card.open", open_read),
+    NATIVE_FUNCTION("camera.card.open", open_file),
     NATIVE_FUNCTION("camera.card.read", read_file),
     NATIVE_FUNCTION("camera.card.close", close_file),
-    NATIVE_FUNCTION("camera.card.directory.open", dir_open),
-    NATIVE_FUNCTION("camera.card.directory.next", dir_next),
-    NATIVE_FUNCTION("camera.card.directory.close", dir_close),
+    NATIVE_FUNCTION("camera.card.write", write_file),
+    NATIVE_FUNCTION("camera.card.seek64", seek_file),
+    NATIVE_FUNCTION("camera.card.rename", rename_file),
+    NATIVE_FUNCTION("camera.card.directory.open", directory_open),
+    NATIVE_FUNCTION("camera.card.directory.next", directory_next),
+    NATIVE_FUNCTION("camera.card.directory.close", directory_close),
     {.name = "card.files", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
      .capabilities = FX_SDK_FILES, .address = CARD_FILES},
     {.name = PORT_THEME_SERVICE, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = PORT_THEME_VERSION,
@@ -1568,6 +1675,26 @@ static const FxNamedBinding bindings[] = {
      .capabilities = FX_SDK_BINDING, .address = FX_Z63_POWER_STATUS},
     {.name = HIGHLIGHT_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = HIGHLIGHT_VERSION,
      .capabilities = FX_SDK_BINDING, .address = FX_Z63_HIGHLIGHT},
+    {.name = ORIENTATION_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = ORIENTATION_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_ORIENTATION},
+    {.name = RECORD_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = RECORD_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_RECORD_SOUND},
+    {.name = FX_PHOTO_FINISH_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = FX_PHOTO_FINISH_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_PHOTO_FINISH},
+    {.name = FX_PHOTO_LOG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = FX_PHOTO_LOG_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_PHOTO_LOG},
+    {.name = SG_SERVICE, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = SG_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_STABILIZER},
+    {.name = H265_RATE_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = H265_RATE_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_H265_RATE},
+    {.name = PRORES_GRADE_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = PRORES_GRADE_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_PRORES_GRADE},
+    {.name = PORT_MEMORY_SERVICE, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = PORT_MEMORY_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_MODULE_MEMORY},
+    {.name = SUBJECTS_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = SUBJECTS_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_AF_SUBJECTS},
+    {.name = PREFER_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = PREFER_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_AF_PREFER},
     {.name = "camera.display.scene", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = 1u,
      .capabilities = FX_SDK_MENU, .address = DISPLAY_SCENE},
     {.name = raw_quality_name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = FX_Z63_RAW_QUALITY_VERSION,
@@ -1651,6 +1778,9 @@ static const FxNamedBinding bindings[] = {
     {.name = FX_Z63_WAV_SHUTTER_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
      .version = FX_Z63_WAV_SHUTTER_VERSION,
      .capabilities = FX_SDK_BINDING | FX_SDK_FILES, .address = Z63_WAV_SHUTTER},
+    /* version 2: the same name, asked for with its number */
+    {.name = FX_Z63_WAV_SHUTTER_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = WAVS_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_SHUTTER_SOUND},
     {.name = FX_Z63_CALLBACK_BINDING, .kind = FX_BIND_DEVICE,
      .abi = FX_CALL_DEVICE, .version = FX_Z63_CALLBACK_VERSION,
      .capabilities = FX_SDK_BINDING, .address = Z63_CALLBACKS},

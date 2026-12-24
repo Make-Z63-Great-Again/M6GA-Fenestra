@@ -29,6 +29,7 @@ static uint32_t action_pop(void) {
 }
 
 static uint32_t setting_area, setting_tone, setting_release = 0u;
+static uint32_t setting_drive = 1u;
 static int allow_write = 1;
 static int mismatch_area_readback;
 static int mismatch_after_area_write;
@@ -52,6 +53,7 @@ uint32_t fx_z63_photo_setting_get(uint32_t key) {
     }
     if (key == FX_Z63_PHOTO_KEY_TONE_MODE) return setting_tone;
     if (key == FX_Z63_PHOTO_KEY_RELEASE) return setting_release;
+    if (key == FX_Z63_PHOTO_KEY_DRIVE) return setting_drive;
     return 0u;
 }
 
@@ -151,6 +153,12 @@ static void test_port_primitives(void) {
     assert(fx_z63_photo_tools_write_tone(1u) == FX_OK && setting_tone == 1u);
     assert(fx_z63_photo_tools_write_tone(2u) == FX_ARGUMENT);
     assert(fx_z63_photo_tools_release_mode() == setting_release);
+    /* The kind of continuous shooting keeps its value on Single: it does not count there. */
+    setting_release = 5u;
+    assert(fx_z63_photo_tools_release_mode() == 5u);
+    setting_drive = 0u;
+    assert(fx_z63_photo_tools_release_mode() == 0u);
+    setting_drive = 1u; setting_release = 0u;
 
     /* Service admission: busy recording and a withdrawn gate refuse writes. */
     init_port();
@@ -266,7 +274,7 @@ static void test_restore(void) {
     assert(setting_area == FX_Z63_PHOTO_AREA_DX);
 }
 
-/* Firmware hook: it projects the plugin's SDR_READY decision, nothing else. */
+/* Firmware hook: the user's choice, and the camera's state at the photo. */
 static void test_sdr_hook(void) {
     FxZ63PortState *p = &host_port;
     uint32_t ctx_words[0x300u / sizeof(uint32_t)] = {0};
@@ -276,9 +284,21 @@ static void test_sdr_hook(void) {
     assert(fx_z63_photo_tools_sdr_apply_ctx(NULL) == FX_Z63_PHOTO_SDR_MODE_JPEG);
     *combo = 0u; *mode = 0u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* no report: stock */
-    publish(FX_Z63_PT_R_SDR_HEIF, FX_Z63_PHOTO_AREA_FX, 0u);
-    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* SDR_HEIF alone is not READY */
+    publish(FX_Z63_PT_R_SDR_READY, FX_Z63_PHOTO_AREA_FX, 0u);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* not chosen */
     publish(FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY, FX_Z63_PHOTO_AREA_FX, 0u);
+    setting_tone = 1u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* HLG since the report */
+    setting_tone = 0u; setting_release = 3u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* high-speed frame capture */
+    setting_release = 0u;
+    atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_ACTIVE, memory_order_release);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* recording */
+    atomic_store_explicit(&host_record.phase, FX_Z63_RECORD_IDLE, memory_order_release);
+    publish(FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_RAW_UNCROPPED, FX_Z63_PHOTO_AREA_FX, 0u);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && *mode == 0u);
+    assert(atomic_load_explicit(&p->photo.diag_last_route_ready, memory_order_relaxed) == 0u);
+    publish(FX_Z63_PT_R_SDR_HEIF, FX_Z63_PHOTO_AREA_FX, 0u); /* a report from before the camera was ready is enough */
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
     assert(atomic_load_explicit(&p->photo.diag_last_route_ready, memory_order_relaxed) == 1u);
     assert(atomic_load_explicit(&p->photo.diag_last_ctx_combo, memory_order_relaxed) == 0u);
@@ -293,7 +313,7 @@ static void test_sdr_hook(void) {
     *mode = 0u; *combo = 1u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* combo 1 untouched */
     *combo = 0u;
-    assert(atomic_load_explicit(&p->photo.diag_ctx_callbacks, memory_order_relaxed) == 7u);
+    assert(atomic_load_explicit(&p->photo.diag_ctx_callbacks, memory_order_relaxed) == 11u);
     /* The Port menu still refuses the SDR page when the build lacks the route. */
     fx_test_z63_photo_tools_sdr_wired = 0;
     assert(!fx_z63_photo_tools_sdr_menu_allowed(p));

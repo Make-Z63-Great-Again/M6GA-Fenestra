@@ -6,6 +6,17 @@ static const FxZ63ModuleService *const services[COUNT] = {
     [FX_Z63_UI_THEME - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_ui_theme_service,
     [FX_Z63_POWER_STATUS - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_power_status_service,
     [FX_Z63_HIGHLIGHT - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_highlight_service,
+    [FX_Z63_ORIENTATION - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_orientation_service,
+    [FX_Z63_RECORD_SOUND - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_record_sound_service,
+    [FX_Z63_SHUTTER_SOUND - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_shutter_sound_service,
+    [FX_Z63_PHOTO_FINISH - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_photo_finish_service,
+    [FX_Z63_PHOTO_LOG - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_photo_log_service,
+    [FX_Z63_STABILIZER - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_stabilizer_service,
+    [FX_Z63_H265_RATE - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_h265_rate_service,
+    [FX_Z63_PRORES_GRADE - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_prores_grade_service,
+    [FX_Z63_MODULE_MEMORY - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_module_memory_service,
+    [FX_Z63_AF_SUBJECTS - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_subjects_service,
+    [FX_Z63_AF_PREFER - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_prefer_service,
 };
 /* The binding that uses the service now; tokens are never 0. */
 static _Atomic uint64_t users[COUNT];

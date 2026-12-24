@@ -59,6 +59,7 @@ extern int fx_card_port_wait_attach_idle(uint32_t max_ms);
 extern void fx_card_port_uninstall_ex(uint32_t sd_flags, uint32_t last_act, int threads_idle);
 extern uint32_t fx_z63_startup_stop_status(void);
 FX_WEAK_DECL(uint32_t, fx_z63_menu_uninstall, (FxZ63PortState *owner));
+#include "rewrite_port.h"
 FX_WEAK_DECL(void, fx_z63_burst_c40_shutdown, (void));
 extern FxResult fx_card_port_close_start_window(void);
 extern uint64_t fx_z63_bootstrap_dispatch(void *, uint32_t);
@@ -262,6 +263,7 @@ static void shutdown_port(void) {
     fx_z63_startup_stop(state);
     if (state && FX_WEAK_HOOK_PRESENT(fx_z63_menu_uninstall)) (void)fx_z63_menu_uninstall(state);
     if (FX_WEAK_HOOK_PRESENT(fx_z63_burst_c40_shutdown)) fx_z63_burst_c40_shutdown(); /* counts in stock data */
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_rewrite_shutdown)) fx_z63_rewrite_shutdown(); /* encoder grade, View Assist tables */
 #ifdef FX_HOT_RESUME
     /* Stock objects that may still hold a pointer into Port memory. The camera
      * keeps running after a cancel, so they go back too. */

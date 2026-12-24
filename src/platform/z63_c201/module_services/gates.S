@@ -1,6 +1,32 @@
 /* Entry code of the services whose place in the firmware is not a plain call with C arguments. */
 .text
 
+/* Instead of `blr x8` (x0 to, x1 from, w2 bytes, x8 the copy function): the copy, then the service. */
+.p2align 2
+.global fx_z63_record_sound_gate
+.type fx_z63_record_sound_gate,%function
+fx_z63_record_sound_gate:
+    stp x29, x30, [sp, #-48]!
+    mov x29, sp
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    mov x19, x0
+    mov w20, w2
+    mov x21, x8
+    blr x8
+    mov x22, x0
+    mov x0, x19
+    mov w1, w20
+    mov x2, x21
+    ldr x3, [x29, #8]
+    bl fx_z63_record_sound
+    mov x0, x22
+    ldp x21, x22, [sp, #32]
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #48
+    ret
+.size fx_z63_record_sound_gate, .-fx_z63_record_sound_gate
+
 /* At a function's entry: the service may change x0..x8, then the function's first instruction and the rest of it. */
 .macro ENTRY_GATE name, service, next, first:vararg
     GATE \name, \service, \next, 0, \first
@@ -38,6 +64,60 @@
     .endif
 .size \name, .-\name
 .endm
+
+ENTRY_GATE fx_z63_shutter_request_gate, fx_z63_shutter_request, fx_z63_shutter_request_resume, str x30, [sp, #-0x40]!
+ENTRY_GATE fx_z63_shutter_submit_gate, fx_z63_shutter_submit, fx_z63_shutter_submit_resume, sub sp, sp, #0x90
+
+/* The function that describes a finished picture (x0 the shot's settings, x1 the descriptor to fill in), then the
+ * photo service, which sees the caller's address. */
+.p2align 2
+.global fx_z63_photo_finish_gate
+.type fx_z63_photo_finish_gate,%function
+fx_z63_photo_finish_gate:
+    stp x29, x30, [sp, #-48]!
+    mov x29, sp
+    stp x19, x20, [sp, #16]
+    str x21, [sp, #32]
+    mov x19, x1
+    mov x21, x0
+    bl 1f
+    mov x20, x0
+    mov x0, x19
+    mov x1, x21
+    ldr x2, [x29, #8]
+    bl fx_z63_photo_finished
+    mov x0, x20
+    ldr x21, [sp, #32]
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #48
+    ret
+1:  mov x3, x1
+    b fx_z63_photo_describe_resume
+.size fx_z63_photo_finish_gate, .-fx_z63_photo_finish_gate
+
+/* A call with (w0 unit, x1 value); x24 points to the pointer to the shot's settings, whose metering goes along as w2. */
+.p2align 2
+.global fx_z63_highlight_program_gate
+.type fx_z63_highlight_program_gate,%function
+fx_z63_highlight_program_gate:
+    ldr x2, [x24]
+    ldr w2, [x2, #0x1c10]
+    b fx_z63_highlight_program
+.size fx_z63_highlight_program_gate, .-fx_z63_highlight_program_gate
+
+/* Instead of `ldr w8, [x1, #0x1998]`, the tone mode in a shot's settings: only x1 is live there, x30 is saved. */
+.p2align 2
+.global fx_z63_photo_tone_gate
+.type fx_z63_photo_tone_gate,%function
+fx_z63_photo_tone_gate:
+    stp x1, x30, [sp, #-16]!
+    mov x0, x1
+    ldr w1, [x0, #0x1998]
+    bl fx_z63_photo_tone
+    mov w8, w0
+    ldp x1, x30, [sp], #16
+    ret
+.size fx_z63_photo_tone_gate, .-fx_z63_photo_tone_gate
 
 /* The interface theme. Its drawing: a filled box, an icon, a tab tile's colour lookup. */
 ENTRY_GATE fx_z63_theme_box_gate, fx_z63_theme_box, fx_z63_theme_box_resume, sub sp, sp, #0x40

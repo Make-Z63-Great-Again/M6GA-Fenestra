@@ -17,6 +17,8 @@ APP_READY.
 | `camera.video.log_display` | 2 | `video_color_lut` | `CONFIG` (48 B), `COMMIT`, `CLEAR`, `STATUS` |
 | `camera.card.config` | 1 | `video_color_lut` | `READ` / `WRITE` of one 248-byte record: path 1 `A:\FENESTRA\LUT.CFG`, path 2 the calling module's own `A:\FENESTRA\P_<ID>.CFG` |
 | `camera.power.status` | 1 | master switch only | `READ` (percentage, supply, held or not), `FLOOR(percent)`: below it the Port refuses new files outside `FENESTRA` that Fenestra or a module would write; `include/port_power_status.h` |
+| `camera.af.subjects` | 1 | master switch only | `LOOK` (subjects with their parts), `AREA` (brightness of a rectangle of the tracking image), `ENTRY`; read only, `include/port_subjects.h` |
+| `camera.af.prefer` | 1 | master switch only | `STATUS`, `SET(id, birth, lease)`, `CLEAR`; `include/port_subject_prefer.h` |
 | `camera.display.scene` | 1 | `compose` | `QUERY`, `SUBMIT` (global page, transparent clear, solid rectangles), `HIDE`, `STATUS`, `VIEW` (`include/port_scene_view.h`) |
 
 `camera.display.scene` draws into the camera's own OSD layer (1024x682) after
@@ -38,6 +40,27 @@ policy and menu state. The Port v2 binding keeps only a privileged scan cursor,
 the selected `A:\DCIM` scan indices, and one bounded runner step per `STEP`
 call. Completion is reported by a monotonic `completion_sequence`; the runner
 hook and card write stubs remain on the Port side.
+
+## `card.files` on this Port
+
+`QUERY` tells which operations there are: OPEN, OPEN_EXT, READ, WRITE, SEEK,
+CLOSE, RENAME, READ_MODULE, WRITE_MODULE and the three DIRECTORY operations.
+There is no delete and no folder creation. Writing has these limits:
+
+- Only `A:\FENESTRA\<name>` or `A:\FENESTRA\<folder>\<name>`; the folder must
+  exist. Slot 2 (`B:`) cannot be opened, and photos cannot be written.
+- Not the folders PORTS, PLUGINS, FONTS, MODELS and NVM, not `*.BIN` and
+  `*.WLM`, not `S_*`, `B_*`, `P_*` in `FENESTRA`, and not the files the Port
+  keeps itself (GATE.CFG, LUT.CFG, its logs). `FX_CAPABILITY`.
+- Open modes CREATE_EXCLUSIVE and WRITE_TRUNCATE. The second removes the old
+  file and makes a new one, because new data written over an existing file was
+  lost at power-off on this camera. READ_WRITE and ORIGINAL_FLAGS are refused
+  for the same reason. A file that must survive a failed write needs another
+  name first; RENAME does not replace an existing file.
+- `FX_INTERRUPTED` before APP_READY. `FX_BUSY` while a movie is recorded:
+  nothing was done, repeat the request later. CLOSE always works.
+
+`z63.file` is the same service without writing and OPEN_EXT.
 
 `z63.dehaze` is deferred by owner priority: there is no `z63.dehaze` binding
 and no `z63_svc_dehaze*` provider in this tree. The `dehaze` catalog switch

@@ -43,8 +43,8 @@ class Item51PhotoTests(unittest.TestCase):
         self.assertIn("FX_Z63_PHOTO_SDR_MODE_HEIF", tools)
         for word in ("0xb942fd08", "0x97ff2e42", "0x140046d6", "0x94175f63"):
             self.assertIn(word.lower(), tools.lower())
-        # Policy moved to the plugin: the hook only projects SDR_READY.
-        self.assertIn("FX_Z63_PT_R_SDR_READY", tools)
+        # The choice is the plugin's; the hook checks the camera state.
+        self.assertIn("FX_Z63_PT_R_SDR_HEIF", tools)
         self.assertNotIn("fx_z63_photo_tools_sdr_route_ready", tools)
         self.assertNotIn("fx_z63_photo_tools_select_sdr", tools)
         self.assertNotIn("fx_z63_photo_tools_select_area", tools)

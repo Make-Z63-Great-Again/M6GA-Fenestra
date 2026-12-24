@@ -3,6 +3,7 @@
 #include "module_stage.h"
 #include "port.h"
 #include "sdk.h"
+#include "sdk_services/z63_card_write.h"
 #include "photo_color.h"
 #include "video_controls.h"
 #include "../src/card_boot_native.h"
@@ -119,10 +120,60 @@ int fx_card_port_card_mounted(void) { return mounted; }
 FxZ63PortState *fx_z63_port_state(void) { return &port_state; }
 int fx_z63_port_admits_modules(void) { return mounted && !aborted; }
 int fx_z63_data_service_guard_active(void) { return 1; }
+/* One small card for the writing half of card.files. */
+static struct { char path[128]; uint8_t data[512]; uint32_t size; int used; } card_file[4];
+#define record_busy fx_test_z63_movie_state   /* what item51.c looks at */
+static int card_open_at = -1, media_out;
+static uint32_t card_at, removes, creates;
+static int card_find(const char *path) {
+    for (int i = 0; i < 4; ++i)
+        if (card_file[i].used && strcmp(card_file[i].path, path) == 0) return i;
+    return -1;
+}
+int fx_z63_port_media_removed(void) { return media_out == 1; }
+int32_t fx_z63_journal_native_open(const char *path, uint32_t flags, uint32_t attributes) {
+    assert(flags == 0x302u && attributes == 0x20u && card_find(path) < 0);
+    ++creates;
+    for (int i = 0; i < 4; ++i) if (!card_file[i].used) {
+        memset(&card_file[i], 0, sizeof(card_file[i]));
+        card_file[i].used = 1;
+        strcpy(card_file[i].path, path);
+        card_open_at = i; card_at = 0u;
+        return 20;
+    }
+    return -1;
+}
+uint32_t fx_z63_journal_native_remove(const char *path) {
+    const int i = card_find(path);
+    if (i < 0) return UINT32_C(0x80000010);
+    card_file[i].used = 0; ++removes;
+    return 0u;
+}
+uint32_t fx_z63_pixel_card_rename(const char *from, const char *to) {
+    const int i = card_find(from);
+    assert(card_find(to) < 0);
+    if (i < 0) return UINT32_C(0x80000010);
+    strcpy(card_file[i].path, to);
+    return 0u;
+}
+uint32_t fx_z63_card_seek64(int32_t fd, int64_t to, uint32_t whence, uint64_t *position) {
+    *position = 0u;
+    if (media_out == 2) return UINT32_C(0x80000001);   /* the guard's answer */
+    assert(fd == 20 || fd == 12);
+    const int64_t base = whence == 0u ? 0 : whence == 1u ? (int64_t)card_at : (int64_t)card_file[card_open_at].size;
+    if (base + to < 0) return 0u;
+    card_at = (uint32_t)(base + to);
+    *position = card_at;
+    return 1u;
+}
 uint32_t fx_z63_journal_native_write(int32_t fd, const void *data, uint32_t bytes,
                                      uint32_t *done, void *arg) {
-    (void)fd; (void)data; (void)bytes; (void)done; (void)arg;
-    return UINT32_C(0x80000001);
+    assert(fd == 20 && !arg && card_open_at >= 0 && card_at + bytes <= 512u);
+    memcpy(card_file[card_open_at].data + card_at, data, bytes);
+    card_at += bytes;
+    if (card_at > card_file[card_open_at].size) card_file[card_open_at].size = card_at;
+    *done = bytes;
+    return 0u;
 }
 int fx_z63_raw_preimage(int write) { return !bad_read_preimage && (!write || !bad_write_preimage); }
 uint32_t fx_z63_raw_index_get(void) { return quality_index; }
@@ -171,6 +222,12 @@ uint32_t fx_z63_directory_close(int32_t fd) {
 int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode) {
     (void)ctx;
     assert(mode == FX_TEXT_READ);
+    if (strncmp(path, "A:\\FENESTRA\\", 12u) == 0 && !strstr(path, "z63ultra")) {
+        const int i = card_find(path);
+        if (i < 0) return (int32_t)UINT32_C(0x80000010);
+        card_open_at = i; card_at = 0u;
+        return 20;
+    }
     if (strcmp(path, "A:\\FENESTRA\\z63ultra.wlm") == 0) {
         current = package;
         current_size = package_bytes;
@@ -187,6 +244,13 @@ int32_t fx_card_boot_open(void *ctx, const char *path, uint32_t mode) {
 
 uint32_t fx_card_boot_read_native(void *ctx, int32_t fd, void *out, uint32_t bytes, uint32_t *actual) {
     (void)ctx;
+    if (fd == 20) {
+        const uint32_t left = card_file[card_open_at].size - card_at;
+        *actual = left < bytes ? left : bytes;
+        memcpy(out, card_file[card_open_at].data + card_at, *actual);
+        card_at += *actual;
+        return 0;
+    }
     assert(fd == 12);
     *actual = current_size - offset;
     if (*actual > 239u) *actual = 239u;
@@ -198,6 +262,7 @@ uint32_t fx_card_boot_read_native(void *ctx, int32_t fd, void *out, uint32_t byt
 
 uint32_t fx_card_boot_close(void *ctx, int32_t fd) {
     (void)ctx;
+    if (fd == 20) return 0u;
     assert(fd == 12);
     ++closes;
     return (uint32_t)close_error;
@@ -455,10 +520,6 @@ FxResult z63_svc_tone_resource(const FxServiceRequest *q, FxServiceReply *a) {
     memcpy(a->data, &value, sizeof(value));
     a->bytes = sizeof(value);
     return FX_OK;
-}
-
-int z63_svc_file_path_allowed(const char *name, uint32_t name_bytes) {
-    return name && name_bytes && name[0] && strstr(name, "..") == 0;
 }
 
 z63_assets_backend_t *fx_z63_assets_backend(FxZ63PortState *port) {
@@ -736,11 +797,11 @@ static void test_sdk(void) {
     FxFileInfo info;
     memcpy(&info, reply.data, sizeof(info));
     assert(reply.bytes == sizeof(info) && info.abi == 1u);
-    assert(info.operations == ((1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) |
-                               (1u << FX_FILE_CLOSE) | (1u << FX_FILE_QUERY) |
-                               (1u << FX_FILE_DIRECTORY_OPEN) |
-                               (1u << FX_FILE_DIRECTORY_NEXT) |
-                               (1u << FX_FILE_DIRECTORY_CLOSE)));
+    /* No module image is attached here, so no *_MODULE transfers. */
+    assert(info.operations == ((1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) | (1u << FX_FILE_CLOSE) |
+        (1u << FX_FILE_QUERY) | (1u << FX_FILE_SEEK) | (1u << FX_FILE_WRITE) | (1u << FX_FILE_RENAME) |
+        (1u << FX_FILE_OPEN_EXT) | (1u << FX_FILE_DIRECTORY_OPEN) | (1u << FX_FILE_DIRECTORY_NEXT) |
+        (1u << FX_FILE_DIRECTORY_CLOSE)));
 
     FxFileRequest file = {.mode = FX_FILE_WRITE_TRUNCATE, .name = "A:/NLOADER/APPS/Z63P.CFG"};
     assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_OPEN, &file, sizeof(file), &reply) == FX_CAPABILITY);
@@ -772,6 +833,125 @@ static void test_sdk(void) {
     assert(dispatch(&owner, FX_BIND_CALL, binding, FX_FILE_READ, &file, sizeof(file), &reply) == FX_CLOSE);
     assert(dispatch(&owner, FX_BIND_CLOSE, binding, 0, 0, 0, &reply) == FX_CLOSE);
     assert(closes == closes_before + 2u);
+}
+
+static FxResult card_call(FxPlatformOwner *o, uint64_t b, uint32_t op, const void *p, uint32_t n, FxServiceReply *a) {
+    return dispatch(o, FX_BIND_CALL, b, op, p, n, a);
+}
+static FxResult card_open(FxPlatformOwner *o, uint64_t b, const char *name, uint32_t mode, FxServiceReply *a) {
+    FxFileRequest q = {.mode = mode};
+    strcpy(q.name, name);
+    return card_call(o, b, FX_FILE_OPEN, &q, sizeof(q), a);
+}
+static void card_put(FxPlatformOwner *o, uint64_t b, uint64_t h, const char *text, FxResult want) {
+    struct { FxFileRequest q; char data[32]; } m;
+    memset(&m, 0, sizeof(m));
+    m.q.handle = h; m.q.bytes = (uint32_t)strlen(text);
+    memcpy(m.data, text, m.q.bytes);
+    FxServiceReply a;
+    assert(card_call(o, b, FX_FILE_WRITE, &m, (uint32_t)sizeof(m.q) + m.q.bytes, &a) == want);
+    assert(want != FX_OK || a.value[0] == m.q.bytes);
+}
+static void card_shut(FxPlatformOwner *o, uint64_t b, uint64_t h) {
+    const FxFileRequest q = {.handle = h};
+    FxServiceReply a;
+    assert(card_call(o, b, FX_FILE_CLOSE, &q, sizeof(q), &a) == FX_OK);
+}
+
+static void test_card_write(void) {
+    static const char *const good[] = {
+        "GUIDE.CFG", "A:\\FENESTRA\\GUIDE.CFG", "a:/fenestra/guide.cfg", "MERGED/1.NEFX", "MERGED\\B_1.DAT",
+        "GUIDE0.DAT", "SX.CFG", "GATEX.CFG"};
+    static const char *const bad[] = {
+        "", "BOOT.BIN", "x.wlm", "X.Wlm", "PORTS/P.TXT", "plugins/a.cfg", "Fonts/a", "MODELS/a.dat", "NVM/a",
+        "S_236BBD.0", "b_236BBD.FLG", "P_1.TXT", "GATE.CFG", "gate.new", "LUT.CFG", "BOOTREC.TXT", "../a", "MERGED/../a",
+        "a/b/c", "a.", "a ", " a", "a/", "/a", "a//b", "a*", "a:b", "B:/FENESTRA/A.CFG", "A:/DCIM/A.JPG", "A:/A.CFG",
+        "A:/FENESTRA", "A:/FENESTRA/", "A:FENESTRA", "C:/FENESTRA/A.CFG"};
+    for (uint32_t i = 0u; i < sizeof(good) / sizeof(*good); ++i)
+        assert(z63_svc_card_write_allowed(good[i], 128u));
+    for (uint32_t i = 0u; i < sizeof(bad) / sizeof(*bad); ++i)
+        assert(!z63_svc_card_write_allowed(bad[i], 128u));
+    assert(!z63_svc_card_write_allowed("GUIDE.CFG", 9u));   /* not terminated */
+
+    close_error = 0; mounted = 1; aborted = 0;
+    static FxPlatformOwner owner;
+    static const char name[64] = "card.files", readonly[64] = "z63.file";
+    FxServiceReply a;
+    assert(fx_platform_init(&owner, fx_z63_sdk_platform(), 3u, 1u, FX_Z63_SDK_CAPS) == FX_OK);
+    assert(dispatch(&owner, FX_BIND_OPEN, 1u, 0, name, sizeof(name), &a) == FX_OK);
+    const uint64_t b = a.value[0];
+
+    /* Not before APP_READY. */
+    const uint32_t ready = atomic_load(&port_state.app_ready);
+    atomic_store(&port_state.app_ready, 0u);
+    assert(card_open(&owner, b, "GUIDE.CFG", FX_FILE_WRITE_TRUNCATE, &a) == FX_INTERRUPTED);
+    atomic_store(&port_state.app_ready, 1u);
+    /* Not during a movie. */
+    record_busy = 1;
+    assert(card_open(&owner, b, "GUIDE.CFG", FX_FILE_WRITE_TRUNCATE, &a) == FX_BUSY && !creates);
+    record_busy = 0;
+
+    assert(card_open(&owner, b, "GUIDE.CFG", FX_FILE_WRITE_TRUNCATE, &a) == FX_OK && creates == 1u && !removes);
+    uint64_t h = a.value[0];
+    card_put(&owner, b, h, "first long text", FX_OK);
+    record_busy = 1; card_put(&owner, b, h, "x", FX_BUSY); record_busy = 0;
+    mounted = 0; card_put(&owner, b, h, "x", FX_TIMEOUT); mounted = 1;
+    media_out = 1; card_put(&owner, b, h, "x", FX_INTERRUPTED); media_out = 0;
+    card_shut(&owner, b, h);
+
+    /* Replacing: the old entry goes, a new one is made, nothing old is left. */
+    assert(card_open(&owner, b, "A:/FENESTRA/GUIDE.CFG", FX_FILE_WRITE_TRUNCATE, &a) == FX_OK && removes == 1u && creates == 2u);
+    h = a.value[0]; card_put(&owner, b, h, "second", FX_OK); card_shut(&owner, b, h);
+    int at = card_find("A:\\FENESTRA\\GUIDE.CFG");
+    assert(at >= 0 && card_file[at].size == 6u && !memcmp(card_file[at].data, "second", 6u));
+    /* A new file only. */
+    assert(card_open(&owner, b, "GUIDE.CFG", FX_FILE_CREATE_EXCLUSIVE, &a) == FX_IO && removes == 1u && creates == 2u);
+    /* Changing in place and raw flags are not offered; reserved names neither. */
+    assert(card_open(&owner, b, "GUIDE.CFG", FX_FILE_READ_WRITE, &a) == FX_CAPABILITY);
+    assert(card_open(&owner, b, "GUIDE.CFG", FX_FILE_ORIGINAL_FLAGS, &a) == FX_CAPABILITY);
+    assert(card_open(&owner, b, "GATE.CFG", FX_FILE_WRITE_TRUNCATE, &a) == FX_CAPABILITY);
+    assert(card_open(&owner, b, "A:/DCIM/1.JPG", FX_FILE_WRITE_TRUNCATE, &a) == FX_CAPABILITY);
+    FxFilePathRequest ext = {.mode = FX_FILE_WRITE_TRUNCATE, .name = "PLUGINS/A.TXT"};
+    assert(card_call(&owner, b, FX_FILE_OPEN_EXT, &ext, sizeof(ext), &a) == FX_CAPABILITY);
+    assert(removes == 1u && creates == 2u);
+
+    /* Seek, tell and size on a file opened for reading. */
+    assert(card_open(&owner, b, "GUIDE.CFG", FX_FILE_READ_ONLY, &a) == FX_OK);
+    h = a.value[0];
+    card_put(&owner, b, h, "x", FX_ARGUMENT);
+    FxFileSeekRequest seek = {h, 0, FX_SEEK_END, 0u};
+    assert(card_call(&owner, b, FX_FILE_SEEK, &seek, sizeof(seek), &a) == FX_OK && a.value[0] == 6u);
+    seek = (FxFileSeekRequest){h, 3, FX_SEEK_SET, 0u};
+    assert(card_call(&owner, b, FX_FILE_SEEK, &seek, sizeof(seek), &a) == FX_OK && a.value[0] == 3u);
+    FxFileRequest rd = {.handle = h, .bytes = 16u};
+    assert(card_call(&owner, b, FX_FILE_READ, &rd, sizeof(rd), &a) == FX_OK && a.bytes == 3u && !memcmp(a.data, "ond", 3u));
+    /* The media guard's error number must not read as "moved to 0". */
+    media_out = 2;
+    assert(card_call(&owner, b, FX_FILE_SEEK, &seek, sizeof(seek), &a) == FX_IO);
+    media_out = 0;
+    card_shut(&owner, b, h);
+
+    FxFileRename mv = {"GUIDE.CFG", "MERGED/OLD.CFG"};
+    record_busy = 1;
+    assert(card_call(&owner, b, FX_FILE_RENAME, &mv, sizeof(mv), &a) == FX_BUSY);
+    record_busy = 0;
+    assert(card_call(&owner, b, FX_FILE_RENAME, &mv, sizeof(mv), &a) == FX_OK && card_find("A:\\FENESTRA\\MERGED\\OLD.CFG") >= 0);
+    strcpy(mv.to, "GATE.CFG");
+    assert(card_call(&owner, b, FX_FILE_RENAME, &mv, sizeof(mv), &a) == FX_CAPABILITY);
+
+    /* z63.file stays read-only. */
+    assert(dispatch(&owner, FX_BIND_OPEN, 1u, 0, readonly, sizeof(readonly), &a) == FX_OK);
+    const uint64_t r = a.value[0];
+    assert(card_open(&owner, r, "GUIDE.CFG", FX_FILE_WRITE_TRUNCATE, &a) == FX_CAPABILITY);
+    assert(card_call(&owner, r, FX_FILE_OPEN_EXT, &ext, sizeof(ext), &a) == FX_CAPABILITY);
+    assert(card_call(&owner, r, FX_FILE_RENAME, &mv, sizeof(mv), &a) == FX_CAPABILITY);
+    card_put(&owner, r, 1u, "x", FX_CAPABILITY);
+    FxFileInfo info;
+    assert(card_call(&owner, r, FX_FILE_QUERY, 0, 0u, &a) == FX_OK);
+    memcpy(&info, a.data, sizeof(info));
+    assert(!(info.operations & ((1u << FX_FILE_WRITE) | (1u << FX_FILE_WRITE_MODULE) | (1u << FX_FILE_RENAME) |
+                               (1u << FX_FILE_OPEN_EXT))) && (info.operations & (1u << FX_FILE_SEEK)));
+    atomic_store(&port_state.app_ready, ready);
 }
 
 static void test_stage(void) {
@@ -1387,6 +1567,7 @@ int main(int argc, char **argv) {
     assert(opens == 2u && closes == 2u && dir_closes == 3u &&
            offset == FX_MODULE_HEADER_MAX);
     test_sdk();
+    test_card_write();
     test_video();
     test_video_nraw();
     test_stage();

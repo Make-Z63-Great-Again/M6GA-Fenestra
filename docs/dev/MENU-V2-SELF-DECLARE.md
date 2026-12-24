@@ -72,7 +72,7 @@ static void poll(const FxServiceModule *api, uint64_t binding) {
 进入子页（行放在分类页，点击打开你的 `OWN_PAGE` 行）。
 
 **确定行为。** 标题 ≤ 16 个 UTF-16 单元、说明 ≤ 30、选项 ≤ 12，超出 `FX_ARGUMENT` 不截断；
-缺字形 `FX_ARGUMENT`；id 与别的 v2 行或 Port 目录重名 `FX_STATE`；槽满 `FX_BUDGET`；
+缺字形照样注册，DIAG.TXT 的 `menu2_rej` 记一条 `glyph_XXXX`（字符码）；id 与别的 v2 行或 Port 目录重名 `FX_STATE`；槽满 `FX_BUDGET`；
 APP_READY 前 `FX_INTERRUPTED`。总开关关闭或录制中：行不显示/不可点。你的插件卸载或崩溃，
 Port 自动注销你的全部行，用户停在你的子页时安全回到「扩展功能」页。
 
@@ -161,7 +161,7 @@ Port 端 op = `FX_Z63_MENU2_VERSION * 256 + 子操作`（即 512..516），与 v
 | 同位置 `order` 相同 | 稳定按注册顺序排在后面，不报错 |
 | 行数超限 | v2 槽 16 个满或共用 ext 池 33 行满 → `FX_BUDGET` |
 | 文字过长 | `FX_ARGUMENT`，不截断 |
-| 缺字形 | `FX_ARGUMENT`（自定义字体激活时查 ZH_CN.HIF cmap；原厂字体无法查，放行） |
+| 缺字形 | 照样注册，只在 DIAG.TXT 的 `menu2_rej` 记 `glyph_XXXX`（自定义字体激活时查 ZH_CN.HIF cmap；原厂字体不查）。`UPDATE` 和列表文字不查 |
 | APP_READY 前注册 | `FX_INTERRUPTED`（沿用 `fx_z63_port_admits_modules()`，与 v1 相同） |
 | 录制中点击 | 除只读状态外不派发事件 |
 | 总开关关闭 | 行不显示（`slot_visible` 要求 master 开） |

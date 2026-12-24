@@ -56,6 +56,9 @@ int fx_z63_session_pending(const FxZ63ModuleSession *);
 /* Whole-package SHA-256 verified by the last successful load; NULL before one. */
 const uint8_t *fx_z63_session_package_digest(const FxZ63ModuleSession *);
 FxResult fx_z63_session_close(FxZ63ModuleSession *);
+/* Adds whole pages of ordinary memory to what the module sees, or takes them
+ * away. Only between two invocations, on original tables. */
+FxResult fx_z63_session_lend(FxZ63ModuleSession *,uintptr_t address,uint32_t bytes,int add);
 const FxZ63ExecDiagnostics *fx_z63_session_diagnostics(const FxZ63ModuleSession *);
 /* Read-only bring-up diagnostics; no retirement or success inference. */
 uint64_t fx_z63_session_source_error(const FxZ63ModuleSession *);

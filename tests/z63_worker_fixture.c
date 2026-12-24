@@ -13,7 +13,7 @@
 static uint8_t task[56];
 static jmp_buf parked;
 static FxServiceExchange exchange;
-static void *allocated[200];
+static void *allocated[400];
 static uint32_t allocations,releases,creates,resumes,invocations,stops;
 static uint32_t delays,delayed_ticks;
 static uint32_t requested_bytes;
@@ -29,24 +29,36 @@ FxZ63PortState *fx_z63_port_state(void) { return 0; }
 
 int fx_z63_port_admits_modules(void) { return admitted; }
 int fx_z63_port_can_start_workers(void) { return admitted; }
+/* The look whether enough is left for the stock tasks: not counted as an
+ * allocation, only taken and given back at once. */
+static uint32_t heap_low,reserve_looks;
+static uint8_t reserve_block;
 void *fx_card_boot_allocate(void *ctx,uint32_t n) {
     (void)ctx;
-    assert(allocations<200u);
+    if(n==FX_Z63_STOCK_HEAP_RESERVE) {
+        ++reserve_looks;
+        return heap_low?0:&reserve_block;
+    }
+    assert(allocations<sizeof(allocated)/sizeof(*allocated));
     requested_bytes+=n;
     return allocated[allocations++]=malloc(n);
 }
 void fx_card_boot_release(void *ctx,void *p) {
     (void)ctx;
+    if(p==&reserve_block)return;
     for(uint32_t i=0u;i<allocations;++i)if(allocated[i]==p)allocated[i]=0;
     ++releases;
     free(p);
 }
 static uint64_t clock_ms=1u;
 static uint32_t grace_steps_ms,grace_refused;
+/* EL0 slices that a system tick ends, 1 ms each, and the 1 ms sleeps after them. */
+static uint32_t computing_ms,short_waits;
 uint64_t fx_card_boot_clock_ms(void *ctx) { (void)ctx; return clock_ms; }
 FxResult fx_card_boot_wait_ms(void *ctx,uint32_t n) {
     (void)ctx;
     if(n==100u)longjmp(parked,1);
+    if(n==1u)++short_waits;
     return FX_OK;
 }
 static void run_until_park(void) {
@@ -142,6 +154,7 @@ FxResult fx_z63_session_load(FxZ63ModuleSession *s,const char *native,const char
 FxResult fx_z63_session_retry_load(FxZ63ModuleSession *s) { (void)s; assert(load_failed); return FX_OK; }
 FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result) {
     (void)s; (void)budget; (void)result;
+    if(computing_ms) {--computing_ms;++clock_ms;return FX_INTERRUPTED;}
     if(++invocations==4u)return FX_TIMEOUT;
     /* The worker rebuilds *api from its own state before every invocation. */
     if(api_slot && api_slot->event==FX_EVENT_ACTION) {
@@ -155,6 +168,7 @@ FxResult fx_z63_session_invoke(FxZ63ModuleSession *s,uint32_t budget,int *result
 }
 int fx_z63_session_pending(const FxZ63ModuleSession *s) { (void)s; return 0; }
 FxResult fx_z63_session_close(FxZ63ModuleSession *s) { assert(s); return FX_OK; }
+FxResult fx_z63_session_lend(FxZ63ModuleSession *s,uintptr_t at,uint32_t n,int add) { (void)s;(void)at;(void)n;(void)add; return FX_OK; }
 FxResult fx_z63_session_invoke_grace(FxZ63ModuleSession *s,uint64_t deadline,int *result) {
     (void)s; (void)deadline;
     *result=0;
@@ -187,6 +201,7 @@ static void reset(void) {
     grace_calls=last_grace_event=0u;
     grace_timeout=grace_empty_event=0;
     clock_ms=1u;grace_steps_ms=grace_refused=0u;
+    computing_ms=short_waits=0u;
     admitted=create_failure=resume_failure=close_on_create=0;
 }
 
@@ -343,6 +358,12 @@ int main(void) {
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u);
     /* A stopped worker no longer accepts menu actions. */
     assert(fx_z63_worker_action_feature(21u,8u)==0);
+    /* A computing module sleeps now and then for the stock tasks below it, not
+     * after every tick. */
+    reset();admitted=1;worker=0;computing_ms=100u;
+    assert(fx_z63_worker_start(&compose,1u,1u,&worker,&fail)==FX_OK && worker);
+    run_until_park();
+    assert(!computing_ms && short_waits>=9u && short_waits<=11u);
     /* Grace deadline expiry is a clean stop, not a fault. */
     reset();admitted=1;worker=0;grace_timeout=1;
     assert(fx_z63_worker_start(&compose,1u,1u,&worker,0)==FX_OK && worker);
@@ -376,6 +397,16 @@ int main(void) {
     stop_on_action=0;
     assert(grace_calls==1u && last_grace_event==FX_EVENT_STOP);
     assert(fx_z63_worker_phase(worker)==FX_Z63_WORKER_STOPPED && stops==1u);
+    /* Too little left in one piece for the stock tasks: nothing is created, the
+     * memory goes back and so does the claim. */
+    reset();admitted=1;heap_low=1u;worker=0;
+    {
+        const uint32_t before=fx_z63_worker_heap_reserved();
+        assert(fx_z63_worker_start(&compose,4u,1u,&worker,&fail)==FX_BUDGET && !worker);
+        assert(fail.kind==FX_Z63_PLUGIN_FAIL_BUDGET && allocations==2u && releases==2u && !creates && reserve_looks);
+        assert(fx_z63_worker_heap_reserved()==before);
+    }
+    heap_low=0u;
     /* The stock-heap reserve: once the running total would cross the budget a
      * worker is refused before the stock allocator is asked, and named as a
      * budget refusal rather than a task failure. */
@@ -383,7 +414,7 @@ int main(void) {
     uint32_t started=0u,refused=0u;
     /* One accepted start asks the allocator for scope + worker record. */
     uint32_t unit=0u;
-    for(uint32_t i=0u;i<80u;++i) {
+    for(uint32_t i=0u;i<150u;++i) {
         worker=0;
         requested_bytes=0u;
         FxResult r=fx_z63_worker_start(&compose,4u,1u,&worker,&fail);
@@ -400,9 +431,9 @@ int main(void) {
     }
     /* scope (65536+4096) plus the worker record. */
     assert(unit>69632u);
-    /* The eleven workers created above still hold their claims, as on the
+    /* The twelve workers created above still hold their claims, as on the
      * camera until reboot. */
-    assert(started+11u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
+    assert(started+12u==FX_Z63_PLUGIN_HEAP_BUDGET/unit && refused==1u && allocations==started*2u && releases==0u);
     reset();
     return 0;
 }

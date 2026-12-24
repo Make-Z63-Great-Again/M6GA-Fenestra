@@ -125,13 +125,15 @@ FxResult fx_z63_display_scene_resource(uint32_t op, FxPlatformOwner *owner, uint
 }
 void fx_z63_display_scene_off(const uint64_t *cookie) { if (cookie) ds_hide(*cookie); }
 /* The layer switch of a display unit, after the new buffer's addresses are in its registers: x0 the unit's object with
- * the registers' address at +8, w1 the layer, 0 for the screens' own. camera.stabilizer.guide needs the same place;
- * a Port with both calls both from here. */
+ * the registers' address at +8, w1 the layer, 0 for the screens' own. camera.stabilizer.guide draws at the same place
+ * and comes first: the scene only takes what is still clear. */
 typedef struct { uint64_t x[19], lr, flags, spare; } Frame;
 _Static_assert(sizeof(Frame) == 176u, "as in display_scene_gates.S");
+FX_WEAK_DECL(void, fx_z63_stabilizer_layer, (const Frame *));
 void fx_z63_layer_switched(const Frame *f);
 void fx_z63_layer_switched(const Frame *f)
 {
+    if (FX_WEAK_HOOK_PRESENT(fx_z63_stabilizer_layer)) fx_z63_stabilizer_layer(f);
     if (!ds_active() || (f->x[1] & 0xffu)) return;
     const volatile uint8_t *p = fw_view(f->x[0] + 8u, 8u);
     const uint64_t u = p ? *(const volatile uint64_t *)(const volatile void *)p : 0u;

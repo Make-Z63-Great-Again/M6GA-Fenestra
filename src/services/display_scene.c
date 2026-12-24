@@ -19,9 +19,19 @@ static Buffer buffers[DS_BUFFERS];
 static uint32_t uses, serials, frames, shown;
 static uint32_t draws, refused, last_us, max_us;
 static _Atomic uint32_t missed;
+static _Atomic uint32_t marks[DS_COMMANDS], mark_count;    /* the colours of the present scene, for ds_mark */
 
 static int try_lock(void) { return !atomic_exchange_explicit(&lock, 1u, memory_order_acquire); }
 int ds_active(void) { return atomic_load_explicit(&active, memory_order_acquire) != 0u; }
+
+int ds_mark(const uint8_t *c, const uint8_t *a)
+{
+    if (a[0] != DS_ALPHA || a[1] != DS_ALPHA || c[0] != c[1] || !ds_active()) return 0;
+    const uint32_t colour = c[0] | (uint32_t)c[2] << 8 | (uint32_t)c[3] << 16, n = atomic_load_explicit(&mark_count, memory_order_acquire);
+    for (uint32_t i = 0u; i < n && i < DS_COMMANDS; ++i) if (atomic_load_explicit(&marks[i], memory_order_relaxed) == colour) return 1;
+    return 0;
+}
+void ds_disturbed(void) { if (ds_active()) atomic_store_explicit(&again, 1u, memory_order_release); }
 
 /* ---- pixels, two at a time: they share their colour ---- */
 static void paint(const DsLayer *l, const Box *b)
@@ -214,6 +224,9 @@ static FxResult submit(FxPlatformOwner *owner, const FxServiceRequest *q, FxServ
     if (next.count && !ds_cam_live(&next.picture)) return FX_STATE;          /* no picture to belong to */
     next.serial = ++serials;
     wanted = next;
+    for (uint32_t i = 0u; i < next.count; ++i)
+        atomic_store_explicit(&marks[i], next.box[i].y | (uint32_t)next.box[i].u << 8 | (uint32_t)next.box[i].v << 16, memory_order_relaxed);
+    atomic_store_explicit(&mark_count, next.count, memory_order_release);
     ++frames;
     atomic_store_explicit(&active, 1u, memory_order_release);
     refresh_shown();

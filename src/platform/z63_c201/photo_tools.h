@@ -37,7 +37,8 @@ enum {
  * The stock release-mode reader in sdk.c already uses 0x2026. */
 #define FX_Z63_PHOTO_KEY_IMAGE_AREA UINT32_C(0x07000501)
 #define FX_Z63_PHOTO_KEY_TONE_MODE  UINT32_C(0x07000593)
-#define FX_Z63_PHOTO_KEY_RELEASE    UINT32_C(0x00002026)
+#define FX_Z63_PHOTO_KEY_DRIVE      UINT32_C(0x00002100)  /* 0 single, 1 continuous */
+#define FX_Z63_PHOTO_KEY_RELEASE    UINT32_C(0x00002026)  /* which continuous; keeps its value while DRIVE is not 1 */
 
 /* Still-capture combo/mode live at ctx+0x294 / ctx+0x2FC (0 = JPEG,
  * 1 = HEIF). */

@@ -212,6 +212,7 @@ struct FxPlatformOwner {
     uint32_t ui_root_index,ui_live_top_level,ui_visible_count; /* O(1) root & presence tracking (P2-2). */
     _Atomic uint32_t period_ms,budget_ms; /* Dynamic runtime schedule overrides (SL-13); 0 = use entry default. */
     FxUiControlExt *ui_inline_ext[FX_UI_CONTROLS]; /* Lazy UTF-8/32-option extensions (SL-19). */
+    _Atomic uintptr_t lent_range; /* FxResult (*)(owner,address,bytes): memory a Port lent to this module; 0: none. */
 };
 /* Latch FX_OWNER_FAULT without ever overwriting terminal FX_OWNER_QUIESCED.
  * Returns: 0 if owner is null or already FX_OWNER_QUIESCED;

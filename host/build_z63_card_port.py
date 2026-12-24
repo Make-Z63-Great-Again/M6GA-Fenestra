@@ -210,13 +210,66 @@ MODULE_SERVICE_ROUTES = (
     (0x40336590, 0xa9434ff4, 0, 'fx_z63_theme_erase_gate'),
     (0x4032c7a0, 0x9400351c, 1, 'fx_z63_theme_tile_gate'),
     (0x4032c7f0, 0x94003508, 1, 'fx_z63_theme_tile_gate'),
+    # camera.video.orientation, camera.audio.record, camera.photo.wav_shutter 2, camera.photo.finish, camera.photo.log
+    (0x40cf15fc, 0x97ffd199, 1, 'fx_z63_orientation_copy'),
+    (0x402bb9d4, 0xd63f0100, 1, 'fx_z63_record_sound_gate'),
+    (0x40ca083c, 0xd63f0100, 1, 'fx_z63_record_sound_gate'),
+    (0x40e4043c, 0xf81c0ffe, 0, 'fx_z63_shutter_request_gate'),
+    (0x40d28024, 0xd10243ff, 0, 'fx_z63_shutter_submit_gate'),
+    (0x41057aec, 0xaa0103e3, 0, 'fx_z63_photo_finish_gate'),
+    (0x4104bc5c, 0xb9599828, 1, 'fx_z63_photo_tone_gate'),
+    # camera.stabilizer.guide; its layer switch is camera.display.scene's
+    (0x40e9dc04, 0xd2829708, 0, 'fx_z63_stabilizer_report_gate'),
+    (0x40e9eef0, 0xf81b0ffe, 0, 'fx_z63_stabilizer_queue_gate'),
+    (0x40e9f134, 0x71000b5f, 1, 'fx_z63_stabilizer_accept_gate'),
+    (0x40e9f194, 0x71000b5f, 1, 'fx_z63_stabilizer_accept_gate'),
+    (0x40ea1954, 0x54000121, 0, 'fx_z63_stabilizer_correction_gate'),
+    (0x40ea3558, 0x5280040a, 0, 'fx_z63_stabilizer_shift_gate'),
+    (0x402b0928, 0xf81f0ffe, 0, 'fx_z63_stabilizer_stop_gate'),
+    (0x402b0814, 0xf81f0ffe, 0, 'fx_z63_stabilizer_start_gate'),
+    (0x402dc1f4, 0xf81d0ffe, 0, 'fx_z63_stabilizer_blank_gate'),
+    (0x402dd768, 0xd10103ff, 0, 'fx_z63_stabilizer_monitor_off_gate'),
+    (0x402de9d8, 0xf81e0ffe, 0, 'fx_z63_stabilizer_monitor_on_gate'),
+    (0x402da66c, 0xd101c3ff, 0, 'fx_z63_stabilizer_display_setup_gate'),
+    (0x402da020, 0xf81d0ffe, 0, 'fx_z63_stabilizer_displays_start_gate'),
     # camera.exposure.highlight
     (0x40d82ddc, 0x97fbce00, 1, 'fx_z63_highlight_rescale'),
+    (0x40d88578, 0x97fbb819, 1, 'fx_z63_highlight_rescale'),
+    (0x40d80364, 0x97fbd89e, 1, 'fx_z63_highlight_program_gate'),
+    # camera.af.prefer
+    (0x410f4010, 0x97f3162a, 1, 'fx_z63_prefer_take'),
     # camera.display.scene
     (0x402b39c4, 0xf9400408, 0, 'fx_z63_layer_switch_gate'),
 )
 MODULE_SERVICE_FLAGS = (
+    '--defsym=fx_z63_stabilizer_report_resume=0x40e9dc08',
+    '--defsym=fx_z63_stabilizer_queue_resume=0x40e9eef4',
+    '--defsym=fx_z63_stabilizer_stop_resume=0x402b092c',
+    '--defsym=fx_z63_stabilizer_start_resume=0x402b0818',
+    '--defsym=fx_z63_stabilizer_blank_resume=0x402dc1f8',
+    '--defsym=fx_z63_stabilizer_monitor_off_resume=0x402dd76c',
+    '--defsym=fx_z63_stabilizer_monitor_on_resume=0x402de9dc',
+    '--defsym=fx_z63_stabilizer_display_setup_resume=0x402da670',
+    '--defsym=fx_z63_stabilizer_displays_start_resume=0x402da024',
+    '--defsym=fx_z63_stabilizer_correction_zero=0x40ea1958',
+    '--defsym=fx_z63_stabilizer_correction_past=0x40ea1978',
+    '--defsym=fx_z63_stabilizer_shift_resume=0x40ea355c',
+    '--defsym=fx_z63_stabilizer_push=0x40e9eef0',
+    '--defsym=fx_z63_stabilizer_request=0x40e9b990',
+    '--defsym=fx_z63_stabilizer_mute=0x402dd65c',
+    '--defsym=fx_z63_stabilizer_flag_set=0x40d325a0',
+    '--defsym=fx_z63_stabilizer_flag_clear=0x40d325dc',
+    '--defsym=fx_z63_stabilizer_flag_wait=0x40d32678',
+    '--defsym=fx_z63_stabilizer_delay=0x40d33f30',
+    '--defsym=fx_z63_orientation_stock_copy=0x40ce5c60',
+    '--defsym=fx_z63_shutter_request_resume=0x40e40440',
+    '--defsym=fx_z63_shutter_submit_resume=0x40d28028',
+    '--defsym=fx_z63_shutter_stock_stop=0x40e407bc',
+    '--defsym=fx_z63_shutter_pool_size=0x40d32e44',
+    '--defsym=fx_z63_shutter_pool_alloc=0x40d32d00',
+    '--defsym=fx_z63_photo_describe_resume=0x41057af0',
     '--defsym=fx_z63_highlight_stock_rescale=0x40c765dc',
+    '--defsym=fx_z63_prefer_stock_take=0x40db98b8',
     '--defsym=fx_z63_theme_alloc=0x40200bcc',
     '--defsym=fx_z63_theme_free=0x40200c1c',
     '--defsym=fx_z63_theme_lock=0x40d328b8',
@@ -249,6 +302,50 @@ MOVIE_TRACE_FLAGS = (
     '--defsym=fx_z63_movie_stock_stop=0x40f8e518',
     '--defsym=fx_z63_movie_stock_flush=0x402e6318',
 )
+
+# The two calls of the recorder task that bound every recording (recording_state.c):
+# the first call after it stored 1 in 0xA048BB378, and its only stop call.
+RECORDING_STATE_ROUTES = (
+    (0x407565ac, 0x94155533, 1, 'fx_z63_recording_start_gate'),
+    (0x40756924, 0x94000f01, 1, 'fx_z63_recording_stop_gate'),
+)
+RECORDING_STATE_FLAGS = (
+    '--defsym=fx_z63_recording_stock_start=0x40caba78',
+    '--defsym=fx_z63_recording_stock_stop=0x4075a528',
+)
+
+# Rewritten video features (src/platform/z63_c201/rewrite). View Assist shares
+# the user LUT's two routes (view_assist_routes.S).
+REWRITE_DIR = 'src/platform/z63_c201/rewrite'
+REWRITE_SOURCES = tuple(f'{REWRITE_DIR}/{name}' for name in (
+    'h265_quality/src/h265_quality_port.c', 'h265_quality/src/h265_quality_rule.c',
+    'h265_quality/src/h265_quality_state.c',
+    'prores_grades/src/prores_grades_writer.c', 'prores_grades/src/prores_grades_description.c',
+    'prores_grades/src/prores_grades_rate.c', 'prores_grades/src/prores_grades_start_stub.S',
+    'log_view_assist/src/log_view_assist_attach.c', 'log_view_assist/src/log_view_assist_policy.c',
+    'log_view_assist/src/log_view_assist_tables.c', 'log_view_assist/src/log_view_assist_entry.S'))
+REWRITE_ROUTES = (
+    (0x402fbfcc, 0x144cfd7d, 0, 'rwhq_copy_row'),
+    (0x40d22ae4, 0xb9000128, 0, 'rwpr_start_stub'),
+    (0x40d1b770, 0x97ff514b, 1, 'rwpr_on_describe'),
+)
+REWRITE_FLAGS = (
+    '--defsym=fx_stock_memory_copy=0x4163b5c0',
+    '--defsym=fx_stock_prores422_start_resume=0x40d22ae8',
+    '--defsym=fx_stock_prores422_describe=0x40cefc9c',
+    '--defsym=fx_stock_rwva_full_resume=0x402d907c',
+    '--defsym=fx_stock_rwva_matrix_resume=0x402d8ee8',
+)
+# The compiler makes these calls itself; the Port's versions use no SIMD.
+REWRITE_LINK_FLAGS = ('--defsym=memcpy=fx_memcpy', '--defsym=memset=fx_memset')
+
+
+def checked_routes(original, rows, what):
+    for site, before, _link, _target in rows:
+        if int.from_bytes(original[site-BASE:site-BASE+4], 'little') != before:
+            raise ValueError(f'Z6III C2.01 {what} preimage differs at {site:#x}')
+    return [(*row, False) for row in rows]
+
 
 # In-camera Safe Format. Each storage class dispatches its format through one BL:
 # CFexpress (A:) 0x403284f4 -> 0x402e3d28 (file-service opcode 0x18), SD (B:)
@@ -853,6 +950,10 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
     routes.extend(movie_trace_routes(original))
     routes.extend(audio_capture_routes(original))
     flags.extend(MOVIE_TRACE_FLAGS)
+    routes.extend(checked_routes(original, RECORDING_STATE_ROUTES, 'recorder task'))
+    flags.extend(RECORDING_STATE_FLAGS)
+    routes.extend(checked_routes(original, REWRITE_ROUTES, 'rewritten video feature'))
+    flags.extend(REWRITE_FLAGS)
     safe_format_route_words, safe_format_flag_words = safe_format_routes(original)
     routes.extend(safe_format_route_words)
     flags.extend(safe_format_flag_words)
@@ -999,6 +1100,16 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
         'src/platform/z63_c201/module_services/ui_theme.c', 'src/services/ui_theme.c',
         'src/platform/z63_c201/module_services/power_status.c', 'src/services/power_status.c',
         'src/platform/z63_c201/module_services/highlight_metering.c', 'src/services/highlight_metering.c',
+        'src/platform/z63_c201/module_services/orientation.c', 'src/services/video_orientation.c',
+        'src/platform/z63_c201/module_services/af_subjects.c', 'src/services/af_subjects.c',
+        'src/platform/z63_c201/module_services/subject_prefer.c', 'src/services/subject_prefer.c',
+        'src/platform/z63_c201/module_services/record_sound.c', 'src/services/record_sound.c',
+        'src/services/record_sound_dsp.c',
+        'src/platform/z63_c201/module_services/shutter_sound.c', 'src/services/shutter_sound.c',
+        'src/platform/z63_c201/module_services/photo_finish.c', 'src/services/photo_finish.c',
+        'src/platform/z63_c201/module_services/stabilizer_guide.c', 'src/services/stabilizer_guide.c',
+        'src/platform/z63_c201/module_services/module_memory.c', 'src/services/module_memory.c',
+        'src/platform/z63_c201/module_services/stabilizer_guide_gates.S',
         'src/platform/z63_c201/module_services/display_scene.c',
         'src/platform/z63_c201/module_services/display_scene_gates.S',
         'src/services/display_scene.c',
@@ -1009,6 +1120,8 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
         'src/platform/z63_c201/debug_state.c',
         'src/platform/z63_c201/record_hook.c', 'src/platform/z63_c201/record_routes.S',
         'src/platform/z63_c201/movie_trace_bridge.c', 'src/platform/z63_c201/movie_trace_routes.S',
+        'src/platform/z63_c201/recording_state.c', 'src/platform/z63_c201/recording_state_gates.S',
+        'src/platform/z63_c201/rewrite_port.c',
         'src/platform/z63_c201/audio_capture_filter.c', 'src/platform/z63_c201/audio_capture_routes.S',
         'src/platform/z63_c201/safe_format.c', 'src/platform/z63_c201/safe_format_routes.S',
         'src/card_safe_format.c', 'src/memory.c',
@@ -1028,6 +1141,7 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
         'src/platform/z63_c201/sdk_services/z63_gate.c',
         'src/platform/z63_c201/sdk_services/z63_tone.c',
         'src/platform/z63_c201/sdk_services/z63_file.c',
+        'src/platform/z63_c201/sdk_services/z63_card_write.c',
         'src/platform/z63_c201/sdk_services/z63_pixel_shift.c',
         'src/platform/z63_c201/sdk_services/z63_photo_tools.c',
         'src/platform/z63_c201/sdk_services/z63_photo_enhance.c',
@@ -1066,7 +1180,9 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
         'src/platform/z63_c201/sdk_services/z63_plugin_text.c',
         'src/platform/z63_c201/sdk_services/z63_wav_shutter.c',
         'src/platform/z63_c201/sdk_services/z63_af_overlay.c',
-        'src/platform/z63_c201/sdk_services/z63_af_overlay_menu_hook.c')
+        'src/platform/z63_c201/sdk_services/z63_af_overlay_menu_hook.c',
+        'src/platform/z63_c201/module_services/video_rates.c',
+        *REWRITE_SOURCES)
     port_objects = compile_pie_sources(
         out, 'port', sources,
         defines=('FX_CARD_PORT_INPUTS=1', 'FX_CARD_PORT_ATTACH=fx_z63_card_port_attach',
@@ -1077,6 +1193,8 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
                    if os.environ.get('FENESTRA_Z63_RESUME_TRIGGER') else ()),
                  *(('FX_Z63_QEMU_CARD_FS_TEST=1',)
                    if os.environ.get('FX_Z63_QEMU_CARD_FS_TEST') == '1' else ()),
+                 *(('FX_Z63_REWRITE_CAMERA_TEST=1',)
+                   if os.environ.get('FENESTRA_Z63_REWRITE_CAMERA_TEST') == '1' else ()),
                  *(('FX_CARD_TEST_PACE_MS=' + str(int(os.environ['FENESTRA_CARD_TEST_PACE_MS'])),)
                    if os.environ.get('FENESTRA_CARD_TEST_PACE_MS') else ()),
                  *(('FX_ROUTE_SKIP=' + os.environ['FX_ROUTE_SKIP'],)
@@ -1088,13 +1206,16 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
                  *(('FX_Z63_ROUTE_B_PRODUCTION=1',) if routeb_enabled() else ()),
                  *(('FX_Z63_BOOT_GUARD=1',)
                    if os.environ.get('FENESTRA_Z63_BOOT_GUARD') == '1' else ())),
-        include_dirs=(ROOT / 'core' / 'extension_gate', ROOT / 'adapters' / 'fenestra', out),
+        include_dirs=(ROOT / 'core' / 'extension_gate', ROOT / 'adapters' / 'fenestra', out,
+                      ROOT / REWRITE_DIR / 'common'),
+        prelude={name: ROOT / REWRITE_DIR / 'facts.h' for name in REWRITE_SOURCES},
         timeout=timeout)
     iat_source, imported_core_syms = build_port_iat_source(out, core['exports'], port_objects)
     iat_objects = compile_pie_sources(out, 'iat', (iat_source,), timeout=timeout)
     elf, pie, table = link_pie(
         out, 'port', (*port_objects, *iat_objects), 'fx_card_port_install',
-        flags=(*link_flags, *worker_flags, '--undefined=fx_z63_gyro_debug_snapshot', '--undefined=fx_z63_hot_snapshot',
+        flags=(*link_flags, *worker_flags,
+               *REWRITE_LINK_FLAGS, '--undefined=fx_z63_gyro_debug_snapshot', '--undefined=fx_z63_hot_snapshot',
                '--undefined=fx_core_import_hashes', '--undefined=fx_core_iat'),
         tail_rx='__fx_z63_exec_end = ALIGN(., 4096);',
         # Survives a cancelled power-off; everything after the mark is reset.

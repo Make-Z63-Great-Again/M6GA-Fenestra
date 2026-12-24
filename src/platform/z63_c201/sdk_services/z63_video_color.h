@@ -40,6 +40,9 @@ void z63_svc_video_color_reset(void);
 
 /* Port-internal readback for the later hot-path hook migration. The returned
  * pointers stay inside Port-owned static storage and never cross the ABI. */
+/* Z63_LOG_TYPE_* of the committed curve; 0 for N-Log, nothing committed, or a
+ * curve with a LUT recorded into it. One atomic load. */
+uint32_t z63_svc_video_color_pure_log_type(void);
 const uint8_t *z63_svc_video_color_view_assist_record(uint32_t *bytes,
                                                       uint32_t *generation);
 const FxZ63PhotoLogCache *z63_svc_video_color_photo_log_active(

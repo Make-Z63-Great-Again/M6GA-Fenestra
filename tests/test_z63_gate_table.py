@@ -263,6 +263,19 @@ int main(void)
             assert((g_port.fenestra_armed_mask & fbit(id)) == 0u);
         }
 
+        if (id == Z63_FEATURE_ZH_FONT) {
+            /* Turned on after start-up the font is only asked for: the plugin
+             * whose switch this is loads it, so nothing may wait for it here. */
+            trace_clear();
+            assert(fx_z63_fenestra_gate_set_feature(&g_port, id, 1) == Z63_GATE_OK);
+            assert(g_trace_len == 0u && (g_port.fenestra_armed_mask & fbit(id)) == 0u);
+            assert(fx_z63_fenestra_gate_feature_enabled(&g_port, id));
+            assert(fx_z63_fenestra_gate_set_feature(&g_port, id, 0) == Z63_GATE_OK);
+            assert(g_trace_len == 1u && g_trace[0].op == Z63_GATE_OP_ROLLBACK);
+            assert(!fx_z63_fenestra_gate_feature_enabled(&g_port, id));
+            continue;
+        }
+
         /* Enable succeeds. */
         trace_clear();
         assert(fx_z63_fenestra_gate_set_feature(&g_port, id, 1) == Z63_GATE_OK);

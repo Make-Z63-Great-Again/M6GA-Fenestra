@@ -38,4 +38,9 @@ void ds_hide(uint64_t token);                    /* as HIDE, when the module may
 /* From the firmware's display task when a buffer that it has finished is put on the screen. Never waits. */
 void ds_layer_switch(uint64_t unit);
 int ds_active(void);                            /* 0: ds_layer_switch has nothing to do */
+/* For another service that draws into the same layer. Neither takes a lock.
+ * ds_mark: 1 if these two pixels (Y0 Y1 U V and two alpha bytes) look like the present scene's. ds_disturbed: such
+ * pixels may be gone from the shown buffer; the module's next call paints them again where the place is clear. */
+int ds_mark(const uint8_t *colour, const uint8_t *alpha);
+void ds_disturbed(void);
 #endif

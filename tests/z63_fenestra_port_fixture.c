@@ -787,6 +787,7 @@ void fx_test_z63_assets_backend(z63_assets_backend_t *b) {
 static int g_fixture_font_plugin = 1;
 static int g_fixture_font_fail;
 static int g_fixture_font_timeout;
+static int g_fixture_font_calling;
 
 static FxResult fixture_font_svc(FxZ63PortState *port, uint32_t operation,
                                  const void *payload, uint32_t bytes,
@@ -926,7 +927,8 @@ FxResult fx_z63_callback_call(uint32_t feature, uint32_t kind,
     (void)timeout_ms;
     if (!g_fixture_font_plugin || feature != FX_Z63_CB_ZH_FONT)
         return FX_CAPABILITY;
-    if (g_fixture_font_timeout)
+    /* The plugin cannot answer while it waits for its own request. */
+    if (g_fixture_font_timeout || g_fixture_font_calling)
         return FX_TIMEOUT;
     FxZ63PortState *port = fx_z63_port_state();
     if (!port)
@@ -1482,6 +1484,52 @@ static void open_page_keeps_its_widgets(FxZ63PortState *port) {
     }
 }
 
+/* Two maintenance ticks: ask the plugin for the font, then take its answer. */
+static void font_ticks(FxZ63PortState *port)
+{
+    atomic_store(&port->app_ready, 1u);
+    fx_z63_font_boot_if_attached(port);
+    fx_z63_font_boot_if_attached(port);
+}
+
+/* The font plugin's own menu row turns the font on and off. */
+static void font_switch_test(void)
+{
+    static FxZ63PortState port;
+    memset(&port, 0, sizeof(port));
+    g_port = &port;
+    g_fixture_font_plugin = 1;
+    assert(fx_z63_fenestra_gate_boot_defer_font(&port) == Z63_GATE_OK);
+    assert(fx_z63_fenestra_gate_set_feature(&port, Z63_FEATURE_ZH_FONT, 0) == Z63_GATE_OK);
+    assert(!port.font_active && g_ptrs_slot == (uint64_t)(uintptr_t)g_stock_ptrs);
+    for (uint32_t round = 0u; round < 5u; ++round) {
+        g_fixture_font_calling = 1;
+        assert(fx_z63_fenestra_gate_set_feature(&port, Z63_FEATURE_ZH_FONT, 1) == Z63_GATE_OK);
+        g_fixture_font_calling = 0;
+        assert(!port.font_active && !port.fenestra_adapter.font_armed);
+        assert((port.fenestra_armed_mask & (UINT64_C(1) << Z63_FEATURE_ZH_FONT)) == 0u);
+        if (round == 4u) { /* off again while the plugin still reads the file */
+            fx_z63_font_boot_if_attached(&port);
+            assert(fx_z63_fenestra_gate_set_feature(&port, Z63_FEATURE_ZH_FONT, 0) == Z63_GATE_OK);
+            fx_z63_font_boot_if_attached(&port);
+            assert(!port.font_active && !port.fenestra_adapter.font_armed);
+            assert(g_ptrs_slot == (uint64_t)(uintptr_t)g_stock_ptrs);
+            break;
+        }
+        font_ticks(&port);
+        assert(port.font_active == 1u && port.fenestra_adapter.font_armed == 1);
+        assert(g_ptrs_slot != (uint64_t)(uintptr_t)g_stock_ptrs);
+        g_fixture_font_calling = 1;
+        assert(fx_z63_fenestra_gate_set_feature(&port, Z63_FEATURE_ZH_FONT, 0) == Z63_GATE_OK);
+        g_fixture_font_calling = 0;
+        assert(!port.font_active && !port.fenestra_adapter.font_armed);
+        assert(g_ptrs_slot == (uint64_t)(uintptr_t)g_stock_ptrs);
+    }
+    fx_z63_font_boot_request(&port); /* the waiting time is not the next test's */
+    g_gate_cfg_present = 0;
+    g_hif_opens = 0u;
+}
+
 int main(void) {
     seed_af_text();
     native_video_test();
@@ -1496,6 +1544,8 @@ int main(void) {
     g_tone_prores = FX_Z63_LOG_TONE_NLOG;
     g_gate_cfg_present = 0;
     g_hif_opens = 0u;
+    font_switch_test();
+    g_port = &state1;
     {
         static FxZ63PortState no_font;
         memset(&no_font, 0, sizeof(no_font));
@@ -2578,6 +2628,7 @@ int main(void) {
     fen_menu = (FxNativeMenu *)fx_z63_menu_page(2u, 0x7000u);
     assert(row_select_cb(fen_menu, 0u)(0) == 1u);
     assert(state2.fenestra_master_on == 1u);
+    font_ticks(&state2);
     assert(state2.font_active == 1u);
     assert(setup_desc->count == 51u);
     atomic_store(&state2.nraw.tier, FX_Z63_NRAW_HIGH);

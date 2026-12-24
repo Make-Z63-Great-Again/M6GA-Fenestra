@@ -1,6 +1,6 @@
 /* camera.ui.theme: a look is complete or not there at all, only known things change, and the camera's own tables
  * come back. The firmware is a few pieces of memory here. */
-#include "module_services/services.h"
+#include "z63_other_services.h"
 #include "port_ui_theme.h"
 #include <assert.h>
 #include <stddef.h>
@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 /* The other row of the service table; not used here. */
+const FxZ63ModuleService fx_z63_h265_rate_service = {0}, fx_z63_prores_grade_service = {0};
 const FxZ63ModuleService fx_z63_power_status_service = {0};
 
 enum { W = 720, H = 480, PIXELS = W * H * 3, ELEMENT = 68 };
@@ -73,12 +74,7 @@ FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t at, void *data
     memcpy(data, (void *)(uintptr_t)at, bytes);
     return FX_OK;
 }
-/* the other services are not part of this program */
-#define NONE(name) const FxZ63ModuleService name = {0}
-NONE(fx_z63_orientation_service); NONE(fx_z63_subjects_service); NONE(fx_z63_record_sound_service);
-NONE(fx_z63_shutter_sound_service); NONE(fx_z63_photo_finish_service); NONE(fx_z63_photo_log_service);
-NONE(fx_z63_app_session_service);
-NONE(fx_z63_stabilizer_service); NONE(fx_z63_highlight_service);
+const FxZ63ModuleService fx_z63_highlight_service = {0};
 
 typedef struct { uint64_t x[9], lr; } Frame;
 extern void fx_z63_theme_draw(Frame *);

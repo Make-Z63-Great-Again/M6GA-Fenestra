@@ -218,58 +218,73 @@ static void check_slot(uint32_t slot) {
     assert(atomic_load(&g_port.safe_format.intercepts) == 2u);
     g_dcim_exists = 1;
 
-    /* 2. The name of the other drive or an unknown one: stock runs. */
-    assert(format(slot ? SLOT0_CTX : SLOT1_CTX) == 0u);
-    assert(g_stock_calls == 1u);
+    /* 2. The name of the other drive or an unknown one: refused, no card is touched. */
+    assert(format(slot ? SLOT0_CTX : SLOT1_CTX) == FX_SAFE_FORMAT_ERROR);
+    assert(format((uint64_t)(uintptr_t)"C:") == FX_SAFE_FORMAT_ERROR);
+    assert(g_stock_calls == 0u);
     assert(atomic_load(&g_port.safe_format.hits) == 2u);
+    assert(atomic_load(&g_port.safe_format.errors) == 2u);
     assert(g_mount_calls == 2u);
 
     /* 3. Feature off: stock runs. */
     g_feature = 0;
     assert(format(CTX) == 0u);
-    assert(g_stock_calls == 2u);
+    assert(g_stock_calls == 1u);
     assert(atomic_load(&g_port.safe_format.hits) == 2u);
 
     /* 4. Master off behaves like feature off. */
     g_feature = 1; g_master = 0;
     assert(format(CTX) == 0u);
-    assert(g_stock_calls == 3u);
+    assert(g_stock_calls == 2u);
     g_master = 1;
 
     /* 5. A card without the folder is a plain card: stock format passes. */
     g_fenestra_exists = 0;
     assert(format(CTX) == 0u);
-    assert(g_stock_calls == 4u);
+    assert(g_stock_calls == 3u);
     assert(atomic_load(&g_port.safe_format.passes) == 1u);
     g_fenestra_exists = 1;
 
     /* 6. Card I/O error or boot aborted: fail closed, stock never runs. */
     g_mount_calls = 0u; g_mount_status[0] = UINT32_C(0x80005011);
     assert(format(CTX) == 0x80005011u);
-    assert(g_stock_calls == 4u && g_mount_calls == 1u);
-    assert(atomic_load(&g_port.safe_format.errors) == 1u);
+    assert(g_stock_calls == 3u && g_mount_calls == 1u);
+    assert(atomic_load(&g_port.safe_format.errors) == 3u);
     g_mount_calls = 0u; g_mount_status[0] = 0u; g_aborted = 1;
     assert(format(CTX) == FX_SAFE_FORMAT_ERROR);
-    assert(g_stock_calls == 4u && g_mount_calls == 0u);
+    assert(g_stock_calls == 3u && g_mount_calls == 0u);
     g_aborted = 0;
 
     /* 6b. No volume data yet: also refused. */
     g_volume_row[slot] = 0;
     assert(format(CTX) == FX_SAFE_FORMAT_ERROR);
-    assert(g_stock_calls == 4u && g_mount_calls == 0u);
+    assert(g_stock_calls == 3u && g_mount_calls == 0u);
     g_volume_row[slot] = g_volume[slot];
 
     /* 7. Second mount try, as in the stock code: works, then protected. */
     uint32_t kept = atomic_load(&g_port.safe_format.intercepts);
     g_mount_status[0] = UINT32_C(0x80001006);
     assert(format(CTX) == 0u);
-    assert(g_stock_calls == 4u && g_mount_calls == 2u && g_volume[slot][0x15] == 0x0bu);
+    assert(g_stock_calls == 3u && g_mount_calls == 2u && g_volume[slot][0x15] == 0x0bu);
     assert(atomic_load(&g_port.safe_format.intercepts) == kept + 1u);
 
     /* 8. Unformatted card: no folder to keep, stock formats it. */
     g_mount_calls = 0u; g_mount_status[1] = UINT32_C(0x80001006);
     assert(format(CTX) == 0u);
-    assert(g_stock_calls == 5u && g_mount_calls == 2u);
+    assert(g_stock_calls == 4u && g_mount_calls == 2u);
+    g_mount_calls = 0u; g_mount_status[0] = UINT32_C(0x80006003);
+    assert(format(CTX) == 0u);
+    assert(g_stock_calls == 5u && g_mount_calls == 1u);
+
+    /* 8b. Any other mount result does not say what is on the card: refused, nothing erased. */
+    static const uint32_t unclear[] = {0x80000061u, 0x80000900u, 0x80000905u, 0x80001003u, 0x80001005u, 0x80002010u,
+        0x80002011u, 0x80002013u, 0x80005000u, 0x80005010u, 0x80005011u, 0x80005012u, 0x80005014u, 0x80008001u, 0x80008002u};
+    for (uint32_t i = 0u; i < sizeof(unclear) / sizeof(unclear[0]); ++i) {
+        g_mount_status[0] = g_mount_status[1] = unclear[i];
+        assert(format(CTX) == unclear[i]);
+        fx_z63_safe_format_erase_gate(slot, &g_card_state);
+        assert(g_stock_calls == 5u && g_erases == 0u);
+    }
     g_mount_status[0] = g_mount_status[1] = 0u;
 
     /* 9. Full format: the erase is skipped only for a card with the folder. */
@@ -291,6 +306,9 @@ static void check_slot(uint32_t slot) {
     assert(g_erases == 3u); /* unformatted */
     g_mount_status[0] = g_mount_status[1] = 0u;
 
+    /* 10. Neither slot: nothing is erased while the feature is on. */
+    fx_z63_safe_format_erase_gate(2u, &g_card_state);
+    assert(g_erases == 3u);
 }
 
 int main(void) {

@@ -60,6 +60,7 @@ int fx_test_z63_photo_routeb_preimages_ok = 1;
 int fx_test_z63_photo_tools_sdr_wired = 0;
 int fx_test_z63_photo_tools_sdr_preimage_ok = 1;
 static uint32_t setting_image_area = 1u, setting_tone = 0u, setting_release = 1u;
+static uint32_t setting_drive = 1u;
 static uint32_t setting_set_calls, setting_set_fail_key;
 
 uint32_t fx_z63_photo_setting_get(uint32_t key)
@@ -67,6 +68,7 @@ uint32_t fx_z63_photo_setting_get(uint32_t key)
     if (key == FX_Z63_PHOTO_KEY_IMAGE_AREA) return setting_image_area;
     if (key == FX_Z63_PHOTO_KEY_TONE_MODE) return setting_tone;
     if (key == FX_Z63_PHOTO_KEY_RELEASE) return setting_release;
+    if (key == FX_Z63_PHOTO_KEY_DRIVE) return setting_drive;
     return 0u;
 }
 

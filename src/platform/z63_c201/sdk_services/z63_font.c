@@ -441,12 +441,20 @@ int fx_z63_font_boot(FxZ63PortState *port)
 int fx_z63_font_restore(FxZ63PortState *port)
 {
     if (!port) return Z63_FONT_ERR_INVALID_ARG;
-    FxResult result = fx_z63_callback_call(FX_Z63_CB_ZH_FONT,
-                                           FX_Z63_CB_FONT_RESTORE, 0u, 0u, 3000u);
-    int rc = fx_z63_font_callback_result(result);
-    if (rc == Z63_FONT_OK || rc == Z63_FONT_ERR_NOT_ACTIVE)
-        atomic_store_explicit(&port->font_active, 0u, memory_order_release);
-    return rc;
+    /* Done here, not by the plugin: the plugin's own switch asks for this and
+     * its thread would wait for itself. */
+    z63_assets_backend_t *b = fx_z63_assets_backend(port);
+    if (!b) return Z63_FONT_ERR_INVALID_ARG;
+    const uint32_t handle = active_handle(b);
+    if (handle == UINT32_MAX) return Z63_FONT_ERR_CORRUPT;
+    if (handle) {
+        const FxZ63FontHandle request = {.handle = handle};
+        FxServiceRequest q = {.bytes = (uint32_t)sizeof(request)};
+        memcpy(q.data, &request, sizeof(request));
+        if (font_restore(port, &q) != FX_OK) return Z63_FONT_ERR_CORRUPT;
+    }
+    atomic_store_explicit(&port->font_active, 0u, memory_order_release);
+    return Z63_FONT_OK;
 }
 
 int fx_z63_font_query(FxZ63PortState *port, struct z63_font_status_info *out)
@@ -501,10 +509,11 @@ int z63_font_glyph_present(const struct z63_font_ops *ops, uint32_t cp)
         return 1;
     const uint8_t *buf = (const uint8_t *)(hdr + 1);
     uint32_t size = hdr->hif_size;
-    if (size < 0x38u || buf[0] != 'H' || buf[1] != 'I' || buf[2] != 'F')
+    /* The files and the camera's own fonts start with "hif" and 1; an all-capitals mark is not a font. */
+    if (size < 0x40u || buf[0] != 'h' || buf[1] != 'i' || buf[2] != 'f' || buf[3] != 1u)
         return 1;
     uint16_t flags = rd_le16_font(buf + 6);
-    uint32_t cmap = rd_le32_font(buf + 0x28u) + ((flags & 6u) ? 0x10u : 0u);
+    uint32_t cmap = rd_le32_font(buf + 0x28u) + ((flags & 4u) ? 0x10u : 0u); /* flag 4: 16 bytes of its own first */
     uint32_t loca = rd_le32_font(buf + 0x2Cu);
     if (loca > size || cmap >= loca || cmap + 2u > loca)
         return 1;
