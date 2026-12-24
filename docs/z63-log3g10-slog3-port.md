@@ -90,6 +90,18 @@ and save errors to the LUT menu. Four routes are supported.
 | BURN | off | on |
 | BOTH | on | on |
 
+The 229-point table is indexed by scene light on a non-uniform grid
+(node * 0.18 / 400), not by the Log code. The record curve is therefore
+`LUT(log_curve[i])`, mixed with `log_curve[i]` by the strength; the N-Log input
+comes from the formula Nikon publishes. Sampling the LUT at `i / 228`, as
+earlier versions did, recorded 18 % grey far too dark. A curve carries only the
+tone of the LUT, never its colour.
+
+On BOTH the recorded picture already has the LUT tone and the display stage
+comes after the Log curve (read from the code, not confirmed on a camera). The
+plugin's View Assist record then adds only the colour of the LUT, and the
+Port's own fallback tables step aside.
+
 When a monitor route changes View Assist, the LUT path saves the current native
 setting in its own slot. The explicit menu setting remains untouched and is
 restored when the LUT route stops owning the key.

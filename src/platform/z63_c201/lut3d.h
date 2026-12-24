@@ -79,6 +79,9 @@ int fx_z63_lut3d_sample_q16(uint16_t r, uint16_t g, uint16_t b, uint16_t out[3])
 int fx_z63_lut3d_sample_mix_q16(uint16_t r, uint16_t g, uint16_t b,
                                 uint32_t strength, uint16_t out[3]);
 /* Resample the active LUT along the neutral axis to a 229-point Q15 curve. */
-int fx_z63_lut3d_resample_curve229_q15(uint32_t strength, uint16_t out[229]);
+/* base is the Log table without a LUT (scene light -> Log code). */
+int fx_z63_lut3d_resample_curve229_q15(uint32_t strength,
+                                       const uint16_t base[229],
+                                       uint16_t out[229]);
 
 #endif

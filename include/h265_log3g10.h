@@ -141,6 +141,9 @@ static inline int z63_log_gamut_probe_io(const z63_mem_io_t *io, z63_log_gamut_p
 }
 #endif
 
+/* 229-point Log curve (scene light -> Q15 Log code) a LUT is applied on. */
+const uint16_t *fx_z63_log_curve_base(uint32_t type);
+
 #ifdef __cplusplus
 }
 #endif

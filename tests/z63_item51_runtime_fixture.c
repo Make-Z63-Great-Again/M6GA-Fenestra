@@ -1324,7 +1324,12 @@ static void check_route1_decode_and_lut(void)
     assert(parse_mem(cube, len) == 0);
     free(cube);
     assert(fx_z63_item51_select_lut3d_for_log(&host_port, FX_Z63_LOG_NLOG, 0u) == 1);
+    /* With "both" the recorded picture already has the LUT: no second one. */
     atomic_store_explicit(&host_port.item51.lut3d_route, FX_Z63_VA_MODE_BOTH,
+                          memory_order_release);
+    assert(fx_z63_view_assist_matrix_table() == 0u);
+    assert(fx_z63_view_assist_curve_a_table() == 0u);
+    atomic_store_explicit(&host_port.item51.lut3d_route, FX_Z63_VA_MODE_MONITOR,
                           memory_order_release);
 
     uint16_t decode_nlog[33];
@@ -1442,7 +1447,7 @@ static void check_va_four_modes(void)
 
     assert(fx_z63_lut3d_apply_route(&host_port, FX_Z63_VA_MODE_BOTH) == 0);
     assert(settings[1] == FX_Z63_VIEW_ASSIST_ON);
-    assert(fx_z63_view_assist_curve_a_table() != 0u);
+    assert(fx_z63_view_assist_curve_a_table() == 0u);
     assert(fx_z63_lut3d_preview_sample_q16(&host_port, 16384u, 16384u,
                                            16384u, rgb) == 1);
     assert(fx_z63_lut3d_record_sample_q16(&host_port, 16384u, 16384u,
@@ -1713,13 +1718,17 @@ int main(void)
     }
     uint16_t curve100[229];
     uint16_t curve50[229];
-    assert(fx_z63_lut3d_resample_curve229_q15(100u, curve100) == 1);
-    assert(fx_z63_lut3d_resample_curve229_q15(50u, curve50) == 1);
+    assert(fx_z63_lut3d_resample_curve229_q15(100u, fx_z63_slog3_curve,
+                                              curve100) == 1);
+    assert(fx_z63_lut3d_resample_curve229_q15(50u, fx_z63_slog3_curve,
+                                              curve50) == 1);
     for (uint32_t i = 0u; i < 229u; i++) {
-        uint32_t ident = (i * 32767u + 114u) / 228u;
+        /* Mode 1 inverts, so the LUT sees the Log code, not the table index. */
+        uint32_t base = fx_z63_slog3_curve[i];
+        assert(absdiff(curve100[i], 32767u - base) <= 2u);
         uint32_t expect = (uint32_t)(
             ((uint64_t)curve100[i] * 16384u +
-             (uint64_t)ident * 16384u + 16384u) >> 15);
+             (uint64_t)base * 16384u + 16384u) >> 15);
         assert((uint32_t)curve50[i] == expect);
     }
     free(cube);
@@ -1783,6 +1792,8 @@ int main(void)
     atomic_store_explicit(&host_port.item51.log_type, FX_Z63_LOG_NLOG,
                           memory_order_release);
     atomic_store_explicit(&host_port.item51.log_type_selected, 0u,
+                          memory_order_release);
+    atomic_store_explicit(&host_port.item51.lut3d_route, FX_Z63_VA_MODE_MONITOR,
                           memory_order_release);
     reset_va_cache();
     cube = build_cube_text(17u, 4u, &len);
@@ -1897,6 +1908,8 @@ int main(void)
     assert(fx_z63_view_assist_matrix_table() == 0u);
     assert(fx_z63_view_assist_curve_a_table() == 0u);
     assert(fx_z63_view_assist_curve_table() == 0u);
+    atomic_store_explicit(&host_port.item51.lut3d_route, FX_Z63_LUT3D_ROUTE_DEFAULT,
+                          memory_order_release);
 
     /* Card enumeration, runtime apply, master fallback and corrupt-file
      * fail-closed behavior. */
@@ -1985,6 +1998,8 @@ int main(void)
     atomic_store_explicit(&host_port.item51.view_assist, FX_Z63_VIEW_ASSIST_ON,
                           memory_order_release);
     atomic_store_explicit(&host_port.item51.view_assist_selected, 1u,
+                          memory_order_release);
+    atomic_store_explicit(&host_port.item51.lut3d_route, FX_Z63_VA_MODE_MONITOR,
                           memory_order_release);
     uint64_t va_m0 = fx_z63_view_assist_matrix_table();
     uint64_t va_a0 = fx_z63_view_assist_curve_a_table();
@@ -2614,7 +2629,8 @@ int main(void)
         assert(fx_z63_lut3d_active() && mock_slots[7] != mock_slot_stock[7]);
         assert(z63_log_type_detect_io(&mock_backend.log) == -1);
         uint16_t lut_curve[229];
-        assert(fx_z63_lut3d_resample_curve229_q15(FX_Z63_LUT3D_STRENGTH_100, lut_curve));
+        assert(fx_z63_lut3d_resample_curve229_q15(
+            FX_Z63_LUT3D_STRENGTH_100, fx_z63_log_curve_base(log), lut_curve));
         /* The inverse LUT falls while every stock Log curve rises. */
         assert(lut_curve[228u] < lut_curve[0u]);
 
@@ -2622,16 +2638,16 @@ int main(void)
         assert(fx_z63_item51_apply_log_type(&host_port, log) == 0);
         assert(fx_z63_item51_log_type(&host_port, &value) == 1 && value == log);
         assert(z63_log_type_detect_io(&mock_backend.log) == -1);
+        const uint32_t cave = 2u - log;
         for (uint32_t i = 0u; i < 229u; i++)
-            assert((uint16_t)(mock_cave[1u][0x600u + 2u * i] |
-                              ((uint16_t)mock_cave[1u][0x600u + 2u * i + 1u] << 8)) ==
+            assert((uint16_t)(mock_cave[cave][0x600u + 2u * i] |
+                              ((uint16_t)mock_cave[cave][0x600u + 2u * i + 1u] << 8)) ==
                    lut_curve[i]);
 
         assert(fx_z63_lut3d_restore(&host_port) == 0);
         assert(!fx_z63_lut3d_active());
         assert(z63_log_type_detect_io(&mock_backend.log) == (int)log);
         assert(fx_z63_item51_log_type(&host_port, &value) == 1 && value == log);
-        const uint32_t cave = 2u - log;
         for (uint32_t i = 0u; i < 229u; i++)
             assert((uint16_t)(mock_cave[cave][0x600u + 2u * i] |
                               ((uint16_t)mock_cave[cave][0x600u + 2u * i + 1u] << 8)) ==

@@ -270,7 +270,9 @@ static int view_assist_custom_lut_allowed(const FxZ63PortState *port)
         return 0;
     if (fx_z63_photo_log_context_is_photo())
         return fx_z63_photo_log_effective(port);
-    return 1;
+    /* Preview and record: the recorded curve already carries the LUT, and the
+     * display stage comes after it, so do not apply the LUT a second time. */
+    return mode == FX_Z63_VA_MODE_MONITOR;
 }
 
 /* The plugin publishes a complete 280-byte View Assist record through

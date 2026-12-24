@@ -650,7 +650,8 @@ static int lut3d_restore_log_backend(FxZ63PortState *port,
     int loaded = lut3d_load_for_log(port, log);
     if (had_lut_curve && loaded > 0 && fx_z63_lut3d_active()) {
         uint16_t curve[229];
-        if (fx_z63_lut3d_resample_curve229_q15(strength, curve) &&
+        if (fx_z63_lut3d_resample_curve229_q15(
+                strength, fx_z63_log_curve_base(log), curve) &&
             z63_svc_log_curve_apply_custom(
                 &backend->log, lut_curve_type(log), curve) == 0) {
             s_lut_curve_installed = 1;
@@ -683,7 +684,8 @@ static int lut3d_record_refresh(FxZ63PortState *port)
     if (route_is_burn(route) && fx_z63_lut3d_active() &&
         fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D)) {
         uint16_t curve[229];
-        if (!fx_z63_lut3d_resample_curve229_q15(strength, curve))
+        if (!fx_z63_lut3d_resample_curve229_q15(
+                strength, fx_z63_log_curve_base(type), curve))
             return -1;
         int rc = z63_svc_log_curve_apply_custom(
             &backend->log, lut_curve_type(type), curve);
@@ -740,7 +742,8 @@ int fx_z63_item51_apply_log_type(FxZ63PortState *port, uint32_t type)
         s_lut_curve_installed = 0;
     if (lut_curve) {
         uint16_t curve[229];
-        if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
+        if (!fx_z63_lut3d_resample_curve229_q15(
+                strength, fx_z63_log_curve_base(type), curve) ||
             z63_svc_log_curve_apply_custom(
                 &backend->log, lut_curve_type(type), curve) != 0) {
             (void)lut3d_restore_log_backend(port, backend, old_log, strength,
@@ -822,7 +825,8 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
     if (route_is_burn(route) && fx_z63_lut3d_active() &&
         fx_z63_item51_feature_allowed(&port->item51, FX_Z63_ITEM51_ALLOW_LUT3D)) {
         uint16_t curve[229];
-        if (!fx_z63_lut3d_resample_curve229_q15(strength, curve) ||
+        if (!fx_z63_lut3d_resample_curve229_q15(
+                strength, fx_z63_log_curve_base(old_log), curve) ||
             z63_svc_log_curve_apply_custom(
                 &backend->log, lut_curve_type(old_log), curve) != 0)
             return -1;

@@ -48,5 +48,18 @@ class SLog3CurveTests(unittest.TestCase):
         self.assertEqual((values[0], values[228]), (0x0BE3, 0x7C3E))
 
 
+    def test_nlog_base_uses_nikon_formula(self):
+        values = _parse_curve("fx_z63_nlog_curve")
+        self.assertEqual(len(values), 229)
+        self.assertEqual(values, sorted(values))
+        def curve(x):
+            if x < 0.328:
+                return 650.0 * (x + 0.0075) ** (1.0 / 3.0) / 1023.0
+            return (150.0 * math.log(x) + 619.0) / 1023.0
+        for idx, node in ((0, 0), (41, 416), (100, 6144), (189, 28928), (228, 65535)):
+            want = math.floor(curve(node * 0.18 / 400.0) * 32768.0 + 0.5)
+            self.assertEqual(values[idx], min(32767, want))
+
+
 if __name__ == "__main__":
     unittest.main()
