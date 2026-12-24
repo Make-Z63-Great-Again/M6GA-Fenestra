@@ -6,7 +6,9 @@
 #include "fenestra_gate.h"
 #include "../../card_boot_native.h"
 
-extern int fx_card_port_boot_aborted(void);
+/* Not fx_card_port_boot_aborted: that is also set after a card that could not
+ * be mounted was put in, and such a card must still be formattable. */
+extern int fx_card_port_stopping(void);
 extern uint64_t fx_z63_safe_format_stock(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t);
 extern uint64_t fx_z63_safe_format_sd_stock(uint64_t, uint64_t, uint64_t, uint64_t,
@@ -45,7 +47,10 @@ static const char *const k_media_dirs[2][2] = {{"A:\\DCIM", "A:\\MISC"},
 static int sf_enabled(void)
 {
     FxZ63PortState *port = fx_z63_port_state();
-    return port && fx_z63_item51_master(&port->item51) &&
+    if (!port) return 0;
+    /* The switches have not been read yet: on, as on a new card. */
+    if (!atomic_load_explicit(&port->fenestra_booted, memory_order_acquire)) return 1;
+    return fx_z63_item51_master(&port->item51) &&
            fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_SAFE_FORMAT);
 }
 
@@ -107,7 +112,7 @@ static int sf_unformatted(uint32_t status)
 /* 1 when the card holds the FENESTRA folder or when that cannot be told. */
 static int sf_must_keep(uint32_t slot)
 {
-    uint32_t status = fx_card_port_boot_aborted() ? FX_SAFE_FORMAT_ERROR : sf_mount(slot);
+    uint32_t status = fx_card_port_stopping() ? FX_SAFE_FORMAT_ERROR : sf_mount(slot);
     if (status) return !sf_unformatted(status);
     int32_t fd = -1;
     status = fx_z63_stock_directory_open(k_folders[slot], &fd);
@@ -121,8 +126,8 @@ static int run_safe_format(FxZ63PortState *port, uint32_t slot, uint32_t *status
 {
     uint32_t status = 0u;
     atomic_fetch_add_explicit(&port->safe_format.hits, 1u, memory_order_relaxed);
-    status = fx_card_port_boot_aborted() ? FX_SAFE_FORMAT_ERROR : sf_mount(slot);
-    if (sf_unformatted(status) && !fx_card_port_boot_aborted()) {
+    status = fx_card_port_stopping() ? FX_SAFE_FORMAT_ERROR : sf_mount(slot);
+    if (sf_unformatted(status) && !fx_card_port_stopping()) {
         atomic_store_explicit(&port->safe_format.last_status, status, memory_order_relaxed);
         atomic_fetch_add_explicit(&port->safe_format.passes, 1u, memory_order_relaxed);
         return 1;

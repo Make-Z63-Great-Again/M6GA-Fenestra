@@ -557,7 +557,7 @@ static void test_catalog(void)
     assert(catalog[20].id_code == Z63_FEATURE_RETIRED_23);
     assert(catalog[31].id_code == Z63_FEATURE_SAFE_FORMAT);
     assert(catalog[32].id_code == Z63_FEATURE_DEHAZE);
-    assert(catalog_default_mask() == UINT64_C(0x000040c0));
+    assert(catalog_default_mask() == UINT64_C(0x800040c0));
     printf("PASS catalog: stable IDs, hidden shells and confirmed menu entries\n");
 }
 
@@ -579,10 +579,11 @@ static void test_first_boot_and_gate(void)
     const uint64_t visible_mask = catalog_mask(0) & default_mask;
     assert(adapter.gate.enabled_mask == default_mask);
     assert(adapter.gate.armed_mask == visible_mask);
-    assert(h.active_rows == 2 && h.visible_rows == 2);
+    assert(h.active_rows == 3 && h.visible_rows == 3);
     assert(!host_has_active_row(&h, "h265_quality"));
     assert(host_has_active_row(&h, "ai_model_switch"));
     assert(host_has_active_row(&h, "nraw_tier"));
+    assert(host_has_active_row(&h, "safe_format"));
     assert(!host_has_active_row(&h, "prores_ctrl"));
     assert(!host_has_active_row(&h, "desqueeze"));
     assert(!host_has_active_row(&h, "raw_quality"));
@@ -670,7 +671,7 @@ static void test_first_boot_and_gate(void)
     assert(z63_fenestra_adapter_set_master(&adapter, 1) == 0);
     assert(adapter.gate.master_on == 1);
     assert(h.ptrs_slot != (uint64_t)(uintptr_t)h.stock_ptrs);
-    assert(h.active_rows == 2 && h.visible_rows == 2);
+    assert(h.active_rows == 3 && h.visible_rows == 3);
     assert(h.font_open_count == 2);
 
     int resets_before = h.reset_calls;
@@ -716,7 +717,7 @@ static void test_saved_off_and_missing_font(void)
     assert((adapter.gate.armed_mask &
             (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u))) == 0u);
     assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
-    assert(h.active_rows == 2 && h.visible_rows == 2);
+    assert(h.active_rows == 3 && h.visible_rows == 3);
     assert(host_has_active_row(&h, "ai_model_switch"));
     assert(!host_has_active_row(&h, "h265_quality"));
     assert(z63_fenestra_adapter_set_master(&adapter, 0) == 0);
@@ -772,16 +773,16 @@ static void test_feature_toggle_and_persistence(void)
     assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_FALSE_COLOR));
     assert(!z63_fenestra_adapter_feature_allowed(&adapter, "false_color"));
     assert(h.saved_mask == all);
-    assert(h.active_rows == 2 && h.visible_rows == 2);
+    assert(h.active_rows == 3 && h.visible_rows == 3);
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_FALSE_COLOR, 1) == 0);
     assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_FALSE_COLOR));
     assert(z63_fenestra_adapter_feature_allowed(&adapter, "false_color"));
     assert(h.saved_mask == (all | sample));
-    assert(h.active_rows == 3 && h.visible_rows == 3);
+    assert(h.active_rows == 4 && h.visible_rows == 4);
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_FALSE_COLOR, 0) == 0);
     assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_FALSE_COLOR));
     assert(h.saved_mask == all);
-    assert(h.active_rows == 2 && h.visible_rows == 2);
+    assert(h.active_rows == 3 && h.visible_rows == 3);
 
     assert(z63_fenestra_adapter_set_master(&adapter, 0) == 0);
     assert(h.saved_mask == all);
@@ -802,12 +803,28 @@ static void test_feature_toggle_and_persistence(void)
     assert(z63_fenestra_adapter_set_master(&adapter, 1) == 0);
     assert(adapter.gate.master_on == 1);
     assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_FALSE_COLOR));
-    assert(h2.active_rows == 2 && h2.visible_rows == 2);
+    assert(h2.active_rows == 3 && h2.visible_rows == 3);
     assert(adapter.gate.armed_mask == (catalog_mask(0) & all));
     assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_FALSE_COLOR, 1) == 0);
     assert(z63_fenestra_adapter_feature_allowed(&adapter, "false_color"));
     assert(h2.saved_mask == (all | sample));
-    assert(h2.active_rows == 3 && h2.visible_rows == 3);
+    assert(h2.active_rows == 4 && h2.visible_rows == 4);
+
+    /* Format protection is on without a saved record; a saved record keeps its own choice. */
+    init_mock(&h2, &host2);
+    assert(z63_fenestra_adapter_init(&adapter, &host2, &h2.font, NULL) == 0);
+    assert(z63_fenestra_adapter_boot(&adapter) == 0);
+    assert(z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_SAFE_FORMAT));
+    assert(z63_fenestra_adapter_set_feature(&adapter, Z63_FEATURE_SAFE_FORMAT, 0) == 0);
+    const uint64_t off = h2.saved_mask;
+    assert(off == (all & ~(UINT64_C(1) << (Z63_FEATURE_SAFE_FORMAT - 1u))));
+    init_mock(&h2, &host2);
+    h2.state_present = 1;
+    h2.saved_master = 1;
+    h2.saved_mask = off;
+    assert(z63_fenestra_adapter_init(&adapter, &host2, &h2.font, NULL) == 0);
+    assert(z63_fenestra_adapter_boot(&adapter) == 0);
+    assert(!z63_fenestra_adapter_feature_enabled(&adapter, Z63_FEATURE_SAFE_FORMAT));
     printf("PASS features: independent switches arm/unregister/rollback and persist mask\n");
 }
 

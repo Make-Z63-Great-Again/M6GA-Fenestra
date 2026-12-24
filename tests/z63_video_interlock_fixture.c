@@ -156,7 +156,7 @@ static void test_catalog_and_default_off_gate(void) {
     for (size_t i = 0u; i < count; ++i)
         assert(z63_extension_gate_register(&gate, &catalog[i]) == (int)i);
     assert(z63_extension_gate_boot(&gate) == Z63_GATE_OK);
-    assert(gate.master_on == 1 && mock.visible_rows == 2 && mock.register_calls == 2);
+    assert(gate.master_on == 1 && mock.visible_rows == 3 && mock.register_calls == 3);
     assert(z63_extension_gate_feature_allowed(&gate, "h265_quality") == 0);
     assert(z63_extension_gate_feature_allowed(&gate, "desqueeze") == 0);
 
@@ -179,12 +179,12 @@ static void test_catalog_and_default_off_gate(void) {
                    Z63_GATE_OK);
         }
     }
+    /* On by default, the only plugin switch that is: it can still be turned off. */
     assert((z63_feature_catalog(NULL)[Z63_FEATURE_SAFE_FORMAT - 1u].flags &
-            Z63_EXT_FLAG_DEFAULT_OFF) != 0u);
-    assert(!z63_extension_gate_feature_allowed(&gate, "safe_format"));
-    assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 1) == Z63_GATE_OK);
+            Z63_EXT_FLAG_DEFAULT_OFF) == 0u);
     assert(z63_extension_gate_feature_allowed(&gate, "safe_format"));
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_SAFE_FORMAT, 0) == Z63_GATE_OK);
+    assert(!z63_extension_gate_feature_allowed(&gate, "safe_format"));
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_R3D_NE, 1) == Z63_GATE_OK);
     assert(z63_extension_gate_feature_enabled(&gate, Z63_FEATURE_R3D_NE) == 1);
     assert(z63_extension_gate_set_feature(&gate, Z63_FEATURE_R3D_NE, 0) == Z63_GATE_OK);

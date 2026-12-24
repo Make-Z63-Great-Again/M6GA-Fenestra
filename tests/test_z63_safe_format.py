@@ -140,7 +140,7 @@ int fx_z63_item51_master(const FxZ63Item51 *s) { (void)s; return g_master; }
 int fx_z63_fenestra_gate_feature_enabled(const FxZ63PortState *p, uint32_t id) {
     (void)p; return id == Z63_FEATURE_SAFE_FORMAT ? g_feature : 0;
 }
-int fx_card_port_boot_aborted(void) { return g_aborted; }
+int fx_card_port_stopping(void) { return g_aborted; }
 void *fx_card_boot_allocate(void *c, uint32_t n) { (void)c; return malloc(n); }
 void fx_card_boot_release(void *c, void *p) { (void)c; free(p); }
 
@@ -199,6 +199,7 @@ uint32_t fx_z63_stock_directory_close(int32_t fd) { (void)fd; return 0u; }
 static void check_slot(uint32_t slot) {
     g_slot = slot;
     memset(&g_port, 0, sizeof(g_port));
+    atomic_store(&g_port.fenestra_booted, 1u);
     memset(g_volume, 0, sizeof(g_volume));
     g_stock_calls = g_erases = g_mkdirs = g_mount_calls = g_unmount_calls = 0u;
 
@@ -232,6 +233,14 @@ static void check_slot(uint32_t slot) {
     assert(g_stock_calls == 1u);
     assert(atomic_load(&g_port.safe_format.hits) == 2u);
 
+    /* 3b. The switches are not read yet: protected, as on a new card. */
+    atomic_store(&g_port.fenestra_booted, 0u);
+    uint32_t before = atomic_load(&g_port.safe_format.intercepts);
+    assert(format(CTX) == 0u);
+    assert(g_stock_calls == 1u && atomic_load(&g_port.safe_format.intercepts) == before + 1u);
+    atomic_store(&g_port.fenestra_booted, 1u);
+    atomic_store(&g_port.safe_format.hits, 2u);
+
     /* 4. Master off behaves like feature off. */
     g_feature = 1; g_master = 0;
     assert(format(CTX) == 0u);
@@ -245,7 +254,7 @@ static void check_slot(uint32_t slot) {
     assert(atomic_load(&g_port.safe_format.passes) == 1u);
     g_fenestra_exists = 1;
 
-    /* 6. Card I/O error or boot aborted: fail closed, stock never runs. */
+    /* 6. Card I/O error or the Port stopping: fail closed, stock never runs. */
     g_mount_calls = 0u; g_mount_status[0] = UINT32_C(0x80005011);
     assert(format(CTX) == 0x80005011u);
     assert(g_stock_calls == 3u && g_mount_calls == 1u);
