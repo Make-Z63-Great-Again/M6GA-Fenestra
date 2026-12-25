@@ -41,6 +41,8 @@ FxZ63Menu2Slot *z63_menu2_slot(FxZ63PortState *port, uint32_t handle);
 
 /* Native select handler context: a Port-owned pointer to the slot. */
 uint32_t z63_menu2_select(void *context);
+uint32_t z63_menu2_update_seq(const FxZ63Menu2Slot *slot);
+int z63_menu2_is_dynamic_choice(const FxZ63Menu2Slot *slot);
 
 /* Projection helpers used by menu.c. */
 void z63_menu2_sync(FxZ63PortState *port);

@@ -1526,7 +1526,25 @@ static uint32_t own_row_select(void *context) {
         state->decl_list_parent = state->decl_own_page_id ? state->decl_own_page_id : MENU2_OWN_PAGE;
         return (uint32_t)build_list_page(state, slot, UINT32_MAX, state->decl_list_parent);
     }
+    const int dynamic_choice = z63_menu2_is_dynamic_choice(slot);
+    const uint32_t seq_before = dynamic_choice ? z63_menu2_update_seq(slot) : 0u;
     uint32_t ok = z63_menu2_select(slot);
+#if defined(__aarch64__)
+    if (ok && dynamic_choice) {
+        /* Dynamic fxhost rows keep the same label in options[0..1] and push the
+         * new text via MENU2_UPDATE after consuming the click. Wait briefly
+         * (same pattern as video_wait_display_sync) so the immediate redraw
+         * shows the updated row and status on the first press. */
+        for (uint32_t i = 0u; i < 100u; ++i) {
+            if (!slot->in_use || z63_menu2_update_seq(slot) != seq_before)
+                break;
+            if (fx_z63_item51_record_busy() || fx_card_boot_wait_ms(0, 5u) != FX_OK)
+                break;
+        }
+    }
+#else
+    (void)seq_before;
+#endif
     if (ok && slot->control == FX_Z63_MENU2_CONTROL_RADIO)
         sync_own_page_radio(state);
     return ok;

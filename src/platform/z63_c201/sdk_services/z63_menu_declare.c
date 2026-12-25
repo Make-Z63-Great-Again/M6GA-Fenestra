@@ -22,6 +22,7 @@ static char s_cached_mod_id[Z63_MENU2_ROWS][FX_BPKG_MENU_MOD_BYTES];
  * be and comes with the next start. Set by the menu, answered by hot_load.c. */
 enum { CACHED_LOAD_NONE, CACHED_LOAD_WANTED, CACHED_LOAD_FAILED };
 static _Atomic uint8_t s_cached_load[Z63_MENU2_ROWS];
+static _Atomic uint32_t s_update_seq[Z63_MENU2_ROWS];
 /* What the camera last fetched for a row. An open page keeps drawing from
  * text_buf with that length and does not ask again. */
 static struct { uint8_t length, language; } s_shown[Z63_MENU2_ROWS];
@@ -584,8 +585,14 @@ FxResult z63_menu2_update(FxZ63PortState *port, uint32_t handle,
     for (uint32_t i = 0u; i < slot->option_count; ++i)
         for (uint32_t k = 0u; k < FX_Z63_MENU2_OPTION_UTF16; ++k)
             slot->options[i][k] = change->options[i][k];
+    refresh_shown_text(slot);
     project_ext(port, slot);
     z63_menu2_sync(port);
+    {
+        uint32_t idx = (uint32_t)(slot - port->menu2.slots);
+        if (idx < Z63_MENU2_ROWS)
+            atomic_fetch_add_explicit(&s_update_seq[idx], 1u, memory_order_release);
+    }
     if (radio_changed) {
         FX_WEAK_DECL(void, fx_z63_menu_radio_sync, (FxZ63PortState *, uint32_t));
         if (FX_WEAK_HOOK_PRESENT(fx_z63_menu_radio_sync))
@@ -614,8 +621,10 @@ static void clear_slot(FxZ63PortState *port, FxZ63Menu2Slot *slot)
     }
     if (idx < Z63_MENU2_ROWS)
         memset(s_cached_mod_id[idx], 0, sizeof(s_cached_mod_id[idx]));
-    if (idx < Z63_MENU2_ROWS)
+    if (idx < Z63_MENU2_ROWS) {
         atomic_store_explicit(&s_cached_load[idx], CACHED_LOAD_NONE, memory_order_release);
+        atomic_store_explicit(&s_update_seq[idx], 0u, memory_order_release);
+    }
     wipe_slot(slot);
 }
 
@@ -988,6 +997,29 @@ static uint32_t cached_toggle_set(FxZ63PortState *port, FxZ63Menu2Slot *slot, ui
     if (FX_WEAK_HOOK_PRESENT(fx_z63_fenestra_gate_mark_dirty))
         fx_z63_fenestra_gate_mark_dirty(port);
     return 1u;
+}
+
+uint32_t z63_menu2_update_seq(const FxZ63Menu2Slot *slot)
+{
+    FxZ63PortState *port = fx_z63_port_state();
+    if (!port || !slot)
+        return 0u;
+    uint32_t idx = (uint32_t)(slot - port->menu2.slots);
+    if (idx >= Z63_MENU2_ROWS)
+        return 0u;
+    return atomic_load_explicit(&s_update_seq[idx], memory_order_acquire);
+}
+
+int z63_menu2_is_dynamic_choice(const FxZ63Menu2Slot *slot)
+{
+    if (!slot || !slot->in_use ||
+        slot->control != FX_Z63_MENU2_CONTROL_CHOICE ||
+        slot->option_count != 2u)
+        return 0;
+    for (uint32_t k = 0u; k < FX_Z63_MENU2_OPTION_UTF16; ++k)
+        if (slot->options[0][k] != slot->options[1][k])
+            return 0;
+    return 1;
 }
 
 uint32_t z63_menu2_select(void *context)
