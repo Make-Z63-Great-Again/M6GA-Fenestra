@@ -349,6 +349,7 @@ int main(void) {
                         content = content.replace('font_map', 'g_font_arr').replace('attribute_roots', 'g_attr_arr')
                         content = re.sub(r'fx_retained_account\(fx_shared_text_account\(&s->accounting\),\s*&bank->accounted,\s*bank->bytes\);', '(void)0;', content)
                         content = re.sub(r'(?:FX_PORT_)?FN\(FX_PORT_TASK_DELAY,\s*int32_t \(\*\)\(uint32_t\)\)\(1u\)', 'delay_tick()', content)
+                        content = content.replace('fx_port_feature_menu_attached(hal, s);', '(void)0;')
                         content = content.replace('fx_port_ensure_loader_started(s);', 'return 1;')
                         content = content.replace('ensure_loader_started(s);', 'return 1;')
                         content = content.replace('fx_c110_menu_ui_ready()', '0')
