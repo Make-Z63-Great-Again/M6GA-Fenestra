@@ -1,7 +1,9 @@
 #include "services.h"
+#include "display_scene.h"
+#include "rewrite_port.h"
 #include <stdatomic.h>
 
-enum { MS_COUNT = FX_Z63_MS_END - 1u };
+enum { MS_COUNT = FX_Z63_MS_DISPLAY_SCENE - 1u };
 
 static const FxZ63ModuleService *const k_services[MS_COUNT] = {
     [FX_Z63_MS_LANGUAGE - 1u] = &fx_z63_language_service,
@@ -12,6 +14,14 @@ static const FxZ63ModuleService *const k_services[MS_COUNT] = {
     [FX_Z63_MS_HIGHLIGHT - 1u] = &fx_z63_highlight_service,
     [FX_Z63_MS_AF_SUBJECTS - 1u] = &fx_z63_subjects_service,
     [FX_Z63_MS_AF_PREFER - 1u] = &fx_z63_prefer_service,
+    [FX_Z63_MS_UI_THEME - 1u] = &fx_z63_ui_theme_service,
+    [FX_Z63_MS_RECORD_SOUND - 1u] = &fx_z63_record_sound_service,
+    [FX_Z63_MS_PHOTO_FINISH - 1u] = &fx_z63_photo_finish_service,
+    [FX_Z63_MS_PHOTO_LOG - 1u] = &fx_z63_photo_log_service,
+    [FX_Z63_MS_STABILIZER - 1u] = &fx_z63_stabilizer_service,
+    [FX_Z63_MS_H265_RATE - 1u] = &fx_z63_h265_rate_service,
+    [FX_Z63_MS_PRORES_GRADE - 1u] = &fx_z63_prores_grade_service,
+    [FX_Z63_MS_MODULE_MEMORY - 1u] = &fx_z63_module_memory_service,
 };
 
 static _Atomic uint64_t s_users[MS_COUNT];
@@ -23,6 +33,11 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
     if (!b || !cookie || !token) return FX_ARGUMENT;
     uint32_t service = b->bytes;
     if (service < 1u || service >= FX_Z63_MS_END) return FX_ARGUMENT;
+    if (service == FX_Z63_MS_DISPLAY_SCENE) {
+        if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC && !fx_z63_port_master_on())
+            return FX_INTERRUPTED;
+        return fx_z63_display_scene_resource(op, owner, token, cookie, q, a);
+    }
     uint32_t i = service - 1u;
     const FxZ63ModuleService *svc = k_services[i];
     if (!svc) return FX_CAPABILITY;
@@ -71,4 +86,11 @@ void fx_z63_module_services_stop_all(void) {
         if (svc->stop && prev)
             svc->stop();
     }
+    fx_z63_rewrite_shutdown();
+    fx_z63_display_scene_stop_all();
+}
+
+void fx_z63_module_services_tick(void) {
+    fx_z63_stabilizer_tick();
+    fx_z63_rewrite_tick();
 }

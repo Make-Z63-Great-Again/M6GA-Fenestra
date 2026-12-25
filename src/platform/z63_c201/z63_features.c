@@ -13,7 +13,7 @@ static int z63_on_state_init(FxPortState *s) {
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
     const FxPlatform *base = fx_platform_target();
-    if (!base || !base->bindings || base->count + 14u > Z63_MAX_MERGED_BINDINGS) {
+    if (!base || !base->bindings || base->count + 23u > Z63_MAX_MERGED_BINDINGS) {
         fx_port_release(fs);
         return 0;
     }
@@ -50,7 +50,7 @@ static int z63_on_state_init(FxPortState *s) {
         .capabilities = FX_SDK_BINDING | FX_SDK_FILES,
         .address = (uintptr_t)fx_z63_file_resource,
     };
-    static const struct { const char *name; uint32_t ver, id; } k_ms[8] = {
+    static const struct { const char *name; uint32_t ver, id; } k_ms[17] = {
         {"camera.system.language", 1u, FX_Z63_MS_LANGUAGE},
         {"camera.display.grid", 1u, FX_Z63_MS_GRID},
         {"camera.photo.wav_shutter", 2u, FX_Z63_MS_SHUTTER_SOUND},
@@ -59,8 +59,17 @@ static int z63_on_state_init(FxPortState *s) {
         {"camera.exposure.highlight", 1u, FX_Z63_MS_HIGHLIGHT},
         {"camera.af.subjects", 1u, FX_Z63_MS_AF_SUBJECTS},
         {"camera.af.prefer", 1u, FX_Z63_MS_AF_PREFER},
+        {"camera.ui.theme", 1u, FX_Z63_MS_UI_THEME},
+        {"camera.audio.record", 1u, FX_Z63_MS_RECORD_SOUND},
+        {"camera.photo.finish", 1u, FX_Z63_MS_PHOTO_FINISH},
+        {"camera.photo.log", 1u, FX_Z63_MS_PHOTO_LOG},
+        {"camera.stabilizer.guide", 1u, FX_Z63_MS_STABILIZER},
+        {"camera.video.quality", 1u, FX_Z63_MS_H265_RATE},
+        {"camera.video.prores", 1u, FX_Z63_MS_PRORES_GRADE},
+        {"module.memory", 1u, FX_Z63_MS_MODULE_MEMORY},
+        {"camera.display.scene", 1u, FX_Z63_MS_DISPLAY_SCENE},
     };
-    for (uint32_t i = 0u; i < 8u; ++i) {
+    for (uint32_t i = 0u; i < 17u; ++i) {
         fs->bindings[n++] = (FxNamedBinding){
             .name = k_ms[i].name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
             .version = k_ms[i].ver, .flags = FX_BIND_PROVIDER,
@@ -156,6 +165,10 @@ static void z63_on_loader_tick(FxPortState *s) {
     if (mounted && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         (void)fx_z63_gate_save_to_card(s);
         fx_port_refresh_core(s);
+    }
+    if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
+        atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
+        fx_z63_module_services_tick();
     }
 }
 

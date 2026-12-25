@@ -215,10 +215,11 @@ def compile_pie_sources(out, name, sources, *, defines=(), includes=(), timeout=
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
         opt_flags = ['-O2', '-fno-unroll-loops'] if rel in HOT_CORE_SOURCES else ['-Oz']
         if path.suffix == '.c':
+            no_fp = () if path.name == 'record_sound_dsp.c' else ('-mgeneral-regs-only',)
             args = [
                 '-std=c11', *opt_flags, '-fpie', '-fvisibility=hidden',
                 '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
-                '-DFX_FREESTANDING=1', '-ffreestanding', '-fno-builtin', '-mgeneral-regs-only',
+                '-DFX_FREESTANDING=1', '-ffreestanding', '-fno-builtin', *no_fp,
                 '-mstrict-align', '-fno-stack-protector', '-fno-unwind-tables',
                 '-fno-asynchronous-unwind-tables', '-ffunction-sections', '-fdata-sections',
             ]
@@ -449,7 +450,7 @@ def _load_z63_module_service_routes(original):
         actual = original[site - BASE:site - BASE + 4]
         if actual != expect:
             raise ValueError(f'Z6III module_service preimage mismatch at {site:#x}: {actual.hex()} != {expect.hex()}')
-        out.append(dict(site=site, symbol=row['symbol'], link=bool(row['link']), before=expect.hex()))
+        out.append(dict(site=site, symbol=row['symbol'], link=bool(row['link']), before=expect.hex(), call_gate=bool(row.get('call_gate', False))))
     return out
 
 
@@ -611,7 +612,7 @@ def make_port_source(out, plan, core, original, boot_site, *, application_identi
         observed.add(site)
         label = f'fx_card_port_gate_{index}'
         [instruction] = decode.disasm(before, site)
-        if link and instruction.mnemonic != 'bl':
+        if link and instruction.mnemonic not in ('bl', 'blr') and not row.get('call_gate'):
             raise ValueError(f'original native call differs at {site:#x}')
         asm.append(f'FX_CARD_ROUTE_GATE_PREFIX {label},{extension}')
         if site == boot_site:
@@ -718,11 +719,44 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/core/af_subjects.c',
         'src/platform/z63_c201/module_services/subject_prefer.c',
         'src/platform/z63_c201/module_services/core/subject_prefer.c',
+        'src/platform/z63_c201/module_services/ui_theme.c',
+        'src/platform/z63_c201/module_services/core/ui_theme.c',
+        'src/platform/z63_c201/module_services/core/ui_theme_assets.c',
+        'src/platform/z63_c201/module_services/record_sound.c',
+        'src/platform/z63_c201/module_services/core/record_sound.c',
+        'src/platform/z63_c201/module_services/core/record_sound_dsp.c',
+        'src/platform/z63_c201/module_services/photo_finish.c',
+        'src/platform/z63_c201/module_services/core/photo_finish.c',
+        'src/platform/z63_c201/module_services/display_scene.c',
+        'src/platform/z63_c201/module_services/display_scene_gates.S',
+        'src/platform/z63_c201/module_services/core/display_scene.c',
+        'src/platform/z63_c201/module_services/stabilizer_guide.c',
+        'src/platform/z63_c201/module_services/stabilizer_guide_gates.S',
+        'src/platform/z63_c201/module_services/core/stabilizer_guide.c',
+        'src/platform/z63_c201/module_services/core/stabilizer_guide_draw.c',
+        'src/platform/z63_c201/module_services/recording_state.c',
+        'src/platform/z63_c201/module_services/recording_state_gates.S',
+        'src/platform/z63_c201/module_services/rewrite_port.c',
+        'src/platform/z63_c201/module_services/video_rates.c',
+        'src/platform/z63_c201/module_services/module_memory.c',
+        'src/platform/z63_c201/module_services/core/module_memory.c',
+        'src/platform/z63_c201/module_services/rewrite/h265_quality/src/h265_quality_port.c',
+        'src/platform/z63_c201/module_services/rewrite/h265_quality/src/h265_quality_rule.c',
+        'src/platform/z63_c201/module_services/rewrite/h265_quality/src/h265_quality_state.c',
+        'src/platform/z63_c201/module_services/rewrite/prores_grades/src/prores_grades_writer.c',
+        'src/platform/z63_c201/module_services/rewrite/prores_grades/src/prores_grades_description.c',
+        'src/platform/z63_c201/module_services/rewrite/prores_grades/src/prores_grades_rate.c',
+        'src/platform/z63_c201/module_services/rewrite/prores_grades/src/prores_grades_start_stub.S',
     ) if target == 'z63-c201' else ()
     z63_ms_includes = (
         ROOT / 'src/platform/z63_c201/module_services',
         ROOT / 'src/platform/z63_c201/module_services/port_abi',
         ROOT / 'src/platform/z63_c201/module_services/core',
+        ROOT / 'src/platform/z63_c201/module_services/rewrite/common',
+        ROOT / 'src/platform/z63_c201/module_services/rewrite/h265_quality',
+        ROOT / 'src/platform/z63_c201/module_services/rewrite/h265_quality/src',
+        ROOT / 'src/platform/z63_c201/module_services/rewrite/prores_grades',
+        ROOT / 'src/platform/z63_c201/module_services/rewrite/prores_grades/src',
     ) if target == 'z63-c201' else ()
     port_c_sources = (
         source, 'src/card_boot_native.c', 'src/card_port_install.c',

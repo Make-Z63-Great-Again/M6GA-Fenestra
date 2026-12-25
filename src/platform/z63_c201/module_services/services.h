@@ -1,4 +1,4 @@
-/* Milestone 2B PIE-linked module services for Nikon Z6III C2.01.
+/* Milestone 2B + 3A PIE-linked module services for Nikon Z6III C2.01.
  * Compiled solely in build_card_fenestra.py PIE Port link (never in Core). */
 #ifndef FENESTRA_Z63_MODULE_SERVICES_H
 #define FENESTRA_Z63_MODULE_SERVICES_H
@@ -14,6 +14,15 @@ enum {
     FX_Z63_MS_HIGHLIGHT,
     FX_Z63_MS_AF_SUBJECTS,
     FX_Z63_MS_AF_PREFER,
+    FX_Z63_MS_UI_THEME,
+    FX_Z63_MS_RECORD_SOUND,
+    FX_Z63_MS_PHOTO_FINISH,
+    FX_Z63_MS_PHOTO_LOG,
+    FX_Z63_MS_STABILIZER,
+    FX_Z63_MS_H265_RATE,
+    FX_Z63_MS_PRORES_GRADE,
+    FX_Z63_MS_MODULE_MEMORY,
+    FX_Z63_MS_DISPLAY_SCENE,
     FX_Z63_MS_END
 };
 
@@ -32,7 +41,16 @@ extern const FxZ63ModuleService fx_z63_power_status_service;
 extern const FxZ63ModuleService fx_z63_highlight_service;
 extern const FxZ63ModuleService fx_z63_subjects_service;
 extern const FxZ63ModuleService fx_z63_prefer_service;
+extern const FxZ63ModuleService fx_z63_ui_theme_service;
+extern const FxZ63ModuleService fx_z63_record_sound_service;
+extern const FxZ63ModuleService fx_z63_photo_finish_service;
+extern const FxZ63ModuleService fx_z63_photo_log_service;
+extern const FxZ63ModuleService fx_z63_stabilizer_service;
+extern const FxZ63ModuleService fx_z63_h265_rate_service;
+extern const FxZ63ModuleService fx_z63_prores_grade_service;
+extern const FxZ63ModuleService fx_z63_module_memory_service;
 
+extern void fx_z63_stabilizer_tick(void);
 extern int fx_z63_port_master_on(void);
 
 static inline int fx_z63_service_master_allowed(void) {
@@ -43,5 +61,6 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
                                         FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                         const FxServiceRequest *q, FxServiceReply *a);
 void fx_z63_module_services_stop_all(void);
+void fx_z63_module_services_tick(void);
 
 #endif

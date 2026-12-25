@@ -240,12 +240,22 @@ enum {
     FX_Z63_MS_POWER_STATUS,
     FX_Z63_MS_HIGHLIGHT,
     FX_Z63_MS_AF_SUBJECTS,
-    FX_Z63_MS_AF_PREFER
+    FX_Z63_MS_AF_PREFER,
+    FX_Z63_MS_UI_THEME,
+    FX_Z63_MS_RECORD_SOUND,
+    FX_Z63_MS_PHOTO_FINISH,
+    FX_Z63_MS_PHOTO_LOG,
+    FX_Z63_MS_STABILIZER,
+    FX_Z63_MS_H265_RATE,
+    FX_Z63_MS_PRORES_GRADE,
+    FX_Z63_MS_MODULE_MEMORY,
+    FX_Z63_MS_DISPLAY_SCENE
 };
 int fx_z63_port_master_on(void);
 extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                                                FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                                const FxServiceRequest *q, FxServiceReply *a);
 extern void fx_z63_module_services_stop_all(void);
+extern void fx_z63_module_services_tick(void);
 
 #endif

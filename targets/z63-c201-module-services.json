@@ -1,21 +1,58 @@
 {
-  "schema": "m6ga.z63-module-service-routes/v1",
+  "schema": "m6ga.z63.module_services/v1",
   "target": "z63-c201",
   "routes": [
-    {"site": "0x40ce5f54", "before": "0xb9455e88", "link": false, "symbol": "fx_z63_orientation_sample_gate"},
-    {"site": "0x40cf15fc", "before": "0x97ffd199", "link": true,  "symbol": "fx_z63_orientation_copy_gate"},
-    {"site": "0x40cf0878", "before": "0x94000d5a", "link": true,  "symbol": "fx_z63_orientation_close"},
-    {"site": "0x40e4043c", "before": "0xf81c0ffe", "link": false, "symbol": "fx_z63_shutter_request_gate"},
-    {"site": "0x40d28024", "before": "0xd10243ff", "link": false, "symbol": "fx_z63_shutter_submit_gate"},
-    {"site": "0x40f88fb4", "before": "0x7100169f", "link": false, "symbol": "fx_z63_shutter_split_gate"},
-    {"site": "0x40d82ddc", "before": "0x97fbce00", "link": true,  "symbol": "fx_z63_highlight_rescale"},
-    {"site": "0x40d88578", "before": "0x97fbb819", "link": true,  "symbol": "fx_z63_highlight_rescale"},
-    {"site": "0x40d80364", "before": "0x97fbd89e", "link": true,  "symbol": "fx_z63_highlight_program_gate"},
-    {"site": "0x410f4010", "before": "0x97f3162a", "link": true,  "symbol": "fx_z63_prefer_take"},
     {"site": "0x405c6248", "before": "0x340000a0", "link": false, "symbol": "fx_z63_lang_menu_gate"},
     {"site": "0x410e9abc", "before": "0x54000061", "link": false, "symbol": "fx_z63_lang_allow_gate"},
     {"site": "0x410ea3b4", "before": "0x540000e1", "link": false, "symbol": "fx_z63_lang_init_gate"},
     {"site": "0x404388bc", "before": "0x97ff1d05", "link": true,  "symbol": "fx_z63_grid_property"},
-    {"site": "0x40438eac", "before": "0x97ff1b89", "link": true,  "symbol": "fx_z63_grid_property"}
+    {"site": "0x40438eac", "before": "0x97ff1b89", "link": true,  "symbol": "fx_z63_grid_property"},
+    {"site": "0x40e4043c", "before": "0xf81c0ffe", "link": false, "symbol": "fx_z63_shutter_request_gate"},
+    {"site": "0x40d28024", "before": "0xd10243ff", "link": false, "symbol": "fx_z63_shutter_submit_gate"},
+    {"site": "0x40f88fb4", "before": "0x7100169f", "link": false, "symbol": "fx_z63_shutter_split_gate"},
+    {"site": "0x40ce5f54", "before": "0xb9455e88", "link": false, "symbol": "fx_z63_orientation_sample_gate"},
+    {"site": "0x40cf15fc", "before": "0x97ffd199", "link": true,  "symbol": "fx_z63_orientation_copy_gate"},
+    {"site": "0x40cf0878", "before": "0x94000d5a", "link": true,  "symbol": "fx_z63_orientation_close"},
+    {"site": "0x40d82ddc", "before": "0x97fbce00", "link": true,  "symbol": "fx_z63_highlight_rescale"},
+    {"site": "0x40d88578", "before": "0x97fbb819", "link": true,  "symbol": "fx_z63_highlight_rescale"},
+    {"site": "0x40d80364", "before": "0x97fbd89e", "link": true,  "symbol": "fx_z63_highlight_program_gate"},
+    {"site": "0x410f4010", "before": "0x97f3162a", "link": true,  "symbol": "fx_z63_prefer_take"},
+
+    {"site": "0x402f9350", "before": "0xd106c3ff", "link": false, "symbol": "fx_z63_theme_draw_gate"},
+    {"site": "0x406c89ac", "before": "0xd2912a08", "link": false, "symbol": "fx_z63_theme_colour_gate"},
+    {"site": "0x406c89c4", "before": "0xd2912a08", "link": false, "symbol": "fx_z63_theme_faded_gate"},
+    {"site": "0x403310ec", "before": "0xd10103ff", "link": false, "symbol": "fx_z63_theme_box_gate"},
+    {"site": "0x40336590", "before": "0xa9434ff4", "link": false, "symbol": "fx_z63_theme_erase_gate"},
+    {"site": "0x4032c7a0", "before": "0x9400351c", "link": true,  "symbol": "fx_z63_theme_tile_gate"},
+    {"site": "0x4032c7f0", "before": "0x94003508", "link": true,  "symbol": "fx_z63_theme_tile_gate"},
+
+    {"site": "0x402bb9d4", "before": "0xd63f0100", "link": true,  "symbol": "fx_z63_record_sound_gate"},
+    {"site": "0x40ca083c", "before": "0xd63f0100", "link": true,  "symbol": "fx_z63_record_sound_gate"},
+
+    {"site": "0x41057aec", "before": "0xaa0103e3", "link": false, "symbol": "fx_z63_photo_finish_gate"},
+    {"site": "0x4104bc5c", "before": "0xb9599828", "link": true,  "call_gate": true, "symbol": "fx_z63_photo_tone_gate"},
+
+    {"site": "0x402b39c4", "before": "0xf9400408", "link": false, "symbol": "fx_z63_layer_switch_gate"},
+
+    {"site": "0x40e9dc04", "before": "0xd2829708", "link": false, "symbol": "fx_z63_stabilizer_report_gate"},
+    {"site": "0x40e9eef0", "before": "0xf81b0ffe", "link": false, "symbol": "fx_z63_stabilizer_queue_gate"},
+    {"site": "0x40e9f134", "before": "0x71000b5f", "link": true,  "call_gate": true, "symbol": "fx_z63_stabilizer_accept_gate"},
+    {"site": "0x40e9f194", "before": "0x71000b5f", "link": true,  "call_gate": true, "symbol": "fx_z63_stabilizer_accept_gate"},
+    {"site": "0x40ea1954", "before": "0x54000121", "link": false, "symbol": "fx_z63_stabilizer_correction_gate"},
+    {"site": "0x40ea3558", "before": "0x5280040a", "link": false, "symbol": "fx_z63_stabilizer_shift_gate"},
+    {"site": "0x402b0928", "before": "0xf81f0ffe", "link": false, "symbol": "fx_z63_stabilizer_stop_gate"},
+    {"site": "0x402b0814", "before": "0xf81f0ffe", "link": false, "symbol": "fx_z63_stabilizer_start_gate"},
+    {"site": "0x402dc1f4", "before": "0xf81d0ffe", "link": false, "symbol": "fx_z63_stabilizer_blank_gate"},
+    {"site": "0x402dd768", "before": "0xd10103ff", "link": false, "symbol": "fx_z63_stabilizer_monitor_off_gate"},
+    {"site": "0x402de9d8", "before": "0xf81e0ffe", "link": false, "symbol": "fx_z63_stabilizer_monitor_on_gate"},
+    {"site": "0x402da66c", "before": "0xd101c3ff", "link": false, "symbol": "fx_z63_stabilizer_display_setup_gate"},
+    {"site": "0x402da020", "before": "0xf81d0ffe", "link": false, "symbol": "fx_z63_stabilizer_displays_start_gate"},
+
+    {"site": "0x407565ac", "before": "0x94155533", "link": true,  "symbol": "fx_z63_recording_start_gate"},
+    {"site": "0x40756924", "before": "0x94000f01", "link": true,  "symbol": "fx_z63_recording_stop_gate"},
+
+    {"site": "0x402fbfcc", "before": "0x144cfd7d", "link": false, "symbol": "rwhq_copy_row"},
+    {"site": "0x40d22ae4", "before": "0xb9000128", "link": false, "symbol": "rwpr_start_stub"},
+    {"site": "0x40d1b770", "before": "0x97ff514b", "link": true,  "symbol": "rwpr_on_describe"}
   ]
 }

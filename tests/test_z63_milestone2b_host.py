@@ -139,30 +139,11 @@ class Z63Milestone2BHostTests(unittest.TestCase):
             src = Path(tmp) / 'harness.c'
             src.write_text(HARNESS, encoding='utf-8')
             exe = Path(tmp) / 'harness'
-            sources = [
-                str(src),
-                str(ROOT / 'src/memory.c'),
-                str(MS / 'services.c'),
-                str(MS / 'language.c'),
-                str(MS / 'core/language.c'),
-                str(MS / 'grid.c'),
-                str(MS / 'core/grid.c'),
-                str(MS / 'shutter_sound.c'),
-                str(MS / 'core/shutter_sound.c'),
-                str(MS / 'orientation.c'),
-                str(MS / 'core/video_orientation.c'),
-                str(MS / 'power_status.c'),
-                str(MS / 'core/power_status.c'),
-                str(MS / 'highlight_metering.c'),
-                str(MS / 'core/highlight_metering.c'),
-                str(MS / 'af_subjects.c'),
-                str(MS / 'core/af_subjects.c'),
-                str(MS / 'subject_prefer.c'),
-                str(MS / 'core/subject_prefer.c'),
-            ]
+            from tests.test_z63_milestone3a_host import ALL_MS_SOURCES, MS_INCLUDES
+            sources = [str(src), str(ROOT / 'src/memory.c'), *(str(MS / s) for s in ALL_MS_SOURCES)]
             cmd = [
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra',
-                f'-I{ROOT / "include"}', f'-I{MS}', f'-I{MS / "port_abi"}', f'-I{MS / "core"}',
+                *(f'-I{p}' for p in MS_INCLUDES),
                 *sources, '-o', str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)

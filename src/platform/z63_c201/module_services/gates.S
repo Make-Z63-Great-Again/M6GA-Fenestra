@@ -155,3 +155,113 @@ fx_z63_highlight_program_gate:
     ldr w2, [x2, #0x1c10]
     b fx_z63_highlight_program
 .size fx_z63_highlight_program_gate, .-fx_z63_highlight_program_gate
+
+/* === Milestone 3A PIE-safe gates === */
+
+.p2align 2
+.global fx_z63_record_sound_gate
+.type fx_z63_record_sound_gate,%function
+fx_z63_record_sound_gate:
+    stp x29, x30, [sp, #-48]!
+    mov x29, sp
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    mov x19, x0
+    mov w20, w2
+    mov x21, x8
+    blr x8
+    mov x22, x0
+    mov x0, x19
+    mov w1, w20
+    mov x2, x21
+    ldr x3, [x29, #8]
+    bl fx_z63_record_sound
+    mov x0, x22
+    ldp x21, x22, [sp, #32]
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #48
+    ret
+.size fx_z63_record_sound_gate, .-fx_z63_record_sound_gate
+
+.p2align 2
+.global fx_z63_photo_finish_gate
+.type fx_z63_photo_finish_gate,%function
+fx_z63_photo_finish_gate:
+    stp x29, x30, [sp, #-48]!
+    mov x29, sp
+    stp x19, x20, [sp, #16]
+    str x21, [sp, #32]
+    mov x19, x1
+    mov x21, x0
+    bl 1f
+    mov x20, x0
+    mov x0, x19
+    mov x1, x21
+    ldr x2, [x29, #8]
+    bl fx_z63_photo_finished
+    mov x0, x20
+    ldr x21, [sp, #32]
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #48
+    ret
+1:  mov x3, x1
+    PIE_JUMP Z63_PHOTO_DESCRIBE_RESUME
+.size fx_z63_photo_finish_gate, .-fx_z63_photo_finish_gate
+
+.p2align 2
+.global fx_z63_photo_tone_gate
+.type fx_z63_photo_tone_gate,%function
+fx_z63_photo_tone_gate:
+    stp x1, x30, [sp, #-16]!
+    mov x0, x1
+    ldr w1, [x0, #0x1998]
+    bl fx_z63_photo_tone
+    mov w8, w0
+    ldp x1, x30, [sp], #16
+    ret
+.size fx_z63_photo_tone_gate, .-fx_z63_photo_tone_gate
+
+ENTRY_GATE fx_z63_theme_box_gate, fx_z63_theme_box, Z63_THEME_BOX_RESUME, sub sp, sp, #0x40
+ENTRY_GATE fx_z63_theme_draw_gate, fx_z63_theme_draw, Z63_THEME_DRAW_RESUME, sub sp, sp, #0x1b0
+ENTRY_GATE fx_z63_theme_tile_gate, fx_z63_theme_tile, Z63_THEME_COLOUR_FN, nop
+
+.p2align 2
+.global fx_z63_theme_erase_gate
+.type fx_z63_theme_erase_gate,%function
+fx_z63_theme_erase_gate:
+    stp x0, x1, [sp, #-16]!
+    mov x0, x20
+    mov x1, x19
+    ldr w2, [sp, #0x3c]
+    bl fx_z63_theme_erased
+    ldp x0, x1, [sp], #16
+    ldp x20, x19, [sp, #0x30]
+    PIE_JUMP Z63_THEME_ERASE_RESUME
+.size fx_z63_theme_erase_gate, .-fx_z63_theme_erase_gate
+
+.p2align 2
+.global fx_z63_theme_colour_gate
+.type fx_z63_theme_colour_gate,%function
+fx_z63_theme_colour_gate:
+    ldr x8, 9f
+    ldr x8, [x8]
+    ldr w0, [x8, w0, uxtw #2]
+    ret
+    .balign 8
+9:  .quad Z63_THEME_COLOUR_VAR
+.size fx_z63_theme_colour_gate, .-fx_z63_theme_colour_gate
+
+.p2align 2
+.global fx_z63_theme_faded_gate
+.type fx_z63_theme_faded_gate,%function
+fx_z63_theme_faded_gate:
+    ldr x8, 9f
+    ldr x8, [x8]
+    ldr w0, [x8, w0, uxtw #2]
+    cmp w1, #0xff
+    b.hi 1f
+    PIE_JUMP Z63_THEME_FADED_RESUME
+1:  ret
+    .balign 8
+9:  .quad Z63_THEME_COLOUR_VAR
+.size fx_z63_theme_faded_gate, .-fx_z63_theme_faded_gate
