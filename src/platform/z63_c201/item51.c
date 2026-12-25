@@ -1,17 +1,16 @@
 #include "item51.h"
 #include "port.h"
 #include "record_session.h"
+#include "recording_state.h"
 #include "sdk_services/z63_af_overlay.h"
 #include "fenestra_weak.h"
 
 FX_WEAK_DECL(void, fx_z63_af_overlay_port_reset, (FxZ63PortState *));
 
-#define FX_Z63_MOVIE_STATE_ADDRESS UINT64_C(0xa03d857e0)
-
 
 #if defined(__aarch64__)
 static uint32_t movie_state(void) {
-    return *(const volatile uint32_t *)(uintptr_t)FX_Z63_MOVIE_STATE_ADDRESS;
+    return fx_z63_recording_phase();
 }
 #else
 extern uint32_t fx_test_z63_movie_state;

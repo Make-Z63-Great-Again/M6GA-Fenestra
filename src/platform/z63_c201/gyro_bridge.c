@@ -1,6 +1,7 @@
 #include "gyro_bridge.h"
 
 #include "port.h"
+#include "recording_state.h"
 #include "../../card_boot_native.h"
 #include "fenestra_memory.h"
 #include "fenestra_weak.h"
@@ -80,7 +81,7 @@ FX_WEAK_DEF(uint32_t, fx_test_z63_gyro_route_word, (void)) { return 0u; }
 static uint32_t movie_state(void)
 {
 #if defined(__aarch64__)
-    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa03d857e0);
+    return fx_z63_recording_phase();
 #else
     extern uint32_t fx_test_z63_movie_state;
     return fx_test_z63_movie_state;

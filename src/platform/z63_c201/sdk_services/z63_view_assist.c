@@ -6,6 +6,7 @@
 #include "../port.h"
 #include "../lut3d.h"
 #include "../photo_log.h"
+#include "../recording_state.h"
 #include "z63_video_color.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
@@ -299,7 +300,7 @@ static uint32_t va_read_ctx_key(void)
 static uint32_t va_read_movie_state(void)
 {
 #if defined(__aarch64__)
-    return *(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa03d857e0);
+    return fx_z63_recording_phase();
 #else
     return UINT32_MAX;
 #endif

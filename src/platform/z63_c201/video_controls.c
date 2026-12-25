@@ -1,6 +1,7 @@
 #include "video_controls.h"
 #include "item51.h"
 #include "port.h"
+#include "recording_state.h"
 #include "fenestra_memory.h"
 
 #define MONITOR_VOLUME_KEY UINT32_C(0x03000f33)
@@ -14,7 +15,7 @@ extern uint32_t fx_z63_video_native_set(uint32_t key, uint32_t value);
 extern void fx_z63_video_native_monitor(uint32_t active);
 
 #if defined(__aarch64__)
-#define MOVIE_STATE (*(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa03d857e0))
+#define MOVIE_STATE fx_z63_recording_phase()
 #define MONITOR_DISPATCH (*(const volatile int32_t *)(uintptr_t)UINT64_C(0xa03ab97c8))
 #define MONITOR_ACK (*(const volatile int32_t *)(uintptr_t)UINT64_C(0xa03ab97e8))
 #define MONITOR_ACTIVE (*(const volatile uint32_t *)(uintptr_t)UINT64_C(0xa03ab983c))

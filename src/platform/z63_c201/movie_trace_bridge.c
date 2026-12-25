@@ -5,6 +5,7 @@
 #include "item51.h"
 #include "port.h"
 #include "record_session.h"
+#include "recording_state.h"
 #include "fenestra_memory.h"
 
 #include <stdatomic.h>
@@ -12,7 +13,6 @@
 #include <limits.h>
 #include "fenestra_weak.h"
 
-#define FX_Z63_MOVIE_STATE_ADDRESS UINT64_C(0xa03d857e0)
 #define FX_Z63_REC_FILE_TYPE_ADDRESS UINT64_C(0xa03f0eee0)
 #define FX_Z63_REC_SIZE_ADDRESS UINT64_C(0xa03f0efc4)
 #define FX_Z63_STOCK_HANDLE_SENTINEL UINT32_C(0x7fff0000)
@@ -161,7 +161,7 @@ extern uint64_t fx_z63_movie_stock_write(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t);
 static uint32_t movie_state(void)
 {
-    return *(const volatile uint32_t *)(uintptr_t)FX_Z63_MOVIE_STATE_ADDRESS;
+    return fx_z63_recording_phase();
 }
 extern uint64_t fx_z63_media_stock_xlate(uint64_t, uint64_t, uint64_t, uint64_t,
                                          uint64_t, uint64_t, uint64_t, uint64_t);

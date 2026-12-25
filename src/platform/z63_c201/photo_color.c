@@ -1,6 +1,7 @@
 #include "photo_color.h"
 #include "item51.h"
 #include "port.h"
+#include "recording_state.h"
 #include "fenestra_memory.h"
 #include "route_site.h"
 
@@ -10,7 +11,6 @@
 #define WB_MODE FX_Z63_KEY_WB_MODE
 #define WB_AUTO_TYPE FX_Z63_KEY_WB_AUTO_TYPE
 #define PHOTO_CONTEXT UINT32_C(0x06000016)
-#define MOVIE_STATE UINT64_C(0xa03d857e0)
 #define PC_BASE_STYLES 8u
 #define PC_MAX 36u
 #define WB_MAX 9u
@@ -46,7 +46,7 @@ static int setting_groups_ready(void) {
 }
 
 static uint32_t movie_state(void) {
-    return *(const volatile uint32_t *)(uintptr_t)MOVIE_STATE;
+    return fx_z63_recording_phase();
 }
 #else
 extern uint32_t fx_test_z63_color_stock_word(uint64_t);
