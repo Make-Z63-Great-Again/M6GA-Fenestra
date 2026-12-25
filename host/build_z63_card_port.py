@@ -243,6 +243,13 @@ MODULE_SERVICE_ROUTES = (
     (0x410f4010, 0x97f3162a, 1, 'fx_z63_prefer_take'),
     # camera.display.scene
     (0x402b39c4, 0xf9400408, 0, 'fx_z63_layer_switch_gate'),
+    # camera.system.language (RAM-only unlock)
+    (0x405c6248, 0x340000a0, 0, 'fx_z63_lang_menu_gate'),
+    (0x410e9abc, 0x54000061, 0, 'fx_z63_lang_allow_gate'),
+    (0x410ea3b4, 0x540000e1, 0, 'fx_z63_lang_init_gate'),
+    # camera.display.grid
+    (0x404388bc, 0x97ff1d05, 1, 'fx_z63_grid_property'),
+    (0x40438eac, 0x97ff1b89, 1, 'fx_z63_grid_property'),
 )
 MODULE_SERVICE_FLAGS = (
     '--defsym=fx_z63_stabilizer_report_resume=0x40e9dc08',
@@ -271,6 +278,14 @@ MODULE_SERVICE_FLAGS = (
     '--defsym=fx_z63_shutter_submit_resume=0x40d28028',
     '--defsym=fx_z63_shutter_split_resume=0x40f88fb8',
     '--defsym=fx_z63_shutter_split_single_target=0x40f89004',
+    '--defsym=fx_z63_lang_menu_resume=0x405c624c',
+    '--defsym=fx_z63_lang_menu_skip=0x405c625c',
+    '--defsym=fx_z63_lang_allow_resume=0x410e9ac0',
+    '--defsym=fx_z63_lang_allow_skip=0x410e9ac8',
+    '--defsym=fx_z63_lang_init_resume=0x410ea3b8',
+    '--defsym=fx_z63_lang_init_skip=0x410ea3d0',
+    '--defsym=fx_z63_lang_stock_refresh=0x410ea394',
+    '--defsym=fx_z63_grid_stock_property=0x403ffcd0',
     '--defsym=fx_z63_shutter_stock_stop=0x40e407bc',
     '--defsym=fx_z63_shutter_pool_size=0x40d32e44',
     '--defsym=fx_z63_shutter_pool_alloc=0x40d32d00',
@@ -1108,6 +1123,8 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
         'src/platform/z63_c201/module_services/power_status.c', 'src/services/power_status.c',
         'src/platform/z63_c201/module_services/highlight_metering.c', 'src/services/highlight_metering.c',
         'src/platform/z63_c201/module_services/orientation.c', 'src/services/video_orientation.c',
+        'src/platform/z63_c201/module_services/language.c', 'src/services/language.c',
+        'src/platform/z63_c201/module_services/grid.c', 'src/services/grid.c',
         'src/platform/z63_c201/module_services/af_subjects.c', 'src/services/af_subjects.c',
         'src/platform/z63_c201/module_services/subject_prefer.c', 'src/services/subject_prefer.c',
         'src/platform/z63_c201/module_services/record_sound.c', 'src/services/record_sound.c',

@@ -7,6 +7,8 @@
 #include "port_highlight_metering.h"
 #include "port_power_status.h"
 #include "port_orientation.h"
+#include "port_language.h"
+#include "port_grid.h"
 #include "port_module_memory.h"
 #include "port_record_sound.h"
 #include "port_wav_shutter.h"
@@ -1698,6 +1700,10 @@ static const FxNamedBinding bindings[] = {
      .capabilities = FX_SDK_BINDING, .address = FX_Z63_HIGHLIGHT},
     {.name = ORIENTATION_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = ORIENTATION_VERSION,
      .capabilities = FX_SDK_BINDING, .address = FX_Z63_ORIENTATION},
+    {.name = LANGUAGE_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = LANGUAGE_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_LANGUAGE},
+    {.name = GRID_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = GRID_VERSION,
+     .capabilities = FX_SDK_BINDING, .address = FX_Z63_GRID},
     {.name = RECORD_NAME, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = RECORD_VERSION,
      .capabilities = FX_SDK_BINDING, .address = FX_Z63_RECORD_SOUND},
     {.name = FX_PHOTO_FINISH_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE, .version = FX_PHOTO_FINISH_VERSION,

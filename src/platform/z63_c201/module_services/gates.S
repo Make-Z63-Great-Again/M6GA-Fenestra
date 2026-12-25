@@ -130,6 +130,60 @@ fx_z63_orientation_copy_gate:
     b fx_z63_orientation_copy
 .size fx_z63_orientation_copy_gate, .-fx_z63_orientation_copy_gate
 
+/* RAM-only 36-language unlock gates (zero SNOR/Flash writes).
+ * 0x405c6248: displaced cbz w0, 0x405c625c (Setup -> Language populate) */
+.p2align 2
+.global fx_z63_lang_menu_gate
+.type fx_z63_lang_menu_gate,%function
+fx_z63_lang_menu_gate:
+    stp x0, x1, [sp, #-16]!
+    adrp x1, fx_lang_unlock_active
+    add x1, x1, :lo12:fx_lang_unlock_active
+    ldar w1, [x1]
+    cbnz w1, 1f
+    ldp x0, x1, [sp], #16
+    cbz w0, 2f
+    b fx_z63_lang_menu_resume
+1:  ldp x0, x1, [sp], #16
+    b fx_z63_lang_menu_resume
+2:  b fx_z63_lang_menu_skip
+.size fx_z63_lang_menu_gate, .-fx_z63_lang_menu_gate
+
+/* 0x410e9abc: displaced b.ne 0x410e9ac8 (is_language_allowed). Preserve nzcv when inactive. */
+.p2align 2
+.global fx_z63_lang_allow_gate
+.type fx_z63_lang_allow_gate,%function
+fx_z63_lang_allow_gate:
+    stp x0, x1, [sp, #-16]!
+    adrp x0, fx_lang_unlock_active
+    add x0, x0, :lo12:fx_lang_unlock_active
+    ldar w1, [x0]
+    cbnz w1, 1f
+    ldp x0, x1, [sp], #16
+    b.eq 2f
+    b fx_z63_lang_allow_skip
+1:  ldp x0, x1, [sp], #16
+    mov w0, #1
+2:  b fx_z63_lang_allow_resume
+.size fx_z63_lang_allow_gate, .-fx_z63_lang_allow_gate
+
+/* 0x410ea3b4: displaced b.ne 0x410ea3d0 (property 0x2001b00 init). Preserve nzcv when inactive. */
+.p2align 2
+.global fx_z63_lang_init_gate
+.type fx_z63_lang_init_gate,%function
+fx_z63_lang_init_gate:
+    stp x0, x1, [sp, #-16]!
+    adrp x0, fx_lang_unlock_active
+    add x0, x0, :lo12:fx_lang_unlock_active
+    ldar w1, [x0]
+    cbnz w1, 1f
+    ldp x0, x1, [sp], #16
+    b.eq 2f
+    b fx_z63_lang_init_skip
+1:  ldp x0, x1, [sp], #16
+2:  b fx_z63_lang_init_resume
+.size fx_z63_lang_init_gate, .-fx_z63_lang_init_gate
+
 /* The function that describes a finished picture (x0 the shot's settings, x1 the descriptor to fill in), then the
  * photo service, which sees the caller's address. */
 .p2align 2

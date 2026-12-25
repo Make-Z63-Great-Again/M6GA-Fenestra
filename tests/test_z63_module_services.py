@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = 'src/platform/z63_c201/module_services/'
-COMMON = ('video_orientation.c', 'record_sound.c', 'record_sound_dsp.c', 'shutter_sound.c', 'photo_finish.c')
+COMMON = ('video_orientation.c', 'record_sound.c', 'record_sound_dsp.c', 'shutter_sound.c', 'photo_finish.c', 'language.c', 'grid.c')
 
 
 class ModuleServicesTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class ModuleServicesTests(unittest.TestCase):
         (ROOT/'build').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT/'build', prefix='z63-module-services-') as tmp:
             exe = Path(tmp)/'fixture.exe'
-            sources = [SERVICES+n for n in ('services.c', 'orientation.c', 'record_sound.c', 'shutter_sound.c', 'photo_finish.c')]
+            sources = [SERVICES+n for n in ('services.c', 'orientation.c', 'record_sound.c', 'shutter_sound.c', 'photo_finish.c', 'language.c', 'grid.c')]
             sources += ['src/services/'+n for n in COMMON]
             subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
                 '-I', 'include', '-I', 'src', '-I', 'src/platform/z63_c201', *sources, 'src/memory.c',

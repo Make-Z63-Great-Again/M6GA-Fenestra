@@ -6,6 +6,9 @@
 #include "services/record_sound.h"
 #include "port_wav_shutter.h"
 #include "services/shutter_sound.h"
+#include "port_language.h"
+#include "services/language.h"
+#include "port_grid.h"
 #include "port_photo_finish.h"
 #include <assert.h>
 #include <string.h>
@@ -502,4 +505,71 @@ const FxZ63ModuleService fx_z63_highlight_service = {.call = elsewhere, .stop = 
 const FxZ63ModuleService fx_z63_module_memory_service = {.call = elsewhere, .stop = nothing};
 const FxZ63ModuleService fx_z63_subjects_service = {.call = elsewhere, .stop = nothing}, fx_z63_prefer_service = {.call = elsewhere, .stop = nothing};
 
-int main(void) { users(); orientation(); record_sound(); shutter_sound(); photo(); return 0; }
+static uint32_t lang_refreshes;
+void fx_z63_lang_stock_refresh(void) { ++lang_refreshes; }
+extern uint32_t fx_z63_grid_property(uint32_t id);
+uint32_t fx_z63_grid_stock_property(uint32_t id) { return 0xaa00u + (id & 0xffu); }
+
+static void language(void)
+{
+    enum { S = FX_Z63_LANGUAGE };
+    LanguageStatus st;
+    word(0x405c6248, 0x14000001u); word(0x410e9abc, 0x14000001u); word(0x410ea3b4, 0x14000001u);
+    word(0xa03f14210, 0x04u); word(0xa0305f8b0, 1u); /* stock English */
+    lang_refreshes = 0u;
+    OPEN(S);
+    assert(ask(S, 7u, LANG_STATUS, 0, 0u) == FX_OK && a.bytes == sizeof st);
+    memcpy(&st, a.data, sizeof st);
+    assert(st.reason == LANG_READY && st.preset == LANG_PRESET_OFF && !st.unlocked && st.prop == 0x04u && st.locale == 1u);
+    assert(ask(S, 7u, LANG_SET, &(LanguageSet){LANG_PRESET_ZHCN, 0u}, 8u) == FX_OK);
+    memcpy(&st, a.data, sizeof st);
+    assert(st.preset == LANG_PRESET_ZHCN && st.unlocked == 1u && st.prop == 0x1au && st.locale == 8u);
+    assert(atomic_load(&fx_lang_unlock_active) == 1u && lang_refreshes == 1u);
+    /* UNLOCK_ONLY restores original locale while keeping unlock flag active. */
+    assert(ask(S, 7u, LANG_SET, &(LanguageSet){LANG_PRESET_UNLOCK_ONLY, 0u}, 8u) == FX_OK);
+    memcpy(&st, a.data, sizeof st);
+    assert(st.preset == LANG_PRESET_UNLOCK_ONLY && st.unlocked == 1u && st.prop == 0x04u && st.locale == 1u);
+    assert(atomic_load(&fx_lang_unlock_active) == 1u && lang_refreshes == 2u);
+    /* Switch to Japanese then detach: must restore original English and clear unlock. */
+    assert(ask(S, 7u, LANG_SET, &(LanguageSet){LANG_PRESET_JA, 0u}, 8u) == FX_OK);
+    memcpy(&st, a.data, sizeof st);
+    assert(st.prop == 0x1du && st.locale == 0u);
+    assert(ask(S, 7u, LANG_SET, &(LanguageSet){6u, 0u}, 8u) == FX_ARGUMENT);
+    CLOSE(S);
+    assert(atomic_load(&fx_lang_unlock_active) == 0u);
+    assert(*(uint32_t *)have(0xa03f14210, 4u) == 0x04u && *(uint32_t *)have(0xa0305f8b0, 4u) == 1u);
+    /* Site mismatch fails closed on SET. */
+    word(0x410e9abc, 0x54000061u);
+    OPEN(S);
+    assert(ask(S, 7u, LANG_SET, &(LanguageSet){LANG_PRESET_ZHCN, 0u}, 8u) == FX_STATE);
+    CLOSE(S);
+}
+
+static void grid(void)
+{
+    enum { S = FX_Z63_GRID, PHOTO_PROP = 0x2001801u, VIDEO_PROP = 0x2001869u };
+    GridStatus st;
+    word(0x404388bc, 0x94000001u); word(0x40438eac, 0x94000001u);
+    *(uint8_t *)have(0xa0343bdb0, 1u) = 0u; /* photo mode */
+    OPEN(S);
+    assert(ask(S, 7u, GRID_STATUS, 0, 0u) == FX_OK && a.bytes == sizeof st);
+    memcpy(&st, a.data, sizeof st);
+    assert(st.reason == GRID_READY && st.photo == GRID_OFF && st.video == GRID_OFF);
+    assert(fx_z63_grid_property(PHOTO_PROP) == 0xaa01u);
+    assert(ask(S, 7u, GRID_SET, &(GridSet){2u, 6u}, 8u) == FX_OK); /* 2.35:1 photo, 1:1 video */
+    assert(fx_z63_grid_property(PHOTO_PROP) == 2u);
+    assert(fx_z63_grid_property(VIDEO_PROP) == 0xaa69u); /* wrong mode ignored */
+    assert(fx_z63_grid_property(0x2001999u) == 0xaa99u); /* non-grid prop untouched */
+    *(uint8_t *)have(0xa0343bdb0, 1u) = 1u; /* video mode */
+    assert(fx_z63_grid_property(VIDEO_PROP) == 6u);
+    assert(fx_z63_grid_property(PHOTO_PROP) == 0xaa01u);
+    assert(ask(S, 7u, GRID_SET, &(GridSet){9u, 0u}, 8u) == FX_ARGUMENT);
+    CLOSE(S);
+    assert(fx_z63_grid_property(VIDEO_PROP) == 0xaa69u);
+    word(0x40438eac, 0x97ff1b89u);
+    OPEN(S);
+    assert(ask(S, 7u, GRID_SET, &(GridSet){1u, 1u}, 8u) == FX_STATE);
+    CLOSE(S);
+}
+
+int main(void) { users(); orientation(); record_sound(); shutter_sound(); photo(); language(); grid(); return 0; }

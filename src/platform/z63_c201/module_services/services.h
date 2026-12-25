@@ -14,6 +14,7 @@ enum { FX_Z63_MODULE_SERVICE_FIRST = 64u, FX_Z63_UI_THEME = 64u, FX_Z63_POWER_ST
        FX_Z63_PHOTO_LOG,
        FX_Z63_MODULE_MEMORY,
        FX_Z63_AF_SUBJECTS, FX_Z63_AF_PREFER,
+       FX_Z63_LANGUAGE, FX_Z63_GRID,
        FX_Z63_MODULE_SERVICE_END };
 
 typedef struct {
@@ -32,7 +33,8 @@ extern const FxZ63ModuleService fx_z63_orientation_service, fx_z63_record_sound_
     fx_z63_photo_finish_service, fx_z63_photo_log_service, fx_z63_stabilizer_service,
     fx_z63_h265_rate_service, fx_z63_prores_grade_service,
     fx_z63_module_memory_service,
-    fx_z63_subjects_service, fx_z63_prefer_service;
+    fx_z63_subjects_service, fx_z63_prefer_service,
+    fx_z63_language_service, fx_z63_grid_service;
 
 /* allowed: the Fenestra master switch is on and the caller is a live module. */
 FX_WEAK_DECL(FxResult, fx_z63_module_service, (uint32_t service, uint32_t op, FxPlatformOwner *owner, uint64_t token,

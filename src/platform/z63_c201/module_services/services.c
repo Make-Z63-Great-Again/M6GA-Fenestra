@@ -17,6 +17,8 @@ static const FxZ63ModuleService *const services[COUNT] = {
     [FX_Z63_MODULE_MEMORY - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_module_memory_service,
     [FX_Z63_AF_SUBJECTS - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_subjects_service,
     [FX_Z63_AF_PREFER - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_prefer_service,
+    [FX_Z63_LANGUAGE - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_language_service,
+    [FX_Z63_GRID - FX_Z63_MODULE_SERVICE_FIRST] = &fx_z63_grid_service,
 };
 /* The binding that uses the service now; tokens are never 0. */
 static _Atomic uint64_t users[COUNT];
