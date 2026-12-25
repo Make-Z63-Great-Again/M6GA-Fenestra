@@ -7,8 +7,12 @@
 #define FENESTRA_SHUTTER_SOUND_H
 #include "fenestra_platform.h"
 #include "port_wav_shutter.h"
+#include <stdatomic.h>
 
-enum { FX_SHUTTER_BYTES = 288000u };          /* the longest sound: 1.5 s of 48 kHz, 16 bit, stereo */
+enum { FX_SHUTTER_BYTES = 288000u,            /* the longest sound: 1.5 s of 48 kHz, 16 bit, stereo */
+       FX_SHUTTER_SILENT_TAIL = 19200u,       /* 100 ms zero tail: >= 2x observed max stock clip (9600 B) */
+       FX_SHUTTER_CAP = FX_SHUTTER_BYTES + FX_SHUTTER_SILENT_TAIL };
+extern _Atomic uint32_t fx_shutter_split_single; /* 1 while WAVS_AT_ONCE is active (slow/Bulb single-shot) */
 /* The camera's shutter sound may come in two pieces (opening and closing) or as a whole. */
 enum { FX_SHUTTER_FIRST = 1u, FX_SHUTTER_SECOND = 2u, FX_SHUTTER_WHOLE = 3u };
 

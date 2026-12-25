@@ -68,6 +68,68 @@ fx_z63_record_sound_gate:
 ENTRY_GATE fx_z63_shutter_request_gate, fx_z63_shutter_request, fx_z63_shutter_request_resume, str x30, [sp, #-0x40]!
 ENTRY_GATE fx_z63_shutter_submit_gate, fx_z63_shutter_submit, fx_z63_shutter_submit_resume, sub sp, sp, #0x90
 
+/* Slow-shutter / Bulb single-shot split-curtain branch (0x40f88fb4): skip cmp w20, #5 when WAVS_AT_ONCE is active. */
+.p2align 2
+.global fx_z63_shutter_split_gate
+.type fx_z63_shutter_split_gate,%function
+fx_z63_shutter_split_gate:
+    stp x0, x1, [sp, #-16]!
+    adrp x0, fx_shutter_split_single
+    add x0, x0, :lo12:fx_shutter_split_single
+    ldar w1, [x0]
+    cbnz w1, 1f
+    ldp x0, x1, [sp], #16
+    cmp w20, #5
+    b fx_z63_shutter_split_resume
+1:  ldp x0, x1, [sp], #16
+    b fx_z63_shutter_split_single_target
+.size fx_z63_shutter_split_gate, .-fx_z63_shutter_split_gate
+
+/* Video orientation recording-start lock (0x40ce5f54): fast-path skip after frame 0. */
+.p2align 2
+.global fx_z63_orientation_sample_gate
+.type fx_z63_orientation_sample_gate,%function
+fx_z63_orientation_sample_gate:
+    ldr w8, [x20, #0x55c]
+    cbnz w8, 1f
+    sub sp, sp, #160
+    stp x0, x1, [sp, #0]
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    stp x6, x7, [sp, #48]
+    stp x8, x9, [sp, #64]
+    stp x10, x11, [sp, #80]
+    stp x12, x13, [sp, #96]
+    stp x14, x15, [sp, #112]
+    stp x16, x17, [sp, #128]
+    mrs x9, nzcv
+    stp x9, x30, [sp, #144]
+    mov x0, x20
+    bl fx_z63_orientation_sample
+    ldp x9, x30, [sp, #144]
+    msr nzcv, x9
+    ldp x16, x17, [sp, #128]
+    ldp x14, x15, [sp, #112]
+    ldp x12, x13, [sp, #96]
+    ldp x10, x11, [sp, #80]
+    ldp x8, x9, [sp, #64]
+    ldp x6, x7, [sp, #48]
+    ldp x4, x5, [sp, #32]
+    ldp x2, x3, [sp, #16]
+    ldp x0, x1, [sp, #0]
+    add sp, sp, #160
+1:  b fx_z63_orientation_sample_resume
+.size fx_z63_orientation_sample_gate, .-fx_z63_orientation_sample_gate
+
+/* Video orientation matrix copy (0x40cf15fc): pass writer object (x19) as 4th argument. */
+.p2align 2
+.global fx_z63_orientation_copy_gate
+.type fx_z63_orientation_copy_gate,%function
+fx_z63_orientation_copy_gate:
+    mov x3, x19
+    b fx_z63_orientation_copy
+.size fx_z63_orientation_copy_gate, .-fx_z63_orientation_copy_gate
+
 /* The function that describes a finished picture (x0 the shot's settings, x1 the descriptor to fill in), then the
  * photo service, which sees the caller's address. */
 .p2align 2

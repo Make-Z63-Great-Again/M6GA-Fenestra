@@ -5,6 +5,7 @@
 #include "port_record_sound.h"
 #include "services/record_sound.h"
 #include "port_wav_shutter.h"
+#include "services/shutter_sound.h"
 #include "port_photo_finish.h"
 #include <assert.h>
 #include <string.h>
@@ -42,12 +43,17 @@ FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t at, void *data
 }
 #define posture_is(v) word(0xa02f88f18, v)
 #define SITE_IS(v) word(0x40cf15fc, v)
-extern uint64_t fx_z63_orientation_copy(uint64_t, uint64_t, uint64_t);
+#define ORIENT_SITES(s, c, x) do { word(0x40ce5f54, s); word(0x40cf15fc, c); word(0x40cf0878, x); } while (0)
+extern void fx_z63_orientation_sample(uint64_t writer);
+extern uint64_t fx_z63_orientation_copy(uint64_t to, uint64_t from, uint64_t bytes, uint64_t writer);
+extern uint64_t fx_z63_orientation_close(uint64_t writer);
 uint64_t fx_z63_orientation_stock_copy(uint64_t to, uint64_t from, uint64_t bytes)
 {
     memcpy((void *)(uintptr_t)to, (const void *)(uintptr_t)from, bytes);
     return to;
 }
+static uint32_t orient_closes;
+uint64_t fx_z63_orientation_stock_close(uint64_t writer) { (void)writer; ++orient_closes; return 0u; }
 
 static FxServiceRequest q;
 static FxServiceReply a;
@@ -59,10 +65,25 @@ static FxResult ask(uint32_t service, uint64_t token, uint32_t op, const void *d
     return fx_z63_module_service(service, FX_RESOURCE_CALL, 0, token, 1, &q, &a);
 }
 static uint8_t own[40], out[40];
-static int copied_own(uint32_t bytes)
+static uint64_t make_writer(uint64_t addr, uint32_t w, uint32_t h)
+{
+    uint8_t *p = have(addr, 0x560u);
+    *(uint32_t *)(p + 0x518u) = w;
+    *(uint32_t *)(p + 0x51cu) = h;
+    have((uintptr_t)p, 1u);
+    memory_map[pieces - 1u].data = p;
+    memory_map[pieces - 1u].bytes = 0x560u;
+    return (uint64_t)(uintptr_t)p;
+}
+static void set_identity(uint8_t m[36])
+{
+    memset(m, 0, 36u);
+    m[1] = 1u; m[17] = 1u; m[32] = 0x40u;
+}
+static int copied_own_w(uint32_t bytes, uint64_t writer)
 {
     memset(out, 0, sizeof out);
-    assert(fx_z63_orientation_copy((uintptr_t)out, (uintptr_t)own, bytes) == (uintptr_t)out);
+    assert(fx_z63_orientation_copy((uintptr_t)out, (uintptr_t)own, bytes, writer) == (uintptr_t)out);
     return !memcmp(out, own, bytes);
 }
 static int32_t part(uint32_t i) { const uint8_t *p = out + i * 4u; return (int32_t)((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]); }
@@ -71,26 +92,52 @@ static void orientation(void)
 {
     enum { S = FX_Z63_ORIENTATION };
     OrientationStatus st;
-    for (uint32_t i = 0; i < sizeof own; ++i) own[i] = (uint8_t)(i + 1u);
+    set_identity(own);
+    const uint64_t w_main = make_writer(0x50000000u, 3840u, 2160u);
+    const uint64_t w_proxy = make_writer(0x50001000u, 1920u, 1080u);
     *(uint8_t *)have(0xa02f88e70, 1u) = 1u;
-    SITE_IS(0x94123456u); posture_is(POSTURE_LEVEL);
+    ORIENT_SITES(0x14000001u, 0x94123456u, 0x94123457u);
+    posture_is(POSTURE_LEVEL);
     assert(fx_z63_module_service(S, FX_RESOURCE_ATTACH, 0, 7u, 1, 0, 0) == FX_OK);
     assert(ask(S, 7u, ORIENTATION_STATUS, 0, 0u) == FX_OK && a.bytes == sizeof st);
     memcpy(&st, a.data, sizeof st);
-    assert(st.direction == ORIENTATION_OFF && st.reason == ORIENTATION_READY && st.posture == POSTURE_LEVEL && copied_own(36u));
-    /* a b / c d of each direction, with a point turned as the names say */
-    static const int32_t want[4][4] = {{0}, {0, 0x10000, -0x10000, 0}, {0, -0x10000, 0x10000, 0}, {-0x10000, 0, 0, -0x10000}};
+    assert(st.direction == ORIENTATION_OFF && st.reason == ORIENTATION_READY && st.posture == POSTURE_LEVEL && copied_own_w(36u, w_main));
+    /* Fixed directions: rotation + (tx, ty) translation for 3840x2160. */
+    static const int32_t want[4][6] = {
+        {0},
+        {0, 0x10000, -0x10000, 0, 2160 << 16, 0},
+        {0, -0x10000, 0x10000, 0, 0, 3840 << 16},
+        {-0x10000, 0, 0, -0x10000, 3840 << 16, 2160 << 16},
+    };
     for (uint32_t d = ORIENTATION_CW90; d <= ORIENTATION_180; ++d) {
         assert(ask(S, 7u, ORIENTATION_SET, &(OrientationSet){d, 0u}, 8u) == FX_OK);
-        assert(!copied_own(36u) && part(0) == want[d][0] && part(1) == want[d][1] && part(3) == want[d][2] && part(4) == want[d][3]);
-        assert(!part(2) && !part(5) && !part(6) && !part(7) && part(8) == 0x40000000);
-        assert(copied_own(32u));                  /* anything but a matrix passes unchanged */
+        assert(!copied_own_w(36u, w_main) && part(0) == want[d][0] && part(1) == want[d][1] &&
+               part(3) == want[d][2] && part(4) == want[d][3] && part(6) == want[d][4] && part(7) == want[d][5]);
+        assert(!part(2) && !part(5) && part(8) == 0x40000000);
+        assert(copied_own_w(32u, w_main)); /* anything but a matrix passes unchanged */
     }
-    assert(ask(S, 7u, ORIENTATION_SET, &(OrientationSet){ORIENTATION_AUTO, 0u}, 8u) == FX_OK && copied_own(36u));
-    posture_is(POSTURE_NEEDS_CCW90); assert(!copied_own(36u) && part(1) == -0x10000);
-    posture_is(POSTURE_NEEDS_CW90); assert(!copied_own(36u) && part(1) == 0x10000);
-    posture_is(POSTURE_UPSIDE_DOWN); assert(!copied_own(36u) && part(0) == -0x10000);
-    posture_is(POSTURE_UNKNOWN); assert(copied_own(36u));
+    /* Fail-closed: non-identity input matrix or invalid dimensions untouched. */
+    own[24] = 1u;
+    assert(copied_own_w(36u, w_main));
+    set_identity(own);
+    const uint64_t w_bad = make_writer(0x50002000u, 0u, 2160u);
+    assert(copied_own_w(36u, w_bad));
+    /* Auto mode: recording-start lock per writer (main vs proxy independent). */
+    assert(ask(S, 7u, ORIENTATION_SET, &(OrientationSet){ORIENTATION_AUTO, 0u}, 8u) == FX_OK);
+    posture_is(POSTURE_NEEDS_CCW90);
+    fx_z63_orientation_sample(w_main);
+    posture_is(POSTURE_NEEDS_CW90);
+    fx_z63_orientation_sample(w_proxy);
+    posture_is(POSTURE_LEVEL); /* rotate level before stop: locked values win */
+    assert(!copied_own_w(36u, w_main) && part(1) == -0x10000 && part(7) == (3840 << 16));
+    assert(!copied_own_w(36u, w_proxy) && part(1) == 0x10000 && part(6) == (1080 << 16));
+    assert(fx_z63_orientation_close(w_main) == 0u && fx_z63_orientation_close(w_proxy) == 0u && orient_closes == 2u);
+    /* After close, unseen writer follows live posture. */
+    assert(copied_own_w(36u, w_main));
+    posture_is(POSTURE_NEEDS_CCW90); assert(!copied_own_w(36u, w_main) && part(1) == -0x10000);
+    posture_is(POSTURE_NEEDS_CW90); assert(!copied_own_w(36u, w_main) && part(1) == 0x10000);
+    posture_is(POSTURE_UPSIDE_DOWN); assert(!copied_own_w(36u, w_main) && part(0) == -0x10000);
+    posture_is(POSTURE_UNKNOWN); assert(copied_own_w(36u, w_main));
     assert(ask(S, 7u, ORIENTATION_SET, &(OrientationSet){5u, 0u}, 8u) == FX_ARGUMENT);
     assert(ask(S, 7u, ORIENTATION_SET, &(OrientationSet){1u, 1u}, 8u) == FX_ARGUMENT);
     assert(ask(S, 7u, ORIENTATION_SET, &(OrientationSet){1u, 0u}, 4u) == FX_ARGUMENT);
@@ -100,8 +147,8 @@ static void orientation(void)
     SITE_IS(0xd503201fu);
     assert(ask(S, 7u, ORIENTATION_STATUS, 0, 0u) == FX_OK); memcpy(&st, a.data, sizeof st); assert(st.reason == ORIENTATION_TAKEN);
     SITE_IS(0x94123456u);
-    assert(ask(S, 7u, ORIENTATION_SET, &(OrientationSet){1u, 0u}, 8u) == FX_OK && !copied_own(36u));
-    assert(fx_z63_module_service(S, FX_RESOURCE_DETACH, 0, 7u, 0, 0, 0) == FX_OK && copied_own(36u));
+    assert(ask(S, 7u, ORIENTATION_SET, &(OrientationSet){1u, 0u}, 8u) == FX_OK && !copied_own_w(36u, w_main));
+    assert(fx_z63_module_service(S, FX_RESOURCE_DETACH, 0, 7u, 0, 0, 0) == FX_OK && copied_own_w(36u, w_main));
 }
 
 static void users(void)
@@ -229,7 +276,7 @@ static void shutter_sound(void)
     WavsStatus st;
     Frame f;
     for (uint32_t i = 0; i < sizeof module; ++i) module[i] = (uint8_t)(i % 251u + 1u);
-    word(0x40e4043c, 0x14000001u); word(0x40d28024, 0x14000001u);
+    word(0x40e4043c, 0x14000001u); word(0x40d28024, 0x14000001u); word(0x40f88fb4, 0x14000001u);
     now = 1u; pool_room = 1000u;
     OPEN(S);
     assert(is_stock(piece(1u, PIECE)));
@@ -237,9 +284,18 @@ static void shutter_sound(void)
     pool_room = 400000u;
     assert(publish(96000u, 3u) == FX_ARGUMENT && publish(96004u, 0u) == FX_ARGUMENT && publish(288008u, 0u) == FX_ARGUMENT);
     assert(publish(96000u, WAVS_AFTER_GAP) == FX_OK);                 /* half a second */
+    assert(atomic_load(&fx_shutter_split_single) == 0u);
     assert(is_silent(piece(1u, PIECE)));
     f = piece(2u, PIECE); played_from = (uint8_t *)(uintptr_t)f.x[0];
     assert(f.x[1] == 96000u && f.x[2] == 1u && !memcmp(played_from, module, 96000u));
+    /* Type B-E W1 IDs: phase 1 silenced, phase 2 plays full clip in WAVS_AFTER_GAP. */
+    static const uint32_t w1_p1[4] = {11u, 15u, 19u, 23u};
+    static const uint32_t w1_p2[4] = {12u, 16u, 20u, 24u};
+    for (unsigned i = 0u; i < 4u; ++i) {
+        assert(is_silent(piece(w1_p1[i], PIECE)));
+        f = piece(w1_p2[i], PIECE);
+        assert(f.x[1] == 96000u && f.x[2] == 1u);
+    }
     f = (Frame){.x = {0x1234u, 4800u, 1u}}; fx_z63_shutter_submit(&f); assert(is_stock(f));   /* another sound of the camera */
     f = (Frame){.x = {1u, 0u, 0u, 0x1111u}, .lr = PIECE}; fx_z63_shutter_request(&f);
     f = (Frame){.x = {0x1234u, 4800u, 1u}}; fx_z63_shutter_submit(&f); assert(is_stock(f));   /* not from the shutter engine */
@@ -248,20 +304,22 @@ static void shutter_sound(void)
     now += 24000000u; f = piece(0u, PIECE); assert(stops == 1u && f.x[1] == 96000u);
     f = piece(0u, BURST); assert(f.x[1] == 96000u);
     f = piece(0u, PLAY); assert(f.x[1] == 96000u);
-    /* at once: the second piece goes on where the sound is, and is silent when it is over */
+    /* at once: split-single active, full 1.5 s clip keeps dedicated 19200 B silence tail */
     assert(publish(288000u, WAVS_AT_ONCE) == FX_OK && allocations == 1u);
+    assert(atomic_load(&fx_shutter_split_single) == 1u);
     f = piece(1u, PIECE); assert(f.x[0] == (uintptr_t)played_from && f.x[1] * f.x[2] == 288000u && f.x[2] == 2u);
     now += 24000000u / 20u; f = piece(2u, PIECE); assert(f.x[0] == (uintptr_t)played_from + 9600u && f.x[1] * f.x[2] == 278400u);
-    now += 24000000u * 2u; assert(is_stock(piece(2u, PIECE)));        /* no room for silence behind a sound of full length */
+    now += 24000000u * 2u; assert(is_silent(piece(2u, PIECE)));
     assert(publish(96000u, WAVS_AT_ONCE) == FX_OK); (void)piece(1u, PIECE); now += 24000000u; assert(is_silent(piece(2u, PIECE)));
     /* the camera's lengths */
     assert(publish(96000u, WAVS_STOCK_LENGTH) == FX_OK);
+    assert(atomic_load(&fx_shutter_split_single) == 0u);
     f = piece(1u, PIECE); assert(f.x[0] == (uintptr_t)played_from && f.x[1] == 4800u); f = piece(2u, PIECE); assert(f.x[0] == (uintptr_t)played_from + 4800u);
     assert(ask(S, 7u, FX_Z63_WAV_OP_QUERY, 0, 0u) == FX_OK && a.bytes == sizeof st); memcpy(&st, a.data, sizeof st);
-    assert(st.v1.configured && st.v1.active && st.play == WAVS_STOCK_LENGTH && !st.reason && st.left == 1u && st.replaced && st.requests);
+    assert(st.v1.configured && st.v1.active && st.play == WAVS_STOCK_LENGTH && !st.reason && st.left == 0u && st.replaced && st.requests);
     assert(ask(S, 7u, FX_Z63_WAV_OP_CLEAR, 0, 0u) == FX_OK && is_stock(piece(1u, PIECE)));
     assert(publish(96000u, WAVS_AFTER_GAP) == FX_OK);
-    CLOSE(S); assert(is_stock(piece(1u, PIECE)));
+    CLOSE(S); assert(is_stock(piece(1u, PIECE)) && atomic_load(&fx_shutter_split_single) == 0u);
     word(0x40d28024, 0xd10243ffu); OPEN(S); assert(publish(96000u, WAVS_AFTER_GAP) == FX_STATE); CLOSE(S);
 }
 

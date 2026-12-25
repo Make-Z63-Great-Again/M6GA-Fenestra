@@ -4,7 +4,9 @@
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
-enum { CAP = FX_SHUTTER_BYTES, RATE = 192000u, FIRST = FX_SHUTTER_FIRST, SECOND = FX_SHUTTER_SECOND, WHOLE = FX_SHUTTER_WHOLE };   /* RATE: bytes a second */
+enum { MAX_CLIP = FX_SHUTTER_BYTES, CAP = FX_SHUTTER_CAP, RATE = 192000u, FIRST = FX_SHUTTER_FIRST, SECOND = FX_SHUTTER_SECOND, WHOLE = FX_SHUTTER_WHOLE };   /* RATE: bytes a second */
+
+_Atomic uint32_t fx_shutter_split_single;
 
 static struct {
     _Atomic uint32_t on;                       /* play mode + 1; 0: the camera's own sound */
@@ -68,9 +70,10 @@ static FxResult publish(FxPlatformOwner *owner, const FxServiceRequest *q)
     if (q->bytes != sizeof(p)) return FX_ARGUMENT;
     memcpy(&p, q->data, sizeof(p));
     if (p.preset != 1u || p.sample_rate_hz != 48000u || p.channels != 2u || p.bytes_per_frame != 4u || !p.frame_count ||
-        p.pcm_bytes > CAP || (p.pcm_bytes & 7u) || (uint64_t)p.frame_count * 4u != p.pcm_bytes || p.reserved > WAVS_STOCK_LENGTH) return FX_ARGUMENT;
+        p.pcm_bytes > MAX_CLIP || (p.pcm_bytes & 7u) || (uint64_t)p.frame_count * 4u != p.pcm_bytes || p.reserved > WAVS_STOCK_LENGTH) return FX_ARGUMENT;
     if (fx_shutter_sound_place()) return FX_STATE;
     if (!s.pcm && !(s.pcm = fx_shutter_sound_memory(CAP))) return FX_BUDGET;
+    atomic_store_explicit(&fx_shutter_split_single, 0u, memory_order_release);
     atomic_store_explicit(&s.on, 0u, memory_order_seq_cst);
     const FxResult e = fx_platform_module_transfer(owner, p.module_address, s.pcm, p.pcm_bytes, 0u);
     if (e != FX_OK) return e;
@@ -78,6 +81,7 @@ static FxResult publish(FxPlatformOwner *owner, const FxServiceRequest *q)
     fx_shutter_sound_sync(s.pcm, CAP);
     s.bytes = p.pcm_bytes; s.started = 0u; s.armed = 0u;
     atomic_store_explicit(&s.on, p.reserved + 1u, memory_order_release);
+    atomic_store_explicit(&fx_shutter_split_single, p.reserved == WAVS_AT_ONCE ? 1u : 0u, memory_order_release);
     return FX_OK;
 }
 
@@ -94,4 +98,8 @@ FxResult fx_shutter_sound_call(FxPlatformOwner *owner, uint32_t op, const FxServ
     a->bytes = (uint32_t)sizeof(reply);
     return FX_OK;
 }
-void fx_shutter_sound_stop(void) { atomic_store_explicit(&s.on, 0u, memory_order_release); }
+void fx_shutter_sound_stop(void)
+{
+    atomic_store_explicit(&fx_shutter_split_single, 0u, memory_order_release);
+    atomic_store_explicit(&s.on, 0u, memory_order_release);
+}
