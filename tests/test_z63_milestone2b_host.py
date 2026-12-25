@@ -86,9 +86,23 @@ int main(void) {
     assert(fx_lang_unlock_active == 1u);
     assert(fx_z63_module_service_resource(0, FX_RESOURCE_DETACH, &b_lang, &own, 1u, &cookie, 0, 0) == FX_OK);
     assert(fx_lang_unlock_active == 0u);
-    /* Second user can attach cleanly after detach */
+    /* Second user can attach cleanly after detach; verify LANG_SET_CUSTOM validation & rollback */
     assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &b_lang, &own, 2u, &cookie2, 0, 0) == FX_OK);
+    uint32_t orig_prop = g_lang_prop, orig_loc = g_lang_locale;
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    LanguageCustom bad_c = {0x40u, 0u};
+    q.arg[2] = LANG_SET_CUSTOM; q.bytes = sizeof(bad_c); memcpy(q.data, &bad_c, sizeof(bad_c));
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &b_lang, &own, 2u, &cookie2, &q, &a) == FX_ARGUMENT);
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    LanguageCustom good_c = {0x08u, 3u};
+    q.arg[2] = LANG_SET_CUSTOM; q.bytes = sizeof(good_c); memcpy(q.data, &good_c, sizeof(good_c));
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &b_lang, &own, 2u, &cookie2, &q, &a) == FX_OK);
+    LanguageStatus st;
+    assert(a.bytes == sizeof(st));
+    memcpy(&st, a.data, sizeof(st));
+    assert(st.preset == LANG_PRESET_CUSTOM && st.unlocked == 1u && st.prop == 0x08u && st.locale == 3u);
     assert(fx_z63_module_service_resource(0, FX_RESOURCE_PANIC, &b_lang, &own, 2u, &cookie2, 0, 0) == FX_OK);
+    assert(fx_lang_unlock_active == 0u && g_lang_prop == orig_prop && g_lang_locale == orig_loc);
 
     /* 3. Grid override + stop rollback */
     FxNamedBinding b_grid = make_b(FX_Z63_MS_GRID);

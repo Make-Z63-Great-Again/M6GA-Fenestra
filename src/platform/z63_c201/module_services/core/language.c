@@ -38,6 +38,22 @@ static FxResult restore_locale(void)
     return FX_OK;
 }
 
+static FxResult apply_pair(uint32_t prop, uint32_t locale, uint32_t preset)
+{
+    uint32_t cur_prop = 0u, cur_loc = 0u;
+    if (!fx_language_read_ram(&cur_prop, &cur_loc)) return FX_INTEGRITY;
+    if (!s.saved) {
+        s.orig_prop = cur_prop;
+        s.orig_locale = cur_loc;
+        s.saved = 1;
+    }
+    if (!fx_language_write_ram(prop, locale)) return FX_INTEGRITY;
+    atomic_store_explicit(&fx_lang_unlock_active, 1u, memory_order_release);
+    s.preset = preset;
+    fx_language_refresh();
+    return FX_OK;
+}
+
 FxResult fx_language_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
 {
     (void)owner;
@@ -68,18 +84,17 @@ FxResult fx_language_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRe
             s.preset = LANG_PRESET_UNLOCK_ONLY;
             fx_language_refresh();
         } else {
-            uint32_t cur_prop = 0u, cur_loc = 0u;
-            if (!fx_language_read_ram(&cur_prop, &cur_loc)) return FX_INTEGRITY;
-            if (!s.saved) {
-                s.orig_prop = cur_prop;
-                s.orig_locale = cur_loc;
-                s.saved = 1;
-            }
-            if (!fx_language_write_ram(pairs[set.preset][0], pairs[set.preset][1])) return FX_INTEGRITY;
-            atomic_store_explicit(&fx_lang_unlock_active, 1u, memory_order_release);
-            s.preset = set.preset;
-            fx_language_refresh();
+            const FxResult r = apply_pair(pairs[set.preset][0], pairs[set.preset][1], set.preset);
+            if (r != FX_OK) return r;
         }
+    } else if (op == LANG_SET_CUSTOM) {
+        LanguageCustom custom;
+        if (q->bytes != sizeof(custom)) return FX_ARGUMENT;
+        memcpy(&custom, q->data, sizeof(custom));
+        if (custom.prop > 0x3fu || custom.locale > 0x3fu) return FX_ARGUMENT;
+        if (reason != LANG_READY) return FX_STATE;
+        const FxResult r = apply_pair(custom.prop, custom.locale, LANG_PRESET_CUSTOM);
+        if (r != FX_OK) return r;
     } else {
         return FX_ARGUMENT;
     }
