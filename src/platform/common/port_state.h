@@ -167,6 +167,10 @@ int fx_port_text_ensure(FxPortState *s, uint32_t required);
 uint32_t fx_port_page_opened(void *context);
 void fx_port_refresh_core(FxPortState *s);
 void fx_port_try_install_menu(void);
+void fx_port_menu_record_roots(uintptr_t font_root, uintptr_t attr_root);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+void fx_port_menu_uninstall(FxPortState *s);
+#endif
 FxNativePage *fx_port_menu_page(uint32_t group, uint32_t id);
 void fx_port_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
 uint64_t fx_port_menu_navigate(uint32_t page);

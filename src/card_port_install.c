@@ -38,6 +38,28 @@ extern _Atomic uint32_t fx_card_port_phase;
 #define GATE_W(alias) ((_Atomic uint32_t *)((alias) + 4u))
 #define STATE_W(alias) ((_Atomic uintptr_t *)((alias) + 8u))
 
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+extern void fx_z63_undo_begin(uintptr_t ctrl_alias);
+extern void fx_z63_undo_arm(uintptr_t alias_base, const uintptr_t *pva, const uint16_t *rp, size_t mapped);
+extern FxResult fx_z63_claim_code_page(uintptr_t page_va, uint32_t executable);
+extern FxResult fx_z63_restore_code_pages(void);
+extern void fx_z63_attach_enter(void);
+extern void fx_z63_attach_leave(void);
+#define FX_CP_UNDO_BEGIN(c) fx_z63_undo_begin(c)
+#define FX_CP_CLAIM_PAGE(p) fx_z63_claim_code_page((p), 1u)
+#define FX_CP_UNDO_ARM(a,p,r,m) fx_z63_undo_arm((a),(p),(r),(m))
+#define FX_CP_UNDO_FAIL(r) do { if ((r) != FX_OK) (void)fx_z63_restore_code_pages(); } while (0)
+#define FX_CP_ATTACH_ENTER() fx_z63_attach_enter()
+#define FX_CP_ATTACH_LEAVE() fx_z63_attach_leave()
+#else
+#define FX_CP_UNDO_BEGIN(c) ((void)(c))
+#define FX_CP_CLAIM_PAGE(p) fx_card_boot_ensure_ddr_copy((p), FX_BOOT_PAGE, 1u)
+#define FX_CP_UNDO_ARM(a,p,r,m) ((void)(a),(void)(p),(void)(r),(void)(m))
+#define FX_CP_UNDO_FAIL(r) ((void)(r))
+#define FX_CP_ATTACH_ENTER() ((void)0)
+#define FX_CP_ATTACH_LEAVE() ((void)0)
+#endif
+
 static void gate_finish_commit(uintptr_t alias, uint32_t set_bits) {
     uint32_t g = atomic_load_explicit(GATE_R, memory_order_acquire);
     for (;;) {
@@ -56,7 +78,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     const uintptr_t ctrl_alias = (boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES && boot->alias_address)
         ? (uintptr_t)boot->alias_address : FX_ACTIVE_ALIAS();
     FxResult result = fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, ctrl_alias);
-    if (result != FX_OK) return result;
+    if (result != FX_OK) return result; else FX_CP_UNDO_BEGIN(ctrl_alias);
 
 #ifdef FX_PORT_INSTALL_TEST
     const int use_veneers = (boot && boot->copy != 0);
@@ -130,7 +152,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
      * simultaneously unmapped during early boot (C-03). */
     if (result == FX_OK && unique_pages) {
         for (size_t i = 0u; i < unique_pages && result == FX_OK; ++i)
-            result = fx_card_boot_ensure_ddr_copy(page_va[i], FX_BOOT_PAGE, 1u);
+            result = FX_CP_CLAIM_PAGE(page_va[i]);
     }
 #endif
 
@@ -274,12 +296,12 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 #endif
 
     if (result == FX_OK && committing) {
-        /* PIE Port has real writable .data: publish phase directly without alias churn. */
+        FX_CP_UNDO_ARM(route_aliases_base, page_va, route_page, mapped);
         atomic_store_explicit(&fx_card_port_phase, 1u, memory_order_release);
         fx_card_boot_sync_instructions();
         finish_bits |= FX_BOOT_GATE_COMMITTED;
-        /* Publication owns these retained routes for the rest of the boot. */
     }
+    FX_CP_UNDO_FAIL(result);
     if (committing)
         gate_finish_commit(ctrl_alias, finish_bits);
     return result;
@@ -382,15 +404,16 @@ void fx_card_port_wait_boot(void) {
 
 #if !defined(FX_PORT_INSTALL_TEST) || defined(FX_PORT_INSTALL_TEST_ATTACH)
 FxResult fx_card_port_attach(void) {
+    FX_CP_ATTACH_ENTER();
     uintptr_t alias = FX_ACTIVE_ALIAS();
     FxResult r = fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias);
-    if (r != FX_OK) return r;
+    if (r != FX_OK) { FX_CP_ATTACH_LEAVE(); return r; }
     uint32_t state = atomic_load_explicit(GATE_R, memory_order_acquire);
-    if (state & FX_BOOT_GATE_ABORT) return FX_INTERRUPTED;
-    if (state & FX_BOOT_GATE_ATTACHED) return FX_BUSY;
+    if (state & FX_BOOT_GATE_ABORT) { FX_CP_ATTACH_LEAVE(); return FX_INTERRUPTED; }
+    if (state & FX_BOOT_GATE_ATTACHED) { FX_CP_ATTACH_LEAVE(); return FX_BUSY; }
     uint32_t prev = atomic_fetch_or_explicit(GATE_W(alias), FX_BOOT_GATE_ATTACHED, memory_order_acq_rel);
-    if (prev & FX_BOOT_GATE_ABORT) return FX_INTERRUPTED;
-    if (prev & FX_BOOT_GATE_ATTACHED) return FX_BUSY;
+    if (prev & FX_BOOT_GATE_ABORT) { FX_CP_ATTACH_LEAVE(); return FX_INTERRUPTED; }
+    if (prev & FX_BOOT_GATE_ATTACHED) { FX_CP_ATTACH_LEAVE(); return FX_BUSY; }
 #ifdef FX_PORT_INSTALL_TEST_ATTACH
     extern FxResult fx_test_port_attach_hook(void);
     r = fx_test_port_attach_hook();
@@ -403,6 +426,7 @@ FxResult fx_card_port_attach(void) {
 #endif
     if (r == FX_OK)
         atomic_fetch_or_explicit(GATE_W(alias), FX_BOOT_GATE_READY, memory_order_release);
+    FX_CP_ATTACH_LEAVE();
     return r;
 }
 #endif

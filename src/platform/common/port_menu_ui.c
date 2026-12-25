@@ -354,7 +354,7 @@ void fx_port_try_install_menu(void) {
         return;
     }
     uintptr_t prev_font_root = *(volatile uintptr_t *)(uintptr_t)FX_PORT_FONT_MAP_ROOT;
-    uintptr_t prev_attr_root = *(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_ATTR_ROOT;
+    uintptr_t prev_attr_root = *(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_ATTR_ROOT; fx_port_menu_record_roots(prev_font_root, prev_attr_root);
     __asm__ volatile("dmb ish" ::: "memory");
     *(volatile uintptr_t *)(uintptr_t)FX_PORT_FONT_MAP_ROOT = (uintptr_t)bank->fonts;
     *(volatile uintptr_t *)(uintptr_t)FX_PORT_TEXT_ATTR_ROOT = (uintptr_t)bank->attributes;

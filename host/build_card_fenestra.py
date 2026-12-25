@@ -661,6 +661,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     profile, original = load(target, firmware)
     app_id = _m6ga_body_sha256(original) if m6ga_body_identity else profile['sha256']
     port_defines = ['FX_CORE_PORT_DYNAMIC_DRIVE=1']
+    if target == 'z63-c201':
+        port_defines.append('FX_Z63_SHUTDOWN_CLEANUP=1')
     if port_version:
         port_defines.append(f'FX_PORT_VERSION_STR={json.dumps(port_version)}')
     core, payload = read_core(core_dir.resolve(strict=True))
@@ -679,11 +681,14 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     source, dispatch, route_count = make_port_source(out, plan, core, original, site,
                                                      application_identity=app_id)
     desc = target_build_descriptor(target)
+    port_c_sources = (
+        source, 'src/card_boot_native.c', 'src/card_port_install.c',
+        'src/card_safe_format.c', 'src/platform/common/port_safe_format_glue.c',
+        'src/nvm_guard.c', 'src/platform/common/port_nvm_guard_glue.c',
+        *(('src/platform/z63_c201/z63_page_undo.c',) if target == 'z63-c201' else ()),
+    )
     port_c_objs = compile_pie_sources(
-        out, 'port',
-        (source, 'src/card_boot_native.c', 'src/card_port_install.c',
-         'src/card_safe_format.c', 'src/platform/common/port_safe_format_glue.c',
-         'src/nvm_guard.c', 'src/platform/common/port_nvm_guard_glue.c'),
+        out, 'port', port_c_sources,
         defines=(f'FX_CARD_PORT_ATTACH={desc["card_port_attach"]}', 'FX_CARD_PORT_INPUTS=1', *port_defines),
         timeout=timeout,
     )
