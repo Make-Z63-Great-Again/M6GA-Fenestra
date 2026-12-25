@@ -13,6 +13,7 @@
 #include "r3d_ne.h"
 #include "sdk_services/z63_callbacks.h"
 #include "sdk_services/z63_font.h"
+#include "sdk_services/z63_gate.h"
 #include "z63_fw_addrs.h"
 #include "z63_feature_catalog.h"
 #include "view_assist_runtime.h"
@@ -2684,7 +2685,7 @@ int main(void) {
     assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
 
     /* 6a. Legacy FXGT3 combinations of debug/write bits never re-open the
-     * merged Developer Mode or card write on upgrade; FXGT4 keeps both bits. */
+     * merged Developer Mode or card write on upgrade; FXGT4 strips both volatile bits on boot and persist. */
     const uint32_t debug_bit = UINT32_C(1) << 21;
     const uint32_t write_bit = UINT32_C(1) << 30;
     const uint32_t old_masks[] = {
@@ -2766,6 +2767,7 @@ int main(void) {
     memcpy(g_gate_cfg, "FXGT4\0\0", 8u);
     uint32_t r5_master = 1u;
     uint32_t r5_mask = UINT32_C(0x402EC4E0);
+    uint32_t r5_expected = r5_mask & ~(uint32_t)Z63_GATE_VOLATILE_DEV_MASK;
     uint32_t r5_high = 0u;
     memcpy(g_gate_cfg + 8u, &r5_master, sizeof(r5_master));
     memcpy(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask));
@@ -2781,11 +2783,13 @@ int main(void) {
     assert(fx_z63_fenestra_gate_boot(&r5cam) == Z63_GATE_OK);
     assert(r5cam.fenestra_master_on == 1u);
     assert(fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
+    assert(!fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_DEBUG_BRIDGE));
+    assert(!fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_CARD_WRITE));
     assert(r5cam.fenestra_adapter.font_armed == 0);
     /* DIAG can show that the card delivered bit 14 and the gate kept it. */
     assert(atomic_load(&r5cam.gate_load_rc) == 1u);
-    assert(atomic_load(&r5cam.gate_en_mask_seen) == r5_mask);
-    assert((uint32_t)r5cam.fenestra_adapter.gate.enabled_mask == r5_mask);
+    assert(atomic_load(&r5cam.gate_en_mask_seen) == r5_expected);
+    assert((uint32_t)r5cam.fenestra_adapter.gate.enabled_mask == r5_expected);
     /* The boot arm failed; its rollback reports "nothing to restore" and
      * overwrites font_last_result, so the gate error is the visible trace. */
     assert(r5cam.fenestra_adapter.last_result == Z63_GATE_ERR_ARM);
@@ -2801,7 +2805,7 @@ int main(void) {
     assert(z63_svc_gate_persist(&r5cam) == Z63_GATE_OK);
     /* The persisted record: master, mask, high, CRC. */
     assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
-    assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
+    assert(memcmp(g_gate_cfg + 12u, &r5_expected, sizeof(r5_expected)) == 0);
     assert(memcmp(g_gate_cfg + 16u, &r5_high, sizeof(r5_high)) == 0);
     uint32_t r5_stored_crc = 0u;
     memcpy(&r5_stored_crc, g_gate_cfg + 20u, sizeof(r5_stored_crc));
@@ -2813,13 +2817,13 @@ int main(void) {
     r5cam.fenestra_adapter.gate.enabled_mask &= ~(UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
     assert(z63_svc_gate_persist(&r5cam) == Z63_GATE_OK);
     assert(g_gate_cfg_len == 24u && memcmp(g_gate_cfg, "FXGT4\0\0", 8u) == 0);
-    assert(memcmp(g_gate_cfg + 12u, &r5_mask, sizeof(r5_mask)) == 0);
+    assert(memcmp(g_gate_cfg + 12u, &r5_expected, sizeof(r5_expected)) == 0);
     r5cam.fenestra_adapter.gate.enabled_mask |= (UINT64_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
 
     /* An explicit user OFF is the only thing allowed to persist bit 14 = 0. */
     assert(fx_z63_fenestra_gate_set_feature(&r5cam, Z63_FEATURE_ZH_FONT, 0) == Z63_GATE_OK);
     assert(!fx_z63_fenestra_gate_feature_enabled(&r5cam, Z63_FEATURE_ZH_FONT));
-    uint32_t r5_mask_off = r5_mask & ~(UINT32_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
+    uint32_t r5_mask_off = r5_expected & ~(UINT32_C(1) << (Z63_FEATURE_ZH_FONT - 1u));
     assert(g_gate_cfg_len == 24u);
     assert(memcmp(g_gate_cfg + 12u, &r5_mask_off, sizeof(r5_mask_off)) == 0);
     g_fixture_font_fail = 0;
@@ -2878,7 +2882,8 @@ int main(void) {
     assert(saved_master == 1u);
     uint64_t saved_mask = (uint64_t)saved_mask_lo |
                           ((uint64_t)saved_mask_hi << 32);
-    assert(saved_mask == state4.fenestra_adapter.gate.enabled_mask);
+    assert(saved_mask ==
+           (state4.fenestra_adapter.gate.enabled_mask & ~Z63_GATE_VOLATILE_DEV_MASK));
     assert(saved_crc == fixture_crc32(g_gate_cfg, 20u));
 
     fx_z63_menu_install(&state4);

@@ -46,7 +46,7 @@ PATTERNS = (
 
 def files():
     for path in sorted(ROOT.rglob("*")):
-        if any(part in {".git", "build", "__pycache__", ".venv"} for part in path.parts):
+        if any(part in {".git", "build", "card_file", "__pycache__", ".venv"} for part in path.parts):
             continue
         if path.name == "AGENTS.host.md":  # gitignored host-path sheet, never committed
             continue

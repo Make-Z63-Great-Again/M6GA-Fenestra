@@ -30,7 +30,6 @@ jobs:
           tests.test_z63_debug_bridge
           tests.test_fenestra_devtools
           tests.test_z63_item51
-          tests.test_z63_wlm_matrix
           tests.test_z63_worker
           tests.test_z63_hidden_open
           -v

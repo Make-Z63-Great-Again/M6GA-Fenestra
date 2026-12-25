@@ -117,6 +117,10 @@ static void test_gate_record_codec(void)
 {
     static const uint8_t v4[] = {
         0x46,0x58,0x47,0x54,0x34,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
+        0xf0,0xde,0x9c,0x9a,0x78,0x56,0x34,0x12,0xb5,0x55,0x79,0x4e,
+    };
+    static const uint8_t v4_with_dev_bits[] = {
+        0x46,0x58,0x47,0x54,0x34,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
         0xf0,0xde,0xbc,0xda,0x78,0x56,0x34,0x12,0xca,0x08,0x26,0x11,
     };
     static const uint8_t v3_old_bits[] = {
@@ -141,7 +145,11 @@ static void test_gate_record_codec(void)
     assert(z63_gate_record_decode(raw, sizeof(v4), &master, &mask) ==
            Z63_GATE_OK);
     assert(master == 1);
-    assert(mask == UINT64_C(0x12345678dabcdef0));
+    assert(mask == UINT64_C(0x123456789a9cdef0));
+    assert(z63_gate_record_decode(v4_with_dev_bits, sizeof(v4_with_dev_bits),
+                                  &master, &mask) == Z63_GATE_OK);
+    assert(master == 1);
+    assert(mask == UINT64_C(0x123456789a9cdef0));
 
     assert(z63_gate_record_decode(v3_old_bits, sizeof(v3_old_bits), &master, &mask) ==
            Z63_GATE_OK);
