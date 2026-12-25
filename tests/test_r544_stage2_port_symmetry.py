@@ -264,6 +264,15 @@ uint64_t {orig_prefix}_ptp_original_session(void *a, uint32_t b) {{ (void)a; (vo
 uint64_t {orig_prefix}_ptp_original_operations(void *a, uint32_t b) {{ (void)a; (void)b; return 0u; }}
 uint64_t {orig_prefix}_rtos_original_printf(const char *fmt, ...) {{ (void)fmt; return 0u; }}
 """
+        if fam == 'z63':
+            extra_decls += """
+FxResult fx_z63_module_service_resource(void *c, uint32_t op, const FxNamedBinding *b,
+    FxPlatformOwner *o, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) {
+    (void)c; (void)op; (void)b; (void)o; (void)t; (void)k; (void)q; (void)a; return FX_CAPABILITY;
+}
+void fx_z63_module_services_stop_all(void) {}
+void fx_z63_module_services_tick(void) {}
+"""
     else:
         orig_prefix = {'zr': 'fx_c110', 'z9': 'fx_z9', 'z63': 'fx_z63'}[fam]
         extra_decls = f"""
@@ -399,7 +408,7 @@ def _collect_target_sources(root: Path, target: str) -> tuple[list[Path], list[P
             if p.name not in (
                 'capture_hooks.c', 'capture_menu.c', 'capture_projection.c', 'capture_quick.c',
                 'sensor_trace.c', 'sensor_trace_native.c', 'event_trace.c', 'event_trace_native.c',
-                'frame_debug.c',
+                'frame_debug.c', 'z63_page_undo.c',
             )
         )
         inc_dirs = [root / 'include', root / 'src', common_dir, port_dir]
@@ -854,8 +863,11 @@ class PortUnicornVM:
             return 0
 
         def stub_card_dir_open(u) -> int:
+            path = self._read_cstr(u.reg_read(a64.UC_ARM64_REG_X0)).upper().rstrip('\\')
             fd_out = u.reg_read(a64.UC_ARM64_REG_X1)
-            if not self.card_dir_entries:
+            if not self.card_dir_entries or (
+                path.endswith('\\PLUGINS') and not any(k.startswith(path + '\\') for k in self.card_files)
+            ):
                 self._w32(fd_out, 0xFFFFFFFF)
                 return 0x80000010  # FX_EMPTY
             dfd = self._next_fd
@@ -1063,27 +1075,43 @@ class R544Stage2PortSymmetryTests(unittest.TestCase):
             cls._tmp_ctx = None
 
     def _find_manage_modules_cb(self, vm: PortUnicornVM) -> int:
-        """Read the built Fenestra page in Unicorn and locate the manage_modules action callback."""
-        page_ptr = vm.call_fn(vm._sym('menu_page'), 2, FX_NATIVE_FENESTRA_PAGE)
-        self.assertNotEqual(page_ptr, 0, f'{vm.target}: failed to locate Fenestra root page after attach')
-        desc_ptr = vm._r64(page_ptr + PAGE_DESC_OFF)
-        self.assertNotEqual(desc_ptr, 0, f'{vm.target}: Fenestra page has NULL descriptor')
-        events_ptr = vm._r64(desc_ptr + DESC_EVENTS_OFF)
-        count = struct.unpack('<H', vm.uc.mem_read(desc_ptr + DESC_COUNT_OFF, 2))[0]
-        for r in range(count):
-            ev_arr = vm._r64(events_ptr + r * 8)
-            if not ev_arr:
+        """Read the built Fenestra page (and linked subpages) in Unicorn and locate the manage_modules action callback."""
+        queue = [FX_NATIVE_FENESTRA_PAGE]
+        visited = {FX_NATIVE_FENESTRA_PAGE}
+        root_count = 0
+        while queue:
+            page_id = queue.pop(0)
+            page_ptr = vm.call_fn(vm._sym('menu_page'), 2, page_id)
+            if page_id == FX_NATIVE_FENESTRA_PAGE:
+                self.assertNotEqual(page_ptr, 0, f'{vm.target}: failed to locate Fenestra root page after attach')
+            elif not page_ptr:
                 continue
-            for j in range(18):
-                ev_code = vm._r64(ev_arr + j * 32) & 0xFFFF
-                nxt = vm._r64(ev_arr + j * 32 + 24)
-                cb = vm._r64(ev_arr + j * 32 + 8)
-                cond = vm._r64(ev_arr + j * 32 + 16)
-                if nxt == FX_NATIVE_MANAGER_PAGE_BASE:
-                    return cond if cond else cb
-                if ev_code in (0x3CA, 0x3F2, 0x3FD, 0x3FE):
-                    break
-        self.fail(f'{vm.target}: manage_modules row not found in Fenestra menu (count={count})')
+            desc_ptr = vm._r64(page_ptr + PAGE_DESC_OFF)
+            if page_id == FX_NATIVE_FENESTRA_PAGE:
+                self.assertNotEqual(desc_ptr, 0, f'{vm.target}: Fenestra page has NULL descriptor')
+            elif not desc_ptr:
+                continue
+            events_ptr = vm._r64(desc_ptr + DESC_EVENTS_OFF)
+            count = struct.unpack('<H', vm.uc.mem_read(desc_ptr + DESC_COUNT_OFF, 2))[0]
+            if page_id == FX_NATIVE_FENESTRA_PAGE:
+                root_count = count
+            for r in range(count):
+                ev_arr = vm._r64(events_ptr + r * 8)
+                if not ev_arr:
+                    continue
+                for j in range(18):
+                    ev_code = vm._r64(ev_arr + j * 32) & 0xFFFF
+                    nxt = vm._r64(ev_arr + j * 32 + 24)
+                    cb = vm._r64(ev_arr + j * 32 + 8)
+                    cond = vm._r64(ev_arr + j * 32 + 16)
+                    if nxt == FX_NATIVE_MANAGER_PAGE_BASE:
+                        return cond if cond else cb
+                    if 0x7000 <= nxt <= 0x7FFF and nxt not in visited:
+                        visited.add(nxt)
+                        queue.append(nxt)
+                    if ev_code in (0x3CA, 0x3F2, 0x3FD, 0x3FE):
+                        break
+        self.fail(f'{vm.target}: manage_modules row not found in Fenestra menu (count={root_count})')
         return 0
 
     def _locate_manager_ptr(self, vm: PortUnicornVM) -> int:

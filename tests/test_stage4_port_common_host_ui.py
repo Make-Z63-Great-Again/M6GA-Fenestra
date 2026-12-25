@@ -659,6 +659,7 @@ const uintptr_t *fx_native_ui_options_table(void) { static const uintptr_t t[FX_
 FxResult fx_ui_dispatch_register(FxNativeUiDispatch *d, FxPlatformOwner *o) { (void)d;(void)o; return FX_OK; }
 FxResult fx_ui_dispatch_bind_page(FxNativeUiDispatch *d, FxNativeUi *u) { (void)d;(void)u; return FX_OK; }
 const FxPlatform *fx_platform_target(void) { static FxPlatform p = {0}; return &p; }
+const FxPlatform *fx_port_platform(void) { return fx_platform_target(); }
 FxResult fx_native_modules_init(FxNativeModules *m, const FxPlatform *p, const FxNativeMenuProfile *pr,
                                 void *(*a)(uint32_t), uint32_t tb, uint32_t rb, const uintptr_t cb[5], int act) {
     (void)m;(void)p;(void)pr;(void)a;(void)tb;(void)rb;(void)cb;(void)act; return FX_OK;

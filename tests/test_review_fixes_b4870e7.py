@@ -393,6 +393,7 @@ static FxResult g_stop_rc = FX_OK;
 static uint32_t g_last_panic = 99u;
 static int g_stop_calls = 0;
 const FxPlatform *fx_platform_target(void) { return NULL; }
+const FxPlatform *fx_port_platform(void) { return NULL; }
 FxResult fx_platform_init(FxPlatformOwner *p, const FxPlatform *t, uint32_t o, uint32_t g, uint32_t c) {
     (void)p; (void)t; (void)o; (void)g; (void)c; return FX_OK;
 }

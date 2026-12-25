@@ -593,6 +593,7 @@ static const FxPlatform k_plat = {
 };
 
 const FxPlatform *fx_platform_target(void) { return &k_plat; }
+const FxPlatform *fx_port_platform(void) { return &k_plat; }
 void fx_native_ui_refresh_owner(FxPlatformOwner *owner) {
     ++g_refresh_calls;
     g_refreshed_owner = owner;
@@ -688,6 +689,7 @@ static const FxPlatform k_plat = {
 };
 
 const FxPlatform *fx_platform_target(void) { return &k_plat; }
+const FxPlatform *fx_port_platform(void) { return &k_plat; }
 void fx_native_ui_refresh_owner(FxPlatformOwner *owner) {
     (void)owner;
     atomic_fetch_add_explicit(&g_refresh_calls, 1u, memory_order_relaxed);

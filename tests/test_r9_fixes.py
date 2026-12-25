@@ -390,6 +390,7 @@ static void fx_test_attach_barrier(void) {{
     }}
 }}
 static int32_t delay_tick(void) {{ struct timespec ts={{0,100000L}}; nanosleep(&ts,NULL); return 0; }}
+static void fx_port_menu_record_roots(uintptr_t a, uintptr_t b) {{ (void)a; (void)b; }}
 static void *map_allocate(void *c, uint32_t n) {{ (void)c; return calloc(1u, n ? n : 1u); }}
 static void map_release(void *c, void *p) {{ (void)c; free(p); }}
 FxResult fx_native_text_bank_create(FxIndexMemory m, const uint8_t *f, const uintptr_t *a,
