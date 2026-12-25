@@ -5,6 +5,7 @@
 #include "boot_timing.h"
 #include "fenestra_debug_control.h"
 #include "port.h"
+#include "port_version.h"
 #include "ptp.h"
 #include "module_worker.h"
 #include "storage_paths.h"
@@ -722,7 +723,15 @@ static uint32_t diag_build(const FxZ63PortState *state, char *buf, uint32_t cap)
         lut_kind = ((plugin_view.lut_kind_mask >> (log_type & 3u)) & 1u) ?
             FX_Z63_LUT3D_KIND_PASSTHROUGH : FX_Z63_LUT3D_KIND_CREATIVE;
     }
-    pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\ndiag_step=");
+    pos = diag_append_str(buf, cap, pos, "FENESTRA_DIAG v1\nport=");
+    pos = diag_append_str(buf, cap, pos, FX_Z63_PORT_VERSION);
+    {
+        char lver[32];
+        (void)fx_z63_current_loader_version_str(lver, (uint32_t)sizeof(lver), 0);
+        pos = diag_append_str(buf, cap, pos, " loader=");
+        pos = diag_append_str(buf, cap, pos, lver);
+    }
+    pos = diag_append_str(buf, cap, pos, " diag_step=");
     pos = diag_append_u32(buf, cap, pos, debug_diag_step);
     pos = diag_append_str(buf, cap, pos, " master=");
     pos = diag_append_u32(buf, cap, pos,

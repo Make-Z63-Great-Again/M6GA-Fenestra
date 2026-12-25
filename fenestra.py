@@ -99,6 +99,8 @@ def main():
     port.add_argument('--event-trace', action='store_true', help='ZR only: include passive event trace hooks')
     port.add_argument('--dev-diag', action='store_true',
                       help='Z63 C2.01 only: include developer diagnostics and boot/timing card logs')
+    port.add_argument('--port-version', default=None,
+                      help='Port version string embedded into the built binary')
 
     args = p.parse_args()
     if getattr(args, 'timeout', 1) < 1:
@@ -239,6 +241,7 @@ def main():
             print(json.dumps(build_z63_card_port(
                 args.firmware, args.core, args.output,
                 dev_diag=args.dev_diag or None,
+                port_version=args.port_version,
                 overwrite=args.overwrite, timeout=args.timeout), indent=2))
             return
         report = (build_core(args.output, overwrite=args.overwrite, timeout=args.timeout) if args.command == 'card-core'

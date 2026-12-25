@@ -46,6 +46,7 @@ static FX_HOT_KEEP struct {
     FxHotInfo info;
     uint32_t captured, generation, card_stayed;
     _Atomic uint32_t undo, busy;
+    uint32_t loader_abi, loader_version;
     char boot_drive;
 } keep;
 
@@ -135,6 +136,11 @@ static void heap_retire(void) {
 void fx_hot_resume_capture(const FxCardPayloadBoot *boot) {
     const uint32_t bytes = (uint32_t)(DATA_END - DATA_BEGIN);
     /* Needed even when the image is not kept: every FENESTRA path uses it. */
+    if (!keep.captured && boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES) {
+        keep.loader_abi = boot->loader_abi;
+        keep.loader_version = (boot->loader_flags & FX_CARD_BOOT_FLAG_LOADER_VERSION)
+            ? boot->reserved : 0u;
+    }
     if (!keep.captured && boot && boot->bytes >= FX_CARD_BOOT_V3_MIN_BYTES)
         keep.boot_drive = (char)boot->boot_drive;
     if (keep.captured || !boot || !boot->copy || bytes > DATA_LIMIT ||
@@ -154,6 +160,14 @@ void fx_hot_resume_capture(const FxCardPayloadBoot *boot) {
 /* Older Loaders leave the field 0 and only ever start from A. */
 char fx_z63_boot_drive(void) {
     return keep.boot_drive == 'B' ? 'B' : 'A';
+}
+
+uint32_t fx_z63_loader_abi(void) {
+    return keep.loader_abi;
+}
+
+uint32_t fx_z63_loader_version(void) {
+    return keep.loader_version;
 }
 
 __attribute__((noinline)) static void reset_image(void) {

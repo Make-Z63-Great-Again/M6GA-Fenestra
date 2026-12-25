@@ -1,6 +1,7 @@
 #include "storage_paths.h"
 #include "fenestra_weak.h"
 #include "port.h"
+#include "port_version.h"
 #include "task.h"
 #include "../../card_boot_native.h"
 #include "card_boot_profile.h"
@@ -693,8 +694,17 @@ static uint32_t bootrec_str(char *out, uint32_t pos, uint32_t cap, const char *t
 
 static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
 #if !FX_Z63_DEV_DIAG
-    /* Release minimal error record: previous boot stop step + failed plugins. */
+    /* Release minimal error record: versions + previous boot stop step + failed plugins. */
     uint32_t pos = 0u;
+    {
+        char lver[32];
+        (void)fx_z63_current_loader_version_str(lver, (uint32_t)sizeof(lver), 0);
+        pos = bootrec_str(out, pos, cap, "port=");
+        pos = bootrec_str(out, pos, cap, FX_Z63_PORT_VERSION);
+        pos = bootrec_str(out, pos, cap, " loader=");
+        pos = bootrec_str(out, pos, cap, lver);
+        pos = bootrec_str(out, pos, cap, "\r\n");
+    }
     FX_WEAK_DECL(int, fx_card_port_pc_record_get, (FxBootPcRecord *));
     if (FX_WEAK_HOOK_PRESENT(fx_card_port_pc_record_get)) {
         FxBootPcRecord rec;
@@ -759,6 +769,15 @@ static uint32_t bootrec_build(FxZ63PortState *state, char *out, uint32_t cap) {
     return pos < cap ? pos : cap;
 #else
     uint32_t pos = bootrec_str(out, 0u, cap, "FENESTRA boot record\r\n");
+    {
+        char lver[32];
+        (void)fx_z63_current_loader_version_str(lver, (uint32_t)sizeof(lver), 0);
+        pos = bootrec_str(out, pos, cap, "port=");
+        pos = bootrec_str(out, pos, cap, FX_Z63_PORT_VERSION);
+        pos = bootrec_str(out, pos, cap, " loader=");
+        pos = bootrec_str(out, pos, cap, lver);
+        pos = bootrec_str(out, pos, cap, "\r\n");
+    }
     pos = bootrec_str(out, pos, cap, "unclean=");
     pos = bootrec_u32(out, pos, cap, fx_z63_startup_unclean() ? 1u : 0u);
     pos = bootrec_str(out, pos, cap, " journal=");

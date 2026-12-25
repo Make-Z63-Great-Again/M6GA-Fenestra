@@ -4,6 +4,7 @@
 #include "fenestra_native_menu.h"
 #include "../fenestra_gate.h"
 #include "../port.h"
+#include "../port_version.h"
 #include "../log_interlock.h"
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
@@ -16,6 +17,13 @@ extern uint32_t fx_z63_video_native_get(uint32_t, uint32_t *);
 static uint32_t append_u16(uint16_t *dst, uint32_t cap, uint32_t pos, const uint16_t *src) {
     while (src && *src && pos + 1u < cap)
         dst[pos++] = *src++;
+    dst[pos] = 0u;
+    return pos;
+}
+
+static uint32_t append_ascii_u16(uint16_t *dst, uint32_t cap, uint32_t pos, const char *src) {
+    while (src && *src && pos + 1u < cap)
+        dst[pos++] = (uint16_t)(uint8_t)*src++;
     dst[pos] = 0u;
     return pos;
 }
@@ -119,14 +127,31 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
              * row repeats the Required Notice of the upstream project. One text
              * serves both Chinese settings because the menu font lacks most
              * of the traditional glyphs. */
+            static uint16_t about_port_row[64];
+            static uint16_t about_loader_row[64];
             static const uint16_t *const about[2u + ABOUT_ROWS * 2u] = {
                 u"关于 Fenestra", u"查看版本、许可证和版权说明",
-                u"版本: Fenestra " FX_ABOUT_VERSION_U16, u"相机扩展平台，不是原厂功能",
+                about_port_row, u"当前 Z6III C2.01 Port 版本",
+                u"Boot版本号: Fenestra " FX_ABOUT_VERSION_U16, u"相机扩展平台，不是原厂功能",
+                about_loader_row, u"NOR 启动引导器版本",
                 u"机型: Z6III C2.01", u"只适用于这个机型和固件版本",
                 u"许可证: " FX_Z63_ABOUT_LICENSE, u"全文在项目的 LICENSE 文件",
                 u"版权: Fenestra contributors", u"与 Nikon、RED 无关，未获其认可",
             };
-            *text = about[(uint32_t)id - ABOUT_TEXT];
+            uint32_t about_idx = (uint32_t)id - ABOUT_TEXT;
+            if (about_idx == 2u) {
+                uint32_t pos = append_u16(about_port_row, 64u, 0u, u"Port版本号: ");
+                (void)append_ascii_u16(about_port_row, 64u, pos, FX_Z63_PORT_VERSION);
+            } else if (about_idx == 6u) {
+                char lver[32];
+                uint32_t llen = fx_z63_current_loader_version_str(lver, (uint32_t)sizeof(lver), 1);
+                uint32_t pos = append_u16(about_loader_row, 64u, 0u, u"Loader版本号: ");
+                if (llen)
+                    (void)append_ascii_u16(about_loader_row, 64u, pos, lver);
+                else
+                    (void)append_u16(about_loader_row, 64u, pos, u"未知");
+            }
+            *text = about[about_idx];
         } else if (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END) {
             static const uint16_t main_help[10u][2u][20u] = {
                 {u"关闭会隐藏扩展并恢复默认行为", u"關閉即停用擴展，回到預設"},

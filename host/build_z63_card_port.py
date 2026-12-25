@@ -905,10 +905,14 @@ def routeb_routes(original):
     return routes
 
 
-def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, timeout=180):
+def build(firmware, core_dir, destination, *, dev_diag=None, port_version=None, overwrite=False, timeout=180):
     if dev_diag is None:
         dev_diag = os.environ.get('FENESTRA_Z63_DEV_DIAG') == '1'
     dev_diag = bool(dev_diag)
+    port_version = (port_version or os.environ.get('FENESTRA_Z63_PORT_VERSION') or 'v0.3.0-alpha.2').strip()
+    if (not 1 <= len(port_version) <= 31 or
+            any(ord(c) < 0x20 or ord(c) > 0x7e or c in ('"', '\\') for c in port_version)):
+        raise ValueError(f'invalid port_version: {port_version!r}')
     firmware = Path(firmware).resolve(strict=True)
     core_dir = Path(core_dir).resolve(strict=True)
     profile, original = load(firmware)
@@ -1212,6 +1216,7 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
         defines=('FX_CARD_PORT_INPUTS=1', 'FX_CARD_PORT_ATTACH=fx_z63_card_port_attach',
                  'FX_Z63_EMBEDDED=1', 'FX_PORT_HAS_PREIMAGE_CHECK=1', *no_alias,
                  'FX_BOOT_ROUTE_DRIVE=1', 'FX_HOT_RESUME=1', 'FX_Z63_PORT_SLIM_DEBUG=1',
+                 'FX_Z63_PORT_VERSION="' + port_version + '"',
                  'FX_Z63_DEV_DIAG=1' if dev_diag else 'FX_Z63_DEV_DIAG=0',
                  *(('FX_Z63_RESUME_TRIGGER=' + str(int(os.environ['FENESTRA_Z63_RESUME_TRIGGER'])),)
                    if os.environ.get('FENESTRA_Z63_RESUME_TRIGGER') else ()),
@@ -1298,7 +1303,7 @@ def build(firmware, core_dir, destination, *, dev_diag=None, overwrite=False, ti
                   ptp_preimages=ptp_report,
                   safe_format_protection=True, nvm_persistence_guard=True,
                   nvm_virtual_persistence=False, module_activation=False, runtime_verified=False,
-                  dev_diag=dev_diag)
+                  dev_diag=dev_diag, port_version=port_version)
     result["debug_preimages"] = debug_report
     (out/'build.json').write_text(json.dumps(result, indent=2)+'\n', encoding='ascii')
     return result

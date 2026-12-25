@@ -156,7 +156,7 @@ def create_release_zip(card_dir: Path, zip_path: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--version", default="v0.3.0-alpha.1", help="Release/build label for logs")
+    ap.add_argument("--version", default="v0.3.0-alpha.2", help="Release/build label and embedded Port version")
     ap.add_argument("--target", default="z63-c201")
     ap.add_argument("--firmware", default="", help="Stock EG/MAIN image (or set Z63_STOCK_EG_201)")
     ap.add_argument("--build-dir", type=Path, default=ROOT / "build")
@@ -216,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             "--target", args.target,
             "--firmware", str(firmware),
             "--core", str(core_dir),
+            "--port-version", args.version,
             "--output", str(port_dir),
             "--overwrite",
         ],

@@ -123,7 +123,7 @@ _Static_assert(LUT_NEXT_TEXT + 1u <= TEXT_BANK_END,
 
 /* About page: entry label, entry help, then one (label, help) pair per row. */
 enum {
-    ABOUT_ROWS = 4u,
+    ABOUT_ROWS = 6u,
     ABOUT_TEXT = 3640u,
     ABOUT_HELP_TEXT,
     ABOUT_ROW_TEXT,
