@@ -22,11 +22,12 @@ SEARCH_DIRS = (
     Path("/usr/local/bin"),
 )
 DEFAULT_TESTS = (
-    "tests.test_z63_boot",
+    "tests.test_architecture_boundaries",
+    "tests.test_z63_port",
+    "tests.test_zplugin",
     "tests.test_locate_profile",
-    "tests.test_z63_safe_format",
-    "tests.test_z63_hook_manifest",
-    "tests.test_z63_module_services.ModuleServicesTests.test_common_part_knows_no_camera",
+    "tests.test_wave1_soft_limits.Wave1SoftLimitsTests.test_sl04_pie_ddr_veneer_and_iat_unicorn_execution",
+    "tests.test_wave1_soft_limits.Wave1SoftLimitsTests.test_sl33_core_port_semantic_abi_decoupling",
 )
 
 
@@ -156,7 +157,7 @@ def create_release_zip(card_dir: Path, zip_path: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--version", default="v0.3.0-alpha.2", help="Release/build label and embedded Port version")
+    ap.add_argument("--version", default="v0.4.0-dev.1", help="Release/build label and embedded Port version")
     ap.add_argument("--target", default="z63-c201")
     ap.add_argument("--firmware", default="", help="Stock EG/MAIN image (or set Z63_STOCK_EG_201)")
     ap.add_argument("--build-dir", type=Path, default=ROOT / "build")
@@ -169,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--font", type=Path, default=None, help="Optional local HIF font file to copy as ZH_CN.HIF")
     ap.add_argument("--hook-manifests", default=None, help="Optional FENESTRA_Z63_HOOK_MANIFESTS override")
     ap.add_argument("--no-bootpkg", action="store_true", help="Skip generating FENESTRA/BOOTPKG.BIN")
+    ap.add_argument("--skip-plugins", action="store_true", help="Ignore plugins-dir for thin smoke packages")
     ap.add_argument("--zip", type=Path, default=None, help="Optional output zip path")
     ap.add_argument("--run-tests", action="store_true", help="Run default unittest suite with resolved LLVM env")
     args = ap.parse_args(argv)
@@ -210,19 +212,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     port_dir = build_dir / "port"
-    run(
-        [
-            sys.executable, "-B", str(ROOT / "fenestra.py"), "card-port",
-            "--target", args.target,
-            "--firmware", str(firmware),
-            "--core", str(core_dir),
-            "--port-version", args.version,
-            "--output", str(port_dir),
-            "--overwrite",
-        ],
-        cwd=ROOT,
-        env=env,
-    )
+    port_cmd = [
+        sys.executable, "-B", str(ROOT / "fenestra.py"), "card-port",
+        "--target", args.target,
+        "--firmware", str(firmware),
+        "--core", str(core_dir),
+        "--port-version", args.version,
+        "--output", str(port_dir),
+        "--overwrite",
+    ]
+    if args.target == "z63-c201":
+        port_cmd.append("--m6ga-body-identity")
+    run(port_cmd, cwd=ROOT, env=env)
     port_meta = json.loads((port_dir / "build.json").read_text(encoding="utf-8"))
     if port_meta.get("core_sha256") != core_meta.get("core_sha256"):
         raise RuntimeError("Port core_sha256 does not match Core core_sha256")

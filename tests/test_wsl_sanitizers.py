@@ -223,7 +223,7 @@ int main(void) {
 
 H09_HARNESS = r"""
 #define _POSIX_C_SOURCE 200809L
-#include "fenestra_nor_redirect.h"
+#include "fenestra_nor_redirect_port.h"
 #include "fenestra_nor_file.h"
 #include "fenestra_capacity.h"
 #include "fenestra_sha256.h"
@@ -484,15 +484,15 @@ int main(void) {
 H05_HARNESS = r"""
 #define _POSIX_C_SOURCE 200809L
 #include "fenestra_native_display.h"
-#include "fenestra_hooks.h"
+#include "fenestra_native_scene.h"
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
-static FxHookRegistry g_hooks;
-FxHookRegistry *fx_native_hooks(void) { return &g_hooks; }
+static FxSceneLayerRegistry g_scene_layers;
+FxSceneLayerRegistry *fx_core_scene_layers(void) { return &g_scene_layers; }
 uint32_t fx_native_vg_create_path(uintptr_t a) { (void)a; return 0u; }
 FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t a, void *d, uint32_t n, uint32_t w) {
     (void)o; (void)a; (void)d; (void)n; (void)w; return FX_OK;
@@ -594,7 +594,7 @@ static void *detach_worker(void *arg) {
         pthread_mutex_lock(&g_gui_mu);
         if (g_obj_count == 0u) { g_obj_list[g_obj_count++] = g_layers[0]->object; }
         g_layers[0]->attached = 1u;
-        g_hooks.scene_layers.global_attach_count = 2u;
+        g_scene_layers.global_attach_count = 2u;
         pthread_mutex_unlock(&g_gui_mu);
         fx_native_display_detach(g_layers[0]);
     }
@@ -610,8 +610,8 @@ int main(void) {
     memcpy(g_surf + 0x108u, d1.target, sizeof(d1.target));
     g_layers[0] = &d1; g_layers[1] = &d2;
     g_obj_list[0] = d1.object; g_obj_list[1] = d2.object; g_obj_count = 2u;
-    g_hooks.scene_layers.global_attach_count = 2u;
-    g_hooks.scene_layers.global_surface = g_surf;
+    g_scene_layers.global_attach_count = 2u;
+    g_scene_layers.global_surface = g_surf;
 
     /* 1. Concurrent sync_global_order() vs detach() mutating non-atomic g_obj_list! */
     pthread_t th1, th2, th3;
@@ -627,42 +627,42 @@ int main(void) {
      *    and restores visibility / calls draw_body STRICTLY AFTER remove! */
     g_ev_seq = g_bind_seq = g_remove_seq = g_clear_seq = g_vis_seq = g_draw_seq = 0u;
     d1.attached = 1u; d2.attached = 0u; d1.gate = &g_gate;
-    g_hooks.scene_layers.global_attach_count = 1u;
-    g_hooks.scene_layers.global_surface = g_surf;
+    g_scene_layers.global_attach_count = 1u;
+    g_scene_layers.global_surface = g_surf;
     atomic_store(&g_fake_cur_dev, 1u);
     atomic_store(&g_remove_stuck, 1u);
     fx_native_display_detach(&d1);
     /* Failed removal must keep d1.attached==1 AND global_surface intact (no state tear!). */
-    assert(d1.attached == 1u && g_hooks.scene_layers.global_surface == g_surf);
+    assert(d1.attached == 1u && g_scene_layers.global_surface == g_surf);
     assert(g_vis_seq == 0u && g_draw_seq == 0u);
     atomic_store(&g_remove_stuck, 0u);
     g_ev_seq = g_bind_seq = g_remove_seq = g_clear_seq = g_vis_seq = g_draw_seq = 0u;
     fx_native_display_detach(&d1);
     assert(g_bind_seq > 0u && g_clear_seq > g_bind_seq && g_remove_seq > g_clear_seq &&
            g_vis_seq > g_remove_seq && g_draw_seq > g_vis_seq);
-    assert(d1.attached == 0u && g_hooks.scene_layers.global_surface == NULL);
+    assert(d1.attached == 0u && g_scene_layers.global_surface == NULL);
 
     /* 3. HIGH-5: !owns_target detach still skips target clear cleanly and clears global_surface. */
     g_clear_seq = 0u; g_bind_seq = 0u;
     d1.attached = 1u;
-    g_hooks.scene_layers.global_attach_count = 1u;
-    g_hooks.scene_layers.global_surface = g_surf;
+    g_scene_layers.global_attach_count = 1u;
+    g_scene_layers.global_surface = g_surf;
     atomic_store(&g_fake_cur_dev, 99u);
     fx_native_display_detach(&d1);
     assert(g_bind_seq == 0u && g_clear_seq == 0u);
-    assert(g_hooks.scene_layers.global_surface == NULL);
+    assert(g_scene_layers.global_surface == NULL);
 
     /* 4. Last-layer insert failure tears down shared target AND calls restore_visible. */
     atomic_store(&g_fake_cur_dev, 1u);
     d1.attached = 1u; d2.attached = 1u;
-    g_hooks.scene_layers.global_attach_count = 2u;
-    g_hooks.scene_layers.global_surface = g_surf;
+    g_scene_layers.global_attach_count = 2u;
+    g_scene_layers.global_surface = g_surf;
     atomic_store(&g_vis_calls, 0u);
     atomic_store(&g_insert_fail, 1u);
     assert(fx_native_display_sync_global_order(collect_fn, NULL, NULL) == FX_IO);
     assert(d1.attached == 0u && d2.attached == 0u);
-    assert(g_hooks.scene_layers.global_attach_count == 0u);
-    assert(g_hooks.scene_layers.global_surface == NULL);
+    assert(g_scene_layers.global_attach_count == 0u);
+    assert(g_scene_layers.global_surface == NULL);
     assert(atomic_load(&g_vis_calls) == 1u);
     printf("H05_OK\n");
     return 0;
@@ -887,9 +887,7 @@ int main(void) {
 def _extract_real_port_latches(fail_open_zr: bool = False) -> tuple[str, str]:
     import re
     ports = (
-        ('zr_c110', ROOT / 'src/platform/zr_c110/menu.c'),
-        ('z9_c532', ROOT / 'src/platform/z9_c532/menu.c'),
-        ('z63_c201', ROOT / 'src/platform/z63_c201/menu.c'),
+        ('common', ROOT / 'src/platform/common/port_state.c'),
     )
     defs, calls = [], []
     for label, path in ports:
@@ -898,14 +896,16 @@ def _extract_real_port_latches(fail_open_zr: bool = False) -> tuple[str, str]:
         assert m is not None, f'missing fx_port_nvm_guard_latch in {label}'
         body = m.group(0)
         body = body.replace('fx_port_nvm_guard_latch', f'latch_{label}', 1)
+        body = body.replace('FxPortState', 'State')
         body = body.replace('FX_CARD_PORT_INPUTS', 'FX_TEST_CARD_INPUTS')
         body = body.replace('fx_card_port_nvm_on_latch()', 'g_on_latch()')
+        body = body.replace('fx_port_state()', '(&g_state)')
         body = body.replace('state()', '(&g_state)')
-        body = body.replace('__asm__ volatile("dmb ish":::"memory");', 'atomic_thread_fence(memory_order_release);')
-        body = body.replace('FN(FX_PORT_TASK_DELAY,int32_t (*)(uint32_t))(1u)', '0')
-        if fail_open_zr and label == 'zr_c110':
-            fail_closed = ('if(rc!=FX_OK) {\n'
-                           '                atomic_store_explicit(&s->nvm_guard_latched,0u,memory_order_release);\n'
+        body = re.sub(r'__asm__ volatile\("dmb ish"\s*:::\s*"memory"\);', 'atomic_thread_fence(memory_order_release);', body)
+        body = re.sub(r'(?:FX_PORT_)?FN\(FX_PORT_TASK_DELAY,\s*int32_t \(\*\)\(uint32_t\)\)\(1u\)', '0', body)
+        if fail_open_zr and label == 'common':
+            fail_closed = ('if (rc != FX_OK) {\n'
+                           '                atomic_store_explicit(&s->nvm_guard_latched, 0u, memory_order_release);\n'
                            '                return rc;\n'
                            '            }')
             assert fail_closed in body
@@ -965,24 +965,28 @@ class WslSanitizerTests(unittest.TestCase):
 
     def test_h09_tsan_asan_and_mutants(self) -> None:
         base_txt = (ROOT / 'src/nor_redirect.c').read_text(encoding='utf-8')
-        srcs = [ROOT / 'src/nor_redirect.c', ROOT / 'src/nor.c',
+        shadow_txt = (ROOT / 'src/nor_redirect_shadow.c').read_text(encoding='utf-8')
+        file_txt = (ROOT / 'src/nor_redirect_file.c').read_text(encoding='utf-8')
+        srcs = [ROOT / 'src/nor_redirect.c', ROOT / 'src/nor_redirect_spans.c',
+                ROOT / 'src/nor_redirect_dma.c', ROOT / 'src/nor_redirect_shadow.c',
+                ROOT / 'src/nor_redirect_file.c', ROOT / 'src/nor.c',
                 ROOT / 'src/overlay_ranges.c', ROOT / 'src/sha256.c', ROOT / 'src/memory.c']
         old_enter = '    if (!enter(r)) return 0;\n    int unlinked = 0;'
         self.assertIn(old_enter, base_txt)
-        inj = '    static _Atomic int fx_unlink_busy_once = 0;\n    if (sp->owner && sp->owner->module_segment_count && atomic_load(&sp->enabled) == SPAN_OFF && !atomic_exchange(&fx_unlink_busy_once, 1)) return 0;\n' + old_enter
+        inj = '    static _Atomic int fx_unlink_busy_once = 0;\n    if (sp->owner && sp->owner->module_segment_count && atomic_load(&sp->enabled) == FXI_SPAN_OFF && !atomic_exchange(&fx_unlink_busy_once, 1)) return 0;\n' + old_enter
         with tempfile.TemporaryDirectory(prefix='fenestra-t1-h09-', dir=TMP_ROOT) as tmp:
             folder = Path(tmp)
-            # 1. Run UNMODIFIED src/nor_redirect.c for concurrent reader + dual-allocator TSan/ASan!
+            # 1. Run UNMODIFIED src/nor_redirect*.c for concurrent reader + dual-allocator TSan/ASan!
             for san in ('tsan', 'asan'):
                 r = _compile_run_wsl(folder, f'h09_{san}', srcs, H09_HARNESS, san)
                 self.assertEqual(r.returncode, 0, f'H09 {san} failed:\n{r.stdout}\n{r.stderr}')
                 self.assertIn('H09_OK', r.stdout)
-            # Mutant 1 on UNMODIFIED nor_redirect.c (no FX_TEST_AUTO_RESTORE!) -> MUST trigger ThreadSanitizer!
-            mut1 = folder / 'nor_redirect_mut1.c'
+            # Mutant 1 on UNMODIFIED nor_redirect_shadow.c (no FX_TEST_AUTO_RESTORE!) -> MUST trigger ThreadSanitizer!
+            mut1 = folder / 'nor_redirect_shadow_mut1.c'
             old1 = 'if (atomic_load_explicit(&r->active_copiers, memory_order_seq_cst) != 0u) return;'
-            self.assertIn(old1, base_txt)
-            mut1.write_text(base_txt.replace(old1, '/* mutant: ignore active_copiers */', 1), encoding='utf-8', newline='\n')
-            rm1 = _compile_run_wsl(folder, 'h09_mut1', [mut1, *srcs[1:]], H09_HARNESS, 'tsan')
+            self.assertIn(old1, shadow_txt)
+            mut1.write_text(shadow_txt.replace(old1, '/* mutant: ignore active_copiers */', 1), encoding='utf-8', newline='\n')
+            rm1 = _compile_run_wsl(folder, 'h09_mut1', [srcs[0], srcs[1], srcs[2], mut1, *srcs[4:]], H09_HARNESS, 'tsan')
             self.assertNotEqual(rm1.returncode, 0, 'H09 mutant1 unexpectedly passed under TSan!')
             self.assertIn('ThreadSanitizer', rm1.stderr)
             # 2. Separate AUTO_RESTORE FX_BUSY retry check + Mutant 2 (MEDIUM-1)!
@@ -991,18 +995,17 @@ class WslSanitizerTests(unittest.TestCase):
             ra = _compile_run_wsl(folder, 'h09_auto', [nr_busy, *srcs[1:]], H09_HARNESS, 'asan', ['-DFX_TEST_AUTO_RESTORE=1'])
             self.assertEqual(ra.returncode, 0, f'H09 AUTO_RESTORE failed:\n{ra.stdout}\n{ra.stderr}')
             self.assertIn('H09_OK', ra.stdout)
-            txt = nr_busy.read_text(encoding='utf-8')
-            mut2 = folder / 'nor_redirect_mut2.c'
+            mut2 = folder / 'nor_redirect_file_mut2.c'
             old2 = 'if (!all_freed) return FX_BUSY;\n        bundle->restored = 1u;'
-            self.assertIn(old2, txt)
-            mut2.write_text(txt.replace(old2, 'bundle->restored = 1u;\n        if (!all_freed) return FX_BUSY;', 1), encoding='utf-8', newline='\n')
-            rm2 = _compile_run_wsl(folder, 'h09_mut2', [mut2, *srcs[1:]], H09_HARNESS, 'asan', ['-DFX_TEST_AUTO_RESTORE=1'])
+            self.assertIn(old2, file_txt)
+            mut2.write_text(file_txt.replace(old2, 'bundle->restored = 1u;\n        if (!all_freed) return FX_BUSY;', 1), encoding='utf-8', newline='\n')
+            rm2 = _compile_run_wsl(folder, 'h09_mut2', [nr_busy, srcs[1], srcs[2], srcs[3], mut2, *srcs[5:]], H09_HARNESS, 'asan', ['-DFX_TEST_AUTO_RESTORE=1'])
             self.assertNotEqual(rm2.returncode, 0, 'H09 mutant2 (auto_restore leak) unexpectedly passed!')
             self.assertIn('Assertion', rm2.stderr)
             self.assertIn('g_reg.global_spans == NULL', rm2.stderr)
 
     def test_h05_tsan_asan_and_mutants(self) -> None:
-        srcs = [ROOT / 'src/native_display.c', ROOT / 'src/scene.c', ROOT / 'src/memory.c']
+        srcs = [ROOT / 'src/native_display.c', ROOT / 'src/native_display_restore.c', ROOT / 'src/native_display_vg.c', ROOT / 'src/scene.c', ROOT / 'src/memory.c']
         with tempfile.TemporaryDirectory(prefix='fenestra-t1-h05-', dir=TMP_ROOT) as tmp:
             folder = Path(tmp)
             for san in ('tsan', 'asan'):
@@ -1029,7 +1032,7 @@ class WslSanitizerTests(unittest.TestCase):
             self.assertIn('Assertion', rm2.stderr)
 
     def test_h06_tsan_asan_and_mutant(self) -> None:
-        srcs = [ROOT / 'src/native_mmu_engine.c', ROOT / 'src/memory.c']
+        srcs = [ROOT / 'src/native_mmu_engine.c', ROOT / 'src/mmu_geometry.c', ROOT / 'src/memory.c']
         with tempfile.TemporaryDirectory(prefix='fenestra-t1-h06-', dir=TMP_ROOT) as tmp:
             folder = Path(tmp)
             for san in ('tsan', 'asan'):
@@ -1055,7 +1058,7 @@ class WslSanitizerTests(unittest.TestCase):
             self.assertIn('free_t <= total', rm.stderr)
 
     def test_nvm_tsan_asan_and_mutants(self) -> None:
-        srcs = [ROOT / 'src/nvm_virtual.c', ROOT / 'src/nvm_guard.c', ROOT / 'src/memory.c']
+        srcs = [ROOT / 'src/nvm_virtual.c', ROOT / 'src/nvm_virtual_codec.c', ROOT / 'src/nvm_guard.c', ROOT / 'src/memory.c']
         defs, calls = _extract_real_port_latches(fail_open_zr=False)
         harness = NVM_HARNESS.replace('/*__REAL_PORT_LATCHES__*/', defs).replace('/*__CALL_PORT_LATCHES__*/', calls)
         with tempfile.TemporaryDirectory(prefix='fenestra-t1-nvm-', dir=TMP_ROOT) as tmp:

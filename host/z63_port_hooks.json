@@ -1,9 +1,0 @@
-{
-  "schema": "m6ga.hooks/v1",
-  "owner": "port",
-  "routes": [],
-  "stock": {
-    "fx_z63_stock_row_state": "0x403c2f78"
-  },
-  "after": null
-}

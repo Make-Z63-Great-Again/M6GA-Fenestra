@@ -7,8 +7,9 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
-COMMON=['src/platform.c','src/binding_store.c','src/native_call.c','src/accounting.c',
-        'src/services.c','src/module.c','src/sha256.c','src/memory.c','src/extensions.c','src/stream.c']
+COMMON=['src/platform.c','src/platform_bindings.c','src/platform_ui_events.c',
+        'src/platform_ui_snapshot.c','src/platform_ui_store.c','src/binding_store.c','src/native_call.c','src/accounting.c',
+        'src/services.c','src/module.c','src/sha256.c','src/memory.c','src/extensions.c','src/extensions_providers.c','src/extensions_streams.c','src/stream.c']
 
 class NativeExtensions(unittest.TestCase):
     @classmethod
@@ -39,7 +40,7 @@ class NativeExtensions(unittest.TestCase):
         self.compile_run('extensions',['tests/test_extension_runtime.c','src/audio.c',*COMMON])
 
     def test_native_file_extensions(self):
-        self.compile_run('files',['tests/test_native_file_extensions.c','src/native_resources.c','src/native_mmu_engine.c','src/native_nor_cpu.c','src/capacity.c','src/worker_wait.c','src/slot_pool.c','src/hooks.c','src/module_bus.c','src/machine.c',*COMMON])
+        self.compile_run('files',['tests/test_native_file_extensions.c','src/native_resources.c','src/native_res_files.c','src/native_res_mapping.c','src/native_res_events.c','src/native_mmu_engine.c','src/mmu_geometry.c','src/native_nor_cpu.c','src/capacity.c','src/worker_wait.c','src/slot_pool.c','src/hook_vm.c','src/hooks.c','src/module_bus.c','src/machine.c',*COMMON])
 
     def test_native_loader_entry_lifetime_and_both_identities(self):
         self.compile_run('resident',['tests/test_resident_runtime.c','src/resident.c',*COMMON])

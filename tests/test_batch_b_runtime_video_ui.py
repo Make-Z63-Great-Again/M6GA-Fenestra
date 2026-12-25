@@ -598,7 +598,6 @@ int main(void) {
 
     /* Controlled DDR code patch via FX_INTERCEPT_CODE_PATCH + QUERY + COMMIT + DETACH */
     FxHookRegistry *hreg = (FxHookRegistry *)calloc(1u, sizeof(*hreg));
-    hreg->patch_ddr = mock_patch_ddr;
     g_hreg = hreg;
     /* Open camera.test.op binding on owner so fx_platform_open_binding succeeds */
     memset(&req, 0, sizeof(req)); memset(&rep, 0, sizeof(rep));
@@ -801,8 +800,9 @@ int main(void) {
         _compile_and_run_c(
             self,
             [
-                'src/platform.c', 'src/binding_store.c', 'src/module_bus.c', 'src/hooks.c',
-                'src/tasks.c', 'src/extensions.c', 'src/stream.c', 'src/overlay.c', 'src/overlay_bulk.c', 'src/overlay_file.c',
+                'src/platform.c', 'src/platform_bindings.c', 'src/platform_ui_events.c',
+                'src/platform_ui_snapshot.c', 'src/platform_ui_store.c', 'src/binding_store.c', 'src/module_bus.c', 'src/hook_vm.c', 'src/hooks.c',
+                'src/tasks.c', 'src/extensions.c', 'src/extensions_providers.c', 'src/extensions_streams.c', 'src/stream.c', 'src/overlay.c', 'src/overlay_bulk.c', 'src/overlay_file.c',
                 'src/capacity.c', 'src/machine.c', 'src/slot_pool.c', 'src/startup.c',
                 'src/startup_service.c', 'src/startup_files.c', 'src/native_call.c', 'src/sha256.c', 'src/memory.c',
             ],
@@ -811,6 +811,10 @@ FxExtensionDomain *fx_native_extensions(FxPlatformOwner *o) { (void)o; return 0;
 int fx_service_name(const char *s, uint32_t cap, int allow_empty) { (void)allow_empty; return s && cap && s[0] != 0; }
 void fx_native_module_fault(FxPlatformOwner *o, FxResult r) { (void)o; (void)r; }
 FxHookRegistry *fx_native_hooks(void) { return g_hreg; }
+int fx_core_has_patch_ddr(void) { return g_hreg != 0; }
+FxResult fx_core_patch_ddr(uintptr_t addr, uint32_t expected, uint32_t insn) {
+    return g_hreg ? mock_patch_ddr(0, addr, expected, insn) : FX_CAPABILITY;
+}
 ''',
         )
 
@@ -946,11 +950,12 @@ int main(void) {
         _compile_and_run_c(
             self,
             [
-                'src/platform.c', 'src/binding_store.c', 'src/native_ui.c', 'src/native_ui_pager.c',
+                'src/platform.c', 'src/platform_bindings.c', 'src/platform_ui_events.c',
+                'src/platform_ui_snapshot.c', 'src/platform_ui_store.c', 'src/binding_store.c', 'src/native_ui.c', 'src/native_ui_build.c', 'src/native_ui_values.c', 'src/native_ui_pager.c',
                 'src/ui_dispatch.c', 'src/native_ui_routes.c', 'src/native_ui_editor.c',
                 'src/native_ui_reader.c', 'src/native_editor.c', 'src/native_menu.c',
                 'src/text_page.c', 'src/text_regions.c', 'src/ui_document.c', 'src/capacity.c',
-                'src/native_call.c', 'src/extensions.c', 'src/stream.c', 'src/tasks.c', 'src/memory.c',
+                'src/native_call.c', 'src/extensions.c', 'src/extensions_providers.c', 'src/extensions_streams.c', 'src/stream.c', 'src/tasks.c', 'src/memory.c',
             ],
             code + r'''
 static uint32_t dummy_gate(void) { return 0u; }
@@ -1259,14 +1264,17 @@ int main(void) {
         _compile_and_run_c(
             self,
             [
-                'src/scene.c', 'src/hud.c', 'src/native_display.c', 'src/native_scene.c',
-                'src/platform.c', 'src/binding_store.c', 'src/stream.c',
-                'src/native_call.c', 'src/extensions.c', 'src/memory.c',
+                'src/scene.c', 'src/hud.c', 'src/native_display.c', 'src/native_display_restore.c', 'src/native_display_vg.c', 'src/native_scene.c',
+                'src/platform.c', 'src/platform_bindings.c', 'src/platform_ui_events.c',
+                'src/platform_ui_snapshot.c', 'src/platform_ui_store.c', 'src/binding_store.c', 'src/stream.c',
+                'src/native_call.c', 'src/extensions.c', 'src/extensions_providers.c', 'src/extensions_streams.c', 'src/memory.c',
             ],
             code + r'''
 FxExtensionDomain *fx_native_extensions(FxPlatformOwner *o) { (void)o; return 0; }
 static FxHookRegistry g_scene_hooks;
+static FxSceneLayerRegistry g_scene_layers;
 FxHookRegistry *fx_native_hooks(void) { return &g_scene_hooks; }
+FxSceneLayerRegistry *fx_core_scene_layers(void) { return &g_scene_layers; }
 ''',
         )
 
@@ -1409,8 +1417,9 @@ int main(void) {
             self,
             [
                 'src/ui_document.c', 'src/text_page.c', 'src/native_font.c', 'src/text_regions.c',
-                'src/native_menu.c', 'src/platform.c', 'src/binding_store.c',
-                'src/native_call.c', 'src/extensions.c', 'src/stream.c', 'src/memory.c',
+                'src/native_menu.c', 'src/platform.c', 'src/platform_bindings.c', 'src/platform_ui_events.c',
+                'src/platform_ui_snapshot.c', 'src/platform_ui_store.c', 'src/binding_store.c',
+                'src/native_call.c', 'src/extensions.c', 'src/extensions_providers.c', 'src/extensions_streams.c', 'src/stream.c', 'src/memory.c',
             ],
             code + r'''
 FxExtensionDomain *fx_native_extensions(FxPlatformOwner *o) { (void)o; return 0; }

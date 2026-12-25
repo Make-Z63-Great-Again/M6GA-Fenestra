@@ -27,14 +27,6 @@ FxResult fx_loader_prepare_self_verified(FxLoader *, const FxCardIO *, const cha
                                          const uint8_t firmware_sha256[32], uint8_t *package_buffer,
                                          uint32_t package_capacity, uint8_t *image_buffer,
                                          uint32_t image_capacity, uint64_t now, uint64_t timeout);
-/* Zero-copy preparation from an already-read immutable package slice (for
- * example an entry inside a verified boot package cache). Runs the exact same
- * fx_module_inspect_digest + fx_module_load_inspected checks as per-file
- * loading, plus an optional expected_sha256 match. */
-FxResult fx_loader_prepare_memory(FxLoader *, const uint8_t *package_data,
-                                  uint32_t package_bytes, const uint8_t *expected_sha256,
-                                  const uint8_t firmware_sha256[32], uint8_t *image_buffer,
-                                  uint32_t image_capacity, uint64_t now, uint64_t timeout);
 /* Bare-metal activation checks EL/MMU state and cache visibility. Mapped
  * activation uses a separately bound private EL1 arena with page permissions.
  * Neither backend infers executable heap permissions or changes stock tables

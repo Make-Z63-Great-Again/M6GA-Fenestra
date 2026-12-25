@@ -79,44 +79,6 @@ FxResult fx_loader_prepare_self_verified(FxLoader *loader, const FxCardIO *io, c
                                package_capacity, image, image_capacity, now, timeout);
 }
 
-FxResult fx_loader_prepare_memory(FxLoader *loader, const uint8_t *package,
-                                  uint32_t bytes, const uint8_t *expected_sha256,
-                                  const uint8_t firmware[32], uint8_t *image,
-                                  uint32_t image_capacity, uint64_t now, uint64_t timeout) {
-    uint8_t pin[32] = {0}, target[32];
-    if (loader == NULL || package == NULL || firmware == NULL || image == NULL ||
-        bytes == 0u || bytes > FX_CARD_LIMIT || image_capacity == 0u ||
-        image_capacity > FX_MODULE_MEMORY_LIMIT)
-        return FX_ARGUMENT;
-    memcpy(target, firmware, 32u);
-    FxResult result = fx_begin(&loader->runtime, 0u, (uint64_t)image_capacity, now, timeout);
-    if (result != FX_OK) return result;
-    loader->source_reserved = 0u;
-    loader->card.bytes = bytes;
-    loader->card.read_calls = 0u;
-    loader->card.primary = FX_OK;
-    loader->card.cleanup = FX_OK;
-    FxModule inspected;
-    result = fx_module_inspect_digest(package, bytes, target,
-                                      loader->runtime.verified_capabilities, image_capacity,
-                                      &inspected, pin);
-    if (result == FX_OK && expected_sha256 != NULL && memcmp(pin, expected_sha256, 32u) != 0)
-        result = FX_INTEGRITY;
-    if (result == FX_OK)
-        result = fx_module_load_inspected(package, bytes, &inspected,
-                                          image, image_capacity, &loader->module);
-    if (result != FX_OK) {
-        loader->card.verified = 0u;
-        loader->card.primary = result;
-        return fx_reject(&loader->runtime, result, 0u);
-    }
-    loader->card.verified = 1u;
-    loader->image = image;
-    memcpy(loader->package_sha256, pin, 32u);
-    memcpy(loader->target_firmware_sha256, target, 32u);
-    return fx_prepared(&loader->runtime, now);
-}
-
 FxResult fx_loader_source_released(FxLoader *loader) {
     if(!loader)return FX_ARGUMENT;
     if(loader->runtime.phase!=FX_PREPARED || !loader->module.prepared || !loader->image ||

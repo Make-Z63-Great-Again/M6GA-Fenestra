@@ -46,7 +46,7 @@ FxResult fx_native_ui_reader_begin(FxNativeUi *u) {
     r->result=fx_ui_document_acquire(u->owner,u->controls[u->editing].id,&r->document);
     if(r->result!=FX_OK && r->result!=FX_EMPTY)return r->result;
     r->version=fx_ui_document_version(r->document);r->bytes=fx_ui_document_bytes(r->document);
-    message(r,r->document?"正在加载…":"文档未发布");r->pending=1u;
+    message(r,r->document?"Loading...":"Document not published");r->pending=1u;
     return FX_OK;
 }
 int fx_native_ui_reader_enabled(const FxNativeUi *u,uint32_t option) {
@@ -96,18 +96,18 @@ FxResult fx_native_ui_reader_refresh(FxNativeUi *u,uint32_t *changed) {
                 FxReaderHistory *entry=allocate(u,(uint32_t)sizeof(*entry));
                 if(!entry) {
                     r->retry_pending=r->pending;r->pending=0u;r->ready=1u;r->result=FX_BUDGET;
-                    message(r,"界面不可用，请选择重试");
-                    static const uint16_t retry[]=u"重试";memset(u->option_text[1],0,sizeof(u->option_text[1]));
+                    message(r,"UI unavailable; select Retry");
+                    static const uint16_t retry[]=u"Retry";memset(u->option_text[1],0,sizeof(u->option_text[1]));
                     memcpy(u->option_text[1],retry,sizeof(retry));
                     *changed=FX_NATIVE_UI_TITLE|(3u<<FX_UI_CONTROLS);return FX_OK;
                 }
                 *entry=(FxReaderHistory){r->history,r->offset};r->history=entry;
             } else if(r->pending==3u){FxReaderHistory *entry=r->history;r->history=entry->previous;release(u,entry,(uint32_t)sizeof(*entry));}
             memcpy(r->display,r->work.text,(r->work.units+1u)*sizeof(uint16_t));r->offset=offset;r->next=r->work.next;
-            r->retry_pending=0u;static const uint16_t next[]=u"下一页";
+            r->retry_pending=0u;static const uint16_t next[]=u"Next";
             memset(u->option_text[1],0,sizeof(u->option_text[1]));memcpy(u->option_text[1],next,sizeof(next));
         } else if(result==FX_BUSY)return result;
-        else message(r,"无法排版文档");
+        else message(r,"Cannot lay out document");
         r->result=result;
     }
     r->pending=0;r->ready=1u;

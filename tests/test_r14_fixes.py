@@ -72,7 +72,7 @@ class R14FixesTests(unittest.TestCase):
         harness = r"""
 #define _POSIX_C_SOURCE 200809L
 #include "fenestra_native_display.h"
-#include "fenestra_hooks.h"
+#include "fenestra_native_scene.h"
 #include "fenestra_scene.h"
 #include <assert.h>
 #include <pthread.h>
@@ -81,8 +81,8 @@ class R14FixesTests(unittest.TestCase):
 #include <stdio.h>
 #include <string.h>
 
-static FxHookRegistry g_hooks;
-FxHookRegistry *fx_native_hooks(void) { return &g_hooks; }
+static FxSceneLayerRegistry g_scene_layers;
+FxSceneLayerRegistry *fx_core_scene_layers(void) { return &g_scene_layers; }
 uint32_t fx_native_vg_create_path(uintptr_t a) { (void)a; return 1u; }
 FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t a, void *d, uint32_t n, uint32_t w) {
     (void)o; (void)a; (void)d; (void)n; (void)w; return FX_OK;
@@ -320,13 +320,13 @@ int main(void) {
     atomic_store(&g_cur_dev, 99u); /* view/target switched away */
     fx_native_display_detach(&d1);
     assert(atomic_load(&g_vis_writes) == 0u && atomic_load(&g_en_writes) == 0u);
-    assert(g_hooks.scene_layers.global_surface == NULL);
-    assert(g_hooks.scene_layers.global_pad != 0u);
+    assert(g_scene_layers.global_surface == NULL);
+    assert(g_scene_layers.global_pad != 0u);
     /* Return to shooting view with HW still stuck at 1/1 -> next attach MUST preserve 0/0! */
     atomic_store(&g_cur_dev, 1u);
     assert(fx_native_display_attach_global(&d1, &scene) == FX_OK);
     if (d1.original_visible != 0u || d1.target_was_enabled != 0u) return 43;
-    assert(g_hooks.scene_layers.global_pad == 0u);
+    assert(g_scene_layers.global_pad == 0u);
     fx_native_display_detach(&d1);
     if (atomic_load(&g_hw_vis) != 0u || atomic_load(&g_hw_en) != 0u) return 43;
 
@@ -336,8 +336,8 @@ int main(void) {
     atomic_store(&g_cur_dev, 99u);
     atomic_store(&g_insert_fail, 1u);
     assert(fx_native_display_sync_global_order(collect_fn, NULL, NULL) == FX_IO);
-    if (g_hooks.scene_layers.global_surface != NULL) return 99;
-    if (g_hooks.scene_layers.global_pad == 0u) return 44;
+    if (g_scene_layers.global_surface != NULL) return 99;
+    if (g_scene_layers.global_pad == 0u) return 44;
     atomic_store(&g_insert_fail, 0u);
     atomic_store(&g_cur_dev, 1u);
     assert(fx_native_display_attach_global(&d1, &scene) == FX_OK);
@@ -374,14 +374,16 @@ int main(void) {
 }
 """
         disp_src = (ROOT / 'src/native_display.c').read_text(encoding='utf-8')
+        vg_src = (ROOT / 'src/native_display_vg.c').read_text(encoding='utf-8')
         mut_sticky_attach = disp_src.replace(
             '    if(atomic_load_explicit(&d->attached,memory_order_relaxed)){unlock();return FX_STATE;}\n    d->error=0u;',
             '    if(atomic_load_explicit(&d->attached,memory_order_relaxed)){unlock();return FX_STATE;}',
             1,
         )
         self.assertNotEqual(mut_sticky_attach, disp_src)
-        mut_sticky_present = disp_src.replace('    d->error=0u;\n    if(!d->scene->count)', '    if(!d->scene->count)', 1)
-        mut_sticky_present = mut_sticky_present.replace('    d->scene=scene;\n    d->error=0u;', '    d->scene=scene;', 1)
+        mut_sticky_vg = vg_src.replace('    d->error=0u;\n    if(!d->scene->count)', '    if(!d->scene->count)', 1)
+        mut_sticky_present = disp_src.replace('    d->scene=scene;\n    d->error=0u;', '    d->scene=scene;', 1)
+        self.assertNotEqual(mut_sticky_vg, vg_src)
         self.assertNotEqual(mut_sticky_present, disp_src)
         mut_base = disp_src.replace('if(r->global_attach_count==0u && r->global_pad==tag)', 'if(0 && tag==0u)', 1)
         self.assertNotEqual(mut_base, disp_src)
@@ -395,37 +397,36 @@ int main(void) {
             folder = Path(td)
             h = folder / 'h.c'
             h.write_text(harness, encoding='ascii')
-            _build_and_run(self, folder, 'disp_asan', [h, ROOT / 'src/native_display.c', ROOT / 'src/scene.c', ROOT / 'src/memory.c'])
-            _build_and_run(self, folder, 'disp_tsan', [h, ROOT / 'src/native_display.c', ROOT / 'src/scene.c', ROOT / 'src/memory.c'], tsan=True)
+            disp_rest = [ROOT / 'src/native_display_restore.c', ROOT / 'src/native_display_vg.c', ROOT / 'src/scene.c', ROOT / 'src/memory.c']
+            _build_and_run(self, folder, 'disp_asan', [h, ROOT / 'src/native_display.c', *disp_rest])
+            _build_and_run(self, folder, 'disp_tsan', [h, ROOT / 'src/native_display.c', *disp_rest], tsan=True)
             msa = folder / 'mut_sticky_attach.c'
             msa.write_text(mut_sticky_attach, encoding='utf-8')
-            mr0 = _build_and_run(self, folder, 'mut_sticky_attach', [h, msa, ROOT / 'src/scene.c', ROOT / 'src/memory.c'], expect_fail=True)
+            mr0 = _build_and_run(self, folder, 'mut_sticky_attach', [h, msa, *disp_rest], expect_fail=True)
             self.assertEqual(mr0.returncode, 41, mr0.stderr)
             msp = folder / 'mut_sticky_present.c'
             msp.write_text(mut_sticky_present, encoding='utf-8')
-            mr1 = _build_and_run(self, folder, 'mut_sticky_present', [h, msp, ROOT / 'src/scene.c', ROOT / 'src/memory.c'], expect_fail=True)
+            msv = folder / 'mut_sticky_vg.c'
+            msv.write_text(mut_sticky_vg, encoding='utf-8')
+            mr1 = _build_and_run(self, folder, 'mut_sticky_present', [h, msp, ROOT / 'src/native_display_restore.c', msv, ROOT / 'src/scene.c', ROOT / 'src/memory.c'], expect_fail=True)
             self.assertEqual(mr1.returncode, 42, mr1.stderr)
             mb = folder / 'mut_base.c'
             mb.write_text(mut_base, encoding='utf-8')
-            mr2 = _build_and_run(self, folder, 'mut_base', [h, mb, ROOT / 'src/scene.c', ROOT / 'src/memory.c'], expect_fail=True)
+            mr2 = _build_and_run(self, folder, 'mut_base', [h, mb, *disp_rest], expect_fail=True)
             self.assertEqual(mr2.returncode, 43, mr2.stderr)
             mb2 = folder / 'mut_base2.c'
             mb2.write_text(mut_base2, encoding='utf-8')
-            mr3 = _build_and_run(self, folder, 'mut_base2', [h, mb2, ROOT / 'src/scene.c', ROOT / 'src/memory.c'], expect_fail=True)
+            mr3 = _build_and_run(self, folder, 'mut_base2', [h, mb2, *disp_rest], expect_fail=True)
             self.assertEqual(mr3.returncode, 44, mr3.stderr)
 
     def test_unified_dirent_decode_all_ports_and_shim(self) -> None:
         ensure_gcc_ready(self)
         nm_txt = (ROOT / 'src/native_modules.c').read_text(encoding='utf-8')
-        zr_txt = (ROOT / 'src/platform/zr_c110/services.c').read_text(encoding='utf-8')
-        z9_txt = (ROOT / 'src/platform/z9_c532/menu.c').read_text(encoding='utf-8')
-        z63_txt = (ROOT / 'src/platform/z63_c201/menu.c').read_text(encoding='utf-8')
-        for label, txt in (('native_modules.c', nm_txt), ('zr services.c', zr_txt), ('z9 menu.c', z9_txt), ('z63 menu.c', z63_txt)):
+        common_txt = (ROOT / 'src/platform/common/port_loader.c').read_text(encoding='utf-8')
+        for label, txt in (('native_modules.c', nm_txt), ('common port_loader.c', common_txt)):
             self.assertIn('fx_port_decode_module_dirent_name(data', txt, label)
             self.assertNotIn('ch > 127u', txt, label)
             self.assertNotIn('ch>127u', txt, label)
-        fn_m = re.search(r'static int file_name\(const FxC110Services \*s,const uint8_t \*data,char file\[FX_MODULE_FILE_BYTES\]\)\s*\{.*?\n\}', zr_txt, re.S)
-        self.assertIsNotNone(fn_m)
         harness = f"""
 #include "fenestra_port_card_shim.h"
 #include "fenestra_services.h"
@@ -433,8 +434,6 @@ int main(void) {
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
-typedef struct {{ char id[FX_MODULE_ID_BYTES]; }} FxC110Services;
-{fn_m.group(0)}
 static void set_lfn(uint8_t raw[0x220], const uint16_t *s) {{
     memset(raw, 0, 0x220);
     for (size_t i = 0u; s[i]; ++i) {{ raw[14u + 2u * i] = (uint8_t)(s[i] & 0xffu); raw[15u + 2u * i] = (uint8_t)(s[i] >> 8u); }}
@@ -508,17 +507,6 @@ int main(void) {{
     assert(memcmp(raw, saved_sfn, sizeof(saved_sfn)) == 0 && raw[14] == 0 && raw[15] == 0);
     fx_port_decode_module_dirent_name(raw, out, sizeof(out));
     assert(out[0] == 0);
-
-    /* Legacy 32B file_name(): rejects empty suffix "<30-char-id>-", accepts "<29-char-id>-x" */
-    FxC110Services svc = {{0}};
-    uint8_t wire[32] = {{0}};
-    memset(svc.id, 'a', 30u);
-    memset(wire, 'a', 30u); wire[30] = '-';
-    assert(file_name(&svc, wire, out) == 0);
-    memset(&svc, 0, sizeof(svc)); memset(wire, 0, sizeof(wire));
-    memset(svc.id, 'a', 29u);
-    memset(wire, 'a', 29u); wire[29] = '-'; wire[30] = 'x';
-    assert(file_name(&svc, wire, out) == 1 && out[30] == 'x' && out[31] == 0);
     return 0;
 }}
 """

@@ -49,11 +49,12 @@ extern uint32_t fx_port_shim_test_rename(const char *, const char *);
 #endif
 #endif
 
-#ifdef FX_UNIVERSAL_CORE
+#if defined(FX_UNIVERSAL_CORE) || defined(FX_CORE_PORT_DYNAMIC_DRIVE)
 char fx_core_boot_drive(void);
 static inline char fx_port_active_drive(void) {
     /* Universal Core queries the live slot 0 boot drive passed by Loader (SL-08). */
-    return fx_core_boot_drive();
+    char d = fx_core_boot_drive();
+    return (d >= 'A' && d <= 'Z') ? d : (char)FX_PORT_BOOT_DRIVE;
 }
 #else
 static inline char fx_port_active_drive(void) {

@@ -42,23 +42,31 @@ def _run_c(tc: unittest.TestCase, sources: list[str], code: str, extra_flags: li
 
 class ReviewFixes5f5e81bTests(unittest.TestCase):
     def test_static_port_fixes_c01_h01_m08_l02_l05(self) -> None:
+        z63_hal = (ROOT / 'src/platform/z63_c201/hal_profile.c').read_text(encoding='utf-8')
+        # C-01: Z6III menu HAL uses back_event 0x2b2u while editor cancel (MENU key) keeps 0x2abu.
+        self.assertIn('.nav_terminal = 0x3f2u', z63_hal)
+        self.assertIn('.nav_back_event = 0x2b2u', z63_hal)
+        self.assertIn('12u, 0x2dcu, 0x2abu, 0x338u,', z63_hal)
+        self.assertNotIn('0x3f2u,0x2abu', z63_hal)
+        self.assertNotIn('0x3f2u, 0x2abu', z63_hal)
+        # H-01: no Z9 0x403b2748 callback remains in Z6III hal_profile.c; Z6III uses 0x403c32c8.
+        self.assertNotIn('0x403b2748', z63_hal)
+        self.assertIn('0x403c32c8', z63_hal)
         # M-08: text_ensure() emits dmb ish BEFORE publishing FONT_MAP_ROOT/TEXT_ATTR_ROOT.
-        for port in ('zr_c110', 'z9_c532'):
-            txt = (ROOT / f'src/platform/{port}/menu.c').read_text(encoding='utf-8')
-            m = re.search(r'static int text_ensure\(State \*s,uint32_t required\)\s*\{.*?\n\}', txt, re.S)
-            self.assertIsNotNone(m, port)
+        for label, rel in (('common', 'src/platform/common/port_menu_ui.c'),):
+            txt = (ROOT / rel).read_text(encoding='utf-8')
+            m = re.search(r'(?:static )?int (?:fx_port_)?text_ensure\((?:FxPort)?State \*s,\s*uint32_t required\)\s*\{.*?\n\}', txt, re.S)
+            self.assertIsNotNone(m, label)
             body = m.group(0)
-            self.assertLess(body.index('dmb ish'), body.index('FX_PORT_FONT_MAP_ROOT'), port)
-        # L-05: private_call.S places isb between msr ttbr0_el1 and tlbi.
-        for port in ('zr_c110', 'z9_c532'):
-            asm = (ROOT / f'src/platform/{port}/private_call.S').read_text(encoding='utf-8')
-            self.assertIn('msr ttbr0_el1,x8\n    isb\n    dsb ish\n    tlbi vmalle1', asm, port)
-            self.assertIn('msr ttbr0_el1,x9\n    isb\n    dsb ish\n    mov x10,#0x1000000000000\n    tlbi aside1', asm, port)
-        # L-02: Z9/Z6III worker period upper bound uses FX_MODULE_PERIOD_MAX.
-        for port in ('z9_c532',):
-            wk = (ROOT / f'src/platform/{port}/module_worker.c').read_text(encoding='utf-8')
-            self.assertIn('entry->period_ms>FX_MODULE_PERIOD_MAX', wk, port)
-            self.assertNotIn('entry->period_ms>10000u', wk, port)
+            self.assertLess(body.index('dmb ish'), body.index('FX_PORT_FONT_MAP_ROOT'), label)
+        # L-05: shared private_call.S places isb between msr ttbr0_el1 and tlbi.
+        asm = (ROOT / 'src/platform/common/private_call.S').read_text(encoding='utf-8')
+        self.assertIn('msr ttbr0_el1,x8\n    isb\n    dsb ish\n    tlbi vmalle1', asm, 'common')
+        self.assertIn('msr ttbr0_el1,x9\n    isb\n    dsb ish\n    mov x10,#0x1000000000000\n    tlbi aside1', asm, 'common')
+        # L-02: Shared port_module_worker.c period upper bound uses FX_MODULE_PERIOD_MAX.
+        wk = (ROOT / 'src/platform/common/port_module_worker.c').read_text(encoding='utf-8')
+        self.assertIn('entry->period_ms>FX_MODULE_PERIOD_MAX', wk, 'common')
+        self.assertNotIn('entry->period_ms>10000u', wk, 'common')
 
     def test_c02_h02_nvm_virtual_nonblocking_and_races(self) -> None:
         code = r'''
@@ -194,7 +202,7 @@ int main(void) {
     return 0;
 }
 '''
-        _run_c(self, ['src/nvm_virtual.c', 'src/memory.c'], code)
+        _run_c(self, ['src/nvm_virtual.c', 'src/nvm_virtual_codec.c', 'src/memory.c'], code)
 
     def test_h04_init_array_rejected_for_el0(self) -> None:
         hdr = bytearray(160)
@@ -252,7 +260,7 @@ int main(void) {
     return 0;
 }
 '''
-        _run_c(self, ['src/native_mmu_engine.c', 'src/memory.c'], code_mmu)
+        _run_c(self, ['src/native_mmu_engine.c', 'src/mmu_geometry.c', 'src/memory.c'], code_mmu)
 
         # H-07: LFN .off reverse translation up to 31 chars, rejects 32+.
         code_shim = r'''
@@ -316,9 +324,9 @@ int main(void) {
         self.assertIn('if(e->owner!=o)return FX_CAPABILITY;',
                       (ROOT / 'src/module_bus.c').read_text(encoding='utf-8'))
         self.assertIn("if (len > 3u && (name[len - 1u] == '/' || name[len - 1u] == '\\\\') &&\n            name[len - 2u] != '/' && name[len - 2u] != '\\\\')",
-                      (ROOT / 'src/native_files.inc').read_text(encoding='utf-8'))
+                      (ROOT / 'src/native_res_files.c').read_text(encoding='utf-8'))
         self.assertIn("if (len > 1u && (name[len - 1u] == '/' || name[len - 1u] == '\\\\') &&\n            name[len - 2u] != '/' && name[len - 2u] != '\\\\')",
-                      (ROOT / 'src/native_files.inc').read_text(encoding='utf-8'))
+                      (ROOT / 'src/native_res_files.c').read_text(encoding='utf-8'))
         self.assertIn('pa_in_any_window',
                       (ROOT / 'src/native_nor_redirect.c').read_text(encoding='utf-8'))
         self.assertIn('FX_SAFE_FORMAT_NAME_MAX 768u',

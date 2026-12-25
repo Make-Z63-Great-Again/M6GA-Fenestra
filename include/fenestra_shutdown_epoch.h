@@ -17,11 +17,10 @@
 enum {
     FX_SD_ACTIVE = 1u,
     FX_SD_CLEANUP = 2u,
+    FX_SD_GEN_MASK = ~3u,
     FX_SD_STEP = 4u
 };
 
-/* A plain unsigned constant: an enumerator above INT_MAX is a signed int on MSVC targets. */
-#define FX_SD_GEN_MASK (~UINT32_C(3))
 static inline uint32_t fx_sd_gen(uint32_t ep) { return ep & FX_SD_GEN_MASK; }
 static inline int fx_sd_is_active_word(uint32_t ep) { return (int)(ep & FX_SD_ACTIVE); }
 static inline int fx_sd_is_active(const _Atomic uint32_t *epoch) {

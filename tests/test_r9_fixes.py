@@ -26,7 +26,7 @@ def _win_tool(name: str) -> str:
     hit = shutil.which(name)
     if hit:
         return hit
-    cand = Path(os.environ.get('MINGW64_BIN', 'mingw64/bin')) / (name + ('.exe' if os.name == 'nt' else ''))
+    cand = Path(r'D:\mingw64\bin') / (name + ('.exe' if os.name == 'nt' else ''))
     if cand.exists():
         return str(cand)
     raise unittest.SkipTest(f'{name} unavailable')
@@ -124,11 +124,13 @@ class R9FixesTests(unittest.TestCase):
 #include <string.h>
 
 static FxHookRegistry g_hooks;
+static FxSceneLayerRegistry g_scene_layers;
 static uint32_t g_caps = FX_SCENE_CAP_PAGE | FX_SCENE_CAP_GLOBAL | FX_SCENE_CAP_IMAGE | FX_SCENE_CAP_ALPHA;
 static uint8_t g_page_a[128];
 static void *my_alloc(uint32_t bytes, uint32_t align) { (void)align; return calloc(1u, bytes ? bytes : 1u); }
 static void my_free(void *p) { free(p); }
 FxHookRegistry *fx_native_hooks(void) { return &g_hooks; }
+FxSceneLayerRegistry *fx_core_scene_layers(void) { return &g_scene_layers; }
 void fx_native_module_fault(FxPlatformOwner *o, FxResult e) { (void)o; (void)e; }
 const FxNamedBinding *fx_platform_find(const FxPlatformOwner *o, const char *name) {
     if (!o || !o->platform || !name) return NULL;
@@ -272,29 +274,22 @@ int main(void) {
             )
             self.assertEqual(mut_run.returncode, 42, f'got rc={mut_run.returncode}\n{mut_run.stderr}')
 
-        for rel in ('src/platform/z9_c532/module_worker.c', 'src/platform/z63_c201/module_worker.c'):
+        for rel in ('src/platform/common/port_module_worker.c',):
             txt = (ROOT / rel).read_text(encoding='utf-8')
             self.assertNotIn('park(w,fx_worker_wait_ticket(&w->wait),UINT32_MAX)', txt, rel)
             self.assertIn('fx_native_scene_poll(owner);', txt, rel)
             self.assertIn('fx_native_scene_needs_poll(owner)?1u:UINT32_MAX', txt, rel)
-        for rel in ('src/platform/z9_c532/menu.c', 'src/platform/z63_c201/menu.c'):
+        for rel in ('src/platform/common/port_loader.c',):
             txt = (ROOT / rel).read_text(encoding='utf-8')
             self.assertIn('fx_native_scene_needs_poll(ro)', txt, rel)
             self.assertIn('fx_native_scene_needs_poll(&s->services[i]->platform)', txt, rel)
             self.assertNotIn('fx_native_scene_poll(&s->services[i]->platform)', txt, rel)
-        zr_txt = (ROOT / 'src/platform/zr_c110/demo_worker.c').read_text(encoding='utf-8')
-        self.assertNotIn('park(d,loop_ticket,UINT32_MAX)', zr_txt)
-        self.assertIn('demo_any_scene_needs_poll(d)', zr_txt)
-        self.assertIn('!demo_any_scene_needs_poll(d)', zr_txt)
-        self.assertIn('d->invocation_deadline=d->stop_grace_deadline;', zr_txt)
         self.assertIn('_Atomic uint32_t retired;', (ROOT / 'include/fenestra_native_scene.h').read_text(encoding='utf-8'))
 
     def test_high3_three_port_attach_text_lock_order_tsan_and_mutant(self) -> None:
         ensure_tsan_ready(self)
         ports = [
-            ('zr', 'src/platform/zr_c110/menu.c', 'uint64_t expected=FX_PORT_SETUP_DESCRIPTOR;', 'return 1;'),
-            ('z9', 'src/platform/z9_c532/menu.c', 'uintptr_t expected_desc = FX_PORT_SETUP_DESCRIPTOR;', 'ensure_loader_started(s);'),
-            ('z63', 'src/platform/z63_c201/menu.c', 'uintptr_t expected_desc = FX_PORT_SETUP_DESCRIPTOR;', 'ensure_loader_started(s);'),
+            ('common', 'src/platform/common/port_menu_ui.c', 'uintptr_t expected_desc = FX_PORT_SETUP_DESCRIPTOR;', 'fx_port_ensure_loader_started(s);'),
         ]
         with tempfile.TemporaryDirectory(dir=default_tmp_root(), prefix='r9-h3-') as td:
             folder = Path(td)
@@ -306,7 +301,7 @@ int main(void) {
                 self.assertGreater(e_idx, s_idx, rel)
                 raw_block = txt[s_idx:e_idx + len(end_anchor)]
                 self.assertIn(cas_anchor, raw_block, rel)
-                te_match = re.search(r'static int text_ensure\(State \*s,uint32_t required\)\s*\{.*?\n\}', txt, re.S)
+                te_match = re.search(r'(?:static )?int (?:fx_port_)?text_ensure\((?:FxPort)?State \*s,\s*uint32_t required\)\s*\{.*?\n\}', txt, re.S)
                 self.assertIsNotNone(te_match, rel)
                 te_body = te_match.group(0)
                 for mode in ('ok', 'rollback', 'create_fail', 'mut_early_attach'):
@@ -335,6 +330,12 @@ int main(void) {
                         self.assertNotEqual(blk, raw_block)
                     for src_name, content in (('blk', blk), ('te', te_body)):
                         barrier_repl = 'fx_test_attach_barrier();' if src_name == 'blk' else '(void)0;'
+                        content = content.replace('fx_port_text_ensure', 'text_ensure')
+                        content = content.replace('FxPortState', 'State')
+                        content = content.replace('fx_port_map_allocate', 'map_allocate').replace('fx_port_map_release', 'map_release')
+                        content = content.replace('rollback_menu_attach(s);', 'atomic_store_explicit(&s->menu_claiming, 0u, memory_order_release);')
+                        content = re.sub(r'FxSharedAccounts \*acc = fx_port_core_accounts\(s\);\s*if\s*\(atomic_load_explicit\(&acc->ready,\s*memory_order_acquire\)\)\s*fx_retained_account\([^;]+;', '(void)0;', content)
+                        content = content.replace('fx_port_core_accounts(s)', '&s->accounting')
                         content = content.replace('__asm__ volatile("dmb ish":::"memory");', barrier_repl)
                         content = content.replace('__asm__ volatile("dmb ish" ::: "memory");', barrier_repl)
                         content = content.replace('*(volatile uintptr_t *)(uintptr_t)FX_PORT_FONT_MAP_ROOT', 'g_font_root')
@@ -342,11 +343,13 @@ int main(void) {
                         content = content.replace('FX_PORT_SETUP_DESCRIPTOR', '0x1111u')
                         content = content.replace('FX_PORT_SETUP_TEMPLATE_TEXT_ID', '0u')
                         content = content.replace('FX_PORT_SETUP_FIRST_TEXT_ID', '0u')
+                        content = content.replace('FX_PORT_TEXT_BASE', '10u').replace('fx_port_text_count()', '4u').replace('FX_PORT_TEXT_COUNT', '4u').replace('FX_PORT_LANGUAGES', '2u')
                         content = content.replace('STOCK_TEXT_COUNT', '10u').replace('STOCK_LANGUAGE_COUNT', '2u').replace('CUSTOM_TEXT_COUNT', '4u')
                         content = content.replace('TEXT_COUNT', '4u').replace('LANGUAGES', '2u').replace('TEXT', '10u')
                         content = content.replace('font_map', 'g_font_arr').replace('attribute_roots', 'g_attr_arr')
-                        content = content.replace('fx_retained_account(fx_shared_text_account(&s->accounting),&bank->accounted,bank->bytes);', '(void)0;')
-                        content = content.replace('FN(FX_PORT_TASK_DELAY,int32_t (*)(uint32_t))(1u)', 'delay_tick()')
+                        content = re.sub(r'fx_retained_account\(fx_shared_text_account\(&s->accounting\),\s*&bank->accounted,\s*bank->bytes\);', '(void)0;', content)
+                        content = re.sub(r'(?:FX_PORT_)?FN\(FX_PORT_TASK_DELAY,\s*int32_t \(\*\)\(uint32_t\)\)\(1u\)', 'delay_tick()', content)
+                        content = content.replace('fx_port_ensure_loader_started(s);', 'return 1;')
                         content = content.replace('ensure_loader_started(s);', 'return 1;')
                         content = content.replace('fx_c110_menu_ui_ready()', '0')
                         content = re.sub(r'\breturn;', 'return 0;', content)
@@ -513,8 +516,7 @@ int main(void) {{
         with tempfile.TemporaryDirectory(dir=default_tmp_root(), prefix='r9-a2-') as td:
             folder = Path(td)
             for label, prefix, wrel, srel in (
-                ('z9', 'z9', 'src/platform/z9_c532/module_worker.c', 'src/platform/z9_c532/module_session.c'),
-                ('z63', 'z63', 'src/platform/z63_c201/module_worker.c', 'src/platform/z63_c201/module_session.c'),
+                ('port', 'port', 'src/platform/common/port_module_worker.c', 'src/platform/common/port_module_session.c'),
             ):
                 wtxt = (ROOT / wrel).read_text(encoding='utf-8')
                 stxt = (ROOT / srel).read_text(encoding='utf-8')
@@ -524,12 +526,17 @@ int main(void) {{
                 self.assertIsNotNone(inv_ex_m, srel)
                 self.assertIsNotNone(inv_g_m, srel)
                 self.assertIsNotNone(inv_n_m, srel)
-                start = '        if(atomic_load_explicit(&w->shutdown,memory_order_acquire)) {'
-                s_idx = wtxt.find(start)
-                self.assertGreater(s_idx, 0, wrel)
-                e_idx = wtxt.find('            r=fx_service_stop(&w->service);', s_idx)
-                self.assertGreater(e_idx, s_idx, wrel)
-                blk = wtxt[s_idx:e_idx]
+                grace_m = re.search(r'static int worker_stop_grace_step\(.*?\n\}', wtxt, re.S)
+                sd_m = re.search(r'static void worker_step_shutdown\(.*?\n\}', wtxt, re.S)
+                self.assertIsNotNone(grace_m, wrel)
+                self.assertIsNotNone(sd_m, wrel)
+                sd_body = sd_m.group(0)
+                cut = sd_body.find('    FxResult r=fx_service_stop(&w->service);')
+                self.assertGreater(cut, 0, wrel)
+                sd_head = sd_body[:cut] + '}\n'
+                sd_head = sd_head.replace('FxPlatformOwner *owner) {', 'void *owner) { (void)owner;', 1)
+                blk = grace_m.group(0) + '\n' + sd_head.replace('worker_step_shutdown', 'step_shutdown_impl')
+                blk = blk.replace('FxPortModuleWorker', 'Worker')
                 for mode in ('ok_wait_armed', 'ok_pending_expired', 'ok_grace_race', 'ok_path_a_grace_release', 'ok_clock_max_fault', 'ok_watchdog_panic_not_masked', 'mut_no_grace'):
                     b = blk
                     if mode == 'mut_no_grace':
@@ -623,13 +630,9 @@ static void fault_worker(Worker *w, FxResult r) {{ w->faulted = 1; w->fault_err 
 {inv_g_m.group(0)}
 #define FX_{prefix.upper()}_WORKER_ACTIVE FX_W_ACTIVE
 #define FX_{prefix.upper()}_WORKER_STOPPING FX_W_STOPPING
-static int step_shutdown(Worker *w) {{
-    FxResult r = FX_OK;
-    (void)r;
-    for (int iter = 0; iter < 1; ++iter) {{
 {b}
-        }}
-    }}
+static int step_shutdown(Worker *w) {{
+    step_shutdown_impl(w, NULL);
     return 0;
 }}
 int main(void) {{
@@ -821,12 +824,12 @@ int main(void) {
             folder = Path(td)
             h = folder / 'h.c'
             h.write_text(harness, encoding='ascii')
-            _build_and_run(self, folder, 'ext_tsan', [h, ROOT / 'src/extensions.c', ROOT / 'src/stream.c', ROOT / 'src/memory.c'], tsan=True)
-            _build_and_run(self, folder, 'ext_asan', [h, ROOT / 'src/extensions.c', ROOT / 'src/stream.c', ROOT / 'src/memory.c'], tsan=False)
+            _build_and_run(self, folder, 'ext_tsan', [h, ROOT / 'src/extensions.c', ROOT / 'src/extensions_providers.c', ROOT / 'src/extensions_streams.c', ROOT / 'src/stream.c', ROOT / 'src/memory.c'], tsan=True)
+            _build_and_run(self, folder, 'ext_asan', [h, ROOT / 'src/extensions.c', ROOT / 'src/extensions_providers.c', ROOT / 'src/extensions_streams.c', ROOT / 'src/stream.c', ROOT / 'src/memory.c'], tsan=False)
             for mname, mtxt in (('mut_logs', mut_logs), ('mut_timers', mut_timers)):
                 mp = folder / f'{mname}.c'
                 mp.write_text(mtxt, encoding='utf-8')
-                mr = _build_and_run(self, folder, mname, [h, mp, ROOT / 'src/stream.c', ROOT / 'src/memory.c'], tsan=True, expect_fail=True)
+                mr = _build_and_run(self, folder, mname, [h, mp, ROOT / 'src/extensions_providers.c', ROOT / 'src/extensions_streams.c', ROOT / 'src/stream.c', ROOT / 'src/memory.c'], tsan=True, expect_fail=True)
                 self.assertEqual(mr.returncode, 45, f'{mname} rc={mr.returncode}\nSTDOUT:{mr.stdout}\nSTDERR:{mr.stderr}')
 
     def test_native_modules_ascii_dirent_and_native_files_sfn(self) -> None:
@@ -834,7 +837,7 @@ int main(void) {
         nm_txt = (ROOT / 'src/native_modules.c').read_text(encoding='utf-8')
         m = re.search(r'static FxResult next_directory\(void \*ctx,FxModuleDirectoryEntry \*out\)\s*\{.*?\n\}', nm_txt, re.S)
         self.assertIsNotNone(m)
-        nf_txt = (ROOT / 'src/native_files.inc').read_text(encoding='utf-8')
+        nf_txt = (ROOT / 'src/native_res_files.c').read_text(encoding='utf-8')
         sfn_idx = nf_txt.find('if (!entry.name[0]) {')
         self.assertGreater(sfn_idx, 0)
         sfn_blk = nf_txt[sfn_idx:nf_txt.find('memcpy(a->data', sfn_idx)]
@@ -912,73 +915,6 @@ int main(void) {{
 
     def test_zr_demo_shutdown_grace_and_safe_format_sfn(self) -> None:
         ensure_gcc_ready(self)
-        zr_txt = (ROOT / 'src/platform/zr_c110/demo_worker.c').read_text(encoding='utf-8')
-        s_idx = zr_txt.find('            if(d->user_context[34] && fx_c110_demo_phase(d)!=PANICKED && !d->stop_grace_expired) {')
-        self.assertGreater(s_idx, 0)
-        e_idx = zr_txt.find('            display_restore(d);', s_idx)
-        self.assertGreater(e_idx, s_idx)
-        grace_blk = zr_txt[s_idx:e_idx]
-        p_idx = zr_txt.find('    if(d->user_context[34]) {\n        uint64_t op_now=now();')
-        self.assertGreater(p_idx, 0)
-        pe_idx = zr_txt.find('    int returned=-1;', p_idx)
-        self.assertGreater(pe_idx, p_idx)
-        op_blk = zr_txt[p_idx:pe_idx]
-        zr_harness = f"""
-#include "fenestra.h"
-#include <assert.h>
-#include <stdint.h>
-enum {{ ACTIVE=2, PANICKED=5 }};
-typedef struct {{ uint32_t phase; }} FakeRt;
-typedef struct {{ FakeRt runtime; }} FakeLoader;
-typedef struct {{ FakeLoader loader; }} FakeExt;
-typedef struct {{
-    uint64_t user_context[40], invocation_deadline, stop_grace_deadline;
-    uint32_t stop_grace_expired, stop_notified, operation, phase;
-    FakeExt extension;
-    int faulted; FxResult fault_err;
-}} FxC110Demo;
-static uint64_t g_now = 1000u;
-static int g_op_mode = 0;
-static uint64_t now(void) {{ return g_now; }}
-static uint32_t fx_c110_demo_phase(const FxC110Demo *d) {{ return d->phase; }}
-static void fail(FxC110Demo *d, FxResult r) {{ d->faulted = 1; d->fault_err = r; d->phase = PANICKED; }}
-static int private_operation(FxC110Demo *d) {{
-{op_blk}
-    if (g_op_mode == 1) {{ d->extension.loader.runtime.phase = FX_PANIC; return FX_TIMEOUT; }}
-    return FX_OK;
-}}
-static FxResult private_checked(FxC110Demo *d, int (*fn)(FxC110Demo *)) {{
-    if (g_op_mode == 2) g_now += 250u;
-    if (g_op_mode == 3) g_now = UINT64_MAX;
-    return (FxResult)fn(d);
-}}
-static void step(FxC110Demo *d) {{
-    FxResult r = FX_OK; (void)r;
-{grace_blk}
-}}
-int main(void) {{
-    FxC110Demo d = {{0}};
-    d.phase = ACTIVE; d.user_context[34] = 1u; g_op_mode = 2; g_now = 1000u;
-    step(&d);
-    assert(!d.faulted && d.phase == ACTIVE && d.stop_grace_expired == 1u && d.stop_notified == 2u);
-
-    FxC110Demo d2 = {{0}};
-    d2.phase = ACTIVE; d2.user_context[34] = 1u; g_op_mode = 3; g_now = 1000u;
-    step(&d2);
-    assert(d2.faulted && d2.fault_err == FX_CAPABILITY);
-
-    FxC110Demo d3 = {{0}};
-    d3.phase = ACTIVE; d3.user_context[34] = 1u; g_op_mode = 1; g_now = 1000u;
-    step(&d3);
-    assert(d3.faulted && d3.fault_err == FX_TIMEOUT);
-
-    FxC110Demo d4 = {{0}};
-    d4.phase = ACTIVE; d4.user_context[34] = 1u; g_op_mode = 0; g_now = UINT64_MAX - 100u;
-    step(&d4);
-    assert(d4.faulted && d4.fault_err == FX_CAPABILITY);
-    return 0;
-}}
-"""
         sf_path = to_runner_path(ROOT / 'src/card_safe_format.c')
         sf_harness = f"""
 #include "{sf_path}"
@@ -1002,9 +938,6 @@ int main(void) {{
 """
         with tempfile.TemporaryDirectory(dir=default_tmp_root(), prefix='r12-zr-sf-') as td:
             folder = Path(td)
-            zp = folder / 'zr_grace.c'
-            zp.write_text(zr_harness, encoding='ascii')
-            _build_and_run(self, folder, 'zr_grace', [zp])
             sp = folder / 'sf_sfn.c'
             sp.write_text(sf_harness, encoding='ascii')
             _build_and_run(self, folder, 'sf_sfn', [sp, ROOT / 'src/memory.c'])
@@ -1178,7 +1111,7 @@ int main(void) {{
             folder = Path(td)
             h = folder / 'h.c'
             h.write_text(harness, encoding='ascii')
-            _build_and_run(self, folder, 'fnr2_ov', [h, ROOT / 'src/overlay_ranges.c', ROOT / 'src/sha256.c', ROOT / 'src/memory.c'])
+            _build_and_run(self, folder, 'fnr2_ov', [h, ROOT / 'linux/overlay_recipe.c', ROOT / 'src/overlay_ranges.c', ROOT / 'src/sha256.c', ROOT / 'src/memory.c'])
 
 
 if __name__ == '__main__':

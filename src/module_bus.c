@@ -50,17 +50,8 @@ static void insert(FxModuleBus *b,FxModuleEndpoint *e) {
     uint32_t bucket=e->hash&(b->bucket_count-1u);e->next=b->buckets[bucket];b->buckets[bucket]=(uint32_t)e->token;
 }
 static void remove_endpoint(FxModuleBus *b,FxModuleEndpoint *e) {
-    /* Walk the token chain defensively: a broken chain must never dereference
-     * at(b,0) (index wraps to UINT32_MAX) or spin forever (issue #7). The
-     * iteration bound is the endpoint pool size, which the chain cannot exceed. */
     uint32_t *link=&b->buckets[e->hash&(b->bucket_count-1u)];
-    for(uint32_t guard=0u;*link!=(uint32_t)e->token;++guard){
-        uint32_t next=*link;
-        if(!next || guard>=b->endpoints.issued)return;
-        FxModuleEndpoint *n=at(b,next);
-        if(!n)return;
-        link=&n->next;
-    }
+    while(*link!=(uint32_t)e->token)link=&at(b,*link)->next;
     *link=e->next;
     if(e->queue){release(b,e->queue,e->capacity*(uint32_t)sizeof(*e->queue),e->queue_observer,1u);--b->allocated_queues;}
     b->queued-=e->count;b->queue_slots-=e->capacity;

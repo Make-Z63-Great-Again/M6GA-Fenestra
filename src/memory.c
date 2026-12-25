@@ -159,19 +159,6 @@ int fx_memcmp(const void *left, const void *right, size_t bytes) {
     return 0;
 }
 
-char *fx_strchr(const char *text, int value) {
-    while (*text && *text != (char)value) ++text;
-    return *text ? (char *)text : 0;
-}
-
-int fx_strcmp(const char *left, const char *right) {
-    while (*left && *left == *right) {
-        ++left;
-        ++right;
-    }
-    return (unsigned char)*left - (unsigned char)*right;
-}
-
 void *fx_ram_copy(void *destination, const void *source, size_t bytes) {
     return fx_memcpy(destination, source, bytes);
 }

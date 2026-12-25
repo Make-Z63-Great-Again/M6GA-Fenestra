@@ -44,6 +44,24 @@ PATTERNS = (
 )
 
 
+# Strict allowlist for known upstream synthetic test fixtures that contain
+# harmless example drive letters or temp filenames.
+ALLOWLIST = {
+    ("tests/_native_runner.py", "windows_host_path", "r'C:\\Windows'"),
+    ("tests/test_r9_fixes.py", "windows_host_path", "r'D:\\mingw64\\bin'"),
+    ("tests/test_review_fixes_b4870e7.py", "windows_host_path", "D:\\#proj\\a.h"),
+    ("tests/test_review_fixes_b4870e7.py", "windows_host_path", "D:\\dir\\with\\ space.h"),
+    ("tests/test_zplugin.py", "firmware_filename", "tdir / 'eg.bin'"),
+}
+
+
+def is_allowlisted(relative: str, name: str, line: str) -> bool:
+    return any(
+        rel == relative and pat == name and snippet in line
+        for rel, pat, snippet in ALLOWLIST
+    )
+
+
 def files():
     for path in sorted(ROOT.rglob("*")):
         if any(part in {".git", "build", "card_file", "__pycache__", ".venv"} for part in path.parts):
@@ -83,7 +101,7 @@ def main() -> int:
         scanned += 1
         for number, line in enumerate(text.splitlines(), 1):
             for name, pattern in PATTERNS:
-                if pattern.search(line):
+                if pattern.search(line) and not is_allowlisted(relative, name, line):
                     findings.append((relative, number, name, line.strip()))
     if findings:
         for relative, number, name, line in findings:

@@ -82,7 +82,6 @@ typedef struct {
     uint32_t boot_drive,payload_flags;
     /* Borrowed FNB3 extension metadata [24..header_bytes) valid during entry(). */
     const void *header_extra;
-    /* Packed Loader version when FX_CARD_BOOT_FLAG_LOADER_VERSION is set. */
     uint32_t header_extra_bytes,reserved;
     /* v1.0 loader_abi = 3 PIE DDR runtime bounds & MMU RX/RW protector (offset 104+): */
     uint64_t image_base;

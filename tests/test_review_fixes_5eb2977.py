@@ -48,19 +48,19 @@ def _compile_run(d: Path, name: str, sources: list[Path], code: str, extra_flags
 class ReviewFixes5eb2977Tests(unittest.TestCase):
     def test_api_reference_table_and_oz_list_parity(self) -> None:
         lines = (ROOT / 'docs/api-reference.md').read_text(encoding='utf-8').splitlines()
-        hdr_idx = next(i for i, ln in enumerate(lines) if ln.startswith('| Name | ZR C1.10 | Z9 C5.32 |'))
+        hdr_idx = next(i for i, ln in enumerate(lines) if ln.startswith('| Name | ZR C1.10 | Z9 C5.32 | Z6III C2.01 |'))
         doc_rows: dict[str, list[str]] = {}
         for ln in lines[hdr_idx + 2:]:
             if not ln.startswith('|'):
                 break
             cols = [c.strip() for c in ln.strip().strip('|').split('|')]
-            self.assertEqual(len(cols), 3, f'malformed api-reference row: {ln}')
+            self.assertEqual(len(cols), 4, f'malformed api-reference row: {ln}')
             self.assertTrue(cols[0].startswith('`') and cols[0].endswith('`'), cols[0])
             doc_rows[cols[0][1:-1]] = cols[1:]
-        all_names = sorted(set().union(*(PROFILES[t]['functions'] for t in ('zr-c110', 'z9-c532'))))
+        all_names = sorted(set().union(*(PROFILES[t]['functions'] for t in ('zr-c110', 'z9-c532', 'z63-c201'))))
         self.assertEqual(sorted(doc_rows), all_names)
         for name in all_names:
-            want = ['Available' if name in PROFILES[t]['functions'] else 'Not registered' for t in ('zr-c110', 'z9-c532')]
+            want = ['Available' if name in PROFILES[t]['functions'] else 'Not registered' for t in ('zr-c110', 'z9-c532', 'z63-c201')]
             self.assertEqual(doc_rows[name], want, name)
         # Verify every cold-path -Oz file listed in platform_profiles.py exists.
         import platform_profiles
@@ -142,7 +142,7 @@ class ReviewFixes5eb2977Tests(unittest.TestCase):
         # pack_module: main() must not invoke target_c110.load_profile() for --portable or non-ZR targets.
         import pack_module
         import target_c110
-        for extra_argv in (['--target', 'z9-c532'], ['--portable', '--entry-abi', 'services']):
+        for extra_argv in (['--target', 'z63-c201'], ['--portable', '--entry-abi', 'services']):
             with mock.patch.object(target_c110, 'load_profile', side_effect=AssertionError('unexpected load_profile')), \
                  mock.patch.object(pack_module, 'pack', return_value=b'\x00' * 64):
                 with tempfile.TemporaryDirectory(prefix='fenestra-5eb-pm-', dir=TMP_ROOT) as td:
@@ -154,31 +154,33 @@ class ReviewFixes5eb2977Tests(unittest.TestCase):
                     self.assertTrue(out_wlm.is_file())
 
     def test_source_contracts_uaf_cancel_and_ptp_caps(self) -> None:
-        zr_srv = (ROOT / 'src/platform/zr_c110/services.c').read_text(encoding='utf-8')
-        self.assertLess(zr_srv.index('fx_platform_bind_module('), zr_srv.index('fx_ui_dispatch_register('))
-        self.assertIn('if(p->nor_auto_cookie) (void)fx_platform_stop(p,0);', zr_srv)
-        zr_st = (ROOT / 'src/platform/zr_c110/startup.c').read_text(encoding='utf-8')
-        self.assertIn('if(!modules_stopped)', zr_st)
-        self.assertNotIn('if(ep_changed)modules_stopped=0;', zr_st)
-        for port in ('z9_c532',):
-            ptp_src = (ROOT / f'src/platform/{port}/ptp.c').read_text(encoding='utf-8')
-            caps_line = next(ln for ln in ptp_src.splitlines() if ln.startswith('#define CAPS '))
-            self.assertNotIn('FX_PTP_OBSERVATION', caps_line)
-            menu_src = (ROOT / f'src/platform/{port}/menu.c').read_text(encoding='utf-8')
-            self.assertIn('fx_observation_cancel(obs,FX_OBS_LOCAL_REVOKE)', menu_src)
-            self.assertIn('fx_observation_quiesced(obs)', menu_src)
-        nor_src = (ROOT / 'src/nor_redirect.c').read_text(encoding='utf-8')
-        self.assertIn('xlate_contiguous(p, channel, 1u, tmp_pa, bytes)', nor_src)
-        self.assertIn('xlate_contiguous(p, channel, 1u, dst, bytes)', nor_src)
-        self.assertIn('xlate_contiguous(p, channel, 0u, src, bytes)', nor_src)
-        self.assertIn('target_matched = 0;', nor_src)
+        common_wk = (ROOT / 'src/platform/common/port_module_worker.c').read_text(encoding='utf-8')
+        self.assertIn('fx_platform_bind_module(', common_wk)
+        common_loader = (ROOT / 'src/platform/common/port_loader.c').read_text(encoding='utf-8')
+        self.assertIn('fx_ui_dispatch_register(', common_loader)
+        self.assertIn('fx_observation_cancel(obs, FX_OBS_LOCAL_REVOKE)', common_loader)
+        self.assertIn('fx_observation_quiesced(obs)', common_loader)
+        self.assertIn('hal->features->extra_quiesced', common_loader)
+        zr_feat = (ROOT / 'src/platform/zr_c110/zr_features.c').read_text(encoding='utf-8')
+        self.assertIn('fx_c110_observation_quiesced()', zr_feat)
+        for port in ('z9_c532', 'z63_c201'):
+            hal_src = (ROOT / f'src/platform/{port}/hal_profile.c').read_text(encoding='utf-8')
+            caps_idx = hal_src.index('_PTP_CAPS')
+            caps_blk = hal_src[caps_idx:caps_idx + 240]
+            self.assertNotIn('FX_PTP_OBSERVATION', caps_blk)
+        nor_file = (ROOT / 'src/nor_redirect_file.c').read_text(encoding='utf-8')
+        nor_dma = (ROOT / 'src/nor_redirect_dma.c').read_text(encoding='utf-8')
+        self.assertIn('xlate_contiguous(p, channel, 1u, tmp_pa, bytes)', nor_dma)
+        self.assertIn('xlate_contiguous(p, channel, 1u, dst, bytes)', nor_dma)
+        self.assertIn('xlate_contiguous(p, channel, 0u, src, bytes)', nor_dma)
+        self.assertIn('target_matched = 0;', nor_file)
         boot_src = (ROOT / 'src/card_boot_native.c').read_text(encoding='utf-8')
         self.assertIn('if(src_data)return FX_BUSY;', boot_src)
         lin_src = (ROOT / 'src/native_linux.c').read_text(encoding='utf-8')
-        self.assertIn('read_invalidate((uint8_t *)(uintptr_t)text,96u);', lin_src)
+        self.assertIn('uint32_t len=copy_rx_text(text,rx_buf);', lin_src)
+        self.assertIn('read_invalidate((uint8_t *)cur,step);', lin_src)
+        self.assertIn('if(range_non_cacheable((uintptr_t)p,n))', lin_src)
         self.assertIn('if(!agent_quiesced(s))', lin_src)
-        zr_st = (ROOT / 'src/platform/zr_c110/startup.c').read_text(encoding='utf-8')
-        self.assertIn('fx_c110_ptp_quiesced()', zr_st)
 
     def test_rtos_no_pulse_vprintf_create_fail_and_bin_alloc(self) -> None:
         TMP_ROOT.mkdir(parents=True, exist_ok=True)
@@ -344,7 +346,7 @@ static FxLinuxBridge *get_lin(void) { return &g_lin; }
 static FxPtp *get_ptp(void) { return &g_ptp; }
 static uint32_t orig_rx(uint32_t op, const uint8_t *p) { (void)op; (void)p; return 0u; }
 static uint8_t g_stage_pool[65536];
-static volatile uint32_t g_stage_allocs = 0u, g_stage_releases = 0u;
+static uint32_t g_stage_allocs = 0u, g_stage_releases = 0u;
 static uint8_t *alloc_s(uint32_t n) { (void)n; ++g_stage_allocs; return n <= sizeof(g_stage_pool) ? g_stage_pool : NULL; }
 static void rel_s(void *p) { (void)p; ++g_stage_releases; }
 static int32_t off_s(const void *p) { (void)p; return -1; }
@@ -551,7 +553,7 @@ int main(void) {
 """
         with tempfile.TemporaryDirectory(prefix='fenestra-5eb-misc-', dir=TMP_ROOT) as td:
             r = _compile_run(Path(td), 'misc5eb', [
-                ROOT / 'src/hud.c', ROOT / 'src/scene.c', ROOT / 'src/native_mmu_engine.c',
+                ROOT / 'src/hud.c', ROOT / 'src/scene.c', ROOT / 'src/native_mmu_engine.c', ROOT / 'src/mmu_geometry.c',
                 ROOT / 'src/native_linux.c', ROOT / 'src/ptp.c', ROOT / 'src/transfers.c',
                 ROOT / 'src/memory.c',
             ], harness)
@@ -559,17 +561,17 @@ int main(void) {
 
     def test_three_port_nvm_latch_serializes_concurrent_callers(self) -> None:
         import re
-        for label, rel in (('zr', 'src/platform/zr_c110/menu.c'),
-                           ('z9', 'src/platform/z9_c532/menu.c'),
-                           ('z63', 'src/platform/z63_c201/menu.c')):
+        for label, rel in (('common', 'src/platform/common/port_state.c'),):
             txt = (ROOT / rel).read_text(encoding='utf-8')
             m = re.search(r'int fx_port_nvm_guard_latch\(void\)\s*\{.*?\n\}', txt, re.S)
             self.assertIsNotNone(m, rel)
             body = m.group(0).replace('FX_CARD_PORT_INPUTS', 'FX_TEST_CARD_INPUTS')
+            body = body.replace('FxPortState', 'State')
             body = body.replace('fx_card_port_nvm_on_latch()', 'g_on_latch()')
+            body = body.replace('fx_port_state()', '(&g_state)')
             body = body.replace('state()', '(&g_state)')
-            body = body.replace('__asm__ volatile("dmb ish":::"memory");', 'atomic_thread_fence(memory_order_release);')
-            body = body.replace('FN(FX_PORT_TASK_DELAY,int32_t (*)(uint32_t))(1u)', 'usleep(1000)')
+            body = re.sub(r'__asm__ volatile\("dmb ish"\s*:::\s*"memory"\);', 'atomic_thread_fence(memory_order_release);', body)
+            body = re.sub(r'(?:FX_PORT_)?FN\(FX_PORT_TASK_DELAY,\s*int32_t \(\*\)\(uint32_t\)\)\(1u\)', 'usleep(1000)', body)
             # Run on GCC with pthread + TSan to verify no double invocation or early FX_OK.
             ensure_tsan_ready(self)
             code = f"""

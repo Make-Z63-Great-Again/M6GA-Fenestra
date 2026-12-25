@@ -4,138 +4,9 @@ from __future__ import annotations
 import struct
 
 from platform_profiles import BASE
+from profile_registry import nvm_guard_specs
 
-SPECS = {
-    'z63-c202': dict(
-        block_table=None,
-        block_table_count=0x7b,
-        write_schema_site=0x40d72e14,
-        write_schema_before='ff8302d1',
-        write_schema_sig='ff8302d1fe3b00f9f65708a9f44f09a9',
-        write_block_site=0x40d72ee4,
-        write_block_before='ff0301d1',
-        write_block_sig='ff0301d1fe1300f9f44f03a908040051',
-        erase_block_site=0x40d7294c,
-        erase_block_before='ff4302d1',
-        erase_block_sig='ff4302d1fe3300f9f65707a9f44f08a9',
-        block_ids=(),
-    ),
-    'z63-c201': dict(
-        block_table=0x440be158,
-        block_table_count=0x85,
-        write_schema_site=0x40d72e14,
-        write_schema_before='ff8302d1',
-        write_schema_sig='ff8302d1fe3b00f9f65708a9f44f09a9',
-        write_block_site=0x40d7294c,
-        write_block_before='ff4302d1',
-        write_block_sig='ff4302d1fe3300f9f65707a9f44f08a9',
-        erase_block_site=0x40d72ee4,
-        erase_block_before='ff0301d1',
-        erase_block_sig='ff0301d1fe1300f9f44f03a908040051',
-        block_ids=(0x07, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x4c, 0x4f, 0x54, 0x56, 0x58),
-    ),
-    'zr-c110': dict(
-        # DataService group-to-NVM-block table (0x7b stride-0x20 records).
-        block_table=0x442e69f8,
-        block_table_count=0x7b,
-        write_schema_site=0x40f82b60,
-        write_schema_before='ff8302d1',
-        write_schema_sig='ff8302d1f63b00f9f55308a9f37b09a9',
-        read_schema_site=0x40f82a78,
-        read_schema_before='ff4302d1',
-        read_schema_sig='ff4302d1f63300f9f55307a9f37b08a9',
-        write_block_site=0x40f82168,
-        write_block_before='ff8302d1',
-        write_block_sig='ff8302d1f83300f9f75b07a9f55308a9',
-        read_block_site=0x40f8283c,
-        read_block_before='f80f1cf8',
-        read_block_sig='f80f1cf8f75b01a9f55302a9f37b03a9',
-        erase_block_site=0x40f82c34,
-        erase_block_before='ff0301d1',
-        erase_block_sig='ff0301d1f41300f9f37b03a9f303002a',
-        block_ids=(0x03, 0x08, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x4e, 0x51, 0x57, 0x59),
-    ),
-    'zr-c200': dict(
-        block_table=0x442f22a8,
-        block_table_count=0x7b,
-        write_schema_site=0x40f84278,
-        write_schema_before='ff8302d1',
-        write_schema_sig='ff8302d1f63b00f9f55308a9f37b09a9',
-        read_schema_site=0x40f84190,
-        read_schema_before='ff4302d1',
-        read_schema_sig='ff4302d1f63300f9f55307a9f37b08a9',
-        write_block_site=0x40f83880,
-        write_block_before='ff8302d1',
-        write_block_sig='ff8302d1f83300f9f75b07a9f55308a9',
-        read_block_site=0x40f83f54,
-        read_block_before='f80f1cf8',
-        read_block_sig='f80f1cf8f75b01a9f55302a9f37b03a9',
-        erase_block_site=0x40f8434c,
-        erase_block_before='ff0301d1',
-        erase_block_sig='ff0301d1f41300f9f37b03a9f303002a',
-        block_ids=(0x03, 0x08, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x4e, 0x51, 0x57, 0x59),
-    ),
-    'z9-c532': dict(
-        block_table=0x433ba1c8,
-        block_table_count=0x7b,
-        write_schema_site=0x40d7173c,
-        write_schema_before='ff8302d1',
-        write_schema_sig='ff8302d1f63b00f9f55308a9f37b09a9',
-        read_schema_site=0x40d71654,
-        read_schema_before='ff4302d1',
-        read_schema_sig='ff4302d1f63300f9f55307a9f37b08a9',
-        write_block_site=0x40d71268,
-        write_block_before='ff4302d1',
-        write_block_sig='ff4302d1f63300f9f55307a9f37b08a9',
-        read_block_site=0x40d71418,
-        read_block_before='f80f1cf8',
-        read_block_sig='f80f1cf8f75b01a9f55302a9f37b03a9',
-        erase_block_site=0x40d71810,
-        erase_block_before='ff0301d1',
-        erase_block_sig='ff0301d1f41300f9f37b03a9f303002a',
-        block_ids=(0x07, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x4b, 0x4f, 0x53),
-    ),
-    'z9-c533': dict(
-        block_table=0x433ba1c8,
-        block_table_count=0x7b,
-        write_schema_site=0x40d7173c,
-        write_schema_before='ff8302d1',
-        write_schema_sig='ff8302d1f63b00f9f55308a9f37b09a9',
-        read_schema_site=0x40d71654,
-        read_schema_before='ff4302d1',
-        read_schema_sig='ff4302d1f63300f9f55307a9f37b08a9',
-        write_block_site=0x40d71268,
-        write_block_before='ff4302d1',
-        write_block_sig='ff4302d1f63300f9f55307a9f37b08a9',
-        read_block_site=0x40d71418,
-        read_block_before='f80f1cf8',
-        read_block_sig='f80f1cf8f75b01a9f55302a9f37b03a9',
-        erase_block_site=0x40d71810,
-        erase_block_before='ff0301d1',
-        erase_block_sig='ff0301d1f41300f9f37b03a9f303002a',
-        block_ids=(0x07, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x4b, 0x4f, 0x53),
-    ),
-    'z63-c201': dict(
-        block_table=0x440be158,
-        block_table_count=0x85,
-        write_schema_site=0x40d72e14,
-        write_schema_before='ff8302d1',
-        write_schema_sig='ff8302d1fe3b00f9f65708a9f44f09a9',
-        read_schema_site=0x40d72d30,
-        read_schema_before='ff4302d1',
-        read_schema_sig='ff4302d1fe3300f9f65707a9f44f08a9',
-        write_block_site=0x40d7294c,
-        write_block_before='ff4302d1',
-        write_block_sig='ff4302d1fe3300f9f65707a9f44f08a9',
-        read_block_site=0x40d72b00,
-        read_block_before='fe0f1cf8',
-        read_block_sig='fe0f1cf8f85f01a9f65702a9f44f03a9',
-        erase_block_site=0x40d72ee4,
-        erase_block_before='ff0301d1',
-        erase_block_sig='ff0301d1fe1300f9f44f03a908040051',
-        block_ids=(0x07, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x4c, 0x4f, 0x54, 0x56, 0x58),
-    ),
-}
+SPECS = nvm_guard_specs()
 
 
 MAX_BLOCK_ID = 4096
@@ -161,24 +32,7 @@ def inspect_nvm_guard(target: str, original: bytes) -> dict:
     if target not in SPECS:
         raise ValueError(f'no NVM persistence guard spec for target {target!r}')
     spec = dict(SPECS[target])
-    if spec.get('block_table') is None:
-        # Z6III: only the three mutation primitives are pinned. Protect every
-        # DataService block until the block table is verified, and expose no
-        # read gates (the Port skips read_schema/read_block routes).
-        for prefix in ('write_schema', 'write_block', 'erase_block'):
-            addr = spec[f'{prefix}_site']
-            want16 = bytes.fromhex(spec[f'{prefix}_sig'])
-            got = original[addr - BASE:addr - BASE + 16]
-            if got != want16:
-                raise ValueError(f'{target} NVM guard preimage mismatch at {prefix}_site ({addr:#x})')
-        spec['block_ids'] = tuple(range(1, MAX_BLOCK_ID))
-        spec['masks'] = block_id_masks(spec['block_ids'])
-        spec['mask_lo'], spec['mask_hi'] = spec['masks'][0], spec['masks'][1] if len(spec['masks']) > 1 else 0
-        spec['replay_blocks'] = ()
-        return spec
     for prefix in ('write_schema', 'read_schema', 'write_block', 'read_block', 'erase_block'):
-        if f'{prefix}_site' not in spec:
-            continue
         addr = spec[f'{prefix}_site']
         want4 = bytes.fromhex(spec[f'{prefix}_before'])
         want16 = bytes.fromhex(spec[f'{prefix}_sig'])

@@ -31,6 +31,7 @@ M1_HARNESS = r"""
 #include "fenestra_resident.h"
 #include "fenestra_native_scene.h"
 #include "fenestra_hooks.h"
+#include "fenestra_nor_cpu_native.h"
 #include "fenestra_native_ui.h"
 #include "fenestra_resources.h"
 #include <assert.h>
@@ -42,7 +43,9 @@ M1_HARNESS = r"""
 #include <time.h>
 
 static FxHookRegistry g_hooks;
+static FxSceneLayerRegistry g_scene_layers;
 FxHookRegistry *fx_native_hooks(void) { return &g_hooks; }
+FxSceneLayerRegistry *fx_core_scene_layers(void) { return &g_scene_layers; }
 static int g_disp_global_ready = 1;
 static int g_disp_current = 1;
 static uint32_t g_disp_caps = FX_SCENE_CAP_GLOBAL | FX_SCENE_CAP_IMAGE;
@@ -698,11 +701,13 @@ int main(void) {
 def _m1_sources(root: Path, overrides: dict[str, Path] | None = None) -> list[Path]:
     rels = [
         'src/resident.c', 'src/worker_wait.c', 'src/capacity.c',
-        'src/platform.c', 'src/binding_store.c', 'src/services.c',
+        'src/platform.c', 'src/platform_bindings.c', 'src/platform_ui_events.c',
+        'src/platform_ui_snapshot.c', 'src/platform_ui_store.c', 'src/binding_store.c', 'src/services.c',
         'src/accounting.c', 'src/native_call.c', 'src/slot_pool.c',
-        'src/module.c', 'src/extensions.c', 'src/stream.c',
+        'src/module.c', 'src/extensions.c', 'src/extensions_providers.c', 'src/extensions_streams.c', 'src/stream.c',
         'src/module_bus.c', 'src/sha256.c', 'src/memory.c',
         'src/native_scene.c', 'src/scene.c', 'src/native_resources.c',
+        'src/native_res_files.c', 'src/native_res_mapping.c', 'src/native_res_events.c',
     ]
     ov = overrides or {}
     return [ov.get(r, root / r) for r in rels]
@@ -710,9 +715,10 @@ def _m1_sources(root: Path, overrides: dict[str, Path] | None = None) -> list[Pa
 
 def _ex_sources(root: Path) -> list[Path]:
     return [root / r for r in (
-        'src/platform.c', 'src/binding_store.c', 'src/services.c',
+        'src/platform.c', 'src/platform_bindings.c', 'src/platform_ui_events.c',
+        'src/platform_ui_snapshot.c', 'src/platform_ui_store.c', 'src/binding_store.c', 'src/services.c',
         'src/accounting.c', 'src/native_call.c', 'src/slot_pool.c',
-        'src/module.c', 'src/extensions.c', 'src/stream.c',
+        'src/module.c', 'src/extensions.c', 'src/extensions_providers.c', 'src/extensions_streams.c', 'src/stream.c',
         'src/module_bus.c', 'src/sha256.c', 'src/memory.c',
     )]
 

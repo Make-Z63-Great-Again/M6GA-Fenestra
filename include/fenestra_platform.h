@@ -16,13 +16,17 @@
 #define FX_UI_CONTROL_BUDGET (1024u * 1024u)
 #define FX_UI_EVENTS 16u
 #define FX_UI_EVENT_BUDGET (1024u * 1024u)
-#define FX_UI_TEXT 48u
-#define FX_UI_TEXT_V2 128u /* Extended UTF-8 label/text/option capacity (SL-19). */
+#define FX_UI_TEXT 128u
+#define FX_UI_TEXT_V2 FX_UI_TEXT /* Canonical wide UTF-8 label/text/option capacity (SL-19 / C5a). */
 #define FX_UI_INPUT_TEXT 128u /* Copied UTF-8 input including NUL; not row text size. */
 #define FX_UI_OPTIONS 8u
 #define FX_UI_MAX_OPTIONS 32u
-#define FX_UI_OPTION_TEXT_V2 48u
-#define FX_UI_CONTROL_V2_BYTES 672u
+#define FX_UI_OPTION_TEXT 48u
+#define FX_UI_OPTION_TEXT_V2 FX_UI_OPTION_TEXT
+#define FX_UI_CONTROL_ABI 2u
+#define FX_UI_CONTROL_BYTES 672u
+#define FX_UI_CONTROL_CANONICAL_BYTES FX_UI_CONTROL_BYTES
+#define FX_UI_CONTROL_V2_BYTES FX_UI_CONTROL_BYTES
 /* UI PUT reply.value[1] is the input serial fence at publication;
  * GET reply.value[2] is the sampled input serial. Existing revision
  * fields and wire structure are unchanged. Useful for virtual rows. */
@@ -71,20 +75,16 @@ typedef struct {
 } FxUiFocus;
 
 
-#define FX_UI_CONTROL_V1_BYTES 384u
 #define FX_UI_TEXT_EVENT_V1_BYTES 152u
+/* Canonical wide UTF-8 UI control (Track C5a): 128B label/text and 8x48B
+ * inline options, with up to FX_UI_MAX_OPTIONS (32) 128B UTF-8 options via
+ * FX_UI_SET_OPTION. Truncated 384B v1 mirror retired. */
 typedef struct {
     uint32_t abi,bytes,id,parent,kind,flags,value,option_count;
-    char label[FX_UI_TEXT],text[FX_UI_TEXT],options[FX_UI_OPTIONS][32];
+    char label[FX_UI_TEXT],text[FX_UI_TEXT],options[FX_UI_OPTIONS][FX_UI_OPTION_TEXT];
 } FxUiControl;
-_Static_assert(sizeof(FxUiControl) == FX_UI_CONTROL_V1_BYTES, "UI control ABI 1");
-/* Wide UTF-8 UI control (ABI 2, SL-19): 128B label/text and 48B inline options,
- * with up to FX_UI_MAX_OPTIONS (32) 128B UTF-8 options via FX_UI_SET_OPTION. */
-typedef struct {
-    uint32_t abi,bytes,id,parent,kind,flags,value,option_count;
-    char label[FX_UI_TEXT_V2],text[FX_UI_TEXT_V2],options[FX_UI_OPTIONS][FX_UI_OPTION_TEXT_V2];
-} FxUiControlV2;
-_Static_assert(sizeof(FxUiControlV2) == FX_UI_CONTROL_V2_BYTES, "UI control ABI 2");
+_Static_assert(sizeof(FxUiControl) == FX_UI_CONTROL_BYTES, "UI control ABI");
+typedef FxUiControl FxUiControlV2;
 typedef struct {
     uint32_t control,index,flags,reserved;
     char text[FX_UI_TEXT_V2];
@@ -114,6 +114,7 @@ typedef struct {uint32_t abi,bytes,slots,identities,live,retired,native_window,f
 _Static_assert(sizeof(FxUiQueueInfo) == 48u, "UiQueueInfo ABI 1");
 _Static_assert(sizeof(FxUiControlCapacity) == 64u, "UiControlCapacity ABI 1");
 typedef struct FxUiControlStore FxUiControlStore;
+typedef struct FxOwnerUi FxOwnerUi;
 /* panic_status is zero until a terminal provider reply, then FxResult+1.
  * BUSY stays pending. Neither acknowledgement nor failure releases storage. */
 typedef struct FxPlatformOwner FxPlatformOwner;
@@ -151,16 +152,13 @@ struct FxPlatformOwner {
     uint32_t owner,generation,capabilities,kind;
     _Atomic uint32_t first_error;
     _Atomic uint32_t phase;
-    uint32_t binding_count,control_count;
+    uint32_t binding_count;
     _Atomic uint32_t revision;
     uint32_t configured;
-    uint64_t next_token,event_serial;
+    uint64_t next_token;
     FxBindingStore bindings;
-    FxUiControl controls[FX_UI_CONTROLS];
-    uint32_t control_revisions[FX_UI_CONTROLS];
-    FxUiEvent events[FX_UI_EVENTS];
-    uint32_t event_head,event_count;
-    _Atomic uint32_t ui_lock,binding_lock,dropped_inputs,ui_references;
+    _Atomic uint32_t binding_lock;
+    FxOwnerUi *ui; /* Core-private UI/event/dispatch subobject (Track C3). */
     void *native_resources; /* Core-owned provider state; never module memory. */
     _Atomic(FxProviderContext *) provider_contexts;
     FxAccountState *accounting; /* Trusted runtime-owned state; not module memory. */
@@ -173,46 +171,12 @@ struct FxPlatformOwner {
     uint8_t *module_image;
     uint32_t module_bytes,module_segment_count,module_entry_abi;
     FxSegment module_segments[FX_MODULE_SEGMENTS];
-    /* Native GUI publishes control/foreground/epoch in one atomic word.
-     * Independent of the finite event queue and the worker's UI lock. */
-    _Atomic uint64_t ui_focus;
-    /* Copied native pages/callbacks remain allocated until reboot. These
-     * passive references do not mean a display provider or DMA is active. */
-    _Atomic uint32_t ui_page_references;
-    /* Stable control slots/IDs are never recycled while native callbacks can
-     * retain them. Display order is separate; retirement is distinct from HIDE. */
-    uint8_t ui_order[FX_UI_CONTROLS];
-    _Atomic uint64_t ui_submission; /* revision<<32 | original focus epoch */
-    char event_text[FX_UI_EVENTS][FX_UI_INPUT_TEXT]; /* Fixed queue storage, no GUI allocation. */
-    /* One native picker per owner. Closing cannot wait for its worker's UI
-     * lock/queue; retain its terminal event until POLL creates queue space.
-     * Native GUI is the sole producer; ui_lock serializes consumers.
-     * 0 empty, 1 producer copying, 2 published. Never recycle owner storage. */
-    _Atomic uint32_t ui_cancel_state;
-    FxUiEvent ui_cancel;
-    /* Core UI dispatcher nodes. Register before publishing/starting this
-     * owner; once registered, this storage and its identity stay until reboot.
-     * No per-publication allocation or global owner-slot bit is required. */
-    _Atomic uintptr_t ui_dispatch_domain;
-    uintptr_t ui_dispatch_registered_next,ui_dispatch_ready_next;
-    _Atomic uint32_t ui_dispatch_queued;
     _Atomic uintptr_t native_ui; /* Profile-created GUI object, retained until reboot. */
-    _Atomic uint32_t ui_presence; /* count low 31, visible bit 31; lock-free menu probe. */
-    uint32_t ui_presence_revision; /* Only accessed while ui_lock is held. */
     void *wake_context; /* Immutable Loader-owned callback context. */
     _Atomic uintptr_t wake_callback;
     _Atomic uint32_t tick_subscriptions;
-    /* Only ui_lock readers access storage. Normal worker requests resize;
-     * native input/focus/hook/cancel callbacks never allocate. */
-    FxIndexMemory ui_event_memory;FxUiTextEvent *ui_event_buffer;
-    _Atomic uint32_t ui_event_capacity;
-    uint32_t ui_event_bytes,ui_event_peak;FxAllocationObserver ui_event_observer;
-    FxUiControlStore *ui_controls;FxIndexMemory ui_control_memory;uint32_t ui_control_budget;
     uint64_t nor_auto_cookie; /* Retained auto-applied embedded FNR1 NOR overlay handle. */
-    uint32_t ui_root_index,ui_live_top_level,ui_visible_count; /* O(1) root & presence tracking (P2-2). */
     _Atomic uint32_t period_ms,budget_ms; /* Dynamic runtime schedule overrides (SL-13); 0 = use entry default. */
-    FxUiControlExt *ui_inline_ext[FX_UI_CONTROLS]; /* Lazy UTF-8/32-option extensions (SL-19). */
-    _Atomic uintptr_t lent_range; /* FxResult (*)(owner,address,bytes): memory a Port lent to this module; 0: none. */
 };
 /* Latch FX_OWNER_FAULT without ever overwriting terminal FX_OWNER_QUIESCED.
  * Returns: 0 if owner is null or already FX_OWNER_QUIESCED;
@@ -240,7 +204,9 @@ static inline int fx_owner_latch_fault(FxPlatformOwner *owner, FxResult error) {
     }
 }
 static inline FxAllocationObserver fx_platform_account_observer(FxPlatformOwner *owner,const char *name) {
-    return owner && owner->account_observer?owner->account_observer(owner,name):(FxAllocationObserver){0};
+    if(owner && owner->account_observer)return owner->account_observer(owner,name);
+    FxAllocationObserver empty={0,0};
+    return empty;
 }
 /* Notification producers publish their queue/data before this coalescing
  * wake. A wake never executes module code on the producer's task/IRQ. */

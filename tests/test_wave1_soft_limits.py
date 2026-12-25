@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 
 import build_card_fenestra
+import build_card_loader
 import card_payload
 import inspect_nor_resource
 import platform_profiles
@@ -311,6 +312,7 @@ int main(int argc, char **argv) {
         """SL-33: Core rebuild changes addresses/exports without breaking an existing Port; header/ABI tampering fails closed."""
         code = r'''
 #include "fenestra_core_port.h"
+#include "fenestra_port_services.h"
 #include "fenestra_memory.h"
 #include <assert.h>
 #include <stdio.h>
@@ -346,8 +348,12 @@ static void build_port(uint8_t *buf, uint32_t *out_bytes, const uint8_t app[32],
     p.install = 256u;
     p.attach = 260u;
     p.dispatch = 264u;
-    for (uint32_t i = 0u; i < FX_CORE_PORT_IMPORT_COUNT; ++i)
-        p.imports[i] = 1024u + (uint64_t)i * 192u;
+    p.services = 1024u;
+    FxPortServicesV3 svc;
+    memset(&svc, 0, sizeof(svc));
+    svc.abi = FX_PORT_SERVICES_ABI;
+    svc.bytes = (uint32_t)sizeof(svc);
+    memcpy(buf + p.services, &svc, sizeof(svc));
     memcpy(buf, &p, sizeof(p));
     if (import_count)
         memcpy(buf + p.core_import_hashes_offset, hashes, (size_t)import_count * 8u);
@@ -368,14 +374,14 @@ int main(void) {
     printf("\n");
 
     const uint64_t hashes[2] = { UINT64_C(0x1000000000000011), UINT64_C(0x9000000000000099) };
-    uint32_t full_relocs[18];
-    for (uint32_t i = 0u; i < 17u; ++i)
+    uint32_t full_relocs[5];
+    for (uint32_t i = 0u; i < 4u; ++i)
         full_relocs[i] = (uint32_t)offsetof(FxCorePort, install) + i * 8u;
-    full_relocs[17] = 256u;
+    full_relocs[4] = 256u;
 
     static uint8_t port_buf[8192];
     uint32_t port_len = 0u;
-    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, full_relocs, 18u);
+    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, full_relocs, 5u);
     assert(fx_core_port_validate(port_buf, port_len, app, abi_a) == FX_OK);
 
     /* Core v1.0.0 exports */
@@ -413,26 +419,26 @@ int main(void) {
     const FxCoreExport core_dup[2] = { { hashes[0], &sym_a2 }, { hashes[0], &sym_a2 } };
     assert(fx_core_port_resolve_iat(core_dup, 2u, hashes, 2u, iat) == FX_INTEGRITY);
 
-    /* Negative 4: omitting ANY of the 17 header pointer relocations fails closed with FX_INTEGRITY. */
-    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, full_relocs, 16u);
+    /* Negative 4: omitting ANY of the 4 header pointer relocations fails closed with FX_INTEGRITY. */
+    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, full_relocs, 3u);
     assert(fx_core_port_validate(port_buf, port_len, app, abi_a) == FX_INTEGRITY);
 
     /* Negative 5: relocation targeting immutable header metadata [0..111] fails closed with FX_INTEGRITY. */
-    uint32_t bad_hdr_rel[18];
+    uint32_t bad_hdr_rel[5];
     bad_hdr_rel[0] = 0u;
-    memcpy(bad_hdr_rel + 1, full_relocs, 17u * sizeof(uint32_t));
-    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, bad_hdr_rel, 18u);
+    memcpy(bad_hdr_rel + 1, full_relocs, 4u * sizeof(uint32_t));
+    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, bad_hdr_rel, 5u);
     assert(fx_core_port_validate(port_buf, port_len, app, abi_a) == FX_INTEGRITY);
 
     /* Negative 6: duplicate relocation offset fails closed with FX_INTEGRITY. */
-    uint32_t dup_hdr_rel[18];
-    memcpy(dup_hdr_rel, full_relocs, 17u * sizeof(uint32_t));
-    dup_hdr_rel[17] = full_relocs[16];
-    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, dup_hdr_rel, 18u);
+    uint32_t dup_hdr_rel[5];
+    memcpy(dup_hdr_rel, full_relocs, 4u * sizeof(uint32_t));
+    dup_hdr_rel[4] = full_relocs[3];
+    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, dup_hdr_rel, 5u);
     assert(fx_core_port_validate(port_buf, port_len, app, abi_a) == FX_INTEGRITY);
 
     /* Negative 7: IAT inside RX region (< rx_bytes) fails closed with FX_BOUNDS. */
-    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, full_relocs, 18u);
+    build_port(port_buf, &port_len, app, abi_a, hashes, 2u, full_relocs, 5u);
     FxCorePort bad;
     memcpy(&bad, port_buf, sizeof(bad));
     bad.core_iat_offset = 2048u;
@@ -797,8 +803,25 @@ int main(void) {
         _compile_and_run_c(self, ['src/card_safe_format.c', 'src/memory.c'], code)
 
     def test_sl08_sl09_sl10_sl26_boot_loader_progress_multiroot_and_alias(self):
-        """SL-08/09/10/26: progress-lease reader/barrier, multi-root MMU, dynamic alias VA."""
-        # 1. Progress-lease & dynamic buffer growth (>512 KiB) on real src/card_payload.c.
+        """SL-08/09/10/26: progress-lease reader/barrier, multi-root MMU, dynamic alias VA, Slot-0 exclusivity."""
+        # 1. Verify Slot-0 exclusive boot (SL-09 dual-slot declined) is still enforced in build_card_loader.
+        from displaced import SITES
+        base_profile = dict(platform_profiles.PROFILES['zr-c110'])
+        bad_profile = dict(base_profile, boot_drives=('A', 'B'))
+        probe, lookup, status_fn = build_card_loader.BOOT_DRIVE['zr-c110']
+        [site] = [addr for sym, addr in SITES['zr-c110'].items() if sym.endswith('_system_original')]
+        max_off = max(site, probe + 20, build_card_loader.RESERVATION_END) - platform_profiles.BASE
+        fake_orig = bytearray(max_off + 64)
+        struct.pack_into('<I', fake_orig, site - platform_profiles.BASE, 0xA9BF7BFD)
+        fake_orig[probe - platform_profiles.BASE:probe - platform_profiles.BASE + 4] = build_card_loader.branch(probe, lookup, True)
+        fake_orig[probe + 16 - platform_profiles.BASE:probe + 20 - platform_profiles.BASE] = build_card_loader.branch(probe + 16, status_fn, True)
+        build_dir = ROOT / 'build'
+        build_dir.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='w1-slot0-', dir=build_dir) as tmp_s0:
+            with self.assertRaises(ValueError):
+                build_card_loader.native_inputs('zr-c110', bad_profile, bytes(fake_orig), Path(tmp_s0))
+
+        # 2. Progress-lease & dynamic buffer growth (>512 KiB) on real src/card_payload.c.
         payload_code = r'''
 #include "fenestra_card_payload.h"
 #include <assert.h>
@@ -889,18 +912,11 @@ static int g_protect_calls = 0;
 static int g_alias0_route_collision = 0;
 static int g_all_aliases_occupied = 0;
 
-static uint64_t g_remap[2]; /* per-page PA override for g_pie[0..4095] / g_pie[4096..] */
-static uintptr_t g_alloc_lo, g_alloc_hi; /* malloc'd DDR window */
-static int g_map_fail = 0, g_unmap_fail = 0;
 static uint64_t mock_probe(uintptr_t va, uint64_t access) {
     (void)access;
     if (va == (uintptr_t)g_ctrl) return UINT64_C(0xa10000000);
-    if (va >= (uintptr_t)g_pie && va < (uintptr_t)g_pie + sizeof(g_pie)) {
-        if (g_remap[(va - (uintptr_t)g_pie) / 4096u]) return g_remap[(va - (uintptr_t)g_pie) / 4096u];
+    if (va >= (uintptr_t)g_pie && va < (uintptr_t)g_pie + sizeof(g_pie))
         return UINT64_C(0xa20000000) + (uint64_t)(va - (uintptr_t)g_pie);
-    }
-    if (g_alloc_lo && va >= g_alloc_lo && va < g_alloc_hi)
-        return UINT64_C(0xa30000000) + (uint64_t)(va - g_alloc_lo);
     if (g_all_aliases_occupied) return UINT64_C(0xa30000000);
     /* Only +0x10000 (FX_ROUTE_ALIASES_BASE) occupied in window 0 -> select_alias MUST skip 0x70000000! */
     if (g_alias0_route_collision && va == UINT64_C(0x70010000))
@@ -913,13 +929,7 @@ static int32_t mock_ctx_attr(void *v, uint64_t va, uint32_t *out, int32_t core) 
     return 0;
 }
 static int32_t mock_ctx_map(void *v, uint64_t va, uint64_t len, uint64_t pa, uint32_t mode, uint32_t dev, int32_t core) {
-    (void)mode; (void)dev; (void)core;
-    if (g_map_fail) return -9;
-    for (uint64_t off = 0u; off < len; off += 4096u) {
-        uintptr_t page = (uintptr_t)(va + off);
-        assert(page >= (uintptr_t)g_pie && page < (uintptr_t)g_pie + sizeof(g_pie));
-        g_remap[(page - (uintptr_t)g_pie) / 4096u] = pa + off;
-    }
+    (void)va; (void)len; (void)pa; (void)mode; (void)dev; (void)core;
     FxNativeMmuContext *ctx = (FxNativeMmuContext *)v;
     g_seen_roots[g_seen_count] = ctx->root;
     g_seen_ops[g_seen_count++] = 1u;
@@ -927,11 +937,8 @@ static int32_t mock_ctx_map(void *v, uint64_t va, uint64_t len, uint64_t pa, uin
     return 0;
 }
 static int32_t mock_ctx_unmap(void *v, uint64_t va, uint64_t len, uint32_t flags, int32_t core) {
-    (void)core;
+    (void)va; (void)len; (void)core;
     assert(flags == 1u);
-    if (g_unmap_fail) return -7;
-    for (uint64_t off = 0u; off < len; off += 4096u)
-        g_remap[((uintptr_t)(va + off) - (uintptr_t)g_pie) / 4096u] = 1u; /* unmapped fault */
     FxNativeMmuContext *ctx = (FxNativeMmuContext *)v;
     g_seen_roots[g_seen_count] = ctx->root;
     g_seen_ops[g_seen_count++] = 2u;
@@ -954,13 +961,7 @@ static int32_t mock_open(const char *p, uint32_t f, uint32_t m) { (void)p; (void
 static uint32_t mock_drv_idx(const char *s) { return s[0] == 'A' ? 0u : 1u; }
 static uint32_t mock_drv_st(uint32_t d) { (void)d; return 0u; }
 static int32_t mock_delay(uint32_t t) { (void)t; return 0; }
-static void *mock_alloc(uint32_t n, uint32_t f) {
-    (void)f;
-    void *p = malloc(n);
-    /* Harness-only: one live private-page allocation at a time. */
-    g_alloc_lo = (uintptr_t)p; g_alloc_hi = g_alloc_lo + n;
-    return p;
-}
+static void *mock_alloc(uint32_t n, uint32_t f) { (void)f; return malloc(n); }
 static void mock_free(void *p) { free(p); }
 static uint32_t mock_read(int32_t fd, void *b, uint32_t n, uint32_t *a) { (void)fd; (void)b; (void)n; *a = 0u; return 0u; }
 static uint32_t mock_close(int32_t fd) { (void)fd; return 0u; }
@@ -1030,37 +1031,7 @@ int main(void) {
     g_all_aliases_occupied = 1;
     assert(fx_card_boot_select_alias() == 0u);
 
-    /* 5. Copy-on-remap page journal: claim moves a code page to a private DDR
-     * copy with its bytes intact, restore puts the original PA back, and no
-     * later patch may re-enter while the journal is in restore state. */
-    /* Single root from here: the 16-slot seen-log would overflow otherwise. */
-    g_mmu.private_roots = 0u; g_seen_count = 0u;
-    memset(g_remap, 0, sizeof(g_remap)); g_alloc_lo = g_alloc_hi = 0; g_map_fail = g_unmap_fail = 0;
-    memset(g_pie, 0x5a, sizeof(g_pie));
-    const uintptr_t pie0 = (uintptr_t)g_pie;
-    const uint64_t pie0_origin = fx_card_boot_translation(pie0, 0u);
-    assert(fx_card_boot_code_write(pie0 + 0x10u, &(uint32_t){0xd503201fu}, 4u) == FX_OK);
-    assert(fx_card_boot_translation(pie0, 0u) != pie0_origin);
-    assert(fx_card_boot_translation(pie0 + 4096u, 0u) == pie0_origin + 4096u); /* neighbour untouched */
-    assert(*(uint32_t *)(pie0 + 0x10u) == 0xd503201fu && *(uint32_t *)(pie0 + 0x14u) == 0x5a5a5a5au);
-    assert(fx_card_boot_ensure_ddr_copy(pie0, 4096u, 1u) == FX_OK); /* idempotent on a claimed page */
-    assert(fx_card_boot_code_write(pie0 + 0x20u, &(uint32_t){0xd4200000u}, 4u) == FX_OK);
-    assert(*(uint32_t *)(pie0 + 0x20u) == 0xd4200000u && *(uint32_t *)(pie0 + 0x10u) == 0xd503201fu);
-    { const uint64_t on_copy = fx_card_boot_translation(pie0, 0u);
-    /* A failed unmap leaves the page on its private copy, reports FX_IO, and a
-     * later restore still brings it home (entry not marked restored). */
-    g_unmap_fail = 1;
-    assert(fx_card_boot_restore_code_pages() == FX_IO);
-    g_unmap_fail = 0;
-    assert(fx_card_boot_translation(pie0, 0u) == on_copy);
-    assert(*(uint32_t *)(pie0 + 0x20u) == 0xd4200000u); }
-    assert(fx_card_boot_restore_code_pages() == FX_OK);
-    assert(fx_card_boot_translation(pie0, 0u) == pie0_origin);
-    assert(fx_card_boot_restore_code_pages() == FX_OK); /* second call is a no-op */
-    assert(fx_card_boot_translation(pie0, 0u) == pie0_origin);
-    assert(fx_card_boot_code_write(pie0 + 0x30u, &(uint32_t){0u}, 4u) == FX_INTERRUPTED);
-
-    /* 6. Slot-0 exclusive boot open rejects B: and accepts A:. */
+    /* 5. Slot-0 exclusive boot open rejects B: and accepts A:. */
     assert(fx_card_boot_open(0, "B:\\FENESTRA\\BOOT.BIN", FX_TEXT_READ) == -1);
     assert(fx_card_boot_open(0, "A:\\FENESTRA\\BOOT.BIN", FX_TEXT_READ) == 7);
     return 0;
@@ -1121,8 +1092,6 @@ int main(void) {
                 'static int g_mode = 0;\n'
                 'static uint32_t g_polls = 0u;\n'
                 'FxResult fx_card_boot_ensure_alias(uintptr_t a, uintptr_t b) { (void)a; (void)b; return FX_OK; }\n'
-                'FxResult fx_card_boot_ensure_ddr_copy(uintptr_t a, uint32_t b, uint32_t c) { (void)a; (void)b; (void)c; return FX_OK; }\n'
-                'FxResult fx_card_boot_restore_code_pages(void) { return FX_OK; }\n'
                 'int fx_card_boot_alias_live(uintptr_t a, uintptr_t b) { (void)a; (void)b; return 1; }\n'
                 'FxResult fx_card_boot_map_alias(uintptr_t a, uintptr_t b) { (void)a; (void)b; return FX_OK; }\n'
                 'FxResult fx_card_boot_unmap_alias(uintptr_t a) { (void)a; return FX_OK; }\n'
@@ -1363,13 +1332,6 @@ int main(void) {
     FxExecLayout lay;
     assert(fx_exec_layout(4096u, 8192u, 4096u, 4096u, 0u, &lay) == FX_OK);
     assert(lay.tables >= 27u);
-    FxExecLayout tight;
-    FxModuleStacks small = { 32768u, 16384u };
-    assert(fx_exec_layout_stacks_tables(4096u, 8192u, 4096u, 4096u, 0u, small, 6u, &tight) == FX_OK);
-    assert(tight.tables == 6u && tight.native_stack_bytes == 32768u && tight.user_stack_bytes == 16384u);
-    assert(tight.user_tables == tight.private_tables + 6u * 4096u);
-    assert(fx_exec_layout_stacks_tables(4096u, 8192u, 4096u, 4096u, 0u, small, 2u, &tight) == FX_ARGUMENT);
-    assert(fx_exec_layout_stacks_tables(4096u, 8192u, 4096u, 4096u, 0u, small, 257u, &tight) == FX_BUDGET);
     return 0;
 }
 '''

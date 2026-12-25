@@ -8,6 +8,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -44,43 +45,20 @@ class ReviewFixesE033e54Tests(unittest.TestCase):
     def test_abi_descriptor_covers_all_shared_state_and_rejects_legacy_digest(self) -> None:
         code = r'''
 #include "fenestra_core_port.h"
-#include "fenestra_hooks.h"
-#include "fenestra_nor_redirect.h"
-#include "fenestra_native_display.h"
-#include "fenestra_native_linux.h"
-#include "fenestra_native_ptp.h"
-#include "fenestra_native_rtos.h"
-#include "fenestra_native_ui_dispatch.h"
-#include "fenestra_native_mapping.h"
-#include "fenestra_native_apps.h"
-#include "fenestra_module_bus.h"
-#include "fenestra_platform_native.h"
-#include "fenestra_nvm_virtual.h"
-#include "fenestra_ptp.h"
-#include "fenestra_observation.h"
-#include "fenestra_startup_service.h"
-#include "fenestra_startup_files.h"
-#include "fenestra_native_font.h"
-#include "fenestra_text_regions.h"
-#include "fenestra_shared_accounts.h"
-#include "fenestra_capacity.h"
-#include "fenestra_native_ui_pager.h"
-#include "fenestra_native_modules.h"
+#include "fenestra_port_services.h"
 #include "fenestra_native_menu.h"
-#include "fenestra_native_ui.h"
-#include "fenestra_nor_sdk.h"
 #include "fenestra_memory.h"
 #include <assert.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
-extern const uint32_t fx_core_abi_descriptor[147];
+extern const uint32_t fx_core_abi_descriptor[14];
 
 static void build_port(uint8_t *buf, uint32_t *out_bytes, const uint8_t app[32],
                        const uint8_t core_abi[32]) {
     uint32_t rx_bytes = 4096u, rw_file = 64u, rw_mem = 64u;
-    uint32_t reloc_cnt = 17u;
+    uint32_t reloc_cnt = 4u;
     uint32_t reloc_off = rx_bytes + rw_file;
     uint32_t total = reloc_off + reloc_cnt * 4u;
     memset(buf, 0, total);
@@ -98,11 +76,14 @@ static void build_port(uint8_t *buf, uint32_t *out_bytes, const uint8_t app[32],
     p.reloc_count = reloc_cnt;
     p.core_import_hashes_offset = 512u;
     p.core_iat_offset = rx_bytes;
-    p.install = 256u; p.attach = 260u; p.dispatch = 264u;
-    for (uint32_t i = 0u; i < FX_CORE_PORT_IMPORT_COUNT; ++i)
-        p.imports[i] = 1024u + (uint64_t)i * 192u;
+    p.install = 256u; p.attach = 260u; p.dispatch = 264u; p.services = 1024u;
+    FxPortServicesV3 svc;
+    memset(&svc, 0, sizeof(svc));
+    svc.abi = FX_PORT_SERVICES_ABI;
+    svc.bytes = (uint32_t)sizeof(svc);
+    memcpy(buf + p.services, &svc, sizeof(svc));
     memcpy(buf, &p, sizeof(p));
-    for (uint32_t i = 0u; i < 17u; ++i) {
+    for (uint32_t i = 0u; i < 4u; ++i) {
         uint32_t off = (uint32_t)offsetof(FxCorePort, install) + i * 8u;
         memcpy(buf + reloc_off + i * 4u, &off, 4u);
     }
@@ -112,7 +93,7 @@ static void build_port(uint8_t *buf, uint32_t *out_bytes, const uint8_t app[32],
 }
 
 int main(void) {
-    const uint32_t desc_count = 147u;
+    const uint32_t desc_count = 14u;
     uint8_t digest[32];
     fx_core_port_abi_digest(digest);
     for (uint32_t i = 0u; i < 32u; ++i) printf("%02x", digest[i]);
@@ -121,23 +102,25 @@ int main(void) {
         printf("%u%c", fx_core_abi_descriptor[i], i + 1u == desc_count ? '\n' : ',');
     assert(fx_core_abi_descriptor[0] == FX_CORE_PORT_ABI);
     assert(fx_core_abi_descriptor[1] == (uint32_t)sizeof(FxCorePort));
-    assert(fx_core_abi_descriptor[2] == FX_CORE_PORT_IMPORT_COUNT);
+    assert(fx_core_abi_descriptor[4] == (uint32_t)sizeof(FxPortServicesV3));
 
-    /* Legacy 10-word and 30-word digests MUST fail closed with FX_INTEGRITY. */
+    /* Legacy v2 domain tag AND truncated 10-word v3 digest MUST fail closed with FX_INTEGRITY. */
     uint8_t app[32], old_abi[32], buf[8192];
     memset(app, 0x33, sizeof(app));
     uint32_t len = 0u;
-    for (uint32_t old_n = 10u; old_n <= 30u; old_n += 20u) {
-        uint8_t raw[14 + 120];
-        memcpy(raw, "FXPORT-ABI-v2:", 14u);
-        for (uint32_t i = 0u; i < old_n; ++i) {
+    const char *tags[2] = { "FXPORT-ABI-v2:", "FXPORT-ABI-v3:" };
+    const uint32_t lens[2] = { 14u, 10u };
+    for (uint32_t t = 0u; t < 2u; ++t) {
+        uint8_t raw[14 + 56];
+        memcpy(raw, tags[t], 14u);
+        for (uint32_t i = 0u; i < lens[t]; ++i) {
             uint32_t v = fx_core_abi_descriptor[i];
             raw[14u + i * 4u + 0u] = (uint8_t)(v & 0xffu);
             raw[14u + i * 4u + 1u] = (uint8_t)((v >> 8) & 0xffu);
             raw[14u + i * 4u + 2u] = (uint8_t)((v >> 16) & 0xffu);
             raw[14u + i * 4u + 3u] = (uint8_t)((v >> 24) & 0xffu);
         }
-        fx_sha256(raw, 14u + old_n * 4u, old_abi);
+        fx_sha256(raw, 14u + lens[t] * 4u, old_abi);
         assert(memcmp(old_abi, digest, 32u) != 0);
         build_port(buf, &len, app, old_abi);
         assert(fx_core_port_validate(buf, len, app, digest) == FX_INTEGRITY);
@@ -147,58 +130,43 @@ int main(void) {
     return 0;
 }
 '''
-        desc_count = 147
+        desc_count = 14
         core_port_txt = (ROOT / 'src/core_port.c').read_text(encoding='utf-8')
         m = re.search(r'const uint32_t fx_core_abi_descriptor\[\]\s*=\s*\{([^}]+)\};', core_port_txt)
         assert m is not None
-        entries = [line.strip().rstrip(',') for line in m.group(1).splitlines() if line.strip() and not line.strip().startswith('/*')]
+        # Count top-level comma-separated entries in v3 descriptor
+        entries = [x.strip() for x in re.split(r',\s*(?![^()]*\))', m.group(1).strip()) if x.strip()]
         self.assertEqual(len(entries), desc_count)
-        self.assertGreaterEqual(sum(1 for e in entries if e.startswith('(uint32_t)offsetof(')), 27)
         out = _run_c(self, ['src/core_port.c', 'src/card_payload.c', 'src/sha256.c', 'src/memory.c'], code)
         lines = out.strip().splitlines()
         c_digest = lines[0]
         words = [int(x) for x in lines[1].split(',')]
         self.assertEqual(len(words), desc_count)
-        py_digest = hashlib.sha256(b'FXPORT-ABI-v2:' + struct.pack(f'<{desc_count}I', *words)).hexdigest()
-        py_legacy10 = hashlib.sha256(b'FXPORT-ABI-v2:' + struct.pack('<10I', *words[:10])).hexdigest()
-        py_legacy30 = hashlib.sha256(b'FXPORT-ABI-v2:' + struct.pack('<30I', *words[:30])).hexdigest()
+        py_digest = hashlib.sha256(b'FXPORT-ABI-v3:' + struct.pack(f'<{desc_count}I', *words)).hexdigest()
+        py_legacy_v2 = hashlib.sha256(b'FXPORT-ABI-v2:' + struct.pack(f'<{desc_count}I', *words)).hexdigest()
+        py_trunc10 = hashlib.sha256(b'FXPORT-ABI-v3:' + struct.pack('<10I', *words[:10])).hexdigest()
         self.assertEqual(c_digest, py_digest)
-        self.assertNotEqual(c_digest, py_legacy10)
-        self.assertNotEqual(c_digest, py_legacy30)
+        self.assertNotEqual(c_digest, py_legacy_v2)
+        self.assertNotEqual(c_digest, py_trunc10)
 
-        # Automated audit: EVERY non-opaque Fx* struct in SHARED Core<->Port APIs called by src/platform/
-        # must have sizeof(Fx...) covered in fx_core_abi_descriptor[] (catches future ABI gaps!).
+        # Automated audit: every Core<->Port v3 boundary struct (FxCorePort, FxPortServicesV3,
+        # immutable HAL profiles, and stock Nikon GUI ABI structs) is fingerprinted in the 14-word descriptor.
         covered = set(re.findall(r'sizeof\((Fx\w+)\)', core_port_txt))
+        required_v3_boundary = {
+            'FxCorePort', 'FxCardPayloadBoot', 'FxImageBounds', 'FxPortServicesV3',
+            'FxPortCoreCallbacks', 'FxNativeDisplayProfile', 'FxNativeUiDispatchProfile',
+            'FxNativePtpProfile', 'FxNativeLinuxProfile', 'FxNativeRtosProfile',
+            'FxNorCpuNativeProfile', 'FxNvmReplaySpec',
+            'FxNativePage', 'FxNativeDescriptor', 'FxNativeRow', 'FxNativeEvent',
+        }
+        self.assertEqual(sorted(required_v3_boundary - covered), [])
         bcf = (ROOT / 'host/build_card_fenestra.py').read_text(encoding='utf-8')
-        ms = re.search(r"SHARED\s*=\s*tuple\('src/'\s*\+\s*name\s+for\s+name\s+in\s+'''(.*?)'''", bcf, re.S)
-        assert ms is not None
-        shared_fns = set()
-        for sf in ms.group(1).split():
-            shared_fns |= set(re.findall(r'\b(fx_\w+)\s*\(', (ROOT / 'src' / sf).read_text(encoding='utf-8', errors='replace')))
-        plat_text = '\n'.join(p.read_text(encoding='utf-8', errors='replace') for p in (ROOT / 'src/platform').rglob('*.c'))
-        plat_fns = shared_fns & set(re.findall(r'\bfx_\w+\b', plat_text))
-        hdr_clean = re.sub(r'/\*.*?\*/', '', '\n'.join(p.read_text(encoding='utf-8', errors='replace') for p in sorted((ROOT / 'include').glob('*.h'))), flags=re.S)
-        inc_defs = set(re.findall(r'\}\s*(Fx\w+)\s*;', hdr_clean))
-        inc_defs |= set(re.findall(r'struct\s+(Fx\w+)\s*\{', hdr_clean))
-        enum_types = set(re.findall(r'typedef\s+enum[^{]*\{[^}]*\}\s*(Fx\w+)\s*;', hdr_clean, re.S))
-        fn_types = set(re.findall(r'\(\s*\*\s*(Fx\w+)\s*\)', hdr_clean))
-        proto_types = set()
-        for stmt in hdr_clean.split(';'):
-            if '{' in stmt or '}' in stmt:
-                continue
-            mm = re.search(r'\b(fx_\w+)\s*\((.*)\)\s*$', stmt.strip(), re.S)
-            if mm and mm.group(1) in plat_fns:
-                proto_types |= set(re.findall(r'\b(Fx\w+)\b', mm.group(0)))
-        # FxBindingStore/FxSha256: used by our Z6III Port only; Core and Port are always built together.
-        intentionally_opaque = {'FxResident', 'FxResult', 'FxBindingStore', 'FxSha256'} | enum_types | fn_types
-        missing_structs = sorted(t for t in proto_types if t in inc_defs and t not in covered and t not in intentionally_opaque)
-        self.assertEqual(missing_structs, [], f'Uncovered Core<->Port ABI structs: {missing_structs}')
-        # Ensure dynamic desc_size validation rejects invalid sizes in build_card_fenestra.py.
+        self.assertIn('CORE_SHARED_SOURCES', bcf)
         self.assertEqual(len(re.findall(r'desc_size < 40 or \(desc_size % 4\) != 0', bcf)), 2)
 
     def test_h09_alignment_fx_close_cross_allocator_and_concurrent_readers(self) -> None:
         code = r'''
-#include "fenestra_nor_redirect.h"
+#include "fenestra_nor_redirect_port.h"
 #include "fenestra_capacity.h"
 #include "fenestra_memory.h"
 #include "fenestra_sha256.h"
@@ -501,12 +469,13 @@ int main(void) {
     return 0;
 }
 '''
-        _run_c(self, ['src/nor_redirect.c', 'src/nor.c', 'src/overlay_ranges.c', 'src/sha256.c', 'src/memory.c'], code)
+        _run_c(self, ['src/nor_redirect.c', 'src/nor_redirect_spans.c', 'src/nor_redirect_dma.c', 'src/nor_redirect_shadow.c', 'src/nor_redirect_file.c', 'src/nor.c', 'src/overlay_ranges.c', 'src/sha256.c', 'src/memory.c'], code)
         nor_txt = (ROOT / 'src/nor_redirect.c').read_text(encoding='utf-8')
+        nor_file = (ROOT / 'src/nor_redirect_file.c').read_text(encoding='utf-8')
         self.assertIn('.release = (void (*)(void *))free_fn', nor_txt)
         self.assertIn('if (!discard(s)) return FX_BUSY;', nor_txt)
         self.assertIn('return discard(s) ? FX_OK : FX_BUSY;', nor_txt)
-        self.assertIn('if (!all_freed) return FX_BUSY;', nor_txt)
+        self.assertIn('if (!all_freed) return FX_BUSY;', nor_file)
 
     def test_h05_partial_evict_rnull_ownership_submit_once_and_zorder_rollback(self) -> None:
         code = r'''
@@ -521,9 +490,9 @@ int main(void) {
 #include "fenestra_platform_native.h"
 #include "fenestra_native_ui.h"
 
-static FxHookRegistry g_hooks;
-static FxHookRegistry *g_hooks_ptr = &g_hooks;
-FxHookRegistry *fx_native_hooks(void) { return g_hooks_ptr; }
+static FxSceneLayerRegistry g_scene_layers;
+static FxSceneLayerRegistry *g_scene_layers_ptr = &g_scene_layers;
+FxSceneLayerRegistry *fx_core_scene_layers(void) { return g_scene_layers_ptr; }
 FxResult fx_native_vg_create_path(void) { return FX_OK; }
 FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t a, void *p, uint32_t b, uint32_t w) {
     (void)o; (void)a; (void)p; (void)b; (void)w; return FX_OK;
@@ -551,7 +520,7 @@ static int g_gui_locked = 0, g_collect_saw_locked = -1;
 static int g_vis_calls = 0, g_en_calls = 0, g_destroy_calls = 0;
 static int g_bind_calls = 0, g_touch_calls = 0, g_bind_before_clear = 0;
 static int g_draw_body_calls = 0, g_submit_calls = 0, g_submit_saw_locked = -1;
-static volatile int g_clear_calls = 0, g_remove_calls = 0, g_insert_calls = 0;
+static int g_clear_calls = 0, g_remove_calls = 0, g_insert_calls = 0;
 static void *g_inserted_objs[8];
 static int g_inserted_n = 0;
 static uint32_t g_last_vis = 99u, g_last_en = 99u;
@@ -658,7 +627,7 @@ int main(void) {
     d1.image_cache.entries[0].valid = 1u; d1.image_cache.entries[0].handle = 22u;
     g_pair[0] = &d0; g_pair[1] = &d1;
 
-    g_hooks_ptr = NULL;
+    g_scene_layers_ptr = NULL;
     g_insert_calls = 0; g_insert_mask = 0x01u; /* d0 succeeds, d1 fails */
     assert(fx_native_display_sync_global_order(collect_pair, on_evict_count, NULL) == FX_IO);
     assert(g_collect_saw_locked == 1 && g_gui_locked == 0 && g_evicted == 1);
@@ -666,13 +635,13 @@ int main(void) {
     assert(g_vis_calls == 0 && g_en_calls == 0 && g_clear_calls == 0);
 
     /* 2. Last-layer insert failure when owns_global_target() == 0 skips restore. */
-    g_hooks_ptr = &g_hooks;
-    memset(&g_hooks, 0, sizeof(g_hooks));
+    g_scene_layers_ptr = &g_scene_layers;
+    memset(&g_scene_layers, 0, sizeof(g_scene_layers));
     d0.attached = 1u; d1.attached = 0u;
-    g_hooks.scene_layers.global_attach_count = 1u;
-    g_hooks.scene_layers.global_surface = g_surf;
-    g_hooks.scene_layers.global_orig_visible = 7u;
-    g_hooks.scene_layers.global_orig_target_enabled = 3u;
+    g_scene_layers.global_attach_count = 1u;
+    g_scene_layers.global_surface = g_surf;
+    g_scene_layers.global_orig_visible = 7u;
+    g_scene_layers.global_orig_target_enabled = 3u;
     g_cur_dev = 999u; /* mismatch -> owns_global_target == 0 */
     g_insert_calls = 0; g_insert_mask = 0u;
     assert(fx_native_display_sync_global_order(collect_pair, NULL, NULL) == FX_IO);
@@ -682,8 +651,8 @@ int main(void) {
     g_cur_dev = 10u;
     d0.attached = 1u; d0.width = 640u; d0.height = 480u;
     d0.image_cache.entries[0].valid = 1u; d0.image_cache.entries[0].handle = 33u;
-    g_hooks.scene_layers.global_attach_count = 1u;
-    g_hooks.scene_layers.global_surface = g_surf;
+    g_scene_layers.global_attach_count = 1u;
+    g_scene_layers.global_surface = g_surf;
     g_insert_calls = 0; g_insert_mask = 0u; g_destroy_calls = 0;
     assert(fx_native_display_sync_global_order(collect_pair, NULL, NULL) == FX_IO);
     assert(g_destroy_calls == 1 && g_clear_calls == 1 && g_bind_before_clear == 1 && g_draw_body_calls == 1);
@@ -699,16 +668,16 @@ int main(void) {
     assert(fx_native_scene_resource(NULL, FX_RESOURCE_ATTACH, NULL, &owner, 2u, &c1, NULL, NULL) == FX_OK);
     FxNativeSceneState *s0 = (FxNativeSceneState *)(uintptr_t)c0;
     FxNativeSceneState *s1 = (FxNativeSceneState *)(uintptr_t)c1;
-    memset(&g_hooks, 0, sizeof(g_hooks));
+    memset(&g_scene_layers, 0, sizeof(g_scene_layers));
     s0->z_order = 10u; s1->z_order = 20u;
     s0->reg_seq = 1u; s1->reg_seq = 2u;
     s0->layer_slot = 1u; s1->layer_slot = 2u;
-    g_hooks.scene_layers.slot_mask = 3u;
-    g_hooks.scene_layers.count = 2u;
-    g_hooks.scene_layers.layers[0] = s0;
-    g_hooks.scene_layers.layers[1] = s1;
-    g_hooks.scene_layers.global_attach_count = 2u;
-    g_hooks.scene_layers.global_surface = g_surf;
+    g_scene_layers.slot_mask = 3u;
+    g_scene_layers.count = 2u;
+    g_scene_layers.layers[0] = s0;
+    g_scene_layers.layers[1] = s1;
+    g_scene_layers.global_attach_count = 2u;
+    g_scene_layers.global_surface = g_surf;
     atomic_store(&s0->gate, 1u); atomic_store(&s1->gate, 1u);
     s0->display.attached = 1u; s0->display.global_overlay = 1u; s0->display.surface = g_surf;
     s1->display.attached = 1u; s1->display.global_overlay = 1u; s1->display.surface = g_surf;
@@ -721,8 +690,8 @@ int main(void) {
     FxServiceReply a = {0};
     assert(fx_native_scene_resource(NULL, FX_RESOURCE_CALL, NULL, &owner, 1u, &c0, &q, &a) == FX_IO);
     assert(s0->z_order == 10u); /* rolled back */
-    assert(g_hooks.scene_layers.count == 1u && g_hooks.scene_layers.layers[0] == s1);
-    assert(g_hooks.scene_layers.slot_mask == 2u);
+    assert(g_scene_layers.count == 1u && g_scene_layers.layers[0] == s1);
+    assert(g_scene_layers.slot_mask == 2u);
     assert((atomic_load(&s0->gate) & 1u) == 0u);
     assert(atomic_load(&s1->display.preserve_backdrop) == 0u);
     assert(s1->display.attached == 1u);
@@ -731,13 +700,13 @@ int main(void) {
     uint64_t c2 = 0u;
     assert(fx_native_scene_resource(NULL, FX_RESOURCE_ATTACH, NULL, &owner, 3u, &c2, NULL, NULL) == FX_OK);
     FxNativeSceneState *s2 = (FxNativeSceneState *)(uintptr_t)c2;
-    memset(&g_hooks, 0, sizeof(g_hooks));
+    memset(&g_scene_layers, 0, sizeof(g_scene_layers));
     s0->z_order = 10u; s1->z_order = 20u; s2->z_order = 30u;
     s0->reg_seq = 1u; s1->reg_seq = 2u; s2->reg_seq = 3u;
     s0->layer_slot = 1u; s1->layer_slot = 2u; s2->layer_slot = 3u;
-    g_hooks.scene_layers.slot_mask = 7u; g_hooks.scene_layers.count = 3u;
-    g_hooks.scene_layers.layers[0] = s0; g_hooks.scene_layers.layers[1] = s1; g_hooks.scene_layers.layers[2] = s2;
-    g_hooks.scene_layers.global_attach_count = 3u; g_hooks.scene_layers.global_surface = g_surf;
+    g_scene_layers.slot_mask = 7u; g_scene_layers.count = 3u;
+    g_scene_layers.layers[0] = s0; g_scene_layers.layers[1] = s1; g_scene_layers.layers[2] = s2;
+    g_scene_layers.global_attach_count = 3u; g_scene_layers.global_surface = g_surf;
     atomic_store(&s0->gate, 1u); atomic_store(&s1->gate, 1u); atomic_store(&s2->gate, 0u); /* even gate test! */
     s0->display.attached = 1u; s0->display.global_overlay = 1u; s0->display.surface = g_surf;
     s1->display.attached = 1u; s1->display.global_overlay = 1u; s1->display.surface = g_surf;
@@ -747,7 +716,7 @@ int main(void) {
     q.arg[2] = FX_SCENE_SET_ZORDER; q.arg[3] = 25u;
     assert(fx_native_scene_resource(NULL, FX_RESOURCE_CALL, NULL, &owner, 1u, &c0, &q, &a) == FX_IO);
     assert(s0->z_order == 10u);
-    assert(g_hooks.scene_layers.count == 2u && g_hooks.scene_layers.layers[0] == s0 && g_hooks.scene_layers.layers[1] == s1);
+    assert(g_scene_layers.count == 2u && g_scene_layers.layers[0] == s0 && g_scene_layers.layers[1] == s1);
     assert(atomic_load(&s0->display.preserve_backdrop) == 0u && atomic_load(&s1->display.preserve_backdrop) == 1u);
     /* Verify final GUI insert order matches rolled-back [s0, s1]! */
     assert(g_inserted_n == 4 && g_inserted_objs[2] == s0->display.object && g_inserted_objs[3] == s1->display.object);
@@ -756,7 +725,7 @@ int main(void) {
     return 0;
 }
 '''
-        _run_c(self, ['src/native_scene.c', 'src/native_display.c', 'src/scene.c', 'src/memory.c'], code)
+        _run_c(self, ['src/native_scene.c', 'src/native_display.c', 'src/native_display_restore.c', 'src/native_display_vg.c', 'src/scene.c', 'src/memory.c'], code)
         scene_txt = (ROOT / 'src/native_scene.c').read_text(encoding='utf-8')
         # Confirm redundant sync_global_order() was removed from layer_register().
         reg_idx = scene_txt.index('static FxResult layer_register(')
@@ -769,7 +738,7 @@ int main(void) {
 #include <stdint.h>
 #include <string.h>
 #include "fenestra_startup_service.h"
-#include "fenestra_c110_startup.h"
+#include "fenestra_startup_files.h"
 
 static uint8_t g_files[3][128];
 static uint32_t g_sizes[3];
@@ -845,25 +814,25 @@ int main(void) {
     assert(!fx_startup_service_cleanup_open(&g_svc, 15u));
     assert(fx_startup_service_shutting_down(&g_svc));
 
-    /* Race C + wraparound on FxC110Startup: stale worker writes done_epoch=4 after cancel moved 7->8 -> never fools ep=15! */
-    FxC110Startup zs;
+    /* Race C + wraparound on unified FxStartupService (Z9/Z6III/ZR): stale worker writes done_epoch=4 after cancel moved 7->8 -> never fools ep=15! */
+    FxStartupService zs;
     memset(&zs, 0, sizeof(zs));
-    uint32_t zep1 = fx_c110_startup_begin_shutdown(&zs);
-    assert(zep1 == 7u && fx_c110_startup_shutting_down(&zs) && fx_c110_startup_cleanup_open(&zs, zep1));
-    assert(fx_c110_startup_cancel_shutdown(&zs) == 0); /* not completed yet */
-    assert(!fx_c110_startup_shutting_down(&zs) && !fx_c110_startup_cleanup_open(&zs, zep1));
+    uint32_t zep1 = fx_startup_service_begin_shutdown(&zs);
+    assert(zep1 == 7u && fx_startup_service_shutting_down(&zs) && fx_startup_service_cleanup_open(&zs, zep1));
+    assert(fx_startup_service_cancel_shutdown(&zs) == 0); /* not completed yet */
+    assert(!fx_startup_service_shutting_down(&zs) && !fx_startup_service_cleanup_open(&zs, zep1));
     atomic_store_explicit(&zs.shutdown_done_epoch, 4u, memory_order_release);
-    uint32_t zep3 = fx_c110_startup_begin_shutdown(&zs);
+    uint32_t zep3 = fx_startup_service_begin_shutdown(&zs);
     assert(zep3 == 15u);
-    assert(!fx_c110_startup_shutdown_completed(&zs, zep3));
-    fx_c110_startup_end_cleanup(&zs, zep1);
-    assert(fx_c110_startup_cleanup_open(&zs, zep3));
+    assert(!fx_startup_service_shutdown_completed(&zs, zep3));
+    fx_startup_service_end_cleanup(&zs, zep1);
+    assert(fx_startup_service_cleanup_open(&zs, zep3));
     atomic_store_explicit(&zs.shutdown_done_epoch, 12u, memory_order_release);
-    assert(fx_c110_startup_shutdown_completed(&zs, zep3));
-    assert(fx_c110_startup_cancel_shutdown(&zs) == 1);
+    assert(fx_startup_service_shutdown_completed(&zs, zep3));
+    assert(fx_startup_service_cancel_shutdown(&zs) == 1);
     /* Wraparound from UINT32_MAX (0xFFFFFFFC|3) must skip legacy 0u and land on 4u! */
     atomic_store_explicit(&zs.shutdown_epoch, UINT32_C(0xFFFFFFFF), memory_order_release);
-    assert(fx_c110_startup_cancel_shutdown(&zs) == 0);
+    assert(fx_startup_service_cancel_shutdown(&zs) == 0);
     assert(atomic_load_explicit(&zs.shutdown_epoch, memory_order_acquire) == 4u);
     /* Single-word authority check on real startup_files.c: only shutdown_epoch controls gating. */
     FxStartupFiles sf; memset(&sf, 0, sizeof(sf));
@@ -894,19 +863,19 @@ int main(void) {
 }
 '''
         _run_c(self, ['src/startup_service.c', 'src/startup_files.c', 'src/startup.c', 'src/sha256.c', 'src/memory.c'], code)
-        # Race A: Z9 startup_stop() return FX_BUSY when pending and use single-word epoch.
-        for p in ('src/platform/z9_c532/menu.c',):
-            txt = (ROOT / p).read_text(encoding='utf-8')
-            self.assertNotIn('atomic_store(&s->shutdown,1u)', txt)
-            self.assertIsNone(re.search(r'->shutdown\)', txt), f'raw ->shutdown read in {p}')
-            self.assertIn('return FX_BUSY;', txt[txt.index('static FxResult startup_stop('):txt.index('static uint64_t startup_token(')])
-            self.assertIn('fx_startup_service_begin_shutdown(&s->startup)', txt)
-            self.assertIn('fx_startup_service_cancel_shutdown(&s->startup)', txt)
-            self.assertIn('.shutdown_epoch=&s->startup.shutdown_epoch', txt)
-        zr_st = (ROOT / 'src/platform/zr_c110/startup.c').read_text(encoding='utf-8')
-        self.assertIn('if(cw_ok && nvm_polled && nvm_rc==FX_OK && s->journal.phase==FX_STARTUP_RUNNING)', zr_st)
-        self.assertIn('fx_startup_files_set_clean_epoch(&s->io,ep);', zr_st)
-        self.assertIn('.shutdown_epoch=&s->shutdown_epoch', (ROOT / 'src/platform/zr_c110/startup_files.c').read_text(encoding='utf-8'))
+        # Race A: shared port startup_stop() returns FX_BUSY when pending and uses single-word epoch.
+        loader_txt = (ROOT / 'src/platform/common/port_loader.c').read_text(encoding='utf-8')
+        life_txt = (ROOT / 'src/platform/common/port_lifecycle.c').read_text(encoding='utf-8')
+        state_txt = (ROOT / 'src/platform/common/port_state.c').read_text(encoding='utf-8')
+        combined = loader_txt + '\n' + life_txt + '\n' + state_txt
+        self.assertNotIn('atomic_store(&s->shutdown,1u)', combined)
+        self.assertIsNone(re.search(r'->shutdown\)', combined), 'raw ->shutdown read in common port')
+        self.assertIn('return FX_BUSY;', loader_txt[loader_txt.index('FxResult fx_port_startup_stop('):loader_txt.index('uint64_t fx_port_startup_token(')])
+        self.assertIn('fx_startup_service_begin_shutdown(startup)', life_txt)
+        self.assertIn('fx_startup_service_cancel_shutdown(startup)', life_txt)
+        self.assertIn('.shutdown_epoch = &startup->shutdown_epoch', state_txt)
+        ptp_sh = (ROOT / 'src/platform/common/port_ptp_shell.c').read_text(encoding='utf-8')
+        self.assertIn('fx_port_startup_file_profile', ptp_sh)
 
     def test_m01_observation_step_and_read_oob_hardening(self) -> None:
         code = r'''
@@ -1122,7 +1091,7 @@ int main(void) {
 }
 '''
         flags = None if os.name == 'nt' else ['-pthread']
-        _run_c(self, ['src/native_mmu_engine.c', 'src/memory.c'], code, extra_flags=flags)
+        _run_c(self, ['src/native_mmu_engine.c', 'src/mmu_geometry.c', 'src/memory.c'], code, extra_flags=flags)
 
 
 if __name__ == '__main__':

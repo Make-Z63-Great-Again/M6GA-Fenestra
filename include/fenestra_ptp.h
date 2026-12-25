@@ -17,7 +17,7 @@
 #define FX_PTP_MAX_FRAME (FX_PTP_HEADER+FX_PTP_MAX_PAYLOAD)
 #define FX_PTP_VERSION 2u
 enum { FX_PTP_OK, FX_PTP_ARGUMENT, FX_PTP_CLOSED, FX_PTP_STALE,
-       FX_PTP_BUSY, FX_PTP_UNSUPPORTED, FX_PTP_INTEGRITY, FX_PTP_EMPTY };
+       FX_PTP_BUSY, FX_PTP_UNSUPPORTED, FX_PTP_INTEGRITY };
 enum { FX_PTP_STATUS=1, FX_PTP_ECHO=2, FX_PTP_DIAGNOSTICS=3,
        FX_PTP_REGIONS=4, FX_PTP_READ_REGION=5, FX_PTP_LINUX_BRIDGE=6, FX_PTP_RTOS_MONITOR=7,
        FX_PTP_OBSERVATION=8, FX_PTP_IDENTITY=9 };
@@ -61,8 +61,6 @@ void fx_ptp_init_target(FxPtp *,const FxPtpIdentity *);
 uint32_t fx_ptp_payload_limit(const FxPtp *);
 uint32_t fx_ptp_attach_buffers(FxPtp *,uint8_t *request_buf,uint8_t *response_buf,
                                uint8_t *completion_buf,uint32_t payload_bytes);
-uint32_t fx_ptp_detach_buffers(FxPtp *,uint8_t **request_out,uint8_t **response_out,
-                               uint8_t **completion_out);
 uint32_t fx_ptp_identity(const FxPtp *,const uint8_t *,uint32_t,uint8_t *,uint32_t *);
 void fx_ptp_enable(FxPtp *,int);
 void fx_ptp_disconnect(FxPtp *);
@@ -70,29 +68,6 @@ uint32_t fx_ptp_hello(FxPtp *,uint8_t out[64]);
 uint32_t fx_ptp_submit(FxPtp *,const uint8_t *,uint32_t);
 uint32_t fx_ptp_fetch(FxPtp *,uint64_t,uint32_t,uint32_t,uint8_t *,uint32_t,uint32_t *);
 uint32_t fx_ptp_poll(FxPtp *,FxPtpBackend,void *);
-/* Asynchronous worker handoff for privileged on-card plugins. peek copies the
- * single QUEUED request frame without consuming it; commit publishes the
- * prepared response only if the same generation/session/request_id is still
- * queued and uncancelled; drop discards it as a tombstoned cancellation. */
-uint32_t fx_ptp_peek_request(FxPtp *,uint32_t *generation,uint64_t *session,
-                             uint32_t *request_id,uint8_t *out,uint32_t capacity,
-                             uint32_t *bytes);
-/* Copy up to head_capacity bytes of the queued FXP2 body and report its full
- * length in *total_bytes. Used by the bulk fast path so large frames stay in
- * Port RAM instead of crossing a fixed-size EL0 mailbox. */
-uint32_t fx_ptp_peek_request_head(FxPtp *,uint32_t *generation,uint64_t *session,
-                                  uint32_t *request_id,uint8_t *head_out,
-                                  uint32_t head_capacity,uint32_t *copied_bytes,
-                                  uint32_t *total_bytes);
-/* Copy a slice of the queued FXP2 body after verifying generation/session/id. */
-uint32_t fx_ptp_copy_queued_body(FxPtp *,uint32_t generation,uint64_t session,
-                                 uint32_t request_id,uint32_t offset,
-                                 uint8_t *out,uint32_t capacity,uint32_t *bytes_out);
-uint32_t fx_ptp_commit_request(FxPtp *,uint32_t generation,uint64_t session,
-                               uint32_t request_id,const uint8_t *payload,
-                               uint32_t payload_bytes,uint32_t status);
-uint32_t fx_ptp_drop_request(FxPtp *,uint32_t generation,uint64_t session,
-                             uint32_t request_id);
 uint32_t fx_ptp_control(FxPtp *,uint64_t,uint32_t,uint32_t,uint8_t out[FX_PTP_CONTROL_BYTES]);
 uint32_t fx_ptp_crc(const uint8_t *,uint32_t);
 uint32_t fx_ptp_get32(const uint8_t *);

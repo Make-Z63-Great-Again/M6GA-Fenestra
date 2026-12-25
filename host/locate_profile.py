@@ -670,29 +670,10 @@ def locate_profile(data: bytes, *, base: int = BASE) -> dict:
     return out
 
 
-def locate_parts(data: bytes, base: int = BASE) -> tuple[dict, dict]:
-    """Run every locator on its own: (located parts, reason for each part that failed).
-
-    For bringing up a camera whose code shape one rule does not know yet. A
-    target profile still needs the complete locate_profile().
-    """
-    parts, failed = {}, {}
-    for name, locator in (
-        ('nor_layout', locate_nor_layout), ('sysc_dispatch', locate_sysc_dispatch),
-        ('native_pages', locate_native_pages), ('card_filesystem', locate_card_filesystem),
-        ('nor_resource', locate_nor_resource), ('rtos_and_menu', locate_rtos_and_menu_globals),
-        ('ui_and_fonts', locate_ui_dispatch_and_fonts)):
-        try:
-            parts[name] = locator(data) if name == 'native_pages' else locator(data, base)
-        except (ValueError, IndexError, struct.error) as error:
-            failed[name] = str(error)
-    return parts, failed
-
-
 def compare_against_target(located: dict, target: str) -> dict:
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'emulation'))
-    from card_port_common import BOOT_DRIVE
+    from build_card_loader import BOOT_DRIVE
     from displaced import SITES
     from inspect_nor_resource import PROFILES as NOR_RES_PROFILES
     from native_font_sites import PROFILES as FONT_PROFILES
@@ -807,18 +788,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--firmware', type=Path, required=True, help='EXPEED 7 MAIN binary, EG+CRC16, or 128 MiB P0 NOR dump')
     parser.add_argument('--compare-target', choices=tuple(PROFILES), help='cross-check every located address against an existing target profile')
-    parser.add_argument('--partial', action='store_true', help='report each part on its own, with the reason when one is not found')
     parser.add_argument('--output', type=Path, help='optional JSON output path')
     args = parser.parse_args(argv)
     data = normalize_locate_firmware(args.firmware.resolve(strict=True).read_bytes(), args.compare_target)
-    if args.partial:
-        parts, failed = locate_parts(data)
-        located = dict(parts, failed=failed)
-    else:
-        located = locate_profile(data)
+    located = locate_profile(data)
     if args.compare_target:
-        if args.partial:
-            parser.error('--partial cannot be compared with a target')
         located['comparison'] = compare_against_target(located, args.compare_target)
     rendered = json.dumps(_hex_json(located), indent=2)
     if args.output:

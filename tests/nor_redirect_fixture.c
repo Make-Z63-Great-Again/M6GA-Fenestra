@@ -1,4 +1,4 @@
-#include "fenestra_nor_redirect.h"
+#include "fenestra_nor_redirect_port.h"
 #include "fenestra_capacity.h"
 #include "fenestra_machine.h"
 #include <assert.h>
@@ -10,10 +10,10 @@ FxCapacityDomain *fx_capacity_find_card_domain(FxCapacityRegistry *r) { (void)r;
 FxCapacityClaim fx_capacity_file_open(FxCapacityDomain *d, int32_t res) { (void)d; (void)res; return (FxCapacityClaim){0}; }
 void fx_capacity_release(FxCapacityClaim *c, uint32_t res) { (void)c; (void)res; }
 
-static volatile unsigned allocations, frees, source_reads, describes;
+static unsigned allocations, frees, source_reads, describes;
 static uint8_t original[80000], replacement[80000];
 static uint32_t read_busy;
-static volatile unsigned cleaned_bytes;
+static unsigned cleaned_bytes;
 static uint32_t clean_busy;
 static uintptr_t pending_address;
 static uint32_t pending_bytes;

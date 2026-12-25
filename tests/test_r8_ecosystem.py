@@ -13,6 +13,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 
+import build_card_loader
+import build_dist
 import export_sdk
 import module_manifest
 import platform_profiles
@@ -615,6 +617,22 @@ int main(void) {
         with self.assertRaises(ValueError):
             platform_profiles.validate_target_descriptors({'z8-broken': broken})
 
+    def test_build12_embedded_failure_cleans_partial_output(self):
+        """BUILD-12: failed embedded build removes partial staging directory instead of leaving stale files."""
+        with tempfile.TemporaryDirectory(prefix='r8-build12-') as tmp:
+            out = Path(tmp) / 'embedded-zr-c110'
+            fw_dummy = Path(tmp) / 'dummy.bin'
+            fw_dummy.write_bytes(b'fw')
+            def fake_run(cmd, **kwargs):
+                out.mkdir(parents=True, exist_ok=True)
+                (out / 'partial.bin').write_bytes(b'partial')
+                raise subprocess.CalledProcessError(1, cmd)
+            with mock.patch.object(build_dist, 'load', return_value=(platform_profiles.PROFILES['zr-c110'], b'fw')):
+                with mock.patch.object(build_dist.subprocess, 'run', side_effect=fake_run):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        build_dist.build_embedded('zr-c110', fw_dummy, out)
+            self.assertFalse(out.exists(), 'partial embedded output directory was not removed on failure')
+
     def test_sdk04_version_macros_and_manifest_c_abi(self):
         """SDK-04 + ROAD-01: ABI macros in fenestra_version.h, compatibility.md, and fenestra_manifest.h layout."""
         ver_h = (ROOT / 'include/fenestra_version.h').read_text(encoding='utf-8')
@@ -733,6 +751,18 @@ int main(void) {
             self.assertEqual(mf['provides_services'], ['example.meter.v1'])
             self.assertEqual(mf['conflicts'], ['com.example.legacy'])
 
+            # Verify exported standalone SDK compiles directly for Z9 and Z6III too (P2-4).
+            for tgt in ('z9-c532', 'z63-c201'):
+                tgt_out = tmp_path / f'out-{tgt}'
+                res_t = subprocess.run([
+                    sys.executable, '-B', str(sdk_out / 'build_module.py'),
+                    '--target', tgt, '--id', f'mod_{tgt[:2]}', '--output-dir', str(tgt_out), str(mod_c),
+                ], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+                self.assertEqual(res_t.returncode, 0, res_t.stdout + res_t.stderr)
+                t_meta = json.loads((tgt_out / 'module.json').read_text(encoding='utf-8'))
+                self.assertEqual(t_meta['target'], tgt)
+                self.assertEqual(t_meta['preflight_targets'][tgt]['entry_abi'], 1)
+
     def test_road01_road04_manifest_resolver_edge_cases(self):
         """ROAD-01 / ROAD-04: multi-target same-feature_id coexistence, deps, services, conflicts, cycles, FAT32 stems."""
         raw_zr = module_manifest.build_manifest(
@@ -772,7 +802,6 @@ int main(void) {
         self.assertIn('MISSING_NOR_OVERLAY', {e['code'] for e in missing_nor['errors']})
 
         # Duplicate feature_id on same target fails.
-
         # MEDIUM-1/2: reject trailing-dot path segments while permitting internal double dots across manifest & nor_file.
         import nor_file  # noqa: E402
         self.assertEqual(module_manifest._check_safe_rel_path('NOR/a..b.nor', 'p'), 'NOR/a..b.nor')
@@ -842,6 +871,9 @@ const uint32_t fx_core_export_count = 0u;
 #undef FX_BOOT_ALIAS_ADDRESS
 #define FX_BOOT_CONTROL_ADDRESS ((uintptr_t)g_ctrl)
 #define FX_BOOT_ALIAS_ADDRESS ((uintptr_t)g_ctrl)
+#include "fenestra_core_runtime.h"
+FxResult fx_core_runtime_init(const FxPortServicesV3 *s) { (void)s; return FX_OK; }
+void fx_core_runtime_bind(FxCoreRuntime *r, const FxPortServicesV3 *s) { (void)r; (void)s; }
 #include "core_port.c"
 
 static char g_opened[64];
@@ -964,6 +996,34 @@ int main(void) {
             ran = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=30)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
+            # Day-0 build_card_loader.native_inputs accepts non-'A' boot_drive + custom ddr_range and rejects invalid values.
+            from displaced import SITES
+            prof = json.loads(json.dumps(platform_profiles.PROFILES['z9-c532']))
+            prof['boot_drive'] = 'B'
+            prof['ddr_range'] = [0xa00000000, 0xb00000000]
+            [site] = [a for sym, a in SITES['z9-c532'].items() if sym.endswith('_system_original')]
+            probe, lookup, status = prof['card_boot_hooks']
+            max_off = max(site, probe + 20, build_card_loader.RESERVATION_END) - platform_profiles.BASE
+            fake_orig = bytearray(max_off + 64)
+            # Valid pre-indexed stp x29, x30, [sp, #-16]! at site; BL lookup at probe; BL status at probe+16.
+            fake_orig[site - platform_profiles.BASE:site - platform_profiles.BASE + 4] = (0xa9bf7bfd).to_bytes(4, 'little')
+            fake_orig[probe - platform_profiles.BASE:probe - platform_profiles.BASE + 4] = build_card_loader.branch(probe, lookup, True)
+            fake_orig[probe + 16 - platform_profiles.BASE:probe + 20 - platform_profiles.BASE] = build_card_loader.branch(probe + 16, status, True)
+            out_hdr = folder / 'day0_hdr'
+            out_hdr.mkdir()
+            build_card_loader.native_inputs('z9-c532', prof, bytes(fake_orig), out_hdr)
+            hdr_text = (out_hdr / 'card_boot_profile.h').read_text(encoding='ascii')
+            self.assertIn("#define FX_BOOT_DRIVE 'B'", hdr_text)
+            self.assertIn('#define FX_BOOT_DDR_MIN UINT64_C(0xa00000000)', hdr_text)
+            self.assertIn('#define FX_BOOT_DDR_MAX UINT64_C(0xb00000000)', hdr_text)
+            self.assertIn('B:\\\\FENESTRA\\\\BOOT.BIN', hdr_text)
+            bad_prof = dict(prof, boot_drive='1')
+            with self.assertRaises(ValueError):
+                build_card_loader.native_inputs('z9-c532', bad_prof, bytes(fake_orig), out_hdr)
+            multi_prof = dict(prof, boot_drives=['A', 'B'])
+            with self.assertRaises(ValueError):
+                build_card_loader.native_inputs('z9-c532', multi_prof, bytes(fake_orig), out_hdr)
+
     def test_compat_prefix_abi_and_capability_passthrough(self):
         """COMPAT-04 / COMPAT-05: fx_modules_discover honors caller capability mask; fx_sdk_text_event & FxUiControl prefix rules."""
         import pack_module
@@ -1054,7 +1114,7 @@ int main(void) {{
     rep.bytes = FX_SERVICE_BYTES + 1u;
     assert(fx_sdk_text_event(&rep, &dst_ev) == FX_EMPTY);
 
-    /* 4. COMPAT-04: FxUiControl PUT accepts FX_UI_CONTROL_V1_BYTES and rejects undersized payloads */
+    /* 4. COMPAT-04 / Track C5a: FxUiControl PUT accepts unified 672B FX_UI_CONTROL_BYTES and rejects undersized/retired 384B payloads */
     static const FxNamedBinding dummy_bind = {{
         .name = "test.dummy", .kind = FX_BIND_TABLE, .abi = FX_CALL_BYTES,
         .version = 1u, .flags = FX_BIND_READ, .capabilities = FX_SDK_QUERY,
@@ -1071,16 +1131,19 @@ int main(void) {{
     assert(fx_platform_init(&owner, &plat, 1u, 1u, FX_SDK_CAPS) == FX_OK);
     FxUiControl ctrl;
     memset(&ctrl, 0, sizeof(ctrl));
-    ctrl.abi = FX_PLATFORM_ABI; ctrl.bytes = FX_UI_CONTROL_V1_BYTES;
+    assert(sizeof(ctrl) == FX_UI_CONTROL_BYTES && FX_UI_CONTROL_BYTES == 672u);
+    ctrl.abi = FX_UI_CONTROL_ABI; ctrl.bytes = FX_UI_CONTROL_BYTES;
     ctrl.id = 1u; ctrl.kind = FX_UI_ACTION; ctrl.flags = FX_UI_ENABLED | FX_UI_VISIBLE;
     strcpy(ctrl.label, "Go");
     FxServiceRequest req;
     memset(&req, 0, sizeof(req));
     req.operation = FX_S_UI; req.arg[0] = FX_UI_PUT;
-    req.bytes = FX_UI_CONTROL_V1_BYTES;
-    memcpy(req.data, &ctrl, FX_UI_CONTROL_V1_BYTES);
+    req.bytes = FX_UI_CONTROL_BYTES;
+    memcpy(req.data, &ctrl, FX_UI_CONTROL_BYTES);
     assert(fx_platform_dispatch(&owner, &req, &rep) == FX_OK);
-    req.bytes = FX_UI_CONTROL_V1_BYTES - 4u;
+    req.bytes = FX_UI_CONTROL_BYTES - 4u;
+    assert(fx_platform_dispatch(&owner, &req, &rep) == FX_ARGUMENT);
+    req.bytes = 384u; /* Retired truncated v1 payload rejected */
     assert(fx_platform_dispatch(&owner, &req, &rep) == FX_ARGUMENT);
     return 0;
 }}
@@ -1088,7 +1151,8 @@ int main(void) {{
         _compile_and_run(
             self, 'compat-abi-',
             ['src/services.c', 'src/module.c', 'src/module_load_buffer.c', 'src/sha256.c', 'src/memory.c',
-             'src/platform.c', 'src/native_call.c', 'src/binding_store.c',
+             'src/platform.c', 'src/platform_bindings.c', 'src/platform_ui_events.c',
+             'src/platform_ui_snapshot.c', 'src/platform_ui_store.c', 'src/native_call.c', 'src/binding_store.c',
              'src/slot_pool.c', 'src/capacity.c', 'src/accounting.c', 'src/ui_document.c', 'src/text_fit.c'],
             fixture,
         )

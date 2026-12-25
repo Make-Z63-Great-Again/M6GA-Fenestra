@@ -1,4 +1,4 @@
-"""Fenestra Core (BOOT.BIN), camera Port (P_*.BIN), and standalone module SDK builder."""
+"""Keyless Fenestra build and AnyZCam (.zplugin + card FENESTRA/) deliverable entry point."""
 import argparse
 import json
 from pathlib import Path
@@ -7,23 +7,48 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'host'))
 
 
+def _parse_target_fw_pairs(pairs: list[str]) -> dict[str, Path]:
+    from platform_profiles import PROFILES
+    out: dict[str, Path] = {}
+    for item in pairs:
+        if '=' not in item:
+            raise ValueError(f'expected <target>=<firmware_path>, got {item!r}')
+        target, raw_path = item.split('=', 1)
+        target = target.strip()
+        if target not in PROFILES:
+            raise ValueError(f'unknown target {target!r} (choices: {", ".join(PROFILES)})')
+        if target in out:
+            raise ValueError(f'duplicate firmware entry for {target!r}')
+        out[target] = Path(raw_path).resolve(strict=True)
+    return out
+
+
 def main():
     if sys.argv[1:2] == ['module']:
         from build_sdk_module import main as build_module
         return build_module(sys.argv[2:])
     from platform_profiles import FENESTRA_RELEASE, FENESTRA_VERSION, PROFILES
-    from z63_profile import TARGET as Z63_TARGET
     targets = tuple(PROFILES)
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('-V', '--version', action='version', version=f'Fenestra {FENESTRA_VERSION} ({FENESTRA_RELEASE})')
     commands = p.add_subparsers(dest='command', required=True)
 
+    build = commands.add_parser('build', help='compile, verify, and emit an embedded AnyZCam .zplugin from a stock MAIN/NOR image')
+    loader = commands.add_parser('card-loader', help='build a card-boot loader and emit its AnyZCam .zplugin')
     payload = commands.add_parser('card-payload', help='wrap a flat AArch64 image for the card loader')
     core = commands.add_parser('card-core', help='build the shared camera-agnostic Fenestra Core payload without firmware inputs')
     port = commands.add_parser('card-port', help='build a camera Port for a shared card Core')
     sdk_cmd = commands.add_parser('export-sdk', help='export the standalone firmware-free C module SDK')
     sdk_cmd.add_argument('--output', type=Path, required=True)
     sdk_cmd.add_argument('--overwrite', action='store_true', help='replace an existing --output directory atomically')
+
+    dist = commands.add_parser('dist', help='build a complete keyless AnyZCam deliverable bundle (plugins/*.zplugin + shared card/FENESTRA/)')
+    dist.add_argument('--firmware', action='append', required=True, metavar='TARGET=PATH',
+                      help='stock MAIN/EG or 128 MiB NOR dump for a target, e.g. zr-c110=inputs/eg.b (repeatable)')
+    dist.add_argument('--no-embedded', action='store_true', help='emit only card-loader .zplugin(s) + shared card/FENESTRA/ runtime')
+    dist.add_argument('--output', type=Path, required=True)
+    dist.add_argument('--overwrite', action='store_true', help='replace an existing --output directory atomically')
+    dist.add_argument('--timeout', type=int, default=180, help='per-tool compiler/linker timeout in seconds (default: 180)')
 
     zp_cmd = commands.add_parser('zplugin', help='pack or bundle AnyZCam SAPLUGIN v6/v7 .zplugin files offline')
     zp_cmd.add_argument('--target', choices=targets, help='registered target profile for v6 packing')
@@ -35,8 +60,7 @@ def main():
     zp_chk = commands.add_parser('zplugin-inspect', help='inspect and optionally replay-verify an AnyZCam .zplugin file')
     zp_chk.add_argument('file', type=Path)
     zp_chk.add_argument('--original', type=Path, help='optional stock MAIN/EG or 128 MiB NOR dump to verify CRC-32 preimages and replay SHA-256')
-    zp_chk.add_argument('--target', choices=(*targets, Z63_TARGET),
-                        help='optional target profile when --original is a 128 MiB NOR dump or EG+CRC16')
+    zp_chk.add_argument('--target', choices=targets, help='optional target profile when --original is a 128 MiB NOR dump or EG+CRC16')
 
     ranges = commands.add_parser('range-substitution', help='pack multi-version read-only range replacements')
     ranges.add_argument('--manifest', type=Path, required=True)
@@ -66,14 +90,7 @@ def main():
     locator = commands.add_parser('locate-profile', help='auto-locate EXPEED 7 firmware bindings and layout by structural signatures')
     locator.add_argument('--firmware', type=Path, required=True)
     locator.add_argument('--compare-target', choices=targets)
-    locator.add_argument('--partial', action='store_true', help='report each part on its own, with the reason when one is not found')
     locator.add_argument('--output', type=Path)
-
-    carry = commands.add_parser('locate-contacts', help='carry the firmware addresses of a built Port to another firmware image')
-    carry.add_argument('--reference', type=Path, required=True, help='MAIN image the Port was built for')
-    carry.add_argument('--port-build', type=Path, required=True, help='card-port output folder for that image')
-    carry.add_argument('--firmware', type=Path, required=True, help='MAIN image to search')
-    carry.add_argument('--output', type=Path, required=True, help='JSON report; a .md table is written beside it')
 
     manifest_cmd = commands.add_parser('manifest', help='resolve module manifests, dependencies, conflicts, and multi-target identities for a card')
     manifest_cmd.add_argument('inputs', nargs='+', type=Path, help='manifest JSON file(s) or directory containing *.manifest.json')
@@ -81,9 +98,17 @@ def main():
     manifest_cmd.add_argument('--card-dir', type=Path, help='optional FENESTRA/ directory to check referenced .wlm and .nor files')
     manifest_cmd.add_argument('--sdk-version', default=FENESTRA_VERSION)
 
-    port.add_argument('--target', choices=(*targets, Z63_TARGET), required=True)
-    port.add_argument('--firmware', type=Path, required=True,
-                      help='unencrypted stock MAIN/EG image, 128 MiB P0 NOR dump, or EG+CRC16 member (no keys needed)')
+    for c in (build, loader, port):
+        c.add_argument('--target', choices=targets, required=True)
+        c.add_argument('--firmware', type=Path, required=True,
+                       help='unencrypted stock MAIN/EG image, 128 MiB P0 NOR dump, or EG+CRC16 member (no keys needed)')
+    build.add_argument('--output', type=Path, required=True)
+    build.add_argument('--overwrite', action='store_true', help='replace an existing --output directory')
+    build.add_argument('--timeout', type=int, default=120, help='per-tool compiler/linker timeout in seconds (default: 120)')
+    loader.add_argument('--output', type=Path, required=True)
+    loader.add_argument('--overwrite', action='store_true', help='replace an existing --output directory')
+    loader.add_argument('--timeout', type=int, default=120, help='per-tool compiler/linker timeout in seconds (default: 120)')
+    loader.add_argument('--emit-main', action='store_true')
     payload.add_argument('--image', type=Path, required=True)
     payload.add_argument('--entry-offset', type=lambda value: int(value, 0), default=0)
     payload.add_argument('--output', type=Path, required=True)
@@ -97,10 +122,8 @@ def main():
     port.add_argument('--no-native-capture', action='store_true', help='ZR only: omit optional capture hooks')
     port.add_argument('--sensor-trace', action='store_true', help='ZR only: include passive SPI sensor trace hooks')
     port.add_argument('--event-trace', action='store_true', help='ZR only: include passive event trace hooks')
-    port.add_argument('--dev-diag', action='store_true',
-                      help='Z63 C2.01 only: include developer diagnostics and boot/timing card logs')
-    port.add_argument('--port-version', default=None,
-                      help='Port version string embedded into the built binary')
+    port.add_argument('--m6ga-body-identity', action='store_true', help='Z6III: stamp CRC16-stripped EG body SHA-256 identity (matches M6GA-Loader)')
+    port.add_argument('--port-version', default=None, help='optional embedded Port version string (FX_PORT_VERSION_STR)')
 
     args = p.parse_args()
     if getattr(args, 'timeout', 1) < 1:
@@ -152,20 +175,16 @@ def main():
         print(json.dumps(parse_nor(args.file.resolve(strict=True).read_bytes()), indent=2))
         return
     if args.command == 'locate-profile':
-        from locate_profile import main as locate_main
-        options = ['--firmware', str(args.firmware)]
+        from file_io import atomic_new
+        from locate_profile import _hex_json, compare_against_target, locate_profile, normalize_locate_firmware
+        raw = normalize_locate_firmware(args.firmware.resolve(strict=True).read_bytes(), args.compare_target)
+        located = locate_profile(raw)
         if args.compare_target:
-            options += ['--compare-target', args.compare_target]
-        if args.partial:
-            options.append('--partial')
+            located['comparison'] = compare_against_target(located, args.compare_target)
+        rendered = json.dumps(_hex_json(located), indent=2)
         if args.output:
-            options += ['--output', str(args.output)]
-        locate_main(options)
-        return
-    if args.command == 'locate-contacts':
-        from locate_contacts import main as contacts_main
-        contacts_main(['--reference', str(args.reference), '--port-build', str(args.port_build),
-                       '--firmware', str(args.firmware), '--output', str(args.output)])
+            atomic_new(args.output, (rendered + '\n').encode('utf-8'))
+        print(rendered)
         return
     if args.command == 'nor-module':
         import hashlib
@@ -207,26 +226,29 @@ def main():
         from platform_profiles import PROFILES, read_stock_application
         orig = None
         base_off, unit_sz = 0x160000, 0x20000
-        if args.target in PROFILES:
+        if args.target:
             zp_cfg = PROFILES[args.target]['zplugin']
             base_off, unit_sz = zp_cfg['base'], zp_cfg['unit_bytes']
         if args.original:
             orig_path = args.original.resolve(strict=True)
-            if args.target == Z63_TARGET:
-                from z63_profile import load as load_z63
-                _, orig = load_z63(orig_path)
-            else:
-                orig = (read_stock_application(PROFILES[args.target], orig_path)
-                        if args.target else orig_path.read_bytes())
-        result = inspect_zplugin(
+            orig = (read_stock_application(PROFILES[args.target], orig_path)
+                    if args.target else orig_path.read_bytes())
+        print(json.dumps(inspect_zplugin(
             args.file.resolve(strict=True).read_bytes(),
             original=orig, base_offset=base_off, unit_bytes=unit_sz,
-        )
-        if args.target == Z63_TARGET and (
-                result.get('vendor'), result.get('model'), result.get('firmware_u32'), result.get('region')
-        ) != ('Nikon', 'Z6III', '0x00020001', 'nor-eg'):
-            p.error('expected a Nikon Z6III C2.01 NOR EG plugin')
-        print(json.dumps(result, indent=2))
+        ), indent=2))
+        return
+    if args.command == 'dist':
+        from build_dist import build_dist
+        pairs = _parse_target_fw_pairs(args.firmware)
+        print(json.dumps(build_dist(pairs, args.output, include_embedded=not args.no_embedded,
+                                    overwrite=args.overwrite, timeout=args.timeout), indent=2))
+        return
+    if args.command == 'card-loader':
+        from build_card_loader import build as build_loader
+        print(json.dumps(build_loader(args.target, args.firmware, args.output,
+                                      emit_main=args.emit_main, overwrite=args.overwrite,
+                                      timeout=args.timeout), indent=2))
         return
     if args.command == 'card-payload':
         from card_payload import write
@@ -234,23 +256,15 @@ def main():
         return
     if args.command in ('card-core', 'card-port'):
         from build_card_fenestra import build_core, build_port
-        if args.command == 'card-port' and args.target == Z63_TARGET:
-            if args.no_native_capture or args.sensor_trace or args.event_trace:
-                p.error('native capture and trace options do not apply to Z6III C2.01')
-            from build_z63_card_port import build as build_z63_card_port
-            print(json.dumps(build_z63_card_port(
-                args.firmware, args.core, args.output,
-                dev_diag=args.dev_diag or None,
-                port_version=args.port_version,
-                overwrite=args.overwrite, timeout=args.timeout), indent=2))
-            return
         report = (build_core(args.output, overwrite=args.overwrite, timeout=args.timeout) if args.command == 'card-core'
                   else build_port(args.target, args.firmware, args.core, args.output,
                                   native_capture=not args.no_native_capture,
                                   sensor_trace=args.sensor_trace,
                                   event_trace=args.event_trace,
                                   overwrite=args.overwrite,
-                                  timeout=args.timeout))
+                                  timeout=args.timeout,
+                                  m6ga_body_identity=args.m6ga_body_identity,
+                                  port_version=args.port_version))
         print(json.dumps(report, indent=2))
         return
     if args.command == 'export-sdk':
@@ -269,6 +283,11 @@ def main():
         print(json.dumps(res, indent=2))
         if not res['passed']:
             raise SystemExit(1)
+        return
+    if args.command == 'build':
+        from build_dist import build_embedded
+        print(json.dumps(build_embedded(args.target, args.firmware.resolve(strict=True), args.output,
+                                        overwrite=args.overwrite, timeout=args.timeout), indent=2))
         return
 
 

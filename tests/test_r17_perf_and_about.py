@@ -2,7 +2,6 @@
 import ctypes
 import hashlib
 import os
-import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -315,17 +314,6 @@ int main(void) {
     def test_address_space_single_pass_resolve(self):
         for port in ("z9_c532", "z63_c201"):
             prefix = "z9" if port == "z9_c532" else "z63"
-            # The Z6III probe returns the physical page itself (0 on failure),
-            # so its space_map is the single-pass entry point.
-            adapter = "" if prefix == "z9" else """
-static uintptr_t z63_probe(void *ctx, uintptr_t va, uint32_t flags) {
-    uint64_t pa = 0u;
-    if (flags & FX_Z63_MAP_WRITE) return va; /* table pages checked by init */
-    return resolve_cb(ctx, va, flags, &pa) ? (uintptr_t)pa : 0u;
-}
-#define fx_z63_space_init(s, t, n, c, cb) ((void)(cb), fx_z63_space_init(s, t, n, c, z63_probe))
-#define fx_z63_space_map_resolved(s, va, n, f, cb) fx_z63_space_map(s, va, n, f)
-"""
             harness = f"""
 #include <assert.h>
 #include <stdint.h>
@@ -336,7 +324,7 @@ static uintptr_t z63_probe(void *ctx, uintptr_t va, uint32_t flags) {
 #else
 #include <sys/mman.h>
 #endif
-#include "address_space.h"
+#include "port_common.h"
 
 typedef struct {{
     int calls;
@@ -355,7 +343,7 @@ static int owned_cb(void *ctx, uintptr_t va, uint32_t flags) {{
     (void)ctx; (void)va; (void)flags;
     return 1;
 }}
-{adapter}
+
 int main(void) {{
 #ifdef _WIN32
     void *tables = VirtualAlloc((void *)(uintptr_t)0x200000000ULL, 8u * 4096u, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -368,23 +356,23 @@ int main(void) {{
 
     /* 1. Single-pass: 4 pages => exactly 4 resolve calls (not 8) */
     ProbeCtx p = {{0, 0}};
-    Fx{prefix.capitalize()}AddressSpace s = {{0}};
-    assert(fx_{prefix}_space_init(&s, tables, 8u, &p, owned_cb) == FX_OK);
-    assert(fx_{prefix}_space_map_resolved(&s, 0x100000u, 4u * 4096u, FX_{prefix.upper()}_MAP_READ, resolve_cb) == FX_OK);
+    FxPortAddressSpace s = {{0}};
+    assert(fx_port_space_init(&s, tables, 8u, &p, owned_cb) == FX_OK);
+    assert(fx_port_space_map_resolved(&s, 0x100000u, 4u * 4096u, FX_PORT_MAP_READ, resolve_cb) == FX_OK);
     assert(p.calls == 4);
 
     /* 2. First-page failure does not poison unpublished view */
     ProbeCtx p1 = {{0, 1}};
     memset(&s, 0, sizeof(s));
-    assert(fx_{prefix}_space_init(&s, tables, 8u, &p1, owned_cb) == FX_OK);
-    assert(fx_{prefix}_space_map_resolved(&s, 0x200000u, 2u * 4096u, FX_{prefix.upper()}_MAP_READ, resolve_cb) == FX_CAPABILITY);
+    assert(fx_port_space_init(&s, tables, 8u, &p1, owned_cb) == FX_OK);
+    assert(fx_port_space_map_resolved(&s, 0x200000u, 2u * 4096u, FX_PORT_MAP_READ, resolve_cb) == FX_CAPABILITY);
     assert(s.sealed == 0u);
 
     /* 3. Mid-span failure poisons view (sealed == 2) */
     ProbeCtx p2 = {{0, 2}};
     memset(&s, 0, sizeof(s));
-    assert(fx_{prefix}_space_init(&s, tables, 8u, &p2, owned_cb) == FX_OK);
-    assert(fx_{prefix}_space_map_resolved(&s, 0x300000u, 3u * 4096u, FX_{prefix.upper()}_MAP_READ, resolve_cb) == FX_CAPABILITY);
+    assert(fx_port_space_init(&s, tables, 8u, &p2, owned_cb) == FX_OK);
+    assert(fx_port_space_map_resolved(&s, 0x300000u, 3u * 4096u, FX_PORT_MAP_READ, resolve_cb) == FX_CAPABILITY);
     assert(s.sealed == 2u);
 #ifdef _WIN32
     VirtualFree(tables, 0, MEM_RELEASE);
@@ -398,8 +386,8 @@ int main(void) {{
             run = _run_c_harness(
                 f"addr_single_{port}",
                 harness,
-                [f"src/platform/{port}/address_space.c", "src/memory.c"],
-                extra_flags=["-I", str(ROOT / f"src/platform/{port}")],
+                ["src/platform/common/port_address_space.c", "src/memory.c"],
+                extra_flags=["-I", str(ROOT / "src/platform/common"), "-I", str(ROOT / f"src/platform/{port}")],
             )
             self.assertIn("ADDR_SINGLE_PASS_OK", run.stdout)
 
@@ -412,6 +400,7 @@ int main(void) {{
 #include <string.h>
 #include "fenestra_about.h"
 #include "fenestra_native_display.h"
+#include "fenestra_native_scene.h"
 #include "fenestra_hooks.h"
 
 static FxNativePage *g_cur_page = NULL;
@@ -551,6 +540,7 @@ const FxNativeDisplayProfile fx_native_display_profile = {
     .vgDrawImage = (uintptr_t)m_vg_draw_img,
 };
 FxHookRegistry *fx_native_hooks(void) { return NULL; }
+FxSceneLayerRegistry *fx_core_scene_layers(void) { return NULL; }
 FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t remote, void *local, uint32_t bytes, uint32_t write) {
     (void)o;(void)remote;(void)local;(void)bytes;(void)write; return FX_CAPABILITY;
 }
@@ -704,7 +694,7 @@ int main(void) {
         run = _run_c_harness(
             "about_display_c3",
             harness,
-            ["src/native_display.c", "src/native_menu.c", "src/native_title.c", "src/text_page.c", "src/scene.c", "src/memory.c"],
+            ["src/native_display.c", "src/native_display_restore.c", "src/native_display_vg.c", "src/native_menu.c", "src/native_title.c", "src/text_page.c", "src/scene.c", "src/memory.c"],
             extra_flags=["-DFX_PORT_DDR_MIN=UINT64_C(0)", "-DFX_PORT_DDR_MAX=UINT64_C(0x7fffffffffff)"],
         )
         self.assertIn("DISPLAY_PRESERVE_AND_BUSY_OK", run.stdout)
@@ -713,12 +703,10 @@ int main(void) {
         import platform_profiles
 
         for port, prefix, prof_key, magic in (
-            ("z9_c532", "z9", "z9-c532", "0x465a3953u"),
-            ("z63_c201", "z63", "z63-c201", "0x465a3953u"),
+            ("z9_c532", "z9", "z9-c532", "0x46504d53u"),
+            ("z63_c201", "z63", "z63-c201", "0x46504d53u"),
         ):
-            # The Z6III Port has its own build profile; any 32-byte identity will do here.
-            profile = platform_profiles.PROFILES.get(prof_key)
-            fw_id = bytes.fromhex(profile["module_identity"]) if profile else bytes(range(32))
+            fw_id = bytes.fromhex(platform_profiles.PROFILES[prof_key]["module_identity"])
             fw_id_init = "{" + ",".join(str(b) for b in fw_id) + "}"
             with tempfile.TemporaryDirectory(prefix=f"fx_sess_inc_{prefix}_", dir=str(default_tmp_root())) as inc_td:
                 inc_dir = Path(inc_td)
@@ -728,6 +716,8 @@ int main(void) {
                     "#define FX_PORT_DDR_MIN UINT64_C(0)\n"
                     "#define FX_PORT_DDR_MAX UINT64_C(0x7fffffffffff)\n"
                     "#define FX_PORT_BOOT_DRIVE 'A'\n"
+                    "#define FX_PORT_HEAP_ALLOCATE UINT64_C(0x40d30458)\n"
+                    "#define FX_PORT_HEAP_RELEASE UINT64_C(0x40d30498)\n"
                     f"#define FX_PORT_TARGET_IDENTITY {fw_id_init}\n",
                     encoding="ascii", newline="\n",
                 )
@@ -739,7 +729,7 @@ int main(void) {
                     "static inline uint64_t fx_translation_probe(uint64_t va, uint32_t kind) { (void)kind; return (va & ~UINT64_C(4095)) | (UINT64_C(0xff) << 56); }\n",
                     encoding="ascii", newline="\n",
                 )
-                sess_src = (ROOT / f"src/platform/{port}/module_session.c").read_text(encoding="utf-8")
+                sess_src = (ROOT / "src/platform/common/port_module_session.c").read_text(encoding="utf-8")
                 sess_src = sess_src.replace('#include "../../native_translation_impl.h"', '#include "native_translation_impl.h"')
                 sess_src = sess_src.replace(
                     '__asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0":"=r"(count),"=r"(freq));',
@@ -749,16 +739,6 @@ int main(void) {
                     '__asm__ volatile("mov %0,sp":"=r"(sp));',
                     "sp = (uintptr_t)s->native_stack + s->layout.native_stack_bytes;",
                 )
-                # The Z6III session translates and reads the counter rate inline.
-                sess_src = re.sub(r'__asm__ volatile\("at s1e1[rw],%1; isb; mrs %0,par_el1"[^;]*;',
-                                  "par = (va & ~UINT64_C(4095)) | (UINT64_C(0xff) << 56);", sess_src)
-                # Its DDR window is a literal; widen it for host memory.
-                sess_src = sess_src.replace("<UINT64_C(0xa00000000)", "<UINT64_C(1)")
-                sess_src = sess_src.replace(">UINT64_C(0xa40000000)-bytes", ">UINT64_C(0x7fffffffffff)-bytes")
-                sess_src = sess_src.replace('__asm__ volatile("mrs %0,cntfrq_el0":"=r"(frequency));',
-                                            "frequency = 1000u;")
-                # The shared tables need the real image bounds and are not under test here.
-                sess_src = sess_src.replace("planned=prepare_shared();", "(void)prepare_shared;planned=FX_OK;")
                 sess_file = inc_dir / f"{prefix}_module_session_host.c"
                 sess_file.write_text(sess_src, encoding="utf-8", newline="\n")
                 harness = f"""
@@ -767,34 +747,22 @@ int main(void) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "module_session.h"
+#include "port_worker.h"
 #include "fenestra_exec.h"
 #include "fenestra_module_load_buffer.h"
-#include "fenestra_core_port.h"
 
-int fx_{prefix}_user_call(uintptr_t e, const void *a, uintptr_t r, uintptr_t sp, Fx{prefix.capitalize()}ExecContext *c) {{
+int fx_port_user_call(uintptr_t e, const void *a, uintptr_t r, uintptr_t sp, FxPortExecContext *c) {{
     (void)e;(void)a;(void)r;(void)sp;(void)c; return 0;
 }}
-FxResult fx_{prefix}_exec_call(Fx{prefix.capitalize()}ExecContext *c, uintptr_t r, int (*op)(Fx{prefix.capitalize()}ExecContext *)) {{
+FxResult fx_port_exec_call(FxPortExecContext *c, uintptr_t r, int (*op)(FxPortExecContext *)) {{
     (void)c;(void)r;(void)op; return FX_CAPABILITY;
 }}
-FxResult fx_{prefix}_module_stage(Fx{prefix.capitalize()}ModuleStage *st, const char *np, const char *lp, uint32_t b,
+FxResult fx_port_module_stage(FxPortModuleStage *st, const char *np, const char *lp, uint32_t b,
     const uint8_t *d, uint64_t caps, uint8_t *pb, uint32_t pcap, uint8_t *s, uint32_t scap, uint8_t *img, uint32_t icap, uint64_t now) {{
     (void)st;(void)np;(void)lp;(void)b;(void)d;(void)caps;(void)pb;(void)pcap;(void)s;(void)scap;(void)img;(void)icap;(void)now;
     return FX_CAPABILITY;
 }}
-/* The Z6III session also loads from memory and allocates its shared tables. */
-#if {1 if port == "z63_c201" else 0}
-FxResult fx_z63_module_stage_memory(FxZ63ModuleStage *st, const uint8_t *p, uint32_t b, const uint8_t *d,
-    uint64_t caps, uint8_t *img, uint32_t icap, uint64_t now) {{
-    (void)st;(void)p;(void)b;(void)d;(void)caps;(void)img;(void)icap;(void)now; return FX_CAPABILITY;
-}}
-void *fx_card_boot_allocate(void *c, uint32_t n) {{ (void)c; return malloc(n); }}
-void fx_card_boot_release(void *c, void *p) {{ (void)c; free(p); }}
-#endif
-const uint8_t fx_z9_user_return[4] = {{0}};
-const uint8_t fx_z63_user_return[4] = {{0}};
-void fx_core_image_bounds(FxImageBounds *out) {{ memset(out, 0, sizeof(*out)); }}
+const uint8_t fx_port_user_return[4] = {{0}};
 FxResult fx_loader_activate_mapped(FxLoader *l, FxExecArena *a, uint64_t now) {{ (void)l;(void)a;(void)now; return FX_CAPABILITY; }}
 FxResult fx_loader_source_released(FxLoader *l) {{ (void)l; return FX_CAPABILITY; }}
 FxResult fx_execution_idle(FxRuntime *r, uint64_t now) {{ (void)r;(void)now; return FX_CAPABILITY; }}
@@ -812,7 +780,7 @@ const uint8_t __fx_core_code_end[1];
 int main(void) {{
     FxModuleStacks stacks = {{65536u, 65536u}};
     FxExecLayout layout;
-    assert(fx_{prefix}_session_layout_stacks(4096u, 8192u, stacks, &layout) == FX_OK);
+    assert(fx_port_session_layout_stacks(4096u, 8192u, stacks, &layout) == FX_OK);
     uint32_t sbytes = layout.bytes + 4096u;
     uint8_t *raw = (uint8_t *)malloc(sbytes);
     assert(raw != NULL);
@@ -822,21 +790,21 @@ int main(void) {{
     size_t sprefix = (size_t)(sbase - (uintptr_t)raw) + (size_t)layout.image;
     uint32_t stale[2] = {{{magic}, 1u}};
     memcpy((void *)sbase, stale, sizeof(stale));
-    Fx{prefix.capitalize()}ModuleSession *sess = NULL;
-    Fx{prefix.capitalize()}SessionBuffers bufs;
-    assert(fx_{prefix}_session_init_stacks(raw, sbytes, 4096u, 8192u, stacks, &sess, &bufs) == FX_BUSY);
+    FxPortModuleSession *sess = NULL;
+    FxPortSessionBuffers bufs;
+    assert(fx_port_session_init_stacks(raw, sbytes, 4096u, 8192u, stacks, &sess, &bufs) == FX_BUSY);
 
     memset(raw, 0, sprefix);
     memset((void *)(sbase + layout.native_stack), 0x5A, layout.native_stack_bytes);
     memset((void *)(sbase + layout.user_stack), 0x5A, layout.user_stack_bytes);
     sess = NULL;
-    assert(fx_{prefix}_session_init_stacks(raw, sbytes, 4096u, 8192u, stacks, &sess, &bufs) == FX_OK);
+    assert(fx_port_session_init_stacks(raw, sbytes, 4096u, 8192u, stacks, &sess, &bufs) == FX_OK);
     for (uint32_t i = 0u; i < layout.native_stack_bytes; ++i)
         assert(((uint8_t *)(sbase + layout.native_stack))[i] == 0u);
     for (uint32_t i = 0u; i < layout.user_stack_bytes; ++i)
         assert(((uint8_t *)(sbase + layout.user_stack))[i] == 0u);
-    Fx{prefix.capitalize()}ModuleSession *sess2 = NULL;
-    assert(fx_{prefix}_session_init_stacks(raw, sbytes, 4096u, 8192u, stacks, &sess2, &bufs) == FX_BUSY);
+    FxPortModuleSession *sess2 = NULL;
+    assert(fx_port_session_init_stacks(raw, sbytes, 4096u, 8192u, stacks, &sess2, &bufs) == FX_BUSY);
     free(raw);
     puts("SESSION_ZERO_OK");
     return 0;
@@ -845,8 +813,8 @@ int main(void) {{
                 run = _run_c_harness(
                     f"session_zero_{port}",
                     harness,
-                    [f"src/platform/{port}/address_space.c", "src/exec.c", "src/module.c", "src/sha256.c", "src/memory.c"],
-                    extra_flags=[str(sess_file), "-I", str(inc_dir), "-I", str(ROOT / f"src/platform/{port}")],
+                    ["src/platform/common/port_address_space.c", "src/exec.c", "src/module.c", "src/sha256.c", "src/memory.c"],
+                    extra_flags=[str(sess_file), "-I", str(inc_dir), "-I", str(ROOT / "src/platform/common"), "-I", str(ROOT / f"src/platform/{port}")],
                 )
                 self.assertIn("SESSION_ZERO_OK", run.stdout)
 
@@ -915,6 +883,8 @@ int main(void) {
             print("ZR200_ROM_VERIFIED=1")
 
     def test_dist_and_sdk_license_files_and_targets(self):
+        from unittest import mock
+        import build_dist
         import export_sdk
         import platform_profiles
 
@@ -925,252 +895,252 @@ int main(void) {
             for name in ("LICENSE", "EXCEPTIONS.md", "NOTICE"):
                 self.assertEqual((sdk_dir / name).read_bytes(), (ROOT / name).read_bytes())
             readme = (sdk_dir / "README.md").read_text(encoding="utf-8")
-            # z63-c202 is a historical profile without a current Port.
-            for target in sorted(set(platform_profiles.PROFILES) - {"z63-c202"}):
+            for target in sorted(platform_profiles.PROFILES):
                 self.assertIn(f"--target {target}", readme)
 
+            fw = base / "fw.bin"
+            fw.write_bytes(b"fw")
+            dist_dir = base / "dist"
+
+            def fake_core(out, **_kw):
+                boot_path = out / "FENESTRA" / "BOOT.BIN"
+                boot_path.parent.mkdir(parents=True, exist_ok=True)
+                raw = b"core"
+                boot_path.write_bytes(raw)
+                return {
+                    "abi": 2, "core_abi_sha256": "0" * 64, "core_sha256": "1" * 64,
+                    "core_bytes": len(raw), "boot_bytes": len(raw), "rx_bytes": len(raw), "rw_mem_bytes": 0,
+                    "total_mem_bytes": len(raw), "reloc_count": 0, "export_count": 0,
+                }
+
+            def fake_port(target, _fw, _core_dir, out, **_kw):
+                import hashlib
+                port_path = out / "FENESTRA" / "PORTS" / "P_TEST00.BIN"
+                port_path.parent.mkdir(parents=True, exist_ok=True)
+                raw = b"port"
+                port_path.write_bytes(raw)
+                return {
+                    "target": target, "firmware_tag": "TEST00",
+                    "boot_file": "FENESTRA/BOOT.BIN", "boot_sha256": hashlib.sha256(b"core").hexdigest(),
+                    "port_file": "FENESTRA/PORTS/P_TEST00.BIN",
+                    "port_bytes": len(raw), "port_rx_bytes": len(raw), "port_rw_mem_bytes": 0,
+                    "port_sha256": hashlib.sha256(raw).hexdigest(), "port_total_mem_bytes": len(raw),
+                    "port_reloc_count": 0, "port_core_imports": 0, "veneer_island_bytes": 0,
+                    "routes": [], "safe_format_protection": True, "nvm_persistence_guard": True,
+                }
+
+            def fake_loader(target, _fw, out, **_kw):
+                import hashlib
+                out.mkdir(parents=True, exist_ok=True)
+                raw = b"ldr"
+                (out / "loader.zplugin").write_bytes(raw)
+                return {
+                    "target": target, "boot_drive": "A", "loader_abi": 3,
+                    "boot_file": "FENESTRA/BOOT.BIN",
+                    "zplugin_file": "loader.zplugin", "zplugin_bytes": len(raw),
+                    "zplugin_sha256": hashlib.sha256(raw).hexdigest(), "zplugin_records": 1,
+                    "zplugin_touched_units": [1], "loader_bytes": 100,
+                    "loader_capacity": 8192, "loader_headroom_bytes": 8092,
+                    "safe_format_protection": True, "nvm_persistence_guard": True,
+                }
+
+            with mock.patch.object(build_dist, "build_card_core", side_effect=fake_core), \
+                 mock.patch.object(build_dist, "build_card_port", side_effect=fake_port), \
+                 mock.patch.object(build_dist, "build_loader", side_effect=fake_loader):
+                manifest = build_dist.build_dist({"zr-c200": fw}, dist_dir, include_embedded=False)
+            self.assertEqual(manifest["license_files"], ["LICENSE", "EXCEPTIONS.md", "NOTICE"])
+            for name in ("LICENSE", "EXCEPTIONS.md", "NOTICE"):
+                self.assertEqual((dist_dir / name).read_bytes(), (ROOT / name).read_bytes())
+
     def test_z9_z63_menu_source_wiring_sanity(self):
-        # Quick static check that z9/z63/zr all wire About, text_regions, build-before-CAS,
-        # non-reentrant refresh/draw (F1/F2/F3), and single-open.
-        # The Z6III Port has its own menu: About is a plain stock-style list there.
-        z63_txt = (ROOT / "src/platform/z63_c201/menu.c").read_text(encoding="utf-8")
-        self.assertIn("if (page == ABOUT_PAGE) return about_page(state);", z63_txt)
-        self.assertLess(z63_txt.index("fx_native_menu_build(menu, &profile, ABOUT_PAGE"),
-                        z63_txt.index("atomic_compare_exchange_strong_explicit(&state->about"))
-        about_header = (ROOT / "include/fenestra_about.h").read_text(encoding="utf-8")
-        z63_text = (ROOT / "src/platform/z63_c201/sdk_services/z63_menu_text.c").read_text(encoding="utf-8")
-        self.assertIn('#define FX_ABOUT_VERSION_STRING "1.0.0"', about_header)
-        self.assertIn('#define FX_ABOUT_VERSION_U16 u"1.0.0"', z63_text)
-        self.assertIn('#define FX_Z63_ABOUT_LICENSE u"PolyForm NC 1.0.0"', z63_text)
-        self.assertNotIn("CC BY", z63_text)
-        for rel in ("src/platform/zr_c110/menu.c", "src/platform/z9_c532/menu.c"):
-            txt = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("FX_NATIVE_ABOUT_PAGE", txt)
-            self.assertIn("FX_NATIVE_ABOUT_READER_PAGE", txt)
-            self.assertIn("fx_about_build_pages", txt)
-            self.assertIn("fx_about_menu_text", txt)
-            self.assertIn("about_register", txt)
-            self.assertIn("fx_native_backdrop_open(&ab->reader.page)", txt)
-            self.assertIn("fx_native_backdrop_close(", txt)
-            if "z9_c532" in rel:
-                self.assertIn("fx_native_backdrop_restore", txt)
-            self.assertIn("fx_native_title_prepare(&ui_title,&ab->reader.page)", txt)
-            self.assertNotIn("about_reader_redraw", txt)
-            self.assertIsNone(re.search(r"(?<!&)ab->initialized\b", txt), f"non-atomic ab->initialized read in {rel}")
-            self.assertLess(txt.index("fx_about_build_pages("), txt.index("atomic_compare_exchange_strong_explicit(&s->about"))
-        zr_txt = (ROOT / "src/platform/zr_c110/menu.c").read_text(encoding="utf-8")
-        self.assertIn("fx_c110_display_refresh_page(&step,prepare_about_reader,0)", zr_txt)
-        for rel in ("src/platform/zr_c110/menu.c", "src/platform/z9_c532/menu.c"):
-            t = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertNotIn("ab->pending ||", t)
-            self.assertNotIn("!ab->pending &&", t)
-            self.assertIn("if(ab->pending)(void)fx_about_reader_refresh", t)
-        for rel in ("src/platform/z9_c532/menu.c",):
-            t = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("!=FX_OK){repaint=0;break;}", t)
-        zr_disp = (ROOT / "src/platform/zr_c110/display.c").read_text(encoding="utf-8")
-        self.assertIn("FX_ZR_GUI_DIRTY_CANVAS", zr_disp)
-        self.assertIn("fx_native_backdrop_restore", zr_disp)
-        for rel in ("src/platform/z9_c532/menu.c", "src/platform/zr_c110/services.c"):
-            txt = (ROOT / rel).read_text(encoding="utf-8")
-            self.assertIn("FX_DISCOVER_ENUMERATE_ONLY", txt)
-        self.assertIn("single_open_preflight", (ROOT / "src/platform/zr_c110/demo_worker.c").read_text(encoding="utf-8"))
-        self.assertIn("single_open_read", (ROOT / "src/platform/zr_c110/demo_worker.c").read_text(encoding="utf-8"))
+        # Quick static check that shared port shell (Z9/Z6III/ZR) wires About, text_regions,
+        # build-before-CAS, non-reentrant refresh/draw (F1/F2/F3), and single-open.
+        import re
+        common_about = (ROOT / "src/platform/common/port_about_ui.c").read_text(encoding="utf-8")
+        common_menu = (ROOT / "src/platform/common/port_menu_ui.c").read_text(encoding="utf-8")
+        common_loader = (ROOT / "src/platform/common/port_loader.c").read_text(encoding="utf-8")
+        txt = common_about + "\n" + common_menu
+        self.assertIn("FX_NATIVE_ABOUT_PAGE", txt)
+        self.assertIn("FX_NATIVE_ABOUT_READER_PAGE", txt)
+        self.assertIn("fx_about_build_pages", txt)
+        self.assertIn("fx_about_menu_text", txt)
+        self.assertIn("about_register", txt)
+        self.assertIn("fx_native_backdrop_open(&ab->reader.page)", txt)
+        self.assertIn("fx_native_backdrop_close(", txt)
+        self.assertIn("fx_native_backdrop_restore", txt)
+        self.assertIn("fx_native_title_prepare(hal->ui.title, &ab->reader.page)", txt)
+        self.assertNotIn("about_reader_redraw", txt)
+        self.assertIsNone(re.search(r"(?<!&)ab->initialized\b", txt), "non-atomic ab->initialized read")
+        self.assertLess(txt.index("fx_about_build_pages("), txt.index("atomic_compare_exchange_strong_explicit(&s->about"))
+        self.assertNotIn("ab->pending ||", txt)
+        self.assertNotIn("!ab->pending &&", txt)
+        self.assertIsNotNone(re.search(r"if\s*\(ab->pending\)\s*\(void\)fx_about_reader_refresh", txt))
+        self.assertIn("repaint = 0;\n                break;", common_about)
+        self.assertIn("FX_DISCOVER_ENUMERATE_ONLY", common_loader)
+        self.assertIn("single_open_preflight", common_loader)
+        self.assertIn("single_open_read", common_loader)
 
     def test_zr_about_reader_nonrecursive_lock(self):
-        # Compile real src/platform/zr_c110/display.c + src/native_menu.c with a strictly
-        # non-recursive GUI_MUTEX mock to verify F1 (zero re-entrant lock) and F3 (shade suppression).
-        with tempfile.TemporaryDirectory(prefix="fx_zr_lock_inc_", dir=str(default_tmp_root())) as inc_td:
+        # Compile real src/platform/common/port_about_ui.c + src/native_menu.c with a strictly
+        # non-recursive GUI_MUTEX mock to verify F1 (zero re-entrant lock) and F3 (shade suppression)
+        # across all 3 cameras (Z9, Z6III, ZR).
+        with tempfile.TemporaryDirectory(prefix="fx_about_lock_inc_", dir=str(default_tmp_root())) as inc_td:
             inc_dir = Path(inc_td)
             (inc_dir / "platform_port_profile.h").write_text(
                 "#pragma once\n#include <stdint.h>\n"
                 "extern void test_gui_lock(void *);\nextern void test_gui_unlock(void *);\n"
                 "extern void *test_cur_page(void);\nextern void *test_find_row(uint32_t, void *);\n"
-                "extern void *test_row_child(void *, uint32_t);\nextern void test_mark_dirty(void *, uint32_t);\n"
-                "extern uint32_t test_dummy_u32(void *, void *, void *);\n"
+                "extern void test_mark_dirty(void *, uint32_t);\n"
                 "extern void test_submit(void *, uint32_t, uint32_t);\n"
                 "extern int g_test_gui_mutex;\n"
-                "#define FX_PORT_DDR_MIN UINT64_C(0)\n"
-                "#define FX_PORT_DDR_MAX UINT64_C(0x7fffffffffff)\n"
+                "#define FX_TARGET_MODEL \"Nikon ZR\"\n#define FX_TARGET_VERSION \"C 1.10\"\n"
+                "#define FX_TARGET_RECORD_IDENTITY 110u\n#define FX_PORT_PTP_VERSION_CODE 110u\n"
+                "#define FX_PORT_DDR_MIN UINT64_C(0)\n#define FX_PORT_DDR_MAX UINT64_C(0x7fffffffffff)\n"
+                "#define FX_PORT_SETUP_PAGE_ID 708u\n#define FX_PORT_SETUP_STOCK_ROW_COUNT 53u\n"
+                "#define FX_PORT_SETUP_TEMPLATE_ROW_INDEX 50u\n#define FX_PORT_STOCK_TEXT_COUNT 3479u\n"
+                "#define FX_PORT_STOCK_LANGUAGE_COUNT 30u\n"
                 "#define FX_PORT_GUI_MUTEX ((uintptr_t)&g_test_gui_mutex)\n"
                 "#define FX_PORT_GUI_LOCK_FN ((uintptr_t)test_gui_lock)\n"
                 "#define FX_PORT_GUI_UNLOCK_FN ((uintptr_t)test_gui_unlock)\n"
                 "#define FX_PORT_GUI_CURRENT_PAGE ((uintptr_t)test_cur_page)\n"
                 "#define FX_PORT_GUI_FIND_ROW ((uintptr_t)test_find_row)\n"
-                "#define FX_PORT_GUI_ROW_CHILD ((uintptr_t)test_row_child)\n"
                 "#define FX_PORT_GUI_MARK_DIRTY ((uintptr_t)test_mark_dirty)\n"
                 "#define FX_PORT_GUI_COMPOSITOR_SUBMIT ((uintptr_t)test_submit)\n"
                 "#define FX_PORT_GUI_COMPOSITOR_CTX ((uintptr_t)&g_test_gui_mutex)\n"
-                "#define FX_PORT_GUI_VALUE_CHILD_ID 0x4fb1u\n"
-                "#define FX_PORT_GUI_ROW_STRIDE 0x148u\n"
-                "#define FX_PORT_GUI_VALUE_STRIDE 0x120u\n",
+                "#define FX_PORT_GUI_TITLE_CHILD_ID 0x4fb7u\n"
+                "#define FX_PORT_FONT_LOCK_FN 0u\n#define FX_PORT_FONT_UNLOCK_FN 0u\n"
+                "#define FX_PORT_FONT_ENGINE_PTR 0u\n#define FX_PORT_FONT_SELECT_FN 0u\n"
+                "#define FX_PORT_FONT_PREPARE_FN 0u\n#define FX_PORT_FONT_FALLBACK_DATA 0u\n"
+                "#define FX_PORT_FONT_FALLBACK_BYTES 0u\n#define FX_PORT_FONT_MEASURE_FN 0u\n"
+                "#define FX_PORT_FONT_SET_LAYOUT_FN 0u\n",
                 encoding="ascii", newline="\n",
             )
-            (inc_dir / "zr_target_addrs.h").write_text(
-                "#pragma once\n#include <stdint.h>\n"
-                "#define FX_ZR_U64(x) ((uint64_t)(x))\n"
-                "extern void test_mark_dirty(void *, uint32_t);\n"
-                "extern uint32_t test_obj_dispatch(void *, void *, void *);\n"
-                "extern uint32_t test_list_count(void *);\n"
-                "extern void *test_list_begin(void *);\n"
-                "extern void *test_list_next(void *, void **);\n"
-                "extern uint32_t test_rel_cache(void *);\n"
-                "extern void test_void1(void *);\n"
-                "extern void test_void2(void *, uint32_t);\n"
-                "extern uint32_t test_measure(void *, int16_t *);\n"
-                "extern void test_bounds(void *, int16_t *);\n"
-                "extern uint32_t test_device(uint32_t);\n"
-                "extern void test_rect(uint32_t, uint32_t, uint32_t, void *);\n"
-                "extern uint32_t test_empty(const void *);\n"
-                "#define FX_ZR_GUI_MARK_DIRTY ((uintptr_t)test_mark_dirty)\n"
-                "#define FX_ZR_GUI_DIRTY_CANVAS ((uintptr_t)test_mark_dirty)\n"
-                "#define FX_ZR_GUI_OBJ_DISPATCH ((uintptr_t)test_obj_dispatch)\n"
-                "#define FX_ZR_GUI_DRAW_BODY ((uintptr_t)1u)\n"
-                "#define FX_ZR_GUI_COMPOUND_DRAW ((uintptr_t)2u)\n"
-                "#define FX_ZR_GUI_COMPOUND2_DRAW ((uintptr_t)3u)\n"
-                "#define FX_ZR_GUI_ROW_DRAW ((uintptr_t)test_void1)\n"
-                "#define FX_ZR_GUI_LIST_COUNT ((uintptr_t)test_list_count)\n"
-                "#define FX_ZR_GUI_LIST_BEGIN ((uintptr_t)test_list_begin)\n"
-                "#define FX_ZR_GUI_LIST_NEXT ((uintptr_t)test_list_next)\n"
-                "#define FX_ZR_GUI_LIST_ADD ((uintptr_t)test_empty)\n"
-                "#define FX_ZR_GUI_OBJ_DISABLED ((uintptr_t)test_void2)\n"
-                "#define FX_ZR_GUI_OBJ_CONTENT ((uintptr_t)test_void2)\n"
-                "#define FX_ZR_GUI_TEXT_CACHE_REL ((uintptr_t)test_rel_cache)\n"
-                "#define FX_ZR_GUI_TEXT_ALIGN ((uintptr_t)test_void2)\n"
-                "#define FX_ZR_GUI_TEXT_MEASURE ((uintptr_t)test_measure)\n"
-                "#define FX_ZR_GUI_BOUNDS_GET ((uintptr_t)test_bounds)\n"
-                "#define FX_ZR_GUI_GLOBAL_TARGET ((uintptr_t)test_device)\n"
-                "#define FX_ZR_GUI_DRAW_REFRESH ((uintptr_t)test_rect)\n"
-                "#define FX_ZR_GUI_FIND_ROW ((uintptr_t)test_find_row)\n",
-                encoding="ascii", newline="\n",
-            )
-            disp_src = (ROOT / "src/platform/zr_c110/display.c").read_text(encoding="utf-8")
-            disp_file = inc_dir / "zr_display_host.c"
-            disp_file.write_text(disp_src, encoding="utf-8", newline="\n")
             harness = r"""
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "fenestra_c110_display.h"
-#include "fenestra_native_menu.h"
-#include "fenestra_native_display.h"
-#include "fenestra_native_ui_callbacks.h"
-#include "fenestra_native_text.h"
+#include "port_state.h"
 
 int g_test_gui_mutex = 0;
-static int g_locked = 0;
-static int g_max_depth = 0;
-static int g_submit_calls = 0;
-static int g_dispatch_calls = 0;
-static int g_observed_shade = -1;
+static int g_locked = 0, g_max_depth = 0, g_submit_calls = 0, g_dispatch_calls = 0;
+static int g_observed_shade = -1, g_refresh_rc = FX_OK;
 static _Alignas(8) uint8_t g_surface[0x140];
 static _Alignas(8) uint8_t g_modal[0x100];
 static _Alignas(8) uint8_t g_row[0x160];
 static FxNativeDescriptor g_desc;
 static FxNativeRow g_rows[2];
-static FxNativePage g_page;
+static FxPortState g_state;
+static FxAboutState g_about;
+static FxNativeUiReaderProfile g_reader_profile;
 
-void test_gui_lock(void *m) {
-    (void)m;
-    assert(g_locked == 0); /* Strictly non-recursive: self-deadlock fails immediately! */
-    g_locked = 1;
-    g_max_depth = 1;
-}
-void test_gui_unlock(void *m) {
-    (void)m;
-    assert(g_locked == 1);
-    g_locked = 0;
-}
-void *test_cur_page(void) { return &g_page; }
-void test_void1(void *p) { (void)p; }
-void test_void2(void *p, uint32_t v) { (void)p; (void)v; }
-void *test_find_row(uint32_t id, void *p) {
-    (void)p;
-    if (id == 0x4fb7u) return g_modal;
-    return g_row;
-}
-void *test_row_child(void *r, uint32_t id) { (void)r; (void)id; return NULL; }
+void test_gui_lock(void *m) { (void)m; assert(g_locked == 0); g_locked = 1; g_max_depth = 1; }
+void test_gui_unlock(void *m) { (void)m; assert(g_locked == 1); g_locked = 0; }
+void *test_cur_page(void) { return &g_about.reader.page; }
+void *test_find_row(uint32_t id, void *p) { (void)p; return id == 0x4fb7u ? (void *)g_modal : (void *)g_row; }
 void test_mark_dirty(void *o, uint32_t f) { (void)o; (void)f; }
-uint32_t test_obj_dispatch(void *o, void *a, void *b) {
-    (void)o; (void)a; (void)b;
-    assert(g_locked == 1);
-    g_observed_shade = g_modal[0xceu];
-    ++g_dispatch_calls;
-    return 1u;
+static uint32_t test_release_text(void *o) { (void)o; return 0u; }
+static void test_measure(void *o, int32_t *dims) { (void)o; dims[0] = 12; dims[1] = 20; }
+static void test_bounds(void *o, int16_t *b) { (void)o; b[0] = 0; b[1] = 0; b[2] = 400; b[3] = 200; }
+static uint32_t test_obj_dispatch(void *o, void *a, void *b) {
+    (void)o; (void)a; (void)b; assert(g_locked == 1); g_observed_shade = g_modal[0xceu]; ++g_dispatch_calls; return 1u;
 }
-uint32_t test_list_count(void *l) { (void)l; return 0u; }
-void *test_list_begin(void *l) { (void)l; return NULL; }
-void *test_list_next(void *l, void **c) { (void)l; (void)c; return NULL; }
-uint32_t test_rel_cache(void *o) { (void)o; return 1u; }
-uint32_t test_measure(void *o, int16_t *s) { (void)o; s[0] = 10; s[1] = 10; return 1u; }
-void test_bounds(void *o, int16_t *b) { (void)o; b[0] = 0; b[1] = 0; b[2] = 100; b[3] = 20; }
-uint32_t test_device(uint32_t x) { (void)x; return 0u; }
-void test_rect(uint32_t a, uint32_t b, uint32_t c, void *o) { (void)a;(void)b;(void)c; memset(o, 0, 8u); }
-uint32_t test_empty(const void *r) { (void)r; return 1u; }
+static uint32_t test_device(uint32_t x) { (void)x; return 0u; }
+static void test_rect(uint32_t a, uint32_t b, uint32_t c, void *o) { (void)a;(void)b;(void)c; memset(o, 0, 8u); }
+static uint32_t test_empty(const void *r) { (void)r; return 1u; }
 void test_submit(void *c, uint32_t a, uint32_t b) { (void)c; (void)a; (void)b; assert(g_locked == 1); ++g_submit_calls; }
 
-int fx_c110_menu_ui_ready(void) { return 1; }
-uint32_t fx_c110_menu_row_state(uint32_t row_id, int *enabled) { (void)row_id; *enabled = 1; return 0u; }
-FxNativeUi *fx_native_ui_find_page(uint32_t id) { (void)id; return NULL; }
-uint32_t fx_native_ui_value(FxNativeUi *u, uint32_t r, int *en) { (void)u;(void)r; *en = 1; return 0u; }
+static FxPortHal g_hal;
+const FxPortHal *fx_port_hal(void) { return &g_hal; }
+FxPortState *fx_port_state(void) { return &g_state; }
+void *fx_port_allocate(uint32_t n) { (void)n; return NULL; }
+void fx_port_release(void *p) { (void)p; }
+uint32_t fx_port_noop(void *p) { (void)p; return 1u; }
+uint32_t fx_port_page_opened(void *p) { (void)p; return 1u; }
+uint32_t fx_port_about_text_base(void) { return 3600u; }
+static FxNativeMenu g_core_menu;
+static FxNativeFont g_font_scope;
+static FxTextRegions g_text_regions;
+static FxTextRegion g_about_region;
+FxNativeMenu *fx_port_core_menu(FxPortState *s) { (void)s; return &g_core_menu; }
+FxNativeFont *fx_port_core_font(FxPortState *s) { (void)s; return &g_font_scope; }
+FxTextRegions *fx_port_core_text_regions(FxPortState *s) { (void)s; return &g_text_regions; }
+FxTextRegion *fx_port_core_text_region(FxPortState *s, uint32_t slot) { (void)s; (void)slot; return &g_about_region; }
+FxNativeMenuProfile fx_port_make_menu_profile(const FxPortState *s, const FxNativePage *p, const FxNativeRow *r, uint64_t b) {
+    (void)s; (void)p; (void)r; (void)b; FxNativeMenuProfile out = {0}; return out;
+}
+FxResult fx_native_text_regions_add(FxTextRegions *r, FxTextRegion *reg, const void *b, size_t n) { (void)r;(void)reg;(void)b;(void)n; return FX_OK; }
+FxResult fx_native_title_object(const FxNativeTitleProfile *p, FxNativePage *pg, void **out) {
+    (void)p; (void)pg; assert(g_locked == 1);
+    if (g_refresh_rc == FX_OK) *out = (void *)g_modal;
+    return (FxResult)g_refresh_rc;
+}
+FxResult fx_native_title_prepare(const FxNativeTitleProfile *p, FxNativePage *pg) { (void)p;(void)pg; assert(g_locked == 1); return FX_OK; }
 FxResult fx_native_text_prepare(const FxNativeTextProfile *p, FxNativePage *pg, uint32_t r, uint32_t l, uint32_t v, int en, FxNativeUi *u) {
     (void)p;(void)pg;(void)r;(void)l;(void)v;(void)en;(void)u; assert(g_locked == 1); return FX_OK;
 }
-FxResult fx_native_backdrop_restore(const FxNativePage *p) { (void)p; return FX_EMPTY; }
-FxResult fx_native_menu_restore(const FxNativePage *p) { (void)p; return FX_EMPTY; }
-FxResult fx_native_row_reflow(const FxNativeLayoutProfile *p, FxNativePage *pg) { (void)p;(void)pg; return FX_OK; }
-FxNativeView fx_native_current_view(void) { return (FxNativeView){0}; }
-FxResult fx_native_display_attach_global(FxNativeDisplay *d, const FxDemoScene *s) { (void)d;(void)s; return FX_CAPABILITY; }
-FxResult fx_native_display_attach(FxNativeDisplay *d, void *p, const FxDemoScene *s) { (void)d;(void)p;(void)s; return FX_CAPABILITY; }
-FxResult fx_native_display_present(FxNativeDisplay *d, const FxDemoScene *s) { (void)d;(void)s; return FX_CAPABILITY; }
+FxResult fx_native_display_attach(FxNativeDisplay *d, void *p, const FxDemoScene *s) { (void)d;(void)p;(void)s; return FX_OK; }
 void fx_native_display_detach(FxNativeDisplay *d) { (void)d; }
-void *fx_native_display_current_page(uint32_t id) { (void)id; return NULL; }
+FxResult fx_native_backdrop_open(FxNativePage *p) { (void)p; return FX_OK; }
+void fx_native_backdrop_close(FxNativePage *p) { (void)p; }
+FxResult fx_native_backdrop_restore(const FxNativePage *p) { (void)p; return FX_EMPTY; }
+void fx_native_font_enter(FxNativeFont *f, const FxNativeFontProfile *p, const FxTextRegions *r, const void *q) { (void)f;(void)p;(void)r;(void)q; }
+uint32_t fx_native_font_line_metrics(FxNativeFont *f, const FxNativeFontProfile *p, uintptr_t e, uintptr_t l, int32_t d[2]) { (void)f;(void)p;(void)e;(void)l;(void)d; return 0u; }
+void fx_native_font_leave(FxNativeFont *f, const FxNativeFontProfile *p) { (void)f;(void)p; }
 
-static FxResult prep_busy(void *ctx, void *pg, uint32_t *chg) {
-    (void)ctx; (void)pg; (void)chg;
-    assert(g_locked == 1);
-    return FX_BUSY;
-}
-static FxResult prep_ok(void *ctx, void *pg, uint32_t *chg) {
-    (void)ctx; (void)pg;
-    assert(g_locked == 1);
-    *chg = 3u;
-    return FX_OK;
-}
+#include "platform/common/port_about_ui.c"
 
 int main(void) {
-    uintptr_t row_cb = (uintptr_t)test_void1;
-    memcpy(g_row + 0x48u, &row_cb, sizeof(row_cb));
-    ((uint32_t *)(void *)g_row)[2] = 3900u;
-    ((uint32_t *)(void *)g_row)[3] = 2u;
-    g_rows[0].word[0] = 3900u; g_rows[0].word[6] = 0x7fe6u;
-    g_rows[1].word[0] = 3900u; g_rows[1].word[6] = 0x7fe7u;
+    g_reader_profile = (FxNativeUiReaderProfile){
+        {(uintptr_t)test_cur_page, (uintptr_t)test_find_row, (uintptr_t)test_release_text,
+         (uintptr_t)test_mark_dirty, 0u, 0u, 0x4fb7u},
+        (uintptr_t)test_measure, (uintptr_t)test_bounds, 400u, 200u
+    };
+    g_hal.ui.current_page = test_cur_page;
+    g_hal.ui.reader = &g_reader_profile;
+    g_hal.ui.menu_draw = (FxNativeMenuDrawProfile){
+        (uintptr_t)test_mark_dirty, (uintptr_t)test_obj_dispatch, (uintptr_t)test_device,
+        (uintptr_t)test_rect, (uintptr_t)test_empty, (uintptr_t)test_find_row, 0x4fb7u, 0u
+    };
+    g_rows[0].word[0] = 3900u; g_rows[0].word[6] = FX_ABOUT_READER_PREV;
+    g_rows[1].word[0] = 3901u; g_rows[1].word[6] = FX_ABOUT_READER_NEXT;
     g_desc = (FxNativeDescriptor){0x80000008u, 0u, 0u, (uintptr_t)g_rows, 0u, 2u, {0}};
-    g_page.identity = (0x7003u << 16) | 2u;
-    g_page.surface = (uintptr_t)g_surface;
-    g_page.descriptor = (uintptr_t)&g_desc;
+    g_about.reader.page.identity = (FX_NATIVE_ABOUT_READER_PAGE << 16) | 2u;
+    g_about.reader.page.surface = (uintptr_t)g_surface;
+    g_about.reader.page.descriptor = (uintptr_t)&g_desc;
+    memset(g_about.doc_buf, 'A', 120u);
+    g_about.doc_buf[120u] = 0;
+    g_about.doc_bytes = 120u;
+    g_about.ready = 1u;
+    g_about.offset = 0u;
+    g_about.next = 60u;
+    int16_t mb[4] = {0, 0, 400, 200};
+    memcpy(g_modal + 0xd0u, mb, sizeof(mb));
+    atomic_store(&g_about.initialized, 1u);
+    atomic_store(&g_state.about, &g_about);
     g_modal[0xceu] = 0x80u;
 
-    /* 1. FX_BUSY leaves modal untouched (no redraw, no button lockout), single lock */
-    assert(fx_c110_display_refresh_page(NULL, prep_busy, NULL) == FX_BUSY);
+    /* 1. FX_BUSY leaves modal untouched, single non-recursive lock */
+    g_refresh_rc = FX_BUSY;
+    assert(about_reader_step(1u) == 1u);
     assert(g_locked == 0 && g_dispatch_calls == 0 && g_submit_calls == 0);
 
     /* 2. FX_OK updates rows, suppresses shade alpha +0xce when backdrop empty, single non-recursive lock */
-    assert(fx_c110_display_refresh_page(NULL, prep_ok, NULL) == FX_OK);
+    g_refresh_rc = FX_OK;
+    assert(about_reader_step(1u) == 1u);
     assert(g_locked == 0 && g_max_depth == 1 && g_dispatch_calls >= 1 && g_submit_calls == 1);
     assert(g_observed_shade == 0 && g_modal[0xceu] == 0x80u);
-    puts("ZR_NONREC_LOCK_OK");
+    puts("PORT_ABOUT_NONREC_LOCK_OK");
     return 0;
 }
 """
             run = _run_c_harness(
-                "zr_nonrec_lock",
+                "port_about_nonrec_lock",
                 harness,
-                ["src/native_menu.c", "src/memory.c"],
-                extra_flags=[str(disp_file), "-I", str(inc_dir)],
+                ["src/native_menu.c", "src/text_page.c", "src/memory.c"],
+                extra_flags=["-I", str(inc_dir), "-I", str(ROOT / "src/platform/common"), "-I", str(ROOT / "src")],
             )
-            self.assertIn("ZR_NONREC_LOCK_OK", run.stdout)
+            self.assertIn("PORT_ABOUT_NONREC_LOCK_OK", run.stdout)
 
 
 if __name__ == "__main__":

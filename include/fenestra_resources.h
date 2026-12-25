@@ -39,9 +39,7 @@ typedef struct {char from[FX_FILE_PATH_BYTES],to[FX_FILE_PATH_BYTES];} FxFileRen
 _Static_assert(sizeof(FxFilePathRequest)<=FX_SERVICE_BYTES,"extended file open ABI");
 _Static_assert(sizeof(FxFileRenameExt)<=FX_SERVICE_BYTES,"extended file rename ABI");
 typedef struct {uint64_t bytes;uint32_t attributes,reserved;uint16_t name[256];} FxFileDirectoryEntry;
-/* boot_drive: active boot slot drive letter ('A'..'Z'), or 0 on older Cores/Ports. */
-typedef struct {uint32_t abi,bytes,operations,max_chunk,max_module_bytes,path_bytes,boot_drive,reserved;} FxFileInfo;
-_Static_assert(sizeof(FxFileInfo)==32u,"FxFileInfo ABI size");
+typedef struct {uint32_t abi,bytes,operations,max_chunk,max_module_bytes,path_bytes,reserved[2];} FxFileInfo;
 /* Bound native providers; no camera/module names or firmware addresses here. */
 FxResult fx_native_resource(void *,uint32_t,const FxNamedBinding *,FxPlatformOwner *,uint64_t,uint64_t *,
     const FxServiceRequest *,FxServiceReply *);

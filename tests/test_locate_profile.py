@@ -7,8 +7,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 
-from card_port_common import _is_pc_independent_sp_stp
-from locate_profile import BASE, SYSC_EVENT_NAMES, compare_against_target, locate_parts, locate_profile
+from build_card_loader import _is_pc_independent_sp_stp
+from locate_profile import BASE, SYSC_EVENT_NAMES, compare_against_target, locate_profile
 
 
 def _bl(pc: int, target: int, *, link: bool = True) -> int:
@@ -23,8 +23,7 @@ def _mov64_words(val: int, reg: int) -> list[int]:
     ]
 
 
-def _build_synthetic_expeed7_main(*, font_hi: int = 0x72a841a8, sysc_first: int = 0xa9bc63f9,
-                                    fcb_branch: int = 0x54ffff43) -> tuple[bytes, dict]:
+def _build_synthetic_expeed7_main(*, font_hi: int = 0x72a841a8, sysc_first: int = 0xa9bc63f9) -> tuple[bytes, dict]:
     # Build a compact 1.25 MiB synthetic EXPEED 7 MAIN image starting at 0x40160000.
     # Keep [0x401a0000, 0x40200000) (offset 0x40000..0xa0000) strictly zeroed!
     size = 0x140000
@@ -86,7 +85,7 @@ def _build_synthetic_expeed7_main(*, font_hi: int = 0x72a841a8, sysc_first: int 
 
     # 4. Card filesystem: loop at 0x40212050, drive_status=0x40212400, drive_index=0x40212460, err=0x40211048
     fcb_loop = 0x40212050
-    put_u32(fcb_loop, 0xf1007abf, fcb_branch)
+    put_u32(fcb_loop, 0xf1007abf, 0x54ffff43)
     d_stat, d_idx = 0x40212400, 0x40212460
     err_va = 0x40211048
     probe_va = err_va - 0x48
@@ -248,21 +247,6 @@ class LocateProfileTests(unittest.TestCase):
         self.assertFalse(_is_pc_independent_sp_stp(0xd503201f))
         self.assertFalse(_is_pc_independent_sp_stp(0xa98463f9))  # positive offset
         self.assertFalse(_is_pc_independent_sp_stp(0xa9bc7fff))  # sp/xzr register
-
-    def test_z6iii_stream_loop_and_partial_report(self):
-        image, exp = _build_synthetic_expeed7_main(fcb_branch=0x54ffff41)      # b.ne
-        whole = locate_profile(image)
-        self.assertEqual(whole['card_filesystem']['fcb_count'], 30)
-        parts, failed = locate_parts(image)
-        self.assertEqual(failed, {})
-        self.assertEqual(parts['card_filesystem'], whole['card_filesystem'])
-        # One unknown part must not hide the others.
-        damaged = bytearray(image)
-        at = exp['heap_allocate'] - BASE
-        damaged[at:at + 64] = bytes(64)
-        parts, failed = locate_parts(bytes(damaged))
-        self.assertEqual(list(failed), ['rtos_and_menu'])
-        self.assertEqual(parts['sysc_dispatch']['system_dispatch'], exp['system_dispatch'])
 
     def test_pinned_local_firmwares_if_present(self):
         candidates = [

@@ -100,27 +100,8 @@ FxResult fx_binding_store_release(FxBindingStore *s,FxBindingLease *lease) {
     if(!s || !lease || !lease->token || fx_binding_store_lease(s,lease->token)!=lease)return FX_STALE;
     FxBindingSlot *p=(FxBindingSlot *)(void *)lease;
     uint32_t a=mix(lease->token)&(s->bucket_count-1u),b=s->bucket_count+(mix(lease->index)&(s->bucket_count-1u));
-    /* Bounded chain walks: a corrupted bucket chain must not dereference slot(s,0)
-     * (index wraps) or loop forever (issue #7). The lease table bounds the chain. */
-    uint32_t *link=&s->buckets[a];
-    for(uint32_t guard=0u;*link!=p->id;++guard){
-        uint32_t next=*link;
-        if(!next || guard>=s->lease_capacity)return FX_INTEGRITY;
-        FxBindingSlot *n=slot(s,next);
-        link=&n->next_token;
-    }
-    uint32_t *link_token=link;
-    link=&s->buckets[b];
-    for(uint32_t guard=0u;*link!=p->id;++guard){
-        uint32_t next=*link;
-        if(!next || guard>=s->lease_capacity)return FX_INTEGRITY;
-        FxBindingSlot *n=slot(s,next);
-        link=&n->next_binding;
-    }
-    /* Both chains resolved: unlink together so a broken binding chain never
-     * leaves the lease half-detached (issue #7). */
-    *link_token=p->next_token;
-    *link=p->next_binding;
+    uint32_t *link=&s->buckets[a];while(*link!=p->id)link=&slot(s,*link)->next_token;*link=p->next_token;
+    link=&s->buckets[b];while(*link!=p->id)link=&slot(s,*link)->next_binding;*link=p->next_binding;
     memset(&p->value,0,sizeof(p->value));p->next_token=p->next_binding=0u;p->next_free=s->free_lease;s->free_lease=p->id;--s->active;return FX_OK;
 }
 
@@ -202,7 +183,7 @@ FxResult fx_binding_store_declare(FxBindingStore *s,const FxNamedBinding *value,
         if(part!=old_part){fx_allocation_observe(s->observer,(uint32_t)sizeof(*part),FX_ALLOC_PUBLISHED);atomic_store_explicit(&dir->leaf[chunk/FX_BINDING_DIRECTORY],part,memory_order_release);}
         if(dir!=old_dir){fx_allocation_observe(s->observer,(uint32_t)sizeof(*dir),FX_ALLOC_PUBLISHED);atomic_store_explicit(&s->directory,dir,memory_order_release);}
     }
-    publish_name(s,p);atomic_store_explicit(&s->declarations,index+1u,memory_order_release);*out=index;return FX_OK;
+    atomic_store_explicit(&s->declarations,index+1u,memory_order_release);publish_name(s,p);*out=index;return FX_OK;
 failed:
     if(part && part!=old_part)release(s,part,(uint32_t)sizeof(*part),0u);
     if(dir && dir!=old_dir)release(s,dir,(uint32_t)sizeof(*dir),0u);

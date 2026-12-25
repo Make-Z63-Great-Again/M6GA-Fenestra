@@ -67,8 +67,8 @@ MMU_ENGINE_C = r"""
 #include <stdlib.h>
 #include <string.h>
 
-static FxHookRegistry g_hooks;
-FxHookRegistry *fx_native_hooks(void) { return &g_hooks; }
+static FxNorCpuNativeState g_nor_cpu;
+FxNorCpuNativeState *fx_core_nor_cpu(void) { return &g_nor_cpu; }
 
 /* Simulated 64-table contiguous physical/virtual memory arena for 3-level & 4-level walks. */
 #define ARENA_PAGES 128u
@@ -254,7 +254,7 @@ int main(void) {
 """
 
 NOR_V2_C = r"""
-#include "fenestra_nor_redirect.h"
+#include "fenestra_nor_redirect_port.h"
 #include "fenestra_capacity.h"
 #include "fenestra_overlay_ranges.h"
 #include "fenestra_sha256.h"
@@ -275,9 +275,9 @@ static uint8_t ddr_code[CODE_PAGES * 4096u];
 static uint8_t snor_user[(TOTAL_PAGES - CODE_PAGES) * 4096u];
 static uint8_t live_data[LIVE_DATA_BYTES];
 static uint8_t res300_cache[512];
-static volatile int g_patch_ddr_calls = 0;
+static int g_patch_ddr_calls = 0;
 static int g_tx_calls = 0;
-static volatile int g_prepare_tables_calls = 0;
+static int g_prepare_tables_calls = 0;
 static int g_in_tx = 0;
 static int g_fail_patch_once = 0;
 
@@ -918,7 +918,7 @@ class BatchAMmuNorNvmTests(unittest.TestCase):
     def test_unified_mmu_engine_geometry_bbm_ddr_patch_and_locked_roots(self) -> None:
         out = _compile_and_run_c(
             self,
-            ['src/native_mmu_engine.c', 'src/native_nor_cpu.c', 'src/memory.c'],
+            ['src/native_mmu_engine.c', 'src/mmu_geometry.c', 'src/native_nor_cpu.c', 'src/memory.c'],
             MMU_ENGINE_C,
         )
         self.assertIn('MMU_ENGINE_PASSED', out)
@@ -926,7 +926,7 @@ class BatchAMmuNorNvmTests(unittest.TestCase):
     def test_nor_v2_in_place_ddr_live_data_batch_dynamic_res_and_nonlinear_dma(self) -> None:
         out = _compile_and_run_c(
             self,
-            ['src/nor_redirect.c', 'src/nor.c', 'src/overlay_ranges.c',
+            ['src/nor_redirect.c', 'src/nor_redirect_spans.c', 'src/nor_redirect_dma.c', 'src/nor_redirect_shadow.c', 'src/nor_redirect_file.c', 'src/nor.c', 'src/overlay_ranges.c',
              'src/sha256.c', 'src/memory.c'],
             NOR_V2_C,
         )
@@ -935,7 +935,7 @@ class BatchAMmuNorNvmTests(unittest.TestCase):
     def test_virtual_nvm_ab_crc32_power_loss_and_clear(self) -> None:
         out = _compile_and_run_c(
             self,
-            ['src/nvm_virtual.c', 'src/memory.c'],
+            ['src/nvm_virtual.c', 'src/nvm_virtual_codec.c', 'src/memory.c'],
             NVM_VIRTUAL_C,
         )
         self.assertIn('NVM_VIRTUAL_PASSED', out)
@@ -1028,7 +1028,7 @@ class BatchAMmuNorNvmTests(unittest.TestCase):
             return f'static const uint8_t {name}[{len(data)}] = {{{",".join(str(b) for b in data)}}};\n'
 
         c_code = (
-            '#include "fenestra_nor_redirect.h"\n#include "fenestra_capacity.h"\n'
+            '#include "fenestra_nor_redirect_port.h"\n#include "fenestra_capacity.h"\n'
             '#include <assert.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n'
             + c_arr('g_multi_blob', multi_blob)
             + c_arr('g_other_blob', other_only_blob)
@@ -1160,7 +1160,7 @@ int main(void) {
         )
         out = _compile_and_run_c(
             self,
-            ['src/nor_redirect.c', 'src/nor.c', 'src/overlay_ranges.c',
+            ['src/nor_redirect.c', 'src/nor_redirect_spans.c', 'src/nor_redirect_dma.c', 'src/nor_redirect_shadow.c', 'src/nor_redirect_file.c', 'src/nor.c', 'src/overlay_ranges.c',
              'src/sha256.c', 'src/memory.c'],
             c_code,
         )

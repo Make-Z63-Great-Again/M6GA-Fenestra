@@ -107,7 +107,7 @@ static FxResult put(FxModuleManager *m,uint32_t id,uint32_t kind,const char *lab
     FxServiceRequest *q=&m->ui_request;fx_ram_zero(q,sizeof(*q));
     q->operation=FX_S_UI;q->bytes=sizeof(FxUiControl);
     FxUiControl *c=(FxUiControl *)(void *)q->data;
-    c->abi=FX_PLATFORM_ABI;c->bytes=sizeof(*c);c->id=id;c->parent=id==1u?0u:1u;
+    c->abi=FX_UI_CONTROL_ABI;c->bytes=sizeof(*c);c->id=id;c->parent=id==1u?0u:1u;
     c->kind=kind;c->flags=flags;c->value=value;
     copy_text(c->label,label,sizeof(c->label));copy_text(c->text,text,sizeof(c->text));
     /* A retry must not manufacture revisions for unchanged earlier rows. */
@@ -164,22 +164,22 @@ static void publish(FxModuleManager *m) {
     m->ui_pending=1u;
     m->filtered_count=matched_count(m);uint32_t pages=pages_for(m->filtered_count);
     if(m->page>=pages)m->page=pages-1u;
-    const char *status=m->uncertain?"需重启":m->loading?"加载中":m->error==FX_BUDGET?"资源不足":m->error?"卡错误":!m->scanned?"未扫描":
-        m->filter[0] && !m->filtered_count?"无匹配":"下次开机生效";
-    char title[FX_UI_TEXT]="模块";
-    uint32_t at=6u;
+    const char *status=m->uncertain?"Restart":m->loading?"Loading":m->error==FX_BUDGET?"Resource limit":m->error?"Card error":!m->scanned?"Not scanned":
+        m->filter[0] && !m->filtered_count?"No matches":"Next boot";
+    char title[FX_UI_TEXT]="Modules";
+    uint32_t at=7u;
     if(pages>1u){title[at++]=' ';at+=decimal(title+at,m->page+1u);title[at++]='/';at+=decimal(title+at,pages);}
     copy_text(title+at," - ",sizeof(title)-at);at+=3u;copy_text(title+at,status,sizeof(title)-at);
     if(put(m,1u,FX_UI_PAGE,title,"",0u,FX_UI_VISIBLE|FX_UI_ENABLED|FX_UI_ROOT)!=FX_OK)return;
     /* Keep stable IDs/slots, but move status into the title: Search + Refresh
      * + ten modules + Previous/Next still fit the fourteen-child native view. */
-    if(put(m,2u,FX_UI_ACTION,"更改",status,0u,0u)!=FX_OK)return;
-    if(put(m,3u,FX_UI_ACTION,"刷新","",0u,m->uncertain?FX_UI_VISIBLE:3u)!=FX_OK)return;
+    if(put(m,2u,FX_UI_ACTION,"Changes",status,0u,0u)!=FX_OK)return;
+    if(put(m,3u,FX_UI_ACTION,"Refresh","",0u,m->uncertain?FX_UI_VISIBLE:3u)!=FX_OK)return;
     project(m);
     for(uint32_t i=0;i<FX_MANAGED_ROWS;++i) {
         FxManagedModule empty={0};FxManagedModule *e=i<m->view_count?&m->entries[m->view_slots[i]]:&empty;
-        const char *why=!e->present?"卡中无此模块":e->error==FX_CAPABILITY?"不兼容":e->error?"模块无效":!e->valid?"未检查":
-            m->activated && e->current!=e->enabled?"重启后生效":"";
+        const char *why=!e->present?"Not on card":e->error==FX_CAPABILITY?"Incompatible":e->error?"Invalid module":!e->valid?"Not checked":
+            m->activated && e->current!=e->enabled?"After restart":"";
         /* Invalid files can still be disabled. Never silently load them. */
         /* Card membership and session residency are different: removing a
          * file never unloads its code or callbacks from the current session. */
@@ -188,7 +188,7 @@ static void publish(FxModuleManager *m) {
         char label[FX_UI_TEXT]={0};copy_text(label,e->id,sizeof(label));
         if(e->error) {
             uint32_t n=0;while(label[n])++n;
-            copy_text(label+n,e->error==FX_CAPABILITY?"(不兼容)":"(无效)",sizeof(label)-n);
+            copy_text(label+n,e->error==FX_CAPABILITY?" (incompatible)":" (invalid)",sizeof(label)-n);
         }
         if(!label[0])copy_text(label," ",sizeof(label));
         int remapped=!m->rows[i].revision || memcmp(m->rows[i].id,e->id,FX_MODULE_ID_BYTES)!=0;
@@ -196,9 +196,9 @@ static void publish(FxModuleManager *m) {
         if(remapped){memcpy(m->rows[i].id,e->id,FX_MODULE_ID_BYTES);m->rows[i].revision=m->last_ui_revision;
             m->rows[i].serial_floor=m->last_ui_serial;}
     }
-    if(put(m,FX_MANAGER_PREVIOUS,FX_UI_ACTION,"上一页","",0u,pages>1u?(FX_UI_VISIBLE|(m->page?FX_UI_ENABLED:0u)):0u)!=FX_OK)return;
-    if(put(m,FX_MANAGER_NEXT,FX_UI_ACTION,"下一页","",0u,pages>1u?(FX_UI_VISIBLE|(m->page+1u<pages?FX_UI_ENABLED:0u)):0u)!=FX_OK)return;
-    if(put(m,FX_MANAGER_SEARCH,FX_UI_EDIT,"搜索模块",m->filter,FX_MANAGER_FILTER_BYTES-1u,FX_UI_VISIBLE|FX_UI_ENABLED)!=FX_OK)return;
+    if(put(m,FX_MANAGER_PREVIOUS,FX_UI_ACTION,"Previous page","",0u,pages>1u?(FX_UI_VISIBLE|(m->page?FX_UI_ENABLED:0u)):0u)!=FX_OK)return;
+    if(put(m,FX_MANAGER_NEXT,FX_UI_ACTION,"Next page","",0u,pages>1u?(FX_UI_VISIBLE|(m->page+1u<pages?FX_UI_ENABLED:0u)):0u)!=FX_OK)return;
+    if(put(m,FX_MANAGER_SEARCH,FX_UI_EDIT,"Search modules",m->filter,FX_MANAGER_FILTER_BYTES-1u,FX_UI_VISIBLE|FX_UI_ENABLED)!=FX_OK)return;
     if(!m->search_ready || m->search_revision!=m->last_ui_revision){
         m->search_revision=m->last_ui_revision;m->search_serial_floor=m->last_ui_serial;m->search_ready=1u;
     }
@@ -403,6 +403,17 @@ void fx_module_manager_tick(FxModuleManager *m) {
     release(m);
 }
 void fx_module_manager_shutdown(FxModuleManager *m){if(m){atomic_store(&m->shutdown,1u);if(acquire(m))release(m);}}
+void fx_module_manager_resume(FxModuleManager *m) {
+    if(!m)return;
+    atomic_store(&m->shutdown,0u);
+    if(acquire(m)) {
+        if(!atomic_load(&m->shutdown)) {
+            ready_locked(m);
+            publish(m);
+        }
+        release(m);
+    }
+}
 
 FxResult fx_module_manager_page(FxModuleManager *m,uint32_t page) {
     if(!m || atomic_load(&m->shutdown))return FX_STATE;

@@ -1,7 +1,6 @@
 """Build the shared PIE DDR Fenestra Core (BOOT.BIN) and separate PIE DDR model Ports (SL-04 / SL-33)."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -10,9 +9,10 @@ import subprocess
 import sys
 import zlib
 
-from card_port_common import LOADER, RESERVATION_END, branch, native_inputs
+from build_card_loader import LOADER, RESERVATION_END, branch, native_inputs
 from card_payload import ADDRESS, PIE_MAX_BYTES, pack_pie, parse_header
 from card_port_inputs import LINK_ROOT, SYMBOL
+from core_sources import CORE_SHARED_SOURCES as SHARED, HOT_CORE_SOURCES
 from file_io import prepare_output_dir, sha
 from platform_profiles import (
     BASE,
@@ -27,55 +27,37 @@ from platform_profiles import (
 
 PAGE = 4096
 PORT_MAGIC = 0x31504e46
-PORT_ABI = 2
+PORT_ABI = 3
 R_AARCH64_RELATIVE = 1027
 SAFE_SYMBOL = re.compile(SYMBOL)
-SLOTS = sorted(
-    re.findall(r'X\((fx_\w+),(?:(fx_\w+),\w+,)?(\d+)\)',
-               (ROOT / 'include/fenestra_core_port.h').read_text(), re.M),
-    key=lambda slot: int(slot[2]),
+# FxCorePort v3 (144 B): 4I + 32s + 32s + 8I + 4Q (install, attach, dispatch, services)
+HEADER = struct.Struct('<4I32s32s8I4Q')
+PROFILES = (
+    'fx_port_services',
+    'fx_native_display_profile',
+    'fx_native_linux_profile',
+    'fx_native_ptp_profile',
+    'fx_native_rtos_profile',
+    'fx_native_ui_dispatch_profile',
 )
-if [int(s[2]) for s in SLOTS] != list(range(len(SLOTS))):
-    raise ValueError('FxCorePort import slots must be contiguous 0..N-1')
-IMPORTS = tuple(name for name, _, _ in SLOTS)
-# FxCorePort v2 (248 B): 4I + 32s + 32s + 8I + (3 + 14)Q
-HEADER = struct.Struct(f'<4I32s32s8I{3 + len(IMPORTS)}Q')
-PROFILES = {name for name, accessor, _ in SLOTS if accessor}
-# Dead unbacked src/audio.c removed from Core SHARED (SL-22; kept in repo/SDK for modules).
-SHARED = tuple('src/' + name for name in '''
-    accounting.c binding_store.c capacity.c capture_profile.c card.c exec.c
-    extensions.c extensions_native.c file_card.c hooks.c loader.c machine.c memory.c module.c module_bus.c
-    module_load_buffer.c module_manager.c native_apps.c native_call.c
-    native_call_a64.S native_display.c native_editor.c native_font.c
-    native_hook_pages.c native_linux.c native_menu.c native_mmu_engine.c native_modules.c
-    native_ptp.c native_resources.c native_rtos.c native_rtos_monitor.c native_scene.c
-    native_tasks.c native_text.c native_title.c native_ui.c native_ui_callbacks.c
-    native_ui_dispatch.c native_ui_editor.c native_ui_pager.c native_ui_reader.c
-    native_ui_routes.c native_vg_call.S native_visibility.c nvm_virtual.c observation.c overlay.c
-    overlay_bulk.c overlay_file.c overlay_ranges.c overlay_service.c nor.c native_nor.c
-    nor_redirect.c native_nor_redirect.c nor_cpu.c native_nor_cpu.c platform.c ptp.c
-    ptp_device_info.c records.c resident.c resident_native.c runtime.c scene.c services.c sha256.c slot_pool.c
-    startup.c startup_files.c stream.c tasks.c text_fit.c text_page.c text_regions.c
-    transfers.c ui_dispatch.c ui_document.c video_configuration.c worker_wait.c
-'''.split())
 FEATURES = ('FX_PLATFORM_PROFILE=1', 'FX_NATIVE_SCENE=1', 'FX_NATIVE_TASKS=1', 'FX_NATIVE_UI_INPUT=1')
-HOT_CORE_SOURCES = frozenset({
-    'src/memory.c', 'src/sha256.c', 'src/native_nor_redirect.c', 'src/scene.c',
-})
-# Runs in tasks of the firmware that use the floating point registers themselves.
-FLOAT_SOURCES = frozenset({'src/services/record_sound_dsp.c'})
 CORE_INTERNAL_SKIP = frozenset({
-    *IMPORTS,
+    'fx_native_hooks',
+    'fx_native_module_fault',
+    'fx_native_apps_domain',
+    'fx_native_mappings',
+    'fx_native_module_loaded',
+    'fx_native_module_bus',
+    'fx_native_ui_dispatch_domain',
+    'fx_native_apps_flush_native',
+    'fx_native_ui_flush_owner',
     'fx_universal_core_start',
     'fx_core_exports',
     'fx_core_export_count',
     'fx_core_abi_descriptor',
     'fx_active_port',
-    'fx_core_port_display',
-    'fx_core_port_linux',
-    'fx_core_port_ptp',
-    'fx_core_port_rtos',
-    'fx_core_port_ui',
+    'fx_native_ui_dispatch_metadata',
+    'fx_native_font_index_metadata',
 })
 
 
@@ -126,7 +108,7 @@ def defined_object_functions(objects):
             parts = line.split()
             if len(parts) == 3 and parts[1] == 'T':
                 name = parts[2]
-                if name not in CORE_INTERNAL_SKIP and SAFE_SYMBOL.fullmatch(name):
+                if name not in CORE_INTERNAL_SKIP and not name.startswith('fxi_') and SAFE_SYMBOL.fullmatch(name):
                     funcs.add(name)
     return sorted(funcs)
 
@@ -225,9 +207,7 @@ def extract_pie_image(elf_path: Path, table: dict) -> dict:
     )
 
 
-def compile_pie_sources(out, name, sources, *, defines=(), include_dirs=(), prelude={}, timeout=180):
-    # prelude: {source: header read before it}
-    extra_inc = [item for inc in include_dirs for item in ('-I', inc)]
+def compile_pie_sources(out, name, sources, *, defines=(), timeout=180):
     inputs = []
     for i, source in enumerate(sources):
         obj = out / f'{name}-{i}.o'
@@ -238,36 +218,34 @@ def compile_pie_sources(out, name, sources, *, defines=(), include_dirs=(), prel
             args = [
                 '-std=c11', *opt_flags, '-fpie', '-fvisibility=hidden',
                 '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow',
-                '-DFX_FREESTANDING=1', '-ffreestanding', '-fno-builtin',
-                *(() if rel in FLOAT_SOURCES else ('-mgeneral-regs-only',)),
-                '-mno-outline-atomics', '-mstrict-align', '-fno-stack-protector', '-fno-unwind-tables',
+                '-DFX_FREESTANDING=1', '-ffreestanding', '-fno-builtin', '-mgeneral-regs-only',
+                '-mstrict-align', '-fno-stack-protector', '-fno-unwind-tables',
                 '-fno-asynchronous-unwind-tables', '-ffunction-sections', '-fdata-sections',
             ]
         else:
             args = []
-        if rel in prelude:
-            args += ['-include', prelude[rel]]
         run('clang', '--target=aarch64-none-elf', *args, *['-D' + value for value in defines],
-            '-I', ROOT / 'include', '-I', ROOT / 'src', *extra_inc, '-I', out, '-c', path, '-o', obj, timeout=timeout)
+            '-I', ROOT / 'include', '-I', ROOT / 'src', '-I', ROOT / 'src/platform/common',
+            '-I', out, '-c', path, '-o', obj, timeout=timeout)
         inputs.append(obj)
     return inputs
 
 
-def link_pie(out, name, objects, entry, *, flags=(), tail_rx='', bss_head='', timeout=180):
+def link_pie(out, name, objects, entry, *, flags=(), tail_rx='', timeout=180):
     script = out / f'{name}.ld'
     script.write_text(f'''ENTRY({entry})
 SECTIONS {{
   . = 0x0;
   .blob : {{ KEEP(*(.fx_card_header)) }}
   .text : {{ *(.text*) }}
-  .rodata : {{ *(.rodata*) . = ALIGN(8); __z63_gate_ops_start = .; KEEP(*(.data.rel.ro.z63_gate_ops*)) __z63_gate_ops_end = .; *(.data.rel.ro*) *(.got*) }}
+  .rodata : {{ *(.rodata*) *(.data.rel.ro*) *(.got*) }}
   {tail_rx}
   . = ALIGN(4096);
   __fx_pie_rx_end = .;
   .data : {{ *(.data*) }}
   . = ALIGN(4);
   __fx_pie_rw_file_end = .;
-  .bss : {{ {bss_head}*(.bss*) *(COMMON) }}
+  .bss : {{ *(.bss*) *(COMMON) }}
   __fx_pie_mem_end = .;
   .dynamic : {{ *(.dynamic) }}
   .rela.dyn : {{ *(.rela.dyn) *(.rela.*) }}
@@ -294,7 +272,7 @@ SECTIONS {{
 
 def build_core(destination, *, overwrite=False, timeout=180):
     out = new_output(destination, overwrite=overwrite)
-    core_sources = (*SHARED, 'src/core_port.c', 'src/core_port_imports.S', 'src/card_payload.c')
+    core_sources = (*SHARED, 'src/core_port.c', 'src/card_payload.c')
     objs = compile_pie_sources(out, 'main', core_sources, defines=(*FEATURES, 'FX_UNIVERSAL_CORE=1'), timeout=timeout)
 
     # Collect all Core exported functions and build sorted (hash64, addr) table (SL-33).
@@ -328,7 +306,7 @@ def build_core(destination, *, overwrite=False, timeout=180):
     if desc_size < 40 or (desc_size % 4) != 0 or desc_addr + desc_size > pie['rx_bytes']:
         raise ValueError('invalid fx_core_abi_descriptor in Core ELF')
     desc_bytes = pie['image'][desc_addr:desc_addr + desc_size]
-    core_abi_sha = hashlib.sha256(b'FXPORT-ABI-v2:' + desc_bytes).hexdigest()
+    core_abi_sha = hashlib.sha256(b'FXPORT-ABI-v3:' + desc_bytes).hexdigest()
 
     (out / 'main.bin').write_bytes(pie['image'])
     payload = pack_pie(pie['image'], pie['rx_bytes'], pie['rw_file_bytes'], pie['rw_mem_bytes'],
@@ -378,7 +356,7 @@ def read_core(out):
     desc_addr, desc_size, _ = table['fx_core_abi_descriptor']
     if desc_size < 40 or (desc_size % 4) != 0 or desc_addr + desc_size > pie['rx_bytes']:
         raise ValueError('invalid fx_core_abi_descriptor in Core ELF')
-    want_abi = hashlib.sha256(b'FXPORT-ABI-v2:' + pie['image'][desc_addr:desc_addr + desc_size]).hexdigest()
+    want_abi = hashlib.sha256(b'FXPORT-ABI-v3:' + pie['image'][desc_addr:desc_addr + desc_size]).hexdigest()
     if core['core_abi_sha256'] != want_abi:
         raise ValueError('Core semantic ABI hash mismatch')
     for name, hex_hash in core['exports'].items():
@@ -387,7 +365,8 @@ def read_core(out):
     return core, payload
 
 
-def native_link(target, firmware, out, *, native_capture=True, sensor_trace=False, event_trace=False, timeout=180):
+def native_link(target, firmware, out, *, native_capture=True, sensor_trace=False, event_trace=False,
+                application_identity=None, port_defines=(), timeout=180):
     desc = target_build_descriptor(target)
     features = []
     if desc['supports_native_capture'] and native_capture:
@@ -397,6 +376,10 @@ def native_link(target, firmware, out, *, native_capture=True, sensor_trace=Fals
             features.append('--sensor-trace')
         if event_trace:
             features.append('--event-trace')
+    if application_identity:
+        features.extend(('--application-identity', application_identity))
+    for d in port_defines:
+        features.extend(('--port-define', d))
     run(sys.executable, '-B', ROOT / 'host' / desc['builder'], '--firmware', firmware, '--output-dir', out,
         '--card-port-inputs', '--timeout', str(timeout), *features, timeout=max(180, timeout * 4))
     return json.loads((out / 'port-inputs.json').read_bytes())
@@ -450,16 +433,17 @@ def original_flow_pie(instruction, label):
     ]
 
 
-def make_port_source(out, plan, core, original, boot_site):
-    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+def _u32_le(hex_word: str) -> str:
+    return hex(int.from_bytes(bytes.fromhex(hex_word), 'little'))
+
+
+def _inspect_port_tables(plan, original):
     from inspect_nor_resource import verify_nor_resource
     from inspect_nor_cpu import merge_byte_ranges, verify_nor_cpu
     from inspect_nor_layout import decode_layout
     from inspect_card_format import inspect_card_format
     from inspect_nvm_guard import inspect_nvm_guard
     from displaced import SITES as DISPLACED_SITES
-    decode = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
-    routes = plan['routes']
     target = plan['target']
     resource = verify_nor_resource(target, original)
     nor_cpu = verify_nor_cpu(target, original)
@@ -474,10 +458,7 @@ def make_port_source(out, plan, core, original, boot_site):
         import importlib
         cap_mod = importlib.import_module(desc['capture_trampolines_module'])
         displaced_16.update(addr for addr, _ in (*cap_mod.HOOKS.values(), *cap_mod.RUNTIME_HOOKS.values()))
-    functions = TARGETS[target]['functions']
-    tables = TARGETS[target]['tables']
-    routes = [
-        *routes,
+    extra_routes = [
         dict(site=resource['site'], symbol='fx_card_nor_pointer_gate', link=False, before=resource['before']),
         dict(site=resource['site2'], symbol='fx_card_nor_pointer_gate', link=False, before=resource['before2']),
         dict(site=resource['site3'], symbol='fx_card_nor_rom_pointer_gate', link=False, before=resource['before3']),
@@ -489,380 +470,122 @@ def make_port_source(out, plan, core, original, boot_site):
         dict(site=card_fmt['format_site'], symbol='fx_card_safe_format_gate', link=False, before=card_fmt['format_before']),
         dict(site=card_fmt['format_mbr_site'], symbol='fx_card_safe_format_mbr_gate', link=False, before=card_fmt['format_mbr_before']),
         dict(site=nvm_guard['write_schema_site'], symbol='fx_card_nvm_write_schema_gate', link=False, before=nvm_guard['write_schema_before']),
+        dict(site=nvm_guard['read_schema_site'], symbol='fx_card_nvm_read_schema_gate', link=False, before=nvm_guard['read_schema_before']),
         dict(site=nvm_guard['write_block_site'], symbol='fx_card_nvm_write_block_gate', link=False, before=nvm_guard['write_block_before']),
+        dict(site=nvm_guard['read_block_site'], symbol='fx_card_nvm_read_block_gate', link=False, before=nvm_guard['read_block_before']),
         dict(site=nvm_guard['erase_block_site'], symbol='fx_card_nvm_erase_block_gate', link=False, before=nvm_guard['erase_block_before']),
     ]
-    if 'read_schema_site' in nvm_guard:
-        routes.append(dict(site=nvm_guard['read_schema_site'], symbol='fx_card_nvm_read_schema_gate', link=False, before=nvm_guard['read_schema_before']))
-    if 'read_block_site' in nvm_guard:
-        routes.append(dict(site=nvm_guard['read_block_site'], symbol='fx_card_nvm_read_block_gate', link=False, before=nvm_guard['read_block_before']))
-    routes.sort(key=lambda row: row['site'])
-    [dispatch] = [row['symbol'] for row in routes if row['site'] == boot_site]
-
-    # FxCorePort v2 header (248 B) at offset 0 of RX; PIE metadata fields (+80..+112)
-    # are patched post-link before stamping IEEE CRC-32 at +12.
-    assembly = [
-        '.section .fx_card_header,"aw",%progbits', '.p2align 3',
-        f'.word {PORT_MAGIC:#x},{PORT_ABI},{HEADER.size},0',
-        '.byte ' + ','.join(str(v) for v in bytes.fromhex(plan['application_sha256'] + core['core_abi_sha256'])),
-        '.word 0,0,0,0,0,0,0,0',
-        f'.quad fx_card_port_install,fx_card_port_attach,{dispatch}',
-        '.quad ' + ','.join(IMPORTS),
-        '.section .data.fx_card_port_phase,"aw",%progbits', '.p2align 2',
-        # Hidden: a preemptible .data symbol makes lld route adrp/ABS64 references
-        # through the GOT under -pie, and every route gate then reads a bogus page.
-        '.global fx_card_port_phase', '.hidden fx_card_port_phase',
-        'fx_card_port_phase:', '.word 0',
-        '.section .text.card_port_routes,"ax",%progbits',
+    routes = sorted([*plan['routes'], *extra_routes], key=lambda row: row['site'])
+    route_ranges = [(row['site'], row['site'] + (16 if row['site'] in displaced_16 else 4)) for row in routes]
+    resource_ranges = [
+        (resource['getter'], resource['getter'] + 20), (resource['getter2'], resource['getter2'] + 0x44),
+        (resource['inner'], resource['inner'] + 40), (resource['describe'], resource['describe'] + 128),
+        (resource['describe_inner'], resource['describe_inner'] + 236), (resource['descriptor'], resource['descriptor'] + 56),
+        (resource['group'], resource['group'] + 64), (resource['bank_select'], resource['bank_select'] + 128),
+        (resource['copy_submit'], resource['copy_submit'] + 0x108), (resource['copy_xlate'], resource['copy_xlate'] + 0x80),
+        (resource['copy_wait'], resource['copy_wait'] + 0x80), (resource['copy_event_wait'], resource['copy_event_wait'] + 0x40),
     ]
-    rows = []
+    protected = merge_byte_ranges([*nor_cpu['protected_ranges'], *resource_ranges, *route_ranges])
+    return dict(
+        target=target, resource=resource, nor_cpu=nor_cpu, card_fmt=card_fmt,
+        nvm_guard=nvm_guard, code_end=code_end, nor_end=nor_end, routes=routes, protected=protected,
+    )
 
-    for gate_name, target_addr in (
-        ('fx_card_nor_pointer_gate', resource['inner']),
-        ('fx_card_nor_rom_pointer_gate', resource['getter2_rom']),
-    ):
-        assembly.extend((
-            '.p2align 2', f'.global {gate_name}', f'{gate_name}:',
-            'stp x19,x30,[sp,#-16]!', 'mov w19,w0',
-            f'ldr x16,.L_{gate_name}_reader', 'blr x16',
-            'sub sp,sp,#160',
-        ))
-        for register in range(1, 19, 2):
-            assembly.append(f'stp x{register},x{register + 1},[sp,#{(register - 1) * 8}]')
-        assembly.extend((
-            'mrs x16,nzcv', 'str x16,[sp,#144]',
-            'mov x1,x0', 'mov w0,w19', 'bl fx_native_nor_redirect_pointer',
-            'ldr x16,[sp,#144]', 'msr nzcv,x16',
-        ))
-        for register in range(1, 19, 2):
-            assembly.append(f'ldp x{register},x{register + 1},[sp,#{(register - 1) * 8}]')
-        assembly.extend((
-            'add sp,sp,#160', 'ldp x19,x30,[sp],#16', 'ret',
-            '.balign 8', f'.L_{gate_name}_reader: .quad {target_addr:#x}',
-        ))
 
-    ram_quads = ','.join(hex(x) for x in (*resource['copy_ram'], *resource['copy_alt_ram']))
-    assembly.extend((
-        '.p2align 2', '.global fx_card_nor_copy_submit_gate', 'fx_card_nor_copy_submit_gate:',
-        'adrp x5,fx_card_nor_copy_submit_profile', 'add x5,x5,:lo12:fx_card_nor_copy_submit_profile',
-        'b fx_native_nor_copy_submit',
-        '.p2align 2', 'fx_card_nor_copy_submit_original:',
-        f'.inst {int.from_bytes(bytes.fromhex(resource["copy_submit_before"]), "little"):#x}',
-        'ldr x16,.L_copy_submit_tail', 'br x16',
-        '.balign 8', f'.L_copy_submit_tail: .quad {resource["copy_submit"] + 4:#x}',
-        '.section .data.rel.ro.card_nor_copy,"aw",%progbits', '.p2align 3',
-        'fx_card_nor_copy_submit_profile:',
-        f'.quad fx_card_nor_copy_submit_original,{functions["rtos.memory.allocate"]:#x},{functions["rtos.memory.release"]:#x},fx_native_nor_source,fx_native_nor_destination',
-        f'.quad {ram_quads},{nor_cpu["code_begin"]:#x},{nor_end:#x},{resource["copy_xlate"]:#x}',
-        '.section .text.card_port_routes,"ax",%progbits',
-    ))
-    assembly.extend((
-        '.p2align 2', '.global fx_card_nor_callback_gate', 'fx_card_nor_callback_gate:',
-        'adrp x1,fx_card_nor_cpu_profile', 'add x1,x1,:lo12:fx_card_nor_cpu_profile',
-        'b fx_native_nor_callback_wrapper',
-    ))
-    for kind, site_addr, before_hex in (
-        ('unmap', nor_cpu['mmu_unmap'], nor_cpu['mmu_unmap_before']),
-        ('map', nor_cpu['mmu_map'], nor_cpu['mmu_map_before']),
-        ('protect', nor_cpu['mmu_protect'], nor_cpu['mmu_protect_before']),
-    ):
-        gate = f'fx_card_nor_mmu_{kind}_gate'
-        orig = f'fx_card_nor_mmu_{kind}_original'
-        assembly.extend((
-            '.p2align 2', f'.global {gate}', f'{gate}:',
-            'stp x29,x30,[sp,#-96]!', 'stp x19,x20,[sp,#16]',
-            'stp x0,x1,[sp,#32]', 'stp x2,x3,[sp,#48]', 'stp x4,x5,[sp,#64]', 'stp x6,x7,[sp,#80]',
-            'mov x1,x0', 'adrp x0,fx_card_nor_cpu_profile', 'add x0,x0,:lo12:fx_card_nor_cpu_profile',
-            'bl fx_native_nor_mmu_enter', 'mov x19,x0',
-            f'tbnz x19,#63,{gate}_fail',
-            'ldp x0,x1,[sp,#32]', 'ldp x2,x3,[sp,#48]', 'ldp x4,x5,[sp,#64]', 'ldp x6,x7,[sp,#80]',
-            f'bl {orig}', 'mov x20,x0',
-            'mov x0,x19', 'adrp x1,fx_card_nor_cpu_profile', 'add x1,x1,:lo12:fx_card_nor_cpu_profile',
-            'ldr x2,[sp,#32]', 'bl fx_native_nor_mmu_leave',
-            'cmp x0,#0', 'csel x0,x20,x0,eq',
-            'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#96', 'ret',
-            f'{gate}_fail:',
-            'mov x0,x19', 'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#96', 'ret',
-            '.p2align 2', f'{orig}:',
-            f'.inst {int.from_bytes(bytes.fromhex(before_hex), "little"):#x}',
-            f'ldr x16,.L_{orig}_tail', 'br x16',
-            '.balign 8', f'.L_{orig}_tail: .quad {site_addr + 4:#x}',
-        ))
-    for gate, site_addr, before_hex in (
-        ('fx_card_safe_format_gate', card_fmt['format_site'], card_fmt['format_before']),
-        ('fx_card_safe_format_mbr_gate', card_fmt['format_mbr_site'], card_fmt['format_mbr_before']),
-    ):
-        assembly.extend((
-            '.p2align 2', f'.global {gate}', f'{gate}:',
-            'stp x29,x30,[sp,#-96]!',
-            'stp x0,x1,[sp,#16]', 'stp x2,x3,[sp,#32]', 'stp x4,x5,[sp,#48]', 'stp x6,x7,[sp,#64]',
-            'str wzr,[sp,#80]', 'add x1,sp,#80',
-            'bl fx_card_port_safe_format',
-            f'cbz w0,{gate}_pass',
-            'ldr w0,[sp,#80]', 'ldp x29,x30,[sp],#96', 'ret',
-            f'{gate}_pass:',
-            'ldp x0,x1,[sp,#16]', 'ldp x2,x3,[sp,#32]', 'ldp x4,x5,[sp,#48]', 'ldp x6,x7,[sp,#64]',
-            'ldp x29,x30,[sp],#96',
-            f'.inst {int.from_bytes(bytes.fromhex(before_hex), "little"):#x}',
-            f'ldr x16,.L_{gate}_tail', 'br x16',
-            '.balign 8', f'.L_{gate}_tail: .quad {site_addr + 4:#x}',
-        ))
+def _write_card_port_data_header(out, plan, info, *, application_identity=None):
+    target, card_fmt, nvm_guard, nor_cpu = info['target'], info['card_fmt'], info['nvm_guard'], info['nor_cpu']
     port_cfg = TARGETS[target]['port']
     boot_drive = TARGETS[target].get('boot_drive', 'A')
     media_dirs = [
         (boot_drive + d[1:]) if (len(d) >= 2 and d[1] == ':') else f'{boot_drive}:\\{d.lstrip(chr(92) + "/")}'
         for d in card_fmt['media_dirs']
     ]
-    media_literals = ','.join(json.dumps(d) for d in media_dirs)
-    (out / 'card_safe_format_port.c').write_text(
-        '#include "fenestra_safe_format.h"\n'
-        'extern int fx_port_safe_format_enabled(void);\n'
-        f'static const char *const fx_port_media_dirs[] = {{{media_literals}}};\n'
-        'static const FxSafeFormatIO fx_port_safe_format_io = {\n'
-        '    .enabled = fx_port_safe_format_enabled,\n'
-        f'    .allocate = (void *(*)(uint32_t, uint32_t))(uintptr_t)UINT64_C({port_cfg["HEAP_ALLOCATE"]:#x}),\n'
-        f'    .release = (void (*)(void *))(uintptr_t)UINT64_C({port_cfg["HEAP_RELEASE"]:#x}),\n'
-        f'    .dir_open = (uint32_t (*)(const char *, int32_t *))(uintptr_t)UINT64_C({port_cfg["CARD_DIR_OPEN"]:#x}),\n'
-        f'    .dir_next = (uint32_t (*)(int32_t, void *))(uintptr_t)UINT64_C({port_cfg["CARD_DIR_NEXT"]:#x}),\n'
-        f'    .dir_close = (uint32_t (*)(int32_t))(uintptr_t)UINT64_C({port_cfg["CARD_DIR_CLOSE"]:#x}),\n'
-        f'    .unlink = (uint32_t (*)(const char *))(uintptr_t)UINT64_C({port_cfg["CARD_UNLINK"]:#x}),\n'
-        f'    .rmdir = (uint32_t (*)(const char *))(uintptr_t)UINT64_C({card_fmt["rmdir"]:#x}),\n'
-        f'    .mkdir = (uint32_t (*)(const char *))(uintptr_t)UINT64_C({card_fmt["mkdir"]:#x}),\n'
-        f'    .setattr = (uint32_t (*)(const char *, uint32_t))(uintptr_t)UINT64_C({card_fmt["setattr"]:#x}),\n'
-        '    .media_dirs = fx_port_media_dirs,\n'
-        f'    .media_dir_count = {len(media_dirs)}u,\n'
-        f"    .boot_drive = '{boot_drive}',\n"
-        '};\n'
-        'int fx_card_port_safe_format(const char *drive, uint32_t *status_out) {\n'
-        '    return fx_safe_format_handle(&fx_port_safe_format_io, drive, status_out);\n'
-        '}\n',
-        encoding='ascii',
-    )
-    for gate, handler, site_addr, before_hex in (
-        ('fx_card_nvm_write_schema_gate', 'fx_card_port_nvm_write_schema', nvm_guard['write_schema_site'], nvm_guard['write_schema_before']),
-        ('fx_card_nvm_write_block_gate', 'fx_card_port_nvm_write_block', nvm_guard['write_block_site'], nvm_guard['write_block_before']),
-        ('fx_card_nvm_erase_block_gate', 'fx_card_port_nvm_erase_block', nvm_guard['erase_block_site'], nvm_guard['erase_block_before']),
-    ):
-        assembly.extend((
-            '.p2align 2', f'.global {gate}', f'{gate}:',
-            'stp x29,x30,[sp,#-80]!',
-            'stp x0,x1,[sp,#16]', 'stp x2,x3,[sp,#32]', 'stp x4,x5,[sp,#48]', 'stp x6,x7,[sp,#64]',
-            f'bl {handler}',
-            f'cbz w0,{gate}_pass',
-            'mov w0,#1', 'ldp x29,x30,[sp],#80', 'ret',
-            f'{gate}_pass:',
-            'ldp x0,x1,[sp,#16]', 'ldp x2,x3,[sp,#32]', 'ldp x4,x5,[sp,#48]', 'ldp x6,x7,[sp,#64]',
-            'ldp x29,x30,[sp],#80',
-            f'.inst {int.from_bytes(bytes.fromhex(before_hex), "little"):#x}',
-            f'ldr x16,.L_{gate}_tail', 'br x16',
-            '.balign 8', f'.L_{gate}_tail: .quad {site_addr + 4:#x}',
-        ))
-    if 'read_schema_site' in nvm_guard and 'read_block_site' in nvm_guard:
-        assembly.extend((
-            '.p2align 2', '.global fx_card_nvm_read_schema_gate', 'fx_card_nvm_read_schema_gate:',
-            'stp x29,x30,[sp,#-96]!',
-            'stp x19,x20,[sp,#16]',
-            'stp x0,x1,[sp,#32]', 'stp x2,x3,[sp,#48]', 'stp x4,x5,[sp,#64]', 'stp x6,x7,[sp,#80]',
-            'bl fx_card_port_nvm_read_pre',
-            'cbnz w0,fx_card_nvm_read_schema_erased',
-            'ldp x0,x1,[sp,#32]', 'ldp x2,x3,[sp,#48]', 'ldp x4,x5,[sp,#64]', 'ldp x6,x7,[sp,#80]',
-            'mov w19,w0', 'mov x20,x1',
-            'bl fx_card_nvm_read_schema_original',
-            'mov w2,w0', 'mov w0,w19', 'mov x1,x20',
-            'bl fx_card_port_nvm_read_schema_post',
-            'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#96', 'ret',
-            'fx_card_nvm_read_schema_erased:',
-            'mov w0,#0', 'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#96', 'ret',
-            '.p2align 2', 'fx_card_nvm_read_schema_original:',
-            f'.inst {int.from_bytes(bytes.fromhex(nvm_guard["read_schema_before"]), "little"):#x}',
-            'ldr x16,.L_fx_card_nvm_read_schema_tail', 'br x16',
-            '.balign 8', f'.L_fx_card_nvm_read_schema_tail: .quad {nvm_guard["read_schema_site"] + 4:#x}',
-            '.p2align 2', '.global fx_card_nvm_read_block_gate', 'fx_card_nvm_read_block_gate:',
-            'stp x29,x30,[sp,#-112]!',
-            'stp x19,x20,[sp,#16]', 'stp x21,x22,[sp,#32]',
-            'stp x0,x1,[sp,#48]', 'stp x2,x3,[sp,#64]', 'stp x4,x5,[sp,#80]', 'stp x6,x7,[sp,#96]',
-            'bl fx_card_port_nvm_read_pre',
-            'cbnz w0,fx_card_nvm_read_block_erased',
-            'ldp x0,x1,[sp,#48]', 'ldp x2,x3,[sp,#64]', 'ldp x4,x5,[sp,#80]', 'ldp x6,x7,[sp,#96]',
-            'mov w19,w0', 'mov x20,x1', 'mov w21,w2',
-            'bl fx_card_nvm_read_block_original',
-            'mov w3,w0', 'mov w0,w19', 'mov x1,x20', 'mov w2,w21',
-            'bl fx_card_port_nvm_read_block_post',
-            'ldp x21,x22,[sp,#32]', 'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#112', 'ret',
-            'fx_card_nvm_read_block_erased:',
-            'mov w0,#0', 'ldp x21,x22,[sp,#32]', 'ldp x19,x20,[sp,#16]', 'ldp x29,x30,[sp],#112', 'ret',
-            '.p2align 2', 'fx_card_nvm_read_block_original:',
-            f'.inst {int.from_bytes(bytes.fromhex(nvm_guard["read_block_before"]), "little"):#x}',
-            'ldr x16,.L_fx_card_nvm_read_block_tail', 'br x16',
-            '.balign 8', f'.L_fx_card_nvm_read_block_tail: .quad {nvm_guard["read_block_site"] + 4:#x}',
-        ))
-    nvm_mask_literals = ', '.join(f'UINT64_C({w:#018x})' for w in nvm_guard['masks'])
-    replay_rows = ',\n    '.join(
-        f'{{{bid:#x}u, {sz:#x}u, (uintptr_t)UINT64_C({ram:#x})}}'
-        for bid, ram, sz in nvm_guard['replay_blocks']
-    )
-    app_sha_bytes = ', '.join(str(b) for b in bytes.fromhex(plan['application_sha256']))
-    nvm_tag6 = firmware_tag(plan['application_sha256'])
+    media_literals = ', '.join(json.dumps(d) for d in media_dirs)
+    nvm_masks = ', '.join(f'UINT64_C({w:#018x})' for w in nvm_guard['masks'])
+    replay_rows = ', '.join(f'{{{bid:#x}u, {sz:#x}u, (uintptr_t)UINT64_C({ram:#x})}}' for bid, ram, sz in nvm_guard['replay_blocks'])
+    app_id = application_identity or plan['application_sha256']
+    app_sha = ', '.join(str(b) for b in bytes.fromhex(app_id))
     ram_lo, ram_hi = nor_cpu['ram_range']
-    (out / 'card_nvm_guard_port.c').write_text(
-        '#include "fenestra_nvm_guard.h"\n'
-        '#include "fenestra_nvm_virtual.h"\n'
-        '#include "native_translation_impl.h"\n'
-        'static const uint64_t fx_port_nvm_guard_masks[] = {' + nvm_mask_literals + '};\n'
-        'static const FxNvmGuard fx_port_nvm_guard = {\n'
-        '    .active = fx_port_nvm_guard_active,\n'
-        '    .masks = fx_port_nvm_guard_masks,\n'
-        f'    .mask_words = {len(nvm_guard["masks"])}u,\n'
-        '    .fail_closed_above = 0u,\n'
-        '};\n'
-        'static const FxNvmReplaySpec fx_port_nvm_replay_specs[] = {\n'
-        f'    {replay_rows}\n'
-        '};\n'
-        'static FxNvmVirtualStore fx_port_nvm_store;\n'
-        'static uint64_t fx_port_nvm_now_ms(void) {\n'
-        '    uint64_t ticks = 0u, freq = 0u;\n'
-        '    __asm__ volatile("isb; mrs %0, cntpct_el0; mrs %1, cntfrq_el0" : "=&r"(ticks), "=r"(freq));\n'
-        '    if (!freq || freq > UINT64_MAX / 1000u) return 0u;\n'
-        '    return (ticks / freq) * 1000u + ((ticks % freq) * 1000u) / freq;\n'
-        '}\n'
-        'static int fx_port_nvm_ram_writable(uintptr_t addr, uint32_t bytes) {\n'
-        '    if (!addr || !bytes || addr > UINTPTR_MAX - bytes) return 0;\n'
-        '    for (uint64_t at = (uint64_t)addr; at < (uint64_t)addr + bytes; ) {\n'
-        '        uint64_t par = fx_translation_probe((uintptr_t)at, FX_TRANSLATE_EL1_WRITE);\n'
-        '        uint64_t pa = par & UINT64_C(0x0000fffffffff000);\n'
-        f'        if ((par & 1u) || pa < UINT64_C({ram_lo:#x}) || pa >= UINT64_C({ram_hi:#x})) return 0;\n'
-        '        uint64_t step = 4096u - (at & 4095u);\n'
-        '        if (step > ((uint64_t)addr + bytes) - at) step = ((uint64_t)addr + bytes) - at;\n'
-        '        at += step;\n'
-        '    }\n'
-        '    return 1;\n'
-        '}\n'
-        'static const FxNvmVirtualIO fx_port_nvm_io = {\n'
-        f'    .allocate = (void *(*)(uint32_t, uint32_t))(uintptr_t)UINT64_C({port_cfg["HEAP_ALLOCATE"]:#x}),\n'
-        f'    .release = (void (*)(void *))(uintptr_t)UINT64_C({port_cfg["HEAP_RELEASE"]:#x}),\n'
-        f'    .open = (int32_t (*)(const char *, uint32_t, uint32_t))(uintptr_t)UINT64_C({port_cfg["CARD_OPEN"]:#x}),\n'
-        f'    .read = (uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(uintptr_t)UINT64_C({port_cfg["CARD_READ"]:#x}),\n'
-        f'    .write = (uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(uintptr_t)UINT64_C({port_cfg["CARD_WRITE"]:#x}),\n'
-        f'    .close = (uint32_t (*)(int32_t))(uintptr_t)UINT64_C({port_cfg["CARD_CLOSE"]:#x}),\n'
-        f'    .unlink = (uint32_t (*)(const char *))(uintptr_t)UINT64_C({port_cfg["CARD_UNLINK"]:#x}),\n'
-        f'    .mkdir = (uint32_t (*)(const char *))(uintptr_t)UINT64_C({card_fmt["mkdir"]:#x}),\n'
-        '    .now_ms = fx_port_nvm_now_ms,\n'
-        '    .ram_writable = fx_port_nvm_ram_writable,\n'
-        f"    .drive = '{boot_drive}',\n"
-        f'    .tag6 = "{nvm_tag6}",\n'
-        f'    .target_sha256 = {{{app_sha_bytes}}},\n'
-        '};\n'
-        'int fx_card_port_nvm_on_latch(void) {\n'
-        '    uint32_t spec_n = (uint32_t)(sizeof(fx_port_nvm_replay_specs) / sizeof(fx_port_nvm_replay_specs[0]));\n'
-        '    FxResult r = fx_nvm_virtual_activate(&fx_port_nvm_store, &fx_port_nvm_io, fx_port_nvm_replay_specs, spec_n);\n'
-        f'    int32_t (*delay_fn)(uint32_t) = (int32_t (*)(uint32_t))(uintptr_t)UINT64_C({port_cfg["TASK_DELAY"]:#x});\n'
-        '    for (uint32_t wait = 0u; r == FX_BUSY && wait < 5000u; ++wait) {\n'
-        '        (void)delay_fn(1u);\n'
-        '        r = fx_nvm_virtual_activate(&fx_port_nvm_store, &fx_port_nvm_io, fx_port_nvm_replay_specs, spec_n);\n'
-        '    }\n'
-        '    return (int)r;\n'
-        '}\n'
-        'int fx_card_port_nvm_poll(uint64_t now_ms, int force_all) {\n'
-        '    if (!now_ms && !force_all) now_ms = fx_port_nvm_now_ms();\n'
-        '    return (int)fx_nvm_virtual_poll_flush(&fx_port_nvm_store, now_ms, force_all);\n'
-        '}\n'
-        'int fx_card_port_nvm_clear(void) {\n'
-        '    return (int)fx_nvm_virtual_clear(&fx_port_nvm_store,\n'
-        '        fx_port_nvm_replay_specs, (uint32_t)(sizeof(fx_port_nvm_replay_specs) / sizeof(fx_port_nvm_replay_specs[0])));\n'
-        '}\n'
-        'uint32_t fx_card_port_nvm_status(int clearing) {\n'
-        '    return fx_nvm_virtual_status(&fx_port_nvm_store, fx_port_nvm_guard_active(), clearing);\n'
-        '}\n'
-        'int fx_card_port_nvm_should_block(uint32_t block_id) {\n'
-        '    return fx_nvm_guard_should_block(&fx_port_nvm_guard, block_id);\n'
-        '}\n'
-        'int fx_card_port_nvm_write_schema(uint32_t block_id, const void *desc) {\n'
-        '    if (!fx_nvm_guard_should_block(&fx_port_nvm_guard, block_id)) return 0;\n'
-        '    if (desc) {\n'
-        '        const void *buf = *(const void *const *)desc;\n'
-        '        uint32_t bytes = *(const uint32_t *)((const uint8_t *)desc + 8u);\n'
-        '        (void)fx_nvm_virtual_write(&fx_port_nvm_store, block_id, buf, bytes);\n'
-        '    }\n'
-        '    return 1;\n'
-        '}\n'
-        'int fx_card_port_nvm_write_block(uint32_t block_id, const void *buf, uint32_t bytes) {\n'
-        '    if (!fx_nvm_guard_should_block(&fx_port_nvm_guard, block_id)) return 0;\n'
-        '    (void)fx_nvm_virtual_write(&fx_port_nvm_store, block_id, buf, bytes);\n'
-        '    return 1;\n'
-        '}\n'
-        'int fx_card_port_nvm_erase_block(uint32_t block_id) {\n'
-        '    if (!fx_nvm_guard_should_block(&fx_port_nvm_guard, block_id)) return 0;\n'
-        '    (void)fx_nvm_virtual_erase(&fx_port_nvm_store, block_id);\n'
-        '    return 1;\n'
-        '}\n'
-        'int fx_card_port_nvm_read_pre(uint32_t block_id) {\n'
-        '    if (!fx_nvm_guard_should_block(&fx_port_nvm_guard, block_id)) return 0;\n'
-        '    return fx_nvm_virtual_is_erased(&fx_port_nvm_store, block_id);\n'
-        '}\n'
-        'uint32_t fx_card_port_nvm_read_schema_post(uint32_t block_id, void *desc, uint32_t orig_res) {\n'
-        '    if (!fx_nvm_guard_should_block(&fx_port_nvm_guard, block_id) || !desc) return orig_res;\n'
-        '    void *buf = *(void *const *)desc;\n'
-        '    uint32_t bytes = *(const uint32_t *)((const uint8_t *)desc + 8u);\n'
-        '    return fx_nvm_virtual_read(&fx_port_nvm_store, block_id, buf, bytes) ? 1u : orig_res;\n'
-        '}\n'
-        'uint32_t fx_card_port_nvm_read_block_post(uint32_t block_id, void *buf, uint32_t bytes, uint32_t orig_res) {\n'
-        '    if (!fx_nvm_guard_should_block(&fx_port_nvm_guard, block_id) || !buf) return orig_res;\n'
-        '    return fx_nvm_virtual_read(&fx_port_nvm_store, block_id, buf, bytes) ? 1u : orig_res;\n'
-        '}\n',
-        encoding='ascii',
-    )
-    route_ranges = [(row['site'], row['site'] + (16 if row['site'] in displaced_16 else 4)) for row in routes]
-    resource_ranges = [
-        (resource['getter'], resource['getter'] + 20),
-        (resource['getter2'], resource['getter2'] + 0x44),
-        (resource['inner'], resource['inner'] + 40),
-        (resource['describe'], resource['describe'] + 128),
-        (resource['describe_inner'], resource['describe_inner'] + 236),
-        (resource['descriptor'], resource['descriptor'] + 56),
-        (resource['group'], resource['group'] + 64),
-        (resource['bank_select'], resource['bank_select'] + 128),
-        (resource['copy_submit'], resource['copy_submit'] + 0x108),
-        (resource['copy_xlate'], resource['copy_xlate'] + 0x80),
-        (resource['copy_wait'], resource['copy_wait'] + 0x80),
-        (resource['copy_event_wait'], resource['copy_event_wait'] + 0x40),
+    defs = [
+        f'#define FX_PORT_SF_ALLOC UINT64_C({port_cfg["HEAP_ALLOCATE"]:#x})',
+        f'#define FX_PORT_SF_RELEASE UINT64_C({port_cfg["HEAP_RELEASE"]:#x})',
+        f'#define FX_PORT_SF_DIR_OPEN UINT64_C({port_cfg["CARD_DIR_OPEN"]:#x})',
+        f'#define FX_PORT_SF_DIR_NEXT UINT64_C({port_cfg["CARD_DIR_NEXT"]:#x})',
+        f'#define FX_PORT_SF_DIR_CLOSE UINT64_C({port_cfg["CARD_DIR_CLOSE"]:#x})',
+        f'#define FX_PORT_SF_UNLINK UINT64_C({port_cfg["CARD_UNLINK"]:#x})',
+        f'#define FX_PORT_SF_RMDIR UINT64_C({card_fmt["rmdir"]:#x})',
+        f'#define FX_PORT_SF_MKDIR UINT64_C({card_fmt["mkdir"]:#x})',
+        f'#define FX_PORT_SF_SETATTR UINT64_C({card_fmt["setattr"]:#x})',
+        f'#define FX_PORT_SF_MEDIA_DIRS {{{media_literals}}}',
+        f"#define FX_PORT_SF_BOOT_DRIVE '{boot_drive}'",
+        f'#define FX_PORT_NVM_MASKS {{{nvm_masks}}}',
+        f'#define FX_PORT_NVM_REPLAY_SPECS {{{replay_rows}}}',
+        f'#define FX_PORT_NVM_RAM_LO UINT64_C({ram_lo:#x})',
+        f'#define FX_PORT_NVM_RAM_HI UINT64_C({ram_hi:#x})',
+        f'#define FX_PORT_NVM_ALLOC UINT64_C({port_cfg["HEAP_ALLOCATE"]:#x})',
+        f'#define FX_PORT_NVM_RELEASE UINT64_C({port_cfg["HEAP_RELEASE"]:#x})',
+        f'#define FX_PORT_NVM_OPEN UINT64_C({port_cfg["CARD_OPEN"]:#x})',
+        f'#define FX_PORT_NVM_READ UINT64_C({port_cfg["CARD_READ"]:#x})',
+        f'#define FX_PORT_NVM_WRITE UINT64_C({port_cfg["CARD_WRITE"]:#x})',
+        f'#define FX_PORT_NVM_CLOSE UINT64_C({port_cfg["CARD_CLOSE"]:#x})',
+        f'#define FX_PORT_NVM_UNLINK UINT64_C({port_cfg["CARD_UNLINK"]:#x})',
+        f'#define FX_PORT_NVM_MKDIR UINT64_C({card_fmt["mkdir"]:#x})',
+        f'#define FX_PORT_NVM_TASK_DELAY UINT64_C({port_cfg["TASK_DELAY"]:#x})',
+        f"#define FX_PORT_NVM_BOOT_DRIVE '{boot_drive}'",
+        f'#define FX_PORT_NVM_TAG6 "{firmware_tag(app_id)}"',
+        f'#define FX_PORT_NVM_TARGET_SHA {{{app_sha}}}',
     ]
-    protected = merge_byte_ranges([*nor_cpu['protected_ranges'], *resource_ranges, *route_ranges])
+    (out / 'card_port_generated_data.h').write_text('\n'.join(defs) + '\n', encoding='ascii')
+
+
+def make_port_source(out, plan, core, original, boot_site, *, application_identity=None):
+    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+    decode, info = Cs(CS_ARCH_ARM64, CS_MODE_ARM), _inspect_port_tables(plan, original)
+    _write_card_port_data_header(out, plan, info, application_identity=application_identity)
+    app_id = application_identity or plan['application_sha256']
+    target, routes = info['target'], info['routes']
+    res, ncpu, fmt, nvm = info['resource'], info['nor_cpu'], info['card_fmt'], info['nvm_guard']
+    fns, tbls = TARGETS[target]['functions'], TARGETS[target]['tables']
+    [dispatch] = [row['symbol'] for row in routes if row['site'] == boot_site]
+    ram_args = ','.join(hex(x) for x in (*res['copy_ram'], *res['copy_alt_ram']))
     cpu_ptrs = (
-        f'{tables["rtos.mmu.context"][0]:#x}',
-        f'{nor_cpu["mmu_translate"]:#x}',
-        f'{nor_cpu["mmu_attributes"]:#x}',
-        'fx_card_nor_mmu_map_original',
-        'fx_card_nor_mmu_unmap_original',
-        f'{nor_cpu["mmu_invalidate"]:#x}',
-        f'{nor_cpu["spin_init"]:#x}',
-        f'{nor_cpu["spin_try"]:#x}',
-        f'{nor_cpu["spin_unlock"]:#x}',
-        f'{nor_cpu["mutex"]:#x}',
-        f'{nor_cpu["event"]:#x}',
-        f'{nor_cpu["callback"]:#x}',
-        f'{nor_cpu["mutex_lock"]:#x}',
-        f'{nor_cpu["mutex_try_lock"]:#x}',
-        f'{nor_cpu["mutex_unlock"]:#x}',
-        f'{nor_cpu["post"]:#x}',
-        f'{nor_cpu["clear"]:#x}',
-        f'{nor_cpu["event_wait"]:#x}',
+        f'{tbls["rtos.mmu.context"][0]:#x}', f'{ncpu["mmu_translate"]:#x}', f'{ncpu["mmu_attributes"]:#x}',
+        'fx_card_nor_mmu_map_original', 'fx_card_nor_mmu_unmap_original', f'{ncpu["mmu_invalidate"]:#x}',
+        f'{ncpu["spin_init"]:#x}', f'{ncpu["spin_try"]:#x}', f'{ncpu["spin_unlock"]:#x}',
+        f'{ncpu["mutex"]:#x}', f'{ncpu["event"]:#x}', f'{ncpu["callback"]:#x}',
+        f'{ncpu["mutex_lock"]:#x}', f'{ncpu["mutex_try_lock"]:#x}', f'{ncpu["mutex_unlock"]:#x}',
+        f'{ncpu["post"]:#x}', f'{ncpu["clear"]:#x}', f'{ncpu["event_wait"]:#x}',
     )
-    assembly.extend((
-        '.section .rodata.card_nor_cpu_protected,"a",%progbits', '.p2align 3',
-        'fx_card_nor_cpu_protected:',
-        *(f'.quad {begin:#x},{end:#x}' for begin, end in protected),
-        '.section .data.rel.ro.card_nor_cpu,"aw",%progbits', '.p2align 3',
-        '.global fx_card_nor_cpu_profile', 'fx_card_nor_cpu_profile:',
-        '.quad ' + ','.join(cpu_ptrs),
-        f'.quad {nor_cpu["ram_range"][0]:#x},{nor_cpu["ram_range"][1]:#x},{nor_cpu["code_begin"]:#x},{code_end:#x}',
-        '.quad fx_card_nor_cpu_protected',
-        f'.word {len(protected)},0',
-        '.section .text.card_port_routes,"ax",%progbits',
-    ))
-    observed = set()
+    asm = [
+        '#include "port_card_gates.inc"',
+        f'FX_CARD_PORT_HEADER_BEGIN {PORT_MAGIC:#x},{PORT_ABI},{HEADER.size}',
+        '.byte ' + ','.join(str(v) for v in bytes.fromhex(app_id + core['core_abi_sha256'])),
+        f'FX_CARD_PORT_HEADER_TAIL {dispatch}',
+        'FX_CARD_PORT_U64_ITEM fx_port_services',
+        'FX_CARD_PORT_PHASE_AND_TEXT',
+        f'FX_CARD_NOR_POINTER_GATE fx_card_nor_pointer_gate,{res["inner"]:#x}',
+        f'FX_CARD_NOR_POINTER_GATE fx_card_nor_rom_pointer_gate,{res["getter2_rom"]:#x}',
+        f'FX_CARD_NOR_COPY_SUBMIT_GATE {_u32_le(res["copy_submit_before"])},{res["copy_submit"] + 4:#x},'
+        f'{fns["rtos.memory.allocate"]:#x},{fns["rtos.memory.release"]:#x},{ram_args},'
+        f'{ncpu["code_begin"]:#x},{info["nor_end"]:#x},{res["copy_xlate"]:#x}',
+        'FX_CARD_NOR_CALLBACK_GATE',
+        *(f'FX_CARD_NOR_MMU_GATE {k},{_u32_le(ncpu[f"mmu_{k}_before"])},{ncpu[f"mmu_{k}"] + 4:#x}' for k in ('unmap', 'map', 'protect')),
+        f'FX_CARD_SAFE_FORMAT_GATE fx_card_safe_format_gate,{_u32_le(fmt["format_before"])},{fmt["format_site"] + 4:#x}',
+        f'FX_CARD_SAFE_FORMAT_GATE fx_card_safe_format_mbr_gate,{_u32_le(fmt["format_mbr_before"])},{fmt["format_mbr_site"] + 4:#x}',
+        *(f'FX_CARD_NVM_WRITE_GATE fx_card_nvm_{k}_gate,fx_card_port_nvm_{k},{_u32_le(nvm[f"{k}_before"])},{nvm[f"{k}_site"] + 4:#x}'
+          for k in ('write_schema', 'write_block', 'erase_block')),
+        f'FX_CARD_NVM_READ_SCHEMA_GATE {_u32_le(nvm["read_schema_before"])},{nvm["read_schema_site"] + 4:#x}',
+        f'FX_CARD_NVM_READ_BLOCK_GATE {_u32_le(nvm["read_block_before"])},{nvm["read_block_site"] + 4:#x}',
+        'FX_CARD_NOR_CPU_PROTECTED_BEGIN',
+        *(f'FX_CARD_NOR_CPU_PROTECTED_PAIR {a:#x},{b:#x}' for a, b in info['protected']),
+        'FX_CARD_NOR_CPU_PROFILE_BEGIN',
+        *(f'FX_CARD_PORT_U64_ITEM {p}' for p in cpu_ptrs),
+        f'FX_CARD_NOR_CPU_PROFILE_END {ncpu["ram_range"][0]:#x},{ncpu["ram_range"][1]:#x},'
+        f'{ncpu["code_begin"]:#x},{info["code_end"]:#x},{len(info["protected"])}',
+    ]
+    rows, observed = [], set()
     for index, row in enumerate(routes):
-        site, extension, link = row['site'], row['symbol'], row['link']
-        before = bytes.fromhex(row['before'])
+        site, extension, link, before = row['site'], row['symbol'], row['link'], bytes.fromhex(row['before'])
         if (not SAFE_SYMBOL.fullmatch(extension) or type(link) is not bool or site % 4 or site in observed or
             not BASE <= site <= BASE + len(original) - 4 or (ADDRESS <= site < RESERVATION_END) or
             before != original[site - BASE:site - BASE + 4]):
@@ -872,32 +595,19 @@ def make_port_source(out, plan, core, original, boot_site):
         [instruction] = decode.disasm(before, site)
         if link and instruction.mnemonic != 'bl':
             raise ValueError(f'original native call differs at {site:#x}')
-        # Veneer in [0x401a0000] already executed `stp x16, x17, [sp, #-16]!` before
-        # loading this DDR gate address into x16 and jumping here.
-        # Same adrp+ldr(:lo12) shape as the Core IAT stubs: an adrp+add(:lo12) pair
-        # to the .data flag is mis-resolved by lld under -pie (GOT-page adrp).
-        assembly.extend((
-            '.p2align 2', f'.global {label}', f'{label}:',
-            'adrp x16,fx_card_port_phase', 'ldar w17,[x16]',
-            f'cbz w17,{label}_off', 'ldp x16,x17,[sp],#16', f'b {extension}', f'{label}_off:',
-            'ldp x16,x17,[sp],#16',
-        ))
+        asm.append(f'FX_CARD_ROUTE_GATE_PREFIX {label},{extension}')
         if site == boot_site:
             if link:
                 raise ValueError('boot dispatch must be a tail branch')
             before = branch(site, LOADER)
-            assembly.extend((f'ldr x16,{label}_loader', 'br x16', '.balign 8', f'{label}_loader: .quad {LOADER:#x}'))
+            asm.append(f'FX_CARD_ROUTE_BOOT_FALLBACK {label},{LOADER:#x}')
         else:
-            assembly.extend(original_flow_pie(instruction, label))
-        rows.append(f'.quad {label}\n.word {site:#x},{int.from_bytes(before, "little"):#x},{int(link)},0')
-    assembly.extend((
-        '.section .data.rel.ro.card_port_routes,"aw",%progbits', '.p2align 3',
-        '.global fx_card_port_routes', 'fx_card_port_routes:', *rows,
-    ))
+            asm.extend(original_flow_pie(instruction, label))
+        rows.append(f'FX_CARD_ROUTE_ROW {label},{site:#x},{int.from_bytes(before, "little"):#x},{int(link)}')
+    asm.extend(('FX_CARD_ROUTE_TABLE_BEGIN', *rows))
     source = out / 'card_port.S'
-    source.write_text('\n'.join(assembly) + '\n', encoding='ascii')
-    (out / 'card_port_routes.h').write_text(
-        f'extern const FxPortRoute fx_card_port_routes[{len(rows)}];\n', encoding='ascii')
+    source.write_text('\n'.join(asm) + '\n', encoding='ascii')
+    (out / 'card_port_routes.h').write_text(f'extern const FxPortRoute fx_card_port_routes[{len(rows)}];\n', encoding='ascii')
     return source, dispatch, len(rows)
 
 
@@ -938,30 +648,43 @@ def build_port_iat_source(out, core_exports: dict, port_objects):
     return iat_src, needed
 
 
-def build_port(target, firmware, core_dir, destination, *, native_capture=True, sensor_trace=False, event_trace=False, overwrite=False, timeout=180):
+def _m6ga_body_sha256(original: bytes) -> str:
+    from binascii import crc_hqx
+    if len(original) <= 2 or crc_hqx(original, 0) != 0:
+        raise ValueError('--m6ga-body-identity requires a CRC-16-suffixed EG member')
+    return hashlib.sha256(original[:-2]).hexdigest()
+
+
+def build_port(target, firmware, core_dir, destination, *, native_capture=True, sensor_trace=False, event_trace=False,
+               overwrite=False, timeout=180, m6ga_body_identity=False, port_version=None):
     firmware = firmware.resolve(strict=True)
     profile, original = load(target, firmware)
+    app_id = _m6ga_body_sha256(original) if m6ga_body_identity else profile['sha256']
+    port_defines = ['FX_CORE_PORT_DYNAMIC_DRIVE=1']
+    if port_version:
+        port_defines.append(f'FX_PORT_VERSION_STR={json.dumps(port_version)}')
     core, payload = read_core(core_dir.resolve(strict=True))
     out = new_output(destination, overwrite=overwrite)
     # Use the loader's exact original dispatch preimage and verified native ABI.
     site, _ = native_inputs(target, profile, original, out)
     native = out / 'native'
     plan = native_link(target, firmware, native, native_capture=native_capture,
-                       sensor_trace=sensor_trace, event_trace=event_trace, timeout=timeout)
+                       sensor_trace=sensor_trace, event_trace=event_trace,
+                       application_identity=app_id if m6ga_body_identity else None,
+                       port_defines=tuple(port_defines), timeout=timeout)
     if (plan['target'] != target or plan['application_sha256'] != profile['sha256']
         or not 0 < len(plan['routes']) <= 256):
         raise ValueError('native link receipt differs from the requested target')
     objects = native_objects(native, plan)
-    source, dispatch, route_count = make_port_source(out, plan, core, original, site)
-    safe_fmt_port = out / 'card_safe_format_port.c'
-    nvm_guard_port = out / 'card_nvm_guard_port.c'
+    source, dispatch, route_count = make_port_source(out, plan, core, original, site,
+                                                     application_identity=app_id)
     desc = target_build_descriptor(target)
     port_c_objs = compile_pie_sources(
         out, 'port',
         (source, 'src/card_boot_native.c', 'src/card_port_install.c',
-         'src/card_safe_format.c', safe_fmt_port, 'src/nvm_guard.c', nvm_guard_port),
-        defines=(f'FX_CARD_PORT_ATTACH={desc["card_port_attach"]}', 'FX_CARD_PORT_INPUTS=1',
-                 *(('FX_ROUTE_SKIP=' + os.environ['FX_ROUTE_SKIP'],) if os.environ.get('FX_ROUTE_SKIP') else ())),
+         'src/card_safe_format.c', 'src/platform/common/port_safe_format_glue.c',
+         'src/nvm_guard.c', 'src/platform/common/port_nvm_guard_glue.c'),
+        defines=(f'FX_CARD_PORT_ATTACH={desc["card_port_attach"]}', 'FX_CARD_PORT_INPUTS=1', *port_defines),
         timeout=timeout,
     )
     all_port_objs = [*port_c_objs, *objects]
@@ -991,10 +714,10 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     struct.pack_into('<I', patched, 12, port_crc)
     image = bytes(patched)
 
-    entries = tuple(table[name][0] for name in ('fx_card_port_install', 'fx_card_port_attach', dispatch, *IMPORTS))
+    entries = tuple(table[name][0] for name in ('fx_card_port_install', 'fx_card_port_attach', dispatch, 'fx_port_services'))
     expected = (
         PORT_MAGIC, PORT_ABI, HEADER.size, port_crc,
-        bytes.fromhex(profile['sha256']), bytes.fromhex(core['core_abi_sha256']),
+        bytes.fromhex(app_id), bytes.fromhex(core['core_abi_sha256']),
         pie['rx_bytes'], pie['rw_file_bytes'], pie['rw_mem_bytes'],
         len(pie['image']), len(pie['relocs']),
         len(imported_core_syms), hashes_off, iat_off,
@@ -1003,7 +726,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     if HEADER.unpack_from(image) != expected or any(
         pc % 4 or not HEADER.size <= pc <= pie['rx_bytes'] - 4 for pc in entries
     ):
-        raise ValueError('linked Port v2 entry table or identity differs')
+        raise ValueError('linked Port v3 entry table or identity differs')
     for name in PROFILES:
         address, size, kind = table[name]
         # Under -fpie, const profiles with function pointers live in .data.rel.ro
@@ -1011,10 +734,10 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         if kind.upper() not in ('R', 'D') or address % 8 or not size or address + size > pie['rx_bytes']:
             raise ValueError('invalid read-only Port profile ' + name)
 
-    tag = firmware_tag(profile['sha256'])
+    tag = firmware_tag(app_id)
     card = out / 'FENESTRA'
-    boot_path = card / boot_filename(profile['sha256'])
-    path = card / 'PORTS' / (port_target_tag(target, profile['sha256']) + '.BIN')
+    boot_path = card / boot_filename(app_id)
+    path = card / 'PORTS' / (port_target_tag(target, app_id) + '.BIN')
     path.parent.mkdir(parents=True)
     boot_path.write_bytes(payload)
     path.write_bytes(image)
@@ -1023,11 +746,13 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         firmware_tag=tag,
         port_abi=PORT_ABI,
         pie=True,
+        m6ga_body_identity=m6ga_body_identity,
+        port_version=port_version,
         core_sha256=core['core_sha256'],
         core_abi_sha256=core['core_abi_sha256'],
         boot_sha256=sha(payload),
         boot_file=boot_path.relative_to(out).as_posix(),
-        application_sha256=profile['sha256'],
+        application_sha256=app_id,
         port_sha256=sha(image),
         port_crc32=port_crc,
         port_bytes=len(image),

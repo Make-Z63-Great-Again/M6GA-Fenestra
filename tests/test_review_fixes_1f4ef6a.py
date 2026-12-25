@@ -363,7 +363,7 @@ int main(void) {
     return 0;
 }
 '''
-        _run_c(self, ['src/nvm_virtual.c', 'src/memory.c'], code)
+        _run_c(self, ['src/nvm_virtual.c', 'src/nvm_virtual_codec.c', 'src/memory.c'], code)
 
     def test_h05_reorder_error_handling_and_no_double_insert(self) -> None:
         code = r'''
@@ -371,9 +371,9 @@ int main(void) {
 #include <stdint.h>
 #include <string.h>
 #include "fenestra_native_display.h"
-#include "fenestra_hooks.h"
-static FxHookRegistry g_hooks;
-FxHookRegistry *fx_native_hooks(void) { return &g_hooks; }
+#include "fenestra_native_scene.h"
+static FxSceneLayerRegistry g_scene_layers;
+FxSceneLayerRegistry *fx_core_scene_layers(void) { return &g_scene_layers; }
 FxResult fx_native_vg_create_path(void) { return FX_OK; }
 FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t a, void *p, uint32_t b, uint32_t w) {
     (void)o; (void)a; (void)p; (void)b; (void)w; return FX_OK;
@@ -404,8 +404,8 @@ int main(void) {
     int surf = 0;
     d1.attached = 1u; d1.global_overlay = 1u; d1.surface = &surf;
     d2.attached = 1u; d2.global_overlay = 1u; d2.surface = &surf;
-    g_hooks.scene_layers.global_attach_count = 2u;
-    g_hooks.scene_layers.global_surface = &surf;
+    g_scene_layers.global_attach_count = 2u;
+    g_scene_layers.global_surface = &surf;
     g_collect_layers[0] = &d1; g_collect_layers[1] = &d2; g_collect_count = 2u;
 
     /* remove failure must NOT call insert (no duplicate GUI object). */
@@ -419,12 +419,12 @@ int main(void) {
     assert(fx_native_display_sync_global_order(m_collect, NULL, NULL) == FX_IO);
     assert(g_remove_calls == 2u && g_insert_calls == 2u);
     assert(d1.attached == 0u && d2.attached == 0u);
-    assert(g_hooks.scene_layers.global_attach_count == 0u);
-    assert(g_hooks.scene_layers.global_surface == NULL);
+    assert(g_scene_layers.global_attach_count == 0u);
+    assert(g_scene_layers.global_surface == NULL);
     return 0;
 }
 '''
-        _run_c(self, ['src/native_display.c', 'src/scene.c', 'src/memory.c'], code)
+        _run_c(self, ['src/native_display.c', 'src/native_display_restore.c', 'src/native_display_vg.c', 'src/scene.c', 'src/memory.c'], code)
         scene_txt = (ROOT / 'src/native_scene.c').read_text(encoding='utf-8')
         self.assertIn('if(page==FX_SCENE_GLOBAL_PAGE && !was_attached && atomic_load_explicit(&s->display.attached,memory_order_acquire))', scene_txt)
         self.assertIn('static FxResult sync_global_order(', scene_txt)
@@ -578,25 +578,20 @@ int main(void) {
             self.assertEqual(rep['ram_range'], [0xa00000000, 0xa40000000])
 
     def test_h10_and_nvm_latch_source_contracts(self) -> None:
-        zr_menu = (ROOT / 'src/platform/zr_c110/menu.c').read_text(encoding='utf-8')
-        z9_menu = (ROOT / 'src/platform/z9_c532/menu.c').read_text(encoding='utf-8')
-        zr_startup = (ROOT / 'src/platform/zr_c110/startup.c').read_text(encoding='utf-8')
-        # H-10: EVT_SHUTDOWN_CANCEL must not call refresh_startup(s) or inspect_requested hack on Sysc thread.
-        cancel_idx = zr_menu.index('if(event==FX_PORT_EVT_SHUTDOWN_CANCEL)')
-        cancel_blk = zr_menu[cancel_idx:cancel_idx + 300]
-        self.assertNotIn('refresh_startup(', cancel_blk)
-        self.assertNotIn('inspect_requested', cancel_blk)
-        self.assertIn('ep_changed', zr_startup)
-        # No duplicate dmb ish.
-        self.assertNotIn('__asm__ volatile("dmb ish":::"memory");\n    __asm__ volatile("dmb ish":::"memory");', zr_menu)
+        common_state = (ROOT / 'src/platform/common/port_state.c').read_text(encoding='utf-8')
+        common_menu = (ROOT / 'src/platform/common/port_menu_ui.c').read_text(encoding='utf-8')
+        common_loader = (ROOT / 'src/platform/common/port_loader.c').read_text(encoding='utf-8')
+        common_life = (ROOT / 'src/platform/common/port_lifecycle.c').read_text(encoding='utf-8')
+        # H-10: EVT_SHUTDOWN_CANCEL must not call fx_port_refresh_core on Sysc thread.
+        cancel_idx = common_life.index('FX_PORT_EVT_SHUTDOWN_CANCEL')
+        cancel_blk = common_life[cancel_idx:cancel_idx + 400]
+        self.assertNotIn('fx_port_refresh_core(', cancel_blk)
+        self.assertIn('cur_sd_ep != last_sd_ep', common_life)
         # NVM latch must fail closed on ANY non-OK return (never ignore FX_BUSY).
-        for txt in (zr_menu, z9_menu):
-            self.assertIn('if(rc!=FX_OK) {\n                atomic_store_explicit(&s->nvm_guard_latched,0u,memory_order_release);\n                return rc;\n            }', txt)
-            self.assertIn('if (!offsets || !pool)', txt.replace('if(!offsets || !pool)', 'if (!offsets || !pool)'))
-        # Z9/Z63 startup_stop retries FX_BUSY instead of ignoring return value.
-        self.assertIn('nvm_rc=fx_card_port_nvm_poll(0u, 1);', z9_menu)
-        # ZR worker avoids re-entering s->stop() once stopped.
-        self.assertIn('if(!modules_stopped)', zr_startup)
+        self.assertIn('if (rc != FX_OK) {\n                atomic_store_explicit(&s->nvm_guard_latched, 0u, memory_order_release);\n                return rc;\n            }', common_state)
+        self.assertIn('if (!offsets || !pool)', common_menu)
+        # Shared startup_stop retries FX_BUSY instead of ignoring return value.
+        self.assertIn('nvm_rc = fx_card_port_nvm_poll(0u, 1);', common_loader)
         # H-09: unified FxNorRetired deferred drain wired.
         nor_txt = (ROOT / 'src/nor_redirect.c').read_text(encoding='utf-8')
         self.assertIn('retire_drain_if_quiesced(', nor_txt)
