@@ -1,6 +1,7 @@
 """Host unit tests for Milestone 3A Z6III module_services (all 17 portable services)."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -168,10 +169,11 @@ class Z63Milestone3AHostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / 'harness.c'
             src.write_text(HARNESS, encoding='utf-8')
-            exe = Path(tmp) / 'harness'
+            exe = Path(tmp) / ('harness.exe' if os.name == 'nt' else 'harness')
             sources = [str(src), str(ROOT / 'src/memory.c'), *(str(MS / s) for s in ALL_MS_SOURCES)]
             cmd = [
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra',
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 *(f'-I{p}' for p in MS_INCLUDES),
                 *sources, '-o', str(exe),
             ]

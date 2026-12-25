@@ -4,26 +4,22 @@
 
 | 仓库 | 职责 |
 | --- | --- |
-| [M6GA-Loader](https://github.com/Make-Z63-Great-Again/M6GA-Loader) | NOR card-boot Loader `.zplugin`（Z6III C2.01，推荐 `v0.1.4+`） |
+| [M6GA-Loader](https://github.com/Make-Z63-Great-Again/M6GA-Loader) | NOR card-boot Loader `.zplugin`（Z6III C2.01，推荐 `v0.1.5+`） |
 | **M6GA-Fenestra（本仓）** | 共享 Core（`FENESTRA/BOOT.BIN`）+ Z6III C2.01 Port（`FENESTRA/PORTS/P_236BBD.BIN`）+ SDK / 工具 / 测试 |
-| [M6GA-Plugins](https://github.com/Make-Z63-Great-Again/M6GA-Plugins) | 可移植 EL0 `.wlm` 插件（如 `safe_format`、`shutter`、`vorient`、`lang_switch`、`grid_unlock`、`debug_bridge`） |
+| [M6GA-Plugins](https://github.com/Make-Z63-Great-Again/M6GA-Plugins) | 可移植 EL0 `.wlm` 插件（如 `lang_switch`、`grid_unlock`、`shutter`、`vorient`） |
 
 > 若仓库中保留 `z63-c202`（`src/platform/z63_c202` 等）目录，仅为历史参考与结构对照；它不是 C2.01 地址、门禁、构建或验收入口。C2.01 开发与验收请以 `src/platform/z63_c201/` 为准。
 
-## 本基线已包含（`v0.3.0-alpha.1`）
+## 本基线已包含（`v0.4.0-alpha.1`）
 
-- **三仓职责拆分与一键构建**：已移除历史遗留的 `card-loader`、`build_dist`、`modules/`、`wlm-src/`；新增跨平台 `Makefile` 与 `tools/make_card_file.py`（自动探测 Homebrew LLVM，零环境变量即可构建）。
-- **安全门禁与单卡槽兼容**：
-  - 开发者模式（`debug_bridge` + `card_write`）严格易失，重启时在 `FXGT4` 编解码、`MODULES.CFG` 回退、启动包加载与同步路径全部剥离，不会跨重启保持开启。
-  - `GATE.CFG` 损坏或解析失败时（含延迟校验）保持 `safe_format` 开启（fail-closed）。
-  - `FxFileInfo.boot_drive` 暴露当前启动盘符（`'A'` / `'B'`），支持单 SD 卡（`B:\FENESTRA\`）与 CFexpress（`A:\FENESTRA\`）启动及受控路径隔离。
-- **核心能力与菜单响应**：
-  - 接入快门声（Type A–E、慢门/B 门拆分门控、尾音静音）、3-hook 录制起点方向锁定、`camera.system.language` v1（36 语言解锁）与 `camera.display.grid` v1（照片/视频参考线 0–8 解锁）。
-  - 统一使用 `fx_z63_recording_phase()` 替代分散的录制状态裸地址读取。
-  - 修复二级菜单（`menu2`）动态选项“慢一拍”显示延迟（`s_update_seq` + 文本即时刷新与最长 500 ms 等待）。
-- **C2.01 `FX_SDK_NATIVE`（`core.hooks` 能力位）与 `FDBG v2`** 调试桥协议/CLI，以及卡 IO devtools：标准 PTP/MTP 读全卡、FDBG 卡 FS 回退、`A:\FENESTRA` / 启动盘 `FENESTRA\` 受控写入/备份/回滚/闭环部署。
-- **3D LUT 与字体工具**：`src/platform/z63_c201/lut3d.c`（33³ `.cube`，4 槽 + OFF）；`tools/ttf2hif.py`、`tools/verify_hif_metrics.py` 与字体校验夹具（仓库不含字体文件）。
-- 照片/视频工具、N-RAW、像素位移、WAV 快门、HEIF/NEFX 等 C2.01 Port 与宿主测试。
+- **同步上游 `WonderLantern/Fenestra` `release/v1.0` ABI 3 PIE 底座**：
+  - 共享 `FENESTRA/BOOT.BIN`（Frozen Loader 不变）、原生安全格式化（Safe Format）与 NVM 虚拟持久化保护。
+  - 动态启动盘符透传（`A:` / `B:`）、Loader/Port 版本透传、`--m6ga-body-identity`（`P_236BBD.BIN`）。
+- **Z6III C2.01 PIE Port（`97` 条 PIE 安全路由）**：
+  - **关机与热恢复修复（Milestone 1.5）**：关机时无缺口恢复全部路由、代码页与菜单根，避免同步上游后关机死机。
+  - **菜单、字体与扩展服务（Milestone 2A）**：单一「扩展功能」设置入口、移除多余子菜单右箭头、MiSans 中文字体运行时、易失性开发者模式、`FENESTRA/PLUGINS/` 自动探测，以及 6 项核心扩展服务（`z63.menu`、`z63.gate`、`z63.font`、`z63.file`、`z63.card_config`、`z63.callback`）。
+  - **17 项便携业务服务（Milestone 2B + 3A）**：`camera.system.language` v1、`camera.display.grid` v1、`camera.photo.wav_shutter` v2（慢门/B门/尾音）、`camera.video.orientation` v1、`camera.power.status` v1、`camera.exposure.highlight` v1、`camera.af.subjects` v1、`camera.af.prefer` v1、`camera.ui.theme` v1、`camera.audio.record` v1、`camera.photo.finish` v1、`camera.photo.log` v1、`camera.display.scene` v1、`camera.stabilizer.guide` v1、`camera.video.quality` v1、`camera.video.prores` v1、`module.memory` v1（`QUERY` 可用；`BORROW` 返回 `FX_CAPABILITY`）。
+- **历史重型 Hook 归档**：旧版 `v0.3` 主线的重型遗留 Hook（N-RAW、R3D NE、LUT/View Assist、C40、AI 模型、`debug_bridge`/PTP 等）已完整保留在 `archive/legacy-v0.3-main` 分支，后续按需逐项洁净迁回。
 
 首次发布前拿掉的功能见 [docs/z63-removed-features.md](docs/z63-removed-features.md)；已知问题见 [docs/z63-known-issues-20261224.md](docs/z63-known-issues-20261224.md)。
 

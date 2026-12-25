@@ -1,6 +1,7 @@
 """Host unit tests for Milestone 2A Z6III gate, menu2, callback, and file services."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -294,9 +295,10 @@ class Z63Milestone2HostTests(unittest.TestCase):
             (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
             src = tdir / 'harness.c'
             src.write_text(HARNESS + MAIN_TEST, encoding='utf-8')
-            exe = tdir / 'harness'
+            exe = tdir / ('harness.exe' if os.name == 'nt' else 'harness')
             cmd = [
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
                 f'-I{ROOT / "src/platform/common"}',
                 str(src),
