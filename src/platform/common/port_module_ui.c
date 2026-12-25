@@ -320,6 +320,138 @@ int fx_port_module_text(FxPortState *s, uint32_t id, const uint16_t **text, uint
     return 1;
 }
 
+static int mgr_disabled_to_off(const char *path, char *out, size_t cap) {
+    static const char suffix[] = ".wlm.disabled";
+    static const char sub[] = "plugins";
+    if (!path || !out || !fx_port_is_fenestra_path(path)) return 0;
+    size_t len = 0u;
+    while (path[len]) {
+        if (len >= 95u) return 0;
+        ++len;
+    }
+    if (len <= 13u) return 0;
+    size_t stem_end = len - 13u;
+    char prev = path[stem_end - 1u];
+    if (prev == '\\' || prev == '/' || prev == ':') return 0;
+    size_t start = 12u;
+    int has_sub = (stem_end > 20u && (path[19u] == '\\' || path[19u] == '/'));
+    for (size_t i = 0u; has_sub && i < 7u; ++i)
+        if (fx_port_ascii_lower(path[12u + i]) != sub[i]) has_sub = 0;
+    if (has_sub) start = 20u;
+    for (size_t i = start; i < stem_end; ++i)
+        if (path[i] == '\\' || path[i] == '/') return 0;
+    for (size_t i = 0u; i < 13u; ++i)
+        if (fx_port_ascii_lower(path[stem_end + i]) != suffix[i]) return 0;
+    if (stem_end + 5u > cap) return 0;
+    memcpy(out, path, stem_end);
+    memcpy(out + stem_end, ".off", 5u);
+    return 1;
+}
+
+static int32_t mgr_open_read(const char *p) {
+    int32_t fd = FX_PORT_FN(FX_PORT_CARD_OPEN, int32_t (*)(const char *, uint32_t, uint32_t))(p, 0u, 0u);
+    if (fd < 0) {
+        uint32_t err = (uint32_t)fd;
+        if (err == UINT32_C(0x80001001) || err == UINT32_C(0x80000010)) {
+            char alt[96];
+            if (mgr_disabled_to_off(p, alt, sizeof(alt))) {
+                int32_t fd2 = FX_PORT_FN(FX_PORT_CARD_OPEN,
+                                         int32_t (*)(const char *, uint32_t, uint32_t))(alt, 0u, 0u);
+                if (fd2 >= 0 || err == UINT32_C(0x80001001)) return fd2;
+            }
+        }
+    }
+    return fd;
+}
+
+static uint32_t mgr_rename_raw(const char *a, const char *b) {
+    uint32_t r = FX_PORT_FN(FX_PORT_CARD_RENAME, uint32_t (*)(const char *, const char *))(a, b);
+    if (!r) return 0u;
+    char aalt[96], balt[96];
+    int ao = mgr_disabled_to_off(a, aalt, sizeof(aalt));
+    int bo = mgr_disabled_to_off(b, balt, sizeof(balt));
+    if ((ao || bo) && (r == UINT32_C(0x80001001) || (r == UINT32_C(0x80000010) && ao)))
+        return FX_PORT_FN(FX_PORT_CARD_RENAME, uint32_t (*)(const char *, const char *))(ao ? aalt : a, bo ? balt : b);
+    return r;
+}
+
+static FxResult mgr_open_directory(void *ctx) {
+    FxNativeModules *m = ctx;
+    if (m->poisoned) return FX_CLOSE;
+    m->directory = -1;
+    char dir[32];
+    fx_port_module_dir_path(dir, (uint32_t)sizeof(dir));
+    uint32_t r = fx_port_card_dir_open(dir, &m->directory);
+    return r == UINT32_C(0x80000010) ? FX_EMPTY : (r || m->directory < 0 ? FX_IO : FX_OK);
+}
+
+static FxResult mgr_read_module(void *ctx, const char *file, uint8_t *out,
+                                uint32_t capacity, uint32_t *bytes) {
+    FxNativeModules *m = ctx;
+    char name[96];
+    *bytes = 0u;
+    if (m->poisoned) return FX_CLOSE;
+    if (!fx_service_name(file, FX_MODULE_FILE_BYTES, 1) || !capacity ||
+        capacity > FX_NATIVE_MODULE_PACKAGE_LIMIT + 1u)
+        return FX_ARGUMENT;
+    fx_port_module_file_path(name, (uint32_t)sizeof(name), file);
+    int32_t fd = mgr_open_read(name);
+    FxCapacityClaim claim = fx_file_observe_open(m->file_observer, fd);
+    if (fd < 0) return FX_IO;
+    uint32_t error = 0u, calls = 0u;
+    while (*bytes < capacity) {
+        if (++calls > FX_READ_CALL_LIMIT * 64u) { error = 1u; break; }
+        uint32_t done = 0u, room = capacity - *bytes;
+        error = FX_PORT_FN(FX_PORT_CARD_READ,
+                           uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(fd, out + *bytes, room, &done);
+        if (error || done > room) { error = 1u; break; }
+        *bytes += done;
+        if (!done) break;
+    }
+    uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+    fx_file_observe_close(m->file_observer, &claim, closed);
+    if (closed) m->poisoned = 1u;
+    return closed ? FX_CLOSE : (error ? FX_IO : FX_OK);
+}
+
+static FxResult mgr_rename_module(void *ctx, const char *from, const char *to) {
+    FxNativeModules *m = ctx;
+    char a[96], b[96];
+    if (m->poisoned) return FX_CLOSE;
+    if (!fx_service_name(from, FX_MODULE_FILE_BYTES, 1) || !fx_service_name(to, FX_MODULE_FILE_BYTES, 1))
+        return FX_ARGUMENT;
+    fx_port_module_file_path(a, (uint32_t)sizeof(a), from);
+    fx_port_module_file_path(b, (uint32_t)sizeof(b), to);
+    int32_t fd = mgr_open_read(b);
+    FxCapacityClaim claim = fx_file_observe_open(m->file_observer, fd);
+    if (fd >= 0) {
+        uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+        fx_file_observe_close(m->file_observer, &claim, closed);
+        if (closed) { m->poisoned = 1u; return FX_CLOSE; }
+        return FX_INTEGRITY;
+    }
+    if ((uint32_t)fd != UINT32_C(0x80000010) && (uint32_t)fd != UINT32_C(0x80001001)) return FX_IO;
+    uint32_t r = mgr_rename_raw(a, b);
+    if (r == UINT32_C(0x80001001)) return FX_ARGUMENT;
+    if (r) { m->poisoned = 1u; return FX_CLOSE; }
+    fd = mgr_open_read(a);
+    claim = fx_file_observe_open(m->file_observer, fd);
+    if (fd >= 0) {
+        uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+        fx_file_observe_close(m->file_observer, &claim, closed);
+        m->poisoned = 1u;
+        return FX_CLOSE;
+    }
+    if ((uint32_t)fd != UINT32_C(0x80000010)) { m->poisoned = 1u; return FX_CLOSE; }
+    fd = mgr_open_read(b);
+    claim = fx_file_observe_open(m->file_observer, fd);
+    if (fd < 0) { m->poisoned = 1u; return FX_CLOSE; }
+    uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+    fx_file_observe_close(m->file_observer, &claim, closed);
+    if (closed) { m->poisoned = 1u; return FX_CLOSE; }
+    return FX_OK;
+}
+
 uint32_t fx_port_manage_modules(void *p) {
     (void)p;
     FxPortState *s = fx_port_state();
@@ -337,6 +469,12 @@ uint32_t fx_port_manage_modules(void *p) {
                                    atomic_load(&s->activation) != 0u) != FX_OK) {
             fx_port_release(m);
             return 0u;
+        }
+        const FxPortHal *hal = fx_port_hal();
+        if (hal->features && hal->features->module_subdir) {
+            m->manager.io.directory.open = mgr_open_directory;
+            m->manager.io.directory.read = mgr_read_module;
+            m->manager.io.rename = mgr_rename_module;
         }
         FxSharedAccounts *acc = fx_port_core_accounts(s);
         m->ui.retained_account = fx_shared_ui_account(acc);

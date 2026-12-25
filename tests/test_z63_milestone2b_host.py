@@ -318,5 +318,256 @@ int main(void) {
             self.assertIn('PASS', run.stdout)
 
 
+    def test_port_module_ui_plugins_dir_manager_io(self) -> None:
+        cc = shutil.which('clang')
+        if not cc:
+            self.skipTest('clang not installed')
+        stub_profile = r'''
+#ifndef FX_PLATFORM_PORT_PROFILE_H
+#define FX_PLATFORM_PORT_PROFILE_H
+#include <stdint.h>
+int32_t mock_card_open(const char *p, uint32_t f, uint32_t a);
+uint32_t mock_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done);
+uint32_t mock_card_close(int32_t fd);
+uint32_t mock_card_unlink(const char *p);
+uint32_t mock_card_dir_open(const char *p, int32_t *fd);
+uint32_t mock_card_dir_next(int32_t fd, void *buf);
+uint32_t mock_card_rename(const char *a, const char *b);
+#define FX_TARGET_BOOT_DRIVE 'A'
+#define FX_PORT_CARD_OPEN ((uintptr_t)mock_card_open)
+#define FX_PORT_CARD_READ ((uintptr_t)mock_card_read)
+#define FX_PORT_CARD_CLOSE ((uintptr_t)mock_card_close)
+#define FX_PORT_CARD_UNLINK ((uintptr_t)mock_card_unlink)
+#define FX_PORT_CARD_DIR_OPEN ((uintptr_t)mock_card_dir_open)
+#define FX_PORT_CARD_DIR_NEXT ((uintptr_t)mock_card_dir_next)
+#define FX_PORT_CARD_RENAME ((uintptr_t)mock_card_rename)
+#define FX_PORT_CARD_DIR_CLOSE ((uintptr_t)0)
+#define FX_PORT_HEAP_ALLOCATE ((uintptr_t)0)
+#define FX_PORT_HEAP_RELEASE ((uintptr_t)0)
+#define FX_PORT_TASK_DELAY ((uintptr_t)0)
+#define FX_PORT_SETUP_PAGE_ID 690u
+#define FX_PORT_SETUP_STOCK_ROW_COUNT 50u
+#define FX_PORT_SETUP_TEMPLATE_ROW_INDEX 47u
+#define FX_PORT_STOCK_TEXT_COUNT 3285u
+#define FX_PORT_STOCK_LANGUAGE_COUNT 29u
+#define FX_PORT_SETUP_DESCRIPTOR 0u
+#define FX_PORT_FONT_MAP_ROOT 0u
+#define FX_PORT_TEXT_ATTR_ROOT 0u
+#define FX_PORT_MENU_NAV_TABLE 0u
+#define FX_PORT_MENU_STAY_SELECTOR 0u
+#define FX_PORT_GUI_MUTEX 0u
+#define FX_PORT_GUI_LOCK_FN 0u
+#define FX_PORT_GUI_UNLOCK_FN 0u
+#define FX_PORT_GUI_FIND_ROW 0u
+#define FX_PORT_GUI_ROW_CHILD 0u
+#define FX_PORT_GUI_MARK_DIRTY 0u
+#define FX_PORT_GUI_VALUE_CHILD_ID 0u
+#define FX_PORT_GUI_COMPOSITOR_SUBMIT 0u
+#define FX_PORT_GUI_COMPOSITOR_CTX 0u
+#define FX_PORT_DDR_MIN 0u
+#define FX_PORT_DDR_MAX UINT64_MAX
+#define FX_TARGET_MODEL "Nikon Z6III"
+#define FX_TARGET_VERSION "C 2.01"
+#define FX_TARGET_RECORD_IDENTITY 630201u
+#endif
+'''
+        mgr_harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "port_state.h"
+
+static char g_last_dir[96], g_last_open[96], g_last_ren_a[96], g_last_ren_b[96];
+static int g_has_off = 0, g_renamed = 0, g_use_plugins = 1;
+static FxPortState g_state;
+static FxNativeMenu g_menu;
+static FxStartupService g_startup;
+static FxSharedAccounts g_accounts;
+static FxCapacityRegistry g_capacity;
+static FxNativeUiDispatch g_uid;
+static FxPlatform g_plat;
+static FxPortFeatureHooks g_hooks;
+static FxPortHal g_hal;
+
+static const char *mock_subdir(FxPortState *s) { (void)s; return g_use_plugins ? "PLUGINS" : 0; }
+int32_t mock_card_open(const char *p, uint32_t f, uint32_t a) {
+    (void)f; (void)a;
+    strcpy(g_last_open, p);
+    if (!g_renamed && strcmp(p, "A:\\FENESTRA\\PLUGINS\\lang_switch.wlm") == 0) return 5;
+    if (g_renamed && strcmp(p, "A:\\FENESTRA\\PLUGINS\\lang_switch.wlm") == 0) return (int32_t)UINT32_C(0x80000010);
+    if (g_renamed && g_has_off && strcmp(p, "A:\\FENESTRA\\PLUGINS\\lang_switch.off") == 0) return 6;
+    if (g_renamed && !g_has_off && strcmp(p, "A:\\FENESTRA\\PLUGINS\\lang_switch.wlm.disabled") == 0) return 6;
+    return (int32_t)UINT32_C(0x80000010);
+}
+uint32_t mock_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
+    (void)fd;
+    const char *msg = "TEST";
+    uint32_t len = n < 4u ? n : 4u;
+    memcpy(buf, msg, len);
+    *done = len;
+    return 0u;
+}
+uint32_t mock_card_close(int32_t fd) { (void)fd; return 0u; }
+uint32_t mock_card_unlink(const char *p) { (void)p; return 0u; }
+uint32_t mock_card_dir_open(const char *p, int32_t *fd) { strcpy(g_last_dir, p); *fd = 7; return 0u; }
+uint32_t mock_card_dir_next(int32_t fd, void *buf) { (void)fd; (void)buf; return UINT32_C(0x80000030); }
+uint32_t mock_card_rename(const char *a, const char *b) {
+    strcpy(g_last_ren_a, a); strcpy(g_last_ren_b, b);
+    if (g_has_off && strstr(b, ".wlm.disabled")) return UINT32_C(0x80001001);
+    g_renamed = 1;
+    return 0u;
+}
+
+const FxPortHal *fx_port_hal(void) { return &g_hal; }
+FxPortState *fx_port_state(void) { return &g_state; }
+int fx_port_menu_ui_ready(void) { return 0; }
+void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
+void fx_port_release(void *p) { free(p); }
+void *fx_port_map_allocate(void *c, uint32_t n) { (void)c; return calloc(1u, n); }
+void fx_port_map_release(void *c, void *p) { (void)c; free(p); }
+uint32_t fx_port_noop(void *p) { (void)p; return 1u; }
+FxNativePage *fx_port_stock_page(uint32_t g, uint32_t i) { (void)g; (void)i; return 0; }
+FxNativeMenu *fx_port_core_menu(FxPortState *s) { (void)s; return &g_menu; }
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
+FxSharedAccounts *fx_port_core_accounts(FxPortState *s) { (void)s; return &g_accounts; }
+FxCapacityRegistry *fx_port_core_capacity(FxPortState *s) { (void)s; return &g_capacity; }
+FxNativeUiDispatch *fx_port_core_ui_dispatch(FxPortState *s) { (void)s; return &g_uid; }
+FxNativeUiSpace *fx_port_core_ui_space(FxPortState *s) { (void)s; return 0; }
+FxNativeApps *fx_port_core_apps_storage(FxPortState *s) { (void)s; return 0; }
+FxNativeMenuProfile fx_port_make_menu_profile(const FxPortState *s, const FxNativePage *p, const FxNativeRow *r, uint64_t b) {
+    (void)s; (void)p; (void)r; (void)b;
+    FxNativeMenuProfile mp; memset(&mp, 0, sizeof(mp)); return mp;
+}
+const FxPlatform *fx_port_platform(void) { return &g_plat; }
+uint32_t fx_port_ui_text_base(void) { return 4000u; }
+uint32_t fx_port_module_text_base(void) { return 5000u; }
+uint32_t fx_port_page_opened(void *p) { (void)p; return 1u; }
+uint64_t fx_port_menu_navigate(uint32_t p) { (void)p; return 0u; }
+int fx_port_text_ensure(FxPortState *s, uint32_t r) { (void)s; (void)r; return 1; }
+void fx_port_module_dir_path(char *out, uint32_t cap) {
+    const char *p = g_use_plugins ? "A:\\FENESTRA\\PLUGINS" : "A:\\FENESTRA";
+    strncpy(out, p, cap); out[cap - 1u] = 0;
+}
+void fx_port_module_file_path(char *out, uint32_t cap, const char *file) {
+    char d[32]; fx_port_module_dir_path(d, sizeof(d));
+    snprintf(out, cap, "%s\\%s", d, file);
+}
+FxResult fx_native_modules_init(FxNativeModules *m, const FxPlatform *p, const FxNativeMenuProfile *mp,
+                                void *(*a)(uint32_t), uint32_t t, uint32_t r, const uintptr_t cb[5], int act) {
+    (void)p; (void)mp; (void)a; (void)t; (void)r; (void)cb; (void)act;
+    memset(m, 0, sizeof(*m)); return FX_OK;
+}
+FxResult fx_native_modules_open(FxNativeModules *m) { (void)m; return FX_OK; }
+FxResult fx_native_ui_space_init(FxNativeUiSpace *s, FxNativeUiDispatch *d, FxIndexMemory m, void *c,
+                                 FxResult (*t)(void *, uint32_t), uint32_t a, uint32_t b, uint32_t e, uint32_t f, uint32_t g) {
+    (void)s;(void)d;(void)m;(void)c;(void)t;(void)a;(void)b;(void)e;(void)f;(void)g; return FX_OK;
+}
+FxResult fx_native_ui_space_take(FxNativeUiSpace *s, uint32_t n, uint32_t *p) { (void)s;(void)n;(void)p; return FX_OK; }
+void fx_native_ui_space_rollback(FxNativeUiSpace *s, uint32_t p, uint32_t n) { (void)s;(void)p;(void)n; }
+FxResult fx_native_ui_init(FxNativeUi *u, FxPlatformOwner *o, const FxNativeMenuProfile *p, void *(*a)(uint32_t),
+                           uint32_t pg, uint32_t t, uint32_t r, const uintptr_t ac[16], const uintptr_t op[8], const uintptr_t cb[5]) {
+    (void)u;(void)o;(void)p;(void)a;(void)pg;(void)t;(void)r;(void)ac;(void)op;(void)cb; return FX_OK;
+}
+void fx_native_ui_identity(FxNativeUi *u, const char *id) { (void)u;(void)id; }
+FxNativePage *fx_native_ui_page(FxNativeUi *u, uint32_t p) { (void)u;(void)p; return 0; }
+int fx_native_ui_root_visible(FxNativeUi *u) { (void)u; return 0; }
+uint32_t fx_native_ui_page_close(void *p) { (void)p; return 1u; }
+FxNativeUi *fx_native_ui_find_page(uint32_t p) { (void)p; return 0; }
+const uintptr_t *fx_native_ui_actions_table(void) { return 0; }
+const uintptr_t *fx_native_ui_options_table(void) { return 0; }
+void fx_native_ui_refresh_owner(FxPlatformOwner *o) { (void)o; }
+void fx_native_ui_capture_task(void) {}
+FxResult fx_native_ui_pager_enable(FxNativeUi *u, FxNativeUiSpace *s) { (void)u;(void)s; return FX_OK; }
+int fx_native_ui_pager_text(FxNativeUiSpace *s, uint32_t id, const uint16_t **t, uint32_t *b) { (void)s;(void)id;(void)t;(void)b; return 0; }
+int fx_native_ui_text(FxNativeUi *u, uint32_t id, const uint16_t **t, uint32_t *b) { (void)u;(void)id;(void)t;(void)b; return 0; }
+FxResult fx_native_ui_prepare_navigation(FxNativeUi *u, const FxNativePage *p, uint32_t *d) { (void)u;(void)p;(void)d; return FX_EMPTY; }
+FxResult fx_native_ui_retirement_target(FxNativeUi *u, uint32_t p, uint32_t *d) { (void)u;(void)p;(void)d; return FX_EMPTY; }
+FxResult fx_native_ui_recover_values(FxNativeUi *u, uint32_t p, uint32_t *c) { (void)u;(void)p;(void)c; return FX_EMPTY; }
+uint32_t fx_native_ui_repaint_rows(const FxNativeUi *u, const FxNativePage *p, uint32_t c) { (void)u;(void)p;(void)c; return 0u; }
+FxResult fx_native_ui_order_page(FxNativeUi *u, FxNativePage *p) { (void)u;(void)p; return FX_OK; }
+int fx_native_ui_row_visible(const FxNativeUi *u, uint32_t p, uint32_t r) { (void)u;(void)p;(void)r; return 0; }
+int fx_native_ui_row_submenu(const FxNativeUi *u, uint32_t r) { (void)u;(void)r; return 0; }
+uint32_t fx_native_ui_value(FxNativeUi *u, uint32_t r, int *e) { (void)u;(void)r;(void)e; return 0u; }
+FxResult fx_native_ui_presented(FxNativeUi *u, uint32_t r) { (void)u;(void)r; return FX_OK; }
+FxResult fx_native_apps_init(FxNativeApps *a, const FxNativeMenuProfile *p, const uintptr_t cb[5], void *c, void *(*al)(uint32_t),
+                             uint32_t (*cn)(void *), FxResult (*en)(void *, uint32_t, const FxNativePage *, int, FxNativeAppEntry *),
+                             FxResult (*ac)(void *, uint32_t), uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, uint32_t a6, uint32_t a7) {
+    (void)a;(void)p;(void)cb;(void)c;(void)al;(void)cn;(void)en;(void)ac;(void)a1;(void)a2;(void)a3;(void)a4;(void)a5;(void)a6;(void)a7; return FX_OK;
+}
+FxNativePage *fx_native_apps_page(FxNativeApps *a, uint32_t p) { (void)a;(void)p; return 0; }
+void fx_native_apps_account_retained(FxNativeApps *a) { (void)a; }
+FxNativeApps *fx_native_apps_domain(void) { return 0; }
+FxResult fx_native_apps_prepare_navigation(FxNativeApps *a, const FxNativePage *p, uint32_t *d) { (void)a;(void)p;(void)d; return FX_EMPTY; }
+FxResult fx_native_row_visibility(const FxNativeVisibilityProfile *p, FxNativePage *pg, uint32_t r, int v) { (void)p;(void)pg;(void)r;(void)v; return FX_OK; }
+FxResult fx_native_row_arrow(const FxNativeVisibilityProfile *p, FxNativePage *pg, uint32_t r, int v) { (void)p;(void)pg;(void)r;(void)v; return FX_OK; }
+FxResult fx_native_row_value_visibility(const FxNativeVisibilityProfile *p, FxNativePage *pg, uint32_t r, int v) { (void)p;(void)pg;(void)r;(void)v; return FX_OK; }
+FxResult fx_native_row_reflow(const FxNativeLayoutProfile *p, FxNativePage *pg) { (void)p;(void)pg; return FX_OK; }
+FxResult fx_native_text_prepare(const FxNativeTextProfile *p, FxNativePage *pg, uint32_t r, uint32_t l, uint32_t v, int e, FxNativeUi *u) { (void)p;(void)pg;(void)r;(void)l;(void)v;(void)e;(void)u; return FX_OK; }
+FxResult fx_native_title_prepare(const FxNativeTitleProfile *p, FxNativePage *pg) { (void)p;(void)pg; return FX_OK; }
+FxResult fx_native_menu_draw(const FxNativeMenuDrawProfile *p, const FxNativePage *pg) { (void)p;(void)pg; return FX_OK; }
+FxResult fx_native_backdrop_restore(const FxNativePage *pg) { (void)pg; return FX_OK; }
+FxResult fx_native_menu_restore(const FxNativePage *pg) { (void)pg; return FX_OK; }
+FxResult fx_ui_dispatch_register(FxNativeUiDispatch *d, FxPlatformOwner *o) { (void)d;(void)o; return FX_OK; }
+FxResult fx_ui_dispatch_bind_page(FxNativeUiDispatch *d, FxNativeUi *u) { (void)d;(void)u; return FX_OK; }
+FxResult fx_ui_presence(FxPlatformOwner *o, uint32_t *c, int *v) { (void)o;(void)c;(void)v; return FX_EMPTY; }
+void fx_module_manager_ready(FxModuleManager *m) { (void)m; }
+FxResult fx_module_manager_account(FxModuleManager *m, FxAllocationObserver a, FxAllocationObserver b) { (void)m;(void)a;(void)b; return FX_OK; }
+FxAllocationObserver fx_account_observer(FxAccountRow *a) { (void)a; return (FxAllocationObserver){0}; }
+FxRetainedAccount fx_shared_ui_account(FxSharedAccounts *a) { (void)a; return (FxRetainedAccount){0}; }
+FxFileObserver fx_capacity_file_observer(FxCapacityRegistry *c) { (void)c; return (FxFileObserver){0}; }
+uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { (void)w; return 0u; }
+FxResult fx_port_worker_action(FxPortModuleWorker *w, uint32_t a) { (void)w;(void)a; return FX_OK; }
+const char *fx_port_worker_identity(const FxPortModuleWorker *w) { (void)w; return 0; }
+uint32_t fx_resident_phase(const FxResident *r) { (void)r; return 0u; }
+const char *fx_resident_identity(const FxResident *r) { (void)r; return 0; }
+int fx_service_name(const char *s, uint32_t n, int e) { (void)n;(void)e; return s && s[0]; }
+
+int main(void) {
+    g_hooks.module_subdir = mock_subdir;
+    g_hal.features = &g_hooks;
+    assert(fx_port_manage_modules(0) == 1u);
+    FxNativeModules *m = atomic_load(&g_state.management);
+    assert(m && m->manager.io.directory.open && m->manager.io.directory.read && m->manager.io.rename);
+    assert(m->manager.io.directory.open(m) == FX_OK);
+    assert(strcmp(g_last_dir, "A:\\FENESTRA\\PLUGINS") == 0);
+    uint8_t buf[8] = {0}; uint32_t got = 0u;
+    assert(m->manager.io.directory.read(m, "lang_switch.wlm", buf, 4u, &got) == FX_OK);
+    assert(got == 4u && strcmp(g_last_open, "A:\\FENESTRA\\PLUGINS\\lang_switch.wlm") == 0);
+    g_has_off = 1;
+    assert(m->manager.io.rename(m, "lang_switch.wlm", "lang_switch.wlm.disabled") == FX_OK);
+    assert(strcmp(g_last_ren_a, "A:\\FENESTRA\\PLUGINS\\lang_switch.wlm") == 0);
+    assert(strcmp(g_last_ren_b, "A:\\FENESTRA\\PLUGINS\\lang_switch.off") == 0);
+    g_use_plugins = 0;
+    assert(m->manager.io.directory.open(m) == FX_OK);
+    assert(strcmp(g_last_dir, "A:\\FENESTRA") == 0);
+    printf("PORT MODULE UI PLUGINS DIR PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(stub_profile, encoding='utf-8')
+            src = tdir / 'mgr_harness.c'
+            src.write_text(mgr_harness, encoding='utf-8')
+            exe = tdir / ('mgr_harness.exe' if os.name == 'nt' else 'mgr_harness')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-macro-redefined',
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
+                f'-I{ROOT / "src"}', f'-I{ROOT / "src/platform/common"}',
+                str(src),
+                str(ROOT / 'src/platform/common/port_module_ui.c'),
+                str(ROOT / 'src/memory.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS', run.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()
