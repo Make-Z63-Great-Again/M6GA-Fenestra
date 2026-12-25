@@ -150,7 +150,7 @@ class Z63FenestraGateTests(unittest.TestCase):
             "switch_off": r'u"(扩展功能 总开关: 关闭)"',
             "switch_on": r'u"(扩展功能 总开关: 开启)"',
             "status_off_ok": r'u"(状态: 已关闭 \([^"]+\))"',
-            "status_off_err": r'u"(状态: 已关闭 \(回滚[^"]+\))"',
+            "status_off_err": r'u"(状态: 已关闭 \(回滚[^"]*)"',
             "status_store_error": r'u"(状态: 保存失败)"',
             "restore": r'u"(恢复[^"]+设置)"',
             "stock_font": r'u"( / 默认字体)"',

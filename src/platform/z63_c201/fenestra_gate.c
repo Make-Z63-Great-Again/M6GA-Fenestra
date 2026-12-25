@@ -677,6 +677,11 @@ int fx_z63_fenestra_gate_set_master(FxZ63PortState *port, int on)
                               memory_order_release);
     if (!on && FX_WEAK_HOOK_PRESENT(fx_language_stop))
         fx_language_stop();
+    if (!on) {
+        const z63_gate_feature_ops_t *rec = z63_gate_feature_lookup(Z63_FEATURE_PAIRED_HDR);
+        if (rec)
+            (void)z63_gate_ops_call(rec, port, Z63_GATE_OP_ROLLBACK);
+    }
     fx_z63_menu_sync_projection(port);
     if (rc >= 0 && FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_notify))
         fx_z63_boot_pkg_sync_notify(port);
