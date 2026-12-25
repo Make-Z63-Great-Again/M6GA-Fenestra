@@ -198,6 +198,8 @@ static void test_menu2(void) {
     q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_PLACE_INFO;
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
     assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_CAT_SYSTEM)) != 0u);
+    assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_CAT_ASSIST)) != 0u);
+    assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_CAT_DEBUG)) != 0u);
 
     /* REGISTER 488 B */
     FxZ63Menu2Row row;
@@ -240,6 +242,22 @@ static void test_menu2(void) {
     q.bytes = sizeof(chunk); memcpy(q.data, &chunk, sizeof(chunk));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
     assert(g_fs.menu2.slots[0].list_total == 3u && g_fs.menu2.slots[0].list_labels[1][0] == 'B');
+
+    /* REGISTER in ASSIST and DEBUG places */
+    FxZ63Menu2Row r_extra;
+    memset(&r_extra, 0, sizeof(r_extra));
+    r_extra.size = sizeof(r_extra); r_extra.version = FX_Z63_MENU2_VERSION;
+    strcpy(r_extra.id, "assist_test");
+    r_extra.place = FX_Z63_MENU_PLACE_CAT_ASSIST;
+    r_extra.control = FX_Z63_MENU2_CONTROL_ACTION;
+    r_extra.visible = 1u; r_extra.enabled = 1u;
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+    q.bytes = sizeof(r_extra); memcpy(q.data, &r_extra, sizeof(r_extra));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    strcpy(r_extra.id, "debug_test");
+    r_extra.place = FX_Z63_MENU_PLACE_CAT_DEBUG;
+    memcpy(q.data, &r_extra, sizeof(r_extra));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
 
     /* DETACH cleans up slots & frees list buffer */
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 99u, &cookie, 0, 0) == FX_OK);

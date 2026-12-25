@@ -2,6 +2,7 @@
  * Zero .data/.bss: all dynamic buffers live in FxZ63FeatureState. */
 #include "z63_features.h"
 #include "fenestra_card_payload.h"
+#include "fenestra_startup_ui.h"
 
 #ifndef FX_PORT_VERSION_STR
 #define FX_PORT_VERSION_STR "v0.4.0-dev.3"
@@ -81,12 +82,29 @@ static void format_loader_ver(uint16_t *buf, uint32_t cap, uint32_t pos) {
 static int resolve_base_label(FxPortState *s, uint32_t off, uint32_t li,
                               const uint16_t **text, uint32_t *bytes) {
     if (off == 10u) {
-        uint32_t ph = atomic_load(&fx_port_core_startup(s)->phase);
-        static const uint16_t run[2][4] = {u"运行中", u"執行中"};
-        static const uint16_t err[2][3] = {u"错误", u"錯誤"};
-        static const uint16_t wait[2][4] = {u"准备中", u"準備中"};
-        const uint16_t *p = (ph == FX_STARTUP_RUNNING) ? run[li] :
-                            (ph == FX_STARTUP_IO_ERROR) ? err[li] : wait[li];
+        FxStartupService *startup = fx_port_core_startup(s);
+        uint32_t cmd = atomic_load(&startup->command);
+        uint32_t act = atomic_load(&s->activation), mphase = atomic_load(&s->phase);
+        FxEnableState st = fx_startup_enable_state(
+            fx_startup_service_shutting_down(startup), atomic_load(&startup->phase),
+            atomic_load(&startup->desired), atomic_load(&startup->abnormal_flag),
+            cmd == FX_START_AUTO_ON || cmd == FX_START_AUTO_OFF || cmd == FX_START_RESET,
+            atomic_load(&startup->config_error), act && mphase < 2u, act && mphase == 2u, act && mphase >= 3u);
+        const uint16_t *p = 0;
+        switch (st) {
+        case FX_ENABLE_STOPPING:      p = li ? u"正在停止" : u"正在停止"; break;
+        case FX_ENABLE_CHECKING_CARD: p = li ? u"準備中"   : u"准备中";   break;
+        case FX_ENABLE_CARD_ERROR:    p = li ? u"卡錯誤"   : u"卡错误";   break;
+        case FX_ENABLE_SAVING:        p = li ? u"儲存中"   : u"保存中";   break;
+        case FX_ENABLE_SAVE_ERROR:    p = li ? u"錯誤"     : u"错误";     break;
+        case FX_ENABLE_ERROR:         p = li ? u"錯誤"     : u"错误";     break;
+        case FX_ENABLE_LOADING:       p = li ? u"載入中"   : u"加载中";   break;
+        case FX_ENABLE_ON:            p = li ? u"執行中"   : u"运行中";   break;
+        case FX_ENABLE_NEXT_OFF:      p = li ? u"已關閉"   : u"已关闭";   break;
+        case FX_ENABLE_SAFE_MODE:     p = li ? u"安全模式" : u"安全模式"; break;
+        case FX_ENABLE_NEXT_ON:       p = li ? u"已開啟"   : u"已开启";   break;
+        default:                      p = li ? u"已關閉"   : u"已关闭";   break;
+        }
         return (int)set_out(p, text, bytes);
     }
     static const uint16_t *const zh[26] = {
@@ -147,13 +165,15 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
                                  : (li ? u"開發者模式: 關閉" : u"开发者模式: 关闭"), text, bytes);
     }
     static const uint16_t *const cat_tw[4] = {
-        u"相片功能", u"短片功能", u"對焦與模型", u"系統與偵錯"
+        u"相片功能", u"短片功能", u"對焦與識別", u"系統設定"
     };
     if (li && off >= 2u && off <= 9u)
         return (int)set_out(cat_tw[(off - 2u) & 3u], text, bytes);
-    static const uint16_t *const sys_zh[29] = {
-        0, 0, u"照片功能", u"视频功能", u"对焦与模型", u"系统与调试",
-        u"照片功能", u"视频功能", u"对焦与模型", u"系统与调试", 0, u"恢复默认设置",
+    if (li && off == 29u) return (int)set_out(u"拍攝輔助", text, bytes);
+    if (li && off == 30u) return (int)set_out(u"偵錯功能", text, bytes);
+    static const uint16_t *const sys_zh[31] = {
+        0, 0, u"照片功能", u"视频功能", u"对焦与识别", u"系统设置",
+        u"照片功能", u"视频功能", u"对焦与识别", u"系统设置", 0, u"恢复默认设置",
         u"关于 Fenestra", u"查看版本、许可证和版权说明",
         0, u"当前 Z6III C2.01 Port 版本",
         u"Boot版本号: Fenestra 1.0.0", u"相机扩展平台，不是原厂功能",
@@ -161,7 +181,8 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         u"机型: Z6III C2.01", u"只适用于这个机型和固件版本",
         u"许可证: PolyForm NC 1.0.0", u"全文在项目的 LICENSE 文件",
         u"版权: Fenestra contributors", u"与 Nikon、RED 无关，未获其认可",
-        u"无已加载的插件", u"上一页", u"下一页"
+        u"无已加载的插件", u"上一页", u"下一页",
+        u"拍摄辅助", u"调试功能"
     };
     if (off == 14u) {
         uint32_t pos = append_u16(fs->about_port_buf, 64u, 0u, u"Port版本号: ");
@@ -173,7 +194,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         format_loader_ver(fs->about_loader_buf, 64u, pos);
         return (int)set_out(fs->about_loader_buf, text, bytes);
     }
-    if (off < 29u && sys_zh[off]) return (int)set_out(sys_zh[off], text, bytes);
+    if (off < 31u && sys_zh[off]) return (int)set_out(sys_zh[off], text, bytes);
     return 0;
 }
 

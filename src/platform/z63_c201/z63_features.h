@@ -12,6 +12,8 @@
 #define Z63_PAGE_OWN        0x7014u
 #define Z63_PAGE_LIST       0x7015u
 #define Z63_PAGE_ABOUT      0x7016u
+#define Z63_PAGE_CAT_ASSIST 0x7017u
+#define Z63_PAGE_CAT_DEBUG  0x7018u
 
 /* Row IDs for Z6III main menu and About page. */
 #define Z63_ROW_MASTER      0x7e01u
@@ -23,6 +25,8 @@
 #define Z63_ROW_DEV_MODE    0x7e07u
 #define Z63_ROW_RESTORE     0x7e08u
 #define Z63_ROW_ABOUT       0x7e09u
+#define Z63_ROW_CAT_ASSIST  0x7e0au
+#define Z63_ROW_CAT_DEBUG   0x7e0bu
 #define Z63_ROW_ABOUT_BASE  0x7e10u
 #define Z63_ABOUT_ROWS      6u
 #define Z63_ROW_M2_BASE     0x7e40u
@@ -53,6 +57,8 @@
 #define Z63_TEXT_EMPTY        (Z63_TEXT_BASE + 26u)
 #define Z63_TEXT_LIST_PREV    (Z63_TEXT_BASE + 27u)
 #define Z63_TEXT_LIST_NEXT    (Z63_TEXT_BASE + 28u)
+#define Z63_TEXT_CAT_ASSIST   (Z63_TEXT_BASE + 29u)
+#define Z63_TEXT_CAT_DEBUG    (Z63_TEXT_BASE + 30u)
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 32 * 12 = 384 IDs: 64..447 */
 #define Z63_TEXT_M2_STRIDE    12u
@@ -146,11 +152,11 @@ typedef struct FxZ63FeatureState {
     FxZ63Menu2State menu2;
     FxZ63CallbackSlot callbacks[Z63_CALLBACK_SLOTS];
     FxZ63FileSlot files[Z63_FILE_SLOTS];
-    FxNativeMenu cat_menus[4];
+    FxNativeMenu cat_menus[6];
     FxNativeMenu own_menu;
     FxNativeMenu list_menu;
     FxNativeMenu about_menu;
-    uint8_t cat_built[4];
+    uint8_t cat_built[6];
     uint8_t own_built, list_built, about_built;
     uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced;
     FxNativeRow donor_row;

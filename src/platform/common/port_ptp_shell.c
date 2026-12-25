@@ -1,13 +1,31 @@
 #include "port_state.h"
 #include "fenestra_memory.h"
 
+static int32_t startup_card_open(const char *path, uint32_t flags, uint32_t attr) {
+    char local[64];
+    uint32_t i = 0u;
+    while (path && path[i] && i + 1u < sizeof(local)) { local[i] = path[i]; ++i; }
+    local[i] = '\0';
+    if (i >= 2u && local[1] == ':') local[0] = fx_port_active_drive();
+    return fx_port_card_open(local, flags, attr);
+}
+
+static uint32_t startup_card_unlink(const char *path) {
+    char local[64];
+    uint32_t i = 0u;
+    while (path && path[i] && i + 1u < sizeof(local)) { local[i] = path[i]; ++i; }
+    local[i] = '\0';
+    if (i >= 2u && local[1] == ':') local[0] = fx_port_active_drive();
+    return fx_port_card_unlink(local);
+}
+
 /* Shared startup file I/O profile parameterized entirely by platform_port_profile.h. */
 const FxStartupFileProfile fx_port_startup_file_profile = {
-    fx_port_card_open,
+    startup_card_open,
     FX_PORT_FN(FX_PORT_CARD_READ, uint32_t (*)(int32_t, void *, uint32_t, uint32_t *)),
     FX_PORT_FN(FX_PORT_CARD_WRITE, uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *)),
     FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t)),
-    fx_port_card_unlink,
+    startup_card_unlink,
     {FX_TARGET_BOOT_FLAG_PATH, FX_TARGET_STARTUP_SLOT0_PATH, FX_TARGET_STARTUP_SLOT1_PATH},
     UINT32_C(0x80000010)
 };

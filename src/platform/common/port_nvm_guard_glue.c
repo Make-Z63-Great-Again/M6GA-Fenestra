@@ -4,6 +4,10 @@
 #include "fenestra_nvm_virtual.h"
 #include "native_translation_impl.h"
 #include "card_port_generated_data.h"
+#ifndef FX_PORT_BOOT_DRIVE
+#define FX_PORT_BOOT_DRIVE FX_PORT_NVM_BOOT_DRIVE
+#endif
+#include "fenestra_port_card_shim.h"
 
 static const uint64_t fx_port_nvm_guard_masks[] = FX_PORT_NVM_MASKS;
 
@@ -58,11 +62,13 @@ int fx_card_port_nvm_on_latch(void) {
     FxNvmVirtualStore *store = port_nvm_store();
     if (!store) return (int)FX_STATE;
     uint32_t spec_n = (uint32_t)(sizeof(fx_port_nvm_replay_specs) / sizeof(fx_port_nvm_replay_specs[0]));
-    FxResult r = fx_nvm_virtual_activate(store, &fx_port_nvm_io, fx_port_nvm_replay_specs, spec_n);
+    FxNvmVirtualIO io = fx_port_nvm_io;
+    io.drive = fx_port_active_drive();
+    FxResult r = fx_nvm_virtual_activate(store, &io, fx_port_nvm_replay_specs, spec_n);
     int32_t (*delay_fn)(uint32_t) = (int32_t (*)(uint32_t))(uintptr_t)FX_PORT_NVM_TASK_DELAY;
     for (uint32_t wait = 0u; r == FX_BUSY && wait < 5000u; ++wait) {
         (void)delay_fn(1u);
-        r = fx_nvm_virtual_activate(store, &fx_port_nvm_io, fx_port_nvm_replay_specs, spec_n);
+        r = fx_nvm_virtual_activate(store, &io, fx_port_nvm_replay_specs, spec_n);
     }
     return (int)r;
 }

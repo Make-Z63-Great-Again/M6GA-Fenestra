@@ -240,7 +240,8 @@ static int build_core_and_setup(FxPortState *s, const FxPortHal *hal, FxNativePa
     uint32_t core_count = 5u;
 #endif
     fx_port_feature_build_core(hal, s, &profile, callbacks, core, 15u, &core_count);
-    core[core_count++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 4u, 0x7ff3u, 0u, 0u, (uintptr_t)fx_port_noop, profile.back};
+    if (!(hal->features && hal->features->override_core_menu))
+        core[core_count++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 4u, 0x7ff3u, 0u, 0u, (uintptr_t)fx_port_noop, profile.back};
     FxNativeEntry wonder[2] = {
         {FX_PORT_TEXT_BASE + 5u, 0x7fc0u, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay},
         {FX_PORT_TEXT_BASE + 4u, 0x7ff3u, 0u, 0u, (uintptr_t)fx_port_noop, profile.back}

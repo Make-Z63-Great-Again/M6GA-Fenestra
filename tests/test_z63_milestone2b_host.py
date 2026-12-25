@@ -568,6 +568,134 @@ int main(void) {
             self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
             self.assertIn('PASS', run.stdout)
 
+    def test_startup_file_profile_uses_active_drive(self) -> None:
+        cc = shutil.which('clang')
+        if not cc:
+            self.skipTest('clang not installed')
+        stub_profile = r'''
+#ifndef FX_PLATFORM_PORT_PROFILE_H
+#define FX_PLATFORM_PORT_PROFILE_H
+#include <stdint.h>
+int32_t mock_open(const char *p, uint32_t f, uint32_t a);
+uint32_t mock_unlink(const char *p);
+#define FX_TARGET_BOOT_DRIVE 'A'
+#define FX_TARGET_BOOT_FLAG_PATH "A:\\FENESTRA\\B_236BBD.FLG"
+#define FX_TARGET_STARTUP_SLOT0_PATH "A:\\FENESTRA\\S_236BBD.0"
+#define FX_TARGET_STARTUP_SLOT1_PATH "A:\\FENESTRA\\S_236BBD.1"
+#define FX_PORT_CARD_OPEN ((uintptr_t)mock_open)
+#define FX_PORT_CARD_READ ((uintptr_t)0)
+#define FX_PORT_CARD_WRITE ((uintptr_t)0)
+#define FX_PORT_CARD_CLOSE ((uintptr_t)0)
+#define FX_PORT_CARD_UNLINK ((uintptr_t)mock_unlink)
+#define FX_PORT_CARD_DIR_OPEN ((uintptr_t)0)
+#define FX_PORT_CARD_DIR_NEXT ((uintptr_t)0)
+#define FX_PORT_CARD_RENAME ((uintptr_t)0)
+#define FX_PORT_CARD_DIR_CLOSE ((uintptr_t)0)
+#define FX_PORT_HEAP_ALLOCATE ((uintptr_t)0)
+#define FX_PORT_HEAP_RELEASE ((uintptr_t)0)
+#define FX_PORT_TASK_DELAY ((uintptr_t)0)
+#define FX_PORT_SETUP_PAGE_ID 690u
+#define FX_PORT_SETUP_STOCK_ROW_COUNT 50u
+#define FX_PORT_SETUP_TEMPLATE_ROW_INDEX 47u
+#define FX_PORT_STOCK_TEXT_COUNT 3285u
+#define FX_PORT_STOCK_LANGUAGE_COUNT 29u
+#define FX_PORT_SETUP_DESCRIPTOR 0u
+#define FX_PORT_FONT_MAP_ROOT 0u
+#define FX_PORT_TEXT_ATTR_ROOT 0u
+#define FX_PORT_MENU_NAV_TABLE 0u
+#define FX_PORT_MENU_STAY_SELECTOR 0u
+#define FX_PORT_GUI_MUTEX 0u
+#define FX_PORT_GUI_LOCK_FN 0u
+#define FX_PORT_GUI_UNLOCK_FN 0u
+#define FX_PORT_GUI_FIND_ROW 0u
+#define FX_PORT_GUI_ROW_CHILD 0u
+#define FX_PORT_GUI_MARK_DIRTY 0u
+#define FX_PORT_GUI_VALUE_CHILD_ID 0u
+#define FX_PORT_GUI_COMPOSITOR_SUBMIT 0u
+#define FX_PORT_GUI_COMPOSITOR_CTX 0u
+#define FX_PORT_DDR_MIN 0u
+#define FX_PORT_DDR_MAX UINT64_MAX
+#define FX_TARGET_MODEL "Nikon Z6III"
+#define FX_TARGET_VERSION "C 2.01"
+#define FX_TARGET_RECORD_IDENTITY 630201u
+#define FX_PORT_PTP_VERSION_CODE 201u
+#endif
+'''
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "port_state.h"
+
+static char g_drive = 'B';
+static char g_opened[64], g_unlinked[64];
+static FxPortHal g_hal;
+
+char fx_core_boot_drive(void) { return g_drive; }
+int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
+    (void)f; (void)a;
+    strncpy(g_opened, p, sizeof(g_opened) - 1u);
+    return 1;
+}
+uint32_t mock_unlink(const char *p) {
+    strncpy(g_unlinked, p, sizeof(g_unlinked) - 1u);
+    return 0u;
+}
+const FxPortHal *fx_port_hal(void) { return &g_hal; }
+FxPortState *fx_port_state(void) { return 0; }
+uint64_t fx_port_menu_observation_disconnect_epoch(int b) { (void)b; return 0u; }
+void fx_linux_revoke(void) {}
+void fx_ptp_init_target(FxPtp *p, const FxPtpIdentity *id) { (void)p; (void)id; }
+const FxNativePtpDescriptor *fx_native_ptp_lookup(uint32_t op) { (void)op; return 0; }
+void fx_native_ptp_session(uint32_t s) { (void)s; }
+uint32_t fx_native_ptp_operations(uint8_t *o, uint32_t c, const uint8_t *ops) { (void)o;(void)c;(void)ops; return 0u; }
+uint32_t fx_rtos_debug(const uint8_t *i, uint32_t b, uint8_t *o, uint32_t *c) { (void)i;(void)b;(void)o;(void)c; return 0u; }
+uint32_t fx_linux_request(const uint8_t *i, uint32_t b, uint8_t *o, uint32_t *c) { (void)i;(void)b;(void)o;(void)c; return 0u; }
+void fx_ptp_put32(uint8_t *o, uint32_t v) { (void)o;(void)v; }
+int fx_port_menu_ptp_active(void) { return 0; }
+FxPtp *fx_port_menu_ptp(void) { return 0; }
+void fx_linux_tick(uint64_t s, uint32_t g, int e) { (void)s;(void)g;(void)e; }
+int fx_linux_quiesced(void) { return 1; }
+int fx_rtos_quiesced(void) { return 1; }
+void fx_ptp_enable(FxPtp *p, int e) { (void)p;(void)e; }
+uint32_t fx_ptp_poll(FxPtp *p, FxPtpBackend b, void *c) { (void)p;(void)b;(void)c; return 0u; }
+
+int main(void) {
+    assert(fx_port_startup_file_profile.open(fx_port_startup_file_profile.paths[1], 0u, 0u) == 1);
+    assert(strcmp(g_opened, "B:\\FENESTRA\\S_236BBD.0") == 0);
+    assert(fx_port_startup_file_profile.remove(fx_port_startup_file_profile.paths[0]) == 0u);
+    assert(strcmp(g_unlinked, "B:\\FENESTRA\\B_236BBD.FLG") == 0);
+    g_drive = 'A';
+    assert(fx_port_startup_file_profile.open(fx_port_startup_file_profile.paths[2], 0u, 0u) == 1);
+    assert(strcmp(g_opened, "A:\\FENESTRA\\S_236BBD.1") == 0);
+    printf("STARTUP PROFILE ACTIVE DRIVE PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(stub_profile, encoding='utf-8')
+            src = tdir / 'drv_harness.c'
+            src.write_text(harness, encoding='utf-8')
+            exe = tdir / ('drv_harness.exe' if os.name == 'nt' else 'drv_harness')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-macro-redefined',
+                '-DFX_CORE_PORT_DYNAMIC_DRIVE=1',
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
+                f'-I{ROOT / "src"}', f'-I{ROOT / "src/platform/common"}',
+                str(src),
+                str(ROOT / 'src/platform/common/port_ptp_shell.c'),
+                str(ROOT / 'src/memory.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS', run.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
