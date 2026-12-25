@@ -1,4 +1,4 @@
-"""Stock Z6III C2.01 inputs for the card loader."""
+"""Stock Z6III C2.01 profile for card-port."""
 import os
 
 from file_io import sha
@@ -29,7 +29,6 @@ PROFILE = dict(
 DRIVE_CALLS = (0x40908e94, 0x4090cbb4, 0x4090cb54)
 DISPATCH = 0x40d66ef0
 DISPATCH_SHA256 = '305e1a78a035b8a30156b6c821947e2f9f11b2b92e205cce9dbe6f7998840714'
-ZPLUGIN_NAME = 'z63-fenestra-c201-loader-candidate.zplugin'
 
 
 def load(firmware):

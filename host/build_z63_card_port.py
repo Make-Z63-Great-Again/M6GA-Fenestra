@@ -18,11 +18,11 @@ from build_card_fenestra import (
     new_output,
     read_core,
 )
-from build_card_loader import LOADER, branch, native_inputs
+from card_port_common import LOADER, branch, native_inputs
 from file_io import sha
 from inspect_nvm_guard import inspect_nvm_guard
 from platform_profiles import BASE, ROOT, firmware_tag, port_target_tag
-from z63_loader_profile import TARGET, load
+from z63_profile import TARGET, load
 from z63_ptp_profile import (
     HOOKS as PTP_HOOKS,
     PTP_CAPACITY_ADDRESS,

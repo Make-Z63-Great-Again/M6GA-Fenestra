@@ -10,7 +10,7 @@ import subprocess
 import sys
 import zlib
 
-from build_card_loader import LOADER, RESERVATION_END, branch, native_inputs
+from card_port_common import LOADER, RESERVATION_END, branch, native_inputs
 from card_payload import ADDRESS, PIE_MAX_BYTES, pack_pie, parse_header
 from card_port_inputs import LINK_ROOT, SYMBOL
 from file_io import prepare_output_dir, sha

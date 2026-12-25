@@ -1,4 +1,4 @@
-"""Keyless Fenestra build and AnyZCam (.zplugin + card FENESTRA/) deliverable entry point."""
+"""Fenestra Core (BOOT.BIN), camera Port (P_*.BIN), and standalone module SDK builder."""
 import argparse
 import json
 from pathlib import Path
@@ -7,51 +7,23 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'host'))
 
 
-def _parse_target_fw_pairs(pairs: list[str]) -> dict[str, Path]:
-    from platform_profiles import PROFILES
-    from z63_loader_profile import TARGET as Z63_TARGET
-    targets = (*PROFILES, Z63_TARGET)
-    out: dict[str, Path] = {}
-    for item in pairs:
-        if '=' not in item:
-            raise ValueError(f'expected <target>=<firmware_path>, got {item!r}')
-        target, raw_path = item.split('=', 1)
-        target = target.strip()
-        if target not in targets:
-            raise ValueError(f'unknown target {target!r} (choices: {", ".join(targets)})')
-        if target in out:
-            raise ValueError(f'duplicate firmware entry for {target!r}')
-        out[target] = Path(raw_path).resolve(strict=True)
-    return out
-
-
 def main():
     if sys.argv[1:2] == ['module']:
         from build_sdk_module import main as build_module
         return build_module(sys.argv[2:])
     from platform_profiles import FENESTRA_RELEASE, FENESTRA_VERSION, PROFILES
-    from z63_loader_profile import TARGET as Z63_TARGET
+    from z63_profile import TARGET as Z63_TARGET
     targets = tuple(PROFILES)
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('-V', '--version', action='version', version=f'Fenestra {FENESTRA_VERSION} ({FENESTRA_RELEASE})')
     commands = p.add_subparsers(dest='command', required=True)
 
-    build = commands.add_parser('build', help='compile, verify, and emit an embedded AnyZCam .zplugin from a stock MAIN/NOR image')
-    loader = commands.add_parser('card-loader', help='build a card-boot loader and emit its AnyZCam .zplugin')
     payload = commands.add_parser('card-payload', help='wrap a flat AArch64 image for the card loader')
     core = commands.add_parser('card-core', help='build the shared camera-agnostic Fenestra Core payload without firmware inputs')
     port = commands.add_parser('card-port', help='build a camera Port for a shared card Core')
     sdk_cmd = commands.add_parser('export-sdk', help='export the standalone firmware-free C module SDK')
     sdk_cmd.add_argument('--output', type=Path, required=True)
     sdk_cmd.add_argument('--overwrite', action='store_true', help='replace an existing --output directory atomically')
-
-    dist = commands.add_parser('dist', help='build a complete keyless AnyZCam deliverable bundle (plugins/*.zplugin + shared card/FENESTRA/)')
-    dist.add_argument('--firmware', action='append', required=True, metavar='TARGET=PATH',
-                      help='stock MAIN/EG or 128 MiB NOR dump for a target, e.g. zr-c110=inputs/eg.b (repeatable)')
-    dist.add_argument('--no-embedded', action='store_true', help='emit only card-loader .zplugin(s) + shared card/FENESTRA/ runtime')
-    dist.add_argument('--output', type=Path, required=True)
-    dist.add_argument('--overwrite', action='store_true', help='replace an existing --output directory atomically')
-    dist.add_argument('--timeout', type=int, default=180, help='per-tool compiler/linker timeout in seconds (default: 180)')
 
     zp_cmd = commands.add_parser('zplugin', help='pack or bundle AnyZCam SAPLUGIN v6/v7 .zplugin files offline')
     zp_cmd.add_argument('--target', choices=targets, help='registered target profile for v6 packing')
@@ -109,18 +81,9 @@ def main():
     manifest_cmd.add_argument('--card-dir', type=Path, help='optional FENESTRA/ directory to check referenced .wlm and .nor files')
     manifest_cmd.add_argument('--sdk-version', default=FENESTRA_VERSION)
 
-    for c in (build, loader, port):
-        c.add_argument('--target', choices=targets if c is build else (*targets, Z63_TARGET), required=True)
-        c.add_argument('--firmware', type=Path, required=True,
-                       help='unencrypted stock MAIN/EG image, 128 MiB P0 NOR dump, or EG+CRC16 member (no keys needed)')
-    build.add_argument('--output', type=Path, required=True)
-    build.add_argument('--overwrite', action='store_true', help='replace an existing --output directory')
-    build.add_argument('--timeout', type=int, default=120, help='per-tool compiler/linker timeout in seconds (default: 120)')
-    loader.add_argument('--output', type=Path, required=True)
-    loader.add_argument('--overwrite', action='store_true', help='replace an existing --output directory')
-    loader.add_argument('--timeout', type=int, default=120, help='per-tool compiler/linker timeout in seconds (default: 120)')
-    loader.add_argument('--emit-main', action='store_true')
-    loader.add_argument('--boot-log', action='store_true', help='write a boot result to the Z6III C2.01 card')
+    port.add_argument('--target', choices=(*targets, Z63_TARGET), required=True)
+    port.add_argument('--firmware', type=Path, required=True,
+                      help='unencrypted stock MAIN/EG image, 128 MiB P0 NOR dump, or EG+CRC16 member (no keys needed)')
     payload.add_argument('--image', type=Path, required=True)
     payload.add_argument('--entry-offset', type=lambda value: int(value, 0), default=0)
     payload.add_argument('--output', type=Path, required=True)
@@ -248,7 +211,7 @@ def main():
         if args.original:
             orig_path = args.original.resolve(strict=True)
             if args.target == Z63_TARGET:
-                from z63_loader_profile import load as load_z63
+                from z63_profile import load as load_z63
                 _, orig = load_z63(orig_path)
             else:
                 orig = (read_stock_application(PROFILES[args.target], orig_path)
@@ -262,18 +225,6 @@ def main():
         ) != ('Nikon', 'Z6III', '0x00020001', 'nor-eg'):
             p.error('expected a Nikon Z6III C2.01 NOR EG plugin')
         print(json.dumps(result, indent=2))
-        return
-    if args.command == 'dist':
-        from build_dist import build_dist
-        pairs = _parse_target_fw_pairs(args.firmware)
-        print(json.dumps(build_dist(pairs, args.output, include_embedded=not args.no_embedded,
-                                    overwrite=args.overwrite, timeout=args.timeout), indent=2))
-        return
-    if args.command == 'card-loader':
-        from build_card_loader import build as build_loader
-        print(json.dumps(build_loader(args.target, args.firmware, args.output,
-                                      emit_main=args.emit_main, boot_log=args.boot_log, overwrite=args.overwrite,
-                                      timeout=args.timeout), indent=2))
         return
     if args.command == 'card-payload':
         from card_payload import write
@@ -315,11 +266,6 @@ def main():
         print(json.dumps(res, indent=2))
         if not res['passed']:
             raise SystemExit(1)
-        return
-    if args.command == 'build':
-        from build_dist import build_embedded
-        print(json.dumps(build_embedded(args.target, args.firmware.resolve(strict=True), args.output,
-                                        overwrite=args.overwrite, timeout=args.timeout), indent=2))
         return
 
 

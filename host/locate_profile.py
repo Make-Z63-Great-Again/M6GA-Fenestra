@@ -692,7 +692,7 @@ def locate_parts(data: bytes, base: int = BASE) -> tuple[dict, dict]:
 def compare_against_target(located: dict, target: str) -> dict:
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'emulation'))
-    from build_card_loader import BOOT_DRIVE
+    from card_port_common import BOOT_DRIVE
     from displaced import SITES
     from inspect_nor_resource import PROFILES as NOR_RES_PROFILES
     from native_font_sites import PROFILES as FONT_PROFILES
