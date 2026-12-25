@@ -21,7 +21,7 @@ enum {
     FX_SD_STEP = 4u
 };
 
-static inline uint32_t fx_sd_gen(uint32_t ep) { return ep & FX_SD_GEN_MASK; }
+static inline uint32_t fx_sd_gen(uint32_t ep) { return ep & (uint32_t)FX_SD_GEN_MASK; }
 static inline int fx_sd_is_active_word(uint32_t ep) { return (int)(ep & FX_SD_ACTIVE); }
 static inline int fx_sd_is_active(const _Atomic uint32_t *epoch) {
     return epoch && fx_sd_is_active_word(atomic_load_explicit(epoch, memory_order_acquire));

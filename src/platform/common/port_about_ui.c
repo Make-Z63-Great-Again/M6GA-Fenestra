@@ -64,7 +64,6 @@ FxAboutState *fx_port_about_ensure(FxPortState *s) {
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
 extern uint32_t fx_core_loader_version(void);
-#endif
 
 static void about_append_u32(char *dst, uint32_t cap, uint32_t *pos, uint32_t v) {
     char tmp[11];
@@ -78,6 +77,7 @@ static void about_append_u32(char *dst, uint32_t cap, uint32_t *pos, uint32_t v)
         fx_about_append(dst, cap, pos, ch);
     }
 }
+#endif
 
 static void about_append_loader_version(char *dst, uint32_t cap, uint32_t *pos) {
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
