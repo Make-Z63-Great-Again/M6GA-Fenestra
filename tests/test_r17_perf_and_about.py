@@ -26,6 +26,7 @@ def _run_c_harness(name: str, src: str, sources: list[str], extra_flags: list[st
         cfile.write_text(src, encoding="utf-8", newline="\n")
         cmd = [
             CLANG, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+            *(["-D_CRT_SECURE_NO_WARNINGS"] if sys.platform == "win32" else []),
             "-I", str(ROOT / "include"),
             "-I", str(ROOT / "src"),
             str(cfile),
