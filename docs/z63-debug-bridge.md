@@ -8,8 +8,9 @@ The FDBG v2 protocol also exposes the controlled card IO devtools described in
 [卡 IO DevTools](fenestra-dev/CARD-IO-DEVTOOLS.md); the debug bridge (feature
 id 24) and card write permission (feature id 31) share one default-**OFF**
 menu switch, `Extensions (扩展功能) -> 系统与调试 -> 开发者模式` (Developer Mode). Turning it
-on enables both; turning it off revokes both. Old GATE.CFG debug/write bits
-never re-enable the merged switch after upgrade.
+on enables both; turning it off revokes both. Developer Mode bits are strictly
+session-only: they are never persisted to `GATE.CFG` or `BOOTPKG.BIN` and are
+always stripped on boot so every power cycle starts with both OFF.
 
 ## Safety boundary
 

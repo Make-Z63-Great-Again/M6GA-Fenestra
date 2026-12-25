@@ -797,6 +797,7 @@ static void test_sdk(void) {
     FxFileInfo info;
     memcpy(&info, reply.data, sizeof(info));
     assert(reply.bytes == sizeof(info) && info.abi == 1u);
+    assert(info.boot_drive == (uint32_t)'A');
     /* No module image is attached here, so no *_MODULE transfers. */
     assert(info.operations == ((1u << FX_FILE_OPEN) | (1u << FX_FILE_READ) | (1u << FX_FILE_CLOSE) |
         (1u << FX_FILE_QUERY) | (1u << FX_FILE_SEEK) | (1u << FX_FILE_WRITE) | (1u << FX_FILE_RENAME) |
@@ -949,6 +950,7 @@ static void test_card_write(void) {
     FxFileInfo info;
     assert(card_call(&owner, r, FX_FILE_QUERY, 0, 0u, &a) == FX_OK);
     memcpy(&info, a.data, sizeof(info));
+    assert(info.boot_drive == (uint32_t)'A');
     assert(!(info.operations & ((1u << FX_FILE_WRITE) | (1u << FX_FILE_WRITE_MODULE) | (1u << FX_FILE_RENAME) |
                                (1u << FX_FILE_OPEN_EXT))) && (info.operations & (1u << FX_FILE_SEEK)));
     atomic_store(&port_state.app_ready, ready);

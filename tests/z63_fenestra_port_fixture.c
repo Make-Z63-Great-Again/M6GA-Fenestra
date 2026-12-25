@@ -2745,11 +2745,13 @@ int main(void) {
     fx_z63_ptp_probe(&devmode);
     assert(fx_z63_fenestra_gate_boot(&devmode) == Z63_GATE_OK);
     assert(devmode.fenestra_master_on == 1u);
-    assert(fx_z63_fenestra_gate_feature_enabled(&devmode, Z63_FEATURE_DEBUG_BRIDGE));
-    assert(fx_z63_fenestra_gate_feature_enabled(&devmode, Z63_FEATURE_CARD_WRITE));
-    assert(devmode.debug.enabled == 1u && devmode.debug.write_enabled == 1u);
-    assert(atomic_load(&devmode.ptp.enabled) == 1u);
-    assert(count_write_enable_logs(&devmode) == 1u);
+    /* Security invariant: Developer Mode (debug_bridge + card_write) is strictly
+     * session-only and is stripped on boot even from an FXGT4 record. */
+    assert(!fx_z63_fenestra_gate_feature_enabled(&devmode, Z63_FEATURE_DEBUG_BRIDGE));
+    assert(!fx_z63_fenestra_gate_feature_enabled(&devmode, Z63_FEATURE_CARD_WRITE));
+    assert(devmode.debug.enabled == 0u && devmode.debug.write_enabled == 0u);
+    assert(atomic_load(&devmode.ptp.enabled) == 0u);
+    assert(count_write_enable_logs(&devmode) == 0u);
 
     /* 6a-bis. The r5 camera run: GATE.CFG 0x402EC4E0 (zh_font bit 14 on),
      * the plugin attached but the HIF open failing with -4. Whatever the

@@ -232,6 +232,7 @@ typedef struct FxZ63PortState {
      * "the card never had the bit" from "the Port dropped it later". */
     _Atomic uint32_t gate_en_mask_seen;
     _Atomic uint32_t gate_load_rc;
+    _Atomic uint32_t gate_state_error;
     /* Menu install retries from the settings worker after APP_READY; resets
      * with the state so each boot gets a full budget. Port-internal only. */
     _Atomic uint32_t menu_retry_ticks;

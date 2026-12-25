@@ -245,7 +245,19 @@ static void check_slot(uint32_t slot) {
     g_feature = 1; g_master = 0;
     assert(format(CTX) == 0u);
     assert(g_stock_calls == 2u);
-    g_master = 1;
+
+    /* 4b. Corrupted GATE.CFG (gate_state_error = 1): Safe Format stays ON even
+     * while master_on and feature are 0, protecting both quick and full format. */
+    g_feature = 0; g_master = 0;
+    atomic_store(&g_port.gate_state_error, 1u);
+    uint32_t saved_intercepts = atomic_load(&g_port.safe_format.intercepts);
+    assert(format(CTX) == 0u);
+    assert(g_stock_calls == 2u && atomic_load(&g_port.safe_format.intercepts) == saved_intercepts + 1u);
+    fx_z63_safe_format_erase_gate(slot, &g_card_state);
+    assert(g_erases == 0u);
+    atomic_store(&g_port.gate_state_error, 0u);
+    g_feature = 1; g_master = 1;
+    atomic_store(&g_port.safe_format.hits, 2u);
 
     /* 5. A card without the folder is a plain card: stock format passes. */
     g_fenestra_exists = 0;

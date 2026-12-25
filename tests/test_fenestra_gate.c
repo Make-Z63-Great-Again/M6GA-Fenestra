@@ -755,7 +755,10 @@ static void test_saved_off_and_missing_font(void)
     assert(h.active_rows == 0 && h.visible_rows == 0);
     assert(h.ptrs_slot == (uint64_t)(uintptr_t)h.stock_ptrs);
     assert(h.saved_master == 0);
+    assert(adapter.gate.state_load_failed == 1);
     assert(adapter.last_result == Z63_GATE_ERR_STATE);
+    assert(z63_fenestra_adapter_set_master(&adapter, 0) == 0);
+    assert(adapter.gate.state_load_failed == 0);
     printf("PASS policy: saved off stays stock; missing HIF never blocks native rows or rewrites the saved switch\n");
 }
 

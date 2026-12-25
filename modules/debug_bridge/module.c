@@ -215,6 +215,7 @@ static void take_reply(const FxServiceModule *api, const FxServiceReply *reply) 
             FxUiEvent event;
             memcpy(&event, reply->data, sizeof(event));
             if (event.event == FX_INPUT_ACTIVATE &&
+                event.control <= UI_INFO &&
                 event.reserved == revision[event.control]) {
                 if (event.control == UI_ENABLE && !enabled) local_action = 1u;
                 else if (event.control == UI_DISABLE && enabled) local_action = 2u;

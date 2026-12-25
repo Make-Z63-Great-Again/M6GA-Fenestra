@@ -14,9 +14,7 @@
 #define Z63_GATE_CFG_MAGIC_V3 "FXGT3\0\0"
 #define Z63_GATE_CFG_MAGIC_V2 "FXGT2\0\0"
 #define Z63_GATE_CFG_MAGIC_V1 "FXGT1\0\0"
-/* GATE.CFG bits follow z63_feature_catalog registration order. */
-#define Z63_GATE_BIT_DEBUG_BRIDGE (UINT64_C(1) << 21)
-#define Z63_GATE_BIT_CARD_WRITE (UINT64_C(1) << 30)
+/* GATE.CFG bits follow z63_feature_catalog registration order (macros in z63_gate.h). */
 
 typedef struct {
     char magic[8];
@@ -58,10 +56,8 @@ static uint32_t gate_crc32(const void *data, size_t bytes)
 
 static uint64_t developer_mode_mask(uint64_t mask, int legacy)
 {
-    if (legacy || (mask & Z63_GATE_BIT_DEBUG_BRIDGE) == 0u ||
-        (mask & Z63_GATE_BIT_CARD_WRITE) == 0u)
-        return mask & ~(Z63_GATE_BIT_DEBUG_BRIDGE | Z63_GATE_BIT_CARD_WRITE);
-    return mask;
+    (void)legacy;
+    return mask & ~Z63_GATE_VOLATILE_DEV_MASK;
 }
 
 int z63_gate_record_encode(int master_on, uint64_t enabled_mask,
@@ -69,6 +65,7 @@ int z63_gate_record_encode(int master_on, uint64_t enabled_mask,
 {
     if (!out)
         return Z63_GATE_ERR_INVALID;
+    enabled_mask &= ~Z63_GATE_VOLATILE_DEV_MASK;
     Z63GateCfgRecord rec;
     memcpy(rec.magic, Z63_GATE_CFG_MAGIC, sizeof(rec.magic));
     rec.master_on = master_on ? 1u : 0u;
@@ -215,6 +212,9 @@ void z63_gate_sync_port_mirrors(FxZ63PortState *port)
                           memory_order_release);
     atomic_store_explicit(&port->item51.master,
                           port->fenestra_adapter.gate.master_on ? FX_Z63_MASTER_ON : FX_Z63_MASTER_OFF,
+                          memory_order_release);
+    atomic_store_explicit(&port->gate_state_error,
+                          port->fenestra_adapter.gate.state_load_failed ? 1u : 0u,
                           memory_order_release);
     if (!port->fenestra_adapter.gate.master_on) {
         fx_z63_af_overlay_port_reset(port);

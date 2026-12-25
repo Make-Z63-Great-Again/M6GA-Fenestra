@@ -360,6 +360,7 @@ int z63_extension_gate_boot(z63_extension_gate_t *gate)
         }
     }
     enabled = gate->enabled_mask;
+    gate->state_load_failed = (state_error < 0) ? 1 : 0;
     gate->booted = 1;
     (void)apply_master(gate, master != 0);
     if (state_error < 0) {
@@ -373,6 +374,7 @@ int z63_extension_gate_set_master(z63_extension_gate_t *gate, int on)
     if (!gate || !gate->initialized) {
         return Z63_GATE_ERR_INVALID;
     }
+    gate->state_load_failed = 0;
     gate->booted = 1;
     return apply_master(gate, on != 0);
 }
@@ -391,6 +393,7 @@ int z63_extension_gate_set_feature(z63_extension_gate_t *gate,
     if (!gate->master_on) {
         return Z63_GATE_ERR_GATED;
     }
+    gate->state_load_failed = 0;
     index = find_code(gate, id_code);
     if (index < 0) {
         return Z63_GATE_ERR_NOT_FOUND;
@@ -457,6 +460,7 @@ int z63_extension_gate_restore_factory(z63_extension_gate_t *gate)
     gate->armed_mask = 0u;
     gate->enabled_mask = default_enabled_mask(gate);
     gate->master_on = 0;
+    gate->state_load_failed = 0;
     gate->booted = 1;
     (void)save_state(gate);
     return gate->last_result;
@@ -471,6 +475,7 @@ int z63_extension_gate_dispatch(z63_extension_gate_t *gate, void *row_handle,
     if (!gate->master_on) {
         return Z63_GATE_ERR_GATED;
     }
+    gate->state_load_failed = 0;
     for (uint32_t i = 0u; i < gate->count; ++i) {
         z63_extension_entry_t *entry = &gate->entries[i];
         if (entry->row_bound && entry->row_visible &&

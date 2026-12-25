@@ -125,6 +125,7 @@ typedef struct z63_extension_gate {
     int default_master_on;
     int initialized;
     int booted;
+    int state_load_failed;
     int last_result;
 } z63_extension_gate_t;
 

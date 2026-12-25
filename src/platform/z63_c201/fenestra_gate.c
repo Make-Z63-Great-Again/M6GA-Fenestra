@@ -233,6 +233,7 @@ static int read_gate_file(int *out_master_on,
             }
             line = end ? end + 1 : 0;
         }
+        mask &= ~Z63_GATE_VOLATILE_DEV_MASK;
         *out_master_on = master; *out_enabled_mask = mask;
         note_gate_load(mask, 1);
         return 1;
@@ -286,7 +287,7 @@ static int host_state_load(void *ctx, int *out_master_on,
         return read_gate_file(out_master_on, out_enabled_mask);
     atomic_store_explicit(&s_gate_on_card_valid, 0u, memory_order_release);
     s_gate_assumed_master = (meta.flags & (uint32_t)FX_BPKG_FLAG_MASTER_OFF) == 0u;
-    s_gate_assumed_mask = meta.selection_mask;
+    s_gate_assumed_mask = meta.selection_mask & ~Z63_GATE_VOLATILE_DEV_MASK;
     *out_master_on = s_gate_assumed_master;
     *out_enabled_mask = s_gate_assumed_mask;
     atomic_store_explicit(&s_gate_unverified, 1u, memory_order_release);
@@ -517,7 +518,13 @@ void fx_z63_fenestra_gate_verify(FxZ63PortState *port)
     if (rc == 0 && (uint32_t)s_gate_open_rc == FX_BOOT_MISSING_ERROR) {
         master = gate->default_master_on;
         mask = defaults;
-    } else if (rc <= 0) {
+    } else if (rc < 0) {
+        /* Corrupted GATE.CFG discovered during deferred verify: keep Safe Format active. */
+        gate->state_load_failed = 1;
+        atomic_store_explicit(&port->gate_state_error, 1u, memory_order_release);
+        master = s_gate_assumed_master;
+        mask = s_gate_assumed_mask;
+    } else if (rc == 0) {
         /* Unreadable now: the package holds the last selection saved. */
         master = s_gate_assumed_master;
         mask = s_gate_assumed_mask;

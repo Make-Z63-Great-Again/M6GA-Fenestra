@@ -1,4 +1,5 @@
 #include "sdk.h"
+#include "port_drive.h"
 #include "fenestra_weak.h"
 #include "port.h"
 #include "module_services/services.h"
@@ -315,10 +316,29 @@ static uint32_t card_operations(void) {
     return ops;
 }
 
+static int is_fenestra_path(const char *name, uint32_t name_bytes) {
+    static const char root[] = "FENESTRA";
+    uint32_t len = 0u;
+    while (len < name_bytes && name[len]) ++len;
+    if (len < 11u || name[1] != ':' || (name[2] != '\\' && name[2] != '/')) return 0;
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        char c = name[3u + i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        if (c != root[i]) return 0;
+    }
+    return len == 11u || name[11] == '\\' || name[11] == '/';
+}
+
 /* What an open asks for, checked before it reaches the shared provider. */
 static FxResult card_open_allowed(uint32_t mode, const char *name, uint32_t name_bytes) {
-    /* Slot 2 stays closed to modules. */
-    if ((name[0] == 'B' || name[0] == 'b') && name[1] == ':') return FX_CAPABILITY;
+    const char boot = z63_port_drive();
+    const char drv = (name[0] >= 'a' && name[0] <= 'z') ? (char)(name[0] - 32) : name[0];
+    /* Non-boot slot stays closed to modules; when booted from B:, keep A:\FENESTRA
+     * accepted so legacy plugins are transparently routed to B:\FENESTRA. */
+    if (name[1] == ':') {
+        if (boot == 'A' && drv == 'B') return FX_CAPABILITY;
+        if (boot == 'B' && drv == 'A' && !is_fenestra_path(name, name_bytes)) return FX_CAPABILITY;
+    }
     if (mode == FX_FILE_READ_ONLY) return FX_OK;
     /* No READ_WRITE and no raw flags: changing a file in place does not
      * survive a power cycle on this camera (save_diag.h). */
@@ -403,6 +423,7 @@ static FxResult card_files(void *context, uint32_t op, const FxNamedBinding *bin
             FxFileInfo info;
             memcpy(&info, a->data, sizeof(info));
             info.operations &= card_operations();
+            info.boot_drive = (uint32_t)(uint8_t)z63_port_drive();
             memcpy(a->data, &info, sizeof(info));
             return FX_OK;
         }

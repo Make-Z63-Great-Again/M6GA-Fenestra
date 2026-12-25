@@ -13,6 +13,7 @@
 #include "fenestra_services.h"
 #include "save_diag.h"
 #include "../../../core/extension_gate/z63_feature_catalog.h"
+#include "sdk_services/z63_gate.h"
 
 extern int fx_card_port_boot_aborted(void);
 extern int fx_card_port_card_mounted(void);
@@ -352,7 +353,7 @@ static void run_sync(FxZ63PortState *port) {
     FxZ63BootPkgMeta meta;
     fx_z63_boot_pkg_get_meta(&meta);
     const int master_on = atomic_load_explicit(&port->fenestra_master_on, memory_order_acquire) != 0;
-    const uint64_t enabled_mask = port->fenestra_adapter.gate.enabled_mask;
+    const uint64_t enabled_mask = port->fenestra_adapter.gate.enabled_mask & ~Z63_GATE_VOLATILE_DEV_MASK;
     const uint32_t want_flags = (uint32_t)FX_BPKG_FLAG_SELECTION |
                                 (master_on ? 0u : (uint32_t)FX_BPKG_FLAG_MASTER_OFF);
     const uint32_t gen = atomic_load_explicit(&s_dirty_gen, memory_order_acquire);

@@ -23,6 +23,11 @@ int z63_svc_gate_take_event(uint32_t *sequence, uint32_t *kind,
                             uint32_t *key, uint32_t *value);
 
 #define Z63_GATE_RECORD_BYTES 24u
+/* GATE.CFG bits follow z63_feature_catalog registration order. Developer Mode
+ * (debug_bridge + card_write) is strictly session-only and never restored on boot. */
+#define Z63_GATE_BIT_DEBUG_BRIDGE (UINT64_C(1) << 21)
+#define Z63_GATE_BIT_CARD_WRITE (UINT64_C(1) << 30)
+#define Z63_GATE_VOLATILE_DEV_MASK (Z63_GATE_BIT_DEBUG_BRIDGE | Z63_GATE_BIT_CARD_WRITE)
 int z63_gate_record_encode(int master_on, uint64_t enabled_mask,
                            uint8_t out[Z63_GATE_RECORD_BYTES]);
 int z63_gate_record_decode(const uint8_t *raw, size_t bytes,

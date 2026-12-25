@@ -1,5 +1,6 @@
 #include "z63_card_write.h"
 #include "../port.h"
+#include "../port_drive.h"
 #include "../save_diag.h"
 #include "../../../card_boot_native.h"
 #include "fenestra_text.h"
@@ -74,7 +75,10 @@ int z63_svc_card_write_allowed(const char *name, uint32_t name_bytes)
     uint32_t at = 0u;
     const int absolute = len >= 2u && name[1] == ':';
     if (absolute) {
-        if (upper(name[0]) != 'A' || len < 4u || (name[2] != '\\' && name[2] != '/'))
+        const char boot = z63_port_drive();
+        const char drv = upper(name[0]);
+        if (!(drv == 'A' || (boot == 'B' && drv == 'B')) ||
+            len < 4u || (name[2] != '\\' && name[2] != '/'))
             return 0;
         at = 3u;
     }

@@ -48,8 +48,9 @@ static int sf_enabled(void)
 {
     FxZ63PortState *port = fx_z63_port_state();
     if (!port) return 0;
-    /* The switches have not been read yet: on, as on a new card. */
-    if (!atomic_load_explicit(&port->fenestra_booted, memory_order_acquire)) return 1;
+    /* The switches have not been read yet, or GATE.CFG failed to decode: stay on. */
+    if (!atomic_load_explicit(&port->fenestra_booted, memory_order_acquire) ||
+        atomic_load_explicit(&port->gate_state_error, memory_order_acquire)) return 1;
     return fx_z63_item51_master(&port->item51) &&
            fx_z63_fenestra_gate_feature_enabled(port, Z63_FEATURE_SAFE_FORMAT);
 }

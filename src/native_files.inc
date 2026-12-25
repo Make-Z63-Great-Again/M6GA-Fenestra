@@ -111,7 +111,8 @@ static FxResult extended_file_call(FxPlatformOwner *o, Resources *s, const FxSer
                            .operations = 0x1eu,
                            .max_chunk = FX_SERVICE_BYTES - (uint32_t)sizeof(FxFileRequest),
                            .max_module_bytes = o->module_bytes,
-                           .path_bytes = FX_FILE_PATH_BYTES};
+                           .path_bytes = FX_FILE_PATH_BYTES,
+                           .boot_drive = (uint32_t)(uint8_t)fx_port_active_drive()};
         if (native(o, "camera.card.seek64"))
             info.operations |= 1u << FX_FILE_SEEK;
         info.operations |= (1u << FX_FILE_QUERY) | (1u << FX_FILE_READ_BUFFER) | (1u << FX_FILE_WRITE_BUFFER) |
