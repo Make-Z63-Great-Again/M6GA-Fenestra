@@ -428,6 +428,233 @@ class LoaderLifecycleTests(unittest.TestCase):
             uc.emu_start(syms['run_lifecycle_checks'], stop, count=200000)
             self.assertEqual(int(uc.reg_read(uc_arm64.UC_ARM64_REG_X0)), 0)
 
+    def test_z63_shutdown_drains_busy_workers_and_removes_boot_flag(self):
+        """Real port_lifecycle.c (FX_Z63_SHUTDOWN_CLEANUP=1) in Unicorn:
+        1) begin_shutdown runs before notify_shutdown;
+        2) loader() drains multi-tick FX_BUSY stop() and deletes B_236BBD.FLG before exiting;
+        3) non-shutdown abort exits cleanly without hanging."""
+        clang, lld, nm, objcopy, uc_mod, uc_arm64 = _require_aarch64_unicorn(self)
+        build_dir = ROOT / 'build'
+        build_dir.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='z63-sd-uc-', dir=build_dir) as tmp:
+            folder = Path(tmp)
+            port_h = folder / 'platform_port_profile.h'
+            port_h.write_text(
+                '#include <stdint.h>\n'
+                '#define FX_TARGET_MODEL "Nikon Z6III"\n#define FX_TARGET_VERSION "C 2.01"\n'
+                '#define FX_TARGET_RECORD_IDENTITY 630201u\n#define FX_PORT_PTP_VERSION_CODE 201u\n'
+                '#define FX_PORT_DDR_MIN UINT64_C(0x40000000)\n#define FX_PORT_DDR_MAX UINT64_C(0x70000000)\n'
+                '#define FX_PORT_SETUP_PAGE_ID 708u\n#define FX_PORT_SETUP_STOCK_ROW_COUNT 53u\n'
+                '#define FX_PORT_SETUP_TEMPLATE_ROW_INDEX 50u\n#define FX_PORT_STOCK_TEXT_COUNT 3479u\n'
+                '#define FX_PORT_STOCK_LANGUAGE_COUNT 30u\n'
+                '#define FX_PORT_SETUP_DESCRIPTOR UINT64_C(0)\n'
+                '#define FX_PORT_FONT_MAP_ROOT UINT64_C(0)\n#define FX_PORT_TEXT_ATTR_ROOT UINT64_C(0)\n'
+                '#define FX_PORT_EVT_CREATE_2ND 1u\n#define FX_PORT_EVT_INIT_2ND 6u\n'
+                '#define FX_PORT_EVT_SHUTDOWN 8u\n#define FX_PORT_EVT_SHUTDOWN_CANCEL 9u\n'
+                '#define FX_PORT_EVT_ALL_APP_READY 18u\n#define FX_PORT_EVT_APP_READY_SYNC 19u\n'
+                '#define FX_PORT_EVT_APP_READY 20u\n#define FX_PORT_EVT_CARD_MOUNT 25u\n',
+                encoding='ascii',
+            )
+            driver_c = folder / 'driver.c'
+            driver_c.write_text(
+                '#include "port_state.h"\n'
+                '#include "fenestra_memory.h"\n'
+                '#include "fenestra_startup_files.h"\n'
+                'static FxPortState g_s;\n'
+                'static FxStartupService g_startup;\n'
+                'static FxStartupFiles g_sf;\n'
+                'static FxPtp g_ptp;\n'
+                'static FxWorkerWait g_wait;\n'
+                'static FxSharedAccounts g_acc;\n'
+                'static int g_aborted, g_in_cleanup_wait, g_in_loader, g_loader_exited;\n'
+                'static int g_uninstall_called, g_uninstall_threads_idle;\n'
+                'static uint32_t g_notify_sd, g_notify_saw_shutting_down, g_stop_calls, g_quiesce_calls;\n'
+                'static uint32_t g_flag_present, g_flag_len, g_fd_pos;\n'
+                'static uint8_t g_flag_buf[64];\n'
+                'static uint64_t fake_sys_orig(void *m, uint32_t s) { (void)m; (void)s; return 0x42u; }\n'
+                'static const FxPortHal g_hal = { .comm = { .system_original = fake_sys_orig } };\n'
+                'const FxPortHal *fx_port_hal(void) { return &g_hal; }\n'
+                'FxPortState *fx_port_state(void) { return &g_s; }\n'
+                'FxPortState *fx_port_ensure_early_state(void) { return &g_s; }\n'
+                'FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }\n'
+                'FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }\n'
+                'FxWorkerWait *fx_port_core_loader_wait(FxPortState *s) { (void)s; return &g_wait; }\n'
+                'FxSharedAccounts *fx_port_core_accounts(FxPortState *s) { (void)s; return &g_acc; }\n'
+                'FxRetainedAccount fx_shared_loader_account(FxSharedAccounts *a) { (void)a; return (FxRetainedAccount){0}; }\n'
+                'void *fx_port_allocate(uint32_t b) { (void)b; return 0; }\n'
+                'int fx_port_menu_ptp_active(void) { return 0; }\n'
+                'void fx_port_ptp_poll(void) {}\n'
+                'void fx_port_refresh_core(FxPortState *s) { (void)s; }\n'
+                'void fx_port_try_install_menu(void) {}\n'
+                'FxNativePage *fx_port_stock_page(uint32_t cat, uint32_t id) { (void)cat; (void)id; return 0; }\n'
+                'FxResult fx_port_task_start(FxPortTaskScope *t, void (*fn)(void *), void *c, void *st, uint32_t sz) { (void)t;(void)fn;(void)c;(void)st;(void)sz; return FX_OK; }\n'
+                'static void loader(void *context);\n'
+                'FxResult fx_port_task_delay_ticks(uint32_t t) {\n'
+                '    (void)t;\n'
+                '    if (g_in_cleanup_wait && !g_in_loader && !g_loader_exited) {\n'
+                '        g_in_loader = 1;\n'
+                '        loader(&g_s);\n'
+                '        g_in_loader = 0;\n'
+                '    }\n'
+                '    return FX_OK;\n'
+                '}\n'
+                'int fx_resident_step(FxResident *r, uint64_t n, uint32_t p, int s, void (*pl)(FxPlatformOwner *, uint64_t), void (*sp)(FxPlatformOwner *), void (*ft)(FxPlatformOwner *, FxResult)) { (void)r;(void)n;(void)p;(void)s;(void)pl;(void)sp;(void)ft; return 0; }\n'
+                'void fx_platform_pulse(FxPlatformOwner *o, uint64_t t) { (void)o;(void)t; }\n'
+                'void fx_native_scene_poll(FxPlatformOwner *o) { (void)o; }\n'
+                'void fx_native_module_fault(FxPlatformOwner *o, FxResult e) { (void)o;(void)e; }\n'
+                'void fx_port_worker_shutdown(FxPortModuleWorker *w) { (void)w; }\n'
+                'uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { (void)w; return 0u; }\n'
+                'uint32_t fx_port_worker_error(const FxPortModuleWorker *w) { (void)w; return 0u; }\n'
+                'uint64_t fx_worker_wait_ticket(const FxWorkerWait *w) { (void)w; return 0u; }\n'
+                'void fx_worker_wait_signal(void *w) { (void)w; }\n'
+                'FxResult fx_worker_wait_step(FxWorkerWait *w, uint64_t t, uint32_t d, uint32_t *e) { (void)w;(void)t;(void)d; if(e)*e=1u; return FX_OK; }\n'
+                'void fx_module_manager_resume(FxModuleManager *m) { (void)m; }\n'
+                'int fx_port_nvm_guard_active(void) { return 0; }\n'
+                'int fx_card_port_boot_aborted(void) { return g_aborted; }\n'
+                'int fx_card_port_card_mounted(void) { return 1; }\n'
+                'void fx_card_port_wait_boot(void) {}\n'
+                'void fx_card_port_notify_shutdown(void) {\n'
+                '    ++g_notify_sd;\n'
+                '    if (fx_startup_service_shutting_down(&g_startup)) g_notify_saw_shutting_down = 1u;\n'
+                '    g_aborted = 1;\n'
+                '}\n'
+                'void fx_card_port_cancel_shutdown(void) { g_aborted = 0; }\n'
+                'int fx_card_port_nvm_poll(uint64_t n, int f) { (void)n;(void)f; return FX_OK; }\n'
+                'int fx_card_port_nvm_clear(void) { return FX_OK; }\n'
+                'uint32_t fx_card_port_nvm_status(int c) { (void)c; return 0u; }\n'
+                'void fx_card_port_quiesce(void) { ++g_quiesce_calls; g_in_cleanup_wait = 1; }\n'
+                'int fx_card_port_wait_attach_idle(uint32_t max_ms) { (void)max_ms; return 1; }\n'
+                'void fx_card_port_uninstall(int threads_idle) { g_uninstall_called = 1; g_uninstall_threads_idle = threads_idle; }\n'
+                'void fx_z63_set_loader_exited(uint32_t v) { g_loader_exited = (int)v; }\n'
+                'uint32_t fx_z63_loader_exited(void) { return (uint32_t)g_loader_exited; }\n'
+                'void fx_z63_record_roots(uintptr_t f, uintptr_t a) { (void)f; (void)a; }\n'
+                'void fx_z63_take_roots(uintptr_t *f, uintptr_t *a) { if (f) *f = 0u; if (a) *a = 0u; }\n'
+                'static int eq_str(const char *a, const char *b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }\n'
+                'static int32_t ram_open(const char *p, uint32_t flags, uint32_t attr) {\n'
+                '    (void)attr;\n'
+                '    if (!eq_str(p, "B:\\\\FENESTRA\\\\B_236BBD.FLG")) return (int32_t)UINT32_C(0x80000010);\n'
+                '    if (flags == 0u) {\n'
+                '        if (!g_flag_present) return (int32_t)UINT32_C(0x80000010);\n'
+                '        g_fd_pos = 0u; return 1;\n'
+                '    }\n'
+                '    g_flag_len = 0u; g_fd_pos = 0u; g_flag_present = 1u; return 1;\n'
+                '}\n'
+                'static uint32_t ram_read(int32_t fd, void *buf, uint32_t cap, uint32_t *done) {\n'
+                '    (void)fd;\n'
+                '    uint32_t rem = g_flag_len > g_fd_pos ? g_flag_len - g_fd_pos : 0u;\n'
+                '    uint32_t n = rem < cap ? rem : cap;\n'
+                '    if (n) memcpy(buf, g_flag_buf + g_fd_pos, n);\n'
+                '    g_fd_pos += n; *done = n; return 0u;\n'
+                '}\n'
+                'static uint32_t ram_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *r) {\n'
+                '    (void)fd; (void)r;\n'
+                '    if (n > sizeof(g_flag_buf)) return 1u;\n'
+                '    memcpy(g_flag_buf, buf, n); g_flag_len = n; *done = n; return 0u;\n'
+                '}\n'
+                'static uint32_t ram_close(int32_t fd) { (void)fd; return 0u; }\n'
+                'static uint32_t ram_unlink(const char *p) {\n'
+                '    if (!eq_str(p, "B:\\\\FENESTRA\\\\B_236BBD.FLG")) return 1u;\n'
+                '    g_flag_present = 0u; g_flag_len = 0u; return 0u;\n'
+                '}\n'
+                'static const FxStartupFileProfile k_prof = {\n'
+                '    ram_open, ram_read, ram_write, ram_close, ram_unlink,\n'
+                '    {"B:\\\\FENESTRA\\\\B_236BBD.FLG", "B:\\\\FENESTRA\\\\S_236BBD.0", "B:\\\\FENESTRA\\\\S_236BBD.1"},\n'
+                '    UINT32_C(0x80000010)\n'
+                '};\n'
+                'static FxResult b_activate(void *c) { (void)c; return FX_OK; }\n'
+                'static FxResult b_health(void *c) { (void)c; return FX_OK; }\n'
+                'static FxResult b_stop(void *c, uint32_t ep) {\n'
+                '    (void)c; (void)ep;\n'
+                '    ++g_stop_calls;\n'
+                '    return g_stop_calls < 3u ? FX_BUSY : FX_OK;\n'
+                '}\n'
+                'static uint64_t b_token(void *c) { (void)c; return UINT64_C(0x16a8c5e); }\n'
+                '#include "platform/common/port_lifecycle.c"\n'
+                'uint32_t run_z63_shutdown_checks(void) {\n'
+                '    memset(&g_s, 0, sizeof(g_s));\n'
+                '    FxStartupBackend be = {0, b_activate, b_health, b_stop, b_token};\n'
+                '    fx_startup_service_init(&g_startup, 630201u, be);\n'
+                '    memset(&g_sf, 0, sizeof(g_sf));\n'
+                '    g_sf.profile = &k_prof;\n'
+                '    g_sf.shutdown_epoch = &g_startup.shutdown_epoch;\n'
+                '    if (fx_startup_files(&g_startup.io, &g_sf) != FX_OK) return 1u;\n'
+                '    if (fx_startup_inspect(&g_startup.journal, &g_startup.io) != FX_OK) return 2u;\n'
+                '    if (fx_startup_arm(&g_startup.journal, &g_startup.io, UINT64_C(0x16a8c5e)) != FX_OK) return 3u;\n'
+                '    fx_startup_running(&g_startup.journal);\n'
+                '    if (!g_flag_present || g_startup.journal.phase != FX_STARTUP_RUNNING) return 4u;\n'
+                '    atomic_store(&g_s.loader_started, 1u);\n'
+                '    uint8_t msg[64] = {0};\n'
+                '    uint32_t ev = FX_PORT_EVT_SHUTDOWN;\n'
+                '    memcpy(msg + 32u, &ev, 4u);\n'
+                '    if (fx_port_system_dispatch(msg, 0u) != 0x42u) return 5u;\n'
+                '    if (g_notify_sd != 1u || !g_notify_saw_shutting_down) return 6u;\n'
+                '    if (g_quiesce_calls != 1u) return 7u;\n'
+                '    if (g_stop_calls != 3u) return 8u;\n'
+                '    if (g_flag_present != 0u) return 9u;\n'
+                '    if (g_startup.journal.phase != FX_STARTUP_STOPPED) return 10u;\n'
+                '    if (g_loader_exited != 1 || !g_uninstall_called || !g_uninstall_threads_idle) return 11u;\n'
+                '    /* Test 2: non-shutdown abort fallback exits immediately without hanging. */\n'
+                '    g_in_cleanup_wait = 0;\n'
+                '    atomic_store(&g_startup.shutdown_epoch, 0u);\n'
+                '    g_aborted = 1;\n'
+                '    g_loader_exited = 0;\n'
+                '    loader(&g_s);\n'
+                '    if (g_loader_exited != 1) return 12u;\n'
+                '    return 0u;\n'
+                '}\n',
+                encoding='ascii',
+            )
+            objs = []
+            for idx, src in enumerate((driver_c, ROOT / 'src/startup_service.c', ROOT / 'src/startup.c',
+                                       ROOT / 'src/startup_files.c', ROOT / 'src/memory.c')):
+                out_obj = folder / f'z{idx}.o'
+                subprocess.run(
+                    [clang, '--target=aarch64-none-elf', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                     '-Wconversion', '-Wshadow', '-ffreestanding', '-fno-builtin', '-mgeneral-regs-only',
+                     '-mstrict-align', '-fno-stack-protector', '-fno-asynchronous-unwind-tables',
+                     '-ffunction-sections', '-fdata-sections',
+                     '-DFX_FREESTANDING=1', '-DFX_CARD_PORT_INPUTS=1', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
+                     '-I', str(folder), '-I', str(ROOT / 'include'), '-I', str(ROOT / 'src'),
+                     '-I', str(ROOT / 'src/platform/common'),
+                     '-c', str(src), '-o', str(out_obj)],
+                    cwd=ROOT, check=True, timeout=60,
+                )
+                objs.append(str(out_obj))
+            ld_script = folder / 'link.ld'
+            ld_script.write_text(
+                'SECTIONS {\n'
+                '  . = 0x40000000;\n'
+                '  .text : { *(.text*) }\n'
+                '  .rodata : { *(.rodata*) }\n'
+                '  .data : { *(.data*) }\n'
+                '  .bss : { *(.bss*) *(COMMON) }\n'
+                '}\n',
+                encoding='ascii',
+            )
+            elf = folder / 'z63_sd.elf'
+            raw_bin = folder / 'z63_sd.bin'
+            subprocess.run(
+                [lld, '-m', 'aarch64elf', '-T', str(ld_script), '--gc-sections',
+                 '--undefined=run_z63_shutdown_checks', *objs, '-o', str(elf)],
+                cwd=ROOT, check=True, timeout=60,
+            )
+            subprocess.run([objcopy, '-O', 'binary', str(elf), str(raw_bin)], cwd=ROOT, check=True, timeout=60)
+            syms = _nm_symbols(nm, elf)
+            image = raw_bin.read_bytes()
+
+            code_base = 0x40000000
+            stack_base = 0x60000000
+            stop = 0x50001200
+            uc = uc_mod.Uc(uc_mod.UC_ARCH_ARM64, uc_mod.UC_MODE_ARM)
+            uc.mem_map(code_base, max(0x80000, (len(image) + 0xfff) & ~0xfff))
+            uc.mem_write(code_base, image)
+            uc.mem_map(stack_base, 0x20000)
+            uc.mem_map(0x50001000, 0x2000)
+            uc.reg_write(uc_arm64.UC_ARM64_REG_SP, stack_base + 0x1e000)
+            uc.reg_write(uc_arm64.UC_ARM64_REG_X30, stop)
+            uc.emu_start(syms['run_z63_shutdown_checks'], stop, count=200000)
+            self.assertEqual(int(uc.reg_read(uc_arm64.UC_ARM64_REG_X0)), 0)
+
 
     def test_zr_z9_shutdown_events_and_alias_live_contract(self):
         """ZR/Z9 use async EVT_SHUTDOWN with EVT_SHUTDOWN_CANCEL; shutdown uses read-only alias_live."""

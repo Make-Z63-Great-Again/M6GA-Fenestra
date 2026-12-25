@@ -135,7 +135,19 @@ static void loader(void *context) {
     for (;;) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
         if (fx_card_port_boot_aborted()) {
-            fx_startup_service_tick(startup);
+            uint32_t ep = atomic_load_explicit(&startup->shutdown_epoch, memory_order_acquire);
+            if (fx_sd_is_active_word(ep)) {
+                for (uint32_t step = 0u; step < 280u; ++step) {
+                    fx_startup_service_tick(startup);
+                    if (fx_startup_service_shutdown_completed(startup, ep) ||
+                        !fx_sd_same_active(&startup->shutdown_epoch, ep) ||
+                        !fx_sd_cleanup_open(&startup->shutdown_epoch, ep))
+                        break;
+                    (void)fx_port_task_delay_ticks(5u);
+                }
+            } else {
+                fx_startup_service_tick(startup);
+            }
             fx_z63_set_loader_exited(1u);
             return;
         }
@@ -251,23 +263,23 @@ FxResult fx_port_card_port_attach(void) {
 
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
 static void z63_shutdown_cleanup(void) {
+    FxPortState *s = fx_port_state();
+    FxStartupService *startup = s ? fx_port_core_startup(s) : 0;
+    uint32_t ep = startup ? fx_startup_service_begin_shutdown(startup) : 0u;
     fx_card_port_notify_shutdown();
     fx_card_port_quiesce();
-    FxPortState *s = fx_port_state();
     const FxPortHal *hal = fx_port_hal();
     if (s && hal->features && hal->features->on_shutdown_stop)
         hal->features->on_shutdown_stop(s);
     if (s) fx_port_menu_uninstall(s);
     int loader_idle = 1;
     if (s) {
-        FxStartupService *startup = fx_port_core_startup(s);
-        uint32_t ep = fx_startup_service_begin_shutdown(startup);
         FxWorkerWait *lw = fx_port_core_loader_wait(s);
         if (lw->initialized) fx_worker_wait_signal(lw);
         if (atomic_load_explicit(&s->loader_started, memory_order_acquire) &&
             !atomic_load_explicit(&s->task_start_error, memory_order_acquire)) {
             loader_idle = 0;
-            for (uint32_t i = 0u; i < 100u; ++i) {
+            for (uint32_t i = 0u; i < 300u; ++i) {
                 if (fx_z63_loader_exited()) {
                     loader_idle = 1;
                     break;
