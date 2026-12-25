@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'host'))
 from build_z63_card_port import RAW_CALLS
-from z63_loader_profile import BASE, load
+from z63_profile import BASE, load
 
 
 class Z63RawStockTests(unittest.TestCase):

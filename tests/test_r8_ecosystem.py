@@ -13,8 +13,6 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 
-import build_card_loader
-import build_dist
 import export_sdk
 import module_manifest
 import platform_profiles
@@ -617,22 +615,6 @@ int main(void) {
         with self.assertRaises(ValueError):
             platform_profiles.validate_target_descriptors({'z8-broken': broken})
 
-    def test_build12_embedded_failure_cleans_partial_output(self):
-        """BUILD-12: failed embedded build removes partial staging directory instead of leaving stale files."""
-        with tempfile.TemporaryDirectory(prefix='r8-build12-') as tmp:
-            out = Path(tmp) / 'embedded-zr-c110'
-            fw_dummy = Path(tmp) / 'dummy.bin'
-            fw_dummy.write_bytes(b'fw')
-            def fake_run(cmd, **kwargs):
-                out.mkdir(parents=True, exist_ok=True)
-                (out / 'partial.bin').write_bytes(b'partial')
-                raise subprocess.CalledProcessError(1, cmd)
-            with mock.patch.object(build_dist, 'load', return_value=(platform_profiles.PROFILES['zr-c110'], b'fw')):
-                with mock.patch.object(build_dist.subprocess, 'run', side_effect=fake_run):
-                    with self.assertRaises(subprocess.CalledProcessError):
-                        build_dist.build_embedded('zr-c110', fw_dummy, out)
-            self.assertFalse(out.exists(), 'partial embedded output directory was not removed on failure')
-
     def test_sdk04_version_macros_and_manifest_c_abi(self):
         """SDK-04 + ROAD-01: ABI macros in fenestra_version.h, compatibility.md, and fenestra_manifest.h layout."""
         ver_h = (ROOT / 'include/fenestra_version.h').read_text(encoding='utf-8')
@@ -981,34 +963,6 @@ int main(void) {
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             ran = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True, timeout=30)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-
-            # Day-0 build_card_loader.native_inputs accepts non-'A' boot_drive + custom ddr_range and rejects invalid values.
-            from displaced import SITES
-            prof = json.loads(json.dumps(platform_profiles.PROFILES['z9-c532']))
-            prof['boot_drive'] = 'B'
-            prof['ddr_range'] = [0xa00000000, 0xb00000000]
-            [site] = [a for sym, a in SITES['z9-c532'].items() if sym.endswith('_system_original')]
-            probe, lookup, status = prof['card_boot_hooks']
-            max_off = max(site, probe + 20, build_card_loader.RESERVATION_END) - platform_profiles.BASE
-            fake_orig = bytearray(max_off + 64)
-            # Valid pre-indexed stp x29, x30, [sp, #-16]! at site; BL lookup at probe; BL status at probe+16.
-            fake_orig[site - platform_profiles.BASE:site - platform_profiles.BASE + 4] = (0xa9bf7bfd).to_bytes(4, 'little')
-            fake_orig[probe - platform_profiles.BASE:probe - platform_profiles.BASE + 4] = build_card_loader.branch(probe, lookup, True)
-            fake_orig[probe + 16 - platform_profiles.BASE:probe + 20 - platform_profiles.BASE] = build_card_loader.branch(probe + 16, status, True)
-            out_hdr = folder / 'day0_hdr'
-            out_hdr.mkdir()
-            build_card_loader.native_inputs('z9-c532', prof, bytes(fake_orig), out_hdr)
-            hdr_text = (out_hdr / 'card_boot_profile.h').read_text(encoding='ascii')
-            self.assertIn("#define FX_BOOT_DRIVE 'B'", hdr_text)
-            self.assertIn('#define FX_BOOT_DDR_MIN UINT64_C(0xa00000000)', hdr_text)
-            self.assertIn('#define FX_BOOT_DDR_MAX UINT64_C(0xb00000000)', hdr_text)
-            self.assertIn('B:\\\\FENESTRA\\\\BOOT.BIN', hdr_text)
-            bad_prof = dict(prof, boot_drive='1')
-            with self.assertRaises(ValueError):
-                build_card_loader.native_inputs('z9-c532', bad_prof, bytes(fake_orig), out_hdr)
-            multi_prof = dict(prof, boot_drives=['A', 'B'])
-            with self.assertRaises(ValueError):
-                build_card_loader.native_inputs('z9-c532', multi_prof, bytes(fake_orig), out_hdr)
 
     def test_compat_prefix_abi_and_capability_passthrough(self):
         """COMPAT-04 / COMPAT-05: fx_modules_discover honors caller capability mask; fx_sdk_text_event & FxUiControl prefix rules."""

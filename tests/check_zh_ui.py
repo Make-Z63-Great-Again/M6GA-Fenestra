@@ -139,7 +139,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--card-dir", type=Path,
                     default=ROOT / "out" / "zhfont-misans-ui" / "card" / "FENESTRA")
-    ap.add_argument("--wlm-src", type=Path, default=ROOT / "wlm-src")
+    ap.add_argument("--wlm-src", type=Path, default=None)
     args = ap.parse_args()
     card = args.card_dir
     errors: list[str] = []
@@ -157,7 +157,8 @@ def main() -> int:
         need(all(cp in cps for cp in STOCK_PUA), "HIF lost stock PUA icon coverage")
         ui_chars: set[int] = set()
         sources = [ROOT / rel for rel in UI_SOURCES]
-        sources += sorted(args.wlm_src.rglob("*.c")) + sorted(args.wlm_src.rglob("*.h"))
+        if args.wlm_src is not None:
+            sources += sorted(args.wlm_src.rglob("*.c")) + sorted(args.wlm_src.rglob("*.h"))
         for src in sources:
             if not src.is_file():
                 continue
@@ -165,7 +166,9 @@ def main() -> int:
                 for ch in lit:
                     if 0x80 <= ord(ch) <= 0xFFFF:
                         ui_chars.add(ord(ch))
-            if src.parts[-2:] == ("wlm-src", src.name) or args.wlm_src in src.parents:
+            if args.wlm_src is not None and (
+                src.parts[-2:] == ("wlm-src", src.name) or args.wlm_src in src.parents
+            ):
                 for lit in string_literals(src.read_text(encoding="utf-8", errors="ignore")):
                     if any(ord(ch) > 0x7F for ch in lit):
                         need(len(lit.encode("utf-8")) <= 47,

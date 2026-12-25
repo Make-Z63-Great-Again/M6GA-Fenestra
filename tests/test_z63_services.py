@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_multi_camera_card import PORTABLE_IDENTITY, _make_wlm
 from test_native_extensions import COMMON
-from z63_loader_profile import PROFILE
+from z63_profile import PROFILE
 
 
 class Z63ServiceTests(unittest.TestCase):

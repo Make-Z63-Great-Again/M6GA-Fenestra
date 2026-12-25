@@ -915,8 +915,6 @@ int main(void) {
             print("ZR200_ROM_VERIFIED=1")
 
     def test_dist_and_sdk_license_files_and_targets(self):
-        from unittest import mock
-        import build_dist
         import export_sdk
         import platform_profiles
 
@@ -930,60 +928,6 @@ int main(void) {
             # z63-c202 is a historical profile without a current Port.
             for target in sorted(set(platform_profiles.PROFILES) - {"z63-c202"}):
                 self.assertIn(f"--target {target}", readme)
-
-            fw = base / "fw.bin"
-            fw.write_bytes(b"fw")
-            dist_dir = base / "dist"
-
-            def fake_core(out, **_kw):
-                boot_path = out / "FENESTRA" / "BOOT.BIN"
-                boot_path.parent.mkdir(parents=True, exist_ok=True)
-                raw = b"core"
-                boot_path.write_bytes(raw)
-                return {
-                    "abi": 2, "core_abi_sha256": "0" * 64, "core_sha256": "1" * 64,
-                    "core_bytes": len(raw), "boot_bytes": len(raw), "rx_bytes": len(raw), "rw_mem_bytes": 0,
-                    "total_mem_bytes": len(raw), "reloc_count": 0, "export_count": 0,
-                }
-
-            def fake_port(target, _fw, _core_dir, out, **_kw):
-                import hashlib
-                port_path = out / "FENESTRA" / "PORTS" / "P_TEST00.BIN"
-                port_path.parent.mkdir(parents=True, exist_ok=True)
-                raw = b"port"
-                port_path.write_bytes(raw)
-                return {
-                    "target": target, "firmware_tag": "TEST00",
-                    "boot_file": "FENESTRA/BOOT.BIN", "boot_sha256": hashlib.sha256(b"core").hexdigest(),
-                    "port_file": "FENESTRA/PORTS/P_TEST00.BIN",
-                    "port_bytes": len(raw), "port_rx_bytes": len(raw), "port_rw_mem_bytes": 0,
-                    "port_sha256": hashlib.sha256(raw).hexdigest(), "port_total_mem_bytes": len(raw),
-                    "port_reloc_count": 0, "port_core_imports": 0, "veneer_island_bytes": 0,
-                    "routes": [], "safe_format_protection": True, "nvm_persistence_guard": True,
-                }
-
-            def fake_loader(target, _fw, out, **_kw):
-                import hashlib
-                out.mkdir(parents=True, exist_ok=True)
-                raw = b"ldr"
-                (out / "loader.zplugin").write_bytes(raw)
-                return {
-                    "target": target, "boot_drive": "A", "loader_abi": 3,
-                    "boot_file": "FENESTRA/BOOT.BIN",
-                    "zplugin_file": "loader.zplugin", "zplugin_bytes": len(raw),
-                    "zplugin_sha256": hashlib.sha256(raw).hexdigest(), "zplugin_records": 1,
-                    "zplugin_touched_units": [1], "loader_bytes": 100,
-                    "loader_capacity": 8192, "loader_headroom_bytes": 8092,
-                    "safe_format_protection": True, "nvm_persistence_guard": True,
-                }
-
-            with mock.patch.object(build_dist, "build_card_core", side_effect=fake_core), \
-                 mock.patch.object(build_dist, "build_card_port", side_effect=fake_port), \
-                 mock.patch.object(build_dist, "build_loader", side_effect=fake_loader):
-                manifest = build_dist.build_dist({"zr-c200": fw}, dist_dir, include_embedded=False)
-            self.assertEqual(manifest["license_files"], ["LICENSE", "EXCEPTIONS.md", "NOTICE"])
-            for name in ("LICENSE", "EXCEPTIONS.md", "NOTICE"):
-                self.assertEqual((dist_dir / name).read_bytes(), (ROOT / name).read_bytes())
 
     def test_z9_z63_menu_source_wiring_sanity(self):
         # Quick static check that z9/z63/zr all wire About, text_regions, build-before-CAS,

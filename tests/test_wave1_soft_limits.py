@@ -10,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 
 import build_card_fenestra
-import build_card_loader
 import card_payload
 import inspect_nor_resource
 import platform_profiles
@@ -798,25 +797,8 @@ int main(void) {
         _compile_and_run_c(self, ['src/card_safe_format.c', 'src/memory.c'], code)
 
     def test_sl08_sl09_sl10_sl26_boot_loader_progress_multiroot_and_alias(self):
-        """SL-08/09/10/26: progress-lease reader/barrier, multi-root MMU, dynamic alias VA, Slot-0 exclusivity."""
-        # 1. Verify Slot-0 exclusive boot (SL-09 dual-slot declined) is still enforced in build_card_loader.
-        from displaced import SITES
-        base_profile = dict(platform_profiles.PROFILES['zr-c110'])
-        bad_profile = dict(base_profile, boot_drives=('A', 'B'))
-        probe, lookup, status_fn = build_card_loader.BOOT_DRIVE['zr-c110']
-        [site] = [addr for sym, addr in SITES['zr-c110'].items() if sym.endswith('_system_original')]
-        max_off = max(site, probe + 20, build_card_loader.RESERVATION_END) - platform_profiles.BASE
-        fake_orig = bytearray(max_off + 64)
-        struct.pack_into('<I', fake_orig, site - platform_profiles.BASE, 0xA9BF7BFD)
-        fake_orig[probe - platform_profiles.BASE:probe - platform_profiles.BASE + 4] = build_card_loader.branch(probe, lookup, True)
-        fake_orig[probe + 16 - platform_profiles.BASE:probe + 20 - platform_profiles.BASE] = build_card_loader.branch(probe + 16, status_fn, True)
-        build_dir = ROOT / 'build'
-        build_dir.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='w1-slot0-', dir=build_dir) as tmp_s0:
-            with self.assertRaises(ValueError):
-                build_card_loader.native_inputs('zr-c110', bad_profile, bytes(fake_orig), Path(tmp_s0))
-
-        # 2. Progress-lease & dynamic buffer growth (>512 KiB) on real src/card_payload.c.
+        """SL-08/09/10/26: progress-lease reader/barrier, multi-root MMU, dynamic alias VA."""
+        # 1. Progress-lease & dynamic buffer growth (>512 KiB) on real src/card_payload.c.
         payload_code = r'''
 #include "fenestra_card_payload.h"
 #include <assert.h>

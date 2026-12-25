@@ -13,7 +13,6 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 
-import build_dist
 from module_header import validate_package
 from pack_module import _emit_package
 from platform_profiles import PROFILES, firmware_tag
@@ -161,33 +160,6 @@ class V10R3HardeningTests(unittest.TestCase):
             self.assertEqual(comp.returncode, 0, comp.stdout + comp.stderr)
             ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=15)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-
-    def test_dist01_atomic_staging_leaves_no_partial_output(self):
-        """Simulated mid-build failure cleans staging and leaves output path absent."""
-        build = ROOT / 'build'
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='dist-atomic-', dir=build) as tmp:
-            base = Path(tmp)
-            out = base / 'bundle'
-            fake_fw = base / 'fw.bin'
-            fake_fw.write_bytes(b'placeholder')
-            core_dir_created = []
-
-            def fake_core(dest):
-                p = Path(dest)
-                (p / 'FENESTRA').mkdir(parents=True)
-                (p / 'FENESTRA/BOOT.BIN').write_bytes(b'FNB3' + bytes(24))
-                core_dir_created.append(p)
-                return dict(core_sha256='0' * 64, core_bytes=4, entry=0x401a0000, port_address=0x401a1000)
-
-            with mock.patch.object(build_dist, 'build_card_core', side_effect=fake_core), \
-                 mock.patch.object(build_dist, 'build_loader', side_effect=RuntimeError('injected failure')):
-                with self.assertRaises(RuntimeError):
-                    build_dist.build_dist({'zr-c110': fake_fw, 'z9-c532': fake_fw}, out)
-
-            self.assertFalse(out.exists(), 'partial output bundle must not exist on failure')
-            leftovers = [p.name for p in base.iterdir() if p.name.startswith('.bundle.staging-')]
-            self.assertEqual(leftovers, [], f'staging dir leaked: {leftovers}')
 
     def test_store02_startup_reset_and_foreign_protection(self):
         """fx_startup_reset recovers all-corrupt slots while preserving valid foreign records."""

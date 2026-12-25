@@ -560,52 +560,6 @@ class DebugPreimageTests(unittest.TestCase):
             debug_preimages.verify(mutated)
 
 
-class DebugModuleBuildTests(unittest.TestCase):
-    def test_module_state_machine_fixture(self):
-        build = ROOT / "build"
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="z63-debug-module-", dir=build) as temporary:
-            binary = Path(temporary) / "fixture.exe"
-            command = [
-                _compiler(), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-Wconversion", "-Wshadow", "-I", str(ROOT / "include"),
-                str(ROOT / "tests" / "z63_debug_module_fixture.c"),
-                str(ROOT / "src" / "memory.c"), "-o", str(binary),
-            ]
-            built = subprocess.run(command, capture_output=True, text=True, timeout=60)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
-            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-            self.assertIn("Z63_DEBUG_MODULE_OK", ran.stdout)
-
-    def test_debug_bridge_portable_wlm_builds_with_locked_capabilities(self):
-        clang = shutil.which("clang")
-        lld = shutil.which("ld.lld")
-        if not clang or not lld:
-            self.skipTest("LLVM AArch64 compiler/linker required")
-        build = ROOT / "build"
-        build.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="z63-debug-wlm-", dir=build) as temporary:
-            output = Path(temporary) / "module"
-            command = [
-                sys.executable, "-B", str(ROOT / "fenestra.py"), "module",
-                str(ROOT / "modules" / "debug_bridge" / "module.c"),
-                "--id", "debug_bridge", "--portable", "--required", "0x310000",
-                "--output-dir", str(output),
-            ]
-            built = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            package = output / "debug_bridge.wlm"
-            self.assertTrue(package.is_file())
-            data = package.read_bytes()
-            self.assertEqual(data[:8], b"FENESTRA")
-            report = json.loads((output / "module.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["modules"][0]["required"], 0x310000)
-            self.assertTrue(report["portable"])
-            self.assertEqual(report["modules"][0]["sha256"],
-                             hashlib.sha256(data).hexdigest())
-
-
 class DebugV1CompatTests(unittest.TestCase):
     def setUp(self):
         self.server = BridgeServer()

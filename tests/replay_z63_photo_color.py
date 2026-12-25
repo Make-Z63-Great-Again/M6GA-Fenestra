@@ -16,7 +16,7 @@ from unicorn.arm64_const import (
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 from build_card_fenestra import ADDRESS, symbols
-from z63_loader_profile import BASE, load
+from z63_profile import BASE, load
 
 
 def replay(eg, core_path, port_path):

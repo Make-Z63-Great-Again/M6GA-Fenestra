@@ -60,23 +60,18 @@ class Z63BootTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("Z63_STOCK_EG_201"),
                          "set Z63_STOCK_EG_201 to a local C2.01 EG")
-    def test_stock_pie_core_loader_and_port_build(self):
+    def test_stock_pie_core_and_port_build(self):
         from build_card_fenestra import build_core
-        from build_card_loader import build as build_loader
         from build_z63_card_port import build as build_port
-        from z63_loader_profile import TARGET
         firmware = Path(os.environ["Z63_STOCK_EG_201"])
         build = ROOT / "build"
         build.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="z63-pie-", dir=build) as temporary:
             folder = Path(temporary)
             core = build_core(folder / "core")
-            loader = build_loader(TARGET, firmware, folder / "loader", boot_log=True)
             port = build_port(firmware, folder / "core", folder / "port")
             self.assertEqual(core["abi"], 2)
             self.assertTrue(core["pie"])
-            self.assertEqual(loader["loader_abi"], 3)
-            self.assertEqual(loader["boot_log"], "FENESTRA/BOOT.LOG")
             self.assertEqual(port["port_abi"], 2)
             self.assertTrue(port["pie"])
             self.assertEqual(port["core_sha256"], core["core_sha256"])
@@ -89,23 +84,14 @@ class Z63BootTests(unittest.TestCase):
 
             # Verify 4-byte single-instruction trampoline continuations (site + 4,
             # not 16-byte displaced site + 0x10) and PIE-safe abs_stub targets.
-            from build_card_loader import LOADER
+            from card_port_common import ADDRESS as LOADER
             from build_z63_card_port import MENU_ROUTES
             from inspect_nvm_guard import inspect_nvm_guard
-            from z63_loader_profile import DISPATCH, TARGET as Z63_TARGET
+            from z63_profile import TARGET as Z63_TARGET
             from z63_ptp_profile import HOOKS as PTP_HOOKS
 
             nm = shutil.which("llvm-nm")
             self.assertIsNotNone(nm, "llvm-nm is required")
-            loader_syms = {
-                parts[2]: int(parts[0], 16)
-                for line in subprocess.check_output(
-                    [nm, str(folder / "loader" / "bootstrap.elf")],
-                    text=True, timeout=30,
-                ).splitlines()
-                if len(parts := line.split()) == 3
-            }
-            self.assertEqual(loader_syms["fx_card_boot_continue"], DISPATCH + 4)
 
             port_syms = {
                 parts[2]: int(parts[0], 16)

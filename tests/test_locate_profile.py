@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 
-from build_card_loader import _is_pc_independent_sp_stp
+from card_port_common import _is_pc_independent_sp_stp
 from locate_profile import BASE, SYSC_EVENT_NAMES, compare_against_target, locate_parts, locate_profile
 
 
