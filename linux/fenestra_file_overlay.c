@@ -79,10 +79,12 @@ static int regular(int fd,struct stat *out) {
 }
 
 /* Preserve local static aliases for unit-test #include harnesses. */
+__attribute__((unused))
 static inline int write_fragment(int fd,uint64_t offset,const uint8_t *data,uint64_t bytes) {
     return fx_overlay_write_fragment_fd(fd,offset,data,bytes);
 }
 
+__attribute__((unused))
 static inline FxResult read_snapshot(void *context,uint64_t offset,void *data,uint32_t bytes,uint32_t *actual) {
     return fx_overlay_read_snapshot_cb(context,offset,data,bytes,actual);
 }

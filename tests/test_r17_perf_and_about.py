@@ -350,7 +350,11 @@ int main(void) {{
     void *tables = VirtualAlloc((void *)(uintptr_t)0x200000000ULL, 8u * 4096u, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!tables) tables = VirtualAlloc(NULL, 8u * 4096u, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 #else
+#ifdef MAP_32BIT
+    void *tables = mmap(NULL, 8u * 4096u, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+#else
     void *tables = mmap(NULL, 8u * 4096u, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#endif
     if (tables == MAP_FAILED) tables = NULL;
 #endif
     assert(tables != NULL && (uintptr_t)tables < (UINT64_C(1) << 39));
