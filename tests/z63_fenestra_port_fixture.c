@@ -1714,11 +1714,14 @@ int main(void) {
     FxNativePage *about = fx_z63_menu_page(2u, 0x7002u);
     assert(about && about != &g_setup_page && fx_z63_menu_page(2u, 0x7002u) == about);
     FxNativeDescriptor *about_desc = (FxNativeDescriptor *)(uintptr_t)about->descriptor;
-    assert(about_desc->count == 4u);
+    assert(about_desc->count == 6u);
     for (uint32_t i = 0u; i < about_desc->count; ++i) {
         const FxNativeRow *row = (const FxNativeRow *)(uintptr_t)about_desc->rows + i;
         fx_z63_menu_text(1, (int32_t)row->word[0], &txt, &txt_bytes);
         assert(txt_bytes);
+        if (i == 0u) assert(txt[0] == u'P' && txt[4] == u'版');
+        if (i == 1u) assert(u16_eq(txt, u"Boot版本号: Fenestra 1.0.0"));
+        if (i == 2u) assert(txt[0] == u'L' && txt[6] == u'版');
         fx_z63_menu_text(1, (int32_t)row->word[1], &txt, &txt_bytes);
         assert(txt_bytes);
     }
