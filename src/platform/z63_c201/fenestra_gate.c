@@ -660,6 +660,8 @@ void fx_z63_font_boot_if_attached(FxZ63PortState *port)
                           memory_order_release);
 }
 
+FX_WEAK_DECL(void, fx_language_stop, (void));
+
 int fx_z63_fenestra_gate_set_master(FxZ63PortState *port, int on)
 {
     if (!port || !atomic_load_explicit(&port->fenestra_booted, memory_order_acquire))
@@ -673,6 +675,8 @@ int fx_z63_fenestra_gate_set_master(FxZ63PortState *port, int on)
     else if (rc >= 0 && !on)
         atomic_store_explicit(&port->lut_config_restored, 0u,
                               memory_order_release);
+    if (!on && FX_WEAK_HOOK_PRESENT(fx_language_stop))
+        fx_language_stop();
     fx_z63_menu_sync_projection(port);
     if (rc >= 0 && FX_WEAK_HOOK_PRESENT(fx_z63_boot_pkg_sync_notify))
         fx_z63_boot_pkg_sync_notify(port);

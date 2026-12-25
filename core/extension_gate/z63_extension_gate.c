@@ -255,6 +255,10 @@ static int apply_master(z63_extension_gate_t *gate, int on)
         }
         for (uint32_t i = gate->count; i-- > 0u;) {
             z63_extension_entry_t *entry = &gate->entries[i];
+            if (!entry->armed) {
+                entry->last_rollback_result = Z63_GATE_OK;
+                continue;
+            }
             int result = gate->port.feature_rollback(gate->port.ctx, &entry->desc);
             entry->last_rollback_result = result;
             if (result < 0) {

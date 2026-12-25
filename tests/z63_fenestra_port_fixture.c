@@ -1695,8 +1695,8 @@ int main(void) {
     assert(u16_eq(txt, u"系统与调试 >"));
     static const uint16_t *const main_help[] = {
         u"关闭会隐藏扩展并恢复默认行为",
-        u"显示当前声明的行数与字体状态",
-        u"允许电脑调试连接并读写卡上文件",
+        u"显示已加载插件数与字体状态",
+        u"允许电脑调试与写卡，重启自动关闭",
         u"已加载的照片类插件开关",
         u"已加载的视频类插件开关",
         u"已加载的对焦类插件开关",
@@ -1799,7 +1799,7 @@ int main(void) {
     fx_z63_menu_text(1, 3286, &txt, &txt_bytes);
     assert(u16_eq(txt, u"扩展功能 总开关: 开启"));
     fx_z63_menu_text(1, 3287, &txt, &txt_bytes);
-    assert(u16_eq(txt, u"状态: 已加载 0"));
+    assert(u16_eq(txt, u"状态: 0 个插件 / 自定义字体"));
     /* Dehaze policy lives in its WLM; the Port gate only tracks the switch. */
     assert(z63_fenestra_adapter_set_feature(&state1.fenestra_adapter,
                                              Z63_FEATURE_DEHAZE, 1) == Z63_GATE_OK);

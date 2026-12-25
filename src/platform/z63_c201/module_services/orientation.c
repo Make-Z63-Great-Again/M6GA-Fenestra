@@ -34,12 +34,16 @@ uint32_t fx_orientation_posture(void)
     return value < sizeof(meaning) ? meaning[value] : POSTURE_UNKNOWN;
 }
 
-void fx_z63_orientation_sample(uint64_t writer) { fx_orientation_sample(writer); }
+void fx_z63_orientation_sample(uint64_t writer) {
+    if (!fx_z63_service_master_allowed()) return;
+    fx_orientation_sample(writer);
+}
 
 extern uint64_t fx_z63_orientation_stock_copy(uint64_t, uint64_t, uint64_t);
 /* Runs in the movie writer's task instead of the call of the copy function. */
 uint64_t fx_z63_orientation_copy(uint64_t to, uint64_t from, uint64_t bytes, uint64_t writer)
 {
+    if (!fx_z63_service_master_allowed()) return fx_z63_orientation_stock_copy(to, from, bytes);
     if ((uint32_t)bytes == FX_ORIENTATION_MATRIX_BYTES && writer && !(writer & 3u) && from) {
         const uint32_t width = FW_AT(uint32_t, writer + 0x518u);
         const uint32_t height = FW_AT(uint32_t, writer + 0x51cu);

@@ -815,6 +815,11 @@ int fx_z63_item51_log_restore(FxZ63PortState *port)
         return -1;
     uint32_t old_log = FX_Z63_LOG_NLOG;
     (void)fx_z63_item51_log_type(port, &old_log);
+    if (old_log == FX_Z63_LOG_NLOG && !s_lut_curve_installed &&
+        !atomic_load_explicit(&port->item51.log_type_selected, memory_order_acquire)) {
+        fx_z63_view_assist_lut_invalidate();
+        return 0;
+    }
     if (z63_svc_log_curve_apply(&backend->log, Z63_LOG_TYPE_NLOG) != 0)
         return -1;
     s_lut_curve_installed = 0;

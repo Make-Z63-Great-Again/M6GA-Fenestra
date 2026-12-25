@@ -39,4 +39,8 @@ extern const FxZ63ModuleService fx_z63_orientation_service, fx_z63_record_sound_
 /* allowed: the Fenestra master switch is on and the caller is a live module. */
 FX_WEAK_DECL(FxResult, fx_z63_module_service, (uint32_t service, uint32_t op, FxPlatformOwner *owner, uint64_t token,
                                                int allowed, const FxServiceRequest *q, FxServiceReply *a));
+FX_WEAK_DECL(int, fx_z63_port_master_on, (void));
+static inline int fx_z63_service_master_allowed(void) {
+    return !FX_WEAK_HOOK_PRESENT(fx_z63_port_master_on) || fx_z63_port_master_on();
+}
 #endif

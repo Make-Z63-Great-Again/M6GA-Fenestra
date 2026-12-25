@@ -1042,6 +1042,24 @@ uint32_t fx_z63_menu_declared_count(const FxZ63PortState *owner) {
     return n;
 }
 
+void fx_z63_menu_plugin_counts(const FxZ63PortState *owner,
+                               uint32_t *loaded_out,
+                               uint32_t *failed_out) {
+    uint32_t loaded = 0u, failed = 0u;
+    if (owner && owner->plugin_results) {
+        uint32_t count = atomic_load_explicit(&owner->plugin_result_count, memory_order_acquire);
+        for (uint32_t i = 0u; i < count; ++i) {
+            const FxZ63PluginResult *pr = &owner->plugin_results[i];
+            uint32_t stage = atomic_load_explicit(&pr->stage, memory_order_acquire);
+            if (!stage) continue;
+            if (stage == FX_Z63_PLUGIN_ENTERED && pr->result == FX_OK) ++loaded;
+            else ++failed;
+        }
+    }
+    if (loaded_out) *loaded_out = loaded;
+    if (failed_out) *failed_out = failed;
+}
+
 uint32_t fx_z63_menu_dev_mode_enabled(const FxZ63PortState *owner) {
     if (!owner) return 0u;
     return (fx_z63_fenestra_gate_feature_enabled(owner, Z63_FEATURE_DEBUG_BRIDGE) &&

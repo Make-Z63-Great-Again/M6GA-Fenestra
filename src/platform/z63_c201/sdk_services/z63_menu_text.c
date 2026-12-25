@@ -87,12 +87,23 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         {u"开发者模式: 关闭", u"开发者模式: 开启"},
         {u"开发者模式: 關閉", u"开发者模式: 開啟"},
     };
-    static const uint16_t status_on_prefix[2][9] = {u"状态: 已加载 ", u"狀態: 已加载 "};
+    static const uint16_t dev_gated_txt[2][20] = {
+        u"开发者模式: 关闭 (需先开总开关)",
+        u"开发者模式: 關閉 (需先開總開關)",
+    };
+    static const uint16_t status_on_prefix[2][5] = {u"状态: ", u"狀態: "};
+    static const uint16_t status_plugin_unit[2][5] = {u" 个插件", u" 個插件"};
+    static const uint16_t status_fail_suffix[2][5] = {u" 失败)", u" 失敗)"};
     static const uint16_t status_store_error[2][9] = {u"状态: 保存失败", u"狀態: 儲存失敗"};
+    static const uint16_t status_custom_font[2][9] = {u" / 自定义字体", u" / 自訂字體"};
     static const uint16_t status_stock_font[2][8] = {u" / 默认字体", u" / 預設字體"};
-    static const uint16_t status_off[2][2][15] = {
-        {u"状态: 已关闭 (默认模式)", u"状态: 已关闭 (回滚失败)"},
-        {u"狀態: 已關閉 (預設模式)", u"狀態: 已關閉 (回滾異常)"},
+    static const uint16_t status_off[2][15] = {
+        u"状态: 已关闭 (默认模式)",
+        u"狀態: 已關閉 (預設模式)",
+    };
+    static const uint16_t status_off_fail_prefix[2][18] = {
+        u"状态: 已关闭 (回滚失败 0x",
+        u"狀態: 已關閉 (回滾失敗 0x",
     };
     static const uint16_t restore_txt[2][7] = {u"恢复默认设置", u"恢復預設設定"};
     static const uint16_t empty_txt[2][8] = {u"无已加载的插件", u"無已載入的插件"};
@@ -155,13 +166,13 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
         } else if (id >= (int32_t)FEATURE_HELP_TEXT_BASE && id < (int32_t)MAIN_HELP_TEXT_END) {
             static const uint16_t main_help[10u][2u][20u] = {
                 {u"关闭会隐藏扩展并恢复默认行为", u"關閉即停用擴展，回到預設"},
-                {u"允许电脑调试连接并读写卡上文件", u"允許電腦偵錯連線並讀寫檔案"},
+                {u"允许电脑调试与写卡，重启自动关闭", u"允許電腦偵錯與寫卡，重啟自動關閉"},
                 {u"", u""},
                 {u"已加载的照片类插件开关", u"已載入的相片類插件開關"},
                 {u"已加载的视频类插件开关", u"已載入的短片類插件開關"},
                 {u"已加载的对焦类插件开关", u"已載入的對焦類插件開關"},
                 {u"已加载的系统类插件开关", u"已載入的系統類插件開關"},
-                {u"显示当前声明的行数与字体状态", u"顯示目前宣告的行數與字體狀態"},
+                {u"显示已加载插件数与字体状态", u"顯示已載入插件數與字體狀態"},
                 {u"", u""},
                 {u"关闭全部扩展并恢复默认设置", u"關閉全部擴展，恢復預設設定"},
             };
@@ -205,8 +216,14 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                 break;
             }
             case DEV_MODE_TEXT: {
-                int on = fx_z63_menu_dev_mode_enabled(state->owner) != 0u;
-                *text = dev_txt[li][on ? 1u : 0u];
+                int master_on = atomic_load_explicit(&state->owner->fenestra_master_on,
+                                                     memory_order_acquire) != 0u;
+                if (!master_on) {
+                    *text = dev_gated_txt[li];
+                } else {
+                    int on = fx_z63_menu_dev_mode_enabled(state->owner) != 0u;
+                    *text = dev_txt[li][on ? 1u : 0u];
+                }
                 break;
             }
             case MASTER_STATUS_TEXT: {
@@ -231,14 +248,28 @@ void fx_z63_menu_text(int32_t language, int32_t id, const uint16_t **text, uint3
                     break;
                 }
                 if (!ad->gate.master_on) {
-                    uint32_t bad = ad->gate.failed_rollback_mask != 0u ? 1u : 0u;
-                    *text = status_off[li][bad];
+                    uint32_t bad_mask = (uint32_t)ad->gate.failed_rollback_mask;
+                    if (!bad_mask) {
+                        *text = status_off[li];
+                    } else {
+                        uint32_t pos = append_u16(state->status_buf, 64u, 0u, status_off_fail_prefix[li]);
+                        pos = append_hex32(state->status_buf, 64u, pos, bad_mask);
+                        (void)append_u16(state->status_buf, 64u, pos, u")");
+                        *text = state->status_buf;
+                    }
                 } else {
-                    uint32_t decl_total = fx_z63_menu_declared_count(state->owner);
+                    uint32_t loaded = 0u, failed = 0u;
+                    fx_z63_menu_plugin_counts(state->owner, &loaded, &failed);
                     uint32_t pos = append_u16(state->status_buf, 64u, 0u, status_on_prefix[li]);
-                    pos = append_u32(state->status_buf, 64u, pos, decl_total);
+                    pos = append_u32(state->status_buf, 64u, pos, loaded);
+                    pos = append_u16(state->status_buf, 64u, pos, status_plugin_unit[li]);
+                    if (failed > 0u) {
+                        pos = append_u16(state->status_buf, 64u, pos, u" (");
+                        pos = append_u32(state->status_buf, 64u, pos, failed);
+                        pos = append_u16(state->status_buf, 64u, pos, status_fail_suffix[li]);
+                    }
                     (void)append_u16(state->status_buf, 64u, pos,
-                                     ad->font_armed ? back[li] : status_stock_font[li]);
+                                     ad->font_armed ? status_custom_font[li] : status_stock_font[li]);
                     *text = state->status_buf;
                 }
                 break;

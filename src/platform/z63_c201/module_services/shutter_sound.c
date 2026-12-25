@@ -50,6 +50,7 @@ void fx_shutter_sound_cut(void) { fx_z63_shutter_stock_stop(); }
 /* The request: x0 the piece, x1 0 for a sound that is played once, x3 the callback. */
 void fx_z63_shutter_request(Frame *f)
 {
+    if (!fx_z63_service_master_allowed()) return;
     if (f->x[3] != ENGINE) return;
     if (f->lr == FROM_PIECE) {
         const uint32_t w0 = (uint32_t)f->x[0];
@@ -66,6 +67,7 @@ void fx_z63_shutter_request(Frame *f)
 /* The submission: x0 the samples, x1 bytes of a piece, x2 pieces. */
 void fx_z63_shutter_submit(Frame *f)
 {
+    if (!fx_z63_service_master_allowed()) return;
     const uint64_t stock = (uint64_t)(uint32_t)f->x[1] * (uint32_t)f->x[2];
     const uint8_t *samples;
     uint64_t bytes = stock;

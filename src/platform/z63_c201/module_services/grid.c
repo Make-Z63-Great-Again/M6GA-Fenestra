@@ -26,6 +26,7 @@ uint32_t fx_grid_place(void)
 
 uint32_t fx_z63_grid_property(uint32_t id)
 {
+    if (!fx_z63_service_master_allowed()) return fx_z63_grid_stock_property(id);
     const uint32_t mode = FW_AT(uint8_t, MODE_ADDR) != 0u ? 1u : 0u;
     const uint32_t want_prop = mode ? VIDEO_PROP : PHOTO_PROP;
     uint32_t val = 0u;

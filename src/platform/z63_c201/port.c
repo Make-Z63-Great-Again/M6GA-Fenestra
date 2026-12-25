@@ -90,6 +90,11 @@ extern uintptr_t fx_card_port_state_publish(uintptr_t);
 
 FxZ63PortState *fx_z63_port_state(void) { return (FxZ63PortState *)fx_card_port_state_get(); }
 
+int fx_z63_port_master_on(void) {
+    FxZ63PortState *state = fx_z63_port_state();
+    return state && atomic_load_explicit(&state->fenestra_master_on, memory_order_acquire) != 0u;
+}
+
 static _Atomic uint32_t s_app_ready_claimed;
 static _Atomic uint32_t s_app_ready_src;
 static _Atomic uint32_t s_app_ready_req_src;

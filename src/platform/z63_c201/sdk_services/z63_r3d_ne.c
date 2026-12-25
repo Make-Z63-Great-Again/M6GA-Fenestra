@@ -254,6 +254,13 @@ static int r3d_set(FxZ63PortState *port, int enable)
         r3d_record(port, FX_BUSY);
         return -1;
     }
+    if (!enable &&
+        !atomic_load_explicit(&port->r3d_written, memory_order_acquire) &&
+        !atomic_load_explicit(&port->r3d_saved_valid, memory_order_acquire)) {
+        atomic_store_explicit(&port->r3d_pending, 0u, memory_order_release);
+        atomic_store_explicit(&port->r3d_last_result, FX_OK, memory_order_release);
+        return 0;
+    }
     z63_mem_io_t io;
     if (!fx_z63_r3d_ne_io(&io)) {
         r3d_record(port, FX_CAPABILITY);
