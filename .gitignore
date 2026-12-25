@@ -9,3 +9,4 @@ __pycache__/
 .venv/
 AGENTS.host.md
 .DS_Store
+card_file/
