@@ -84,7 +84,7 @@ class Z63BootTests(unittest.TestCase):
 
             # Verify 4-byte single-instruction trampoline continuations (site + 4,
             # not 16-byte displaced site + 0x10) and PIE-safe abs_stub targets.
-            from card_port_common import ADDRESS as LOADER
+            from card_port_common import LOADER
             from build_z63_card_port import MENU_ROUTES
             from inspect_nvm_guard import inspect_nvm_guard
             from z63_profile import TARGET as Z63_TARGET
