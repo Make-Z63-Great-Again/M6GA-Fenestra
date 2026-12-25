@@ -134,6 +134,27 @@ void fx_port_module_file_path(char *out, uint32_t cap, const char *file) {
     out[pos] = '\0';
 }
 
+void fx_port_module_logical_path(char *out, uint32_t cap, const char *file) {
+    static const char base[] = "FENESTRA/";
+    if (!out || cap < sizeof(base)) return;
+    memcpy(out, base, sizeof(base));
+    uint32_t pos = (uint32_t)(sizeof(base) - 1u);
+    const FxPortHal *hal = fx_port_hal();
+    if (hal->features && hal->features->module_subdir) {
+        const char *sub = hal->features->module_subdir(fx_port_state());
+        if (sub && sub[0]) {
+            for (uint32_t i = 0u; sub[i] && pos + 1u < cap; ++i)
+                out[pos++] = sub[i];
+            if (pos + 1u < cap) out[pos++] = '/';
+        }
+    }
+    if (file && file[0]) {
+        for (uint32_t i = 0u; file[i] && pos + 1u < cap; ++i)
+            out[pos++] = file[i];
+    }
+    out[pos] = '\0';
+}
+
 void fx_port_refresh_page(FxPortState *s, FxNativePage *page) {
     if (!s || !page || !atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return;
     const FxPortHal *hal = fx_port_hal();

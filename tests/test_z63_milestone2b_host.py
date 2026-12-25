@@ -168,6 +168,155 @@ class Z63Milestone2BHostTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
             self.assertIn('PASS', run.stdout)
 
+    def test_z63_features_merge_binding_and_first_boot_tick(self) -> None:
+        cc = shutil.which('clang')
+        if not cc:
+            self.skipTest('clang not installed')
+        from tests.test_z63_milestone2_host import STUB_PROFILE
+        features_harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "src/platform/z63_c201/z63_features.h"
+
+static FxNamedBinding g_base_bindings[2];
+static FxPlatform g_base_platform;
+static FxStartupService g_startup;
+static uint32_t g_last_startup_cmd;
+
+const FxPlatform *fx_platform_target(void) { return &g_base_platform; }
+void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
+void fx_port_release(void *p) { free(p); }
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
+void fx_port_refresh_core(FxPortState *s) { (void)s; }
+void fx_port_set_text_font_id(FxPortState *s, uint8_t fid) { (void)s; (void)fid; }
+FxResult fx_startup_service_request(FxStartupService *st, uint32_t cmd) {
+    g_last_startup_cmd = cmd;
+    atomic_store(&st->command, cmd);
+    return FX_OK;
+}
+void fx_z63_gate_init(FxZ63FeatureState *fs) {
+    memset(&fs->gate, 0, sizeof(fs->gate));
+    atomic_store(&fs->gate.master_on, 1u);
+}
+void fx_z63_font_init(FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_menu_svc_init(FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_menu_svc_free(FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_core_svcs_init(FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_gate_boot_from_card(FxPortState *s) { atomic_store(&fx_z63_fs(s)->gate.booted, 1u); }
+int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; return 0; }
+void fx_z63_font_autoload(FxPortState *s) { (void)s; }
+void fx_z63_font_detach(FxPortState *s) { (void)s; }
+void fx_z63_module_services_stop_all(void) {}
+void fx_z63_module_services_tick(void) {}
+FxResult fx_z63_gate_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_menu_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_font_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_callback_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_card_config_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_file_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+FxResult fx_z63_module_service_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
+int fx_z63_lookup_text_lang(FxPortState *s, int32_t l, int32_t id, const uint16_t **t, uint32_t *b) { (void)s;(void)l;(void)id;(void)t;(void)b; return 0; }
+int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *p, const uintptr_t cb[5], FxNativeEntry *out, uint32_t cap, uint32_t *cnt) { (void)s;(void)p;(void)cb;(void)out;(void)cap;(void)cnt; return 0; }
+FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t g, uint32_t id, int *h) { (void)s;(void)g;(void)id;(void)h; return 0; }
+uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *pg, uint32_t r, int *en, int *h) { (void)s;(void)pg;(void)r;(void)en;(void)h; return 0; }
+FxResult fx_extensions_stop(FxPlatformOwner *o) { (void)o; return FX_OK; }
+FxResult fxi_platform_handle_binding(FxPlatformOwner *o, const FxServiceRequest *q, FxServiceReply *a) { (void)o;(void)q;(void)a; return FX_OK; }
+void fxi_platform_binding_memory(FxPlatformOwner *o) { (void)o; }
+const FxNamedBinding *fx_platform_binding(const FxPlatformOwner *o, uint32_t i) { (void)o;(void)i; return 0; }
+const FxNamedBinding *fx_platform_find(const FxPlatformOwner *o, const char *n) { (void)o;(void)n; return 0; }
+extern const FxPortFeatureHooks fx_z63_feature_hooks;
+
+int main(void) {
+    /* 1. Base platform ALREADY has camera.display.scene (mirrors FX_NATIVE_SCENE=1). */
+    g_base_bindings[0] = (FxNamedBinding){
+        .name = "core.query", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .version = 1u, .flags = FX_BIND_PROVIDER, .capabilities = FX_SDK_QUERY, .address = 1u
+    };
+    g_base_bindings[1] = (FxNamedBinding){
+        .name = "camera.display.scene", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .version = 1u, .flags = FX_BIND_PROVIDER, .capabilities = FX_SDK_MENU, .address = 0xdeadbeefu
+    };
+    g_base_platform = (FxPlatform){
+        .abi = FX_PLATFORM_ABI, .bindings = g_base_bindings, .count = 2u
+    };
+    static FxPortState st;
+    memset(&st, 0, sizeof(st));
+    assert(fx_z63_feature_hooks.on_state_init(&st) == 1);
+    const FxPlatform *merged = fx_z63_feature_hooks.platform_view(&st, &g_base_platform);
+    assert(merged && merged->count == 24u); /* 2 base + 22 new (camera.display.scene replaced in-place) */
+    uint32_t scene_hits = 0u;
+    for (uint32_t i = 0u; i < merged->count; ++i) {
+        if (strcmp(merged->bindings[i].name, "camera.display.scene") == 0) {
+            ++scene_hits;
+            assert(merged->bindings[i].address == (uintptr_t)fx_z63_module_service_resource);
+            assert(merged->bindings[i].capabilities == (FX_SDK_BINDING | FX_SDK_MENU));
+            assert(merged->bindings[i].bytes == FX_Z63_MS_DISPLAY_SCENE);
+        }
+    }
+    assert(scene_hits == 1u);
+    FxPlatformOwner owner;
+    memset(&owner, 0, sizeof(owner));
+    assert(fx_platform_init(&owner, merged, 1u, 1u, FX_SDK_CAPS) == FX_OK);
+
+    /* 2. Existing config (slot != UINT32_MAX): first_boot_synced stays 0 */
+    FxZ63FeatureState *fs = fx_z63_fs(&st);
+    atomic_store(&fs->gate.booted, 1u);
+    atomic_store(&fs->gate.master_on, 1u);
+    memset(&g_startup, 0, sizeof(g_startup));
+    atomic_store(&g_startup.phase, FX_STARTUP_READY);
+    g_startup.journal.slot = 0u;
+    g_startup.automatic_attempted = 1u;
+    g_last_startup_cmd = 0u;
+    fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(fs->first_boot_synced == 0u && g_last_startup_cmd == 0u);
+    assert(g_startup.automatic_attempted == 1u);
+
+    /* 3. Fresh card (slot == UINT32_MAX): first_boot_synced 0 -> 1 -> 2, clears automatic_attempted */
+    g_startup.journal.slot = UINT32_MAX;
+    fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(fs->first_boot_synced == 1u && g_last_startup_cmd == FX_START_AUTO_ON);
+    assert(g_startup.automatic_attempted == 1u); /* still saving */
+    atomic_store(&g_startup.desired, FX_STARTUP_AUTO);
+    atomic_store(&g_startup.command, 0u);
+    fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(fs->first_boot_synced == 2u && g_startup.automatic_attempted == 0u);
+
+    fx_z63_feature_hooks.on_state_free(&st);
+    printf("Z63 FEATURES MERGE AND FIRST BOOT PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
+            src = tdir / 'features_harness.c'
+            src.write_text(features_harness, encoding='utf-8')
+            exe = tdir / ('features_harness.exe' if os.name == 'nt' else 'features_harness')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
+                f'-I{ROOT / "src"}', f'-I{ROOT / "src/platform/common"}',
+                str(src),
+                str(ROOT / 'src/platform/z63_c201/z63_features.c'),
+                str(ROOT / 'src/platform.c'),
+                str(ROOT / 'src/platform_ui_events.c'),
+                str(ROOT / 'src/platform_ui_snapshot.c'),
+                str(ROOT / 'src/platform_ui_store.c'),
+                str(ROOT / 'src/binding_store.c'),
+                str(ROOT / 'src/memory.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS', run.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -77,7 +77,7 @@ FxResult fx_port_card_files(FxTextFiles *,FxPortCardScope *);
 typedef struct {
     FxLoader loader;FxFileCard file;FxPortCardScope native;
     uint32_t attempted;FxResult result;
-    char module_path[80];uint8_t digest[32];
+    char module_path[96];uint8_t digest[32];
     FxFileObserver file_observer;
 } FxPortModuleStage;
 FxResult fx_port_module_stage(FxPortModuleStage *,const char *native_path,const char *module_path,

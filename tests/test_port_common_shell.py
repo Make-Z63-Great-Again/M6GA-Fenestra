@@ -543,6 +543,16 @@ int main(void) {
         160u, NULL, FX_SDK_QUERY, fbuf, 161u, pkg, 160u, img, 4096u, 100u) == FX_OK);
     assert(st.loader.module.bytes == 4096u && st.loader.module.segment_count == 1u);
 
+    /* 5c. PLUGINS subdir accepted when matching on both sides; mismatched subdirs rejected */
+    memset(&st, 0, sizeof(st));
+    assert(fx_port_module_stage(&st, "A:\\FENESTRA\\PLUGINS\\demo.wlm", "FENESTRA/demo.wlm",
+        160u, NULL, FX_SDK_QUERY, fbuf, 161u, pkg, 160u, img, 4096u, 100u) == FX_ARGUMENT);
+    assert(fx_port_module_stage(&st, "A:\\FENESTRA\\demo.wlm", "FENESTRA/PLUGINS/demo.wlm",
+        160u, NULL, FX_SDK_QUERY, fbuf, 161u, pkg, 160u, img, 4096u, 100u) == FX_ARGUMENT);
+    assert(fx_port_module_stage(&st, "A:\\FENESTRA\\PLUGINS\\demo.wlm", "FENESTRA/PLUGINS/demo.wlm",
+        160u, NULL, FX_SDK_QUERY, fbuf, 161u, pkg, 160u, img, 4096u, 100u) == FX_OK);
+    assert(strcmp(st.module_path, "FENESTRA/PLUGINS/demo.wlm") == 0);
+
     puts("PORT_CARD_STAGE_ASAN_PASS");
     return 0;
 }

@@ -91,7 +91,7 @@ static int resolve_base_label(FxPortState *s, uint32_t off, uint32_t li,
     }
     static const uint16_t *const zh[26] = {
         u"扩展功能", u"扩展应用", u"虚拟设置", u"易失模式", u"返回", u"无已加载的插件",
-        u"虚拟模式", u"清除虚拟设置", u"正在清除", u"已清除", 0, u"模块管理",
+        u"虚拟模式", u"清除虚拟设置", u"正在清除", u"已清除", 0, u"插件管理",
         u"启动自动加载", u"正常模式", u"开启", u"关闭", u"重置启动配置", 0, 0, 0,
         u"USB 调试", u"上一页", u"下一页", u"安全格式化", u"UI 资源不可用", u"重试"
     };

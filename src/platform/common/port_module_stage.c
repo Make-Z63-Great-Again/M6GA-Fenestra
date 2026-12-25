@@ -8,20 +8,28 @@ static int overlap(const void *a,uint32_t an,const void *b,uint32_t bn) {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
     return x>UINTPTR_MAX-an || y>UINTPTR_MAX-bn || (x<y+bn && y<x+an);
 }
-static int paths(const char *native,const char *module,char copy[80]) {
+static int paths(const char *native,const char *module,char copy_native[96],char copy_logical[96]) {
     char a[]="A:\\FENESTRA\\";
     a[0]=fx_port_active_drive();
     const char b[]="FENESTRA/";
+    const char nat_sub_s[]="PLUGINS\\",mod_sub_s[]="PLUGINS/";
     for(uint32_t i=0;i<sizeof(a)-1u;++i)if(native[i]!=a[i])return 0;
     for(uint32_t i=0;i<sizeof(b)-1u;++i)if(module[i]!=b[i])return 0;
+    uint32_t npos=(uint32_t)(sizeof(a)-1u),mpos=(uint32_t)(sizeof(b)-1u);
+    int nat_sub=!memcmp(native+npos,nat_sub_s,sizeof(nat_sub_s)-1u);
+    int mod_sub=!memcmp(module+mpos,mod_sub_s,sizeof(mod_sub_s)-1u);
+    if(nat_sub!=mod_sub)return 0;
+    if(nat_sub){npos+=(uint32_t)(sizeof(nat_sub_s)-1u);mpos+=(uint32_t)(sizeof(mod_sub_s)-1u);}
     uint32_t i=0;
     for(;i<FX_MODULE_FILE_BYTES;++i) {
-        char c=module[sizeof(b)-1u+i];
-        if(native[sizeof(a)-1u+i]!=c)return 0;
-        copy[sizeof(b)-1u+i]=c;if(!c)break;
+        char c=module[mpos+i];
+        if(native[npos+i]!=c || c=='/' || c=='\\')return 0;
+        if(!c)break;
     }
-    if(i<5u || i>=FX_MODULE_FILE_BYTES)return 0;
-    memcpy(copy,b,sizeof(b)-1u);return 1;
+    if(i<5u || i>=FX_MODULE_FILE_BYTES || npos+i>=96u || mpos+i>=96u)return 0;
+    memcpy(copy_native,native,npos+i+1u);
+    memcpy(copy_logical,module,mpos+i+1u);
+    return 1;
 }
 FxResult fx_port_module_stage(FxPortModuleStage *s,const char *native_path,const char *module_path,
                               uint32_t bytes,const uint8_t *digest,uint64_t capabilities,
@@ -42,10 +50,8 @@ FxResult fx_port_module_stage(FxPortModuleStage *s,const char *native_path,const
     if(s->attempted)return FX_BUSY;
     /* Inputs may reside in discovery RAM beside this scope; snapshot them before
      * any native read or Loader initialization can change scratch storage. */
-    char logical[80]={0},native[96]="A:\\FENESTRA\\";uint8_t pin[32]={0};
-    native[0]=fx_port_active_drive();
-    if(!paths(native_path,module_path,logical))return FX_ARGUMENT;
-    memcpy(native+12u,logical+9u,FX_MODULE_FILE_BYTES);
+    char logical[96]={0},native[96]={0};uint8_t pin[32]={0};
+    if(!paths(native_path,module_path,native,logical))return FX_ARGUMENT;
     int pinned=digest!=NULL;
     if(pinned)memcpy(pin,digest,sizeof(pin));
     s->attempted=1u;FxTextFiles files;FxCardIO io;

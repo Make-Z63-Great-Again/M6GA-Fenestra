@@ -8,6 +8,26 @@
 extern int fx_card_port_card_mounted(void);
 #endif
 
+static int binding_name_eq(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    for (uint32_t i = 0u; i < 64u; ++i) {
+        if (a[i] != b[i]) return 0;
+        if (!a[i]) return 1;
+    }
+    return 0;
+}
+
+static void merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBinding *entry) {
+    for (uint32_t i = 0u; i < *count; ++i) {
+        if (binding_name_eq(dst[i].name, entry->name)) {
+            dst[i] = *entry;
+            return;
+        }
+    }
+    if (*count < Z63_MAX_MERGED_BINDINGS)
+        dst[(*count)++] = *entry;
+}
+
 static int z63_on_state_init(FxPortState *s) {
     FxZ63FeatureState *fs = fx_port_allocate((uint32_t)sizeof(*fs));
     if (!fs) return 0;
@@ -19,37 +39,41 @@ static int z63_on_state_init(FxPortState *s) {
     }
     memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
     uint32_t n = base->count;
-    fs->bindings[n++] = (FxNamedBinding){
-        .name = FX_Z63_GATE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-        .version = FX_Z63_GATE_VERSION, .flags = FX_BIND_PROVIDER,
-        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_gate_resource,
+    const FxNamedBinding abi_bindings[6] = {
+        {
+            .name = FX_Z63_GATE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = FX_Z63_GATE_VERSION, .flags = FX_BIND_PROVIDER,
+            .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_gate_resource,
+        },
+        {
+            .name = FX_Z63_MENU_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = FX_Z63_MENU_VERSION, .flags = FX_BIND_PROVIDER,
+            .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_menu_resource,
+        },
+        {
+            .name = FX_Z63_FONT_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = FX_Z63_FONT_VERSION, .flags = FX_BIND_PROVIDER,
+            .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_font_resource,
+        },
+        {
+            .name = FX_Z63_CALLBACK_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = FX_Z63_CALLBACK_VERSION, .flags = FX_BIND_PROVIDER,
+            .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_callback_resource,
+        },
+        {
+            .name = FX_Z63_CARD_CONFIG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = FX_Z63_CARD_CONFIG_VERSION, .flags = FX_BIND_PROVIDER,
+            .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_card_config_resource,
+        },
+        {
+            .name = FX_Z63_FILE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = FX_Z63_FILE_VERSION, .flags = FX_BIND_PROVIDER,
+            .capabilities = FX_SDK_BINDING | FX_SDK_FILES,
+            .address = (uintptr_t)fx_z63_file_resource,
+        },
     };
-    fs->bindings[n++] = (FxNamedBinding){
-        .name = FX_Z63_MENU_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-        .version = FX_Z63_MENU_VERSION, .flags = FX_BIND_PROVIDER,
-        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_menu_resource,
-    };
-    fs->bindings[n++] = (FxNamedBinding){
-        .name = FX_Z63_FONT_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-        .version = FX_Z63_FONT_VERSION, .flags = FX_BIND_PROVIDER,
-        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_font_resource,
-    };
-    fs->bindings[n++] = (FxNamedBinding){
-        .name = FX_Z63_CALLBACK_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-        .version = FX_Z63_CALLBACK_VERSION, .flags = FX_BIND_PROVIDER,
-        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_callback_resource,
-    };
-    fs->bindings[n++] = (FxNamedBinding){
-        .name = FX_Z63_CARD_CONFIG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-        .version = FX_Z63_CARD_CONFIG_VERSION, .flags = FX_BIND_PROVIDER,
-        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_card_config_resource,
-    };
-    fs->bindings[n++] = (FxNamedBinding){
-        .name = FX_Z63_FILE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-        .version = FX_Z63_FILE_VERSION, .flags = FX_BIND_PROVIDER,
-        .capabilities = FX_SDK_BINDING | FX_SDK_FILES,
-        .address = (uintptr_t)fx_z63_file_resource,
-    };
+    for (uint32_t i = 0u; i < 6u; ++i)
+        merge_binding(fs->bindings, &n, &abi_bindings[i]);
     static const struct { const char *name; uint32_t ver, id; } k_ms[17] = {
         {"camera.system.language", 1u, FX_Z63_MS_LANGUAGE},
         {"camera.display.grid", 1u, FX_Z63_MS_GRID},
@@ -70,12 +94,15 @@ static int z63_on_state_init(FxPortState *s) {
         {"camera.display.scene", 1u, FX_Z63_MS_DISPLAY_SCENE},
     };
     for (uint32_t i = 0u; i < 17u; ++i) {
-        fs->bindings[n++] = (FxNamedBinding){
+        FxNamedBinding entry = {
             .name = k_ms[i].name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
             .version = k_ms[i].ver, .flags = FX_BIND_PROVIDER,
-            .capabilities = FX_SDK_BINDING, .bytes = k_ms[i].id,
+            .capabilities = (k_ms[i].id == FX_Z63_MS_DISPLAY_SCENE)
+                ? (FX_SDK_BINDING | FX_SDK_MENU) : FX_SDK_BINDING,
+            .bytes = k_ms[i].id,
             .address = (uintptr_t)fx_z63_module_service_resource,
         };
+        merge_binding(fs->bindings, &n, &entry);
     }
     fs->platform = *base;
     fs->platform.bindings = fs->bindings;
@@ -152,6 +179,15 @@ static void z63_on_loader_tick(FxPortState *s) {
         !(startup->desired & FX_STARTUP_AUTO)) {
         fs->first_boot_synced = 1u;
         (void)fx_startup_service_request(startup, FX_START_AUTO_ON);
+    }
+    if (fs->first_boot_synced == 1u &&
+        atomic_load_explicit(&startup->phase, memory_order_acquire) == FX_STARTUP_READY &&
+        (atomic_load_explicit(&startup->desired, memory_order_acquire) & FX_STARTUP_AUTO) &&
+        !atomic_load_explicit(&startup->command, memory_order_acquire) &&
+        !atomic_load_explicit(&s->activation, memory_order_acquire) &&
+        !startup->abnormal_flag) {
+        fs->first_boot_synced = 2u;
+        startup->automatic_attempted = 0u;
     }
     if (mounted &&
         atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&

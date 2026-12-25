@@ -14,12 +14,14 @@
 #endif
 #include <stdatomic.h>
 extern const uint8_t __fx_core_code_begin[],__fx_core_code_end[];
+extern void fx_port_module_file_path(char *out,uint32_t cap,const char *file);
+extern void fx_port_module_logical_path(char *out,uint32_t cap,const char *file);
 #define MAGIC UINT32_C(0x46504d57)
 struct FxPortModuleWorker {
     uint32_t magic;_Atomic uint32_t phase,error,shutdown,action;
     FxPortTaskScope task;FxPortModuleSession *session;FxPortSessionBuffers buffers;
     FxDiscoveredModule entry;FxServiceOwner service;
-    char native_path[96],logical_path[80];uint64_t next_due,stop_deadline;
+    char native_path[96],logical_path[96];uint64_t next_due,stop_deadline;
     int32_t module_result;
     uint32_t return_valid;
     FxWorkerWait wait;uint64_t tick_due;FxWorkerPace pace;
@@ -277,9 +279,8 @@ FxResult fx_port_worker_start_wait(void *allocation,uint32_t bytes,void *session
     FxPortModuleWorker *w=allocation;
     if(w->magic==MAGIC)return FX_BUSY;
     memset(w,0,sizeof(*w));w->magic=MAGIC;w->entry=*entry;w->module_result=INT32_MIN;w->ready_wait=ready_wait;
-    w->native_path[0]=fx_port_active_drive();
-    memcpy(w->native_path+1u,":\\FENESTRA\\",11u);memcpy(w->native_path+12u,entry->file,n+1u);
-    memcpy(w->logical_path,"FENESTRA/",9u);memcpy(w->logical_path+9u,entry->file,n+1u);
+    fx_port_module_file_path(w->native_path,(uint32_t)sizeof(w->native_path),entry->file);
+    fx_port_module_logical_path(w->logical_path,(uint32_t)sizeof(w->logical_path),entry->file);
     (void)fx_worker_wait_init(&w->wait,0,entry->period_ms);
     fx_service_init(&w->service,owner,generation,capabilities,backend);
     w->service.wake_context=&w->wait;w->service.wake_callback=fx_worker_wait_signal;
