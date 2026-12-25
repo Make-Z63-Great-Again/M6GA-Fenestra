@@ -314,7 +314,14 @@
       "ui_dispatch_profile.c",
       "ptp_trampoline.S",
       "rtos.c",
-      "rtos_printf.S"
+      "rtos_printf.S",
+      "z63_ext_gate.c",
+      "z63_font_runtime.c",
+      "z63_menu_svc.c",
+      "z63_core_svcs.c",
+      "z63_menu_ui.c",
+      "z63_menu_text.c",
+      "z63_features.c"
     ],
     "linker_script": "emulation/z63_core.ld",
     "symbol_prefix": "fx_z63",

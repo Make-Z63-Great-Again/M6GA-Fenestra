@@ -1,10 +1,11 @@
 #include "port_common.h"
 #include "fenestra_platform_native.h"
 #include "fenestra_native_ui_callbacks.h"
+extern const FxPlatform *fx_port_platform(void);
 FxResult fx_port_services_init(FxPortServices *s, uint32_t owner, uint32_t generation, uint32_t caps) {
     if (!s)
         return FX_ARGUMENT;
-    return fx_platform_init(&s->platform, fx_platform_target(), owner, generation, caps);
+    return fx_platform_init(&s->platform, fx_port_platform(), owner, generation, caps);
 }
 FxResult fx_port_service_call(void *context, const FxServiceRequest *q, FxServiceReply *a) {
     FxPortServices *s = context;

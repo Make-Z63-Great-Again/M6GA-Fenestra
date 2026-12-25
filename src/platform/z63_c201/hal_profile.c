@@ -8,6 +8,7 @@
                       (1u << (FX_PTP_LINUX_BRIDGE - 1u)))
 
 extern void *fx_z63_current_page(void);
+extern const FxPortFeatureHooks fx_z63_feature_hooks;
 FX_PORT_DECLARE_TRAMPOLINES(z63);
 
 FX_PORT_DEFINE_UI_LAYOUT(z63_ui_layout, fx_z63_current_page,
@@ -80,6 +81,7 @@ static const FxPortHal z63_hal = {
         .nav_compact_prefix = 14u, .nav_compact_terminal_index = 55u,
         .page_close_cb = UINT64_C(0x403c32c8), .entry_link_action = 0u,
         .setup_row_id_fenestra = 0x7ff0u, .setup_row_id_wonder = 0x7ff1u,
+        .feature_text_slots = 544u,
     },
     .ui = {
         .current_page = fx_z63_current_page, .layout = &z63_ui_layout, .visibility = &z63_ui_visibility,
@@ -89,7 +91,7 @@ static const FxPortHal z63_hal = {
                       FX_PORT_GUI_FIND_ROW, FX_PORT_GUI_TITLE_CHILD_ID, 0u},
     },
     .comm = FX_PORT_COMM_BUNDLE(z63, Z63_PTP_CAPS, &z63_ptp_identity),
-    .features = 0,
+    .features = &fx_z63_feature_hooks,
 };
 
 const FxPortHal *fx_port_hal(void) { return &z63_hal; }

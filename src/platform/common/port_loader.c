@@ -21,8 +21,8 @@ static uint32_t u32_le(const uint8_t *p) {
 static FxResult dir_open(void *context) {
     Directory *d = context;
     d->fd = -1;
-    char dir[12] = "A:\\FENESTRA";
-    dir[0] = fx_port_active_drive();
+    char dir[32];
+    fx_port_module_dir_path(dir, (uint32_t)sizeof(dir));
     uint32_t r = fx_port_card_dir_open(dir, &d->fd);
     return r == UINT32_C(0x80000010) ? FX_EMPTY : r || d->fd < 0 ? FX_IO : FX_OK;
 }
@@ -69,11 +69,8 @@ static FxResult module_read(void *context, const char *file, uint8_t *out, uint3
     if (!fx_service_name(file, FX_MODULE_FILE_BYTES, 1) || !capacity ||
         capacity > FX_NATIVE_MODULE_PACKAGE_LIMIT + 1u)
         return FX_ARGUMENT;
-    char path[96] = "A:\\FENESTRA\\";
-    path[0] = fx_port_active_drive();
-    uint32_t n = 0u;
-    while (n < FX_MODULE_FILE_BYTES && file[n]) ++n;
-    memcpy(path + 12u, file, n + 1u);
+    char path[96];
+    fx_port_module_file_path(path, (uint32_t)sizeof(path), file);
     int32_t fd = fx_port_card_open(path, 0, 0);
     FxCapacityClaim claim = fx_file_observe_open(directory->observer, fd);
     if (fd < 0) return FX_IO;
@@ -112,11 +109,8 @@ static FxResult single_open_preflight(SingleOpenCtx *sc, Directory *dir, FxDisco
     if (!fx_service_name(entry->file, FX_MODULE_FILE_BYTES, 1) ||
         entry->bytes <= FX_MODULE_HEADER || entry->bytes > FX_NATIVE_MODULE_PACKAGE_LIMIT)
         return FX_ARGUMENT;
-    char path[96] = "A:\\FENESTRA\\";
-    path[0] = fx_port_active_drive();
-    uint32_t n = 0u;
-    while (n < FX_MODULE_FILE_BYTES && entry->file[n]) ++n;
-    memcpy(path + 12u, entry->file, n + 1u);
+    char path[96];
+    fx_port_module_file_path(path, (uint32_t)sizeof(path), entry->file);
     sc->fd = fx_port_card_open(path, 0, 0);
     sc->claim = fx_file_observe_open(dir->observer, sc->fd);
     if (sc->fd < 0) return FX_IO;
@@ -237,7 +231,7 @@ static void seed_accounting(FxPortState *s) {
             fx_account_observer(fx_shared_account_row(&acc->state, "capacity.metadata")),
             fx_port_core_ui_space(s));
     if (!lw->initialized) {
-        (void)fx_worker_wait_init(lw, fx_platform_target(), 10u);
+        (void)fx_worker_wait_init(lw, fx_port_platform(), 10u);
         lw->event_capacity = fx_capacity_find(cap, "rtos.events");
     }
     fx_port_core_hooks(s)->page_observer = fx_account_observer(&acc->pages);
@@ -384,7 +378,7 @@ void fx_port_load_once(FxPortState *s) {
     FxModuleInventory inventory = {0};
     Directory directory = {.fd = -1, .observer = fx_capacity_file_observer(fx_port_core_capacity(s))};
     FxModuleDirectory io = {&directory, dir_open, dir_next, dir_close, module_read};
-    const FxPlatform *platform = fx_platform_target();
+    const FxPlatform *platform = fx_port_platform();
     *lt = (FxLoadTiming){.cntfrq_hz = fx_load_frq_hz()};
     uint64_t t_disc = fx_load_ticks_now();
     FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};

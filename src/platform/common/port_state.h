@@ -164,6 +164,18 @@ uint32_t fx_port_manage_modules(void *p);
 
 /* --- Core Menu UI (port_menu_ui.c) --- */
 int fx_port_text_ensure(FxPortState *s, uint32_t required);
+void fx_port_set_text_font_id(FxPortState *s, uint8_t font_id);
+const FxPlatform *fx_port_platform(void);
+void fx_port_module_dir_path(char *out, uint32_t cap);
+void fx_port_module_file_path(char *out, uint32_t cap, const char *file);
+void fx_port_refresh_page(FxPortState *s, FxNativePage *page);
+uint32_t fx_port_enable_toggle(void *p);
+uint32_t fx_port_reset_settings(void *p);
+uint32_t fx_port_usb_toggle(void *p);
+#ifdef FX_CARD_PORT_INPUTS
+uint32_t fx_port_safe_format_toggle(void *p);
+uint32_t fx_port_clear_nvm_action(void *p);
+#endif
 uint32_t fx_port_page_opened(void *context);
 void fx_port_refresh_core(FxPortState *s);
 void fx_port_try_install_menu(void);
@@ -174,6 +186,33 @@ void fx_port_menu_uninstall(FxPortState *s);
 FxNativePage *fx_port_menu_page(uint32_t group, uint32_t id);
 void fx_port_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
 uint64_t fx_port_menu_navigate(uint32_t page);
+
+static inline int fx_port_feature_lookup_text(const FxPortHal *hal, FxPortState *s, int32_t lang,
+                                              int32_t id, const uint16_t **text, uint32_t *bytes) {
+    if (!s || !hal->features) return 0;
+    if (hal->features->lookup_text_lang)
+        return hal->features->lookup_text_lang(s, lang, id, text, bytes);
+    return hal->features->lookup_text ? hal->features->lookup_text(s, id, text, bytes) : 0;
+}
+
+static inline void fx_port_feature_build_core(const FxPortHal *hal, FxPortState *s,
+                                              const FxNativeMenuProfile *profile,
+                                              const uintptr_t callbacks[5],
+                                              FxNativeEntry *core, uint32_t cap, uint32_t *count_io) {
+    if (!hal->features) return;
+    if (hal->features->override_core_menu) {
+        uint32_t n = 0u;
+        if (hal->features->override_core_menu(s, profile, callbacks, core, cap, &n) && n <= cap)
+            *count_io = n;
+        return;
+    }
+    if (hal->features->extra_menu_entries && *count_io < cap)
+        *count_io += hal->features->extra_menu_entries(s, profile, core + *count_io, cap - *count_io);
+}
+
+static inline void fx_port_feature_menu_attached(const FxPortHal *hal, FxPortState *s) {
+    if (hal->features && hal->features->on_menu_attached) hal->features->on_menu_attached(s);
+}
 
 /* Helper macro defining immutable PTP identity strictly from platform_port_profile.h. */
 #define FX_PORT_DEFINE_PTP_IDENTITY(var_name, caps, app_sha, mod_sha, bld_sha) \

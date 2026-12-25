@@ -73,6 +73,96 @@ int fx_port_menu_ui_ready(void) {
     return s && atomic_load_explicit(&s->menu_attached, memory_order_acquire) != 0u;
 }
 
+const FxPlatform *fx_port_platform(void) {
+    const FxPlatform *base = fx_platform_target();
+    const FxPortHal *hal = fx_port_hal();
+    if (hal->features && hal->features->platform_view) {
+        const FxPlatform *view = hal->features->platform_view(fx_port_state(), base);
+        if (view) return view;
+    }
+    return base;
+}
+
+void fx_port_set_text_font_id(FxPortState *s, uint8_t font_id) {
+    if (!s || !atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return;
+    uint32_t locked = 0u;
+    for (uint32_t tries = 0u; tries < 500u; ++tries) {
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(&s->text_lock, &expected, 1u,
+                memory_order_acquire, memory_order_relaxed)) {
+            locked = 1u;
+            break;
+        }
+        (void)FX_PORT_FN(FX_PORT_TASK_DELAY, int32_t (*)(uint32_t))(1u);
+    }
+    if (!locked) return;
+    FxNativeTextBank *bank = atomic_load_explicit(&s->text_bank, memory_order_acquire);
+    if (bank && bank->fonts && bank->capacity > bank->stock) {
+        bank->font_default = font_id;
+        memset(bank->fonts + bank->stock, font_id, bank->capacity - bank->stock);
+        __asm__ volatile("dmb ish" ::: "memory");
+    }
+    atomic_store_explicit(&s->text_lock, 0u, memory_order_release);
+}
+
+void fx_port_module_dir_path(char *out, uint32_t cap) {
+    static const char base[] = "A:\\FENESTRA";
+    if (!out || cap < sizeof(base)) return;
+    memcpy(out, base, sizeof(base));
+    out[0] = fx_port_active_drive();
+    const FxPortHal *hal = fx_port_hal();
+    if (!hal->features || !hal->features->module_subdir) return;
+    const char *sub = hal->features->module_subdir(fx_port_state());
+    if (!sub || !sub[0]) return;
+    uint32_t pos = (uint32_t)(sizeof(base) - 1u);
+    if (pos + 2u >= cap) return;
+    out[pos++] = '\\';
+    for (uint32_t i = 0u; sub[i] && pos + 1u < cap; ++i)
+        out[pos++] = sub[i];
+    out[pos] = '\0';
+}
+
+void fx_port_module_file_path(char *out, uint32_t cap, const char *file) {
+    fx_port_module_dir_path(out, cap);
+    if (!out || !cap || !file || !file[0]) return;
+    uint32_t pos = 0u;
+    while (pos + 1u < cap && out[pos]) ++pos;
+    if (pos + 2u >= cap) return;
+    out[pos++] = '\\';
+    for (uint32_t i = 0u; file[i] && pos + 1u < cap; ++i)
+        out[pos++] = file[i];
+    out[pos] = '\0';
+}
+
+void fx_port_refresh_page(FxPortState *s, FxNativePage *page) {
+    if (!s || !page || !atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return;
+    const FxPortHal *hal = fx_port_hal();
+    void *mutex = (void *)(uintptr_t)FX_PORT_GUI_MUTEX;
+    FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
+    if (hal->ui.current_page() == page) {
+        (void)fx_port_page_opened(page);
+        void *content = (void *)page->content;
+        const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+        const FxNativeRow *rows = d ? (const FxNativeRow *)d->rows : 0;
+        for (uint32_t i = 0u; d && rows && i < d->count; ++i) {
+            void *row = FX_PORT_FN(FX_PORT_GUI_FIND_ROW, void *(*)(uint32_t, void *))(rows[i].word[6], content);
+            if (!row) continue;
+            FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(row, 1u);
+            void *value = FX_PORT_FN(FX_PORT_GUI_ROW_CHILD, void *(*)(void *, uint32_t))(row, FX_PORT_GUI_VALUE_CHILD_ID);
+            if (value) FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(value, 1u);
+        }
+        void *canvases[2] = {(void *)page->surface, (void *)page->content};
+        for (uint32_t i = 0u; i < 2u; ++i)
+            if (canvases[i]) {
+                FX_PORT_FN(hal->ui.menu_draw.dirty, void (*)(void *, uint32_t))(canvases[i], 1u);
+                (void)FX_PORT_FN(hal->ui.menu_draw.dispatch, uint32_t (*)(void *, void *, void *))(canvases[i], 0, 0);
+            }
+        FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
+            (void *)(uintptr_t)FX_PORT_GUI_COMPOSITOR_CTX, 3u, 7u);
+    }
+    FX_PORT_FN(FX_PORT_GUI_UNLOCK_FN, void (*)(void *))(mutex);
+}
+
 /* --- Core ABI v3 opaque Core-owned runtime accessors --- */
 FxCoreRuntime *fx_port_runtime_anchor(void) {
     FxPortState *s = fx_port_state();

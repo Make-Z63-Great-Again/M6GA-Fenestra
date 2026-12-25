@@ -1,0 +1,167 @@
+/* Z6III C2.01 FxPortFeatureHooks glue: merged platform bindings, deferred
+ * gate/font/first-boot ticks, PLUGINS subdir probing, and safe shutdown.
+ * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
+#include "z63_features.h"
+#include "fenestra_memory.h"
+
+#ifdef FX_CARD_PORT_INPUTS
+extern int fx_card_port_card_mounted(void);
+#endif
+
+static int z63_on_state_init(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_port_allocate((uint32_t)sizeof(*fs));
+    if (!fs) return 0;
+    memset(fs, 0, sizeof(*fs));
+    const FxPlatform *base = fx_platform_target();
+    if (!base || !base->bindings || base->count + 6u > Z63_MAX_MERGED_BINDINGS) {
+        fx_port_release(fs);
+        return 0;
+    }
+    memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
+    uint32_t n = base->count;
+    fs->bindings[n++] = (FxNamedBinding){
+        .name = FX_Z63_GATE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .version = FX_Z63_GATE_VERSION, .flags = FX_BIND_PROVIDER,
+        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_gate_resource,
+    };
+    fs->bindings[n++] = (FxNamedBinding){
+        .name = FX_Z63_MENU_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .version = FX_Z63_MENU_VERSION, .flags = FX_BIND_PROVIDER,
+        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_menu_resource,
+    };
+    fs->bindings[n++] = (FxNamedBinding){
+        .name = FX_Z63_FONT_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .version = FX_Z63_FONT_VERSION, .flags = FX_BIND_PROVIDER,
+        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_font_resource,
+    };
+    fs->bindings[n++] = (FxNamedBinding){
+        .name = FX_Z63_CALLBACK_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .version = FX_Z63_CALLBACK_VERSION, .flags = FX_BIND_PROVIDER,
+        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_callback_resource,
+    };
+    fs->bindings[n++] = (FxNamedBinding){
+        .name = FX_Z63_CARD_CONFIG_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .version = FX_Z63_CARD_CONFIG_VERSION, .flags = FX_BIND_PROVIDER,
+        .capabilities = FX_SDK_BINDING, .address = (uintptr_t)fx_z63_card_config_resource,
+    };
+    fs->bindings[n++] = (FxNamedBinding){
+        .name = FX_Z63_FILE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .version = FX_Z63_FILE_VERSION, .flags = FX_BIND_PROVIDER,
+        .capabilities = FX_SDK_BINDING | FX_SDK_FILES,
+        .address = (uintptr_t)fx_z63_file_resource,
+    };
+    fs->platform = *base;
+    fs->platform.bindings = fs->bindings;
+    fs->platform.count = n;
+    fx_z63_gate_init(fs);
+    fx_z63_font_init(fs);
+    fx_z63_menu_svc_init(fs);
+    fx_z63_core_svcs_init(fs);
+    s->feature_state = fs;
+    return 1;
+}
+
+static void z63_on_state_free(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return;
+    fx_z63_menu_svc_free(fs);
+    fx_port_release(fs);
+    s->feature_state = 0;
+}
+
+static const FxPlatform *z63_platform_view(FxPortState *s, const FxPlatform *base) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    return (fs && fs->platform.bindings && fs->platform.count) ? &fs->platform : base;
+}
+
+static void z63_on_menu_attached(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return;
+    FxNativeTextBank *bank = atomic_load_explicit(&s->text_bank, memory_order_acquire);
+    if (bank) fs->font.stock_font_default = bank->font_default;
+    if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire))
+        fx_port_set_text_font_id(s, Z63_FONT_FID_ZH_CN);
+}
+
+static const char *z63_module_subdir(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return 0;
+    if (!fs->plugins_dir_checked) {
+        char path[24];
+        static const char base[] = "A:\\FENESTRA\\PLUGINS";
+        memcpy(path, base, sizeof(base));
+        path[0] = fx_port_active_drive();
+        int32_t fd = -1;
+        uint32_t rc = fx_port_card_dir_open(path, &fd);
+        if (!rc && fd >= 0) {
+            (void)FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(fd);
+            fs->plugins_dir_exists = 1u;
+        }
+        fs->plugins_dir_checked = 1u;
+    }
+    return fs->plugins_dir_exists ? "PLUGINS" : 0;
+}
+
+static void z63_on_loader_tick(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return;
+#ifdef FX_CARD_PORT_INPUTS
+    int mounted = fx_card_port_card_mounted();
+#else
+    int mounted = 1;
+#endif
+    FxStartupService *startup = fx_port_core_startup(s);
+    if (fx_startup_service_shutting_down(startup)) return;
+    if (mounted && !atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) {
+        fx_z63_gate_boot_from_card(s);
+        fx_port_refresh_core(s);
+    }
+    if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
+        atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
+        !fs->first_boot_synced &&
+        atomic_load_explicit(&startup->phase, memory_order_acquire) == FX_STARTUP_READY &&
+        !startup->abnormal_flag &&
+        startup->journal.slot == UINT32_MAX &&
+        !(startup->desired & FX_STARTUP_AUTO)) {
+        fs->first_boot_synced = 1u;
+        (void)fx_startup_service_request(startup, FX_START_AUTO_ON);
+    }
+    if (mounted &&
+        atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
+        atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
+        !atomic_load_explicit(&fs->font.font_active, memory_order_acquire) &&
+        !fs->font.autoload_done &&
+        atomic_load_explicit(&s->boot_settled, memory_order_acquire)) {
+        fx_z63_font_autoload(s);
+        fx_port_refresh_core(s);
+    }
+    if (mounted && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
+        (void)fx_z63_gate_save_to_card(s);
+        fx_port_refresh_core(s);
+    }
+}
+
+static void z63_on_shutdown_stop(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return;
+    atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
+    fx_z63_font_detach(s);
+#ifdef FX_CARD_PORT_INPUTS
+    if (fx_card_port_card_mounted() && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire))
+        (void)fx_z63_gate_save_to_card(s);
+#endif
+}
+
+const FxPortFeatureHooks fx_z63_feature_hooks = {
+    .on_state_init = z63_on_state_init,
+    .on_state_free = z63_on_state_free,
+    .lookup_text_lang = fx_z63_lookup_text_lang,
+    .override_core_menu = fx_z63_override_core_menu,
+    .lookup_page = fx_z63_lookup_page,
+    .row_value = fx_z63_row_value,
+    .on_shutdown_stop = z63_on_shutdown_stop,
+    .on_loader_tick = z63_on_loader_tick,
+    .platform_view = z63_platform_view,
+    .module_subdir = z63_module_subdir,
+    .on_menu_attached = z63_on_menu_attached,
+};

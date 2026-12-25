@@ -37,6 +37,14 @@ typedef struct FxPortFeatureHooks {
     uint32_t (*ptp_backend_extra)(FxPortState *s, uint16_t op, const uint8_t *in,
                                   uint32_t bytes, uint8_t *out, uint32_t *count, int *handled);
     void (*on_loader_tick)(FxPortState *s);
+    const FxPlatform *(*platform_view)(FxPortState *s, const FxPlatform *base);
+    int (*lookup_text_lang)(FxPortState *s, int32_t language, int32_t id,
+                            const uint16_t **text, uint32_t *bytes);
+    int (*override_core_menu)(FxPortState *s, const FxNativeMenuProfile *profile,
+                              const uintptr_t callbacks[5], FxNativeEntry *out,
+                              uint32_t capacity, uint32_t *count_out);
+    const char *(*module_subdir)(FxPortState *s);
+    void (*on_menu_attached)(FxPortState *s);
 } FxPortFeatureHooks;
 
 /* Grouped immutable display/UI HAL bundle (v3-ready). */

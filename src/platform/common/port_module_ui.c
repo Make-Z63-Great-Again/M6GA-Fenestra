@@ -332,7 +332,7 @@ uint32_t fx_port_manage_modules(void *p) {
             s, &fx_port_core_menu(s)->page, &s->rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX + 2u], FX_PORT_FENESTRA_ID);
         uintptr_t callbacks[5] = {(uintptr_t)fx_port_page_opened, (uintptr_t)fx_native_ui_page_close,
                                   (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop};
-        if (fx_native_modules_init(m, fx_platform_target(), &profile, fx_port_allocate,
+        if (fx_native_modules_init(m, fx_port_platform(), &profile, fx_port_allocate,
                                    fx_port_ui_text_base(), 0x7d00u, callbacks,
                                    atomic_load(&s->activation) != 0u) != FX_OK) {
             fx_port_release(m);

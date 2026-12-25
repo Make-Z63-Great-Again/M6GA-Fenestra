@@ -1,0 +1,234 @@
+#ifndef FENESTRA_Z63_FEATURES_H
+#define FENESTRA_Z63_FEATURES_H
+
+#include "../common/port_state.h"
+#include "z63_ext_abi.h"
+
+/* Page IDs in the free [0x7010..0x7016] gap inside [FX_NATIVE_FENESTRA_PAGE .. FX_NATIVE_MANAGER_PAGE_BASE). */
+#define Z63_PAGE_CAT_PHOTO  0x7010u
+#define Z63_PAGE_CAT_VIDEO  0x7011u
+#define Z63_PAGE_CAT_FOCUS  0x7012u
+#define Z63_PAGE_CAT_SYSTEM 0x7013u
+#define Z63_PAGE_OWN        0x7014u
+#define Z63_PAGE_LIST       0x7015u
+#define Z63_PAGE_ABOUT      0x7016u
+
+/* Row IDs for Z6III main menu and About page. */
+#define Z63_ROW_MASTER      0x7e01u
+#define Z63_ROW_STATUS      0x7e02u
+#define Z63_ROW_CAT_PHOTO   0x7e03u
+#define Z63_ROW_CAT_VIDEO   0x7e04u
+#define Z63_ROW_CAT_FOCUS   0x7e05u
+#define Z63_ROW_CAT_SYSTEM  0x7e06u
+#define Z63_ROW_DEV_MODE    0x7e07u
+#define Z63_ROW_RESTORE     0x7e08u
+#define Z63_ROW_ABOUT       0x7e09u
+#define Z63_ROW_ABOUT_BASE  0x7e10u
+#define Z63_ABOUT_ROWS      6u
+#define Z63_ROW_M2_BASE     0x7e40u
+#define Z63_ROW_LIST_BASE   0x7e80u
+#define Z63_ROW_LIST_PREV   0x7ef0u
+#define Z63_ROW_LIST_NEXT   0x7ef1u
+#define Z63_ROW_LIST_BACK   0x7ef2u
+#define Z63_LIST_PAGE_ITEMS 10u
+
+/* Feature text ID allocation inside [FX_PORT_TEXT_BASE + 26u .. + 26u + 544u). */
+#define Z63_FEATURE_TEXT_SLOTS 544u
+#define Z63_TEXT_BASE (FX_PORT_TEXT_BASE + 26u)
+#define Z63_TEXT_MASTER       (Z63_TEXT_BASE + 0u)
+#define Z63_TEXT_STATUS       (Z63_TEXT_BASE + 1u)
+#define Z63_TEXT_CAT_PHOTO    (Z63_TEXT_BASE + 2u)
+#define Z63_TEXT_CAT_VIDEO    (Z63_TEXT_BASE + 3u)
+#define Z63_TEXT_CAT_FOCUS    (Z63_TEXT_BASE + 4u)
+#define Z63_TEXT_CAT_SYSTEM   (Z63_TEXT_BASE + 5u)
+#define Z63_TEXT_CAT_PHOTO_T  (Z63_TEXT_BASE + 6u)
+#define Z63_TEXT_CAT_VIDEO_T  (Z63_TEXT_BASE + 7u)
+#define Z63_TEXT_CAT_FOCUS_T  (Z63_TEXT_BASE + 8u)
+#define Z63_TEXT_CAT_SYSTEM_T (Z63_TEXT_BASE + 9u)
+#define Z63_TEXT_DEV_MODE     (Z63_TEXT_BASE + 10u)
+#define Z63_TEXT_RESTORE      (Z63_TEXT_BASE + 11u)
+#define Z63_TEXT_ABOUT_ENTRY  (Z63_TEXT_BASE + 12u)
+#define Z63_TEXT_ABOUT_HELP   (Z63_TEXT_BASE + 13u)
+#define Z63_TEXT_ABOUT_ROWS   (Z63_TEXT_BASE + 14u) /* 6 * 2 = 12 IDs: 14..25 */
+#define Z63_TEXT_EMPTY        (Z63_TEXT_BASE + 26u)
+#define Z63_TEXT_LIST_PREV    (Z63_TEXT_BASE + 27u)
+#define Z63_TEXT_LIST_NEXT    (Z63_TEXT_BASE + 28u)
+#define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
+#define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 32 * 12 = 384 IDs: 64..447 */
+#define Z63_TEXT_M2_STRIDE    12u
+#define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + 448u) /* 65 item labels: 448..512 */
+
+#define Z63_MENU2_SLOTS 32u
+#define Z63_MENU2_EVENTS 8u
+#define Z63_MENU2_GATE_BASE (Z63_FEATURE_CATALOG_COUNT + 1u)
+#define Z63_FONT_BLOCKS 2u
+#define Z63_CALLBACK_SLOTS 8u
+#define Z63_FILE_SLOTS 4u
+#define Z63_GATE_EVENT_SLOTS 8u
+#define Z63_MAX_MERGED_BINDINGS 160u
+
+typedef struct {
+    uint32_t in_use, gate_code, owner, generation;
+    uint64_t token;
+    uint32_t place, control, order, option_count, value, visible, enabled;
+    uint32_t event_head, event_count;
+    char id[FX_Z63_MENU2_ID_BYTES];
+    uint16_t title[2][FX_Z63_MENU2_TEXT_UTF16];
+    uint16_t help[2][FX_Z63_MENU2_HELP_UTF16];
+    uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
+    uint16_t text_buf[64];
+    struct { uint32_t event, value; } events[Z63_MENU2_EVENTS];
+    uint32_t list_total, list_selected;
+    uint16_t (*list_labels)[FX_Z63_MENU2_LIST_LABEL_UTF16];
+} FxZ63Menu2Slot;
+
+typedef struct {
+    uint32_t used, file_size, cap;
+    void *raw;
+    struct z63_font_block_hdr *blk;
+    uint8_t *hif;
+} FxZ63FontBlock;
+
+typedef struct {
+    _Atomic uint32_t attached;
+    _Atomic uint32_t owner;
+    _Atomic uint32_t generation;
+    _Atomic uint32_t req_seq, req_kind, req_arg0, req_arg1;
+    _Atomic uint32_t claimed_seq, ack_seq;
+    _Atomic int32_t ack_result;
+} FxZ63CallbackSlot;
+
+typedef struct {
+    int32_t fd;
+    uint64_t owner_token;
+    uint32_t used;
+} FxZ63FileSlot;
+
+typedef struct {
+    _Atomic uint32_t lock;
+    uint32_t head, tail, count, sequence;
+    uint32_t kind[Z63_GATE_EVENT_SLOTS];
+    uint32_t key[Z63_GATE_EVENT_SLOTS];
+    uint32_t value[Z63_GATE_EVENT_SLOTS];
+} FxZ63GateEventRing;
+
+typedef struct {
+    _Atomic uint32_t master_on, dev_mode, booted, dirty, save_error, last_save_rc;
+    uint64_t enabled_mask, armed_mask, failed_rollback_mask;
+    uint8_t on_card[Z63_GATE_RECORD_BYTES];
+    uint32_t on_card_valid;
+    int32_t last_result;
+    FxZ63GateEventRing events;
+} FxZ63GateState;
+
+typedef struct {
+    FxZ63FontBlock blocks[Z63_FONT_BLOCKS];
+    int32_t file_fd;
+    uint32_t file_size;
+    _Atomic uint32_t font_active;
+    uint8_t stock_font_default;
+    uint8_t autoload_done;
+    uint8_t pad[2];
+} FxZ63FontState;
+
+typedef struct {
+    FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
+    uint64_t gate_used;
+    uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
+    _Atomic uint32_t dirty;
+} FxZ63Menu2State;
+
+typedef struct FxZ63FeatureState {
+    FxPlatform platform;
+    FxNamedBinding bindings[Z63_MAX_MERGED_BINDINGS];
+    FxZ63GateState gate;
+    FxZ63FontState font;
+    FxZ63Menu2State menu2;
+    FxZ63CallbackSlot callbacks[Z63_CALLBACK_SLOTS];
+    FxZ63FileSlot files[Z63_FILE_SLOTS];
+    FxNativeMenu cat_menus[4];
+    FxNativeMenu own_menu;
+    FxNativeMenu list_menu;
+    FxNativeMenu about_menu;
+    uint8_t cat_built[4];
+    uint8_t own_built, list_built, about_built;
+    uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced;
+    FxNativeRow donor_row;
+    uint16_t status_buf[64];
+    uint16_t about_port_buf[64];
+    uint16_t about_loader_buf[64];
+} FxZ63FeatureState;
+
+/* Accessor helper */
+static inline FxZ63FeatureState *fx_z63_fs(FxPortState *s) {
+    return s ? (FxZ63FeatureState *)s->feature_state : 0;
+}
+
+/* --- z63_ext_gate.c --- */
+void fx_z63_gate_init(FxZ63FeatureState *fs);
+int fx_z63_gate_record_encode(int master_on, uint64_t enabled_mask,
+                              uint8_t out[Z63_GATE_RECORD_BYTES]);
+int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
+                              int *out_master_on, uint64_t *out_enabled_mask);
+uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id);
+int fx_z63_gate_code_bit(uint32_t id_code, uint32_t *out_bit);
+void fx_z63_gate_boot_from_card(FxPortState *s);
+int fx_z63_gate_save_to_card(FxPortState *s);
+int fx_z63_gate_set_master(FxPortState *s, int on);
+int fx_z63_gate_set_dev_mode(FxPortState *s, int on);
+int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on);
+int fx_z63_gate_get_feature(FxZ63FeatureState *fs, uint32_t id_code);
+int fx_z63_gate_restore_factory(FxPortState *s);
+void fx_z63_gate_publish_setting(FxZ63FeatureState *fs, uint32_t key, uint32_t value);
+FxResult fx_z63_gate_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
+                              FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                              const FxServiceRequest *q, FxServiceReply *a);
+
+/* --- z63_font_runtime.c --- */
+void fx_z63_font_init(FxZ63FeatureState *fs);
+void fx_z63_font_autoload(FxPortState *s);
+void fx_z63_font_detach(FxPortState *s);
+FxResult fx_z63_font_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
+                              FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                              const FxServiceRequest *q, FxServiceReply *a);
+
+/* --- z63_menu_svc.c --- */
+void fx_z63_menu_svc_init(FxZ63FeatureState *fs);
+void fx_z63_menu_svc_free(FxZ63FeatureState *fs);
+void fx_z63_menu2_push_event(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value);
+uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
+                                  FxZ63Menu2Slot **out, uint32_t cap);
+uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
+                                FxZ63Menu2Slot **out, uint32_t cap);
+FxZ63Menu2Slot *fx_z63_menu2_find_by_id(FxZ63FeatureState *fs, const char *id);
+uint32_t fx_z63_menu2_find_by_gate(FxZ63FeatureState *fs, uint32_t gate_code);
+FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
+                              FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                              const FxServiceRequest *q, FxServiceReply *a);
+
+/* --- z63_core_svcs.c --- */
+void fx_z63_core_svcs_init(FxZ63FeatureState *fs);
+int fx_z63_file_rel_allowed(const char *name, uint32_t name_bytes);
+FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
+                                  FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                                  const FxServiceRequest *q, FxServiceReply *a);
+FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
+                                     FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                                     const FxServiceRequest *q, FxServiceReply *a);
+FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
+                              FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                              const FxServiceRequest *q, FxServiceReply *a);
+
+/* --- z63_menu_ui.c --- */
+int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *profile,
+                              const uintptr_t callbacks[5], FxNativeEntry *out,
+                              uint32_t capacity, uint32_t *count_out);
+FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, int *handled);
+uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row_id,
+                          int *enabled, int *handled);
+
+/* --- z63_menu_text.c --- */
+int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
+                            const uint16_t **text, uint32_t *bytes);
+
+#endif

@@ -1,0 +1,315 @@
+"""Host unit tests for Milestone 2A Z6III gate, menu2, callback, and file services."""
+from __future__ import annotations
+
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+HARNESS = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "src/platform/z63_c201/z63_features.h"
+
+static FxPortState g_port;
+static FxZ63FeatureState g_fs;
+static FxPtp g_ptp;
+static int g_font_detached;
+static int g_linux_revoked;
+static int g_ptp_enabled;
+static uint32_t g_refreshed;
+static int32_t g_open_fd = -1;
+static uint8_t g_mock_file[64];
+static uint32_t g_mock_file_len;
+
+static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
+    (void)f; (void)a;
+    if (p && strstr(p, "GATE.NEW")) return 42;
+    if (p && strstr(p, "GATE.CFG") && g_mock_file_len) return 41;
+    return -1;
+}
+static uint32_t mock_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
+    (void)fd;
+    uint32_t c = n < g_mock_file_len ? n : g_mock_file_len;
+    memcpy(buf, g_mock_file, c);
+    *done = c;
+    return 0u;
+}
+static uint32_t mock_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) {
+    (void)fd; (void)x;
+    uint32_t c = n <= sizeof(g_mock_file) ? n : (uint32_t)sizeof(g_mock_file);
+    memcpy(g_mock_file, buf, c);
+    g_mock_file_len = c;
+    *done = c;
+    return 0u;
+}
+static uint32_t mock_close(int32_t fd) { (void)fd; g_open_fd = -1; return 0u; }
+static uint32_t mock_unlink(const char *p) { (void)p; return 0u; }
+static uint32_t mock_rename(const char *a, const char *b) { (void)a; (void)b; return 0u; }
+
+FxPortState *fx_port_state(void) { return &g_port; }
+void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
+void fx_port_release(void *p) { free(p); }
+FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
+void fx_ptp_enable(FxPtp *p, int on) { (void)p; g_ptp_enabled = on; }
+void fx_linux_revoke(void) { g_linux_revoked = 1; }
+void fx_port_refresh_page(FxPortState *s, FxNativePage *pg) { (void)s; (void)pg; ++g_refreshed; }
+void fx_z63_font_detach(FxPortState *s) { (void)s; g_font_detached = 1; }
+
+/* Satisfy FX_PORT_CARD_* indirect calls by overriding pointers in host test via wrapper macros. */
+#define MOCK_IO_DEFINED 1
+'''
+
+# To avoid executing raw firmware hex addresses from FX_PORT_CARD_READ/WRITE/CLOSE on host,
+# we test the pure/service functions directly with a tiny platform_port_profile.h stub!
+STUB_PROFILE = r'''
+#ifndef FX_PLATFORM_PORT_PROFILE_H
+#define FX_PLATFORM_PORT_PROFILE_H
+#include <stdint.h>
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a);
+uint32_t test_card_unlink(const char *p);
+uint32_t test_card_rename(const char *a, const char *b);
+uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done);
+uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x);
+uint32_t test_card_close(int32_t fd);
+#define FX_PORT_CARD_READ ((uintptr_t)test_card_read)
+#define FX_PORT_CARD_WRITE ((uintptr_t)test_card_write)
+#define FX_PORT_CARD_CLOSE ((uintptr_t)test_card_close)
+#define FX_PORT_CARD_DIR_OPEN ((uintptr_t)0)
+#define FX_PORT_CARD_DIR_CLOSE ((uintptr_t)0)
+#define FX_PORT_CARD_DIR_NEXT ((uintptr_t)0)
+#define FX_PORT_CARD_OPEN ((uintptr_t)test_card_open)
+#define FX_PORT_CARD_UNLINK ((uintptr_t)test_card_unlink)
+#define FX_PORT_CARD_RENAME ((uintptr_t)test_card_rename)
+#define FX_PORT_HEAP_ALLOCATE ((uintptr_t)0)
+#define FX_PORT_HEAP_RELEASE ((uintptr_t)0)
+#define FX_PORT_TASK_DELAY ((uintptr_t)0)
+#define FX_PORT_SETUP_PAGE_ID 690u
+#define FX_PORT_SETUP_STOCK_ROW_COUNT 50u
+#define FX_PORT_SETUP_TEMPLATE_ROW_INDEX 47u
+#define FX_PORT_STOCK_TEXT_COUNT 3285u
+#define FX_PORT_STOCK_LANGUAGE_COUNT 29u
+#define FX_PORT_SETUP_DESCRIPTOR 0u
+#define FX_PORT_FONT_MAP_ROOT 0u
+#define FX_PORT_TEXT_ATTR_ROOT 0u
+#define FX_PORT_MENU_NAV_TABLE 0u
+#define FX_PORT_MENU_STAY_SELECTOR 0u
+#define FX_PORT_GUI_MUTEX 0u
+#define FX_PORT_GUI_LOCK_FN 0u
+#define FX_PORT_GUI_UNLOCK_FN 0u
+#define FX_PORT_GUI_FIND_ROW 0u
+#define FX_PORT_GUI_ROW_CHILD 0u
+#define FX_PORT_GUI_MARK_DIRTY 0u
+#define FX_PORT_GUI_VALUE_CHILD_ID 0u
+#define FX_PORT_GUI_COMPOSITOR_SUBMIT 0u
+#define FX_PORT_GUI_COMPOSITOR_CTX 0u
+#define FX_PORT_DDR_MIN 0u
+#define FX_PORT_DDR_MAX UINT64_MAX
+#define FX_TARGET_MODEL "Nikon Z6III"
+#define FX_TARGET_VERSION "C 2.01"
+#define FX_TARGET_RECORD_IDENTITY 630201u
+#define FX_TARGET_BOOT_DRIVE 'B'
+#endif
+'''
+
+MAIN_TEST = r'''
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
+uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
+uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
+uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
+uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
+uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
+
+static void test_gate(void) {
+    memset(&g_port, 0, sizeof(g_port));
+    memset(&g_fs, 0, sizeof(g_fs));
+    g_port.feature_state = &g_fs;
+    fx_z63_gate_init(&g_fs);
+
+    uint8_t rec[Z63_GATE_RECORD_BYTES];
+    assert(fx_z63_gate_record_encode(1, Z63_GATE_DEFAULT_MASK | Z63_GATE_VOLATILE_DEV_MASK, rec) == Z63_GATE_OK);
+    int m = 0; uint64_t mask = 0;
+    assert(fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask) == Z63_GATE_OK);
+    assert(m == 1);
+    assert(mask == Z63_GATE_DEFAULT_MASK);
+    assert((mask & Z63_GATE_VOLATILE_DEV_MASK) == 0u);
+
+    /* Corrupt CRC rejected */
+    rec[20] ^= 0xffu;
+    assert(fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask) != Z63_GATE_OK);
+
+    /* FXGT3 backward compat */
+    rec[20] ^= 0xffu;
+    rec[4] = '3';
+    /* Recompute CRC-32 */
+    uint32_t crc = 0xffffffffu;
+    for (uint32_t i = 0; i < 20u; ++i) {
+        crc ^= rec[i];
+        for (uint32_t b = 0; b < 8u; ++b)
+            crc = (crc >> 1) ^ ((uint32_t)(-(int32_t)(crc & 1u)) & 0xedb88320u);
+    }
+    crc = ~crc;
+    memcpy(rec + 20, &crc, 4u);
+    assert(fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask) == Z63_GATE_OK);
+    assert(m == 1 && mask == Z63_GATE_DEFAULT_MASK);
+
+    /* Master OFF skips unarmed rollbacks and clears dev_mode */
+    assert(fx_z63_gate_set_dev_mode(&g_port, 1) == Z63_GATE_OK);
+    assert(atomic_load(&g_fs.gate.dev_mode) == 1u);
+    g_font_detached = g_linux_revoked = 0;
+    assert(fx_z63_gate_set_master(&g_port, 0) == Z63_GATE_OK);
+    assert(g_fs.gate.failed_rollback_mask == 0u);
+    assert(atomic_load(&g_fs.gate.dev_mode) == 0u);
+    assert(g_linux_revoked == 1);
+
+    /* Dev mode strictly gated on master_on (3B) */
+    assert(fx_z63_gate_set_dev_mode(&g_port, 1) == Z63_GATE_ERR_GATED);
+    assert(atomic_load(&g_fs.gate.dev_mode) == 0u);
+
+    /* Save/boot round-trip on active B: drive */
+    assert(fx_z63_gate_set_master(&g_port, 1) == Z63_GATE_OK);
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_OK);
+    assert(g_mock_file_len == Z63_GATE_RECORD_BYTES);
+    atomic_store(&g_fs.gate.booted, 0u);
+    fx_z63_gate_boot_from_card(&g_port);
+    assert(atomic_load(&g_fs.gate.booted) == 1u);
+    assert(atomic_load(&g_fs.gate.master_on) == 1u);
+}
+
+static void test_menu2(void) {
+    fx_z63_menu_svc_init(&g_fs);
+    uint64_t cookie = 0u;
+    FxPlatformOwner own = {.owner = 7u, .generation = 1u};
+    FxServiceRequest q; FxServiceReply a;
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_ATTACH, 0, &own, 99u, &cookie, 0, 0) == FX_OK);
+
+    /* PLACE_INFO */
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_PLACE_INFO;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_CAT_SYSTEM)) != 0u);
+
+    /* REGISTER 488 B */
+    FxZ63Menu2Row row;
+    memset(&row, 0, sizeof(row));
+    row.size = sizeof(row); row.version = FX_Z63_MENU2_VERSION;
+    strcpy(row.id, "lang_switch");
+    row.place = FX_Z63_MENU_PLACE_CAT_SYSTEM;
+    row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    row.order = 10; row.visible = 1u; row.enabled = 1u;
+    row.title_zh[0] = 'L';
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+    q.bytes = sizeof(row); memcpy(q.data, &row, sizeof(row));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    uint32_t handle = (uint32_t)a.value[0];
+    assert(handle == 1u);
+
+    /* UPDATE 148 B */
+    FxZ63Menu2Update upd;
+    memset(&upd, 0, sizeof(upd));
+    upd.handle = handle; upd.value = 1u; upd.visible = 1u; upd.enabled = 1u;
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
+    q.bytes = sizeof(upd); memcpy(q.data, &upd, sizeof(upd));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    assert(g_fs.menu2.slots[0].value == 1u);
+
+    /* Push & pop EVENT 16 B */
+    fx_z63_menu2_push_event(&g_fs.menu2.slots[0], 1u, 1u);
+    uint32_t req2[2] = {handle, 0u};
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_EVENT;
+    q.bytes = 8u; memcpy(q.data, req2, 8u);
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    assert(a.bytes == sizeof(FxZ63Menu2Event));
+
+    /* LIST_SET 600 B */
+    FxZ63Menu2ListChunk chunk;
+    memset(&chunk, 0, sizeof(chunk));
+    chunk.handle = handle; chunk.total = 3u; chunk.offset = 0u; chunk.count = 3u; chunk.selected = 1u;
+    chunk.labels[0][0] = 'A'; chunk.labels[1][0] = 'B'; chunk.labels[2][0] = 'C';
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_LIST_SET;
+    q.bytes = sizeof(chunk); memcpy(q.data, &chunk, sizeof(chunk));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    assert(g_fs.menu2.slots[0].list_total == 3u && g_fs.menu2.slots[0].list_labels[1][0] == 'B');
+
+    /* DETACH cleans up slots & frees list buffer */
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 99u, &cookie, 0, 0) == FX_OK);
+    assert(!g_fs.menu2.slots[0].in_use && !g_fs.menu2.slots[0].list_labels);
+}
+
+static void test_file_and_callbacks(void) {
+    fx_z63_core_svcs_init(&g_fs);
+    assert(fx_z63_file_rel_allowed("LANG.CFG", 8u) == 1);
+    assert(fx_z63_file_rel_allowed("FONTS\\ZH_CN.HIF", 15u) == 1);
+    assert(fx_z63_file_rel_allowed("..\\SECRET", 9u) == 0);
+    assert(fx_z63_file_rel_allowed("A:\\FENESTRA\\X", 13u) == 0);
+    assert(fx_z63_file_rel_allowed("\\ROOT", 5u) == 0);
+    assert(fx_z63_file_rel_allowed("BAD*.CFG", 8u) == 0);
+    assert(fx_z63_file_rel_allowed("a/./b", 5u) == 0);
+
+    uint64_t cookie = 0u;
+    FxPlatformOwner own = {.owner = 5u, .generation = 2u};
+    FxServiceRequest q; FxServiceReply a;
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    assert(fx_z63_callback_resource(0, FX_RESOURCE_ATTACH, 0, &own, 1u, &cookie, 0, 0) == FX_OK);
+    FxZ63CallbackFeature cf = {FX_Z63_CB_ZH_FONT, 0u};
+    q.arg[2] = FX_Z63_CB_ATTACH; q.bytes = sizeof(cf); memcpy(q.data, &cf, sizeof(cf));
+    assert(fx_z63_callback_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_OK);
+    atomic_store(&g_fs.callbacks[0].req_kind, 1u);
+    atomic_store(&g_fs.callbacks[0].req_seq, 7u);
+    q.arg[2] = FX_Z63_CB_POLL;
+    assert(fx_z63_callback_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_OK);
+    assert(a.value[0] == 7u && a.value[1] == 1u);
+    FxZ63CallbackAck ack = {FX_Z63_CB_ZH_FONT, 7u, 0u, 0u};
+    q.arg[2] = FX_Z63_CB_ACK; q.bytes = sizeof(ack); memcpy(q.data, &ack, sizeof(ack));
+    assert(fx_z63_callback_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_OK);
+    assert(atomic_load(&g_fs.callbacks[0].ack_seq) == 7u);
+}
+
+int main(void) {
+    test_gate();
+    test_menu2();
+    test_file_and_callbacks();
+    printf("Z63 MILESTONE 2 HOST TESTS PASS\n");
+    return 0;
+}
+'''
+
+
+class Z63Milestone2HostTests(unittest.TestCase):
+    def test_gate_menu2_file_and_callbacks(self) -> None:
+        cc = shutil.which('clang')
+        if not cc:
+            self.skipTest('clang not installed')
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
+            src = tdir / 'harness.c'
+            src.write_text(HARNESS + MAIN_TEST, encoding='utf-8')
+            exe = tdir / 'harness'
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
+                f'-I{ROOT / "src/platform/common"}',
+                str(src),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS', run.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

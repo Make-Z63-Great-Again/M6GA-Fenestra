@@ -8,10 +8,13 @@
 #define DENIED UINT32_C(0x80000001)
 
 static int module_path(const char *p) {
-    static const char suffix[]=":\\FENESTRA\\";
+    static const char suffix[]=":\\FENESTRA\\", sub[]="PLUGINS\\";
     if(!p || p[0]!=fx_port_active_drive())return 0;
     for(uint32_t i=0;i<sizeof(suffix)-1u;++i)if(p[1u+i]!=suffix[i])return 0;
     p+=sizeof(suffix);
+    int in_sub=1;
+    for(uint32_t i=0;i<sizeof(sub)-1u;++i)if(p[i]!=sub[i]){in_sub=0;break;}
+    if(in_sub)p+=sizeof(sub)-1u;
     uint32_t n=0;
     while(n<36u && p[n])++n;
     if(n<5u || n>35u || p[n-4u]!='.' || p[n-3u]!='w' || p[n-2u]!='l' || p[n-1u]!='m')return 0;
