@@ -1,10 +1,12 @@
 # Getting started
 
+> **Three-repo split for Nikon Z6III (C2.01):** this repository (`M6GA-Fenestra`) builds only the shared Core (`FENESTRA/BOOT.BIN`), the Z6III C2.01 Port (`FENESTRA/PORTS/P_236BBD.BIN`), and SDK/host tools. The NOR card-boot loader `.zplugin` lives in [M6GA-Loader](https://github.com/Make-Z63-Great-Again/M6GA-Loader) (recommended `v0.1.4+`), and portable EL0 `.wlm` plugins live in [M6GA-Plugins](https://github.com/Make-Z63-Great-Again/M6GA-Plugins). Removed commands from the legacy monorepo (`dist`, `card-loader`, `build`, `zplugin-inspect`) are no longer part of this repository.
+
 ## 1. Choose a workflow
 
-- **Install a release on camera**: use **[AnyZCam](https://github.com/AnyZcam)** (**ZFlashKit** GUI or **ZFlashCli** CLI) to install the target's `.zplugin` file (`*-loader.zplugin` recommended, or standalone embedded `*.zplugin`) and copy `FENESTRA/` to your memory card. Neither Python, LLVM, nor keys are required to install prebuilt `.zplugin` deliverables. If upgrading from any pre-v1.0 `FNB1` or pre-release draft `FNB2`/`loader_abi = 2` loader, flash the finalized v1.0 `FNB3+FPI1` (`loader_abi = 3`) `*-loader.zplugin` together with the updated `BOOT.BIN` and `PORTS/P_<TAG6>.BIN` — card-only updates apply across builds sharing the finalized v1.0 `FNB3+FPI1` contract (whose extensible `24..256 B` header, `16 MiB` PIE DDR loading, and semantic `FxCorePort` v2 ABI decoupling allow future `1.x` Core updates without NOR re-flashing or Port rebuilds). Note also that v1.0 uses strict `8.3` per-firmware startup journals (`B_<TAG6>.FLG`, `S_<TAG6>.0/1`) rather than pre-v1.0 `BOOT.FLAG`/`STARTUP.0/1`, so upgrading from legacy `main` starts clean with `Enable: Off` (legacy files may be deleted). See [AnyZCam installation and `.zplugin` deliverables](anyzcam.md).
-- **Build AnyZCam deliverables from source**: install Python 3.11+, LLVM (`clang`, `ld.lld`, `llvm-objcopy`, `llvm-nm`), and `requirements.txt`, and supply the unencrypted stock `MAIN`/`EG` application image or a `128 MiB` `P0` SPI NOR dump (for example from `ZFlashCli dump P0`). **No firmware repacking and no secret keys are required.**
-- **Develop `.wlm` modules**: install Python 3.11+ and LLVM. Original firmware images and keys are not required. Build target-pinned modules with `--target zr-c110` / `--target z9-c532` / `--target z63-c201`, or cross-camera portable EL0 modules with `--portable`.
+- **Install a release on camera**: install the Z6III C2.01 `.zplugin` loader from **[M6GA-Loader](https://github.com/Make-Z63-Great-Again/M6GA-Loader)** using **[AnyZCam](https://github.com/AnyZcam)** (**ZFlashKit** GUI or **ZFlashCli** CLI), then copy `FENESTRA/` from the `M6GA-Fenestra` release (`BOOT.BIN` + `PORTS/P_236BBD.BIN`) to the root of your CFexpress (`A:`) or SD (`B:`) card. Neither Python, LLVM, nor keys are required to install prebuilt releases.
+- **Build Core and Port from source**: install Python 3.11+, LLVM (`clang`, `ld.lld`, `llvm-objcopy`, `llvm-nm`), and `requirements.txt`, and supply the unencrypted stock Z6III C2.01 `EG` application image. **No firmware repacking and no secret keys are required.**
+- **Develop `.wlm` modules**: install Python 3.11+ and LLVM (no firmware images or keys required). Export the SDK with `make sdk` or build portable EL0 modules in [M6GA-Plugins](https://github.com/Make-Z63-Great-Again/M6GA-Plugins).
 
 ## 2. Prepare a workspace
 
@@ -26,58 +28,53 @@ For USB/PTP host debugging tools, also install `requirements-host.txt`. Linux Py
 
 Confirm that `clang --version`, `ld.lld --version`, `llvm-objcopy --version`, and `llvm-nm --version` are available on `PATH` and target `aarch64-none-elf`.
 
-## 3. Build a complete AnyZCam distribution (`dist`)
+## 3. Quick build with `Makefile` (macOS / Linux)
 
-Build all `.zplugin` installers and the shared multi-camera `card/FENESTRA/` directory in one command (supply one or more `--firmware TARGET=PATH` pairs):
-
-```sh
-python fenestra.py dist \
-  --firmware zr-c110=inputs/zr-c110-main.bin \
-  --firmware z9-c532=inputs/z9-c532-main.bin \
-  --firmware z63-c201=inputs/eg2010_0201i0.bi \
-  --output build/dist
-```
-
-`build/dist` must not already exist. The packager builds inside a sibling temporary staging directory and publishes atomically only after every target and `manifest.json` succeed (deleting the staging directory on any failure so no partial bundle is left behind). It verifies each stock input's complete SHA-256, checks 24-bit `<TAG6>` uniqueness across profiles, compiles and verifies the card-boot loaders, the single shared `FNB3` `BOOT.BIN` Core, per-camera `PORTS/P_<TAG6>.BIN` Ports, and standalone embedded cores, replay-verifies every `.zplugin` against the stock image, and writes:
-
-- `build/dist/plugins/zr-fenestra-c110-loader.zplugin`, `z9-fenestra-c532-loader.zplugin`, and `z6iii-fenestra-c201-loader.zplugin` (recommended card-boot hooks)
-- `build/dist/plugins/zr-fenestra-c110.zplugin`, `z9-fenestra-c532.zplugin`, and `z6iii-fenestra-c201.zplugin` (standalone embedded builds; omit with `--no-embedded`)
-- `build/dist/card/FENESTRA/` (single shared `BOOT.BIN`, plus `PORTS/P_606D61.BIN`, `PORTS/P_6380DE.BIN`, and `PORTS/P_D78E4D.BIN`)
-- `build/dist/manifest.json` (records `requires_card_files`, full `fenestra_install_files`, and per-target `arena_budget` sizes & headroom)
-
-## 4. Build individual targets
-
-Build only the lightweight card-boot loader `.zplugin` for a single target:
+`Makefile` wraps `tools/make_card_file.py` and automatically discovers Homebrew LLVM (no manual `FENESTRA_LLVM_BIN` needed in the typical macOS setup):
 
 ```sh
-python fenestra.py card-loader --target zr-c110 --firmware inputs/zr-c110-main.bin --output build/zr-loader
-python fenestra.py card-loader --target z9-c532 --firmware inputs/z9-c532-main.bin --output build/z9-loader
+# Build card_file/FENESTRA/BOOT.BIN + PORTS/P_236BBD.BIN
+make card FIRMWARE=inputs/eg2010_0201i0.bi
+
+# Build a release zip (core + port only, or include M6GA-Plugins)
+make release-zip FIRMWARE=inputs/eg2010_0201i0.bi
+make release-zip FIRMWARE=inputs/eg2010_0201i0.bi PLUGINS_DIR=../M6GA-Plugins
+
+# Export SDK headers/tools, run sanitization check, and run tests
+make sdk
+make check
+make test FIRMWARE=inputs/eg2010_0201i0.bi
 ```
 
-Build the shared card Core once and per-camera card Ports separately (`zr-c110` also accepts `--no-native-capture`, and opt-in `--sensor-trace` / `--event-trace`; default `fenestra.py dist` builds PIE DDR images up to `16 MiB` each — currently leaving `> 16.5 MiB` headroom on `zr-c110`, `z9-c532`, and `z63-c201` — and omits legacy hardcoded trace hooks in favor of the USB Debug `op=9` binary loader for custom on-demand diagnostics):
+## 4. Build individual components (`fenestra.py`)
+
+Build the shared card Core and the Z6III C2.01 card Port directly (useful on Windows PowerShell or custom build scripts):
 
 ```sh
-python fenestra.py card-core --output build/card-core
-python fenestra.py card-port --target zr-c110 --firmware inputs/zr-c110-main.bin --core build/card-core --output build/zr-card
-python fenestra.py card-port --target z9-c532 --firmware inputs/z9-c532-main.bin --core build/card-core --output build/z9-card
+python -B fenestra.py card-core --output build/card-core --overwrite
+python -B fenestra.py card-port --target z63-c201 --firmware inputs/eg2010_0201i0.bi --core build/card-core --output build/z63-card --overwrite
 ```
 
-Build only a standalone embedded `.zplugin` with full platform reconstruction and Unicorn namespace checks:
+Export the SDK bundle for out-of-tree `.wlm` plugin builds:
 
 ```sh
-python fenestra.py build --target zr-c110 --firmware inputs/zr-c110-main.bin --output build/zr-embedded
-python fenestra.py build --target z9-c532 --firmware inputs/z9-c532-main.bin --output build/z9-embedded
+python -B fenestra.py export-sdk --output build/sdk --overwrite
 ```
 
-## 5. Inspect and verify `.zplugin` deliverables
-
-Replay-verify any `.zplugin` file offline against the stock `MAIN`/`EG` image or `128 MiB` `P0` NOR dump:
+Build a standalone portable EL0 `.wlm` module (official plugins live in [M6GA-Plugins](https://github.com/Make-Z63-Great-Again/M6GA-Plugins)):
 
 ```sh
-python fenestra.py zplugin-inspect build/dist/plugins/zr-fenestra-c110-loader.zplugin \
-  --target zr-c110 \
-  --original inputs/zr-c110-main.bin
+python -B fenestra.py module path/to/module.c --id mymod --portable --output-dir build/mymod --overwrite
 ```
+
+## 5. Run checks and tests
+
+```sh
+make check
+make test FIRMWARE=inputs/eg2010_0201i0.bi
+```
+
+`tools/check_public_export.py` verifies there are no leaked firmware bytes, secrets, or local absolute paths (ignoring `.git`, `build`, `card_file`, `__pycache__`, and `.venv`).
 
 ## 6. Camera controls and modules
 

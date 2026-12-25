@@ -1,26 +1,66 @@
 # Fenestra for Nikon Z6III (C2.01)
 
-**当前唯一主线为 Z6III C2.01**：本仓公开 C2.01 Fenestra 源码、通用 Core/SDK、宿主工具、卡 IO devtools 与测试。本快照以 `J-X-C-Z/w1-owner-decisions`（`0b6c4a9`）为主干，并整合卡 IO devtools（`J-X-C-Z/devtools-cardio-20261219`，`37f5d30`）。
+**当前唯一主线为 Z6III C2.01（三仓拆分架构）**：本仓负责共享 Core（`BOOT.BIN`）、Z6III C2.01 Port（`PORTS/P_236BBD.BIN`）、SDK/宿主工具与测试。
+
+| 仓库 | 职责 |
+| --- | --- |
+| [M6GA-Loader](https://github.com/Make-Z63-Great-Again/M6GA-Loader) | NOR card-boot Loader `.zplugin`（Z6III C2.01，推荐 `v0.1.4+`） |
+| **M6GA-Fenestra（本仓）** | 共享 Core（`FENESTRA/BOOT.BIN`）+ Z6III C2.01 Port（`FENESTRA/PORTS/P_236BBD.BIN`）+ SDK / 工具 / 测试 |
+| [M6GA-Plugins](https://github.com/Make-Z63-Great-Again/M6GA-Plugins) | 可移植 EL0 `.wlm` 插件（如 `safe_format`、`shutter`、`vorient`、`lang_switch`、`grid_unlock`、`debug_bridge`） |
 
 > 若仓库中保留 `z63-c202`（`src/platform/z63_c202` 等）目录，仅为历史参考与结构对照；它不是 C2.01 地址、门禁、构建或验收入口。C2.01 开发与验收请以 `src/platform/z63_c201/` 为准。
 
-## 本基线已包含
+## 本基线已包含（`v0.3.0-alpha.1`）
 
-- **C2.01 `FX_SDK_NATIVE`（`core.hooks` 能力位）与 `FDBG v2`** 调试桥协议/CLI，以及卡 IO devtools：标准 PTP/MTP 读全卡、FDBG 卡 FS 回退、`A:\FENESTRA` 受控写入/备份/回滚/闭环部署。
-- **门禁与生命周期**：隐藏项拒绝激活；可见开关中 `cfgmenu`、`false_color`、`gyro_gcsv`、`af_subject_overlay`、`compose` 等默认关闭，旧 `GATE.CFG` 已保存的开关状态仍按原值加载、不被默认值覆盖；已停用的旧开关 `battery_guard`（bit 0）、`paired_hdr`（bit 8）标为隐藏位，位号保留、旧 `GATE.CFG` 仍可读取并忽略这些位；新增默认关闭的 `card_write`（仅相机菜单可开启，主机无法远程开启）。
-- **隐藏服务首次打开被拒绝后的等待重试（hidden-open 15/15）**：六个 EL0 客户端不再因首次 `FX_CAPABILITY` 直接 FAULT。
-- **`01-worker` 32 B 修复**，以及 15 个 C2.01 WLM 的显式能力/绑定矩阵。
-- **视频菜单与文案**：View Assist 与卡上 33³ LUT 槽位；自定义子页不显示“返回”行，菜单与帮助文案已人话化。
+- **三仓职责拆分与一键构建**：已移除历史遗留的 `card-loader`、`build_dist`、`modules/`、`wlm-src/`；新增跨平台 `Makefile` 与 `tools/make_card_file.py`（自动探测 Homebrew LLVM，零环境变量即可构建）。
+- **安全门禁与单卡槽兼容**：
+  - 开发者模式（`debug_bridge` + `card_write`）严格易失，重启时在 `FXGT4` 编解码、`MODULES.CFG` 回退、启动包加载与同步路径全部剥离，不会跨重启保持开启。
+  - `GATE.CFG` 损坏或解析失败时（含延迟校验）保持 `safe_format` 开启（fail-closed）。
+  - `FxFileInfo.boot_drive` 暴露当前启动盘符（`'A'` / `'B'`），支持单 SD 卡（`B:\FENESTRA\`）与 CFexpress（`A:\FENESTRA\`）启动及受控路径隔离。
+- **核心能力与菜单响应**：
+  - 接入快门声（Type A–E、慢门/B 门拆分门控、尾音静音）、3-hook 录制起点方向锁定、`camera.system.language` v1（36 语言解锁）与 `camera.display.grid` v1（照片/视频参考线 0–8 解锁）。
+  - 统一使用 `fx_z63_recording_phase()` 替代分散的录制状态裸地址读取。
+  - 修复二级菜单（`menu2`）动态选项“慢一拍”显示延迟（`s_update_seq` + 文本即时刷新与最长 500 ms 等待）。
+- **C2.01 `FX_SDK_NATIVE`（`core.hooks` 能力位）与 `FDBG v2`** 调试桥协议/CLI，以及卡 IO devtools：标准 PTP/MTP 读全卡、FDBG 卡 FS 回退、`A:\FENESTRA` / 启动盘 `FENESTRA\` 受控写入/备份/回滚/闭环部署。
 - **3D LUT 与字体工具**：`src/platform/z63_c201/lut3d.c`（33³ `.cube`，4 槽 + OFF）；`tools/ttf2hif.py`、`tools/verify_hif_metrics.py` 与字体校验夹具（仓库不含字体文件）。
 - 照片/视频工具、N-RAW、像素位移、WAV 快门、HEIF/NEFX 等 C2.01 Port 与宿主测试。
 
-首次发布前拿掉的功能见 [docs/z63-removed-features.md](docs/z63-removed-features.md)。
+首次发布前拿掉的功能见 [docs/z63-removed-features.md](docs/z63-removed-features.md)；已知问题见 [docs/z63-known-issues-20261224.md](docs/z63-known-issues-20261224.md)。
 
-公开扩展仍须遵守前像、owner/generation 租约、回滚与生命周期门禁；Flash/NOR/NAND 写擦除、内部 NVM 写、刷机与任意地址写均被禁止。卡写入默认关闭，仅允许 `A:\FENESTRA\` 下受控文件操作（单文件 16 MiB、总量 64 MiB），主机无法远程开启。
+公开扩展仍须遵守前像、owner/generation 租约、回滚与生命周期门禁；Flash/NOR/NAND 写擦除、内部 NVM 写、刷机与任意地址写均被禁止。卡写入默认关闭，仅允许当前启动盘 `FENESTRA\` 下受控文件操作（单文件 16 MiB、总量 64 MiB），主机无法远程开启。
 
 ## 从源码构建
 
-需要一个本地未加密的 88,830,365 字节 Nikon Z6III C2.01 原厂应用镜像（不要提交到仓库），以及 Python 3.12 + LLVM 工具链（`clang`、`ld.lld`、`llvm-objcopy`、`llvm-nm`）。PowerShell 示例（PATH 按本机工具链调整）：
+需要一个本地未加密的 Nikon Z6III C2.01 原厂应用镜像（不要提交到仓库），以及 Python 3.11+ 和 LLVM 工具链（`clang`、`ld.lld`、`llvm-objcopy`、`llvm-nm`）。
+
+### 推荐：`Makefile` 一键构建（macOS / Linux）
+
+`tools/make_card_file.py` 会自动探测 Homebrew LLVM 等常见路径，通常无需手动设置 `FENESTRA_LLVM_BIN`：
+
+```sh
+# 仅构建 Core（FENESTRA/BOOT.BIN）
+make boot
+
+# 构建 Port（FENESTRA/PORTS/P_236BBD.BIN）
+make port FIRMWARE=/path/to/eg2010_0201i0.bi
+
+# 构建完整卡目录（card_file/FENESTRA/）
+make card FIRMWARE=/path/to/eg2010_0201i0.bi
+
+# 打包发布 zip（默认仅 Core + Port；传入 PLUGINS_DIR 可同时打包 M6GA-Plugins 插件与 BOOTPKG.BIN）
+make release-zip FIRMWARE=/path/to/eg2010_0201i0.bi
+make release-zip FIRMWARE=/path/to/eg2010_0201i0.bi PLUGINS_DIR=../M6GA-Plugins
+
+# 导出 SDK / 脱敏检查 / 构建与前像测试 / 清理
+make sdk
+make check
+make test FIRMWARE=/path/to/eg2010_0201i0.bi
+make clean
+```
+
+产物默认输出至 `card_file/FENESTRA/BOOT.BIN` 与 `card_file/FENESTRA/PORTS/P_236BBD.BIN`（可通过 `CARD_DIR=...`、`BUILD=...`、`PORT_VERSION=...`、`ZIP_OUT=...` 覆盖）。若将 `Z63_STOCK_EG_201` 导出为环境变量，可省略 `FIRMWARE=...`。
+
+### 直接调用 `fenestra.py`（Windows PowerShell 示例）
 
 ```powershell
 $env:PATH = "<toolchain-bin>;<python-dir>;" + $env:PATH
@@ -32,18 +72,13 @@ python -B fenestra.py card-port --target z63-c201 --firmware <stock-image.bin> -
 
 产物位于 `build/port-z63/FENESTRA/BOOT.BIN` 与 `build/port-z63/FENESTRA/PORTS/P_236BBD.BIN`。源码不内嵌整机固件 SHA-256；`FENESTRA_C201_IMAGE_SHA256` 仅作可选的本地绑定，所有窗口/站点前像仍逐字节校验，任一不符即中止构建。
 
-编译 15 个 WLM 与 `debug_bridge.wlm` 的示例见 [架构文档](docs/fenestra-dev/ARCHITECTURE.md) 和 [调试桥文档](docs/z63-debug-bridge.md)；也可运行：
-
-```powershell
-python -B wlm-src\build_wlm.py --fenestra-sdk . --python python --output-dir build\card\FENESTRA
-python -B fenestra.py module modules\debug_bridge\module.c --id debug_bridge --portable --required 0x310000 --emit-manifest --output-dir build\debug_bridge --overwrite
-```
+便携 `.wlm` 插件请在独立仓库 [M6GA-Plugins](https://github.com/Make-Z63-Great-Again/M6GA-Plugins) 中使用 `make plugins` 构建。
 
 ## 开发入口
 
+- `Makefile`、`tools/make_card_file.py`：一键构建 Core、Port、卡目录、发布 zip 与测试入口。
 - `src/platform/z63_c201/`：C2.01 Port、菜单、RAW/N-RAW、原生视频菜单、3D LUT、调试桥、照片工具与原生服务。
 - `include/`、`core/`、`adapters/`、`src/`：SDK、扩展门禁、绑定、卡调试 FS 与平台适配。
-- `wlm-src/`、`modules/`：C2.01 EL0 模块源码。
 - `host/`、`tools/`：离线主机工具、构建入口、读卡/受控写卡 devtools 与静态检查。
 - `skills/fenestra-devtools/SKILL.md`、`docs/fenestra-dev/CARD-IO-DEVTOOLS.md`：卡 IO devtools 操作说明与边界。
 - `tests/`：宿主回归、编译夹具与前像检查。
@@ -54,7 +89,8 @@ python -B fenestra.py module modules\debug_bridge\module.c --id debug_bridge --p
 ## 验证
 
 ```sh
-python -B tools/check_public_export.py
+make check
+make test FIRMWARE=/path/to/eg2010_0201i0.bi
 python -B -m unittest \
   tests.test_public_export \
   tests.test_z63_services \
@@ -63,7 +99,6 @@ python -B -m unittest \
   tests.test_z63_debug_bridge \
   tests.test_fenestra_devtools \
   tests.test_z63_item51 \
-  tests.test_z63_wlm_matrix \
   tests.test_z63_worker \
   tests.test_z63_hidden_open -v
 ```
@@ -76,7 +111,7 @@ python -B -m unittest \
 - 公开包不内嵌整机固件 SHA-256；源码中的身份常量以占位值表示，本地构建从提供的镜像推导前 6 位标签。窗口前像仍在构建/验证时逐字节校验。
 - 卡 IO devtools 的真机验收（USB 枚举、菜单开关、实际卡读写、低电量阈值绑定）尚未完成；QEMU 中的 USB/PTP 全卡读取也未验证。请先在本地/真机按边界单独验证。
 - 自动化检查不连接相机、不写卡、不启动 QEMU。
-- `SHA256SUMS.txt` 是本快照在本地用原厂镜像构建出的卡包产物校验清单（`BOOT.BIN`、`PORTS/P_236BBD.BIN`、15 个 `.wlm`/manifest、loader `.zplugin`）；用户自备的 `FONTS/ZH_CN.HIF` 不在清单内。
+- `card_file/` / `release-zip` 生成的 `SHA256SUMS.txt` 记录本仓构建的卡包产物校验清单（`FENESTRA/BOOT.BIN`、`FENESTRA/PORTS/P_236BBD.BIN`，以及传入 `PLUGINS_DIR` 时打包的 `FENESTRA/BOOTPKG.BIN` 与 `.wlm`）；不包含 `.zplugin` Loader 或用户自备的 `ZH_CN.HIF` 字体文件。
 
 ## 许可证
 
