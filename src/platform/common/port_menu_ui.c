@@ -250,10 +250,11 @@ static int build_core_and_setup(FxPortState *s, const FxPortHal *hal, FxNativePa
         fx_native_menu_build(fx_port_core_wonder(s), &profile, FX_PORT_WONDER_ID, FX_PORT_TEXT_BASE + 1u,
                              wonder, 2u, callbacks) != FX_OK)
         return 0;
-    memcpy(s->rows + 2u, rows, FX_PORT_SETUP_STOCK_ROW_COUNT * sizeof(*rows));
-    memcpy(s->events + 2u, (const void *)d->events, FX_PORT_SETUP_STOCK_ROW_COUNT * sizeof(uintptr_t));
+    uint32_t extra = fx_port_setup_extra_rows();
+    memcpy(s->rows + extra, rows, FX_PORT_SETUP_STOCK_ROW_COUNT * sizeof(*rows));
+    memcpy(s->events + extra, (const void *)d->events, FX_PORT_SETUP_STOCK_ROW_COUNT * sizeof(uintptr_t));
     uintptr_t link_act = hal->menu.entry_link_action ? hal->menu.entry_link_action : (uintptr_t)fx_port_noop;
-    for (uint32_t r = 0u; r < 2u; ++r) {
+    for (uint32_t r = 0u; r < extra; ++r) {
         s->rows[r] = rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX];
         s->rows[r].word[0] = FX_PORT_TEXT_BASE + r;
         s->rows[r].word[2] = 65535u;
@@ -266,7 +267,7 @@ static int build_core_and_setup(FxPortState *s, const FxPortHal *hal, FxNativePa
     }
     s->setup.rows = (uintptr_t)s->rows;
     s->setup.events = (uintptr_t)s->events;
-    s->setup.count = (uint16_t)(FX_PORT_SETUP_STOCK_ROW_COUNT + 2u);
+    s->setup.count = (uint16_t)(FX_PORT_SETUP_STOCK_ROW_COUNT + extra);
     return 1;
 }
 

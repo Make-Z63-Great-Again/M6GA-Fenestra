@@ -214,6 +214,10 @@ static inline void fx_port_feature_menu_attached(const FxPortHal *hal, FxPortSta
     if (hal->features && hal->features->on_menu_attached) hal->features->on_menu_attached(s);
 }
 
+static inline uint32_t fx_port_setup_extra_rows(void) {
+    return fx_port_hal()->menu.setup_row_id_wonder ? 2u : 1u;
+}
+
 /* Helper macro defining immutable PTP identity strictly from platform_port_profile.h. */
 #define FX_PORT_DEFINE_PTP_IDENTITY(var_name, caps, app_sha, mod_sha, bld_sha) \
     static const FxPtpIdentity var_name = { \

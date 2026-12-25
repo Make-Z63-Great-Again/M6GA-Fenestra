@@ -146,8 +146,13 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         return (int)set_out(d_on ? (li ? u"開發者模式: 開啟" : u"开发者模式: 开启")
                                  : (li ? u"開發者模式: 關閉" : u"开发者模式: 关闭"), text, bytes);
     }
+    static const uint16_t *const cat_tw[4] = {
+        u"相片功能", u"短片功能", u"對焦與模型", u"系統與偵錯"
+    };
+    if (li && off >= 2u && off <= 9u)
+        return (int)set_out(cat_tw[(off - 2u) & 3u], text, bytes);
     static const uint16_t *const sys_zh[29] = {
-        0, 0, u"照片功能 >", u"视频功能 >", u"对焦与模型 >", u"系统与调试 >",
+        0, 0, u"照片功能", u"视频功能", u"对焦与模型", u"系统与调试",
         u"照片功能", u"视频功能", u"对焦与模型", u"系统与调试", 0, u"恢复默认设置",
         u"关于 Fenestra", u"查看版本、许可证和版权说明",
         0, u"当前 Z6III C2.01 Port 版本",

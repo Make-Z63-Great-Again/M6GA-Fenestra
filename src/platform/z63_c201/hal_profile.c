@@ -80,7 +80,7 @@ static const FxPortHal z63_hal = {
         .nav_select_events = {0x2b3u, 0x2b8u, 0x2ccu, 0x2dbu},
         .nav_compact_prefix = 14u, .nav_compact_terminal_index = 55u,
         .page_close_cb = UINT64_C(0x403c32c8), .entry_link_action = 0u,
-        .setup_row_id_fenestra = 0x7ff0u, .setup_row_id_wonder = 0x7ff1u,
+        .setup_row_id_fenestra = 0x7ff0u, .setup_row_id_wonder = 0u,
         .feature_text_slots = 544u,
     },
     .ui = {
