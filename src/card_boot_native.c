@@ -138,12 +138,18 @@ int32_t fx_card_boot_open(void *context,const char *path,uint32_t mode) {
     (void)context;
     if (runtime_media_removed()) { note_rejected_io(); return -1; }
     if(mode!=FX_TEXT_READ || !path)return -1;
+#ifdef FX_BOOT_ROUTE_DRIVE
+    const char active = z63_port_drive();
+    const char drv = (path[0] >= 'a' && path[0] <= 'z') ? (char)(path[0] - 32) : path[0];
+    if ((drv != active && drv != (char)FX_BOOT_DRIVE) || path[1] != ':') return -1;
+    char routed[Z63_PATH_SIZE];
+    path = z63_route_path(active, path, routed);
+    if (!path) return -1;
+    const char final_drv = (path[0] >= 'a' && path[0] <= 'z') ? (char)(path[0] - 32) : path[0];
+    if (final_drv != active) return -1;
+#else
     /* Reject any non-slot-0 boot path during loader/Core bootstrap. */
     if(path[0]!=(char)FX_BOOT_DRIVE || path[1]!=':')return -1;
-#ifdef FX_BOOT_ROUTE_DRIVE
-    char routed[Z63_PATH_SIZE];
-    path=z63_route_path(z63_port_drive(),path,routed);
-    if(!path)return -1;
 #endif
 #if FX_Z63_DEV_DIAG
     const uint64_t t0 = FX_WEAK_HOOK_PRESENT(fx_z63_card_io_note) ? fx_card_boot_clock_ms(0) : 0u;
