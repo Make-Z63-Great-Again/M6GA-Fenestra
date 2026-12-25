@@ -231,4 +231,21 @@ uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row
 int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
                             const uint16_t **text, uint32_t *bytes);
 
+/* --- module_services/services.c (PIE Port link only; stubbed in Core intermediate link) --- */
+enum {
+    FX_Z63_MS_LANGUAGE = 1u,
+    FX_Z63_MS_GRID,
+    FX_Z63_MS_SHUTTER_SOUND,
+    FX_Z63_MS_ORIENTATION,
+    FX_Z63_MS_POWER_STATUS,
+    FX_Z63_MS_HIGHLIGHT,
+    FX_Z63_MS_AF_SUBJECTS,
+    FX_Z63_MS_AF_PREFER
+};
+int fx_z63_port_master_on(void);
+extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
+                                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
+                                               const FxServiceRequest *q, FxServiceReply *a);
+extern void fx_z63_module_services_stop_all(void);
+
 #endif

@@ -207,7 +207,7 @@ def extract_pie_image(elf_path: Path, table: dict) -> dict:
     )
 
 
-def compile_pie_sources(out, name, sources, *, defines=(), timeout=180):
+def compile_pie_sources(out, name, sources, *, defines=(), includes=(), timeout=180):
     inputs = []
     for i, source in enumerate(sources):
         obj = out / f'{name}-{i}.o'
@@ -224,9 +224,12 @@ def compile_pie_sources(out, name, sources, *, defines=(), timeout=180):
             ]
         else:
             args = []
+        inc_args = []
+        for inc in includes:
+            inc_args.extend(('-I', inc))
         run('clang', '--target=aarch64-none-elf', *args, *['-D' + value for value in defines],
             '-I', ROOT / 'include', '-I', ROOT / 'src', '-I', ROOT / 'src/platform/common',
-            '-I', out, '-c', path, '-o', obj, timeout=timeout)
+            '-I', out, *inc_args, '-c', path, '-o', obj, timeout=timeout)
         inputs.append(obj)
     return inputs
 
@@ -437,6 +440,19 @@ def _u32_le(hex_word: str) -> str:
     return hex(int.from_bytes(bytes.fromhex(hex_word), 'little'))
 
 
+def _load_z63_module_service_routes(original):
+    spec = json.loads((ROOT / 'targets/z63-c201-module-services.json').read_text(encoding='utf-8'))
+    out = []
+    for row in spec['routes']:
+        site = int(row['site'], 0)
+        expect = int(row['before'], 0).to_bytes(4, 'little')
+        actual = original[site - BASE:site - BASE + 4]
+        if actual != expect:
+            raise ValueError(f'Z6III module_service preimage mismatch at {site:#x}: {actual.hex()} != {expect.hex()}')
+        out.append(dict(site=site, symbol=row['symbol'], link=bool(row['link']), before=expect.hex()))
+    return out
+
+
 def _inspect_port_tables(plan, original):
     from inspect_nor_resource import verify_nor_resource
     from inspect_nor_cpu import merge_byte_ranges, verify_nor_cpu
@@ -475,6 +491,8 @@ def _inspect_port_tables(plan, original):
         dict(site=nvm_guard['read_block_site'], symbol='fx_card_nvm_read_block_gate', link=False, before=nvm_guard['read_block_before']),
         dict(site=nvm_guard['erase_block_site'], symbol='fx_card_nvm_erase_block_gate', link=False, before=nvm_guard['erase_block_before']),
     ]
+    if target == 'z63-c201':
+        extra_routes.extend(_load_z63_module_service_routes(original))
     routes = sorted([*plan['routes'], *extra_routes], key=lambda row: row['site'])
     route_ranges = [(row['site'], row['site'] + (16 if row['site'] in displaced_16 else 4)) for row in routes]
     resource_ranges = [
@@ -681,15 +699,42 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     source, dispatch, route_count = make_port_source(out, plan, core, original, site,
                                                      application_identity=app_id)
     desc = target_build_descriptor(target)
+    z63_ms_sources = (
+        'src/platform/z63_c201/module_services/services.c',
+        'src/platform/z63_c201/module_services/gates.S',
+        'src/platform/z63_c201/module_services/language.c',
+        'src/platform/z63_c201/module_services/core/language.c',
+        'src/platform/z63_c201/module_services/grid.c',
+        'src/platform/z63_c201/module_services/core/grid.c',
+        'src/platform/z63_c201/module_services/shutter_sound.c',
+        'src/platform/z63_c201/module_services/core/shutter_sound.c',
+        'src/platform/z63_c201/module_services/orientation.c',
+        'src/platform/z63_c201/module_services/core/video_orientation.c',
+        'src/platform/z63_c201/module_services/power_status.c',
+        'src/platform/z63_c201/module_services/core/power_status.c',
+        'src/platform/z63_c201/module_services/highlight_metering.c',
+        'src/platform/z63_c201/module_services/core/highlight_metering.c',
+        'src/platform/z63_c201/module_services/af_subjects.c',
+        'src/platform/z63_c201/module_services/core/af_subjects.c',
+        'src/platform/z63_c201/module_services/subject_prefer.c',
+        'src/platform/z63_c201/module_services/core/subject_prefer.c',
+    ) if target == 'z63-c201' else ()
+    z63_ms_includes = (
+        ROOT / 'src/platform/z63_c201/module_services',
+        ROOT / 'src/platform/z63_c201/module_services/port_abi',
+        ROOT / 'src/platform/z63_c201/module_services/core',
+    ) if target == 'z63-c201' else ()
     port_c_sources = (
         source, 'src/card_boot_native.c', 'src/card_port_install.c',
         'src/card_safe_format.c', 'src/platform/common/port_safe_format_glue.c',
         'src/nvm_guard.c', 'src/platform/common/port_nvm_guard_glue.c',
         *(('src/platform/z63_c201/z63_page_undo.c',) if target == 'z63-c201' else ()),
+        *z63_ms_sources,
     )
     port_c_objs = compile_pie_sources(
         out, 'port', port_c_sources,
         defines=(f'FX_CARD_PORT_ATTACH={desc["card_port_attach"]}', 'FX_CARD_PORT_INPUTS=1', *port_defines),
+        includes=z63_ms_includes,
         timeout=timeout,
     )
     all_port_objs = [*port_c_objs, *objects]

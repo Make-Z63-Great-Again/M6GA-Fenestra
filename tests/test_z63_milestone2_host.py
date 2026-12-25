@@ -62,6 +62,7 @@ void fx_ptp_enable(FxPtp *p, int on) { (void)p; g_ptp_enabled = on; }
 void fx_linux_revoke(void) { g_linux_revoked = 1; }
 void fx_port_refresh_page(FxPortState *s, FxNativePage *pg) { (void)s; (void)pg; ++g_refreshed; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; g_font_detached = 1; }
+void fx_z63_module_services_stop_all(void) {}
 
 /* Satisfy FX_PORT_CARD_* indirect calls by overriding pointers in host test via wrapper macros. */
 #define MOCK_IO_DEFINED 1

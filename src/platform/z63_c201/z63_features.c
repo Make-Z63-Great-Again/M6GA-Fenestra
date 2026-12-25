@@ -13,7 +13,7 @@ static int z63_on_state_init(FxPortState *s) {
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
     const FxPlatform *base = fx_platform_target();
-    if (!base || !base->bindings || base->count + 6u > Z63_MAX_MERGED_BINDINGS) {
+    if (!base || !base->bindings || base->count + 14u > Z63_MAX_MERGED_BINDINGS) {
         fx_port_release(fs);
         return 0;
     }
@@ -50,6 +50,24 @@ static int z63_on_state_init(FxPortState *s) {
         .capabilities = FX_SDK_BINDING | FX_SDK_FILES,
         .address = (uintptr_t)fx_z63_file_resource,
     };
+    static const struct { const char *name; uint32_t ver, id; } k_ms[8] = {
+        {"camera.system.language", 1u, FX_Z63_MS_LANGUAGE},
+        {"camera.display.grid", 1u, FX_Z63_MS_GRID},
+        {"camera.photo.wav_shutter", 2u, FX_Z63_MS_SHUTTER_SOUND},
+        {"camera.video.orientation", 1u, FX_Z63_MS_ORIENTATION},
+        {"camera.power.status", 1u, FX_Z63_MS_POWER_STATUS},
+        {"camera.exposure.highlight", 1u, FX_Z63_MS_HIGHLIGHT},
+        {"camera.af.subjects", 1u, FX_Z63_MS_AF_SUBJECTS},
+        {"camera.af.prefer", 1u, FX_Z63_MS_AF_PREFER},
+    };
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        fs->bindings[n++] = (FxNamedBinding){
+            .name = k_ms[i].name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = k_ms[i].ver, .flags = FX_BIND_PROVIDER,
+            .capabilities = FX_SDK_BINDING, .bytes = k_ms[i].id,
+            .address = (uintptr_t)fx_z63_module_service_resource,
+        };
+    }
     fs->platform = *base;
     fs->platform.bindings = fs->bindings;
     fs->platform.count = n;
@@ -145,6 +163,7 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
+    fx_z63_module_services_stop_all();
     fx_z63_font_detach(s);
 #ifdef FX_CARD_PORT_INPUTS
     if (fx_card_port_card_mounted() && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire))

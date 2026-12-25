@@ -1,0 +1,21 @@
+{
+  "schema": "m6ga.z63-module-service-routes/v1",
+  "target": "z63-c201",
+  "routes": [
+    {"site": "0x40ce5f54", "before": "0xb9455e88", "link": false, "symbol": "fx_z63_orientation_sample_gate"},
+    {"site": "0x40cf15fc", "before": "0x97ffd199", "link": true,  "symbol": "fx_z63_orientation_copy_gate"},
+    {"site": "0x40cf0878", "before": "0x94000d5a", "link": true,  "symbol": "fx_z63_orientation_close"},
+    {"site": "0x40e4043c", "before": "0xf81c0ffe", "link": false, "symbol": "fx_z63_shutter_request_gate"},
+    {"site": "0x40d28024", "before": "0xd10243ff", "link": false, "symbol": "fx_z63_shutter_submit_gate"},
+    {"site": "0x40f88fb4", "before": "0x7100169f", "link": false, "symbol": "fx_z63_shutter_split_gate"},
+    {"site": "0x40d82ddc", "before": "0x97fbce00", "link": true,  "symbol": "fx_z63_highlight_rescale"},
+    {"site": "0x40d88578", "before": "0x97fbb819", "link": true,  "symbol": "fx_z63_highlight_rescale"},
+    {"site": "0x40d80364", "before": "0x97fbd89e", "link": true,  "symbol": "fx_z63_highlight_program_gate"},
+    {"site": "0x410f4010", "before": "0x97f3162a", "link": true,  "symbol": "fx_z63_prefer_take"},
+    {"site": "0x405c6248", "before": "0x340000a0", "link": false, "symbol": "fx_z63_lang_menu_gate"},
+    {"site": "0x410e9abc", "before": "0x54000061", "link": false, "symbol": "fx_z63_lang_allow_gate"},
+    {"site": "0x410ea3b4", "before": "0x540000e1", "link": false, "symbol": "fx_z63_lang_init_gate"},
+    {"site": "0x404388bc", "before": "0x97ff1d05", "link": true,  "symbol": "fx_z63_grid_property"},
+    {"site": "0x40438eac", "before": "0x97ff1b89", "link": true,  "symbol": "fx_z63_grid_property"}
+  ]
+}

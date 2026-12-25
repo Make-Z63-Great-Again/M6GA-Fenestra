@@ -322,6 +322,11 @@ int fx_z63_gate_get_feature(FxZ63FeatureState *fs, uint32_t id_code) {
     return 0;
 }
 
+int fx_z63_port_master_on(void) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    return fs ? (atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u) : 0;
+}
+
 int fx_z63_gate_set_master(FxPortState *s, int on) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return Z63_GATE_ERR_INVALID;
@@ -330,6 +335,7 @@ int fx_z63_gate_set_master(FxPortState *s, int on) {
         fs->gate.failed_rollback_mask = 0u;
         atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
         atomic_store_explicit(&fs->gate.master_on, 0u, memory_order_release);
+        fx_z63_module_services_stop_all();
         if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire) ||
             (fs->gate.armed_mask & Z63_GATE_BIT_ZH_FONT)) {
             fx_z63_font_detach(s);
