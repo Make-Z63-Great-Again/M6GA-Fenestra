@@ -248,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     fen_stage = stage / "FENESTRA"
     (fen_stage / "PORTS").mkdir(parents=True, exist_ok=True)
     (fen_stage / "PLUGINS").mkdir(parents=True, exist_ok=True)
+    (fen_stage / "SHUTTER_SOUND").mkdir(parents=True, exist_ok=True)
     shutil.copy2(boot_bin, fen_stage / "BOOT.BIN")
     staged_port = fen_stage / "PORTS" / port_rel.name
     shutil.copy2(port_bin, staged_port)
@@ -291,12 +292,20 @@ def main(argv: list[str] | None = None) -> int:
         sounds_dir = args.sounds_dir.resolve()
         wavs = sorted(p for p in sounds_dir.iterdir() if p.is_file() and p.suffix.lower() == ".wav")
         if wavs:
-            dst_sounds = fen_stage / "SOUNDS"
+            dst_sounds = fen_stage / "SHUTTER_SOUND"
             dst_sounds.mkdir(parents=True, exist_ok=True)
             for wav in wavs:
                 target = dst_sounds / wav.name
                 shutil.copy2(wav, target)
                 os.chmod(target, 0o644)
+    elif args.plugins_dir is not None:
+        default_wav = args.plugins_dir.resolve() / "plugins" / "shutter" / "assets" / "HAJIMI.WAV"
+        if default_wav.is_file():
+            dst_sounds = fen_stage / "SHUTTER_SOUND"
+            dst_sounds.mkdir(parents=True, exist_ok=True)
+            target = dst_sounds / "HAJIMI.WAV"
+            shutil.copy2(default_wav, target)
+            os.chmod(target, 0o644)
 
     if args.font is not None:
         font_path = args.font.resolve()
