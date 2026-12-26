@@ -726,6 +726,24 @@
       "symbol": "fx_z63_photo_sdr_ctx_gate"
     },
     {
+      "site": "0x411272d0",
+      "before": "0x941450bc",
+      "link": true,
+      "symbol": "fx_z63_log_rgb_copy_gate"
+    },
+    {
+      "site": "0x411216b4",
+      "before": "0x941467c3",
+      "link": true,
+      "symbol": "fx_z63_log_nlg_copy_gate"
+    },
+    {
+      "site": "0x411258d4",
+      "before": "0x9414573b",
+      "link": true,
+      "symbol": "fx_z63_log_nlg_copy_gate"
+    },
+    {
       "site": "0x4111c7a8",
       "before": "0x9400016e",
       "link": true,

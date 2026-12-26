@@ -337,6 +337,9 @@ enum {
     FX_Z63_MS_VIDEO_TONE,
     FX_Z63_MS_VIDEO_LOG_DISPLAY,
     FX_Z63_MS_OPENGATE,
+    FX_Z63_MS_LOG_CURVE_QUERY,
+    FX_Z63_MS_LEGACY_TONE,
+    FX_Z63_MS_VIDEO_PHOTO_LOG,
     FX_Z63_MS_END
 };
 int fx_z63_port_master_on(void);

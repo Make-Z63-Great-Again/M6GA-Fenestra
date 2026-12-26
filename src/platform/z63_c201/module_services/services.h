@@ -41,6 +41,9 @@ enum {
     FX_Z63_MS_VIDEO_TONE,
     FX_Z63_MS_VIDEO_LOG_DISPLAY,
     FX_Z63_MS_OPENGATE,
+    FX_Z63_MS_LOG_CURVE_QUERY,
+    FX_Z63_MS_LEGACY_TONE,
+    FX_Z63_MS_VIDEO_PHOTO_LOG,
     FX_Z63_MS_END
 };
 
@@ -84,6 +87,9 @@ extern const FxZ63ModuleService fx_z63_video_color_service;
 extern const FxZ63ModuleService fx_z63_video_tone_service;
 extern const FxZ63ModuleService fx_z63_video_log_display_service;
 extern const FxZ63ModuleService fx_z63_opengate_service;
+extern const FxZ63ModuleService fx_z63_log_curve_query_service;
+extern const FxZ63ModuleService fx_z63_legacy_tone_service;
+extern const FxZ63ModuleService fx_z63_video_photo_log_service;
 
 extern void fx_z63_stabilizer_tick(void);
 extern void fx_z63_grid_tick(void);

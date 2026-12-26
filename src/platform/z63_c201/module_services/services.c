@@ -46,6 +46,9 @@ static const FxZ63ModuleService *const k_services[MS_COUNT] = {
     [FX_Z63_MS_VIDEO_TONE - 1u] = &fx_z63_video_tone_service,
     [FX_Z63_MS_VIDEO_LOG_DISPLAY - 1u] = &fx_z63_video_log_display_service,
     [FX_Z63_MS_OPENGATE - 1u] = &fx_z63_opengate_service,
+    [FX_Z63_MS_LOG_CURVE_QUERY - 1u] = &fx_z63_log_curve_query_service,
+    [FX_Z63_MS_LEGACY_TONE - 1u] = &fx_z63_legacy_tone_service,
+    [FX_Z63_MS_VIDEO_PHOTO_LOG - 1u] = &fx_z63_video_photo_log_service,
 };
 
 static _Atomic uint64_t s_users[TOTAL_COUNT];
