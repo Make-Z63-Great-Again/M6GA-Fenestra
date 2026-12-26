@@ -2,8 +2,7 @@
 #include "photo_tools_internal.h"
 
 #if FX_Z63_ROUTE_B_PRODUCTION
-typedef struct { uint32_t x, y, w, h; } PtRoiRect;
-typedef struct { uint32_t pitch, row_bytes; uint64_t base, capacity; } PtRouteBDesc;
+#include "photo_descriptor.h"
 
 static uint16_t rb_rd16(const void *base, size_t off)
 {
@@ -69,79 +68,6 @@ static uint64_t rb_stock_af(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, 
 #endif
 }
 
-static int rb_desc_read(const uint8_t *d, uint32_t fmt, PtRouteBDesc *out)
-{
-    if (!d || !out || (fmt != FX_Z63_ROUTE_B_JPEG && fmt != FX_Z63_ROUTE_B_HEIF))
-        return 0;
-    if (rb_rd32(d, 0x04u) != (fmt == FX_Z63_ROUTE_B_HEIF ? 3u : 0u))
-        return 0;
-    const uint32_t w = rb_rd16(d, 0x0cu);
-    const uint32_t h = rb_rd16(d, 0x0eu);
-    if (w != FX_Z63_PHOTO_ROI_FX_L_W || h != FX_Z63_PHOTO_ROI_FX_L_H ||
-        rb_rd16(d, 0x10u) != w || rb_rd16(d, 0x12u) != h ||
-        rb_rd16(d, 0x14u) != FX_Z63_PHOTO_ROI_FX_BASE_X ||
-        rb_rd16(d, 0x16u) != FX_Z63_PHOTO_ROI_FX_BASE_Y)
-        return 0;
-    if (rb_rd16(d, 0x08u) != rb_rd16(d, 0x0au))
-        return 0;
-    const uint32_t pitch = rb_rd16(d, 0x08u);
-    const uint64_t row = fmt == FX_Z63_ROUTE_B_HEIF ? ((uint64_t)w * 3u) / 2u : (uint64_t)w;
-    const uint64_t aligned = (row + 31u) & ~(uint64_t)31u;
-    if (row > UINT16_MAX || aligned > UINT16_MAX || (uint64_t)pitch != aligned)
-        return 0;
-    const uint64_t base = rb_rd64(d, 0x18u);
-    const uint64_t end = rb_rd64(d, 0x20u);
-    if (!base || end <= base || end - base < (uint64_t)pitch * h)
-        return 0;
-    out->pitch = pitch;
-    out->row_bytes = (uint32_t)row;
-    out->base = base;
-    out->capacity = end - base;
-    return 1;
-}
-
-static int rb_copy_crop(const PtRouteBDesc *desc, const PtRoiRect *roi, uint8_t *dst, uint64_t dst_bytes)
-{
-    if (!desc || !roi || !dst || roi->x != 0u || roi->w != FX_Z63_PHOTO_ROI_FX_L_W)
-        return 0;
-    const uint64_t first = (uint64_t)roi->y * desc->pitch;
-    if (first > desc->capacity || (uint64_t)roi->h * desc->pitch > desc->capacity - first ||
-        dst_bytes < (uint64_t)roi->h * desc->pitch)
-        return 0;
-    const uintptr_t src_addr = (uintptr_t)desc->base;
-    const uintptr_t dst_addr = (uintptr_t)dst;
-    if (desc->base > UINTPTR_MAX || dst_bytes > UINTPTR_MAX - dst_addr ||
-        desc->capacity > UINTPTR_MAX - src_addr ||
-        (dst_addr < src_addr + desc->capacity && src_addr < dst_addr + dst_bytes))
-        return 0;
-    for (uint32_t y = 0u; y < roi->h; ++y) {
-        memcpy(dst + (uint64_t)y * desc->pitch,
-               (const uint8_t *)(src_addr + first + (uint64_t)y * desc->pitch),
-               desc->pitch);
-    }
-    return 1;
-}
-
-static int rb_slot_reserve(void)
-{
-    uintptr_t exp = 0u;
-    return atomic_compare_exchange_strong_explicit(
-        &fx_z63_pt_state.routeb_buffer, &exp, (uintptr_t)1u, memory_order_acq_rel, memory_order_acquire) != 0;
-}
-static void rb_slot_cancel(void)
-{
-    uintptr_t exp = (uintptr_t)1u;
-    (void)atomic_compare_exchange_strong_explicit(
-        &fx_z63_pt_state.routeb_buffer, &exp, 0u, memory_order_acq_rel, memory_order_acquire);
-}
-static int rb_slot_publish(void *buf)
-{
-    uintptr_t exp = (uintptr_t)1u;
-    return atomic_compare_exchange_strong_explicit(
-        &fx_z63_pt_state.routeb_buffer, &exp, (uintptr_t)buf | (uintptr_t)2u,
-        memory_order_acq_rel, memory_order_acquire) != 0;
-}
-
 static void rb_stage_mark(uint32_t stage)
 {
     atomic_fetch_or_explicit(&fx_z63_pt_state.wide_stage, stage, memory_order_release);
@@ -149,33 +75,22 @@ static void rb_stage_mark(uint32_t stage)
 }
 static void rb_runtime_fail(uint32_t stage)
 {
-    atomic_store_explicit(&fx_z63_pt_state.routeb_valid, 0u, memory_order_release);
-    atomic_store_explicit(&fx_z63_pt_state.selected_custom, 0u, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.wide_failed_stage, stage, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.wide_rollback, 1u, memory_order_release);
 }
 
+static int rb_combo_allowed(uint32_t combo)
+{
+    /* 3 = compressed only, 0 = NEF plus compressed. Never touch a RAW-only job. */
+    return combo == 3u || (combo == 0u && fx_z63_pt_state.raw_uncropped);
+}
+
 static int rb_selected(FxZ63PhotoToolsRouteB *out)
 {
-    if (!fx_z63_photo_tools_admitted() || !fx_z63_photo_tools_menu_preimage_ok() ||
-        !fx_z63_photo_tools_routeb_preimage_ok())
-        return 0;
-    const FxZ63PhotoToolsRouteB *r = fx_z63_photo_tools_routeb();
-    if (!r || !pt_i_routeb_area_valid(r->selector) ||
-        r->roi_x != 0u || r->roi_w != FX_Z63_PHOTO_ROI_FX_L_W ||
-        r->roi_h == 0u || r->roi_y > FX_Z63_PHOTO_ROI_FX_L_H ||
-        r->roi_h > FX_Z63_PHOTO_ROI_FX_L_H - r->roi_y ||
-        (r->roi_y & 1u) != 0u || (r->roi_h % FX_Z63_PHOTO_ROI_ALIGN) != 0u ||
-        r->lv_num == 0u || r->lv_den == 0u)
-        return 0;
-    const uint64_t lhs = (uint64_t)r->roi_w * r->lv_den;
-    const uint64_t rhs = (uint64_t)r->roi_h * r->lv_num;
-    const uint64_t tol = (uint64_t)FX_Z63_PHOTO_ROI_ALIGN * (lhs >= rhs ? r->lv_num : r->lv_den);
-    if ((lhs >= rhs ? lhs - rhs : rhs - lhs) >= tol)
-        return 0;
-    if (out)
-        *out = *r;
-    return 1;
+    return pt_i_active_crop(out) && fx_z63_photo_tools_admitted() &&
+           !fx_z63_photo_tools_record_busy() && fx_z63_photo_tools_release_mode() <= 2u &&
+           pt_i_full_fx() && rb_combo_allowed(pt_i_setting_get(Z63_PT_KEY_QUALITY)) &&
+           fx_z63_photo_tools_menu_preimage_ok() && fx_z63_photo_tools_routeb_preimage_ok();
 }
 
 static int rb_job_context(uint64_t job, uint64_t primary, uint64_t file,
@@ -189,58 +104,43 @@ static int rb_job_context(uint64_t job, uint64_t primary, uint64_t file,
     const uint8_t *c = (const uint8_t *)(uintptr_t)rb_rd64(k, 0x710u);
     if (rb_rd32(c, 0x26cu) != FX_Z63_PHOTO_TOOLS_AREA_FX ||
         rb_rd32(c, 0x2fcu) != fmt ||
-        (rb_rd32(c, 0x294u) != 0u && rb_rd32(c, 0x294u) != 3u) ||
-        rb_rd32(c, 0x71u) != 0u || rb_rd32(c, 0x2578u) == 0x11u)
+        !rb_combo_allowed(rb_rd32(c, FX_Z63_PHOTO_CTX_COMBO_OFFSET)) ||
+        c[0x71u] != 0u || rb_rd32(c, 0x2578u) == 0x11u)
         return 0;
     rb_stage_mark(FX_Z63_WIDE_STAGE_SHOT_RECORD);
     return 1;
 }
 
-static int rb_prepare(uint32_t fmt, const uint8_t *descriptor, uint8_t **out_buf, uint8_t **out_desc)
+/* Both C2.01 queues copy the 40-byte descriptor before submitting work.
+ * Keep both original 4:2:2 planes alive in their original owner. */
+static int rb_prepare(uint32_t fmt, const void *source,
+                      const FxZ63PhotoToolsRouteB *cfg, FxPhotoDescriptor *d)
 {
-    FxZ63PhotoToolsRouteB cfg;
-    PtRouteBDesc desc;
-    if (!rb_selected(&cfg) || !out_buf || !out_desc || !rb_desc_read(descriptor, fmt, &desc))
+    memcpy(d, source, sizeof(*d));
+    if (d->type != 1u || d->format != (fmt == FX_Z63_ROUTE_B_HEIF ? 3u : 0u) ||
+        d->w != FX_Z63_PHOTO_ROI_FX_L_W || d->h != FX_Z63_PHOTO_ROI_FX_L_H ||
+        d->in_w != d->w || d->in_h != d->h ||
+        ((d->in_x || d->in_y) && (d->in_x != FX_Z63_PHOTO_ROI_FX_BASE_X ||
+                                   d->in_y != FX_Z63_PHOTO_ROI_FX_BASE_Y)))
         return 0;
-    const PtRoiRect roi = {cfg.roi_x, cfg.roi_y, cfg.roi_w, cfg.roi_h};
-    const uint64_t bytes = (uint64_t)roi.h * desc.pitch;
-    const uint64_t total = bytes + 0x28u;
-    if (total > UINT32_MAX || !rb_slot_reserve())
+    const uint32_t row = d->format ? d->w * 3u / 2u : d->w;
+    if (d->y_stride != ((row + 31u) & ~31u) || d->c_stride != d->y_stride)
         return 0;
-    uint8_t *buf = (uint8_t *)fx_z63_photo_tools_alloc((uint32_t)total, 0u);
-    if (!buf) {
-        rb_slot_cancel();
-        return 0;
-    }
-    if (((uintptr_t)buf & 3u) != 0u || !rb_copy_crop(&desc, &roi, buf, bytes)) {
-        fx_z63_photo_tools_release(buf);
-        rb_slot_cancel();
-        return 0;
-    }
-    uint8_t *copy = buf + bytes;
-    memcpy(copy, descriptor, 0x28u);
-    rb_wr16(copy, 0x0cu, (uint16_t)roi.w);
-    rb_wr16(copy, 0x0eu, (uint16_t)roi.h);
-    rb_wr16(copy, 0x10u, (uint16_t)roi.w);
-    rb_wr16(copy, 0x12u, (uint16_t)roi.h);
-    rb_wr16(copy, 0x14u, 0u);
-    rb_wr16(copy, 0x16u, 0u);
-    rb_wr64(copy, 0x18u, (uint64_t)(uintptr_t)buf);
-    rb_wr64(copy, 0x20u, (uint64_t)(uintptr_t)buf + bytes);
-    if (!rb_slot_publish(buf)) {
-        fx_z63_photo_tools_release(buf);
-        return 0;
-    }
-    rb_stage_mark(FX_Z63_WIDE_STAGE_ENCODER_CONFIG);
-    *out_buf = buf;
-    *out_desc = copy;
+    const uint64_t span = (uint64_t)d->y_stride * d->h;
+    if (((d->y | d->c) & 15u) || !picture_memory(d->y, span) || !picture_memory(d->c, span) ||
+        (d->y < d->c + span && d->c < d->y + span)) return 0;
+    d->y += (uint64_t)cfg->roi_y * d->y_stride;
+    d->c += (uint64_t)cfg->roi_y * d->c_stride;
+    d->h = d->in_h = (uint16_t)cfg->roi_h;
+    d->in_x = d->in_y = 0u;
     return 1;
 }
 
 uint64_t fx_z63_photo_tools_routeb_jpeg(uint64_t channel, uint64_t request,
                                         uint64_t job, uint64_t primary, uint64_t file)
 {
-    if (!request || !rb_selected(0))
+    FxZ63PhotoToolsRouteB cfg;
+    if (!request || !rb_selected(&cfg))
         return rb_stock_jpeg(channel, request);
     uint8_t *req = (uint8_t *)(uintptr_t)request;
     const uint64_t original = rb_rd64(req, 0x08u);
@@ -251,12 +151,13 @@ uint64_t fx_z63_photo_tools_routeb_jpeg(uint64_t channel, uint64_t request,
         rb_runtime_fail(FX_Z63_WIDE_STAGE_SHOT_RECORD);
         return rb_stock_jpeg(channel, request);
     }
-    uint8_t *buf = 0, *copy = 0;
-    if (!rb_prepare(FX_Z63_ROUTE_B_JPEG, (const uint8_t *)(uintptr_t)original, &buf, &copy)) {
+    FxPhotoDescriptor copy;
+    if (!rb_prepare(FX_Z63_ROUTE_B_JPEG, (const void *)(uintptr_t)original, &cfg, &copy)) {
         rb_runtime_fail(FX_Z63_WIDE_STAGE_ENCODER_CONFIG);
         return rb_stock_jpeg(channel, request);
     }
-    rb_wr64(req, 0x08u, (uint64_t)(uintptr_t)copy);
+    rb_wr64(req, 0x08u, (uint64_t)(uintptr_t)&copy);
+    rb_stage_mark(FX_Z63_WIDE_STAGE_ENCODER_CONFIG);
     const uint64_t result = rb_stock_jpeg(channel, request);
     rb_wr64(req, 0x08u, original);
     return result;
@@ -264,7 +165,8 @@ uint64_t fx_z63_photo_tools_routeb_jpeg(uint64_t channel, uint64_t request,
 
 uint64_t fx_z63_photo_tools_routeb_heif(uint64_t request, uint64_t callback, uint64_t job)
 {
-    if (!request || !rb_selected(0))
+    FxZ63PhotoToolsRouteB cfg;
+    if (!request || !rb_selected(&cfg))
         return rb_stock_heif(request, callback);
     uint8_t *req = (uint8_t *)(uintptr_t)request;
     const uint64_t original = rb_rd64(req, 0x0u);
@@ -276,12 +178,13 @@ uint64_t fx_z63_photo_tools_routeb_heif(uint64_t request, uint64_t callback, uin
         rb_runtime_fail(FX_Z63_WIDE_STAGE_SHOT_RECORD);
         return rb_stock_heif(request, callback);
     }
-    uint8_t *buf = 0, *copy = 0;
-    if (!rb_prepare(FX_Z63_ROUTE_B_HEIF, (const uint8_t *)(uintptr_t)original, &buf, &copy)) {
+    FxPhotoDescriptor copy;
+    if (!rb_prepare(FX_Z63_ROUTE_B_HEIF, (const void *)(uintptr_t)original, &cfg, &copy)) {
         rb_runtime_fail(FX_Z63_WIDE_STAGE_ENCODER_CONFIG);
         return rb_stock_heif(request, callback);
     }
-    rb_wr64(req, 0x0u, (uint64_t)(uintptr_t)copy);
+    rb_wr64(req, 0x0u, (uint64_t)(uintptr_t)&copy);
+    rb_stage_mark(FX_Z63_WIDE_STAGE_ENCODER_CONFIG);
     const uint64_t result = rb_stock_heif(request, callback);
     rb_wr64(req, 0x0u, original);
     return result;

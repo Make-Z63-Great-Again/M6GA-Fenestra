@@ -13,18 +13,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifndef FX_Z63_ROUTE_B_PRODUCTION
-#define FX_Z63_ROUTE_B_PRODUCTION 0
-#endif
-
 typedef struct {
     _Atomic uint32_t lock;
     _Atomic uint32_t feature_on;
+    _Atomic uint32_t stop_pending;
     _Atomic uint32_t sdr_heif;
     _Atomic uint32_t image_area;
     _Atomic uint32_t raw_uncropped;
     _Atomic uint32_t selected_custom;
-    _Atomic uintptr_t routeb_buffer; /* low 2 bits: 0 idle, 1 reserved, 2 held */
     _Atomic uint32_t diag_last_tone_set;
     _Atomic uint32_t diag_last_tone_readback;
     _Atomic uint32_t diag_last_route_ready;
@@ -55,6 +51,8 @@ extern PhotoToolsState fx_z63_pt_state;
 uint32_t pt_i_setting_get(uint32_t key);
 uint32_t pt_i_setting_set(uint32_t key, uint32_t value);
 
+int pt_i_full_fx(void);
+int pt_i_active_crop(FxZ63PhotoToolsRouteB *out);
 int pt_i_stock_area_valid(uint32_t area);
 int pt_i_routeb_area_valid(uint32_t area);
 

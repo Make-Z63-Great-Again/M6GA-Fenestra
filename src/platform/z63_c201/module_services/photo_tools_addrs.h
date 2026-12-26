@@ -13,8 +13,19 @@
 #define PT_U32(x) UINT32_C(x)
 #endif
 
+#ifndef FX_Z63_ROUTE_B_PRODUCTION
+/* compile_pie_sources passes FX_CARD_PORT_INPUTS to C and assembly. */
+#if defined(__aarch64__) && defined(FX_CARD_PORT_INPUTS) && (defined(FX_FREESTANDING) || defined(__ASSEMBLER__))
+#define FX_Z63_ROUTE_B_PRODUCTION 1
+#else
+#define FX_Z63_ROUTE_B_PRODUCTION 0
+#endif
+#endif
+
 /* C2.01 DSID property keys. */
 #define Z63_PT_KEY_IMAGE_AREA        PT_U32(0x07000501)
+#define Z63_PT_KEY_EFFECTIVE_AREA    PT_U32(0x0000201a)
+#define Z63_PT_KEY_QUALITY           PT_U32(0x06000502)
 #define Z63_PT_KEY_TONE_MODE         PT_U32(0x07000593)
 #define Z63_PT_KEY_DRIVE             PT_U32(0x00002100)
 #define Z63_PT_KEY_RELEASE           PT_U32(0x00002026)
@@ -162,6 +173,11 @@
 #define Z63_PT_RB_STOCK_AF           PT_U64(0x41050128)
 #define Z63_PT_RB_ALLOC              PT_U64(0x40d32d00)
 #define Z63_PT_RB_RELEASE            PT_U64(0x40d32d40)
+
+#define Z63_PT_RB_JPEG_WORD          PT_U32(0x97ff437b)
+#define Z63_PT_RB_HEIF_WORD          PT_U32(0x97ff4180)
+#define Z63_PT_RB_LV_WORD            PT_U32(0x9407783d)
+#define Z63_PT_RB_AF_WORD            PT_U32(0x9401cafa)
 
 /* Route B pinned preimage words. */
 #define Z63_PT_RB_P00_SITE PT_U64(0x40e8f100)

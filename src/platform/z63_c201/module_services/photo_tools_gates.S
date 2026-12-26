@@ -6,10 +6,6 @@
  * FxZ63ModuleService descriptor in photo_tools_svc.c). */
 #include "photo_tools_addrs.h"
 
-#ifndef FX_Z63_ROUTE_B_PRODUCTION
-#define FX_Z63_ROUTE_B_PRODUCTION 0
-#endif
-
 .text
 
 .macro PIE_JUMP target
