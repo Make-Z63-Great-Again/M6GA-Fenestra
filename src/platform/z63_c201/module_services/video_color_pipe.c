@@ -73,8 +73,9 @@ int vc_i_log_hooks_ready(void)
         if (word >> 26 != 0x25u)
             return 0;
         const int32_t delta = (int32_t)(word << 6) >> 4;
-        const volatile uint32_t *v = (const volatile uint32_t *)fw_view(site + delta, 24u);
-        if (!v || ((site + delta) & 7u) || v[0] != 0xa9bf47f0u ||
+        const uint64_t target = (uint64_t)((int64_t)site + delta);
+        const volatile uint32_t *v = (const volatile uint32_t *)fw_view(target, 24u);
+        if (!v || (target & 7u) || v[0] != 0xa9bf47f0u ||
             v[1] != 0x58000070u || v[2] != 0xd61f0200u)
             return 0;
         const uint64_t gate = v[4] | ((uint64_t)v[5] << 32);
