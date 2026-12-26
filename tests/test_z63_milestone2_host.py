@@ -729,6 +729,10 @@ int main(void) {
     assert(u16_contains_ascii(txt, "(A1 F1-1 E10 M2)"));
     assert(!u16_contains_ascii(txt, "@"));
 
+    /* Without af_overlay linked, out-of-range text IDs still resolve to 0. */
+    txt = 0; bytes = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS + 10u), &txt, &bytes) == 0);
+
     printf("Z63 MENU2 CONCURRENCY & STATUS DIAG PASS\n");
     return 0;
 }
@@ -739,6 +743,87 @@ int main(void) {
             src = tdir / 'conc_harness.c'
             src.write_text(HARNESS + extra_harness, encoding='utf-8')
             exe = tdir / ('conc_harness.exe' if os.name == 'nt' else 'conc_harness')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                *(['-pthread'] if os.name != 'nt' else []),
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
+                f'-I{ROOT / "src/platform/common"}',
+                str(src),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_menu_text.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/power_status.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS', run.stdout)
+
+    def test_af_overlay_text_lookup_dispatch(self) -> None:
+        cc = shutil.which('clang') or shutil.which('gcc') or shutil.which('cc')
+        if not cc:
+            self.skipTest('no C compiler')
+        extra = r'''
+static int g_af_text_calls;
+static int g_af_last_lang;
+static int g_af_last_id;
+static const uint16_t k_af_stub[] = u"AF_STUB";
+static const int32_t k_af_id = (int32_t)(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS + 10u);
+static const int32_t k_af_gap_id = (int32_t)(Z63_TEXT_BASE + 58u);
+static FxStartupService g_startup;
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
+uint32_t fx_core_loader_version(void) { return 0u; }
+uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { (void)w; return 0u; }
+uint32_t fx_port_worker_error(const FxPortModuleWorker *w) { (void)w; return 0u; }
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
+uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
+uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
+uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
+uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
+uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
+int fx_z63_af_overlay_menu_text_project(int32_t language, int32_t id,
+                                        const uint16_t **text, uint32_t *bytes) {
+    ++g_af_text_calls;
+    g_af_last_lang = language;
+    g_af_last_id = id;
+    if (id == k_af_id || id == k_af_gap_id) {
+        *text = k_af_stub;
+        *bytes = sizeof(k_af_stub) - sizeof(k_af_stub[0]);
+        return 1;
+    }
+    return 0;
+}
+int main(void) {
+    memset(&g_port, 0, sizeof(g_port));
+    memset(&g_fs, 0, sizeof(g_fs));
+    g_port.feature_state = &g_fs;
+    const uint16_t *txt = 0;
+    uint32_t bytes = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 9, k_af_id, &txt, &bytes) == 1);
+    assert(g_af_text_calls == 1 && g_af_last_lang == 9 && g_af_last_id == k_af_id);
+    assert(txt == k_af_stub && bytes == 14u);
+    txt = 0; bytes = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 0, k_af_gap_id, &txt, &bytes) == 1);
+    assert(g_af_text_calls == 2 && g_af_last_lang == 0 && g_af_last_id == k_af_gap_id);
+    assert(txt == k_af_stub && bytes == 14u);
+    txt = 0; bytes = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 0, k_af_id + 5, &txt, &bytes) == 0);
+    assert(g_af_text_calls == 3 && g_af_last_lang == 0 && g_af_last_id == k_af_id + 5);
+    printf("AF OVERLAY TEXT LOOKUP DISPATCH PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
+            src = tdir / 'af_text_dispatch.c'
+            src.write_text(HARNESS + extra, encoding='utf-8')
+            exe = tdir / ('af_text_dispatch.exe' if os.name == 'nt' else 'af_text_dispatch')
             cmd = [
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
                 *(['-pthread'] if os.name != 'nt' else []),
