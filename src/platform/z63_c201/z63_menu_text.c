@@ -12,6 +12,9 @@
 extern uint32_t fx_core_loader_version(void);
 #endif
 
+__attribute__((weak)) extern int fx_z63_af_overlay_menu_text_project(
+    int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
+
 static uint32_t u16_len(const uint16_t *s) {
     uint32_t n = 0u;
     while (s && s[n]) ++n;
@@ -246,6 +249,9 @@ static int resolve_help_label(uint32_t off, uint32_t li,
     };
     if (off >= 50u && off < 58u)
         return (int)set_out((li ? builtin_tw : builtin_zh)[off - 50u], text, bytes);
+    if (off >= 58u && off < Z63_TEXT_M2_OFFSET && fx_z63_af_overlay_menu_text_project &&
+        fx_z63_af_overlay_menu_text_project(li ? 9 : 0, (int32_t)(Z63_TEXT_BASE + off), text, bytes))
+        return 1;
     return 0;
 }
 
@@ -332,8 +338,12 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
     uint32_t li = (language == 9) ? 1u : 0u;
     if (id >= (int32_t)FX_PORT_TEXT_BASE && id < (int32_t)(FX_PORT_TEXT_BASE + 26u))
         return resolve_base_label(s, (uint32_t)id - FX_PORT_TEXT_BASE, li, text, bytes);
-    if (id < (int32_t)Z63_TEXT_BASE || id >= (int32_t)(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS))
+    if (id < (int32_t)Z63_TEXT_BASE || id >= (int32_t)(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS)) {
+        if (fx_z63_af_overlay_menu_text_project &&
+            fx_z63_af_overlay_menu_text_project(language, id, text, bytes))
+            return 1;
         return 0;
+    }
     uint32_t off = (uint32_t)id - Z63_TEXT_BASE;
     if (off < Z63_TEXT_M2_OFFSET) return resolve_sys_label(s, fs, off, li, text, bytes);
     if (off < Z63_TEXT_LIST_OFFSET) return resolve_m2_label(fs, off, li, text, bytes);
