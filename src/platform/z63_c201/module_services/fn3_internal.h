@@ -16,7 +16,7 @@ typedef struct {
 } FxZ63Fn3Site;
 
 #ifdef FX_CARD_PORT_INPUTS
-int fxi_fn3_config_enabled(void);
+FxResult fxi_fn3_check_report(const FxZ63Fn3Ops *ops, uint32_t ops_set);
 #endif
 
 #define FN3_SAVED_WORDS 32u

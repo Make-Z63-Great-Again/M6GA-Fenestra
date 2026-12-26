@@ -242,7 +242,10 @@ static FxResult set_report(const FxPlatformOwner *owner, const FxServiceRequest 
     if (held_by_other(owner)) return FX_BUSY;
 #if FN3_HAS_ROUTE
     if (state.latch) return FX_ARGUMENT; /* Only the input filter owns this bit. */
-    if (state.enabled && !fxi_fn3_config_enabled()) return FX_CAPABILITY;
+    if (state.enabled) {
+        FxResult checked = fxi_fn3_check_report(&s_fn3_ops, s_fn3_ops_set);
+        if (checked != FX_OK) return checked;
+    }
 #endif
     FxResult rc = fxi_fn3_op_set_report(s_fn3_report, q);
     if (rc == FX_OK && state.enabled) claim(owner);
@@ -467,6 +470,19 @@ static FxResult fn3_call(FxPlatformOwner *owner, uint32_t op,
     case FX_Z63_FN3_BLOCK_STATE:    res = fxi_fn3_op_block_state(q, a); break;
     default:                        res = FX_ARGUMENT; break;
     }
+#if FN3_HAS_ROUTE
+    /* Losing the primary or the medium revokes the report in this call.
+     * The owning worker may never get another tick after removal. */
+    if (res == FX_STALE || (op == FX_Z63_FN3_CFG_STORE &&
+        (res == FX_STATE || res == FX_EMPTY || !fxi_fn3_app_ready(&s_fn3_ops, s_fn3_ops_set)))) {
+        if (op == FX_Z63_FN3_CFG_STORE) {
+            s_fn3_status.cfg_save_rc = s_fn3_status.diag_rc = (uint32_t)res;
+            s_fn3_status.diag_step = s_fn3_save_diag.step;
+            s_fn3_status.diag_bytes = s_fn3_save_diag.bytes;
+        }
+        atomic_store(&s_fn3_stop_pending, 1u);
+    }
+#endif
 done:
     fn3_give();
     if (atomic_load(&s_fn3_stop_pending)) {
@@ -492,6 +508,8 @@ static void fn3_stop(void)
     s_fn3_status.applied = 0u;
     s_fn3_status.state = 0;
     s_fn3_status.cfg_ready = 0u;
+    s_fn3_status.cfg_enabled = s_fn3_status.cfg_valid_mask = 0u;
+    memset(s_fn3_status.cfg_values, 0, sizeof(s_fn3_status.cfg_values));
     FxPlatformOwner owner = {0};
     owner.owner = s_fn3_saved_owner;
     owner.generation = s_fn3_saved_generation;

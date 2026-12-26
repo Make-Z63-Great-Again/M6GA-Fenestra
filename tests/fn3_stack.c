@@ -46,16 +46,33 @@ static uint32_t *setting(uint32_t key) {
     for (unsigned i = 0; i < 3; i++) if (keys[i] == key) return &settings[i];
     assert(0); return NULL;
 }
-static uint32_t get(void *ctx, uint32_t key) { (void)ctx; return *setting(key); }
+enum { SHORT = 1, CLOSE, VERIFY, ROTATE, PROMOTE, REMOVE, READ_FAIL,
+       THIRD_VALUE, READBACK_FAIL, AFTER_LOAD, AFTER_APPLY, REVERT, DURING_WRITE,
+       REPLACED, AT_ROTATE, AT_PROMOTE, AFTER_PROMOTE, UNDO_FAIL, LOW_POWER };
+static int fault, unread;
+static uint32_t get(void *ctx, uint32_t key) {
+    (void)ctx;
+    if (key == keys[0] && unread) { --unread; return UINT32_MAX; }
+    return *setting(key);
+}
 static uint32_t set(void *ctx, uint32_t key, uint32_t value) {
     (void)ctx; assert(ready && guard && !fx_z63_fn3_report_slot()[0]);
-    *setting(key) = value; ++writes; return 1;
+    *setting(key) = value; ++writes;
+    if (key == keys[0] && value == 4) {
+        if (fault == THIRD_VALUE) settings[0] = 39;
+        if (fault == READBACK_FAIL) unread = 1;
+    }
+    return 1;
 }
 
 enum { CFG = 1, NEW, BAK };
-enum { SHORT = 1, CLOSE, VERIFY, ROTATE, PROMOTE, REMOVE, READ_FAIL };
 static struct { uint8_t data[64]; uint32_t len, pos; } files[4];
-static int fault;
+static int opened;
+static unsigned opens, closes, revoked;
+static void flag(char value) { files[CFG].data[0] = (uint8_t)value; files[CFG].len = 1; }
+static void record(const Fn3PolicyCfg *cfg) {
+    files[CFG].len = sizeof(*cfg); memcpy(files[CFG].data, cfg, sizeof(*cfg));
+}
 static void io_check(void) { assert(ready && mounted && !fx_port_media_lost); ++io; }
 static int file(const char *path) {
     if (!strcmp(path, "B:\\FENESTRA\\FN3.CFG")) return CFG;
@@ -68,10 +85,11 @@ int32_t test_card_open(const char *p, uint32_t flags, uint32_t attr) {
         assert(fd == NEW && flags == 0x301 && power_ok);
         ++attempts; files[fd].len = 0;
     } else if (!files[fd].len) return (int32_t)0x80000010u;
+    assert(!opened); opened = fd; ++opens;
     files[fd].pos = 0; return fd;
 }
 uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
-    io_check(); assert(((uintptr_t)buf & 511) == 0);
+    io_check(); assert(fd == opened && ((uintptr_t)buf & 511) == 0);
     if (fault == READ_FAIL && files[fd].pos) return 1;
     uint32_t got = files[fd].len - files[fd].pos;
     if (got > n) got = n;
@@ -82,11 +100,20 @@ uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
 }
 uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *extra) {
     io_check(); assert(fd == NEW && n == 28 && !extra && power_ok);
-    if (fault == REMOVE) fx_port_media_lost = 1;
+    assert(fd == opened && ((uintptr_t)buf & 511) == 0);
+    if (fault == REMOVE) {
+        /* The media layer revokes the descriptor. Any further I/O, including
+         * a close on a replacement medium, violates io_check. */
+        fx_port_media_lost = 1; opened = 0; ++revoked;
+    }
+    if (fault == DURING_WRITE) settings[1] = 0;
     if (fault == SHORT) --n;
     memcpy(files[fd].data, buf, n); files[fd].len = *done = n; return 0;
 }
-uint32_t test_card_close(int32_t fd) { io_check(); return fault == CLOSE && fd == NEW; }
+uint32_t test_card_close(int32_t fd) {
+    io_check(); assert(fd == opened); opened = 0; ++closes;
+    return fault == CLOSE && fd == NEW;
+}
 uint32_t test_card_unlink(const char *p) {
     io_check(); assert(file(p) == BAK && power_ok);
     if (!files[BAK].len) return 0x80000010u;
@@ -96,7 +123,13 @@ uint32_t test_card_rename(const char *from, const char *to) {
     io_check(); int a = file(from), b = file(to);
     assert(files[a].len && !files[b].len && power_ok);
     if ((fault == ROTATE && a == CFG) || (fault == PROMOTE && a == NEW)) return 1;
-    files[b] = files[a]; files[a].len = 0; return 0;
+    if (fault == AT_ROTATE && a == CFG) flag('0');
+    if (fault == AT_PROMOTE && a == NEW) { flag('0'); return 1; }
+    if (fault == UNDO_FAIL && a != CFG) return 1;
+    files[b] = files[a]; files[a].len = 0;
+    if (fault == AFTER_PROMOTE && a == NEW) flag('0');
+    if (fault == LOW_POWER && a == CFG) power_ok = 0;
+    return 0;
 }
 uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; assert(0); return 1; }
 uint32_t test_card_dir_close(int32_t fd) { (void)fd; assert(0); return 1; }
@@ -151,7 +184,11 @@ static void run(unsigned ticks) {
             assert(a->result == FX_OK);
         } else {
             assert(q->arg[1] == 2);
+            if (fault == REVERT && q->arg[2] == FX_Z63_FN3_CFG_STORE) settings[1] = 0;
             a->result = invoke(&owner, q, a);
+            assert(!opened && opens == closes + revoked);
+            if ((fault == AFTER_LOAD && q->arg[2] == FX_Z63_FN3_CFG_LOAD) ||
+                (fault == AFTER_APPLY && q->arg[2] == FX_Z63_FN3_SETTINGS_SET)) flag('0');
             if (bad_probe) {
                 /* Inject a legacy length-only reply, then a foreign route.
                  * Any other service request during these cycles is a failure. */
@@ -208,6 +245,95 @@ static void check_off(void) {
     assert(!row->value && !fx_z63_gate_get_feature(fs, row->gate_code));
     assert(!fx_z63_fn3_report_slot()[0]);
     check_status(u"未开启");
+}
+
+static void check_recovery(void) {
+    uint32_t *slot = fx_z63_fn3_report_slot();
+    const uint32_t values[] = {4, 24, 34};
+    Fn3PolicyCfg cfg;
+    FxZ63Fn3Status status;
+    unsigned before = attempts, prior = writes;
+    /* No implicit enable from a backup, extended legacy flag or bad bitmap. */
+    files[CFG].len = 0;
+    assert(files[BAK].len);
+    toggle(1); run(24); assert(!slot[0]); toggle(0); run(20);
+    flag('1'); files[CFG].len = 2;
+    toggle(1); run(32); check_off();
+    for (unsigned i = 0; i < 4; ++i) {
+        fn3_cfg_build(&cfg, 1, 7, values);
+        if (i == 0) cfg.valid_mask = 0;
+        if (i == 1) cfg.valid_mask = 8;
+        if (i == 2) cfg.values[1] = 34;
+        cfg.crc32 = fn3_crc32(&cfg, offsetof(Fn3PolicyCfg, crc32));
+        if (i == 3) cfg.crc32 ^= 1u;
+        record(&cfg); toggle(1); run(32); check_off();
+    }
+    fn3_cfg_build(&cfg, 0, 0, NULL); record(&cfg);
+    toggle(1); run(24); settings[1] = 24; run(12);
+    assert(!slot[0] && writes == prior && attempts == before);
+    settings[1] = 0; toggle(0); run(20);
+    /* A valid zero is an assignment. Unmasked values must be ignored. */
+    fn3_cfg_build(&cfg, 1, 4, (uint32_t[]){4, 24, 0}); record(&cfg);
+    toggle(1); run(32);
+    assert(slot[0] && settings[0] == 9 && settings[1] == 0 && settings[2] == 0);
+    unsigned idle = io; run(24); assert(io == idle);
+    toggle(0); run(24); assert(settings[2] == 18);
+    fn3_cfg_build(&cfg, 1, 1, values);
+    for (fault = THIRD_VALUE; fault <= AFTER_APPLY; ++fault) {
+        record(&cfg); prior = writes;
+        toggle(1); run(32); check_off();
+        assert(settings[0] == (fault == THIRD_VALUE ? 39u : 9u));
+        if (fault == AFTER_LOAD) assert(writes == prior);
+        if (fault == AFTER_APPLY) assert(writes == prior + 2);
+        settings[0] = 9;
+    }
+    fault = 0; record(&cfg); toggle(1); run(32); assert(slot[0]);
+    unread = 1; stop(); assert(!slot[0] && settings[0] == 4);
+    fx_z63_fn3_tick(); assert(settings[0] == 9);
+    toggle(0); run(24);
+    /* An unchanged or already reverted setting must not arm a packaged '0'. */
+    flag('0'); toggle(1); run(24);
+    FxServiceRequest q = {.bytes = sizeof(cfg)};
+    FxServiceReply a = {0};
+    q.arg[2] = FX_Z63_FN3_CFG_STORE;
+    Fn3PolicyCfg unchanged;
+    fn3_cfg_build(&unchanged, 1, 1, settings);
+    memcpy(q.data, &unchanged, sizeof(unchanged));
+    assert(invoke(&owner, &q, &a) == FX_ARGUMENT && attempts == before);
+    settings[1] = 24; fault = REVERT; run(24);
+    assert(!slot[0] && attempts == before && files[CFG].len == 1 && settings[1] == 0);
+    toggle(0); run(24);
+    fault = DURING_WRITE; toggle(1); run(24);
+    settings[1] = 24; run(24);
+    assert(!slot[0] && attempts == before + 1 && files[CFG].len == 1 && files[CFG].data[0] == '0');
+    toggle(0); run(24);
+    fault = 0; toggle(1); run(24);
+    assert(!slot[0] && settings[1] == 0);
+    settings[0] = 0; run(24);
+    assert(slot[0] && fn3_cfg_parse(&unchanged, files[CFG].data, files[CFG].len));
+    assert(unchanged.valid_mask == 1 && !unchanged.values[0]);
+    toggle(0); run(24); settings[0] = 9;
+    for (fault = REPLACED; fault <= LOW_POWER; ++fault) {
+        record(&cfg); toggle(1); run(32); assert(slot[0] && settings[0] == 4);
+        fx_z63_fn3_status_snapshot(&status);
+        unsigned count = status.cfg_save_count;
+        before = attempts;
+        if (fault == REPLACED) flag('0');
+        settings[2] = 34; slot[1] = 1;
+        for (unsigned i = 0; i < 24 && slot[0]; ++i) run(1);
+        assert(!slot[0] && !slot[1] && settings[0] == 9 && settings[2] == 34);
+        assert(attempts == before + (fault != REPLACED));
+        if (fault == UNDO_FAIL || fault == LOW_POWER) {
+            assert(!files[CFG].len && files[BAK].len == sizeof(cfg));
+            assert(!memcmp(files[BAK].data, &cfg, sizeof(cfg)));
+        } else assert(files[CFG].len == 1 && files[CFG].data[0] == '0');
+        power_ok = 1; before = attempts;
+        run(24); fx_z63_fn3_status_snapshot(&status);
+        assert(attempts == before && status.cfg_save_count == count && status.cfg_save_rc == FX_STALE);
+        assert(!status.cfg_ready && !status.applied && !status.cfg_enabled && !status.cfg_valid_mask);
+        toggle(0); run(20); settings[2] = 18;
+    }
+    fault = 0;
 }
 
 static void check_sequences(void) {
@@ -283,7 +409,7 @@ int main(int argc, char **argv) {
     Fn3PolicyCfg original, saved;
     const uint32_t values[] = {4, 0, 0};
     fn3_cfg_build(&original, 1, 1, values);
-    files[CFG].len = sizeof(original); memcpy(files[CFG].data, &original, sizeof(original));
+    record(&original);
     guard = 0; toggle(1); run(24);
     assert(!io && failures == 2);
     check_off();
@@ -294,7 +420,9 @@ int main(int argc, char **argv) {
         check_off();
         assert(failures == before + 2 && !io && !writes && !slot[0]);
     }
-    bad_probe = 0; toggle(1); run(40);
+    bad_probe = 0; mounted = 0; toggle(1); run(32); check_off();
+    assert(!io && !writes);
+    mounted = 1; toggle(1); run(40);
     assert(slot[0] && writes == 1 && settings[0] == 4 && settings[2] == 18);
     check_status(u"已启用");
     FxServiceRequest restricted = {0};
@@ -322,7 +450,7 @@ int main(int argc, char **argv) {
     veneer[5] ^= 1; run(4); assert(!slot[0] && settings[0] == 9 && settings[2] == 18);
     veneer[5] ^= 1; toggle(0); run(20);
     /* A packaged '0' stays off until an actual assignment has been saved. */
-    files[CFG].data[0] = '0'; files[CFG].len = 1;
+    flag('0');
     toggle(1); run(24);
     assert(!slot[0] && attempts == successful);
     check_status(u"未分配");
@@ -345,17 +473,22 @@ int main(int argc, char **argv) {
     assert(fx_z63_menu2_reset_gates(fs) == Z63_GATE_OK);
     run(32); check_off();
     settings[0] = 9; settings[1] = 0; settings[2] = 18;
+    check_recovery();
     successful = attempts;
-    files[CFG].data[0] = '1'; files[CFG].len = 1;
+    flag('1');
     fault = READ_FAIL; toggle(1); run(32); check_off();
     fault = 0; toggle(1); run(24); assert(slot[0]);
     settings[1] = 24; fault = REMOVE;
-    while (!fx_port_media_lost && attempts < successful + 2) {
-        run(1);
-        assert(api.time_ms < 100000);
-    }
-    assert(fx_port_media_lost); stop();
-    assert(!slot[0] && files[CFG].data[0] == '1');
+    for (unsigned i = 0; i < 24 && !fx_port_media_lost; ++i) run(1);
+    assert(fx_port_media_lost && attempts == successful + 1 && revoked == 1);
+    assert(!slot[0] && !slot[1] && files[CFG].data[0] == '1');
+    FxZ63Fn3Status lost;
+    fx_z63_fn3_status_snapshot(&lost);
+    assert(!lost.applied && !lost.cfg_enabled && !lost.cfg_ready && !lost.cfg_valid_mask);
+    assert(lost.cfg_save_rc == FX_INTERRUPTED && lost.diag_rc == lost.cfg_save_rc);
+    unsigned last_io = io;
+    fx_z63_fn3_tick(); stop();
+    assert(io == last_io && opens == closes + revoked);
     fx_port_media_lost = 0; toggle(0); run(20);
     check_sequences();
     if (trace) assert(!fclose(trace));
