@@ -20,6 +20,7 @@ typedef struct {
     uint64_t token;
     uint8_t owned_record[FX_STARTUP_RECORD];
     uint32_t record_identity;
+    uint32_t skip_boot_flag; /* Removable media recovery. Keep both settings slots. */
 } FxStartup;
 void fx_startup_init(FxStartup *,int default_auto);
 /* Existing C110 records retain identity110. Other platforms must opt in to

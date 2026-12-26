@@ -75,6 +75,35 @@ static void test_clean_boot_and_shutdown(void) {
     assert((next.desired & FX_STARTUP_AUTO) != 0u);
 }
 
+static void test_removable_media_boot_keeps_settings_after_power_loss(void) {
+    FakeCard card = {0};
+    FxStartupIO io = {&card, card_read, card_create, card_remove};
+    FxStartup s;
+    fx_startup_init(&s, 0);
+    assert(fx_startup_inspect(&s, &io) == FX_OK);
+    assert(fx_startup_configure(&s, &io, FX_STARTUP_AUTO) == FX_OK);
+    assert(fx_startup_arm(&s, &io, 1u) == FX_OK);
+    for (unsigned i = 0; i < 2; ++i) {
+        fx_startup_init(&s, 0);
+        s.skip_boot_flag = 1;
+        assert(fx_startup_inspect(&s, &io) == FX_OK && s.desired == FX_STARTUP_AUTO && !s.abnormal_flag);
+        assert(fx_startup_arm(&s, &io, 2u) == FX_OK && !s.owned);
+        fx_startup_running(&s);
+        if (!i) card.sizes[FX_STARTUP_FLAG] = 2; /* torn marker after a battery pull */
+    }
+    assert(fx_startup_configure(&s, &io, 0u) == FX_OK);
+    assert(fx_startup_clean_shutdown(&s, &io, 0) == FX_STATE);
+    assert(fx_startup_clean_shutdown(&s, &io, 1) == FX_OK && s.phase == FX_STARTUP_STOPPED);
+    assert(!card.removes[FX_STARTUP_FLAG] && card.sizes[FX_STARTUP_FLAG] == 2u);
+    fx_startup_init(&s, 1);
+    s.skip_boot_flag = 1;
+    assert(fx_startup_inspect(&s, &io) == FX_OK && s.desired == 0u);
+    card.sizes[FX_STARTUP_CFG0] = card.sizes[FX_STARTUP_CFG1] = 2;
+    fx_startup_init(&s, 1);
+    s.skip_boot_flag = 1;
+    assert(fx_startup_inspect(&s, &io) == FX_INTEGRITY);
+}
+
 static void test_boot_flag_only_suppresses_auto_and_enable_clears_it(void) {
     FakeCard card;
     memset(&card, 0, sizeof(card));
@@ -385,6 +414,7 @@ static void test_reset_preserves_abnormal_flag(void) {
 int main(void) {
     test_clean_boot_and_shutdown();
     test_boot_flag_only_suppresses_auto_and_enable_clears_it();
+    test_removable_media_boot_keeps_settings_after_power_loss();
     test_corrupt_boot_flag_allows_immediate_manual_activate();
     test_startup_service_abnormal_and_auto_clear();
     test_torn_inactive_config_slot_recovers_cleanly();
