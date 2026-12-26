@@ -373,5 +373,6 @@ int main(void) {
     assert(fx_nor_redirect_resolve(&registry, 9u, (uintptr_t)res9_cache) == (uintptr_t)res9_cache);
     assert(atomic_load(&latched_res9_ptr) == (uintptr_t)res9_cache);
     detach(&other, &snor);
+    assert(allocations && frees && source_reads && describes && cleaned_bytes);
     return 0;
 }

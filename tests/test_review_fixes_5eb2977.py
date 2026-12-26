@@ -515,6 +515,7 @@ int main(void) {
     atomic_store((_Atomic uint32_t *)(fake_shared + FX_LINUX_STATUS_OFF + 32u), 0u);
     assert(fx_linux_request(cmd6, 4u, out, &out_n) == FX_PTP_OK);
     assert(g_lin.stage_raw == NULL && g_stage_releases == 1u && fx_linux_quiesced() == 1);
+    assert(g_stage_allocs == 0u);
     /* Second bootstrap op=1 with new nonce actually executes and succeeds! */
     assert(fx_linux_request(cmd1, 12u, out, &out_n) == FX_PTP_OK);
     assert(g_lin.nonce == UINT64_C(0x1122334455667788));

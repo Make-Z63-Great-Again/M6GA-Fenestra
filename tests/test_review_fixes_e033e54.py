@@ -632,6 +632,7 @@ int main(void) {
     assert(fx_native_display_sync_global_order(collect_pair, on_evict_count, NULL) == FX_IO);
     assert(g_collect_saw_locked == 1 && g_gui_locked == 0 && g_evicted == 1);
     assert(d0.attached == 1u && d1.attached == 0u);
+    assert(g_remove_calls == 2);
     assert(g_vis_calls == 0 && g_en_calls == 0 && g_clear_calls == 0);
 
     /* 2. Last-layer insert failure when owns_global_target() == 0 skips restore. */

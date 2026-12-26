@@ -548,6 +548,7 @@ int main(void) {
     assert(call_svc(&cookie, FX_NOR_REDIRECT_CANCEL, NULL, 0u, &rep) == FX_OK);
 
     /* Re-stage on clean session & commit in ONE transaction with 0 shadow pages! */
+    g_patch_ddr_calls = g_prepare_tables_calls = 0;
     assert(call_svc(&cookie, FX_NOR_REDIRECT_BEGIN_BATCH, NULL, 0u, &rep) == FX_OK);
     stage_span(&cookie, FX_NOR_REDIRECT_ADD_SPAN, FX_NOR_REDIRECT_CODE,
                CODE_BASE + 4096u + 0x104u, 4096u + 0x104u, orig_code, rep_code, 16u);
@@ -558,6 +559,7 @@ int main(void) {
     int tx_before = g_tx_calls;
     assert(call_svc(&cookie, FX_NOR_REDIRECT_COMMIT_BATCH, NULL, 0u, &rep) == FX_OK);
     assert(g_tx_calls == tx_before + 1);
+    assert(g_patch_ddr_calls == 2 && g_prepare_tables_calls == 0);
     assert(memcmp(ddr_code + 4096u + 0x104u, rep_code, 16u) == 0);
     assert(memcmp(live_data + 128u, rep_live, 32u) == 0);
 

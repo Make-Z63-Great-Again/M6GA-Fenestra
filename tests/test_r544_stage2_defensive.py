@@ -477,6 +477,7 @@ int main(void) {
         return 11;
     }
 
+    if (g_stock_recv_calls != 2u) return 12;
     puts("R128_OK");
     return 0;
 }
