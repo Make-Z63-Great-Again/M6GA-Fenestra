@@ -57,6 +57,13 @@ uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id) {
     (void)id;
     return 0u;
 }
+static FxNativePage g_stock_setup;
+
+FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
+    if (group == 2u && id == FX_PORT_SETUP_ID) return &g_stock_setup;
+    return 0;
+}
+
 FxNativePage *fx_z63_menu_lookup_page_override(void *owner, uint32_t group, uint32_t id) {
     (void)owner;
     (void)group;
@@ -626,10 +633,72 @@ static void test_rebind_subpage_and_list(void) {
     assert(find_text_row(list, Z63_TEXT_LIST_NEXT) < 0);
 }
 
+static void test_setup_native_projection(void) {
+    setup_common();
+    memset(&g_stock_setup, 0, sizeof(g_stock_setup));
+    g_stock_setup.identity = (FX_PORT_SETUP_ID << 16) | 2u;
+    g_port.setup.count = 3u;
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        g_port.rows[i].word[0] = 100u + i;
+        g_port.rows[i].word[6] = 200u + i;
+        g_port.events[i] = (uintptr_t)g_nav;
+    }
+
+    /* No NATIVE_SETUP slots -> falls straight through to stock Setup page. */
+    int handled = 0;
+    FxNativePage *sp = fx_z63_lookup_page(&g_port, 2u, FX_PORT_SETUP_ID, &handled);
+    assert(handled == 0 && sp == 0);
+
+    /* Register one NATIVE_SETUP toggle with help text. */
+    FxZ63Menu2Slot *sl = &g_fs.menu2.slots[0];
+    memset(sl, 0, sizeof(*sl));
+    sl->in_use = 1u;
+    sl->visible = 1u;
+    sl->enabled = 1u;
+    sl->place = FX_Z63_MENU_PLACE_NATIVE_SETUP;
+    sl->control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    sl->order = 120;
+    sl->help[0][0] = 'H';
+    strcpy(sl->id, "cfgmenu.gate");
+
+    /* Must NEVER appear under CAT_SYSTEM. */
+    FxZ63Menu2Slot *cat_slots[4];
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_SYSTEM, cat_slots, 4u) == 0u);
+
+    /* Projected onto native Setup page after the 3 stock rows. */
+    handled = 0;
+    sp = fx_z63_lookup_page(&g_port, 2u, FX_PORT_SETUP_ID, &handled);
+    assert(handled == 1 && sp != 0);
+    const FxNativeDescriptor *sd = (const FxNativeDescriptor *)sp->descriptor;
+    assert(sd->count == 4u);
+    const FxNativeRow *srows = (const FxNativeRow *)sd->rows;
+    assert(srows[0].word[0] == 100u && srows[2].word[0] == 102u);
+    assert(srows[3].word[0] == Z63_TEXT_M2_BASE);
+    assert(srows[3].word[1] == Z63_TEXT_M2_BASE + 1u);
+    assert(srows[3].word[6] == Z63_ROW_M2_BASE);
+
+    /* Enabled state matches master_on && slot enabled. */
+    int en = 0, rv_handled = 0;
+    (void)fx_z63_row_value(&g_port, sp, Z63_ROW_M2_BASE, &en, &rv_handled);
+    assert(rv_handled == 1 && en == 1);
+
+    /* Clicking toggles value and pushes one menu2 event. */
+    g_current = sp;
+    sp->selected = 3u;
+    sp->tail = 0u;
+    const FxNativeEvent *ev3 = (const FxNativeEvent *)((const uintptr_t *)sd->events)[3u];
+    assert(ev3 && (ev3[0].event & 65535u) == 1u && ev3[0].callback != 0u);
+    ((uint32_t (*)(void *))ev3[0].callback)(0);
+    assert(sl->value == 1u);
+    assert(sl->event_count == 1u);
+    assert(sl->events[0].event == 1u && sl->events[0].value == 1u);
+}
+
 int main(void) {
     test_128_rows_with_builtins();
     test_dirty_hidden_and_row_values();
     test_rebind_subpage_and_list();
+    test_setup_native_projection();
     printf("Z63 MENU PAGING HOST PASS\n");
     return 0;
 }

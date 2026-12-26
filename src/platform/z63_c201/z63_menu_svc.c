@@ -25,32 +25,6 @@
     (1u << FX_Z63_MENU_PLACE_CAT_DEBUG) | \
     (1u << FX_Z63_MENU_PLACE_CAT_OTHER))
 
-/* Map native-page placement requests to their corresponding category page when
- * the stock-page hook for that slot is not directly attached. */
-static uint32_t effective_place(uint32_t place) {
-    switch (place) {
-    case FX_Z63_MENU_PLACE_NATIVE_SETUP:
-        return FX_Z63_MENU_PLACE_CAT_SYSTEM;
-    case FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE:
-    case FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA:
-    case FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE:
-        return FX_Z63_MENU_PLACE_CAT_PHOTO;
-    case FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW:
-    case FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA:
-    case FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE:
-    case FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE:
-    case FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW:
-    case FX_Z63_MENU_PLACE_RETIRED_12:
-        return FX_Z63_MENU_PLACE_CAT_VIDEO;
-    case FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST:
-        return FX_Z63_MENU_PLACE_CAT_ASSIST;
-    case FX_Z63_MENU_PLACE_NATIVE_AF_ROW:
-        return FX_Z63_MENU_PLACE_CAT_FOCUS;
-    default:
-        return place;
-    }
-}
-
 static int id_eq(const char *a, const char *b) {
     for (uint32_t i = 0u; i < FX_Z63_MENU2_ID_BYTES; ++i) {
         if (a[i] != b[i]) return 0;
@@ -229,7 +203,7 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     sl->owner = owner ? owner->owner : 0u;
     sl->generation = owner ? owner->generation : 0u;
     sl->token = token;
-    sl->place = effective_place(row.place);
+    sl->place = row.place;
     sl->control = row.control;
     sl->order = (uint32_t)row.order;
     sl->option_count = row.option_count;

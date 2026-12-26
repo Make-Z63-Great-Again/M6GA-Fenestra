@@ -214,7 +214,48 @@ static void test_menu2(void) {
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
     uint32_t handle = (uint32_t)a.value[0];
     assert(handle == 1u);
-    assert(g_fs.menu2.slots[0].place == FX_Z63_MENU_PLACE_CAT_SYSTEM);
+    assert(g_fs.menu2.slots[0].place == FX_Z63_MENU_PLACE_NATIVE_SETUP);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_SYSTEM,
+                                    (FxZ63Menu2Slot *[4]){0}, 4u) == 0u);
+    FxZ63Menu2Slot *setup_check[4];
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_NATIVE_SETUP,
+                                    setup_check, 4u) == 1u);
+
+    /* Ensure other NATIVE_* places stay at their declared slot and never leak into CAT_*. */
+    static const uint32_t k_native_places[] = {
+        FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE,
+        FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA,
+        FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE,
+        FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW,
+        FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+        FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE,
+        FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST,
+        FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW,
+        FX_Z63_MENU_PLACE_NATIVE_AF_ROW,
+    };
+    for (uint32_t np = 0u; np < (uint32_t)(sizeof(k_native_places) / sizeof(k_native_places[0])); ++np) {
+        FxZ63Menu2Row nr;
+        memset(&nr, 0, sizeof(nr));
+        nr.size = sizeof(nr); nr.version = FX_Z63_MENU2_VERSION;
+        snprintf(nr.id, sizeof(nr.id), "native.%u", np);
+        nr.place = k_native_places[np];
+        nr.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        nr.order = (int32_t)(np + 1u);
+        nr.visible = 1u; nr.enabled = 1u;
+        q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+        q.bytes = sizeof(nr); memcpy(q.data, &nr, sizeof(nr));
+        assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+        uint32_t nh = (uint32_t)a.value[0];
+        assert(g_fs.menu2.slots[nh - 1u].place == k_native_places[np]);
+        uint32_t ureq[2] = {nh, 0u};
+        q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UNREGISTER;
+        q.bytes = sizeof(ureq); memcpy(q.data, ureq, sizeof(ureq));
+        assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
+    }
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_PHOTO, setup_check, 4u) == 0u);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_VIDEO, setup_check, 4u) == 0u);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, setup_check, 4u) == 0u);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_FOCUS, setup_check, 4u) == 0u);
 
     /* UPDATE 148 B */
     FxZ63Menu2Update upd;
