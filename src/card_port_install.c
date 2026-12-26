@@ -72,7 +72,12 @@ extern FxResult fx_z63_claim_code_pages_batch(const uintptr_t *pages, size_t cou
 extern FxResult fx_z63_restore_code_pages(void);
 extern void fx_z63_attach_enter(void);
 extern void fx_z63_attach_leave(void);
-#define FX_CP_UNDO_BEGIN(c) fx_z63_undo_begin(c)
+static void install_begin(uintptr_t alias, const FxCardPayloadBoot *boot) {
+    /* Publish the Core's boot letter before any route can run on FileService. */
+    fx_port_media_drive = boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES && boot->boot_drive
+        ? (char)boot->boot_drive : 'A';
+    fx_z63_undo_begin(alias);
+}
 #define FX_CP_CLAIM_PAGE(p) fx_z63_claim_code_page((p), 1u)
 /* Batch-claim all unique route pages so TLB/IC invalidation runs once per install. */
 #define FX_CP_CLAIM_PAGES(p,n,res) do { (res) = fx_z63_claim_code_pages_batch((p), (n), 1u); } while (0)
@@ -84,7 +89,7 @@ extern void fx_z63_attach_leave(void);
 #define FX_CP_TICK(name) ((void)0)
 #define FX_CP_INSTALL_TIMING(start, before, after) ((void)0)
 #define FX_CP_ATTACH_TIMING(start) ((void)0)
-#define FX_CP_UNDO_BEGIN(c) ((void)(c))
+#define install_begin(alias,boot) ((void)(alias))
 #define FX_CP_CLAIM_PAGE(p) fx_card_boot_ensure_ddr_copy((p), FX_BOOT_PAGE, 1u)
 #define FX_CP_CLAIM_PAGES(p,n,res) do { \
     for (size_t _ci = 0u; _ci < (n) && (res) == FX_OK; ++_ci) \
@@ -165,15 +170,11 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
         return FX_INTERRUPTED;
     if (atomic_load_explicit(&fx_card_port_phase, memory_order_acquire))
         return FX_STATE;
-#ifdef FX_Z63_SHUTDOWN_CLEANUP
-    /* Publish the Core's boot letter before any route can run on FileService. */
-    fx_port_media_drive = boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES && boot->boot_drive
-        ? (char)boot->boot_drive : 'A';
-#endif
     const uintptr_t ctrl_alias = (boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES && boot->alias_address)
         ? (uintptr_t)boot->alias_address : FX_ACTIVE_ALIAS();
     FxResult result = fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, ctrl_alias);
-    if (result != FX_OK) return result; else FX_CP_UNDO_BEGIN(ctrl_alias);
+    if (result != FX_OK) return result;
+    install_begin(ctrl_alias, boot);
 
 #ifdef FX_PORT_INSTALL_TEST
     const int use_veneers = (boot && boot->copy != 0);
@@ -204,11 +205,9 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
         if (result != FX_OK) return result;
     }
 
-    uintptr_t page_va[ROUTE_COUNT];
-    uintptr_t page_alias[ROUTE_COUNT];
+    uintptr_t page_va[ROUTE_COUNT], page_alias[ROUTE_COUNT];
     uint8_t page_open[ROUTE_COUNT];
-    uint16_t route_page[ROUTE_COUNT];
-    uint16_t route_off[ROUTE_COUNT];
+    uint16_t route_page[ROUTE_COUNT], route_off[ROUTE_COUNT];
     uint32_t branches[ROUTE_COUNT];
     size_t unique_pages = 0u, mapped = 0u;
     const uintptr_t route_aliases_base = FX_ROUTE_ALIASES_BASE(ctrl_alias);

@@ -307,17 +307,7 @@ static void clear_slot(uint32_t slot) {
 #include "port_card_dma.h"
 extern void *fx_port_allocate(uint32_t bytes);
 extern void fx_port_release(void *memory);
-#if defined(FX_UNIVERSAL_CORE) || defined(FX_CORE_PORT_DYNAMIC_DRIVE)
-extern char fx_core_boot_drive(void);
-#endif
-static char active_drive(void) {
-#if defined(FX_UNIVERSAL_CORE) || defined(FX_CORE_PORT_DYNAMIC_DRIVE)
-    char d = fx_core_boot_drive();
-    return (d >= 'A' && d <= 'Z') ? d : (char)FX_BOOT_DRIVE;
-#else
-    return (char)FX_BOOT_DRIVE;
-#endif
-}
+#include "fenestra_port_card_shim.h"
 static uint32_t hw_r32(void *c, uint64_t va) {
     (void)c; const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)va;
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -352,7 +342,7 @@ static int hw_open(void *c, const char *path) {
     (void)c; char norm[64]; uint32_t i = 0u;
     while (i < 63u && path[i] != '\0') { norm[i] = path[i]; ++i; }
     norm[i] = '\0'; if (i < 2u || norm[1] != ':') return -1;
-    norm[0] = active_drive();
+    norm[0] = fx_port_active_drive();
     return fx_port_media_removed() ? -1 : (int)fx_card_boot_open(0, norm, FX_TEXT_READ);
 }
 static int hw_seek(void *c, int fd, uint32_t off) {

@@ -142,7 +142,7 @@
       "ifdefs": 16
     },
     "src/card_port_install.c": {
-      "max_fn_lines": 209,
+      "max_fn_lines": 208,
       "max_fn_cc": 62
     },
     "src/card_safe_format.c": {
