@@ -59,6 +59,7 @@ static FxResult counted(FxSha256 *s, const void *data, size_t n) {
 }
 #define fx_sha256_update counted
 #define FENESTRA_PORT_STATE_H
+#define FX_BOOTPKG_SESSION_TEST 1
 #define FX_CARD_PORT_INPUTS 1
 #define FX_PORT_FN(a,t) (a)
 #define FX_PORT_CARD_READ mock_read
@@ -70,9 +71,18 @@ static FxResult counted(FxSha256 *s, const void *data, size_t n) {
 int main(void) {
     uint32_t hdr[] = {1, 128, 1, 128, 128, file_bytes}, entry[] = {256, file_bytes-256};
     memcpy(pkg, "FXBPKG01", 8); memcpy(pkg+8, hdr, sizeof(hdr));
+    uint8_t saved[FX_BOOTPKG_HEADER_BYTES] = {0};
+    assert(!package_changed(saved, NULL) && !package_changed(saved, pkg));
+    assert(!package_changed(saved, pkg) && package_changed(saved, NULL));
+    pkg[72]++;
+    assert(package_changed(saved, pkg) && !hashed && !reads);
+    pkg[72]--;
     memcpy(pkg+128, "test", 4); memcpy(pkg+160, entry, sizeof(entry));
     memset(pkg+192, 7, 32); /* Untrusted in-band digests are not package pins. */
     FxBootPkg out; FxFileObserver obs = {0}; FxDiscoveredModule m;
+    cancel_at = 1;
+    assert(fx_port_bootpkg_load(&out, pkg+40, obs) == FX_INTERRUPTED && !open_count && !closes);
+    polls = 0;
     cancel_at = 3;
     assert(fx_port_bootpkg_load(&out, pkg+40, obs) == FX_INTERRUPTED);
     assert(!out.raw && !allocs && closes == 1 && reads < 4);
