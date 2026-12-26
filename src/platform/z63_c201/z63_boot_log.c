@@ -26,14 +26,14 @@ static uint32_t ms(uint64_t ticks, uint64_t hz) {
 }
 static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {
     const FxLoadTiming *l = fx_port_core_load_timing(s);
-    field(t, "loader_uptime_ms=", ms(s->loader_start, hz));
+    field(t, "report_after_loader_ms=", ms(fx_load_ticks_now() - s->loader_start, hz));
     if (s->load_start) {
         field(t, " pre_load_ms=", ms(s->load_start - s->loader_start, hz));
         field(t, " load_ms=", ms(s->load_finish - s->load_start, hz));
         field(t, "\r\ndiscover_ms=", ms(l->discover_ticks, hz));
         field(t, " read_ms=", ms(l->io_ticks, hz));
         field(t, " preflight_ms=", ms(l->preflight_ticks, hz));
-        field(t, " start_ms=", ms(l->start_ticks, hz));
+        field(t, " worker_start_ms=", ms(l->start_ticks, hz));
         field(t, " wait_ms=", ms(l->wait_ticks, hz));
         field(t, "\r\nbootpkg_bytes=", l->bootpkg_bytes);
         field(t, " enumerated=", l->modules_enumerated);
@@ -117,10 +117,18 @@ void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs) {
 #endif
         put(&t, s->warm_count ? "warm" : "cold");
         field(&t, " cycle=", s->warm_count);
-        field(&t, " start_ms=", ms(s->loader_start, hz));
-        if (!s->load_start) put(&t, " source=disabled");
+        field(&t, " loader_start_uptime_ms=", ms(s->loader_start, hz));
+        if (!s->load_start) {
+            FxStartupService *st = fx_port_core_startup(s);
+            int disabled = !(atomic_load(&st->desired) & FX_STARTUP_AUTO) &&
+                !atomic_load(&st->error) && !atomic_load(&st->config_error);
+            put(&t, disabled ? " source=disabled" : " source=not_started");
+        }
         else {
-            put(&t, s->bootpkg_result == FX_OK ? " source=BOOTPKG.BIN" : " source=directory");
+            if (s->bootpkg_result == FX_OK) put(&t, " source=BOOTPKG.BIN");
+            else if (s->bootpkg_result == FX_CLOSE || s->bootpkg_result == FX_INTERRUPTED)
+                put(&t, " source=aborted");
+            else put(&t, " source=directory");
             reason(&t, " package_rc=", s->bootpkg_result);
         }
         put(&t, "\r\n");

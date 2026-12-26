@@ -50,9 +50,16 @@ int main(void) {
     aborting=0; tick(); assert(closes==3 && fs.boot_log.written==5);
     tick(); tick(); assert(closes==4 && fs.boot_log.written==7);
     assert(strstr(logs[0],"source=BOOTPKG.BIN") && strstr(logs[0],"bootpkg_bytes=146748"));
+    assert(strstr(logs[0],"loader_start_uptime_ms=") && strstr(logs[0]," worker_start_ms="));
     assert(strstr(logs[1],"fixture") && strstr(logs[1],"rc=4/budget") && strstr(logs[1],"menu=2/state"));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.warm_count=1; state.bootpkg_result=FX_EMPTY;
     tick(); assert(closes==7 && strstr(logs[2],"warm cycle=1") && strstr(logs[2],"source=directory"));
+    memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.bootpkg_result=FX_CLOSE;
+    tick(); assert(strstr(logs[0],"source=aborted package_rc=11/close"));
+    memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.load_start=0; startup.config_error=FX_INTEGRITY;
+    tick(); assert(strstr(logs[2],"source=not_started") && strstr(logs[2],"config_rc=10/integrity"));
+    memset(&fs.boot_log,0,sizeof(fs.boot_log)); startup.config_error=0;
+    tick(); assert(strstr(logs[2],"source=disabled"));
 }
 '''
 
