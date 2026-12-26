@@ -13,9 +13,6 @@
 #define PC_U32(x) UINT32_C(x)
 #endif
 
-/* --- Independent raw_precapture catalog ID --- */
-#define Z63_PC_FEATURE_ID          PC_U32(36)
-
 /* --- DRAM / external alias windows & shadow object --- */
 #define Z63_PC_RAM_LO              PC_U64(0xa00000000)
 #define Z63_PC_RAM_HI              PC_U64(0xa40000000)

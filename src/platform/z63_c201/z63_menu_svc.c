@@ -1,6 +1,7 @@
 /* Z6III C2.01 z63.menu v1/v2 self-declared row registry and event queue.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "module_services/port_abi/port_nlog_nr.h"
 #include "fenestra_memory.h"
 
 #define Z63_MENU2_SUPPORTED_PLACES ( \
@@ -57,8 +58,24 @@ static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
         fx_port_release(sl->list_labels);
         sl->list_labels = 0;
     }
-    m->gate_live[idx >> 6] &= ~(UINT64_C(1) << (idx & 63u));
+    if (sl->gate_code >= Z63_MENU2_GATE_BASE && sl->gate_code < Z63_MENU2_GATE_BASE + Z63_MENU2_SLOTS) {
+        uint32_t bit_idx = sl->gate_code - Z63_MENU2_GATE_BASE;
+        uint64_t bit = UINT64_C(1) << (bit_idx & 63u);
+        m->gate_used[bit_idx >> 6] &= ~bit;
+        m->gate_live[bit_idx >> 6] &= ~bit;
+    }
     memset(sl, 0, sizeof(*sl));
+}
+
+static uint32_t alloc_gate_code(FxZ63Menu2State *m) {
+    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
+        uint64_t bit = UINT64_C(1) << (i & 63u);
+        if (!(m->gate_used[i >> 6] & bit)) {
+            m->gate_used[i >> 6] |= bit;
+            return Z63_MENU2_GATE_BASE + i;
+        }
+    }
+    return 0u;
 }
 
 void fx_z63_menu_svc_init(FxZ63FeatureState *fs) {
@@ -180,10 +197,10 @@ uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
 }
 
 uint32_t fx_z63_menu2_gate_code(FxZ63FeatureState *fs, const char *id) {
-    if (!fs || !id || !id[0] || !menu2_lock(&fs->menu2, 200u)) return 0u;
+    if (!fs || !menu2_lock(&fs->menu2, 200u)) return 0u;
     uint32_t code = 0u;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
-        FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
+        const FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
         if (sl->in_use && id_eq(sl->id, id)) {
             code = sl->gate_code;
             break;
@@ -193,16 +210,16 @@ uint32_t fx_z63_menu2_gate_code(FxZ63FeatureState *fs, const char *id) {
     return code;
 }
 
-/* Row numbers depend on registration order and cannot be persisted as catalog bits. */
+/* Registration order is transient. A row must never alias a persisted switch. */
 int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set) {
     uint32_t i = code - Z63_MENU2_GATE_BASE;
-    if (!fs || i >= Z63_MENU2_SLOTS) return Z63_GATE_ERR_NOT_FOUND;
+    if (i >= Z63_MENU2_SLOTS || i == Z63_GATE_NRAW_OPENGATE_INDEX) return Z63_GATE_ERR_NOT_FOUND;
     FxZ63Menu2State *m = &fs->menu2;
     if (!menu2_lock(m, 200u)) return Z63_GATE_ERR_STATE;
+    uint64_t bit = UINT64_C(1) << (i & 63u);
     int result = Z63_GATE_ERR_NOT_FOUND;
-    if (m->slots[i].in_use && m->slots[i].gate_code == code) {
+    if (m->gate_used[i >> 6] & bit) {
         uint64_t *word = &m->gate_live[i >> 6];
-        uint64_t bit = UINT64_C(1) << (i & 63u);
         if (set) *word = *set ? (*word | bit) : (*word & ~bit);
         result = (*word & bit) != 0u;
     }
@@ -211,10 +228,16 @@ int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set) {
 }
 
 int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {
-    if (!fs || !menu2_lock(&fs->menu2, 200u)) return Z63_GATE_ERR_STATE;
+    if (!menu2_lock(&fs->menu2, 200u)) return Z63_GATE_ERR_STATE;
     memset(fs->menu2.gate_live, 0, sizeof(fs->menu2.gate_live));
+    atomic_store(&fs->menu2.dirty, 1u);
     menu2_unlock(&fs->menu2);
     return Z63_GATE_OK;
+}
+
+void fx_z63_nlog_nr_menu_changed(void) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (fs) atomic_store(&fs->menu2.dirty, 1u);
 }
 
 static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, uint64_t token,
@@ -235,8 +258,10 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
         }
     }
     row.id[FX_Z63_MENU2_ID_BYTES - 1u] = '\0';
-    /* Only named catalog entries own persisted bits. */
     uint32_t cat_code = fx_z63_gate_lookup_code(0, row.id);
+    if (id_eq(row.id, "nlog_nr.level") && (row.place != FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE ||
+        row.control != FX_Z63_MENU2_CONTROL_CHOICE || row.option_count != FX_Z63_NLOG_NR_COUNT ||
+        row.value >= row.option_count)) return FX_ARGUMENT;
     if (!menu2_lock(&fs->menu2, 200u)) return FX_BUSY;
     int idx = -1;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
@@ -262,7 +287,8 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     sl->value = row.value;
     sl->visible = row.visible ? 1u : 0u;
     sl->enabled = row.enabled ? 1u : 0u;
-    sl->gate_code = cat_code ? cat_code : Z63_MENU2_GATE_BASE + (uint32_t)idx;
+    sl->gate_code = cat_code ? cat_code : alloc_gate_code(&fs->menu2);
+    if (fx_z63_gate_builtin_row(cat_code)) sl->visible = 0u;
     memcpy(sl->id, row.id, sizeof(sl->id));
     memcpy(sl->title[0], row.title_zh, sizeof(row.title_zh));
     memcpy(sl->title[1], row.title_en, sizeof(row.title_en));
@@ -297,10 +323,12 @@ static FxResult menu2_update(FxZ63FeatureState *fs, uint64_t token,
         menu2_unlock(&fs->menu2);
         return FX_STALE;
     }
-    if (category(sl->place) && sl->control == FX_Z63_MENU2_CONTROL_TOGGLE && upd.value > 1u) {
+    if ((category(sl->place) && sl->control == FX_Z63_MENU2_CONTROL_TOGGLE && upd.value > 1u) ||
+        (id_eq(sl->id, "nlog_nr.level") && upd.value >= FX_Z63_NLOG_NR_COUNT)) {
         menu2_unlock(&fs->menu2);
         return FX_ARGUMENT;
     }
+    if (fx_z63_gate_builtin_row(sl->gate_code)) upd.visible = 0u;
     if (sl->value == upd.value && sl->visible == !!upd.visible && sl->enabled == !!upd.enabled &&
         !memcmp(sl->options, upd.options, sizeof(sl->options))) {
         menu2_unlock(&fs->menu2);

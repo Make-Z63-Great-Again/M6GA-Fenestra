@@ -1,4 +1,5 @@
 #include "menu2_projection.h"
+#include "../module_services/port_abi/port_nlog_nr.h"
 #include "native_page_override.h"
 #include "photo_native_pages_addrs.h"
 #include "video_native_pages_addrs.h"
@@ -65,10 +66,23 @@ static int native_map_index(uint32_t page_id) {
     return -1;
 }
 
-static int native_slot_matches(FxZ63FeatureState *fs, int np, uint32_t idx, const FxZ63Menu2Slot *sl) {
+/* The intermediate Core link has no module services. */
+#pragma weak fx_z63_nlog_nr_menu_level
+#pragma weak fx_z63_nlog_nr_apply
+
+static int nr_choice(const FxZ63Menu2Slot *sl) {
+    return sl->gate_code == Z63_FEATURE_NLOG_NR && sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE &&
+           sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count == FX_Z63_NLOG_NR_COUNT;
+}
+
+static int native_slot_matches(FxZ63FeatureState *fs, int np, uint32_t idx, FxZ63Menu2Slot *sl) {
     const Z63NativeBinding *b = &fs->projection.bindings[idx];
     if (!(b->pages & (1u << np)) || !sl->in_use || !sl->visible ||
         b->token != sl->token || memcmp(b->id, sl->id, sizeof(b->id))) return 0;
+    if (nr_choice(sl) && (!fx_z63_nlog_nr_menu_level || !fx_z63_nlog_nr_apply ||
+        !fx_z63_nlog_nr_menu_level(sl->owner, sl->generation, &sl->value))) return 0;
+    if (sl->gate_code == Z63_FEATURE_CFGMENU && sl->place == FX_Z63_MENU_PLACE_NATIVE_SETUP)
+        sl->value = fx_z63_gate_get_feature(fs, Z63_FEATURE_CFGMENU) ? 1u : 0u;
     if (sl->place == page_place(projected(fs, np)->page.identity)) return 1;
     if (np >= (int)Z63_NATIVE_PAGE_COUNT) return 0;
     const Z63NativePageMap *map = &k_native_pages[np];
@@ -93,8 +107,13 @@ static uint32_t native_m2_action(void *p) {
     /* Validate and enqueue under one lock so unregister cannot redirect a click. */
     if (idx < projected(fs, np)->base_count ||
         atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return 0u;
-    uint32_t result = native_slot_matches(fs, np, slot, &fs->menu2.slots[slot]) &&
-                      fx_z63_dispatch_m2_locked(fs, cur, slot);
+    FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
+    uint32_t result = 0u;
+    if (native_slot_matches(fs, np, slot, sl)) {
+        if (nr_choice(sl))
+            result = sl->enabled && fx_z63_nlog_nr_apply((sl->value + 1u) % FX_Z63_NLOG_NR_COUNT) == 0;
+        else result = fx_z63_dispatch_m2_locked(fs, cur, slot);
+    }
     atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
     atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     return result;
@@ -115,7 +134,7 @@ static int native_row_state(FxZ63FeatureState *fs, int np, uint32_t slot, int *e
         atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
         return 0;
     }
-    const FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
+    FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
     int visible = native_slot_matches(fs, np, slot, sl);
     if (visible) {
         *enabled = sl->enabled && sl->control != FX_Z63_MENU2_CONTROL_STATUS;
@@ -135,6 +154,28 @@ int fx_z63_projection_enabled(FxZ63FeatureState *fs, const FxNativePage *page,
     return 1;
 }
 
+/* Only hide the root when the live Setup page offers a way back in. */
+int fx_z63_config_menu_visible(FxZ63FeatureState *fs) {
+    FxZ63Menu2State *m = &fs->menu2;
+    if (!atomic_load(&fs->gate.master_on) || fx_z63_gate_get_feature(fs, Z63_FEATURE_CFGMENU)) return 1;
+    if (atomic_exchange_explicit(&m->lock, 1u, memory_order_acquire)) {
+        atomic_store(&m->dirty, 1u);
+        return 1;
+    }
+    int visible = 1;
+    int np = native_map_index(FX_PORT_SETUP_ID);
+    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
+        FxZ63Menu2Slot *sl = &m->slots[i];
+        if (sl->gate_code == Z63_FEATURE_CFGMENU && sl->control == FX_Z63_MENU2_CONTROL_TOGGLE &&
+            sl->enabled && native_slot_matches(fs, np, i, sl)) {
+            visible = 0;
+            break;
+        }
+    }
+    atomic_store_explicit(&m->lock, 0u, memory_order_release);
+    return visible;
+}
+
 /* The common page refresh also resets stock disabled states and check marks. */
 static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np) {
     const FxPortHal *hal = fx_port_hal();
@@ -142,6 +183,9 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
     const FxNativeDescriptor *d = &p->descriptor;
     const FxNativeRow *rows = (const FxNativeRow *)d->rows;
     uintptr_t *events = (uintptr_t *)d->events;
+    if (page->identity == ((FX_PORT_SETUP_ID << 16) | 2u) && p->base_count &&
+        rows[0].word[6] == hal->menu.setup_row_id_fenestra && rows[0].word[0] == FX_PORT_TEXT_BASE)
+        (void)fx_native_row_visibility(hal->ui.visibility, page, rows[0].word[6], fx_z63_config_menu_visible(fs));
     for (uint32_t i = p->base_count; i < d->count; ++i) {
         uint32_t row = rows[i].word[6], link;
         int enabled;

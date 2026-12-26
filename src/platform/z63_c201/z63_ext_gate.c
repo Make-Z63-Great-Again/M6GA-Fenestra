@@ -1,4 +1,4 @@
-/* Z6III C2.01 extension gate, GATE.CFG (FXGT4/3/2/1) persistence, and z63.gate v1.
+/* Z6III C2.01 extension gate, GATE.CFG (FXGT5/4/3/2/1) persistence, and z63.gate v1.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
 #include "module_services/core/power_status.h"
@@ -9,17 +9,13 @@
 #include "fenestra_card_payload.h"
 #endif
 
-#ifdef FX_CARD_PORT_INPUTS
-extern int fx_card_port_card_mounted(void);
-#endif
-
 typedef struct {
     uint32_t id_code;
     uint8_t bit;
     const char *id;
 } FxZ63CatalogEntry;
 
-/* Bit positions match main:core/extension_gate/z63_feature_catalog.c registration order. */
+/* Persisted positions are independent of the service IDs. Never fill retired holes. */
 static const FxZ63CatalogEntry k_catalog[] = {
     {Z63_FEATURE_BATTERY_GUARD, 0u, "battery_guard"},
     {Z63_FEATURE_CFGMENU, 1u, "cfgmenu"},
@@ -50,8 +46,8 @@ static const FxZ63CatalogEntry k_catalog[] = {
     {Z63_FEATURE_DEHAZE, 32u, "dehaze"},
     {Z63_FEATURE_NOISEFLT, 33u, "noiseflt"},
     {Z63_FEATURE_BURST_C40, 34u, "burst_c40"},
-    {Z63_FEATURE_RAW_PRECAPTURE, 35u, "raw_precapture"},
-    {Z63_FEATURE_NLOG_NR, 37u, "item51.nlog_nr"},
+    {Z63_FEATURE_RAW_PRECAPTURE, Z63_GATE_RAW_PRECAPTURE_INDEX, "raw_precapture"},
+    {Z63_FEATURE_NLOG_NR, Z63_GATE_NLOG_NR_INDEX, "item51.nlog_nr"},
 };
 
 typedef struct {
@@ -138,7 +134,8 @@ int fx_z63_gate_record_encode(int master_on, uint64_t enabled_mask,
     enabled_mask &= ~Z63_GATE_VOLATILE_DEV_MASK;
     Z63GateRecV4 rec;
     memset(&rec, 0, sizeof(rec));
-    memcpy(rec.magic, "FXGT4\0\0", 8u);
+    /* FXGT3/4 allowed dynamic rows to set any high bit. Only trust explicit v5 opt-ins. */
+    memcpy(rec.magic, (enabled_mask & Z63_GATE_V5_MASK) ? "FXGT5\0\0" : "FXGT4\0\0", 8u);
     rec.master_on = master_on ? 1u : 0u;
     rec.enabled_mask = (uint32_t)enabled_mask;
     rec.enabled_mask_high = (uint32_t)(enabled_mask >> 32);
@@ -153,13 +150,15 @@ int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
     if (bytes == sizeof(Z63GateRecV4)) {
         Z63GateRecV4 rec;
         memcpy(&rec, raw, sizeof(rec));
-        if (memcmp(rec.magic, "FXGT4\0\0", 8u) != 0 && memcmp(rec.magic, "FXGT3\0\0", 8u) != 0)
+        int v5 = memcmp(rec.magic, "FXGT5\0\0", 8u) == 0;
+        if (!v5 && memcmp(rec.magic, "FXGT4\0\0", 8u) != 0 && memcmp(rec.magic, "FXGT3\0\0", 8u) != 0)
             return Z63_GATE_ERR_STATE;
         if (rec.crc32 != gate_crc32(&rec, (uint32_t)offsetof(Z63GateRecV4, crc32)))
             return Z63_GATE_ERR_STATE;
         *out_master_on = rec.master_on != 0u ? 1 : 0;
         *out_enabled_mask = ((uint64_t)rec.enabled_mask | ((uint64_t)rec.enabled_mask_high << 32))
                             & ~Z63_GATE_VOLATILE_DEV_MASK;
+        if (!v5) *out_enabled_mask &= ~Z63_GATE_V5_MASK;
         return Z63_GATE_OK;
     }
     if (bytes == sizeof(Z63GateRecV2)) {
@@ -235,10 +234,13 @@ static int gate_take_event(FxZ63FeatureState *fs, FxZ63GateEvent *out) {
 uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id) {
     if (!id || !id[0]) return 0u;
     const char *key = str_starts_with(id, "org.m6ga.") ? id + 9u : id;
+    if (str_eq(key, "cfgmenu.gate")) return Z63_FEATURE_CFGMENU;
+    if (str_eq(key, "safefmt.gate")) return Z63_FEATURE_SAFE_FORMAT;
+    if (str_eq(key, "rawprec.gate")) return Z63_FEATURE_RAW_PRECAPTURE;
+    if (str_eq(key, "nlog_nr.gate") || str_eq(key, "nlog_nr") || str_eq(key, "nlog_nr.level"))
+        return Z63_FEATURE_NLOG_NR;
     if (str_eq(key, "gyro_sidecar")) key = "gyro_gcsv";
     else if (str_eq(key, "opengate.mode") || str_eq(key, "opengate")) key = "nraw_opengate";
-    else if (str_eq(key, "rawprec.gate")) key = "raw_precapture";
-    else if (str_eq(key, "nlog_nr") || str_eq(key, "nlog_nr.gate")) key = "item51.nlog_nr";
     else if (str_eq(key, "noise_filter")) key = "noiseflt";
     else if (str_eq(key, "pixel_shift")) key = "pixel_shift_merge";
     uint32_t n = (uint32_t)(sizeof(k_catalog) / sizeof(k_catalog[0]));
@@ -384,6 +386,7 @@ int fx_z63_gate_set_master(FxPortState *s, int on) {
     }
     atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
     fs->gate.last_result = Z63_GATE_OK;
+    atomic_store(&fs->menu2.dirty, 1u);
     fx_z63_gate_publish_setting(fs, 0u, on ? 1u : 0u);
     return Z63_GATE_OK;
 }
@@ -402,6 +405,13 @@ int fx_z63_gate_set_dev_mode(FxPortState *s, int on) {
     return Z63_GATE_OK;
 }
 
+#ifdef FX_CARD_PORT_INPUTS
+int fx_z63_gate_toggle_safe_format(FxPortState *s) {
+    if (!s) return Z63_GATE_ERR_INVALID;
+    return fx_z63_gate_set_feature(s, Z63_FEATURE_SAFE_FORMAT, !fx_z63_gate_safe_format(s, 0));
+}
+#endif
+
 int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || !id_code) return Z63_GATE_ERR_INVALID;
@@ -410,6 +420,8 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
         return Z63_GATE_ERR_GATED;
     if (code_is_volatile_dev(id_code)) return fx_z63_gate_set_dev_mode(s, on);
 #ifdef FX_CARD_PORT_INPUTS
+    if (id_code == Z63_FEATURE_SAFE_FORMAT && (!atomic_load(&fs->gate.booted) || fx_port_media_removed()))
+        return Z63_GATE_ERR_GATED;
     if (id_code == Z63_FEATURE_NRAW_OPENGATE &&
         (!atomic_load_explicit(&fs->gate.booted, memory_order_acquire) ||
          !fx_z63_opengate_can_toggle())) return Z63_GATE_ERR_GATED;
@@ -424,6 +436,8 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     uint64_t mask_bit = UINT64_C(1) << bit;
     if (on) fs->gate.enabled_mask |= mask_bit;
     else fs->gate.enabled_mask &= ~mask_bit;
+    if (id_code == Z63_FEATURE_CFGMENU || id_code == Z63_FEATURE_NLOG_NR)
+        atomic_store(&fs->menu2.dirty, 1u);
     if (id_code == Z63_FEATURE_ZH_FONT) {
         if (!on) {
             fx_z63_font_detach(s);

@@ -157,7 +157,7 @@ typedef struct {
 typedef struct {
     _Atomic uint32_t lock;
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
-    uint64_t gate_live[(Z63_MENU2_SLOTS + 63u) / 64u];
+    uint64_t gate_used[2], gate_live[2];
     uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     /* Navigation survives slot removal, which clears list_parent to reject stale selections. */
@@ -251,6 +251,15 @@ int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
                               int *out_master_on, uint64_t *out_enabled_mask);
 uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id);
 int fx_z63_gate_code_bit(uint32_t id_code, uint32_t *out_bit);
+static inline int fx_z63_gate_builtin_row(uint32_t code) {
+#ifdef FX_CARD_PORT_INPUTS
+    return code == Z63_FEATURE_SAFE_FORMAT;
+#else
+    (void)code;
+    return 0;
+#endif
+}
+int fx_z63_gate_toggle_safe_format(FxPortState *s);
 void fx_z63_gate_boot_from_card(FxPortState *s);
 int fx_z63_gate_save_to_card(FxPortState *s);
 int fx_z63_gate_safe_format(FxPortState *s, int toggle);

@@ -65,7 +65,9 @@ class Z63PortContractTests(unittest.TestCase):
     def test_z63_port_sources_have_no_z9_or_async_ipc_leftovers(self) -> None:
         z6_dir = ROOT / 'src' / 'platform' / 'z63_c201'
         files = sorted(p for p in z6_dir.iterdir() if p.is_file())
-        self.assertEqual(len(files), 25)
+        self.assertEqual(len(files), 27)
+        self.assertIn(z6_dir / 'z63_hot_resume.h', files)
+        self.assertIn(z6_dir / 'z63_media.c', files)
         self.assertIn(z6_dir / 'z63_install_log.h', files)
         self.assertIn(z6_dir / 'z63_boot_log.c', files)
         banned = (

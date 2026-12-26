@@ -36,13 +36,14 @@ static char last_path[80];
 _Atomic uint32_t fx_port_media_lost;
 static uint8_t g_mock_file[64];
 static uint32_t g_mock_file_len;
+static int g_fail_save;
 
 uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; return 1u; }
 uint32_t test_card_dir_close(int32_t fd) { (void)fd; return 1u; }
 static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
     (void)f; (void)a;
     snprintf(last_path, sizeof(last_path), "%s", p);
-    if (p && strstr(p, "GATE.NEW")) return 42;
+    if (p && strstr(p, "GATE.NEW")) return g_fail_save ? -1 : 42;
     if (p && strstr(p, "TEST")) return 43;
     if (p && strstr(p, "GATE.CFG") && g_mock_file_len) return 41;
     return -1;
@@ -74,6 +75,7 @@ void fx_ptp_enable(FxPtp *p, int on) { (void)p; g_ptp_enabled = on; }
 void fx_linux_revoke(void) { g_linux_revoked = 1; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; g_font_detached = 1; }
 void fx_z63_module_services_stop_all(void) {}
+int fx_z63_opengate_can_toggle(void) { return 1; }
 void fx_z63_module_services_tick(void) {}
 
 /* Satisfy FX_PORT_CARD_* indirect calls by overriding pointers in host test via wrapper macros. */
@@ -143,11 +145,27 @@ uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { ret
 uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
 uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
 
+static void set_record_version(uint8_t *rec, char version) {
+    rec[4] = version;
+    uint32_t crc = 0xffffffffu;
+    for (uint32_t i = 0; i < 20u; ++i) {
+        crc ^= rec[i];
+        for (uint32_t b = 0; b < 8u; ++b)
+            crc = (crc >> 1) ^ ((uint32_t)(-(int32_t)(crc & 1u)) & 0xedb88320u);
+    }
+    crc = ~crc;
+    memcpy(rec + 20, &crc, 4u);
+}
+
 static void test_gate(void) {
     memset(&g_port, 0, sizeof(g_port));
     memset(&g_fs, 0, sizeof(g_fs));
     g_port.feature_state = &g_fs;
     fx_z63_gate_init(&g_fs);
+    assert(fx_z63_gate_safe_format(&g_port, 1));
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STATE);
+    fx_z63_gate_boot_from_card(&g_port);
+    assert(fx_z63_gate_safe_format(&g_port, 0));
 
     uint8_t rec[Z63_GATE_RECORD_BYTES];
     assert(fx_z63_gate_record_encode(1, Z63_GATE_DEFAULT_MASK | Z63_GATE_VOLATILE_DEV_MASK, rec) == Z63_GATE_OK);
@@ -156,25 +174,6 @@ static void test_gate(void) {
     assert(m == 1);
     assert(mask == Z63_GATE_DEFAULT_MASK);
     assert((mask & Z63_GATE_VOLATILE_DEV_MASK) == 0u);
-
-    /* Capture and NR gates must resolve before WLM registration. */
-    uint32_t raw = fx_z63_gate_lookup_code(&g_fs, "raw_precapture");
-    uint32_t nr = fx_z63_gate_lookup_code(&g_fs, "item51.nlog_nr");
-    assert(raw == 36u && nr == 38u);
-    assert(fx_z63_gate_lookup_code(&g_fs, "org.m6ga.nlog_nr") == nr);
-    assert(fx_z63_gate_lookup_code(&g_fs, "rawprec.gate") == raw);
-    assert(fx_z63_gate_lookup_code(&g_fs, "nlog_nr.gate") == nr);
-    assert(!fx_z63_gate_get_feature(&g_fs, nr) && !fx_z63_gate_get_feature(&g_fs, raw));
-    assert(!fx_z63_gate_set_feature(&g_port, raw, 1));
-    assert(!fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_RAW_QUALITY));
-    assert(!fx_z63_gate_get_feature(&g_fs, nr));
-    assert(!fx_z63_gate_set_feature(&g_port, nr, 1));
-    assert(!fx_z63_gate_record_encode(1, g_fs.gate.enabled_mask, rec));
-    assert(!fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask));
-    assert(mask == (Z63_GATE_DEFAULT_MASK | (UINT64_C(1) << 35) | (UINT64_C(1) << 37)));
-    assert(!fx_z63_gate_set_feature(&g_port, nr, 0));
-    assert(!fx_z63_gate_set_feature(&g_port, raw, 0));
-    assert(!fx_z63_gate_record_encode(1, g_fs.gate.enabled_mask, rec));
 
     /* Alpha 5 must recognize both WLM names without allocating a second gate. */
     uint32_t bit = 0u;
@@ -195,20 +194,32 @@ static void test_gate(void) {
     rec[20] ^= 0xffu;
     assert(fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask) != Z63_GATE_OK);
 
-    /* FXGT3 backward compat */
-    rec[20] ^= 0xffu;
-    rec[4] = '3';
-    /* Recompute CRC-32 */
-    uint32_t crc = 0xffffffffu;
-    for (uint32_t i = 0; i < 20u; ++i) {
-        crc ^= rec[i];
-        for (uint32_t b = 0; b < 8u; ++b)
-            crc = (crc >> 1) ^ ((uint32_t)(-(int32_t)(crc & 1u)) & 0xedb88320u);
+    /* Lookup precedes menu registration. Neither retired IDs nor old dynamic bits opt in. */
+    assert(fx_z63_gate_lookup_code(&g_fs, "raw_precapture") == 39u);
+    assert(fx_z63_gate_lookup_code(&g_fs, "rawprec.gate") == 39u);
+    assert(fx_z63_gate_lookup_code(&g_fs, "item51.nlog_nr") == 40u);
+    assert(fx_z63_gate_lookup_code(&g_fs, "org.m6ga.nlog_nr") == 40u);
+    assert(fx_z63_gate_lookup_code(&g_fs, "nlog_nr.gate") == 40u);
+    assert(fx_z63_gate_lookup_code(&g_fs, "safefmt.gate") == Z63_FEATURE_SAFE_FORMAT);
+    assert(fx_z63_gate_lookup_code(&g_fs, "cfgmenu.gate") == Z63_FEATURE_CFGMENU);
+    assert(fx_z63_gate_code_bit(39u, &bit) && bit == 38u);
+    assert(fx_z63_gate_code_bit(40u, &bit) && bit == 39u);
+    assert(!fx_z63_gate_get_feature(&g_fs, 39u) && !fx_z63_gate_get_feature(&g_fs, 40u));
+    const uint32_t retired[] = {16u, 18u, 36u, 37u, 38u};
+    for (unsigned i = 0; i < 5; ++i)
+        assert(fx_z63_gate_set_feature(&g_port, retired[i], 1) == Z63_GATE_ERR_NOT_FOUND);
+    const uint64_t old = Z63_GATE_DEFAULT_MASK | (UINT64_C(1) << 15) | (UINT64_C(1) << 17) |
+                         (UINT64_C(7) << 35);
+    assert(!fx_z63_gate_record_encode(1, old | Z63_GATE_V5_MASK, rec));
+    for (char v = '3'; v <= '4'; ++v) {
+        set_record_version(rec, v);
+        assert(!fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask));
+        assert(m && mask == old);
     }
-    crc = ~crc;
-    memcpy(rec + 20, &crc, 4u);
-    assert(fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask) == Z63_GATE_OK);
-    assert(m == 1 && mask == Z63_GATE_DEFAULT_MASK);
+    assert(!fx_z63_gate_set_feature(&g_port, 39u, 1));
+    assert(!fx_z63_gate_get_feature(&g_fs, 40u) && !fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_RAW_QUALITY));
+    assert(!fx_z63_gate_set_feature(&g_port, 40u, 1));
+    assert(!fx_z63_gate_set_feature(&g_port, Z63_FEATURE_CFGMENU, 1));
 
     /* Master OFF skips unarmed rollbacks and clears dev_mode */
     assert(fx_z63_gate_set_dev_mode(&g_port, 1) == Z63_GATE_OK);
@@ -219,49 +230,54 @@ static void test_gate(void) {
     assert(atomic_load(&g_fs.gate.dev_mode) == 0u);
     assert(g_linux_revoked == 1);
 
+    FxServiceRequest q = {0}; FxServiceReply a = {0};
+    FxZ63GateRequest req = {Z63_FEATURE_SAFE_FORMAT, 0u};
+    uint64_t cookie = 1u;
+    q.arg[2] = FX_Z63_GATE_GET; q.bytes = sizeof(req); memcpy(q.data, &req, sizeof(req));
+    assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &q, &a) == FX_OK);
+    assert(a.value[0] == 1u && !a.value[1] && fx_z63_gate_safe_format(&g_port, 0));
+
     /* Dev mode strictly gated on master_on (3B) */
     assert(fx_z63_gate_set_dev_mode(&g_port, 1) == Z63_GATE_ERR_GATED);
     assert(atomic_load(&g_fs.gate.dev_mode) == 0u);
 
-    /* Built-in, WLM and format handler all read the same protection bit. */
-    assert(fx_z63_gate_safe_format(&g_port, 1));
-    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STATE);
-    fx_z63_gate_boot_from_card(&g_port);
-    assert(!fx_z63_gate_set_master(&g_port, 0));
-    assert(fx_z63_gate_safe_format(&g_port, 1));
-    FxServiceRequest query = {0}; FxServiceReply answer = {0}; uint64_t cookie = 1u;
-    FxZ63GateRequest req = { .id_code = Z63_FEATURE_SAFE_FORMAT, .value = 2u };
-    query.arg[2] = FX_Z63_GATE_GET;
-    query.bytes = sizeof(req);
-    memcpy(query.data, &req, sizeof(req));
-    assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &query, &answer) == FX_OK);
-    assert(answer.value[0] && !answer.value[1]);
-    query.arg[2] = FX_Z63_GATE_SET;
-    assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &query, &answer) == FX_ARGUMENT);
-    assert(!fx_z63_gate_set_master(&g_port, 1));
-    assert(!fx_z63_gate_safe_format(&g_port, 1));
-    assert(!fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_SAFE_FORMAT));
-    assert(atomic_load(&g_fs.gate.dirty));
-    atomic_store(&g_fs.gate.saving, 1u);
-    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE);
-    assert(atomic_load(&g_fs.gate.dirty));
-    atomic_store(&g_fs.gate.saving, 0u);
-    assert(!fx_z63_gate_save_to_card(&g_port));
-    atomic_store(&g_fs.gate.booted, 0u);
-    assert(fx_z63_gate_safe_format(&g_port, 0));
-    fx_z63_gate_boot_from_card(&g_port);
-    assert(!fx_z63_gate_safe_format(&g_port, 0));
-    assert(!fx_z63_gate_set_feature(&g_port, Z63_FEATURE_SAFE_FORMAT, 1));
-    assert(fx_z63_gate_safe_format(&g_port, 0));
-
     /* Save/boot round-trip on active B: drive */
     assert(fx_z63_gate_set_master(&g_port, 1) == Z63_GATE_OK);
     assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_OK);
-    assert(g_mock_file_len == Z63_GATE_RECORD_BYTES);
+    assert(g_mock_file_len == Z63_GATE_RECORD_BYTES && g_mock_file[4] == '5');
+    fx_z63_gate_init(&g_fs);
     atomic_store(&g_fs.gate.booted, 0u);
     fx_z63_gate_boot_from_card(&g_port);
     assert(atomic_load(&g_fs.gate.booted) == 1u);
     assert(atomic_load(&g_fs.gate.master_on) == 1u);
+    assert(fx_z63_gate_get_feature(&g_fs, 39u) && fx_z63_gate_get_feature(&g_fs, 40u));
+    assert(fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_CFGMENU));
+    q.arg[2] = FX_Z63_GATE_SET;
+    req.value = 2u;
+    memcpy(q.data, &req, sizeof(req));
+    assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &q, &a) == FX_ARGUMENT);
+    req.value = 0u;
+    memcpy(q.data, &req, sizeof(req));
+    assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &q, &a) == FX_OK);
+    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code) && !fx_z63_gate_safe_format(&g_port, 0));
+    assert(fx_z63_gate_safe_format(&g_port, 1));
+    assert(!fx_z63_gate_safe_format(&g_port, 1));
+    atomic_store(&g_fs.gate.saving, 1u);
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE);
+    atomic_store(&g_fs.gate.saving, 0u);
+    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code));
+    g_fail_save = 1;
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE);
+    assert(atomic_load(&g_fs.gate.dirty) && atomic_load(&g_fs.gate.save_error));
+    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code) && !fx_z63_gate_safe_format(&g_port, 0));
+    g_fail_save = 0;
+    assert(!fx_z63_gate_save_to_card(&g_port));
+    fx_z63_gate_init(&g_fs);
+    fx_z63_gate_boot_from_card(&g_port);
+    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code) && !fx_z63_gate_safe_format(&g_port, 0));
+    assert(!fx_z63_gate_restore_factory(&g_port));
+    assert(fx_z63_gate_get_feature(&g_fs, req.id_code) && fx_z63_gate_safe_format(&g_port, 0));
+    assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK);
 }
 
 static void test_menu2(void) {
@@ -525,7 +541,7 @@ class Z63Milestone2HostTests(unittest.TestCase):
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
                 f'-I{ROOT / "src/platform/common"}',
-                str(src),
+                '-DFX_CARD_PORT_INPUTS', str(src),
                 str(ROOT / 'src/memory.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),

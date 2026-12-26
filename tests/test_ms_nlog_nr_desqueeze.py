@@ -43,7 +43,9 @@ extern const FxZ63ModuleService fx_z63_desqueeze_service;
 static int g_master_on = 1;
 static int g_ready = 1, g_nr_gate = 1;
 int fx_z63_app_ready(void) { return g_ready; }
-int fx_test_video_gate(uint32_t id) { return id == 38u && g_nr_gate; }
+static unsigned g_refreshes;
+void fx_z63_nlog_nr_menu_changed(void) { ++g_refreshes; }
+int fx_test_video_gate(uint32_t id) { return id == 40u && g_nr_gate; }
 static uint32_t g_route_word = 0x14000000u; /* synthetic B instruction = FW_ROUTE_READY */
 static uint64_t g_lv_window = 0u;
 static uint32_t g_lv_mode = 8u;
@@ -237,6 +239,25 @@ static void test_nlog_nr(void) {
     fx_z63_nlog_nr_mirror_state(&mir);
     assert(mir.allowed == 1u && mir.selected == 1u && mir.level == 3u);
 
+    assert(g_refreshes);
+    uint32_t level = 0;
+    assert(!fx_z63_nlog_nr_menu_level(own.owner, own.generation + 1u, &level));
+    for (uint32_t i = 0; i < 4u; ++i) {
+        assert(fx_z63_nlog_nr_menu_level(own.owner, own.generation, &level) && level == plan.mirror_level);
+        assert(!fx_z63_nlog_nr_apply((level + 1u) % 4u));
+        q.bytes = 0u;
+        assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_TAKE_REQUEST, &q, &a) == FX_OK);
+        assert(a.value[0] == i);
+        plan.mirror_level = i;
+        memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+        assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    }
+    assert(fx_z63_nlog_nr_apply(4u) == -1);
+    g_nr_gate = 0;
+    assert(!fx_z63_nlog_nr_menu_level(own.owner, own.generation, &level));
+    assert(fx_z63_nlog_nr_apply(1u) == -1);
+    g_nr_gate = 1;
+
     /* r115 hook suppresses shared tone result for H265/ProRes keys only */
     g_r115_ret = 2u;
     assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 0u);
@@ -282,6 +303,8 @@ static void test_nlog_nr(void) {
     memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
     assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_TAKE_REQUEST, &q, &a) == FX_EMPTY);
     assert(fx_z63_nlog_nr_apply(2u) == 0);
+    FxPlatformOwner other = {.owner = own.owner, .generation = own.generation + 1u};
+    assert(fx_z63_nlog_nr_service.call(&other, FX_Z63_NLOG_NR_TAKE_REQUEST, &q, &a) == FX_CAPABILITY);
     fx_z63_recording_begin();
     assert(fx_z63_nlog_nr_apply(1u) == -1);
     assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_TAKE_REQUEST, &q, &a) == FX_BUSY);

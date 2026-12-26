@@ -3,6 +3,7 @@
  * All raw firmware addresses reside in raw_precapture_addrs.h (R-ARCH-11). */
 #include "raw_precapture_internal.h"
 #include "video_color_ready.h"
+#include "../z63_ext_abi.h"
 
 /* Only `valid` is consulted on the hot path; the live hooks read current camera
  * settings directly so menu changes take effect without waiting for a plugin
@@ -54,7 +55,7 @@ uint32_t fx_z63_raw_pc_routes_check(int32_t *detail)
 uint32_t fxi_pc_plan_valid(void)
 {
     return atomic_load_explicit(&s_plan.valid, memory_order_acquire) &&
-           video_feature_on(Z63_PC_FEATURE_ID);
+           video_feature_on(Z63_FEATURE_RAW_PRECAPTURE);
 }
 
 FxZ63PcRing *fxi_pc_ring_ptr(void)
@@ -168,7 +169,7 @@ int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip)
 
 static void fill_snapshot(FxZ63RawPrecaptureInputs *inputs)
 {
-    inputs->control_on = video_feature_on(Z63_PC_FEATURE_ID) ? 1u : 0u;
+    inputs->control_on = video_feature_on(Z63_FEATURE_RAW_PRECAPTURE) ? 1u : 0u;
     inputs->hdr_mode = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_HDR);
     inputs->raw_lossless = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RAW_LOSSLESS);
     inputs->release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
@@ -278,7 +279,7 @@ static FxResult pc_op_configure(const FxServiceRequest *q)
         !fxi_pc_stock_hsfc_values(plan.hdr_mode, plan.raw_lossless, plan.release) ||
         plan.hsfc_result || plan.status_hsfc || plan.status_frame_mode != plan.quality)
         return FX_ARGUMENT;
-    if (!video_feature_on(Z63_PC_FEATURE_ID)) return FX_INTERRUPTED;
+    if (!video_feature_on(Z63_FEATURE_RAW_PRECAPTURE)) return FX_INTERRUPTED;
     if (fx_z63_raw_pc_routes_check(0) != FW_ROUTE_READY) {
         (void)fx_z63_raw_pc_clear();
         return FX_CAPABILITY;
@@ -301,7 +302,7 @@ static FxResult raw_pc_call(FxPlatformOwner *owner, uint32_t op,
     (void)owner;
     if (!q || !a) return FX_ARGUMENT;
     a->bytes = 0u;
-    if (op != FX_Z63_RAW_PRECAPTURE_CONFIGURE && !video_feature_on(Z63_PC_FEATURE_ID))
+    if (op != FX_Z63_RAW_PRECAPTURE_CONFIGURE && !video_feature_on(Z63_FEATURE_RAW_PRECAPTURE))
         return FX_INTERRUPTED;
     if (op == FX_Z63_RAW_PRECAPTURE_STATUS)
         return pc_op_status(q, a);

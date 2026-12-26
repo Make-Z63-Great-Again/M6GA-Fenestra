@@ -104,7 +104,7 @@ uint32_t fx_z63_bl_stock_addable(uint32_t code) { (void)code; return g_bl_addabl
 /* --- Host stubs for raw_precapture --- */
 static int g_ready, g_pc_gate;
 int fx_z63_app_ready(void) { return g_ready; }
-int fx_test_video_gate(uint32_t id) { return id == 36u && g_pc_gate; }
+int fx_test_video_gate(uint32_t id) { return id == 39u && g_pc_gate; }
 static uint32_t g_pc_hdr = 1u;
 static uint32_t g_pc_raw_lossless = 0u;
 static uint32_t g_pc_release = 3u;     /* C30 */
