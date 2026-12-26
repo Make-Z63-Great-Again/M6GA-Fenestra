@@ -277,6 +277,8 @@ FxResult fx_port_worker_restart(FxPortModuleWorker *w,const FxDiscoveredModule *
     r=fx_port_session_reopen(w->session,&w->buffers);
     if(r!=FX_OK){(void)fx_platform_stop(p,0u);return r;}
     if(p->accounting)p->accounting->generation=generation;
+    fx_port_module_file_path(w->native_path,(uint32_t)sizeof(w->native_path),entry->file);
+    fx_port_module_logical_path(w->logical_path,(uint32_t)sizeof(w->logical_path),entry->file);
     w->entry=*entry;w->pkg_data=data;w->pkg_bytes=data?entry->bytes:0u;
     w->pace=(FxWorkerPace){0};
     w->stop_deadline=w->stop_grace_deadline=0u;w->stop_notified=w->stop_steps=0u;

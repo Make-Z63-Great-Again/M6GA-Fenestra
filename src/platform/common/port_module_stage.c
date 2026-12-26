@@ -65,9 +65,7 @@ FxResult fx_port_module_stage(FxPortModuleStage *s,const char *native_path,const
         r=pinned
             ? fx_loader_prepare(&s->loader,&io,s->module_path,bytes,s->digest,target,package,package_capacity,
                                 image,image_capacity,now,10000u)
-            : fx_loader_prepare_self_verified(&s->loader,&io,s->module_path,bytes,target,package,package_capacity,
-                                              image,image_capacity,now,10000u);
-        if(r==FX_OK && !pinned)memcpy(s->digest,s->loader.package_sha256,32u);
+            : fx_loader_prepare_service_view(&s->loader,file_buffer,bytes,target,image,image_capacity,now,10000u);
     }
     s->result=r;return r;
 }
@@ -104,7 +102,7 @@ FxResult fx_port_module_stage_mem(FxPortModuleStage *s,const char *native_path,c
                                   uint64_t capabilities,uint8_t *package,uint32_t package_capacity,
                                   uint8_t *image,uint32_t image_capacity,uint64_t now) {
     if(!s || !native_path || !module_path || !mem_bytes || !bytes || bytes>FX_CARD_LIMIT ||
-       !package || package_capacity<bytes || package_capacity>FX_CARD_LIMIT ||
+       (digest && !package) || package_capacity<bytes || package_capacity>FX_CARD_LIMIT ||
        !image || !image_capacity || image_capacity>FX_MODULE_MEMORY_LIMIT ||
        ((uintptr_t)image&4095u) || now>UINT64_MAX-10000u ||
        overlap(mem_bytes,bytes,package,package_capacity) ||
@@ -127,8 +125,6 @@ FxResult fx_port_module_stage_mem(FxPortModuleStage *s,const char *native_path,c
     FxResult r=pinned
         ? fx_loader_prepare(&s->loader,&io,s->module_path,bytes,s->digest,target,package,package_capacity,
                             image,image_capacity,now,10000u)
-        : fx_loader_prepare_self_verified(&s->loader,&io,s->module_path,bytes,target,package,package_capacity,
-                                          image,image_capacity,now,10000u);
-    if(r==FX_OK && !pinned)memcpy(s->digest,s->loader.package_sha256,32u);
+        : fx_loader_prepare_service_view(&s->loader,mem_bytes,bytes,target,image,image_capacity,now,10000u);
     s->result=r;return r;
 }

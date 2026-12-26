@@ -146,6 +146,7 @@ FxResult fx_port_startup_stop(void *context, uint32_t ep);
 uint64_t fx_port_startup_token(void *context);
 
 /* --- Lifecycle, attach, system dispatch (port_lifecycle.c) --- */
+void fx_port_seed_accounting(FxPortState *s);
 void fx_port_ensure_loader_started(FxPortState *s);
 #ifdef FX_CARD_PORT_INPUTS
 FxResult fx_port_card_port_attach(void);

@@ -20,7 +20,7 @@ typedef struct {
     uint32_t modules_enumerated;
     uint32_t modules_accepted;
     uint32_t single_open_hits;
-    uint32_t reserved;
+    uint32_t bootpkg_bytes; /* Zero on directory fallback. */
 } FxLoadTiming;
 static inline uint64_t fx_load_ticks_now(void) {
 #if defined(__aarch64__)

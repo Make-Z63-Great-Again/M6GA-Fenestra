@@ -62,6 +62,44 @@ void fx_port_menu_record_roots(uintptr_t font_root, uintptr_t attr_root) {
 static inline void try_install_menu_if_alive(void) { fx_port_try_install_menu(); }
 #endif
 
+void fx_port_seed_accounting(FxPortState *s) {
+    FxSharedAccounts *acc = fx_port_core_accounts(s);
+    if (atomic_load_explicit(&acc->ready, memory_order_acquire)) return;
+    FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};
+    FxNativeUiDispatch *uid = fx_port_core_ui_dispatch(s);
+    FxCapacityRegistry *cap = fx_port_core_capacity(s);
+    FxWorkerWait *lw = fx_port_core_loader_wait(s);
+    (void)fx_shared_accounts_init(acc, mem, (uint32_t)sizeof(*s), (uint32_t)sizeof(uid->tasks));
+    fx_linux_account(fx_port_core_linux(s), fx_account_observer(fx_shared_account_row(&acc->state, "debug.linux")));
+    fx_linux_account_packets(fx_port_core_linux(s), mem,
+        fx_account_observer(fx_shared_account_row(&acc->state, "debug.linux.packets")),
+        fx_account_observer(fx_shared_account_row(&acc->state, "debug.linux.metadata")));
+    if (fx_port_ui_space_ready(s) == FX_OK)
+        (void)fx_platform_capacity_init(cap, fx_port_core_capacity_domains(s), mem,
+            fx_account_observer(fx_shared_account_row(&acc->state, "capacity.metadata")),
+            fx_port_core_ui_space(s));
+    if (!lw->initialized) {
+        (void)fx_worker_wait_init(lw, fx_port_platform(), 10u);
+        lw->event_capacity = fx_capacity_find(cap, "rtos.events");
+    }
+    fx_port_core_hooks(s)->page_observer = fx_account_observer(&acc->pages);
+    fx_port_core_hooks(s)->owner_account = fx_account_hook_storage;
+    uid->tasks.owner_account = fx_account_task_storage;
+    for (const FxNativeTextBank *b = atomic_load_explicit(&s->text_bank, memory_order_seq_cst); b; b = b->previous)
+        fx_retained_account(fx_shared_text_account(acc), (_Atomic uint32_t *)&b->accounted, b->bytes);
+    fx_native_apps_account_retained(atomic_load_explicit(&s->apps, memory_order_seq_cst));
+    FxNativeModules *m = atomic_load_explicit(&s->management, memory_order_seq_cst);
+    if (m) {
+        fx_retained_account(fx_shared_ui_account(acc), &s->management_accounted, (uint32_t)sizeof(*m));
+        fx_native_ui_account_retained(&m->ui);
+        (void)fx_module_manager_account(&m->manager, fx_account_observer(&acc->indexes),
+                                        fx_account_observer(&acc->inspect));
+    }
+    if (atomic_load_explicit(&s->task_stack, memory_order_seq_cst))
+        fx_retained_account(fx_shared_loader_account(acc), &s->stack_accounted, 65536u + 16u);
+    atomic_fetch_or(&acc->state.flags, FX_ACCOUNT_SEEDED);
+}
+
 static uint32_t current_nvm_status(FxPortState *s) {
 #ifdef FX_CARD_PORT_INPUTS
     return fx_card_port_nvm_status((int)atomic_load_explicit(&s->clear_nvm_requested, memory_order_acquire));

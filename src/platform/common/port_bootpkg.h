@@ -26,7 +26,13 @@ typedef struct {
 
 typedef struct {
     uint8_t *raw;
-    uint32_t raw_bytes;
+    uint32_t raw_bytes, raw_offset;
+    /* A nonzero window owns one sequential reader and at most one live batch. */
+    uint32_t window, position;
+    uint8_t *bounce_raw;
+    int32_t fd;
+    FxFileObserver observer;
+    FxCapacityClaim claim;
     uint32_t count;
     uint32_t flags;
     uint32_t menu_offset;
@@ -35,7 +41,7 @@ typedef struct {
     FxBootPkgEntry entries[FX_BOOTPKG_MAX_ENTRIES];
 } FxBootPkg;
 
-/* Verify the package body and layout. Consumers must check the per-entry pins.
+/* Check the container identity and layout. Payloads are inspected when loaded.
  * Does not take ownership of raw; caller keeps raw alive while referencing entry data. */
 FxResult fx_port_bootpkg_parse(const uint8_t *raw, uint32_t raw_bytes,
                                const uint8_t identity[32], FxBootPkg *out);
@@ -49,7 +55,7 @@ FxResult fx_port_preflight_header(const uint8_t *header, uint32_t available, uin
                                   FxDiscoveredModule *out);
 
 /* Build an FxDiscoveredModule from a validated BOOTPKG entry using header-only preflight.
- * Sets entry->preflight_only = 0 and copies entry_sha256 into entry->digest. */
+ * EL0 modules are unpinned. Native entries keep their package digest. */
 FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
                                    const uint8_t identity[32], uint64_t capabilities,
                                    FxDiscoveredModule *out);
@@ -62,6 +68,11 @@ void fx_port_bootpkg_mem_io(const FxBootPkg *pkg, FxModuleDirectory *io);
  * to directory enumeration after FX_INTERRUPTED or FX_CLOSE. */
 FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
                               FxFileObserver observer);
+
+/* Do not advance while any worker still reads the current window. Finish closes
+ * the reader without invalidating the last window, including on cancellation. */
+FxResult fx_port_bootpkg_advance(FxBootPkg *pkg, uint32_t index);
+FxResult fx_port_bootpkg_finish(FxBootPkg *pkg);
 
 /* Free pkg->raw (if allocated by fx_port_bootpkg_load) and zero *pkg. */
 void fx_port_bootpkg_release(FxBootPkg *pkg);

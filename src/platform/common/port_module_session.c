@@ -255,7 +255,7 @@ static FxResult session_load_impl(FxPortModuleSession *s,const char *native_path
     if(!s || s->closed || s->busy || s->phase!=EMPTY)return FX_STATE;
     if(!worker_stack(s))return fail(s,FX_CAPABILITY);
     s->busy=1u;uint64_t clock=now();
-    FxResult r=clock==UINT64_MAX?FX_CAPABILITY:fx_module_load_buffer_open(&s->load_buffer,
+    FxResult r=clock==UINT64_MAX?FX_CAPABILITY:(mem_bytes && !digest)?FX_OK:fx_module_load_buffer_open(&s->load_buffer,
         (FxIndexMemory){0,load_allocate,load_release},s->layout.package_bytes);
     if(r==FX_OK)r=mem_bytes
         ? fx_port_module_stage_mem(&s->stage,native_path,logical_path,mem_bytes,bytes,digest,caps,
