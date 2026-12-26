@@ -11,6 +11,13 @@ static uint32_t dir_close(int32_t);
 
 static int ready, master, gate, mounted, aborted, dir_error, missing, stop_in_next;
 static uint32_t opens, closes, calls, cursor[3], many;
+static uint32_t preference, preference_reads, unavailable;
+const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
+    assert(ready && master && gate && mounted && !aborted && !fx_port_media_removed());
+    assert(at == UINT64_C(0xa03f0ac54) && bytes == sizeof(preference));
+    ++preference_reads;
+    return unavailable ? NULL : (const uint8_t *)&preference;
+}
 static FxPortState port;
 static struct FxZ63FeatureState { int unused; } fs;
 _Atomic uint32_t fx_port_media_lost;
@@ -127,6 +134,10 @@ static FxResult invoke(uint32_t op, const void *data, uint32_t bytes) {
 static void check_scan(uint32_t count) {
     assert(invoke(FX_Z63_PIXEL_SHIFT_SCAN_BEGIN, NULL, 0u) == FX_OK);
     assert(reply.bytes == sizeof(FxZ63PixelShiftScanBegin));
+    FxZ63PixelShiftScanBegin begin;
+    memcpy(&begin, reply.data, sizeof begin);
+    assert(!begin.reserved && begin.preferred_raw ==
+           (unavailable || preference > 3u ? UINT32_MAX : preference));
     FxZ63PixelShiftScanNext next = {1u, 0u};
     uint32_t seen = 0u;
     for (unsigned n = 0u; n < 64u; ++n) {
@@ -221,8 +232,12 @@ int main(void) {
     mounted = 1; aborted = 1;
     assert(invoke(FX_Z63_PIXEL_SHIFT_SCAN_BEGIN, NULL, 0u) != FX_OK && !opens);
     aborted = 0; missing = 1;
+    assert(!preference_reads);
+    for (preference = 0u; preference <= 4u; ++preference) check_scan(0u);
+    preference = 2u; unavailable = 1;
     check_scan(0u);
-    missing = 0;
+    assert(preference_reads == 6u);
+    unavailable = missing = 0;
     check_scan(4u);
     assert(opens == 3u);
     check_reads();

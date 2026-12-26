@@ -1,6 +1,8 @@
 /* Read-only portion of the C2.01 v2 pixel-shift service, adapted from
  * sdk_services/z63_pixel_shift.c. A file name is not a decoded RAW frame. */
 #include "photo_ready.h"
+#include "firmware.h"
+#include "ms_addrs.h"
 #include "port_pixel_shift.h"
 #include "fenestra_memory.h"
 #include "fenestra_resources.h"
@@ -75,8 +77,11 @@ static FxResult begin_scan(FxServiceReply *a)
     rc = open_dir(scan.path[0]);
     if (rc != FX_OK && rc != FX_EMPTY) return rc;
     scan.complete = rc == FX_EMPTY;
-    /* No verified stock preference reader in this Port. Keep the client's group. */
-    const FxZ63PixelShiftScanBegin begin = {UINT32_MAX, 0u};
+    /* The camera preference seeds the group size only. It proves no shift. */
+    if (!allowed()) return FX_INTERRUPTED;
+    const volatile uint32_t *item = (const volatile uint32_t *)fw_view(Z63_PXS_GROUP_VALUE, sizeof(uint32_t));
+    const uint32_t group = item ? *item : UINT32_MAX;
+    const FxZ63PixelShiftScanBegin begin = {group <= 3u ? group : UINT32_MAX, 0u};
     memcpy(a->data, &begin, sizeof(begin));
     a->bytes = sizeof(begin);
     return FX_OK;

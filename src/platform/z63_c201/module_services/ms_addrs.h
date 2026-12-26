@@ -314,6 +314,7 @@
 #define Z63_SG_QUEUE_GOT          MS_U64(0xa03d51f48)
 #define Z63_SG_QUEUE_PUT          MS_U64(0xa03d51f4c)
 #define Z63_SG_PIXEL_SHIFT_ITEM   MS_U64(0xa03f0ac50)
+#define Z63_PXS_GROUP_VALUE       MS_U64(0xa03f0ac54) /* Live DSID 0x02000601, not its ROM default. */
 #define Z63_SG_OFF_FROM_BURST     MS_U64(0x402db29c)
 #define Z63_SG_MONITOR_FLAGS      MS_U64(0xa02fa2d0c)
 
