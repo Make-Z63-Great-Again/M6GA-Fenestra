@@ -256,6 +256,8 @@ void fx_z63_font_autoload(FxPortState *s) { ++font_calls; fx_z63_fs(s)->font.aut
 void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
+void fx_z63_opengate_init(FxZ63FeatureState *fs) { assert(fs); }
+void fx_z63_opengate_tick(void) {}
 void fx_z63_bind_core_menu_help(FxPortState *s) { (void)s; }
 int fx_z63_video_native_init(void) { ++video_calls; return 1; }
 int fx_z63_imenu_init(void) { return 0; }
@@ -338,8 +340,12 @@ int main(void) {
     assert(fx_z63_feature_hooks.on_state_init(&st) == 1);
     const FxPlatform *merged = fx_z63_feature_hooks.platform_view(&st, &g_base_platform);
     assert(merged && merged->count == 45u); /* 2 base + 7 ABI (incl. debug.control) + 37 k_ms (display.scene replaced in-place) */
-    uint32_t scene_hits = 0u;
+    uint32_t scene_hits = 0u, log_hits = 0u;
     for (uint32_t i = 0u; i < merged->count; ++i) {
+        const FxNamedBinding *b = &merged->bindings[i];
+        if (!strcmp(b->name, "z63.log_curve")) { assert(b->bytes == FX_Z63_MS_LOG_CURVE_QUERY); ++log_hits; }
+        if (!strcmp(b->name, "z63.tone")) { assert(b->bytes == FX_Z63_MS_LEGACY_TONE); ++log_hits; }
+        if (!strcmp(b->name, "camera.video.photo_log")) { assert(b->bytes == FX_Z63_MS_VIDEO_PHOTO_LOG); ++log_hits; }
         if (strcmp(merged->bindings[i].name, "camera.display.scene") == 0) {
             ++scene_hits;
             assert(merged->bindings[i].address == (uintptr_t)fx_z63_module_service_resource);
@@ -347,7 +353,7 @@ int main(void) {
             assert(merged->bindings[i].bytes == FX_Z63_MS_DISPLAY_SCENE);
         }
     }
-    assert(scene_hits == 1u);
+    assert(scene_hits == 1u && log_hits == 3u);
     FxPlatformOwner owner;
     memset(&owner, 0, sizeof(owner));
     assert(fx_platform_init(&owner, merged, 1u, 1u, FX_SDK_CAPS) == FX_OK);

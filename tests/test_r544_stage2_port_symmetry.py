@@ -272,6 +272,10 @@ FxResult fx_z63_module_service_resource(void *c, uint32_t op, const FxNamedBindi
 }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
+struct FxZ63FeatureState;
+void fx_z63_opengate_init(struct FxZ63FeatureState *fs) { (void)fs; }
+void fx_z63_opengate_tick(void) {}
+int fx_z63_opengate_can_toggle(void) { return 0; }
 #include "native_menus/monitor_native_pages.h"
 #include "native_menus/photo_native_pages.h"
 #include "native_menus/native_page_override.h"
