@@ -15,7 +15,7 @@
 #define PORT_WAV_SHUTTER_H
 #include <stdint.h>
 #define FX_Z63_WAV_SHUTTER_BINDING "camera.photo.wav_shutter"
-#define FX_Z63_WAV_SHUTTER_VERSION 1u
+#define FX_Z63_WAV_SHUTTER_VERSION 1u /* legacy v1 ABI; active binding registers WAVS_VERSION (2u) */
 #define FX_Z63_WAV_SHUTTER_PRESETS 4u
 #define FX_Z63_WAV_MAX_PCM_BYTES 524288u
 enum {

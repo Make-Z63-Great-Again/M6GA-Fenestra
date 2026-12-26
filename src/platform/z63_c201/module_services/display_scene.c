@@ -7,7 +7,7 @@
 
 enum { WIDTH = 1024u, HEIGHT = 682u, SHAPES = 5u, OUTPUTS = 3u };
 const uint16_t ds_cam_width = WIDTH, ds_cam_height = HEIGHT;
-static _Atomic uint64_t s_active_cookie;
+static _Atomic uint64_t s_active_cookies[DS_CLIENTS];
 
 static uint32_t reg(uint64_t at) { return FW_AT(uint32_t, at); }
 static uint8_t *plane(uint64_t at, uint32_t bytes)
@@ -108,11 +108,27 @@ FxResult fx_z63_display_scene_resource(uint32_t op, FxPlatformOwner *owner, uint
 {
     if (op == FX_RESOURCE_ATTACH && fw_route(Z63_LAYER_SWITCH_SITE, Z63_LAYER_SWITCH_STOCK) != FW_ROUTE_READY)
         return FX_CAPABILITY;
+    const uint64_t prev_cookie = cookie ? *cookie : 0u;
     FxResult r = ds_resource(op, owner, token, cookie, q, a);
     if (r == FX_OK && cookie) {
-        if (op == FX_RESOURCE_ATTACH) atomic_store_explicit(&s_active_cookie, *cookie, memory_order_release);
-        else if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
-            atomic_store_explicit(&s_active_cookie, 0u, memory_order_release);
+        if (op == FX_RESOURCE_ATTACH) {
+            const uint64_t c = *cookie;
+            if (c) {
+                for (uint32_t i = 0u; i < DS_CLIENTS; ++i) {
+                    uint64_t empty = 0u;
+                    if (atomic_compare_exchange_strong_explicit(&s_active_cookies[i], &empty, c,
+                            memory_order_acq_rel, memory_order_acquire) || empty == c)
+                        break;
+                }
+            }
+        } else if ((op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) && prev_cookie == token) {
+            for (uint32_t i = 0u; i < DS_CLIENTS; ++i) {
+                uint64_t expected = prev_cookie;
+                if (atomic_compare_exchange_strong_explicit(&s_active_cookies[i], &expected, 0u,
+                        memory_order_acq_rel, memory_order_acquire))
+                    break;
+            }
+        }
     }
     return r;
 }
@@ -122,8 +138,10 @@ void fx_z63_display_scene_off(const uint64_t *cookie)
 }
 void fx_z63_display_scene_stop_all(void)
 {
-    uint64_t c = atomic_exchange_explicit(&s_active_cookie, 0u, memory_order_acq_rel);
-    if (c) ds_hide(c);
+    for (uint32_t i = 0u; i < DS_CLIENTS; ++i) {
+        uint64_t c = atomic_exchange_explicit(&s_active_cookies[i], 0u, memory_order_acq_rel);
+        if (c) ds_hide(c);
+    }
 }
 
 typedef struct { uint64_t x[19], lr, flags, spare; } Frame;

@@ -1,0 +1,662 @@
+"""Host and AArch64 PIE verification for camera.photo.enhance v2,
+camera.photo.tools v2 (incl. NEF writer), and camera.af.subject_overlay v1."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+MS = ROOT / 'src/platform/z63_c201/module_services'
+PLUGINS_ROOT = Path(os.environ.get('M6GA_PLUGINS_DIR', str(Path(__file__).resolve().parents[2] / 'M6GA-Plugins' / 'plugins')))
+
+CLANG_FALLBACK = Path(os.environ.get('FENESTRA_LLVM_BIN', '')) / 'clang.exe'
+NM_FALLBACK = Path(os.environ.get('FENESTRA_LLVM_BIN', '')) / 'llvm-nm.exe'
+
+MS_INCLUDES = [
+    ROOT / 'include',
+    ROOT / 'src',
+    ROOT / 'src/platform/z63_c201',
+    MS,
+    MS / 'port_abi',
+    MS / 'core',
+]
+
+HARNESS = r'''
+#undef NDEBUG
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "services.h"
+#include "recording_state.h"
+#include "photo_enhance_addrs.h"
+#include "port_photo_enhance.h"
+#include "photo_tools_addrs.h"
+#include "port_photo_tools.h"
+#include "af_overlay_addrs.h"
+#include "port_af_overlay.h"
+
+extern const FxZ63ModuleService fx_z63_photo_enhance_service;
+extern const FxZ63ModuleService fx_z63_photo_tools_service;
+extern const FxZ63ModuleService fx_z63_af_overlay_service;
+
+/* --- Shared mocks --- */
+static int g_master_on = 1;
+int fx_z63_port_master_on(void) { return g_master_on; }
+uint64_t fx_test_ticks(void) { return 24000000u; }
+
+static uint32_t g_mock_set_word = Z63_PT_MENU_SET_WORD;
+static uint32_t g_mock_nam_word = Z63_PT_SDR_NAMING_RANGE_WORD;
+static uint8_t g_mock_cave[Z63_PT_R3D_CAVE_BYTES];
+
+const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
+    if (at == Z63_PT_STOCK_SETTING_SET && bytes == 4u)
+        return (const volatile uint8_t *)&g_mock_set_word;
+    if (at == Z63_PT_SDR_NAMING_RANGE_SITE && bytes == 4u)
+        return (const volatile uint8_t *)&g_mock_nam_word;
+    if (at == Z63_PT_R3D_CAVE_BASE && bytes == Z63_PT_R3D_CAVE_BYTES)
+        return (const volatile uint8_t *)g_mock_cave;
+    return 0;
+}
+
+/* --- photo_enhance mocks --- */
+static int g_pe_preimage = 1;
+static uint32_t g_pe_smooth, g_pe_lenr, g_pe_release, g_pe_set_calls;
+static uint8_t g_pe_cfg[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES];
+static uint32_t g_pe_cfg_len, g_pe_pub_key, g_pe_pub_val, g_pe_pub_calls;
+
+int fx_test_z63_photo_enhance_preimage_ok(void) { return g_pe_preimage; }
+uint32_t fx_test_z63_photo_enhance_read(uint32_t key) {
+    if (key == Z63_PE_KEY_EXPOSURE_SMOOTHING) return g_pe_smooth;
+    if (key == Z63_PE_KEY_LONG_EXPOSURE_NR) return g_pe_lenr;
+    return g_pe_release;
+}
+FxResult fx_test_z63_photo_enhance_write(uint32_t key, uint32_t value) {
+    if (key == Z63_PE_KEY_EXPOSURE_SMOOTHING) g_pe_smooth = value;
+    else if (key == Z63_PE_KEY_LONG_EXPOSURE_NR) g_pe_lenr = value;
+    else g_pe_release = value;
+    ++g_pe_set_calls;
+    return FX_OK;
+}
+void z63_svc_gate_publish_setting(uint32_t key, uint32_t value) {
+    g_pe_pub_key = key;
+    g_pe_pub_val = value;
+    ++g_pe_pub_calls;
+}
+uint32_t fx_z63_photo_enhance_cfg_read(uint8_t *out, uint32_t cap) {
+    uint32_t n = g_pe_cfg_len < cap ? g_pe_cfg_len : cap;
+    memcpy(out, g_pe_cfg, n);
+    return n;
+}
+uint32_t fx_z63_photo_enhance_cfg_write(const uint8_t *data, uint32_t bytes) {
+    if (bytes > sizeof(g_pe_cfg)) return 0u;
+    memcpy(g_pe_cfg, data, bytes);
+    g_pe_cfg_len = bytes;
+    return bytes;
+}
+
+/* --- photo_tools mocks --- */
+static uint32_t g_pt_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
+static uint32_t g_pt_tone = 0u;
+static uint32_t g_pt_drive = 0u;
+static uint32_t g_pt_release = 0u;
+static int g_pt_menu_ok = 1;
+static int g_pt_sdr_wired = 1;
+static uint8_t g_pt_alloc_buf[4096];
+
+uint32_t fx_test_z63_pt_setting_get(uint32_t key) {
+    if (key == Z63_PT_KEY_IMAGE_AREA) return g_pt_area;
+    if (key == Z63_PT_KEY_TONE_MODE) return g_pt_tone;
+    if (key == Z63_PT_KEY_DRIVE) return g_pt_drive;
+    if (key == Z63_PT_KEY_RELEASE) return g_pt_release;
+    return 0u;
+}
+uint32_t fx_test_z63_pt_setting_set(uint32_t key, uint32_t value) {
+    if (key == Z63_PT_KEY_IMAGE_AREA) g_pt_area = value;
+    else if (key == Z63_PT_KEY_TONE_MODE) g_pt_tone = value;
+    else if (key == Z63_PT_KEY_DRIVE) g_pt_drive = value;
+    else if (key == Z63_PT_KEY_RELEASE) g_pt_release = value;
+    return 1u;
+}
+int fx_test_z63_pt_menu_preimage_ok(void) { return g_pt_menu_ok; }
+int fx_test_z63_pt_sdr_wired(void) { return g_pt_sdr_wired; }
+void *fx_test_z63_pt_alloc(uint32_t bytes, uint32_t align) {
+    (void)align;
+    return bytes <= sizeof(g_pt_alloc_buf) ? g_pt_alloc_buf : 0;
+}
+void fx_test_z63_pt_release(void *ptr) { (void)ptr; }
+
+/* Mock NEF writer original stubs + route_site gate target */
+static uint32_t g_nef_orig_calls;
+void fx_z63_photo_nef45_original(uint64_t a0, uint64_t a1, uint64_t a2) { (void)a0; (void)a1; (void)a2; ++g_nef_orig_calls; }
+void fx_z63_photo_nef0b_original(uint64_t a0, uint64_t a1, uint64_t a2) { (void)a0; (void)a1; (void)a2; ++g_nef_orig_calls; }
+void fx_z63_photo_nefxmp_original(uint64_t a0, uint64_t a1, uint64_t a2) { (void)a0; (void)a1; (void)a2; ++g_nef_orig_calls; }
+void fx_z63_photo_exposure_gate(void) {}
+
+/* Optional dynamic override controls for fx_z63_route_site_ok testing */
+static int g_use_mock_route_cb;
+static int g_mock_route_cb_ret = 1;
+static int g_mock_route_cb_calls;
+int fx_z63_route_site_ok(const volatile uint32_t *site, uint32_t stock, uintptr_t gate) {
+    (void)gate;
+    if (g_use_mock_route_cb) {
+        ++g_mock_route_cb_calls;
+        return g_mock_route_cb_ret;
+    }
+    return *site == stock;
+}
+
+/* --- af_overlay mocks --- */
+static uint32_t g_af_stock_calls, g_af_stock_mode;
+static FxNativePage g_af_page;
+static FxNativeDescriptor g_af_desc;
+static FxNativeRow g_af_rows[Z63_AF_OVL_STOCK_ROWS];
+static uintptr_t g_af_events[Z63_AF_OVL_STOCK_ROWS];
+static FxNativeEvent g_af_template[FX_NATIVE_EVENTS];
+static uint8_t g_af_header[272];
+static uintptr_t g_af_callbacks[5] = {1u, 1u, 1u, 1u, 1u};
+static uint32_t g_af_override_calls;
+
+uint32_t fx_test_z63_af_overlay_stock_context(uint32_t mode, void *out) {
+    ++g_af_stock_calls;
+    g_af_stock_mode = mode;
+    if (out) *(uint8_t *)out = 0x5au;
+    return 77u;
+}
+uint32_t fx_test_z63_af_overlay_stock_setting_get(uint32_t key) {
+    return key == UINT32_C(0x0600056d) ? 2u : 5u;
+}
+FxNativePage *fx_z63_page_original(uint32_t group, uint32_t id) {
+    return group == 2u && (id & 0xffffu) == 0x92u ? &g_af_page : 0;
+}
+int fx_z63_menu_register_page_override(uint32_t page_id, FxNativePage *(*fn)(void *, uint32_t)) {
+    (void)page_id; (void)fn;
+    ++g_af_override_calls;
+    return 0;
+}
+
+/* --- Helper --- */
+static FxResult svc_call(const FxZ63ModuleService *svc, FxPlatformOwner *own,
+                         uint32_t op, const void *data, uint32_t bytes, FxServiceReply *rep) {
+    FxServiceRequest q;
+    memset(&q, 0, sizeof(q));
+    memset(rep, 0, sizeof(*rep));
+    q.bytes = bytes;
+    if (data && bytes) memcpy(q.data, data, bytes);
+    return svc->call(own, op, &q, rep);
+}
+
+static void test_photo_enhance(void) {
+    FxPlatformOwner own = {.owner = 1u, .generation = 1u};
+    FxServiceReply rep;
+    FxZ63PhotoEnhanceStatus st;
+    g_master_on = 1;
+    g_pe_preimage = 1;
+    g_pe_smooth = g_pe_lenr = g_pe_release = g_pe_set_calls = 0u;
+
+    assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_STATUS, 0, 0u, &rep) == FX_OK);
+    assert(rep.bytes == sizeof(st));
+    memcpy(&st, rep.data, sizeof(st));
+    assert(st.flags == (FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED |
+                        FX_Z63_PHOTO_ENHANCE_FLAG_PREIMAGE |
+                        FX_Z63_PHOTO_ENHANCE_FLAG_ORDINARY |
+                        FX_Z63_PHOTO_ENHANCE_FLAG_READY));
+
+    FxZ63PhotoEnhanceRequest wr = {1u, 0u};
+    assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING, &wr, sizeof(wr), &rep) == FX_OK);
+    assert(g_pe_smooth == 1u && g_pe_set_calls == 1u);
+    wr.level = 2u;
+    assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING, &wr, sizeof(wr), &rep) == FX_ARGUMENT);
+    fx_z63_recording_begin();
+    wr.level = 0u;
+    assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING, &wr, sizeof(wr), &rep) == FX_BUSY);
+    fx_z63_recording_stopped();
+
+    FxZ63PhotoEnhanceReport rpt = {1u, 2u, 1u, 43u, 352u, 0u};
+    assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    assert(fx_z63_photo_exposure_filter(Z63_PE_KEY_SHUTTER_SPEED, 120u) == 120u);
+    assert(g_pe_pub_calls == 1u && g_pe_pub_key == Z63_PE_KEY_SHUTTER_SPEED && g_pe_pub_val == 120u);
+    assert(fx_z63_photo_exposure_filter(Z63_PE_KEY_SHUTTER_SPEED, 140u) == 121u);
+    assert(fx_z63_photo_exposure_filter(Z63_PE_KEY_SHUTTER_SPEED, 140u) == 122u);
+    assert(fx_z63_photo_lenr_should_run(0u, 351u) == 0u);
+    assert(fx_z63_photo_lenr_should_run(0u, 352u) == 1u);
+
+    uint8_t cfg[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES];
+    for (uint32_t i = 0u; i < sizeof(cfg); ++i) cfg[i] = (uint8_t)(i + 1u);
+    assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, sizeof(cfg), &rep) == FX_OK);
+    assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_READ, 0, 0u, &rep) == FX_OK);
+    assert(rep.bytes == sizeof(cfg) && memcmp(rep.data, cfg, sizeof(cfg)) == 0);
+
+    assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_CLEAR, 0, 0u, &rep) == FX_OK);
+    assert(g_pe_smooth == 0u); /* restored camera's original value */
+    assert(fx_z63_photo_exposure_filter(Z63_PE_KEY_SHUTTER_SPEED, 140u) == 140u);
+    assert(fx_z63_photo_lenr_should_run(0u, 400u) == 0u);
+
+    /* User change after our write must NOT be overwritten on clear/stop. */
+    wr.level = 1u;
+    assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING, &wr, sizeof(wr), &rep) == FX_OK);
+    g_pe_smooth = 2u;
+    fx_z63_photo_enhance_service.stop();
+    assert(g_pe_smooth == 2u);
+    puts("PASS photo_enhance");
+}
+
+static void test_photo_tools_and_nef(void) {
+    FxPlatformOwner own = {.owner = 2u, .generation = 1u};
+    FxServiceReply rep;
+    FxZ63PhotoToolsStatus st;
+    g_master_on = 1;
+    g_pt_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
+    g_pt_tone = 0u;
+    g_pt_drive = 0u;
+    g_pt_release = 0u;
+    g_pt_menu_ok = 1;
+    g_pt_sdr_wired = 1;
+    g_mock_set_word = Z63_PT_MENU_SET_WORD;
+    g_mock_nam_word = Z63_PT_SDR_NAMING_RANGE_WORD;
+    memset(g_mock_cave, 0, sizeof(g_mock_cave));
+
+    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_STATUS, 0, 0u, &rep) == FX_OK);
+    assert(rep.bytes == sizeof(st));
+    memcpy(&st, rep.data, sizeof(st));
+    assert((st.flags & (FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_PREIMAGE |
+                        FX_Z63_PT_F_SDR_PREIMAGE | FX_Z63_PT_F_ORDINARY |
+                        FX_Z63_PT_F_BOOTED | FX_Z63_PT_F_SDR_WIRED)) != 0u);
+
+    /* Area validation: rejects retired 4:3 and private wide selectors */
+    FxZ63PhotoToolsRequest rq = {FX_Z63_PHOTO_TOOLS_AREA_DX, 0u};
+    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_WRITE_AREA, &rq, sizeof(rq), &rep) == FX_OK);
+    assert(g_pt_area == FX_Z63_PHOTO_TOOLS_AREA_DX);
+    rq.value = FX_Z63_PHOTO_TOOLS_AREA_4_3;
+    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_WRITE_AREA, &rq, sizeof(rq), &rep) == FX_CAPABILITY);
+    rq.value = FX_Z63_PHOTO_TOOLS_AREA_239;
+    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_WRITE_AREA, &rq, sizeof(rq), &rep) == FX_CAPABILITY);
+
+    /* SDR HEIF ctx mapping */
+    uint32_t ctx_words[0x340u / 4u];
+    memset(ctx_words, 0, sizeof(ctx_words));
+    uint32_t *combo = &ctx_words[FX_Z63_PHOTO_CTX_COMBO_OFFSET / 4u];
+    uint32_t *mode = &ctx_words[FX_Z63_PHOTO_CTX_MODE_OFFSET / 4u];
+    assert(fx_z63_photo_tools_sdr_apply_ctx(0) == FX_Z63_PHOTO_SDR_MODE_JPEG);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* no report */
+
+    FxZ63PhotoToolsReport rpt = {FX_Z63_PT_R_SDR_HEIF, FX_Z63_PHOTO_TOOLS_AREA_FX, 0u, 0u, 0u, 0u};
+    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    *combo = 0u; *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
+    *combo = 3u; *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
+    *combo = 1u; *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && *mode == 0u); /* combo 1 untouched */
+    *combo = 0u; *mode = 2u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 2u && *mode == 2u); /* mode 2 untouched */
+
+    /* R3D NE compatibility for 0x408bc518: legal stub + non-zero cave stays HEIF! */
+    g_mock_nam_word = Z63_PT_R3D_NE_NAMING_WORD;
+    g_mock_cave[0] = 0u; /* empty cave -> fail closed */
+    *combo = 0u; *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_preimage_ok() == 0);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && *mode == 0u);
+    g_mock_cave[0] = 0x10u; /* populated R3D NE cave -> legal patch, keep HEIF! */
+    assert(fx_z63_photo_tools_sdr_preimage_ok() == 1);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
+    g_mock_nam_word = UINT32_C(0xdeadbeef); /* foreign patch -> fail closed */
+    *combo = 0u; *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_preimage_ok() == 0);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && *mode == 0u);
+    g_mock_nam_word = Z63_PT_SDR_NAMING_RANGE_WORD;
+
+    /* Route-site compatibility callback for 0x403ffcd4 */
+    g_mock_set_word = UINT32_C(0x14000010);
+    g_use_mock_route_cb = 1;
+    g_mock_route_cb_ret = 1; /* legal route to photo_enhance gate */
+    g_mock_route_cb_calls = 0;
+    *combo = 0u; *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_preimage_ok() == 1 && g_mock_route_cb_calls == 1);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
+    g_mock_route_cb_ret = 0; /* foreign route -> fail closed */
+    *combo = 0u; *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_preimage_ok() == 0);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && *mode == 0u);
+    g_use_mock_route_cb = 0;
+    g_mock_set_word = Z63_PT_MENU_SET_WORD;
+
+    /* HLG, C30, and recording fall back to JPEG */
+    g_pt_tone = 1u; *combo = 0u; *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
+    g_pt_tone = 0u; g_pt_drive = 1u; g_pt_release = 3u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
+    g_pt_drive = 0u; g_pt_release = 0u;
+    fx_z63_recording_begin();
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
+    fx_z63_recording_stopped();
+
+    /* NEF writer unit checks */
+    assert(fx_z63_nef_crc16((const uint8_t *)"123456789", 9u) == 0x29b1u);
+    uint8_t rec45[8] = {0}, rec0b[16] = {'0', '2', '1', '0'};
+    const FxZ63PhotoCropRect full = {0u, 0u, 6048u, 4032u};
+    assert(fx_z63_nef_write_crop45(rec45, &full) == FX_OK);
+    assert(rec45[4] == (6048u & 0xffu) && rec45[5] == (6048u >> 8));
+    assert(fx_z63_nef_write_info0b(rec0b, &full) == FX_OK);
+    uint16_t crc = fx_z63_nef_crc16(rec0b, 12u);
+    assert(rec0b[12] == (crc & 0xffu) && rec0b[13] == (crc >> 8));
+
+    /* NEF hook patches only when RAW_UNCROPPED + cropped stock area */
+    rpt.flags = FX_Z63_PT_R_RAW_UNCROPPED;
+    rpt.image_area = FX_Z63_PHOTO_TOOLS_AREA_DX;
+    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    uint8_t tag_buf[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    uint8_t a2_obj[0x30] = {0};
+    uint64_t p_tag = (uint64_t)(uintptr_t)tag_buf;
+    memcpy(a2_obj + 0x20u, &p_tag, 8u);
+    fx_z63_photo_nef45_hook(0u, 0u, (uint64_t)(uintptr_t)a2_obj);
+    assert(g_nef_orig_calls == 1u);
+    assert(tag_buf[4] == (6048u & 0xffu) && tag_buf[5] == (6048u >> 8));
+
+    /* XMP chunk + commit */
+    const char *xml = "<?xpacket begin=''?><x/>";
+    const uint32_t xlen = (uint32_t)strlen(xml) + 1u;
+    FxZ63PhotoToolsXmpChunk xc;
+    memset(&xc, 0, sizeof(xc));
+    xc.offset = 0u; xc.total = xlen; xc.aspect = FX_Z63_PHOTO_TOOLS_AREA_239;
+    memcpy(xc.data, xml, xlen);
+    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_XMP_CHUNK_OP,
+                    &xc, (uint32_t)offsetof(FxZ63PhotoToolsXmpChunk, data) + xlen, &rep) == FX_OK);
+    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_XMP_COMMIT,
+                    &xc, (uint32_t)offsetof(FxZ63PhotoToolsXmpChunk, data), &rep) == FX_OK);
+    uint32_t got_bytes = 0u, got_aspect = 0u;
+    const uint8_t *pkt = fx_z63_photo_tools_xmp_packet(&got_bytes, &got_aspect);
+    assert(pkt && got_bytes == xlen && got_aspect == FX_Z63_PHOTO_TOOLS_AREA_239);
+
+    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_RESTORE, 0, 0u, &rep) == FX_OK);
+    assert(fx_z63_photo_tools_xmp_packet(&got_bytes, &got_aspect) == 0);
+    puts("PASS photo_tools_and_nef");
+}
+
+static void test_af_overlay(void) {
+    FxPlatformOwner own = {.owner = 7u, .generation = 3u};
+    FxServiceReply rep;
+    g_master_on = 1;
+    memset(&g_af_page, 0, sizeof(g_af_page));
+    memset(&g_af_desc, 0, sizeof(g_af_desc));
+    memset(g_af_rows, 0, sizeof(g_af_rows));
+    memset(g_af_events, 0, sizeof(g_af_events));
+    memset(g_af_template, 0, sizeof(g_af_template));
+    static const uint32_t ids[Z63_AF_OVL_STOCK_ROWS] = {
+        Z63_AF_OVL_ROW0_ID, Z63_AF_OVL_ROW1_ID, Z63_AF_OVL_ROW2_ID,
+        Z63_AF_OVL_ROW3_ID, Z63_AF_OVL_ROW4_ID, Z63_AF_OVL_ROW5_ID,
+        Z63_AF_OVL_ROW6_ID,
+    };
+    for (uint32_t i = 0u; i < Z63_AF_OVL_STOCK_ROWS; ++i) g_af_rows[i].word[6] = ids[i];
+    g_af_page.identity = (0x92u << 16) | 2u;
+    g_af_page.descriptor = (uintptr_t)&g_af_desc;
+    g_af_page.callbacks = (uintptr_t)g_af_callbacks;
+    g_af_desc.count = Z63_AF_OVL_STOCK_ROWS;
+    g_af_desc.header = (uintptr_t)g_af_header;
+    g_af_desc.rows = (uintptr_t)g_af_rows;
+    g_af_desc.events = (uintptr_t)g_af_events;
+    g_af_events[0] = (uintptr_t)g_af_template;
+    g_af_template[0].event = 0x2b3u; g_af_template[1].event = 0x2b8u;
+    g_af_template[2].event = 0x2ccu; g_af_template[3].event = 0x2dbu;
+    g_af_template[4].event = 0x2abu; g_af_template[5].event = 0x3f2u;
+
+    FxZ63AfConfig cfg = {0x0600056du, 0x0600058du, 0x92u, 0x7011u, 3424u, 0x7f88u};
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_CONFIGURE, &cfg, sizeof(cfg), &rep) == FX_OK);
+    assert(g_af_override_calls == 2u);
+
+    uint8_t out = 0u;
+    assert(fx_z63_af_overlay_hooks.gate_context(1u, &out) == 77u);
+    assert(out == 0x5au && g_af_stock_calls == 1u && g_af_stock_mode == 1u);
+
+    FxZ63AfStatus st;
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(st.configured && st.allowed && !st.selected && st.focus_mode == 1u && st.af_area == 2u && st.subject == 5u);
+
+    FxZ63AfRequest rq = {1u, 0u};
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof(rq), &rep) == FX_OK);
+    assert(rep.value[0] == 1u && fx_z63_af_overlay_selected() == 1u);
+
+    FxZ63FeatureTextBatch batch;
+    memset(&batch, 0, sizeof(batch));
+    batch.slot_count = 10u;
+    batch.units = 20u;
+    for (uint32_t i = 0u; i < 10u; ++i) {
+        batch.text[i * 2u] = (uint16_t)('A' + i);
+        batch.text[i * 2u + 1u] = 0u;
+    }
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_TEXT, &batch, sizeof(batch), &rep) == FX_OK);
+
+    FxNativePage *stock_proj = fx_z63_af_overlay_menu_project(0, 0x92u);
+    FxNativePage *opt_proj = fx_z63_af_overlay_menu_project(0, 0x7011u);
+    assert(stock_proj && opt_proj);
+    assert(((const FxNativeDescriptor *)stock_proj->descriptor)->count == Z63_AF_OVL_ALL_ROWS);
+
+    const uint16_t *txt = 0;
+    uint32_t tbytes = 0u;
+    assert(fx_z63_af_overlay_menu_text_project(0, 3424, &txt, &tbytes) == 1);
+    assert(tbytes == 2u && txt[0] == (uint16_t)'B'); /* ROW_ON */
+
+    assert(fx_z63_af_overlay_request(0u) == 1);
+    FxZ63FeatureEvent ev;
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_AF_EVENT_SELECT && ev.value == 0u);
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0u, &rep) == FX_EMPTY);
+
+    /* Owner change clears config & selection */
+    FxPlatformOwner own2 = {.owner = 8u, .generation = 1u};
+    assert(svc_call(&fx_z63_af_overlay_service, &own2, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(!st.configured && !st.selected);
+    puts("PASS af_overlay");
+}
+
+int main(void) {
+    test_photo_enhance();
+    test_photo_tools_and_nef();
+    test_af_overlay();
+    return 0;
+}
+'''
+
+
+def _tool(name: str, fallback: Path) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    return str(fallback) if fallback.exists() else None
+
+
+class PhotoAndAfOverlayTests(unittest.TestCase):
+    def test_r_arch_11_and_pie_jump_rules(self) -> None:
+        raw_addr = re.compile(r'\b0x(?:4[0-9a-fA-F]{7}|a0[0-9a-fA-F]{7})\b')
+        for rel in (
+            'photo_enhance.c',
+            'photo_enhance_gates.S',
+            'photo_tools_svc.c',
+            'photo_tools_ops.c',
+            'photo_tools_hooks.c',
+            'photo_tools_gates.S',
+            'photo_nef_writer.c',
+            'af_overlay.c',
+        ):
+            text = (MS / rel).read_text(encoding='utf-8')
+            hits = raw_addr.findall(text)
+            self.assertEqual(hits, [], f'R-ARCH-11 violation in {rel}: {hits}')
+        for rel in ('photo_enhance_gates.S', 'photo_tools_gates.S'):
+            text = (MS / rel).read_text(encoding='utf-8')
+            self.assertIn('.quad', text, f'{rel} must use 64-bit literal PIE_JUMP')
+
+    def test_plugin_abi_headers_alignment(self) -> None:
+        checks = {
+            'photo_enhance': (
+                'port_abi/port_photo_enhance.h',
+                (
+                    '"camera.photo.enhance"',
+                    'FX_Z63_PHOTO_ENHANCE_VERSION       2u',
+                    'FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES  16u',
+                    'sizeof(FxZ63PhotoEnhanceRequest) == 8u',
+                    'sizeof(FxZ63PhotoEnhanceStatus) == 16u',
+                    'sizeof(FxZ63PhotoEnhanceReport) == 24u',
+                ),
+            ),
+            'photo_tools': (
+                'port_abi/port_photo_tools.h',
+                (
+                    '"camera.photo.tools"',
+                    'FX_Z63_PHOTO_TOOLS_VERSION       2u',
+                    'FX_Z63_PHOTO_TOOLS_XMP_CHUNK     512u',
+                    'sizeof(FxZ63PhotoToolsStatus) == 24u',
+                    'sizeof(FxZ63PhotoToolsReport) == 24u',
+                    'sizeof(FxZ63PhotoToolsRouteB) == 44u',
+                    'sizeof(FxZ63PhotoToolsXmpChunk) == 532u',
+                    'sizeof(FxZ63PhotoToolsRequest) == 8u',
+                ),
+            ),
+            'af_overlay': (
+                'port_abi/port_af_overlay.h',
+                (
+                    '"camera.af.subject_overlay"',
+                    'FX_Z63_AF_OVERLAY_VERSION 1u',
+                    'FX_Z63_TEXT_WORDS         340u',
+                    'sizeof(FxZ63FeatureEvent) == 8u',
+                    'sizeof(FxZ63AfConfig) == 24u',
+                    'sizeof(FxZ63AfStatus) == 32u',
+                    'sizeof(FxZ63AfRequest) == 8u',
+                ),
+            ),
+        }
+        for plugin, (local_rel, needles) in checks.items():
+            plugin_hdr = PLUGINS_ROOT / plugin / 'include/fenestra_z63_sdk.h'
+            if not plugin_hdr.exists():
+                continue
+            local_text = (MS / local_rel).read_text(encoding='utf-8')
+            for needle in needles:
+                self.assertIn(needle, local_text, f'missing {needle} in {local_rel}')
+
+    def test_aarch64_pie_freestanding_compile_and_symbols(self) -> None:
+        cc = _tool('clang', CLANG_FALLBACK)
+        nm = _tool('llvm-nm', NM_FALLBACK)
+        if not cc:
+            self.skipTest('clang not installed')
+        with tempfile.TemporaryDirectory() as tmp:
+            objs = []
+            for rel, is_c in (
+                ('photo_enhance.c', True),
+                ('photo_enhance_gates.S', False),
+                ('photo_tools_svc.c', True),
+                ('photo_tools_ops.c', True),
+                ('photo_tools_hooks.c', True),
+                ('photo_tools_gates.S', False),
+                ('photo_nef_writer.c', True),
+                ('af_overlay.c', True),
+            ):
+                out = Path(tmp) / f'{Path(rel).name}.o'
+                flags = [
+                    '-target', 'aarch64-none-elf',
+                    '-fPIE', '-ffreestanding', '-DFX_FREESTANDING=1',
+                    '-O2', '-Wall', '-Wextra', '-Werror',
+                ]
+                if is_c:
+                    flags += ['-std=c11', '-fvisibility=hidden', '-fno-builtin',
+                              '-mgeneral-regs-only', '-Wconversion', '-Wshadow']
+                cmd = [cc, *flags, *(f'-I{p}' for p in MS_INCLUDES), '-c', str(MS / rel), '-o', str(out)]
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, f'{rel} failed:\n{res.stderr}')
+                objs.append(out)
+            if nm:
+                syms = subprocess.run([nm, '--defined-only', *(str(o) for o in objs)],
+                                      capture_output=True, text=True, check=True).stdout
+                for sym in (
+                    'fx_z63_photo_enhance_service',
+                    'fx_z63_photo_exposure_gate',
+                    'fx_z63_photo_lenr_gate',
+                    'fx_z63_photo_exposure_filter',
+                    'fx_z63_photo_lenr_should_run',
+                    'fx_z63_photo_tools_service',
+                    'fx_z63_photo_sdr_ctx_gate',
+                    'fx_z63_photo_tools_sdr_apply_ctx',
+                    'fx_z63_photo_routeb_lv_gate',
+                    'fx_z63_photo_routeb_af_gate',
+                    'fx_z63_photo_routeb_jpeg_gate',
+                    'fx_z63_photo_routeb_heif_gate',
+                    'fx_z63_photo_nef45_original',
+                    'fx_z63_photo_nef0b_original',
+                    'fx_z63_photo_nefxmp_original',
+                    'fx_z63_photo_nef45_hook',
+                    'fx_z63_photo_nef0b_hook',
+                    'fx_z63_photo_nefxmp_hook',
+                    'fx_z63_nef_crc16',
+                    'fx_z63_nef_write_crop45',
+                    'fx_z63_nef_write_info0b',
+                    'fx_z63_af_overlay_service',
+                    'fx_z63_af_overlay_hooks',
+                    'fx_z63_af_overlay_gate_context',
+                    'fx_z63_af_overlay_menu_project',
+                    'fx_z63_af_overlay_menu_text_project',
+                ):
+                    self.assertIn(f' {sym}', syms, f'missing exported symbol {sym}')
+            # Also verify Route B production compile
+            for rel, is_c in (
+                ('photo_tools_svc.c', True),
+                ('photo_tools_ops.c', True),
+                ('photo_tools_hooks.c', True),
+                ('photo_tools_gates.S', False),
+            ):
+                out = Path(tmp) / f'rb_{Path(rel).name}.o'
+                flags = [
+                    '-target', 'aarch64-none-elf',
+                    '-fPIE', '-ffreestanding', '-DFX_FREESTANDING=1',
+                    '-DFX_Z63_ROUTE_B_PRODUCTION=1',
+                    '-O2', '-Wall', '-Wextra', '-Werror',
+                ]
+                if is_c:
+                    flags += ['-std=c11', '-fvisibility=hidden', '-fno-builtin',
+                              '-mgeneral-regs-only', '-Wconversion', '-Wshadow']
+                cmd = [cc, *flags, *(f'-I{p}' for p in MS_INCLUDES), '-c', str(MS / rel), '-o', str(out)]
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, f'RB {rel} failed:\n{res.stderr}')
+
+    def test_host_services_and_compat_guards(self) -> None:
+        cc = _tool('clang', CLANG_FALLBACK)
+        if not cc:
+            self.skipTest('clang not installed')
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'harness.c'
+            src.write_text(HARNESS, encoding='utf-8')
+            exe = Path(tmp) / ('harness.exe' if os.name == 'nt' else 'harness')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                *(f'-I{p}' for p in MS_INCLUDES),
+                str(src),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/native_menu.c'),
+                str(MS / 'recording_state.c'),
+                str(MS / 'photo_enhance.c'),
+                str(MS / 'photo_tools_svc.c'),
+                str(MS / 'photo_tools_ops.c'),
+                str(MS / 'photo_tools_hooks.c'),
+                str(MS / 'photo_nef_writer.c'),
+                str(MS / 'af_overlay.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'host compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'host test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS photo_enhance', run.stdout)
+            self.assertIn('PASS photo_tools_and_nef', run.stdout)
+            self.assertIn('PASS af_overlay', run.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

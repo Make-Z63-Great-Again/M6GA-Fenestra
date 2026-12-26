@@ -1,0 +1,305 @@
+/* z63.raw.precapture v1 PIE-safe module service for Nikon Z6III C2.01.
+ * Ported from origin/thin-all-20261223 (sdk_services/z63_raw_precapture.c).
+ * All raw firmware addresses reside in raw_precapture_addrs.h (R-ARCH-11). */
+#include "raw_precapture_internal.h"
+
+/* Only `valid` is consulted on the hot path; the live hooks read current camera
+ * settings directly so menu changes take effect without waiting for a plugin
+ * round-trip. Keep full FxZ63RawPrecapturePlan validation in configure(). */
+typedef struct {
+    _Atomic uint32_t valid;
+} RawPlanState;
+
+/* Pure zero-initialized .bss (no absolute pointer relocations, PIE-safe). */
+static RawPlanState s_plan;
+static FxZ63PcRing s_ring;
+static _Atomic uint32_t s_pc_mark_calls;
+static _Atomic uint32_t s_pc_admit_calls;
+static _Atomic uint32_t s_pc_admit_fail_why;
+static _Atomic uint32_t s_pc_last_rel, s_pc_last_qual, s_pc_last_comp;
+static _Atomic uint32_t s_pc_mode_not_jpeg, s_pc_mark_no_raw;
+static _Atomic uint32_t s_pc_plan_clear_count, s_pc_plan_clear_why;
+static _Atomic uint32_t s_pc_strip_logged;
+static _Atomic uint32_t s_pc_strip_dims, s_pc_strip_raw48;
+static _Atomic uint32_t s_pc_strip_pay_lo, s_pc_strip_pay_hi;
+
+static const struct { uint64_t at; uint32_t stock; } k_pc_sites[11] = {
+    {Z63_PC_MARK_SITE,         Z63_PC_MARK_STOCK},
+    {Z63_PC_KEEP_SITE,         Z63_PC_KEEP_STOCK},
+    {Z63_PC_RESTORE_SITE,      Z63_PC_RESTORE_STOCK},
+    {Z63_PC_FILL_SITE,         Z63_PC_FILL_STOCK},
+    {Z63_PC_QMENU_ICON_SITE,   Z63_PC_QMENU_ICON_STOCK},
+    {Z63_PC_VIEW_Q_A_SITE,     Z63_PC_VIEW_Q_A_STOCK},
+    {Z63_PC_VIEW_Q_B_SITE,     Z63_PC_VIEW_Q_B_STOCK},
+    {Z63_PC_UI_BATCH_GET_SITE, Z63_PC_UI_BATCH_GET_STOCK},
+    {Z63_PC_HSFC_SITE,         Z63_PC_HSFC_STOCK},
+    {Z63_PC_STAR_SITE,         Z63_PC_STAR_STOCK},
+    {Z63_PC_TIER_SITE,         Z63_PC_TIER_STOCK},
+};
+
+uint32_t fx_z63_raw_pc_routes_check(int32_t *detail)
+{
+    for (uint32_t i = 0u; i < (uint32_t)(sizeof k_pc_sites / sizeof *k_pc_sites); ++i) {
+        const uint32_t r = fw_route(k_pc_sites[i].at, k_pc_sites[i].stock);
+        if (r == FW_ROUTE_READY) continue;
+        if (detail) *detail = (int32_t)i + 1;
+        return r;
+    }
+    if (detail) *detail = 0;
+    return FW_ROUTE_READY;
+}
+
+uint32_t fxi_pc_plan_valid(void)
+{
+    return atomic_load_explicit(&s_plan.valid, memory_order_acquire);
+}
+
+FxZ63PcRing *fxi_pc_ring_ptr(void)
+{
+    return &s_ring;
+}
+
+void fxi_pc_note_strip(uint32_t dims, uint32_t raw48, uint64_t pay, int refused)
+{
+    if (refused || !atomic_exchange_explicit(&s_pc_strip_logged, 1u, memory_order_acq_rel)) {
+        atomic_store_explicit(&s_pc_strip_dims, dims, memory_order_relaxed);
+        atomic_store_explicit(&s_pc_strip_raw48, raw48, memory_order_relaxed);
+        atomic_store_explicit(&s_pc_strip_pay_lo, (uint32_t)pay, memory_order_relaxed);
+        atomic_store_explicit(&s_pc_strip_pay_hi, (uint32_t)(pay >> 32), memory_order_relaxed);
+    }
+}
+
+void fxi_pc_note_mark_call(void)
+{
+    atomic_fetch_add_explicit(&s_pc_mark_calls, 1u, memory_order_relaxed);
+}
+
+void fxi_pc_note_admit_inputs(uint32_t rel, uint32_t qual, uint32_t comp)
+{
+    atomic_fetch_add_explicit(&s_pc_admit_calls, 1u, memory_order_relaxed);
+    atomic_store_explicit(&s_pc_last_rel, rel, memory_order_relaxed);
+    atomic_store_explicit(&s_pc_last_qual, qual, memory_order_relaxed);
+    atomic_store_explicit(&s_pc_last_comp, comp, memory_order_relaxed);
+}
+
+void fxi_pc_note_admit_why(uint32_t why)
+{
+    atomic_store_explicit(&s_pc_admit_fail_why, why, memory_order_release);
+}
+
+void fxi_pc_note_mode_not_jpeg(void)
+{
+    atomic_fetch_add_explicit(&s_pc_mode_not_jpeg, 1u, memory_order_relaxed);
+}
+
+void fxi_pc_note_mark_no_raw(void)
+{
+    atomic_fetch_add_explicit(&s_pc_mark_no_raw, 1u, memory_order_relaxed);
+}
+
+void fx_z63_pc_note_clear(uint32_t why)
+{
+    atomic_fetch_add_explicit(&s_pc_plan_clear_count, 1u, memory_order_relaxed);
+    atomic_store_explicit(&s_pc_plan_clear_why, why, memory_order_release);
+}
+
+uint32_t fxi_pc_stock_hsfc_values(uint32_t hdr, uint32_t raw, uint32_t release)
+{
+    return (hdr == 1u && raw == 0u && (release - 3u) < 4u) ? 1u : 0u;
+}
+
+int fxi_pc_he_release(uint32_t release, uint32_t compression)
+{
+    return (release - 3u) < 4u && (compression == 3u || compression == 4u);
+}
+
+FxZ63PcRing *fx_z63_pc_ring(void)
+{
+    return &s_ring;
+}
+
+FxZ63PcRingResult fx_z63_pc_ring_pin(FxZ63PcRing *ring,
+                                     uintptr_t strip, uint64_t tag)
+{
+    if (!ring || !strip) return FX_Z63_PC_RING_INVALID;
+    for (uint32_t i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i)
+        if (ring->pins[i].strip == strip) return FX_Z63_PC_RING_DUPLICATE;
+    for (uint32_t i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i) {
+        if (ring->pins[i].strip == 0u) {
+            ring->pins[i].strip = strip;
+            ring->pins[i].tag = tag;
+            ++ring->used;
+            return FX_Z63_PC_RING_OK;
+        }
+    }
+    ++ring->rejected;
+    return FX_Z63_PC_RING_FULL;
+}
+
+uintptr_t fx_z63_pc_ring_unpin(FxZ63PcRing *ring, uintptr_t strip)
+{
+    if (!ring || !strip) return 0u;
+    for (uint32_t i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i) {
+        if (ring->pins[i].strip == strip) {
+            ring->pins[i].strip = 0u;
+            ring->pins[i].tag = 0u;
+            --ring->used;
+            return strip;
+        }
+    }
+    return 0u;
+}
+
+int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip)
+{
+    if (!ring || !strip) return 0;
+    for (uint32_t i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i)
+        if (ring->pins[i].strip == strip) return 1;
+    return 0;
+}
+
+static void fill_snapshot(FxZ63RawPrecaptureInputs *inputs)
+{
+    inputs->control_on = fx_z63_service_master_allowed() ? 1u : 0u;
+    inputs->hdr_mode = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_HDR);
+    inputs->raw_lossless = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RAW_LOSSLESS);
+    inputs->release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
+    inputs->quality = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
+    inputs->compression = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+    inputs->jpeg_tier = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_JPEG_TIER);
+    inputs->star = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_STAR);
+}
+
+FxResult fx_z63_raw_pc_clear(void)
+{
+    if (fxi_pc_plan_valid())
+        fx_z63_pc_note_clear(1u);
+    atomic_store_explicit(&s_plan.valid, 0u, memory_order_release);
+    return FX_OK;
+}
+
+void fx_z63_pc_diag(uint32_t *plan_valid, uint32_t *frame_mode, uint32_t *mark_calls)
+{
+    const uint32_t pv = fxi_pc_plan_valid() ? 1u : 0u;
+    uint32_t fm = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    if (pv && fx_z63_service_master_allowed()) {
+        const uint32_t rel = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
+        const uint32_t q = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
+        const uint32_t comp = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION);
+        if (fxi_pc_he_release(rel, comp) &&
+            (q == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG ||
+             q == FX_Z63_RAW_PRECAPTURE_FRAME_RAW))
+            fm = q;
+    }
+    if (plan_valid) *plan_valid = pv;
+    if (frame_mode) *frame_mode = fm;
+    if (mark_calls) *mark_calls = atomic_load_explicit(&s_pc_mark_calls, memory_order_relaxed);
+}
+
+void fx_z63_pc_diag_ex(uint32_t out[9])
+{
+    if (!out) return;
+    out[0] = atomic_load_explicit(&s_pc_admit_calls, memory_order_relaxed);
+    out[1] = atomic_load_explicit(&s_pc_admit_fail_why, memory_order_acquire);
+    out[2] = atomic_load_explicit(&s_pc_last_rel, memory_order_relaxed);
+    out[3] = atomic_load_explicit(&s_pc_last_qual, memory_order_relaxed);
+    out[4] = atomic_load_explicit(&s_pc_last_comp, memory_order_relaxed);
+    out[5] = atomic_load_explicit(&s_pc_mode_not_jpeg, memory_order_relaxed);
+    out[6] = atomic_load_explicit(&s_pc_mark_no_raw, memory_order_relaxed);
+    out[7] = atomic_load_explicit(&s_pc_plan_clear_count, memory_order_relaxed);
+    out[8] = atomic_load_explicit(&s_pc_plan_clear_why, memory_order_acquire);
+}
+
+void fx_z63_pc_strip_diag(uint32_t out[4])
+{
+    if (!out) return;
+    out[0] = atomic_load_explicit(&s_pc_strip_dims, memory_order_relaxed);
+    out[1] = atomic_load_explicit(&s_pc_strip_raw48, memory_order_relaxed);
+    out[2] = atomic_load_explicit(&s_pc_strip_pay_lo, memory_order_relaxed);
+    out[3] = atomic_load_explicit(&s_pc_strip_pay_hi, memory_order_relaxed);
+}
+
+static FxResult pc_op_status(const FxServiceRequest *q, FxServiceReply *a)
+{
+    if (q->bytes) return FX_ARGUMENT;
+    FxZ63RawPrecaptureInputs in;
+    fill_snapshot(&in);
+    const uint32_t stock_hsfc = fxi_pc_stock_hsfc_values(in.hdr_mode, in.raw_lossless, in.release);
+    const int active = fxi_pc_plan_valid() && in.control_on;
+    const uint32_t hsfc = (active && fxi_pc_he_release(in.release, in.compression))
+        ? 0u : stock_hsfc;
+    uint32_t selected_mode = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+    if (active && fxi_pc_he_release(in.release, in.compression) &&
+        (in.quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG ||
+         in.quality == FX_Z63_RAW_PRECAPTURE_FRAME_RAW))
+        selected_mode = in.quality;
+    FxZ63RawPrecaptureStatus status = {
+        .allowed = in.control_on,
+        .release = in.release,
+        .quality = in.quality,
+        .compression = in.compression,
+        .frame_mode = hsfc ? FX_Z63_RAW_PRECAPTURE_FRAME_JPEG : selected_mode,
+        .hsfc = hsfc,
+        .ring_used = s_ring.used,
+        .ring_rejected = s_ring.rejected,
+        .admitted = s_ring.admitted,
+        .kept = s_ring.kept,
+        .published = s_ring.published,
+        .refused = s_ring.refused,
+        .last_refused = s_ring.last_refused,
+    };
+    memcpy(a->data, &status, sizeof(status));
+    a->bytes = (uint32_t)sizeof(status);
+    return FX_OK;
+}
+
+static FxResult pc_op_configure(const FxServiceRequest *q)
+{
+    if (q->bytes != (uint32_t)sizeof(FxZ63RawPrecapturePlan))
+        return FX_ARGUMENT;
+    FxZ63RawPrecapturePlan plan;
+    memcpy(&plan, q->data, sizeof(plan));
+    if (plan.reserved ||
+        plan.valid > 1u || plan.control_on > 1u ||
+        plan.combo_enabled > 1u || plan.display_valid > 1u ||
+        plan.selected > 1u ||
+        (plan.selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_RAW &&
+         plan.selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG &&
+         plan.selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG))
+        return FX_ARGUMENT;
+    if (!plan.valid && fxi_pc_plan_valid())
+        fx_z63_pc_note_clear(3u);
+    atomic_store_explicit(&s_plan.valid, plan.valid, memory_order_release);
+    return FX_OK;
+}
+
+static FxResult raw_pc_call(FxPlatformOwner *owner, uint32_t op,
+                            const FxServiceRequest *q, FxServiceReply *a)
+{
+    (void)owner;
+    if (!q || !a) return FX_ARGUMENT;
+    a->bytes = 0u;
+    if (op == FX_Z63_RAW_PRECAPTURE_STATUS)
+        return pc_op_status(q, a);
+    if (op == FX_Z63_RAW_PRECAPTURE_SNAPSHOT) {
+        if (q->bytes) return FX_ARGUMENT;
+        FxZ63RawPrecaptureInputs in;
+        fill_snapshot(&in);
+        memcpy(a->data, &in, sizeof(in));
+        a->bytes = (uint32_t)sizeof(in);
+        return FX_OK;
+    }
+    if (op == FX_Z63_RAW_PRECAPTURE_CONFIGURE)
+        return pc_op_configure(q);
+    return FX_ARGUMENT;
+}
+
+static void raw_pc_stop(void)
+{
+    (void)fx_z63_raw_pc_clear();
+}
+
+const FxZ63ModuleService fx_z63_raw_precapture_service = {
+    .call = raw_pc_call,
+    .stop = raw_pc_stop,
+};

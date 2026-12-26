@@ -2,6 +2,7 @@
  * gate/font/first-boot ticks, PLUGINS subdir probing, and safe shutdown.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "z63_debug_control.h"
 #include "fenestra_memory.h"
 
 #ifdef FX_CARD_PORT_INPUTS
@@ -28,18 +29,10 @@ static void merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBin
         dst[(*count)++] = *entry;
 }
 
-static int z63_on_state_init(FxPortState *s) {
-    FxZ63FeatureState *fs = fx_port_allocate((uint32_t)sizeof(*fs));
-    if (!fs) return 0;
-    memset(fs, 0, sizeof(*fs));
-    const FxPlatform *base = fx_platform_target();
-    if (!base || !base->bindings || base->count + 23u > Z63_MAX_MERGED_BINDINGS) {
-        fx_port_release(fs);
-        return 0;
-    }
+static uint32_t register_z63_bindings(FxZ63FeatureState *fs, const FxPlatform *base) {
     memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
     uint32_t n = base->count;
-    const FxNamedBinding abi_bindings[6] = {
+    const FxNamedBinding abi_bindings[7] = {
         {
             .name = FX_Z63_GATE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
             .version = FX_Z63_GATE_VERSION, .flags = FX_BIND_PROVIDER,
@@ -71,10 +64,16 @@ static int z63_on_state_init(FxPortState *s) {
             .capabilities = FX_SDK_BINDING | FX_SDK_FILES,
             .address = (uintptr_t)fx_z63_file_resource,
         },
+        {
+            .name = FX_Z63_DEBUG_CONTROL_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+            .version = FX_Z63_DEBUG_CONTROL_VERSION, .flags = FX_BIND_PROVIDER,
+            .capabilities = FX_SDK_BINDING,
+            .address = (uintptr_t)fx_z63_debug_ctrl_resource,
+        },
     };
-    for (uint32_t i = 0u; i < 6u; ++i)
+    for (uint32_t i = 0u; i < 7u; ++i)
         merge_binding(fs->bindings, &n, &abi_bindings[i]);
-    static const struct { const char *name; uint32_t ver, id; } k_ms[17] = {
+    static const struct { const char *name; uint32_t ver, id; } k_ms[] = {
         {"camera.system.language", 1u, FX_Z63_MS_LANGUAGE},
         {"camera.display.grid", 1u, FX_Z63_MS_GRID},
         {"camera.photo.wav_shutter", 2u, FX_Z63_MS_SHUTTER_SOUND},
@@ -87,13 +86,34 @@ static int z63_on_state_init(FxPortState *s) {
         {"camera.audio.record", 1u, FX_Z63_MS_RECORD_SOUND},
         {"camera.photo.finish", 1u, FX_Z63_MS_PHOTO_FINISH},
         {"camera.photo.log", 1u, FX_Z63_MS_PHOTO_LOG},
+        {"camera.video.photo_log", 1u, FX_Z63_MS_PHOTO_LOG},
         {"camera.stabilizer.guide", 1u, FX_Z63_MS_STABILIZER},
-        {"camera.video.quality", 1u, FX_Z63_MS_H265_RATE},
+        {"camera.video.quality", 2u, FX_Z63_MS_H265_RATE},
         {"camera.video.prores", 1u, FX_Z63_MS_PRORES_GRADE},
         {"module.memory", 1u, FX_Z63_MS_MODULE_MEMORY},
         {"camera.display.scene", 1u, FX_Z63_MS_DISPLAY_SCENE},
+        {"camera.audio.capture_filter", 1u, FX_Z63_MS_AUDIO_FILTER},
+        {"camera.ai.model", 1u, FX_Z63_MS_AI_MODEL},
+        {"camera.motion.gyro", 1u, FX_Z63_MS_GYRO},
+        {"z63.nlog_nr", 2u, FX_Z63_MS_NLOG_NR},
+        {"camera.video.desqueeze", 1u, FX_Z63_MS_DESQUEEZE},
+        {"camera.sensor.black_level", 1u, FX_Z63_MS_BLACKLEVEL},
+        {"z63.raw.precapture", 1u, FX_Z63_MS_RAW_PRECAPTURE},
+        {"camera.video.codec_nraw", 2u, FX_Z63_MS_NRAW_TIER},
+        {"camera.video.r3d_ne", 1u, FX_Z63_MS_R3D_NE},
+        {"camera.photo.enhance", 2u, FX_Z63_MS_PHOTO_ENHANCE},
+        {"camera.photo.tools", 2u, FX_Z63_MS_PHOTO_TOOLS},
+        {"camera.af.subject_overlay", 1u, FX_Z63_MS_AF_OVERLAY},
+        {"camera.controls.fn3", 1u, FX_Z63_MS_FN3},
+        {"camera.video.color", 2u, FX_Z63_MS_VIDEO_COLOR},
+        {"z63.log_curve", 1u, FX_Z63_MS_VIDEO_COLOR},
+        {"camera.video.tone", 1u, FX_Z63_MS_VIDEO_TONE},
+        {"z63.tone", 1u, FX_Z63_MS_VIDEO_TONE},
+        {"camera.video.log_display", 2u, FX_Z63_MS_VIDEO_LOG_DISPLAY},
+        {"z63.opengate", 2u, FX_Z63_MS_OPENGATE},
     };
-    for (uint32_t i = 0u; i < 17u; ++i) {
+    const uint32_t k_ms_count = (uint32_t)(sizeof(k_ms) / sizeof(k_ms[0]));
+    for (uint32_t i = 0u; i < k_ms_count; ++i) {
         FxNamedBinding entry = {
             .name = k_ms[i].name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
             .version = k_ms[i].ver, .flags = FX_BIND_PROVIDER,
@@ -104,6 +124,19 @@ static int z63_on_state_init(FxPortState *s) {
         };
         merge_binding(fs->bindings, &n, &entry);
     }
+    return n;
+}
+
+static int z63_on_state_init(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_port_allocate((uint32_t)sizeof(*fs));
+    if (!fs) return 0;
+    memset(fs, 0, sizeof(*fs));
+    const FxPlatform *base = fx_platform_target();
+    if (!base || !base->bindings || base->count + 44u > Z63_MAX_MERGED_BINDINGS) {
+        fx_port_release(fs);
+        return 0;
+    }
+    uint32_t n = register_z63_bindings(fs, base);
     fs->platform = *base;
     fs->platform.bindings = fs->bindings;
     fs->platform.count = n;
@@ -111,6 +144,7 @@ static int z63_on_state_init(FxPortState *s) {
     fx_z63_font_init(fs);
     fx_z63_menu_svc_init(fs);
     fx_z63_core_svcs_init(fs);
+    (void)fx_z63_debug_ctrl_init(fs);
     s->feature_state = fs;
     return 1;
 }
@@ -118,6 +152,7 @@ static int z63_on_state_init(FxPortState *s) {
 static void z63_on_state_free(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
+    fx_z63_debug_ctrl_free(s, fs);
     fx_z63_menu_svc_free(fs);
     fx_port_release(fs);
     s->feature_state = 0;
@@ -193,8 +228,7 @@ static void z63_on_loader_tick(FxPortState *s) {
         atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
         !atomic_load_explicit(&fs->font.font_active, memory_order_acquire) &&
-        !fs->font.autoload_done &&
-        atomic_load_explicit(&s->boot_settled, memory_order_acquire)) {
+        !fs->font.autoload_done) {
         fx_z63_font_autoload(s);
         fx_port_refresh_core(s);
     }
@@ -212,6 +246,7 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
+    fx_z63_debug_ctrl_shutdown(s);
     fx_z63_module_services_stop_all();
     fx_z63_font_detach(s);
 #ifdef FX_CARD_PORT_INPUTS
@@ -232,4 +267,10 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .platform_view = z63_platform_view,
     .module_subdir = z63_module_subdir,
     .on_menu_attached = z63_on_menu_attached,
+    .extra_quiesced = fx_z63_debug_ctrl_quiesced,
+    .on_ptp_disconnect = fx_z63_debug_ctrl_on_disconnect,
+    .on_ptp_revoke = fx_z63_debug_ctrl_on_revoke,
+    .on_ptp_tick = fx_z63_debug_ctrl_on_tick,
+    .ptp_backend_extra = fx_z63_debug_ctrl_backend_extra,
+    .ptp_owns_queued = fx_z63_debug_ctrl_owns_queued,
 };

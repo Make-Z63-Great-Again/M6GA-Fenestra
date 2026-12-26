@@ -3,7 +3,7 @@
 #include "rewrite_port.h"
 #include <stdatomic.h>
 
-enum { MS_COUNT = FX_Z63_MS_DISPLAY_SCENE - 1u };
+enum { MS_COUNT = FX_Z63_MS_END - 1u };
 
 static const FxZ63ModuleService *const k_services[MS_COUNT] = {
     [FX_Z63_MS_LANGUAGE - 1u] = &fx_z63_language_service,
@@ -22,6 +22,24 @@ static const FxZ63ModuleService *const k_services[MS_COUNT] = {
     [FX_Z63_MS_H265_RATE - 1u] = &fx_z63_h265_rate_service,
     [FX_Z63_MS_PRORES_GRADE - 1u] = &fx_z63_prores_grade_service,
     [FX_Z63_MS_MODULE_MEMORY - 1u] = &fx_z63_module_memory_service,
+    [FX_Z63_MS_DISPLAY_SCENE - 1u] = 0,
+    [FX_Z63_MS_AUDIO_FILTER - 1u] = &fx_z63_audio_capture_filter_service,
+    [FX_Z63_MS_AI_MODEL - 1u] = &fx_z63_ai_model_service,
+    [FX_Z63_MS_GYRO - 1u] = &fx_z63_gyro_service,
+    [FX_Z63_MS_NLOG_NR - 1u] = &fx_z63_nlog_nr_service,
+    [FX_Z63_MS_DESQUEEZE - 1u] = &fx_z63_desqueeze_service,
+    [FX_Z63_MS_BLACKLEVEL - 1u] = &fx_z63_blacklevel_service,
+    [FX_Z63_MS_RAW_PRECAPTURE - 1u] = &fx_z63_raw_precapture_service,
+    [FX_Z63_MS_NRAW_TIER - 1u] = &fx_z63_nraw_tier_service,
+    [FX_Z63_MS_R3D_NE - 1u] = &fx_z63_r3d_ne_service,
+    [FX_Z63_MS_PHOTO_ENHANCE - 1u] = &fx_z63_photo_enhance_service,
+    [FX_Z63_MS_PHOTO_TOOLS - 1u] = &fx_z63_photo_tools_service,
+    [FX_Z63_MS_AF_OVERLAY - 1u] = &fx_z63_af_overlay_service,
+    [FX_Z63_MS_FN3 - 1u] = &fx_z63_fn3_service,
+    [FX_Z63_MS_VIDEO_COLOR - 1u] = &fx_z63_video_color_service,
+    [FX_Z63_MS_VIDEO_TONE - 1u] = &fx_z63_video_tone_service,
+    [FX_Z63_MS_VIDEO_LOG_DISPLAY - 1u] = &fx_z63_video_log_display_service,
+    [FX_Z63_MS_OPENGATE - 1u] = &fx_z63_opengate_service,
 };
 
 static _Atomic uint64_t s_users[MS_COUNT];
@@ -83,9 +101,10 @@ void fx_z63_module_services_stop_all(void) {
         const FxZ63ModuleService *svc = k_services[i];
         if (!svc) continue;
         uint64_t prev = atomic_exchange_explicit(&s_users[i], 0u, memory_order_acq_rel);
-        if (svc->stop && prev)
+        if (svc->stop && (svc->shared || prev))
             svc->stop();
     }
+    fx_z63_burst_c40_shutdown();
     fx_z63_rewrite_shutdown();
     fx_z63_display_scene_stop_all();
 }
@@ -94,5 +113,6 @@ void fx_z63_module_services_tick(void) {
     fx_z63_stabilizer_tick();
     fx_z63_grid_tick();
     fx_z63_shutter_tick();
+    fx_z63_gyro_tick();
     fx_z63_rewrite_tick();
 }

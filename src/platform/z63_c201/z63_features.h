@@ -4,7 +4,7 @@
 #include "../common/port_state.h"
 #include "z63_ext_abi.h"
 
-/* Page IDs in the free [0x7010..0x7016] gap inside [FX_NATIVE_FENESTRA_PAGE .. FX_NATIVE_MANAGER_PAGE_BASE). */
+/* Page IDs in the free [0x7010..0x7019] gap inside [FX_NATIVE_FENESTRA_PAGE .. FX_NATIVE_MANAGER_PAGE_BASE). */
 #define Z63_PAGE_CAT_PHOTO  0x7010u
 #define Z63_PAGE_CAT_VIDEO  0x7011u
 #define Z63_PAGE_CAT_FOCUS  0x7012u
@@ -14,6 +14,7 @@
 #define Z63_PAGE_ABOUT      0x7016u
 #define Z63_PAGE_CAT_ASSIST 0x7017u
 #define Z63_PAGE_CAT_DEBUG  0x7018u
+#define Z63_PAGE_CAT_OTHER  0x7019u
 
 /* Row IDs for Z6III main menu and About page. */
 #define Z63_ROW_MASTER      0x7e01u
@@ -27,6 +28,7 @@
 #define Z63_ROW_ABOUT       0x7e09u
 #define Z63_ROW_CAT_ASSIST  0x7e0au
 #define Z63_ROW_CAT_DEBUG   0x7e0bu
+#define Z63_ROW_CAT_OTHER   0x7e0cu
 #define Z63_ROW_ABOUT_BASE  0x7e10u
 #define Z63_ABOUT_ROWS      6u
 #define Z63_ROW_M2_BASE     0x7e40u
@@ -59,6 +61,7 @@
 #define Z63_TEXT_LIST_NEXT    (Z63_TEXT_BASE + 28u)
 #define Z63_TEXT_CAT_ASSIST   (Z63_TEXT_BASE + 29u)
 #define Z63_TEXT_CAT_DEBUG    (Z63_TEXT_BASE + 30u)
+#define Z63_TEXT_CAT_OTHER    (Z63_TEXT_BASE + 31u)
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + 64u) /* 32 * 12 = 384 IDs: 64..447 */
 #define Z63_TEXT_M2_STRIDE    12u
@@ -71,7 +74,7 @@
 #define Z63_CALLBACK_SLOTS 8u
 #define Z63_FILE_SLOTS 4u
 #define Z63_GATE_EVENT_SLOTS 8u
-#define Z63_MAX_MERGED_BINDINGS 160u
+#define Z63_MAX_MERGED_BINDINGS 256u
 
 typedef struct {
     uint32_t in_use, gate_code, owner, generation;
@@ -145,6 +148,8 @@ typedef struct {
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
 
+typedef struct FxZ63DebugControlState FxZ63DebugControlState;
+
 typedef struct FxZ63FeatureState {
     FxPlatform platform;
     FxNamedBinding bindings[Z63_MAX_MERGED_BINDINGS];
@@ -153,17 +158,18 @@ typedef struct FxZ63FeatureState {
     FxZ63Menu2State menu2;
     FxZ63CallbackSlot callbacks[Z63_CALLBACK_SLOTS];
     FxZ63FileSlot files[Z63_FILE_SLOTS];
-    FxNativeMenu cat_menus[6];
+    FxNativeMenu cat_menus[7];
     FxNativeMenu own_menu;
     FxNativeMenu list_menu;
     FxNativeMenu about_menu;
-    uint8_t cat_built[6];
+    uint8_t cat_built[7];
     uint8_t own_built, list_built, about_built;
     uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced;
     FxNativeRow donor_row;
     uint16_t status_buf[64];
     uint16_t about_port_buf[64];
     uint16_t about_loader_buf[64];
+    FxZ63DebugControlState *debug;
 } FxZ63FeatureState;
 
 /* Accessor helper */
@@ -256,7 +262,25 @@ enum {
     FX_Z63_MS_H265_RATE,
     FX_Z63_MS_PRORES_GRADE,
     FX_Z63_MS_MODULE_MEMORY,
-    FX_Z63_MS_DISPLAY_SCENE
+    FX_Z63_MS_DISPLAY_SCENE,
+    FX_Z63_MS_AUDIO_FILTER,
+    FX_Z63_MS_AI_MODEL,
+    FX_Z63_MS_GYRO,
+    FX_Z63_MS_NLOG_NR,
+    FX_Z63_MS_DESQUEEZE,
+    FX_Z63_MS_BLACKLEVEL,
+    FX_Z63_MS_RAW_PRECAPTURE,
+    FX_Z63_MS_NRAW_TIER,
+    FX_Z63_MS_R3D_NE,
+    FX_Z63_MS_PHOTO_ENHANCE,
+    FX_Z63_MS_PHOTO_TOOLS,
+    FX_Z63_MS_AF_OVERLAY,
+    FX_Z63_MS_FN3,
+    FX_Z63_MS_VIDEO_COLOR,
+    FX_Z63_MS_VIDEO_TONE,
+    FX_Z63_MS_VIDEO_LOG_DISPLAY,
+    FX_Z63_MS_OPENGATE,
+    FX_Z63_MS_END
 };
 int fx_z63_port_master_on(void);
 extern FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBinding *b,

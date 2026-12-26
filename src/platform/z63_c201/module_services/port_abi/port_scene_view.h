@@ -5,7 +5,10 @@
  * for the view first and submit in the layer's own pixels.
  *
  * A scene belongs to the picture area it was submitted for: when the area changes, the scene is not drawn until the
- * next submission. Ask again a few times a second and submit when the area differs. */
+ * next submission. Ask again a few times a second and submit when the area differs.
+ *
+ * Ports may host multiple concurrent client bindings (see FxSceneInfo.contexts) composited in fixed slot order; each
+ * client owns its own command list, hide/detach lifecycle, and per-binding status. */
 #ifndef FENESTRA_PORT_SCENE_VIEW_H
 #define FENESTRA_PORT_SCENE_VIEW_H
 #include "fenestra_scene_sdk.h"

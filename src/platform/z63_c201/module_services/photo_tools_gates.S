@@ -1,0 +1,124 @@
+/* PIE-safe AArch64 gates for camera.photo.tools v2 on Z6III C2.01.
+ * Every exit back to NOR stock firmware uses a 64-bit literal indirect jump
+ * (PIE_JUMP) so DDR Port placement >24 GiB from NOR never overflows b/bl.
+ *
+ * NOTE: Does NOT define fx_z63_photo_tools_service (that symbol is the
+ * FxZ63ModuleService descriptor in photo_tools_svc.c). */
+#include "photo_tools_addrs.h"
+
+#ifndef FX_Z63_ROUTE_B_PRODUCTION
+#define FX_Z63_ROUTE_B_PRODUCTION 0
+#endif
+
+.text
+
+.macro PIE_JUMP target
+    ldr x16, 99f
+    br x16
+    .balign 8
+99: .quad \target
+.endm
+
+/* Replaces BL at Z63_PT_SDR_CTX_SITE.
+ * x19 holds the capture context. Calls fx_z63_photo_tools_sdr_apply_ctx(x19),
+ * then tail-jumps to stock context-copy callee Z63_PT_SDR_STOCK_CTX. */
+.p2align 2
+.global fx_z63_photo_sdr_ctx_gate
+.type fx_z63_photo_sdr_ctx_gate,%function
+fx_z63_photo_sdr_ctx_gate:
+    stp x29, x30, [sp, #-32]!
+    stp x0, x1, [sp, #16]
+    mov x0, x19
+    bl fx_z63_photo_tools_sdr_apply_ctx
+    ldp x0, x1, [sp, #16]
+    ldp x29, x30, [sp], #32
+    PIE_JUMP Z63_PT_SDR_STOCK_CTX
+.size fx_z63_photo_sdr_ctx_gate, .-fx_z63_photo_sdr_ctx_gate
+
+/* Route B production gates (pass-through PIE_JUMP when Route B is compiled out). */
+.p2align 2
+.global fx_z63_photo_routeb_lv_gate
+.type fx_z63_photo_routeb_lv_gate,%function
+fx_z63_photo_routeb_lv_gate:
+#if FX_Z63_ROUTE_B_PRODUCTION
+    str x30, [sp, #-16]!
+    bl fx_z63_photo_tools_routeb_lv_route
+    ldr x30, [sp], #16
+    ret
+#else
+    PIE_JUMP Z63_PT_RB_STOCK_LV
+#endif
+.size fx_z63_photo_routeb_lv_gate, .-fx_z63_photo_routeb_lv_gate
+
+.p2align 2
+.global fx_z63_photo_routeb_af_gate
+.type fx_z63_photo_routeb_af_gate,%function
+fx_z63_photo_routeb_af_gate:
+#if FX_Z63_ROUTE_B_PRODUCTION
+    str x30, [sp, #-16]!
+    bl fx_z63_photo_tools_routeb_af_route
+    ldr x30, [sp], #16
+    ret
+#else
+    PIE_JUMP Z63_PT_RB_STOCK_AF
+#endif
+.size fx_z63_photo_routeb_af_gate, .-fx_z63_photo_routeb_af_gate
+
+/* JPEG call site keeps K/P/F in callee-saved x19/x24/x25 (Z63_PT_RB_JPEG_SITE). */
+.p2align 2
+.global fx_z63_photo_routeb_jpeg_gate
+.type fx_z63_photo_routeb_jpeg_gate,%function
+fx_z63_photo_routeb_jpeg_gate:
+#if FX_Z63_ROUTE_B_PRODUCTION
+    str x30, [sp, #-16]!
+    mov x2, x19
+    mov x3, x24
+    mov x4, x25
+    bl fx_z63_photo_tools_routeb_jpeg
+    ldr x30, [sp], #16
+    ret
+#else
+    PIE_JUMP Z63_PT_RB_STOCK_JPEG
+#endif
+.size fx_z63_photo_routeb_jpeg_gate, .-fx_z63_photo_routeb_jpeg_gate
+
+/* HEIF call site keeps K in x19 (Z63_PT_RB_HEIF_SITE). */
+.p2align 2
+.global fx_z63_photo_routeb_heif_gate
+.type fx_z63_photo_routeb_heif_gate,%function
+fx_z63_photo_routeb_heif_gate:
+#if FX_Z63_ROUTE_B_PRODUCTION
+    str x30, [sp, #-16]!
+    mov x2, x19
+    bl fx_z63_photo_tools_routeb_heif
+    ldr x30, [sp], #16
+    ret
+#else
+    PIE_JUMP Z63_PT_RB_STOCK_HEIF
+#endif
+.size fx_z63_photo_routeb_heif_gate, .-fx_z63_photo_routeb_heif_gate
+
+/* NEF writer displaced-first-instruction stubs using PIE_JUMP back to NOR. */
+.p2align 2
+.global fx_z63_photo_nef45_original
+.type fx_z63_photo_nef45_original,%function
+fx_z63_photo_nef45_original:
+    .inst Z63_PT_NEF45_STOCK
+    PIE_JUMP Z63_PT_NEF45_RESUME
+.size fx_z63_photo_nef45_original, .-fx_z63_photo_nef45_original
+
+.p2align 2
+.global fx_z63_photo_nef0b_original
+.type fx_z63_photo_nef0b_original,%function
+fx_z63_photo_nef0b_original:
+    .inst Z63_PT_NEF0B_STOCK
+    PIE_JUMP Z63_PT_NEF0B_RESUME
+.size fx_z63_photo_nef0b_original, .-fx_z63_photo_nef0b_original
+
+.p2align 2
+.global fx_z63_photo_nefxmp_original
+.type fx_z63_photo_nefxmp_original,%function
+fx_z63_photo_nefxmp_original:
+    .inst Z63_PT_NEFXMP_STOCK
+    PIE_JUMP Z63_PT_NEFXMP_RESUME
+.size fx_z63_photo_nefxmp_original, .-fx_z63_photo_nefxmp_original

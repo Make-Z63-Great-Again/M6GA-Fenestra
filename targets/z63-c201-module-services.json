@@ -2,74 +2,1424 @@
   "schema": "m6ga.z63.module_services/v1",
   "target": "z63-c201",
   "routes": [
-    {"site": "0x405c6248", "before": "0x340000a0", "link": false, "symbol": "fx_z63_lang_menu_gate"},
-    {"site": "0x410e9abc", "before": "0x54000061", "link": false, "symbol": "fx_z63_lang_allow_gate"},
-    {"site": "0x410ea3b4", "before": "0x540000e1", "link": false, "symbol": "fx_z63_lang_init_gate"},
-    {"site": "0x404388bc", "before": "0x97ff1d05", "link": true,  "symbol": "fx_z63_grid_property"},
-    {"site": "0x40438eac", "before": "0x97ff1b89", "link": true,  "symbol": "fx_z63_grid_property"},
-    {"site": "0x4054e040", "before": "0x17fac725", "link": false, "symbol": "fx_z63_grid_write"},
-    {"site": "0x405541a0", "before": "0x17faaecd", "link": false, "symbol": "fx_z63_grid_write"},
-    {"site": "0x4053e464", "before": "0x97f96c70", "link": true,  "symbol": "fx_z63_grid_photo_parent"},
-    {"site": "0x40541218", "before": "0x97f96103", "link": true,  "symbol": "fx_z63_grid_video_parent"},
-    {"site": "0x4054a56c", "before": "0x97f97b1d", "link": true,  "symbol": "fx_z63_grid_video_row"},
-    {"site": "0x405452e8", "before": "0x94000006", "link": true,  "symbol": "fx_z63_grid_image"},
-    {"site": "0x4054a5f8", "before": "0x97ffeb42", "link": true,  "symbol": "fx_z63_grid_image"},
-    {"site": "0x4054e0cc", "before": "0x97ffdc8d", "link": true,  "symbol": "fx_z63_grid_image"},
-    {"site": "0x4055182c", "before": "0x97ffceb5", "link": true,  "symbol": "fx_z63_grid_image"},
-    {"site": "0x40551994", "before": "0x97ffce5b", "link": true,  "symbol": "fx_z63_grid_image"},
-    {"site": "0x4055422c", "before": "0x97ffc435", "link": true,  "symbol": "fx_z63_grid_image"},
-    {"site": "0x405452fc", "before": "0x1400001f", "link": false, "symbol": "fx_z63_grid_title"},
-    {"site": "0x4054a60c", "before": "0x17ffeb5b", "link": false, "symbol": "fx_z63_grid_title"},
-    {"site": "0x4054e0d8", "before": "0x97ffdca8", "link": true,  "symbol": "fx_z63_grid_title"},
-    {"site": "0x40551838", "before": "0x97ffced0", "link": true,  "symbol": "fx_z63_grid_title"},
-    {"site": "0x405519a0", "before": "0x97ffce76", "link": true,  "symbol": "fx_z63_grid_title"},
-    {"site": "0x40554238", "before": "0x97ffc450", "link": true,  "symbol": "fx_z63_grid_title"},
-    {"site": "0x40e4043c", "before": "0xf81c0ffe", "link": false, "symbol": "fx_z63_shutter_request_gate"},
-    {"site": "0x40d28024", "before": "0xd10243ff", "link": false, "symbol": "fx_z63_shutter_submit_gate"},
-    {"site": "0x40f88fb4", "before": "0x7100169f", "link": false, "symbol": "fx_z63_shutter_split_gate"},
-    {"site": "0x40ce5f54", "before": "0xb9455e88", "link": false, "symbol": "fx_z63_orientation_sample_gate"},
-    {"site": "0x40cf15fc", "before": "0x97ffd199", "link": true,  "symbol": "fx_z63_orientation_copy_gate"},
-    {"site": "0x40cf0878", "before": "0x94000d5a", "link": true,  "symbol": "fx_z63_orientation_close"},
-    {"site": "0x40d82ddc", "before": "0x97fbce00", "link": true,  "symbol": "fx_z63_highlight_rescale"},
-    {"site": "0x40d88578", "before": "0x97fbb819", "link": true,  "symbol": "fx_z63_highlight_rescale"},
-    {"site": "0x40d80364", "before": "0x97fbd89e", "link": true,  "symbol": "fx_z63_highlight_program_gate"},
-    {"site": "0x410f4010", "before": "0x97f3162a", "link": true,  "symbol": "fx_z63_prefer_take"},
-
-    {"site": "0x402f9350", "before": "0xd106c3ff", "link": false, "symbol": "fx_z63_theme_draw_gate"},
-    {"site": "0x406c89ac", "before": "0xd2912a08", "link": false, "symbol": "fx_z63_theme_colour_gate"},
-    {"site": "0x406c89c4", "before": "0xd2912a08", "link": false, "symbol": "fx_z63_theme_faded_gate"},
-    {"site": "0x403310ec", "before": "0xd10103ff", "link": false, "symbol": "fx_z63_theme_box_gate"},
-    {"site": "0x40336590", "before": "0xa9434ff4", "link": false, "symbol": "fx_z63_theme_erase_gate"},
-    {"site": "0x4032c7a0", "before": "0x9400351c", "link": true,  "symbol": "fx_z63_theme_tile_gate"},
-    {"site": "0x4032c7f0", "before": "0x94003508", "link": true,  "symbol": "fx_z63_theme_tile_gate"},
-
-    {"site": "0x402bb9d4", "before": "0xd63f0100", "link": true,  "symbol": "fx_z63_record_sound_gate"},
-    {"site": "0x40ca083c", "before": "0xd63f0100", "link": true,  "symbol": "fx_z63_record_sound_gate"},
-
-    {"site": "0x41057aec", "before": "0xaa0103e3", "link": false, "symbol": "fx_z63_photo_finish_gate"},
-    {"site": "0x4104bc5c", "before": "0xb9599828", "link": true,  "call_gate": true, "symbol": "fx_z63_photo_tone_gate"},
-
-    {"site": "0x402b39c4", "before": "0xf9400408", "link": false, "symbol": "fx_z63_layer_switch_gate"},
-
-    {"site": "0x40e9dc04", "before": "0xd2829708", "link": false, "symbol": "fx_z63_stabilizer_report_gate"},
-    {"site": "0x40e9eef0", "before": "0xf81b0ffe", "link": false, "symbol": "fx_z63_stabilizer_queue_gate"},
-    {"site": "0x40e9f134", "before": "0x71000b5f", "link": true,  "call_gate": true, "symbol": "fx_z63_stabilizer_accept_gate"},
-    {"site": "0x40e9f194", "before": "0x71000b5f", "link": true,  "call_gate": true, "symbol": "fx_z63_stabilizer_accept_gate"},
-    {"site": "0x40ea1954", "before": "0x54000121", "link": false, "symbol": "fx_z63_stabilizer_correction_gate"},
-    {"site": "0x40ea3558", "before": "0x5280040a", "link": false, "symbol": "fx_z63_stabilizer_shift_gate"},
-    {"site": "0x402b0928", "before": "0xf81f0ffe", "link": false, "symbol": "fx_z63_stabilizer_stop_gate"},
-    {"site": "0x402b0814", "before": "0xf81f0ffe", "link": false, "symbol": "fx_z63_stabilizer_start_gate"},
-    {"site": "0x402dc1f4", "before": "0xf81d0ffe", "link": false, "symbol": "fx_z63_stabilizer_blank_gate"},
-    {"site": "0x402dd768", "before": "0xd10103ff", "link": false, "symbol": "fx_z63_stabilizer_monitor_off_gate"},
-    {"site": "0x402de9d8", "before": "0xf81e0ffe", "link": false, "symbol": "fx_z63_stabilizer_monitor_on_gate"},
-    {"site": "0x402da66c", "before": "0xd101c3ff", "link": false, "symbol": "fx_z63_stabilizer_display_setup_gate"},
-    {"site": "0x402da020", "before": "0xf81d0ffe", "link": false, "symbol": "fx_z63_stabilizer_displays_start_gate"},
-
-    {"site": "0x407565ac", "before": "0x94155533", "link": true,  "symbol": "fx_z63_recording_start_gate"},
-    {"site": "0x40756924", "before": "0x94000f01", "link": true,  "symbol": "fx_z63_recording_stop_gate"},
-
-    {"site": "0x402fbfcc", "before": "0x144cfd7d", "link": false, "symbol": "rwhq_copy_row"},
-    {"site": "0x40d22ae4", "before": "0xb9000128", "link": false, "symbol": "rwpr_start_stub"},
-    {"site": "0x40d1b770", "before": "0x97ff514b", "link": true,  "symbol": "rwpr_on_describe"}
+    {
+      "site": "0x405c6248",
+      "before": "0x340000a0",
+      "link": false,
+      "symbol": "fx_z63_lang_menu_gate"
+    },
+    {
+      "site": "0x410e9abc",
+      "before": "0x54000061",
+      "link": false,
+      "symbol": "fx_z63_lang_allow_gate"
+    },
+    {
+      "site": "0x410ea3b4",
+      "before": "0x540000e1",
+      "link": false,
+      "symbol": "fx_z63_lang_init_gate"
+    },
+    {
+      "site": "0x404388bc",
+      "before": "0x97ff1d05",
+      "link": true,
+      "symbol": "fx_z63_grid_property"
+    },
+    {
+      "site": "0x40438eac",
+      "before": "0x97ff1b89",
+      "link": true,
+      "symbol": "fx_z63_grid_property"
+    },
+    {
+      "site": "0x4054e040",
+      "before": "0x17fac725",
+      "link": false,
+      "symbol": "fx_z63_grid_write"
+    },
+    {
+      "site": "0x405541a0",
+      "before": "0x17faaecd",
+      "link": false,
+      "symbol": "fx_z63_grid_write"
+    },
+    {
+      "site": "0x4053e464",
+      "before": "0x97f96c70",
+      "link": true,
+      "symbol": "fx_z63_grid_photo_parent"
+    },
+    {
+      "site": "0x40541218",
+      "before": "0x97f96103",
+      "link": true,
+      "symbol": "fx_z63_grid_video_parent"
+    },
+    {
+      "site": "0x4054a56c",
+      "before": "0x97f97b1d",
+      "link": true,
+      "symbol": "fx_z63_grid_video_row"
+    },
+    {
+      "site": "0x405452e8",
+      "before": "0x94000006",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x4054a5f8",
+      "before": "0x97ffeb42",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x4054e0cc",
+      "before": "0x97ffdc8d",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x4055182c",
+      "before": "0x97ffceb5",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x40551994",
+      "before": "0x97ffce5b",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x4055422c",
+      "before": "0x97ffc435",
+      "link": true,
+      "symbol": "fx_z63_grid_image"
+    },
+    {
+      "site": "0x405452fc",
+      "before": "0x1400001f",
+      "link": false,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x4054a60c",
+      "before": "0x17ffeb5b",
+      "link": false,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x4054e0d8",
+      "before": "0x97ffdca8",
+      "link": true,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x40551838",
+      "before": "0x97ffced0",
+      "link": true,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x405519a0",
+      "before": "0x97ffce76",
+      "link": true,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x40554238",
+      "before": "0x97ffc450",
+      "link": true,
+      "symbol": "fx_z63_grid_title"
+    },
+    {
+      "site": "0x40e4043c",
+      "before": "0xf81c0ffe",
+      "link": false,
+      "symbol": "fx_z63_shutter_request_gate"
+    },
+    {
+      "site": "0x40d28024",
+      "before": "0xd10243ff",
+      "link": false,
+      "symbol": "fx_z63_shutter_submit_gate"
+    },
+    {
+      "site": "0x40f88fb4",
+      "before": "0x7100169f",
+      "link": false,
+      "symbol": "fx_z63_shutter_split_gate"
+    },
+    {
+      "site": "0x40ce5f54",
+      "before": "0xb9455e88",
+      "link": false,
+      "symbol": "fx_z63_orientation_sample_gate"
+    },
+    {
+      "site": "0x40cf15fc",
+      "before": "0x97ffd199",
+      "link": true,
+      "symbol": "fx_z63_orientation_copy_gate"
+    },
+    {
+      "site": "0x40cf0878",
+      "before": "0x94000d5a",
+      "link": true,
+      "symbol": "fx_z63_orientation_close"
+    },
+    {
+      "site": "0x40d82ddc",
+      "before": "0x97fbce00",
+      "link": true,
+      "symbol": "fx_z63_highlight_rescale"
+    },
+    {
+      "site": "0x40d88578",
+      "before": "0x97fbb819",
+      "link": true,
+      "symbol": "fx_z63_highlight_rescale"
+    },
+    {
+      "site": "0x40d80364",
+      "before": "0x97fbd89e",
+      "link": true,
+      "symbol": "fx_z63_highlight_program_gate"
+    },
+    {
+      "site": "0x410f4010",
+      "before": "0x97f3162a",
+      "link": true,
+      "symbol": "fx_z63_prefer_take"
+    },
+    {
+      "site": "0x402f9350",
+      "before": "0xd106c3ff",
+      "link": false,
+      "symbol": "fx_z63_theme_draw_gate"
+    },
+    {
+      "site": "0x406c89ac",
+      "before": "0xd2912a08",
+      "link": false,
+      "symbol": "fx_z63_theme_colour_gate"
+    },
+    {
+      "site": "0x406c89c4",
+      "before": "0xd2912a08",
+      "link": false,
+      "symbol": "fx_z63_theme_faded_gate"
+    },
+    {
+      "site": "0x403310ec",
+      "before": "0xd10103ff",
+      "link": false,
+      "symbol": "fx_z63_theme_box_gate"
+    },
+    {
+      "site": "0x40336590",
+      "before": "0xa9434ff4",
+      "link": false,
+      "symbol": "fx_z63_theme_erase_gate"
+    },
+    {
+      "site": "0x4032c7a0",
+      "before": "0x9400351c",
+      "link": true,
+      "symbol": "fx_z63_theme_tile_gate"
+    },
+    {
+      "site": "0x4032c7f0",
+      "before": "0x94003508",
+      "link": true,
+      "symbol": "fx_z63_theme_tile_gate"
+    },
+    {
+      "site": "0x402bb9d4",
+      "before": "0xd63f0100",
+      "link": true,
+      "symbol": "fx_z63_record_sound_gate"
+    },
+    {
+      "site": "0x40ca083c",
+      "before": "0xd63f0100",
+      "link": true,
+      "symbol": "fx_z63_record_sound_gate"
+    },
+    {
+      "site": "0x41057aec",
+      "before": "0xaa0103e3",
+      "link": false,
+      "symbol": "fx_z63_photo_finish_gate"
+    },
+    {
+      "site": "0x4104bc5c",
+      "before": "0xb9599828",
+      "link": true,
+      "call_gate": true,
+      "symbol": "fx_z63_photo_tone_gate"
+    },
+    {
+      "site": "0x402b39c4",
+      "before": "0xf9400408",
+      "link": false,
+      "symbol": "fx_z63_layer_switch_gate"
+    },
+    {
+      "site": "0x40e9dc04",
+      "before": "0xd2829708",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_report_gate"
+    },
+    {
+      "site": "0x40e9eef0",
+      "before": "0xf81b0ffe",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_queue_gate"
+    },
+    {
+      "site": "0x40e9f134",
+      "before": "0x71000b5f",
+      "link": true,
+      "call_gate": true,
+      "symbol": "fx_z63_stabilizer_accept_gate"
+    },
+    {
+      "site": "0x40e9f194",
+      "before": "0x71000b5f",
+      "link": true,
+      "call_gate": true,
+      "symbol": "fx_z63_stabilizer_accept_gate"
+    },
+    {
+      "site": "0x40ea1954",
+      "before": "0x54000121",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_correction_gate"
+    },
+    {
+      "site": "0x40ea3558",
+      "before": "0x5280040a",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_shift_gate"
+    },
+    {
+      "site": "0x402b0928",
+      "before": "0xf81f0ffe",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_stop_gate"
+    },
+    {
+      "site": "0x402b0814",
+      "before": "0xf81f0ffe",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_start_gate"
+    },
+    {
+      "site": "0x402dc1f4",
+      "before": "0xf81d0ffe",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_blank_gate"
+    },
+    {
+      "site": "0x402dd768",
+      "before": "0xd10103ff",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_monitor_off_gate"
+    },
+    {
+      "site": "0x402de9d8",
+      "before": "0xf81e0ffe",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_monitor_on_gate"
+    },
+    {
+      "site": "0x402da66c",
+      "before": "0xd101c3ff",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_display_setup_gate"
+    },
+    {
+      "site": "0x402da020",
+      "before": "0xf81d0ffe",
+      "link": false,
+      "symbol": "fx_z63_stabilizer_displays_start_gate"
+    },
+    {
+      "site": "0x407565ac",
+      "before": "0x94155533",
+      "link": true,
+      "symbol": "fx_z63_recording_start_gate"
+    },
+    {
+      "site": "0x40756924",
+      "before": "0x94000f01",
+      "link": true,
+      "symbol": "fx_z63_recording_stop_gate"
+    },
+    {
+      "site": "0x402fbfcc",
+      "before": "0x144cfd7d",
+      "link": false,
+      "symbol": "rwhq_copy_row"
+    },
+    {
+      "site": "0x40d22ae4",
+      "before": "0xb9000128",
+      "link": false,
+      "symbol": "rwpr_start_stub"
+    },
+    {
+      "site": "0x40d1b770",
+      "before": "0x97ff514b",
+      "link": true,
+      "symbol": "rwpr_on_describe"
+    },
+    {
+      "site": "0x40c814c8",
+      "before": "0xd29f4b08",
+      "link": false,
+      "symbol": "fx_z63_audio_capture_gate"
+    },
+    {
+      "site": "0x40f6ab60",
+      "before": "0x94000b57",
+      "link": true,
+      "symbol": "fx_z63_burst_c40_skip_gate"
+    },
+    {
+      "site": "0x40f6b244",
+      "before": "0x9400099e",
+      "link": true,
+      "symbol": "fx_z63_burst_c40_skip_gate"
+    },
+    {
+      "site": "0x41025464",
+      "before": "0x14000009",
+      "link": false,
+      "symbol": "fx_z63_gyro_evr_gate"
+    },
+    {
+      "site": "0x40905de0",
+      "before": "0x52800023",
+      "link": false,
+      "symbol": "fx_z63_gyro_create_gate"
+    },
+    {
+      "site": "0x403b0394",
+      "before": "0x94013e4f",
+      "link": true,
+      "symbol": "fx_z63_nlog_nr_r115"
+    },
+    {
+      "site": "0x40f10f10",
+      "before": "0x9400329e",
+      "link": true,
+      "symbol": "fx_z63_nlog_nr_frame"
+    },
+    {
+      "site": "0x40f1bad4",
+      "before": "0x9409b681",
+      "link": true,
+      "symbol": "fx_z63_desq_window"
+    },
+    {
+      "site": "0x40f1e160",
+      "before": "0x9409acde",
+      "link": true,
+      "symbol": "fx_z63_desq_window"
+    },
+    {
+      "site": "0x40f6e398",
+      "before": "0x97ffd0f4",
+      "link": true,
+      "symbol": "fx_z63_desq_stop_event"
+    },
+    {
+      "site": "0x40f1b7f0",
+      "before": "0x941c7ef4",
+      "link": true,
+      "symbol": "fx_z63_desq_mask_gate"
+    },
+    {
+      "site": "0x40f1b880",
+      "before": "0x941c7ed0",
+      "link": true,
+      "symbol": "fx_z63_desq_mask_gate"
+    },
+    {
+      "site": "0x40394324",
+      "before": "0x940002d9",
+      "link": true,
+      "symbol": "fx_z63_desq_af"
+    },
+    {
+      "site": "0x403944fc",
+      "before": "0x94000263",
+      "link": true,
+      "symbol": "fx_z63_desq_af"
+    },
+    {
+      "site": "0x403945f4",
+      "before": "0x94000225",
+      "link": true,
+      "symbol": "fx_z63_desq_af"
+    },
+    {
+      "site": "0x40395064",
+      "before": "0x97ffff89",
+      "link": true,
+      "symbol": "fx_z63_desq_af"
+    },
+    {
+      "site": "0x4045be6c",
+      "before": "0x940000e4",
+      "link": true,
+      "symbol": "fx_z63_desq_touch"
+    },
+    {
+      "site": "0x4045bf3c",
+      "before": "0x940000b0",
+      "link": true,
+      "symbol": "fx_z63_desq_touch"
+    },
+    {
+      "site": "0x4045bf54",
+      "before": "0x940000aa",
+      "link": true,
+      "symbol": "fx_z63_desq_touch"
+    },
+    {
+      "site": "0x4045bf60",
+      "before": "0x940000a7",
+      "link": true,
+      "symbol": "fx_z63_desq_touch"
+    },
+    {
+      "site": "0x4045c0a8",
+      "before": "0x94000055",
+      "link": true,
+      "symbol": "fx_z63_desq_touch"
+    },
+    {
+      "site": "0x40394368",
+      "before": "0x9401ab92",
+      "link": true,
+      "symbol": "fx_z63_desq_lit"
+    },
+    {
+      "site": "0x4074fdd4",
+      "before": "0x97ffeb17",
+      "link": true,
+      "symbol": "fx_z63_desq_pb_fit"
+    },
+    {
+      "site": "0x4074fdec",
+      "before": "0x97ffeb11",
+      "link": true,
+      "symbol": "fx_z63_desq_pb_fit"
+    },
+    {
+      "site": "0x4074fe04",
+      "before": "0x97ffeb0b",
+      "link": true,
+      "symbol": "fx_z63_desq_pb_fit"
+    },
+    {
+      "site": "0x4074fe1c",
+      "before": "0x97ffeb05",
+      "link": true,
+      "symbol": "fx_z63_desq_pb_fit"
+    },
+    {
+      "site": "0x40750880",
+      "before": "0x97ffe86c",
+      "link": true,
+      "symbol": "fx_z63_desq_pb_fit"
+    },
+    {
+      "site": "0x40750898",
+      "before": "0x97ffe866",
+      "link": true,
+      "symbol": "fx_z63_desq_pb_fit"
+    },
+    {
+      "site": "0x407508b0",
+      "before": "0x97ffe860",
+      "link": true,
+      "symbol": "fx_z63_desq_pb_fit"
+    },
+    {
+      "site": "0x407508c8",
+      "before": "0x97ffe85a",
+      "link": true,
+      "symbol": "fx_z63_desq_pb_fit"
+    },
+    {
+      "site": "0x4116d294",
+      "before": "0x14000092",
+      "link": false,
+      "symbol": "fx_z63_blacklevel_gain"
+    },
+    {
+      "site": "0x4116a0d4",
+      "before": "0x97fffe7b",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_publish"
+    },
+    {
+      "site": "0x40f3f858",
+      "before": "0x9408ab22",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_pass"
+    },
+    {
+      "site": "0x41167bcc",
+      "before": "0x9400153b",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_start"
+    },
+    {
+      "site": "0x41168780",
+      "before": "0x9400124e",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_start"
+    },
+    {
+      "site": "0x4116b2ac",
+      "before": "0x94000783",
+      "link": true,
+      "symbol": "fx_z63_blacklevel_capture"
+    },
+    {
+      "site": "0x4053b150",
+      "before": "0x97fa1f8a",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_row_show"
+    },
+    {
+      "site": "0x4053d68c",
+      "before": "0x97ffbc9d",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_row_value"
+    },
+    {
+      "site": "0x4053b420",
+      "before": "0x97ffcd5a",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_offset"
+    },
+    {
+      "site": "0x405a7d2c",
+      "before": "0x9400012b",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_addable"
+    },
+    {
+      "site": "0x405a8bac",
+      "before": "0x97fffd8b",
+      "link": true,
+      "symbol": "fx_z63_bl_menu_addable"
+    },
+    {
+      "site": "0x40f7f3e4",
+      "before": "0x97ffc3fc",
+      "link": true,
+      "symbol": "fx_z63_pc_mark"
+    },
+    {
+      "site": "0x40e89878",
+      "before": "0x9406f0e7",
+      "link": true,
+      "symbol": "fx_z63_pc_keep_gate"
+    },
+    {
+      "site": "0x40e89884",
+      "before": "0x97f7c35b",
+      "link": true,
+      "symbol": "fx_z63_pc_restore_gate"
+    },
+    {
+      "site": "0x40e91de0",
+      "before": "0x94000019",
+      "link": true,
+      "symbol": "fx_z63_pc_fill"
+    },
+    {
+      "site": "0x404fe6d0",
+      "before": "0x97fc0580",
+      "link": true,
+      "symbol": "fx_z63_pc_quality_read"
+    },
+    {
+      "site": "0x404edfcc",
+      "before": "0x97fc4741",
+      "link": true,
+      "symbol": "fx_z63_pc_quality_read"
+    },
+    {
+      "site": "0x404ee0bc",
+      "before": "0x97fc4705",
+      "link": true,
+      "symbol": "fx_z63_pc_quality_read"
+    },
+    {
+      "site": "0x406e8978",
+      "before": "0x97ffc486",
+      "link": true,
+      "symbol": "fx_z63_pc_quality_batch"
+    },
+    {
+      "site": "0x403bdd94",
+      "before": "0xf81e0ffe",
+      "link": false,
+      "symbol": "fx_z63_pc_hsfc"
+    },
+    {
+      "site": "0x40ec2ed4",
+      "before": "0x51000f89",
+      "link": false,
+      "symbol": "fx_z63_pc_star_gate"
+    },
+    {
+      "site": "0x40ec13ac",
+      "before": "0x51000faa",
+      "link": false,
+      "symbol": "fx_z63_pc_tier_gate"
+    },
+    {
+      "site": "0x40e678c4",
+      "before": "0x94000112",
+      "link": true,
+      "symbol": "fx_z63_nraw_budget_gate"
+    },
+    {
+      "site": "0x40e67a4c",
+      "before": "0x940000b0",
+      "link": true,
+      "symbol": "fx_z63_nraw_budget_gate"
+    },
+    {
+      "site": "0x40d2225c",
+      "before": "0xf9000a68",
+      "link": false,
+      "symbol": "fx_z63_nraw_row_store_gate"
+    },
+    {
+      "site": "0x403ffcd4",
+      "before": "0x14337dbf",
+      "link": false,
+      "symbol": "fx_z63_photo_exposure_gate"
+    },
+    {
+      "site": "0x406294a8",
+      "before": "0x34000080",
+      "link": false,
+      "symbol": "fx_z63_photo_lenr_gate"
+    },
+    {
+      "site": "0x41051cdc",
+      "before": "0x940000f5",
+      "link": true,
+      "symbol": "fx_z63_photo_sdr_ctx_gate"
+    },
+    {
+      "site": "0x4111c7a8",
+      "before": "0x9400016e",
+      "link": true,
+      "symbol": "fx_z63_log_m1_gate"
+    },
+    {
+      "site": "0x4111ea5c",
+      "before": "0x97fff8c1",
+      "link": true,
+      "symbol": "fx_z63_log_m1_gate"
+    },
+    {
+      "site": "0x406f4ef0",
+      "before": "0x14000005",
+      "link": false,
+      "symbol": "fx_z63_log_prores_kc_gate"
+    },
+    {
+      "site": "0x406f54a8",
+      "before": "0x943d1846",
+      "link": true,
+      "symbol": "fx_z63_log_prores_copy_gate"
+    },
+    {
+      "site": "0x406f54b0",
+      "before": "0x14000033",
+      "link": false,
+      "symbol": "fx_z63_log_prores_next_gate"
+    },
+    {
+      "site": "0x40590294",
+      "before": "0x97f9d90d",
+      "link": true,
+      "symbol": "fx_z63_log_label_gate"
+    },
+    {
+      "site": "0x40590304",
+      "before": "0x97f9d8f1",
+      "link": true,
+      "symbol": "fx_z63_log_label_gate"
+    },
+    {
+      "site": "0x402d8ee4",
+      "before": "0xd289c508",
+      "link": false,
+      "symbol": "fx_z63_view_assist_matrix_gate"
+    },
+    {
+      "site": "0x402d9078",
+      "before": "0xf9400135",
+      "link": false,
+      "symbol": "fx_z63_view_assist_curves_gate"
+    },
+    {
+      "site": "0x4059037c",
+      "before": "0x97f9d8d3",
+      "link": true,
+      "symbol": "fx_z63_log_display_label_gate"
+    },
+    {
+      "site": "0x4059043c",
+      "before": "0x97f9d8a3",
+      "link": true,
+      "symbol": "fx_z63_log_display_label_gate"
+    },
+    {
+      "site": "0x4058f824",
+      "before": "0x97f8c5da",
+      "link": true,
+      "symbol": "fx_z63_frame_cursor"
+    },
+    {
+      "site": "0x4058f834",
+      "before": "0x97f8c5f2",
+      "link": true,
+      "symbol": "fx_z63_frame_mark"
+    },
+    {
+      "site": "0x405938f0",
+      "before": "0x97f9adbc",
+      "link": true,
+      "symbol": "fx_z63_frame_select"
+    },
+    {
+      "site": "0x4058f914",
+      "before": "0x97f8cd99",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f930",
+      "before": "0x97f8cd92",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f94c",
+      "before": "0x97f8cd8b",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f968",
+      "before": "0x97f8cd84",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f9d8",
+      "before": "0x97f8cd68",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f9f4",
+      "before": "0x97f8cd61",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058fa10",
+      "before": "0x97f8cd5a",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058fa2c",
+      "before": "0x97f8cd53",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f850",
+      "before": "0x97f8cdca",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f86c",
+      "before": "0x97f8cdc3",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f888",
+      "before": "0x97f8cdbc",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f8a4",
+      "before": "0x97f8cdb5",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f8c0",
+      "before": "0x97f8cdae",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4058f8dc",
+      "before": "0x97f8cda7",
+      "link": true,
+      "symbol": "fx_z63_frame_row_state"
+    },
+    {
+      "site": "0x4105b368",
+      "before": "0x94000745",
+      "link": true,
+      "symbol": "fx_z63_opengate_plan"
+    },
+    {
+      "site": "0x4105ae3c",
+      "before": "0x14000890",
+      "link": false,
+      "symbol": "fx_z63_opengate_plan"
+    },
+    {
+      "site": "0x40e7a10c",
+      "before": "0x94089144",
+      "link": true,
+      "symbol": "fx_z63_opengate_nraw_header"
+    },
+    {
+      "site": "0x40e7a174",
+      "before": "0x9408912a",
+      "link": true,
+      "symbol": "fx_z63_opengate_nraw_header"
+    },
+    {
+      "site": "0x40f681fc",
+      "before": "0x94001b86",
+      "link": true,
+      "symbol": "fx_z63_opengate_replan"
+    },
+    {
+      "site": "0x410ad7ac",
+      "before": "0x94163785",
+      "link": true,
+      "symbol": "fx_z63_opengate_sens"
+    },
+    {
+      "site": "0x4105b2c4",
+      "before": "0x9400001a",
+      "link": true,
+      "symbol": "fx_z63_opengate_dims"
+    },
+    {
+      "site": "0x4105b3c4",
+      "before": "0x97ffffda",
+      "link": true,
+      "symbol": "fx_z63_opengate_dims"
+    },
+    {
+      "site": "0x4105b44c",
+      "before": "0x97ffffb8",
+      "link": true,
+      "symbol": "fx_z63_opengate_dims"
+    },
+    {
+      "site": "0x4105b4d4",
+      "before": "0x97ffff96",
+      "link": true,
+      "symbol": "fx_z63_opengate_dims"
+    },
+    {
+      "site": "0x4105b55c",
+      "before": "0x97ffff74",
+      "link": true,
+      "symbol": "fx_z63_opengate_dims"
+    },
+    {
+      "site": "0x41054608",
+      "before": "0x9400294e",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_eb40"
+    },
+    {
+      "site": "0x41054854",
+      "before": "0x940028bb",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_eb40"
+    },
+    {
+      "site": "0x41055290",
+      "before": "0x9400262c",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_eb40"
+    },
+    {
+      "site": "0x41055520",
+      "before": "0x94002588",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_eb40"
+    },
+    {
+      "site": "0x410566f4",
+      "before": "0x94002113",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_eb40"
+    },
+    {
+      "site": "0x41055304",
+      "before": "0x9400262f",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ebc0"
+    },
+    {
+      "site": "0x41055530",
+      "before": "0x940025a4",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ebc0"
+    },
+    {
+      "site": "0x41054ab4",
+      "before": "0x94002861",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ec38"
+    },
+    {
+      "site": "0x41054adc",
+      "before": "0x94002857",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ec38"
+    },
+    {
+      "site": "0x4105f00c",
+      "before": "0x97ffff0b",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ec38"
+    },
+    {
+      "site": "0x410557e4",
+      "before": "0x94002587",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x41056f84",
+      "before": "0x94001f9f",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x41057234",
+      "before": "0x94001ef3",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x41057324",
+      "before": "0x94001eb7",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x410574a0",
+      "before": "0x94001e58",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x4105761c",
+      "before": "0x94001df9",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x410577b4",
+      "before": "0x94001d93",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x4105794c",
+      "before": "0x94001d2d",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x4105a4ac",
+      "before": "0x94001255",
+      "link": true,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x4105f288",
+      "before": "0x17fffede",
+      "link": false,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x4105f344",
+      "before": "0x17fffeaf",
+      "link": false,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x4105f3b8",
+      "before": "0x17fffe92",
+      "link": false,
+      "symbol": "fx_z63_opengate_leaf_ee00"
+    },
+    {
+      "site": "0x41160364",
+      "before": "0x940056be",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x41160738",
+      "before": "0x940055c9",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x411670f0",
+      "before": "0x94003b5b",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x4116bca4",
+      "before": "0x9400286e",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x4116bd90",
+      "before": "0x94002833",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x4116bea0",
+      "before": "0x940027ef",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x4116c31c",
+      "before": "0x940026d0",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x41175d68",
+      "before": "0x9400003d",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x411760d8",
+      "before": "0x97ffff61",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x41176344",
+      "before": "0x97fffec6",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x41178418",
+      "before": "0x97fff691",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x4117896c",
+      "before": "0x97fff53c",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x41178b48",
+      "before": "0x97fff4c5",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x41178d24",
+      "before": "0x97fff44e",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x41179140",
+      "before": "0x97fff347",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x41179368",
+      "before": "0x97fff2bd",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x41179718",
+      "before": "0x97fff1d1",
+      "link": true,
+      "symbol": "fx_z63_opengate_classify"
+    },
+    {
+      "site": "0x403526fc",
+      "before": "0x94267568",
+      "link": true,
+      "symbol": "fx_z63_opengate_prores_container"
+    },
+    {
+      "site": "0x40352708",
+      "before": "0x942675ec",
+      "link": true,
+      "symbol": "fx_z63_opengate_prores_raw_container"
+    },
+    {
+      "site": "0x40d1b82c",
+      "before": "0x97ff51a3",
+      "link": true,
+      "symbol": "fx_z63_opengate_prores_raw_container"
+    },
+    {
+      "site": "0x40d1f064",
+      "before": "0x97ff430e",
+      "link": true,
+      "symbol": "fx_z63_opengate_prores_container"
+    },
+    {
+      "site": "0x40d1f07c",
+      "before": "0x97ff438f",
+      "link": true,
+      "symbol": "fx_z63_opengate_prores_raw_container"
+    },
+    {
+      "site": "0x4104f610",
+      "before": "0x94003743",
+      "link": true,
+      "symbol": "fx_z63_af_family"
+    },
+    {
+      "site": "0x41050544",
+      "before": "0x94003376",
+      "link": true,
+      "symbol": "fx_z63_af_family"
+    },
+    {
+      "site": "0x410506dc",
+      "before": "0x94003310",
+      "link": true,
+      "symbol": "fx_z63_af_family"
+    },
+    {
+      "site": "0x410508b8",
+      "before": "0x94003299",
+      "link": true,
+      "symbol": "fx_z63_af_family"
+    },
+    {
+      "site": "0x41050c70",
+      "before": "0x940031ab",
+      "link": true,
+      "symbol": "fx_z63_af_family"
+    },
+    {
+      "site": "0x41050cc4",
+      "before": "0x94003196",
+      "link": true,
+      "symbol": "fx_z63_af_family"
+    },
+    {
+      "site": "0x41050dbc",
+      "before": "0x94003158",
+      "link": true,
+      "symbol": "fx_z63_af_family"
+    },
+    {
+      "site": "0x40f18d14",
+      "before": "0x97ffcce7",
+      "link": true,
+      "symbol": "fx_z63_af_area"
+    },
+    {
+      "site": "0x40f0ffe0",
+      "before": "0x940061b3",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f19690",
+      "before": "0x94003c07",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1a324",
+      "before": "0x940038e2",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1aa7c",
+      "before": "0x9400370c",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1ac60",
+      "before": "0x94003693",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1ad44",
+      "before": "0x9400365a",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1be68",
+      "before": "0x94003211",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1c73c",
+      "before": "0x94002fdc",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1c8a0",
+      "before": "0x94002f83",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1d6b4",
+      "before": "0x94002bfe",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1e9b0",
+      "before": "0x9400273f",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1fa28",
+      "before": "0x94002321",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x40f1fb44",
+      "before": "0x940022da",
+      "link": true,
+      "symbol": "fx_z63_af_grid"
+    },
+    {
+      "site": "0x4048eec0",
+      "before": "0x97fdc384",
+      "link": true,
+      "symbol": "fx_z63_af_zoom"
+    },
+    {
+      "site": "0x4048f0dc",
+      "before": "0x97fdc2fd",
+      "link": true,
+      "symbol": "fx_z63_af_zoom"
+    },
+    {
+      "site": "0x4048fa8c",
+      "before": "0x97fdc091",
+      "link": true,
+      "symbol": "fx_z63_af_zoom"
+    },
+    {
+      "site": "0x404905d8",
+      "before": "0x97fdbdbe",
+      "link": true,
+      "symbol": "fx_z63_af_zoom"
+    },
+    {
+      "site": "0x40429bec",
+      "before": "0x97ff5839",
+      "link": true,
+      "symbol": "fx_z63_af_zoom"
+    },
+    {
+      "site": "0x403970ec",
+      "before": "0x940000ae",
+      "link": true,
+      "symbol": "fx_z63_af_bounds"
+    },
+    {
+      "site": "0x4042500c",
+      "before": "0x97fdc8e6",
+      "link": true,
+      "symbol": "fx_z63_af_bounds"
+    },
+    {
+      "site": "0x41058894",
+      "before": "0x9400085f",
+      "link": true,
+      "symbol": "fx_z63_af_disp"
+    },
+    {
+      "site": "0x40f14e98",
+      "before": "0x94000471",
+      "link": true,
+      "symbol": "fx_z63_af_lit"
+    },
+    {
+      "site": "0x4105d78c",
+      "before": "0x1400016e",
+      "link": false,
+      "symbol": "fx_z63_og_tail_d78c"
+    },
+    {
+      "site": "0x4105d804",
+      "before": "0x1400021d",
+      "link": false,
+      "symbol": "fx_z63_og_tail_d804"
+    },
+    {
+      "site": "0x4105da18",
+      "before": "0x140001db",
+      "link": false,
+      "symbol": "fx_z63_og_tail_da18"
+    }
   ]
 }

@@ -13,6 +13,7 @@ enum {
     DS_COMMANDS = 32u,          /* of one scene, the clear included */
     DS_PIXELS = 32768u,         /* all rectangles together: bounds the work of one frame */
     DS_BUFFERS = 6u,            /* screen buffers in turn */
+    DS_CLIENTS = 4u,            /* concurrent client layer slots */
     DS_ALPHA = 0xf3u            /* of our pixels: tells them from the camera's (0 clear, 255 solid) */
 };
 

@@ -1,0 +1,328 @@
+/* camera.photo.tools v2 service op handlers and state transitions. */
+#include "photo_tools_internal.h"
+
+int pt_i_stock_area_valid(uint32_t area)
+{
+    return area == FX_Z63_PHOTO_TOOLS_AREA_FX || area == FX_Z63_PHOTO_TOOLS_AREA_DX ||
+           area == FX_Z63_PHOTO_TOOLS_AREA_16_9 || area == FX_Z63_PHOTO_TOOLS_AREA_1_1;
+}
+
+int pt_i_routeb_area_valid(uint32_t area)
+{
+    return area == FX_Z63_PHOTO_TOOLS_AREA_239 || area == FX_Z63_PHOTO_TOOLS_AREA_6524;
+}
+
+static int pt_take(void)
+{
+    for (uint32_t spin = 0u; spin < 64u; ++spin) {
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_weak_explicit(
+                &fx_z63_pt_state.lock, &expected, 1u,
+                memory_order_acquire, memory_order_relaxed))
+            return 1;
+    }
+    return 0;
+}
+
+static void pt_give(void)
+{
+    atomic_store_explicit(&fx_z63_pt_state.lock, 0u, memory_order_release);
+}
+
+static void pt_routeb_slot_drop(void)
+{
+#if FX_Z63_ROUTE_B_PRODUCTION
+    const uintptr_t old = atomic_exchange_explicit(
+        &fx_z63_pt_state.routeb_buffer, 0u, memory_order_acq_rel);
+    const uintptr_t buf = old & ~(uintptr_t)3u;
+    if (buf != 0u)
+        fx_z63_photo_tools_release((void *)buf);
+#else
+    atomic_store_explicit(&fx_z63_pt_state.routeb_buffer, 0u, memory_order_release);
+#endif
+}
+
+static void pt_xmp_clear(void)
+{
+    atomic_store_explicit(&fx_z63_pt_state.xmp_committed, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.xmp_received, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.xmp_total, 0u, memory_order_release);
+}
+
+static void pt_arm_reset(void)
+{
+    if (!pt_take())
+        return;
+    atomic_store_explicit(&fx_z63_pt_state.sdr_heif, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.raw_uncropped, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.selected_custom, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_stage, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_failed_stage, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_rollback, 1u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_x, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_y, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_w, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_h, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.image_area, FX_Z63_PHOTO_TOOLS_AREA_FX, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.report_valid, 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.routeb_valid, 0u, memory_order_release);
+    pt_routeb_slot_drop();
+    pt_give();
+    pt_xmp_clear();
+}
+
+static uint32_t pt_stock_area(void)
+{
+    const uint32_t area = pt_i_setting_get(Z63_PT_KEY_IMAGE_AREA);
+    return pt_i_stock_area_valid(area) ? area : FX_Z63_PHOTO_TOOLS_AREA_FX;
+}
+
+static FxResult pt_write_area(uint32_t area)
+{
+    if (!pt_i_stock_area_valid(area))
+        return FX_CAPABILITY;
+    if (!fx_z63_photo_tools_menu_preimage_ok())
+        return FX_INTEGRITY;
+    const uint32_t current = pt_i_setting_get(Z63_PT_KEY_IMAGE_AREA);
+    if (current == area)
+        return FX_OK;
+    if ((pt_i_setting_set(Z63_PT_KEY_IMAGE_AREA, area) & 1u) != 0u &&
+        pt_i_setting_get(Z63_PT_KEY_IMAGE_AREA) == area)
+        return FX_OK;
+    if (pt_i_stock_area_valid(current))
+        (void)pt_i_setting_set(Z63_PT_KEY_IMAGE_AREA, current);
+    return FX_INTEGRITY;
+}
+
+static FxResult pt_write_tone(uint32_t mode)
+{
+    if (mode > 1u)
+        return FX_ARGUMENT;
+    if (!fx_z63_photo_tools_menu_preimage_ok())
+        return FX_INTEGRITY;
+    const uint32_t current = pt_i_setting_get(Z63_PT_KEY_TONE_MODE);
+    atomic_store_explicit(&fx_z63_pt_state.diag_last_tone_readback, current, memory_order_relaxed);
+    if (current == mode)
+        return FX_OK;
+    if ((pt_i_setting_set(Z63_PT_KEY_TONE_MODE, mode) & 1u) != 0u) {
+        atomic_store_explicit(&fx_z63_pt_state.diag_last_tone_set, 1u, memory_order_relaxed);
+        const uint32_t rb = pt_i_setting_get(Z63_PT_KEY_TONE_MODE);
+        if (rb == mode) {
+            atomic_store_explicit(&fx_z63_pt_state.diag_last_tone_readback, rb, memory_order_relaxed);
+            return FX_OK;
+        }
+    }
+    (void)pt_i_setting_set(Z63_PT_KEY_TONE_MODE, current);
+    atomic_store_explicit(&fx_z63_pt_state.diag_last_tone_readback,
+                          pt_i_setting_get(Z63_PT_KEY_TONE_MODE), memory_order_relaxed);
+    return FX_INTEGRITY;
+}
+
+/* --- Service op handlers --- */
+
+static FxResult pt_op_status(FxServiceReply *reply)
+{
+    FxZ63PhotoToolsStatus st;
+    uint32_t flags = FX_Z63_PT_F_BOOTED;
+    if (fx_z63_photo_tools_admitted()) flags |= FX_Z63_PT_F_ADMITTED;
+    if (fx_z63_photo_tools_menu_preimage_ok()) flags |= FX_Z63_PT_F_PREIMAGE;
+    if (fx_z63_photo_tools_sdr_preimage_ok()) flags |= FX_Z63_PT_F_SDR_PREIMAGE;
+    if (fx_z63_photo_tools_routeb_preimage_ok()) flags |= FX_Z63_PT_F_ROUTEB_PREIMAGE;
+    if (fx_z63_photo_tools_release_mode() <= 2u) flags |= FX_Z63_PT_F_ORDINARY;
+    if (fx_z63_photo_tools_record_busy()) flags |= FX_Z63_PT_F_RECORD_BUSY;
+    if (atomic_load_explicit(&fx_z63_pt_state.routeb_buffer, memory_order_acquire) != 0u)
+        flags |= FX_Z63_PT_F_ROUTEB_BUFFER_BUSY;
+    if (fx_z63_photo_tools_sdr_wired()) flags |= FX_Z63_PT_F_SDR_WIRED;
+    st.flags = flags;
+    st.stock_area = pt_stock_area();
+    st.tone_mode = pt_i_setting_get(Z63_PT_KEY_TONE_MODE);
+    st.release_mode = fx_z63_photo_tools_release_mode();
+    st.stock_sdr_heif = 0u;
+    st.reserved = 0u;
+    memcpy(reply->data, &st, sizeof(st));
+    reply->bytes = (uint32_t)sizeof(st);
+    return FX_OK;
+}
+
+static FxResult pt_op_report(const FxServiceRequest *q)
+{
+    if (q->bytes != sizeof(FxZ63PhotoToolsReport))
+        return FX_ARGUMENT;
+    FxZ63PhotoToolsReport r;
+    memcpy(&r, q->data, sizeof(r));
+    if (r.reserved)
+        return FX_ARGUMENT;
+    const uint32_t allowed_flags = FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_RAW_UNCROPPED |
+                                   FX_Z63_PT_R_ROUTEB_ACTIVE | FX_Z63_PT_R_WIDE_DIRTY |
+                                   FX_Z63_PT_R_SDR_READY;
+    if (r.flags & ~allowed_flags)
+        return FX_ARGUMENT;
+    if (r.selected_custom != 0u && !pt_i_routeb_area_valid(r.selected_custom))
+        return FX_ARGUMENT;
+    fx_z63_pt_state.report = r;
+    atomic_store_explicit(&fx_z63_pt_state.report_valid, 1u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.sdr_heif, (r.flags & FX_Z63_PT_R_SDR_HEIF) ? 1u : 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.raw_uncropped, (r.flags & FX_Z63_PT_R_RAW_UNCROPPED) ? 1u : 0u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.image_area, r.image_area, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.selected_custom, r.selected_custom, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_stage, r.wide_stage, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_failed_stage, r.wide_failed_stage, memory_order_release);
+    if (!(r.flags & FX_Z63_PT_R_RAW_UNCROPPED) || !pt_i_routeb_area_valid(r.selected_custom))
+        pt_xmp_clear();
+    return FX_OK;
+}
+
+static FxResult pt_op_routeb_config(const FxServiceRequest *q)
+{
+    if (q->bytes != sizeof(FxZ63PhotoToolsRouteB))
+        return FX_ARGUMENT;
+    FxZ63PhotoToolsRouteB cfg;
+    memcpy(&cfg, q->data, sizeof(cfg));
+    if (cfg.selector != 0u && !pt_i_routeb_area_valid(cfg.selector))
+        return FX_ARGUMENT;
+    if (cfg.selector == 0u) {
+        pt_xmp_clear();
+        fx_z63_pt_state.routeb = cfg;
+        atomic_store_explicit(&fx_z63_pt_state.routeb_valid, 1u, memory_order_release);
+        return FX_OK;
+    }
+    if (cfg.lv_num == 0u || cfg.lv_den == 0u)
+        return FX_ARGUMENT;
+    const uint64_t lhs = (uint64_t)cfg.roi_w * cfg.lv_den;
+    const uint64_t rhs = (uint64_t)cfg.roi_h * cfg.lv_num;
+    const uint64_t tol = (uint64_t)FX_Z63_PHOTO_ROI_ALIGN * (lhs >= rhs ? cfg.lv_num : cfg.lv_den);
+    if ((lhs >= rhs ? lhs - rhs : rhs - lhs) >= tol)
+        return FX_ARGUMENT;
+    if (cfg.roi_x != 0u || cfg.roi_w != FX_Z63_PHOTO_ROI_FX_L_W ||
+        cfg.roi_h == 0u || cfg.roi_y > FX_Z63_PHOTO_ROI_FX_L_H ||
+        cfg.roi_h > FX_Z63_PHOTO_ROI_FX_L_H - cfg.roi_y ||
+        (cfg.roi_y & 1u) != 0u || (cfg.roi_h % FX_Z63_PHOTO_ROI_ALIGN) != 0u ||
+        cfg.af_x != cfg.roi_x || cfg.af_y != cfg.roi_y ||
+        cfg.af_w != cfg.roi_w || cfg.af_h != cfg.roi_h)
+        return FX_ARGUMENT;
+    if (!fx_z63_photo_tools_admitted() || !fx_z63_photo_tools_routeb_preimage_ok())
+        return FX_CAPABILITY;
+    fx_z63_pt_state.routeb = cfg;
+    atomic_store_explicit(&fx_z63_pt_state.routeb_valid, 1u, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.selected_custom, cfg.selector, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_x, cfg.roi_x, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_y, cfg.roi_y, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_w, cfg.roi_w, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.wide_roi_h, cfg.roi_h, memory_order_release);
+    return FX_OK;
+}
+
+static FxResult pt_op_xmp_chunk(const FxServiceRequest *q)
+{
+    const uint32_t hdr = (uint32_t)offsetof(FxZ63PhotoToolsXmpChunk, data);
+    if (q->bytes <= hdr || q->bytes > sizeof(FxZ63PhotoToolsXmpChunk))
+        return FX_ARGUMENT;
+    if (!fx_z63_photo_tools_admitted())
+        return FX_CAPABILITY;
+    FxZ63PhotoToolsXmpChunk chunk;
+    memset(&chunk, 0, sizeof(chunk));
+    memcpy(&chunk, q->data, q->bytes);
+    const uint32_t bytes = q->bytes - hdr;
+    const uint32_t received = atomic_load_explicit(&fx_z63_pt_state.xmp_received, memory_order_acquire);
+    uint32_t claimed = atomic_load_explicit(&fx_z63_pt_state.xmp_total, memory_order_acquire);
+    if (!chunk.total || chunk.total > FX_Z63_PHOTO_TOOLS_XMP_MAX ||
+        !bytes || bytes > FX_Z63_PHOTO_TOOLS_XMP_CHUNK)
+        return FX_ARGUMENT;
+    if (received == 0u && chunk.offset == 0u)
+        claimed = chunk.total;
+    if (claimed != chunk.total || chunk.offset != received || bytes > chunk.total - received)
+        return FX_ARGUMENT;
+    memcpy(fx_z63_pt_state.xmp_packet + chunk.offset, chunk.data, bytes);
+    atomic_store_explicit(&fx_z63_pt_state.xmp_total, chunk.total, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.xmp_received, chunk.offset + bytes, memory_order_release);
+    return FX_OK;
+}
+
+static FxResult pt_op_xmp_commit(const FxServiceRequest *q)
+{
+    const uint32_t hdr = (uint32_t)offsetof(FxZ63PhotoToolsXmpChunk, data);
+    if (q->bytes < hdr || q->bytes > sizeof(FxZ63PhotoToolsXmpChunk))
+        return FX_ARGUMENT;
+    if (!fx_z63_photo_tools_admitted())
+        return FX_CAPABILITY;
+    FxZ63PhotoToolsXmpChunk req;
+    memset(&req, 0, sizeof(req));
+    memcpy(&req, q->data, hdr);
+    const uint32_t total = atomic_load_explicit(&fx_z63_pt_state.xmp_total, memory_order_acquire);
+    const uint32_t received = atomic_load_explicit(&fx_z63_pt_state.xmp_received, memory_order_acquire);
+    if (!total || received != total)
+        return FX_INTEGRITY;
+    if (total < 24u || memcmp(fx_z63_pt_state.xmp_packet, "<?xpacket begin=", 16u) != 0 ||
+        fx_z63_pt_state.xmp_packet[total - 1u] != 0u)
+        return FX_INTEGRITY;
+    atomic_store_explicit(&fx_z63_pt_state.xmp_aspect, req.aspect, memory_order_release);
+    atomic_store_explicit(&fx_z63_pt_state.xmp_committed, 1u, memory_order_release);
+    return FX_OK;
+}
+
+FxResult pt_i_call(FxPlatformOwner *owner, uint32_t op,
+                   const FxServiceRequest *q, FxServiceReply *a)
+{
+    (void)owner;
+    if (!q || !a)
+        return FX_ARGUMENT;
+    a->bytes = 0u;
+    switch (op) {
+    case FX_Z63_PHOTO_TOOLS_STATUS:
+        return q->bytes ? FX_ARGUMENT : pt_op_status(a);
+    case FX_Z63_PHOTO_TOOLS_WRITE_AREA: {
+        if (q->bytes != sizeof(FxZ63PhotoToolsRequest))
+            return FX_ARGUMENT;
+        FxZ63PhotoToolsRequest req;
+        memcpy(&req, q->data, sizeof(req));
+        if (req.reserved)
+            return FX_ARGUMENT;
+        if (!pt_i_stock_area_valid(req.value))
+            return FX_CAPABILITY;
+        if (!fx_z63_photo_tools_admitted() || fx_z63_photo_tools_record_busy())
+            return FX_CAPABILITY;
+        pt_xmp_clear();
+        return pt_write_area(req.value);
+    }
+    case FX_Z63_PHOTO_TOOLS_WRITE_TONE: {
+        if (q->bytes != sizeof(FxZ63PhotoToolsRequest))
+            return FX_ARGUMENT;
+        FxZ63PhotoToolsRequest req;
+        memcpy(&req, q->data, sizeof(req));
+        if (req.reserved || req.value > 1u)
+            return FX_ARGUMENT;
+        if (!fx_z63_photo_tools_admitted() || fx_z63_photo_tools_record_busy())
+            return FX_CAPABILITY;
+        return pt_write_tone(req.value);
+    }
+    case FX_Z63_PHOTO_TOOLS_RESTORE: {
+        if (q->bytes)
+            return FX_ARGUMENT;
+        pt_xmp_clear();
+        if (!fx_z63_photo_tools_menu_preimage_ok()) {
+            pt_arm_reset();
+            return FX_INTEGRITY;
+        }
+        const FxResult rc = pt_write_area(pt_stock_area());
+        if (rc != FX_OK)
+            return rc;
+        pt_arm_reset();
+        return FX_OK;
+    }
+    case FX_Z63_PHOTO_TOOLS_REPORT:
+        return pt_op_report(q);
+    case FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG:
+        return pt_op_routeb_config(q);
+    case FX_Z63_PHOTO_TOOLS_XMP_CHUNK_OP:
+        return pt_op_xmp_chunk(q);
+    case FX_Z63_PHOTO_TOOLS_XMP_COMMIT:
+        return pt_op_xmp_commit(q);
+    default:
+        return FX_ARGUMENT;
+    }
+}
+
+void pt_i_stop(void)
+{
+    pt_arm_reset();
+}

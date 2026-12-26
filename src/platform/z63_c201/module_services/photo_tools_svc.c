@@ -1,0 +1,418 @@
+/* camera.photo.tools v2 on Z6III C2.01 (PIE-safe FxZ63ModuleService).
+ * Ported from origin/dev-all-features-20261224 sdk_services/z63_photo_tools.c
+ * and photo_tools.c.
+ *
+ * Key compatibility guarantee:
+ *  - photo_enhance legitimately routes Z63_PT_STOCK_SETTING_SET
+ *    to fx_z63_photo_exposure_gate.
+ *  - r3d_ne legitimately patches Z63_PT_SDR_NAMING_RANGE_SITE
+ *    to branch to its DCF stub in the cave (Z63_PT_R3D_STUB_DCF).
+ * Both checks honor optional weak callbacks (fx_z63_route_site_ok and
+ * fx_z63_r3d_ne_site_intact) and fall back to verified built-in checks so
+ * legitimate patches NEVER silently force photo_tools back to JPEG, while
+ * foreign/unknown words still fail closed.
+ *
+ * Raw firmware hex addresses live solely in photo_tools_addrs.h (R-ARCH-11). */
+#include "photo_tools_internal.h"
+
+extern const FxZ63ModuleService fx_z63_photo_tools_service;
+
+/* Weak compatibility callbacks and sibling gate target. */
+__attribute__((weak)) extern void fx_z63_photo_exposure_gate(void);
+__attribute__((weak)) extern int fx_z63_route_site_ok(const volatile uint32_t *site,
+                                                      uint32_t stock, uintptr_t gate);
+__attribute__((weak)) extern int fx_z63_r3d_ne_site_intact(uint64_t va, uint32_t stock);
+__attribute__((weak)) extern int fx_z63_item51_record_busy(void);
+
+PhotoToolsState fx_z63_pt_state = {
+    .feature_on = 1u,
+    .wide_rollback = 1u,
+};
+
+/* --- Route-site & R3D-NE compatibility helpers --- */
+
+static uintptr_t pt_call_target(const volatile uint32_t *at)
+{
+    const uint32_t word = *at;
+    if ((word & UINT32_C(0x7c000000)) != UINT32_C(0x14000000))
+        return 0u;
+    int64_t words = (int64_t)(word & UINT32_C(0x03ffffff));
+    if (words & (INT64_C(1) << 25))
+        words -= INT64_C(1) << 26;
+    return (uintptr_t)((int64_t)(uintptr_t)at + words * 4);
+}
+
+static uintptr_t pt_branch_target(const volatile uint32_t *at)
+{
+    return (*at >> 31) ? 0u : pt_call_target(at);
+}
+
+static int pt_route_leads_to(uintptr_t target, uintptr_t gate)
+{
+    if (!target || !gate)
+        return 0;
+    if (target == gate)
+        return 1;
+    const volatile uint32_t *v = (const volatile uint32_t *)target;
+    /* Veneer: stp x16,x17 / ldr x16 / br x16 / nop / 64-bit address */
+    if (v[0] != UINT32_C(0xa9bf47f0) || v[1] != UINT32_C(0x58000070) ||
+        v[2] != UINT32_C(0xd61f0200))
+        return 0;
+    const uint64_t next = ((uint64_t)v[5] << 32) | v[4];
+    if (next == (uint64_t)gate)
+        return 1;
+    if (!next || (next & 3u))
+        return 0;
+    /* Wrapper: ldp x16,x17 / b gate */
+    const volatile uint32_t *w = (const volatile uint32_t *)(uintptr_t)next;
+    return w[0] == UINT32_C(0xa8c147f0) && pt_branch_target(&w[1]) == gate;
+}
+
+static int pt_check_route_site(const volatile uint32_t *site, uint32_t stock, uintptr_t gate)
+{
+    if (!site)
+        return 0;
+    if (fx_z63_route_site_ok)
+        return fx_z63_route_site_ok(site, stock, gate) != 0;
+    if (*site == stock)
+        return 1;
+    return gate != 0u && pt_route_leads_to(pt_branch_target(site), gate);
+}
+
+static int pt_cave_nonzero(void)
+{
+    const volatile uint8_t *p = fw_view(Z63_PT_R3D_CAVE_BASE, Z63_PT_R3D_CAVE_BYTES);
+    if (!p)
+        return 0;
+    for (uint32_t i = 0u; i < Z63_PT_R3D_CAVE_BYTES; ++i) {
+        if (p[i] != 0u)
+            return 1;
+    }
+    return 0;
+}
+
+static int pt_check_r3d_ne_site(uint64_t va, uint32_t stock)
+{
+    if (fx_z63_r3d_ne_site_intact)
+        return fx_z63_r3d_ne_site_intact(va, stock) != 0;
+    const uint32_t word = FW_AT(uint32_t, va);
+    if (word == stock)
+        return 1;
+    if (va == Z63_PT_SDR_NAMING_RANGE_SITE && stock == Z63_PT_SDR_NAMING_RANGE_WORD &&
+        word == Z63_PT_R3D_NE_NAMING_WORD && pt_cave_nonzero())
+        return 1;
+    return 0;
+}
+
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+uint32_t pt_i_setting_get(uint32_t key)
+{
+    return ((uint32_t (*)(uint32_t))(uintptr_t)Z63_PT_STOCK_SETTING_GET)(key);
+}
+
+uint32_t pt_i_setting_set(uint32_t key, uint32_t value)
+{
+    return ((uint32_t (*)(uint32_t, uint32_t))(uintptr_t)Z63_PT_STOCK_SETTING_SET)(key, value);
+}
+
+void *fx_z63_photo_tools_alloc(uint32_t bytes, uint32_t align)
+{
+    return ((void *(*)(uint32_t, uint32_t))(uintptr_t)Z63_PT_RB_ALLOC)(bytes, align);
+}
+
+void fx_z63_photo_tools_release(void *ptr)
+{
+    if (ptr)
+        ((void (*)(void *))(uintptr_t)Z63_PT_RB_RELEASE)(ptr);
+}
+
+static int pt_menu_preimage_hw(void)
+{
+    if (FW_AT(uint32_t, Z63_PT_STOCK_SETTING_GET) != Z63_PT_MENU_GET_WORD)
+        return 0;
+    const volatile uint32_t *set_site =
+        (const volatile uint32_t *)(uintptr_t)Z63_PT_STOCK_SETTING_SET;
+    if (!pt_check_route_site(set_site, Z63_PT_MENU_SET_WORD,
+                             (uintptr_t)fx_z63_photo_exposure_gate))
+        return 0;
+    static const struct { uint64_t va; uint32_t word; } k_menu_words[] = {
+        {Z63_PT_LEAF_GET_SITE,  Z63_PT_LEAF_GET_WORD},
+        {Z63_PT_LEAF_SET_SITE,  Z63_PT_LEAF_SET_WORD},
+        {Z63_PT_UI_FIND_SITE,   Z63_PT_UI_FIND_WORD},
+        {Z63_PT_UI_SELECT_SITE, Z63_PT_UI_SELECT_WORD},
+        {Z63_PT_UI_STATE_SITE,  Z63_PT_UI_STATE_WORD},
+        {Z63_PT_UI_ITEM_SITE,   Z63_PT_UI_ITEM_WORD},
+        {Z63_PT_UI_FOCUS_SITE,  Z63_PT_UI_FOCUS_WORD},
+        {Z63_PT_UI_ENTER_SITE,  Z63_PT_UI_ENTER_WORD},
+    };
+    for (uint32_t i = 0u; i < (uint32_t)(sizeof(k_menu_words) / sizeof(k_menu_words[0])); ++i) {
+        if (FW_AT(uint32_t, k_menu_words[i].va) != k_menu_words[i].word)
+            return 0;
+    }
+    return 1;
+}
+
+static int pt_sdr_route_ok(void)
+{
+    const uint32_t word = FW_AT(uint32_t, Z63_PT_SDR_CTX_SITE);
+    return (word >> 26) == UINT32_C(0x25) && word != Z63_PT_SDR_CTX_STOCK;
+}
+
+static int pt_sdr_preimage_hw(void)
+{
+    if (!pt_sdr_route_ok())
+        return 0;
+    if (!pt_check_r3d_ne_site(Z63_PT_SDR_NAMING_RANGE_SITE, Z63_PT_SDR_NAMING_RANGE_WORD))
+        return 0;
+    static const struct { uint64_t va; uint32_t word; } k_sdr_words[] = {
+        {Z63_PT_SDR_DESC_COMBO_SITE,    Z63_PT_SDR_DESC_COMBO_WORD},
+        {Z63_PT_SDR_DESC_MODE_SITE,     Z63_PT_SDR_DESC_MODE_WORD},
+        {Z63_PT_SDR_DESC_CMP_SITE,      Z63_PT_SDR_DESC_CMP_WORD},
+        {Z63_PT_SDR_ADM_A_SITE,         Z63_PT_SDR_ADM_MODE_WORD},
+        {Z63_PT_SDR_ADM_B_SITE,         Z63_PT_SDR_ADM_MODE_WORD},
+        {Z63_PT_SDR_ADM_TRUE_SITE,      Z63_PT_SDR_ADM_TRUE_WORD},
+        {Z63_PT_SDR_CAP_A_SITE,         Z63_PT_SDR_CAP_A_WORD},
+        {Z63_PT_SDR_CAP_B_SITE,         Z63_PT_SDR_CAP_B_WORD},
+        {Z63_PT_SDR_CTX_LOAD_SITE,      Z63_PT_SDR_CTX_LOAD_WORD},
+        {Z63_PT_SDR_CTX_STORE_SITE,     Z63_PT_SDR_CTX_STORE_WORD},
+        {Z63_PT_SDR_PLAN_MODE_SITE,     Z63_PT_SDR_PLAN_MODE_WORD},
+        {Z63_PT_SDR_PLAN_CMP_SITE,      Z63_PT_SDR_PLAN_CMP_WORD},
+        {Z63_PT_SDR_PLAN_CSET_SITE,     Z63_PT_SDR_PLAN_CSET_WORD},
+        {Z63_PT_SDR_NAMING_HIF_SITE,    Z63_PT_SDR_NAMING_HIF_WORD},
+        {Z63_PT_SDR_CONT_DISP_SITE,     Z63_PT_SDR_CONT_DISP_WORD},
+        {Z63_PT_SDR_HIF_SUFFIX_SITE,    Z63_PT_SDR_HIF_SUFFIX_WORD},
+        {Z63_PT_SDR_JOB_MODE_READ_SITE, Z63_PT_SDR_JOB_MODE_READ_WORD},
+        {Z63_PT_SDR_JOB_MODE_CMP_SITE,  Z63_PT_SDR_JOB_MODE_CMP_WORD},
+        {Z63_PT_SDR_JOB_MODE_BR_SITE,   Z63_PT_SDR_JOB_MODE_BR_WORD},
+        {Z63_PT_SDR_JOB_DISP_SITE,      Z63_PT_SDR_JOB_DISP_WORD},
+        {Z63_PT_SDR_JOB_STAT_LD_SITE,   Z63_PT_SDR_JOB_STAT_LD_WORD},
+        {Z63_PT_SDR_JOB_STAT_CMP_SITE,  Z63_PT_SDR_JOB_STAT_CMP_WORD},
+        {Z63_PT_SDR_JOB_STAT_BR_SITE,   Z63_PT_SDR_JOB_STAT_BR_WORD},
+        {Z63_PT_SDR_JOB_COPY_SITE,      Z63_PT_SDR_JOB_COPY_WORD},
+        {Z63_PT_SDR_WRK_LOOP_SITE,      Z63_PT_SDR_WRK_LOOP_WORD},
+        {Z63_PT_SDR_WRK_A_SITE,         Z63_PT_SDR_WRK_A_WORD},
+        {Z63_PT_SDR_WRK_B_SITE,         Z63_PT_SDR_WRK_B_WORD},
+        {Z63_PT_SDR_ENC_PREP_SITE,      Z63_PT_SDR_ENC_PREP_WORD},
+        {Z63_PT_SDR_ENC_DESC_SITE,      Z63_PT_SDR_ENC_DESC_WORD},
+        {Z63_PT_SDR_ENC_CMP_SITE,       Z63_PT_SDR_ENC_CMP_WORD},
+        {Z63_PT_SDR_ENC_CSET_SITE,      Z63_PT_SDR_ENC_CSET_WORD},
+        {Z63_PT_SDR_ENC_STORE_SITE,     Z63_PT_SDR_ENC_STORE_WORD},
+        {Z63_PT_SDR_ENC_CFG_SITE,       Z63_PT_SDR_ENC_CFG_WORD},
+        {Z63_PT_SDR_ENC_SUB_SITE,       Z63_PT_SDR_ENC_SUB_WORD},
+        {Z63_PT_SDR_ENC_TAIL_SITE,      Z63_PT_SDR_ENC_TAIL_WORD},
+        {Z63_PT_SDR_SUB_TYPE_LD_SITE,   Z63_PT_SDR_SUB_TYPE_LD_WORD},
+        {Z63_PT_SDR_SUB_TYPE_CMP_SITE,  Z63_PT_SDR_SUB_TYPE_CMP_WORD},
+        {Z63_PT_SDR_SUB_TYPE_BR_SITE,   Z63_PT_SDR_SUB_TYPE_BR_WORD},
+        {Z63_PT_SDR_SUB_TAIL_SITE,      Z63_PT_SDR_SUB_TAIL_WORD},
+        {Z63_PT_SDR_SUB_REG_A_SITE,     Z63_PT_SDR_SUB_REG_A_WORD},
+        {Z63_PT_SDR_SUB_REG_B_SITE,     Z63_PT_SDR_SUB_REG_B_WORD},
+        {Z63_PT_SDR_SUB_REG_C_SITE,     Z63_PT_SDR_SUB_REG_C_WORD},
+        {Z63_PT_SDR_SUB_WAIT_SITE,      Z63_PT_SDR_SUB_WAIT_WORD},
+        {Z63_PT_SDR_SUB_LEN_SITE,       Z63_PT_SDR_SUB_LEN_WORD},
+        {Z63_PT_SDR_STRM_COPY_SITE,     Z63_PT_SDR_STRM_COPY_WORD},
+        {Z63_PT_SDR_BMFF_INIT_SITE,     Z63_PT_SDR_BMFF_INIT_WORD},
+        {Z63_PT_SDR_BMFF_ADD_SITE,      Z63_PT_SDR_BMFF_ADD_WORD},
+        {Z63_PT_SDR_BMFF_TAIL_SITE,     Z63_PT_SDR_BMFF_TAIL_WORD},
+    };
+    for (uint32_t i = 0u; i < (uint32_t)(sizeof(k_sdr_words) / sizeof(k_sdr_words[0])); ++i) {
+        if (FW_AT(uint32_t, k_sdr_words[i].va) != k_sdr_words[i].word)
+            return 0;
+    }
+    return 1;
+}
+
+#if FX_Z63_ROUTE_B_PRODUCTION
+static int pt_routeb_preimage_hw(void)
+{
+    static const struct { uint64_t va; uint32_t word; } k_rb_words[] = {
+        {Z63_PT_RB_P00_SITE, Z63_PT_RB_P00_WORD}, {Z63_PT_RB_P01_SITE, Z63_PT_RB_P01_WORD},
+        {Z63_PT_RB_P02_SITE, Z63_PT_RB_P02_WORD}, {Z63_PT_RB_P03_SITE, Z63_PT_RB_P03_WORD},
+        {Z63_PT_RB_P04_SITE, Z63_PT_RB_P04_WORD}, {Z63_PT_RB_P05_SITE, Z63_PT_RB_P05_WORD},
+        {Z63_PT_RB_P06_SITE, Z63_PT_RB_P06_WORD}, {Z63_PT_RB_P07_SITE, Z63_PT_RB_P07_WORD},
+        {Z63_PT_RB_P08_SITE, Z63_PT_RB_P08_WORD}, {Z63_PT_RB_P09_SITE, Z63_PT_RB_P09_WORD},
+        {Z63_PT_RB_P10_SITE, Z63_PT_RB_P10_WORD}, {Z63_PT_RB_P11_SITE, Z63_PT_RB_P11_WORD},
+        {Z63_PT_RB_P12_SITE, Z63_PT_RB_P12_WORD}, {Z63_PT_RB_P13_SITE, Z63_PT_RB_P13_WORD},
+        {Z63_PT_RB_P14_SITE, Z63_PT_RB_P14_WORD}, {Z63_PT_RB_P15_SITE, Z63_PT_RB_P15_WORD},
+        {Z63_PT_RB_P16_SITE, Z63_PT_RB_P16_WORD}, {Z63_PT_RB_P17_SITE, Z63_PT_RB_P17_WORD},
+        {Z63_PT_RB_P18_SITE, Z63_PT_RB_P18_WORD}, {Z63_PT_RB_P19_SITE, Z63_PT_RB_P19_WORD},
+        {Z63_PT_RB_P20_SITE, Z63_PT_RB_P20_WORD}, {Z63_PT_RB_P21_SITE, Z63_PT_RB_P21_WORD},
+        {Z63_PT_RB_P22_SITE, Z63_PT_RB_P22_WORD}, {Z63_PT_RB_P23_SITE, Z63_PT_RB_P23_WORD},
+        {Z63_PT_RB_P24_SITE, Z63_PT_RB_P24_WORD}, {Z63_PT_RB_P25_SITE, Z63_PT_RB_P25_WORD},
+        {Z63_PT_RB_P26_SITE, Z63_PT_RB_P26_WORD},
+    };
+    for (uint32_t i = 0u; i < (uint32_t)(sizeof(k_rb_words) / sizeof(k_rb_words[0])); ++i) {
+        if (FW_AT(uint32_t, k_rb_words[i].va) != k_rb_words[i].word)
+            return 0;
+    }
+    return 1;
+}
+#endif
+#else
+extern uint32_t fx_test_z63_pt_setting_get(uint32_t key);
+extern uint32_t fx_test_z63_pt_setting_set(uint32_t key, uint32_t value);
+extern int fx_test_z63_pt_menu_preimage_ok(void);
+extern int fx_test_z63_pt_sdr_preimage_ok(void);
+extern int fx_test_z63_pt_routeb_preimage_ok(void);
+extern int fx_test_z63_pt_sdr_wired(void);
+extern void *fx_test_z63_pt_alloc(uint32_t bytes, uint32_t align);
+extern void fx_test_z63_pt_release(void *ptr);
+
+__attribute__((weak)) uint32_t fx_test_z63_pt_setting_get(uint32_t key) { (void)key; return 0u; }
+__attribute__((weak)) uint32_t fx_test_z63_pt_setting_set(uint32_t key, uint32_t value) { (void)key; (void)value; return 1u; }
+__attribute__((weak)) int fx_test_z63_pt_menu_preimage_ok(void) { return 1; }
+__attribute__((weak)) int fx_test_z63_pt_sdr_preimage_ok(void)
+{
+    /* Host check exercises the compatibility callbacks directly when mapped. */
+    const volatile uint8_t *set_p = fw_view(Z63_PT_STOCK_SETTING_SET, 4u);
+    if (set_p && !pt_check_route_site((const volatile uint32_t *)(const volatile void *)set_p,
+                                      Z63_PT_MENU_SET_WORD,
+                                      (uintptr_t)fx_z63_photo_exposure_gate))
+        return 0;
+    const volatile uint8_t *nam_p = fw_view(Z63_PT_SDR_NAMING_RANGE_SITE, 4u);
+    if (nam_p && !pt_check_r3d_ne_site(Z63_PT_SDR_NAMING_RANGE_SITE, Z63_PT_SDR_NAMING_RANGE_WORD))
+        return 0;
+    return 1;
+}
+__attribute__((weak)) int fx_test_z63_pt_routeb_preimage_ok(void) { return 0; }
+__attribute__((weak)) int fx_test_z63_pt_sdr_wired(void) { return 1; }
+__attribute__((weak)) void *fx_test_z63_pt_alloc(uint32_t bytes, uint32_t align) { (void)bytes; (void)align; return 0; }
+__attribute__((weak)) void fx_test_z63_pt_release(void *ptr) { (void)ptr; }
+
+uint32_t pt_i_setting_get(uint32_t key) { return fx_test_z63_pt_setting_get(key); }
+uint32_t pt_i_setting_set(uint32_t key, uint32_t value) { return fx_test_z63_pt_setting_set(key, value); }
+#define pt_menu_preimage_hw() (fx_test_z63_pt_menu_preimage_ok() != 0)
+#define pt_sdr_preimage_hw()  (fx_test_z63_pt_sdr_preimage_ok() != 0)
+#if FX_Z63_ROUTE_B_PRODUCTION
+#define pt_routeb_preimage_hw() (fx_test_z63_pt_routeb_preimage_ok() != 0)
+#endif
+
+void *fx_z63_photo_tools_alloc(uint32_t bytes, uint32_t align)
+{
+    return fx_test_z63_pt_alloc(bytes, align);
+}
+
+void fx_z63_photo_tools_release(void *ptr)
+{
+    fx_test_z63_pt_release(ptr);
+}
+#endif
+
+/* --- Public predicate & query APIs --- */
+
+void fx_z63_photo_tools_set_enabled(int enabled)
+{
+    atomic_store_explicit(&fx_z63_pt_state.feature_on, enabled ? 1u : 0u, memory_order_release);
+}
+
+int fx_z63_photo_tools_record_busy(void)
+{
+    if (fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE)
+        return 1;
+    if (fx_z63_item51_record_busy)
+        return fx_z63_item51_record_busy() != 0;
+    return 0;
+}
+
+int fx_z63_photo_tools_admitted(void)
+{
+    return fx_z63_service_master_allowed() &&
+           atomic_load_explicit(&fx_z63_pt_state.feature_on, memory_order_acquire) != 0u;
+}
+
+int fx_z63_photo_tools_menu_preimage_ok(void)
+{
+    return pt_menu_preimage_hw() != 0;
+}
+
+int fx_z63_photo_tools_sdr_preimage_ok(void)
+{
+    return pt_sdr_preimage_hw() != 0;
+}
+
+int fx_z63_photo_tools_routeb_preimage_ok(void)
+{
+#if FX_Z63_ROUTE_B_PRODUCTION
+    return pt_routeb_preimage_hw() != 0;
+#else
+    return 0;
+#endif
+}
+
+int fx_z63_photo_tools_sdr_wired(void)
+{
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    return 1;
+#else
+    return fx_test_z63_pt_sdr_wired() != 0;
+#endif
+}
+
+uint32_t fx_z63_photo_tools_release_mode(void)
+{
+    if (pt_i_setting_get(Z63_PT_KEY_DRIVE) != 1u)
+        return 0u;
+    return pt_i_setting_get(Z63_PT_KEY_RELEASE);
+}
+
+const FxZ63PhotoToolsReport *fx_z63_photo_tools_report(void)
+{
+    return atomic_load_explicit(&fx_z63_pt_state.report_valid, memory_order_acquire)
+               ? &fx_z63_pt_state.report : 0;
+}
+
+const FxZ63PhotoToolsRouteB *fx_z63_photo_tools_routeb(void)
+{
+    return atomic_load_explicit(&fx_z63_pt_state.routeb_valid, memory_order_acquire)
+               ? &fx_z63_pt_state.routeb : 0;
+}
+
+const uint8_t *fx_z63_photo_tools_xmp_packet(uint32_t *bytes, uint32_t *aspect)
+{
+    if (!atomic_load_explicit(&fx_z63_pt_state.xmp_committed, memory_order_acquire))
+        return 0;
+    if (bytes)
+        *bytes = atomic_load_explicit(&fx_z63_pt_state.xmp_total, memory_order_acquire);
+    if (aspect)
+        *aspect = atomic_load_explicit(&fx_z63_pt_state.xmp_aspect, memory_order_acquire);
+    return fx_z63_pt_state.xmp_packet;
+}
+
+static int pt_sdr_heif_now(const FxZ63PhotoToolsReport *r)
+{
+    return r && (r->flags & FX_Z63_PT_R_SDR_HEIF) && !(r->flags & FX_Z63_PT_R_RAW_UNCROPPED) &&
+           fx_z63_photo_tools_admitted() && fx_z63_photo_tools_sdr_wired() &&
+           fx_z63_photo_tools_sdr_preimage_ok() &&
+           pt_i_setting_get(Z63_PT_KEY_TONE_MODE) == 0u &&
+           fx_z63_photo_tools_release_mode() <= 2u &&
+           !fx_z63_photo_tools_record_busy();
+}
+
+uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx)
+{
+    if (!ctx)
+        return FX_Z63_PHOTO_SDR_MODE_JPEG;
+    uint8_t *base = (uint8_t *)ctx;
+    volatile uint32_t *combo = (volatile uint32_t *)(void *)(base + FX_Z63_PHOTO_CTX_COMBO_OFFSET);
+    volatile uint32_t *mode = (volatile uint32_t *)(void *)(base + FX_Z63_PHOTO_CTX_MODE_OFFSET);
+    const uint32_t stock = *mode;
+    const uint32_t combo_value = *combo;
+    const int ready = pt_sdr_heif_now(fx_z63_photo_tools_report());
+    uint32_t effective = stock;
+    if (ready && (combo_value == 0u || combo_value == 3u) &&
+        (stock == FX_Z63_PHOTO_SDR_MODE_JPEG || stock == FX_Z63_PHOTO_SDR_MODE_HEIF)) {
+        effective = FX_Z63_PHOTO_SDR_MODE_HEIF;
+    }
+    atomic_fetch_add_explicit(&fx_z63_pt_state.diag_ctx_callbacks, 1u, memory_order_relaxed);
+    atomic_store_explicit(&fx_z63_pt_state.diag_last_ctx_combo, combo_value, memory_order_relaxed);
+    atomic_store_explicit(&fx_z63_pt_state.diag_last_ctx_mode, stock, memory_order_relaxed);
+    atomic_store_explicit(&fx_z63_pt_state.diag_last_ctx_effective, effective, memory_order_relaxed);
+    atomic_store_explicit(&fx_z63_pt_state.diag_last_route_ready, ready ? 1u : 0u, memory_order_relaxed);
+    if (effective != stock)
+        *mode = effective;
+    return effective;
+}
+
+const FxZ63ModuleService fx_z63_photo_tools_service = {
+    .call = pt_i_call,
+    .stop = pt_i_stop,
+};

@@ -58,6 +58,30 @@ extern uint32_t fx_shutter_split_single;
 extern uint32_t fx_lang_unlock_active;
 extern uint32_t fx_z63_grid_property(uint32_t id);
 
+static FxResult stub_ms_call(FxPlatformOwner *o, uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
+    (void)o; (void)op; (void)q; (void)a; return FX_OK;
+}
+static void stub_ms_stop(void) {}
+const FxZ63ModuleService fx_z63_audio_capture_filter_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_ai_model_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_gyro_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_nlog_nr_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_desqueeze_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_blacklevel_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_raw_precapture_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_nraw_tier_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_r3d_ne_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_photo_enhance_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_photo_tools_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_af_overlay_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_fn3_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_video_color_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_video_tone_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_video_log_display_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+const FxZ63ModuleService fx_z63_opengate_service = { .call = stub_ms_call, .stop = stub_ms_stop };
+void fx_z63_burst_c40_shutdown(void) {}
+void fx_z63_gyro_tick(void) {}
+
 static FxNamedBinding make_b(uint32_t id) {
     FxNamedBinding b;
     memset(&b, 0, sizeof(b));
@@ -234,6 +258,18 @@ void fx_z63_font_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_menu_svc_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_menu_svc_free(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_core_svcs_init(FxZ63FeatureState *fs) { (void)fs; }
+int fx_z63_debug_ctrl_init(FxZ63FeatureState *fs) { (void)fs; return 1; }
+void fx_z63_debug_ctrl_free(FxPortState *s, FxZ63FeatureState *fs) { (void)s; (void)fs; }
+void fx_z63_debug_ctrl_shutdown(FxPortState *s) { (void)s; }
+int fx_z63_debug_ctrl_quiesced(FxPortState *s) { (void)s; return 1; }
+void fx_z63_debug_ctrl_on_disconnect(FxPortState *s) { (void)s; }
+void fx_z63_debug_ctrl_on_revoke(FxPortState *s) { (void)s; }
+void fx_z63_debug_ctrl_on_tick(FxPortState *s, uint64_t sess, uint32_t gen, int en) { (void)s; (void)sess; (void)gen; (void)en; }
+uint32_t fx_z63_debug_ctrl_backend_extra(FxPortState *s, uint16_t op, const uint8_t *in, uint32_t b, uint8_t *out, uint32_t *c, int *h) { (void)s; (void)op; (void)in; (void)b; (void)out; (void)c; (void)h; return 0u; }
+int fx_z63_debug_ctrl_owns_queued(FxPortState *s, FxPtp *p) { (void)s; (void)p; return 0; }
+FxResult fx_z63_debug_ctrl_resource(void *c, uint32_t op, const FxNamedBinding *b, FxPlatformOwner *o, uint64_t t, uint64_t *ck, const FxServiceRequest *q, FxServiceReply *a) {
+    (void)c; (void)op; (void)b; (void)o; (void)t; (void)ck; (void)q; (void)a; return FX_OK;
+}
 void fx_z63_gate_boot_from_card(FxPortState *s) { atomic_store(&fx_z63_fs(s)->gate.booted, 1u); }
 int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; return 0; }
 void fx_z63_font_autoload(FxPortState *s) { (void)s; }
@@ -275,7 +311,7 @@ int main(void) {
     memset(&st, 0, sizeof(st));
     assert(fx_z63_feature_hooks.on_state_init(&st) == 1);
     const FxPlatform *merged = fx_z63_feature_hooks.platform_view(&st, &g_base_platform);
-    assert(merged && merged->count == 24u); /* 2 base + 22 new (camera.display.scene replaced in-place) */
+    assert(merged && merged->count == 45u); /* 2 base + 7 ABI (incl. debug.control) + 37 k_ms (display.scene replaced in-place) */
     uint32_t scene_hits = 0u;
     for (uint32_t i = 0u; i < merged->count; ++i) {
         if (strcmp(merged->bindings[i].name, "camera.display.scene") == 0) {

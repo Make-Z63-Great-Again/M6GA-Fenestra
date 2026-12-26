@@ -1,8 +1,9 @@
 /* Contract between a Fenestra Port and portable modules that work on the camera's finished photos.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
- * The Z6III C2.01 Port has "camera.photo.finish"; it does not have "camera.photo.log". The file is the same in
- * photolut, photofx and filmlook.
+ * The Z6III C2.01 Port provides "camera.photo.finish" and registers the "camera.photo.log" slot
+ * (N-Log photo development still requires real-camera validation; keep it optional for modules).
+ * The file is the same in photolut, photofx and filmlook.
  *
  * "camera.photo.finish" version 1: a photo after development and before it is compressed (JPEG and the previews
  * stored with it). The Port owns the hook in the firmware and all addresses. While at least one module is registered

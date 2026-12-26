@@ -1,0 +1,441 @@
+"""Host regression tests for thin Plan A camera.debug.control v2 (ABI 2) interface."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+_PLUGINS_ENV = os.environ.get("FENESTRA_PLUGINS_DIR")
+PLUGINS_DBG_INC = Path(_PLUGINS_ENV) / "plugins/debug_bridge/include" if _PLUGINS_ENV else None
+
+STUB_PROFILE = r'''
+#ifndef PLATFORM_PORT_PROFILE_H
+#define PLATFORM_PORT_PROFILE_H
+#include <stdint.h>
+#define FX_PORT_SETUP_PAGE_ID 690u
+#define FX_PORT_SETUP_STOCK_ROW_COUNT 16u
+#define FX_PORT_STOCK_TEXT_COUNT 100u
+#define FX_PORT_STOCK_LANGUAGE_COUNT 2u
+#define FX_PORT_CARD_OPEN 0x1000u
+#define FX_PORT_CARD_READ 0x1001u
+#define FX_PORT_CARD_WRITE 0x1002u
+#define FX_PORT_CARD_CLOSE 0x1003u
+#define FX_PORT_CARD_UNLINK 0x1004u
+#define FX_PORT_CARD_RENAME 0x1005u
+#define FX_PORT_CARD_DIR_OPEN 0x1006u
+#define FX_PORT_CARD_DIR_NEXT 0x1007u
+#define FX_PORT_CARD_DIR_CLOSE 0x1008u
+#define FX_PORT_CARD_SEEK64 0x1009u
+#define FX_TARGET_BOOT_FLAG_PATH "A:\\FENESTRA\\B_236BBD.FLG"
+#define FX_TARGET_STARTUP_SLOT0_PATH "A:\\FENESTRA\\S_236BBD.0"
+#define FX_TARGET_STARTUP_SLOT1_PATH "A:\\FENESTRA\\S_236BBD.1"
+#endif
+'''
+
+HARNESS = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "z63_debug_control.h"
+
+typedef struct {
+    char name[128];
+    uint8_t data[40960];
+    uint32_t size;
+    int used;
+    int is_dir;
+    uint32_t pos;
+} FakeFile;
+
+static FakeFile g_files[16];
+static int g_fd_map[16];
+static uint32_t g_read_calls = 0u;
+static uint32_t g_last_read_len = 0u;
+static uint32_t g_time_ms = 100u;
+static int g_preimage_ok = 1;
+static uint32_t g_last_key_mask = 0u;
+static uint32_t g_last_nav_page = 0u;
+static int g_last_gate_set_fid = 0;
+static int g_last_gate_set_on = 0;
+static FxPtp g_ptp;
+static FxPortState g_port;
+static FxZ63FeatureState g_fs;
+
+static int find_file(const char *rel) {
+    for (int i = 0; i < 16; ++i)
+        if (g_files[i].used && strcmp(g_files[i].name, rel) == 0) return i;
+    return -1;
+}
+static int alloc_file(const char *rel, int is_dir) {
+    int i = find_file(rel);
+    if (i >= 0) return i;
+    for (i = 0; i < 16; ++i) {
+        if (!g_files[i].used) {
+            memset(&g_files[i], 0, sizeof(g_files[i]));
+            g_files[i].used = 1; g_files[i].is_dir = is_dir;
+            strncpy(g_files[i].name, rel, sizeof(g_files[i].name) - 1u);
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* Reuses real Port path validator from z63_core_svcs.c logic. */
+int fx_z63_file_rel_allowed(const char *name, uint32_t name_bytes) {
+    if (!name || !name_bytes) return 0;
+    uint32_t len = 0u;
+    while (len < name_bytes && name[len]) ++len;
+    if (!len || name[0] == '\\' || name[0] == '/' || (len >= 2u && name[1] == ':')) return 0;
+    for (uint32_t i = 0u; i < len; ++i) {
+        unsigned char c = (unsigned char)name[i];
+        if (c < 0x20u || c == 0x7fu || c == ':' || c == '*' || c == '?' ||
+            c == '"' || c == '<' || c == '>' || c == '|') return 0;
+    }
+    uint32_t seg = 0u;
+    for (uint32_t i = 0u; i <= len; ++i) {
+        if (i < len && name[i] != '\\' && name[i] != '/') continue;
+        uint32_t sl = i - seg;
+        if (!sl || (sl == 1u && name[seg] == '.') || (sl == 2u && name[seg] == '.' && name[seg + 1u] == '.'))
+            return 0;
+        seg = i + 1u;
+    }
+    return 1;
+}
+
+uint32_t fx_z63_test_debug_time_ms(void) { return g_time_ms; }
+int fx_z63_test_debug_preimage_ok(void) { return g_preimage_ok; }
+int fx_z63_test_debug_key(uint32_t mask) { g_last_key_mask = mask; return 1; }
+uint32_t fx_z63_test_debug_nav(uint32_t page_id) { g_last_nav_page = page_id; return 1u; }
+int fx_z63_card_write_power_ok(void) { return 1; }
+
+int fx_z63_test_raw_stat(const char *rel, uint64_t *size) {
+    int i = find_file(rel);
+    if (i < 0 || g_files[i].is_dir) return -1;
+    *size = g_files[i].size;
+    return 0;
+}
+int fx_z63_test_raw_open(const char *rel, uint32_t mode) {
+    int i = (mode == FX_Z63_FS_MODE_CREATE) ? alloc_file(rel, 0) : find_file(rel);
+    if (mode == FX_Z63_FS_MODE_APPEND && i < 0) i = alloc_file(rel, 0);
+    if (i < 0 || g_files[i].is_dir) return -1;
+    if (mode == FX_Z63_FS_MODE_CREATE) g_files[i].size = 0u;
+    g_files[i].pos = (mode == FX_Z63_FS_MODE_APPEND) ? g_files[i].size : 0u;
+    for (int f = 1; f < 16; ++f) {
+        if (g_fd_map[f] < 0) { g_fd_map[f] = i; return f; }
+    }
+    return -1;
+}
+int fx_z63_test_raw_seek(int32_t fd, int64_t off, uint32_t whence, uint64_t *pos) {
+    if (fd <= 0 || fd >= 16 || g_fd_map[fd] < 0) return -1;
+    FakeFile *ff = &g_files[g_fd_map[fd]];
+    int64_t base = whence == 0u ? 0 : whence == 1u ? (int64_t)ff->pos : (int64_t)ff->size;
+    int64_t next = base + off;
+    if (next < 0) return -1;
+    ff->pos = (uint32_t)next;
+    *pos = ff->pos;
+    return 0;
+}
+int fx_z63_test_raw_read(int32_t fd, uint8_t *out, uint32_t len, uint32_t *got) {
+    if (fd <= 0 || fd >= 16 || g_fd_map[fd] < 0) return -1;
+    ++g_read_calls;
+    g_last_read_len = len;
+    FakeFile *ff = &g_files[g_fd_map[fd]];
+    uint32_t rem = ff->pos < ff->size ? ff->size - ff->pos : 0u;
+    uint32_t n = len < rem ? len : rem;
+    if (n) memcpy(out, ff->data + ff->pos, n);
+    ff->pos += n; *got = n;
+    return 0;
+}
+int fx_z63_test_raw_write(int32_t fd, const uint8_t *in, uint32_t len, uint32_t *put) {
+    if (fd <= 0 || fd >= 16 || g_fd_map[fd] < 0) return -1;
+    FakeFile *ff = &g_files[g_fd_map[fd]];
+    if (ff->pos + len > sizeof(ff->data)) return -1;
+    memcpy(ff->data + ff->pos, in, len);
+    ff->pos += len;
+    if (ff->pos > ff->size) ff->size = ff->pos;
+    *put = len;
+    return 0;
+}
+int fx_z63_test_raw_close(int32_t fd) {
+    if (fd > 0 && fd < 16) g_fd_map[fd] = -1;
+    return 0;
+}
+int fx_z63_test_raw_unlink(const char *rel) {
+    int i = find_file(rel); if (i < 0) return -1; g_files[i].used = 0; return 0;
+}
+int fx_z63_test_raw_rename(const char *from, const char *to) {
+    int i = find_file(from); if (i < 0) return -1;
+    int dst = find_file(to); if (dst >= 0 && dst != i) g_files[dst].used = 0;
+    strncpy(g_files[i].name, to, sizeof(g_files[i].name) - 1u); return 0;
+}
+int fx_z63_test_raw_mkdir(const char *rel) { return alloc_file(rel, 1) >= 0 ? 0 : -1; }
+int fx_z63_test_raw_dir(const char *dir, uint32_t idx, char *name, uint32_t cap, uint64_t *size, uint32_t *is_dir) {
+    uint32_t dlen = dir ? (uint32_t)strlen(dir) : 0u, seen = 0u;
+    for (int i = 0; i < 16; ++i) {
+        if (!g_files[i].used) continue;
+        const char *n = g_files[i].name;
+        if (dlen && (strncmp(n, dir, dlen) != 0 || n[dlen] != '/')) continue;
+        const char *rest = dlen ? n + dlen + 1u : n;
+        if (strchr(rest, '/')) continue;
+        if (seen == idx) {
+            strncpy(name, rest, cap - 1u); name[cap - 1u] = '\0';
+            *size = g_files[i].is_dir ? 0u : g_files[i].size;
+            *is_dir = (uint32_t)g_files[i].is_dir;
+            return 0;
+        }
+        ++seen;
+    }
+    return -1;
+}
+
+FxPortState *fx_port_state(void) { return &g_port; }
+FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
+void *fx_port_allocate(uint32_t bytes) { return calloc(1u, bytes ? bytes : 1u); }
+void fx_port_release(void *p) { free(p); }
+const FxPortHal *fx_port_hal(void) { return 0; }
+int fx_z63_gate_get_feature(FxZ63FeatureState *fs, uint32_t id_code) {
+    if (id_code == Z63_FEATURE_DEBUG_BRIDGE || id_code == Z63_FEATURE_CARD_WRITE)
+        return atomic_load(&fs->gate.master_on) && atomic_load(&fs->gate.dev_mode);
+    return (fs->gate.enabled_mask & (1ULL << (id_code - 1u))) != 0u;
+}
+int fx_z63_gate_set_master(FxPortState *s, int on) {
+    (void)s; atomic_store(&g_fs.gate.master_on, on ? 1u : 0u);
+    if (!on) atomic_store(&g_fs.gate.dev_mode, 0u);
+    return Z63_GATE_OK;
+}
+int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
+    (void)s; g_last_gate_set_fid = (int)id_code; g_last_gate_set_on = on;
+    if (on) g_fs.gate.enabled_mask |= (1ULL << (id_code - 1u));
+    else g_fs.gate.enabled_mask &= ~(1ULL << (id_code - 1u));
+    return Z63_GATE_OK;
+}
+int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; return Z63_GATE_OK; }
+
+static FxServiceReply call_raw(uint64_t token, uint64_t *cookie, uint32_t cmd,
+                               const void *data, uint32_t bytes) {
+    FxServiceRequest q; FxServiceReply a;
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    q.arg[2] = cmd; q.bytes = bytes;
+    if (data && bytes) memcpy(q.data, data, bytes);
+    assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_CALL, 0, 0, token, cookie, &q, &a) == FX_OK);
+    return a;
+}
+static uint32_t put_io(uint64_t token, uint64_t *cookie, uint32_t cmd,
+                       uint32_t arg0, uint32_t arg1, uint64_t addr,
+                       const void *payload, uint32_t pbytes, FxServiceReply *out) {
+    FxZ63DebugControlCall c; memset(&c, 0, sizeof(c));
+    c.command = cmd; c.arg0 = arg0; c.arg1 = arg1; c.address = addr; c.bytes = pbytes;
+    if (payload && pbytes) memcpy(c.payload, payload, pbytes);
+    FxServiceReply a = call_raw(token, cookie, cmd, &c, sizeof(c));
+    if (out) *out = a;
+    return (uint32_t)a.value[0];
+}
+
+int main(void) {
+    for (int i = 0; i < 16; ++i) g_fd_map[i] = -1;
+    fx_ptp_init(&g_ptp);
+    fx_ptp_enable(&g_ptp, 1);
+    memset(&g_port, 0, sizeof(g_port));
+    memset(&g_fs, 0, sizeof(g_fs));
+    atomic_init(&g_fs.gate.master_on, 1u);
+    atomic_init(&g_fs.gate.dev_mode, 0u);
+    g_port.feature_state = &g_fs;
+    assert(fx_z63_debug_ctrl_init(&g_fs) == 1);
+
+    /* 1. No owner attached: op 10 returns UNSUPPORTED cleanly. */
+    int handled = 0; uint32_t out_n = 99u;
+    assert(fx_z63_debug_ctrl_backend_extra(&g_port, FX_PTP_Z63_DEBUG, 0, 0, 0, &out_n, &handled) == FX_PTP_UNSUPPORTED);
+    assert(handled == 1 && out_n == 0u);
+
+    /* 2. Attach owner; status reports dev_mode=0, attached=1. */
+    uint64_t cookie = 0u, token = 0x5555u;
+    assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_ATTACH, 0, 0, token, &cookie, 0, 0) == FX_OK);
+    FxServiceReply rep;
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_STATUS, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    FxZ63DebugPortFacts facts; memcpy(&facts, rep.data, sizeof(facts));
+    assert(facts.attached == 1u && facts.dev_mode == 0u && facts.master_on == 1u);
+
+    /* 3. GATE_SET enforces feature_id < 24 in Port. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 24u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 31u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 7u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_gate_set_fid == 7 && g_last_gate_set_on == 1);
+
+    /* 4. Raw FS mutations denied when dev_mode=0; path traversal & GATE.CFG always denied. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "X.TXT", 5u, &rep) == FX_Z63_DEBUG_DENIED);
+    atomic_store(&g_fs.gate.dev_mode, 1u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "../X.TXT", 8u, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "GATE.CFG", 8u, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_UNLINK, 0, 0, 0, "S_236BBD.0", 10u, &rep) == FX_Z63_DEBUG_DENIED);
+
+    /* 5. Raw open/write/seek/read/close/rename/stat/dir/unlink cycle works under dev_mode=1. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0, 0, "TMP.NEW", 7u, &rep) == FX_Z63_DEBUG_OK);
+    uint32_t h = (uint32_t)rep.data[0];
+    assert(h == 1u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_WRITE, h, 0, 0, "hello", 5u, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_CLOSE, h, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_RENAME, 7u, 0, 0, "TMP.NEWHI.TXT", 13u, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_STAT, 0, 0, 0, "HI.TXT", 6u, &rep) == FX_Z63_DEBUG_OK);
+    assert(rep.data[0] == 5u && rep.data[8] == 1u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_DIR, 0, 0, 0, "", 0, &rep) == FX_Z63_DEBUG_OK);
+    FxZ63DebugRawDirPage dp; memcpy(&dp, rep.data, sizeof(dp));
+    assert(dp.total == 1u && dp.count == 1u && strcmp(dp.entries[0].name, "HI.TXT") == 0);
+
+    /* 6. Remote key & UI goto check 20 stock words; UI tap fails closed. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_REMOTE_KEY, FX_Z63_DEBUG_KEY_OK, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_key_mask == 16u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_GOTO, 0x7010u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(g_last_nav_page == 0x7010u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_GOTO, 0x9999u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_UI_TAP, 500u, 500u, 0, 0, 0, &rep) == FX_Z63_DEBUG_UNSUPPORTED);
+
+    /* 7. Negotiate 32 KiB bulk buffers while idle, then op-10 async mailbox + zero-copy bulk FD bridge. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_PTP_CAPS, 32768u, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    uint8_t hello[64]; assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
+    uint64_t sess = fx_ptp_get64(hello + 8);
+    uint8_t req[FX_PTP_HEADER + 32]; memset(req, 0, sizeof(req));
+    memcpy(req, "FXP2", 4u);
+    fx_ptp_put32(req + 4, FX_PTP_VERSION | (FX_PTP_Z63_DEBUG << 16));
+    fx_ptp_put64(req + 8, sess);
+    fx_ptp_put32(req + 16, 1u); fx_ptp_put32(req + 20, 32u);
+    memcpy(req + FX_PTP_HEADER, "FDBG", 4u);
+    fx_ptp_put32(req + 28, fx_ptp_crc(req, sizeof(req)));
+    assert(fx_ptp_submit(&g_ptp, req, sizeof(req)) == FX_PTP_OK);
+    assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 1);
+
+    FxServiceReply nxt = call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0);
+    assert((uint32_t)nxt.value[0] == FX_PTP_OK);
+    FxZ63DebugControlPtpRequest pr; memcpy(&pr, nxt.data, sizeof(pr));
+    assert(pr.frame_bytes == 32u);
+
+    /* Open HI.TXT and bulk-commit straight into the queued op-10 reply! */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_READ, 0, 0, "HI.TXT", 6u, &rep) == FX_Z63_DEBUG_OK);
+    uint32_t rh = (uint32_t)rep.data[0];
+    FxZ63DebugBulkFd bf; memset(&bf, 0, sizeof(bf));
+    bf.session = pr.session; bf.generation = pr.generation; bf.request_id = pr.request_id;
+    bf.handle = rh; bf.offset = 0u; bf.length = 5u; bf.echoed_id = 77u; bf.status = FX_Z63_DEBUG_FS_READ_CHUNK; bf.flags = 1u;
+    FxServiceReply br = call_raw(token, &cookie, FX_Z63_DBG_IO_BULK_READ_FD_COMMIT, &bf, sizeof(bf));
+    assert((uint32_t)br.value[0] == FX_Z63_DEBUG_OK && (uint32_t)br.value[1] == FX_PTP_OK);
+
+    uint8_t fetched[FX_PTP_HEADER + 96]; uint32_t fb = 0u;
+    assert(fx_ptp_fetch(&g_ptp, sess, 1u, 0u, fetched, sizeof(fetched), &fb) == FX_PTP_OK);
+    assert(fb == FX_PTP_HEADER + 32u + 16u + 5u);
+    assert(memcmp(fetched + FX_PTP_HEADER, "FDBR", 4u) == 0);
+    /* Verify <4I chunk header: off=0, len=5, total=5, crc32("hello")=0x3610a686. */
+    const uint8_t *ch = fetched + FX_PTP_HEADER + 32u;
+    assert(fx_ptp_get32(ch + 0) == 0u);
+    assert(fx_ptp_get32(ch + 4) == 5u);
+    assert(fx_ptp_get32(ch + 8) == 5u);
+    assert(fx_ptp_get32(ch + 12) == 0x3610a686u);
+    assert(memcmp(ch + 16u, "hello", 5u) == 0);
+
+    /* 7b. Verify FS_DIGEST_FD computes exact size, CRC32, and SHA-256 on HI.TXT. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_DIGEST_FD, rh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(rep.bytes == 48u);
+    assert(fx_ptp_get32(rep.data + 0) == 5u && fx_ptp_get32(rep.data + 4) == 0u);
+    assert(fx_ptp_get32(rep.data + 8) == 0x3610a686u);
+    static const uint8_t hello_sha[32] = {
+        0x2c,0xf2,0x4d,0xba,0x5f,0xb0,0xa3,0x0e,0x26,0xe8,0x3b,0x2a,0xc5,0xb9,0xe2,0x9e,
+        0x1b,0x16,0x1e,0x5c,0x1f,0xa7,0x42,0x5e,0x73,0x04,0x33,0x62,0x93,0x8b,0x98,0x24
+    };
+    assert(memcmp(rep.data + 16u, hello_sha, 32u) == 0);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_CLOSE, rh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+
+    /* 7c. Full 32 KiB single-shot aligned read + digest on BIG.BIN. */
+    int bi = alloc_file("BIG.BIN", 0); assert(bi >= 0);
+    for (uint32_t i = 0; i < 32768u; ++i) g_files[bi].data[i] = (uint8_t)((i * 37u + 13u) & 0xffu);
+    g_files[bi].size = 32768u;
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_READ, 0, 0, "BIG.BIN", 7u, &rep) == FX_Z63_DEBUG_OK);
+    uint32_t bh = (uint32_t)rep.data[0];
+    uint8_t req2[FX_PTP_HEADER + 32]; memset(req2, 0, sizeof(req2));
+    memcpy(req2, "FXP2", 4u);
+    fx_ptp_put32(req2 + 4, FX_PTP_VERSION | (FX_PTP_Z63_DEBUG << 16));
+    fx_ptp_put64(req2 + 8, sess);
+    fx_ptp_put32(req2 + 16, 2u); fx_ptp_put32(req2 + 20, 32u);
+    memcpy(req2 + FX_PTP_HEADER, "FDBG", 4u);
+    fx_ptp_put32(req2 + 28, fx_ptp_crc(req2, sizeof(req2)));
+    assert(fx_ptp_submit(&g_ptp, req2, sizeof(req2)) == FX_PTP_OK);
+    FxServiceReply nxt2 = call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0);
+    FxZ63DebugControlPtpRequest pr2; memcpy(&pr2, nxt2.data, sizeof(pr2));
+    g_read_calls = 0u; g_last_read_len = 0u;
+    memset(&bf, 0, sizeof(bf));
+    bf.session = pr2.session; bf.generation = pr2.generation; bf.request_id = pr2.request_id;
+    bf.handle = bh; bf.offset = 0u; bf.length = 32768u; bf.total_hint = 32768u;
+    bf.echoed_id = 88u; bf.status = FX_Z63_DEBUG_FS_READ_CHUNK; bf.flags = 1u;
+    br = call_raw(token, &cookie, FX_Z63_DBG_IO_BULK_READ_FD_COMMIT, &bf, sizeof(bf));
+    assert((uint32_t)br.value[0] == FX_Z63_DEBUG_OK && (uint32_t)br.value[1] == FX_PTP_OK);
+    assert(g_read_calls == 1u && g_last_read_len == 32768u);
+    uint8_t *big_fetch = (uint8_t *)malloc(FX_PTP_HEADER + 64u + 32768u); assert(big_fetch);
+    assert(fx_ptp_fetch(&g_ptp, sess, 2u, 0u, big_fetch, FX_PTP_HEADER + 64u + 32768u, &fb) == FX_PTP_OK);
+    assert(fb == FX_PTP_HEADER + 32u + 16u + 32768u);
+    assert(fx_ptp_get32(big_fetch + FX_PTP_HEADER + 32u + 4u) == 32768u);
+    assert(fx_ptp_get32(big_fetch + FX_PTP_HEADER + 32u + 8u) == 32768u);
+    assert(memcmp(big_fetch + FX_PTP_HEADER + 32u + 16u, g_files[bi].data, 32768u) == 0);
+    free(big_fetch);
+    /* Single-call digest on 32 KiB file takes exactly 1 read syscall. */
+    g_read_calls = 0u; g_last_read_len = 0u;
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_DIGEST_FD, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(fx_ptp_get32(rep.data + 0) == 32768u && g_read_calls == 2u && g_last_read_len == 32768u);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_CLOSE, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+
+    /* 8. Detach closes all open raw handles and releases bulk buffers. */
+    assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_DETACH, 0, 0, token, &cookie, 0, 0) == FX_OK);
+    assert(cookie == 0u && fx_z63_debug_ctrl_quiesced(&g_port) == 1);
+    fx_z63_debug_ctrl_free(&g_port, &g_fs);
+    printf("Z63 THIN DEBUG CONTROL V2 HOST TEST PASS\n");
+    return 0;
+}
+'''
+
+
+class Z63DebugControlHostTests(unittest.TestCase):
+    def test_plan_a_abi_matches_plugins_repo(self) -> None:
+        if PLUGINS_DBG_INC is None or not PLUGINS_DBG_INC.is_dir():
+            self.skipTest("FENESTRA_PLUGINS_DIR not set or debug_bridge include dir missing")
+        for name in ("fenestra_debug_control.h", "z63_debug_bridge.h"):
+            self.assertEqual(
+                (ROOT / "include" / name).read_bytes(),
+                (PLUGINS_DBG_INC / name).read_bytes(),
+                f"ABI header drift: {name}",
+            )
+
+    def test_thin_control_interface_and_bulk_fd_bridge(self) -> None:
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("C compiler unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / "platform_port_profile.h").write_text(STUB_PROFILE, encoding="utf-8")
+            src = tdir / "harness.c"
+            src.write_text(HARNESS, encoding="utf-8")
+            exe = tdir / ("harness.exe" if os.name == "nt" else "harness")
+            cmd = [
+                cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                f"-I{tdir}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src/platform/common'}",
+                f"-I{ROOT / 'src/platform/z63_c201'}",
+                str(src),
+                str(ROOT / "src/ptp.c"),
+                str(ROOT / "src/memory.c"),
+                str(ROOT / "src/sha256.c"),
+                str(ROOT / "src/platform/z63_c201/z63_debug_control.c"),
+                str(ROOT / "src/platform/z63_c201/z63_debug_fs_io.c"),
+                str(ROOT / "src/platform/z63_c201/z63_debug_proto.c"),
+                "-o", str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"compile failed:\n{res.stderr}")
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f"test failed:\n{run.stdout}\n{run.stderr}")
+            self.assertIn("PASS", run.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

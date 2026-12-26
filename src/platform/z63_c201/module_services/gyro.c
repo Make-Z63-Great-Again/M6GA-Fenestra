@@ -1,0 +1,353 @@
+/* camera.motion.gyro v1 module service core state, math, ring & lease logic.
+ * Ported from origin/dev-all-features-20261224:src/platform/z63_c201/gyro_bridge.{c,h}
+ * to the v0.4.0 FxZ63ModuleService architecture, with backwards-compatible
+ * fps/sample-rate/tscale/gscale metadata reporting for .gcsv headers. */
+#include "gyro_internal.h"
+
+/* Hidden visibility guarantees PIE-safe ADRP+:lo12: access in gyro_gates.S. */
+__attribute__((visibility("hidden"))) _Atomic uint32_t fx_z63_gyro_hook_armed;
+
+__attribute__((visibility("hidden"))) FxZ63GyroState fxi_gyro;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_lock;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_bound;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_owner;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_generation;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_revision;
+__attribute__((visibility("hidden"))) _Atomic uint64_t fxi_gyro_lease;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_open_fd = GYRO_OPEN_FD_NONE;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_video_path_seq;
+__attribute__((visibility("hidden"))) char fxi_gyro_video_path[FX_Z63_GYRO_VIDEO_PATH_BYTES];
+__attribute__((visibility("hidden"))) GyroClipSlot fxi_gyro_clips[GYRO_CLIPS];
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_clip;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_clip_oldest;
+
+/* Current video frame-rate / scale calibration config (updated via op 15 or
+ * fx_z63_gyro_set_video_fps). Defaults to uncalibrated 0.001 rad/s/LSB. */
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_fps_num;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_fps_den;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_fps_source;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_base_gscale_ppb = FX_Z63_GYRO_BASE_GSCALE_PPB;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_ref_fps_num;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_ref_fps_den;
+__attribute__((visibility("hidden"))) _Atomic uint32_t fxi_gyro_scale_calibrated;
+
+/* --- Pure integer math for .gcsv tscale, sample rate and fps-scaled gscale --- */
+static uint64_t gcd_u64(uint64_t a, uint64_t b)
+{
+    while (b != 0u) {
+        uint64_t t = a % b;
+        a = b;
+        b = t;
+    }
+    return a ? a : 1u;
+}
+
+/* Compute round(a * b / c) using only 64-bit arithmetic (avoids __udivti3). */
+static uint64_t mul_div_round_u64(uint64_t a, uint64_t b, uint64_t c)
+{
+    if (!a || !b || !c) return 0u;
+    uint64_t g1 = gcd_u64(a, c);
+    a /= g1;
+    c /= g1;
+    uint64_t g2 = gcd_u64(b, c);
+    b /= g2;
+    c /= g2;
+    uint64_t q = a / c;
+    uint64_t r = a % c;
+    if (q > UINT64_MAX / b) return UINT64_MAX;
+    uint64_t hi = q * b;
+    uint64_t lo;
+    if (r <= UINT64_MAX / b) {
+        uint64_t prod = r * b;
+        uint64_t half = c / 2u;
+        if (prod <= UINT64_MAX - half) prod += half;
+        lo = prod / c;
+    } else {
+        uint64_t rs = r, cs = c;
+        while (rs > UINT64_MAX / b && cs > 1u) {
+            rs >>= 1;
+            cs >>= 1;
+        }
+        lo = cs ? (rs * b + cs / 2u) / cs : 0u;
+    }
+    return hi > UINT64_MAX - lo ? UINT64_MAX : hi + lo;
+}
+
+uint64_t fxi_gyro_calc_tscale_fs(uint32_t tick_hz)
+{
+    if (!tick_hz) return 0u;
+    uint64_t hz = tick_hz;
+    return (GYRO_TS_SECOND_FS + hz / 2u) / hz;
+}
+
+uint32_t fxi_gyro_calc_sample_rate_hz(uint32_t samples, uint64_t duration_ticks, uint32_t tick_hz)
+{
+    if (samples < 2u || !duration_ticks || !tick_hz) return 0u;
+    uint64_t rate = mul_div_round_u64((uint64_t)(samples - 1u), (uint64_t)tick_hz, duration_ticks);
+    return rate > UINT32_MAX ? UINT32_MAX : (uint32_t)rate;
+}
+
+int fxi_gyro_fps_pair_valid(uint32_t num, uint32_t den)
+{
+    if (!num && !den) return 1;
+    if (!num || !den) return 0;
+    return (uint64_t)num <= (uint64_t)den * 1000u;
+}
+
+uint32_t fxi_gyro_calc_gscale_ppb(uint32_t base_ppb, uint32_t fps_num, uint32_t fps_den,
+                                  uint32_t ref_num, uint32_t ref_den, uint32_t *out_scaled)
+{
+    if (out_scaled) *out_scaled = 0u;
+    if (!base_ppb) base_ppb = FX_Z63_GYRO_BASE_GSCALE_PPB;
+    if (!fps_num || !fps_den || !ref_num || !ref_den) return base_ppb;
+    /* scaled = base_ppb * (fps_num / fps_den) / (ref_num / ref_den) */
+    uint64_t step1 = mul_div_round_u64((uint64_t)base_ppb, (uint64_t)fps_num, (uint64_t)fps_den);
+    if (step1 == UINT64_MAX) return base_ppb;
+    uint64_t scaled = mul_div_round_u64(step1, (uint64_t)ref_den, (uint64_t)ref_num);
+    if (!scaled || scaled > UINT32_MAX) return base_ppb;
+    if (out_scaled) *out_scaled = 1u;
+    return (uint32_t)scaled;
+}
+
+/* --- Synchronization and ownership helpers --- */
+int fxi_gyro_take(void)
+{
+    uint32_t tries = 0u;
+    while (atomic_exchange_explicit(&fxi_gyro_lock, 1u, memory_order_acquire)) {
+        if (++tries >= 200000u) return 0;
+#if defined(__aarch64__)
+        __asm__ volatile("yield" ::: "memory");
+#endif
+    }
+    return 1;
+}
+
+void fxi_gyro_give(void)
+{
+    atomic_store_explicit(&fxi_gyro_lock, 0u, memory_order_release);
+}
+
+static int owner_ok(const FxPlatformOwner *owner, uint64_t token)
+{
+    return owner && token &&
+        atomic_load_explicit(&fxi_gyro_bound, memory_order_acquire) &&
+        atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire) == token &&
+        atomic_load_explicit(&fxi_gyro_owner, memory_order_relaxed) == owner->owner &&
+        atomic_load_explicit(&fxi_gyro_generation, memory_order_relaxed) == owner->generation;
+}
+
+/* --- Per-clip slot tracking (lock-free single-word coordination) --- */
+uint32_t fxi_gyro_clip_id(uint32_t word) { return word >> GYRO_CLIP_SHIFT; }
+
+static uint32_t clip_distance(uint32_t newer, uint32_t older)
+{
+    return (newer - older) & GYRO_CLIP_MASK;
+}
+
+void fxi_gyro_clip_clear(uint32_t id)
+{
+    GyroClipSlot *slot = &fxi_gyro_clips[id % GYRO_CLIPS];
+    atomic_store_explicit(&slot->start_ticks, UINT64_MAX, memory_order_relaxed);
+    atomic_store_explicit(&slot->last_ticks, UINT64_MAX, memory_order_relaxed);
+    atomic_store_explicit(&slot->tick_hz, 0u, memory_order_relaxed);
+    atomic_store_explicit(&slot->samples, 0u, memory_order_relaxed);
+    atomic_store_explicit(&slot->dropped, 0u, memory_order_relaxed);
+    atomic_store_explicit(&slot->fps_num, 0u, memory_order_relaxed);
+    atomic_store_explicit(&slot->fps_den, 0u, memory_order_relaxed);
+    atomic_store_explicit(&slot->fps_source, FX_Z63_GYRO_FPS_SRC_UNKNOWN, memory_order_relaxed);
+    atomic_store_explicit(&slot->rec_size, 0u, memory_order_relaxed);
+    atomic_store_explicit(&slot->rec_file_type, 0u, memory_order_relaxed);
+    slot->path[0] = '\0';
+}
+
+uint32_t fxi_gyro_clip_observe(uint32_t state)
+{
+    uint32_t word = atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire);
+    while (state != 2u) {
+        uint32_t used = state == 1u ? GYRO_CLIP_HAS_SAMPLES :
+            (GYRO_CLIP_HAS_SAMPLES | GYRO_CLIP_HAS_PATH);
+        if (!(word & (used | GYRO_CLIP_SKIP))) break;
+        uint32_t next = (fxi_gyro_clip_id(word) + 1u) & GYRO_CLIP_MASK;
+        uint32_t wanted = clip_distance(next, atomic_load_explicit(
+            &fxi_gyro_clip_oldest, memory_order_acquire)) < GYRO_CLIPS ?
+            (next << GYRO_CLIP_SHIFT) : (word | GYRO_CLIP_SKIP);
+        if (wanted == word) break;
+        if (atomic_compare_exchange_weak_explicit(&fxi_gyro_clip, &word, wanted,
+                memory_order_acq_rel, memory_order_acquire))
+            return wanted;
+    }
+    return word;
+}
+
+int fxi_gyro_clip_flag(uint32_t word, uint32_t flag)
+{
+    uint32_t now = word;
+    while (!atomic_compare_exchange_weak_explicit(&fxi_gyro_clip, &now, now | flag,
+               memory_order_acq_rel, memory_order_acquire))
+        if (fxi_gyro_clip_id(now) != fxi_gyro_clip_id(word) || (now & GYRO_CLIP_SKIP)) return 0;
+    return 1;
+}
+
+int fxi_gyro_clip_finished(uint32_t *id)
+{
+    uint32_t word = fxi_gyro_clip_observe(fxi_gyro_movie_state());
+    *id = atomic_load_explicit(&fxi_gyro_clip_oldest, memory_order_acquire);
+    uint32_t behind = clip_distance(fxi_gyro_clip_id(word), *id);
+    return behind ? behind < GYRO_CLIPS : (word & GYRO_CLIP_SKIP) != 0u;
+}
+
+void fxi_gyro_clips_reset(void)
+{
+    uint32_t next = (fxi_gyro_clip_id(atomic_load_explicit(&fxi_gyro_clip, memory_order_acquire)) + 1u) &
+        GYRO_CLIP_MASK;
+    for (uint32_t i = 0u; i < GYRO_CLIPS; ++i) fxi_gyro_clip_clear(i);
+    atomic_store_explicit(&fxi_gyro_clip_oldest, next, memory_order_release);
+    atomic_store_explicit(&fxi_gyro_clip, next << GYRO_CLIP_SHIFT, memory_order_release);
+}
+
+int fxi_gyro_movie_name(const char *path)
+{
+    uint32_t n = 0u;
+    while (n < FX_Z63_GYRO_VIDEO_PATH_BYTES && path[n]) ++n;
+    if (n < 4u || n >= FX_Z63_GYRO_VIDEO_PATH_BYTES || path[n - 4u] != '.') return 0;
+    char a = path[n - 3u], b = path[n - 2u], c = path[n - 1u];
+    if (a == '~') return (b == 'O' && c == 'V') || (b == 'E' && c == 'V') || (b == 'P' && c == '4');
+    a = (char)(a | 0x20); b = (char)(b | 0x20); c = (char)(c | 0x20);
+    return (a == 'm' && b == 'o' && c == 'v') || (a == 'n' && b == 'e' && c == 'v');
+}
+
+/* --- Sample ring buffer (single-slot-reserved lock-free SPSC) --- */
+uint32_t fxi_gyro_ring_push(FxZ63GyroRing *ring, const FxZ63GyroSample *sample)
+{
+    uint32_t head = atomic_load_explicit(&ring->head, memory_order_relaxed);
+    uint32_t next = (head + 1u) % FX_Z63_GYRO_RING_CAP;
+    if (next == atomic_load_explicit(&ring->tail, memory_order_acquire)) {
+        atomic_fetch_add_explicit(&ring->dropped, 1u, memory_order_relaxed);
+        return 0u;
+    }
+    FxZ63GyroSample *items = atomic_load_explicit(&ring->items, memory_order_acquire);
+    if (!items) return 0u;
+    items[head] = *sample;
+    atomic_store_explicit(&ring->head, next, memory_order_release);
+    return 1u;
+}
+
+uint32_t fxi_gyro_ring_pop_clip(FxZ63GyroRing *ring, uint32_t id, FxZ63GyroSample *out)
+{
+    const FxZ63GyroSample *items = atomic_load_explicit(&ring->items, memory_order_acquire);
+    if (!items) return 0u;
+    for (;;) {
+        uint32_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
+        uint32_t tail = atomic_load_explicit(&ring->tail, memory_order_relaxed);
+        if (tail == head) return 0u;
+        uint32_t ahead = clip_distance(items[tail].clip, id);
+        if (ahead && ahead < GYRO_CLIPS) return 0u;
+        *out = items[tail];
+        atomic_store_explicit(&ring->tail, (tail + 1u) % FX_Z63_GYRO_RING_CAP,
+                              memory_order_release);
+        if (!ahead) return 1u;
+    }
+}
+
+uint32_t fxi_gyro_ring_pop(FxZ63GyroRing *ring, FxZ63GyroSample *out)
+{
+    uint32_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
+    uint32_t tail = atomic_load_explicit(&ring->tail, memory_order_relaxed);
+    if (tail == head) return 0u;
+    const FxZ63GyroSample *items = atomic_load_explicit(&ring->items, memory_order_acquire);
+    if (!items) return 0u;
+    *out = items[tail];
+    atomic_store_explicit(&ring->tail, (tail + 1u) % FX_Z63_GYRO_RING_CAP,
+                          memory_order_release);
+    return 1u;
+}
+
+void fxi_gyro_reset_capture(void)
+{
+    FxZ63GyroSample sample;
+    while (fxi_gyro_ring_pop(&fxi_gyro.ring, &sample)) {}
+    fxi_gyro_clips_reset();
+    atomic_store_explicit(&fxi_gyro.capturing, 0u, memory_order_release);
+    atomic_store_explicit(&fxi_gyro.start_ticks, UINT64_MAX, memory_order_release);
+    atomic_store_explicit(&fxi_gyro.tick_hz, 0u, memory_order_release);
+}
+
+void fxi_gyro_clear_video_path(void)
+{
+    uint32_t seq = atomic_load_explicit(&fxi_gyro_video_path_seq, memory_order_acquire);
+    for (;;) {
+        if (seq & 1u) {
+            seq = atomic_load_explicit(&fxi_gyro_video_path_seq, memory_order_acquire);
+            continue;
+        }
+        if (atomic_compare_exchange_weak_explicit(&fxi_gyro_video_path_seq, &seq, seq + 1u,
+                                                  memory_order_acq_rel, memory_order_acquire))
+            break;
+    }
+    fxi_gyro_video_path[0] = '\0';
+    atomic_store_explicit(&fxi_gyro_video_path_seq, seq + 2u, memory_order_release);
+}
+
+void fxi_gyro_copy_video_path(char out[FX_Z63_GYRO_VIDEO_PATH_BYTES], uint32_t *seq_out)
+{
+    for (uint32_t attempt = 0u; attempt < 4u; ++attempt) {
+        uint32_t seq = atomic_load_explicit(&fxi_gyro_video_path_seq, memory_order_acquire);
+        if (seq & 1u) continue;
+        for (uint32_t i = 0u; i < FX_Z63_GYRO_VIDEO_PATH_BYTES; ++i) out[i] = fxi_gyro_video_path[i];
+        atomic_thread_fence(memory_order_acquire);
+        if (atomic_load_explicit(&fxi_gyro_video_path_seq, memory_order_acquire) == seq) {
+            out[FX_Z63_GYRO_VIDEO_PATH_BYTES - 1u] = '\0';
+            if (seq_out) *seq_out = seq;
+            return;
+        }
+    }
+    out[0] = '\0';
+    if (seq_out) *seq_out = 0u;
+}
+
+static FxResult gyro_shared(uint32_t op, FxPlatformOwner *owner, uint64_t token,
+                            const FxServiceRequest *q, FxServiceReply *a)
+{
+    if (!owner || !token) return FX_ARGUMENT;
+    if (op == FX_RESOURCE_ATTACH) {
+        if (!fxi_gyro_take()) return FX_BUSY;
+        FxResult result = FX_OK;
+        if (!(owner->capabilities & FX_SDK_BINDING)) result = FX_CAPABILITY;
+        else if (atomic_load_explicit(&fxi_gyro_bound, memory_order_acquire)) result = FX_BUSY;
+        else {
+            atomic_store_explicit(&fxi_gyro_owner, owner->owner, memory_order_relaxed);
+            atomic_store_explicit(&fxi_gyro_generation, owner->generation, memory_order_relaxed);
+            atomic_store_explicit(&fxi_gyro_lease, token, memory_order_relaxed);
+            atomic_store_explicit(&fxi_gyro_revision, 1u, memory_order_release);
+            atomic_store_explicit(&fxi_gyro_open_fd, GYRO_OPEN_FD_NONE, memory_order_release);
+            atomic_store_explicit(&fxi_gyro_bound, 1u, memory_order_release);
+        }
+        fxi_gyro_give();
+        return result;
+    }
+    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+        int was_bound = 0;
+        if (fxi_gyro_take()) {
+            if (atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire) == token ||
+                op == FX_RESOURCE_PANIC) {
+                atomic_store_explicit(&fxi_gyro_bound, 0u, memory_order_release);
+                atomic_store_explicit(&fxi_gyro_owner, 0u, memory_order_relaxed);
+                atomic_store_explicit(&fxi_gyro_generation, 0u, memory_order_relaxed);
+                atomic_store_explicit(&fxi_gyro_lease, 0u, memory_order_relaxed);
+                was_bound = 1;
+            }
+            fxi_gyro_give();
+        }
+        if (was_bound) {
+            fxi_gyro_close_open_fd();
+            fx_z63_gyro_set_enabled(0);
+            (void)fx_z63_gyro_route_set(0);
+        }
+        return FX_OK;
+    }
+    if (op != FX_RESOURCE_CALL || !q || !a) return FX_ARGUMENT;
+    if (!owner_ok(owner, token)) return FX_STALE;
+    return fxi_gyro_call((uint32_t)q->arg[2], q, a);
+}
+
+const FxZ63ModuleService fx_z63_gyro_service = {.shared = gyro_shared};

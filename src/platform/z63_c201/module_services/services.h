@@ -23,6 +23,23 @@ enum {
     FX_Z63_MS_PRORES_GRADE,
     FX_Z63_MS_MODULE_MEMORY,
     FX_Z63_MS_DISPLAY_SCENE,
+    FX_Z63_MS_AUDIO_FILTER,
+    FX_Z63_MS_AI_MODEL,
+    FX_Z63_MS_GYRO,
+    FX_Z63_MS_NLOG_NR,
+    FX_Z63_MS_DESQUEEZE,
+    FX_Z63_MS_BLACKLEVEL,
+    FX_Z63_MS_RAW_PRECAPTURE,
+    FX_Z63_MS_NRAW_TIER,
+    FX_Z63_MS_R3D_NE,
+    FX_Z63_MS_PHOTO_ENHANCE,
+    FX_Z63_MS_PHOTO_TOOLS,
+    FX_Z63_MS_AF_OVERLAY,
+    FX_Z63_MS_FN3,
+    FX_Z63_MS_VIDEO_COLOR,
+    FX_Z63_MS_VIDEO_TONE,
+    FX_Z63_MS_VIDEO_LOG_DISPLAY,
+    FX_Z63_MS_OPENGATE,
     FX_Z63_MS_END
 };
 
@@ -49,10 +66,31 @@ extern const FxZ63ModuleService fx_z63_stabilizer_service;
 extern const FxZ63ModuleService fx_z63_h265_rate_service;
 extern const FxZ63ModuleService fx_z63_prores_grade_service;
 extern const FxZ63ModuleService fx_z63_module_memory_service;
+extern const FxZ63ModuleService fx_z63_audio_capture_filter_service;
+extern const FxZ63ModuleService fx_z63_ai_model_service;
+extern const FxZ63ModuleService fx_z63_gyro_service;
+extern const FxZ63ModuleService fx_z63_nlog_nr_service;
+extern const FxZ63ModuleService fx_z63_desqueeze_service;
+extern const FxZ63ModuleService fx_z63_blacklevel_service;
+extern const FxZ63ModuleService fx_z63_raw_precapture_service;
+extern const FxZ63ModuleService fx_z63_nraw_tier_service;
+extern const FxZ63ModuleService fx_z63_r3d_ne_service;
+extern const FxZ63ModuleService fx_z63_photo_enhance_service;
+extern const FxZ63ModuleService fx_z63_photo_tools_service;
+extern const FxZ63ModuleService fx_z63_af_overlay_service;
+extern const FxZ63ModuleService fx_z63_fn3_service;
+extern const FxZ63ModuleService fx_z63_video_color_service;
+extern const FxZ63ModuleService fx_z63_video_tone_service;
+extern const FxZ63ModuleService fx_z63_video_log_display_service;
+extern const FxZ63ModuleService fx_z63_opengate_service;
 
 extern void fx_z63_stabilizer_tick(void);
 extern void fx_z63_grid_tick(void);
 extern void fx_z63_shutter_tick(void);
+extern void fx_z63_gyro_tick(void);
+extern void fx_z63_burst_c40_tick(int enabled);
+extern void fx_z63_burst_c40_shutdown(void);
+extern void fx_z63_audio_filter_set_enabled(int enabled);
 extern int fx_z63_port_master_on(void);
 
 static inline int fx_z63_service_master_allowed(void) {

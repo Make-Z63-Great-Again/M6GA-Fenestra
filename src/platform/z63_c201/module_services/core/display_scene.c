@@ -1,25 +1,39 @@
 /* See display_scene.h. Two tasks come here: the module's worker (ds_resource) and the camera's display task
  * (ds_layer_switch). The display task never waits: when the lock is taken it leaves its buffer as the camera drew it
- * and the next call of the module paints it. */
+ * and the next call of the module paints it.
+ *
+ * Up to DS_CLIENTS bindings may attach concurrently; each owns an independent slot (lease, commands, picture area,
+ * dirty serial, and status). Slots composite in fixed order (highest slot index on top) onto the shared OSD buffers. */
 #include "display_scene.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
 typedef struct { DsArea at; uint8_t y, u, v, none; } Box;        /* even x and w */
 typedef struct { uint32_t serial, count; DsArea picture; Box box[DS_COMMANDS]; } Scene;
-typedef struct { uint8_t *colour; uint32_t used; Scene painted; } Buffer;      /* painted.count 0: nothing of ours in it */
+typedef struct { uint32_t serial, count; Box box[DS_COMMANDS]; } PaintedSlot;
+typedef struct {
+    _Atomic uint64_t lease;                     /* 0: free slot */
+    uint32_t frames, shown;
+    uint32_t base_draws, base_refused, base_missed;
+    Scene scene;                                /* scene.count 0: empty/hidden */
+} Slot;
+typedef struct {
+    uint8_t *colour;
+    uint32_t used;
+    PaintedSlot painted[DS_CLIENTS];            /* painted[s].count 0: nothing of slot s in this buffer */
+} Buffer;
 
 static _Atomic uint32_t lock;
-static _Atomic uint32_t active;                 /* a scene is wanted, or some buffer may still have one */
+static _Atomic uint32_t active;                 /* any slot wants to draw, or any buffer still has our pixels */
 static _Atomic uint32_t again;                  /* the shown buffer was drawn anew and we could not look at it */
-static uint64_t lease;
-static _Atomic uint64_t leaving;                /* the binding that was closed; whoever has the lock takes its scene away */
-static Scene wanted;                            /* count 0: none */
+static _Atomic uint64_t leaving[DS_CLIENTS];    /* bindings closed while locked; drained on unlock */
+static _Atomic uint64_t hiding[DS_CLIENTS];     /* bindings hidden while locked; drained on unlock */
+static Slot slots[DS_CLIENTS];
 static Buffer buffers[DS_BUFFERS];
-static uint32_t uses, serials, frames, shown;
+static uint32_t uses, serials;
 static uint32_t draws, refused, last_us, max_us;
 static _Atomic uint32_t missed;
-static _Atomic uint32_t marks[DS_COMMANDS], mark_count;    /* the colours of the present scene, for ds_mark */
+static _Atomic uint32_t marks[DS_CLIENTS][DS_COMMANDS], mark_count[DS_CLIENTS]; /* per-slot colours for ds_mark */
 
 static int try_lock(void) { return !atomic_exchange_explicit(&lock, 1u, memory_order_acquire); }
 int ds_active(void) { return atomic_load_explicit(&active, memory_order_acquire) != 0u; }
@@ -27,11 +41,37 @@ int ds_active(void) { return atomic_load_explicit(&active, memory_order_acquire)
 int ds_mark(const uint8_t *c, const uint8_t *a)
 {
     if (a[0] != DS_ALPHA || a[1] != DS_ALPHA || c[0] != c[1] || !ds_active()) return 0;
-    const uint32_t colour = c[0] | (uint32_t)c[2] << 8 | (uint32_t)c[3] << 16, n = atomic_load_explicit(&mark_count, memory_order_acquire);
-    for (uint32_t i = 0u; i < n && i < DS_COMMANDS; ++i) if (atomic_load_explicit(&marks[i], memory_order_relaxed) == colour) return 1;
+    const uint32_t colour = c[0] | (uint32_t)c[2] << 8 | (uint32_t)c[3] << 16;
+    for (uint32_t s = 0u; s < DS_CLIENTS; ++s) {
+        const uint32_t n = atomic_load_explicit(&mark_count[s], memory_order_acquire);
+        for (uint32_t i = 0u; i < n && i < DS_COMMANDS; ++i)
+            if (atomic_load_explicit(&marks[s][i], memory_order_relaxed) == colour) return 1;
+    }
     return 0;
 }
 void ds_disturbed(void) { if (ds_active()) atomic_store_explicit(&again, 1u, memory_order_release); }
+
+/* ---- slots ---- */
+static int find_slot(uint64_t token)
+{
+    if (!token) return -1;
+    for (uint32_t i = 0u; i < DS_CLIENTS; ++i)
+        if (atomic_load_explicit(&slots[i].lease, memory_order_acquire) == token) return (int)i;
+    return -1;
+}
+static uint32_t active_clients(void)
+{
+    uint32_t n = 0u;
+    for (uint32_t i = 0u; i < DS_CLIENTS; ++i)
+        if (atomic_load_explicit(&slots[i].lease, memory_order_acquire)) ++n;
+    return n;
+}
+static void forget_slot(uint32_t s)
+{
+    slots[s].scene.count = 0u;
+    slots[s].shown = 0u;
+    atomic_store_explicit(&mark_count[s], 0u, memory_order_release);
+}
 
 /* ---- pixels, two at a time: they share their colour ---- */
 static void paint(const DsLayer *l, const Box *b)
@@ -47,13 +87,13 @@ static void paint(const DsLayer *l, const Box *b)
         }
     }
 }
-static int ours(const uint8_t *c, const Scene *s)
+static int ours(const uint8_t *c, const PaintedSlot *s)
 {
     for (uint32_t i = 0u; i < s->count; ++i)
         if (c[0] == s->box[i].y && c[1] == s->box[i].y && c[2] == s->box[i].u && c[3] == s->box[i].v) return 1;
     return 0;
 }
-static void clear(const DsLayer *l, const Scene *s)
+static void clear_boxes(const DsLayer *l, const PaintedSlot *s)
 {
     for (uint32_t n = 0u; n < s->count; ++n) {
         const DsArea *r = &s->box[n].at;
@@ -69,10 +109,21 @@ static void clear(const DsLayer *l, const Scene *s)
         }
     }
 }
-static void cache(const DsLayer *l, const Scene *s)
+static void cache_boxes(const DsLayer *l, const Box *boxes, uint32_t count)
 {
-    for (uint32_t i = 0u; i < s->count; ++i) ds_cam_cache(l, &s->box[i].at);
-    ds_cam_barrier();
+    for (uint32_t i = 0u; i < count; ++i) ds_cam_cache(l, &boxes[i].at);
+}
+static int boxes_overlap(const DsArea *a, const DsArea *b)
+{
+    return a->x < (uint32_t)b->x + b->w && b->x < (uint32_t)a->x + a->w &&
+           a->y < (uint32_t)b->y + b->h && b->y < (uint32_t)a->y + a->h;
+}
+static int box_list_overlap(const Box *a, uint32_t an, const Box *b, uint32_t bn)
+{
+    for (uint32_t i = 0u; i < an; ++i)
+        for (uint32_t j = 0u; j < bn; ++j)
+            if (boxes_overlap(&a[i].at, &b[j].at)) return 1;
+    return 0;
 }
 
 /* ---- buffers ---- */
@@ -85,51 +136,134 @@ static Buffer *buffer_at(uint8_t *colour)
         if (b->used < oldest->used) oldest = b;
     }
     oldest->colour = colour;
-    oldest->painted.count = 0u;
+    for (uint32_t s = 0u; s < DS_CLIENTS; ++s) oldest->painted[s].count = 0u;
     return oldest;
 }
 static int same_area(const DsArea *a, const DsArea *b) { return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h; }
 static void settle(void)                        /* anything left to do at the next switch? */
 {
-    uint32_t left = wanted.count;
-    for (uint32_t i = 0u; i < DS_BUFFERS; ++i) left |= buffers[i].painted.count;
+    uint32_t left = 0u;
+    for (uint32_t s = 0u; s < DS_CLIENTS; ++s) left |= slots[s].scene.count;
+    for (uint32_t i = 0u; i < DS_BUFFERS; ++i)
+        for (uint32_t s = 0u; s < DS_CLIENTS; ++s)
+            left |= buffers[i].painted[s].count;
     atomic_store_explicit(&active, left ? 1u : 0u, memory_order_release);
 }
-/* Makes the buffer show what it should. The lock is held. finished: the camera has just drawn it anew, so what was
- * painted earlier may be gone in parts, and has to be painted again. */
+/* Resolve cross-slot overlaps so clearing one slot never leaves holes in another,
+ * and painting a higher slot over a lower slot preserves fixed slot Z-order. */
+static int mark_overlapping_paint_slots(const Buffer *b, uint32_t s, const uint32_t want[],
+                                        uint32_t paint_slot[], uint32_t *any_paint)
+{
+    int changed = 0;
+    for (uint32_t k = 0u; k < DS_CLIENTS; ++k) {
+        if (k == s || !want[k] || paint_slot[k] || !b->painted[k].count) continue;
+        if (!box_list_overlap(b->painted[s].box, b->painted[s].count,
+                              b->painted[k].box, b->painted[k].count)) continue;
+        paint_slot[k] = 1u;
+        *any_paint = 1u;
+        changed = 1;
+    }
+    return changed;
+}
+static int mark_overlapping_lower_slots(const Buffer *b, uint32_t s, const uint32_t want[],
+                                        uint32_t old[], uint32_t paint_slot[], uint32_t *any_old)
+{
+    int changed = 0;
+    for (uint32_t k = 0u; k < s; ++k) {
+        if (!want[k] || old[k] || !b->painted[k].count) continue;
+        if (!box_list_overlap(slots[s].scene.box, slots[s].scene.count,
+                              b->painted[k].box, b->painted[k].count)) continue;
+        old[k] = 1u;
+        paint_slot[k] = 1u;
+        *any_old = 1u;
+        changed = 1;
+    }
+    return changed;
+}
+static void resolve_slot_overlaps(const Buffer *b, const uint32_t want[],
+                                  uint32_t old[], uint32_t paint_slot[],
+                                  uint32_t *any_old, uint32_t *any_paint)
+{
+    int changed;
+    do {
+        changed = 0;
+        for (uint32_t s = 0u; s < DS_CLIENTS; ++s) {
+            if (old[s])
+                changed |= mark_overlapping_paint_slots(b, s, want, paint_slot, any_paint);
+            if (paint_slot[s])
+                changed |= mark_overlapping_lower_slots(b, s, want, old, paint_slot, any_old);
+        }
+    } while (changed);
+}
+static void flush_and_update_buffer(const DsLayer *l, Buffer *b, const uint32_t old[],
+                                    const uint32_t paint_slot[], uint32_t any_old, uint32_t any_paint)
+{
+    if (any_old) {
+        for (uint32_t s = 0u; s < DS_CLIENTS; ++s)
+            if (old[s]) cache_boxes(l, b->painted[s].box, b->painted[s].count);
+        ds_cam_barrier();
+        for (uint32_t s = 0u; s < DS_CLIENTS; ++s)
+            if (old[s]) clear_boxes(l, &b->painted[s]);
+        for (uint32_t s = 0u; s < DS_CLIENTS; ++s)
+            if (old[s]) cache_boxes(l, b->painted[s].box, b->painted[s].count);
+        if (!any_paint) ds_cam_barrier();
+    }
+    if (any_paint) {
+        for (uint32_t s = 0u; s < DS_CLIENTS; ++s)
+            if (paint_slot[s]) cache_boxes(l, slots[s].scene.box, slots[s].scene.count);
+        ds_cam_barrier();
+        /* Fixed slot Z-order: highest slot index on top, last box in each slot on top. */
+        for (uint32_t s = DS_CLIENTS; s--;) {
+            if (!paint_slot[s]) continue;
+            for (uint32_t i = slots[s].scene.count; i--;) paint(l, &slots[s].scene.box[i]);
+        }
+        for (uint32_t s = 0u; s < DS_CLIENTS; ++s)
+            if (paint_slot[s]) cache_boxes(l, slots[s].scene.box, slots[s].scene.count);
+        ds_cam_barrier();
+        ++draws;
+    }
+    for (uint32_t s = 0u; s < DS_CLIENTS; ++s) {
+        if (paint_slot[s]) {
+            b->painted[s].serial = slots[s].scene.serial;
+            b->painted[s].count = slots[s].scene.count;
+            memcpy(b->painted[s].box, slots[s].scene.box, slots[s].scene.count * sizeof(Box));
+        } else if (old[s]) {
+            b->painted[s].count = 0u;
+        }
+    }
+}
+/* Makes the buffer show all wanted slots composited in fixed order. The lock is held.
+ * finished: the camera has just drawn it anew, so what was painted earlier may be gone in parts and must be repainted. */
 static void refresh(uint64_t unit, int finished)
 {
     DsArea picture;
     DsLayer l;
+    uint32_t want[DS_CLIENTS], old[DS_CLIENTS], paint_slot[DS_CLIENTS];
+    uint32_t any_want = 0u, any_old = 0u, any_paint = 0u;
     const int live = ds_cam_live(&picture);
-    const int want = live && wanted.count && same_area(&picture, &wanted.picture);
+    for (uint32_t s = 0u; s < DS_CLIENTS; ++s) {
+        want[s] = live && slots[s].scene.count && same_area(&picture, &slots[s].scene.picture);
+        any_want |= want[s];
+    }
     if (!ds_cam_layer(unit, &l)) {
-        if (want) ++refused;
+        if (any_want) ++refused;
         if (finished) atomic_store_explicit(&again, 1u, memory_order_release);   /* drawn anew, not looked at */
-        shown = 0u;
+        for (uint32_t s = 0u; s < DS_CLIENTS; ++s) slots[s].shown = 0u;
         return;
     }
     Buffer *b = buffer_at(l.colour);
     b->used = ++uses;
-    const int old = b->painted.count && (!want || b->painted.serial != wanted.serial);
-    const int fresh = want && (old || finished || !b->painted.count);
-    shown = want ? 1u : 0u;
-    if (!old && !fresh) return;
+    for (uint32_t s = 0u; s < DS_CLIENTS; ++s) {
+        old[s] = b->painted[s].count && (!want[s] || b->painted[s].serial != slots[s].scene.serial);
+        paint_slot[s] = want[s] && (old[s] || finished || !b->painted[s].count);
+        any_old |= old[s];
+        any_paint |= paint_slot[s];
+        slots[s].shown = want[s] ? 1u : 0u;
+    }
+    if (!any_old && !any_paint) return;
+    if (!finished) resolve_slot_overlaps(b, want, old, paint_slot, &any_old, &any_paint);
     const uint64_t start = ds_cam_ticks();
-    if (old) {
-        cache(&l, &b->painted);
-        clear(&l, &b->painted);
-        if (!fresh) cache(&l, &b->painted);
-        else for (uint32_t i = 0u; i < b->painted.count; ++i) ds_cam_cache(&l, &b->painted.box[i].at);
-        b->painted.count = 0u;
-    }
-    if (fresh) {
-        cache(&l, &wanted);
-        for (uint32_t i = wanted.count; i--;) paint(&l, &wanted.box[i]);     /* the last one is on top */
-        cache(&l, &wanted);
-        b->painted = wanted;
-        ++draws;
-    }
+    flush_and_update_buffer(&l, b, old, paint_slot, any_old, any_paint);
     const uint64_t rate = ds_cam_tick_rate();
     const uint64_t us = rate ? (ds_cam_ticks() - start) * 1000000u / rate : 0u;
     last_us = us > UINT32_MAX ? UINT32_MAX : (uint32_t)us;
@@ -142,18 +276,34 @@ static void refresh_shown(void)                 /* from the module's task */
     settle();
 }
 
-static void forget(void)
-{
-    wanted.count = 0u;
-    refresh_shown();                            /* the other buffers: when the camera shows them again */
-}
 static void unlock(void)
 {
-    atomic_store_explicit(&lock, 0u, memory_order_release);
-    while (atomic_load_explicit(&leaving, memory_order_acquire) && try_lock()) {
-        const uint64_t token = atomic_exchange_explicit(&leaving, 0u, memory_order_acq_rel);
-        if (token && lease == token) { forget(); lease = 0u; }
+    for (;;) {
+        int dirty = 0;
+        for (uint32_t i = 0u; i < DS_CLIENTS; ++i) {
+            const uint64_t h = atomic_exchange_explicit(&hiding[i], 0u, memory_order_acq_rel);
+            if (h && atomic_load_explicit(&slots[i].lease, memory_order_acquire) == h) {
+                forget_slot(i);
+                dirty = 1;
+            }
+            const uint64_t tok = atomic_exchange_explicit(&leaving[i], 0u, memory_order_acq_rel);
+            if (tok && atomic_load_explicit(&slots[i].lease, memory_order_acquire) == tok) {
+                forget_slot(i);
+                atomic_store_explicit(&slots[i].lease, 0u, memory_order_release);
+                dirty = 1;
+            }
+        }
+        if (dirty) refresh_shown();
         atomic_store_explicit(&lock, 0u, memory_order_release);
+        int pending = 0;
+        for (uint32_t i = 0u; i < DS_CLIENTS; ++i) {
+            if (atomic_load_explicit(&leaving[i], memory_order_acquire) ||
+                atomic_load_explicit(&hiding[i], memory_order_acquire)) {
+                pending = 1;
+                break;
+            }
+        }
+        if (!pending || !try_lock()) break;
     }
 }
 void ds_layer_switch(uint64_t unit)
@@ -206,7 +356,7 @@ static FxResult parse_command(const FxSceneCommand *c, uint32_t i, const FxScene
     *pixels += (x1 - x0) * (y1 - y0);
     return *pixels > DS_PIXELS ? FX_BUDGET : FX_OK;
 }
-static FxResult submit(FxPlatformOwner *owner, const FxServiceRequest *q, FxServiceReply *a)
+static FxResult submit(uint32_t slot_idx, FxPlatformOwner *owner, const FxServiceRequest *q, FxServiceReply *a)
 {
     static FxSceneCommand command[DS_COMMANDS];
     static Scene next;
@@ -228,30 +378,39 @@ static FxResult submit(FxPlatformOwner *owner, const FxServiceRequest *q, FxServ
     }
     if (next.count && !ds_cam_live(&next.picture)) return FX_STATE;          /* no picture to belong to */
     next.serial = ++serials;
-    wanted = next;
+    if (!next.serial) next.serial = ++serials;
+    slots[slot_idx].scene = next;
     for (uint32_t i = 0u; i < next.count; ++i)
-        atomic_store_explicit(&marks[i], next.box[i].y | (uint32_t)next.box[i].u << 8 | (uint32_t)next.box[i].v << 16, memory_order_relaxed);
-    atomic_store_explicit(&mark_count, next.count, memory_order_release);
-    ++frames;
+        atomic_store_explicit(&marks[slot_idx][i],
+                              next.box[i].y | (uint32_t)next.box[i].u << 8 | (uint32_t)next.box[i].v << 16,
+                              memory_order_relaxed);
+    atomic_store_explicit(&mark_count[slot_idx], next.count, memory_order_release);
+    ++slots[slot_idx].frames;
     atomic_store_explicit(&active, 1u, memory_order_release);
     refresh_shown();
-    a->value[0] = frames;
+    a->value[0] = slots[slot_idx].frames;
     return FX_OK;
 }
-static FxResult answer(uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
+static FxResult answer(uint32_t slot_idx, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
 {
+    Slot *sl = &slots[slot_idx];
     if (q->bytes || q->arg[3]) return FX_ARGUMENT;
     if (op == FX_SCENE_QUERY) {
         const FxSceneInfo info = {FX_SCENE_ABI, sizeof info, DS_COMMANDS, FX_SCENE_EXTENT,
-            1u << FX_SCENE_CLEAR | 1u << FX_SCENE_RECT, 1u, 1u, FX_SCENE_CAP_GLOBAL | FX_SCENE_CAP_ALPHA | FX_SCENE_CAP_VIEW};
+            1u << FX_SCENE_CLEAR | 1u << FX_SCENE_RECT, 1u, DS_CLIENTS,
+            FX_SCENE_CAP_GLOBAL | FX_SCENE_CAP_ALPHA | FX_SCENE_CAP_VIEW};
         memcpy(a->data, &info, sizeof info);
         a->bytes = sizeof info;
         return FX_OK;
     }
-    if (op == FX_SCENE_HIDE) { forget(); return FX_OK; }
+    if (op == FX_SCENE_HIDE) {
+        forget_slot(slot_idx);
+        refresh_shown();
+        return FX_OK;
+    }
     if (op == FX_SCENE_STATUS) {
         refresh_shown();
-        a->value[0] = frames; a->value[1] = shown; a->value[2] = wanted.count ? 1u : 0u; a->value[3] = 0u;
+        a->value[0] = sl->frames; a->value[1] = sl->shown; a->value[2] = sl->scene.count ? 1u : 0u; a->value[3] = 0u;
         return FX_OK;
     }
     if (op == FX_SCENE_VIEW) {
@@ -259,8 +418,9 @@ static FxResult answer(uint32_t op, const FxServiceRequest *q, FxServiceReply *a
         refresh_shown();                        /* a clean screen has no layer switches of its own */
         const int live = ds_cam_live(&p);
         if (!live) p = (DsArea){0u, 0u, 0u, 0u};
+        const uint32_t m = atomic_load_explicit(&missed, memory_order_relaxed);
         const FxSceneView v = {FX_SCENE_ABI, sizeof v, live ? FX_SCENE_VIEW_LIVE : 0u, ds_cam_width, ds_cam_height, p.x, p.y, p.w, p.h,
-                               draws, refused, atomic_load_explicit(&missed, memory_order_relaxed), last_us, max_us};
+                               draws - sl->base_draws, refused - sl->base_refused, m - sl->base_missed, last_us, max_us};
         memcpy(a->data, &v, sizeof v);
         a->bytes = sizeof v;
         return FX_OK;
@@ -270,9 +430,14 @@ static FxResult answer(uint32_t op, const FxServiceRequest *q, FxServiceReply *a
 
 void ds_hide(uint64_t token)
 {
-    if (!token || !try_lock()) return;          /* the module's next call comes here again */
-    if (lease == token && wanted.count) forget();
-    unlock();
+    if (!token) return;
+    for (uint32_t i = 0u; i < DS_CLIENTS; ++i) {
+        if (atomic_load_explicit(&slots[i].lease, memory_order_acquire) == token) {
+            atomic_store_explicit(&hiding[i], token, memory_order_release);
+            break;
+        }
+    }
+    if (try_lock()) unlock();                   /* else the task that has the lock hides it when it lets go */
 }
 FxResult ds_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a)
 {
@@ -280,25 +445,55 @@ FxResult ds_resource(uint32_t op, FxPlatformOwner *owner, uint64_t token, uint64
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
         if (*cookie != token) return FX_OK;
         *cookie = 0u;
-        atomic_store_explicit(&leaving, token, memory_order_release);
+        for (uint32_t i = 0u; i < DS_CLIENTS; ++i) {
+            if (atomic_load_explicit(&slots[i].lease, memory_order_acquire) == token) {
+                atomic_store_explicit(&leaving[i], token, memory_order_release);
+                break;
+            }
+        }
         if (try_lock()) unlock();               /* else the task that has the lock does it when it lets go */
         return FX_OK;
     }
     if (!try_lock()) return FX_BUSY;
     FxResult e = FX_OK;
-    const int mine = lease == token && *cookie == token;
     if (a) a->bytes = 0u;
     if (op == FX_RESOURCE_ATTACH) {
-        if (*cookie || lease) e = FX_BUSY;
+        if (*cookie || find_slot(token) >= 0) e = FX_BUSY;
         else {
-            lease = *cookie = token;
-            draws = refused = last_us = max_us = frames = 0u;
-            atomic_store_explicit(&missed, 0u, memory_order_relaxed);
+            int free_idx = -1;
+            for (uint32_t i = 0u; i < DS_CLIENTS; ++i) {
+                if (!atomic_load_explicit(&slots[i].lease, memory_order_acquire)) {
+                    free_idx = (int)i;
+                    break;
+                }
+            }
+            if (free_idx < 0) e = FX_BUSY;
+            else {
+                if (!active_clients()) {
+                    draws = refused = last_us = max_us = 0u;
+                    atomic_store_explicit(&missed, 0u, memory_order_relaxed);
+                }
+                Slot *sl = &slots[free_idx];
+                sl->frames = sl->shown = 0u;
+                sl->scene.count = 0u;
+                sl->scene.serial = 0u;
+                sl->base_draws = draws;
+                sl->base_refused = refused;
+                sl->base_missed = atomic_load_explicit(&missed, memory_order_relaxed);
+                atomic_store_explicit(&mark_count[free_idx], 0u, memory_order_release);
+                atomic_store_explicit(&hiding[free_idx], 0u, memory_order_release);
+                atomic_store_explicit(&leaving[free_idx], 0u, memory_order_release);
+                atomic_store_explicit(&sl->lease, token, memory_order_release);
+                *cookie = token;
+            }
         }
     } else if (op != FX_RESOURCE_CALL || !q || !a) e = FX_ARGUMENT;
-    else if (!mine) e = FX_STALE;
-    else if (q->arg[2] == FX_SCENE_SUBMIT && !q->arg[3]) e = submit(owner, q, a);
-    else e = q->arg[2] > UINT32_MAX ? FX_ARGUMENT : answer((uint32_t)q->arg[2], q, a);
+    else {
+        const int idx = find_slot(token);
+        if (idx < 0 || *cookie != token) e = FX_STALE;
+        else if (q->arg[2] == FX_SCENE_SUBMIT && !q->arg[3]) e = submit((uint32_t)idx, owner, q, a);
+        else e = q->arg[2] > UINT32_MAX ? FX_ARGUMENT : answer((uint32_t)idx, (uint32_t)q->arg[2], q, a);
+    }
     unlock();
     return e;
 }
