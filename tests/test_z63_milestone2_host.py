@@ -414,24 +414,24 @@ static void test_power(void) {
     assert(!power_status_attach(91u));
     assert(!power_status_call(91u, PORT_POWER_FLOOR, &q, &a));
     ready = 0;
-    assert(fx_z63_module_card_open(media, 0u, 0u) < 0);
+    assert(fx_z63_plugin_card_open(media, 0u, 0u) < 0);
     ready = 1;
-    assert(fx_z63_module_card_open(media, 0u, 0u) == 43);
-    assert(fx_z63_module_card_open(media, 0x101u, 0u) < 0);
-    assert(fx_z63_module_card_open(media, 0x102u, 0u) < 0);
-    assert(fx_z63_module_card_open("A:\\FENESTRAx\\TEST", 0x301u, 0u) < 0);
-    assert(fx_z63_module_card_open(cfg, 0x301u, 0u) == 43);
+    assert(fx_z63_plugin_card_open(media, 0u, 0u) == 43);
+    assert(fx_z63_plugin_card_open(media, 0x101u, 0u) < 0);
+    assert(fx_z63_plugin_card_open(media, 0x102u, 0u) < 0);
+    assert(fx_z63_plugin_card_open("A:\\FENESTRAx\\TEST", 0x301u, 0u) < 0);
+    assert(fx_z63_plugin_card_open(cfg, 0x301u, 0u) == 43);
     battery.percent = 20u;
-    assert(fx_z63_module_card_open(media, 0x301u, 0u) == 43);
+    assert(fx_z63_plugin_card_open(media, 0x301u, 0u) == 43);
     battery.exhausted = 1u;
-    assert(fx_z63_module_card_open(cfg, 0x301u, 0u) < 0);
+    assert(fx_z63_plugin_card_open(cfg, 0x301u, 0u) < 0);
     battery.source = PORT_POWER_EXTERNAL;
-    assert(fx_z63_module_card_open(media, 0x101u, 0u) == 43);
+    assert(fx_z63_plugin_card_open(media, 0x101u, 0u) == 43);
     battery.source = PORT_POWER_UNKNOWN;
-    assert(fx_z63_module_card_open(media, 0x101u, 0u) == 43);
+    assert(fx_z63_plugin_card_open(media, 0x101u, 0u) == 43);
     power_status_detach(91u);
     battery.source = PORT_POWER_BATTERY;
-    assert(fx_z63_module_card_open(media, 0x101u, 0u) == 43);
+    assert(fx_z63_plugin_card_open(media, 0x101u, 0u) == 43);
 }
 
 static void test_file_and_callbacks(void) {

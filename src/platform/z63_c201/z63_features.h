@@ -292,8 +292,8 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               const FxServiceRequest *q, FxServiceReply *a);
 
 /* --- z63_core_svcs.c --- */
-int32_t fx_z63_module_card_open(const char *path, uint32_t flags, uint32_t attr);
 void fx_z63_core_svcs_init(FxZ63FeatureState *fs);
+int32_t fx_z63_plugin_card_open(const char *path, uint32_t flags, uint32_t attr);
 int fx_z63_file_rel_allowed(const char *name, uint32_t name_bytes);
 FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                                   FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,

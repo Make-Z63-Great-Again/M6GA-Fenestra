@@ -53,6 +53,8 @@ static uint32_t g_rec_phase = FX_Z63_RECORDING_IDLE;
 static uint32_t g_file_type = 6u;
 static int g_file_type_get_ok = 1;
 static int g_file_type_set_ok = 1;
+static int g_ready, g_selector_writes;
+int fx_z63_app_ready(void) { return g_ready; }
 
 int fx_z63_port_master_on(void) { return g_master_on; }
 uint32_t fx_z63_recording_phase(void) { return g_rec_phase; }
@@ -255,6 +257,7 @@ uint32_t fx_test_z63_r3d_video_set(uint32_t key, uint32_t value)
 {
     if (!g_file_type_set_ok || key != Z63_R3D_FILE_TYPE_KEY)
         return 0u;
+    ++g_selector_writes;
     g_file_type = value;
     return 1u;
 }
@@ -483,6 +486,19 @@ static void test_nraw_tier(void)
     printf("PASS nraw_tier\n");
 }
 
+static FxResult enable_r3d(FxPlatformOwner *owner)
+{
+    FxServiceRequest q = {0};
+    FxServiceReply a;
+    FxZ63R3dNeStatus st;
+    assert(fx_z63_r3d_ne_service.call(owner, FX_Z63_R3D_NE_STATUS, &q, &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    FxZ63R3dNeSet set = {st.revision, 1u, FX_Z63_R3D_NE_FILE_TYPE_NEV, 0u};
+    q.bytes = sizeof(set);
+    memcpy(q.data, &set, sizeof(set));
+    return fx_z63_r3d_ne_service.call(owner, FX_Z63_R3D_NE_SET, &q, &a);
+}
+
 static void test_r3d_ne(void)
 {
     FxPlatformOwner owner = {.owner = 42u, .generation = 1u, .capabilities = FX_SDK_BINDING};
@@ -515,7 +531,9 @@ static void test_r3d_ne(void)
     g_fail_patch_at = -1;
 
     /* Service STATUS before enable */
-    fx_z63_r3d_ne_mark_app_ready(1);
+    assert(enable_r3d(&owner) == FX_INTERRUPTED);
+    assert(!g_selector_writes && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+    g_ready = 1;
     memset(&q, 0, sizeof(q));
     memset(&a, 0, sizeof(a));
     assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_STATUS, &q, &a) == FX_OK);
@@ -558,22 +576,110 @@ static void test_r3d_ne(void)
     assert(fx_z63_r3d_ne_site_intact(Z63_R3D_SLOT23_VA, 0xdeadbeefu) == 0);
     assert(fx_z63_r3d_ne_site_intact(Z63_R3D_SLOT15_VA, Z63_R3D_SLOT15_STOCK) == 1);
 
+    /* A new binding generation cannot adopt the old generation's writer. */
+    FxPlatformOwner next = {.owner = owner.owner, .generation = owner.generation + 1u};
+    q.bytes = 0u;
+    assert(fx_z63_r3d_ne_service.call(&next, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_BUSY);
+    assert(g_file_type == 7u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED);
+
     /* Busy blocks CLEAR */
     g_rec_phase = FX_Z63_RECORDING_ACTIVE;
     q.bytes = 0u;
     assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_BUSY);
     g_rec_phase = FX_Z63_RECORDING_IDLE;
 
-    /* CLEAR restores saved selector (6) while keeping writer ARMED */
+    /* CLEAR releases both selector and writer; a later STOP has no lease. */
     assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_OK);
     memcpy(&st, a.data, sizeof(st));
     assert(g_file_type == FX_Z63_R3D_NE_FILE_TYPE_NRAW);
-    assert(st.state == (uint32_t)FX_Z63_R3D_ARMED && st.enabled == 0u &&
-           st.mode_id == FX_Z63_R3D_NE_FILE_TYPE_NEV && st.revision == 2u);
-
-    /* stop() restores all 26 stock words and zeroes cave */
+    assert(st.state == FX_Z63_R3D_STOCK && !st.enabled && st.mode_id == g_file_type && st.revision == 2u);
+    g_file_type = 4u;
+    g_rec_phase = FX_Z63_RECORDING_ACTIVE;
     fx_z63_r3d_ne_service.stop();
+    g_rec_phase = FX_Z63_RECORDING_IDLE;
+    fx_z63_r3d_ne_tick();
+    fx_z63_r3d_ne_service.stop();
+    assert(g_file_type == 4u && g_selector_writes == 2);
+
+    /* A busy detach survives loss of the binding and master switch. */
+    g_file_type = 2u;
+    assert(enable_r3d(&owner) == FX_OK);
+    assert(enable_r3d(&owner) == FX_OK && g_selector_writes == 3);
+    g_rec_phase = FX_Z63_RECORDING_PREPARE;
+    fx_z63_r3d_ne_service.stop();
+    g_master_on = 0;
+    g_rec_phase = FX_Z63_RECORDING_FINISHING;
+    fx_z63_r3d_ne_tick();
+    assert(g_file_type == 7u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED);
+    g_rec_phase = FX_Z63_RECORDING_IDLE;
+    fx_z63_r3d_ne_tick();
+    fx_z63_r3d_ne_tick();
+    assert(g_file_type == 2u && g_selector_writes == 4 && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+    g_master_on = 1;
+
+    /* The user can change the format before the first idle tick. */
+    assert(enable_r3d(&owner) == FX_OK);
+    g_rec_phase = FX_Z63_RECORDING_ACTIVE;
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_BUSY);
+    g_file_type = 4u;
+    g_rec_phase = FX_Z63_RECORDING_IDLE;
+    fx_z63_r3d_ne_tick();
+    assert(g_file_type == 4u && g_selector_writes == 5 && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+
+    /* Failed SET leaves no stale backup; failed undo must not drop a live writer. */
+    g_file_type_set_ok = 0;
+    assert(enable_r3d(&owner) == FX_IO);
     assert(fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+    g_file_type_set_ok = 1;
+    g_file_type = 1u;
+    assert(enable_r3d(&owner) == FX_OK);
+    g_file_type_set_ok = 0;
+    fx_z63_r3d_ne_service.stop();
+    assert(g_file_type == 7u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED);
+    g_file_type_set_ok = 1;
+    fx_z63_r3d_ne_tick();
+    assert(g_file_type == 1u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+
+    /* A torn writer restore can resume without repeating a selector write. */
+    assert(enable_r3d(&owner) == FX_OK);
+    g_patch_count = 0;
+    g_fail_patch_at = 8;
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_IO);
+    assert(g_file_type == 1u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_FOREIGN);
+    assert(fx_z63_r3d_ne_apply(&io, 0) != 0);
+    g_file_type = 4u;
+    uint32_t target = g_slot_words[20];
+    g_slot_words[20] = 0u;
+    fx_z63_r3d_ne_tick();
+    assert(g_slot_words[20] == 0u && !memcmp(g_cave + 0x284u, "NR3D", 4u));
+    g_slot_words[20] = target;
+    fx_z63_r3d_ne_tick();
+    assert(g_file_type == 4u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+
+    /* A mixed image present before undo is never treated as our interrupted write. */
+    assert(enable_r3d(&owner) == FX_OK);
+    g_file_type = 3u;
+    target = g_slot_words[20];
+    g_slot_words[20] = k_r3d_slots[20].stock;
+    fx_z63_r3d_ne_service.stop();
+    fx_z63_r3d_ne_tick();
+    assert(fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_FOREIGN);
+    g_slot_words[20] = target;
+    fx_z63_r3d_ne_tick();
+    assert(g_file_type == 3u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+
+    /* Neither a bare selector nor an identical pre-existing image is ours. */
+    g_file_type = 7u;
+    int writes = g_selector_writes;
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_OK);
+    assert(enable_r3d(&owner) != FX_OK);
+    assert(g_file_type == 7u && g_selector_writes == writes);
+    g_file_type = 2u;
+    assert(fx_z63_r3d_ne_apply(&io, 1) == 0);
+    assert(enable_r3d(&owner) == FX_CAPABILITY);
+    fx_z63_r3d_ne_service.stop();
+    assert(g_selector_writes == writes && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED);
+    assert(fx_z63_r3d_ne_apply(&io, 0) == 0);
     for (uint32_t i = 0u; i < 3u; ++i)
         assert(g_prores_words[i] == k_prores_stock[i]);
 
@@ -689,7 +795,7 @@ class NrawTierAndR3dNeTests(unittest.TestCase):
                     'fx_z63_r3d_ne_detect',
                     'fx_z63_r3d_ne_apply',
                     'fx_z63_r3d_ne_io',
-                    'fx_z63_r3d_ne_mark_app_ready',
+                    'fx_z63_r3d_ne_tick',
                 ):
                     self.assertIn(f' {sym}', syms, f'missing exported symbol {sym}')
 

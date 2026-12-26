@@ -1,16 +1,16 @@
 /* Z6III C2.01 core plugin services: camera.plugin.callback v1,
  * camera.card.config v1, and z63.file v1. Zero .data/.bss. */
 #include "z63_features.h"
+#include "module_services/core/power_status.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 #include "fenestra_resources.h"
-#include "module_services/core/power_status.h"
 
 extern int fx_z63_app_ready(void);
 
-int32_t fx_z63_module_card_open(const char *path, uint32_t flags, uint32_t attr) {
+int32_t fx_z63_plugin_card_open(const char *path, uint32_t flags, uint32_t attr) {
     if (!path || fx_port_media_removed() || !fx_z63_app_ready()) return -1;
-    if ((flags & 0x300u) && fx_z63_port_master_on()) {
+    if (flags & 0x300u) {
         static const char dir[] = "FENESTRA\\";
         uint32_t i = 0u;
         if (path[0] && path[1] == ':' && path[2] == '\\') {
