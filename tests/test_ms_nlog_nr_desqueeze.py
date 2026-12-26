@@ -369,11 +369,24 @@ static void test_nlog_nr(void) {
     g_route_word = 0x14000000u;
 }
 
+static void check_stock_playback(void) {
+    /* Neither a live LCD mapping nor a large playback rectangle proves the destination. */
+    for (uint64_t first = 0u; first <= 2u; ++first) {
+        uint8_t pb[0x1c] = {0}, expected[sizeof(pb)];
+        pb_put16(pb + 10, 2048); pb_put16(pb + 12, 1360);
+        memcpy(expected, pb, sizeof(pb));
+        g_pb_call_count = 0;
+        assert(fx_z63_desq_pb_fit(first, 1u, 3u, 4u, (uint64_t)(uintptr_t)pb, 0u, 0u, 0u) == pb);
+        assert(g_pb_call_count == 1 && !memcmp(pb, expected, sizeof(pb)));
+    }
+}
+
 static void test_desqueeze(void) {
     FxPlatformOwner own = {.owner = 1u, .generation = 1u};
     FxServiceRequest q; FxServiceReply a;
     int32_t detail = -1;
     assert(fx_z63_desq_routes_check(&detail) == 0u && detail == 0);
+    check_stock_playback();
 
     /* Reject bad reserved / invalid rows */
     FxDesqueezeSet req = {0};
@@ -397,6 +410,12 @@ static void test_desqueeze(void) {
     FxDesqueezeStatus st;
     memcpy(&st, a.data, sizeof(st));
     assert(st.active == 1u && st.packed_rows == packed && st.route_status == 0u);
+    check_stock_playback();
+    for (uint64_t output = 1u; output <= 2u; ++output) {
+        FxZ63DesqRect other = {0u, 54u, 1024u, 630u};
+        (void)fx_z63_desq_window(output, 1u, 0u, (uint64_t)(uintptr_t)&other, 0u, 0u, 0u, 0u);
+        assert(other.y0 == 54u && other.y1 == 630u);
+    }
 
     /* mask_bits signals change (5) then steady (0) */
     uint32_t mb = fx_z63_desq_mask_bits(0u);
@@ -407,6 +426,10 @@ static void test_desqueeze(void) {
     FxZ63DesqRect rect = {0u, 54u, 1024u, 630u};
     assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u, 0u, 0u, 0u) == &rect);
     assert(rect.y0 == 150u && rect.y1 == 534u);
+    check_stock_playback();
+    g_master_on = 0;
+    check_stock_playback();
+    g_master_on = 1;
 
     /* AF remap */
     uint16_t af_c[4] = {512u, 342u, 0u, 0u};
@@ -447,17 +470,11 @@ static void test_desqueeze(void) {
     assert(g_lv_window == (((uint64_t)150u << 16) | ((uint64_t)1024u << 32) | ((uint64_t)534u << 48)));
     assert(fx_z63_desq_mask_bits(0u) == 0u); /* h265_view 2 -> 0 */
 
-    /* pb_fit caps oversized frame */
-    uint8_t pb[0x1c] = {0};
-    pb_put16(pb + 6, 0); pb_put16(pb + 8, 0);
-    pb_put16(pb + 10, 2048); pb_put16(pb + 12, 1360);
-    g_pb_call_count = 0;
-    (void)fx_z63_desq_pb_fit(1u, 2u, 3u, 4u, (uint64_t)(uintptr_t)pb, 0u, 0u, 0u);
-    int16_t nw = (int16_t)(pb[10] | (pb[11] << 8)) - (int16_t)(pb[6] | (pb[7] << 8));
-    assert(nw > 0 && nw < 2048);
+    check_stock_playback();
 
     /* stop() resets and fails closed */
     fx_z63_desqueeze_service.stop();
+    check_stock_playback();
     FxZ63DesqRect rect2 = {0u, 54u, 1024u, 630u};
     (void)fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect2, 0u, 0u, 0u, 0u);
     assert(rect2.y0 == 54u && rect2.y1 == 630u);
