@@ -10,9 +10,44 @@
     (1u << FX_Z63_MENU_PLACE_CAT_SYSTEM) | \
     (1u << FX_Z63_MENU_PLACE_OWN_PAGE) | \
     (1u << FX_Z63_MENU_PLACE_NATIVE_SETUP) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST) | \
+    (1u << FX_Z63_MENU_PLACE_RETIRED_12) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE) | \
+    (1u << FX_Z63_MENU_PLACE_NATIVE_AF_ROW) | \
     (1u << FX_Z63_MENU_PLACE_CAT_ASSIST) | \
     (1u << FX_Z63_MENU_PLACE_CAT_DEBUG) | \
     (1u << FX_Z63_MENU_PLACE_CAT_OTHER))
+
+/* Map native-page placement requests to their corresponding category page when
+ * the stock-page hook for that slot is not directly attached. */
+static uint32_t effective_place(uint32_t place) {
+    switch (place) {
+    case FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE:
+    case FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA:
+    case FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE:
+        return FX_Z63_MENU_PLACE_CAT_PHOTO;
+    case FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW:
+    case FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA:
+    case FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE:
+    case FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE:
+    case FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW:
+    case FX_Z63_MENU_PLACE_RETIRED_12:
+        return FX_Z63_MENU_PLACE_CAT_VIDEO;
+    case FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST:
+        return FX_Z63_MENU_PLACE_CAT_ASSIST;
+    case FX_Z63_MENU_PLACE_NATIVE_AF_ROW:
+        return FX_Z63_MENU_PLACE_CAT_FOCUS;
+    default:
+        return place;
+    }
+}
 
 static int id_eq(const char *a, const char *b) {
     for (uint32_t i = 0u; i < FX_Z63_MENU2_ID_BYTES; ++i) {
@@ -32,16 +67,18 @@ static void free_slot(FxZ63Menu2State *m, uint32_t idx) {
         fx_port_release(sl->list_labels);
         sl->list_labels = 0;
     }
-    if (sl->gate_code >= Z63_MENU2_GATE_BASE && sl->gate_code < Z63_MENU2_GATE_BASE + 64u)
-        m->gate_used &= ~(UINT64_C(1) << (sl->gate_code - Z63_MENU2_GATE_BASE));
+    if (sl->gate_code >= Z63_MENU2_GATE_BASE && sl->gate_code < Z63_MENU2_GATE_BASE + Z63_MENU2_SLOTS) {
+        uint32_t bit_idx = sl->gate_code - Z63_MENU2_GATE_BASE;
+        m->gate_used[bit_idx >> 6] &= ~(UINT64_C(1) << (bit_idx & 63u));
+    }
     memset(sl, 0, sizeof(*sl));
 }
 
 static uint32_t alloc_gate_code(FxZ63Menu2State *m) {
-    for (uint32_t i = 0u; i < 64u; ++i) {
-        uint64_t bit = UINT64_C(1) << i;
-        if (!(m->gate_used & bit)) {
-            m->gate_used |= bit;
+    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
+        uint64_t bit = UINT64_C(1) << (i & 63u);
+        if (!(m->gate_used[i >> 6] & bit)) {
+            m->gate_used[i >> 6] |= bit;
             return Z63_MENU2_GATE_BASE + i;
         }
     }
@@ -190,7 +227,7 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     sl->owner = owner ? owner->owner : 0u;
     sl->generation = owner ? owner->generation : 0u;
     sl->token = token;
-    sl->place = row.place;
+    sl->place = effective_place(row.place);
     sl->control = row.control;
     sl->order = (uint32_t)row.order;
     sl->option_count = row.option_count;

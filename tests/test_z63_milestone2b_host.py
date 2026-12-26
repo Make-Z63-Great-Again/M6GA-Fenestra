@@ -81,6 +81,12 @@ const FxZ63ModuleService fx_z63_video_log_display_service = { .call = stub_ms_ca
 const FxZ63ModuleService fx_z63_opengate_service = { .call = stub_ms_call, .stop = stub_ms_stop };
 void fx_z63_burst_c40_shutdown(void) {}
 void fx_z63_gyro_tick(void) {}
+void fx_z63_ai_native_stop(void) {}
+void fx_z63_monitor_native_stop(void) {}
+void fx_z63_photo_native_stop(void) {}
+void fx_z63_imenu_stop(void) {}
+void fx_z63_video_native_stop(void) {}
+void fx_z63_menu_clear_page_overrides(void) {}
 
 static FxNamedBinding make_b(uint32_t id) {
     FxNamedBinding b;
@@ -276,6 +282,14 @@ void fx_z63_font_autoload(FxPortState *s) { (void)s; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
+void fx_z63_bind_core_menu_help(FxPortState *s) { (void)s; }
+int fx_z63_video_native_init(void) { return 0; }
+int fx_z63_imenu_init(void) { return 0; }
+int fx_z63_photo_native_init(const void *cfg, const void *ops) { (void)cfg; (void)ops; return 0; }
+int fx_z63_monitor_native_init(const void *ops) { (void)ops; return 0; }
+int fx_z63_monitor_page_active(uint64_t w) { (void)w; return 0; }
+void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t w)) { (void)cb; }
+int fx_z63_ai_native_init(void) { return 0; }
 FxResult fx_z63_gate_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 FxResult fx_z63_menu_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 FxResult fx_z63_font_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }

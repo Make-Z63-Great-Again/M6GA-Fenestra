@@ -1,6 +1,12 @@
 #include "services.h"
 #include "display_scene.h"
 #include "rewrite_port.h"
+#include "../native_menus/native_page_override.h"
+#include "../native_menus/video_native_pages.h"
+#include "../native_menus/imenu_strip.h"
+#include "../native_menus/photo_native_pages.h"
+#include "../native_menus/monitor_native_pages.h"
+#include "../native_menus/ai_native_pages.h"
 #include <stdatomic.h>
 
 enum { MS_COUNT = FX_Z63_MS_END - 1u };
@@ -107,6 +113,12 @@ void fx_z63_module_services_stop_all(void) {
     fx_z63_burst_c40_shutdown();
     fx_z63_rewrite_shutdown();
     fx_z63_display_scene_stop_all();
+    fx_z63_ai_native_stop();
+    fx_z63_monitor_native_stop();
+    fx_z63_photo_native_stop();
+    fx_z63_imenu_stop();
+    fx_z63_video_native_stop();
+    fx_z63_menu_clear_page_overrides();
 }
 
 void fx_z63_module_services_tick(void) {

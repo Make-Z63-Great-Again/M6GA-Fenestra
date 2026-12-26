@@ -1420,6 +1420,60 @@
       "before": "0x140001db",
       "link": false,
       "symbol": "fx_z63_og_tail_da18"
+    },
+    {
+      "site": "0x40480568",
+      "before": "0x94011630",
+      "link": true,
+      "symbol": "fx_z63_imenu_strip"
+    },
+    {
+      "site": "0x40480570",
+      "before": "0x97ffe39d",
+      "link": true,
+      "symbol": "fx_z63_imenu_labels"
+    },
+    {
+      "site": "0x40486a04",
+      "before": "0x97fdfabe",
+      "link": true,
+      "symbol": "fx_z63_imenu_bind0"
+    },
+    {
+      "site": "0x40486a98",
+      "before": "0x97fdfa99",
+      "link": true,
+      "symbol": "fx_z63_imenu_bind1"
+    },
+    {
+      "site": "0x40505d08",
+      "before": "0x940000c2",
+      "link": true,
+      "symbol": "fx_z63_imenu_dial_cur_gate"
+    },
+    {
+      "site": "0x40505eb0",
+      "before": "0x97fffb59",
+      "link": true,
+      "symbol": "fx_z63_imenu_prev"
+    },
+    {
+      "site": "0x40505ec4",
+      "before": "0x97fffb71",
+      "link": true,
+      "symbol": "fx_z63_imenu_next"
+    },
+    {
+      "site": "0x40505f68",
+      "before": "0x97fbe761",
+      "link": true,
+      "symbol": "fx_z63_imenu_apply"
+    },
+    {
+      "site": "0x40505f70",
+      "before": "0x94000028",
+      "link": true,
+      "symbol": "fx_z63_imenu_match"
     }
   ]
 }

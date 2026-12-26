@@ -683,6 +683,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     if target == 'z63-c201':
         port_defines.append('FX_Z63_SHUTDOWN_CLEANUP=1')
     if port_version:
+        from module_header import parse_port_version
+        parse_port_version(port_version)
         port_defines.append(f'FX_PORT_VERSION_STR={json.dumps(port_version)}')
     core, payload = read_core(core_dir.resolve(strict=True))
     out = new_output(destination, overwrite=overwrite)
@@ -794,9 +796,22 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/opengate_hooks.c',
         'src/platform/z63_c201/module_services/opengate_af.c',
         'src/platform/z63_c201/module_services/opengate_gates.S',
+        'src/platform/z63_c201/native_menus/native_page_override.c',
+        'src/platform/z63_c201/native_menus/video_native_pages.c',
+        'src/platform/z63_c201/native_menus/video_native_pages_build.c',
+        'src/platform/z63_c201/native_menus/imenu_strip.c',
+        'src/platform/z63_c201/native_menus/imenu_strip_tables.c',
+        'src/platform/z63_c201/native_menus/imenu_strip_gates.S',
+        'src/platform/z63_c201/native_menus/photo_native_pages.c',
+        'src/platform/z63_c201/native_menus/photo_native_pages_layout.c',
+        'src/platform/z63_c201/native_menus/monitor_native_pages.c',
+        'src/platform/z63_c201/native_menus/monitor_native_pages_layout.c',
+        'src/platform/z63_c201/native_menus/ai_native_pages.c',
+        'src/platform/z63_c201/native_menus/ai_native_pages_build.c',
     ) if target == 'z63-c201' else ()
     z63_ms_includes = (
         native / 'bindings',
+        ROOT / 'src/platform/z63_c201/native_menus',
         ROOT / 'src/platform/z63_c201/module_services',
         ROOT / 'src/platform/z63_c201/module_services/port_abi',
         ROOT / 'src/platform/z63_c201/module_services/core',

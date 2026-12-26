@@ -81,7 +81,7 @@ static const FxPortHal z63_hal = {
         .nav_compact_prefix = 14u, .nav_compact_terminal_index = 55u,
         .page_close_cb = UINT64_C(0x403c32c8), .entry_link_action = 0u,
         .setup_row_id_fenestra = 0x7ff0u, .setup_row_id_wonder = 0u,
-        .feature_text_slots = 544u,
+        .feature_text_slots = 960u,
     },
     .ui = {
         .current_page = fx_z63_current_page, .layout = &z63_ui_layout, .visibility = &z63_ui_visibility,

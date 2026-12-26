@@ -2,8 +2,15 @@
  * gate/font/first-boot ticks, PLUGINS subdir probing, and safe shutdown.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "native_menus/video_native_pages.h"
+#include "native_menus/imenu_strip.h"
+#include "native_menus/photo_native_pages.h"
+#include "native_menus/monitor_native_pages.h"
+#include "native_menus/ai_native_pages.h"
 #include "z63_debug_control.h"
 #include "fenestra_memory.h"
+
+extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
 
 #ifdef FX_CARD_PORT_INPUTS
 extern int fx_card_port_card_mounted(void);
@@ -170,6 +177,23 @@ static void z63_on_menu_attached(FxPortState *s) {
     if (bank) fs->font.stock_font_default = bank->font_default;
     if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire))
         fx_port_set_text_font_id(s, Z63_FONT_FID_ZH_CN);
+    fx_z63_bind_core_menu_help(s);
+    (void)fx_z63_video_native_init();
+    (void)fx_z63_imenu_init();
+    FxZ63PhotoNativeConfig pcfg;
+    memset(&pcfg, 0, sizeof(pcfg));
+    pcfg.raw_text       = Z63_TEXT_PHOTO_NATIVE_BASE + 0u;
+    pcfg.text_43        = Z63_TEXT_PHOTO_NATIVE_BASE + 1u;
+    pcfg.text_239       = Z63_TEXT_PHOTO_NATIVE_BASE + 2u;
+    pcfg.text_6524      = Z63_TEXT_PHOTO_NATIVE_BASE + 3u;
+    pcfg.sdr_row_text   = Z63_TEXT_PHOTO_NATIVE_BASE + 4u;
+    pcfg.sdr_title_text = Z63_TEXT_PHOTO_NATIVE_BASE + 5u;
+    pcfg.sdr_jpeg_text  = Z63_TEXT_PHOTO_NATIVE_BASE + 6u;
+    pcfg.sdr_heif_text  = Z63_TEXT_PHOTO_NATIVE_BASE + 7u;
+    (void)fx_z63_photo_native_init(&pcfg, 0);
+    (void)fx_z63_monitor_native_init(0);
+    fx_z63_blacklevel_set_monitor_cb(fx_z63_monitor_page_active);
+    (void)fx_z63_ai_native_init();
 }
 
 static const char *z63_module_subdir(FxPortState *s) {
