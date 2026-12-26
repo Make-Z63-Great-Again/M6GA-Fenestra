@@ -1,5 +1,5 @@
 /* End-to-end host fixture: real callback, service and portable module.
- * Only the gate, firmware memory, settings and card transport are simulated. */
+ * Firmware memory, the settings backend and card transport are simulated. */
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
@@ -14,32 +14,24 @@
 extern int fenestra_module_entry(const FxModuleServices *base);
 extern FxResult invoke(FxPlatformOwner *, const FxServiceRequest *, FxServiceReply *);
 extern void stop(void);
-static FxPortState port;
-static FxZ63FeatureState fs;
+extern FxZ63FeatureState *fn3_test_init_menu(int mixed);
+extern void fn3_test_click_gate(const FxZ63Menu2Slot *slot);
+extern void fn3_test_readonly(unsigned i, const FxZ63Menu2Slot *slot);
+static FxZ63FeatureState *fs;
 static FxPlatformOwner owner = {.owner = 1, .generation = 1};
-static uint64_t cookie;
-static int ready, gate, guard = 1, power_ok = 1, mounted = 1;
+static uint64_t cookie, menu_cookie, gate_cookie;
+static int ready, guard = 1, power_ok = 1, mounted = 1;
 static unsigned io, writes, failures, attempts, acks, bad_probe;
 static uint32_t settings[3] = {9, 0, 18};
 static const uint32_t keys[3] = {Z63_FN3_KEY_F2, Z63_FN3_KEY_F3, Z63_FN3_KEY_G2};
 _Atomic uint32_t fx_port_media_lost;
-FxPortState *fx_port_state(void) { return &port; }
 int fx_z63_app_ready(void) { return ready; }
-int fx_z63_port_master_on(void) { return fs.gate.master_on && !fx_port_media_lost; }
 int fx_port_nvm_guard_active(void) { return guard; }
 int power_status_refuses(uint32_t k) { assert(k == POWER_WRITE_SETTINGS); return !power_ok; }
 FxCardMountState fx_card_port_boot_status(void) {
     assert(ready && !fx_port_media_lost);
     return mounted ? FX_CARD_MOUNT_READY : FX_CARD_MOUNT_FAILED;
 }
-uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *f, const char *id) {
-    assert(f == &fs && !strcmp(id, "fn3.gate"));
-    return gate < 0 ? 0u : 99u;
-}
-int fx_z63_gate_get_feature(FxZ63FeatureState *f, uint32_t code) {
-    assert(f == &fs && code == 99); return gate;
-}
-
 /* The branch and veneer exist in host memory only. */
 typedef struct { uint64_t gate; uint32_t site, before, link, reserved; } FxPortRoute;
 const FxPortRoute fx_card_port_routes[1] = {{0x100000120ull, Z63_FN3_HOOK_SITE, Z63_FN3_HOOK_STOCK, 0, 0}};
@@ -132,7 +124,23 @@ static void run(unsigned ticks) {
         if (a->sequence == q->sequence) continue;
         *a = (FxServiceReply){.sequence = q->sequence};
         if (q->arg[0] == FX_BIND_OPEN) {
-            a->value[0] = !strcmp((char *)q->data, FX_Z63_CALLBACK_BINDING) ? 1 : 2;
+            assert(q->arg[1] == 1 && q->bytes == 64);
+            const char *name = (const char *)q->data;
+            if (!strcmp(name, FX_Z63_CALLBACK_BINDING)) a->value[0] = 1;
+            else if (!strcmp(name, FX_Z63_FN3_BINDING)) a->value[0] = 2;
+            else if (!strcmp(name, FX_Z63_MENU_BINDING)) {
+                a->result = fx_z63_menu_resource(0, FX_RESOURCE_ATTACH, 0, &owner, 3, &menu_cookie, 0, 0);
+                a->value[0] = 3;
+            } else if (!strcmp(name, FX_Z63_GATE_BINDING)) {
+                a->result = fx_z63_gate_resource(0, FX_RESOURCE_ATTACH, 0, &owner, 4, &gate_cookie, 0, 0);
+                a->value[0] = 4;
+            } else assert(0);
+        } else if (q->arg[1] == 3) {
+            a->result = fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 3, &menu_cookie, q, a);
+            assert(a->result == FX_OK || a->result == FX_EMPTY);
+        } else if (q->arg[1] == 4) {
+            a->result = fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, &owner, 4, &gate_cookie, q, a);
+            assert(a->result == FX_OK);
         } else if (q->arg[1] == 1) {
             if (q->arg[2] == FX_Z63_CB_ACK) {
                 FxZ63CallbackAck ack;
@@ -156,13 +164,59 @@ static void run(unsigned ticks) {
     }
 }
 
+static FxZ63Menu2Slot *find_row(const char *id, uint32_t place, uint32_t control) {
+    FxZ63Menu2Slot *rows[4];
+    assert(fx_z63_menu2_place_slots(fs, place, rows, 4) == 1);
+    FxZ63Menu2Slot *row = rows[0];
+    assert(!strcmp(row->id, id) && row->control == control && row->owner == owner.owner);
+    for (unsigned lang = 0; lang < 2; ++lang) {
+        unsigned n = 0;
+        while (n < FX_Z63_MENU2_HELP_UTF16 && row->help[lang][n]) ++n;
+        assert(n && n <= 30);
+    }
+    return row;
+}
+
+static void check_status(const uint16_t *text) {
+    const char *ids[] = {"fn3.f2", "fn3.f3", "fn3.g2"};
+    const unsigned pages[] = {0x1e5, 0x1ee, 0x211};
+    for (unsigned i = 0; i < 3; ++i) {
+        FxZ63Menu2Slot *row = find_row(ids[i], FX_Z63_MENU_PLACE_NATIVE_PAGE(2, pages[i]),
+                                      FX_Z63_MENU2_CONTROL_STATUS);
+        assert(row->option_count == 1);
+        fn3_test_readonly(i, row);
+        for (unsigned j = 0; j < FX_Z63_MENU2_OPTION_UTF16; ++j) {
+            assert(text[j] == row->options[0][j]);
+            if (!text[j]) break;
+        }
+    }
+}
+
+static void toggle(unsigned on) {
+    FxZ63Menu2Slot *row = find_row("fn3.gate", FX_Z63_MENU_PLACE_CAT_ASSIST, FX_Z63_MENU2_CONTROL_TOGGLE);
+    uint32_t code = fx_z63_gate_lookup_code(fs, "fn3.gate");
+    assert(code && code == row->gate_code && row->value != on);
+    assert(fx_z63_gate_get_feature(fs, code) != (int)on);
+    fn3_test_click_gate(row);
+    assert(row->value == on);
+    for (unsigned tick = 0; tick < 32 && fx_z63_gate_get_feature(fs, code) != (int)on; ++tick) run(1);
+    assert(fx_z63_gate_get_feature(fs, code) == (int)on && !row->event_count);
+}
+
+static void check_off(void) {
+    FxZ63Menu2Slot *row = find_row("fn3.gate", FX_Z63_MENU_PLACE_CAT_ASSIST, FX_Z63_MENU2_CONTROL_TOGGLE);
+    assert(!row->value && !fx_z63_gate_get_feature(fs, row->gate_code));
+    assert(!fx_z63_fn3_report_slot()[0]);
+    check_status(u"未开启");
+}
+
 static void check_sequences(void) {
     FxServiceReply a = {0};
     FxServiceRequest q = {0};
     FxZ63CallbackFeature req = {FX_Z63_CB_FN3, 0};
     q.bytes = sizeof(req); memcpy(q.data, &req, sizeof(req));
     q.arg[2] = FX_Z63_CB_POLL;
-    gate = 1;
+    toggle(1);
     assert(cb(&q, &a) == FX_OK && a.value[0]);
     uint32_t old = (uint32_t)a.value[0];
     assert(cb(&q, &a) == FX_OK && !a.value[0]);
@@ -180,21 +234,32 @@ static void check_sequences(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 2) {
+    if (argc >= 2) {
         trace = fopen(argv[1], "wb");
         assert(trace);
     }
-    port.feature_state = &fs;
-    fs.gate.master_on = fs.gate.booted = 1;
-    fx_z63_core_svcs_init(&fs);
+    fs = fn3_test_init_menu(argc == 3 && !strcmp(argv[2], "--mixed"));
+    fx_z63_core_svcs_init(fs);
     assert(fx_z63_callback_resource(0, FX_RESOURCE_ATTACH, 0, &owner, 1, &cookie, 0, 0) == FX_OK);
     FxZ63Fn3Ops ops = {.setting_get = get, .setting_set = set};
     fx_z63_fn3_set_ops(&ops);
+    assert(!fx_z63_gate_lookup_code(fs, "fn3.gate"));
+    run(32);
+    check_status(u"未开启");
+    assert(fx_z63_gate_lookup_code(fs, "fn3.gate") != Z63_MENU2_GATE_BASE + Z63_GATE_NRAW_OPENGATE_INDEX);
+    assert(fx_z63_gate_set_feature(fx_port_state(), Z63_MENU2_GATE_BASE + Z63_GATE_NRAW_OPENGATE_INDEX, 1)
+           == Z63_GATE_ERR_NOT_FOUND);
+    assert(!io && !acks && !fx_z63_fn3_report_slot()[0]);
+    toggle(1); run(16);
+    assert(!io && !acks && !fx_z63_fn3_report_slot()[0]);
+    toggle(0); run(16);
+    ready = fs->gate.booted = 1;
 #ifdef FN3_TEST_NO_SITES
     assert(!fx_z63_fn3_sites_present());
-    ready = gate = 1;
+    toggle(1);
     run(24);
-    assert(acks == 1 && failures == 1 && !fx_z63_fn3_report_slot()[0]);
+    assert(acks == 2 && failures == 2);
+    check_off();
     FxServiceRequest probe = {0};
     FxServiceReply absent = {.value = {1, 1}};
     probe.arg[2] = FX_Z63_FN3_REPORT_SIZE;
@@ -213,22 +278,25 @@ int main(int argc, char **argv) {
     veneer[4] ^= 4u; assert(!fx_z63_fn3_sites_present()); veneer[4] ^= 4u;
     site[0] ^= 1; assert(!fx_z63_fn3_sites_present()); site[0] ^= 1;
     uint32_t *slot = fx_z63_fn3_report_slot();
-    gate = 1; run(16); ready = 1; gate = -1; run(12); gate = 0; run(12);
+    run(12);
     assert(!io && !acks && !slot[0]);
     Fn3PolicyCfg original, saved;
     const uint32_t values[] = {4, 0, 0};
     fn3_cfg_build(&original, 1, 1, values);
     files[CFG].len = sizeof(original); memcpy(files[CFG].data, &original, sizeof(original));
-    guard = 0; gate = 1; run(24);
-    assert(!io && !slot[0] && failures == 1);
-    guard = 1; gate = 0; run(16);
+    guard = 0; toggle(1); run(24);
+    assert(!io && failures == 2);
+    check_off();
+    guard = 1;
     for (bad_probe = 1; bad_probe <= 2; ++bad_probe) {
         unsigned before = failures;
-        gate = 1; run(24); gate = 0; run(16);
+        toggle(1); run(32);
+        check_off();
         assert(failures == before + 2 && !io && !writes && !slot[0]);
     }
-    bad_probe = 0; gate = 1; run(40);
+    bad_probe = 0; toggle(1); run(40);
     assert(slot[0] && writes == 1 && settings[0] == 4 && settings[2] == 18);
+    check_status(u"已启用");
     FxServiceRequest restricted = {0};
     FxServiceReply reply = {0};
     restricted.arg[2] = FX_Z63_FN3_CODE_WRITE;
@@ -247,31 +315,40 @@ int main(int argc, char **argv) {
     assert(fn3_cfg_parse(&saved, files[CFG].data, files[CFG].len));
     assert(saved.valid_mask == 5 && saved.values[2] == 34 && saved.values[0] == 4);
     unsigned successful = attempts; run(20); assert(attempts == successful && slot[1]);
-    gate = 0; run(20);
+    toggle(0); run(20);
     assert(!slot[0] && !slot[1] && settings[0] == 9 && settings[2] == 34);
-    settings[2] = 18; gate = 1; run(32);
+    settings[2] = 18; toggle(1); run(32);
     assert(slot[0] && settings[0] == 4 && settings[2] == 34);
     veneer[5] ^= 1; run(4); assert(!slot[0] && settings[0] == 9 && settings[2] == 18);
-    veneer[5] ^= 1; gate = 0; run(20);
+    veneer[5] ^= 1; toggle(0); run(20);
     /* A packaged '0' stays off until an actual assignment has been saved. */
     files[CFG].data[0] = '0'; files[CFG].len = 1;
-    gate = 1; run(24);
+    toggle(1); run(24);
     assert(!slot[0] && attempts == successful);
+    check_status(u"未分配");
     FxZ63Fn3ReportState on = {.enabled = 1};
     restricted.arg[2] = FX_Z63_FN3_SET_REPORT;
     restricted.bytes = sizeof(on); memcpy(restricted.data, &on, sizeof(on));
     assert(invoke(&owner, &restricted, &reply) == FX_CAPABILITY && !slot[0]);
+    /* Changes below come from the settings fixture. Status rows have no
+     * picker or assignment handler, and clicking them must not save. */
+    run(12); assert(!slot[0] && attempts == successful);
     settings[1] = 24; fault = PROMOTE; run(18);
     assert(!slot[0] && attempts > successful && files[CFG].data[0] == '0');
     fault = 0; run(20);
     assert(slot[0] && fn3_cfg_parse(&saved, files[CFG].data, files[CFG].len));
     assert(saved.valid_mask == 2 && saved.values[1] == 24);
-    gate = 0; run(16);
-    assert(!slot[0]); settings[1] = 0;
+    settings[0] = 4; settings[2] = 34; run(24);
+    assert(fn3_cfg_parse(&saved, files[CFG].data, files[CFG].len) && saved.valid_mask == 7);
+    assert(saved.values[0] == 4 && saved.values[1] == 24 && saved.values[2] == 34);
+    check_status(u"已启用");
+    assert(fx_z63_menu2_reset_gates(fs) == Z63_GATE_OK);
+    run(32); check_off();
+    settings[0] = 9; settings[1] = 0; settings[2] = 18;
     successful = attempts;
     files[CFG].data[0] = '1'; files[CFG].len = 1;
-    fault = READ_FAIL; gate = 1; run(24); assert(!slot[0]);
-    fault = 0; gate = 0; run(16); gate = 1; run(24); assert(slot[0]);
+    fault = READ_FAIL; toggle(1); run(32); check_off();
+    fault = 0; toggle(1); run(24); assert(slot[0]);
     settings[1] = 24; fault = REMOVE;
     while (!fx_port_media_lost && attempts < successful + 2) {
         run(1);
@@ -279,7 +356,7 @@ int main(int argc, char **argv) {
     }
     assert(fx_port_media_lost); stop();
     assert(!slot[0] && files[CFG].data[0] == '1');
-    fx_port_media_lost = 0; gate = 0; run(20);
+    fx_port_media_lost = 0; toggle(0); run(20);
     check_sequences();
     if (trace) assert(!fclose(trace));
     puts("PASS Fn3 input lifecycle, managed restore, media rollback, owner generations");
