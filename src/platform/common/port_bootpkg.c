@@ -417,18 +417,39 @@ FxResult fx_port_bootpkg_finish(FxBootPkg *p) {
     return r;
 }
 
+/* Compare the already buffered header across a retained power cycle. It is a
+ * package change indicator, not authentication or physical card identity. */
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) || defined(FX_BOOTPKG_SESSION_TEST)
+static int package_changed(uint8_t saved[FX_BOOTPKG_HEADER_BYTES], const uint8_t *header) {
+    if (saved[0]) return !header || memcmp(saved, header, FX_BOOTPKG_HEADER_BYTES) != 0;
+    if (header) memcpy(saved, header, FX_BOOTPKG_HEADER_BYTES);
+    return 0;
+}
+#endif
+
 FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer) {
     if (!out) return FX_ARGUMENT;
     memset(out, 0, sizeof(*out));
     if (!identity) return FX_ARGUMENT;
     out->observer = observer;
+    out->fd = -1;
     FxResult r = pkg_open(out);
-    if (r != FX_OK) { memset(out, 0, sizeof(*out)); return r; }
-    out->bounce_raw = fx_port_allocate(READ_BYTES + 511u);
+    if (r == FX_OK) out->bounce_raw = fx_port_allocate(READ_BYTES + 511u);
     uint8_t prefix[FX_BOOTPKG_HEADER_BYTES + FX_BOOTPKG_MAX_ENTRIES * FX_BOOTPKG_ENTRY_BYTES];
     uint32_t total = 0u;
-    r = out->bounce_raw ? pkg_read(out, prefix, FX_BOOTPKG_HEADER_BYTES, 0) : FX_BUDGET;
+    if (r == FX_OK) r = out->bounce_raw ? pkg_read(out, prefix, FX_BOOTPKG_HEADER_BYTES, 0) : FX_BUDGET;
     if (r == FX_OK) r = check_header(prefix, FX_BOOTPKG_HEADER_BYTES, identity, out, &total);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxPortState *s = fx_port_state();
+    _Static_assert(sizeof(s->retained_header) == FX_BOOTPKG_HEADER_BYTES, "retained package header");
+    if (s && r != FX_INTERRUPTED && r != FX_BUDGET &&
+        package_changed(s->retained_header, r == FX_OK ? prefix : 0)) {
+        FxResult closed = fx_port_bootpkg_finish(out);
+        fx_port_latch_loss(fx_port_core_startup(s));
+        memset(out, 0, sizeof(*out));
+        return closed == FX_OK ? FX_INTERRUPTED : closed;
+    }
+#endif
     if (r == FX_OK && total <= SNAPSHOT_BYTES) out->raw = fx_port_allocate(total + 1u);
     if (r == FX_OK && out->raw) {
         memcpy(out->raw, prefix, FX_BOOTPKG_HEADER_BYTES);

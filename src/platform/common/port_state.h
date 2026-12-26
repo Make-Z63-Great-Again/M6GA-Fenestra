@@ -83,6 +83,9 @@ struct FxPortState {
     uint64_t guard_ticks, finish_ticks;
     uint32_t replay_pairs;
     FxResult bootpkg_result;
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    uint8_t retained_header[128];
+#endif
 };
 _Static_assert(offsetof(FxPortState, setup) == 0, "Setup descriptor prefix at offset 0");
 
