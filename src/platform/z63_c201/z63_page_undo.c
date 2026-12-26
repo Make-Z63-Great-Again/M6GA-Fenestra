@@ -2,6 +2,7 @@
  * route uninstall and control-page cleanup. Compiled only into Z6III PIE Port. */
 #include "card_boot_profile.h"
 #include "card_boot_native.h"
+#include "z63_c201_addrs.h"
 #include "../common/port_media.h"
 #include "fenestra_memory.h"
 #include "fenestra_mmu_context.h"
@@ -32,7 +33,7 @@ static struct {
 } k_undo;
 static _Atomic uint32_t s_attach_in_flight;
 static _Atomic uint32_t s_loader_exited;
-static _Atomic uint32_t s_resume_armed;
+static uintptr_t s_veneer_base;
 _Atomic uint32_t fx_port_media_lost;
 static _Atomic uintptr_t s_orig_font_root;
 static _Atomic uintptr_t s_orig_attr_root;
@@ -42,27 +43,11 @@ int fx_z63_app_ready(void) {
     return (atomic_load_explicit(PHASE_R + 1, memory_order_acquire) & (1u << 13)) != 0u;
 }
 
-/* A retained RTOS cannot fit another Core plus the parked worker stacks. */
+/* Pass through during drain. Never run resume or file services on Sysc. */
 uint64_t fx_z63_off_dispatch(void *msg, uint32_t sync, uint64_t (*original)(void *, uint32_t)) {
-    extern int fx_z63_resume(void);
-    /* A removal while parked invalidates retained handles even if a card is reinserted. */
-    if (msg && *(const uint32_t *)((const uint8_t *)msg + 32u) == 24u && fx_port_primary_media_event(msg, 24u))
+    if (msg && fx_port_loss_event(msg, *(const uint32_t *)((const uint8_t *)msg + 32u)))
         fx_port_latch_loss(0);
-    if (fx_port_media_removed()) return original(msg, sync);
-    if (!msg || *(const uint32_t *)((const uint8_t *)msg + 32u) != 16u ||
-        !atomic_load_explicit(&s_resume_armed, memory_order_acquire)) return original(msg, sync);
-    uintptr_t alias = k_undo.ctrl_alias;
-    if (!fx_card_boot_alias_live(FX_BOOT_CONTROL_ADDRESS, alias)) return original(msg, sync);
-    /* Loader v0.1.6 samples power after the original event. Discard any old snapshot. */
-    _Atomic uint32_t *power = (_Atomic uint32_t *)(alias + 68u);
-    atomic_store_explicit(power, 0u, memory_order_release);
-    uint64_t result = original(msg, sync);
-    if ((atomic_load_explicit(power, memory_order_acquire) & (1u << 25)) &&
-        atomic_load_explicit(PHASE_R, memory_order_acquire) == 4u &&
-        atomic_exchange_explicit(&s_resume_armed, 0u, memory_order_acq_rel)) {
-        if (!fx_z63_resume()) atomic_store_explicit(&s_resume_armed, 1u, memory_order_release);
-    }
-    return result;
+    return original(msg, sync);
 }
 
 void fx_z63_set_loader_exited(uint32_t v) {
@@ -86,7 +71,8 @@ void fx_z63_undo_begin(uintptr_t ctrl_alias) {
     k_undo.ctrl_alias = ctrl_alias;
 }
 
-void fx_z63_undo_arm(uintptr_t alias_base, const uintptr_t *pva, const uint16_t *rp, size_t mapped) {
+void fx_z63_undo_arm(uintptr_t alias_base, const uintptr_t *pva, const uint16_t *rp, size_t mapped, uintptr_t arena) {
+    s_veneer_base = arena;
     k_undo.alias_base = alias_base;
     k_undo.mapped = (uint16_t)mapped;
     for (size_t k = 0u; k < mapped; ++k) k_undo.page_va[k] = pva[k];
@@ -107,7 +93,7 @@ void fx_z63_attach_leave(void) {
 #define Z63_PAGE_UNDO_MAX 256u
 
 typedef struct {
-    uintptr_t va;
+    uintptr_t va, copy;
     uint64_t orig_pa;
     uint32_t orig_attr;
     uint32_t restored;
@@ -227,7 +213,7 @@ static int find_page_undo(uintptr_t page_va) {
 }
 
 typedef struct {
-    uintptr_t va;
+    uintptr_t va, copy;
     uint64_t orig_pa;
     uint64_t ddr_pa;
     void *raw;
@@ -256,7 +242,13 @@ static FxResult z63_prepare_claim(FxNativeMmuContext *src, uintptr_t page_va,
         return FX_OK;
     }
     if (is_guarded_page(page_va)) return FX_CAPABILITY;
-    int already_recorded = (find_page_undo(page_va) >= 0);
+    int saved = find_page_undo(page_va);
+    int already_recorded = saved >= 0;
+    if (already_recorded) {
+        FxZ63PageUndo *prev = &k_page_undo[saved];
+        if (!prev->restored || prev->orig_pa != orig_pa) return FX_STALE;
+        ddr = prev->copy;
+    }
     if (!already_recorded && k_page_undo_count + *new_undo_slots >= Z63_PAGE_UNDO_MAX)
         return FX_BUDGET;
 
@@ -279,6 +271,7 @@ static FxResult z63_prepare_claim(FxNativeMmuContext *src, uintptr_t page_va,
     fx_card_boot_clean(ddr, FX_BOOT_PAGE);
     *out = (FxZ63PendingClaim){
         .va = page_va,
+        .copy = ddr,
         .orig_pa = orig_pa,
         .ddr_pa = ddr_w & PHYS_MASK,
         .raw = raw,
@@ -307,7 +300,8 @@ FxResult fx_z63_claim_code_pages_batch(const uintptr_t *pages, size_t count, uin
     FxResult err = FX_OK;
 
     /* Align the whole batch once. Fragmented heaps can still supply individual pages. */
-    void *batch = count > 1u ? fx_card_boot_allocate(0, ((uint32_t)count + 1u) * FX_BOOT_PAGE - 1u) : 0;
+    void *batch = count > 1u && !k_page_undo_count ?
+        fx_card_boot_allocate(0, ((uint32_t)count + 1u) * FX_BOOT_PAGE - 1u) : 0;
     uintptr_t base = ((uintptr_t)batch + FX_BOOT_PAGE - 1u) & ~(uintptr_t)(FX_BOOT_PAGE - 1u);
 
     /* Phase 1 (IRQs enabled, zero page-table writes): validate, allocate DDR, copy & clean. */
@@ -359,11 +353,11 @@ FxResult fx_z63_claim_code_pages_batch(const uintptr_t *pages, size_t count, uin
     fx_card_boot_invalidate_tlb();
     if (executable) fx_card_boot_sync_instructions();
     for (size_t i = 0u; i < pending_count; ++i) {
-        if (find_page_undo(pending[i].va) < 0) {
-            k_page_undo[k_page_undo_count++] = (FxZ63PageUndo){
-                pending[i].va, pending[i].orig_pa, pending[i].orig_attr, 0u
-            };
-        }
+        int saved = find_page_undo(pending[i].va);
+        if (saved < 0) saved = (int)k_page_undo_count++;
+        k_page_undo[saved] = (FxZ63PageUndo){
+            pending[i].va, pending[i].copy, pending[i].orig_pa, pending[i].orig_attr, 0u
+        };
     }
     z63_irq_restore(irq);
     if (count > 1u) fx_card_boot_release(0, pending);
@@ -417,6 +411,14 @@ static uint32_t z63_restore_routes(FxResult *result_out) {
     FxResult result = *result_out;
     uint32_t not_restored = 0u;
     if (!k_undo.armed) return 0u;
+    for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+        const FxPortRoute *route = &fx_card_port_routes[i];
+        uint32_t delta = (uint32_t)(s_veneer_base + i * 24u - route->site);
+        uint32_t ours = (route->link ? UINT32_C(0x94000000) : UINT32_C(0x14000000)) |
+            ((delta >> 2) & UINT32_C(0x3ffffff));
+        uint32_t live = *(const volatile uint32_t *)(uintptr_t)route->site;
+        if (live != route->before && live != ours) { *result_out = FX_STALE; return 1u; }
+    }
     uint8_t page_open[ROUTE_COUNT] = {0};
     for (size_t k = 0u; k < k_undo.mapped; ++k) {
         uintptr_t alias = FX_ROUTE_ALIAS_PTR(k_undo.alias_base, k);
@@ -455,8 +457,10 @@ static uint32_t z63_restore_routes(FxResult *result_out) {
 void fx_card_port_quiesce(void) {
     atomic_store_explicit(&fx_card_port_phase, 0u, memory_order_release);
     uintptr_t alias = k_undo.ctrl_alias ? k_undo.ctrl_alias : fx_card_boot_active_alias();
-    if (fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias) == FX_OK)
+    if (fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias) == FX_OK) {
         atomic_fetch_or_explicit(GATE_W(alias), FX_BOOT_GATE_ABORT, memory_order_release);
+        if (atomic_load(PHASE_R) == 4u) z63_keep_loader_out(alias);
+    }
 }
 
 int fx_card_port_wait_attach_idle(uint32_t max_ms) {
@@ -477,32 +481,19 @@ void fx_card_port_uninstall(int threads_idle) {
     if (have_ctrl)
         atomic_fetch_or_explicit(GATE_W(ctrl_alias), FX_BOOT_GATE_ABORT, memory_order_release);
     if (!have_ctrl) return;
-    if (!threads_idle || fx_port_media_removed()) {
+    if (!threads_idle) {
         z63_keep_loader_out(ctrl_alias);
         return;
     }
-    if (atomic_load_explicit(PHASE_R, memory_order_acquire) == 3u) {
-        for (uint32_t w = 0u; w < 10u; ++w) {
-            if (atomic_load_explicit(PHASE_R, memory_order_acquire) == 4u) break;
-            if (fx_card_boot_wait_ms(0, 5u) != FX_OK) break;
-        }
-    }
-    /* The outer loader publishes READY after returning from the Port attach. */
-    if (atomic_load_explicit(PHASE_R, memory_order_acquire) != 4u || !k_undo.armed) {
+    uint32_t phase = atomic_load(PHASE_R);
+    if ((phase != 3u && phase != 4u) || !k_undo.armed) {
         z63_keep_loader_out(ctrl_alias);
         return;
     }
-    uint32_t stage = atomic_load(PHASE_R + 5), rc = atomic_load(PHASE_R + 6);
-    if (fx_z63_app_ready() && fx_z63_loader_exited() && atomic_load(PHASE_R + 2) &&
-        !atomic_load(PHASE_R + 16) && ((stage == FX_BOOT_STAGE_COMPLETE && rc == FX_OK) ||
-        (stage == FX_BOOT_STAGE_ATTACH_DEFERRED && rc == FX_INTERRUPTED))) {
-        /* Every gate now falls through to stock. Only the power event observes wake. */
-        atomic_store_explicit(&s_resume_armed, 1u, memory_order_release);
-        return;
-    }
+    /* Hold HANDED_OFF across ev16/25. No second Core may claim the parked task's arena. */
+    z63_keep_loader_out(ctrl_alias);
     uint32_t not_restored = z63_restore_routes(&result);
-    FxResult pg = fx_z63_restore_code_pages();
-    if (pg != FX_OK && result == FX_OK) result = pg;
+    if (result == FX_OK && !not_restored) result = fx_z63_restore_code_pages();
     fx_card_boot_invalidate_tlb();
     fx_card_boot_sync_instructions();
     if (result != FX_OK || not_restored != 0u) {
@@ -511,8 +502,8 @@ void fx_card_port_uninstall(int threads_idle) {
         return;
     }
     k_undo.armed = 0u;
-    /* Keep the alias at +40 for the loader's ev16 check. Publish resume last. */
-    atomic_store_explicit((_Atomic uintptr_t *)(ctrl_alias + 8u), 0u, memory_order_release);
-    atomic_store_explicit((_Atomic uint32_t *)(ctrl_alias + 64u), 1u, memory_order_release);
+    atomic_fetch_and_explicit(GATE_W(ctrl_alias), ~(uint32_t)FX_BOOT_GATE_COMMITTED, memory_order_release);
     fx_card_boot_clean(ctrl_alias, FX_BOOT_PAGE);
 }
+
+#include "z63_hot_resume.h"

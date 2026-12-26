@@ -27,6 +27,7 @@ extern int fx_card_port_wait_attach_idle(uint32_t max_ms);
 extern void fx_card_port_uninstall(int threads_idle);
 extern void fx_z63_set_loader_exited(uint32_t v);
 extern uint32_t fx_z63_loader_exited(void);
+extern int fx_z63_wait_resume(void);
 extern void fx_z63_record_roots(uintptr_t font_root, uintptr_t attr_root);
 extern void fx_z63_take_roots(uintptr_t *font_out, uintptr_t *attr_out);
 void fx_port_menu_record_roots(uintptr_t font_root, uintptr_t attr_root) {
@@ -42,17 +43,22 @@ static int restore_root(uintptr_t addr, uintptr_t ours, uintptr_t stock) {
         &ours, stock, memory_order_acq_rel, memory_order_acquire) || ours == stock);
 }
 int fx_port_menu_uninstall(FxPortState *s) {
-    if (!atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return 1;
+    if (!atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return !atomic_load(&s->menu_claiming);
+    uint32_t free = 0u;
+    if (!atomic_compare_exchange_strong(&s->text_lock, &free, 1u)) return 0;
     FxNativePage *p = fx_port_stock_page(2u, FX_PORT_SETUP_ID);
     FxNativeTextBank *bank = atomic_load_explicit(&s->text_bank, memory_order_acquire);
-    if (!p || !bank || atomic_load(&s->text_lock) ||
-        !restore_root((uintptr_t)&p->descriptor, (uintptr_t)s, FX_PORT_SETUP_DESCRIPTOR)) return 0;
+    if (!p || !bank || !restore_root((uintptr_t)&p->descriptor, (uintptr_t)s, FX_PORT_SETUP_DESCRIPTOR)) {
+        atomic_store(&s->text_lock, 0u);
+        return 0;
+    }
     atomic_store_explicit(&s->menu_attached, 0u, memory_order_release);
     uintptr_t orig_font = 0u, orig_attr = 0u;
     fx_z63_take_roots(&orig_font, &orig_attr);
     int fonts = restore_root(FX_PORT_FONT_MAP_ROOT, (uintptr_t)bank->fonts, orig_font);
     int attrs = restore_root(FX_PORT_TEXT_ATTR_ROOT, (uintptr_t)bank->attributes, orig_attr);
     if (fonts && attrs) atomic_store_explicit(&s->menu_claiming, 0u, memory_order_release);
+    atomic_store_explicit(&s->text_lock, 0u, memory_order_release);
     return fonts && attrs;
 }
 static inline void try_install_menu_if_alive(void) {
@@ -60,6 +66,33 @@ static inline void try_install_menu_if_alive(void) {
 }
 static int loader_aborted(FxStartupService *startup) {
     return fx_port_media_removed() || fx_startup_service_shutting_down(startup);
+}
+static int loader_drain(FxPortState *s, FxStartupService *startup, const FxPortHal *hal) {
+    uint32_t ep = fx_startup_service_begin_shutdown(startup);
+    if (fx_port_media_removed()) fx_card_port_quiesce();
+    for (uint32_t step = 0u; step < 280u && fx_sd_cleanup_open(&startup->shutdown_epoch, ep); ++step) {
+        fx_startup_service_tick(startup);
+        if (fx_startup_service_shutdown_completed(startup, ep) ||
+            !fx_sd_cleanup_open(&startup->shutdown_epoch, ep)) break;
+        (void)fx_port_task_delay_ticks(5u);
+    }
+    /* A delayed STOP may finish after Sysc has closed the I/O window. */
+    int clean = shutdown_clean(startup, ep);
+    fx_startup_service_end_cleanup(startup, ep);
+    if (hal->features && !s->workers_stopped && !fx_startup_service_shutdown_completed(startup, ep)) {
+        for (uint32_t i = 0u; i < 1200u && fx_sd_same_active(&startup->shutdown_epoch, ep); ++i) {
+            if (fx_port_task_delay_ticks(50u) != FX_OK ||
+                startup->backend.stop(startup->backend.context, ep) != FX_BUSY) break;
+        }
+    }
+    int idle = (clean || s->workers_stopped) && fx_card_port_wait_attach_idle(300u);
+    if (idle) {
+        for (uint32_t i = 0u; !(idle = fx_port_menu_uninstall(s)) && i < 3u; ++i)
+            (void)fx_port_task_delay_ticks(5u);
+    }
+    fx_card_port_uninstall(idle);
+    fx_z63_set_loader_exited(1u);
+    return idle && clean && hal->features && !fx_port_media_removed() && fx_z63_wait_resume();
 }
 #else
 static int loader_aborted(FxStartupService *startup) { (void)startup; return 0; }
@@ -214,25 +247,7 @@ static void loader(void *context) {
                 (void)fx_port_task_delay_ticks(10u);
                 continue;
             }
-            uint32_t ep = fx_startup_service_begin_shutdown(startup);
-            for (uint32_t step = 0u; step < 280u && fx_sd_cleanup_open(&startup->shutdown_epoch, ep); ++step) {
-                fx_startup_service_tick(startup);
-                if (fx_startup_service_shutdown_completed(startup, ep) ||
-                    !fx_sd_cleanup_open(&startup->shutdown_epoch, ep)) break;
-                (void)fx_port_task_delay_ticks(5u);
-            }
-            int park = !fx_port_media_removed() && ep && hal->features && shutdown_clean(startup, ep);
-            fx_z63_set_loader_exited(1u);
-            if (!park) return;
-            /* The same RTOS task can be woken only after a clean retained shutdown. */
-            while (!atomic_exchange_explicit(&s->wake_requested, 0u, memory_order_acq_rel)) {
-                uint64_t ticket = fx_worker_wait_ticket(lw);
-                uint32_t expired = 0u;
-                if (atomic_load(&s->wake_requested)) continue;
-                if (!lw->initialized || fx_worker_wait_step(lw, ticket, UINT32_MAX, &expired) != FX_OK)
-                    (void)fx_port_task_delay_ticks(50u);
-            }
-            fx_z63_set_loader_exited(0u);
+            if (!loader_drain(s, startup, hal)) return;
             continue;
         }
         if (first_mount && hal->features && hal->features->on_loader_ready) {
@@ -370,20 +385,17 @@ static void z63_shutdown_cleanup(void) {
         FxWorkerWait *lw = fx_port_core_loader_wait(s);
         if (lw->initialized) fx_worker_wait_signal(lw);
     }
-    int idle = fx_card_port_wait_attach_idle(300u);
-    if (!s && fx_port_state()) idle = 0;
-    if (s) {
-        if (atomic_load_explicit(&s->loader_started, memory_order_acquire) &&
-            !atomic_load_explicit(&s->task_start_error, memory_order_acquire)) {
-            for (uint32_t i = 0u; i < 300u && !fx_z63_loader_exited(); ++i)
-                if (fx_port_task_delay_ticks(5u) != FX_OK) break;
-            if (!fx_z63_loader_exited() || !shutdown_clean(startup, ep))
-                idle = 0;
-        }
+    if (s && atomic_load(&s->loader_started) && !atomic_load(&s->task_start_error)) {
+        /* The loader owns undo even if a card request outlives this bounded wait. */
+        for (uint32_t i = 0u; i < 300u && !fx_z63_loader_exited(); ++i)
+            if (fx_port_task_delay_ticks(5u) != FX_OK) break;
         fx_startup_service_end_cleanup(startup, ep);
-        if (idle && !fx_port_menu_uninstall(s)) idle = 0;
+        return;
     }
-    fx_card_port_uninstall(idle);
+    int idle = fx_card_port_wait_attach_idle(300u) && s == fx_port_state();
+    if (s) fx_startup_service_end_cleanup(startup, ep);
+    if (!s || !atomic_load(&s->loader_started) || atomic_load(&s->task_start_error))
+        fx_card_port_uninstall(idle && (!s || fx_port_menu_uninstall(s)));
 }
 #endif
 

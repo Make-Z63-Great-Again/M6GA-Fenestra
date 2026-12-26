@@ -57,6 +57,7 @@ int main(void) {
     tick(); tick(); assert(closes==4 && fs.boot_log.written==7);
     assert(strstr(logs[0],"source=BOOTPKG.BIN") && strstr(logs[0],"bootpkg_bytes=146748"));
     assert(strstr(logs[0],"loader_start_uptime_ms=") && strstr(logs[0]," worker_start_ms="));
+    assert(strstr(logs[0],"font_opens=0 reads=0 bytes=0 cached=0") && strstr(logs[0]," publish_ms="));
     assert(strstr(logs[1],"fixture") && strstr(logs[1],"rc=4/budget") && strstr(logs[1],"menu=2/state"));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.warm_count=1; state.bootpkg_result=FX_EMPTY;
     tick(); assert(closes==7 && strstr(logs[2],"warm cycle=1") && strstr(logs[2],"source=directory"));

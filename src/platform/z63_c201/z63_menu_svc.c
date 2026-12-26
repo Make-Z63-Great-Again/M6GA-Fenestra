@@ -34,6 +34,10 @@ static int id_eq(const char *a, const char *b) {
 }
 
 static int place_ok(uint32_t place) {
+    if (FX_Z63_MENU_PLACE_IS_NATIVE_PAGE(place)) {
+        uint32_t group = FX_Z63_MENU_PLACE_PAGE_GROUP(place);
+        return group >= 1u && group <= 15u && FX_Z63_MENU_PLACE_PAGE_ID(place) != 0u;
+    }
     return place > 0u && place < 32u && ((Z63_MENU2_SUPPORTED_PLACES >> place) & 1u) != 0u;
 }
 
@@ -42,7 +46,12 @@ static int category(uint32_t place) {
            (place >= FX_Z63_MENU_PLACE_CAT_ASSIST && place <= FX_Z63_MENU_PLACE_CAT_OTHER);
 }
 
-static void free_slot(FxZ63Menu2State *m, uint32_t idx) {
+static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
+    FxZ63Menu2State *m = &fs->menu2;
+    /* The same owner may immediately register the same ID in this slot. */
+    fs->projection.bindings[idx].pages = 0u;
+    if (m->list_slot_idx == idx) m->list_parent = 0u;
+    m->indexed = 0u;
     FxZ63Menu2Slot *sl = &m->slots[idx];
     if (sl->list_labels) {
         fx_port_release(sl->list_labels);
@@ -60,7 +69,11 @@ void fx_z63_menu_svc_init(FxZ63FeatureState *fs) {
 void fx_z63_menu_svc_free(FxZ63FeatureState *fs) {
     if (!fs) return;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
-        if (fs->menu2.slots[i].in_use) free_slot(&fs->menu2, i);
+        if (fs->menu2.slots[i].in_use) free_slot(fs, i);
+    for (uint32_t i = 0u; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
+        struct Z63DynamicPage *page = atomic_exchange(&fs->projection.dynamic[i], 0);
+        if (page) fx_port_release(page);
+    }
 }
 
 static int menu2_lock(FxZ63Menu2State *m, uint32_t spins) {
@@ -80,19 +93,20 @@ static void menu2_unlock(FxZ63Menu2State *m) {
     atomic_store_explicit(&m->lock, 0u, memory_order_release);
 }
 
+void fx_z63_menu2_push_event_locked(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value) {
+    uint32_t pos = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
+    if (slot->event_count == Z63_MENU2_EVENTS)
+        slot->event_head = (slot->event_head + 1u) % Z63_MENU2_EVENTS;
+    else
+        ++slot->event_count;
+    slot->events[pos].event = event;
+    slot->events[pos].value = value;
+}
+
 void fx_z63_menu2_push_event(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value) {
-    if (!slot) return;
     FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
-    if (!fs || !menu2_lock(&fs->menu2, 200u)) return;
-    if (slot->in_use) {
-        uint32_t pos = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
-        if (slot->event_count == Z63_MENU2_EVENTS)
-            slot->event_head = (slot->event_head + 1u) % Z63_MENU2_EVENTS;
-        else
-            ++slot->event_count;
-        slot->events[pos].event = event;
-        slot->events[pos].value = value;
-    }
+    if (!slot || !fs || !menu2_lock(&fs->menu2, 200u)) return;
+    if (slot->in_use) fx_z63_menu2_push_event_locked(slot, event, value);
     menu2_unlock(&fs->menu2);
 }
 
@@ -106,16 +120,45 @@ static void insert_sorted(FxZ63Menu2Slot *sl, FxZ63Menu2Slot **out, uint32_t *n,
     if (*n < cap) ++(*n);
 }
 
+static uint32_t place_start(const FxZ63Menu2State *m, uint32_t place) {
+    uint32_t lo = 0u, hi = m->place_count;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2u;
+        if (m->slots[m->by_place[mid]].place < place) lo = mid + 1u;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* Rebuild once per registration batch. Visibility and values are read live. */
+static void index_places(FxZ63Menu2State *m) {
+    m->place_count = 0u;
+    for (uint32_t i = Z63_MENU2_SLOTS; i-- > 0u;) {
+        if (!m->slots[i].in_use) continue;
+        uint32_t pos = place_start(m, m->slots[i].place);
+        memmove(m->by_place + pos + 1u, m->by_place + pos, m->place_count - pos);
+        m->by_place[pos] = (uint8_t)i;
+        ++m->place_count;
+    }
+    m->indexed = 1u;
+}
+
+uint32_t fx_z63_menu2_collect_locked(FxZ63Menu2State *m, uint32_t place, FxZ63Menu2Slot **out,
+                                     uint32_t n, uint32_t cap) {
+    if (!m->indexed) index_places(m);
+    for (uint32_t i = place_start(m, place); i < m->place_count; ++i) {
+        FxZ63Menu2Slot *sl = &m->slots[m->by_place[i]];
+        if (sl->place != place) break;
+        if (sl->in_use && sl->visible) insert_sorted(sl, out, &n, cap);
+    }
+    return n;
+}
+
 uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
                                   FxZ63Menu2Slot **out, uint32_t cap) {
     if (!fs || !out || !cap) return 0u;
     if (!menu2_lock(&fs->menu2, 200u)) return 0u;
-    uint32_t n = 0u;
-    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
-        FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
-        if (sl->in_use && sl->visible && sl->place == place)
-            insert_sorted(sl, out, &n, cap);
-    }
+    uint32_t n = fx_z63_menu2_collect_locked(&fs->menu2, place, out, 0u, cap);
     menu2_unlock(&fs->menu2);
     return n;
 }
@@ -125,11 +168,12 @@ uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
     if (!fs || !out || !cap || !owner) return 0u;
     if (!menu2_lock(&fs->menu2, 200u)) return 0u;
     uint32_t n = 0u;
-    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
-        FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
-        if (sl->in_use && sl->visible && sl->owner == owner &&
-            sl->place == FX_Z63_MENU_PLACE_OWN_PAGE)
-            insert_sorted(sl, out, &n, cap);
+    FxZ63Menu2State *m = &fs->menu2;
+    if (!m->indexed) index_places(m);
+    for (uint32_t i = place_start(m, FX_Z63_MENU_PLACE_OWN_PAGE); i < m->place_count; ++i) {
+        FxZ63Menu2Slot *sl = &m->slots[m->by_place[i]];
+        if (sl->place != FX_Z63_MENU_PLACE_OWN_PAGE) break;
+        if (sl->in_use && sl->visible && sl->owner == owner) insert_sorted(sl, out, &n, cap);
     }
     menu2_unlock(&fs->menu2);
     return n;
@@ -228,6 +272,7 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     sl->title[0][FX_Z63_MENU2_TEXT_UTF16 - 1u] = 0u;
     sl->title[1][FX_Z63_MENU2_TEXT_UTF16 - 1u] = 0u;
     sl->in_use = 1u;
+    fs->menu2.indexed = 0u;
     atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
     a->value[0] = (uint64_t)((uint32_t)idx + 1u);
@@ -337,13 +382,14 @@ static FxResult menu2_call(FxZ63FeatureState *fs, FxPlatformOwner *owner,
             menu2_unlock(&fs->menu2);
             return FX_STALE;
         }
-        free_slot(&fs->menu2, handle - 1u);
+        free_slot(fs, handle - 1u);
         atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
         menu2_unlock(&fs->menu2);
         return FX_OK;
     }
     if (sub == FX_Z63_MENU2_PLACE_INFO && q->bytes == 0u) {
         a->value[0] = Z63_MENU2_SUPPORTED_PLACES;
+        a->value[1] = FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG;
         return FX_OK;
     }
     if (sub == FX_Z63_MENU2_EVENT && q->bytes == 8u) {
@@ -398,7 +444,7 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         if (fs && menu2_lock(&fs->menu2, 500u)) {
             for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
                 if (fs->menu2.slots[i].in_use && fs->menu2.slots[i].token == token)
-                    free_slot(&fs->menu2, i);
+                    free_slot(fs, i);
             atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
             menu2_unlock(&fs->menu2);
         }

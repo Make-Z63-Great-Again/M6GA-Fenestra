@@ -45,6 +45,17 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
     field(t, "\r\ngate_ms=", ms(fs->boot_log.gate_ticks, hz));
     field(t, " native_menu_ms=", ms(fs->boot_log.menu_ticks, hz));
     field(t, " font_ms=", ms(fs->boot_log.font_ticks, hz));
+    const FxZ63BootLog *log = &fs->boot_log;
+    field(t, "\r\nfont_opens=", log->font_opens);
+    field(t, " reads=", log->font_reads);
+    field(t, " bytes=", log->font_bytes);
+    field(t, " cached=", log->font_cached);
+    field(t, " open_ms=", ms(log->font_open, hz));
+    field(t, " seek_ms=", ms(log->font_seek, hz));
+    field(t, " read_ms=", ms(log->font_read, hz));
+    field(t, " close_ms=", ms(log->font_close, hz));
+    field(t, " prepare_ms=", ms(log->font_prepare, hz));
+    field(t, " publish_ms=", ms(log->font_publish, hz));
 }
 static void diagnostics(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
     FxStartupService *st = fx_port_core_startup(s);

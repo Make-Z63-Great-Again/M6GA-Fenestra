@@ -158,6 +158,7 @@ typedef struct {
     _Atomic uint32_t lock;
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
     uint64_t gate_live[(Z63_MENU2_SLOTS + 63u) / 64u];
+    uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
@@ -165,6 +166,9 @@ typedef struct {
 #define Z63_SETUP_EXTRA_MAX 8u
 #define Z63_SETUP_ROW_CAP (FX_PORT_SETUP_STOCK_ROW_COUNT + 2u + Z63_SETUP_EXTRA_MAX)
 #define Z63_NATIVE_PAGE_COUNT 12u
+#define Z63_DYNAMIC_PAGE_MAX 8u
+_Static_assert(Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX <= 32u, "native binding mask");
+_Static_assert(Z63_MENU2_SLOTS <= UINT8_MAX, "menu2 place index");
 #define Z63_NATIVE_ROW_POOL (320u + Z63_SETUP_ROW_CAP)
 
 /* A published row can outlive the registration that supplied its text ID. */
@@ -175,15 +179,19 @@ typedef struct {
 } Z63NativeBinding;
 
 typedef struct {
-    FxNativePage pages[Z63_NATIVE_PAGE_COUNT];
-    FxNativeDescriptor descriptors[Z63_NATIVE_PAGE_COUNT];
+    FxNativePage page;
+    FxNativeDescriptor descriptor;
+    uintptr_t callbacks[5], original_open;
+    uint16_t base_count;
+} Z63ProjectedPage;
+
+typedef struct {
+    Z63ProjectedPage fixed[Z63_NATIVE_PAGE_COUNT];
+    _Atomic(struct Z63DynamicPage *) dynamic[Z63_DYNAMIC_PAGE_MAX];
     FxNativeRow rows[Z63_NATIVE_ROW_POOL];
     uintptr_t events[Z63_NATIVE_ROW_POOL];
     FxNativeEvent handlers[3][FX_NATIVE_EVENTS];
-    uintptr_t callbacks[Z63_NATIVE_PAGE_COUNT][5];
-    uintptr_t original_open[Z63_NATIVE_PAGE_COUNT];
     uint8_t linked;
-    uint16_t base_count[Z63_NATIVE_PAGE_COUNT];
     Z63NativeBinding bindings[Z63_MENU2_SLOTS];
     uintptr_t *overflow[Z63_NATIVE_PAGE_COUNT];
 } FxZ63MenuProjection;
@@ -192,6 +200,8 @@ typedef struct FxZ63DebugControlState FxZ63DebugControlState;
 
 typedef struct {
     uint64_t gate_ticks, font_ticks, menu_ticks;
+    uint64_t font_open, font_seek, font_read, font_close, font_prepare, font_publish;
+    uint32_t font_opens, font_reads, font_bytes, font_cached;
     uint32_t ticks, written, retries;
     _Atomic uint32_t registered[FX_PORT_BOOT_ROWS], register_error[FX_PORT_BOOT_ROWS];
 } FxZ63BootLog;
@@ -266,6 +276,9 @@ FxResult fx_z63_font_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
 /* --- z63_menu_svc.c --- */
 void fx_z63_menu_svc_init(FxZ63FeatureState *fs);
 void fx_z63_menu_svc_free(FxZ63FeatureState *fs);
+void fx_z63_menu2_push_event_locked(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value);
+uint32_t fx_z63_menu2_collect_locked(FxZ63Menu2State *m, uint32_t place, FxZ63Menu2Slot **out,
+                                     uint32_t n, uint32_t cap);
 void fx_z63_menu2_push_event(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value);
 uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
                                   FxZ63Menu2Slot **out, uint32_t cap);

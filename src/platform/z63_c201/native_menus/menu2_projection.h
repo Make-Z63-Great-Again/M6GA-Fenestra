@@ -3,11 +3,10 @@
 
 #include "../z63_features.h"
 
-FxNativePage *fx_z63_project_menu_page(FxPortState *s, uint32_t id);
+FxNativePage *fx_z63_project_menu_page(FxPortState *s, uint32_t group, uint32_t id);
 void fx_z63_refresh_projection(FxPortState *s, FxNativePage *page);
 int fx_z63_projection_enabled(FxZ63FeatureState *fs, const FxNativePage *page,
                               uint32_t row_id, int *enabled);
-uint32_t fx_z63_dispatch_m2_slot(FxPortState *s, FxZ63FeatureState *fs,
-                                 const FxNativePage *cur, uint32_t slot);
+uint32_t fx_z63_dispatch_m2_locked(FxZ63FeatureState *fs, const FxNativePage *cur, uint32_t slot);
 
 #endif

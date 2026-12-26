@@ -531,6 +531,7 @@ class LoaderLifecycleTests(unittest.TestCase):
                 'void fx_card_port_uninstall(int threads_idle) { g_uninstall_called = 1; g_uninstall_threads_idle = threads_idle; }\n'
                 'void fx_z63_set_loader_exited(uint32_t v) { g_loader_exited = (int)v; }\n'
                 'uint32_t fx_z63_loader_exited(void) { return (uint32_t)g_loader_exited; }\n'
+                'int fx_z63_wait_resume(void) { return 0; }\n'
                 'void fx_z63_record_roots(uintptr_t f, uintptr_t a) { (void)f; (void)a; }\n'
                 'void fx_z63_take_roots(uintptr_t *f, uintptr_t *a) {\n'
                 '    if (!g_loader_exited || g_busy) ++g_early_teardown;\n'

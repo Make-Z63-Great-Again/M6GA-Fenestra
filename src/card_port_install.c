@@ -41,7 +41,7 @@ extern _Atomic uint32_t fx_card_port_phase;
 
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
 extern void fx_z63_undo_begin(uintptr_t ctrl_alias);
-extern void fx_z63_undo_arm(uintptr_t alias_base, const uintptr_t *pva, const uint16_t *rp, size_t mapped);
+extern void fx_z63_undo_arm(uintptr_t alias_base, const uintptr_t *pva, const uint16_t *rp, size_t mapped, uintptr_t arena);
 extern FxResult fx_z63_claim_code_page(uintptr_t page_va, uint32_t executable);
 extern FxResult fx_z63_claim_code_pages_batch(const uintptr_t *pages, size_t count, uint32_t executable);
 extern FxResult fx_z63_restore_code_pages(void);
@@ -50,7 +50,7 @@ extern void fx_z63_attach_leave(void);
 #define FX_CP_UNDO_BEGIN(c) fx_z63_undo_begin(c)
 #define FX_CP_CLAIM_PAGE(p) fx_z63_claim_code_page((p), 1u)
 #define FX_CP_CLAIM_PAGES(p,n,res) do { (res) = fx_z63_claim_code_pages_batch((p), (n), 1u); } while (0)
-#define FX_CP_UNDO_ARM(a,p,r,m) fx_z63_undo_arm((a),(p),(r),(m))
+#define FX_CP_UNDO_ARM(a,p,r,m) fx_z63_undo_arm((a),(p),(r),(m),veneer_base)
 #define FX_CP_UNDO_FAIL(r) do { if ((r) != FX_OK) (void)fx_z63_restore_code_pages(); } while (0)
 #define FX_CP_ATTACH_ENTER() fx_z63_attach_enter()
 #define FX_CP_ATTACH_LEAVE() fx_z63_attach_leave()

@@ -43,7 +43,7 @@ static int hif_header_valid(const uint8_t *hif, uint32_t size) {
     uint32_t cmap = u32_le(hif + 0x28u);
     uint32_t loca = u32_le(hif + 0x2cu);
     uint32_t glyf = u32_le(hif + 0x30u);
-    if (cmap < 0x34u || loca <= cmap || glyf <= loca || glyf >= size)
+    if (cmap < 0x34u || cmap > size - 2u || loca <= cmap || glyf <= loca || glyf >= size)
         return 0;
     uint32_t count = u16_le(hif + cmap);
     return count >= 2u && cmap + 2u + count * 6u <= loca;
@@ -100,7 +100,7 @@ static FxZ63FontBlock *block_of(FxZ63FontState *f, uint32_t handle) {
 }
 
 static int font_prepare_block(FxZ63FontBlock *b, uint32_t hif_size) {
-    if (!b || !hif_header_valid(b->hif, hif_size) || hif_size > b->cap) return 0;
+    if (!b || hif_size > b->cap || !hif_header_valid(b->hif, hif_size)) return 0;
     b->blk->magic = Z63_FONT_BLOCK_MAGIC;
     b->blk->hif_size = hif_size;
     b->blk->stock_ptrs_va = Z63_C201_STOCK_FONT_PTRS;
@@ -117,7 +117,7 @@ static int font_prepare_block(FxZ63FontBlock *b, uint32_t hif_size) {
 #endif
     b->blk->ram_ptrs[Z63_FONT_FID_ZH_CN] = (uint64_t)(uintptr_t)b->hif;
     b->blk->ram_sizes[Z63_FONT_FID_ZH_CN] = hif_size;
-    dcache_clean_range(b->blk, (uint32_t)sizeof(struct z63_font_block_hdr) + b->cap);
+    dcache_clean_range(b->blk, (uint32_t)sizeof(struct z63_font_block_hdr) + hif_size);
     return 1;
 }
 
@@ -140,11 +140,11 @@ static int font_alloc_slot(FxZ63FontState *f, uint32_t bytes, uint32_t *out_hand
     if (!bytes || bytes > Z63_FONT_HIF_MAX_BYTES) return 0;
     for (uint32_t i = 0u; i < Z63_FONT_BLOCKS; ++i) {
         if (f->blocks[i].used) continue;
-        uint32_t total = (uint32_t)sizeof(struct z63_font_block_hdr) + bytes + 64u;
+        uint32_t total = (uint32_t)sizeof(struct z63_font_block_hdr) + bytes + 511u + 64u;
         void *raw = fx_port_allocate(total);
         if (!raw) return 0;
-        uintptr_t aligned = ((uintptr_t)raw + 63u) & ~(uintptr_t)63u;
-        struct z63_font_block_hdr *blk = (struct z63_font_block_hdr *)aligned;
+        uintptr_t payload = ((uintptr_t)raw + sizeof(struct z63_font_block_hdr) + 511u) & ~(uintptr_t)511u;
+        struct z63_font_block_hdr *blk = (struct z63_font_block_hdr *)(payload - sizeof(*blk));
         memset(blk, 0, sizeof(*blk));
         f->blocks[i] = (FxZ63FontBlock){
             .used = 1u, .file_size = 0u, .cap = bytes,
@@ -202,95 +202,102 @@ static FxPortCardSeek64Fn find_card_seek64(const FxZ63FeatureState *fs) {
     return 0;
 }
 
-static uint32_t font_read_buf(FxPortRawCardReadFn raw_read, int32_t fd, void *dst,
-                              uint32_t bytes, uint32_t *done, uint8_t *bounce, uint32_t bounce_cap) {
-    if (bounce && bounce_cap)
-        return fx_port_card_read_bounced_buf(raw_read, fd, dst, bytes, done, bounce, bounce_cap);
-    return fx_port_card_read_bounced(raw_read, fd, dst, bytes, done);
-}
-
 static int font_probe_size(const FxZ63FeatureState *fs, int32_t fd, uint32_t *out_size) {
     *out_size = 0u;
     FxPortCardSeek64Fn seek64 = find_card_seek64(fs);
     if (!seek64) return 1;
     uint64_t end_pos = 0u, start_pos = 0u;
     if (!seek64(fd, 0, FX_SEEK_END, &end_pos)) {
-        (void)seek64(fd, 0, FX_SEEK_SET, &start_pos);
-        return 1;
+        return !fx_port_media_removed() && seek64(fd, 0, FX_SEEK_SET, &start_pos) && !start_pos;
     }
     if (end_pos < Z63_FONT_HIF_MIN_BYTES || end_pos > Z63_FONT_HIF_MAX_BYTES)
         return 0;
-    if (!seek64(fd, 0, FX_SEEK_SET, &start_pos) || start_pos != 0u)
+    if (fx_port_media_removed() || !seek64(fd, 0, FX_SEEK_SET, &start_pos) || start_pos != 0u)
         return 0;
     *out_size = (uint32_t)end_pos;
     return 1;
 }
 
+static int font_cancelled(FxPortState *s, FxZ63FeatureState *fs) {
+    return fx_port_media_removed() || fx_startup_service_shutting_down(fx_port_core_startup(s)) ||
+        !atomic_load(&fs->gate.master_on) || !fx_z63_gate_get_feature(fs, Z63_FEATURE_ZH_FONT) ||
+        atomic_load(&fs->font.font_active);
+}
+
+static FxResult font_read(FxPortState *s, FxZ63FeatureState *fs, int32_t fd,
+                          FxZ63FontBlock *b, uint32_t exact, uint32_t *total) {
+    FxPortRawCardReadFn read = FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn);
+    while (*total < b->cap) {
+        if (font_cancelled(s, fs)) return FX_INTERRUPTED;
+        uint32_t got = 0u, want = b->cap - *total;
+        uint8_t *dst = b->hif + *total;
+        /* Short reads can leave an unaligned tail. Resume direct reads at the next sector. */
+        uint32_t tail = (512u - (*total & 511u)) & 511u;
+        uint32_t cap = tail ? tail : 32768u;
+        if (want > cap) want = cap;
+        ++fs->boot_log.font_reads;
+        uint32_t rc = tail ? fx_port_card_read_bounced(read, fd, dst, want, &got) :
+                             fx_port_card_read_aligned(read, fd, dst, want, &got);
+        if (rc) return FX_IO;
+        if (!got) break;
+        *total += got;
+        fs->boot_log.font_bytes += got;
+        if (*total >= 4u && *total - got < 4u && memcmp(b->hif, "hif\001", 4u)) return FX_INTEGRITY;
+    }
+    return !*total || (exact && *total != exact) ? FX_IO : FX_OK;
+}
+
 void fx_z63_font_autoload(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
-    if (!fs || fs->font.autoload_done || fx_port_media_removed()) return;
-    if (!atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) ||
-        !fx_z63_gate_get_feature(fs, Z63_FEATURE_ZH_FONT))
-        return;
-    fs->font.autoload_done = 1u;
-    fs->font.last_error = FX_OK;
-    if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) return;
-    FxZ63FontBlock *cached = block_of(&fs->font, fs->font.autoload_handle);
-    if (cached && cached->file_size && cached->blk->magic == Z63_FONT_BLOCK_MAGIC) {
-        font_publish_block(s, fs, cached);
-        return;
-    }
-    char path[40];
-    build_font_path(path);
-    fs->font.last_error = FX_IO;
-    int32_t fd = fx_port_card_open(path, 0u, 0u);
-    if (fd < 0 || fx_port_media_removed()) return;
-    uint32_t exact_size = 0u;
-    if (!font_probe_size(fs, fd, &exact_size)) {
-        (void)FX_PORT_CLOSE_FILE(fd);
-        return;
-    }
-    FxPortRawCardReadFn raw_read = FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn);
-    uint8_t *bounce_raw = fx_port_allocate(32768u + 511u);
-    uint8_t *bounce_buf = bounce_raw ? (uint8_t *)(((uintptr_t)bounce_raw + 511u) & ~(uintptr_t)511u) : 0;
-    uint32_t bounce_cap = bounce_buf ? 32768u : 0u;
-    uint8_t hdr[64];
-    uint32_t got = 0u;
-    uint32_t rc = font_read_buf(raw_read, fd, hdr, 64u, &got, bounce_buf, bounce_cap);
-    uint32_t handle = 0u;
-    FxZ63FontBlock *b = 0;
-    uint32_t total = 0u;
-    uint32_t cap = exact_size ? exact_size : Z63_FONT_HIF_MAX_BYTES;
-    if (!rc && got >= Z63_FONT_HIF_MIN_BYTES)
-        fs->font.last_error = memcmp(hdr, "hif\001", 4u) ? FX_INTEGRITY : FX_BUDGET;
-    if (fs->font.last_error == FX_BUDGET && font_alloc_slot(&fs->font, cap, &handle)) {
-        fs->font.last_error = FX_IO;
-        b = block_of(&fs->font, handle);
-        memcpy(b->hif, hdr, got);
-        total = got;
-        while (total < cap) {
-            uint32_t chunk = 0u, want = cap - total;
-            if (fx_startup_service_shutting_down(fx_port_core_startup(s))) { total = 0u; break; }
-            uint32_t limit = bounce_cap ? bounce_cap : FX_PORT_CARD_BOUNCE_BYTES;
-            if (want > limit) want = limit;
-            rc = font_read_buf(raw_read, fd, b->hif + total, want, &chunk, bounce_buf, bounce_cap);
-            if (rc || chunk > want) { total = 0u; break; }
-            total += chunk;
-            if (!chunk) break;
+    if (!fs || fs->font.autoload_done || font_cancelled(s, fs)) return;
+    FxZ63FontState *f = &fs->font;
+    FxZ63BootLog *log = &fs->boot_log;
+    f->autoload_done = 1u;
+    f->last_error = FX_OK;
+    FxZ63FontBlock *b = block_of(f, f->autoload_handle);
+    uint64_t start = fx_load_ticks_now();
+    if (b && b->file_size && b->blk->magic == Z63_FONT_BLOCK_MAGIC) {
+        log->font_cached = 1u;
+    } else {
+        char path[40];
+        build_font_path(path);
+        f->last_error = FX_IO;
+        ++log->font_opens;
+        int32_t fd = fx_port_card_open(path, 0u, 0u);
+        log->font_open += fx_load_ticks_now() - start;
+        if (fd < 0 || fx_port_media_removed()) return;
+        uint32_t exact, handle = 0u, total = 0u;
+        start = fx_load_ticks_now();
+        int ok = font_probe_size(fs, fd, &exact);
+        log->font_seek += fx_load_ticks_now() - start;
+        if (ok && !font_cancelled(s, fs)) {
+            f->last_error = FX_BUDGET;
+            if (font_alloc_slot(f, exact ? exact : Z63_FONT_HIF_MAX_BYTES, &handle)) {
+                b = block_of(f, handle);
+                start = fx_load_ticks_now();
+                f->last_error = font_read(s, fs, fd, b, exact, &total);
+                log->font_read += fx_load_ticks_now() - start;
+            }
         }
+        start = fx_load_ticks_now();
+        if (FX_PORT_CLOSE_FILE(fd)) f->last_error = FX_CLOSE;
+        log->font_close += fx_load_ticks_now() - start;
+        if (!handle) return;
+        start = fx_load_ticks_now();
+        if (font_cancelled(s, fs)) f->last_error = FX_INTERRUPTED;
+        if (f->last_error == FX_OK && !font_prepare_block(b, total)) f->last_error = FX_INTEGRITY;
+        log->font_prepare += fx_load_ticks_now() - start;
+        if (f->last_error != FX_OK) {
+            fx_port_release(b->raw);
+            memset(b, 0, sizeof(*b));
+            return;
+        }
+        f->autoload_handle = (uint8_t)handle;
+        start = fx_load_ticks_now();
     }
-    (void)FX_PORT_CLOSE_FILE(fd);
-    if (bounce_raw) fx_port_release(bounce_raw);
-    if (!b) return;
-    if (!total || (exact_size && total != exact_size) ||
-        fx_startup_service_shutting_down(fx_port_core_startup(s)) || !font_prepare_block(b, total)) {
-        fx_port_release(b->raw);
-        memset(b, 0, sizeof(*b));
-        return;
-    }
-    fs->font.autoload_handle = (uint8_t)handle;
-    fs->font.last_error = FX_OK;
+    if (font_cancelled(s, fs)) return;
     font_publish_block(s, fs, b);
+    log->font_publish += fx_load_ticks_now() - start;
 }
 
 static FxResult font_file_op(FxZ63FeatureState *fs, uint32_t cmd,
@@ -389,7 +396,8 @@ static FxResult font_block_op(FxPortState *s, FxZ63FeatureState *fs, uint32_t cm
         memcpy(&req, q->data, sizeof(req));
         FxZ63FontBlock *b = block_of(&fs->font, req.handle);
         if (!b) return FX_ARGUMENT;
-        if (cache_holds_hw((uint64_t)(uintptr_t)b->hif)) return FX_BUSY;
+        if (font_active_handle(&fs->font) == req.handle || cache_holds_hw((uint64_t)(uintptr_t)b->hif)) return FX_BUSY;
+        if (fs->font.autoload_handle == req.handle) fs->font.autoload_handle = 0u;
         fx_port_release(b->raw);
         memset(b, 0, sizeof(*b));
         return FX_OK;
