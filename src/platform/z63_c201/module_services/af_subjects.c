@@ -34,7 +34,7 @@ static uint64_t seen(uint64_t at) {
     return 0u;
 }
 
-int fx_subjects_image(uint32_t frame, FxSubjectsImage *o) {
+static int image_info(uint32_t frame, FxSubjectsImage *o, int pixels) {
     uint32_t i;
     if (!newest(&i)) return 0;
     const volatile uint8_t *e = entry(i);
@@ -49,11 +49,16 @@ int fx_subjects_image(uint32_t frame, FxSubjectsImage *o) {
     if (o->width < SIDE_MIN || o->height < SIDE_MIN || o->width > SIDE_MAX ||
         o->height > SIDE_MAX || o->pitch < o->width || o->pitch > 4 * SIDE_MAX)
         return 0;
+    if (!pixels) return af_word(e, FRAME) == o->frame;
     const uint64_t at = seen(*(const volatile uint64_t *)(const volatile void *)(d + PLANE));
     const uint64_t bytes = (uint64_t)(uint32_t)(o->pitch * o->height);
     o->luma = fw_view(at, bytes);
     if (o->luma) fw_flush(at, bytes);
     return 1;
+}
+
+int fx_subjects_image(uint32_t frame, FxSubjectsImage *o) {
+    return image_info(frame, o, 1);
 }
 
 int fx_subjects_image_same(const FxSubjectsImage *i) {
@@ -75,7 +80,8 @@ int fx_subjects_state(SubjectsLook *l) {
     const volatile uint8_t *t = af_subjects(af_pointer(Z63_AF_TABLE_ADDR));
     if (!t) return 0;
     FxSubjectsImage image;
-    if (fx_subjects_image(0u, &image)) {
+    /* A LOOK never reads luma. Only AREA needs to map and flush that plane. */
+    if (image_info(0u, &image, 0)) {
         l->frame = image.frame; l->width = image.width; l->height = image.height;
     }
     l->total = af_word(t, AF_COUNT_AT);

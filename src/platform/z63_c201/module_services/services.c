@@ -9,6 +9,15 @@
 #include "../native_menus/ai_native_pages.h"
 #include <stdatomic.h>
 
+/* Reduced host builds omit the AF service. */
+#ifndef FX_FREESTANDING
+#pragma weak fx_z63_af_overlay_display
+#pragma weak fx_z63_af_overlay_tick
+#endif
+extern FxResult fx_z63_af_overlay_display(uint32_t, FxPlatformOwner *, uint64_t, uint64_t *,
+                                         const FxServiceRequest *, FxServiceReply *);
+extern void fx_z63_af_overlay_tick(void);
+
 enum { MS_COUNT = FX_Z63_MS_END - 1u, TOTAL_COUNT = MS_COUNT + FX_Z63_SERVICE_COUNT };
 
 static const FxZ63ModuleService *const k_services[MS_COUNT] = {
@@ -74,7 +83,11 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
     if (service == FX_Z63_MS_DISPLAY_SCENE) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC && !fx_z63_port_master_on())
             return FX_INTERRUPTED;
-        return fx_z63_display_scene_resource(op, owner, token, cookie, q, a);
+#ifndef FX_FREESTANDING
+        if (!fx_z63_af_overlay_display)
+            return fx_z63_display_scene_resource(op, owner, token, cookie, q, a);
+#endif
+        return fx_z63_af_overlay_display(op, owner, token, cookie, q, a);
     }
     uint32_t i = service - 1u;
     const FxZ63ModuleService *svc = service_at(i);
@@ -139,6 +152,10 @@ void fx_z63_module_services_stop_all(void) {
 }
 
 void fx_z63_module_services_tick(void) {
+#ifndef FX_FREESTANDING
+    if (fx_z63_af_overlay_tick)
+#endif
+        fx_z63_af_overlay_tick();
     fx_z63_stabilizer_tick();
     fx_z63_grid_tick();
     fx_z63_shutter_tick();
