@@ -6,9 +6,9 @@
 #include "ai_model_addrs.h"
 #include "port_ai_model.h"
 #include "fenestra_memory.h"
+#include "fenestra_card_payload.h"
 #include <stdatomic.h>
 
-extern const FxZ63ModuleService fx_z63_ai_model_service;
 extern int fx_z63_app_ready(void);
 
 static _Atomic uint32_t s_ai_lock, s_ai_revision, s_ai_subject;
@@ -16,22 +16,6 @@ static _Atomic uint32_t s_ai_variants[FX_Z63_AI_SLOT_COUNT];
 static _Atomic uint32_t s_ai_active_mask, s_ai_last_result, s_ai_last_detail;
 static uint32_t s_ai_applied_valid;
 static FxZ63AiSpec s_ai_applied_specs[FX_Z63_AI_SLOT_COUNT];
-
-static uint32_t crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len) {
-    static const uint32_t n[16] = {
-        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
-        0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
-        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
-        0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu
-    };
-    uint32_t c = crc ^ ~UINT32_C(0);
-    for (uint32_t i = 0u; i < len; ++i) {
-        c ^= buf[i];
-        c = (c >> 4) ^ n[c & 0x0Fu];
-        c = (c >> 4) ^ n[c & 0x0Fu];
-    }
-    return c ^ ~UINT32_C(0);
-}
 
 static uint32_t rd_le32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -184,7 +168,7 @@ static uint32_t model_crc(const FxZ63AiOps *o, uint64_t src, uint32_t bytes, uin
     for (uint32_t done = 0u; done < bytes; ) {
         uint32_t ch = (bytes - done) < cap ? (bytes - done) : cap;
         o->read_bytes(o->ctx, src + done, buf, ch);
-        crc = crc32_update(crc, buf, ch);
+        crc = ~fx_card_payload_crc32_step(~crc, buf, ch);
         done += ch;
     }
     return crc;
@@ -206,7 +190,7 @@ static int verify_z8m1(const FxZ63AiOps *o, int fd, const FxZ63AiSpec *s, uint64
     uint8_t hdr[Z63_IPU_Z8M1_HDR_BYTES], scmd[Z63_IPU_CMD_HEAD_BYTES], fcmd[Z63_IPU_CMD_HEAD_BYTES];
     if (read_exact(o, fd, buf, cap, hdr, Z63_IPU_Z8M1_HDR_BYTES) != 0) return Z63_IPU_ERR_BAD_HDR;
     if (rd_le32(hdr) != Z63_IPU_Z8M1_MAGIC || rd_le32(hdr + 4u) != Z63_IPU_Z8M1_VERSION ||
-        crc32_update(0u, hdr, 0x3Cu) != rd_le32(hdr + 0x3Cu) || rd_le32(hdr + 0x10u) != s->plen ||
+        ~fx_card_payload_crc32_step(~0u, hdr, 0x3Cu) != rd_le32(hdr + 0x3Cu) || rd_le32(hdr + 0x10u) != s->plen ||
         rd_le32(hdr + 0x1Cu) != s->hoff || rd_le32(hdr + 0x20u) != ver || rd_le32(hdr + 0x14u) != exp_crc)
         return Z63_IPU_ERR_BAD_HDR;
     o->read_bytes(o->ctx, stock, scmd, (uint32_t)sizeof(scmd));
@@ -222,7 +206,7 @@ static int verify_z8m1(const FxZ63AiOps *o, int fd, const FxZ63AiSpec *s, uint64
             if (done + tk == Z63_IPU_CMD_HEAD_BYTES && memcmp(fcmd, scmd, Z63_IPU_CMD_HEAD_BYTES) != 0)
                 return Z63_IPU_ERR_CMD_MISMATCH;
         }
-        crc = crc32_update(crc, buf, got);
+        crc = ~fx_card_payload_crc32_step(~crc, buf, got);
         done += got;
     }
     int extra = o->fs_read(o->ctx, fd, buf, 16u);
@@ -269,7 +253,7 @@ static int apply_exec(const FxZ63AiOps *o, const FxZ63AiSpec *s, const char *pat
         uint32_t want = (s->plen - done) < cap ? (s->plen - done) : cap;
         int n = o->fs_read(o->ctx, fd, buf, want);
         if (n <= 0 || (uint32_t)n > want) { rc = Z63_IPU_ERR_SHORT_READ; break; }
-        loaded_crc = crc32_update(loaded_crc, buf, (uint32_t)n);
+        loaded_crc = ~fx_card_payload_crc32_step(~loaded_crc, buf, (uint32_t)n);
         o->write_bytes(o->ctx, dst + done, buf, (uint32_t)n);
         done += (uint32_t)n;
     }

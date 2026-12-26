@@ -605,6 +605,7 @@ class MsAiModelTests(unittest.TestCase):
                 '-I', str(MS / 'port_abi'),
                 str(src),
                 str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/card_payload.c'),
                 str(MS / 'ai_model.c'),
                 '-o', str(exe),
             ]
