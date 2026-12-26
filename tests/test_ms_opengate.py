@@ -502,6 +502,16 @@ int main(void) {
     memcpy(&st, a.data, sizeof(st));
     assert(st.allowed == 1u && st.kind == FX_Z63_OG_KIND_6K && st.rate == FX_Z63_OG_RATE_24 && st.revision == 1u);
 
+    /* Other bindings may inspect capabilities but cannot change the active plan. */
+    FxPlatformOwner next = {.owner = own1.owner, .generation = own1.generation + 1u};
+    FxZ63OpenGateSelect other = {FX_Z63_OG_FILE_NRAW, FX_Z63_OG_KIND_4K, FX_Z63_OG_RATE_25, 0u};
+    assert(shared_call(&own2, 2002u, FX_Z63_OPENGATE_SELECT, &other, sizeof(other), &a) == FX_STALE);
+    assert(shared_call(&next, 1001u, FX_Z63_OPENGATE_CLEAR, 0, 0u, &a) == FX_STALE);
+    assert(shared_call(&own1, 1002u, FX_Z63_OPENGATE_CLEAR, 0, 0u, &a) == FX_STALE);
+    assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_STATUS, &stq, sizeof(stq), &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    assert(st.kind == sel.kind && st.rate == sel.rate);
+
     /* Default recording_state busy guard blocks SELECT & CLEAR */
     fx_z63_recording_begin();
     assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_CLEAR, 0, 0u, &a) == FX_BUSY);
