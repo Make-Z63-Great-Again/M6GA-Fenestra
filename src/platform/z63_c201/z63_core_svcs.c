@@ -267,10 +267,60 @@ static FxResult file_dir_next(int32_t fd, FxServiceReply *a) {
     return FX_OK;
 }
 
-static FxZ63FileSlot *file_by_handle(FxZ63FeatureState *fs, uint64_t handle, uint64_t token) {
-    if (!handle || handle > Z63_FILE_SLOTS) return 0;
-    FxZ63FileSlot *sl = &fs->files[handle - 1u];
-    return (sl->used == 1u && sl->owner_token == token && sl->fd >= 0) ? sl : 0;
+static FxZ63FileSlot *file_by_handle(FxZ63FeatureState *fs, uint64_t handle, uint64_t token,
+                                     int directory) {
+    uint32_t slot = (uint32_t)handle, serial = (uint32_t)(handle >> 32);
+    if (!slot || slot > Z63_FILE_SLOTS || (directory ? serial <= 1u : serial != 0u)) return 0;
+    FxZ63FileSlot *sl = &fs->files[slot - 1u];
+    if (sl->owner_token != token || sl->fd < 0 || sl->used != (directory ? serial : 1u)) return 0;
+    return sl;
+}
+
+static FxResult file_open(FxZ63FeatureState *fs, uint64_t token, uint64_t *cookie,
+                          uint32_t cmd, const FxServiceRequest *q, FxServiceReply *a) {
+    FxFileRequest r = {0};
+    if (cmd == FX_FILE_DIRECTORY_OPEN) {
+        if (!q->bytes || q->bytes > sizeof(r.name)) return FX_ARGUMENT;
+        memcpy(r.name, q->data, q->bytes);
+    } else {
+        if (q->bytes != sizeof(r)) return FX_ARGUMENT;
+        memcpy(&r, q->data, sizeof(r));
+        if (r.mode != FX_FILE_READ_ONLY) return FX_CAPABILITY;
+    }
+    uint32_t len = 0u;
+    while (len < sizeof(r.name) && r.name[len]) ++len;
+    if (len == sizeof(r.name) || (cmd == FX_FILE_DIRECTORY_OPEN && len + 1u != q->bytes) ||
+        !fx_z63_file_rel_allowed(r.name, len + 1u)) return FX_ARGUMENT;
+    int slot = -1;
+    for (uint32_t i = 0u; i < Z63_FILE_SLOTS; ++i)
+        if (!fs->files[i].used) { slot = (int)i; break; }
+    if (slot < 0) return FX_BUDGET;
+    char path[sizeof("A:/FENESTRA/") + sizeof(r.name)];
+    static const char base[] = "A:\\FENESTRA\\";
+    memcpy(path, base, sizeof(base));
+    path[0] = fx_port_active_drive();
+    uint32_t pos = (uint32_t)(sizeof(base) - 1u);
+    for (uint32_t i = 0u; i < len; ++i)
+        path[pos++] = (r.name[i] == '/') ? '\\' : r.name[i];
+    path[pos] = '\0';
+    int32_t fd = -1;
+    uint32_t used = 1u;
+    if (cmd == FX_FILE_DIRECTORY_OPEN) {
+        if (*cookie >= UINT32_MAX) return FX_BUDGET;
+        uint32_t rc = fx_port_card_dir_open(path, &fd);
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
+        if (rc || fd < 0) return rc == UINT32_C(0x80000010) ? FX_EMPTY : FX_IO;
+        used = (uint32_t)++*cookie;
+    } else {
+        fd = fx_port_card_open(path, 0u, 0u);
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
+        if (fd < 0) return (uint32_t)fd == UINT32_C(0x80000010) ? FX_EMPTY : FX_IO;
+    }
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
+    fs->files[slot] = (FxZ63FileSlot){.fd = fd, .owner_token = token, .used = used};
+    a->value[0] = (uint32_t)slot + 1u;
+    if (used > 1u) a->value[0] |= (uint64_t)used << 32;
+    return FX_OK;
 }
 
 FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
@@ -299,62 +349,19 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         (!fx_z63_app_ready() || fx_port_media_removed())) return FX_INTERRUPTED;
     if (cmd == FX_FILE_DIRECTORY_NEXT || cmd == FX_FILE_DIRECTORY_CLOSE) {
         if (q->bytes) return FX_ARGUMENT;
-        uint32_t slot = (uint32_t)q->arg[3], serial = (uint32_t)(q->arg[3] >> 32);
-        if (!slot || slot > Z63_FILE_SLOTS || serial <= 1u) return FX_STALE;
-        FxZ63FileSlot *sl = &fs->files[slot - 1u];
-        if (sl->used != serial || sl->owner_token != token || sl->fd < 0) return FX_STALE;
+        FxZ63FileSlot *sl = file_by_handle(fs, q->arg[3], token, 1);
+        if (!sl) return FX_STALE;
         return cmd == FX_FILE_DIRECTORY_CLOSE ? file_close(sl) : file_dir_next(sl->fd, a);
     }
     if (q->arg[3]) return FX_ARGUMENT;
-    if (cmd == FX_FILE_DIRECTORY_OPEN || cmd == FX_FILE_OPEN) {
-        FxFileRequest r = {0};
-        if (cmd == FX_FILE_DIRECTORY_OPEN) {
-            if (!q->bytes || q->bytes > sizeof(r.name)) return FX_ARGUMENT;
-            memcpy(r.name, q->data, q->bytes);
-        } else {
-            if (q->bytes != sizeof(r)) return FX_ARGUMENT;
-            memcpy(&r, q->data, sizeof(r));
-            if (r.mode != FX_FILE_READ_ONLY) return FX_CAPABILITY;
-        }
-        uint32_t len = 0u;
-        while (len < sizeof(r.name) && r.name[len]) ++len;
-        if (len == sizeof(r.name) || (cmd == FX_FILE_DIRECTORY_OPEN && len + 1u != q->bytes) ||
-            !fx_z63_file_rel_allowed(r.name, len + 1u)) return FX_ARGUMENT;
-        int slot = -1;
-        for (uint32_t i = 0u; i < Z63_FILE_SLOTS; ++i)
-            if (!fs->files[i].used) { slot = (int)i; break; }
-        if (slot < 0) return FX_BUDGET;
-        char path[sizeof("A:/FENESTRA/") + sizeof(r.name)];
-        static const char base[] = "A:\\FENESTRA\\";
-        memcpy(path, base, sizeof(base));
-        path[0] = fx_port_active_drive();
-        uint32_t pos = (uint32_t)(sizeof(base) - 1u);
-        for (uint32_t i = 0u; i < len; ++i)
-            path[pos++] = (r.name[i] == '/') ? '\\' : r.name[i];
-        path[pos] = '\0';
-        int32_t fd = -1;
-        uint32_t used = 1u;
-        if (cmd == FX_FILE_DIRECTORY_OPEN) {
-            if (*cookie >= UINT32_MAX) return FX_BUDGET;
-            uint32_t rc = fx_port_card_dir_open(path, &fd);
-            if (rc || fd < 0) return rc == UINT32_C(0x80000010) ? FX_EMPTY : FX_IO;
-            used = (uint32_t)++*cookie;
-        } else {
-            fd = fx_port_card_open(path, 0u, 0u);
-            if (fx_port_media_removed()) return FX_INTERRUPTED;
-            if (fd < 0) return (uint32_t)fd == UINT32_C(0x80000010) ? FX_EMPTY : FX_IO;
-        }
-        if (fx_port_media_removed()) return FX_INTERRUPTED;
-        fs->files[slot] = (FxZ63FileSlot){.fd = fd, .owner_token = token, .used = used};
-        a->value[0] = (uint32_t)slot + 1u;
-        if (used > 1u) a->value[0] |= (uint64_t)used << 32;
-        return FX_OK;
-    }
-    if (cmd == FX_FILE_READ && q->bytes == sizeof(FxFileRequest)) {
+    if (cmd == FX_FILE_DIRECTORY_OPEN || cmd == FX_FILE_OPEN)
+        return file_open(fs, token, cookie, cmd, q, a);
+    if ((cmd == FX_FILE_READ || cmd == FX_FILE_CLOSE) && q->bytes == sizeof(FxFileRequest)) {
         FxFileRequest r;
         memcpy(&r, q->data, sizeof(r));
-        FxZ63FileSlot *sl = file_by_handle(fs, r.handle, token);
+        FxZ63FileSlot *sl = file_by_handle(fs, r.handle, token, 0);
         if (!sl) return FX_STALE;
+        if (cmd == FX_FILE_CLOSE) return file_close(sl);
         if (!r.bytes || r.bytes > FX_SERVICE_BYTES) return FX_BOUNDS;
         uint32_t done = 0u;
         uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
@@ -364,13 +371,6 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         if (done > r.bytes) return FX_INTEGRITY;
         a->bytes = done;
         return FX_OK;
-    }
-    if (cmd == FX_FILE_CLOSE && q->bytes == sizeof(FxFileRequest)) {
-        FxFileRequest r;
-        memcpy(&r, q->data, sizeof(r));
-        FxZ63FileSlot *sl = file_by_handle(fs, r.handle, token);
-        if (!sl) return FX_STALE;
-        return file_close(sl);
     }
     return FX_ARGUMENT;
 }

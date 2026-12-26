@@ -200,7 +200,11 @@ uint32_t fx_test_z63_af_overlay_stock_context(uint32_t mode, void *out) {
     return 77u;
 }
 static uint32_t af_focus = 2, af_area = 2, af_reads;
-int power_status_refuses(uint32_t kind) { (void)kind; return 0; }
+#include "core/power_status.h"
+static int exhausted;
+int power_status_refuses(uint32_t kind) { assert(kind == POWER_WRITE_SETTINGS); return exhausted; }
+uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; assert(0); return 1; }
+uint32_t test_card_dir_close(int32_t fd) { (void)fd; assert(0); return 1; }
 uint32_t fx_test_z63_af_overlay_stock_setting_get(uint32_t key) {
     ++af_reads;
     if (key == UINT32_C(0x0600056c)) return af_focus;
@@ -276,6 +280,9 @@ static void test_photo_enhance(void) {
     assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, sizeof(cfg), &rep) != FX_OK);
     g_gate = 1;
     assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, 15u, &rep) == FX_ARGUMENT);
+    exhausted = 1;
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, sizeof(cfg), &rep) == FX_INTERRUPTED);
+    exhausted = 0;
     assert(!opens);
     bad_open = 1;
     assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_READ, 0, 0u, &rep) == FX_IO);

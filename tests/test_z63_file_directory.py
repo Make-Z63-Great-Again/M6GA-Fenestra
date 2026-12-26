@@ -14,14 +14,16 @@ HARNESS = r"""
 #include <string.h>
 #include "z63_features.h"
 #include "fenestra_resources.h"
+int power_status_refuses(uint32_t kind) { (void)kind; assert(0); return 1; }
 static FxPortState port;
 static FxZ63FeatureState fs;
-static int ready, opens, closes, items, fail_close;
+static int ready, opens, closes, items, fail_close, eject_on_open;
 _Atomic uint32_t fx_port_media_lost;
 int fx_z63_app_ready(void) { return ready; }
 FxPortState *fx_port_state(void) { return &port; }
-uint32_t dir_open(const char *path, int32_t *fd) {
+uint32_t test_card_dir_open(const char *path, int32_t *fd) {
     assert(ready && !fx_port_media_lost && !strcmp(path, "B:\\FENESTRA\\LUTS\\SLOG3"));
+    if (eject_on_open) { fx_port_media_lost = 1; return 0x80000010u; }
     *fd = 10 + ++opens; return 0;
 }
 uint32_t dir_next(int32_t fd, void *data) {
@@ -35,7 +37,7 @@ uint32_t dir_next(int32_t fd, void *data) {
     default: return 1;
     }
 }
-uint32_t dir_close(int32_t fd) {
+uint32_t test_card_dir_close(int32_t fd) {
     assert(ready && !fx_port_media_lost && fd == 11 + closes);
     ++closes; return fail_close;
 }
@@ -116,6 +118,10 @@ int main(void) {
     h = a.value[0]; fx_port_media_lost = 1;
     assert(call(FX_FILE_DIRECTORY_NEXT, h, 0, 0) == FX_INTERRUPTED);
     assert(resource(FX_RESOURCE_PANIC, 0) == FX_OK && closes == 3);
+    fx_port_media_lost = 0; eject_on_open = 1;
+    assert(resource(FX_RESOURCE_ATTACH, 0) == FX_OK);
+    assert(call(FX_FILE_DIRECTORY_OPEN, 0, dir, sizeof dir) == FX_INTERRUPTED);
+    assert(resource(FX_RESOURCE_DETACH, 0) == FX_OK && closes == 3);
     return 0;
 }
 """
@@ -126,10 +132,9 @@ class FileDirectoryTest(unittest.TestCase):
         cc = shutil.which('clang') or shutil.which('gcc')
         self.assertIsNotNone(cc)
         profile = runpy.run_path(str(ROOT / 'tests/test_z63_milestone2_host.py'))['STUB_PROFILE']
-        for name, args in [('open', 'const char *, int32_t *'), ('next', 'int32_t, void *'), ('close', 'int32_t')]:
-            key = f'#define FX_PORT_CARD_DIR_{name.upper()} '
-            profile = profile.replace(key + '((uintptr_t)0)',
-                                      f'uint32_t dir_{name}({args});\n{key}((uintptr_t)dir_{name})')
+        profile = profile.replace('#define FX_PORT_CARD_DIR_NEXT ((uintptr_t)0)',
+                                  'uint32_t dir_next(int32_t, void *);\n'
+                                  '#define FX_PORT_CARD_DIR_NEXT ((uintptr_t)dir_next)')
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'platform_port_profile.h').write_text(profile, encoding='utf-8')
             exe = Path(tmp) / 'file.exe'
