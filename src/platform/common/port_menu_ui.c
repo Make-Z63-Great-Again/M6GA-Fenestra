@@ -111,6 +111,8 @@ uint32_t fx_port_page_opened(void *context) {
     FxNativeUi *u = fx_native_ui_find_page(page->identity >> 16);
     if (u && !fx_native_ui_page_matches(u, page)) return 1u;
     const FxPortHal *hal = fx_port_hal();
+    int reflow = !u && hal->features && hal->features->prepare_menu_page &&
+                 hal->features->prepare_menu_page(s, page);
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
     const FxNativeRow *rows = (const FxNativeRow *)d->rows;
     for (uint32_t i = 0u; i < d->count; ++i) {
@@ -128,7 +130,7 @@ uint32_t fx_port_page_opened(void *context) {
         }
         (void)fx_native_text_prepare(hal->ui.text, page, row, rows[i].word[0], value, enabled, u);
     }
-    if (u) (void)fx_native_row_reflow(hal->ui.layout, page);
+    if (u || reflow) (void)fx_native_row_reflow(hal->ui.layout, page);
     return 1u;
 }
 
@@ -308,15 +310,16 @@ void fx_port_try_install_menu(void) {
     if (!atomic_compare_exchange_strong_explicit(&s->menu_claiming, &claim, 1u,
             memory_order_acq_rel, memory_order_acquire))
         return;
-    if (!build_core_and_setup(s, hal, p, d, rows)) { rollback_menu_attach(s); return; }
+    FxNativeTextBank *bank = atomic_load_explicit(&s->text_bank, memory_order_acquire);
+    if (!bank && !build_core_and_setup(s, hal, p, d, rows)) { rollback_menu_attach(s); return; }
     uint32_t tlock = 0u;
     if (!atomic_compare_exchange_strong_explicit(&s->text_lock, &tlock, 1u,
             memory_order_acquire, memory_order_relaxed)) {
-        rollback_menu_attach(s);
+        if (bank) atomic_store_explicit(&s->menu_claiming, 0u, memory_order_release);
+        else rollback_menu_attach(s);
         return;
     }
-    FxNativeTextBank *bank = 0;
-    if (fx_native_text_bank_create((FxIndexMemory){0, fx_port_map_allocate, fx_port_map_release},
+    if (!bank && fx_native_text_bank_create((FxIndexMemory){0, fx_port_map_allocate, fx_port_map_release},
             font, attributes, FX_PORT_TEXT_BASE, FX_PORT_LANGUAGES, FX_PORT_TEXT_BASE + fx_port_text_count(),
             font[FX_PORT_SETUP_TEMPLATE_TEXT_ID], ((const uint8_t *)attributes[1])[FX_PORT_SETUP_FIRST_TEXT_ID],
             &bank) != FX_OK) {

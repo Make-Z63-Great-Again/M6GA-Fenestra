@@ -46,6 +46,7 @@ typedef struct FxPortFeatureHooks {
                               uint32_t capacity, uint32_t *count_out);
     const char *(*module_subdir)(FxPortState *s);
     void (*on_menu_attached)(FxPortState *s);
+    int (*prepare_menu_page)(FxPortState *s, FxNativePage *page);
 } FxPortFeatureHooks;
 
 /* Grouped immutable display/UI HAL bundle (v3-ready). */

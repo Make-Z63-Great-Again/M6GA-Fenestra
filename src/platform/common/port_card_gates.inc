@@ -330,9 +330,14 @@ fx_card_nor_cpu_profile:
     ldp x16,x17,[sp],#16
 .endm
 
-.macro FX_CARD_ROUTE_BOOT_FALLBACK label,loader_addr
+.macro FX_CARD_ROUTE_BOOT_FALLBACK label,loader_addr,resume=
+    .ifnb \resume
+    ldr x2,\label\()_loader
+    b \resume
+    .else
     ldr x16,\label\()_loader
     br x16
+    .endif
     .balign 8
 \label\()_loader:
     .quad \loader_addr

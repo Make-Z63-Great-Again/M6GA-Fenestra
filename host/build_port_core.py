@@ -47,6 +47,7 @@ CARD_PORT_DEFSYMS = (
     '--defsym=fx_card_port_cancel_shutdown=0',
     '--defsym=fx_card_port_quiesce=0',
     '--defsym=fx_card_port_wait_attach_idle=0',
+    '--defsym=fx_z63_app_ready=0',
     '--defsym=fx_card_port_uninstall=0',
     '--defsym=fx_z63_set_loader_exited=0',
     '--defsym=fx_z63_loader_exited=0',
