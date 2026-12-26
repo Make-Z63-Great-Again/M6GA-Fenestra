@@ -4,7 +4,7 @@
 #include "port_card_dma.h"
 #include "platform_port_profile.h"
 #include "fenestra_port_card_shim.h"
-#define FN(a,t) ((t)(uintptr_t)(a))
+#define FX_PORT_FN(a,t) ((t)(uintptr_t)(a))
 #define MAGIC UINT32_C(0x46504353)
 #define DENIED UINT32_C(0x80000001)
 
@@ -35,7 +35,7 @@ static uint32_t read_file(void *context,int32_t fd,void *data,uint32_t bytes,uin
     FxPortCardScope *s=context;
     if(done)*done=0;
     if(!s || s->magic!=MAGIC || s->uncertain || fd<0 || fd!=s->fd || !data || !done || !bytes || bytes>65536u)return DENIED;
-    uint32_t result=fx_port_card_read_bounced(FN(FX_PORT_CARD_READ,FxPortRawCardReadFn),fd,data,bytes,done);
+    uint32_t result=fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ,FxPortRawCardReadFn),fd,data,bytes,done);
     if(result)s->native_error=result;
     if(*done>bytes){s->uncertain=1u;return DENIED;}
     return result;
@@ -43,7 +43,7 @@ static uint32_t read_file(void *context,int32_t fd,void *data,uint32_t bytes,uin
 static uint32_t close_file(void *context,int32_t fd) {
     FxPortCardScope *s=context;
     if(!s || s->magic!=MAGIC || s->uncertain || fd<0 || fd!=s->fd)return DENIED;
-    uint32_t result=FN(FX_PORT_CARD_CLOSE,uint32_t (*)(int32_t))(fd);
+    uint32_t result=FX_PORT_CLOSE_FILE(fd);
     if(result){s->native_error=result;s->uncertain=1u;}
     else s->fd=-1;
     return result;

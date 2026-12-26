@@ -352,21 +352,27 @@ static int hw_open(void *c, const char *path) {
     (void)c; char norm[64]; uint32_t i = 0u;
     while (i < 63u && path[i] != '\0') { norm[i] = path[i]; ++i; }
     norm[i] = '\0'; if (i < 2u || norm[1] != ':') return -1;
-    norm[0] = active_drive(); return (int)fx_card_boot_open(0, norm, FX_TEXT_READ);
+    norm[0] = active_drive();
+    return fx_port_media_removed() ? -1 : (int)fx_card_boot_open(0, norm, FX_TEXT_READ);
 }
 static int hw_seek(void *c, int fd, uint32_t off) {
     (void)c; uint64_t pos = 0u;
+    if (fx_port_media_removed()) return -1;
     uint32_t mv = ((uint32_t (*)(int32_t, int64_t, uint32_t, uint64_t *))(uintptr_t)Z63_AI_CARD_SEEK64)((int32_t)fd, (int64_t)off, 0u, &pos);
     return (mv != 0u && mv < UINT32_C(0x80000000) && pos == (uint64_t)off) ? 0 : -1;
 }
 static int hw_read(void *c, int fd, void *buf, uint32_t len) {
     (void)c; uint32_t got = 0u;
     fx_port_dma_sync_buf(buf, len);
+    if (fx_port_media_removed()) return -1;
     uint32_t rc = fx_card_boot_read_native(0, (int32_t)fd, buf, len, &got);
     fx_port_dma_sync_buf(buf, got <= len ? got : len);
     return (rc != 0u || got > len) ? -1 : (int)got;
 }
-static void hw_close(void *c, int fd) { (void)c; (void)fx_card_boot_close(0, (int32_t)fd); }
+static void hw_close(void *c, int fd) {
+    (void)c;
+    if (!fx_port_media_removed()) (void)fx_card_boot_close(0, (int32_t)fd);
+}
 static void *hw_alloc(void *c, uint32_t n) { (void)c; return fx_port_allocate(n); }
 static void hw_free(void *c, void *p) { (void)c; fx_port_release(p); }
 static const FxZ63AiOps *get_ops(void) {

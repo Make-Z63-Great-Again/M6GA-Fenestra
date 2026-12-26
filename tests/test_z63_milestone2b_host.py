@@ -306,10 +306,32 @@ static void test_power_writes(FxPlatformOwner *owner) {
     power_status_detach(1u);
     power[0x34/4] = 1u;
     assert(open_file(media, 0x301u, 0u) == 8);
+    fx_port_media_lost = 1u;
+    assert(open_file(media, 0x301u, 0u) < 0 && open_file(media, 0u, 0u) < 0);
+    fx_port_media_lost = 0u;
 }
 static FxPlatform g_base_platform;
 static FxStartupService g_startup;
 static uint32_t g_last_startup_cmd;
+_Atomic uint32_t fx_port_media_lost;
+static int dir_opens, dir_closes;
+uint32_t test_card_dir_open(const char *path, int32_t *fd) {
+    assert(strstr(path, "PLUGINS"));
+    ++dir_opens;
+    *fd = 7;
+    fx_port_media_lost = 1u;
+    return 0u;
+}
+uint32_t test_card_dir_close(int32_t fd) { (void)fd; ++dir_closes; return 0u; }
+
+/* The media guard also enables the resume entry point, unused by this test. */
+_Atomic uint32_t fx_card_port_phase;
+int fx_card_port_card_mounted(void) { return 0; }
+void fx_z63_set_loader_exited(uint32_t v) { (void)v; }
+void fx_startup_init_profile(FxStartup *s, int a, uint32_t id) { (void)s; (void)a; (void)id; }
+void fx_card_port_cancel_shutdown(void) {}
+FxWorkerWait *fx_port_core_loader_wait(FxPortState *s) { (void)s; return 0; }
+void fx_worker_wait_signal(void *w) { (void)w; }
 
 const FxPlatform *fx_platform_target(void) { return &g_base_platform; }
 void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
@@ -497,6 +519,11 @@ int main(void) {
     uint32_t before = r3d_ticks;
     fx_z63_feature_hooks.on_loader_tick(&st);
     assert(r3d_ticks == before + 1u);
+    assert(!fx_z63_feature_hooks.module_subdir(&st));
+    assert(!fx_z63_feature_hooks.module_subdir(&st));
+    assert(dir_opens == 1 && dir_closes == 0);
+    assert(!fs->plugins_dir_checked && !fs->plugins_dir_exists);
+
     fx_z63_feature_hooks.on_state_free(&st);
     printf("Z63 FEATURES MERGE AND FIRST BOOT PASS\n");
     return 0;
@@ -509,7 +536,7 @@ int main(void) {
             src.write_text(features_harness, encoding='utf-8')
             exe = tdir / ('features_harness.exe' if os.name == 'nt' else 'features_harness')
             cmd = [
-                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
                 f'-I{ROOT / "src"}', f'-I{ROOT / "src/platform/common"}',

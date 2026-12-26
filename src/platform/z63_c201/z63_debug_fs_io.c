@@ -74,7 +74,7 @@ static void build_path(char out[160], const char *rel) {
 }
 
 void fx_z63_dbg_os_raw_close(int32_t fd) {
-    (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+    (void)FX_PORT_CLOSE_FILE(fd);
 }
 static int os_raw_read(int32_t fd, uint8_t *out, uint32_t len, uint32_t *got) {
     return fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
@@ -85,11 +85,12 @@ static int os_raw_read_aligned(int32_t fd, uint8_t *out_512, uint32_t len, uint3
                                      fd, out_512, len, got) ? -1 : 0;
 }
 static int os_raw_write(int32_t fd, const uint8_t *in, uint32_t len, uint32_t *put) {
+    if (fx_port_media_removed()) return -1;
     return FX_PORT_FN(FX_PORT_CARD_WRITE,
         uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, in, len, put, 0) ? -1 : 0;
 }
 static int os_raw_seek(const FxZ63DebugControlState *d, int32_t fd, int64_t off, uint32_t whence, uint64_t *pos) {
-    if (!d || !d->seek64) return -1;
+    if (!d || !d->seek64 || fx_port_media_removed()) return -1;
     /* Z6III C2.01 camera.card.seek64 returns 1 on success, 0 on failure. */
     return d->seek64(fd, off, whence, pos) ? 0 : -1;
 }
@@ -177,6 +178,7 @@ static uint32_t bulk_read_fd_commit(FxZ63DebugControlState *d, FxPtp *ptp, int32
 uint32_t fx_z63_dbg_exec_bulk_fd(FxPortState *s, FxZ63DebugControlState *d,
                                  const FxZ63DebugBulkFd *b, uint32_t *ptp_rc_out) {
     if (ptp_rc_out) *ptp_rc_out = FX_PTP_OK;
+    if (fx_port_media_removed()) return FX_Z63_DEBUG_NOT_READY;
     FxPtp *ptp = fx_port_core_ptp(s);
     if (!ptp || !b || !d->io_scratch || b->handle < 1u || b->handle > FX_Z63_DEBUG_FS_HANDLES)
         return FX_Z63_DEBUG_ARGUMENT;
@@ -209,6 +211,7 @@ static uint32_t fs_stat(const FxZ63DebugControlState *d, const FxZ63DebugControl
     (void)d;
     if (FX_WEAK_HOOK_PRESENT(fx_z63_test_raw_stat)) rc = fx_z63_test_raw_stat(rel, &sz);
 #endif
+    if (fx_port_media_removed()) return FX_Z63_DEBUG_NOT_READY;
     dbg_put64(out, rc == 0 ? sz : 0u);
     dbg_put32(out + 8, rc == 0 ? 1u : 0u);
     dbg_put32(out + 12, 0u);
@@ -244,6 +247,7 @@ static uint32_t fs_open(FxPortState *s, FxZ63DebugControlState *d,
 #else
     if (FX_WEAK_HOOK_PRESENT(fx_z63_test_raw_open)) fd = fx_z63_test_raw_open(rel, mode);
 #endif
+    if (fx_port_media_removed()) return FX_Z63_DEBUG_NOT_READY;
     if (fd < 0) return FX_Z63_DEBUG_NOT_FOUND;
     d->raw_fds[slot] = fd;
     d->raw_modes[slot] = (uint8_t)mode;
@@ -303,9 +307,10 @@ static uint32_t fs_unlink_mkdir(FxPortState *s, const FxZ63DebugControlCall *c) 
     else {
         int32_t dfd = -1;
         if (!fx_port_card_dir_open(path, &dfd) && dfd >= 0) {
-            (void)FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(dfd);
-            rc = 0;
-        } else rc = FX_PORT_FN(Z63_C201_CARD_MKDIR_FN, uint32_t (*)(const char *))(path) ? -1 : 0;
+            rc = fx_port_card_dir_close(dfd) ? -1 : 0;
+        } else if (!fx_port_media_removed()) {
+            rc = FX_PORT_FN(Z63_C201_CARD_MKDIR_FN, uint32_t (*)(const char *))(path) ? -1 : 0;
+        }
     }
 #else
     if (is_unlink && FX_WEAK_HOOK_PRESENT(fx_z63_test_raw_unlink))
@@ -351,7 +356,8 @@ static uint32_t fs_dir(const FxZ63DebugControlCall *c, uint8_t *out, uint32_t ca
     uint32_t plen = 0u; while (path[plen]) ++plen;
     if (plen > 3u && path[plen - 1u] == '\\') path[plen - 1u] = '\0';
     int32_t dfd = -1;
-    if (fx_port_card_dir_open(path, &dfd) || dfd < 0) return FX_Z63_DEBUG_NOT_FOUND;
+    if (fx_port_card_dir_open(path, &dfd) || dfd < 0)
+        return fx_port_media_removed() ? FX_Z63_DEBUG_NOT_READY : FX_Z63_DEBUG_NOT_FOUND;
     uint8_t entry[0x220] __attribute__((aligned(8)));
     for (uint32_t idx = 0u; idx < 256u; ++idx) {
         memset(entry, 0, sizeof(entry));
@@ -369,7 +375,7 @@ static uint32_t fs_dir(const FxZ63DebugControlCall *c, uint8_t *out, uint32_t ca
         }
         ++total;
     }
-    (void)FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(dfd);
+    if (fx_port_card_dir_close(dfd)) return FX_Z63_DEBUG_NOT_READY;
 #else
     if (!FX_WEAK_HOOK_PRESENT(fx_z63_test_raw_dir)) return FX_Z63_DEBUG_NOT_READY;
     for (uint32_t idx = 0u; idx < 256u; ++idx) {
@@ -396,6 +402,7 @@ uint32_t fx_z63_dbg_exec_fs_io(FxPortState *s, FxZ63DebugControlState *d,
                                const FxZ63DebugControlCall *c, uint8_t *out, uint32_t cap,
                                uint32_t *out_bytes) {
     *out_bytes = 0u;
+    if (fx_port_media_removed() && c->command != FX_Z63_DBG_IO_FS_CLOSE) return FX_Z63_DEBUG_NOT_READY;
     switch (c->command) {
     case FX_Z63_DBG_IO_FS_STAT: return fs_stat(d, c, out, cap, out_bytes);
     case FX_Z63_DBG_IO_FS_OPEN: return fs_open(s, d, c, out, cap, out_bytes);
@@ -440,7 +447,7 @@ uint32_t fx_z63_dbg_exec_fs_io(FxPortState *s, FxZ63DebugControlState *d,
     case FX_Z63_DBG_IO_FS_CLOSE:
         if (c->arg0 < 1u || c->arg0 > FX_Z63_DEBUG_FS_HANDLES) return FX_Z63_DEBUG_ARGUMENT;
         fx_z63_dbg_raw_close_one(d, c->arg0 - 1u);
-        return FX_Z63_DEBUG_OK;
+        return fx_port_media_removed() ? FX_Z63_DEBUG_NOT_READY : FX_Z63_DEBUG_OK;
     case FX_Z63_DBG_IO_FS_DIGEST_FD: return fs_digest_fd(d, c, out, cap, out_bytes);
     case FX_Z63_DBG_IO_FS_UNLINK:
     case FX_Z63_DBG_IO_FS_MKDIR: return fs_unlink_mkdir(s, c);

@@ -1,6 +1,8 @@
 /* camera.controls.fn3 v1 platform primitives and non-layout-table operations. */
 #include "fn3_internal.h"
 
+#include "../../common/port_media.h"
+
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 #include "card_boot_native.h"
 #include "fenestra_port_card_shim.h"
@@ -188,6 +190,7 @@ FxResult fxi_fn3_op_cfg_load(const FxZ63Fn3Ops *ops, uint32_t ops_set,
 {
     if (q->bytes)
         return FX_ARGUMENT;
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
     if (!fxi_fn3_app_ready(ops, ops_set))
         return FX_STATE;
     if (ops_set && ops->cfg_load) {
@@ -208,6 +211,7 @@ FxResult fxi_fn3_op_cfg_load(const FxZ63Fn3Ops *ops, uint32_t ops_set,
     path[1] = ':';
     path[2] = '\\';
     memcpy(path + 3, rel, sizeof(rel));
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
     int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
     if (fd < 0)
         return FX_EMPTY;
@@ -217,6 +221,7 @@ FxResult fxi_fn3_op_cfg_load(const FxZ63Fn3Ops *ops, uint32_t ops_set,
         uint32_t chunk = 0u;
         uint32_t rem = (uint32_t)sizeof(raw) - total;
         fw_flush((uint64_t)(uintptr_t)raw, (uint64_t)sizeof(raw));
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
         uint32_t rc = fx_card_boot_read_native(0, fd, raw + total, rem, &chunk);
         fw_flush((uint64_t)(uintptr_t)raw, (uint64_t)sizeof(raw));
         if (rc != 0u || chunk == 0u)
@@ -225,6 +230,7 @@ FxResult fxi_fn3_op_cfg_load(const FxZ63Fn3Ops *ops, uint32_t ops_set,
             chunk = rem;
         total += chunk;
     }
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
     (void)fx_card_boot_close(0, fd);
     memcpy(a->data, raw, total);
     a->bytes = total;
@@ -238,6 +244,7 @@ FxResult fxi_fn3_op_cfg_store(const FxZ63Fn3Ops *ops, uint32_t ops_set,
                               FxZ63Fn3SaveDiag *save_diag,
                               const FxServiceRequest *q)
 {
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
     if (!fxi_fn3_app_ready(ops, ops_set))
         return FX_STATE;
     if (!q->bytes || q->bytes > FX_Z63_FN3_CFG_MAX_BYTES)
