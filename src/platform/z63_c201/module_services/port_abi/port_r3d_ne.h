@@ -53,6 +53,6 @@ int fx_z63_r3d_ne_state(void);
 int fx_z63_r3d_ne_detect(const FxZ63R3dMemIo *io);
 int fx_z63_r3d_ne_apply(const FxZ63R3dMemIo *io, int enable);
 int fx_z63_r3d_ne_io(FxZ63R3dMemIo *io);
-void fx_z63_r3d_ne_mark_app_ready(int ready);
+void fx_z63_r3d_ne_tick(void);
 
 #endif

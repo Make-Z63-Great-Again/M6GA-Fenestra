@@ -257,6 +257,8 @@ void fx_z63_font_autoload(FxPortState *s) { ++font_calls; fx_z63_fs(s)->font.aut
 void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
+static uint32_t r3d_ticks;
+void fx_z63_r3d_ne_tick(void) { ++r3d_ticks; }
 void fx_z63_opengate_init(FxZ63FeatureState *fs) { assert(fs); }
 void fx_z63_opengate_tick(void) {}
 void fx_z63_bind_core_menu_help(FxPortState *s) { (void)s; }
@@ -399,6 +401,10 @@ int main(void) {
     for (int i = 0; i < 24; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
     assert(font_calls == 1 && video_calls == 1 && photo_calls == 2);
 
+    atomic_store(&fs->gate.master_on, 0u);
+    uint32_t before = r3d_ticks;
+    fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(r3d_ticks == before + 1u);
     fx_z63_feature_hooks.on_state_free(&st);
     printf("Z63 FEATURES MERGE AND FIRST BOOT PASS\n");
     return 0;
