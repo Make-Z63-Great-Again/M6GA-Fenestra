@@ -13,8 +13,8 @@
 #define PC_U32(x) UINT32_C(x)
 #endif
 
-/* --- Catalog ID (matches origin/thin-all-20261223 & plugins/raw_precapture) --- */
-#define Z63_PC_FEATURE_ID          PC_U32(16)
+/* --- Independent raw_precapture catalog ID --- */
+#define Z63_PC_FEATURE_ID          PC_U32(36)
 
 /* --- DRAM / external alias windows & shadow object --- */
 #define Z63_PC_RAM_LO              PC_U64(0xa00000000)

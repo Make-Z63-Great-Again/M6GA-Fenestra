@@ -102,6 +102,9 @@ void *fx_z63_bl_stock_row_value(uint64_t window, uint32_t id, uint32_t widget) {
 uint32_t fx_z63_bl_stock_addable(uint32_t code) { (void)code; return g_bl_addable_ret; }
 
 /* --- Host stubs for raw_precapture --- */
+static int g_ready, g_pc_gate;
+int fx_z63_app_ready(void) { return g_ready; }
+int fx_test_video_gate(uint32_t id) { return id == 36u && g_pc_gate; }
 static uint32_t g_pc_hdr = 1u;
 static uint32_t g_pc_raw_lossless = 0u;
 static uint32_t g_pc_release = 3u;     /* C30 */
@@ -341,6 +344,11 @@ static void test_raw_precapture(void) {
 
     assert(fx_z63_raw_pc_routes_check(&detail) == 0u && detail == 0);
 
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_INTERRUPTED);
+    g_ready = 1;
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_INTERRUPTED);
+    g_pc_gate = 1;
     /* SNAPSHOT */
     memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
     assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_OK);
@@ -365,7 +373,24 @@ static void test_raw_precapture(void) {
     plan.control_on = 1u;
     plan.selected_mode = FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG;
     memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_ARGUMENT);
+    plan.selected = plan.combo_enabled = plan.hdr_mode = plan.display_valid = 1u;
+    plan.release = g_pc_release; plan.compression = g_pc_comp;
+    plan.jpeg_tier = plan.display_quality = g_pc_tier;
+    memcpy(q.data, &plan, sizeof(plan));
+    g_pc_gate = 0;
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_INTERRUPTED);
+    g_pc_gate = 1;
+    g_route_fail_addr = Z63_PC_KEEP_SITE; g_route_fail_word = Z63_PC_KEEP_STOCK;
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_route_fail_addr = 0u;
+    g_pc_quality = 1u;
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) != FX_OK);
+    g_pc_quality = 0u;
     assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+    g_pc_gate = 0;
+    assert(fx_z63_pc_hsfc() == 1u);
+    g_pc_gate = 1;
 
     /* Now hsfc is suppressed to 0 for C30+HE */
     assert(fx_z63_pc_hsfc() == 0u);
@@ -499,12 +524,42 @@ static void test_raw_precapture(void) {
            fx_z63_pc_ring()->kept == 1u &&
            fx_z63_pc_ring()->published == 1u);
 
+    /* RAW only, then a cancelled half press (the frame lost its RAW id). */
+    g_pc_quality = plan.quality = plan.selected_mode = plan.status_frame_mode = FX_Z63_RAW_PRECAPTURE_FRAME_RAW;
+    plan.display_quality = 3u;
+    memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+    assert(fx_z63_pc_mark((uintptr_t)req, ids_addr, q_addr, 0, 0, 0, 0, 0) == 0x42u);
+    assert(g_pc_mark_seen_mode == FX_Z63_RAW_PRECAPTURE_FRAME_RAW);
+    assert(fx_z63_pc_keep(s_addr, (uintptr_t)frame, (uintptr_t)&slot) == 0u);
+    memcpy(frame + 0x14u, &zero, 4u);
+    memcpy(frame + 0x6c0u, &zero, 8u);
+    (void)fx_z63_pc_restore((uintptr_t)&slot, (uintptr_t)frame);
+    assert(!fx_z63_pc_ring()->used);
+    memcpy(frame + 0x14u, &groups, 4u);
+    (void)fx_z63_pc_restore((uintptr_t)&slot, (uintptr_t)frame);
+    memcpy(&restored, frame + 0x6c0u, 8u);
+    assert(!restored); /* stale slot */
+    memcpy(frame + 0x6c0u, &s_addr, 8u);
+    assert(fx_z63_pc_keep(s_addr, (uintptr_t)frame, (uintptr_t)&slot) == 0u);
+    memset(ybuf, 0, sizeof(ybuf));
+    memcpy(entry + 0x20u, &zero, 8u); /* no JPEG preview on this path */
+    (void)fx_z63_pc_fill(0, (uintptr_t)frame, y_addr, 0, 0, (uintptr_t)entry, 0, 0);
+    assert(fx_z63_pc_ring()->published == 2u && !fx_z63_pc_ring()->used);
+    assert(fx_z63_pc_keep(s_addr, (uintptr_t)frame, (uintptr_t)&slot) == 0u);
+    g_pc_gate = 0;
+    memset(ybuf, 0, sizeof(ybuf));
+    (void)fx_z63_pc_fill(0, (uintptr_t)frame, y_addr, 0, 0, (uintptr_t)entry, 0, 0);
+    assert(fx_z63_pc_ring()->published == 2u && !fx_z63_pc_ring()->used);
+    assert(fx_z63_pc_keep(s_addr, (uintptr_t)frame, (uintptr_t)&slot) == 1u);
+    g_pc_gate = 1;
+    assert(fx_z63_pc_keep(s_addr, (uintptr_t)frame, (uintptr_t)&slot) == 0u);
     /* stop() clears plan -> hsfc back to stock */
     fx_z63_raw_precapture_service.stop();
     assert(fx_z63_pc_hsfc() == 1u);
     uint32_t pv = 9u, fm = 9u, mc = 0u;
     fx_z63_pc_diag(&pv, &fm, &mc);
-    assert(pv == 0u && mc == 1u);
+    assert(pv == 0u && mc == 2u && !fx_z63_pc_ring()->used);
 
     /* Route check detects stock word on site #11 (pc.tier) */
     g_route_fail_addr = Z63_PC_TIER_SITE;

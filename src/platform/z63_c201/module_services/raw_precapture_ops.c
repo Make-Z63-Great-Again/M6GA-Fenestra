@@ -166,7 +166,7 @@ static uint32_t pc_live_display(uint32_t release, uint32_t quality,
 
 int fx_z63_pc_combo_enabled(uint32_t release, const volatile uint32_t *shadow)
 {
-    if (!shadow || !fxi_pc_plan_valid() || !fx_z63_service_master_allowed())
+    if (!shadow || !fxi_pc_plan_valid())
         return 0;
     const uint32_t quality = shadow[0x0cu / 4u];
     const uint32_t compression = shadow[0xdcu / 4u];
@@ -185,14 +185,16 @@ uint32_t fx_z63_pc_hsfc(void)
     const uint32_t release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
     const uint32_t compression = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION);
     const uint32_t stock = fxi_pc_stock_hsfc_values(hdr, raw, release);
-    if (!fxi_pc_plan_valid() || !fx_z63_service_master_allowed())
+    if (!fxi_pc_plan_valid())
         return stock;
-    return fxi_pc_he_release(release, compression) ? 0u : stock;
+    const uint32_t quality = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
+    return quality <= FX_Z63_RAW_PRECAPTURE_FRAME_RAW && fxi_pc_he_release(release, compression)
+        ? 0u : stock;
 }
 
 static uint32_t pc_plan_display(void)
 {
-    if (!fxi_pc_plan_valid() || !fx_z63_service_master_allowed())
+    if (!fxi_pc_plan_valid())
         return UINT32_MAX;
     return pc_live_display(fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE),
                            fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY),
@@ -229,6 +231,7 @@ int32_t fx_z63_pc_quality_batch(const uint32_t *keys, int32_t *values, uint32_t 
 
 static int pc_has_raw(uint64_t frame)
 {
+    int found = 0;
     uint32_t groups = pc_ld32(frame + PC_F_IDS);
     if (!groups || groups > 4u)
         return 0;
@@ -239,10 +242,10 @@ static int pc_has_raw(uint64_t frame)
             return 0;
         for (uint32_t k = 0u; k < count; ++k) {
             if ((pc_ld32(group + 4u + 4u * k) & 0x0fu) == PC_ID_RAW_NIBBLE)
-                return 1;
+                found = 1;
         }
     }
-    return 0;
+    return found;
 }
 
 static uint64_t pc_marked(uint64_t frame)
@@ -259,6 +262,10 @@ static uint64_t pc_marked(uint64_t frame)
 
 static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t *reason)
 {
+    if (!pc_win(req, 0x34u) || ids < PC_F_IDS) {
+        if (reason) *reason = PC_REFUSE_FRAME;
+        return 0u;
+    }
     uint64_t metadata = pc_ld64(req + 0x18u);
     uint64_t frame = ids - PC_F_IDS;
     if (!pc_m_ok(metadata) || !pc_ram_block(frame, 0x720u) ||
@@ -282,16 +289,17 @@ static uint64_t pc_frame(uint64_t req, uint64_t ids, uint64_t q, uint32_t *reaso
 
 static int pc_admit(uint64_t req, uint64_t ids, uint64_t q, uint32_t *mode)
 {
+    if (!fxi_pc_plan_valid()) {
+        fxi_pc_note_admit_why(PC_ADMIT_FAIL_PLAN_INVALID);
+        return 0;
+    }
     FxZ63PcRing *ring = fxi_pc_ring_ptr();
     const uint32_t release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
     const uint32_t quality = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_QUALITY);
     const uint32_t compression = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_COMPRESSION);
     fxi_pc_note_admit_inputs(release, quality, compression);
-    if (!fxi_pc_plan_valid()) {
-        fxi_pc_note_admit_why(PC_ADMIT_FAIL_PLAN_INVALID);
-        return 0;
-    }
-    if (!fx_z63_service_master_allowed()) {
+    if (!fxi_pc_stock_hsfc_values(fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_HDR),
+            fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RAW_LOSSLESS), release)) {
         fxi_pc_note_admit_why(PC_ADMIT_FAIL_CONTROL_OFF);
         return 0;
     }
@@ -329,8 +337,9 @@ uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
     if (pc_admit(req, ids, q, &mode)) {
         uint64_t metadata = pc_ld64(req + 0x18u);
         uint32_t *mode_slot = (uint32_t *)(uintptr_t)(metadata + PC_M_MODE);
-        if (__atomic_load_n(mode_slot, __ATOMIC_ACQUIRE) == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG) {
-            __atomic_store_n(mode_slot, mode, __ATOMIC_RELEASE);
+        uint32_t expected = FX_Z63_RAW_PRECAPTURE_FRAME_JPEG;
+        if (__atomic_compare_exchange_n(mode_slot, &expected, mode, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             uint64_t result = fx_z63_pc_stock_mark(req, ids, q, a3, a4, a5, a6, a7);
             uint64_t frame = ids - PC_F_IDS;
             if (pc_ram_block(frame, 0x720u) && pc_has_raw(frame)) {
@@ -339,7 +348,7 @@ uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
             } else {
                 fxi_pc_note_mark_no_raw();
             }
-            uint32_t expected = mode;
+            expected = mode;
             (void)__atomic_compare_exchange_n(mode_slot, &expected,
                                               FX_Z63_RAW_PRECAPTURE_FRAME_JPEG, 0,
                                               __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
@@ -350,13 +359,22 @@ uint64_t fx_z63_pc_mark(uint64_t req, uint64_t ids, uint64_t q,
     return fx_z63_pc_stock_mark(req, ids, q, a3, a4, a5, a6, a7);
 }
 
+static int pc_owns(const FxZ63PcRing *ring, uint64_t strip, uint64_t metadata)
+{
+    if (!strip || !metadata) return 0;
+    for (uint32_t i = 0u; i < FX_Z63_PC_RING_SLOTS; ++i)
+        if (ring->pins[i].strip == strip) return ring->pins[i].tag == metadata;
+    return 0;
+}
+
 uint64_t fx_z63_pc_keep(uint64_t strip, uint64_t frame, uint64_t slot)
 {
     FxZ63PcRing *ring = fxi_pc_ring_ptr();
-    if (strip && slot && pc_marked(frame) && pc_ld64(frame + PC_F_E) == strip) {
-        FxZ63PcRingResult pinned = fx_z63_pc_ring_pin(
-            ring, (uintptr_t)strip, pc_ld64(frame + PC_F_M));
-        if (pinned == FX_Z63_PC_RING_OK || pinned == FX_Z63_PC_RING_DUPLICATE) {
+    uint64_t metadata = fxi_pc_plan_valid() ? pc_marked(frame) : 0u;
+    if (metadata && slot && pc_ld64(frame + PC_F_E) == strip && pc_strip_ok(strip, 0)) {
+        FxZ63PcRingResult pinned = fx_z63_pc_ring_pin(ring, (uintptr_t)strip, metadata);
+        if (pinned == FX_Z63_PC_RING_OK ||
+            (pinned == FX_Z63_PC_RING_DUPLICATE && pc_owns(ring, strip, metadata))) {
             if (ring->kept != UINT32_MAX)
                 ++ring->kept;
             pc_st64(slot, strip);
@@ -370,9 +388,15 @@ uint64_t fx_z63_pc_keep(uint64_t strip, uint64_t frame, uint64_t slot)
 uint64_t fx_z63_pc_restore(uint64_t slot, uint64_t frame)
 {
     uint64_t strip = slot ? pc_ld64(slot) : 0u;
-    if (strip && pc_marked(frame) && pc_ld64(frame + PC_F_E) == 0u) {
-        pc_st64(frame + PC_F_E, strip);
-        pc_barrier();
+    FxZ63PcRing *ring = fxi_pc_ring_ptr();
+    if (strip && ring->used && pc_ram_block(frame, 0x720u) &&
+        pc_owns(ring, strip, pc_ld64(frame + PC_F_M))) {
+        if (fxi_pc_plan_valid() && pc_marked(frame) && !pc_ld64(frame + PC_F_E)) {
+            pc_st64(frame + PC_F_E, strip);
+            pc_barrier();
+        } else {
+            (void)fx_z63_pc_ring_unpin(ring, (uintptr_t)strip);
+        }
     }
     return fx_z63_pc_stock_now(slot, frame, 0u, 0u, 0u, 0u, 0u, 0u);
 }
@@ -402,22 +426,24 @@ static int pc_preview(uint64_t y, uint32_t source, uint32_t dest)
 static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry)
 {
     FxZ63PcRing *ring = fxi_pc_ring_ptr();
+    if (!ring->used) return;
+    uint64_t strip = pc_ld64(frame + PC_F_E);
+    if (!pc_owns(ring, strip, pc_ld64(frame + PC_F_M))) return;
+    if (!fxi_pc_plan_valid() || !pc_marked(frame)) {
+        (void)fx_z63_pc_ring_unpin(ring, (uintptr_t)strip);
+        return;
+    }
     if (pc_ld32(entry + PC_ENTRY_WMODE) != 1u ||
         pc_ld64(entry) != y + PC_Y_DESC)
         return;
     if (!pc_y_ok(y) || pc_ld64(frame + PC_F_Y) != y)
         return;
-    if (!pc_marked(frame))
-        return;
     uint64_t desc = y + PC_Y_DESC;
     if (pc_ld64(desc) || pc_ld64(desc + 8u) || pc_ld64(desc + 0x10u) ||
         pc_ld64(desc + 0x18u))
         return;
-    uint64_t strip = pc_ld64(frame + PC_F_E);
     uint32_t bytes = pc_strip_ok(strip, 0);
     if (!bytes)
-        return;
-    if (!fx_z63_pc_ring_holds(ring, (uintptr_t)strip))
         return;
     pc_st64(desc, pc_ld64(strip + PC_E_BLK));
     pc_st64(desc + 8u, pc_ld64(strip + PC_E_BLK + 8u));
@@ -425,6 +451,7 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry)
     pc_barrier();
     pc_st64(desc + 0x10u, pc_ld64(strip + PC_E_PAY));
     pc_barrier();
+    (void)fx_z63_pc_ring_unpin(ring, (uintptr_t)strip);
     if (ring->published != UINT32_MAX)
         ++ring->published;
     if (pc_ld64(entry + 0x20u) != y + PC_Y_PFULL ||
@@ -435,7 +462,6 @@ static void pc_fill(uint64_t frame, uint64_t y, uint64_t entry)
     (void)pc_preview(y, PC_Y_JFHD, PC_Y_PFHD);
     (void)pc_preview(y, PC_Y_JVGA, PC_Y_PVGA);
     pc_barrier();
-    (void)fx_z63_pc_ring_unpin(ring, (uintptr_t)strip);
 }
 
 uint64_t fx_z63_pc_fill(uint64_t kind, uint64_t frame, uint64_t y,
