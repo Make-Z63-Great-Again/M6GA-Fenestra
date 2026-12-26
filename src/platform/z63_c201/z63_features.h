@@ -154,7 +154,7 @@ typedef struct {
 typedef struct {
     _Atomic uint32_t lock;
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
-    uint64_t gate_used[2];
+    uint64_t gate_live[(Z63_MENU2_SLOTS + 63u) / 64u];
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
@@ -267,8 +267,9 @@ uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
                                   FxZ63Menu2Slot **out, uint32_t cap);
 uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
                                 FxZ63Menu2Slot **out, uint32_t cap);
-FxZ63Menu2Slot *fx_z63_menu2_find_by_id(FxZ63FeatureState *fs, const char *id);
-uint32_t fx_z63_menu2_find_by_gate(FxZ63FeatureState *fs, uint32_t gate_code);
+uint32_t fx_z63_menu2_gate_code(FxZ63FeatureState *fs, const char *id);
+int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set);
+int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs);
 FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a);

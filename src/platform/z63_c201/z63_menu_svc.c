@@ -48,22 +48,8 @@ static void free_slot(FxZ63Menu2State *m, uint32_t idx) {
         fx_port_release(sl->list_labels);
         sl->list_labels = 0;
     }
-    if (sl->gate_code >= Z63_MENU2_GATE_BASE && sl->gate_code < Z63_MENU2_GATE_BASE + Z63_MENU2_SLOTS) {
-        uint32_t bit_idx = sl->gate_code - Z63_MENU2_GATE_BASE;
-        m->gate_used[bit_idx >> 6] &= ~(UINT64_C(1) << (bit_idx & 63u));
-    }
+    m->gate_live[idx >> 6] &= ~(UINT64_C(1) << (idx & 63u));
     memset(sl, 0, sizeof(*sl));
-}
-
-static uint32_t alloc_gate_code(FxZ63Menu2State *m) {
-    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
-        uint64_t bit = UINT64_C(1) << (i & 63u);
-        if (!(m->gate_used[i >> 6] & bit)) {
-            m->gate_used[i >> 6] |= bit;
-            return Z63_MENU2_GATE_BASE + i;
-        }
-    }
-    return 0u;
 }
 
 void fx_z63_menu_svc_init(FxZ63FeatureState *fs) {
@@ -149,32 +135,42 @@ uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
     return n;
 }
 
-FxZ63Menu2Slot *fx_z63_menu2_find_by_id(FxZ63FeatureState *fs, const char *id) {
-    if (!fs || !id || !id[0]) return 0;
-    if (!menu2_lock(&fs->menu2, 200u)) return 0;
-    FxZ63Menu2Slot *found = 0;
+uint32_t fx_z63_menu2_gate_code(FxZ63FeatureState *fs, const char *id) {
+    if (!fs || !id || !id[0] || !menu2_lock(&fs->menu2, 200u)) return 0u;
+    uint32_t code = 0u;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
-        if (fs->menu2.slots[i].in_use && id_eq(fs->menu2.slots[i].id, id)) {
-            found = &fs->menu2.slots[i];
+        FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
+        if (sl->in_use && id_eq(sl->id, id)) {
+            code = sl->gate_code;
             break;
         }
     }
     menu2_unlock(&fs->menu2);
-    return found;
+    return code;
 }
 
-uint32_t fx_z63_menu2_find_by_gate(FxZ63FeatureState *fs, uint32_t gate_code) {
-    if (!fs || !gate_code) return 0u;
-    if (!menu2_lock(&fs->menu2, 200u)) return 0u;
-    uint32_t found = 0u;
-    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
-        if (fs->menu2.slots[i].in_use && fs->menu2.slots[i].gate_code == gate_code) {
-            found = gate_code;
-            break;
-        }
+/* Row numbers depend on registration order and cannot be persisted as catalog bits. */
+int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set) {
+    uint32_t i = code - Z63_MENU2_GATE_BASE;
+    if (!fs || i >= Z63_MENU2_SLOTS) return Z63_GATE_ERR_NOT_FOUND;
+    FxZ63Menu2State *m = &fs->menu2;
+    if (!menu2_lock(m, 200u)) return Z63_GATE_ERR_STATE;
+    int result = Z63_GATE_ERR_NOT_FOUND;
+    if (m->slots[i].in_use && m->slots[i].gate_code == code) {
+        uint64_t *word = &m->gate_live[i >> 6];
+        uint64_t bit = UINT64_C(1) << (i & 63u);
+        if (set) *word = *set ? (*word | bit) : (*word & ~bit);
+        result = (*word & bit) != 0u;
     }
+    menu2_unlock(m);
+    return result;
+}
+
+int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {
+    if (!fs || !menu2_lock(&fs->menu2, 200u)) return Z63_GATE_ERR_STATE;
+    memset(fs->menu2.gate_live, 0, sizeof(fs->menu2.gate_live));
     menu2_unlock(&fs->menu2);
-    return found;
+    return Z63_GATE_OK;
 }
 
 static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, uint64_t token,
@@ -195,8 +191,8 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
         }
     }
     row.id[FX_Z63_MENU2_ID_BYTES - 1u] = '\0';
-    /* Resolve catalog gate code BEFORE acquiring menu2.lock (lookup calls find_by_id/find_by_gate). */
-    uint32_t cat_code = fx_z63_gate_lookup_code(fs, row.id);
+    /* Only named catalog entries own persisted bits. */
+    uint32_t cat_code = fx_z63_gate_lookup_code(0, row.id);
     if (!menu2_lock(&fs->menu2, 200u)) return FX_BUSY;
     int idx = -1;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
@@ -222,7 +218,7 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
     sl->value = row.value;
     sl->visible = row.visible ? 1u : 0u;
     sl->enabled = row.enabled ? 1u : 0u;
-    sl->gate_code = cat_code ? cat_code : alloc_gate_code(&fs->menu2);
+    sl->gate_code = cat_code ? cat_code : Z63_MENU2_GATE_BASE + (uint32_t)idx;
     memcpy(sl->id, row.id, sizeof(sl->id));
     memcpy(sl->title[0], row.title_zh, sizeof(row.title_zh));
     memcpy(sl->title[1], row.title_en, sizeof(row.title_en));

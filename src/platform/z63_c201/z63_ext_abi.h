@@ -9,7 +9,7 @@
  * Never placed in global include/ (R-ARCH-03 / R-ARCH-10). */
 
 /* --- Feature catalog codes (matching main:core/extension_gate/z63_feature_catalog.h) --- */
-#define Z63_FEATURE_CATALOG_COUNT 35u
+#define Z63_FEATURE_CATALOG_COUNT 38u
 enum z63_feature_code {
     Z63_FEATURE_BATTERY_GUARD = 1u,
     Z63_FEATURE_CFGMENU = 2u,
@@ -39,7 +39,10 @@ enum z63_feature_code {
     Z63_FEATURE_SAFE_FORMAT = 32u,
     Z63_FEATURE_DEHAZE = 33u,
     Z63_FEATURE_NOISEFLT = 34u,
-    Z63_FEATURE_BURST_C40 = 35u
+    Z63_FEATURE_BURST_C40 = 35u,
+    Z63_FEATURE_RAW_PRECAPTURE = 36u,
+    /* 37 stays reserved. Alpha 5 uses the original Open Gate code (30). */
+    Z63_FEATURE_NLOG_NR = 38u
 };
 
 /* GATE.CFG record format & volatile Developer Mode mask */

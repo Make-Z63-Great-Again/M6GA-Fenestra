@@ -113,7 +113,7 @@ void install_glue(void) {
     port.feature_state = &fs;
     port.menu_attached = fs.gate.master_on = fs.gate.booted = 1u;
     fx_z63_opengate_init(&fs);
-    assert(fs.menu2.gate_used[0] == (UINT64_C(1) << 26));
+    assert(fs.menu2.gate_live[0] == 0u);
 }
 '''
 

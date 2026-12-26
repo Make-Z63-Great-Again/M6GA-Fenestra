@@ -143,6 +143,25 @@ static void test_gate(void) {
     assert(mask == Z63_GATE_DEFAULT_MASK);
     assert((mask & Z63_GATE_VOLATILE_DEV_MASK) == 0u);
 
+    /* Capture and NR gates must resolve before WLM registration. */
+    uint32_t raw = fx_z63_gate_lookup_code(&g_fs, "raw_precapture");
+    uint32_t nr = fx_z63_gate_lookup_code(&g_fs, "item51.nlog_nr");
+    assert(raw == 36u && nr == 38u);
+    assert(fx_z63_gate_lookup_code(&g_fs, "org.m6ga.nlog_nr") == nr);
+    assert(fx_z63_gate_lookup_code(&g_fs, "rawprec.gate") == raw);
+    assert(fx_z63_gate_lookup_code(&g_fs, "nlog_nr.gate") == nr);
+    assert(!fx_z63_gate_get_feature(&g_fs, nr) && !fx_z63_gate_get_feature(&g_fs, raw));
+    assert(!fx_z63_gate_set_feature(&g_port, raw, 1));
+    assert(!fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_RAW_QUALITY));
+    assert(!fx_z63_gate_get_feature(&g_fs, nr));
+    assert(!fx_z63_gate_set_feature(&g_port, nr, 1));
+    assert(!fx_z63_gate_record_encode(1, g_fs.gate.enabled_mask, rec));
+    assert(!fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask));
+    assert(mask == (Z63_GATE_DEFAULT_MASK | (UINT64_C(1) << 35) | (UINT64_C(1) << 37)));
+    assert(!fx_z63_gate_set_feature(&g_port, nr, 0));
+    assert(!fx_z63_gate_set_feature(&g_port, raw, 0));
+    assert(!fx_z63_gate_record_encode(1, g_fs.gate.enabled_mask, rec));
+
     /* Alpha 5 must recognize both WLM names without allocating a second gate. */
     uint32_t bit = 0u;
     assert(fx_z63_gate_lookup_code(&g_fs, "nraw_opengate") == 30u);
@@ -230,6 +249,14 @@ static void test_menu2(void) {
     uint32_t handle = (uint32_t)a.value[0];
     assert(handle == 1u);
     assert(g_fs.menu2.slots[0].place == FX_Z63_MENU_PLACE_NATIVE_SETUP);
+    uint32_t dyn = fx_z63_gate_lookup_code(&g_fs, row.id);
+    uint64_t before = g_fs.gate.enabled_mask;
+    assert(dyn >= Z63_MENU2_GATE_BASE && !fx_z63_gate_get_feature(&g_fs, dyn));
+    assert(!fx_z63_gate_set_feature(&g_port, dyn, 1));
+    assert(fx_z63_gate_get_feature(&g_fs, dyn) && g_fs.gate.enabled_mask == before);
+    assert(!fx_z63_gate_restore_factory(&g_port));
+    assert(!fx_z63_gate_get_feature(&g_fs, dyn));
+    assert(!fx_z63_gate_set_feature(&g_port, dyn, 1));
     assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_SYSTEM,
                                     (FxZ63Menu2Slot *[4]){0}, 4u) == 0u);
     FxZ63Menu2Slot *setup_check[4];
@@ -334,6 +361,9 @@ static void test_menu2(void) {
     /* DETACH cleans up slots & frees list buffer */
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 99u, &cookie, 0, 0) == FX_OK);
     assert(!g_fs.menu2.slots[0].in_use && !g_fs.menu2.slots[0].list_labels);
+    assert(!fx_z63_gate_get_feature(&g_fs, dyn));
+    assert(fx_z63_gate_set_feature(&g_port, dyn, 1) == Z63_GATE_ERR_NOT_FOUND);
+    assert(!fx_z63_gate_lookup_code(&g_fs, "lang_switch"));
 }
 
 static void test_file_and_callbacks(void) {

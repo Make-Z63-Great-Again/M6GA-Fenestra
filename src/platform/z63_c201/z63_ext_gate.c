@@ -49,6 +49,8 @@ static const FxZ63CatalogEntry k_catalog[] = {
     {Z63_FEATURE_DEHAZE, 32u, "dehaze"},
     {Z63_FEATURE_NOISEFLT, 33u, "noiseflt"},
     {Z63_FEATURE_BURST_C40, 34u, "burst_c40"},
+    {Z63_FEATURE_RAW_PRECAPTURE, 35u, "raw_precapture"},
+    {Z63_FEATURE_NLOG_NR, 37u, "item51.nlog_nr"},
 };
 
 typedef struct {
@@ -234,13 +236,14 @@ uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id) {
     const char *key = str_starts_with(id, "org.m6ga.") ? id + 9u : id;
     if (str_eq(key, "gyro_sidecar")) key = "gyro_gcsv";
     else if (str_eq(key, "opengate.mode") || str_eq(key, "opengate")) key = "nraw_opengate";
+    else if (str_eq(key, "rawprec.gate")) key = "raw_precapture";
+    else if (str_eq(key, "nlog_nr") || str_eq(key, "nlog_nr.gate")) key = "item51.nlog_nr";
     else if (str_eq(key, "noise_filter")) key = "noiseflt";
     else if (str_eq(key, "pixel_shift")) key = "pixel_shift_merge";
     uint32_t n = (uint32_t)(sizeof(k_catalog) / sizeof(k_catalog[0]));
     for (uint32_t i = 0u; i < n; ++i)
         if (str_eq(key, k_catalog[i].id)) return k_catalog[i].id_code;
-    return fs ? fx_z63_menu2_find_by_gate(fs, fx_z63_menu2_find_by_id(fs, id)
-        ? fx_z63_menu2_find_by_id(fs, id)->gate_code : 0u) : 0u;
+    return fx_z63_menu2_gate_code(fs, id);
 }
 
 void fx_z63_gate_boot_from_card(FxPortState *s) {
@@ -338,10 +341,7 @@ int fx_z63_gate_get_feature(FxZ63FeatureState *fs, uint32_t id_code) {
     uint32_t bit = 0u;
     if (fx_z63_gate_code_bit(id_code, &bit))
         return (fs->gate.enabled_mask & (UINT64_C(1) << bit)) != 0u;
-    if (id_code == Z63_MENU2_GATE_BASE + Z63_GATE_NRAW_OPENGATE_INDEX) return 0;
-    if (id_code >= Z63_MENU2_GATE_BASE && id_code < Z63_MENU2_GATE_BASE + 64u)
-        return (fs->gate.enabled_mask & (UINT64_C(1) << (id_code - Z63_MENU2_GATE_BASE))) != 0u;
-    return 0;
+    return fx_z63_menu2_gate(fs, id_code, 0) == 1;
 }
 
 int fx_z63_port_master_on(void) {
@@ -405,10 +405,10 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
 #endif
     uint32_t bit = 0u;
     if (!fx_z63_gate_code_bit(id_code, &bit)) {
-        if (id_code < Z63_MENU2_GATE_BASE || id_code >= Z63_MENU2_GATE_BASE + 64u)
-            return Z63_GATE_ERR_NOT_FOUND;
-        bit = id_code - Z63_MENU2_GATE_BASE;
-        if (bit == Z63_GATE_NRAW_OPENGATE_INDEX) return Z63_GATE_ERR_NOT_FOUND;
+        int value = fx_z63_menu2_gate(fs, id_code, &on);
+        if (value < 0) return value;
+        fx_z63_gate_publish_setting(fs, id_code, (uint32_t)value);
+        return Z63_GATE_OK;
     }
     uint64_t mask_bit = UINT64_C(1) << bit;
     if (on) fs->gate.enabled_mask |= mask_bit;
@@ -434,6 +434,7 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
 int fx_z63_gate_restore_factory(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return Z63_GATE_ERR_INVALID;
+    if (fx_z63_menu2_reset_gates(fs) != Z63_GATE_OK) return Z63_GATE_ERR_STATE;
     fs->gate.enabled_mask = Z63_GATE_DEFAULT_MASK;
     fs->gate.failed_rollback_mask = 0u;
 #ifdef FX_CARD_PORT_INPUTS
