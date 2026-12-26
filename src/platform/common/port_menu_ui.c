@@ -78,7 +78,7 @@ static uint32_t resolve_row_value(FxPortState *s, const FxNativePage *page, uint
 #ifdef FX_CARD_PORT_INPUTS
     if (row == 0x7ff8u) {
         *enabled = 1;
-        return FX_PORT_TEXT_BASE + (!atomic_load(&s->safe_format_off) ? 14u : 15u);
+        return FX_PORT_TEXT_BASE + (fx_port_safe_format_enabled() ? 14u : 15u);
     }
     if (row == 0x7ffau) {
         uint32_t nst = fx_card_port_nvm_status((int)atomic_load_explicit(&s->clear_nvm_requested, memory_order_acquire));
@@ -187,8 +187,9 @@ uint32_t fx_port_safe_format_toggle(void *p) {
     (void)p;
     FxPortState *s = fx_port_state();
     if (!s) return 1u;
-    uint32_t next = atomic_load_explicit(&s->safe_format_off, memory_order_acquire) ? 0u : 1u;
-    atomic_store_explicit(&s->safe_format_off, next, memory_order_release);
+    const FxPortFeatureHooks *hooks = fx_port_hal()->features;
+    if (hooks && hooks->safe_format) (void)hooks->safe_format(s, 1);
+    else atomic_fetch_xor_explicit(&s->safe_format_off, 1u, memory_order_acq_rel);
     fx_port_refresh_core(s);
     return 1u;
 }

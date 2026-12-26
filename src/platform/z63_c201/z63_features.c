@@ -435,6 +435,9 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .row_value = fx_z63_row_value,
     .on_shutdown_stop = z63_on_shutdown_stop,
     .on_loader_ready = z63_on_loader_ready,
+#ifdef FX_CARD_PORT_INPUTS
+    .safe_format = fx_z63_gate_safe_format,
+#endif
     .on_loader_tick = z63_on_loader_tick,
     .platform_view = z63_platform_view,
     .module_subdir = z63_module_subdir,

@@ -209,6 +209,37 @@ static void test_gate(void) {
     assert(fx_z63_gate_set_dev_mode(&g_port, 1) == Z63_GATE_ERR_GATED);
     assert(atomic_load(&g_fs.gate.dev_mode) == 0u);
 
+    /* Built-in, WLM and format handler all read the same protection bit. */
+    assert(fx_z63_gate_safe_format(&g_port, 1));
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STATE);
+    fx_z63_gate_boot_from_card(&g_port);
+    assert(!fx_z63_gate_set_master(&g_port, 0));
+    assert(fx_z63_gate_safe_format(&g_port, 1));
+    FxServiceRequest query = {0}; FxServiceReply answer = {0}; uint64_t cookie = 1u;
+    FxZ63GateRequest req = { .id_code = Z63_FEATURE_SAFE_FORMAT, .value = 2u };
+    query.arg[2] = FX_Z63_GATE_GET;
+    query.bytes = sizeof(req);
+    memcpy(query.data, &req, sizeof(req));
+    assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &query, &answer) == FX_OK);
+    assert(answer.value[0] && !answer.value[1]);
+    query.arg[2] = FX_Z63_GATE_SET;
+    assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &query, &answer) == FX_ARGUMENT);
+    assert(!fx_z63_gate_set_master(&g_port, 1));
+    assert(!fx_z63_gate_safe_format(&g_port, 1));
+    assert(!fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_SAFE_FORMAT));
+    assert(atomic_load(&g_fs.gate.dirty));
+    atomic_store(&g_fs.gate.saving, 1u);
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE);
+    assert(atomic_load(&g_fs.gate.dirty));
+    atomic_store(&g_fs.gate.saving, 0u);
+    assert(!fx_z63_gate_save_to_card(&g_port));
+    atomic_store(&g_fs.gate.booted, 0u);
+    assert(fx_z63_gate_safe_format(&g_port, 0));
+    fx_z63_gate_boot_from_card(&g_port);
+    assert(!fx_z63_gate_safe_format(&g_port, 0));
+    assert(!fx_z63_gate_set_feature(&g_port, Z63_FEATURE_SAFE_FORMAT, 1));
+    assert(fx_z63_gate_safe_format(&g_port, 0));
+
     /* Save/boot round-trip on active B: drive */
     assert(fx_z63_gate_set_master(&g_port, 1) == Z63_GATE_OK);
     assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_OK);
