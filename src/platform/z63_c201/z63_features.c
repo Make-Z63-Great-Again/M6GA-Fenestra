@@ -185,6 +185,8 @@ static void z63_on_state_free(FxPortState *s) {
     if (!fs) return;
     fx_z63_debug_ctrl_free(s, fs);
     fx_z63_menu_svc_free(fs);
+    for (uint32_t i = 0u; i < Z63_NATIVE_PAGE_COUNT; ++i)
+        if (fs->projection.overflow[i]) fx_port_release(fs->projection.overflow[i]);
     fx_port_release(fs);
     s->feature_state = 0;
 }

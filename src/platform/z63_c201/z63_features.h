@@ -159,6 +159,32 @@ typedef struct {
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
 
+#define Z63_SETUP_EXTRA_MAX 8u
+#define Z63_SETUP_ROW_CAP (FX_PORT_SETUP_STOCK_ROW_COUNT + 2u + Z63_SETUP_EXTRA_MAX)
+#define Z63_NATIVE_PAGE_COUNT 12u
+#define Z63_NATIVE_ROW_POOL (320u + Z63_SETUP_ROW_CAP)
+
+/* A published row can outlive the registration that supplied its text ID. */
+typedef struct {
+    uint64_t token;
+    char id[FX_Z63_MENU2_ID_BYTES];
+    uint32_t pages;
+} Z63NativeBinding;
+
+typedef struct {
+    FxNativePage pages[Z63_NATIVE_PAGE_COUNT];
+    FxNativeDescriptor descriptors[Z63_NATIVE_PAGE_COUNT];
+    FxNativeRow rows[Z63_NATIVE_ROW_POOL];
+    uintptr_t events[Z63_NATIVE_ROW_POOL];
+    FxNativeEvent handlers[3][FX_NATIVE_EVENTS];
+    uintptr_t callbacks[Z63_NATIVE_PAGE_COUNT][5];
+    uintptr_t original_open[Z63_NATIVE_PAGE_COUNT];
+    uint8_t linked;
+    uint16_t base_count[Z63_NATIVE_PAGE_COUNT];
+    Z63NativeBinding bindings[Z63_MENU2_SLOTS];
+    uintptr_t *overflow[Z63_NATIVE_PAGE_COUNT];
+} FxZ63MenuProjection;
+
 typedef struct FxZ63DebugControlState FxZ63DebugControlState;
 
 typedef struct {
@@ -192,6 +218,7 @@ typedef struct FxZ63FeatureState {
     uint16_t about_loader_buf[64];
     FxZ63DebugControlState *debug;
     FxZ63BootLog boot_log;
+    FxZ63MenuProjection projection;
 } FxZ63FeatureState;
 
 void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs);

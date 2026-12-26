@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "src/platform/z63_c201/z63_features.h"
+#include "src/platform/z63_c201/native_menus/native_page_override.h"
 
 #ifdef FX_CARD_PORT_INPUTS
 #define SYSTEM_BUILTINS 3u
@@ -16,6 +17,7 @@ static FxPortState g_port;
 static FxZ63FeatureState g_fs;
 static FxNativeMenu g_core;
 static FxPtp g_ptp;
+static FxStartupService g_startup;
 static FxNativePage *g_current;
 static FxNativeVisibilityProfile g_vis;
 static FxPortHal g_hal;
@@ -24,13 +26,33 @@ static FxNativeRow g_donor_row;
 static FxNativeEvent g_nav[2];
 static uint32_t g_refreshed;
 static FxNativePage *g_last_refresh_page;
-static uint8_t g_vis_called[FX_NATIVE_ROWS];
-static uint8_t g_row_visible[FX_NATIVE_ROWS];
-static uint8_t g_arrow_visible[FX_NATIVE_ROWS];
+static uint8_t g_vis_called[Z63_MENU2_SLOTS];
+static uint8_t g_row_visible[Z63_MENU2_SLOTS];
+static uint8_t g_arrow_visible[Z63_MENU2_SLOTS];
 static uintptr_t g_expected_content;
 static int g_check_content;
 
 static void *test_current_page(void) { return g_current; }
+
+static int g_gui_locked;
+static uint8_t g_widget_enabled[Z63_MENU2_SLOTS];
+void test_gui_lock(void *p) { (void)p; assert(!g_gui_locked); g_gui_locked = 1; }
+void test_gui_unlock(void *p) { (void)p; assert(g_gui_locked); g_gui_locked = 0; }
+void *test_gui_find_row(uint32_t row, void *content) {
+    (void)content;
+    assert(g_gui_locked && row - Z63_ROW_M2_BASE < Z63_MENU2_SLOTS);
+    return g_current;
+}
+void test_gui_mark_dirty(void *p, uint32_t dirty) { assert(p == g_current && dirty); }
+void test_gui_submit(void *p, uint32_t mask, uint32_t arg) { (void)p; (void)mask; (void)arg; }
+FxResult fx_native_text_prepare(const FxNativeTextProfile *profile, FxNativePage *page, uint32_t row,
+                                uint32_t label, uint32_t value, int enabled, FxNativeUi *ui) {
+    (void)profile; (void)value; (void)ui;
+    assert(page == g_current && g_gui_locked && !atomic_load(&g_fs.menu2.lock));
+    assert(row - Z63_ROW_M2_BASE < Z63_MENU2_SLOTS && label >= Z63_TEXT_M2_BASE);
+    g_widget_enabled[row - Z63_ROW_M2_BASE] = (uint8_t)enabled;
+    return FX_OK;
+}
 
 const FxPortHal *fx_port_hal(void) { return &g_hal; }
 FxPortState *fx_port_state(void) { return &g_port; }
@@ -38,6 +60,7 @@ void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
 void fx_port_release(void *p) { free(p); }
 FxNativeMenu *fx_port_core_menu(FxPortState *s) { (void)s; return &g_core; }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
 int fx_port_menu_ptp_active(void) { return 0; }
 uint32_t fx_port_noop(void *p) { (void)p; return 1u; }
 uint32_t fx_port_page_opened(void *p) { (void)p; return 1u; }
@@ -60,8 +83,8 @@ uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id) {
 static FxNativePage g_stock_setup;
 static FxNativePage g_stock_native[16];
 static FxNativeDescriptor g_stock_native_desc[16];
-static FxNativeRow g_stock_native_rows[16][4];
-static uintptr_t g_stock_native_events[16][4];
+static FxNativeRow g_stock_native_rows[16][97];
+static uintptr_t g_stock_native_events[16][97];
 
 static int find_mock_native(uint32_t id) {
     static const uint32_t k_ids[11] = {
@@ -81,13 +104,6 @@ FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
     return 0;
 }
 
-FxNativePage *fx_z63_menu_lookup_page_override(void *owner, uint32_t group, uint32_t id) {
-    (void)owner;
-    (void)group;
-    (void)id;
-    return 0;
-}
-
 static void reset_visibility_log(void) {
     memset(g_vis_called, 0, sizeof(g_vis_called));
     memset(g_row_visible, 0, sizeof(g_row_visible));
@@ -103,7 +119,7 @@ FxResult fx_native_row_visibility(const FxNativeVisibilityProfile *profile,
     assert(profile == &g_vis);
     assert(page == g_current);
     check_page_content(page);
-    assert(row >= Z63_ROW_M2_BASE && row < Z63_ROW_M2_BASE + FX_NATIVE_ROWS);
+    assert(row >= Z63_ROW_M2_BASE && row < Z63_ROW_M2_BASE + Z63_MENU2_SLOTS);
     uint32_t idx = row - Z63_ROW_M2_BASE;
     g_vis_called[idx] = 1u;
     g_row_visible[idx] = visible ? 1u : 0u;
@@ -115,7 +131,7 @@ FxResult fx_native_row_arrow(const FxNativeVisibilityProfile *profile,
     assert(profile == &g_vis);
     assert(page == g_current);
     check_page_content(page);
-    assert(row >= Z63_ROW_M2_BASE && row < Z63_ROW_M2_BASE + FX_NATIVE_ROWS);
+    assert(row >= Z63_ROW_M2_BASE && row < Z63_ROW_M2_BASE + Z63_MENU2_SLOTS);
     g_arrow_visible[row - Z63_ROW_M2_BASE] = submenu ? 1u : 0u;
     return FX_OK;
 }
@@ -156,6 +172,7 @@ static void setup_common(void) {
     memset(&g_core, 0, sizeof(g_core));
     memset(&g_ptp, 0, sizeof(g_ptp));
     g_port.feature_state = &g_fs;
+    atomic_store(&g_port.menu_attached, 1u);
     fx_z63_menu_svc_init(&g_fs);
     atomic_store(&g_fs.gate.master_on, 1u);
 
@@ -713,7 +730,7 @@ static void test_setup_native_projection(void) {
 
 static void init_mock_native_page(uint32_t id, uint16_t stock_count) {
     int idx = find_mock_native(id);
-    assert(idx >= 0 && stock_count <= 4u);
+    assert(idx >= 0 && stock_count <= 97u);
     memset(&g_stock_native[idx], 0, sizeof(g_stock_native[idx]));
     memset(&g_stock_native_desc[idx], 0, sizeof(g_stock_native_desc[idx]));
     for (uint16_t r = 0u; r < stock_count; ++r) {
@@ -830,12 +847,166 @@ static void test_all_native_pages_projection(void) {
     assert(rvh == 1 && en == 1);
 }
 
+static FxNativePage g_override;
+static uint32_t g_override_calls;
+static FxNativePage *native_override(void *owner, uint32_t id) {
+    assert(owner == &g_port && id == 0x10au);
+    ++g_override_calls;
+    return &g_override;
+}
+
+static void test_native_override_and_live_page(void) {
+    setup_common();
+    const uint32_t id = 0x10au;
+    init_mock_native_page(id, 45u);
+    int i = find_mock_native(id), h = 0;
+    g_override = g_stock_native[i];
+    FxNativeRow rows[46];
+    uintptr_t events[46];
+    memcpy(rows, g_stock_native_rows[i], 45u * sizeof(*rows));
+    memcpy(events, g_stock_native_events[i], 45u * sizeof(*events));
+    rows[45] = rows[0];
+    rows[45].word[6] = 0x7f80u;
+    events[45] = (uintptr_t)&g_nav[1];
+    FxNativeDescriptor desc = {.rows = (uintptr_t)rows, .events = (uintptr_t)events, .count = 46u};
+    g_override.descriptor = (uintptr_t)&desc;
+    assert(fx_z63_menu_register_page_override(id, native_override) == 0);
+    assert(!g_hooks.lookup_page(&g_port, 1u, id, &h) && !h && !g_override_calls);
+    assert(g_hooks.lookup_page(&g_port, 2u, id, &h) == &g_override && h);
+    reg_mock_slot(127u, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA, -1, FX_Z63_MENU2_CONTROL_TOGGLE, "extra");
+    h = 0;
+    FxNativePage *p = g_hooks.lookup_page(&g_port, 2u, 0xaa000000u | id, &h);
+    assert(h && p && p != &g_override && p->identity == g_override.identity);
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
+    assert(d->count == 47u && desc.count == 46u);
+    assert(!memcmp((const void *)d->rows, rows, sizeof(rows)));
+    assert(!memcmp((const void *)d->events, events, sizeof(events)));
+    const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[46];
+    uint32_t (*click)(void *) = (uint32_t (*)(void *))ev[0].callback;
+    g_current = p;
+    p->content = 101u;
+    p->surface = 102u;
+    p->selected = 3u;
+    p->tail = 43u;
+    p->scroll = 12u;
+    p->count = 47u;
+    assert(g_hooks.lookup_page(&g_port, 2u, id, &h) == p);
+    assert(p->content == 101u && p->surface == 102u && p->scroll == 12u && p->count == 47u);
+    assert(fx_native_page_row_index(p) == 46u);
+    uint32_t calls = g_override_calls;
+    click(0);
+    assert(g_fs.menu2.slots[127].event_count == 1u);
+    atomic_store(&g_fs.menu2.dirty, 1u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_override_calls == calls && p->content == 101u && fx_native_page_row_index(p) == 46u);
+    /* Retiring and reusing a handle cannot redirect an already displayed click. */
+    reg_mock_slot(127u, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA, -1, FX_Z63_MENU2_CONTROL_TOGGLE, "replacement");
+    click(0);
+    assert(g_fs.menu2.slots[127].event_count == 0u);
+    atomic_store(&g_fs.menu2.dirty, 1u);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_vis_called[127] && !g_row_visible[127]);
+    g_current = 0;
+    p->content = p->surface = 0;
+    g_fs.menu2.slots[127].visible = 0;
+    assert(g_hooks.lookup_page(&g_port, 2u, id, &h) == &g_override);
+    assert(fx_z63_menu_register_page_override(id, 0) == 0);
+}
+
+static void test_native_capacity_and_gates(void) {
+    setup_common();
+    const uint32_t id = 0x193u;
+    init_mock_native_page(id, 97u);
+    int i = find_mock_native(id), h = 0;
+    for (uint32_t k = 0u; k < 12u; ++k)
+        reg_mock_slot(k, k % 2u ? FX_Z63_MENU_PLACE_RETIRED_12 : FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST,
+                      6 - (int32_t)k, FX_Z63_MENU2_CONTROL_SUBPAGE, "monitor");
+    g_fs.menu2.slots[11].enabled = 0u;
+    atomic_store(&g_fs.gate.master_on, 0u);
+    assert(!g_hooks.lookup_page(&g_port, 2u, id, &h) && !h);
+    atomic_store(&g_fs.gate.master_on, 1u);
+    g_stock_native[i].identity ^= 1u;
+    assert(!g_hooks.lookup_page(&g_port, 2u, id, &h) && !h);
+    g_stock_native[i].identity ^= 1u;
+    FxNativePage *p = g_hooks.lookup_page(&g_port, 2u, id, &h);
+    assert(p && h);
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
+    assert(d->count == 109u && g_stock_native_desc[i].count == 97u);
+    assert(!memcmp((const void *)d->rows, g_stock_native_rows[i], sizeof(g_stock_native_rows[i])));
+    assert(!memcmp((const void *)d->events, g_stock_native_events[i], sizeof(g_stock_native_events[i])));
+    for (uint32_t k = 0u; k < 12u; ++k) {
+        assert(((const FxNativeRow *)d->rows)[97u + k].word[0] == slot_text(11u - k));
+        const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[97u + k];
+        assert(ev[0].next == (k ? Z63_PAGE_OWN : FX_PORT_MENU_STAY_SELECTOR));
+    }
+    for (uint32_t k = 0; k < Z63_NATIVE_PAGE_COUNT; ++k) free(g_fs.projection.overflow[k]);
+}
+
+static uint64_t stock_open(FxNativePage *page) {
+    assert(page == g_current && g_gui_locked && !g_vis_called[3]);
+    return 73u;
+}
+
+static void test_native_instance_and_open(void) {
+    setup_common();
+    const uint32_t id = 43u;
+    int h = 0;
+    init_mock_native_page(id, 2u);
+    uintptr_t cb[5] = {(uintptr_t)stock_open, 11u, 22u, 33u, 44u};
+    g_stock_native[find_mock_native(id)].callbacks = (uintptr_t)cb;
+    reg_mock_slot(3u, FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE, 0, FX_Z63_MENU2_CONTROL_LIST, "range");
+    reg_mock_slot(4u, FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE, 1, FX_Z63_MENU2_CONTROL_STATUS, "state");
+    g_nav[0].event = 2u; /* No select event yet. */
+    assert(!g_hooks.lookup_page(&g_port, 2u, id, &h) && !h);
+    g_nav[0].event = 1u;
+    atomic_store(&g_fs.menu2.lock, 1u);
+    assert(!g_hooks.lookup_page(&g_port, 2u, id, &h) && !h);
+    assert(atomic_exchange(&g_fs.menu2.lock, 0u) == 1u);
+    FxNativePage *p = g_hooks.lookup_page(&g_port, 2u, id, &h);
+    assert(h && p);
+    const uintptr_t *pc = (const uintptr_t *)p->callbacks;
+    assert(pc != cb && !memcmp(pc + 1, cb + 1, 4u * sizeof(*pc)));
+    g_current = p;
+    test_gui_lock(0);
+    assert(((uint64_t (*)(FxNativePage *))pc[0])(p) == 73u);
+    test_gui_unlock(0);
+    assert(g_widget_enabled[3] && g_arrow_visible[3] && g_row_visible[3]);
+    assert(!g_widget_enabled[4] && !g_arrow_visible[4] && g_row_visible[4]);
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
+    const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[2];
+    assert(ev[0].next == Z63_PAGE_LIST);
+    p->selected = 2u;
+    test_gui_lock(0);
+    ((uint32_t (*)(void *))ev[0].callback)(0);
+    test_gui_unlock(0);
+    assert(g_fs.menu2.list_slot_idx == 3u && g_fs.menu2.list_parent == id);
+    assert(atomic_load(&g_fs.menu2.dirty));
+    g_fs.menu2.slots[3].visible = 0u;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(!g_row_visible[3] && !g_arrow_visible[3]);
+    assert(((const FxNativeEvent *)((const uintptr_t *)d->events)[2])[0].next == FX_PORT_MENU_STAY_SELECTOR);
+
+    FxZ63FeatureState *other = calloc(1, sizeof(*other));
+    assert(other);
+    FxPortState port = {.feature_state = other};
+    atomic_store(&other->gate.master_on, 1u);
+    other->menu2.slots[5] = g_fs.menu2.slots[4];
+    FxNativePage *second = g_hooks.lookup_page(&port, 2u, id, &h);
+    assert(second && second != p && second->descriptor != p->descriptor);
+    assert(find_text_row(second, slot_text(5)) == 2 && find_text_row(p, slot_text(4)) == 3);
+    assert(d->count == 4u && p->selected == 2u);
+    free(other);
+}
+
 int main(void) {
     test_128_rows_with_builtins();
     test_dirty_hidden_and_row_values();
     test_rebind_subpage_and_list();
     test_setup_native_projection();
     test_all_native_pages_projection();
+    test_native_override_and_live_page();
+    test_native_capacity_and_gates();
+    test_native_instance_and_open();
     printf("Z63 MENU PAGING HOST PASS\n");
     return 0;
 }

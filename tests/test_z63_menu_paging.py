@@ -12,6 +12,24 @@ from tests.test_z63_milestone2_host import STUB_PROFILE
 
 ROOT = Path(__file__).resolve().parents[1]
 
+GUI_STUBS = r'''
+void test_gui_lock(void *);
+void test_gui_unlock(void *);
+void *test_gui_find_row(uint32_t, void *);
+void test_gui_mark_dirty(void *, uint32_t);
+void test_gui_submit(void *, uint32_t, uint32_t);
+#undef FX_PORT_GUI_LOCK_FN
+#undef FX_PORT_GUI_UNLOCK_FN
+#undef FX_PORT_GUI_FIND_ROW
+#undef FX_PORT_GUI_MARK_DIRTY
+#undef FX_PORT_GUI_COMPOSITOR_SUBMIT
+#define FX_PORT_GUI_LOCK_FN test_gui_lock
+#define FX_PORT_GUI_UNLOCK_FN test_gui_unlock
+#define FX_PORT_GUI_FIND_ROW test_gui_find_row
+#define FX_PORT_GUI_MARK_DIRTY test_gui_mark_dirty
+#define FX_PORT_GUI_COMPOSITOR_SUBMIT test_gui_submit
+'''
+
 
 class Z63MenuPagingHostTests(unittest.TestCase):
     def _run_variant(self, *, card_inputs: bool) -> None:
@@ -20,7 +38,7 @@ class Z63MenuPagingHostTests(unittest.TestCase):
             self.skipTest('clang not installed')
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
-            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
+            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE + GUI_STUBS, encoding='utf-8')
             exe = tdir / ('menu_paging.exe' if os.name == 'nt' else 'menu_paging')
             cmd = [
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
@@ -31,6 +49,8 @@ class Z63MenuPagingHostTests(unittest.TestCase):
                 str(ROOT / 'tests/z63_menu_paging_fixture.c'),
                 str(ROOT / 'src/memory.c'),
                 str(ROOT / 'src/native_menu.c'),
+                str(ROOT / 'src/platform/z63_c201/native_menus/native_page_override.c'),
+                str(ROOT / 'src/platform/z63_c201/native_menus/menu2_projection.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_ui.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
                 '-o', str(exe),
