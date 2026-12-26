@@ -150,17 +150,21 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
                                  : (li ? u" / 預設字體" : u" / 默认字体"));
         return;
     }
-    uint32_t ok_n = 0u, flt_n = 0u, first_err = 0u, m2_n = 0u;
-    if (s->owners) {
-        for (uint32_t i = 0u; i < count; ++i) {
-            FxPlatformOwner *o = s->owners[i];
-            if (!o) continue;
-            uint32_t ph = atomic_load_explicit(&o->phase, memory_order_acquire);
-            if (ph == FX_OWNER_RUNNING || ph == FX_OWNER_FINISHED) ++ok_n;
-            else if (ph == FX_OWNER_FAULT) {
-                ++flt_n;
-                if (!first_err) first_err = atomic_load_explicit(&o->first_error, memory_order_acquire);
+    uint32_t ok_n = 0u, flt_n = 0u, first_err = 0u, fault_idx = UINT32_MAX, m2_n = 0u;
+    for (uint32_t i = 0u; i < count; ++i) {
+        FxPlatformOwner *o = s->owners ? s->owners[i] : 0;
+        FxPortModuleWorker *w = s->workers ? s->workers[i] : 0;
+        uint32_t ph = o ? atomic_load_explicit(&o->phase, memory_order_acquire) : 0u;
+        uint32_t wph = w ? fx_port_worker_phase(w) : 0u;
+        if (ph == FX_OWNER_FAULT || wph == FX_PORT_WORKER_FAULT) {
+            ++flt_n;
+            if (!first_err) {
+                uint32_t werr = w ? fx_port_worker_error(w) : 0u;
+                first_err = werr ? werr : (o ? atomic_load_explicit(&o->first_error, memory_order_acquire) : 0u);
+                fault_idx = i;
             }
+        } else if (ph == FX_OWNER_RUNNING || ph == FX_OWNER_FINISHED) {
+            ++ok_n;
         }
     }
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
@@ -170,6 +174,10 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
     if (flt_n) {
         pos = append_ascii(buf, 64u, pos, " F");
         pos = append_u32(buf, 64u, pos, flt_n);
+        if (fault_idx != UINT32_MAX) {
+            pos = append_ascii(buf, 64u, pos, "@");
+            pos = append_u32(buf, 64u, pos, fault_idx);
+        }
         pos = append_ascii(buf, 64u, pos, " E");
         pos = append_u32(buf, 64u, pos, first_err);
     }

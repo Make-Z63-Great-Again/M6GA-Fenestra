@@ -51,6 +51,7 @@ extern const FxZ63ModuleService fx_z63_prores_grade_service;
 extern const FxZ63ModuleService fx_z63_module_memory_service;
 
 extern void fx_z63_stabilizer_tick(void);
+extern void fx_z63_grid_tick(void);
 extern int fx_z63_port_master_on(void);
 
 static inline int fx_z63_service_master_allowed(void) {

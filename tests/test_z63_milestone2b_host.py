@@ -104,7 +104,7 @@ int main(void) {
     assert(fx_z63_module_service_resource(0, FX_RESOURCE_PANIC, &b_lang, &own, 2u, &cookie2, 0, 0) == FX_OK);
     assert(fx_lang_unlock_active == 0u && g_lang_prop == orig_prop && g_lang_locale == orig_loc);
 
-    /* 3. Grid override + stop rollback */
+    /* 3. Grid override + native unlock (GRID_SET_UNLOCK) + stop rollback */
     FxNamedBinding b_grid = make_b(FX_Z63_MS_GRID);
     assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &b_grid, &own, 3u, &cookie, 0, 0) == FX_OK);
     memset(&q, 0, sizeof(q));
@@ -115,8 +115,36 @@ int main(void) {
     g_grid_mode = 1u;
     assert(fx_z63_grid_property(0x2001869u) == 3u);
     g_grid_mode = 0u;
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    GridUnlock gu = {1u, 2u, 4u, 0u}; /* photo 2.35:1 (ext), video 5:4 (ext) */
+    q.arg[2] = GRID_SET_UNLOCK; q.bytes = sizeof(gu); memcpy(q.data, &gu, sizeof(gu));
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &b_grid, &own, 3u, &cookie, &q, &a) == FX_OK);
+    GridStatus gst;
+    assert(a.bytes == sizeof(gst));
+    memcpy(&gst, a.data, sizeof(gst));
+    assert(gst.unlocked == 1u && gst.photo == 2u && gst.video == 4u);
+    assert(fx_z63_grid_property(0x2001801u) == 2u);
+    g_grid_mode = 1u;
+    assert(fx_z63_grid_property(0x2001869u) == 4u);
+    g_grid_mode = 0u;
+    /* Select stock grid (0 = 3x3) from menu: property returns stock (0), status reflects 0 */
+    extern void fx_grid_select_from_menu(uint32_t mode, uint32_t value);
+    fx_grid_select_from_menu(0u, 0u);
+    assert(fx_z63_grid_property(0x2001801u) == 0u);
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    q.arg[2] = GRID_STATUS;
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &b_grid, &own, 3u, &cookie, &q, &a) == FX_OK);
+    memcpy(&gst, a.data, sizeof(gst));
+    assert(gst.unlocked == 1u && gst.photo == 0u && gst.video == 4u);
     fx_z63_module_services_stop_all();
     assert(fx_z63_grid_property(0x2001801u) == 0u);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &b_grid, &own, 3u, &cookie, 0, 0) == FX_OK);
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    q.arg[2] = GRID_STATUS;
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &b_grid, &own, 3u, &cookie, &q, &a) == FX_OK);
+    memcpy(&gst, a.data, sizeof(gst));
+    assert(gst.unlocked == 0u && gst.photo == GRID_OFF && gst.video == GRID_OFF);
+    fx_z63_module_services_stop_all();
 
     /* 4. Power status shared service */
     FxNamedBinding b_pwr = make_b(FX_Z63_MS_POWER_STATUS);

@@ -395,6 +395,8 @@ static int u16_contains_ascii(const uint16_t *s, const char *needle) {
 static FxStartupService g_startup;
 FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
 uint32_t fx_core_loader_version(void) { return 0u; }
+uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { (void)w; return 0u; }
+uint32_t fx_port_worker_error(const FxPortModuleWorker *w) { (void)w; return 0u; }
 int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
 uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
 uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
@@ -471,12 +473,12 @@ int main(void) {
     assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)Z63_TEXT_STATUS, &txt, &bytes) == 1);
     assert(u16_contains_ascii(txt, "(A2 M5)"));
 
-    /* 1 faulted owner (FX_INTEGRITY=10), 2 menu2 slots -> (A1 F1 E10 M2). */
+    /* 1 faulted owner (FX_INTEGRITY=10) at slot 1, 2 menu2 slots -> (A1 F1@1 E10 M2). */
     atomic_store(&o1.phase, FX_OWNER_FAULT);
     atomic_store(&o1.first_error, (uint32_t)FX_INTEGRITY);
     for (uint32_t i = 2u; i < 5u; ++i) g_fs.menu2.slots[i].in_use = 0u;
     assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)Z63_TEXT_STATUS, &txt, &bytes) == 1);
-    assert(u16_contains_ascii(txt, "(A1 F1 E10 M2)"));
+    assert(u16_contains_ascii(txt, "(A1 F1@1 E10 M2)"));
 
     printf("Z63 MENU2 CONCURRENCY & STATUS DIAG PASS\n");
     return 0;
