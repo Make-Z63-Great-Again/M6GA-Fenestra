@@ -79,6 +79,21 @@ FxResult fx_loader_prepare_self_verified(FxLoader *loader, const FxCardIO *io, c
                                package_capacity, image, image_capacity, now, timeout);
 }
 
+FxResult fx_loader_prepare_service_view(FxLoader *loader, const uint8_t *package, uint32_t bytes,
+                                        const uint8_t firmware[32], uint8_t *image, uint32_t capacity,
+                                        uint64_t now, uint64_t timeout) {
+    if (!loader || !package || !bytes || bytes > FX_CARD_LIMIT || !firmware || !image ||
+        !capacity || capacity > FX_MODULE_MEMORY_LIMIT) return FX_ARGUMENT;
+    FxResult r = fx_begin(&loader->runtime, 0u, capacity, now, timeout);
+    if (r != FX_OK) return r;
+    r = fx_module_prepare_service_view(package, bytes, firmware, loader->runtime.verified_capabilities,
+                                       image, capacity, &loader->module);
+    if (r != FX_OK) return fx_reject(&loader->runtime, r, 0u);
+    loader->image = image;
+    memcpy(loader->target_firmware_sha256, firmware, 32u);
+    return fx_prepared(&loader->runtime, now);
+}
+
 FxResult fx_loader_source_released(FxLoader *loader) {
     if(!loader)return FX_ARGUMENT;
     if(loader->runtime.phase!=FX_PREPARED || !loader->module.prepared || !loader->image ||

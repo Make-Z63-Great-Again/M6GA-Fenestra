@@ -195,7 +195,7 @@ static FxResult parse_header_ext(const uint8_t *buf, uint32_t header_bytes, uint
 
 static FxResult inspect_core(const uint8_t *package, uint32_t size, const uint8_t firmware[32],
                              uint64_t caps, uint32_t capacity, const uint8_t *precomputed_body_sha,
-                             uint8_t *whole_digest_out, FxModule *out) {
+                             uint8_t *whole_digest_out, int service_view, FxModule *out) {
     if (!out) return FX_ARGUMENT;
     memset(out, 0, sizeof(*out));
     if (!package || !firmware || size < FX_MODULE_HEADER || size > FX_NATIVE_MODULE_PACKAGE_LIMIT) return FX_ARGUMENT;
@@ -210,7 +210,9 @@ static FxResult inspect_core(const uint8_t *package, uint32_t size, const uint8_
     if (u32(package + 16u) != FX_ABI || u32(package + 20u) != FX_ISA_AARCH64 ||
         (!portable && memcmp(package + 24u, firmware, 32u) != 0)) return FX_CAPABILITY;
     if (portable && entry_abi != FX_MODULE_ENTRY_SERVICES) return FX_CAPABILITY;
-    if (precomputed_body_sha) {
+    if (service_view) {
+        if (entry_abi != FX_MODULE_ENTRY_SERVICES) return FX_CAPABILITY;
+    } else if (precomputed_body_sha) {
         if (memcmp(precomputed_body_sha, package + 56u, 32u) != 0) return FX_INTEGRITY;
     } else if (whole_digest_out) {
         FxSha256 whole_ctx, body_ctx;
@@ -339,13 +341,13 @@ static FxResult inspect_core(const uint8_t *package, uint32_t size, const uint8_
 
 FxResult fx_module_inspect(const uint8_t *package, uint32_t size, const uint8_t firmware[32],
                            uint64_t caps, uint32_t capacity, FxModule *out) {
-    return inspect_core(package, size, firmware, caps, capacity, NULL, NULL, out);
+    return inspect_core(package, size, firmware, caps, capacity, NULL, NULL, 0, out);
 }
 
 FxResult fx_module_inspect_digest(const uint8_t *package, uint32_t size, const uint8_t firmware[32],
                                   uint64_t caps, uint32_t capacity, FxModule *out,
                                   uint8_t *whole_digest_out) {
-    return inspect_core(package, size, firmware, caps, capacity, NULL, whole_digest_out, out);
+    return inspect_core(package, size, firmware, caps, capacity, NULL, whole_digest_out, 0, out);
 }
 
 static FxResult load_inspected_body(const uint8_t *package, uint32_t size,
@@ -382,6 +384,13 @@ static FxResult load_inspected_body(const uint8_t *package, uint32_t size,
     candidate.prepared = 1u;
     *out = candidate;
     return FX_OK;
+}
+
+FxResult fx_module_prepare_service_view(const uint8_t *package, uint32_t bytes,
+    const uint8_t firmware[32], uint64_t caps, uint8_t *image, uint32_t capacity, FxModule *out) {
+    FxModule inspected;
+    FxResult r = inspect_core(package, bytes, firmware, caps, capacity, NULL, NULL, 1, &inspected);
+    return r == FX_OK ? load_inspected_body(package, bytes, &inspected, image, capacity, out) : r;
 }
 
 FxResult fx_module_load_inspected(const uint8_t *package, uint32_t size,
@@ -422,7 +431,7 @@ FxResult fx_module_prepare(const uint8_t *package, uint32_t size,
     fx_sha256_final(&whole_ctx, whole_hash);
     if (memcmp(whole_hash, expected_digest, 32u) != 0) return FX_INTEGRITY;
     fx_sha256_final(&body_ctx, body_hash);
-    FxResult result = inspect_core(package, size, firmware, caps, capacity, body_hash, NULL, &candidate);
+    FxResult result = inspect_core(package, size, firmware, caps, capacity, body_hash, NULL, 0, &candidate);
     if (result != FX_OK) return result;
     return load_inspected_body(package, size, &candidate, image, capacity, out);
 }

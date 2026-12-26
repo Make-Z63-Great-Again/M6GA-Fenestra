@@ -15,6 +15,11 @@ typedef struct {
 } FxLoader;
 
 void fx_loader_init(FxLoader *, uint64_t verified_capabilities, uint64_t private_ram_budget);
+/* Borrow an immutable, unpinned EL0 package until return. The caller owns the
+ * source, only the mapped image is charged here. No digest receipt is issued. */
+FxResult fx_loader_prepare_service_view(FxLoader *, const uint8_t *package, uint32_t bytes,
+                                        const uint8_t firmware[32], uint8_t *image, uint32_t capacity,
+                                        uint64_t now, uint64_t timeout);
 FxResult fx_loader_prepare(FxLoader *, const FxCardIO *, const char *path,
                           uint32_t package_bytes, const uint8_t package_sha256[32],
                           const uint8_t firmware_sha256[32], uint8_t *package_buffer,

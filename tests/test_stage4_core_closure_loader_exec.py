@@ -591,6 +591,24 @@ int main(void) {
     FxLoader loader;
     fx_loader_init(&loader, FX_SDK_CAPS, 65536u);
 
+    /* EL0 views need no digest or second staging allocation. */
+    raw[56] ^= 1u;
+    assert(fx_loader_prepare_service_view(&loader, raw, sz, fw, img, 4096u, 10u, 100u) == FX_OK);
+    assert(loader.module.prepared && !loader.source_reserved && !loader.card.verified);
+    assert(fx_loader_source_released(&loader) == FX_OK && loader.runtime.reserved_bytes == 4096u);
+    fx_loader_init(&loader, FX_SDK_CAPS, 65536u);
+    assert(fx_loader_prepare(&loader, &io, "a.wlm", sz, pin, fw, pkg_buf, sizeof(pkg_buf), img, 4096u, 10u, 100u) == FX_INTEGRITY);
+    raw[56] ^= 1u;
+    fx_loader_init(&loader, FX_SDK_CAPS, 65536u);
+    put32(raw + FX_MODULE_HEADER + 16u, FX_READ | FX_WRITE | FX_EXECUTE);
+    assert(fx_loader_prepare_service_view(&loader, raw, sz, fw, img, 4096u, 10u, 100u) == FX_BOUNDS);
+    put32(raw + FX_MODULE_HEADER + 16u, FX_READ | FX_EXECUTE);
+    fx_loader_init(&loader, FX_SDK_CAPS, 65536u);
+    put32(raw + 116u, FX_MODULE_ENTRY_NATIVE);
+    assert(fx_loader_prepare_service_view(&loader, raw, sz, fw, img, 4096u, 10u, 100u) != FX_OK);
+    put32(raw + 116u, FX_MODULE_ENTRY_SERVICES);
+    fx_loader_init(&loader, FX_SDK_CAPS, 65536u);
+
     /* Argument rejection (L21) */
     assert(fx_loader_prepare(&loader, &io, "a.wlm", 0u, pin, fw, pkg_buf, sizeof(pkg_buf), img, 4096u, 10u, 100u) == FX_ARGUMENT);
     assert(fx_loader_prepare(&loader, &io, "a.wlm", sz, NULL, fw, pkg_buf, sizeof(pkg_buf), img, 4096u, 10u, 100u) == FX_ARGUMENT);
