@@ -132,6 +132,17 @@ enum {
     FX_Z63_MENU_PLACE_CAT_OTHER,
     FX_Z63_MENU_PLACE_COUNT
 };
+/* Generic stock-page attachment encoded in FxZ63Menu2Row.place without ABI change:
+ * bit 31 = 1, bits 23..16 = menu group (1..15), bits 15..0 = stock page_id (non-zero).
+ * Port keeps stock rows intact, appends plugin rows within per-page/pool quotas, and
+ * auto-reverts when rows are hidden or unregistered. */
+#define FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG 0x80000000u
+#define FX_Z63_MENU_PLACE_NATIVE_PAGE(group, page_id) \
+    (FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG | (((uint32_t)(group) & 0xFFu) << 16) | ((uint32_t)(page_id) & 0xFFFFu))
+#define FX_Z63_MENU_PLACE_IS_NATIVE_PAGE(place) \
+    (((uint32_t)(place) & 0xFF000000u) == FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG)
+#define FX_Z63_MENU_PLACE_PAGE_GROUP(place) (((uint32_t)(place) >> 16) & 0xFFu)
+#define FX_Z63_MENU_PLACE_PAGE_ID(place)    ((uint32_t)(place) & 0xFFFFu)
 enum {
     FX_Z63_MENU2_CONTROL_TOGGLE = 1u,
     FX_Z63_MENU2_CONTROL_CHOICE,
