@@ -502,6 +502,30 @@ int main(void) {
 
 
 class MsAiModelTests(unittest.TestCase):
+    def test_layout_input_guards(self) -> None:
+        import struct
+        import zlib
+        from host.z63_ai_layout import _read_stock_slots, _inspect_z8m1
+
+        with self.assertRaisesRegex(ValueError, 'target profile'):
+            _read_stock_slots(b'incomplete')
+        payload = bytes(range(32))
+        hdr = bytearray(64)
+        struct.pack_into('<II', hdr, 0, 0x314D385A, 1)
+        struct.pack_into('<II', hdr, 16, len(payload), zlib.crc32(payload))
+        struct.pack_into('<II', hdr, 28, 64, 4)
+        struct.pack_into('<I', hdr, 60, zlib.crc32(hdr[:60]))
+        slot = dict(plen=len(payload), hoff=64, slot=2, cmd_head=payload[:16])
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / 'fixture.dat'
+            model.write_bytes(hdr + payload)
+            self.assertEqual(_inspect_z8m1(model, slot), (4, zlib.crc32(payload)))
+            with self.assertRaisesRegex(ValueError, 'command prefix'):
+                _inspect_z8m1(model, dict(slot, cmd_head=bytes(16)))
+            model.write_bytes(hdr + payload[:-1] + b'x')
+            with self.assertRaisesRegex(ValueError, 'payload CRC'):
+                _inspect_z8m1(model, slot)
+
     def test_r_arch_11_no_raw_addrs_in_c(self) -> None:
         text = (MS / 'ai_model.c').read_text(encoding='utf-8')
         clean = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
