@@ -100,6 +100,24 @@ void fx_port_seed_accounting(FxPortState *s) {
     atomic_fetch_or(&acc->state.flags, FX_ACCOUNT_SEEDED);
 }
 
+FxResult fx_port_alloc_module_slots(FxPortState *s, FxSharedAccounts *acc, uint32_t count) {
+    if (s->workers) return count == s->capacity ? FX_OK : FX_STALE;
+    if (count > FX_MODULE_OWNER_LIMIT) return FX_BUDGET;
+    if (!count) return FX_OK;
+    uint32_t bytes = count * 4u * (uint32_t)sizeof(uintptr_t);
+    s->workers = fx_port_allocate(bytes);
+    if (!s->workers) return FX_BUDGET;
+    FxAllocationObserver observer = fx_account_observer(&acc->loader);
+    fx_allocation_observe(observer, bytes, FX_ALLOC_REQUESTED);
+    memset(s->workers, 0, bytes);
+    s->services = (FxPortServices **)(s->workers + count);
+    s->residents = (FxResident **)(s->services + count);
+    s->owners = (FxPlatformOwner **)(s->residents + count);
+    s->capacity = count;
+    fx_allocation_observe(observer, bytes, FX_ALLOC_PUBLISHED);
+    return FX_OK;
+}
+
 static uint32_t current_nvm_status(FxPortState *s) {
 #ifdef FX_CARD_PORT_INPUTS
     return fx_card_port_nvm_status((int)atomic_load_explicit(&s->clear_nvm_requested, memory_order_acquire));
@@ -260,6 +278,7 @@ void fx_port_ensure_loader_started(FxPortState *s) {
     if (!atomic_compare_exchange_strong_explicit(&s->loader_started, &zero, 1u,
             memory_order_acq_rel, memory_order_acquire))
         return;
+    s->loader_start = fx_load_ticks_now();
     void *stack = fx_port_allocate(65536u + 16u);
     atomic_store_explicit(&s->task_stack, stack, memory_order_release);
     FxSharedAccounts *acc = fx_port_core_accounts(s);

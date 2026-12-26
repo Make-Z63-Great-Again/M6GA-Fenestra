@@ -31,6 +31,12 @@
 #define FX_PORT_MODULE_TEXT_STRIDE (FX_NATIVE_UI_TEXTS + 2u)
 #define FX_PORT_LANGUAGES FX_PORT_STOCK_LANGUAGE_COUNT
 
+#define FX_PORT_BOOT_ROWS 64u
+typedef struct {
+    char id[FX_MODULE_ID_BYTES];
+    FxResult result;
+} FxPortBootRow;
+
 struct FxPortState {
     /* Must remain at offset 0: Nikon Setup page->descriptor points to (uintptr_t)s. */
     FxNativeDescriptor setup;
@@ -46,7 +52,11 @@ struct FxPortState {
     _Atomic uint32_t text_lock;
     FxPortTaskScope task;
     _Atomic(void *) task_stack;
-    uint8_t scratch[16385];
+    /* Enumeration is complete before any per-module outcome is published. */
+    union {
+        uint8_t scratch[16385];
+        FxPortBootRow boot_rows[FX_PORT_BOOT_ROWS];
+    };
     FxPortModuleWorker **workers;
     FxPortServices **services;
     uint32_t capacity;
@@ -68,6 +78,8 @@ struct FxPortState {
     uint8_t *pending_bootpkg;
     uint32_t session_heap_left, warm_count;
     _Atomic uint32_t wake_requested;
+    uint64_t loader_start, load_start, load_finish;
+    FxResult bootpkg_result;
 };
 _Static_assert(offsetof(FxPortState, setup) == 0, "Setup descriptor prefix at offset 0");
 
@@ -147,6 +159,7 @@ uint64_t fx_port_startup_token(void *context);
 
 /* --- Lifecycle, attach, system dispatch (port_lifecycle.c) --- */
 void fx_port_seed_accounting(FxPortState *s);
+FxResult fx_port_alloc_module_slots(FxPortState *s, FxSharedAccounts *acc, uint32_t count);
 void fx_port_ensure_loader_started(FxPortState *s);
 #ifdef FX_CARD_PORT_INPUTS
 FxResult fx_port_card_port_attach(void);
