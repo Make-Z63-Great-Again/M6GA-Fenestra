@@ -214,6 +214,8 @@ int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *profile
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || capacity < 6u) return 0;
     fs->donor_row = *profile->row;
+    /* Stock Setup row[47] is the only row with bit 0x80 set, which shifts text upward. */
+    fs->donor_row.word[4] &= ~UINT32_C(0x80);
     uint32_t n = 0u;
     out[n++] = (FxNativeEntry){Z63_TEXT_CAT_PHOTO, Z63_ROW_CAT_PHOTO, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_CAT_PHOTO};
     out[n++] = (FxNativeEntry){Z63_TEXT_CAT_VIDEO, Z63_ROW_CAT_VIDEO, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_CAT_VIDEO};
@@ -263,8 +265,13 @@ void fx_z63_bind_core_menu_help(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
     FxNativeMenu *core = fx_port_core_menu(s);
-    if (core && core->descriptor.count)
+    if (core && core->descriptor.count) {
         bind_menu_help(fs, core);
+        for (uint32_t i = 0u; i < core->descriptor.count && i < FX_NATIVE_ROWS; ++i)
+            core->rows[i].word[4] &= ~UINT32_C(0x80);
+    }
+    if (s->setup.count && s->rows[0].word[0] == FX_PORT_TEXT_BASE)
+        s->rows[0].word[4] &= ~UINT32_C(0x80);
 }
 
 static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, uint32_t cat_idx) {
@@ -468,10 +475,6 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
         FxNativePage *page = fx_z63_project_menu_page(s, group, id);
         if (page) *handled = 1;
         return page;
-    }
-    if (id == FX_PORT_FENESTRA_ID && !fx_z63_config_menu_visible(fs)) {
-        *handled = 1;
-        return 0;
     }
     if (id >= Z63_PAGE_CAT_PHOTO && id <= Z63_PAGE_CAT_SYSTEM) {
         *handled = 1;

@@ -191,6 +191,7 @@ typedef struct {
     FxNativeRow rows[Z63_NATIVE_ROW_POOL];
     uintptr_t events[Z63_NATIVE_ROW_POOL];
     FxNativeEvent handlers[3][FX_NATIVE_EVENTS];
+    FxNativeEvent setup_entry[FX_NATIVE_EVENTS];
     uint8_t linked;
     Z63NativeBinding bindings[Z63_MENU2_SLOTS];
     uintptr_t *overflow[Z63_NATIVE_PAGE_COUNT];

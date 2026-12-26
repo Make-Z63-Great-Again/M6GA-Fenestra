@@ -801,7 +801,12 @@ static void test_setup_native_projection(void) {
     assert(handled == 0 && sp == 0);
 
     g_port.rows[0].word[0] = FX_PORT_TEXT_BASE;
+    g_port.rows[0].word[4] = 0x1010c0u;
     g_port.rows[0].word[6] = g_hal.menu.setup_row_id_fenestra;
+    static FxNativeEvent setup_ev0[2];
+    setup_ev0[0] = (FxNativeEvent){1u, (uintptr_t)fx_port_noop, 0u, FX_PORT_FENESTRA_ID};
+    setup_ev0[1] = (FxNativeEvent){g_hal.menu.nav_terminal, 0u, 0u, 0u};
+    g_port.events[0] = (uintptr_t)setup_ev0;
     assert(fx_z63_config_menu_visible(&g_fs));
     assert(register_row("cfgmenu.gate", FX_Z63_MENU_PLACE_NATIVE_SETUP, 0u) == 1u);
     FxZ63Menu2Slot *sl = &g_fs.menu2.slots[0];
@@ -818,8 +823,8 @@ static void test_setup_native_projection(void) {
     const FxNativeDescriptor *sd = (const FxNativeDescriptor *)sp->descriptor;
     assert(sd->count == 4u);
     const FxNativeRow *srows = (const FxNativeRow *)sd->rows;
-    assert(srows[0].word[0] == FX_PORT_TEXT_BASE && srows[2].word[0] == 102u);
-    assert(srows[3].word[0] == Z63_TEXT_M2_BASE);
+    assert(srows[0].word[0] == FX_PORT_TEXT_BASE && !(srows[0].word[4] & 0x80u) && srows[2].word[0] == 102u);
+    assert(srows[3].word[0] == Z63_TEXT_M2_BASE && !(srows[3].word[4] & 0x80u));
     assert(srows[3].word[1] == Z63_TEXT_M2_BASE + 1u);
     assert(srows[3].word[6] == Z63_ROW_M2_BASE);
 
@@ -833,8 +838,13 @@ static void test_setup_native_projection(void) {
     g_config_visible = -1;
     fx_z63_refresh_pending_menu(&g_port);
     assert(g_config_visible == 0 && g_row_visible[0] && g_widget_enabled[0]);
+    /* Root page lookup must never return NULL (stock 0x403c4a6c dereferences [x0, #80]). */
     int blocked = 0;
-    assert(!fx_z63_lookup_page(&g_port, 2u, FX_PORT_FENESTRA_ID, &blocked) && blocked);
+    assert(!fx_z63_lookup_page(&g_port, 2u, FX_PORT_FENESTRA_ID, &blocked) && !blocked);
+    /* Entry row condition vetoes navigation while cfgmenu is off. */
+    const FxNativeEvent *ev0 = (const FxNativeEvent *)((const uintptr_t *)sd->events)[0u];
+    assert(ev0 && ev0[0].next == FX_PORT_FENESTRA_ID && ev0[0].condition != 0u);
+    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 0u);
     sp->selected = 3u;
     sp->tail = 0u;
     const FxNativeEvent *ev3 = (const FxNativeEvent *)((const uintptr_t *)sd->events)[3u];
@@ -846,15 +856,18 @@ static void test_setup_native_projection(void) {
     assert(!fx_z63_gate_set_feature(&g_port, sl->gate_code, 1));
     fx_z63_refresh_pending_menu(&g_port);
     assert(g_config_visible == 1 && g_row_visible[0]);
+    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 1u);
     blocked = 0;
     assert(!fx_z63_lookup_page(&g_port, 2u, FX_PORT_FENESTRA_ID, &blocked) && !blocked);
     assert(!fx_z63_gate_restore_factory(&g_port));
     fx_z63_refresh_pending_menu(&g_port);
     assert(g_config_visible == 0 && g_row_visible[0] && !sl->value);
+    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 0u);
     uint64_t cookie = 1u;
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42u, &cookie, 0, 0) == FX_OK);
     fx_z63_refresh_pending_menu(&g_port);
     assert(g_config_visible == 1 && !g_row_visible[0]);
+    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 1u);
 }
 
 static void init_mock_native_page(uint32_t id, uint16_t stock_count) {
