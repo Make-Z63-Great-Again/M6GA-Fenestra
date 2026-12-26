@@ -1,4 +1,6 @@
 #include "internal/platform_internal.h"
+#include "internal/native_resources_internal.h"
+#include "fenestra_platform_native.h"
 #include "fenestra_extensions.h"
 
 #if defined(__STDC_HOSTED__) && __STDC_HOSTED__ && !defined(FX_FREESTANDING)
@@ -198,6 +200,37 @@ void fxi_platform_bind_unlock(FxPlatformOwner *s) {
 void fxi_ui_revision_next(FxPlatformOwner *s) {
     if (++s->revision == 0u) ++s->revision; /* Zero remains the legacy event stamp. */
 }
+/* Only service-only owners with no published UI or outstanding native resource
+ * may enter a new generation. Keep immutable registrations and the lease store. */
+FxResult fx_platform_reopen(FxPlatformOwner *s, uint32_t generation) {
+    if (!s || !s->platform || !s->ui || !generation || generation <= s->generation) return FX_ARGUMENT;
+    FxOwnerUi *ui = s->ui;
+    const FxResState *res = s->native_resources;
+    if (res && (res->revoked || res->buffer.used || res->file.used || res->event.used || res->mapping.used))
+        return FX_BUSY;
+    if (atomic_load(&s->phase) != FX_OWNER_QUIESCED || s->binding_count || s->bindings.active ||
+        atomic_load(&s->binding_lock) || atomic_load(&s->first_error) || s->nor_auto_cookie ||
+        atomic_load(&s->extensions) || atomic_load(&s->provider_contexts) ||
+        s->capacity_watches || atomic_load(&s->native_ui) || atomic_load(&s->ui_documents) ||
+        ui->ui_controls || ui->event_count || atomic_load(&ui->ui_references) ||
+        atomic_load(&ui->ui_page_references) || !fxi_ui_try_lock(s)) return FX_BUSY;
+    /* No published page. Preserve the dispatch queue links and reset inline controls. */
+    ui->control_count = ui->ui_root_index = ui->ui_live_top_level = ui->ui_visible_count = 0u;
+    memset(ui->controls, 0, sizeof(ui->controls));
+    s->kind = FX_MODULE_EXTENSION;
+    s->generation = generation;
+    s->module_image = 0;
+    s->module_bytes = s->module_segment_count = s->module_entry_abi = 0u;
+    s->next_token = s->configured = 0u;
+    atomic_store(&s->wake_callback, 0u);
+    atomic_store(&s->tick_subscriptions, 0u);
+    atomic_store(&s->period_ms, 0u);
+    atomic_store(&s->budget_ms, 0u);
+    atomic_store_explicit(&s->phase, FX_OWNER_RUNNING, memory_order_release);
+    fxi_ui_unlock(s);
+    return FX_OK;
+}
+
 FxResult fx_platform_init(FxPlatformOwner *s, const FxPlatform *p, uint32_t owner, uint32_t generation,
                           uint32_t caps) {
     if (!s || !p || p->abi != FX_PLATFORM_ABI || !p->bindings || !p->count || p->count > FX_PLATFORM_MAX_BINDINGS ||

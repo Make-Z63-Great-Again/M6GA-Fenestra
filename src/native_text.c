@@ -44,6 +44,9 @@ FxResult fx_native_text_prepare(const FxNativeTextProfile *p, FxNativePage *page
         ((void (*)(void *, uint32_t))p->set_disabled)(object, (uint32_t)!enabled);
     }
     uint32_t *words = row;
+    /* A paged native menu reuses row widgets when its visible labels change. */
+    if (!ui && words[3] == 2u && words[2] != label)
+        ((void (*)(void *, uint32_t, uint32_t))p->set_text)(row, label, 2u);
     if (words[2] == label && words[3] == 2u)
         (void)((uint32_t (*)(void *))p->release_text)(row);
     if(fitting && p->measure && p->bounds && words[2]==label && words[3]==2u) {

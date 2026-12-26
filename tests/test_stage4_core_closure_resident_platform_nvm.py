@@ -283,7 +283,7 @@ int main(void) {
     def test_platform_init_binding_ui_lifecycle_and_stop_closure(self) -> None:
         ensure_gcc_ready(self)
         harness = r'''
-#include "fenestra_platform.h"
+#include "fenestra_platform_native.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -402,6 +402,19 @@ int main(void) {
     assert(fx_platform_stop(&owner, 0u) == FX_OK && g_hook_detaches == 1);
     assert(fx_platform_stop(&owner, 0u) == FX_OK);
     assert(fx_ui_route(&owner, 2u, FX_INPUT_CHANGE, 1u) == FX_STATE);
+    atomic_store(&owner.native_ui, 1u);
+    assert(fx_platform_reopen(&owner, owner.generation + 1u) == FX_BUSY);
+
+    FxPlatformOwner dormant = {0};
+    assert(fx_platform_init(&dormant, owner.platform, 2u, 1u, 0u) == FX_OK);
+    assert(fx_platform_reopen(&dormant, 2u) == FX_BUSY);
+    assert(fx_platform_stop(&dormant, 0u) == FX_OK);
+    assert(fx_platform_reopen(&dormant, 1u) == FX_ARGUMENT);
+    dormant.binding_count = 1u;
+    assert(fx_platform_reopen(&dormant, 2u) == FX_BUSY);
+    dormant.binding_count = 0u;
+    assert(fx_platform_reopen(&dormant, 2u) == FX_OK);
+    assert(dormant.generation == 2u && dormant.phase == FX_OWNER_RUNNING);
 
     puts("PLATFORM_CLOSURE_PASS");
     return 0;

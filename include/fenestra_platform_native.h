@@ -3,6 +3,7 @@
 #include "fenestra_platform.h"
 #include "fenestra_capacity.h"
 FxPlatformIO fx_platform_native_io(void);
+FxResult fx_platform_reopen(FxPlatformOwner *,uint32_t generation);
 /* IRQ-capable atomic notification; never renders or takes native GUI locks. */
 void fx_native_module_fault(FxPlatformOwner *,FxResult);
 /* Present only when built with a generated, full-image-verified profile. */

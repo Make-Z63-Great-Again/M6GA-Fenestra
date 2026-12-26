@@ -1342,6 +1342,77 @@ int main(void) {
             extra_flags=['-DFX_EXEC_UNIT_TEST=1'],
         )
 
+    def test_native_text_rebinds_source_two_row(self):
+        _compile_and_run_c(self, ['src/native_text.c', 'src/text_fit.c', 'src/memory.c'], r'''
+#include <assert.h>
+#include "fenestra_native_text.h"
+static FxNativePage page;
+static _Alignas(8) uint32_t row[64];
+static int labels;
+static void *current(void) { return &page; }
+static void *lookup(uint32_t id, void *parent) { assert(id == 9 && parent == row); return row; }
+static void set(void *p, uint32_t id, uint32_t src) {
+    assert(p == row); row[2] = id; row[3] = src; ++labels;
+}
+static void disable(void *p, uint32_t off) { assert(p == row && !off); }
+static uint32_t release(void *p) { assert(p == row); return 0; }
+int main(void) {
+    page.content = (uintptr_t)row;
+    FxNativeTextProfile p = {.current_page=(uintptr_t)current, .row_lookup=(uintptr_t)lookup,
+        .value_lookup=(uintptr_t)lookup, .set_disabled=(uintptr_t)disable, .set_text=(uintptr_t)set,
+        .release_text=(uintptr_t)release, .row_draw=1, .row_bytes=112, .value_bytes=112, .set_alignment=(uintptr_t)disable};
+    row[18] = 1; row[3] = 2;
+    assert(fx_native_text_prepare(&p, &page, 9, 101, 0, 1, NULL) == FX_OK);
+    assert(fx_native_text_prepare(&p, &page, 9, 101, 0, 1, NULL) == FX_OK);
+    assert(labels == 1 && row[2] == 101);
+    row[3] = 1;
+    assert(fx_native_text_prepare(&p, &page, 9, 102, 0, 1, NULL) == FX_OK);
+    assert(labels == 1);
+    return 0;
+}
+''', extra_flags=['-DFX_PORT_DDR_MIN=0u', '-DFX_PORT_DDR_MAX=UINTPTR_MAX'])
+
+    def test_live_pie_table_budget_covers_mapping_boundaries(self):
+        _compile_and_run_c(self, ['src/exec.c', 'src/memory.c'], r'''
+#include <assert.h>
+#include "fenestra_exec.h"
+#include "fenestra_core_port.h"
+#include "fenestra_core_runtime.h"
+static FxImageBounds bounds;
+static FxNativeDisplayProfile ram;
+static FxPortServicesV3 svc;
+const FxPortServicesV3 *fx_core_services(void) { return &svc; }
+void fx_core_image_bounds(FxImageBounds *out) { *out = bounds; }
+static uint32_t capacity(void) {
+    FxExecLayout layout;
+    assert(fx_exec_layout(4096, 8192, 4096, 4096, 0, &layout) == FX_OK);
+    assert(layout.user_tables == layout.private_tables + layout.tables * 4096);
+    assert(layout.native_stack == layout.user_tables + (layout.tables + 1) * 4096);
+    return layout.tables;
+}
+int main(void) {
+    assert(capacity() == 27);
+    bounds = (FxImageBounds){0x40000000,0x40040000,0x40040000,0x40050000,
+                             0x50200000,0x50240000,0x50240000,0x50260000};
+    assert(capacity() == 8);
+    svc.display_ui.display = &ram;
+    ram.ram_begin = 0x40000000;
+    ram.ram_end = 0x80000000;
+    assert(capacity() == 6);
+    bounds.port_rx_begin = 0x40050000;
+    bounds.port_rx_end = bounds.port_rw_begin = 0x40060000;
+    bounds.port_rw_end = 0x40070000;
+    assert(capacity() == 5);
+    ram.ram_end += 4096;
+    assert(capacity() == 7);
+    bounds.port_rx_begin = 0x7ffff000;
+    bounds.port_rx_end = bounds.port_rw_begin = 0x80001000;
+    bounds.port_rw_end = 0x80002000;
+    assert(capacity() == 10);
+    return 0;
+}
+''', extra_flags=['-DFX_UNIVERSAL_CORE=1'])
+
     def test_sl22_dead_audio_removed_and_text_target_neutral(self):
         """SL-22: dead src/audio.c removed from Core/firmware builds; fenestra_text.h does not hardcode Nikon ZR C1.10."""
         self.assertNotIn('src/audio.c', build_card_fenestra.SHARED)

@@ -1,5 +1,17 @@
 #include "fenestra_exec.h"
 #include "fenestra_memory.h"
+#ifdef FX_UNIVERSAL_CORE
+#include "fenestra_core_port.h"
+#include "fenestra_core_runtime.h"
+
+static uint32_t image_tables(const FxImageBounds *b,unsigned shift) {
+    /* Core and Port often occupy the same 1 GiB or even the same 2 MiB interval. */
+    uintptr_t a=b->core_rx_begin>>shift, z=(b->core_rw_end-1u)>>shift;
+    uintptr_t p=b->port_rx_begin>>shift, q=(b->port_rw_end-1u)>>shift;
+    uintptr_t first=a>p?a:p, last=z<q?z:q;
+    return (uint32_t)(2u+(z-a)+(q-p)-(last>=first?last-first+1u:0u));
+}
+#endif
 
 static int geometry(uint64_t va, uint64_t pa, uint32_t capacity) {
     return capacity != 0u && capacity <= FX_EXEC_PAGES * FX_EXEC_PAGE &&
@@ -57,7 +69,22 @@ FxResult fx_exec_layout_stacks(uint32_t metadata,uint32_t package,uint32_t image
     if(!out || !metadata || metadata>1048576u || package<=FX_MODULE_HEADER || package>FX_CARD_LIMIT ||
        !image || image>FX_MODULE_MEMORY_LIMIT || !exchange || exchange>65536u || (exchange&4095u) ||
        extra>FX_MODULE_MEMORY_LIMIT || (extra&4095u) || !fx_module_stacks_valid(stacks))return FX_ARGUMENT;
-    FxExecLayout p={0};p.tables=27u;p.image_bytes=page_up(image);p.package_bytes=package;
+    uint32_t base_tables=26u;
+#ifdef FX_UNIVERSAL_CORE
+    FxImageBounds b={0};
+    fx_core_image_bounds(&b);
+    if(b.core_rx_begin && b.core_rw_end>b.core_rx_begin && b.port_rx_begin && b.port_rw_end>b.port_rx_begin) {
+        const FxPortServicesV3 *svc=fx_core_services();
+        const FxNativeDisplayProfile *ram=svc?svc->display_ui.display:NULL;
+        /* A single DDR interval shares the image's L2. Otherwise allow a 1 GiB crossing. */
+        int shared=ram && ram->ram_begin<ram->ram_end &&
+            (ram->ram_begin>>30)==((ram->ram_end-1u)>>30) &&
+            (ram->ram_begin>>30)==(b.core_rx_begin>>30);
+        /* One root and one extra L3 for an unaligned session. */
+        base_tables=(shared?2u:4u)+image_tables(&b,30u)+image_tables(&b,21u);
+    }
+#endif
+    FxExecLayout p={0};p.tables=base_tables+1u;p.image_bytes=page_up(image);p.package_bytes=package;
     p.native_stack_bytes=stacks.native_bytes;p.user_stack_bytes=stacks.user_bytes;
     for(uint32_t attempt=0;attempt<16u;++attempt) {
         uint32_t at=page_up(metadata);
@@ -68,8 +95,7 @@ FxResult fx_exec_layout_stacks(uint32_t metadata,uint32_t package,uint32_t image
         p.package=p.file=0u;
         p.expected=at;at+=p.image_bytes/4096u*8u;p.staging=at;at+=p.image_bytes/4096u*8u;
         p.image=page_up(at);p.bytes=p.image+p.image_bytes;
-        /* Reserve base overhead for separate PIE Core + Port DDR page-table paths (up to 16+16 MiB, SL-04/SL-25). */
-        uint32_t tables=26u+(p.bytes+2097151u)/2097152u;
+        uint32_t tables=base_tables+(p.bytes+2097151u)/2097152u;
         if(tables>256u)return FX_BUDGET;
         if(tables==p.tables){*out=p;return FX_OK;}p.tables=tables;
     }
