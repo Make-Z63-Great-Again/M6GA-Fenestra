@@ -13,6 +13,11 @@ from tests.test_z63_milestone2_host import STUB_PROFILE
 ROOT = Path(__file__).resolve().parents[1]
 
 GUI_STUBS = r'''
+uint64_t test_navigate_group(uint32_t, uint32_t);
+#define FX_PORT_MENU_NAVIGATE_GROUP test_navigate_group
+#define FX_PORT_MENU_BACK_SELECTOR 0x713u
+#undef FX_PORT_MENU_STAY_SELECTOR
+#define FX_PORT_MENU_STAY_SELECTOR 0x712u
 void test_gui_lock(void *);
 void test_gui_unlock(void *);
 void *test_gui_find_row(uint32_t, void *);

@@ -79,17 +79,17 @@ static uint32_t native_m2_action(void *p) {
     (void)p;
     FxPortState *s = fx_port_state();
     FxZ63FeatureState *fs = fx_z63_fs(s);
-    if (!fs) return 1u;
+    if (!fs) return 0u;
     const FxNativePage *cur = fx_port_hal()->ui.current_page();
     int np = native_page_index(fs, cur);
-    if (np < 0) return 1u;
+    if (np < 0) return 0u;
     uint32_t idx = fx_native_page_row_index(cur);
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)cur->descriptor;
-    if (!d || !d->rows || idx >= d->count) return 1u;
+    if (!d || !d->rows || idx >= d->count) return 0u;
     const FxNativeRow *row = &((const FxNativeRow *)d->rows)[idx];
     uint32_t slot = row->word[6] - Z63_ROW_M2_BASE;
     if (slot >= Z63_MENU2_SLOTS || row->word[0] != Z63_TEXT_M2_BASE + slot * Z63_TEXT_M2_STRIDE)
-        return 1u;
+        return 0u;
     /* Validate and enqueue under one lock so unregister cannot redirect a click. */
     if (idx < projected(fs, np)->base_count ||
         atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return 0u;
@@ -194,12 +194,16 @@ static int native_links(FxZ63FeatureState *fs, const FxNativeMenuProfile *profil
     for (uint32_t i = 0u; i < FX_NATIVE_EVENTS; ++i) {
         const FxNativeEvent *ev = &fs->projection.handlers[0][i];
         if ((ev->event & 65535u) == profile->terminal) break;
-        if (ev->callback == (uintptr_t)native_m2_action) {
-            fs->projection.linked = 1u;
-            return 1;
+        if (ev->callback != (uintptr_t)native_m2_action) continue;
+        /* Only a condition can veto navigation when the click failed to bind a child. */
+        for (uint32_t link = 1u; link <= 2u; ++link) {
+            FxNativeEvent *child = &fs->projection.handlers[link][i];
+            child->condition = ev->callback;
+            child->callback = (uintptr_t)fx_port_noop;
         }
+        fs->projection.linked = 1u;
     }
-    return 0;
+    return fs->projection.linked;
 }
 
 /* Only recycle a retired page after the GUI has dropped its widgets. */
