@@ -58,9 +58,26 @@ uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id) {
     return 0u;
 }
 static FxNativePage g_stock_setup;
+static FxNativePage g_stock_native[16];
+static FxNativeDescriptor g_stock_native_desc[16];
+static FxNativeRow g_stock_native_rows[16][4];
+static uintptr_t g_stock_native_events[16][4];
+
+static int find_mock_native(uint32_t id) {
+    static const uint32_t k_ids[11] = {
+        43u, 44u, 45u, 0x10au, 0x116u, 0x117u, 0x193u, 0x92u, 0x266u, 0x16au, 0x2efu
+    };
+    for (int i = 0; i < 11; ++i)
+        if (k_ids[i] == id) return i;
+    return -1;
+}
 
 FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
     if (group == 2u && id == FX_PORT_SETUP_ID) return &g_stock_setup;
+    if (group == 2u) {
+        int idx = find_mock_native(id);
+        if (idx >= 0) return &g_stock_native[idx];
+    }
     return 0;
 }
 
@@ -694,11 +711,131 @@ static void test_setup_native_projection(void) {
     assert(sl->events[0].event == 1u && sl->events[0].value == 1u);
 }
 
+static void init_mock_native_page(uint32_t id, uint16_t stock_count) {
+    int idx = find_mock_native(id);
+    assert(idx >= 0 && stock_count <= 4u);
+    memset(&g_stock_native[idx], 0, sizeof(g_stock_native[idx]));
+    memset(&g_stock_native_desc[idx], 0, sizeof(g_stock_native_desc[idx]));
+    for (uint16_t r = 0u; r < stock_count; ++r) {
+        memset(&g_stock_native_rows[idx][r], 0, sizeof(FxNativeRow));
+        g_stock_native_rows[idx][r].word[0] = 500u + (uint32_t)idx * 10u + r;
+        g_stock_native_rows[idx][r].word[6] = 600u + (uint32_t)idx * 10u + r;
+        g_stock_native_events[idx][r] = (uintptr_t)g_nav;
+    }
+    g_stock_native_desc[idx].rows = (uintptr_t)g_stock_native_rows[idx];
+    g_stock_native_desc[idx].events = (uintptr_t)g_stock_native_events[idx];
+    g_stock_native_desc[idx].count = stock_count;
+    g_stock_native[idx].identity = (id << 16) | 2u;
+    g_stock_native[idx].descriptor = (uintptr_t)&g_stock_native_desc[idx];
+}
+
+static void reg_mock_slot(uint32_t slot_idx, uint32_t place, int32_t order,
+                          uint32_t control, const char *id) {
+    FxZ63Menu2Slot *sl = &g_fs.menu2.slots[slot_idx];
+    memset(sl, 0, sizeof(*sl));
+    sl->in_use = 1u;
+    sl->visible = 1u;
+    sl->enabled = 1u;
+    sl->place = place;
+    sl->control = control;
+    sl->order = (uint32_t)order;
+    sl->option_count = (control == FX_Z63_MENU2_CONTROL_CHOICE) ? 3u : 0u;
+    sl->help[0][0] = 'H';
+    strcpy(sl->id, id);
+}
+
+static void test_all_native_pages_projection(void) {
+    setup_common();
+    static const uint32_t k_ids[11] = {
+        43u, 44u, 45u, 0x10au, 0x116u, 0x117u, 0x193u, 0x92u, 0x266u, 0x16au, 0x2efu
+    };
+    for (int i = 0; i < 11; ++i) init_mock_native_page(k_ids[i], 2u);
+
+    /* Empty -> every native page falls straight through (*handled == 0). */
+    for (int i = 0; i < 11; ++i) {
+        int h = 0;
+        assert(fx_z63_lookup_page(&g_port, 2u, k_ids[i], &h) == 0 && h == 0);
+    }
+
+    /* Populate every native place with real plugin-style slots. */
+    reg_mock_slot(0u, FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE,    10, FX_Z63_MENU2_CONTROL_CHOICE,  "hlrange.ev");
+    reg_mock_slot(1u, FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA,     10, FX_Z63_MENU2_CONTROL_TOGGLE,  "phototls.239");
+    reg_mock_slot(2u, FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE,     10, FX_Z63_MENU2_CONTROL_SUBPAGE, "photo_look.page");
+    reg_mock_slot(3u, FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW,     10, FX_Z63_MENU2_CONTROL_SUBPAGE, "nraw.tier");
+    reg_mock_slot(4u, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA,    20, FX_Z63_MENU2_CONTROL_SUBPAGE, "vorient.page");
+    reg_mock_slot(5u, FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,     10, FX_Z63_MENU2_CONTROL_SUBPAGE, "vidrate.page");
+    reg_mock_slot(6u, FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE,     10, FX_Z63_MENU2_CONTROL_CHOICE,  "videocol.log");
+    reg_mock_slot(7u, FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST, 20, FX_Z63_MENU2_CONTROL_CHOICE,  "desq.mode");
+    reg_mock_slot(8u, FX_Z63_MENU_PLACE_RETIRED_12,            10, FX_Z63_MENU2_CONTROL_SUBPAGE, "blacklvl.stills");
+    reg_mock_slot(9u, FX_Z63_MENU_PLACE_NATIVE_AF_ROW,         10, FX_Z63_MENU2_CONTROL_SUBPAGE, "facereg.page");
+    reg_mock_slot(10u, FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW,     10, FX_Z63_MENU2_CONTROL_SUBPAGE, "shutter.page");
+
+    /* Zero leakage into any CAT_* page. */
+    FxZ63Menu2Slot *tmp[8];
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_PHOTO,  tmp, 8u) == 0u);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_VIDEO,  tmp, 8u) == 0u);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_FOCUS,  tmp, 8u) == 0u);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_SYSTEM, tmp, 8u) == 0u);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, tmp, 8u) == 0u);
+
+    /* Combined Video Root 0x10A has NRAW (slot 3, order 10) + EXTRA (slot 4, order 20). */
+    int h = 0;
+    FxNativePage *vr = fx_z63_lookup_page(&g_port, 2u, 0x10au, &h);
+    assert(h == 1 && vr);
+    const FxNativeDescriptor *vd = (const FxNativeDescriptor *)vr->descriptor;
+    assert(vd->count == 4u);
+    assert(((const FxNativeRow *)vd->rows)[2].word[6] == Z63_ROW_M2_BASE + 3u);
+    assert(((const FxNativeRow *)vd->rows)[3].word[6] == Z63_ROW_M2_BASE + 4u);
+
+    /* Combined Monitor 0x193 has ROW (slot 8, order 10) then ASSIST (slot 7, order 20). */
+    h = 0;
+    FxNativePage *mp = fx_z63_lookup_page(&g_port, 2u, 0x193u, &h);
+    assert(h == 1 && mp);
+    const FxNativeDescriptor *md = (const FxNativeDescriptor *)mp->descriptor;
+    assert(md->count == 4u);
+    assert(((const FxNativeRow *)md->rows)[2].word[6] == Z63_ROW_M2_BASE + 8u);
+    assert(((const FxNativeRow *)md->rows)[3].word[6] == Z63_ROW_M2_BASE + 7u);
+
+    /* Clicking choice row on Monitor 0x193 advances value & pushes event. */
+    g_current = mp;
+    mp->selected = 3u;
+    mp->tail = 0u;
+    const FxNativeEvent *mev = (const FxNativeEvent *)((const uintptr_t *)md->events)[3u];
+    assert(mev && (mev[0].event & 65535u) == 1u && mev[0].callback != 0u);
+    ((uint32_t (*)(void *))mev[0].callback)(0);
+    assert(g_fs.menu2.slots[7].value == 1u && g_fs.menu2.slots[7].event_count == 1u);
+
+    /* Photo AF 0x92, i-menu AF 0x266, and Video AF 0x16A all project slot 9 consistently. */
+    static const uint32_t k_af_pages[3] = {0x92u, 0x266u, 0x16au};
+    FxNativePage *af_ptrs[3] = {0};
+    for (int i = 0; i < 3; ++i) {
+        h = 0;
+        af_ptrs[i] = fx_z63_lookup_page(&g_port, 2u, k_af_pages[i], &h);
+        assert(h == 1 && af_ptrs[i]);
+        const FxNativeDescriptor *ad = (const FxNativeDescriptor *)af_ptrs[i]->descriptor;
+        assert(ad->count == 3u);
+        assert(((const FxNativeRow *)ad->rows)[2].word[6] == Z63_ROW_M2_BASE + 9u);
+        assert(((const FxNativeRow *)ad->rows)[2].word[1] == Z63_TEXT_M2_BASE + 9u * Z63_TEXT_M2_STRIDE + 1u);
+    }
+    assert(af_ptrs[0] != af_ptrs[1] && af_ptrs[1] != af_ptrs[2]);
+
+    /* Sound 0x2ef projects slot 10 and reports enabled=1. */
+    h = 0;
+    FxNativePage *snd = fx_z63_lookup_page(&g_port, 2u, 0x2efu, &h);
+    assert(h == 1 && snd);
+    const FxNativeDescriptor *sndd = (const FxNativeDescriptor *)snd->descriptor;
+    assert(sndd->count == 3u && ((const FxNativeRow *)sndd->rows)[2].word[6] == Z63_ROW_M2_BASE + 10u);
+    int en = 0, rvh = 0;
+    (void)fx_z63_row_value(&g_port, snd, Z63_ROW_M2_BASE + 10u, &en, &rvh);
+    assert(rvh == 1 && en == 1);
+}
+
 int main(void) {
     test_128_rows_with_builtins();
     test_dirty_hidden_and_row_values();
     test_rebind_subpage_and_list();
     test_setup_native_projection();
+    test_all_native_pages_projection();
     printf("Z63 MENU PAGING HOST PASS\n");
     return 0;
 }
