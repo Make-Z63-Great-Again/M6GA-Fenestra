@@ -135,6 +135,7 @@ static uint32_t register_z63_bindings(FxZ63FeatureState *fs, const FxPlatform *b
 }
 
 static int z63_on_state_init(FxPortState *s) {
+    fx_port_core_startup(s)->journal.skip_boot_flag = 1u;
     FxZ63FeatureState *fs = fx_port_allocate((uint32_t)sizeof(*fs));
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
@@ -325,6 +326,7 @@ int fx_z63_resume(void) {
     fx_z63_set_loader_exited(0u);
     ++s->warm_count;
     fx_startup_init_profile(&startup->journal, 0, startup->journal.record_identity);
+    startup->journal.skip_boot_flag = 1u;
     startup->automatic_attempted = startup->inspect_attempts = startup->progress_renewals = 0u;
     atomic_store(&startup->command, 0u);
     atomic_store(&startup->phase, FX_STARTUP_UNCHECKED);
