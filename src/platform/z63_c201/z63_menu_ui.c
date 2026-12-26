@@ -82,9 +82,10 @@ static uint32_t cat_reset_action(void *p) { return cat_debug_refresh(fx_port_res
 static uint32_t cat_safe_fmt_action(void *p) {
     FxPortState *s = fx_port_state();
     FxZ63FeatureState *fs = fx_z63_fs(s);
-    uint32_t r = fx_port_safe_format_toggle(p);
-    if (fs && fs->cat_built[3]) fx_port_refresh_page(s, &fs->cat_menus[3].page);
-    return r;
+    (void)p;
+    if (fx_z63_gate_toggle_safe_format(s) != Z63_GATE_OK) return 0u;
+    if (fs->cat_built[3]) fx_port_refresh_page(s, &fs->cat_menus[3].page);
+    return 1u;
 }
 static uint32_t cat_clear_nvm_action(void *p) { return cat_debug_refresh(fx_port_clear_nvm_action, p); }
 #endif
@@ -467,6 +468,10 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
         FxNativePage *page = fx_z63_project_menu_page(s, group, id);
         if (page) *handled = 1;
         return page;
+    }
+    if (id == FX_PORT_FENESTRA_ID && !fx_z63_config_menu_visible(fs)) {
+        *handled = 1;
+        return 0;
     }
     if (id >= Z63_PAGE_CAT_PHOTO && id <= Z63_PAGE_CAT_SYSTEM) {
         *handled = 1;

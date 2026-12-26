@@ -2,6 +2,8 @@
  * Ported from origin/thin-all-20261223 (sdk_services/z63_raw_precapture.c).
  * All raw firmware addresses reside in raw_precapture_addrs.h (R-ARCH-11). */
 #include "raw_precapture_internal.h"
+#include "../z63_ext_abi.h"
+#include "video_color_ready.h"
 
 /* Only `valid` is consulted on the hot path; the live hooks read current camera
  * settings directly so menu changes take effect without waiting for a plugin
@@ -51,7 +53,9 @@ uint32_t fx_z63_raw_pc_routes_check(int32_t *detail)
 
 uint32_t fxi_pc_plan_valid(void)
 {
-    return atomic_load_explicit(&s_plan.valid, memory_order_acquire);
+    /* A worker may not yet have polled the switch and sent its clear plan. */
+    return atomic_load_explicit(&s_plan.valid, memory_order_acquire) &&
+           video_feature_on(Z63_FEATURE_RAW_PRECAPTURE);
 }
 
 FxZ63PcRing *fxi_pc_ring_ptr(void)
@@ -160,7 +164,7 @@ int fx_z63_pc_ring_holds(const FxZ63PcRing *ring, uintptr_t strip)
 
 static void fill_snapshot(FxZ63RawPrecaptureInputs *inputs)
 {
-    inputs->control_on = fx_z63_service_master_allowed() ? 1u : 0u;
+    inputs->control_on = video_feature_on(Z63_FEATURE_RAW_PRECAPTURE) ? 1u : 0u;
     inputs->hdr_mode = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_HDR);
     inputs->raw_lossless = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RAW_LOSSLESS);
     inputs->release = fx_z63_pc_stock_setting_get(FX_Z63_PC_KEY_RELEASE);
@@ -267,6 +271,8 @@ static FxResult pc_op_configure(const FxServiceRequest *q)
          plan.selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG &&
          plan.selected_mode != FX_Z63_RAW_PRECAPTURE_FRAME_JPEG))
         return FX_ARGUMENT;
+    if (plan.valid && (!plan.control_on || !video_feature_on(Z63_FEATURE_RAW_PRECAPTURE)))
+        return FX_CAPABILITY;
     if (!plan.valid && fxi_pc_plan_valid())
         fx_z63_pc_note_clear(3u);
     atomic_store_explicit(&s_plan.valid, plan.valid, memory_order_release);

@@ -42,7 +42,9 @@ extern const FxZ63ModuleService fx_z63_blacklevel_service;
 extern const FxZ63ModuleService fx_z63_raw_precapture_service;
 
 /* --- Shared test hooks for firmware.h & services.h --- */
-static int g_master_on = 1;
+static int g_master_on = 1, g_raw_gate = 1, g_ready = 1;
+int fx_z63_app_ready(void) { return g_ready; }
+int fx_test_video_gate(uint32_t id) { return id == 39u && g_raw_gate; }
 static uint32_t g_route_word = 0x14000000u;
 static uint64_t g_route_fail_addr = 0u;
 static uint32_t g_route_fail_word = 0u;
@@ -365,7 +367,20 @@ static void test_raw_precapture(void) {
     plan.control_on = 1u;
     plan.selected_mode = FX_Z63_RAW_PRECAPTURE_FRAME_RAW_JPEG;
     memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    g_raw_gate = 0;
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_raw_gate = 1;
+    g_ready = 0;
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_ready = 1;
     assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+    g_raw_gate = 0;
+    assert(fx_z63_pc_hsfc() == 1u);
+    q.bytes = 0u;
+    assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_SNAPSHOT, &q, &a) == FX_OK);
+    memcpy(&in, a.data, sizeof(in));
+    assert(!in.control_on);
+    g_raw_gate = 1;
 
     /* Now hsfc is suppressed to 0 for C30+HE */
     assert(fx_z63_pc_hsfc() == 0u);

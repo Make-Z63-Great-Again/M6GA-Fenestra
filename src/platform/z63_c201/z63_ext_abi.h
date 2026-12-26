@@ -8,8 +8,8 @@
 /* Camera-private copy of the Z6III plugin wire ABI matching main and M6GA-Plugins.
  * Never placed in global include/ (R-ARCH-03 / R-ARCH-10). */
 
-/* --- Feature catalog codes (matching main:core/extension_gate/z63_feature_catalog.h) --- */
-#define Z63_FEATURE_CATALOG_COUNT 35u
+/* Stable catalog IDs. Retired IDs 16/18 and experimental IDs 36..38 remain reserved. */
+#define Z63_FEATURE_CATALOG_COUNT 40u
 enum z63_feature_code {
     Z63_FEATURE_BATTERY_GUARD = 1u,
     Z63_FEATURE_CFGMENU = 2u,
@@ -24,7 +24,9 @@ enum z63_feature_code {
     Z63_FEATURE_RAW_QUALITY = 13u,
     Z63_FEATURE_VIDEO_COLOR_LUT = 14u,
     Z63_FEATURE_ZH_FONT = 15u,
+    Z63_FEATURE_RAW_PRECAPTURE = 39u,
     Z63_FEATURE_WAV_SHUTTER = 17u,
+    Z63_FEATURE_NLOG_NR = 40u,
     Z63_FEATURE_LOG_TYPE = 19u,
     Z63_FEATURE_VIEW_ASSIST = 20u,
     Z63_FEATURE_PHOTO_TOOLS = 21u,
@@ -50,6 +52,10 @@ enum z63_feature_code {
 #define Z63_GATE_BIT_NRAW_OPENGATE (UINT64_C(1) << Z63_GATE_NRAW_OPENGATE_INDEX)
 #define Z63_GATE_BIT_CARD_WRITE (UINT64_C(1) << 30)
 #define Z63_GATE_BIT_SAFE_FORMAT (UINT64_C(1) << 31)
+#define Z63_GATE_RAW_PRECAPTURE_INDEX 38u
+#define Z63_GATE_NLOG_NR_INDEX 39u
+#define Z63_GATE_V5_MASK ((UINT64_C(1) << Z63_GATE_RAW_PRECAPTURE_INDEX) | \
+                          (UINT64_C(1) << Z63_GATE_NLOG_NR_INDEX))
 #define Z63_GATE_VOLATILE_DEV_MASK (Z63_GATE_BIT_DEBUG_BRIDGE | Z63_GATE_BIT_CARD_WRITE)
 #define Z63_GATE_DEFAULT_MASK (Z63_GATE_BIT_ZH_FONT | Z63_GATE_BIT_SAFE_FORMAT)
 
