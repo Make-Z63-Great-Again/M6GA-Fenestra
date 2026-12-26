@@ -30,5 +30,7 @@ typedef struct {
 
 __attribute__((visibility("hidden"))) NrawState *fxi_nraw_state(void);
 __attribute__((visibility("hidden"))) int fxi_nraw_hook_load(FxZ63NrawPolicySet *policy);
+__attribute__((visibility("hidden"))) uint32_t fxi_nraw_bytes(
+    const FxZ63NrawPolicySet *policy, uint32_t index, uint32_t dims);
 
 #endif

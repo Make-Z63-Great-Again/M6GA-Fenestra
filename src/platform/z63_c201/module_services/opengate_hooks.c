@@ -65,8 +65,6 @@ OG_DECL_STOCK(fx_z63_og_stock_classify)
 #define OG_A3_RANGE(a)        ((a) != 0u)
 #endif
 
-extern int og_i_choose_row(uint32_t file_type, uint32_t row);
-
 static uint32_t og_plan_selects(uintptr_t spec, uint32_t flags,
                                 const FxZ63OpenGatePolicy *p) {
     if (!spec)
@@ -111,9 +109,8 @@ uint64_t fx_z63_frame_mark(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 uint64_t fx_z63_frame_select(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint32_t type = og_i_menu_file_type(), row = (uint32_t)a3;
-    (void)og_i_choose_row(type, row);
     FxZ63OpenGatePolicy p;
-    if (og_i_policy_load(&p) &&
+    if (og_i_choose_row(type, row) && og_i_policy_load(&p) &&
         ((type == p.file_h265_8 && row >= p.frame8_first && row <= p.frame8_last) ||
          (type == p.file_h265_10 && row >= p.frame10_first && row <= p.frame10_last)))
         a3 = (uint64_t)(row + p.frame_add);
@@ -125,7 +122,7 @@ uint64_t fx_z63_opengate_replan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
     if (atomic_load_explicit(&og_i_state.hook.detached, memory_order_acquire))
         (void)og_i_policy_restore();
     FxZ63OpenGatePolicy p;
-    if (og_i_policy_load(&p) && !og_i_h265_active() &&
+    if (og_i_policy_load(&p) && !og_i_record_busy() && !og_i_h265_active() &&
         !og_i_ld32(Z63_OG_MOVIE_WORK) && !og_i_ld32(Z63_OG_MOVIE_OUT) && og_i_fix_enter()) {
         uint32_t mode = atomic_load_explicit(&og_i_state.plan_mode, memory_order_acquire);
         if (og_i_ld32(Z63_OG_MOVIE_WORD) == p.movie_ready) {
@@ -187,7 +184,11 @@ uint64_t fx_z63_opengate_plan(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
         og_i_fix_leave();
         return result;
     }
-    (void)fx_z63_opengate_sync(kind);
+    if (!fx_z63_opengate_sync(kind)) {
+        og_i_latch(0u, 0u);
+        og_i_fix_leave();
+        return result;
+    }
     uintptr_t record = (kind == FX_Z63_OG_KIND_6K) ? Z63_OG_REC6 : Z63_OG_REC4;
     if (result == (uint64_t)record)
         (void)fx_z63_opengate_fix_plan_record(record, Z63_OG_BLOCK_STOCK, Z63_OG_BLOCK_OPEN, kind);

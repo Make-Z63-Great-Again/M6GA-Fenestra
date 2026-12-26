@@ -23,10 +23,11 @@ NrawState *fxi_nraw_state(void)
 static int nraw_policy_valid(const FxZ63NrawPolicySet *set)
 {
     if (!set || set->reserved || set->tier >= FX_Z63_NRAW_TIER_COUNT ||
-        !set->type || !set->index_count ||
+        set->type != 10u || !set->index_count ||
         set->index_count > FX_Z63_NRAW_MAP_INDICES || !set->factor_den ||
         !set->bytes_align || (set->bytes_align & (set->bytes_align - 1u)) ||
-        !set->row_count || !set->row_pair || set->row_pair >= set->row_count ||
+        !set->row_count || set->row_count > Z63_NRAW_ROW_TABLE_ROWS ||
+        !set->row_pair || set->row_pair >= set->row_count ||
         set->row_high_index >= set->index_count ||
         set->row_norm_index >= set->index_count ||
         set->row_bias > set->row_den || !set->row_den)
@@ -35,9 +36,18 @@ static int nraw_policy_valid(const FxZ63NrawPolicySet *set)
         if (!set->factor10[i])
             return 0;
     }
+    /* A zero height keeps ordinary-only v2 policies valid. */
+    if (set->open_rows &&
+        (set->open_rows > UINT16_MAX || !set->open_width_min ||
+         set->open_width_min > set->open_width_max || set->open_width_max > UINT16_MAX ||
+         !set->open_usable_bytes || set->cap_index >= set->index_count ||
+         fxi_nraw_bytes(set, set->cap_index, set->open_width_max | (set->open_rows << 16)) >
+             set->open_usable_bytes))
+        return 0;
     for (uint32_t tier = 0u; tier < FX_Z63_NRAW_TIER_COUNT; ++tier) {
         for (uint32_t i = 0u; i < set->index_count; ++i) {
-            if (set->lease_map[tier][i] >= set->index_count)
+            if (set->lease_map[tier][i] >= set->index_count ||
+                (set->open_rows && set->open_lease_map[tier][i] >= set->index_count))
                 return 0;
         }
     }
@@ -189,6 +199,8 @@ static FxResult nraw_set_locked(const FxPlatformOwner *owner, uint64_t token,
         return FX_ARGUMENT;
     if (set->expected_revision != nraw_service_revision())
         return FX_STALE;
+    if (fx_z63_nraw_routes_check(0) != FW_ROUTE_READY)
+        return FX_INTEGRITY;
     nraw_hook_publish(set);
     nraw_revision_bump();
     atomic_store_explicit(&s_nraw.tier, set->tier, memory_order_release);

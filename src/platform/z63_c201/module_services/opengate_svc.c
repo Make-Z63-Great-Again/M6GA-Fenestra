@@ -77,9 +77,8 @@ int og_i_h265_active(void) {
 }
 
 int og_i_record_busy(void) {
-    if (og_i_cbs.record_busy)
-        return og_i_cbs.record_busy();
-    return fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE;
+    return fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE ||
+           (og_i_cbs.record_busy && og_i_cbs.record_busy());
 }
 
 uint32_t og_i_menu_file_type(void) {
@@ -102,7 +101,7 @@ int og_i_kind_allowed(uint32_t file_type, uint32_t kind) {
 }
 
 int og_i_available(uint32_t file_type) {
-    if (!og_file_supported(file_type) || !fx_z63_service_master_allowed())
+    if (!og_file_supported(file_type) || !fx_z63_service_master_allowed() || !og_i_policy_ready())
         return 0;
     if (og_i_cbs.feature_allowed)
         return og_i_cbs.feature_allowed(file_type) != 0;
@@ -266,8 +265,9 @@ uint32_t fx_z63_opengate_plan_kind(void) {
     uint32_t kind = atomic_load_explicit(&og_i_state.latch, memory_order_acquire);
     if (kind != FX_Z63_OG_KIND_4K && kind != FX_Z63_OG_KIND_6K)
         return 0u;
-    if (atomic_load_explicit(&og_i_state.file_type, memory_order_acquire) !=
-        og_i_ld32(Z63_OG_SLOT_FILE_TYPE))
+    uint32_t file = fx_z63_opengate_latched_file_type();
+    if (!og_i_available(file) || file != og_i_ld32(Z63_OG_SLOT_FILE_TYPE) ||
+        kind != atomic_load_explicit(&og_i_state.kind, memory_order_acquire))
         return 0u;
     uint32_t mode = atomic_load_explicit(&og_i_state.plan_mode, memory_order_acquire);
     if (og_i_ld32(Z63_OG_MOVIE_WORD) != p.movie_ready && !(mode && og_i_running_movie(&p)))
@@ -285,7 +285,8 @@ int fx_z63_opengate_slots_allow(uint32_t kind) {
     if (!og_i_policy_load(&p))
         return 0;
     uint32_t file_type = atomic_load_explicit(&og_i_state.file_type, memory_order_acquire);
-    if (og_i_ld32(Z63_OG_SLOT_FILE_TYPE) != file_type)
+    if (!og_i_available(file_type) || og_i_ld32(Z63_OG_SLOT_FILE_TYPE) != file_type ||
+        kind != atomic_load_explicit(&og_i_state.kind, memory_order_acquire))
         return 0;
     uint32_t rate = 0u;
     if (file_type == p.file_nraw) {
@@ -322,7 +323,7 @@ int fx_z63_opengate_prores_geometry(uint32_t file_type, uint32_t kind,
         else if (kind == FX_Z63_OG_KIND_4K) idx = 3u;
     }
     if (idx >= 4u || !p.prores_geom[idx][0] || !p.prores_geom[idx][1] ||
-        !p.prores_geom[idx][2])
+        !p.prores_geom[idx][2] || p.prores_geom[idx][2] > UINT16_MAX)
         return 0;
     *stock_width = p.prores_geom[idx][0];
     *stock_height = p.prores_geom[idx][1];
@@ -341,7 +342,8 @@ int fx_z63_opengate_prores_row(const volatile uint64_t *row, uint64_t *num,
     if (!fx_z63_opengate_prores_geometry(file_type, kind, &stock_w, &stock_h, &open) ||
         width != stock_w || height != stock_h)
         return 0;
-    *(volatile uint64_t *)row = (row[0] & 0xffffu) | ((uint64_t)open << 16);
+    /* The high word of the copied row is the frame-rate numerator. */
+    *(volatile uint64_t *)row = (row[0] & ~UINT64_C(0xffff0000)) | ((uint64_t)open << 16);
     (void)atomic_fetch_add_explicit(&og_i_state.prores_row_hits, 1u, memory_order_relaxed);
     *num = open;
     *den = stock_h;
@@ -386,7 +388,7 @@ void og_i_latch(uint32_t kind, uint32_t mode) {
 int og_i_policy_restore(void) {
     if (!atomic_load_explicit(&og_i_state.hook.detached, memory_order_acquire))
         return 0;
-    if (og_i_ld32(Z63_OG_MOVIE_WORK) != 0u || og_i_ld32(Z63_OG_MOVIE_OUT) != 0u)
+    if (og_i_record_busy() || og_i_ld32(Z63_OG_MOVIE_WORK) || og_i_ld32(Z63_OG_MOVIE_OUT))
         return 0;
     if (!og_i_fix_enter())
         return 0;

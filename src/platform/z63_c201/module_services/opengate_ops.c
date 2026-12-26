@@ -48,7 +48,7 @@ void og_i_clear_selection(void) {
     atomic_store_explicit(&og_i_state.file_type, FX_Z63_OG_FILE_NRAW, memory_order_release);
 }
 
-static int og_select_for_file(uint32_t file_type, uint32_t kind, uint32_t rate) {
+int og_i_select_for_file(uint32_t file_type, uint32_t kind, uint32_t rate) {
     if (!og_i_available(file_type) || og_i_record_busy() ||
         !og_i_kind_allowed(file_type, kind) ||
         !fx_z63_opengate_policy_rate_allowed(file_type, kind, rate))
@@ -90,9 +90,9 @@ int og_i_choose_row(uint32_t file_type, uint32_t row) {
     if (!k || !og_row_matches_type(file_type, row) ||
         !fx_z63_opengate_policy_rate_allowed(file_type, k, r)) {
         og_i_clear_selection();
-        return 1;
+        return 0;
     }
-    return og_select_for_file(file_type, k, r);
+    return og_i_select_for_file(file_type, k, r);
 }
 
 /* --- Native frame size page override (optional callbacks) --- */
@@ -222,13 +222,25 @@ static int svc_plan_allowed(uint32_t file_type, uint32_t kind) {
     return og_i_available(file_type) && og_i_kind_allowed(file_type, kind);
 }
 
+static uint64_t og_scale_bps(uint64_t bps, uint64_t num, uint64_t den) {
+    uint64_t scaled = bps / den * num + (bps % den) * num / den;
+    return scaled ? scaled : bps;
+}
+
+uint64_t og_i_prores_row_bps(volatile uint64_t *row, uint64_t bps, uint32_t file_type) {
+    uint64_t num, den;
+    if (!bps || file_type != fx_z63_opengate_latched_file_type() ||
+        !fx_z63_opengate_prores_row(row, &num, &den))
+        return bps;
+    return og_scale_bps(bps, num, den);
+}
+
 static uint64_t svc_prores_row_bps(uint32_t file_type, uint32_t kind, uint64_t stock_bps) {
     uint32_t stock_w = 0u, stock_h = 0u, open_h = 0u;
     if (!stock_bps || !svc_plan_allowed(file_type, kind) ||
         !fx_z63_opengate_prores_geometry(file_type, kind, &stock_w, &stock_h, &open_h))
         return stock_bps;
-    uint64_t scaled = stock_bps / stock_h * open_h + (stock_bps % stock_h) * open_h / stock_h;
-    return scaled ? scaled : stock_bps;
+    return og_scale_bps(stock_bps, open_h, stock_h);
 }
 
 static uint32_t svc_record_height(uint32_t file_type, uint32_t kind) {
@@ -252,12 +264,16 @@ static FxResult og_policy_call(const FxPlatformOwner *owner, uint64_t token,
     if (!og_i_policy_valid(&set.p))
         return FX_ARGUMENT;
     OgPolicyHook *hook = &og_i_state.hook;
+    if (og_i_record_busy() || (atomic_load_explicit(&hook->detached, memory_order_acquire) &&
+                               !og_i_policy_restore()))
+        return FX_BUSY;
     if (atomic_load_explicit(&hook->valid, memory_order_acquire) &&
-        !atomic_load_explicit(&hook->detached, memory_order_acquire) &&
         (atomic_load_explicit(&hook->lease, memory_order_acquire) != token ||
          atomic_load_explicit(&hook->owner, memory_order_acquire) != owner->owner ||
          atomic_load_explicit(&hook->generation, memory_order_acquire) != owner->generation))
         return FX_STALE;
+    if (fx_z63_opengate_routes_check(0) != FW_ROUTE_READY)
+        return FX_INTEGRITY;
     og_i_policy_store(&set.p);
     og_i_frame_page_invalidate();
     if (og_i_cbs.register_page_override)
@@ -299,7 +315,7 @@ static FxResult og_select_op(uint32_t op, const FxServiceRequest *q, FxServiceRe
             return FX_CAPABILITY;
         if (og_i_record_busy())
             return FX_BUSY;
-        return og_select_for_file(req.file_type, req.kind, req.rate) ? FX_OK : FX_CAPABILITY;
+        return og_i_select_for_file(req.file_type, req.kind, req.rate) ? FX_OK : FX_CAPABILITY;
     }
     a->value[0] = (uint64_t)(uint32_t)svc_file_allowed(req.file_type, req.kind, req.rate);
     return FX_OK;

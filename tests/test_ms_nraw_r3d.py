@@ -40,6 +40,7 @@ HARNESS = r'''
 #include "fenestra_services.h"
 #include "nraw_tier_addrs.h"
 #include "port_nraw_tier.h"
+#include "port_opengate.h"
 #include "r3d_ne_addrs.h"
 #include "port_r3d_ne.h"
 
@@ -66,6 +67,12 @@ static int g_nraw_original_untouched;
 static int g_nraw_reenter;
 static int g_nraw_skip_store;
 static uint32_t g_row_table[46][6];
+static uint32_t g_plan_kind;
+static int g_slots_ok;
+
+uint32_t fx_z63_opengate_plan_kind(void) { return g_plan_kind; }
+uint32_t fx_z63_opengate_latched_file_type(void) { return g_file_type; }
+int fx_z63_opengate_slots_allow(uint32_t kind) { return g_slots_ok && kind == g_plan_kind; }
 
 uint64_t fx_z63_nraw_host_stock(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7)
@@ -337,6 +344,9 @@ static void test_nraw_tier(void)
     /* Valid SET Fine */
     fill_nraw_policy(&p, FX_Z63_NRAW_TIER_FINE, 1u);
     memcpy(q.data, &p, sizeof(p));
+    g_fake_nraw_site = Z63_NRAW_BL1_STOCK;
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_INTEGRITY);
+    g_fake_nraw_site = 0x14000001u;
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
 
     /* Check STATUS active */
@@ -405,6 +415,67 @@ static void test_nraw_tier(void)
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
     memcpy(&st, a.data, sizeof(st));
     assert(st.active == 0u && st.tier == FX_Z63_NRAW_NONE && st.revision == 3u);
+
+    /* The v2 plugin publishes distinct ordinary and Open Gate maps. */
+    fill_nraw_policy(&p, FX_Z63_NRAW_TIER_HIGH, st.revision);
+    p.open_rows = 4040u;
+    p.open_width_min = 4000u;
+    p.open_width_max = 6064u;
+    p.open_usable_bytes = 0x670e00u;
+    p.cap_index = 1u;
+    memcpy(p.open_lease_map, p.lease_map, sizeof(p.lease_map));
+    q.arg[2] = FX_Z63_NRAW_SET;
+    q.bytes = sizeof(p);
+    p.open_lease_map[p.tier][2] = p.index_count;
+    memcpy(q.data, &p, sizeof(p));
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_ARGUMENT);
+    p.open_lease_map[p.tier][2] = 8u;
+    p.cap_index = 2u; /* Too large even after capping. */
+    memcpy(q.data, &p, sizeof(p));
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_ARGUMENT);
+    p.cap_index = 1u;
+    memcpy(q.data, &p, sizeof(p));
+    g_rec_phase = FX_Z63_RECORDING_PREPARE;
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_BUSY);
+    g_rec_phase = FX_Z63_RECORDING_IDLE;
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
+
+    v = 10u; memcpy(req, &v, 4u);
+    v = 6060u | (4040u << 16); memcpy(req + 0x1au, &v, 4u);
+    (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
+    assert(g_nraw_stock_index == 1u);
+    memcpy(&got_idx, req + Z63_NRAW_REQUEST_FACTOR, 4u);
+    memcpy(&got_budget, req + Z63_NRAW_REQUEST_BUDGET, 4u);
+    assert(got_idx == 2u && got_budget == 1000u);
+    q.arg[2] = FX_Z63_NRAW_STATUS;
+    q.bytes = 0u;
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    assert(st.source_index == 2u && st.last_index == 1u && st.capped == 1u);
+    assert(st.last_dims == v && st.last_bytes == 6120960u);
+
+    /* Secondary dimensions: the published open index fits at the lower bound. */
+    memset(req + 0x30u, 0, 8u);
+    req[0x80] = 1u;
+    v = 4000u | (4040u << 16); memcpy(req + 0x78u, &v, 4u);
+    (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
+    assert(g_nraw_stock_index == 8u);
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    assert(st.last_index == 8u && !st.capped);
+
+    /* C2.01's table only has stock dimensions, even under a live 6K plan. */
+    set_row_pair(4u, 6060u, 3410u, 4000u, 1000u);
+    g_plan_kind = FX_Z63_OG_KIND_6K;
+    assert(fx_z63_r3d_nraw_row_bps(4u, 4000u) == 4000u);
+    g_slots_ok = 1;
+    assert(fx_z63_r3d_nraw_row_bps(4u, 4000u) == 2000u);
+    g_plan_kind = FX_Z63_OG_KIND_4K;
+    assert(fx_z63_r3d_nraw_row_bps(4u, 4000u) == 4000u);
+    q.arg[2] = FX_Z63_NRAW_CLEAR;
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
+    (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
+    assert(g_nraw_stock_index == 2u);
 
     /* Wrong owner detach refused, right owner detaches */
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_DETACH, &owner2, 200u, 0, 0) == FX_STALE);

@@ -82,7 +82,10 @@ int og_i_policy_restore(void);
 
 /* Selection & service dispatch (opengate_ops.c) */
 void og_i_clear_selection(void);
+int og_i_select_for_file(uint32_t file_type, uint32_t kind, uint32_t rate);
+int og_i_choose_row(uint32_t file_type, uint32_t row);
 int og_i_chosen(uint32_t file_type, uint32_t *kind, uint32_t *rate);
+uint64_t og_i_prores_row_bps(volatile uint64_t *row, uint64_t bps, uint32_t file_type);
 int og_i_frame_row_allowed(void *context, uint32_t index);
 uint32_t og_i_frame_map_id(void *context, uint32_t id);
 void og_i_frame_page_invalidate(void);

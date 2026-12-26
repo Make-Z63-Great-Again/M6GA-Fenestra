@@ -83,7 +83,7 @@ HARNESS = r'''
 #include "services.h"
 #include "recording_state.h"
 #include "opengate_addrs.h"
-#include "port_opengate.h"
+#include "opengate_internal.h"
 
 extern const FxZ63ModuleService fx_z63_opengate_service;
 
@@ -251,6 +251,7 @@ uint64_t fx_z63_af_stock_lit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 }
 
 static int cb_h265_active(void) { return g_h265_cb; }
+static int cb_idle(void) { return 0; }
 static uint32_t cb_menu_ft(void) { return g_menu_ft_cb; }
 static void cb_prores_notify(uint32_t ft, uint32_t kind, uint64_t num, uint64_t den) {
     (void)ft; (void)kind;
@@ -413,6 +414,13 @@ int main(void) {
     assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_ARGUMENT);
     set.p.reserved[2] = 0u;
 
+    g_route_word = Z63_OG_FRAME_CURSOR_STOCK;
+    assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_INTEGRITY);
+    g_route_word = 0x14000000u;
+    fx_z63_recording_begin();
+    assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_BUSY);
+    fx_z63_recording_stopped();
+
     /* Publish valid policy -> revision 1 */
     assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_OK);
     assert(a.value[0] == 1u);
@@ -467,8 +475,11 @@ int main(void) {
     /* 4. Replan latches 6K & syncs tables */
     *span32(Z63_OG_SLOT_FILE_TYPE) = FX_Z63_OG_FILE_NRAW;
     *span32(Z63_OG_SLOT_KEY_0F4E) = FX_Z63_OG_KIND_6K;
-    *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_24;
     *span32(Z63_OG_MOVIE_WORD) = 1u;
+    *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_50;
+    assert(fx_z63_opengate_replan(0,0,0,0,0,0,0,0) == 0x42u);
+    assert(fx_z63_opengate_plan_kind() == 0u && *span16(Z63_OG_SYNC_0_ADDR) == 3432u);
+    *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_24;
     assert(fx_z63_opengate_replan(0,0,0,0,0,0,0,0) == 0x42u);
     assert(fx_z63_opengate_plan_kind() == FX_Z63_OG_KIND_6K);
     assert(*span16(Z63_OG_SYNC_0_ADDR) == 4040u);
@@ -521,9 +532,16 @@ int main(void) {
     g_menu_ft_cb = FX_Z63_OG_FILE_H265_10BIT;
     fx_z63_opengate_set_callbacks(&(FxZ63OpenGateCallbacks){
         .record_h265_active = cb_h265_active,
+        .record_busy = cb_idle,
         .menu_file_type = cb_menu_ft,
         .prores_row_notify = cb_prores_notify,
     });
+    fx_z63_recording_begin();
+    assert(fx_z63_frame_select(0, 0, 0, 0x311au, 0, 0, 0, 0) == 0x311au);
+    fx_z63_recording_stopped();
+    g_master_on = 0;
+    assert(fx_z63_frame_select(0, 0, 0, 0x311au, 0, 0, 0, 0) == 0x311au);
+    g_master_on = 1;
     assert(fx_z63_frame_select(0, 0, 0, 0x311au, 0, 0, 0, 0) == 0x3121u);
     assert(g_select_row == 0x3121u);
     assert(fx_z63_frame_cursor(0, 0x3205u, 0, 0, 0, 0, 0, 0) == 0x3205u && g_cursor_id == 0x3205u);
@@ -563,10 +581,12 @@ int main(void) {
     *span32(Z63_OG_PRORES_SIZE) = 1u;
     *span32(Z63_OG_PRORES_RATE) = 2u;
     (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
-    uint64_t prow = (uint64_t)5376u | ((uint64_t)3024u << 16);
+    const uint64_t fps = UINT64_C(24000) << 32;
+    uint64_t prow = fps | 5376u | ((uint64_t)3024u << 16);
     uint64_t pnum = 0u, pden = 0u;
     assert(fx_z63_opengate_prores_row(&prow, &pnum, &pden) == 1);
     assert((uint16_t)(prow >> 16) == 3584u && pnum == 3584u && pden == 3024u);
+    assert((prow >> 32) == 24000u && (uint16_t)prow == 5376u);
     assert(g_notify_calls == 1 && g_notify_num == 3584u && g_notify_den == 3024u);
 
     uint8_t obj[0x530] = {0};
@@ -577,8 +597,28 @@ int main(void) {
     memcpy(&oh, obj + 0x51cu, 4u);
     assert(oh == 3024u); /* restored after stock call */
 
+    /* The row store runs after the first two words (including fps) were copied. */
+    prow = fps | 5376u | (3024u << 16);
+    assert(og_i_prores_row_bps(&prow, stock_bps, FX_Z63_OG_FILE_PRORES_422) == 1792000000u);
+    assert(prow == (fps | 5376u | (3584u << 16)));
+    sel.file_type = FX_Z63_OG_FILE_PRORES_RAW;
+    assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_SELECT, &sel, sizeof(sel), &a) == FX_OK);
+    *span32(Z63_OG_SLOT_FILE_TYPE) = sel.file_type;
+    *span32(Z63_OG_PRORES_SIZE) = *span32(Z63_OG_PRORES_RATE) = 3u;
+    (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    prow = fps | 6060u | (3410u << 16);
+    assert(og_i_prores_row_bps(&prow, 3410000000u, FX_Z63_OG_FILE_PRORES_422) == 3410000000u);
+    assert(og_i_prores_row_bps(&prow, 0u, sel.file_type) == 0u);
+    assert(prow == (fps | 6060u | (3410u << 16)));
+    assert(og_i_prores_row_bps(&prow, 3410000000u, sel.file_type) == 4040000000u);
+    assert(prow == (fps | 6060u | (4040u << 16)));
+
     /* 8. Sync foreign-word rollback */
     *span16(Z63_OG_SYNC_5_ADDR) = 9999u;
+    *span16(Z63_OG_REC6 + 2u) = 3432u;
+    assert(fx_z63_opengate_plan(0, 0, (uintptr_t)spec6, 0,0,0,0,0) == Z63_OG_REC6);
+    assert(fx_z63_opengate_plan_kind() == 0u);
+    assert(*span16(Z63_OG_REC6 + 2u) == 3432u && *span16(Z63_OG_SYNC_5_ADDR) == 9999u);
     assert(fx_z63_opengate_sync(FX_Z63_OG_KIND_6K) == 0);
     assert(*span16(Z63_OG_SYNC_0_ADDR) == 3432u);
     assert(*span16(Z63_OG_SYNC_6_ADDR) == 3402u);
@@ -592,6 +632,7 @@ int main(void) {
     fx_z63_opengate_diag(&diag);
     assert(diag.policy_valid == 1u && diag.policy_detached == 1u);
     assert(*span16(Z63_OG_SYNC_0_ADDR) == 4040u); /* kept while busy */
+    assert(shared_call(&own2, 2002u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_BUSY);
     *span32(Z63_OG_MOVIE_WORK) = 0u;
     (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
     fx_z63_opengate_diag(&diag);
@@ -698,6 +739,8 @@ class OpenGateModuleServiceTests(unittest.TestCase):
                 self.assertIn('fx_z63_og_tail_d78c', sym_out)
                 self.assertIn('fx_z63_og_tail_d804', sym_out)
                 self.assertIn('fx_z63_og_tail_da18', sym_out)
+                self.assertIn('fx_z63_og_prores_row_store_gate', sym_out)
+                self.assertIn('fx_z63_og_prores_raw_row_store_gate', sym_out)
                 self.assertNotIn('fx_z63_imenu_dial_cur_gate', sym_out)
 
     def test_host_behavior(self) -> None:

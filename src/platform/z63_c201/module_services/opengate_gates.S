@@ -90,3 +90,31 @@ og_tail_begin fx_z63_og_tail_da18
 og_set_callee 20, 3432, 4040, 6     /* size readout rows (plan 5 branch) */
 og_set_saved  13, 3402, 4032, 6     /* size active rows (plan 5 branch) */
 og_tail_end fx_z63_og_tail_da18, Z63_OG_STOCK_SZ_E184
+
+/* Both copies end in str x8, [x19, #0x10], then restore x30/x19 from the
+ * stock frame. Only the 422 row passes through the grade writer's rate gate. */
+.macro og_row_store name, file, epilog
+.p2align 2
+.global \name
+.type \name,%function
+\name:
+    str x0, [sp, #-16]!
+.if \file == 4
+    mov x0, x8
+    bl rwpr_current_rate
+    mov x1, x0
+.else
+    mov x1, x8
+.endif
+    mov x0, x19
+    mov w2, #\file
+    bl og_i_prores_row_bps
+    mov x8, x0
+    ldr x0, [sp], #16
+    str x8, [x19, #0x10]
+    PIE_JUMP \epilog
+.size \name, .-\name
+.endm
+
+og_row_store fx_z63_og_prores_row_store_gate, 4, Z63_OG_PRORES_ROW_EPILOG
+og_row_store fx_z63_og_prores_raw_row_store_gate, 5, Z63_OG_PRORES_RAW_ROW_EPILOG
