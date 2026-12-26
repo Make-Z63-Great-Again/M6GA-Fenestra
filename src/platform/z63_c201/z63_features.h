@@ -197,6 +197,8 @@ typedef struct FxZ63DebugControlState FxZ63DebugControlState;
 
 typedef struct {
     uint64_t gate_ticks, font_ticks, menu_ticks;
+    uint64_t font_open, font_seek, font_read, font_close, font_prepare, font_publish;
+    uint32_t font_opens, font_reads, font_bytes, font_cached;
     uint32_t ticks, written, retries;
     _Atomic uint32_t registered[FX_PORT_BOOT_ROWS], register_error[FX_PORT_BOOT_ROWS];
 } FxZ63BootLog;
