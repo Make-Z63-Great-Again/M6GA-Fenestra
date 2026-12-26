@@ -1,9 +1,10 @@
-/* camera.video.quality v1 and camera.video.prores v1 on Z6III C2.01. */
+/* camera.video.quality v2 and camera.video.prores v1 on Z6III C2.01. */
 #include "services.h"
 #include "rewrite_port.h"
 #include "recording_state.h"
 #include "port_video_rates.h"
 #include "h265_quality_port.h"
+#include "prores_grades_port.h"
 #include "prores_grades_writer.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
@@ -18,6 +19,14 @@ static void leave(void) { atomic_store_explicit(&busy, 0u, memory_order_release)
 static _Atomic uint64_t rate_closing;
 static _Atomic uint32_t grade_closing;
 static uint32_t grade_reason;
+
+/* A detached selection can outlive its take until the next idle service tick. */
+int rwpr_port_can_start(void)
+{
+    const uint32_t phase = fx_z63_recording_phase();
+    return (phase == FX_Z63_RECORDING_PREPARE || phase == FX_Z63_RECORDING_ACTIVE) &&
+           !atomic_load_explicit(&grade_closing, memory_order_acquire) && fx_z63_service_master_allowed();
+}
 
 static void finish_closing(void)
 {
@@ -112,5 +121,5 @@ void fx_z63_rewrite_tick(void)
 void fx_z63_rewrite_shutdown(void)
 {
     rwhq_shutdown();
-    (void)rwpr_writer_disable();
+    grade_stop();
 }

@@ -169,7 +169,7 @@ void rwpr_on_encoder_start(RwRegs *regs) {
                     regs->x[RWPR_START_FIELD_REGISTER] == RWPR_ENCODER_GRADE_FIELD;
     RwprChoice choice = {0};
     atomic_thread_fence(memory_order_seq_cst);
-    if (stock_hq && !atomic_load(&failed)) snapshot(&selection, &choice);
+    if (stock_hq && !atomic_load(&failed) && rwpr_port_can_start()) snapshot(&selection, &choice);
     if (choice.grade != RWPR_HQ) {
         choice.start = atomic_fetch_add(&starts, 1u) + 1u;
         if (atomic_load(&restoring)) choice = (RwprChoice){0};

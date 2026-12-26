@@ -19,4 +19,5 @@
  * Must not wait. */
 typedef enum { RWPR_PHASE_IDLE, RWPR_PHASE_PREPARE, RWPR_PHASE_RECORDING, RWPR_PHASE_FINISHING } RwprPhase;
 RwprPhase rwpr_port_recording_phase(void);
+int rwpr_port_can_start(void);
 #endif
