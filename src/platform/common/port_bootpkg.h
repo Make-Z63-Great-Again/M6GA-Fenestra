@@ -63,7 +63,7 @@ FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
 /* Populate a memory-backed FxModuleDirectory returning entry bytes from pkg->raw. */
 void fx_port_bootpkg_mem_io(const FxBootPkg *pkg, FxModuleDirectory *io);
 
-/* Read BOOTPKG.BIN from active module directory using a 32 KiB 512 B-aligned heap
+/* Read root BOOTPKG.BIN or the legacy module-directory copy using a 32 KiB 512 B-aligned heap
  * bounce buffer. On error, free temporary buffers and zero *out. Never fall back
  * to directory enumeration after FX_INTERRUPTED or FX_CLOSE. */
 FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],

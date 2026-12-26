@@ -20,7 +20,13 @@ static unsigned file_bytes = 49152;
 static unsigned reads, pos, closes, cancel_at, polls, allocs, close_error, hashed;
 static unsigned alloc_limit = UINT32_MAX, short_read, open_count, peak_request;
 static int fx_card_port_boot_aborted(void) { return ++polls >= cancel_at; }
-static int32_t mock_open(const char *p, unsigned f, unsigned a) { ++open_count; pos = 0; return 1; }
+static int legacy;
+static char fx_port_active_drive(void) { return 'B'; }
+static int32_t mock_open(const char *p, unsigned f, unsigned a) {
+    if (legacy && !strcmp(p, "B:\\FENESTRA\\BOOTPKG.BIN")) return (int32_t)0x80000010;
+    assert(!strcmp(p, legacy ? "B:\\FENESTRA\\PLUGINS\\BOOTPKG.BIN" : "B:\\FENESTRA\\BOOTPKG.BIN"));
+    ++open_count; pos = 0; return 1;
+}
 static unsigned mock_close(int32_t fd) { ++closes; return close_error; }
 static unsigned mock_read(int32_t fd, void *dst, unsigned n, unsigned *got) {
     ++reads;
@@ -36,7 +42,9 @@ static void *fx_port_allocate(unsigned bytes) {
     ++allocs; return malloc(bytes);
 }
 static void fx_port_release(void *p) { --allocs; free(p); }
-static void fx_port_module_file_path(char *p, unsigned n, const char *file) { *p = 0; }
+static void fx_port_module_file_path(char *p, unsigned n, const char *file) {
+    assert(legacy); strcpy(p, "B:\\FENESTRA\\PLUGINS\\BOOTPKG.BIN");
+}
 static void fx_port_module_dir_path(char *p, unsigned n) { *p = 0; }
 static unsigned fx_port_card_dir_open(const char *p, int32_t *fd) { abort(); }
 static unsigned fx_port_card_dir_next(int32_t fd, void *p) { abort(); }
@@ -116,6 +124,7 @@ int main(void) {
     assert(open_count == before + 1 && pos == 640+24004*3+24001 && !hashed);
     assert(fx_port_bootpkg_finish(&out)==FX_OK);
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
+    legacy = 1;
     file_bytes = 800;
     assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
     assert(fx_port_bootpkg_advance(&out,0)==FX_BOUNDS);

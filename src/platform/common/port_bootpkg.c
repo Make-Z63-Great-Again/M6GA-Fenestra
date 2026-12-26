@@ -317,12 +317,20 @@ void fx_port_card_dir_io(FxPortCardDir *dir, FxModuleDirectory *io) {
 
 static FxResult pkg_open(FxBootPkg *p) {
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
-    char path[96];
-    fx_port_module_file_path(path, (uint32_t)sizeof(path), "BOOTPKG.BIN");
+    /* The packager puts BOOTPKG beside BOOT.BIN even with loose WLMs in PLUGINS. */
+    char path[96] = "A:\\FENESTRA\\BOOTPKG.BIN";
+    path[0] = fx_port_active_drive();
     p->fd = fx_port_card_open(path, 0, 0);
+    if (p->fd < 0) {
+        char alt[96];
+        fx_port_module_file_path(alt, (uint32_t)sizeof(alt), "BOOTPKG.BIN");
+        if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+        if (!fx_port_same_file_name(path, alt)) p->fd = fx_port_card_open(alt, 0, 0);
+    }
     p->claim = fx_file_observe_open(p->observer, p->fd);
     p->position = 0u;
-    return p->fd < 0 ? FX_EMPTY : FX_OK;
+    if (p->fd >= 0) return FX_OK;
+    return (uint32_t)p->fd == UINT32_C(0x80000010) || (uint32_t)p->fd == UINT32_C(0x80001001) ? FX_EMPTY : FX_IO;
 }
 
 static FxResult pkg_close(FxBootPkg *p) {
