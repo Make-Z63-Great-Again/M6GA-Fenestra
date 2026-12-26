@@ -93,5 +93,6 @@ void fx_z63_module_services_stop_all(void) {
 void fx_z63_module_services_tick(void) {
     fx_z63_stabilizer_tick();
     fx_z63_grid_tick();
+    fx_z63_shutter_tick();
     fx_z63_rewrite_tick();
 }

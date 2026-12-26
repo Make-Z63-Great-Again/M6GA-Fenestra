@@ -88,8 +88,33 @@ static FxResult publish(FxPlatformOwner *owner, const FxServiceRequest *q)
 FxResult fx_shutter_sound_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
 {
     if (op == FX_Z63_WAV_OP_PUBLISH) return publish(owner, q);
+    if (op == FX_Z63_WAV_OP_NATIVE_SET_LIST) {
+        if (q->bytes != sizeof(WavsNativeList)) return FX_ARGUMENT;
+        WavsNativeList list;
+        memcpy(&list, q->data, sizeof(list));
+        if (list.count > WAVS_NATIVE_MAX || list.selected > list.count) return FX_ARGUMENT;
+        for (uint32_t i = 0u; i < list.count; ++i) {
+            if (list.names[i][WAVS_NAME_MAX - 1u] != '\0') return FX_ARGUMENT;
+        }
+        const int ok = fx_shutter_sound_native_set_list(&list);
+        a->value[0] = (uint64_t)ok;
+        return FX_OK;
+    }
     if (q->bytes) return FX_ARGUMENT;
-    if (op == FX_Z63_WAV_OP_CLEAR) { fx_shutter_sound_stop(); return FX_OK; }
+    if (op == FX_Z63_WAV_OP_CLEAR) { fx_shutter_sound_clear_active(); return FX_OK; }
+    if (op == FX_Z63_WAV_OP_NATIVE_POLL) {
+        WavsNativeEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        fx_shutter_sound_native_poll(&ev);
+        memcpy(a->data, &ev, sizeof(ev));
+        a->bytes = (uint32_t)sizeof(ev);
+        return FX_OK;
+    }
+    if (op == FX_Z63_WAV_OP_PREVIEW) {
+        if (atomic_load_explicit(&s.on, memory_order_acquire) != 0u)
+            fx_shutter_sound_preview();
+        return FX_OK;
+    }
     if (op != FX_Z63_WAV_OP_QUERY) return FX_ARGUMENT;
     const uint32_t on = atomic_load(&s.on);
     const WavsStatus reply = {.v1 = {.configured = 1u, .allowed = 1u, .selected = on != 0u, .active = on != 0u}, .reason = fx_shutter_sound_place(),
@@ -98,8 +123,13 @@ FxResult fx_shutter_sound_call(FxPlatformOwner *owner, uint32_t op, const FxServ
     a->bytes = (uint32_t)sizeof(reply);
     return FX_OK;
 }
-void fx_shutter_sound_stop(void)
+void fx_shutter_sound_clear_active(void)
 {
     atomic_store_explicit(&fx_shutter_split_single, 0u, memory_order_release);
     atomic_store_explicit(&s.on, 0u, memory_order_release);
+}
+void fx_shutter_sound_stop(void)
+{
+    fx_shutter_sound_clear_active();
+    fx_shutter_sound_native_unhook();
 }

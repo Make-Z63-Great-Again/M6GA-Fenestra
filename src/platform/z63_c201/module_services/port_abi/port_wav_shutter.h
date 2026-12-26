@@ -52,4 +52,25 @@ typedef struct {                 /* reply of FX_Z63_WAV_OP_QUERY */
     uint32_t reserved;
 } WavsStatus;
 _Static_assert(sizeof(WavsStatus) == 40u, "camera.photo.wav_shutter v2");
+
+enum {
+    FX_Z63_WAV_OP_NATIVE_SET_LIST = 6u,
+    FX_Z63_WAV_OP_NATIVE_POLL     = 7u,
+    FX_Z63_WAV_OP_PREVIEW         = 8u
+};
+#define WAVS_NATIVE_MAX 13u
+#define WAVS_NAME_MAX   32u
+typedef struct {
+    uint32_t count;                              /* 0..WAVS_NATIVE_MAX; 0 disables custom native rows */
+    uint32_t selected;                           /* 0 = stock Type A..E, 1..count = custom WAV #1..count */
+    char names[WAVS_NATIVE_MAX][WAVS_NAME_MAX];  /* NUL-terminated ASCII filenames */
+} WavsNativeList;
+_Static_assert(sizeof(WavsNativeList) == 424u, "WavsNativeList fits FX_SERVICE_BYTES");
+typedef struct {
+    uint32_t seq;                                /* monotonic event sequence; 0 if no menu event yet */
+    uint32_t selected;                           /* 0 = stock Type A..E, 1..count = custom WAV #1..count */
+    uint32_t installed;                          /* 1 if native 0x2f1/0x2ef hook is installed */
+    uint32_t reserved;
+} WavsNativeEvent;
+_Static_assert(sizeof(WavsNativeEvent) == 16u, "WavsNativeEvent ABI");
 #endif

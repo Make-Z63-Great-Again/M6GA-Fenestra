@@ -534,6 +534,149 @@ int main(void) {
             self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
             self.assertIn('PASS', run.stdout)
 
+    def test_shutter_native_menu_host(self) -> None:
+        cc = shutil.which('clang') or shutil.which('gcc') or shutil.which('cc')
+        if not cc:
+            self.skipTest('no C compiler')
+        src_code = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "src/platform/z63_c201/module_services/port_abi/port_wav_shutter.h"
+#include "src/platform/z63_c201/module_services/core/shutter_sound.h"
+
+extern void fx_test_shutter_native_pick(uint32_t row);
+extern uint32_t fx_test_shutter_preview_count(void);
+extern void fx_test_shutter_reset_previews(void);
+
+static uint32_t g_route_word = 0x94000001u; /* bl instruction -> FW_ROUTE_READY */
+static uint8_t g_dma_buf[FX_SHUTTER_CAP];
+static uint8_t g_mod_pcm[1920];
+static int g_master = 1;
+
+const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
+    (void)at; (void)bytes;
+    return (const volatile uint8_t *)&g_route_word;
+}
+uint64_t fx_test_ticks(void) { return 0u; }
+int fx_z63_port_master_on(void) { return g_master; }
+FxResult fx_platform_module_transfer(FxPlatformOwner *owner, uint64_t addr, void *dst, uint32_t bytes, uint32_t to_mod) {
+    (void)owner; (void)to_mod;
+    memcpy(dst, (const void *)(uintptr_t)addr, bytes);
+    return FX_OK;
+}
+/* Override pool_alloc via direct call path? core/shutter_sound.c uses fx_shutter_sound_memory which returns 0 on host.
+ * So test NATIVE_SET_LIST, NATIVE_POLL, validation, CLEAR-keeps-menu, stop-unhooks-menu, and PREVIEW safely. */
+int main(void) {
+    (void)g_dma_buf;
+    (void)g_mod_pcm;
+    FxPlatformOwner own;
+    memset(&own, 0, sizeof(own));
+    FxServiceRequest q;
+    FxServiceReply a;
+    memset(&q, 0, sizeof(q));
+    memset(&a, 0, sizeof(a));
+
+    /* Invalid count > WAVS_NATIVE_MAX rejected */
+    WavsNativeList nl;
+    memset(&nl, 0, sizeof(nl));
+    nl.count = WAVS_NATIVE_MAX + 1u;
+    q.bytes = (uint32_t)sizeof(nl);
+    memcpy(q.data, &nl, sizeof(nl));
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_NATIVE_SET_LIST, &q, &a) == FX_ARGUMENT);
+
+    /* selected > count rejected */
+    memset(&nl, 0, sizeof(nl));
+    nl.count = 2u;
+    nl.selected = 3u;
+    strcpy(nl.names[0], "CLICK2.WAV");
+    strcpy(nl.names[1], "HAJIMI.WAV");
+    memcpy(q.data, &nl, sizeof(nl));
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_NATIVE_SET_LIST, &q, &a) == FX_ARGUMENT);
+
+    /* Non-NUL-terminated name rejected */
+    nl.selected = 1u;
+    memset(nl.names[0], 'A', WAVS_NAME_MAX);
+    memcpy(q.data, &nl, sizeof(nl));
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_NATIVE_SET_LIST, &q, &a) == FX_ARGUMENT);
+
+    /* Valid 2-file list installs native menu */
+    memset(nl.names[0], 0, WAVS_NAME_MAX);
+    strcpy(nl.names[0], "CLICK2.WAV");
+    nl.selected = 0u;
+    memcpy(q.data, &nl, sizeof(nl));
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_NATIVE_SET_LIST, &q, &a) == FX_OK);
+    assert(a.value[0] == 1u);
+
+    /* Poll shows installed=1, seq=0 */
+    memset(&q, 0, sizeof(q));
+    memset(&a, 0, sizeof(a));
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_NATIVE_POLL, &q, &a) == FX_OK);
+    assert(a.bytes == sizeof(WavsNativeEvent));
+    WavsNativeEvent ev;
+    memcpy(&ev, a.data, sizeof(ev));
+    assert(ev.installed == 1u && ev.seq == 0u && ev.selected == 0u);
+
+    /* User picks row 6 (second custom WAV -> pick=2) */
+    fx_test_shutter_native_pick(6u);
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_NATIVE_POLL, &q, &a) == FX_OK);
+    memcpy(&ev, a.data, sizeof(ev));
+    assert(ev.installed == 1u && ev.seq == 1u && ev.selected == 2u);
+
+    /* CLEAR must NOT unhook native menu */
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_CLEAR, &q, &a) == FX_OK);
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_NATIVE_POLL, &q, &a) == FX_OK);
+    memcpy(&ev, a.data, sizeof(ev));
+    assert(ev.installed == 1u && ev.seq == 1u);
+
+    /* PREVIEW when inactive is a no-op */
+    fx_test_shutter_reset_previews();
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_PREVIEW, &q, &a) == FX_OK);
+    assert(fx_test_shutter_preview_count() == 0u);
+
+    /* User picks stock row 1 (Type B -> pick=0) */
+    fx_test_shutter_native_pick(1u);
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_NATIVE_POLL, &q, &a) == FX_OK);
+    memcpy(&ev, a.data, sizeof(ev));
+    assert(ev.installed == 1u && ev.seq == 2u && ev.selected == 0u);
+
+    /* stop() unhooks native menu */
+    fx_shutter_sound_stop();
+    assert(fx_shutter_sound_call(&own, FX_Z63_WAV_OP_NATIVE_POLL, &q, &a) == FX_OK);
+    memcpy(&ev, a.data, sizeof(ev));
+    assert(ev.installed == 0u);
+
+    printf("SHUTTER NATIVE MENU HOST PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            src = tdir / 'shutter_native_harness.c'
+            src.write_text(src_code, encoding='utf-8')
+            exe = tdir / ('shutter_native_harness.exe' if os.name == 'nt' else 'shutter_native_harness')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra',
+                f'-I{ROOT}', f'-I{ROOT / "include"}',
+                f'-I{ROOT / "src/platform/common"}',
+                f'-I{ROOT / "src/platform/z63_c201/module_services"}',
+                f'-I{ROOT / "src/platform/z63_c201/module_services/core"}',
+                f'-I{ROOT / "src/platform/z63_c201/module_services/port_abi"}',
+                str(src),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/shutter_sound.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/shutter_sound.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS', run.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

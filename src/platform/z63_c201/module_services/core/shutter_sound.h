@@ -18,6 +18,7 @@ enum { FX_SHUTTER_FIRST = 1u, FX_SHUTTER_SECOND = 2u, FX_SHUTTER_WHOLE = 3u };
 
 FxResult fx_shutter_sound_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a);
 void fx_shutter_sound_stop(void);
+void fx_shutter_sound_clear_active(void); /* clears s.on and fx_shutter_split_single only, without unhooking native menu */
 /* The shutter asks for its sound. new_frame: the next frame of a burst does, which ends a sound that still plays. */
 void fx_shutter_sound_asked(uint32_t piece, int new_frame);
 /* Samples go to the output now. 1: play *samples instead. *bytes is the length of the camera's sound; when it was
@@ -31,4 +32,8 @@ void fx_shutter_sound_sync(const void *samples, uint32_t bytes);     /* the DMA 
 uint64_t fx_shutter_sound_ticks(void);        /* a clock that only goes forward ... */
 uint64_t fx_shutter_sound_tick_rate(void);    /* ... and its ticks per second */
 void fx_shutter_sound_cut(void);              /* stop the sound that plays */
+int fx_shutter_sound_native_set_list(const WavsNativeList *list);
+void fx_shutter_sound_native_poll(WavsNativeEvent *out);
+void fx_shutter_sound_native_unhook(void);
+void fx_shutter_sound_preview(void);
 #endif
