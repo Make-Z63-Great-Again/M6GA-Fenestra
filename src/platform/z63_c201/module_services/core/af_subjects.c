@@ -31,7 +31,7 @@ static FxResult area(FxPlatformOwner *owner, const FxServiceRequest *q, FxServic
 {
     SubjectsArea r;
     FxSubjectsImage i;
-    static uint8_t line[LINE];                                /* one user, one call at a time */
+    uint8_t line[LINE];
     if (q->bytes != sizeof(r)) return FX_ARGUMENT;
     memcpy(&r, q->data, sizeof(r));
     if (r.reserved || !r.step || r.step > STEP_MAX || r.w <= 0 || r.h <= 0 || r.w > SIDE_MAX || r.h > SIDE_MAX || r.x < 0 || r.y < 0 ||

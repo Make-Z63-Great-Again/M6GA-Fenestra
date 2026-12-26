@@ -175,6 +175,26 @@ int main(void) {
         assert(fx_z63_module_service_resource(0, FX_RESOURCE_DETACH, &b, &own, 10u + i, &cookie, 0, 0) == FX_OK);
     }
 
+    /* Independent read leases for facereg and af_overlay. */
+    FxNamedBinding af = make_b(FX_Z63_MS_AF_SUBJECTS);
+    FxPlatformOwner second = {.owner = 2u, .generation = 1u};
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &af, &own, 21, &cookie, 0, 0) == FX_OK);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &af, &second, 22, &cookie2, 0, 0) == FX_OK);
+    SubjectsBuffer buf = {0, sizeof(Subject), 0};
+    q = (FxServiceRequest){.bytes = sizeof(buf)};
+    q.arg[2] = SUBJECTS_LOOK;
+    memcpy(q.data, &buf, sizeof(buf));
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &own, 21, &cookie, &q, &a) == FX_OK);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &second, 21, &cookie, &q, &a) == FX_STALE);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_DETACH, &af, &own, 21, &cookie, 0, 0) == FX_OK);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &own, 21, &cookie, &q, &a) == FX_STALE);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &second, 22, &cookie2, &q, &a) == FX_OK);
+    second.generation++;
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &second, 22, &cookie2, &q, &a) == FX_STALE);
+    second.generation--;
+    fx_z63_module_services_stop_all();
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &second, 22, &cookie2, &q, &a) == FX_STALE);
+
     printf("Z63 MILESTONE 2B HOST TESTS PASS\n");
     return 0;
 }
