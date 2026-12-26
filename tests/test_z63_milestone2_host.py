@@ -143,6 +143,21 @@ static void test_gate(void) {
     assert(mask == Z63_GATE_DEFAULT_MASK);
     assert((mask & Z63_GATE_VOLATILE_DEV_MASK) == 0u);
 
+    /* Alpha 5 must recognize both WLM names without allocating a second gate. */
+    uint32_t bit = 0u;
+    assert(fx_z63_gate_lookup_code(&g_fs, "nraw_opengate") == 30u);
+    assert(fx_z63_gate_lookup_code(&g_fs, "opengate.mode") == 30u);
+    assert(fx_z63_gate_code_bit(30u, &bit) && bit == 26u);
+    assert(!fx_z63_gate_get_feature(&g_fs, 30u));
+    assert(fx_z63_gate_set_feature(&g_port, Z63_MENU2_GATE_BASE + 26u, 1) == Z63_GATE_ERR_NOT_FOUND);
+    assert(fx_z63_gate_set_feature(&g_port, 30u, 1) == Z63_GATE_OK);
+    assert(!fx_z63_gate_get_feature(&g_fs, Z63_MENU2_GATE_BASE + 26u));
+    uint8_t legacy[Z63_GATE_RECORD_BYTES];
+    assert(!fx_z63_gate_record_encode(1, g_fs.gate.enabled_mask, legacy));
+    assert(!fx_z63_gate_record_decode(legacy, sizeof(legacy), &m, &mask));
+    assert(mask == (Z63_GATE_DEFAULT_MASK | (UINT64_C(1) << 26)));
+    assert(!fx_z63_gate_set_feature(&g_port, 30u, 0));
+
     /* Corrupt CRC rejected */
     rec[20] ^= 0xffu;
     assert(fx_z63_gate_record_decode(rec, sizeof(rec), &m, &mask) != Z63_GATE_OK);

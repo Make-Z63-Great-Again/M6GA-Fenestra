@@ -3,6 +3,7 @@
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
 #include "module_services/registry.h"
+#include "module_services/opengate_glue.h"
 #include "native_menus/video_native_pages.h"
 #include "native_menus/imenu_strip.h"
 #include "native_menus/photo_native_pages.h"
@@ -173,6 +174,7 @@ static int z63_on_state_init(FxPortState *s) {
     fx_z63_font_init(fs);
     fx_z63_menu_svc_init(fs);
     fx_z63_core_svcs_init(fs);
+    fx_z63_opengate_init(fs);
     (void)fx_z63_debug_ctrl_init(fs);
     /* Bound retained use of the shared Heap so file staging can still proceed. */
     s->session_heap_left = 1088u * 1024u;
@@ -365,6 +367,7 @@ static void z63_on_loader_tick(FxPortState *s) {
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
         fx_z63_module_services_tick();
+        fx_z63_opengate_tick();
     }
 #ifdef FX_CARD_PORT_INPUTS
     if (mounted && fs->boot_log.written != 7u && fs->boot_log.retries < 3u && !fx_startup_service_shutting_down(startup))

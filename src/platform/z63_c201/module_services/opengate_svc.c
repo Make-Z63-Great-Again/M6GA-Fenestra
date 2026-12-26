@@ -4,6 +4,7 @@
  *
  * - All firmware hex addresses live solely in opengate_addrs.h (R-ARCH-11).
  * - Exports: extern const FxZ63ModuleService fx_z63_opengate_service; */
+#include "services.h"
 #include "opengate_internal.h"
 
 static const OgSyncWord k_og_sync[] = {
@@ -396,8 +397,11 @@ int og_i_policy_restore(void) {
     og_i_clear_selection();
     atomic_thread_fence(memory_order_seq_cst);
     (void)fx_z63_opengate_sync(0u);
-    if (og_i_cbs.register_page_override)
-        (void)og_i_cbs.register_page_override(Z63_OG_FRAME_PAGE_ID, 0);
+    if (og_i_cbs.register_page_override &&
+        og_i_cbs.register_page_override(Z63_OG_FRAME_PAGE_ID, 0) != 0) {
+        og_i_fix_leave();
+        return 0;
+    }
     og_i_frame_page_invalidate();
     og_i_policy_clear();
     og_i_fix_leave();

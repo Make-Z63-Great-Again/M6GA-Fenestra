@@ -4,9 +4,10 @@
  * formula parameter; this service validates/publishes it via seqlock and
  * applies it without ever mutating a caller's shared request buffer. */
 #include "nraw_tier_internal.h"
+#include "opengate_glue.h"
 
 typedef struct {
-    _Atomic uint32_t sequence, valid, revision;
+    _Atomic uint32_t sequence, valid, revision, open_ready;
     _Atomic uint32_t words[NRAW_POLICY_WORDS];
 } NrawHook;
 
@@ -78,7 +79,19 @@ static void nraw_hook_publish(const FxZ63NrawPolicySet *set)
         memcpy(&word, src + i * sizeof(word), sizeof(word));
         atomic_store_explicit(&s_hook.words[i], word, memory_order_relaxed);
     }
+    atomic_store_explicit(&s_hook.open_ready, set->open_rows == 4040u &&
+        set->open_width_min <= 6060u && set->open_width_max >= 6060u, memory_order_relaxed);
     nraw_hook_end(sequence, 1u);
+}
+
+/* The strip exposes both sizes. Never offer an uncapped 6K plan. */
+int fxi_nraw_open_ready(void)
+{
+    uint32_t seq = atomic_load_explicit(&s_hook.sequence, memory_order_acquire);
+    return !(seq & 1u) && atomic_load(&s_hook.valid) && atomic_load(&s_hook.open_ready) &&
+           atomic_load(&s_nraw.bound) && atomic_load(&s_nraw.lease) &&
+           atomic_load(&s_nraw.tier) < FX_Z63_NRAW_TIER_COUNT &&
+           atomic_load_explicit(&s_hook.sequence, memory_order_acquire) == seq;
 }
 
 void fx_z63_nraw_reset(void)

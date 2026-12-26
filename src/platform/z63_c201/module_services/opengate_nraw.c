@@ -1,8 +1,8 @@
-/* z63.opengate v2 route verification table (106 sites), geometry record fix,
+/* z63.opengate v2 route verification table (108 sites), geometry record fix,
  * and N-RAW header patcher. */
 #include "opengate_internal.h"
 
-/* All 106 unique route sites verified against C2.01 image. */
+/* All 108 unique route sites verified against C2.01 image. */
 static const struct { uint64_t at; uint32_t stock; } k_og_sites[] = {
     /* frame.* (17) */
     {Z63_OG_FRAME_CURSOR_SITE,      Z63_OG_FRAME_CURSOR_STOCK},
@@ -85,6 +85,8 @@ static const struct { uint64_t at; uint32_t stock; } k_og_sites[] = {
     {Z63_OG_GEOM_CLS_14_SITE,       Z63_OG_GEOM_CLS_14_STOCK},
     {Z63_OG_GEOM_CLS_15_SITE,       Z63_OG_GEOM_CLS_15_STOCK},
     {Z63_OG_GEOM_CLS_16_SITE,       Z63_OG_GEOM_CLS_16_STOCK},
+    {Z63_OG_PRORES_ROW_SITE,         Z63_OG_PRORES_ROW_STOCK},
+    {Z63_OG_PRORES_RAW_ROW_SITE,     Z63_OG_PRORES_RAW_ROW_STOCK},
     /* prores.container.* (6) */
     {Z63_OG_PRORES_CONT_0_SITE,     Z63_OG_PRORES_CONT_0_STOCK},
     {Z63_OG_PRORES_RAW_CONT_0_SITE, Z63_OG_PRORES_RAW_CONT_0_STOCK},

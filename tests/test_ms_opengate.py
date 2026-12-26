@@ -1,9 +1,11 @@
 """Host & AArch64 freestanding verification for z63.opengate v2."""
 from __future__ import annotations
+import json
 import os
 
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -73,6 +75,48 @@ _Static_assert(offsetof(FxZ63OpenGatePolicy, frame_maps) == offsetof(PluginPolic
 _Static_assert(offsetof(FxZ63OpenGatePolicy, reserved) == offsetof(PluginPolicy, reserved), "reserved off");
 '''
 
+GLUE_FIXTURE = r'''
+#include <assert.h>
+#include <stdlib.h>
+#include "../z63_features.h"
+#include "opengate_glue.h"
+#include "../native_menus/imenu_strip.h"
+#include "../native_menus/native_page_override.h"
+static FxPortState port;
+static FxZ63FeatureState fs;
+static FxZ63PageOverrideFn page;
+FxZ63ImenuStripCallbacks strip;
+int ready, aborted, budget, gate, prepares, stops;
+_Atomic uint32_t fx_card_port_phase = 1u;
+int fx_z63_app_ready(void) { return ready; }
+int fx_card_port_boot_aborted(void) { return aborted; }
+int fxi_nraw_open_ready(void) { return budget; }
+FxPortState *fx_port_state(void) { return &port; }
+void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
+int fx_z63_gate_get_feature(FxZ63FeatureState *s, uint32_t code) {
+    assert(s == &fs && code == 30u); return gate;
+}
+void fx_z63_imenu_set_callbacks(const FxZ63ImenuStripCallbacks *c) { strip = *c; }
+void fx_z63_imenu_prepare(void) { ++prepares; }
+void fx_z63_imenu_stop(void) { ++stops; }
+FxNativePage *fx_z63_page_original(uint32_t g, uint32_t id) {
+    (void)g; (void)id; assert(0); return 0;
+}
+int fx_z63_menu_register_page_override(uint32_t id, FxZ63PageOverrideFn fn) {
+    assert(id == 0x118u); page = fn; return 0;
+}
+void check_page(int installed) {
+    assert((page != 0) == installed);
+    if (page) assert(!page(&port, 0x118u));
+}
+void install_glue(void) {
+    port.feature_state = &fs;
+    port.menu_attached = fs.gate.master_on = fs.gate.booted = 1u;
+    fx_z63_opengate_init(&fs);
+    assert(fs.menu2.gate_used[0] == (UINT64_C(1) << 26));
+}
+'''
+
 HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>
@@ -84,6 +128,12 @@ HARNESS = r'''
 #include "recording_state.h"
 #include "opengate_addrs.h"
 #include "opengate_internal.h"
+#include "opengate_glue.h"
+#include "../native_menus/imenu_strip.h"
+extern FxZ63ImenuStripCallbacks strip;
+extern int ready, aborted, budget, gate, prepares, stops;
+void install_glue(void);
+void check_page(int installed);
 
 extern const FxZ63ModuleService fx_z63_opengate_service;
 
@@ -639,6 +689,40 @@ int main(void) {
     assert(diag.policy_valid == 0u && diag.policy_detached == 0u && diag.latched_kind == 0u);
     assert(*span16(Z63_OG_SYNC_0_ADDR) == 3432u);
 
+    install_glue();
+    *span32(Z63_OG_SLOT_FILE_TYPE) = 6u;
+    set.expected_revision = fx_z63_opengate_policy_revision();
+    set.p.frame_map_count = 1u;
+    set.p.frame_maps[0] = (FxZ63OpenGateRowMap){70u,75u,0x3192u,0x3203u,3319u,0u};
+    assert(!fx_z63_opengate_can_toggle() && !strip.menu_file_type());
+    assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_BUSY);
+    ready = 1;
+    assert(!strip.menu_file_type());
+    gate = 1;
+    assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_OK);
+    assert(!og_i_available(6u) && !og_i_available(4u) && og_i_available(5u));
+    budget = 1;
+    fx_z63_opengate_tick(); fx_z63_opengate_tick();
+    assert(prepares == 1 && strip.opengate_select(6u, 6u, 8u));
+    check_page(1);
+    *span32(Z63_OG_MOVIE_STATE) = 1u;
+    assert(!fx_z63_opengate_can_toggle() && !strip.opengate_select(6u, 4u, 8u));
+    strip.opengate_clear();
+    assert(strip.opengate_current(6u, 0, 0));
+    *span32(Z63_OG_MOVIE_STATE) = 0u;
+    aborted = 1;
+    assert(!og_i_available(6u) && !strip.menu_file_type());
+    aborted = 0;
+    for (uint32_t f = 2u; f <= 3u; ++f) {
+        *span32(Z63_OG_SLOT_FILE_TYPE) = f;
+        assert(!og_i_available(f) && !og_i_h265_active() && !og_i_select_for_file(f, 2u, 6u));
+        uint32_t row = f == 2u ? 0x3109u : 0x311au;
+        assert(fx_z63_frame_select(0,0,0,row,0,0,0,0) == row);
+    }
+    fx_z63_opengate_tick();
+    assert(stops == 1);
+    assert(fx_z63_opengate_service.shared(FX_RESOURCE_DETACH, &own1, 1001u, 0, 0) == FX_OK);
+    check_page(0);
     free(g_span);
     printf("PASS opengate v2\n");
     return 0;
@@ -650,6 +734,7 @@ class OpenGateModuleServiceTests(unittest.TestCase):
     def test_r_arch_11_no_raw_firmware_addrs_in_c(self) -> None:
         for rel in (
             'opengate_svc.c',
+            'opengate_glue.c',
             'opengate_ops.c',
             'opengate_nraw.c',
             'opengate_hooks.c',
@@ -677,10 +762,21 @@ class OpenGateModuleServiceTests(unittest.TestCase):
         self.assertIn('og_set_callee 23', asm)
         self.assertIn('og_set_saved  13', asm)
 
-    def test_route_table_106_unique(self) -> None:
+    def test_route_table_108_unique(self) -> None:
         hdr = (MS / 'opengate_addrs.h').read_text(encoding='utf-8')
         sites = re.findall(r'^#define\s+(Z63_OG_\w+_SITE)\s+OG_U64\((0x[0-9a-fA-F]+)\)', hdr, re.M)
-        self.assertEqual(len(sites), 106, f'expected 106 sites, got {len(sites)}')
+        self.assertEqual(len(sites), 108)
+        routes = json.loads((ROOT / 'targets/z63-c201-module-services.json').read_text())['routes']
+        by_site = {int(r['site'], 16): r for r in routes}
+        self.assertEqual(len(routes), len(by_site))
+        self.assertEqual(by_site[0x40d1b770]['symbol'], 'rwpr_on_describe')
+        for site, name in [(0x40d223f0, 'prores'), (0x40d224b0, 'prores_raw')]:
+            row = by_site[site]
+            self.assertFalse(row['link'])
+            self.assertEqual(int(row['before'], 16), 0xf9000a68)
+            self.assertEqual(row['symbol'], f'fx_z63_og_{name}_row_store_gate')
+        for _, site in sites:
+            self.assertIn(int(site, 16), by_site)
         addrs = [int(a, 16) for _, a in sites]
         self.assertEqual(len(addrs), len(set(addrs)), 'duplicate route site address')
         for name, _ in sites:
@@ -751,9 +847,14 @@ class OpenGateModuleServiceTests(unittest.TestCase):
             harness = Path(tmp) / 'harness.c'
             exe = Path(tmp) / 'harness.exe'
             harness.write_text(HARNESS, encoding='utf-8')
+            fixture = Path(tmp) / 'glue_fixture.c'
+            fixture.write_text(GLUE_FIXTURE, encoding='utf-8')
+            profile = runpy.run_path(str(ROOT / 'tests/test_z63_milestone2_host.py'))['STUB_PROFILE']
+            (Path(tmp) / 'platform_port_profile.h').write_text(profile, encoding='utf-8')
             cmd = [
                 clang, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                *inc_flags,
+                *inc_flags, f'-I{tmp}', f'-I{ROOT / "src/platform/common"}', str(fixture),
+                str(MS / 'opengate_glue.c'),
                 str(MS / 'opengate_svc.c'),
                 str(MS / 'opengate_ops.c'),
                 str(MS / 'opengate_nraw.c'),

@@ -2,7 +2,6 @@
 #ifndef FENESTRA_Z63_OPENGATE_INTERNAL_H
 #define FENESTRA_Z63_OPENGATE_INTERNAL_H
 
-#include "services.h"
 #include "firmware.h"
 #include "recording_state.h"
 #include "opengate_addrs.h"

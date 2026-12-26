@@ -84,6 +84,8 @@ static int og_row_allowed(uint32_t file_type, uint32_t row) {
 }
 
 int og_i_choose_row(uint32_t file_type, uint32_t row) {
+    if (og_i_cbs.register_page_override && (!s_og_frame_page || !s_og_frame_page->installed))
+        return 0;
     if (!og_i_available(file_type) || og_i_record_busy())
         return 0;
     uint32_t k = og_row_kind(row), r = og_row_rate(row);
@@ -274,11 +276,11 @@ static FxResult og_policy_call(const FxPlatformOwner *owner, uint64_t token,
         return FX_STALE;
     if (fx_z63_opengate_routes_check(0) != FW_ROUTE_READY)
         return FX_INTEGRITY;
+    if (og_i_cbs.register_page_override && og_i_cbs.register_page_override(
+            Z63_OG_FRAME_PAGE_ID, set.p.frame_map_count ? og_frame_page_override : 0) != 0)
+        return FX_BUSY;
     og_i_policy_store(&set.p);
     og_i_frame_page_invalidate();
-    if (og_i_cbs.register_page_override)
-        (void)og_i_cbs.register_page_override(
-            Z63_OG_FRAME_PAGE_ID, set.p.frame_map_count ? og_frame_page_override : 0);
     atomic_store_explicit(&hook->owner, owner->owner, memory_order_release);
     atomic_store_explicit(&hook->generation, owner->generation, memory_order_release);
     atomic_store_explicit(&hook->lease, token, memory_order_release);

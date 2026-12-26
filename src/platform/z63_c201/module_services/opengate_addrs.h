@@ -2,7 +2,7 @@
  * Shared by opengate_svc.c, opengate_af.c and PIE-safe opengate_gates.S
  * so R-ARCH-11 sees zero raw firmware hex addresses inside .c files.
  *
- * Route site summary (106 unique sites, ZERO imenu.* sites):
+ * Route site summary (108 unique sites, ZERO imenu.* sites):
  *   frame.*            : 17 (cursor, mark, select, 8 N-RAW rows, 6 H.265 rows)
  *   geom.plan.*        :  2 (bl, tail)
  *   nraw.header.*      :  2 (0..1)
@@ -19,7 +19,8 @@
  *                            rewrite/prores_grades RWPR_DESCRIBE_CALL)
  *   af.*               : 30 (7 family, 1 area, 13 grid, 5 zoom, 2 bounds,
  *                            1 display, 1 lit)
- *   TOTAL              : 106
+ *   prores.row.*       :  2
+ *   TOTAL              : 108
  */
 #ifndef FENESTRA_Z63_OPENGATE_ADDRS_H
 #define FENESTRA_Z63_OPENGATE_ADDRS_H
@@ -63,6 +64,7 @@
 #define Z63_OG_PRORES_SIZE           OG_U64(0xa03324d74)
 #define Z63_OG_PRORES_RATE           OG_U64(0xa03324d70)
 #define Z63_OG_MOVIE_WORD            OG_U64(0xa048bb160)
+#define Z63_OG_MOVIE_STATE           OG_U64(0xa03d857e0)
 #define Z63_OG_PIPE_STATE            OG_U64(0xa03d42100)
 #define Z63_OG_PIPE_CLASS            OG_U64(0xa03d42108)
 #define Z63_OG_MOVIE_WORK            OG_U64(0xa03324ce0)
@@ -116,7 +118,11 @@
 #define Z63_AF_STOCK_DISP            OG_U64(0x4105aa10)
 #define Z63_AF_STOCK_LIT             OG_U64(0x40f1605c)
 
-/* === Route sites (106 total) === */
+/* === Route sites (108 total) === */
+#define Z63_OG_PRORES_ROW_SITE        OG_U64(0x40d223f0)
+#define Z63_OG_PRORES_ROW_STOCK       OG_U32(0xf9000a68)
+#define Z63_OG_PRORES_RAW_ROW_SITE    OG_U64(0x40d224b0)
+#define Z63_OG_PRORES_RAW_ROW_STOCK   OG_U32(0xf9000a68)
 
 /* --- Group 1: frame.* (17 sites, all BL) --- */
 #define Z63_OG_FRAME_CURSOR_SITE         OG_U64(0x4058f824)

@@ -708,6 +708,18 @@
       "symbol": "fx_z63_nraw_row_store_gate"
     },
     {
+      "site": "0x40d223f0",
+      "before": "0xf9000a68",
+      "link": false,
+      "symbol": "fx_z63_og_prores_row_store_gate"
+    },
+    {
+      "site": "0x40d224b0",
+      "before": "0xf9000a68",
+      "link": false,
+      "symbol": "fx_z63_og_prores_raw_row_store_gate"
+    },
+    {
       "site": "0x403ffcd4",
       "before": "0x14337dbf",
       "link": false,
