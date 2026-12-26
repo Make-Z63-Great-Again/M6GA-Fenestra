@@ -25,7 +25,6 @@ static FxPtp g_ptp;
 static int g_font_detached;
 static int g_linux_revoked;
 static int g_ptp_enabled;
-static uint32_t g_refreshed;
 static int32_t g_open_fd = -1;
 static uint8_t g_mock_file[64];
 static uint32_t g_mock_file_len;
@@ -61,7 +60,6 @@ void fx_port_release(void *p) { free(p); }
 FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return &g_ptp; }
 void fx_ptp_enable(FxPtp *p, int on) { (void)p; g_ptp_enabled = on; }
 void fx_linux_revoke(void) { g_linux_revoked = 1; }
-void fx_port_refresh_page(FxPortState *s, FxNativePage *pg) { (void)s; (void)pg; ++g_refreshed; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; g_font_detached = 1; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
@@ -206,7 +204,7 @@ static void test_menu2(void) {
     memset(&row, 0, sizeof(row));
     row.size = sizeof(row); row.version = FX_Z63_MENU2_VERSION;
     strcpy(row.id, "lang_switch");
-    row.place = FX_Z63_MENU_PLACE_CAT_SYSTEM;
+    row.place = FX_Z63_MENU_PLACE_NATIVE_SETUP;
     row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
     row.order = 10; row.visible = 1u; row.enabled = 1u;
     row.title_zh[0] = 'L';
@@ -215,6 +213,7 @@ static void test_menu2(void) {
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
     uint32_t handle = (uint32_t)a.value[0];
     assert(handle == 1u);
+    assert(g_fs.menu2.slots[0].place == FX_Z63_MENU_PLACE_CAT_SYSTEM);
 
     /* UPDATE 148 B */
     FxZ63Menu2Update upd;
@@ -287,6 +286,8 @@ static void test_file_and_callbacks(void) {
     q.arg[2] = FX_Z63_CB_POLL;
     assert(fx_z63_callback_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_OK);
     assert(a.value[0] == 7u && a.value[1] == 1u);
+    assert(fx_z63_callback_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_OK);
+    assert(a.value[0] == 0u && a.value[1] == 0u);
     FxZ63CallbackAck ack = {FX_Z63_CB_ZH_FONT, 7u, 0u, 0u};
     q.arg[2] = FX_Z63_CB_ACK; q.bytes = sizeof(ack); memcpy(q.data, &ack, sizeof(ack));
     assert(fx_z63_callback_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_OK);
@@ -456,7 +457,7 @@ int main(void) {
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
     assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, slots, Z63_MENU2_SLOTS) == 20u);
 
-    /* menu2_update does not deadlock and only sets dirty when visible changes. */
+    /* A value or visibility change queues one redraw. Identical updates do not. */
     atomic_store(&g_fs.menu2.dirty, 0u);
     FxPlatformOwner own1 = {.owner = 1u, .generation = 1u};
     uint64_t cookie1 = 1u;
@@ -468,6 +469,8 @@ int main(void) {
     memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
     q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
     q.bytes = sizeof(upd); memcpy(q.data, &upd, sizeof(upd));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own1, 1001u, &cookie1, &q, &a) == FX_OK);
+    assert(atomic_exchange(&g_fs.menu2.dirty, 0u) == 1u);
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own1, 1001u, &cookie1, &q, &a) == FX_OK);
     assert(atomic_load(&g_fs.menu2.dirty) == 0u);
     upd.visible = 0u;

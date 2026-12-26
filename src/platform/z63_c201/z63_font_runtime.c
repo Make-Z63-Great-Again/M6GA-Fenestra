@@ -235,6 +235,11 @@ void fx_z63_font_autoload(FxPortState *s) {
         return;
     fs->font.autoload_done = 1u;
     if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) return;
+    FxZ63FontBlock *cached = block_of(&fs->font, fs->font.autoload_handle);
+    if (cached && cached->file_size && cached->blk->magic == Z63_FONT_BLOCK_MAGIC) {
+        font_publish_block(s, fs, cached);
+        return;
+    }
     char path[40];
     build_font_path(path);
     int32_t fd = fx_port_card_open(path, 0u, 0u);
@@ -262,6 +267,9 @@ void fx_z63_font_autoload(FxPortState *s) {
         total = got;
         while (total < cap) {
             uint32_t chunk = 0u, want = cap - total;
+            if (fx_startup_service_shutting_down(fx_port_core_startup(s))) { total = 0u; break; }
+            uint32_t limit = bounce_cap ? bounce_cap : FX_PORT_CARD_BOUNCE_BYTES;
+            if (want > limit) want = limit;
             rc = font_read_buf(raw_read, fd, b->hif + total, want, &chunk, bounce_buf, bounce_cap);
             if (rc || chunk > want) { total = 0u; break; }
             total += chunk;
@@ -271,11 +279,13 @@ void fx_z63_font_autoload(FxPortState *s) {
     (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
     if (bounce_raw) fx_port_release(bounce_raw);
     if (!b) return;
-    if (!total || (exact_size && total != exact_size) || !font_prepare_block(b, total)) {
+    if (!total || (exact_size && total != exact_size) ||
+        fx_startup_service_shutting_down(fx_port_core_startup(s)) || !font_prepare_block(b, total)) {
         fx_port_release(b->raw);
         memset(b, 0, sizeof(*b));
         return;
     }
+    fs->font.autoload_handle = (uint8_t)handle;
     font_publish_block(s, fs, b);
 }
 

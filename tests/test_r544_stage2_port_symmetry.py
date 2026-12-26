@@ -272,6 +272,21 @@ FxResult fx_z63_module_service_resource(void *c, uint32_t op, const FxNamedBindi
 }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
+#include "native_menus/monitor_native_pages.h"
+#include "native_menus/photo_native_pages.h"
+#include "native_menus/native_page_override.h"
+int fx_z63_photo_native_init(const FxZ63PhotoNativeConfig *cfg, const FxZ63PhotoNativeCallbacks *cb) {
+    (void)cfg; (void)cb; return 0;
+}
+int fx_z63_monitor_native_init(const FxZ63MonitorNativeCallbacks *cb) { (void)cb; return 0; }
+int fx_z63_monitor_page_active(uint64_t window) { (void)window; return 0; }
+void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t)) { (void)cb; }
+int fx_z63_video_native_init(void) { return 0; }
+int fx_z63_imenu_init(void) { return 0; }
+int fx_z63_ai_native_init(void) { return 0; }
+FxNativePage *fx_z63_menu_lookup_page_override(void *owner, uint32_t group, uint32_t id) {
+    (void)owner; (void)group; (void)id; return NULL;
+}
 """
     else:
         orig_prefix = {'zr': 'fx_c110', 'z9': 'fx_z9', 'z63': 'fx_z63'}[fam]
@@ -396,6 +411,7 @@ def _collect_target_sources(root: Path, target: str) -> tuple[list[Path], list[P
     stage2 = _has_stage2_common_shell(root, folder)
     if stage2:
         core_list = [root / s for s in cs.EMBEDDED_CORE_SOURCES]
+        core_list.append(root / 'src/card_payload.c')
         common_dir = root / 'src/platform/common'
         port_dir = root / 'src/platform' / folder
         # Collect all .c files in common/ (excluding card_loader/glue if not needed) + port dir
@@ -913,6 +929,9 @@ class PortUnicornVM:
         self._register_stub(pt['CARD_DIR_OPEN'], 'CARD_DIR_OPEN', stub_card_dir_open)
         self._register_stub(pt['CARD_DIR_NEXT'], 'CARD_DIR_NEXT', stub_card_dir_next)
         self._register_stub(pt['CARD_DIR_CLOSE'], 'CARD_DIR_CLOSE', stub_card_dir_close)
+        if 'fx_z63_debug_ctrl_runtime_words_ok' in self.syms:
+            # This synthetic ROM has no debug preimages. Keep the debug bridge unavailable.
+            self._register_stub(self.syms['fx_z63_debug_ctrl_runtime_words_ok'], 'DEBUG_PREIMAGE', stub_noop_zero)
         self._register_stub(self.profile['functions']['camera.card.rename'], 'CARD_RENAME', stub_noop_zero)
         for k in (
             'GUI_LOCK_FN', 'GUI_UNLOCK_FN', 'GUI_CURRENT_PAGE', 'GUI_FIND_ROW',

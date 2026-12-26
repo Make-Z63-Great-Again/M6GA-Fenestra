@@ -29,6 +29,8 @@
  * the stock-page hook for that slot is not directly attached. */
 static uint32_t effective_place(uint32_t place) {
     switch (place) {
+    case FX_Z63_MENU_PLACE_NATIVE_SETUP:
+        return FX_Z63_MENU_PLACE_CAT_SYSTEM;
     case FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE:
     case FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA:
     case FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE:
@@ -256,7 +258,7 @@ static FxZ63Menu2Slot *owned_slot(FxZ63FeatureState *fs, uint32_t handle, uint64
     return (sl->in_use && sl->token == token) ? sl : 0;
 }
 
-static FxResult menu2_update(FxPortState *s, FxZ63FeatureState *fs, uint64_t token,
+static FxResult menu2_update(FxZ63FeatureState *fs, uint64_t token,
                              const FxServiceRequest *q) {
     if (q->bytes != sizeof(FxZ63Menu2Update)) return FX_ARGUMENT;
     FxZ63Menu2Update upd;
@@ -268,26 +270,17 @@ static FxResult menu2_update(FxPortState *s, FxZ63FeatureState *fs, uint64_t tok
         menu2_unlock(&fs->menu2);
         return FX_STALE;
     }
-    uint32_t place = sl->place;
-    uint8_t next_vis = upd.visible ? 1u : 0u;
-    int vis_changed = (sl->visible != next_vis);
+    if (sl->value == upd.value && sl->visible == !!upd.visible && sl->enabled == !!upd.enabled &&
+        !memcmp(sl->options, upd.options, sizeof(sl->options))) {
+        menu2_unlock(&fs->menu2);
+        return FX_OK;
+    }
     sl->value = upd.value;
-    sl->visible = next_vis;
+    sl->visible = upd.visible ? 1u : 0u;
     sl->enabled = upd.enabled ? 1u : 0u;
     memcpy(sl->options, upd.options, sizeof(upd.options));
-    if (vis_changed)
-        atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+    atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     menu2_unlock(&fs->menu2);
-    if (place >= FX_Z63_MENU_PLACE_CAT_PHOTO && place <= FX_Z63_MENU_PLACE_CAT_SYSTEM)
-        fx_port_refresh_page(s, &fs->cat_menus[place - 1u].page);
-    else if (place == FX_Z63_MENU_PLACE_CAT_ASSIST)
-        fx_port_refresh_page(s, &fs->cat_menus[4].page);
-    else if (place == FX_Z63_MENU_PLACE_CAT_DEBUG)
-        fx_port_refresh_page(s, &fs->cat_menus[5].page);
-    else if (place == FX_Z63_MENU_PLACE_CAT_OTHER)
-        fx_port_refresh_page(s, &fs->cat_menus[6].page);
-    else if (place == FX_Z63_MENU_PLACE_OWN_PAGE && fs->own_built)
-        fx_port_refresh_page(s, &fs->own_menu.page);
     return FX_OK;
 }
 
@@ -332,11 +325,11 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token, const FxSe
     return FX_OK;
 }
 
-static FxResult menu2_call(FxPortState *s, FxZ63FeatureState *fs, FxPlatformOwner *owner,
+static FxResult menu2_call(FxZ63FeatureState *fs, FxPlatformOwner *owner,
                            uint64_t token, uint32_t sub, const FxServiceRequest *q,
                            FxServiceReply *a) {
     if (sub == FX_Z63_MENU2_REGISTER) return menu2_register(fs, owner, token, q, a);
-    if (sub == FX_Z63_MENU2_UPDATE) return menu2_update(s, fs, token, q);
+    if (sub == FX_Z63_MENU2_UPDATE) return menu2_update(fs, token, q);
     if (sub == FX_Z63_MENU2_UNREGISTER && q->bytes == 8u) {
         uint32_t handle = 0u;
         memcpy(&handle, q->data, 4u);
@@ -417,7 +410,7 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     if (op != FX_RESOURCE_CALL || !q || !a || !*cookie || !fs) return FX_STATE;
     uint32_t cmd = (uint32_t)q->arg[2];
     if ((cmd >> 8) == FX_Z63_MENU2_VERSION)
-        return menu2_call(s, fs, owner, token, cmd & 0xffu, q, a);
+        return menu2_call(fs, owner, token, cmd & 0xffu, q, a);
     /* v1 compatibility stub */
     if (cmd == FX_Z63_MENU_REGISTER && q->bytes == sizeof(FxZ63MenuRegister)) {
         FxZ63MenuRegister req;

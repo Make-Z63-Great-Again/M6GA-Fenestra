@@ -58,7 +58,6 @@
 #define Z63_PNP_TONE_ROW1_ID         UINT32_C(0x2e19) /* HLG */
 
 /* Common native UI addresses (verified in EG firmware). */
-#define Z63_PNP_NAV_EVENTS_ADDR      UINT64_C(0x43e5c558)
 #define Z63_PNP_PAGE_CLOSE_CB        UINT64_C(0x403c32c8)
 #define Z63_PNP_STOCK_UI_ENTER       UINT64_C(0x406087a0)
 #define Z63_PNP_STOCK_UI_ENTER_WORD  UINT32_C(0xf81e0ffe)

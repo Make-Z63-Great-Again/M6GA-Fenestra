@@ -40,7 +40,7 @@
 #define Z63_LIST_PAGE_ITEMS 10u
 
 /* Feature text ID allocation inside [FX_PORT_TEXT_BASE + 26u .. + 26u + 960u). */
-#define Z63_FEATURE_TEXT_SLOTS 960u
+#define Z63_MENU_TEXT_SLOTS 960u
 #define Z63_TEXT_BASE (FX_PORT_TEXT_BASE + 26u)
 #define Z63_TEXT_MASTER       (Z63_TEXT_BASE + 0u)
 #define Z63_TEXT_STATUS       (Z63_TEXT_BASE + 1u)
@@ -72,7 +72,7 @@
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + Z63_TEXT_M2_OFFSET) /* 128 * 6 = 768 IDs: 64..831 */
 #define Z63_TEXT_LIST_OFFSET  (Z63_TEXT_M2_OFFSET + Z63_MENU2_SLOTS * Z63_TEXT_M2_STRIDE) /* 832 */
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + Z63_TEXT_LIST_OFFSET) /* 65 item labels: 832..896 */
-_Static_assert(Z63_TEXT_LIST_OFFSET + FX_Z63_MENU2_LIST_MAX <= Z63_FEATURE_TEXT_SLOTS,
+_Static_assert(Z63_TEXT_LIST_OFFSET + FX_Z63_MENU2_LIST_MAX <= Z63_MENU_TEXT_SLOTS,
                "Z63 feature text slot table overflow");
 _Static_assert(Z63_ROW_M2_BASE + Z63_MENU2_SLOTS <= Z63_ROW_LIST_BASE,
                "Z63 menu2 row IDs collide with list row IDs");
@@ -147,7 +147,7 @@ typedef struct {
     _Atomic uint32_t font_active;
     uint8_t stock_font_default;
     uint8_t autoload_done;
-    uint8_t pad[2];
+    uint8_t autoload_handle, pad;
 } FxZ63FontState;
 
 typedef struct {
@@ -175,6 +175,10 @@ typedef struct FxZ63FeatureState {
     uint8_t cat_built[7];
     uint8_t own_built, list_built, about_built;
     uint8_t plugins_dir_checked, plugins_dir_exists, first_boot_synced;
+    uint8_t menu_page[8];
+    _Atomic uint32_t native_reset;
+    uint8_t native_ready;
+    uint16_t native_ticks, menu_ticks;
     FxNativeRow donor_row;
     uint16_t status_buf[64];
     uint16_t about_port_buf[64];
@@ -247,6 +251,8 @@ int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *profile
                               const uintptr_t callbacks[5], FxNativeEntry *out,
                               uint32_t capacity, uint32_t *count_out);
 void fx_z63_bind_core_menu_help(FxPortState *s);
+int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page);
+void fx_z63_refresh_pending_menu(FxPortState *s);
 FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, int *handled);
 uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row_id,
                           int *enabled, int *handled);

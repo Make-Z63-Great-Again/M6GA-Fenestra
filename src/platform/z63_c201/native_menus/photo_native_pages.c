@@ -110,13 +110,13 @@ uint32_t fx_z63_photo_native_place_to_page(uint32_t place) {
     }
 }
 
-static void register_all(FxZ63PageOverrideFn fn) {
-    if (!fx_z63_menu_register_page_override)
-        return;
-    (void)fx_z63_menu_register_page_override(FX_Z63_PHOTO_IMAGE_PAGE, fn);
-    (void)fx_z63_menu_register_page_override(FX_Z63_PHOTO_AREA_PAGE, fn);
-    (void)fx_z63_menu_register_page_override(FX_Z63_PHOTO_TONE_PAGE, fn);
-    (void)fx_z63_menu_register_page_override(FX_Z63_PHOTO_SDR_PAGE, fn);
+static int register_all(FxZ63PageOverrideFn fn) {
+    if (!fx_z63_menu_register_page_override) return 0;
+    int rc = fx_z63_menu_register_page_override(FX_Z63_PHOTO_IMAGE_PAGE, fn);
+    rc |= fx_z63_menu_register_page_override(FX_Z63_PHOTO_AREA_PAGE, fn);
+    rc |= fx_z63_menu_register_page_override(FX_Z63_PHOTO_TONE_PAGE, fn);
+    rc |= fx_z63_menu_register_page_override(FX_Z63_PHOTO_SDR_PAGE, fn);
+    return rc == 0;
 }
 
 static int stock_page_ptr_ok(const FxNativePage *p, uint32_t identity,
@@ -208,13 +208,8 @@ static int pnp_build_sdr_menu(const FxZ63PhotoNativeConfig *cfg,
     uintptr_t close_cb = cfg->page_close_cb ? cfg->page_close_cb
                                             : (uintptr_t)Z63_PNP_PAGE_CLOSE_CB;
     uintptr_t sdr_callbacks[5] = {noop, noop, close_cb, noop, noop};
-    const FxNativeEvent *nav_events = cfg->nav_events;
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
-    if (!nav_events)
-        nav_events = (const FxNativeEvent *)(uintptr_t)Z63_PNP_NAV_EVENTS_ADDR;
-#endif
-    if (!nav_events)
-        return 0;
+    /* The stock tone row has a bounded 17-event chain including the terminator. */
+    const FxNativeEvent *nav_events = cfg->nav_events ? cfg->nav_events : r->handlers_tone;
 
     FxNativeEntry sdr_entries[2];
     sdr_entries[0].text = cfg->sdr_jpeg_text;
@@ -245,6 +240,7 @@ static int pnp_build_sdr_menu(const FxZ63PhotoNativeConfig *cfg,
     sdr_profile.stay = FX_Z63_PHOTO_SDR_PAGE;
     sdr_profile.back = FX_Z63_PHOTO_TONE_PAGE;
 
+    memset(&s_pnp.sdr_menu, 0, sizeof(s_pnp.sdr_menu));
     return fx_native_menu_build(&s_pnp.sdr_menu, &sdr_profile,
                                 FX_Z63_PHOTO_SDR_PAGE, cfg->sdr_title_text,
                                 sdr_entries, 2u, sdr_callbacks) == FX_OK;
@@ -287,7 +283,10 @@ int fx_z63_photo_native_init(const FxZ63PhotoNativeConfig *cfg,
         s_pnp.cbs = *cbs;
     atomic_store_explicit(&s_pnp.installed, 1u, memory_order_release);
     atomic_store_explicit(&s_pnp.active, 1u, memory_order_release);
-    register_all(fx_z63_photo_native_project);
+    if (!register_all(fx_z63_photo_native_project)) {
+        fx_z63_photo_native_stop();
+        return 0;
+    }
     return 1;
 }
 

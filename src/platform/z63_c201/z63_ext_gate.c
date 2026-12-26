@@ -350,6 +350,7 @@ int fx_z63_gate_set_master(FxPortState *s, int on) {
         atomic_store_explicit(&fs->gate.master_on, 0u, memory_order_release);
         /* Fail-closed: leave s->safe_format_off unchanged so card format protection stays active. */
         fx_z63_module_services_stop_all();
+        atomic_store_explicit(&fs->native_reset, 1u, memory_order_release);
         if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire) ||
             (fs->gate.armed_mask & Z63_GATE_BIT_ZH_FONT)) {
             fx_z63_font_detach(s);

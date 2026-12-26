@@ -619,7 +619,7 @@ def make_port_source(out, plan, core, original, boot_site, *, application_identi
             if link:
                 raise ValueError('boot dispatch must be a tail branch')
             before = branch(site, LOADER)
-            asm.append(f'FX_CARD_ROUTE_BOOT_FALLBACK {label},{LOADER:#x}')
+            asm.append(f'FX_CARD_ROUTE_BOOT_FALLBACK {label},{LOADER:#x}' + (',fx_z63_off_dispatch' if target == 'z63-c201' else ''))
         else:
             asm.extend(original_flow_pie(instruction, label))
         rows.append(f'FX_CARD_ROUTE_ROW {label},{site:#x},{int.from_bytes(before, "little"):#x},{int(link)}')

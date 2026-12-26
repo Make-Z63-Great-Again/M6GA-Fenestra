@@ -4,8 +4,6 @@
 Allowed exceptions (Port-owned system items only):
 - Z63_FEATURE_DEBUG_BRIDGE / Z63_FEATURE_CARD_WRITE inside toggle_developer_mode()
   (Port's own USB debug & card-write consent gate).
-- z63_feature_catalog() lookup inside z63_menu_declare.c:id_taken()
-  (prevents plugin row IDs from colliding with legacy GATE.CFG feature IDs).
 """
 from __future__ import annotations
 
@@ -14,12 +12,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+PORT = ROOT / "src/platform/z63_c201"
 MENU_FILES = [
-    ROOT / "src/platform/z63_c201/menu.c",
-    ROOT / "src/platform/z63_c201/menu_layout.c",
-    ROOT / "src/platform/z63_c201/sdk_services/z63_menu_text.c",
-    ROOT / "src/platform/z63_c201/sdk_services/z63_menu_declare.c",
-    ROOT / "src/platform/z63_c201/video_native_menu.h",
+    ROOT / "src/platform/common/port_menu_ui.c",
+    PORT / "z63_menu_ui.c",
+    PORT / "z63_menu_text.c",
+    PORT / "z63_menu_svc.c",
+    PORT / "native_menus/video_native_pages.h",
+    PORT / "native_menus/video_native_pages.c",
+    PORT / "native_menus/video_native_pages_build.c",
 ]
 
 FORBIDDEN_PATTERNS = [
@@ -132,7 +133,7 @@ def scan_file(path: Path) -> list[str]:
                 violations.append(f"{path.relative_to(ROOT)}:{lineno}: forbidden token {m.group(0)!r}")
         if GATE_ENTRIES_USE.search(line):
             violations.append(f"{path.relative_to(ROOT)}:{lineno}: menu reads gate->entries directly")
-        if CATALOG_USE.search(line) and path.name != "z63_menu_declare.c":
+        if CATALOG_USE.search(line):
             violations.append(f"{path.relative_to(ROOT)}:{lineno}: menu reads z63_feature_catalog directly")
     return violations
 

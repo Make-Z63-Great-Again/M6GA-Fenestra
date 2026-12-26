@@ -332,7 +332,7 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
     uint32_t li = (language == 9) ? 1u : 0u;
     if (id >= (int32_t)FX_PORT_TEXT_BASE && id < (int32_t)(FX_PORT_TEXT_BASE + 26u))
         return resolve_base_label(s, (uint32_t)id - FX_PORT_TEXT_BASE, li, text, bytes);
-    if (id < (int32_t)Z63_TEXT_BASE || id >= (int32_t)(Z63_TEXT_BASE + Z63_FEATURE_TEXT_SLOTS))
+    if (id < (int32_t)Z63_TEXT_BASE || id >= (int32_t)(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS))
         return 0;
     uint32_t off = (uint32_t)id - Z63_TEXT_BASE;
     if (off < Z63_TEXT_M2_OFFSET) return resolve_sys_label(s, fs, off, li, text, bytes);

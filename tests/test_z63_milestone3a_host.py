@@ -168,7 +168,8 @@ class Z63Milestone3AHostTests(unittest.TestCase):
             self.skipTest('clang not installed')
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / 'harness.c'
-            src.write_text(HARNESS, encoding='utf-8')
+            stubs = (ROOT / 'tests/z63_extra_service_stubs.h').read_text(encoding='utf-8')
+            src.write_text(HARNESS + stubs, encoding='utf-8')
             exe = Path(tmp) / ('harness.exe' if os.name == 'nt' else 'harness')
             sources = [str(src), str(ROOT / 'src/memory.c'), *(str(MS / s) for s in ALL_MS_SOURCES)]
             cmd = [

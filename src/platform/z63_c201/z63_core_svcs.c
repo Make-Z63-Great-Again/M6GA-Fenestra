@@ -94,7 +94,11 @@ FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *
         if (!sl || req.reserved || !cb_owner_eq(sl, owner)) return FX_STALE;
         uint32_t rseq = atomic_load_explicit(&sl->req_seq, memory_order_acquire);
         uint32_t cseq = atomic_load_explicit(&sl->claimed_seq, memory_order_acquire);
-        if (!rseq || rseq == cseq) return FX_EMPTY;
+        /* Callback ABI v1 uses sequence zero for a successful idle poll. */
+        if (!rseq || rseq == cseq) {
+            memset(a->value, 0, sizeof(a->value));
+            return FX_OK;
+        }
         atomic_store_explicit(&sl->claimed_seq, rseq, memory_order_release);
         a->value[0] = rseq;
         a->value[1] = atomic_load_explicit(&sl->req_kind, memory_order_acquire);

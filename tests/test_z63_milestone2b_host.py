@@ -58,36 +58,6 @@ extern uint32_t fx_shutter_split_single;
 extern uint32_t fx_lang_unlock_active;
 extern uint32_t fx_z63_grid_property(uint32_t id);
 
-static FxResult stub_ms_call(FxPlatformOwner *o, uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
-    (void)o; (void)op; (void)q; (void)a; return FX_OK;
-}
-static void stub_ms_stop(void) {}
-const FxZ63ModuleService fx_z63_audio_capture_filter_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_ai_model_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_gyro_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_nlog_nr_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_desqueeze_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_blacklevel_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_raw_precapture_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_nraw_tier_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_r3d_ne_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_photo_enhance_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_photo_tools_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_af_overlay_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_fn3_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_video_color_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_video_tone_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_video_log_display_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-const FxZ63ModuleService fx_z63_opengate_service = { .call = stub_ms_call, .stop = stub_ms_stop };
-void fx_z63_burst_c40_shutdown(void) {}
-void fx_z63_gyro_tick(void) {}
-void fx_z63_ai_native_stop(void) {}
-void fx_z63_monitor_native_stop(void) {}
-void fx_z63_photo_native_stop(void) {}
-void fx_z63_imenu_stop(void) {}
-void fx_z63_video_native_stop(void) {}
-void fx_z63_menu_clear_page_overrides(void) {}
-
 static FxNamedBinding make_b(uint32_t id) {
     FxNamedBinding b;
     memset(&b, 0, sizeof(b));
@@ -210,7 +180,8 @@ class Z63Milestone2BHostTests(unittest.TestCase):
             self.skipTest('clang not installed')
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / 'harness.c'
-            src.write_text(HARNESS, encoding='utf-8')
+            stubs = (ROOT / 'tests/z63_extra_service_stubs.h').read_text(encoding='utf-8')
+            src.write_text(HARNESS + stubs, encoding='utf-8')
             exe = Path(tmp) / ('harness.exe' if os.name == 'nt' else 'harness')
             from tests.test_z63_milestone3a_host import ALL_MS_SOURCES, MS_INCLUDES
             sources = [str(src), str(ROOT / 'src/memory.c'), *(str(MS / s) for s in ALL_MS_SOURCES)]
@@ -250,6 +221,7 @@ void *fx_port_allocate(uint32_t n) { return calloc(1u, n); }
 void fx_port_release(void *p) { free(p); }
 FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
 void fx_port_refresh_core(FxPortState *s) { (void)s; }
+void fx_port_try_install_menu(void) {}
 void fx_port_set_text_font_id(FxPortState *s, uint8_t fid) { (void)s; (void)fid; }
 FxResult fx_startup_service_request(FxStartupService *st, uint32_t cmd) {
     g_last_startup_cmd = cmd;
@@ -278,14 +250,17 @@ FxResult fx_z63_debug_ctrl_resource(void *c, uint32_t op, const FxNamedBinding *
 }
 void fx_z63_gate_boot_from_card(FxPortState *s) { atomic_store(&fx_z63_fs(s)->gate.booted, 1u); }
 int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; return 0; }
-void fx_z63_font_autoload(FxPortState *s) { (void)s; }
+static int font_calls, video_calls, photo_calls;
+void fx_z63_refresh_pending_menu(FxPortState *s) { (void)s; }
+int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *p) { (void)s; (void)p; return 0; }
+void fx_z63_font_autoload(FxPortState *s) { ++font_calls; fx_z63_fs(s)->font.autoload_done = 1; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
 void fx_z63_bind_core_menu_help(FxPortState *s) { (void)s; }
-int fx_z63_video_native_init(void) { return 0; }
+int fx_z63_video_native_init(void) { ++video_calls; return 1; }
 int fx_z63_imenu_init(void) { return 0; }
-int fx_z63_photo_native_init(const void *cfg, const void *ops) { (void)cfg; (void)ops; return 0; }
+int fx_z63_photo_native_init(const void *cfg, const void *ops) { (void)cfg; (void)ops; return ++photo_calls > 1; }
 int fx_z63_monitor_native_init(const void *ops) { (void)ops; return 0; }
 int fx_z63_monitor_page_active(uint64_t w) { (void)w; return 0; }
 void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t w)) { (void)cb; }
@@ -349,7 +324,11 @@ int main(void) {
     g_startup.journal.slot = 0u;
     g_startup.automatic_attempted = 1u;
     g_last_startup_cmd = 0u;
+    atomic_store(&st.menu_attached, 1u);
+    fx_z63_feature_hooks.on_menu_attached(&st);
+    assert(!video_calls && !photo_calls);
     fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(!font_calls);
     assert(fs->first_boot_synced == 0u && g_last_startup_cmd == 0u);
     assert(g_startup.automatic_attempted == 1u);
 
@@ -362,6 +341,13 @@ int main(void) {
     atomic_store(&g_startup.command, 0u);
     fx_z63_feature_hooks.on_loader_tick(&st);
     assert(fs->first_boot_synced == 2u && g_startup.automatic_attempted == 0u);
+    assert(!font_calls);
+    atomic_store(&st.boot_settled, 1u);
+    atomic_store(&st.activation, 1u);
+    atomic_store(&st.phase, 2u);
+    atomic_store(&g_startup.phase, FX_STARTUP_RUNNING);
+    for (int i = 0; i < 25; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(font_calls == 1 && video_calls == 1 && photo_calls == 2);
 
     fx_z63_feature_hooks.on_state_free(&st);
     printf("Z63 FEATURES MERGE AND FIRST BOOT PASS\n");

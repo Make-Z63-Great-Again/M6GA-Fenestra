@@ -152,6 +152,8 @@ static int z63_on_state_init(FxPortState *s) {
     fx_z63_menu_svc_init(fs);
     fx_z63_core_svcs_init(fs);
     (void)fx_z63_debug_ctrl_init(fs);
+    /* Bound retained use of the shared Heap so file staging can still proceed. */
+    s->session_heap_left = 1088u * 1024u;
     s->feature_state = fs;
     return 1;
 }
@@ -178,8 +180,9 @@ static void z63_on_menu_attached(FxPortState *s) {
     if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire))
         fx_port_set_text_font_id(s, Z63_FONT_FID_ZH_CN);
     fx_z63_bind_core_menu_help(s);
-    (void)fx_z63_video_native_init();
-    (void)fx_z63_imenu_init();
+}
+
+static int init_photo_menu(void) {
     FxZ63PhotoNativeConfig pcfg;
     memset(&pcfg, 0, sizeof(pcfg));
     pcfg.raw_text       = Z63_TEXT_PHOTO_NATIVE_BASE + 0u;
@@ -190,10 +193,26 @@ static void z63_on_menu_attached(FxPortState *s) {
     pcfg.sdr_title_text = Z63_TEXT_PHOTO_NATIVE_BASE + 5u;
     pcfg.sdr_jpeg_text  = Z63_TEXT_PHOTO_NATIVE_BASE + 6u;
     pcfg.sdr_heif_text  = Z63_TEXT_PHOTO_NATIVE_BASE + 7u;
-    (void)fx_z63_photo_native_init(&pcfg, 0);
-    (void)fx_z63_monitor_native_init(0);
+    return fx_z63_photo_native_init(&pcfg, 0);
+}
+
+static int init_monitor_menu(void) {
+    if (!fx_z63_monitor_native_init(0)) return 0;
     fx_z63_blacklevel_set_monitor_cb(fx_z63_monitor_page_active);
-    (void)fx_z63_ai_native_init();
+    return 1;
+}
+
+static void native_menu_tick(FxZ63FeatureState *fs) {
+    static int (*const init[])(void) = {fx_z63_video_native_init, fx_z63_imenu_init,
+                                        init_photo_menu, init_monitor_menu, fx_z63_ai_native_init};
+    const uint32_t count = sizeof(init) / sizeof(init[0]);
+    if (atomic_exchange_explicit(&fs->native_reset, 0u, memory_order_acq_rel))
+        fs->native_ready = fs->native_ticks = 0u;
+    if (fs->native_ready == (1u << count) - 1u || fs->native_ticks >= 500u) return;
+    /* Spread work across loader ticks, retrying only missing overrides. */
+    uint32_t i = fs->native_ticks++ % 10u;
+    if (i < count && !(fs->native_ready & (1u << i)) && init[i]())
+        fs->native_ready |= 1u << i;
 }
 
 static const char *z63_module_subdir(FxPortState *s) {
@@ -225,6 +244,9 @@ static void z63_on_loader_tick(FxPortState *s) {
 #endif
     FxStartupService *startup = fx_port_core_startup(s);
     if (fx_startup_service_shutting_down(startup)) return;
+    if (!atomic_load_explicit(&s->menu_attached, memory_order_acquire) &&
+        fs->menu_ticks < 500u && fs->menu_ticks++ % 10u == 0u)
+        fx_port_try_install_menu();
     if (mounted && !atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) {
         fx_z63_gate_boot_from_card(s);
         fx_port_refresh_core(s);
@@ -248,14 +270,25 @@ static void z63_on_loader_tick(FxPortState *s) {
         fs->first_boot_synced = 2u;
         startup->automatic_attempted = 0u;
     }
-    if (mounted &&
-        atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
-        atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
-        !atomic_load_explicit(&fs->font.font_active, memory_order_acquire) &&
-        !fs->font.autoload_done) {
-        fx_z63_font_autoload(s);
-        fx_port_refresh_core(s);
+    if (fx_startup_service_shutting_down(startup)) return;
+    if (atomic_load_explicit(&s->menu_attached, memory_order_acquire)) {
+        fx_z63_refresh_pending_menu(s);
+        if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
+            atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
+            native_menu_tick(fs);
+            /* A blank card reaches READY before the first automatic module load. */
+            int loading = fs->first_boot_synced && !atomic_load_explicit(&s->activation, memory_order_acquire) &&
+                (atomic_load(&startup->command) || (atomic_load(&startup->desired) & FX_STARTUP_AUTO));
+            if (mounted && !loading && !fs->font.autoload_done &&
+                (atomic_load_explicit(&s->phase, memory_order_acquire) == 2u ||
+                 atomic_load_explicit(&s->boot_settled, memory_order_acquire)) &&
+                !atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) {
+                fx_z63_font_autoload(s);
+                if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) fx_port_refresh_core(s);
+            }
+        }
     }
+    if (fx_startup_service_shutting_down(startup)) return;
     if (mounted && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         (void)fx_z63_gate_save_to_card(s);
         fx_port_refresh_core(s);
@@ -274,10 +307,44 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     fx_z63_module_services_stop_all();
     fx_z63_font_detach(s);
 #ifdef FX_CARD_PORT_INPUTS
-    if (fx_card_port_card_mounted() && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire))
+    if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire) && fx_card_port_card_mounted())
         (void)fx_z63_gate_save_to_card(s);
 #endif
 }
+
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+int fx_z63_resume(void) {
+    extern void fx_card_port_cancel_shutdown(void);
+    extern _Atomic uint32_t fx_card_port_phase;
+    extern void fx_z63_set_loader_exited(uint32_t);
+    FxPortState *s = fx_port_state();
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || !fx_card_port_card_mounted() || s->warm_count >= UINT32_MAX - 1u) return 0;
+    FxStartupService *startup = fx_port_core_startup(s);
+    if (!fx_startup_service_cancel_shutdown(startup)) return 0;
+    fx_z63_set_loader_exited(0u);
+    ++s->warm_count;
+    fx_startup_init_profile(&startup->journal, 0, startup->journal.record_identity);
+    startup->automatic_attempted = startup->inspect_attempts = startup->progress_renewals = 0u;
+    atomic_store(&startup->command, 0u);
+    atomic_store(&startup->phase, FX_STARTUP_UNCHECKED);
+    atomic_store(&s->activation, 0u);
+    atomic_store(&s->phase, 0u);
+    atomic_store(&s->error, 0u);
+    atomic_store(&s->modules, 0u);
+    atomic_store(&s->boot_settled, 0u);
+    fs->plugins_dir_checked = fs->plugins_dir_exists = fs->first_boot_synced = 0u;
+    fs->menu_ticks = 0u;
+    fs->font.autoload_done = 0u;
+    atomic_store(&fs->native_reset, 1u);
+    fx_z63_gate_init(fs);
+    fx_card_port_cancel_shutdown();
+    atomic_store_explicit(&fx_card_port_phase, 1u, memory_order_release);
+    atomic_store_explicit(&s->wake_requested, 1u, memory_order_release);
+    fx_worker_wait_signal(fx_port_core_loader_wait(s));
+    return 1;
+}
+#endif
 
 const FxPortFeatureHooks fx_z63_feature_hooks = {
     .on_state_init = z63_on_state_init,
@@ -291,6 +358,7 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .platform_view = z63_platform_view,
     .module_subdir = z63_module_subdir,
     .on_menu_attached = z63_on_menu_attached,
+    .prepare_menu_page = fx_z63_prepare_menu_page,
     .extra_quiesced = fx_z63_debug_ctrl_quiesced,
     .on_ptp_disconnect = fx_z63_debug_ctrl_on_disconnect,
     .on_ptp_revoke = fx_z63_debug_ctrl_on_revoke,

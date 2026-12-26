@@ -97,7 +97,7 @@ typedef struct {
     uint32_t enable_wide_rows;  /* 1 adds 2.39:1 & 65:24 rows (Route B). */
     uint32_t remap_43_label;    /* 1 replaces row[2] label with text_43; 0 keeps stock. */
     uintptr_t page_close_cb;    /* 0 defaults to Z63_PNP_PAGE_CLOSE_CB. */
-    const FxNativeEvent *nav_events; /* NULL defaults to Z63_PNP_NAV_EVENTS_ADDR on HW. */
+    const FxNativeEvent *nav_events; /* NULL inherits the stock tone row. */
 } FxZ63PhotoNativeConfig;
 
 /* Optional callbacks decoupling Photo native menus from plugin/feature state.

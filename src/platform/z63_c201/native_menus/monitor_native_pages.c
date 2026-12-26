@@ -181,12 +181,12 @@ static int build_option_menu(uint32_t page_id, const FxNativeRow *donor,
     return 1;
 }
 
-static void register_all(FxZ63PageOverrideFn fn) {
-    if (!fx_z63_menu_register_page_override)
-        return;
-    (void)fx_z63_menu_register_page_override(FX_Z63_MONITOR_PAGE_ID, fn);
-    (void)fx_z63_menu_register_page_override(FX_Z63_VA_OPTION_PAGE_ID, fn);
-    (void)fx_z63_menu_register_page_override(FX_Z63_BL_OPTION_PAGE_ID, fn);
+static int register_all(FxZ63PageOverrideFn fn) {
+    if (!fx_z63_menu_register_page_override) return 0;
+    int rc = fx_z63_menu_register_page_override(FX_Z63_MONITOR_PAGE_ID, fn);
+    rc |= fx_z63_menu_register_page_override(FX_Z63_VA_OPTION_PAGE_ID, fn);
+    rc |= fx_z63_menu_register_page_override(FX_Z63_BL_OPTION_PAGE_ID, fn);
+    return rc == 0;
 }
 
 int fx_z63_monitor_native_init(const FxZ63MonitorNativeCallbacks *cbs) {
@@ -258,7 +258,10 @@ int fx_z63_monitor_native_init(const FxZ63MonitorNativeCallbacks *cbs) {
         s_mon.cbs = *cbs;
     atomic_store_explicit(&s_mon.feature_mask, 0u, memory_order_release);
     atomic_store_explicit(&s_mon.installed, 1u, memory_order_release);
-    register_all(fx_z63_monitor_native_project);
+    if (!register_all(fx_z63_monitor_native_project)) {
+        fx_z63_monitor_native_stop();
+        return 0;
+    }
     return 1;
 }
 
