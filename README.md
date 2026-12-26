@@ -10,7 +10,7 @@
 
 > 若仓库中保留 `z63-c202`（`src/platform/z63_c202` 等）目录，仅为历史参考与结构对照；它不是 C2.01 地址、门禁、构建或验收入口。C2.01 开发与验收请以 `src/platform/z63_c201/` 为准。
 
-## 本基线已包含（`v0.4.0-alpha.2`）
+## 本基线已包含（`v0.4.0-alpha.3`）
 
 - **同步上游 `WonderLantern/Fenestra` `release/v1.0` ABI 3 PIE 底座**：
   - 共享 `FENESTRA/BOOT.BIN`（Frozen Loader 不变）、原生安全格式化（Safe Format）与 NVM 虚拟持久化保护。
