@@ -108,6 +108,7 @@ FxResult fx_port_session_init(void *allocation,uint32_t bytes,uint32_t package,u
     return fx_port_session_init_stacks(allocation,bytes,package,image,
         (FxModuleStacks){FX_MODULE_STACK_DEFAULT,FX_MODULE_STACK_DEFAULT},out,buffers);
 }
+static void init_storage(FxPortModuleSession *s,uintptr_t base,FxExecLayout layout,FxPortSessionBuffers *buffers);
 FxResult fx_port_session_init_stacks(void *allocation,uint32_t bytes,uint32_t package,uint32_t image,
                                      FxModuleStacks stacks,FxPortModuleSession **out,FxPortSessionBuffers *buffers) {
     FxExecLayout layout;FxResult planned=fx_port_session_layout_stacks(package,image,stacks,&layout);
@@ -122,18 +123,28 @@ FxResult fx_port_session_init_stacks(void *allocation,uint32_t bytes,uint32_t pa
     if(end>(uintptr_t)allocation+bytes)return FX_BOUNDS;
     FxPortModuleSession *s=(FxPortModuleSession *)base;
     if(s->exec.diagnostics.magic==SESSION_MAGIC && s->exec.diagnostics.version==1u)return FX_BUSY;
-    memset(s,0,sizeof(*s));s->base=base;s->end=end;s->layout=layout;
+    init_storage(s,base,layout,buffers);
+    memset(s->native_stack,0,layout.native_stack_bytes);
+    *out=s;return FX_OK;
+}
+static void init_storage(FxPortModuleSession *s,uintptr_t base,FxExecLayout layout,FxPortSessionBuffers *buffers) {
+    memset(s,0,sizeof(*s));s->base=base;s->end=base+layout.bytes;s->layout=layout;
     s->private_tables=(uint64_t (*)[512])(base+layout.private_tables);
     s->user_tables=(uint64_t (*)[512])(base+layout.user_tables);
     s->native_stack=(uint8_t *)(base+layout.native_stack);s->api=(uint8_t *)(base+layout.api);
     s->exchange=(uint8_t *)(base+layout.exchange);s->user_stack=(uint8_t *)(base+layout.user_stack);
     s->image=(uint8_t *)(base+layout.image);
-    memset(s->native_stack,0,layout.native_stack_bytes);
     memset(s->user_stack,0,layout.user_stack_bytes);
     memset(s->api,0,4096u);memset(s->exchange,0,EXCHANGE);
     s->exec.diagnostics.magic=SESSION_MAGIC;s->exec.diagnostics.version=1u;
     *buffers=(FxPortSessionBuffers){s->api,s->exchange,s->native_stack,EXCHANGE,layout.native_stack_bytes,&s->stage.loader.module,s->image,layout.image_bytes};
-    *out=s;return FX_OK;
+}
+FxResult fx_port_session_reopen(FxPortModuleSession *s,FxPortSessionBuffers *buffers) {
+    /* The dormant RTOS task still owns its native stack. Reset only private execution state. */
+    if(!s || !buffers || s->phase!=CLOSED || s->busy || !s->closed || s->load_buffer.data ||
+       s->exec.diagnostics.faults || s->native_stack!=buffers->kernel_stack)return FX_STATE;
+    init_storage(s,s->base,s->layout,buffers);
+    return FX_OK;
 }
 static FxResult map_port_images(FxPortAddressSpace *space,uintptr_t trampoline) {
     FxResult r=FX_OK;
@@ -233,8 +244,7 @@ static int worker_stack(const FxPortModuleSession *s) {
            sp<=(uintptr_t)s->native_stack+s->layout.native_stack_bytes;
 }
 static void *load_allocate(void *context,uint32_t bytes) {
-    /* The original Heap pool (index 1) holds temporary, non-executable file
-     * bytes. Retained sessions/images keep the separate General pool. */
+    /* File bytes are temporary. Ports sharing this pool must budget for staging. */
     (void)context;return FN(FX_PORT_HEAP_ALLOCATE,void *(*)(uint32_t,uint32_t))(bytes,1u);
 }
 static void load_release(void *context,void *data) {

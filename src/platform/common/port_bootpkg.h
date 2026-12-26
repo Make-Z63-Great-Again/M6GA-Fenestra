@@ -35,7 +35,7 @@ typedef struct {
     FxBootPkgEntry entries[FX_BOOTPKG_MAX_ENTRIES];
 } FxBootPkg;
 
-/* Pure parser/validator for a loaded BOOTPKG.BIN buffer.
+/* Verify the package body and layout. Consumers must check the per-entry pins.
  * Does not take ownership of raw; caller keeps raw alive while referencing entry data. */
 FxResult fx_port_bootpkg_parse(const uint8_t *raw, uint32_t raw_bytes,
                                const uint8_t identity[32], FxBootPkg *out);
@@ -43,6 +43,10 @@ FxResult fx_port_bootpkg_parse(const uint8_t *raw, uint32_t raw_bytes,
 /* Return pointer to an entry's byte-exact .wlm payload inside pkg->raw. */
 const uint8_t *fx_port_bootpkg_entry_data(const FxBootPkg *pkg, uint32_t index,
                                           uint32_t *size_out);
+
+FxResult fx_port_preflight_header(const uint8_t *header, uint32_t available, uint32_t size,
+                                  const uint8_t identity[32], uint64_t capabilities,
+                                  FxDiscoveredModule *out);
 
 /* Build an FxDiscoveredModule from a validated BOOTPKG entry using header-only preflight.
  * Sets entry->preflight_only = 0 and copies entry_sha256 into entry->digest. */
@@ -54,8 +58,8 @@ FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
 void fx_port_bootpkg_mem_io(const FxBootPkg *pkg, FxModuleDirectory *io);
 
 /* Read BOOTPKG.BIN from active module directory using a 32 KiB 512 B-aligned heap
- * bounce buffer, parse & verify all SHA-256 digests. On ANY error, frees temporary
- * buffers and zeroes *out so caller can fall back to directory enumeration cleanly. */
+ * bounce buffer. On error, free temporary buffers and zero *out. Never fall back
+ * to directory enumeration after FX_INTERRUPTED or FX_CLOSE. */
 FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
                               FxFileObserver observer);
 

@@ -65,6 +65,9 @@ struct FxPortState {
     _Atomic uint32_t boot_settled, task_start_error, loader_started;
     void *feature_state;
     FxCoreRuntime *runtime;
+    uint8_t *pending_bootpkg;
+    uint32_t session_heap_left, warm_count;
+    _Atomic uint32_t wake_requested;
 };
 _Static_assert(offsetof(FxPortState, setup) == 0, "Setup descriptor prefix at offset 0");
 
@@ -79,6 +82,7 @@ FxPortState *fx_port_state(void);
 int fx_port_menu_ui_ready(void);
 FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id);
 void *fx_port_allocate(uint32_t bytes);
+void *fx_port_allocate_session(FxPortState *s, uint32_t bytes);
 void fx_port_release(void *memory);
 void *fx_port_map_allocate(void *context, uint32_t bytes);
 void fx_port_map_release(void *context, void *memory);
@@ -182,7 +186,7 @@ void fx_port_refresh_core(FxPortState *s);
 void fx_port_try_install_menu(void);
 void fx_port_menu_record_roots(uintptr_t font_root, uintptr_t attr_root);
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
-void fx_port_menu_uninstall(FxPortState *s);
+int fx_port_menu_uninstall(FxPortState *s);
 #endif
 FxNativePage *fx_port_menu_page(uint32_t group, uint32_t id);
 void fx_port_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);

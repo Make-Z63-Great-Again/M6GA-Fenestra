@@ -124,15 +124,11 @@ FxResult fx_port_module_stage_mem(FxPortModuleStage *s,const char *native_path,c
     FxCardIO io={&mc,mem_open,mem_read,mem_close};
     uint64_t budget=(uint64_t)package_capacity+image_capacity;
     fx_loader_init(&s->loader,capabilities,budget);
-    FxResult r=fx_loader_prepare_self_verified(&s->loader,&io,s->module_path,bytes,target,
-                                               package,package_capacity,image,image_capacity,now,10000u);
-    if(r==FX_OK) {
-        if(pinned && memcmp(s->loader.package_sha256,pin,32u)!=0) {
-            s->loader.card.verified=0u;
-            r=FX_INTEGRITY;
-        } else if(!pinned) {
-            memcpy(s->digest,s->loader.package_sha256,32u);
-        }
-    }
+    FxResult r=pinned
+        ? fx_loader_prepare(&s->loader,&io,s->module_path,bytes,s->digest,target,package,package_capacity,
+                            image,image_capacity,now,10000u)
+        : fx_loader_prepare_self_verified(&s->loader,&io,s->module_path,bytes,target,package,package_capacity,
+                                          image,image_capacity,now,10000u);
+    if(r==FX_OK && !pinned)memcpy(s->digest,s->loader.package_sha256,32u);
     s->result=r;return r;
 }

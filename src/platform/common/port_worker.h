@@ -30,6 +30,7 @@ FxResult fx_port_session_invoke(FxPortModuleSession *,uint32_t budget_ms,int *mo
 FxResult fx_port_session_invoke_grace(FxPortModuleSession *,uint64_t deadline_ms,int *module_result);
 int fx_port_session_pending(const FxPortModuleSession *);
 FxResult fx_port_session_close(FxPortModuleSession *);
+FxResult fx_port_session_reopen(FxPortModuleSession *, FxPortSessionBuffers *);
 const FxPortExecDiagnostics *fx_port_session_diagnostics(const FxPortModuleSession *);
 
 /* --- Native module worker lifecycle --- */
@@ -55,6 +56,8 @@ FxResult fx_port_worker_start_wait_mem(void *worker_allocation,uint32_t worker_b
                                        const uint8_t *pkg_data,uint32_t pkg_bytes,
                                        FxPortModuleWorker **out);
 FxResult fx_port_worker_action(FxPortModuleWorker *,uint32_t action);
+FxResult fx_port_worker_restart(FxPortModuleWorker *, const FxDiscoveredModule *, uint32_t generation,
+                                const uint8_t *pkg_data);
 void fx_port_worker_shutdown(FxPortModuleWorker *);
 int fx_port_worker_quiesced(const FxPortModuleWorker *);
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *);

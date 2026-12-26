@@ -767,6 +767,12 @@ FxResult fx_port_module_stage(FxPortModuleStage *st, const char *np, const char 
     (void)st;(void)np;(void)lp;(void)b;(void)d;(void)caps;(void)pb;(void)pcap;(void)s;(void)scap;(void)img;(void)icap;(void)now;
     return FX_CAPABILITY;
 }}
+FxResult fx_port_module_stage_mem(FxPortModuleStage *st, const char *np, const char *lp,
+    const uint8_t *mem, uint32_t b, const uint8_t *d, uint64_t caps, uint8_t *pb,
+    uint32_t pcap, uint8_t *img, uint32_t icap, uint64_t now) {{
+    (void)mem;
+    return fx_port_module_stage(st, np, lp, b, d, caps, pb, pcap, NULL, 0u, img, icap, now);
+}}
 const uint8_t fx_port_user_return[4] = {{0}};
 FxResult fx_loader_activate_mapped(FxLoader *l, FxExecArena *a, uint64_t now) {{ (void)l;(void)a;(void)now; return FX_CAPABILITY; }}
 FxResult fx_loader_source_released(FxLoader *l) {{ (void)l; return FX_CAPABILITY; }}
@@ -810,6 +816,14 @@ int main(void) {{
         assert(((uint8_t *)(sbase + layout.user_stack))[i] == 0u);
     FxPortModuleSession *sess2 = NULL;
     assert(fx_port_session_init_stacks(raw, sbytes, 4096u, 8192u, stacks, &sess2, &bufs) == FX_BUSY);
+    assert(fx_port_session_reopen(sess, &bufs) == FX_STATE);
+    memset(bufs.kernel_stack, 0x5A, bufs.stack_bytes);
+    memset((void *)(sbase + layout.user_stack), 0x55, layout.user_stack_bytes);
+    assert(fx_port_session_close(sess) == FX_OK);
+    assert(fx_port_session_reopen(sess, &bufs) == FX_OK);
+    for (uint32_t i = 0u; i < bufs.stack_bytes; ++i) assert(((uint8_t *)bufs.kernel_stack)[i] == 0x5A);
+    for (uint32_t i = 0u; i < layout.user_stack_bytes; ++i)
+        assert(((uint8_t *)(sbase + layout.user_stack))[i] == 0u);
     free(raw);
     puts("SESSION_ZERO_OK");
     return 0;

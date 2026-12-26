@@ -27,6 +27,14 @@ void *fx_port_allocate(uint32_t bytes) {
     return FX_PORT_FN(FX_PORT_HEAP_ALLOCATE, void *(*)(uint32_t, uint32_t))(bytes, 0u);
 }
 
+void *fx_port_allocate_session(FxPortState *s, uint32_t bytes) {
+    if (bytes <= s->session_heap_left) {
+        void *p = FX_PORT_FN(FX_PORT_HEAP_ALLOCATE, void *(*)(uint32_t, uint32_t))(bytes, 1u);
+        if (p) { s->session_heap_left -= bytes; return p; }
+    }
+    return fx_port_allocate(bytes);
+}
+
 void fx_port_release(void *memory) {
     FX_PORT_FN(FX_PORT_HEAP_RELEASE, void (*)(void *))(memory);
 }
@@ -157,10 +165,11 @@ void fx_port_module_logical_path(char *out, uint32_t cap, const char *file) {
 
 void fx_port_refresh_page(FxPortState *s, FxNativePage *page) {
     if (!s || !page || !atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return;
+    if (fx_startup_service_shutting_down(fx_port_core_startup(s))) return;
     const FxPortHal *hal = fx_port_hal();
     void *mutex = (void *)(uintptr_t)FX_PORT_GUI_MUTEX;
     FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
-    if (hal->ui.current_page() == page) {
+    if (!fx_startup_service_shutting_down(fx_port_core_startup(s)) && hal->ui.current_page() == page) {
         (void)fx_port_page_opened(page);
         void *content = (void *)page->content;
         const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;

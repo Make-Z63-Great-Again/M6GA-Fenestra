@@ -259,11 +259,11 @@ class NvmGuardTests(unittest.TestCase):
 
         # Verify shared loader latches NVM guard BEFORE launching resident/worker modules on all 3 ports.
         common_loader = (ROOT / 'src/platform/common/port_loader.c').read_text(encoding='utf-8')
-        load_one = common_loader.split('static int load_one_entry(', 1)[1]
-        self.assertLess(load_one.index('int nvm_rc = fx_port_nvm_guard_latch();'),
-                        load_one.index('fx_resident_start('))
-        self.assertLess(load_one.index('int nvm_rc = fx_port_nvm_guard_latch();'),
-                        load_one.index('start_worker_module('))
+        for fn in ('static int load_one_entry(', 'static void load_from_bootpkg('):
+            body = common_loader.split(fn, 1)[1].split('\n}', 1)[0]
+            latch = body.index('int nvm_rc = fx_port_nvm_guard_latch();')
+            self.assertLess(latch, body.index('start_resident_module('))
+            self.assertLess(latch, body.index('start_worker_module('))
 
 
 if __name__ == '__main__':

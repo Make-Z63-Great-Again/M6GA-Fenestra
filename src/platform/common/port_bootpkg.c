@@ -1,9 +1,16 @@
 #include "port_bootpkg.h"
 #include "fenestra_memory.h"
 #include "fenestra_module.h"
+#include "fenestra_sha256.h"
 #include "port_card_dma.h"
 #ifndef FX_BOOTPKG_HOST_TEST
 #include "port_state.h"
+#endif
+
+#ifdef FX_CARD_PORT_INPUTS
+extern int fx_card_port_boot_aborted(void);
+#else
+static int fx_card_port_boot_aborted(void) { return 0; }
 #endif
 
 static const uint8_t k_bootpkg_magic[8] = {'F', 'X', 'B', 'P', 'K', 'G', '0', '1'};
@@ -79,8 +86,8 @@ static FxResult parse_entries(const uint8_t *raw, uint32_t data_start,
                               uint32_t total_bytes, uint32_t count,
                               FxBootPkgEntry *entries, uint32_t *max_end_out) {
     uint32_t max_end = data_start;
-    uint8_t digest[32];
     for (uint32_t i = 0u; i < count; ++i) {
+        if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
         const uint8_t *rec = raw + FX_BOOTPKG_HEADER_BYTES + i * FX_BOOTPKG_ENTRY_BYTES;
         FxBootPkgEntry *e = &entries[i];
         if (!parse_stem(rec, e->stem, e->file)) return FX_INTEGRITY;
@@ -104,9 +111,8 @@ static FxResult parse_entries(const uint8_t *raw, uint32_t data_start,
             if (e->offset < prev_end && entries[j].offset < end) return FX_BOUNDS;
         }
         if (end > max_end) max_end = end;
+        /* The worker or resident checks this pin on its private copy before execution. */
         memcpy(e->sha256, rec + 64u, 32u);
-        fx_sha256(raw + e->offset, e->size, digest);
-        if (memcmp(digest, e->sha256, 32u) != 0) return FX_INTEGRITY;
     }
     *max_end_out = max_end;
     return FX_OK;
@@ -126,7 +132,17 @@ FxResult fx_port_bootpkg_parse(const uint8_t *raw, uint32_t raw_bytes,
     if (r != FX_OK) return r;
     if (total_bytes != raw_bytes) return FX_BOUNDS;
     uint8_t body_digest[32];
-    fx_sha256(raw + FX_BOOTPKG_HEADER_BYTES, total_bytes - FX_BOOTPKG_HEADER_BYTES, body_digest);
+    FxSha256 body;
+    fx_sha256_init(&body);
+    for (uint32_t off = FX_BOOTPKG_HEADER_BYTES; off < total_bytes;) {
+        if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+        uint32_t n = total_bytes - off;
+        if (n > 32768u) n = 32768u;
+        r = fx_sha256_update(&body, raw + off, n);
+        if (r != FX_OK) return r;
+        off += n;
+    }
+    fx_sha256_final(&body, body_digest);
     if (memcmp(body_digest, raw + 72u, 32u) != 0) return FX_INTEGRITY;
     uint32_t data_start = FX_BOOTPKG_HEADER_BYTES + table_bytes;
     uint32_t max_end = data_start;
@@ -168,25 +184,17 @@ static int min_port_ok(uint32_t min_port_ver) {
     return port_ver && fx_port_version_compare(port_ver, min_port_ver) >= 0;
 }
 
-FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
-                                   const uint8_t identity[32], uint64_t capabilities,
-                                   FxDiscoveredModule *out) {
-    if (!pkg || !pkg->raw || !identity || !out || index >= pkg->count) return FX_ARGUMENT;
-    memset(out, 0, sizeof(*out));
-    const FxBootPkgEntry *e = &pkg->entries[index];
-    uint32_t want = e->size < FX_MODULE_HEADER_MAX ? e->size : FX_MODULE_HEADER_MAX;
+FxResult fx_port_preflight_header(const uint8_t *header, uint32_t available, uint32_t size,
+                                  const uint8_t identity[32], uint64_t capabilities,
+                                  FxDiscoveredModule *out) {
     FxModule meta;
-    FxResult r = fx_module_preflight_metadata(pkg->raw + e->offset, want, e->size,
-                                              identity, capabilities, &meta, 0);
+    FxResult r = fx_module_preflight_metadata(header, available, size, identity, capabilities, &meta, 0);
     if (r != FX_OK) return r;
     if (!min_port_ok(meta.min_port_version)) return FX_CAPABILITY;
     if (meta.entry_abi != FX_MODULE_ENTRY_SERVICES && meta.entry_abi != FX_MODULE_ENTRY_NATIVE)
         return FX_CAPABILITY;
     if ((meta.required_capabilities & ~capabilities) != 0u) return FX_CAPABILITY;
-    memcpy(out->id, e->stem, FX_BOOTPKG_NAME_BYTES);
-    memcpy(out->file, e->file, FX_MODULE_FILE_BYTES);
-    memcpy(out->digest, e->sha256, 32u);
-    out->bytes = e->size;
+    out->bytes = size;
     out->image_bytes = meta.bytes;
     out->required = (uint32_t)meta.required_capabilities;
     out->optional = meta.optional_capabilities;
@@ -194,8 +202,22 @@ FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
     out->entry_abi = meta.entry_abi;
     out->period_ms = meta.period_ms ? meta.period_ms : FX_MODULE_PERIOD_DEFAULT;
     out->budget_ms = meta.budget_ms ? meta.budget_ms : FX_MODULE_BUDGET_DEFAULT;
+    return FX_OK;
+}
+
+FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
+                                   const uint8_t identity[32], uint64_t capabilities,
+                                   FxDiscoveredModule *out) {
+    if (!pkg || !pkg->raw || !identity || !out || index >= pkg->count) return FX_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+    const FxBootPkgEntry *e = &pkg->entries[index];
+    uint32_t want = e->size < FX_MODULE_HEADER_MAX ? e->size : FX_MODULE_HEADER_MAX;
+    FxResult r = fx_port_preflight_header(pkg->raw + e->offset, want, e->size, identity, capabilities, out);
+    if (r != FX_OK) return r;
+    memcpy(out->id, e->stem, FX_BOOTPKG_NAME_BYTES);
+    memcpy(out->file, e->file, FX_MODULE_FILE_BYTES);
+    memcpy(out->digest, e->sha256, 32u);
     out->enabled = 1u;
-    out->preflight_only = 0u;
     return FX_OK;
 }
 
@@ -246,6 +268,7 @@ static FxResult card_dir_open(void *context) {
 }
 
 static FxResult card_dir_next(void *context, FxModuleDirectoryEntry *out) {
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     FxPortCardDir *d = context;
     uint8_t data[0x220] __attribute__((aligned(8))) = {0};
     uint32_t r = fx_port_card_dir_next(d->fd, data);
@@ -270,8 +293,10 @@ uint32_t fx_port_card_read_loop(int32_t fd, uint8_t *out, uint32_t target, uint3
     uint32_t calls = 0u;
     FxPortRawCardReadFn raw_read = FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn);
     while (*bytes < target) {
-        if (++calls > max_calls) return 1u;
+        if (++calls > max_calls || fx_card_port_boot_aborted()) return 1u;
         uint32_t done = 0u, room = target - *bytes;
+        uint32_t chunk = bounce && bounce_cap ? bounce_cap : FX_PORT_CARD_BOUNCE_BYTES;
+        if (room > chunk) room = chunk;
         uint32_t err = (bounce && bounce_cap)
             ? fx_port_card_read_bounced_buf(raw_read, fd, out + *bytes, room, &done, bounce, bounce_cap)
             : fx_port_card_read_bounced(raw_read, fd, out + *bytes, room, &done);
@@ -310,6 +335,7 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
     if (!out) return FX_ARGUMENT;
     memset(out, 0, sizeof(*out));
     if (!identity) return FX_ARGUMENT;
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     char path[96];
     fx_port_module_file_path(path, (uint32_t)sizeof(path), "BOOTPKG.BIN");
     int32_t fd = fx_port_card_open(path, 0, 0);
@@ -351,6 +377,7 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
         if (raw) fx_port_release(raw);
         return FX_CLOSE;
     }
+    if (fx_card_port_boot_aborted()) r = FX_INTERRUPTED;
     if (r == FX_OK) r = fx_port_bootpkg_parse(raw, total_bytes, identity, out);
     if (r != FX_OK) {
         if (raw) fx_port_release(raw);

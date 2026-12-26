@@ -1,6 +1,7 @@
 #include "port_worker.h"
 #include "fenestra_memory.h"
 #include "fenestra_platform.h"
+#include "fenestra_platform_native.h"
 #include "fenestra_native_ui_callbacks.h"
 #include "fenestra_resources.h"
 #include "fenestra_extensions.h"
@@ -158,12 +159,14 @@ static void worker_step_shutdown(FxPortModuleWorker *w,FxPlatformOwner *owner) {
     if(worker_stop_grace_step(w,cur_phase,now))return;
     FxResult r=fx_service_stop(&w->service);
     if(r==FX_OK) {
-        (void)fx_port_session_close(w->session);
+        if(fx_port_session_close(w->session)!=FX_OK){fault_worker(w,FX_BUSY);return;}
         atomic_store_explicit(&w->phase,FX_PORT_WORKER_QUIESCED,memory_order_release);
         if(w->ready_wait)fx_worker_wait_signal(w->ready_wait);
         for(;;) {
+            uint64_t ticket=fx_worker_wait_ticket(&w->wait);
+            if(atomic_load_explicit(&w->phase,memory_order_acquire)==FX_PORT_WORKER_LOADING)return;
             fx_native_scene_poll(owner);
-            park(w,fx_worker_wait_ticket(&w->wait),fx_native_scene_needs_poll(owner)?1u:UINT32_MAX);
+            park(w,ticket,fx_native_scene_needs_poll(owner)?1u:UINT32_MAX);
         }
     }
     if(r!=FX_BUSY)fault_worker(w,r);
@@ -229,7 +232,14 @@ static void run(void *context) {
             else park(w,loop_ticket,fx_native_scene_needs_poll(owner)?1u:UINT32_MAX);
             continue;
         }
-        if(atomic_load_explicit(&w->shutdown,memory_order_acquire)){worker_step_shutdown(w,owner);continue;}
+        if(atomic_load_explicit(&w->shutdown,memory_order_acquire)){
+            worker_step_shutdown(w,owner);
+            if(atomic_load_explicit(&w->phase,memory_order_acquire)==FX_PORT_WORKER_LOADING){
+                platform=&((FxPortServices *)w->service.backend.context)->platform;
+                if(!worker_init_session(w,platform))return;
+            }
+            continue;
+        }
         uint64_t now=clock_ms();
         uint32_t period_ms=worker_period_ms(w,owner);
         uint32_t budget_ms=worker_budget_ms(w,owner);
@@ -251,6 +261,33 @@ static void run(void *context) {
     }
 }
 uint32_t fx_port_worker_bytes(void){return (uint32_t)sizeof(FxPortModuleWorker);}
+static int worker_entry_valid(const FxDiscoveredModule *entry,uint32_t capabilities);
+FxResult fx_port_worker_restart(FxPortModuleWorker *w,const FxDiscoveredModule *entry,
+                                uint32_t generation,const uint8_t *data) {
+    if(fx_port_worker_phase(w)!=FX_PORT_WORKER_QUIESCED || !worker_entry_valid(entry,w->service.capabilities) ||
+       !generation || generation<=w->service.generation || entry->bytes!=w->entry.bytes ||
+       entry->image_bytes!=w->entry.image_bytes || entry->entry_abi!=w->entry.entry_abi ||
+       entry->required!=w->entry.required || entry->optional!=w->entry.optional ||
+       memcmp(&entry->stacks,&w->entry.stacks,sizeof(entry->stacks)) ||
+       memcmp(entry->file,w->entry.file,sizeof(entry->file)))return FX_STALE;
+    FxServiceBackend backend=w->service.backend;
+    FxPlatformOwner *p=&((FxPortServices *)backend.context)->platform;
+    FxResult r=fx_platform_reopen(p,generation);
+    if(r!=FX_OK)return r;
+    r=fx_port_session_reopen(w->session,&w->buffers);
+    if(r!=FX_OK){(void)fx_platform_stop(p,0u);return r;}
+    if(p->accounting)p->accounting->generation=generation;
+    w->entry=*entry;w->pkg_data=data;w->pkg_bytes=data?entry->bytes:0u;
+    w->pace=(FxWorkerPace){0};
+    w->stop_deadline=w->stop_grace_deadline=0u;w->stop_notified=w->stop_steps=0u;
+    w->wait.period_ms=entry->period_ms;w->return_valid=0u;w->module_result=INT32_MIN;
+    atomic_store(&w->action,0u);atomic_store(&w->shutdown,0u);
+    fx_service_init(&w->service,p->owner,generation,p->capabilities,backend);
+    w->service.wake_context=&w->wait;w->service.wake_callback=fx_worker_wait_signal;
+    atomic_store_explicit(&w->phase,FX_PORT_WORKER_LOADING,memory_order_release);
+    fx_worker_wait_signal(&w->wait);
+    return FX_OK;
+}
 static int worker_entry_valid(const FxDiscoveredModule *entry,uint32_t capabilities) {
     if(!entry || !entry->enabled || !fx_module_stacks_valid(entry->stacks) ||
        entry->bytes<=128u || entry->bytes>FX_NATIVE_MODULE_PACKAGE_LIMIT ||
