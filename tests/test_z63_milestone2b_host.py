@@ -247,7 +247,8 @@ int fx_z63_debug_ctrl_owns_queued(FxPortState *s, FxPtp *p) { (void)s; (void)p; 
 FxResult fx_z63_debug_ctrl_resource(void *c, uint32_t op, const FxNamedBinding *b, FxPlatformOwner *o, uint64_t t, uint64_t *ck, const FxServiceRequest *q, FxServiceReply *a) {
     (void)c; (void)op; (void)b; (void)o; (void)t; (void)ck; (void)q; (void)a; return FX_OK;
 }
-void fx_z63_gate_boot_from_card(FxPortState *s) { atomic_store(&fx_z63_fs(s)->gate.booted, 1u); }
+static unsigned gate_reads;
+void fx_z63_gate_boot_from_card(FxPortState *s) { ++gate_reads; atomic_store(&fx_z63_fs(s)->gate.booted, 1u); }
 int fx_z63_gate_save_to_card(FxPortState *s) { (void)s; return 0; }
 static int font_calls, video_calls, photo_calls;
 void fx_z63_refresh_pending_menu(FxPortState *s) { (void)s; }
@@ -360,7 +361,10 @@ int main(void) {
 
     /* 2. Existing config (slot != UINT32_MAX): first_boot_synced stays 0 */
     FxZ63FeatureState *fs = fx_z63_fs(&st);
-    atomic_store(&fs->gate.booted, 1u);
+    assert(!gate_reads);
+    fx_z63_feature_hooks.on_loader_ready(&st);
+    fx_z63_feature_hooks.on_loader_ready(&st);
+    assert(gate_reads == 1 && atomic_load(&fs->gate.booted) && !font_calls);
     atomic_store(&fs->gate.master_on, 1u);
     memset(&g_startup, 0, sizeof(g_startup));
     atomic_store(&g_startup.phase, FX_STARTUP_READY);
@@ -390,7 +394,9 @@ int main(void) {
     atomic_store(&st.activation, 1u);
     atomic_store(&st.phase, 2u);
     atomic_store(&g_startup.phase, FX_STARTUP_RUNNING);
-    for (int i = 0; i < 25; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
+    fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(!font_calls);
+    for (int i = 0; i < 24; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
     assert(font_calls == 1 && video_calls == 1 && photo_calls == 2);
 
     fx_z63_feature_hooks.on_state_free(&st);

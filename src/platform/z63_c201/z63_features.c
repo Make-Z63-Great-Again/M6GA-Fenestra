@@ -289,7 +289,7 @@ static const char *z63_module_subdir(FxPortState *s) {
     return fs->plugins_dir_exists ? "PLUGINS" : 0;
 }
 
-static void deferred_menu_tick(FxPortState *s, FxZ63FeatureState *fs, FxStartupService *startup, int mounted) {
+static void deferred_menu_tick(FxPortState *s, FxZ63FeatureState *fs, FxStartupService *startup) {
     if (fs->native_ready != 31u || atomic_load(&fs->native_reset)) {
         uint64_t start = fx_load_ticks_now();
         native_menu_tick(fs);
@@ -299,7 +299,7 @@ static void deferred_menu_tick(FxPortState *s, FxZ63FeatureState *fs, FxStartupS
     int loading = fs->first_boot_synced && !atomic_load_explicit(&s->activation, memory_order_acquire) &&
         (atomic_load(&startup->command) || (atomic_load(&startup->desired) & FX_STARTUP_AUTO));
     if (fs->font.retry_ticks && !--fs->font.retry_ticks) fs->font.autoload_done = 0u;
-    if (mounted && !loading && !fs->font.autoload_done &&
+    if (fs->native_ticks >= 5u && !loading && !fs->font.autoload_done &&
         (atomic_load_explicit(&s->phase, memory_order_acquire) == 2u ||
          atomic_load_explicit(&s->boot_settled, memory_order_acquire)) &&
         !atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) {
@@ -313,25 +313,23 @@ static void deferred_menu_tick(FxPortState *s, FxZ63FeatureState *fs, FxStartupS
     }
 }
 
+static void z63_on_loader_ready(FxPortState *s) {
+    /* Publish saved switches before any worker can register or persist defaults. */
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || fx_port_media_removed() || atomic_load(&fs->gate.booted)) return;
+    uint64_t start = fx_load_ticks_now();
+    fx_z63_gate_boot_from_card(s);
+    fs->boot_log.gate_ticks += fx_load_ticks_now() - start;
+}
+
 static void z63_on_loader_tick(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
-    if (!fs) return;
-#ifdef FX_CARD_PORT_INPUTS
-    int mounted = fx_card_port_card_mounted();
-#else
-    int mounted = 1;
-#endif
+    if (!fs || fx_port_media_removed()) return;
     FxStartupService *startup = fx_port_core_startup(s);
     if (fx_startup_service_shutting_down(startup)) return;
     if (!atomic_load_explicit(&s->menu_attached, memory_order_acquire) &&
         fs->menu_ticks < 500u && fs->menu_ticks++ % 10u == 0u)
         fx_port_try_install_menu();
-    if (mounted && !atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) {
-        uint64_t start = fx_load_ticks_now();
-        fx_z63_gate_boot_from_card(s);
-        fs->boot_log.gate_ticks += fx_load_ticks_now() - start;
-        fx_port_refresh_core(s);
-    }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) &&
         !fs->first_boot_synced &&
@@ -356,11 +354,11 @@ static void z63_on_loader_tick(FxPortState *s) {
         fx_z63_refresh_pending_menu(s);
         if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
             atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
-            deferred_menu_tick(s, fs, startup, mounted);
+            deferred_menu_tick(s, fs, startup);
         }
     }
     if (fx_startup_service_shutting_down(startup)) return;
-    if (mounted && atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
+    if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         (void)fx_z63_gate_save_to_card(s);
         fx_port_refresh_core(s);
     }
@@ -370,7 +368,7 @@ static void z63_on_loader_tick(FxPortState *s) {
         fx_z63_opengate_tick();
     }
 #ifdef FX_CARD_PORT_INPUTS
-    if (mounted && fs->boot_log.written != 7u && fs->boot_log.retries < 3u && !fx_startup_service_shutting_down(startup))
+    if (fs->boot_log.written != 7u && fs->boot_log.retries < 3u && !fx_startup_service_shutting_down(startup))
         fx_z63_boot_log_tick(s, fs);
 #endif
 }
@@ -436,6 +434,7 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .lookup_page = fx_z63_lookup_page,
     .row_value = fx_z63_row_value,
     .on_shutdown_stop = z63_on_shutdown_stop,
+    .on_loader_ready = z63_on_loader_ready,
     .on_loader_tick = z63_on_loader_tick,
     .platform_view = z63_platform_view,
     .module_subdir = z63_module_subdir,

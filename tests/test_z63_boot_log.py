@@ -41,7 +41,13 @@ uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done
     return 0;
 }
 uint32_t test_card_close(int32_t fd) { ++closes; return 0; }
-static void tick(void) { for (int i=0;i<30;++i) fx_z63_boot_log_tick(&state, &fs); }
+static void tick(void) {
+    for (int i=0;i<32;++i) {
+        unsigned before=closes;
+        fx_z63_boot_log_tick(&state, &fs);
+        assert(closes-before<=1);
+    }
+}
 int main(void) {
     FxPortModuleWorker *workers[] = {(void *)1}; FxResident *residents[] = {0};
     state.workers=workers; state.residents=residents; state.modules=1; state.load_start=1;

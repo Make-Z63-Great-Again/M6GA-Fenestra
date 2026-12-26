@@ -110,11 +110,12 @@ void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs) {
     static const char names[][13] = {"LOADTIME.TXT", "BOOTREC.TXT", "BOOTDIAG.TXT"};
     FxZ63BootLog *log = &fs->boot_log;
     if (log->written == 7u || (!atomic_load(&s->boot_settled) && atomic_load(&s->phase) != 3u)) return;
-    /* Let worker INIT and deferred menus run. Retry only missing files. */
-    if (++log->ticks < 30u || !live(s)) return;
+    /* Keep the three writes on separate loader ticks. Retry only missing files. */
+    if (log->ticks < 29u) { ++log->ticks; return; }
+    if (!live(s)) return;
     uint64_t hz = fx_load_frq_hz();
     Text t;
-    for (uint32_t i = 0u; i < 3u; ++i) {
+    for (uint32_t i = log->ticks - 29u; i < 3u; ++i) {
         if (log->written & (1u << i)) continue;
         t.n = 0u;
 #ifdef FX_PORT_VERSION_STR
@@ -142,6 +143,7 @@ void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs) {
         if (i == 2u) diagnostics(&t, s, fs);
         put(&t, "\r\n");
         if (save(s, names[i], &t)) log->written |= 1u << i;
+        if (i < 2u) { log->ticks = 30u + i; return; }
     }
     log->ticks = 0u;
     ++log->retries;
