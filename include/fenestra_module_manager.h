@@ -8,7 +8,7 @@
 #define FX_MANAGER_FILTER_BYTES 128u /* UTF-8 search filter (127 bytes + NUL; SL-32). */
 typedef struct {
     char id[FX_MODULE_ID_BYTES],file[FX_MODULE_FILE_BYTES];
-    uint32_t present,enabled,current,valid,error,bytes,required,image_bytes;
+    uint32_t present,enabled,current,valid,error,bytes,required,image_bytes,min_port_version;
     uint8_t digest[32];
 } FxManagedModule;
 typedef struct {
@@ -37,8 +37,10 @@ typedef struct {
     uint32_t filtered_count,view_slots[FX_MANAGED_ROWS];
     uint32_t search_revision,search_ready;
     uint64_t search_serial_floor;
+    uint32_t port_version; /* packed running Port SemVer; 0 = skip min_port check */
 } FxModuleManager;
 FxResult fx_module_manager_init(FxModuleManager *,const FxPlatform *,const FxModuleManagerIO *,int activated);
+void fx_module_manager_set_port_version(FxModuleManager *,uint32_t packed_version);
 /* Trusted one-time activation attachment. Contention queues the seed for the
  * current lock holder; it never denies manager IO or activation. */
 FxResult fx_module_manager_account(FxModuleManager *,FxAllocationObserver indexes,FxAllocationObserver packages);

@@ -59,7 +59,7 @@ FxAboutState *fx_port_about_ensure(FxPortState *s) {
 }
 
 #ifndef FX_PORT_VERSION_STR
-#define FX_PORT_VERSION_STR "v0.4.0-dev.1"
+#define FX_PORT_VERSION_STR "v0.4.0-alpha.4"
 #endif
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE

@@ -80,6 +80,10 @@ static FxResult inspect(FxModuleManager *m,FxManagedModule *e,uint64_t size) {
     FxResult r=fx_module_directory_inspect_accounted(&m->io.directory,e->file,size,m->firmware,m->capabilities,
         m->io.memory,m->scratch,sizeof(m->scratch),&module,NULL,m->inspect_observer);
     if(r!=FX_OK)return r;
+    e->min_port_version=module.min_port_version;
+    if(module.min_port_version &&
+       (!m->port_version || fx_port_version_compare(m->port_version,module.min_port_version)<0))
+        return FX_CAPABILITY;
     e->valid=1u;e->error=0u;e->bytes=(uint32_t)size;e->image_bytes=module.bytes;
     e->required=(uint32_t)module.required_capabilities;return FX_OK;
 }
@@ -93,9 +97,13 @@ static FxResult preflight_scan(FxModuleManager *m,FxManagedModule *e,uint64_t si
     FxModule module;
     r=fx_module_preflight_metadata(hdr,got,size,m->firmware,m->capabilities,&module,0);
     if(r!=FX_OK)return r;
+    e->min_port_version=module.min_port_version;
     if(module.entry_abi!=FX_MODULE_ENTRY_SERVICES && module.entry_abi!=FX_MODULE_ENTRY_NATIVE)
         return FX_CAPABILITY;
     if((module.required_capabilities & ~(uint64_t)m->capabilities)!=0u)
+        return FX_CAPABILITY;
+    if(module.min_port_version &&
+       (!m->port_version || fx_port_version_compare(m->port_version,module.min_port_version)<0))
         return FX_CAPABILITY;
     e->valid=1u;e->error=0u;e->bytes=(uint32_t)size;e->image_bytes=module.bytes;
     e->required=(uint32_t)module.required_capabilities;return FX_OK;
@@ -160,6 +168,36 @@ static void project(FxModuleManager *m) {
         }
     }
 }
+static void format_row_text(const FxModuleManager *m,const FxManagedModule *e,
+                            char label[FX_UI_TEXT],const char **why_out,char why_buf[FX_UI_TEXT]) {
+    const char *why=!e->present?"Not on card":e->error==FX_CAPABILITY?"Incompatible":e->error?"Invalid module":!e->valid?"Not checked":
+        m->activated && e->current!=e->enabled?"After restart":"";
+    int port_too_old=(e->error==FX_CAPABILITY && e->min_port_version &&
+        (!m->port_version || fx_port_version_compare(m->port_version,e->min_port_version)<0));
+    copy_text(label,e->id,FX_UI_TEXT);
+    if(port_too_old) {
+        char req[24]={0},have[24]={0};
+        fx_port_version_format(e->min_port_version,req,(uint32_t)sizeof(req));
+        if(m->port_version) fx_port_version_format(m->port_version,have,(uint32_t)sizeof(have));
+        else copy_text(have,"unknown",(uint32_t)sizeof(have));
+        uint32_t p=0u;
+        copy_text(why_buf+p,"Need Port ",FX_UI_TEXT-p);while(why_buf[p])++p;
+        copy_text(why_buf+p,req,FX_UI_TEXT-p);while(why_buf[p])++p;
+        copy_text(why_buf+p,"+ (have ",FX_UI_TEXT-p);while(why_buf[p])++p;
+        copy_text(why_buf+p,have,FX_UI_TEXT-p);while(why_buf[p])++p;
+        copy_text(why_buf+p,")",FX_UI_TEXT-p);
+        why=why_buf;
+        uint32_t n=0u;while(label[n])++n;
+        copy_text(label+n," (need ",FX_UI_TEXT-n);while(label[n])++n;
+        copy_text(label+n,req,FX_UI_TEXT-n);while(label[n])++n;
+        copy_text(label+n,"+)",FX_UI_TEXT-n);
+    } else if(e->error) {
+        uint32_t n=0u;while(label[n])++n;
+        copy_text(label+n,e->error==FX_CAPABILITY?" (incompatible)":" (invalid)",FX_UI_TEXT-n);
+    }
+    if(!label[0])copy_text(label," ",FX_UI_TEXT);
+    *why_out=why;
+}
 static void publish(FxModuleManager *m) {
     m->ui_pending=1u;
     m->filtered_count=matched_count(m);uint32_t pages=pages_for(m->filtered_count);
@@ -178,19 +216,13 @@ static void publish(FxModuleManager *m) {
     project(m);
     for(uint32_t i=0;i<FX_MANAGED_ROWS;++i) {
         FxManagedModule empty={0};FxManagedModule *e=i<m->view_count?&m->entries[m->view_slots[i]]:&empty;
-        const char *why=!e->present?"Not on card":e->error==FX_CAPABILITY?"Incompatible":e->error?"Invalid module":!e->valid?"Not checked":
-            m->activated && e->current!=e->enabled?"After restart":"";
+        char why_buf[FX_UI_TEXT]={0},label[FX_UI_TEXT]={0};const char *why="";
+        format_row_text(m,e,label,&why,why_buf);
         /* Invalid files can still be disabled. Never silently load them. */
         /* Card membership and session residency are different: removing a
          * file never unloads its code or callbacks from the current session. */
         uint32_t flags=(e->present || (m->activated && e->current))?FX_UI_VISIBLE:0u;
         if(e->present && !m->uncertain && !m->loading && (!e->error || e->enabled))flags|=FX_UI_ENABLED;
-        char label[FX_UI_TEXT]={0};copy_text(label,e->id,sizeof(label));
-        if(e->error) {
-            uint32_t n=0;while(label[n])++n;
-            copy_text(label+n,e->error==FX_CAPABILITY?" (incompatible)":" (invalid)",sizeof(label)-n);
-        }
-        if(!label[0])copy_text(label," ",sizeof(label));
         int remapped=!m->rows[i].revision || memcmp(m->rows[i].id,e->id,FX_MODULE_ID_BYTES)!=0;
         if(put(m,4u+i,FX_UI_SWITCH,label,why,e->enabled,flags)!=FX_OK)return;
         if(remapped){memcpy(m->rows[i].id,e->id,FX_MODULE_ID_BYTES);m->rows[i].revision=m->last_ui_revision;
@@ -229,6 +261,11 @@ FxResult fx_module_manager_init(FxModuleManager *m,const FxPlatform *p,const FxM
     r=fx_platform_init(&m->ui,p,65535u,1u,FX_SDK_CAPS);
     if(r==FX_OK)publish(m);
     return r;
+}
+void fx_module_manager_set_port_version(FxModuleManager *m,uint32_t packed_version) {
+    if(!m)return;
+    if(acquire(m)){m->port_version=packed_version;release(m);}
+    else m->port_version=packed_version;
 }
 static FxResult scan_locked(FxModuleManager *m) {
     if(m->uncertain)return FX_CLOSE;

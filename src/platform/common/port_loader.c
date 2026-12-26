@@ -55,7 +55,14 @@ static FxResult single_open_preflight(SingleOpenCtx *sc, FxPortCardDir *dir, FxD
     FxModule meta;
     FxResult chk = fx_module_preflight_metadata(sc->hdr, sc->hdr_bytes, entry->bytes,
                                                 firmware, capabilities, &meta, 0);
-    if (chk != FX_OK || (meta.entry_abi != FX_MODULE_ENTRY_SERVICES && meta.entry_abi != FX_MODULE_ENTRY_NATIVE) ||
+    uint32_t port_ver = 0u;
+#ifdef FX_PORT_VERSION_STR
+    (void)fx_port_version_parse(FX_PORT_VERSION_STR, &port_ver);
+#endif
+    int port_too_old = (chk == FX_OK && meta.min_port_version &&
+                        (!port_ver || fx_port_version_compare(port_ver, meta.min_port_version) < 0));
+    if (chk != FX_OK || port_too_old ||
+        (meta.entry_abi != FX_MODULE_ENTRY_SERVICES && meta.entry_abi != FX_MODULE_ENTRY_NATIVE) ||
         (meta.required_capabilities & ~capabilities) != 0u) {
         FxResult cr = single_open_close(sc);
         return cr != FX_OK ? cr : (chk != FX_OK ? chk : FX_CAPABILITY);

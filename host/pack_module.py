@@ -34,10 +34,12 @@ from module_header import (
     HEADER_FLAG_INIT_ARRAY,
     HEADER_FLAG_KNOWN_MANDATORY,
     HEADER_FLAG_SCHEDULE,
+    HEADER_FLAG_MIN_PORT,
     INIT_ARRAY_MAX,
     PERIOD_MAX,
     PERIOD_MIN,
     PORTABLE_IDENTITY,
+    parse_port_version,
     validate_package,
 )
 
@@ -117,7 +119,7 @@ def _read_u64_in_segments(segments, addr: int) -> int:
 def pack(elf: bytes, firmware: bytes, capabilities: int = 0, *, entry_abi: int = 0,
          native_stack_bytes=None, user_stack_bytes=None, nor_decls=None,
          optional_capabilities: int = 0, header_flags: int = 0, extra_header: bytes = b"",
-         period_ms: int = 0, budget_ms: int = 0):
+         period_ms: int = 0, budget_ms: int = 0, min_port_version: int = 0):
     if type(entry_abi) is not int or entry_abi not in (0,1,2):raise ValueError('unsupported module entry ABI')
     if period_ms and not (PERIOD_MIN <= period_ms <= PERIOD_MAX):
         raise ValueError(f"period_ms must be in {PERIOD_MIN}..{PERIOD_MAX}")
@@ -260,21 +262,26 @@ def pack(elf: bytes, firmware: bytes, capabilities: int = 0, *, entry_abi: int =
     relocations.sort()
     if len(relocations) > RELOCATION_LIMIT:
         raise ValueError("too many relocations")
-    if period_ms or budget_ms or init_array_count:
+    if min_port_version and (not isinstance(min_port_version, int) or not 0 < min_port_version <= 0xffffffff or (min_port_version & 0xff) > 191):
+        raise ValueError("invalid min_port_version")
+    if period_ms or budget_ms or init_array_count or min_port_version:
         if extra_header:
-            raise ValueError("cannot combine extra_header with schedule/init_array structured extensions")
+            raise ValueError("cannot combine extra_header with schedule/init_array/min_port structured extensions")
         if entry_abi == 0:
-            raise ValueError("schedule/init_array extensions require entry_abi >= 1")
+            raise ValueError("schedule/init_array/min_port extensions require entry_abi >= 1")
         ext_extra = bytearray()
+        if period_ms or budget_ms:
+            header_flags |= HEADER_FLAG_SCHEDULE
         if init_array_count:
             if entry_abi != 2:
                 raise ValueError("FX_MODULE_HEADER_FLAG_INIT_ARRAY is supported only for entry_abi == 2 (native resident)")
             header_flags |= HEADER_FLAG_INIT_ARRAY
-            if period_ms or budget_ms:
-                header_flags |= HEADER_FLAG_SCHEDULE
+        if min_port_version:
+            header_flags |= HEADER_FLAG_MIN_PORT
+            ext_extra += struct.pack("<IIIIII", period_ms, budget_ms, init_array_offset, init_array_count, min_port_version, 0)
+        elif init_array_count:
             ext_extra += struct.pack("<IIII", period_ms, budget_ms, init_array_offset, init_array_count)
         else:
-            header_flags |= HEADER_FLAG_SCHEDULE
             ext_extra += struct.pack("<II", period_ms, budget_ms)
         extra_header = bytes(ext_extra)
     if nor_decls:
@@ -313,6 +320,8 @@ def main():
                         help=f'advisory worker poll period hint in ms ({PERIOD_MIN}..{PERIOD_MAX})')
     parser.add_argument('--budget-ms', type=int, default=None,
                         help=f'advisory worker tick budget hint in ms ({BUDGET_MIN}..{BUDGET_MAX})')
+    parser.add_argument('--min-port-version', default=None,
+                        help='minimum required Port SemVer (e.g. v0.4.0-alpha.4)')
     parser.add_argument('--nor', action='append', default=[], help='declare external .nor file relative to FENESTRA/')
     args = parser.parse_args()
     if args.period_ms is not None and not (PERIOD_MIN <= args.period_ms <= PERIOD_MAX):
@@ -329,10 +338,12 @@ def main():
     if fw_hex != expected_id:
         parser.error("module identity differs from selected target")
     try:
+        min_port = parse_port_version(args.min_port_version) if args.min_port_version else 0
         value = pack(args.elf.read_bytes(), bytes.fromhex(fw_hex), int(args.capabilities, 0),
                      entry_abi={'legacy':0,'services':1,'native':2}[args.entry_abi], native_stack_bytes=args.native_stack_bytes,
                      user_stack_bytes=args.user_stack_bytes, nor_decls=args.nor or None,
-                     period_ms=args.period_ms or 0, budget_ms=args.budget_ms or 0)
+                     period_ms=args.period_ms or 0, budget_ms=args.budget_ms or 0,
+                     min_port_version=min_port)
     except (OSError, ValueError, struct.error) as exc:
         parser.error(str(exc))
     if not args.portable and PROFILES[args.target].get('require_legacy_c110_pin'):

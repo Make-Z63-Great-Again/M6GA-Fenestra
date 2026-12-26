@@ -89,6 +89,8 @@ def main(argv=None):
                    help=f'advisory worker poll period hint in ms ({PERIOD_MIN}..{PERIOD_MAX})')
     p.add_argument('--budget-ms', type=int, default=None,
                    help=f'advisory worker tick budget hint in ms ({BUDGET_MIN}..{BUDGET_MAX})')
+    p.add_argument('--min-port-version', default=None,
+                   help='minimum required Port SemVer embedded in .wlm header (e.g. v0.4.0-alpha.4)')
     p.add_argument('--target', choices=tuple(PROFILES), default=default_target())
     p.add_argument('--portable', action='store_true',
                    help='build a cross-target portable EL0 service-ABI .wlm (forbids --native and FX_SDK_NATIVE; allows multi-target FNOR v2 --nor)')
@@ -242,10 +244,13 @@ def main(argv=None):
                     digest = hashlib.sha256(raw_nor).digest()
                 nor_decls.append(dict(path=norm_rel, sha256=digest, optional=args.nor_optional,
                                       multi_target=is_multi_target))
+        from module_header import parse_port_version
+        min_port_ver = parse_port_version(args.min_port_version) if args.min_port_version else 0
         data = pack(elf.read_bytes(), bytes.fromhex(identity), args.required, entry_abi=2 if args.native else 1,
                     native_stack_bytes=args.native_stack_bytes, user_stack_bytes=args.user_stack_bytes,
                     nor_decls=nor_decls, optional_capabilities=args.optional,
-                    period_ms=args.period_ms or 0, budget_ms=args.budget_ms or 0)
+                    period_ms=args.period_ms or 0, budget_ms=args.budget_ms or 0,
+                    min_port_version=min_port_ver)
         if args.portable:
             if data[24:56] != PORTABLE_IDENTITY:
                 raise ValueError('portable module identity differs')

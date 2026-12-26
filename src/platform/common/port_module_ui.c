@@ -471,6 +471,13 @@ uint32_t fx_port_manage_modules(void *p) {
             fx_port_release(m);
             return 0u;
         }
+#ifdef FX_PORT_VERSION_STR
+        {
+            uint32_t port_ver = 0u;
+            if (fx_port_version_parse(FX_PORT_VERSION_STR, &port_ver))
+                fx_module_manager_set_port_version(&m->manager, port_ver);
+        }
+#endif
         const FxPortHal *hal = fx_port_hal();
         if (hal->features && hal->features->module_subdir) {
             m->manager.io.directory.open = mgr_open_directory;

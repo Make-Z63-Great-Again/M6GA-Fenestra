@@ -5,10 +5,12 @@ HEADER_BASE = 128
 HEADER_EXT_MIN = 144
 HEADER_EXT_SCHED = 152
 HEADER_EXT_INIT = 160
+HEADER_EXT_PORT = 168
 HEADER_MAX = 256
 HEADER_FLAG_INIT_ARRAY = 1 << 1
+HEADER_FLAG_MIN_PORT = 1 << 2
 HEADER_FLAG_SCHEDULE = 1 << 17
-HEADER_FLAG_KNOWN_MANDATORY = HEADER_FLAG_INIT_ARRAY
+HEADER_FLAG_KNOWN_MANDATORY = HEADER_FLAG_INIT_ARRAY | HEADER_FLAG_MIN_PORT
 HEADER_FLAG_MANDATORY_MASK = 0x0000FFFF
 INIT_ARRAY_MAX = 1024
 PERIOD_MIN, PERIOD_MAX = 8, 5000
@@ -51,6 +53,51 @@ STACK_LIMIT = 8 * 1024 * 1024
 PORTABLE_IDENTITY = bytes.fromhex('291935340688d84ad805ade415ed1e13c18f760129bf3d2f228a91183d4281c7')
 
 
+def parse_port_version(text):
+    """Parse SemVer (e.g. '0.4.0-alpha.3' or 'v1.0.0') into packed u32 matching FX_LOADER_VERSION_PACK."""
+    import re
+    if not isinstance(text, str):
+        raise ValueError('min_port_version must be a string')
+    m = re.fullmatch(r'[vV]?(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?', text.strip())
+    if not m:
+        raise ValueError(f'invalid min_port_version: {text!r}')
+    maj, minor, pat = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if not (0 <= maj <= 255 and 0 <= minor <= 255 and 0 <= pat <= 255):
+        raise ValueError('min_port_version numeric component out of range (0..255)')
+    pre = 0
+    if m.group(4):
+        tag, num = m.group(4), int(m.group(5))
+        if not 1 <= num <= 63:
+            raise ValueError('min_port_version prerelease number out of range (1..63)')
+        pre = {'alpha': 0, 'beta': 63, 'rc': 127}[tag] + num
+    packed = (maj << 24) | (minor << 16) | (pat << 8) | pre
+    if packed == 0:
+        raise ValueError('min_port_version cannot be 0.0.0')
+    return packed
+
+
+def format_port_version(val):
+    maj, minor, pat, pre = (val >> 24) & 0xff, (val >> 16) & 0xff, (val >> 8) & 0xff, val & 0xff
+    base = f'v{maj}.{minor}.{pat}'
+    if pre == 0:
+        return base
+    if pre <= 63:
+        return f'{base}-alpha.{pre}'
+    if pre <= 127:
+        return f'{base}-beta.{pre - 63}'
+    return f'{base}-rc.{pre - 127}'
+
+
+def compare_port_version(a, b):
+    am, bm = a >> 8, b >> 8
+    if am != bm:
+        return -1 if am < bm else 1
+    ap, bp = a & 0xff, b & 0xff
+    ar = 255 if ap == 0 else ap
+    br = 255 if bp == 0 else bp
+    return -1 if ar < br else (1 if ar > br else 0)
+
+
 def stack_requirements(data):
     if entry_abi(data)==2:return 0,0
     if struct.unpack_from('<I', data, 8)[0] < 3:
@@ -89,6 +136,7 @@ def validate_package(data, identity, *, capabilities=ALL_CAPABILITIES_MASK):
     optional_caps, header_flags = 0, 0
     period_ms, budget_ms = 33, 100
     init_array_offset, init_array_count = 0, 0
+    min_port_version = 0
     if header_bytes > HEADER_BASE:
         optional_caps, header_flags, hdr_reserved = struct.unpack_from('<QII', data, HEADER_BASE)
         if hdr_reserved != 0:
@@ -115,6 +163,13 @@ def validate_package(data, identity, *, capabilities=ALL_CAPABILITIES_MASK):
             init_array_offset, init_array_count = struct.unpack_from('<II', data, 152)
             if not 1 <= init_array_count <= INIT_ARRAY_MAX or (init_array_offset & 7):
                 raise ValueError('invalid init_array header declaration')
+        if header_flags & HEADER_FLAG_MIN_PORT:
+            if header_bytes < HEADER_EXT_PORT:
+                raise ValueError('truncated min_port_version extended header')
+            mpv, mpv_res = struct.unpack_from('<II', data, 160)
+            if not mpv or mpv_res != 0 or (mpv & 0xff) > 191:
+                raise ValueError('invalid min_port_version header declaration')
+            min_port_version = mpv
     size, image, entry, count, relocs, required = struct.unpack_from('<5IQ', data, 88)
     if size != len(data) or not 0 < image <= (RESIDENT_IMAGE_LIMIT if native else IMAGE_LIMIT) or required & ~capabilities:
         raise ValueError('module size/image/capabilities outside native worker contract')
@@ -170,4 +225,6 @@ def validate_package(data, identity, *, capabilities=ALL_CAPABILITIES_MASK):
                 header_bytes=header_bytes, header_flags=header_flags, entry_abi=kind,
                 native_stack_bytes=native_stack, user_stack_bytes=user_stack,
                 period_ms=period_ms, budget_ms=budget_ms,
-                init_array_offset=init_array_offset, init_array_count=init_array_count)
+                init_array_offset=init_array_offset, init_array_count=init_array_count,
+                min_port_version=min_port_version,
+                min_port_version_str=format_port_version(min_port_version) if min_port_version else None)

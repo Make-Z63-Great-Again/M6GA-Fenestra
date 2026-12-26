@@ -120,6 +120,13 @@ FxResult fx_module_preflight_metadata(const uint8_t *header, uint32_t header_ava
                 (candidate.init_array_offset & 7u) != 0u)
                 return FX_BOUNDS;
         }
+        if (candidate.header_flags & FX_MODULE_HEADER_FLAG_MIN_PORT) {
+            if (header_bytes < FX_MODULE_HEADER_EXT_PORT) return FX_BOUNDS;
+            uint32_t min_port = u32(header + 160u);
+            uint32_t min_port_res = u32(header + 164u);
+            if (!min_port || min_port_res != 0u || (min_port & 0xffu) > 191u) return FX_BOUNDS;
+            candidate.min_port_version = min_port;
+        }
     }
     candidate.stacks = entry_abi == FX_MODULE_ENTRY_NATIVE
         ? (FxModuleStacks){0u, 0u}
@@ -145,6 +152,44 @@ FxResult fx_module_preflight_metadata(const uint8_t *header, uint32_t header_ava
                           (uint64_t)candidate.relocation_count * 16u;
     if (tables_end > package_size) return FX_BOUNDS;
     *out = candidate;
+    return FX_OK;
+}
+
+static FxResult parse_header_ext(const uint8_t *buf, uint32_t header_bytes, uint32_t entry_abi, FxModule *c) {
+    if (header_bytes <= FX_MODULE_HEADER) return FX_OK;
+    c->optional_capabilities = u64(buf + 128u);
+    c->header_flags = u32(buf + 136u);
+    if (u32(buf + 140u) != 0u) return FX_BOUNDS;
+    if ((c->header_flags & (FX_MODULE_HEADER_FLAG_MANDATORY_MASK & ~FX_MODULE_HEADER_FLAG_KNOWN_MANDATORY)) != 0u)
+        return FX_CAPABILITY;
+    if (c->header_flags & FX_MODULE_HEADER_FLAG_SCHEDULE) {
+        if (header_bytes < FX_MODULE_HEADER_EXT_SCHED) return FX_BOUNDS;
+        uint32_t pms = u32(buf + 144u), bms = u32(buf + 148u);
+        if (pms) {
+            if (pms < FX_MODULE_PERIOD_MIN || pms > FX_MODULE_PERIOD_MAX) return FX_BOUNDS;
+            c->period_ms = pms;
+        }
+        if (bms) {
+            if (bms < FX_MODULE_BUDGET_MIN || bms > FX_MODULE_BUDGET_MAX) return FX_BOUNDS;
+            c->budget_ms = bms;
+        }
+    }
+    if (c->header_flags & FX_MODULE_HEADER_FLAG_INIT_ARRAY) {
+        if (entry_abi != FX_MODULE_ENTRY_NATIVE) return FX_CAPABILITY;
+        if (header_bytes < FX_MODULE_HEADER_EXT_INIT) return FX_BOUNDS;
+        c->init_array_offset = u32(buf + 152u);
+        c->init_array_count = u32(buf + 156u);
+        if (!c->init_array_count || c->init_array_count > FX_MODULE_INIT_ARRAY_MAX ||
+            (c->init_array_offset & 7u) != 0u)
+            return FX_BOUNDS;
+    }
+    if (c->header_flags & FX_MODULE_HEADER_FLAG_MIN_PORT) {
+        if (header_bytes < FX_MODULE_HEADER_EXT_PORT) return FX_BOUNDS;
+        uint32_t min_port = u32(buf + 160u);
+        uint32_t min_port_res = u32(buf + 164u);
+        if (!min_port || min_port_res != 0u || (min_port & 0xffu) > 191u) return FX_BOUNDS;
+        c->min_port_version = min_port;
+    }
     return FX_OK;
 }
 
@@ -190,33 +235,9 @@ static FxResult inspect_core(const uint8_t *package, uint32_t size, const uint8_
     candidate.header_bytes = header_bytes;
     candidate.period_ms = FX_MODULE_PERIOD_DEFAULT;
     candidate.budget_ms = FX_MODULE_BUDGET_DEFAULT;
-    if (header_bytes > FX_MODULE_HEADER) {
-        candidate.optional_capabilities = u64(package + 128u);
-        candidate.header_flags = u32(package + 136u);
-        if (u32(package + 140u) != 0u) return FX_BOUNDS;
-        if ((candidate.header_flags & (FX_MODULE_HEADER_FLAG_MANDATORY_MASK & ~FX_MODULE_HEADER_FLAG_KNOWN_MANDATORY)) != 0u)
-            return FX_CAPABILITY;
-        if (candidate.header_flags & FX_MODULE_HEADER_FLAG_SCHEDULE) {
-            if (header_bytes < FX_MODULE_HEADER_EXT_SCHED) return FX_BOUNDS;
-            uint32_t pms = u32(package + 144u), bms = u32(package + 148u);
-            if (pms) {
-                if (pms < FX_MODULE_PERIOD_MIN || pms > FX_MODULE_PERIOD_MAX) return FX_BOUNDS;
-                candidate.period_ms = pms;
-            }
-            if (bms) {
-                if (bms < FX_MODULE_BUDGET_MIN || bms > FX_MODULE_BUDGET_MAX) return FX_BOUNDS;
-                candidate.budget_ms = bms;
-            }
-        }
-        if (candidate.header_flags & FX_MODULE_HEADER_FLAG_INIT_ARRAY) {
-            if (entry_abi != FX_MODULE_ENTRY_NATIVE) return FX_CAPABILITY;
-            if (header_bytes < FX_MODULE_HEADER_EXT_INIT) return FX_BOUNDS;
-            candidate.init_array_offset = u32(package + 152u);
-            candidate.init_array_count = u32(package + 156u);
-            if (!candidate.init_array_count || candidate.init_array_count > FX_MODULE_INIT_ARRAY_MAX ||
-                (candidate.init_array_offset & 7u) != 0u)
-                return FX_BOUNDS;
-        }
+    {
+        FxResult er = parse_header_ext(package, header_bytes, entry_abi, &candidate);
+        if (er != FX_OK) return er;
     }
     candidate.stacks = entry_abi == FX_MODULE_ENTRY_NATIVE
         ? (FxModuleStacks){0u, 0u}

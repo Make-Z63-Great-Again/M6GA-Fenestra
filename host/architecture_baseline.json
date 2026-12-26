@@ -111,7 +111,7 @@
     "include/fenestra_file_observer.h": "656c048148258806254e0b89149e6e62d90047c89ebce23234d3533898110ba4",
     "include/fenestra_memory.h": "88d25accb11aa9830da59fb55d2a5e9e2052aee570bdb445ee213d61dcb23910",
     "include/fenestra_mmu_context.h": "25e31442353418fa5a37317682455b0620c5e9be0f6cf54c2f9d4b8aaedfe4fe",
-    "include/fenestra_module.h": "a2064aaee666b86b5a4262705346fea233d22926c76e9b616039b7f4123de6c8",
+    "include/fenestra_module.h": "ca267490d4cbc78f1edd6d2d8ddb361e39498a0af3793c6e9ae29234369edd9e",
     "include/fenestra_module_index.h": "2e6ce6a88aa7f757176b5f462c356baed9dfbeb02bedcefbc18c4bf57e980c5e",
     "include/fenestra_native_call.h": "fba42eb1f9c34fda891bb99e934afc5264ddc1682c5ca2dca750697fc48fa4ef",
     "include/fenestra_platform.h": "f70698d2fca2203eb316d238d8d5272fc53b1ae98bebbe2c0d0c2b9b2604af23",
@@ -158,15 +158,12 @@
       "max_fn_cc": 42
     },
     "src/module.c": {
-      "max_fn_lines": 167,
-      "max_fn_cc": 96
+      "max_fn_lines": 143,
+      "max_fn_cc": 80
     },
     "src/module_bus.c": {
       "max_fn_lines": 110,
       "max_fn_cc": 74
-    },
-    "src/module_manager.c": {
-      "max_fn_cc": 47
     },
     "src/native_hook_pages.c": {
       "max_fn_lines": 130,

@@ -6,10 +6,13 @@
 #define FX_MODULE_HEADER_EXT_MIN 144u
 #define FX_MODULE_HEADER_EXT_SCHED 152u
 #define FX_MODULE_HEADER_EXT_INIT 160u
+#define FX_MODULE_HEADER_EXT_PORT 168u
 #define FX_MODULE_HEADER_MAX 256u
 #define FX_MODULE_HEADER_FLAG_INIT_ARRAY (UINT32_C(1) << 1)
+#define FX_MODULE_HEADER_FLAG_MIN_PORT (UINT32_C(1) << 2)
 #define FX_MODULE_HEADER_FLAG_SCHEDULE (UINT32_C(1) << 17)
-#define FX_MODULE_HEADER_FLAG_KNOWN_MANDATORY FX_MODULE_HEADER_FLAG_INIT_ARRAY
+#define FX_MODULE_HEADER_FLAG_KNOWN_MANDATORY \
+    (FX_MODULE_HEADER_FLAG_INIT_ARRAY | FX_MODULE_HEADER_FLAG_MIN_PORT)
 #define FX_MODULE_HEADER_FLAG_MANDATORY_MASK UINT32_C(0x0000ffff)
 #define FX_MODULE_INIT_ARRAY_MAX 1024u
 #define FX_MODULE_PERIOD_DEFAULT 33u
@@ -80,6 +83,7 @@ typedef struct {
     uint32_t header_bytes, header_flags;
     uint32_t period_ms, budget_ms;
     uint32_t init_array_offset, init_array_count;
+    uint32_t min_port_version; /* packed major<<24|minor<<16|patch<<8|pre; 0 = unspecified */
     FxSegment segments[FX_MODULE_SEGMENTS];
     uint32_t prepared;
     uint32_t entry_abi;
@@ -99,6 +103,90 @@ FxResult fx_module_run_init_array(const FxModule *module, const uint8_t *image);
 }
 extern const uint8_t fx_module_portable_identity[32];
 int fx_module_is_foreign_target(const uint8_t *package, uint32_t package_bytes, const uint8_t firmware[32]);
+
+/* SemVer comparison/format/parse for packed Port version (matches FX_LOADER_VERSION_PACK):
+ * bits [31:24]=major, [23:16]=minor, [15:8]=patch, [7:0]=pre
+ * (0 = final release, 1..63 = alpha.N, 64..127 = beta.N, 128..191 = rc.N). */
+static inline int fx_port_version_compare(uint32_t a, uint32_t b) {
+    uint32_t am = a >> 8u, bm = b >> 8u;
+    if (am != bm) return am < bm ? -1 : 1;
+    uint32_t ap = a & 0xffu, bp = b & 0xffu;
+    uint32_t ar = ap == 0u ? 255u : ap;
+    uint32_t br = bp == 0u ? 255u : bp;
+    return ar < br ? -1 : (ar > br ? 1 : 0);
+}
+
+static inline uint32_t fx_port_version_u32_put(char *out, uint32_t cap, uint32_t pos, uint32_t v) {
+    char d[10];
+    uint32_t n = 0u;
+    do { d[n++] = (char)('0' + (v % 10u)); v /= 10u; } while (v && n < 10u);
+    while (n && pos + 1u < cap) out[pos++] = d[--n];
+    return pos;
+}
+
+static inline uint32_t fx_port_version_format(uint32_t v, char *out, uint32_t cap) {
+    if (!out || !cap) return 0u;
+    uint32_t pos = 0u;
+    if (pos + 1u < cap) out[pos++] = 'v';
+    pos = fx_port_version_u32_put(out, cap, pos, (v >> 24u) & 0xffu);
+    if (pos + 1u < cap) out[pos++] = '.';
+    pos = fx_port_version_u32_put(out, cap, pos, (v >> 16u) & 0xffu);
+    if (pos + 1u < cap) out[pos++] = '.';
+    pos = fx_port_version_u32_put(out, cap, pos, (v >> 8u) & 0xffu);
+    uint32_t pre = v & 0xffu;
+    if (pre) {
+        const char *tag = pre <= 63u ? "-alpha." : (pre <= 127u ? "-beta." : "-rc.");
+        uint32_t pnum = pre <= 63u ? pre : (pre <= 127u ? pre - 63u : pre - 127u);
+        for (uint32_t i = 0u; tag[i] && pos + 1u < cap; ++i) out[pos++] = tag[i];
+        pos = fx_port_version_u32_put(out, cap, pos, pnum);
+    }
+    out[pos] = '\0';
+    return pos;
+}
+
+static inline int fx_port_version_parse_num(const char *s, uint32_t *pos, uint32_t max_val, uint32_t *out) {
+    uint32_t i = *pos, v = 0u, digits = 0u;
+    while (s[i] >= '0' && s[i] <= '9') {
+        uint32_t d = (uint32_t)(s[i] - '0');
+        if (v > (max_val - d) / 10u) return 0;
+        v = v * 10u + d;
+        ++digits;
+        ++i;
+    }
+    if (!digits) return 0;
+    *pos = i;
+    *out = v;
+    return 1;
+}
+
+static inline int fx_port_version_parse(const char *s, uint32_t *out) {
+    if (!s || !out) return 0;
+    uint32_t pos = 0u, maj = 0u, min = 0u, pat = 0u, pre = 0u;
+    if (s[pos] == 'v' || s[pos] == 'V') ++pos;
+    if (!fx_port_version_parse_num(s, &pos, 255u, &maj) || s[pos++] != '.') return 0;
+    if (!fx_port_version_parse_num(s, &pos, 255u, &min) || s[pos++] != '.') return 0;
+    if (!fx_port_version_parse_num(s, &pos, 255u, &pat)) return 0;
+    if (s[pos] == '-') {
+        ++pos;
+        uint32_t base = 0u, num = 0u;
+        if (s[pos]=='a' && s[pos+1]=='l' && s[pos+2]=='p' && s[pos+3]=='h' && s[pos+4]=='a' && s[pos+5]=='.') {
+            base = 0u; pos += 6u;
+        } else if (s[pos]=='b' && s[pos+1]=='e' && s[pos+2]=='t' && s[pos+3]=='a' && s[pos+4]=='.') {
+            base = 63u; pos += 5u;
+        } else if (s[pos]=='r' && s[pos+1]=='c' && s[pos+2]=='.') {
+            base = 127u; pos += 3u;
+        } else {
+            return 0;
+        }
+        if (!fx_port_version_parse_num(s, &pos, 63u, &num) || num == 0u) return 0;
+        pre = base + num;
+    }
+    if (s[pos] != '\0') return 0;
+    uint32_t packed = (maj << 24u) | (min << 16u) | (pat << 8u) | pre;
+    if (!packed) return 0;
+    *out = packed;
+    return 1;
+}
 
 /* Read-only 128-byte header preflight before allocating or reading a full
  * multi-MB package. Checks magic, version, header_bytes, size, ABI/ISA, target

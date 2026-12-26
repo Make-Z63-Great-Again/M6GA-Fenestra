@@ -159,6 +159,15 @@ const uint8_t *fx_port_bootpkg_entry_data(const FxBootPkg *pkg, uint32_t index,
     return pkg->raw + e->offset;
 }
 
+static int min_port_ok(uint32_t min_port_ver) {
+    if (!min_port_ver) return 1;
+    uint32_t port_ver = 0u;
+#ifdef FX_PORT_VERSION_STR
+    (void)fx_port_version_parse(FX_PORT_VERSION_STR, &port_ver);
+#endif
+    return port_ver && fx_port_version_compare(port_ver, min_port_ver) >= 0;
+}
+
 FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
                                    const uint8_t identity[32], uint64_t capabilities,
                                    FxDiscoveredModule *out) {
@@ -170,6 +179,7 @@ FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
     FxResult r = fx_module_preflight_metadata(pkg->raw + e->offset, want, e->size,
                                               identity, capabilities, &meta, 0);
     if (r != FX_OK) return r;
+    if (!min_port_ok(meta.min_port_version)) return FX_CAPABILITY;
     if (meta.entry_abi != FX_MODULE_ENTRY_SERVICES && meta.entry_abi != FX_MODULE_ENTRY_NATIVE)
         return FX_CAPABILITY;
     if ((meta.required_capabilities & ~capabilities) != 0u) return FX_CAPABILITY;
