@@ -170,6 +170,32 @@ class InputRoute(unittest.TestCase):
         with self.assertRaises(ValueError):
             layout.input_route(bad)
 
+    def write_profile(self, work, *, with_sites=True):
+        from tests.test_z63_milestone2_host import STUB_PROFILE
+        if with_sites:
+            layout.write_header(work / "fn3_sites.h", layout.input_route(self.eg), port=True)
+        (work / "platform_port_profile.h").write_text(STUB_PROFILE, encoding="ascii")
+        (work / "card_port_routes.h").write_text(
+            "extern const FxPortRoute fx_card_port_routes[1];\n", encoding="ascii")
+
+    def test_mismatched_route_contract(self):
+        from tests.test_ms_fn3_debug import MS, MS_INCLUDES
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            sites = work / "fn3_sites.h"
+            self.write_profile(work)
+            cmd = ["clang", "-std=c11", "-fsyntax-only", "-DFX_CARD_PORT_INPUTS",
+                   *(f"-I{p}" for p in [work, *MS_INCLUDES, ROOT / "src/platform/common"]),
+                   MS / "fn3_svc.c"]
+            subprocess.run(cmd, check=True)
+            original = sites.read_text(encoding="ascii")
+            for field in ("FN3_INPUT_ROUTE_ID", "FN3_INPUT_KEY_1", "FN3_INPUT_STOCK"):
+                with self.subTest(field=field):
+                    sites.write_text(original + f"#undef {field}\n#define {field} 1u\n", encoding="ascii")
+                    result = subprocess.run(cmd, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"mismatched C2.01 input route", result.stderr)
+
     def test_stock_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             blob = assemble_filter(Path(os.environ["FENESTRA_LLVM_BIN"]), Path(tmp))
@@ -178,17 +204,24 @@ class InputRoute(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("M6GA_PLUGINS_DIR"), "paired Fn3 plugin required")
     def test_plugin_port_stack(self):
-        from tests.test_z63_milestone2_host import STUB_PROFILE
+        self.run_stack()
+
+    @unittest.skipUnless(os.environ.get("M6GA_PLUGINS_DIR") and os.environ.get("FENESTRA_FN3_WLM"),
+                         "set FENESTRA_FN3_WLM to the standard fn3 --compile package")
+    def test_standard_wlm(self):
+        self.run_stack(Path(os.environ["FENESTRA_FN3_WLM"]))
+
+    @unittest.skipUnless(os.environ.get("M6GA_PLUGINS_DIR"), "paired Fn3 plugin required")
+    def test_missing_port_sites(self):
+        package = os.environ.get("FENESTRA_FN3_WLM")
+        self.run_stack(Path(package) if package else None, with_sites=False)
+
+    def run_stack(self, package=None, *, with_sites=True):
         from tests.test_ms_fn3_debug import MS, MS_INCLUDES
         plugin = Path(os.environ["M6GA_PLUGINS_DIR"]) / "fn3"
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
-            route = layout.input_route(self.eg)
-            layout.write_header(work / "fn3_layout.h", route)
-            layout.write_header(work / "fn3_sites.h", route, port=True)
-            (work / "platform_port_profile.h").write_text(STUB_PROFILE, encoding="ascii")
-            (work / "card_port_routes.h").write_text(
-                "extern const FxPortRoute fx_card_port_routes[1];\n", encoding="ascii")
+            self.write_profile(work, with_sites=with_sites)
             # Link the actual compiled AArch64 filter as read-only data. The
             # separate Unicorn test executes it with the original consumer.
             blob = assemble_filter(Path(os.environ["FENESTRA_LLVM_BIN"]), work)
@@ -208,5 +241,52 @@ void stop(void) { fx_z63_fn3_service.stop(); }
                    ROOT / "tests/fn3_stack.c", work / "bridge.c", work / "blob.S",
                    ROOT / "src/memory.c", ROOT / "src/card_payload.c", MS.parent / "z63_core_svcs.c", MS / "fn3_svc.c",
                    MS / "fn3_ops.c", plugin / "src/module.c", plugin / "src/fn3_policy.c", "-o", exe]
+            if not with_sites:
+                cmd.append("-DFN3_TEST_NO_SITES")
             subprocess.run(cmd, check=True)
-            subprocess.run([exe], timeout=10, check=True)
+            if package is None:
+                subprocess.run([exe], timeout=10, check=True)
+            else:
+                trace = work / "stack.trace"
+                subprocess.run([exe, trace], timeout=10, check=True)
+                self.replay_wlm(package.read_bytes(), trace.read_bytes())
+
+    def replay_wlm(self, data, trace):
+        """Feed real Port responses to the packaged AArch64 entry, checking every request."""
+        from module_header import PORTABLE_IDENTITY, validate_package
+        from unicorn import UC_ARCH_ARM64, UC_MODE_ARM, Uc
+        from unicorn.arm64_const import (
+            UC_ARM64_REG_LR, UC_ARM64_REG_PC, UC_ARM64_REG_SP, UC_ARM64_REG_X0,
+        )
+        info = validate_package(data, PORTABLE_IDENTITY)
+        self.assertEqual((info["entry_abi"], info["relocations"], info["init_array_count"]), (1, 0, 0))
+        image, api, exchange, stack = 0x100000, 0x200000, 0x201000, 0x300000
+        uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+        uc.mem_map(image, (info["image_bytes"] + 4095) & ~4095)
+        for i in range(info["segments"]):
+            addr, offset, size, memory, flags, _ = struct.unpack_from(
+                "<6I", data, info["header_bytes"] + 24 * i)
+            if size:
+                uc.mem_write(image + addr, data[offset:offset + size])
+            start = addr & ~4095
+            uc.mem_protect(image + start, (addr + memory - start + 4095) & ~4095, flags & 7)
+        uc.mem_map(api, 8192)
+        uc.mem_map(stack - info["user_stack_bytes"], info["user_stack_bytes"])
+        # FxServiceModule base, service ABI, owner, generation, capabilities,
+        # clock, exchange, event. Only the package's requested caps are granted.
+        module = struct.Struct("<IIQQIIIIQQII")
+        wire = struct.Struct("<Q816s816s")
+        self.assertTrue(trace)
+        for now, request, reply in wire.iter_unpack(trace):
+            uc.mem_write(api, module.pack(1, module.size, 0, 0, 1, 1, 1, info["required"],
+                                          now, exchange, 0, 0))
+            uc.mem_write(exchange + len(request), reply)
+            uc.reg_write(UC_ARM64_REG_X0, api)
+            uc.reg_write(UC_ARM64_REG_SP, stack)
+            uc.reg_write(UC_ARM64_REG_LR, api)
+            uc.emu_start(image + info["entry_offset"], api, count=100000)
+            self.assertEqual(uc.reg_read(UC_ARM64_REG_PC), api)
+            self.assertEqual(uc.reg_read(UC_ARM64_REG_SP), stack)
+            self.assertEqual(uc.reg_read(UC_ARM64_REG_X0), 0)
+            self.assertEqual(bytes(uc.mem_read(exchange, len(request))), request,
+                             f"package request differs from host at {now} ms")

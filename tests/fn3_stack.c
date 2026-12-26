@@ -19,7 +19,7 @@ static FxZ63FeatureState fs;
 static FxPlatformOwner owner = {.owner = 1, .generation = 1};
 static uint64_t cookie;
 static int ready, gate, guard = 1, power_ok = 1, mounted = 1;
-static unsigned io, writes, failures, attempts, acks;
+static unsigned io, writes, failures, attempts, acks, bad_probe;
 static uint32_t settings[3] = {9, 0, 18};
 static const uint32_t keys[3] = {Z63_FN3_KEY_F2, Z63_FN3_KEY_F3, Z63_FN3_KEY_G2};
 _Atomic uint32_t fx_port_media_lost;
@@ -109,9 +109,11 @@ uint32_t test_card_rename(const char *from, const char *to) {
 uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; assert(0); return 1; }
 uint32_t test_card_dir_close(int32_t fd) { (void)fd; assert(0); return 1; }
 
+static FILE *trace;
 static FxServiceExchange ex;
 static FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
-    .service_abi = FX_SERVICE_ABI, .capabilities = FX_SDK_CAPS, .exchange = &ex};
+    .service_abi = FX_SERVICE_ABI, .owner = 1, .generation = 1,
+    .capabilities = FX_SDK_CAPS, .exchange = &ex};
 static FxResult cb(const FxServiceRequest *q, FxServiceReply *a) {
     return fx_z63_callback_resource(0, FX_RESOURCE_CALL, 0, &owner, 1, &cookie, q, a);
 }
@@ -120,6 +122,11 @@ static void run(unsigned ticks) {
         api.time_ms += 100;
         fx_z63_fn3_tick();
         assert(fenestra_module_entry(&api.base) == 0);
+        if (trace) {
+            /* Replay only time and copied wire messages, never host pointers. */
+            assert(fwrite(&api.time_ms, sizeof(api.time_ms), 1, trace) == 1);
+            assert(fwrite(&ex, sizeof(ex), 1, trace) == 1);
+        }
         FxServiceRequest *q = &ex.request;
         FxServiceReply *a = &ex.reply;
         if (a->sequence == q->sequence) continue;
@@ -137,6 +144,14 @@ static void run(unsigned ticks) {
         } else {
             assert(q->arg[1] == 2);
             a->result = invoke(&owner, q, a);
+            if (bad_probe) {
+                /* Inject a legacy length-only reply, then a foreign route.
+                 * Any other service request during these cycles is a failure. */
+                assert(q->arg[2] == FX_Z63_FN3_REPORT_SIZE && a->result == FX_OK);
+                assert(a->value[0] && a->value[1]);
+                if (bad_probe == 1) a->value[1] = 0;
+                else a->value[1] ^= 1;
+            }
         }
     }
 }
@@ -164,13 +179,36 @@ static void check_sequences(void) {
     assert(cb(&q, &a) == FX_OK && cb(&q, &a) == FX_STALE);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 2) {
+        trace = fopen(argv[1], "wb");
+        assert(trace);
+    }
     port.feature_state = &fs;
     fs.gate.master_on = fs.gate.booted = 1;
     fx_z63_core_svcs_init(&fs);
     assert(fx_z63_callback_resource(0, FX_RESOURCE_ATTACH, 0, &owner, 1, &cookie, 0, 0) == FX_OK);
     FxZ63Fn3Ops ops = {.setting_get = get, .setting_set = set};
     fx_z63_fn3_set_ops(&ops);
+#ifdef FN3_TEST_NO_SITES
+    assert(!fx_z63_fn3_sites_present());
+    ready = gate = 1;
+    run(24);
+    assert(acks == 1 && failures == 1 && !fx_z63_fn3_report_slot()[0]);
+    FxServiceRequest probe = {0};
+    FxServiceReply absent = {.value = {1, 1}};
+    probe.arg[2] = FX_Z63_FN3_REPORT_SIZE;
+    assert(invoke(&owner, &probe, &absent) == FX_CAPABILITY);
+    assert(!absent.value[0] && !absent.value[1]);
+    probe.arg[2] = FX_Z63_FN3_CFG_LOAD;
+    assert(invoke(&owner, &probe, &absent) == FX_CAPABILITY);
+    probe.arg[2] = FX_Z63_FN3_SETTINGS_GET;
+    probe.bytes = sizeof(keys); memcpy(probe.data, keys, sizeof(keys));
+    assert(invoke(&owner, &probe, &absent) == FX_CAPABILITY);
+    assert(!io && !writes);
+    if (trace) assert(!fclose(trace));
+    return 0;
+#endif
     assert(fx_z63_fn3_sites_present());
     veneer[4] ^= 4u; assert(!fx_z63_fn3_sites_present()); veneer[4] ^= 4u;
     site[0] ^= 1; assert(!fx_z63_fn3_sites_present()); site[0] ^= 1;
@@ -183,7 +221,13 @@ int main(void) {
     files[CFG].len = sizeof(original); memcpy(files[CFG].data, &original, sizeof(original));
     guard = 0; gate = 1; run(24);
     assert(!io && !slot[0] && failures == 1);
-    guard = 1; gate = 0; run(16); gate = 1; run(40);
+    guard = 1; gate = 0; run(16);
+    for (bad_probe = 1; bad_probe <= 2; ++bad_probe) {
+        unsigned before = failures;
+        gate = 1; run(24); gate = 0; run(16);
+        assert(failures == before + 2 && !io && !writes && !slot[0]);
+    }
+    bad_probe = 0; gate = 1; run(40);
     assert(slot[0] && writes == 1 && settings[0] == 4 && settings[2] == 18);
     FxServiceRequest restricted = {0};
     FxServiceReply reply = {0};
@@ -237,6 +281,7 @@ int main(void) {
     assert(!slot[0] && files[CFG].data[0] == '1');
     fx_port_media_lost = 0; gate = 0; run(20);
     check_sequences();
+    if (trace) assert(!fclose(trace));
     puts("PASS Fn3 input lifecycle, managed restore, media rollback, owner generations");
     return 0;
 }

@@ -391,10 +391,20 @@ static FxResult op_patch_many(const FxPlatformOwner *owner, const FxServiceReque
 static FxResult fn3_call(FxPlatformOwner *owner, uint32_t op,
                          const FxServiceRequest *q, FxServiceReply *a)
 {
+    if (op == FX_Z63_FN3_REPORT_SIZE && a) {
+        /* Never expose a stale route ID on missing sites or early errors. */
+        a->bytes = 0u;
+        a->value[0] = a->value[1] = 0u;
+    }
     if (!fx_z63_service_master_allowed())
         return FX_INTERRUPTED;
     if (!owner || !owner->owner || !q || !a || q->arg[3])
         return FX_ARGUMENT;
+#if !FN3_HAS_ROUTE && (defined(FX_CARD_PORT_INPUTS) || defined(FX_FREESTANDING))
+    /* No production route means no service, including configuration reads.
+     * Standalone host fixtures may still exercise the legacy primitives. */
+    return FX_CAPABILITY;
+#endif
     if (!fn3_take())
         return FX_BUSY;
     a->bytes = 0u;
@@ -446,8 +456,8 @@ static FxResult fn3_call(FxPlatformOwner *owner, uint32_t op,
         if (!q->bytes) {
             a->value[0] = fx_z63_fn3_sites_present() ? fxi_fn3_report_size() : 0u;
 #if FN3_HAS_ROUTE
-            a->value[1] = FN3_INPUT_ROUTE_ID;
-            res = a->value[0] >= 16u && a->value[0] <= 256u ? FX_OK : FX_CAPABILITY;
+            res = a->value[0] >= 16u && a->value[0] <= 256u && !(a->value[0] & 7u)
+                ? FX_OK : FX_CAPABILITY;
 #else
             res = FN3_HAS_SITES ? FX_OK : FX_CAPABILITY;
 #endif
@@ -463,6 +473,10 @@ done:
         fn3_stop();
         if (res == FX_OK) res = FX_INTERRUPTED;
     }
+#if FN3_HAS_ROUTE
+    if (op == FX_Z63_FN3_REPORT_SIZE && res == FX_OK)
+        a->value[1] = FN3_INPUT_ROUTE_ID;
+#endif
     return res;
 }
 

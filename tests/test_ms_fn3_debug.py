@@ -123,6 +123,7 @@ static FxResult fn3_call(FxPlatformOwner *owner, uint32_t op, const void *data, 
     FxServiceRequest req;
     memset(&req, 0, sizeof(req));
     memset(rep, 0, sizeof(*rep));
+    if (op == FX_Z63_FN3_REPORT_SIZE) rep->value[0] = rep->value[1] = UINT64_MAX;
     req.arg[2] = op;
     req.bytes = bytes;
     if (bytes) memcpy(req.data, data, bytes);
@@ -152,6 +153,7 @@ static void test_fn3(void) {
     /* Master off fails closed */
     g_master_on = 0;
     assert(fn3_call(&o1, FX_Z63_FN3_REPORT_SIZE, 0, 0u, &rep) == FX_INTERRUPTED);
+    assert(!rep.value[0] && !rep.value[1]);
     g_master_on = 1;
 
     /* A missing site table cannot advertise a usable layout. */
@@ -160,8 +162,9 @@ static void test_fn3(void) {
 #else
     assert(fn3_call(&o1, FX_Z63_FN3_REPORT_SIZE, 0, 0u, &rep) == FX_CAPABILITY);
 #endif
-    assert(rep.value[0] == 0u);
+    assert(!rep.value[0] && !rep.value[1]);
     assert(fn3_call(&o1, FX_Z63_FN3_REPORT_SIZE, "x", 1u, &rep) == FX_ARGUMENT);
+    assert(!rep.value[0] && !rep.value[1]);
 
     /* READ words */
     FxZ63Fn3Range rng = {.va = g_fn3_read_base, .count = 2u, .reserved = 0u};

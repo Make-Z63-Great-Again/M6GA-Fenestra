@@ -13,6 +13,9 @@
 
 #define FX_Z63_FN3_BINDING        "camera.controls.fn3"
 #define FX_Z63_FN3_VERSION        1u
+/* Opaque v1 input contract. Only REPORT_SIZE on a verified live route may
+ * advertise it. Older length-only responses leave value[1] zero. */
+#define FX_Z63_FN3_INPUT_ROUTE_V1 UINT32_C(0x67928301)
 #define FX_Z63_FN3_WORD_READ_MAX  128u
 #define FX_Z63_FN3_BATCH_MAX      32u
 #define FX_Z63_FN3_CODE_CHUNK_MAX 512u

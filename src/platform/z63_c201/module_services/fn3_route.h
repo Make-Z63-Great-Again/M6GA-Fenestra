@@ -9,7 +9,8 @@ typedef struct {
 } FxPortRoute;
 #include "card_port_routes.h"
 
-_Static_assert(FN3_INPUT_ROUTE_ID && FN3_INPUT_SITE == Z63_FN3_HOOK_SITE &&
+_Static_assert(FN3_INPUT_ROUTE_ID == FX_Z63_FN3_INPUT_ROUTE_V1 &&
+               FN3_INPUT_SITE == Z63_FN3_HOOK_SITE &&
                FN3_INPUT_STOCK == Z63_FN3_HOOK_STOCK && FN3_INPUT_CONSUME == Z63_FN3_REPORT_CONSUME &&
                FN3_INPUT_KEY_COUNT == 3u && FN3_INPUT_KEY_0 == Z63_FN3_KEY_F2 &&
                FN3_INPUT_KEY_1 == Z63_FN3_KEY_F3 && FN3_INPUT_KEY_2 == Z63_FN3_KEY_G2,
