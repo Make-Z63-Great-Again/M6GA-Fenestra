@@ -240,15 +240,18 @@ static void *load_allocate(void *context,uint32_t bytes) {
 static void load_release(void *context,void *data) {
     (void)context;FN(FX_PORT_HEAP_RELEASE,void (*)(void *))(data);
 }
-FxResult fx_port_session_load(FxPortModuleSession *s,const char *native_path,const char *logical_path,
-                              uint32_t bytes,const uint8_t *digest,uint64_t caps) {
+static FxResult session_load_impl(FxPortModuleSession *s,const char *native_path,const char *logical_path,
+                                  const uint8_t *mem_bytes,uint32_t bytes,const uint8_t *digest,uint64_t caps) {
     if(!s || s->closed || s->busy || s->phase!=EMPTY)return FX_STATE;
     if(!worker_stack(s))return fail(s,FX_CAPABILITY);
     s->busy=1u;uint64_t clock=now();
     FxResult r=clock==UINT64_MAX?FX_CAPABILITY:fx_module_load_buffer_open(&s->load_buffer,
         (FxIndexMemory){0,load_allocate,load_release},s->layout.package_bytes);
-    if(r==FX_OK)r=fx_port_module_stage(&s->stage,native_path,logical_path,bytes,digest,caps,
-        s->load_buffer.data,s->load_buffer.bytes,s->load_buffer.data,s->layout.package_bytes,s->image,s->layout.image_bytes,clock);
+    if(r==FX_OK)r=mem_bytes
+        ? fx_port_module_stage_mem(&s->stage,native_path,logical_path,mem_bytes,bytes,digest,caps,
+            s->load_buffer.data,s->layout.package_bytes,s->image,s->layout.image_bytes,clock)
+        : fx_port_module_stage(&s->stage,native_path,logical_path,bytes,digest,caps,
+            s->load_buffer.data,s->load_buffer.bytes,s->load_buffer.data,s->layout.package_bytes,s->image,s->layout.image_bytes,clock);
     FxResult cleanup=fx_module_load_buffer_finish(&s->load_buffer,&s->stage.file,&s->stage.loader.card,r);
     if(r==FX_OK)r=cleanup;
     if(r==FX_OK)r=fx_loader_source_released(&s->stage.loader);
@@ -264,6 +267,15 @@ FxResult fx_port_session_load(FxPortModuleSession *s,const char *native_path,con
     if(r==FX_OK){s->phase=STAGED;s->operation=0u;r=fx_port_exec_call(&s->exec,s->private_root,operation);}
     if(r==FX_OK && !s->exec.diagnostics.faults)s->phase=READY;else r=fail(s,r==FX_OK?FX_INTEGRITY:r);
     s->busy=0u;return r;
+}
+FxResult fx_port_session_load(FxPortModuleSession *s,const char *native_path,const char *logical_path,
+                              uint32_t bytes,const uint8_t *digest,uint64_t caps) {
+    return session_load_impl(s,native_path,logical_path,0,bytes,digest,caps);
+}
+FxResult fx_port_session_load_mem(FxPortModuleSession *s,const char *native_path,const char *logical_path,
+                                  const uint8_t *mem_bytes,uint32_t bytes,const uint8_t *digest,uint64_t caps) {
+    if(!mem_bytes || !bytes)return FX_ARGUMENT;
+    return session_load_impl(s,native_path,logical_path,mem_bytes,bytes,digest,caps);
 }
 static FxResult session_invoke_ex(FxPortModuleSession *s,uint32_t budget,uint64_t grace_deadline,int has_grace,int *result) {
     if(!s || !result || (!has_grace && (!budget || budget>FX_MODULE_BUDGET_MAX)))return FX_ARGUMENT;

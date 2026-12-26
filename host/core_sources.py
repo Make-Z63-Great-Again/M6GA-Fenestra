@@ -66,6 +66,7 @@ PORT_COMMON_SOURCES = (
     'src/platform/common/port_module_worker.c',
     'src/platform/common/port_state.c',
     'src/platform/common/port_ptp_shell.c',
+    'src/platform/common/port_bootpkg.c',
     'src/platform/common/port_loader.c',
     'src/platform/common/port_lifecycle.c',
     'src/platform/common/port_about_ui.c',

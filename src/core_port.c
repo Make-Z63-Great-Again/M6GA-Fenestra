@@ -59,17 +59,20 @@ static int pie_rx_struct(uint64_t off, uint32_t size, uint32_t rx_bytes) {
     return !(off & 7u) && off >= sizeof(FxCorePort) && off <= rx_bytes && size <= rx_bytes - off;
 }
 
-static uint32_t crc32_chunk(uint32_t crc, const uint8_t *p, uint32_t bytes) {
-    static const uint32_t tbl[16] = {
-        UINT32_C(0x00000000), UINT32_C(0x1db71064), UINT32_C(0x3b6e20c8), UINT32_C(0x26d930ac),
-        UINT32_C(0x76dc4190), UINT32_C(0x6b6b51f4), UINT32_C(0x4db26158), UINT32_C(0x5005713c),
-        UINT32_C(0xedb88320), UINT32_C(0xf00f9344), UINT32_C(0xd6d6a3e8), UINT32_C(0xcb61b38c),
-        UINT32_C(0x9b64c2b0), UINT32_C(0x86d3d2d4), UINT32_C(0xa00ae278), UINT32_C(0xbdbdf21c)
-    };
+#if defined(FX_UNIVERSAL_CORE)
+uint32_t fx_core_port_crc32(const void *data, uint32_t bytes) {
+    const uint8_t *p = (const uint8_t *)data;
+    if (!p || bytes < sizeof(FxCorePort)) return 0u;
+    uint32_t crc = fx_card_payload_crc32_step(UINT32_C(0xffffffff), p, 12u);
+    return ~fx_card_payload_crc32_step(crc, p + 16u, bytes - 16u);
+}
+#else
+/* Minimal bitwise fallback only for standalone unit tests linking core_port.c without card_payload.c. */
+static uint32_t crc32_fallback_step(uint32_t crc, const uint8_t *p, uint32_t bytes) {
     for (uint32_t i = 0u; i < bytes; ++i) {
         crc ^= p[i];
-        crc = (crc >> 4u) ^ tbl[crc & 15u];
-        crc = (crc >> 4u) ^ tbl[crc & 15u];
+        for (uint32_t b = 0u; b < 8u; ++b)
+            crc = (crc >> 1u) ^ ((0u - (crc & 1u)) & UINT32_C(0xedb88320));
     }
     return crc;
 }
@@ -77,9 +80,10 @@ static uint32_t crc32_chunk(uint32_t crc, const uint8_t *p, uint32_t bytes) {
 uint32_t fx_core_port_crc32(const void *data, uint32_t bytes) {
     const uint8_t *p = (const uint8_t *)data;
     if (!p || bytes < sizeof(FxCorePort)) return 0u;
-    uint32_t crc = crc32_chunk(UINT32_C(0xffffffff), p, 12u);
-    return ~crc32_chunk(crc, p + 16u, bytes - 16u);
+    uint32_t crc = crc32_fallback_step(UINT32_C(0xffffffff), p, 12u);
+    return ~crc32_fallback_step(crc, p + 16u, bytes - 16u);
 }
+#endif
 
 static FxResult validate_relocs_and_entries(const uint8_t *raw, const FxCorePort *port, uint32_t file_data) {
     const uint8_t *rel = raw + port->reloc_offset;

@@ -1248,7 +1248,7 @@ int32_t mock_card_open(const char *p, uint32_t f, uint32_t a) {
 uint32_t mock_card_read(int32_t fd, void *dst, uint32_t bytes, uint32_t *done) {
     assert(fd == 7 && g_open);
     assert(((uintptr_t)dst & 511u) == 0u);
-    assert(bytes > 0u && bytes <= 2048u);
+    assert(bytes > 0u && bytes <= 8192u);
     if (g_err_at >= 0 && (int)g_calls == g_err_at) { *done = 0u; return UINT32_C(0x80005011); }
     ++g_calls;
     if (g_overread) { *done = bytes + 1u; return 0u; }
@@ -1272,7 +1272,7 @@ int main(void) {
     memset(&scope, 0, sizeof(scope));
     assert(fx_port_card_files(&files, &scope) == FX_OK);
 
-    /* 1. Unaligned destination + 21301 bytes (multiple 2048B aligned chunks) */
+    /* 1. Unaligned destination + 21301 bytes (multiple 8192B aligned chunks) */
     uint8_t dst_raw[22000];
     memset(dst_raw, 0xCC, sizeof(dst_raw));
     uint8_t *dst = dst_raw + 17u;
@@ -1281,7 +1281,7 @@ int main(void) {
     assert(fd == 7);
     uint32_t done = 0u;
     assert(files.read(files.context, fd, dst, 21301u, &done) == 0u);
-    assert(done == 21301u && g_calls == 11u);
+    assert(done == 21301u && g_calls == 3u);
     assert(memcmp(dst, g_src, 21301u) == 0);
     assert(dst_raw[16] == 0xCC && dst[21301] == 0xCC);
     assert(files.close(files.context, fd) == 0u);
@@ -1292,7 +1292,7 @@ int main(void) {
     fd = files.open(files.context, "A:\\FENESTRA\\grid.wlm", FX_TEXT_READ);
     assert(fd == 7);
     assert(files.read(files.context, fd, dst, 21301u, &done) == 0u);
-    assert(done == 21300u && g_calls == 11u);
+    assert(done == 21300u && g_calls == 3u);
     assert(memcmp(dst, g_src, 21300u) == 0 && dst[21300] == 0xDD);
     assert(files.close(files.context, fd) == 0u);
 
@@ -1301,7 +1301,7 @@ int main(void) {
     fd = files.open(files.context, "A:\\FENESTRA\\grid.wlm", FX_TEXT_READ);
     assert(fd == 7);
     assert(files.read(files.context, fd, dst, 21301u, &done) == UINT32_C(0x80005011));
-    assert(done == 4096u);
+    assert(done == 16384u);
     assert(files.close(files.context, fd) == 0u);
     g_err_at = -1;
 
@@ -1310,7 +1310,7 @@ int main(void) {
     g_overread = 1;
     fd = files.open(files.context, "A:\\FENESTRA\\grid.wlm", FX_TEXT_READ);
     assert(fd == 7);
-    assert(files.read(files.context, fd, dst, 5000u, &done) != 0u);
+    assert(files.read(files.context, fd, dst, 17000u, &done) != 0u);
     assert(scope.uncertain == 1u);
     assert(dst_raw[17] == 0xEE);
 

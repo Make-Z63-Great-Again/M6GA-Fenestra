@@ -27,6 +27,8 @@ struct FxPortModuleWorker {
     FxWorkerWait wait;uint64_t tick_due;FxWorkerPace pace;
     uint32_t stop_notified,stop_steps;uint64_t stop_grace_deadline;
     FxWorkerWait *ready_wait;
+    const uint8_t *pkg_data;
+    uint32_t pkg_bytes;
 };
 const uint32_t fx_native_load_owner_metadata[]={0x46584c4fu,1u,offsetof(FxPortModuleWorker,session)};
 static uint64_t clock_ms(void) {
@@ -84,8 +86,12 @@ static int worker_init_session(FxPortModuleWorker *w,FxPlatformOwner *platform) 
     if(r!=FX_OK){fault_worker(w,r);return 0;}
     r=fx_port_session_file_observer(w->session,fx_capacity_file_observer(platform->capacity));
     if(r!=FX_OK){fault_worker(w,r);return 0;}
-    r=fx_port_session_load(w->session,w->native_path,w->logical_path,w->entry.bytes,
-                           w->entry.preflight_only?NULL:w->entry.digest,w->service.capabilities);
+    r=w->pkg_data
+        ? fx_port_session_load_mem(w->session,w->native_path,w->logical_path,
+                                   w->pkg_data,w->pkg_bytes,
+                                   w->entry.preflight_only?NULL:w->entry.digest,w->service.capabilities)
+        : fx_port_session_load(w->session,w->native_path,w->logical_path,w->entry.bytes,
+                               w->entry.preflight_only?NULL:w->entry.digest,w->service.capabilities);
     if(r==FX_OK && w->buffers.module->entry_abi!=FX_MODULE_ENTRY_SERVICES)r=FX_CAPABILITY;
     if(r==FX_OK)r=fx_platform_bind_module(platform,w->buffers.module,w->buffers.image,w->buffers.image_bytes);
     if(r!=FX_OK)fault_worker(w,r);
@@ -268,17 +274,23 @@ static int worker_args_valid(void *allocation,uint32_t bytes,void *session_alloc
                       overlap(session_allocation,session_bytes,ready_wait,sizeof(*ready_wait))))return 0;
     return 1;
 }
-FxResult fx_port_worker_start_wait(void *allocation,uint32_t bytes,void *session_allocation,uint32_t session_bytes,
-                                   const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,uint32_t capabilities,
-                                   FxServiceBackend backend,FxWorkerWait *ready_wait,FxPortModuleWorker **out) {
+static FxResult worker_start_impl(void *allocation,uint32_t bytes,void *session_allocation,uint32_t session_bytes,
+                                  const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,uint32_t capabilities,
+                                  FxServiceBackend backend,FxWorkerWait *ready_wait,
+                                  const uint8_t *pkg_data,uint32_t pkg_bytes,FxPortModuleWorker **out) {
     if(!worker_entry_valid(entry,capabilities) ||
        !worker_args_valid(allocation,bytes,session_allocation,session_bytes,entry,owner,generation,backend,ready_wait,out))
+        return FX_ARGUMENT;
+    if(pkg_data && (pkg_bytes!=entry->bytes ||
+                    overlap(allocation,bytes,pkg_data,pkg_bytes) ||
+                    overlap(session_allocation,session_bytes,pkg_data,pkg_bytes)))
         return FX_ARGUMENT;
     uint32_t n=0;while(n<sizeof(entry->file) && entry->file[n])++n;
     if(n<5u || n>=sizeof(entry->file) || memcmp(entry->file+n-4u,".wlm",4u))return FX_ARGUMENT;
     FxPortModuleWorker *w=allocation;
     if(w->magic==MAGIC)return FX_BUSY;
     memset(w,0,sizeof(*w));w->magic=MAGIC;w->entry=*entry;w->module_result=INT32_MIN;w->ready_wait=ready_wait;
+    w->pkg_data=pkg_data;w->pkg_bytes=pkg_bytes;
     fx_port_module_file_path(w->native_path,(uint32_t)sizeof(w->native_path),entry->file);
     fx_port_module_logical_path(w->logical_path,(uint32_t)sizeof(w->logical_path),entry->file);
     (void)fx_worker_wait_init(&w->wait,0,entry->period_ms);
@@ -290,6 +302,18 @@ FxResult fx_port_worker_start_wait(void *allocation,uint32_t bytes,void *session
     r=fx_port_task_start(&w->task,run,w,w->buffers.kernel_stack,w->buffers.stack_bytes);
     if(r!=FX_OK)fault_worker(w,r);
     return r;
+}
+FxResult fx_port_worker_start_wait(void *allocation,uint32_t bytes,void *session_allocation,uint32_t session_bytes,
+                                   const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,uint32_t capabilities,
+                                   FxServiceBackend backend,FxWorkerWait *ready_wait,FxPortModuleWorker **out) {
+    return worker_start_impl(allocation,bytes,session_allocation,session_bytes,entry,owner,generation,capabilities,backend,ready_wait,0,0u,out);
+}
+FxResult fx_port_worker_start_wait_mem(void *allocation,uint32_t bytes,void *session_allocation,uint32_t session_bytes,
+                                       const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,uint32_t capabilities,
+                                       FxServiceBackend backend,FxWorkerWait *ready_wait,
+                                       const uint8_t *pkg_data,uint32_t pkg_bytes,FxPortModuleWorker **out) {
+    if(!pkg_data || !pkg_bytes)return FX_ARGUMENT;
+    return worker_start_impl(allocation,bytes,session_allocation,session_bytes,entry,owner,generation,capabilities,backend,ready_wait,pkg_data,pkg_bytes,out);
 }
 FxResult fx_port_worker_start(void *allocation,uint32_t bytes,void *session_allocation,uint32_t session_bytes,
                               const FxDiscoveredModule *entry,uint32_t owner,uint32_t generation,uint32_t capabilities,

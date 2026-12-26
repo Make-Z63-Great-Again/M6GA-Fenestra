@@ -233,7 +233,7 @@ static FxResult wait_boot_ready(void) {
     uint64_t start = 0u, hz = 0u;
     __asm__ volatile("mrs %0,cntpct_el0; mrs %1,cntfrq_el0" : "=r"(start), "=r"(hz));
     uint64_t budget = hz ? (hz * 8u) : 0u;
-    for (uint32_t step = 0u; step < 1600u; ++step) {
+    for (uint32_t step = 0u; step < 4000u; ++step) {
         /* R95: Cancel/abort takes strict precedence over boot_settled. */
         if (fx_startup_service_shutting_down(startup) || fx_card_port_boot_aborted())
             return FX_INTERRUPTED;
@@ -246,7 +246,7 @@ static FxResult wait_boot_ready(void) {
             __asm__ volatile("mrs %0,cntpct_el0" : "=r"(cur));
             if (cur - start >= budget) return FX_TIMEOUT;
         }
-        if (fx_port_task_delay_ticks(5u) != FX_OK) return FX_IO;
+        if (fx_port_task_delay_ticks(2u) != FX_OK) return FX_IO;
     }
     return FX_TIMEOUT;
 }

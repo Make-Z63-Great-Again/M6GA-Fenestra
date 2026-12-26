@@ -1,0 +1,80 @@
+#ifndef FENESTRA_PORT_BOOTPKG_H
+#define FENESTRA_PORT_BOOTPKG_H
+
+#include "fenestra.h"
+#include "fenestra_services.h"
+#include "fenestra_file_observer.h"
+
+#define FX_BOOTPKG_HEADER_BYTES      128u
+#define FX_BOOTPKG_ENTRY_BYTES       128u
+#define FX_BOOTPKG_NAME_BYTES        32u
+#define FX_BOOTPKG_MAX_ENTRIES       64u
+#define FX_BOOTPKG_MAX_BYTES         (4u * 1024u * 1024u)
+#define FX_BOOTPKG_FLAG_MENU_CACHE   4u
+#define FX_BOOTPKG_MENU_HEADER_BYTES 24u
+
+typedef struct {
+    char stem[FX_BOOTPKG_NAME_BYTES];
+    char file[FX_MODULE_FILE_BYTES];
+    uint32_t offset;
+    uint32_t size;
+    uint32_t flags;
+    uint32_t mtime_kind;
+    uint64_t mtime;
+    uint8_t sha256[32];
+} FxBootPkgEntry;
+
+typedef struct {
+    uint8_t *raw;
+    uint32_t raw_bytes;
+    uint32_t count;
+    uint32_t flags;
+    uint32_t menu_offset;
+    uint32_t menu_bytes;
+    uint8_t identity[32];
+    FxBootPkgEntry entries[FX_BOOTPKG_MAX_ENTRIES];
+} FxBootPkg;
+
+/* Pure parser/validator for a loaded BOOTPKG.BIN buffer.
+ * Does not take ownership of raw; caller keeps raw alive while referencing entry data. */
+FxResult fx_port_bootpkg_parse(const uint8_t *raw, uint32_t raw_bytes,
+                               const uint8_t identity[32], FxBootPkg *out);
+
+/* Return pointer to an entry's byte-exact .wlm payload inside pkg->raw. */
+const uint8_t *fx_port_bootpkg_entry_data(const FxBootPkg *pkg, uint32_t index,
+                                          uint32_t *size_out);
+
+/* Build an FxDiscoveredModule from a validated BOOTPKG entry using header-only preflight.
+ * Sets entry->preflight_only = 0 and copies entry_sha256 into entry->digest. */
+FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
+                                   const uint8_t identity[32], uint64_t capabilities,
+                                   FxDiscoveredModule *out);
+
+/* Populate a memory-backed FxModuleDirectory returning entry bytes from pkg->raw. */
+void fx_port_bootpkg_mem_io(const FxBootPkg *pkg, FxModuleDirectory *io);
+
+/* Read BOOTPKG.BIN from active module directory using a 32 KiB 512 B-aligned heap
+ * bounce buffer, parse & verify all SHA-256 digests. On ANY error, frees temporary
+ * buffers and zeroes *out so caller can fall back to directory enumeration cleanly. */
+FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
+                              FxFileObserver observer);
+
+/* Free pkg->raw (if allocated by fx_port_bootpkg_load) and zero *pkg. */
+void fx_port_bootpkg_release(FxBootPkg *pkg);
+
+/* Shared card directory & bounced read helpers (used by fallback path in port_loader.c). */
+typedef struct {
+    int32_t fd;
+    FxFileObserver observer;
+    uint8_t *bounce;
+    uint32_t bounce_cap;
+} FxPortCardDir;
+
+uint32_t fx_port_card_read_loop(int32_t fd, uint8_t *out, uint32_t target, uint32_t *bytes,
+                                uint32_t max_calls, uint8_t *bounce, uint32_t bounce_cap);
+int fx_port_same_file_name(const char *a, const char *b);
+FxResult fx_port_card_module_read(void *context, const char *file, uint8_t *out,
+                                  uint32_t capacity, uint32_t *bytes);
+void fx_port_card_dir_io(FxPortCardDir *dir, FxModuleDirectory *io);
+
+#endif

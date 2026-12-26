@@ -115,6 +115,10 @@ typedef struct {
 _Static_assert(sizeof(FxCardPayloadHeader)==FX_CARD_PAYLOAD_HEADER_BYTES,"Card payload header ABI");
 _Static_assert(sizeof(FxCardPieHeader)==FX_CARD_PIE_HEADER_BYTES,"Card PIE header ABI");
 uint32_t fx_card_payload_crc32(const void *,uint32_t bytes);
+#if !defined(FX_RAM_TINY)
+/* Streaming IEEE 802.3 CRC-32 update backed by the 256-entry table in non-tiny builds. */
+uint32_t fx_card_payload_crc32_step(uint32_t crc,const void *data,uint32_t bytes);
+#endif
 /* IEEE 802.3 CRC-32 over FNB3 file skipping the 4-byte crc32 word at [20..24). */
 uint32_t fx_card_payload_file_crc32(const void *file,uint32_t file_bytes);
 /* Convenience CRC-32 for a base 24-byte FNB3 header + contiguous flat image. */
