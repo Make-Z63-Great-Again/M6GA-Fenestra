@@ -230,8 +230,6 @@ static FxResult config_io(const char *path, uint32_t cmd, uint32_t size,
     return FX_ARGUMENT;
 }
 
-extern int fx_z63_app_ready(void);
-
 /* used == 1 is a regular file. Directories carry a per-binding serial above 1. */
 static FxResult file_close(FxZ63FileSlot *sl) {
     int32_t fd = sl->fd;
