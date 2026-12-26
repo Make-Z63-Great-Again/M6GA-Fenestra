@@ -193,23 +193,9 @@ static FxResult parse_header_ext(const uint8_t *buf, uint32_t header_bytes, uint
     return FX_OK;
 }
 
-static FxResult inspect_core(const uint8_t *package, uint32_t size, const uint8_t firmware[32],
-                             uint64_t caps, uint32_t capacity, const uint8_t *precomputed_body_sha,
-                             uint8_t *whole_digest_out, int service_view, FxModule *out) {
-    if (!out) return FX_ARGUMENT;
-    memset(out, 0, sizeof(*out));
-    if (!package || !firmware || size < FX_MODULE_HEADER || size > FX_NATIVE_MODULE_PACKAGE_LIMIT) return FX_ARGUMENT;
-    FxModule candidate; uint8_t hash[32]; uint32_t i, j, tables_end, relocations_start;
-    uint32_t version = u32(package + 8u);
-    uint32_t header_bytes = u32(package + 12u);
-    uint32_t entry_abi = fx_module_header_entry(package, size);
-    if (memcmp(package, "FENESTRA", 8u) != 0 || entry_abi == UINT32_MAX ||
-        !header_bytes_valid(version, header_bytes, size) || u32(package + 88u) != size)
-        return FX_BOUNDS;
-    int portable = (memcmp(package + 24u, fx_module_portable_identity, 32u) == 0);
-    if (u32(package + 16u) != FX_ABI || u32(package + 20u) != FX_ISA_AARCH64 ||
-        (!portable && memcmp(package + 24u, firmware, 32u) != 0)) return FX_CAPABILITY;
-    if (portable && entry_abi != FX_MODULE_ENTRY_SERVICES) return FX_CAPABILITY;
+static FxResult check_source(const uint8_t *package, uint32_t size, uint32_t entry_abi,
+                             const uint8_t *precomputed_body_sha, uint8_t *whole_digest_out, int service_view) {
+    uint8_t hash[32];
     if (service_view) {
         if (entry_abi != FX_MODULE_ENTRY_SERVICES) return FX_CAPABILITY;
     } else if (precomputed_body_sha) {
@@ -233,6 +219,28 @@ static FxResult inspect_core(const uint8_t *package, uint32_t size, const uint8_
         fx_sha256(package + FX_MODULE_HEADER, size - FX_MODULE_HEADER, hash);
         if (memcmp(hash, package + 56u, 32u) != 0) return FX_INTEGRITY;
     }
+    return FX_OK;
+}
+
+static FxResult inspect_core(const uint8_t *package, uint32_t size, const uint8_t firmware[32],
+                             uint64_t caps, uint32_t capacity, const uint8_t *precomputed_body_sha,
+                             uint8_t *whole_digest_out, int service_view, FxModule *out) {
+    if (!out) return FX_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+    if (!package || !firmware || size < FX_MODULE_HEADER || size > FX_NATIVE_MODULE_PACKAGE_LIMIT) return FX_ARGUMENT;
+    FxModule candidate; uint32_t i, j, tables_end, relocations_start;
+    uint32_t version = u32(package + 8u);
+    uint32_t header_bytes = u32(package + 12u);
+    uint32_t entry_abi = fx_module_header_entry(package, size);
+    if (memcmp(package, "FENESTRA", 8u) != 0 || entry_abi == UINT32_MAX ||
+        !header_bytes_valid(version, header_bytes, size) || u32(package + 88u) != size)
+        return FX_BOUNDS;
+    int portable = (memcmp(package + 24u, fx_module_portable_identity, 32u) == 0);
+    if (u32(package + 16u) != FX_ABI || u32(package + 20u) != FX_ISA_AARCH64 ||
+        (!portable && memcmp(package + 24u, firmware, 32u) != 0)) return FX_CAPABILITY;
+    if (portable && entry_abi != FX_MODULE_ENTRY_SERVICES) return FX_CAPABILITY;
+    FxResult checked = check_source(package, size, entry_abi, precomputed_body_sha, whole_digest_out, service_view);
+    if (checked != FX_OK) return checked;
     memset(&candidate, 0, sizeof(candidate));
     candidate.header_bytes = header_bytes;
     candidate.period_ms = FX_MODULE_PERIOD_DEFAULT;
