@@ -138,7 +138,7 @@ FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *
     return FX_ARGUMENT;
 }
 
-static int build_config_path(uint32_t path_kind, const FxPlatformOwner *owner, char out[48]) {
+static int build_config_path(uint32_t path_kind, const FxPlatformOwner *owner, char out[FX_MODULE_ID_BYTES + 20u]) {
     static const char base[] = "A:\\FENESTRA\\";
     memcpy(out, base, sizeof(base));
     out[0] = fx_port_active_drive();
@@ -148,14 +148,19 @@ static int build_config_path(uint32_t path_kind, const FxPlatformOwner *owner, c
         return 1;
     }
     if (path_kind == FX_Z63_CARD_CONFIG_PATH_PLUGIN) {
-        out[pos++] = 'P';
-        out[pos++] = '_';
-        uint32_t oid = owner ? owner->owner : 0u;
-        static const char hex[] = "0123456789ABCDEF";
-        out[pos++] = hex[(oid >> 12) & 0xfu];
-        out[pos++] = hex[(oid >> 8) & 0xfu];
-        out[pos++] = hex[(oid >> 4) & 0xfu];
-        out[pos++] = hex[oid & 0xfu];
+        /* Owner numbers are loader slots. Never reuse a previous occupant's configuration. */
+        const FxPortState *s = fx_port_state();
+        if (!s || !owner || !owner->owner || owner->owner > FX_PORT_BOOT_ROWS) return 0;
+        const char *id = s->boot_rows[owner->owner - 1u].id;
+        out[pos++] = 'P'; out[pos++] = '_';
+        uint32_t n = 0u;
+        for (; n < FX_MODULE_ID_BYTES && id[n]; ++n) {
+            char ch = id[n];
+            if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+            if (!(ch >= 'A' && ch <= 'Z') && !(ch >= '0' && ch <= '9') && ch != '_' && ch != '-') return 0;
+            out[pos++] = ch;
+        }
+        if (!n || n == FX_MODULE_ID_BYTES) return 0;
         memcpy(out + pos, ".CFG", 5u);
         return 1;
     }
@@ -173,7 +178,7 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
     if (!fx_z63_app_ready() || fx_port_media_removed()) return FX_INTERRUPTED;
     FxZ63CardConfigRecord rec;
     memcpy(&rec, q->data, sizeof(rec));
-    char path[48];
+    char path[FX_MODULE_ID_BYTES + 20u];
     if (!build_config_path(rec.path, owner, path)) return FX_ARGUMENT;
     uint32_t cmd = (uint32_t)q->arg[2];
     if (cmd == FX_Z63_CARD_CONFIG_READ) {

@@ -31,11 +31,13 @@ static int g_font_detached;
 static int g_linux_revoked;
 static int g_ptp_enabled;
 static int32_t g_open_fd = -1;
+static char last_path[80];
 static uint8_t g_mock_file[64];
 static uint32_t g_mock_file_len;
 
 static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
     (void)f; (void)a;
+    snprintf(last_path, sizeof(last_path), "%s", p);
     if (p && strstr(p, "GATE.NEW")) return 42;
     if (p && strstr(p, "TEST")) return 43;
     if (p && strstr(p, "GATE.CFG") && g_mock_file_len) return 41;
@@ -461,6 +463,18 @@ static void test_file_and_callbacks(void) {
     q.arg[2] = FX_Z63_CB_ACK; q.bytes = sizeof(ack); memcpy(q.data, &ack, sizeof(ack));
     assert(fx_z63_callback_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_OK);
     assert(atomic_load(&g_fs.callbacks[0].ack_seq) == 7u);
+
+    FxZ63CardConfigRecord rec = {.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN};
+    q.arg[2] = FX_Z63_CARD_CONFIG_READ; q.bytes = sizeof(rec); memcpy(q.data, &rec, sizeof(rec));
+    memcpy(g_port.boot_rows[4].id, "batguard", 9u);
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_EMPTY);
+    assert(strstr(last_path, "\\FENESTRA\\P_BATGUARD.CFG"));
+    own.owner = 1u;
+    memcpy(g_port.boot_rows[0].id, "BATGUARD", 9u);
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_EMPTY);
+    assert(strstr(last_path, "\\FENESTRA\\P_BATGUARD.CFG"));
+    memcpy(g_port.boot_rows[0].id, "../BAD", 7u);
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_ARGUMENT);
 }
 
 int main(void) {
