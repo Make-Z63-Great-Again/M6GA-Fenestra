@@ -14,6 +14,7 @@ enum { FX_VENEER_WORDS = 6u, FX_VENEER_BYTES = 24u };
 
 #ifndef FX_PORT_INSTALL_TEST
 #include "card_port_routes.h"
+#define FX_CP_USE_BATCH_CLAIM
 #define FX_ROUTE_SITE_PTR(s) ((uintptr_t)(s))
 #define FX_ROUTE_ALIAS_PTR(base, idx) ((base) + (idx) * FX_BOOT_PAGE)
 #define FX_ROUTE_WRITE_PTR(alias_base, off) ((alias_base) + (off))
@@ -40,6 +41,29 @@ extern _Atomic uint32_t fx_card_port_phase;
 #define STATE_W(alias) ((_Atomic uintptr_t *)((alias) + 8u))
 
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
+#include "fenestra_load_sequence.h"
+#include "card_port_timing.h"
+
+/* Only the winning attach publishes the cold install to the loader task. */
+static FxZ63InstallTiming install_timing;
+static _Atomic uint32_t timing_ready;
+
+const FxZ63InstallTiming *fx_z63_install_timing(uint64_t loader_start) {
+    const FxZ63InstallTiming *t = &install_timing;
+    if (!atomic_load_explicit(&timing_ready, memory_order_acquire) || !t->install ||
+        t->install > t->claim || t->claim > t->claimed || t->claimed > t->routes ||
+        t->routes > t->attach || t->attach > loader_start) return 0;
+    return t;
+}
+
+#define FX_CP_TICK(name) const uint64_t name = fx_load_ticks_now()
+#define FX_CP_INSTALL_TIMING(start, before, after) \
+    install_timing = (FxZ63InstallTiming){start, before, after, fx_load_ticks_now(), 0u}
+#define FX_CP_ATTACH_TIMING(start) do { \
+    install_timing.attach = (start); \
+    atomic_store_explicit(&timing_ready, 1u, memory_order_release); \
+} while (0)
+
 extern void fx_z63_undo_begin(uintptr_t ctrl_alias);
 extern void fx_z63_undo_arm(uintptr_t alias_base, const uintptr_t *pva, const uint16_t *rp, size_t mapped);
 extern FxResult fx_z63_claim_code_page(uintptr_t page_va, uint32_t executable);
@@ -49,12 +73,16 @@ extern void fx_z63_attach_enter(void);
 extern void fx_z63_attach_leave(void);
 #define FX_CP_UNDO_BEGIN(c) fx_z63_undo_begin(c)
 #define FX_CP_CLAIM_PAGE(p) fx_z63_claim_code_page((p), 1u)
+/* Batch-claim all unique route pages so TLB/IC invalidation runs once per install. */
 #define FX_CP_CLAIM_PAGES(p,n,res) do { (res) = fx_z63_claim_code_pages_batch((p), (n), 1u); } while (0)
 #define FX_CP_UNDO_ARM(a,p,r,m) fx_z63_undo_arm((a),(p),(r),(m))
 #define FX_CP_UNDO_FAIL(r) do { if ((r) != FX_OK) (void)fx_z63_restore_code_pages(); } while (0)
 #define FX_CP_ATTACH_ENTER() fx_z63_attach_enter()
 #define FX_CP_ATTACH_LEAVE() fx_z63_attach_leave()
 #else
+#define FX_CP_TICK(name) ((void)0)
+#define FX_CP_INSTALL_TIMING(start, before, after) ((void)0)
+#define FX_CP_ATTACH_TIMING(start) ((void)0)
 #define FX_CP_UNDO_BEGIN(c) ((void)(c))
 #define FX_CP_CLAIM_PAGE(p) fx_card_boot_ensure_ddr_copy((p), FX_BOOT_PAGE, 1u)
 #define FX_CP_CLAIM_PAGES(p,n,res) do { \
@@ -131,6 +159,7 @@ static void rollback_patched_routes(const uintptr_t *page_va, const uintptr_t *p
 }
 
 FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
+    FX_CP_TICK(install_start);
     if (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT)
         return FX_INTERRUPTED;
     if (atomic_load_explicit(&fx_card_port_phase, memory_order_acquire))
@@ -175,8 +204,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     uint16_t route_page[ROUTE_COUNT];
     uint16_t route_off[ROUTE_COUNT];
     uint32_t branches[ROUTE_COUNT];
-    size_t unique_pages = 0u;
-    size_t mapped = 0u;
+    size_t unique_pages = 0u, mapped = 0u;
     const uintptr_t route_aliases_base = FX_ROUTE_ALIASES_BASE(ctrl_alias);
 
     /* Validate all preimages and gather unique route pages before any MMU mutation. */
@@ -207,12 +235,12 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
                       ((uint32_t)(delta / 4) & UINT32_C(0x3ffffff));
     }
 
-#ifndef FX_PORT_INSTALL_TEST
-    /* Batch-claim all unique route pages so TLB/IC invalidation runs once per install. */
+    FX_CP_TICK(claim_start);
+#ifdef FX_CP_USE_BATCH_CLAIM
     if (result == FX_OK && unique_pages)
         FX_CP_CLAIM_PAGES(page_va, unique_pages, result);
 #endif
-
+    FX_CP_TICK(claim_end);
     /* Batch raw alias mappings and perform ONE TLB invalidation before verifying preimages (P1-03). */
     if (result == FX_OK) {
         for (size_t k = 0u; k < unique_pages; ++k) {
@@ -266,7 +294,6 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
         if (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT)
             result = FX_INTERRUPTED;
     }
-
     if (result == FX_OK) {
         int any_unmapped = 0;
         for (size_t k = mapped; k > 0u; --k) {
@@ -332,6 +359,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
         FX_CP_UNDO_ARM(route_aliases_base, page_va, route_page, mapped);
         atomic_store_explicit(&fx_card_port_phase, 1u, memory_order_release);
         fx_card_boot_sync_instructions();
+        FX_CP_INSTALL_TIMING(install_start, claim_start, claim_end);
         finish_bits |= FX_BOOT_GATE_COMMITTED;
     }
     FX_CP_UNDO_FAIL(result);
@@ -440,6 +468,7 @@ void fx_card_port_wait_boot(void) {
 
 #if !defined(FX_PORT_INSTALL_TEST) || defined(FX_PORT_INSTALL_TEST_ATTACH)
 FxResult fx_card_port_attach(void) {
+    FX_CP_TICK(attach_start);
     FX_CP_ATTACH_ENTER();
     uintptr_t alias = FX_ACTIVE_ALIAS();
     FxResult r = fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, alias);
@@ -450,6 +479,7 @@ FxResult fx_card_port_attach(void) {
     uint32_t prev = atomic_fetch_or_explicit(GATE_W(alias), FX_BOOT_GATE_ATTACHED, memory_order_acq_rel);
     if (prev & FX_BOOT_GATE_ABORT) { FX_CP_ATTACH_LEAVE(); return FX_INTERRUPTED; }
     if (prev & FX_BOOT_GATE_ATTACHED) { FX_CP_ATTACH_LEAVE(); return FX_BUSY; }
+    FX_CP_ATTACH_TIMING(attach_start);
 #ifdef FX_PORT_INSTALL_TEST_ATTACH
     extern FxResult fx_test_port_attach_hook(void);
     r = fx_test_port_attach_hook();

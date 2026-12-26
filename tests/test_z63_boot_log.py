@@ -12,6 +12,16 @@ DRIVER = r'''
 #include <assert.h>
 #include <string.h>
 #include "z63_features.h"
+#include "card_port_timing.h"
+_Atomic uint32_t fx_port_media_lost;
+static FxZ63InstallTiming early = {2000, 2020, 2100, 2160, 2200};
+static unsigned reads, unavailable;
+const FxZ63InstallTiming *fx_z63_install_timing(uint64_t start) {
+    assert(start == 2400); ++reads; return unavailable ? 0 : &early;
+}
+#define fx_load_frq_hz() 2000u
+#define fx_load_ticks_now() 3000u
+#include "z63_boot_log.c"
 static FxPortState state;
 static FxZ63FeatureState fs;
 static FxStartupService startup;
@@ -50,18 +60,25 @@ static void tick(void) {
 }
 int main(void) {
     FxPortModuleWorker *workers[] = {(void *)1}; FxResident *residents[] = {0};
-    state.workers=workers; state.residents=residents; state.modules=1; state.load_start=1;
+    state.workers=workers; state.residents=residents; state.modules=1;
+    state.loader_start=2400; state.load_start=2600; state.load_finish=2800;
     strcpy(state.boot_rows[0].id,"fixture"); fs.boot_log.register_error[0]=FX_STATE;
     tick(); state.boot_settled=1; tick(); ready=1; aborting=1; tick(); assert(!closes);
     aborting=0; tick(); assert(closes==3 && fs.boot_log.written==5);
     tick(); tick(); assert(closes==4 && fs.boot_log.written==7);
     assert(strstr(logs[0],"source=BOOTPKG.BIN") && strstr(logs[0],"bootpkg_bytes=146748"));
     assert(strstr(logs[0],"loader_start_uptime_ms=") && strstr(logs[0]," worker_start_ms="));
+    assert(strstr(logs[0],"\r\ninstall_uptime_ms=1000 pre_claim_ms=10 claim_ms=40 routes_ms=30 "
+                         "attach_uptime_ms=1100 attach_to_loader_ms=100\r\nreport_after_loader_ms=300"));
+    assert(reads==1 && !strstr(logs[1],"install_uptime") && !strstr(logs[2],"install_uptime"));
     assert(strstr(logs[1],"fixture") && strstr(logs[1],"rc=4/budget") && strstr(logs[1],"menu=2/state"));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.warm_count=1; state.bootpkg_result=FX_EMPTY;
     tick(); assert(closes==7 && strstr(logs[2],"warm cycle=1") && strstr(logs[2],"source=directory"));
+    assert(reads==1 && strstr(logs[0],"\r\nearly=warm\r\n") && !strstr(logs[0],"claim_ms="));
+    state.warm_count=0; unavailable=1;
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.bootpkg_result=FX_CLOSE;
     tick(); assert(strstr(logs[0],"source=aborted package_rc=11/close"));
+    assert(strstr(logs[0],"\r\nearly=unavailable\r\n") && !strstr(logs[0],"attach_to_loader_ms="));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.load_start=0; startup.config_error=FX_INTEGRITY;
     tick(); assert(strstr(logs[2],"source=not_started") && strstr(logs[2],"config_rc=10/integrity"));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); startup.config_error=0;
@@ -81,6 +98,6 @@ class BootLogTests(unittest.TestCase):
             (d / 'case.c').write_text(DRIVER, encoding='ascii')
             exe = d / 'case.exe'
             subprocess.run([cc, '-std=c11', f'-I{d}', '-I.', '-Iinclude', '-Isrc', '-Isrc/platform/common',
-                            '-Isrc/platform/z63_c201', str(d / 'case.c'), 'src/platform/z63_c201/z63_boot_log.c',
+                            '-Isrc/platform/z63_c201', '-DFX_Z63_SHUTDOWN_CLEANUP=1', str(d / 'case.c'),
                             'src/memory.c', '-o', str(exe)], cwd=ROOT, check=True, timeout=60)
             subprocess.run([exe], check=True, timeout=10)

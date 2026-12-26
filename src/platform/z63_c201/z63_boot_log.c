@@ -25,6 +25,7 @@ static uint32_t ms(uint64_t ticks, uint64_t hz) {
     return hz ? (uint32_t)(ticks / hz * 1000u + ticks % hz * 1000u / hz) : 0u;
 }
 static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {
+#include "z63_install_log.h"
     const FxLoadTiming *l = fx_port_core_load_timing(s);
     field(t, "report_after_loader_ms=", ms(fx_load_ticks_now() - s->loader_start, hz));
     if (s->load_start) {
