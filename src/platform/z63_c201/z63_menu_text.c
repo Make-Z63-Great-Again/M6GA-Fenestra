@@ -5,7 +5,7 @@
 #include "fenestra_startup_ui.h"
 
 #ifndef FX_PORT_VERSION_STR
-#define FX_PORT_VERSION_STR "v0.4.0-alpha.3"
+#define FX_PORT_VERSION_STR "v0.4.0-beta.1"
 #endif
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
