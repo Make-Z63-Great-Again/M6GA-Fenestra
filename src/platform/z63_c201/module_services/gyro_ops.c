@@ -1,5 +1,6 @@
 /* camera.motion.gyro v1 command handlers, metadata builder and file ops. */
 #include "gyro_internal.h"
+#include "../../common/port_media.h"
 
 static int path_ok(const char *path)
 {
@@ -308,7 +309,7 @@ static FxResult op_publish(const FxServiceRequest *request)
 
 static FxResult op_file(uint32_t command, const FxServiceRequest *request, FxServiceReply *reply)
 {
-    if (!atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire))
+    if (!atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire) || fx_port_media_removed())
         return FX_INTERRUPTED;
     if (command == FX_Z63_GYRO_FILE_OPEN) {
         FxZ63GyroFileOpen file;

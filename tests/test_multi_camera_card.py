@@ -176,6 +176,55 @@ class MultiCameraCardTests(unittest.TestCase):
             )
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
+    def test_z63_media_loss_blocks_raw_calls_and_short_name_retries(self):
+        cc = shutil.which('clang') or shutil.which('gcc')
+        self.assertIsNotNone(cc)
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'card.exe'
+            (Path(tmp) / 'platform_port_profile.h').touch()
+            subprocess.run([cc, '-std=c11', '-Iinclude', '-Isrc/platform/common', '-I', tmp,
+                            'src/memory.c', '-x', 'c', '-', '-o', exe], cwd=ROOT, check=True, text=True, input=r'''
+#include <assert.h>
+#include <stdint.h>
+#define FX_Z63_SHUTDOWN_CLEANUP 1
+#define FX_PORT_SHIM_TEST 1
+#define FX_PORT_CARD_READ 0
+#define FX_PORT_CARD_CLOSE mock_close
+#define FX_PORT_CARD_DIR_CLOSE mock_close
+static uint32_t mock_close(int32_t fd) { assert(0); return 0; }
+#include "port_card.c"
+_Atomic uint32_t fx_port_media_lost;
+static int calls;
+static uint32_t eject(void) {
+    ++calls;
+    fx_port_media_lost = 1u;
+    return UINT32_C(0x80001001);
+}
+int32_t fx_port_shim_test_open(const char *p, uint32_t f, uint32_t a) { return (int32_t)eject(); }
+uint32_t fx_port_shim_test_unlink(const char *p) { return eject(); }
+uint32_t fx_port_shim_test_rename(const char *a, const char *b) { return eject(); }
+uint32_t fx_port_shim_test_dir_open(const char *p, int32_t *fd) { return eject(); }
+uint32_t fx_port_shim_test_dir_next(int32_t fd, void *buf) { return eject(); }
+int main(void) {
+    const char *p = "A:\\FENESTRA\\demo.wlm.disabled";
+    assert(fx_port_card_open(p, 0, 0) < 0 && calls == 1);
+    fx_port_media_lost = 0;
+    assert(fx_port_card_unlink(p) && calls == 2);
+    fx_port_media_lost = 0;
+    assert(fx_port_card_rename(p, "A:\\FENESTRA\\demo.wlm") && calls == 3);
+    int32_t fd = -1;
+    assert(fx_port_card_open(p, 0, 0) < 0 && fx_port_card_unlink(p) && fx_port_card_rename(p, p));
+    assert(fx_port_card_dir_open(p, &fd) && fx_port_card_dir_next(7, 0) && calls == 3);
+    assert(fx_port_card_dir_close(7));
+    FxPortCardScope scope = {0};
+    FxTextFiles files;
+    assert(fx_port_card_files(&files, &scope) == FX_OK);
+    scope.fd = 7;
+    assert(files.close(&scope, 7) && scope.uncertain);
+}
+''')
+            subprocess.run([exe], check=True)
+
     def test_port_card_shim_drive_and_fat32_83_translation(self):
         compiler = shutil.which('clang') or shutil.which('gcc')
         self.assertIsNotNone(compiler)

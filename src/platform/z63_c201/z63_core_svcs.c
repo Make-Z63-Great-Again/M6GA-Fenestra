@@ -154,9 +154,11 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
     memcpy(&rec, q->data, sizeof(rec));
     char path[48];
     if (!build_config_path(rec.path, owner, path)) return FX_ARGUMENT;
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
     uint32_t cmd = (uint32_t)q->arg[2];
     if (cmd == FX_Z63_CARD_CONFIG_READ) {
         int32_t fd = fx_port_card_open(path, 0u, 0u);
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
         if (fd < 0) return FX_EMPTY;
         uint32_t done = 0u;
         uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
@@ -174,8 +176,8 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
     if (cmd == FX_Z63_CARD_CONFIG_WRITE) {
         if (rec.bytes != FX_Z63_CARD_CONFIG_RECORD_BYTES || rec.step || rec.rc) return FX_ARGUMENT;
         int32_t fd = fx_port_card_open(path, 0x301u, 0u);
-        if (fd < 0) return FX_IO;
         if (fx_port_media_removed()) return FX_INTERRUPTED;
+        if (fd < 0) return FX_IO;
         uint32_t done = 0u;
         uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,
             uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES, &done, 0);
@@ -213,6 +215,7 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     }
     if (op != FX_RESOURCE_CALL || !q || !a || !*cookie || !fs) return FX_STATE;
     uint32_t cmd = (uint32_t)q->arg[2];
+    if (fx_port_media_removed() && cmd != FX_FILE_CLOSE) return FX_INTERRUPTED;
     if (cmd == FX_FILE_OPEN && q->bytes == sizeof(FxFileRequest)) {
         FxFileRequest r;
         memcpy(&r, q->data, sizeof(r));
@@ -231,6 +234,7 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
             path[pos++] = (r.name[i] == '/') ? '\\' : r.name[i];
         path[pos] = '\0';
         int32_t fd = fx_port_card_open(path, 0u, 0u);
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
         if (fd < 0) return FX_EMPTY;
         fs->files[slot] = (FxZ63FileSlot){.fd = fd, .owner_token = token, .used = 1u};
         a->value[0] = (uint64_t)((uint32_t)slot + 1u);
@@ -245,6 +249,7 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         uint32_t done = 0u;
         uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
             sl->fd, a->data, r.bytes, &done);
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
         if (rc) return FX_IO;
         a->bytes = done;
         return FX_OK;
@@ -257,7 +262,7 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         (void)FX_PORT_CLOSE_FILE(sl->fd);
         sl->fd = -1;
         sl->used = 0u;
-        return FX_OK;
+        return fx_port_media_removed() ? FX_INTERRUPTED : FX_OK;
     }
     return FX_ARGUMENT;
 }
