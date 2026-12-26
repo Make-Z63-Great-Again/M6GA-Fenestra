@@ -400,8 +400,8 @@ static FxResult fn3_call(FxPlatformOwner *owner, uint32_t op,
     case FX_Z63_FN3_PUBLISH_STATUS: res = fxi_fn3_op_publish_status(&s_fn3_status, &s_fn3_save_diag, q); break;
     case FX_Z63_FN3_REPORT_SIZE:
         if (!q->bytes) {
-            a->value[0] = fxi_fn3_report_size();
-            res = FX_OK;
+            a->value[0] = FN3_HAS_SITES ? fxi_fn3_report_size() : 0u;
+            res = FN3_HAS_SITES ? FX_OK : FX_CAPABILITY;
         }
         break;
     case FX_Z63_FN3_REPORT_STATE:   res = fxi_fn3_op_report_state(q, a); break;
@@ -418,6 +418,9 @@ static void fn3_stop(void)
         return;
     atomic_store_explicit(&s_fn3_report[0], 0u, memory_order_release);
     atomic_store_explicit(&s_fn3_report[1], 0u, memory_order_release);
+    s_fn3_status.applied = 0u;
+    s_fn3_status.state = 0;
+    s_fn3_status.cfg_ready = 0u;
     FxPlatformOwner owner = {0};
     owner.owner = s_fn3_saved_owner;
     owner.generation = s_fn3_saved_generation;
