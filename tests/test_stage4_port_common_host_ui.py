@@ -106,9 +106,12 @@ extern int g_abt_comp_ctx;
 #define FX_PORT_FONT_MEASURE_FN 0u
 #define FX_PORT_FONT_SET_LAYOUT_FN 0u
 #define FX_PORT_CARD_OPEN 0u
+#define FX_PORT_CARD_READ 0u
+#define FX_PORT_CARD_CLOSE 0u
 #define FX_PORT_CARD_UNLINK 0u
 #define FX_PORT_CARD_DIR_OPEN 0u
 #define FX_PORT_CARD_DIR_NEXT 0u
+#define FX_PORT_CARD_DIR_CLOSE 0u
 #define FX_PORT_CARD_RENAME 0u
 #endif
 '''
@@ -183,6 +186,13 @@ static FxPortHal g_hal;
 
 const FxPortHal *fx_port_hal(void) { return &g_hal; }
 FxPortState *fx_port_state(void) { return &g_state; }
+void fx_port_module_dir_path(char *out, uint32_t cap) {
+    if (out && cap >= 12u) memcpy(out, "A:\\FENESTRA", 12u);
+}
+void fx_port_module_file_path(char *out, uint32_t cap, const char *file) {
+    if (!out || cap < 16u) return;
+    snprintf(out, cap, "A:\\FENESTRA\\%s", file ? file : "");
+}
 FxNativeMenu *fx_port_core_menu(FxPortState *s) { (void)s; return &g_core_menu; }
 FxNativeFont *fx_port_core_font(FxPortState *s) { (void)s; return &g_font_scope; }
 static FxTextRegion g_text_slots[4];
@@ -404,6 +414,7 @@ int main(void) {
 #define FX_PORT_CARD_UNLINK 0u
 #define FX_PORT_CARD_DIR_OPEN 0u
 #define FX_PORT_CARD_DIR_NEXT 0u
+#define FX_PORT_CARD_DIR_CLOSE 0u
 #define FX_PORT_CARD_RENAME 0u
 #endif
 '''
@@ -488,9 +499,12 @@ extern int g_mui_comp;
 #define FX_PORT_GUI_COMPOSITOR_SUBMIT mui_compositor_submit
 #define FX_PORT_GUI_COMPOSITOR_CTX (&g_mui_comp)
 #define FX_PORT_CARD_OPEN 0u
+#define FX_PORT_CARD_READ 0u
+#define FX_PORT_CARD_CLOSE 0u
 #define FX_PORT_CARD_UNLINK 0u
 #define FX_PORT_CARD_DIR_OPEN 0u
 #define FX_PORT_CARD_DIR_NEXT 0u
+#define FX_PORT_CARD_DIR_CLOSE 0u
 #define FX_PORT_CARD_RENAME 0u
 #endif
 '''
@@ -542,6 +556,13 @@ static FxPortHal g_hal;
 /* Public Port/HAL accessors (opaque Core ABI v3 compatible) */
 const FxPortHal *fx_port_hal(void) { return &g_hal; }
 FxPortState *fx_port_state(void) { return &g_state; }
+void fx_port_module_dir_path(char *out, uint32_t cap) {
+    if (out && cap >= 12u) memcpy(out, "A:\\FENESTRA", 12u);
+}
+void fx_port_module_file_path(char *out, uint32_t cap, const char *file) {
+    if (!out || cap < 16u) return;
+    snprintf(out, cap, "A:\\FENESTRA\\%s", file ? file : "");
+}
 int fx_port_menu_ui_ready(void) { return g_ui_ready; }
 FxNativePage *fx_port_stock_page(uint32_t g, uint32_t id) { (void)g; (void)id; return &g_stock_setup_page; }
 FxNativeMenu *fx_port_core_menu(FxPortState *s) { (void)s; return &g_core_menu; }

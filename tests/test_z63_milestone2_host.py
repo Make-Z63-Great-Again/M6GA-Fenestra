@@ -337,7 +337,18 @@ class Z63Milestone2HostTests(unittest.TestCase):
         if not cc:
             self.skipTest('clang not installed')
         extra_harness = r'''
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+typedef HANDLE TestThread;
+#define TEST_THREAD_RET DWORD WINAPI
+#define TEST_THREAD_ARG LPVOID
+#else
 #include <pthread.h>
+typedef pthread_t TestThread;
+#define TEST_THREAD_RET void *
+#define TEST_THREAD_ARG void *
+#endif
 
 static _Atomic uint32_t g_barrier_go;
 static _Atomic uint32_t g_ready_count;
@@ -349,7 +360,7 @@ typedef struct {
     int ok;
 } WorkerArg;
 
-static void *reg_worker(void *arg) {
+static TEST_THREAD_RET reg_worker(TEST_THREAD_ARG arg) {
     WorkerArg *wa = (WorkerArg *)arg;
     FxPlatformOwner own = {.owner = wa->owner_id, .generation = 1u};
     uint64_t cookie = 0u;
@@ -413,13 +424,25 @@ int main(void) {
 
     WorkerArg wa1 = {.token = 1001u, .owner_id = 1u};
     WorkerArg wa2 = {.token = 2002u, .owner_id = 2u};
-    pthread_t t1, t2;
+    TestThread t1, t2;
+#ifdef _WIN32
+    t1 = CreateThread(0, 0, reg_worker, &wa1, 0, 0);
+    t2 = CreateThread(0, 0, reg_worker, &wa2, 0, 0);
+    assert(t1 && t2);
+    while (atomic_load(&g_ready_count) < 2u) {}
+    atomic_store(&g_barrier_go, 1u);
+    assert(WaitForSingleObject(t1, INFINITE) == WAIT_OBJECT_0);
+    assert(WaitForSingleObject(t2, INFINITE) == WAIT_OBJECT_0);
+    CloseHandle(t1);
+    CloseHandle(t2);
+#else
     assert(pthread_create(&t1, 0, reg_worker, &wa1) == 0);
     assert(pthread_create(&t2, 0, reg_worker, &wa2) == 0);
     while (atomic_load(&g_ready_count) < 2u) {}
     atomic_store(&g_barrier_go, 1u);
     assert(pthread_join(t1, 0) == 0);
     assert(pthread_join(t2, 0) == 0);
+#endif
     assert(wa1.ok && wa2.ok);
 
     /* Verify 20 unique handles and all 20 visible via place_slots. */
@@ -493,7 +516,7 @@ int main(void) {
             exe = tdir / ('conc_harness.exe' if os.name == 'nt' else 'conc_harness')
             cmd = [
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
-                '-pthread',
+                *(['-pthread'] if os.name != 'nt' else []),
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
                 f'-I{ROOT / "src/platform/common"}',
