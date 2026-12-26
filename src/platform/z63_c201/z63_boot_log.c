@@ -35,6 +35,9 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
         field(t, " preflight_ms=", ms(l->preflight_ticks, hz));
         field(t, " worker_start_ms=", ms(l->start_ticks, hz));
         field(t, " wait_ms=", ms(l->wait_ticks, hz));
+        field(t, "\r\nnvm_guard_ms=", ms(s->guard_ticks, hz));
+        field(t, " replay_pairs=", s->replay_pairs);
+        field(t, " finish_ms=", ms(s->finish_ticks, hz));
         field(t, "\r\nbootpkg_bytes=", l->bootpkg_bytes);
         field(t, " enumerated=", l->modules_enumerated);
         field(t, " accepted=", l->modules_accepted);
