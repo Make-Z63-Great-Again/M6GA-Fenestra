@@ -16,7 +16,6 @@
 #include <stdatomic.h>
 extern const uint8_t __fx_core_code_begin[],__fx_core_code_end[];
 extern void fx_port_module_file_path(char *out,uint32_t cap,const char *file);
-extern void fx_port_module_logical_path(char *out,uint32_t cap,const char *file);
 #define MAGIC UINT32_C(0x46504d57)
 struct FxPortModuleWorker {
     uint32_t magic;_Atomic uint32_t phase,error,shutdown,action;
@@ -261,6 +260,23 @@ static void run(void *context) {
     }
 }
 uint32_t fx_port_worker_bytes(void){return (uint32_t)sizeof(FxPortModuleWorker);}
+static void worker_paths(FxPortModuleWorker *w) {
+    if (w->pkg_data) {
+        /* In-memory modules have no loose file to locate in PLUGINS. */
+        static const char root[] = "A:\\FENESTRA\\";
+        _Static_assert(sizeof(root) - 1u + FX_MODULE_FILE_BYTES <= sizeof(w->native_path), "module path");
+        memcpy(w->native_path, root, sizeof(root) - 1u);
+        w->native_path[0] = fx_port_active_drive();
+        memcpy(w->native_path + sizeof(root) - 1u, w->entry.file, FX_MODULE_FILE_BYTES);
+    } else {
+        fx_port_module_file_path(w->native_path, sizeof(w->native_path), w->entry.file);
+    }
+    for (uint32_t i=3u; i<sizeof(w->native_path); ++i) {
+        char c=w->native_path[i];
+        w->logical_path[i-3u]=c=='\\' ? '/' : c;
+        if (!c) break;
+    }
+}
 static int worker_entry_valid(const FxDiscoveredModule *entry,uint32_t capabilities);
 FxResult fx_port_worker_restart(FxPortModuleWorker *w,const FxDiscoveredModule *entry,
                                 uint32_t generation,const uint8_t *data) {
@@ -277,9 +293,8 @@ FxResult fx_port_worker_restart(FxPortModuleWorker *w,const FxDiscoveredModule *
     r=fx_port_session_reopen(w->session,&w->buffers);
     if(r!=FX_OK){(void)fx_platform_stop(p,0u);return r;}
     if(p->accounting)p->accounting->generation=generation;
-    fx_port_module_file_path(w->native_path,(uint32_t)sizeof(w->native_path),entry->file);
-    fx_port_module_logical_path(w->logical_path,(uint32_t)sizeof(w->logical_path),entry->file);
     w->entry=*entry;w->pkg_data=data;w->pkg_bytes=data?entry->bytes:0u;
+    worker_paths(w);
     w->pace=(FxWorkerPace){0};
     w->stop_deadline=w->stop_grace_deadline=0u;w->stop_notified=w->stop_steps=0u;
     w->wait.period_ms=entry->period_ms;w->return_valid=0u;w->module_result=INT32_MIN;
@@ -330,8 +345,7 @@ static FxResult worker_start_impl(void *allocation,uint32_t bytes,void *session_
     if(w->magic==MAGIC)return FX_BUSY;
     memset(w,0,sizeof(*w));w->magic=MAGIC;w->entry=*entry;w->module_result=INT32_MIN;w->ready_wait=ready_wait;
     w->pkg_data=pkg_data;w->pkg_bytes=pkg_bytes;
-    fx_port_module_file_path(w->native_path,(uint32_t)sizeof(w->native_path),entry->file);
-    fx_port_module_logical_path(w->logical_path,(uint32_t)sizeof(w->logical_path),entry->file);
+    worker_paths(w);
     (void)fx_worker_wait_init(&w->wait,0,entry->period_ms);
     fx_service_init(&w->service,owner,generation,capabilities,backend);
     w->service.wake_context=&w->wait;w->service.wake_callback=fx_worker_wait_signal;

@@ -7,6 +7,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include "fenestra_startup_service.h"
+#include "fenestra_card_payload.h"
 
 /* A replacement card must never inherit this Port's handles or dirty shadows. */
 extern _Atomic uint32_t fx_port_media_lost;
@@ -32,15 +33,13 @@ static inline int fx_port_latch_loss(FxStartupService *startup) {
 }
 
 extern int fx_card_port_card_mounted(void);
-extern int fx_card_port_boot_aborted(void);
+extern FxCardMountState fx_card_port_boot_status(void);
 static inline int fx_port_loader_ready(FxStartupService *startup, int seen_ready) {
     if (fx_port_media_removed() || fx_startup_service_shutting_down(startup)) return 0;
-    int mounted = fx_card_port_card_mounted();
+    FxCardMountState status = fx_card_port_boot_status();
     /* PENDING is expected during the first mount. It also means no drive after eject. */
-    if (!fx_card_port_boot_aborted()) {
-        if (mounted) return 1;
-        if (!seen_ready) return 0;
-    }
+    if (status == FX_CARD_MOUNT_READY) return !fx_port_media_removed() && !fx_startup_service_shutting_down(startup);
+    if (status == FX_CARD_MOUNT_PENDING && !seen_ready) return 0;
     if (!fx_startup_service_shutting_down(startup)) fx_port_latch_loss(startup);
     return 0;
 }

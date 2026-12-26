@@ -70,6 +70,7 @@ CARD_PORT_DEFSYMS = (
     '--defsym=fx_z63_ai_native_init=0',
     '--defsym=fx_card_payload_crc32_step=0',
     '--defsym=fx_card_port_boot_aborted=0',
+    '--defsym=fx_card_port_boot_status=0',
     '--defsym=fx_card_port_card_mounted=0',
     '--defsym=fx_port_media_lost=0',
     '--defsym=fx_card_port_state_get=0',

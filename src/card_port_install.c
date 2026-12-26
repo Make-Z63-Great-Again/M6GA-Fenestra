@@ -382,13 +382,15 @@ void fx_card_port_cancel_shutdown(void) {
         atomic_fetch_and_explicit(GATE_W(alias), ~(uint32_t)FX_BOOT_GATE_ABORT, memory_order_release);
 }
 
+FxCardMountState fx_card_port_boot_status(void) {
+    if (fx_port_media_removed() || atomic_load_explicit(&g_shutdown_requested, memory_order_acquire) ||
+        (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT))
+        return FX_CARD_MOUNT_FAILED;
+    return fx_card_boot_mount_state(0);
+}
+
 int fx_card_port_boot_aborted(void) {
-    if (fx_port_media_removed()) return 1;
-    if (atomic_load_explicit(&g_shutdown_requested, memory_order_acquire) != 0u)
-        return 1;
-    if ((atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT) != 0u)
-        return 1;
-    return fx_card_boot_mount_state(0) == FX_CARD_MOUNT_FAILED;
+    return fx_card_port_boot_status() == FX_CARD_MOUNT_FAILED;
 }
 
 int fx_card_port_card_mounted(void) {

@@ -39,8 +39,9 @@ MEDIA = r'''
 #include "port_card_dma.h"
 _Atomic uint32_t fx_port_media_lost;
 static int mounted, failed, probes, reads;
-int fx_card_port_card_mounted(void) { ++probes; return mounted; }
-int fx_card_port_boot_aborted(void) { return failed; }
+FxCardMountState fx_card_port_boot_status(void) {
+    ++probes; return failed ? FX_CARD_MOUNT_FAILED : mounted ? FX_CARD_MOUNT_READY : FX_CARD_MOUNT_PENDING;
+}
 static FxStartupService s;
 static unsigned stops;
 static FxResult stop(void *ctx, uint32_t epoch) {
@@ -59,7 +60,7 @@ int main(void) {
     }
     assert(!fx_port_loss_event(NULL,24));
     assert(!fx_port_loader_ready(&s,0) && !fx_port_media_removed());
-    mounted=1; assert(fx_port_loader_ready(&s,0));
+    mounted=1; assert(fx_port_loader_ready(&s,0) && probes==2);
     mounted=0; assert(!fx_port_loader_ready(&s,1) && fx_startup_service_shutting_down(&s));
     unsigned epoch=s.shutdown_epoch, before=probes;
     mounted=1; assert(!fx_port_loader_ready(&s,1) && probes==before);

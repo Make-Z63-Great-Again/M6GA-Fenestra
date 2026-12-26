@@ -28,7 +28,7 @@ typedef struct {
     uint8_t *raw;
     uint32_t raw_bytes, raw_offset;
     /* A nonzero window owns one sequential reader and at most one live batch. */
-    uint32_t window, position;
+    uint32_t window, position, buffered, consumed;
     uint8_t *bounce_raw;
     int32_t fd;
     FxFileObserver observer;

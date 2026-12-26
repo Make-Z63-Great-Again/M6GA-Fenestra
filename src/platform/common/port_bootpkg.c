@@ -329,7 +329,7 @@ static FxResult pkg_open(FxBootPkg *p) {
         if (!fx_port_same_file_name(path, alt)) p->fd = fx_port_card_open(alt, 0, 0);
     }
     p->claim = fx_file_observe_open(p->observer, p->fd);
-    p->position = 0u;
+    p->position = p->buffered = p->consumed = 0u;
     if (p->fd >= 0) return FX_OK;
     return (uint32_t)p->fd == UINT32_C(0x80000010) || (uint32_t)p->fd == UINT32_C(0x80001001) ? FX_EMPTY : FX_IO;
 }
@@ -344,13 +344,27 @@ static FxResult pkg_close(FxBootPkg *p) {
 
 static FxResult pkg_read(FxBootPkg *p, uint8_t *dst, uint32_t size, int eof) {
     uint8_t *bounce = (uint8_t *)(((uintptr_t)p->bounce_raw + 511u) & ~(uintptr_t)511u);
-    uint32_t got = 0u;
-    uint32_t error = fx_port_card_read_loop(p->fd, dst, size + (eof ? 1u : 0u), &got,
-                                             FX_READ_CALL_LIMIT * 64u, bounce, READ_BYTES);
-    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
-    if (error) return FX_IO;
-    if (got != size) return FX_BOUNDS;
-    p->position += got;
+    /* Keep the unread tail across header, table, padding and worker windows. */
+    for (uint32_t calls = 0u; size || eof; ) {
+        if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+        if (p->consumed == p->buffered) {
+            if (++calls > FX_READ_CALL_LIMIT * 64u) return FX_IO;
+            p->consumed = 0u;
+            uint32_t error = fx_port_card_read_aligned(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+                                                        p->fd, bounce, READ_BYTES, &p->buffered);
+            if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+            if (error) return FX_IO;
+            if (!p->buffered) return size ? FX_BOUNDS : FX_OK;
+        }
+        if (!size) return FX_BOUNDS;
+        uint32_t n = p->buffered - p->consumed;
+        if (n > size) n = size;
+        memcpy(dst, bounce + p->consumed, n);
+        dst += n;
+        size -= n;
+        p->consumed += n;
+        p->position += n;
+    }
     return FX_OK;
 }
 

@@ -207,6 +207,7 @@ static void loader(void *context) {
     int card_mounted = 0;
     for (;;) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
+        int first_mount = !card_mounted;
         card_mounted = fx_port_loader_ready(startup, card_mounted);
         if (!card_mounted) {
             if (!fx_port_media_removed() && !fx_startup_service_shutting_down(startup)) {
@@ -214,15 +215,11 @@ static void loader(void *context) {
                 continue;
             }
             uint32_t ep = fx_startup_service_begin_shutdown(startup);
-            if (fx_sd_is_active_word(ep)) {
-                for (uint32_t step = 0u; step < 280u && fx_sd_cleanup_open(&startup->shutdown_epoch, ep); ++step) {
-                    fx_startup_service_tick(startup);
-                    if (fx_startup_service_shutdown_completed(startup, ep) ||
-                        !fx_sd_same_active(&startup->shutdown_epoch, ep) ||
-                        !fx_sd_cleanup_open(&startup->shutdown_epoch, ep))
-                        break;
-                    (void)fx_port_task_delay_ticks(5u);
-                }
+            for (uint32_t step = 0u; step < 280u && fx_sd_cleanup_open(&startup->shutdown_epoch, ep); ++step) {
+                fx_startup_service_tick(startup);
+                if (fx_startup_service_shutdown_completed(startup, ep) ||
+                    !fx_sd_cleanup_open(&startup->shutdown_epoch, ep)) break;
+                (void)fx_port_task_delay_ticks(5u);
             }
             int park = !fx_port_media_removed() && ep && hal->features && shutdown_clean(startup, ep);
             fx_z63_set_loader_exited(1u);
@@ -237,6 +234,10 @@ static void loader(void *context) {
             }
             fx_z63_set_loader_exited(0u);
             continue;
+        }
+        if (first_mount && hal->features && hal->features->on_loader_ready) {
+            hal->features->on_loader_ready(s);
+            if (loader_aborted(startup)) continue;
         }
 #elif defined(FX_CARD_PORT_INPUTS)
         card_mounted = fx_card_port_card_mounted();

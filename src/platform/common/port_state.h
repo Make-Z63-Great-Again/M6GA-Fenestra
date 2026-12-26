@@ -189,7 +189,6 @@ int fx_port_text_ensure(FxPortState *s, uint32_t required);
 const FxPlatform *fx_port_platform(void);
 void fx_port_module_dir_path(char *out, uint32_t cap);
 void fx_port_module_file_path(char *out, uint32_t cap, const char *file);
-void fx_port_module_logical_path(char *out, uint32_t cap, const char *file);
 void fx_port_refresh_page(FxPortState *s, FxNativePage *page);
 uint32_t fx_port_enable_toggle(void *p);
 uint32_t fx_port_reset_settings(void *p);

@@ -47,6 +47,7 @@ typedef struct FxPortFeatureHooks {
     const char *(*module_subdir)(FxPortState *s);
     void (*on_menu_attached)(FxPortState *s);
     int (*prepare_menu_page)(FxPortState *s, FxNativePage *page);
+    void (*on_loader_ready)(FxPortState *s);
 } FxPortFeatureHooks;
 
 /* Grouped immutable display/UI HAL bundle (v3-ready). */

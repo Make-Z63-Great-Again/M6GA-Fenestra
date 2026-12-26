@@ -112,7 +112,7 @@ int main(void) {
     fx_sha256(pkg+128,sizeof(pkg)-128,pkg+72);
     unsigned before = open_count;
     assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
-    assert(!hashed && out.count==4 && peak_request <= alloc_limit && pos == 640);
+    assert(!hashed && out.count==4 && peak_request <= alloc_limit && out.position == 640 && pos == short_read);
     for (uint32_t i = 0; i < 4; ++i) {
         assert(fx_port_bootpkg_advance(&out,i)==FX_OK);
         assert(fx_port_bootpkg_preflight(&out,i,module_id,0,&m)==FX_OK);
@@ -121,8 +121,18 @@ int main(void) {
         assert(m.preflight_only && !m.digest[0]);
         if(i) assert(!fx_port_bootpkg_entry_data(&out,i-1,NULL));
     }
-    assert(open_count == before + 1 && pos == 640+24004*3+24001 && !hashed);
+    assert(open_count == before + 1 && out.position == 640+24004*3+24001 && !hashed);
     assert(fx_port_bootpkg_finish(&out)==FX_OK);
+    fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
+    short_read = 0; reads = 0;
+    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK && reads==1);
+    for (uint32_t i=0; i<4; ++i) {
+        assert(fx_port_bootpkg_advance(&out,i)==FX_OK);
+        assert(!memcmp(fx_port_bootpkg_entry_data(&out,i,NULL),pkg+640+24004*i,24001));
+    }
+    assert(reads==3 && allocs==2);
+    assert(fx_port_bootpkg_advance(&out,0)==FX_OK && reads==4);
+    assert(!memcmp(fx_port_bootpkg_entry_data(&out,0,NULL),pkg+640,24001));
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
     legacy = 1;
     file_bytes = 800;
