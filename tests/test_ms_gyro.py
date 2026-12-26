@@ -50,6 +50,7 @@ static uint64_t g_ticks = 24000000ULL;
 static uint8_t g_evr_buf[12];
 static uint64_t g_evr_base = 0x50000000ULL;
 static int g_open_calls = 0, g_write_calls = 0, g_close_calls = 0;
+_Atomic uint32_t fx_port_media_lost;
 static int g_remove_calls = 0, g_rename_calls = 0;
 static int32_t g_last_closed_fd = -1;
 static char g_last_path[128], g_last_from[128], g_last_to[128];
@@ -402,6 +403,9 @@ int main(void) {
     assert(FILE_CALL(REMOVE, fp) == FX_OK && g_remove_calls == 1);
     g_short_write = 0;
     assert(FILE_CALL(OPEN, fo) == FX_OK);
+    fx_port_media_lost = 1u;
+    assert(FILE_CALL(WRITE, fw) == FX_INTERRUPTED && g_write_calls == 2);
+    fx_port_media_lost = 0u;
     g_gate = 0;
     assert(FILE_CALL(WRITE, fw) != FX_OK && g_write_calls == 2);
     fx_z63_gyro_tick();
@@ -533,7 +537,7 @@ class GyroModuleServiceTests(unittest.TestCase):
             src.write_text(HARNESS, encoding='utf-8')
             exe = Path(tmp) / ('harness.exe' if os.name == 'nt' else 'harness')
             cmd = [
-                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f'-I{ROOT / "include"}', f'-I{MS}', f'-I{MS / "port_abi"}',
                 str(src), str(GYRO_C), str(GYRO_HOOKS_C), str(GYRO_OPS_C), str(ROOT / 'src/memory.c'),

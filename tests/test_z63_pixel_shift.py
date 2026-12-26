@@ -27,10 +27,8 @@ class PixelShiftTests(unittest.TestCase):
         cc = shutil.which('clang') or shutil.which('gcc')
         if not cc:
             self.skipTest('no host C compiler available')
-        profile = STUB_PROFILE
-        for op in ('OPEN', 'NEXT', 'CLOSE'):
-            profile = profile.replace(f'FX_PORT_CARD_DIR_{op} ((uintptr_t)0)',
-                                      f'FX_PORT_CARD_DIR_{op} ((uintptr_t)dir_{op.lower()})')
+        profile = STUB_PROFILE.replace('(uintptr_t)test_card_dir_', '(uintptr_t)dir_').replace(
+            'FX_PORT_CARD_DIR_NEXT ((uintptr_t)0)', 'FX_PORT_CARD_DIR_NEXT ((uintptr_t)dir_next)')
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'platform_port_profile.h').write_text(profile, encoding='utf-8')
             exe = Path(tmp) / 'pixel_shift.exe'
@@ -40,6 +38,7 @@ class PixelShiftTests(unittest.TestCase):
                 '-DFX_CARD_PORT_INPUTS=1', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
                 f'-DFX_Z63_SERVICE_BINDING="{service.binding}"', f'-DFX_Z63_SERVICE_VERSION={service.version}u',
                 f'-I{tmp}', f'-I{ROOT / "include"}', f'-I{ROOT / "src"}', f'-I{ms}',
+                f'-I{ROOT / "src/platform/common"}',
                 f'-I{service.sources[0].parent}', str(ROOT / 'tests/z63_pixel_shift_fixture.c'),
                 str(ROOT / 'src/memory.c'), '-o', str(exe),
             ], check=True)

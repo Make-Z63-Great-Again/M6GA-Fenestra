@@ -209,13 +209,22 @@ static inline void fx_port_decode_module_dirent_name(const uint8_t data[0x220], 
 }
 
 #if defined(FX_PORT_SHIM_TEST) || defined(FX_PORT_CARD_OPEN)
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+#include "port_media.h"
+#define FX_PORT_SHIM_REMOVED() fx_port_media_removed()
+#else
+#define FX_PORT_SHIM_REMOVED() 0
+#endif
+
 static inline int32_t fx_port_card_open(const char *path, uint32_t flags, uint32_t attr) {
+    if (FX_PORT_SHIM_REMOVED()) return -1;
     int32_t fd = FX_PORT_SHIM_RAW_OPEN(path, flags, attr);
     if (fd < 0 && flags == 0u) {
         uint32_t err = (uint32_t)fd;
         if (err == UINT32_C(0x80001001) || err == UINT32_C(0x80000010)) {
             char alt[256];
             if (fx_port_disabled_to_off(path, alt, sizeof(alt))) {
+                if (FX_PORT_SHIM_REMOVED()) return -1;
                 int32_t fd2 = FX_PORT_SHIM_RAW_OPEN(alt, flags, attr);
                 if (fd2 >= 0 || err == UINT32_C(0x80001001)) return fd2;
             }
@@ -225,10 +234,12 @@ static inline int32_t fx_port_card_open(const char *path, uint32_t flags, uint32
 }
 
 static inline uint32_t fx_port_card_unlink(const char *path) {
+    if (FX_PORT_SHIM_REMOVED()) return 1u;
     uint32_t r = FX_PORT_SHIM_RAW_UNLINK(path);
     if (r == UINT32_C(0x80001001) || r == UINT32_C(0x80000010)) {
         char alt[256];
         if (fx_port_disabled_to_off(path, alt, sizeof(alt))) {
+            if (FX_PORT_SHIM_REMOVED()) return 1u;
             uint32_t r2 = FX_PORT_SHIM_RAW_UNLINK(alt);
             if (r2 == 0u || r == UINT32_C(0x80001001)) return r2;
         }
@@ -237,16 +248,26 @@ static inline uint32_t fx_port_card_unlink(const char *path) {
 }
 
 static inline uint32_t fx_port_card_dir_open(const char *path, int32_t *fd) {
+    if (FX_PORT_SHIM_REMOVED()) return 1u;
     return FX_PORT_SHIM_RAW_DIR_OPEN(path, fd);
 }
 
 static inline uint32_t fx_port_card_dir_next(int32_t fd, void *entry) {
+    if (FX_PORT_SHIM_REMOVED()) return 1u;
     uint32_t r = FX_PORT_SHIM_RAW_DIR_NEXT(fd, entry);
     if (r == 0u) fx_port_translate_module_dirent(entry);
     return r;
 }
 
+#ifdef FX_PORT_CARD_DIR_CLOSE
+static inline uint32_t fx_port_card_dir_close(int32_t fd) {
+    if (FX_PORT_SHIM_REMOVED()) return 1u;
+    return ((uint32_t (*)(int32_t))(uintptr_t)FX_PORT_CARD_DIR_CLOSE)(fd);
+}
+#endif
+
 static inline uint32_t fx_port_card_rename(const char *from, const char *to) {
+    if (FX_PORT_SHIM_REMOVED()) return 1u;
     uint32_t r = FX_PORT_SHIM_RAW_RENAME(from, to);
     if (r == 0u) return 0u;
     char falt[256], talt[256];
@@ -254,10 +275,12 @@ static inline uint32_t fx_port_card_rename(const char *from, const char *to) {
     int t_off = fx_port_disabled_to_off(to, talt, sizeof(talt));
     if ((f_off || t_off) &&
         (r == UINT32_C(0x80001001) || (r == UINT32_C(0x80000010) && f_off))) {
+        if (FX_PORT_SHIM_REMOVED()) return 1u;
         return FX_PORT_SHIM_RAW_RENAME(f_off ? falt : from, t_off ? talt : to);
     }
     return r;
 }
+#undef FX_PORT_SHIM_REMOVED
 #endif
 
 #endif

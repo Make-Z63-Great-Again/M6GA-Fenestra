@@ -44,7 +44,7 @@ int fx_z63_wait_resume(void) {
         stable = z63_can_resume(alias) ? stable + 1u : 0u;
         if (stable != 3u) continue;
         FxCardPayloadBoot boot = {.bytes = sizeof(boot), .arena_address = s_veneer_base,
-            .boot_drive = *(const volatile uint32_t *)(uintptr_t)FX_BOOT_DRIVE_ADDRESS & 255u,
+            .boot_drive = (uint32_t)fx_port_media_drive,
             .alias_address = alias, .capacity = ROUTE_COUNT * 24u, .copy = z63_check_veneers};
         if (!fx_z63_resume() || !z63_can_resume(alias)) return 0;
         atomic_store((_Atomic uint32_t *)(alias + 64u), 0u);

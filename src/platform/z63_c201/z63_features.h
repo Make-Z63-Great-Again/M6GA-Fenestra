@@ -160,6 +160,8 @@ typedef struct {
     uint64_t gate_live[(Z63_MENU2_SLOTS + 63u) / 64u];
     uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
+    /* Navigation survives slot removal, which clears list_parent to reject stale selections. */
+    uint32_t own_origin, list_origin;
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
 

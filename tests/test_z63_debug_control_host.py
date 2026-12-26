@@ -55,6 +55,7 @@ typedef struct {
 } FakeFile;
 
 static FakeFile g_files[16];
+_Atomic uint32_t fx_port_media_lost;
 static int g_fd_map[16];
 static uint32_t g_read_calls = 0u;
 static uint32_t g_last_read_len = 0u;
@@ -384,6 +385,19 @@ int main(void) {
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_DIGEST_FD, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
     assert(fx_ptp_get32(rep.data + 0) == 32768u && g_read_calls == 2u && g_last_read_len == 32768u);
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_CLOSE, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_READ, 0, 0, "BIG.BIN", 7u, &rep) == FX_Z63_DEBUG_OK);
+    bh = (uint32_t)rep.data[0];
+    int32_t stale_fd = g_fs.debug->raw_fds[bh - 1u];
+    fx_port_media_lost = 1u;
+    bf.handle = bh;
+    br = call_raw(token, &cookie, FX_Z63_DBG_IO_BULK_READ_FD_COMMIT, &bf, sizeof(bf));
+    assert(br.value[0] == FX_Z63_DEBUG_NOT_READY);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_SEEK, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_READ, bh, 4, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_MKDIR, 0, 0, 0, "NEW", 3u, &rep) == FX_Z63_DEBUG_NOT_READY);
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_FS_CLOSE, bh, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_NOT_READY);
+    assert(g_fs.debug->raw_fds[bh - 1u] < 0 && g_fd_map[stale_fd] == bi);
+    assert(g_read_calls == 2u && rep.bytes == 0u && find_file("NEW") < 0);
 
     /* 8. Detach closes all open raw handles and releases bulk buffers. */
     assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_DETACH, 0, 0, token, &cookie, 0, 0) == FX_OK);
@@ -417,7 +431,7 @@ class Z63DebugControlHostTests(unittest.TestCase):
             src.write_text(HARNESS, encoding="utf-8")
             exe = tdir / ("harness.exe" if os.name == "nt" else "harness")
             cmd = [
-                cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-DFX_Z63_SHUTDOWN_CLEANUP=1",
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f"-I{tdir}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src/platform/common'}",
                 f"-I{ROOT / 'src/platform/z63_c201'}",

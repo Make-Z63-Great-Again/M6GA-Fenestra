@@ -1,6 +1,7 @@
 /* Z6III C2.01 menu tree and retained native page projections. */
 #include "z63_features.h"
 #include "native_menus/menu2_projection.h"
+#include "native_menus/video_native_pages_addrs.h"
 #include "fenestra_memory.h"
 #include "fenestra_native_ui_callbacks.h"
 
@@ -103,12 +104,14 @@ uint32_t fx_z63_dispatch_m2_locked(FxZ63FeatureState *fs, const FxNativePage *cu
     } else if (sl->control == FX_Z63_MENU2_CONTROL_ACTION || sl->control == FX_Z63_MENU2_CONTROL_RADIO) {
         fx_z63_menu2_push_event_locked(sl, 1u, sl->value);
     } else if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) {
+        if (cur != &fs->own_menu.page) fs->menu2.own_origin = cur->identity;
         fs->menu2.own_page_owner = sl->owner;
         fs->menu_page[OWN_INDEX] = 0u;
     } else if (sl->control == FX_Z63_MENU2_CONTROL_LIST) {
         fs->menu2.list_slot_idx = slot;
         fs->menu2.list_page = 0u;
         fs->menu2.list_parent = cur->identity >> 16;
+        fs->menu2.list_origin = cur->identity;
         fs->list_built = 0u;
     }
     return 1u;
@@ -117,17 +120,17 @@ uint32_t fx_z63_dispatch_m2_locked(FxZ63FeatureState *fs, const FxNativePage *cu
 static uint32_t m2_row_action(void *p) {
     FxPortState *s = fx_port_state();
     FxZ63FeatureState *fs = fx_z63_fs(s);
-    if (!fs) return 1u;
+    if (!fs) return 0u;
     const FxNativePage *cur = fx_port_hal()->ui.current_page();
-    if (!cur) return 1u;
+    if (!cur) return 0u;
     uint32_t idx = fx_native_page_row_index(cur);
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)cur->descriptor;
-    if (!d || idx >= d->count) return 1u;
+    if (!d || !d->rows || idx >= d->count) return 0u;
     const FxNativeRow *rows = (const FxNativeRow *)d->rows;
     uint32_t text = rows[idx].word[0];
     (void)p;
     int c = menu_index(fs, cur);
-    if (c < 0) return 1u;
+    if (c < 0) return 0u;
     if (text == Z63_TEXT_LIST_PREV || text == Z63_TEXT_LIST_NEXT) {
         if (text == Z63_TEXT_LIST_NEXT) ++fs->menu_page[c];
         else if (fs->menu_page[c]) --fs->menu_page[c];
@@ -349,19 +352,55 @@ int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
         else visible = !i && !count;
         menu->rows[i].word[0] = text;
         menu->rows[i].word[1] = help;
-        for (uint32_t k = 0u; k < FX_NATIVE_EVENTS; ++k)
-            if (menu->handlers[i][k].callback == (uintptr_t)m2_row_action)
-                menu->handlers[i][k].next = next;
+        for (uint32_t k = 0u; k < FX_NATIVE_EVENTS; ++k) {
+            FxNativeEvent *ev = &menu->handlers[i][k];
+            if (ev->callback != (uintptr_t)m2_row_action && ev->condition != (uintptr_t)m2_row_action) continue;
+            int child = next != FX_PORT_MENU_STAY_SELECTOR;
+            ev->condition = child ? (uintptr_t)m2_row_action : 0u;
+            ev->callback = child ? (uintptr_t)fx_port_noop : (uintptr_t)m2_row_action;
+            ev->next = next;
+        }
         (void)fx_native_row_visibility(vis, page, Z63_ROW_M2_BASE + i, visible);
         (void)fx_native_row_arrow(vis, page, Z63_ROW_M2_BASE + i, next != FX_PORT_MENU_STAY_SELECTOR);
     }
     return 1;
 }
 
+/* Ordinary selectors navigate within the current group. Both children live in group 2. */
+static uint32_t back_to_group(void *p) {
+    (void)p;
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (!fs) return 0u;
+    const FxNativePage *cur = fx_port_hal()->ui.current_page();
+    uint32_t origin = cur == &fs->own_menu.page ? fs->menu2.own_origin :
+                      cur == &fs->list_menu.page ? fs->menu2.list_origin : 0u;
+    if (!origin) return 0u;
+    return (uint32_t)FX_PORT_FN(FX_PORT_MENU_NAVIGATE_GROUP, uint64_t (*)(uint32_t, uint32_t))(
+        origin & 65535u, origin >> 16);
+}
+
+static FxNativePage *bind_child_back(FxPortState *s, FxNativeMenu *menu, uint32_t origin) {
+    if (!origin) return &menu->page;
+    const FxNativeEvent *nav = fx_port_nav_table(s);
+    const FxPortMenuBundle *m = &fx_port_hal()->menu;
+    int same_group = (origin & 65535u) == (menu->page.identity & 65535u);
+    /* Rebind the retained handlers in place, including conditional Back variants. */
+    for (uint32_t k = 0; k < FX_NATIVE_EVENTS; ++k) {
+        uint32_t event = nav[k].event & 65535u;
+        if (event == m->nav_terminal) break;
+        if (event != m->nav_back_event && nav[k].next != FX_PORT_MENU_BACK_SELECTOR) continue;
+        for (uint32_t i = 0; i < menu->descriptor.count; ++i) {
+            FxNativeEvent *ev = &menu->handlers[i][k];
+            ev->callback = same_group ? nav[k].callback : (uintptr_t)back_to_group;
+            ev->next = same_group ? origin >> 16 : FX_PORT_MENU_STAY_SELECTOR;
+        }
+    }
+    return &menu->page;
+}
+
 static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs) {
     FxZ63Menu2Slot *sl = &fs->menu2.slots[fs->menu2.list_slot_idx];
-    uint32_t back = fs->menu2.list_parent ? fs->menu2.list_parent : FX_PORT_FENESTRA_ID;
-    FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, back);
+    FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, FX_PORT_FENESTRA_ID);
     FxNativeEntry entries[FX_NATIVE_ROWS];
     uint32_t n = 0u, start = fs->menu2.list_page * Z63_LIST_PAGE_ITEMS;
     if (start > 0u)
@@ -379,7 +418,7 @@ static FxNativePage *build_list_page(FxPortState *s, FxZ63FeatureState *fs) {
     if (fx_native_menu_build(&fs->list_menu, &profile, Z63_PAGE_LIST, title_id, entries, n, cb) != FX_OK)
         return 0;
     fs->list_built = 1u;
-    return &fs->list_menu.page;
+    return bind_child_back(s, &fs->list_menu, fs->menu2.list_origin);
 }
 
 static FxNativePage *build_about_page(FxPortState *s, FxZ63FeatureState *fs) {
@@ -400,6 +439,24 @@ static FxNativePage *build_about_page(FxPortState *s, FxZ63FeatureState *fs) {
         fs->about_menu.rows[i].word[1] = Z63_TEXT_ABOUT_ROWS + i * 2u + 1u;
     fs->about_built = 1u;
     return &fs->about_menu.page;
+}
+
+/* The old Tone right-arrow bypasses menu2. A page lookup alone is not a click. */
+static int tone_own_link(const FxNativePage *cur) {
+    if (!cur || cur->identity != Z63_VN_IDENT_TONE) return 0;
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)cur->descriptor;
+    uint32_t row = fx_native_page_row_index(cur);
+    if (!d || !d->events || row >= d->count) return 0;
+    const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[row];
+    if (!ev) return 0;
+    uint32_t terminal = fx_port_hal()->menu.nav_terminal;
+    for (uint32_t i = 0; i < Z63_VN_EVENT_COUNT; ++i) {
+        uint32_t event = ev[i].event & 65535u;
+        if (event == terminal) break;
+        if ((event == Z63_VN_EV_RIGHT_0 || event == Z63_VN_EV_RIGHT_1) && ev[i].next == Z63_PAGE_OWN)
+            return 1;
+    }
+    return 0;
 }
 
 FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, int *handled) {
@@ -423,7 +480,10 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
     }
     if (id == Z63_PAGE_OWN) {
         *handled = 1;
-        return fs->own_built ? &fs->own_menu.page : build_category_page(s, fs, OWN_INDEX);
+        const FxNativePage *cur = fx_port_hal()->ui.current_page();
+        if (tone_own_link(cur)) fs->menu2.own_origin = cur->identity;
+        if (!fs->own_built && !build_category_page(s, fs, OWN_INDEX)) return 0;
+        return bind_child_back(s, &fs->own_menu, fs->menu2.own_origin);
     }
     if (id == Z63_PAGE_LIST) {
         *handled = 1;

@@ -199,6 +199,7 @@ static FxResult config_io(const char *path, uint32_t cmd, uint32_t size,
                           FxZ63CardConfigRecord rec, FxServiceReply *a) {
     if (cmd == FX_Z63_CARD_CONFIG_READ) {
         int32_t fd = fx_port_card_open(path, 0u, 0u);
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
         if (size == FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES && fd < 0 &&
             (uint32_t)fd != UINT32_C(0x80000010) && (uint32_t)fd != UINT32_C(0x80001001)) return FX_IO;
         if (fd < 0) return FX_EMPTY;
@@ -218,8 +219,8 @@ static FxResult config_io(const char *path, uint32_t cmd, uint32_t size,
         if (rec.bytes != size || rec.step || rec.rc) return FX_ARGUMENT;
         if (power_status_refuses(POWER_WRITE_SETTINGS)) return FX_INTERRUPTED;
         int32_t fd = fx_port_card_open(path, 0x301u, 0u);
-        if (fd < 0) return FX_IO;
         if (fx_port_media_removed()) return FX_INTERRUPTED;
+        if (fd < 0) return FX_IO;
         uint32_t done = 0u;
         uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,
             uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec.record, size, &done, 0);
@@ -235,7 +236,10 @@ static FxResult file_close(FxZ63FileSlot *sl) {
     int32_t fd = sl->fd;
     sl->fd = -1;
     if (fd < 0) return FX_CLOSE;
-    if (!fx_z63_app_ready() || fx_port_media_removed()) return FX_INTERRUPTED;
+    if (!fx_z63_app_ready() || fx_port_media_removed()) {
+        sl->used = 0u;
+        return FX_INTERRUPTED;
+    }
     uint32_t rc = sl->used == 1u ? FX_PORT_CLOSE_FILE(fd) :
         FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(fd);
     if (rc) return FX_CLOSE; /* Never retry or recycle an uncertain close. */
@@ -289,9 +293,10 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         return FX_OK;
     }
     if (op != FX_RESOURCE_CALL || !q || !a || !*cookie || !fs) return FX_STATE;
-    if (!fx_z63_app_ready() || fx_port_media_removed()) return FX_INTERRUPTED;
     if (q->arg[2] > UINT32_MAX) return FX_ARGUMENT;
     uint32_t cmd = (uint32_t)q->arg[2];
+    if (cmd != FX_FILE_CLOSE && cmd != FX_FILE_DIRECTORY_CLOSE &&
+        (!fx_z63_app_ready() || fx_port_media_removed())) return FX_INTERRUPTED;
     if (cmd == FX_FILE_DIRECTORY_NEXT || cmd == FX_FILE_DIRECTORY_CLOSE) {
         if (q->bytes) return FX_ARGUMENT;
         uint32_t slot = (uint32_t)q->arg[3], serial = (uint32_t)(q->arg[3] >> 32);
@@ -336,6 +341,7 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
             used = (uint32_t)++*cookie;
         } else {
             fd = fx_port_card_open(path, 0u, 0u);
+            if (fx_port_media_removed()) return FX_INTERRUPTED;
             if (fd < 0) return (uint32_t)fd == UINT32_C(0x80000010) ? FX_EMPTY : FX_IO;
         }
         if (fx_port_media_removed()) return FX_INTERRUPTED;

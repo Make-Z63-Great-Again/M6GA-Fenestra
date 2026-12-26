@@ -288,8 +288,10 @@ static const char *z63_module_subdir(FxPortState *s) {
         path[0] = fx_port_active_drive();
         int32_t fd = -1;
         uint32_t rc = fx_port_card_dir_open(path, &fd);
+        if (fx_port_media_removed()) return 0;
         if (!rc && fd >= 0) {
-            (void)FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(fd);
+            (void)fx_port_card_dir_close(fd);
+            if (fx_port_media_removed()) return 0;
             fs->plugins_dir_exists = 1u;
         }
         fs->plugins_dir_checked = 1u;

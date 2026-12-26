@@ -18,6 +18,7 @@ HARNESS = r'''
 #include <string.h>
 
 #include "src/platform/z63_c201/z63_features.h"
+#include "fenestra_resources.h"
 
 #include "src/platform/z63_c201/module_services/core/power_status.h"
 static PowerReading battery;
@@ -32,9 +33,12 @@ static int g_linux_revoked;
 static int g_ptp_enabled;
 static int32_t g_open_fd = -1;
 static char last_path[80];
+_Atomic uint32_t fx_port_media_lost;
 static uint8_t g_mock_file[64];
 static uint32_t g_mock_file_len;
 
+uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; return 1u; }
+uint32_t test_card_dir_close(int32_t fd) { (void)fd; return 1u; }
 static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
     (void)f; (void)a;
     snprintf(last_path, sizeof(last_path), "%s", p);
@@ -91,8 +95,10 @@ uint32_t test_card_close(int32_t fd);
 #define FX_PORT_CARD_READ ((uintptr_t)test_card_read)
 #define FX_PORT_CARD_WRITE ((uintptr_t)test_card_write)
 #define FX_PORT_CARD_CLOSE ((uintptr_t)test_card_close)
-#define FX_PORT_CARD_DIR_OPEN ((uintptr_t)0)
-#define FX_PORT_CARD_DIR_CLOSE ((uintptr_t)0)
+uint32_t test_card_dir_open(const char *p, int32_t *fd);
+uint32_t test_card_dir_close(int32_t fd);
+#define FX_PORT_CARD_DIR_OPEN ((uintptr_t)test_card_dir_open)
+#define FX_PORT_CARD_DIR_CLOSE ((uintptr_t)test_card_dir_close)
 #define FX_PORT_CARD_DIR_NEXT ((uintptr_t)0)
 #define FX_PORT_CARD_OPEN ((uintptr_t)test_card_open)
 #define FX_PORT_CARD_UNLINK ((uintptr_t)test_card_unlink)
@@ -475,6 +481,21 @@ static void test_file_and_callbacks(void) {
     assert(strstr(last_path, "\\FENESTRA\\P_BATGUARD.CFG"));
     memcpy(g_port.boot_rows[0].id, "../BAD", 7u);
     assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_ARGUMENT);
+    uint64_t cfg_cookie = 0u, file_cookie = 0u;
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_ATTACH, 0, &own, 1u, &cfg_cookie, 0, 0) == FX_OK);
+    assert(fx_z63_file_resource(0, FX_RESOURCE_ATTACH, 0, &own, 1u, &file_cookie, 0, 0) == FX_OK);
+    fx_port_media_lost = 1u;
+    rec.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN;
+    q.arg[2] = FX_Z63_CARD_CONFIG_READ; q.bytes = sizeof(rec); memcpy(q.data, &rec, sizeof(rec));
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cfg_cookie, &q, &a) == FX_INTERRUPTED);
+    FxFileRequest file = {.handle = 1u, .bytes = 4u};
+    g_open_fd = 41;
+    g_fs.files[0] = (FxZ63FileSlot){.fd = g_open_fd, .owner_token = 1u, .used = 1u};
+    q.arg[2] = FX_FILE_READ; q.bytes = sizeof(file); memcpy(q.data, &file, sizeof(file));
+    assert(fx_z63_file_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &file_cookie, &q, &a) == FX_INTERRUPTED);
+    q.arg[2] = FX_FILE_CLOSE;
+    assert(fx_z63_file_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &file_cookie, &q, &a) == FX_INTERRUPTED);
+    assert(!g_fs.files[0].used && g_fs.files[0].fd == -1 && g_open_fd == 41);
 }
 
 int main(void) {
@@ -500,7 +521,7 @@ class Z63Milestone2HostTests(unittest.TestCase):
             src.write_text(HARNESS + MAIN_TEST, encoding='utf-8')
             exe = tdir / ('harness.exe' if os.name == 'nt' else 'harness')
             cmd = [
-                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
                 f'-I{ROOT / "src/platform/common"}',

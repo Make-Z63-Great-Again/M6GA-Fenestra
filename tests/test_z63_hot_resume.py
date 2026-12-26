@@ -11,12 +11,11 @@ CASE = r'''
 #include <stdatomic.h>
 #include <string.h>
 #include <stdint.h>
-static uint32_t sysc[16], veneers[12], drive;
+static uint32_t sysc[16], veneers[12];
+static char fx_port_media_drive = 'B';
 static _Atomic uint32_t control[32];
 #define FX_BOOT_CONTROL_ADDRESS ((uintptr_t)control)
 #include "card_boot_native.h"
-#undef FX_BOOT_DRIVE_ADDRESS
-#define FX_BOOT_DRIVE_ADDRESS ((uintptr_t)&drive)
 #define Z63_C201_SYSC_STATE ((uintptr_t)sysc)
 #define FX_TRANSLATE_EL1_READ 0
 #define ROUTE_COUNT 2u
@@ -50,7 +49,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *b) {
     return FX_OK;
 }
 int main(void) {
-    k_undo.ctrl_alias=(uintptr_t)control; s_veneer_base=(uintptr_t)veneers; drive='B';
+    k_undo.ctrl_alias=(uintptr_t)control; s_veneer_base=(uintptr_t)veneers;
     for(mode=0;mode<=10;++mode) {
         control[0]=3; control[1]=mode==10?FX_BOOT_GATE_ROLLBACK_FAILED:0; control[16]=1;
         veneers[0]=mode==9;

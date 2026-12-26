@@ -1,5 +1,6 @@
 /* camera.motion.gyro v1 firmware wrappers, EVR/video hooks, init and tick. */
 #include "gyro_internal.h"
+#include "../../common/port_media.h"
 
 /* --- Firmware wrappers (PIE-safe typed calls on target; host test hooks) --- */
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
@@ -15,6 +16,7 @@ static void gyro_dma_sync(const void *buf, uint32_t len)
 }
 int32_t fxi_gyro_card_open(const char *path, uint32_t flags, uint32_t attr)
 {
+    if (fx_port_media_removed()) return -1;
     return ((int32_t (*)(const char *, uint32_t, uint32_t))(uintptr_t)Z63_GYRO_CARD_OPEN_FN)(path, flags, attr);
 }
 uint32_t fxi_gyro_card_write(int32_t fd, const void *buf, uint32_t bytes, uint32_t *done)
@@ -23,19 +25,23 @@ uint32_t fxi_gyro_card_write(int32_t fd, const void *buf, uint32_t bytes, uint32
     if (bytes > sizeof(s_bounce)) return (uint32_t)FX_ARGUMENT;
     memcpy(s_bounce, buf, bytes);
     gyro_dma_sync(s_bounce, bytes);
+    if (fx_port_media_removed()) return (uint32_t)FX_INTERRUPTED;
     return ((uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(uintptr_t)Z63_GYRO_CARD_WRITE_FN)(
         fd, s_bounce, bytes, done, 0);
 }
 uint32_t fxi_gyro_card_close(int32_t fd)
 {
+    if (fx_port_media_removed()) return (uint32_t)FX_INTERRUPTED;
     return ((uint32_t (*)(int32_t))(uintptr_t)Z63_GYRO_CARD_CLOSE_FN)(fd);
 }
 uint32_t fxi_gyro_card_remove(const char *path)
 {
+    if (fx_port_media_removed()) return (uint32_t)FX_INTERRUPTED;
     return ((uint32_t (*)(const char *))(uintptr_t)Z63_GYRO_CARD_REMOVE_FN)(path);
 }
 uint32_t fxi_gyro_card_rename(const char *from, const char *to)
 {
+    if (fx_port_media_removed()) return (uint32_t)FX_INTERRUPTED;
     return ((uint32_t (*)(const char *, const char *))(uintptr_t)Z63_GYRO_CARD_RENAME_FN)(from, to);
 }
 static void *stock_pool_alloc(uint32_t bytes)
@@ -116,7 +122,7 @@ void fxi_gyro_close_open_fd(void)
                                                  GYRO_OPEN_FD_NONE,
                                                  memory_order_acq_rel, memory_order_acquire))
         return;
-    if (fx_z63_app_ready() && atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire))
+    if (fx_z63_app_ready() && !fx_port_media_removed() && atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire))
         (void)fxi_gyro_card_close((int32_t)fd);
 }
 

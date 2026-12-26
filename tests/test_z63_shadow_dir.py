@@ -9,13 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ShadowDir(unittest.TestCase):
-    def test_slot_zero_eject_stops_once_and_blocks_stale_io(self):
+    def test_boot_card_eject_stops_once_and_blocks_stale_io(self):
         cc = shutil.which('clang') or shutil.which('gcc')
         if not cc:
             self.skipTest('C compiler required')
         with tempfile.TemporaryDirectory() as td:
             exe = Path(td) / 'media.exe'
-            subprocess.run([cc, '-std=c11', '-Iinclude', '-Isrc/platform/common', 'src/memory.c', 'src/startup.c',
+            subprocess.run([cc, '-std=c11', '-Iinclude', '-Isrc/platform/common', '-Isrc/platform/z63_c201',
+                            'src/memory.c', 'src/startup.c',
                             'src/startup_service.c', 'src/startup_files.c', '-x', 'c', '-', '-o', exe],
                            cwd=ROOT, input=MEDIA, text=True, check=True)
             subprocess.run([exe], check=True)
@@ -38,6 +39,19 @@ MEDIA = r'''
 #include "port_media.h"
 #include "port_card_dma.h"
 _Atomic uint32_t fx_port_media_lost;
+char fx_port_media_drive;
+#include "z63_c201_addrs.h"
+#undef Z63_C201_FILE_RESULT
+#undef Z63_C201_FILE_TRANSLATE
+static uint32_t request_result, calls, expected_loss;
+static uint64_t translate(uint64_t drive) {
+    ++calls;
+    assert(fx_port_media_removed() == expected_loss);
+    return drive + UINT64_C(0x100000000);
+}
+#define Z63_C201_FILE_RESULT ((uintptr_t)&request_result)
+#define Z63_C201_FILE_TRANSLATE ((uintptr_t)translate)
+#include "z63_media.c"
 static int mounted, failed, probes, reads;
 FxCardMountState fx_card_port_boot_status(void) {
     ++probes; return failed ? FX_CARD_MOUNT_FAILED : mounted ? FX_CARD_MOUNT_READY : FX_CARD_MOUNT_PENDING;
@@ -53,12 +67,33 @@ static uint32_t read_chunk(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
 }
 int main(void) {
     uint32_t msg[11] = {0};
-    for (unsigned slot = 0; slot <= 1; ++slot) {
-        msg[10] = slot;
-        for (unsigned e = 8; e <= 29; ++e)
-            assert(fx_port_loss_event(msg,e) == (!slot && (e==24 || e==26 || e==27 || e==28)));
+    const uint32_t errors[] = {0x80005010u, 0x80005011u, -0x332u, -0x333u, 0, 0x80005013u, 0x90000002u};
+    const char drives[] = {'A','B','a','b',0,'P'};
+    for (unsigned boot = 0; boot < 2; ++boot) {
+        fx_port_media_drive = 'A' + boot;
+        for (unsigned slot = 0; slot <= 2; ++slot) {
+            msg[10] = slot;
+            for (unsigned e = 8; e <= 29; ++e)
+                assert(fx_port_loss_event(msg,e) == (slot==boot && (e==24 || e==26 || e==27 || e==28)));
+        }
+        for (unsigned i = 0; i < sizeof(errors)/sizeof(errors[0]); ++i) {
+            request_result = errors[i];
+            for (unsigned j = 0; j < sizeof(drives); ++j) {
+                fx_port_media_lost = calls = 0;
+                expected_loss = i < 4 && (j == boot || j == boot + 2);
+                assert(fx_z63_media_error_gate(drives[j]) == UINT64_C(0x100000000) + drives[j]);
+                assert(calls == 1 && !probes);
+            }
+        }
     }
     assert(!fx_port_loss_event(NULL,24));
+    request_result = 0x80005010u; expected_loss = 1;
+    fx_z63_media_error_gate('B');
+    request_result = 0; fx_z63_media_error_gate('A');
+    assert(fx_port_media_removed() && !fx_startup_service_shutting_down(&s));
+    assert(fx_port_latch_loss(&s) && fx_startup_service_shutting_down(&s));
+    assert(!fx_port_loader_ready(&s,1) && !probes);
+    memset(&s,0,sizeof(s)); fx_port_media_lost=0;
     assert(!fx_port_loader_ready(&s,0) && !fx_port_media_removed());
     mounted=1; assert(fx_port_loader_ready(&s,0) && probes==2);
     mounted=0; assert(!fx_port_loader_ready(&s,1) && fx_startup_service_shutting_down(&s));

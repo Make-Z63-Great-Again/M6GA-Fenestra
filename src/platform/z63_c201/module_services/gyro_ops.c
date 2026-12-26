@@ -1,6 +1,7 @@
 /* camera.motion.gyro v1 command handlers, metadata builder and file ops. */
 #include "gyro_internal.h"
 #include "core/power_status.h"
+#include "../../common/port_media.h"
 
 /* Protected by the service lock. Only a successful OPEN owns a temporary. */
 static struct {
@@ -324,13 +325,13 @@ static int owned_temp(const char *path)
 void fxi_gyro_finish_file(void)
 {
     fxi_gyro_close_open_fd();
-    if (temp.path[0] && fx_z63_app_ready()) (void)fxi_gyro_card_remove(temp.path);
+    if (temp.path[0] && fx_z63_app_ready() && !fx_port_media_removed()) (void)fxi_gyro_card_remove(temp.path);
     temp.path[0] = '\0';
 }
 
 static FxResult op_file(uint32_t command, const FxServiceRequest *request, FxServiceReply *reply)
 {
-    if (!fxi_gyro_allowed() || !atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire))
+    if (!fxi_gyro_allowed() || fx_port_media_removed() || !atomic_load_explicit(&fxi_gyro.app_ready, memory_order_acquire))
         return FX_INTERRUPTED;
     if (command == FX_Z63_GYRO_FILE_OPEN) {
         FxZ63GyroFileOpen file;

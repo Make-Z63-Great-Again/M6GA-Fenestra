@@ -356,7 +356,7 @@ static int32_t mgr_open_read(const char *p) {
         uint32_t err = (uint32_t)fd;
         if (err == UINT32_C(0x80001001) || err == UINT32_C(0x80000010)) {
             char alt[96];
-            if (!fx_port_media_removed() && mgr_disabled_to_off(p, alt, sizeof(alt))) {
+            if (mgr_disabled_to_off(p, alt, sizeof(alt)) && !fx_port_media_removed()) {
                 int32_t fd2 = FX_PORT_FN(FX_PORT_CARD_OPEN,
                                          int32_t (*)(const char *, uint32_t, uint32_t))(alt, 0u, 0u);
                 if (fd2 >= 0 || err == UINT32_C(0x80001001)) return fd2;
@@ -369,11 +369,12 @@ static int32_t mgr_open_read(const char *p) {
 static uint32_t mgr_rename_raw(const char *a, const char *b) {
     if (fx_port_media_removed()) return 1u;
     uint32_t r = FX_PORT_FN(FX_PORT_CARD_RENAME, uint32_t (*)(const char *, const char *))(a, b);
-    if (!r || fx_port_media_removed()) return r;
+    if (!r) return r;
     char aalt[96], balt[96];
     int ao = mgr_disabled_to_off(a, aalt, sizeof(aalt));
     int bo = mgr_disabled_to_off(b, balt, sizeof(balt));
-    if ((ao || bo) && (r == UINT32_C(0x80001001) || (r == UINT32_C(0x80000010) && ao)))
+    if ((ao || bo) && (r == UINT32_C(0x80001001) || (r == UINT32_C(0x80000010) && ao)) &&
+        !fx_port_media_removed())
         return FX_PORT_FN(FX_PORT_CARD_RENAME, uint32_t (*)(const char *, const char *))(ao ? aalt : a, bo ? balt : b);
     return r;
 }
