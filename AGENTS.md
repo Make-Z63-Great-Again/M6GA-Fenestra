@@ -62,6 +62,7 @@ python -B tools\check_public_export.py
 5. **改开机流程必须 QEMU 冷启通过才能出包。** 没有冷启结果就出包，等于没验证。
 6. **不自行 push。** 本地提交可以，推送由主管统筹；公开仓推出去收不回。
 7. **提交前过 `tools/check_public_export.py`。** 本机路径、固件文件名/哈希、`out/` 报告、日志、二进制一律不进仓库。
+8. **开发前先读 `docs/`；Port 只保留薄能力层，业务下沉 `.wlm`。** 改动功能、服务或开机链路前，必须先读已有文档：[docs/porting.md](docs/porting.md)（含三层边界、薄能力层与启动性能红线、准入 Checklist）、[docs/architecture.md](docs/architecture.md)、[docs/design-decisions.md](docs/design-decisions.md)、[docs/module-services.md](docs/module-services.md)（不要另起重复规范文档）。Port 仅承载特权/贴固件原子原语、受控卡 I/O、`BOOTPKG.BIN` 缓存读取、核心基础服务及关机回滚；策略编排、UI 业务逻辑、预设与长列表必须放进 EL0 `.wlm` 插件（如 `M6GA-Plugins`）。
 
 ## 提交规范
 
