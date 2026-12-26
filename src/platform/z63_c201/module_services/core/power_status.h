@@ -2,7 +2,7 @@
 #ifndef FENESTRA_SERVICES_POWER_STATUS_H
 #define FENESTRA_SERVICES_POWER_STATUS_H
 #include "fenestra_services.h"
-#include "port_power_status.h"
+#include "../port_abi/port_power_status.h"
 
 typedef struct { uint32_t source, percent, exhausted; } PowerReading;
 
@@ -12,6 +12,7 @@ void power_status_read(PowerReading *out);
 /* the service; `user` is the binding's token, never 0 */
 FxResult power_status_attach(uint64_t user);
 void power_status_detach(uint64_t user);
+void power_status_stop(void);
 FxResult power_status_call(uint64_t user, uint32_t op, const FxServiceRequest *q, FxServiceReply *a);
 
 /* 1: do not begin this write. Counts it. */

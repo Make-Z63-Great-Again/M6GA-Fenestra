@@ -44,6 +44,13 @@ static int merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBind
 static uint32_t register_abi_bindings(FxZ63FeatureState *fs, const FxPlatform *base) {
     memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
     uint32_t n = base->count;
+    /* Both card.files OPEN variants resolve this copy. Leave the stock table alone. */
+    for (uint32_t i = 0u; i < n; ++i) {
+        FxNamedBinding *b = &fs->bindings[i];
+        if (b->kind == FX_BIND_FUNCTION && b->abi == FX_CALL_U64_8 &&
+            binding_name_eq(b->name, "camera.card.open"))
+            b->address = (uintptr_t)fx_z63_plugin_card_open;
+    }
     /* Stable local symbols let the PIE verifier check the actual built-in names. */
     static const FxNamedBinding abi_bindings[] __asm__("fx_z63_abi_bindings") = {
         {

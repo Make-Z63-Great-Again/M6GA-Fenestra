@@ -63,6 +63,8 @@ void fx_linux_revoke(void) { g_linux_revoked = 1; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; g_font_detached = 1; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
+int fx_z63_app_ready(void) { return 1; }
+int power_status_refuses(uint32_t kind) { (void)kind; return 0; }
 
 /* Satisfy FX_PORT_CARD_* indirect calls by overriding pointers in host test via wrapper macros. */
 #define MOCK_IO_DEFINED 1

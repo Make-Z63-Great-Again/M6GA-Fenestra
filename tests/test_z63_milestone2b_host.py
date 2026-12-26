@@ -157,6 +157,14 @@ int main(void) {
     assert(a.bytes >= sizeof(PortPowerInfo));
     PortPowerInfo ps; memcpy(&ps, a.data, sizeof(ps));
     assert(ps.source == PORT_POWER_BATTERY && ps.percent == 88u && (ps.flags & PORT_POWER_EXHAUSTED) == 0u);
+    PortPowerFloor floor = {20u, 0u};
+    q.arg[2] = PORT_POWER_FLOOR; q.bytes = sizeof(floor); memcpy(q.data, &floor, sizeof(floor));
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &b_pwr, &own, 4u, &cookie, &q, &a) == FX_OK);
+    fx_z63_module_services_stop_all();
+    q.arg[2] = PORT_POWER_READ; q.bytes = 0u;
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &b_pwr, &own, 4u, &cookie, &q, &a) == FX_OK);
+    memcpy(&ps, a.data, sizeof(ps));
+    assert(ps.floor == 0u);
     assert(fx_z63_module_service_resource(0, FX_RESOURCE_DETACH, &b_pwr, &own, 4u, &cookie, 0, 0) == FX_OK);
 
     /* 5. Shutter sound, orientation, highlight, af_subjects, af_prefer attach/detach sanity */
@@ -211,7 +219,94 @@ class Z63Milestone2BHostTests(unittest.TestCase):
 
 #include "src/platform/z63_c201/z63_features.h"
 
-static FxNamedBinding g_base_bindings[2];
+#include "core/power_status.h"
+#include "ms_addrs.h"
+
+static FxNamedBinding g_base_bindings[3];
+static FxPortState st;
+static uint32_t power[35], opens, writes, closes;
+static int ready;
+FxPortState *fx_port_state(void) { return &st; }
+int fx_z63_app_ready(void) { return ready; }
+const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
+    assert(at == Z63_POWER_RECORD_ADDR && bytes == sizeof(power));
+    return (const volatile uint8_t *)power;
+}
+int32_t test_card_open(const char *p, uint32_t flags, uint32_t attr) {
+    assert(p && ready && !attr);
+    ++opens;
+    return flags ? 8 : 9;
+}
+uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
+    assert(fd == 9); memset(buf, 0, n); *done = n; return 0;
+}
+uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) {
+    assert(fd == 8 && buf && !x); ++writes; *done = n; return 0;
+}
+uint32_t test_card_close(int32_t fd) { (void)fd; ++closes; return 0; }
+
+static PortPowerInfo power_call(uint64_t token, uint32_t op, uint32_t floor) {
+    FxServiceRequest q = {0};
+    FxServiceReply a;
+    q.arg[2] = op;
+    if (op == PORT_POWER_FLOOR) {
+        PortPowerFloor f = {floor, 0u};
+        q.bytes = sizeof(f); memcpy(q.data, &f, sizeof(f));
+    }
+    assert(power_status_call(token, op, &q, &a) == FX_OK);
+    PortPowerInfo info;
+    assert(a.bytes == sizeof(info)); memcpy(&info, a.data, sizeof(info));
+    return info;
+}
+
+static void test_power_writes(FxPlatformOwner *owner) {
+    const FxNamedBinding *b = fx_platform_find(owner, "camera.card.open");
+    assert(b && b->kind == FX_BIND_FUNCTION && b->abi == FX_CALL_U64_8);
+    assert(g_base_bindings[2].address == (uintptr_t)test_card_open);
+    int32_t (*open_file)(const char *, uint32_t, uint32_t) = (void *)(uintptr_t)b->address;
+    const char *media = "A:\\DCIM\\100NV\\SIDE.TMP";
+    FxServiceRequest q = {0};
+    FxServiceReply a;
+    uint64_t cookie = 1u;
+    FxZ63CardConfigRecord cfg = {.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN, .bytes = FX_Z63_CARD_CONFIG_RECORD_BYTES};
+    q.arg[2] = FX_Z63_CARD_CONFIG_WRITE;
+    q.bytes = sizeof(cfg); memcpy(q.data, &cfg, sizeof(cfg));
+    assert(open_file(media, 0x301u, 0u) < 0);
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, owner, 1u, &cookie, &q, &a) == FX_INTERRUPTED);
+    assert(!opens);
+    ready = 1;
+    power[0] = power[1] = 1u;
+    power[0x34/4] = 19u;
+    assert(open_file(media, 0x301u, 0u) == 8);
+    assert(power_status_attach(1u) == FX_OK);
+    assert(power_call(1u, PORT_POWER_FLOOR, 20u).flags == PORT_POWER_HOLD_FILES);
+    assert(open_file(media, 0x101u, 0u) < 0 && open_file(media, 0x301u, 0u) < 0);
+    assert(open_file(media, 0x102u, 0u) < 0 && opens == 1u);
+    assert(open_file(media, 0u, 0u) == 9);
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, owner, 1u, &cookie, &q, &a) == FX_OK);
+    assert(opens == 3u && writes == 1u && closes == 1u);
+    power[0x20/4] = 5u;
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, owner, 1u, &cookie, &q, &a) == FX_INTERRUPTED);
+    assert(opens == 3u && writes == 1u && closes == 1u);
+    q.arg[2] = FX_Z63_CARD_CONFIG_READ;
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, owner, 1u, &cookie, &q, &a) == FX_OK);
+    assert(power_call(1u, PORT_POWER_READ, 0u).refused == 4u);
+    power[0x20/4] = 1u;
+    power[0x34/4] = 20u;
+    assert(open_file(media, 0x301u, 0u) == 8);
+    assert(power_status_attach(2u) == FX_OK);
+    assert(power_call(2u, PORT_POWER_FLOOR, 30u).floor == 30u);
+    assert(open_file(media, 0x301u, 0u) < 0);
+    power[1] = 3u; assert(open_file(media, 0x301u, 0u) == 8);
+    power[1] = 0u; assert(open_file(media, 0x301u, 0u) == 8);
+    power[1] = 1u;
+    power_status_detach(2u);
+    assert(open_file(media, 0x301u, 0u) == 8);
+    assert(power_call(1u, PORT_POWER_READ, 0u).refused == 5u);
+    power_status_detach(1u);
+    power[0x34/4] = 1u;
+    assert(open_file(media, 0x301u, 0u) == 8);
+}
 static FxPlatform g_base_platform;
 static FxStartupService g_startup;
 static uint32_t g_last_startup_cmd;
@@ -234,7 +329,6 @@ void fx_z63_gate_init(FxZ63FeatureState *fs) {
 void fx_z63_font_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_menu_svc_init(FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_menu_svc_free(FxZ63FeatureState *fs) { (void)fs; }
-void fx_z63_core_svcs_init(FxZ63FeatureState *fs) { (void)fs; }
 int fx_z63_debug_ctrl_init(FxZ63FeatureState *fs) { (void)fs; return 1; }
 void fx_z63_debug_ctrl_free(FxPortState *s, FxZ63FeatureState *fs) { (void)s; (void)fs; }
 void fx_z63_debug_ctrl_shutdown(FxPortState *s) { (void)s; }
@@ -272,9 +366,6 @@ int fx_z63_ai_native_init(void) { return 0; }
 FxResult fx_z63_gate_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 FxResult fx_z63_menu_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 FxResult fx_z63_font_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
-FxResult fx_z63_callback_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
-FxResult fx_z63_card_config_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
-FxResult fx_z63_file_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 FxResult fx_z63_module_service_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *worker) { (void)worker; return 0u; }
 uint32_t fx_port_worker_error(const FxPortModuleWorker *worker) { (void)worker; return 0u; }
@@ -282,10 +373,6 @@ int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *p, cons
 FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t g, uint32_t id, int *h) { (void)s;(void)g;(void)id;(void)h; return 0; }
 uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *pg, uint32_t r, int *en, int *h) { (void)s;(void)pg;(void)r;(void)en;(void)h; return 0; }
 FxResult fx_extensions_stop(FxPlatformOwner *o) { (void)o; return FX_OK; }
-FxResult fxi_platform_handle_binding(FxPlatformOwner *o, const FxServiceRequest *q, FxServiceReply *a) { (void)o;(void)q;(void)a; return FX_OK; }
-void fxi_platform_binding_memory(FxPlatformOwner *o) { (void)o; }
-const FxNamedBinding *fx_platform_binding(const FxPlatformOwner *o, uint32_t i) { (void)o;(void)i; return 0; }
-const FxNamedBinding *fx_platform_find(const FxPlatformOwner *o, const char *n) { (void)o;(void)n; return 0; }
 extern const FxPortFeatureHooks fx_z63_feature_hooks;
 
 static void test_menu_styles(FxPortState *s) {
@@ -335,14 +422,17 @@ int main(void) {
         .name = "camera.display.scene", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
         .version = 1u, .flags = FX_BIND_PROVIDER, .capabilities = FX_SDK_MENU, .address = 0xdeadbeefu
     };
-    g_base_platform = (FxPlatform){
-        .abi = FX_PLATFORM_ABI, .bindings = g_base_bindings, .count = 2u
+    g_base_bindings[2] = (FxNamedBinding){
+        .name = "camera.card.open", .kind = FX_BIND_FUNCTION, .abi = FX_CALL_U64_8,
+        .version = 1u, .flags = FX_BIND_ESCAPE, .capabilities = FX_SDK_NATIVE, .address = (uintptr_t)test_card_open
     };
-    static FxPortState st;
+    g_base_platform = (FxPlatform){
+        .abi = FX_PLATFORM_ABI, .bindings = g_base_bindings, .count = 3u
+    };
     memset(&st, 0, sizeof(st));
     assert(fx_z63_feature_hooks.on_state_init(&st) == 1);
     const FxPlatform *merged = fx_z63_feature_hooks.platform_view(&st, &g_base_platform);
-    assert(merged && merged->count == 45u); /* 2 base + 7 ABI (incl. debug.control) + 37 k_ms (display.scene replaced in-place) */
+    assert(merged && merged->count == 46u); /* 3 base + 7 ABI (incl. debug.control) + 37 k_ms (display.scene replaced in-place) */
     uint32_t scene_hits = 0u, log_hits = 0u;
     for (uint32_t i = 0u; i < merged->count; ++i) {
         const FxNamedBinding *b = &merged->bindings[i];
@@ -360,6 +450,8 @@ int main(void) {
     FxPlatformOwner owner;
     memset(&owner, 0, sizeof(owner));
     assert(fx_platform_init(&owner, merged, 1u, 1u, FX_SDK_CAPS) == FX_OK);
+
+    test_power_writes(&owner);
 
     /* 2. Existing config (slot != UINT32_MAX): first_boot_synced stays 0 */
     FxZ63FeatureState *fs = fx_z63_fs(&st);
@@ -422,9 +514,13 @@ int main(void) {
                 f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
                 f'-I{ROOT / "src"}', f'-I{ROOT / "src/platform/common"}',
                 str(src),
+                f'-I{MS}', f'-I{MS / "core"}', f'-I{MS / "port_abi"}',
+                str(MS / 'core/power_status.c'), str(MS / 'power_status.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_features.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_text.c'),
-                str(ROOT / 'src/platform.c'),
+                str(ROOT / 'src/platform.c'), str(ROOT / 'src/platform_bindings.c'),
+                str(ROOT / 'src/native_call.c'),
                 str(ROOT / 'src/platform_ui_events.c'),
                 str(ROOT / 'src/platform_ui_snapshot.c'),
                 str(ROOT / 'src/platform_ui_store.c'),

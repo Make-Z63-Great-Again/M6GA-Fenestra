@@ -273,6 +273,7 @@ FxResult fx_z63_module_service_resource(void *c, uint32_t op, const FxNamedBindi
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
 void fx_z63_r3d_ne_tick(void) {}
+int power_status_refuses(uint32_t kind) { (void)kind; return 0; }
 struct FxZ63FeatureState;
 void fx_z63_opengate_init(struct FxZ63FeatureState *fs) { (void)fs; }
 void fx_z63_opengate_tick(void) {}
