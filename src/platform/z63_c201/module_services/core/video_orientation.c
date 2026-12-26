@@ -10,16 +10,11 @@ static const uint8_t matrices[3][FX_ORIENTATION_MATRIX_BYTES] = {
     {0xff,0xff,0,0, 0,0,0,0, 0,0,0,0,  0,0,0,0, 0xff,0xff,0,0, 0,0,0,0,  0,0,0,0, 0,0,0,0, 0x40,0,0,0},
 };
 enum { MAX_WRITERS = 8u };
-#define SLOT_BUSY UINT64_C(1)
-
-typedef struct {
-    _Atomic uint64_t id;
-    _Atomic uint32_t dir;
-} WriterSlot;
-
+/* Writer IDs are four-byte aligned. Publish the sampled turn with its ID. */
+#define DIR_MASK UINT64_C(3)
+_Static_assert(ORIENTATION_180 <= DIR_MASK, "sampled direction fits the writer tag");
 static _Atomic uint32_t direction;
-static WriterSlot writers[MAX_WRITERS];
-static _Atomic uint32_t next_slot;
+static _Atomic uint64_t writers[MAX_WRITERS];
 
 static void wr_be32(uint8_t *p, uint32_t v)
 {
@@ -62,48 +57,25 @@ const uint8_t *fx_orientation_matrix(void)
 
 void fx_orientation_sample(uint64_t writer)
 {
-    if (!writer || (writer & 3u)) return;
-    for (uint32_t i = 0u; i < MAX_WRITERS; ++i) {
-        uint64_t expected = writer;
-        (void)atomic_compare_exchange_strong_explicit(&writers[i].id, &expected, 0u,
-                                                      memory_order_acq_rel, memory_order_relaxed);
-    }
+    if (!writer || (writer & DIR_MASK)) return;
+    for (uint32_t i = 0u; i < MAX_WRITERS; ++i)
+        if ((atomic_load(&writers[i]) & ~DIR_MASK) == writer) return;
     const uint32_t dir = resolve_dir(atomic_load_explicit(&direction, memory_order_acquire));
-    uint32_t slot = MAX_WRITERS;
     for (uint32_t i = 0u; i < MAX_WRITERS; ++i) {
-        uint64_t expected = 0u;
-        if (atomic_compare_exchange_strong_explicit(&writers[i].id, &expected, SLOT_BUSY,
-                                                    memory_order_acq_rel, memory_order_relaxed)) {
-            slot = i;
-            break;
-        }
+        uint64_t empty = 0u;
+        if (atomic_compare_exchange_strong(&writers[i], &empty, writer | dir) ||
+            (empty & ~DIR_MASK) == writer) return;
     }
-    if (slot == MAX_WRITERS) {
-        const uint32_t start = atomic_fetch_add_explicit(&next_slot, 1u, memory_order_relaxed);
-        for (uint32_t n = 0u; n < MAX_WRITERS; ++n) {
-            const uint32_t i = (start + n) & (MAX_WRITERS - 1u);
-            uint64_t cur = atomic_load_explicit(&writers[i].id, memory_order_relaxed);
-            if (cur == SLOT_BUSY) continue;
-            if (atomic_compare_exchange_strong_explicit(&writers[i].id, &cur, SLOT_BUSY,
-                                                        memory_order_acq_rel, memory_order_relaxed)) {
-                slot = i;
-                break;
-            }
-        }
-    }
-    if (slot < MAX_WRITERS) {
-        atomic_store_explicit(&writers[slot].dir, dir, memory_order_relaxed);
-        atomic_store_explicit(&writers[slot].id, writer, memory_order_release);
-    }
+    /* Keep active recordings intact. An untracked writer keeps its stock matrix. */
 }
 
 void fx_orientation_close(uint64_t writer)
 {
-    if (!writer || (writer & 3u)) return;
+    if (!writer || (writer & DIR_MASK)) return;
     for (uint32_t i = 0u; i < MAX_WRITERS; ++i) {
-        uint64_t expected = writer;
-        (void)atomic_compare_exchange_strong_explicit(&writers[i].id, &expected, 0u,
-                                                      memory_order_acq_rel, memory_order_relaxed);
+        uint64_t slot = atomic_load(&writers[i]);
+        if ((slot & ~DIR_MASK) == writer)
+            (void)atomic_compare_exchange_strong(&writers[i], &slot, 0u);
     }
 }
 
@@ -111,24 +83,16 @@ int fx_orientation_build_matrix(uint64_t writer, const uint8_t *from,
                                 uint32_t width, uint32_t height,
                                 uint8_t out[FX_ORIENTATION_MATRIX_BYTES])
 {
-    const uint32_t mode = atomic_load_explicit(&direction, memory_order_acquire);
-    if (mode == ORIENTATION_OFF || !from || !out) return 0;
+    if (!writer || (writer & DIR_MASK) || !from || !out) return 0;
     if (width == 0u || height == 0u || width > 32767u || height > 32767u) return 0;
     uint32_t dir = ORIENTATION_OFF;
-    int found = 0;
-    if (writer && !(writer & 3u)) {
-        for (uint32_t i = 0u; i < MAX_WRITERS; ++i) {
-            if (atomic_load_explicit(&writers[i].id, memory_order_acquire) == writer) {
-                const uint32_t d = atomic_load_explicit(&writers[i].dir, memory_order_relaxed);
-                if (atomic_load_explicit(&writers[i].id, memory_order_acquire) == writer) {
-                    dir = d;
-                    found = 1;
-                    break;
-                }
-            }
+    for (uint32_t i = 0u; i < MAX_WRITERS; ++i) {
+        const uint64_t slot = atomic_load(&writers[i]);
+        if ((slot & ~DIR_MASK) == writer) {
+            dir = (uint32_t)(slot & DIR_MASK);
+            break;
         }
     }
-    if (!found) dir = resolve_dir(mode);
     if (dir < ORIENTATION_CW90 || dir > ORIENTATION_180) return 0;
     if (!is_identity_matrix(from)) return 0;
     memcpy(out, matrices[dir - 1u], FX_ORIENTATION_MATRIX_BYTES);
@@ -168,5 +132,5 @@ void fx_orientation_stop(void)
 {
     atomic_store_explicit(&direction, ORIENTATION_OFF, memory_order_release);
     for (uint32_t i = 0u; i < MAX_WRITERS; ++i)
-        atomic_store_explicit(&writers[i].id, 0u, memory_order_release);
+        atomic_store_explicit(&writers[i], 0u, memory_order_release);
 }
