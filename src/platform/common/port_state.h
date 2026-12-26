@@ -78,7 +78,7 @@ struct FxPortState {
     FxCoreRuntime *runtime;
     uint8_t *pending_bootpkg;
     uint32_t session_heap_left, warm_count;
-    _Atomic uint32_t wake_requested;
+    uint32_t workers_stopped;
     uint64_t loader_start, load_start, load_finish;
     uint64_t guard_ticks, finish_ticks;
     uint32_t replay_pairs;

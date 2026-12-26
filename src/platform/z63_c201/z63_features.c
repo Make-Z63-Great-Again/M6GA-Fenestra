@@ -381,7 +381,9 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     fx_z63_module_services_stop_all();
     fx_z63_font_detach(s);
 #ifdef FX_CARD_PORT_INPUTS
-    if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire) && fx_card_port_card_mounted())
+    FxStartupService *startup = fx_port_core_startup(s);
+    if (atomic_load(&fs->gate.dirty) && fx_sd_cleanup_open(&startup->shutdown_epoch,
+            atomic_load(&startup->shutdown_epoch)) && fx_card_port_card_mounted())
         (void)fx_z63_gate_save_to_card(s);
 #endif
 }
@@ -389,7 +391,6 @@ static void z63_on_shutdown_stop(FxPortState *s) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
 int fx_z63_resume(void) {
     extern void fx_card_port_cancel_shutdown(void);
-    extern _Atomic uint32_t fx_card_port_phase;
     extern void fx_z63_set_loader_exited(uint32_t);
     FxPortState *s = fx_port_state();
     FxZ63FeatureState *fs = fx_z63_fs(s);
@@ -419,9 +420,7 @@ int fx_z63_resume(void) {
     atomic_store(&fs->native_reset, 1u);
     fx_z63_gate_init(fs);
     fx_card_port_cancel_shutdown();
-    atomic_store_explicit(&fx_card_port_phase, 1u, memory_order_release);
-    atomic_store_explicit(&s->wake_requested, 1u, memory_order_release);
-    fx_worker_wait_signal(fx_port_core_loader_wait(s));
+    s->workers_stopped = 0u;
     return 1;
 }
 #endif

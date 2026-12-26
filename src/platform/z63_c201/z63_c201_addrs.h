@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#define Z63_C201_SYSC_STATE UINT64_C(0x0A035CEF28)
+
 /* Verified Nikon Z6III C2.01 live RAM / ROM addresses for font & locale.
  * Kept strictly in this camera-private header so R-ARCH-11 sees zero raw
  * firmware addresses in Port .c logic. */

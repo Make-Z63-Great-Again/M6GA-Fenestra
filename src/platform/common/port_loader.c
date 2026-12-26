@@ -446,8 +446,7 @@ FxResult fx_port_start_modules(void *context) {
 }
 
 static void release_pending(FxPortState *s) {
-    if (s->pending_bootpkg) fx_port_release(s->pending_bootpkg);
-    s->pending_bootpkg = 0;
+    if (s->pending_bootpkg) { fx_port_release(s->pending_bootpkg); s->pending_bootpkg = 0; }
 }
 
 FxResult fx_port_startup_health(void *context) {
@@ -508,6 +507,7 @@ FxResult fx_port_startup_stop(void *context, uint32_t ep) {
     if (hal->features && hal->features->on_shutdown_stop) hal->features->on_shutdown_stop(s);
     if (hal->features && hal->features->extra_quiesced && !hal->features->extra_quiesced(s)) return FX_BUSY;
     release_pending(s);
+    s->workers_stopped = 1u;
 #ifdef FX_CARD_PORT_INPUTS
     if (atomic_load_explicit(&s->nvm_guard_latched, memory_order_acquire) == 1u) {
         if (!fx_sd_cleanup_open(&startup->shutdown_epoch, ep)) return FX_TIMEOUT;
