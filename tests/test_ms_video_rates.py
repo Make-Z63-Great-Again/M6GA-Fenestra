@@ -18,12 +18,28 @@ HARNESS = r'''
 #include "recording_state.h"
 #include "rewrite_port.h"
 #include "port_video_rates.h"
+#include "port_opengate.h"
 #include "h265_quality_port.h"
+#include "prores_grades_description.h"
 #include "prores_grades_firmware.h"
 #include "prores_grades_writer.h"
 
 static int master = 1;
 int fx_z63_port_master_on(void) { return master; }
+
+static unsigned calls;
+static RwprVideoDescription description;
+#ifdef SIMULATED_WRITER
+static uint32_t encoder_copy;
+#endif
+uint64_t fx_z63_opengate_prores_container(uint64_t obj, uint64_t a1, uint64_t a2, uint64_t a3,
+                                         uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    assert(obj == 0x6000u && !(a1 | a2 | a3 | a4 | a5 | a6 | a7));
+    ++calls;
+    description = (RwprVideoDescription){.size = {0,0,0,86}, .data_format = {'a','p','c','h'},
+        .height = {14,0}, .compressor_name = "\x13" "Apple ProRes 422 HQ"};
+    return 7u;
+}
 
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     (void)at; (void)bytes;
@@ -31,7 +47,11 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     static const uint32_t start = 0x14000400u, describe = 0x94000400u;
     static const uint32_t resume = RWPR_START_RESUME_WORD, entry = RWPR_DESCRIBE_ENTRY_WORD;
     static const uint8_t sample[86];
+    static const uint64_t buffer = 0x7000u;
     static uint32_t field;
+    if (at == 0x6000u + RWPR_DESCRIBE_BUFFER) return (const uint8_t *)&buffer;
+    if (at == buffer && bytes == sizeof description) return (const uint8_t *)&description;
+    if (at == RWPR_ENCODER_GRADE_COPY) return (const uint8_t *)&encoder_copy;
     if (at == RWPR_START_SITE) return (const uint8_t *)&start;
     if (at == RWPR_START_RESUME) return (const uint8_t *)&resume;
     if (at == RWPR_DESCRIBE_CALL) return (const uint8_t *)&describe;
@@ -50,6 +70,8 @@ static uint32_t start_grade(uint32_t stock) {
 }
 
 int main(void) {
+    assert(rwpr_on_describe(0x6000u) == 7u && calls == 1u);
+    assert(rwpr_format_is(description.data_format, RWPR_HQ));
     FxServiceRequest q = {0};
     FxServiceReply a = {0};
     ProresGradeStatus grade;
@@ -79,7 +101,10 @@ int main(void) {
     master = 0;
     assert(start_grade(0u) == RWPR_HQ);
     master = 1;
-    assert(start_grade(0u) == RWPR_422);
+    encoder_copy = start_grade(0u);
+    assert(encoder_copy == RWPR_422);
+    assert(rwpr_on_describe(0x6000u) == 7u && calls == 2u);
+    assert(rwpr_format_is(description.data_format, RWPR_422) && description.height[0] == 14u);
     assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_BUSY);
     fx_z63_recording_stopping();
     assert(start_grade(0u) == RWPR_HQ);
@@ -88,6 +113,14 @@ int main(void) {
     fx_z63_recording_begin();   /* no service tick between recordings */
     assert(start_grade(0u) == RWPR_HQ);
     fx_z63_recording_stopped();
+    assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
+    fx_z63_recording_begin();
+    assert(start_grade(0u) == RWPR_422);
+    encoder_copy = RWPR_HQ;
+    assert(rwpr_on_describe(0x6000u) == 7u && calls == 3u);
+    assert(rwpr_format_is(description.data_format, RWPR_HQ) && rwpr_writer_precheck() == FX_STATE);
+    fx_z63_recording_stopped();
+    fx_z63_prores_grade_service.stop();
     assert(fx_z63_prores_grade_service.call(0, PRORES_GRADE_SET, &q, &a) == FX_OK);
     fx_z63_recording_begin();
     assert(start_grade(0u) == RWPR_422);

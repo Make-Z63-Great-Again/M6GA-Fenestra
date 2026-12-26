@@ -1,6 +1,7 @@
 #if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__)
 #pragma GCC target("no-outline-atomics")   /* the Port has no libgcc helpers */
 #endif
+#include "port_opengate.h"
 #include "prores_grades_writer.h"
 #include "../../common/rw_publish.h"
 #include "prores_grades_description.h"
@@ -10,13 +11,16 @@
 #include "firmware.h"
 #include "ms_addrs.h"
 
-static uint32_t stock_prores422_describe(uint64_t object) {
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
-    return ((uint32_t (*)(uint64_t))(uintptr_t)RWPR_DESCRIBE_FUNCTION)(object);
-#else
-    (void)object;
-    return 0u;
+#if !defined(__aarch64__) || !defined(FX_FREESTANDING)
+#pragma weak fx_z63_opengate_prores_container
 #endif
+
+/* Open Gate wraps the one stock call even when non-HQ grades are locked. */
+static uint32_t stock_prores422_describe(uint64_t object) {
+#if !defined(__aarch64__) || !defined(FX_FREESTANDING)
+    if (!fx_z63_opengate_prores_container) return 0u;
+#endif
+    return (uint32_t)fx_z63_opengate_prores_container(object, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
 }
 
 #ifndef RWPR_ADDRESS_OF               /* host tests use made-up camera addresses */

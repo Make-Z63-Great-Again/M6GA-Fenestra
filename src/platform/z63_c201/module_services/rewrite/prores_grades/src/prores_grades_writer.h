@@ -49,5 +49,4 @@ uint64_t rwpr_current_rate(uint64_t stock);
 void rwpr_on_encoder_start(RwRegs *regs);
 void rwpr_start_stub(void);
 uint32_t rwpr_on_describe(uint64_t object);
-/* stock describe is called via prores_grades_firmware.h typed function pointer inside prores_grades_writer.c */
 #endif
