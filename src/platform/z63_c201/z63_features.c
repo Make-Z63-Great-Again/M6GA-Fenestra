@@ -2,6 +2,7 @@
  * gate/font/first-boot ticks, PLUGINS subdir probing, and safe shutdown.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "module_services/registry.h"
 #include "native_menus/video_native_pages.h"
 #include "native_menus/imenu_strip.h"
 #include "native_menus/photo_native_pages.h"
@@ -25,21 +26,24 @@ static int binding_name_eq(const char *a, const char *b) {
     return 0;
 }
 
-static void merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBinding *entry) {
+static int merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBinding *entry, int replace) {
     for (uint32_t i = 0u; i < *count; ++i) {
         if (binding_name_eq(dst[i].name, entry->name)) {
+            if (!replace) return 0;
             dst[i] = *entry;
-            return;
+            return 1;
         }
     }
-    if (*count < Z63_MAX_MERGED_BINDINGS)
-        dst[(*count)++] = *entry;
+    if (*count >= Z63_MAX_MERGED_BINDINGS) return 0;
+    dst[(*count)++] = *entry;
+    return 1;
 }
 
-static uint32_t register_z63_bindings(FxZ63FeatureState *fs, const FxPlatform *base) {
+static uint32_t register_abi_bindings(FxZ63FeatureState *fs, const FxPlatform *base) {
     memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
     uint32_t n = base->count;
-    const FxNamedBinding abi_bindings[7] = {
+    /* Stable local symbols let the PIE verifier check the actual built-in names. */
+    static const FxNamedBinding abi_bindings[] __asm__("fx_z63_abi_bindings") = {
         {
             .name = FX_Z63_GATE_BINDING, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
             .version = FX_Z63_GATE_VERSION, .flags = FX_BIND_PROVIDER,
@@ -78,9 +82,25 @@ static uint32_t register_z63_bindings(FxZ63FeatureState *fs, const FxPlatform *b
             .address = (uintptr_t)fx_z63_debug_ctrl_resource,
         },
     };
-    for (uint32_t i = 0u; i < 7u; ++i)
-        merge_binding(fs->bindings, &n, &abi_bindings[i]);
-    static const struct { const char *name; uint32_t ver, id; } k_ms[] = {
+    for (uint32_t i = 0u; i < sizeof(abi_bindings) / sizeof(abi_bindings[0]); ++i)
+        if (!merge_binding(fs->bindings, &n, &abi_bindings[i], 1)) return 0;
+    return n;
+}
+
+static int add_service_binding(FxZ63FeatureState *fs, uint32_t *n, const char *name, uint32_t version, uint32_t id) {
+    FxNamedBinding entry = {
+        .name = name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .version = version, .flags = FX_BIND_PROVIDER,
+        .capabilities = id == FX_Z63_MS_DISPLAY_SCENE ? (FX_SDK_BINDING | FX_SDK_MENU) : FX_SDK_BINDING,
+        .bytes = id, .address = (uintptr_t)fx_z63_module_service_resource,
+    };
+    return merge_binding(fs->bindings, n, &entry, id < FX_Z63_MS_END);
+}
+
+static uint32_t register_z63_bindings(FxZ63FeatureState *fs, const FxPlatform *base) {
+    uint32_t n = register_abi_bindings(fs, base);
+    if (!n) return 0;
+    static const struct { const char *name; uint32_t ver, id; } k_ms[] __asm__("fx_z63_builtin_bindings") = {
         {"camera.system.language", 1u, FX_Z63_MS_LANGUAGE},
         {"camera.display.grid", 1u, FX_Z63_MS_GRID},
         {"camera.photo.wav_shutter", 2u, FX_Z63_MS_SHUTTER_SOUND},
@@ -120,17 +140,14 @@ static uint32_t register_z63_bindings(FxZ63FeatureState *fs, const FxPlatform *b
         {"z63.opengate", 2u, FX_Z63_MS_OPENGATE},
     };
     const uint32_t k_ms_count = (uint32_t)(sizeof(k_ms) / sizeof(k_ms[0]));
-    for (uint32_t i = 0u; i < k_ms_count; ++i) {
-        FxNamedBinding entry = {
-            .name = k_ms[i].name, .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
-            .version = k_ms[i].ver, .flags = FX_BIND_PROVIDER,
-            .capabilities = (k_ms[i].id == FX_Z63_MS_DISPLAY_SCENE)
-                ? (FX_SDK_BINDING | FX_SDK_MENU) : FX_SDK_BINDING,
-            .bytes = k_ms[i].id,
-            .address = (uintptr_t)fx_z63_module_service_resource,
-        };
-        merge_binding(fs->bindings, &n, &entry);
+    for (uint32_t i = 0u; i < k_ms_count; ++i)
+        if (!add_service_binding(fs, &n, k_ms[i].name, k_ms[i].ver, k_ms[i].id)) return 0;
+#if FX_Z63_SERVICE_COUNT
+    for (uint32_t i = 0u; i < FX_Z63_SERVICE_COUNT; ++i) {
+        const FxZ63ServiceRegistration *reg = &fx_z63_service_registry[i];
+        if (!add_service_binding(fs, &n, reg->name, reg->version, FX_Z63_MS_END + i)) return 0;
     }
+#endif
     return n;
 }
 
@@ -140,11 +157,15 @@ static int z63_on_state_init(FxPortState *s) {
     if (!fs) return 0;
     memset(fs, 0, sizeof(*fs));
     const FxPlatform *base = fx_platform_target();
-    if (!base || !base->bindings || base->count + 44u > Z63_MAX_MERGED_BINDINGS) {
+    if (!base || !base->bindings || base->count > Z63_MAX_MERGED_BINDINGS) {
         fx_port_release(fs);
         return 0;
     }
     uint32_t n = register_z63_bindings(fs, base);
+    if (!n) {
+        fx_port_release(fs);
+        return 0;
+    }
     fs->platform = *base;
     fs->platform.bindings = fs->bindings;
     fs->platform.count = n;

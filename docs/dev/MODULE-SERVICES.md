@@ -1,5 +1,30 @@
 # Services with one user (module_services)
 
+## C2.01 新增 Port 服务
+
+只在 `src/platform/z63_c201/services/<name>/` 增加文件。目录名用小写字母开头，可带数字和下划线。Port 只做必须贴近固件的原语，策略、开关和界面留在默认关闭的 WLM。
+
+1. 在 `service.json` 声明唯一绑定。名字最多 63 个 ASCII 字符，不能覆盖基础绑定、旧服务或别名。
+
+    ```json
+    {"schema":"m6ga.z63.service/v1","binding":"camera.example.status","version":1,"routes":[]}
+    ```
+
+2. 在 `service.c` 引入 `"services.h"`，实现回调并注册一次。同目录的 C 文件一起编译。构建器按目录名排序，从清单传入绑定名和版本，在只读链接段中保留描述符。WLM 只按名字和版本打开服务，内部 ID 会随构建变化。
+
+    ```c
+    static const FxZ63ModuleService impl = { .call = status_call, .stop = status_stop };
+    FX_Z63_REGISTER_SERVICE(impl, 0);
+    ```
+
+3. 有固件路由时，在本目录提供 `addrs.h` 与 `gates.S`。每条路由沿用 `targets/z63-c201-module-services.json` 的 `site`、`before`（十六进制指令字）、`link`、`symbol` 字段。入口必须由本目录汇编导出。构建会核对 C2.01 前像，拒绝站点重叠、跨功能复用入口和侵入已有跳板指令窗口。未启用时入口必须直接执行原厂路径，APP_READY 前禁止卡 I/O，禁止写机身存储。
+
+独占服务由派发器管理令牌，关闭、故障、总开关关闭和关机都会触发回收。共享服务用 `.shared` 代替 `.call`，自行校验 owner、generation 和 token，处理 attach、call、detach、panic。两种模式都须提供幂等的 `.stop`。注册第二参可填周期函数，独占服务持有租约才会收到 tick，共享服务自行检查活跃租约。
+
+用 `python -B -m unittest tests.test_z63_port_services` 跑负面测试。配置 `FENESTRA_Z63_ORIGINAL` 和 `FENESTRA_CORE_DIR`（已有 card-core 输出），安装 LLVM、Capstone 和 Unicorn 后，同一命令还会在临时目录构建并执行两个示例。示例不进入常规构建。
+
+## Existing services
+
 `src/platform/z63_c201/module_services/` holds services that need a few places in the firmware and have one user
 at a time. The Port owns the firmware contact; every handler passes on to the original function while no module uses
 the service, and the service's `stop` puts the camera's own behaviour back when its module stops, faults or closes

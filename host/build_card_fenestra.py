@@ -14,6 +14,7 @@ from card_payload import ADDRESS, PIE_MAX_BYTES, pack_pie, parse_header
 from card_port_inputs import LINK_ROOT, SYMBOL
 from core_sources import CORE_SHARED_SOURCES as SHARED, HOT_CORE_SOURCES
 from file_io import prepare_output_dir, sha
+import z63_port_services
 from platform_profiles import (
     BASE,
     PROFILES as TARGETS,
@@ -454,7 +455,7 @@ def _load_z63_module_service_routes(original):
     return out
 
 
-def _inspect_port_tables(plan, original):
+def _inspect_port_tables(plan, original, services=()):
     from inspect_nor_resource import verify_nor_resource
     from inspect_nor_cpu import merge_byte_ranges, verify_nor_cpu
     from inspect_nor_layout import decode_layout
@@ -494,6 +495,7 @@ def _inspect_port_tables(plan, original):
     ]
     if target == 'z63-c201':
         extra_routes.extend(_load_z63_module_service_routes(original))
+        extra_routes.extend(z63_port_services.checked_routes(services, [*plan['routes'], *extra_routes], displaced_16))
     routes = sorted([*plan['routes'], *extra_routes], key=lambda row: row['site'])
     route_ranges = [(row['site'], row['site'] + (16 if row['site'] in displaced_16 else 4)) for row in routes]
     resource_ranges = [
@@ -557,9 +559,9 @@ def _write_card_port_data_header(out, plan, info, *, application_identity=None):
     (out / 'card_port_generated_data.h').write_text('\n'.join(defs) + '\n', encoding='ascii')
 
 
-def make_port_source(out, plan, core, original, boot_site, *, application_identity=None):
+def make_port_source(out, plan, core, original, boot_site, *, application_identity=None, services=()):
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
-    decode, info = Cs(CS_ARCH_ARM64, CS_MODE_ARM), _inspect_port_tables(plan, original)
+    decode, info = Cs(CS_ARCH_ARM64, CS_MODE_ARM), _inspect_port_tables(plan, original, services)
     _write_card_port_data_header(out, plan, info, application_identity=application_identity)
     app_id = application_identity or plan['application_sha256']
     target, routes = info['target'], info['routes']
@@ -680,6 +682,9 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     profile, original = load(target, firmware)
     app_id = _m6ga_body_sha256(original) if m6ga_body_identity else profile['sha256']
     port_defines = ['FX_CORE_PORT_DYNAMIC_DRIVE=1']
+    services = z63_port_services.discover(original) if target == 'z63-c201' else []
+    if services:
+        port_defines.append(f'FX_Z63_SERVICE_COUNT={len(services)}u')
     if target == 'z63-c201':
         port_defines.append('FX_Z63_SHUTDOWN_CLEANUP=1')
     if port_version:
@@ -700,7 +705,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         raise ValueError('native link receipt differs from the requested target')
     objects = native_objects(native, plan)
     source, dispatch, route_count = make_port_source(out, plan, core, original, site,
-                                                     application_identity=app_id)
+                                                     application_identity=app_id, services=services)
     desc = target_build_descriptor(target)
     z63_ms_sources = (
         'src/platform/z63_c201/module_services/services.c',
@@ -828,12 +833,22 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         *(('src/platform/z63_c201/z63_page_undo.c',) if target == 'z63-c201' else ()),
         *z63_ms_sources,
     )
-    port_c_objs = compile_pie_sources(
-        out, 'port', port_c_sources,
-        defines=(f'FX_CARD_PORT_ATTACH={desc["card_port_attach"]}', 'FX_CARD_PORT_INPUTS=1', *port_defines),
-        includes=z63_ms_includes,
-        timeout=timeout,
-    )
+    defines = (f'FX_CARD_PORT_ATTACH={desc["card_port_attach"]}', 'FX_CARD_PORT_INPUTS=1', *port_defines)
+    port_c_objs = compile_pie_sources(out, 'port', port_c_sources, defines=defines,
+                                      includes=z63_ms_includes, timeout=timeout)
+    for service in services:
+        service_objs = compile_pie_sources(
+            out, 'service-' + service.name, service.sources,
+            defines=(*defines, f'FX_Z63_SERVICE_BINDING="{service.binding}"', f'FX_Z63_SERVICE_VERSION={service.version}u'),
+            includes=z63_ms_includes, timeout=timeout,
+        )
+        if service.routes:
+            gates = symbols(service_objs[-1])
+            for row in service.routes:
+                symbol = row['symbol']
+                if symbol not in gates or gates[symbol][2] != 'T':
+                    raise ValueError(f'{service.name}: gates.S must define {symbol}')
+        port_c_objs.extend(service_objs)
     all_port_objs = [*port_c_objs, *objects]
     iat_src, imported_core_syms = build_port_iat_source(out, core['exports'], all_port_objs)
     iat_obj = compile_pie_sources(out, 'iat', (iat_src,), timeout=timeout)
@@ -842,9 +857,12 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     elf, pie, table = link_pie(
         out, 'port', (*all_port_objs, *iat_obj), 'fx_card_port_install',
         flags=(*plan['roots'], '--undefined=fx_core_import_hashes', '--undefined=fx_core_iat'),
-        tail_rx='__fx_core_code_begin = 0; __fx_core_code_end = .; __fx_c110_code_end = .;',
+        tail_rx=(z63_port_services.REGISTRY if services else '') +
+                '__fx_core_code_begin = 0; __fx_core_code_end = .; __fx_c110_code_end = .;',
         timeout=timeout,
     )
+    if services:
+        z63_port_services.verify_registry(services, pie, table)
 
     hashes_off = table['fx_core_import_hashes'][0] if imported_core_syms else 0
     iat_off = table['fx_core_iat'][0] if imported_core_syms else 0
@@ -921,5 +939,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         nvm_persistence_guard=True,
         nvm_virtual_persistence=True,
     )
+    if services:
+        report['port_services'] = [dict(name=s.name, binding=s.binding, version=s.version, routes=len(s.routes))
+                                   for s in services]
     (out / 'build.json').write_text(json.dumps(report, indent=2) + '\n', encoding='ascii')
     return report

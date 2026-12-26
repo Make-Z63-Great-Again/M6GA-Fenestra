@@ -9,7 +9,7 @@
 #include "../native_menus/ai_native_pages.h"
 #include <stdatomic.h>
 
-enum { MS_COUNT = FX_Z63_MS_END - 1u };
+enum { MS_COUNT = FX_Z63_MS_END - 1u, TOTAL_COUNT = MS_COUNT + FX_Z63_SERVICE_COUNT };
 
 static const FxZ63ModuleService *const k_services[MS_COUNT] = {
     [FX_Z63_MS_LANGUAGE - 1u] = &fx_z63_language_service,
@@ -48,7 +48,18 @@ static const FxZ63ModuleService *const k_services[MS_COUNT] = {
     [FX_Z63_MS_OPENGATE - 1u] = &fx_z63_opengate_service,
 };
 
-static _Atomic uint64_t s_users[MS_COUNT];
+static _Atomic uint64_t s_users[TOTAL_COUNT];
+
+static const FxZ63ModuleService *service_at(uint32_t i) {
+#if FX_Z63_SERVICE_COUNT
+    if (i >= MS_COUNT) return fx_z63_service_registry[i - MS_COUNT].service;
+#endif
+    return k_services[i];
+}
+
+#if FX_Z63_SERVICE_COUNT
+extern int fx_z63_app_ready(void);
+#endif
 
 FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                                         FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
@@ -56,14 +67,14 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
     (void)ctx;
     if (!b || !cookie || !token) return FX_ARGUMENT;
     uint32_t service = b->bytes;
-    if (service < 1u || service >= FX_Z63_MS_END) return FX_ARGUMENT;
+    if (service < 1u || service > TOTAL_COUNT) return FX_ARGUMENT;
     if (service == FX_Z63_MS_DISPLAY_SCENE) {
         if (op != FX_RESOURCE_DETACH && op != FX_RESOURCE_PANIC && !fx_z63_port_master_on())
             return FX_INTERRUPTED;
         return fx_z63_display_scene_resource(op, owner, token, cookie, q, a);
     }
     uint32_t i = service - 1u;
-    const FxZ63ModuleService *svc = k_services[i];
+    const FxZ63ModuleService *svc = service_at(i);
     if (!svc) return FX_CAPABILITY;
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
         if (svc->shared) {
@@ -79,6 +90,9 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
         return FX_OK;
     }
     if (!fx_z63_port_master_on()) return FX_INTERRUPTED;
+#if FX_Z63_SERVICE_COUNT
+    if (i >= MS_COUNT && !fx_z63_app_ready()) return FX_INTERRUPTED;
+#endif
     if (op == FX_RESOURCE_ATTACH) {
         if (svc->shared) {
             FxResult r = svc->shared(op, owner, token, 0, 0);
@@ -103,8 +117,8 @@ FxResult fx_z63_module_service_resource(void *ctx, uint32_t op, const FxNamedBin
 }
 
 void fx_z63_module_services_stop_all(void) {
-    for (uint32_t i = 0u; i < MS_COUNT; ++i) {
-        const FxZ63ModuleService *svc = k_services[i];
+    for (uint32_t i = 0u; i < TOTAL_COUNT; ++i) {
+        const FxZ63ModuleService *svc = service_at(i);
         if (!svc) continue;
         uint64_t prev = atomic_exchange_explicit(&s_users[i], 0u, memory_order_acq_rel);
         if (svc->stop && (svc->shared || prev))
@@ -127,4 +141,12 @@ void fx_z63_module_services_tick(void) {
     fx_z63_shutter_tick();
     fx_z63_gyro_tick();
     fx_z63_rewrite_tick();
+#if FX_Z63_SERVICE_COUNT
+    if (!fx_z63_port_master_on() || !fx_z63_app_ready()) return;
+    for (uint32_t i = MS_COUNT; i < TOTAL_COUNT; ++i) {
+        const FxZ63ServiceRegistration *reg = &fx_z63_service_registry[i - MS_COUNT];
+        if (reg->tick && (reg->service->shared || atomic_load_explicit(&s_users[i], memory_order_acquire)))
+            reg->tick();
+    }
+#endif
 }

@@ -4,6 +4,7 @@
 #define FENESTRA_Z63_MODULE_SERVICES_H
 
 #include "fenestra_platform.h"
+#include "registry.h"
 
 enum {
     FX_Z63_MS_LANGUAGE = 1u,
@@ -43,7 +44,7 @@ enum {
     FX_Z63_MS_END
 };
 
-typedef struct {
+typedef struct FxZ63ModuleService {
     FxResult (*call)(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a);
     void (*stop)(void);
     FxResult (*shared)(uint32_t op, FxPlatformOwner *owner, uint64_t token,
