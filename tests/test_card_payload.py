@@ -131,6 +131,9 @@ class CardPayloadTests(unittest.TestCase):
                 '#define FX_PORT_INSTALL_TEST 1\n'
                 '#define FX_PORT_INSTALL_TEST_ATTACH 1\n'
                 '#include "card_boot_native.h"\n'
+                '#ifdef FX_Z63_SHUTDOWN_CLEANUP\n'
+                '#include "z63_install_fixture.h"\n'
+                '#endif\n'
                 'typedef struct { uint32_t site, before, link, gate; } TestRoute;\n'
                 'static int g_abort_on_map_count = -1;\n'
                 'static int g_abort_on_unmap_at = -1;\n'
@@ -224,6 +227,9 @@ class CardPayloadTests(unittest.TestCase):
                 '    assert(!(atomic_load((_Atomic uint32_t *)(g_test_control + 4u)) & FX_BOOT_GATE_COMMITTING));\n'
                 '    /* 4. Normal commit sets phase=1, COMMITTED bit, clears COMMITTING, duplicate returns FX_STATE. */\n'
                 '    reset_env();\n'
+                '#ifdef FX_Z63_SHUTDOWN_CLEANUP\n'
+                '    assert(!fx_z63_install_timing(UINT64_MAX)); ticks = 100u;\n'
+                '#endif\n'
                 '    assert(fx_card_port_install(0) == FX_OK);\n'
                 '    assert(atomic_load(&fx_card_port_phase) == 1u);\n'
                 '    assert(*(uint32_t *)&g_test_pages[0][0x10] != 0xd503201fu);\n'
@@ -231,6 +237,15 @@ class CardPayloadTests(unittest.TestCase):
                 '    uint32_t g = atomic_load((_Atomic uint32_t *)(g_test_control + 4u));\n'
                 '    assert((g & FX_BOOT_GATE_COMMITTED) && !(g & FX_BOOT_GATE_COMMITTING));\n'
                 '    assert(fx_card_port_install(0) == FX_STATE);\n'
+                '#ifdef FX_Z63_SHUTDOWN_CLEANUP\n'
+                '    assert(!fx_z63_install_timing(UINT64_MAX));\n'
+                '    ticks = 200u; assert(fx_card_port_attach() == FX_OK);\n'
+                '    assert(fx_card_port_attach() == FX_BUSY);\n'
+                '    assert(!fx_z63_install_timing(199u));\n'
+                '    const FxZ63InstallTiming *t = fx_z63_install_timing(200u);\n'
+                '    assert(t && t->install == 100 && t->claim == 101 && t->claimed == 109);\n'
+                '    assert(t->routes == 110 && t->attach == 200);\n'
+                '#endif\n'
                 '    /* 5. BOOT-06 + P1-05: stalled clock terminates via iteration cap AND latches BARRIER_EXPIRED */\n'
                 '    reset_env(); atomic_store((_Atomic uint32_t *)g_test_control, 1u);\n'
                 '    fx_card_port_wait_boot();\n'
@@ -269,14 +284,12 @@ class CardPayloadTests(unittest.TestCase):
                 encoding='ascii',
             )
             binary = folder/'install_fixture.exe'
-            compiled = subprocess.run(
-                [compiler,'-std=c11','-Wall','-Wextra','-Werror','-Wconversion','-Wshadow',
-                 '-I',str(folder),'-I','include','-I','src',str(harness),'-o',str(binary)],
-                cwd=ROOT,capture_output=True,text=True,timeout=120,
-            )
-            self.assertEqual(compiled.returncode,0,compiled.stdout+compiled.stderr)
-            ran = subprocess.run([str(binary)],cwd=ROOT,capture_output=True,text=True,timeout=10)
-            self.assertEqual(ran.returncode,0,ran.stdout+ran.stderr)
+            for flags in ([], ['-DFX_Z63_SHUTDOWN_CLEANUP=1']):
+                with self.subTest(flags=flags):
+                    subprocess.run([compiler,'-std=c11','-Wall','-Wextra','-Werror','-Wconversion','-Wshadow',
+                                    '-I',str(folder),'-I','include','-I','src','-Itests', *flags,
+                                    str(harness),'-o',str(binary)], cwd=ROOT,check=True,timeout=120)
+                    subprocess.run([str(binary)],cwd=ROOT,check=True,timeout=10)
 
     def test_request_abort_committing_wait_and_uncertain(self):
         """T01 / R4-01: real src/card_boot_entry.c request_abort() wait bound, wait failure & COMMIT_UNCERTAIN."""
