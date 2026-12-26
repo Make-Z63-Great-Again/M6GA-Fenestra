@@ -170,7 +170,6 @@ uint32_t fx_port_manage_modules_from(FxPortState *s, const FxNativePage *parent)
 
 /* --- Core Menu UI (port_menu_ui.c) --- */
 int fx_port_text_ensure(FxPortState *s, uint32_t required);
-void fx_port_set_text_font_id(FxPortState *s, uint8_t font_id);
 const FxPlatform *fx_port_platform(void);
 void fx_port_module_dir_path(char *out, uint32_t cap);
 void fx_port_module_file_path(char *out, uint32_t cap, const char *file);

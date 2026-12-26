@@ -222,7 +222,6 @@ void fx_port_release(void *p) { free(p); }
 FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
 void fx_port_refresh_core(FxPortState *s) { (void)s; }
 void fx_port_try_install_menu(void) {}
-void fx_port_set_text_font_id(FxPortState *s, uint8_t fid) { (void)s; (void)fid; }
 FxResult fx_startup_service_request(FxStartupService *st, uint32_t cmd) {
     g_last_startup_cmd = cmd;
     atomic_store(&st->command, cmd);
@@ -272,7 +271,8 @@ FxResult fx_z63_callback_resource(void *c, uint32_t o, const FxNamedBinding *b, 
 FxResult fx_z63_card_config_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 FxResult fx_z63_file_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
 FxResult fx_z63_module_service_resource(void *c, uint32_t o, const FxNamedBinding *b, FxPlatformOwner *w, uint64_t t, uint64_t *k, const FxServiceRequest *q, FxServiceReply *a) { (void)c;(void)o;(void)b;(void)w;(void)t;(void)k;(void)q;(void)a; return FX_OK; }
-int fx_z63_lookup_text_lang(FxPortState *s, int32_t l, int32_t id, const uint16_t **t, uint32_t *b) { (void)s;(void)l;(void)id;(void)t;(void)b; return 0; }
+uint32_t fx_port_worker_phase(const FxPortModuleWorker *worker) { (void)worker; return 0u; }
+uint32_t fx_port_worker_error(const FxPortModuleWorker *worker) { (void)worker; return 0u; }
 int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *p, const uintptr_t cb[5], FxNativeEntry *out, uint32_t cap, uint32_t *cnt) { (void)s;(void)p;(void)cb;(void)out;(void)cap;(void)cnt; return 0; }
 FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t g, uint32_t id, int *h) { (void)s;(void)g;(void)id;(void)h; return 0; }
 uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *pg, uint32_t r, int *en, int *h) { (void)s;(void)pg;(void)r;(void)en;(void)h; return 0; }
@@ -282,6 +282,43 @@ void fxi_platform_binding_memory(FxPlatformOwner *o) { (void)o; }
 const FxNamedBinding *fx_platform_binding(const FxPlatformOwner *o, uint32_t i) { (void)o;(void)i; return 0; }
 const FxNamedBinding *fx_platform_find(const FxPlatformOwner *o, const char *n) { (void)o;(void)n; return 0; }
 extern const FxPortFeatureHooks fx_z63_feature_hooks;
+
+static void test_menu_styles(FxPortState *s) {
+    /* C2.01 zh-CN styles 0 and 2 both use face 2, at sizes 38 and 30. */
+    uint8_t styles[Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS];
+    memset(styles, 3, sizeof(styles));
+    styles[FX_PORT_SETUP_TEMPLATE_TEXT_ID] = 0u;
+    FxNativeTextBank bank = {.stock = FX_PORT_TEXT_BASE, .capacity = sizeof(styles), .fonts = styles};
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    atomic_store(&s->text_bank, &bank);
+    atomic_store(&fs->font.font_active, 1u);
+    fx_z63_feature_hooks.on_menu_attached(s);
+    assert(styles[FX_PORT_TEXT_BASE] == 0u);
+    assert(styles[FX_PORT_TEXT_BASE + 11u] == 0u && styles[FX_PORT_TEXT_BASE + 10u] == 2u);
+    assert(styles[Z63_TEXT_CAT_PHOTO] == 0u && styles[Z63_TEXT_CAT_OTHER] == 0u);
+    assert(styles[Z63_TEXT_STATUS] == 2u && styles[Z63_TEXT_HELP_BASE] == 2u);
+    assert(styles[Z63_TEXT_M2_BASE] == 2u && styles[Z63_TEXT_LIST_BASE] == 2u);
+    assert(styles[FX_PORT_TEXT_BASE - 1u] == 3u && bank.font_default == 2u);
+    for (int32_t lang = 8; lang <= 9; ++lang) {
+        for (uint32_t id = bank.stock; id < bank.capacity; ++id) {
+            if (styles[id] != 0u) continue;
+            const uint16_t *text = NULL;
+            uint32_t bytes = 0u;
+            assert(fx_z63_lookup_text_lang(s, lang, (int32_t)id, &text, &bytes));
+            assert(bytes && bytes <= 6u * sizeof(*text));
+            if (id == FX_PORT_TEXT_BASE)
+                assert(bytes == 8u && !memcmp(text, lang == 8 ? u"扩展功能" : u"擴展功能", bytes));
+        }
+    }
+    styles[FX_PORT_SETUP_TEMPLATE_TEXT_ID] = 3u;
+    fx_z63_feature_hooks.on_menu_attached(s);
+    assert(styles[FX_PORT_TEXT_BASE] == 3u && styles[Z63_TEXT_STATUS] == 2u);
+    atomic_store(&fs->font.font_active, 0u);
+    fx_z63_sync_text_styles(s);
+    assert(bank.font_default == 3u && styles[Z63_TEXT_STATUS] == 3u);
+    assert(styles[FX_PORT_TEXT_BASE - 1u] == 3u && !atomic_load(&s->text_lock));
+    atomic_store(&s->text_bank, NULL);
+}
 
 int main(void) {
     /* 1. Base platform ALREADY has camera.display.scene (mirrors FX_NATIVE_SCENE=1). */
@@ -325,6 +362,7 @@ int main(void) {
     g_startup.automatic_attempted = 1u;
     g_last_startup_cmd = 0u;
     atomic_store(&st.menu_attached, 1u);
+    test_menu_styles(&st);
     fx_z63_feature_hooks.on_menu_attached(&st);
     assert(!video_calls && !photo_calls);
     fx_z63_feature_hooks.on_loader_tick(&st);
@@ -367,6 +405,7 @@ int main(void) {
                 f'-I{ROOT / "src"}', f'-I{ROOT / "src/platform/common"}',
                 str(src),
                 str(ROOT / 'src/platform/z63_c201/z63_features.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_menu_text.c'),
                 str(ROOT / 'src/platform.c'),
                 str(ROOT / 'src/platform_ui_events.c'),
                 str(ROOT / 'src/platform_ui_snapshot.c'),

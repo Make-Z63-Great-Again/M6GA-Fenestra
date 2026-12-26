@@ -145,7 +145,6 @@ typedef struct {
     int32_t file_fd;
     uint32_t file_size;
     _Atomic uint32_t font_active;
-    uint8_t stock_font_default;
     uint8_t autoload_done;
     uint8_t autoload_handle, pad;
 } FxZ63FontState;
@@ -210,6 +209,9 @@ void fx_z63_gate_publish_setting(FxZ63FeatureState *fs, uint32_t key, uint32_t v
 FxResult fx_z63_gate_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a);
+
+/* --- z63_features.c --- */
+void fx_z63_sync_text_styles(FxPortState *s);
 
 /* --- z63_font_runtime.c --- */
 void fx_z63_font_init(FxZ63FeatureState *fs);

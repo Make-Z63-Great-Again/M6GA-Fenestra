@@ -173,13 +173,42 @@ static const FxPlatform *z63_platform_view(FxPortState *s, const FxPlatform *bas
     return (fs && fs->platform.bindings && fs->platform.count) ? &fs->platform : base;
 }
 
+void fx_z63_sync_text_styles(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || !atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return;
+    uint32_t tries = 0u;
+    for (; tries < 500u; ++tries) {
+        uint32_t expected = 0u;
+        if (atomic_compare_exchange_strong_explicit(&s->text_lock, &expected, 1u,
+                memory_order_acquire, memory_order_relaxed)) break;
+#ifdef FX_FREESTANDING
+        (void)FX_PORT_FN(FX_PORT_TASK_DELAY, int32_t (*)(uint32_t))(1u);
+#endif
+    }
+    if (tries == 500u) return;
+    FxNativeTextBank *bank = atomic_load_explicit(&s->text_bank, memory_order_acquire);
+    if (bank && bank->fonts && bank->stock == FX_PORT_TEXT_BASE && bank->capacity > Z63_TEXT_CAT_OTHER) {
+        /* The map selects a locale style. In zh-CN the Setup row and compact styles both use face 2, at 38 and 30. */
+        const uint8_t row = bank->fonts[FX_PORT_SETUP_TEMPLATE_TEXT_ID];
+        const uint8_t compact = 2u;
+        bank->font_default = atomic_load_explicit(&fs->font.font_active, memory_order_acquire) ? compact : row;
+        memset(bank->fonts + bank->stock, bank->font_default, bank->capacity - bank->stock);
+        /* Fixed short labels from resolve_base_label. Values and variable-length text retain the default. */
+        static const uint8_t labels[] = {0u, 1u, 2u, 4u, 7u, 11u, 12u, 16u, 21u, 22u, 23u, 25u};
+        for (uint32_t i = 0u; i < sizeof(labels); ++i) bank->fonts[FX_PORT_TEXT_BASE + labels[i]] = row;
+        memset(bank->fonts + Z63_TEXT_CAT_PHOTO, row, Z63_TEXT_CAT_SYSTEM_T - Z63_TEXT_CAT_PHOTO + 1u);
+        bank->fonts[Z63_TEXT_RESTORE] = row;
+        memset(bank->fonts + Z63_TEXT_LIST_PREV, row, Z63_TEXT_CAT_OTHER - Z63_TEXT_LIST_PREV + 1u);
+        atomic_thread_fence(memory_order_release);
+    }
+    atomic_store_explicit(&s->text_lock, 0u, memory_order_release);
+}
+
 static void z63_on_menu_attached(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
-    FxNativeTextBank *bank = atomic_load_explicit(&s->text_bank, memory_order_acquire);
-    if (bank) fs->font.stock_font_default = bank->font_default;
     if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire))
-        fx_port_set_text_font_id(s, Z63_FONT_FID_ZH_CN);
+        fx_z63_sync_text_styles(s);
     fx_z63_bind_core_menu_help(s);
 }
 

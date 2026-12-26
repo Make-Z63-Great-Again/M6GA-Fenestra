@@ -91,28 +91,6 @@ const FxPlatform *fx_port_platform(void) {
     return base;
 }
 
-void fx_port_set_text_font_id(FxPortState *s, uint8_t font_id) {
-    if (!s || !atomic_load_explicit(&s->menu_attached, memory_order_acquire)) return;
-    uint32_t locked = 0u;
-    for (uint32_t tries = 0u; tries < 500u; ++tries) {
-        uint32_t expected = 0u;
-        if (atomic_compare_exchange_strong_explicit(&s->text_lock, &expected, 1u,
-                memory_order_acquire, memory_order_relaxed)) {
-            locked = 1u;
-            break;
-        }
-        (void)FX_PORT_FN(FX_PORT_TASK_DELAY, int32_t (*)(uint32_t))(1u);
-    }
-    if (!locked) return;
-    FxNativeTextBank *bank = atomic_load_explicit(&s->text_bank, memory_order_acquire);
-    if (bank && bank->fonts && bank->capacity > bank->stock) {
-        bank->font_default = font_id;
-        memset(bank->fonts + bank->stock, font_id, bank->capacity - bank->stock);
-        __asm__ volatile("dmb ish" ::: "memory");
-    }
-    atomic_store_explicit(&s->text_lock, 0u, memory_order_release);
-}
-
 void fx_port_module_dir_path(char *out, uint32_t cap) {
     static const char base[] = "A:\\FENESTRA";
     if (!out || cap < sizeof(base)) return;

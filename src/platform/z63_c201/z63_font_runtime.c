@@ -133,7 +133,7 @@ static void font_publish_block(FxPortState *s, FxZ63FeatureState *fs, FxZ63FontB
 #endif
     atomic_store_explicit(&fs->font.font_active, 1u, memory_order_release);
     fs->gate.armed_mask |= Z63_GATE_BIT_ZH_FONT;
-    fx_port_set_text_font_id(s, Z63_FONT_FID_ZH_CN);
+    fx_z63_sync_text_styles(s);
 }
 
 static int font_alloc_slot(FxZ63FontState *f, uint32_t bytes, uint32_t *out_handle) {
@@ -180,8 +180,7 @@ void fx_z63_font_detach(FxPortState *s) {
     }
 #endif
     atomic_store_explicit(&fs->font.font_active, 0u, memory_order_release);
-    if (atomic_load_explicit(&s->menu_attached, memory_order_acquire))
-        fx_port_set_text_font_id(s, fs->font.stock_font_default);
+    fx_z63_sync_text_styles(s);
 }
 
 typedef uint32_t (*FxPortCardSeek64Fn)(int32_t, int64_t, uint32_t, uint64_t *);
