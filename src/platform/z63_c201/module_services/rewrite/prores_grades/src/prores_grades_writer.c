@@ -2,6 +2,8 @@
 #pragma GCC target("no-outline-atomics")   /* the Port has no libgcc helpers */
 #endif
 #include "port_opengate.h"
+#include "video_color_ready.h"
+#include "recording_state.h"
 #include "prores_grades_writer.h"
 #include "../../common/rw_publish.h"
 #include "prores_grades_description.h"
@@ -31,9 +33,10 @@ static uint32_t stock_prores422_describe(uint64_t object) {
 typedef struct {
     uint32_t grade, hq_weight;
     uint32_t start;                   /* recordings only: number of the encoder start, not 0 */
+    uint32_t session;                 /* a later take needs its own encoder confirmation */
     RwprPolicyRow row;
 } RwprChoice;
-#define CHOICE_WORDS 14u
+#define CHOICE_WORDS 15u
 typedef union { RwprChoice choice; uint32_t word[CHOICE_WORDS]; } ChoiceWords;
 _Static_assert(sizeof(RwprChoice) == CHOICE_WORDS * 4u, "published as whole words");
 
@@ -123,7 +126,8 @@ static void put_field_back(void) {
 /* ---- lease layer ---- */
 
 FxResult rwpr_writer_precheck(void) {
-    if (!RWPR_WRITER_FACTS_VERIFIED) return FX_CAPABILITY;
+    if (!RWPR_WRITER_FACTS_VERIFIED || !fx_z63_service_master_allowed() || !video_recorder_ready())
+        return FX_CAPABILITY;
     if (!image_as_expected() || field_state() == RWPR_FIELD_FOREIGN) return FX_INTEGRITY;
     return atomic_load(&failed) ? FX_STATE : FX_OK;
 }
@@ -173,8 +177,12 @@ void rwpr_on_encoder_start(RwRegs *regs) {
                     regs->x[RWPR_START_FIELD_REGISTER] == RWPR_ENCODER_GRADE_FIELD;
     RwprChoice choice = {0};
     atomic_thread_fence(memory_order_seq_cst);
-    if (stock_hq && !atomic_load(&failed) && rwpr_port_can_start()) snapshot(&selection, &choice);
+    const uint32_t session = fx_z63_recording_session();
+    if (stock_hq && session && rwpr_port_can_start()) snapshot(&selection, &choice);
+    if (choice.grade != RWPR_HQ && (rwpr_writer_precheck() != FX_OK || session != fx_z63_recording_session()))
+        choice = (RwprChoice){0};
     if (choice.grade != RWPR_HQ) {
+        choice.session = session;
         choice.start = atomic_fetch_add(&starts, 1u) + 1u;
         if (atomic_load(&restoring)) choice = (RwprChoice){0};
     }
@@ -192,13 +200,16 @@ void rwpr_on_encoder_start(RwRegs *regs) {
 /* Replaces the call that writes the ProRes 422 description of a recording. */
 uint32_t rwpr_on_describe(uint64_t object) {
     if (!RWPR_WRITER_FACTS_VERIFIED) return stock_prores422_describe(object);
-    uint64_t to = rw_read64(object + RWPR_DESCRIBE_BUFFER);
-    uint32_t result = stock_prores422_describe(object);
+    const uint32_t session = fx_z63_recording_session();
     RwprChoice choice;
     snapshot(&recording, &choice);
-    if (choice.grade == RWPR_HQ || !encoder_kept_grade(&choice)) return result;
-    if (!to || rwpr_relabel(rw_at(to, sizeof(RwprVideoDescription)), choice.row.format, choice.row.compressor) !=
-                   RWPR_RELABEL_DONE)
+    if (choice.grade == RWPR_HQ || (session && session != choice.session))
+        return stock_prores422_describe(object);
+    uint64_t to = rw_read64(object + RWPR_DESCRIBE_BUFFER);
+    uint32_t result = stock_prores422_describe(object);
+    if (!encoder_kept_grade(&choice)) return result;
+    if (!fw_view(to, sizeof(RwprVideoDescription)) || !fw_writable(to, sizeof(RwprVideoDescription)) ||
+        rwpr_relabel(rw_at(to, sizeof(RwprVideoDescription)), choice.row.format, choice.row.compressor) != RWPR_RELABEL_DONE)
         atomic_store(&failed, 1u);
     return result;
 }
