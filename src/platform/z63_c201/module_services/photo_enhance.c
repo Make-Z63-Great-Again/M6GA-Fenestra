@@ -5,6 +5,7 @@
 #include "firmware.h"
 #include "recording_state.h"
 #include "photo_enhance_addrs.h"
+#include "photo_ready.h"
 #include "port_photo_enhance.h"
 #include "fenestra_memory.h"
 
@@ -17,8 +18,7 @@ extern const FxZ63ModuleService fx_z63_photo_enhance_service;
 /* Optional weak callbacks supplied by the Port shell or host test fixtures. */
 __attribute__((weak)) extern void z63_svc_gate_publish_setting(uint32_t key, uint32_t value);
 __attribute__((weak)) extern int fx_z63_item51_record_busy(void);
-__attribute__((weak)) extern uint32_t fx_z63_photo_enhance_cfg_read(uint8_t *out, uint32_t capacity);
-__attribute__((weak)) extern uint32_t fx_z63_photo_enhance_cfg_write(const uint8_t *data, uint32_t bytes);
+extern FxResult fx_z63_photo_config_io(uint32_t cmd, FxZ63CardConfigRecord rec, FxServiceReply *a);
 
 typedef struct {
     _Atomic uint32_t lock;
@@ -89,7 +89,7 @@ static int pe_record_busy(void)
 
 static int pe_allowed(void)
 {
-    return fx_z63_service_master_allowed() &&
+    return photo_feature_on(Z63_FEATURE_PHOTO_ENHANCE) &&
            atomic_load_explicit(&s_pe.feature_on, memory_order_acquire) != 0u;
 }
 
@@ -161,7 +161,12 @@ void fx_z63_photo_enhance_set_enabled(int enabled)
 
 static FxResult pe_status(FxServiceReply *reply)
 {
-    FxZ63PhotoEnhanceStatus st;
+    FxZ63PhotoEnhanceStatus st = {0};
+    if (!fx_z63_app_ready()) {
+        memcpy(reply->data, &st, sizeof(st));
+        reply->bytes = (uint32_t)sizeof(st);
+        return FX_OK;
+    }
     uint32_t flags = 0u;
     const int ready = pe_preimage_ok();
     const int ordinary = pe_ordinary_photo_mode();
@@ -229,27 +234,33 @@ static FxResult pe_report(const FxServiceRequest *q)
     return FX_OK;
 }
 
-static FxResult pe_config_read(FxServiceReply *reply)
+static FxResult pe_config(const FxServiceRequest *q, FxServiceReply *reply, int save)
 {
-    if (!fx_z63_photo_enhance_cfg_read)
-        return FX_EMPTY;
-    uint8_t buf[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES];
-    const uint32_t got = fx_z63_photo_enhance_cfg_read(buf, FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES);
-    if (got != FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES)
-        return FX_EMPTY;
-    memcpy(reply->data, buf, sizeof(buf));
-    reply->bytes = (uint32_t)sizeof(buf);
-    return FX_OK;
-}
-
-static FxResult pe_config_write(const FxServiceRequest *q)
-{
-    if (q->bytes != FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES)
+    if (q->bytes != (save ? FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES : 0u))
         return FX_ARGUMENT;
-    if (!fx_z63_photo_enhance_cfg_write)
-        return FX_IO;
-    const uint32_t wrote = fx_z63_photo_enhance_cfg_write(q->data, FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES);
-    return wrote == FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES ? FX_OK : FX_IO;
+    if (!pe_allowed()) return FX_INTERRUPTED;
+    FxZ63CardConfigRecord rec = {0};
+    if (save) {
+        if (pe_record_busy() || !pe_preimage_ok() || !pe_ordinary_photo_mode())
+            return FX_BUSY;
+        rec.bytes = q->bytes;
+        memcpy(rec.record, q->data, q->bytes);
+        FxResult rc = fx_z63_photo_config_io(FX_Z63_CARD_CONFIG_WRITE, rec, reply);
+        if (rc != FX_OK) return rc;
+        if (!pe_allowed()) return FX_INTERRUPTED;
+    }
+    FxResult rc = fx_z63_photo_config_io(FX_Z63_CARD_CONFIG_READ, rec, reply);
+    if (rc != FX_OK) return save && rc == FX_EMPTY ? FX_IO : rc;
+    uint32_t bytes = reply->bytes;
+    reply->bytes = 0u;
+    if (bytes != sizeof(rec)) return FX_INTEGRITY;
+    memcpy(&rec, reply->data, sizeof(rec));
+    if (rec.bytes != FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES)
+        return save ? FX_INTEGRITY : FX_EMPTY;
+    if (save) return memcmp(rec.record, q->data, q->bytes) ? FX_INTEGRITY : FX_OK;
+    memcpy(reply->data, rec.record, rec.bytes);
+    reply->bytes = rec.bytes;
+    return FX_OK;
 }
 
 uint32_t fx_z63_photo_exposure_filter(uint32_t key, uint32_t value)
@@ -335,9 +346,8 @@ static FxResult pe_call(FxPlatformOwner *owner, uint32_t op,
         pe_reset_state();
         return FX_OK;
     case FX_Z63_PHOTO_ENHANCE_CONFIG_READ:
-        return q->bytes ? FX_ARGUMENT : pe_config_read(a);
     case FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE:
-        return pe_config_write(q);
+        return pe_config(q, a, op == FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE);
     default:
         return FX_ARGUMENT;
     }

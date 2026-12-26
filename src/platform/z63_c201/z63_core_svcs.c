@@ -2,6 +2,7 @@
  * camera.card.config v1, and z63.file v1. Zero .data/.bss. */
 #include "z63_features.h"
 #include "module_services/core/power_status.h"
+#include "module_services/port_abi/port_photo_enhance.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 #include "fenestra_resources.h"
@@ -167,6 +168,9 @@ static int build_config_path(uint32_t path_kind, const FxPlatformOwner *owner, c
     return 0;
 }
 
+static FxResult config_io(const char *path, uint32_t cmd, uint32_t size,
+                          FxZ63CardConfigRecord rec, FxServiceReply *a);
+
 FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                                      FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                                      const FxServiceRequest *q, FxServiceReply *a) {
@@ -180,16 +184,29 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
     memcpy(&rec, q->data, sizeof(rec));
     char path[FX_MODULE_ID_BYTES + 20u];
     if (!build_config_path(rec.path, owner, path)) return FX_ARGUMENT;
-    uint32_t cmd = (uint32_t)q->arg[2];
+    return config_io(path, (uint32_t)q->arg[2], FX_Z63_CARD_CONFIG_RECORD_BYTES, rec, a);
+}
+
+/* Keep the legacy 16-byte file private to the photo service. */
+FxResult fx_z63_photo_config_io(uint32_t cmd, FxZ63CardConfigRecord rec, FxServiceReply *a) {
+    char path[] = "A:\\FENESTRA\\PHOTOENH.CFG";
+    if (!fx_z63_app_ready() || fx_port_media_removed()) return FX_INTERRUPTED;
+    path[0] = fx_port_active_drive();
+    return config_io(path, cmd, FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES, rec, a);
+}
+
+static FxResult config_io(const char *path, uint32_t cmd, uint32_t size,
+                          FxZ63CardConfigRecord rec, FxServiceReply *a) {
     if (cmd == FX_Z63_CARD_CONFIG_READ) {
         int32_t fd = fx_port_card_open(path, 0u, 0u);
+        if (size == FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES && fd < 0 &&
+            (uint32_t)fd != UINT32_C(0x80000010) && (uint32_t)fd != UINT32_C(0x80001001)) return FX_IO;
         if (fd < 0) return FX_EMPTY;
         uint32_t done = 0u;
         uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
             fd, rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES, &done);
         if (fx_port_media_removed()) return FX_INTERRUPTED;
-        (void)FX_PORT_CLOSE_FILE(fd);
-        if (rc) return FX_IO;
+        if (FX_PORT_CLOSE_FILE(fd) || rc) return FX_IO;
         rec.bytes = done;
         rec.step = 0u;
         rec.rc = rc;
@@ -198,17 +215,17 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
         return FX_OK;
     }
     if (cmd == FX_Z63_CARD_CONFIG_WRITE) {
-        if (rec.bytes != FX_Z63_CARD_CONFIG_RECORD_BYTES || rec.step || rec.rc) return FX_ARGUMENT;
+        if (rec.bytes != size || rec.step || rec.rc) return FX_ARGUMENT;
         if (power_status_refuses(POWER_WRITE_SETTINGS)) return FX_INTERRUPTED;
         int32_t fd = fx_port_card_open(path, 0x301u, 0u);
         if (fd < 0) return FX_IO;
         if (fx_port_media_removed()) return FX_INTERRUPTED;
         uint32_t done = 0u;
         uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,
-            uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES, &done, 0);
+            uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec.record, size, &done, 0);
         if (fx_port_media_removed()) return FX_INTERRUPTED;
         uint32_t crc = FX_PORT_CLOSE_FILE(fd);
-        return (wrc || crc || done != FX_Z63_CARD_CONFIG_RECORD_BYTES) ? FX_IO : FX_OK;
+        return (wrc || crc || done != size) ? FX_IO : FX_OK;
     }
     return FX_ARGUMENT;
 }

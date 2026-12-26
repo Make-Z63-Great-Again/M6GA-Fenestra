@@ -35,6 +35,8 @@ HARNESS = r'''
 #include <string.h>
 
 #include "services.h"
+#include "platform/common/port_state.h"
+#include "z63_ext_abi.h"
 #include "recording_state.h"
 #include "photo_enhance_addrs.h"
 #include "port_photo_enhance.h"
@@ -69,8 +71,18 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
 /* --- photo_enhance mocks --- */
 static int g_pe_preimage = 1;
 static uint32_t g_pe_smooth, g_pe_lenr, g_pe_release, g_pe_set_calls;
-static uint8_t g_pe_cfg[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES];
+static uint8_t g_pe_cfg[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES + 1u];
 static uint32_t g_pe_cfg_len, g_pe_pub_key, g_pe_pub_val, g_pe_pub_calls;
+static int g_ready = 1, g_gate = 1, short_write, corrupt_read, bad_close, bad_open, opens;
+static FxPortState port;
+static struct FxZ63FeatureState { int unused; } fs;
+FxPortState *fx_port_state(void) { port.feature_state = &fs; return &port; }
+int fx_z63_app_ready(void) { return g_ready; }
+int fx_card_port_boot_aborted(void) { return 0; }
+int fx_z63_gate_get_feature(struct FxZ63FeatureState *state, uint32_t id) {
+    assert(state == &fs && (id == Z63_FEATURE_PHOTO_ENHANCE || id == Z63_FEATURE_PHOTO_TOOLS));
+    return g_gate;
+}
 
 int fx_test_z63_photo_enhance_preimage_ok(void) { return g_pe_preimage; }
 uint32_t fx_test_z63_photo_enhance_read(uint32_t key) {
@@ -90,17 +102,29 @@ void z63_svc_gate_publish_setting(uint32_t key, uint32_t value) {
     g_pe_pub_val = value;
     ++g_pe_pub_calls;
 }
-uint32_t fx_z63_photo_enhance_cfg_read(uint8_t *out, uint32_t cap) {
+int32_t test_card_open(const char *path, uint32_t flags, uint32_t attr) {
+    assert(g_ready && g_gate && g_master_on && !attr);
+    assert(!strcmp(path, "B:\\FENESTRA\\PHOTOENH.CFG"));
+    ++opens;
+    assert(!flags || flags == 0x301u);
+    if (bad_open) return -1;
+    return flags || g_pe_cfg_len ? 4 : (int32_t)0x80000010u;
+}
+uint32_t test_card_read(int32_t fd, void *out, uint32_t cap, uint32_t *done) {
+    assert(fd == 4);
     uint32_t n = g_pe_cfg_len < cap ? g_pe_cfg_len : cap;
     memcpy(out, g_pe_cfg, n);
-    return n;
+    if (corrupt_read) ((uint8_t *)out)[1] ^= 1u;
+    *done = n;
+    return 0;
 }
-uint32_t fx_z63_photo_enhance_cfg_write(const uint8_t *data, uint32_t bytes) {
-    if (bytes > sizeof(g_pe_cfg)) return 0u;
+uint32_t test_card_write(int32_t fd, const void *data, uint32_t bytes, uint32_t *done, void *ctx) {
+    assert(fd == 4 && bytes == FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES && !ctx);
     memcpy(g_pe_cfg, data, bytes);
-    g_pe_cfg_len = bytes;
-    return bytes;
+    *done = g_pe_cfg_len = bytes - (uint32_t)short_write;
+    return 0;
 }
+uint32_t test_card_close(int32_t fd) { assert(fd == 4); return (uint32_t)bad_close; }
 
 /* --- photo_tools mocks --- */
 static uint32_t g_pt_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
@@ -237,6 +261,32 @@ static void test_photo_enhance(void) {
 
     uint8_t cfg[FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES];
     for (uint32_t i = 0u; i < sizeof(cfg); ++i) cfg[i] = (uint8_t)(i + 1u);
+    const FxZ63ModuleService *pe = &fx_z63_photo_enhance_service;
+    g_ready = 0;
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_STATUS, 0, 0u, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(!(st.flags & (FX_Z63_PHOTO_ENHANCE_FLAG_READY | FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED)));
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_READ, 0, 0u, &rep) != FX_OK);
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, sizeof(cfg), &rep) != FX_OK);
+    g_ready = 1; g_gate = 0;
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, sizeof(cfg), &rep) != FX_OK);
+    g_gate = 1;
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, 15u, &rep) == FX_ARGUMENT);
+    assert(!opens);
+    bad_open = 1;
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_READ, 0, 0u, &rep) == FX_IO);
+    bad_open = 0;
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_READ, 0, 0u, &rep) == FX_EMPTY);
+    short_write = 1;
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, sizeof(cfg), &rep) == FX_IO);
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_READ, 0, 0u, &rep) == FX_EMPTY);
+    short_write = 0; g_pe_cfg_len = sizeof(g_pe_cfg);
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_READ, 0, 0u, &rep) == FX_EMPTY);
+    bad_close = 1;
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, sizeof(cfg), &rep) == FX_IO);
+    bad_close = 0; corrupt_read = 1;
+    assert(svc_call(pe, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, sizeof(cfg), &rep) == FX_INTEGRITY);
+    corrupt_read = 0;
     assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, cfg, sizeof(cfg), &rep) == FX_OK);
     assert(svc_call(&fx_z63_photo_enhance_service, &own, FX_Z63_PHOTO_ENHANCE_CONFIG_READ, 0, 0u, &rep) == FX_OK);
     assert(rep.bytes == sizeof(cfg) && memcmp(rep.data, cfg, sizeof(cfg)) == 0);
@@ -648,21 +698,24 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, f'RB {rel} failed:\n{res.stderr}')
 
     def test_host_services_and_compat_guards(self) -> None:
+        from tests.test_z63_milestone2_host import STUB_PROFILE
         cc = _tool('clang', CLANG_FALLBACK)
         if not cc:
             self.skipTest('clang not installed')
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / 'harness.c'
+            (Path(tmp) / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
             src.write_text(HARNESS, encoding='utf-8')
             exe = Path(tmp) / ('harness.exe' if os.name == 'nt' else 'harness')
             cmd = [
-                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', f'-I{tmp}', '-DFX_CARD_PORT_INPUTS=1',
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 *(f'-I{p}' for p in MS_INCLUDES),
                 str(src),
                 str(ROOT / 'src/memory.c'),
                 str(ROOT / 'src/native_menu.c'),
                 str(MS / 'recording_state.c'),
+                str(MS.parent / 'z63_core_svcs.c'),
                 str(MS / 'photo_enhance.c'),
                 str(MS / 'photo_tools_svc.c'),
                 str(MS / 'photo_tools_ops.c'),
