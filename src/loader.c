@@ -1,5 +1,6 @@
 #include "fenestra_loader.h"
 #include "fenestra_memory.h"
+#include "internal/service_view.h"
 
 void fx_loader_init(FxLoader *loader, uint64_t caps, uint64_t budget) {
     if (loader == NULL) return;

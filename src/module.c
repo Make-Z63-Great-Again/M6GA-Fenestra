@@ -1,5 +1,6 @@
 #include "fenestra_module.h"
 #include "fenestra_memory.h"
+#include "internal/service_view.h"
 #include "fenestra_sha256.h"
 
 const uint8_t fx_module_portable_identity[32] = FX_MODULE_PORTABLE_IDENTITY_INIT;
