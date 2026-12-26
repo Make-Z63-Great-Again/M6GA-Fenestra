@@ -158,8 +158,8 @@
       "max_fn_cc": 42
     },
     "src/module.c": {
-      "max_fn_lines": 143,
-      "max_fn_cc": 80
+      "max_fn_lines": 124,
+      "max_fn_cc": 74
     },
     "src/module_bus.c": {
       "max_fn_lines": 110,

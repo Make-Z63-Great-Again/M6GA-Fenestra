@@ -432,6 +432,10 @@ def _collect_target_sources(root: Path, target: str) -> tuple[list[Path], list[P
                 'frame_debug.c', 'z63_page_undo.c',
             )
         )
+        if fam == 'z63':
+            spec = json.loads((root / 'targets' / f'{target}.json').read_text(encoding='utf-8'))['builder_spec']
+            port_c.extend(port_dir / p for p in spec['platform_sources']
+                          if p.startswith('native_menus/') and p.endswith('.c'))
         inc_dirs = [root / 'include', root / 'src', common_dir, port_dir]
         # Avoid duplicate startup_service.c if already in EMBEDDED_CORE_SOURCES
         seen: set[Path] = set()
