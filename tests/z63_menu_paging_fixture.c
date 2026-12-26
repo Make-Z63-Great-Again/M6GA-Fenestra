@@ -6,6 +6,7 @@
 
 #include "src/platform/z63_c201/z63_features.h"
 #include "src/platform/z63_c201/native_menus/native_page_override.h"
+#include "src/platform/z63_c201/native_menus/menu2_projection.h"
 
 #ifdef FX_CARD_PORT_INPUTS
 #define SYSTEM_BUILTINS 3u
@@ -36,6 +37,7 @@ static void *test_current_page(void) { return g_current; }
 
 static int g_gui_locked;
 static uint8_t g_widget_enabled[Z63_MENU2_SLOTS];
+static int g_config_visible;
 void test_gui_lock(void *p) { (void)p; assert(!g_gui_locked); g_gui_locked = 1; }
 void test_gui_unlock(void *p) { (void)p; assert(g_gui_locked); g_gui_locked = 0; }
 void *test_gui_find_row(uint32_t row, void *content) {
@@ -71,15 +73,25 @@ uint32_t fx_port_manage_modules_from(FxPortState *s, const FxNativePage *parent)
 uint32_t fx_port_enable_toggle(void *p) { (void)p; return 1u; }
 uint32_t fx_port_reset_settings(void *p) { (void)p; return 1u; }
 uint32_t fx_port_usb_toggle(void *p) { (void)p; return 1u; }
-uint32_t fx_port_safe_format_toggle(void *p) { (void)p; return 1u; }
 uint32_t fx_port_clear_nvm_action(void *p) { (void)p; return 1u; }
-int fx_z63_gate_set_dev_mode(FxPortState *s, int on) { (void)s; (void)on; return Z63_GATE_OK; }
-int fx_z63_gate_restore_factory(FxPortState *s) { (void)s; return Z63_GATE_OK; }
-uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id) {
-    (void)fs;
-    (void)id;
-    return 0u;
+void fx_z63_font_detach(FxPortState *s) { (void)s; }
+void fx_linux_revoke(void) {}
+void fx_ptp_enable(FxPtp *p, int on) { (void)p; (void)on; }
+void fx_z63_module_services_stop_all(void) {}
+int fx_z63_opengate_can_toggle(void) { return 0; }
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { abort(); }
+uint32_t test_card_read(int32_t fd, void *p, uint32_t n, uint32_t *done) { abort(); }
+uint32_t test_card_write(int32_t fd, const void *p, uint32_t n, uint32_t *done, void *x) { abort(); }
+uint32_t test_card_close(int32_t fd) { abort(); }
+uint32_t test_card_unlink(const char *p) { abort(); }
+uint32_t test_card_rename(const char *a, const char *b) { abort(); }
+static uint32_t g_level, g_requested;
+int fx_z63_nlog_nr_menu_level(uint32_t owner, uint32_t generation, uint32_t *level) {
+    assert(owner == 7u && generation == 3u);
+    *level = g_level;
+    return fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_NLOG_NR);
 }
+int fx_z63_nlog_nr_apply(uint32_t level) { g_requested = level; return 0; }
 static FxNativePage g_stock_setup;
 #define CUSTOM_ID 0x3a5u
 #define MOCK_PAGES (11u + Z63_DYNAMIC_PAGE_MAX + 1u)
@@ -122,6 +134,7 @@ FxResult fx_native_row_visibility(const FxNativeVisibilityProfile *profile,
     assert(profile == &g_vis);
     assert(page == g_current);
     check_page_content(page);
+    if (row == g_hal.menu.setup_row_id_fenestra) { g_config_visible = visible; return FX_OK; }
     assert(row >= Z63_ROW_M2_BASE && row < Z63_ROW_M2_BASE + Z63_MENU2_SLOTS);
     uint32_t idx = row - Z63_ROW_M2_BASE;
     g_vis_called[idx] = 1u;
@@ -177,7 +190,8 @@ static void setup_common(void) {
     g_port.feature_state = &g_fs;
     atomic_store(&g_port.menu_attached, 1u);
     fx_z63_menu_svc_init(&g_fs);
-    atomic_store(&g_fs.gate.master_on, 1u);
+    fx_z63_gate_init(&g_fs);
+    atomic_store(&g_fs.gate.booted, 1u);
 
     g_core.page.identity = UINT32_C(0x00010002);
     g_core.descriptor.header = (uintptr_t)g_core.header;
@@ -203,6 +217,7 @@ static void setup_common(void) {
 
     memset(&g_hal, 0, sizeof(g_hal));
     g_hal.menu.page_close_cb = (uintptr_t)fx_port_noop;
+    g_hal.menu.setup_row_id_fenestra = 0x7ff0u;
     g_hal.ui.current_page = test_current_page;
     g_hal.ui.visibility = &g_vis;
     g_hal.features = &g_hooks;
@@ -671,6 +686,68 @@ static void test_rebind_subpage_and_list(void) {
     assert(find_text_row(list, Z63_TEXT_LIST_NEXT) < 0);
 }
 
+static uint32_t register_row(const char *id, uint32_t place, uint32_t options) {
+    FxZ63Menu2Row row = {.size = sizeof(row), .version = FX_Z63_MENU2_VERSION, .place = place,
+        .control = options ? FX_Z63_MENU2_CONTROL_CHOICE : FX_Z63_MENU2_CONTROL_TOGGLE,
+        .option_count = options, .enabled = 1u, .visible = 1u};
+    strcpy(row.id, id);
+    for (uint32_t i = 0u; i < options; ++i) row.options[i][0] = (uint16_t)('0' + i);
+    row.help_zh[0] = 'H';
+    FxPlatformOwner owner = {.owner = 7u, .generation = 3u};
+    FxServiceRequest q = {.bytes = sizeof(row)};
+    FxServiceReply a = {0};
+    uint64_t cookie = 1u;
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+    memcpy(q.data, &row, sizeof(row));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner, 42u, &cookie, &q, &a) == FX_OK);
+    return (uint32_t)a.value[0];
+}
+
+static void test_protection_and_dynamic_gates(void) {
+    setup_common();
+    uint32_t h = register_row("safefmt.gate", FX_Z63_MENU_PLACE_CAT_SYSTEM, 0u);
+    assert(g_fs.menu2.slots[h - 1u].gate_code == Z63_FEATURE_SAFE_FORMAT);
+    FxZ63Menu2Update u = {.handle = h, .value = 1u, .enabled = 1u, .visible = 1u};
+    FxServiceRequest q = {.bytes = sizeof(u)};
+    FxServiceReply a = {0};
+    uint64_t cookie = 1u;
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
+    memcpy(q.data, &u, sizeof(u));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, 0, 42u, &cookie, &q, &a) == FX_OK);
+    FxZ63Menu2Slot *rows[2];
+    unsigned n = fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_SYSTEM, rows, 2u);
+#ifdef FX_CARD_PORT_INPUTS
+    assert(n == 0u);
+    int handled = 0;
+    FxNativePage *sys = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_SYSTEM, &handled);
+    assert(sys && handled && find_text_row(sys, FX_PORT_TEXT_BASE + 23u) == 0);
+    assert(invoke_select(sys, 0u));
+    assert(atomic_load(&g_port.safe_format_off) && atomic_load(&g_fs.gate.dirty));
+    assert(!fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_SAFE_FORMAT));
+    assert(invoke_select(sys, 0u));
+    assert(!atomic_load(&g_port.safe_format_off) && fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_SAFE_FORMAT));
+#else
+    assert(n == 1u && rows[0]->gate_code == Z63_FEATURE_SAFE_FORMAT);
+#endif
+    g_fs.menu2.gate_used[0] |= Z63_GATE_BIT_NRAW_OPENGATE;
+    for (unsigned i = 0; i < 70u; ++i) {
+        char id[32];
+        snprintf(id, sizeof(id), "dynamic.%u", i);
+        register_row(id, FX_Z63_MENU_PLACE_CAT_PHOTO, 0u);
+        uint32_t code = fx_z63_gate_lookup_code(&g_fs, id);
+        assert(code >= Z63_MENU2_GATE_BASE && !fx_z63_gate_get_feature(&g_fs, code));
+        assert(!fx_z63_gate_set_feature(&g_port, code, 1) && fx_z63_gate_get_feature(&g_fs, code));
+        assert(!fx_z63_gate_set_feature(&g_port, code, 0) && !fx_z63_gate_get_feature(&g_fs, code));
+        assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK);
+    }
+    uint32_t code = fx_z63_gate_lookup_code(&g_fs, "dynamic.0");
+    assert(!fx_z63_gate_set_feature(&g_port, code, 1));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42u, &cookie, 0, 0) == FX_OK);
+    assert(fx_z63_gate_set_feature(&g_port, code, 1) == Z63_GATE_ERR_NOT_FOUND);
+    register_row("reused", FX_Z63_MENU_PLACE_CAT_PHOTO, 0u);
+    assert(!fx_z63_gate_get_feature(&g_fs, code));
+}
+
 static void test_setup_native_projection(void) {
     setup_common();
     memset(&g_stock_setup, 0, sizeof(g_stock_setup));
@@ -687,18 +764,12 @@ static void test_setup_native_projection(void) {
     FxNativePage *sp = fx_z63_lookup_page(&g_port, 2u, FX_PORT_SETUP_ID, &handled);
     assert(handled == 0 && sp == 0);
 
-    /* Register one NATIVE_SETUP toggle with help text. */
+    g_port.rows[0].word[0] = FX_PORT_TEXT_BASE;
+    g_port.rows[0].word[6] = g_hal.menu.setup_row_id_fenestra;
+    assert(fx_z63_config_menu_visible(&g_fs));
+    assert(register_row("cfgmenu.gate", FX_Z63_MENU_PLACE_NATIVE_SETUP, 0u) == 1u);
     FxZ63Menu2Slot *sl = &g_fs.menu2.slots[0];
-    memset(sl, 0, sizeof(*sl));
-    sl->in_use = 1u;
-    sl->visible = 1u;
-    sl->enabled = 1u;
-    g_fs.menu2.indexed = 0u;
-    sl->place = FX_Z63_MENU_PLACE_NATIVE_SETUP;
-    sl->control = FX_Z63_MENU2_CONTROL_TOGGLE;
-    sl->order = 120;
-    sl->help[0][0] = 'H';
-    strcpy(sl->id, "cfgmenu.gate");
+    assert(sl->gate_code == Z63_FEATURE_CFGMENU);
 
     /* Must NEVER appear under CAT_SYSTEM. */
     FxZ63Menu2Slot *cat_slots[4];
@@ -711,7 +782,7 @@ static void test_setup_native_projection(void) {
     const FxNativeDescriptor *sd = (const FxNativeDescriptor *)sp->descriptor;
     assert(sd->count == 4u);
     const FxNativeRow *srows = (const FxNativeRow *)sd->rows;
-    assert(srows[0].word[0] == 100u && srows[2].word[0] == 102u);
+    assert(srows[0].word[0] == FX_PORT_TEXT_BASE && srows[2].word[0] == 102u);
     assert(srows[3].word[0] == Z63_TEXT_M2_BASE);
     assert(srows[3].word[1] == Z63_TEXT_M2_BASE + 1u);
     assert(srows[3].word[6] == Z63_ROW_M2_BASE);
@@ -723,6 +794,11 @@ static void test_setup_native_projection(void) {
 
     /* Clicking toggles value and pushes one menu2 event. */
     g_current = sp;
+    g_config_visible = -1;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_config_visible == 0 && g_row_visible[0] && g_widget_enabled[0]);
+    int blocked = 0;
+    assert(!fx_z63_lookup_page(&g_port, 2u, FX_PORT_FENESTRA_ID, &blocked) && blocked);
     sp->selected = 3u;
     sp->tail = 0u;
     const FxNativeEvent *ev3 = (const FxNativeEvent *)((const uintptr_t *)sd->events)[3u];
@@ -731,6 +807,18 @@ static void test_setup_native_projection(void) {
     assert(sl->value == 1u);
     assert(sl->event_count == 1u);
     assert(sl->events[0].event == 1u && sl->events[0].value == 1u);
+    assert(!fx_z63_gate_set_feature(&g_port, sl->gate_code, 1));
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_config_visible == 1 && g_row_visible[0]);
+    blocked = 0;
+    assert(!fx_z63_lookup_page(&g_port, 2u, FX_PORT_FENESTRA_ID, &blocked) && !blocked);
+    assert(!fx_z63_gate_restore_factory(&g_port));
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_config_visible == 0 && g_row_visible[0] && !sl->value);
+    uint64_t cookie = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42u, &cookie, 0, 0) == FX_OK);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_config_visible == 1 && !g_row_visible[0]);
 }
 
 static void init_mock_native_page(uint32_t id, uint16_t stock_count) {
@@ -749,6 +837,34 @@ static void init_mock_native_page(uint32_t id, uint16_t stock_count) {
     g_stock_native_desc[idx].count = stock_count;
     g_stock_native[idx].identity = (id << 16) | 2u;
     g_stock_native[idx].descriptor = (uintptr_t)&g_stock_native_desc[idx];
+}
+
+static void test_nr_native_choice(void) {
+    setup_common();
+    init_mock_native_page(0x117u, 2u);
+    assert(register_row("nlog_nr.gate", FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE, 0u) == 1u);
+    /* Simulate the optional four-label declaration from a WLM, independent of the gate. */
+    assert(register_row("nlog_nr.level", FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE, 4u) == 2u);
+    int h = 0;
+    g_current = fx_z63_lookup_page(&g_port, 2u, 0x117u, &h);
+    assert(g_current && h && find_text_row(g_current, slot_text(1)) == 3);
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_row_visible[0] && !g_row_visible[1]);
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)g_current->descriptor;
+    const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[3];
+    uint32_t (*click)(void *) = (uint32_t (*)(void *))ev[0].callback;
+    g_current->selected = 3u;
+    assert(!click(0));
+    assert(!fx_z63_gate_set_feature(&g_port, Z63_FEATURE_NLOG_NR, 1));
+    for (g_level = 0u; g_level < 4u; ++g_level) {
+        fx_z63_refresh_pending_menu(&g_port);
+        assert(g_row_visible[1] && g_fs.menu2.slots[1].value == g_level);
+        assert(click(0) && g_requested == (g_level + 1u) % 4u);
+        assert(!g_fs.menu2.slots[0].event_count && !g_fs.menu2.slots[1].event_count);
+    }
+    uint64_t cookie = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42u, &cookie, 0, 0) == FX_OK);
+    assert(!g_fs.menu2.slots[1].in_use && !click(0));
 }
 
 static void reg_mock_slot(uint32_t slot_idx, uint32_t place, int32_t order,
@@ -1169,6 +1285,8 @@ int main(void) {
     test_dirty_hidden_and_row_values();
     test_rebind_subpage_and_list();
     test_setup_native_projection();
+    test_protection_and_dynamic_gates();
+    test_nr_native_choice();
     test_all_native_pages_projection();
     test_native_override_and_live_page();
     test_native_capacity_and_gates();

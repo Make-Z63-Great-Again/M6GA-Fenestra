@@ -133,7 +133,8 @@ typedef struct {
 
 typedef struct {
     _Atomic uint32_t master_on, dev_mode, booted, dirty, save_error, last_save_rc;
-    uint64_t enabled_mask, armed_mask, failed_rollback_mask;
+    _Atomic uint64_t enabled_mask;
+    uint64_t armed_mask, failed_rollback_mask;
     uint8_t on_card[Z63_GATE_RECORD_BYTES];
     uint32_t on_card_valid;
     int32_t last_result;
@@ -154,7 +155,7 @@ typedef struct {
 typedef struct {
     _Atomic uint32_t lock;
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
-    uint64_t gate_used[2];
+    uint64_t gate_used[2], gate_live[2];
     uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     _Atomic uint32_t dirty;
@@ -244,6 +245,15 @@ int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
                               int *out_master_on, uint64_t *out_enabled_mask);
 uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id);
 int fx_z63_gate_code_bit(uint32_t id_code, uint32_t *out_bit);
+static inline int fx_z63_gate_builtin_row(uint32_t code) {
+#ifdef FX_CARD_PORT_INPUTS
+    return code == Z63_FEATURE_SAFE_FORMAT;
+#else
+    (void)code;
+    return 0;
+#endif
+}
+int fx_z63_gate_toggle_safe_format(FxPortState *s);
 void fx_z63_gate_boot_from_card(FxPortState *s);
 int fx_z63_gate_save_to_card(FxPortState *s);
 int fx_z63_gate_set_master(FxPortState *s, int on);
@@ -278,8 +288,9 @@ uint32_t fx_z63_menu2_place_slots(FxZ63FeatureState *fs, uint32_t place,
                                   FxZ63Menu2Slot **out, uint32_t cap);
 uint32_t fx_z63_menu2_own_slots(FxZ63FeatureState *fs, uint32_t owner,
                                 FxZ63Menu2Slot **out, uint32_t cap);
-FxZ63Menu2Slot *fx_z63_menu2_find_by_id(FxZ63FeatureState *fs, const char *id);
-uint32_t fx_z63_menu2_find_by_gate(FxZ63FeatureState *fs, uint32_t gate_code);
+uint32_t fx_z63_menu2_gate_code(FxZ63FeatureState *fs, const char *id);
+int fx_z63_menu2_gate(FxZ63FeatureState *fs, uint32_t code, const int *set);
+int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs);
 FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a);

@@ -14,7 +14,6 @@
 #endif
 
 /* --- Catalog & tone constants --- */
-#define Z63_NLOG_NR_FEATURE_ID     NNR_U32(18)
 #define Z63_NLOG_NR_TONE_H265      NNR_U32(0x06000f3e)
 #define Z63_NLOG_NR_TONE_PRORES    NNR_U32(0x06000f3d)
 #define Z63_NLOG_NR_FILE_TYPE      NNR_U32(0x06000f06)
