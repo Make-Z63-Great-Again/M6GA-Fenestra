@@ -61,7 +61,13 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
 
 /* --- Fn3 mock ops --- */
 static int g_fn3_ready = 0;
-static uint32_t g_fn3_settings[3] = {10u, 20u, 30u};
+static uint32_t g_fn3_settings[3] = {9u, 0u, 18u};
+static uint32_t fail_key, writes, reject_undo;
+static const uint32_t allowed_keys[] = {Z63_FN3_KEY_F2, Z63_FN3_KEY_F3, Z63_FN3_KEY_G2};
+static uint32_t key_slot(uint32_t key) {
+    for (uint32_t i = 0; i < 3; ++i) if (allowed_keys[i] == key) return i;
+    assert(0 && "unknown setting reached the camera"); return 0;
+}
 static uint8_t g_fn3_cfg[64];
 static uint32_t g_fn3_cfg_len = 0u;
 static uint32_t g_fn3_code_writes = 0u;
@@ -102,12 +108,14 @@ static int fn3_mock_cfg_store(void *ctx, const uint8_t *data, uint32_t bytes, Fx
 }
 static uint32_t fn3_mock_get(void *ctx, uint32_t key) {
     (void)ctx;
-    return key < 3u ? g_fn3_settings[key] : 0u;
+    return g_fn3_settings[key_slot(key)];
 }
 static uint32_t fn3_mock_set(void *ctx, uint32_t key, uint32_t value) {
     (void)ctx;
-    if (key >= 3u) return 0u;
-    g_fn3_settings[key] = value;
+    ++writes;
+    if (reject_undo && key == allowed_keys[0] && value == 9) return 0u;
+    g_fn3_settings[key_slot(key)] = value;
+    if (key == fail_key) { fail_key = 0; return 0; }
     return 1u;
 }
 
@@ -255,17 +263,34 @@ static void test_fn3(void) {
     assert(!g_fn3_cfg_len);
 #endif
 
-    uint32_t keys[3] = {0u, 1u, 2u};
+    uint32_t keys[3] = {Z63_FN3_KEY_F2, Z63_FN3_KEY_F3, Z63_FN3_KEY_G2};
+    keys[0] = 1u;
+    assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_GET, keys, sizeof(keys), &rep) == FX_ARGUMENT);
+    keys[0] = allowed_keys[0];
     assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_GET, keys, sizeof(keys), &rep) == FX_OK);
-    assert(rep.value[0] == 10u && rep.value[1] == 20u && rep.value[2] == 30u);
-    FxZ63Fn3Setting sets[3] = {{0u, 11u}, {1u, 22u}, {2u, 33u}};
+    assert(rep.value[0] == 9u && rep.value[1] == 0u && rep.value[2] == 18u);
+    FxZ63Fn3Setting sets[3] = {{keys[0], 4u}, {keys[1], 24u}, {keys[2], 34u}};
 #ifdef TEST_FN3_WITH_SITES
-    assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_SET, sets, sizeof(sets), &rep) == FX_OK);
+    sets[1].key = keys[2];
+    assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_SET, sets, sizeof(sets), &rep) == FX_ARGUMENT);
+    sets[1].key = keys[1];
+    sets[2].value = 24;
+    assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_SET, sets, sizeof(sets), &rep) == FX_ARGUMENT);
+    sets[2].value = 34;
+    assert(writes == 0);
+    fail_key = keys[1];
+    assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_SET, sets, sizeof(sets), &rep) == FX_IO);
+    assert(writes == 4 && g_fn3_settings[0] == 9 && g_fn3_settings[1] == 0 && g_fn3_settings[2] == 18);
     assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_GET, keys, sizeof(keys), &rep) == FX_OK);
-    assert(rep.value[0] == 11u && rep.value[1] == 22u && rep.value[2] == 33u);
+    assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_SET, sets, sizeof(sets), &rep) == FX_OK);
+    assert(fn3_call(&o2, FX_Z63_FN3_SETTINGS_SET, sets, sizeof(sets), &rep) == FX_BUSY);
+    FxPlatformOwner next = {.owner = 1u, .generation = 2u};
+    assert(fn3_call(&next, FX_Z63_FN3_SETTINGS_SET, sets, sizeof(sets), &rep) == FX_BUSY);
+    assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_GET, keys, sizeof(keys), &rep) == FX_OK);
+    assert(rep.value[0] == 4u && rep.value[1] == 24u && rep.value[2] == 34u);
 #else
     assert(fn3_call(&o1, FX_Z63_FN3_SETTINGS_SET, sets, sizeof(sets), &rep) == FX_CAPABILITY);
-    assert(g_fn3_settings[0] == 10u && g_fn3_settings[1] == 20u && g_fn3_settings[2] == 30u);
+    assert(g_fn3_settings[0] == 9u && g_fn3_settings[1] == 0u && g_fn3_settings[2] == 18u);
 #endif
 
     /* Layout-gated ops */
@@ -297,7 +322,13 @@ static void test_fn3(void) {
     assert(g_code_buf[5] == 0x99999999u);
     assert(g_fn3_code_writes == 2u);
     /* stop() restores code site first, then RAM word, and clears report slot */
+    g_fn3_settings[2] = 0; /* An external reassignment must survive stop. */
+    reject_undo = 1;
     fx_z63_fn3_service.stop();
+    assert(!fx_z63_fn3_report_slot()[0] && g_fn3_settings[0] == 4 && g_fn3_settings[1] == 0);
+    reject_undo = 0;
+    fx_z63_fn3_service.stop();
+    assert(g_fn3_settings[0] == 9 && g_fn3_settings[1] == 0 && g_fn3_settings[2] == 0);
     assert(g_fn3_code_writes == 3u);
     assert(g_code_buf[5] == 0x11111111u);
     memcpy(&cur_ram, g_ram_buf, 4u);
@@ -310,7 +341,7 @@ static void test_fn3(void) {
     assert(fn3_call(&o1, FX_Z63_FN3_PATCH_MANY, &pt, sizeof(pt), &rep) == FX_CAPABILITY);
     rng.va = Z63_FN3_REPORT_CAVE;
     assert(fn3_call(&o1, FX_Z63_FN3_INSTALL_REPORT, &rng, sizeof(rng), &rep) == FX_CAPABILITY);
-    assert(g_fn3_code_writes == 0u);
+    assert(g_fn3_code_writes == 0u && writes == 0u);
     fx_z63_fn3_service.stop();
     assert(fx_z63_fn3_report_slot()[0] == 0u && fx_z63_fn3_report_slot()[1] == 0u);
 #endif

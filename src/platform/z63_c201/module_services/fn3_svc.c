@@ -12,11 +12,20 @@
 
 #if __has_include("fn3_sites.h")
 #include "fn3_sites.h"
+#endif
+#if defined(FN3_INPUT_ROUTE_ID) && defined(FX_CARD_PORT_INPUTS)
+#include "fn3_route.h"
+#define FN3_HAS_ROUTE 1u
+#else
+#define FN3_HAS_ROUTE 0u
+#endif
+/* The legacy tables are test fixtures only. They never grant the production
+ * input route permission to write code, page descriptors or menu data. */
+#if __has_include("fn3_sites.h") && !defined(FN3_INPUT_ROUTE_ID) && !defined(FX_FREESTANDING)
 #define FN3_HAS_SITES 1u
 #define FN3_COUNT(a) ((uint32_t)(sizeof(a) / sizeof((a)[0])))
 #else
 #define FN3_HAS_SITES 0u
-#define FN3_REPORT_SITE 0u
 #endif
 
 extern const FxZ63ModuleService fx_z63_fn3_service;
@@ -24,7 +33,10 @@ extern const FxZ63ModuleService fx_z63_fn3_service;
 /* Zero-initialized .bss state (no absolute pointer relocations, PIE-safe). */
 static _Atomic uint32_t s_fn3_lock;
 static FxZ63Fn3SaveDiag s_fn3_save_diag;
-static _Atomic uint32_t s_fn3_report[2];
+__attribute__((visibility("hidden"))) _Atomic uint32_t fx_z63_fn3_report_slot_ram[2];
+#define s_fn3_report fx_z63_fn3_report_slot_ram
+static _Atomic uint32_t s_fn3_stop_pending;
+static void fn3_stop(void);
 static struct {
     uint64_t va;
     uint32_t stock;
@@ -60,7 +72,11 @@ static void fn3_give(void)
 
 uint32_t fx_z63_fn3_sites_present(void)
 {
+#if FN3_HAS_ROUTE
+    return (uint32_t)fn3_route_owned();
+#else
     return FN3_HAS_SITES;
+#endif
 }
 
 const FxZ63Fn3SaveDiag *fx_z63_fn3_save_diag(void)
@@ -103,6 +119,8 @@ void fx_z63_fn3_set_ops(const FxZ63Fn3Ops *ops)
 void fx_z63_fn3_test_reset(void)
 {
     atomic_store_explicit(&s_fn3_lock, 0u, memory_order_release);
+    atomic_store(&s_fn3_stop_pending, 0u);
+    (void)fxi_fn3_restore_settings(&s_fn3_ops, s_fn3_ops_set);
     memset(&s_fn3_save_diag, 0, sizeof(s_fn3_save_diag));
     atomic_store_explicit(&s_fn3_report[0], 0u, memory_order_release);
     atomic_store_explicit(&s_fn3_report[1], 0u, memory_order_release);
@@ -184,7 +202,8 @@ static uint32_t saved_index(uint64_t va)
 
 static int held_by_other(const FxPlatformOwner *owner)
 {
-    return (s_fn3_saved_count || s_fn3_code_live) && s_fn3_saved_owner &&
+    return (s_fn3_saved_count || s_fn3_code_live || fxi_fn3_settings_held() ||
+            atomic_load(&s_fn3_report[0])) && s_fn3_saved_owner &&
         (owner->owner != s_fn3_saved_owner || owner->generation != s_fn3_saved_generation);
 }
 
@@ -213,33 +232,26 @@ static FxResult op_code_write(const FxServiceRequest *q)
     return fxi_fn3_code_write(&s_fn3_ops, s_fn3_ops_set, va, q->data + 16u, bytes);
 }
 
-static FxResult op_install_report(const FxServiceRequest *q, FxServiceReply *a)
+static FxResult set_report(const FxPlatformOwner *owner, const FxServiceRequest *q)
 {
-    if (q->bytes != (uint32_t)sizeof(FxZ63Fn3Range))
+    if (q->bytes != sizeof(FxZ63Fn3ReportState)) return FX_ARGUMENT;
+    FxZ63Fn3ReportState state;
+    memcpy(&state, q->data, sizeof(state));
+    if (state.reserved[0] || state.reserved[1] || state.enabled > 1u || state.latch > 1u)
         return FX_ARGUMENT;
-    FxZ63Fn3Range req;
-    memcpy(&req, q->data, sizeof(req));
-    if (req.reserved)
-        return FX_ARGUMENT;
-#if FN3_HAS_SITES && defined(__aarch64__) && defined(FX_FREESTANDING)
-    uint32_t size = fxi_fn3_report_size();
-    const uint8_t *report = fxi_fn3_report_bytes();
-    if (!report || size < 16u || size > 256u || req.va != FN3_REPORT_SITE ||
-        !fxi_fn3_code_writable(&s_fn3_ops, s_fn3_ops_set, req.va, size))
-        return FX_ARGUMENT;
-    FxResult res = fxi_fn3_code_write(&s_fn3_ops, s_fn3_ops_set, req.va, report, size);
-    if (res != FX_OK)
-        return res;
-    uint64_t state_va = (uint64_t)(uintptr_t)&s_fn3_report[0];
-    res = fxi_fn3_code_write(&s_fn3_ops, s_fn3_ops_set, req.va + size - 8u, &state_va, 8u);
-    if (res != FX_OK)
-        return res;
-    a->value[0] = size;
-    return FX_OK;
-#else
-    (void)a;
-    return FX_CAPABILITY;
+    if (held_by_other(owner)) return FX_BUSY;
+#if FN3_HAS_ROUTE
+    if (state.latch) return FX_ARGUMENT; /* Only the input filter owns this bit. */
+    if (state.enabled && !fxi_fn3_config_enabled()) return FX_CAPABILITY;
 #endif
+    FxResult rc = fxi_fn3_op_set_report(s_fn3_report, q);
+    if (rc == FX_OK && state.enabled) claim(owner);
+    if (rc != FX_OK || state.enabled || state.latch) return rc;
+    s_fn3_status.applied = s_fn3_status.cfg_ready = 0u;
+    s_fn3_status.state = 0;
+    rc = fxi_fn3_restore_settings(&s_fn3_ops, s_fn3_ops_set);
+    if (rc != FX_OK) atomic_store(&s_fn3_stop_pending, 1u);
+    return rc;
 }
 
 static void fn3_detach_locked(const FxPlatformOwner *owner)
@@ -282,8 +294,10 @@ static void fn3_detach_locked(const FxPlatformOwner *owner)
                 atomic_store_explicit(word, s_fn3_saved[i].stock, memory_order_release);
         }
     }
-    s_fn3_saved_owner = 0u;
-    s_fn3_saved_generation = 0u;
+    if (!fxi_fn3_settings_held()) {
+        s_fn3_saved_owner = 0u;
+        s_fn3_saved_generation = 0u;
+    }
 }
 
 static FxResult op_store_words(const FxPlatformOwner *owner, const FxServiceRequest *q)
@@ -379,43 +393,86 @@ static FxResult fn3_call(FxPlatformOwner *owner, uint32_t op,
 {
     if (!fx_z63_service_master_allowed())
         return FX_INTERRUPTED;
-    if (!owner || !q || !a || q->arg[3])
+    if (!owner || !owner->owner || !q || !a || q->arg[3])
         return FX_ARGUMENT;
     if (!fn3_take())
         return FX_BUSY;
     a->bytes = 0u;
     FxResult res = FX_ARGUMENT;
+    if (held_by_other(owner)) { res = FX_BUSY; goto done; }
+#if FN3_HAS_ROUTE
+    /* Deactivation is always available to the lease, even after a lost
+     * gate or route. A production input module has no address-based ops. */
+    if (op < FX_Z63_FN3_SET_REPORT || op > FX_Z63_FN3_REPORT_SIZE) {
+        res = FX_CAPABILITY;
+        goto done;
+    }
+    int off = op == FX_Z63_FN3_SET_REPORT && q->bytes == sizeof(FxZ63Fn3ReportState) &&
+              !q->data[0] && !q->data[1] && !q->data[2] && !q->data[3];
+    if (op == FX_Z63_FN3_PUBLISH_STATUS && q->bytes == sizeof(FxZ63Fn3Status)) {
+        FxZ63Fn3Status status;
+        memcpy(&status, q->data, sizeof(status));
+        off = !status.applied && status.state <= 0 && !status.cfg_ready;
+        if (status.applied != atomic_load(&s_fn3_report[0])) { res = FX_STATE; goto done; }
+    }
+    if (!off && (!fn3_authorized(owner) || !fxi_fn3_app_ready(&s_fn3_ops, s_fn3_ops_set) ||
+                 !fn3_route_owned() || atomic_load(&s_fn3_stop_pending))) {
+        res = FX_INTERRUPTED;
+        atomic_store(&s_fn3_stop_pending, 1u);
+        goto done;
+    }
+    if (op == FX_Z63_FN3_SETTINGS_SET && atomic_load(&s_fn3_report[0])) {
+        res = FX_STATE;
+        goto done;
+    }
+#endif
     switch (op) {
     case FX_Z63_FN3_READ:           res = fxi_fn3_op_read_words(q, a); break;
     case FX_Z63_FN3_CODE_WRITABLE:  res = fxi_fn3_op_code_writable(&s_fn3_ops, s_fn3_ops_set, q, a); break;
     case FX_Z63_FN3_CODE_WRITE:     res = op_code_write(q); break;
-    case FX_Z63_FN3_INSTALL_REPORT: res = op_install_report(q, a); break;
+    case FX_Z63_FN3_INSTALL_REPORT: res = FX_CAPABILITY; break; /* PIE route only */
     case FX_Z63_FN3_STORE_WORDS:    res = op_store_words(owner, q); break;
     case FX_Z63_FN3_PATCH_MANY:     res = op_patch_many(owner, q); break;
-    case FX_Z63_FN3_SET_REPORT:     res = fxi_fn3_op_set_report(s_fn3_report, q); break;
+    case FX_Z63_FN3_SET_REPORT:     res = set_report(owner, q); break;
     case FX_Z63_FN3_CFG_LOAD:       res = fxi_fn3_op_cfg_load(&s_fn3_ops, s_fn3_ops_set, q, a); break;
     case FX_Z63_FN3_CFG_STORE:      res = fxi_fn3_op_cfg_store(&s_fn3_ops, s_fn3_ops_set, &s_fn3_save_diag, q); break;
     case FX_Z63_FN3_SETTINGS_GET:   res = fxi_fn3_op_settings_get(&s_fn3_ops, s_fn3_ops_set, q, a); break;
-    case FX_Z63_FN3_SETTINGS_SET:   res = fxi_fn3_op_settings_set(&s_fn3_ops, s_fn3_ops_set, q); break;
+    case FX_Z63_FN3_SETTINGS_SET:
+        res = fxi_fn3_op_settings_set(&s_fn3_ops, s_fn3_ops_set, q);
+        if (fxi_fn3_settings_held()) claim(owner);
+        break;
     case FX_Z63_FN3_PUBLISH_STATUS: res = fxi_fn3_op_publish_status(&s_fn3_status, &s_fn3_save_diag, q); break;
     case FX_Z63_FN3_REPORT_SIZE:
         if (!q->bytes) {
-            a->value[0] = FN3_HAS_SITES ? fxi_fn3_report_size() : 0u;
+            a->value[0] = fx_z63_fn3_sites_present() ? fxi_fn3_report_size() : 0u;
+#if FN3_HAS_ROUTE
+            a->value[1] = FN3_INPUT_ROUTE_ID;
+            res = a->value[0] >= 16u && a->value[0] <= 256u ? FX_OK : FX_CAPABILITY;
+#else
             res = FN3_HAS_SITES ? FX_OK : FX_CAPABILITY;
+#endif
         }
         break;
     case FX_Z63_FN3_REPORT_STATE:   res = fxi_fn3_op_report_state(q, a); break;
     case FX_Z63_FN3_BLOCK_STATE:    res = fxi_fn3_op_block_state(q, a); break;
     default:                        res = FX_ARGUMENT; break;
     }
+done:
     fn3_give();
+    if (atomic_load(&s_fn3_stop_pending)) {
+        fn3_stop();
+        if (res == FX_OK) res = FX_INTERRUPTED;
+    }
     return res;
 }
 
 static void fn3_stop(void)
 {
-    if (!fn3_take())
-        return;
+    atomic_store(&s_fn3_stop_pending, 1u);
+    atomic_store(&s_fn3_report[0], 0u);
+    atomic_store(&s_fn3_report[1], 0u);
+    if (!fn3_take()) return;
+    atomic_store(&s_fn3_stop_pending, 0u);
     atomic_store_explicit(&s_fn3_report[0], 0u, memory_order_release);
     atomic_store_explicit(&s_fn3_report[1], 0u, memory_order_release);
     s_fn3_status.applied = 0u;
@@ -424,8 +481,27 @@ static void fn3_stop(void)
     FxPlatformOwner owner = {0};
     owner.owner = s_fn3_saved_owner;
     owner.generation = s_fn3_saved_generation;
+    if (fxi_fn3_restore_settings(&s_fn3_ops, s_fn3_ops_set) != FX_OK) {
+        s_fn3_status.state = -(int32_t)FX_IO;
+        atomic_store(&s_fn3_stop_pending, 1u);
+    }
     fn3_detach_locked(&owner);
     fn3_give();
+}
+
+void fx_z63_fn3_tick(void)
+{
+    if (atomic_load(&s_fn3_stop_pending)) { fn3_stop(); return; }
+#if FN3_HAS_ROUTE
+    /* A live card transaction can take longer than one service tick. */
+    if (atomic_exchange_explicit(&s_fn3_lock, 1u, memory_order_acquire)) return;
+    if (!atomic_load(&s_fn3_report[0]) && !fxi_fn3_settings_held()) { fn3_give(); return; }
+    FxPlatformOwner owner = {.owner = s_fn3_saved_owner, .generation = s_fn3_saved_generation};
+    int stop = !fn3_authorized(&owner) || !fn3_route_owned() ||
+               !fxi_fn3_app_ready(&s_fn3_ops, s_fn3_ops_set);
+    fn3_give();
+    if (stop) fn3_stop();
+#endif
 }
 
 const FxZ63ModuleService fx_z63_fn3_service = {

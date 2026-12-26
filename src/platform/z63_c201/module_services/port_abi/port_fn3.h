@@ -1,9 +1,9 @@
 /* "camera.controls.fn3" version 1 wire ABI for Nikon Z6III C2.01.
  *
- * Layout, preimage policy, config encoding, recovery and the switch state
- * machine live in the WLM; the Port provides bounded reads, layout-gated
- * writes (when fn3_sites.h is supplied at build time), the custom report
- * filter blob copy, and APP_READY card/setting primitives.
+ * The input-only Port returns the compiled report size and verified route
+ * ID in REPORT_SIZE values 0 and 1. SET_REPORT(0) releases held assignments.
+ * Legacy code/table op numbers remain reserved, unavailable to this route.
+ * Configuration and setting access require APP_READY and the live lease.
  *
  * All wire records are integer-only, little-endian, and pointer-free. */
 #ifndef PORT_FN3_H
@@ -116,6 +116,7 @@ _Static_assert(sizeof(FxZ63Fn3Setting) == 8u, "Z63 Fn3 setting ABI");
 _Static_assert(sizeof(FxZ63Fn3ReportState) == 16u, "Z63 Fn3 report state ABI");
 _Static_assert(sizeof(FxZ63Fn3Status) == 60u, "Z63 Fn3 status ABI");
 
+void fx_z63_fn3_tick(void);
 void fx_z63_fn3_set_ops(const FxZ63Fn3Ops *ops);
 const FxZ63Fn3SaveDiag *fx_z63_fn3_save_diag(void);
 void fx_z63_fn3_status_snapshot(FxZ63Fn3Status *out);

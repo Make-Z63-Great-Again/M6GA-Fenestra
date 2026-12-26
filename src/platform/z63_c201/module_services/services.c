@@ -1,4 +1,5 @@
 #include "services.h"
+#include "port_abi/port_fn3.h"
 #include "display_scene.h"
 #include "rewrite_port.h"
 #include "../native_menus/native_page_override.h"
@@ -143,6 +144,9 @@ void fx_z63_module_services_tick(void) {
     fx_z63_grid_tick();
     fx_z63_shutter_tick();
     fx_z63_gyro_tick();
+#if defined(FX_CARD_PORT_INPUTS) && __has_include("fn3_sites.h")
+    fx_z63_fn3_tick();
+#endif
     fx_z63_rewrite_tick();
 #if FX_Z63_SERVICE_COUNT
     if (!fx_z63_port_master_on() || !fx_z63_app_ready()) return;
