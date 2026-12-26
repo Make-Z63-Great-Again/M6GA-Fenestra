@@ -83,10 +83,8 @@ static uint32_t contact_failure(void) {
 /* `to` already holds the stock copy. The new rate is computed from the stock
  * table's own row, so reading a row many times never scales it twice. */
 static void scale_copy(uint8_t *to, const void *from, uint64_t bytes) {
-    const uint32_t session = rwhq_port_recording_session();
-    const uint32_t phase = fx_z63_recording_phase();
-    if (!session || (phase != FX_Z63_RECORDING_PREPARE && phase != FX_Z63_RECORDING_ACTIVE) ||
-        contact_failure() != RWHQ_REASON_NONE) return;
+    const uint32_t session = fx_z63_recording_preset_session();
+    if (!session || contact_failure() != RWHQ_REASON_NONE || session != fx_z63_recording_preset_session()) return;
     const uint32_t setting = rwhq_state_use(&state, session);
     Seen seen = { .session = session, .result = RWHQ_ROW_NOT_FROM_TABLE, .percent = rwhq_setting_percent(setting) };
     if (!seen.percent) return;

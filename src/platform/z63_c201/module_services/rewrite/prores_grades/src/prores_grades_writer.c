@@ -177,9 +177,9 @@ void rwpr_on_encoder_start(RwRegs *regs) {
                     regs->x[RWPR_START_FIELD_REGISTER] == RWPR_ENCODER_GRADE_FIELD;
     RwprChoice choice = {0};
     atomic_thread_fence(memory_order_seq_cst);
-    const uint32_t session = fx_z63_recording_session();
+    const uint32_t session = fx_z63_recording_preset_session();
     if (stock_hq && session && rwpr_port_can_start()) snapshot(&selection, &choice);
-    if (choice.grade != RWPR_HQ && (rwpr_writer_precheck() != FX_OK || session != fx_z63_recording_session()))
+    if (choice.grade != RWPR_HQ && (rwpr_writer_precheck() != FX_OK || session != fx_z63_recording_preset_session()))
         choice = (RwprChoice){0};
     if (choice.grade != RWPR_HQ) {
         choice.session = session;

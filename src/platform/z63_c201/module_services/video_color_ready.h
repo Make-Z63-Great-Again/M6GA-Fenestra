@@ -30,6 +30,12 @@ static inline int video_recorder_ready(void)
 {
     return fx_z63_app_ready() &&
            fw_route(Z63_REC_START_SITE, Z63_REC_START_STOCK) == FW_ROUTE_READY &&
+           fw_route(Z63_REC_RESOLVE_SITE, Z63_REC_RESOLVE_STOCK) == FW_ROUTE_READY &&
+           fw_route(Z63_REC_DRAIN_SITE, Z63_REC_DRAIN_STOCK) == FW_ROUTE_READY &&
+           fw_route(Z63_REC_CANCEL_SITE, Z63_REC_CANCEL_STOCK) == FW_ROUTE_READY &&
+           fw_route(Z63_REC_ERROR_SITE, Z63_REC_ERROR_STOCK) == FW_ROUTE_READY &&
+           fw_route(Z63_REC_H26X_WAIT_SITE, Z63_REC_H26X_WAIT_STOCK) == FW_ROUTE_READY &&
+           fw_route(Z63_REC_PRORES_WAIT_SITE, Z63_REC_PRORES_WAIT_STOCK) == FW_ROUTE_READY &&
            fw_route(Z63_REC_STOP_SITE, Z63_REC_STOP_STOCK) == FW_ROUTE_READY;
 }
 

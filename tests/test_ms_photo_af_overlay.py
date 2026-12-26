@@ -236,7 +236,11 @@ static const volatile uint8_t *af_view(uint64_t at, uint64_t bytes) {
     static const uint32_t level_get = Z63_AF_TEMP_LEVEL_WORD;
     if (bytes == 4u) {
         if (at == Z63_AF_OVL_STOCK_SETTING_GET) return (const uint8_t *)&af_get;
-        if (at == Z63_REC_START_SITE || at == Z63_REC_STOP_SITE) return (const uint8_t *)&af_route;
+        if (at == Z63_REC_START_SITE || at == Z63_REC_STOP_SITE ||
+            at == Z63_REC_RESOLVE_SITE || at == Z63_REC_DRAIN_SITE ||
+            at == Z63_REC_CANCEL_SITE || at == Z63_REC_ERROR_SITE ||
+            at == Z63_REC_H26X_WAIT_SITE || at == Z63_REC_PRORES_WAIT_SITE)
+            return (const uint8_t *)&af_route;
         if (at == Z63_AF_TEMP_DIGITAL_STEP) return (const uint8_t *)&digital_step;
         if (at == Z63_AF_TEMP_ADC_STEP) return (const uint8_t *)&adc_step;
         if (at == Z63_AF_TEMP_LEVEL_GET) return (const uint8_t *)&level_get;
