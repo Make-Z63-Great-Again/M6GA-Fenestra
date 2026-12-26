@@ -3,6 +3,48 @@
   "target": "z63-c201",
   "routes": [
     {
+      "site": "0x402e2df0",
+      "before": "0x94000765",
+      "link": true,
+      "symbol": "fx_z63_media_error_gate"
+    },
+    {
+      "site": "0x402e2fec",
+      "before": "0x940006e6",
+      "link": true,
+      "symbol": "fx_z63_media_error_gate"
+    },
+    {
+      "site": "0x402e3120",
+      "before": "0x94000699",
+      "link": true,
+      "symbol": "fx_z63_media_error_gate"
+    },
+    {
+      "site": "0x402e4168",
+      "before": "0x94000287",
+      "link": true,
+      "symbol": "fx_z63_media_error_gate"
+    },
+    {
+      "site": "0x402e44dc",
+      "before": "0x940001aa",
+      "link": true,
+      "symbol": "fx_z63_media_error_gate"
+    },
+    {
+      "site": "0x402e487c",
+      "before": "0x940000c2",
+      "link": true,
+      "symbol": "fx_z63_media_error_gate"
+    },
+    {
+      "site": "0x402e4b40",
+      "before": "0x94000011",
+      "link": true,
+      "symbol": "fx_z63_media_error_gate"
+    },
+    {
       "site": "0x405c6248",
       "before": "0x340000a0",
       "link": false,

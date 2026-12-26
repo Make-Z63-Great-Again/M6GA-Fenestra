@@ -391,7 +391,7 @@ uint64_t fx_port_system_dispatch(void *message, uint32_t sync) {
     uint32_t event = message ? *(const uint32_t *)((const uint8_t *)message + 32u) : UINT32_MAX;
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     /* Forward the event immediately. Only the loader drains workers, never Sysc. */
-    if (fx_port_loss_event(message, event) && fx_z63_app_ready()) media_lost(fx_port_state());
+    if (fx_port_loss_event(message, event)) media_lost(fx_z63_app_ready() ? fx_port_state() : 0);
     if (fx_port_media_removed() && event != FX_PORT_EVT_SHUTDOWN)
         return fx_port_hal()->comm.system_original(message, sync);
 #endif

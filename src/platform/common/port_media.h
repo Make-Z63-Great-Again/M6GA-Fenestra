@@ -11,14 +11,16 @@
 
 /* A replacement card must never inherit this Port's handles or dirty shadows. */
 extern _Atomic uint32_t fx_port_media_lost;
+extern char fx_port_media_drive;
 static inline int fx_port_media_removed(void) {
     return atomic_load_explicit(&fx_port_media_lost, memory_order_acquire) != 0u;
 }
 
 static inline int fx_port_primary_media_event(const void *msg, uint32_t event) {
     /* Only card messages carry the slot word. */
-    return msg && event >= 23u && event <= 28u &&
-        *(const uint32_t *)((const uint8_t *)msg + 40u) == 0u;
+    if (!msg || event < 23u || event > 28u) return 0;
+    uint32_t slot = *(const uint32_t *)((const uint8_t *)msg + 40u);
+    return (slot == 0u && fx_port_media_drive == 'A') || (slot == 1u && fx_port_media_drive == 'B');
 }
 
 static inline int fx_port_loss_event(const void *msg, uint32_t event) {
@@ -27,7 +29,9 @@ static inline int fx_port_loss_event(const void *msg, uint32_t event) {
 }
 
 static inline int fx_port_latch_loss(FxStartupService *startup) {
-    if (atomic_exchange_explicit(&fx_port_media_lost, 1u, memory_order_acq_rel)) return 0;
+    /* FileService may have latched loss before Sysc could request shutdown. */
+    if (atomic_exchange_explicit(&fx_port_media_lost, 1u, memory_order_acq_rel) &&
+        (!startup || fx_startup_service_shutting_down(startup))) return 0;
     if (startup) (void)fx_startup_service_begin_shutdown(startup);
     return 1;
 }

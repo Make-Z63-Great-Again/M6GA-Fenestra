@@ -708,6 +708,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
                                                      application_identity=app_id, services=services)
     desc = target_build_descriptor(target)
     z63_ms_sources = (
+        'src/platform/z63_c201/z63_media.c',
         'src/platform/z63_c201/module_services/services.c',
         'src/platform/z63_c201/module_services/gates.S',
         'src/platform/z63_c201/module_services/language.c',

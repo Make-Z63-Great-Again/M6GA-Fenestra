@@ -40,6 +40,7 @@ extern _Atomic uint32_t fx_card_port_phase;
 #define STATE_W(alias) ((_Atomic uintptr_t *)((alias) + 8u))
 
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
+char fx_port_media_drive;
 extern void fx_z63_undo_begin(uintptr_t ctrl_alias);
 extern void fx_z63_undo_arm(uintptr_t alias_base, const uintptr_t *pva, const uint16_t *rp, size_t mapped);
 extern FxResult fx_z63_claim_code_page(uintptr_t page_va, uint32_t executable);
@@ -135,6 +136,11 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
         return FX_INTERRUPTED;
     if (atomic_load_explicit(&fx_card_port_phase, memory_order_acquire))
         return FX_STATE;
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    /* Publish the Core's boot letter before any route can run on FileService. */
+    fx_port_media_drive = boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES && boot->boot_drive
+        ? (char)boot->boot_drive : 'A';
+#endif
     const uintptr_t ctrl_alias = (boot && boot->bytes >= FX_CARD_BOOT_V2_MIN_BYTES && boot->alias_address)
         ? (uintptr_t)boot->alias_address : FX_ACTIVE_ALIAS();
     FxResult result = fx_card_boot_ensure_alias(FX_BOOT_CONTROL_ADDRESS, ctrl_alias);
