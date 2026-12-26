@@ -5,6 +5,14 @@
 extern uint32_t fx_z63_log_stock_nctg_tag(void *src, void *dst);
 extern uint32_t fx_z63_log_stock_nctg_name(void *src, void *dst);
 
+#ifdef FX_CARD_PORT_INPUTS
+typedef struct {
+    uint64_t gate;
+    uint32_t site, before, link, reserved;
+} FxPortRoute;
+#include "card_port_routes.h"
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Route verification table (12 sites owned by video_color_svc)        */
 /* ------------------------------------------------------------------ */
@@ -37,6 +45,49 @@ uint32_t fx_z63_video_color_routes_check(int32_t *detail)
     if (detail)
         *detail = 0;
     return FW_ROUTE_READY;
+}
+
+int vc_i_live_log_detect(void)
+{
+    if (!fx_z63_app_ready())
+        return FX_Z63_LOG_CURVE_ERR_MAPPING;
+    for (unsigned i = 0; i < FX_Z63_LOG_CURVE_SLOT_COUNT; ++i)
+        if (FW_AT(uint32_t, k_vc_sites[i].at) != k_vc_sites[i].stock)
+            return vc_i_log_hooks_ready() ? (int)fx_z63_log_pipeline_active_type()
+                                          : FX_Z63_LOG_CURVE_ERR_PREIMAGE;
+    return FX_Z63_LOG_CURVE_NLOG;
+}
+
+/* A BL to another owner is not a usable copy hook. Check the installed PIE
+ * veneer against the generated route table before publishing any rows. */
+int vc_i_log_hooks_ready(void)
+{
+#ifndef FX_CARD_PORT_INPUTS
+    return 0;
+#else
+    if (fx_z63_video_color_routes_check(0) != FW_ROUTE_READY)
+        return 0;
+    for (unsigned i = 0; i < FX_Z63_LOG_CURVE_SLOT_COUNT; ++i) {
+        const uint64_t site = k_vc_sites[i].at;
+        const uint32_t word = FW_AT(uint32_t, site);
+        if (word >> 26 != 0x25u)
+            return 0;
+        const int32_t delta = (int32_t)(word << 6) >> 4;
+        const volatile uint32_t *v = (const volatile uint32_t *)fw_view(site + delta, 24u);
+        if (!v || ((site + delta) & 7u) || v[0] != 0xa9bf47f0u ||
+            v[1] != 0x58000070u || v[2] != 0xd61f0200u)
+            return 0;
+        const uint64_t gate = v[4] | ((uint64_t)v[5] << 32);
+        const size_t count = sizeof fx_card_port_routes / sizeof fx_card_port_routes[0];
+        size_t j = 0;
+        while (j < count && fx_card_port_routes[j].site != site)
+            ++j;
+        if (j == count || !gate || !fx_card_port_routes[j].link || fx_card_port_routes[j].gate != gate ||
+            fx_card_port_routes[j].before != k_vc_sites[i].stock)
+            return 0;
+    }
+    return 1;
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -235,7 +286,8 @@ void fx_z63_log_pipeline_sync(uint32_t type)
 
 uint32_t fx_z63_log_pipeline_active_type(void)
 {
-    return atomic_load_explicit(&s_active_type, memory_order_acquire);
+    const uint32_t type = vc_i_live_log_type();
+    return type ? type : atomic_load_explicit(&s_active_type, memory_order_acquire);
 }
 
 void vc_i_pipe_reset(void)
@@ -248,11 +300,15 @@ void vc_i_pipe_reset(void)
 /* View Assist double-buffered slot & independent photo_log cache      */
 /* ------------------------------------------------------------------ */
 
-static uint8_t s_va_records[2][FX_Z63_VIDEO_COLOR_VA_BYTES];
+static struct {
+    uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES];
+    uint64_t slots[3];
+    uint32_t file_type;
+} s_va_records[2];
+static uint32_t s_va_next;
 static _Atomic uint32_t s_va_active = VC_VA_NONE;
 static _Atomic uint32_t s_va_generation = 1u;
 static _Atomic uint32_t s_pure_log_type;
-static uint64_t s_va_published_slots[3];
 
 static FxZ63PhotoLogCache s_photo_slots[2];
 static _Atomic uint32_t s_photo_active = VC_VA_NONE;
@@ -263,10 +319,16 @@ uint32_t vc_i_va_active_get(void)
     return atomic_load_explicit(&s_va_active, memory_order_acquire);
 }
 
-void vc_i_va_publish_staged(uint32_t old_va_active, const uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES])
+void vc_i_va_publish_staged(uint32_t file_type, const uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES])
 {
-    const uint32_t target = old_va_active <= 1u ? (old_va_active ^ 1u) : 0u;
-    memcpy(s_va_records[target], record, FX_Z63_VIDEO_COLOR_VA_BYTES);
+    const uint32_t target = s_va_next;
+    s_va_next ^= 1u;
+    uint8_t *dst = s_va_records[target].record;
+    memcpy(dst, record, FX_Z63_VIDEO_COLOR_VA_BYTES);
+    s_va_records[target].file_type = file_type;
+    s_va_records[target].slots[0] = (uintptr_t)dst;
+    s_va_records[target].slots[1] = (uintptr_t)(dst + 0x18u);
+    s_va_records[target].slots[2] = (uintptr_t)(dst + 0x98u);
     atomic_store_explicit(&s_va_active, target, memory_order_release);
     atomic_fetch_add_explicit(&s_va_generation, 1u, memory_order_release);
 }
@@ -285,6 +347,7 @@ void vc_i_va_restore_active(uint32_t old_va_active)
 
 void vc_i_va_reset(void)
 {
+    s_va_next = 0u;
     memset(s_va_records, 0, sizeof(s_va_records));
     atomic_store_explicit(&s_va_active, VC_VA_NONE, memory_order_release);
     atomic_store_explicit(&s_va_generation, 1u, memory_order_release);
@@ -308,23 +371,22 @@ const uint8_t *fx_z63_video_color_view_assist_record(uint32_t *bytes, uint32_t *
     if (generation)
         *generation = atomic_load_explicit(&s_va_generation, memory_order_acquire);
     const uint32_t active = atomic_load_explicit(&s_va_active, memory_order_acquire);
-    return active <= 1u ? s_va_records[active] : 0;
+    return active <= 1u ? s_va_records[active].record : 0;
 }
 
 uint64_t fx_z63_view_assist_table(uint32_t table)
 {
-    if (table >= 3u || !fx_z63_service_master_allowed())
+    const uint32_t active = vc_i_va_active_get();
+    if (active > 1u || table >= 3u || !vc_i_log_format_active(s_va_records[active].file_type))
         return 0u;
-    uint32_t native = 0u, gen = 0u;
-    if (fx_z63_tone_state(FX_Z63_TONE_KEY_VIEW_ASSIST, &native, &gen) != FX_OK || native != 1u)
+    const volatile uint8_t *index = fw_view(Z63_VC_VA_INDEX_BYTE, 1u);
+    const volatile uint32_t *variant = (const volatile uint32_t *)fw_view(Z63_VC_VA_VARIANT_WORD, 4u);
+    if (!index || *index > 1u || !variant || *variant > 1u)
         return 0u;
-    uint32_t bytes = 0u;
-    const uint8_t *rec = fx_z63_video_color_view_assist_record(&bytes, &gen);
-    if (!rec || bytes != FX_Z63_VIDEO_COLOR_VA_BYTES)
+    uint32_t native = 0u;
+    if (fx_z63_tone_state(FX_Z63_TONE_KEY_VIEW_ASSIST, &native, 0) != FX_OK || native != 1u)
         return 0u;
-    const uint32_t offset = table == 0u ? 0u : (table == 1u ? 0x18u : 0x98u);
-    s_va_published_slots[table] = (uint64_t)(uintptr_t)(rec + offset);
-    return (uint64_t)(uintptr_t)&s_va_published_slots[table];
+    return (uintptr_t)&s_va_records[active].slots[table];
 }
 
 void vc_i_photo_log_stop(void)
@@ -366,19 +428,55 @@ FxResult fx_z63_video_color_photo_log_publish(const FxZ63PhotoLogCache *cache,
     return FX_OK;
 }
 
-uint32_t fx_z63_video_color_photo_log_clear(void)
+static uint32_t photo_log_clear_locked(void)
 {
-    if (!vc_i_lock_acquire())
-        return atomic_load_explicit(&s_photo_generation, memory_order_acquire);
     uint32_t gen = atomic_load_explicit(&s_photo_generation, memory_order_acquire);
     if (gen != UINT32_MAX) {
         ++gen;
         atomic_store_explicit(&s_photo_generation, gen, memory_order_release);
     }
     atomic_store_explicit(&s_photo_active, VC_VA_NONE, memory_order_release);
+    return gen;
+}
+
+uint32_t fx_z63_video_color_photo_log_clear(void)
+{
+    if (!vc_i_lock_acquire())
+        return atomic_load_explicit(&s_photo_generation, memory_order_acquire);
+    const uint32_t gen = photo_log_clear_locked();
     vc_i_lock_release();
     return gen;
 }
+
+/* camera.video.photo_log v1 publishes a cache, distinct from camera.photo.log SET. */
+static FxResult video_photo_log_call(FxPlatformOwner *owner, uint32_t op,
+                                     const FxServiceRequest *q, FxServiceReply *a)
+{
+    if (!owner || !q || !a)
+        return FX_ARGUMENT;
+    a->bytes = 0u;
+    if (op == 1u && !q->bytes) {
+        if (!vc_i_lock_acquire())
+            return FX_BUSY;
+        a->value[0] = photo_log_clear_locked();
+        vc_i_lock_release();
+        return FX_OK;
+    }
+    FxZ63PhotoLogCache cache;
+    if (op || q->bytes != sizeof(cache))
+        return FX_ARGUMENT;
+    memcpy(&cache, q->data, sizeof(cache));
+    if (cache.enable && !video_feature_on(Z63_FEATURE_VIDEO_COLOR_LUT))
+        return FX_CAPABILITY;
+    uint32_t gen = 0u;
+    FxResult result = fx_z63_video_color_photo_log_publish(&cache, &gen);
+    a->value[0] = gen;
+    return result;
+}
+
+const FxZ63ModuleService fx_z63_video_photo_log_service = {
+    .call = video_photo_log_call, .stop = vc_i_photo_log_stop,
+};
 
 const FxZ63PhotoLogCache *fx_z63_video_color_photo_log_active(uint32_t *generation)
 {

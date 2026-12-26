@@ -28,6 +28,16 @@ static int vc_log_custom_supported(uint32_t file_type, uint32_t log_type)
             log_type == FX_Z63_LOG_CURVE_LOG3G10);
 }
 
+int vc_i_log_format_active(uint32_t file_type)
+{
+    uint32_t current, tone;
+    return video_feature_on(Z63_FEATURE_VIDEO_COLOR_LUT) &&
+           fx_z63_tone_state(FX_Z63_TONE_KEY_FILE_TYPE, &current, 0) == FX_OK &&
+           current == file_type &&
+           fx_z63_tone_state(vc_log_tone_key(current), &tone, 0) == FX_OK &&
+           tone == FX_Z63_VIDEO_COLOR_TONE_LOG;
+}
+
 /* ------------------------------------------------------------------ */
 /* Transaction state & thin UI projection/mailbox                      */
 /* ------------------------------------------------------------------ */
@@ -44,6 +54,7 @@ static uint32_t s_old_tone_key, s_old_tone, s_tone_generation;
 static uint32_t s_old_va_active;
 static uint32_t s_commit_log_type;
 static uint32_t s_tone_applied;
+static uint32_t s_use_hooks;
 
 static FxZ63VideoColorView s_ui_view;
 static uint32_t s_ui_sequence;
@@ -95,11 +106,14 @@ static FxResult log_result(int rc)
 
 static FxResult rollback_color_after_tone(uint32_t tone_generation)
 {
-    FxResult overall = fx_z63_log_curve_rollback(0, &s_log_snapshot) == 0
-                           ? FX_OK : FX_INTEGRITY;
+    vc_i_live_log_publish(0);
+    FxResult overall = FX_OK;
+    if (!s_use_hooks && fx_z63_log_curve_rollback(0, &s_log_snapshot) != 0)
+        overall = FX_INTEGRITY;
     if (s_tone_applied) {
         uint32_t restored_gen = 0u;
-        if (fx_z63_tone_apply(s_old_tone_key, s_old_tone, tone_generation, 1,
+        if (!video_recorder_ready() || fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE ||
+            fx_z63_tone_apply(s_old_tone_key, s_old_tone, tone_generation, 1,
                               &restored_gen) != FX_OK)
             overall = FX_INTEGRITY;
         else
@@ -120,7 +134,8 @@ static FxResult rollback_color_after_tone(uint32_t tone_generation)
         s_committed = 1u;
         s_fault = 1u;
         s_tone_generation = tone_generation;
-        (void)fx_z63_log_curve_restore(0, FX_Z63_LOG_CURVE_NLOG);
+        if (!s_use_hooks)
+            (void)fx_z63_log_curve_restore(0, FX_Z63_LOG_CURVE_NLOG);
         fx_z63_log_pipeline_sync(FX_Z63_LOG_CURVE_NLOG);
         vc_i_pure_log_set(0u);
     }
@@ -129,7 +144,7 @@ static FxResult rollback_color_after_tone(uint32_t tone_generation)
 
 static FxResult rollback_curve_only(FxResult cause)
 {
-    if (fx_z63_log_curve_rollback(0, &s_log_snapshot) != 0) {
+    if (!s_use_hooks && fx_z63_log_curve_rollback(0, &s_log_snapshot) != 0) {
         s_committed = 1u;
         s_fault = 1u;
         s_tone_applied = 0u;
@@ -191,6 +206,10 @@ static FxResult color_stage_curve(const FxServiceRequest *q)
     if (curve.curve_kind == FX_Z63_VIDEO_COLOR_CURVE_CUSTOM &&
         curve.name_kind == FX_Z63_VIDEO_COLOR_NAME_LUT && !curve.name[0])
         return FX_ARGUMENT;
+    if (curve.curve_kind == FX_Z63_VIDEO_COLOR_CURVE_CUSTOM)
+        for (unsigned i = 0; i < FX_Z63_VIDEO_COLOR_POINTS; ++i)
+            if (curve.curve[i] > 0x7fffu)
+                return FX_ARGUMENT;
     s_curve = curve;
     s_curve_staged = 1u;
     return FX_OK;
@@ -231,11 +250,20 @@ static FxResult color_commit_validate(const FxServiceRequest *q, FxZ63VideoColor
         return FX_STATE;
     if (out->log_type != FX_Z63_LOG_CURVE_NLOG && !s_curve_staged)
         return FX_STATE;
+    if (s_curve_staged && s_curve.type != out->log_type)
+        return FX_ARGUMENT;
+    /* The plugin uses the S-Log3 slot for a derived N-Log recording LUT. */
+    if (s_va_staged && s_va.log_type != out->log_type &&
+        !(s_va.log_type == FX_Z63_LOG_CURVE_NLOG && out->log_type == FX_Z63_LOG_CURVE_SLOG3 &&
+          s_curve.curve_kind == FX_Z63_VIDEO_COLOR_CURVE_CUSTOM &&
+          s_curve.name_kind == FX_Z63_VIDEO_COLOR_NAME_LUT))
+        return FX_ARGUMENT;
     if (fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE)
         return FX_BUSY;
     if (s_generation == UINT32_MAX)
         return FX_BUDGET;
-    if (!vc_i_log_io_valid())
+    if (!video_feature_on(Z63_FEATURE_VIDEO_COLOR_LUT) || !video_recorder_ready() ||
+        (!vc_i_log_io_valid() && !vc_i_log_hooks_ready()))
         return FX_CAPABILITY;
     return FX_OK;
 }
@@ -243,14 +271,13 @@ static FxResult color_commit_validate(const FxServiceRequest *q, FxZ63VideoColor
 static FxResult color_commit_apply(const FxZ63VideoColorCommit *commit, uint32_t tone_key,
                                    uint32_t old_tone, uint32_t old_tone_gen, FxServiceReply *a)
 {
-    const uint32_t old_va_active = vc_i_va_active_get();
     s_commit_log_type = commit->log_type;
     s_old_tone_key = tone_key;
     s_old_tone = old_tone;
-    s_old_va_active = old_va_active;
+    s_old_va_active = vc_i_va_active_get();
     s_tone_applied = 0u;
 
-    FxResult result = apply_color_curve_locked();
+    FxResult result = s_use_hooks ? FX_OK : apply_color_curve_locked();
     if (result != FX_OK)
         return rollback_curve_only(result);
 
@@ -262,26 +289,30 @@ static FxResult color_commit_apply(const FxZ63VideoColorCommit *commit, uint32_t
     s_tone_applied = 1u;
     s_tone_generation = tone_gen;
 
-    if (s_va_staged)
-        vc_i_va_publish_staged(old_va_active, s_va.record);
-    else
-        vc_i_va_clear_active();
-
     uint32_t obs_tone = 0u, obs_gen = 0u;
-    const int slots_ok = fx_z63_log_curve_verify_slots(0, commit->log_type) == 0;
+    const int slots_ok = s_use_hooks ? vc_i_log_hooks_ready() :
+        fx_z63_log_curve_verify_slots(0, commit->log_type) == 0;
     const int tone_ok = fx_z63_tone_state(tone_key, &obs_tone, &obs_gen) == FX_OK &&
                         obs_tone == FX_Z63_VIDEO_COLOR_TONE_LOG &&
                         obs_gen == tone_gen;
-    if (!slots_ok || !tone_ok) {
+    if (!slots_ok || !tone_ok || !vc_i_log_format_active(commit->file_type)) {
         (void)rollback_color_after_tone(tone_gen);
         return FX_INTEGRITY;
     }
 
+    if (s_va_staged)
+        vc_i_va_publish_staged(commit->file_type, s_va.record);
+    else
+        vc_i_va_clear_active();
     s_committed = 1u;
     s_fault = 0u;
     s_curve_staged = 0u;
     s_va_staged = 0u;
-    fx_z63_log_pipeline_sync(commit->log_type);
+    /* The static memcpy hooks own only curve rows, never M1 or metadata. */
+    if (s_use_hooks)
+        vc_i_live_log_publish(commit->log_type ? &s_curve : 0);
+    else
+        fx_z63_log_pipeline_sync(commit->log_type);
     vc_i_pure_log_set(
         s_curve.curve_kind == FX_Z63_VIDEO_COLOR_CURVE_CUSTOM &&
         s_curve.name_kind == FX_Z63_VIDEO_COLOR_NAME_LUT ? 0u : commit->log_type);
@@ -297,13 +328,19 @@ static FxResult color_commit(const FxServiceRequest *q, FxServiceReply *a)
     FxResult result = color_commit_validate(q, &commit);
     if (result != FX_OK)
         return result;
-    if (fx_z63_log_curve_detect(0) < 0)
-        return FX_INTEGRITY;
-    if (fx_z63_log_curve_snapshot(0, &s_log_snapshot) != 0)
+    uint32_t file_type;
+    if (fx_z63_tone_state(FX_Z63_TONE_KEY_FILE_TYPE, &file_type, 0) != FX_OK)
+        return FX_IO;
+    if (file_type != commit.file_type)
+        return FX_STALE;
+    s_use_hooks = !vc_i_log_io_valid();
+    if (!s_use_hooks && (fx_z63_log_curve_detect(0) < 0 ||
+                         fx_z63_log_curve_snapshot(0, &s_log_snapshot) != 0))
         return FX_INTEGRITY;
     const uint32_t tone_key = vc_log_tone_key(commit.file_type);
     uint32_t old_tone = 0u, old_tone_gen = 0u;
-    if (fx_z63_tone_state(tone_key, &old_tone, &old_tone_gen) != FX_OK)
+    if (fx_z63_tone_state(tone_key, &old_tone, &old_tone_gen) != FX_OK ||
+        old_tone > FX_Z63_VIDEO_COLOR_TONE_LOG)
         return FX_IO;
     return color_commit_apply(&commit, tone_key, old_tone, old_tone_gen, a);
 }
@@ -317,6 +354,8 @@ static FxResult color_restore_locked(void)
         s_tone_applied = 0u;
         return FX_OK;
     }
+    if (!video_recorder_ready() || fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE)
+        return FX_BUSY;
     return rollback_color_after_tone(s_tone_generation);
 }
 
@@ -489,6 +528,8 @@ void fx_z63_video_color_reset(void)
     s_tone_generation = 0u;
     s_old_va_active = VC_VA_NONE;
     s_commit_log_type = 0u;
+    s_use_hooks = 0u;
+    vc_i_live_log_publish(0);
     s_tone_applied = 0u;
     vc_i_va_reset();
     vc_i_photo_log_reset();

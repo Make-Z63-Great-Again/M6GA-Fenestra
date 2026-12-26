@@ -85,6 +85,47 @@ const uint16_t *fx_z63_log_curve_base(uint32_t type)
     return k_nlog_curve;
 }
 
+/* Static PIE copy hooks only publish data. Retain the previous rows across a switch. */
+typedef struct {
+    uint32_t type;
+    uint16_t rgb[FX_Z63_VIDEO_COLOR_POINTS], nlg[FX_Z63_VIDEO_COLOR_POINTS];
+} LogRows;
+static _Atomic(const LogRows *) s_live_rows;
+
+void vc_i_live_log_publish(const FxZ63VideoColorCurve *curve)
+{
+    static LogRows buffers[2];
+    static unsigned next;
+    LogRows *rows = 0;
+    if (curve) {
+        rows = &buffers[next];
+        next ^= 1u;
+        rows->type = curve->type;
+        const void *src = curve->curve_kind == FX_Z63_VIDEO_COLOR_CURVE_STOCK
+            ? (const void *)fx_z63_log_curve_base(curve->type) : (const void *)curve->curve;
+        memcpy(rows->rgb, src, sizeof(rows->rgb));
+        for (unsigned i = 0; i < FX_Z63_VIDEO_COLOR_POINTS; ++i)
+            rows->nlg[i] = rows->rgb[i] >> 3;
+    }
+    atomic_store_explicit(&s_live_rows, rows, memory_order_release);
+}
+
+uint32_t vc_i_live_log_type(void)
+{
+    const LogRows *rows = atomic_load_explicit(&s_live_rows, memory_order_acquire);
+    return rows ? rows->type : 0u;
+}
+
+const uint16_t *vc_i_log_copy_row(uint64_t src, uint64_t bytes, uint32_t nlg)
+{
+    const LogRows *rows = atomic_load_explicit(&s_live_rows, memory_order_acquire);
+    if (!rows || bytes != sizeof(rows->rgb) ||
+        src != (nlg ? Z63_VC_LOG_NLG_ROW1 : Z63_VC_LOG_NLOG_ROW0) ||
+        !vc_i_log_format_active(FX_Z63_VIDEO_COLOR_FILE_H265_10))
+        return 0;
+    return nlg ? rows->nlg : rows->rgb;
+}
+
 /* ------------------------------------------------------------------ */
 /* AArch64 dual-cave / 3-slot log_curve backend (z63.log_curve v1)     */
 /* ------------------------------------------------------------------ */
@@ -320,7 +361,9 @@ static int build_cave(uint32_t type, uint64_t cave_base,
 int fx_z63_log_curve_detect(const FxZ63LogCurveIo *io)
 {
     io = resolve_io(io);
-    if (!io || !io->read32)
+    if (!io)
+        return vc_i_live_log_detect();
+    if (!io->read32)
         return FX_Z63_LOG_CURVE_ERR_PREIMAGE;
     LogSlot slots[FX_Z63_LOG_CURVE_SLOT_COUNT];
     fill_slots(slots, Z63_VC_LOG_CAVE_LOG3G10);
@@ -333,6 +376,31 @@ int fx_z63_log_curve_detect(const FxZ63LogCurveIo *io)
         return (int)FX_Z63_LOG_CURVE_SLOG3;
     return FX_Z63_LOG_CURVE_ERR_PREIMAGE;
 }
+
+/* z63.log_curve v1 DETECT has no payload. It must not acquire the v2 writer. */
+static FxResult log_curve_query(uint32_t op, FxPlatformOwner *owner, uint64_t token,
+                                const FxServiceRequest *q, FxServiceReply *a)
+{
+    if (!owner || !token)
+        return FX_ARGUMENT;
+    if (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
+        return FX_OK;
+    if (op != FX_RESOURCE_CALL || !q || !a || q->bytes || q->arg[2] || q->arg[3])
+        return FX_ARGUMENT;
+    if (!fx_z63_app_ready() || !fx_z63_service_master_allowed())
+        return FX_CAPABILITY;
+    if (!vc_i_lock_acquire())
+        return FX_BUSY;
+    const int type = fx_z63_log_curve_detect(0);
+    vc_i_lock_release();
+    if (type < 0)
+        return FX_INTEGRITY;
+    a->bytes = 0u;
+    a->value[0] = (uint32_t)type;
+    return FX_OK;
+}
+
+const FxZ63ModuleService fx_z63_log_curve_query_service = {.shared = log_curve_query};
 
 int fx_z63_log_curve_snapshot(const FxZ63LogCurveIo *io, FxZ63LogCurveSnapshot *out)
 {

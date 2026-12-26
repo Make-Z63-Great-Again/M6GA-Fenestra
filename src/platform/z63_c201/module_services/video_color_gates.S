@@ -27,6 +27,34 @@
 .Lafter_\@:
 .endm
 
+/* C2.01 reuses x22/x19/x20 for the other five RGB copies. */
+.macro LOG_COPY_GATE name, nlg
+.p2align 2
+.global \name
+.type \name,%function
+\name:
+    stp x0, x1, [sp, #-0x20]!
+    stp x2, x30, [sp, #0x10]
+    mov x0, x1
+    mov x1, x2
+    mov w2, #\nlg
+    bl vc_i_log_copy_row
+    cbz x0, 1f
+    str x0, [sp, #8]
+    .if !\nlg
+    mov x22, x0
+    mov x19, x0
+    mov x20, x0
+    .endif
+1:
+    ldp x2, x30, [sp, #0x10]
+    ldp x0, x1, [sp], #0x20
+    PIE_JUMP Z63_VC_STOCK_MEMCPY
+.size \name, .-\name
+.endm
+LOG_COPY_GATE fx_z63_log_rgb_copy_gate, 0
+LOG_COPY_GATE fx_z63_log_nlg_copy_gate, 1
+
 /* Wraps BL 0x4111CD60 at Z63_VC_LOG_M1_SITE0 (0x4111C7A8) / SITE1 (0x4111EA5C). */
 .p2align 2
 .global fx_z63_log_m1_gate
@@ -242,19 +270,14 @@ fx_z63_view_assist_curves_gate:
     mov w0, #0
     bl fx_z63_view_assist_table
     cbz x0, 1f
-    ldr x0, [x0]
-    str x0, [sp, #0xb0]
+    /* The three adjacent slots must all come from the same publication. */
+    ldr x1, [x0]
+    str x1, [sp, #0xb0]
+    add x1, x0, #8
+    str x1, [sp, #0x98]
+    add x1, x0, #16
+    str x1, [sp, #0x90]
 1:
-    mov w0, #1
-    bl fx_z63_view_assist_table
-    cbz x0, 2f
-    str x0, [sp, #0x98]
-2:
-    mov w0, #2
-    bl fx_z63_view_assist_table
-    cbz x0, 3f
-    str x0, [sp, #0x90]
-3:
     ldr x16, [sp, #0xa8]
     msr nzcv, x16
     ldp x0, x1, [sp, #0x00]

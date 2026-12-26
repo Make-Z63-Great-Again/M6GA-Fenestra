@@ -6,6 +6,8 @@
 #include "firmware.h"
 #include "recording_state.h"
 #include "video_color_addrs.h"
+#include "video_color_ready.h"
+#include "../z63_ext_abi.h"
 #include "port_video_color.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
@@ -23,7 +25,13 @@ void vc_i_log_io_reset(void);
 
 /* View Assist, photo_log cache & pipeline internal helpers (owned by video_color_pipe.c) */
 uint32_t vc_i_va_active_get(void);
-void vc_i_va_publish_staged(uint32_t old_va_active, const uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES]);
+int vc_i_log_format_active(uint32_t file_type);
+int vc_i_log_hooks_ready(void);
+int vc_i_live_log_detect(void);
+uint32_t vc_i_live_log_type(void);
+void vc_i_live_log_publish(const FxZ63VideoColorCurve *curve);
+const uint16_t *vc_i_log_copy_row(uint64_t src, uint64_t bytes, uint32_t nlg);
+void vc_i_va_publish_staged(uint32_t file_type, const uint8_t record[FX_Z63_VIDEO_COLOR_VA_BYTES]);
 void vc_i_va_clear_active(void);
 void vc_i_va_restore_active(uint32_t old_va_active);
 void vc_i_va_reset(void);
