@@ -36,10 +36,14 @@ HARNESS = r'''
 #include "port_desqueeze.h"
 
 extern const FxZ63ModuleService fx_z63_nlog_nr_service;
+extern const FxZ63ModuleService fx_z63_legacy_tone_service;
 extern const FxZ63ModuleService fx_z63_desqueeze_service;
 
 /* Shared test hooks for firmware.h & services.h */
 static int g_master_on = 1;
+static int g_ready = 1, g_nr_gate = 1;
+int fx_z63_app_ready(void) { return g_ready; }
+int fx_test_video_gate(uint32_t id) { return id == 18u && g_nr_gate; }
 static uint32_t g_route_word = 0x14000000u; /* synthetic B instruction = FW_ROUTE_READY */
 static uint64_t g_lv_window = 0u;
 static uint32_t g_lv_mode = 8u;
@@ -69,20 +73,30 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
 /* Host stubs for nlog_nr stock calls */
 static uint32_t g_r115_ret = 2u;
 static uint32_t g_stock_level = 3u;
+static uint32_t g_menu_level = 3u;
 static uint32_t g_file_type = 3u;
 static uint32_t g_last_set_key = 0u, g_last_set_val = 0u, g_set_calls = 0u;
 
 uint32_t fx_z63_nlog_nr_stock_r115(uint32_t key) { (void)key; return g_r115_ret; }
 uint32_t fx_z63_nlog_nr_stock_level(uint32_t key) { (void)key; return g_stock_level; }
 uint32_t fx_z63_nlog_nr_video_get(uint32_t key, uint32_t *value) {
+    if (key == 0x40000301u && value && g_menu_level < 4u) { *value = g_menu_level; return 1u; }
     if (key == 0x06000f06u && value) { *value = g_file_type; return 1u; }
     return 0u;
 }
 uint32_t fx_z63_nlog_nr_video_set(uint32_t key, uint32_t value) {
     g_last_set_key = key;
     g_last_set_val = value;
+    g_menu_level = value;
     g_set_calls++;
     return 1u;
+}
+
+uint32_t fx_z63_vc_native_get(uint32_t key, uint32_t *value) {
+    return fx_z63_nlog_nr_video_get(key, value);
+}
+uint32_t fx_z63_vc_native_set(uint32_t key, uint32_t value) {
+    return fx_z63_nlog_nr_video_set(key, value);
 }
 
 /* Host stubs for desqueeze stock calls */
@@ -181,6 +195,30 @@ static void test_nlog_nr(void) {
     plan.mirror_level = 3u;
     memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
     memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    /* A plan must never turn stop into a write to a plugin-selected setting. */
+    bad = plan;
+    bad.level_key = plan.file_type_key;
+    memcpy(q.data, &bad, sizeof(bad));
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_ARGUMENT);
+    bad = plan;
+    bad.frame_tone = 1u;
+    memcpy(q.data, &bad, sizeof(bad));
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_ARGUMENT);
+    memcpy(q.data, &plan, sizeof(plan));
+    g_ready = 0;
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_ready = 1;
+    g_nr_gate = 0;
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_nr_gate = 1;
+    g_route_word = Z63_NLOG_NR_FRAME_STOCK;
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_route_word = 0x14000000u;
+    fx_z63_recording_begin();
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_BUSY);
+    fx_z63_recording_stopped();
+    fx_z63_nlog_nr_service.stop();
+    assert(!g_set_calls);
     assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
 
     FxZ63NlogNrMirror mir = {0};
@@ -237,6 +275,51 @@ static void test_nlog_nr(void) {
     fx_z63_nlog_nr_mirror_state(&mir);
     assert(mir.allowed == 0u && mir.selected == 0u && mir.level == FX_Z63_NLOG_NR_OFF);
     assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 2u);
+
+    /* Respect a native change and never guess after a failed read. */
+    assert(fx_z63_nlog_nr_apply(1u) == -1);
+    memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    g_menu_level = 2u;
+    assert(fx_z63_nlog_nr_clear() == FX_OK && g_menu_level == 2u && g_set_calls == 1u);
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    g_menu_level = 99u;
+    assert(fx_z63_nlog_nr_clear() == FX_IO && g_set_calls == 1u);
+
+    /* The NR plugin opens the 4-byte z63.tone ABI before configuring the hooks. */
+    uint32_t kv[] = {0x40000301u, 0u}, value;
+    g_menu_level = 2u;
+    q.bytes = sizeof(kv); memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 0u, &q, &a) == FX_OK && a.bytes == 4u);
+    memcpy(&value, a.data, 4u);
+    assert(value == 2u);
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_CAPABILITY);
+    kv[0] = 0x06000f06u; memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 0u, &q, &a) == FX_OK && a.bytes == 4u);
+    memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    kv[0] = 0x40000301u; kv[1] = 4u; q.bytes = sizeof(kv); memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_ARGUMENT);
+    kv[1] = 3u; memcpy(q.data, kv, sizeof(kv));
+    FxPlatformOwner stale = {.owner = 1u, .generation = 2u};
+    assert(fx_z63_legacy_tone_service.call(&stale, 1u, &q, &a) == FX_CAPABILITY);
+    fx_z63_recording_begin();
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_BUSY && g_set_calls == 1u);
+    fx_z63_recording_stopped();
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 3u);
+    g_nr_gate = 0;
+    assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 2u);
+    kv[1] = 1u; memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 1u);
+    g_nr_gate = 1;
+    plan.rollback_valid = 0u;
+    plan.mirror_level = 1u;
+    memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    kv[1] = 2u; q.bytes = sizeof(kv); memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 2u);
+    fx_z63_nlog_nr_service.stop();
+    assert(g_menu_level == 1u);
 
     /* route check detects stock word = FW_ROUTE_FAILED */
     g_route_word = Z63_NLOG_NR_R115_STOCK;
@@ -420,6 +503,7 @@ class NlogNrDesqueezeModuleServiceTests(unittest.TestCase):
                 clang, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                 *inc_flags,
                 str(MS / 'nlog_nr.c'),
+                str(MS / 'video_tone_svc.c'),
                 str(MS / 'desqueeze.c'),
                 str(MS / 'desqueeze_ops.c'),
                 str(MS / 'recording_state.c'),

@@ -4,7 +4,9 @@
 #include "firmware.h"
 #include "recording_state.h"
 #include "nlog_nr_addrs.h"
+#include "video_color_ready.h"
 #include "port_nlog_nr.h"
+#include "port_video_color.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
@@ -38,9 +40,8 @@ static uint32_t stock_video_set(uint32_t key, uint32_t value) { return fx_z63_nl
 #endif
 
 typedef struct {
-    _Atomic uint32_t active, r115_stock_result, r115_key0, r115_key1;
-    _Atomic uint32_t frame_tone, file_type_key, file_type0, file_type1;
-    _Atomic uint32_t level_key, level_count, rollback_level, rollback_valid;
+    _Atomic uint32_t owner, generation;
+    _Atomic uint32_t active, rollback_level, rollback_valid;
     _Atomic uint32_t mirror_allowed, mirror_selected, mirror_level;
 } NlogNrPlanState;
 
@@ -75,18 +76,22 @@ uint32_t fx_z63_nlog_nr_routes_check(int32_t *detail)
     return FW_ROUTE_READY;
 }
 
-static FxResult nlog_nr_configure(const FxZ63NlogNrPlan *plan)
+static FxResult nlog_nr_configure(const FxPlatformOwner *owner, const FxZ63NlogNrPlan *plan)
 {
-    if (!plan || plan->reserved ||
+    if (!owner || plan->reserved ||
         plan->active > 1u || plan->rollback_valid > 1u ||
         plan->mirror_allowed > 1u || plan->mirror_selected > 1u)
         return FX_ARGUMENT;
-    if (plan->level_count > 16u)
+    if (plan->level_count > FX_Z63_NLOG_NR_COUNT ||
+        (plan->level_key && plan->level_key != Z63_NLOG_NR_LEVEL))
         return FX_ARGUMENT;
     if (plan->active &&
-        (!plan->r115_stock_result || !plan->r115_key0 || !plan->r115_key1 ||
-         !plan->file_type_key || plan->file_type0 == plan->file_type1 ||
-         !plan->level_key || !plan->level_count))
+        (plan->r115_stock_result != FX_Z63_VIDEO_COLOR_TONE_LOG ||
+         plan->frame_tone != FX_Z63_VIDEO_COLOR_TONE_LOG ||
+         plan->r115_key0 != Z63_NLOG_NR_TONE_H265 || plan->r115_key1 != Z63_NLOG_NR_TONE_PRORES ||
+         plan->file_type_key != Z63_NLOG_NR_FILE_TYPE || plan->file_type0 != FX_Z63_VIDEO_COLOR_FILE_H265_10 ||
+         plan->file_type1 != FX_Z63_VIDEO_COLOR_FILE_PRORES ||
+         plan->level_key != Z63_NLOG_NR_LEVEL || plan->level_count != FX_Z63_NLOG_NR_COUNT))
         return FX_ARGUMENT;
     if (plan->rollback_valid &&
         (plan->rollback_level >= plan->level_count || !plan->level_key))
@@ -94,19 +99,17 @@ static FxResult nlog_nr_configure(const FxZ63NlogNrPlan *plan)
     if (plan->mirror_selected &&
         (!plan->mirror_allowed || plan->mirror_level >= plan->level_count))
         return FX_ARGUMENT;
+    if (plan->active && (!video_feature_on(Z63_NLOG_NR_FEATURE_ID) ||
+        !video_recorder_ready() || fx_z63_nlog_nr_routes_check(0) != FW_ROUTE_READY))
+        return FX_CAPABILITY;
+    if (record_busy() && (plan->active || plan_word(&s_plan.active)))
+        return FX_BUSY;
 
-    atomic_store_explicit(&s_plan.r115_stock_result,
-                          plan->r115_stock_result, memory_order_release);
-    atomic_store_explicit(&s_plan.r115_key0, plan->r115_key0, memory_order_release);
-    atomic_store_explicit(&s_plan.r115_key1, plan->r115_key1, memory_order_release);
-    atomic_store_explicit(&s_plan.frame_tone, plan->frame_tone, memory_order_release);
-    atomic_store_explicit(&s_plan.file_type_key, plan->file_type_key,
-                          memory_order_release);
-    atomic_store_explicit(&s_plan.file_type0, plan->file_type0, memory_order_release);
-    atomic_store_explicit(&s_plan.file_type1, plan->file_type1, memory_order_release);
-    atomic_store_explicit(&s_plan.level_key, plan->level_key, memory_order_release);
-    atomic_store_explicit(&s_plan.level_count, plan->level_count,
-                          memory_order_release);
+    atomic_store_explicit(&s_plan.active, 0u, memory_order_release);
+    atomic_store_explicit(&s_plan.owner, owner->owner, memory_order_release);
+    atomic_store_explicit(&s_plan.generation, owner->generation, memory_order_release);
+    if (!plan->active)
+        atomic_store_explicit(&s_request, 0u, memory_order_release);
     atomic_store_explicit(&s_plan.rollback_level, plan->rollback_level,
                           memory_order_release);
     atomic_store_explicit(&s_plan.rollback_valid, plan->rollback_valid,
@@ -127,6 +130,8 @@ static FxResult nlog_nr_take_request(uint32_t *level)
 {
     if (!level)
         return FX_ARGUMENT;
+    if (!video_feature_on(Z63_NLOG_NR_FEATURE_ID) || !video_recorder_ready())
+        return FX_CAPABILITY;
     if (record_busy())
         return FX_BUSY;
     const uint32_t pending = atomic_exchange_explicit(&s_request, 0u,
@@ -139,15 +144,22 @@ static FxResult nlog_nr_take_request(uint32_t *level)
 
 FxResult fx_z63_nlog_nr_clear(void)
 {
-    const uint32_t was_active = plan_word(&s_plan.active);
+    const uint32_t was_active = atomic_exchange_explicit(&s_plan.active, 0u, memory_order_acq_rel);
     FxResult restore = FX_OK;
     if (was_active && plan_word(&s_plan.rollback_valid)) {
-        const uint32_t key = plan_word(&s_plan.level_key);
         const uint32_t level = plan_word(&s_plan.rollback_level);
-        if (key)
-            restore = stock_video_set(key, level) == 1u ? FX_OK : FX_IO;
+        uint32_t current = 0u;
+        /* A later native menu selection belongs to the user. */
+        if (!video_recorder_ready() || record_busy())
+            restore = FX_BUSY;
+        else if (!plan_word(&s_plan.mirror_selected) ||
+                 stock_video_get(Z63_NLOG_NR_LEVEL, &current) != 1u)
+            restore = FX_IO;
+        else if (current == plan_word(&s_plan.mirror_level) && current != level &&
+                 (stock_video_set(Z63_NLOG_NR_LEVEL, level) != 1u ||
+                  stock_video_get(Z63_NLOG_NR_LEVEL, &current) != 1u || current != level))
+            restore = FX_IO;
     }
-    atomic_store_explicit(&s_plan.active, 0u, memory_order_release);
     atomic_store_explicit(&s_plan.rollback_valid, 0u, memory_order_release);
     atomic_store_explicit(&s_plan.mirror_allowed, 0u, memory_order_release);
     atomic_store_explicit(&s_plan.mirror_selected, 0u, memory_order_release);
@@ -169,32 +181,29 @@ void fx_z63_nlog_nr_mirror_state(FxZ63NlogNrMirror *out)
 uint32_t fx_z63_nlog_nr_r115(uint32_t key)
 {
     const uint32_t result = stock_r115(key);
-    if (!fx_z63_service_master_allowed())
+    if (!plan_word(&s_plan.active) || !video_feature_on(Z63_NLOG_NR_FEATURE_ID))
         return result;
-    const uint32_t stock_shared = plan_word(&s_plan.r115_stock_result);
-    const uint32_t key0 = plan_word(&s_plan.r115_key0);
-    const uint32_t key1 = plan_word(&s_plan.r115_key1);
-    if (plan_word(&s_plan.active) && stock_shared &&
-        result == stock_shared && (key == key0 || key == key1))
+    if (result == FX_Z63_VIDEO_COLOR_TONE_LOG &&
+        (key == Z63_NLOG_NR_TONE_H265 || key == Z63_NLOG_NR_TONE_PRORES))
         return 0u;
     return result;
 }
 
 void fx_z63_nlog_nr_frame_c(uint64_t frame, uint64_t snap, uint32_t base)
 {
-    if (!frame || !snap || !fx_z63_service_master_allowed() || !plan_word(&s_plan.active))
+    if (!frame || !snap || !plan_word(&s_plan.active) || !video_feature_on(Z63_NLOG_NR_FEATURE_ID))
         return;
     if (*(const volatile uint32_t *)(uintptr_t)(snap + 0x70u) !=
-        plan_word(&s_plan.frame_tone))
+        FX_Z63_VIDEO_COLOR_TONE_LOG)
         return;
     uint32_t file_type = 0u;
-    if (stock_video_get(plan_word(&s_plan.file_type_key), &file_type) != 1u ||
-        (file_type != plan_word(&s_plan.file_type0) &&
-         file_type != plan_word(&s_plan.file_type1)))
+    if (stock_video_get(Z63_NLOG_NR_FILE_TYPE, &file_type) != 1u ||
+        (file_type != FX_Z63_VIDEO_COLOR_FILE_H265_10 && file_type != FX_Z63_VIDEO_COLOR_FILE_PRORES))
+        return;
+    if (base + 0x201u != Z63_NLOG_NR_LEVEL)
         return;
     uint32_t level = stock_level(base + 0x201u);
-    const uint32_t count = plan_word(&s_plan.level_count);
-    if (!count || level >= count)
+    if (level >= FX_Z63_NLOG_NR_COUNT)
         level = 0u;
     *(volatile uint32_t *)(uintptr_t)(frame + 0x5c0u) = level;
     *(volatile uint8_t *)(uintptr_t)(frame + 0x5bcu) = (uint8_t)(level != 0u);
@@ -202,8 +211,8 @@ void fx_z63_nlog_nr_frame_c(uint64_t frame, uint64_t snap, uint32_t base)
 
 int fx_z63_nlog_nr_apply(uint32_t level)
 {
-    const uint32_t count = plan_word(&s_plan.level_count);
-    if (!fx_z63_service_master_allowed() || !count || level >= count || record_busy())
+    if (!plan_word(&s_plan.active) || !video_feature_on(Z63_NLOG_NR_FEATURE_ID) ||
+        !video_recorder_ready() || level >= FX_Z63_NLOG_NR_COUNT || record_busy())
         return -1;
     atomic_store_explicit(&s_request, level + 1u, memory_order_release);
     return 0;
@@ -212,7 +221,6 @@ int fx_z63_nlog_nr_apply(uint32_t level)
 static FxResult nlog_nr_call(FxPlatformOwner *owner, uint32_t op,
                              const FxServiceRequest *q, FxServiceReply *a)
 {
-    (void)owner;
     if (!q || !a) return FX_ARGUMENT;
     a->bytes = 0u;
     if (op == FX_Z63_NLOG_NR_CONFIGURE) {
@@ -220,7 +228,7 @@ static FxResult nlog_nr_call(FxPlatformOwner *owner, uint32_t op,
             return FX_ARGUMENT;
         FxZ63NlogNrPlan plan;
         memcpy(&plan, q->data, sizeof(plan));
-        return nlog_nr_configure(&plan);
+        return nlog_nr_configure(owner, &plan);
     }
     if (op == FX_Z63_NLOG_NR_TAKE_REQUEST) {
         if (q->bytes)
@@ -242,4 +250,72 @@ static void nlog_nr_stop(void)
 const FxZ63ModuleService fx_z63_nlog_nr_service = {
     .call = nlog_nr_call,
     .stop = nlog_nr_stop,
+};
+
+static FxResult nr_set_level(uint32_t level)
+{
+    uint32_t old, observed;
+    if (stock_video_get(Z63_NLOG_NR_LEVEL, &old) != 1u || old >= FX_Z63_NLOG_NR_COUNT)
+        return FX_IO;
+    if (old == level)
+        return FX_OK;
+    if (stock_video_set(Z63_NLOG_NR_LEVEL, level) != 1u)
+        return FX_IO;
+    if (stock_video_get(Z63_NLOG_NR_LEVEL, &observed) != 1u || observed != level) {
+        (void)stock_video_set(Z63_NLOG_NR_LEVEL, old);
+        return FX_INTEGRITY;
+    }
+    /* Cover a detach before the next CONFIGURE delivers the plugin's backup. */
+    if (!plan_word(&s_plan.rollback_valid)) {
+        atomic_store_explicit(&s_plan.rollback_level, old, memory_order_release);
+        atomic_store_explicit(&s_plan.rollback_valid, 1u, memory_order_release);
+    }
+    atomic_store_explicit(&s_plan.mirror_level, level, memory_order_release);
+    atomic_store_explicit(&s_plan.mirror_selected, 1u, memory_order_release);
+    return FX_OK;
+}
+
+/* z63.tone v1 replies with one word. The v2 color plugin holds its own tone lease. */
+static FxResult legacy_tone_call(FxPlatformOwner *owner, uint32_t op,
+                                 const FxServiceRequest *q, FxServiceReply *a)
+{
+    FxZ63VideoToneRequest req;
+    if (!owner || !q || !a || q->bytes != sizeof(req) || op > FX_Z63_TONE_SET)
+        return FX_ARGUMENT;
+    memcpy(&req, q->data, sizeof(req));
+    a->bytes = 0u;
+    if (!fx_z63_app_ready() || !fx_z63_service_master_allowed())
+        return FX_CAPABILITY;
+    if (op == FX_Z63_TONE_SET && (!video_recorder_ready() || record_busy()))
+        return FX_BUSY;
+    if (req.key != Z63_NLOG_NR_LEVEL)
+        return fx_z63_tone_compat_call(op, q, a);
+    if (req.value >= FX_Z63_NLOG_NR_COUNT || (op == FX_Z63_TONE_GET && req.value))
+        return FX_ARGUMENT;
+    if (op == FX_Z63_TONE_SET && (!plan_word(&s_plan.active) ||
+        owner->owner != plan_word(&s_plan.owner) || owner->generation != plan_word(&s_plan.generation)))
+        return FX_CAPABILITY;
+    if (!video_feature_on(Z63_NLOG_NR_FEATURE_ID)) {
+        if (op == FX_Z63_TONE_SET && plan_word(&s_plan.rollback_valid) &&
+            req.value == plan_word(&s_plan.rollback_level))
+            return fx_z63_nlog_nr_clear();
+        return FX_CAPABILITY;
+    }
+    if (op == FX_Z63_TONE_SET) {
+        if (fx_z63_nlog_nr_routes_check(0) != FW_ROUTE_READY)
+            return FX_CAPABILITY;
+        return nr_set_level(req.value);
+    }
+    uint32_t value = 0u;
+    if (stock_video_get(Z63_NLOG_NR_LEVEL, &value) != 1u || value >= FX_Z63_NLOG_NR_COUNT)
+        return FX_IO;
+    memcpy(a->data, &value, sizeof(value));
+    a->bytes = sizeof(value);
+    return FX_OK;
+}
+
+static void legacy_tone_stop(void) { /* The NR plan owns rollback. */ }
+
+const FxZ63ModuleService fx_z63_legacy_tone_service = {
+    .call = legacy_tone_call, .stop = legacy_tone_stop,
 };

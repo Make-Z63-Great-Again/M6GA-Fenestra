@@ -17,6 +17,8 @@
 #define Z63_NLOG_NR_FEATURE_ID     NNR_U32(18)
 #define Z63_NLOG_NR_TONE_H265      NNR_U32(0x06000f3e)
 #define Z63_NLOG_NR_TONE_PRORES    NNR_U32(0x06000f3d)
+#define Z63_NLOG_NR_FILE_TYPE      NNR_U32(0x06000f06)
+#define Z63_NLOG_NR_LEVEL          NNR_U32(0x40000301)
 
 /* --- Hook sites (2 total, both BL) --- */
 #define Z63_NLOG_NR_R115_SITE      NNR_U64(0x403b0394)
