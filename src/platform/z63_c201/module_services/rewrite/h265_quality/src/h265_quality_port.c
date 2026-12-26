@@ -2,6 +2,8 @@
 #if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__)
 #pragma GCC target("no-outline-atomics")
 #endif
+#include "video_color_ready.h"
+#include "recording_state.h"
 #include "h265_quality_port.h"
 #include "h265_quality_firmware.h"
 #include "h265_quality_rule.h"
@@ -29,7 +31,7 @@ _Static_assert(offsetof(RwhqRow, bps) == RWHQ_FW_RATE_OFFSET, "rate offset");
 
 /* What the handler did last, for STATUS. */
 typedef struct {
-    uint32_t result, percent, row, width, height, bits, fps_num, fps_den, stock_bps, target_bps;
+    uint32_t session, result, percent, row, width, height, bits, fps_num, fps_den, stock_bps, target_bps;
 } Seen;
 #define SEEN_WORDS (sizeof(Seen) / sizeof(uint32_t))
 RW_PUBLISHER(SeenCell, SEEN_WORDS);
@@ -48,8 +50,7 @@ static struct {
 
 /* ---- Handler, runs on stock tasks ---- */
 
-/* The recorder and the display may read rows at the same time. Whoever comes
- * second does not wait; its row is just not reported. */
+/* A concurrent status reset must not stall a stock task. */
 static void remember(const Seen *seen) {
     uint32_t words[SEEN_WORDS];
     if (atomic_exchange_explicit(&seen_busy, 1u, memory_order_acquire)) return;
@@ -71,13 +72,23 @@ static int table_row(const void *from, uint32_t *row) {
     return 1;
 }
 
+static uint32_t contact_failure(void) {
+    if (!fx_z63_service_master_allowed() || !video_recorder_ready() || !rwhq_port_hook_installed())
+        return RWHQ_REASON_NO_HOOK;
+    if (rw_read32(RWHQ_FW_BUFFER_CALL) != RWHQ_FW_BUFFER_CALL_WORD ||
+        rw_read32(RWHQ_FW_ENCODER_CALL) != RWHQ_FW_ENCODER_CALL_WORD) return RWHQ_REASON_CONTENT;
+    return RWHQ_REASON_NONE;
+}
+
 /* `to` already holds the stock copy. The new rate is computed from the stock
  * table's own row, so reading a row many times never scales it twice. */
 static void scale_copy(uint8_t *to, const void *from, uint64_t bytes) {
     const uint32_t session = rwhq_port_recording_session();
-    if (!session && (IDLE_ROWS_UNVERIFIED != 0u)) return;
+    const uint32_t phase = fx_z63_recording_phase();
+    if (!session || (phase != FX_Z63_RECORDING_PREPARE && phase != FX_Z63_RECORDING_ACTIVE) ||
+        contact_failure() != RWHQ_REASON_NONE) return;
     const uint32_t setting = rwhq_state_use(&state, session);
-    Seen seen = { .result = RWHQ_ROW_NOT_FROM_TABLE, .percent = rwhq_setting_percent(setting) };
+    Seen seen = { .session = session, .result = RWHQ_ROW_NOT_FROM_TABLE, .percent = rwhq_setting_percent(setting) };
     if (!seen.percent) return;
     if (bytes == RWHQ_FW_ROW_BYTES && table_row(from, &seen.row)) {
         RwhqRow row;
@@ -99,10 +110,10 @@ static void scale_copy(uint8_t *to, const void *from, uint64_t bytes) {
     remember(&seen);
 }
 
-/* The caller that sizes buffers always gets the stock rate, see RWHQ_FW_BUFFER_CALL. */
+/* Capacity queries, playback and unknown callers must never change the reported encoder row. */
 void *rwhq_copy_row_for(void *to, const void *from, uint64_t bytes, uint64_t return_address) {
     void *const result = stock_memory_copy(to, from, bytes);
-    if (!UNVERIFIED && return_address != RWHQ_FW_BUFFER_CALL_RETURN) scale_copy(to, from, bytes);
+    if (!UNVERIFIED && return_address == RWHQ_FW_ENCODER_CALL_RETURN) scale_copy(to, from, bytes);
     return result;
 }
 void *rwhq_copy_row(void *to, const void *from, uint64_t bytes) {
@@ -116,8 +127,8 @@ static int recording_now(void) { return rwhq_port_recording_session() != 0u; }
 static uint32_t blocked_by(uint32_t word) {
     if (word & RWHQ_STATE_CLOSED) return RWHQ_REASON_SHUTDOWN;
     if (UNVERIFIED) return RWHQ_REASON_UNVERIFIED;
-    if (!rwhq_port_hook_installed()) return RWHQ_REASON_NO_HOOK;
-    if (rw_read32(RWHQ_FW_BUFFER_CALL) != RWHQ_FW_BUFFER_CALL_WORD) return RWHQ_REASON_CONTENT;
+    const uint32_t failure = contact_failure();
+    if (failure) return failure;
     return recording_now() ? RWHQ_REASON_RECORDING : RWHQ_REASON_NONE;
 }
 
@@ -171,19 +182,21 @@ static uint32_t set(const void *data, uint32_t bytes) {
 static void fill_status(RwhqStatus *out) {
     const uint32_t word = atomic_load_explicit(&state, memory_order_acquire);
     const uint32_t blocked = blocked_by(word);
-    /* Without the route the camera is stock, whatever was accepted before. */
-    const uint32_t setting = blocked == RWHQ_REASON_NO_HOOK ? 0u : rwhq_state_look(word, rwhq_port_recording_session());
+    const uint32_t session = rwhq_port_recording_session();
     const int in_way = blocked == RWHQ_REASON_NONE || blocked == RWHQ_REASON_RECORDING;
+    const uint32_t setting = in_way ? rwhq_state_look(word, session) : 0u;
     uint32_t words[SEEN_WORDS];
     Seen seen = { 0 };
     if (rw_snapshot_words(&last_seen.serial, &last_seen.slot[0][0], SEEN_WORDS, words))
         __builtin_memcpy(&seen, words, sizeof(seen));
+    if (!in_way || !session || seen.session != session || seen.percent != rwhq_setting_percent(setting))
+        seen = (Seen){0};
     *out = (RwhqStatus){
         .size = sizeof(*out), .version = RWHQ_VERSION, .revision = service.revision,
         .available = (uint32_t)in_way, .writable = blocked == RWHQ_REASON_NONE,
         .percent = setting ? rwhq_setting_percent(setting) : RWHQ_PERCENT_STOCK,
         .formats = rwhq_setting_formats(setting),
-        .applied = setting && seen.result == RWHQ_ROW_SCALED && seen.percent == rwhq_setting_percent(setting),
+        .applied = seen.result == RWHQ_ROW_SCALED,
         .restoring = setting && (word & RWHQ_STATE_LEAVING),
         .blocked_by = blocked, .last_failure = service.last_failure, .unverified = UNVERIFIED | CLASS_UNVERIFIED | IDLE_ROWS_UNVERIFIED,
         .row_result = seen.result, .row = seen.row, .width = seen.width, .height = seen.height,

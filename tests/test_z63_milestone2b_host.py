@@ -248,6 +248,12 @@ static uint32_t power[35], opens, writes, closes;
 static int ready;
 FxPortState *fx_port_state(void) { return &st; }
 int fx_z63_app_ready(void) { return ready; }
+uint32_t fx_z63_gate_lookup_code(struct FxZ63FeatureState *state, const char *id) {
+    (void)state; (void)id; return 0u;
+}
+int fx_z63_gate_get_feature(FxZ63FeatureState *state, uint32_t id) {
+    (void)state; (void)id; return 0;
+}
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     assert(at == Z63_POWER_RECORD_ADDR && bytes == sizeof(power));
     return (const volatile uint8_t *)power;

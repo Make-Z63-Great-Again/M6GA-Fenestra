@@ -494,7 +494,9 @@ def _inspect_port_tables(plan, original, services=()):
         dict(site=nvm_guard['erase_block_site'], symbol='fx_card_nvm_erase_block_gate', link=False, before=nvm_guard['erase_block_before']),
     ]
     if target == 'z63-c201':
+        from z63_fn3_layout import input_route
         extra_routes.extend(_load_z63_module_service_routes(original))
+        extra_routes.append(input_route(original))
         extra_routes.extend(z63_port_services.checked_routes(services, [*plan['routes'], *extra_routes], displaced_16))
     routes = sorted([*plan['routes'], *extra_routes], key=lambda row: row['site'])
     route_ranges = [(row['site'], row['site'] + (16 if row['site'] in displaced_16 else 4)) for row in routes]
@@ -565,6 +567,10 @@ def make_port_source(out, plan, core, original, boot_site, *, application_identi
     _write_card_port_data_header(out, plan, info, application_identity=application_identity)
     app_id = application_identity or plan['application_sha256']
     target, routes = info['target'], info['routes']
+    if target == 'z63-c201':
+        from z63_fn3_layout import write_header
+        [fn3] = [r for r in routes if r['symbol'] == 'fx_z63_fn3_report']
+        write_header(out / 'fn3_sites.h', fn3, port=True)
     res, ncpu, fmt, nvm = info['resource'], info['nor_cpu'], info['card_fmt'], info['nvm_guard']
     fns, tbls = TARGETS[target]['functions'], TARGETS[target]['tables']
     [dispatch] = [row['symbol'] for row in routes if row['site'] == boot_site]

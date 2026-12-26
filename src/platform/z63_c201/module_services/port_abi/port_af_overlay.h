@@ -18,7 +18,8 @@ enum {
     FX_Z63_AF_OP_NEXT_EVENT = 2u,
     FX_Z63_AF_OP_SELECT = 3u,
     FX_Z63_AF_OP_ROLLBACK = 4u,
-    FX_Z63_AF_OP_TEXT = 5u
+    FX_Z63_AF_OP_TEXT = 5u,
+    FX_Z63_AF_OP_OBSERVE = 6u
 };
 
 enum {
@@ -57,6 +58,14 @@ typedef struct {
     uint32_t configured, allowed, selected, focus_mode;
     uint32_t af_area, subject, observation_generation, reserved;
 } FxZ63AfStatus;
+
+/* Optional, no request body. Only returned for idle single-shot photo with
+ * the stock thermal monitor running and no warning. Cursors are not degrees. */
+typedef struct {
+    uint32_t observation_generation;
+    uint8_t cursor[4];
+} FxZ63AfObservation;
+_Static_assert(sizeof(FxZ63AfObservation) == 8u, "Z63 AF observation ABI");
 
 typedef struct {
     uint32_t on, reserved;

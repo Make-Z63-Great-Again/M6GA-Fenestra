@@ -1,6 +1,7 @@
 /* Z6III C2.01 core plugin services: camera.plugin.callback v1,
  * camera.card.config v1, and z63.file v1. Zero .data/.bss. */
 #include "z63_features.h"
+#include "module_services/fn3_callback.h"
 #include "module_services/core/power_status.h"
 #include "module_services/port_abi/port_photo_enhance.h"
 #include "../common/port_card_dma.h"
@@ -57,6 +58,10 @@ int fx_z63_file_rel_allowed(const char *name, uint32_t name_bytes) {
     return 1;
 }
 
+int fx_z63_fn3_callback_owned(const FxPlatformOwner *owner) {
+    return fn3_callback_owned(owner);
+}
+
 static FxZ63CallbackSlot *cb_slot(FxZ63FeatureState *fs, uint32_t feature) {
     return (fs && feature >= 1u && feature <= Z63_CALLBACK_SLOTS)
         ? &fs->callbacks[feature - 1u] : 0;
@@ -91,12 +96,16 @@ FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *
         memcpy(&req, q->data, sizeof(req));
         FxZ63CallbackSlot *sl = cb_slot(fs, req.feature);
         if (!sl || req.reserved) return FX_ARGUMENT;
+        int fn3 = req.feature == FX_Z63_CB_FN3;
+        if (fn3 && (!owner || !owner->owner)) return FX_ARGUMENT;
         uint32_t zero = 0u;
-        if (!atomic_compare_exchange_strong_explicit(&sl->attached, &zero, 1u,
+        if (!atomic_compare_exchange_strong_explicit(&sl->attached, &zero, fn3 ? 2u : 1u,
                 memory_order_acq_rel, memory_order_acquire))
-            return cb_owner_eq(sl, owner) ? FX_OK : FX_BUSY;
+            return zero == 1u && cb_owner_eq(sl, owner) ? FX_OK : FX_BUSY;
+        if (fn3) fn3_new_attachment(sl);
         atomic_store_explicit(&sl->owner, owner ? owner->owner : 0u, memory_order_release);
         atomic_store_explicit(&sl->generation, owner ? owner->generation : 0u, memory_order_release);
+        if (fn3) atomic_store_explicit(&sl->attached, 1u, memory_order_release);
         return FX_OK;
     }
     if (cmd == FX_Z63_CB_DETACH && q->bytes == sizeof(FxZ63CallbackFeature)) {
@@ -113,6 +122,10 @@ FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *
         memcpy(&req, q->data, sizeof(req));
         FxZ63CallbackSlot *sl = cb_slot(fs, req.feature);
         if (!sl || req.reserved || !cb_owner_eq(sl, owner)) return FX_STALE;
+        if (req.feature == FX_Z63_CB_FN3) {
+            if (atomic_load(&sl->attached) != 1u) return FX_STALE;
+            fn3_post_transition(fs, sl);
+        }
         uint32_t rseq = atomic_load_explicit(&sl->req_seq, memory_order_acquire);
         uint32_t cseq = atomic_load_explicit(&sl->claimed_seq, memory_order_acquire);
         /* Callback ABI v1 uses sequence zero for a successful idle poll. */
@@ -132,6 +145,7 @@ FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *
         memcpy(&req, q->data, sizeof(req));
         FxZ63CallbackSlot *sl = cb_slot(fs, req.feature);
         if (!sl || req.reserved || !cb_owner_eq(sl, owner)) return FX_STALE;
+        if (req.feature == FX_Z63_CB_FN3 && !fn3_matching_ack(sl, req.sequence)) return FX_STALE;
         atomic_store_explicit(&sl->ack_result, (int32_t)req.result, memory_order_release);
         atomic_store_explicit(&sl->ack_seq, req.sequence, memory_order_release);
         return FX_OK;

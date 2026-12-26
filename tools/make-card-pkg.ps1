@@ -649,7 +649,11 @@ if (Test-CacheMarker -MarkerPath (Join-Path $cacheDir 'wlm.json') -Fingerprint $
             if ($src) { $moduleArgs += @('--source', (Join-Path $pluginPath ([string]$src))) }
         }
         foreach ($svc in @($manifest.requires)) {
-            $moduleArgs += @('--requires', ('service:' + [string]$svc))
+            if ($id -eq 'fn3' -and ([string]$svc).StartsWith('service:')) {
+                $moduleArgs += @('--requires', [string]$svc)
+            } else {
+                $moduleArgs += @('--requires', ('service:' + [string]$svc))
+            }
         }
         foreach ($svc in @($manifest.provides)) {
             $moduleArgs += @('--provides', [string]$svc)

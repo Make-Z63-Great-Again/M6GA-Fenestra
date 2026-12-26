@@ -15,6 +15,10 @@ typedef struct {
     uint32_t target;
 } FxZ63Fn3Site;
 
+#ifdef FX_CARD_PORT_INPUTS
+int fxi_fn3_config_enabled(void);
+#endif
+
 #define FN3_SAVED_WORDS 32u
 #define FN3_LOCK_TRIES  200000u
 
@@ -37,6 +41,8 @@ __attribute__((visibility("hidden"))) FxResult fxi_fn3_op_cfg_load(const FxZ63Fn
 __attribute__((visibility("hidden"))) FxResult fxi_fn3_op_cfg_store(const FxZ63Fn3Ops *ops, uint32_t ops_set,
                                                                     FxZ63Fn3SaveDiag *save_diag,
                                                                     const FxServiceRequest *q);
+__attribute__((visibility("hidden"))) FxResult fxi_fn3_restore_settings(const FxZ63Fn3Ops *ops, uint32_t ops_set);
+__attribute__((visibility("hidden"))) int fxi_fn3_settings_held(void);
 __attribute__((visibility("hidden"))) FxResult fxi_fn3_op_settings_get(const FxZ63Fn3Ops *ops, uint32_t ops_set,
                                                                        const FxServiceRequest *q, FxServiceReply *a);
 __attribute__((visibility("hidden"))) FxResult fxi_fn3_op_settings_set(const FxZ63Fn3Ops *ops, uint32_t ops_set,

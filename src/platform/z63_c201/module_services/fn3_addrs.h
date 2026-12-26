@@ -20,6 +20,12 @@
 #define Z63_FN3_HOOK_SITE      FN3_U64(0x40d2bd94)
 #define Z63_FN3_HOOK_STOCK     FN3_U32(0x17fffe31)
 
+/* Managed DataService assignments, in f2, f3, g2 wire order. */
+#define Z63_FN3_KEY_F2         FN3_U32(0x020015bf)
+#define Z63_FN3_KEY_F3         FN3_U32(0x0200182d)
+#define Z63_FN3_KEY_G2         FN3_U32(0x020015ca)
+#define Z63_FN3_HOOK_PREV      FN3_U32(0xf9400400)
+
 /* Bounded readable/writable address limits enforced by fn3_svc.c. */
 #define Z63_FN3_READ_MIN       FN3_U64(0x40000000)
 #define Z63_FN3_CODE_LIMIT     FN3_U64(0x43000000)

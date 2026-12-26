@@ -42,7 +42,10 @@ HARNESS = r'''
 #include "port_photo_enhance.h"
 #include "photo_tools_addrs.h"
 #include "port_photo_tools.h"
+#include "photo_tools_internal.h"
 #include "af_overlay_addrs.h"
+#include "core/display_scene.h"
+#include "ms_addrs.h"
 #include "port_af_overlay.h"
 
 extern const FxZ63ModuleService fx_z63_photo_enhance_service;
@@ -52,20 +55,24 @@ extern const FxZ63ModuleService fx_z63_af_overlay_service;
 /* --- Shared mocks --- */
 static int g_master_on = 1;
 int fx_z63_port_master_on(void) { return g_master_on; }
-uint64_t fx_test_ticks(void) { return 24000000u; }
+static uint64_t af_ticks = 24000000u;
+uint64_t fx_test_ticks(void) { return af_ticks; }
+static const volatile uint8_t *af_view(uint64_t at, uint64_t bytes);
 
 static uint32_t g_mock_set_word = Z63_PT_MENU_SET_WORD;
 static uint32_t g_mock_nam_word = Z63_PT_SDR_NAMING_RANGE_WORD;
 static uint8_t g_mock_cave[Z63_PT_R3D_CAVE_BYTES];
 
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
+    if (bytes == 1u && at >= 0x844000000ull && at < 0x84c000000ull)
+        return (const volatile uint8_t *)&g_mock_set_word;
     if (at == Z63_PT_STOCK_SETTING_SET && bytes == 4u)
         return (const volatile uint8_t *)&g_mock_set_word;
     if (at == Z63_PT_SDR_NAMING_RANGE_SITE && bytes == 4u)
         return (const volatile uint8_t *)&g_mock_nam_word;
     if (at == Z63_PT_R3D_CAVE_BASE && bytes == Z63_PT_R3D_CAVE_BYTES)
         return (const volatile uint8_t *)g_mock_cave;
-    return 0;
+    return af_view(at, bytes);
 }
 
 /* --- photo_enhance mocks --- */
@@ -78,9 +85,13 @@ static FxPortState port;
 static struct FxZ63FeatureState { int unused; } fs;
 FxPortState *fx_port_state(void) { port.feature_state = &fs; return &port; }
 int fx_z63_app_ready(void) { return g_ready; }
+uint32_t fx_z63_gate_lookup_code(struct FxZ63FeatureState *state, const char *id) {
+    (void)state; (void)id; return 0u;
+}
 int fx_card_port_boot_aborted(void) { return 0; }
 int fx_z63_gate_get_feature(struct FxZ63FeatureState *state, uint32_t id) {
-    assert(state == &fs && (id == Z63_FEATURE_PHOTO_ENHANCE || id == Z63_FEATURE_PHOTO_TOOLS));
+    assert(state == &fs && (id == Z63_FEATURE_PHOTO_ENHANCE || id == Z63_FEATURE_PHOTO_TOOLS ||
+                            id == Z63_FEATURE_AF_SUBJECT_OVERLAY));
     return g_gate;
 }
 
@@ -134,10 +145,13 @@ static uint32_t g_pt_drive = 0u;
 static uint32_t g_pt_release = 0u;
 static int g_pt_menu_ok = 1;
 static int g_pt_sdr_wired = 1;
+static uint32_t g_effective_area, g_quality = 3u;
 static uint8_t g_pt_alloc_buf[4096];
 
 uint32_t fx_test_z63_pt_setting_get(uint32_t key) {
     if (key == Z63_PT_KEY_IMAGE_AREA) return g_pt_area;
+    if (key == 0x201au) return g_effective_area;
+    if (key == 0x06000502u) return g_quality;
     if (key == Z63_PT_KEY_TONE_MODE) return g_pt_tone;
     if (key == Z63_PT_KEY_DRIVE) return g_pt_drive;
     if (key == Z63_PT_KEY_RELEASE) return g_pt_release;
@@ -183,6 +197,57 @@ int fx_z63_route_site_ok(const volatile uint32_t *site, uint32_t stock, uintptr_
 }
 
 /* --- af_overlay mocks --- */
+extern FxResult fx_z63_af_overlay_display(uint32_t, FxPlatformOwner *, uint64_t, uint64_t *,
+                                         const FxServiceRequest *, FxServiceReply *);
+extern void fx_z63_af_overlay_tick(void);
+static uint64_t af_hidden;
+static int disable_in_submit;
+int ds_cam_live(DsArea *p) { *p = (DsArea){0, 0, 1024, 682}; return 1; }
+void fx_z63_display_scene_off(const uint64_t *cookie) { af_hidden = *cookie; }
+FxResult fx_z63_display_scene_resource(uint32_t op, FxPlatformOwner *o, uint64_t t, uint64_t *c,
+                                        const FxServiceRequest *q, FxServiceReply *a) {
+    assert(op == FX_RESOURCE_CALL && o && t == *c && q && a);
+    if (q->arg[2] == FX_SCENE_VIEW) {
+        FxSceneView v = {.flags = FX_SCENE_VIEW_LIVE, .w = 1024, .h = 682};
+        memcpy(a->data, &v, sizeof v); a->bytes = sizeof v;
+        return FX_OK;
+    }
+    if (disable_in_submit) {
+        fx_z63_af_overlay_set_enabled(0);
+        af_hidden = 0;  /* Display submitted after the disable. */
+    }
+    return FX_OK;
+}
+static int af_scene(FxPlatformOwner *owner, uint64_t token, int submit) {
+    FxServiceRequest q = {0}; FxServiceReply a = {0};
+    if (submit) {
+        q.arg[2] = FX_SCENE_VIEW;
+        assert(fx_z63_af_overlay_display(FX_RESOURCE_CALL, owner, token, &token, &q, &a) == FX_OK);
+    }
+    q.arg[2] = submit ? FX_SCENE_SUBMIT : FX_SCENE_HIDE;
+    return fx_z63_af_overlay_display(FX_RESOURCE_CALL, owner, token, &token, &q, &a) == FX_OK;
+}
+static uint32_t af_release, af_route = 0x14000000u, af_get = Z63_AF_OVL_SETTING_WORD;
+static uint8_t af_movie, af_enabled = 1u;
+static uint16_t digital[12], adc[18];
+static uint64_t levels[8];
+static const volatile uint8_t *af_view(uint64_t at, uint64_t bytes) {
+    static const uint32_t digital_step = Z63_AF_TEMP_DIGITAL_WORD, adc_step = Z63_AF_TEMP_ADC_WORD;
+    static const uint32_t level_get = Z63_AF_TEMP_LEVEL_WORD;
+    if (bytes == 4u) {
+        if (at == Z63_AF_OVL_STOCK_SETTING_GET) return (const uint8_t *)&af_get;
+        if (at == Z63_REC_START_SITE || at == Z63_REC_STOP_SITE) return (const uint8_t *)&af_route;
+        if (at == Z63_AF_TEMP_DIGITAL_STEP) return (const uint8_t *)&digital_step;
+        if (at == Z63_AF_TEMP_ADC_STEP) return (const uint8_t *)&adc_step;
+        if (at == Z63_AF_TEMP_LEVEL_GET) return (const uint8_t *)&level_get;
+    }
+    if (at == Z63_GRID_MODE_ADDR && bytes == 1) return &af_movie;
+    if (at == Z63_AF_TEMP_ENABLED && bytes == 1) return &af_enabled;
+    if (at == Z63_AF_TEMP_DIGITAL && bytes == sizeof digital) return (const uint8_t *)digital;
+    if (at == Z63_AF_TEMP_ADC && bytes == sizeof adc) return (const uint8_t *)adc;
+    if (at == Z63_AF_TEMP_LEVELS && bytes == sizeof levels) return (const uint8_t *)levels;
+    return 0;
+}
 static uint32_t g_af_stock_calls, g_af_stock_mode;
 static FxNativePage g_af_page;
 static FxNativeDescriptor g_af_desc;
@@ -207,6 +272,8 @@ uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; ass
 uint32_t test_card_dir_close(int32_t fd) { (void)fd; assert(0); return 1; }
 uint32_t fx_test_z63_af_overlay_stock_setting_get(uint32_t key) {
     ++af_reads;
+    if (key == Z63_PHOTO_KEY_DRIVE) return 1u;
+    if (key == Z63_PHOTO_KEY_RELEASE) return af_release;
     if (key == UINT32_C(0x0600056c)) return af_focus;
     if (key == UINT32_C(0x0600056d)) return af_area;
     assert(key == UINT32_C(0x0600058d));
@@ -314,6 +381,164 @@ static void test_photo_enhance(void) {
     fx_z63_photo_enhance_service.stop();
     assert(g_pe_smooth == 2u);
     puts("PASS photo_enhance");
+}
+
+static int rb_ok, rb_queue_calls;
+static uint64_t rb_desc_ptr;
+static uint8_t observed[40];
+int fx_test_z63_pt_routeb_preimage_ok(void) { return rb_ok; }
+static uint64_t observe_desc(uint64_t ptr) {
+    memcpy(&rb_desc_ptr, (const void *)(uintptr_t)ptr, 8u);
+    memcpy(observed, (const void *)(uintptr_t)rb_desc_ptr, sizeof(observed));
+    ++rb_queue_calls;
+    return 1u;
+}
+uint64_t fx_z63_photo_routeb_stock_jpeg(uint64_t ch, uint64_t req) {
+    assert(ch == 1u);
+    return observe_desc(req + 8u);
+}
+uint64_t fx_z63_photo_routeb_stock_heif(uint64_t req, uint64_t cb) {
+    assert(cb == 2u);
+    return observe_desc(req);
+}
+uint32_t fx_z63_photo_routeb_stock_lv(uint64_t session, uint64_t out) {
+    (void)session; (void)out; return 1u;
+}
+uint64_t fx_z63_photo_routeb_stock_af(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; return 7u;
+}
+static void test_photo_queues(void) {
+    FxPlatformOwner own = {.owner = 2u, .generation = 2u};
+    const FxZ63ModuleService *pt = &fx_z63_photo_tools_service;
+    FxServiceReply rep;
+    FxZ63PhotoToolsRouteB cfg = {3u,0u,752u,6048u,2528u,239u,100u,0u,752u,6048u,2528u};
+    FxZ63PhotoToolsReport r = {FX_Z63_PT_R_ROUTEB_ACTIVE|FX_Z63_PT_R_WIDE_DIRTY,0u,3u,0u,0u,0u};
+    uint64_t primary[12] = {0}, job[228] = {1u}, file[10] = {0};
+    uint32_t ctx[2400] = {0};
+    uint64_t d = (uintptr_t)&primary[6], k = (uintptr_t)job;
+    uint64_t req[] = {d,d,(uintptr_t)file+0x38u};
+    job[0x600/8] = (uintptr_t)primary; job[0x620/8] = (uintptr_t)file;
+    job[0x710/8] = (uintptr_t)ctx;
+    /* This flag is a byte. A neighboring field must not disqualify the shot. */
+    ((uint8_t *)ctx)[0x72] = 1u;
+    struct Picture { uint32_t type, format; uint16_t ys, cs, w, h, iw, ih, x, y; uint64_t luma, chroma; };
+    struct Picture src = {1,0,6048,6048,6048,4032,6048,4032,0,0,0x848000000ull,0x844000000ull};
+    _Static_assert(sizeof(src) == sizeof(observed), "stock descriptor");
+    memcpy(&primary[6], &src, sizeof(src));
+    g_pt_area = 0u; rb_ok = 1; ctx[0x294/4] = 3u;
+    FxZ63PhotoToolsStatus status;
+    g_effective_area = 1u; /* auto-DX despite the FX preference */
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_STATUS,0,0,&rep)==FX_OK);
+    memcpy(&status,rep.data,sizeof(status));
+    assert(!(status.flags & (FX_Z63_PT_F_ROUTEB_PREIMAGE|FX_Z63_PT_F_RAW_WIRED)));
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_CAPABILITY);
+    g_effective_area = 0u;
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_STATUS,0,0,&rep)==FX_OK);
+    memcpy(&status,rep.data,sizeof(status));
+    assert((status.flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) && (status.flags & FX_Z63_PT_F_RAW_WIRED));
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_OK);
+#define JPEG() fx_z63_photo_tools_routeb_jpeg(1u,(uintptr_t)req,k,job[0x600/8],job[0x620/8])
+    assert(JPEG()==1u && rb_desc_ptr == d); /* staging alone cannot affect a shot */
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_OK);
+    for (int fmt = 0; fmt < 2; ++fmt) {
+        ctx[0x2fc/4] = (uint32_t)fmt;
+        src.format = fmt ? 3u : 0u;
+        src.ys = src.cs = fmt ? 9088u : 6048u;
+        memcpy(&primary[6], &src, sizeof(src));
+        struct Picture expect = src;
+        expect.h = expect.ih = (uint16_t)cfg.roi_h;
+        expect.luma += cfg.roi_y * src.ys;
+        expect.chroma += cfg.roi_y * src.cs;
+        for (int i = 0; i < 2; ++i) {
+            int before = rb_queue_calls;
+            assert((fmt ? fx_z63_photo_tools_routeb_heif((uintptr_t)req,2u,k) : JPEG()) == 1u);
+            assert(rb_queue_calls == before + 1 && rb_desc_ptr != d);
+            assert(!memcmp(observed, &expect, sizeof(expect)));
+            assert(req[0]==d && req[1]==d && !memcmp(&primary[6], &src, sizeof(src)));
+        }
+        if (!fmt) {
+            cfg = (FxZ63PhotoToolsRouteB){6u,0u,900u,6048u,2232u,65u,24u,0u,900u,6048u,2232u};
+            assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_OK);
+            assert(JPEG()==1u && rb_desc_ptr == d);
+            r.selected_custom = cfg.selector;
+            assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_OK);
+        }
+    }
+    ctx[0x2fc/4] = 0u; src.format=0; src.cs=src.ys=6048;
+    memcpy(&primary[6], &src, sizeof(src));
+    g_pt_area=1u; assert(JPEG()==1u && rb_desc_ptr==d); g_pt_area=0u;
+    g_gate=0; assert(JPEG()==1u && rb_desc_ptr==d); g_gate=1;
+    g_pt_drive=1u; g_pt_release=3u; assert(JPEG()==1u && rb_desc_ptr==d); g_pt_drive=0u;
+    fx_z63_recording_begin(); assert(JPEG()==1u && rb_desc_ptr==d); fx_z63_recording_stopped();
+    assert(JPEG()==1u && rb_desc_ptr!=d);
+    g_quality = ctx[0x294/4] = 0u; /* RAW + compressed */
+    assert(JPEG()==1u && rb_desc_ptr==d);
+    r.flags |= FX_Z63_PT_R_RAW_UNCROPPED;
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_OK);
+    assert(JPEG()==1u && rb_desc_ptr!=d && !memcmp(&primary[6],&src,sizeof(src)));
+    ctx[0x26c/4]=1u; assert(JPEG()==1u && rb_desc_ptr==d); ctx[0x26c/4]=0u;
+    g_effective_area=1u; assert(JPEG()==1u && rb_desc_ptr==d);
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_CAPABILITY);
+    g_effective_area=0u;
+    g_quality=ctx[0x294/4]=1u; assert(JPEG()==1u && rb_desc_ptr==d);
+    g_quality=ctx[0x294/4]=3u;
+    assert(JPEG()==1u && rb_desc_ptr!=d);
+    uint8_t session[0x398]={0}; uint16_t lv[12]={0};
+    session[0x380]=session[0x388]=1; lv[8]=1600u; lv[9]=1066u;
+    assert(fx_z63_photo_tools_routeb_lv_route((uintptr_t)session,(uintptr_t)lv)==1u);
+    assert(lv[8]==1600u && lv[9]==590u);
+    int32_t box[4]={256,900*256,6048*256,3200*256};
+    assert(fx_z63_photo_tools_routeb_af_route(0,0,(uintptr_t)box,0,0)==7u);
+    assert(box[0]==256 && box[1]==0 && box[2]==6048*256 && box[3]==2232*256);
+    rb_ok=0; assert(JPEG()==1u && rb_desc_ptr==d); rb_ok=1;
+    ((uint8_t *)ctx)[0x71]=1; assert(JPEG()==1u && rb_desc_ptr==d); ((uint8_t *)ctx)[0x71]=0;
+    ctx[0x2578/4]=0x11; assert(JPEG()==1u && rb_desc_ptr==d); ctx[0x2578/4]=0;
+    for (unsigned i = 0; i < 12; ++i) {
+        struct Picture bad = src;
+        switch(i) {
+        case 0: bad.type=2u; break;
+        case 1: bad.format=3u; break;
+        case 2: bad.ys=bad.cs=6064u; break;
+        case 3: bad.cs=6080u; break;
+        case 4: bad.w=6047u; break;
+        case 5: bad.h=0u; break;
+        case 6: bad.iw=6047u; break;
+        case 7: bad.ih=4030u; break;
+        case 8: bad.x=7u; break;
+        case 9: bad.y=5u; break;
+        case 10: bad.luma=0; break;
+        case 11: bad.chroma++; break;
+        }
+        memcpy(&primary[6],&bad,sizeof(bad));
+        assert(JPEG()==1u && rb_desc_ptr==d);
+    }
+    memcpy(&primary[6],&src,sizeof(src));
+    primary[10] = primary[9]; /* overlapping planes */
+    assert(JPEG()==1u && rb_desc_ptr==d);
+    primary[10] = UINT64_MAX-15u; assert(JPEG()==1u && rb_desc_ptr==d);
+    memcpy(&primary[6], &src, sizeof(src));
+    /* A simultaneous hook may own the lock as the worker is detached. */
+    fx_z63_pt_state.lock = 1u;
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_RESTORE,0,0,&rep)==FX_BUSY);
+    pt->stop();
+    fx_z63_pt_state.lock = 0u;
+    assert(JPEG()==1u && rb_desc_ptr==d);
+    fx_z63_photo_tools_tick();
+    assert(!fx_z63_photo_tools_report() && !fx_z63_photo_tools_routeb());
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_OK);
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_OK);
+    assert(JPEG()==1u && rb_desc_ptr!=d);
+    cfg.selector = 3u; /* the requested selector must describe this exact frame */
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_ARGUMENT);
+    cfg.selector = 6u;
+    cfg.roi_y = cfg.af_y = 0;
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_ARGUMENT);
+    memset(&cfg,0,sizeof(cfg));
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG,&cfg,sizeof(cfg),&rep)==FX_OK);
+    assert(JPEG()==1u && rb_desc_ptr==d);
+    assert(svc_call(pt,&own,FX_Z63_PHOTO_TOOLS_REPORT,&r,sizeof(r),&rep)==FX_CAPABILITY);
+    pt->stop(); rb_ok=0;
+#undef JPEG
 }
 
 static void test_photo_tools_and_nef(void) {
@@ -560,16 +785,84 @@ static void test_af_overlay(void) {
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof(rq), &rep) == FX_OK);
     assert(rep.value[0] == 1u && fx_z63_af_overlay_selected() == 1u);
 
+    g_gate = 0; af_reads = 0;
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(!st.allowed && !st.selected && !af_reads);
+    g_gate = 1;
+    assert(!fx_z63_af_overlay_selected());
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof(rq), &rep) == FX_OK);
+
     /* Poll current settings even when no AF context callback runs. */
     g_ready = 0; af_reads = 0;
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
     memcpy(&st, rep.data, sizeof(st));
     assert(!af_reads && !st.focus_mode && !st.af_area && !st.subject);
     g_ready = 1; af_area = 1;
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof(rq), &rep) == FX_OK);
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
     memcpy(&st, rep.data, sizeof(st));
     assert(st.focus_mode == 2 && st.af_area == 1 && st.subject == 5 && st.observation_generation);
     const uint32_t observed = st.observation_generation;
+    /* Exercise the production adapter against stock-shaped memory, including
+     * the difference between ADC samples and the signed digital ring. */
+    const FxZ63ModuleService *af = &fx_z63_af_overlay_service;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    levels[4] = 0x01010101u; levels[7] = Z63_AF_TEMP_PROFILE;
+    digital[10] = 0x0104u;
+    for (unsigned j = 0; j < 4; ++j) digital[5 + j] = 420;
+    for (unsigned i = 0; i < 3; ++i) {
+        adc[6*i] = (uint16_t)((i << 8) | 4);
+        for (unsigned j = 1; j <= 4; ++j) adc[6*i + j] = 512;
+    }
+    af_movie = 1;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    af_movie = 0; af_release = 1;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    af_release = 0; fx_z63_recording_begin();
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    fx_z63_recording_stopped(); af_route = Z63_REC_START_STOCK;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    af_route = 0x14000000u; levels[0] = 1;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    levels[0] = 0; levels[2] = 1;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    levels[2] = 0; adc[1] = 1007;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    adc[1] = 512; digital[6] = (uint16_t)-880;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_EMPTY);
+    digital[6] = 420;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_OK);
+    FxZ63AfObservation obs;
+    assert(rep.bytes == sizeof obs); memcpy(&obs, rep.data, sizeof obs);
+    assert(obs.observation_generation == observed && obs.cursor[0] == 1 && obs.cursor[3] == 2);
+    FxPlatformOwner other = {.owner = 9u, .generation = 3u};
+    assert(af_scene(&other, 33, 1));
+    assert(af_scene(&own, 44, 1));
+    assert(af_scene(&other, 33, 0));
+    af_ticks += 12000000u;
+    fx_z63_af_overlay_tick();
+    assert(af_hidden == 44 && !fx_z63_af_overlay_selected());
+    assert(svc_call(af, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof rq, &rep) == FX_OK);
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_OK);
+    af_ticks += 6000000u;
+    assert(!af_scene(&own, 45, 1));
+    assert(svc_call(af, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof rq, &rep) == FX_OK);
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_OK);
+    disable_in_submit = 1;
+    assert(!af_scene(&own, 46, 1) && af_hidden == 46 && !fx_z63_af_overlay_selected());
+    disable_in_submit = 0; fx_z63_af_overlay_set_enabled(1);
+    assert(svc_call(af, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof rq, &rep) == FX_OK);
+    assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_OK);
+    af_focus = 0;
+    assert(!af_scene(&own, 47, 1));
+    af_focus = 2;
+    assert(fx_z63_af_overlay_request(1));
+    g_gate = 0;
+    fx_z63_af_overlay_tick();
+    g_gate = 1;
+    assert(svc_call(af, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0, &rep) == FX_EMPTY);
+    assert(svc_call(af, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof rq, &rep) == FX_OK);
     af_focus = 0;
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
     memcpy(&st, rep.data, sizeof(st));
@@ -613,6 +906,7 @@ static void test_af_overlay(void) {
 int main(void) {
     test_photo_enhance();
     test_photo_tools_and_nef();
+    test_photo_queues();
     test_af_overlay();
     return 0;
 }
@@ -681,6 +975,8 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                     'sizeof(FxZ63FeatureEvent) == 8u',
                     'sizeof(FxZ63AfConfig) == 24u',
                     'sizeof(FxZ63AfStatus) == 32u',
+                    'sizeof(FxZ63AfObservation) == 8u',
+                    'FX_Z63_AF_OP_OBSERVE = 6u',
                     'sizeof(FxZ63AfRequest) == 8u',
                 ),
             ),
@@ -755,7 +1051,7 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                     'fx_z63_af_overlay_menu_text_project',
                 ):
                     self.assertIn(f' {sym}', syms, f'missing exported symbol {sym}')
-            # Also verify Route B production compile
+            # Card builds pass FX_FREESTANDING only to C, never to .S.
             for rel, is_c in (
                 ('photo_tools_svc.c', True),
                 ('photo_tools_ops.c', True),
@@ -765,8 +1061,8 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 out = Path(tmp) / f'rb_{Path(rel).name}.o'
                 flags = [
                     '-target', 'aarch64-none-elf',
-                    '-fPIE', '-ffreestanding', '-DFX_FREESTANDING=1',
-                    '-DFX_Z63_ROUTE_B_PRODUCTION=1',
+                    *(['-fPIE', '-ffreestanding', '-DFX_FREESTANDING=1',
+                       '-DFX_Z63_ROUTE_B_PRODUCTION=1'] if is_c else ['-DFX_CARD_PORT_INPUTS=1']),
                     '-O2', '-Wall', '-Wextra', '-Werror',
                 ]
                 if is_c:
@@ -775,6 +1071,12 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 cmd = [cc, *flags, *(f'-I{p}' for p in MS_INCLUDES), '-c', str(MS / rel), '-o', str(out)]
                 res = subprocess.run(cmd, capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, f'RB {rel} failed:\n{res.stderr}')
+
+                if not is_c and nm:
+                    calls = subprocess.run([nm, '--undefined-only', str(out)], capture_output=True,
+                                           text=True, check=True).stdout
+                    for op in ('jpeg', 'heif', 'lv_route', 'af_route'):
+                        self.assertIn('fx_z63_photo_tools_routeb_' + op, calls)
 
     def test_host_services_and_compat_guards(self) -> None:
         from tests.test_z63_milestone2_host import STUB_PROFILE
@@ -787,7 +1089,7 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
             src.write_text(HARNESS, encoding='utf-8')
             exe = Path(tmp) / ('harness.exe' if os.name == 'nt' else 'harness')
             cmd = [
-                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', f'-I{tmp}', '-DFX_CARD_PORT_INPUTS=1',
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', f'-I{tmp}', '-DFX_CARD_PORT_INPUTS=1', '-DFX_Z63_ROUTE_B_PRODUCTION=1',
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 *(f'-I{p}' for p in MS_INCLUDES),
                 str(src),

@@ -20,6 +20,12 @@ static FxZ63FeatureState fs;
 static int ready, opens, closes, items, fail_close, eject_on_open;
 _Atomic uint32_t fx_port_media_lost;
 int fx_z63_app_ready(void) { return ready; }
+uint32_t fx_z63_gate_lookup_code(struct FxZ63FeatureState *state, const char *id) {
+    (void)state; (void)id; return 0u;
+}
+int fx_z63_gate_get_feature(FxZ63FeatureState *state, uint32_t id) {
+    (void)state; (void)id; return 0;
+}
 FxPortState *fx_port_state(void) { return &port; }
 uint32_t test_card_dir_open(const char *path, int32_t *fd) {
     assert(ready && !fx_port_media_lost && !strcmp(path, "B:\\FENESTRA\\LUTS\\SLOG3"));

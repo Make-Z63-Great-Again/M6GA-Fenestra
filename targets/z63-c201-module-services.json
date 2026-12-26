@@ -774,6 +774,30 @@
       "symbol": "fx_z63_photo_lenr_gate"
     },
     {
+      "site": "0x40e8f278",
+      "before": "0x97ff437b",
+      "link": true,
+      "symbol": "fx_z63_photo_routeb_jpeg_gate"
+    },
+    {
+      "site": "0x40e8f764",
+      "before": "0x97ff4180",
+      "link": true,
+      "symbol": "fx_z63_photo_routeb_heif_gate"
+    },
+    {
+      "site": "0x40e7a570",
+      "before": "0x9407783d",
+      "link": true,
+      "symbol": "fx_z63_photo_routeb_lv_gate"
+    },
+    {
+      "site": "0x40fdd540",
+      "before": "0x9401cafa",
+      "link": true,
+      "symbol": "fx_z63_photo_routeb_af_gate"
+    },
+    {
       "site": "0x41051cdc",
       "before": "0x940000f5",
       "link": true,
