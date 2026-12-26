@@ -455,14 +455,19 @@ static FxResult mgr_rename_module(void *ctx, const char *from, const char *to) {
 
 uint32_t fx_port_manage_modules(void *p) {
     (void)p;
-    FxPortState *s = fx_port_state();
+    return fx_port_manage_modules_from(fx_port_state(), 0);
+}
+
+uint32_t fx_port_manage_modules_from(FxPortState *s, const FxNativePage *parent) {
     if (!s || fx_startup_service_shutting_down(fx_port_core_startup(s))) return 0u;
+    uint32_t back = parent ? parent->identity >> 16 : FX_PORT_FENESTRA_ID;
+    if (!parent) parent = &fx_port_core_menu(s)->page;
     FxNativeModules *m = atomic_load_explicit(&s->management, memory_order_acquire);
     if (!m) {
         m = fx_port_allocate((uint32_t)sizeof(*m));
         if (!m) return 0u;
         FxNativeMenuProfile profile = fx_port_make_menu_profile(
-            s, &fx_port_core_menu(s)->page, &s->rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX + fx_port_setup_extra_rows()], FX_PORT_FENESTRA_ID);
+            s, parent, &s->rows[FX_PORT_SETUP_TEMPLATE_ROW_INDEX + fx_port_setup_extra_rows()], back);
         uintptr_t callbacks[5] = {(uintptr_t)fx_port_page_opened, (uintptr_t)fx_native_ui_page_close,
                                   (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop};
         if (fx_native_modules_init(m, fx_port_platform(), &profile, fx_port_allocate,
@@ -493,6 +498,10 @@ uint32_t fx_port_manage_modules(void *p) {
                                             fx_account_observer(&acc->inspect));
         atomic_store_explicit(&s->management, m, memory_order_release);
         fx_retained_account(fx_shared_ui_account(acc), &s->management_accounted, (uint32_t)sizeof(*m));
+    } else if (!m->ui.pinned[0] && m->ui.profile.page != parent) {
+        /* The native builder derives Left from the parent page on each entry. */
+        m->ui.profile.page = parent;
+        m->ui.profile.back = back;
     }
     FxNativeUiDispatch *uid = fx_port_core_ui_dispatch(s);
     if (fx_ui_dispatch_register(uid, &m->manager.ui) != FX_OK ||

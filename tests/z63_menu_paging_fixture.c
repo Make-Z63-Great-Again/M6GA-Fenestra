@@ -42,7 +42,9 @@ int fx_port_menu_ptp_active(void) { return 0; }
 uint32_t fx_port_noop(void *p) { (void)p; return 1u; }
 uint32_t fx_port_page_opened(void *p) { (void)p; return 1u; }
 uint32_t fx_native_ui_page_close(void *p) { (void)p; return 1u; }
-uint32_t fx_port_manage_modules(void *p) { (void)p; return 1u; }
+uint32_t fx_port_manage_modules_from(FxPortState *s, const FxNativePage *parent) {
+    (void)s; (void)parent; return 1u;
+}
 uint32_t fx_port_enable_toggle(void *p) { (void)p; return 1u; }
 uint32_t fx_port_reset_settings(void *p) { (void)p; return 1u; }
 uint32_t fx_port_usb_toggle(void *p) { (void)p; return 1u; }

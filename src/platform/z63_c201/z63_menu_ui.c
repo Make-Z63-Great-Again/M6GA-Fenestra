@@ -48,6 +48,14 @@ static uint32_t gated_usb_toggle(void *p) {
     return r;
 }
 
+static uint32_t cat_manage_action(void *p) {
+    (void)p;
+    FxPortState *s = fx_port_state();
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || !fs->cat_built[5]) return 0u;
+    return fx_port_manage_modules_from(s, &fs->cat_menus[5].page);
+}
+
 static uint32_t cat_debug_refresh(uint32_t (*fn)(void *), void *p) {
     FxPortState *s = fx_port_state();
     FxZ63FeatureState *fs = fx_z63_fs(s);
@@ -247,8 +255,7 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
     FxNativeMenu *menu = cat_idx == OWN_INDEX ? &fs->own_menu : &fs->cat_menus[cat_idx];
     uint32_t page_id = k_cats[cat_idx].page_id;
     uint32_t title_id = k_cats[cat_idx].title_id;
-    uint64_t back_page = (cat_idx == 5u) ? Z63_PAGE_CAT_SYSTEM : FX_PORT_FENESTRA_ID;
-    FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, back_page);
+    FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, FX_PORT_FENESTRA_ID);
     FxNativeEntry entries[FX_NATIVE_ROWS];
     uint32_t n = 0u;
     if (cat_idx == 3u) {
@@ -259,7 +266,7 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
         entries[n++] = (FxNativeEntry){Z63_TEXT_ABOUT_ENTRY, Z63_ROW_ABOUT, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_ABOUT};
     } else if (cat_idx == 5u) {
         entries[n++] = (FxNativeEntry){Z63_TEXT_STATUS, Z63_ROW_STATUS, 0u, 0u, (uintptr_t)fx_port_noop, profile.stay};
-        entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 11u, 0x7ff4u, 1u, 0u, (uintptr_t)fx_port_manage_modules, FX_NATIVE_MANAGER_PAGE_BASE};
+        entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 11u, 0x7ff4u, 1u, 0u, (uintptr_t)cat_manage_action, FX_NATIVE_MANAGER_PAGE_BASE};
         entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 12u, 0x7ff5u, 0u, 1u, (uintptr_t)cat_enable_action, profile.stay};
         entries[n++] = (FxNativeEntry){Z63_TEXT_DEV_MODE, Z63_ROW_DEV_MODE, 0u, 0u, (uintptr_t)dev_mode_toggle_action, profile.stay};
         entries[n++] = (FxNativeEntry){FX_PORT_TEXT_BASE + 20u, 0x7ff7u, 0u, 1u, (uintptr_t)gated_usb_toggle, profile.stay};

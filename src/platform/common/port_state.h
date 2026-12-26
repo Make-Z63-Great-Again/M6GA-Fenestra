@@ -166,6 +166,7 @@ FxResult fx_port_ui_space_ready(FxPortState *s);
 FxNativePage *fx_port_apps_page(FxPortState *s, uint32_t page);
 int fx_port_module_text(FxPortState *s, uint32_t id, const uint16_t **text, uint32_t *bytes);
 uint32_t fx_port_manage_modules(void *p);
+uint32_t fx_port_manage_modules_from(FxPortState *s, const FxNativePage *parent);
 
 /* --- Core Menu UI (port_menu_ui.c) --- */
 int fx_port_text_ensure(FxPortState *s, uint32_t required);

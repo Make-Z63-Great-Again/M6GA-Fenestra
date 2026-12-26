@@ -1245,6 +1245,62 @@ class R544Stage2PortSymmetryTests(unittest.TestCase):
                 )
         self.assertEqual(failures, [], 'R95 precedence failures:\n' + '\n'.join(failures))
 
+    def test_module_manager_back_navigation(self) -> None:
+        for target in TARGETS:
+            with self.subTest(target=target):
+                vm = PortUnicornVM(self._images[target])
+                self.assertEqual(vm.call_fn(vm._sym('attach'), step_bg=True), FX_OK)
+                vm.dispatch_sys_event(vm.port['EVT_APP_READY'], step_bg=True)
+                # One more than FX_MANAGED_ROWS. Short entries need no package reads.
+                vm.card_dir_entries = [(f'nav{i}.wlm', 1) for i in range(11)]
+                enter = self._find_manage_modules_cb(vm)
+                debug = 0x7018  # Z63_PAGE_CAT_DEBUG
+                root = FX_NATIVE_FENESTRA_PAGE
+                manager = FX_NATIVE_MANAGER_PAGE_BASE
+
+                def page_events(page_id):
+                    page = vm.call_fn(vm._sym('menu_page'), 2, page_id)
+                    self.assertNotEqual(page, 0)
+                    desc = vm._r64(page + PAGE_DESC_OFF)
+                    rows = vm._r64(desc + DESC_ROWS_OFF)
+                    events = vm._r64(desc + DESC_EVENTS_OFF)
+                    return page, {vm._r32(rows + i * 44 + 24): vm._r64(events + i * 8)
+                                  for i in range(vm._r32(desc + DESC_COUNT_OFF) & 0xffff)}
+
+                def left(event):
+                    # The synthetic stock table supplies Select, then Left, on every row.
+                    self.assertEqual(vm._r64(event + 32), vm._r64(vm.port['MENU_NAV_TABLE'] + 32))
+                    self.assertEqual(vm._r64(event + 32 + 16), 0)
+                    return vm._r64(event + 32 + 24)
+
+                visits = [(enter, root, False)]
+                if vm.family == 'z63':
+                    visits = [(enter, debug, False), (enter, debug, True),
+                              ('fx_port_manage_modules', root, False), (enter, debug, False)]
+                for action, parent, next_page in visits:
+                    self.assertEqual(vm.call_fn(action, 0), 1)
+                    page, events = page_events(manager)
+                    ui = vm.call_fn('fx_native_ui_find_page', manager)
+                    self.assertEqual(vm.call_fn('fx_native_ui_open', ui, manager), FX_OK)
+                    if next_page:
+                        # Stock condition callbacks receive the page in x20 and the event in x22.
+                        next_event = events[0x7d0e]
+                        self.assertEqual(vm.call_fn('fx_native_ui_row_visible', ui, manager, 0x7d04), 1)
+                        vm.uc.reg_write(vm._a64.UC_ARM64_REG_X20, page)
+                        vm.uc.reg_write(vm._a64.UC_ARM64_REG_X22, next_event)
+                        self.assertEqual(vm.call_fn(vm._r64(next_event + 16)), 1)
+                        changed = STOCK_TABLES_BASE + 0xe0000
+                        self.assertEqual(vm.call_fn('fx_native_ui_refresh_values', ui, changed), FX_OK)
+                        self.assertEqual(vm.call_fn('fx_native_ui_row_visible', ui, manager, 0x7d03), 1)
+                        self.assertEqual(vm.call_fn('fx_native_ui_row_visible', ui, manager, 0x7d04), 0)
+                        _, events = page_events(manager)
+                    self.assertEqual({left(ev) for ev in events.values()}, {parent})
+                    self.assertEqual(vm._r64(events[0x7d38] + 24), parent)  # Back row
+                    self.assertEqual(vm.call_fn('fx_native_ui_close', ui, manager), FX_OK)
+                    if parent == debug:
+                        _, debug_events = page_events(parent)
+                        self.assertEqual(left(debug_events[0x7ff4]), root)
+
     def test_r96_97_shutdown_cancel_resumes_module_manager_all_5_targets(self) -> None:
         """R96-97: SHUTDOWN -> SHUTDOWN_CANCEL must resume an already-opened Module Manager across all 5 targets."""
         failures: list[str] = []
