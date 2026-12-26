@@ -109,5 +109,7 @@ void fx_port_ptp_poll(void) {
         }
         return;
     }
+    if (hal->features && hal->features->ptp_owns_queued && hal->features->ptp_owns_queued(s, p))
+        return;
     (void)fx_ptp_poll(p, ptp_backend, 0);
 }
