@@ -69,6 +69,7 @@ static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
 
 static uint32_t alloc_gate_code(FxZ63Menu2State *m) {
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
+        if (i == Z63_GATE_NRAW_OPENGATE_INDEX) continue; /* Reserved by fx_z63_menu2_gate. */
         uint64_t bit = UINT64_C(1) << (i & 63u);
         if (!(m->gate_used[i >> 6] & bit)) {
             m->gate_used[i >> 6] |= bit;

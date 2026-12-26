@@ -172,9 +172,10 @@ class InputRoute(unittest.TestCase):
 
     def write_profile(self, work, *, with_sites=True):
         from tests.test_z63_milestone2_host import STUB_PROFILE
+        from tests.test_z63_menu_paging import GUI_STUBS
         if with_sites:
             layout.write_header(work / "fn3_sites.h", layout.input_route(self.eg), port=True)
-        (work / "platform_port_profile.h").write_text(STUB_PROFILE, encoding="ascii")
+        (work / "platform_port_profile.h").write_text(STUB_PROFILE + GUI_STUBS, encoding="ascii")
         (work / "card_port_routes.h").write_text(
             "extern const FxPortRoute fx_card_port_routes[1];\n", encoding="ascii")
 
@@ -237,9 +238,13 @@ void stop(void) { fx_z63_fn3_service.stop(); }
             exe = work / "stack.exe"
             cmd = ["clang", "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
                    "-DFX_CARD_PORT_INPUTS", "-DFX_Z63_SHUTDOWN_CLEANUP",
+                   f"-I{ROOT}",
                    *(f"-I{p}" for p in [work, *MS_INCLUDES, ROOT / "src/platform/common", plugin / "include"]),
-                   ROOT / "tests/fn3_stack.c", work / "bridge.c", work / "blob.S",
+                   ROOT / "tests/fn3_stack.c", ROOT / "tests/fn3_menu_fixture.c", work / "bridge.c", work / "blob.S",
+                   ROOT / "src/native_menu.c", MS.parent / "native_menus/native_page_override.c",
+                   MS.parent / "native_menus/menu2_projection.c",
                    ROOT / "src/memory.c", ROOT / "src/card_payload.c", MS.parent / "z63_core_svcs.c", MS / "fn3_svc.c",
+                   MS.parent / "z63_ext_gate.c", MS.parent / "z63_menu_svc.c", MS.parent / "z63_menu_ui.c",
                    MS / "fn3_ops.c", plugin / "src/module.c", plugin / "src/fn3_policy.c", "-o", exe]
             if not with_sites:
                 cmd.append("-DFN3_TEST_NO_SITES")
@@ -248,8 +253,11 @@ void stop(void) { fx_z63_fn3_service.stop(); }
                 subprocess.run([exe], timeout=10, check=True)
             else:
                 trace = work / "stack.trace"
-                subprocess.run([exe, trace], timeout=10, check=True)
-                self.replay_wlm(package.read_bytes(), trace.read_bytes())
+                data = package.read_bytes()
+                for extra in ([[], ["--mixed"]] if with_sites else [[]]):
+                    with self.subTest(extra=extra):
+                        subprocess.run([exe, trace, *extra], timeout=10, check=True)
+                        self.replay_wlm(data, trace.read_bytes())
 
     def replay_wlm(self, data, trace):
         """Feed real Port responses to the packaged AArch64 entry, checking every request."""
@@ -259,15 +267,23 @@ void stop(void) { fx_z63_fn3_service.stop(); }
             UC_ARM64_REG_LR, UC_ARM64_REG_PC, UC_ARM64_REG_SP, UC_ARM64_REG_X0,
         )
         info = validate_package(data, PORTABLE_IDENTITY)
-        self.assertEqual((info["entry_abi"], info["relocations"], info["init_array_count"]), (1, 0, 0))
+        self.assertEqual((info["entry_abi"], info["init_array_count"]), (1, 0))
         image, api, exchange, stack = 0x100000, 0x200000, 0x201000, 0x300000
         uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
         uc.mem_map(image, (info["image_bytes"] + 4095) & ~4095)
-        for i in range(info["segments"]):
-            addr, offset, size, memory, flags, _ = struct.unpack_from(
-                "<6I", data, info["header_bytes"] + 24 * i)
+        segments = [struct.unpack_from("<6I", data, info["header_bytes"] + 24 * i)
+                    for i in range(info["segments"])]
+        for addr, offset, size, _, _, _ in segments:
             if size:
                 uc.mem_write(image + addr, data[offset:offset + size])
+        # validate_package checks each target, addend, alignment and ordering.
+        # Match load_inspected_body: relocate before applying page permissions.
+        reloc = info["header_bytes"] + 24 * len(segments)
+        for i in range(info["relocations"]):
+            target, kind, addend = struct.unpack_from("<IIQ", data, reloc + 16 * i)
+            self.assertEqual(kind, 1)
+            uc.mem_write(image + target, struct.pack("<Q", image + addend))
+        for addr, _, _, memory, flags, _ in segments:
             start = addr & ~4095
             uc.mem_protect(image + start, (addr + memory - start + 4095) & ~4095, flags & 7)
         uc.mem_map(api, 8192)
