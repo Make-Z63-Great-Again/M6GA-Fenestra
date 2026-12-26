@@ -302,6 +302,7 @@ uint64_t fx_z63_af_stock_lit(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 
 static int cb_h265_active(void) { return g_h265_cb; }
 static int cb_idle(void) { return 0; }
+static int cb_supported(uint32_t file) { return file >= 2u && file <= 6u; }
 static uint32_t cb_menu_ft(void) { return g_menu_ft_cb; }
 static void cb_prores_notify(uint32_t ft, uint32_t kind, uint64_t num, uint64_t den) {
     (void)ft; (void)kind;
@@ -475,6 +476,9 @@ int main(void) {
     assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_OK);
     assert(a.value[0] == 1u);
     assert(fx_z63_opengate_policy_revision() == 1u);
+    /* A published policy alone cannot certify the format prerequisites. */
+    assert(!og_i_available(FX_Z63_OG_FILE_NRAW));
+    fx_z63_opengate_set_callbacks(&(FxZ63OpenGateCallbacks){.feature_allowed = cb_supported});
 
     /* Wrong owner cannot overwrite or detach */
     set.expected_revision = 1u;
@@ -529,6 +533,11 @@ int main(void) {
     *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_50;
     assert(fx_z63_opengate_replan(0,0,0,0,0,0,0,0) == 0x42u);
     assert(fx_z63_opengate_plan_kind() == 0u && *span16(Z63_OG_SYNC_0_ADDR) == 3432u);
+    /* 25p is supported but does not match the selected 24p. */
+    *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_25;
+    assert(!fx_z63_opengate_slots_allow(FX_Z63_OG_KIND_6K));
+    assert(fx_z63_opengate_replan(0,0,0,0,0,0,0,0) == 0x42u);
+    assert(!fx_z63_opengate_plan_kind() && *span16(Z63_OG_SYNC_0_ADDR) == 3432u);
     *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_24;
     assert(fx_z63_opengate_replan(0,0,0,0,0,0,0,0) == 0x42u);
     assert(fx_z63_opengate_plan_kind() == FX_Z63_OG_KIND_6K);
@@ -538,6 +547,16 @@ int main(void) {
     assert(*span16(Z63_OG_SYNC_8_ADDR) == 2268u); /* 4K untouched */
     assert(fx_z63_opengate_value(3432u, 4040u, 6u) == 4040u);
     assert(fx_z63_opengate_value(2288u, 2692u, 4u) == 2288u);
+
+    /* Also reject drift after latching, before the next replan. */
+    *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_25;
+    assert(!fx_z63_opengate_plan_kind());
+    assert(fx_z63_opengate_value(3432u, 4040u, 6u) == 3432u);
+    *span32(Z63_OG_SLOT_KEY_0F50) = FX_Z63_OG_RATE_24;
+    *span32(Z63_OG_SLOT_KEY_0F4E) = FX_Z63_OG_KIND_4K;
+    assert(!fx_z63_opengate_plan_kind());
+    *span32(Z63_OG_SLOT_KEY_0F4E) = FX_Z63_OG_KIND_6K;
+    assert(fx_z63_opengate_plan_kind() == FX_Z63_OG_KIND_6K);
 
     /* Plan record fix (6K) */
     uint32_t spec6[3] = {10u, 4u, 0u};
@@ -583,6 +602,7 @@ int main(void) {
     fx_z63_opengate_set_callbacks(&(FxZ63OpenGateCallbacks){
         .record_h265_active = cb_h265_active,
         .record_busy = cb_idle,
+        .feature_allowed = cb_supported,
         .menu_file_type = cb_menu_ft,
         .prores_row_notify = cb_prores_notify,
     });
@@ -601,6 +621,7 @@ int main(void) {
 
     /* 6. Optional H.265 callback + leaf ee00 */
     FxZ63OpenGateCallbacks cbs = {
+        .feature_allowed = cb_supported,
         .record_h265_active = cb_h265_active,
         .menu_file_type = cb_menu_ft,
         .prores_row_notify = cb_prores_notify,
