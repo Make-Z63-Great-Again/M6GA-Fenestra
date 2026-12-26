@@ -26,6 +26,7 @@ __attribute__((weak)) extern int fx_z63_menu_register_page_override(uint32_t pag
 __attribute__((weak)) extern FxNativePage *fx_z63_page_original(uint32_t group, uint32_t id);
 
 #define AF_SPINS 200000u
+#define AF_EVENT_ON ((FX_Z63_AF_EVENT_SELECT << 8u) | 1u)
 
 typedef struct {
     FxNativePage page;
@@ -210,6 +211,16 @@ uint32_t fx_z63_af_overlay_selected(void)
     return fx_z63_af_overlay_allowed() &&
            atomic_load_explicit(&s_af.selected, memory_order_acquire) != 0u
            ? 1u : 0u;
+}
+
+/* The tick or an explicit OFF may already have disarmed this selection.
+ * A delayed rollback for it must not erase a subsequent ON queued by the user.
+ * Disable, reset, reconfigure and owner exit always discard pending events. */
+static void af_rollback_selection(void)
+{
+    if (!s_af.selected && !s_af.scene_token && !s_af.observed_at && !s_af.observed_area &&
+        s_af.event == AF_EVENT_ON && fx_z63_af_overlay_allowed()) return;
+    af_disarm();
 }
 
 int fx_z63_af_overlay_request(uint32_t on)
@@ -510,7 +521,7 @@ static int af_scene_admit(uint64_t token)
     if (!stamp || (s_af.scene_token && s_af.scene_token != token) ||
         fw_ticks() - stamp >= fw_rate() / 4u || !af_observe(&o) || !af_same_view() ||
         o.observation_generation != s_af.observed_generation) {
-        af_disarm();
+        af_rollback_selection();
         return 0;
     }
     s_af.submitted_at = stamp;
@@ -635,15 +646,19 @@ static FxResult af_call(FxPlatformOwner *owner, uint32_t op,
             return FX_ARGUMENT;
         if (!s_af.config.setting_af_area_key)
             return FX_STATE;
-        if (r.on) s_af.selected = 1u;
-        else af_disarm();
+        if (r.on) {
+            /* NEXT_EVENT and SELECT are separate calls. Respect a newer OFF or reset. */
+            const uint32_t pending = s_af.event;
+            if (pending && pending != AF_EVENT_ON) return FX_STATE;
+            s_af.selected = 1u;
+        } else af_rollback_selection();
         a->value[0] = 1u;
         return FX_OK;
     }
     case FX_Z63_AF_OP_ROLLBACK:
         if (q->bytes)
             return FX_ARGUMENT;
-        af_disarm();
+        af_rollback_selection();
         return FX_OK;
     case FX_Z63_AF_OP_TEXT:
         return af_text_store(q);

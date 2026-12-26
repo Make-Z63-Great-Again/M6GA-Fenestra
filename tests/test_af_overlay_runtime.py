@@ -35,4 +35,7 @@ class AfOverlayRuntimeTests(unittest.TestCase):
                             *(plugin / 'src' / s for s in ('module.c', 'af_codec_gate_core.c', 'af_overlay_menu.c',
                                                           'af_overlay_policy.c', 'af_overlay_scene.c', 'af_text.c')),
                             '-o', exe], check=True)
-            subprocess.run([exe], check=True, timeout=10)
+            for cadence in ('33', '41', '5', 'jitter', 'jitter-pause', 'worker'):
+                for start in ((), ('cold',)):
+                    with self.subTest(cadence=cadence, cold=bool(start)):
+                        subprocess.run([exe, cadence, *start], check=True, timeout=10)

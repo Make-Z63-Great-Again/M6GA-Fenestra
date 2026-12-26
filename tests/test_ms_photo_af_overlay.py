@@ -676,6 +676,31 @@ static void test_af_overlay(void) {
     af_ticks += 12000000u;
     fx_z63_af_overlay_tick();
     assert(af_hidden == 44 && !fx_z63_af_overlay_selected());
+    /* The expired worker may still have a submit, rollback or OFF in flight.
+     * Only the subsequent explicit ON may survive, with no reusable evidence. */
+    assert(fx_z63_af_overlay_request(1));
+    assert(!af_scene(&own, 44, 1));
+    assert(svc_call(af, &own, FX_Z63_AF_OP_ROLLBACK, 0, 0, &rep) == FX_OK);
+    FxZ63AfRequest off = {0u, 0u};
+    assert(svc_call(af, &own, FX_Z63_AF_OP_SELECT, &off, sizeof off, &rep) == FX_OK);
+    assert(!fx_z63_af_overlay_selected());
+    assert(svc_call(af, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0, &rep) == FX_OK);
+    FxZ63FeatureEvent pending;
+    memcpy(&pending, rep.data, sizeof pending);
+    assert(pending.kind == FX_Z63_AF_EVENT_SELECT && pending.value == 1u);
+    assert(svc_call(af, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0, &rep) == FX_EMPTY);
+    /* A newer OFF wins if the older ON has been read but not applied yet. */
+    assert(fx_z63_af_overlay_request(0));
+    assert(svc_call(af, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof rq, &rep) == FX_STATE);
+    assert(!fx_z63_af_overlay_selected());
+    assert(svc_call(af, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0, &rep) == FX_OK);
+    assert(fx_z63_af_overlay_request(1));
+    fx_z63_af_overlay_reset();
+    assert(svc_call(af, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof rq, &rep) == FX_STATE);
+    assert(!fx_z63_af_overlay_selected());
+    assert(svc_call(af, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0, &rep) == FX_OK);
+    memcpy(&pending, rep.data, sizeof pending);
+    assert(pending.kind == FX_Z63_AF_EVENT_RESET);
     assert(svc_call(af, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof rq, &rep) == FX_OK);
     assert(svc_call(af, &own, FX_Z63_AF_OP_OBSERVE, 0, 0, &rep) == FX_OK);
     af_ticks += 6000000u;
