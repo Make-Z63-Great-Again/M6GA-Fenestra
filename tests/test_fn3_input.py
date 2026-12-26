@@ -160,6 +160,8 @@ class InputRoute(unittest.TestCase):
         self.assertFalse(route["link"])
         self.assertEqual(route["symbol"], "fx_z63_fn3_report")
         info = builder._inspect_port_tables({"target": "z63-c201", "routes": []}, self.eg)
+        sites = [r["site"] for r in info["routes"]]
+        self.assertEqual(sites, sorted(set(sites)))  # fw_installed_route uses binary search
         self.assertEqual([r for r in info["routes"] if r["site"] == SITE], [route])
         bad = bytearray(self.eg)
         bad[-10] ^= 1

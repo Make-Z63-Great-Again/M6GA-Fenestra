@@ -32,37 +32,19 @@ PhotoToolsState fx_z63_pt_state = {
 
 /* --- Route-site & R3D-NE compatibility helpers --- */
 
-/* The installed veneer goes through the card phase guard, not straight to
- * the C/assembly handler. Compare its destination with our generated row. */
 #if defined(__aarch64__) && defined(FX_FREESTANDING) && defined(FX_CARD_PORT_INPUTS)
-typedef struct {
-    uint64_t gate;
-    uint32_t site, before, link, reserved;
-} FxPortRoute;
-#include "card_port_routes.h"
-#endif
-
+#include "installed_route.h"
 static int pt_installed(uint64_t site, uint32_t stock, uint32_t link)
 {
-#if defined(__aarch64__) && defined(FX_FREESTANDING) && defined(FX_CARD_PORT_INPUTS)
-    const uint32_t word = FW_AT(uint32_t, site);
-    if (word == stock || word >> 26 != (link ? 0x25u : 5u)) return 0;
-    const int32_t delta = (int32_t)(word << 6) >> 4;
-    const uint64_t target = (uint64_t)((int64_t)site + delta);
-    const volatile uint32_t *v = (const volatile uint32_t *)fw_view(target, 24u);
-    if (!v || (target & 7u) || v[0] != UINT32_C(0xa9bf47f0) || v[1] != UINT32_C(0x58000070) ||
-        v[2] != UINT32_C(0xd61f0200) || v[3] != UINT32_C(0xd503201f)) return 0;
-    const uint64_t gate = ((uint64_t)v[5] << 32) | v[4];
-    for (size_t i = 0u; i < sizeof fx_card_port_routes / sizeof fx_card_port_routes[0]; ++i) {
-        const FxPortRoute *row = &fx_card_port_routes[i];
-        if (row->site == site)
-            return gate && row->gate == gate && row->before == stock && row->link == link;
-    }
+    return fw_installed_route(site, FW_AT(uint32_t, site), stock, link);
+}
 #else
+static int pt_installed(uint64_t site, uint32_t stock, uint32_t link)
+{
     (void)site; (void)stock; (void)link;
-#endif
     return 0;
 }
+#endif
 
 static int pt_check_route_site(const volatile uint32_t *site, uint32_t stock, uintptr_t gate)
 {
