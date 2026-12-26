@@ -410,29 +410,25 @@ int fxi_r3d_cave_writable(const FxZ63R3dMemIo *io)
 
 int fxi_r3d_zero_cave(const FxZ63R3dMemIo *io)
 {
-    uint32_t zeros[16];
-    memset(zeros, 0, sizeof(zeros));
-    for (uint32_t off = 0u; off < Z63_R3D_CAVE_BYTES; off += 64u) {
-        if (io->patch_block(io->ctx, Z63_R3D_CAVE_BASE + off, zeros, 64u) != 0)
-            return -1;
-    }
-    return 0;
+    /* The cave fits in one alias page. Never leave a partly cleared image between maps. */
+    static const uint8_t zeros[Z63_R3D_CAVE_BYTES] = {0};
+    return io->patch_block(io->ctx, Z63_R3D_CAVE_BASE, zeros, sizeof(zeros));
 }
 
 int fxi_r3d_write_stock_words(const FxZ63R3dMemIo *io, const R3dWordSlot *slots)
 {
     for (uint32_t i = 0u; i < Z63_R3D_SLOTS; ++i) {
-        if (io->read32(io->ctx, slots[i].va) == slots[i].stock)
-            continue;
-        if (io->patch32(io->ctx, slots[i].va, slots[i].stock) != 0)
+        const uint32_t word = io->read32(io->ctx, slots[i].va);
+        if (word == slots[i].stock) continue;
+        if (word != slots[i].target || io->patch32(io->ctx, slots[i].va, slots[i].stock) != 0)
             return -1;
     }
-    return 0;
+    /* A live branch must never point at a cleared cave. */
+    return fxi_r3d_inspect_slots(io, slots, Z63_R3D_SLOTS) == 0 ? 0 : -1;
 }
 
 int fxi_r3d_rollback_enable(const FxZ63R3dMemIo *io, const R3dWordSlot *slots)
 {
-    const int words_rc = fxi_r3d_write_stock_words(io, slots);
-    const int cave_rc = fxi_r3d_zero_cave(io);
-    return words_rc == 0 && cave_rc == 0 ? 0 : -1;
+    if (fxi_r3d_write_stock_words(io, slots) != 0) return -1;
+    return fxi_r3d_zero_cave(io);
 }

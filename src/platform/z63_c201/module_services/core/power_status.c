@@ -48,6 +48,12 @@ FxResult power_status_attach(uint64_t user)
     return FX_BUDGET;
 }
 
+void power_status_stop(void)
+{
+    for (uint32_t i = 0u; i < USERS; ++i)
+        atomic_store_explicit(&users[i].floor, 0u, memory_order_release);
+}
+
 void power_status_detach(uint64_t user)
 {
     for (uint32_t i = 0u; user && i < USERS; ++i)

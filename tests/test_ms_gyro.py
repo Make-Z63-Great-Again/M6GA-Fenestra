@@ -29,6 +29,7 @@ HARNESS = r'''
 
 #include "services.h"
 #include "gyro_addrs.h"
+#include "core/power_status.h"
 #include "port_gyro.h"
 
 /* External symbols exported by gyro.c */
@@ -58,6 +59,8 @@ static char g_last_path[128], g_last_from[128], g_last_to[128];
 static uint8_t g_last_written[760];
 static uint32_t g_last_written_len = 0u;
 static int g_master_on = 1;
+static int low;
+int power_status_refuses(uint32_t kind) { assert(kind == POWER_WRITE_FILE); return low; }
 
 int fx_z63_port_master_on(void) { return g_master_on; }
 uint64_t fx_test_ticks(void) { return g_ticks; }
@@ -314,7 +317,12 @@ int main(void) {
     fo.flags = 0x101u;
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_ARGUMENT);
     fo.flags = 0x302u;
+    low = 1;
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_INTERRUPTED);
+    assert(!g_open_calls);
+    low = 0;
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_OK);
+    low = 1;
     assert(a.value[0] == 7u && g_open_calls == 1);
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_BUSY);
 
@@ -343,6 +351,7 @@ int main(void) {
     assert(g_rename_calls == 1 && strcmp(g_last_to, "A:\\DCIM\\100NV\\DSC_0001.gcsv") == 0);
 
     /* 12. Open fd is auto-closed and hook disarmed on DETACH/PANIC */
+    low = 0;
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_OK);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 11u, 0, 0) == FX_OK);
     assert(g_close_calls == 2 && g_last_closed_fd == 7);

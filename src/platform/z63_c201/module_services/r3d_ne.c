@@ -109,7 +109,7 @@ static int apply_enable(const FxZ63R3dMemIo *io, const R3dWordSlot *slots,
 }
 
 static int apply_disable(const FxZ63R3dMemIo *io, const R3dWordSlot *slots,
-                         int st, int all_zero, int all_expected)
+                         int st, int all_zero, int all_expected, int *undo_started)
 {
     /* Disable: restore bytes exactly. Refuse to wipe an unknown cave image. */
     if (st == 0 && all_zero)
@@ -120,6 +120,7 @@ static int apply_disable(const FxZ63R3dMemIo *io, const R3dWordSlot *slots,
         if (io->writable && !io->writable(io->ctx, slots[i].va, 4u))
             return -1;
     }
+    if (undo_started) *undo_started = 1;
     if (fxi_r3d_write_stock_words(io, slots) != 0 || fxi_r3d_zero_cave(io) != 0)
         return -1;
     if (fxi_r3d_inspect_slots(io, slots, Z63_R3D_SLOTS) != 0)
@@ -127,14 +128,14 @@ static int apply_disable(const FxZ63R3dMemIo *io, const R3dWordSlot *slots,
     return fxi_r3d_cave_all_zero(io) ? 0 : -1;
 }
 
-int fx_z63_r3d_ne_apply(const FxZ63R3dMemIo *io, int enable)
+static int r3d_apply(const FxZ63R3dMemIo *io, int enable, int *undo_started)
 {
     if (!io || !io->read32 || !io->patch32 || !io->patch_block)
         return -1;
     R3dWordSlot slots[Z63_R3D_SLOTS];
     fxi_r3d_fill_slots(slots);
     const int st = fxi_r3d_inspect_slots(io, slots, Z63_R3D_SLOTS);
-    if (st < 0 || st == 2)
+    if (st < 0 || (st == 2 && (!undo_started || !*undo_started)))
         return -1;
     uint8_t cave[Z63_R3D_CAVE_BYTES];
     if (fxi_r3d_build_cave(io, cave) != 0)
@@ -145,8 +146,15 @@ int fx_z63_r3d_ne_apply(const FxZ63R3dMemIo *io, int enable)
                               Z63_R3D_CAVE_BYTES, &all_zero,
                               &all_expected) != 0)
         return -1;
+    /* Only our interrupted undo can have a mix of stock and target words. */
+    if (st == 2 && !all_expected) return -1;
     return enable ? apply_enable(io, slots, cave, st, all_zero)
-                  : apply_disable(io, slots, st, all_zero, all_expected);
+                  : apply_disable(io, slots, st, all_zero, all_expected, undo_started);
+}
+
+int fx_z63_r3d_ne_apply(const FxZ63R3dMemIo *io, int enable)
+{
+    return r3d_apply(io, enable, 0);
 }
 
 /* --- Target DDR copy-on-remap IO backend (mirrors burst_c40_svc.c) --- */
@@ -297,26 +305,19 @@ int fx_z63_r3d_ne_io(FxZ63R3dMemIo *io)
 }
 
 /* --- Module service state machine (camera.video.r3d_ne v1) --- */
-static _Atomic uint32_t s_revision;
-static _Atomic uint32_t s_app_ready;
-static _Atomic uint32_t s_written;
-static _Atomic uint32_t s_saved_valid;
-static _Atomic uint32_t s_saved_type;
-static _Atomic uint32_t s_last_result;
+extern int fx_z63_app_ready(void);
 
-void fx_z63_r3d_ne_mark_app_ready(int ready)
-{
-    atomic_store_explicit(&s_app_ready, ready ? 1u : 0u, memory_order_release);
-}
+/* DETACH drops the binding before stop. Serialize its undo with calls and idle retries. */
+static atomic_flag s_lock = ATOMIC_FLAG_INIT;
+static _Atomic uint32_t s_pending;
+static uint32_t s_revision, s_last_result;
+static uint32_t s_written, s_saved_valid, s_saved_type;
+static uint32_t s_owner, s_generation;
+static int s_undo_started;
 
 static int record_busy(void)
 {
     return fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE;
-}
-
-static void r3d_record(uint32_t result)
-{
-    atomic_store_explicit(&s_last_result, result, memory_order_release);
 }
 
 static FxResult r3d_reply(FxServiceReply *reply)
@@ -328,181 +329,135 @@ static FxResult r3d_reply(FxServiceReply *reply)
         return FX_IO;
     const int state = fx_z63_r3d_ne_state();
     const FxZ63R3dNeStatus status = {
-        .revision = atomic_load_explicit(&s_revision, memory_order_acquire),
+        .revision = s_revision,
         .state = (uint32_t)state,
         .enabled = type == FX_Z63_R3D_NE_FILE_TYPE_NEV ? 1u : 0u,
         .mode_id = state == FX_Z63_R3D_ARMED ? FX_Z63_R3D_NE_FILE_TYPE_NEV : type,
-        .last_result = atomic_load_explicit(&s_last_result, memory_order_acquire),
+        .last_result = s_last_result,
         .flags = (record_busy() ? FX_Z63_R3D_NE_FLAG_BUSY : 0u) |
-                 (atomic_load_explicit(&s_app_ready, memory_order_acquire)
-                      ? FX_Z63_R3D_NE_FLAG_READY : 0u),
+                 (fx_z63_app_ready() ? FX_Z63_R3D_NE_FLAG_READY : 0u),
     };
     memcpy(reply->data, &status, sizeof(status));
     reply->bytes = (uint32_t)sizeof(status);
     return FX_OK;
 }
 
-static int r3d_set_selector_verified(uint32_t target)
-{
-    uint32_t original = 0u;
-    uint32_t observed = 0u;
-    if (stock_video_get(Z63_R3D_FILE_TYPE_KEY, &original) != 1u)
-        return -1;
-    if (stock_video_set(Z63_R3D_FILE_TYPE_KEY, target) != 1u ||
-        stock_video_get(Z63_R3D_FILE_TYPE_KEY, &observed) != 1u ||
-        observed != target) {
-        (void)stock_video_set(Z63_R3D_FILE_TYPE_KEY, original);
-        return -1;
-    }
-    return 0;
-}
-
-static int r3d_save_selector(void)
-{
-    if (atomic_load_explicit(&s_saved_valid, memory_order_acquire))
-        return 0;
-    uint32_t type = 0u;
-    if (stock_video_get(Z63_R3D_FILE_TYPE_KEY, &type) != 1u)
-        return -1;
-    if (type > FX_Z63_R3D_NE_FILE_TYPE_NRAW)
-        type = FX_Z63_R3D_NE_FILE_TYPE_NRAW;
-    atomic_store_explicit(&s_saved_type, type, memory_order_release);
-    atomic_store_explicit(&s_saved_valid, 1u, memory_order_release);
-    return 0;
-}
-
-static int r3d_restore_selector(void)
-{
-    uint32_t current = 0u;
-    if (stock_video_get(Z63_R3D_FILE_TYPE_KEY, &current) != 1u || current > 15u) {
-        r3d_record((uint32_t)FX_IO);
-        return -1;
-    }
-    uint32_t saved = atomic_load_explicit(&s_saved_type, memory_order_acquire);
-    const int have_saved = atomic_load_explicit(&s_saved_valid, memory_order_acquire) != 0u;
-    if (!have_saved && current != FX_Z63_R3D_NE_FILE_TYPE_NEV)
-        return 0;
-    if (!have_saved)
-        saved = FX_Z63_R3D_NE_FILE_TYPE_NRAW;
-    uint32_t observed = 0u;
-    if (stock_video_set(Z63_R3D_FILE_TYPE_KEY, saved) != 1u ||
-        stock_video_get(Z63_R3D_FILE_TYPE_KEY, &observed) != 1u ||
-        observed != saved) {
-        r3d_record((uint32_t)FX_IO);
-        return -1;
-    }
-    return 0;
-}
-
-static FxResult r3d_enable(void)
-{
-    if (record_busy())
-        return FX_BUSY;
-    if (r3d_save_selector() != 0) {
-        r3d_record((uint32_t)FX_STATE);
-        return FX_STATE;
-    }
-    FxZ63R3dMemIo io;
-    if (!fx_z63_r3d_ne_io(&io)) {
-        r3d_record((uint32_t)FX_CAPABILITY);
-        return FX_CAPABILITY;
-    }
-    const int before = fx_z63_r3d_ne_detect(&io);
-    int installed = 0;
-    if (before == FX_Z63_R3D_STOCK) {
-        if (fx_z63_r3d_ne_apply(&io, 1) != 0 ||
-            fx_z63_r3d_ne_detect(&io) != FX_Z63_R3D_ARMED) {
-            r3d_record((uint32_t)FX_IO);
-            return FX_IO;
-        }
-        installed = 1;
-    } else if (before != FX_Z63_R3D_ARMED) {
-        r3d_record((uint32_t)FX_CAPABILITY);
-        return FX_CAPABILITY;
-    }
-    if (r3d_set_selector_verified(FX_Z63_R3D_NE_FILE_TYPE_NEV) != 0) {
-        if (installed)
-            (void)fx_z63_r3d_ne_apply(&io, 0);
-        r3d_record((uint32_t)FX_IO);
-        return FX_IO;
-    }
-    atomic_store_explicit(&s_written, 1u, memory_order_release);
-    r3d_record((uint32_t)FX_OK);
-    (void)atomic_fetch_add_explicit(&s_revision, 1u, memory_order_acq_rel);
-    return FX_OK;
-}
-
 static FxResult r3d_clear(void)
 {
-    if (record_busy()) {
-        r3d_record((uint32_t)FX_BUSY);
-        return FX_BUSY;
+    if (s_written) {
+        atomic_store_explicit(&s_pending, 1u, memory_order_release);
+        if (record_busy()) return FX_BUSY;
+        FxZ63R3dMemIo io;
+        (void)fx_z63_r3d_ne_io(&io);
+        uint32_t current;
+        if (stock_video_get(Z63_R3D_FILE_TYPE_KEY, &current) != 1u ||
+            current > FX_Z63_R3D_NE_FILE_TYPE_NEV)
+            return FX_IO;
+        if (current == FX_Z63_R3D_NE_FILE_TYPE_NEV) {
+            if (!s_saved_valid || fx_z63_r3d_ne_detect(&io) != FX_Z63_R3D_ARMED)
+                return FX_STATE;
+            if (stock_video_get(Z63_R3D_FILE_TYPE_KEY, &current) != 1u ||
+                current != FX_Z63_R3D_NE_FILE_TYPE_NEV) return FX_IO;
+            if (record_busy()) return FX_BUSY;
+            if (stock_video_set(Z63_R3D_FILE_TYPE_KEY, s_saved_type) != 1u ||
+                stock_video_get(Z63_R3D_FILE_TYPE_KEY, &current) != 1u || current != s_saved_type)
+                return FX_IO;
+        }
+        /* Never replay this selector again, even if writer rollback needs a retry. */
+        s_saved_valid = 0u;
+        s_saved_type = 0u;
+        if (record_busy()) return FX_BUSY;
+        if (r3d_apply(&io, 0, &s_undo_started) != 0) return FX_IO;
+        s_undo_started = 0;
+        s_written = 0u;
+        ++s_revision;
     }
-    if (r3d_restore_selector() != 0)
-        return FX_IO;
-    (void)atomic_fetch_add_explicit(&s_revision, 1u, memory_order_acq_rel);
-    r3d_record((uint32_t)FX_OK);
+    atomic_store_explicit(&s_pending, 0u, memory_order_release);
     return FX_OK;
+}
+
+static FxResult r3d_enable(const FxPlatformOwner *owner)
+{
+    if (!fx_z63_app_ready()) return FX_INTERRUPTED;
+    if (record_busy() || atomic_load_explicit(&s_pending, memory_order_acquire)) return FX_BUSY;
+    FxZ63R3dMemIo io;
+    (void)fx_z63_r3d_ne_io(&io);
+    const int before = fx_z63_r3d_ne_detect(&io);
+    if (before != (s_written ? FX_Z63_R3D_ARMED : FX_Z63_R3D_STOCK))
+        return FX_CAPABILITY;
+    uint32_t type;
+    if (stock_video_get(Z63_R3D_FILE_TYPE_KEY, &type) != 1u) return FX_IO;
+    if (type == FX_Z63_R3D_NE_FILE_TYPE_NEV && s_written && s_saved_valid) return FX_OK;
+    if (type > FX_Z63_R3D_NE_FILE_TYPE_NRAW) return FX_STATE;
+    if (!s_written) {
+        if (fx_z63_r3d_ne_apply(&io, 1) != 0) return FX_IO;
+        s_written = 1u;
+        s_owner = owner->owner;
+        s_generation = owner->generation;
+    }
+    s_saved_valid = 0u;
+    uint32_t observed;
+    if (record_busy() || stock_video_get(Z63_R3D_FILE_TYPE_KEY, &observed) != 1u || observed != type) {
+        (void)r3d_clear();
+        return record_busy() ? FX_BUSY : FX_IO;
+    }
+    s_saved_type = type;
+    s_saved_valid = 1u;
+    if (stock_video_set(Z63_R3D_FILE_TYPE_KEY, FX_Z63_R3D_NE_FILE_TYPE_NEV) != 1u ||
+        stock_video_get(Z63_R3D_FILE_TYPE_KEY, &observed) != 1u || observed != FX_Z63_R3D_NE_FILE_TYPE_NEV) {
+        (void)r3d_clear();
+        return FX_IO;
+    }
+    ++s_revision;
+    return FX_OK;
+}
+
+static FxResult r3d_command(const FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q)
+{
+    if (s_written && (owner->owner != s_owner || owner->generation != s_generation))
+        return FX_BUSY;
+    if (op == FX_Z63_R3D_NE_CLEAR)
+        return q->bytes ? FX_ARGUMENT : r3d_clear();
+    FxZ63R3dNeSet set;
+    if (op != FX_Z63_R3D_NE_SET || q->bytes != sizeof(set)) return FX_ARGUMENT;
+    memcpy(&set, q->data, sizeof(set));
+    if (!set.enabled || set.mode_selector != FX_Z63_R3D_NE_FILE_TYPE_NEV || set.flags)
+        return FX_ARGUMENT;
+    if (set.expected_revision != s_revision) return FX_STALE;
+    return r3d_enable(owner);
 }
 
 static FxResult r3d_call(FxPlatformOwner *owner, uint32_t op,
                          const FxServiceRequest *q, FxServiceReply *a)
 {
-    (void)owner;
-    if (!q || !a)
-        return FX_ARGUMENT;
+    if (!owner || !q || !a) return FX_ARGUMENT;
     a->bytes = 0u;
-    switch (op) {
-    case FX_Z63_R3D_NE_STATUS:
-        if (q->bytes)
-            return FX_ARGUMENT;
-        return r3d_reply(a);
-    case FX_Z63_R3D_NE_SET: {
-        FxZ63R3dNeSet set;
-        if (q->bytes != (uint32_t)sizeof(set))
-            return FX_ARGUMENT;
-        memcpy(&set, q->data, sizeof(set));
-        if (!set.enabled || set.mode_selector != FX_Z63_R3D_NE_FILE_TYPE_NEV ||
-            set.flags != 0u)
-            return FX_ARGUMENT;
-        if (set.expected_revision != atomic_load_explicit(&s_revision, memory_order_acquire))
-            return FX_STALE;
-        const FxResult r = r3d_enable();
-        return r == FX_OK ? r3d_reply(a) : r;
+    if (atomic_flag_test_and_set_explicit(&s_lock, memory_order_acquire)) return FX_BUSY;
+    FxResult r = FX_OK;
+    if (op == FX_Z63_R3D_NE_STATUS) {
+        if (q->bytes) r = FX_ARGUMENT;
+    } else {
+        r = r3d_command(owner, op, q);
+        s_last_result = (uint32_t)r;
     }
-    case FX_Z63_R3D_NE_CLEAR: {
-        if (q->bytes)
-            return FX_ARGUMENT;
-        const FxResult r = r3d_clear();
-        return r == FX_OK ? r3d_reply(a) : r;
-    }
-    default:
-        return FX_ARGUMENT;
-    }
+    if (r == FX_OK) r = r3d_reply(a);
+    atomic_flag_clear_explicit(&s_lock, memory_order_release);
+    return r;
+}
+
+void fx_z63_r3d_ne_tick(void)
+{
+    if (!atomic_load_explicit(&s_pending, memory_order_acquire) ||
+        atomic_flag_test_and_set_explicit(&s_lock, memory_order_acquire)) return;
+    if (atomic_load_explicit(&s_pending, memory_order_acquire))
+        s_last_result = (uint32_t)r3d_clear();
+    atomic_flag_clear_explicit(&s_lock, memory_order_release);
 }
 
 static void r3d_stop(void)
 {
-    if (record_busy()) {
-        r3d_record((uint32_t)FX_BUSY);
-        return;
-    }
-    if (atomic_load_explicit(&s_saved_valid, memory_order_acquire)) {
-        if (r3d_restore_selector() != 0)
-            return;
-    }
-    if (atomic_load_explicit(&s_written, memory_order_acquire)) {
-        FxZ63R3dMemIo io;
-        if (fx_z63_r3d_ne_io(&io) && fx_z63_r3d_ne_apply(&io, 0) == 0) {
-            atomic_store_explicit(&s_written, 0u, memory_order_release);
-            atomic_store_explicit(&s_saved_valid, 0u, memory_order_release);
-            r3d_record((uint32_t)FX_OK);
-        } else {
-            r3d_record((uint32_t)FX_IO);
-        }
-    } else {
-        atomic_store_explicit(&s_saved_valid, 0u, memory_order_release);
-    }
+    atomic_store_explicit(&s_pending, 1u, memory_order_release);
+    fx_z63_r3d_ne_tick();
 }
 
 const FxZ63ModuleService fx_z63_r3d_ne_service = {

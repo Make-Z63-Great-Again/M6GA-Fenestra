@@ -67,4 +67,4 @@ static FxResult shared(uint32_t op, FxPlatformOwner *owner, uint64_t token,
     return FX_OK;
 }
 
-const FxZ63ModuleService fx_z63_power_status_service = {.shared = shared};
+const FxZ63ModuleService fx_z63_power_status_service = {.shared = shared, .stop = power_status_stop};

@@ -1,5 +1,6 @@
 /* camera.motion.gyro v1 command handlers, metadata builder and file ops. */
 #include "gyro_internal.h"
+#include "core/power_status.h"
 
 static int path_ok(const char *path)
 {
@@ -318,6 +319,7 @@ static FxResult op_file(uint32_t command, const FxServiceRequest *request, FxSer
             return FX_ARGUMENT;
         if (atomic_load_explicit(&fxi_gyro_open_fd, memory_order_acquire) != GYRO_OPEN_FD_NONE)
             return FX_BUSY;
+        if (power_status_refuses(POWER_WRITE_FILE)) return FX_INTERRUPTED;
         int32_t fd = fxi_gyro_card_open(file.path, file.flags, file.attributes);
         reply->value[0] = (uint32_t)fd;
         if (fd >= 0) atomic_store_explicit(&fxi_gyro_open_fd, (uint32_t)fd, memory_order_release);

@@ -3,6 +3,7 @@
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
 #include "module_services/registry.h"
+#include "module_services/port_abi/port_r3d_ne.h"
 #include "module_services/opengate_glue.h"
 #include "native_menus/video_native_pages.h"
 #include "native_menus/imenu_strip.h"
@@ -43,6 +44,13 @@ static int merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBind
 static uint32_t register_abi_bindings(FxZ63FeatureState *fs, const FxPlatform *base) {
     memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
     uint32_t n = base->count;
+    /* Both card.files OPEN variants resolve this copy. Leave the stock table alone. */
+    for (uint32_t i = 0u; i < n; ++i) {
+        FxNamedBinding *b = &fs->bindings[i];
+        if (b->kind == FX_BIND_FUNCTION && b->abi == FX_CALL_U64_8 &&
+            binding_name_eq(b->name, "camera.card.open"))
+            b->address = (uintptr_t)fx_z63_plugin_card_open;
+    }
     /* Stable local symbols let the PIE verifier check the actual built-in names. */
     static const FxNamedBinding abi_bindings[] __asm__("fx_z63_abi_bindings") = {
         {
@@ -358,6 +366,8 @@ static void z63_on_loader_tick(FxPortState *s) {
         }
     }
     if (fx_startup_service_shutting_down(startup)) return;
+    /* Master-off can detach R3D while the recorder is still finishing. */
+    fx_z63_r3d_ne_tick();
     if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         (void)fx_z63_gate_save_to_card(s);
         fx_port_refresh_core(s);

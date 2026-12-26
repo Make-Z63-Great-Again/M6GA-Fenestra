@@ -1,9 +1,18 @@
 /* Z6III C2.01 core plugin services: camera.plugin.callback v1,
  * camera.card.config v1, and z63.file v1. Zero .data/.bss. */
 #include "z63_features.h"
+#include "module_services/core/power_status.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 #include "fenestra_resources.h"
+
+extern int fx_z63_app_ready(void);
+
+int32_t fx_z63_plugin_card_open(const char *path, uint32_t flags, uint32_t attr) {
+    /* Admission precedes create/truncate. Keep raw names and never strand an open writer. */
+    if (!fx_z63_app_ready() || (flags && power_status_refuses(POWER_WRITE_FILE))) return -1;
+    return FX_PORT_SHIM_RAW_OPEN(path, flags, attr);
+}
 
 void fx_z63_core_svcs_init(FxZ63FeatureState *fs) {
     if (!fs) return;
@@ -155,6 +164,7 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
     char path[48];
     if (!build_config_path(rec.path, owner, path)) return FX_ARGUMENT;
     uint32_t cmd = (uint32_t)q->arg[2];
+    if (!fx_z63_app_ready()) return FX_INTERRUPTED;
     if (cmd == FX_Z63_CARD_CONFIG_READ) {
         int32_t fd = fx_port_card_open(path, 0u, 0u);
         if (fd < 0) return FX_EMPTY;
@@ -173,6 +183,7 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
     }
     if (cmd == FX_Z63_CARD_CONFIG_WRITE) {
         if (rec.bytes != FX_Z63_CARD_CONFIG_RECORD_BYTES || rec.step || rec.rc) return FX_ARGUMENT;
+        if (power_status_refuses(POWER_WRITE_SETTINGS)) return FX_INTERRUPTED;
         int32_t fd = fx_port_card_open(path, 0x301u, 0u);
         if (fd < 0) return FX_IO;
         if (fx_port_media_removed()) return FX_INTERRUPTED;
