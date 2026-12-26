@@ -216,6 +216,8 @@ static int value_allowed(uint32_t slot, uint32_t value)
 }
 
 #ifdef FX_CARD_PORT_INPUTS
+static FxResult check_assignments(const FxZ63Fn3Ops *ops, uint32_t ops_set,
+                                  const uint8_t *record, int saving);
 #include "fn3_storage.h"
 #endif
 
@@ -260,7 +262,7 @@ FxResult fxi_fn3_op_cfg_store(const FxZ63Fn3Ops *ops, uint32_t ops_set,
             ? FX_OK : FX_IO;
     }
 #ifdef FX_CARD_PORT_INPUTS
-    FxResult rc = cfg_store_native(q, save_diag);
+    FxResult rc = cfg_store_native(ops, ops_set, q, save_diag);
     save_diag->rc = (uint32_t)rc;
     return rc;
 #else
@@ -273,6 +275,9 @@ FxResult fxi_fn3_op_cfg_store(const FxZ63Fn3Ops *ops, uint32_t ops_set,
 static const uint32_t setting_keys[3] = {Z63_FN3_KEY_F2, Z63_FN3_KEY_F3, Z63_FN3_KEY_G2};
 static struct {
     uint32_t saved[3], applied[3], observed[3], mask, seen;
+#ifdef FX_CARD_PORT_INPUTS
+    uint32_t baseline[3];
+#endif
 } managed;
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING) && defined(FX_CARD_PORT_INPUTS)
@@ -312,6 +317,37 @@ static FxResult settings_io(const FxZ63Fn3Ops *ops, uint32_t ops_set, FxZ63Fn3Op
 #endif
 }
 
+#ifdef FX_CARD_PORT_INPUTS
+/* A first assignment requires an observed change, including a change to zero.
+ * A stale poll or a caller-supplied bitmap cannot authorize a new slot. */
+static FxResult check_assignments(const FxZ63Fn3Ops *ops, uint32_t ops_set,
+                                  const uint8_t *record, int saving)
+{
+    if (!managed.seen) return FX_STATE;
+    FxZ63Fn3Ops io;
+    FxResult rc = settings_io(ops, ops_set, &io);
+    if (rc != FX_OK) return rc;
+    uint32_t mask = loaded_bytes == 28u ? loaded[9] : 0u;
+    for (uint32_t i = 0; i < 3u; ++i) {
+        uint32_t bit = 1u << i;
+        if (saving && managed.baseline[i] != managed.observed[i]) mask |= bit;
+        if (!(record[9] & bit)) continue;
+        uint32_t value;
+        memcpy(&value, record + 12u + 4u * i, 4u);
+        if (saving && value != managed.observed[i]) return FX_ARGUMENT;
+        if (io.setting_get(io.ctx, setting_keys[i]) != value) return FX_STALE;
+    }
+    return record[9] == mask ? FX_OK : FX_ARGUMENT;
+}
+
+FxResult fxi_fn3_check_report(const FxZ63Fn3Ops *ops, uint32_t ops_set)
+{
+    if (!record_enabled(loaded, loaded_bytes)) return FX_CAPABILITY;
+    if (!primary_current()) return FX_STALE;
+    return loaded_bytes == 1u ? FX_OK : check_assignments(ops, ops_set, loaded, 0);
+}
+#endif
+
 int fxi_fn3_settings_held(void) { return managed.mask != 0u; }
 
 FxResult fxi_fn3_restore_settings(const FxZ63Fn3Ops *ops, uint32_t ops_set)
@@ -328,7 +364,9 @@ FxResult fxi_fn3_restore_settings(const FxZ63Fn3Ops *ops, uint32_t ops_set)
         uint32_t bit = 1u << i;
         if (!(managed.mask & bit)) continue;
         uint32_t key = setting_keys[i];
-        if (io.setting_get(io.ctx, key) == managed.applied[i]) {
+        uint32_t live = io.setting_get(io.ctx, key);
+        if (live == UINT32_MAX) continue; /* Unknown, retry under the same lease. */
+        if (live == managed.applied[i]) {
             if (io.setting_set(io.ctx, key, managed.saved[i]) != 1u ||
                 io.setting_get(io.ctx, key) != managed.saved[i]) continue;
         }
@@ -343,6 +381,10 @@ FxResult fxi_fn3_op_settings_get(const FxZ63Fn3Ops *ops, uint32_t ops_set,
     if (!fxi_fn3_app_ready(ops, ops_set)) return FX_STATE;
     if (q->bytes != sizeof(setting_keys) || memcmp(q->data, setting_keys, sizeof(setting_keys)))
         return FX_ARGUMENT;
+#ifdef FX_CARD_PORT_INPUTS
+    uint32_t first = !managed.seen;
+#endif
+    managed.seen = 0u;
     FxZ63Fn3Ops io;
     FxResult rc = settings_io(ops, ops_set, &io);
     if (rc != FX_OK) return rc;
@@ -352,6 +394,9 @@ FxResult fxi_fn3_op_settings_get(const FxZ63Fn3Ops *ops, uint32_t ops_set,
         if ((managed.mask & (1u << i)) && v != managed.applied[i]) managed.mask &= ~(1u << i);
         a->value[i] = managed.observed[i] = v;
     }
+#ifdef FX_CARD_PORT_INPUTS
+    if (first) memcpy(managed.baseline, managed.observed, sizeof(managed.baseline));
+#endif
     managed.seen = 1u;
     return FX_OK;
 }
@@ -375,6 +420,7 @@ FxResult fxi_fn3_op_settings_set(const FxZ63Fn3Ops *ops, uint32_t ops_set,
         if (settings[i].value != managed.observed[i] &&
             !cfg_authorizes(i, settings[i].value)) return FX_CAPABILITY;
     }
+    if (!primary_current()) return FX_STALE;
 #endif
     FxZ63Fn3Ops io;
     FxResult rc = settings_io(ops, ops_set, &io);
@@ -385,12 +431,13 @@ FxResult fxi_fn3_op_settings_set(const FxZ63Fn3Ops *ops, uint32_t ops_set,
         if (old != managed.observed[i]) { rc = FX_STALE; break; }
         if (old == want) continue;
         if (!value_allowed(i, old)) { rc = FX_STALE; break; }
-        /* Include a failed setter that actually modified the slot. */
+        /* A failed setter can still have written want. An unrelated third
+         * value never belongs to us. Recheck an unreadable result on undo. */
         managed.saved[i] = old;
         uint32_t result = io.setting_set(io.ctx, key, want);
         uint32_t actual = io.setting_get(io.ctx, key);
-        if (actual != old) {
-            managed.applied[i] = actual;
+        if (actual == want || actual == UINT32_MAX) {
+            managed.applied[i] = want;
             managed.mask |= 1u << i;
         }
         if (result != 1u || actual != want) { rc = FX_IO; break; }
