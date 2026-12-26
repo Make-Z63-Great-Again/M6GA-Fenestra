@@ -10,16 +10,17 @@
 
 > 若仓库中保留 `z63-c202`（`src/platform/z63_c202` 等）目录，仅为历史参考与结构对照；它不是 C2.01 地址、门禁、构建或验收入口。C2.01 开发与验收请以 `src/platform/z63_c201/` 为准。
 
-## 本基线已包含（`v0.4.0-alpha.1`）
+## 本基线已包含（`v0.4.0-alpha.2`）
 
 - **同步上游 `WonderLantern/Fenestra` `release/v1.0` ABI 3 PIE 底座**：
   - 共享 `FENESTRA/BOOT.BIN`（Frozen Loader 不变）、原生安全格式化（Safe Format）与 NVM 虚拟持久化保护。
   - 动态启动盘符透传（`A:` / `B:`）、Loader/Port 版本透传、`--m6ga-body-identity`（`P_236BBD.BIN`）。
-- **Z6III C2.01 PIE Port（`97` 条 PIE 安全路由）**：
-  - **关机与热恢复修复（Milestone 1.5）**：关机时无缺口恢复全部路由、代码页与菜单根，避免同步上游后关机死机。
-  - **菜单、字体与扩展服务（Milestone 2A）**：单一「扩展功能」设置入口、移除多余子菜单右箭头、MiSans 中文字体运行时、易失性开发者模式、`FENESTRA/PLUGINS/` 自动探测，以及 6 项核心扩展服务（`z63.menu`、`z63.gate`、`z63.font`、`z63.file`、`z63.card_config`、`z63.callback`）。
-  - **17 项便携业务服务（Milestone 2B + 3A）**：`camera.system.language` v1、`camera.display.grid` v1、`camera.photo.wav_shutter` v2（慢门/B门/尾音）、`camera.video.orientation` v1、`camera.power.status` v1、`camera.exposure.highlight` v1、`camera.af.subjects` v1、`camera.af.prefer` v1、`camera.ui.theme` v1、`camera.audio.record` v1、`camera.photo.finish` v1、`camera.photo.log` v1、`camera.display.scene` v1、`camera.stabilizer.guide` v1、`camera.video.quality` v1、`camera.video.prores` v1、`module.memory` v1（`QUERY` 可用；`BORROW` 返回 `FX_CAPABILITY`）。
-- **历史重型 Hook 归档**：旧版 `v0.3` 主线的重型遗留 Hook（N-RAW、R3D NE、LUT/View Assist、C40、AI 模型、`debug_bridge`/PTP 等）已完整保留在 `archive/legacy-v0.3-main` 分支，后续按需逐项洁净迁回。
+- **Z6III C2.01 PIE Port（`114` 条 PIE 安全路由）**：
+  - **关机与热恢复修复（Milestone 1.5 + boot-flag drain）**：关机时无缺口恢复全部路由、代码页与菜单根，并等待 loader 排空关机 tick，确保 `B_236BBD.FLG` 正常删除。
+  - **菜单、字体与扩展服务（Milestone 2A + 6 类菜单重构）**：统一 6 大分类菜单（拍摄辅助 / 照片功能 / 视频功能 / 对焦与识别 / 系统设置 / 调试功能）、MiSans 中文字体运行时、易失性开发者模式、统一 `FENESTRA/PLUGINS/` 目录（加载器、插件管理与 `make card` / `release-zip` 均对齐），以及 6 项核心扩展服务（`z63.menu`、`z63.gate`、`z63.font`、`z63.file`、`z63.card_config`、`z63.callback`）。
+  - **多插件并发与 SD DMA 读取修复**：`z63.menu` v2 槽位锁与实时状态诊断（`A`/`F`/`E`/`M`，已移除缺失字形 `@`）；新增 `port_card_dma.h`，所有 Port 读卡均经 512 B 对齐 2 KiB bounce buffer 与前后 `dc civac`/`dsb sy` 同步，修复 Z6III 多插件加载时的 `FX_BOUNDS (E9)`。
+  - **17 项便携业务服务（Milestone 2B + 3A，已真机验证 `lang_switch` + `grid_unlock`）**：`camera.system.language` v1（含 `LANG_SET_CUSTOM`）、`camera.display.grid` v1（19-hook 原厂 d16/g17 9 档网格解锁 + `GRID_SET_UNLOCK`）、`camera.photo.wav_shutter` v2（慢门/B门/尾音）、`camera.video.orientation` v1、`camera.power.status` v1、`camera.exposure.highlight` v1、`camera.af.subjects` v1、`camera.af.prefer` v1、`camera.ui.theme` v1、`camera.audio.record` v1、`camera.photo.finish` v1、`camera.photo.log` v1、`camera.display.scene` v1、`camera.stabilizer.guide` v1、`camera.video.quality` v1、`camera.video.prores` v1、`module.memory` v1（`QUERY` 可用；`BORROW` 返回 `FX_CAPABILITY`）。
+- **历史分支与重型 Hook 归档**：旧版 `v0.3` 主线与关键历史分支已保留为只读归档 Tag（`archive-legacy-v0.3-main`、`archive-pr84-font-subset`、`archive-dev-pack2plus-20261224`），仓库分支列表仅保留唯一主线 `main`。
 
 首次发布前拿掉的功能见 [docs/z63-removed-features.md](docs/z63-removed-features.md)；已知问题见 [docs/z63-known-issues-20261224.md](docs/z63-known-issues-20261224.md)。
 

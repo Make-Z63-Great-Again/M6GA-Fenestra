@@ -149,7 +149,12 @@ def create_release_zip(card_dir: Path, zip_path: Path) -> None:
     if zip_path.exists():
         zip_path.unlink()
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for path in sorted(p for p in card_dir.rglob("*") if p.is_file() and p.name != ".DS_Store"):
+        for path in sorted(p for p in card_dir.rglob("*") if p.name != ".DS_Store"):
+            if path.is_dir():
+                if not any(c.name != ".DS_Store" for c in path.iterdir()):
+                    arcname = path.relative_to(card_dir).as_posix().rstrip("/") + "/"
+                    zf.writestr(arcname, b"")
+                continue
             arcname = path.relative_to(card_dir).as_posix()
             zf.write(path, arcname=arcname)
     print(f"Zip: {zip_path} ({zip_path.stat().st_size} bytes)")
@@ -157,7 +162,7 @@ def create_release_zip(card_dir: Path, zip_path: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--version", default="v0.4.0-dev.1", help="Release/build label and embedded Port version")
+    ap.add_argument("--version", default="v0.4.0-alpha.2", help="Release/build label and embedded Port version")
     ap.add_argument("--target", default="z63-c201")
     ap.add_argument("--firmware", default="", help="Stock EG/MAIN image (or set Z63_STOCK_EG_201)")
     ap.add_argument("--build-dir", type=Path, default=ROOT / "build")
@@ -242,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
         shutil.rmtree(stage)
     fen_stage = stage / "FENESTRA"
     (fen_stage / "PORTS").mkdir(parents=True, exist_ok=True)
+    (fen_stage / "PLUGINS").mkdir(parents=True, exist_ok=True)
     shutil.copy2(boot_bin, fen_stage / "BOOT.BIN")
     staged_port = fen_stage / "PORTS" / port_rel.name
     shutil.copy2(port_bin, staged_port)
@@ -265,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
                 manifest = out_dir / f"{pid}.manifest.json"
                 if not wlm.is_file():
                     raise FileNotFoundError(f"Expected plugin output missing: {wlm}")
-                shutil.copy2(wlm, fen_stage / wlm.name)
+                shutil.copy2(wlm, fen_stage / "PLUGINS" / wlm.name)
                 shutil.copy2(wlm, bp_dir / wlm.name)
                 if manifest.is_file():
                     shutil.copy2(manifest, bp_dir / manifest.name)
