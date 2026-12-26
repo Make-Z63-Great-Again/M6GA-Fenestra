@@ -1,6 +1,7 @@
 /* Z6III C2.01 core plugin services: camera.plugin.callback v1,
  * camera.card.config v1, and z63.file v1. Zero .data/.bss. */
 #include "z63_features.h"
+#include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 #include "fenestra_resources.h"
 
@@ -154,8 +155,8 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
         int32_t fd = fx_port_card_open(path, 0u, 0u);
         if (fd < 0) return FX_EMPTY;
         uint32_t done = 0u;
-        uint32_t rc = FX_PORT_FN(FX_PORT_CARD_READ,
-            uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(fd, rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES, &done);
+        uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+            fd, rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES, &done);
         (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
         if (rc) return FX_IO;
         rec.bytes = done;
@@ -235,8 +236,8 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         if (!sl) return FX_STALE;
         if (!r.bytes || r.bytes > FX_SERVICE_BYTES) return FX_BOUNDS;
         uint32_t done = 0u;
-        uint32_t rc = FX_PORT_FN(FX_PORT_CARD_READ,
-            uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(sl->fd, a->data, r.bytes, &done);
+        uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+            sl->fd, a->data, r.bytes, &done);
         if (rc) return FX_IO;
         a->bytes = done;
         return FX_OK;

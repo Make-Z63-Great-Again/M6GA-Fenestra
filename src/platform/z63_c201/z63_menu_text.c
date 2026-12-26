@@ -175,7 +175,7 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
         pos = append_ascii(buf, 64u, pos, " F");
         pos = append_u32(buf, 64u, pos, flt_n);
         if (fault_idx != UINT32_MAX) {
-            pos = append_ascii(buf, 64u, pos, "@");
+            pos = append_ascii(buf, 64u, pos, "-");
             pos = append_u32(buf, 64u, pos, fault_idx);
         }
         pos = append_ascii(buf, 64u, pos, " E");

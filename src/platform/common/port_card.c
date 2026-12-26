@@ -1,6 +1,7 @@
 /* EXPEED 7 normal filesystem read path shared across Ports. No controller/sector
  * or Flash interface; original serialized wrappers perform locking/short-reads. */
 #include "port_common.h"
+#include "port_card_dma.h"
 #include "platform_port_profile.h"
 #include "fenestra_port_card_shim.h"
 #define FN(a,t) ((t)(uintptr_t)(a))
@@ -34,7 +35,7 @@ static uint32_t read_file(void *context,int32_t fd,void *data,uint32_t bytes,uin
     FxPortCardScope *s=context;
     if(done)*done=0;
     if(!s || s->magic!=MAGIC || s->uncertain || fd<0 || fd!=s->fd || !data || !done || !bytes || bytes>65536u)return DENIED;
-    uint32_t result=FN(FX_PORT_CARD_READ,uint32_t (*)(int32_t,void *,uint32_t,uint32_t *))(fd,data,bytes,done);
+    uint32_t result=fx_port_card_read_bounced(FN(FX_PORT_CARD_READ,FxPortRawCardReadFn),fd,data,bytes,done);
     if(result)s->native_error=result;
     if(*done>bytes){s->uncertain=1u;return DENIED;}
     return result;

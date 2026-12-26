@@ -1,6 +1,7 @@
 /* Z6III C2.01 MiSans ZH_CN.HIF runtime loader and camera.assets.font v1 provider.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 
 static uint32_t u16_le(const uint8_t *p) {
@@ -196,8 +197,8 @@ void fx_z63_font_autoload(FxPortState *s) {
     if (fd < 0) return;
     uint8_t hdr[64];
     uint32_t got = 0u;
-    uint32_t rc = FX_PORT_FN(FX_PORT_CARD_READ,
-        uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(fd, hdr, 64u, &got);
+    uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+        fd, hdr, 64u, &got);
     if (rc || got < Z63_FONT_HIF_MIN_BYTES || hdr[0] != 'h' || hdr[1] != 'i' || hdr[2] != 'f' || hdr[3] != 1u) {
         (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
         return;
@@ -214,8 +215,8 @@ void fx_z63_font_autoload(FxPortState *s) {
     while (total < cap) {
         uint32_t chunk = 0u, want = cap - total;
         if (want > 65536u) want = 65536u;
-        rc = FX_PORT_FN(FX_PORT_CARD_READ,
-            uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(fd, b->hif + total, want, &chunk);
+        rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+            fd, b->hif + total, want, &chunk);
         if (rc || chunk > want) { total = 0u; break; }
         total += chunk;
         if (!chunk) break;
@@ -251,8 +252,8 @@ static FxResult font_file_op(FxZ63FeatureState *fs, uint32_t cmd,
         memcpy(&r, q->data, sizeof(r));
         if (fs->font.file_fd < 0 || !r.size || r.size > 512u) return FX_ARGUMENT;
         uint32_t done = 0u;
-        uint32_t rc = FX_PORT_FN(FX_PORT_CARD_READ,
-            uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(fs->font.file_fd, a->data, r.size, &done);
+        uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+            fs->font.file_fd, a->data, r.size, &done);
         if (rc) return FX_IO;
         a->bytes = done;
         return FX_OK;

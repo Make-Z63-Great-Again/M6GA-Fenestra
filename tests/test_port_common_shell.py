@@ -1203,6 +1203,135 @@ int main(void) {
             )
             self.assertIn('PORT_ABOUT_FONT_ASAN_PASS', out)
 
+    def test_port_card_read_bounced_alignment_and_overread_asan(self) -> None:
+        ensure_gcc_ready(self)
+        card_c = COMMON / 'port_card.c'
+        profile_hdr = r'''
+#ifndef FX_PLATFORM_PORT_PROFILE_H
+#define FX_PLATFORM_PORT_PROFILE_H
+#include <stdint.h>
+int32_t mock_card_open(const char *p, uint32_t f, uint32_t a);
+uint32_t mock_card_read(int32_t fd, void *dst, uint32_t bytes, uint32_t *done);
+uint32_t mock_card_close(int32_t fd);
+uint32_t mock_card_unlink(const char *p);
+uint32_t mock_card_dir_open(const char *p, int32_t *fd);
+uint32_t mock_card_dir_next(int32_t fd, void *buf);
+uint32_t mock_card_rename(const char *a, const char *b);
+#define FX_TARGET_BOOT_DRIVE 'A'
+#define FX_PORT_CARD_OPEN     ((uintptr_t)mock_card_open)
+#define FX_PORT_CARD_READ     ((uintptr_t)mock_card_read)
+#define FX_PORT_CARD_CLOSE    ((uintptr_t)mock_card_close)
+#define FX_PORT_CARD_UNLINK   ((uintptr_t)mock_card_unlink)
+#define FX_PORT_CARD_DIR_OPEN ((uintptr_t)mock_card_dir_open)
+#define FX_PORT_CARD_DIR_NEXT ((uintptr_t)mock_card_dir_next)
+#define FX_PORT_CARD_RENAME   ((uintptr_t)mock_card_rename)
+#endif
+'''
+        harness = r'''
+#include "port_common.h"
+#include "platform_port_profile.h"
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+static uint8_t g_src[24000];
+static uint32_t g_len = 0u, g_pos = 0u, g_calls = 0u;
+static int g_open = 0, g_overread = 0, g_err_at = -1;
+
+int32_t mock_card_open(const char *p, uint32_t f, uint32_t a) {
+    (void)p; (void)f; (void)a;
+    if (g_open) return -1;
+    g_open = 1; g_pos = 0u; g_calls = 0u;
+    return 7;
+}
+uint32_t mock_card_read(int32_t fd, void *dst, uint32_t bytes, uint32_t *done) {
+    assert(fd == 7 && g_open);
+    assert(((uintptr_t)dst & 511u) == 0u);
+    assert(bytes > 0u && bytes <= 2048u);
+    if (g_err_at >= 0 && (int)g_calls == g_err_at) { *done = 0u; return UINT32_C(0x80005011); }
+    ++g_calls;
+    if (g_overread) { *done = bytes + 1u; return 0u; }
+    uint32_t rem = g_pos < g_len ? (g_len - g_pos) : 0u;
+    uint32_t n = rem < bytes ? rem : bytes;
+    if (n) memcpy(dst, g_src + g_pos, n);
+    g_pos += n;
+    *done = n;
+    return 0u;
+}
+uint32_t mock_card_close(int32_t fd) { assert(fd == 7 && g_open); g_open = 0; return 0u; }
+uint32_t mock_card_unlink(const char *p) { (void)p; return 0u; }
+uint32_t mock_card_dir_open(const char *p, int32_t *fd) { (void)p; *fd = -1; return UINT32_C(0x80000010); }
+uint32_t mock_card_dir_next(int32_t fd, void *buf) { (void)fd; (void)buf; return UINT32_C(0x80000030); }
+uint32_t mock_card_rename(const char *a, const char *b) { (void)a; (void)b; return 0u; }
+
+int main(void) {
+    for (uint32_t i = 0u; i < sizeof(g_src); ++i) g_src[i] = (uint8_t)((i * 37u + 13u) & 0xffu);
+    FxTextFiles files;
+    FxPortCardScope scope;
+    memset(&scope, 0, sizeof(scope));
+    assert(fx_port_card_files(&files, &scope) == FX_OK);
+
+    /* 1. Unaligned destination + 21301 bytes (multiple 2048B aligned chunks) */
+    uint8_t dst_raw[22000];
+    memset(dst_raw, 0xCC, sizeof(dst_raw));
+    uint8_t *dst = dst_raw + 17u;
+    g_len = 21301u;
+    int32_t fd = files.open(files.context, "A:\\FENESTRA\\grid.wlm", FX_TEXT_READ);
+    assert(fd == 7);
+    uint32_t done = 0u;
+    assert(files.read(files.context, fd, dst, 21301u, &done) == 0u);
+    assert(done == 21301u && g_calls == 11u);
+    assert(memcmp(dst, g_src, 21301u) == 0);
+    assert(dst_raw[16] == 0xCC && dst[21301] == 0xCC);
+    assert(files.close(files.context, fd) == 0u);
+
+    /* 2. EOF short read (file is 21300 bytes, caller requests 21301 bytes) */
+    memset(dst_raw, 0xDD, sizeof(dst_raw));
+    g_len = 21300u;
+    fd = files.open(files.context, "A:\\FENESTRA\\grid.wlm", FX_TEXT_READ);
+    assert(fd == 7);
+    assert(files.read(files.context, fd, dst, 21301u, &done) == 0u);
+    assert(done == 21300u && g_calls == 11u);
+    assert(memcmp(dst, g_src, 21300u) == 0 && dst[21300] == 0xDD);
+    assert(files.close(files.context, fd) == 0u);
+
+    /* 3. Mid-stream IO error returns error and preserves partial byte count */
+    g_len = 21301u; g_err_at = 2;
+    fd = files.open(files.context, "A:\\FENESTRA\\grid.wlm", FX_TEXT_READ);
+    assert(fd == 7);
+    assert(files.read(files.context, fd, dst, 21301u, &done) == UINT32_C(0x80005011));
+    assert(done == 4096u);
+    assert(files.close(files.context, fd) == 0u);
+    g_err_at = -1;
+
+    /* 4. Overread (got > chunk) does NOT overflow dst and poisons scope.uncertain */
+    memset(dst_raw, 0xEE, sizeof(dst_raw));
+    g_overread = 1;
+    fd = files.open(files.context, "A:\\FENESTRA\\grid.wlm", FX_TEXT_READ);
+    assert(fd == 7);
+    assert(files.read(files.context, fd, dst, 5000u, &done) != 0u);
+    assert(scope.uncertain == 1u);
+    assert(dst_raw[17] == 0xEE);
+
+    puts("PORT_CARD_BOUNCED_DMA_ASAN_PASS");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='fx-pcbdma-', dir=TMP_ROOT) as td:
+            inc = Path(td) / 'inc'
+            inc.mkdir()
+            (inc / 'platform_port_profile.h').write_text(profile_hdr, encoding='ascii', newline='\n')
+            out = _build_and_run(
+                Path(td),
+                'test_port_card_bounced_dma',
+                [card_c, ROOT / 'src/memory.c'],
+                harness,
+                mode='asan',
+                extra_inc=[inc],
+            )
+            self.assertIn('PORT_CARD_BOUNCED_DMA_ASAN_PASS', out)
+
 
 if __name__ == '__main__':
     unittest.main()

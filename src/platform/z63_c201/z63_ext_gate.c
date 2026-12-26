@@ -1,6 +1,7 @@
 /* Z6III C2.01 extension gate, GATE.CFG (FXGT4/3/2/1) persistence, and z63.gate v1.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 
 #ifdef FX_CARD_PORT_INPUTS
@@ -243,8 +244,8 @@ void fx_z63_gate_boot_from_card(FxPortState *s) {
     if (fd >= 0) {
         uint8_t raw[32];
         uint32_t done = 0u;
-        uint32_t rc = FX_PORT_FN(FX_PORT_CARD_READ,
-            uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(fd, raw, (uint32_t)sizeof(raw), &done);
+        uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+            fd, raw, (uint32_t)sizeof(raw), &done);
         (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
         if (rc == 0u && fx_z63_gate_record_decode(raw, done, &master_on, &mask) == Z63_GATE_OK) {
             if (done == Z63_GATE_RECORD_BYTES) {

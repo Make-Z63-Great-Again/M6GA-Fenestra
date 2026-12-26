@@ -8,6 +8,7 @@
 #define FX_PORT_BOOT_DRIVE FX_PORT_NVM_BOOT_DRIVE
 #endif
 #include "fenestra_port_card_shim.h"
+#include "port_card_dma.h"
 
 static const uint64_t fx_port_nvm_guard_masks[] = FX_PORT_NVM_MASKS;
 
@@ -42,11 +43,15 @@ static int fx_port_nvm_ram_writable(uintptr_t addr, uint32_t bytes) {
     return 1;
 }
 
+static uint32_t fx_port_nvm_read_synced(int32_t fd, void *dst, uint32_t bytes, uint32_t *done) {
+    return fx_port_card_read_bounced((FxPortRawCardReadFn)(uintptr_t)FX_PORT_NVM_READ, fd, dst, bytes, done);
+}
+
 static const FxNvmVirtualIO fx_port_nvm_io = {
     .allocate = (void *(*)(uint32_t, uint32_t))(uintptr_t)FX_PORT_NVM_ALLOC,
     .release = (void (*)(void *))(uintptr_t)FX_PORT_NVM_RELEASE,
     .open = (int32_t (*)(const char *, uint32_t, uint32_t))(uintptr_t)FX_PORT_NVM_OPEN,
-    .read = (uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(uintptr_t)FX_PORT_NVM_READ,
+    .read = fx_port_nvm_read_synced,
     .write = (uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(uintptr_t)FX_PORT_NVM_WRITE,
     .close = (uint32_t (*)(int32_t))(uintptr_t)FX_PORT_NVM_CLOSE,
     .unlink = (uint32_t (*)(const char *))(uintptr_t)FX_PORT_NVM_UNLINK,

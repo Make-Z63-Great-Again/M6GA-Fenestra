@@ -1,4 +1,5 @@
 #include "port_state.h"
+#include "port_card_dma.h"
 #include "fenestra_memory.h"
 #include "fenestra_nvm_guard.h"
 #include "fenestra_platform_native.h"
@@ -53,7 +54,7 @@ static uint32_t card_read_loop(int32_t fd, uint8_t *out, uint32_t target,
     while (*bytes < target) {
         if (++calls > max_calls) return 1u;
         uint32_t done = 0u, room = target - *bytes;
-        uint32_t err = FX_PORT_FN(FX_PORT_CARD_READ, uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(
+        uint32_t err = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
             fd, out + *bytes, room, &done);
         if (err || done > room) return 1u;
         *bytes += done;

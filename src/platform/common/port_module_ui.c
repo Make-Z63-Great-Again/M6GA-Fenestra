@@ -1,4 +1,5 @@
 #include "port_state.h"
+#include "port_card_dma.h"
 #include "fenestra_memory.h"
 #include "fenestra_native_ui_callbacks.h"
 #include "fenestra_native_ui_pager.h"
@@ -402,8 +403,8 @@ static FxResult mgr_read_module(void *ctx, const char *file, uint8_t *out,
     while (*bytes < capacity) {
         if (++calls > FX_READ_CALL_LIMIT * 64u) { error = 1u; break; }
         uint32_t done = 0u, room = capacity - *bytes;
-        error = FX_PORT_FN(FX_PORT_CARD_READ,
-                           uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))(fd, out + *bytes, room, &done);
+        error = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+                                          fd, out + *bytes, room, &done);
         if (error || done > room) { error = 1u; break; }
         *bytes += done;
         if (!done) break;
