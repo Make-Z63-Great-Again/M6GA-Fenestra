@@ -140,13 +140,42 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
         return;
     }
     uint32_t count = atomic_load_explicit(&s->modules, memory_order_acquire);
-    int font_on = atomic_load_explicit(&fs->font.font_active, memory_order_acquire) != 0u;
     uint32_t pos = append_u16(buf, 64u, 0u, li ? u"狀態: " : u"状态: ");
     pos = append_u32(buf, 64u, pos, count);
     pos = append_u16(buf, 64u, pos, li ? u" 個插件" : u" 个插件");
-    (void)append_u16(buf, 64u, pos,
-                     font_on ? (li ? u" / 自訂字體" : u" / 自定义字体")
-                             : (li ? u" / 預設字體" : u" / 默认字体"));
+    if (!count) {
+        int font_on = atomic_load_explicit(&fs->font.font_active, memory_order_acquire) != 0u;
+        (void)append_u16(buf, 64u, pos,
+                         font_on ? (li ? u" / 自訂字體" : u" / 自定义字体")
+                                 : (li ? u" / 預設字體" : u" / 默认字体"));
+        return;
+    }
+    uint32_t ok_n = 0u, flt_n = 0u, first_err = 0u, m2_n = 0u;
+    if (s->owners) {
+        for (uint32_t i = 0u; i < count; ++i) {
+            FxPlatformOwner *o = s->owners[i];
+            if (!o) continue;
+            uint32_t ph = atomic_load_explicit(&o->phase, memory_order_acquire);
+            if (ph == FX_OWNER_RUNNING || ph == FX_OWNER_FINISHED) ++ok_n;
+            else if (ph == FX_OWNER_FAULT) {
+                ++flt_n;
+                if (!first_err) first_err = atomic_load_explicit(&o->first_error, memory_order_acquire);
+            }
+        }
+    }
+    for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
+        if (fs->menu2.slots[i].in_use) ++m2_n;
+    pos = append_ascii(buf, 64u, pos, " (A");
+    pos = append_u32(buf, 64u, pos, ok_n);
+    if (flt_n) {
+        pos = append_ascii(buf, 64u, pos, " F");
+        pos = append_u32(buf, 64u, pos, flt_n);
+        pos = append_ascii(buf, 64u, pos, " E");
+        pos = append_u32(buf, 64u, pos, first_err);
+    }
+    pos = append_ascii(buf, 64u, pos, " M");
+    pos = append_u32(buf, 64u, pos, m2_n);
+    (void)append_ascii(buf, 64u, pos, ")");
 }
 
 static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off, uint32_t li,

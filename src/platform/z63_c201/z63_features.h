@@ -138,6 +138,7 @@ typedef struct {
 } FxZ63FontState;
 
 typedef struct {
+    _Atomic uint32_t lock;
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
     uint64_t gate_used;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;

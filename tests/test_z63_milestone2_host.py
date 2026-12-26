@@ -332,6 +332,182 @@ class Z63Milestone2HostTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
             self.assertIn('PASS', run.stdout)
 
+    def test_menu2_concurrency_and_status_diag(self) -> None:
+        cc = shutil.which('clang')
+        if not cc:
+            self.skipTest('clang not installed')
+        extra_harness = r'''
+#include <pthread.h>
+
+static _Atomic uint32_t g_barrier_go;
+static _Atomic uint32_t g_ready_count;
+
+typedef struct {
+    uint64_t token;
+    uint32_t owner_id;
+    uint32_t handles[10];
+    int ok;
+} WorkerArg;
+
+static void *reg_worker(void *arg) {
+    WorkerArg *wa = (WorkerArg *)arg;
+    FxPlatformOwner own = {.owner = wa->owner_id, .generation = 1u};
+    uint64_t cookie = 0u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_ATTACH, 0, &own, wa->token, &cookie, 0, 0) == FX_OK);
+    atomic_fetch_add(&g_ready_count, 1u);
+    while (!atomic_load(&g_barrier_go)) {}
+    wa->ok = 1;
+    for (uint32_t i = 0u; i < 10u; ++i) {
+        FxZ63Menu2Row row;
+        memset(&row, 0, sizeof(row));
+        row.size = sizeof(row);
+        row.version = FX_Z63_MENU2_VERSION;
+        snprintf(row.id, sizeof(row.id), "t%u.r%u", wa->owner_id, i);
+        row.place = FX_Z63_MENU_PLACE_CAT_ASSIST;
+        row.control = FX_Z63_MENU2_CONTROL_ACTION;
+        row.order = (int32_t)(wa->owner_id * 100u + i);
+        row.visible = 1u;
+        row.enabled = 1u;
+        FxServiceRequest q; FxServiceReply a;
+        memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+        q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+        q.bytes = sizeof(row);
+        memcpy(q.data, &row, sizeof(row));
+        FxResult r = fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, wa->token, &cookie, &q, &a);
+        for (int retry = 0; r == FX_BUSY && retry < 100; ++retry)
+            r = fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, wa->token, &cookie, &q, &a);
+        if (r != FX_OK || !a.value[0]) { wa->ok = 0; return 0; }
+        wa->handles[i] = (uint32_t)a.value[0];
+    }
+    return 0;
+}
+
+static int u16_contains_ascii(const uint16_t *s, const char *needle) {
+    size_t nlen = strlen(needle);
+    for (size_t i = 0u; s[i]; ++i) {
+        size_t j = 0u;
+        while (j < nlen && s[i + j] == (uint16_t)(uint8_t)needle[j]) ++j;
+        if (j == nlen) return 1;
+    }
+    return 0;
+}
+
+static FxStartupService g_startup;
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
+uint32_t fx_core_loader_version(void) { return 0u; }
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
+uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
+uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
+uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
+uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
+uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
+
+int main(void) {
+    memset(&g_port, 0, sizeof(g_port));
+    memset(&g_fs, 0, sizeof(g_fs));
+    g_port.feature_state = &g_fs;
+    fx_z63_gate_init(&g_fs);
+    fx_z63_menu_svc_init(&g_fs);
+
+    WorkerArg wa1 = {.token = 1001u, .owner_id = 1u};
+    WorkerArg wa2 = {.token = 2002u, .owner_id = 2u};
+    pthread_t t1, t2;
+    assert(pthread_create(&t1, 0, reg_worker, &wa1) == 0);
+    assert(pthread_create(&t2, 0, reg_worker, &wa2) == 0);
+    while (atomic_load(&g_ready_count) < 2u) {}
+    atomic_store(&g_barrier_go, 1u);
+    assert(pthread_join(t1, 0) == 0);
+    assert(pthread_join(t2, 0) == 0);
+    assert(wa1.ok && wa2.ok);
+
+    /* Verify 20 unique handles and all 20 visible via place_slots. */
+    uint8_t seen[Z63_MENU2_SLOTS + 1u] = {0};
+    for (uint32_t i = 0u; i < 10u; ++i) {
+        assert(wa1.handles[i] >= 1u && wa1.handles[i] <= Z63_MENU2_SLOTS);
+        assert(!seen[wa1.handles[i]]); seen[wa1.handles[i]] = 1u;
+        assert(wa2.handles[i] >= 1u && wa2.handles[i] <= Z63_MENU2_SLOTS);
+        assert(!seen[wa2.handles[i]]); seen[wa2.handles[i]] = 1u;
+    }
+    FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, slots, Z63_MENU2_SLOTS) == 20u);
+
+    /* menu2_update does not deadlock and only sets dirty when visible changes. */
+    atomic_store(&g_fs.menu2.dirty, 0u);
+    FxPlatformOwner own1 = {.owner = 1u, .generation = 1u};
+    uint64_t cookie1 = 1u;
+    FxZ63Menu2Update upd;
+    memset(&upd, 0, sizeof(upd));
+    upd.handle = wa1.handles[0];
+    upd.value = 1u; upd.visible = 1u; upd.enabled = 1u;
+    FxServiceRequest q; FxServiceReply a;
+    memset(&q, 0, sizeof(q)); memset(&a, 0, sizeof(a));
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
+    q.bytes = sizeof(upd); memcpy(q.data, &upd, sizeof(upd));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own1, 1001u, &cookie1, &q, &a) == FX_OK);
+    assert(atomic_load(&g_fs.menu2.dirty) == 0u);
+    upd.visible = 0u;
+    memcpy(q.data, &upd, sizeof(upd));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own1, 1001u, &cookie1, &q, &a) == FX_OK);
+    assert(atomic_load(&g_fs.menu2.dirty) == 1u);
+
+    /* Detach wa1 -> 10 slots remain, detach wa2 -> 0 slots remain. */
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own1, 1001u, &cookie1, 0, 0) == FX_OK);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, slots, Z63_MENU2_SLOTS) == 10u);
+    FxPlatformOwner own2 = {.owner = 2u, .generation = 1u};
+    uint64_t cookie2 = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own2, 2002u, &cookie2, 0, 0) == FX_OK);
+    assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_ASSIST, slots, Z63_MENU2_SLOTS) == 0u);
+
+    /* format_status diagnostics: 2 healthy owners, 5 menu2 slots -> (A2 M5). */
+    FxPlatformOwner o0, o1;
+    memset(&o0, 0, sizeof(o0)); memset(&o1, 0, sizeof(o1));
+    atomic_store(&o0.phase, FX_OWNER_RUNNING);
+    atomic_store(&o1.phase, FX_OWNER_FINISHED);
+    FxPlatformOwner *owners[2] = {&o0, &o1};
+    g_port.owners = owners;
+    atomic_store(&g_port.modules, 2u);
+    for (uint32_t i = 0u; i < 5u; ++i) g_fs.menu2.slots[i].in_use = 1u;
+    const uint16_t *txt = 0; uint32_t bytes = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)Z63_TEXT_STATUS, &txt, &bytes) == 1);
+    assert(u16_contains_ascii(txt, "(A2 M5)"));
+
+    /* 1 faulted owner (FX_INTEGRITY=10), 2 menu2 slots -> (A1 F1 E10 M2). */
+    atomic_store(&o1.phase, FX_OWNER_FAULT);
+    atomic_store(&o1.first_error, (uint32_t)FX_INTEGRITY);
+    for (uint32_t i = 2u; i < 5u; ++i) g_fs.menu2.slots[i].in_use = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)Z63_TEXT_STATUS, &txt, &bytes) == 1);
+    assert(u16_contains_ascii(txt, "(A1 F1 E10 M2)"));
+
+    printf("Z63 MENU2 CONCURRENCY & STATUS DIAG PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
+            src = tdir / 'conc_harness.c'
+            src.write_text(HARNESS + extra_harness, encoding='utf-8')
+            exe = tdir / ('conc_harness.exe' if os.name == 'nt' else 'conc_harness')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                '-pthread',
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
+                f'-I{ROOT / "src/platform/common"}',
+                str(src),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_menu_text.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS', run.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
