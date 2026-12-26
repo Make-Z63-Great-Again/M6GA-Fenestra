@@ -9,9 +9,10 @@
  *   bit 1       = CLEANUP (cleanup window open for flag removal & NVM flush)
  *
  * Ownership:
- * - Sysc thread only transitions epoch via fx_sd_begin / fx_sd_cancel /
+ * - Sysc transitions epoch via fx_sd_begin / fx_sd_cancel /
  *   fx_sd_end_cleanup and waits on fx_sd_completed. Sysc never polls NVM I/O
- *   or mutates startup journal state.
+ *   or mutates startup journal state. The loader may also begin the same
+ *   epoch if drive loss is detected before Sysc delivers the media event.
  * - The single startup/loader worker owns stop(), force NVM flush,
  *   clean_shutdown(), and publishing (ep & ~3u) to done_epoch. */
 enum {

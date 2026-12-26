@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "fenestra_memory.h"
+#include "port_media.h"
 
 typedef uint32_t (*FxPortRawCardReadFn)(int32_t, void *, uint32_t, uint32_t *);
 
@@ -36,6 +37,7 @@ static inline uint32_t fx_port_card_read_bounced_buf(FxPortRawCardReadFn raw_rea
         return UINT32_C(0x80000001);
     uint32_t total = 0u;
     while (total < bytes) {
+        if (fx_port_media_removed()) return UINT32_C(0x80000001);
         uint32_t rem = bytes - total;
         uint32_t chunk = rem > bounce_cap ? bounce_cap : rem;
         uint32_t got = 0u;
@@ -76,6 +78,7 @@ static inline uint32_t fx_port_card_read_aligned(FxPortRawCardReadFn raw_read, i
         return UINT32_C(0x80000001);
     *done = 0u;
     if (!bytes) return 0u;
+    if (fx_port_media_removed()) return UINT32_C(0x80000001);
     uint32_t got = 0u;
     fx_port_dma_sync_buf(dst_aligned, bytes);
     uint32_t rc = raw_read(fd, dst_aligned, bytes, &got);

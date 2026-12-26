@@ -96,12 +96,14 @@ static int save(FxPortState *s, const char *name, const Text *t) {
     if (!live(s) || t->n + 1u >= sizeof(t->data)) return 0;
     /* In-place overwrites can stay in the stock file-service cache. */
     (void)fx_port_card_unlink(path);
+    if (fx_port_media_removed()) return 0;
     int32_t fd = fx_port_card_open(path, 0x302u, 0x20u);
-    if (fd < 0) return 0;
+    if (fd < 0 || fx_port_media_removed()) return 0;
     uint32_t done = 0u;
     uint32_t rc = FX_PORT_FN(FX_PORT_CARD_WRITE,
         uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, t->data, t->n, &done, 0);
-    uint32_t close_rc = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+    if (fx_port_media_removed()) return 0;
+    uint32_t close_rc = FX_PORT_CLOSE_FILE(fd);
     return !rc && !close_rc && done == t->n;
 }
 void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs) {

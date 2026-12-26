@@ -1,4 +1,5 @@
 #include "port_common.h"
+#include "port_media.h"
 #include "fenestra_platform_native.h"
 #include "fenestra_native_ui_callbacks.h"
 extern const FxPlatform *fx_port_platform(void);
@@ -11,6 +12,7 @@ FxResult fx_port_service_call(void *context, const FxServiceRequest *q, FxServic
     FxPortServices *s = context;
     if (!s)
         return FX_ARGUMENT;
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
     uint64_t before=fx_platform_ui_stamp(&s->platform);
     FxResult result=fx_platform_dispatch(&s->platform, q, a);
     if(fx_platform_ui_changed(&s->platform,before))

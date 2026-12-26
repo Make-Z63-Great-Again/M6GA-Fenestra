@@ -350,12 +350,13 @@ static int mgr_disabled_to_off(const char *path, char *out, size_t cap) {
 }
 
 static int32_t mgr_open_read(const char *p) {
+    if (fx_port_media_removed()) return -1;
     int32_t fd = FX_PORT_FN(FX_PORT_CARD_OPEN, int32_t (*)(const char *, uint32_t, uint32_t))(p, 0u, 0u);
     if (fd < 0) {
         uint32_t err = (uint32_t)fd;
         if (err == UINT32_C(0x80001001) || err == UINT32_C(0x80000010)) {
             char alt[96];
-            if (mgr_disabled_to_off(p, alt, sizeof(alt))) {
+            if (!fx_port_media_removed() && mgr_disabled_to_off(p, alt, sizeof(alt))) {
                 int32_t fd2 = FX_PORT_FN(FX_PORT_CARD_OPEN,
                                          int32_t (*)(const char *, uint32_t, uint32_t))(alt, 0u, 0u);
                 if (fd2 >= 0 || err == UINT32_C(0x80001001)) return fd2;
@@ -366,8 +367,9 @@ static int32_t mgr_open_read(const char *p) {
 }
 
 static uint32_t mgr_rename_raw(const char *a, const char *b) {
+    if (fx_port_media_removed()) return 1u;
     uint32_t r = FX_PORT_FN(FX_PORT_CARD_RENAME, uint32_t (*)(const char *, const char *))(a, b);
-    if (!r) return 0u;
+    if (!r || fx_port_media_removed()) return r;
     char aalt[96], balt[96];
     int ao = mgr_disabled_to_off(a, aalt, sizeof(aalt));
     int bo = mgr_disabled_to_off(b, balt, sizeof(balt));
@@ -377,6 +379,7 @@ static uint32_t mgr_rename_raw(const char *a, const char *b) {
 }
 
 static FxResult mgr_open_directory(void *ctx) {
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
     FxNativeModules *m = ctx;
     if (m->poisoned) return FX_CLOSE;
     m->directory = -1;
@@ -409,7 +412,7 @@ static FxResult mgr_read_module(void *ctx, const char *file, uint8_t *out,
         *bytes += done;
         if (!done) break;
     }
-    uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+    uint32_t closed = FX_PORT_CLOSE_FILE(fd);
     fx_file_observe_close(m->file_observer, &claim, closed);
     if (closed) m->poisoned = 1u;
     return closed ? FX_CLOSE : (error ? FX_IO : FX_OK);
@@ -426,7 +429,7 @@ static FxResult mgr_rename_module(void *ctx, const char *from, const char *to) {
     int32_t fd = mgr_open_read(b);
     FxCapacityClaim claim = fx_file_observe_open(m->file_observer, fd);
     if (fd >= 0) {
-        uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+        uint32_t closed = FX_PORT_CLOSE_FILE(fd);
         fx_file_observe_close(m->file_observer, &claim, closed);
         if (closed) { m->poisoned = 1u; return FX_CLOSE; }
         return FX_INTEGRITY;
@@ -438,7 +441,7 @@ static FxResult mgr_rename_module(void *ctx, const char *from, const char *to) {
     fd = mgr_open_read(a);
     claim = fx_file_observe_open(m->file_observer, fd);
     if (fd >= 0) {
-        uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+        uint32_t closed = FX_PORT_CLOSE_FILE(fd);
         fx_file_observe_close(m->file_observer, &claim, closed);
         m->poisoned = 1u;
         return FX_CLOSE;
@@ -447,7 +450,7 @@ static FxResult mgr_rename_module(void *ctx, const char *from, const char *to) {
     fd = mgr_open_read(b);
     claim = fx_file_observe_open(m->file_observer, fd);
     if (fd < 0) { m->poisoned = 1u; return FX_CLOSE; }
-    uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+    uint32_t closed = FX_PORT_CLOSE_FILE(fd);
     fx_file_observe_close(m->file_observer, &claim, closed);
     if (closed) { m->poisoned = 1u; return FX_CLOSE; }
     return FX_OK;

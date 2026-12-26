@@ -2,6 +2,7 @@
 #include "card_boot_profile.h"
 #endif
 #include "card_boot_native.h"
+#include "platform/common/port_media.h"
 #include <stdatomic.h>
 
 typedef struct {
@@ -382,6 +383,7 @@ void fx_card_port_cancel_shutdown(void) {
 }
 
 int fx_card_port_boot_aborted(void) {
+    if (fx_port_media_removed()) return 1;
     if (atomic_load_explicit(&g_shutdown_requested, memory_order_acquire) != 0u)
         return 1;
     if ((atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT) != 0u)
@@ -390,7 +392,7 @@ int fx_card_port_boot_aborted(void) {
 }
 
 int fx_card_port_card_mounted(void) {
-    return fx_card_boot_mount_state(0) == FX_CARD_MOUNT_READY;
+    return !fx_port_media_removed() && fx_card_boot_mount_state(0) == FX_CARD_MOUNT_READY;
 }
 
 void fx_card_port_wait_boot(void) {

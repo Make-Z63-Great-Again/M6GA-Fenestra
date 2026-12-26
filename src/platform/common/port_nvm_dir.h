@@ -3,6 +3,7 @@
 
 #include "fenestra.h"
 #include "fenestra_port_card_shim.h"
+#include "port_media.h"
 
 extern int fx_card_port_boot_aborted(void);
 
@@ -25,6 +26,7 @@ static inline FxResult fx_port_shadow_dir(char drive, const char tag[7]) {
         fx_port_decode_module_dirent_name(entry, name, sizeof(name));
         if (name[0] != '.' || (name[1] && (name[1] != '.' || name[2]))) break;
     }
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
     if (((uint32_t (*)(int32_t))(uintptr_t)FX_PORT_CARD_DIR_CLOSE)(fd)) return FX_CLOSE;
     return result;
 }

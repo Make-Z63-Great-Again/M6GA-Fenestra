@@ -9,6 +9,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ShadowDir(unittest.TestCase):
+    def test_slot_zero_eject_stops_once_and_blocks_stale_io(self):
+        cc = shutil.which('clang') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('C compiler required')
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / 'media.exe'
+            subprocess.run([cc, '-std=c11', '-Iinclude', '-Isrc/platform/common', 'src/memory.c', 'src/startup.c',
+                            'src/startup_service.c', 'src/startup_files.c', '-x', 'c', '-', '-o', exe],
+                           cwd=ROOT, input=MEDIA, text=True, check=True)
+            subprocess.run([exe], check=True)
+
     def test_empty_only_after_clean_end(self):
         cc = shutil.which('clang') or shutil.which('gcc')
         if not cc:
@@ -18,6 +29,53 @@ class ShadowDir(unittest.TestCase):
             subprocess.run([cc, '-std=c11', '-Iinclude', '-Isrc/platform/common', '-x', 'c', '-', '-o', exe],
                            cwd=ROOT, input=DRIVER, text=True, check=True)
             subprocess.run([exe], check=True)
+
+
+MEDIA = r'''
+#include <assert.h>
+#include <string.h>
+#define FX_Z63_SHUTDOWN_CLEANUP 1
+#include "port_media.h"
+#include "port_card_dma.h"
+_Atomic uint32_t fx_port_media_lost;
+static int mounted, failed, probes, reads;
+int fx_card_port_card_mounted(void) { ++probes; return mounted; }
+int fx_card_port_boot_aborted(void) { return failed; }
+static FxStartupService s;
+static unsigned stops;
+static FxResult stop(void *ctx, uint32_t epoch) {
+    assert(fx_sd_same_active(&s.shutdown_epoch, epoch));
+    return ++stops < 3 ? FX_BUSY : FX_OK;
+}
+static uint32_t read_chunk(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
+    ++reads; *done = n; fx_port_latch_loss(&s); return 0;
+}
+int main(void) {
+    uint32_t msg[11] = {0};
+    for (unsigned slot = 0; slot <= 1; ++slot) {
+        msg[10] = slot;
+        for (unsigned e = 8; e <= 29; ++e)
+            assert(fx_port_loss_event(msg,e) == (!slot && (e==24 || e==26 || e==27 || e==28)));
+    }
+    assert(!fx_port_loss_event(NULL,24));
+    assert(!fx_port_loader_ready(&s,0) && !fx_port_media_removed());
+    mounted=1; assert(fx_port_loader_ready(&s,0));
+    mounted=0; assert(!fx_port_loader_ready(&s,1) && fx_startup_service_shutting_down(&s));
+    unsigned epoch=s.shutdown_epoch, before=probes;
+    mounted=1; assert(!fx_port_loader_ready(&s,1) && probes==before);
+    assert(!fx_port_latch_loss(&s) && fx_startup_service_begin_shutdown(&s)==epoch);
+    s.backend.stop = stop;
+    for (unsigned i=0; i<5; ++i) fx_startup_service_tick(&s);
+    assert(stops==3 && fx_startup_service_shutdown_completed(&s,epoch));
+    fx_port_media_lost=0; assert(!fx_port_loader_ready(&s,1) && !fx_port_media_removed());
+    memset(&s,0,sizeof(s)); failed=1; mounted=0;
+    assert(!fx_port_loader_ready(&s,0) && fx_port_media_removed());
+    memset(&s,0,sizeof(s)); fx_port_media_lost=0;
+    uint8_t dst[1024], bounce[512] __attribute__((aligned(512))); uint32_t done=0;
+    assert(fx_port_card_read_bounced_buf(read_chunk,1,dst,sizeof(dst),&done,bounce,sizeof(bounce)));
+    assert(reads==1 && fx_startup_service_shutting_down(&s));
+}
+'''
 
 
 DRIVER = r'''

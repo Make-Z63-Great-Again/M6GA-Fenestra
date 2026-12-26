@@ -240,6 +240,7 @@ void fx_port_bootpkg_mem_io(const FxBootPkg *pkg, FxModuleDirectory *io) {
 
 #ifndef FX_BOOTPKG_HOST_TEST
 static FxResult card_dir_open(void *context) {
+    if (fx_port_media_removed()) return FX_INTERRUPTED;
     FxPortCardDir *d = context;
     d->fd = -1;
     char dir[32];
@@ -264,7 +265,7 @@ static FxResult card_dir_next(void *context, FxModuleDirectoryEntry *out) {
 
 static FxResult card_dir_close(void *context) {
     FxPortCardDir *d = context;
-    uint32_t r = FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(d->fd);
+    uint32_t r = fx_port_media_removed() || FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(d->fd);
     d->fd = -1;
     return r ? FX_CLOSE : FX_OK;
 }
@@ -302,7 +303,7 @@ FxResult fx_port_card_module_read(void *context, const char *file, uint8_t *out,
     if (fd < 0) return FX_IO;
     uint32_t error = fx_port_card_read_loop(fd, out, capacity, bytes, FX_READ_CALL_LIMIT * 64u,
                                             directory->bounce, directory->bounce_cap);
-    uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+    uint32_t closed = FX_PORT_CLOSE_FILE(fd);
     fx_file_observe_close(directory->observer, &claim, closed);
     return closed ? FX_CLOSE : error ? FX_IO : FX_OK;
 }
@@ -335,7 +336,7 @@ static FxResult pkg_open(FxBootPkg *p) {
 
 static FxResult pkg_close(FxBootPkg *p) {
     if (p->fd < 0) return FX_OK;
-    uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(p->fd);
+    uint32_t closed = FX_PORT_CLOSE_FILE(p->fd);
     fx_file_observe_close(p->observer, &p->claim, closed);
     p->fd = -1;
     return closed ? FX_CLOSE : FX_OK;

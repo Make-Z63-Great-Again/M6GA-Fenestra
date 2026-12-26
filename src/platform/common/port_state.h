@@ -1,6 +1,7 @@
 #ifndef FENESTRA_PORT_STATE_H
 #define FENESTRA_PORT_STATE_H
 #include "port_hal.h"
+#include "port_media.h"
 #include "port_worker.h"
 #include "fenestra_core_port.h"
 #include "fenestra_core_runtime.h"
@@ -204,6 +205,7 @@ void fx_port_menu_record_roots(uintptr_t font_root, uintptr_t attr_root);
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
 int fx_port_menu_uninstall(FxPortState *s);
 #endif
+int fx_card_port_nvm_poll(uint64_t now_ms, int force_all);
 FxNativePage *fx_port_menu_page(uint32_t group, uint32_t id);
 void fx_port_menu_text(int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
 uint64_t fx_port_menu_navigate(uint32_t page);

@@ -69,7 +69,7 @@ void fx_z63_dbg_raw_close_one(FxZ63DebugControlState *d, uint32_t slot) {
     int32_t fd = d->raw_fds[slot];
     d->raw_fds[slot] = -1;
     d->raw_modes[slot] = 0u;
-    fx_z63_dbg_os_raw_close(fd);
+    if (!fx_port_media_removed()) fx_z63_dbg_os_raw_close(fd);
 }
 
 void fx_z63_dbg_raw_close_all(FxZ63DebugControlState *d) {

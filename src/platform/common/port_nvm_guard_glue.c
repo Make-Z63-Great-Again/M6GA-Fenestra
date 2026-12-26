@@ -51,15 +51,35 @@ static uint32_t fx_port_nvm_read_synced(int32_t fd, void *dst, uint32_t bytes, u
     return fx_port_card_read_bounced((FxPortRawCardReadFn)(uintptr_t)FX_PORT_NVM_READ, fd, dst, bytes, done);
 }
 
+/* A replay/flush already in progress may span several firmware calls. */
+static int32_t shadow_open(const char *p, uint32_t flags, uint32_t attr) {
+    return fx_port_media_removed() ? -1 :
+        ((int32_t (*)(const char *, uint32_t, uint32_t))(uintptr_t)FX_PORT_NVM_OPEN)(p, flags, attr);
+}
+static uint32_t shadow_write(int32_t fd, const void *p, uint32_t n, uint32_t *done, void *ctx) {
+    if (fx_port_media_removed()) { *done = 0u; return 1u; }
+    return ((uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))
+            (uintptr_t)FX_PORT_NVM_WRITE)(fd, p, n, done, ctx);
+}
+static uint32_t shadow_close(int32_t fd) {
+    return fx_port_media_removed() ? 1u : ((uint32_t (*)(int32_t))(uintptr_t)FX_PORT_NVM_CLOSE)(fd);
+}
+static uint32_t shadow_unlink(const char *p) {
+    return fx_port_media_removed() ? 1u : ((uint32_t (*)(const char *))(uintptr_t)FX_PORT_NVM_UNLINK)(p);
+}
+static uint32_t shadow_mkdir(const char *p) {
+    return fx_port_media_removed() ? 1u : ((uint32_t (*)(const char *))(uintptr_t)FX_PORT_NVM_MKDIR)(p);
+}
+
 static const FxNvmVirtualIO fx_port_nvm_io = {
     .allocate = (void *(*)(uint32_t, uint32_t))(uintptr_t)FX_PORT_NVM_ALLOC,
     .release = (void (*)(void *))(uintptr_t)FX_PORT_NVM_RELEASE,
-    .open = (int32_t (*)(const char *, uint32_t, uint32_t))(uintptr_t)FX_PORT_NVM_OPEN,
+    .open = shadow_open,
     .read = fx_port_nvm_read_synced,
-    .write = (uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(uintptr_t)FX_PORT_NVM_WRITE,
-    .close = (uint32_t (*)(int32_t))(uintptr_t)FX_PORT_NVM_CLOSE,
-    .unlink = (uint32_t (*)(const char *))(uintptr_t)FX_PORT_NVM_UNLINK,
-    .mkdir = (uint32_t (*)(const char *))(uintptr_t)FX_PORT_NVM_MKDIR,
+    .write = shadow_write,
+    .close = shadow_close,
+    .unlink = FX_PORT_NVM_UNLINK ? shadow_unlink : 0,
+    .mkdir = FX_PORT_NVM_MKDIR ? shadow_mkdir : 0,
     .now_ms = fx_port_nvm_now_ms,
     .ram_writable = fx_port_nvm_ram_writable,
     .drive = FX_PORT_NVM_BOOT_DRIVE,
@@ -86,6 +106,9 @@ int fx_card_port_nvm_on_latch(void) {
     FxResult r = fx_nvm_virtual_activate(store, &io, fx_port_nvm_replay_specs, spec_n);
     int32_t (*delay_fn)(uint32_t) = (int32_t (*)(uint32_t))(uintptr_t)FX_PORT_NVM_TASK_DELAY;
     for (uint32_t wait = 0u; r == FX_BUSY && wait < 5000u; ++wait) {
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+#endif
         (void)delay_fn(1u);
         r = fx_nvm_virtual_activate(store, &io, fx_port_nvm_replay_specs, spec_n);
     }
@@ -93,6 +116,9 @@ int fx_card_port_nvm_on_latch(void) {
 }
 
 int fx_card_port_nvm_poll(uint64_t now_ms, int force_all) {
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    if (fx_port_media_removed() || (force_all && !fx_card_port_card_mounted())) return FX_INTERRUPTED;
+#endif
     FxNvmVirtualStore *store = port_nvm_store();
     if (!store) return (int)FX_STATE;
     if (!now_ms && !force_all) now_ms = fx_port_nvm_now_ms();

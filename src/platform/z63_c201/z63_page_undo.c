@@ -2,6 +2,7 @@
  * route uninstall and control-page cleanup. Compiled only into Z6III PIE Port. */
 #include "card_boot_profile.h"
 #include "card_boot_native.h"
+#include "../common/port_media.h"
 #include "fenestra_memory.h"
 #include "fenestra_mmu_context.h"
 #include "native_translation_impl.h"
@@ -32,6 +33,7 @@ static struct {
 static _Atomic uint32_t s_attach_in_flight;
 static _Atomic uint32_t s_loader_exited;
 static _Atomic uint32_t s_resume_armed;
+_Atomic uint32_t fx_port_media_lost;
 static _Atomic uintptr_t s_orig_font_root;
 static _Atomic uintptr_t s_orig_attr_root;
 
@@ -43,6 +45,10 @@ int fx_z63_app_ready(void) {
 /* A retained RTOS cannot fit another Core plus the parked worker stacks. */
 uint64_t fx_z63_off_dispatch(void *msg, uint32_t sync, uint64_t (*original)(void *, uint32_t)) {
     extern int fx_z63_resume(void);
+    /* A removal while parked invalidates retained handles even if a card is reinserted. */
+    if (msg && *(const uint32_t *)((const uint8_t *)msg + 32u) == 24u && fx_port_primary_media_event(msg, 24u))
+        fx_port_latch_loss(0);
+    if (fx_port_media_removed()) return original(msg, sync);
     if (!msg || *(const uint32_t *)((const uint8_t *)msg + 32u) != 16u ||
         !atomic_load_explicit(&s_resume_armed, memory_order_acquire)) return original(msg, sync);
     uintptr_t alias = k_undo.ctrl_alias;
@@ -471,7 +477,7 @@ void fx_card_port_uninstall(int threads_idle) {
     if (have_ctrl)
         atomic_fetch_or_explicit(GATE_W(ctrl_alias), FX_BOOT_GATE_ABORT, memory_order_release);
     if (!have_ctrl) return;
-    if (!threads_idle) {
+    if (!threads_idle || fx_port_media_removed()) {
         z63_keep_loader_out(ctrl_alias);
         return;
     }

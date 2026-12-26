@@ -161,7 +161,8 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
         uint32_t done = 0u;
         uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
             fd, rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES, &done);
-        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
+        (void)FX_PORT_CLOSE_FILE(fd);
         if (rc) return FX_IO;
         rec.bytes = done;
         rec.step = 0u;
@@ -174,10 +175,12 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
         if (rec.bytes != FX_Z63_CARD_CONFIG_RECORD_BYTES || rec.step || rec.rc) return FX_ARGUMENT;
         int32_t fd = fx_port_card_open(path, 0x301u, 0u);
         if (fd < 0) return FX_IO;
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
         uint32_t done = 0u;
         uint32_t wrc = FX_PORT_FN(FX_PORT_CARD_WRITE,
             uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES, &done, 0);
-        uint32_t crc = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+        if (fx_port_media_removed()) return FX_INTERRUPTED;
+        uint32_t crc = FX_PORT_CLOSE_FILE(fd);
         return (wrc || crc || done != FX_Z63_CARD_CONFIG_RECORD_BYTES) ? FX_IO : FX_OK;
     }
     return FX_ARGUMENT;
@@ -200,7 +203,7 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
             for (uint32_t i = 0u; i < Z63_FILE_SLOTS; ++i)
                 if (fs->files[i].used && fs->files[i].owner_token == token) {
                     if (fs->files[i].fd >= 0)
-                        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fs->files[i].fd);
+                        (void)FX_PORT_CLOSE_FILE(fs->files[i].fd);
                     fs->files[i].fd = -1;
                     fs->files[i].used = 0u;
                 }
@@ -251,7 +254,7 @@ FxResult fx_z63_file_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
         memcpy(&r, q->data, sizeof(r));
         FxZ63FileSlot *sl = file_by_handle(fs, r.handle, token);
         if (!sl) return FX_STALE;
-        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(sl->fd);
+        (void)FX_PORT_CLOSE_FILE(sl->fd);
         sl->fd = -1;
         sl->used = 0u;
         return FX_OK;

@@ -7,10 +7,6 @@
 #include "fenestra_native_scene.h"
 #include "fenestra_resources.h"
 
-#ifdef FX_CARD_PORT_INPUTS
-extern int fx_card_port_nvm_poll(uint64_t now_ms, int force_all);
-#endif
-
 typedef struct {
     FxPortCardDir *dir;
     const char *file;
@@ -23,7 +19,7 @@ typedef struct {
 /* R20-01: propagate native CARD_CLOSE failure (FX_CLOSE) instead of silently swallowing it. */
 static FxResult single_open_close(SingleOpenCtx *sc) {
     if (sc->fd >= 0) {
-        uint32_t closed = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(sc->fd);
+        uint32_t closed = FX_PORT_CLOSE_FILE(sc->fd);
         fx_file_observe_close(sc->dir->observer, &sc->claim, closed);
         sc->fd = -1;
         if (closed) return FX_CLOSE;
@@ -517,6 +513,7 @@ FxResult fx_port_startup_stop(void *context, uint32_t ep) {
         if (!fx_sd_cleanup_open(&startup->shutdown_epoch, ep)) return FX_TIMEOUT;
         int nvm_rc = FX_BUSY;
         for (uint32_t i = 0u; i < 250u && fx_sd_cleanup_open(&startup->shutdown_epoch, ep); ++i) {
+            if (fx_port_media_removed()) return FX_OK;
             nvm_rc = fx_card_port_nvm_poll(0u, 1);
             if (nvm_rc != FX_BUSY) break;
             (void)fx_port_task_delay_ticks(2u);
