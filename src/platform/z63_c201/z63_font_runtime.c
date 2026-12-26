@@ -233,6 +233,7 @@ void fx_z63_font_autoload(FxPortState *s) {
         !fx_z63_gate_get_feature(fs, Z63_FEATURE_ZH_FONT))
         return;
     fs->font.autoload_done = 1u;
+    fs->font.last_error = FX_OK;
     if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) return;
     FxZ63FontBlock *cached = block_of(&fs->font, fs->font.autoload_handle);
     if (cached && cached->file_size && cached->blk->magic == Z63_FONT_BLOCK_MAGIC) {
@@ -241,6 +242,7 @@ void fx_z63_font_autoload(FxPortState *s) {
     }
     char path[40];
     build_font_path(path);
+    fs->font.last_error = FX_IO;
     int32_t fd = fx_port_card_open(path, 0u, 0u);
     if (fd < 0) return;
     uint32_t exact_size = 0u;
@@ -259,8 +261,10 @@ void fx_z63_font_autoload(FxPortState *s) {
     FxZ63FontBlock *b = 0;
     uint32_t total = 0u;
     uint32_t cap = exact_size ? exact_size : Z63_FONT_HIF_MAX_BYTES;
-    if (!rc && got >= Z63_FONT_HIF_MIN_BYTES && hdr[0] == 'h' && hdr[1] == 'i' && hdr[2] == 'f' && hdr[3] == 1u &&
-        font_alloc_slot(&fs->font, cap, &handle)) {
+    if (!rc && got >= Z63_FONT_HIF_MIN_BYTES)
+        fs->font.last_error = memcmp(hdr, "hif\001", 4u) ? FX_INTEGRITY : FX_BUDGET;
+    if (fs->font.last_error == FX_BUDGET && font_alloc_slot(&fs->font, cap, &handle)) {
+        fs->font.last_error = FX_IO;
         b = block_of(&fs->font, handle);
         memcpy(b->hif, hdr, got);
         total = got;
@@ -285,6 +289,7 @@ void fx_z63_font_autoload(FxPortState *s) {
         return;
     }
     fs->font.autoload_handle = (uint8_t)handle;
+    fs->font.last_error = FX_OK;
     font_publish_block(s, fs, b);
 }
 

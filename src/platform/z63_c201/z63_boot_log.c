@@ -1,0 +1,135 @@
+/* Published by the loader task after activation, never by Sysc or a menu callback. */
+#include "z63_features.h"
+#include "fenestra_memory.h"
+
+extern int fx_z63_app_ready(void);
+extern int fx_card_port_boot_aborted(void);
+extern int fx_card_port_card_mounted(void);
+
+typedef struct { uint32_t n; char data[8192]; } Text;
+
+static void put(Text *t, const char *s) {
+    while (*s && t->n + 1u < sizeof(t->data)) t->data[t->n++] = *s++;
+}
+static void field(Text *t, const char *key, uint32_t value) {
+    put(t, key);
+    t->n = fx_port_version_u32_put(t->data, sizeof(t->data), t->n, value);
+}
+static void reason(Text *t, const char *key, uint32_t code) {
+    static const char *const names[] = {"ok", "argument", "state", "capability", "budget", "busy", "stale",
+        "timeout", "io", "bounds", "integrity", "close", "empty", "interrupted"};
+    field(t, key, code);
+    if (code < sizeof(names) / sizeof(names[0])) { put(t, "/"); put(t, names[code]); }
+}
+static uint32_t ms(uint64_t ticks, uint64_t hz) {
+    return hz ? (uint32_t)(ticks / hz * 1000u + ticks % hz * 1000u / hz) : 0u;
+}
+static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {
+    const FxLoadTiming *l = fx_port_core_load_timing(s);
+    field(t, "loader_uptime_ms=", ms(s->loader_start, hz));
+    if (s->load_start) {
+        field(t, " pre_load_ms=", ms(s->load_start - s->loader_start, hz));
+        field(t, " load_ms=", ms(s->load_finish - s->load_start, hz));
+        field(t, "\r\ndiscover_ms=", ms(l->discover_ticks, hz));
+        field(t, " read_ms=", ms(l->io_ticks, hz));
+        field(t, " preflight_ms=", ms(l->preflight_ticks, hz));
+        field(t, " start_ms=", ms(l->start_ticks, hz));
+        field(t, " wait_ms=", ms(l->wait_ticks, hz));
+        field(t, "\r\nbootpkg_bytes=", l->bootpkg_bytes);
+        field(t, " enumerated=", l->modules_enumerated);
+        field(t, " accepted=", l->modules_accepted);
+    }
+    field(t, "\r\ngate_ms=", ms(fs->boot_log.gate_ticks, hz));
+    field(t, " native_menu_ms=", ms(fs->boot_log.menu_ticks, hz));
+    field(t, " font_ms=", ms(fs->boot_log.font_ticks, hz));
+}
+static void diagnostics(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
+    FxStartupService *st = fx_port_core_startup(s);
+    field(t, "startup=", atomic_load(&st->phase));
+    field(t, " auto=", atomic_load(&st->desired) & FX_STARTUP_AUTO);
+    field(t, " inspections=", st->inspect_attempts);
+    reason(t, " journal_rc=", atomic_load(&st->error));
+    reason(t, " config_rc=", atomic_load(&st->config_error));
+    field(t, "\r\nmaster=", atomic_load(&fs->gate.master_on));
+    field(t, " setup=", atomic_load(&s->menu_attached));
+    field(t, " font=", atomic_load(&fs->font.font_active));
+    reason(t, " font_rc=", fs->font.last_error);
+    field(t, "\r\nnative_ready_mask=", fs->native_ready);
+    field(t, " pending_mask=", 31u & ~(uint32_t)fs->native_ready);
+    put(t, " bits=1:video,2:i,4:photo,8:monitor,16:ai");
+    field(t, "\r\nphase=", atomic_load(&s->phase));
+    reason(t, " loader_rc=", atomic_load(&s->error));
+}
+static void records(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
+    uint32_t n = atomic_load(&s->modules);
+    field(t, "count=", n);
+    put(t, " worker=0:none,1:loading,2:active,3:stopping,4:stopped,5:fault,6:finished");
+    for (uint32_t i = 0; i < n && i < FX_PORT_BOOT_ROWS; ++i) {
+        FxPortModuleWorker *w = s->workers[i];
+        const FxPortBootRow *row = &s->boot_rows[i];
+        field(t, "\r\n#", i + 1u); put(t, " "); put(t, row->id);
+        reason(t, " load=", row->result);
+        if (s->residents[i]) {
+            field(t, " resident=", fx_resident_phase(s->residents[i]));
+            reason(t, " rc=", fx_resident_error(s->residents[i]));
+        } else {
+            field(t, " worker=", w ? fx_port_worker_phase(w) : 0u);
+            if (w) reason(t, " rc=", fx_port_worker_error(w));
+        }
+        field(t, " rows=", atomic_load(&fs->boot_log.registered[i]));
+        reason(t, " menu=", atomic_load(&fs->boot_log.register_error[i]));
+    }
+    if (n > FX_PORT_BOOT_ROWS) field(t, "\r\nomitted=", n - FX_PORT_BOOT_ROWS);
+    put(t, "\r\nmenu: 1=bad descriptor 2=duplicate id 4=slots full 5=lock busy");
+}
+static int live(FxPortState *s) {
+    return fx_z63_app_ready() && !fx_card_port_boot_aborted() &&
+        !fx_startup_service_shutting_down(fx_port_core_startup(s)) && fx_card_port_card_mounted();
+}
+static int save(FxPortState *s, const char *name, const Text *t) {
+    char path[32] = "A:\\FENESTRA\\";
+    path[0] = fx_port_active_drive();
+    memcpy(path + sizeof("A:\\FENESTRA\\") - 1u, name, 13u);
+    if (!live(s) || t->n + 1u >= sizeof(t->data)) return 0;
+    /* In-place overwrites can stay in the stock file-service cache. */
+    (void)fx_port_card_unlink(path);
+    int32_t fd = fx_port_card_open(path, 0x302u, 0x20u);
+    if (fd < 0) return 0;
+    uint32_t done = 0u;
+    uint32_t rc = FX_PORT_FN(FX_PORT_CARD_WRITE,
+        uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))(fd, t->data, t->n, &done, 0);
+    uint32_t close_rc = FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+    return !rc && !close_rc && done == t->n;
+}
+void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs) {
+    static const char names[][13] = {"LOADTIME.TXT", "BOOTREC.TXT", "BOOTDIAG.TXT"};
+    FxZ63BootLog *log = &fs->boot_log;
+    if (log->written == 7u || (!atomic_load(&s->boot_settled) && atomic_load(&s->phase) != 3u)) return;
+    /* Let worker INIT and deferred menus run. Retry only missing files. */
+    if (++log->ticks < 30u || !live(s)) return;
+    uint64_t hz = fx_load_frq_hz();
+    Text t;
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        if (log->written & (1u << i)) continue;
+        t.n = 0u;
+#ifdef FX_PORT_VERSION_STR
+        put(&t, FX_PORT_VERSION_STR " ");
+#endif
+        put(&t, s->warm_count ? "warm" : "cold");
+        field(&t, " cycle=", s->warm_count);
+        field(&t, " start_ms=", ms(s->loader_start, hz));
+        if (!s->load_start) put(&t, " source=disabled");
+        else {
+            put(&t, s->bootpkg_result == FX_OK ? " source=BOOTPKG.BIN" : " source=directory");
+            reason(&t, " package_rc=", s->bootpkg_result);
+        }
+        put(&t, "\r\n");
+        if (i == 0u) timings(&t, s, fs, hz);
+        if (i == 1u) records(&t, s, fs);
+        if (i == 2u) diagnostics(&t, s, fs);
+        put(&t, "\r\n");
+        if (save(s, names[i], &t)) log->written |= 1u << i;
+    }
+    log->ticks = 0u;
+    ++log->retries;
+}

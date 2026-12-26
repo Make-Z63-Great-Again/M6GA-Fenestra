@@ -285,6 +285,30 @@ static const char *z63_module_subdir(FxPortState *s) {
     return fs->plugins_dir_exists ? "PLUGINS" : 0;
 }
 
+static void deferred_menu_tick(FxPortState *s, FxZ63FeatureState *fs, FxStartupService *startup, int mounted) {
+    if (fs->native_ready != 31u || atomic_load(&fs->native_reset)) {
+        uint64_t start = fx_load_ticks_now();
+        native_menu_tick(fs);
+        fs->boot_log.menu_ticks += fx_load_ticks_now() - start;
+    }
+    /* A blank card reaches READY before the first automatic module load. */
+    int loading = fs->first_boot_synced && !atomic_load_explicit(&s->activation, memory_order_acquire) &&
+        (atomic_load(&startup->command) || (atomic_load(&startup->desired) & FX_STARTUP_AUTO));
+    if (fs->font.retry_ticks && !--fs->font.retry_ticks) fs->font.autoload_done = 0u;
+    if (mounted && !loading && !fs->font.autoload_done &&
+        (atomic_load_explicit(&s->phase, memory_order_acquire) == 2u ||
+         atomic_load_explicit(&s->boot_settled, memory_order_acquire)) &&
+        !atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) {
+        uint64_t start = fx_load_ticks_now();
+        fx_z63_font_autoload(s);
+        fs->boot_log.font_ticks += fx_load_ticks_now() - start;
+        if (fs->font.autoload_done && !atomic_load(&fs->font.font_active) &&
+            (fs->font.last_error == FX_IO || fs->font.last_error == FX_BUDGET) && ++fs->font.attempts < 3u)
+            fs->font.retry_ticks = 10u;
+        if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) fx_port_refresh_core(s);
+    }
+}
+
 static void z63_on_loader_tick(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
@@ -299,7 +323,9 @@ static void z63_on_loader_tick(FxPortState *s) {
         fs->menu_ticks < 500u && fs->menu_ticks++ % 10u == 0u)
         fx_port_try_install_menu();
     if (mounted && !atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) {
+        uint64_t start = fx_load_ticks_now();
         fx_z63_gate_boot_from_card(s);
+        fs->boot_log.gate_ticks += fx_load_ticks_now() - start;
         fx_port_refresh_core(s);
     }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
@@ -326,17 +352,7 @@ static void z63_on_loader_tick(FxPortState *s) {
         fx_z63_refresh_pending_menu(s);
         if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
             atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
-            native_menu_tick(fs);
-            /* A blank card reaches READY before the first automatic module load. */
-            int loading = fs->first_boot_synced && !atomic_load_explicit(&s->activation, memory_order_acquire) &&
-                (atomic_load(&startup->command) || (atomic_load(&startup->desired) & FX_STARTUP_AUTO));
-            if (mounted && !loading && !fs->font.autoload_done &&
-                (atomic_load_explicit(&s->phase, memory_order_acquire) == 2u ||
-                 atomic_load_explicit(&s->boot_settled, memory_order_acquire)) &&
-                !atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) {
-                fx_z63_font_autoload(s);
-                if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) fx_port_refresh_core(s);
-            }
+            deferred_menu_tick(s, fs, startup, mounted);
         }
     }
     if (fx_startup_service_shutting_down(startup)) return;
@@ -348,6 +364,10 @@ static void z63_on_loader_tick(FxPortState *s) {
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
         fx_z63_module_services_tick();
     }
+#ifdef FX_CARD_PORT_INPUTS
+    if (mounted && fs->boot_log.written != 7u && fs->boot_log.retries < 3u && !fx_startup_service_shutting_down(startup))
+        fx_z63_boot_log_tick(s, fs);
+#endif
 }
 
 static void z63_on_shutdown_stop(FxPortState *s) {
@@ -375,6 +395,9 @@ int fx_z63_resume(void) {
     if (!fx_startup_service_cancel_shutdown(startup)) return 0;
     fx_z63_set_loader_exited(0u);
     ++s->warm_count;
+    s->loader_start = fx_load_ticks_now();
+    s->load_start = s->load_finish = 0u;
+    memset(&fs->boot_log, 0, sizeof(fs->boot_log));
     fx_startup_init_profile(&startup->journal, 0, startup->journal.record_identity);
     startup->journal.skip_boot_flag = 1u;
     startup->automatic_attempted = startup->inspect_attempts = startup->progress_renewals = 0u;
@@ -388,6 +411,8 @@ int fx_z63_resume(void) {
     fs->plugins_dir_checked = fs->plugins_dir_exists = fs->first_boot_synced = 0u;
     fs->menu_ticks = 0u;
     fs->font.autoload_done = 0u;
+    fs->font.attempts = fs->font.retry_ticks = 0u;
+    fs->font.last_error = FX_OK;
     atomic_store(&fs->native_reset, 1u);
     fx_z63_gate_init(fs);
     fx_card_port_cancel_shutdown();

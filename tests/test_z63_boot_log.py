@@ -1,0 +1,73 @@
+"""Exercise the loader's deferred boot reports with an in-memory card backend."""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from tests.test_z63_milestone2_host import STUB_PROFILE
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVER = r'''
+#include <assert.h>
+#include <string.h>
+#include "z63_features.h"
+static FxPortState state;
+static FxZ63FeatureState fs;
+static FxStartupService startup;
+static FxLoadTiming timing = {.bootpkg_bytes = 146748u, .modules_accepted = 7u};
+static unsigned ready, aborting, opens[3], closes;
+static char logs[3][8192];
+int fx_z63_app_ready(void) { return ready; }
+int fx_card_port_boot_aborted(void) { return aborting; }
+int fx_card_port_card_mounted(void) { return 1; }
+FxStartupService *fx_port_core_startup(FxPortState *s) { return &startup; }
+FxLoadTiming *fx_port_core_load_timing(FxPortState *s) { return &timing; }
+uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { return FX_PORT_WORKER_FAULT; }
+uint32_t fx_port_worker_error(const FxPortModuleWorker *w) { return FX_BUDGET; }
+uint32_t fx_resident_phase(const FxResident *r) { return 0; }
+FxResult fx_resident_error(const FxResident *r) { return FX_OK; }
+uint32_t test_card_unlink(const char *p) { assert(ready && !aborting); return 0; }
+int32_t test_card_open(const char *p, uint32_t flags, uint32_t attr) {
+    assert(ready && !aborting && flags == 0x302u && attr == 0x20u);
+    assert(!strcmp(p + 1, ":\\FENESTRA\\LOADTIME.TXT") || !strcmp(p + 1, ":\\FENESTRA\\BOOTDIAG.TXT") ||
+           !strcmp(p + 1, ":\\FENESTRA\\BOOTREC.TXT"));
+    int fd = strstr(p,"LOADTIME") ? 0 : strstr(p,"BOOTREC") ? 1 : 2;
+    ++opens[fd]; return fd;
+}
+uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) {
+    assert(n < 8192u); memcpy(logs[fd],buf,n); logs[fd][n]=0;
+    *done = fd == 1 && opens[fd] == 1 ? n-1 : n;
+    return 0;
+}
+uint32_t test_card_close(int32_t fd) { ++closes; return 0; }
+static void tick(void) { for (int i=0;i<30;++i) fx_z63_boot_log_tick(&state, &fs); }
+int main(void) {
+    FxPortModuleWorker *workers[] = {(void *)1}; FxResident *residents[] = {0};
+    state.workers=workers; state.residents=residents; state.modules=1; state.load_start=1;
+    strcpy(state.boot_rows[0].id,"fixture"); fs.boot_log.register_error[0]=FX_STATE;
+    tick(); state.boot_settled=1; tick(); ready=1; aborting=1; tick(); assert(!closes);
+    aborting=0; tick(); assert(closes==3 && fs.boot_log.written==5);
+    tick(); tick(); assert(closes==4 && fs.boot_log.written==7);
+    assert(strstr(logs[0],"source=BOOTPKG.BIN") && strstr(logs[0],"bootpkg_bytes=146748"));
+    assert(strstr(logs[1],"fixture") && strstr(logs[1],"rc=4/budget") && strstr(logs[1],"menu=2/state"));
+    memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.warm_count=1; state.bootpkg_result=FX_EMPTY;
+    tick(); assert(closes==7 && strstr(logs[2],"warm cycle=1") && strstr(logs[2],"source=directory"));
+}
+'''
+
+
+class BootLogTests(unittest.TestCase):
+    def test_ready_retry_and_warm_resume(self):
+        cc = shutil.which('clang') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('C compiler required')
+        with tempfile.TemporaryDirectory() as temp:
+            d = Path(temp)
+            (d / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf8')
+            (d / 'case.c').write_text(DRIVER, encoding='ascii')
+            exe = d / 'case.exe'
+            subprocess.run([cc, '-std=c11', f'-I{d}', '-I.', '-Iinclude', '-Isrc', '-Isrc/platform/common',
+                            '-Isrc/platform/z63_c201', str(d / 'case.c'), 'src/platform/z63_c201/z63_boot_log.c',
+                            'src/memory.c', '-o', str(exe)], cwd=ROOT, check=True, timeout=60)
+            subprocess.run([exe], check=True, timeout=10)

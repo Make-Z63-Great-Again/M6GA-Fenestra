@@ -334,6 +334,7 @@ void fx_card_port_wait_boot(void) {{}}
 void fx_card_port_notify_shutdown(void) {{ drv_shutdown_notified = 1u; }}
 void fx_card_port_cancel_shutdown(void) {{ drv_shutdown_cancelled = 1u; }}
 int fx_card_port_boot_aborted(void) {{ return (int)drv_boot_aborted; }}
+int fx_z63_app_ready(void) {{ return 0; }}
 int fx_card_port_card_mounted(void) {{ return (int)drv_card_mounted; }}
 uintptr_t fx_card_port_state_get(void) {{ return drv_port_state; }}
 uintptr_t fx_card_port_state_publish(uintptr_t ptr) {{

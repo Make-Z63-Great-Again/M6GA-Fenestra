@@ -316,6 +316,7 @@
       "rtos.c",
       "rtos_printf.S",
       "z63_ext_gate.c",
+      "z63_boot_log.c",
       "z63_font_runtime.c",
       "z63_menu_svc.c",
       "z63_core_svcs.c",

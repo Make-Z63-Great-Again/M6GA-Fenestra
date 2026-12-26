@@ -147,6 +147,8 @@ typedef struct {
     _Atomic uint32_t font_active;
     uint8_t autoload_done;
     uint8_t autoload_handle, pad;
+    uint8_t attempts, retry_ticks;
+    FxResult last_error;
 } FxZ63FontState;
 
 typedef struct {
@@ -158,6 +160,12 @@ typedef struct {
 } FxZ63Menu2State;
 
 typedef struct FxZ63DebugControlState FxZ63DebugControlState;
+
+typedef struct {
+    uint64_t gate_ticks, font_ticks, menu_ticks;
+    uint32_t ticks, written, retries;
+    _Atomic uint32_t registered[FX_PORT_BOOT_ROWS], register_error[FX_PORT_BOOT_ROWS];
+} FxZ63BootLog;
 
 typedef struct FxZ63FeatureState {
     FxPlatform platform;
@@ -183,7 +191,10 @@ typedef struct FxZ63FeatureState {
     uint16_t about_port_buf[64];
     uint16_t about_loader_buf[64];
     FxZ63DebugControlState *debug;
+    FxZ63BootLog boot_log;
 } FxZ63FeatureState;
+
+void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs);
 
 /* Accessor helper */
 static inline FxZ63FeatureState *fx_z63_fs(FxPortState *s) {

@@ -328,7 +328,15 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token, const FxSe
 static FxResult menu2_call(FxZ63FeatureState *fs, FxPlatformOwner *owner,
                            uint64_t token, uint32_t sub, const FxServiceRequest *q,
                            FxServiceReply *a) {
-    if (sub == FX_Z63_MENU2_REGISTER) return menu2_register(fs, owner, token, q, a);
+    if (sub == FX_Z63_MENU2_REGISTER) {
+        FxResult result = menu2_register(fs, owner, token, q, a);
+        if (owner && owner->owner && owner->owner <= FX_PORT_BOOT_ROWS) {
+            uint32_t i = owner->owner - 1u;
+            if (result == FX_OK) atomic_fetch_add(&fs->boot_log.registered[i], 1u);
+            else atomic_store(&fs->boot_log.register_error[i], result);
+        }
+        return result;
+    }
     if (sub == FX_Z63_MENU2_UPDATE) return menu2_update(fs, token, q);
     if (sub == FX_Z63_MENU2_UNREGISTER && q->bytes == 8u) {
         uint32_t handle = 0u;
