@@ -113,6 +113,7 @@ _Static_assert(sizeof(FxZ63PhotoToolsRequest) == 8u, "Z63 photo tools request AB
 
 /* Shared state & hooks between photo_tools_svc.c and photo_nef_writer.c */
 void fx_z63_photo_tools_set_enabled(int enabled);
+void fx_z63_photo_tools_tick(void);
 int fx_z63_photo_tools_admitted(void);
 int fx_z63_photo_tools_menu_preimage_ok(void);
 int fx_z63_photo_tools_sdr_preimage_ok(void);

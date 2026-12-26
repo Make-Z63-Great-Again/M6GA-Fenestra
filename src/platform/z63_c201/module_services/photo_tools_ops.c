@@ -4,7 +4,7 @@
 #include "../../common/port_media.h"
 
 /* SDR and HLG are the only valid tones. Save the original + 1 until restored. */
-static _Atomic uint32_t tone_before;
+static _Atomic uint32_t tone_before, tone_pending;
 
 int pt_i_stock_area_valid(uint32_t area)
 {
@@ -130,14 +130,29 @@ static FxResult pt_write_tone(uint32_t mode)
     return FX_INTEGRITY;
 }
 
-static FxResult pt_restore(void)
+static FxResult pt_restore_tone(int deferred)
 {
-    pt_arm_reset();
-    const uint32_t saved = tone_before;
-    if (!saved) return FX_OK;
-    if (!fx_z63_app_ready() || fx_port_media_removed()) return FX_INTERRUPTED;
-    if (fx_z63_photo_tools_record_busy()) return FX_BUSY;
-    return pt_write_tone(saved - 1u);
+    if (!pt_take()) return FX_BUSY;
+    /* A newer lease may have committed a tone while the recorder was draining. */
+    const uint32_t saved = (!deferred || tone_pending) ? tone_before : 0u;
+    FxResult rc = FX_OK;
+    if (saved) {
+        if (!fx_z63_app_ready() || fx_port_media_removed() || fx_card_port_boot_aborted())
+            rc = FX_INTERRUPTED;
+        else if (fx_z63_photo_tools_record_busy()) rc = FX_BUSY;
+        else rc = pt_write_tone(saved - 1u);
+    }
+    if (rc != FX_BUSY) {
+        if (deferred && tone_pending) tone_before = 0u;
+        tone_pending = 0u;
+    }
+    pt_give();
+    return rc;
+}
+
+void fx_z63_photo_tools_tick(void)
+{
+    if (tone_pending) (void)pt_restore_tone(1);
 }
 
 /* --- Service op handlers --- */
@@ -336,12 +351,17 @@ FxResult pt_i_call(FxPlatformOwner *owner, uint32_t op,
         if (!fx_z63_photo_tools_admitted() || fx_z63_photo_tools_record_busy() ||
             !fx_z63_photo_tools_sdr_wired() || !fx_z63_photo_tools_sdr_preimage_ok())
             return FX_CAPABILITY;
-        return pt_write_tone(req.value);
+        if (!pt_take()) return FX_BUSY;
+        FxResult rc = pt_write_tone(req.value);
+        if (rc == FX_OK) tone_pending = 0u;
+        pt_give();
+        return rc;
     }
     case FX_Z63_PHOTO_TOOLS_RESTORE: {
         if (q->bytes)
             return FX_ARGUMENT;
-        return pt_restore();
+        pt_arm_reset();
+        return pt_restore_tone(0);
     }
     case FX_Z63_PHOTO_TOOLS_REPORT:
         return pt_op_report(q);
@@ -358,6 +378,7 @@ FxResult pt_i_call(FxPlatformOwner *owner, uint32_t op,
 
 void pt_i_stop(void)
 {
-    (void)pt_restore();
-    tone_before = 0u;
+    pt_arm_reset();
+    tone_pending = 1u;
+    fx_z63_photo_tools_tick();
 }

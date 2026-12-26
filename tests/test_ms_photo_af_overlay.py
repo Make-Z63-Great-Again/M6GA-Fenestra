@@ -379,6 +379,29 @@ static void test_photo_tools_and_nef(void) {
     refuse_tone = 0;
     assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_RESTORE, 0, 0, &rep) == FX_OK);
     assert(g_pt_tone == 1u);
+    /* Forced detach while recording must leave the original tone recoverable. */
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    fx_z63_recording_begin();
+    pt->stop();
+    g_master_on = 0;
+    fx_z63_photo_tools_tick();
+    assert(g_pt_tone == 0u);
+    fx_z63_recording_stopped();
+    fx_z63_photo_tools_tick();
+    assert(g_pt_tone == 1u);
+    g_master_on = 1;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    fx_z63_recording_begin(); pt->stop(); fx_z63_recording_stopped();
+    g_pt_tone = 1u;
+    int writes = tone_writes;
+    fx_z63_photo_tools_tick();
+    assert(g_pt_tone == 1u && tone_writes == writes);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    fx_z63_recording_begin(); pt->stop(); fx_z63_recording_stopped();
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    fx_z63_photo_tools_tick();
+    assert(g_pt_tone == 0u);
+    pt->stop(); assert(g_pt_tone == 1u);
     g_pt_tone = 0u;
 
     /* SDR HEIF ctx mapping */
