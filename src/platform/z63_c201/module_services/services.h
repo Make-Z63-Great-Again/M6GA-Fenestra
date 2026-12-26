@@ -95,6 +95,7 @@ extern void fx_z63_stabilizer_tick(void);
 extern void fx_z63_grid_tick(void);
 extern void fx_z63_shutter_tick(void);
 extern void fx_z63_gyro_tick(void);
+extern void fx_z63_nlog_nr_tick(void);
 extern void fx_z63_burst_c40_tick(int enabled);
 extern void fx_z63_burst_c40_shutdown(void);
 extern void fx_z63_audio_filter_set_enabled(int enabled);
