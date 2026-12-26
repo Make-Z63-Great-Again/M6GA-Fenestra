@@ -129,6 +129,7 @@ uint32_t test_card_close(int32_t fd) { assert(fd == 4); return (uint32_t)bad_clo
 /* --- photo_tools mocks --- */
 static uint32_t g_pt_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
 static uint32_t g_pt_tone = 0u;
+static int tone_writes, refuse_tone;
 static uint32_t g_pt_drive = 0u;
 static uint32_t g_pt_release = 0u;
 static int g_pt_menu_ok = 1;
@@ -144,7 +145,11 @@ uint32_t fx_test_z63_pt_setting_get(uint32_t key) {
 }
 uint32_t fx_test_z63_pt_setting_set(uint32_t key, uint32_t value) {
     if (key == Z63_PT_KEY_IMAGE_AREA) g_pt_area = value;
-    else if (key == Z63_PT_KEY_TONE_MODE) g_pt_tone = value;
+    else if (key == Z63_PT_KEY_TONE_MODE) {
+        ++tone_writes;
+        if (refuse_tone) return 0u;
+        g_pt_tone = value;
+    }
     else if (key == Z63_PT_KEY_DRIVE) g_pt_drive = value;
     else if (key == Z63_PT_KEY_RELEASE) g_pt_release = value;
     return 1u;
@@ -323,6 +328,7 @@ static void test_photo_tools_and_nef(void) {
     assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_STATUS, 0, 0u, &rep) == FX_OK);
     assert(rep.bytes == sizeof(st));
     memcpy(&st, rep.data, sizeof(st));
+    assert(!(st.flags & (FX_Z63_PT_F_RAW_WIRED | FX_Z63_PT_F_ROUTEB_PREIMAGE)));
     assert((st.flags & (FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_PREIMAGE |
                         FX_Z63_PT_F_SDR_PREIMAGE | FX_Z63_PT_F_ORDINARY |
                         FX_Z63_PT_F_BOOTED | FX_Z63_PT_F_SDR_WIRED)) != 0u);
@@ -336,6 +342,39 @@ static void test_photo_tools_and_nef(void) {
     rq.value = FX_Z63_PHOTO_TOOLS_AREA_239;
     assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_WRITE_AREA, &rq, sizeof(rq), &rep) == FX_CAPABILITY);
 
+    const FxZ63ModuleService *pt = &fx_z63_photo_tools_service;
+    rq.value = 0u;
+    g_pt_tone = 1u;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    assert(g_pt_tone == 0u && tone_writes == 1);
+    g_gate = 0;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_RESTORE, 0, 0, &rep) == FX_OK);
+    assert(g_pt_tone == 1u && tone_writes == 2);
+    g_gate = 1;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    g_pt_tone = 1u;
+    pt->stop();
+    assert(g_pt_tone == 1u && tone_writes == 3);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    pt->stop();
+    assert(g_pt_tone == 1u && tone_writes == 5);
+    g_pt_tone = 9u;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_INTEGRITY);
+    assert(g_pt_tone == 9u && tone_writes == 5);
+    g_pt_tone = 1u;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    fx_z63_recording_begin();
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_RESTORE, 0, 0, &rep) == FX_BUSY);
+    assert(g_pt_tone == 0u);
+    fx_z63_recording_stopped();
+    refuse_tone = 1;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_RESTORE, 0, 0, &rep) == FX_INTEGRITY);
+    refuse_tone = 0;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_RESTORE, 0, 0, &rep) == FX_OK);
+    assert(g_pt_tone == 1u);
+    g_pt_tone = 0u;
+
     /* SDR HEIF ctx mapping */
     uint32_t ctx_words[0x340u / 4u];
     memset(ctx_words, 0, sizeof(ctx_words));
@@ -344,7 +383,14 @@ static void test_photo_tools_and_nef(void) {
     assert(fx_z63_photo_tools_sdr_apply_ctx(0) == FX_Z63_PHOTO_SDR_MODE_JPEG);
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u); /* no report */
 
-    FxZ63PhotoToolsReport rpt = {FX_Z63_PT_R_SDR_HEIF, FX_Z63_PHOTO_TOOLS_AREA_FX, 0u, 0u, 0u, 0u};
+    FxZ63PhotoToolsReport rpt = {FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY, FX_Z63_PHOTO_TOOLS_AREA_DX, 0u, 0u, 0u, 0u};
+    g_pt_sdr_wired = 0;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_CAPABILITY);
+    g_pt_sdr_wired = 1;
+    rpt.flags = FX_Z63_PT_R_SDR_HEIF;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
+    rpt.flags |= FX_Z63_PT_R_SDR_READY;
     assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
     *combo = 0u; *mode = 0u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
@@ -405,17 +451,21 @@ static void test_photo_tools_and_nef(void) {
     uint16_t crc = fx_z63_nef_crc16(rec0b, 12u);
     assert(rec0b[12] == (crc & 0xffu) && rec0b[13] == (crc >> 8));
 
-    /* NEF hook patches only when RAW_UNCROPPED + cropped stock area */
+    /* Metadata helpers alone do not establish a full-frame sensor route. */
+    rpt.flags = FX_Z63_PT_R_ROUTEB_ACTIVE;
+    rpt.selected_custom = FX_Z63_PHOTO_TOOLS_AREA_239;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_CAPABILITY);
+    rpt.selected_custom = 0u;
     rpt.flags = FX_Z63_PT_R_RAW_UNCROPPED;
     rpt.image_area = FX_Z63_PHOTO_TOOLS_AREA_DX;
-    assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_CAPABILITY);
     uint8_t tag_buf[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     uint8_t a2_obj[0x30] = {0};
     uint64_t p_tag = (uint64_t)(uintptr_t)tag_buf;
     memcpy(a2_obj + 0x20u, &p_tag, 8u);
     fx_z63_photo_nef45_hook(0u, 0u, (uint64_t)(uintptr_t)a2_obj);
     assert(g_nef_orig_calls == 1u);
-    assert(tag_buf[4] == (6048u & 0xffu) && tag_buf[5] == (6048u >> 8));
+    assert(tag_buf[4] == 5u && tag_buf[5] == 6u);
 
     /* XMP chunk + commit */
     const char *xml = "<?xpacket begin=''?><x/>";

@@ -1,5 +1,10 @@
 /* camera.photo.tools v2 service op handlers and state transitions. */
 #include "photo_tools_internal.h"
+#include "photo_ready.h"
+#include "../../common/port_media.h"
+
+/* SDR and HLG are the only valid tones. Save the original + 1 until restored. */
+static _Atomic uint32_t tone_before;
 
 int pt_i_stock_area_valid(uint32_t area)
 {
@@ -102,12 +107,19 @@ static FxResult pt_write_tone(uint32_t mode)
         return FX_INTEGRITY;
     const uint32_t current = pt_i_setting_get(Z63_PT_KEY_TONE_MODE);
     atomic_store_explicit(&fx_z63_pt_state.diag_last_tone_readback, current, memory_order_relaxed);
+    if (current > 1u) {
+        tone_before = 0u;
+        return FX_INTEGRITY;
+    }
+    if (tone_before == current + 1u)
+        tone_before = 0u;
     if (current == mode)
         return FX_OK;
     if ((pt_i_setting_set(Z63_PT_KEY_TONE_MODE, mode) & 1u) != 0u) {
         atomic_store_explicit(&fx_z63_pt_state.diag_last_tone_set, 1u, memory_order_relaxed);
         const uint32_t rb = pt_i_setting_get(Z63_PT_KEY_TONE_MODE);
         if (rb == mode) {
+            tone_before = tone_before == mode + 1u ? 0u : current + 1u;
             atomic_store_explicit(&fx_z63_pt_state.diag_last_tone_readback, rb, memory_order_relaxed);
             return FX_OK;
         }
@@ -118,10 +130,21 @@ static FxResult pt_write_tone(uint32_t mode)
     return FX_INTEGRITY;
 }
 
+static FxResult pt_restore(void)
+{
+    pt_arm_reset();
+    const uint32_t saved = tone_before;
+    if (!saved) return FX_OK;
+    if (!fx_z63_app_ready() || fx_port_media_removed()) return FX_INTERRUPTED;
+    if (fx_z63_photo_tools_record_busy()) return FX_BUSY;
+    return pt_write_tone(saved - 1u);
+}
+
 /* --- Service op handlers --- */
 
 static FxResult pt_op_status(FxServiceReply *reply)
 {
+    if (!fx_z63_app_ready()) return FX_BUSY;
     FxZ63PhotoToolsStatus st;
     uint32_t flags = FX_Z63_PT_F_BOOTED;
     if (fx_z63_photo_tools_admitted()) flags |= FX_Z63_PT_F_ADMITTED;
@@ -136,6 +159,8 @@ static FxResult pt_op_status(FxServiceReply *reply)
     st.flags = flags;
     st.stock_area = pt_stock_area();
     st.tone_mode = pt_i_setting_get(Z63_PT_KEY_TONE_MODE);
+    if (st.tone_mode > 1u || tone_before == st.tone_mode + 1u)
+        tone_before = 0u;
     st.release_mode = fx_z63_photo_tools_release_mode();
     st.stock_sdr_heif = 0u;
     st.reserved = 0u;
@@ -159,6 +184,20 @@ static FxResult pt_op_report(const FxServiceRequest *q)
         return FX_ARGUMENT;
     if (r.selected_custom != 0u && !pt_i_routeb_area_valid(r.selected_custom))
         return FX_ARGUMENT;
+    if (!pt_i_stock_area_valid(r.image_area)) return FX_ARGUMENT;
+    if (!fx_z63_photo_tools_admitted()) return FX_CAPABILITY;
+    /* There is no full-frame sensor route on this Port. */
+    if (r.flags & FX_Z63_PT_R_RAW_UNCROPPED) return FX_CAPABILITY;
+    if (r.selected_custom || (r.flags & (FX_Z63_PT_R_ROUTEB_ACTIVE | FX_Z63_PT_R_WIDE_DIRTY))) {
+        const FxZ63PhotoToolsRouteB *cfg = fx_z63_photo_tools_routeb();
+        if (!fx_z63_photo_tools_routeb_preimage_ok() || !fx_z63_photo_tools_menu_preimage_ok() ||
+            !r.selected_custom || !cfg || cfg->selector != r.selected_custom ||
+            r.image_area != FX_Z63_PHOTO_TOOLS_AREA_FX) return FX_CAPABILITY;
+    }
+    if ((r.flags & FX_Z63_PT_R_SDR_READY) && !(r.flags & FX_Z63_PT_R_SDR_HEIF)) return FX_ARGUMENT;
+    if ((r.flags & FX_Z63_PT_R_SDR_HEIF) &&
+        (!fx_z63_photo_tools_sdr_wired() || !fx_z63_photo_tools_menu_preimage_ok() ||
+         !fx_z63_photo_tools_sdr_preimage_ok())) return FX_CAPABILITY;
     fx_z63_pt_state.report = r;
     atomic_store_explicit(&fx_z63_pt_state.report_valid, 1u, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.sdr_heif, (r.flags & FX_Z63_PT_R_SDR_HEIF) ? 1u : 0u, memory_order_release);
@@ -200,7 +239,10 @@ static FxResult pt_op_routeb_config(const FxServiceRequest *q)
         cfg.af_x != cfg.roi_x || cfg.af_y != cfg.roi_y ||
         cfg.af_w != cfg.roi_w || cfg.af_h != cfg.roi_h)
         return FX_ARGUMENT;
-    if (!fx_z63_photo_tools_admitted() || !fx_z63_photo_tools_routeb_preimage_ok())
+    if (!fx_z63_photo_tools_admitted() || !fx_z63_photo_tools_routeb_preimage_ok() ||
+        !fx_z63_photo_tools_menu_preimage_ok() || fx_z63_photo_tools_record_busy() ||
+        fx_z63_photo_tools_release_mode() > 2u ||
+        pt_i_setting_get(Z63_PT_KEY_IMAGE_AREA) != FX_Z63_PHOTO_TOOLS_AREA_FX)
         return FX_CAPABILITY;
     fx_z63_pt_state.routeb = cfg;
     atomic_store_explicit(&fx_z63_pt_state.routeb_valid, 1u, memory_order_release);
@@ -291,23 +333,15 @@ FxResult pt_i_call(FxPlatformOwner *owner, uint32_t op,
         memcpy(&req, q->data, sizeof(req));
         if (req.reserved || req.value > 1u)
             return FX_ARGUMENT;
-        if (!fx_z63_photo_tools_admitted() || fx_z63_photo_tools_record_busy())
+        if (!fx_z63_photo_tools_admitted() || fx_z63_photo_tools_record_busy() ||
+            !fx_z63_photo_tools_sdr_wired() || !fx_z63_photo_tools_sdr_preimage_ok())
             return FX_CAPABILITY;
         return pt_write_tone(req.value);
     }
     case FX_Z63_PHOTO_TOOLS_RESTORE: {
         if (q->bytes)
             return FX_ARGUMENT;
-        pt_xmp_clear();
-        if (!fx_z63_photo_tools_menu_preimage_ok()) {
-            pt_arm_reset();
-            return FX_INTEGRITY;
-        }
-        const FxResult rc = pt_write_area(pt_stock_area());
-        if (rc != FX_OK)
-            return rc;
-        pt_arm_reset();
-        return FX_OK;
+        return pt_restore();
     }
     case FX_Z63_PHOTO_TOOLS_REPORT:
         return pt_op_report(q);
@@ -324,5 +358,6 @@ FxResult pt_i_call(FxPlatformOwner *owner, uint32_t op,
 
 void pt_i_stop(void)
 {
-    pt_arm_reset();
+    (void)pt_restore();
+    tone_before = 0u;
 }

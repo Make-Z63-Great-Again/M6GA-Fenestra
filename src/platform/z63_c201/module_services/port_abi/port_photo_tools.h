@@ -42,6 +42,7 @@ enum {
 #define FX_Z63_PT_F_ROUTEB_BUFFER_BUSY  64u
 #define FX_Z63_PT_F_BOOTED              128u
 #define FX_Z63_PT_F_SDR_WIRED           256u
+#define FX_Z63_PT_F_RAW_WIRED           512u /* Full-frame capture, not metadata alone. */
 
 #define FX_Z63_PT_R_SDR_HEIF            1u
 #define FX_Z63_PT_R_RAW_UNCROPPED       2u

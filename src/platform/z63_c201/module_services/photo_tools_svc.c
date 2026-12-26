@@ -14,6 +14,7 @@
  *
  * Raw firmware hex addresses live solely in photo_tools_addrs.h (R-ARCH-11). */
 #include "photo_tools_internal.h"
+#include "photo_ready.h"
 
 extern const FxZ63ModuleService fx_z63_photo_tools_service;
 
@@ -315,7 +316,7 @@ int fx_z63_photo_tools_record_busy(void)
 
 int fx_z63_photo_tools_admitted(void)
 {
-    return fx_z63_service_master_allowed() &&
+    return photo_feature_on(Z63_FEATURE_PHOTO_TOOLS) &&
            atomic_load_explicit(&fx_z63_pt_state.feature_on, memory_order_acquire) != 0u;
 }
 
@@ -379,9 +380,11 @@ const uint8_t *fx_z63_photo_tools_xmp_packet(uint32_t *bytes, uint32_t *aspect)
 
 static int pt_sdr_heif_now(const FxZ63PhotoToolsReport *r)
 {
-    return r && (r->flags & FX_Z63_PT_R_SDR_HEIF) && !(r->flags & FX_Z63_PT_R_RAW_UNCROPPED) &&
+    return r && (r->flags & FX_Z63_PT_R_SDR_HEIF) && (r->flags & FX_Z63_PT_R_SDR_READY) &&
+           !(r->flags & FX_Z63_PT_R_RAW_UNCROPPED) &&
            fx_z63_photo_tools_admitted() && fx_z63_photo_tools_sdr_wired() &&
-           fx_z63_photo_tools_sdr_preimage_ok() &&
+           fx_z63_photo_tools_menu_preimage_ok() && fx_z63_photo_tools_sdr_preimage_ok() &&
+           pt_i_stock_area_valid(pt_i_setting_get(Z63_PT_KEY_IMAGE_AREA)) &&
            pt_i_setting_get(Z63_PT_KEY_TONE_MODE) == 0u &&
            fx_z63_photo_tools_release_mode() <= 2u &&
            !fx_z63_photo_tools_record_busy();
