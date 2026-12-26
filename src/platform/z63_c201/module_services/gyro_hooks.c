@@ -1,5 +1,6 @@
 /* camera.motion.gyro v1 firmware wrappers, EVR/video hooks, init and tick. */
 #include "gyro_internal.h"
+#include "core/power_status.h"
 
 /* --- Firmware wrappers (PIE-safe typed calls on target; host test hooks) --- */
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
@@ -15,6 +16,7 @@ static void gyro_dma_sync(const void *buf, uint32_t len)
 }
 int32_t fxi_gyro_card_open(const char *path, uint32_t flags, uint32_t attr)
 {
+    if (power_status_refuses(POWER_WRITE_FILE)) return -1;
     return ((int32_t (*)(const char *, uint32_t, uint32_t))(uintptr_t)Z63_GYRO_CARD_OPEN_FN)(path, flags, attr);
 }
 uint32_t fxi_gyro_card_write(int32_t fd, const void *buf, uint32_t bytes, uint32_t *done)

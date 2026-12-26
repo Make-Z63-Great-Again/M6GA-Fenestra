@@ -19,6 +19,11 @@ HARNESS = r'''
 
 #include "src/platform/z63_c201/z63_features.h"
 
+#include "src/platform/z63_c201/module_services/core/power_status.h"
+static PowerReading battery;
+static int ready = 1;
+int fx_z63_app_ready(void) { return ready; }
+void power_status_read(PowerReading *p) { *p = battery; }
 static FxPortState g_port;
 static FxZ63FeatureState g_fs;
 static FxPtp g_ptp;
@@ -32,6 +37,7 @@ static uint32_t g_mock_file_len;
 static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
     (void)f; (void)a;
     if (p && strstr(p, "GATE.NEW")) return 42;
+    if (p && strstr(p, "TEST")) return 43;
     if (p && strstr(p, "GATE.CFG") && g_mock_file_len) return 41;
     return -1;
 }
@@ -397,6 +403,35 @@ static void test_menu2(void) {
     assert(!fx_z63_gate_lookup_code(&g_fs, "lang_switch"));
 }
 
+static void test_power(void) {
+    const char *media = "B:\\DCIM\\TEST.NEF", *cfg = "A:\\fenestra\\TEST.CFG";
+    FxServiceRequest q = {0}; FxServiceReply a = {0};
+    PortPowerFloor floor = {20u, 0u};
+    q.bytes = sizeof(floor); memcpy(q.data, &floor, sizeof(floor));
+    battery = (PowerReading){PORT_POWER_BATTERY, 19u, 0u};
+    assert(!power_status_attach(91u));
+    assert(!power_status_call(91u, PORT_POWER_FLOOR, &q, &a));
+    ready = 0;
+    assert(fx_z63_module_card_open(media, 0u, 0u) < 0);
+    ready = 1;
+    assert(fx_z63_module_card_open(media, 0u, 0u) == 43);
+    assert(fx_z63_module_card_open(media, 0x101u, 0u) < 0);
+    assert(fx_z63_module_card_open(media, 0x102u, 0u) < 0);
+    assert(fx_z63_module_card_open("A:\\FENESTRAx\\TEST", 0x301u, 0u) < 0);
+    assert(fx_z63_module_card_open(cfg, 0x301u, 0u) == 43);
+    battery.percent = 20u;
+    assert(fx_z63_module_card_open(media, 0x301u, 0u) == 43);
+    battery.exhausted = 1u;
+    assert(fx_z63_module_card_open(cfg, 0x301u, 0u) < 0);
+    battery.source = PORT_POWER_EXTERNAL;
+    assert(fx_z63_module_card_open(media, 0x101u, 0u) == 43);
+    battery.source = PORT_POWER_UNKNOWN;
+    assert(fx_z63_module_card_open(media, 0x101u, 0u) == 43);
+    power_status_detach(91u);
+    battery.source = PORT_POWER_BATTERY;
+    assert(fx_z63_module_card_open(media, 0x101u, 0u) == 43);
+}
+
 static void test_file_and_callbacks(void) {
     fx_z63_core_svcs_init(&g_fs);
     assert(fx_z63_file_rel_allowed("LANG.CFG", 8u) == 1);
@@ -431,6 +466,7 @@ static void test_file_and_callbacks(void) {
 int main(void) {
     test_gate();
     test_menu2();
+    test_power();
     test_file_and_callbacks();
     printf("Z63 MILESTONE 2 HOST TESTS PASS\n");
     return 0;
@@ -459,6 +495,7 @@ class Z63Milestone2HostTests(unittest.TestCase):
                 str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/power_status.c'),
                 '-o', str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)
@@ -663,6 +700,7 @@ int main(void) {
                 str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_text.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/power_status.c'),
                 '-o', str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)

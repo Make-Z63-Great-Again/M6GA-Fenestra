@@ -136,6 +136,7 @@ typedef struct {
     _Atomic uint64_t enabled_mask;
     uint64_t armed_mask, failed_rollback_mask;
     _Atomic uint32_t saving;
+    uint32_t retry_ticks;
     uint8_t on_card[Z63_GATE_RECORD_BYTES];
     uint32_t on_card_valid;
     int32_t last_result;
@@ -278,6 +279,7 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               const FxServiceRequest *q, FxServiceReply *a);
 
 /* --- z63_core_svcs.c --- */
+int32_t fx_z63_module_card_open(const char *path, uint32_t flags, uint32_t attr);
 void fx_z63_core_svcs_init(FxZ63FeatureState *fs);
 int fx_z63_file_rel_allowed(const char *name, uint32_t name_bytes);
 FxResult fx_z63_callback_resource(void *ctx, uint32_t op, const FxNamedBinding *b,

@@ -2,7 +2,7 @@
 #ifndef FENESTRA_SERVICES_POWER_STATUS_H
 #define FENESTRA_SERVICES_POWER_STATUS_H
 #include "fenestra_services.h"
-#include "port_power_status.h"
+#include "../port_abi/port_power_status.h"
 
 typedef struct { uint32_t source, percent, exhausted; } PowerReading;
 

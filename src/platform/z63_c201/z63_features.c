@@ -43,6 +43,13 @@ static int merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBind
 static uint32_t register_abi_bindings(FxZ63FeatureState *fs, const FxPlatform *base) {
     memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
     uint32_t n = base->count;
+    /* Both card.files path lengths resolve this function from the merged platform. */
+    for (uint32_t i = 0; i < n; ++i) {
+        FxNamedBinding *b = &fs->bindings[i];
+        if (b->kind == FX_BIND_FUNCTION && b->abi == FX_CALL_U64_8 && b->address &&
+            binding_name_eq(b->name, "camera.card.open"))
+            b->address = (uintptr_t)fx_z63_module_card_open;
+    }
     /* Stable local symbols let the PIE verifier check the actual built-in names. */
     static const FxNamedBinding abi_bindings[] __asm__("fx_z63_abi_bindings") = {
         {
@@ -359,8 +366,11 @@ static void z63_on_loader_tick(FxPortState *s) {
     }
     if (fx_startup_service_shutting_down(startup)) return;
     if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
-        (void)fx_z63_gate_save_to_card(s);
-        fx_port_refresh_core(s);
+        if (fs->gate.retry_ticks) --fs->gate.retry_ticks;
+        else {
+            if (fx_z63_gate_save_to_card(s) != Z63_GATE_OK) fs->gate.retry_ticks = 50u;
+            fx_port_refresh_core(s);
+        }
     }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {

@@ -211,6 +211,7 @@ class Z63Milestone2BHostTests(unittest.TestCase):
 
 #include "src/platform/z63_c201/z63_features.h"
 
+int32_t fx_z63_module_card_open(const char *p, uint32_t f, uint32_t a) { (void)p; (void)f; (void)a; return -1; }
 static FxNamedBinding g_base_bindings[2];
 static FxPlatform g_base_platform;
 static FxStartupService g_startup;
@@ -326,7 +327,7 @@ static void test_menu_styles(FxPortState *s) {
 int main(void) {
     /* 1. Base platform ALREADY has camera.display.scene (mirrors FX_NATIVE_SCENE=1). */
     g_base_bindings[0] = (FxNamedBinding){
-        .name = "core.query", .kind = FX_BIND_DEVICE, .abi = FX_CALL_DEVICE,
+        .name = "camera.card.open", .kind = FX_BIND_FUNCTION, .abi = FX_CALL_U64_8,
         .version = 1u, .flags = FX_BIND_PROVIDER, .capabilities = FX_SDK_QUERY, .address = 1u
     };
     g_base_bindings[1] = (FxNamedBinding){
@@ -341,6 +342,8 @@ int main(void) {
     assert(fx_z63_feature_hooks.on_state_init(&st) == 1);
     const FxPlatform *merged = fx_z63_feature_hooks.platform_view(&st, &g_base_platform);
     assert(merged && merged->count == 45u); /* 2 base + 7 ABI (incl. debug.control) + 37 k_ms (display.scene replaced in-place) */
+    assert(merged->bindings[0].address == (uintptr_t)fx_z63_module_card_open);
+    assert(g_base_bindings[0].address == 1u);
     uint32_t scene_hits = 0u, log_hits = 0u;
     for (uint32_t i = 0u; i < merged->count; ++i) {
         const FxNamedBinding *b = &merged->bindings[i];

@@ -4,6 +4,26 @@
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 #include "fenestra_resources.h"
+#include "module_services/core/power_status.h"
+
+extern int fx_z63_app_ready(void);
+
+int32_t fx_z63_module_card_open(const char *path, uint32_t flags, uint32_t attr) {
+    if (!path || fx_port_media_removed() || !fx_z63_app_ready()) return -1;
+    if ((flags & 0x300u) && fx_z63_port_master_on()) {
+        static const char dir[] = "FENESTRA\\";
+        uint32_t i = 0u;
+        if (path[0] && path[1] == ':' && path[2] == '\\') {
+            for (; dir[i]; ++i) {
+                char ch = path[3u + i];
+                if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+                if (ch != dir[i]) break;
+            }
+        }
+        if (power_status_refuses(dir[i] ? POWER_WRITE_FILE : POWER_WRITE_SETTINGS)) return -1;
+    }
+    return FX_PORT_SHIM_RAW_OPEN(path, flags, attr);
+}
 
 void fx_z63_core_svcs_init(FxZ63FeatureState *fs) {
     if (!fs) return;
@@ -150,6 +170,7 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) { *cookie = 0u; return FX_OK; }
     if (op != FX_RESOURCE_CALL || !q || !a || !*cookie) return FX_STATE;
     if (q->bytes != sizeof(FxZ63CardConfigRecord)) return FX_ARGUMENT;
+    if (!fx_z63_app_ready() || fx_port_media_removed()) return FX_INTERRUPTED;
     FxZ63CardConfigRecord rec;
     memcpy(&rec, q->data, sizeof(rec));
     char path[48];
@@ -173,6 +194,7 @@ FxResult fx_z63_card_config_resource(void *ctx, uint32_t op, const FxNamedBindin
     }
     if (cmd == FX_Z63_CARD_CONFIG_WRITE) {
         if (rec.bytes != FX_Z63_CARD_CONFIG_RECORD_BYTES || rec.step || rec.rc) return FX_ARGUMENT;
+        if (power_status_refuses(POWER_WRITE_SETTINGS)) return FX_INTERRUPTED;
         int32_t fd = fx_port_card_open(path, 0x301u, 0u);
         if (fd < 0) return FX_IO;
         if (fx_port_media_removed()) return FX_INTERRUPTED;

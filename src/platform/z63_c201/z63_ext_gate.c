@@ -1,6 +1,7 @@
 /* Z6III C2.01 extension gate, GATE.CFG (FXGT4/3/2/1) persistence, and z63.gate v1.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "module_services/core/power_status.h"
 #include "module_services/opengate_glue.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
@@ -285,6 +286,10 @@ static int save_record(FxZ63FeatureState *fs) {
     if (fs->gate.on_card_valid && memcmp(fs->gate.on_card, rec, Z63_GATE_RECORD_BYTES) == 0) {
         atomic_store_explicit(&fs->gate.save_error, 0u, memory_order_release);
         return Z63_GATE_OK;
+    }
+    if (fx_z63_port_master_on() && power_status_refuses(POWER_WRITE_SETTINGS)) {
+        atomic_store(&fs->gate.save_error, 1u);
+        return Z63_GATE_ERR_STORE;
     }
     char new_path[32], cfg_path[32];
     build_gate_path(new_path, "GATE.NEW");
