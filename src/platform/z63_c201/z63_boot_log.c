@@ -80,7 +80,7 @@ static void records(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
         reason(t, " menu=", atomic_load(&fs->boot_log.register_error[i]));
     }
     if (n > FX_PORT_BOOT_ROWS) field(t, "\r\nomitted=", n - FX_PORT_BOOT_ROWS);
-    put(t, "\r\nmenu: 1=bad descriptor 2=duplicate id 4=slots full 5=lock busy");
+    put(t, "\r\nmenu: 1=bad descriptor or control for place 2=duplicate id 4=slots full 5=lock busy");
 }
 static int live(FxPortState *s) {
     return fx_z63_app_ready() && !fx_card_port_boot_aborted() &&

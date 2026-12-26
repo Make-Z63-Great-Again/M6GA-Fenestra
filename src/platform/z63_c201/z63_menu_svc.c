@@ -37,6 +37,11 @@ static int place_ok(uint32_t place) {
     return place > 0u && place < 32u && ((Z63_MENU2_SUPPORTED_PLACES >> place) & 1u) != 0u;
 }
 
+static int category(uint32_t place) {
+    return (place >= FX_Z63_MENU_PLACE_CAT_PHOTO && place <= FX_Z63_MENU_PLACE_CAT_SYSTEM) ||
+           (place >= FX_Z63_MENU_PLACE_CAT_ASSIST && place <= FX_Z63_MENU_PLACE_CAT_OTHER);
+}
+
 static void free_slot(FxZ63Menu2State *m, uint32_t idx) {
     FxZ63Menu2Slot *sl = &m->slots[idx];
     if (sl->list_labels) {
@@ -182,6 +187,13 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
         row.control < FX_Z63_MENU2_CONTROL_TOGGLE || row.control > FX_Z63_MENU2_CONTROL_LIST ||
         row.option_count > FX_Z63_MENU2_OPTIONS)
         return FX_ARGUMENT;
+    if (category(row.place)) {
+        if (row.control == FX_Z63_MENU2_CONTROL_TOGGLE) {
+            if (row.option_count > 2u || row.value > 1u) return FX_ARGUMENT;
+        } else if (row.control != FX_Z63_MENU2_CONTROL_STATUS || row.option_count > 1u) {
+            return FX_ARGUMENT;
+        }
+    }
     row.id[FX_Z63_MENU2_ID_BYTES - 1u] = '\0';
     /* Resolve catalog gate code BEFORE acquiring menu2.lock (lookup calls find_by_id/find_by_gate). */
     uint32_t cat_code = fx_z63_gate_lookup_code(fs, row.id);
@@ -244,6 +256,10 @@ static FxResult menu2_update(FxZ63FeatureState *fs, uint64_t token,
         menu2_unlock(&fs->menu2);
         return FX_STALE;
     }
+    if (category(sl->place) && sl->control == FX_Z63_MENU2_CONTROL_TOGGLE && upd.value > 1u) {
+        menu2_unlock(&fs->menu2);
+        return FX_ARGUMENT;
+    }
     if (sl->value == upd.value && sl->visible == !!upd.visible && sl->enabled == !!upd.enabled &&
         !memcmp(sl->options, upd.options, sizeof(sl->options))) {
         menu2_unlock(&fs->menu2);
@@ -271,6 +287,10 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token, const FxSe
     if (!sl) {
         menu2_unlock(&fs->menu2);
         return FX_STALE;
+    }
+    if (category(sl->place)) {
+        menu2_unlock(&fs->menu2);
+        return FX_ARGUMENT;
     }
     if (!chunk.total) {
         if (sl->list_labels) { fx_port_release(sl->list_labels); sl->list_labels = 0; }

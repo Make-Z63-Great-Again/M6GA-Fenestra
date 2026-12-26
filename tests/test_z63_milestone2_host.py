@@ -305,13 +305,29 @@ static void test_menu2(void) {
     r_extra.size = sizeof(r_extra); r_extra.version = FX_Z63_MENU2_VERSION;
     strcpy(r_extra.id, "assist_test");
     r_extra.place = FX_Z63_MENU_PLACE_CAT_ASSIST;
-    r_extra.control = FX_Z63_MENU2_CONTROL_ACTION;
+    r_extra.control = FX_Z63_MENU2_CONTROL_TOGGLE;
     r_extra.visible = 1u; r_extra.enabled = 1u;
     q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
-    q.bytes = sizeof(r_extra); memcpy(q.data, &r_extra, sizeof(r_extra));
+    q.bytes = sizeof(r_extra);
+    const uint32_t categories[] = {FX_Z63_MENU_PLACE_CAT_PHOTO, FX_Z63_MENU_PLACE_CAT_VIDEO,
+        FX_Z63_MENU_PLACE_CAT_FOCUS, FX_Z63_MENU_PLACE_CAT_SYSTEM, FX_Z63_MENU_PLACE_CAT_ASSIST,
+        FX_Z63_MENU_PLACE_CAT_DEBUG, FX_Z63_MENU_PLACE_CAT_OTHER};
+    for (unsigned i = 0; i < sizeof categories / sizeof categories[0]; ++i) {
+        FxZ63Menu2Row rejected = r_extra;
+        rejected.place = categories[i];
+        for (unsigned c = FX_Z63_MENU2_CONTROL_CHOICE; c <= FX_Z63_MENU2_CONTROL_LIST; ++c) {
+            if (c == FX_Z63_MENU2_CONTROL_STATUS) continue;
+            rejected.control = c;
+            memcpy(q.data, &rejected, sizeof rejected);
+            assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_ARGUMENT);
+        }
+    }
+    memcpy(q.data, &r_extra, sizeof(r_extra));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
     strcpy(r_extra.id, "debug_test");
     r_extra.place = FX_Z63_MENU_PLACE_CAT_DEBUG;
+    r_extra.control = FX_Z63_MENU2_CONTROL_STATUS;
+    r_extra.option_count = 1u;
     memcpy(q.data, &r_extra, sizeof(r_extra));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
 
@@ -433,7 +449,7 @@ static TEST_THREAD_RET reg_worker(TEST_THREAD_ARG arg) {
         row.version = FX_Z63_MENU2_VERSION;
         snprintf(row.id, sizeof(row.id), "t%u.r%u", wa->owner_id, i);
         row.place = FX_Z63_MENU_PLACE_CAT_ASSIST;
-        row.control = FX_Z63_MENU2_CONTROL_ACTION;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
         row.order = (int32_t)(wa->owner_id * 100u + i);
         row.visible = 1u;
         row.enabled = 1u;
