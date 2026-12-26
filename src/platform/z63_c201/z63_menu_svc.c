@@ -263,14 +263,18 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
         row.control != FX_Z63_MENU2_CONTROL_CHOICE || row.option_count != FX_Z63_NLOG_NR_COUNT ||
         row.value >= row.option_count)) return FX_ARGUMENT;
     if (!menu2_lock(&fs->menu2, 200u)) return FX_BUSY;
-    int idx = -1;
+    int idx = -1, fresh = -1, fallback = -1;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
         if (fs->menu2.slots[i].in_use && id_eq(fs->menu2.slots[i].id, row.id)) {
             menu2_unlock(&fs->menu2);
             return FX_STATE;
         }
-        if (idx < 0 && !fs->menu2.slots[i].in_use) idx = (int)i;
+        if (fs->menu2.slots[i].in_use) continue;
+        if (idx < 0 && id_eq(fs->projection.bindings[i].id, row.id)) idx = (int)i;
+        else if (fresh < 0 && !fs->projection.bindings[i].id[0]) fresh = (int)i;
+        else if (fallback < 0) fallback = (int)i;
     }
+    if (idx < 0) idx = fresh >= 0 ? fresh : fallback;
     if (idx < 0) {
         menu2_unlock(&fs->menu2);
         return FX_BUDGET;

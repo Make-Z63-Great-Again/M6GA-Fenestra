@@ -195,6 +195,8 @@ typedef struct {
     uint8_t linked;
     Z63NativeBinding bindings[Z63_MENU2_SLOTS];
     uintptr_t *overflow[Z63_NATIVE_PAGE_COUNT];
+    _Atomic uintptr_t pending_open;
+    uint8_t pending_ticks;
 } FxZ63MenuProjection;
 
 typedef struct FxZ63DebugControlState FxZ63DebugControlState;

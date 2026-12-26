@@ -75,6 +75,13 @@ static int nr_choice(const FxZ63Menu2Slot *sl) {
            sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count == FX_Z63_NLOG_NR_COUNT;
 }
 
+static int slot_belongs_to_page(FxZ63FeatureState *fs, int np, const FxZ63Menu2Slot *sl) {
+    if (sl->place == page_place(projected(fs, np)->page.identity)) return 1;
+    if (np >= (int)Z63_NATIVE_PAGE_COUNT) return 0;
+    const Z63NativePageMap *map = &k_native_pages[np];
+    return sl->place == map->place0 || (map->place1 && sl->place == map->place1);
+}
+
 static int native_slot_matches(FxZ63FeatureState *fs, int np, uint32_t idx, FxZ63Menu2Slot *sl) {
     const Z63NativeBinding *b = &fs->projection.bindings[idx];
     if (!(b->pages & (1u << np)) || !sl->in_use || !sl->visible ||
@@ -83,10 +90,7 @@ static int native_slot_matches(FxZ63FeatureState *fs, int np, uint32_t idx, FxZ6
         !fx_z63_nlog_nr_menu_level(sl->owner, sl->generation, &sl->value))) return 0;
     if (sl->gate_code == Z63_FEATURE_CFGMENU && sl->place == FX_Z63_MENU_PLACE_NATIVE_SETUP)
         sl->value = fx_z63_gate_get_feature(fs, Z63_FEATURE_CFGMENU) ? 1u : 0u;
-    if (sl->place == page_place(projected(fs, np)->page.identity)) return 1;
-    if (np >= (int)Z63_NATIVE_PAGE_COUNT) return 0;
-    const Z63NativePageMap *map = &k_native_pages[np];
-    return sl->place == map->place0 || (map->place1 && sl->place == map->place1);
+    return slot_belongs_to_page(fs, np, sl);
 }
 
 static uint32_t native_m2_action(void *p) {
@@ -209,10 +213,9 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
     const FxNativeDescriptor *d = &p->descriptor;
     const FxNativeRow *rows = (const FxNativeRow *)d->rows;
     uintptr_t *events = (uintptr_t *)d->events;
-    if (setup_has_config_row(hal, page, p)) {
+    int has_cfg = setup_has_config_row(hal, page, p);
+    if (has_cfg)
         (void)fx_native_row_visibility(hal->ui.visibility, page, rows[0].word[6], fx_z63_config_menu_visible(fs));
-        reflow_setup_rows(hal, page, p);
-    }
     for (uint32_t i = p->base_count; i < d->count; ++i) {
         uint32_t row = rows[i].word[6], link;
         int enabled;
@@ -225,7 +228,10 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
         void *widget = FX_PORT_FN(FX_PORT_GUI_FIND_ROW, void *(*)(uint32_t, void *))(row, fx_native_page_rows(page));
         if (widget) FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(widget, 1u);
     }
+    if (has_cfg) reflow_setup_rows(hal, page, p);
 }
+
+static void rebind_projected_rows_locked(FxZ63FeatureState *fs, Z63ProjectedPage *p, int np);
 
 static uint64_t native_open(FxNativePage *page) {
     FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
@@ -233,13 +239,46 @@ static uint64_t native_open(FxNativePage *page) {
     if (np < 0) return 0u;
     const FxPortHal *hal = fx_port_hal();
     Z63ProjectedPage *p = projected(fs, np);
+    if (!atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) {
+        rebind_projected_rows_locked(fs, p, np);
+        atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
+    }
     if (setup_has_config_row(hal, page, p) && hal->ui.current_page() == page)
         (void)fx_native_row_visibility(hal->ui.visibility, page,
                                        hal->menu.setup_row_id_fenestra, fx_z63_config_menu_visible(fs));
     uint64_t result = ((uint64_t (*)(FxNativePage *))p->original_open)(page);
-    if (hal->ui.current_page() == page) prepare_extra_rows(fs, page, np);
-    else atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
+    if (hal->ui.current_page() == page) {
+        atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
+        prepare_extra_rows(fs, page, np);
+    } else {
+        fs->projection.pending_ticks = 30u;
+        atomic_store_explicit(&fs->projection.pending_open, (uintptr_t)page, memory_order_release);
+    }
     return result;
+}
+
+void fx_z63_flush_pending_open(FxPortState *s) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs) return;
+    FxNativePage *page = (FxNativePage *)atomic_load_explicit(&fs->projection.pending_open, memory_order_acquire);
+    if (!page) return;
+    const FxPortHal *hal = fx_port_hal();
+    void *mutex = (void *)(uintptr_t)FX_PORT_GUI_MUTEX;
+    FX_PORT_FN(FX_PORT_GUI_LOCK_FN, void (*)(void *))(mutex);
+    int matched = hal->ui.current_page() == page;
+    int np = matched ? native_page_index(fs, page) : -1;
+    if (matched && np >= 0 && atomic_load_explicit(&s->menu_attached, memory_order_acquire) &&
+        !fx_startup_service_shutting_down(fx_port_core_startup(s))) {
+        atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
+        fs->projection.pending_ticks = 0u;
+        prepare_extra_rows(fs, page, np);
+        if (fx_native_menu_draw(&hal->ui.menu_draw, page) == FX_OK)
+            FX_PORT_FN(FX_PORT_GUI_COMPOSITOR_SUBMIT, void (*)(void *, uint32_t, uint32_t))(
+                (void *)(uintptr_t)FX_PORT_GUI_COMPOSITOR_CTX, 3u, 7u);
+    } else if (matched || !fs->projection.pending_ticks || --fs->projection.pending_ticks == 0u) {
+        atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
+    }
+    FX_PORT_FN(FX_PORT_GUI_UNLOCK_FN, void (*)(void *))(mutex);
 }
 
 void fx_z63_refresh_projection(FxPortState *s, FxNativePage *page) {
@@ -367,6 +406,30 @@ static void bind_slot(Z63NativeBinding *binding, const FxZ63Menu2Slot *sl, int n
     binding->pages |= 1u << np;
 }
 
+static void rebind_projected_rows_locked(FxZ63FeatureState *fs, Z63ProjectedPage *p, int np) {
+    const FxNativeDescriptor *d = &p->descriptor;
+    const FxNativeRow *rows = (const FxNativeRow *)d->rows;
+    uintptr_t *events = (uintptr_t *)d->events;
+    if (!rows || !events) return;
+    for (uint32_t i = p->base_count; i < d->count; ++i) {
+        uint32_t idx = rows[i].word[6] - Z63_ROW_M2_BASE;
+        if (idx >= Z63_MENU2_SLOTS) continue;
+        FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
+        Z63NativeBinding *b = &fs->projection.bindings[idx];
+        if (!sl->in_use || !sl->visible || memcmp(b->id, sl->id, sizeof(b->id)) ||
+            !slot_belongs_to_page(fs, np, sl)) continue;
+        bind_slot(b, sl, np);
+        events[i] = (uintptr_t)fs->projection.handlers[native_link(sl)];
+    }
+}
+
+static FxNativePage *reuse_projected_page(FxZ63FeatureState *fs, Z63ProjectedPage *p,
+                                          int np, const FxNativePage *current) {
+    if (!p || (current != &p->page && !p->page.surface && !p->page.content)) return 0;
+    if (current != &p->page) rebind_projected_rows_locked(fs, p, np);
+    return &p->page;
+}
+
 static void bind_setup_config_entry(FxZ63FeatureState *fs, FxNativeRow *dst_rows,
                                     uintptr_t *dst_events, uint32_t base_n) {
     const FxPortHal *hal = fx_port_hal();
@@ -402,7 +465,8 @@ static FxNativePage *build_native_projected_page(FxPortState *s, FxZ63FeatureSta
     } else cap = k_native_pages[map_idx].pool_cap;
     Z63ProjectedPage *p = projected(fs, map_idx);
     /* Never overwrite live Nikon widgets, selection or the navigation chain. */
-    if (p && (current == &p->page || p->page.surface || p->page.content)) return &p->page;
+    FxNativePage *reused = reuse_projected_page(fs, p, map_idx, current);
+    if (reused) return reused;
     FxNativePage *base = ov ? ov : fx_port_stock_page(group, id);
     if (!base || (p && base == &p->page) || base->identity != identity ||
         (!setup && !base->descriptor) || base->surface || base->content) return ov;

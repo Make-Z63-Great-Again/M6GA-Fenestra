@@ -868,6 +868,37 @@ static void test_setup_native_projection(void) {
     fx_z63_refresh_pending_menu(&g_port);
     assert(g_config_visible == 1 && !g_row_visible[0]);
     assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 1u);
+
+    /* Warm restart: cached Setup page rebinds same-ID row on next open even if another plugin registers first. */
+    sp->surface = 102u;
+    sp->content = 101u;
+    g_current = 0;
+    FxZ63Menu2Row other = {.size = sizeof(other), .version = FX_Z63_MENU2_VERSION,
+        .place = FX_Z63_MENU_PLACE_CAT_PHOTO, .control = FX_Z63_MENU2_CONTROL_TOGGLE,
+        .enabled = 1u, .visible = 1u};
+    strcpy(other.id, "warm.other");
+    FxPlatformOwner owner2 = {.owner = 9u, .generation = 4u};
+    FxServiceRequest q2 = {.bytes = sizeof(other)};
+    FxServiceReply a2 = {0};
+    q2.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_REGISTER;
+    memcpy(q2.data, &other, sizeof(other));
+    cookie = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner2, 99u, &cookie, &q2, &a2) == FX_OK);
+    assert(a2.value[0] == 2u);
+    FxZ63Menu2Row cfg2 = {.size = sizeof(cfg2), .version = FX_Z63_MENU2_VERSION,
+        .place = FX_Z63_MENU_PLACE_NATIVE_SETUP, .control = FX_Z63_MENU2_CONTROL_TOGGLE,
+        .enabled = 1u, .visible = 1u};
+    strcpy(cfg2.id, "cfgmenu.gate");
+    memcpy(q2.data, &cfg2, sizeof(cfg2));
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner2, 100u, &cookie, &q2, &a2) == FX_OK);
+    assert(a2.value[0] == 1u);
+    handled = 0;
+    assert(fx_z63_lookup_page(&g_port, 2u, FX_PORT_SETUP_ID, &handled) == sp && handled == 1);
+    g_current = sp;
+    g_config_visible = -1;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_row_visible[0] && g_config_visible == 0);
+    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 0u);
 }
 
 static void init_mock_native_page(uint32_t id, uint16_t stock_count) {

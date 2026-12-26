@@ -418,6 +418,8 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
+    atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
+    fs->projection.pending_ticks = 0u;
     fx_z63_debug_ctrl_shutdown(s);
     fx_z63_module_services_stop_all();
     fx_z63_font_detach(s);

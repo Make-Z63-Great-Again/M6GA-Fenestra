@@ -303,25 +303,23 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
     }
     /* Stock creates row widgets only once. Keep physical IDs and the page address stable. */
     for (; n < FX_NATIVE_ROWS; ++n)
-        entries[n] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_M2_BASE + n, 1u, 0u,
-                                     (uintptr_t)m2_row_action, profile.stay};
+        entries[n] = (FxNativeEntry){Z63_TEXT_EMPTY, Z63_ROW_M2_BASE + n, 1u, 0u, (uintptr_t)m2_row_action, profile.stay};
     uintptr_t cb[5];
     fill_callbacks(cb);
     memset(menu, 0, sizeof(*menu));
-    if (fx_native_menu_build(menu, &profile, page_id, title_id, entries, n, cb) != FX_OK)
-        return 0;
+    if (fx_native_menu_build(menu, &profile, page_id, title_id, entries, n, cb) != FX_OK) return 0;
     bind_menu_help(fs, menu);
-    if (cat_idx == OWN_INDEX) fs->own_built = 1u;
-    else fs->cat_built[cat_idx] = 1u;
+    if (cat_idx == OWN_INDEX) fs->own_built = 1u; else fs->cat_built[cat_idx] = 1u;
     return &menu->page;
 }
 
 void fx_z63_refresh_pending_menu(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
-    if (!fs || !atomic_exchange_explicit(&fs->menu2.dirty, 0u, memory_order_acq_rel)) return;
+    if (!fs) return;
+    fx_z63_flush_pending_open(s);
+    if (!atomic_exchange_explicit(&fs->menu2.dirty, 0u, memory_order_acq_rel)) return;
     FxNativePage *page = fx_port_hal()->ui.current_page();
-    if (menu_index(fs, page) >= 0) fx_port_refresh_page(s, page);
-    else fx_z63_refresh_projection(s, page);
+    if (menu_index(fs, page) >= 0) fx_port_refresh_page(s, page); else fx_z63_refresh_projection(s, page);
 }
 
 int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
