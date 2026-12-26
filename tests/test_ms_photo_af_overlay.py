@@ -228,7 +228,7 @@ static int af_scene(FxPlatformOwner *owner, uint64_t token, int submit) {
     return fx_z63_af_overlay_display(FX_RESOURCE_CALL, owner, token, &token, &q, &a) == FX_OK;
 }
 static uint32_t af_release, af_route = 0x14000000u, af_get = Z63_AF_OVL_SETTING_WORD;
-static uint8_t af_movie, af_enabled = 1u;
+static uint8_t af_movie, af_enabled = 1u, missing_mode;
 static uint16_t digital[12], adc[18];
 static uint64_t levels[8];
 static const volatile uint8_t *af_view(uint64_t at, uint64_t bytes) {
@@ -245,7 +245,7 @@ static const volatile uint8_t *af_view(uint64_t at, uint64_t bytes) {
         if (at == Z63_AF_TEMP_ADC_STEP) return (const uint8_t *)&adc_step;
         if (at == Z63_AF_TEMP_LEVEL_GET) return (const uint8_t *)&level_get;
     }
-    if (at == Z63_GRID_MODE_ADDR && bytes == 1) return &af_movie;
+    if (at == Z63_GRID_MODE_ADDR && bytes == 1) return missing_mode ? 0 : &af_movie;
     if (at == Z63_AF_TEMP_ENABLED && bytes == 1) return &af_enabled;
     if (at == Z63_AF_TEMP_DIGITAL && bytes == sizeof digital) return (const uint8_t *)digital;
     if (at == Z63_AF_TEMP_ADC && bytes == sizeof adc) return (const uint8_t *)adc;
@@ -472,7 +472,11 @@ static void test_photo_queues(void) {
     memcpy(&primary[6], &src, sizeof(src));
     g_pt_area=1u; assert(JPEG()==1u && rb_desc_ptr==d); g_pt_area=0u;
     g_gate=0; assert(JPEG()==1u && rb_desc_ptr==d); g_gate=1;
-    g_pt_drive=1u; g_pt_release=3u; assert(JPEG()==1u && rb_desc_ptr==d); g_pt_drive=0u;
+    g_pt_drive=1u; g_pt_release=3u; assert(JPEG()==1u && rb_desc_ptr==d);
+    g_pt_drive=UINT32_MAX; assert(JPEG()==1u && rb_desc_ptr==d);
+    g_pt_drive=1u; g_pt_release=0u;
+    af_movie=1; assert(JPEG()==1u && rb_desc_ptr==d); af_movie=0;
+    missing_mode=1; assert(JPEG()==1u && rb_desc_ptr==d); missing_mode=0;
     fx_z63_recording_begin(); assert(JPEG()==1u && rb_desc_ptr==d); fx_z63_recording_stopped();
     assert(JPEG()==1u && rb_desc_ptr!=d);
     g_quality = ctx[0x294/4] = 0u; /* RAW + compressed */
@@ -694,7 +698,18 @@ static void test_photo_tools_and_nef(void) {
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
     g_pt_tone = 0u; g_pt_drive = 1u; g_pt_release = 3u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
-    g_pt_drive = 0u; g_pt_release = 0u;
+    g_pt_drive = UINT32_MAX;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
+    g_pt_drive = 1u; g_pt_release = 0u; af_movie = 1;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && !*mode);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_STATUS, 0, 0u, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(!(st.flags & FX_Z63_PT_F_ORDINARY) && st.release_mode == UINT32_MAX);
+    af_movie = 0; missing_mode = 1;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && !*mode);
+    missing_mode = 0;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
+    *mode = 0u;
     fx_z63_recording_begin();
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
     fx_z63_recording_stopped();

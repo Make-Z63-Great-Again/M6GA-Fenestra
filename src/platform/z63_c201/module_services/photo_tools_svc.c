@@ -15,6 +15,7 @@
  * Raw firmware hex addresses live solely in photo_tools_addrs.h (R-ARCH-11). */
 #include "photo_tools_internal.h"
 #include "photo_ready.h"
+#include "ms_addrs.h"
 
 extern const FxZ63ModuleService fx_z63_photo_tools_service;
 
@@ -330,9 +331,12 @@ int fx_z63_photo_tools_sdr_wired(void)
 
 uint32_t fx_z63_photo_tools_release_mode(void)
 {
-    if (pt_i_setting_get(Z63_PT_KEY_DRIVE) != 1u)
-        return 0u;
-    return pt_i_setting_get(Z63_PT_KEY_RELEASE);
+    /* A video standby shot also has an idle recorder. Keep its stock format. */
+    const volatile uint8_t *movie = fw_view(Z63_GRID_MODE_ADDR, 1u);
+    if (!movie || *movie) return UINT32_MAX;
+    const uint32_t drive = pt_i_setting_get(Z63_PT_KEY_DRIVE);
+    if (!drive) return 0u;
+    return drive == 1u ? pt_i_setting_get(Z63_PT_KEY_RELEASE) : UINT32_MAX;
 }
 
 const FxZ63PhotoToolsReport *fx_z63_photo_tools_report(void)

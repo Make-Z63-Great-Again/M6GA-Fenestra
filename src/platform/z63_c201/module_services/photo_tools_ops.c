@@ -174,7 +174,8 @@ static FxResult pt_op_status(FxServiceReply *reply)
     if (fx_z63_photo_tools_sdr_preimage_ok()) flags |= FX_Z63_PT_F_SDR_PREIMAGE;
     if ((flags & FX_Z63_PT_F_PREIMAGE) && fx_z63_photo_tools_routeb_preimage_ok() && pt_i_full_fx())
         flags |= FX_Z63_PT_F_ROUTEB_PREIMAGE | FX_Z63_PT_F_RAW_WIRED;
-    if (fx_z63_photo_tools_release_mode() <= 2u) flags |= FX_Z63_PT_F_ORDINARY;
+    st.release_mode = fx_z63_photo_tools_release_mode();
+    if (st.release_mode <= 2u) flags |= FX_Z63_PT_F_ORDINARY;
     if (fx_z63_photo_tools_record_busy()) flags |= FX_Z63_PT_F_RECORD_BUSY;
     if (fx_z63_photo_tools_sdr_wired()) flags |= FX_Z63_PT_F_SDR_WIRED;
     st.flags = flags;
@@ -182,7 +183,6 @@ static FxResult pt_op_status(FxServiceReply *reply)
     st.tone_mode = pt_i_setting_get(Z63_PT_KEY_TONE_MODE);
     if (st.tone_mode > 1u || tone_before == st.tone_mode + 1u)
         tone_before = 0u;
-    st.release_mode = fx_z63_photo_tools_release_mode();
     st.stock_sdr_heif = 0u;
     st.reserved = 0u;
     memcpy(reply->data, &st, sizeof(st));
