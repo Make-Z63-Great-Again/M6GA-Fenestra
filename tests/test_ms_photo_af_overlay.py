@@ -170,8 +170,15 @@ uint32_t fx_test_z63_af_overlay_stock_context(uint32_t mode, void *out) {
     if (out) *(uint8_t *)out = 0x5au;
     return 77u;
 }
+static int af_ready = 1;
+static uint32_t af_focus = 2, af_area = 2, af_reads;
+int fx_z63_app_ready(void) { return af_ready; }
 uint32_t fx_test_z63_af_overlay_stock_setting_get(uint32_t key) {
-    return key == UINT32_C(0x0600056d) ? 2u : 5u;
+    ++af_reads;
+    if (key == UINT32_C(0x0600056c)) return af_focus;
+    if (key == UINT32_C(0x0600056d)) return af_area;
+    assert(key == UINT32_C(0x0600058d));
+    return 5u;
 }
 FxNativePage *fx_z63_page_original(uint32_t group, uint32_t id) {
     return group == 2u && (id & 0xffffu) == 0x92u ? &g_af_page : 0;
@@ -423,6 +430,21 @@ static void test_af_overlay(void) {
     FxZ63AfRequest rq = {1u, 0u};
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_SELECT, &rq, sizeof(rq), &rep) == FX_OK);
     assert(rep.value[0] == 1u && fx_z63_af_overlay_selected() == 1u);
+
+    /* Poll current settings even when no AF context callback runs. */
+    af_ready = 0; af_reads = 0;
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(!af_reads && !st.focus_mode && !st.af_area && !st.subject);
+    af_ready = 1; af_area = 1;
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(st.focus_mode == 2 && st.af_area == 1 && st.subject == 5 && st.observation_generation);
+    const uint32_t observed = st.observation_generation;
+    af_focus = 0;
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(!st.focus_mode && st.observation_generation != observed);
 
     FxZ63FeatureTextBatch batch;
     memset(&batch, 0, sizeof(batch));

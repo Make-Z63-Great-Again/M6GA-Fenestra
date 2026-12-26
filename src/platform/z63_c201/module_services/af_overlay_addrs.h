@@ -19,6 +19,9 @@
 /* Stock AF context & DSID getter callees. */
 #define Z63_AF_OVL_STOCK_CONTEXT     UINT64_C(0x40509bdc)
 #define Z63_AF_OVL_STOCK_SETTING_GET UINT64_C(0x403ffcd0)
+#define Z63_AF_OVL_FOCUS_KEY         UINT32_C(0x0600056c)
+#define Z63_AF_OVL_AREA_KEY          UINT32_C(0x0600056d)
+#define Z63_AF_OVL_SUBJECT_KEY       UINT32_C(0x0600058d)
 
 /* Stock AF page 0x92 row geometry. */
 #define Z63_AF_OVL_STOCK_ROWS        7u

@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 extern const FxZ63ModuleService fx_z63_af_overlay_service;
+extern int fx_z63_app_ready(void);
 
 typedef FxNativePage *(*FxAfPageOverrideFn)(void *owner, uint32_t page_id);
 
@@ -105,7 +106,8 @@ static void af_give(void)
 
 static int af_config_ok(const FxZ63AfConfig *c)
 {
-    return c && c->setting_af_area_key && c->setting_subject_key &&
+    return c && c->setting_af_area_key == Z63_AF_OVL_AREA_KEY &&
+           c->setting_subject_key == Z63_AF_OVL_SUBJECT_KEY &&
            c->stock_page_id && c->option_page_id &&
            c->row_text_base && c->menu_row_id;
 }
@@ -171,6 +173,7 @@ static void af_clear_all(void)
     memset(&s_af.config, 0, sizeof(s_af.config));
     memset(&s_af.menu, 0, sizeof(s_af.menu));
     atomic_store_explicit(&s_af.event, 0u, memory_order_release);
+    s_af.focus_mode = s_af.af_area = s_af.subject = 0u;
     af_text_clear();
     atomic_fetch_add_explicit(&s_af.observation_generation, 1u, memory_order_acq_rel);
 }
@@ -350,7 +353,7 @@ uint32_t fx_z63_af_overlay_gate_context(uint32_t mode, void *out)
 {
     const uint32_t result = af_stock_context(mode, out);
     const FxZ63AfConfig *c = &s_af.config;
-    if (fx_z63_service_master_allowed() && af_config_ok(c)) {
+    if (fx_z63_af_overlay_allowed() && fx_z63_app_ready() && af_config_ok(c)) {
         atomic_store_explicit(&s_af.focus_mode, mode, memory_order_release);
         atomic_store_explicit(&s_af.af_area,
                               af_stock_setting_get(c->setting_af_area_key), memory_order_release);
@@ -374,9 +377,24 @@ static FxResult af_op_status(FxServiceReply *a)
     s.configured = s_af.config.setting_af_area_key != 0u ? 1u : 0u;
     s.allowed = fx_z63_af_overlay_allowed() ? 1u : 0u;
     s.selected = fx_z63_af_overlay_selected();
-    s.focus_mode = atomic_load_explicit(&s_af.focus_mode, memory_order_acquire);
-    s.af_area = atomic_load_explicit(&s_af.af_area, memory_order_acquire);
-    s.subject = atomic_load_explicit(&s_af.subject, memory_order_acquire);
+    if (s.configured && s.allowed && fx_z63_app_ready()) {
+        if (s.selected) {
+            /* The stock context callback need not run between two status requests. */
+            s.focus_mode = af_stock_setting_get(Z63_AF_OVL_FOCUS_KEY);
+            s.af_area = af_stock_setting_get(Z63_AF_OVL_AREA_KEY);
+            s.subject = af_stock_setting_get(Z63_AF_OVL_SUBJECT_KEY);
+            if (s.focus_mode != s_af.focus_mode || s.af_area != s_af.af_area || s.subject != s_af.subject) {
+                s_af.focus_mode = s.focus_mode;
+                s_af.af_area = s.af_area;
+                s_af.subject = s.subject;
+                atomic_fetch_add_explicit(&s_af.observation_generation, 1u, memory_order_acq_rel);
+            }
+        } else {
+            s.focus_mode = s_af.focus_mode;
+            s.af_area = s_af.af_area;
+            s.subject = s_af.subject;
+        }
+    }
     s.observation_generation = atomic_load_explicit(&s_af.observation_generation, memory_order_acquire);
     memcpy(a->data, &s, sizeof(s));
     a->bytes = (uint32_t)sizeof(s);
