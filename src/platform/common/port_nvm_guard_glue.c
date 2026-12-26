@@ -4,6 +4,10 @@
 #include "fenestra_nvm_virtual.h"
 #include "native_translation_impl.h"
 #include "card_port_generated_data.h"
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+#include "port_state.h"
+#include "port_nvm_dir.h"
+#endif
 #ifndef FX_PORT_BOOT_DRIVE
 #define FX_PORT_BOOT_DRIVE FX_PORT_NVM_BOOT_DRIVE
 #endif
@@ -69,6 +73,16 @@ int fx_card_port_nvm_on_latch(void) {
     uint32_t spec_n = (uint32_t)(sizeof(fx_port_nvm_replay_specs) / sizeof(fx_port_nvm_replay_specs[0]));
     FxNvmVirtualIO io = fx_port_nvm_io;
     io.drive = fx_port_active_drive();
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxPortState *state = fx_port_state();
+    FxResult scan = fx_port_shadow_dir(io.drive, io.tag6);
+    if (scan == FX_CLOSE || scan == FX_INTERRUPTED) return (int)scan;
+    if (scan == FX_EMPTY) {
+        spec_n = 0u;
+        io.mkdir = 0; /* The directory already exists. Real flush failures still set card_healthy. */
+    }
+    if (state) state->replay_pairs = spec_n;
+#endif
     FxResult r = fx_nvm_virtual_activate(store, &io, fx_port_nvm_replay_specs, spec_n);
     int32_t (*delay_fn)(uint32_t) = (int32_t (*)(uint32_t))(uintptr_t)FX_PORT_NVM_TASK_DELAY;
     for (uint32_t wait = 0u; r == FX_BUSY && wait < 5000u; ++wait) {

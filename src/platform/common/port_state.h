@@ -79,6 +79,8 @@ struct FxPortState {
     uint32_t session_heap_left, warm_count;
     _Atomic uint32_t wake_requested;
     uint64_t loader_start, load_start, load_finish;
+    uint64_t guard_ticks, finish_ticks;
+    uint32_t replay_pairs;
     FxResult bootpkg_result;
 };
 _Static_assert(offsetof(FxPortState, setup) == 0, "Setup descriptor prefix at offset 0");

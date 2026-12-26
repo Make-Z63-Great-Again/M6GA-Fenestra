@@ -127,6 +127,13 @@ static FxResult resident_owner_ready(void *context, FxPlatformOwner *owner) {
 
 static int wait_workers_ready(FxPortState *s, uint32_t count);
 
+static int latch_guard(FxPortState *s) {
+    uint64_t start = fx_load_ticks_now();
+    int rc = fx_port_nvm_guard_latch();
+    s->guard_ticks += fx_load_ticks_now() - start;
+    return rc;
+}
+
 static void record_load(FxPortState *s, uint32_t i, const char *id, FxResult result) {
     if (i >= FX_PORT_BOOT_ROWS) return;
     memcpy(s->boot_rows[i].id, id, FX_MODULE_ID_BYTES);
@@ -260,7 +267,7 @@ static int load_one_entry(FxPortState *s, FxPortCardDir *dir, const FxModuleDire
         atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
         return 0;
     }
-    int nvm_rc = fx_port_nvm_guard_latch();
+    int nvm_rc = latch_guard(s);
     if (nvm_rc != FX_OK) {
         FxResult cr = single_open_close(&sc);
         return set_load_error(s, cr != FX_OK ? cr : (FxResult)nvm_rc);
@@ -341,7 +348,7 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
         lt->preflight_ticks += fx_load_ticks_now() - t_pre;
         started = i + 1u;
         if (pre_r != FX_OK) { atomic_store_explicit(&s->modules, started, memory_order_release); continue; }
-        int nvm_rc = fx_port_nvm_guard_latch();
+        int nvm_rc = latch_guard(s);
         if (nvm_rc != FX_OK) { set_load_error(s, (FxResult)nvm_rc); break; }
         ++lt->modules_accepted;
         if (entry.entry_abi == FX_MODULE_ENTRY_NATIVE) {
@@ -416,9 +423,11 @@ void fx_port_load_once(FxPortState *s) {
         if (bounce_raw) fx_port_release(bounce_raw);
     }
     if (fx_startup_service_shutting_down(fx_port_core_startup(s))) return;
+    uint64_t finish = fx_load_ticks_now();
     const FxPortHal *hal = fx_port_hal();
     if (hal->features && hal->features->on_modules_started) hal->features->on_modules_started(s);
     if (!fx_startup_service_shutting_down(fx_port_core_startup(s))) fx_port_refresh_core(s);
+    s->finish_ticks = fx_load_ticks_now() - finish;
 }
 
 FxResult fx_port_start_modules(void *context) {
@@ -432,6 +441,8 @@ FxResult fx_port_start_modules(void *context) {
     uint32_t zero = 0u;
     if (!atomic_compare_exchange_strong(&s->activation, &zero, 1u)) return FX_STATE;
     atomic_store(&s->phase, 1u);
+    s->guard_ticks = s->finish_ticks = 0u;
+    s->replay_pairs = 0u;
     s->load_start = fx_load_ticks_now();
     fx_port_load_once(s);
     s->load_finish = fx_load_ticks_now();
