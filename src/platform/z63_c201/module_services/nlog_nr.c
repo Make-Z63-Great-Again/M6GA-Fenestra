@@ -41,7 +41,7 @@ static uint32_t stock_video_set(uint32_t key, uint32_t value) { return fx_z63_nl
 
 typedef struct {
     _Atomic uint32_t owner, generation;
-    _Atomic uint32_t active, rollback_level, rollback_valid;
+    _Atomic uint32_t active, rollback_level, rollback_valid, applied_level;
     _Atomic uint32_t mirror_allowed, mirror_selected, mirror_level;
 } NlogNrPlanState;
 
@@ -57,6 +57,21 @@ static const struct { uint64_t at; uint32_t stock; } k_nlog_nr_sites[] = {
 static uint32_t plan_word(const _Atomic uint32_t *word)
 {
     return atomic_load_explicit(word, memory_order_acquire);
+}
+
+static int plan_owned_by(const FxPlatformOwner *owner)
+{
+    return owner->owner == plan_word(&s_plan.owner) &&
+           owner->generation == plan_word(&s_plan.generation);
+}
+
+static void remember_level(uint32_t saved, uint32_t applied)
+{
+    /* A later CONFIGURE can change or hide the UI mirror before the next write. */
+    if (!plan_word(&s_plan.rollback_valid))
+        atomic_store_explicit(&s_plan.rollback_level, saved, memory_order_release);
+    atomic_store_explicit(&s_plan.applied_level, applied, memory_order_release);
+    atomic_store_explicit(&s_plan.rollback_valid, 1u, memory_order_release);
 }
 
 static int record_busy(void)
@@ -76,9 +91,9 @@ uint32_t fx_z63_nlog_nr_routes_check(int32_t *detail)
     return FW_ROUTE_READY;
 }
 
-static FxResult nlog_nr_configure(const FxPlatformOwner *owner, const FxZ63NlogNrPlan *plan)
+static FxResult validate_plan(const FxZ63NlogNrPlan *plan)
 {
-    if (!owner || plan->reserved ||
+    if (!plan || plan->reserved ||
         plan->active > 1u || plan->rollback_valid > 1u ||
         plan->mirror_allowed > 1u || plan->mirror_selected > 1u)
         return FX_ARGUMENT;
@@ -99,10 +114,19 @@ static FxResult nlog_nr_configure(const FxPlatformOwner *owner, const FxZ63NlogN
     if (plan->mirror_selected &&
         (!plan->mirror_allowed || plan->mirror_level >= plan->level_count))
         return FX_ARGUMENT;
+    return FX_OK;
+}
+
+static FxResult nlog_nr_configure(const FxPlatformOwner *owner, const FxZ63NlogNrPlan *plan)
+{
+    if (!owner || validate_plan(plan) != FX_OK)
+        return FX_ARGUMENT;
     if (plan->active && (!video_feature_on(Z63_NLOG_NR_FEATURE_ID) ||
         !video_recorder_ready() || fx_z63_nlog_nr_routes_check(0) != FW_ROUTE_READY))
         return FX_CAPABILITY;
     if (record_busy() && (plan->active || plan_word(&s_plan.active)))
+        return FX_BUSY;
+    if (plan_word(&s_plan.rollback_valid) && !plan_owned_by(owner))
         return FX_BUSY;
 
     atomic_store_explicit(&s_plan.active, 0u, memory_order_release);
@@ -110,10 +134,9 @@ static FxResult nlog_nr_configure(const FxPlatformOwner *owner, const FxZ63NlogN
     atomic_store_explicit(&s_plan.generation, owner->generation, memory_order_release);
     if (!plan->active)
         atomic_store_explicit(&s_request, 0u, memory_order_release);
-    atomic_store_explicit(&s_plan.rollback_level, plan->rollback_level,
-                          memory_order_release);
-    atomic_store_explicit(&s_plan.rollback_valid, plan->rollback_valid,
-                          memory_order_release);
+    if (plan->active && plan->rollback_valid && plan->mirror_selected &&
+        !plan_word(&s_plan.rollback_valid))
+        remember_level(plan->rollback_level, plan->mirror_level);
     atomic_store_explicit(&s_plan.mirror_allowed, plan->mirror_allowed,
                           memory_order_release);
     atomic_store_explicit(&s_plan.mirror_selected,
@@ -142,25 +165,32 @@ static FxResult nlog_nr_take_request(uint32_t *level)
     return FX_OK;
 }
 
-FxResult fx_z63_nlog_nr_clear(void)
+static FxResult restore_level(void)
 {
-    const uint32_t was_active = atomic_exchange_explicit(&s_plan.active, 0u, memory_order_acq_rel);
-    FxResult restore = FX_OK;
-    if (was_active && plan_word(&s_plan.rollback_valid)) {
-        const uint32_t level = plan_word(&s_plan.rollback_level);
-        uint32_t current = 0u;
-        /* A later native menu selection belongs to the user. */
-        if (!video_recorder_ready() || record_busy())
-            restore = FX_BUSY;
-        else if (!plan_word(&s_plan.mirror_selected) ||
-                 stock_video_get(Z63_NLOG_NR_LEVEL, &current) != 1u)
-            restore = FX_IO;
-        else if (current == plan_word(&s_plan.mirror_level) && current != level &&
-                 (stock_video_set(Z63_NLOG_NR_LEVEL, level) != 1u ||
-                  stock_video_get(Z63_NLOG_NR_LEVEL, &current) != 1u || current != level))
-            restore = FX_IO;
+    if (!plan_word(&s_plan.rollback_valid))
+        return FX_OK;
+    if (!video_recorder_ready() || record_busy())
+        return FX_BUSY;
+    const uint32_t level = plan_word(&s_plan.rollback_level);
+    uint32_t current;
+    if (stock_video_get(Z63_NLOG_NR_LEVEL, &current) != 1u || current >= FX_Z63_NLOG_NR_COUNT)
+        return FX_IO;
+    /* Both SET(saved) and detach must preserve a later native selection. */
+    if (current == plan_word(&s_plan.applied_level) && current != level) {
+        if (record_busy())
+            return FX_BUSY;
+        if (stock_video_set(Z63_NLOG_NR_LEVEL, level) != 1u ||
+            stock_video_get(Z63_NLOG_NR_LEVEL, &current) != 1u || current != level)
+            return FX_IO;
     }
     atomic_store_explicit(&s_plan.rollback_valid, 0u, memory_order_release);
+    return FX_OK;
+}
+
+FxResult fx_z63_nlog_nr_clear(void)
+{
+    atomic_store_explicit(&s_plan.active, 0u, memory_order_release);
+    const FxResult restore = restore_level();
     atomic_store_explicit(&s_plan.mirror_allowed, 0u, memory_order_release);
     atomic_store_explicit(&s_plan.mirror_selected, 0u, memory_order_release);
     atomic_store_explicit(&s_plan.mirror_level, FX_Z63_NLOG_NR_OFF,
@@ -259,16 +289,15 @@ static FxResult nr_set_level(uint32_t level)
         return FX_IO;
     if (old == level)
         return FX_OK;
+    if (record_busy())
+        return FX_BUSY;
     if (stock_video_set(Z63_NLOG_NR_LEVEL, level) != 1u)
         return FX_IO;
-    if (stock_video_get(Z63_NLOG_NR_LEVEL, &observed) != 1u || observed != level) {
-        (void)stock_video_set(Z63_NLOG_NR_LEVEL, old);
-        return FX_INTEGRITY;
-    }
     /* Cover a detach before the next CONFIGURE delivers the plugin's backup. */
-    if (!plan_word(&s_plan.rollback_valid)) {
-        atomic_store_explicit(&s_plan.rollback_level, old, memory_order_release);
-        atomic_store_explicit(&s_plan.rollback_valid, 1u, memory_order_release);
+    remember_level(old, level);
+    if (stock_video_get(Z63_NLOG_NR_LEVEL, &observed) != 1u || observed != level) {
+        (void)restore_level();
+        return FX_INTEGRITY;
     }
     atomic_store_explicit(&s_plan.mirror_level, level, memory_order_release);
     atomic_store_explicit(&s_plan.mirror_selected, 1u, memory_order_release);
@@ -292,20 +321,20 @@ static FxResult legacy_tone_call(FxPlatformOwner *owner, uint32_t op,
         return fx_z63_tone_compat_call(op, q, a);
     if (req.value >= FX_Z63_NLOG_NR_COUNT || (op == FX_Z63_TONE_GET && req.value))
         return FX_ARGUMENT;
-    if (op == FX_Z63_TONE_SET && (!plan_word(&s_plan.active) ||
-        owner->owner != plan_word(&s_plan.owner) || owner->generation != plan_word(&s_plan.generation)))
-        return FX_CAPABILITY;
-    if (!video_feature_on(Z63_NLOG_NR_FEATURE_ID)) {
-        if (op == FX_Z63_TONE_SET && plan_word(&s_plan.rollback_valid) &&
-            req.value == plan_word(&s_plan.rollback_level))
-            return fx_z63_nlog_nr_clear();
-        return FX_CAPABILITY;
-    }
+    const int enabled = video_feature_on(Z63_NLOG_NR_FEATURE_ID);
     if (op == FX_Z63_TONE_SET) {
+        if (!plan_owned_by(owner))
+            return FX_CAPABILITY;
+        const int restoring = plan_word(&s_plan.rollback_valid) &&
+                              req.value == plan_word(&s_plan.rollback_level);
+        if (!enabled || !plan_word(&s_plan.active))
+            return restoring ? fx_z63_nlog_nr_clear() : FX_CAPABILITY;
         if (fx_z63_nlog_nr_routes_check(0) != FW_ROUTE_READY)
             return FX_CAPABILITY;
-        return nr_set_level(req.value);
+        return restoring ? restore_level() : nr_set_level(req.value);
     }
+    if (!enabled)
+        return FX_CAPABILITY;
     uint32_t value = 0u;
     if (stock_video_get(Z63_NLOG_NR_LEVEL, &value) != 1u || value >= FX_Z63_NLOG_NR_COUNT)
         return FX_IO;

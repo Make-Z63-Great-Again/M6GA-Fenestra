@@ -285,6 +285,8 @@ static void test_nlog_nr(void) {
     assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
     g_menu_level = 99u;
     assert(fx_z63_nlog_nr_clear() == FX_IO && g_set_calls == 1u);
+    g_menu_level = 2u;
+    assert(fx_z63_nlog_nr_clear() == FX_OK && g_set_calls == 1u);
 
     /* The NR plugin opens the 4-byte z63.tone ABI before configuring the hooks. */
     uint32_t kv[] = {0x40000301u, 0u}, value;
@@ -320,6 +322,46 @@ static void test_nlog_nr(void) {
     assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 2u);
     fx_z63_nlog_nr_service.stop();
     assert(g_menu_level == 1u);
+
+    /* WLM step_stop sends SET(saved) before detaching, even with the gate on. */
+    memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    kv[1] = 2u; q.bytes = sizeof(kv); memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 2u);
+    g_menu_level = 3u;
+    uint32_t writes = g_set_calls;
+    kv[1] = 1u; memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK);
+    fx_z63_nlog_nr_service.stop();
+    assert(g_menu_level == 3u && g_set_calls == writes);
+
+    /* Changing Log can disarm both hooks before WLM restores its saved level. */
+    plan.mirror_level = 3u;
+    memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    kv[1] = 2u; q.bytes = sizeof(kv); memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 2u);
+    plan.active = plan.mirror_allowed = plan.mirror_selected = 0u;
+    plan.rollback_valid = 1u; plan.rollback_level = 3u;
+    memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 2u);
+    kv[1] = 1u; q.bytes = sizeof(kv); memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_CAPABILITY);
+    kv[1] = 3u; memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&stale, 1u, &q, &a) == FX_CAPABILITY);
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 3u);
+
+    /* A busy detach must disable hooks and permit a guarded retry when idle. */
+    plan.active = plan.mirror_allowed = plan.mirror_selected = 1u;
+    plan.rollback_level = 1u;
+    memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    fx_z63_recording_begin();
+    assert(fx_z63_nlog_nr_clear() == FX_BUSY && g_menu_level == 3u);
+    assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 2u);
+    fx_z63_recording_stopped();
+    assert(fx_z63_nlog_nr_clear() == FX_OK && g_menu_level == 1u);
 
     /* route check detects stock word = FW_ROUTE_FAILED */
     g_route_word = Z63_NLOG_NR_R115_STOCK;
