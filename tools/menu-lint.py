@@ -34,19 +34,16 @@ def main() -> int:
     cmap = hif_cmap(hif)
     errors = []
     menus = [
-        args.source / "src/platform/z63_c201/menu.c",
-        args.source / "src/platform/z63_c201/sdk_services/z63_menu_text.c",
+        args.source / "src/platform/z63_c201/z63_menu_text.c",
+        args.source / "src/platform/z63_c201/z63_menu_ui.c",
     ]
+    missing_files = [str(m) for m in menus if not m.is_file()]
+    if missing_files:
+        errors.append("missing menu source files: " + ", ".join(missing_files))
+        menus = [m for m in menus if m.is_file()]
     source_text = "\n".join(menu.read_text(encoding="utf8") for menu in menus)
-    main_rows = re.search(r"main_entries\[\] = \{(.*?)\n    \};", source_text, re.S)
-    main_help = re.search(r"static const uint16_t main_help\[\d+u\] = \{(.*?)\n    \};",
-                          source_text, re.S)
-    if not main_rows or not main_help:
-        errors.append("main menu row/help tables are missing")
-    elif main_rows.group(1).count("{") != main_help.group(1).count("HELP_TEXT"):
-        errors.append("main menu rows and help entries are out of sync")
-    if "id == (int32_t)THERMAL_SWITCH_TEXT" not in source_text:
-        errors.append("thermal menu row has no text resolver")
+    if "Z63_PAGE_CAT_OTHER" not in source_text or "Z63_PAGE_CAT_DEBUG" not in source_text:
+        errors.append("Z63 6-category menu pages are incomplete")
     string_count = 0
     for menu in menus:
         for value, line in literals(menu):
@@ -60,9 +57,12 @@ def main() -> int:
             elif len(value) > 48:
                 errors.append(f"{menu}:{line}: help text length {len(value)} > 32: {value}")
     catalog = []
-    catalog_path = args.source / "core/extension_gate/z63_feature_catalog.c"
-    for match in re.finditer(r'Z63_FEATURE_[A-Z0-9_]+,\s*"([^"]+)".*?Z63_EXT_KIND_[A-Z0-9_]+,\s*([^,]+)', catalog_path.read_text(encoding="utf8"), re.S):
-        if "Z63_EXT_FLAG_HIDDEN" not in match.group(2): catalog.append(match.group(1))
+    catalog_path = args.source / "src/platform/z63_c201/z63_ext_gate.c"
+    if catalog_path.is_file():
+        for match in re.finditer(r'\{\s*Z63_FEATURE_[A-Z0-9_]+\s*,\s*\d+u\s*,\s*"([^"]+)"\s*\}', catalog_path.read_text(encoding="utf8")):
+            catalog.append(match.group(1))
+    else:
+        errors.append(f"missing catalog source: {catalog_path}")
     manifests = []
     self_declared = set()
     for path in sorted(args.package.glob("*.manifest.json")):

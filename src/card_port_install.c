@@ -42,11 +42,13 @@ extern _Atomic uint32_t fx_card_port_phase;
 extern void fx_z63_undo_begin(uintptr_t ctrl_alias);
 extern void fx_z63_undo_arm(uintptr_t alias_base, const uintptr_t *pva, const uint16_t *rp, size_t mapped);
 extern FxResult fx_z63_claim_code_page(uintptr_t page_va, uint32_t executable);
+extern FxResult fx_z63_claim_code_pages_batch(const uintptr_t *pages, size_t count, uint32_t executable);
 extern FxResult fx_z63_restore_code_pages(void);
 extern void fx_z63_attach_enter(void);
 extern void fx_z63_attach_leave(void);
 #define FX_CP_UNDO_BEGIN(c) fx_z63_undo_begin(c)
 #define FX_CP_CLAIM_PAGE(p) fx_z63_claim_code_page((p), 1u)
+#define FX_CP_CLAIM_PAGES(p,n,res) do { (res) = fx_z63_claim_code_pages_batch((p), (n), 1u); } while (0)
 #define FX_CP_UNDO_ARM(a,p,r,m) fx_z63_undo_arm((a),(p),(r),(m))
 #define FX_CP_UNDO_FAIL(r) do { if ((r) != FX_OK) (void)fx_z63_restore_code_pages(); } while (0)
 #define FX_CP_ATTACH_ENTER() fx_z63_attach_enter()
@@ -54,6 +56,10 @@ extern void fx_z63_attach_leave(void);
 #else
 #define FX_CP_UNDO_BEGIN(c) ((void)(c))
 #define FX_CP_CLAIM_PAGE(p) fx_card_boot_ensure_ddr_copy((p), FX_BOOT_PAGE, 1u)
+#define FX_CP_CLAIM_PAGES(p,n,res) do { \
+    for (size_t _ci = 0u; _ci < (n) && (res) == FX_OK; ++_ci) \
+        (res) = FX_CP_CLAIM_PAGE((p)[_ci]); \
+} while (0)
 #define FX_CP_UNDO_ARM(a,p,r,m) ((void)(a),(void)(p),(void)(r),(void)(m))
 #define FX_CP_UNDO_FAIL(r) ((void)(r))
 #define FX_CP_ATTACH_ENTER() ((void)0)
@@ -68,6 +74,59 @@ static void gate_finish_commit(uintptr_t alias, uint32_t set_bits) {
                 GATE_W(alias), &g, next, memory_order_acq_rel, memory_order_acquire))
             return;
     }
+}
+
+static void record_clean_line(uintptr_t dst, uintptr_t *lines, size_t *count) {
+    uintptr_t line = dst & ~(uintptr_t)63u;
+    for (size_t k = 0u; k < *count; ++k) {
+        if (lines[k] == line) return;
+    }
+    lines[(*count)++] = line;
+}
+
+static void flush_unique_lines(const uintptr_t *lines, size_t count) {
+    for (size_t i = 0u; i < count; ++i)
+        fx_card_boot_clean(lines[i], 64u);
+    fx_card_boot_sync_instructions();
+}
+
+static void write_patched_routes(const uintptr_t *page_alias, const uint16_t *route_page,
+                                 const uint16_t *route_off, const uint32_t *branches) {
+    uintptr_t lines[ROUTE_COUNT];
+    size_t line_count = 0u;
+    for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+        uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]);
+        atomic_store_explicit((_Atomic uint32_t *)dst, branches[i], memory_order_relaxed);
+        record_clean_line(dst, lines, &line_count);
+    }
+    flush_unique_lines(lines, line_count);
+}
+
+static void rollback_patched_routes(const uintptr_t *page_va, const uintptr_t *page_alias,
+                                    uint8_t *page_open, const uint16_t *route_page,
+                                    const uint16_t *route_off) {
+    uintptr_t lines[ROUTE_COUNT];
+    size_t line_count = 0u;
+    for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
+        size_t pi = route_page[i];
+        if (page_open[pi] == 0u) {
+            if (fx_card_boot_map_alias(page_va[pi], page_alias[pi]) == FX_OK)
+                page_open[pi] = 1u;
+        } else if (page_open[pi] == 2u) {
+            /* Previous unmap failed; verify alias is still writable or re-map safely (F-14). */
+            if (fx_card_boot_ensure_alias(page_va[pi], page_alias[pi]) == FX_OK)
+                page_open[pi] = 1u;
+            else
+                page_open[pi] = 0u;
+        }
+        if (page_open[pi] == 1u) {
+            uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[pi], route_off[i]);
+            atomic_store_explicit((_Atomic uint32_t *)dst, fx_card_port_routes[i].before,
+                                  memory_order_relaxed);
+            record_clean_line(dst, lines, &line_count);
+        }
+    }
+    flush_unique_lines(lines, line_count);
 }
 
 FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
@@ -148,12 +207,9 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     }
 
 #ifndef FX_PORT_INSTALL_TEST
-    /* Migrate one 4 KiB route page at a time so multiple live XIP pages are never
-     * simultaneously unmapped during early boot (C-03). */
-    if (result == FX_OK && unique_pages) {
-        for (size_t i = 0u; i < unique_pages && result == FX_OK; ++i)
-            result = FX_CP_CLAIM_PAGE(page_va[i]);
-    }
+    /* Batch-claim all unique route pages so TLB/IC invalidation runs once per install. */
+    if (result == FX_OK && unique_pages)
+        FX_CP_CLAIM_PAGES(page_va, unique_pages, result);
 #endif
 
     /* Batch raw alias mappings and perform ONE TLB invalidation before verifying preimages (P1-03). */
@@ -203,12 +259,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
 
     int written = 0;
     if (result == FX_OK && committing) {
-        for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
-            uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[route_page[i]], route_off[i]);
-            atomic_store_explicit((_Atomic uint32_t *)dst, branches[i], memory_order_relaxed);
-            fx_card_boot_clean(dst, 4u);
-        }
-        fx_card_boot_sync_instructions();
+        write_patched_routes(page_alias, route_page, route_off, branches);
         written = 1;
         /* Cancel BEFORE unmapping if ABORT arrived while COMMITTING was held. */
         if (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT)
@@ -249,26 +300,7 @@ FxResult fx_card_port_install(const FxCardPayloadBoot *boot) {
     uint32_t finish_bits = 0u;
     if (result != FX_OK && written) {
         /* Revert every patched route back to route->before on post-write failure. */
-        for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
-            size_t pi = route_page[i];
-            if (page_open[pi] == 0u) {
-                if (fx_card_boot_map_alias(page_va[pi], page_alias[pi]) == FX_OK)
-                    page_open[pi] = 1u;
-            } else if (page_open[pi] == 2u) {
-                /* Previous unmap failed; verify alias is still writable or re-map safely (F-14). */
-                if (fx_card_boot_ensure_alias(page_va[pi], page_alias[pi]) == FX_OK)
-                    page_open[pi] = 1u;
-                else
-                    page_open[pi] = 0u;
-            }
-            if (page_open[pi] == 1u) {
-                uintptr_t dst = FX_ROUTE_WRITE_PTR(page_alias[pi], route_off[i]);
-                atomic_store_explicit((_Atomic uint32_t *)dst, fx_card_port_routes[i].before,
-                                      memory_order_relaxed);
-                fx_card_boot_clean(dst, 4u);
-            }
-        }
-        fx_card_boot_sync_instructions();
+        rollback_patched_routes(page_va, page_alias, page_open, route_page, route_off);
         for (size_t i = 0u; i < ROUTE_COUNT; ++i) {
             uintptr_t site_ptr = FX_ROUTE_SITE_PTR(fx_card_port_routes[i].site);
             if (*(const volatile uint32_t *)site_ptr != fx_card_port_routes[i].before)

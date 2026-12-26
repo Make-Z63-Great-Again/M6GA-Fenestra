@@ -75,7 +75,7 @@
   "frozen_loader_c_sha256": {
     "src/card_boot_entry.c": "9922b7edfd3ed5d71cbe65c79c3b5e0e93396c6cad1e87d0ba1f7cbb1a5ebdb4",
     "src/card_boot_native.c": "ba70b8a6e30d07f07d7a464b2e42a39da1a54a9d334471d31c3ec62fa275b275",
-    "src/card_payload.c": "2885cff7e348045b979dcc2a4225edd7c247fb796d753ace8a1edb4afc0cf9d4",
+    "src/card_payload.c": "635d09835c4b5caf611d449c2be79bb60435929e4e85c718fc0a19caeb4b596e",
     "src/memory.c": "2c515934a9858b4b3fd229918427bc10e78f0efea771be445c809550e9b07005"
   },
   "frozen_loader_closure_headers": [
@@ -107,7 +107,7 @@
     "include/fenestra_api.h": "1f596e167cd446ecec20e4571814db7806e9448d60d07a647e72ae615c1fc0a7",
     "include/fenestra_binding_store.h": "3e3c6671cb890ac89eded6b34dfb5df402cfbbab5436f817839844f96eb28667",
     "include/fenestra_capacity.h": "7e1dd1e090ebf5c00961293ff3b24486e0e7d0bc2ba870311687d4261b992fe1",
-    "include/fenestra_card_payload.h": "ce4b314d29b3d08b625e72a292f7c57b34b27e0f87103c3af527ec41090c9af1",
+    "include/fenestra_card_payload.h": "175b4598b66dc59993f1f0c9f021d758457ac550ff3ff58fe73d58a2b36a0691",
     "include/fenestra_file_observer.h": "656c048148258806254e0b89149e6e62d90047c89ebce23234d3533898110ba4",
     "include/fenestra_memory.h": "88d25accb11aa9830da59fb55d2a5e9e2052aee570bdb445ee213d61dcb23910",
     "include/fenestra_mmu_context.h": "25e31442353418fa5a37317682455b0620c5e9be0f6cf54c2f9d4b8aaedfe4fe",
@@ -142,8 +142,8 @@
       "ifdefs": 16
     },
     "src/card_port_install.c": {
-      "max_fn_lines": 236,
-      "max_fn_cc": 71
+      "max_fn_lines": 209,
+      "max_fn_cc": 62
     },
     "src/card_safe_format.c": {
       "max_fn_lines": 158,

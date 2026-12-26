@@ -195,16 +195,40 @@ static int find_page_undo(uintptr_t page_va) {
     return -1;
 }
 
-FxResult fx_z63_claim_code_page(uintptr_t page_va, uint32_t executable) {
-    if (page_va & (FX_BOOT_PAGE - 1u)) return FX_ARGUMENT;
+typedef struct {
+    uintptr_t va;
+    uint64_t orig_pa;
+    uint64_t ddr_pa;
+    void *raw;
+    uint32_t orig_attr;
+    uint32_t perm;
+} FxZ63PendingClaim;
+
+static void release_pending_claims(FxZ63PendingClaim *pending, size_t count) {
+    for (size_t i = 0u; i < count; ++i) {
+        if (pending[i].raw) {
+            fx_card_boot_release(0, pending[i].raw);
+            pending[i].raw = 0;
+        }
+    }
+}
+
+static FxResult z63_prepare_claim(FxNativeMmuContext *src, uintptr_t page_va,
+                                  uint32_t executable, uint32_t *new_undo_slots,
+                                  FxZ63PendingClaim *out, int *skip_out) {
+    *skip_out = 0;
     uint64_t r = z63_probe(page_va, FX_TRANSLATE_EL1_READ);
     if (r & 1u) return FX_CAPABILITY;
     uint64_t orig_pa = r & PHYS_MASK;
-    if (is_ddr_pa(orig_pa)) return FX_OK;
+    if (is_ddr_pa(orig_pa)) {
+        *skip_out = 1;
+        return FX_OK;
+    }
     if (is_guarded_page(page_va)) return FX_CAPABILITY;
-    if (k_page_undo_count >= Z63_PAGE_UNDO_MAX) return FX_BUDGET;
+    int already_recorded = (find_page_undo(page_va) >= 0);
+    if (!already_recorded && k_page_undo_count + *new_undo_slots >= Z63_PAGE_UNDO_MAX)
+        return FX_BUDGET;
 
-    FxNativeMmuContext *src = (FxNativeMmuContext *)(uintptr_t)FX_BOOT_MMU_CONTEXT;
     uint32_t orig_attr = 0u;
     if (ctx_attr_query(src, page_va, &orig_attr)) return FX_CAPABILITY;
     void *raw = fx_card_boot_allocate(0, (FX_BOOT_PAGE * 2u) - 1u);
@@ -219,25 +243,91 @@ FxResult fx_z63_claim_code_page(uintptr_t page_va, uint32_t executable) {
 
     memcpy((void *)ddr, (const void *)page_va, FX_BOOT_PAGE);
     fx_card_boot_clean(ddr, FX_BOOT_PAGE);
-    uint32_t perm = (ddr_attr & ~3u) | (executable ? 3u : 1u);
-    uint64_t irq = z63_irq_save();
-    int32_t st = z63_map_all_roots(page_va, ddr_w & PHYS_MASK, perm);
-    if (st) {
-        (void)z63_map_all_roots(page_va, orig_pa, orig_attr);
-        fx_card_boot_invalidate_tlb();
-        if (executable) fx_card_boot_sync_instructions();
-        z63_irq_restore(irq);
-        fx_card_boot_release(0, raw);
-        return FX_IO;
+    *out = (FxZ63PendingClaim){
+        .va = page_va,
+        .orig_pa = orig_pa,
+        .ddr_pa = ddr_w & PHYS_MASK,
+        .raw = raw,
+        .orig_attr = orig_attr,
+        .perm = (ddr_attr & ~3u) | (executable ? 3u : 1u),
+    };
+    if (!already_recorded) ++(*new_undo_slots);
+    return FX_OK;
+}
+
+FxResult fx_z63_claim_code_pages_batch(const uintptr_t *pages, size_t count, uint32_t executable) {
+    if (!count) return FX_OK;
+    if (!pages) return FX_ARGUMENT;
+    if (count > Z63_PAGE_UNDO_MAX) return FX_BUDGET;
+
+    FxZ63PendingClaim single;
+    FxZ63PendingClaim *pending = &single;
+    if (count > 1u) {
+        pending = fx_card_boot_allocate(0, (uint32_t)(count * sizeof(*pending)));
+        if (!pending) return FX_BUDGET;
     }
+
+    FxNativeMmuContext *src = (FxNativeMmuContext *)(uintptr_t)FX_BOOT_MMU_CONTEXT;
+    size_t pending_count = 0u;
+    uint32_t new_undo_slots = 0u;
+    FxResult err = FX_OK;
+
+    /* Phase 1 (IRQs enabled, zero page-table writes): validate, allocate DDR, copy & clean. */
+    for (size_t i = 0u; i < count; ++i) {
+        uintptr_t page_va = pages[i];
+        if (page_va & (FX_BOOT_PAGE - 1u)) { err = FX_ARGUMENT; break; }
+        int dup = 0;
+        for (size_t j = 0u; j < pending_count; ++j) {
+            if (pending[j].va == page_va) { dup = 1; break; }
+        }
+        if (dup) continue;
+        int skip = 0;
+        err = z63_prepare_claim(src, page_va, executable, &new_undo_slots,
+                                &pending[pending_count], &skip);
+        if (err != FX_OK) break;
+        if (!skip) ++pending_count;
+    }
+
+    if (err != FX_OK || !pending_count) {
+        release_pending_claims(pending, pending_count);
+        if (count > 1u) fx_card_boot_release(0, pending);
+        return err;
+    }
+
+    /* Phase 2 (short IRQ-disabled section): map all roots; roll back batch on any failure. */
+    uint64_t irq = z63_irq_save();
+    for (size_t i = 0u; i < pending_count; ++i) {
+        if (z63_map_all_roots(pending[i].va, pending[i].ddr_pa, pending[i].perm)) {
+            for (size_t j = i + 1u; j > 0u; --j) {
+                const FxZ63PendingClaim *c = &pending[j - 1u];
+                (void)z63_map_all_roots(c->va, c->orig_pa, c->orig_attr);
+            }
+            fx_card_boot_invalidate_tlb();
+            if (executable) fx_card_boot_sync_instructions();
+            z63_irq_restore(irq);
+            release_pending_claims(pending, pending_count);
+            if (count > 1u) fx_card_boot_release(0, pending);
+            return FX_IO;
+        }
+    }
+
+    /* Phase 3: single TLB/IC invalidation and undo-log commit for the whole batch. */
     fx_card_boot_invalidate_tlb();
     if (executable) fx_card_boot_sync_instructions();
-    z63_irq_restore(irq);
-
-    if (find_page_undo(page_va) < 0) {
-        k_page_undo[k_page_undo_count++] = (FxZ63PageUndo){page_va, orig_pa, orig_attr, 0u};
+    for (size_t i = 0u; i < pending_count; ++i) {
+        if (find_page_undo(pending[i].va) < 0) {
+            k_page_undo[k_page_undo_count++] = (FxZ63PageUndo){
+                pending[i].va, pending[i].orig_pa, pending[i].orig_attr, 0u
+            };
+        }
     }
+    z63_irq_restore(irq);
+    if (count > 1u) fx_card_boot_release(0, pending);
     return FX_OK;
+}
+
+FxResult fx_z63_claim_code_page(uintptr_t page_va, uint32_t executable) {
+    return fx_z63_claim_code_pages_batch(&page_va, 1u, executable);
 }
 
 FxResult fx_z63_restore_code_pages(void) {

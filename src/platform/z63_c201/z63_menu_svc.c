@@ -11,7 +11,8 @@
     (1u << FX_Z63_MENU_PLACE_OWN_PAGE) | \
     (1u << FX_Z63_MENU_PLACE_NATIVE_SETUP) | \
     (1u << FX_Z63_MENU_PLACE_CAT_ASSIST) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_DEBUG))
+    (1u << FX_Z63_MENU_PLACE_CAT_DEBUG) | \
+    (1u << FX_Z63_MENU_PLACE_CAT_OTHER))
 
 static int id_eq(const char *a, const char *b) {
     for (uint32_t i = 0u; i < FX_Z63_MENU2_ID_BYTES; ++i) {
@@ -246,6 +247,8 @@ static FxResult menu2_update(FxPortState *s, FxZ63FeatureState *fs, uint64_t tok
         fx_port_refresh_page(s, &fs->cat_menus[4].page);
     else if (place == FX_Z63_MENU_PLACE_CAT_DEBUG)
         fx_port_refresh_page(s, &fs->cat_menus[5].page);
+    else if (place == FX_Z63_MENU_PLACE_CAT_OTHER)
+        fx_port_refresh_page(s, &fs->cat_menus[6].page);
     else if (place == FX_Z63_MENU_PLACE_OWN_PAGE && fs->own_built)
         fx_port_refresh_page(s, &fs->own_menu.page);
     return FX_OK;

@@ -3,6 +3,7 @@
 #include "z63_features.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
+#include "fenestra_resources.h"
 
 static uint32_t u16_le(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
@@ -183,6 +184,49 @@ void fx_z63_font_detach(FxPortState *s) {
         fx_port_set_text_font_id(s, fs->font.stock_font_default);
 }
 
+typedef uint32_t (*FxPortCardSeek64Fn)(int32_t, int64_t, uint32_t, uint64_t *);
+
+static FxPortCardSeek64Fn find_card_seek64(const FxZ63FeatureState *fs) {
+    if (!fs) return 0;
+    const FxPlatform *p = &fs->platform;
+    if (!p->bindings) return 0;
+    static const char key[] = "camera.card.seek64";
+    for (uint32_t i = 0u; i < p->count; ++i) {
+        const FxNamedBinding *b = &p->bindings[i];
+        if (!b->name || b->kind != FX_BIND_FUNCTION || b->abi != FX_CALL_U64_8 || !b->address)
+            continue;
+        uint32_t k = 0u;
+        while (key[k] && b->name[k] == key[k]) ++k;
+        if (!key[k] && !b->name[k])
+            return (FxPortCardSeek64Fn)(uintptr_t)b->address;
+    }
+    return 0;
+}
+
+static uint32_t font_read_buf(FxPortRawCardReadFn raw_read, int32_t fd, void *dst,
+                              uint32_t bytes, uint32_t *done, uint8_t *bounce, uint32_t bounce_cap) {
+    if (bounce && bounce_cap)
+        return fx_port_card_read_bounced_buf(raw_read, fd, dst, bytes, done, bounce, bounce_cap);
+    return fx_port_card_read_bounced(raw_read, fd, dst, bytes, done);
+}
+
+static int font_probe_size(const FxZ63FeatureState *fs, int32_t fd, uint32_t *out_size) {
+    *out_size = 0u;
+    FxPortCardSeek64Fn seek64 = find_card_seek64(fs);
+    if (!seek64) return 1;
+    uint64_t end_pos = 0u, start_pos = 0u;
+    if (!seek64(fd, 0, FX_SEEK_END, &end_pos)) {
+        (void)seek64(fd, 0, FX_SEEK_SET, &start_pos);
+        return 1;
+    }
+    if (end_pos < Z63_FONT_HIF_MIN_BYTES || end_pos > Z63_FONT_HIF_MAX_BYTES)
+        return 0;
+    if (!seek64(fd, 0, FX_SEEK_SET, &start_pos) || start_pos != 0u)
+        return 0;
+    *out_size = (uint32_t)end_pos;
+    return 1;
+}
+
 void fx_z63_font_autoload(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || fs->font.autoload_done) return;
@@ -195,34 +239,39 @@ void fx_z63_font_autoload(FxPortState *s) {
     build_font_path(path);
     int32_t fd = fx_port_card_open(path, 0u, 0u);
     if (fd < 0) return;
+    uint32_t exact_size = 0u;
+    if (!font_probe_size(fs, fd, &exact_size)) {
+        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
+        return;
+    }
+    FxPortRawCardReadFn raw_read = FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn);
+    uint8_t *bounce_raw = fx_port_allocate(32768u + 511u);
+    uint8_t *bounce_buf = bounce_raw ? (uint8_t *)(((uintptr_t)bounce_raw + 511u) & ~(uintptr_t)511u) : 0;
+    uint32_t bounce_cap = bounce_buf ? 32768u : 0u;
     uint8_t hdr[64];
     uint32_t got = 0u;
-    uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
-        fd, hdr, 64u, &got);
-    if (rc || got < Z63_FONT_HIF_MIN_BYTES || hdr[0] != 'h' || hdr[1] != 'i' || hdr[2] != 'f' || hdr[3] != 1u) {
-        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
-        return;
-    }
+    uint32_t rc = font_read_buf(raw_read, fd, hdr, 64u, &got, bounce_buf, bounce_cap);
     uint32_t handle = 0u;
-    uint32_t cap = Z63_FONT_HIF_MAX_BYTES;
-    if (!font_alloc_slot(&fs->font, cap, &handle)) {
-        (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
-        return;
-    }
-    FxZ63FontBlock *b = block_of(&fs->font, handle);
-    memcpy(b->hif, hdr, got);
-    uint32_t total = got;
-    while (total < cap) {
-        uint32_t chunk = 0u, want = cap - total;
-        if (want > 65536u) want = 65536u;
-        rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
-            fd, b->hif + total, want, &chunk);
-        if (rc || chunk > want) { total = 0u; break; }
-        total += chunk;
-        if (!chunk) break;
+    FxZ63FontBlock *b = 0;
+    uint32_t total = 0u;
+    uint32_t cap = exact_size ? exact_size : Z63_FONT_HIF_MAX_BYTES;
+    if (!rc && got >= Z63_FONT_HIF_MIN_BYTES && hdr[0] == 'h' && hdr[1] == 'i' && hdr[2] == 'f' && hdr[3] == 1u &&
+        font_alloc_slot(&fs->font, cap, &handle)) {
+        b = block_of(&fs->font, handle);
+        memcpy(b->hif, hdr, got);
+        total = got;
+        while (total < cap) {
+            uint32_t chunk = 0u, want = cap - total;
+            rc = font_read_buf(raw_read, fd, b->hif + total, want, &chunk, bounce_buf, bounce_cap);
+            if (rc || chunk > want) { total = 0u; break; }
+            total += chunk;
+            if (!chunk) break;
+        }
     }
     (void)FX_PORT_FN(FX_PORT_CARD_CLOSE, uint32_t (*)(int32_t))(fd);
-    if (!total || !font_prepare_block(b, total)) {
+    if (bounce_raw) fx_port_release(bounce_raw);
+    if (!b) return;
+    if (!total || (exact_size && total != exact_size) || !font_prepare_block(b, total)) {
         fx_port_release(b->raw);
         memset(b, 0, sizeof(*b));
         return;

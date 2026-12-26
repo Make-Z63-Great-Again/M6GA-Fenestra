@@ -5,7 +5,7 @@
 #include "fenestra_startup_ui.h"
 
 #ifndef FX_PORT_VERSION_STR
-#define FX_PORT_VERSION_STR "v0.4.0-alpha.3"
+#define FX_PORT_VERSION_STR "v0.4.0-alpha.4"
 #endif
 
 #ifdef FX_CORE_PORT_DYNAMIC_DRIVE
@@ -206,9 +206,10 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     };
     if (li && off >= 2u && off <= 9u)
         return (int)set_out(cat_tw[(off - 2u) & 3u], text, bytes);
-    if (li && off == 29u) return (int)set_out(u"拍攝輔助", text, bytes);
+    if (li && off == 29u) return (int)set_out(u"通用功能", text, bytes);
     if (li && off == 30u) return (int)set_out(u"偵錯功能", text, bytes);
-    static const uint16_t *const sys_zh[31] = {
+    if (li && off == 31u) return (int)set_out(u"其他功能", text, bytes);
+    static const uint16_t *const sys_zh[32] = {
         0, 0, u"照片功能", u"视频功能", u"对焦与识别", u"系统设置",
         u"照片功能", u"视频功能", u"对焦与识别", u"系统设置", 0, u"恢复默认设置",
         u"关于 Fenestra", u"查看版本、许可证和版权说明",
@@ -219,7 +220,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         u"许可证: PolyForm NC 1.0.0", u"全文在项目的 LICENSE 文件",
         u"版权: Fenestra contributors", u"与 Nikon、RED 无关，未获其认可",
         u"无已加载的插件", u"上一页", u"下一页",
-        u"拍摄辅助", u"调试功能"
+        u"通用功能", u"调试功能", u"其他功能"
     };
     if (off == 14u) {
         uint32_t pos = append_u16(fs->about_port_buf, 64u, 0u, u"Port版本号: ");
@@ -231,7 +232,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         format_loader_ver(fs->about_loader_buf, 64u, pos);
         return (int)set_out(fs->about_loader_buf, text, bytes);
     }
-    if (off < 31u && sys_zh[off]) return (int)set_out(sys_zh[off], text, bytes);
+    if (off < 32u && sys_zh[off]) return (int)set_out(sys_zh[off], text, bytes);
     return 0;
 }
 

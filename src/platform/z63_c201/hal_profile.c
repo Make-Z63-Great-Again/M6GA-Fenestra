@@ -5,7 +5,7 @@
 
 #define Z63_PTP_CAPS ((1u << (FX_PTP_STATUS - 1u)) | (1u << (FX_PTP_ECHO - 1u)) | \
                       (1u << (FX_PTP_IDENTITY - 1u)) | (1u << (FX_PTP_RTOS_MONITOR - 1u)) | \
-                      (1u << (FX_PTP_LINUX_BRIDGE - 1u)))
+                      (1u << (FX_PTP_LINUX_BRIDGE - 1u)) | (1u << (FX_PTP_Z63_DEBUG - 1u)))
 
 extern void *fx_z63_current_page(void);
 extern const FxPortFeatureHooks fx_z63_feature_hooks;

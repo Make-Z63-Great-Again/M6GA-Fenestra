@@ -3,6 +3,9 @@
 #include "z63_features.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
+#if defined(FX_FREESTANDING) && !defined(FX_RAM_TINY)
+#include "fenestra_card_payload.h"
+#endif
 
 #ifdef FX_CARD_PORT_INPUTS
 extern int fx_card_port_card_mounted(void);
@@ -68,6 +71,9 @@ typedef struct {
 } Z63GateRecV1;
 
 static uint32_t gate_crc32(const void *data, uint32_t bytes) {
+#if defined(FX_FREESTANDING) && !defined(FX_RAM_TINY)
+    return ~fx_card_payload_crc32_step(UINT32_C(0xffffffff), (const uint8_t *)data, bytes);
+#else
     const uint8_t *p = (const uint8_t *)data;
     uint32_t crc = UINT32_C(0xffffffff);
     for (uint32_t i = 0u; i < bytes; ++i) {
@@ -78,6 +84,7 @@ static uint32_t gate_crc32(const void *data, uint32_t bytes) {
         }
     }
     return ~crc;
+#endif
 }
 
 static int str_eq(const char *a, const char *b) {
@@ -259,6 +266,11 @@ void fx_z63_gate_boot_from_card(FxPortState *s) {
     fs->gate.enabled_mask = mask & ~Z63_GATE_VOLATILE_DEV_MASK;
     fs->gate.armed_mask = 0u;
     fs->gate.failed_rollback_mask = 0u;
+#ifdef FX_CARD_PORT_INPUTS
+    atomic_store_explicit(&s->safe_format_off,
+                          (fs->gate.enabled_mask & Z63_GATE_BIT_SAFE_FORMAT) ? 0u : 1u,
+                          memory_order_release);
+#endif
     atomic_store_explicit(&fs->gate.booted, 1u, memory_order_release);
     fs->gate.last_result = Z63_GATE_OK;
 }
@@ -336,6 +348,7 @@ int fx_z63_gate_set_master(FxPortState *s, int on) {
         fs->gate.failed_rollback_mask = 0u;
         atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
         atomic_store_explicit(&fs->gate.master_on, 0u, memory_order_release);
+        /* Fail-closed: leave s->safe_format_off unchanged so card format protection stays active. */
         fx_z63_module_services_stop_all();
         if (atomic_load_explicit(&fs->font.font_active, memory_order_acquire) ||
             (fs->gate.armed_mask & Z63_GATE_BIT_ZH_FONT)) {
@@ -391,6 +404,11 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
             fs->font.autoload_done = 0u;
         }
     }
+#ifdef FX_CARD_PORT_INPUTS
+    if (id_code == Z63_FEATURE_SAFE_FORMAT) {
+        atomic_store_explicit(&s->safe_format_off, on ? 0u : 1u, memory_order_release);
+    }
+#endif
     atomic_store_explicit(&fs->gate.dirty, 1u, memory_order_release);
     fx_z63_gate_publish_setting(fs, id_code, on ? 1u : 0u);
     return Z63_GATE_OK;
@@ -401,6 +419,11 @@ int fx_z63_gate_restore_factory(FxPortState *s) {
     if (!fs) return Z63_GATE_ERR_INVALID;
     fs->gate.enabled_mask = Z63_GATE_DEFAULT_MASK;
     fs->gate.failed_rollback_mask = 0u;
+#ifdef FX_CARD_PORT_INPUTS
+    atomic_store_explicit(&s->safe_format_off,
+                          (Z63_GATE_DEFAULT_MASK & Z63_GATE_BIT_SAFE_FORMAT) ? 0u : 1u,
+                          memory_order_release);
+#endif
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
     atomic_store_explicit(&fs->gate.master_on, 1u, memory_order_release);
     fs->font.autoload_done = 0u;

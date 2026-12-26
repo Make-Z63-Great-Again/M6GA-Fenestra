@@ -25,4 +25,33 @@ enum {
 
 #define Z63_FONT_REL_PATH "FONTS\\ZH_CN.HIF"
 
+/* Verified Nikon Z6III C2.01 remote-key event entry points and runtime words
+ * (matched against host/z63_debug_preimages.py). Checked before every remote
+ * key injection and UI navigation; any mismatch forces fail-closed refusal. */
+#define Z63_C201_DEBUG_EVENT_GROUP_FN UINT64_C(0x403eddf0)
+#define Z63_C201_DEBUG_EVENT_SET_FN   UINT64_C(0x403edebc)
+#define Z63_C201_CARD_MKDIR_FN        UINT64_C(0x402e68cc)
+
+#define Z63_C201_DEBUG_RUNTIME_CHECKS(X) \
+    X(0x403eddf0u, 0xd281b500u); \
+    X(0x403eddf4u, 0xf2a06840u); \
+    X(0x403eddf8u, 0xf2c00140u); \
+    X(0x403eddfcu, 0xf2e00000u); \
+    X(0x403edebcu, 0xf9400000u); \
+    X(0x403edec0u, 0xb4000040u); \
+    X(0x403edec4u, 0x142511b7u); \
+    X(0x403edec8u, 0xd65f03c0u); \
+    X(0x40d325a0u, 0xf81e0ffeu); \
+    X(0x40d325a4u, 0xa9014ff4u); \
+    X(0x40d325a8u, 0x2a0103f3u); \
+    X(0x40d325acu, 0xaa0003f4u); \
+    X(0x4017ffc4u, 0xa9bc67feu); \
+    X(0x4017ffc8u, 0xa9015ff8u); \
+    X(0x4017ffccu, 0xa90257f6u); \
+    X(0x4017ffd0u, 0xa9034ff4u); \
+    X(0x40180184u, 0xa9bc67feu); \
+    X(0x40180188u, 0xa9015ff8u); \
+    X(0x4018018cu, 0xa90257f6u); \
+    X(0x40180190u, 0xa9034ff4u)
+
 #endif
