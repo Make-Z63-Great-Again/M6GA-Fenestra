@@ -143,7 +143,6 @@ void fx_z63_module_services_tick(void) {
     fx_z63_grid_tick();
     fx_z63_shutter_tick();
     fx_z63_gyro_tick();
-    fx_z63_nlog_nr_tick();
     fx_z63_rewrite_tick();
 #if FX_Z63_SERVICE_COUNT
     if (!fx_z63_port_master_on() || !fx_z63_app_ready()) return;

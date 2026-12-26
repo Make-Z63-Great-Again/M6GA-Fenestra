@@ -4,6 +4,7 @@
 #include "z63_features.h"
 #include "module_services/registry.h"
 #include "module_services/port_abi/port_r3d_ne.h"
+#include "module_services/port_abi/port_nlog_nr.h"
 #include "module_services/opengate_glue.h"
 #include "native_menus/video_native_pages.h"
 #include "native_menus/imenu_strip.h"
@@ -368,8 +369,9 @@ static void z63_on_loader_tick(FxPortState *s) {
         }
     }
     if (fx_startup_service_shutting_down(startup)) return;
-    /* Master-off can detach R3D while the recorder is still finishing. */
+    /* Detaching during a recording can defer both restores past master-off. */
     fx_z63_r3d_ne_tick();
+    fx_z63_nlog_nr_tick();
     if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         if (fs->gate.retry_ticks) --fs->gate.retry_ticks;
         else {

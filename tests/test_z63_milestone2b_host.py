@@ -393,7 +393,8 @@ void fx_z63_font_autoload(FxPortState *s) { ++font_calls; fx_z63_fs(s)->font.aut
 void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
-static uint32_t r3d_ticks;
+static uint32_t r3d_ticks, nr_ticks;
+void fx_z63_nlog_nr_tick(void) { ++nr_ticks; }
 void fx_z63_r3d_ne_tick(void) { ++r3d_ticks; }
 void fx_z63_opengate_init(FxZ63FeatureState *fs) { assert(fs); }
 void fx_z63_opengate_tick(void) {}
@@ -537,9 +538,10 @@ int main(void) {
     assert(font_calls == 1 && video_calls == 1 && photo_calls == 2);
 
     atomic_store(&fs->gate.master_on, 0u);
-    uint32_t before = r3d_ticks;
+    uint32_t before = r3d_ticks, nr_before = nr_ticks;
     fx_z63_feature_hooks.on_loader_tick(&st);
     assert(r3d_ticks == before + 1u);
+    assert(nr_ticks == nr_before + 1u);
     assert(!fx_z63_feature_hooks.module_subdir(&st));
     assert(!fx_z63_feature_hooks.module_subdir(&st));
     assert(dir_opens == 1 && dir_closes == 0);

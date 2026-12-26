@@ -25,7 +25,6 @@ const FxZ63ModuleService fx_z63_legacy_tone_service = { .call = stub_ms_call, .s
 const FxZ63ModuleService fx_z63_video_photo_log_service = { .call = stub_ms_call, .stop = stub_ms_stop };
 void fx_z63_burst_c40_shutdown(void) {}
 void fx_z63_gyro_tick(void) {}
-void fx_z63_nlog_nr_tick(void) {}
 void fx_z63_ai_native_stop(void) {}
 void fx_z63_monitor_native_stop(void) {}
 void fx_z63_photo_native_stop(void) {}
