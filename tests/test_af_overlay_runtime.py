@@ -31,6 +31,9 @@ class AfOverlayRuntimeTests(unittest.TestCase):
                                 '-o', Path(tmp) / (name + '.o')], check=True)
             exe = Path(tmp) / ('af.exe' if os.name == 'nt' else 'af')
             subprocess.run([*flags, '-I', plugin / 'include', Path(__file__).with_name('af_overlay_runtime.c'),
+                            Path(__file__).with_name('af_overlay_stubs.c'),
+                            '-I', ROOT / 'src/platform/common', MS.parent / 'z63_menu_svc.c',
+                            MS.parent / 'z63_ext_gate.c', MS.parent / 'z63_menu_text.c',
                             ROOT / 'src/memory.c', ROOT / 'src/native_menu.c', *(MS / s for s in sources),
                             *(plugin / 'src' / s for s in ('module.c', 'af_codec_gate_core.c', 'af_overlay_menu.c',
                                                           'af_overlay_policy.c', 'af_overlay_scene.c', 'af_text.c')),

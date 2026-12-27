@@ -2,12 +2,12 @@
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
-#include "services.h"
 #include "fenestra_module.h"
 #include "fenestra_worker_pace.h"
 #include "recording_state.h"
 #include "platform/common/port_state.h"
-#include "z63_ext_abi.h"
+#include "z63_features.h"
+#include "af_text.h"
 #include "af_overlay_addrs.h"
 #include "af_firmware.h"
 #include "ms_addrs.h"
@@ -17,38 +17,27 @@
 
 int fenestra_module_entry(const FxModuleServices *);
 
-/* The dispatcher also references unrelated devices. */
-#define fx_z63_af_overlay_service unused_af_stub
-#include "z63_extra_service_stubs.h"
-#undef fx_z63_af_overlay_service
-#define UNUSED_SERVICE(n) const FxZ63ModuleService fx_z63_##n##_service = {0}
-UNUSED_SERVICE(language); UNUSED_SERVICE(grid); UNUSED_SERVICE(shutter_sound);
-UNUSED_SERVICE(orientation); UNUSED_SERVICE(power_status); UNUSED_SERVICE(highlight);
-UNUSED_SERVICE(prefer); UNUSED_SERVICE(ui_theme); UNUSED_SERVICE(record_sound);
-UNUSED_SERVICE(photo_finish); UNUSED_SERVICE(photo_log); UNUSED_SERVICE(stabilizer);
-UNUSED_SERVICE(h265_rate); UNUSED_SERVICE(prores_grade); UNUSED_SERVICE(module_memory);
-void fx_z63_stabilizer_tick(void) {}
-void fx_z63_grid_tick(void) {}
-void fx_z63_shutter_tick(void) {}
-void fx_z63_rewrite_tick(void) {}
-void fx_z63_rewrite_shutdown(void) {}
-void fx_z63_stabilizer_layer(const void *p) { (void)p; }
-
 static FxPortState port;
-static uint8_t feature, ready, master = 1, movie, one = 1;
+static FxZ63FeatureState fs;
+static uint8_t ready, movie, one = 1;
 static uint32_t settings, reads, submits, change_crop;
 static uint64_t clock_ticks;
-FxPortState *fx_port_state(void) { port.feature_state = &feature; return &port; }
+FxPortState *fx_port_state(void) { return &port; }
 int fx_z63_app_ready(void) { return ready; }
 int fx_card_port_boot_aborted(void) { return 0; }
-int fx_z63_port_master_on(void) { return master; }
-struct FxZ63FeatureState;
-int fx_z63_gate_get_feature(struct FxZ63FeatureState *fs, uint32_t id) {
-    assert(fs == port.feature_state && id == Z63_FEATURE_AF_SUBJECT_OVERLAY);
-    return feature;
-}
+_Atomic uint32_t fx_port_media_lost;
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return 0; }
+uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { (void)w; return 0; }
+uint32_t fx_port_worker_error(const FxPortModuleWorker *w) { (void)w; return 0; }
+void *fx_port_allocate(uint32_t n) { (void)n; assert(0); return 0; }
+void fx_port_release(void *p) { (void)p; assert(0); }
+void fx_z63_font_detach(FxPortState *s) { (void)s; assert(0); }
+int fx_z63_opengate_can_toggle(void) { return 0; }
+FxPtp *fx_port_core_ptp(FxPortState *s) { (void)s; return 0; }
+void fx_ptp_enable(FxPtp *p, int on) { (void)p; assert(!on); }
+void fx_linux_revoke(void) {}
 uint32_t fx_test_z63_af_overlay_stock_setting_get(uint32_t key) {
-    assert(ready && feature && master);
+    assert(ready && fx_z63_af_overlay_allowed());
     ++settings;
     switch (key) {
     case Z63_AF_OVL_FOCUS_KEY: return 2;
@@ -129,7 +118,8 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
 static FxServiceExchange ex;
 static FxServiceModule api;
 static FxPlatformOwner af = {.owner = 1, .generation = 2}, other = {.owner = 2, .generation = 1};
-static uint64_t cookie[FX_Z63_MS_END];
+enum { MENU = FX_Z63_MS_END, GATE };
+static uint64_t cookie[GATE + 1];
 static FxResult resource(FxPlatformOwner *o, uint32_t id, uint32_t op, uint64_t token, uint64_t *c,
                          FxServiceRequest *q, FxServiceReply *r) {
     FxNamedBinding binding = {.bytes = id};
@@ -149,15 +139,22 @@ static void dispatch(void) {
     uint32_t id = (uint32_t)q->arg[1];
     if (q->arg[0] == FX_BIND_OPEN) {
         const char *name = (const char *)q->data;
-        if (!strcmp(name, "z63.menu")) { r->result = FX_CAPABILITY; return; }
-        if (!strcmp(name, FX_Z63_AF_OVERLAY_BINDING)) id = FX_Z63_MS_AF_OVERLAY;
+        if (!strcmp(name, FX_Z63_MENU_BINDING)) id = MENU;
+        else if (!strcmp(name, FX_Z63_GATE_BINDING)) id = GATE;
+        else if (!strcmp(name, FX_Z63_AF_OVERLAY_BINDING)) id = FX_Z63_MS_AF_OVERLAY;
         else if (!strcmp(name, SUBJECTS_NAME)) id = FX_Z63_MS_AF_SUBJECTS;
         else { assert(!strcmp(name, "camera.display.scene")); id = FX_Z63_MS_DISPLAY_SCENE; }
         r->value[0] = id;
     }
-    assert(id && id < FX_Z63_MS_END);
+    assert(id && id <= GATE);
     const uint32_t op = q->arg[0] == FX_BIND_OPEN ? FX_RESOURCE_ATTACH :
                         q->arg[0] == FX_BIND_CLOSE ? FX_RESOURCE_DETACH : FX_RESOURCE_CALL;
+    if (id == MENU || id == GATE) {
+        if (op == FX_RESOURCE_ATTACH) assert(q->arg[1] == 1 && !cookie[id]);
+        r->result = (id == MENU ? fx_z63_menu_resource : fx_z63_gate_resource)(
+            0, op, 0, &af, id, &cookie[id], q, r);
+        return;
+    }
     if (op == FX_RESOURCE_CALL && id == FX_Z63_MS_AF_SUBJECTS) {
         assert(q->arg[2] == SUBJECTS_LOOK); ++reads;
         if (change_crop) live_window[1] = 50;
@@ -218,6 +215,26 @@ static void run_for(unsigned ms) {
     const uint64_t end = api.time_ms + ms;
     while (api.time_ms < end) step(1);
 }
+static void check_text(unsigned on) {
+    _Static_assert(Z63_TEXT_BASE + 58 == 3369 && Z63_TEXT_M2_BASE + 8 * Z63_TEXT_M2_STRIDE + 1 == 3424,
+                   "C2.01 AF and menu2 text slots");
+    const unsigned slots[] = {on, 2, 3 + on, 6 - on, 7};
+    const uint16_t *text;
+    uint32_t bytes;
+    for (unsigned lang = 0; lang < 2; ++lang) {
+        const AfTextEntry *entries = af_text_entries(lang, 0);
+        for (unsigned i = 0; i < 5; ++i) {
+            const uint16_t *want = entries[slots[i]].text;
+            unsigned n = 0;
+            while (want[n]) ++n;
+            assert(fx_z63_lookup_text_lang(&port, lang ? 9 : 0, 3369 + i, &text, &bytes));
+            assert(bytes == 2 * n && !memcmp(text, want, bytes));
+        }
+    }
+    /* The old base is the help string of the ninth live menu2 slot. */
+    assert(fx_z63_lookup_text_lang(&port, 0, 3424, &text, &bytes));
+    assert(bytes && text == fs.menu2.slots[8].help[0]);
+}
 static void check_box(void) {
     /* (160 - 40, 120 - 50) on 320x240 projects to (384,198) on 1024x682. */
     assert(fx_z63_af_overlay_selected() && api.time_ms - last_submit < 500);
@@ -257,6 +274,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(cadence, "worker")) paced = 1;
     else assert(!strcmp(cadence, "33") && period == 33);
     init_memory();
+    port.feature_state = &fs;
+    fx_z63_gate_init(&fs);
+    for (unsigned i = 0; i < 8; ++i) fs.menu2.slots[i].in_use = 1;
     api.base = (FxModuleServices){.abi = FX_ABI, .bytes = sizeof api};
     api.service_abi = FX_SERVICE_ABI; api.owner = af.owner; api.generation = af.generation;
     api.capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING; api.exchange = &ex;
@@ -264,8 +284,23 @@ int main(int argc, char **argv) {
     assert(!fx_z63_af_overlay_request(1) && !settings && !reads);
     ready = 1; run_for(400);
     assert(!fx_z63_af_overlay_request(1) && !settings && !reads);
-    feature = 1; run_for(400);
+    FxZ63Menu2Slot *row = &fs.menu2.slots[8];
+    check_text(0);
+    assert(row->in_use && row->gate_code == Z63_FEATURE_AF_SUBJECT_OVERLAY && !row->value);
+    row->value = 1;
+    fx_z63_menu2_push_event(row, 1, 1);
+    run_for(500);
+    assert(row->value && fx_z63_af_overlay_allowed());
     assert(!reads && !submits);
+    if (paced && argc > 2) {
+        assert(!fx_z63_gate_set_master(&port, 0));
+        run_for(1200);
+        assert(!fx_z63_af_overlay_allowed() && !cookie[FX_Z63_MS_AF_OVERLAY]);
+        assert(!fx_z63_gate_set_master(&port, 1));
+        run_for(1800);
+        assert(row->in_use && row->value && fx_z63_af_overlay_allowed());
+        check_text(0);
+    }
 
     /* Another client already owns a scene and one of the two readers. */
     const uint32_t ds = FX_Z63_MS_DISPLAY_SCENE, sub = FX_Z63_MS_AF_SUBJECTS;
@@ -295,15 +330,20 @@ int main(int argc, char **argv) {
         draw(); /* The original selection must recover without a second ON. */
     }
     steady(12000);
+    check_text(1);
     assert(resource(&other, sub, FX_RESOURCE_ATTACH, 83, &extra, 0, 0) == FX_BUSY);
-    feature = 0; step(1);
+    assert(!fx_z63_gate_set_feature(&port, Z63_FEATURE_AF_SUBJECT_OVERLAY, 0));
+    step(1);
     assert(!alpha[198 * WIDTH + 384] && alpha[10 * WIDTH + 10] == DS_ALPHA);
     run_for(400);
     assert(!cookie[ds] && !cookie[sub] && !fx_z63_af_overlay_selected());
     assert(resource(&other, sub, FX_RESOURCE_ATTACH, 83, &extra, 0, 0) == FX_OK);
     assert(resource(&other, sub, FX_RESOURCE_DETACH, 83, &extra, 0, 0) == FX_OK);
     assert(resource(&af, sub, FX_RESOURCE_CALL, 82, &sc, &q, &r) == FX_STALE);
-    feature = 1; enable(); steady(3000);
+    assert(!row->value);
+    assert(!fx_z63_gate_set_feature(&port, Z63_FEATURE_AF_SUBJECT_OVERLAY, 1));
+    enable(); steady(3000);
+    assert(row->value);
     movie = 1; step(1);
     assert(!alpha[198 * WIDTH + 384] && !fx_z63_af_overlay_selected());
     run_for(400); movie = 0; enable(); steady(3000);
@@ -321,7 +361,24 @@ int main(int argc, char **argv) {
     api.time_ms += 500; enable(); steady(3000);
     assert(fx_z63_af_overlay_request(0));
     assert(!alpha[198 * WIDTH + 384] && alpha[10 * WIDTH + 10] == DS_ALPHA);
-    run_for(400); enable(); steady(3000);
+    run_for(400);
+    /* Lose a live menu2 handle while the AF service still owns its native menu. */
+    const FxZ63MenuHandle handle = {9, 0};
+    q = (FxServiceRequest){.bytes = sizeof handle};
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UNREGISTER;
+    memcpy(q.data, &handle, sizeof handle);
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &af, MENU, &cookie[MENU], &q, &r) == FX_OK);
+    assert(!row->in_use);
+    run_for(2000);
+    assert(row->in_use && row->value && row->gate_code == Z63_FEATURE_AF_SUBJECT_OVERLAY);
+    for (unsigned on = 0; on < 2; ++on) {
+        row->value = on;
+        fx_z63_menu2_push_event(row, 1, on);
+        run_for(600);
+        assert(row->value == on && fx_z63_af_overlay_allowed() == (int)on);
+        assert(!fx_z63_af_overlay_selected());
+    }
+    enable(); steady(3000);
     api.event = FX_EVENT_STOP; step(16);
     assert(!alpha[198 * WIDTH + 384] && !cookie[ds] && !cookie[sub]);
     assert(alpha[10 * WIDTH + 10] == DS_ALPHA);
