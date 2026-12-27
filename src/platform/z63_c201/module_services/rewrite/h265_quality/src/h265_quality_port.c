@@ -87,7 +87,10 @@ static uint32_t contact_failure(void) {
     if (!fx_z63_service_master_allowed() || !video_recorder_ready() || !rwhq_port_hook_installed())
         return RWHQ_REASON_NO_HOOK;
     if (rw_read32(RWHQ_FW_BUFFER_CALL) != RWHQ_FW_BUFFER_CALL_WORD ||
-        rw_read32(RWHQ_FW_ENCODER_CALL) != RWHQ_FW_ENCODER_CALL_WORD) return RWHQ_REASON_CONTENT;
+        rw_read32(RWHQ_FW_ENCODER_CALL) != RWHQ_FW_ENCODER_CALL_WORD ||
+        rw_read32(RWHQ_FW_PREFLIGHT_LOAD) != RWHQ_FW_PREFLIGHT_LOAD_WORD ||
+        rw_read32(RWHQ_FW_CONFIG_LOAD) != RWHQ_FW_CONFIG_LOAD_WORD ||
+        rw_read32(RWHQ_FW_CHANNEL_COPY) != RWHQ_FW_CHANNEL_COPY_WORD) return RWHQ_REASON_CONTENT;
     return RWHQ_REASON_NONE;
 }
 
