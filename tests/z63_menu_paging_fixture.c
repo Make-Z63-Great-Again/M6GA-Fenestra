@@ -7,7 +7,6 @@
 #include "src/platform/z63_c201/z63_features.h"
 #include "src/platform/z63_c201/native_menus/native_page_override.h"
 #include "src/platform/z63_c201/native_menus/menu2_projection.h"
-#include "src/platform/z63_c201/native_menus/release_mode.h"
 
 #ifdef FX_CARD_PORT_INPUTS
 #define SYSTEM_BUILTINS 3u
@@ -101,7 +100,6 @@ int fx_z63_nlog_nr_menu_level(uint32_t owner, uint32_t generation, uint32_t *lev
     return fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_NLOG_NR);
 }
 int fx_z63_nlog_nr_apply(uint32_t level) { g_requested = level; return 0; }
-static FxNativePage g_release;
 static FxNativePage g_stock_setup;
 #define CUSTOM_ID 0x3a5u
 #define MOCK_PAGES (11u + Z63_DYNAMIC_PAGE_MAX + 3u)
@@ -123,7 +121,6 @@ static int find_mock_native(uint32_t id) {
 }
 
 FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
-    if (group == 2u && id == Z63_PAGE_RELEASE_MODE) return &g_release;
     if (group == 2u && id == FX_PORT_SETUP_ID) return &g_stock_setup;
     if (group == 2u || group == 1u || group == 3u || group == 15u) {
         int idx = find_mock_native(id);
@@ -767,10 +764,9 @@ static void test_static_switches(void) {
         {"pixshift", "pixel_shift", 1}, {"cfgmenu", "cfgmenu", 4}, {"safefmt", "safe_format", 4},
         {"dbgbrdg", "debug_bridge", 19}, {"afoverly", "af_subject_overlay", 3},
         {"gridunlk", "grid_unlock", 18}, {"nrawtier", "nraw_tier", 2},
-        {"burstc40", "burst_c40", 1},
     };
-    uint8_t rows[8][384] = {0};
-    for (unsigned i = 0; i < 8; ++i) {
+    uint8_t rows[7][384] = {0};
+    for (unsigned i = 0; i < 7; ++i) {
         strcpy((char *)rows[i], cases[i].stem);
         snprintf((char *)rows[i] + 16, 32, "%s%s", i == 4 ? "" : "org.m6ga.", cases[i].key);
         strcpy((char *)rows[i] + 48, cases[i].key);
@@ -779,12 +775,12 @@ static void test_static_switches(void) {
     }
     uint64_t launch = UINT64_MAX;
     rows[6][48] = 'X';
-    assert(fx_z63_install_switches(&g_port, *rows, 8, &launch) == FX_INTEGRITY);
+    assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_INTEGRITY);
     assert(!g_fs.menu2.catalog_count && !g_fs.menu2.slots[0].in_use);
     rows[6][48] = 'n';
     g_fs.gate.enabled_mask = UINT64_C(0x01dfffff);
     g_fs.gate.master_only = 1u;
-    assert(fx_z63_install_switches(&g_port, *rows, 8, &launch) == FX_OK && !launch);
+    assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_OK && !launch);
     assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK);
     g_fs.gate.master_only = 0u;
     int handled = 0;
@@ -799,12 +795,9 @@ static void test_static_switches(void) {
     assert(!g_fs.gate.dev_mode && fx_z63_gate_safe_format(&g_port, 0));
     g_fs.gate.enabled_mask |= (UINT64_C(1) << 45) | (UINT64_C(1) << 7) | 2u;
     g_fs.gate.master_on = 0;
-    assert(fx_z63_install_switches(&g_port, *rows, 8, &launch) == FX_OK && !launch);
+    assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_OK && !launch);
     g_fs.gate.master_on = 1;
-    g_fs.gate.enabled_mask |= UINT64_C(1) << 34; /* Old C60 divider is unrelated. */
-    assert(fx_z63_install_switches(&g_port, *rows, 8, &launch) == FX_OK && launch == 0x60u);
-    g_fs.gate.enabled_mask |= UINT64_C(1) << 54;
-    assert(fx_z63_install_switches(&g_port, *rows, 8, &launch) == FX_OK && launch == 0xe0u);
+    assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_OK && launch == 0x60u);
     memset(rows, 0, sizeof(rows));
     assert(g_fs.menu2.slots[6].title[0][0] == 'T' && g_fs.menu2.slots[6].help[0][0] == 'H');
     FxZ63Menu2Slot *shown[3];
@@ -1587,69 +1580,7 @@ static void test_dynamic_limits_and_static_mix(void) {
     fx_z63_menu_svc_free(&g_fs);
 }
 
-static void test_release_page(void) {
-    setup_common();
-    static const uint32_t ids[] = {0x2e11,0x2e12,0x2e13,0x2e14,0x2ece,0x2e15,0x2ea7,0x2ea8,0x2e16};
-    static const uint16_t nav[] = {0x2ab,0x2ac,0x2b0,0x2b1,0x2b2,0x2b3,0x2b8,0x2ca,
-                                   0x2cb,0x2cc,0x2cd,0x2db,0x2ae,0x338,0x3f2};
-    FxNativeRow rows[9] = {0};
-    FxNativeEvent actions[9][15] = {0};
-    uintptr_t events[9];
-    for (unsigned i=0; i<9; ++i) {
-        rows[i].word[6] = ids[i];
-        events[i] = (uintptr_t)actions[i];
-        for (unsigned j=0; j<15; ++j) {
-            actions[i][j].event = nav[j];
-            actions[i][j].callback = j==5 || j==6 || j==11 ? 100+i : j;
-        }
-    }
-    FxNativeDescriptor d = {.flags=0x80001008u, .rows=(uintptr_t)rows,
-        .events=(uintptr_t)events, .count=9, .header=1};
-    g_release = (FxNativePage){.identity=0x008d0002u, .descriptor=(uintptr_t)&d, .selected=6};
-    int handled = 0;
-    assert(!fx_z63_lookup_page(&g_port, 2, Z63_PAGE_RELEASE_MODE, &handled));
-    put_slot(0, FX_Z63_MENU_PLACE_OWN_PAGE, 9, FX_Z63_MENU2_CONTROL_STATUS, 0, 1);
-    put_slot(1, FX_Z63_MENU_PLACE_NATIVE_RELEASE, 9, FX_Z63_MENU2_CONTROL_SUBPAGE, 0, 1);
-    strcpy(g_fs.menu2.slots[0].id, "burstc40.mode");
-    strcpy(g_fs.menu2.slots[1].id, "burstc40.page");
-    g_fs.menu2.slots[0].enabled = 0;
-    atomic_store(&g_fs.gate.master_on, 0u);
-    assert(!fx_z63_lookup_page(&g_port, 2, Z63_PAGE_RELEASE_MODE, &handled));
-    atomic_store(&g_fs.gate.master_on, 1u);
-    g_fs.menu2.slots[0].generation++;
-    assert(!fx_z63_lookup_page(&g_port, 2, Z63_PAGE_RELEASE_MODE, &handled));
-    g_fs.menu2.slots[0].generation--;
-    for (int k=0; k<4; ++k) {
-        static const unsigned enter[] = {5,6,9,11};
-        FxNativePage *p = fx_z63_lookup_page(&g_port, 2, Z63_PAGE_RELEASE_MODE, &handled);
-        assert(handled && p && p->selected == 7 && find_text_row(p, slot_text(1)) == 6);
-        g_current = p;
-        p->selected = 6;
-        assert(fx_z63_lookup_page(&g_port, 2, Z63_PAGE_RELEASE_MODE, &handled) == p && p->selected == 6);
-        const FxNativeEvent *e = &g_fs.release_storage->actions[enter[k]];
-        assert(e->next == Z63_PAGE_OWN && ((uint32_t (*)(void *))e->callback)(0) == 1);
-        assert(g_fs.menu2.own_page_owner == 9 && g_fs.release_storage->events[7] == events[6]);
-        FxNativePage *own = fx_z63_lookup_page(&g_port, 2, e->next, &handled);
-        prepare_page(own, 0x111u);
-        uint32_t title;
-        memcpy(&title, g_fs.own_menu.header + 68, sizeof(title));
-        assert(title == slot_text(1) && find_text_row(own, slot_text(0)) == 0);
-        assert(g_fs.menu2.own_origin == g_release.identity);
-        int enabled = 1;
-        fx_z63_row_value(&g_port, own, Z63_ROW_M2_BASE, &enabled, &handled);
-        assert(handled && !enabled && g_release.selected == 6 && d.count == 9);
-        check_back(own, &g_release);
-        g_current = own;
-    }
-    g_fs.menu2.slots[1].in_use = 0;
-    assert(!fx_z63_lookup_page(&g_port, 2, Z63_PAGE_RELEASE_MODE, &handled));
-    fx_z63_menu_svc_free(&g_fs);
-    assert(!g_fs.release_storage);
-    g_release = (FxNativePage){0};
-}
-
 int main(void) {
-    test_release_page();
     test_static_switches();
     test_128_rows_with_builtins();
     test_dirty_hidden_and_row_values();

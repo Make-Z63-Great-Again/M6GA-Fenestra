@@ -251,7 +251,6 @@ typedef struct FxZ63FeatureState {
     FxZ63CallbackSlot callbacks[Z63_CALLBACK_SLOTS];
     FxZ63FileSlot files[Z63_FILE_SLOTS];
     FxNativeMenu cat_menus[7];
-    struct FxZ63ReleaseStorage *release_storage;
     FxNativeMenu own_menu;
     FxNativeMenu list_menu;
     FxNativeMenu about_menu;

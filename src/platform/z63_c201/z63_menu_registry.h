@@ -25,7 +25,7 @@ enum { Z63_GATE_DESQ_INDEX = 42, Z63_GATE_FN3_INDEX = 44, Z63_GATE_VIDRATE_INDEX
     (1u << FX_Z63_MENU_PLACE_NATIVE_AF_ROW) | \
     (1u << FX_Z63_MENU_PLACE_CAT_ASSIST) | \
     (1u << FX_Z63_MENU_PLACE_CAT_DEBUG) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_OTHER) | (1u << FX_Z63_MENU_PLACE_NATIVE_RELEASE))
+    (1u << FX_Z63_MENU_PLACE_CAT_OTHER))
 
 static inline int id_eq(const char *a, const char *b) {
     for (uint32_t i = 0u; i < FX_Z63_MENU2_ID_BYTES; ++i) {

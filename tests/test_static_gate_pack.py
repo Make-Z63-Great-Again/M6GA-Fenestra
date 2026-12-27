@@ -112,8 +112,7 @@ class StaticGatePackTests(unittest.TestCase):
             path.write_text(json.dumps({**second, **{k: first[k] for k in keys}}), encoding="utf-8")
             self.pack("--static-gates", fail=True)
 
-    def test_static_deployment_includes_status_page_sound_and_initial_fn3_config(self):
-        self.module("burstc40", "burst_c40")
+    def test_static_deployment_includes_sound_and_initial_fn3_config(self):
         self.module("shutter", "shutter")
         self.module("fn3", "fn3")
         stage = self.folder / "PLUGINS"
@@ -130,7 +129,7 @@ class StaticGatePackTests(unittest.TestCase):
         (self.folder / wav).parent.mkdir()
         (self.folder / wav).write_bytes(b"sample")
         raw = self.pack(*args)
-        self.assertEqual(struct.unpack_from("<I", raw, 16)[0], 3)
+        self.assertEqual(struct.unpack_from("<I", raw, 16)[0], 2)
         sound = self.out.parent / wav
         config = self.out.parent / "FN3.CFG"
         self.assertEqual(sound.read_bytes(), b"sample")

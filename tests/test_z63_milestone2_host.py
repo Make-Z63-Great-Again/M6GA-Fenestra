@@ -432,8 +432,6 @@ static void test_menu2(void) {
     assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_CAT_ASSIST)) != 0u);
     assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_CAT_DEBUG)) != 0u);
 
-    assert((a.value[0] & (1u << FX_Z63_MENU_PLACE_NATIVE_RELEASE)) != 0u);
-
     /* REGISTER 488 B */
     FxZ63Menu2Row row;
     memset(&row, 0, sizeof(row));
@@ -619,20 +617,6 @@ static void test_menu2(void) {
     r_extra.option_count = 1u;
     memcpy(q.data, &r_extra, sizeof(r_extra));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
-
-    /* The dedicated release slot is a page link, never a stock-speed toggle. */
-    r_extra.place = FX_Z63_MENU_PLACE_NATIVE_RELEASE;
-    r_extra.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
-    memcpy(q.data, &r_extra, sizeof(r_extra));
-    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_ARGUMENT);
-    strcpy(r_extra.id, "burstc40.page");
-    r_extra.control = FX_Z63_MENU2_CONTROL_TOGGLE;
-    memcpy(q.data, &r_extra, sizeof(r_extra));
-    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_ARGUMENT);
-    r_extra.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
-    memcpy(q.data, &r_extra, sizeof(r_extra));
-    assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
-    assert(g_fs.menu2.slots[a.value[0]-1u].place == FX_Z63_MENU_PLACE_NATIVE_RELEASE);
 
     /* DETACH cleans up slots & frees list buffer */
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 99u, &cookie, 0, 0) == FX_OK);

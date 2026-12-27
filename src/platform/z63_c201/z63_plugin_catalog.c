@@ -21,7 +21,6 @@ static int boot_bit(const uint8_t *row) {
         {"guide", "guide", 46}, {"hlrange", "hlrange", 47}, {"langsw", "lang_switch", 48},
         {"photlook", "photo_look", 49}, {"recfx", "recfx", 50}, {"theme", "theme", 51},
         {"vidrate", "vidrate", Z63_GATE_VIDRATE_INDEX}, {"vorient", "vorient", 53},
-        {"burstc40", "burst_c40", 54}, /* Status page only. Never reuse the C60 divider bit (34). */
     };
     const char *feature = (const char *)row + 16u;
     for (uint32_t i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {

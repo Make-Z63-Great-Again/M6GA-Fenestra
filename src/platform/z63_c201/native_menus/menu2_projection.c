@@ -1,5 +1,4 @@
 #include "menu2_projection.h"
-#include "release_mode.h"
 #include "menu3_projection.h"
 #include "menu3_registry.h"
 #include "../module_services/port_abi/port_nlog_nr.h"
@@ -11,6 +10,15 @@
 #include "fenestra_memory.h"
 
 #define Z63_SOUND_PAGE_ID 0x2efu
+#define Z63_DYNAMIC_ROW_CAP 64u
+#define Z63_DYNAMIC_EXTRA_MAX 8u
+
+typedef struct Z63DynamicPage {
+    Z63ProjectedPage projected;
+    uintptr_t events[Z63_DYNAMIC_ROW_CAP];
+    FxNativeRow rows[Z63_DYNAMIC_ROW_CAP];
+} Z63DynamicPage;
+
 typedef struct {
     uint32_t page_id, place0, place1;
     uint16_t pool_off, pool_cap;
@@ -156,7 +164,6 @@ int fx_z63_projection_enabled(FxZ63FeatureState *fs, const FxNativePage *page,
     if (fx_z63_m3_proj_enabled && fx_z63_m3_proj_enabled(row_id, enabled)) return 1;
     uint32_t slot = row_id - Z63_ROW_M2_BASE, link;
     if (slot >= Z63_MENU2_SLOTS) return 0;
-    if (release_enabled(fs, page, slot, enabled)) return 1;
     int np = native_page_index(fs, page);
     if (np < 0) return 0;
     (void)native_row_state(fs, np, slot, enabled, &link);
@@ -530,8 +537,7 @@ FxNativePage *fx_z63_project_menu_page(FxPortState *s, uint32_t group, uint32_t 
     if ((group == 2u && id == Z63_PNP_PAGE_SDR_ID) || ((group != 2u || id != FX_PORT_SETUP_ID) &&
         !atomic_load_explicit(&fs->gate.master_on, memory_order_acquire))) return ov;
     if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) return ov;
-    uint32_t slot = !ov && group == 2u && id == Z63_PAGE_RELEASE_MODE ? release_slot(fs) : Z63_MENU2_SLOTS;
-    FxNativePage *result = slot < Z63_MENU2_SLOTS ? project_release(fs, slot) : build_native_projected_page(s, fs, group, id, ov);
+    FxNativePage *result = build_native_projected_page(s, fs, group, id, ov);
     atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
     return result;
 }

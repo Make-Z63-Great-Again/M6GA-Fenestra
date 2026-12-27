@@ -160,7 +160,7 @@ def static_menu_entry(stem, doc, data):
     switch = doc.get("switch")
     menus = doc.get("menus")
     ext = menus.get("extensions_switch") if isinstance(menus, dict) else None
-    if (not isinstance(switch, dict) or switch.get("default") is not False
+    if (pid == "burst_c40" or not isinstance(switch, dict) or switch.get("default") is not False
             or not isinstance(ext, dict) or ext.get("control") != "toggle"):
         raise ValueError("expected a default-off extensions toggle")
     if (doc.get("id", pid) != pid or doc.get("file") != f"{pid}.wlm"

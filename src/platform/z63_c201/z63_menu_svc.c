@@ -9,8 +9,6 @@
 
 static int place_ok(const FxZ63Menu2Row *row) {
     uint32_t place = row->place;
-    if (place == FX_Z63_MENU_PLACE_NATIVE_RELEASE)
-        return row->control == FX_Z63_MENU2_CONTROL_SUBPAGE && id_eq(row->id, "burstc40.page");
     if (id_eq(row->id, "phototls.sdr"))
         return place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE &&
                row->control == FX_Z63_MENU2_CONTROL_CHOICE && row->option_count == 2u && row->value <= 1u;
@@ -66,10 +64,6 @@ void fx_z63_menu_svc_free(FxZ63FeatureState *fs) {
     if (!fs) return;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
         if (fs->menu2.slots[i].in_use) free_slot(fs, i);
-    if (fs->release_storage) {
-        fx_port_release(fs->release_storage);
-        fs->release_storage = 0;
-    }
     for (uint32_t i = 0u; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
         struct Z63DynamicPage *page = atomic_exchange(&fs->projection.dynamic[i], 0);
         if (page) fx_port_release(page);

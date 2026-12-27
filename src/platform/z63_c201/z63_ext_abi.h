@@ -55,7 +55,7 @@ enum z63_feature_code {
 #define Z63_GATE_RAW_PRECAPTURE_INDEX 38u
 #define Z63_GATE_NLOG_NR_INDEX 39u
 /* Only FXGT6 assigns boot preferences to previously untrusted high bits. */
-#define Z63_GATE_V6_MASK (UINT64_C(0x7fff) << 40)
+#define Z63_GATE_V6_MASK (UINT64_C(0x3fff) << 40)
 #define Z63_GATE_V5_MASK ((UINT64_C(1) << Z63_GATE_RAW_PRECAPTURE_INDEX) | \
                           (UINT64_C(1) << Z63_GATE_NLOG_NR_INDEX))
 #define Z63_GATE_VOLATILE_DEV_MASK (Z63_GATE_BIT_DEBUG_BRIDGE | Z63_GATE_BIT_CARD_WRITE)
@@ -138,7 +138,6 @@ enum {
     FX_Z63_MENU_PLACE_CAT_ASSIST,
     FX_Z63_MENU_PLACE_CAT_DEBUG,
     FX_Z63_MENU_PLACE_CAT_OTHER,
-    FX_Z63_MENU_PLACE_NATIVE_RELEASE,
     FX_Z63_MENU_PLACE_COUNT
 };
 /* Generic stock-page attachment encoded in FxZ63Menu2Row.place without ABI change:
