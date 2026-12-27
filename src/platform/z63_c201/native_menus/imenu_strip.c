@@ -4,6 +4,7 @@
  * All raw firmware hex addresses live solely in imenu_strip_addrs.h (R-ARCH-11).
  * All string tables are 2D char arrays: zero relocations in .data.rel.ro. */
 #include "imenu_strip_internal.h"
+#include "menu3_registry.h"
 #include "port_opengate.h"
 
 #include <stdatomic.h>
@@ -11,6 +12,7 @@
 
 __attribute__((weak)) extern int fx_z63_port_master_on(void);
 __attribute__((weak)) extern uint32_t fx_z63_recording_phase(void);
+#pragma weak fx_z63_menu3_dispatch_imenu
 
 typedef struct {
     uint16_t icons_high[Z63_IMENU_MAX_COUNT];
@@ -335,6 +337,8 @@ uint64_t fx_z63_imenu_apply(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
             if (fxi_im_og_from_slot(target - Z63_IMENU_STOCK_COUNT, &kind, &rate) &&
                 s_im_cbs.opengate_select)
                 (void)s_im_cbs.opengate_select(FX_Z63_OG_FILE_NRAW, kind, rate);
+            if (fx_z63_menu3_dispatch_imenu)
+                (void)fx_z63_menu3_dispatch_imenu(FX_Z63_M3_IMENU_VIDEO, target);
         } else if (s_im_cbs.opengate_clear) {
             s_im_cbs.opengate_clear();
         }

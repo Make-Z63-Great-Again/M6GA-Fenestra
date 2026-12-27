@@ -37,6 +37,8 @@
 #define Z63_ROW_LIST_NEXT   0x7f11u
 #define Z63_ROW_LIST_BACK   0x7f12u
 #define Z63_ROW_EMPTY       0x7f13u
+#define Z63_ROW_M3_BASE     0x7f20u
+#define Z63_M3_RENDER_SLOTS 30u
 #define Z63_LIST_PAGE_ITEMS 10u
 
 /* Feature text ID allocation inside [FX_PORT_TEXT_BASE + 26u .. + 26u + 960u). */
@@ -66,14 +68,23 @@
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
 #define Z63_TEXT_PHOTO_NATIVE_BASE (Z63_TEXT_BASE + 42u) /* 8 photo native labels: 42..49 */
 #define Z63_TEXT_HELP_BUILTIN_BASE (Z63_TEXT_BASE + 50u) /* 8 built-in row helps: 50..57 */
+#define Z63_TEXT_PLUGIN_COUNT (Z63_TEXT_BASE + 63u) /* 58..62 belong to AF. */
 #define Z63_MENU2_SLOTS       128u
 #define Z63_TEXT_M2_STRIDE    6u
 #define Z63_TEXT_M2_OFFSET    64u
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + Z63_TEXT_M2_OFFSET) /* 128 * 6 = 768 IDs: 64..831 */
 #define Z63_TEXT_LIST_OFFSET  (Z63_TEXT_M2_OFFSET + Z63_MENU2_SLOTS * Z63_TEXT_M2_STRIDE) /* 832 */
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + Z63_TEXT_LIST_OFFSET) /* 65 item labels: 832..896 */
-_Static_assert(Z63_TEXT_LIST_OFFSET + FX_Z63_MENU2_LIST_MAX <= Z63_MENU_TEXT_SLOTS,
+#define Z63_TEXT_VN_OFFSET    (Z63_TEXT_LIST_OFFSET + FX_Z63_MENU2_LIST_MAX) /* 897 */
+#define Z63_TEXT_VN_BASE      (Z63_TEXT_BASE + Z63_TEXT_VN_OFFSET) /* 3 labels: S-Log3, Log3G10, help */
+#define Z63_TEXT_M3_STRIDE    2u
+#define Z63_TEXT_M3_OFFSET    (Z63_TEXT_VN_OFFSET + 3u) /* 900..959: 30 * (title+value, help) */
+#define Z63_TEXT_M3_BASE      (Z63_TEXT_BASE + Z63_TEXT_M3_OFFSET)
+_Static_assert(Z63_TEXT_LIST_BASE <= UINT16_MAX, "Menu2 title IDs must fit own_title_id");
+_Static_assert(Z63_TEXT_M3_OFFSET + Z63_M3_RENDER_SLOTS * Z63_TEXT_M3_STRIDE <= Z63_MENU_TEXT_SLOTS,
                "Z63 feature text slot table overflow");
+_Static_assert(Z63_ROW_M3_BASE + Z63_M3_RENDER_SLOTS <= 0x7ff4u,
+               "Z63 menu3 row IDs collide with built-in rows");
 _Static_assert(Z63_ROW_M2_BASE + Z63_MENU2_SLOTS <= Z63_ROW_LIST_BASE,
                "Z63 menu2 row IDs collide with list row IDs");
 _Static_assert(Z63_ROW_LIST_BASE + FX_Z63_MENU2_LIST_MAX <= Z63_ROW_LIST_PREV,
@@ -159,9 +170,10 @@ typedef struct {
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
     uint64_t gate_used[2], gate_live[2];
     uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
+    _Atomic uint16_t own_title_id;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     /* Navigation survives slot removal, which clears list_parent to reject stale selections. */
-    uint32_t own_origin, list_origin;
+    uint32_t own_origin, list_origin, own_parent_row;
     _Atomic uint32_t dirty;
 } FxZ63Menu2State;
 
@@ -196,6 +208,8 @@ typedef struct {
     uint8_t linked;
     Z63NativeBinding bindings[Z63_MENU2_SLOTS];
     uintptr_t *overflow[Z63_NATIVE_PAGE_COUNT];
+    _Atomic uintptr_t pending_open;
+    uint8_t pending_ticks;
 } FxZ63MenuProjection;
 
 typedef struct FxZ63DebugControlState FxZ63DebugControlState;
@@ -252,10 +266,11 @@ int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
 uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id);
 int fx_z63_gate_code_bit(uint32_t id_code, uint32_t *out_bit);
 static inline int fx_z63_gate_builtin_row(uint32_t code) {
+    /* Legacy cfgmenu can still register and update, but Setup owns the permanent entry. */
+    if (code == Z63_FEATURE_CFGMENU) return 1;
 #ifdef FX_CARD_PORT_INPUTS
     return code == Z63_FEATURE_SAFE_FORMAT;
 #else
-    (void)code;
     return 0;
 #endif
 }

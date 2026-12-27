@@ -1,6 +1,7 @@
 /* Z6III C2.01 z63.menu v1/v2 self-declared row registry and event queue.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "native_menus/menu3_registry.h"
 #include "module_services/port_abi/port_nlog_nr.h"
 #include "fenestra_memory.h"
 
@@ -51,6 +52,7 @@ static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
     FxZ63Menu2State *m = &fs->menu2;
     /* The same owner may immediately register the same ID in this slot. */
     fs->projection.bindings[idx].pages = 0u;
+    if (m->own_title_id == Z63_TEXT_M2_BASE + idx * Z63_TEXT_M2_STRIDE) m->own_title_id = 0u;
     if (m->list_slot_idx == idx) m->list_parent = 0u;
     m->indexed = 0u;
     FxZ63Menu2Slot *sl = &m->slots[idx];
@@ -264,14 +266,18 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
         row.control != FX_Z63_MENU2_CONTROL_CHOICE || row.option_count != FX_Z63_NLOG_NR_COUNT ||
         row.value >= row.option_count)) return FX_ARGUMENT;
     if (!menu2_lock(&fs->menu2, 200u)) return FX_BUSY;
-    int idx = -1;
+    int idx = -1, fresh = -1, fallback = -1;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
         if (fs->menu2.slots[i].in_use && id_eq(fs->menu2.slots[i].id, row.id)) {
             menu2_unlock(&fs->menu2);
             return FX_STATE;
         }
-        if (idx < 0 && !fs->menu2.slots[i].in_use) idx = (int)i;
+        if (fs->menu2.slots[i].in_use) continue;
+        if (idx < 0 && id_eq(fs->projection.bindings[i].id, row.id)) idx = (int)i;
+        else if (fresh < 0 && !fs->projection.bindings[i].id[0]) fresh = (int)i;
+        else if (fallback < 0) fallback = (int)i;
     }
+    if (idx < 0) idx = fresh >= 0 ? fresh : fallback;
     if (idx < 0) {
         menu2_unlock(&fs->menu2);
         return FX_BUDGET;
@@ -462,6 +468,9 @@ static FxResult menu2_call(FxZ63FeatureState *fs, FxPlatformOwner *owner,
     return FX_ARGUMENT;
 }
 
+#pragma weak fx_z63_menu3_call
+#pragma weak fx_z63_menu3_detach_token
+
 FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a) {
@@ -477,11 +486,14 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
             atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
             menu2_unlock(&fs->menu2);
         }
+        if (fx_z63_menu3_detach_token) fx_z63_menu3_detach_token(token);
         *cookie = 0u;
         return FX_OK;
     }
     if (op != FX_RESOURCE_CALL || !q || !a || !*cookie || !fs) return FX_STATE;
     uint32_t cmd = (uint32_t)q->arg[2];
+    if ((cmd >> 8) == FX_Z63_MENU3_VERSION)
+        return fx_z63_menu3_call ? fx_z63_menu3_call(owner, token, cmd & 0xffu, q, a) : FX_CAPABILITY;
     if ((cmd >> 8) == FX_Z63_MENU2_VERSION)
         return menu2_call(fs, owner, token, cmd & 0xffu, q, a);
     /* v1 compatibility stub */

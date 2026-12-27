@@ -496,6 +496,14 @@ static FxResult op_publish(const FxServiceRequest *q) {
     return FX_OK;
 }
 
+static uint32_t ai_call_dispatch(const FxZ63AiOps *o, uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
+    if (op == FX_Z63_AI_STATUS) return op_status(o, q, a);
+    if (op == FX_Z63_AI_DETECT) return op_detect(o, q, a);
+    if (op == FX_Z63_AI_APPLY) return op_apply(o, q);
+    if (op == FX_Z63_AI_RESTORE) return op_restore(o, q);
+    if (op == FX_Z63_AI_RESTORE_ALL) return op_restore_all(o, q);
+    return op == FX_Z63_AI_PUBLISH ? op_publish(q) : FX_ARGUMENT;
+}
 static FxResult ai_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a) {
     (void)owner;
     if (!fx_z63_service_master_allowed()) return FX_INTERRUPTED;
@@ -503,36 +511,27 @@ static FxResult ai_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRequ
     const FxZ63AiOps *o = get_ops();
     if (!o || !o->read_u32 || !o->read_u64 || !o->read_bytes) return FX_STATE;
     uint32_t exp = 0u;
-    if (!atomic_compare_exchange_strong_explicit(&s_ai_lock, &exp, 1u, memory_order_acquire, memory_order_relaxed))
-        return FX_BUSY;
+    if (!atomic_compare_exchange_strong_explicit(&s_ai_lock, &exp, 1u, memory_order_acquire, memory_order_relaxed)) return FX_BUSY;
     a->bytes = 0u;
-    FxResult res = FX_ARGUMENT;
-    switch (op) {
-    case FX_Z63_AI_STATUS:      res = op_status(o, q, a); break;
-    case FX_Z63_AI_DETECT:      res = op_detect(o, q, a); break;
-    case FX_Z63_AI_APPLY:       res = op_apply(o, q); break;
-    case FX_Z63_AI_RESTORE:     res = op_restore(o, q); break;
-    case FX_Z63_AI_RESTORE_ALL: res = op_restore_all(o, q); break;
-    case FX_Z63_AI_PUBLISH:     res = op_publish(q); break;
-    default: break;
-    }
+    FxResult res = (FxResult)ai_call_dispatch(o, op, q, a);
     atomic_store_explicit(&s_ai_lock, 0u, memory_order_release);
     return res;
 }
-
 static void ai_stop(void) {
     uint32_t exp = 0u;
     if (!atomic_compare_exchange_strong_explicit(&s_ai_lock, &exp, 1u, memory_order_acquire, memory_order_relaxed)) return;
     const FxZ63AiOps *o = get_ops();
     if (o && o->read_u32 && o->read_u64 && o->read_bytes && o->write_bytes) {
         uint32_t mk = atomic_load_explicit(&s_ai_active_mask, memory_order_acquire);
-        for (uint32_t i = 0u; i < FX_Z63_AI_SLOT_COUNT; ++i) {
-            uint32_t bit = UINT32_C(1) << i;
-            if ((mk & bit) && (s_ai_applied_valid & bit) && restore_exec(o, &s_ai_applied_specs[i]) == Z63_IPU_OK)
-                clear_slot(i);
-        }
+        for (uint32_t i = 0u; i < FX_Z63_AI_SLOT_COUNT; ++i)
+            if ((mk & (1u << i)) && (s_ai_applied_valid & (1u << i)) && restore_exec(o, &s_ai_applied_specs[i]) == Z63_IPU_OK) clear_slot(i);
     }
     atomic_store_explicit(&s_ai_lock, 0u, memory_order_release);
 }
-
+uint32_t fx_z63_ai_model_peek(int *active) {
+    if (active) *active = fx_z63_service_master_allowed() &&
+        (atomic_load_explicit(&s_ai_active_mask, memory_order_acquire) != 0u ||
+         atomic_load_explicit(&s_ai_revision, memory_order_acquire) != 0u);
+    return atomic_load_explicit(&s_ai_subject, memory_order_acquire);
+}
 const FxZ63ModuleService fx_z63_ai_model_service = {.call = ai_call, .stop = ai_stop};

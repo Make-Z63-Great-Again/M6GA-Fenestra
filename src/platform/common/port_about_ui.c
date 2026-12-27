@@ -221,8 +221,11 @@ const FxNativeFontProfile fx_port_font_profile = {
 void fx_port_font_enter(const void *request) {
     FxPortState *s = fx_port_state();
     int enabled = s && atomic_load_explicit(&s->menu_attached, memory_order_acquire);
+    const FxPortHal *hal = fx_port_hal();
+    int skip = enabled && hal->features && hal->features->skip_font_fallback &&
+               hal->features->skip_font_fallback(s, request);
     fx_native_font_enter(enabled ? fx_port_core_font(s) : 0, &fx_port_font_profile,
-                         enabled ? fx_port_core_text_regions(s) : 0, request);
+                         (enabled && !skip) ? fx_port_core_text_regions(s) : 0, request);
 }
 
 uint32_t fx_port_font_line_metrics(uintptr_t engine, uintptr_t layout, int32_t dimensions[2]) {
