@@ -52,7 +52,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\make-card-pkg.ps1 `
 
 C2.01 的 `LOADTIME.TXT` 中，`install_uptime_ms` 是进入 Port 安装时的系统运行时间。`parent_scans` 和 `parent_hits` 只统计 Port 启动时参与复用的 exFAT 父目录查找。`replay_opens` 记录参与该优化的影子文件只读打开次数，包含不存在的槽位。每组仍分别检查两个槽位。这些计数不能用作物理读卡次数。
 
-首次打开配置时，`gate_parent_ms` 记录原厂查找 FENESTRA 父目录的时间，`gate_other_open_ms` 记录打开调用中的其余时间，二者已包含在 `gate_open_ms` 内。仅在这次查找的文件系统锁内，512 字节扇区的 exFAT 卷可按簇预读。首次读一个扇区，第二次最多三个，之后每次最多 32 个。分配失败时仍逐扇区读，读错误交给原厂处理。查找返回即丢弃缓存。
+首次打开配置时，`gate_parent_ms` 记录原厂查找 FENESTRA 父目录的时间，`gate_other_open_ms` 记录打开调用中的其余时间，二者已包含在 `gate_open_ms` 内。仅在这次查找的文件系统锁内，512 字节扇区的 exFAT 卷可按簇预读。前三次读取分别最多为 1、3、32 个扇区，之后最多 256 个扇区，始终不越过当前簇。128 KiB 缓冲区分配失败时退回 16 KiB，再失败则逐扇区读。读错误交给原厂处理。查找返回即丢弃缓存。
+
+`root_window_sectors` 是本次分配的窗口容量，单位为扇区。即便记录了容量，小目录也可能只用原厂缓存。`root_io_ms` 统计原厂扇区读取调用和 DMA 缓存同步时间，`root_other_ms` 为父目录查找的剩余时间，包含目录解析、数据复制和未经过该读取路径的工作。两项均已计入 `gate_parent_ms`。
 
 `root_reads` 统计该查找向原厂扇区读取函数提交的请求数，`root_sectors` 是请求扇区总数（含预读），`root_hits` 是由预读缓冲区满足的后续请求数。三项均不包括 Core 加载 Port、叶子文件或插件数据读取。
 

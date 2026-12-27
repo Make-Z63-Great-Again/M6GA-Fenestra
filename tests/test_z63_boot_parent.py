@@ -38,7 +38,7 @@ static uint32_t read_sectors(uint32_t volume, uint64_t first, uint32_t n, void *
 }
 static void scan_root(void) {
     uint8_t window[Z63_SCAN_BYTES], dst[512];
-    FxZ63RootScan scan={.buffer=window,.volume=1};
+    FxZ63RootScan scan={.buffer=window,.volume=1,.capacity=Z63_SCAN_SECTORS};
     for(unsigned i=0;i<64;++i) {
         assert(!fx_z63_scan_sector(&scan,read_sectors,100+i,dst,100,4096,64));
         assert(dst[0]==100+i && dst[511]==100+i);
@@ -55,6 +55,18 @@ static void scan_root(void) {
     assert(fx_z63_scan_sector(&scan,read_sectors,292,dst,100,4096,64)==0x80005011u && !scan.count);
     eject=0; fx_port_media_lost=0; scan.buffer=0;
     assert(!fx_z63_scan_sector(&scan,read_sectors,293,dst,100,4096,64) && length==1);
+    for (unsigned small=0;small<2;++small) {
+        scan=(FxZ63RootScan){.buffer=window,.volume=1,.capacity=small?Z63_SCAN_SMALL:Z63_SCAN_SECTORS};
+        for (unsigned i=0;i<6084;++i) {
+            assert(!fx_z63_scan_sector(&scan,read_sectors,100+i,dst,100,8192,256));
+            assert(length<=scan.capacity && dst[511]==(uint8_t)(100+i));
+            if (i==4) assert(length==32);
+            if (i==36) assert(length==(small?32:220));
+            if (i==256) assert(length==(small?32:256));
+        }
+        assert(scan.reads==(small?193:27) && scan.hits+scan.reads==6084);
+        assert(scan.sectors==(small?6112:6144));
+    }
 }
 static unsigned scans, failure;
 static uint32_t stock(uint32_t volume, const char *name, uint32_t attr, uint32_t create,

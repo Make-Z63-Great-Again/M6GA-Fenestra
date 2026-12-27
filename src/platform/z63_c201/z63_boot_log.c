@@ -58,6 +58,9 @@ static void pre_load_timings(Text *t, const FxPortState *s, const FxZ63BootLog *
     field(t, " root_reads=", scan->reads);
     field(t, " root_sectors=", scan->sectors);
     field(t, " root_hits=", scan->hits);
+    field(t, " root_window_sectors=", scan->capacity);
+    field(t, " root_io_ms=", ms(scan->io_ticks, hz));
+    field(t, " root_other_ms=", ms(scan->ticks > scan->io_ticks ? scan->ticks - scan->io_ticks : 0u, hz));
 }
 #endif
 static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {

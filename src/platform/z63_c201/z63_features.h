@@ -339,8 +339,17 @@ static inline int32_t fx_z63_boot_gate_open(FxPortState *s, const char *path) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     FxBootParent *parent = fx_port_boot_parent(s, FX_PARENT_GATE);
 #ifdef FX_CARD_PORT_INPUTS
-    uint8_t *raw = parent ? fx_port_allocate(Z63_SCAN_BYTES + 511u + 128u) : 0;
-    if (raw) fx_z63_fs(s)->boot_log.root_scan.buffer = (uint8_t *)(((uintptr_t)raw + 64u + 511u) & ~(uintptr_t)511u);
+    uint8_t *raw = 0;
+    if (parent) {
+        FxZ63RootScan *scan = &fx_z63_fs(s)->boot_log.root_scan;
+        raw = fx_port_allocate(Z63_SCAN_BYTES + 511u + 128u);
+        scan->capacity = Z63_SCAN_SECTORS;
+        if (!raw) {
+            raw = fx_port_allocate(Z63_SCAN_SMALL * 512u + 511u + 128u);
+            scan->capacity = raw ? Z63_SCAN_SMALL : 0u;
+        }
+        if (raw) scan->buffer = (uint8_t *)(((uintptr_t)raw + 64u + 511u) & ~(uintptr_t)511u);
+    }
 #endif
     uint64_t start = fx_load_ticks_now();
 #endif
