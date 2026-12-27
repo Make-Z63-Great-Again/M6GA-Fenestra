@@ -23,7 +23,7 @@ typedef struct FxZ63ImenuStripCallbacks {
 void fx_z63_imenu_set_callbacks(const FxZ63ImenuStripCallbacks *cbs);
 
 /* Build strip copy from stock RAM tables and push label strings. */
-void fx_z63_imenu_prepare(void);
+int fx_z63_imenu_prepare(void);
 
 /* Detach any owned strip/label pointers from stock RAM records (safe on stop/sleep). */
 void fx_z63_imenu_detach(void);

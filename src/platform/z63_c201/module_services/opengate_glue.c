@@ -115,6 +115,5 @@ void fx_z63_opengate_tick(void) {
     }
     if (revision == s_strip_revision || og_i_record_busy()) return;
     if (s_strip_revision) fx_z63_imenu_stop();
-    if (revision) fx_z63_imenu_prepare();
-    s_strip_revision = revision;
+    s_strip_revision = revision && fx_z63_imenu_prepare() ? revision : 0u;
 }

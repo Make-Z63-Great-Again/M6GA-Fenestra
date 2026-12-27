@@ -371,6 +371,28 @@ def order(names, first):
     return lead + sorted(n for n in names if n not in lead)
 
 
+def install_defaults(directory, dest, stems):
+    # These files are opened separately by the plugins. Never reset existing user choices.
+    defaults = {}
+    if "shutter" in stems:
+        wav = Path("SHUTTER_SOUND/HAJIMI.WAV")
+        defaults[wav] = directory.parent / wav
+    if "fn3" in stems:
+        defaults[Path("FN3.CFG")] = None
+    for rel, source in defaults.items():
+        target = dest / rel
+        if target.is_symlink() or target.parent.resolve() != dest.resolve() / rel.parent:
+            raise ValueError(f"invalid destination for {rel}")
+        if target.is_file():
+            continue
+        if source and source.resolve() != directory.parent.resolve() / rel:
+            raise ValueError(f"invalid source for {rel}")
+        data = source.read_bytes() if source else b"0"
+        target.parent.mkdir(exist_ok=True)
+        with target.open("xb") as f:
+            f.write(data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--dir", required=True, type=Path, help="directory holding .wlm files (e.g. FENESTRA/PLUGINS)")
@@ -443,6 +465,8 @@ def main():
                            font=font,
                            on_demand=args.on_demand, tiered=args.tiered)
     out = args.out or directory / "BOOTPKG.BIN"
+    if args.static_gates:
+        install_defaults(directory, out.parent, by_name)
     tmp = out.with_suffix(".TMP")
     tmp.write_bytes(image)
     tmp.replace(out)

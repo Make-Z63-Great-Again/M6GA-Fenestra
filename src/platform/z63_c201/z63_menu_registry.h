@@ -2,35 +2,8 @@
 #define Z63_MENU_REGISTRY_H
 #include "z63_features.h"
 
-static inline int id_eq(const char *a, const char *b) {
-    for (uint32_t i = 0u; i < FX_Z63_MENU2_ID_BYTES; ++i) {
-        if (a[i] != b[i]) return 0;
-        if (!a[i]) return 1;
-    }
-    return 0;
-}
-
-static inline int category(uint32_t place) {
-    return (place >= FX_Z63_MENU_PLACE_CAT_PHOTO && place <= FX_Z63_MENU_PLACE_CAT_SYSTEM) ||
-           (place >= FX_Z63_MENU_PLACE_CAT_ASSIST && place <= FX_Z63_MENU_PLACE_CAT_OTHER);
-}
-
-static inline int menu2_lock(FxZ63Menu2State *m, uint32_t spins) {
-    for (uint32_t i = 0u; i < spins; ++i) {
-        uint32_t zero = 0u;
-        if (atomic_compare_exchange_strong_explicit(&m->lock, &zero, 1u,
-                memory_order_acquire, memory_order_relaxed))
-            return 1;
-#ifdef FX_FREESTANDING
-        (void)FX_PORT_FN(FX_PORT_TASK_DELAY, int32_t (*)(uint32_t))(1u);
-#endif
-    }
-    return 0;
-}
-
-static inline void menu2_unlock(FxZ63Menu2State *m) {
-    atomic_store_explicit(&m->lock, 0u, memory_order_release);
-}
+/* FXGT6 preferences for switches whose WLM waits for an explicit toggle event. */
+enum { Z63_GATE_DESQ_INDEX = 42, Z63_GATE_FN3_INDEX = 44, Z63_GATE_VIDRATE_INDEX = 52 };
 
 #define Z63_MENU2_SUPPORTED_PLACES ( \
     (1u << FX_Z63_MENU_PLACE_CAT_PHOTO) | \
@@ -53,6 +26,63 @@ static inline void menu2_unlock(FxZ63Menu2State *m) {
     (1u << FX_Z63_MENU_PLACE_CAT_ASSIST) | \
     (1u << FX_Z63_MENU_PLACE_CAT_DEBUG) | \
     (1u << FX_Z63_MENU_PLACE_CAT_OTHER))
+
+static inline int id_eq(const char *a, const char *b) {
+    for (uint32_t i = 0u; i < FX_Z63_MENU2_ID_BYTES; ++i) {
+        if (a[i] != b[i]) return 0;
+        if (!a[i]) return 1;
+    }
+    return 0;
+}
+
+static inline int category(uint32_t place) {
+    return (place >= FX_Z63_MENU_PLACE_CAT_PHOTO && place <= FX_Z63_MENU_PLACE_CAT_SYSTEM) ||
+           (place >= FX_Z63_MENU_PLACE_CAT_ASSIST && place <= FX_Z63_MENU_PLACE_CAT_OTHER);
+}
+
+/* Restore a request through the normal WLM path. A preference cannot grant a live gate. */
+static inline void restore_switch(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl) {
+    static const struct { char stem[8], id[13]; uint8_t place, bit; } map[] = {
+        {"fn3", "fn3.gate", FX_Z63_MENU_PLACE_CAT_ASSIST, Z63_GATE_FN3_INDEX},
+        {"desq", "desq.gate", FX_Z63_MENU_PLACE_CAT_VIDEO, Z63_GATE_DESQ_INDEX},
+        {"vidrate", "vidrate.gate", FX_Z63_MENU_PLACE_CAT_VIDEO, Z63_GATE_VIDRATE_INDEX},
+    };
+    if (!sl->owner || sl->owner > FX_PORT_BOOT_ROWS || !atomic_load(&fs->gate.booted) ||
+        sl->control != FX_Z63_MENU2_CONTROL_TOGGLE) return;
+    uint32_t idx = sl->owner - 1u, count = atomic_load(&fs->menu2.catalog_count);
+    for (uint32_t i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {
+        if (sl->place != map[i].place || !id_eq(sl->id, map[i].id)) continue;
+        /* v2 has a validated catalog. Legacy packages identify the owner by its loader stem. */
+        if (count ? (idx >= count || fs->menu2.boot_bits[idx] != map[i].bit)
+                  : !id_eq(fx_port_state()->boot_rows[idx].id, map[i].stem)) return;
+        sl->preference_bit = map[i].bit;
+        break;
+    }
+    if (!sl->preference_bit) return;
+    uint64_t mask = UINT64_C(1) << sl->preference_bit;
+    if (!(fs->gate.restore_mask & mask)) return;
+    fs->gate.restore_mask &= ~mask;
+    if (!sl->visible || !sl->enabled || !atomic_load(&fs->gate.master_on) || fx_port_media_removed()) return;
+    sl->value = 1u;
+    fx_z63_menu2_push_event_locked(sl, FX_Z63_MENU2_CONTROL_TOGGLE, 1u);
+}
+
+static inline int menu2_lock(FxZ63Menu2State *m, uint32_t spins) {
+    for (uint32_t i = 0u; i < spins; ++i) {
+        uint32_t zero = 0u;
+        if (atomic_compare_exchange_strong_explicit(&m->lock, &zero, 1u,
+                memory_order_acquire, memory_order_relaxed))
+            return 1;
+#ifdef FX_FREESTANDING
+        (void)FX_PORT_FN(FX_PORT_TASK_DELAY, int32_t (*)(uint32_t))(1u);
+#endif
+    }
+    return 0;
+}
+
+static inline void menu2_unlock(FxZ63Menu2State *m) {
+    atomic_store_explicit(&m->lock, 0u, memory_order_release);
+}
 
 static inline int place_ok(const FxZ63Menu2Row *row) {
     uint32_t place = row->place;

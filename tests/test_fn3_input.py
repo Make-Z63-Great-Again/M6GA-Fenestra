@@ -274,6 +274,7 @@ void stop(void) { fx_z63_fn3_service.stop(); }
             subprocess.run(cmd, check=True)
             if package is None:
                 subprocess.run([exe], timeout=10, check=True)
+                subprocess.run([exe, "--restored"], timeout=10, check=True)
             else:
                 trace = work / "stack.trace"
                 data = package.read_bytes()

@@ -373,6 +373,7 @@ int fx_z63_opengate_sync(uint32_t kind) {
                 og_i_st16(word->address, word->stock);
         }
     }
+    og_i_restore_plans(clean ? kind : 0u);
     return clean;
 }
 

@@ -72,8 +72,9 @@ a preset or clear it. Preparation, recording and final drain reject edits. A los
 selection, even if the route later recovers. H.265 advances its revision on revocation and permits an idle CLEAR
 with SET locked. Detaching cannot carry a setting into another take.
 
-* H.265 changes only the encoder caller's copy during preparation or recording. A rate crossing the 240 or
-  288 Mbit/s boundary stays stock. Queries, buffer sizing, playback and the original table stay unchanged.
+* H.265 changes only the encoder caller's copy during preparation or recording. A reduction stops at the
+  original class floor of 240 or 288 Mbit/s when applicable. Queries, buffer sizing, playback and the
+  original table stay unchanged. STATUS reports the requested percentage and the resulting target separately.
 * ProRes 422 checks both the encoder's start copy and the grade used for frame dispatch before changing a MOV
   description. The first verdict belongs to that encoder start. A confirmed grade survives the same take's drain.
   Only a complete stock description can be relabelled. The Port cleans the modified cache lines and restores
@@ -85,7 +86,7 @@ Run `python -B -m unittest discover -s tests -p 'test_ms_recording_state.py' -v`
 `python -B -m unittest discover -s tests -p 'test_ms_video_rate*.py' -v`. Check for skipped tests. The isolated
 replay supplies readiness, memory attributes, RTOS replies and recording events. It checks the stock H.265
 preflight (bit/s divided by 1000), encoder setup (divided by 1200) and submitted channel copy for 48 rows per
-setting. The 60%, 45%, 30%, 20% and stock settings change 24, 20, 20, 20 and 0 rows respectively. The 12 H.264
+setting. The 60%, 45%, 30% and 20% settings each lower 42 rows. The stock setting, six unused 8K rows, 12 H.264
 rows and invalid selectors keep their original bytes. For ProRes it follows four grades to both frame dispatchers
 and checks the resulting MOV identifiers through drain and stop.
 

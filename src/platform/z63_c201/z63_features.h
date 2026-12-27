@@ -110,6 +110,7 @@ typedef struct {
     uint16_t text_buf[64];
     struct { uint32_t event, value; } events[Z63_MENU2_EVENTS];
     uint32_t list_total, list_selected;
+    uint32_t preference_bit; /* Zero for rows without a restorable Menu2 toggle. */
     uint16_t (*list_labels)[FX_Z63_MENU2_LIST_LABEL_UTF16];
 } FxZ63Menu2Slot;
 
@@ -147,6 +148,7 @@ typedef struct {
     _Atomic uint32_t master_on, dev_mode, booted, dirty, save_error, last_save_rc;
     _Atomic uint64_t enabled_mask;
     _Atomic uint64_t catalog_mask, next_mask;
+    uint64_t restore_mask; /* Consumed once per boot under the Menu2 lock. */
     uint64_t armed_mask, failed_rollback_mask;
     _Atomic uint32_t saving;
     uint32_t retry_ticks;

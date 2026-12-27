@@ -98,7 +98,7 @@ int fx_z63_gate_get_feature(FxZ63FeatureState *s, uint32_t code) {
     assert(s == &fs && code == 30u); return gate;
 }
 void fx_z63_imenu_set_callbacks(const FxZ63ImenuStripCallbacks *c) { strip = *c; }
-void fx_z63_imenu_prepare(void) { ++prepares; }
+int fx_z63_imenu_prepare(void) { return ++prepares > 1; }
 void fx_z63_imenu_stop(void) { ++stops; }
 static FxNativeRow rows[127];
 static uintptr_t events[127];
@@ -600,6 +600,32 @@ int main(void) {
     assert(*span16(Z63_OG_REC6 + 2u) == 4040u);
     assert(*span16(Z63_OG_REC6 + 0x202u) == 200u);
 
+    /* Leaving 6K must retire both the table and the separate plan record. */
+    *span32(Z63_OG_SLOT_FILE_TYPE) = FX_Z63_OG_FILE_H265_10BIT;
+    fx_z63_recording_begin();
+    (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    assert(*span16(Z63_OG_REC6 + 2u) == 4040u);
+    fx_z63_recording_stopped();
+    (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    assert(*span16(Z63_OG_REC6 + 2u) == 3432u);
+    assert(*span16(Z63_OG_REC6 + 0x19eu) == 3432u && *span16(Z63_OG_REC6 + 0x1f4u) == 3432u);
+    for (unsigned i = 0; i < 16; i += 2)
+        assert(*span16(Z63_OG_REC6 + OG_RECORD_BLOCK_OFF + i) == *span16(Z63_OG_BLOCK_STOCK + i));
+    *span32(Z63_OG_SLOT_FILE_TYPE) = FX_Z63_OG_FILE_NRAW;
+    (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    assert(fx_z63_opengate_plan_kind() == 6u);
+    assert(fx_z63_opengate_fix_plan_record(Z63_OG_REC4, Z63_OG_BLOCK_STOCK, Z63_OG_BLOCK_OPEN, 4u));
+    assert(*span16(Z63_OG_REC4 + OG_RECORD_BLOCK_OFF) == 200u);
+    assert(fx_z63_opengate_sync(6u));
+    assert(*span16(Z63_OG_REC4 + OG_RECORD_BLOCK_OFF) == 100u);
+    /* A later stock writer owns a replaced block. Leave its bytes untouched. */
+    assert(fx_z63_opengate_fix_plan_record(Z63_OG_REC4, Z63_OG_BLOCK_STOCK, Z63_OG_BLOCK_OPEN, 4u));
+    *span16(Z63_OG_REC4 + OG_RECORD_BLOCK_OFF) = 777u;
+    assert(fx_z63_opengate_sync(6u));
+    assert(*span16(Z63_OG_REC4 + OG_RECORD_BLOCK_OFF) == 777u);
+    assert(*span16(Z63_OG_REC4 + OG_RECORD_BLOCK_OFF + 2u) == 202u);
+    og_i_put_block(Z63_OG_REC4 + OG_RECORD_BLOCK_OFF, Z63_OG_BLOCK_STOCK);
+
     /* N-RAW header fix (6K) */
     uint8_t nh6[0x400];
     build_nraw_buf(nh6, 6u);
@@ -759,8 +785,8 @@ int main(void) {
     assert(!og_i_available(6u) && !og_i_available(4u) && og_i_available(5u));
     assert(!frame_page());
     budget = 1;
-    fx_z63_opengate_tick(); fx_z63_opengate_tick();
-    assert(prepares == 1 && strip.opengate_select(6u, 6u, 8u));
+    fx_z63_opengate_tick(); fx_z63_opengate_tick(); fx_z63_opengate_tick();
+    assert(prepares == 2 && strip.opengate_select(6u, 6u, 8u));
     check_page(1);
     FxNativePage *fp = frame_page();
     assert(fx_z63_frame_row_state((uintptr_t)fp,70u,1u,0,0,0,0,0) == 0u);
@@ -773,8 +799,12 @@ int main(void) {
     *span32(Z63_OG_SLOT_KEY_0F50) = 6u;
     (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
     assert(fx_z63_opengate_plan_kind() == 6u && *span16(Z63_OG_SYNC_6_ADDR) == 4032u);
+    assert(fx_z63_opengate_plan(0, 0, (uintptr_t)spec6, 0,0,0,0,0) == Z63_OG_REC6);
+    assert(*span16(Z63_OG_REC6 + 2u) == 4040u);
     assert(fx_z63_frame_select(0,0,0,0x3203u,0,0,0,0) == 0x3203u);
     (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    assert(*span16(Z63_OG_REC6 + 2u) == 3432u);
+    assert(*span16(Z63_OG_REC6 + OG_RECORD_BLOCK_OFF) == 100u);
     assert(!fx_z63_opengate_plan_kind() && *span16(Z63_OG_SYNC_6_ADDR) == 3402u);
     assert(strip.opengate_select(6u, 6u, 8u));
     *span32(Z63_OG_MOVIE_STATE) = 1u;
@@ -785,12 +815,16 @@ int main(void) {
     *span32(Z63_OG_SLOT_KEY_0F50) = 8u;
     (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
     assert(*span16(Z63_OG_SYNC_6_ADDR) == 4032u);
+    assert(fx_z63_opengate_plan(0, 0, (uintptr_t)spec6, 0,0,0,0,0) == Z63_OG_REC6);
+    assert(*span16(Z63_OG_REC6 + 2u) == 4040u);
     budget = 0;
     fx_z63_opengate_tick();
+    assert(*span16(Z63_OG_REC6 + 2u) == 3432u);
+    assert(*span16(Z63_OG_REC6 + OG_RECORD_BLOCK_OFF) == 100u);
     assert(!frame_page() && stops == 1 && *span16(Z63_OG_SYNC_6_ADDR) == 3402u);
     budget = 1;
     fx_z63_opengate_tick();
-    assert(prepares == 2 && !strip.opengate_current(6u, 0, 0));
+    assert(prepares == 3 && !strip.opengate_current(6u, 0, 0));
     aborted = 1;
     assert(!og_i_available(6u) && !strip.menu_file_type());
     aborted = 0;

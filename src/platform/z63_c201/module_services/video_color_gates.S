@@ -27,6 +27,29 @@
 .Lafter_\@:
 .endm
 
+/* Shared register slots for the mid-function Log and view-assist gates. */
+.macro SAVE_X2_X17
+    stp x2, x3, [sp, #0x10]
+    stp x4, x5, [sp, #0x20]
+    stp x6, x7, [sp, #0x30]
+    stp x8, x9, [sp, #0x40]
+    stp x10, x11, [sp, #0x50]
+    stp x12, x13, [sp, #0x60]
+    stp x14, x15, [sp, #0x70]
+    stp x16, x17, [sp, #0x80]
+.endm
+
+.macro RESTORE_X2_X17
+    ldp x2, x3, [sp, #0x10]
+    ldp x4, x5, [sp, #0x20]
+    ldp x6, x7, [sp, #0x30]
+    ldp x8, x9, [sp, #0x40]
+    ldp x10, x11, [sp, #0x50]
+    ldp x12, x13, [sp, #0x60]
+    ldp x14, x15, [sp, #0x70]
+    ldp x16, x17, [sp, #0x80]
+.endm
+
 /* C2.01 reuses x22/x19/x20 for the other five RGB copies. */
 .macro LOG_COPY_GATE name, nlg
 .p2align 2
@@ -76,27 +99,13 @@ fx_z63_log_m1_gate:
 fx_z63_log_prores_kc_gate:
     sub sp, sp, #0xa0
     stp x0, x1, [sp, #0x00]
-    stp x2, x3, [sp, #0x10]
-    stp x4, x5, [sp, #0x20]
-    stp x6, x7, [sp, #0x30]
-    stp x8, x9, [sp, #0x40]
-    stp x10, x11, [sp, #0x50]
-    stp x12, x13, [sp, #0x60]
-    stp x14, x15, [sp, #0x70]
-    stp x16, x17, [sp, #0x80]
+    SAVE_X2_X17
     stp x29, x30, [sp, #0x90]
     mov w0, w24
     bl fx_z63_log_prores_kc_filter
     mov w24, w0
     ldp x0, x1, [sp, #0x00]
-    ldp x2, x3, [sp, #0x10]
-    ldp x4, x5, [sp, #0x20]
-    ldp x6, x7, [sp, #0x30]
-    ldp x8, x9, [sp, #0x40]
-    ldp x10, x11, [sp, #0x50]
-    ldp x12, x13, [sp, #0x60]
-    ldp x14, x15, [sp, #0x70]
-    ldp x16, x17, [sp, #0x80]
+    RESTORE_X2_X17
     ldp x29, x30, [sp, #0x90]
     add sp, sp, #0xa0
     PIE_JUMP Z63_VC_PRORES_STOCK_KC
@@ -125,27 +134,13 @@ fx_z63_log_prores_copy_gate:
 fx_z63_log_prores_next_gate:
     sub sp, sp, #0xa0
     stp x0, x1, [sp, #0x00]
-    stp x2, x3, [sp, #0x10]
-    stp x4, x5, [sp, #0x20]
-    stp x6, x7, [sp, #0x30]
-    stp x8, x9, [sp, #0x40]
-    stp x10, x11, [sp, #0x50]
-    stp x12, x13, [sp, #0x60]
-    stp x14, x15, [sp, #0x70]
-    stp x16, x17, [sp, #0x80]
+    SAVE_X2_X17
     stp x29, x30, [sp, #0x90]
     mov w0, w8
     bl fx_z63_log_prores_next_adjust
     str x0, [sp, #0x40]
     ldp x0, x1, [sp, #0x00]
-    ldp x2, x3, [sp, #0x10]
-    ldp x4, x5, [sp, #0x20]
-    ldp x6, x7, [sp, #0x30]
-    ldp x8, x9, [sp, #0x40]
-    ldp x10, x11, [sp, #0x50]
-    ldp x12, x13, [sp, #0x60]
-    ldp x14, x15, [sp, #0x70]
-    ldp x16, x17, [sp, #0x80]
+    RESTORE_X2_X17
     ldp x29, x30, [sp, #0x90]
     add sp, sp, #0xa0
     PIE_JUMP Z63_VC_PRORES_STOCK_NEXT
@@ -281,14 +276,7 @@ fx_z63_log_stock_nctg_name:
 fx_z63_view_assist_matrix_gate:
     sub sp, sp, #0xc0
     stp x0, x1, [sp, #0x00]
-    stp x2, x3, [sp, #0x10]
-    stp x4, x5, [sp, #0x20]
-    stp x6, x7, [sp, #0x30]
-    stp x8, x9, [sp, #0x40]
-    stp x10, x11, [sp, #0x50]
-    stp x12, x13, [sp, #0x60]
-    stp x14, x15, [sp, #0x70]
-    stp x16, x17, [sp, #0x80]
+    SAVE_X2_X17
     stp x19, x20, [sp, #0x90]
     str x30, [sp, #0xa0]
     mrs x16, nzcv
@@ -301,14 +289,7 @@ fx_z63_view_assist_matrix_gate:
     ldr x16, [sp, #0xa8]
     msr nzcv, x16
     ldp x0, x1, [sp, #0x00]
-    ldp x2, x3, [sp, #0x10]
-    ldp x4, x5, [sp, #0x20]
-    ldp x6, x7, [sp, #0x30]
-    ldp x8, x9, [sp, #0x40]
-    ldp x10, x11, [sp, #0x50]
-    ldp x12, x13, [sp, #0x60]
-    ldp x14, x15, [sp, #0x70]
-    ldp x16, x17, [sp, #0x80]
+    RESTORE_X2_X17
     ldp x19, x20, [sp, #0x90]
     ldr x30, [sp, #0xa0]
     add sp, sp, #0xc0
@@ -324,14 +305,7 @@ fx_z63_view_assist_matrix_gate:
 fx_z63_view_assist_curves_gate:
     sub sp, sp, #0xc0
     stp x0, x1, [sp, #0x00]
-    stp x2, x3, [sp, #0x10]
-    stp x4, x5, [sp, #0x20]
-    stp x6, x7, [sp, #0x30]
-    stp x8, x9, [sp, #0x40]
-    stp x10, x11, [sp, #0x50]
-    stp x12, x13, [sp, #0x60]
-    stp x14, x15, [sp, #0x70]
-    stp x16, x17, [sp, #0x80]
+    SAVE_X2_X17
     stp x19, x20, [sp, #0x90]
     str x30, [sp, #0xa0]
     mrs x16, nzcv
@@ -352,14 +326,7 @@ fx_z63_view_assist_curves_gate:
     ldr x16, [sp, #0xa8]
     msr nzcv, x16
     ldp x0, x1, [sp, #0x00]
-    ldp x2, x3, [sp, #0x10]
-    ldp x4, x5, [sp, #0x20]
-    ldp x6, x7, [sp, #0x30]
-    ldp x8, x9, [sp, #0x40]
-    ldp x10, x11, [sp, #0x50]
-    ldp x12, x13, [sp, #0x60]
-    ldp x14, x15, [sp, #0x70]
-    ldp x16, x17, [sp, #0x80]
+    RESTORE_X2_X17
     ldp x19, x20, [sp, #0x90]
     ldr x30, [sp, #0xa0]
     ldr x21, [sp, #0xb0]

@@ -171,9 +171,9 @@ static int im_strip_ours(void) {
             icons == (uint64_t)(uintptr_t)s_im.icons_normal);
 }
 
-void fx_z63_imenu_prepare(void) {
+int fx_z63_imenu_prepare(void) {
     if (!im_master_on() || !im_og_available(im_file_type()))
-        return;
+        return 0;
     for (uint32_t i = 0u; i < Z63_IMENU_STOCK_COUNT; ++i) {
         s_im.icons_high[i] = im_ld16((uintptr_t)Z63_IM_STOCK_ICONS_HIGH + 2u * i);
         s_im.icons_normal[i] = im_ld16((uintptr_t)Z63_IM_STOCK_ICONS_NORMAL + 2u * i);
@@ -182,7 +182,7 @@ void fx_z63_imenu_prepare(void) {
     }
     if (s_im.labels[0] != Z63_IM_LABEL_FIRST_EXPECTED ||
         s_im.labels[Z63_IMENU_STOCK_COUNT - 1u] != Z63_IM_LABEL_LAST_EXPECTED)
-        return;
+        return 0;
     for (uint32_t i = 0u; i < Z63_IMENU_OG_EXTRA_COUNT; ++i) {
         uint32_t to = Z63_IMENU_STOCK_COUNT + i;
         uint32_t from = fxi_im_twin_id(i);
@@ -197,6 +197,7 @@ void fx_z63_imenu_prepare(void) {
         (void)im_stock_text_store((uint64_t)(uintptr_t)im_label(i),
                                   fxi_im_slot_id(i), 4u, 0u, 0u, 0u, 0u, 0u);
     }
+    return 1;
 }
 
 void fx_z63_imenu_detach(void) {
@@ -422,10 +423,11 @@ uint64_t fx_z63_imenu_bind1(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 
 #else
 
-void fx_z63_imenu_prepare(void) {
+int fx_z63_imenu_prepare(void) {
     (void)im_label(0u);
     (void)fxi_im_slot_id(0u);
     (void)fxi_im_twin_id(0u);
+    return 0;
 }
 void fx_z63_imenu_detach(void) {}
 uint64_t fx_z63_imenu_strip(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
