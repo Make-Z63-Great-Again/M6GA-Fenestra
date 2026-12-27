@@ -462,6 +462,16 @@ static void test_menu_styles(FxPortState *s) {
         uint32_t bytes = 0u;
         assert(fx_z63_lookup_text_lang(s, lang, (int32_t)FX_PORT_TEXT_BASE, &text, &bytes));
         assert(bytes == 8u && !memcmp(text, lang == 8 ? u"扩展功能" : u"擴展功能", bytes));
+        static const uint32_t k_help_ids[] = {
+            Z63_TEXT_HELP_BASE + 5u, Z63_TEXT_HELP_BASE + 7u,
+            Z63_TEXT_HELP_BASE + 8u, Z63_TEXT_HELP_BASE + 9u,
+            Z63_TEXT_HELP_BUILTIN_BASE + 6u,
+        };
+        for (uint32_t h = 0u; h < sizeof(k_help_ids) / sizeof(k_help_ids[0]); ++h) {
+            text = NULL; bytes = 0u;
+            assert(fx_z63_lookup_text_lang(s, lang, (int32_t)k_help_ids[h], &text, &bytes));
+            assert(text && bytes >= 4u && text[0] != 0u);
+        }
     }
     styles[FX_PORT_SETUP_TEMPLATE_TEXT_ID] = 3u;
     fx_z63_feature_hooks.on_menu_attached(s);

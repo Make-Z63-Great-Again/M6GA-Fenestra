@@ -243,31 +243,26 @@ int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *profile
     return 1;
 }
 
+static uint32_t z63_help_event_cond(void) {
+    const FxNativePage *cur = fx_port_hal()->ui.current_page();
+    const FxNativeDescriptor *d = cur ? (const FxNativeDescriptor *)cur->descriptor : 0;
+    uint32_t idx = cur ? fx_native_page_row_index(cur) : 0u;
+    if (!d || !d->rows || idx >= d->count) return 0u;
+    uint32_t help = ((const FxNativeRow *)d->rows)[idx].word[1];
+    if (!help || help == Z63_HELP_NONE) return 0u;
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    return ((uint32_t (*)(void))(uintptr_t)Z63_C201_HELP_COND_FN)();
+#else
+    return 1u;
+#endif
+}
+
 static uint32_t row_help_text_id(FxZ63FeatureState *fs, uint32_t row_id) {
-    if (row_id >= Z63_ROW_M2_BASE && row_id < Z63_ROW_M2_BASE + Z63_MENU2_SLOTS) {
-        uint32_t idx = row_id - Z63_ROW_M2_BASE;
-        const FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
-        return (sl->in_use && (sl->help[0][0] || sl->help[1][0])) ? Z63_TEXT_M2_BASE + idx * Z63_TEXT_M2_STRIDE + 1u : 0u;
-    }
-    static const struct { uint32_t rid, tid; } k_help[] = {
-        {Z63_ROW_CAT_PHOTO, Z63_TEXT_HELP_BASE + 0u}, {Z63_ROW_CAT_VIDEO, Z63_TEXT_HELP_BASE + 1u},
-        {Z63_ROW_CAT_ASSIST, Z63_TEXT_HELP_BASE + 2u}, {Z63_ROW_CAT_FOCUS, Z63_TEXT_HELP_BASE + 3u},
-        {Z63_ROW_CAT_SYSTEM, Z63_TEXT_HELP_BASE + 4u},
-        {Z63_ROW_ABOUT, Z63_TEXT_HELP_BASE + 6u}, {Z63_ROW_STATUS, Z63_TEXT_HELP_BUILTIN_BASE + 0u},
-        {0x7ff4u, Z63_TEXT_HELP_BUILTIN_BASE + 1u}, {0x7ff5u, Z63_TEXT_HELP_BUILTIN_BASE + 2u},
-        {Z63_ROW_DEV_MODE, Z63_TEXT_HELP_BUILTIN_BASE + 3u}, {0x7ff7u, Z63_TEXT_HELP_BUILTIN_BASE + 4u},
-        {0x7ff8u, Z63_TEXT_HELP_BUILTIN_BASE + 5u}, {Z63_ROW_RESTORE, Z63_TEXT_HELP_BUILTIN_BASE + 6u},
-        {0x7ff9u, Z63_TEXT_HELP_BUILTIN_BASE + 7u},
-    };
-    for (uint32_t i = 0u; i < sizeof(k_help) / sizeof(k_help[0]); ++i)
-        if (k_help[i].rid == row_id) return k_help[i].tid;
-    return 0u;
+    return fx_z63_row_help_text_id(fs, row_id);
 }
 
 static void bind_menu_help(FxZ63FeatureState *fs, FxNativeMenu *menu) {
-    if (!fs || !menu) return;
-    for (uint32_t i = 0u; i < menu->descriptor.count && i < FX_NATIVE_ROWS; ++i)
-        menu->rows[i].word[1] = row_help_text_id(fs, menu->rows[i].word[6]);
+    fx_z63_bind_menu_help(fs, menu, (uintptr_t)z63_help_event_cond);
 }
 
 void fx_z63_bind_core_menu_help(FxPortState *s) {
@@ -279,8 +274,12 @@ void fx_z63_bind_core_menu_help(FxPortState *s) {
         for (uint32_t i = 0u; i < core->descriptor.count && i < FX_NATIVE_ROWS; ++i)
             core->rows[i].word[4] &= ~UINT32_C(0x80);
     }
-    if (s->setup.count && s->rows[0].word[0] == FX_PORT_TEXT_BASE)
+    if (s->setup.count && s->rows[0].word[0] == FX_PORT_TEXT_BASE) {
         s->rows[0].word[4] &= ~UINT32_C(0x80);
+        fx_z63_set_row_help(&s->rows[0], Z63_TEXT_HELP_BASE + 7u);
+        if (s->events[0] == (uintptr_t)s->entry_events[0])
+            fx_z63_append_help_event(s->entry_events[0], fx_port_hal()->menu.nav_terminal, (uintptr_t)z63_help_event_cond);
+    }
 }
 
 static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, uint32_t cat_idx) {
@@ -355,7 +354,7 @@ int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
     int master_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
     const FxNativeVisibilityProfile *vis = fx_port_hal()->ui.visibility;
     for (uint32_t i = first; i < FX_NATIVE_ROWS; ++i) {
-        uint32_t pos = i - first, text = Z63_TEXT_EMPTY, help = 0u;
+        uint32_t pos = i - first, text = Z63_TEXT_EMPTY, help = Z63_HELP_NONE;
         uint64_t next = FX_PORT_MENU_STAY_SELECTOR;
         uint32_t j = start + pos - (start != 0u);
         int visible = 1;
@@ -372,7 +371,7 @@ int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
         else if (j == end && end < total) text = Z63_TEXT_LIST_NEXT;
         else visible = !i && !total;
         menu->rows[i].word[0] = text;
-        menu->rows[i].word[1] = help;
+        fx_z63_set_row_help(&menu->rows[i], help);
         for (uint32_t k = 0u; k < FX_NATIVE_EVENTS; ++k) {
             FxNativeEvent *ev = &menu->handlers[i][k];
             if (ev->callback != (uintptr_t)m2_row_action && ev->condition != (uintptr_t)m2_row_action) continue;
@@ -385,6 +384,7 @@ int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
         (void)fx_native_row_arrow(vis, page, Z63_ROW_M2_BASE + i, next != FX_PORT_MENU_STAY_SELECTOR);
         fx_z63_prepare_m2_slider(fx_port_hal(), page, Z63_ROW_M2_BASE + i, cur_sl, visible, master_on);
     }
+    fx_z63_refresh_help_icon(fx_port_hal(), page);
     return 1;
 }
 
@@ -461,8 +461,10 @@ static FxNativePage *build_about_page(FxPortState *s, FxZ63FeatureState *fs) {
     if (fx_native_menu_build(&fs->about_menu, &profile, Z63_PAGE_ABOUT, Z63_TEXT_ABOUT_ENTRY,
                              entries, Z63_ABOUT_ROWS, cb) != FX_OK)
         return 0;
-    for (uint32_t i = 0u; i < Z63_ABOUT_ROWS; ++i)
-        fs->about_menu.rows[i].word[1] = Z63_TEXT_ABOUT_ROWS + i * 2u + 1u;
+    for (uint32_t i = 0u; i < Z63_ABOUT_ROWS; ++i) {
+        fx_z63_set_row_help(&fs->about_menu.rows[i], Z63_TEXT_ABOUT_ROWS + i * 2u + 1u);
+        fx_z63_append_help_event(fs->about_menu.handlers[i], fx_port_hal()->menu.nav_terminal, (uintptr_t)z63_help_event_cond);
+    }
     fs->about_built = 1u;
     return &fs->about_menu.page;
 }

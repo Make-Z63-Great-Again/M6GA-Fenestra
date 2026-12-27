@@ -2,9 +2,16 @@
 #define Z63_MENU_SLIDER_H
 
 #include "../z63_features.h"
+#include "../z63_c201_addrs.h"
 #include "../z63_menu_registry.h"
 #include "fenestra_startup_ui.h"
 #include "fenestra_memory.h"
+
+enum {
+    Z63_HELP_EVENT_ID = 0x02ddu,
+    Z63_HELP_PAGE_ID  = 7u,
+    Z63_HELP_NONE     = 0xffffu,
+};
 
 /* Native Z6III C2.01 ON/OFF slider widget helpers (Airplane/Silent style).
  * Zero .data/.bss and zero raw firmware addresses. */
@@ -160,6 +167,72 @@ static inline int fx_z63_sys_row_value(FxPortState *s, FxZ63FeatureState *fs, ui
     if (row_id == 0x7ff8u) { *enabled = 1; return 1; }
 #endif
     return 0;
+}
+
+static inline void fx_z63_set_row_help(FxNativeRow *row, uint32_t help_tid) {
+    if (!row) return;
+    uint32_t h = (help_tid && help_tid != Z63_HELP_NONE) ? help_tid : Z63_HELP_NONE;
+    row->word[1] = h;
+    row->word[2] = (h != Z63_HELP_NONE) ? row->word[0] : Z63_HELP_NONE;
+}
+
+static inline void fx_z63_append_help_event(FxNativeEvent *ev, uint32_t terminal, uintptr_t cond) {
+    if (!ev || !cond) return;
+    uint32_t i = 0u;
+    for (; i < FX_NATIVE_EVENTS; ++i) {
+        uint32_t code = (uint32_t)(ev[i].event & 65535u);
+        if (code == Z63_HELP_EVENT_ID) {
+            ev[i] = (FxNativeEvent){Z63_HELP_EVENT_ID, (uintptr_t)fx_port_noop, cond, Z63_HELP_PAGE_ID};
+            return;
+        }
+        if (code == terminal) break;
+    }
+    if (i >= FX_NATIVE_EVENTS || i + 1u >= FX_NATIVE_EVENTS) return;
+    ev[i + 1u] = ev[i];
+    ev[i] = (FxNativeEvent){Z63_HELP_EVENT_ID, (uintptr_t)fx_port_noop, cond, Z63_HELP_PAGE_ID};
+}
+
+static inline void fx_z63_refresh_help_icon(const FxPortHal *hal, FxNativePage *page) {
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    if (hal && hal->ui.visibility && hal->ui.visibility->current_page &&
+        fx_z63_slider_ram(page, (uint32_t)sizeof(*page)) &&
+        fx_z63_slider_ram((const void *)page->surface, 0x20u) &&
+        ((void *(*)(void))hal->ui.visibility->current_page)() == page)
+        ((void (*)(void *))(uintptr_t)Z63_C201_HELP_ICON_UPDATE_FN)(page);
+#else
+    (void)hal; (void)page;
+#endif
+}
+
+static inline uint32_t fx_z63_row_help_text_id(FxZ63FeatureState *fs, uint32_t row_id) {
+    if (row_id >= Z63_ROW_M2_BASE && row_id < Z63_ROW_M2_BASE + Z63_MENU2_SLOTS) {
+        uint32_t idx = row_id - Z63_ROW_M2_BASE;
+        const FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
+        return (sl->in_use && (sl->help[0][0] || sl->help[1][0])) ? Z63_TEXT_M2_BASE + idx * Z63_TEXT_M2_STRIDE + 1u : Z63_HELP_NONE;
+    }
+    static const struct { uint32_t rid, tid; } k_help[] = {
+        {Z63_ROW_CAT_PHOTO, Z63_TEXT_HELP_BASE + 0u}, {Z63_ROW_CAT_VIDEO, Z63_TEXT_HELP_BASE + 1u},
+        {Z63_ROW_CAT_ASSIST, Z63_TEXT_HELP_BASE + 2u}, {Z63_ROW_CAT_FOCUS, Z63_TEXT_HELP_BASE + 3u},
+        {Z63_ROW_CAT_SYSTEM, Z63_TEXT_HELP_BASE + 4u}, {Z63_ROW_CAT_OTHER, Z63_TEXT_HELP_BASE + 5u},
+        {Z63_ROW_ABOUT, Z63_TEXT_HELP_BASE + 6u}, {Z63_ROW_STATUS, Z63_TEXT_HELP_BUILTIN_BASE + 0u},
+        {0x7ff4u, Z63_TEXT_HELP_BUILTIN_BASE + 1u}, {0x7ff5u, Z63_TEXT_HELP_BUILTIN_BASE + 2u},
+        {Z63_ROW_DEV_MODE, Z63_TEXT_HELP_BUILTIN_BASE + 3u}, {0x7ff7u, Z63_TEXT_HELP_BUILTIN_BASE + 4u},
+        {0x7ff8u, Z63_TEXT_HELP_BUILTIN_BASE + 5u}, {Z63_ROW_RESTORE, Z63_TEXT_HELP_BASE + 9u},
+        {0x7ff9u, Z63_TEXT_HELP_BUILTIN_BASE + 7u}, {0x7ffau, Z63_TEXT_HELP_BASE + 8u},
+        {0x7ffbu, Z63_TEXT_HELP_BUILTIN_BASE + 6u},
+    };
+    for (uint32_t i = 0u; i < sizeof(k_help) / sizeof(k_help[0]); ++i)
+        if (k_help[i].rid == row_id) return k_help[i].tid;
+    return Z63_HELP_NONE;
+}
+
+static inline void fx_z63_bind_menu_help(FxZ63FeatureState *fs, FxNativeMenu *menu, uintptr_t cond) {
+    if (!fs || !menu) return;
+    uint32_t term = fx_port_hal()->menu.nav_terminal;
+    for (uint32_t i = 0u; i < menu->descriptor.count && i < FX_NATIVE_ROWS; ++i) {
+        fx_z63_set_row_help(&menu->rows[i], fx_z63_row_help_text_id(fs, menu->rows[i].word[6]));
+        fx_z63_append_help_event(menu->handlers[i], term, cond);
+    }
 }
 
 #endif

@@ -2104,10 +2104,135 @@ static void test_sliders_and_merged_system_menu(void) {
     g_ptp_active = 0;
 }
 
+static uint32_t find_help_event_cond(const FxNativeEvent *ev, uint32_t term, uintptr_t *cond_out) {
+    for (uint32_t i = 0u; i < FX_NATIVE_EVENTS; ++i) {
+        uint32_t code = (uint32_t)(ev[i].event & 65535u);
+        if (code == term) break;
+        if (code == 0x02ddu) {
+            assert(ev[i].next == 7u && ev[i].callback == (uintptr_t)fx_port_noop && ev[i].condition != 0u);
+            assert(i + 1u < FX_NATIVE_EVENTS && (ev[i + 1u].event & 65535u) == term);
+            if (cond_out) *cond_out = ev[i].condition;
+            return 1u;
+        }
+    }
+    return 0u;
+}
+
+static void assert_row_help_state(FxNativePage *page, uint32_t row_idx, uint32_t expected_help) {
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+    const FxNativeRow *row = &((const FxNativeRow *)d->rows)[row_idx];
+    const FxNativeEvent *ev = (const FxNativeEvent *)((const uintptr_t *)d->events)[row_idx];
+    uintptr_t cond = 0u;
+    assert(find_help_event_cond(ev, g_hal.menu.nav_terminal, &cond) == 1u);
+    assert(row->word[1] == expected_help);
+    if (expected_help == 0xffffu) assert(row->word[2] == 0xffffu);
+    else assert(row->word[2] == row->word[0]);
+    g_current = page;
+    page->selected = (uint16_t)row_idx;
+    page->tail = 0u;
+    uint32_t ok = ((uint32_t (*)(void))cond)();
+    assert(ok == (expected_help != 0xffffu ? 1u : 0u));
+}
+
+static void test_menu_help_binding(void) {
+    setup_common();
+    FxNativeMenu base_core = g_core;
+    base_core.descriptor.header = (uintptr_t)base_core.header;
+    base_core.descriptor.rows = (uintptr_t)base_core.rows;
+    base_core.descriptor.events = (uintptr_t)base_core.events;
+    base_core.page.descriptor = (uintptr_t)&base_core.descriptor;
+    base_core.page.callbacks = (uintptr_t)base_core.callbacks;
+    FxNativeMenuProfile prof = fx_port_make_menu_profile(&g_port, &base_core.page, &g_donor_row, FX_PORT_SETUP_ID);
+    FxNativeEntry core_entries[8];
+    uint32_t core_count = 0u;
+    uintptr_t cbs[5] = {(uintptr_t)fx_port_page_opened, (uintptr_t)fx_native_ui_page_close,
+                        (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop, (uintptr_t)fx_port_noop};
+    assert(fx_z63_override_core_menu(&g_port, &prof, cbs, core_entries, 8u, &core_count) == 1);
+    memset(&g_core, 0, sizeof(g_core));
+    assert(fx_native_menu_build(&g_core, &prof, FX_PORT_FENESTRA_ID, FX_PORT_TEXT_BASE,
+                                core_entries, core_count, cbs) == FX_OK);
+    g_port.setup.count = 1u;
+    g_port.setup.rows = (uintptr_t)g_port.rows;
+    g_port.setup.events = (uintptr_t)g_port.events;
+    g_port.rows[0].word[0] = FX_PORT_TEXT_BASE;
+    g_port.rows[0].word[4] = 0x80u;
+    g_port.rows[0].word[6] = 0x7ff0u;
+    memcpy(g_port.entry_events[0], g_nav, sizeof(g_nav));
+    g_port.events[0] = (uintptr_t)g_port.entry_events[0];
+    fx_z63_bind_core_menu_help(&g_port);
+    /* Verify Setup entry row 0x7ff0u. */
+    assert(!(g_port.rows[0].word[4] & 0x80u));
+    FxNativePage setup_mock = {.descriptor = (uintptr_t)&g_port.setup};
+    assert_row_help_state(&setup_mock, 0u, Z63_TEXT_HELP_BASE + 7u);
+    /* Verify core_menu including Z63_ROW_CAT_OTHER. */
+    int found_other = 0;
+    for (uint32_t i = 0u; i < g_core.descriptor.count; ++i) {
+        uint32_t rid = g_core.rows[i].word[6];
+        if (rid == Z63_ROW_CAT_OTHER) {
+            assert_row_help_state(&g_core.page, i, Z63_TEXT_HELP_BASE + 5u);
+            found_other = 1;
+        } else {
+            assert(g_core.rows[i].word[1] != 0xffffu && g_core.rows[i].word[2] == g_core.rows[i].word[0]);
+            uintptr_t cond = 0u;
+            assert(find_help_event_cond(g_core.handlers[i], g_hal.menu.nav_terminal, &cond) == 1u);
+        }
+    }
+    assert(found_other == 1);
+    /* Verify PHOTO category with 36 slots: slot 0 has help, slot 1 empty, paging rows have 0xffff. */
+    for (uint32_t i = 0u; i < 36u; ++i) {
+        put_slot(i, FX_Z63_MENU_PLACE_CAT_PHOTO, 1u, FX_Z63_MENU2_CONTROL_TOGGLE, (int32_t)i, 1u);
+        if (i == 0u) { g_fs.menu2.slots[i].help[0][0] = u'说'; g_fs.menu2.slots[i].help[0][1] = 0u; }
+    }
+    int handled = 0;
+    FxNativePage *photo = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_PHOTO, &handled);
+    assert(handled == 1 && photo);
+    g_current = photo;
+    assert(fx_z63_prepare_menu_page(&g_port, photo) == 1);
+    assert_row_help_state(photo, 0u, Z63_TEXT_M2_BASE + 1u);
+    assert_row_help_state(photo, 1u, 0xffffu);
+    assert_row_help_state(photo, FX_NATIVE_ROWS - 1u, 0xffffu);
+    /* Page 1: row 0 is Prev (0xffff). */
+    g_fs.menu_page[0] = 1u;
+    assert(fx_z63_prepare_menu_page(&g_port, photo) == 1);
+    assert_row_help_state(photo, 0u, 0xffffu);
+    /* Verify SYSTEM category rows including RESTORE, 0x7ffau, 0x7ffbu. */
+    handled = 0;
+    FxNativePage *sys = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_SYSTEM, &handled);
+    assert(handled == 1 && sys);
+    const FxNativeDescriptor *sd = (const FxNativeDescriptor *)sys->descriptor;
+    const FxNativeRow *srows = (const FxNativeRow *)sd->rows;
+    int seen_restore = 0, seen_usb = 0, seen_dev = 0, seen_status = 0;
+#ifdef FX_CARD_PORT_INPUTS
+    int seen_7ffa = 0, seen_7ffb = 0;
+#endif
+    for (uint32_t i = 0u; i < SYSTEM_BUILTINS; ++i) {
+        uint32_t rid = srows[i].word[6];
+        if (rid == Z63_ROW_RESTORE) { assert_row_help_state(sys, i, Z63_TEXT_HELP_BASE + 9u); seen_restore = 1; }
+        else if (rid == 0x7ff7u) { assert_row_help_state(sys, i, Z63_TEXT_HELP_BUILTIN_BASE + 4u); seen_usb = 1; }
+        else if (rid == Z63_ROW_DEV_MODE) { assert_row_help_state(sys, i, Z63_TEXT_HELP_BUILTIN_BASE + 3u); seen_dev = 1; }
+        else if (rid == Z63_ROW_STATUS) { assert_row_help_state(sys, i, Z63_TEXT_HELP_BUILTIN_BASE + 0u); seen_status = 1; }
+#ifdef FX_CARD_PORT_INPUTS
+        else if (rid == 0x7ffau) { assert_row_help_state(sys, i, Z63_TEXT_HELP_BASE + 8u); seen_7ffa = 1; }
+        else if (rid == 0x7ffbu) { assert_row_help_state(sys, i, Z63_TEXT_HELP_BUILTIN_BASE + 6u); seen_7ffb = 1; }
+#endif
+    }
+    assert(seen_restore && seen_usb && seen_dev && seen_status);
+#ifdef FX_CARD_PORT_INPUTS
+    assert(seen_7ffa && seen_7ffb);
+#endif
+    /* Verify ABOUT page. */
+    handled = 0;
+    FxNativePage *about = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_ABOUT, &handled);
+    assert(handled == 1 && about);
+    for (uint32_t i = 0u; i < Z63_ABOUT_ROWS; ++i)
+        assert_row_help_state(about, i, Z63_TEXT_ABOUT_ROWS + i * 2u + 1u);
+}
+
 int main(void) {
     test_static_switches();
     test_128_rows_with_builtins();
     test_sliders_and_merged_system_menu();
+    test_menu_help_binding();
     test_dirty_hidden_and_row_values();
     test_rebind_subpage_and_list();
     test_setup_native_projection();
