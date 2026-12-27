@@ -259,6 +259,7 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
     if (r == FX_OK && s->deferred_slots) r = (FxResult)latch_guard(s);
     if (r != FX_OK) { set_load_error(s, r); fx_port_bootpkg_release(pkg); return; }
     uint32_t started = 0u;
+    pkg->launch = launch;
     pkg->reads = pkg->seeks = 0u;
     for (uint32_t i = 0u; i < pkg->count && !fx_startup_service_shutting_down(startup); ++i) {
         if (pkg->static_gates && !(launch & (UINT64_C(1) << i))) {
@@ -431,6 +432,7 @@ FxResult fx_port_start_modules(void *context) {
     atomic_store(&s->phase, 1u);
     s->guard_ticks = s->finish_ticks = 0u;
     s->replay_pairs = 0u;
+    s->wlm_reads = s->wlm_seeks = 0u;
     s->load_start = fx_load_ticks_now();
     fx_port_load_once(s);
     s->load_finish = fx_load_ticks_now();

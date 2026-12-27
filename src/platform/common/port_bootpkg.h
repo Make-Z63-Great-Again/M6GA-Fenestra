@@ -31,7 +31,8 @@ typedef struct {
 
 typedef struct FxBootPkg {
     uint8_t *raw;
-    uint32_t raw_bytes, raw_offset;
+    uint32_t raw_bytes, raw_offset, raw_pad;
+    uint64_t launch; /* V2 boot only. Demand loads read exactly the requested entry. */
     /* V1 batches sequential reads. V2 position counts bytes read, excluding seeks. */
     uint32_t window, position, buffered, consumed;
     uint8_t *bounce_raw;

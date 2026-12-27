@@ -45,7 +45,7 @@ static const FxPlatform *fx_port_platform(void) {
 }
 static unsigned mock_read(int32_t fd, void *dst, unsigned n, unsigned *got) {
     ++reads;
-    assert((n <= 32768 || n == 40001) && file_pos <= file_bytes && !((uintptr_t)dst & 511u));
+    assert((n <= 32768 || n == 40001 || n == 35001 || n == 35225) && file_pos <= file_bytes && !((uintptr_t)dst & 511u));
     if (read_end) assert(file_pos >= read_start && file_pos <= read_end && n <= read_end - file_pos);
     if (short_read && n > short_read) n = short_read;
     if (n > file_bytes - file_pos) n = file_bytes - file_pos;
@@ -155,6 +155,38 @@ static void sparse_reads(void) {
     fx_port_release(pending);
     assert(!allocs && open_count == closes);
     short_read = 0; alloc_limit = UINT32_MAX;
+}
+
+static void batched_reads(void) {
+    FxBootPkg p;
+    for (unsigned mode = 0; mode < 6; ++mode) {
+        make_static(mode == 5 ? 51019 : 221);
+        assert(fx_port_bootpkg_load(&p,identity,(FxFileObserver){0}) == FX_OK);
+        p.launch = mode == 1 ? 5 : 3;
+        read_start = PREFIX;
+        read_end = PREFIX + (mode == 1 || mode == 3 || mode == 5 ? 35001 : 35225);
+        if (mode == 2) file_data[read_end-1] ^= 1;
+        if (mode == 3) alloc_limit = 35001;
+        if (mode == 4) short_read = 113;
+        p.reads = p.seeks = 0;
+        assert(fx_port_bootpkg_advance(&p,0) == (mode == 2 ? FX_INTEGRITY : FX_OK));
+        assert(p.seeks == 1 && transferred == read_end && !fx_port_bootpkg_entry_data(&p,2,NULL));
+        if (mode != 3 && mode != 4) assert(p.reads == 1);
+        if (mode == 2) {
+            assert(!p.raw_bytes && !fx_port_bootpkg_entry_data(&p,0,NULL));
+            assert(!fx_port_bootpkg_entry_data(&p,1,NULL));
+        } else {
+            assert(!memcmp(fx_port_bootpkg_entry_data(&p,0,NULL),file_data+PREFIX,35001));
+            if (mode == 0 || mode == 4) {
+                assert(fx_port_bootpkg_advance(&p,1) == FX_OK && p.seeks == 1);
+                assert(!memcmp(fx_port_bootpkg_entry_data(&p,1,NULL),file_data+PREFIX+35004,221));
+                assert(hashed == PREFIX-128+35001+221);
+            } else assert(!fx_port_bootpkg_entry_data(&p,1,NULL));
+        }
+        fx_port_bootpkg_release(&p);
+        assert(!allocs && open_count == closes);
+        short_read = 0; alloc_limit = UINT32_MAX;
+    }
 }
 
 static void reopen_static(void) {
@@ -393,6 +425,7 @@ int main(void) {
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
     legacy = close_error = 0; cancel_at = UINT32_MAX;
     sparse_reads();
+    batched_reads();
     reopen_static();
     static_font();
     invalid_directory();
