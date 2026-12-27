@@ -1,6 +1,7 @@
 /* Thin Nikon Z6III C2.01 HAL profile and target symbol adapters.
  * All runtime logic lives in src/platform/common/port_*.c. */
 #include "port_state.h"
+#include "z63_features.h"
 #include "z63_debug_identity.h"
 
 #define Z63_PTP_CAPS ((1u << (FX_PTP_STATUS - 1u)) | (1u << (FX_PTP_ECHO - 1u)) | \
@@ -81,7 +82,7 @@ static const FxPortHal z63_hal = {
         .nav_compact_prefix = 14u, .nav_compact_terminal_index = 55u,
         .page_close_cb = UINT64_C(0x403c32c8), .entry_link_action = 0u,
         .setup_row_id_fenestra = 0x7ff0u, .setup_row_id_wonder = 0u,
-        .feature_text_slots = 960u,
+        .feature_text_slots = Z63_MENU_TEXT_SLOTS,
     },
     .ui = {
         .current_page = fx_z63_current_page, .layout = &z63_ui_layout, .visibility = &z63_ui_visibility,

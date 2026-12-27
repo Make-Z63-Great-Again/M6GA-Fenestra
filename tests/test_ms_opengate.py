@@ -80,6 +80,7 @@ GLUE_FIXTURE = r'''
 #include <stdlib.h>
 #include "../z63_features.h"
 #include "opengate_glue.h"
+#include "opengate_addrs.h"
 #include "../native_menus/imenu_strip.h"
 #include "../native_menus/native_page_override.h"
 static FxPortState port;
@@ -99,15 +100,38 @@ int fx_z63_gate_get_feature(FxZ63FeatureState *s, uint32_t code) {
 void fx_z63_imenu_set_callbacks(const FxZ63ImenuStripCallbacks *c) { strip = *c; }
 void fx_z63_imenu_prepare(void) { ++prepares; }
 void fx_z63_imenu_stop(void) { ++stops; }
+static FxNativeRow rows[127];
+static uintptr_t events[127];
+static FxNativeDescriptor desc = {.flags = 0x80001000u, .count = 127u};
+static FxNativePage stock = {.identity = 0x01180002u};
 FxNativePage *fx_z63_page_original(uint32_t g, uint32_t id) {
-    (void)g; (void)id; assert(0); return 0;
+    assert(g == 2u && id == 0x118u);
+    return &stock;
 }
 int fx_z63_menu_register_page_override(uint32_t id, FxZ63PageOverrideFn fn) {
     assert(id == 0x118u); page = fn; return 0;
 }
+FxNativePage *frame_page(void) {
+    return page ? page(&port, 0x118u) : 0;
+}
 void check_page(int installed) {
     assert((page != 0) == installed);
-    if (page) assert(!page(&port, 0x118u));
+    if (!installed) return;
+    stock.descriptor = (uintptr_t)&desc;
+    desc.rows = (uintptr_t)rows;
+    desc.events = (uintptr_t)events;
+    rows[70].word[6] = 0x3192u;
+    rows[75].word[5] = 42u;
+    assert(!frame_page()); /* wrong twin */
+    rows[75].word[6] = 0x3203u;
+    desc.flags ^= 8u;
+    assert(!frame_page());
+    desc.flags ^= 8u;
+    FxNativePage *projected = frame_page();
+    assert(projected && projected != &stock);
+    FxNativeRow *copy = (FxNativeRow *)((FxNativeDescriptor *)projected->descriptor)->rows;
+    assert(copy[70].word[0] == Z63_TEXT_M3_BASE + Z63_M3_RENDER_SLOTS * Z63_TEXT_M3_STRIDE);
+    assert(copy[70].word[5] == 42u && !rows[70].word[0] && !rows[70].word[5]);
 }
 void install_glue(void) {
     port.feature_state = &fs;
@@ -134,6 +158,7 @@ extern FxZ63ImenuStripCallbacks strip;
 extern int ready, aborted, budget, gate, prepares, stops;
 void install_glue(void);
 void check_page(int installed);
+FxNativePage *frame_page(void);
 
 extern const FxZ63ModuleService fx_z63_opengate_service;
 
@@ -732,15 +757,40 @@ int main(void) {
     gate = 1;
     assert(shared_call(&own1, 1001u, FX_Z63_OPENGATE_POLICY, &set, sizeof(set), &a) == FX_OK);
     assert(!og_i_available(6u) && !og_i_available(4u) && og_i_available(5u));
+    assert(!frame_page());
     budget = 1;
     fx_z63_opengate_tick(); fx_z63_opengate_tick();
     assert(prepares == 1 && strip.opengate_select(6u, 6u, 8u));
     check_page(1);
+    FxNativePage *fp = frame_page();
+    assert(fx_z63_frame_row_state((uintptr_t)fp,70u,1u,0,0,0,0,0) == 0u);
+    assert(fx_z63_frame_row_state((uintptr_t)fp,75u,1u,0,0,0,0,0) == 1u);
+    assert(fx_z63_frame_select(0,0,0,0x3192u,0,0,0,0) == 0x3192u);
+    assert(fx_z63_frame_mark((uintptr_t)fp,0x3203u,0,0,0,0,0,0) == 0x3192u);
+    assert(fx_z63_frame_cursor((uintptr_t)fp,0x3203u,0,0,0,0,0,0) == 0x3192u);
+    *span32(Z63_OG_MOVIE_WORD) = 1u;
+    *span32(Z63_OG_SLOT_KEY_0F4E) = 6u;
+    *span32(Z63_OG_SLOT_KEY_0F50) = 6u;
+    (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    assert(fx_z63_opengate_plan_kind() == 6u && *span16(Z63_OG_SYNC_6_ADDR) == 4032u);
+    assert(fx_z63_frame_select(0,0,0,0x3203u,0,0,0,0) == 0x3203u);
+    (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    assert(!fx_z63_opengate_plan_kind() && *span16(Z63_OG_SYNC_6_ADDR) == 3402u);
+    assert(strip.opengate_select(6u, 6u, 8u));
     *span32(Z63_OG_MOVIE_STATE) = 1u;
     assert(!fx_z63_opengate_can_toggle() && !strip.opengate_select(6u, 4u, 8u));
     strip.opengate_clear();
     assert(strip.opengate_current(6u, 0, 0));
     *span32(Z63_OG_MOVIE_STATE) = 0u;
+    *span32(Z63_OG_SLOT_KEY_0F50) = 8u;
+    (void)fx_z63_opengate_replan(0,0,0,0,0,0,0,0);
+    assert(*span16(Z63_OG_SYNC_6_ADDR) == 4032u);
+    budget = 0;
+    fx_z63_opengate_tick();
+    assert(!frame_page() && stops == 1 && *span16(Z63_OG_SYNC_6_ADDR) == 3402u);
+    budget = 1;
+    fx_z63_opengate_tick();
+    assert(prepares == 2 && !strip.opengate_current(6u, 0, 0));
     aborted = 1;
     assert(!og_i_available(6u) && !strip.menu_file_type());
     aborted = 0;
@@ -751,7 +801,7 @@ int main(void) {
         assert(fx_z63_frame_select(0,0,0,row,0,0,0,0) == row);
     }
     fx_z63_opengate_tick();
-    assert(stops == 1);
+    assert(stops == 2);
     assert(fx_z63_opengate_service.shared(FX_RESOURCE_DETACH, &own1, 1001u, 0, 0) == FX_OK);
     check_page(0);
     free(g_span);

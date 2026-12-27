@@ -47,16 +47,17 @@ static int file_ready(uint32_t file) {
     return file == FX_Z63_OG_FILE_PRORES_RAW;
 }
 
+uint32_t og_i_frame_text(uint32_t kind, uint32_t rate) {
+    if ((kind != FX_Z63_OG_KIND_6K && kind != FX_Z63_OG_KIND_4K) ||
+        rate < FX_Z63_OG_RATE_30 || rate > FX_Z63_OG_RATE_24) return 0u;
+    return Z63_TEXT_OG_BASE + (kind == FX_Z63_OG_KIND_4K ? 3u : 0u) + rate - FX_Z63_OG_RATE_30;
+}
+
 static FxNativePage *frame_page(void *owner, uint32_t id) {
     FxZ63OpenGatePageOverrideFn fn = atomic_load_explicit(&s_frame, memory_order_acquire);
-    FxZ63OpenGatePolicy p;
-    if (!fn || owner != fx_port_state() || !og_i_available(live_file()) ||
-        og_i_record_busy() || !og_i_policy_load(&p)) return 0;
-    /* Legacy WLM frame labels overlap current system strings. Never repurpose them. */
-    for (uint32_t i = 0; i < p.frame_map_count; ++i) {
-        uint32_t text = p.frame_maps[i].text_id;
-        if (text >= Z63_TEXT_BASE && text < Z63_TEXT_M2_BASE) return 0;
-    }
+    /* The verified 0x319x rows belong to N-RAW, not ProRes RAW. */
+    if (!fn || owner != fx_port_state() || live_file() != FX_Z63_OG_FILE_NRAW ||
+        og_i_record_busy()) return 0;
     return fn(id);
 }
 
@@ -105,6 +106,13 @@ void fx_z63_opengate_tick(void) {
     FxPortState *s = fx_port_state();
     uint32_t revision = s && atomic_load(&s->menu_attached) && og_i_policy_ready() &&
         strip_available(FX_Z63_OG_FILE_NRAW) ? fx_z63_opengate_policy_revision() : 0u;
+    /* Returning to stock quality revokes the budget without closing the OG lease. */
+    if (!revision && fx_z63_opengate_latched_file_type() == FX_Z63_OG_FILE_NRAW &&
+        (atomic_load(&og_i_state.kind) || atomic_load(&og_i_state.latch)) &&
+        !og_i_record_busy() && og_i_fix_enter()) {
+        og_i_reset_geometry();
+        og_i_fix_leave();
+    }
     if (revision == s_strip_revision || og_i_record_busy()) return;
     if (s_strip_revision) fx_z63_imenu_stop();
     if (revision) fx_z63_imenu_prepare();
