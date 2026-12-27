@@ -264,6 +264,7 @@ static void loader(void *context) {
     int card_mounted = 0;
     for (;;) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
+        if (!s->boot_timing.loader_enter) s->boot_timing.loader_enter = fx_load_ticks_now();
         int first_mount = !card_mounted;
         card_mounted = fx_port_loader_ready(startup, card_mounted);
         if (!card_mounted) {
@@ -274,6 +275,7 @@ static void loader(void *context) {
             if (!loader_drain(s, startup, hal)) return;
             continue;
         }
+        if (!s->boot_timing.loader_card_ready) s->boot_timing.loader_card_ready = fx_load_ticks_now();
         if (first_mount && hal->features && hal->features->on_loader_ready) {
             hal->features->on_loader_ready(s);
             if (loader_aborted(startup)) continue;

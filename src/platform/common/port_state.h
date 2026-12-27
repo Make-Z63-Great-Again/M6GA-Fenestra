@@ -85,6 +85,12 @@ struct FxPortState {
     FxResult bootpkg_result;
     uint32_t static_gates;
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
+    struct {
+        uint64_t loader_enter, loader_card_ready, nvm_scan_ticks;
+        uint64_t slot_ticks[2];
+        uint32_t slot_reads[2];
+    } boot_timing;
+    FxResult (*startup_read_record)(void *, uint32_t, uint8_t *, uint32_t, uint32_t *);
     uint8_t retained_header[128];
 #endif
 };

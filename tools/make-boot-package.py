@@ -5,7 +5,7 @@ requires matching <stem>.manifest.json files and an application identity.
 It writes FXBPKG02 with a front FXMC02 directory for selective loading.
 
 Usage: python -B tools/make-boot-package.py --dir <FENESTRA dir> [--first a,b]
-       [--identity <64-hex> | --port <P_*.BIN>] [--static-gates]
+       [--identity <64-hex> | --port <P_*.BIN>] [--static-gates [--font <ZH_CN.HIF>]]
 """
 import argparse
 import hashlib
@@ -28,6 +28,7 @@ ENTRY = 128
 NAME = 32
 FLAG_MTIME = 1
 FLAG_MENU_CACHE = 4
+FLAG_FONT = 8
 MENU_FLAG_HAS_MENU = 1
 MENU_FLAG_ALWAYS_KEEP = 2
 MTIME_NONE = 0
@@ -232,7 +233,7 @@ def port_identity(port_path):
     return data[16:48]
 
 
-def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None, *, static_dir=None):
+def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None, *, static_dir=None, font=None):
     """Return (bytes, identity). files: ordered [(name, data)].
 
     identity: 32-byte target firmware identity expected by the runtime platform
@@ -249,6 +250,11 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
     if mtime_kind not in (MTIME_NONE, MTIME_UNIX_S, MTIME_FAT_DOS):
         raise ValueError(f"unsupported mtime_kind: {mtime_kind}")
     static = static_dir is not None
+    font_digest = b""
+    if font is not None:
+        if not static or not 52 <= len(font) <= 4 * 1024 * 1024 or font[:4] != b"hif\x01":
+            raise ValueError("--font requires --static-gates and a valid HIF file")
+        font_digest = hashlib.sha256(font).digest()
     if static:
         from module_header import PORTABLE_IDENTITY
         if identity is None or identity == PORTABLE_IDENTITY:
@@ -269,7 +275,7 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
     payload = b""
     offset = HEADER + ENTRY * len(files)
     if static:
-        offset += len(menu_blob)
+        offset += len(menu_blob) + len(font_digest)
     names = set()
     for name, data in files:
         if not name or len(name) >= NAME or not set(name) <= NAME_OK:
@@ -302,8 +308,10 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
     if static:
         magic, version = b"FXBPKG02", 2
         menu_offset = HEADER + len(table)
-        covered = table + menu_blob
-        body = covered + payload
+        if font_digest:
+            flags_hdr |= FLAG_FONT
+        covered = table + menu_blob + font_digest
+        body = covered + payload + (font or b"")
         if HEADER + len(body) > 4 * 1024 * 1024:
             raise ValueError("static package exceeds Port limit (4 MiB)")
     else:
@@ -315,7 +323,7 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
                           HEADER + len(body), flags_hdr, 0)
     header += identity + hashlib.sha256(covered).digest()
     header += struct.pack("<QIII", 0, 0, menu_offset, menu_bytes)
-    header = header.ljust(HEADER, b"\0")
+    header += struct.pack("<I", len(font) if font else 0)
     return header + body, identity
 
 
@@ -345,6 +353,7 @@ def main():
                         help="omit FXMC01 menu declaration cache section")
     parser.add_argument("--static-gates", action="store_true",
                         help="build FXBPKG02 from portable WLMs and matching <stem>.manifest.json files")
+    parser.add_argument("--font", type=Path, help="embed a Chinese HIF in a static gate package")
     args = parser.parse_args()
     if args.static_gates and (args.exclude or args.no_menu_cache or args.mtime_kind != "none"):
         parser.error("--static-gates forbids exclusions, --no-menu-cache and mtimes")
@@ -387,7 +396,8 @@ def main():
             menu_blob = build_menu_cache(mentries)
             menu_count = len(mentries)
     image, used_id = build(files, identity=identity, mtimes=mtimes, mtime_kind=kind,
-                           menu_blob=menu_blob, static_dir=directory if args.static_gates else None)
+                           menu_blob=menu_blob, static_dir=directory if args.static_gates else None,
+                           font=args.font.read_bytes() if args.font else None)
     out = args.out or directory / "BOOTPKG.BIN"
     tmp = out.with_suffix(".TMP")
     tmp.write_bytes(image)

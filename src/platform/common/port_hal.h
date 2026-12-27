@@ -14,6 +14,7 @@
 #include "fenestra_native_ui_dispatch.h"
 
 typedef struct FxPortState FxPortState;
+struct FxBootPkg;
 
 /* Optional camera-specific feature extension hooks (NULL on Z9/Z6III;
  * populated by ZR in Track B5a for capture/trace/observation extensions). */
@@ -48,6 +49,7 @@ typedef struct FxPortFeatureHooks {
     void (*on_menu_attached)(FxPortState *s);
     int (*prepare_menu_page)(FxPortState *s, FxNativePage *page);
     void (*on_loader_ready)(FxPortState *s);
+    void (*on_boot_asset)(FxPortState *s, struct FxBootPkg *pkg);
     int (*safe_format)(FxPortState *s, int toggle);
     int (*skip_font_fallback)(FxPortState *s, const void *request);
     FxResult (*install_switches)(FxPortState *s, const uint8_t *rows, uint32_t count, uint64_t *launch);

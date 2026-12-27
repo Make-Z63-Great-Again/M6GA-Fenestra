@@ -1,6 +1,7 @@
 /* Z6III C2.01 MiSans ZH_CN.HIF runtime loader and camera.assets.font v1 provider.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "../common/port_bootpkg.h"
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 #include "fenestra_resources.h"
@@ -94,7 +95,7 @@ static uint32_t font_active_handle(const FxZ63FontState *f) {
 }
 
 static FxZ63FontBlock *block_of(FxZ63FontState *f, uint32_t handle) {
-    if (!handle || handle > Z63_FONT_BLOCKS) return 0;
+    if (!handle || handle > Z63_FONT_BLOCKS || handle == f->pending_handle) return 0;
     FxZ63FontBlock *b = &f->blocks[handle - 1u];
     return b->used ? b : 0;
 }
@@ -247,6 +248,59 @@ static FxResult font_read(FxPortState *s, FxZ63FeatureState *fs, int32_t fd,
     return !*total || (exact && *total != exact) ? FX_IO : FX_OK;
 }
 
+/* Consume the open package here. Only the normal deferred tick publishes it. */
+void fx_z63_font_stage_asset(FxPortState *s, FxBootPkg *pkg) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || font_cancelled(s, fs)) return;
+    FxZ63FontState *f = &fs->font;
+    if (f->pending_handle || block_of(f, f->autoload_handle)) return;
+    FxZ63BootLog *log = &fs->boot_log;
+    uint32_t handle = 0u;
+    f->autoload_done = 1u; /* A damaged packaged font must not select a stale loose one. */
+    f->last_error = FX_BUDGET;
+    if (!font_alloc_slot(f, pkg->asset_bytes, &handle)) return;
+    FxZ63FontBlock *b = block_of(f, handle);
+    uint32_t reads = pkg->reads;
+    uint64_t start = fx_load_ticks_now();
+    f->last_error = fx_port_bootpkg_read_asset(pkg, b->hif, pkg->asset_bytes);
+    uint64_t read_end = fx_load_ticks_now();
+    log->font_reads += pkg->reads - reads;
+    log->font_read += read_end - start;
+    if (font_cancelled(s, fs)) f->last_error = FX_INTERRUPTED;
+    log->font_ticks += fx_load_ticks_now() - start;
+    if (f->last_error != FX_OK) {
+        fx_port_release(b->raw);
+        memset(b, 0, sizeof(*b));
+        return;
+    }
+    log->font_bytes = pkg->asset_bytes;
+    memcpy(f->pending_digest, pkg->directory + pkg->directory_bytes - 32u, 32u);
+    f->pending_handle = (uint8_t)handle;
+    f->autoload_done = 0u;
+}
+
+/* A pending slot stays private until both checks pass, even across a parked loader. */
+static int prepare_staged(FxPortState *s, FxZ63FeatureState *fs) {
+    FxZ63FontState *f = &fs->font;
+    FxZ63FontBlock *b = &f->blocks[f->pending_handle - 1u];
+    uint8_t digest[32];
+    uint64_t start = fx_load_ticks_now();
+    fx_sha256(b->hif, b->cap, digest);
+    uint64_t checked = fx_load_ticks_now();
+    fs->boot_log.font_verify += checked - start;
+    if (font_cancelled(s, fs)) f->last_error = FX_INTERRUPTED;
+    else if (memcmp(digest, f->pending_digest, 32u) || !font_prepare_block(b, b->cap))
+        f->last_error = FX_INTEGRITY;
+    fs->boot_log.font_prepare += fx_load_ticks_now() - checked;
+    if (f->last_error == FX_OK) f->autoload_handle = f->pending_handle;
+    else {
+        fx_port_release(b->raw);
+        memset(b, 0, sizeof(*b));
+    }
+    f->pending_handle = 0u;
+    return f->last_error == FX_OK;
+}
+
 void fx_z63_font_autoload(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || fs->font.autoload_done || font_cancelled(s, fs)) return;
@@ -254,10 +308,11 @@ void fx_z63_font_autoload(FxPortState *s) {
     FxZ63BootLog *log = &fs->boot_log;
     f->autoload_done = 1u;
     f->last_error = FX_OK;
+    if (f->pending_handle && !prepare_staged(s, fs)) return;
     FxZ63FontBlock *b = block_of(f, f->autoload_handle);
     uint64_t start = fx_load_ticks_now();
     if (b && b->file_size && b->blk->magic == Z63_FONT_BLOCK_MAGIC) {
-        log->font_cached = 1u;
+        log->font_cached = !log->font_bytes;
     } else {
         char path[40];
         build_font_path(path);
@@ -297,7 +352,9 @@ void fx_z63_font_autoload(FxPortState *s) {
     }
     if (font_cancelled(s, fs)) return;
     font_publish_block(s, fs, b);
-    log->font_publish += fx_load_ticks_now() - start;
+    uint64_t ready = fx_load_ticks_now();
+    log->font_publish += ready - start;
+    if (!log->font_ready && ready >= s->loader_start) log->font_ready = ready - s->loader_start;
 }
 
 static FxResult font_file_op(FxZ63FeatureState *fs, uint32_t cmd,

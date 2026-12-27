@@ -397,6 +397,7 @@ static int font_calls, video_calls, photo_calls;
 void fx_z63_refresh_pending_menu(FxPortState *s) { (void)s; }
 int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *p) { (void)s; (void)p; return 0; }
 void fx_z63_font_autoload(FxPortState *s) { ++font_calls; fx_z63_fs(s)->font.autoload_done = 1; }
+void fx_z63_font_stage_asset(FxPortState *s, struct FxBootPkg *pkg) { (void)s; (void)pkg; }
 void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
@@ -541,6 +542,12 @@ int main(void) {
     assert(!font_calls);
     for (int i = 0; i < 24; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
     assert(font_calls == 1 && video_calls == 1 && photo_calls == 2);
+    fs->native_ticks = 0u;
+    fs->font.autoload_done = 0u;
+    fs->font.pending_handle = 1u;
+    fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(font_calls == 2 && fs->native_ticks < 5u);
+    fs->font.pending_handle = 0u;
 
     atomic_store(&fs->gate.master_on, 0u);
     uint32_t before = r3d_ticks, nr_before = nr_ticks, pt_before = pt_ticks;

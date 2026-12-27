@@ -19,10 +19,6 @@
 extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
 #pragma weak fx_z63_m3_proj_tick_shortcuts
 
-#ifdef FX_CARD_PORT_INPUTS
-extern int fx_card_port_card_mounted(void);
-#endif
-
 static int binding_name_eq(const char *a, const char *b) {
     if (!a || !b) return 0;
     for (uint32_t i = 0u; i < 64u; ++i) {
@@ -374,7 +370,8 @@ static void deferred_menu_tick(FxPortState *s, FxZ63FeatureState *fs, FxStartupS
     int loading = fs->first_boot_synced && !atomic_load_explicit(&s->activation, memory_order_acquire) &&
         (atomic_load(&startup->command) || (atomic_load(&startup->desired) & FX_STARTUP_AUTO));
     if (fs->font.retry_ticks && !--fs->font.retry_ticks) fs->font.autoload_done = 0u;
-    if (fs->native_ticks >= 5u && !loading && !fs->font.autoload_done &&
+    /* Only standalone fonts need the delay that staggers card I/O. */
+    if ((fs->font.pending_handle || fs->native_ticks >= 5u) && !loading && !fs->font.autoload_done &&
         (atomic_load_explicit(&s->phase, memory_order_acquire) == 2u ||
          atomic_load_explicit(&s->boot_settled, memory_order_acquire)) &&
         !atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) {
@@ -486,6 +483,7 @@ int fx_z63_resume(void) {
     ++s->warm_count;
     s->loader_start = fx_load_ticks_now();
     s->load_start = s->load_finish = 0u;
+    memset(&s->boot_timing, 0, sizeof(s->boot_timing));
     memset(&fs->boot_log, 0, sizeof(fs->boot_log));
     fx_startup_init_profile(&startup->journal, 0, startup->journal.record_identity);
     startup->journal.skip_boot_flag = 1u;
@@ -519,6 +517,7 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .row_value = fx_z63_row_value,
     .on_shutdown_stop = z63_on_shutdown_stop,
     .on_loader_ready = z63_on_loader_ready,
+    .on_boot_asset = fx_z63_font_stage_asset,
     .install_switches = fx_z63_install_switches,
 #ifdef FX_CARD_PORT_INPUTS
     .safe_format = fx_z63_gate_safe_format,

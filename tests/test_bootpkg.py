@@ -45,7 +45,7 @@ static const FxPlatform *fx_port_platform(void) {
 }
 static unsigned mock_read(int32_t fd, void *dst, unsigned n, unsigned *got) {
     ++reads;
-    assert(n <= 32768 && file_pos <= file_bytes && !((uintptr_t)dst & 511u));
+    assert((n <= 32768 || n == 40001) && file_pos <= file_bytes && !((uintptr_t)dst & 511u));
     if (read_end) assert(file_pos >= read_start && file_pos <= read_end && n <= read_end - file_pos);
     if (short_read && n > short_read) n = short_read;
     if (n > file_bytes - file_pos) n = file_bytes - file_pos;
@@ -164,6 +164,45 @@ static void rejected(FxResult expected) {
     assert(!allocs && open_count == closes);
     fx_port_bootpkg_release(&p);
     assert(p.static_gates);
+}
+
+static void static_font(void) {
+    FxBootPkg p;
+    _Alignas(512) static uint8_t dst[40001];
+    make_static(221);
+    memmove(file_data+PREFIX+32, file_data+PREFIX, file_bytes-PREFIX);
+    for (unsigned i=0; i<3; ++i) {
+        uint8_t *off = file_data+128+i*128+32;
+        put32(off, fx_bootpkg_rd_u32(off)+32);
+    }
+    unsigned start = file_bytes+32;
+    file_bytes = start+sizeof(dst);
+    put32(file_data+28,file_bytes); put32(file_data+32,12); put32(file_data+124,sizeof(dst));
+    memset(file_data+start, 67, sizeof(dst));
+    fx_sha256(file_data+start,sizeof(dst),file_data+PREFIX);
+    fx_sha256(file_data+128,PREFIX+32-128,file_data+72);
+    read_end = PREFIX+32;
+    file_data[PREFIX] ^= 1; rejected(FX_INTEGRITY); file_data[PREFIX] ^= 1;
+    put32(file_data+124,UINT32_MAX); rejected(FX_BOUNDS);
+    put32(file_data+124,sizeof(dst)+1); rejected(FX_BOUNDS);
+    put32(file_data+124,sizeof(dst));
+    unsigned opens = open_count;
+    assert(fx_port_bootpkg_load(&p,identity,(FxFileObserver){0}) == FX_OK);
+    read_start = start; read_end = file_bytes;
+    unsigned before = reads;
+    assert(fx_port_bootpkg_read_asset(&p,dst,sizeof(dst)) == FX_OK);
+    assert(reads == before+1 && !memcmp(dst,file_data+start,sizeof(dst)));
+    assert(p.position == PREFIX+32+sizeof(dst) && !p.raw && open_count == opens+1);
+    short_read = 113;
+    assert(fx_port_bootpkg_read_asset(&p,dst,sizeof(dst)) == FX_OK);
+    short_read = 0; file_data[start] ^= 1;
+    assert(fx_port_bootpkg_read_asset(&p,dst,sizeof(dst)) == FX_OK);
+    assert(fx_bootpkg_verify_digest(dst,sizeof(dst),p.directory+PREFIX) == FX_INTEGRITY);
+    cancel_at = polls+1;
+    assert(fx_port_bootpkg_read_asset(&p,dst,sizeof(dst)) == FX_INTERRUPTED);
+    cancel_at = UINT32_MAX;
+    fx_port_bootpkg_release(&p);
+    assert(!allocs && open_count == closes);
 }
 
 static void invalid_directory(void) {
@@ -332,6 +371,7 @@ int main(void) {
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
     legacy = close_error = 0; cancel_at = UINT32_MAX;
     sparse_reads();
+    static_font();
     invalid_directory();
     static_failures();
 }
