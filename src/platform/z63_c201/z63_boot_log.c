@@ -25,7 +25,8 @@ static uint32_t ms(uint64_t ticks, uint64_t hz) {
     return hz ? (uint32_t)(ticks / hz * 1000u + ticks % hz * 1000u / hz) : 0u;
 }
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
-static void pre_load_timings(Text *t, const FxPortState *s, uint64_t gate, uint64_t hz) {
+static void pre_load_timings(Text *t, const FxPortState *s, const FxZ63BootLog *log, uint64_t hz) {
+    uint64_t gate = log->gate_ticks;
     uint64_t queued = 0u, card = 0u;
     uint64_t enter = s->boot_timing.loader_enter, ready = s->boot_timing.loader_card_ready;
     if (s->loader_start <= enter && enter <= ready && ready <= s->load_start) {
@@ -42,6 +43,12 @@ static void pre_load_timings(Text *t, const FxPortState *s, uint64_t gate, uint6
     field(t, " pre_slot1_ms=", ms(s->boot_timing.slot_ticks[1], hz));
     field(t, " pre_slot1_attempts=", s->boot_timing.slot_reads[1]);
     field(t, " pre_other_ms=", ms(total > measured ? total - measured : 0u, hz));
+    /* Subsets of the stage totals, including unsuccessful opens. */
+    field(t, "\r\ngate_open_ms=", ms(log->gate_open, hz));
+    field(t, " slot0_open_ms=", ms(s->boot_timing.slot_open[0], hz));
+    field(t, " slot1_open_ms=", ms(s->boot_timing.slot_open[1], hz));
+    field(t, " pkg_open_ms=", ms(s->boot_timing.package_open, hz));
+    field(t, " nvm_dir_open_ms=", ms(s->boot_timing.nvm_open, hz));
 }
 #endif
 static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {
@@ -52,7 +59,7 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
         field(t, " pre_load_ms=", ms(s->load_start - s->loader_start, hz));
         field(t, " load_ms=", ms(s->load_finish - s->load_start, hz));
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
-        pre_load_timings(t, s, fs->boot_log.gate_ticks, hz);
+        pre_load_timings(t, s, &fs->boot_log, hz);
 #endif
         field(t, "\r\ndiscover_ms=", ms(l->discover_ticks, hz));
         field(t, " read_ms=", ms(l->io_ticks, hz));

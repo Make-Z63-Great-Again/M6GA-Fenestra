@@ -8,7 +8,20 @@ static int32_t startup_card_open(const char *path, uint32_t flags, uint32_t attr
     while (path && path[i] && i + 1u < sizeof(local)) { local[i] = path[i]; ++i; }
     local[i] = '\0';
     if (i >= 2u && local[1] == ':') local[0] = fx_port_active_drive();
-    return fx_port_card_open(local, flags, attr);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    uint64_t start = fx_load_ticks_now();
+#endif
+    int32_t fd = fx_port_card_open(local, flags, attr);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    uint64_t elapsed = fx_load_ticks_now() - start;
+    FxPortState *s = fx_port_state();
+    if (s && !s->load_start && !flags) {
+        for (unsigned slot = 0u; slot < 2u; ++slot)
+            if (path == fx_port_startup_file_profile.paths[FX_STARTUP_CFG0 + slot])
+                s->boot_timing.slot_open[slot] += elapsed;
+    }
+#endif
+    return fd;
 }
 
 static uint32_t startup_card_unlink(const char *path) {

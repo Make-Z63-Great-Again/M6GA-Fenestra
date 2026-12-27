@@ -90,7 +90,8 @@ struct FxPortState {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     struct {
         uint64_t loader_enter, loader_card_ready, nvm_scan_ticks;
-        uint64_t slot_ticks[2];
+        uint64_t slot_ticks[2], slot_open[2];
+        uint64_t package_open, nvm_open;
         uint32_t slot_reads[2];
     } boot_timing;
     FxResult (*startup_read_record)(void *, uint32_t, uint8_t *, uint32_t, uint32_t *);

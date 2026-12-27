@@ -421,13 +421,19 @@ static FxResult read_package(FxBootPkg *out, const uint8_t identity[32], FxFileO
     if (!identity) return FX_ARGUMENT;
     out->observer = observer;
     out->fd = -1;
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    uint64_t open_start = fx_load_ticks_now();
+#endif
     FxResult r = pkg_open(out);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxPortState *s = fx_port_state();
+    if (s && !expected) s->boot_timing.package_open = fx_load_ticks_now() - open_start;
+#endif
     uint8_t prefix[FX_BOOTPKG_HEADER_BYTES + FX_BOOTPKG_MAX_ENTRIES * FX_BOOTPKG_ENTRY_BYTES];
     uint32_t total = 0u;
     if (r == FX_OK) r = pkg_header(out, prefix);
     if (r == FX_OK) r = fx_bootpkg_check_header(prefix, FX_BOOTPKG_HEADER_BYTES, identity, out, &total);
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
-    FxPortState *s = fx_port_state();
     _Static_assert(sizeof(s->retained_header) == FX_BOOTPKG_HEADER_BYTES, "retained package header");
     if (!expected && s && r != FX_INTERRUPTED && r != FX_BUDGET &&
         package_changed(s->retained_header, r == FX_OK ? prefix : 0)) {

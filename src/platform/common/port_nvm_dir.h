@@ -2,19 +2,23 @@
 #define FX_PORT_NVM_DIR_H
 
 #include "fenestra.h"
+#include "fenestra_load_sequence.h"
 #include "fenestra_port_card_shim.h"
 #include "port_media.h"
 
 extern int fx_card_port_boot_aborted(void);
 
 /* Only a completed empty enumeration can replace the per-block A/B probes. */
-static inline FxResult fx_port_shadow_dir(char drive, const char tag[7]) {
+static inline FxResult fx_port_shadow_dir(char drive, const char tag[7], uint64_t *open_ticks) {
     char path[] = "A:\\FENESTRA\\NVM\\000000";
     path[0] = drive;
     for (unsigned i = 0; i < 6u; ++i) path[sizeof(path) - 7u + i] = tag[i];
     if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     int32_t fd = -1;
-    if (fx_port_card_dir_open(path, &fd) || fd < 0) return FX_IO;
+    uint64_t start = fx_load_ticks_now();
+    uint32_t error = fx_port_card_dir_open(path, &fd);
+    if (open_ticks) *open_ticks += fx_load_ticks_now() - start;
+    if (error || fd < 0) return FX_IO;
     FxResult result = FX_OK;
     for (unsigned i = 0; i < 3u; ++i) {
         if (fx_card_port_boot_aborted()) { result = FX_INTERRUPTED; break; }

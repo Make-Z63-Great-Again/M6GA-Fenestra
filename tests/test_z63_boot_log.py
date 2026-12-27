@@ -64,6 +64,8 @@ int main(void) {
     state.loader_start=2400; state.load_start=2600; state.load_finish=2800;
     state.boot_timing.loader_enter=2420; state.boot_timing.loader_card_ready=2450;
     fs.boot_log.gate_ticks=50;
+    fs.boot_log.gate_open=38; state.boot_timing.package_open=14; state.boot_timing.nvm_open=12;
+    state.boot_timing.slot_open[0]=8; state.boot_timing.slot_open[1]=34;
     state.boot_timing.slot_ticks[0]=20; state.boot_timing.slot_reads[0]=1;
     state.boot_timing.slot_ticks[1]=40; state.boot_timing.slot_reads[1]=2;
     state.guard_ticks=24; state.boot_timing.nvm_scan_ticks=18;
@@ -78,6 +80,7 @@ int main(void) {
     assert(strstr(logs[0],"\r\npre_task_ms=10 pre_card_ready_ms=15 pre_gate_ms=25 "
                          "pre_slot0_ms=10 pre_slot0_attempts=1 pre_slot1_ms=20 "
                          "pre_slot1_attempts=2 pre_other_ms=20\r\n"));
+    assert(strstr(logs[0],"gate_open_ms=19 slot0_open_ms=4 slot1_open_ms=17 pkg_open_ms=7 nvm_dir_open_ms=6"));
     assert(strstr(logs[0],"nvm_guard_ms=12 replay_pairs=0 finish_ms=0"));
     assert(strstr(logs[0],"nvm_dir_scan_ms=9 nvm_other_ms=3"));
     assert(strstr(logs[0]," read_ms=17 preflight_ms="));

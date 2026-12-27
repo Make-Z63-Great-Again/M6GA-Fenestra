@@ -142,7 +142,7 @@ int main(void) {
     const FxResult expected[] = {FX_EMPTY, FX_EMPTY, FX_OK, FX_IO, FX_IO, FX_CLOSE, FX_INTERRUPTED, FX_OK};
     for (mode = 0; mode < 8; ++mode) {
         reads = closes = 0;
-        assert(fx_port_shadow_dir('B', "236BBD") == expected[mode]);
+        assert(fx_port_shadow_dir('B', "236BBD", NULL) == expected[mode]);
         assert(closes == (mode != 3));
     }
 }
