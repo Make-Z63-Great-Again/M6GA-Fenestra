@@ -684,6 +684,12 @@
       "symbol": "fx_z63_bl_menu_row_value"
     },
     {
+      "site": "0x4053b368",
+      "before": "0x97fb0e77",
+      "link": true,
+      "symbol": "fx_z63_monitor_group_lookup"
+    },
+    {
       "site": "0x4053b420",
       "before": "0x97ffcd5a",
       "link": true,
