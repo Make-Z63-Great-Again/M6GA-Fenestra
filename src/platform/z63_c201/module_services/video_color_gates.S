@@ -83,14 +83,23 @@ LOG_COPY_GATE fx_z63_log_nlg_copy_gate, 1
 .global fx_z63_log_m1_gate
 .type fx_z63_log_m1_gate,%function
 fx_z63_log_m1_gate:
-    stp x29, x30, [sp, #-0x20]!
+    stp x29, x30, [sp, #-0x30]!
     str x0, [sp, #0x10]
     PIE_CALL Z63_VC_LOG_STOCK_M1
+    stp x0, x1, [sp, #0x20]
     ldr x0, [sp, #0x10]
     bl fx_z63_log_m1_post
-    ldp x29, x30, [sp], #0x20
+    ldp x0, x1, [sp, #0x20]
+    ldp x29, x30, [sp], #0x30
     ret
 .size fx_z63_log_m1_gate, .-fx_z63_log_m1_gate
+
+.p2align 2
+.global fx_z63_log_stock_colr_copy
+.type fx_z63_log_stock_colr_copy,%function
+fx_z63_log_stock_colr_copy:
+    PIE_JUMP Z63_VC_LOG_COLR_STOCK_COPY
+.size fx_z63_log_stock_colr_copy, .-fx_z63_log_stock_colr_copy
 
 /* Wraps B 0x406F4F04 at Z63_VC_PRORES_KC_SITE (0x406F4EF0). */
 .p2align 2

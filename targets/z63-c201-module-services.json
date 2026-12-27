@@ -906,6 +906,12 @@
       "symbol": "fx_z63_log_m1_gate"
     },
     {
+      "site": "0x40cef6b0",
+      "before": "0x97ffd96c",
+      "link": true,
+      "symbol": "fx_z63_log_colr_copy_gate"
+    },
+    {
       "site": "0x406f4ef0",
       "before": "0x14000005",
       "link": false,

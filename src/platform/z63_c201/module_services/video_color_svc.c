@@ -136,7 +136,7 @@ static FxResult rollback_color_after_tone(uint32_t tone_generation)
         s_tone_applied = 0u;
         s_curve_staged = 0u;
         s_va_staged = 0u;
-        fx_z63_log_pipeline_sync(FX_Z63_LOG_CURVE_NLOG);
+        fx_z63_log_pipeline_sync(FX_Z63_LOG_CURVE_NLOG, 0u);
         vc_i_pure_log_set(0u);
         if (s_generation != UINT32_MAX)
             ++s_generation;
@@ -146,7 +146,7 @@ static FxResult rollback_color_after_tone(uint32_t tone_generation)
         s_tone_generation = tone_generation;
         if (!s_use_hooks)
             (void)fx_z63_log_curve_restore(0, FX_Z63_LOG_CURVE_NLOG);
-        fx_z63_log_pipeline_sync(FX_Z63_LOG_CURVE_NLOG);
+        fx_z63_log_pipeline_sync(FX_Z63_LOG_CURVE_NLOG, 0u);
         vc_i_pure_log_set(0u);
     }
     return overall;
@@ -318,14 +318,13 @@ static FxResult color_commit_apply(const FxZ63VideoColorCommit *commit, uint32_t
     s_fault = 0u;
     s_curve_staged = 0u;
     s_va_staged = 0u;
-    /* The static memcpy hooks own only curve rows, never M1 or metadata. */
+    const uint32_t pure_log_type =
+        s_curve.curve_kind == FX_Z63_VIDEO_COLOR_CURVE_CUSTOM &&
+        s_curve.name_kind == FX_Z63_VIDEO_COLOR_NAME_LUT ? FX_Z63_LOG_CURVE_NLOG : commit->log_type;
     if (s_use_hooks)
         vc_i_live_log_publish(commit->log_type ? &s_curve : 0);
-    else
-        fx_z63_log_pipeline_sync(commit->log_type);
-    vc_i_pure_log_set(
-        s_curve.curve_kind == FX_Z63_VIDEO_COLOR_CURVE_CUSTOM &&
-        s_curve.name_kind == FX_Z63_VIDEO_COLOR_NAME_LUT ? 0u : commit->log_type);
+    fx_z63_log_pipeline_sync(pure_log_type, commit->file_type);
+    vc_i_pure_log_set(pure_log_type);
     ++s_generation;
     a->value[0] = s_generation;
     a->value[1] = commit->log_type;
@@ -456,7 +455,7 @@ static void video_color_stop(void)
     s_va_staged = 0u;
     vc_i_va_clear_active();
     vc_i_photo_log_stop();
-    fx_z63_log_pipeline_sync(FX_Z63_LOG_CURVE_NLOG);
+    fx_z63_log_pipeline_sync(FX_Z63_LOG_CURVE_NLOG, 0u);
     ui_clear_locked();
     vc_i_lock_release();
 }

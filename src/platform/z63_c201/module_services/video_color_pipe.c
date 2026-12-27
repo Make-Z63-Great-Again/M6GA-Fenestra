@@ -4,6 +4,7 @@
 
 extern uint32_t fx_z63_log_stock_nctg_tag(void *src, void *dst);
 extern uint32_t fx_z63_log_stock_nctg_name(void *src, void *dst);
+extern void *fx_z63_log_stock_colr_copy(void *dst, const void *src, uint32_t bytes);
 
 #ifdef FX_CARD_PORT_INPUTS
 typedef struct {
@@ -14,7 +15,7 @@ typedef struct {
 #endif
 
 /* ------------------------------------------------------------------ */
-/* Route verification table (12 sites owned by video_color_svc)        */
+/* Route verification table (13 sites owned by video_color_svc)        */
 /* ------------------------------------------------------------------ */
 
 static const struct { uint64_t at; uint32_t stock; } k_vc_sites[] = {
@@ -23,6 +24,7 @@ static const struct { uint64_t at; uint32_t stock; } k_vc_sites[] = {
     {Z63_VC_LOG_NLG_B_SITE,     Z63_VC_LOG_NLG_B_STOCK},
     {Z63_VC_LOG_M1_SITE0,       Z63_VC_LOG_M1_STOCK0},
     {Z63_VC_LOG_M1_SITE1,       Z63_VC_LOG_M1_STOCK1},
+    {Z63_VC_LOG_COLR_COPY_SITE, Z63_VC_LOG_COLR_COPY_STOCK},
     {Z63_VC_PRORES_KC_SITE,     Z63_VC_PRORES_KC_STOCK},
     {Z63_VC_PRORES_COPY_SITE,   Z63_VC_PRORES_COPY_STOCK},
     {Z63_VC_PRORES_NEXT_SITE,   Z63_VC_PRORES_NEXT_STOCK},
@@ -67,7 +69,8 @@ int vc_i_log_hooks_ready(void)
 #else
     if (fx_z63_video_color_routes_check(0) != FW_ROUTE_READY)
         return 0;
-    for (unsigned i = 0; i < FX_Z63_LOG_CURVE_SLOT_COUNT; ++i) {
+    /* Verify the three curve copies, both M1 calls and the MOV payload copy. */
+    for (unsigned i = 0; i < FX_Z63_LOG_CURVE_SLOT_COUNT + 3u; ++i) {
         const uint64_t site = k_vc_sites[i].at;
         const uint32_t word = FW_AT(uint32_t, site);
         if (word >> 26 != 0x25u)
@@ -111,7 +114,8 @@ static const char k_prores_sony_key[] = "com.sony.sgamut3cine"; /* 20 B */
 static const char k_label_slog3[]     = "S-Log3";
 static const char k_label_log3g10[]   = "Log3G10";
 
-static _Atomic uint32_t s_active_type;
+/* File type in the upper bits, Log type in the low byte. */
+static _Atomic uint32_t s_active_log;
 static _Atomic uint32_t s_prores_key_short;
 
 static int16_t clamp_i16(int64_t v)
@@ -152,11 +156,17 @@ void fx_z63_log_m1_transform_3x3(int16_t mat[9], uint32_t log_type)
         mat[i] = out[i];
 }
 
+static uint32_t record_log_type(uint32_t file_type)
+{
+    const uint32_t active = atomic_load_explicit(&s_active_log, memory_order_acquire);
+    if ((active >> 8) != file_type || !vc_i_log_format_active(file_type))
+        return FX_Z63_LOG_CURVE_NLOG;
+    return active & 0xffu;
+}
+
 void fx_z63_log_m1_post(void *ctx)
 {
-    if (!fx_z63_service_master_allowed())
-        return;
-    const uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
+    const uint32_t type = record_log_type(FX_Z63_VIDEO_COLOR_FILE_H265_10);
     if ((type != FX_Z63_LOG_CURVE_SLOG3 && type != FX_Z63_LOG_CURVE_LOG3G10) || !ctx)
         return;
     const uint8_t *base = (const uint8_t *)ctx;
@@ -169,11 +179,25 @@ void fx_z63_log_m1_post(void *ctx)
     fx_z63_log_m1_transform_3x3((int16_t *)(out + 0x12u), type);
 }
 
+void *fx_z63_log_colr_copy_gate(void *dst, const void *src, uint32_t bytes)
+{
+    void *result = fx_z63_log_stock_colr_copy(dst, src, bytes);
+    if (!dst || !src || (bytes != 10u && bytes != 11u) || !fx_z63_recording_session() ||
+        record_log_type(FX_Z63_VIDEO_COLOR_FILE_H265_10) == FX_Z63_LOG_CURVE_NLOG)
+        return result;
+
+    uint8_t *colr = dst;
+    if (memcmp(colr, bytes == 10u ? "nclc" : "nclx", 4u) == 0) {
+        /* These Log/gamut pairs use Nikon's private name and unspecified CICP. */
+        static const uint8_t unspecified[] = {0u, 2u, 0u, 2u, 0u, 2u};
+        memcpy(colr + 4u, unspecified, sizeof(unspecified));
+    }
+    return result;
+}
+
 uint32_t fx_z63_log_prores_kc_filter(uint32_t key_count)
 {
-    if (!fx_z63_service_master_allowed())
-        return key_count;
-    const uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
+    const uint32_t type = record_log_type(FX_Z63_VIDEO_COLOR_FILE_PRORES);
     if (type == FX_Z63_LOG_CURVE_LOG3G10 && key_count == 3u)
         return 2u;
     return key_count;
@@ -181,9 +205,7 @@ uint32_t fx_z63_log_prores_kc_filter(uint32_t key_count)
 
 const void *fx_z63_log_prores_copy_filter(const void *src, uint64_t *len_inout)
 {
-    if (!fx_z63_service_master_allowed())
-        return src;
-    const uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
+    const uint32_t type = record_log_type(FX_Z63_VIDEO_COLOR_FILE_PRORES);
     if (type == FX_Z63_LOG_CURVE_SLOG3 &&
         (uint64_t)(uintptr_t)src == Z63_VC_PRORES_NLOG_KEY &&
         len_inout && *len_inout == 0x16u) {
@@ -205,9 +227,9 @@ uint32_t fx_z63_log_prores_next_adjust(uint32_t end_off)
 
 const char *fx_z63_log_label_filter(const char *src)
 {
-    if (!fx_z63_service_master_allowed() || !is_nlog_label(src))
+    if (!is_nlog_label(src))
         return src;
-    const uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
+    const uint32_t type = record_log_type(FX_Z63_VIDEO_COLOR_FILE_H265_10);
     if (type == FX_Z63_LOG_CURVE_SLOG3)
         return k_label_slog3;
     if (type == FX_Z63_LOG_CURVE_LOG3G10)
@@ -218,9 +240,7 @@ const char *fx_z63_log_label_filter(const char *src)
 uint32_t fx_z63_log_nctg_tone_tag(void *src, void *dst)
 {
     const uint32_t rc = fx_z63_log_stock_nctg_tag(src, dst);
-    if (!fx_z63_service_master_allowed())
-        return rc;
-    const uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
+    const uint32_t type = record_log_type(FX_Z63_VIDEO_COLOR_FILE_H265_10);
     if (dst && (type == FX_Z63_LOG_CURVE_SLOG3 || type == FX_Z63_LOG_CURVE_LOG3G10)) {
         uint32_t *tag = (uint32_t *)((uint8_t *)dst + 0xb0u);
         if (*tag == 2u)
@@ -232,9 +252,7 @@ uint32_t fx_z63_log_nctg_tone_tag(void *src, void *dst)
 uint32_t fx_z63_log_nctg_pc_name(void *src, void *dst)
 {
     const uint32_t rc = fx_z63_log_stock_nctg_name(src, dst);
-    if (!fx_z63_service_master_allowed())
-        return rc;
-    const uint32_t type = atomic_load_explicit(&s_active_type, memory_order_acquire);
+    const uint32_t type = record_log_type(FX_Z63_VIDEO_COLOR_FILE_H265_10);
     const char *label = 0;
     if (dst && type == FX_Z63_LOG_CURVE_SLOG3)
         label = k_label_slog3;
@@ -270,13 +288,14 @@ static void swap_ram_fn_ptr(uint64_t slot_va, uint64_t stock_fn,
 #endif
 }
 
-void fx_z63_log_pipeline_sync(uint32_t type)
+void fx_z63_log_pipeline_sync(uint32_t type, uint32_t file_type)
 {
     const uint32_t clean = (type == FX_Z63_LOG_CURVE_SLOG3 ||
                             type == FX_Z63_LOG_CURVE_LOG3G10)
                                ? type : FX_Z63_LOG_CURVE_NLOG;
     const int install = clean != FX_Z63_LOG_CURVE_NLOG;
-    atomic_store_explicit(&s_active_type, clean, memory_order_release);
+    atomic_store_explicit(&s_active_log, install ? (file_type << 8) | clean : 0u,
+                          memory_order_release);
     if (!install)
         atomic_store_explicit(&s_prores_key_short, 0u, memory_order_release);
     swap_ram_fn_ptr(Z63_VC_NCTG_DESC17_FN, Z63_VC_NCTG_STOCK_TAG,
@@ -288,12 +307,12 @@ void fx_z63_log_pipeline_sync(uint32_t type)
 uint32_t fx_z63_log_pipeline_active_type(void)
 {
     const uint32_t type = vc_i_live_log_type();
-    return type ? type : atomic_load_explicit(&s_active_type, memory_order_acquire);
+    return type ? type : atomic_load_explicit(&s_active_log, memory_order_acquire) & 0xffu;
 }
 
 void vc_i_pipe_reset(void)
 {
-    atomic_store_explicit(&s_active_type, 0u, memory_order_release);
+    atomic_store_explicit(&s_active_log, 0u, memory_order_release);
     atomic_store_explicit(&s_prores_key_short, 0u, memory_order_release);
 }
 

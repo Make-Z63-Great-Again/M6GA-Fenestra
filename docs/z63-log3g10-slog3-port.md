@@ -70,14 +70,18 @@ display label is accepted only when the selected Log type agrees with
 the active codec-specific tone key. A stale selection therefore falls back to
 the stock label.
 
-Only the transfer curve is custom. The recorded data keeps the native N-Log
-BT.2020 primaries, so it is not REDWideGamutRGB or S-Gamut3.Cine, and the MOV
-colr box keeps the stock 1/1/0. The former M1 record-only probe (slot 10) is
-not installed: the Log cave is mapped RX, so its trampoline's stores to the
-cave fault on real hardware. Slot 0x4111D12C stays stock and DIAG.TXT reports
-`gamut_probe=none`. Its dormant builder bytes remain covered by the host
-interpreter, but re-enabling the probe requires moving the record to a
-writable Port DDR buffer first.
+For H.265 10-bit video, a committed S-Log3 or Log3G10 preset also
+activates the existing M1 conversion to S-Gamut3.Cine or REDWideGamutRGB
+and the corresponding Nikon NCTG metadata. The shared callbacks check the
+current movie format and tone. A LUT-derived recording curve keeps its
+existing gamut and metadata policy, including the N-Log burn path that
+borrows a custom curve slot.
+
+During an active recording session, the verified hvc1 writer route keeps the
+original size of a copied MOV colr payload and preserves the nclx range byte.
+For the custom Log presets it emits unspecified CICP fields (2/2/2). The
+Nikon NCTG name distinguishes the two presets. The route leaves missing or
+unrecognized colr payloads alone and does not edit HEVC VUI.
 
 The LUT folders are isolated by Log mode. The parser accepts a bounded cube,
 keeps the active generation counter, and reports format, range, I/O, install,

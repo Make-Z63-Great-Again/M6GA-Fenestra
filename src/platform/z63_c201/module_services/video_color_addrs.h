@@ -43,6 +43,11 @@
 #define Z63_VC_LOG_M1_STOCK1        VC_U32(0x97fff8c1)
 #define Z63_VC_LOG_STOCK_M1         VC_U64(0x4111cd60)
 
+/* --- H.265 MOV writer: copy an existing colr payload --- */
+#define Z63_VC_LOG_COLR_COPY_SITE   VC_U64(0x40cef6b0)
+#define Z63_VC_LOG_COLR_COPY_STOCK  VC_U32(0x97ffd96c)
+#define Z63_VC_LOG_COLR_STOCK_COPY  VC_U64(0x40ce5c60)
+
 /* --- Log pipeline: ProRes 422 colour keys (kc / copy / next) --- */
 #define Z63_VC_PRORES_KC_SITE       VC_U64(0x406f4ef0)
 #define Z63_VC_PRORES_KC_STOCK      VC_U32(0x14000005)
