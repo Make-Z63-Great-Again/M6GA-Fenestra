@@ -48,6 +48,13 @@ class Z63Menu3Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
             (tdir / "platform_port_profile.h").write_text(STUB_PROFILE + GUI_STUBS, encoding="utf-8")
+            for name in ("menu2_projection", "menu3_projection"):
+                subprocess.run([
+                    cc, "-std=c11", "-O2", "-Wframe-larger-than=4096", "-Werror",
+                    f"-I{tdir}", f"-I{ROOT}", f"-I{CORE_INC}",
+                    f"-I{ROOT / 'src/platform/common'}", f"-I{INC_DIR}",
+                    "-c", str(INC_DIR / (name + ".c")), "-o", str(tdir / (name + ".o")),
+                ], check=True)
             exe = tdir / "menu3_proj_test.exe"
             subprocess.run(
                 [

@@ -100,6 +100,30 @@ uint32_t fx_z63_menu3_page_links(uint32_t g, uint32_t p, FxZ63Menu3Link *out, ui
     return n;
 }
 
+uint32_t fx_z63_menu3_projection_rows(uint32_t g, uint32_t p, FxZ63Menu3ProjectionRow *out, uint32_t cap) {
+    if (!cap || !fxi_m3_lock()) return 0u;
+    uint32_t n = 0u;
+    for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (!s->in_use || s->group != g || s->page_id != p) continue;
+        if (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER &&
+            s->kind != FX_Z63_MENU3_MUTEX_OPTION && s->kind != FX_Z63_MENU3_LIST_EXTEND) continue;
+        if (out) {
+            uint32_t pos = n;
+            while (pos && s->order < out[pos - 1u].order) {
+                if (pos < cap) out[pos] = out[pos - 1u];
+                --pos;
+            }
+            if (pos < cap) out[pos] = (FxZ63Menu3ProjectionRow){
+                s->handle, s->kind, s->key0, s->key1, s->control, s->flags,
+                s->splice_anchor, s->order, s->value};
+        }
+        if (n < cap) ++n;
+    }
+    fxi_m3_unlock();
+    return n;
+}
+
 uint32_t fx_z63_menu3_collect_page_slots(uint32_t g, uint32_t p,
                                          FxZ63Menu3RenderRow *out, uint32_t cap) {
     if (!out || !cap || !fxi_m3_lock()) return 0u;
