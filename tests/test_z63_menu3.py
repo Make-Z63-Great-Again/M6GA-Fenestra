@@ -17,6 +17,11 @@ CORE_INC = ROOT / "include"
 
 
 class Z63Menu3Tests(unittest.TestCase):
+    def test_facts_provider_does_not_reenter_menu_lock(self) -> None:
+        source = (INC_DIR.parent / "module_services/video_log_display_svc.c").read_text(encoding="utf-8")
+        body = source.split("static int m3_read_facts(", 1)[1].split("static int m3_read_gate(", 1)[0]
+        self.assertNotIn("fx_z63_menu3_get_parent_row", body)
+
     def test_host_all_primitives(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")
         if not cc:
