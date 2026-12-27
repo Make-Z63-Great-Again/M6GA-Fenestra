@@ -39,6 +39,7 @@ MEDIA = r'''
 #include "port_media.h"
 #include "port_card_dma.h"
 _Atomic uint32_t fx_port_media_lost;
+_Atomic uint32_t fx_port_format_state;
 char fx_port_media_drive;
 #include "z63_c201_addrs.h"
 #undef Z63_C201_FILE_RESULT
@@ -53,6 +54,13 @@ static uint64_t translate(uint64_t drive) {
 #define Z63_C201_FILE_TRANSLATE ((uintptr_t)translate)
 #include "z63_media.c"
 static int mounted, failed, probes, reads;
+static unsigned delays, cancel;
+int fx_card_port_stopping(void) { return fx_port_media_removed() || cancel; }
+static FxResult settle(uint32_t ticks) {
+    assert(ticks == 5);
+    if (++delays == 3) fx_port_format_state = 0;
+    return FX_OK;
+}
 FxCardMountState fx_card_port_boot_status(void) {
     ++probes; return failed ? FX_CARD_MOUNT_FAILED : mounted ? FX_CARD_MOUNT_READY : FX_CARD_MOUNT_PENDING;
 }
@@ -96,6 +104,20 @@ int main(void) {
     memset(&s,0,sizeof(s)); fx_port_media_lost=0;
     assert(!fx_port_loader_ready(&s,0) && !fx_port_media_removed());
     mounted=1; assert(fx_port_loader_ready(&s,0) && probes==2);
+    mounted=0; fx_port_format_state=FX_PORT_FORMAT_ACTIVE;
+    cancel=1; assert(fx_port_wait_format(settle)==FX_INTERRUPTED && !delays);
+    cancel=0; assert(fx_port_wait_format(settle)==FX_OK && delays==3);
+    fx_port_format_state=FX_PORT_FORMAT_ACTIVE;
+    assert(fx_port_wait_format(settle)==FX_TIMEOUT && delays==2003);
+    assert(!fx_port_loader_ready(&s,1) && probes==2 && !fx_port_media_removed());
+    msg[10]=1; assert(fx_port_loss_event(msg,24) && fx_port_loss_event(msg,26));
+    fx_port_format_state=FX_PORT_FORMAT_SETTLE;
+    assert(!fx_port_loader_ready(&s,1) && !fx_port_media_removed());
+    mounted=1; assert(fx_port_loader_ready(&s,0) && !fx_port_format_state);
+    mounted=0; fx_port_format_state=2;
+    assert(!fx_port_loader_ready(&s,1) && !fx_port_media_removed());
+    assert(!fx_port_loader_ready(&s,0) && fx_port_media_removed());
+    memset(&s,0,sizeof(s)); fx_port_media_lost=0;
     mounted=0; assert(!fx_port_loader_ready(&s,1) && fx_startup_service_shutting_down(&s));
     unsigned epoch=s.shutdown_epoch, before=probes;
     mounted=1; assert(!fx_port_loader_ready(&s,1) && probes==before);

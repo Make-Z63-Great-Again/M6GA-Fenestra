@@ -42,6 +42,7 @@ extern _Atomic uint32_t fx_card_port_phase;
 
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
 char fx_port_media_drive;
+_Atomic uint32_t fx_port_format_state;
 #include "fenestra_load_sequence.h"
 #include "card_port_timing.h"
 
@@ -415,9 +416,13 @@ void fx_card_port_cancel_shutdown(void) {
         atomic_fetch_and_explicit(GATE_W(alias), ~(uint32_t)FX_BOOT_GATE_ABORT, memory_order_release);
 }
 
+int fx_card_port_stopping(void) {
+    return fx_port_media_removed() || atomic_load_explicit(&g_shutdown_requested, memory_order_acquire) ||
+           (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT);
+}
+
 FxCardMountState fx_card_port_boot_status(void) {
-    if (fx_port_media_removed() || atomic_load_explicit(&g_shutdown_requested, memory_order_acquire) ||
-        (atomic_load_explicit(GATE_R, memory_order_acquire) & FX_BOOT_GATE_ABORT))
+    if (fx_card_port_stopping())
         return FX_CARD_MOUNT_FAILED;
     return fx_card_boot_mount_state(0);
 }
@@ -427,6 +432,7 @@ int fx_card_port_boot_aborted(void) {
 }
 
 int fx_card_port_card_mounted(void) {
+    if (fx_port_format_busy()) return 0;
     return !fx_port_media_removed() && fx_card_boot_mount_state(0) == FX_CARD_MOUNT_READY;
 }
 
