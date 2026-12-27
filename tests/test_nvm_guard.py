@@ -15,7 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 
 import inspect_nvm_guard as nvm_mod  # noqa: E402
-from _native_runner import default_tmp_root
+if __package__:
+    from ._native_runner import default_tmp_root
+else:
+    from _native_runner import default_tmp_root
 from platform_profiles import BASE  # noqa: E402
 
 
@@ -259,9 +262,12 @@ class NvmGuardTests(unittest.TestCase):
 
         # Verify shared loader latches NVM guard BEFORE launching resident/worker modules on all 3 ports.
         common_loader = (ROOT / 'src/platform/common/port_loader.c').read_text(encoding='utf-8')
+        helper = common_loader.split('static int latch_guard(', 1)[1].split('\n}', 1)[0]
+        self.assertLess(helper.index('int rc = fx_port_nvm_guard_latch();'), helper.index('return rc;'))
         for fn in ('static int load_one_entry(', 'static void load_from_bootpkg('):
             body = common_loader.split(fn, 1)[1].split('\n}', 1)[0]
-            latch = body.index('int nvm_rc = fx_port_nvm_guard_latch();')
+            call = body.index('int nvm_rc = latch_guard(s);')
+            latch = body.index('if (nvm_rc != FX_OK)', call)
             self.assertLess(latch, body.index('start_resident_module('))
             self.assertLess(latch, body.index('start_worker_module('))
 
