@@ -20,15 +20,15 @@ __attribute__((weak)) extern FxNativePage *fx_z63_page_original(uint32_t group, 
 __attribute__((weak)) extern int fx_z63_port_master_on(void);
 
 static const uint32_t k_override_pages[5] = {
-    Z63_AI_NATIVE_PAGE_PHOTO_AF,
     Z63_AI_NATIVE_PAGE_IMENU_AF,
     Z63_AI_NATIVE_PAGE_VIDEO_169,
     Z63_AI_NATIVE_PAGE_VIDEO_16A,
     Z63_AI_NATIVE_MODEL_PAGE,
+    Z63_AI_NATIVE_PAGE_PHOTO_AF,
 };
 
 static _Atomic uint32_t s_ai_nat_lock;
-static _Atomic uint32_t s_ai_nat_inited;
+static _Atomic uint32_t s_ai_page_count;
 static FxZ63AiNativeCallbacks s_ai_cbs;
 static FxAiNativeState s_ai_nav;
 
@@ -217,12 +217,14 @@ void fx_z63_ai_native_set_callbacks(const FxZ63AiNativeCallbacks *cbs) {
 
 int fx_z63_ai_native_init(void) {
     if (!ai_lock()) return 0;
+    uint32_t n = (uint32_t)(sizeof(k_override_pages) / sizeof(k_override_pages[0]));
+    /* Without an AI provider the last override only hides AF overlay on 0x92. */
+    if (!s_ai_cbs.is_allowed) --n;
     if (!fx_z63_menu_register_page_override) {
-        atomic_store_explicit(&s_ai_nat_inited, 1u, memory_order_release);
+        atomic_store_explicit(&s_ai_page_count, n, memory_order_release);
         ai_unlock();
         return 1;
     }
-    uint32_t n = (uint32_t)(sizeof(k_override_pages) / sizeof(k_override_pages[0]));
     for (uint32_t i = 0u; i < n; ++i) {
         if (fx_z63_menu_register_page_override(k_override_pages[i],
                                                fx_z63_ai_native_project) != 0) {
@@ -232,7 +234,7 @@ int fx_z63_ai_native_init(void) {
             return 0;
         }
     }
-    atomic_store_explicit(&s_ai_nat_inited, 1u, memory_order_release);
+    atomic_store_explicit(&s_ai_page_count, n, memory_order_release);
     ai_unlock();
     return 1;
 }
@@ -240,17 +242,17 @@ int fx_z63_ai_native_init(void) {
 void fx_z63_ai_native_stop(void) {
     if (!ai_lock()) return;
     if (fx_z63_menu_register_page_override) {
-        uint32_t n = (uint32_t)(sizeof(k_override_pages) / sizeof(k_override_pages[0]));
+        uint32_t n = atomic_load_explicit(&s_ai_page_count, memory_order_relaxed);
         for (uint32_t i = 0u; i < n; ++i)
             (void)fx_z63_menu_register_page_override(k_override_pages[i], 0);
     }
     memset(&s_ai_nav, 0, sizeof(s_ai_nav));
-    atomic_store_explicit(&s_ai_nat_inited, 0u, memory_order_release);
+    atomic_store_explicit(&s_ai_page_count, 0u, memory_order_release);
     ai_unlock();
 }
 
 FxNativePage *fx_z63_ai_native_project(void *owner, uint32_t page_id) {
-    if (!atomic_load_explicit(&s_ai_nat_inited, memory_order_acquire))
+    if (!atomic_load_explicit(&s_ai_page_count, memory_order_acquire))
         return page_id == Z63_AI_NATIVE_MODEL_PAGE ? 0 : fxi_ai_stock_original(page_id);
     if (!ai_allowed(owner))
         return page_id == Z63_AI_NATIVE_MODEL_PAGE ? 0 : fxi_ai_stock_original(page_id);

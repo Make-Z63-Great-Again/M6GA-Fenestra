@@ -44,6 +44,8 @@ HARNESS = r'''
 #include "port_photo_tools.h"
 #include "photo_tools_internal.h"
 #include "af_overlay_addrs.h"
+#include "native_menus/ai_native_pages.h"
+#include "native_menus/native_page_override.h"
 #include "core/display_scene.h"
 #include "ms_addrs.h"
 #include "port_af_overlay.h"
@@ -260,7 +262,6 @@ static uintptr_t g_af_events[Z63_AF_OVL_STOCK_ROWS];
 static FxNativeEvent g_af_template[FX_NATIVE_EVENTS];
 static uint8_t g_af_header[272];
 static uintptr_t g_af_callbacks[5] = {1u, 1u, 1u, 1u, 1u};
-static uint32_t g_af_override_calls;
 
 uint32_t fx_test_z63_af_overlay_stock_context(uint32_t mode, void *out) {
     ++g_af_stock_calls;
@@ -283,13 +284,8 @@ uint32_t fx_test_z63_af_overlay_stock_setting_get(uint32_t key) {
     assert(key == UINT32_C(0x0600058d));
     return 5u;
 }
-FxNativePage *fx_z63_page_original(uint32_t group, uint32_t id) {
+FxNativePage *fx_port_stock_page(uint32_t group, uint32_t id) {
     return group == 2u && (id & 0xffffu) == 0x92u ? &g_af_page : 0;
-}
-int fx_z63_menu_register_page_override(uint32_t page_id, FxNativePage *(*fn)(void *, uint32_t)) {
-    (void)page_id; (void)fn;
-    ++g_af_override_calls;
-    return 0;
 }
 
 /* --- Helper --- */
@@ -787,9 +783,8 @@ static void test_af_overlay(void) {
     g_af_template[2].event = 0x2ccu; g_af_template[3].event = 0x2dbu;
     g_af_template[4].event = 0x2abu; g_af_template[5].event = 0x3f2u;
 
-    FxZ63AfConfig cfg = {0x0600056du, 0x0600058du, 0x92u, 0x7011u, 3424u, 0x7f88u};
+    FxZ63AfConfig cfg = {0x0600056du, 0x0600058du, 0x92u, 0x7031u, 3369u, 0x7f88u};
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_CONFIGURE, &cfg, sizeof(cfg), &rep) == FX_OK);
-    assert(g_af_override_calls == 2u);
 
     uint8_t out = 0u;
     assert(fx_z63_af_overlay_hooks.gate_context(1u, &out) == 77u);
@@ -922,14 +917,25 @@ static void test_af_overlay(void) {
     }
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_TEXT, &batch, sizeof(batch), &rep) == FX_OK);
 
-    FxNativePage *stock_proj = fx_z63_af_overlay_menu_project(0, 0x92u);
-    FxNativePage *opt_proj = fx_z63_af_overlay_menu_project(0, 0x7011u);
+    FxNativePage *stock_proj = fx_z63_menu_lookup_page_override(0, 2u, cfg.stock_page_id);
+    FxNativePage *opt_proj = fx_z63_menu_lookup_page_override(0, 2u, cfg.option_page_id);
     assert(stock_proj && opt_proj);
-    assert(((const FxNativeDescriptor *)stock_proj->descriptor)->count == Z63_AF_OVL_ALL_ROWS);
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)stock_proj->descriptor;
+    assert(d->count == Z63_AF_OVL_ALL_ROWS);
+    const FxNativeRow *rows = (const FxNativeRow *)d->rows;
+    assert(!memcmp(rows, g_af_rows, sizeof g_af_rows));
+    assert(rows[7].word[0] == cfg.row_text_base && rows[7].word[6] == cfg.menu_row_id);
+    const uintptr_t *events = (const uintptr_t *)d->events;
+    assert(((const FxNativeEvent *)events[7])[0].next == cfg.option_page_id);
+    /* The loader may initialize the AI projection after the AF worker. */
+    assert(fx_z63_ai_native_init());
+    assert(fx_z63_menu_lookup_page_override(0, 2u, cfg.stock_page_id) == stock_proj);
+    fx_z63_ai_native_stop();
+    assert(fx_z63_menu_lookup_page_override(0, 2u, cfg.stock_page_id) == stock_proj);
 
     const uint16_t *txt = 0;
     uint32_t tbytes = 0u;
-    assert(fx_z63_af_overlay_menu_text_project(0, 3424, &txt, &tbytes) == 1);
+    assert(fx_z63_af_overlay_menu_text_project(0, cfg.row_text_base, &txt, &tbytes) == 1);
     assert(tbytes == 2u && txt[0] == (uint16_t)'B'); /* ROW_ON */
 
     assert(fx_z63_af_overlay_request(0u) == 1);
@@ -944,6 +950,13 @@ static void test_af_overlay(void) {
     assert(svc_call(&fx_z63_af_overlay_service, &own2, FX_Z63_AF_OP_STATUS, 0, 0u, &rep) == FX_OK);
     memcpy(&st, rep.data, sizeof(st));
     assert(!st.configured && !st.selected);
+    assert(!fx_z63_menu_lookup_page_override(0, 2u, cfg.option_page_id));
+    assert(fx_z63_ai_native_init());
+    assert(svc_call(&fx_z63_af_overlay_service, &own2, FX_Z63_AF_OP_CONFIGURE, &cfg, sizeof(cfg), &rep) == FX_OK);
+    assert(fx_z63_menu_lookup_page_override(0, 2u, cfg.stock_page_id) == stock_proj);
+    fx_z63_af_overlay_service.stop();
+    assert(!fx_z63_menu_lookup_page_override(0, 2u, cfg.stock_page_id));
+    fx_z63_ai_native_stop();
     puts("PASS af_overlay");
 }
 
@@ -1136,6 +1149,7 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', f'-I{tmp}', '-DFX_CARD_PORT_INPUTS=1', '-DFX_Z63_ROUTE_B_PRODUCTION=1',
                 *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                 *(f'-I{p}' for p in MS_INCLUDES),
+                f'-I{ROOT / "src/platform/common"}',
                 str(src),
                 str(ROOT / 'src/memory.c'),
                 str(ROOT / 'src/native_menu.c'),
@@ -1147,6 +1161,9 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                 str(MS / 'photo_tools_hooks.c'),
                 str(MS / 'photo_nef_writer.c'),
                 str(MS / 'af_overlay.c'),
+                str(MS.parent / 'native_menus/native_page_override.c'),
+                str(MS.parent / 'native_menus/ai_native_pages.c'),
+                str(MS.parent / 'native_menus/ai_native_pages_build.c'),
                 '-o', str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)
