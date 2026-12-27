@@ -386,6 +386,8 @@ static void test_menu2(void) {
         assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &own, 99u, &cookie, &q, &a) == FX_OK);
         uint32_t h = (uint32_t)a.value[0];
         FxZ63Menu2Slot *sl = &g_fs.menu2.slots[h - 1u];
+        assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE,
+                                         setup_check, 4u) == (sdr ? 0u : 1u));
         fx_z63_menu2_push_event(sl, 1u, 1u);
         fx_z63_menu2_push_event(sl, 1u, 0u);
         assert(sl->event_count == (sdr ? 1u : 2u));

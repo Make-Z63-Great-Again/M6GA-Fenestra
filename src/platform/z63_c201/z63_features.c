@@ -285,6 +285,7 @@ static void z63_on_menu_attached(FxPortState *s) {
     fx_z63_bind_core_menu_help(s);
 }
 
+#pragma weak fx_z63_photo_sdr_bind
 static int init_photo_menu(void) {
     FxZ63PhotoNativeConfig pcfg;
     memset(&pcfg, 0, sizeof(pcfg));
@@ -296,7 +297,9 @@ static int init_photo_menu(void) {
     pcfg.sdr_title_text = Z63_TEXT_PHOTO_NATIVE_BASE + 5u;
     pcfg.sdr_jpeg_text  = Z63_TEXT_PHOTO_NATIVE_BASE + 6u;
     pcfg.sdr_heif_text  = Z63_TEXT_PHOTO_NATIVE_BASE + 7u;
-    return fx_z63_photo_native_init(&pcfg, 0);
+    FxZ63PhotoNativeCallbacks ops = {0};
+    if (fx_z63_photo_sdr_bind) fx_z63_photo_sdr_bind(&pcfg, &ops);
+    return fx_z63_photo_native_init(&pcfg, &ops);
 }
 
 static int init_monitor_menu(void) {

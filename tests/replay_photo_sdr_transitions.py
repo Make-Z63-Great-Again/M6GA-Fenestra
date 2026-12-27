@@ -1,6 +1,5 @@
 """Run against the external Alpha 5 joint.py fixture and an explicit WLM/Port pair."""
 import gc
-import os
 from pathlib import Path
 import sys
 
@@ -56,9 +55,8 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(sys.argv[1]).resolve(strict=True)))
     import joint
 
-    for name, path in [('JOINT_SDK', joint.ROOT), ('JOINT_WLM', joint.WLM), ('JOINT_PORT', joint.BUILD)]:
-        assert path.resolve(strict=True) == Path(os.environ[name]).resolve(strict=True)
-        print(name, path)
+    from replay_photo_sdr_native import install
+    install(joint)
     for phase in ('queued', 'event', 'write', 'ready', 'paused'):
         for change in ('gate', 'off', 'shot-raw', 'shot-hlg', 'setter-raw', 'setter-hlg'):
             print('CASE', phase, change, flush=True)

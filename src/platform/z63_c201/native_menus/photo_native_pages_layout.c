@@ -128,6 +128,28 @@ FxResult fx_z63_photo_area_layout(
     return FX_OK;
 }
 
+/* C2.01 has two right variants. The alternate one is conditional. OK and
+ * touch keep the stock setter and history transition for both tones. */
+static int tone_events_ok(const FxNativeEvent *chain, uintptr_t setter) {
+    uint32_t matched = 0u;
+    for (uint32_t i = 0; i < Z63_PNP_TONE_EVENT_COUNT; ++i) {
+        const FxNativeEvent *e = &chain[i];
+        if (e->event == Z63_PNP_EV_TERMINAL)
+            return i + 1u == Z63_PNP_TONE_EVENT_COUNT && matched == 15u;
+        if (e->event == Z63_PNP_EV_SELECT_2) {
+            if (e->callback != Z63_PNP_RIGHT_NOOP || e->condition != Z63_PNP_RIGHT_CONDITION ||
+                e->next != Z63_PNP_NEXT_STAY || (matched & 8u)) return 0;
+            matched |= 8u;
+        } else if (is_commit_event((uint32_t)e->event)) {
+            uint32_t bit = e->event == Z63_PNP_EV_SELECT_0 ? 1u : e->event == Z63_PNP_EV_SELECT_1 ? 2u : 4u;
+            if (e->callback != setter || e->condition || e->next != Z63_PNP_NEXT_HISTORY ||
+                (matched & bit)) return 0;
+            matched |= bit;
+        }
+    }
+    return 0;
+}
+
 FxResult fx_z63_photo_tone_layout(
     FxZ63PhotoToneMenu *out, const FxNativePage *stock_page,
     const FxNativeDescriptor *stock_desc, const FxNativeRow *stock_rows,
@@ -140,42 +162,31 @@ FxResult fx_z63_photo_tone_layout(
         stock_page->descriptor != (uintptr_t)stock_desc ||
         stock_desc->flags != Z63_PNP_TONE_DESC_FLAGS ||
         stock_desc->count != Z63_PNP_TONE_STOCK_COUNT ||
+        stock_desc->rows != (uintptr_t)stock_rows || stock_desc->events != (uintptr_t)stock_events ||
+        stock_events[0] != (uintptr_t)stock_sdr_handlers ||
         stock_rows[0].word[6] != Z63_PNP_TONE_ROW0_ID ||
         stock_rows[1].word[6] != Z63_PNP_TONE_ROW1_ID ||
-        !stock_events[0] || !stock_events[1])
+        !stock_events[1] || !tone_events_ok(stock_sdr_handlers, Z63_PNP_TONE_SDR_SET) ||
+        !tone_events_ok((const FxNativeEvent *)stock_events[1], Z63_PNP_TONE_HLG_SET))
         return FX_INTEGRITY;
     out->page = *stock_page;
     out->descriptor = *stock_desc;
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    memcpy(out->tail, stock_desc + 1, sizeof(out->tail));
+#endif
     out->rows[0] = stock_rows[0];
     out->rows[1] = stock_rows[1];
     out->rows[0].word[0] = sdr_text;
     out->rows[0].word[2] = 0xffffu;
+    out->rows[0].word[4] |= 0x40u;
     out->events[1] = stock_events[1];
-
-    uint32_t handler_count = 0u;
-    uint32_t found_end = 0u;
-    for (uint32_t i = 0u; i < FX_Z63_PHOTO_HANDLER_EVENTS; ++i) {
-        uint32_t event = (uint32_t)stock_sdr_handlers[i].event & 0xffffu;
-        if (event == Z63_PNP_EV_TERMINAL) {
-            handler_count = i;
-            found_end = 1u;
-            break;
-        }
-        if (event != 0u)
-            handler_count = i + 1u;
-    }
-    if (!found_end || handler_count >= FX_Z63_PHOTO_HANDLER_EVENTS)
-        return FX_INTEGRITY;
-    memset(out->handlers[0], 0, sizeof(out->handlers[0]));
-    memcpy(out->handlers[0], stock_sdr_handlers,
-           (handler_count + 1u) * sizeof(out->handlers[0][0]));
-    for (uint32_t i = 0u; i <= handler_count; ++i) {
-        uint32_t event = (uint32_t)out->handlers[0][i].event & 0xffffu;
-        if (event == Z63_PNP_EV_SELECT_0 || event == Z63_PNP_EV_SELECT_1 ||
-            event == Z63_PNP_EV_SELECT_2 || event == Z63_PNP_EV_SELECT_3) {
-            out->handlers[0][i].callback = (uintptr_t)fx_z63_photo_sdr_open;
-            out->handlers[0][i].condition = 0u;
-            out->handlers[0][i].next = sdr_page;
+    for (uint32_t i = 0u; i < Z63_PNP_TONE_EVENT_COUNT; ++i) {
+        FxNativeEvent *e = &out->handlers[0][i];
+        *e = stock_sdr_handlers[i];
+        if (e->event == Z63_PNP_EV_SELECT_0 || e->event == Z63_PNP_EV_SELECT_2) {
+            e->condition = (uintptr_t)(e->condition ? fxi_pnp_sdr_alt_right : fx_z63_photo_sdr_open);
+            e->callback = Z63_PNP_RIGHT_NOOP;
+            e->next = sdr_page;
         }
     }
     out->events[0] = (uintptr_t)out->handlers[0];

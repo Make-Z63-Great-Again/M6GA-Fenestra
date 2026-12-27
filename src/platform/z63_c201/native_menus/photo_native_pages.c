@@ -4,6 +4,8 @@
  * Zero .data.rel.ro: all state lives in zero-initialized .bss and runtime
  * callback/profile structs are constructed on the stack. */
 #include "photo_native_pages_internal.h"
+#include "photo_sdr_slot.h"
+#include "../module_services/photo_tools_addrs.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
@@ -31,6 +33,8 @@ typedef struct {
     const FxNativePage *stock_area;
     const FxNativePage *stock_tone;
     FxZ63PhotoNativeCallbacks cbs;
+    uint64_t sdr_token;
+    uint32_t sdr_epoch;
     _Atomic uint32_t installed;
     _Atomic uint32_t active;
 } FxZ63PhotoNativeState;
@@ -52,9 +56,126 @@ static uint32_t dispatch_action(uint32_t action) {
     return fn(action) ? 1u : 0u;
 }
 
+/* Photo only. Do not enable the dormant RAW and image-area overrides. */
+static FxZ63Menu2Slot *sdr_slot_locked(FxZ63FeatureState *fs) {
+    FxZ63Menu2Slot *choice = 0, *gate = 0;
+    for (uint32_t i = 0; i < Z63_MENU2_SLOTS; ++i) {
+        FxZ63Menu2Slot *sl = &fs->menu2.slots[i];
+        if (!sl->in_use || !sl->visible || !sl->enabled) continue;
+        if (fx_z63_menu2_sdr_choice(sl)) choice = sl;
+        if (fx_z63_photo_switch(sl)) gate = sl;
+    }
+    /* The toggle and native rows use separate leases of z63.menu. */
+    return gate && gate->value && gate->token && choice && choice->token &&
+           choice->owner == gate->owner && choice->generation == gate->generation ? choice : 0;
+}
+
+enum SdrOperation { SDR_PROBE, SDR_OPEN, SDR_CHILD, SDR_JPEG, SDR_HEIF };
+
+static int sdr_access(FxPortState *s, enum SdrOperation action) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || !atomic_load(&s_pnp.active) || !atomic_load(&fs->gate.master_on)) return 0;
+    uint32_t epoch = fx_z63_photo_tools_sdr_epoch();
+    if (!epoch) return 0;
+    if (atomic_exchange_explicit(&fs->menu2.lock, 1u, memory_order_acquire)) {
+        /* Do not leave an old HEIF shot armed behind a rejected reversal. */
+        if (action == SDR_JPEG && epoch == s_pnp.sdr_epoch)
+            fx_z63_photo_tools_sdr_revoke();
+        atomic_store(&fs->menu2.dirty, 1u);
+        return 0;
+    }
+    FxZ63Menu2Slot *sl = sdr_slot_locked(fs);
+    int ok = sl != 0;
+    if (sl && action == SDR_OPEN) {
+        s_pnp.sdr_token = sl->token;
+        s_pnp.sdr_epoch = epoch;
+    } else if (sl && action != SDR_PROBE) {
+        ok = sl->token == s_pnp.sdr_token && epoch == s_pnp.sdr_epoch;
+        if (ok && action != SDR_CHILD) {
+            sl->value = action == SDR_HEIF;
+            fx_z63_menu2_push_event_locked(sl, 1u, sl->value);
+            atomic_store(&fs->menu2.dirty, 1u);
+        }
+    }
+    atomic_store_explicit(&fs->menu2.lock, 0u, memory_order_release);
+    return ok;
+}
+
+static int sdr_allowed(void *owner) {
+    return sdr_access(owner, SDR_PROBE);
+}
+
+static int sdr_select(uint32_t action) {
+    const FxNativePage *cur = fx_port_hal()->ui.current_page();
+    if (cur != &s_pnp.sdr_menu.page || (action != FX_Z63_PNP_ACT_SDR_JPEG &&
+        action != FX_Z63_PNP_ACT_SDR_HEIF)) return 0;
+    uint32_t index = action == FX_Z63_PNP_ACT_SDR_HEIF;
+    if (fx_native_page_row_index(cur) != index || cur->descriptor != (uintptr_t)&s_pnp.sdr_menu.descriptor ||
+        s_pnp.sdr_menu.rows[index].word[6] != (index ? FX_Z63_PHOTO_SDR_HEIF_ROW_ID : FX_Z63_PHOTO_SDR_JPEG_ROW_ID))
+        return 0;
+    return sdr_access(fx_port_state(), index ? SDR_HEIF : SDR_JPEG);
+}
+
+static void sdr_mark(FxNativePage *page, int enabled, int enter) {
+    if (!fx_z63_photo_tools_menu_preimage_ok()) return;
+    /* Mirror the cursor-mode check and checkmark calls in the original Tone entry.
+     * Refreshing a pending selection must not move the user's cursor. */
+    uint32_t selected = fx_z63_photo_tools_sdr_shown() == 1 ? 1u : 0u;
+    for (uint32_t i = 0; i < 2u; ++i) {
+        uint32_t id = s_pnp.sdr_menu.rows[i].word[6];
+        uint32_t on = enabled && selected == i;
+        if (on && enter && FX_PORT_FN(Z63_PT_UI_STATE_SITE, uint32_t (*)(void))() != 1u)
+            FX_PORT_FN(Z63_PT_UI_ITEM_SITE, void (*)(FxNativePage *, uint32_t))(page, id);
+        (void)FX_PORT_FN(Z63_PT_UI_FOCUS_SITE, uint64_t (*)(FxNativePage *, uint32_t, uint32_t))(page, id, on);
+    }
+}
+
+/* Under the existing GUI lock. Release the SDR label cache without resetting
+ * Nikon's row enablement, selected tone or the HLG widget. */
+void fx_z63_photo_sdr_refresh(FxNativePage *page) {
+    const FxPortHal *hal = fx_port_hal();
+    if (page == &s_pnp.sdr_menu.page) {
+        int enabled = sdr_access(fx_port_state(), SDR_CHILD);
+        sdr_mark(page, enabled, 0);
+        for (uint32_t i = 0; i < 2u; ++i) {
+            const FxNativeRow *r = &s_pnp.sdr_menu.rows[i];
+            (void)fx_native_text_prepare(hal->ui.text, page, r->word[6], r->word[0], 0u, enabled, 0);
+        }
+        return;
+    }
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+    if (page->identity != Z63_PNP_IDENTITY_TONE || !d || !d->events || !d->count ||
+        ((const uintptr_t *)d->events)[0] != s_pnp.tone_menu.events[0]) return;
+    (void)fx_native_row_arrow(hal->ui.visibility, page, Z63_PNP_TONE_ROW0_ID, sdr_allowed(fx_port_state()));
+    const FxNativeTextProfile *text = hal->ui.text;
+    if (!text || !text->row_lookup || !text->release_text || !fx_native_page_rows(page)) return;
+    void *row = FX_PORT_FN(text->row_lookup, void *(*)(uint32_t, void *))(
+        Z63_PNP_TONE_ROW0_ID, fx_native_page_rows(page));
+    if (!row || *(const uintptr_t *)((const uint8_t *)row + 0x48u) != text->row_draw) return;
+    (void)FX_PORT_FN(text->release_text, uint32_t (*)(void *))(row);
+    FX_PORT_FN(FX_PORT_GUI_MARK_DIRTY, void (*)(void *, uint32_t))(row, 1u);
+}
+
+void fx_z63_photo_sdr_bind(FxZ63PhotoNativeConfig *cfg, FxZ63PhotoNativeCallbacks *cbs) {
+    cfg->nav_events = fx_port_nav_table(fx_port_state());
+    cbs->sdr_menu_allowed = sdr_allowed;
+    cbs->menu_action = sdr_select;
+}
+
 uint32_t fx_z63_photo_sdr_open(void *context) {
     (void)context;
-    return dispatch_action(FX_Z63_PNP_ACT_SDR_JPEG);
+    const FxNativePage *cur = fx_port_hal()->ui.current_page();
+    if (!cur || cur->identity != Z63_PNP_IDENTITY_TONE || fx_native_page_row_index(cur) != 0u) return 0;
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)cur->descriptor;
+    if (!d || !d->count || !d->events || !d->rows ||
+        ((const uintptr_t *)d->events)[0] != s_pnp.tone_menu.events[0] ||
+        ((const FxNativeRow *)d->rows)[0].word[6] != Z63_PNP_TONE_ROW0_ID) return 0;
+    return (uint32_t)sdr_access(fx_port_state(), SDR_OPEN);
+}
+
+uint32_t fxi_pnp_sdr_alt_right(void *context) {
+    return (((uint32_t (*)(void *))(uintptr_t)Z63_PNP_RIGHT_CONDITION)(context) & 1u) &&
+           fx_z63_photo_sdr_open(context);
 }
 
 uint32_t fx_z63_photo_select_jpeg(void *context) {
@@ -182,7 +303,9 @@ static int pnp_resolve_stock(FxPnpStockRefs *r) {
         r->desc_tone->events != Z63_PNP_TONE_EVENTS_ADDR ||
         r->events_image[1] != Z63_PNP_IMAGE_EV1_ADDR ||
         r->events_area[4] != Z63_PNP_AREA_EV4_ADDR ||
-        r->events_tone[0] != Z63_PNP_TONE_EV0_ADDR)
+        r->events_tone[0] != Z63_PNP_TONE_EV0_ADDR || r->events_tone[1] != Z63_PNP_TONE_EV1_ADDR ||
+        ((const uintptr_t *)r->page_tone->callbacks)[0] != Z63_PNP_TONE_ENTER ||
+        ((const uintptr_t *)r->page_tone->callbacks)[2] != Z63_PNP_PAGE_CLOSE_CB)
         return 0;
 #else
     if (!r->rows_image || !r->rows_area || !r->rows_tone ||
@@ -201,49 +324,57 @@ static int pnp_resolve_stock(FxPnpStockRefs *r) {
 #endif
 }
 
+static uint32_t sdr_enter(void *context) {
+    FxNativePage *page = context;
+    if (page != &s_pnp.sdr_menu.page) return 0u;
+    sdr_mark(page, sdr_access(fx_port_state(), SDR_CHILD), 1);
+    return 1u;
+}
+
 static int pnp_build_sdr_menu(const FxZ63PhotoNativeConfig *cfg,
                               const FxZ63PhotoNativeCallbacks *cbs,
                               const FxPnpStockRefs *r) {
     uintptr_t noop = (cbs && cbs->noop_cb) ? cbs->noop_cb : (uintptr_t)pnp_noop;
     uintptr_t close_cb = cfg->page_close_cb ? cfg->page_close_cb
                                             : (uintptr_t)Z63_PNP_PAGE_CLOSE_CB;
-    uintptr_t sdr_callbacks[5] = {noop, noop, close_cb, noop, noop};
-    /* The stock tone row has a bounded 17-event chain including the terminator. */
-    const FxNativeEvent *nav_events = cfg->nav_events ? cfg->nav_events : r->handlers_tone;
+    uintptr_t sdr_callbacks[5] = {(uintptr_t)sdr_enter, noop, close_cb, noop, noop};
+    /* Use Port navigation. Tone-specific scrolling callbacks expect SDR/HLG widgets. */
+    const FxNativeEvent *nav_events = cfg->nav_events;
+    if (!nav_events || nav_events[0].event != Z63_PNP_EV_BACK) return 0;
 
-    FxNativeEntry sdr_entries[2];
-    sdr_entries[0].text = cfg->sdr_jpeg_text;
-    sdr_entries[0].row = FX_Z63_PHOTO_SDR_JPEG_ROW_ID;
-    sdr_entries[0].submenu = 0u;
-    sdr_entries[0].value = 0u;
-    sdr_entries[0].action = (uintptr_t)fx_z63_photo_select_jpeg;
-    sdr_entries[0].next = FX_Z63_PHOTO_SDR_PAGE;
-
-    sdr_entries[1].text = cfg->sdr_heif_text;
-    sdr_entries[1].row = FX_Z63_PHOTO_SDR_HEIF_ROW_ID;
-    sdr_entries[1].submenu = 0u;
-    sdr_entries[1].value = 0u;
-    sdr_entries[1].action = (uintptr_t)fx_z63_photo_select_heif;
-    sdr_entries[1].next = FX_Z63_PHOTO_SDR_PAGE;
-
-    FxNativeMenuProfile sdr_profile;
-    memset(&sdr_profile, 0, sizeof(sdr_profile));
-    sdr_profile.page = r->page_tone;
-    sdr_profile.row = &r->rows_tone[0];
-    sdr_profile.navigation = nav_events;
-    sdr_profile.terminal = Z63_PNP_EV_TERMINAL;
-    sdr_profile.back_event = Z63_PNP_EV_BACK;
-    sdr_profile.select_events[0] = Z63_PNP_EV_SELECT_0;
-    sdr_profile.select_events[1] = Z63_PNP_EV_SELECT_1;
-    sdr_profile.select_events[2] = Z63_PNP_EV_SELECT_2;
-    sdr_profile.select_events[3] = Z63_PNP_EV_SELECT_3;
-    sdr_profile.stay = FX_Z63_PHOTO_SDR_PAGE;
-    sdr_profile.back = FX_Z63_PHOTO_TONE_PAGE;
+    const FxNativeEntry sdr_entries[2] = {
+        {cfg->sdr_jpeg_text, FX_Z63_PHOTO_SDR_JPEG_ROW_ID, 0u, 0u,
+         (uintptr_t)fx_z63_photo_select_jpeg, FX_Z63_PHOTO_TONE_PAGE},
+        {cfg->sdr_heif_text, FX_Z63_PHOTO_SDR_HEIF_ROW_ID, 0u, 0u,
+         (uintptr_t)fx_z63_photo_select_heif, FX_Z63_PHOTO_TONE_PAGE},
+    };
+    const FxNativeMenuProfile sdr_profile = {
+        r->page_tone, &r->rows_tone[0], nav_events, Z63_PNP_EV_TERMINAL, Z63_PNP_EV_BACK,
+        {Z63_PNP_EV_SELECT_0, Z63_PNP_EV_SELECT_1, Z63_PNP_EV_SELECT_2, Z63_PNP_EV_SELECT_3},
+        Z63_PNP_NEXT_STAY, FX_Z63_PHOTO_TONE_PAGE,
+    };
 
     memset(&s_pnp.sdr_menu, 0, sizeof(s_pnp.sdr_menu));
-    return fx_native_menu_build(&s_pnp.sdr_menu, &sdr_profile,
-                                FX_Z63_PHOTO_SDR_PAGE, cfg->sdr_title_text,
-                                sdr_entries, 2u, sdr_callbacks) == FX_OK;
+    if (fx_native_menu_build(&s_pnp.sdr_menu, &sdr_profile, FX_Z63_PHOTO_SDR_PAGE,
+                             cfg->sdr_title_text, sdr_entries, 2u, sdr_callbacks) != FX_OK) return 0;
+    for (uint32_t i = 0; i < 2u; ++i) {
+        for (uint32_t k = 0; k < FX_NATIVE_EVENTS; ++k) {
+            FxNativeEvent *e = &s_pnp.sdr_menu.handlers[i][k];
+            if (e->event == Z63_PNP_EV_TERMINAL) break;
+            if (e->event == Z63_PNP_EV_SELECT_2) {
+                e->condition = nav_events[k].condition;
+                e->callback = noop;
+                e->next = Z63_PNP_NEXT_STAY;
+            } else if (e->callback == sdr_entries[i].action) {
+                /* Nikon only vetoes the transition on a failed condition. */
+                e->condition = e->callback;
+                e->callback = noop;
+            } else if (e->next == Z63_PNP_NEXT_HISTORY) {
+                e->next = FX_Z63_PHOTO_TONE_PAGE;
+            }
+        }
+    }
+    return 1;
 }
 
 int fx_z63_photo_native_init(const FxZ63PhotoNativeConfig *cfg,
@@ -306,6 +437,8 @@ void fx_z63_photo_native_stop(void) {
     if (atomic_exchange_explicit(&s_pnp.installed, 0u, memory_order_acq_rel))
         register_all(0);
     memset(&s_pnp.cbs, 0, sizeof(s_pnp.cbs));
+    s_pnp.sdr_token = 0u;
+    s_pnp.sdr_epoch = 0u;
     s_pnp.stock_image = 0;
     s_pnp.stock_area = 0;
     s_pnp.stock_tone = 0;
@@ -321,9 +454,9 @@ FxNativePage *fx_z63_photo_native_project(void *owner, uint32_t page_id) {
         !atomic_load_explicit(&s_pnp.active, memory_order_acquire))
         return is_custom ? 0 : (fx_z63_page_original ? fx_z63_page_original(2u, page_id) : 0);
 
-    int allowed = s_pnp.cbs.menu_allowed ? s_pnp.cbs.menu_allowed(owner) : 0;
-    if (!allowed)
-        return is_custom ? 0 : (fx_z63_page_original ? fx_z63_page_original(2u, page_id) : 0);
+    if (!is_custom && page_id != FX_Z63_PHOTO_TONE_PAGE &&
+        (!s_pnp.cbs.menu_allowed || !s_pnp.cbs.menu_allowed(owner)))
+        return fx_z63_page_original ? fx_z63_page_original(2u, page_id) : 0;
 
     if (page_id == FX_Z63_PHOTO_IMAGE_PAGE &&
         stock_page_ptr_ok(s_pnp.stock_image, Z63_PNP_IDENTITY_IMAGE,
@@ -343,8 +476,7 @@ FxNativePage *fx_z63_photo_native_project(void *owner, uint32_t page_id) {
     }
 
     if (page_id == FX_Z63_PHOTO_SDR_PAGE) {
-        int sdr_ok = s_pnp.cbs.sdr_menu_allowed ? s_pnp.cbs.sdr_menu_allowed(owner) : 0;
-        if (sdr_ok && s_pnp.sdr_menu.page.identity != 0u)
+        if (s_pnp.sdr_menu.page.identity && sdr_access(owner, SDR_CHILD))
             return &s_pnp.sdr_menu.page;
         return 0;
     }

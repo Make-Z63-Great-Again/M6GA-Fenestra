@@ -652,7 +652,9 @@ static void test_photo_tools_and_nef(void) {
 
     FxZ63PhotoToolsReport rpt = {FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY, FX_Z63_PHOTO_TOOLS_AREA_DX, 0u, 0u, 0u, 0u};
     /* An old WLM must neither see its compressed bit nor arm with a v2 legacy report. */
-    assert(!(st.flags & 1024u));
+    assert(!(st.flags & (1024u | 4096u)));
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_ARGUMENT);
+    rpt.sdr_ack = 4096u; /* The earlier Alpha 5 WLM still used an appended row. */
     assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_ARGUMENT);
     rpt.sdr_ack = FX_Z63_PT_F_SDR_CONFIRMED;
     g_pt_sdr_wired = 0;
@@ -706,7 +708,7 @@ static void test_photo_tools_and_nef(void) {
     assert(!(st.flags & FX_Z63_PT_F_SDR_CONFIRMED));
     assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_STATUS, 0, 0, &rep) == FX_OK);
     memcpy(&st, rep.data, sizeof(st));
-    assert((st.flags & FX_Z63_PT_F_SDR_CONFIRMED) && !(st.flags & 1024u));
+    assert((st.flags & FX_Z63_PT_F_SDR_CONFIRMED) && !(st.flags & (1024u | 4096u)));
     assert(!fx_z63_photo_tools_sdr_shown());
     assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
 
