@@ -68,25 +68,20 @@ static void vn_unlock(void) {
 
 /* --- Callback queries --- */
 static int vn_master_on(void *owner) {
-    if (s_vn_cbs.is_master_on)
-        return s_vn_cbs.is_master_on(owner) != 0;
-    if (fx_z63_port_master_on)
-        return fx_z63_port_master_on() != 0;
-    return 0;
+    return s_vn_cbs.is_master_on ? s_vn_cbs.is_master_on(owner) != 0
+                                  : fx_z63_port_master_on && fx_z63_port_master_on();
 }
 
-static int vn_record_busy(void *owner) {
-    if (s_vn_cbs.is_record_busy)
-        return s_vn_cbs.is_record_busy(owner) != 0;
-    if (fx_z63_recording_phase)
-        return fx_z63_recording_phase() != 0u;
-    return 0;
+static int vn_can_pick(FxNativePage **nav, const FxVideoList *list, void *owner) {
+    if (!nav || !vn_owns(*nav, list) || atomic_load_explicit(&s_vn_fault, memory_order_acquire) ||
+        !vn_master_on(owner)) return 0;
+    return s_vn_cbs.is_record_busy ? !s_vn_cbs.is_record_busy(owner)
+                                    : !fx_z63_recording_phase || !fx_z63_recording_phase();
 }
 
 static uint32_t vn_file_type(void *owner) {
-    if (s_vn_cbs.get_file_type)
-        return s_vn_cbs.get_file_type(owner);
-    return fxi_vn_stock_get(&s_vn_cbs, Z63_VN_KEY_FILE_TYPE);
+    return s_vn_cbs.get_file_type ? s_vn_cbs.get_file_type(owner)
+                                  : fxi_vn_stock_get(&s_vn_cbs, Z63_VN_KEY_FILE_TYPE);
 }
 
 static int vn_grades_avail(void *owner) {
@@ -215,19 +210,19 @@ static uint64_t vn_file_entry(FxNativePage *p) {
         fxi_vn_stock_row_state((uintptr_t)p, i, (grades && vis && en) ? 0u : 1u);
     }
     fxi_vn_stock_row_state((uintptr_t)p, 13u, single ? 0u : 1u);
-    if (single && vn_file_type(owner) == 7u) {
+    uint32_t type = (single || grades) ? vn_file_type(owner) : 0u;
+    if (single && type == 7u) {
         /* Nikon falls back to the 8-bit H.265 row for any type outside 1..6. */
         (void)fxi_vn_stock_mark(p, Z63_VN_STOCK_HV8, 0u);
         r = fxi_vn_stock_mark(p, Z63_VN_FILE_SINGLE_ID, 1u);
-    } else if (grades && vn_file_type(owner) == 4u && s_vn_cbs.grades_current) {
-        uint32_t grade = s_vn_cbs.grades_current(owner);
-        if (grade >= 1u && grade <= 3u) {
-            (void)fxi_vn_stock_mark(p, Z63_VN_STOCK_PR_HQ, 0u);
-            r = fxi_vn_stock_mark(p, Z63_VN_FILE_EXTRA_BASE + grade - 1u, 1u);
+    } else if (grades && type == 4u) {
+        uint32_t opt = 0u;
+        if (s_vn_cbs.grades_current) {
+            uint32_t grade = s_vn_cbs.grades_current(owner);
+            if (grade >= 1u && grade <= 3u) opt = Z63_VN_FILE_EXTRA_BASE + grade - 1u;
+        } else if (fx_z63_menu3_active_mutex) {
+            opt = fx_z63_menu3_active_mutex(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE, Z63_VN_M3_GROUP_GRADES);
         }
-    } else if (grades && vn_file_type(owner) == 4u && fx_z63_menu3_active_mutex) {
-        uint32_t opt = fx_z63_menu3_active_mutex(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
-                                                 Z63_VN_M3_GROUP_GRADES);
         if (opt >= Z63_VN_FILE_EXTRA_BASE && opt < Z63_VN_FILE_EXTRA_BASE + 3u) {
             (void)fxi_vn_stock_mark(p, Z63_VN_STOCK_PR_HQ, 0u);
             r = fxi_vn_stock_mark(p, opt, 1u);
@@ -261,9 +256,7 @@ static void vn_single_stock(void *owner, uint32_t id) {
 
 static void vn_file_pick(FxNativePage **nav) {
     void *owner = s_vn.active_owner;
-    if (!nav || !vn_owns(*nav, &s_vn.files) ||
-        atomic_load_explicit(&s_vn_fault, memory_order_acquire) ||
-        !vn_master_on(owner) || vn_record_busy(owner)) return;
+    if (!vn_can_pick(nav, &s_vn.files, owner)) return;
     uint32_t row = fx_native_page_row_index(*nav);
     if (row >= Z63_VN_FILE_PROJ_COUNT) return;
     uint32_t id = s_vn.files.rows[row].word[6];
@@ -351,10 +344,7 @@ static uint64_t vn_tone_entry(FxNativePage *p) {
 
 static void vn_tone_pick(FxNativePage **nav) {
     void *owner = s_vn.active_owner;
-    if (!nav || !vn_owns(*nav, &s_vn.tones) ||
-        atomic_load_explicit(&s_vn_fault, memory_order_acquire) ||
-        !vn_master_on(owner) || vn_record_busy(owner))
-        return;
+    if (!vn_can_pick(nav, &s_vn.tones, owner)) return;
     uint32_t parent = fxi_vn_stock_parent();
     if (!parent) return;
     uint32_t row = fx_native_page_row_index(*nav);
