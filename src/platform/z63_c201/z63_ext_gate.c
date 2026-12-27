@@ -372,6 +372,8 @@ int fx_z63_gate_set_master(FxPortState *s, int on) {
         fs->gate.failed_rollback_mask = 0u;
         atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
         atomic_store_explicit(&fs->gate.master_on, 0u, memory_order_release);
+        fx_z63_cancel_pixel(fs);
+        atomic_fetch_add(&fs->debug_ticket, 1u);
         /* Protection remains independent of the extension master switch. */
         fx_z63_module_services_stop_all();
         atomic_store_explicit(&fs->native_reset, 1u, memory_order_release);
@@ -402,6 +404,7 @@ int fx_z63_gate_set_dev_mode(FxPortState *s, int on) {
         return Z63_GATE_ERR_GATED;
     atomic_store_explicit(&fs->gate.dev_mode, on ? 1u : 0u, memory_order_release);
     if (!on) {
+        atomic_fetch_add(&fs->debug_ticket, 1u);
         fx_ptp_enable(fx_port_core_ptp(s), 0);
         fx_linux_revoke();
     }

@@ -215,6 +215,8 @@ int fx_z63_menu2_reset_gates(FxZ63FeatureState *fs) {
     if (!menu2_lock(&fs->menu2, 200u)) return Z63_GATE_ERR_STATE;
     memset(fs->menu2.gate_live, 0, sizeof(fs->menu2.gate_live));
     atomic_store(&fs->gate.next_mask, 0u);
+    fx_z63_cancel_pixel(fs);
+    atomic_fetch_add(&fs->debug_ticket, 1u);
     for (uint32_t i = 0; i < fs->menu2.catalog_count; ++i)
         fs->menu2.slots[i].value = fs->menu2.boot_bits[i] == 31u;
     atomic_store(&fs->menu2.dirty, 1u);

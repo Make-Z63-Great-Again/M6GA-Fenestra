@@ -29,6 +29,7 @@ struct FxPortModuleWorker {
     FxWorkerWait *ready_wait;
     const uint8_t *pkg_data;
     uint32_t pkg_bytes;
+    _Atomic uint32_t parked;
 };
 const uint32_t fx_native_load_owner_metadata[]={0x46584c4fu,1u,offsetof(FxPortModuleWorker,session)};
 static uint64_t clock_ms(void) {
@@ -239,6 +240,11 @@ static void run(void *context) {
             }
             continue;
         }
+        /* A disconnected transport has no periodic work. Fault/STOP always take priority. */
+        if(atomic_load(&w->parked) && !fx_port_session_pending(w->session)) {
+            park(w,loop_ticket,UINT32_MAX);
+            continue;
+        }
         uint64_t now=clock_ms();
         uint32_t period_ms=worker_period_ms(w,owner);
         uint32_t budget_ms=worker_budget_ms(w,owner);
@@ -298,6 +304,7 @@ FxResult fx_port_worker_restart(FxPortModuleWorker *w,const FxDiscoveredModule *
     w->pace=(FxWorkerPace){0};
     w->stop_deadline=w->stop_grace_deadline=0u;w->stop_notified=w->stop_steps=0u;
     w->wait.period_ms=entry->period_ms;w->return_valid=0u;w->module_result=INT32_MIN;
+    atomic_store(&w->parked,0u);
     atomic_store(&w->action,0u);atomic_store(&w->shutdown,0u);
     fx_service_init(&w->service,p->owner,generation,p->capabilities,backend);
     w->service.wake_context=&w->wait;w->service.wake_callback=fx_worker_wait_signal;
@@ -380,6 +387,14 @@ FxResult fx_port_worker_action(FxPortModuleWorker *w,uint32_t action) {
     uint32_t zero=0u;
     if(!atomic_compare_exchange_strong_explicit(&w->action,&zero,action,memory_order_release,memory_order_relaxed))return FX_BUSY;
     fx_worker_wait_signal(&w->wait);return FX_OK;
+}
+void fx_port_worker_park(FxPortModuleWorker *w,int paused) {
+    if(!w || w->magic!=MAGIC || fx_port_worker_phase(w)!=FX_PORT_WORKER_ACTIVE)return;
+    uint32_t next=paused?1u:0u;
+    if(atomic_load(&w->parked)!=next) {
+        atomic_store(&w->parked,next);
+        if(!next)fx_worker_wait_signal(&w->wait);
+    }
 }
 void fx_port_worker_shutdown(FxPortModuleWorker *w){if(w && w->magic==MAGIC){if(!atomic_exchange_explicit(&w->shutdown,1u,memory_order_acq_rel))fx_worker_wait_signal(&w->wait);}}
 int fx_port_worker_quiesced(const FxPortModuleWorker *w) {

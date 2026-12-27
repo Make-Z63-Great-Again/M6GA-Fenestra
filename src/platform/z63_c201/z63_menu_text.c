@@ -1,6 +1,8 @@
 /* Z6III C2.01 Chinese UI text resolver (Simplified & Traditional) + About + menu2.
  * Zero .data/.bss: all dynamic buffers live in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "native_menus/menu2_projection.h"
+#pragma weak fx_z63_pixel_pending
 #include "native_menus/photo_sdr_slot.h"
 #include "native_menus/menu3_projection.h"
 #include "fenestra_card_payload.h"
@@ -337,6 +339,24 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
     if (idx >= Z63_MENU2_SLOTS) return 0;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[idx];
     if (!sl->in_use) return (int)set_out(u"", text, bytes);
+    if (idx + 1u == fs->pixel_slot) {
+        if (sub == Z63_PIXEL_HELP)
+            return (int)set_out(li ? u"開啟後選擇掃描照片。" : u"打开后选择扫描照片。", text, bytes);
+        if (sub == Z63_PIXEL_TITLE) {
+            int state = fx_z63_pixel_pending ? fx_z63_pixel_pending() : 0;
+            if (state == 2) {
+                int ready = 0;
+                if (!atomic_exchange(&fs->menu2.lock, 1u)) {
+                    ready = z63_pixel_list(fs) < Z63_MENU2_SLOTS;
+                    atomic_store(&fs->menu2.lock, 0u);
+                } else atomic_store(&fs->menu2.dirty, 1u);
+                if (!ready) return (int)set_out(li ? u"像素位移合成 (準備中)" : u"像素位移合成 (准备中)", text, bytes);
+            }
+            if (state == 4) return (int)set_out(li ? u"像素位移合成 (請重啟)" : u"像素位移合成 (请重启)", text, bytes);
+            if (state == 3) return (int)set_out(li ? u"像素位移合成 (載入失敗)" : u"像素位移合成 (加载失败)", text, bytes);
+            return (int)set_out(u"像素位移合成", text, bytes);
+        }
+    }
     if (sub == 0u) {
         const uint16_t *t = sl->title[li][0] ? sl->title[li] : sl->title[0];
         uint32_t pos = append_u16(sl->text_buf, 64u, 0u, t);

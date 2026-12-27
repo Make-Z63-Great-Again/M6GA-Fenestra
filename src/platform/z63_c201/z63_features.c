@@ -449,6 +449,14 @@ static void z63_on_loader_tick(FxPortState *s) {
         fx_z63_opengate_tick();
     }
 #ifdef FX_CARD_PORT_INPUTS
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    uint32_t debug = atomic_load(&fs->debug_slot);
+    if (debug && debug <= s->capacity && s->workers[debug - 1u])
+        fx_port_worker_park(s->workers[debug - 1u], !fx_z63_debug_session());
+    if (s->deferred_slots && !s->pending_bootpkg && atomic_load(&s->boot_settled) &&
+        atomic_load(&startup->phase) == FX_STARTUP_RUNNING)
+        fx_z63_demand_tick(s, fx_port_start_deferred);
+#endif
     if (fs->boot_log.written != 7u && fs->boot_log.retries < 3u && !fx_startup_service_shutting_down(startup))
         fx_z63_boot_log_tick(s, fs);
 #endif
@@ -457,6 +465,9 @@ static void z63_on_loader_tick(FxPortState *s) {
 static void z63_on_shutdown_stop(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
+    atomic_store(&fs->pixel_slot, 0u);
+    atomic_store(&fs->debug_slot, 0u);
+    s->deferred_slots = 0u;
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
     atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
     fs->projection.pending_ticks = 0u;

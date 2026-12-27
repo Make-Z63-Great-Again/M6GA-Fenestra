@@ -734,9 +734,9 @@ int main(void) {
     assert(g_dirty >= 4 && g_draws == 1 && g_submits == 1);
 
     /* 4. Apps page + apps_count / apps_entry / instance_ui + apps_action + module text */
-    FxPlatformOwner *owners[1] = {&owner};
+    _Atomic(FxPlatformOwner *) owners[1] = {&owner};
     FxResident *residents[1] = {(FxResident *)(uintptr_t)0x1000};
-    FxPortModuleWorker *workers[1] = {(FxPortModuleWorker *)(uintptr_t)0x2000};
+    _Atomic(FxPortModuleWorker *) workers[1] = {(FxPortModuleWorker *)(uintptr_t)0x2000};
     g_state.owners = owners;
     g_state.residents = residents;
     g_state.workers = workers;

@@ -68,6 +68,7 @@ static inline void dbg_copy_cstr(char *dst, uint32_t cap, const char *src) {
 uint32_t fx_z63_dbg_now_ms(void);
 int fx_z63_dbg_card_mounted(void);
 int fx_z63_dbg_power_ok(void);
+int fx_z63_dbg_io_active(FxPortState *s);
 uint32_t fx_z63_dbg_mutation_gate(FxPortState *s);
 void fx_z63_dbg_raw_close_one(FxZ63DebugControlState *d, uint32_t slot);
 void fx_z63_dbg_raw_close_all(FxZ63DebugControlState *d);

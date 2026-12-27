@@ -463,7 +463,8 @@ static int package_changed(uint8_t saved[FX_BOOTPKG_HEADER_BYTES], const uint8_t
 }
 #endif
 
-FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer) {
+static FxResult read_package(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer,
+                             const uint8_t *expected) {
     if (!out) return FX_ARGUMENT;
     memset(out, 0, sizeof(*out));
     if (!identity) return FX_ARGUMENT;
@@ -477,7 +478,7 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32], FxFile
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     FxPortState *s = fx_port_state();
     _Static_assert(sizeof(s->retained_header) == FX_BOOTPKG_HEADER_BYTES, "retained package header");
-    if (s && r != FX_INTERRUPTED && r != FX_BUDGET &&
+    if (!expected && s && r != FX_INTERRUPTED && r != FX_BUDGET &&
         package_changed(s->retained_header, r == FX_OK ? prefix : 0)) {
         FxResult closed = pkg_close(out);
         fx_port_latch_loss(fx_port_core_startup(s));
@@ -485,6 +486,8 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32], FxFile
         return closed == FX_OK ? FX_INTERRUPTED : closed;
     }
 #endif
+    if (r == FX_OK && expected && (!out->static_gates || memcmp(expected, prefix, FX_BOOTPKG_HEADER_BYTES)))
+        r = FX_STALE;
     if (r == FX_OK) {
         out->bounce_raw = fx_port_allocate(READ_BYTES + 511u);
         if (!out->bounce_raw) r = FX_BUDGET;
@@ -511,6 +514,16 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32], FxFile
         reset_package(out);
     }
     return r;
+}
+
+FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer) {
+    return read_package(out, identity, observer, 0);
+}
+
+FxResult fx_port_bootpkg_reopen(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer,
+                                const uint8_t expected[FX_BOOTPKG_HEADER_BYTES]) {
+    if (!expected) return FX_ARGUMENT;
+    return read_package(out, identity, observer, expected);
 }
 
 void fx_port_bootpkg_release(FxBootPkg *pkg) {
