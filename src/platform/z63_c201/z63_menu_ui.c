@@ -15,7 +15,7 @@ static const struct { uint32_t page_id, title_id, place; } k_cats[] = {
         {Z63_PAGE_CAT_ASSIST, Z63_TEXT_CAT_ASSIST, FX_Z63_MENU_PLACE_CAT_ASSIST},
         {Z63_PAGE_CAT_DEBUG,  Z63_TEXT_CAT_DEBUG,  FX_Z63_MENU_PLACE_CAT_DEBUG},
         {Z63_PAGE_CAT_OTHER,  Z63_TEXT_CAT_OTHER,  FX_Z63_MENU_PLACE_CAT_OTHER},
-        {Z63_PAGE_OWN, FX_PORT_TEXT_BASE, FX_Z63_MENU_PLACE_OWN_PAGE},
+        {Z63_PAGE_OWN, Z63_TEXT_EMPTY, FX_Z63_MENU_PLACE_OWN_PAGE},
 };
 
 static int menu_index(FxZ63FeatureState *fs, const FxNativePage *page) {
@@ -107,6 +107,7 @@ uint32_t fx_z63_dispatch_m2_locked(FxZ63FeatureState *fs, const FxNativePage *cu
     } else if (sl->control == FX_Z63_MENU2_CONTROL_SUBPAGE) {
         if (cur != &fs->own_menu.page) fs->menu2.own_origin = cur->identity;
         fs->menu2.own_page_owner = sl->owner;
+        fs->menu2.own_title_id = Z63_TEXT_M2_BASE + slot * Z63_TEXT_M2_STRIDE;
         fs->menu_page[OWN_INDEX] = 0u;
     } else if (sl->control == FX_Z63_MENU2_CONTROL_LIST) {
         fs->menu2.list_slot_idx = slot;
@@ -127,8 +128,7 @@ static uint32_t m2_row_action(void *p) {
     uint32_t idx = fx_native_page_row_index(cur);
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)cur->descriptor;
     if (!d || !d->rows || idx >= d->count) return 0u;
-    const FxNativeRow *rows = (const FxNativeRow *)d->rows;
-    uint32_t text = rows[idx].word[0];
+    uint32_t text = ((const FxNativeRow *)d->rows)[idx].word[0];
     (void)p;
     int c = menu_index(fs, cur);
     if (c < 0) return 0u;
@@ -278,8 +278,6 @@ void fx_z63_bind_core_menu_help(FxPortState *s) {
 static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, uint32_t cat_idx) {
     if (cat_idx > OWN_INDEX) return 0;
     FxNativeMenu *menu = cat_idx == OWN_INDEX ? &fs->own_menu : &fs->cat_menus[cat_idx];
-    uint32_t page_id = k_cats[cat_idx].page_id;
-    uint32_t title_id = k_cats[cat_idx].title_id;
     FxNativeMenuProfile profile = z63_profile(s, &fx_port_core_menu(s)->page, FX_PORT_FENESTRA_ID);
     FxNativeEntry entries[FX_NATIVE_ROWS];
     uint32_t n = 0u;
@@ -308,7 +306,8 @@ static FxNativePage *build_category_page(FxPortState *s, FxZ63FeatureState *fs, 
     uintptr_t cb[5];
     fill_callbacks(cb);
     memset(menu, 0, sizeof(*menu));
-    if (fx_native_menu_build(menu, &profile, page_id, title_id, entries, n, cb) != FX_OK) return 0;
+    if (fx_native_menu_build(menu, &profile, k_cats[cat_idx].page_id, k_cats[cat_idx].title_id,
+                             entries, n, cb) != FX_OK) return 0;
     bind_menu_help(fs, menu);
     if (cat_idx == OWN_INDEX) fs->own_built = 1u; else fs->cat_built[cat_idx] = 1u;
     return &menu->page;
@@ -323,10 +322,18 @@ void fx_z63_refresh_pending_menu(FxPortState *s) {
     if (menu_index(fs, page) >= 0) fx_port_refresh_page(s, page); else fx_z63_refresh_projection(s, page);
 }
 
+/* Nikon retains this page across plugins. SUBPAGE labels have no value suffix. */
+static void bind_own_title(FxZ63FeatureState *fs) {
+    uint32_t title = fs->menu2.own_title_id;
+    if (!title) title = Z63_TEXT_EMPTY;
+    memcpy(fs->own_menu.header + 68u, &title, sizeof(title));
+}
+
 int fx_z63_prepare_menu_page(FxPortState *s, FxNativePage *page) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     int c = fs ? menu_index(fs, page) : -1;
     if (c < 0) return 0;
+    if (c == OWN_INDEX) bind_own_title(fs);
     FxNativeMenu *menu = c == OWN_INDEX ? &fs->own_menu : &fs->cat_menus[c];
     uint32_t first = 0u;
     while (first < FX_NATIVE_ROWS && menu->rows[first].word[6] != Z63_ROW_M2_BASE + first) ++first;
@@ -485,6 +492,7 @@ FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t group, uint32_t id, in
         const FxNativePage *cur = fx_port_hal()->ui.current_page();
         if (tone_own_link(cur)) fs->menu2.own_origin = cur->identity;
         if (!fs->own_built && !build_category_page(s, fs, OWN_INDEX)) return 0;
+        bind_own_title(fs);
         return bind_child_back(s, &fs->own_menu, fs->menu2.own_origin);
     }
     if (id == Z63_PAGE_LIST) {

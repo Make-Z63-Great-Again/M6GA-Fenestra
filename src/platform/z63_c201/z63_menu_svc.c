@@ -51,6 +51,7 @@ static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
     FxZ63Menu2State *m = &fs->menu2;
     /* The same owner may immediately register the same ID in this slot. */
     fs->projection.bindings[idx].pages = 0u;
+    if (m->own_title_id == Z63_TEXT_M2_BASE + idx * Z63_TEXT_M2_STRIDE) m->own_title_id = 0u;
     if (m->list_slot_idx == idx) m->list_parent = 0u;
     m->indexed = 0u;
     FxZ63Menu2Slot *sl = &m->slots[idx];

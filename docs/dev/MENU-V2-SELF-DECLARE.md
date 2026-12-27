@@ -36,7 +36,7 @@ static void declare(const FxServiceModule *api, uint64_t binding) {
     strcpy(row.id, "myplugin.hello");        /* 稳定 id，[a-z0-9_.-]，1..31 字节 */
     row.place = FX_Z63_MENU_PLACE_CAT_SYSTEM;
     row.order = 100;                         /* 同位置内排序键 */
-    row.control = FX_Z63_MENU2_CONTROL_ACTION;
+    row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
     memcpy(row.title_zh, u"你好", sizeof(u"你好"));   /* UTF-16LE */
     memcpy(row.title_en, u"Hello", sizeof(u"Hello"));
     row.visible = 1u;
@@ -69,7 +69,7 @@ static void poll(const FxServiceModule *api, uint64_t binding) {
 **控件类型。** 开关（值 0/1，行文字自动加「: 开启/关闭」）、单选（值 = 选项下标，行文字加
 「: 选项文字」，点击轮换）、动作（每次点击一条事件）、只读状态（`option_count` 必须为 1，
 行显示「: 选项文字」，用 `UPDATE` 刷新；不派发事件，录制中仍可看）、
-进入子页（行放在分类页，点击打开你的 `OWN_PAGE` 行）。
+进入子页（原厂菜单的 `SUBPAGE` 父行打开同一插件的 `OWN_PAGE` 行，页眉沿用父行标题，不带值后缀）。
 
 **确定行为。** 标题 ≤ 16 个 UTF-16 单元、说明 ≤ 30、选项 ≤ 12，超出 `FX_ARGUMENT` 不截断；
 缺字形照样注册，DIAG.TXT 的 `menu2_rej` 记一条 `glyph_XXXX`（字符码）；id 与别的 v2 行或 Port 目录重名 `FX_STATE`；槽满 `FX_BUDGET`；
@@ -87,7 +87,7 @@ Port 自动注销你的全部行，用户停在你的子页时安全回到「扩
 | `FX_Z63_MENU_PLACE_CAT_VIDEO` | 扩展功能 › 视频功能 | 同上，`Z63_CATEGORY_VIDEO` | 是 |
 | `FX_Z63_MENU_PLACE_CAT_FOCUS` | 扩展功能 › 对焦与模型 | 同上，`Z63_CATEGORY_FOCUS` | 是 |
 | `FX_Z63_MENU_PLACE_CAT_SYSTEM` | 扩展功能 › 系统与调试 | 同上，`Z63_CATEGORY_SYSTEM` | 是 |
-| `FX_Z63_MENU_PLACE_OWN_PAGE` | 插件自己的子页（Port 页 id `0x701d`，插件不可见） | `fx_native_menu_build()` 复制页 + `fx_z63_menu_page()` 路由 | 是 |
+| `FX_Z63_MENU_PLACE_OWN_PAGE` | 插件自己的子页（Port 页 id `0x7014`） | `fx_native_menu_build()` 构建，按父项复用 | 是 |
 | `FX_Z63_MENU_PLACE_NATIVE_SETUP` | 相机 Setup 菜单，Fenestra 行之后的扩展行区 | `menu.c sync_setup_rows()` 把 `ext_rows` 投影到 `SETUP_PAGE`，按 `native_order` 稳定排序 | 是 |
 | `FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW` | 相机照片菜单 › 视频录制，第 9 行（`0x31B5`）| `menu.c sync_layouts()` + `menu_layout.c fx_z63_video_layout_filtered()` | 是（单槽） |
 | `FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265` | 相机照片菜单 › 视频录制，N-RAW 行之后 | 同上 | 是（单槽） |
@@ -190,7 +190,7 @@ Port 端 op = `FX_Z63_MENU2_VERSION * 256 + 子操作`（即 512..516），与 v
 
 | id | 位置 | 控件 | 标题 |
 |---|---|---|---|
-| `menuv2.hello` | `CAT_SYSTEM` | 动作 | 自声明演示 / Self-declare demo |
+| `menuv2.hello` | `CAT_SYSTEM` | 开关 | 自声明演示 / Self-declare demo |
 | `menuv2.status` | `NATIVE_SETUP` | 只读状态 | 演示状态：已点击 N / Demo status |
 
 点击「自声明演示」递增计数并通过 `UPDATE` 刷新状态行 `options[0]`。
@@ -208,14 +208,14 @@ v1 的挂点是 `z63_feature_catalog.c` 写死的 `native_area/native_page/nativ
 | compose | `compose` (3) | DISPLAY，无原生行 | `CAT_VIDEO` 开关 |
 | false_color | `false_color` (4) | DISPLAY，无原生行 | `CAT_VIDEO` 开关 |
 | gyro_gcsv | `gyro_gcsv` (5) | SHOOTING，无原生行 | `CAT_SYSTEM` 开关 |
-| h265_quality | `h265_quality` (6) | VIDEO 行 10 | 等视频页开放；现在可放 `CAT_VIDEO` 单选 |
-| ai_model_switch | `ai_model_switch` (7) | AF 行 10 | 等 AF 页开放；现在可放 `CAT_FOCUS` 单选 |
-| nraw_tier | `nraw_tier` (8) | VIDEO 行 20 | 同 h265_quality |
+| h265_quality | `h265_quality` (6) | VIDEO 行 10 | 原厂视频菜单，缺少挂点时暂不提供选择 |
+| ai_model_switch | `ai_model_switch` (7) | AF 行 10 | 原厂 AF 菜单，缺少挂点时暂不提供选择 |
+| nraw_tier | `nraw_tier` (8) | VIDEO 行 20 | `NATIVE_VIDEO_NRAW` 父行和 `OWN_PAGE` 档位 |
 | paired_hdr | `paired_hdr` (9) | 隐藏位，无菜单行 | 无：Port 没有逐帧曝光服务 |
-| photo_presets | `photo_presets` (10) | PHOTO，无原生行 | `CAT_PHOTO` 单选 |
+| photo_presets | `photo_presets` (10) | PHOTO，无原生行 | 原厂照片菜单，缺少挂点时暂不提供选择 |
 | prores_ctrl | `prores_ctrl` (11) | VIDEO 行 30 | 同 h265_quality |
 | r3d_ne | `r3d_ne` (12) | VIDEO 行 50 | 同 h265_quality |
-| raw_quality | `raw_quality` (13) | PHOTO，无原生行 | `CAT_PHOTO` 单选 |
+| raw_quality | `raw_quality` (13) | PHOTO，无原生行 | 同 photo_presets |
 | video_color_lut | `video_color_lut` (14) | VIDEO 行 40 | 同 h265_quality |
 | debug_bridge | `debug_bridge` (24) | 无 UI 行 | 仅 gate，不声明行 |
 | zh_font | `zh_font` (15) | 无 UI 行 | 仅 gate，不声明行 |

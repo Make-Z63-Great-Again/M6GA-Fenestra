@@ -744,6 +744,10 @@ int main(void) {
         assert(u16_contains_ascii(txt, i == 0u ? "Q: A" : i == 1u ? "Q: B" : "Q: C"));
     }
 
+    radio->control = FX_Z63_MENU2_CONTROL_SUBPAGE;
+    assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_M2_BASE, &txt, &bytes));
+    assert(txt[0] == 'Q' && !txt[1]);
+
     /* Without af_overlay linked, out-of-range text IDs still resolve to 0. */
     txt = 0; bytes = 0u;
     assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS + 10u), &txt, &bytes) == 0);

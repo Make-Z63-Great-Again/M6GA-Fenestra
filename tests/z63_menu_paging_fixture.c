@@ -570,6 +570,12 @@ static void check_back(FxNativePage *page, const FxNativePage *parent) {
     }
 }
 
+static uint32_t own_title(void) {
+    uint32_t id;
+    memcpy(&id, g_fs.own_menu.header + 68u, sizeof(id));
+    return id;
+}
+
 static void test_rebind_subpage_and_list(void) {
     setup_common();
     put_slot(0u, FX_Z63_MENU_PLACE_CAT_PHOTO, 11u, FX_Z63_MENU2_CONTROL_SUBPAGE, 0, 1u);
@@ -612,6 +618,7 @@ static void test_rebind_subpage_and_list(void) {
     handled = 0;
     FxNativePage *own = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_OWN, &handled);
     assert(handled == 1 && own && own == &g_fs.own_menu.page);
+    assert(own_title() == slot_text(0u));
     check_back(own, photo);
     const uintptr_t own_content = (uintptr_t)0x44556677u;
     prepare_page(own, own_content);
@@ -634,6 +641,7 @@ static void test_rebind_subpage_and_list(void) {
     assert(own == &g_fs.own_menu.page);
     assert(own->content == own_content);
     prepare_page(own, own_content);
+    assert(own_title() == slot_text(1u));
     orows = (const FxNativeRow *)od->rows;
     assert(slot_from_text(orows[0].word[0]) == 12);
     assert(slot_from_text(orows[1].word[0]) == 13);
@@ -722,6 +730,14 @@ static void test_rebind_subpage_and_list(void) {
     assert(lrows[1].word[0] == Z63_TEXT_LIST_BASE + 1u);
     assert(find_text_row(list, Z63_TEXT_LIST_PREV) < 0);
     assert(find_text_row(list, Z63_TEXT_LIST_NEXT) < 0);
+
+    /* A replacement in the same slot must not rename the retained page. */
+    g_fs.menu2.slots[1].token = 72u;
+    uint64_t cookie = 1u;
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 72u, &cookie, 0, 0) == FX_OK);
+    put_slot(1u, FX_Z63_MENU_PLACE_NATIVE_SETUP, 33u, FX_Z63_MENU2_CONTROL_TOGGLE, 0, 1u);
+    prepare_page(own, own_content);
+    assert(own_title() == Z63_TEXT_EMPTY);
 }
 
 static uint32_t register_row(const char *id, uint32_t place, uint32_t options) {
@@ -996,6 +1012,7 @@ static void test_native_back_routes(void) {
         assert(invoke_select(p, first));
         FxNativePage *own = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_OWN, &h);
         assert(own && (!i || own->content == 99u));
+        assert(own_title() == slot_text(i == 1u ? 2u : 0u));
         prepare_page(own, 99u);
         check_back(own, p);
         assert(invoke_select(own, 1u));

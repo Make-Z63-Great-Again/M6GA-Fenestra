@@ -73,6 +73,7 @@
 #define Z63_TEXT_M2_BASE      (Z63_TEXT_BASE + Z63_TEXT_M2_OFFSET) /* 128 * 6 = 768 IDs: 64..831 */
 #define Z63_TEXT_LIST_OFFSET  (Z63_TEXT_M2_OFFSET + Z63_MENU2_SLOTS * Z63_TEXT_M2_STRIDE) /* 832 */
 #define Z63_TEXT_LIST_BASE    (Z63_TEXT_BASE + Z63_TEXT_LIST_OFFSET) /* 65 item labels: 832..896 */
+_Static_assert(Z63_TEXT_LIST_BASE <= UINT16_MAX, "Menu2 title IDs must fit own_title_id");
 _Static_assert(Z63_TEXT_LIST_OFFSET + FX_Z63_MENU2_LIST_MAX <= Z63_MENU_TEXT_SLOTS,
                "Z63 feature text slot table overflow");
 _Static_assert(Z63_ROW_M2_BASE + Z63_MENU2_SLOTS <= Z63_ROW_LIST_BASE,
@@ -160,6 +161,7 @@ typedef struct {
     FxZ63Menu2Slot slots[Z63_MENU2_SLOTS];
     uint64_t gate_used[2], gate_live[2];
     uint8_t by_place[Z63_MENU2_SLOTS], place_count, indexed;
+    _Atomic uint16_t own_title_id;
     uint32_t own_page_owner, list_slot_idx, list_page, list_parent;
     /* Navigation survives slot removal, which clears list_parent to reject stale selections. */
     uint32_t own_origin, list_origin;
