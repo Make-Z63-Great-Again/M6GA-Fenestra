@@ -3,7 +3,6 @@
 #include "native_menus/menu2_projection.h"
 #include "native_menus/menu3_projection.h"
 #include "native_menus/photo_native_pages_addrs.h"
-#include "native_menus/video_native_pages_addrs.h"
 #include "fenestra_memory.h"
 #include "fenestra_native_ui_callbacks.h"
 
@@ -12,7 +11,6 @@
 #pragma weak fx_z63_m3_proj_enabled
 #pragma weak fx_z63_m3_proj_action
 #pragma weak fx_z63_m3_proj_take_dirty
-extern int fx_z63_bind_tone_lut_own_page(FxZ63FeatureState *fs, const FxNativePage *cur);
 
 #define OWN_INDEX 7u
 
