@@ -30,12 +30,11 @@ static FxResult close_dir(void)
     return FX_PORT_FN(FX_PORT_CARD_DIR_CLOSE, uint32_t (*)(int32_t))(fd) ? FX_CLOSE : FX_OK;
 }
 
-static void end_job(void);
+static FxResult end_job(void);
 
 static FxResult reset_scan(void)
 {
-    end_job();
-    FxResult result = FX_OK;
+    FxResult result = end_job();
     while (scan.depth) {
         FxResult rc = close_dir();
         if (rc != FX_OK) result = rc;
@@ -318,7 +317,7 @@ static FxResult pixel_call(FxPlatformOwner *owner, uint32_t op,
         (void)reset_scan();
         lease = FREE;
         a->bytes = 0u;
-        /* A completed rename is the publication point, even if STOP raced. */
+        /* A verified file remains complete even if STOP raced. */
         if (op != FX_Z63_PIXEL_SHIFT_COMMIT || result != FX_OK) result = FX_INTERRUPTED;
     }
     /* A short read, a failed close or a concurrent stop may have filled data. */
