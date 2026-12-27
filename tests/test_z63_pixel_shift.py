@@ -39,7 +39,7 @@ class PixelShiftTests(unittest.TestCase):
                 cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-Wshadow', '-Wconversion',
                 '-DFX_CARD_PORT_INPUTS=1', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
                 f'-DFX_Z63_SERVICE_BINDING="{service.binding}"', f'-DFX_Z63_SERVICE_VERSION={service.version}u',
-                f'-I{tmp}', f'-I{ROOT / "include"}', f'-I{ROOT / "src"}', f'-I{ms}',
+                f'-I{tmp}', f'-I{ROOT / "include"}', f'-I{ROOT / "src"}', f'-I{ms}', f'-I{ms / "port_abi"}',
                 f'-I{ROOT / "src/platform/common"}',
                 f'-I{service.sources[0].parent}', str(ROOT / 'tests/z63_pixel_shift_fixture.c'),
                 str(ROOT / 'src/memory.c'), '-o', str(exe),

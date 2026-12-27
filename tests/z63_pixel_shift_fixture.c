@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static uint32_t dir_open(const char *, int32_t *);
@@ -60,7 +61,7 @@ static uint32_t dir_next(int32_t fd, void *buf) {
     char generated[24];
     const char *name;
     if (many) {
-        assert(i < 32u);
+        if (i >= 70u) return UINT32_C(0x80000030);
         snprintf(generated, sizeof(generated), "DSC_%04u.NEF", i);
         name = generated;
     } else {
@@ -87,8 +88,74 @@ static uint32_t dir_close(int32_t fd) {
 static uint32_t file_opens, file_closes, reads, fail_read, fail_seek, fail_close, stop_read;
 static uint64_t file_size = (UINT64_C(1) << 32) + 3u, position;
 
+/* No filesystem calls: simulate an existing destination, a new temporary
+ * file and one writable module image. */
+static uint8_t image[4096], staging[4096];
+static unsigned temps, finals, temporary_size, staged_pos, writes, deletes, renamed;
+static unsigned refuse, recording, allocs, no_space, fail_write, fail_publish, checked_fd;
+static const char temp_name[] = "B:\\FENESTRA\\PX000123.TMP";
+static const char done_name[] = "B:\\FENESTRA\\PX000123.DNG";
+
+uint32_t fx_z63_recording_phase(void) { return recording; }
+int power_status_refuses(uint32_t kind) { assert(kind == POWER_WRITE_FILE); return (int)refuse; }
+void module_memory_pool(uint32_t *all, uint32_t *largest) {
+    *all = *largest = no_space && allocs == no_space ? 1u << 20 : 8u << 20;
+}
+void *fx_port_allocate(uint32_t bytes) { ++allocs; return malloc(bytes); }
+void fx_port_release(void *p) { assert(p && allocs); --allocs; free(p); }
+FxResult fx_platform_module_range(FxPlatformOwner *o, uint64_t ptr, uint32_t n, uint32_t out) {
+    (void)out;
+    uintptr_t base = (uintptr_t)o->module_image;
+    return n && n <= o->module_bytes && ptr >= base && ptr - base <= o->module_bytes - n ? FX_OK : FX_BOUNDS;
+}
+FxResult fx_platform_module_transfer(FxPlatformOwner *o, uint64_t ptr, void *p, uint32_t n, uint32_t out) {
+    if (fx_platform_module_range(o, ptr, n, out) != FX_OK) return FX_BOUNDS;
+    if (out) memcpy((void *)(uintptr_t)ptr, p, n);
+    else memcpy(p, (void *)(uintptr_t)ptr, n);
+    return FX_OK;
+}
+static int32_t output_open(const char *path, uint32_t flags) {
+    assert(!checked_fd);
+    if (!strcmp(path, done_name)) {
+        assert(!flags);
+        if (!finals) return (int32_t)UINT32_C(0x80001001);
+    } else {
+        assert(!strcmp(path, temp_name));
+        if (flags) {
+            assert(flags == 0x101u && !temps && !refuse && !recording);
+            temps = 1; temporary_size = 0;
+            return 10;
+        }
+        if (!temps) return (int32_t)UINT32_C(0x80000010);
+    }
+    checked_fd = 1u; staged_pos = 0;
+    return 9;
+}
+uint32_t test_card_write(int32_t fd, const void *p, uint32_t n, uint32_t *done, void *context) {
+    assert(!context && !((uintptr_t)p & 511u) && fd == 10 && temps && !refuse && !recording);
+    assert(n <= sizeof(staging) - temporary_size && n);
+    *done = n - fail_write;
+    memcpy(staging + temporary_size, p, *done);
+    temporary_size += *done;
+    ++writes;
+    return 0;
+}
+uint32_t test_card_unlink(const char *path) {
+    assert(temps && !strcmp(path, temp_name) && !refuse && !recording);
+    ++deletes; temps = 0;
+    return 0;
+}
+uint32_t test_card_rename(const char *from, const char *to) {
+    assert(temps && !finals && !strcmp(from, temp_name) && !strcmp(to, done_name));
+    assert(!refuse && !recording && !checked_fd && temporary_size == 1024);
+    if (fail_publish) return 1;
+    ++renamed; temps = 0; finals = 1;
+    return 0;
+}
+
 int32_t test_card_open(const char *path, uint32_t flags, uint32_t attr) {
     assert(ready && master && mounted && gate && !aborted && !fx_port_media_removed());
+    if (!strncmp(path, "B:\\FENESTRA\\", 12u)) return output_open(path, flags);
     assert(!flags && !attr && !strcmp(path, "B:\\DCIM\\100nikon\\dsc_0001.nef"));
     assert(file_opens == file_closes);
     ++file_opens;
@@ -96,12 +163,18 @@ int32_t test_card_open(const char *path, uint32_t flags, uint32_t attr) {
 }
 
 static uint32_t seek_file(int32_t fd, int64_t offset, uint32_t whence, uint64_t *pos) {
+    if (fd == 10 || fd == 9) { assert(whence == FX_SEEK_END); *pos = temporary_size; return 1; }
     assert(fd == 7 && (whence == FX_SEEK_END || whence == FX_SEEK_SET));
     *pos = position = whence == FX_SEEK_END ? file_size : (uint64_t)offset;
     return fail_seek ? UINT32_MAX : 1u;
 }
 
 uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
+    if (fd == 9) {
+        assert(checked_fd && staged_pos + n <= temporary_size);
+        memcpy(buf, staging + staged_pos, n); staged_pos += n; *done = n;
+        return 0;
+    }
     assert(fd == 7 && !((uintptr_t)buf & 511u) && n && n <= FX_SERVICE_BYTES);
     assert(position + n <= file_size && allowed());
     ++reads;
@@ -112,6 +185,8 @@ uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) {
 }
 
 uint32_t test_card_close(int32_t fd) {
+    if (fd == 9) { assert(checked_fd); checked_fd = 0; return 0; }
+    if (fd == 10) return fail_close;
     assert(fd == 7 && ready && !fx_port_media_removed());
     ++file_closes;
     return fail_close;
@@ -120,11 +195,12 @@ uint32_t test_card_close(int32_t fd) {
 static FxNamedBinding binding = {.name = "camera.card.seek64", .kind = FX_BIND_FUNCTION,
     .abi = FX_CALL_U64_8, .address = (uintptr_t)seek_file};
 static const FxPlatform platform = {.count = 1u, .bindings = &binding};
+static uint32_t generation = 2u;
 static uint32_t capabilities = FX_SDK_BINDING | FX_SDK_FILES;
 static FxServiceReply reply;
 static FxResult invoke(uint32_t op, const void *data, uint32_t bytes) {
-    FxPlatformOwner owner = {.owner = 1u, .generation = 2u, .platform = &platform,
-                             .capabilities = capabilities};
+    FxPlatformOwner owner = {.owner = 1u, .generation = generation, .platform = &platform,
+                             .capabilities = capabilities, .module_image = image, .module_bytes = sizeof(image)};
     FxServiceRequest req = {.bytes = bytes};
     if (bytes) memcpy(req.data, data, bytes);
     memset(&reply, 0, sizeof(reply));
@@ -219,6 +295,75 @@ static void check_reads(void) {
     check_scan(4u);
 }
 
+static void check_stream(void) {
+    const FxZ63PixelShiftSelection sel = {.count=4u, .scan_index={1,0,2,3}};
+    FxZ63PixelShiftRun r = {4u, 0x123u, 256u, 1024u};
+    FxZ63PixelShiftStage h = {(uintptr_t)image, 0u, 512u}, payload = {(uintptr_t)image + 512, 512u, 512u};
+    FxZ63PixelShiftSlice slice = {(uintptr_t)image + 1024u, (uintptr_t)image + 2048u, 1u, 33u, 50u, 0u};
+    const uint32_t start = FX_Z63_PIXEL_SHIFT_RUN, write = FX_Z63_PIXEL_SHIFT_STAGE;
+    const uint32_t exchange = FX_Z63_PIXEL_SHIFT_SLICE, commit = FX_Z63_PIXEL_SHIFT_COMMIT;
+    memcpy(image, "II*\0\x08\0\0\0", 8);
+    capabilities |= FX_SDK_MEMORY;
+    assert(invoke(FX_Z63_PIXEL_SHIFT_STATUS, NULL, 0u) == FX_OK && reply.value[0] == FX_Z63_PIXEL_SHIFT_IO);
+    assert(invoke(FX_Z63_PIXEL_SHIFT_SELECT, &sel, sizeof(sel)) == FX_OK);
+    finals = 1;
+    assert(invoke(start, &r, sizeof(r)) == FX_STALE && !allocs && !writes && !deletes);
+    finals = 0; temps = 1;
+    assert(invoke(start, &r, sizeof(r)) == FX_STALE && !allocs && !writes && !deletes);
+    temps = 0; no_space = 3;
+    assert(invoke(start, &r, sizeof(r)) == FX_BUDGET && !allocs && !temps);
+    no_space = 0;
+    assert(invoke(start, &r, sizeof(r)) == FX_OK && allocs == 5);
+    assert(invoke(write, &h, sizeof(h)) == FX_OK && temps);
+    ++generation;
+    assert(invoke(FX_Z63_PIXEL_SHIFT_CANCEL, NULL, 0) == FX_STALE && temps && allocs == 5);
+    --generation;
+    assert(invoke(exchange, &slice, sizeof(slice)) == FX_OK && reply.value[0] == 50 && image[2048] == 33);
+    image[1024] = 42; slice.scan_index = 2; slice.bytes = 0;
+    assert(invoke(exchange, &slice, sizeof(slice)) == FX_OK);
+    image[1024] = 0; slice.scan_index = 1;
+    assert(invoke(exchange, &slice, sizeof(slice)) == FX_OK && image[1024] == 42);
+    assert(invoke(write, &payload, sizeof(payload)) == FX_OK && temporary_size == 1024);
+    assert(invoke(commit, NULL, 0) == FX_OK && reply.value[0] == 1024u && renamed == 1 && !allocs);
+    assert(invoke(commit, NULL, 0) == FX_STATE && finals && !temps);
+    for (int i = 0; i < 15; ++i) {
+        check_scan(4u);
+        finals = temps = temporary_size = 0;
+        assert(invoke(FX_Z63_PIXEL_SHIFT_SELECT, &sel, sizeof(sel)) == FX_OK);
+        assert(invoke(start, &r, sizeof(r)) == FX_OK);
+        assert(invoke(write, &h, sizeof(h)) == FX_OK);
+        unsigned before = deletes;
+        switch (i) {
+        case 0: assert(invoke(commit, NULL, 0) == FX_STATE); break;
+        case 1: assert(invoke(write, &h, sizeof(h)) == FX_BOUNDS); break;
+        case 2: fail_write = 1; assert(invoke(write, &payload, sizeof(payload)) == FX_IO); break;
+        case 3: slice.history = 1; assert(invoke(exchange, &slice, sizeof(slice)) == FX_BOUNDS); break;
+        case 4: assert(invoke(FX_Z63_PIXEL_SHIFT_CANCEL, NULL, 0u) == FX_OK); break;
+        case 5: refuse = 1; assert(invoke(write, &payload, sizeof(payload)) == FX_INTERRUPTED); break;
+        case 6: recording = 1; assert(invoke(write, &payload, sizeof(payload)) == FX_INTERRUPTED); break;
+        case 7: fx_z63_registration.service->stop(); break;
+        case 12: gate = 0; assert(invoke(write, &payload, sizeof(payload)) == FX_INTERRUPTED); break;
+        case 13: fx_port_media_lost = 1u; assert(invoke(commit, NULL, 0) == FX_INTERRUPTED); break;
+        case 14: ready = 0; assert(invoke(commit, NULL, 0) == FX_INTERRUPTED); break;
+        default:
+            assert(invoke(write, &payload, sizeof(payload)) == FX_OK);
+            if (i == 8) finals = 1;
+            if (i == 9) fail_publish = 1;
+            if (i == 10) staging[32] ^= 1;
+            if (i == 11) fail_close = 1;
+            assert(invoke(commit, NULL, 0) != FX_OK);
+        }
+        assert(!allocs && !checked_fd && renamed == 1);
+        if (i <= 4 || i == 8 || i == 9) assert(deletes == before + 1 && !temps);
+        else assert(temps && deletes == before);
+        ready = gate = 1; fx_port_media_lost = 0;
+        fail_publish = refuse = fail_write = recording = fail_close = 0;
+    }
+    capabilities &= ~FX_SDK_MEMORY;
+    check_scan(4u);
+    puts("PASS pixel stream memory limits, owner ranges, closed staging, cancellation and fault rollback");
+}
+
 int main(void) {
     const FxZ63ServiceRegistration *reg = &fx_z63_registration;
     assert(!strcmp(reg->name, FX_Z63_PIXEL_SHIFT_BINDING) && reg->version == FX_Z63_PIXEL_SHIFT_VERSION);
@@ -241,6 +386,7 @@ int main(void) {
     check_scan(4u);
     assert(opens == 3u);
     check_reads();
+    check_stream();
     FxZ63PixelShiftSelection sel = {.count = 4u, .scan_index = {1, 0, 2, 3}};
     assert(invoke(FX_Z63_PIXEL_SHIFT_SELECT, &sel, sizeof(sel)) == FX_OK);
     assert(invoke(FX_Z63_PIXEL_SHIFT_RUN, NULL, 0u) == FX_CAPABILITY);
@@ -255,6 +401,33 @@ int main(void) {
     sel.scan_index[1] = 1u;
     assert(invoke(FX_Z63_PIXEL_SHIFT_SELECT, &sel, sizeof(sel)) == FX_ARGUMENT);
     many = 1u;
+    check_scan(32u);
+    assert(reply.value[1] == FX_Z63_PIXEL_SHIFT_IO);
+    for (unsigned page = 0; page < 3; ++page) {
+        if (page == 1) {
+            /* Shift the window back to the selected frame of a split set. */
+            FxZ63PixelShiftSelection anchor = {.count = 1u, .scan_index = {4u}};
+            assert(invoke(FX_Z63_PIXEL_SHIFT_SELECT, &anchor, sizeof(anchor)) == FX_OK);
+        }
+        assert(invoke(FX_Z63_PIXEL_SHIFT_SCAN_CONTINUE, NULL, 0u) == FX_OK);
+        FxZ63PixelShiftScanNext limit = {8u, 0u};
+        FxZ63PixelShiftScanEntry row;
+        unsigned from = page == 0 ? 32u : page == 1 ? 36u : 68u;
+        for (unsigned i = 0; i < 50; ++i) {
+            unsigned before = calls;
+            assert(invoke(FX_Z63_PIXEL_SHIFT_SCAN_NEXT, &limit, sizeof(limit)) == FX_OK);
+            assert(calls - before <= 8u);
+            memcpy(&row, reply.data, sizeof(row));
+            if (row.has_entry) {
+                char name[24];
+                snprintf(name, sizeof(name), "dsc_%04u.nef", from + row.index);
+                assert(strstr(row.path, name));
+            }
+            if (row.done) break;
+        }
+        assert(row.done && row.count == (page == 2 ? 2u : 32u) && opens == closes);
+    }
+    assert(invoke(FX_Z63_PIXEL_SHIFT_SCAN_CONTINUE, NULL, 0u) == FX_STATE);
     check_scan(32u);
     for (sel.count = 4u; sel.count <= 32u; sel.count *= 2u) {
         for (uint32_t i = 0; i < sel.count; ++i) sel.scan_index[i] = 31u - i;
@@ -285,6 +458,6 @@ int main(void) {
     fx_port_media_lost = 1u;
     reg->service->stop();
     assert(opens == closes + 1u);
-    puts("PASS bounded DCIM scan, selected reads, permissions, teardown and missing runner");
+    puts("PASS bounded DCIM scan, selected reads, permissions, teardown and scan-only fallback");
     return 0;
 }

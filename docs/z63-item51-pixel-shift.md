@@ -1,6 +1,17 @@
-# Item 51 C2-4：机内像素位移组浏览与 `.NEFX` 合成基础链路
+# Z6III C2.01 像素位移组浏览与合成
 
-## 结论
+## Alpha 5 配套实现
+
+当前 `camera.photo.pixel_shift` v2 只管理目录、已选索引、受限工作区和文件事务。配套 WLM 在原厂润饰页处理选帧与二次确认，在 EL0 验证 HE、解码并生成 LinearRaw DNG。扩展菜单只显示总开关，默认关闭。原有无载荷 RUN 继续拒绝，未授予文件或内存能力时不提供输出。Core ABI 3 不变。
+
+- 仅在 APP_READY、总开关和功能开关允许后枚举启动盘。每次最多处理请求中指定的目录项数。满 32 帧即关闭目录，按需重新定位到上批末帧之后或唯一选择的起始帧，核对路径和大小。
+- STATUS 用 `runner_present` 和 `value[0]` 标识可选协议。RUN 先保留内存池余量。SLICE 只交换经模块边界检查的解码历史和已选原片的受限窗口。STAGE 通过对齐缓冲向新建的同名 TMP 顺序写入。COMMIT 在关闭、回读头部和长度、确认目标不存在后改名成 `FENESTRA/PXxxxxxx.DNG`。不接受自定义输出路径。
+- 出错、取消或解绑时释放作业内存。低电、停录前、介质异常、归属或关闭结果不明时不尝试删除 TMP。完成改名后不再回滚成品。未验证真实文件系统并发改名语义，合成期间不得从其他设备改动卡上文件。
+- 运行 `python -B -m unittest tests.test_z63_pixel_shift -v`。现有证据为宿主内存文件系统、C2.01 帧码和位移命令回放，仍待真实位移组、机身性能、存储与断电验收。
+
+## 历史方案存档
+
+下文记录早期 Item 51 原型。当时的隐藏开关、FNX1 文件名和打开方式已不适用于上述配套实现。
 
 本批次在 C2.01 原版 `<stock-image.bin>` 上独立反汇编并固定了“润饰 > 像素变化合成”的原生落点、四组像素位移设置键与 `0x040E0009` 完成事件。功能接入扩展功能总开关和 `extension_gate`：provider 绑定为 `camera.photo.pixel_shift`，门控查询使用 catalog id `pixel_shift_merge`。对应条目保持 `Z63_EXT_FLAG_HIDDEN`，不发布菜单行、不能由菜单启用，总开关/功能关闭时直接返回原厂润饰页和原厂模型。
 
@@ -15,7 +26,7 @@
 
 **边界**：C2.01 原版没有任何 `NEFX` 字符串/UTF-16、扩展名或 NEFX writer（本轮已复核为 0），`FNX1` 是本项目的基础流式容器，不是 Nikon/NX Studio 兼容 `.NEFX`。本轮也没有接入 NEF RAW 解码器，因此设备端菜单的“合成”动作在未安装解码 runner 时明确返回 `FX_CAPABILITY`（“缺少 RAW 解码后端”）；宿主夹具提供原始采样 reader/sink 完成闭环验证。没有伪称机内已能生成可被 NX Studio 打开的 `.NEFX`。
 
-## C2.01 原版 `<stock-image.bin>` 证据（独立反汇编）
+### C2.01 原版 `<stock-image.bin>` 证据（独立反汇编）
 
 - 镜像 SHA-256：`<stock-image-sha256>`。
 - 144 B 配置块 `0x441E473C`，SHA-256 `8877b6bdf874e1edc1df7883292bfb930dfa7818cf94626db6eb09b312e6f5e0`。
@@ -37,7 +48,7 @@
 
 前像及结构断言在 `host/z63_c24_preimages.py`，独立复验脚本为 `tests/verify_c24_preimages.py`。
 
-## 代码落点（A2/A5 拆分后）
+### 代码落点（A2/A5 拆分后）
 
 - M6GA-Plugins `dev-pixel-shift-port-split`：`nefx_merge_core.c/.h`、
   `pixel_shift_policy.c/.h`、`pixel_shift_file.c/.h`、`pixel_shift_menu.c/.h`
@@ -55,7 +66,7 @@
   `adapters/` 的 HEIF/NEFX 路径复用，并支持 `FX_FREESTANDING`；Port 卡构建不再
   编译它。
 
-## 已执行验证
+### 已执行验证
 
 - `tests.test_z63_pixel_shift`：通过；覆盖 v2 分页扫描、排序索引映射、选择清空、
   单步 runner、完成序号、能力缺口、取消、复位和卡桩 `0x301` 约束；
@@ -65,7 +76,7 @@
 - `tests.test_z63_fenestra_gate`、`tests.test_z63_services`、`tests.test_z63_item51`、`tests.test_startup_journal`：通过。
 - 宿主 C2.01 Port 构建：成功（`port_bytes=128096`、`routes=56`）。
 
-## 未验证 / 未完成
+### 未验证 / 未完成
 
 - 按主管决定跳过 QEMU，未做真机菜单显示、真实卡目录/写入、NEF 解码、真实像素位移组与成片回放验证。
 - 原厂没有 NEFX writer/扩展名；`FNX1` 不等同于 Nikon `.NEFX`，NX Studio/Nikon 兼容性未验证。
