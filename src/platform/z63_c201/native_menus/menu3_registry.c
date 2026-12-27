@@ -337,6 +337,13 @@ int fx_z63_menu3_lookup_badge(uint32_t g, uint32_t p, uint32_t row,
 int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint32_t oid, int is_stock) {
     int sent = 0;
     if (!m3_lock()) return 0;
+    if (!is_stock) {
+        M3Slot *pick = fxi_m3_find_excl(FX_Z63_MENU3_MUTEX_OPTION, g, p, gkey, oid);
+        if (!pick || !pick->visible || !pick->enabled || !eval_conds_locked(pick->cond)) {
+            m3_unlock();
+            return 0;
+        }
+    }
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         M3Slot *s = &fxi_m3_tab.slots[i];
         if (!s->in_use || s->kind != FX_Z63_MENU3_MUTEX_OPTION ||
@@ -348,7 +355,7 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
                         (s->flags & FX_Z63_M3_FLAG_KEEP_GATE) ? 1u : 0u);
                 ++sent;
             }
-        } else if (s->key1 == oid && eval_conds_locked(s->cond)) {
+        } else if (s->key1 == oid) {
             s->active = 1u;
             push_ev(s->token, s->handle, FX_Z63_M3_EV_MUTEX_SELECT, g, p, oid, 1u);
             ++sent;

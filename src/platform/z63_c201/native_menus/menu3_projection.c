@@ -19,8 +19,7 @@
 #pragma weak fx_z63_menu3_lookup_row_state
 #pragma weak fx_z63_menu3_lookup_badge
 #pragma weak fx_z63_menu3_notify_page
-#pragma weak fx_z63_menu3_set_parent_row
-#pragma weak fx_z63_menu3_get_parent_row
+#pragma weak fx_z63_menu3_handle_retired
 #pragma weak fx_z63_menu3_take_dirty
 #pragma weak fx_z63_menu3_has_child_for_row
 
@@ -56,23 +55,12 @@ static uint32_t m3_alloc_render_slot(uint32_t handle, uint32_t group, uint32_t p
     for (uint32_t i = 0u; i < Z63_M3_RENDER_SLOTS; ++i) {
         if (s_render[i].in_use && s_render[i].handle == handle) return i;
     }
-    for (uint32_t i = 0u; i < Z63_M3_RENDER_SLOTS; ++i) {
-        if (!s_render[i].in_use) {
-            s_render[i].in_use = 1u;
-            s_render[i].handle = handle;
-            s_render[i].group = group;
-            s_render[i].page_id = page_id;
-            return i;
-        }
-    }
-    for (uint32_t i = 0u; i < Z63_M3_RENDER_SLOTS; ++i) {
-        FxZ63Menu3RenderRow old;
-        if (s_render[i].group != group || s_render[i].page_id != page_id ||
-            (fx_z63_menu3_get_row && !fx_z63_menu3_get_row(s_render[i].handle, &old))) {
-            s_render[i].in_use = 1u;
-            s_render[i].handle = handle;
-            s_render[i].group = group;
-            s_render[i].page_id = page_id;
+    /* Busy is not proof of retirement. Other pages can stay on the GUI stack. */
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        for (uint32_t i = 0; i < Z63_M3_RENDER_SLOTS; ++i) {
+            if (s_render[i].in_use && !(pass && fx_z63_menu3_handle_retired &&
+                fx_z63_menu3_handle_retired(s_render[i].handle))) continue;
+            s_render[i] = (M3RenderSlot){.in_use = 1u, .handle = handle, .group = group, .page_id = page_id};
             return i;
         }
     }
@@ -144,21 +132,23 @@ int fx_z63_m3_proj_enabled(uint32_t row_id, int *enabled) {
 int fx_z63_m3_proj_action(uint32_t row_id) {
     if (!fx_z63_m3_proj_is_row(row_id) || !fx_z63_menu3_dispatch_row_action) return 0;
     uint32_t idx = row_id - Z63_ROW_M3_BASE;
-    if (!s_render[idx].in_use) return 0;
-    if (fx_z63_menu3_get_row) {
-        FxZ63Menu3RenderRow rr;
-        if (fx_z63_menu3_get_row(s_render[idx].handle, &rr) && rr.control == 5u) {
-            FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
-            if (fs) {
-                fs->menu2.own_origin = (rr.page_id << 16) | rr.group;
-                fs->menu2.own_parent_row = 0u;
-                fs->menu2.own_page_owner = rr.owner;
-                fs->menu2.own_title_id = (uint16_t)(Z63_TEXT_M3_BASE + idx * Z63_TEXT_M3_STRIDE);
-                fs->menu_page[7] = 0u;
-            }
-        }
+    const M3RenderSlot *slot = &s_render[idx];
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    const FxNativePage *cur = fx_port_hal()->ui.current_page();
+    if (!slot->in_use || !fs || !cur || !fx_z63_menu3_get_row) return 0;
+    uint32_t origin = cur == &fs->own_menu.page ? fs->menu2.own_origin : cur->identity;
+    FxZ63Menu3RenderRow rr;
+    if (origin != ((slot->page_id << 16) | slot->group) || !fx_z63_menu3_get_row(slot->handle, &rr) ||
+        rr.group != slot->group || rr.page_id != slot->page_id ||
+        !fx_z63_menu3_dispatch_row_action(slot->handle)) return 0;
+    if (rr.control == 5u) {
+        fs->menu2.own_origin = origin;
+        fs->menu2.own_parent_row = 0u;
+        fs->menu2.own_page_owner = rr.owner;
+        fs->menu2.own_title_id = (uint16_t)(Z63_TEXT_M3_BASE + idx * Z63_TEXT_M3_STRIDE);
+        fs->menu_page[7] = 0u;
     }
-    return fx_z63_menu3_dispatch_row_action(s_render[idx].handle);
+    return 1;
 }
 
 int fx_z63_m3_proj_resolve_text(uint32_t off, uint32_t li,
@@ -246,19 +236,16 @@ uint32_t fx_z63_m3_proj_take_dirty(void) {
     return fx_z63_menu3_take_dirty ? fx_z63_menu3_take_dirty() : 0u;
 }
 
-uint32_t fx_z63_m3_proj_append_rows(uint32_t group, uint32_t id, uint32_t parent_row,
+uint32_t fx_z63_m3_proj_append_rows(uint32_t group, uint32_t id, const FxZ63Menu3Link *links,
                                     const FxNativeRow *tmpl, FxNativeRow *dst_rows,
                                     uintptr_t *dst_events, uintptr_t handler,
                                     uintptr_t subpage_handler, uint32_t cap) {
-    if (!tmpl || !dst_rows || !dst_events || !cap) return 0u;
-    FxZ63Menu3RenderRow m3_rows[12];
-    uint32_t limit = cap < 12u ? cap : 12u;
-    uint32_t n = fx_z63_m3_proj_collect(group, id, parent_row, m3_rows, limit);
+    if (!links || !tmpl || !dst_rows || !dst_events || !cap) return 0u;
     uint32_t placed = 0u;
-    for (uint32_t i = 0u; i < n; ++i) {
-        uint32_t rs = m3_alloc_render_slot(m3_rows[i].handle, group, id);
+    for (uint32_t i = 0u; i < cap; ++i) {
+        uint32_t rs = m3_alloc_render_slot(links[i].handle, group, id);
         if (rs >= Z63_M3_RENDER_SLOTS) continue;
-        int is_sub = (m3_rows[i].kind == FX_Z63_MENU3_INSERT_ROW && m3_rows[i].control == 5u && subpage_handler);
+        int is_sub = links[i].subpage && subpage_handler;
         FxNativeRow r = *tmpl;
         r.word[0] = Z63_TEXT_M3_BASE + rs * Z63_TEXT_M3_STRIDE;
         r.word[1] = r.word[0] + 1u;

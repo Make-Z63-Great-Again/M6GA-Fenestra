@@ -71,6 +71,7 @@ int main(void) {
     };
     assert(call_m3(A, FX_Z63_MENU3_MUTEX_OPTION, &mx, sizeof(mx), &rep) == FX_OK);
     assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x117u, 1u, 11u, 0) == 1);
+    assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x117u, 1u, 99u, 0) == 0);
     assert(fx_z63_menu3_active_mutex(2u, 0x117u, 1u) == 11u);
     assert(call_m3(A, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     FxZ63Menu3Event ev; memcpy(&ev, rep.data, sizeof(ev));
@@ -225,6 +226,10 @@ int main(void) {
     FxZ63Menu3RenderRow rr[4];
     assert(fx_z63_menu3_collect_for_parent(2u, 0x117u, 0x30fcu, rr, 4u) == 1u);
     assert(rr[0].option_count == 3u && rr[0].options[2][0] == 'H');
+    /* Collecting for a preview does not itself enter that parent. */
+    assert(fx_z63_menu3_dispatch_row_action(nr_h) == 0);
+    assert(call_m3(B, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    fx_z63_menu3_set_parent_row(0x30fcu);
     assert(fx_z63_menu3_dispatch_row_action(nr_h) == 1);
     assert(call_m3(B, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
@@ -242,7 +247,9 @@ int main(void) {
     assert(fx_z63_menu3_take_dirty() == 0u);
 
     /* 11. DETACH cleans up everything owned by A */
+    assert(!fx_z63_menu3_handle_retired(sl_h));
     fx_z63_menu3_detach_token(A);
+    assert(fx_z63_menu3_handle_retired(sl_h));
     assert(fx_z63_menu3_lookup_subpage(2u, 0x117u, 0x31bau, &tk, &th, &tok) == 0);
     assert(fx_z63_menu3_lookup_badge(2u, 0x117u, 0x31bau, blab) == 0);
     assert(fx_z63_menu3_lookup_text_override(2u, 0x116u, 0x31b9u, 0u, &tptr, &hptr) == 0);

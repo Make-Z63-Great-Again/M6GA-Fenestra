@@ -73,11 +73,9 @@ static int native_map_index(uint32_t page_id) {
 #pragma weak fx_z63_nlog_nr_apply
 #pragma weak fx_z63_menu3_lookup_subpage
 #pragma weak fx_z63_menu3_has_child_for_row
+#pragma weak fx_z63_menu3_page_links
 #pragma weak fx_z63_menu3_set_parent_row
-#pragma weak fx_z63_menu3_get_parent_row
-#pragma weak fx_z63_m3_proj_collect
 #pragma weak fx_z63_m3_proj_append_rows
-#pragma weak fx_z63_m3_proj_bind_slot
 #pragma weak fx_z63_m3_proj_is_row
 #pragma weak fx_z63_m3_proj_enabled
 #pragma weak fx_z63_m3_proj_action
@@ -202,10 +200,11 @@ static void prepare_extra_rows(FxZ63FeatureState *fs, FxNativePage *page, int np
         int enabled = 0, visible = 0;
         if (fx_z63_m3_proj_is_row && fx_z63_m3_proj_is_row(row)) {
             visible = fx_z63_m3_proj_enabled ? fx_z63_m3_proj_enabled(row, &enabled) : 0;
+            link = enabled && events[i] == (uintptr_t)fs->projection.handlers[1];
         } else {
             visible = native_row_state(fs, np, row - Z63_ROW_M2_BASE, &enabled, &link);
+            events[i] = (uintptr_t)fs->projection.handlers[link];
         }
-        events[i] = (uintptr_t)fs->projection.handlers[link];
         (void)fx_native_row_visibility(hal->ui.visibility, page, row, visible);
         (void)fx_native_row_arrow(hal->ui.visibility, page, row, link != 0u);
         if (fx_native_text_prepare(hal->ui.text, page, row, rows[i].word[0], 0u, enabled, 0) != FX_OK)
@@ -418,7 +417,7 @@ static FxNativePage *reuse_projected_page(FxZ63FeatureState *fs, Z63ProjectedPag
 }
 
 static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t group, uint32_t id,
-                                uint32_t parent_row, FxZ63Menu2Slot **slots, uint32_t add,
+                                const FxZ63Menu3Link *links, FxZ63Menu2Slot **slots, uint32_t add,
                                 uint32_t base_n, uint32_t m3_add, FxNativeRow *dst_rows,
                                 uintptr_t *dst_events, Z63ProjectedPage *p,
                                 const FxNativePage *base, const FxNativeDescriptor *bd,
@@ -440,7 +439,7 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
         dst_events[pos] = (uintptr_t)fs->projection.handlers[link];
     }
     uint32_t m3_placed = fx_z63_m3_proj_append_rows
-        ? fx_z63_m3_proj_append_rows(group, id, parent_row, &tmpl, dst_rows + base_n + add,
+        ? fx_z63_m3_proj_append_rows(group, id, links, &tmpl, dst_rows + base_n + add,
                                      dst_events + base_n + add, (uintptr_t)fs->projection.handlers[0],
                                      (uintptr_t)fs->projection.handlers[1], m3_add) : 0u;
     p->base_count = (uint16_t)base_n;
@@ -466,10 +465,9 @@ static FxNativePage *build_native_projected_page(FxPortState *s, FxZ63FeatureSta
     uint32_t identity = (id << 16) | group;
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
     uint32_t add = collect_slots(&fs->menu2, map_idx, page_place(identity), slots);
-    FxZ63Menu3RenderRow m3_probe[12];
-    uint32_t parent_row = (group == 2u && id == Z63_VN_PAGE_TONE && fx_z63_menu3_get_parent_row)
-        ? fx_z63_menu3_get_parent_row() : 0u;
-    uint32_t m3_add = fx_z63_m3_proj_collect ? fx_z63_m3_proj_collect(group, id, parent_row, m3_probe, 12u) : 0u;
+    /* The GUI stack supplies the parent at open. Keep links across parent changes. */
+    FxZ63Menu3Link links[12];
+    uint32_t m3_add = fx_z63_menu3_page_links ? fx_z63_menu3_page_links(group, id, links, 12u) : 0u;
     int m3_state = fx_z63_m3_proj_has_content && fx_z63_m3_proj_has_content(group, id);
     if (!add && !m3_add && !m3_state) return ov;
     const FxNativePage *current = fx_port_hal()->ui.current_page();
@@ -492,7 +490,7 @@ static FxNativePage *build_native_projected_page(FxPortState *s, FxZ63FeatureSta
     if (!native_links(fs, &profile) || !projection_storage(&fs->projection, map_idx, base_n + add + m3_add, &dst_rows, &dst_events)) return ov;
     p = projected(fs, map_idx);
     memcpy(dst_rows, rows, base_n * sizeof(FxNativeRow)); memcpy(dst_events, events, base_n * sizeof(uintptr_t));
-    fill_projected_rows(fs, map_idx, group, id, parent_row, slots, add, base_n, m3_add, dst_rows, dst_events, p, base, bd, identity, setup);
+    fill_projected_rows(fs, map_idx, group, id, links, slots, add, base_n, m3_add, dst_rows, dst_events, p, base, bd, identity, setup);
     return &p->page;
 }
 
@@ -510,9 +508,11 @@ int fx_z63_bind_tone_lut_own_page(FxZ63FeatureState *fs, const FxNativePage *cur
             { linked = 1; break; }
     if (!linked) return 0;
     uint32_t row_id = ((const FxNativeRow *)d->rows)[row].word[6], tk = 0u, th = 0u;
+    if (row_id >= Z63_ROW_M2_BASE) return 0;
     uint64_t tok = 0u;
     fs->menu2.own_origin = cur->identity;
     fs->menu2.own_parent_row = row_id;
+    if (fx_z63_menu3_set_parent_row) fx_z63_menu3_set_parent_row(row_id);
     fs->menu2.own_page_owner = 0u; fs->menu2.own_title_id = 0u;
     int has_sub = fx_z63_menu3_lookup_subpage && fx_z63_menu3_lookup_subpage(cur->identity & 0xffffu, cur->identity >> 16, row_id, &tk, &th, &tok);
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {

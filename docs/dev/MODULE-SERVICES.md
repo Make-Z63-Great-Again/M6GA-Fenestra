@@ -94,8 +94,11 @@ parent filter, ProRes labels and help, LT preference restore and direct HQ resel
 of 1 reflects a confirmed selection without another click. A value of 0 clears that selection. The right-arrow
 target is preserved. Tests simulate the scheduler, v2 events, input and a read-only file service. They cover
 changes during recording, subsequent encoder parameters and loss of master permission between polls.
-They do not exercise the physical controls or the Core loader.
-Execution stops before device commands. Only tests simulate the missing capabilities. Alpha 5 keeps stock rates
+A separate replay takes the file and tone descriptors and event handlers from the C2.01 image. It follows
+OK and right-arrow through Port projections, exercises the HQ and reduced-grade routes with the WLM, and
+checks failed selection, rollback after a partial settings update, busy recording and the H.265 child link.
+Only the GUI, settings and scheduler boundaries are simulated for those actions. The replay does not test
+physical controls or the Core loader. Execution stops before device commands. Only tests simulate the missing capabilities. Alpha 5 keeps stock rates
 until camera timing, encoded output, dropped frames and playback have been verified on hardware.
 
 A name may be offered in several versions: a module gets the one it asks for. Version 1 of `camera.photo.wav_shutter`

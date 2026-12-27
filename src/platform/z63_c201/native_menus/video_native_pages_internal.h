@@ -39,7 +39,7 @@ FXI_VN_HIDDEN void fxi_vn_stock_move_sound(void);
 FXI_VN_HIDDEN void fxi_vn_stock_commit_fx(void);
 FXI_VN_HIDDEN void fxi_vn_stock_badge_draw(FxNativePage *p, const char *badge);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_entry(FxNativePage *p);
-FXI_VN_HIDDEN void fxi_vn_stock_file_confirm(FxNativePage **nav);
+FXI_VN_HIDDEN void fxi_vn_stock_prores(const FxNativePage *page);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_refresh(FxNativePage *p);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_base(FxNativePage *p);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_active(FxNativePage *p);

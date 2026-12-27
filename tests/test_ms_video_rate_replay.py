@@ -219,7 +219,7 @@ FxResult check_grades(uint32_t count) {
 
 class RateReplay(rec.RecorderReplay):
     facts = ()
-    pie_extent = 0x20000
+    pie_extent = 0x80000
 
     @classmethod
     def extra_hooks(cls, out):
@@ -233,12 +233,15 @@ class RateReplay(rec.RecorderReplay):
         labels = out / 'labels.c'
         labels.write_text(GRADE_LABELS, encoding='ascii')
         objects = rec.build.compile_pie_sources(out, 'rates', [
-            shim, labels, rec.ROOT / 'src/memory.c', MS / 'video_rates.c', MS / 'rewrite_port.c',
+            shim, labels, rec.ROOT / 'tests/video_rate_native_fixture.c', rec.ROOT / 'src/native_menu.c',
+            *(MS.parent / 'native_menus' / (name + '.c') for name in (
+                'native_page_override', 'video_native_pages', 'video_native_pages_build', 'menu2_projection')),
+            rec.ROOT / 'src/memory.c', MS / 'video_rates.c', MS / 'rewrite_port.c',
             *(MS.parent / 'native_menus' / (name + '.c') for name in ('menu3_registry', 'menu3_ops', 'menu3_query', 'menu3_projection')),
             *rates.H265.glob('*.c'), *rates.PRORES.glob('*.c'), rates.PRORES / 'prores_grades_start_stub.S',
         ], defines=cls.facts,
             includes=(out, MS, MS.parent, MS / 'port_abi', rates.H265, rates.PRORES, MS / 'rewrite/common'))
-        return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability']
+        return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability', 'video_page']
 
     def setUp(self):
         super().setUp()
@@ -375,6 +378,106 @@ class StockRates(RateReplay):
 
 class RateConsumers(RateReplay):
     facts = rates.SIMULATED_FACTS
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_native_grade_and_percent(self):
+        """Use stock row/event tables, the projected handlers and the real WLM."""
+        from unicorn import UC_HOOK_CODE
+
+        self.prepare_prores()
+        self.load_plugin()
+        self.tick(0)
+        self.tick(4)
+        self.assertEqual(self.menu_counts, (4, 1))
+        u = self.cpu
+        for start, size in ((0x403ad000, 0x54000), (0x40403000, 0x1000), (0x4058f000, 0x3000),
+                            (0x42bd1000, 4096), (0x43cb5000, 8192), (0x43ceb000, 0x3000),
+                            (0xa028cb000, 4096), (0xa028f5000, 4096)):
+            u.mem_map(start, size)
+            source = start if start < 1 << 32 else 0x455018ac + start - 0xa02b148ac
+            off = source - rec.build.BASE
+            u.mem_write(start, self.image[off:off + size])
+        parent = STACK + 0x6500
+        file, prores, h265 = 0x06000f06, 0x06000f3d, 0x06000f3e
+        settings = {file: 3, prores: 2, h265: 0}
+        marked = set()
+        reject = []
+
+        def boundary(cpu, pc, _size, _arg):
+            a, b, c = (cpu.reg_read(X0 + i) for i in range(3))
+            result = 1
+            if pc == 0x403ee108:  # parent file row on the GUI stack
+                self.assertEqual(b, 1)
+                cpu.mem_write(a, bytes(cpu.mem_read(parent, 8)))
+            elif pc == 0x403ffcd0:
+                result = settings[a]
+            elif pc == 0x403ffcd4:
+                self.assertEqual(a, file)
+                if reject:
+                    self.assertEqual(reject.pop(), 'file')
+                    result = 0
+                else:
+                    settings[a] = b
+            elif pc == 0x403ffcec:
+                self.assertEqual(c, 2)
+                keys = struct.unpack('<2I', cpu.mem_read(a, 8))
+                self.assertIn(keys, ((file, prores), (file, h265)))
+                values = struct.unpack('<2I', cpu.mem_read(b, 8))
+                if reject:
+                    self.assertEqual(reject.pop(), 'partial')
+                    settings[file] = values[0]
+                    result = 0
+                else:
+                    settings.update(zip(keys, values))
+            elif pc == 0x403c0ffc:
+                (marked.add if c else marked.discard)(b)
+            elif pc == 0x403ada94:
+                result = 0  # no label widget
+            cpu.reg_write(X0, result)
+            cpu.reg_write(rec.PC, cpu.reg_read(rec.LR))
+
+        for pc in (0x403ee108, 0x403ffcd0, 0x403ffcd4, 0x403ffcec, 0x403c0ffc, 0x403ada94,
+                   0x4058fe68, 0x405907dc, 0x40590c28, 0x403c2f78, 0x403bf168,
+                   0x403e5e70, 0x40403ad0, 0x403fba54, 0x403e6ea8, 0x403c2d14):
+            u.hook_add(UC_HOOK_CODE, boundary, begin=pc, end=pc)
+
+        def pick(page, row, event, dest):
+            self.call('video_page', page, row, event, dest, parent, count=2500000)
+
+        reject.append('file')
+        pick(0x116, 11821, 0x2db, 0x713)
+        self.tick(0)
+        self.assertEqual((self.active_grade, settings[file], reject), (0, 3, []))
+        pick(0x116, 11821, 0x2b3, 0x117)
+        reject.append('partial')
+        pick(0x117, 0x30fb, 0x2b8, 0x714)
+        self.tick(0)
+        self.assertEqual((self.active_grade, settings[file], settings[prores], reject), (0, 3, 2, []))
+        pick(0x116, 11822, 0x2b8, 0x713)  # direct OK selects LT, leaves the tone alone
+        self.tick(0)
+        self.assertEqual((self.active_grade, settings[file], settings[prores]), (11822, 4, 2))
+        pick(0x116, 0x31b9, 0x2db, 0x713)  # touch HQ
+        self.assertIn(11822, marked)
+        self.tick(0)
+        self.assertEqual(self.active_grade, 0)
+        pick(0x116, 11823, 0x2cc, 0x117)  # right only enters the stock tone page
+        self.tick(0)
+        self.assertEqual(self.active_grade, 0)
+        pick(0x117, 0x30fb, 0x2b8, 0x714)
+        self.tick(0)
+        self.assertEqual((self.active_grade, settings[file], settings[prores]), (11823, 4, 0))
+        pick(0x116, 0x31ba, 0x2b3, 0x117)
+        pick(0x117, 0x7014, 0x2b8, 0x7014)  # the H.265 child retains its link after open
+        self.tick(1)
+        pick(0x117, 0x30ff, 0x2db, 0x714)
+        self.assertEqual((settings[file], settings[h265]), (3, 2))
+        pick(0x116, 0x31b9, 0x2b3, 0x117)
+        pick(0x117, 0, 0, 0)  # the same child must not leak to ProRes
+        self.begin()
+        self.h265(1, 2, 6, 60)
+        pick(0x116, 11822, 0x2b8, 0x713)
+        self.tick(0)
+        self.assertEqual((settings[file], self.active_grade), (3, 11823))
 
     def test_h265_config(self):
         self.call('rwhq_attach', 1)
