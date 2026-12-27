@@ -46,11 +46,15 @@ static uint32_t m3_radio_can_pick(void *p) {
     return en ? 1u : 0u;
 }
 
-static uint32_t m3_radio_do_pick(void *p) {
+static uint32_t m3_radio_do_pick_back(void *p) {
     (void)p;
     uint32_t rid = 0u;
     if (!current_row_id(&rid)) return 0u;
-    uint32_t ok = fx_z63_m3_proj_action(rid) ? 1u : 0u;
+    return fx_z63_m3_proj_action(rid) ? 1u : 0u;
+}
+
+static uint32_t m3_radio_do_pick_stay(void *p) {
+    uint32_t ok = m3_radio_do_pick_back(p);
     FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
     if (fs) atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
     return ok;
@@ -87,7 +91,7 @@ uintptr_t fx_z63_m3_proj_radio_events(uint32_t g, uint32_t p, uintptr_t stock_ev
         if (is_sel_event(ev, profile) &&
             (orig[n].callback != 0u || orig[n].next != profile->stay)) {
             slot->wrapped[n].condition = (uintptr_t)m3_radio_can_pick;
-            slot->wrapped[n].callback = (uintptr_t)m3_radio_do_pick;
+            slot->wrapped[n].callback = (uintptr_t)(no_back ? m3_radio_do_pick_stay : m3_radio_do_pick_back);
             slot->wrapped[n].next = no_back ? profile->stay : orig[n].next;
         }
     }
@@ -202,6 +206,25 @@ static void apply_stock_value_badge(const FxPortHal *hal, FxNativePage *page,
 #else
     (void)hal; (void)page; (void)group; (void)page_id; (void)row_id; (void)badge;
 #endif
+}
+
+int fx_z63_m3_proj_has_stock_decor(FxNativePage *page, uint32_t group, uint32_t page_id) {
+    if (!page || !page->descriptor) return 0;
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+    const FxNativeRow *rows = (const FxNativeRow *)d->rows;
+    if (!rows) return 0;
+    for (uint32_t i = 0u; i < d->count; ++i) {
+        uint32_t rid = rows[i].word[6];
+        int vis = 1, en = 1;
+        if (rid >= Z63_ROW_M2_BASE) continue;
+        if (fx_z63_menu3_lookup_row_state &&
+            fx_z63_menu3_lookup_row_state(group, page_id, rid, &vis, &en))
+            return 1;
+        if (fx_z63_menu3_has_child_for_row &&
+            fx_z63_menu3_has_child_for_row(group, page_id, rid))
+            return 1;
+    }
+    return 0;
 }
 
 void fx_z63_m3_proj_apply_stock_state(FxNativePage *page, uint32_t group, uint32_t page_id) {

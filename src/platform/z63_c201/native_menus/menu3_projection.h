@@ -27,6 +27,7 @@ uintptr_t fx_z63_m3_proj_radio_events(uint32_t g, uint32_t p, uintptr_t stock_ev
                                       const FxNativeMenuProfile *profile, int no_back);
 void fx_z63_m3_proj_apply_mutex_marks(FxNativePage *page, uint32_t group,
                                       uint32_t page_id, int move_cursor);
+int fx_z63_m3_proj_has_stock_decor(FxNativePage *page, uint32_t group, uint32_t page_id);
 void fx_z63_m3_proj_apply_stock_state(FxNativePage *page, uint32_t group, uint32_t page_id);
 void fx_z63_m3_proj_tick_shortcuts(uint8_t *prev);
 uint32_t fx_z63_m3_proj_take_dirty(void);

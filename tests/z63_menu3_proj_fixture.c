@@ -247,6 +247,10 @@ int main(void) {
     sv = (FxZ63Menu3SetValue){.handle = h_basic, .value = 1};
     assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof(sv), &rep) == FX_OK);
     assert(fx_z63_menu3_active_mutex(2u, 0x119u, 1u) == 0x31e3u);
+    assert(fx_z63_menu3_take_dirty() == 1u);
+    /* Idempotent SET_VALUE must NOT mark dirty */
+    assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof(sv), &rep) == FX_OK);
+    assert(fx_z63_menu3_take_dirty() == 0u);
 
     FxNativePage *p119 = fx_z63_project_menu_page(&g_port, 2u, 0x119u);
     assert(p119);
@@ -275,7 +279,9 @@ int main(void) {
     uint16_t bbuf[FX_Z63_MENU3_LIST_LABEL_UTF16] = {0};
     assert(fx_z63_menu3_lookup_badge(2u, 0x10au, 0x31b5u, bbuf) == 1);
     assert(bbuf[0] == 'B' && bbuf[4] == 'c' && bbuf[5] == 0u);
+    atomic_store(&g_fs.menu2.dirty, 0u);
     assert(fire_row_sel(p119, 1u) == 1u);
+    assert(atomic_load(&g_fs.menu2.dirty) == 0u);
     assert(fx_z63_menu3_active_mutex(2u, 0x119u, 1u) == 0x31e2u);
     assert(fx_z63_menu3_lookup_badge(2u, 0x10au, 0x31b5u, bbuf) == 1);
     assert(bbuf[0] == 'F' && bbuf[3] == 'e' && bbuf[4] == 0u);
@@ -283,12 +289,16 @@ int main(void) {
     FxZ63Menu3Event ev; memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_MUTEX_SELECT && ev.row_or_option == 0x31e2u);
 
-    /* 0x10a projection wraps callbacks[4] (native_refresh) and invokes original first */
+    /* 0x10a projection: no pending_open when current_page != p10a, wraps callbacks[4], clears stale m3 dirty */
     FxNativePage *p10a = fx_z63_project_menu_page(&g_port, 2u, 0x10au);
     assert(p10a);
+    g_current = p119;
+    ((uint64_t (*)(FxNativePage *))((const uintptr_t *)p10a->callbacks)[0])(p10a);
+    assert(atomic_load(&g_fs.projection.pending_open) == 0u);
     g_10a_refreshes = 0u;
     ((uint64_t (*)(FxNativePage *))((const uintptr_t *)p10a->callbacks)[4])(p10a);
     assert(g_10a_refreshes == 1u);
+    assert(fx_z63_menu3_take_dirty() == 0u);
 
     /* Clicking stock High (0x31b6) fires EV_STOCK_SELECT (KEEP_GATE=1), clears badge to "" */
     g_stock_cb_calls = 0u;
@@ -453,6 +463,25 @@ int main(void) {
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_KEY_SHORTCUT && ev.page_id == FX_Z63_M3_KEY_FN3);
     assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+
+    /* 7. VALUE_SLIDER idempotent SET_VALUE must not mark dirty or enqueue duplicate event */
+    FxZ63Menu3Slider sl = {
+        .size = sizeof(sl), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x07du,
+        .min_val = -12, .max_val = 12, .step = 2, .value = 4, .id = "hl.ev",
+    };
+    assert(call_m3(TOK, FX_Z63_MENU3_VALUE_SLIDER, &sl, sizeof(sl), &rep) == FX_OK);
+    uint32_t sl_h = (uint32_t)rep.value[0];
+    assert(fx_z63_menu3_take_dirty() == 1u);
+    sv = (FxZ63Menu3SetValue){.handle = sl_h, .value = 4};
+    assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof(sv), &rep) == FX_OK);
+    assert(fx_z63_menu3_take_dirty() == 0u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    sv = (FxZ63Menu3SetValue){.handle = sl_h, .value = 6};
+    assert(call_m3(TOK, FX_Z63_MENU3_SET_VALUE, &sv, sizeof(sv), &rep) == FX_OK);
+    assert(fx_z63_menu3_take_dirty() == 1u);
+    assert(call_m3(TOK, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_M3_EV_SLIDER_CHANGE && ev.value == 6u);
 
     puts("PASS z63.menu v3 end-to-end projection");
     return 0;

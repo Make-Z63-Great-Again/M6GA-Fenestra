@@ -287,6 +287,11 @@ static uint64_t vn_tone_entry(FxNativePage *p) {
     if (s_vn_cbs.logs_refresh_view)
         s_vn_cbs.logs_refresh_view(owner, fxi_vn_stock_get(&s_vn_cbs, Z63_VN_KEY_FILE_TYPE));
     uint32_t log = s_vn_cbs.logs_current ? s_vn_cbs.logs_current(owner) : 0u;
+    if (!log && fx_z63_menu3_active_mutex) {
+        uint32_t opt = fx_z63_menu3_active_mutex(Z63_VN_MENU_GROUP, Z63_VN_PAGE_TONE, Z63_VN_M3_GROUP_LOGS);
+        if (opt == Z63_VN_TONE_EXTRA_A || opt == Z63_VN_TONE_EXTRA_B) log = 1u;
+        else if (opt == Z63_VN_TONE_EXTRA_A + 1u || opt == Z63_VN_TONE_EXTRA_B2) log = 2u;
+    }
     if (log > 0u && log < 3u && ((uint32_t)logs & (1u << log)) != 0u && tone == 2u)
         idx = (parent == Z63_VN_STOCK_HV10 ? 10u : 8u) + log;
     if (!fxi_vn_visible(parent, idx, logs))

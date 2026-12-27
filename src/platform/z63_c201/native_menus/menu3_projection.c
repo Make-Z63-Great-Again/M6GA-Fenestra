@@ -284,6 +284,7 @@ static void m3_append_badge(uint16_t *buf, uint32_t *pos, uint32_t g, uint32_t p
 
 static void m3_format_row_label(const FxZ63Menu3RenderRow *rr, uint32_t li, uint8_t mode, uint16_t *buf) {
     const uint16_t *t = rr->title[li][0] ? rr->title[li] : rr->title[0];
+    if (!t[0] && rr->kind == FX_Z63_MENU3_LIST_EXTEND) t = li ? u"擴展清單" : u"扩展列表";
     uint32_t pos = m3_append_u16(buf, 64u, 0u, t);
     if (mode == M3_SLOT_GRADE) return;
     if (rr->kind == FX_Z63_MENU3_VALUE_SLIDER) {
