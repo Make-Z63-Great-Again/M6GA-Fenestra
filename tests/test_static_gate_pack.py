@@ -99,6 +99,13 @@ class StaticGatePackTests(unittest.TestCase):
         self.assertEqual(len(raw), offset)
 
     def test_only_explicit_static_on_demand_encodes_triggers(self):
+        base = self.folder
+        self.folder = base / "PLUGINS"
+        self.folder.mkdir()
+        self.out = base / "BOOTPKG.BIN"
+        wav = base / "SHUTTER_SOUND" / "HAJIMI.WAV"
+        wav.parent.mkdir()
+        wav.write_bytes(b"sample")
         self.module("a", "a")
         scenes = {
             "photlook": "photo_look", "phottool": "photo_tools", "photenh": "photo_enhance",
@@ -121,7 +128,7 @@ class StaticGatePackTests(unittest.TestCase):
             (("--static-gates", "--on-demand"), 1, 2, 0),
             (("--static-gates", "--on-demand", "--tiered"), 3, 4, 5),
         ):
-            raw = self.pack(*args)
+            raw = self.pack(*args, "--out", str(self.out))
             start, size = struct.unpack_from("<II", raw, 116)
             rows = raw[start+24:start+size]
             self.assertEqual(struct.unpack_from("<I", raw, start+20)[0], zlib.crc32(rows))
