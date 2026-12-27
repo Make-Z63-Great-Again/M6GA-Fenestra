@@ -57,8 +57,33 @@ static int dev_mode_active(FxPortState *s) {
            atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire) != 0u;
 }
 
+/* HELLO publishes generation:sequence. Disconnect advances generation but
+ * leaves backend_session intact, including across endpoint re-enable. */
+static uint64_t debug_session(FxPortState *s) {
+    if (!s || !dev_mode_active(s) || !fx_port_menu_ptp_active()) return 0u;
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (fs->debug_slot && !(fs->gate.next_mask & (UINT64_C(1) << 41))) return 0u;
+    FxPtp *p = fx_port_core_ptp(s);
+    FxZ63DebugControlState *d = dbg_of(s);
+    if (!p || !d || !atomic_load(&p->enabled)) return 0u;
+    uint64_t id = atomic_load(&p->backend_session);
+    uint32_t gen = atomic_load(&p->generation);
+    if (!(uint32_t)id || gen == UINT32_MAX || (id >> 32) != gen ||
+        id == atomic_load(&d->revoked_session)) return 0u;
+    return id;
+}
+
+uint64_t fx_z63_debug_session(void) {
+    return debug_session(fx_port_state());
+}
+
+int fx_z63_dbg_io_active(FxPortState *s) {
+    uint64_t id = debug_session(s);
+    return id && id == atomic_load(&dbg_of(s)->io_session);
+}
+
 uint32_t fx_z63_dbg_mutation_gate(FxPortState *s) {
-    if (!dev_mode_active(s)) return FX_Z63_DEBUG_DENIED;
+    if (!fx_z63_dbg_io_active(s)) return FX_Z63_DEBUG_DENIED;
     if (!fx_z63_dbg_card_mounted()) return FX_Z63_DEBUG_NOT_READY;
     if (!fx_z63_dbg_power_ok()) return FX_Z63_DEBUG_LOW_POWER;
     return FX_Z63_DEBUG_OK;
@@ -78,7 +103,7 @@ void fx_z63_dbg_raw_close_all(FxZ63DebugControlState *d) {
 }
 
 void fx_z63_dbg_release_bulk(FxPortState *s, FxZ63DebugControlState *d) {
-    if (!d || atomic_load_explicit(&d->owner_users, memory_order_acquire) != 0u) return;
+    if (!d || atomic_load(&d->owner_users)) return;
     FxPtp *ptp = s ? fx_port_core_ptp(s) : 0;
     if (ptp && (d->bulk_req || d->bulk_resp || d->bulk_comp)) {
         uint8_t *r0 = 0, *r1 = 0, *r2 = 0;
@@ -163,12 +188,23 @@ void fx_z63_debug_ctrl_free(FxPortState *s, FxZ63FeatureState *fs) {
     fs->debug = 0;
 }
 
+static void cleanup_locked(FxPortState *s, FxZ63DebugControlState *d) {
+    atomic_store(&d->io_session, 0u);
+    atomic_store(&d->orphan_req_id, 0u);
+    fx_z63_dbg_raw_close_all(d);
+    fx_z63_dbg_release_bulk(s, d);
+    /* PTP can still own buffers until disconnect completes. */
+    atomic_store(&d->cleanup_pending, d->bulk_req || d->io_scratch);
+}
+
 void fx_z63_debug_ctrl_on_disconnect(FxPortState *s) {
     FxZ63DebugControlState *d = dbg_of(s);
-    if (d && dbg_lock(d)) {
-        fx_z63_dbg_raw_close_all(d);
-        fx_z63_dbg_release_bulk(s, d);
-        atomic_store_explicit(&d->orphan_req_id, 0u, memory_order_release);
+    if (!d) return;
+    /* Native disconnect notifies us before the generation changes. */
+    FxPtp *p = fx_port_core_ptp(s);
+    if (p) atomic_store(&d->revoked_session, atomic_load(&p->backend_session));
+    if (dbg_lock(d)) {
+        cleanup_locked(s, d);
         dbg_unlock(d);
     }
 }
@@ -179,14 +215,17 @@ void fx_z63_debug_ctrl_shutdown(FxPortState *s) { fx_z63_debug_ctrl_on_disconnec
 int fx_z63_debug_ctrl_quiesced(FxPortState *s) {
     FxZ63DebugControlState *d = dbg_of(s);
     if (!d) return 1;
+    if (!dbg_lock(d)) return 0;
+    int idle = !atomic_load(&d->owner_users) && !d->bulk_req && !d->io_scratch;
     for (uint32_t i = 0u; i < FX_Z63_DEBUG_FS_HANDLES; ++i)
-        if (d->raw_fds[i] >= 0) return 0;
-    return atomic_load_explicit(&d->owner_users, memory_order_acquire) == 0u;
+        if (d->raw_fds[i] >= 0) idle = 0;
+    dbg_unlock(d);
+    return idle;
 }
 
 int fx_z63_debug_ctrl_owns_queued(FxPortState *s, FxPtp *p) {
     FxZ63DebugControlState *d = dbg_of(s);
-    if (!d || !p || !atomic_load_explicit(&d->owner_attached, memory_order_acquire)) return 0;
+    if (!d || !p || !debug_session(s) || !atomic_load_explicit(&d->owner_attached, memory_order_acquire)) return 0;
     uint16_t op = 0u;
     return fx_ptp_peek_queued_op(p, &op) == FX_PTP_OK && op == FX_PTP_Z63_DEBUG;
 }
@@ -205,7 +244,15 @@ void fx_z63_debug_ctrl_on_tick(FxPortState *s, uint64_t session, uint32_t genera
     (void)session; (void)generation;
     FxZ63DebugControlState *d = dbg_of(s);
     if (!d) return;
-    if (!enabled) { fx_z63_debug_ctrl_on_revoke(s); return; }
+    uint64_t live = enabled ? debug_session(s) : 0u;
+    uint64_t bound = atomic_load(&d->io_session);
+    if ((bound && live != bound) || atomic_load(&d->cleanup_pending)) {
+        if (dbg_lock(d)) {
+            if (!enabled || !fx_z63_dbg_io_active(s)) cleanup_locked(s, d);
+            dbg_unlock(d);
+        }
+    }
+    if (!live) return;
     FxPtp *ptp = fx_port_core_ptp(s);
     if (ptp && atomic_load_explicit(&d->owner_attached, memory_order_acquire)) {
         uint16_t op = 0u;
@@ -227,9 +274,9 @@ void fx_z63_debug_ctrl_on_tick(FxPortState *s, uint64_t session, uint32_t genera
             }
         }
     }
-    if (d->bulk_req && atomic_load_explicit(&d->owner_users, memory_order_acquire) == 0u &&
-        fx_z63_dbg_now_ms() - d->bulk_last_active_ms >= DBG_BULK_IDLE_MS && dbg_lock(d)) {
-        fx_z63_dbg_release_bulk(s, d);
+    if (dbg_lock(d)) {
+        if (d->bulk_req && fx_z63_dbg_now_ms() - d->bulk_last_active_ms >= DBG_BULK_IDLE_MS)
+            fx_z63_dbg_release_bulk(s, d);
         dbg_unlock(d);
     }
 }
@@ -314,12 +361,43 @@ static FxResult res_attach_detach(FxPortState *s, FxZ63DebugControlState *d,
         atomic_store_explicit(&d->owner_attached, 0u, memory_order_release);
         atomic_store_explicit(&d->owner_token, 0u, memory_order_release);
         if (dbg_lock(d)) {
-            fx_z63_dbg_raw_close_all(d);
-            fx_z63_dbg_release_bulk(s, d);
+            cleanup_locked(s, d);
             dbg_unlock(d);
         }
     }
     *cookie = 0u;
+    return FX_OK;
+}
+
+static FxResult dispatch_locked(FxPortState *s, FxZ63DebugControlState *d,
+                                const FxServiceRequest *q, FxServiceReply *a) {
+    uint32_t cmd = (uint32_t)q->arg[2];
+    a->bytes = 0u;
+    a->value[0] = FX_Z63_DEBUG_OK;
+    if (cmd >= FX_Z63_DBG_IO_PTP_NEXT && cmd <= FX_Z63_DBG_IO_PTP_CAPS)
+        return res_ptp_cmd(s, d, cmd, q, a);
+    if (cmd == FX_Z63_DBG_IO_BULK_WRITE_FD || cmd == FX_Z63_DBG_IO_BULK_READ_FD_COMMIT) {
+        if (q->bytes != sizeof(FxZ63DebugBulkFd)) return FX_ARGUMENT;
+        FxZ63DebugBulkFd bf;
+        memcpy(&bf, q->data, sizeof(bf));
+        if (bf.session != atomic_load(&d->io_session)) return FX_STATE;
+        bf.opcode = cmd;
+        uint32_t ptp_rc = FX_PTP_OK;
+        a->value[0] = fx_z63_dbg_exec_bulk_fd(s, d, &bf, &ptp_rc);
+        a->value[1] = ptp_rc;
+        return FX_OK;
+    }
+    if (q->bytes != sizeof(FxZ63DebugControlCall)) return FX_ARGUMENT;
+    FxZ63DebugControlCall call;
+    memcpy(&call, q->data, sizeof(call));
+    if (call.command != cmd || call.bytes > sizeof(call.payload)) return FX_ARGUMENT;
+    uint32_t ob = 0u;
+    int is_fs = (cmd >= FX_Z63_DBG_IO_FS_STAT && cmd <= FX_Z63_DBG_IO_FS_DIR) ||
+                cmd == FX_Z63_DBG_IO_FS_DIGEST_FD;
+    a->value[0] = is_fs
+        ? fx_z63_dbg_exec_fs_io(s, d, &call, a->data, FX_SERVICE_BYTES, &ob)
+        : fx_z63_dbg_exec_sys_io(s, d, &call, a->data, FX_SERVICE_BYTES, &ob);
+    a->bytes = ob;
     return FX_OK;
 }
 
@@ -333,39 +411,27 @@ FxResult fx_z63_debug_ctrl_resource(void *ctx, uint32_t op, const FxNamedBinding
     if (op == FX_RESOURCE_ATTACH || op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC)
         return res_attach_detach(s, d, op, token, cookie);
     if (op != FX_RESOURCE_CALL || !q || !a) return FX_ARGUMENT;
-    if (!*cookie || atomic_load_explicit(&d->owner_token, memory_order_acquire) != token) return FX_STALE;
+    if (!token || *cookie != token || atomic_load_explicit(&d->owner_token, memory_order_acquire) != token) return FX_STALE;
 
+    if (!dbg_lock(d)) return FX_BUSY;
+    uint64_t live = debug_session(s);
     uint32_t cmd = (uint32_t)q->arg[2];
-    a->bytes = 0u;
-    a->value[0] = FX_Z63_DEBUG_OK;
-    if (cmd >= FX_Z63_DBG_IO_PTP_NEXT && cmd <= FX_Z63_DBG_IO_PTP_CAPS)
-        return res_ptp_cmd(s, d, cmd, q, a);
-    if (cmd == FX_Z63_DBG_IO_BULK_WRITE_FD || cmd == FX_Z63_DBG_IO_BULK_READ_FD_COMMIT) {
-        if (q->bytes != sizeof(FxZ63DebugBulkFd)) return FX_ARGUMENT;
-        FxZ63DebugBulkFd bf;
-        memcpy(&bf, q->data, sizeof(bf));
-        bf.opcode = cmd;
-        atomic_fetch_add_explicit(&d->owner_users, 1u, memory_order_acq_rel);
-        uint32_t ptp_rc = FX_PTP_OK;
-        a->value[0] = fx_z63_dbg_exec_bulk_fd(s, d, &bf, &ptp_rc);
-        a->value[1] = ptp_rc;
-        atomic_fetch_sub_explicit(&d->owner_users, 1u, memory_order_acq_rel);
-        return FX_OK;
+    if (live != atomic_load(&d->io_session)) {
+        cleanup_locked(s, d);
+        if (cmd == FX_Z63_DBG_IO_PTP_NEXT && !q->bytes && !atomic_load(&d->cleanup_pending))
+            atomic_store(&d->io_session, live);
     }
-    if (q->bytes != sizeof(FxZ63DebugControlCall)) return FX_ARGUMENT;
-    FxZ63DebugControlCall call;
-    memcpy(&call, q->data, sizeof(call));
-    if (call.bytes > sizeof(call.payload)) return FX_ARGUMENT;
-    uint32_t ob = 0u;
-    int is_fs = (cmd >= FX_Z63_DBG_IO_FS_STAT && cmd <= FX_Z63_DBG_IO_FS_DIR) ||
-                cmd == FX_Z63_DBG_IO_FS_DIGEST_FD;
-    if (cmd == FX_Z63_DBG_IO_FS_DIGEST_FD)
-        atomic_fetch_add_explicit(&d->owner_users, 1u, memory_order_acq_rel);
-    a->value[0] = is_fs
-        ? fx_z63_dbg_exec_fs_io(s, d, &call, a->data, FX_SERVICE_BYTES, &ob)
-        : fx_z63_dbg_exec_sys_io(s, d, &call, a->data, FX_SERVICE_BYTES, &ob);
-    if (cmd == FX_Z63_DBG_IO_FS_DIGEST_FD)
-        atomic_fetch_sub_explicit(&d->owner_users, 1u, memory_order_acq_rel);
-    a->bytes = ob;
-    return FX_OK;
+    FxResult rc = FX_STATE;
+    if (atomic_load(&d->owner_token) == token &&
+        (cmd == FX_Z63_DBG_IO_STATUS || (live && live == atomic_load(&d->io_session)))) {
+        atomic_fetch_add(&d->owner_users, 1u);
+        rc = dispatch_locked(s, d, q, a);
+        atomic_fetch_sub(&d->owner_users, 1u);
+    }
+    if (live != debug_session(s) || atomic_load(&d->owner_token) != token) {
+        cleanup_locked(s, d);
+        rc = FX_STATE;
+    }
+    dbg_unlock(d);
+    return rc;
 }

@@ -153,7 +153,7 @@ FxResult fx_port_alloc_module_slots(FxPortState *s, FxSharedAccounts *acc, uint3
     memset(s->workers, 0, bytes);
     s->services = (FxPortServices **)(s->workers + count);
     s->residents = (FxResident **)(s->services + count);
-    s->owners = (FxPlatformOwner **)(s->residents + count);
+    s->owners = (_Atomic(FxPlatformOwner *) *)(s->residents + count);
     s->capacity = count;
     fx_allocation_observe(observer, bytes, FX_ALLOC_PUBLISHED);
     return FX_OK;

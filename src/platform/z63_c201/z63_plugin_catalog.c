@@ -42,12 +42,20 @@ FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t c
     FxZ63Menu2State *m = &fs->menu2;
     uint8_t bits[FX_PORT_BOOT_ROWS];
     uint64_t mask = 0u;
+    uint32_t pixel = 0u, debug = 0u;
     for (uint32_t i = 0; i < count; ++i) {
         const uint8_t *row = rows + i * FX_BOOTPKG_MENU_ROW_BYTES;
         int bit = boot_bit(row);
         uint32_t place;
         memcpy(&place, row + 80u, sizeof(place));
         if (bit < 0 || !category(place) || (mask & (UINT64_C(1) << bit))) return FX_INTEGRITY;
+        uint32_t trigger;
+        memcpy(&trigger, row + FX_BOOTPKG_TRIGGER_OFFSET, sizeof(trigger));
+        if (trigger == FX_BOOTPKG_NATIVE_MENU && bit == 23 && place == FX_Z63_MENU_PLACE_CAT_PHOTO)
+            pixel = i + 1u;
+        else if (trigger == FX_BOOTPKG_DEV_USB && bit == 41 && place == FX_Z63_MENU_PLACE_CAT_DEBUG)
+            debug = i + 1u;
+        else if (trigger) return FX_INTEGRITY;
         mask |= UINT64_C(1) << bit;
         bits[i] = (uint8_t)bit;
     }
@@ -88,14 +96,86 @@ FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t c
         }
         if (bits[i] != 1u && master && sl->value) *launch |= UINT64_C(1) << i;
     }
+    if (pixel && !(*launch & (UINT64_C(1) << (pixel - 1u)))) pixel = 0u;
+    if (debug && !(*launch & (UINT64_C(1) << (debug - 1u)))) debug = 0u;
+    s->deferred_slots = (pixel ? UINT64_C(1) << (pixel - 1u) : 0u) |
+                        (debug ? UINT64_C(1) << (debug - 1u) : 0u);
+    *launch &= ~s->deferred_slots;
     m->boot_mask = master ? enabled : 0u;
     atomic_store(&fs->gate.next_mask, enabled);
     atomic_store(&fs->gate.catalog_mask, mask & ~(Z63_GATE_BIT_SAFE_FORMAT | UINT64_C(2)));
     m->indexed = 0u;
     atomic_store(&m->catalog_count, count);
+    atomic_store(&fs->pixel_timeout, 0u);
+    atomic_store(&fs->pixel_ticket, 0u);
+    atomic_store(&fs->debug_ticket, 1u);
+    fs->debug_attempt = 0u;
+    fs->debug_session = 0u;
+    atomic_store(&fs->pixel_slot, pixel);
+    atomic_store(&fs->debug_slot, debug);
     atomic_store(&m->dirty, 1u);
     menu2_unlock(m);
     return FX_OK;
+}
+
+/* The low two bits describe the pixel request. Each edge invalidates old I/O. */
+
+#pragma weak fx_z63_debug_session
+
+static int allowed(FxZ63FeatureState *fs, uint32_t slot) {
+    if (!slot || slot > atomic_load(&fs->menu2.catalog_count) || !atomic_load(&fs->gate.master_on) ||
+        !atomic_load(&fs->gate.booted) || fx_port_media_removed()) return 0;
+    uint64_t bit = UINT64_C(1) << fs->menu2.boot_bits[slot - 1u];
+    return (atomic_load(&fs->gate.next_mask) & atomic_load(&fs->gate.enabled_mask) & bit) != 0u;
+}
+
+int fx_z63_pixel_pending(void) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (!fs || !allowed(fs, atomic_load(&fs->pixel_slot))) return 0;
+    uint32_t phase = atomic_load(&fs->pixel_ticket) & 3u;
+    if (phase == PX_STARTED && fs->pixel_timeout) return 4;
+    return phase == PX_IDLE ? 1 : phase == PX_FAILED ? 3 : 2;
+}
+
+void fx_z63_pixel_request(int open) {
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    if (!fs || !atomic_load(&fs->pixel_slot)) return;
+    if (!open) { fx_z63_cancel_pixel(fs); return; }
+    uint32_t old = atomic_load(&fs->pixel_ticket);
+    if ((old & 3u) == PX_STARTED || (old & 3u) == PX_REQUEST || !fx_z63_pixel_pending()) return;
+    fs->pixel_origin = (uintptr_t)fx_port_hal()->ui.current_page();
+    uint32_t next = ((old & ~3u) + 4u) | PX_REQUEST;
+    (void)atomic_compare_exchange_strong(&fs->pixel_ticket, &old, next);
+}
+
+static int current_request(FxPortState *s, uint32_t i, uint32_t ticket) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!allowed(fs, i + 1u)) return 0;
+    if (i + 1u == fs->pixel_slot) return ticket == fs->pixel_ticket && (ticket & 3u) == PX_REQUEST &&
+        fs->pixel_origin == (uintptr_t)fx_port_hal()->ui.current_page();
+    return i + 1u == fs->debug_slot && fs->gate.dev_mode && ticket == fs->debug_ticket &&
+        fx_z63_debug_session && fs->debug_session && fs->debug_session == fx_z63_debug_session();
+}
+
+void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start) {
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    uint32_t slot = atomic_load(&fs->pixel_slot), ticket = atomic_load(&fs->pixel_ticket);
+    if (slot && (ticket & 3u) == PX_REQUEST && current_request(s, slot - 1u, ticket)) {
+        FxResult r = start(s, slot - 1u, ticket, current_request);
+        uint32_t state = (ticket & ~3u) | (r == FX_OK ? PX_STARTED : PX_FAILED);
+        if (r == FX_OK) atomic_store(&fs->pixel_ticket, state);
+        else (void)atomic_compare_exchange_strong(&fs->pixel_ticket, &ticket, state);
+        atomic_store(&fs->menu2.dirty, 1u);
+        return;
+    }
+    slot = atomic_load(&fs->debug_slot);
+    if (!slot || !(s->deferred_slots & (UINT64_C(1) << (slot - 1u))) || !fx_z63_debug_session) return;
+    uint64_t session = fs->gate.dev_mode && allowed(fs, slot) ? fx_z63_debug_session() : 0u;
+    ticket = atomic_load(&fs->debug_ticket);
+    if (!session || (fs->debug_session == session && fs->debug_attempt == ticket)) return;
+    fs->debug_session = session;
+    fs->debug_attempt = ticket;
+    (void)start(s, slot - 1u, ticket, current_request);
 }
 
 uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
@@ -117,6 +197,8 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
             else atomic_fetch_and(&fs->gate.next_mask, ~mask);
             atomic_store(&fs->gate.dirty, 1u);
         }
+        if (!next && index + 1u == fs->pixel_slot) fx_z63_cancel_pixel(fs);
+        if (!next && index + 1u == fs->debug_slot) atomic_fetch_add(&fs->debug_ticket, 1u);
         fs->menu2.slots[index].value = next;
         if (slot == index) return 1u; /* Never replay the press in another session. */
     }

@@ -9,9 +9,9 @@
  * live in the EL0 debug_bridge.wlm module. */
 typedef struct FxZ63DebugControlState {
     _Atomic uint32_t lock;
-    _Atomic uint32_t owner_attached;
+    _Atomic uint32_t owner_attached, owner_users, cleanup_pending;
     _Atomic uint64_t owner_token;
-    _Atomic uint32_t owner_users;
+    _Atomic uint64_t revoked_session, io_session;
     _Atomic uint32_t orphan_req_id;
     _Atomic uint64_t orphan_session;
     _Atomic uint32_t orphan_since_ms;

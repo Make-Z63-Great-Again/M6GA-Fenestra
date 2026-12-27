@@ -758,6 +758,31 @@ static uint32_t register_row(const char *id, uint32_t place, uint32_t options) {
     return (uint32_t)a.value[0];
 }
 
+static uint64_t test_session;
+static uint32_t attempts, cancel_request;
+uint64_t fx_z63_debug_session(void) { return test_session; }
+static FxResult start_requested(FxPortState *s, uint32_t i, uint32_t ticket, FxDemandCheck valid) {
+    assert(s == &g_port && valid(s, i, ticket));
+    assert(i == 0u || i == 3u);
+    ++attempts;
+    if (cancel_request) {
+        if (i == 0u) {
+            FxNativePage other = {0}, *origin = g_current;
+            g_current = &other;
+            assert(!valid(s, i, ticket)); /* Left while the package was open. */
+            g_current = origin;
+            fx_z63_pixel_request(0);
+        }
+        else ++test_session;
+        assert(!valid(s, i, ticket));
+        return FX_INTERRUPTED;
+    }
+    if (attempts == 2) return FX_BUDGET;
+    assert(s->deferred_slots & (UINT64_C(1) << i));
+    s->deferred_slots &= ~(UINT64_C(1) << i);
+    return FX_OK;
+}
+
 static void test_static_switches(void) {
     setup_common();
     static const struct { const char *stem, *key; uint32_t place; } cases[] = {
@@ -783,6 +808,46 @@ static void test_static_switches(void) {
     assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_OK && !launch);
     assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK);
     g_fs.gate.master_only = 0u;
+    rows[0][380] = 2;
+    assert(fx_z63_install_switches(&g_port, *rows, 7, &launch) == FX_INTEGRITY);
+    rows[0][380] = 1; rows[3][380] = 2;
+    assert(!fx_z63_install_switches(&g_port, *rows, 7, &launch) && !launch && !g_port.deferred_slots);
+    assert(!fx_z63_pixel_pending());
+    g_fs.gate.enabled_mask |= (UINT64_C(1) << 23) | (UINT64_C(1) << 41);
+    assert(!fx_z63_install_switches(&g_port, *rows, 7, &launch) && !launch && g_port.deferred_slots == 9);
+    assert(fx_z63_pixel_pending() == 1);
+    test_session = 13;
+    fx_z63_demand_tick(&g_port, start_requested);
+    test_session = 0; g_fs.gate.dev_mode = 1;
+    fx_z63_demand_tick(&g_port, start_requested);
+    assert(!attempts);
+    fx_z63_pixel_request(1); fx_z63_pixel_request(1);
+    assert(fx_z63_pixel_pending() == 2);
+    cancel_request = 1;
+    fx_z63_demand_tick(&g_port, start_requested);
+    assert(attempts == 1 && fx_z63_pixel_pending() == 1);
+    cancel_request = 0;
+    fx_z63_pixel_request(1);
+    fx_z63_demand_tick(&g_port, start_requested);
+    fx_z63_demand_tick(&g_port, start_requested);
+    assert(attempts == 2 && fx_z63_pixel_pending() == 3);
+    fx_z63_pixel_request(1);
+    fx_z63_demand_tick(&g_port, start_requested);
+    fx_z63_pixel_request(0); fx_z63_pixel_request(1);
+    fx_z63_demand_tick(&g_port, start_requested);
+    assert(attempts == 3 && g_port.deferred_slots == 8);
+    test_session = 75; cancel_request = 1;
+    fx_z63_demand_tick(&g_port, start_requested);
+    assert(attempts == 4 && g_port.deferred_slots == 8);
+    cancel_request = 0;
+    fx_z63_demand_tick(&g_port, start_requested);
+    fx_z63_demand_tick(&g_port, start_requested);
+    assert(attempts == 5 && !g_port.deferred_slots);
+    g_fs.gate.dev_mode = 0; test_session = 0;
+    rows[0][380] = rows[3][380] = 0;
+    assert(!fx_z63_install_switches(&g_port, *rows, 7, &launch) && launch == 9);
+    g_fs.gate.enabled_mask = Z63_GATE_DEFAULT_MASK;
+    assert(!fx_z63_install_switches(&g_port, *rows, 7, &launch) && !launch);
     int handled = 0;
     FxNativePage *page = fx_z63_lookup_page(&g_port, 2, Z63_PAGE_CAT_PHOTO, &handled);
     assert(handled && page);
@@ -1386,6 +1451,75 @@ static FxResult menu_call(uint32_t cmd, const void *req, uint32_t bytes, FxServi
     return fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, 0, 71u, &cookie, &q, a);
 }
 
+static void test_retouch_demand(void) {
+    setup_common();
+    init_mock_native_page(0x33bu, 11u);
+    g_destination = 0u;
+    g_current = 0;
+    g_fs.pixel_slot = g_fs.menu2.catalog_count = 1u;
+    g_fs.menu2.boot_bits[0] = 23u;
+    g_fs.menu2.slots[0].in_use = 1u;
+    g_fs.gate.enabled_mask = UINT64_C(1) << 23;
+    g_fs.gate.next_mask = 0u;
+    int h = 0;
+    assert(!fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h) && !h);
+    g_fs.gate.next_mask = g_fs.gate.enabled_mask;
+    FxNativePage *p = fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h);
+    assert(h && p && fx_z63_pixel_pending() == 1);
+    assert(!invoke_select(p, 11u) && fx_z63_pixel_pending() == 2);
+    uint32_t ticket = g_fs.pixel_ticket;
+    assert(!invoke_select(p, 11u) && g_fs.pixel_ticket == ticket);
+    g_current = 0;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(fx_z63_pixel_pending() == 1 && !g_destination);
+    assert(!invoke_select(p, 11u));
+    g_fs.pixel_ticket = PX_STARTED;
+    for (unsigned i = 0; i < 101; ++i) fx_z63_refresh_pending_menu(&g_port);
+    assert(fx_z63_pixel_pending() == 4 && !g_destination && !invoke_select(p, 11u));
+    g_fs.pixel_timeout = 0u;
+    g_fs.pixel_ticket = PX_IDLE;
+    assert(!invoke_select(p, 11u));
+    g_fs.pixel_ticket = PX_FAILED;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(fx_z63_pixel_pending() == 3 && !g_destination);
+    assert(!invoke_select(p, 11u) && fx_z63_pixel_pending() == 2);
+    g_fs.pixel_ticket = PX_STARTED;
+    FxZ63Menu2Slot *sl = &g_fs.menu2.slots[1];
+    sl->in_use = sl->visible = sl->enabled = 1u;
+    sl->place = FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x33bu);
+    sl->control = FX_Z63_MENU2_CONTROL_LIST;
+    memcpy(sl->id, "pxshift.retouch", sizeof("pxshift.retouch"));
+    sl->list_total = 10u;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(!g_destination);
+    sl->owner = 1u;
+    sl->enabled = 0u;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(!g_destination);
+    sl->enabled = 1u;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(g_destination == ((Z63_PAGE_LIST << 16) | 2u) && !sl->event_count);
+    assert(g_fs.menu2.list_slot_idx == 1u && g_fs.menu2.list_origin == p->identity);
+    g_destination = 0u;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(!g_destination);
+    g_current = 0;
+    p = fx_z63_lookup_page(&g_port, 2u, 0x33bu, &h);
+    assert(p && ((FxNativeDescriptor *)p->descriptor)->count == 12u && invoke_select(p, 11u));
+    /* Loading can finish before the list appears. Back still cancels navigation. */
+    sl->visible = 0u;
+    g_fs.pixel_ticket = PX_IDLE;
+    assert(!invoke_select(p, 11u));
+    g_fs.pixel_ticket = PX_STARTED;
+    g_current = 0;
+    fx_z63_refresh_pending_menu(&g_port);
+    sl->visible = 1u;
+    g_current = p;
+    fx_z63_refresh_pending_menu(&g_port);
+    assert(!g_destination && !sl->event_count);
+    fx_z63_menu_svc_free(&g_fs);
+}
+
 static void test_retouch_list_refresh(void) {
     setup_common();
     init_mock_native_page(0x33bu, 11u);
@@ -1594,6 +1728,7 @@ int main(void) {
     test_native_override_and_live_page();
     test_native_capacity_and_gates();
     test_native_instance_and_open();
+    test_retouch_demand();
     test_retouch_list_refresh();
     test_dynamic_native_page();
     test_native_replaces_category_slot();

@@ -59,7 +59,7 @@ static void tick(void) {
     }
 }
 int main(void) {
-    FxPortModuleWorker *workers[] = {(void *)1}; FxResident *residents[] = {0};
+    _Atomic(FxPortModuleWorker *) workers[] = {(void *)1}; FxResident *residents[] = {0};
     state.workers=workers; state.residents=residents; state.modules=1;
     state.loader_start=2400; state.load_start=2600; state.load_finish=2800;
     state.boot_timing.loader_enter=2420; state.boot_timing.loader_card_ready=2450;

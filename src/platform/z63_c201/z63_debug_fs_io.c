@@ -129,12 +129,13 @@ static uint32_t bulk_write_fd(FxPortState *s, FxZ63DebugControlState *d,
         copied != b->length)
         return FX_Z63_DEBUG_INTEGRITY;
     uint32_t put = 0u;
+    if (!fx_z63_dbg_io_active(s)) return FX_Z63_DEBUG_DENIED;
     if (os_raw_write(fd, dst, copied, &put) != 0 || put != copied)
         return FX_Z63_DEBUG_NOT_READY;
     return FX_Z63_DEBUG_OK;
 }
 
-static uint32_t bulk_read_fd_commit(FxZ63DebugControlState *d, FxPtp *ptp, int32_t fd,
+static uint32_t bulk_read_fd_commit(FxPortState *s, FxZ63DebugControlState *d, FxPtp *ptp, int32_t fd,
                                     const FxZ63DebugBulkFd *b, uint32_t *ptp_rc_out) {
     if (b->length > FX_Z63_DEBUG_FS_BULK_CHUNK_MAX) return FX_Z63_DEBUG_ARGUMENT;
     uint8_t *data_dst = dbg_bulk_data_ptr(d);
@@ -149,6 +150,7 @@ static uint32_t bulk_read_fd_commit(FxZ63DebugControlState *d, FxPtp *ptp, int32
         status = FX_Z63_DEBUG_NOT_READY;
     } else {
         uint32_t got = 0u;
+        if (!fx_z63_dbg_io_active(s)) return FX_Z63_DEBUG_DENIED;
         if (b->length && os_raw_read_aligned(fd, data_dst, b->length, &got) != 0) {
             status = FX_Z63_DEBUG_NOT_READY;
         } else {
@@ -169,6 +171,7 @@ static uint32_t bulk_read_fd_commit(FxZ63DebugControlState *d, FxPtp *ptp, int32
     dbg_put32(hdr + 12, status);
     dbg_put32(hdr + 16, out_data);
     dbg_put32(hdr + 20, 1u);
+    if (!fx_z63_dbg_io_active(s)) return FX_Z63_DEBUG_DENIED;
     uint32_t rc = fx_ptp_commit_request(ptp, b->generation, b->session, b->request_id,
                                         hdr, FX_Z63_DEBUG_HEADER + out_data, FX_PTP_OK);
     if (ptp_rc_out) *ptp_rc_out = rc;
@@ -189,7 +192,7 @@ uint32_t fx_z63_dbg_exec_bulk_fd(FxPortState *s, FxZ63DebugControlState *d,
     if (b->opcode == FX_Z63_DBG_IO_BULK_WRITE_FD)
         return bulk_write_fd(s, d, ptp, slot, fd, b);
     if (b->opcode == FX_Z63_DBG_IO_BULK_READ_FD_COMMIT)
-        return bulk_read_fd_commit(d, ptp, fd, b, ptp_rc_out);
+        return bulk_read_fd_commit(s, d, ptp, fd, b, ptp_rc_out);
     return FX_Z63_DEBUG_UNSUPPORTED;
 }
 
@@ -256,7 +259,7 @@ static uint32_t fs_open(FxPortState *s, FxZ63DebugControlState *d,
     return FX_Z63_DEBUG_OK;
 }
 
-static uint32_t fs_digest_fd(FxZ63DebugControlState *d, const FxZ63DebugControlCall *c,
+static uint32_t fs_digest_fd(FxPortState *s, FxZ63DebugControlState *d, const FxZ63DebugControlCall *c,
                              uint8_t *out, uint32_t cap, uint32_t *ob) {
     uint32_t h = c->arg0;
     if (h < 1u || h > FX_Z63_DEBUG_FS_HANDLES || cap < 48u) return FX_Z63_DEBUG_ARGUMENT;
@@ -273,6 +276,7 @@ static uint32_t fs_digest_fd(FxZ63DebugControlState *d, const FxZ63DebugControlC
     uint32_t crc = UINT32_C(0xffffffff);
     uint64_t total = 0u;
     for (;;) {
+        if (!fx_z63_dbg_io_active(s)) return FX_Z63_DEBUG_DENIED;
         uint32_t got = 0u;
         if (os_raw_read_aligned(fd, buf, chunk_cap, &got) != 0) return FX_Z63_DEBUG_NOT_READY;
         if (!got) break;
@@ -342,7 +346,7 @@ static uint32_t fs_rename(FxPortState *s, const FxZ63DebugControlCall *c) {
     return rc == 0 ? FX_Z63_DEBUG_OK : FX_Z63_DEBUG_NOT_READY;
 }
 
-static uint32_t fs_dir(const FxZ63DebugControlCall *c, uint8_t *out, uint32_t cap, uint32_t *ob) {
+static uint32_t fs_dir(FxPortState *s, const FxZ63DebugControlCall *c, uint8_t *out, uint32_t cap, uint32_t *ob) {
     if (cap < sizeof(FxZ63DebugRawDirPage)) return FX_Z63_DEBUG_ARGUMENT;
     char dir[FX_Z63_DEBUG_FS_PATH_MAX];
     uint32_t chk = parse_rel_cstr(c->payload, c->bytes, dir, 1);
@@ -360,6 +364,7 @@ static uint32_t fs_dir(const FxZ63DebugControlCall *c, uint8_t *out, uint32_t ca
         return fx_port_media_removed() ? FX_Z63_DEBUG_NOT_READY : FX_Z63_DEBUG_NOT_FOUND;
     uint8_t entry[0x220] __attribute__((aligned(8)));
     for (uint32_t idx = 0u; idx < 256u; ++idx) {
+        if (!fx_z63_dbg_io_active(s)) break;
         memset(entry, 0, sizeof(entry));
         if (fx_port_card_dir_next(dfd, entry)) break;
         const char *en = (const char *)(entry + 0x0cu);
@@ -379,6 +384,7 @@ static uint32_t fs_dir(const FxZ63DebugControlCall *c, uint8_t *out, uint32_t ca
 #else
     if (!FX_WEAK_HOOK_PRESENT(fx_z63_test_raw_dir)) return FX_Z63_DEBUG_NOT_READY;
     for (uint32_t idx = 0u; idx < 256u; ++idx) {
+        if (!fx_z63_dbg_io_active(s)) break;
         char en[FX_Z63_DEBUG_FS_MAX_NAME]; uint64_t sz = 0u; uint32_t is_dir = 0u;
         memset(en, 0, sizeof(en));
         if (fx_z63_test_raw_dir(dir, idx, en, sizeof(en), &sz, &is_dir) != 0) break;
@@ -448,11 +454,11 @@ uint32_t fx_z63_dbg_exec_fs_io(FxPortState *s, FxZ63DebugControlState *d,
         if (c->arg0 < 1u || c->arg0 > FX_Z63_DEBUG_FS_HANDLES) return FX_Z63_DEBUG_ARGUMENT;
         fx_z63_dbg_raw_close_one(d, c->arg0 - 1u);
         return fx_port_media_removed() ? FX_Z63_DEBUG_NOT_READY : FX_Z63_DEBUG_OK;
-    case FX_Z63_DBG_IO_FS_DIGEST_FD: return fs_digest_fd(d, c, out, cap, out_bytes);
+    case FX_Z63_DBG_IO_FS_DIGEST_FD: return fs_digest_fd(s, d, c, out, cap, out_bytes);
     case FX_Z63_DBG_IO_FS_UNLINK:
     case FX_Z63_DBG_IO_FS_MKDIR: return fs_unlink_mkdir(s, c);
     case FX_Z63_DBG_IO_FS_RENAME: return fs_rename(s, c);
-    case FX_Z63_DBG_IO_FS_DIR: return fs_dir(c, out, cap, out_bytes);
+    case FX_Z63_DBG_IO_FS_DIR: return fs_dir(s, c, out, cap, out_bytes);
     default: return FX_Z63_DEBUG_UNSUPPORTED;
     }
 }

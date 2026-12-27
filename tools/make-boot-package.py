@@ -5,7 +5,7 @@ requires matching <stem>.manifest.json files and an application identity.
 It writes FXBPKG02 with a front FXMC02 directory for selective loading.
 
 Usage: python -B tools/make-boot-package.py --dir <FENESTRA dir> [--first a,b]
-       [--identity <64-hex> | --port <P_*.BIN>] [--static-gates [--font <ZH_CN.HIF>]]
+       [--identity <64-hex> | --port <P_*.BIN>] [--static-gates [--font <ZH_CN.HIF>] [--on-demand]]
 """
 import argparse
 import hashlib
@@ -111,6 +111,8 @@ def build_menu_cache(entries, *, static_gates=False):
         rec[140:188] = _enc_u16(title_en, 24)
         rec[188:284] = _enc_u16(help_zh, 48)
         rec[284:380] = _enc_u16(help_en, 48)
+        if static_gates:
+            struct.pack_into("<I", rec, 380, e.get("trigger", 0))
         body += rec
     crc = zlib.crc32(body) & 0xFFFFFFFF
     magic, version = (b"FXMC02\0\0", 2) if static_gates else (MENU_MAGIC, MENU_VERSION)
@@ -193,11 +195,12 @@ def static_menu_entry(stem, doc, data):
     return dict(mod_id=stem, feature_id=meta["feature_id"], menu=row, always_keep=doc.get("always_keep", False))
 
 
-def build_static_directory(directory, files):
+def build_static_directory(directory, files, *, on_demand=False):
     expected = {f"{stem}.manifest.json" for stem, _ in files}
     for path in directory.iterdir():
         if path.name.lower().endswith(".manifest.json") and path.name not in expected:
             raise ValueError(f"unmatched or duplicate manifest: {path.name}")
+    allowed = {"pixel_shift": ("native_menu", 1), "debug_bridge": ("dev_usb", 2)}
     entries = []
     seen = set()
     for stem, data in files:
@@ -207,6 +210,17 @@ def build_static_directory(directory, files):
         try:
             doc = json.loads(path.read_text(encoding="utf-8-sig"))
             entry = static_menu_entry(stem, doc, data)
+            if on_demand and doc["package_id"] in allowed and "lifecycle" not in doc:
+                raise ValueError("missing lifecycle for on-demand pilot")
+            if "lifecycle" in doc:
+                pid = doc["package_id"]
+                if pid not in allowed:
+                    raise ValueError(f"unsupported lifecycle for {pid}")
+                trigger, code = allowed[pid]
+                if doc["lifecycle"] != {"mode": "on_demand", "triggers": [trigger]}:
+                    raise ValueError(f"invalid lifecycle for {pid}")
+                if on_demand:
+                    entry["trigger"] = code
         except (OSError, KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"{path.name}: {exc}") from exc
         for field, value in (("package_id", doc["package_id"]), ("feature_id", entry["feature_id"]),
@@ -233,7 +247,7 @@ def port_identity(port_path):
     return data[16:48]
 
 
-def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None, *, static_dir=None, font=None):
+def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None, *, static_dir=None, font=None, on_demand=False):
     """Return (bytes, identity). files: ordered [(name, data)].
 
     identity: 32-byte target firmware identity expected by the runtime platform
@@ -255,13 +269,15 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
         if not static or not 52 <= len(font) <= 4 * 1024 * 1024 or font[:4] != b"hif\x01":
             raise ValueError("--font requires --static-gates and a valid HIF file")
         font_digest = hashlib.sha256(font).digest()
+    if on_demand and not static:
+        raise ValueError("--on-demand requires --static-gates")
     if static:
         from module_header import PORTABLE_IDENTITY
         if identity is None or identity == PORTABLE_IDENTITY:
             raise ValueError("--static-gates needs an application identity via --port or --identity")
         if menu_blob is not None or mtimes is not None or mtime_kind != MTIME_NONE:
             raise ValueError("static gates cannot use a legacy menu or mtimes")
-        menu_blob = build_static_directory(static_dir, files)
+        menu_blob = build_static_directory(static_dir, files, on_demand=on_demand)
     if identity is None:
         identities = {identity_of(data) for _, data in files}
         if len(identities) != 1:
@@ -338,7 +354,7 @@ def order(names, first):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--dir", required=True, type=Path, help="directory holding .wlm files (e.g. FENESTRA/PLUGINS)")
     parser.add_argument("--first", default="cfgmenu,dbgbrdg",
                         help="comma-separated module names loaded first")
@@ -354,7 +370,11 @@ def main():
     parser.add_argument("--static-gates", action="store_true",
                         help="build FXBPKG02 from portable WLMs and matching <stem>.manifest.json files")
     parser.add_argument("--font", type=Path, help="embed a Chinese HIF in a static gate package")
+    parser.add_argument("--on-demand", action="store_true",
+                        help="encode validated lifecycle triggers in FXMC02 (requires --static-gates)")
     args = parser.parse_args()
+    if args.on_demand and not args.static_gates:
+        parser.error("--on-demand requires --static-gates")
     if args.static_gates and (args.exclude or args.no_menu_cache or args.mtime_kind != "none"):
         parser.error("--static-gates forbids exclusions, --no-menu-cache and mtimes")
     directory = args.dir.resolve()
@@ -397,7 +417,8 @@ def main():
             menu_count = len(mentries)
     image, used_id = build(files, identity=identity, mtimes=mtimes, mtime_kind=kind,
                            menu_blob=menu_blob, static_dir=directory if args.static_gates else None,
-                           font=args.font.read_bytes() if args.font else None)
+                           font=args.font.read_bytes() if args.font else None,
+                           on_demand=args.on_demand)
     out = args.out or directory / "BOOTPKG.BIN"
     tmp = out.with_suffix(".TMP")
     tmp.write_bytes(image)
