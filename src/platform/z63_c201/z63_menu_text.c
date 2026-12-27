@@ -181,7 +181,15 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li, in
         pos = append_u16(buf, 64u, 0u, li ? u"已載入模組: " : u"已加载插件: ");
         pos = append_u32(buf, 64u, pos, ok_n);
         pos = append_u16(buf, 64u, pos, u"/");
-        (void)append_u32(buf, 64u, pos, catalog ? catalog : count);
+        pos = append_u32(buf, 64u, pos, catalog ? catalog : count);
+        static const uint16_t *const hint[][2] = {
+            {u"", u""}, {u" 检查中", u" 檢查中"}, {u" 请退出菜单", u" 請退出選單"},
+            {u" 待加载", u" 待載入"}, {u" 加载中", u" 載入中"}, {u" 已更新", u" 已更新"},
+            {u" 无变化", u" 無變更"}, {u" 无更新包", u" 無更新包"}, {u" 请稍后重试", u" 請稍後重試"},
+            {u" 需重启", u" 需重啟"}, {u" 更新包无效", u" 更新包無效"}, {u" 更新失败", u" 更新失敗"}
+        };
+        uint32_t status = atomic_load(&fs->update_status);
+        if (status < sizeof(hint) / sizeof(hint[0])) (void)append_u16(buf, 64u, pos, hint[status][li]);
         return;
     }
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
@@ -238,7 +246,7 @@ static int resolve_help_label(uint32_t off, uint32_t li,
     if (off >= 42u && off < 50u)
         return (int)set_out(photo_native[off - 42u], text, bytes);
     static const uint16_t *const builtin_zh[8] = {
-        u"显示当前已加载的插件数量与运行状态。",
+        u"显示插件状态。在扩展功能末行按 OK 更新插件。",
         u"查看并启用或停用存储卡中的各个插件。",
         u"开机时是否自动加载存储卡上的扩展功能。",
         u"允许远程操控菜单、按键、开关与内存探测，平时保持关闭。",
@@ -248,7 +256,7 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"重置启动配置，下次开机恢复正常启动。",
     };
     static const uint16_t *const builtin_tw[8] = {
-        u"顯示目前載入的模組數量與執行狀態。",
+        u"顯示模組狀態。在擴展功能末行按 OK 更新模組。",
         u"檢視並啟用或停用記憶卡中的各個模組。",
         u"開機時是否自動載入記憶卡上的擴展功能。",
         u"允許遠端操控選單、按鍵、開關與記憶體探測，平時請關閉。",

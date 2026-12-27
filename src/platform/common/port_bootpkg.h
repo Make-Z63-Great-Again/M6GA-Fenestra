@@ -88,6 +88,8 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
 /* Reopen the same static package without initiating a new boot or loose discovery. */
 FxResult fx_port_bootpkg_reopen(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer,
                                 const uint8_t expected[FX_BOOTPKG_HEADER_BYTES]);
+/* Explicit request only. UPDATE.BIN never participates in startup or loose discovery. */
+FxResult fx_port_bootpkg_update(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer);
 
 /* Do not advance while any worker still reads the current window. Finish closes
  * the reader without invalidating the last window, including on cancellation. */

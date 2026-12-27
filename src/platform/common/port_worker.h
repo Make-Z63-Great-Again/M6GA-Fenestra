@@ -66,6 +66,7 @@ void fx_port_worker_park(FxPortModuleWorker *, int paused);
 void fx_port_worker_shutdown(FxPortModuleWorker *);
 int fx_port_worker_quiesced(const FxPortModuleWorker *);
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *);
+int fx_port_worker_responded(const FxPortModuleWorker *);
 uint32_t fx_port_worker_error(const FxPortModuleWorker *);
 const char *fx_port_worker_identity(const FxPortModuleWorker *);
 #endif

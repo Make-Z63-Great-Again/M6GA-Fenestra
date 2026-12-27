@@ -452,6 +452,9 @@ static void z63_on_loader_tick(FxPortState *s) {
         fx_z63_module_services_tick();
     }
 #ifdef FX_CARD_PORT_INPUTS
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    if (atomic_load(&fs->update_status)) fx_z63_update_tick(s, fs);
+#endif
     if (fx_z63_demand_loader_tick) fx_z63_demand_loader_tick(s, fs);
     if (fs->boot_log.written != 7u && fs->boot_log.retries < 3u && !fx_startup_service_shutting_down(startup))
         fx_z63_boot_log_tick(s, fs);

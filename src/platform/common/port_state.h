@@ -100,6 +100,11 @@ struct FxPortState {
     } boot_timing;
     FxResult (*startup_read_record)(void *, uint32_t, uint8_t *, uint32_t, uint32_t *);
     uint8_t retained_header[128];
+    /* Loader-owned, immutable until the worker finishes staging. Slot is one-based. */
+    uint32_t update_slot;
+    uint64_t update_started;
+    uint8_t *update_data;
+    FxDiscoveredModule update_entry;
 #endif
 };
 _Static_assert(offsetof(FxPortState, setup) == 0, "Setup descriptor prefix at offset 0");

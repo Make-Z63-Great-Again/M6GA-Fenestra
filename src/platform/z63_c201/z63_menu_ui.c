@@ -238,7 +238,7 @@ int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *profile
     out[n++] = (FxNativeEntry){Z63_TEXT_CAT_FOCUS, Z63_ROW_CAT_FOCUS, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_CAT_FOCUS};
     out[n++] = (FxNativeEntry){Z63_TEXT_CAT_OTHER, Z63_ROW_CAT_OTHER, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_CAT_OTHER};
     out[n++] = (FxNativeEntry){Z63_TEXT_CAT_SYSTEM, Z63_ROW_CAT_SYSTEM, 1u, 0u, (uintptr_t)fx_port_noop, Z63_PAGE_CAT_SYSTEM};
-    out[n++] = (FxNativeEntry){Z63_TEXT_PLUGIN_COUNT, Z63_ROW_STATUS, 0u, 0u, (uintptr_t)fx_port_noop, profile->stay};
+    out[n++] = (FxNativeEntry){Z63_TEXT_PLUGIN_COUNT, Z63_ROW_STATUS, 0u, 0u, (uintptr_t)plugin_update_action, profile->stay};
     *count_out = n;
     return 1;
 }
@@ -506,7 +506,7 @@ uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *page, uint32_t row
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return 0u;
     int master_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
-    if (fx_z63_sys_row_value(s, fs, row_id, enabled)) { *handled = 1; return 0u; }
+    if (fx_z63_sys_row_value(s, fs, page, row_id, enabled)) { *handled = 1; return 0u; }
     if (fx_z63_projection_enabled(fs, page, row_id, enabled)) {
         *handled = 1;
         return 0u;
