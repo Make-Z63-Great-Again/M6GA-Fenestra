@@ -341,7 +341,7 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
     if (!sl->in_use) return (int)set_out(u"", text, bytes);
     if (idx + 1u == fs->pixel_slot) {
         if (sub == Z63_PIXEL_HELP)
-            return (int)set_out(li ? u"開啟後選擇掃描照片。" : u"打开后选择扫描照片。", text, bytes);
+            return (int)set_out(li ? u"開啟後選取掃描照片。" : u"打开后选择扫描照片。", text, bytes);
         if (sub == Z63_PIXEL_TITLE) {
             int state = fx_z63_pixel_pending ? fx_z63_pixel_pending() : 0;
             if (state == 2) {
