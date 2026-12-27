@@ -49,6 +49,7 @@ typedef struct {
     _Atomic uint32_t xmp_aspect;
     _Atomic uint32_t xmp_committed;
     uint8_t xmp_packet[FX_Z63_PHOTO_TOOLS_XMP_MAX];
+    _Atomic uint32_t sdr_queued, sdr_paused, sdr_revoked;
 } PhotoToolsState;
 
 extern PhotoToolsState fx_z63_pt_state;

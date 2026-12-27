@@ -1,7 +1,11 @@
 /* Z6III C2.01 z63.menu v1/v2 self-declared row registry and event queue.
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "native_menus/menu3_registry.h"
 #include "module_services/port_abi/port_nlog_nr.h"
+#include "module_services/port_abi/port_photo_tools.h"
+#pragma weak fx_z63_photo_tools_sdr_input
+#pragma weak fx_z63_photo_tools_sdr_revoke
 #include "fenestra_memory.h"
 
 #define Z63_MENU2_SUPPORTED_PLACES ( \
@@ -34,6 +38,12 @@ static int id_eq(const char *a, const char *b) {
     return 0;
 }
 
+int fx_z63_menu2_sdr_choice(const FxZ63Menu2Slot *sl) {
+    return sl->place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE &&
+           sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count == 2u &&
+           id_eq(sl->id, "phototls.sdr");
+}
+
 static int place_ok(uint32_t place) {
     if (FX_Z63_MENU_PLACE_IS_NATIVE_PAGE(place)) {
         uint32_t group = FX_Z63_MENU_PLACE_PAGE_GROUP(place);
@@ -51,9 +61,11 @@ static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
     FxZ63Menu2State *m = &fs->menu2;
     /* The same owner may immediately register the same ID in this slot. */
     fs->projection.bindings[idx].pages = 0u;
+    if (m->own_title_id == Z63_TEXT_M2_BASE + idx * Z63_TEXT_M2_STRIDE) m->own_title_id = 0u;
     if (m->list_slot_idx == idx) m->list_parent = 0u;
     m->indexed = 0u;
     FxZ63Menu2Slot *sl = &m->slots[idx];
+    if (fx_z63_menu2_sdr_choice(sl) && fx_z63_photo_tools_sdr_input) fx_z63_photo_tools_sdr_input(0);
     if (sl->list_labels) {
         fx_port_release(sl->list_labels);
         sl->list_labels = 0;
@@ -112,6 +124,16 @@ static void menu2_unlock(FxZ63Menu2State *m) {
 }
 
 void fx_z63_menu2_push_event_locked(FxZ63Menu2Slot *slot, uint32_t event, uint32_t value) {
+    /* The switch shows Off immediately, before its WLM issues GATE_SET. */
+    if (!value && slot->place == FX_Z63_MENU_PLACE_CAT_PHOTO &&
+        slot->control == FX_Z63_MENU2_CONTROL_TOGGLE && id_eq(slot->id, "phototls.gate") &&
+        fx_z63_photo_tools_sdr_revoke) fx_z63_photo_tools_sdr_revoke();
+    if (fx_z63_menu2_sdr_choice(slot)) {
+        /* Absolute JPEG/HEIF target, not a count of activations. */
+        if (!slot->visible || !slot->enabled || value > 1u) return;
+        if (fx_z63_photo_tools_sdr_input) fx_z63_photo_tools_sdr_input(1);
+        slot->event_head = slot->event_count = 0u;
+    }
     uint32_t pos = (slot->event_head + slot->event_count) % Z63_MENU2_EVENTS;
     if (slot->event_count == Z63_MENU2_EVENTS)
         slot->event_head = (slot->event_head + 1u) % Z63_MENU2_EVENTS;
@@ -259,19 +281,26 @@ static FxResult menu2_register(FxZ63FeatureState *fs, FxPlatformOwner *owner, ui
         }
     }
     row.id[FX_Z63_MENU2_ID_BYTES - 1u] = '\0';
+    if (id_eq(row.id, "phototls.sdr") && (row.place != FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE ||
+        row.control != FX_Z63_MENU2_CONTROL_CHOICE || row.option_count != 2u || row.value > 1u))
+        return FX_ARGUMENT;
     uint32_t cat_code = fx_z63_gate_lookup_code(0, row.id);
     if (id_eq(row.id, "nlog_nr.level") && (row.place != FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE ||
         row.control != FX_Z63_MENU2_CONTROL_CHOICE || row.option_count != FX_Z63_NLOG_NR_COUNT ||
         row.value >= row.option_count)) return FX_ARGUMENT;
     if (!menu2_lock(&fs->menu2, 200u)) return FX_BUSY;
-    int idx = -1;
+    int idx = -1, fresh = -1, fallback = -1;
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i) {
         if (fs->menu2.slots[i].in_use && id_eq(fs->menu2.slots[i].id, row.id)) {
             menu2_unlock(&fs->menu2);
             return FX_STATE;
         }
-        if (idx < 0 && !fs->menu2.slots[i].in_use) idx = (int)i;
+        if (fs->menu2.slots[i].in_use) continue;
+        if (idx < 0 && id_eq(fs->projection.bindings[i].id, row.id)) idx = (int)i;
+        else if (fresh < 0 && !fs->projection.bindings[i].id[0]) fresh = (int)i;
+        else if (fallback < 0) fallback = (int)i;
     }
+    if (idx < 0) idx = fresh >= 0 ? fresh : fallback;
     if (idx < 0) {
         menu2_unlock(&fs->menu2);
         return FX_BUDGET;
@@ -324,13 +353,24 @@ static FxResult menu2_update(FxZ63FeatureState *fs, uint64_t token,
         menu2_unlock(&fs->menu2);
         return FX_STALE;
     }
-    if ((category(sl->place) && sl->control == FX_Z63_MENU2_CONTROL_TOGGLE && upd.value > 1u) ||
+    const int sdr = fx_z63_menu2_sdr_choice(sl);
+    if (((sdr || (category(sl->place) && sl->control == FX_Z63_MENU2_CONTROL_TOGGLE)) && upd.value > 1u) ||
         (id_eq(sl->id, "nlog_nr.level") && upd.value >= FX_Z63_NLOG_NR_COUNT)) {
         menu2_unlock(&fs->menu2);
         return FX_ARGUMENT;
     }
     if (fx_z63_gate_builtin_row(sl->gate_code)) upd.visible = 0u;
-    if (sl->value == upd.value && sl->visible == !!upd.visible && sl->enabled == !!upd.enabled &&
+    if (sdr) {
+        if (!upd.visible || !upd.enabled) {
+            sl->event_head = sl->event_count = 0u;
+            if (fx_z63_photo_tools_sdr_input) fx_z63_photo_tools_sdr_input(0);
+        } else if (sl->event_count) {
+            upd.value = sl->events[sl->event_head].value; /* newer than this UPDATE */
+        }
+    }
+    /* An SDR acknowledgement can change the displayed format even when
+     * its requested index already matches. Refresh the live page once. */
+    if (!sdr && sl->value == upd.value && sl->visible == !!upd.visible && sl->enabled == !!upd.enabled &&
         !memcmp(sl->options, upd.options, sizeof(sl->options))) {
         menu2_unlock(&fs->menu2);
         return FX_OK;
@@ -438,6 +478,7 @@ static FxResult menu2_call(FxZ63FeatureState *fs, FxPlatformOwner *owner,
                               sl->events[sl->event_head].value, 0u};
         sl->event_head = (sl->event_head + 1u) % Z63_MENU2_EVENTS;
         --sl->event_count;
+        if (fx_z63_menu2_sdr_choice(sl) && fx_z63_photo_tools_sdr_input) fx_z63_photo_tools_sdr_input(0);
         menu2_unlock(&fs->menu2);
         memcpy(a->data, &ev, sizeof(ev));
         a->bytes = (uint32_t)sizeof(ev);
@@ -462,6 +503,9 @@ static FxResult menu2_call(FxZ63FeatureState *fs, FxPlatformOwner *owner,
     return FX_ARGUMENT;
 }
 
+#pragma weak fx_z63_menu3_call
+#pragma weak fx_z63_menu3_detach_token
+
 FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
                               const FxServiceRequest *q, FxServiceReply *a) {
@@ -477,11 +521,14 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
             atomic_store_explicit(&fs->menu2.dirty, 1u, memory_order_release);
             menu2_unlock(&fs->menu2);
         }
+        if (fx_z63_menu3_detach_token) fx_z63_menu3_detach_token(token);
         *cookie = 0u;
         return FX_OK;
     }
     if (op != FX_RESOURCE_CALL || !q || !a || !*cookie || !fs) return FX_STATE;
     uint32_t cmd = (uint32_t)q->arg[2];
+    if ((cmd >> 8) == FX_Z63_MENU3_VERSION)
+        return fx_z63_menu3_call ? fx_z63_menu3_call(owner, token, cmd & 0xffu, q, a) : FX_CAPABILITY;
     if ((cmd >> 8) == FX_Z63_MENU2_VERSION)
         return menu2_call(fs, owner, token, cmd & 0xffu, q, a);
     /* v1 compatibility stub */

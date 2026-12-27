@@ -42,7 +42,10 @@ uint32_t quality, tone;
 uint32_t fx_test_z63_pt_setting_get(uint32_t k) {
     return k == Z63_PT_KEY_QUALITY ? quality : k == Z63_PT_KEY_TONE_MODE ? tone : 0;
 }
-void arm_choice(unsigned ready) { fx_z63_pt_state.sdr_arm = ready ? PT_SDR_ARMED : 0; }
+void arm_choice(unsigned ready) {
+    fx_z63_pt_state.sdr_revoked = 0;
+    fx_z63_pt_state.sdr_arm = ready ? PT_SDR_ARMED : 0;
+}
 unsigned failed(void) { return fx_z63_pt_state.sdr_arm == PT_SDR_FAILED; }
 '''
 

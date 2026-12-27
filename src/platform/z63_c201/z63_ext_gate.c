@@ -3,6 +3,8 @@
 #include "z63_features.h"
 #include "module_services/core/power_status.h"
 #include "module_services/opengate_glue.h"
+#include "module_services/port_abi/port_photo_tools.h"
+#pragma weak fx_z63_photo_tools_sdr_revoke
 #include "../common/port_card_dma.h"
 #include "fenestra_memory.h"
 #if defined(FX_FREESTANDING) && !defined(FX_RAM_TINY)
@@ -436,7 +438,9 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     uint64_t mask_bit = UINT64_C(1) << bit;
     if (on) fs->gate.enabled_mask |= mask_bit;
     else fs->gate.enabled_mask &= ~mask_bit;
-    if (id_code == Z63_FEATURE_CFGMENU || id_code == Z63_FEATURE_NLOG_NR)
+    if (id_code == Z63_FEATURE_PHOTO_TOOLS && !on && fx_z63_photo_tools_sdr_revoke)
+        fx_z63_photo_tools_sdr_revoke();
+    if (id_code == Z63_FEATURE_NLOG_NR)
         atomic_store(&fs->menu2.dirty, 1u);
     if (id_code == Z63_FEATURE_ZH_FONT) {
         if (!on) {
@@ -463,6 +467,7 @@ int fx_z63_gate_restore_factory(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return Z63_GATE_ERR_INVALID;
     if (fx_z63_menu2_reset_gates(fs) != Z63_GATE_OK) return Z63_GATE_ERR_STATE;
+    if (fx_z63_photo_tools_sdr_revoke) fx_z63_photo_tools_sdr_revoke();
     fs->gate.enabled_mask = Z63_GATE_DEFAULT_MASK;
     fs->gate.failed_rollback_mask = 0u;
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);

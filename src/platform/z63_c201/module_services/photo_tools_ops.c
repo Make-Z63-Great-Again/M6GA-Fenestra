@@ -57,6 +57,7 @@ static void pt_xmp_clear(void)
 static void pt_arm_reset_locked(void)
 {
     atomic_store_explicit(&fx_z63_pt_state.sdr_arm, 0u, memory_order_release);
+    fx_z63_pt_state.sdr_paused = 0u;
     atomic_store_explicit(&fx_z63_pt_state.raw_uncropped, 0u, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.selected_custom, 0u, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.wide_stage, 0u, memory_order_release);
@@ -182,13 +183,18 @@ static FxResult pt_op_status(FxServiceReply *reply)
     if (fx_z63_photo_tools_record_busy()) flags |= FX_Z63_PT_F_RECORD_BUSY;
     const uint32_t sdr = FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_PREIMAGE |
                          FX_Z63_PT_F_SDR_WIRED | FX_Z63_PT_F_SDR_PREIMAGE;
-    if ((flags & sdr) == sdr && pt_i_sdr_compressed()) flags |= FX_Z63_PT_F_SDR_COMPRESSED;
+    /* Surface even a complete off/on cycle between two worker polls. The WLM
+     * must acknowledge the hide before it polls this selector again. */
+    if (!atomic_exchange(&fx_z63_pt_state.sdr_revoked, 0u) &&
+        (flags & sdr) == sdr && pt_i_sdr_compressed()) flags |= FX_Z63_PT_F_SDR_CONFIRMED;
     if (fx_z63_pt_state.sdr_arm == PT_SDR_FAILED) flags |= FX_Z63_PT_F_SDR_FAILED;
     st.flags = flags;
     st.stock_area = pt_stock_area();
     st.tone_mode = pt_i_setting_get(Z63_PT_KEY_TONE_MODE);
-    if (!(flags & FX_Z63_PT_F_SDR_COMPRESSED) || st.tone_mode != 0u)
+    if (!(flags & FX_Z63_PT_F_SDR_CONFIRMED) || st.tone_mode != 0u) {
         fx_z63_pt_state.sdr_arm = 0u;
+        fx_z63_pt_state.sdr_paused = 0u;
+    }
     if (st.tone_mode > 1u || tone_before == st.tone_mode + 1u)
         tone_before = 0u;
     st.stock_sdr_heif = 0u;
@@ -204,7 +210,7 @@ static FxResult pt_op_report(const FxServiceRequest *q)
         return FX_ARGUMENT;
     FxZ63PhotoToolsReport r;
     memcpy(&r, q->data, sizeof(r));
-    if (r.reserved)
+    if (r.sdr_ack != ((r.flags & FX_Z63_PT_R_SDR_HEIF) ? FX_Z63_PT_F_SDR_CONFIRMED : 0u))
         return FX_ARGUMENT;
     const uint32_t allowed_flags = FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_RAW_UNCROPPED |
                                    FX_Z63_PT_R_ROUTEB_ACTIVE | FX_Z63_PT_R_WIDE_DIRTY |
@@ -234,9 +240,15 @@ static FxResult pt_op_report(const FxServiceRequest *q)
          !fx_z63_photo_tools_menu_preimage_ok() ||
          !fx_z63_photo_tools_sdr_preimage_ok() || !pt_i_sdr_compressed() ||
          pt_i_setting_get(Z63_PT_KEY_TONE_MODE) != 0u)) return FX_CAPABILITY;
+    /* A later click may already be waiting while the worker finishes the
+     * previous selection. Never commit that obsolete HEIF report. */
+    if ((r.flags & FX_Z63_PT_R_SDR_HEIF) && (fx_z63_pt_state.sdr_queued || fx_z63_pt_state.sdr_revoked))
+        return FX_INTERRUPTED;
     fx_z63_pt_state.report = r;
     atomic_store_explicit(&fx_z63_pt_state.report_valid, 1u, memory_order_release);
     atomic_store_explicit(&fx_z63_pt_state.raw_uncropped, (r.flags & FX_Z63_PT_R_RAW_UNCROPPED) ? 1u : 0u, memory_order_release);
+    fx_z63_pt_state.sdr_paused = (r.flags & (FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY)) ==
+                                 FX_Z63_PT_R_SDR_HEIF;
     if (r.flags & FX_Z63_PT_R_SDR_READY) {
         /* Refreshing geometry must not erase a pending shot or its error. */
         uint64_t off = 0u;
@@ -378,8 +390,11 @@ FxResult pt_i_call(FxPlatformOwner *owner, uint32_t op,
         if (!pt_take()) return FX_BUSY;
         /* Both formats request SDR. Only a subsequent verified REPORT may arm HEIF. */
         fx_z63_pt_state.sdr_arm = 0u;
+        fx_z63_pt_state.sdr_paused = 0u;
         FxResult rc = FX_CAPABILITY;
-        if (fx_z63_photo_tools_admitted() && !fx_z63_photo_tools_record_busy() &&
+        if (fx_z63_pt_state.sdr_queued || fx_z63_pt_state.sdr_revoked)
+            rc = FX_INTERRUPTED;
+        else if (fx_z63_photo_tools_admitted() && !fx_z63_photo_tools_record_busy() &&
             fx_z63_photo_tools_sdr_wired() && fx_z63_photo_tools_sdr_preimage_ok() &&
             fx_z63_photo_tools_menu_preimage_ok() && pt_i_sdr_compressed())
             rc = pt_write_tone(req.value);
@@ -395,8 +410,11 @@ FxResult pt_i_call(FxPlatformOwner *owner, uint32_t op,
     case FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG: {
         if (!pt_take()) return FX_BUSY;
         const FxResult rc = op == FX_Z63_PHOTO_TOOLS_REPORT ? pt_op_report(q) : pt_op_routeb_config(q);
-        if (op == FX_Z63_PHOTO_TOOLS_REPORT && rc != FX_OK)
-            fx_z63_pt_state.sdr_arm = 0u; /* No stale HEIF choice after rejection. */
+        if (op == FX_Z63_PHOTO_TOOLS_REPORT &&
+            (rc != FX_OK || fx_z63_pt_state.sdr_queued || fx_z63_pt_state.sdr_revoked)) {
+            fx_z63_pt_state.sdr_arm = 0u; /* Rejection or a click during publication. */
+            fx_z63_pt_state.sdr_paused = 0u;
+        }
         pt_give();
         return rc;
     }

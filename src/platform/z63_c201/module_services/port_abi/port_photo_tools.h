@@ -43,7 +43,8 @@ enum {
 #define FX_Z63_PT_F_BOOTED              128u
 #define FX_Z63_PT_F_SDR_WIRED           256u
 #define FX_Z63_PT_F_RAW_WIRED           512u /* Full-frame capture, not metadata alone. */
-#define FX_Z63_PT_F_SDR_COMPRESSED      1024u /* Both builders verified and a compressed output selected. */
+/* Retire bit 1024 so a legacy selector cannot use the new menu protocol. */
+#define FX_Z63_PT_F_SDR_CONFIRMED       4096u /* Compressed output and cancellable menu events. */
 #define FX_Z63_PT_F_SDR_FAILED          2048u /* Synchronous encode or copy failed on our latest shot. */
 
 #define FX_Z63_PT_R_SDR_HEIF            1u
@@ -84,7 +85,7 @@ typedef struct {
 } FxZ63PhotoToolsStatus;
 
 typedef struct {
-    uint32_t flags, image_area, selected_custom, wide_stage, wide_failed_stage, reserved;
+    uint32_t flags, image_area, selected_custom, wide_stage, wide_failed_stage, sdr_ack;
 } FxZ63PhotoToolsReport;
 
 typedef struct {
@@ -121,6 +122,11 @@ int fx_z63_photo_tools_menu_preimage_ok(void);
 int fx_z63_photo_tools_sdr_preimage_ok(void);
 int fx_z63_photo_tools_routeb_preimage_ok(void);
 int fx_z63_photo_tools_sdr_wired(void);
+/* Port-local callbacks can revoke a selection, never authorize a capture. */
+void fx_z63_photo_tools_sdr_revoke(void);
+void fx_z63_photo_tools_sdr_input(int queued);
+#define FX_Z63_PT_SDR_PAUSED 2
+int fx_z63_photo_tools_sdr_shown(void);
 uint32_t fx_z63_photo_tools_release_mode(void);
 int fx_z63_photo_tools_record_busy(void);
 const FxZ63PhotoToolsReport *fx_z63_photo_tools_report(void);

@@ -55,7 +55,7 @@ FXI_VN_HIDDEN int fxi_vn_visible(uint32_t parent, unsigned row, int logs);
 FXI_VN_HIDDEN int fxi_vn_stock_fallback(uint32_t parent, unsigned row);
 FXI_VN_HIDDEN int fxi_vn_admit(uint32_t parent, unsigned row, int logs, int grades, int busy);
 FXI_VN_HIDDEN int fxi_vn_custom_page(uint32_t page, int master, int ready, int fault,
-                                   int grades, int logs, int single_row);
+                                   int grades, int logs, int single_row, int m3_active);
 FXI_VN_HIDDEN void fxi_vn_build_list(FxVideoList *v, const FxNativePage *p,
                                      uint32_t own_page, uintptr_t entry, uintptr_t pick);
 FXI_VN_HIDDEN void fxi_vn_bind_moves(FxVideoList *v, int tone, uintptr_t move);

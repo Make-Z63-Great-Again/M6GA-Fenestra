@@ -1,6 +1,8 @@
 /* Z6III C2.01 Chinese UI text resolver (Simplified & Traditional) + About + menu2.
  * Zero .data/.bss: all dynamic buffers live in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "module_services/port_abi/port_photo_tools.h"
+#include "native_menus/menu3_projection.h"
 #include "fenestra_card_payload.h"
 #include "fenestra_startup_ui.h"
 
@@ -14,6 +16,7 @@ extern uint32_t fx_core_loader_version(void);
 
 __attribute__((weak)) extern int fx_z63_af_overlay_menu_text_project(
     int32_t language, int32_t id, const uint16_t **text, uint32_t *bytes);
+#pragma weak fx_z63_m3_proj_resolve_text
 
 static uint32_t u16_len(const uint16_t *s) {
     uint32_t n = 0u;
@@ -127,7 +130,7 @@ static int resolve_base_label(FxPortState *s, uint32_t off, uint32_t li,
     return 0;
 }
 
-static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
+static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li, int summary) {
     uint16_t *buf = fs->status_buf;
     if (atomic_load_explicit(&fs->gate.save_error, memory_order_acquire)) {
         uint32_t pos = append_u16(buf, 64u, 0u, li ? u"狀態: 儲存失敗 r" : u"状态: 保存失败 r");
@@ -169,6 +172,13 @@ static void format_status(FxPortState *s, FxZ63FeatureState *fs, uint32_t li) {
         } else if (ph == FX_OWNER_RUNNING || ph == FX_OWNER_FINISHED) {
             ++ok_n;
         }
+    }
+    if (summary) {
+        pos = append_u16(buf, 64u, 0u, li ? u"已載入模組: " : u"已加载插件: ");
+        pos = append_u32(buf, 64u, pos, ok_n);
+        pos = append_u16(buf, 64u, pos, u"/");
+        (void)append_u32(buf, 64u, pos, count);
+        return;
     }
     for (uint32_t i = 0u; i < Z63_MENU2_SLOTS; ++i)
         if (fs->menu2.slots[i].in_use) ++m2_n;
@@ -262,7 +272,10 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         return (int)set_out(on ? (li ? u"擴展功能 總開關: 開啟" : u"扩展功能 总开关: 开启")
                                : (li ? u"擴展功能 總開關: 關閉" : u"扩展功能 总开关: 关闭"), text, bytes);
     }
-    if (off == 1u) { format_status(s, fs, li); return (int)set_out(fs->status_buf, text, bytes); }
+    if (off == 1u || off == Z63_TEXT_PLUGIN_COUNT - Z63_TEXT_BASE) {
+        format_status(s, fs, li, off != 1u);
+        return (int)set_out(fs->status_buf, text, bytes);
+    }
     if (off == 10u) {
         int m_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
         int d_on = atomic_load_explicit(&fs->gate.dev_mode, memory_order_acquire) != 0u;
@@ -275,6 +288,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     };
     if (li && off >= 2u && off <= 9u)
         return (int)set_out(cat_tw[(off - 2u) & 3u], text, bytes);
+    if (li && off == 26u) return (int)set_out(u"本頁無可用項目", text, bytes);
     if (li && off == 29u) return (int)set_out(u"通用功能", text, bytes);
     if (li && off == 30u) return (int)set_out(u"偵錯功能", text, bytes);
     if (li && off == 31u) return (int)set_out(u"其他功能", text, bytes);
@@ -288,7 +302,7 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
         u"机型: Z6III C2.01", u"只适用于这个机型和固件版本",
         u"许可证: PolyForm NC 1.0.0", u"全文在项目的 LICENSE 文件",
         u"版权: Fenestra contributors", u"与 Nikon、RED 无关，未获其认可",
-        u"无已加载的插件", u"上一页", u"下一页",
+        u"本页暂无项目", u"上一页", u"下一页",
         u"通用功能", u"调试功能", u"其他功能"
     };
     if (off == 14u) {
@@ -305,6 +319,20 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     return resolve_help_label(off, li, text, bytes);
 }
 
+/* Some reduced builds link only the text resolver. */
+#pragma weak fx_z63_photo_tools_sdr_shown
+__attribute__((weak)) extern int fx_z63_menu2_sdr_choice(const FxZ63Menu2Slot *);
+
+/* Keep the requested index for the next click. Render only the confirmed
+ * format, even if a busy UPDATE still has the label from before a pause. */
+static const uint16_t *choice_label(const FxZ63Menu2Slot *sl) {
+    if (!fx_z63_menu2_sdr_choice || !fx_z63_menu2_sdr_choice(sl)) return sl->options[sl->value];
+    const int shown = fx_z63_photo_tools_sdr_shown ? fx_z63_photo_tools_sdr_shown() : 0;
+    if (shown == 1) return u"HEIF";
+    if (shown == FX_Z63_PT_SDR_PAUSED && sl->options[1][4]) return sl->options[1];
+    return sl->options[0];
+}
+
 static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                             const uint16_t **text, uint32_t *bytes) {
     uint32_t idx = (off - Z63_TEXT_M2_OFFSET) / Z63_TEXT_M2_STRIDE;
@@ -319,10 +347,11 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
             (void)append_u16(sl->text_buf, 64u, pos, sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
         } else if ((sl->control == FX_Z63_MENU2_CONTROL_CHOICE ||
+                    sl->control == FX_Z63_MENU2_CONTROL_RADIO ||
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&
-                   sl->option_count > 0u && sl->value < sl->option_count) {
+                   sl->value < sl->option_count && sl->options[sl->value][0]) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
-            (void)append_u16(sl->text_buf, 64u, pos, sl->options[sl->value]);
+            (void)append_u16(sl->text_buf, 64u, pos, choice_label(sl));
         }
         return (int)set_out(sl->text_buf, text, bytes);
     }
@@ -347,6 +376,24 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
     uint32_t off = (uint32_t)id - Z63_TEXT_BASE;
     if (off < Z63_TEXT_M2_OFFSET) return resolve_sys_label(s, fs, off, li, text, bytes);
     if (off < Z63_TEXT_LIST_OFFSET) return resolve_m2_label(fs, off, li, text, bytes);
+    if (off >= Z63_TEXT_VN_OFFSET && off < Z63_TEXT_VN_OFFSET + 3u) {
+        static const uint16_t *const k_vn_zh[3] = {
+            u"S-Log3",
+            u"Log3G10",
+            u"选择 Log 曲线；右键设置 LUT",
+        };
+        static const uint16_t *const k_vn_en[3] = {
+            u"S-Log3",
+            u"Log3G10",
+            u"Pick Log curve; Right for LUT",
+        };
+        return (int)set_out((li ? k_vn_en : k_vn_zh)[off - Z63_TEXT_VN_OFFSET], text, bytes);
+    }
+    if (off >= Z63_TEXT_M3_OFFSET &&
+        off < Z63_TEXT_M3_OFFSET + Z63_M3_RENDER_SLOTS * Z63_TEXT_M3_STRIDE &&
+        fx_z63_m3_proj_resolve_text &&
+        fx_z63_m3_proj_resolve_text(off, li, text, bytes))
+        return 1;
     uint32_t item = off - Z63_TEXT_LIST_OFFSET;
     FxZ63Menu2Slot *sl = &fs->menu2.slots[fs->menu2.list_slot_idx];
     if (sl->in_use && sl->list_labels && item < sl->list_total)

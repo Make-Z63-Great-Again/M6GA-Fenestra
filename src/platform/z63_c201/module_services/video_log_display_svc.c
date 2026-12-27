@@ -196,6 +196,178 @@ void fx_z63_log_display_reset(void)
     atomic_store_explicit(&s_generation, 1u, memory_order_release);
 }
 
+#include "video_color_internal.h"
+#include "../native_menus/video_native_pages.h"
+#include "../native_menus/menu3_registry.h"
+
+/* Native 0x117 Tone Mode callbacks (S-Log3 / Log3G10 beside N-Log). */
+static uint32_t s_vn_text_slog3;
+static uint32_t s_vn_text_log3g10;
+static uint32_t s_vn_text_help;
+
+static int vn_tone_master_on(void *owner)
+{
+    (void)owner;
+    return fx_z63_port_master_on() && video_feature_on(Z63_FEATURE_VIDEO_COLOR_LUT);
+}
+
+static int vn_tone_record_busy(void *owner)
+{
+    (void)owner;
+    return fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE;
+}
+
+static uint32_t vn_tone_get_setting(uint32_t key)
+{
+    uint32_t val = 0u;
+    return fx_z63_tone_state(key, &val, 0) == FX_OK ? val : 0u;
+}
+
+static uint32_t vn_tone_get_file_type(void *owner)
+{
+    (void)owner;
+    return vn_tone_get_setting(FX_Z63_TONE_KEY_FILE_TYPE);
+}
+
+static int vn_tone_logs_mask(void *owner)
+{
+    (void)owner;
+    if (!video_feature_on(Z63_FEATURE_VIDEO_COLOR_LUT))
+        return 0;
+    /* Custom Log rows ride tone 2 only on proven H.265 10-bit path. */
+    return vn_tone_get_setting(FX_Z63_TONE_KEY_FILE_TYPE) == FX_Z63_VIDEO_COLOR_FILE_H265_10
+        ? 0x6 : 0;
+}
+
+static uint32_t vn_tone_logs_current(void *owner)
+{
+    (void)owner;
+    FxZ63VideoColorView view;
+    if (!fx_z63_video_color_ui_view(&view))
+        return 0u;
+    return view.log_type <= FX_Z63_LOG_CURVE_LOG3G10 ? view.log_type : 0u;
+}
+
+static int vn_tone_logs_select(void *owner, uint32_t log_id)
+{
+    (void)owner;
+    if (log_id != FX_Z63_LOG_CURVE_SLOG3 && log_id != FX_Z63_LOG_CURVE_LOG3G10)
+        return 0;
+    return fx_z63_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, log_id);
+}
+
+static int vn_tone_logs_stock_tone(void *owner, uint32_t tone)
+{
+    (void)owner;
+    if (tone > FX_Z63_VIDEO_COLOR_TONE_LOG)
+        return 0;
+    if (tone == FX_Z63_VIDEO_COLOR_TONE_LOG)
+        return fx_z63_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG,
+                                             FX_Z63_LOG_CURVE_NLOG);
+    return fx_z63_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_STOCK, tone);
+}
+
+static uint32_t vn_tone_logs_option_text_id(void *owner, uint32_t option_index)
+{
+    (void)owner;
+    if (option_index == 1u) return s_vn_text_slog3;
+    if (option_index == 2u) return s_vn_text_log3g10;
+    return 0u;
+}
+
+static uint32_t vn_tone_logs_help_text_id(void *owner)
+{
+    (void)owner;
+    return s_vn_text_help;
+}
+
+static int vn_tone_logs_has_own_page(void *owner)
+{
+    (void)owner;
+    return 1;
+}
+
+static int vn_tone_logs_badge_label(void *owner, uint32_t log_id, char *out, uint32_t cap)
+{
+    (void)owner;
+    if (!out || cap < 8u) return 0;
+    if (log_id == FX_Z63_LOG_CURVE_SLOG3) {
+        memcpy(out, "S-Log3", 7u);
+        return 1;
+    }
+    if (log_id == FX_Z63_LOG_CURVE_LOG3G10) {
+        memcpy(out, "Log3G10", 8u);
+        return 1;
+    }
+    return 0;
+}
+
+static void vn_tone_logs_refresh_view(void *owner, uint32_t file_type)
+{
+    (void)owner; (void)file_type;
+    (void)fx_z63_video_color_ui_command(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
+}
+
+__attribute__((weak)) extern void fx_z63_video_native_set_callbacks(
+    const FxZ63VideoNativeCallbacks *cbs);
+__attribute__((weak)) extern void fx_z63_menu3_set_providers(
+    FxZ63Menu3FactsFn facts_fn, FxZ63Menu3GateFn gate_fn);
+__attribute__((weak)) extern uint32_t fx_z63_menu3_get_parent_row(void);
+__attribute__((weak)) extern uint32_t fx_z63_ai_model_peek(int *active);
+
+static int m3_read_facts(FxZ63Menu3Facts *out)
+{
+    if (!out) return 0;
+    memset(out, 0, sizeof(*out));
+    out->master_on = (uint32_t)(fx_z63_port_master_on() != 0);
+    out->recording_active = (uint32_t)(fx_z63_recording_phase() != FX_Z63_RECORDING_IDLE);
+    out->parent_row_id = fx_z63_menu3_get_parent_row ? fx_z63_menu3_get_parent_row() : 0u;
+    out->video_file_type = vn_tone_get_setting(FX_Z63_TONE_KEY_FILE_TYPE);
+    out->video_tone = vn_tone_get_setting(
+        out->video_file_type == FX_Z63_VIDEO_COLOR_FILE_H265_10
+            ? FX_Z63_TONE_KEY_TONE_H265 : FX_Z63_TONE_KEY_TONE_PRORES);
+    if (fx_z63_ai_model_peek)
+        out->af_subject = fx_z63_ai_model_peek(0);
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    out->locale = *(const volatile uint32_t *)(uintptr_t)Z63_C201_LOCALE_ADDR;
+#endif
+    return 1;
+}
+
+static int m3_read_gate(uint32_t code)
+{
+    return video_feature_on(code);
+}
+
+void fx_z63_video_color_bind_native(uint32_t text_slog3, uint32_t text_log3g10,
+                                    uint32_t text_help)
+{
+    if (fx_z63_menu3_set_providers)
+        fx_z63_menu3_set_providers(m3_read_facts, m3_read_gate);
+    if (!fx_z63_video_native_set_callbacks)
+        return;
+    s_vn_text_slog3 = text_slog3;
+    s_vn_text_log3g10 = text_log3g10;
+    s_vn_text_help = text_help;
+    FxZ63VideoNativeCallbacks cbs;
+    memset(&cbs, 0, sizeof(cbs));
+    cbs.is_master_on = vn_tone_master_on;
+    cbs.is_record_busy = vn_tone_record_busy;
+    cbs.get_setting = vn_tone_get_setting;
+    cbs.get_file_type = vn_tone_get_file_type;
+    cbs.logs_mask = vn_tone_logs_mask;
+    cbs.logs_current = vn_tone_logs_current;
+    cbs.logs_select = vn_tone_logs_select;
+    cbs.logs_stock_tone = vn_tone_logs_stock_tone;
+    cbs.logs_option_text_id = vn_tone_logs_option_text_id;
+    cbs.logs_help_text_id = vn_tone_logs_help_text_id;
+    cbs.logs_has_own_page = vn_tone_logs_has_own_page;
+    cbs.logs_badge_label = vn_tone_logs_badge_label;
+    cbs.logs_refresh_view = vn_tone_logs_refresh_view;
+    cbs.own_page_id = Z63_VN_OWN_PAGE_DEFAULT;
+    fx_z63_video_native_set_callbacks(&cbs);
+}
+
 const FxZ63ModuleService fx_z63_video_log_display_service = {
     .call = log_display_call,
     .stop = log_display_stop,
