@@ -11,6 +11,11 @@
 #define RWHQ_FW_ROW_BYTES 36u
 #define RWHQ_FW_RATE_OFFSET 0x1Cu        /* target rate in the row, bit/s */
 
+/* Only this selector caller passes its copy to the encoder configuration builder. */
+#define RWHQ_FW_ENCODER_CALL 0x402FD5ACull
+#define RWHQ_FW_ENCODER_CALL_WORD 0x97FFFA2Eu
+#define RWHQ_FW_ENCODER_CALL_RETURN (RWHQ_FW_ENCODER_CALL + 4u)
+
 /* The patched place, only used by the route files (接入点.json, hooks.json):
  *   0x402FBFCC  0x144CFD7D  B 0x4163B5C0   last instruction of the row selector
  * PC [high]: x0 = caller's buffer, x1 = row in RWHQ_FW_TABLE, length 36, stack

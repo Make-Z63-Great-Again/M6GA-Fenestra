@@ -20,6 +20,11 @@ HARNESS = r'''
 #include "src/platform/z63_c201/z63_features.h"
 #include "fenestra_resources.h"
 
+#include "src/platform/z63_c201/module_services/core/power_status.h"
+static PowerReading battery;
+static int ready = 1;
+int fx_z63_app_ready(void) { return ready; }
+void power_status_read(PowerReading *p) { *p = battery; }
 static FxPortState g_port;
 static FxZ63FeatureState g_fs;
 static FxPtp g_ptp;
@@ -27,14 +32,19 @@ static int g_font_detached;
 static int g_linux_revoked;
 static int g_ptp_enabled;
 static int32_t g_open_fd = -1;
+static char last_path[80];
 _Atomic uint32_t fx_port_media_lost;
 static uint8_t g_mock_file[64];
 static uint32_t g_mock_file_len;
 static int g_fail_save;
 
+uint32_t test_card_dir_open(const char *p, int32_t *fd) { (void)p; (void)fd; return 1u; }
+uint32_t test_card_dir_close(int32_t fd) { (void)fd; return 1u; }
 static int32_t mock_open(const char *p, uint32_t f, uint32_t a) {
     (void)f; (void)a;
+    snprintf(last_path, sizeof(last_path), "%s", p);
     if (p && strstr(p, "GATE.NEW")) return g_fail_save ? -1 : 42;
+    if (p && strstr(p, "TEST")) return 43;
     if (p && strstr(p, "GATE.CFG") && g_mock_file_len) return 41;
     return -1;
 }
@@ -67,8 +77,6 @@ void fx_z63_font_detach(FxPortState *s) { (void)s; g_font_detached = 1; }
 void fx_z63_module_services_stop_all(void) {}
 int fx_z63_opengate_can_toggle(void) { return 1; }
 void fx_z63_module_services_tick(void) {}
-int fx_z63_app_ready(void) { return 1; }
-int power_status_refuses(uint32_t kind) { (void)kind; return 0; }
 
 /* Satisfy FX_PORT_CARD_* indirect calls by overriding pointers in host test via wrapper macros. */
 #define MOCK_IO_DEFINED 1
@@ -154,8 +162,10 @@ static void test_gate(void) {
     memset(&g_fs, 0, sizeof(g_fs));
     g_port.feature_state = &g_fs;
     fx_z63_gate_init(&g_fs);
+    assert(fx_z63_gate_safe_format(&g_port, 1));
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STATE);
     fx_z63_gate_boot_from_card(&g_port);
-    assert(!atomic_load(&g_port.safe_format_off));
+    assert(fx_z63_gate_safe_format(&g_port, 0));
 
     uint8_t rec[Z63_GATE_RECORD_BYTES];
     assert(fx_z63_gate_record_encode(1, Z63_GATE_DEFAULT_MASK | Z63_GATE_VOLATILE_DEV_MASK, rec) == Z63_GATE_OK);
@@ -225,7 +235,7 @@ static void test_gate(void) {
     uint64_t cookie = 1u;
     q.arg[2] = FX_Z63_GATE_GET; q.bytes = sizeof(req); memcpy(q.data, &req, sizeof(req));
     assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &q, &a) == FX_OK);
-    assert(a.value[0] == 1u && !a.value[1] && !atomic_load(&g_port.safe_format_off));
+    assert(a.value[0] == 1u && !a.value[1] && fx_z63_gate_safe_format(&g_port, 0));
 
     /* Dev mode strictly gated on master_on (3B) */
     assert(fx_z63_gate_set_dev_mode(&g_port, 1) == Z63_GATE_ERR_GATED);
@@ -243,22 +253,30 @@ static void test_gate(void) {
     assert(fx_z63_gate_get_feature(&g_fs, 39u) && fx_z63_gate_get_feature(&g_fs, 40u));
     assert(fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_CFGMENU));
     q.arg[2] = FX_Z63_GATE_SET;
+    req.value = 2u;
+    memcpy(q.data, &req, sizeof(req));
+    assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &q, &a) == FX_ARGUMENT);
+    req.value = 0u;
+    memcpy(q.data, &req, sizeof(req));
     assert(fx_z63_gate_resource(0, FX_RESOURCE_CALL, 0, 0, 0, &cookie, &q, &a) == FX_OK);
-    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code) && atomic_load(&g_port.safe_format_off));
-    /* Force a stale cached bit. GET and persistence must agree with the interceptor. */
-    g_fs.gate.enabled_mask |= Z63_GATE_BIT_SAFE_FORMAT;
+    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code) && !fx_z63_gate_safe_format(&g_port, 0));
+    assert(fx_z63_gate_safe_format(&g_port, 1));
+    assert(!fx_z63_gate_safe_format(&g_port, 1));
+    atomic_store(&g_fs.gate.saving, 1u);
+    assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE);
+    atomic_store(&g_fs.gate.saving, 0u);
     assert(!fx_z63_gate_get_feature(&g_fs, req.id_code));
     g_fail_save = 1;
     assert(fx_z63_gate_save_to_card(&g_port) == Z63_GATE_ERR_STORE);
     assert(atomic_load(&g_fs.gate.dirty) && atomic_load(&g_fs.gate.save_error));
-    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code) && atomic_load(&g_port.safe_format_off));
+    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code) && !fx_z63_gate_safe_format(&g_port, 0));
     g_fail_save = 0;
     assert(!fx_z63_gate_save_to_card(&g_port));
     fx_z63_gate_init(&g_fs);
     fx_z63_gate_boot_from_card(&g_port);
-    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code) && atomic_load(&g_port.safe_format_off));
+    assert(!fx_z63_gate_get_feature(&g_fs, req.id_code) && !fx_z63_gate_safe_format(&g_port, 0));
     assert(!fx_z63_gate_restore_factory(&g_port));
-    assert(fx_z63_gate_get_feature(&g_fs, req.id_code) && !atomic_load(&g_port.safe_format_off));
+    assert(fx_z63_gate_get_feature(&g_fs, req.id_code) && fx_z63_gate_safe_format(&g_port, 0));
     assert(g_fs.gate.enabled_mask == Z63_GATE_DEFAULT_MASK);
 }
 
@@ -292,6 +310,14 @@ static void test_menu2(void) {
     uint32_t handle = (uint32_t)a.value[0];
     assert(handle == 1u);
     assert(g_fs.menu2.slots[0].place == FX_Z63_MENU_PLACE_NATIVE_SETUP);
+    uint32_t dyn = fx_z63_gate_lookup_code(&g_fs, row.id);
+    uint64_t before = g_fs.gate.enabled_mask;
+    assert(dyn >= Z63_MENU2_GATE_BASE && !fx_z63_gate_get_feature(&g_fs, dyn));
+    assert(!fx_z63_gate_set_feature(&g_port, dyn, 1));
+    assert(fx_z63_gate_get_feature(&g_fs, dyn) && g_fs.gate.enabled_mask == before);
+    assert(!fx_z63_gate_restore_factory(&g_port));
+    assert(!fx_z63_gate_get_feature(&g_fs, dyn));
+    assert(!fx_z63_gate_set_feature(&g_port, dyn, 1));
     assert(fx_z63_menu2_place_slots(&g_fs, FX_Z63_MENU_PLACE_CAT_SYSTEM,
                                     (FxZ63Menu2Slot *[4]){0}, 4u) == 0u);
     FxZ63Menu2Slot *setup_check[4];
@@ -396,6 +422,38 @@ static void test_menu2(void) {
     /* DETACH cleans up slots & frees list buffer */
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, &own, 99u, &cookie, 0, 0) == FX_OK);
     assert(!g_fs.menu2.slots[0].in_use && !g_fs.menu2.slots[0].list_labels);
+    assert(!fx_z63_gate_get_feature(&g_fs, dyn));
+    assert(fx_z63_gate_set_feature(&g_port, dyn, 1) == Z63_GATE_ERR_NOT_FOUND);
+    assert(!fx_z63_gate_lookup_code(&g_fs, "lang_switch"));
+}
+
+static void test_power(void) {
+    const char *media = "B:\\DCIM\\TEST.NEF", *cfg = "A:\\fenestra\\TEST.CFG";
+    FxServiceRequest q = {0}; FxServiceReply a = {0};
+    PortPowerFloor floor = {20u, 0u};
+    q.bytes = sizeof(floor); memcpy(q.data, &floor, sizeof(floor));
+    battery = (PowerReading){PORT_POWER_BATTERY, 19u, 0u};
+    assert(!power_status_attach(91u));
+    assert(!power_status_call(91u, PORT_POWER_FLOOR, &q, &a));
+    ready = 0;
+    assert(fx_z63_plugin_card_open(media, 0u, 0u) < 0);
+    ready = 1;
+    assert(fx_z63_plugin_card_open(media, 0u, 0u) == 43);
+    assert(fx_z63_plugin_card_open(media, 0x101u, 0u) < 0);
+    assert(fx_z63_plugin_card_open(media, 0x102u, 0u) < 0);
+    assert(fx_z63_plugin_card_open("A:\\FENESTRAx\\TEST", 0x301u, 0u) < 0);
+    assert(fx_z63_plugin_card_open(cfg, 0x301u, 0u) == 43);
+    battery.percent = 20u;
+    assert(fx_z63_plugin_card_open(media, 0x301u, 0u) == 43);
+    battery.exhausted = 1u;
+    assert(fx_z63_plugin_card_open(cfg, 0x301u, 0u) < 0);
+    battery.source = PORT_POWER_EXTERNAL;
+    assert(fx_z63_plugin_card_open(media, 0x101u, 0u) == 43);
+    battery.source = PORT_POWER_UNKNOWN;
+    assert(fx_z63_plugin_card_open(media, 0x101u, 0u) == 43);
+    power_status_detach(91u);
+    battery.source = PORT_POWER_BATTERY;
+    assert(fx_z63_plugin_card_open(media, 0x101u, 0u) == 43);
 }
 
 static void test_file_and_callbacks(void) {
@@ -428,11 +486,22 @@ static void test_file_and_callbacks(void) {
     assert(fx_z63_callback_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_OK);
     assert(atomic_load(&g_fs.callbacks[0].ack_seq) == 7u);
 
+    FxZ63CardConfigRecord rec = {.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN};
+    q.arg[2] = FX_Z63_CARD_CONFIG_READ; q.bytes = sizeof(rec); memcpy(q.data, &rec, sizeof(rec));
+    memcpy(g_port.boot_rows[4].id, "batguard", 9u);
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_EMPTY);
+    assert(strstr(last_path, "\\FENESTRA\\P_BATGUARD.CFG"));
+    own.owner = 1u;
+    memcpy(g_port.boot_rows[0].id, "BATGUARD", 9u);
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_EMPTY);
+    assert(strstr(last_path, "\\FENESTRA\\P_BATGUARD.CFG"));
+    memcpy(g_port.boot_rows[0].id, "../BAD", 7u);
+    assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cookie, &q, &a) == FX_ARGUMENT);
     uint64_t cfg_cookie = 0u, file_cookie = 0u;
     assert(fx_z63_card_config_resource(0, FX_RESOURCE_ATTACH, 0, &own, 1u, &cfg_cookie, 0, 0) == FX_OK);
     assert(fx_z63_file_resource(0, FX_RESOURCE_ATTACH, 0, &own, 1u, &file_cookie, 0, 0) == FX_OK);
     fx_port_media_lost = 1u;
-    FxZ63CardConfigRecord rec = {.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN};
+    rec.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN;
     q.arg[2] = FX_Z63_CARD_CONFIG_READ; q.bytes = sizeof(rec); memcpy(q.data, &rec, sizeof(rec));
     assert(fx_z63_card_config_resource(0, FX_RESOURCE_CALL, 0, &own, 1u, &cfg_cookie, &q, &a) == FX_INTERRUPTED);
     FxFileRequest file = {.handle = 1u, .bytes = 4u};
@@ -448,6 +517,7 @@ static void test_file_and_callbacks(void) {
 int main(void) {
     test_gate();
     test_menu2();
+    test_power();
     test_file_and_callbacks();
     printf("Z63 MILESTONE 2 HOST TESTS PASS\n");
     return 0;
@@ -476,6 +546,7 @@ class Z63Milestone2HostTests(unittest.TestCase):
                 str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/power_status.c'),
                 '-o', str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)
@@ -673,6 +744,10 @@ int main(void) {
         assert(u16_contains_ascii(txt, i == 0u ? "Q: A" : i == 1u ? "Q: B" : "Q: C"));
     }
 
+    /* Without af_overlay linked, out-of-range text IDs still resolve to 0. */
+    txt = 0; bytes = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS + 10u), &txt, &bytes) == 0);
+
     printf("Z63 MENU2 CONCURRENCY & STATUS DIAG PASS\n");
     return 0;
 }
@@ -695,6 +770,88 @@ int main(void) {
                 str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_menu_text.c'),
                 str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/power_status.c'),
+                '-o', str(exe),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'test failed:\n{run.stdout}\n{run.stderr}')
+            self.assertIn('PASS', run.stdout)
+
+    def test_af_overlay_text_lookup_dispatch(self) -> None:
+        cc = shutil.which('clang') or shutil.which('gcc') or shutil.which('cc')
+        if not cc:
+            self.skipTest('no C compiler')
+        extra = r'''
+static int g_af_text_calls;
+static int g_af_last_lang;
+static int g_af_last_id;
+static const uint16_t k_af_stub[] = u"AF_STUB";
+static const int32_t k_af_id = (int32_t)(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS + 10u);
+static const int32_t k_af_gap_id = (int32_t)(Z63_TEXT_BASE + 58u);
+static FxStartupService g_startup;
+FxStartupService *fx_port_core_startup(FxPortState *s) { (void)s; return &g_startup; }
+uint32_t fx_core_loader_version(void) { return 0u; }
+uint32_t fx_port_worker_phase(const FxPortModuleWorker *w) { (void)w; return 0u; }
+uint32_t fx_port_worker_error(const FxPortModuleWorker *w) { (void)w; return 0u; }
+int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { return mock_open(p, f, a); }
+uint32_t test_card_unlink(const char *p) { return mock_unlink(p); }
+uint32_t test_card_rename(const char *a, const char *b) { return mock_rename(a, b); }
+uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *done) { return mock_read(fd, buf, n, done); }
+uint32_t test_card_write(int32_t fd, const void *buf, uint32_t n, uint32_t *done, void *x) { return mock_write(fd, buf, n, done, x); }
+uint32_t test_card_close(int32_t fd) { return mock_close(fd); }
+int fx_z63_af_overlay_menu_text_project(int32_t language, int32_t id,
+                                        const uint16_t **text, uint32_t *bytes) {
+    ++g_af_text_calls;
+    g_af_last_lang = language;
+    g_af_last_id = id;
+    if (id == k_af_id || id == k_af_gap_id) {
+        *text = k_af_stub;
+        *bytes = sizeof(k_af_stub) - sizeof(k_af_stub[0]);
+        return 1;
+    }
+    return 0;
+}
+int main(void) {
+    memset(&g_port, 0, sizeof(g_port));
+    memset(&g_fs, 0, sizeof(g_fs));
+    g_port.feature_state = &g_fs;
+    const uint16_t *txt = 0;
+    uint32_t bytes = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 9, k_af_id, &txt, &bytes) == 1);
+    assert(g_af_text_calls == 1 && g_af_last_lang == 9 && g_af_last_id == k_af_id);
+    assert(txt == k_af_stub && bytes == 14u);
+    txt = 0; bytes = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 0, k_af_gap_id, &txt, &bytes) == 1);
+    assert(g_af_text_calls == 2 && g_af_last_lang == 0 && g_af_last_id == k_af_gap_id);
+    assert(txt == k_af_stub && bytes == 14u);
+    txt = 0; bytes = 0u;
+    assert(fx_z63_lookup_text_lang(&g_port, 0, k_af_id + 5, &txt, &bytes) == 0);
+    assert(g_af_text_calls == 3 && g_af_last_lang == 0 && g_af_last_id == k_af_id + 5);
+    printf("AF OVERLAY TEXT LOOKUP DISPATCH PASS\n");
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / 'platform_port_profile.h').write_text(STUB_PROFILE, encoding='utf-8')
+            src = tdir / 'af_text_dispatch.c'
+            src.write_text(HARNESS + extra, encoding='utf-8')
+            exe = tdir / ('af_text_dispatch.exe' if os.name == 'nt' else 'af_text_dispatch')
+            cmd = [
+                cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Wno-unused-function',
+                *(['-pthread'] if os.name != 'nt' else []),
+                *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
+                f'-I{tdir}', f'-I{ROOT}', f'-I{ROOT / "include"}',
+                f'-I{ROOT / "src/platform/common"}',
+                str(src),
+                str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_ext_gate.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_menu_svc.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_menu_text.c'),
+                str(ROOT / 'src/platform/z63_c201/z63_core_svcs.c'),
+                str(ROOT / 'src/platform/z63_c201/module_services/core/power_status.c'),
                 '-o', str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)

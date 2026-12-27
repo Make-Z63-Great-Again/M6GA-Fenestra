@@ -2,6 +2,7 @@
 #include "af_firmware.h"
 #include "ms_addrs.h"
 #include "af_subjects.h"
+#include <stdatomic.h>
 
 enum {
     ENTRIES = 6, ENTRY = 0x1a0, FRAME = 8, IMAGE = 0xd0, PITCH = 0x28, WIDTH = 0x36,
@@ -33,7 +34,7 @@ static uint64_t seen(uint64_t at) {
     return 0u;
 }
 
-int fx_subjects_image(uint32_t frame, FxSubjectsImage *o) {
+static int image_info(uint32_t frame, FxSubjectsImage *o, int pixels) {
     uint32_t i;
     if (!newest(&i)) return 0;
     const volatile uint8_t *e = entry(i);
@@ -48,11 +49,16 @@ int fx_subjects_image(uint32_t frame, FxSubjectsImage *o) {
     if (o->width < SIDE_MIN || o->height < SIDE_MIN || o->width > SIDE_MAX ||
         o->height > SIDE_MAX || o->pitch < o->width || o->pitch > 4 * SIDE_MAX)
         return 0;
+    if (!pixels) return af_word(e, FRAME) == o->frame;
     const uint64_t at = seen(*(const volatile uint64_t *)(const volatile void *)(d + PLANE));
     const uint64_t bytes = (uint64_t)(uint32_t)(o->pitch * o->height);
     o->luma = fw_view(at, bytes);
     if (o->luma) fw_flush(at, bytes);
     return 1;
+}
+
+int fx_subjects_image(uint32_t frame, FxSubjectsImage *o) {
+    return image_info(frame, o, 1);
 }
 
 int fx_subjects_image_same(const FxSubjectsImage *i) {
@@ -74,7 +80,8 @@ int fx_subjects_state(SubjectsLook *l) {
     const volatile uint8_t *t = af_subjects(af_pointer(Z63_AF_TABLE_ADDR));
     if (!t) return 0;
     FxSubjectsImage image;
-    if (fx_subjects_image(0u, &image)) {
+    /* A LOOK never reads luma. Only AREA needs to map and flush that plane. */
+    if (image_info(0u, &image, 0)) {
         l->frame = image.frame; l->width = image.width; l->height = image.height;
     }
     l->total = af_word(t, AF_COUNT_AT);
@@ -113,4 +120,44 @@ int fx_subjects_next(uint32_t *at, Subject *s) {
     return 0;
 }
 
-const FxZ63ModuleService fx_z63_subjects_service = {.call = fx_subjects_call, .stop = fx_subjects_stop};
+/* Serialize admission only. A slow pixel copy must not block LOOK or detach. */
+typedef struct { _Atomic uint64_t token, identity; } Reader;
+static Reader readers[2];
+static atomic_flag readers_lock = ATOMIC_FLAG_INIT;
+
+static void stop_readers(void) {
+    for (unsigned i = 0; i < sizeof readers / sizeof *readers; ++i) readers[i].token = 0;
+    fx_subjects_stop();
+}
+
+static FxResult shared(uint32_t op, FxPlatformOwner *owner, uint64_t token,
+                       const FxServiceRequest *q, FxServiceReply *a) {
+    if (!owner || !token || (op == FX_RESOURCE_CALL && (!q || !a))) return FX_ARGUMENT;
+    const uint64_t id = (uint64_t)owner->owner << 32 | owner->generation;
+    const int detach = op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC;
+    if (!detach && op != FX_RESOURCE_ATTACH && op != FX_RESOURCE_CALL) return FX_ARGUMENT;
+    if (op == FX_RESOURCE_ATTACH && atomic_flag_test_and_set(&readers_lock)) return FX_BUSY;
+    Reader *found = 0, *empty = 0;
+    for (unsigned i = 0; i < sizeof readers / sizeof *readers; ++i) {
+        const uint64_t current = readers[i].token;
+        if (current == token) found = &readers[i];
+        if (!current) empty = &readers[i];
+    }
+    if (op == FX_RESOURCE_ATTACH) {
+        FxResult rc = FX_OK;
+        if (found) rc = found->identity == id ? FX_OK : FX_STALE;
+        else if (!empty) rc = FX_BUSY;
+        else { empty->identity = id; empty->token = token; }
+        atomic_flag_clear(&readers_lock);
+        return rc;
+    }
+    if (!found) return detach ? FX_OK : FX_STALE;
+    if (found->identity != id || found->token != token) return FX_STALE;
+    if (detach) {
+        atomic_compare_exchange_strong(&found->token, &token, 0u);
+        return FX_OK;
+    }
+    return fx_subjects_call(owner, (uint32_t)q->arg[2], q, a);
+}
+
+const FxZ63ModuleService fx_z63_subjects_service = {.shared = shared, .stop = stop_readers};

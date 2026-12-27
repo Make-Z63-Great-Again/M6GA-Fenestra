@@ -23,9 +23,8 @@ static uint32_t grade_reason;
 /* A detached selection can outlive its take until the next idle service tick. */
 int rwpr_port_can_start(void)
 {
-    const uint32_t phase = fx_z63_recording_phase();
-    return (phase == FX_Z63_RECORDING_PREPARE || phase == FX_Z63_RECORDING_ACTIVE) &&
-           !atomic_load_explicit(&grade_closing, memory_order_acquire) && fx_z63_service_master_allowed();
+    return fx_z63_recording_preset_session() && !atomic_load_explicit(&grade_closing, memory_order_acquire) &&
+           fx_z63_service_master_allowed();
 }
 
 static void finish_closing(void)
@@ -90,10 +89,10 @@ static FxResult grade_call(FxPlatformOwner *owner, uint32_t op, const FxServiceR
     const RwprWriterState state = rwpr_writer_state();
     if (state.ready && result == FX_OK) grade_reason = 0u;
     if (!state.ready && !grade_reason) grade_reason = (uint32_t)rwpr_writer_precheck();
+    const FxZ63RecordingSnapshot take = fx_z63_recording_snapshot();
     const ProresGradeStatus status = {
         .grade = state.grade, .ready = state.ready, .active = state.active,
-        .reason = grade_reason, .recording = fx_z63_recording_phase(),
-        .recordings = fx_z63_recording_session()
+        .reason = grade_reason, .recording = take.phase, .recordings = take.session
     };
     memcpy(a->data, &status, sizeof status);
     a->bytes = (uint32_t)sizeof status;

@@ -29,17 +29,14 @@ HARNESS = r'''
 
 #include "services.h"
 #include "gyro_addrs.h"
-#include "core/power_status.h"
 #include "port_gyro.h"
+#include "core/power_status.h"
+static int low;
+int power_status_refuses(uint32_t kind) { assert(kind == POWER_WRITE_FILE); return low; }
 
 /* External symbols exported by gyro.c */
 extern const FxZ63ModuleService fx_z63_gyro_service;
 extern void fx_z63_gyro_tick(void);
-extern void fx_z63_gyro_init(void);
-extern void fx_z63_gyro_mark_app_ready(void);
-extern void fx_z63_gyro_set_enabled(int on);
-extern int fx_z63_gyro_route_set(int on);
-extern int fx_z63_gyro_set_video_fps(uint32_t fps_num, uint32_t fps_den);
 extern uint64_t fx_z63_gyro_evr_hook(uint64_t evr_obj);
 extern void fx_z63_gyro_note_video_open(const char *path, int created);
 extern void fx_z63_gyro_debug_snapshot(uint32_t out[16]);
@@ -59,13 +56,23 @@ static int32_t g_last_closed_fd = -1;
 static char g_last_path[128], g_last_from[128], g_last_to[128];
 static uint8_t g_last_written[760];
 static uint32_t g_last_written_len = 0u;
-static int g_master_on = 1;
-static int low;
-int power_status_refuses(uint32_t kind) { assert(kind == POWER_WRITE_FILE); return low; }
+static int g_master_on = 1, g_ready, g_gate, g_alloc_ok;
+static uint32_t g_create_word = 0x14000010u;
+static int g_alloc_calls, g_short_write, g_stop_during_write;
+int fx_z63_app_ready(void) { return g_ready; }
+int fx_test_video_gate(uint32_t id) { assert(id == 5u); return g_gate; }
+void *fx_test_gyro_alloc(uint32_t bytes) {
+    static _Alignas(8) uint8_t store[4096u * 24u];
+    assert(g_master_on && g_ready && g_gate && bytes == sizeof(store));
+    ++g_alloc_calls;
+    return g_alloc_ok ? store : NULL;
+}
 
 int fx_z63_port_master_on(void) { return g_master_on; }
 uint64_t fx_test_ticks(void) { return g_ticks; }
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
+    if (at == Z63_GYRO_CREATE_SITE && bytes == 4u)
+        return (const volatile uint8_t *)&g_create_word;
     if (at == Z63_GYRO_ROUTE_SITE && bytes == 4u)
         return (const volatile uint8_t *)&g_route_word;
     if (at == Z63_GYRO_MOVIE_STATE_ADDR && bytes == 4u)
@@ -81,29 +88,39 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
 
 int32_t fx_test_gyro_open(const char *p, uint32_t f, uint32_t a) {
     (void)f; (void)a;
+    assert(g_ready);
     ++g_open_calls;
     strncpy(g_last_path, p, sizeof(g_last_path) - 1u);
     return 7;
 }
 uint32_t fx_test_gyro_write(int32_t fd, const void *d, uint32_t n, uint32_t *done) {
     assert(fd == 7);
+    assert(g_ready);
     ++g_write_calls;
+    if (g_stop_during_write) {
+        int before = g_close_calls;
+        fx_z63_gyro_service.stop();
+        assert(g_close_calls == before);
+    }
     memcpy(g_last_written, d, n);
     g_last_written_len = n;
-    *done = n;
+    *done = g_short_write ? n - 1u : n;
     return 0u;
 }
 uint32_t fx_test_gyro_close(int32_t fd) {
+    assert(g_ready);
     ++g_close_calls;
     g_last_closed_fd = fd;
     return 0u;
 }
 uint32_t fx_test_gyro_remove(const char *p) {
+    assert(g_ready);
     ++g_remove_calls;
     strncpy(g_last_path, p, sizeof(g_last_path) - 1u);
     return 0u;
 }
 uint32_t fx_test_gyro_rename(const char *from, const char *to) {
+    assert(g_ready);
     ++g_rename_calls;
     strncpy(g_last_from, from, sizeof(g_last_from) - 1u);
     strncpy(g_last_to, to, sizeof(g_last_to) - 1u);
@@ -147,21 +164,37 @@ int main(void) {
     assert(sizeof(FxZ63GyroClipMeta) == 88u);
     assert(sizeof(FxZ63GyroRateConfig) == 24u);
 
-    /* 2. Init + attach capability and single-lease checks */
-    fx_z63_gyro_init();
+    /* Only ATTACH can start a capture, including the very first lease. */
+    uint32_t snap[16];
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &no_cap, 10u, 0, 0) == FX_CAPABILITY);
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_CAPABILITY);
+    own.capabilities |= FX_SDK_FILES;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_INTERRUPTED);
+    g_ready = 1;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_INTERRUPTED);
+    g_gate = 1; g_master_on = 0;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_INTERRUPTED);
+    g_master_on = 1;
+    g_route_word = Z63_GYRO_ROUTE_STOCK;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_CAPABILITY);
+    g_route_word = 0x14000010u;
+    g_create_word = Z63_GYRO_CREATE_STOCK;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_CAPABILITY);
+    assert(!g_alloc_calls && !g_open_calls);
+    g_create_word = g_route_word;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_BUDGET);
+    fx_z63_gyro_debug_snapshot(snap);
+    assert(!snap[0] && !snap[1] && !snap[2] && !snap[3]);
+    g_alloc_ok = 1;
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_OK);
+    fx_z63_gyro_debug_snapshot(snap);
+    assert(snap[0] && snap[1] && snap[2] && snap[3] && g_alloc_calls == 2);
     assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 12u, 0, 0) == FX_BUSY);
     assert(call_gyro(&own, 99u, FX_Z63_GYRO_STATUS, 0, 0u, &a) == FX_STALE);
-
-    /* 3. Route fails closed when stock word is present or before APP_READY */
-    assert(fx_z63_gyro_route_set(1) == -1);
-    fx_z63_gyro_mark_app_ready();
-    g_route_word = Z63_GYRO_ROUTE_STOCK;
-    fx_z63_gyro_set_enabled(1);
-    assert(fx_z63_gyro_route_set(1) == -1);
-    g_route_word = 0x14000010u;
-    assert(fx_z63_gyro_route_set(1) == 0);
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 12u, 0, 0) == FX_OK);
+    ++own.generation;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_DETACH, &own, 11u, 0, 0) == FX_OK);
+    --own.generation;
 
     /* 4. Frame-rate config validation & uncalibrated baseline check */
     FxZ63GyroRateConfig bad_cfg = {24000u, 0u, 0u, 0u, 0u, 0u};
@@ -180,6 +213,13 @@ int main(void) {
     fx_z63_gyro_tick();
     g_ticks = 24000000ULL;
     put_sample(10, -20, 30);
+    put_sample(90, 90, 90); /* duplicate timestamp */
+    --g_ticks;
+    put_sample(91, 91, 91); /* backwards timestamp */
+    FxZ63GyroPublish early = {0};
+    assert(call_gyro(&own, 11u, FX_Z63_GYRO_PUBLISH, &early, sizeof(early), &a) == FX_OK);
+    fx_z63_gyro_debug_snapshot(snap);
+    assert(snap[10] && snap[6] == 1u && snap[8] == 1u && snap[4] == 1u);
     g_ticks = 24024000ULL; /* +1 ms -> 1000 Hz */
     put_sample(11, -21, 31);
     g_ticks = 24048000ULL;
@@ -206,7 +246,7 @@ int main(void) {
     assert(a.value[0] == 1u && a.bytes == sizeof(FxZ63GyroClip));
     FxZ63GyroClip c1;
     memcpy(&c1, a.data, sizeof(c1));
-    assert(c1.reserved == 0u);
+    assert(c1.reserved == 0u && c1.dropped == 2u);
     assert(c1.samples == 3u && c1.tick_hz == 24000000u);
     assert(strcmp(c1.path, "A:\\DCIM\\100NV\\DSC_0001.MOV") == 0);
     assert(a.value[1] == 0u);          /* fps unknown on clip 1 */
@@ -223,7 +263,8 @@ int main(void) {
     assert(m1.duration_ticks == 48000ULL);
     assert(m1.sample_rate_hz == 1000u);
     assert(m1.rec_size == 0x1234u && m1.rec_file_type == 2u);
-    assert(m1.gscale_ppb == 1000000u);
+    assert(m1.gscale_ppb == 1000000u && !m1.ref_fps_num);
+    assert(!(m1.scale_flags & FX_Z63_GYRO_SCALE_CALIBRATED));
     assert((m1.scale_flags & FX_Z63_GYRO_SCALE_FPS_SCALED) == 0u);
     assert((m1.scale_flags & FX_Z63_GYRO_SCALE_MEASURED_RATE) != 0u);
 
@@ -286,7 +327,7 @@ int main(void) {
     assert(call_gyro(&own, 11u, FX_Z63_GYRO_STATUS_V2, 0, 0u, &a) == FX_OK);
     FxZ63GyroStatus st2;
     memcpy(&st2, a.data, sizeof(st2));
-    assert(st2.ring_count == 4095u && st2.ring_dropped == 5u);
+    assert(st2.ring_count == 4095u && st2.ring_dropped == 7u);
 
     /* Drain via legacy SAMPLE_READ (op 2) */
     FxZ63GyroReadRequest rr = {48u, 0u};
@@ -308,63 +349,98 @@ int main(void) {
     memcpy(legacy_st, a.data, sizeof(legacy_st));
     assert(legacy_st[0] == 2u && legacy_st[1] == 123u && legacy_st[2] == 0u && legacy_st[3] == 0u);
 
-    /* 11. File primitives (6..10) + path traversal rejection + HANDLE_ANY close */
-    FxZ63GyroFileOpen fo;
-    memset(&fo, 0, sizeof(fo));
-    strcpy(fo.path, "A:\\DCIM\\..\\BAD.tmp");
-    fo.flags = 0x302u;
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_ARGUMENT);
-    strcpy(fo.path, "A:\\DCIM\\100NV\\DSC_0001.tmp");
-    fo.flags = 0x101u;
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_ARGUMENT);
-    fo.flags = 0x302u;
-    low = 1;
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_INTERRUPTED);
-    assert(!g_open_calls);
-    low = 0;
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_OK);
-    low = 1;
-    assert(a.value[0] == 7u && g_open_calls == 1);
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_BUSY);
-
-    FxZ63GyroFileWrite fw;
-    memset(&fw, 0, sizeof(fw));
-    fw.handle = 7u; fw.bytes = 12u;
-    memcpy(fw.data, "GYROFLOW IMU", 12u);
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_WRITE, &fw, sizeof(fw), &a) == FX_OK);
-    assert(a.value[0] == 0u && g_write_calls == 1 && g_last_written_len == 12u);
-
+    /* File operations belong to one completed, nonempty recording. */
+    FxZ63GyroFileOpen fo = {"A:\\DCIM\\100NV\\DSC_0001.tmp", FX_Z63_GYRO_OPEN_FLAGS, 0u};
+    FxZ63GyroFilePath fp = {"A:\\DCIM\\100NV\\DSC_0001.gcsv"};
+    FxZ63GyroFileRename fr = {"A:\\DCIM\\100NV\\DSC_0001.tmp", "A:\\DCIM\\100NV\\DSC_0001.gcsv"};
+    FxZ63GyroFileWrite fw = {.handle = 7u, .bytes = 12u, .data = "GYROFLOW IMU"};
     FxZ63GyroFileHandle fh = {FX_Z63_GYRO_HANDLE_ANY, 0u};
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_CLOSE, &fh, sizeof(fh), &a) == FX_OK);
-    assert(a.value[0] == 0u && g_close_calls == 1 && g_last_closed_fd == 7);
-
-    FxZ63GyroFilePath fp;
-    memset(&fp, 0, sizeof(fp));
-    strcpy(fp.path, "A:\\DCIM\\100NV\\DSC_0001.gcsv");
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_REMOVE, &fp, sizeof(fp), &a) == FX_OK);
-    assert(g_remove_calls == 1);
-
-    FxZ63GyroFileRename fr;
-    memset(&fr, 0, sizeof(fr));
-    strcpy(fr.from, "A:\\DCIM\\100NV\\DSC_0001.tmp");
-    strcpy(fr.to, "A:\\DCIM\\100NV\\DSC_0001.gcsv");
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_RENAME, &fr, sizeof(fr), &a) == FX_OK);
-    assert(g_rename_calls == 1 && strcmp(g_last_to, "A:\\DCIM\\100NV\\DSC_0001.gcsv") == 0);
-
-    /* 12. Open fd is auto-closed and hook disarmed on DETACH/PANIC */
+#define FILE_CALL(op, req) call_gyro(&own, 11u, FX_Z63_GYRO_FILE_##op, &(req), sizeof(req), &a)
+    assert(FILE_CALL(OPEN, fo) != FX_OK && !g_open_calls);
+    g_movie_state = 1u;
+    fx_z63_gyro_note_video_open("A:\\DCIM\\100NV\\DSC_0001.MOV", 1);
+    g_movie_state = 2u;
+    put_sample(1, 2, 3);
+    assert(FILE_CALL(OPEN, fo) != FX_OK && !g_open_calls);
+    g_movie_state = 0u;
+    fx_z63_gyro_tick();
+    FxZ63GyroFileOpen bad = fo;
+    strcpy(bad.path, "A:\\DCIM\\..\\BAD.tmp");
+    assert(FILE_CALL(OPEN, bad) != FX_OK);
+    strcpy(bad.path, "A:\\DCIM\\100NV\\DSC_0002.tmp");
+    assert(FILE_CALL(OPEN, bad) != FX_OK);
+    bad = fo; bad.flags = 0x101u;
+    assert(FILE_CALL(OPEN, bad) != FX_OK && !g_open_calls);
+    assert(FILE_CALL(REMOVE, fp) != FX_OK && !g_remove_calls);
+    strcpy(fp.path, fo.path);
+    assert(FILE_CALL(REMOVE, fp) != FX_OK && !g_remove_calls);
+    assert(FILE_CALL(RENAME, fr) != FX_OK && !g_rename_calls);
+    low = 1;
+    assert(FILE_CALL(OPEN, fo) == FX_INTERRUPTED && !g_open_calls);
     low = 0;
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_OK);
-    assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 11u, 0, 0) == FX_OK);
-    assert(g_close_calls == 2 && g_last_closed_fd == 7);
-    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 11u, 0, 0) == FX_OK);
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_OK);
+    assert(FILE_CALL(OPEN, fo) == FX_OK && a.value[0] == 7u && g_open_calls == 1);
+    assert(FILE_CALL(OPEN, fo) == FX_BUSY);
+    assert(FILE_CALL(WRITE, fw) == FX_OK && !a.value[0] && g_last_written_len == 12u);
+    assert(FILE_CALL(RENAME, fr) != FX_OK && !g_rename_calls);
+    assert(FILE_CALL(CLOSE, fh) == FX_OK && !a.value[0] && g_close_calls == 1);
+    fw.handle = FX_Z63_GYRO_HANDLE_ANY;
+    assert(FILE_CALL(WRITE, fw) == FX_STALE && g_write_calls == 1);
+    fw.handle = 7u;
+    FxZ63GyroFileRename other = fr;
+    strcpy(other.to, "A:\\DCIM\\100NV\\DSC_0002.gcsv");
+    assert(FILE_CALL(RENAME, other) != FX_OK && !g_rename_calls);
+    assert(FILE_CALL(RENAME, fr) == FX_OK && g_rename_calls == 1);
+    assert(!strcmp(g_last_to, fr.to) && !strcmp(g_last_from, fo.path));
+    assert(FILE_CALL(RENAME, fr) != FX_OK && g_rename_calls == 1);
+    assert(FILE_CALL(REMOVE, fp) != FX_OK && !g_remove_calls);
+
+    /* A short write cannot be committed. Release only our own temporary. */
+    assert(FILE_CALL(OPEN, fo) == FX_OK);
+    g_short_write = 1;
+    assert(FILE_CALL(WRITE, fw) == FX_OK && a.value[0] == FX_IO);
+    assert(FILE_CALL(CLOSE, fh) == FX_OK);
+    assert(FILE_CALL(RENAME, fr) != FX_OK && g_rename_calls == 1);
+    assert(FILE_CALL(REMOVE, fp) == FX_OK && g_remove_calls == 1);
+    g_short_write = 0;
+    assert(FILE_CALL(OPEN, fo) == FX_OK);
     fx_port_media_lost = 1u;
-    assert(call_gyro(&own, 11u, FX_Z63_GYRO_FILE_WRITE, &fw, sizeof(fw), &a) == FX_INTERRUPTED);
-    assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 11u, 0, 0) == FX_OK);
-    assert(g_close_calls == 2 && g_write_calls == 1);
-    uint32_t snap[16];
+    assert(FILE_CALL(WRITE, fw) == FX_INTERRUPTED && g_write_calls == 2);
+    fx_port_media_lost = 0u;
+    g_gate = 0;
+    assert(FILE_CALL(WRITE, fw) != FX_OK && g_write_calls == 2);
+    fx_z63_gyro_tick();
+    assert(g_close_calls == 3 && g_last_closed_fd == 7);
     fx_z63_gyro_debug_snapshot(snap);
-    assert(snap[0] == 0u && snap[2] == 0u && snap[3] == 0u);
+    assert(!snap[0] && !snap[2] && !snap[3] && !snap[10]);
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_DETACH, &own, 11u, 0, 0) == FX_OK);
+    g_gate = 1;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 12u, 0, 0) == FX_OK);
+    assert(call_gyro(&own, 12u, FX_Z63_GYRO_CLIP_GET, 0, 0u, &a) == FX_OK && !a.bytes);
+    g_ready = 0;
+    assert(call_gyro(&own, 12u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) != FX_OK);
+    assert(g_open_calls == 3 && g_alloc_calls == 2);
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 12u, 0, 0) == FX_OK);
+    g_ready = 1;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 13u, 0, 0) == FX_OK);
+    g_movie_state = 2u;
+    fx_z63_gyro_note_video_open("A:\\DCIM\\100NV\\DSC_0001.MOV", 1);
+    put_sample(4, 5, 6);
+    g_movie_state = 0u;
+    assert(call_gyro(&own, 13u, FX_Z63_GYRO_FILE_OPEN, &fo, sizeof(fo), &a) == FX_OK);
+    g_stop_during_write = 1;
+    assert(call_gyro(&own, 13u, FX_Z63_GYRO_FILE_WRITE, &fw, sizeof(fw), &a) == FX_OK);
+    assert(g_close_calls == 4 && g_remove_calls == 3 && g_rename_calls == 1);
+    g_master_on = 0;
+    fx_z63_gyro_service.stop();
+    fx_z63_gyro_debug_snapshot(snap);
+    assert(!snap[0] && !snap[1] && !snap[2] && !snap[3]);
+    g_master_on = 1;
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_ATTACH, &own, 14u, 0, 0) == FX_OK);
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 13u, 0, 0) == FX_OK);
+    assert(call_gyro(&own, 14u, FX_Z63_GYRO_STATUS, 0, 0u, &a) == FX_OK);
+    assert(fx_z63_gyro_service.shared(FX_RESOURCE_PANIC, &own, 14u, 0, 0) == FX_OK);
+    fx_z63_gyro_debug_snapshot(snap);
+    assert(!snap[0] && !snap[2] && !snap[3]);
 
     printf("MS GYRO HOST TESTS PASS\n");
     return 0;

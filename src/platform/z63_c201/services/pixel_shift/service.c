@@ -1,8 +1,12 @@
 /* Read-only portion of the C2.01 v2 pixel-shift service, adapted from
  * sdk_services/z63_pixel_shift.c. A file name is not a decoded RAW frame. */
 #include "photo_ready.h"
+#include "firmware.h"
+#include "ms_addrs.h"
 #include "port_pixel_shift.h"
 #include "fenestra_memory.h"
+#include "fenestra_resources.h"
+#include "port_card_dma.h"
 #include <stdatomic.h>
 
 extern int fx_card_port_card_mounted(void);
@@ -13,6 +17,10 @@ static struct {
     uint32_t depth, count, complete;
     int32_t fd[SCAN_DEPTH];
     char path[SCAN_DEPTH][FX_Z63_PIXEL_SHIFT_PATH_BYTES];
+    struct {
+        char path[FX_Z63_PIXEL_SHIFT_PATH_BYTES];
+        uint64_t size;
+    } file[FX_Z63_PIXEL_SHIFT_MAX_FRAMES];
     FxZ63PixelShiftSelection selection;
 } scan;
 
@@ -69,8 +77,11 @@ static FxResult begin_scan(FxServiceReply *a)
     rc = open_dir(scan.path[0]);
     if (rc != FX_OK && rc != FX_EMPTY) return rc;
     scan.complete = rc == FX_EMPTY;
-    /* No verified stock preference reader in this Port. Keep the client's group. */
-    const FxZ63PixelShiftScanBegin begin = {UINT32_MAX, 0u};
+    /* The camera preference seeds the group size only. It proves no shift. */
+    if (!allowed()) return FX_INTERRUPTED;
+    const volatile uint32_t *item = (const volatile uint32_t *)fw_view(Z63_PXS_GROUP_VALUE, sizeof(uint32_t));
+    const uint32_t group = item ? *item : UINT32_MAX;
+    const FxZ63PixelShiftScanBegin begin = {group <= 3u ? group : UINT32_MAX, 0u};
     memcpy(a->data, &begin, sizeof(begin));
     a->bytes = sizeof(begin);
     return FX_OK;
@@ -118,6 +129,8 @@ static FxResult next_entry(uint32_t limit, FxServiceReply *a)
         if (!out.bytes_low && !out.bytes_high) continue;
         out.has_entry = 1u;
         out.index = scan.count++;
+        memcpy(scan.file[out.index].path, out.path, sizeof(out.path));
+        scan.file[out.index].size = ((uint64_t)out.bytes_high << 32) | out.bytes_low;
         if (scan.count == FX_Z63_PIXEL_SHIFT_MAX_FRAMES) {
             while (scan.depth) {
                 FxResult closed = close_dir();
@@ -150,7 +163,63 @@ static FxResult select_frames(const FxServiceRequest *q)
     return FX_OK;
 }
 
-static FxResult dispatch(uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
+typedef uint32_t (*Seek64)(int32_t, int64_t, uint32_t, uint64_t *);
+
+static Seek64 card_seek(const FxPlatform *platform)
+{
+    static const char key[] = "camera.card.seek64";
+    if (!platform || !platform->bindings) return 0;
+    for (uint32_t i = 0; i < platform->count; ++i) {
+        const FxNamedBinding *b = &platform->bindings[i];
+        if (!b->name || b->kind != FX_BIND_FUNCTION || b->abi != FX_CALL_U64_8) continue;
+        uint32_t k = 0u;
+        while (key[k] && key[k] == b->name[k]) ++k;
+        if (!key[k] && !b->name[k]) return (Seek64)(uintptr_t)b->address;
+    }
+    return 0;
+}
+
+/* No paths, file handles or native pointers cross the binding. */
+static FxResult read_selected(const FxPlatformOwner *owner, const FxServiceRequest *q,
+                              FxServiceReply *a)
+{
+    const uint32_t required = FX_SDK_BINDING | FX_SDK_FILES;
+    if (!owner || (owner->capabilities & required) != required) return FX_CAPABILITY;
+    FxZ63PixelShiftRead r;
+    if (q->bytes != sizeof(r)) return FX_ARGUMENT;
+    memcpy(&r, q->data, sizeof(r));
+    if (r.reserved || !r.bytes || r.bytes > sizeof(a->data)) return FX_ARGUMENT;
+    if (!scan.complete || r.scan_index >= scan.count) return FX_STATE;
+    uint32_t j = 0;
+    while (j < scan.selection.count && scan.selection.scan_index[j] != r.scan_index) ++j;
+    if (j == scan.selection.count) return FX_STATE;
+    uint64_t size = scan.file[r.scan_index].size;
+    if ((uint64_t)r.offset + r.bytes > size) return FX_BOUNDS;
+    Seek64 seek = card_seek(owner->platform);
+    if (!seek) return FX_CAPABILITY;
+    const char *path = scan.file[r.scan_index].path;
+    if (!allowed() || path[0] != fx_port_active_drive() || !fx_card_port_card_mounted())
+        return FX_INTERRUPTED;
+    int32_t fd = fx_port_card_open(path, 0u, 0u);
+    if (fd < 0) return FX_IO;
+    uint64_t pos = UINT64_MAX;
+    uint32_t got = 0u;
+    FxResult result = FX_IO;
+    if (allowed() && seek(fd, 0, FX_SEEK_END, &pos) == 1u && pos == size &&
+        allowed() && seek(fd, r.offset, FX_SEEK_SET, &pos) == 1u && pos == r.offset) {
+        _Alignas(512) uint8_t scratch[1024];
+        if (allowed() && !fx_port_card_read_bounced_buf(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+                fd, a->data, r.bytes, &got, scratch, sizeof(scratch)) && got == r.bytes)
+            result = FX_OK;
+    }
+    if (!fx_z63_app_ready() || fx_port_media_removed()) return FX_INTERRUPTED;
+    if (FX_PORT_CLOSE_FILE(fd)) return FX_CLOSE;
+    if (!allowed()) return FX_INTERRUPTED;
+    if (result == FX_OK) a->bytes = got;
+    return result;
+}
+
+static FxResult dispatch(FxPlatformOwner *owner, uint32_t op, const FxServiceRequest *q, FxServiceReply *a)
 {
     if (op == FX_Z63_PIXEL_SHIFT_SCAN_NEXT) {
         FxZ63PixelShiftScanNext next;
@@ -160,6 +229,7 @@ static FxResult dispatch(uint32_t op, const FxServiceRequest *q, FxServiceReply 
         return next_entry(next.max_entries, a);
     }
     if (op == FX_Z63_PIXEL_SHIFT_SELECT) return select_frames(q);
+    if (op == FX_Z63_PIXEL_SHIFT_READ) return read_selected(owner, q, a);
     if (q->bytes) return FX_ARGUMENT;
     switch (op) {
     case FX_Z63_PIXEL_SHIFT_SCAN_BEGIN: return begin_scan(a);
@@ -186,20 +256,21 @@ static FxResult dispatch(uint32_t op, const FxServiceRequest *q, FxServiceReply 
 static FxResult pixel_call(FxPlatformOwner *owner, uint32_t op,
                            const FxServiceRequest *q, FxServiceReply *a)
 {
-    (void)owner;
     if (!q || !a) return FX_ARGUMENT;
     a->bytes = 0u;
     uint32_t expected = FREE;
     if (!atomic_compare_exchange_strong(&lease, &expected, IN_CALL)) return FX_BUSY;
-    FxResult result = allowed() ? dispatch(op, q, a) : FX_INTERRUPTED;
+    FxResult result = allowed() ? dispatch(owner, op, q, a) : FX_INTERRUPTED;
     if (result == FX_INTERRUPTED || result == FX_IO || result == FX_CLOSE) (void)reset_scan();
     expected = IN_CALL;
     if (!atomic_compare_exchange_strong(&lease, &expected, FREE)) {
         (void)reset_scan();
         lease = FREE;
         a->bytes = 0u;
-        return FX_INTERRUPTED;
+        result = FX_INTERRUPTED;
     }
+    /* A short read, a failed close or a concurrent stop may have filled data. */
+    if (op == FX_Z63_PIXEL_SHIFT_READ && result != FX_OK) memset(a->data, 0, sizeof(a->data));
     return result;
 }
 

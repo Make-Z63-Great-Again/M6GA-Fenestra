@@ -136,6 +136,8 @@ typedef struct {
     _Atomic uint32_t master_on, dev_mode, booted, dirty, save_error, last_save_rc;
     _Atomic uint64_t enabled_mask;
     uint64_t armed_mask, failed_rollback_mask;
+    _Atomic uint32_t saving;
+    uint32_t retry_ticks;
     uint8_t on_card[Z63_GATE_RECORD_BYTES];
     uint32_t on_card_valid;
     int32_t last_result;
@@ -264,6 +266,7 @@ static inline int fx_z63_gate_builtin_row(uint32_t code) {
 int fx_z63_gate_toggle_safe_format(FxPortState *s);
 void fx_z63_gate_boot_from_card(FxPortState *s);
 int fx_z63_gate_save_to_card(FxPortState *s);
+int fx_z63_gate_safe_format(FxPortState *s, int toggle);
 int fx_z63_gate_set_master(FxPortState *s, int on);
 int fx_z63_gate_set_dev_mode(FxPortState *s, int on);
 int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on);

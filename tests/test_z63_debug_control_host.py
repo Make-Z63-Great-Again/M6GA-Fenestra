@@ -415,8 +415,8 @@ class Z63DebugControlHostTests(unittest.TestCase):
             self.skipTest("FENESTRA_PLUGINS_DIR not set or debug_bridge include dir missing")
         for name in ("fenestra_debug_control.h", "z63_debug_bridge.h"):
             self.assertEqual(
-                (ROOT / "include" / name).read_bytes(),
-                (PLUGINS_DBG_INC / name).read_bytes(),
+                (ROOT / "include" / name).read_text(encoding="utf-8"),
+                (PLUGINS_DBG_INC / name).read_text(encoding="utf-8"),
                 f"ABI header drift: {name}",
             )
 

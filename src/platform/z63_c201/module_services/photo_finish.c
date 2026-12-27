@@ -3,19 +3,12 @@
 #include "firmware.h"
 #include "ms_addrs.h"
 #include "photo_finish.h"
+#include "photo_descriptor.h"
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 #include "card_boot_native.h"
 #endif
 
 enum { TONE_SDR = 0u, TONE_NLOG = 1u };
-
-typedef struct {
-    uint32_t type, format;
-    uint16_t y_stride, c_stride, w, h;
-    uint16_t in_w, in_h, in_x, in_y;
-    uint64_t y, c;
-} Descriptor;
-_Static_assert(sizeof(Descriptor) == 0x28u, "picture descriptor");
 
 uint32_t fx_photo_finish_place(void) { return fw_route(Z63_PHOTO_DESCRIBE_SITE, Z63_PHOTO_DESCRIBE_STOCK); }
 uint32_t fx_photo_log_place(void) { return fw_route(Z63_PHOTO_TONE_SITE, Z63_PHOTO_TONE_STOCK); }
@@ -60,15 +53,7 @@ uint32_t fx_z63_photo_tone(uint64_t settings, uint32_t stock)
     return fx_photo_developed(settings, stock == TONE_SDR && !(burst() && fx_photo_finish_wanted())) ? TONE_NLOG : stock;
 }
 
-static int picture_memory(uint64_t at, uint64_t bytes)
-{
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
-    if (!((at >= Z63_PHOTO_WIN0_BEGIN && at + bytes <= Z63_PHOTO_WIN0_END) ||
-          (at >= Z63_PHOTO_WIN1_BEGIN && at + bytes <= Z63_PHOTO_WIN1_END))) return 0;
-#endif
-    return fw_view(at, 1u) && fw_view(at + bytes - 1u, 1u);
-}
-static uint32_t look(const Descriptor *d, FxPhotoFound *f)
+static uint32_t look(const FxPhotoDescriptor *d, FxPhotoFound *f)
 {
     if (d->type != 1u || d->format) return FX_PHOTO_FORMAT;
     if (d->w < 16u || d->h < 16u || d->y_stride < d->w || d->c_stride < d->w) return FX_PHOTO_SIZE;
@@ -96,7 +81,7 @@ void fx_z63_photo_finished(uint64_t descriptor, uint64_t settings, uint64_t retu
     uint32_t step = 0u;
     while (step < 5u && steps[step] != return_address) ++step;
     if (step == 5u || !descriptor || !fx_photo_finish_wanted()) return;
-    const Descriptor d = *(const Descriptor *)(uintptr_t)descriptor;
+    const FxPhotoDescriptor d = *(const FxPhotoDescriptor *)(uintptr_t)descriptor;
     FxPhotoFound f = {
         .picture = {.step = step, .format = d.format, .posture = FX_PHOTO_POSTURE_UNKNOWN},
         .photo = settings, .memory = d.y,

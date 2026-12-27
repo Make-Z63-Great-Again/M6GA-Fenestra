@@ -1,5 +1,7 @@
 """Build the discovered pixel-shift service against a memory-only directory."""
+import os
 from pathlib import Path
+import struct
 import shutil
 import subprocess
 import sys
@@ -43,3 +45,72 @@ class PixelShiftTests(unittest.TestCase):
                 str(ROOT / 'src/memory.c'), '-o', str(exe),
             ], check=True)
             subprocess.run([str(exe)], check=True)
+
+    @unittest.skipUnless(os.environ.get('FENESTRA_Z63_ORIGINAL'), 'needs C2.01 image')
+    def test_stock_shift_codes(self):
+        """Replay the C2.01 MakerNote 0x005e writer and VR position command builder."""
+        try:
+            import unicorn as uc
+            from unicorn import arm64_const as reg
+        except ImportError:
+            self.skipTest('needs Unicorn')
+        from platform_profiles import load, BASE
+        _, image = load('z63-c201', Path(os.environ['FENESTRA_Z63_ORIGINAL']))
+        vm = uc.Uc(uc.UC_ARCH_ARM64, uc.UC_MODE_ARM)
+        vm.ctl_set_cpu_model(reg.UC_CPU_ARM64_MAX)
+        vm.reg_write(reg.UC_ARM64_REG_CPACR_EL1, 0x300000)
+        for page in (0x40716000, 0x4071e000, 0x40f34000, 0x40f36000, 0x40f38000, 0x40f46000,
+                     0x40f71000, 0x4116b000, 0x41176000, 0x4163b000, 0x441bd000):
+            vm.mem_map(page, 4096)
+            vm.mem_write(page, image[page - BASE:page - BASE + 4096])
+        # Initialized RAM tables for group codes and in-group frame codes.
+        vm.mem_map(0xa02b0d000, 0xd000)
+        vm.mem_write(0xa02b0d000, image[0x454fa000 - BASE:0x45507000 - BASE])
+        for page in (0xa03d78000, 0xa03d81000, 0xa04ce6000, 0xa04808000):
+            vm.mem_map(page, 4096)
+        data = 0x50000000
+        vm.mem_map(data, 0x10000)
+        meta, tag, job, dest = data + 0x1000, data + 0x6000, data + 0x6100, data + 0x6400
+        vm.mem_write(data + 8, struct.pack('<Q', meta))
+        # The version string is supplied by the camera at startup.
+        vm.mem_write(0xa04808dd8, struct.pack('<Q', data + 32))
+        vm.mem_write(data + 32, b'0100')
+        vm.reg_write(reg.UC_ARM64_REG_SP, data + 0xe000)
+        vm.reg_write(reg.UC_ARM64_REG_X24, data)
+        vm.reg_write(reg.UC_ARM64_REG_X25, data + 8)
+        for mode, shots in enumerate((1, 4, 8, 16, 32)):
+            vm.mem_write(data, struct.pack('<I', 0x11 if mode else 0))
+            for ordinal in range(1, shots + 1):
+                with self.subTest(shots=shots, ordinal=ordinal):
+                    for where in (0xa03d78f40, 0xa03d816f8):
+                        vm.mem_write(where, struct.pack('<II', ordinal, shots))
+                    vm.mem_write(meta + 0x4490, b'\xff' * 28)
+                    vm.emu_start(0x40f71bc8, 0x40f71d60, count=400)
+                    self.assertEqual(vm.reg_read(reg.UC_ARM64_REG_PC), 0x40f71d60)
+                    vm.mem_write(job + 0x10, struct.pack('<QQQ', tag, 0, dest))
+                    vm.mem_write(dest, b'\xff' * 28)
+                    vm.reg_write(reg.UC_ARM64_REG_X0, tag)
+                    vm.reg_write(reg.UC_ARM64_REG_X1, data)
+                    vm.reg_write(reg.UC_ARM64_REG_X2, job)
+                    vm.reg_write(reg.UC_ARM64_REG_LR, data)
+                    vm.emu_start(0x4071ebfc, data, count=300)
+                    self.assertEqual(vm.reg_read(reg.UC_ARM64_REG_PC), data)
+                    self.assertEqual(vm.mem_read(tag + 4, 8), struct.pack('<II', 28, dest - tag))
+                    code = ordinal + 12 if shots == 8 and ordinal > 4 else ordinal
+                    expected = b'0100' + bytes([mode, code if mode else 0]) + bytes(22)
+                    self.assertEqual(vm.mem_read(dest, 28), expected)
+                    if not mode:
+                        continue
+                    # Same capture state, through the command builder just before VR dispatch.
+                    # Skip only the unrelated context getter between these two blocks.
+                    vm.emu_start(0x40f38124, 0x40f38144, count=80)
+                    self.assertEqual(vm.reg_read(reg.UC_ARM64_REG_PC), 0x40f38144)
+                    self.assertEqual(vm.reg_read(reg.UC_ARM64_REG_X19), code)
+                    vm.emu_start(0x40f38148, 0x40f38174, count=32)
+                    self.assertEqual(vm.reg_read(reg.UC_ARM64_REG_PC), 0x40f38174)
+                    packet = vm.reg_read(reg.UC_ARM64_REG_X0)
+                    pair = struct.unpack('<hh', vm.mem_read(packet + 4, 4))
+                    # Tenths of one pixel. The second pass is shifted two full rows.
+                    base = ((0, 0), (5, 0), (5, -5), (0, -5))[(code - 1) // 4 % 4]
+                    step = ((0, 0), (10, 0), (10, -10), (0, -10))[(code - 1) % 4]
+                    self.assertEqual(pair, (base[0] + step[0], base[1] + step[1] - 20 * (code > 16)))

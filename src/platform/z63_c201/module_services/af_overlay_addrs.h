@@ -19,6 +19,24 @@
 /* Stock AF context & DSID getter callees. */
 #define Z63_AF_OVL_STOCK_CONTEXT     UINT64_C(0x40509bdc)
 #define Z63_AF_OVL_STOCK_SETTING_GET UINT64_C(0x403ffcd0)
+#define Z63_AF_OVL_SETTING_WORD      UINT32_C(0x14337cfb)
+#define Z63_AF_OVL_FOCUS_KEY         UINT32_C(0x0600056c)
+#define Z63_AF_OVL_AREA_KEY          UINT32_C(0x0600056d)
+#define Z63_AF_OVL_SUBJECT_KEY       UINT32_C(0x0600058d)
+
+/* C2.01 thermal monitor: four-entry sample rings and stock warning states.
+ * No calls to the diagnostic sampler (it also updates the camera UI). */
+#define Z63_AF_TEMP_DIGITAL          UINT64_C(0xa02f94db0)
+#define Z63_AF_TEMP_ADC              UINT64_C(0xa02f94dd4)
+#define Z63_AF_TEMP_ENABLED          UINT64_C(0xa02f94e58)
+#define Z63_AF_TEMP_LEVELS           UINT64_C(0xa02f94fb8)
+#define Z63_AF_TEMP_PROFILE          UINT64_C(0xa02f94e68)
+#define Z63_AF_TEMP_DIGITAL_STEP     UINT64_C(0x40c8d6f0)
+#define Z63_AF_TEMP_DIGITAL_WORD     UINT32_C(0x3900554e)
+#define Z63_AF_TEMP_ADC_STEP         UINT64_C(0x40c8dcc8)
+#define Z63_AF_TEMP_ADC_WORD         UINT32_C(0x3900040c)
+#define Z63_AF_TEMP_LEVEL_GET        UINT64_C(0x40c8e774)
+#define Z63_AF_TEMP_LEVEL_WORD       UINT32_C(0xd289f708)
 
 /* Stock AF page 0x92 row geometry. */
 #define Z63_AF_OVL_STOCK_ROWS        7u

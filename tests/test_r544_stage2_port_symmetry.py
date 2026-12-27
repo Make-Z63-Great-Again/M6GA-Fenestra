@@ -273,6 +273,8 @@ FxResult fx_z63_module_service_resource(void *c, uint32_t op, const FxNamedBindi
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
 void fx_z63_r3d_ne_tick(void) {}
+void fx_z63_nlog_nr_tick(void) {}
+void fx_z63_photo_tools_tick(void) {}
 int power_status_refuses(uint32_t kind) { (void)kind; return 0; }
 struct FxZ63FeatureState;
 void fx_z63_opengate_init(struct FxZ63FeatureState *fs) { (void)fs; }
@@ -518,6 +520,10 @@ def _build_target_elf(
         idx, src = idx_src
         obj = td / f'o{idx:03d}.o'
         flags = [f for f in base_flags if f != '-mgeneral-regs-only'] if src.suffix == '.S' else base_flags
+        # Compile the Z63-only media hook against its production API. The common
+        # shell below exercises the same attach/shutdown contract on all five targets.
+        if src.name == 'z63_media.c':
+            flags = [*flags, '-DFX_Z63_SHUTDOWN_CLEANUP=1']
         r = subprocess.run([*flags, '-c', str(src), '-o', str(obj)], capture_output=True, text=True, timeout=60)
         if r.returncode != 0:
             raise AssertionError(f'AArch64 compile failed for {target}/{src.name}:\n{r.stderr}')

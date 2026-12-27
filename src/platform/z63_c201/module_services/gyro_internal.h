@@ -4,6 +4,7 @@
 
 #include "services.h"
 #include "firmware.h"
+#include "video_color_ready.h"
 #include "gyro_addrs.h"
 #include "port_gyro.h"
 #include "fenestra_memory.h"
@@ -42,6 +43,7 @@ typedef struct {
     _Atomic uint32_t tick_hz, samples, dropped;
     _Atomic uint32_t fps_num, fps_den, fps_source;
     _Atomic uint32_t rec_size, rec_file_type;
+    uint32_t base_ppb, ref_num, ref_den, calibrated;
     char path[FX_Z63_GYRO_VIDEO_PATH_BYTES];
 } GyroClipSlot;
 
@@ -102,6 +104,12 @@ void fx_z63_gyro_set_enabled(int on);
 void fx_z63_gyro_init(void);
 void fx_z63_gyro_debug_snapshot(uint32_t out[16]);
 void fx_z63_gyro_tick(void);
+int fxi_gyro_allowed(void);
+int fxi_gyro_routes_ready(void);
+int fxi_gyro_stream_try(void);
+void fxi_gyro_stream_give(void);
+void fxi_gyro_shutdown(void);
+void fxi_gyro_finish_file(void);
 
 /* Pure math & tracking helpers defined in gyro.c. */
 __attribute__((visibility("hidden"))) uint64_t fxi_gyro_calc_tscale_fs(uint32_t tick_hz);

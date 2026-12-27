@@ -275,7 +275,10 @@ int fx_port_nvm_guard_active(void) {
 #ifdef FX_CARD_PORT_INPUTS
 int fx_port_safe_format_enabled(void) {
     FxPortState *s = fx_port_state();
-    return !s || !atomic_load_explicit(&s->safe_format_off, memory_order_acquire);
+    if (!s) return 1;
+    const FxPortFeatureHooks *hooks = fx_port_hal()->features;
+    if (hooks && hooks->safe_format) return hooks->safe_format(s, 0);
+    return !atomic_load_explicit(&s->safe_format_off, memory_order_acquire);
 }
 #endif
 

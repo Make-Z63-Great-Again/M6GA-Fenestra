@@ -175,6 +175,26 @@ int main(void) {
         assert(fx_z63_module_service_resource(0, FX_RESOURCE_DETACH, &b, &own, 10u + i, &cookie, 0, 0) == FX_OK);
     }
 
+    /* Independent read leases for facereg and af_overlay. */
+    FxNamedBinding af = make_b(FX_Z63_MS_AF_SUBJECTS);
+    FxPlatformOwner second = {.owner = 2u, .generation = 1u};
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &af, &own, 21, &cookie, 0, 0) == FX_OK);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_ATTACH, &af, &second, 22, &cookie2, 0, 0) == FX_OK);
+    SubjectsBuffer buf = {0, sizeof(Subject), 0};
+    q = (FxServiceRequest){.bytes = sizeof(buf)};
+    q.arg[2] = SUBJECTS_LOOK;
+    memcpy(q.data, &buf, sizeof(buf));
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &own, 21, &cookie, &q, &a) == FX_OK);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &second, 21, &cookie, &q, &a) == FX_STALE);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_DETACH, &af, &own, 21, &cookie, 0, 0) == FX_OK);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &own, 21, &cookie, &q, &a) == FX_STALE);
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &second, 22, &cookie2, &q, &a) == FX_OK);
+    second.generation++;
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &second, 22, &cookie2, &q, &a) == FX_STALE);
+    second.generation--;
+    fx_z63_module_services_stop_all();
+    assert(fx_z63_module_service_resource(0, FX_RESOURCE_CALL, &af, &second, 22, &cookie2, &q, &a) == FX_STALE);
+
     printf("Z63 MILESTONE 2B HOST TESTS PASS\n");
     return 0;
 }
@@ -228,6 +248,12 @@ static uint32_t power[35], opens, writes, closes;
 static int ready;
 FxPortState *fx_port_state(void) { return &st; }
 int fx_z63_app_ready(void) { return ready; }
+uint32_t fx_z63_gate_lookup_code(struct FxZ63FeatureState *state, const char *id) {
+    (void)state; (void)id; return 0u;
+}
+int fx_z63_gate_get_feature(FxZ63FeatureState *state, uint32_t id) {
+    (void)state; (void)id; return 0;
+}
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     assert(at == Z63_POWER_RECORD_ADDR && bytes == sizeof(power));
     return (const volatile uint8_t *)power;
@@ -373,7 +399,9 @@ void fx_z63_font_autoload(FxPortState *s) { ++font_calls; fx_z63_fs(s)->font.aut
 void fx_z63_font_detach(FxPortState *s) { (void)s; }
 void fx_z63_module_services_stop_all(void) {}
 void fx_z63_module_services_tick(void) {}
-static uint32_t r3d_ticks;
+static uint32_t r3d_ticks, nr_ticks, pt_ticks;
+void fx_z63_photo_tools_tick(void) { ++pt_ticks; }
+void fx_z63_nlog_nr_tick(void) { ++nr_ticks; }
 void fx_z63_r3d_ne_tick(void) { ++r3d_ticks; }
 void fx_z63_opengate_init(FxZ63FeatureState *fs) { assert(fs); }
 void fx_z63_opengate_tick(void) {}
@@ -469,6 +497,7 @@ int main(void) {
     memset(&owner, 0, sizeof(owner));
     assert(fx_platform_init(&owner, merged, 1u, 1u, FX_SDK_CAPS) == FX_OK);
 
+    memcpy(st.boot_rows[0].id, "batguard", 9u);
     test_power_writes(&owner);
 
     /* 2. Existing config (slot != UINT32_MAX): first_boot_synced stays 0 */
@@ -512,9 +541,11 @@ int main(void) {
     assert(font_calls == 1 && video_calls == 1 && photo_calls == 2);
 
     atomic_store(&fs->gate.master_on, 0u);
-    uint32_t before = r3d_ticks;
+    uint32_t before = r3d_ticks, nr_before = nr_ticks, pt_before = pt_ticks;
     fx_z63_feature_hooks.on_loader_tick(&st);
     assert(r3d_ticks == before + 1u);
+    assert(nr_ticks == nr_before + 1u);
+    assert(pt_ticks == pt_before + 1u);
     assert(!fx_z63_feature_hooks.module_subdir(&st));
     assert(!fx_z63_feature_hooks.module_subdir(&st));
     assert(dir_opens == 1 && dir_closes == 0);

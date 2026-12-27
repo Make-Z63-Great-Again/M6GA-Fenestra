@@ -202,6 +202,8 @@ FX_Z63_REGISTER_SERVICE(impl, 0);
 
         ready = master = 0
         stub('fx_port_allocate', lambda: heap)
+        # The standalone PIE has no Core subsystem table for its startup journal.
+        stub('fx_port_core_startup', lambda: state + 0x200000)
         stub('fx_z63_app_ready', lambda: ready)
         stub('fx_z63_port_master_on', lambda: master)
         for name in ('memcpy', 'fx_memcpy', 'fx_memset', 'fx_z63_debug_ctrl_init', 'fx_z63_stabilizer_tick',

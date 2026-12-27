@@ -6,31 +6,16 @@
 #include "ai_model_addrs.h"
 #include "port_ai_model.h"
 #include "fenestra_memory.h"
+#include "fenestra_card_payload.h"
 #include <stdatomic.h>
 
-extern const FxZ63ModuleService fx_z63_ai_model_service;
+extern int fx_z63_app_ready(void);
 
 static _Atomic uint32_t s_ai_lock, s_ai_revision, s_ai_subject;
 static _Atomic uint32_t s_ai_variants[FX_Z63_AI_SLOT_COUNT];
 static _Atomic uint32_t s_ai_active_mask, s_ai_last_result, s_ai_last_detail;
 static uint32_t s_ai_applied_valid;
 static FxZ63AiSpec s_ai_applied_specs[FX_Z63_AI_SLOT_COUNT];
-
-static uint32_t crc32_update(uint32_t crc, const uint8_t *buf, uint32_t len) {
-    static const uint32_t n[16] = {
-        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
-        0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
-        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
-        0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu
-    };
-    uint32_t c = crc ^ ~UINT32_C(0);
-    for (uint32_t i = 0u; i < len; ++i) {
-        c ^= buf[i];
-        c = (c >> 4) ^ n[c & 0x0Fu];
-        c = (c >> 4) ^ n[c & 0x0Fu];
-    }
-    return c ^ ~UINT32_C(0);
-}
 
 static uint32_t rd_le32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -67,21 +52,22 @@ static int stock_allowed(const FxZ63AiSpec *s) {
 
 static int spec_ok(const FxZ63AiSpec *s) {
     return s && !s->reserved && s->slot < FX_Z63_AI_SLOT_COUNT && s->model_id && s->stock_va &&
-           s->hoff && s->plen && s->hoff <= Z63_AI_SLOT_MAX_BYTES &&
+           s->hoff >= Z63_IPU_PCNNP_MIN_BYTES && s->plen >= Z63_IPU_CMD_HEAD_BYTES &&
+           s->hoff <= Z63_AI_SLOT_MAX_BYTES &&
            s->plen <= Z63_AI_SLOT_MAX_BYTES - s->hoff && stock_allowed(s);
 }
 
 static int path_ok(const char p[64]) {
     static const char pfx[] = Z63_AI_MODEL_DIR;
     const uint32_t pl = (uint32_t)(sizeof(pfx) - 1u);
-    uint32_t n = 0u;
-    while (n < 64u && p[n] != '\0') {
-        unsigned char c = (unsigned char)p[n];
-        if (c < 0x20u || c >= 0x7fu || (c == ':' && n != 1u)) return 0;
-        if (c == '.' && n + 1u < 64u && p[n + 1u] == '.') return 0;
+    if ((p[0] != 'A' && p[0] != 'B') || memcmp(p + 1, pfx + 1, pl - 1u)) return 0;
+    uint32_t n = pl;
+    while (n < 64u && p[n] != '.') {
+        const char c = p[n];
+        if (!(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '_') return 0;
         ++n;
     }
-    return n < 64u && n > pl && memcmp(p, pfx, pl) == 0;
+    return n > pl && n + 5u <= 64u && !memcmp(p + n, ".BIN", 5u);
 }
 
 static int lock_ipu(const FxZ63AiOps *o) {
@@ -177,17 +163,23 @@ static int resolve_slot(const FxZ63AiOps *o, const FxZ63AiSpec *s, uint64_t *out
     return Z63_IPU_ERR_ENTRY_MISS;
 }
 
-static int detect_slot(const FxZ63AiOps *o, const FxZ63AiSpec *s, uint32_t *out_crc) {
-    uint64_t sva = 0u; uint8_t stk[576] __attribute__((aligned(64)));
-    void *raw = 0; uint32_t cap = 0u, crc = 0u;
-    if (resolve_slot(o, s, &sva) != Z63_IPU_OK || !fw_view(sva + s->hoff, s->plen)) return Z63_IPU_STATE_ERR;
-    uint8_t *buf = dma_acquire(o, stk, (uint32_t)sizeof(stk), &raw, &cap);
-    for (uint32_t done = 0u; done < s->plen; ) {
-        uint32_t ch = (s->plen - done) < cap ? (s->plen - done) : cap;
-        o->read_bytes(o->ctx, sva + s->hoff + done, buf, ch);
-        crc = crc32_update(crc, buf, ch);
+static uint32_t model_crc(const FxZ63AiOps *o, uint64_t src, uint32_t bytes, uint8_t *buf, uint32_t cap) {
+    uint32_t crc = 0u;
+    for (uint32_t done = 0u; done < bytes; ) {
+        uint32_t ch = (bytes - done) < cap ? (bytes - done) : cap;
+        o->read_bytes(o->ctx, src + done, buf, ch);
+        crc = ~fx_card_payload_crc32_step(~crc, buf, ch);
         done += ch;
     }
+    return crc;
+}
+
+static int detect_slot(const FxZ63AiOps *o, const FxZ63AiSpec *s, uint32_t *out_crc) {
+    uint64_t sva = 0u; uint8_t stk[576] __attribute__((aligned(64)));
+    void *raw = 0; uint32_t cap = 0u;
+    if (resolve_slot(o, s, &sva) != Z63_IPU_OK || !fw_view(sva + s->hoff, s->plen)) return Z63_IPU_STATE_ERR;
+    uint8_t *buf = dma_acquire(o, stk, (uint32_t)sizeof(stk), &raw, &cap);
+    const uint32_t crc = model_crc(o, sva + s->hoff, s->plen, buf, cap);
     dma_release(o, raw);
     if (out_crc) *out_crc = crc;
     return crc == s->stock_crc ? Z63_IPU_STATE_STOCK : Z63_IPU_STATE_CUSTOM;
@@ -198,7 +190,7 @@ static int verify_z8m1(const FxZ63AiOps *o, int fd, const FxZ63AiSpec *s, uint64
     uint8_t hdr[Z63_IPU_Z8M1_HDR_BYTES], scmd[Z63_IPU_CMD_HEAD_BYTES], fcmd[Z63_IPU_CMD_HEAD_BYTES];
     if (read_exact(o, fd, buf, cap, hdr, Z63_IPU_Z8M1_HDR_BYTES) != 0) return Z63_IPU_ERR_BAD_HDR;
     if (rd_le32(hdr) != Z63_IPU_Z8M1_MAGIC || rd_le32(hdr + 4u) != Z63_IPU_Z8M1_VERSION ||
-        crc32_update(0u, hdr, 0x3Cu) != rd_le32(hdr + 0x3Cu) || rd_le32(hdr + 0x10u) != s->plen ||
+        ~fx_card_payload_crc32_step(~0u, hdr, 0x3Cu) != rd_le32(hdr + 0x3Cu) || rd_le32(hdr + 0x10u) != s->plen ||
         rd_le32(hdr + 0x1Cu) != s->hoff || rd_le32(hdr + 0x20u) != ver || rd_le32(hdr + 0x14u) != exp_crc)
         return Z63_IPU_ERR_BAD_HDR;
     o->read_bytes(o->ctx, stock, scmd, (uint32_t)sizeof(scmd));
@@ -214,7 +206,7 @@ static int verify_z8m1(const FxZ63AiOps *o, int fd, const FxZ63AiSpec *s, uint64
             if (done + tk == Z63_IPU_CMD_HEAD_BYTES && memcmp(fcmd, scmd, Z63_IPU_CMD_HEAD_BYTES) != 0)
                 return Z63_IPU_ERR_CMD_MISMATCH;
         }
-        crc = crc32_update(crc, buf, got);
+        crc = ~fx_card_payload_crc32_step(~crc, buf, got);
         done += got;
     }
     int extra = o->fs_read(o->ctx, fd, buf, 16u);
@@ -232,6 +224,13 @@ static int seek_or_reopen(const FxZ63AiOps *o, int *fd, const char *path, uint8_
     return read_exact(o, fd2, buf, cap, 0, off);
 }
 
+static void clear_slot(uint32_t slot) {
+    uint32_t bit = UINT32_C(1) << slot;
+    s_ai_applied_valid &= ~bit;
+    atomic_store_explicit(&s_ai_variants[slot], FX_Z63_AI_VARIANT_STOCK, memory_order_release);
+    atomic_fetch_and_explicit(&s_ai_active_mask, ~bit, memory_order_acq_rel);
+}
+
 static int apply_exec(const FxZ63AiOps *o, const FxZ63AiSpec *s, const char *path, uint32_t ver, uint32_t crc) {
     uint64_t sva = 0u; uint8_t stk[576] __attribute__((aligned(64)));
     void *raw = 0; uint32_t cap = 0u;
@@ -245,19 +244,24 @@ static int apply_exec(const FxZ63AiOps *o, const FxZ63AiSpec *s, const char *pat
     uint8_t *buf = dma_acquire(o, stk, (uint32_t)sizeof(stk), &raw, &cap);
     rc = verify_z8m1(o, fd, s, stock, ver, crc, buf, cap);
     if (rc != Z63_IPU_OK) goto close;
+    if (model_crc(o, stock, s->plen, buf, cap) != s->stock_crc) { rc = Z63_IPU_ERR_ROM_HDR; goto close; }
     if (seek_or_reopen(o, &fd, path, buf, cap, Z63_IPU_Z8M1_HDR_BYTES) != 0) { rc = Z63_IPU_ERR_IO; goto close; }
     int locked = lock_ipu(o);
     if (!locked) { rc = Z63_IPU_ERR_BUSY; goto close; }
+    uint32_t loaded_crc = 0u;
     for (uint32_t done = 0u; done < s->plen; ) {
         uint32_t want = (s->plen - done) < cap ? (s->plen - done) : cap;
         int n = o->fs_read(o->ctx, fd, buf, want);
-        if (n <= 0 || (uint32_t)n > want) { copy_rom(o, stock, dst, s->plen, buf, cap); rc = Z63_IPU_ERR_SHORT_READ; goto unlock; }
+        if (n <= 0 || (uint32_t)n > want) { rc = Z63_IPU_ERR_SHORT_READ; break; }
+        loaded_crc = ~fx_card_payload_crc32_step(~loaded_crc, buf, (uint32_t)n);
         o->write_bytes(o->ctx, dst + done, buf, (uint32_t)n);
         done += (uint32_t)n;
     }
-    clean_range(o, dst, s->plen);
-    rc = Z63_IPU_OK;
-unlock:
+    if (rc == Z63_IPU_OK && loaded_crc != crc) rc = Z63_IPU_ERR_BAD_CRC;
+    if (rc != Z63_IPU_OK) {
+        copy_rom(o, stock, dst, s->plen, buf, cap);
+        clear_slot(s->slot);
+    } else clean_range(o, dst, s->plen);
     unlock_ipu(o, locked);
 close:
     dma_release(o, raw);
@@ -273,9 +277,13 @@ static int restore_exec(const FxZ63AiOps *o, const FxZ63AiSpec *s) {
     if (rc != Z63_IPU_OK) return rc;
     uint64_t stock = s->stock_va + s->hoff, dst = sva + s->hoff;
     if (!fw_view(stock, s->plen) || !fw_writable(dst, s->plen)) return Z63_IPU_ERR_SLOT_RANGE;
-    int locked = lock_ipu(o);
-    if (!locked) return Z63_IPU_ERR_BUSY;
     uint8_t *buf = dma_acquire(o, stk, (uint32_t)sizeof(stk), &raw, &cap);
+    if (model_crc(o, stock, s->plen, buf, cap) != s->stock_crc) {
+        dma_release(o, raw);
+        return Z63_IPU_ERR_ROM_HDR;
+    }
+    int locked = lock_ipu(o);
+    if (!locked) { dma_release(o, raw); return Z63_IPU_ERR_BUSY; }
     copy_rom(o, stock, dst, s->plen, buf, cap);
     dma_release(o, raw);
     unlock_ipu(o, locked);
@@ -295,19 +303,13 @@ static void note_model(int rc, FxResult res) {
     atomic_store_explicit(&s_ai_last_result, (uint32_t)res, memory_order_release);
 }
 
-static void clear_slot(uint32_t slot) {
-    uint32_t bit = UINT32_C(1) << slot;
-    s_ai_applied_valid &= ~bit;
-    atomic_store_explicit(&s_ai_variants[slot], FX_Z63_AI_VARIANT_STOCK, memory_order_release);
-    atomic_fetch_and_explicit(&s_ai_active_mask, ~bit, memory_order_acq_rel);
-}
-
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 #include "card_boot_native.h"
 #include "port_card_dma.h"
+#include "platform_port_profile.h"
+#include "fenestra_port_card_shim.h"
 extern void *fx_port_allocate(uint32_t bytes);
 extern void fx_port_release(void *memory);
-#include "fenestra_port_card_shim.h"
 static uint32_t hw_r32(void *c, uint64_t va) {
     (void)c; const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)va;
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -339,11 +341,8 @@ static void hw_unl(void *c) {
 }
 static void hw_slp(void *c, uint32_t ms) { (void)c; (void)fx_card_boot_wait_ms(0, ms); }
 static int hw_open(void *c, const char *path) {
-    (void)c; char norm[64]; uint32_t i = 0u;
-    while (i < 63u && path[i] != '\0') { norm[i] = path[i]; ++i; }
-    norm[i] = '\0'; if (i < 2u || norm[1] != ':') return -1;
-    norm[0] = fx_port_active_drive();
-    return fx_port_media_removed() ? -1 : (int)fx_card_boot_open(0, norm, FX_TEXT_READ);
+    (void)c;
+    return fx_z63_app_ready() && !fx_port_media_removed() && path_ok(path) ? (int)fx_port_card_open(path, 0u, 0u) : -1;
 }
 static int hw_seek(void *c, int fd, uint32_t off) {
     (void)c; uint64_t pos = 0u;
@@ -433,6 +432,11 @@ static FxResult op_apply(const FxZ63AiOps *o, const FxServiceRequest *q) {
     if (r.reserved || r.spec.reserved || !spec_ok(&r.spec) ||
         r.variant == FX_Z63_AI_VARIANT_STOCK || !variant_ok(r.spec.slot, r.variant) || !path_ok(r.path))
         return FX_ARGUMENT;
+    const uint32_t expected = r.variant == FX_Z63_AI_VARIANT_BIRD_V4 ? r.spec.v4_crc :
+        r.variant == FX_Z63_AI_VARIANT_BIRD_V3_CAL ? r.spec.v3_cal_crc :
+        r.variant == FX_Z63_AI_VARIANT_BIRD_V3 ? r.spec.alt_crc : r.spec.opt_crc;
+    if (!expected || r.payload_crc != expected) return FX_CAPABILITY;
+    if (!fx_z63_app_ready()) return FX_STATE;
     int rc = apply_exec(o, &r.spec, r.path, r.version, r.payload_crc);
     FxResult res = map_rc(rc);
     if (res == FX_OK) {
@@ -450,7 +454,7 @@ static FxResult op_restore(const FxZ63AiOps *o, const FxServiceRequest *q) {
     FxZ63AiSpec s; memcpy(&s, q->data, sizeof(s));
     if (!spec_ok(&s)) return FX_ARGUMENT;
     int rc = restore_exec(o, &s);
-    FxResult res = rc == Z63_IPU_ERR_NOT_READY ? FX_OK : map_rc(rc);
+    FxResult res = map_rc(rc);
     if (rc == Z63_IPU_OK) clear_slot(s.slot);
     note_model(rc, res);
     return res;
@@ -466,12 +470,12 @@ static FxResult op_restore_all(const FxZ63AiOps *o, const FxServiceRequest *q) {
     FxResult first = FX_OK;
     for (uint32_t i = 0u; i < r.count; ++i) {
         int st = detect_slot(o, &r.specs[i], 0);
-        if (st == Z63_IPU_STATE_ERR || st == Z63_IPU_STATE_STOCK) continue;
+        if (st == Z63_IPU_STATE_ERR) { if (first == FX_OK) first = FX_STATE; continue; }
+        if (st == Z63_IPU_STATE_STOCK) { clear_slot(r.specs[i].slot); continue; }
         int rc = restore_exec(o, &r.specs[i]);
         if (rc == Z63_IPU_OK) clear_slot(r.specs[i].slot);
         else if (first == FX_OK) first = map_rc(rc);
     }
-    if (first == FX_OK) atomic_store_explicit(&s_ai_active_mask, 0u, memory_order_release);
     return first;
 }
 

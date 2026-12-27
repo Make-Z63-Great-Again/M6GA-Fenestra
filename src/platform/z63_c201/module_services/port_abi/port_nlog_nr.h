@@ -44,6 +44,7 @@ int fx_z63_nlog_nr_apply(uint32_t level);
 int fx_z63_nlog_nr_menu_level(uint32_t owner, uint32_t generation, uint32_t *level);
 void fx_z63_nlog_nr_menu_changed(void);
 FxResult fx_z63_nlog_nr_clear(void);
+void fx_z63_nlog_nr_tick(void);
 void fx_z63_nlog_nr_mirror_state(FxZ63NlogNrMirror *out);
 uint32_t fx_z63_nlog_nr_routes_check(int32_t *detail);
 

@@ -1,8 +1,7 @@
 /* Fn1 + Fn2 -> Fn3 switch-report filter for Nikon Z6III C2.01 (PIE-safe).
- * Copied into the locally-gated report code cave and entered through the
- * stock tail branch defined in fn3_addrs.h. The final 8 bytes hold a literal
- * patched at install time to the Port's 8-byte (enabled, latch) state slot
- * in ordinary RAM. Stock consumer target comes from fn3_addrs.h (R-ARCH-11). */
+ * Entered through the checked Port tail route. Its ordinary RAM state is
+ * zero on boot and remains disabled until the owning plugin has restored
+ * settings. No runtime code copy or writable instruction literal is needed. */
 #include "fn3_addrs.h"
 
     .text
@@ -10,16 +9,21 @@
     .global fx_z63_fn3_report, fx_z63_fn3_report_end
     .hidden fx_z63_fn3_report, fx_z63_fn3_report_end
 fx_z63_fn3_report:
-    ldr     x9, .Lstate
+    .hidden fx_z63_fn3_report_slot_ram
+    adrp    x9, fx_z63_fn3_report_slot_ram
+    add     x9, x9, :lo12:fx_z63_fn3_report_slot_ram
+    ldar    w16, [x9]
+    ldr     w12, [x9, #4]
+    orr     w13, w16, w12
+    cbz     w13, .Lstock
+    cbz     x0, .Lstock
     ldr     w10, [x0]
     ldr     w11, [x0, #8]
-    ldr     w12, [x9, #4]
     and     w13, w10, #Z63_FN3_KEY_BIT
     and     w14, w11, #Z63_FN3_KEY_BIT
     and     w15, w13, w14
     cbnz    w12, .Llatched
     cbz     w15, .Lstock
-    ldar    w16, [x9]
     cbz     w16, .Lstock
     mov     w12, #1
 .Llatched:
@@ -61,11 +65,9 @@ fx_z63_fn3_report:
     ldr     x16, .Lconsume
     br      x16
     .p2align 3
-.Lconsume:
-    .quad   Z63_FN3_REPORT_CONSUME
     .global fx_z63_fn3_report_consume
     .hidden fx_z63_fn3_report_consume
 fx_z63_fn3_report_consume:
-.Lstate:
-    .quad   0
+.Lconsume:
+    .quad   Z63_FN3_REPORT_CONSUME
 fx_z63_fn3_report_end:

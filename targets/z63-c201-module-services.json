@@ -396,6 +396,42 @@
       "symbol": "fx_z63_recording_start_gate"
     },
     {
+      "site": "0x40756640",
+      "before": "0x941531f0",
+      "link": true,
+      "symbol": "fx_z63_recording_resolve_gate"
+    },
+    {
+      "site": "0x407566d8",
+      "before": "0x940012c6",
+      "link": true,
+      "symbol": "fx_z63_recording_drain_gate"
+    },
+    {
+      "site": "0x40756b9c",
+      "before": "0x94001195",
+      "link": true,
+      "symbol": "fx_z63_recording_abort_gate"
+    },
+    {
+      "site": "0x4075a950",
+      "before": "0x94000228",
+      "link": true,
+      "symbol": "fx_z63_recording_abort_gate"
+    },
+    {
+      "site": "0x40d0b8ec",
+      "before": "0x94009b4b",
+      "link": true,
+      "symbol": "fx_z63_recording_h26x_wait_gate"
+    },
+    {
+      "site": "0x40d255fc",
+      "before": "0x94003407",
+      "link": true,
+      "symbol": "fx_z63_recording_prores_wait_gate"
+    },
+    {
       "site": "0x40756924",
       "before": "0x94000f01",
       "link": true,
@@ -772,6 +808,30 @@
       "before": "0x34000080",
       "link": false,
       "symbol": "fx_z63_photo_lenr_gate"
+    },
+    {
+      "site": "0x40e8f278",
+      "before": "0x97ff437b",
+      "link": true,
+      "symbol": "fx_z63_photo_routeb_jpeg_gate"
+    },
+    {
+      "site": "0x40e8f764",
+      "before": "0x97ff4180",
+      "link": true,
+      "symbol": "fx_z63_photo_routeb_heif_gate"
+    },
+    {
+      "site": "0x40e7a570",
+      "before": "0x9407783d",
+      "link": true,
+      "symbol": "fx_z63_photo_routeb_lv_gate"
+    },
+    {
+      "site": "0x40fdd540",
+      "before": "0x9401cafa",
+      "link": true,
+      "symbol": "fx_z63_photo_routeb_af_gate"
     },
     {
       "site": "0x41051cdc",

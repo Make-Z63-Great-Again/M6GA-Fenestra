@@ -82,6 +82,9 @@ static uint32_t g_file_len;
 static uint32_t g_file_pos;
 static int g_file_open_cnt;
 static int g_file_close_cnt;
+static int g_ready = 1, g_changed;
+static char g_drive;
+int fx_z63_app_ready(void) { return g_ready; }
 
 static uint32_t sim_crc32(uint32_t crc, const uint8_t *buf, uint32_t len) {
     static const uint32_t nibble[16] = {
@@ -183,6 +186,8 @@ static void op_sleep_ms(void *ctx, uint32_t ms) {
 }
 static int op_fs_open(void *ctx, const char *path) {
     (void)ctx;
+    assert(g_ready);
+    g_drive = path[0];
     if (!path || !g_file_len) return -1;
     g_file_pos = 0u;
     ++g_file_open_cnt;
@@ -212,6 +217,7 @@ static int op_fs_read(void *ctx, int fd, void *buf, uint32_t len) {
     uint32_t take = len < avail ? len : avail;
     if (take) {
         memcpy(buf, g_file_buf + g_file_pos, take);
+        if (g_changed && g_in_second_pass) ((uint8_t *)buf)[take - 1u] ^= 1u;
         g_file_pos += take;
     }
     return (int)take;
@@ -389,11 +395,16 @@ int main(void) {
     req.spec = spec744;
     req.variant = FX_Z63_AI_VARIANT_BIRD_V4;
     req.version = 4u;
-    req.payload_crc = pcrc;
+    req.spec.v4_crc = req.payload_crc = pcrc;
 
     strcpy(req.path, "A:\\FENESTRA\\MODELS\\..\\evil.bin");
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_ARGUMENT);
-    strcpy(req.path, "B:\\FENESTRA\\MODELS\\P744_V4.BIN");
+    strcpy(req.path, "A:\\FENESTRA\\MODELS\\P744_V4.BIN");
+    req.path[0] = 'C';
+    assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_ARGUMENT);
+    strcpy(req.path, "B:\\FENESTRA\\MODELS\\x\\P744_V4.BIN");
+    assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_ARGUMENT);
+    strcpy(req.path, "B:\\FENESTRA\\MODELS\\P744_V4.TXT");
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_ARGUMENT);
     strcpy(req.path, "A:\\FENESTRA\\MODELS\\");
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_ARGUMENT);
@@ -408,6 +419,13 @@ int main(void) {
 
     /* 6. APPLY header CRC / extra bytes / cmd mismatch */
     req.variant = FX_Z63_AI_VARIANT_BIRD_V4;
+    g_ready = 0;
+    assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_STATE);
+    assert(!g_file_open_cnt);
+    g_ready = 1;
+    req.spec.v4_crc ^= 1u;
+    assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_CAPABILITY);
+    req.spec.v4_crc ^= 1u;
     build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xA0u, 0u, 1);
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_CAPABILITY);
     assert(!g_mtx_locked);
@@ -418,21 +436,27 @@ int main(void) {
     uint8_t bad_cmd[SIM_SLOT_PLEN];
     memcpy(bad_cmd, g_rom744 + SIM_SLOT_HOFF, SIM_SLOT_PLEN);
     bad_cmd[0] ^= 0xFFu;
-    req.payload_crc = build_z8m1(bad_cmd, 4u, 0xA0u, 0u, 0);
+    req.spec.v4_crc = req.payload_crc = build_z8m1(bad_cmd, 4u, 0xA0u, 0u, 0);
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_CAPABILITY);
 
     /* 7. APPLY busy mutex */
-    req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xA0u, 0u, 0);
+    req.spec.v4_crc = req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xA0u, 0u, 0);
     g_mtx_busy = 1;
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_BUSY);
     assert(g_sleep_calls == Z63_IPU_LOCK_RETRIES);
     g_mtx_busy = 0;
 
     /* 8. APPLY success + seek-fail reopen fallback */
+    assert(g_drive == 'A');
+    req.spec.stock_crc ^= 1u;
+    assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_CAPABILITY);
+    req.spec.stock_crc ^= 1u;
+    strcpy(req.path, "B:\\FENESTRA\\MODELS\\P744_V4.BIN");
     g_seek_fail = 1;
     int opens_before = g_file_open_cnt;
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_OK);
     assert(g_file_open_cnt == opens_before + 2);
+    assert(g_drive == 'B');
     assert(g_file_open_cnt == g_file_close_cnt);
     assert(!g_mtx_locked);
     assert(g_clean_calls > 0);
@@ -448,15 +472,26 @@ int main(void) {
 
     /* 9. Short read on second pass rolls back slot to stock */
     g_short_read_on_second_pass = 1;
-    req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xB0u, 0u, 0);
+    req.spec.v4_crc = req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xB0u, 0u, 0);
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_IO);
     assert(!g_mtx_locked);
     g_short_read_on_second_pass = 0;
     assert(call_ai(FX_Z63_AI_DETECT, &spec744, sizeof(spec744), &a) == FX_OK);
     assert((int32_t)(uint32_t)a.value[0] == Z63_IPU_STATE_STOCK);
+    assert(call_ai(FX_Z63_AI_STATUS, 0, 0u, &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    assert(st.active_slot == UINT32_MAX);
+
+    /* A second read may see a different card or file with identical length. */
+    g_changed = 1;
+    req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xB0u, 0u, 0);
+    assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_CAPABILITY);
+    g_changed = 0;
+    assert(call_ai(FX_Z63_AI_DETECT, &spec744, sizeof(spec744), &a) == FX_OK);
+    assert((int32_t)(uint32_t)a.value[0] == Z63_IPU_STATE_STOCK);
 
     /* 10. APPLY then stop() automatically restores applied slot */
-    req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xC0u, 0u, 0);
+    req.spec.v4_crc = req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xC0u, 0u, 0);
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_OK);
     assert(call_ai(FX_Z63_AI_DETECT, &spec744, sizeof(spec744), &a) == FX_OK);
     assert((int32_t)(uint32_t)a.value[0] == Z63_IPU_STATE_CUSTOM);
@@ -466,19 +501,22 @@ int main(void) {
     assert((int32_t)(uint32_t)a.value[0] == Z63_IPU_STATE_STOCK);
 
     /* 11. RESTORE_ALL + RESTORE NOT_READY semantics */
-    req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xD0u, 0u, 0);
+    req.spec.v4_crc = req.payload_crc = build_z8m1(g_rom744 + SIM_SLOT_HOFF, 4u, 0xD0u, 0u, 0);
     assert(call_ai(FX_Z63_AI_APPLY, &req, sizeof(req), &a) == FX_OK);
     FxZ63AiRestoreAll rall;
     memset(&rall, 0, sizeof(rall));
     rall.count = 2u;
     rall.specs[0] = spec700;
     rall.specs[1] = spec744;
+    g_view_fail = 1;
+    assert(call_ai(FX_Z63_AI_RESTORE_ALL, &rall, 8u + 2u * sizeof(FxZ63AiSpec), &a) != FX_OK);
+    g_view_fail = 0;
     assert(call_ai(FX_Z63_AI_RESTORE_ALL, &rall, 8u + 2u * sizeof(FxZ63AiSpec), &a) == FX_OK);
     assert(call_ai(FX_Z63_AI_DETECT, &spec744, sizeof(spec744), &a) == FX_OK);
     assert((int32_t)(uint32_t)a.value[0] == Z63_IPU_STATE_STOCK);
 
     g_load_cnt = 1u;
-    assert(call_ai(FX_Z63_AI_RESTORE, &spec744, sizeof(spec744), &a) == FX_OK);
+    assert(call_ai(FX_Z63_AI_RESTORE, &spec744, sizeof(spec744), &a) == FX_STATE);
     g_load_cnt = Z63_IPU_MIN_LOAD_COUNT;
 
     /* 12. PUBLISH mirror validation */
@@ -502,6 +540,30 @@ int main(void) {
 
 
 class MsAiModelTests(unittest.TestCase):
+    def test_layout_input_guards(self) -> None:
+        import struct
+        import zlib
+        from host.z63_ai_layout import _read_stock_slots, _inspect_z8m1
+
+        with self.assertRaisesRegex(ValueError, 'target profile'):
+            _read_stock_slots(b'incomplete')
+        payload = bytes(range(32))
+        hdr = bytearray(64)
+        struct.pack_into('<II', hdr, 0, 0x314D385A, 1)
+        struct.pack_into('<II', hdr, 16, len(payload), zlib.crc32(payload))
+        struct.pack_into('<II', hdr, 28, 64, 4)
+        struct.pack_into('<I', hdr, 60, zlib.crc32(hdr[:60]))
+        slot = dict(plen=len(payload), hoff=64, slot=2, cmd_head=payload[:16])
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / 'fixture.dat'
+            model.write_bytes(hdr + payload)
+            self.assertEqual(_inspect_z8m1(model, slot), (4, zlib.crc32(payload)))
+            with self.assertRaisesRegex(ValueError, 'command prefix'):
+                _inspect_z8m1(model, dict(slot, cmd_head=bytes(16)))
+            model.write_bytes(hdr + payload[:-1] + b'x')
+            with self.assertRaisesRegex(ValueError, 'payload CRC'):
+                _inspect_z8m1(model, slot)
+
     def test_r_arch_11_no_raw_addrs_in_c(self) -> None:
         text = (MS / 'ai_model.c').read_text(encoding='utf-8')
         clean = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
@@ -543,6 +605,7 @@ class MsAiModelTests(unittest.TestCase):
                 '-I', str(MS / 'port_abi'),
                 str(src),
                 str(ROOT / 'src/memory.c'),
+                str(ROOT / 'src/card_payload.c'),
                 str(MS / 'ai_model.c'),
                 '-o', str(exe),
             ]

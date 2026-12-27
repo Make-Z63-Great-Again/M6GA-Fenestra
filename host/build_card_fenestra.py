@@ -494,7 +494,9 @@ def _inspect_port_tables(plan, original, services=()):
         dict(site=nvm_guard['erase_block_site'], symbol='fx_card_nvm_erase_block_gate', link=False, before=nvm_guard['erase_block_before']),
     ]
     if target == 'z63-c201':
+        from z63_fn3_layout import input_route
         extra_routes.extend(_load_z63_module_service_routes(original))
+        extra_routes.append(input_route(original))
         extra_routes.extend(z63_port_services.checked_routes(services, [*plan['routes'], *extra_routes], displaced_16))
     routes = sorted([*plan['routes'], *extra_routes], key=lambda row: row['site'])
     route_ranges = [(row['site'], row['site'] + (16 if row['site'] in displaced_16 else 4)) for row in routes]
@@ -513,8 +515,12 @@ def _inspect_port_tables(plan, original, services=()):
     )
 
 
-def _write_card_port_data_header(out, plan, info, *, application_identity=None):
+def _write_card_port_headers(out, plan, info, *, application_identity=None):
     target, card_fmt, nvm_guard, nor_cpu = info['target'], info['card_fmt'], info['nvm_guard'], info['nor_cpu']
+    if target == 'z63-c201':
+        from z63_fn3_layout import write_header
+        [fn3] = [r for r in info['routes'] if r['symbol'] == 'fx_z63_fn3_report']
+        write_header(out / 'fn3_sites.h', fn3, port=True)
     port_cfg = TARGETS[target]['port']
     boot_drive = TARGETS[target].get('boot_drive', 'A')
     media_dirs = [
@@ -562,7 +568,7 @@ def _write_card_port_data_header(out, plan, info, *, application_identity=None):
 def make_port_source(out, plan, core, original, boot_site, *, application_identity=None, services=()):
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
     decode, info = Cs(CS_ARCH_ARM64, CS_MODE_ARM), _inspect_port_tables(plan, original, services)
-    _write_card_port_data_header(out, plan, info, application_identity=application_identity)
+    _write_card_port_headers(out, plan, info, application_identity=application_identity)
     app_id = application_identity or plan['application_sha256']
     target, routes = info['target'], info['routes']
     res, ncpu, fmt, nvm = info['resource'], info['nor_cpu'], info['card_fmt'], info['nvm_guard']
@@ -789,6 +795,7 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/af_overlay.c',
         'src/platform/z63_c201/module_services/fn3_svc.c',
         'src/platform/z63_c201/module_services/fn3_ops.c',
+        'src/platform/z63_c201/module_services/fn3_settings.c',
         'src/platform/z63_c201/module_services/fn3_gates.S',
         'src/platform/z63_c201/module_services/video_color_svc.c',
         'src/platform/z63_c201/module_services/video_color_curves.c',

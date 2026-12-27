@@ -42,6 +42,7 @@ enum {
 #define FX_Z63_PT_F_ROUTEB_BUFFER_BUSY  64u
 #define FX_Z63_PT_F_BOOTED              128u
 #define FX_Z63_PT_F_SDR_WIRED           256u
+#define FX_Z63_PT_F_RAW_WIRED           512u /* Full-frame capture, not metadata alone. */
 
 #define FX_Z63_PT_R_SDR_HEIF            1u
 #define FX_Z63_PT_R_RAW_UNCROPPED       2u
@@ -112,6 +113,7 @@ _Static_assert(sizeof(FxZ63PhotoToolsRequest) == 8u, "Z63 photo tools request AB
 
 /* Shared state & hooks between photo_tools_svc.c and photo_nef_writer.c */
 void fx_z63_photo_tools_set_enabled(int enabled);
+void fx_z63_photo_tools_tick(void);
 int fx_z63_photo_tools_admitted(void);
 int fx_z63_photo_tools_menu_preimage_ok(void);
 int fx_z63_photo_tools_sdr_preimage_ok(void);

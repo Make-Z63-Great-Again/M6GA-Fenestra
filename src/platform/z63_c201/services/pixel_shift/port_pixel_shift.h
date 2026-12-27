@@ -16,7 +16,9 @@ enum {
     FX_Z63_PIXEL_SHIFT_SELECT = 4u,
     FX_Z63_PIXEL_SHIFT_RUN = 5u,
     FX_Z63_PIXEL_SHIFT_STEP = 6u,
-    FX_Z63_PIXEL_SHIFT_CANCEL = 7u
+    FX_Z63_PIXEL_SHIFT_CANCEL = 7u,
+    /* Optional v2 operation. Only selected indices from the current scan. */
+    FX_Z63_PIXEL_SHIFT_READ = 8u
 };
 enum {
     FX_Z63_PIXEL_SHIFT_IDLE = 0u,
@@ -39,6 +41,8 @@ typedef struct {
     uint32_t count, reserved;
     uint32_t scan_index[FX_Z63_PIXEL_SHIFT_MAX_FRAMES];
 } FxZ63PixelShiftSelection;
+typedef struct { uint32_t scan_index, offset, bytes, reserved; } FxZ63PixelShiftRead;
+_Static_assert(sizeof(FxZ63PixelShiftRead) == 16u, "Z63 pixel shift read ABI");
 _Static_assert(sizeof(FxZ63PixelShiftStatus) == 36u, "Z63 pixel shift status ABI");
 _Static_assert(sizeof(FxZ63PixelShiftScanBegin) == 8u, "Z63 pixel shift scan begin ABI");
 _Static_assert(sizeof(FxZ63PixelShiftScanNext) == 8u, "Z63 pixel shift scan next ABI");

@@ -3,6 +3,7 @@
  * to the v0.4.0 FxZ63ModuleService architecture, with backwards-compatible
  * fps/sample-rate/tscale/gscale metadata reporting for .gcsv headers. */
 #include "gyro_internal.h"
+#include "../z63_ext_abi.h"
 
 /* Hidden visibility guarantees PIE-safe ADRP+:lo12: access in gyro_gates.S. */
 __attribute__((visibility("hidden"))) _Atomic uint32_t fx_z63_gyro_hook_armed;
@@ -112,19 +113,56 @@ uint32_t fxi_gyro_calc_gscale_ppb(uint32_t base_ppb, uint32_t fps_num, uint32_t 
 /* --- Synchronization and ownership helpers --- */
 int fxi_gyro_take(void)
 {
-    uint32_t tries = 0u;
-    while (atomic_exchange_explicit(&fxi_gyro_lock, 1u, memory_order_acquire)) {
-        if (++tries >= 200000u) return 0;
-#if defined(__aarch64__)
-        __asm__ volatile("yield" ::: "memory");
-#endif
-    }
-    return 1;
+    return !atomic_exchange_explicit(&fxi_gyro_lock, 1u, memory_order_acquire);
+}
+
+/* Hooks never spin or wait for card operations. Keep the short stream
+ * critical sections separate from the service/lease lock. */
+static atomic_flag stream = ATOMIC_FLAG_INIT;
+static _Atomic uint32_t stop_pending;
+
+int fxi_gyro_stream_try(void)
+{
+    return !atomic_flag_test_and_set_explicit(&stream, memory_order_acquire);
+}
+
+void fxi_gyro_stream_give(void)
+{
+    atomic_flag_clear_explicit(&stream, memory_order_release);
+}
+
+int fxi_gyro_allowed(void)
+{
+    return video_feature_on(Z63_FEATURE_GYRO_GCSV);
+}
+
+void fxi_gyro_shutdown(void)
+{
+    (void)fx_z63_gyro_route_set(0);
+    atomic_store_explicit(&fxi_gyro_bound, 0u, memory_order_release);
+    fx_z63_gyro_set_enabled(0);
+    atomic_store_explicit(&fxi_gyro.app_ready, 0u, memory_order_release);
+    atomic_store_explicit(&fxi_gyro_lease, 0u, memory_order_relaxed);
 }
 
 void fxi_gyro_give(void)
 {
-    atomic_store_explicit(&fxi_gyro_lock, 0u, memory_order_release);
+    /* A master shutdown racing an in-flight write is completed by the
+     * service lock holder. Never close a descriptor under a writer. */
+    for (;;) {
+        if (atomic_exchange_explicit(&stop_pending, 0u, memory_order_acq_rel))
+            fxi_gyro_shutdown();
+        atomic_store_explicit(&fxi_gyro_lock, 0u, memory_order_seq_cst);
+        if (!atomic_load_explicit(&stop_pending, memory_order_seq_cst) || !fxi_gyro_take()) return;
+    }
+}
+
+static void gyro_stop(void)
+{
+    (void)fx_z63_gyro_route_set(0);
+    atomic_store_explicit(&stop_pending, 1u, memory_order_seq_cst);
+    if (!atomic_exchange_explicit(&fxi_gyro_lock, 1u, memory_order_seq_cst))
+        fxi_gyro_give();
 }
 
 static int owner_ok(const FxPlatformOwner *owner, uint64_t token)
@@ -157,7 +195,8 @@ void fxi_gyro_clip_clear(uint32_t id)
     atomic_store_explicit(&slot->fps_source, FX_Z63_GYRO_FPS_SRC_UNKNOWN, memory_order_relaxed);
     atomic_store_explicit(&slot->rec_size, 0u, memory_order_relaxed);
     atomic_store_explicit(&slot->rec_file_type, 0u, memory_order_relaxed);
-    slot->path[0] = '\0';
+    slot->base_ppb = slot->ref_num = slot->ref_den = slot->calibrated = 0u;
+    memset(slot->path, 0, sizeof(slot->path));
 }
 
 uint32_t fxi_gyro_clip_observe(uint32_t state)
@@ -264,8 +303,9 @@ uint32_t fxi_gyro_ring_pop(FxZ63GyroRing *ring, FxZ63GyroSample *out)
 
 void fxi_gyro_reset_capture(void)
 {
-    FxZ63GyroSample sample;
-    while (fxi_gyro_ring_pop(&fxi_gyro.ring, &sample)) {}
+    /* The stream lock excludes producers while discarding the queue. */
+    uint32_t head = atomic_load_explicit(&fxi_gyro.ring.head, memory_order_acquire);
+    atomic_store_explicit(&fxi_gyro.ring.tail, head, memory_order_release);
     fxi_gyro_clips_reset();
     atomic_store_explicit(&fxi_gyro.capturing, 0u, memory_order_release);
     atomic_store_explicit(&fxi_gyro.start_ticks, UINT64_MAX, memory_order_release);
@@ -284,7 +324,7 @@ void fxi_gyro_clear_video_path(void)
                                                   memory_order_acq_rel, memory_order_acquire))
             break;
     }
-    fxi_gyro_video_path[0] = '\0';
+    memset(fxi_gyro_video_path, 0, sizeof(fxi_gyro_video_path));
     atomic_store_explicit(&fxi_gyro_video_path_seq, seq + 2u, memory_order_release);
 }
 
@@ -305,49 +345,61 @@ void fxi_gyro_copy_video_path(char out[FX_Z63_GYRO_VIDEO_PATH_BYTES], uint32_t *
     if (seq_out) *seq_out = 0u;
 }
 
+static FxResult gyro_attach(const FxPlatformOwner *owner, uint64_t token)
+{
+    const uint32_t required = FX_SDK_BINDING | FX_SDK_FILES;
+    if ((owner->capabilities & required) != required) return FX_CAPABILITY;
+    if (atomic_load_explicit(&fxi_gyro_bound, memory_order_acquire)) return FX_BUSY;
+    if (!fxi_gyro_allowed()) return FX_INTERRUPTED;
+    if (!fxi_gyro_routes_ready()) return FX_CAPABILITY;
+    if (!fxi_gyro_stream_try()) return FX_BUSY;
+    fx_z63_gyro_init();
+    fx_z63_gyro_mark_app_ready();
+    fx_z63_gyro_set_enabled(1);
+    FxResult result = FX_OK;
+    if (!atomic_load_explicit(&fxi_gyro.enabled, memory_order_acquire)) result = FX_BUDGET;
+    else if (!fxi_gyro_allowed() || fx_z63_gyro_route_set(1)) result = FX_INTERRUPTED;
+    if (result == FX_OK) {
+        atomic_store_explicit(&fxi_gyro_owner, owner->owner, memory_order_relaxed);
+        atomic_store_explicit(&fxi_gyro_generation, owner->generation, memory_order_relaxed);
+        atomic_store_explicit(&fxi_gyro_lease, token, memory_order_relaxed);
+        atomic_store_explicit(&fxi_gyro_revision, 1u, memory_order_release);
+        atomic_store_explicit(&fxi_gyro_bound, 1u, memory_order_release);
+    }
+    fxi_gyro_stream_give();
+    if (result != FX_OK) fxi_gyro_shutdown();
+    return result;
+}
+
 static FxResult gyro_shared(uint32_t op, FxPlatformOwner *owner, uint64_t token,
                             const FxServiceRequest *q, FxServiceReply *a)
 {
     if (!owner || !token) return FX_ARGUMENT;
+    if (!fxi_gyro_take()) return FX_BUSY;
+    FxResult result = FX_OK;
     if (op == FX_RESOURCE_ATTACH) {
-        if (!fxi_gyro_take()) return FX_BUSY;
-        FxResult result = FX_OK;
-        if (!(owner->capabilities & FX_SDK_BINDING)) result = FX_CAPABILITY;
-        else if (atomic_load_explicit(&fxi_gyro_bound, memory_order_acquire)) result = FX_BUSY;
-        else {
-            atomic_store_explicit(&fxi_gyro_owner, owner->owner, memory_order_relaxed);
-            atomic_store_explicit(&fxi_gyro_generation, owner->generation, memory_order_relaxed);
-            atomic_store_explicit(&fxi_gyro_lease, token, memory_order_relaxed);
-            atomic_store_explicit(&fxi_gyro_revision, 1u, memory_order_release);
-            atomic_store_explicit(&fxi_gyro_open_fd, GYRO_OPEN_FD_NONE, memory_order_release);
-            atomic_store_explicit(&fxi_gyro_bound, 1u, memory_order_release);
-        }
-        fxi_gyro_give();
-        return result;
+        result = gyro_attach(owner, token);
+    } else if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
+        /* The Core can still hold an old lease after stop_all. */
+        if (owner_ok(owner, token)) fxi_gyro_shutdown();
+    } else if (op != FX_RESOURCE_CALL || !q || !a) {
+        result = FX_ARGUMENT;
+    } else if (!owner_ok(owner, token)) {
+        result = FX_STALE;
+    } else if (!fxi_gyro_allowed() || !atomic_load_explicit(&fx_z63_gyro_hook_armed, memory_order_acquire)) {
+        fxi_gyro_shutdown();
+        result = FX_INTERRUPTED;
+    } else {
+        uint32_t cmd = (uint32_t)q->arg[2];
+        if (cmd >= FX_Z63_GYRO_FILE_OPEN && cmd <= FX_Z63_GYRO_FILE_RENAME) {
+            result = fxi_gyro_call(cmd, q, a);
+        } else if (fxi_gyro_stream_try()) {
+            result = fxi_gyro_call(cmd, q, a);
+            fxi_gyro_stream_give();
+        } else result = FX_BUSY;
     }
-    if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-        int was_bound = 0;
-        if (fxi_gyro_take()) {
-            if (atomic_load_explicit(&fxi_gyro_lease, memory_order_acquire) == token ||
-                op == FX_RESOURCE_PANIC) {
-                atomic_store_explicit(&fxi_gyro_bound, 0u, memory_order_release);
-                atomic_store_explicit(&fxi_gyro_owner, 0u, memory_order_relaxed);
-                atomic_store_explicit(&fxi_gyro_generation, 0u, memory_order_relaxed);
-                atomic_store_explicit(&fxi_gyro_lease, 0u, memory_order_relaxed);
-                was_bound = 1;
-            }
-            fxi_gyro_give();
-        }
-        if (was_bound) {
-            fxi_gyro_close_open_fd();
-            fx_z63_gyro_set_enabled(0);
-            (void)fx_z63_gyro_route_set(0);
-        }
-        return FX_OK;
-    }
-    if (op != FX_RESOURCE_CALL || !q || !a) return FX_ARGUMENT;
-    if (!owner_ok(owner, token)) return FX_STALE;
-    return fxi_gyro_call((uint32_t)q->arg[2], q, a);
+    fxi_gyro_give();
+    return result;
 }
 
-const FxZ63ModuleService fx_z63_gyro_service = {.shared = gyro_shared};
+const FxZ63ModuleService fx_z63_gyro_service = {.shared = gyro_shared, .stop = gyro_stop};

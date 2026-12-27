@@ -63,6 +63,8 @@ CARD_PORT_DEFSYMS = (
     '--defsym=fx_z63_opengate_can_toggle=0',
     '--defsym=fx_z63_opengate_tick=0',
     '--defsym=fx_z63_r3d_ne_tick=0',
+    '--defsym=fx_z63_nlog_nr_tick=0',
+    '--defsym=fx_z63_photo_tools_tick=0',
     '--defsym=power_status_refuses=0',
     '--defsym=fx_z63_menu_lookup_page_override=0',
     '--defsym=fx_z63_video_native_init=0',

@@ -197,6 +197,7 @@ uint32_t fx_port_enable_toggle(void *p);
 uint32_t fx_port_reset_settings(void *p);
 uint32_t fx_port_usb_toggle(void *p);
 #ifdef FX_CARD_PORT_INPUTS
+int fx_port_safe_format_enabled(void);
 uint32_t fx_port_safe_format_toggle(void *p);
 uint32_t fx_port_clear_nvm_action(void *p);
 #endif

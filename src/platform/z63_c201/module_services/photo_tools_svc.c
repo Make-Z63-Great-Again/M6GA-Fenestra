@@ -14,6 +14,8 @@
  *
  * Raw firmware hex addresses live solely in photo_tools_addrs.h (R-ARCH-11). */
 #include "photo_tools_internal.h"
+#include "photo_ready.h"
+#include "ms_addrs.h"
 
 extern const FxZ63ModuleService fx_z63_photo_tools_service;
 
@@ -31,42 +33,19 @@ PhotoToolsState fx_z63_pt_state = {
 
 /* --- Route-site & R3D-NE compatibility helpers --- */
 
-static uintptr_t pt_call_target(const volatile uint32_t *at)
+#if defined(__aarch64__) && defined(FX_FREESTANDING) && defined(FX_CARD_PORT_INPUTS)
+#include "installed_route.h"
+static int pt_installed(uint64_t site, uint32_t stock, uint32_t link)
 {
-    const uint32_t word = *at;
-    if ((word & UINT32_C(0x7c000000)) != UINT32_C(0x14000000))
-        return 0u;
-    int64_t words = (int64_t)(word & UINT32_C(0x03ffffff));
-    if (words & (INT64_C(1) << 25))
-        words -= INT64_C(1) << 26;
-    return (uintptr_t)((int64_t)(uintptr_t)at + words * 4);
+    return fw_installed_route(site, FW_AT(uint32_t, site), stock, link);
 }
-
-static uintptr_t pt_branch_target(const volatile uint32_t *at)
+#else
+static int pt_installed(uint64_t site, uint32_t stock, uint32_t link)
 {
-    return (*at >> 31) ? 0u : pt_call_target(at);
+    (void)site; (void)stock; (void)link;
+    return 0;
 }
-
-static int pt_route_leads_to(uintptr_t target, uintptr_t gate)
-{
-    if (!target || !gate)
-        return 0;
-    if (target == gate)
-        return 1;
-    const volatile uint32_t *v = (const volatile uint32_t *)target;
-    /* Veneer: stp x16,x17 / ldr x16 / br x16 / nop / 64-bit address */
-    if (v[0] != UINT32_C(0xa9bf47f0) || v[1] != UINT32_C(0x58000070) ||
-        v[2] != UINT32_C(0xd61f0200))
-        return 0;
-    const uint64_t next = ((uint64_t)v[5] << 32) | v[4];
-    if (next == (uint64_t)gate)
-        return 1;
-    if (!next || (next & 3u))
-        return 0;
-    /* Wrapper: ldp x16,x17 / b gate */
-    const volatile uint32_t *w = (const volatile uint32_t *)(uintptr_t)next;
-    return w[0] == UINT32_C(0xa8c147f0) && pt_branch_target(&w[1]) == gate;
-}
+#endif
 
 static int pt_check_route_site(const volatile uint32_t *site, uint32_t stock, uintptr_t gate)
 {
@@ -76,7 +55,7 @@ static int pt_check_route_site(const volatile uint32_t *site, uint32_t stock, ui
         return fx_z63_route_site_ok(site, stock, gate) != 0;
     if (*site == stock)
         return 1;
-    return gate != 0u && pt_route_leads_to(pt_branch_target(site), gate);
+    return gate != 0u && pt_installed((uintptr_t)site, stock, 0u);
 }
 
 static int pt_cave_nonzero(void)
@@ -154,8 +133,7 @@ static int pt_menu_preimage_hw(void)
 
 static int pt_sdr_route_ok(void)
 {
-    const uint32_t word = FW_AT(uint32_t, Z63_PT_SDR_CTX_SITE);
-    return (word >> 26) == UINT32_C(0x25) && word != Z63_PT_SDR_CTX_STOCK;
+    return pt_installed(Z63_PT_SDR_CTX_SITE, Z63_PT_SDR_CTX_STOCK, 1u);
 }
 
 static int pt_sdr_preimage_hw(void)
@@ -224,6 +202,10 @@ static int pt_sdr_preimage_hw(void)
 #if FX_Z63_ROUTE_B_PRODUCTION
 static int pt_routeb_preimage_hw(void)
 {
+    if (!pt_installed(Z63_PT_RB_JPEG_SITE, Z63_PT_RB_JPEG_WORD, 1u)) return 0;
+    if (!pt_installed(Z63_PT_RB_HEIF_SITE, Z63_PT_RB_HEIF_WORD, 1u)) return 0;
+    if (!pt_installed(Z63_PT_RB_LV_SITE, Z63_PT_RB_LV_WORD, 1u)) return 0;
+    if (!pt_installed(Z63_PT_RB_AF_SITE, Z63_PT_RB_AF_WORD, 1u)) return 0;
     static const struct { uint64_t va; uint32_t word; } k_rb_words[] = {
         {Z63_PT_RB_P00_SITE, Z63_PT_RB_P00_WORD}, {Z63_PT_RB_P01_SITE, Z63_PT_RB_P01_WORD},
         {Z63_PT_RB_P02_SITE, Z63_PT_RB_P02_WORD}, {Z63_PT_RB_P03_SITE, Z63_PT_RB_P03_WORD},
@@ -315,7 +297,7 @@ int fx_z63_photo_tools_record_busy(void)
 
 int fx_z63_photo_tools_admitted(void)
 {
-    return fx_z63_service_master_allowed() &&
+    return !fx_z63_pt_state.stop_pending && photo_feature_on(Z63_FEATURE_PHOTO_TOOLS) &&
            atomic_load_explicit(&fx_z63_pt_state.feature_on, memory_order_acquire) != 0u;
 }
 
@@ -349,9 +331,12 @@ int fx_z63_photo_tools_sdr_wired(void)
 
 uint32_t fx_z63_photo_tools_release_mode(void)
 {
-    if (pt_i_setting_get(Z63_PT_KEY_DRIVE) != 1u)
-        return 0u;
-    return pt_i_setting_get(Z63_PT_KEY_RELEASE);
+    /* A video standby shot also has an idle recorder. Keep its stock format. */
+    const volatile uint8_t *movie = fw_view(Z63_GRID_MODE_ADDR, 1u);
+    if (!movie || *movie) return UINT32_MAX;
+    const uint32_t drive = pt_i_setting_get(Z63_PT_KEY_DRIVE);
+    if (!drive) return 0u;
+    return drive == 1u ? pt_i_setting_get(Z63_PT_KEY_RELEASE) : UINT32_MAX;
 }
 
 const FxZ63PhotoToolsReport *fx_z63_photo_tools_report(void)
@@ -377,11 +362,12 @@ const uint8_t *fx_z63_photo_tools_xmp_packet(uint32_t *bytes, uint32_t *aspect)
     return fx_z63_pt_state.xmp_packet;
 }
 
-static int pt_sdr_heif_now(const FxZ63PhotoToolsReport *r)
+static int pt_sdr_heif_now(void)
 {
-    return r && (r->flags & FX_Z63_PT_R_SDR_HEIF) && !(r->flags & FX_Z63_PT_R_RAW_UNCROPPED) &&
+    return fx_z63_pt_state.sdr_heif && !fx_z63_pt_state.raw_uncropped &&
            fx_z63_photo_tools_admitted() && fx_z63_photo_tools_sdr_wired() &&
-           fx_z63_photo_tools_sdr_preimage_ok() &&
+           fx_z63_photo_tools_menu_preimage_ok() && fx_z63_photo_tools_sdr_preimage_ok() &&
+           pt_i_stock_area_valid(pt_i_setting_get(Z63_PT_KEY_IMAGE_AREA)) &&
            pt_i_setting_get(Z63_PT_KEY_TONE_MODE) == 0u &&
            fx_z63_photo_tools_release_mode() <= 2u &&
            !fx_z63_photo_tools_record_busy();
@@ -396,7 +382,7 @@ uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx)
     volatile uint32_t *mode = (volatile uint32_t *)(void *)(base + FX_Z63_PHOTO_CTX_MODE_OFFSET);
     const uint32_t stock = *mode;
     const uint32_t combo_value = *combo;
-    const int ready = pt_sdr_heif_now(fx_z63_photo_tools_report());
+    const int ready = pt_sdr_heif_now();
     uint32_t effective = stock;
     if (ready && (combo_value == 0u || combo_value == 3u) &&
         (stock == FX_Z63_PHOTO_SDR_MODE_JPEG || stock == FX_Z63_PHOTO_SDR_MODE_HEIF)) {

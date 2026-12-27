@@ -80,6 +80,18 @@ uint32_t fxi_nraw_bytes(const FxZ63NrawPolicySet *policy, uint32_t index, uint32
     return bytes > UINT32_MAX ? UINT32_MAX : (uint32_t)bytes;
 }
 
+/* A request and the time table can still describe the stock 6K frame.
+ * Use the live area for the cost decision only. Leave the stock inputs intact. */
+static uint32_t nraw_cost_dims(const FxZ63NrawPolicySet *policy, uint32_t dims)
+{
+    if (policy->open_rows && dims == (6060u | (3410u << 16)) &&
+        fx_z63_opengate_plan_kind() == FX_Z63_OG_KIND_6K &&
+        fx_z63_opengate_latched_file_type() == FX_Z63_OG_FILE_NRAW &&
+        fx_z63_opengate_slots_allow(FX_Z63_OG_KIND_6K))
+        return 6060u | (4040u << 16);
+    return dims;
+}
+
 static uint32_t nraw_mapped_index(const FxZ63NrawPolicySet *p, uint32_t tier,
                                   uint32_t index, uint32_t dims, uint32_t *capped)
 {
@@ -136,6 +148,7 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     const uint32_t index = nraw_ld32(request + Z63_NRAW_REQUEST_FACTOR);
     if (index >= policy.index_count || !(dims & UINT16_MAX) || !(dims >> 16))
         return stock_budget(a0, a1, a2, a3, a4, a5, a6, a7);
+    dims = nraw_cost_dims(&policy, dims);
     uint32_t capped = 0u;
     const uint32_t next = nraw_mapped_index(&policy, tier, index, dims, &capped);
     uint64_t result;
@@ -205,12 +218,7 @@ uint64_t fx_z63_r3d_nraw_row_bps(uint32_t row_index, uint64_t stock_bps)
         policy.row_high_index : policy.row_norm_index;
     if (base_index >= policy.index_count)
         return stock_bps;
-    /* C2.01's 6K rate rows retain the stock height after the live plan changes. */
-    if (policy.open_rows && dims == (6060u | (3410u << 16)) &&
-        fx_z63_opengate_plan_kind() == FX_Z63_OG_KIND_6K &&
-        fx_z63_opengate_latched_file_type() == FX_Z63_OG_FILE_NRAW &&
-        fx_z63_opengate_slots_allow(FX_Z63_OG_KIND_6K))
-        dims = 6060u | (4040u << 16);
+    dims = nraw_cost_dims(&policy, dims);
     const uint32_t next = nraw_mapped_index(&policy, tier, base_index, dims, 0);
     if (next >= policy.index_count)
         return stock_bps;

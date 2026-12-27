@@ -76,7 +76,8 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
 static uint32_t g_r115_ret = 2u;
 static uint32_t g_stock_level = 3u;
 static uint32_t g_menu_level = 3u;
-static uint32_t g_file_type = 3u;
+static uint32_t g_file_type = 3u, g_tone = 2u, g_curve;
+uint32_t fx_z63_log_pipeline_active_type(void) { return g_curve; }
 static uint32_t g_last_set_key = 0u, g_last_set_val = 0u, g_set_calls = 0u;
 
 uint32_t fx_z63_nlog_nr_stock_r115(uint32_t key) { (void)key; return g_r115_ret; }
@@ -84,6 +85,10 @@ uint32_t fx_z63_nlog_nr_stock_level(uint32_t key) { (void)key; return g_stock_le
 uint32_t fx_z63_nlog_nr_video_get(uint32_t key, uint32_t *value) {
     if (key == 0x40000301u && value && g_menu_level < 4u) { *value = g_menu_level; return 1u; }
     if (key == 0x06000f06u && value) { *value = g_file_type; return 1u; }
+    if ((key == Z63_NLOG_NR_TONE_H265 || key == Z63_NLOG_NR_TONE_PRORES) && value) {
+        *value = g_tone;
+        return 1u;
+    }
     return 0u;
 }
 uint32_t fx_z63_nlog_nr_video_set(uint32_t key, uint32_t value) {
@@ -213,6 +218,13 @@ static void test_nlog_nr(void) {
     g_nr_gate = 0;
     assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_CAPABILITY);
     g_nr_gate = 1;
+    g_tone = 0u;
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_tone = 2u; g_curve = 1u;
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_curve = 0u; g_file_type = 6u;
+    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_CAPABILITY);
+    g_file_type = 3u;
     g_route_word = Z63_NLOG_NR_FRAME_STOCK;
     assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_CAPABILITY);
     g_route_word = 0x14000000u;
@@ -249,7 +261,12 @@ static void test_nlog_nr(void) {
     /* r115 hook suppresses shared tone result for H265/ProRes keys only */
     g_r115_ret = 2u;
     assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 0u);
+    g_file_type = 4u;
     assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_PRORES) == 0u);
+    g_curve = 2u;
+    assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_PRORES) == 2u);
+    assert(fx_z63_nlog_nr_apply(1u) == -1);
+    g_curve = 0u; g_file_type = 3u;
     assert(fx_z63_nlog_nr_r115(0x12345678u) == 2u);
     g_r115_ret = 1u;
     assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 1u);
@@ -267,11 +284,15 @@ static void test_nlog_nr(void) {
     memcpy(&got_lvl, frame + 0x5c0u, 4u);
     assert(got_lvl == 3u && frame[0x5bcu] == 1u);
 
-    /* out-of-range stock level clamps to 0 */
+    /* Unreadable level must leave the stock frame untouched. */
     g_stock_level = 99u;
     fx_z63_nlog_nr_frame_c((uint64_t)(uintptr_t)frame, (uint64_t)(uintptr_t)snap, 0x40000100u);
     memcpy(&got_lvl, frame + 0x5c0u, 4u);
-    assert(got_lvl == 0u && frame[0x5bcu] == 0u);
+    assert(got_lvl == 3u && frame[0x5bcu] == 1u);
+    g_stock_level = 0u; g_curve = 1u;
+    fx_z63_nlog_nr_frame_c((uintptr_t)frame, (uintptr_t)snap, 0x40000100u);
+    assert(frame[0x5bcu] == 1u);
+    g_curve = 0u;
 
     /* master off passes through */
     g_master_on = 0;
@@ -292,20 +313,21 @@ static void test_nlog_nr(void) {
     assert(a.value[0] == 2u);
     assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_TAKE_REQUEST, &q, &a) == FX_EMPTY);
 
-    /* stop() restores rollback_level and clears mirror */
+    /* A plan alone does not authorize writing the supplied rollback value. */
     fx_z63_nlog_nr_service.stop();
-    assert(g_set_calls == 1u && g_last_set_key == 0x40000301u && g_last_set_val == 1u);
+    assert(!g_set_calls && g_menu_level == 3u);
     fx_z63_nlog_nr_mirror_state(&mir);
     assert(mir.allowed == 0u && mir.selected == 0u && mir.level == FX_Z63_NLOG_NR_OFF);
     assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 2u);
 
-    /* Respect a native change and never guess after a failed read. */
+    /* Only a real SET creates a backup. A failed read cannot trigger a write. */
     assert(fx_z63_nlog_nr_apply(1u) == -1);
     memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
     assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
-    g_menu_level = 2u;
-    assert(fx_z63_nlog_nr_clear() == FX_OK && g_menu_level == 2u && g_set_calls == 1u);
-    assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    uint32_t change[] = {Z63_NLOG_NR_LEVEL, 1u};
+    memcpy(q.data, change, sizeof(change)); q.bytes = sizeof(change);
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK);
+    assert(g_set_calls == 1u && g_last_set_key == Z63_NLOG_NR_LEVEL && g_last_set_val == 1u);
     g_menu_level = 99u;
     assert(fx_z63_nlog_nr_clear() == FX_IO && g_set_calls == 1u);
     g_menu_level = 2u;
@@ -334,9 +356,12 @@ static void test_nlog_nr(void) {
     assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 3u);
     g_nr_gate = 0;
     assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 2u);
-    kv[1] = 1u; memcpy(q.data, kv, sizeof(kv));
-    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 1u);
-    g_nr_gate = 1;
+    kv[1] = 2u; memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == 2u);
+    kv[1] = 0u; memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 0u, &q, &a) == FX_OK && a.bytes == 4u);
+    assert(fx_z63_legacy_tone_service.call(&stale, 0u, &q, &a) == FX_CAPABILITY);
+    g_nr_gate = 1; g_menu_level = 1u;
     plan.rollback_valid = 0u;
     plan.mirror_level = 1u;
     memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
@@ -380,11 +405,27 @@ static void test_nlog_nr(void) {
     plan.rollback_level = 1u;
     memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
     assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_CONFIGURE, &q, &a) == FX_OK);
+    g_menu_level = 1u;
+    for (uint32_t i = 0; i < 4; ++i) {
+        assert(fx_z63_nlog_nr_apply(i) == 0);
+        q.bytes = 0;
+        assert(fx_z63_nlog_nr_service.call(&own, FX_Z63_NLOG_NR_TAKE_REQUEST, &q, &a) == FX_OK);
+        assert(a.value[0] == i);
+        kv[1] = i; memcpy(q.data, kv, sizeof(kv)); q.bytes = sizeof(kv);
+        assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_OK && g_menu_level == i);
+    }
+    g_tone = 0; kv[1] = 0; memcpy(q.data, kv, sizeof(kv));
+    assert(fx_z63_legacy_tone_service.call(&own, 1u, &q, &a) == FX_CAPABILITY && g_menu_level == 3u);
+    g_tone = 2;
     fx_z63_recording_begin();
     assert(fx_z63_nlog_nr_clear() == FX_BUSY && g_menu_level == 3u);
     assert(fx_z63_nlog_nr_r115(Z63_NLOG_NR_TONE_H265) == 2u);
     fx_z63_recording_stopped();
-    assert(fx_z63_nlog_nr_clear() == FX_OK && g_menu_level == 1u);
+    fx_z63_nlog_nr_tick();
+    assert(g_menu_level == 1u);
+    writes = g_set_calls;
+    fx_z63_nlog_nr_tick();
+    assert(writes == g_set_calls);
 
     /* route check detects stock word = FW_ROUTE_FAILED */
     g_route_word = Z63_NLOG_NR_R115_STOCK;
@@ -392,11 +433,24 @@ static void test_nlog_nr(void) {
     g_route_word = 0x14000000u;
 }
 
+static void check_stock_playback(void) {
+    /* Neither a live LCD mapping nor a large playback rectangle proves the destination. */
+    for (uint64_t first = 0u; first <= 2u; ++first) {
+        uint8_t pb[0x1c] = {0}, expected[sizeof(pb)];
+        pb_put16(pb + 10, 2048); pb_put16(pb + 12, 1360);
+        memcpy(expected, pb, sizeof(pb));
+        g_pb_call_count = 0;
+        assert(fx_z63_desq_pb_fit(first, 1u, 3u, 4u, (uint64_t)(uintptr_t)pb, 0u, 0u, 0u) == pb);
+        assert(g_pb_call_count == 1 && !memcmp(pb, expected, sizeof(pb)));
+    }
+}
+
 static void test_desqueeze(void) {
     FxPlatformOwner own = {.owner = 1u, .generation = 1u};
     FxServiceRequest q; FxServiceReply a;
     int32_t detail = -1;
     assert(fx_z63_desq_routes_check(&detail) == 0u && detail == 0);
+    check_stock_playback();
 
     /* Reject bad reserved / invalid rows */
     FxDesqueezeSet req = {0};
@@ -420,6 +474,12 @@ static void test_desqueeze(void) {
     FxDesqueezeStatus st;
     memcpy(&st, a.data, sizeof(st));
     assert(st.active == 1u && st.packed_rows == packed && st.route_status == 0u);
+    check_stock_playback();
+    for (uint64_t output = 1u; output <= 2u; ++output) {
+        FxZ63DesqRect other = {0u, 54u, 1024u, 630u};
+        (void)fx_z63_desq_window(output, 1u, 0u, (uint64_t)(uintptr_t)&other, 0u, 0u, 0u, 0u);
+        assert(other.y0 == 54u && other.y1 == 630u);
+    }
 
     /* mask_bits signals change (5) then steady (0) */
     uint32_t mb = fx_z63_desq_mask_bits(0u);
@@ -430,6 +490,10 @@ static void test_desqueeze(void) {
     FxZ63DesqRect rect = {0u, 54u, 1024u, 630u};
     assert(fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect, 0u, 0u, 0u, 0u) == &rect);
     assert(rect.y0 == 150u && rect.y1 == 534u);
+    check_stock_playback();
+    g_master_on = 0;
+    check_stock_playback();
+    g_master_on = 1;
 
     /* AF remap */
     uint16_t af_c[4] = {512u, 342u, 0u, 0u};
@@ -470,17 +534,11 @@ static void test_desqueeze(void) {
     assert(g_lv_window == (((uint64_t)150u << 16) | ((uint64_t)1024u << 32) | ((uint64_t)534u << 48)));
     assert(fx_z63_desq_mask_bits(0u) == 0u); /* h265_view 2 -> 0 */
 
-    /* pb_fit caps oversized frame */
-    uint8_t pb[0x1c] = {0};
-    pb_put16(pb + 6, 0); pb_put16(pb + 8, 0);
-    pb_put16(pb + 10, 2048); pb_put16(pb + 12, 1360);
-    g_pb_call_count = 0;
-    (void)fx_z63_desq_pb_fit(1u, 2u, 3u, 4u, (uint64_t)(uintptr_t)pb, 0u, 0u, 0u);
-    int16_t nw = (int16_t)(pb[10] | (pb[11] << 8)) - (int16_t)(pb[6] | (pb[7] << 8));
-    assert(nw > 0 && nw < 2048);
+    check_stock_playback();
 
     /* stop() resets and fails closed */
     fx_z63_desqueeze_service.stop();
+    check_stock_playback();
     FxZ63DesqRect rect2 = {0u, 54u, 1024u, 630u};
     (void)fx_z63_desq_window(0u, 1u, 0u, (uint64_t)(uintptr_t)&rect2, 0u, 0u, 0u, 0u);
     assert(rect2.y0 == 54u && rect2.y1 == 630u);

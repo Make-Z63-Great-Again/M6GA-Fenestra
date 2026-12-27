@@ -4,6 +4,8 @@
 #include "z63_features.h"
 #include "module_services/registry.h"
 #include "module_services/port_abi/port_r3d_ne.h"
+#include "module_services/port_abi/port_nlog_nr.h"
+#include "module_services/port_abi/port_photo_tools.h"
 #include "module_services/opengate_glue.h"
 #include "native_menus/video_native_pages.h"
 #include "native_menus/imenu_strip.h"
@@ -44,10 +46,10 @@ static int merge_binding(FxNamedBinding *dst, uint32_t *count, const FxNamedBind
 static uint32_t register_abi_bindings(FxZ63FeatureState *fs, const FxPlatform *base) {
     memcpy(fs->bindings, base->bindings, base->count * sizeof(FxNamedBinding));
     uint32_t n = base->count;
-    /* Both card.files OPEN variants resolve this copy. Leave the stock table alone. */
-    for (uint32_t i = 0u; i < n; ++i) {
+    /* Both card.files path lengths resolve this function from the merged platform. */
+    for (uint32_t i = 0; i < n; ++i) {
         FxNamedBinding *b = &fs->bindings[i];
-        if (b->kind == FX_BIND_FUNCTION && b->abi == FX_CALL_U64_8 &&
+        if (b->kind == FX_BIND_FUNCTION && b->abi == FX_CALL_U64_8 && b->address &&
             binding_name_eq(b->name, "camera.card.open"))
             b->address = (uintptr_t)fx_z63_plugin_card_open;
     }
@@ -398,11 +400,16 @@ static void z63_on_loader_tick(FxPortState *s) {
         }
     }
     if (fx_startup_service_shutting_down(startup)) return;
-    /* Master-off can detach R3D while the recorder is still finishing. */
+    /* Detaching during a recording can defer restores past master-off. */
     fx_z63_r3d_ne_tick();
+    fx_z63_nlog_nr_tick();
+    fx_z63_photo_tools_tick();
     if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
-        (void)fx_z63_gate_save_to_card(s);
-        fx_port_refresh_core(s);
+        if (fs->gate.retry_ticks) --fs->gate.retry_ticks;
+        else {
+            if (fx_z63_gate_save_to_card(s) != Z63_GATE_OK) fs->gate.retry_ticks = 50u;
+            fx_port_refresh_core(s);
+        }
     }
     if (atomic_load_explicit(&fs->gate.booted, memory_order_acquire) &&
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
@@ -478,6 +485,9 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .row_value = fx_z63_row_value,
     .on_shutdown_stop = z63_on_shutdown_stop,
     .on_loader_ready = z63_on_loader_ready,
+#ifdef FX_CARD_PORT_INPUTS
+    .safe_format = fx_z63_gate_safe_format,
+#endif
     .on_loader_tick = z63_on_loader_tick,
     .platform_view = z63_platform_view,
     .module_subdir = z63_module_subdir,

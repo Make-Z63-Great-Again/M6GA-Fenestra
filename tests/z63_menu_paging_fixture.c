@@ -90,6 +90,7 @@ int32_t test_card_open(const char *p, uint32_t f, uint32_t a) { abort(); }
 uint32_t test_card_read(int32_t fd, void *p, uint32_t n, uint32_t *done) { abort(); }
 uint32_t test_card_write(int32_t fd, const void *p, uint32_t n, uint32_t *done, void *x) { abort(); }
 uint32_t test_card_close(int32_t fd) { abort(); }
+int power_status_refuses(uint32_t kind) { (void)kind; return 0; }
 uint32_t test_card_unlink(const char *p) { abort(); }
 uint32_t test_card_rename(const char *a, const char *b) { abort(); }
 static uint32_t g_level, g_requested;
@@ -185,7 +186,8 @@ void fx_port_refresh_page(FxPortState *s, FxNativePage *page) {
     g_last_refresh_page = page;
     if (s && page && g_current == page) {
         check_page_content(page);
-        assert(fx_z63_prepare_menu_page(s, page) == 1);
+        /* The list is already built. Only category and owned pages are paged here. */
+        assert(fx_z63_prepare_menu_page(s, page) == (page != &g_fs.list_menu.page));
         check_page_content(page);
     }
 }
@@ -758,10 +760,10 @@ static void test_protection_and_dynamic_gates(void) {
     FxNativePage *sys = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_SYSTEM, &handled);
     assert(sys && handled && find_text_row(sys, FX_PORT_TEXT_BASE + 23u) == 0);
     assert(invoke_select(sys, 0u));
-    assert(atomic_load(&g_port.safe_format_off) && atomic_load(&g_fs.gate.dirty));
+    assert(!fx_z63_gate_safe_format(&g_port, 0) && atomic_load(&g_fs.gate.dirty));
     assert(!fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_SAFE_FORMAT));
     assert(invoke_select(sys, 0u));
-    assert(!atomic_load(&g_port.safe_format_off) && fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_SAFE_FORMAT));
+    assert(fx_z63_gate_safe_format(&g_port, 0) && fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_SAFE_FORMAT));
 #else
     assert(n == 1u && rows[0]->gate_code == Z63_FEATURE_SAFE_FORMAT);
 #endif

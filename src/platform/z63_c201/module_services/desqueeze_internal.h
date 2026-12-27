@@ -14,7 +14,6 @@
 #define DESQ_MOVIE_Y1        630u
 #define DESQ_OPEN_Y1         682u
 #define DESQ_BASE_HEIGHT     (DESQ_MOVIE_X1 * 9u / 16u)
-#define DESQ_PB_SLOT         UINT64_C(0x20f800)
 #define DESQ_LIT_MAX_POINTS  0x12bu
 #define DESQ_MASK_CHANGE_BITS 5u
 

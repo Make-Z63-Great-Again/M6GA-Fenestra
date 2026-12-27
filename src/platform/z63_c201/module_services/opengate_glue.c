@@ -80,8 +80,7 @@ static void strip_clear(void) {
 }
 
 void fx_z63_opengate_init(FxZ63FeatureState *fs) {
-    /* Reserve the historical bit before any dynamic menu registration. No firmware reads. */
-    fs->menu2.gate_used[0] |= Z63_GATE_BIT_NRAW_OPENGATE;
+    (void)fs; /* Dynamic gates no longer use the persistent mask. */
     const FxZ63OpenGateCallbacks og = {
         .record_busy = movie_busy, .menu_file_type = live_file, .feature_allowed = file_ready,
         .register_page_override = register_frame, .page_original = fx_z63_page_original,

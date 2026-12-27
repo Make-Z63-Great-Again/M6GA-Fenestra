@@ -21,6 +21,28 @@ NrawState *fxi_nraw_state(void)
     return &s_nraw;
 }
 
+/* These are C2.01 slot and stock-codec limits. The WLM owns the tier maps
+ * and may choose a smaller budget, but cannot redefine the cost of an index. */
+static int nraw_open_limits(const FxZ63NrawPolicySet *set)
+{
+    if (set->open_rows != 4040u || !set->open_width_min || set->open_width_min > 6060u ||
+        set->open_width_max < 6060u || set->open_width_max > UINT16_MAX ||
+        !set->open_usable_bytes || set->open_usable_bytes > 6753792u ||
+        set->index_count != FX_Z63_NRAW_MAP_INDICES || set->cap_index >= set->index_count ||
+        set->factor_den != 80u || set->bytes_align != 512u ||
+        set->row_count != Z63_NRAW_ROW_TABLE_ROWS || set->row_pair * 2u != set->row_count ||
+        set->row_high_index != 2u || set->row_norm_index != 7u ||
+        set->row_bias != 15u || set->row_den != 15u)
+        return 0;
+    for (uint32_t i = 0u; i < set->index_count; ++i) {
+        const uint32_t cost = i < 7u ? 10u * (i + 1u) : (i == 7u ? 15u : 25u);
+        if (set->factor10[i] != cost)
+            return 0;
+    }
+    return fxi_nraw_bytes(set, set->cap_index, set->open_width_max | (set->open_rows << 16)) <=
+           set->open_usable_bytes;
+}
+
 static int nraw_policy_valid(const FxZ63NrawPolicySet *set)
 {
     if (!set || set->reserved || set->tier >= FX_Z63_NRAW_TIER_COUNT ||
@@ -38,12 +60,7 @@ static int nraw_policy_valid(const FxZ63NrawPolicySet *set)
             return 0;
     }
     /* A zero height keeps ordinary-only v2 policies valid. */
-    if (set->open_rows &&
-        (set->open_rows > UINT16_MAX || !set->open_width_min ||
-         set->open_width_min > set->open_width_max || set->open_width_max > UINT16_MAX ||
-         !set->open_usable_bytes || set->cap_index >= set->index_count ||
-         fxi_nraw_bytes(set, set->cap_index, set->open_width_max | (set->open_rows << 16)) >
-             set->open_usable_bytes))
+    if (set->open_rows && !nraw_open_limits(set))
         return 0;
     for (uint32_t tier = 0u; tier < FX_Z63_NRAW_TIER_COUNT; ++tier) {
         for (uint32_t i = 0u; i < set->index_count; ++i) {
@@ -79,8 +96,7 @@ static void nraw_hook_publish(const FxZ63NrawPolicySet *set)
         memcpy(&word, src + i * sizeof(word), sizeof(word));
         atomic_store_explicit(&s_hook.words[i], word, memory_order_relaxed);
     }
-    atomic_store_explicit(&s_hook.open_ready, set->open_rows == 4040u &&
-        set->open_width_min <= 6060u && set->open_width_max >= 6060u, memory_order_relaxed);
+    atomic_store_explicit(&s_hook.open_ready, set->open_rows != 0u, memory_order_relaxed);
     nraw_hook_end(sequence, 1u);
 }
 

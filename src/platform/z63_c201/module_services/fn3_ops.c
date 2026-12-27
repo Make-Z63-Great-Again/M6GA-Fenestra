@@ -5,16 +5,22 @@
 
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
 #include "card_boot_native.h"
+#ifdef FX_CARD_PORT_INPUTS
+#include "platform_port_profile.h"
+#endif
 #include "fenestra_port_card_shim.h"
+#endif
 
+#if defined(FX_CARD_PORT_INPUTS) || (defined(__aarch64__) && defined(FX_FREESTANDING))
+extern int fx_z63_app_ready(void);
 extern const uint8_t fx_z63_fn3_report[] __attribute__((visibility("hidden")));
 extern const uint8_t fx_z63_fn3_report_end[] __attribute__((visibility("hidden")));
 #endif
 
 uint32_t fxi_fn3_report_size(void)
 {
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
-    return (uint32_t)(fx_z63_fn3_report_end - fx_z63_fn3_report);
+#if defined(FX_CARD_PORT_INPUTS) || (defined(__aarch64__) && defined(FX_FREESTANDING))
+    return (uint32_t)((uintptr_t)fx_z63_fn3_report_end - (uintptr_t)fx_z63_fn3_report);
 #else
     return 0u;
 #endif
@@ -38,10 +44,19 @@ int fxi_fn3_read_address_ok(uint64_t va, uint32_t bytes)
 
 int fxi_fn3_app_ready(const FxZ63Fn3Ops *ops, uint32_t ops_set)
 {
-    if (ops_set && ops->app_ready)
-        return ops->app_ready(ops->ctx) != 0;
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
-    return fx_card_boot_mount_state(0) == FX_CARD_MOUNT_READY;
+#if defined(FX_CARD_PORT_INPUTS) && defined(FX_Z63_SHUTDOWN_CLEANUP)
+    if (!fx_z63_app_ready() || fx_port_media_removed() ||
+        fx_card_port_boot_status() != FX_CARD_MOUNT_READY) return 0;
+#elif defined(__aarch64__) && defined(FX_FREESTANDING)
+    if (!fx_z63_app_ready() || fx_card_boot_mount_state(0) != FX_CARD_MOUNT_READY)
+        return 0;
+#endif
+    if (fx_port_media_removed()) return 0;
+    if (ops_set && ops->boot_aborted && ops->boot_aborted(ops->ctx)) return 0;
+    if (ops_set && ops->app_ready) return ops->app_ready(ops->ctx) != 0;
+#if (defined(FX_CARD_PORT_INPUTS) && defined(FX_Z63_SHUTDOWN_CLEANUP)) || \
+    (defined(__aarch64__) && defined(FX_FREESTANDING))
+    return 1;
 #else
     return 0;
 #endif
@@ -167,6 +182,8 @@ FxResult fxi_fn3_op_code_writable(const FxZ63Fn3Ops *ops, uint32_t ops_set,
         req.va > Z63_FN3_CODE_LIMIT ||
         (uint64_t)req.count > Z63_FN3_CODE_LIMIT - req.va)
         return FX_ARGUMENT;
+    if (!fx_z63_fn3_sites_present())
+        return FX_CAPABILITY;
     a->value[0] = (uint64_t)(uint32_t)(fxi_fn3_code_writable(ops, ops_set, req.va, req.count) ? 1u : 0u);
     return FX_OK;
 }
@@ -180,115 +197,11 @@ FxResult fxi_fn3_op_set_report(_Atomic uint32_t report_slot[2],
     memcpy(&st, q->data, sizeof(st));
     if (st.reserved[0] || st.reserved[1] || st.enabled > 1u || st.latch > 1u)
         return FX_ARGUMENT;
-    atomic_store_explicit(&report_slot[0], st.enabled, memory_order_release);
+    if ((st.enabled || st.latch) && !fx_z63_fn3_sites_present())
+        return FX_CAPABILITY;
+    if (!st.enabled) atomic_store_explicit(&report_slot[0], 0u, memory_order_release);
     atomic_store_explicit(&report_slot[1], st.latch, memory_order_release);
-    return FX_OK;
-}
-
-FxResult fxi_fn3_op_cfg_load(const FxZ63Fn3Ops *ops, uint32_t ops_set,
-                             const FxServiceRequest *q, FxServiceReply *a)
-{
-    if (q->bytes)
-        return FX_ARGUMENT;
-    if (fx_port_media_removed()) return FX_INTERRUPTED;
-    if (!fxi_fn3_app_ready(ops, ops_set))
-        return FX_STATE;
-    if (ops_set && ops->cfg_load) {
-        uint32_t out_bytes = 0u;
-        int rc = ops->cfg_load(ops->ctx, a->data, FX_Z63_FN3_CFG_MAX_BYTES, &out_bytes);
-        if (rc == 1)
-            return FX_EMPTY;
-        if (rc != 0 || out_bytes > FX_Z63_FN3_CFG_MAX_BYTES)
-            return FX_IO;
-        a->bytes = out_bytes;
-        return FX_OK;
-    }
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
-    static const char rel[] = Z63_FN3_CFG_REL_PATH;
-    char path[32];
-    char d = fx_port_active_drive();
-    path[0] = (d >= 'A' && d <= 'Z') ? d : (char)FX_BOOT_DRIVE;
-    path[1] = ':';
-    path[2] = '\\';
-    memcpy(path + 3, rel, sizeof(rel));
-    if (fx_port_media_removed()) return FX_INTERRUPTED;
-    int32_t fd = fx_card_boot_open(0, path, FX_TEXT_READ);
-    if (fd < 0)
-        return FX_EMPTY;
-    uint8_t _Alignas(64) raw[FX_Z63_FN3_CFG_MAX_BYTES];
-    uint32_t total = 0u;
-    while (total < sizeof(raw)) {
-        uint32_t chunk = 0u;
-        uint32_t rem = (uint32_t)sizeof(raw) - total;
-        fw_flush((uint64_t)(uintptr_t)raw, (uint64_t)sizeof(raw));
-        if (fx_port_media_removed()) return FX_INTERRUPTED;
-        uint32_t rc = fx_card_boot_read_native(0, fd, raw + total, rem, &chunk);
-        fw_flush((uint64_t)(uintptr_t)raw, (uint64_t)sizeof(raw));
-        if (rc != 0u || chunk == 0u)
-            break;
-        if (chunk > rem)
-            chunk = rem;
-        total += chunk;
-    }
-    if (fx_port_media_removed()) return FX_INTERRUPTED;
-    (void)fx_card_boot_close(0, fd);
-    memcpy(a->data, raw, total);
-    a->bytes = total;
-    return FX_OK;
-#else
-    return FX_CAPABILITY;
-#endif
-}
-
-FxResult fxi_fn3_op_cfg_store(const FxZ63Fn3Ops *ops, uint32_t ops_set,
-                              FxZ63Fn3SaveDiag *save_diag,
-                              const FxServiceRequest *q)
-{
-    if (fx_port_media_removed()) return FX_INTERRUPTED;
-    if (!fxi_fn3_app_ready(ops, ops_set))
-        return FX_STATE;
-    if (!q->bytes || q->bytes > FX_Z63_FN3_CFG_MAX_BYTES)
-        return FX_ARGUMENT;
-    if (ops_set && ops->cfg_store) {
-        return ops->cfg_store(ops->ctx, q->data, q->bytes, save_diag) == 0
-            ? FX_OK : FX_IO;
-    }
-    /* Atomic .NEW write/verify/remove/rename helper is not yet wired on main. */
-    return FX_CAPABILITY;
-}
-
-FxResult fxi_fn3_op_settings_get(const FxZ63Fn3Ops *ops, uint32_t ops_set,
-                                 const FxServiceRequest *q, FxServiceReply *a)
-{
-    if (!fxi_fn3_app_ready(ops, ops_set))
-        return FX_STATE;
-    if (q->bytes != 12u)
-        return FX_ARGUMENT;
-    if (!ops_set || !ops->setting_get)
-        return FX_CAPABILITY;
-    uint32_t keys[3];
-    memcpy(keys, q->data, sizeof(keys));
-    for (uint32_t i = 0u; i < 3u; ++i)
-        a->value[i] = ops->setting_get(ops->ctx, keys[i]);
-    return FX_OK;
-}
-
-FxResult fxi_fn3_op_settings_set(const FxZ63Fn3Ops *ops, uint32_t ops_set,
-                                 const FxServiceRequest *q)
-{
-    if (!fxi_fn3_app_ready(ops, ops_set))
-        return FX_STATE;
-    if (q->bytes != (uint32_t)sizeof(FxZ63Fn3Setting) * 3u)
-        return FX_ARGUMENT;
-    if (!ops_set || !ops->setting_set || !ops->setting_get)
-        return FX_CAPABILITY;
-    FxZ63Fn3Setting settings[3];
-    memcpy(settings, q->data, sizeof(settings));
-    for (uint32_t i = 0u; i < 3u; ++i) {
-        if (ops->setting_set(ops->ctx, settings[i].key, settings[i].value) != 1u ||
-            ops->setting_get(ops->ctx, settings[i].key) != settings[i].value)
-            return FX_IO;
-    }
+    if (st.enabled) atomic_store_explicit(&report_slot[0], 1u, memory_order_release);
     return FX_OK;
 }
 
@@ -300,12 +213,20 @@ FxResult fxi_fn3_op_publish_status(FxZ63Fn3Status *status_out,
         return FX_ARGUMENT;
     FxZ63Fn3Status st;
     memcpy(&st, q->data, sizeof(st));
-    if (st.reserved)
+    if (st.reserved || st.applied > 1u)
         return FX_ARGUMENT;
+    if ((st.applied || st.state > 0 || st.cfg_ready) && !fx_z63_fn3_sites_present())
+        return FX_CAPABILITY;
     memcpy(status_out, &st, sizeof(st));
+#ifdef FX_CARD_PORT_INPUTS
+    status_out->diag_step = save_diag->step;
+    status_out->diag_rc = save_diag->rc;
+    status_out->diag_bytes = save_diag->bytes;
+#else
     save_diag->step = st.diag_step;
     save_diag->rc = st.diag_rc;
     save_diag->bytes = st.diag_bytes;
+#endif
     return FX_OK;
 }
 

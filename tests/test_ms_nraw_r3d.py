@@ -41,6 +41,7 @@ HARNESS = r'''
 #include "nraw_tier_addrs.h"
 #include "port_nraw_tier.h"
 #include "port_opengate.h"
+#include "opengate_glue.h"
 #include "r3d_ne_addrs.h"
 #include "port_r3d_ne.h"
 
@@ -358,6 +359,7 @@ static void test_nraw_tier(void)
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
     memcpy(&st, a.data, sizeof(st));
     assert(st.revision == 2u && st.active == 1u && st.tier == FX_Z63_NRAW_TIER_FINE);
+    assert(!fxi_nraw_open_ready()); /* ordinary-only policy */
 
     /* Budget hook: non-mutating copy, index 2 -> 1, +0x88 writeback */
     uint8_t req[Z63_NRAW_REQUEST_SPAN];
@@ -437,12 +439,34 @@ static void test_nraw_tier(void)
     memcpy(q.data, &p, sizeof(p));
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_ARGUMENT);
     p.cap_index = 1u;
+    /* Match the WLM's absolute High mapping from either stock row. */
+    for (uint32_t i = 0; i < p.index_count; ++i) {
+        p.lease_map[p.tier][i] = 2u;
+        p.open_lease_map[p.tier][i] = 8u;
+    }
+    for (unsigned which = 0; which < 8; ++which) {
+        FxZ63NrawPolicySet bad = p;
+        switch (which) {
+        case 0: bad.open_usable_bytes++; break;
+        case 1: bad.factor10[8] = 10u; break;
+        case 2: bad.factor_den *= 2u; break;
+        case 3: bad.bytes_align = 1u; break;
+        case 4: bad.row_pair--; break;
+        case 5: bad.row_norm_index = 2u; break;
+        case 6: bad.row_den++; break;
+        case 7: bad.open_width_max = 6059u; break;
+        }
+        memcpy(q.data, &bad, sizeof(bad));
+        assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_ARGUMENT);
+        assert(!fxi_nraw_open_ready());
+    }
     memcpy(q.data, &p, sizeof(p));
     g_rec_phase = FX_Z63_RECORDING_PREPARE;
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_BUSY);
     g_rec_phase = FX_Z63_RECORDING_IDLE;
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
 
+    assert(fxi_nraw_open_ready());
     v = 10u; memcpy(req, &v, 4u);
     v = 6060u | (4040u << 16); memcpy(req + 0x1au, &v, 4u);
     (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
@@ -469,16 +493,32 @@ static void test_nraw_tier(void)
 
     /* C2.01's table only has stock dimensions, even under a live 6K plan. */
     set_row_pair(4u, 6060u, 3410u, 4000u, 1000u);
+    v = 6060u | (3410u << 16); memcpy(req + 0x78u, &v, 4u);
+    uint32_t source = 7u; memcpy(req + Z63_NRAW_REQUEST_FACTOR, &source, 4u);
     g_plan_kind = FX_Z63_OG_KIND_6K;
+    (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
+    assert(g_nraw_stock_index == 2u);
     assert(fx_z63_r3d_nraw_row_bps(4u, 4000u) == 4000u);
     g_slots_ok = 1;
+    (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
+    assert(g_nraw_stock_index == 1u && !memcmp(req + 0x78u, &v, sizeof(v)));
+    assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    assert(st.source_index == 7u && st.last_index == 1u && st.capped == 1u);
+    assert(st.last_dims == (6060u | (4040u << 16)) && st.last_bytes == 6120960u);
     assert(fx_z63_r3d_nraw_row_bps(4u, 4000u) == 2000u);
+    assert(fx_z63_r3d_nraw_row_bps(27u, 1000u) == 2000u);
+    g_file_type = 5u;
+    (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
+    assert(g_nraw_stock_index == 2u);
+    g_file_type = 6u;
     g_plan_kind = FX_Z63_OG_KIND_4K;
     assert(fx_z63_r3d_nraw_row_bps(4u, 4000u) == 4000u);
     q.arg[2] = FX_Z63_NRAW_CLEAR;
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
     (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
-    assert(g_nraw_stock_index == 2u);
+    assert(!fxi_nraw_open_ready() && g_nraw_stock_index == 7u);
+    assert(fx_z63_r3d_nraw_row_bps(27u, 1000u) == 1000u);
 
     /* Wrong owner detach refused, right owner detaches */
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_DETACH, &owner2, 200u, 0, 0) == FX_STALE);

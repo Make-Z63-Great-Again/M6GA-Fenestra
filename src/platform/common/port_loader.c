@@ -132,7 +132,8 @@ static int latch_guard(FxPortState *s) {
 
 static void record_load(FxPortState *s, uint32_t i, const char *id, FxResult result) {
     if (i >= FX_PORT_BOOT_ROWS) return;
-    memcpy(s->boot_rows[i].id, id, FX_MODULE_ID_BYTES);
+    /* The worker may already be reading its config key after start. */
+    if (id) memcpy(s->boot_rows[i].id, id, FX_MODULE_ID_BYTES);
     s->boot_rows[i].result = result;
 }
 
@@ -272,7 +273,7 @@ static int load_one_entry(FxPortState *s, FxPortCardDir *dir, const FxModuleDire
     if (entry->entry_abi == FX_MODULE_ENTRY_NATIVE) {
         FxModuleDirectory single_io = {&sc, dir_io->open, dir_io->next, dir_io->close, single_open_read};
         FxResult mod_r = start_resident_module(s, platform, i, entry, &single_io);
-        record_load(s, i, entry->id, mod_r);
+        record_load(s, i, 0, mod_r);
         FxResult cr = single_open_close(&sc);
         if (mod_r == FX_OK && cr == FX_OK) ++lt->single_open_hits;
         if (cr != FX_OK && s->residents[i]) {
@@ -285,7 +286,7 @@ static int load_one_entry(FxPortState *s, FxPortCardDir *dir, const FxModuleDire
     }
     FxResult cr = single_open_close(&sc);
     if (cr != FX_OK) return set_load_error(s, cr);
-    record_load(s, i, entry->id, start_worker_module(s, i, entry, 0, 0u));
+    record_load(s, i, 0, start_worker_module(s, i, entry, 0, 0u));
     return 0;
 }
 
@@ -349,13 +350,13 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
         ++lt->modules_accepted;
         if (entry.entry_abi == FX_MODULE_ENTRY_NATIVE) {
             r = start_resident_module(s, platform, i, &entry, &mem_io);
-            record_load(s, i, entry.id, r);
+            record_load(s, i, 0, r);
             if (r == FX_CLOSE) { set_load_error(s, FX_CLOSE); break; }
             continue;
         }
         uint32_t data_sz = 0u;
         const uint8_t *data = fx_port_bootpkg_entry_data(pkg, i, &data_sz);
-        record_load(s, i, entry.id, start_worker_module(s, i, &entry, data, data_sz));
+        record_load(s, i, 0, start_worker_module(s, i, &entry, data, data_sz));
     }
     if (fx_port_bootpkg_finish(pkg) != FX_OK) set_load_error(s, FX_CLOSE);
     int still_loading = wait_workers_ready(s, started);

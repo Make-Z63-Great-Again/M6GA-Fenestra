@@ -94,6 +94,7 @@ int main(void) {
     assert(!hashed && out.count == 1 && pos == file_bytes);
     assert(fx_port_bootpkg_preflight(&out, 0, module_id, 0, &m) == FX_OK);
     assert(m.preflight_only && !m.digest[0]);
+    assert(!strcmp(m.id, "test") && !memcmp(m.id, out.entries[0].stem, sizeof(m.id)));
     fx_port_bootpkg_release(&out);
     cancel_at = 1; polls = 0;
     assert(fx_port_bootpkg_parse(pkg, file_bytes, pkg+40, &out) == FX_INTERRUPTED);

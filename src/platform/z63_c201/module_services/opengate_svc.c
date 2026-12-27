@@ -104,9 +104,7 @@ int og_i_kind_allowed(uint32_t file_type, uint32_t kind) {
 int og_i_available(uint32_t file_type) {
     if (!og_file_supported(file_type) || !fx_z63_service_master_allowed() || !og_i_policy_ready())
         return 0;
-    if (og_i_cbs.feature_allowed)
-        return og_i_cbs.feature_allowed(file_type) != 0;
-    return 1;
+    return og_i_cbs.feature_allowed && og_i_cbs.feature_allowed(file_type);
 }
 
 /* --- Policy seqlock --- */
@@ -259,6 +257,8 @@ int og_i_running_movie(const FxZ63OpenGatePolicy *p) {
            c >= p->pipe_class_first && c <= p->pipe_class_last;
 }
 
+static int slots_allow(const FxZ63OpenGatePolicy *p, uint32_t kind);
+
 uint32_t fx_z63_opengate_plan_kind(void) {
     FxZ63OpenGatePolicy p;
     if (!og_i_policy_load(&p))
@@ -266,9 +266,7 @@ uint32_t fx_z63_opengate_plan_kind(void) {
     uint32_t kind = atomic_load_explicit(&og_i_state.latch, memory_order_acquire);
     if (kind != FX_Z63_OG_KIND_4K && kind != FX_Z63_OG_KIND_6K)
         return 0u;
-    uint32_t file = fx_z63_opengate_latched_file_type();
-    if (!og_i_available(file) || file != og_i_ld32(Z63_OG_SLOT_FILE_TYPE) ||
-        kind != atomic_load_explicit(&og_i_state.kind, memory_order_acquire))
+    if (!slots_allow(&p, kind))
         return 0u;
     uint32_t mode = atomic_load_explicit(&og_i_state.plan_mode, memory_order_acquire);
     if (og_i_ld32(Z63_OG_MOVIE_WORD) != p.movie_ready && !(mode && og_i_running_movie(&p)))
@@ -281,28 +279,28 @@ uint64_t fx_z63_opengate_value(uint32_t stock, uint32_t open, uint32_t size) {
     return kind && (!size || size == kind) ? open : stock;
 }
 
-int fx_z63_opengate_slots_allow(uint32_t kind) {
-    FxZ63OpenGatePolicy p;
-    if (!og_i_policy_load(&p))
-        return 0;
+static int slots_allow(const FxZ63OpenGatePolicy *p, uint32_t kind) {
     uint32_t file_type = atomic_load_explicit(&og_i_state.file_type, memory_order_acquire);
     if (!og_i_available(file_type) || og_i_ld32(Z63_OG_SLOT_FILE_TYPE) != file_type ||
         kind != atomic_load_explicit(&og_i_state.kind, memory_order_acquire))
         return 0;
-    uint32_t rate = 0u;
-    if (file_type == p.file_nraw) {
-        if (og_i_ld32(Z63_OG_SLOT_KEY_0F4E) != kind)
+    uint32_t rate = atomic_load_explicit(&og_i_state.rate, memory_order_acquire);
+    if (file_type == p->file_nraw) {
+        if (og_i_ld32(Z63_OG_SLOT_KEY_0F4E) != kind || og_i_ld32(Z63_OG_SLOT_KEY_0F50) != rate)
             return 0;
-        rate = og_i_ld32(Z63_OG_SLOT_KEY_0F50);
     } else {
-        uint32_t base = (file_type == p.file_prores_422) ? p.prores_422_base
-                                                         : p.prores_raw_base;
-        if (og_i_ld32(Z63_OG_PRORES_SIZE) - base > p.prores_request_span ||
-            og_i_ld32(Z63_OG_PRORES_RATE) - base > p.prores_request_span)
+        uint32_t base = (file_type == p->file_prores_422) ? p->prores_422_base
+                                                          : p->prores_raw_base;
+        if (og_i_ld32(Z63_OG_PRORES_SIZE) - base > p->prores_request_span ||
+            og_i_ld32(Z63_OG_PRORES_RATE) - base > p->prores_request_span)
             return 0;
-        rate = atomic_load_explicit(&og_i_state.rate, memory_order_acquire);
     }
-    return og_rate_allowed_policy(&p, file_type, kind, rate);
+    return og_rate_allowed_policy(p, file_type, kind, rate);
+}
+
+int fx_z63_opengate_slots_allow(uint32_t kind) {
+    FxZ63OpenGatePolicy p;
+    return og_i_policy_load(&p) && slots_allow(&p, kind);
 }
 
 uint32_t fx_z63_opengate_latched_file_type(void) {

@@ -253,6 +253,13 @@ static uint32_t svc_record_height(uint32_t file_type, uint32_t kind) {
     return open_h;
 }
 
+static int policy_owner(const FxPlatformOwner *owner, uint64_t token) {
+    const OgPolicyHook *hook = &og_i_state.hook;
+    return owner && atomic_load_explicit(&hook->lease, memory_order_acquire) == token &&
+           atomic_load_explicit(&hook->owner, memory_order_acquire) == owner->owner &&
+           atomic_load_explicit(&hook->generation, memory_order_acquire) == owner->generation;
+}
+
 static FxResult og_policy_call(const FxPlatformOwner *owner, uint64_t token,
                                const FxServiceRequest *q, FxServiceReply *a) {
     if (!owner || !q || !a)
@@ -269,10 +276,7 @@ static FxResult og_policy_call(const FxPlatformOwner *owner, uint64_t token,
     if (og_i_record_busy() || (atomic_load_explicit(&hook->detached, memory_order_acquire) &&
                                !og_i_policy_restore()))
         return FX_BUSY;
-    if (atomic_load_explicit(&hook->valid, memory_order_acquire) &&
-        (atomic_load_explicit(&hook->lease, memory_order_acquire) != token ||
-         atomic_load_explicit(&hook->owner, memory_order_acquire) != owner->owner ||
-         atomic_load_explicit(&hook->generation, memory_order_acquire) != owner->generation))
+    if (atomic_load_explicit(&hook->valid, memory_order_acquire) && !policy_owner(owner, token))
         return FX_STALE;
     if (fx_z63_opengate_routes_check(0) != FW_ROUTE_READY)
         return FX_INTEGRITY;
@@ -331,6 +335,9 @@ static FxResult og_dispatch_call(const FxPlatformOwner *owner, uint64_t token,
     a->bytes = 0u;
     if (op == FX_Z63_OPENGATE_POLICY)
         return og_policy_call(owner, token, q, a);
+    if ((op == FX_Z63_OPENGATE_SELECT || op == FX_Z63_OPENGATE_CLEAR) &&
+        (!og_i_policy_ready() || !policy_owner(owner, token)))
+        return FX_STALE;
     if (op == FX_Z63_OPENGATE_STATUS || op == FX_Z63_OPENGATE_SELECT ||
         op == FX_Z63_OPENGATE_FILE_ALLOWED)
         return og_select_op(op, q, a);
@@ -388,10 +395,7 @@ FxResult og_i_svc_shared(uint32_t op, FxPlatformOwner *owner, uint64_t token,
     if (op == FX_RESOURCE_ATTACH)
         return FX_OK;
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-        if (atomic_load_explicit(&hook->valid, memory_order_acquire) &&
-            (atomic_load_explicit(&hook->lease, memory_order_acquire) != token ||
-             atomic_load_explicit(&hook->owner, memory_order_acquire) != owner->owner ||
-             atomic_load_explicit(&hook->generation, memory_order_acquire) != owner->generation))
+        if (atomic_load_explicit(&hook->valid, memory_order_acquire) && !policy_owner(owner, token))
             return FX_STALE;
         if (atomic_load_explicit(&hook->valid, memory_order_acquire)) {
             atomic_store_explicit(&hook->detached, 1u, memory_order_release);

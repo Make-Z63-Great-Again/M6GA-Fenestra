@@ -48,6 +48,7 @@ typedef struct FxPortFeatureHooks {
     void (*on_menu_attached)(FxPortState *s);
     int (*prepare_menu_page)(FxPortState *s, FxNativePage *page);
     void (*on_loader_ready)(FxPortState *s);
+    int (*safe_format)(FxPortState *s, int toggle);
     int (*skip_font_fallback)(FxPortState *s, const void *request);
 } FxPortFeatureHooks;
 

@@ -4,6 +4,11 @@
  * Raw firmware hex addresses live solely in af_overlay_addrs.h (R-ARCH-11). */
 #include "services.h"
 #include "af_overlay_addrs.h"
+#include "display_scene.h"
+#include "core/display_scene.h"
+#include "photo_ready.h"
+#include "recording_state.h"
+#include "video_color_ready.h"
 #include "port_af_overlay.h"
 #include "fenestra_memory.h"
 
@@ -21,6 +26,7 @@ __attribute__((weak)) extern int fx_z63_menu_register_page_override(uint32_t pag
 __attribute__((weak)) extern FxNativePage *fx_z63_page_original(uint32_t group, uint32_t id);
 
 #define AF_SPINS 200000u
+#define AF_EVENT_ON ((FX_Z63_AF_EVENT_SELECT << 8u) | 1u)
 
 typedef struct {
     FxNativePage page;
@@ -44,6 +50,8 @@ typedef struct {
     _Atomic uint32_t focus_mode;
     _Atomic uint32_t af_area;
     _Atomic uint32_t subject;
+    _Atomic uint64_t observed_at, observed_area, scene_token, submitted_at;
+    _Atomic uint32_t observed_generation;
     FxZ63AfConfig config;
     uint16_t text_pool[2][FX_Z63_TEXT_WORDS];
     uint16_t text_offset[FX_Z63_AF_TEXT_COUNT][2];
@@ -105,7 +113,8 @@ static void af_give(void)
 
 static int af_config_ok(const FxZ63AfConfig *c)
 {
-    return c && c->setting_af_area_key && c->setting_subject_key &&
+    return c && c->setting_af_area_key == Z63_AF_OVL_AREA_KEY &&
+           c->setting_subject_key == Z63_AF_OVL_SUBJECT_KEY &&
            c->stock_page_id && c->option_page_id &&
            c->row_text_base && c->menu_row_id;
 }
@@ -160,8 +169,19 @@ const uint16_t *fx_z63_af_overlay_text(uint32_t slot, uint32_t lang, uint32_t *b
     return s_af.text_pool[lang] + s_af.text_offset[slot][lang];
 }
 
+static void af_disarm(void)
+{
+    s_af.selected = 0u;
+    s_af.observed_at = 0u;
+    s_af.observed_area = 0u;
+    s_af.event = 0u;
+    const uint64_t token = atomic_exchange(&s_af.scene_token, 0u);
+    if (token) fx_z63_display_scene_off(&token);
+}
+
 static void af_clear_all(void)
 {
+    af_disarm();
     const uint32_t stock_id = s_af.config.stock_page_id;
     const uint32_t option_id = s_af.config.option_page_id;
     if (fx_z63_menu_register_page_override) {
@@ -170,7 +190,7 @@ static void af_clear_all(void)
     }
     memset(&s_af.config, 0, sizeof(s_af.config));
     memset(&s_af.menu, 0, sizeof(s_af.menu));
-    atomic_store_explicit(&s_af.event, 0u, memory_order_release);
+    s_af.focus_mode = s_af.af_area = s_af.subject = 0u;
     af_text_clear();
     atomic_fetch_add_explicit(&s_af.observation_generation, 1u, memory_order_acq_rel);
 }
@@ -178,12 +198,12 @@ static void af_clear_all(void)
 void fx_z63_af_overlay_set_enabled(int enabled)
 {
     atomic_store_explicit(&s_af.feature_on, enabled ? 1u : 0u, memory_order_release);
+    if (!enabled) af_disarm();
 }
 
 int fx_z63_af_overlay_allowed(void)
 {
-    return fx_z63_service_master_allowed() &&
-           atomic_load_explicit(&s_af.feature_on, memory_order_acquire) != 0u;
+    return s_af.feature_on && photo_feature_on(Z63_FEATURE_AF_SUBJECT_OVERLAY);
 }
 
 uint32_t fx_z63_af_overlay_selected(void)
@@ -193,17 +213,28 @@ uint32_t fx_z63_af_overlay_selected(void)
            ? 1u : 0u;
 }
 
+/* The tick or an explicit OFF may already have disarmed this selection.
+ * A delayed rollback for it must not erase a subsequent ON queued by the user.
+ * Disable, reset, reconfigure and owner exit always discard pending events. */
+static void af_rollback_selection(void)
+{
+    if (!s_af.selected && !s_af.scene_token && !s_af.observed_at && !s_af.observed_area &&
+        s_af.event == AF_EVENT_ON && fx_z63_af_overlay_allowed()) return;
+    af_disarm();
+}
+
 int fx_z63_af_overlay_request(uint32_t on)
 {
     if (!fx_z63_af_overlay_allowed() || on > 1u)
         return 0;
+    if (!on) af_disarm();
     atomic_store_explicit(&s_af.event, (FX_Z63_AF_EVENT_SELECT << 8u) | on, memory_order_release);
     return 1;
 }
 
 void fx_z63_af_overlay_reset(void)
 {
-    atomic_store_explicit(&s_af.selected, 0u, memory_order_release);
+    af_disarm();
     atomic_store_explicit(&s_af.event, FX_Z63_AF_EVENT_RESET << 8u, memory_order_release);
     atomic_fetch_add_explicit(&s_af.observation_generation, 1u, memory_order_acq_rel);
 }
@@ -344,19 +375,17 @@ int fx_z63_af_overlay_menu_text_project(int32_t language, int32_t id,
     return 1;
 }
 
+#include "af_overlay_observation.h"
+
 /* --- Context hook --- */
 
 uint32_t fx_z63_af_overlay_gate_context(uint32_t mode, void *out)
 {
     const uint32_t result = af_stock_context(mode, out);
     const FxZ63AfConfig *c = &s_af.config;
-    if (fx_z63_service_master_allowed() && af_config_ok(c)) {
-        atomic_store_explicit(&s_af.focus_mode, mode, memory_order_release);
-        atomic_store_explicit(&s_af.af_area,
-                              af_stock_setting_get(c->setting_af_area_key), memory_order_release);
-        atomic_store_explicit(&s_af.subject,
-                              af_stock_setting_get(c->setting_subject_key), memory_order_release);
-        atomic_fetch_add_explicit(&s_af.observation_generation, 1u, memory_order_acq_rel);
+    if (fx_z63_af_overlay_allowed() && af_settings_ready() && af_config_ok(c)) {
+        af_context_update(mode, af_stock_setting_get(c->setting_af_area_key),
+                          af_stock_setting_get(c->setting_subject_key));
     }
     return result;
 }
@@ -367,38 +396,74 @@ const FxZ63AfHookTable fx_z63_af_overlay_hooks = {
 
 /* --- Service entrypoints --- */
 
-static FxResult af_op_status(FxServiceReply *a)
+FxResult fx_z63_af_overlay_display(uint32_t op, FxPlatformOwner *owner, uint64_t token,
+                                   uint64_t *cookie, const FxServiceRequest *q, FxServiceReply *a)
 {
-    FxZ63AfStatus s;
-    memset(&s, 0, sizeof(s));
-    s.configured = s_af.config.setting_af_area_key != 0u ? 1u : 0u;
-    s.allowed = fx_z63_af_overlay_allowed() ? 1u : 0u;
-    s.selected = fx_z63_af_overlay_selected();
-    s.focus_mode = atomic_load_explicit(&s_af.focus_mode, memory_order_acquire);
-    s.af_area = atomic_load_explicit(&s_af.af_area, memory_order_acquire);
-    s.subject = atomic_load_explicit(&s_af.subject, memory_order_acquire);
-    s.observation_generation = atomic_load_explicit(&s_af.observation_generation, memory_order_acquire);
-    memcpy(a->data, &s, sizeof(s));
-    a->bytes = (uint32_t)sizeof(s);
-    return FX_OK;
+    if (!owner || !s_af.owner || owner->owner != s_af.owner || owner->generation != s_af.owner_generation)
+        return fx_z63_display_scene_resource(op, owner, token, cookie, q, a);
+    const int call = op == FX_RESOURCE_CALL && q && a && cookie && *cookie == token;
+    const int submit = call && q->arg[2] == FX_SCENE_SUBMIT;
+    if (submit && !af_scene_admit(token)) return FX_STATE;
+    const FxResult rc = fx_z63_display_scene_resource(op, owner, token, cookie, q, a);
+    if (call && q->arg[2] == FX_SCENE_VIEW) {
+        /* The display can switch crops while EL0 is reading the subject table. */
+        s_af.observed_area = 0u;
+        if (rc == FX_OK && a->bytes == sizeof(FxSceneView) && s_af.observed_at) {
+            FxSceneView v;
+            memcpy(&v, a->data, sizeof v);
+            if (v.flags == FX_SCENE_VIEW_LIVE && v.w && v.h)
+                s_af.observed_area = af_area_key(v.x, v.y, v.w, v.h);
+        }
+    }
+    if (submit && (rc != FX_OK || s_af.scene_token != token || !af_idle_photo() || !af_same_view() ||
+                   s_af.observed_generation != s_af.observation_generation)) {
+        /* A disable may have raced the submission, after its first hide. */
+        fx_z63_display_scene_off(&token);
+        (void)atomic_compare_exchange_strong(&s_af.scene_token, &token, 0u);
+        return rc != FX_OK ? rc : FX_STATE;
+    }
+    if (rc == FX_OK && (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC ||
+                        (call && q->arg[2] == FX_SCENE_HIDE)))
+        (void)atomic_compare_exchange_strong(&s_af.scene_token, &token, 0u);
+    return rc;
+}
+
+void fx_z63_af_overlay_tick(void)
+{
+    if (((s_af.selected || s_af.event) && !fx_z63_af_overlay_allowed()) || (s_af.scene_token &&
+        (!af_idle_photo() || s_af.observed_generation != s_af.observation_generation ||
+         fw_ticks() - s_af.submitted_at >= fw_rate() / 2u)))
+        af_disarm();
 }
 
 static FxResult af_call(FxPlatformOwner *owner, uint32_t op,
                         const FxServiceRequest *q, FxServiceReply *a)
 {
-    if (!owner || !q || !a || op > FX_Z63_AF_OP_TEXT)
+    if (!owner || !q || !a || op > FX_Z63_AF_OP_OBSERVE)
         return FX_ARGUMENT;
     a->bytes = 0u;
     if (atomic_load_explicit(&s_af.owner, memory_order_acquire) != owner->owner ||
         atomic_load_explicit(&s_af.owner_generation, memory_order_acquire) != owner->generation) {
         af_clear_all();
-        atomic_store_explicit(&s_af.selected, 0u, memory_order_release);
         atomic_store_explicit(&s_af.owner, owner->owner, memory_order_release);
         atomic_store_explicit(&s_af.owner_generation, owner->generation, memory_order_release);
     }
     switch (op) {
     case FX_Z63_AF_OP_STATUS:
         return q->bytes ? FX_ARGUMENT : af_op_status(a);
+    case FX_Z63_AF_OP_OBSERVE: {
+        s_af.observed_at = 0u;
+        s_af.observed_area = 0u;
+        if (q->bytes) return FX_ARGUMENT;
+        FxZ63AfObservation observation;
+        const uint64_t now = fw_ticks();
+        if (!now || !af_observe(&observation)) return FX_EMPTY;
+        s_af.observed_generation = observation.observation_generation;
+        s_af.observed_at = now;
+        memcpy(a->data, &observation, sizeof observation);
+        a->bytes = sizeof observation;
+        return FX_OK;
+    }
     case FX_Z63_AF_OP_CONFIGURE: {
         if (q->bytes != (uint32_t)sizeof(FxZ63AfConfig))
             return FX_ARGUMENT;
@@ -408,6 +473,7 @@ static FxResult af_call(FxPlatformOwner *owner, uint32_t op,
             return FX_ARGUMENT;
         if (!af_take(1u))
             return FX_BUSY;
+        af_disarm();
         const uint32_t old_stock = s_af.config.stock_page_id;
         const uint32_t old_opt = s_af.config.option_page_id;
         s_af.config = c;
@@ -427,6 +493,7 @@ static FxResult af_call(FxPlatformOwner *owner, uint32_t op,
     case FX_Z63_AF_OP_NEXT_EVENT: {
         if (q->bytes)
             return FX_ARGUMENT;
+        if (!fx_z63_af_overlay_allowed()) af_disarm();
         const uint32_t w = atomic_exchange_explicit(&s_af.event, 0u, memory_order_acq_rel);
         if (!w)
             return FX_EMPTY;
@@ -446,15 +513,19 @@ static FxResult af_call(FxPlatformOwner *owner, uint32_t op,
             return FX_ARGUMENT;
         if (!s_af.config.setting_af_area_key)
             return FX_STATE;
-        atomic_store_explicit(&s_af.selected, r.on, memory_order_release);
+        if (r.on) {
+            /* NEXT_EVENT and SELECT are separate calls. Respect a newer OFF or reset. */
+            const uint32_t pending = s_af.event;
+            if (pending && pending != AF_EVENT_ON) return FX_STATE;
+            s_af.selected = 1u;
+        } else af_rollback_selection();
         a->value[0] = 1u;
         return FX_OK;
     }
     case FX_Z63_AF_OP_ROLLBACK:
         if (q->bytes)
             return FX_ARGUMENT;
-        atomic_store_explicit(&s_af.selected, 0u, memory_order_release);
-        atomic_store_explicit(&s_af.event, 0u, memory_order_release);
+        af_rollback_selection();
         return FX_OK;
     case FX_Z63_AF_OP_TEXT:
         return af_text_store(q);
@@ -466,7 +537,7 @@ static FxResult af_call(FxPlatformOwner *owner, uint32_t op,
 static void af_stop(void)
 {
     af_clear_all();
-    atomic_store_explicit(&s_af.selected, 0u, memory_order_release);
+    s_af.owner = s_af.owner_generation = 0u;
 }
 
 const FxZ63ModuleService fx_z63_af_overlay_service = {
