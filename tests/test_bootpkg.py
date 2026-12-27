@@ -45,7 +45,7 @@ static const FxPlatform *fx_port_platform(void) {
 }
 static unsigned mock_read(int32_t fd, void *dst, unsigned n, unsigned *got) {
     ++reads;
-    assert((n <= 32768 || n == 40001 || n == 35001 || n == 35225) && file_pos <= file_bytes && !((uintptr_t)dst & 511u));
+    assert((n <= 32768 || n == 40001 || n == 35001 || n == 35225 || n == 78786) && file_pos <= file_bytes && !((uintptr_t)dst & 511u));
     if (read_end) assert(file_pos >= read_start && file_pos <= read_end && n <= read_end - file_pos);
     if (short_read && n > short_read) n = short_read;
     if (n > file_bytes - file_pos) n = file_bytes - file_pos;
@@ -159,6 +159,16 @@ static void sparse_reads(void) {
 
 static void batched_reads(void) {
     FxBootPkg p;
+    /* An enabled run larger than 64 KiB fits the 80 KiB staging window. */
+    make_static(43782);
+    assert(fx_port_bootpkg_load(&p,identity,(FxFileObserver){0}) == FX_OK);
+    p.launch = 3; p.reads = p.seeks = 0;
+    read_start = PREFIX; read_end = PREFIX + 78786;
+    assert(fx_port_bootpkg_advance(&p,0) == FX_OK && fx_port_bootpkg_advance(&p,1) == FX_OK);
+    assert(p.reads == 1 && p.seeks == 1 && transferred == read_end);
+    assert(hashed == PREFIX-128+35001+43782 && !fx_port_bootpkg_entry_data(&p,2,NULL));
+    fx_port_bootpkg_release(&p);
+    assert(!allocs && open_count == closes);
     for (unsigned mode = 0; mode < 6; ++mode) {
         make_static(mode == 5 ? 51019 : 221);
         assert(fx_port_bootpkg_load(&p,identity,(FxFileObserver){0}) == FX_OK);

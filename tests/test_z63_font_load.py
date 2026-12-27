@@ -42,7 +42,7 @@ static uint32_t seek_file(int32_t fd, int64_t off, uint32_t how, uint64_t *out) 
     return 1;
 }
 uint32_t test_card_read(int32_t fd, void *buf, uint32_t n, uint32_t *got) {
-    assert(!((uintptr_t)buf & 511) && n<=32768);
+    assert(!((uintptr_t)buf & 511) && (n<=32768 || (mode!=7 && n<=sizeof(image))));
     if (!mode) assert(buf==fs.font.blocks[0].hif+pos);
     if (++reads==1 && mode==1) n=63;
     if (mode==2) fx_port_media_lost=1;
@@ -92,7 +92,9 @@ int main(void) {
         if (mode<=1 || mode==7) {
             assert(allocations==1 && fs.font.font_active && fs.font.blocks[0].file_size==sizeof(image));
             assert(!memcmp(image,fs.font.blocks[0].hif,sizeof(image)));
-            if (!mode) assert(reads==9);
+            if (!mode) assert(reads==1);
+            if (mode==1) assert(reads==3);
+            if (mode==7) assert(reads==10);
             fx_z63_font_detach(&state); fs.font.autoload_done=0;
             memset(&fs.boot_log,0,sizeof(fs.boot_log));
             FxServiceRequest q={.arg={[2]=FX_Z63_FONT_MATCH},.bytes=sizeof(FxZ63FontMatch)+1};

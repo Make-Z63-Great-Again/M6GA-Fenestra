@@ -234,7 +234,8 @@ static FxResult font_read(FxPortState *s, FxZ63FeatureState *fs, int32_t fd,
         uint8_t *dst = b->hif + *total;
         /* Short reads can leave an unaligned tail. Resume direct reads at the next sector. */
         uint32_t tail = (512u - (*total & 511u)) & 511u;
-        uint32_t cap = tail ? tail : 32768u;
+        /* Match the package asset limit only for a measured, aligned file. */
+        uint32_t cap = tail ? tail : (exact && exact <= 512u * 1024u ? exact : 32768u);
         if (want > cap) want = cap;
         ++fs->boot_log.font_reads;
         uint32_t rc = tail ? fx_port_card_read_bounced(read, fd, dst, want, &got) :

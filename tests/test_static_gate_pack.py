@@ -133,6 +133,21 @@ class StaticGatePackTests(unittest.TestCase):
             if args:
                 self.assertEqual(raw[72:104], hashlib.sha256(raw[128:start+size]).digest())
 
+    def test_tiered_font_keeps_trigger_directory_and_wlm_bytes(self):
+        self.module("guide", "guide", trigger="scene")
+        args = ("--static-gates", "--on-demand", "--tiered")
+        base = self.pack(*args)
+        font = self.folder / "ZH_CN.HIF"
+        font.write_bytes(b"hif\x01" + bytes(92))
+        packed = self.pack(*args, "--font", str(font))
+        start, size, length = struct.unpack_from("<III", packed, 116)
+        end = start + size
+        self.assertEqual(packed[start:end], base[start:end])
+        self.assertEqual(struct.unpack_from("<I", packed, end-4)[0], 5)
+        self.assertEqual(packed[end:end+32], hashlib.sha256(font.read_bytes()).digest())
+        self.assertEqual(packed[end+32:-length], base[end:])
+        self.assertEqual(packed[-length:], font.read_bytes())
+
     def test_tiered_requires_both_flags_and_matching_declarations(self):
         args = ("--static-gates", "--on-demand", "--tiered")
         path, doc = self.module("guide", "guide")

@@ -437,14 +437,18 @@ def main():
         if mentries:
             menu_blob = build_menu_cache(mentries)
             menu_count = len(mentries)
+    font = args.font.read_bytes() if args.font else None
     image, used_id = build(files, identity=identity, mtimes=mtimes, mtime_kind=kind,
                            menu_blob=menu_blob, static_dir=directory if args.static_gates else None,
-                           font=args.font.read_bytes() if args.font else None,
+                           font=font,
                            on_demand=args.on_demand, tiered=args.tiered)
     out = args.out or directory / "BOOTPKG.BIN"
     tmp = out.with_suffix(".TMP")
     tmp.write_bytes(image)
     tmp.replace(out)
+    if args.tiered:
+        print(f"tiered font: embedded ({len(font)} bytes)" if font else
+              "tiered font: external (use --font ZH_CN.HIF with a font-capable Port)")
     print(f"boot package: {len(files)} modules, {menu_count} menu-cache, {len(image)} bytes, id={used_id.hex()[:16]} -> {out.name}")
 
 

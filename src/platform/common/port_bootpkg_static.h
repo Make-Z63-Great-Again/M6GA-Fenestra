@@ -46,7 +46,7 @@ static FxResult advance_static(FxBootPkg *p, uint32_t i) {
         if (!(p->launch & (UINT64_C(1) << j))) break;
         const FxBootPkgEntry *next = p->entries + j;
         uint32_t span = next->offset + next->size - e->offset;
-        if (span > 64u * 1024u) break;
+        if (span > 80u * 1024u) break;
         if (!fx_bootpkg_row_matches(p, j)) return FX_INTEGRITY;
         last = j;
         bytes = span;
