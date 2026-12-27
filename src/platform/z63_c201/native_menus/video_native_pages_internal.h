@@ -44,10 +44,13 @@ FXI_VN_HIDDEN uint64_t fxi_vn_stock_file_refresh(FxNativePage *p);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_base(FxNativePage *p);
 FXI_VN_HIDDEN uint64_t fxi_vn_stock_tone_entry_active(FxNativePage *p);
 FXI_VN_HIDDEN void fxi_vn_stock_tone_pick(FxNativePage **nav);
+FXI_VN_HIDDEN int fxi_vn_stock_tone_matches(const FxZ63VideoNativeCallbacks *cbs,
+                                           uint32_t parent, unsigned row, uint32_t type);
 FXI_VN_HIDDEN void fxi_vn_stock_move_call(FxNativePage **nav, int tone, int touch);
 
 /* Pure row policy helpers and projected list builders defined in video_native_pages_build.c. */
 FXI_VN_HIDDEN int fxi_vn_grade(uint32_t id);
+FXI_VN_HIDDEN uint32_t fxi_vn_stock_file_type(uint32_t id);
 FXI_VN_HIDDEN int fxi_vn_raw_parent(uint32_t parent);
 FXI_VN_HIDDEN uint32_t fxi_vn_row_tone(unsigned row);
 FXI_VN_HIDDEN uint32_t fxi_vn_row_log(unsigned row);

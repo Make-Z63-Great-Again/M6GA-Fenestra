@@ -184,6 +184,38 @@ FXI_VN_HIDDEN void fxi_vn_stock_move_call(FxNativePage **nav, int tone, int touc
 #endif
 
 /* --- Pure policy predicates --- */
+FXI_VN_HIDDEN uint32_t fxi_vn_stock_file_type(uint32_t id) {
+    /* The same format can appear with a separate ID for the tone subpage. */
+    switch (id) {
+    case Z63_VN_STOCK_RAW_A: return 6u;
+    case Z63_VN_STOCK_RAW_B: return 5u;
+    case Z63_VN_STOCK_PR_HQ:
+    case 0x30f7u: return 4u;
+    case Z63_VN_STOCK_HV10:
+    case 0x30f8u: return 3u;
+    case Z63_VN_STOCK_HV8:
+    case 0x30f9u: return 2u;
+    case 0x31bcu:
+    case 0x30fau: return 1u;
+    default: return 0u;
+    }
+}
+
+FXI_VN_HIDDEN int fxi_vn_stock_tone_matches(const FxZ63VideoNativeCallbacks *cbs,
+                                           uint32_t parent, unsigned row, uint32_t type) {
+    if (!type || fxi_vn_stock_file_type(parent) != type) return 0;
+    if (parent == 0x30f7u) parent = Z63_VN_STOCK_PR_HQ;
+    if (parent == 0x30f8u) parent = Z63_VN_STOCK_HV10;
+    if (!fxi_vn_visible(parent, row, 0)) return 0;
+    uint32_t key = type == 4u ? Z63_VN_KEY_TONE_PRORES : Z63_VN_KEY_TONE_H265;
+    uint32_t tone = fxi_vn_row_tone(row);
+    if (fxi_vn_raw_parent(parent)) {
+        key = parent == Z63_VN_STOCK_RAW_A ? 0x04000f4cu : 0x04000f4du;
+        tone = (row & 1u) ? 2u : 0u;
+    }
+    return fxi_vn_stock_get(cbs, key) == tone;
+}
+
 FXI_VN_HIDDEN int fxi_vn_grade(uint32_t id) {
     if (id == Z63_VN_STOCK_PR_HQ)
         return 0;

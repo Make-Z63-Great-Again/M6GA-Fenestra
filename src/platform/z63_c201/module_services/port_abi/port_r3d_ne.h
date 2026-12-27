@@ -20,12 +20,13 @@ enum {
 };
 
 enum {
-    FX_Z63_R3D_FOREIGN = -1, /* mixed/foreign site word or unexpected cave */
-    FX_Z63_R3D_STOCK = 0,    /* 26 stock words, W2 cave all zero */
-    FX_Z63_R3D_CAVE = 1,     /* stock sites, W2 cave occupied by unknown data */
-    FX_Z63_R3D_ARMED = 2,    /* 26 target words and the expected cave image */
+    FX_Z63_R3D_FOREIGN = -1,
+    FX_Z63_R3D_STOCK = 0,
+    FX_Z63_R3D_CAVE = 1,     /* reserved by v1 */
+    FX_Z63_R3D_ARMED = 2,
 };
 
+/* mode_selector 7 requests R3D NE. mode_id reports the actual stock type. */
 typedef struct {
     uint32_t expected_revision, enabled, mode_selector, flags;
 } FxZ63R3dNeSet;
@@ -37,22 +38,10 @@ typedef struct {
 _Static_assert(sizeof(FxZ63R3dNeSet) == 16u, "Z63 R3D NE set ABI");
 _Static_assert(sizeof(FxZ63R3dNeStatus) == 24u, "Z63 R3D NE status ABI");
 
-typedef struct {
-    uint32_t (*read32)(void *ctx, uint64_t va);
-    int32_t (*patch32)(void *ctx, uint64_t va, uint32_t value);
-    int32_t (*patch_block)(void *ctx, uint64_t va, const void *bytes, uint32_t len);
-    int (*writable)(void *ctx, uint64_t va, uint32_t len);
-    void *ctx;
-} FxZ63R3dMemIo;
-
-/* 1 when the word at `site` is `stock`, or is exactly the word R3D NE writes
- * over `stock` with its stub in place (for photo_tools compatibility). */
 int fx_z63_r3d_ne_site_intact(uint64_t site, uint32_t stock);
-
 int fx_z63_r3d_ne_state(void);
-int fx_z63_r3d_ne_detect(const FxZ63R3dMemIo *io);
-int fx_z63_r3d_ne_apply(const FxZ63R3dMemIo *io, int enable);
-int fx_z63_r3d_ne_io(FxZ63R3dMemIo *io);
+int fx_z63_r3d_ne_selected(void);
+void fx_z63_r3d_ne_stock_selected(void);
 void fx_z63_r3d_ne_tick(void);
 
 #endif

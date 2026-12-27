@@ -2,6 +2,7 @@
  * PIE-safe, zero heap allocation, zero raw firmware addresses, lock-protected.
  * All bindings belong to (owner, generation, token) and auto-revert on detach. */
 #include "menu3_internal.h"
+#include "video_native_pages_addrs.h"
 #include <stdatomic.h>
 
 #define M3_SPINS 200000u
@@ -377,6 +378,9 @@ int fx_z63_menu3_lookup_badge(uint32_t g, uint32_t p, uint32_t row,
 int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint32_t oid, int is_stock) {
     int sent = 0;
     if (!m3_lock()) return 0;
+    /* The video format pick supersedes a saved preference before it is restored. */
+    const int notify_file = g == Z63_VN_MENU_GROUP && p == Z63_VN_PAGE_FILE &&
+                            gkey == Z63_VN_M3_GROUP_SINGLE;
     if (!is_stock) {
         M3Slot *pick = fxi_m3_find_excl(FX_Z63_MENU3_MUTEX_OPTION, g, p, gkey, oid);
         if (!pick || !pick->visible || !pick->enabled || !eval_conds_locked(pick->cond)) {
@@ -389,7 +393,8 @@ int fx_z63_menu3_dispatch_mutex_pick(uint32_t g, uint32_t p, uint32_t gkey, uint
         if (!s->in_use || s->kind != FX_Z63_MENU3_MUTEX_OPTION ||
             s->group != g || s->page_id != p || s->key0 != gkey) continue;
         if (is_stock) {
-            if (s->active) {
+            if (s->active || (notify_file && s->key1 == Z63_VN_FILE_SINGLE_ID &&
+                s->visible && s->enabled && eval_conds_locked(s->cond))) {
                 s->active = 0u;
                 push_ev(s->token, s->handle, FX_Z63_M3_EV_STOCK_SELECT, g, p, oid,
                         (s->flags & FX_Z63_M3_FLAG_KEEP_GATE) ? 1u : 0u);

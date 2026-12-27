@@ -3,7 +3,7 @@
 ## 结论
 
 本表对应 C2.01 集成基线 `J-X-C-Z/c201-integrated-20261219 @ cc35389` 与同版卡包构建链。
-Log 是可见、但受总开关/分项/录像忙/前像门控的运行时扩展；ProRes 422/LT/Proxy 档位已拿掉（见 [z63-removed-features.md](z63-removed-features.md)），ProRes 只有原厂 HQ；R3D NE 采用可见但默认关闭的分项，卡包内的 writer WLM 只有在总开关、分项、APP_READY 和空闲门控都满足时才会安装 26 个站点与 W2 cave。video_color_lut 也保持默认关闭，只有显式开启后才会 arm。
+Log 是可见、但受总开关/分项/录像忙/前像门控的运行时扩展；ProRes 422/LT/Proxy 档位已拿掉（见 [z63-removed-features.md](z63-removed-features.md)），ProRes 只有原厂 HQ；R3D NE 采用可见但默认关闭的分项，选择时要求总开关、分项、APP_READY、空闲和录制路由检查均通过。video_color_lut 也保持默认关闭，只有显式开启后才会 arm。
 
 本项修复了一处互锁回归：`0x117` 在 ProRes 或 Log 开启时对**所有**文件类型返回自定义页，但非 ProRes / 非 H.265 10-bit 文件类型的原厂 tone 确认事件此前落到 `video_pick` 后被拒绝（事件被吞）。现在 `video_stock_fallback()` 把这些行交回原厂 `0x40590fc0`，原厂行为不变；自定义 ProRes/Log 行继续 fail-closed。
 
@@ -12,13 +12,13 @@ Log 是可见、但受总开关/分项/录像忙/前像门控的运行时扩展�
 | 功能 | catalog id / id_code | flags | 分类与原生入口 | 同版卡包 WLM 与绑定 | 默认/首次开机 | 关闭或隐藏时 |
 |---|---|---|---|---|---|---|
 | Log 类型 | `item51.log_type` / `Z63_FEATURE_LOG_TYPE` | 无（可见开关，不绑独立原生行） | `Z63_CATEGORY_VIDEO`；`video.record.log_type`；原生 `0x117` 追加 S-Log3/Log3G10 行 | 无独立 WLM；由 Port 原生菜单消费 `item51.allowed` 的 `ALLOW_LOG_TYPE` 位 | 首次开机默认开启；具体类型默认 N-Log，需在 `0x117` 选择 | 关闭时回滚 cave 到 N-Log、清 `allowed` 与 `log_type_selected`；S-Log3/Log3G10 行隐藏，重开不保留旧选择 |
-| R3D NE | r3d_ne / Z63_FEATURE_R3D_NE | UI_ROW \| DEFAULT_OFF | Z63_CATEGORY_VIDEO；video.record.quality.r3d_ne | r3d_ne.wlm；绑定 camera.video.r3d_ne、card.files（开启后 SDK 可写） | 分类页可见但默认关闭；Port attach 只读探测 26 站点与 W2 cave，APP_READY 后空闲时才安装 | 关闭时恢复保存的 MovieFileType、26 个 stock 字和 cave；录像中拒绝关闭并保留 pending/诊断状态 |
+| R3D NE | r3d_ne / Z63_FEATURE_R3D_NE | UI_ROW \| DEFAULT_OFF | Z63_CATEGORY_VIDEO，视频文件类型与视频品质（N-RAW） | r3d_ne.wlm 使用 camera.video.r3d_ne、camera.card.config 和 z63.menu | 开启分项后需选中 R3D NE，或恢复已确认偏好 | 切回原厂立即撤销，录制中关闭时延后清理 |
 | 旧 Log/View Assist WLM | `video_color_lut` / `Z63_FEATURE_VIDEO_COLOR_LUT` | `UI_ROW \| DEFAULT_OFF` | `Z63_CATEGORY_VIDEO`；`video.record.color.log_lut` | `video_color_lut.wlm`；绑定 `camera.video.color`、`monitor_lut`、`noise` | 可见但默认关闭，卡包存在，显式开启后才 arm | 同上；`camera.video.color` 等关闭的绑定 attach 返回 `FX_CAPABILITY` |
 | 关联可见视频项 | `item51.view_assist`、`nraw_tier` | 均为可见（见 catalog） | 各自原生入口；与 ProRes/Log 行没有互斥复用 | 对应 WLM 按各自绑定名门控 | `nraw_tier` 首次开机默认开启；已保存 `GATE.CFG` 保持原状态 | 各自关闭只回滚自身，不改变 `0x116/0x117` 的 ProRes/Log 行归属 |
 
 ## 原生 `0x116` / `0x117` 互锁
 
-`video_build()` 把原厂 `0x116`（10 行）扩为 14 行：原厂 0..3 保持原位，追加 4..6 = `PR_STD(11821)` / `+1(11822)` / `+2(11823)`，原厂 4..9 顺移到 7..12，末行 13 为 `R3D_NE_FILE(0x31e1)`；行 `word[6]` 不写文件类型 7 或 `11837`。R3D 行只在 R3D writer 已安装时显示，打开 `0x117` 时只保留 SDR（row 0），选择后显式写入并读回 `MovieFileType=7`；ProRes 行在 ProRes 不可用时隐藏。自定义页在 ProRes 或 R3D 任一可用时接管 `0x116`，对应的 `0x117` 在 ProRes、Log 或 R3D 任一可用时接管。
+`video_build()` 把原厂 `0x116`（10 行）扩为 14 行：原厂 0..3 保持原位，追加 4..6 = `PR_STD(11821)` / `+1(11822)` / `+2(11823)`，原厂 4..9 顺移到 7..12，末行 13 为 `R3D_NE_FILE(0x31e1)`；行 `word[6]` 不写文件类型 7 或 `11837`。R3D 行由 WLM 注册，在原厂类型 6 上使用单独的选择状态，选择后继续使用原厂 RAW 品质页。ProRes 行在 ProRes 不可用时隐藏。
 `0x117`（9 行）扩为 13 行：追加 9 = `PR_SLOG(11824)`、10 = `PR_SLOG+1(11825)`、11 = `HV_SLOG(11826)`、12 = `HV_LOG3(11828)`；新增行清除 `word[4]` 的 `0x221d` 隐藏位，由进入回调按当前文件类型动态隐藏。
 
 | 当前文件类型（`0x116` 选中行，`video_parent()`） | ProRes/Log 开关 | `0x117` 可见行 | `0x117` 可选择（`video_admit`） |
@@ -41,7 +41,7 @@ Log 是可见、但受总开关/分项/录像忙/前像门控的运行时扩展�
 
 1. **总开关 OFF**：所有特性 `allowed=0`；Log 调 `fx_z63_item51_log_restore()` 回 N-Log；`0x116/0x117` 与 `0x10A` 回原厂页，字体/扩展行不投影。
 2. **`Z63_EXT_FLAG_HIDDEN`**：`arm_entry` 跳过、`bind_row` 跳过、`feature_allowed/enabled` 恒 0、`set_feature` 返回 `GATED`、`build_category_menu`/`sync_setup_rows` 不渲染、SDK 只读绑定拒绝。隐藏项的卡包文件即使存在且 worker 进入运行态，也只是等待授权，不代表已启用。
-3. R3D NE 空闲安装：r3d_ne.c attach 时只读 26 个站点字与 0x416F0000..+0x400 cave，返回 STOCK/CAVE/ARMED/FOREIGN 并写入 port->r3d_state。只有 APP_READY 后 gate 开启且录像空闲时才写 RAM；WLM CLEAR 只恢复保存的 MovieFileType，保留 writer 供再次启用；关闭 R3D 分项时恢复 MovieFileType、26 个 stock 字和 cave，不写 Flash/NVM。SDK 绑定 `camera.video.r3d_ne` 受同一 gate 门控，开启后可 ATTACH 并执行 STATUS/SET/CLEAR。
+3. R3D NE 通过四条 Port 路由处理主文件、创建路径、分段与 RAW 视频轨。SET 的请求号 7 不写入原厂文件类型。选择、回滚和验证方法见 [R3D NE 录制路径](z63-r3d-ne.md)。
 4. **`video_fault` 锁存**：ProRes/Log 提交部分失败后 `fx_z63_menu_page` 回到原厂页，不再展示自定义行。
 5. **录像忙**：`fx_z63_item51_record_busy()`（record phase 非 IDLE 或 movie state 非 0）拒绝全部自定义选择。
 6. **前像/读回失败**：Log 写入失败保持旧曲线与旧选型；非法枚举（`row>=13`、未知 parent、越界值）全部拒绝。
@@ -55,6 +55,6 @@ Log 是可见、但受总开关/分项/录像忙/前像门控的运行时扩展�
 
 ## 验证与边界
 
-- 宿主：`tests/test_z63_video_interlock.py`（fixture 覆盖 catalog 标志/默认关门控/16 种 parent × 14 行 × 2×2×2 可见与准入矩阵/页面条件/`0x116` 14 行与 `0x117` 13 行构建/原厂回退）与 `tests/test_z63_fenestra_gate.py`（分类页实测 ProRes/Log/R3D NE 行与开关、R3D/LUT 默认关闭、R3D SDK 只读变可写及 STATUS/SET/CLEAR、关闭分项后恢复与拒绝）。
+- R3D NE 选择、撤销和录制回放由 tests/test_z63_menu3.py、tests/test_ms_nraw_r3d.py 与 tests/test_ms_r3d_replay.py 覆盖。
 - 构建：`card-core`、`card-port --target z63-c201` 与 15 个 `.wlm` 重建；AArch64 `card-core`/`card-port` 通过；宿主全量见交付报告。
 - 未验证（按主人决定跳过 QEMU）：未做 QEMU 冷启/交互、真机菜单像素、实际编码成片、写卡/Flash/NVM、push 或 GitHub 评论。

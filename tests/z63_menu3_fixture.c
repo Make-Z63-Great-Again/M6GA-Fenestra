@@ -94,6 +94,28 @@ int main(void) {
     assert(call_m3(A, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_M3_EV_STOCK_SELECT && !ev.row_or_option);
+    assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x117u, 1u, 0u, 1) == 0);
+
+    /* A cold-start R3D preference has no active marker yet. */
+    FxZ63Menu3Mutex r3d = {
+        .size = sizeof(r3d), .version = FX_Z63_MENU3_VERSION,
+        .group = 2u, .page_id = 0x116u, .group_key = 2u, .option_id = 0x31e1u,
+        .flags = FX_Z63_M3_FLAG_KEEP_GATE, .id = "r3d.mode",
+        .cond = {{FX_Z63_M3_COND_FEATURE_GATE_ON, 0u, 14u, 0u}},
+    };
+    assert(call_m3(B, FX_Z63_MENU3_MUTEX_OPTION, &r3d, sizeof(r3d), &rep) == FX_OK);
+    uint32_t r3d_h = (uint32_t)rep.value[0];
+    assert(fx_z63_menu3_active_mutex(2u, 0x116u, 2u) == 0u);
+    assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, 2u, 0x3184u, 1) == 1);
+    assert(call_m3(A, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_EMPTY);
+    assert(call_m3(B, FX_Z63_MENU3_POLL_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.handle == r3d_h && ev.kind == FX_Z63_M3_EV_STOCK_SELECT &&
+           ev.row_or_option == 0x3184u && ev.value == 1u);
+    g_gate_mask = 0u;
+    assert(fx_z63_menu3_dispatch_mutex_pick(2u, 0x116u, 2u, 0x3184u, 1) == 0);
+    g_gate_mask = (1u << 14);
+    assert(call_m3(B, FX_Z63_MENU3_UNREGISTER, &r3d_h, sizeof(r3d_h), &rep) == FX_OK);
 
     /* 5. INSERT_ROW + BADGE_BIND + OVERRIDE_TEXT + ROW_STATE */
     FxZ63Menu3Insert ins = {
