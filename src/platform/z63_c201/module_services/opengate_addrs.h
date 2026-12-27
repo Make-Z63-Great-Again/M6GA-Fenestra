@@ -51,7 +51,7 @@
 #define Z63_OG_FRAME_CALLBACKS       OG_U64(0xa028f5900)
 #define Z63_OG_FRAME_PAGE_ID         OG_U32(0x118)
 #define Z63_OG_FRAME_PAGE_IDENTITY   OG_U32(0x01180002)
-#define Z63_OG_FRAME_DESC_FLAGS      OG_U32(0x80001008)
+#define Z63_OG_FRAME_DESC_FLAGS      OG_U32(0x80001000)
 
 /* --- Geometry records, blocks and stock state words --- */
 #define Z63_OG_REC6                  OG_U64(0xa0298eca0)

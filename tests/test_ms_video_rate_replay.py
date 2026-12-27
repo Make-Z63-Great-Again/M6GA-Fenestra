@@ -18,7 +18,7 @@ GRADES = [(b'apch', b'Apple ProRes 422 HQ'), (b'apcn', b'Apple ProRes 422'),
           (b'apcs', b'Apple ProRes 422 LT'), (b'apco', b'Apple ProRes 422 Proxy')]
 
 # Simulated binding owner, APP_READY and unmodified geometry. The stock function
-# itself runs in the emulator. Only this isolated test image uses simulated facts.
+# itself runs in the emulator. Positive cases use the shipping capability checks.
 SHIM = r'''
 #include "services.h"
 #include "rewrite_port.h"
@@ -247,9 +247,9 @@ class RateReplay(rec.RecorderReplay):
         super().setUp()
         u = self.cpu
         for page, size in ((0x402fb000, 0x6000), (0x40c32000, 0x7000), (0x40c61000, 0x9000),
-                           (0x40ca3000, 0x1000), (0x40cb3000, 0x3000), (0x40ce5000, 0x1000),
+                           (0x40c4b000, 0x1000), (0x40ca3000, 0x1000), (0x40cb3000, 0x3000), (0x40ce5000, 0x1000),
                            (0x40cef000, 0x1000), (0x40d1b000, 0x1000), (0x40d22000, 0x2000),
-                           (0x4163b000, 0x1000), (0x4184b000, 0x3000), (0x41864000, 0x1000),
+                           (0x4163b000, 0x1000), (0x4184b000, 0x7000), (0x41864000, 0x1000),
                            (0x42ac0000, 0x2000), (0x42b65000, 0x1000), (0x42b6c000, 0x1000),
                            (0x42b71000, 0x1000)):
             u.mem_map(page, size)
@@ -289,27 +289,33 @@ class RateReplay(rec.RecorderReplay):
         return u.mem_read(STACK + 0x110, 36), expected
 
     def h265(self, depth, size, fps, percent):
-        u = self.cpu
-        encoder = 0xa02fce398
         index = (13, 18, 21, 28)[size] + 24 * depth + fps - (4, 6, 2, 0)[size]
         row, expected = self.select_row(1, depth, size, fps, index)
-        width_bits, height, num, den = struct.unpack_from('<4I', expected, 4)
         bps, = struct.unpack_from('<I', expected, 28)
         target = bps * percent // 100
         if size == 1 or any(target < bound <= bps for bound in (240000000, 288000000)):
             target = bps
         struct.pack_into('<I', expected, 28, target)
         self.assertEqual(row, expected)
+        self.check_channel(expected)
+        return target != bps
+
+    def check_channel(self, expected):
+        u = self.cpu
+        encoder = 0xa02fce398
+        codec, width_bits, height, num, den = struct.unpack_from('<5I', expected)
+        target, = struct.unpack_from('<I', expected, 28)
         # Preflight and encoder setup consume the very same stack copy, in different units.
-        self.run_to(0x402fd620, 0x40c32bd8)
+        self.run_to(0x402fd620, 0x402fd6c4, 5000)
+        self.assertEqual(u.reg_read(X0), 0)
         self.assertEqual(self.word(STACK + 0xfc), target // 1000)
-        u.reg_write(rec.SP, STACK)
+        self.assertEqual(self.word(STACK + 0xb0), 0x1000000)  # fixed recording allocation
         u.reg_write(X0 + 27, encoder)
         self.run_to(0x402fd818, 0x40c334e8, 5000)
         cfg = encoder + 0xf8
-        aligned = height if num >= 200000 else (height + 15) & ~15
+        aligned = height if codec == 1 and num >= 200000 else (height + 15) & ~15
         self.assertEqual(struct.unpack('<8I', u.mem_read(cfg, 32)),
-                         (1, width_bits >> 16, aligned, den, num, 1000, target // 1200, width_bits & 65535))
+                         (codec, width_bits >> 16, aligned, den, num, 1000, target // 1200, width_bits & 65535))
         # Supply the successful RTOS lock and a populated channel, stop before the device event.
         u.reg_write(X0, 1)
         u.mem_write(0xa02e61cc0, struct.pack('<60I', *([1] * 60)))
@@ -317,7 +323,6 @@ class RateReplay(rec.RecorderReplay):
         self.run_to(0x40c334ec, 0x40c38194, 2000)
         self.assertEqual(u.mem_read(0xa02e61eb0, 0x220), u.mem_read(cfg, 0x220))
         u.reg_write(rec.SP, STACK)
-        return target != bps
 
     def load_plugin(self):
         import module_header
@@ -351,6 +356,8 @@ class RateReplay(rec.RecorderReplay):
 
 
 class StockRates(RateReplay):
+    facts = rates.LOCKED_FACTS
+
     @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
     def test_stock_wlm_observation(self):
         self.load_plugin()
@@ -377,7 +384,6 @@ class StockRates(RateReplay):
 
 
 class RateConsumers(RateReplay):
-    facts = rates.SIMULATED_FACTS
 
     def test_native_video_titles_and_no_triple_nlog(self):
         """Real C2.01 0x116/0x117 descriptors + menu2_projection memcpy verify no triple N-Log and R3D NE title."""
@@ -525,6 +531,7 @@ class RateConsumers(RateReplay):
         for fps in range(12):
             row, expected = self.select_row(0, 0, 3, fps, fps + 1)
             self.assertEqual(row, expected)
+            self.check_channel(expected)
         for args in ((0, 0, 3, 12), (1, 2, 3, 6), (1, 1, 4, 6), (2, 0, 0, 0)):
             row, expected = self.select_row(*args, 0)
             self.assertEqual(row, expected)
@@ -545,6 +552,23 @@ class RateConsumers(RateReplay):
         self.stop()
         self.assertEqual(self.snapshot(), (0, rec.IDLE))
         self.h265(1, 2, 6, 100)
+
+    def test_changed_config_load_revokes_pending_rate(self):
+        self.call('rwhq_attach', 1)
+        self.call('select_percent', 60)
+        self.begin()
+        site = 0x402ffecc
+        load = bytes(self.cpu.mem_read(site, 4))
+        self.cpu.mem_write(site, bytes(4))
+        row, stock = self.select_row(1, 1, 2, 6, 49)
+        self.assertEqual(row, stock)
+        self.cpu.mem_write(site, load)
+        self.check_channel(stock)
+        self.writer(False)
+        self.reply(True)
+        self.stop()
+        self.begin()
+        self.h265(1, 2, 6, 100)  # restoring the instruction cannot revive the old request
 
     def encode_grade(self, grade):
         u = self.cpu

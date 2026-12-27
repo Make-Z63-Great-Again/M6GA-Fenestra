@@ -5,6 +5,7 @@ static SgTry painting;
 _Atomic uint32_t sg_ov_changed;
 static struct {
     SgOverlay pen;
+    uint8_t row[256];  /* Last covering box + 1, protected by painting, off the firmware task stack. */
     uint8_t *shown, *covered;
     uint16_t x, y, width, height;
 } paint;
@@ -40,9 +41,15 @@ static void draw_ov(const SgLayer *l, const SgOverlay *o)
         uint8_t *a = l->alpha + (o->y + y) * l->alpha_stride + o->x;
         uint8_t *c = l->colour + (o->y + y) * l->colour_stride + o->x * 2u;
         uint32_t wrote = 0u;
+        memset(paint.row, 0, o->width);
+        for (uint32_t i = 0; i < o->count; ++i) {
+            const SgBox *b = &o->box[i];
+            if (y >= b->y && y - b->y < b->height) memset(paint.row + b->x, (int)i + 1, b->width);
+        }
         for (uint32_t x = 0; x < o->width; x += 2u) {
-            const SgBox *left = box_at(o, x, y), *right = box_at(o, x + 1u, y);
-            if (!left && !right && a[x] && sg_cam_mark(c + x * 2u, a + x)) continue;
+            const uint32_t i = paint.row[x], j = paint.row[x + 1u];
+            if (!i && !j && (!(a[x] | a[x + 1u]) || sg_cam_mark(c + x * 2u, a + x))) continue;
+            const SgBox *left = i ? &o->box[i - 1u] : 0, *right = j ? &o->box[j - 1u] : 0;
             const SgBox *both = !left ? right : !right ? left : left > right ? left : right;
             uint8_t want[4] = {c[x * 2u], c[x * 2u + 1u], c[x * 2u + 2u], c[x * 2u + 3u]};
             if (left) want[0] = left->luma;
@@ -113,7 +120,7 @@ FxResult sg_ov_set(const FxServiceRequest *q)
     memcpy(&o, q->data, sizeof o);
     if (o.reserved || o.count > SG_BOXES_MAX) return FX_ARGUMENT;
     if (o.count) {
-        if ((o.x & 1u) || (o.width & 1u) || !o.width || !o.height || o.width > 256u || o.height > 256u ||
+        if ((o.x & 1u) || (o.width & 1u) || !o.width || !o.height || o.width > sizeof paint.row || o.height > 256u ||
             (uint32_t)o.x + o.width > sg_camera.layer_width || (uint32_t)o.y + o.height > sg_camera.layer_height) return FX_BOUNDS;
         for (uint32_t i = 0; i < o.count; ++i) {
             const SgBox *b = &o.box[i];

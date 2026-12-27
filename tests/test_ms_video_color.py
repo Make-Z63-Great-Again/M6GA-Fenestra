@@ -488,6 +488,9 @@ static void test_video_color(void) {
     fx_z63_video_color_bind_native(100u, 101u, 102u);
     assert(g_vn_cbs_set == 1 && g_captured_vn_cbs.is_master_on && g_captured_vn_cbs.logs_mask);
     g_master_on = 1; g_color_gate = 0; g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
+    g_ready = 0;
+    assert(g_captured_vn_cbs.is_master_on(NULL) == 0);
+    g_ready = 1;
     assert(g_captured_vn_cbs.is_master_on(NULL) == 1);
     assert(g_captured_vn_cbs.logs_mask(NULL) == 0);
     g_color_gate = 1;

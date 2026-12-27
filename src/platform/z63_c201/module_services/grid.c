@@ -76,10 +76,6 @@ static uint8_t *stock_menu(uint32_t id) {
     return (uint8_t *)((void *(*)(uint32_t, uint32_t))(uintptr_t)Z63_GRID_STOCK_MENU)(2u, id);
 }
 
-static uint32_t grid_mode(void) {
-    return FW_AT(uint8_t, Z63_GRID_MODE_ADDR) != 0u ? 1u : 0u;
-}
-
 static uint32_t grid_selected(uint32_t mode) {
     uint32_t val = UINT32_MAX;
     if (fx_grid_override(mode, &val)) return val;
@@ -122,6 +118,9 @@ static void grid_activate(void *event) {
         ((void (*)(void *))g->modes[mode].stock_select)(event);
 }
 
+void fx_z63_grid_image(void *menu, void *widget);
+void fx_z63_grid_title(void *menu, uint32_t widget_id);
+
 static void grid_populate(void *menu) {
     FxZ63GridMenuState *g = s_grid_ui;
     if (!menu || !g) return;
@@ -140,11 +139,19 @@ static void grid_populate(void *menu) {
         if (lrow) ((void (*)(void *, uint32_t))(uintptr_t)Z63_GRID_STOCK_ROW_STYLE)(lrow, 0u);
     }
     uint32_t val = grid_selected(mode);
-    if (val < GRID_COUNT) {
+    if (val < GRID_COUNT && fx_z63_service_master_allowed()) {
+        int preview = grid_cursor(menu, &mode);
         for (uint32_t i = 0u; i < GRID_COUNT; ++i)
             ((void (*)(void *, uint32_t, uint32_t))(uintptr_t)Z63_GRID_STOCK_SET_CHECK)(menu, mb->widgets[i], 0u);
         ((void (*)(void *, uint32_t))(uintptr_t)Z63_GRID_STOCK_SET_FOCUS)(menu, mb->widgets[val]);
         ((void (*)(void *, uint32_t, uint32_t))(uintptr_t)Z63_GRID_STOCK_SET_CHECK)(menu, mb->widgets[val], 1u);
+        /* Stock populate drew the old property before we restored the session focus. */
+        if (preview != (int)val) {
+            void *image = ((void *(*)(uint32_t, void *))(uintptr_t)Z63_GRID_STOCK_FIND_WIDGET)(
+                0x964u, (uint8_t *)menu + 0x18u);
+            if (image) fx_z63_grid_image(menu, image);
+            fx_z63_grid_title(menu, mode ? 0x956u : 0x955u);
+        }
     }
 }
 
@@ -229,9 +236,8 @@ static int grid_try_publish(void) {
 uint32_t fx_grid_read_stock(uint32_t mode) {
     if (mode > 1u) return 0u;
     uint32_t raw = stock_property(k_grid_bind[mode].prop);
-    for (uint32_t i = 0u; i < GRID_COUNT; ++i)
-        if (k_stock_row[mode][i] == raw) return i;
-    return 0u;
+    /* The property holds the display enum, not the position in the shorter stock list. */
+    return raw < GRID_COUNT && k_stock_row[mode][raw] != UINT32_MAX ? raw : 0u;
 }
 
 int fx_grid_set_unlock(int enable) {
@@ -256,21 +262,6 @@ void fx_z63_grid_tick(void) {
         (void)grid_try_publish();
 }
 
-uint32_t fx_z63_grid_property(uint32_t id) {
-    if (!fx_z63_service_master_allowed()) return stock_property(id);
-    const uint32_t mode = grid_mode();
-    const uint32_t want_prop = k_grid_bind[mode].prop;
-    uint32_t val = 0u;
-    if (id == want_prop && fx_grid_override(mode, &val)) {
-        if (atomic_load_explicit(&s_grid_want_unlock, memory_order_acquire)) {
-            if (fx_grid_is_extension(mode, val)) return val;
-        } else {
-            return val;
-        }
-    }
-    return stock_property(id);
-}
-
 void fx_z63_grid_write(uint32_t id, uint32_t value) {
     if (atomic_load_explicit(&s_grid_published, memory_order_acquire) &&
         fx_z63_service_master_allowed()) {
@@ -288,7 +279,7 @@ static void grid_parent_common(uint32_t mode, uint32_t enc, const char *stock,
     if (atomic_load_explicit(&s_grid_published, memory_order_acquire) &&
         fx_z63_service_master_allowed()) {
         uint32_t val = grid_selected(mode);
-        if (val < GRID_COUNT && fx_grid_is_extension(mode, val))
+        if (val < GRID_COUNT)
             text = k_labels_u8[val];
     }
     ((void (*)(uint32_t, const char *, uint32_t, uint32_t, void *))(uintptr_t)Z63_GRID_STOCK_PARENT)(
@@ -357,22 +348,17 @@ int fx_grid_is_unlocked(void) {
 
 void fx_z63_grid_tick(void) {}
 
+#endif
+
 uint32_t fx_z63_grid_property(uint32_t id) {
     if (!fx_z63_service_master_allowed()) return stock_property(id);
     const uint32_t mode = FW_AT(uint8_t, Z63_GRID_MODE_ADDR) != 0u ? 1u : 0u;
     const uint32_t want_prop = mode ? Z63_GRID_PROP_VIDEO : Z63_GRID_PROP_PHOTO;
     uint32_t val = 0u;
-    if (id == want_prop && fx_grid_override(mode, &val)) {
-        if (atomic_load_explicit(&s_grid_want_unlock, memory_order_acquire)) {
-            if (fx_grid_is_extension(mode, val)) return val;
-        } else {
-            return val;
-        }
-    }
+    /* Native and extra rows share one selection, even before an OEM write is visible. */
+    if (id == want_prop && fx_grid_override(mode, &val)) return val;
     return stock_property(id);
 }
-
-#endif
 
 uint32_t fx_grid_place(void) {
     static const struct { uint64_t site; uint32_t stock; } k_sites[19] = {

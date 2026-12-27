@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MS = ROOT / 'src/platform/z63_c201/module_services'
 H265 = MS / 'rewrite/h265_quality/src'
 PRORES = MS / 'rewrite/prores_grades/src'
-SIMULATED_FACTS = ('RWPR_FACT_PHASE_VERIFIED=1', 'RWHQ_FACT_RATE_USERS_VERIFIED=1',
-                   'RWHQ_FACT_SESSION_VERIFIED=1')
+LOCKED_FACTS = ('RWPR_FACT_PHASE_VERIFIED=0', 'RWHQ_FACT_RATE_USERS_VERIFIED=0',
+                'RWHQ_FACT_SESSION_VERIFIED=0')
 
 HARNESS = r'''
 #include <assert.h>
@@ -154,6 +154,10 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     if (at == Z63_RWHQ_COPY_SITE) return (const uint8_t *)&start;
     if (at == RWHQ_FW_BUFFER_CALL) return (const uint8_t *)&buffer_call;
     if (at == RWHQ_FW_ENCODER_CALL) return (const uint8_t *)&encoder_call;
+    static const uint32_t loads[] = {RWHQ_FW_PREFLIGHT_LOAD_WORD, RWHQ_FW_CONFIG_LOAD_WORD, RWHQ_FW_CHANNEL_COPY_WORD};
+    if (at == RWHQ_FW_PREFLIGHT_LOAD) return (const uint8_t *)&loads[0];
+    if (at == RWHQ_FW_CONFIG_LOAD) return (const uint8_t *)&loads[1];
+    if (at == RWHQ_FW_CHANNEL_COPY) return (const uint8_t *)&loads[2];
     if (at == RWHQ_FW_TABLE && bytes == sizeof table) {
         if (on_table) {
             void (*action)(void) = on_table;
@@ -172,6 +176,10 @@ const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes) {
     if (at == RWPR_DISPATCH_GRADE && bytes == 1u) return &dispatched_grade;
     if (at == RWPR_START_SITE) return (const uint8_t *)&start;
     if (at == RWPR_START_RESUME) return (const uint8_t *)&resume;
+    static const uint32_t grades[] = {RWPR_COPY_CALL_WORD, RWPR_GRADE_LOAD_WORD, RWPR_DISPATCH_CALL_WORD};
+    if (at == RWPR_COPY_CALL) return (const uint8_t *)&grades[0];
+    if (at == RWPR_GRADE_LOAD) return (const uint8_t *)&grades[1];
+    if (at == RWPR_DISPATCH_CALL) return (const uint8_t *)&grades[2];
     if (at == RWPR_DESCRIBE_CALL) return (const uint8_t *)&describe;
     if (at == RWPR_DESCRIBE_FUNCTION) return (const uint8_t *)&entry;
     if (at == RWPR_TEMPLATE && bytes == sizeof sample) return sample;
@@ -377,6 +385,16 @@ static void test_rate(void) {
         missing_site = recorder_sites[i];
         assert(!rate_op(RWHQ_OP_STATUS, 0u, FX_OK).available);
         assert(rwpr_writer_precheck() == FX_CAPABILITY);
+    }
+    const uint64_t rates[] = {RWHQ_FW_PREFLIGHT_LOAD, RWHQ_FW_CONFIG_LOAD, RWHQ_FW_CHANNEL_COPY};
+    const uint64_t grades[] = {RWPR_COPY_CALL, RWPR_GRADE_LOAD, RWPR_DISPATCH_CALL};
+    for (unsigned i = 0; i < sizeof rates / sizeof *rates; ++i) {
+        missing_site = rates[i];
+        assert(rate_op(RWHQ_OP_SET, h.revision, FX_CAPABILITY).blocked_by == RWHQ_REASON_CONTENT);
+        assert(rwpr_writer_precheck() == FX_OK);
+        missing_site = grades[i];
+        assert(rwpr_writer_precheck() == FX_INTEGRITY);
+        assert(rate_op(RWHQ_OP_STATUS, 0u, FX_OK).writable);
     }
     missing_site = 0;
     assert(rate_op(RWHQ_OP_SET, 0u, FX_STALE).percent == 100u);
@@ -669,11 +687,11 @@ class VideoRatesTest(unittest.TestCase):
             ], input=HARNESS, text=True, check=True, timeout=60)
             subprocess.run([exe], check=True, timeout=15)
 
-    def test_default_locks(self):
-        self.run_host()
+    def test_unverified_build_stays_stock(self):
+        self.run_host(*('-D' + fact for fact in LOCKED_FACTS))
 
-    def test_simulated_recording_window(self):
-        self.run_host('-DSIMULATED_WRITER', *('-D' + fact for fact in SIMULATED_FACTS),
+    def test_default_recording_window(self):
+        self.run_host('-DSIMULATED_WRITER',
                       f'-DRWPR_TEMPLATE_CRC32={zlib.crc32(bytes(86))}u')
 
 

@@ -41,8 +41,7 @@
 #define Z63_M3_RENDER_SLOTS 30u
 #define Z63_LIST_PAGE_ITEMS 10u
 
-/* Feature text ID allocation inside [FX_PORT_TEXT_BASE + 26u .. + 26u + 960u). */
-#define Z63_MENU_TEXT_SLOTS 960u
+/* Feature text IDs precede the manager UI text bank. */
 #define Z63_TEXT_BASE (FX_PORT_TEXT_BASE + 26u)
 #define Z63_TEXT_MASTER       (Z63_TEXT_BASE + 0u)
 #define Z63_TEXT_STATUS       (Z63_TEXT_BASE + 1u)
@@ -80,9 +79,11 @@
 #define Z63_TEXT_M3_STRIDE    2u
 #define Z63_TEXT_M3_OFFSET    (Z63_TEXT_VN_OFFSET + 3u) /* 900..959: 30 * (title+value, help) */
 #define Z63_TEXT_M3_BASE      (Z63_TEXT_BASE + Z63_TEXT_M3_OFFSET)
+#define Z63_TEXT_OG_OFFSET    (Z63_TEXT_M3_OFFSET + Z63_M3_RENDER_SLOTS * Z63_TEXT_M3_STRIDE)
+#define Z63_TEXT_OG_BASE      (Z63_TEXT_BASE + Z63_TEXT_OG_OFFSET)
+#define Z63_MENU_TEXT_SLOTS   (Z63_TEXT_OG_OFFSET + 6u)
 _Static_assert(Z63_TEXT_LIST_BASE <= UINT16_MAX, "Menu2 title IDs must fit own_title_id");
-_Static_assert(Z63_TEXT_M3_OFFSET + Z63_M3_RENDER_SLOTS * Z63_TEXT_M3_STRIDE <= Z63_MENU_TEXT_SLOTS,
-               "Z63 feature text slot table overflow");
+_Static_assert(Z63_TEXT_BASE + Z63_MENU_TEXT_SLOTS <= UINT16_MAX, "Z63 feature text slot table overflow");
 _Static_assert(Z63_ROW_M3_BASE + Z63_M3_RENDER_SLOTS <= 0x7ff4u,
                "Z63 menu3 row IDs collide with built-in rows");
 _Static_assert(Z63_ROW_M2_BASE + Z63_MENU2_SLOTS <= Z63_ROW_LIST_BASE,

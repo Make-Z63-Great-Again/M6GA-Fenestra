@@ -926,6 +926,10 @@ static void test_af_overlay(void) {
     g_af_template[4].event = 0x2abu; g_af_template[5].event = 0x3f2u;
 
     FxZ63AfConfig cfg = {0x0600056du, 0x0600058du, 0x92u, 0x7031u, 3369u, 0x7f88u};
+    FxZ63AfConfig partial = cfg;
+    partial.option_page_id = 0u;
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_CONFIGURE,
+                    &partial, sizeof(partial), &rep) == FX_ARGUMENT);
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_CONFIGURE, &cfg, sizeof(cfg), &rep) == FX_OK);
 
     uint8_t out = 0u;
@@ -1061,14 +1065,18 @@ static void test_af_overlay(void) {
 
     FxNativePage *stock_proj = fx_z63_menu_lookup_page_override(0, 2u, cfg.stock_page_id);
     FxNativePage *opt_proj = fx_z63_menu_lookup_page_override(0, 2u, cfg.option_page_id);
-    assert(stock_proj && opt_proj);
+    assert(stock_proj && !opt_proj);
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)stock_proj->descriptor;
     assert(d->count == Z63_AF_OVL_ALL_ROWS);
     const FxNativeRow *rows = (const FxNativeRow *)d->rows;
     assert(!memcmp(rows, g_af_rows, sizeof g_af_rows));
     assert(rows[7].word[0] == cfg.row_text_base && rows[7].word[6] == cfg.menu_row_id);
     const uintptr_t *events = (const uintptr_t *)d->events;
-    assert(((const FxNativeEvent *)events[7])[0].next == cfg.option_page_id);
+    const FxNativeEvent *toggle = (const FxNativeEvent *)events[7];
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(toggle[i].event == g_af_template[i].event && toggle[i].next == 0x712u);
+        assert(toggle[i].callback && !toggle[i].condition);
+    }
     /* The loader may initialize the AI projection after the AF worker. */
     assert(fx_z63_ai_native_init());
     assert(fx_z63_menu_lookup_page_override(0, 2u, cfg.stock_page_id) == stock_proj);
@@ -1080,12 +1088,19 @@ static void test_af_overlay(void) {
     assert(fx_z63_af_overlay_menu_text_project(0, cfg.row_text_base, &txt, &tbytes) == 1);
     assert(tbytes == 2u && txt[0] == (uint16_t)'B'); /* ROW_ON */
 
-    assert(fx_z63_af_overlay_request(0u) == 1);
+    assert(((uint32_t (*)(void *))toggle[0].callback)(0) == 1u);
+    assert(!fx_z63_af_overlay_selected());
     FxZ63FeatureEvent ev;
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0u, &rep) == FX_OK);
     memcpy(&ev, rep.data, sizeof(ev));
     assert(ev.kind == FX_Z63_AF_EVENT_SELECT && ev.value == 0u);
     assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0u, &rep) == FX_EMPTY);
+
+    assert(((uint32_t (*)(void *))toggle[2].callback)(0) == 1u);
+    assert(svc_call(&fx_z63_af_overlay_service, &own, FX_Z63_AF_OP_NEXT_EVENT, 0, 0u, &rep) == FX_OK);
+    memcpy(&ev, rep.data, sizeof(ev));
+    assert(ev.kind == FX_Z63_AF_EVENT_SELECT && ev.value == 1u);
+    assert(!fx_z63_af_overlay_selected()); /* SELECT still requires the module acknowledgement. */
 
     /* Owner change clears config & selection */
     FxPlatformOwner own2 = {.owner = 8u, .generation = 1u};

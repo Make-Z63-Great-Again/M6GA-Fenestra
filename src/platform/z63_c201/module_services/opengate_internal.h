@@ -77,12 +77,14 @@ int og_i_fix_enter(void);
 void og_i_fix_leave(void);
 int og_i_running_movie(const FxZ63OpenGatePolicy *p);
 void og_i_latch(uint32_t kind, uint32_t mode);
+void og_i_reset_geometry(void);
 int og_i_policy_restore(void);
 
 /* Selection & service dispatch (opengate_ops.c) */
 void og_i_clear_selection(void);
 int og_i_select_for_file(uint32_t file_type, uint32_t kind, uint32_t rate);
 int og_i_choose_row(uint32_t file_type, uint32_t row);
+uint32_t og_i_frame_text(uint32_t kind, uint32_t rate);
 int og_i_chosen(uint32_t file_type, uint32_t *kind, uint32_t *rate);
 uint64_t og_i_prores_row_bps(volatile uint64_t *row, uint64_t bps, uint32_t file_type);
 int og_i_frame_row_allowed(void *context, uint32_t index);

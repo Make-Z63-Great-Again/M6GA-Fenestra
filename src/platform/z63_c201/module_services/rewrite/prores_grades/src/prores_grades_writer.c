@@ -77,6 +77,9 @@ static bool verdict_is(const RwprChoice *choice, uint32_t v) {
 static bool image_as_expected(void) {
     return fw_route(RWPR_START_SITE, RWPR_START_WORD) == FW_ROUTE_READY &&
            rw_read32(RWPR_START_RESUME) == RWPR_START_RESUME_WORD &&
+           rw_read32(RWPR_COPY_CALL) == RWPR_COPY_CALL_WORD &&
+           rw_read32(RWPR_GRADE_LOAD) == RWPR_GRADE_LOAD_WORD &&
+           rw_read32(RWPR_DISPATCH_CALL) == RWPR_DISPATCH_CALL_WORD &&
            fw_route(RWPR_DESCRIBE_CALL, Z63_RWPR_DESCRIBE_STOCK) == FW_ROUTE_READY &&
            rw_read32(RWPR_DESCRIBE_FUNCTION) == RWPR_DESCRIBE_ENTRY_WORD &&
            rwpr_crc32(rw_at(RWPR_TEMPLATE, sizeof(RwprVideoDescription)), sizeof(RwprVideoDescription)) ==

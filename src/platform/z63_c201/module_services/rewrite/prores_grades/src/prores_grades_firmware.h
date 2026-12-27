@@ -24,7 +24,8 @@
 #define RWPR_FACT_ORDER_VERIFIED 1
 #endif
 #ifndef RWPR_FACT_PHASE_VERIFIED
-#define RWPR_FACT_PHASE_VERIFIED 0          /* rwpr_port_recording_phase() is wired up and early and late enough */
+/* test_ms_recording_state and test_ms_video_rate_replay cover PREPARE through MOV drain. */
+#define RWPR_FACT_PHASE_VERIFIED 1
 #endif
 #ifndef RWPR_FACT_FRAME_CAP_VERIFIED
 /* PC 2026-12-24 round 4: a recording is stopped the normal way by its length in time first
@@ -64,6 +65,12 @@
 /* PC [medium to high]: the encoder takes the grade from this copy (0x40CB42F8).
  * Cleared when the encoder stops or is initialised, not when the grade is taken. */
 #define RWPR_ENCODER_GRADE_COPY   0xA030585A0
+#define RWPR_COPY_CALL            0x40CB3D7C
+#define RWPR_COPY_CALL_WORD       0x94261E11
+#define RWPR_GRADE_LOAD           0x40CB42F8
+#define RWPR_GRADE_LOAD_WORD      0xB9400116
+#define RWPR_DISPATCH_CALL        0x40CB451C
+#define RWPR_DISPATCH_CALL_WORD   0x97FECBCA
 /* The encoder normalizes its start copy before both frame dispatchers read this byte. */
 #define RWPR_DISPATCH_GRADE       0xA03059CEC
 

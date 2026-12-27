@@ -14,7 +14,6 @@
 #define Z63_AF_OVL_ROWS_ADDR         UINT64_C(0x43ec98b8)
 #define Z63_AF_OVL_EVENTS_ADDR       UINT64_C(0x43ec99f0)
 #define Z63_AF_OVL_CALLBACKS_ADDR    UINT64_C(0xa028f45a0)
-#define Z63_AF_OVL_STOCK_CB2         UINT64_C(0x403c32c8)
 
 /* Stock AF context & DSID getter callees. */
 #define Z63_AF_OVL_STOCK_CONTEXT     UINT64_C(0x40509bdc)

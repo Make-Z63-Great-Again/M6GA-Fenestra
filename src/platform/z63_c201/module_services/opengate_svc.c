@@ -384,6 +384,13 @@ void og_i_latch(uint32_t kind, uint32_t mode) {
         atomic_store_explicit(&og_i_state.plan_mode, 1u, memory_order_release);
 }
 
+void og_i_reset_geometry(void) {
+    og_i_latch(0u, 0u);
+    og_i_clear_selection();
+    atomic_thread_fence(memory_order_seq_cst);
+    (void)fx_z63_opengate_sync(0u);
+}
+
 int og_i_policy_restore(void) {
     if (!atomic_load_explicit(&og_i_state.hook.detached, memory_order_acquire))
         return 0;
@@ -391,10 +398,7 @@ int og_i_policy_restore(void) {
         return 0;
     if (!og_i_fix_enter())
         return 0;
-    og_i_latch(0u, 0u);
-    og_i_clear_selection();
-    atomic_thread_fence(memory_order_seq_cst);
-    (void)fx_z63_opengate_sync(0u);
+    og_i_reset_geometry();
     if (og_i_cbs.register_page_override &&
         og_i_cbs.register_page_override(Z63_OG_FRAME_PAGE_ID, 0) != 0) {
         og_i_fix_leave();

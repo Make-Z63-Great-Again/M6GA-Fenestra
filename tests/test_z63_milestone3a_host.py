@@ -69,6 +69,7 @@ static uint8_t g_fake_mem[16384];
 static uint64_t g_pool[4] = {1u, 11u << 20, Z63_MM_GENERAL_BEGIN, 0u};
 
 int fx_z63_port_master_on(void) { return g_master_on; }
+int fx_z63_app_ready(void) { return 1; }
 FxResult fx_platform_module_range(FxPlatformOwner *o, uint64_t a, uint32_t b, uint32_t w) {
     (void)o; (void)a; (void)b; (void)w; return FX_OK;
 }

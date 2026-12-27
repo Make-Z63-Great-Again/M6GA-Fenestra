@@ -338,6 +338,22 @@ static FxResult font_file_op(FxZ63FeatureState *fs, uint32_t cmd,
     return FX_ARGUMENT;
 }
 
+static FxResult font_match(const FxZ63FontState *f, const FxServiceRequest *q, FxServiceReply *a) {
+    FxZ63FontMatch req;
+    if (q->bytes <= sizeof(req) || q->bytes > sizeof(req) + 512u) return FX_ARGUMENT;
+    memcpy(&req, q->data, sizeof(req));
+    uint32_t n = q->bytes - (uint32_t)sizeof(req);
+    if (req.offset > req.file_size || n > req.file_size - req.offset) return FX_BOUNDS;
+    a->value[0] = 0u;
+    for (uint32_t i = 0u; i < Z63_FONT_BLOCKS; ++i) {
+        const FxZ63FontBlock *b = &f->blocks[i];
+        if (b->used && b->file_size == req.file_size && b->blk->magic == Z63_FONT_BLOCK_MAGIC &&
+            !memcmp(b->hif + req.offset, q->data + sizeof(req), n))
+            a->value[0] |= UINT64_C(1) << i;
+    }
+    return FX_OK;
+}
+
 static FxResult font_block_op(FxPortState *s, FxZ63FeatureState *fs, uint32_t cmd,
                               const FxServiceRequest *q, FxServiceReply *a) {
     if (cmd == FX_Z63_FONT_STATUS) {
@@ -362,6 +378,7 @@ static FxResult font_block_op(FxPortState *s, FxZ63FeatureState *fs, uint32_t cm
         if (!b || !req.size || req.size > 512u || req.offset > b->cap ||
             req.size > b->cap - req.offset || q->bytes != sizeof(req) + req.size)
             return FX_BOUNDS;
+        if (b->file_size) return FX_STATE; /* Prepared blocks may still be pinned by the stock cache. */
         memcpy(b->hif + req.offset, q->data + sizeof(req), req.size);
         return FX_OK;
     }
@@ -369,7 +386,7 @@ static FxResult font_block_op(FxPortState *s, FxZ63FeatureState *fs, uint32_t cm
         FxZ63FontPrepare req;
         memcpy(&req, q->data, sizeof(req));
         FxZ63FontBlock *b = block_of(&fs->font, req.handle);
-        return (b && font_prepare_block(b, req.hif_size)) ? FX_OK : FX_INTEGRITY;
+        return (b && !b->file_size && font_prepare_block(b, req.hif_size)) ? FX_OK : FX_INTEGRITY;
     }
     if (cmd == FX_Z63_FONT_CLEAN && q->bytes == sizeof(FxZ63FontHandle)) {
         FxZ63FontHandle req;
@@ -416,6 +433,7 @@ FxResult fx_z63_font_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return FX_STATE;
     uint32_t cmd = (uint32_t)q->arg[2];
+    if (cmd == FX_Z63_FONT_MATCH) return font_match(&fs->font, q, a);
     if (cmd >= FX_Z63_FONT_FILE_OPEN) return font_file_op(fs, cmd, q, a);
     return font_block_op(s, fs, cmd, q, a);
 }

@@ -208,8 +208,11 @@ enum {
     FX_Z63_FONT_FILE_OPEN = 8u,
     FX_Z63_FONT_FILE_SIZE = 9u,
     FX_Z63_FONT_FILE_READ = 10u,
-    FX_Z63_FONT_FILE_CLOSE = 11u
+    FX_Z63_FONT_FILE_CLOSE = 11u,
+    FX_Z63_FONT_MATCH = 12u
 };
+/* Followed by 1..512 HIF bytes. Reply bit i matches retained handle i + 1. */
+typedef struct { uint32_t file_size, offset; } FxZ63FontMatch;
 typedef struct { uint32_t handle, reserved; } FxZ63FontHandle;
 typedef struct { uint32_t bytes, reserved; } FxZ63FontAlloc;
 typedef struct { uint32_t handle, offset, size, reserved; } FxZ63FontChunk;
