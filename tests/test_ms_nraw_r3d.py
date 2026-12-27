@@ -673,6 +673,9 @@ static void test_r3d_ne(void)
     g_rec_phase = FX_Z63_RECORDING_ACTIVE;
     assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_BUSY);
     g_file_type = 4u;
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_STATUS, &q, &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    assert(st.state == FX_Z63_R3D_ARMED && !st.enabled && st.mode_id == g_file_type);
     g_rec_phase = FX_Z63_RECORDING_IDLE;
     fx_z63_r3d_ne_tick();
     assert(g_file_type == 4u && g_selector_writes == 5 && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);

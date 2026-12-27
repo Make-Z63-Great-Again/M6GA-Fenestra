@@ -331,8 +331,8 @@ static FxResult r3d_reply(FxServiceReply *reply)
     const FxZ63R3dNeStatus status = {
         .revision = s_revision,
         .state = (uint32_t)state,
-        .enabled = type == FX_Z63_R3D_NE_FILE_TYPE_NEV ? 1u : 0u,
-        .mode_id = state == FX_Z63_R3D_ARMED ? FX_Z63_R3D_NE_FILE_TYPE_NEV : type,
+        .enabled = state == FX_Z63_R3D_ARMED && type == FX_Z63_R3D_NE_FILE_TYPE_NEV,
+        .mode_id = type,
         .last_result = s_last_result,
         .flags = (record_busy() ? FX_Z63_R3D_NE_FLAG_BUSY : 0u) |
                  (fx_z63_app_ready() ? FX_Z63_R3D_NE_FLAG_READY : 0u),
