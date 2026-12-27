@@ -1,6 +1,12 @@
 /* Published by the loader task after activation, never by Sysc or a menu callback. */
 #include "z63_features.h"
 #include "fenestra_memory.h"
+#include "fenestra_card_payload.h"
+#include "fenestra_version.h"
+
+#ifdef FX_CORE_PORT_DYNAMIC_DRIVE
+extern uint32_t fx_core_loader_version(void);
+#endif
 
 extern int fx_z63_app_ready(void);
 extern int fx_card_port_boot_aborted(void);
@@ -14,6 +20,33 @@ static void put(Text *t, const char *s) {
 static void field(Text *t, const char *key, uint32_t value) {
     put(t, key);
     t->n = fx_port_version_u32_put(t->data, sizeof(t->data), t->n, value);
+}
+static void versions(Text *t) {
+    put(t, "versions port=");
+#ifdef FX_PORT_VERSION_STR
+    put(t, FX_PORT_VERSION_STR);
+#else
+    put(t, "unknown");
+#endif
+    put(t, " loader=");
+#ifdef FX_CORE_PORT_DYNAMIC_DRIVE
+    uint32_t v = fx_core_loader_version();
+    if (v) {
+        put(t, "v"); field(t, "", FX_LOADER_VERSION_MAJOR(v));
+        field(t, ".", FX_LOADER_VERSION_MINOR(v));
+        field(t, ".", FX_LOADER_VERSION_PATCH(v));
+        uint32_t pre = FX_LOADER_VERSION_PRE(v);
+        if (pre >= 1u && pre <= 63u) field(t, "-alpha.", pre);
+        else if (pre >= 64u && pre <= 127u) field(t, "-beta.", pre - 63u);
+        else if (pre >= 128u && pre <= 191u) field(t, "-rc.", pre - 127u);
+        else if (pre >= 192u) field(t, "-unknown.", pre);
+    } else put(t, "unknown");
+#else
+    put(t, "unknown");
+#endif
+    put(t, " core=unknown core_headers=" FX_VERSION_STRING);
+    field(t, " core_port_abi_required=", FX_CORE_PORT_ABI_VER);
+    put(t, "\r\n");
 }
 static void reason(Text *t, const char *key, uint32_t code) {
     static const char *const names[] = {"ok", "argument", "state", "capability", "budget", "busy", "stale",
@@ -150,6 +183,7 @@ void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs) {
             reason(&t, " package_rc=", s->bootpkg_result);
         }
         put(&t, "\r\n");
+        versions(&t);
         if (i == 0u) timings(&t, s, fs, hz);
         if (i == 1u) records(&t, s, fs);
         if (i == 2u) diagnostics(&t, s, fs);

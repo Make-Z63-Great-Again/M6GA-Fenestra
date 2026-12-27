@@ -16,6 +16,9 @@ DRIVER = r'''
 _Atomic uint32_t fx_port_media_lost;
 static FxZ63InstallTiming early = {2000, 2020, 2100, 2160, 2200};
 static unsigned reads, unavailable;
+static uint32_t loader_version;
+uint32_t fx_core_loader_version(void) { return loader_version; }
+char fx_core_boot_drive(void) { return 'A'; }
 const FxZ63InstallTiming *fx_z63_install_timing(uint64_t start) {
     assert(start == 2400); ++reads; return unavailable ? 0 : &early;
 }
@@ -63,9 +66,11 @@ int main(void) {
     state.workers=workers; state.residents=residents; state.modules=1;
     state.loader_start=2400; state.load_start=2600; state.load_finish=2800;
     strcpy(state.boot_rows[0].id,"fixture"); fs.boot_log.register_error[0]=FX_STATE;
+    loader_version = (1u << 24) | (2u << 16) | (3u << 8) | 65u;
     tick(); state.boot_settled=1; tick(); ready=1; aborting=1; tick(); assert(!closes);
     aborting=0; tick(); assert(closes==3 && fs.boot_log.written==5);
     tick(); tick(); assert(closes==4 && fs.boot_log.written==7);
+    for (int i=0; i<3; ++i) assert(strstr(logs[i], "versions port=v-test loader=v1.2.3-beta.2 core=unknown core_headers=1.0.0 core_port_abi_required=3"));
     assert(strstr(logs[0],"source=BOOTPKG.BIN") && strstr(logs[0],"bootpkg_bytes=146748"));
     assert(strstr(logs[0],"loader_start_uptime_ms=") && strstr(logs[0]," worker_start_ms="));
     assert(strstr(logs[0],"font_opens=0 reads=0 bytes=0 cached=0") && strstr(logs[0]," publish_ms="));
@@ -76,9 +81,10 @@ int main(void) {
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.warm_count=1; state.bootpkg_result=FX_EMPTY;
     tick(); assert(closes==7 && strstr(logs[2],"warm cycle=1") && strstr(logs[2],"source=directory"));
     assert(reads==1 && strstr(logs[0],"\r\nearly=warm\r\n") && !strstr(logs[0],"claim_ms="));
-    state.warm_count=0; unavailable=1;
+    loader_version=0; state.warm_count=0; unavailable=1;
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.bootpkg_result=FX_CLOSE;
     tick(); assert(strstr(logs[0],"source=aborted package_rc=11/close"));
+    assert(strstr(logs[0],"loader=unknown"));
     assert(strstr(logs[0],"\r\nearly=unavailable\r\n") && !strstr(logs[0],"attach_to_loader_ms="));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.load_start=0; startup.config_error=FX_INTEGRITY;
     tick(); assert(strstr(logs[2],"source=not_started") && strstr(logs[2],"config_rc=10/integrity"));
@@ -99,6 +105,7 @@ class BootLogTests(unittest.TestCase):
             (d / 'case.c').write_text(DRIVER, encoding='ascii')
             exe = d / 'case.exe'
             subprocess.run([cc, '-std=c11', f'-I{d}', '-I.', '-Iinclude', '-Isrc', '-Isrc/platform/common',
-                            '-Isrc/platform/z63_c201', '-DFX_Z63_SHUTDOWN_CLEANUP=1', str(d / 'case.c'),
+                            '-Isrc/platform/z63_c201', '-DFX_Z63_SHUTDOWN_CLEANUP=1',
+                            '-DFX_CORE_PORT_DYNAMIC_DRIVE=1', '-DFX_PORT_VERSION_STR="v-test"', str(d / 'case.c'),
                             'src/memory.c', '-o', str(exe)], cwd=ROOT, check=True, timeout=60)
             subprocess.run([exe], check=True, timeout=10)
