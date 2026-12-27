@@ -90,3 +90,110 @@ FxResult video_page(uint32_t id, uint32_t selection, uint32_t event, uint32_t ne
     }
     return FX_EMPTY;
 }
+
+static uint32_t test_vn_log_tid(void *owner, uint32_t idx) {
+    (void)owner;
+    return idx == 1u ? Z63_TEXT_VN_BASE : (idx == 2u ? Z63_TEXT_VN_BASE + 1u : 0u);
+}
+static uint32_t test_vn_log_hid(void *owner) {
+    (void)owner;
+    return Z63_TEXT_VN_BASE + 2u;
+}
+static int test_vn_logs_mask(void *owner) { (void)owner; return 0x6; }
+static int eq_u16_ascii(const uint16_t *s, uint32_t bytes, const char *asc) {
+    uint32_t i = 0u;
+    while (asc[i] && s && s[i] == (uint8_t)asc[i]) ++i;
+    return !asc[i] && s && s[i] == 0u && bytes == 2u * i;
+}
+static FxResult call_m3_title(uint32_t op, const void *data, uint32_t bytes) {
+    FxPlatformOwner own = {.owner = 1u, .generation = 1u};
+    FxServiceRequest q = {.bytes = bytes};
+    FxServiceReply a = {0};
+    if (data && bytes) memcpy(q.data, data, bytes);
+    return fx_z63_menu3_call(&own, 0x99u, op, &q, &a);
+}
+
+FxResult check_video_titles(void) {
+    port.feature_state = &features;
+    atomic_store(&features.gate.master_on, 1u);
+    if (!fx_z63_video_native_init()) return FX_STATE;
+
+    /* 1. Callback path on 0x117 with menu3 row forcing menu2_projection memcpy */
+    const FxZ63VideoNativeCallbacks cb = {
+        .logs_mask = test_vn_logs_mask,
+        .logs_option_text_id = test_vn_log_tid,
+        .logs_help_text_id = test_vn_log_hid,
+    };
+    fx_z63_video_native_set_callbacks(&cb);
+    FxZ63Menu3Insert ins = {
+        .size = sizeof(ins), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x117u,
+        .anchor_row_id = 0x30ffu, .position = FX_Z63_M3_POS_AFTER, .control = 4u, .id = "t.ins",
+    };
+    if (call_m3_title(FX_Z63_MENU3_INSERT_ROW, &ins, sizeof(ins)) != FX_OK) return FX_STATE;
+    FxNativePage *p117 = fx_z63_project_menu_page(&port, 2u, 0x117u);
+    if (!p117 || p117 == fx_port_stock_page(2u, 0x117u)) return FX_CAPABILITY;
+    const FxNativeDescriptor *d117 = (const FxNativeDescriptor *)p117->descriptor;
+    FxNativeRow *r117 = (FxNativeRow *)d117->rows;
+    if (d117->count < 13u) return FX_BOUNDS;
+    uint32_t nlog = r117[8].word[0];
+    if (r117[11].word[0] != Z63_TEXT_VN_BASE || r117[12].word[0] != Z63_TEXT_VN_BASE + 1u ||
+        r117[9].word[0] != r117[11].word[0] || r117[10].word[0] != r117[12].word[0] ||
+        r117[11].word[0] == nlog || r117[12].word[0] == nlog ||
+        r117[9].word[1] != Z63_TEXT_VN_BASE + 2u || r117[11].word[1] != Z63_TEXT_VN_BASE + 2u ||
+        r117[10].word[1] != Z63_TEXT_VN_BASE + 2u || r117[12].word[1] != Z63_TEXT_VN_BASE + 2u)
+        return FX_INTEGRITY;
+
+    /* 2. Pure menu3 MUTEX_OPTION fallback on 0x117 + mirror writeback via vn_tone_entry */
+    const FxZ63VideoNativeCallbacks empty_cb = {0};
+    fx_z63_video_native_set_callbacks(&empty_cb);
+    FxZ63Menu3Mutex mx = {
+        .size = sizeof(mx), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x117u,
+        .group_key = 1u, .option_id = Z63_VN_TONE_EXTRA_B, .flags = FX_Z63_M3_FLAG_KEEP_GATE,
+        .id = "vcl.sl3", .title_zh = {'S','-','L','o','g','3',0},
+        .help_zh = {'L','o','g',' ','h','e','l','p',0},
+    };
+    if (call_m3_title(FX_Z63_MENU3_MUTEX_OPTION, &mx, sizeof(mx)) != FX_OK) return FX_STATE;
+    mx.option_id = Z63_VN_TONE_EXTRA_B2;
+    memcpy(mx.id, "vcl.l3g", 8u);
+    const uint16_t l3g[] = {'L','o','g','3','G','1','0',0};
+    memcpy(mx.title_zh, l3g, sizeof(l3g));
+    if (call_m3_title(FX_Z63_MENU3_MUTEX_OPTION, &mx, sizeof(mx)) != FX_OK) return FX_STATE;
+    p117 = fx_z63_project_menu_page(&port, 2u, 0x117u);
+    if (!p117) return FX_CAPABILITY;
+    r117 = (FxNativeRow *)((const FxNativeDescriptor *)p117->descriptor)->rows;
+    const uint16_t *t = 0; uint32_t nb = 0u;
+    if (r117[11].word[0] == nlog || r117[12].word[0] == nlog ||
+        r117[11].word[0] == r117[12].word[0] ||
+        r117[9].word[0] != r117[11].word[0] || r117[10].word[0] != r117[12].word[0])
+        return FX_INTEGRITY;
+    if (!fx_z63_m3_proj_resolve_text(r117[11].word[0] - Z63_TEXT_BASE, 0u, &t, &nb) ||
+        !eq_u16_ascii(t, nb, "S-Log3")) return FX_INTEGRITY;
+    if (!fx_z63_m3_proj_resolve_text(r117[12].word[0] - Z63_TEXT_BASE, 0u, &t, &nb) ||
+        !eq_u16_ascii(t, nb, "Log3G10")) return FX_INTEGRITY;
+    if (!fx_z63_m3_proj_resolve_text(r117[11].word[1] - Z63_TEXT_BASE, 0u, &t, &nb) ||
+        !eq_u16_ascii(t, nb, "Log help")) return FX_INTEGRITY;
+    /* Clobber projected copy and confirm vn_tone_entry mirrors fixed word[0..1] back */
+    uint32_t saved11 = r117[11].word[0];
+    r117[11].word[0] = nlog;
+    current = p117;
+    ((uint64_t (*)(FxNativePage *))(*(const uintptr_t *)p117->callbacks))(p117);
+    if (r117[11].word[0] != saved11) return FX_INTEGRITY;
+
+    /* 3. 0x116 single R3D NE row binds menu3 title + help instead of donor ProRes 422 HQ */
+    FxZ63Menu3Mutex r3d = {
+        .size = sizeof(r3d), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x116u,
+        .group_key = 2u, .option_id = Z63_VN_FILE_SINGLE_ID, .flags = FX_Z63_M3_FLAG_KEEP_GATE,
+        .id = "r3d.ne", .title_zh = {'R','3','D',' ','N','E',0},
+        .help_zh = {'R','3','D',' ','h','e','l','p',0},
+    };
+    if (call_m3_title(FX_Z63_MENU3_MUTEX_OPTION, &r3d, sizeof(r3d)) != FX_OK) return FX_STATE;
+    FxNativePage *p116 = fx_z63_project_menu_page(&port, 2u, 0x116u);
+    if (!p116 || p116 == fx_port_stock_page(2u, 0x116u)) return FX_CAPABILITY;
+    FxNativeRow *r116 = (FxNativeRow *)((const FxNativeDescriptor *)p116->descriptor)->rows;
+    if (r116[13].word[0] == r116[3].word[0]) return FX_INTEGRITY;
+    if (!fx_z63_m3_proj_resolve_text(r116[13].word[0] - Z63_TEXT_BASE, 0u, &t, &nb) ||
+        !eq_u16_ascii(t, nb, "R3D NE")) return FX_INTEGRITY;
+    if (!fx_z63_m3_proj_resolve_text(r116[13].word[1] - Z63_TEXT_BASE, 0u, &t, &nb) ||
+        !eq_u16_ascii(t, nb, "R3D help")) return FX_INTEGRITY;
+    return FX_OK;
+}

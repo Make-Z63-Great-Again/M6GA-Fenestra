@@ -19,7 +19,7 @@
 #pragma weak fx_z63_m3_proj_grade_labels
 #pragma weak fx_z63_menu3_has_page_content
 #pragma weak fx_z63_menu3_lookup_mutex_by_option
-#pragma weak fx_z63_m3_proj_bind_slot
+#pragma weak fx_z63_m3_proj_mutex_label
 #pragma weak fx_z63_menu3_dispatch_mutex_pick
 #pragma weak fx_z63_menu3_active_mutex
 #pragma weak fx_z63_menu3_lookup_row_state
@@ -46,7 +46,7 @@ static int vn_owns(const FxNativePage *page, const FxVideoList *list) {
     if (page == &list->page) return 1;
     /* The projection copies the base event pointers, including our private actions. */
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
-    return d && d->events && d->count >= list->desc.count &&
+    return d && d->rows && d->events && d->count >= list->desc.count &&
         !memcmp((const void *)d->events, list->events, list->desc.count * sizeof(uintptr_t));
 }
 
@@ -98,22 +98,12 @@ static int vn_grades_avail(void *owner) {
 static int vn_single_avail(void *owner, FxNativePage *page) {
     if (s_vn_cbs.single_available && s_vn_cbs.single_available(owner) != 0) return 1;
     if (s_vn_cbs.r3d_ne_available && s_vn_cbs.r3d_ne_available(owner) != 0) return 1;
-    FxZ63Menu3RenderRow option;
-    if (!fx_z63_menu3_lookup_mutex_by_option || !fx_z63_m3_proj_bind_slot ||
-        !fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
-            Z63_VN_M3_GROUP_SINGLE, Z63_VN_FILE_SINGLE_ID, &option) ||
-        !option.visible || !option.enabled || !option.title[0][0] || !option.help[0][0]) return 0;
-    uint32_t slot = fx_z63_m3_proj_bind_slot(option.handle, option.group, option.page_id);
-    if (slot >= Z63_M3_RENDER_SLOTS) return 0;
-    /* A projected copy can survive a toggle and hold a retired text handle. */
-    if (page) {
-        const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
-        FxNativeRow *row = &((FxNativeRow *)d->rows)[Z63_VN_FILE_PROJ_COUNT - 1u];
-        if (row->word[6] != Z63_VN_FILE_SINGLE_ID) return 0;
-        row->word[0] = Z63_TEXT_M3_BASE + slot * Z63_TEXT_M3_STRIDE;
-        row->word[1] = row->word[0] + 1u;
-    }
-    return 1;
+    const FxNativeDescriptor *d = page ? (const FxNativeDescriptor *)page->descriptor : &s_vn.files.desc;
+    if (!d || !d->rows || d->count < Z63_VN_FILE_PROJ_COUNT) return 0;
+    FxNativeRow *row = &((FxNativeRow *)d->rows)[Z63_VN_FILE_PROJ_COUNT - 1u];
+    return row->word[6] == Z63_VN_FILE_SINGLE_ID && fx_z63_m3_proj_mutex_label &&
+        fx_z63_m3_proj_mutex_label(row, Z63_VN_PAGE_FILE, Z63_VN_M3_GROUP_SINGLE,
+                                   Z63_VN_FILE_SINGLE_ID) && row->word[1];
 }
 
 static int vn_log_registered(uint32_t id) {
@@ -129,29 +119,45 @@ static int vn_logs_mask(void *owner) {
 }
 
 /* --- Runtime UI callbacks --- */
-static void vn_sync_file_texts(void *owner) {
+static void vn_sync_file_texts(void *owner, FxNativePage *page) {
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+    FxNativeRow *rows = (FxNativeRow *)d->rows;
     if (s_vn_cbs.grades_option_text_id) {
+        uint32_t help = s_vn_cbs.grades_help_text_id ? s_vn_cbs.grades_help_text_id(owner) : 0u;
         for (unsigned i = 0u; i < 3u; ++i) {
             uint32_t tid = s_vn_cbs.grades_option_text_id(owner, i + 1u);
-            if (tid)
-                s_vn.files.rows[4u + i].word[0] = tid;
+            if (tid) rows[4u + i].word[0] = tid;
+            if (help) rows[4u + i].word[1] = help;
         }
+    } else if (page != &s_vn.files.page && fx_z63_m3_proj_grade_labels) {
+        (void)fx_z63_m3_proj_grade_labels(&rows[4], Z63_VN_M3_GROUP_GRADES);
     }
     if (s_vn_cbs.single_title_text_id) {
         uint32_t tid = s_vn_cbs.single_title_text_id(owner);
-        if (tid)
-            s_vn.files.rows[13u].word[0] = tid;
+        uint32_t help = s_vn_cbs.single_help_text_id ? s_vn_cbs.single_help_text_id(owner) : 0u;
+        if (tid) rows[13u].word[0] = tid;
+        if (help) rows[13u].word[1] = help;
     }
 }
 
-static void vn_sync_tone_texts(void *owner) {
-    if (!s_vn_cbs.logs_option_text_id)
-        return;
+static void vn_sync_tone_texts(void *owner, FxNativePage *page) {
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)page->descriptor;
+    FxNativeRow *rows = (FxNativeRow *)d->rows;
+    uint32_t help = s_vn_cbs.logs_help_text_id ? s_vn_cbs.logs_help_text_id(owner) : 0u;
     for (unsigned i = 0u; i < 2u; ++i) {
-        uint32_t tid = s_vn_cbs.logs_option_text_id(owner, i + 1u);
+        FxNativeRow *a = &rows[9u + i], *b = &rows[11u + i];
+        uint32_t tid = s_vn_cbs.logs_option_text_id ? s_vn_cbs.logs_option_text_id(owner, i + 1u) : 0u;
         if (tid) {
-            s_vn.tones.rows[9u + i].word[0] = tid;
-            s_vn.tones.rows[11u + i].word[0] = tid;
+            a->word[0] = b->word[0] = tid;
+            if (help) a->word[1] = b->word[1] = help;
+        } else if (fx_z63_m3_proj_mutex_label) {
+            int first = fx_z63_m3_proj_mutex_label(a, Z63_VN_PAGE_TONE, Z63_VN_M3_GROUP_LOGS, a->word[6]);
+            int second = fx_z63_m3_proj_mutex_label(b, Z63_VN_PAGE_TONE, Z63_VN_M3_GROUP_LOGS, b->word[6]);
+            if (first != second) {
+                FxNativeRow *src = first ? a : b, *dst = first ? b : a;
+                dst->word[0] = src->word[0];
+                dst->word[1] = src->word[1];
+            }
         }
     }
 }
@@ -159,15 +165,14 @@ static void vn_sync_tone_texts(void *owner) {
 static void vn_help(FxNativePage *p) {
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
     uint32_t row = fx_native_page_row_index(p);
-    if (!d || row >= d->count)
+    if (!d || !d->rows || row >= d->count)
         return;
     uint32_t id = ((const FxNativeRow *)d->rows)[row].word[6];
     uint32_t help_tid = 0u;
     int tone = (p->identity == Z63_VN_IDENT_TONE);
     if (!tone) {
-        if (id == Z63_VN_FILE_SINGLE_ID)
-            help_tid = s_vn_cbs.single_help_text_id ? s_vn_cbs.single_help_text_id(s_vn.active_owner)
-                : ((const FxNativeRow *)d->rows)[row].word[1];
+        if (id == Z63_VN_FILE_SINGLE_ID && s_vn_cbs.single_help_text_id)
+            help_tid = s_vn_cbs.single_help_text_id(s_vn.active_owner);
         else if (id >= Z63_VN_FILE_EXTRA_BASE && id < Z63_VN_FILE_EXTRA_BASE + 3u &&
                  s_vn_cbs.grades_help_text_id)
             help_tid = s_vn_cbs.grades_help_text_id(s_vn.active_owner);
@@ -175,6 +180,10 @@ static void vn_help(FxNativePage *p) {
                s_vn.tones.events[row] == (uintptr_t)s_vn.tones.log_events && s_vn_cbs.logs_help_text_id) {
         help_tid = s_vn_cbs.logs_help_text_id(s_vn.active_owner);
     }
+    if (!help_tid && ((!tone && (id == Z63_VN_FILE_SINGLE_ID ||
+        (id >= Z63_VN_FILE_EXTRA_BASE && id < Z63_VN_FILE_EXTRA_BASE + 3u))) ||
+        (tone && row >= Z63_VN_TONE_STOCK_COUNT && row < Z63_VN_TONE_PROJ_COUNT)))
+        help_tid = ((const FxNativeRow *)d->rows)[row].word[1];
     if (help_tid)
         fxi_vn_stock_help(p, help_tid, tone);
 }
@@ -192,7 +201,7 @@ static void vn_move(FxNativePage **nav) {
 static uint64_t vn_file_entry(FxNativePage *p) {
     if (!vn_owns(p, &s_vn.files)) return 0u;
     void *owner = s_vn.active_owner;
-    vn_sync_file_texts(owner);
+    vn_sync_file_texts(owner, p);
     int single = vn_single_avail(owner, p);
     int grades = vn_grades_avail(owner);
     if (fx_z63_menu3_notify_page)
@@ -287,6 +296,7 @@ static uint64_t vn_tone_entry(FxNativePage *p) {
     if (!vn_owns(p, &s_vn.tones))
         return 0u;
     void *owner = s_vn.active_owner;
+    vn_sync_tone_texts(owner, p);
     uint32_t parent = fxi_vn_stock_parent();
     if (fx_z63_menu3_set_parent_row) fx_z63_menu3_set_parent_row(parent);
     if (fx_z63_menu3_notify_page)
@@ -423,7 +433,7 @@ static uint64_t vn_file_refresh(FxNativePage *p) {
     if (!vn_owns(p, &s_vn.files))
         return r;
     void *owner = s_vn.active_owner;
-    vn_sync_file_texts(owner);
+    vn_sync_file_texts(owner, p);
     int grades = vn_grades_avail(owner);
     int single = vn_single_avail(owner, p);
     for (unsigned i = 4u; i <= 6u; ++i)
@@ -465,8 +475,6 @@ static int vn_ensure_built(void) {
     fxi_vn_build_list(&s_vn.files, ft, own_page, (uintptr_t)vn_file_entry, (uintptr_t)vn_file_pick);
     fxi_vn_build_list(&s_vn.tones, tn, own_page,
                       (uintptr_t)vn_tone_entry, (uintptr_t)vn_tone_pick);
-    /* menu2_projection copies these rows before the page-open callback runs. */
-    vn_sync_tone_texts(s_vn.active_owner);
     s_vn.files.callbacks[4] = (uintptr_t)vn_file_refresh;
     fxi_vn_bind_moves(&s_vn.files, 0, (uintptr_t)vn_move);
     fxi_vn_bind_moves(&s_vn.tones, 1, (uintptr_t)vn_move);
@@ -525,17 +533,25 @@ FxNativePage *fx_z63_video_native_project(void *owner, uint32_t page_id) {
         return stock;
     if (!vn_lock())
         return stock;
+    int m3_active = fx_z63_menu3_has_page_content && fx_z63_menu3_has_page_content(Z63_VN_MENU_GROUP, page_id);
+    /* With no file options, let Nikon open its page without building both lists. */
+    if (page_id == Z63_VN_PAGE_FILE && fx_z63_menu3_has_page_content && !m3_active &&
+        !s_vn_cbs.grades_available && !s_vn_cbs.single_available && !s_vn_cbs.r3d_ne_available) {
+        vn_unlock();
+        return stock;
+    }
     s_vn.active_owner = owner;
     int ready = vn_ensure_built();
     int grades = vn_grades_avail(owner);
     int logs = vn_logs_mask(owner);
     int single = ready && vn_single_avail(owner, &s_vn.files.page);
     int fault = (int)atomic_load_explicit(&s_vn_fault, memory_order_acquire);
-    int m3_active = fx_z63_menu3_has_page_content
-        ? fx_z63_menu3_has_page_content(Z63_VN_MENU_GROUP, page_id) : 0;
     FxNativePage *out = stock;
     if (fxi_vn_custom_page(page_id, 1, ready, fault, grades, logs, single, m3_active)) {
         out = (page_id == Z63_VN_PAGE_FILE) ? &s_vn.files.page : &s_vn.tones.page;
+        /* A projected copy can survive a toggle and hold retired text handles. */
+        if (page_id == Z63_VN_PAGE_FILE) vn_sync_file_texts(owner, out);
+        else vn_sync_tone_texts(owner, out);
     }
     vn_unlock();
     return out;
