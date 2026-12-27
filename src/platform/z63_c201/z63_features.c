@@ -486,6 +486,7 @@ int fx_z63_resume(void) {
     ++s->warm_count;
     s->loader_start = fx_load_ticks_now();
     s->load_start = s->load_finish = 0u;
+    memset(&s->boot_timing, 0, sizeof(s->boot_timing));
     memset(&fs->boot_log, 0, sizeof(fs->boot_log));
     fx_startup_init_profile(&startup->journal, 0, startup->journal.record_identity);
     startup->journal.skip_boot_flag = 1u;
