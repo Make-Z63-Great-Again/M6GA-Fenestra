@@ -370,7 +370,8 @@ static void deferred_menu_tick(FxPortState *s, FxZ63FeatureState *fs, FxStartupS
     int loading = fs->first_boot_synced && !atomic_load_explicit(&s->activation, memory_order_acquire) &&
         (atomic_load(&startup->command) || (atomic_load(&startup->desired) & FX_STARTUP_AUTO));
     if (fs->font.retry_ticks && !--fs->font.retry_ticks) fs->font.autoload_done = 0u;
-    if (fs->native_ticks >= 5u && !loading && !fs->font.autoload_done &&
+    /* Only standalone fonts need the delay that staggers card I/O. */
+    if ((fs->font.pending_handle || fs->native_ticks >= 5u) && !loading && !fs->font.autoload_done &&
         (atomic_load_explicit(&s->phase, memory_order_acquire) == 2u ||
          atomic_load_explicit(&s->boot_settled, memory_order_acquire)) &&
         !atomic_load_explicit(&fs->font.font_active, memory_order_acquire)) {

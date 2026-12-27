@@ -542,6 +542,12 @@ int main(void) {
     assert(!font_calls);
     for (int i = 0; i < 24; ++i) fx_z63_feature_hooks.on_loader_tick(&st);
     assert(font_calls == 1 && video_calls == 1 && photo_calls == 2);
+    fs->native_ticks = 0u;
+    fs->font.autoload_done = 0u;
+    fs->font.pending_handle = 1u;
+    fx_z63_feature_hooks.on_loader_tick(&st);
+    assert(font_calls == 2 && fs->native_ticks < 5u);
+    fs->font.pending_handle = 0u;
 
     atomic_store(&fs->gate.master_on, 0u);
     uint32_t before = r3d_ticks, nr_before = nr_ticks, pt_before = pt_ticks;
