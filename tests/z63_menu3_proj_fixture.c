@@ -36,7 +36,8 @@ static uint8_t g_hdr[340];
 static void *test_current_page(void) { return g_current; }
 static uint32_t stock_cb(void *p) { (void)p; ++g_stock_cb_calls; return 1u; }
 static uint64_t stock_open_noop(FxNativePage *p) { (void)p; return 1u; }
-static uint64_t stock_refresh_10a(FxNativePage *p) { (void)p; ++g_10a_refreshes; return 1u; }
+static FxNativePage *last_refresh_page;
+static uint64_t stock_refresh_10a(FxNativePage *p) { last_refresh_page = p; ++g_10a_refreshes; return 0x10302du; }
 static void test_reset_check(FxNativePage *p, uint32_t rid, uint32_t on) {
     (void)p;
     if (g_check_n < 8u) { g_check_rid[g_check_n] = rid; g_check_on[g_check_n] = on; ++g_check_n; }
@@ -298,6 +299,15 @@ int main(void) {
     g_10a_refreshes = 0u;
     ((uint64_t (*)(FxNativePage *))((const uintptr_t *)p10a->callbacks)[4])(p10a);
     assert(g_10a_refreshes == 1u);
+    /* My Menu borrows the parent's refresh with its own receiver. */
+    FxNativePage my_menu = {0};
+    uint64_t (*refresh)(FxNativePage *) = (uint64_t (*)(FxNativePage *))((const uintptr_t *)p10a->callbacks)[4];
+    atomic_store(&g_fs.projection.pending_open, (uintptr_t)p10a);
+    assert(refresh(&my_menu) == 0x10302du && last_refresh_page == &my_menu);
+    assert(refresh(p119) == 0x10302du && last_refresh_page == p119);
+    assert(g_10a_refreshes == 3u);
+    assert(atomic_load(&g_fs.projection.pending_open) == (uintptr_t)p10a);
+    atomic_store(&g_fs.projection.pending_open, 0u);
     assert(fx_z63_menu3_take_dirty() == 0u);
 
     /* Clicking stock High (0x31b6) fires EV_STOCK_SELECT (KEEP_GATE=1), clears badge to "" */

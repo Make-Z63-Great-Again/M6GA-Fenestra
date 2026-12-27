@@ -238,6 +238,15 @@ void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start) {
     (void)start(s, slot - 1u, ticket, current_request);
 }
 
+void fx_z63_wake_gate_writer(FxPortState *s) {
+#ifdef FX_CARD_PORT_INPUTS
+    FxWorkerWait *lw = fx_port_core_loader_wait(s);
+    if (lw && lw->initialized) fx_worker_wait_signal(lw);
+#else
+    (void)s;
+#endif
+}
+
 uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
     FxZ63Menu2Slot *sl = &fs->menu2.slots[slot];
     uint32_t next = !sl->value;

@@ -8,6 +8,7 @@
 
 #pragma weak fx_z63_menu3_lookup_mutex_by_option
 #pragma weak fx_z63_menu3_collect_inserted
+#pragma weak fx_z63_menu3_projection_rows
 #pragma weak fx_z63_menu3_collect_page_slots
 #pragma weak fx_z63_menu3_collect_for_parent
 #pragma weak fx_z63_menu3_get_row
@@ -21,7 +22,6 @@
 #pragma weak fx_z63_menu3_notify_page
 #pragma weak fx_z63_menu3_handle_retired
 #pragma weak fx_z63_menu3_take_dirty
-#pragma weak fx_z63_menu3_has_child_for_row
 #pragma weak fx_z63_menu3_has_mutex_on_page
 #pragma weak fx_z63_menu3_notify_stock_pick
 #pragma weak fx_z63_menu3_has_parent_cond
@@ -230,16 +230,16 @@ static int m3_mutex_row_match(uint32_t row_id, int need_active) {
 }
 int fx_z63_m3_proj_is_mutex_row(uint32_t row_id) { return m3_mutex_row_match(row_id, 0); }
 int fx_z63_m3_proj_is_mutex_active(uint32_t row_id) { return m3_mutex_row_match(row_id, 1); }
-static uint32_t m3_row_link_kind(const FxZ63Menu3RenderRow *rr) {
-    return (rr->kind == FX_Z63_MENU3_INSERT_ROW && rr->control == 5u) ? 1u
-         : (rr->kind == FX_Z63_MENU3_LIST_EXTEND ? 2u : 0u);
+static uint32_t m3_row_link_kind(uint32_t kind, uint32_t control) {
+    return (kind == FX_Z63_MENU3_INSERT_ROW && control == 5u) ? 1u
+         : (kind == FX_Z63_MENU3_LIST_EXTEND ? 2u : 0u);
 }
 uint32_t fx_z63_m3_proj_link(uint32_t row_id) {
     if (!fx_z63_m3_proj_is_row(row_id) || !fx_z63_menu3_get_row) return 0u;
     uint32_t idx = row_id - Z63_ROW_M3_BASE;
     if (!s_render[idx].in_use || s_render[idx].mode == M3_SLOT_DECOR || s_render[idx].mode == M3_SLOT_BADGE) return 0u;
     FxZ63Menu3RenderRow rr;
-    return fx_z63_menu3_get_row(s_render[idx].handle, &rr) ? m3_row_link_kind(&rr) : 0u;
+    return fx_z63_menu3_get_row(s_render[idx].handle, &rr) ? m3_row_link_kind(rr.kind, rr.control) : 0u;
 }
 int fx_z63_m3_proj_enabled(uint32_t row_id, int *enabled) {
     if (!fx_z63_m3_proj_is_row(row_id) || !enabled) return 0;
@@ -466,10 +466,10 @@ uint32_t fx_z63_m3_proj_splice_rows(uint32_t group, uint32_t id,
     uint32_t total = *total_io, m3_opt_ids[12], m3_opt_n = 0u, placed = 0u;
     FxNativeRow stock_row0 = total ? dst_rows[0] : *tmpl;
     uintptr_t stock_ev0 = total ? dst_events[0] : 0u;
-    FxZ63Menu3RenderRow m3_rows[12];
-    uint32_t n = fx_z63_m3_proj_collect(group, id, 0u, m3_rows, 12u);
+    FxZ63Menu3ProjectionRow m3_rows[12];
+    uint32_t n = fx_z63_menu3_projection_rows ? fx_z63_menu3_projection_rows(group, id, m3_rows, 12u) : 0u;
     for (uint32_t i = 0u; i < n && total < cap; ++i) {
-        const FxZ63Menu3RenderRow *rr = &m3_rows[i];
+        const FxZ63Menu3ProjectionRow *rr = &m3_rows[i];
         /* Override pages (e.g. 0x116/0x117) already hold pre-built MUTEX rows. */
         if (rr->kind == FX_Z63_MENU3_MUTEX_OPTION && rr->position) {
             if (m3_opt_n < 12u) m3_opt_ids[m3_opt_n++] = rr->position;
@@ -477,7 +477,7 @@ uint32_t fx_z63_m3_proj_splice_rows(uint32_t group, uint32_t id,
         }
         uint32_t rs = m3_alloc_render_slot(rr->handle, group, id);
         if (rs >= Z63_M3_RENDER_SLOTS) continue;
-        uint32_t link = m3_row_link_kind(rr);
+        uint32_t link = m3_row_link_kind(rr->kind, rr->control);
         int is_native_mutex = !preserve_base && rr->kind == FX_Z63_MENU3_MUTEX_OPTION;
         FxNativeRow r = is_native_mutex ? stock_row0 : *tmpl;
         r.word[0] = Z63_TEXT_M3_BASE + rs * Z63_TEXT_M3_STRIDE;

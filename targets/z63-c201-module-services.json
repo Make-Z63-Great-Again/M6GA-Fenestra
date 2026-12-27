@@ -450,6 +450,30 @@
       "symbol": "fx_z63_recording_stop_gate"
     },
     {
+      "site": "0x40757a20",
+      "before": "0xb9400348",
+      "link": false,
+      "symbol": "fx_z63_r3d_prepare_gate"
+    },
+    {
+      "site": "0x40d1b81c",
+      "before": "0x97ff5200",
+      "link": true,
+      "symbol": "fx_z63_r3d_describe"
+    },
+    {
+      "site": "0x408aa824",
+      "before": "0x94002191",
+      "link": true,
+      "symbol": "fx_z63_r3d_create_path"
+    },
+    {
+      "site": "0x40761e70",
+      "before": "0x940522f4",
+      "link": true,
+      "symbol": "fx_z63_r3d_split_path"
+    },
+    {
       "site": "0x402fbfcc",
       "before": "0x144cfd7d",
       "link": false,

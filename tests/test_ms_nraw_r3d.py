@@ -120,139 +120,26 @@ uint32_t fx_test_z63_r3d_table_word(uint32_t row, uint32_t word)
 }
 
 /* --- r3d_ne mocks --- */
-typedef struct { uint64_t va; uint32_t stock; } SlotDef;
-static const SlotDef k_r3d_slots[Z63_R3D_SLOTS] = {
-    {Z63_R3D_SLOT0_VA,  Z63_R3D_SLOT0_STOCK},
-    {Z63_R3D_SLOT1_VA,  Z63_R3D_SLOT1_STOCK},
-    {Z63_R3D_SLOT2_VA,  Z63_R3D_SLOT2_STOCK},
-    {Z63_R3D_SLOT3_VA,  Z63_R3D_SLOT3_STOCK},
-    {Z63_R3D_SLOT4_VA,  Z63_R3D_SLOT4_STOCK},
-    {Z63_R3D_SLOT5_VA,  Z63_R3D_SLOT5_STOCK},
-    {Z63_R3D_SLOT6_VA,  Z63_R3D_SLOT6_STOCK},
-    {Z63_R3D_SLOT7_VA,  Z63_R3D_SLOT7_STOCK},
-    {Z63_R3D_SLOT8_VA,  Z63_R3D_SLOT8_STOCK},
-    {Z63_R3D_SLOT9_VA,  Z63_R3D_SLOT9_STOCK},
-    {Z63_R3D_SLOT10_VA, Z63_R3D_SLOT10_STOCK},
-    {Z63_R3D_SLOT11_VA, Z63_R3D_SLOT11_STOCK},
-    {Z63_R3D_SLOT12_VA, Z63_R3D_SLOT12_STOCK},
-    {Z63_R3D_SLOT13_VA, Z63_R3D_SLOT13_STOCK},
-    {Z63_R3D_SLOT14_VA, Z63_R3D_SLOT14_STOCK},
-    {Z63_R3D_SLOT15_VA, Z63_R3D_SLOT15_STOCK},
-    {Z63_R3D_SLOT16_VA, Z63_R3D_SLOT16_STOCK},
-    {Z63_R3D_SLOT17_VA, Z63_R3D_SLOT17_STOCK},
-    {Z63_R3D_SLOT18_VA, Z63_R3D_SLOT18_STOCK},
-    {Z63_R3D_SLOT19_VA, Z63_R3D_SLOT19_STOCK},
-    {Z63_R3D_SLOT20_VA, Z63_R3D_SLOT20_STOCK},
-    {Z63_R3D_SLOT21_VA, Z63_R3D_SLOT21_STOCK},
-    {Z63_R3D_SLOT22_VA, Z63_R3D_SLOT22_STOCK},
-    {Z63_R3D_SLOT23_VA, Z63_R3D_SLOT23_STOCK},
-    {Z63_R3D_SLOT24_VA, Z63_R3D_SLOT24_STOCK},
-    {Z63_R3D_SLOT25_VA, Z63_R3D_SLOT25_STOCK},
-};
-
-/* Neighboring instructions around slot 15 (0x40d1b764) and prores_grades (0x40d1b770). */
-static const uint64_t k_prores_va[3] = {
-    Z63_R3D_SVC_PRORES_FALL,
-    Z63_R3D_SVC_PRORES_FALL + 4u,
-    Z63_R3D_SVC_PRORES_FALL + 8u,
-};
-static const uint32_t k_prores_stock[3] = {
-    UINT32_C(0xf9401b60), /* 0x40d1b768: ldr x0, [x27, #48] */
-    UINT32_C(0xb9003feb), /* 0x40d1b76c: str w11, [sp, #60] */
-    UINT32_C(0x97ff514b), /* 0x40d1b770: bl 0x40cefc9c (RWPR_DESCRIBE_CALL) */
-};
-static uint32_t g_prores_words[3];
-
-static uint32_t g_slot_words[Z63_R3D_SLOTS];
-static uint8_t g_cave[Z63_R3D_CAVE_BYTES];
-static uint8_t g_name_table[7u * 16u];
-static uint8_t g_nraw_tpl[0x58];
-static int g_fail_patch_at = -1;
-static int g_patch_count;
-static int g_writable_all = 1;
-
 static uint32_t g_fake_nraw_site = 0x14000001u;
+static uint32_t g_prepare = 0x14000001u, g_describe = 0x94000001u, g_split = 0x94000001u;
+static uint32_t g_create = 0x94000001u;
+static int g_drop_readback;
 const volatile uint8_t *fx_test_view(uint64_t at, uint64_t bytes)
 {
     (void)bytes;
     if (at == Z63_NRAW_BL1_SITE || at == Z63_NRAW_BL2_SITE || at == Z63_NRAW_ROW_STORE_SITE)
         return (const volatile uint8_t *)&g_fake_nraw_site;
+    if (at == Z63_R3D_PREPARE_SITE) return (const volatile uint8_t *)&g_prepare;
+    if (at == Z63_R3D_DESCRIBE_SITE) return (const volatile uint8_t *)&g_describe;
+    if (at == Z63_R3D_CREATE_SITE) return (const volatile uint8_t *)&g_create;
+    if (at == Z63_R3D_SPLIT_SITE) return (const volatile uint8_t *)&g_split;
     return 0;
 }
-
-static void r3d_reset_image(void)
-{
-    for (uint32_t i = 0u; i < Z63_R3D_SLOTS; ++i)
-        g_slot_words[i] = k_r3d_slots[i].stock;
-    for (uint32_t i = 0u; i < 3u; ++i)
-        g_prores_words[i] = k_prores_stock[i];
-    memset(g_cave, 0, sizeof(g_cave));
-    memset(g_name_table, 0, sizeof(g_name_table));
-    memset(g_nraw_tpl, 0, sizeof(g_nraw_tpl));
-    g_nraw_tpl[4] = 'N'; g_nraw_tpl[5] = 'R'; g_nraw_tpl[6] = 'A'; g_nraw_tpl[7] = 'W';
-    for (uint32_t i = 0u; i < 7u; ++i)
-        g_name_table[i * 16u] = (uint8_t)i;
-    g_fail_patch_at = -1;
-    g_patch_count = 0;
-    g_writable_all = 1;
-}
-
-static uint32_t read_le_from_buf(const uint8_t *buf, uint32_t off)
-{
-    return (uint32_t)buf[off] | ((uint32_t)buf[off + 1u] << 8) |
-           ((uint32_t)buf[off + 2u] << 16) | ((uint32_t)buf[off + 3u] << 24);
-}
-
-uint32_t fx_test_z63_r3d_word(uintptr_t va)
-{
-    for (uint32_t i = 0u; i < Z63_R3D_SLOTS; ++i)
-        if (k_r3d_slots[i].va == va) return g_slot_words[i];
-    for (uint32_t i = 0u; i < 3u; ++i)
-        if (k_prores_va[i] == va) return g_prores_words[i];
-    if (va >= Z63_R3D_CAVE_BASE && va < Z63_R3D_CAVE_BASE + Z63_R3D_CAVE_BYTES)
-        return read_le_from_buf(g_cave, (uint32_t)(va - Z63_R3D_CAVE_BASE));
-    if (va >= Z63_R3D_VA_NAME_TABLE && va < Z63_R3D_VA_NAME_TABLE + sizeof(g_name_table))
-        return read_le_from_buf(g_name_table, (uint32_t)(va - Z63_R3D_VA_NAME_TABLE));
-    if (va >= Z63_R3D_VA_NRAW_TEMPLATE && va < Z63_R3D_VA_NRAW_TEMPLATE + sizeof(g_nraw_tpl))
-        return read_le_from_buf(g_nraw_tpl, (uint32_t)(va - Z63_R3D_VA_NRAW_TEMPLATE));
-    return 0u;
-}
-
-int32_t fx_test_z63_r3d_patch32(uintptr_t va, uint32_t value)
-{
-    /* Guard: r3d_ne must NEVER write to 0x40d1b768, 0x40d1b76c or 0x40d1b770. */
-    for (uint32_t i = 0u; i < 3u; ++i)
-        assert(va != k_prores_va[i]);
-    if (g_fail_patch_at >= 0 && g_patch_count++ == g_fail_patch_at)
-        return -1;
-    for (uint32_t i = 0u; i < Z63_R3D_SLOTS; ++i) {
-        if (k_r3d_slots[i].va == va) {
-            g_slot_words[i] = value;
-            return 0;
-        }
-    }
-    return -1;
-}
-
-int32_t fx_test_z63_r3d_patch_block(uintptr_t va, const void *bytes, uint32_t len)
-{
-    if (va >= Z63_R3D_CAVE_BASE && va + len <= Z63_R3D_CAVE_BASE + Z63_R3D_CAVE_BYTES) {
-        memcpy(g_cave + (va - Z63_R3D_CAVE_BASE), bytes, len);
-        return 0;
-    }
-    return -1;
-}
-
-int fx_test_z63_r3d_writable(uintptr_t va, uint32_t len)
-{
-    (void)va; (void)len;
-    return g_writable_all;
-}
-
 uint32_t fx_test_z63_r3d_video_get(uint32_t key, uint32_t *value)
 {
     if (!value || !g_file_type_get_ok || key != Z63_R3D_FILE_TYPE_KEY)
         return 0u;
+    if (g_drop_readback == 2) { g_drop_readback = 0; return 0u; }
     *value = g_file_type;
     return 1u;
 }
@@ -261,6 +148,8 @@ uint32_t fx_test_z63_r3d_video_set(uint32_t key, uint32_t value)
 {
     if (!g_file_type_set_ok || key != Z63_R3D_FILE_TYPE_KEY)
         return 0u;
+    assert(value <= 6u);
+    if (g_drop_readback) g_drop_readback = 2;
     ++g_selector_writes;
     g_file_type = value;
     return 1u;
@@ -557,34 +446,27 @@ static void test_r3d_ne(void)
     FxServiceReply a;
     FxZ63R3dNeStatus st;
     FxZ63R3dNeSet set;
-    FxZ63R3dMemIo io;
-
-    assert(sizeof(FxZ63R3dNeSet) == 16u);
-    assert(sizeof(FxZ63R3dNeStatus) == 24u);
-    r3d_reset_image();
-    g_file_type = FX_Z63_R3D_NE_FILE_TYPE_NRAW;
-    assert(fx_z63_r3d_ne_io(&io) == 1);
-    assert(fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
-    assert(fx_z63_r3d_ne_site_intact(Z63_R3D_SLOT23_VA, Z63_R3D_SLOT23_STOCK) == 1);
-
-    /* Unknown cave detected as FX_Z63_R3D_CAVE and refuses overwrite/wipe */
-    g_cave[0] = 0x5au;
-    assert(fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_CAVE);
-    assert(fx_z63_r3d_ne_apply(&io, 1) == -1);
-    assert(fx_z63_r3d_ne_apply(&io, 0) == -1);
-    assert(g_cave[0] == 0x5au);
-    g_cave[0] = 0u;
-
-    /* Mid-write failure rolls back all sites and zeroes cave */
-    g_fail_patch_at = 10;
-    assert(fx_z63_r3d_ne_apply(&io, 1) == -1);
-    assert(fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
-    g_fail_patch_at = -1;
-
-    /* Service STATUS before enable */
+    g_file_type = 6u;
+    g_ready = 0;
     assert(enable_r3d(&owner) == FX_INTERRUPTED);
-    assert(!g_selector_writes && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
     g_ready = 1;
+    g_prepare = Z63_R3D_PREPARE_STOCK;
+    assert(enable_r3d(&owner) == FX_CAPABILITY);
+    assert(fx_z63_r3d_ne_site_intact(Z63_R3D_PREPARE_SITE, g_prepare));
+    g_prepare = 0x14000001u;
+    g_describe = 0x14000001u;
+    assert(enable_r3d(&owner) == FX_CAPABILITY);
+    g_describe = 0x94000001u;
+    g_create = Z63_R3D_CREATE_STOCK;
+    assert(enable_r3d(&owner) == FX_CAPABILITY);
+    g_create = 0x94000001u;
+    g_split = Z63_R3D_SPLIT_STOCK;
+    assert(enable_r3d(&owner) == FX_CAPABILITY);
+    g_split = 0x94000001u;
+    g_rec_phase = FX_Z63_RECORDING_PREPARE;
+    assert(enable_r3d(&owner) == FX_BUSY);
+    g_rec_phase = FX_Z63_RECORDING_IDLE;
+    assert(!g_selector_writes && !fx_z63_r3d_ne_selected());
     memset(&q, 0, sizeof(q));
     memset(&a, 0, sizeof(a));
     assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_STATUS, &q, &a) == FX_OK);
@@ -600,38 +482,29 @@ static void test_r3d_ne(void)
     memcpy(q.data, &set, sizeof(set));
     assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_SET, &q, &a) == FX_ARGUMENT);
 
-    /* Valid SET enables R3D NE, installs 26 slots + cave, sets MovieFileType=7 */
-    set = (FxZ63R3dNeSet){.expected_revision = st.revision, .enabled = 1u,
-                          .mode_selector = FX_Z63_R3D_NE_FILE_TYPE_NEV, .flags = 0u};
+    set.mode_selector = 7u;
+    set.flags = 1u;
+    memcpy(q.data, &set, sizeof(set));
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_SET, &q, &a) == FX_ARGUMENT);
+    set.flags = 0u;
     memcpy(q.data, &set, sizeof(set));
     assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_SET, &q, &a) == FX_OK);
     memcpy(&st, a.data, sizeof(st));
-    assert(st.state == (uint32_t)FX_Z63_R3D_ARMED && st.enabled == 1u &&
-           st.mode_id == FX_Z63_R3D_NE_FILE_TYPE_NEV && st.revision == 1u);
-    assert(g_file_type == FX_Z63_R3D_NE_FILE_TYPE_NEV);
-
-    /* Verify cave payload: NR3D template magic, name table entry 7, strings, {5,2} desc */
-    assert(memcmp(g_cave + 0x284u, "NR3D", 4u) == 0);
-    assert(memcmp(g_cave + 0x380u, "R3D NE", 7u) == 0);
-    assert(memcmp(g_cave + 0x388u, "R3D", 4u) == 0);
-    assert(read_le_from_buf(g_cave, 0x370u) == 7u);
-    assert(read_le_from_buf(g_cave, 0x390u) == 5u);
-    assert(read_le_from_buf(g_cave, 0x394u) == 2u);
-
-    /* Verify prores_grades adjacent sites untouched */
-    for (uint32_t i = 0u; i < 3u; ++i)
-        assert(g_prores_words[i] == k_prores_stock[i]);
-
-    /* photo_tools compatibility check */
-    assert(fx_z63_r3d_ne_site_intact(Z63_R3D_SLOT23_VA, Z63_R3D_SLOT23_STOCK) == 1);
-    assert(fx_z63_r3d_ne_site_intact(Z63_R3D_SLOT23_VA, 0xdeadbeefu) == 0);
-    assert(fx_z63_r3d_ne_site_intact(Z63_R3D_SLOT15_VA, Z63_R3D_SLOT15_STOCK) == 1);
+    assert(st.state == FX_Z63_R3D_ARMED && st.enabled && st.mode_id == 6u && st.revision == 1u);
+    assert(!g_selector_writes && fx_z63_r3d_ne_selected());
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_SET, &q, &a) == FX_STALE);
+    q.bytes = 0u;
+    g_describe = Z63_R3D_DESCRIBE_STOCK;
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_STATUS, &q, &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    assert(!st.enabled && !(st.flags & FX_Z63_R3D_NE_FLAG_READY));
+    g_describe = 0x94000001u;
 
     /* A new binding generation cannot adopt the old generation's writer. */
     FxPlatformOwner next = {.owner = owner.owner, .generation = owner.generation + 1u};
     q.bytes = 0u;
     assert(fx_z63_r3d_ne_service.call(&next, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_BUSY);
-    assert(g_file_type == 7u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED);
+    assert(g_file_type == 6u && fx_z63_r3d_ne_state() == FX_Z63_R3D_ARMED);
 
     /* Busy blocks CLEAR */
     g_rec_phase = FX_Z63_RECORDING_ACTIVE;
@@ -650,22 +523,22 @@ static void test_r3d_ne(void)
     g_rec_phase = FX_Z63_RECORDING_IDLE;
     fx_z63_r3d_ne_tick();
     fx_z63_r3d_ne_service.stop();
-    assert(g_file_type == 4u && g_selector_writes == 2);
+    assert(g_file_type == 4u && g_selector_writes == 0);
 
     /* A busy detach survives loss of the binding and master switch. */
     g_file_type = 2u;
     assert(enable_r3d(&owner) == FX_OK);
-    assert(enable_r3d(&owner) == FX_OK && g_selector_writes == 3);
+    assert(enable_r3d(&owner) == FX_OK && g_selector_writes == 1);
     g_rec_phase = FX_Z63_RECORDING_PREPARE;
     fx_z63_r3d_ne_service.stop();
     g_master_on = 0;
     g_rec_phase = FX_Z63_RECORDING_FINISHING;
     fx_z63_r3d_ne_tick();
-    assert(g_file_type == 7u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED);
+    assert(g_file_type == 6u && fx_z63_r3d_ne_state() == FX_Z63_R3D_ARMED);
     g_rec_phase = FX_Z63_RECORDING_IDLE;
     fx_z63_r3d_ne_tick();
     fx_z63_r3d_ne_tick();
-    assert(g_file_type == 2u && g_selector_writes == 4 && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+    assert(g_file_type == 2u && g_selector_writes == 2 && fx_z63_r3d_ne_state() == FX_Z63_R3D_STOCK);
     g_master_on = 1;
 
     /* The user can change the format before the first idle tick. */
@@ -673,71 +546,51 @@ static void test_r3d_ne(void)
     g_rec_phase = FX_Z63_RECORDING_ACTIVE;
     assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_BUSY);
     g_file_type = 4u;
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_STATUS, &q, &a) == FX_OK);
+    memcpy(&st, a.data, sizeof(st));
+    assert(st.state == FX_Z63_R3D_ARMED && !st.enabled && st.mode_id == g_file_type);
     g_rec_phase = FX_Z63_RECORDING_IDLE;
     fx_z63_r3d_ne_tick();
-    assert(g_file_type == 4u && g_selector_writes == 5 && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+    assert(g_file_type == 4u && g_selector_writes == 3 && fx_z63_r3d_ne_state() == FX_Z63_R3D_STOCK);
 
     /* Failed SET leaves no stale backup; failed undo must not drop a live writer. */
     g_file_type_set_ok = 0;
     assert(enable_r3d(&owner) == FX_IO);
-    assert(fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+    assert(fx_z63_r3d_ne_state() == FX_Z63_R3D_STOCK);
     g_file_type_set_ok = 1;
     g_file_type = 1u;
     assert(enable_r3d(&owner) == FX_OK);
     g_file_type_set_ok = 0;
     fx_z63_r3d_ne_service.stop();
-    assert(g_file_type == 7u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED);
+    assert(g_file_type == 6u && fx_z63_r3d_ne_state() == FX_Z63_R3D_ARMED);
     g_file_type_set_ok = 1;
     fx_z63_r3d_ne_tick();
-    assert(g_file_type == 1u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
+    assert(g_file_type == 1u && fx_z63_r3d_ne_state() == FX_Z63_R3D_STOCK);
 
-    /* A torn writer restore can resume without repeating a selector write. */
+    /* An unconfirmed switch has to restore the original selection. */
+    g_drop_readback = 1;
+    assert(enable_r3d(&owner) == FX_IO && !fx_z63_r3d_ne_selected() && g_file_type == 1u);
+    g_file_type_get_ok = 0;
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_STATUS, &q, &a) == FX_IO);
+    g_file_type_get_ok = 1;
+    for (uint32_t i = 0; i < 6u; ++i) {
+        g_file_type = i;
+        assert(enable_r3d(&owner) == FX_OK && g_file_type == 6u && fx_z63_r3d_ne_selected());
+        fx_z63_r3d_ne_service.stop();
+        assert(g_file_type == i && !fx_z63_r3d_ne_selected());
+    }
+    /* A stock selection of RAW (6 -> 6) wins over the previous MOV type. */
     assert(enable_r3d(&owner) == FX_OK);
-    g_patch_count = 0;
-    g_fail_patch_at = 8;
-    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_IO);
-    assert(g_file_type == 1u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_FOREIGN);
-    assert(fx_z63_r3d_ne_apply(&io, 0) != 0);
-    g_file_type = 4u;
-    uint32_t target = g_slot_words[20];
-    g_slot_words[20] = 0u;
-    fx_z63_r3d_ne_tick();
-    assert(g_slot_words[20] == 0u && !memcmp(g_cave + 0x284u, "NR3D", 4u));
-    g_slot_words[20] = target;
-    fx_z63_r3d_ne_tick();
-    assert(g_file_type == 4u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
-
-    /* A mixed image present before undo is never treated as our interrupted write. */
-    assert(enable_r3d(&owner) == FX_OK);
-    g_file_type = 3u;
-    target = g_slot_words[20];
-    g_slot_words[20] = k_r3d_slots[20].stock;
+    fx_z63_r3d_ne_stock_selected();
+    assert(!fx_z63_r3d_ne_selected());
+    assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_OK);
     fx_z63_r3d_ne_service.stop();
-    fx_z63_r3d_ne_tick();
-    assert(fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_FOREIGN);
-    g_slot_words[20] = target;
-    fx_z63_r3d_ne_tick();
-    assert(g_file_type == 3u && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_STOCK);
-
-    /* Neither a bare selector nor an identical pre-existing image is ours. */
+    assert(g_file_type == 6u);
     g_file_type = 7u;
     int writes = g_selector_writes;
     assert(fx_z63_r3d_ne_service.call(&owner, FX_Z63_R3D_NE_CLEAR, &q, &a) == FX_OK);
-    assert(enable_r3d(&owner) != FX_OK);
+    assert(enable_r3d(&owner) == FX_STATE);
     assert(g_file_type == 7u && g_selector_writes == writes);
-    g_file_type = 2u;
-    assert(fx_z63_r3d_ne_apply(&io, 1) == 0);
-    assert(enable_r3d(&owner) == FX_CAPABILITY);
-    fx_z63_r3d_ne_service.stop();
-    assert(g_selector_writes == writes && fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_ARMED);
-    assert(fx_z63_r3d_ne_apply(&io, 0) == 0);
-    for (uint32_t i = 0u; i < 3u; ++i)
-        assert(g_prores_words[i] == k_prores_stock[i]);
-
-    /* Foreign word rejected */
-    g_slot_words[5] = 0xd503201fu;
-    assert(fx_z63_r3d_ne_detect(&io) == FX_Z63_R3D_FOREIGN);
-    assert(fx_z63_r3d_ne_site_intact(k_r3d_slots[5].va, k_r3d_slots[5].stock) == 0);
     printf("PASS r3d_ne\n");
 }
 
@@ -761,8 +614,8 @@ class NrawTierAndR3dNeTests(unittest.TestCase):
     def test_r_arch_11_and_pie_jump_rules(self) -> None:
         raw_addr = re.compile(r'\b0x(?:4[0-9a-fA-F]{7}|a0[0-9a-fA-F]{7})\b')
         for rel in ('nraw_tier.c', 'nraw_tier_ops.c', 'nraw_tier_internal.h',
-                    'nraw_tier_gates.S', 'r3d_ne.c', 'r3d_ne_cave.c',
-                    'r3d_ne_internal.h'):
+                    'nraw_tier_gates.S', 'r3d_ne.c', 'r3d_ne_writer.c',
+                    'r3d_ne_gates.S', 'r3d_ne_internal.h'):
             text = (MS / rel).read_text(encoding='utf-8')
             hits = raw_addr.findall(text)
             self.assertEqual(hits, [], f'R-ARCH-11 violation in {rel}: {hits}')
@@ -813,7 +666,8 @@ class NrawTierAndR3dNeTests(unittest.TestCase):
                 ('nraw_tier_ops.c', True),
                 ('nraw_tier_gates.S', False),
                 ('r3d_ne.c', True),
-                ('r3d_ne_cave.c', True),
+                ('r3d_ne_writer.c', True),
+                ('r3d_ne_gates.S', False),
             ):
                 out = Path(tmp) / f'{Path(rel).name}.o'
                 flags = [
@@ -843,9 +697,12 @@ class NrawTierAndR3dNeTests(unittest.TestCase):
                     'fx_z63_r3d_ne_service',
                     'fx_z63_r3d_ne_site_intact',
                     'fx_z63_r3d_ne_state',
-                    'fx_z63_r3d_ne_detect',
-                    'fx_z63_r3d_ne_apply',
-                    'fx_z63_r3d_ne_io',
+                    'fx_z63_r3d_ne_selected',
+                    'fx_z63_r3d_ne_stock_selected',
+                    'fx_z63_r3d_prepare_gate',
+                    'fx_z63_r3d_describe',
+                    'fx_z63_r3d_create_path',
+                    'fx_z63_r3d_split_path',
                     'fx_z63_r3d_ne_tick',
                 ):
                     self.assertIn(f' {sym}', syms, f'missing exported symbol {sym}')
@@ -867,7 +724,6 @@ class NrawTierAndR3dNeTests(unittest.TestCase):
                 str(MS / 'nraw_tier.c'),
                 str(MS / 'nraw_tier_ops.c'),
                 str(MS / 'r3d_ne.c'),
-                str(MS / 'r3d_ne_cave.c'),
                 '-o', str(exe),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)

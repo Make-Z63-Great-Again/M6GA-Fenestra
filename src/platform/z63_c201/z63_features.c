@@ -267,19 +267,6 @@ void fx_z63_sync_text_styles(FxPortState *s) {
     atomic_store_explicit(&s->text_lock, 0u, memory_order_release);
 }
 
-static int z63_skip_font_fallback(FxPortState *s, const void *request) {
-    (void)request;
-    FxZ63FeatureState *fs = fx_z63_fs(s);
-    if (!fs || !atomic_load_explicit(&fs->font.font_active, memory_order_acquire))
-        return 0;
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
-    /* Skip DejaVu fallback when zh-CN (locale 8) renders directly through ZH_CN.HIF. */
-    return *(const volatile uint32_t *)(uintptr_t)Z63_C201_LOCALE_ADDR == 8u;
-#else
-    return 1;
-#endif
-}
-
 static void z63_on_menu_attached(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
@@ -443,6 +430,7 @@ static void z63_on_loader_tick(FxPortState *s) {
         if (fs->gate.retry_ticks) --fs->gate.retry_ticks;
         else {
             if (fx_z63_gate_save_to_card(s) != Z63_GATE_OK) fs->gate.retry_ticks = 50u;
+            atomic_store(&fs->menu2.dirty, 1u);
             fx_port_refresh_core(s);
         }
     }
@@ -461,6 +449,18 @@ static void z63_on_loader_tick(FxPortState *s) {
 #endif
 }
 
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+/* Flush on the loader before a slow STOP can consume the entire I/O window. */
+static void save_shutdown_switches(FxPortState *s, uint32_t ep) {
+    extern int fx_z63_app_ready(void);
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (fs && atomic_load(&fs->gate.booted) && atomic_load(&fs->gate.dirty) &&
+        !fx_port_media_removed() && fx_z63_app_ready() && fx_card_port_card_mounted() &&
+        fx_sd_cleanup_open(&fx_port_core_startup(s)->shutdown_epoch, ep))
+        (void)fx_z63_gate_save_to_card(s);
+}
+#endif
+
 static void z63_on_shutdown_stop(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
@@ -471,11 +471,8 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     fx_z63_debug_ctrl_shutdown(s);
     fx_z63_module_services_stop_all();
     fx_z63_font_detach(s);
-#ifdef FX_CARD_PORT_INPUTS
-    FxStartupService *startup = fx_port_core_startup(s);
-    if (atomic_load(&fs->gate.dirty) && fx_sd_cleanup_open(&startup->shutdown_epoch,
-            atomic_load(&startup->shutdown_epoch)) && fx_card_port_card_mounted())
-        (void)fx_z63_gate_save_to_card(s);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    save_shutdown_switches(s, atomic_load(&fx_port_core_startup(s)->shutdown_epoch));
 #endif
 }
 
@@ -514,6 +511,9 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .override_core_menu = fx_z63_override_core_menu,
     .lookup_page = fx_z63_lookup_page,
     .row_value = fx_z63_row_value,
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    .on_shutdown_begin = save_shutdown_switches,
+#endif
     .on_shutdown_stop = z63_on_shutdown_stop,
     .on_loader_ready = z63_on_loader_ready,
     .on_boot_asset = fx_z63_font_stage_asset,
@@ -526,7 +526,7 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .module_subdir = z63_module_subdir,
     .on_menu_attached = z63_on_menu_attached,
     .prepare_menu_page = fx_z63_prepare_menu_page,
-    .skip_font_fallback = z63_skip_font_fallback,
+    .skip_font_fallback = fx_z63_skip_font_fallback,
     .extra_quiesced = fx_z63_debug_ctrl_quiesced,
     .on_ptp_disconnect = fx_z63_debug_ctrl_on_disconnect,
     .on_ptp_revoke = fx_z63_debug_ctrl_on_revoke,

@@ -8,6 +8,19 @@
 #include "fenestra_card_payload.h"
 #include "fenestra_startup_ui.h"
 
+int fx_z63_skip_font_fallback(FxPortState *s, const void *request) {
+    (void)request;
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || !atomic_load_explicit(&fs->font.font_active, memory_order_acquire))
+        return 0;
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+    /* Skip DejaVu fallback when zh-CN (locale 8) renders directly through ZH_CN.HIF. */
+    return *(const volatile uint32_t *)(uintptr_t)Z63_C201_LOCALE_ADDR == 8u;
+#else
+    return 1;
+#endif
+}
+
 #ifndef FX_PORT_VERSION_STR
 #define FX_PORT_VERSION_STR "v0.4.0-alpha.4"
 #endif
@@ -356,9 +369,11 @@ static void append_m2_toggle(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl,
     uint64_t next = atomic_load(&fs->gate.next_mask);
     if (atomic_load(&fs->gate.save_error))
         (void)append_u16(sl->text_buf, 64u, pos, li ? u" (未儲存)" : u" (未保存)");
-    else if ((fs->menu2.boot_mask ^ next) & mask & fs->gate.catalog_mask)
-        (void)append_u16(sl->text_buf, 64u, pos, li ? u" (重啟生效)" : u" (重启生效)");
-    else if (idx != index && !sl->value && (next & mask))
+    else if ((fs->menu2.boot_mask ^ next) & mask & fs->gate.catalog_mask) {
+        if (atomic_load(&fs->gate.dirty) || atomic_load(&fs->gate.saving))
+            (void)append_u16(sl->text_buf, 64u, pos, li ? u" (儲存中)" : u" (保存中)");
+        else (void)append_u16(sl->text_buf, 64u, pos, li ? u" (重啟生效)" : u" (重启生效)");
+    } else if (idx != index && !sl->value && (next & mask))
         (void)append_u16(sl->text_buf, 64u, pos, li ? u" (已載入，待開啟)" : u" (已加载，待开启)");
 }
 

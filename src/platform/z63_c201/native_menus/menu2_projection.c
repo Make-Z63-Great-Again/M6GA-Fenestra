@@ -45,7 +45,7 @@ static int native_map_index(uint32_t id) {
 #pragma weak fx_z63_menu3_lookup_subpage
 #pragma weak fx_z63_menu3_has_child_for_row
 #pragma weak fx_z63_menu3_set_parent_row
-#pragma weak fx_z63_m3_proj_collect
+#pragma weak fx_z63_menu3_projection_rows
 #pragma weak fx_z63_m3_proj_splice_rows
 #pragma weak fx_z63_m3_proj_link
 #pragma weak fx_z63_m3_proj_is_row
@@ -328,14 +328,16 @@ static uint64_t native_refresh(FxNativePage *page) {
     return result;
 }
 
-static void bind_callbacks(Z63ProjectedPage *p, const FxNativePage *base) {
+#include "menu2_refresh.h"
+
+static void bind_callbacks(Z63ProjectedPage *p, const FxNativePage *base, unsigned slot) {
     FxNativePage *page = &p->page; const uintptr_t *cb = (const uintptr_t *)base->callbacks;
     if (!cb || !cb[0]) { page->callbacks = base->callbacks; return; }
     /* A service can install its own callback table on the returned page. */
     if (page->callbacks && page->callbacks != base->callbacks && page->callbacks != (uintptr_t)p->callbacks) return;
     p->original_open = cb[0]; p->original_refresh = cb[4]; memcpy(p->callbacks, cb, sizeof(p->callbacks));
     p->callbacks[0] = (uintptr_t)native_open;
-    if (cb[4]) p->callbacks[4] = (uintptr_t)native_refresh;
+    if (cb[4]) p->callbacks[4] = refresh_callback(slot);
     page->callbacks = (uintptr_t)p->callbacks;
 }
 
@@ -429,7 +431,7 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
         (void)fx_z63_m3_proj_splice_rows(group, id, &tmpl, dst_rows, dst_events, &total, cap, profile, h3, preserve_base);
     p->base_count = (uint16_t)base_n;
     if (p->page.identity != identity) p->page = *base;
-    bind_callbacks(p, base); p->descriptor = *bd;
+    bind_callbacks(p, base, (unsigned)map_idx); p->descriptor = *bd;
     p->descriptor.rows = (uintptr_t)dst_rows; p->descriptor.events = (uintptr_t)dst_events;
     restore_monitor_cursor(&p->page, old_row, dst_rows, base_n, total);
     p->descriptor.count = (uint16_t)total; p->page.descriptor = (uintptr_t)&p->descriptor;
@@ -444,9 +446,8 @@ static FxNativePage *build_native_projected_page(FxPortState *s, FxZ63FeatureSta
     FxZ63Menu2Slot *slots[Z63_MENU2_SLOTS];
     uint32_t add = collect_slots(&fs->menu2, map_idx, page_place(identity), slots);
     pixel_filter_slots(fs, identity, slots, &add);
-    FxZ63Menu3RenderRow m3_probe[12];
     /* The GUI stack supplies the parent at open. Keep links across parent changes. */
-    uint32_t m3_add = fx_z63_m3_proj_collect ? fx_z63_m3_proj_collect(group, id, 0u, m3_probe, 12u) : 0u;
+    uint32_t m3_add = fx_z63_menu3_projection_rows ? fx_z63_menu3_projection_rows(group, id, 0, 12u) : 0u;
     int m3_state = fx_z63_m3_proj_has_content && fx_z63_m3_proj_has_content(group, id);
     if (!add && !m3_add && !m3_state) return ov;
     uint32_t cap = Z63_DYNAMIC_ROW_CAP;

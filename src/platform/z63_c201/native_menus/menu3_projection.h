@@ -22,7 +22,7 @@ int fx_z63_m3_proj_resolve_text(uint32_t off, uint32_t li,
 void fx_z63_m3_proj_notify_page(uint32_t group, uint32_t page_id, int enter);
 int fx_z63_m3_proj_has_content(uint32_t group, uint32_t page_id);
 int fx_z63_m3_proj_has_parent_cond(uint32_t group, uint32_t page_id);
-uint32_t fx_z63_m3_proj_find_splice_pos(const FxZ63Menu3RenderRow *rr,
+uint32_t fx_z63_m3_proj_find_splice_pos(const FxZ63Menu3ProjectionRow *rr,
                                         const FxNativeRow *dst_rows,
                                         uint32_t total, int preserve_base);
 uintptr_t fx_z63_m3_proj_radio_events(uint32_t g, uint32_t p, uintptr_t stock_ev,

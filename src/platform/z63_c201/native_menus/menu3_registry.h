@@ -72,6 +72,11 @@ uint32_t fx_z63_menu3_collect_inserted(uint32_t group, uint32_t page_id,
                                        FxZ63Menu3RenderRow *out, uint32_t cap);
 typedef struct { uint32_t handle, subpage; int32_t order; } FxZ63Menu3Link;
 uint32_t fx_z63_menu3_page_links(uint32_t group, uint32_t page_id, FxZ63Menu3Link *out, uint32_t cap);
+typedef struct {
+    uint32_t handle, kind, anchor_row_id, position, control, flags, splice_anchor;
+    int32_t order, value;
+} FxZ63Menu3ProjectionRow;
+uint32_t fx_z63_menu3_projection_rows(uint32_t g, uint32_t p, FxZ63Menu3ProjectionRow *out, uint32_t cap);
 uint32_t fx_z63_menu3_collect_page_slots(uint32_t group, uint32_t page_id,
                                          FxZ63Menu3RenderRow *out, uint32_t cap);
 uint32_t fx_z63_menu3_collect_for_parent(uint32_t group, uint32_t page_id,

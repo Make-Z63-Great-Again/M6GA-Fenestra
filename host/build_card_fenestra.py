@@ -485,8 +485,6 @@ def _inspect_port_tables(plan, original, services=()):
         dict(site=nor_cpu['mmu_unmap'], symbol='fx_card_nor_mmu_unmap_gate', link=False, before=nor_cpu['mmu_unmap_before']),
         dict(site=nor_cpu['mmu_map'], symbol='fx_card_nor_mmu_map_gate', link=False, before=nor_cpu['mmu_map_before']),
         dict(site=nor_cpu['mmu_protect'], symbol='fx_card_nor_mmu_protect_gate', link=False, before=nor_cpu['mmu_protect_before']),
-        dict(site=card_fmt['format_site'], symbol='fx_card_safe_format_gate', link=False, before=card_fmt['format_before']),
-        dict(site=card_fmt['format_mbr_site'], symbol='fx_card_safe_format_mbr_gate', link=False, before=card_fmt['format_mbr_before']),
         dict(site=nvm_guard['write_schema_site'], symbol='fx_card_nvm_write_schema_gate', link=False, before=nvm_guard['write_schema_before']),
         dict(site=nvm_guard['read_schema_site'], symbol='fx_card_nvm_read_schema_gate', link=False, before=nvm_guard['read_schema_before']),
         dict(site=nvm_guard['write_block_site'], symbol='fx_card_nvm_write_block_gate', link=False, before=nvm_guard['write_block_before']),
@@ -495,9 +493,16 @@ def _inspect_port_tables(plan, original, services=()):
     ]
     if target == 'z63-c201':
         from z63_fn3_layout import input_route
+        import z63_safe_format_preimages
+        extra_routes.extend(z63_safe_format_preimages.routes(original, card_fmt, TARGETS[target]['port']))
         extra_routes.extend(_load_z63_module_service_routes(original))
         extra_routes.append(input_route(original))
         extra_routes.extend(z63_port_services.checked_routes(services, [*plan['routes'], *extra_routes], displaced_16))
+    else:
+        extra_routes.extend([
+            dict(site=card_fmt['format_site'], symbol='fx_card_safe_format_gate', link=False, before=card_fmt['format_before']),
+            dict(site=card_fmt['format_mbr_site'], symbol='fx_card_safe_format_mbr_gate', link=False, before=card_fmt['format_mbr_before']),
+        ])
     routes = sorted([*plan['routes'], *extra_routes], key=lambda row: row['site'])
     route_ranges = [(row['site'], row['site'] + (16 if row['site'] in displaced_16 else 4)) for row in routes]
     resource_ranges = [
@@ -562,7 +567,19 @@ def _write_card_port_headers(out, plan, info, *, application_identity=None):
         f'#define FX_PORT_NVM_TAG6 "{firmware_tag(app_id)}"',
         f'#define FX_PORT_NVM_TARGET_SHA {{{app_sha}}}',
     ]
+    if target == 'z63-c201':
+        from z63_safe_format_preimages import definitions
+        defs.extend(definitions())
     (out / 'card_port_generated_data.h').write_text('\n'.join(defs) + '\n', encoding='ascii')
+
+
+def _format_gates(target, fmt):
+    if target == 'z63-c201':
+        return []
+    return [
+        f'FX_CARD_SAFE_FORMAT_GATE fx_card_safe_format_gate,{_u32_le(fmt["format_before"])},{fmt["format_site"] + 4:#x}',
+        f'FX_CARD_SAFE_FORMAT_GATE fx_card_safe_format_mbr_gate,{_u32_le(fmt["format_mbr_before"])},{fmt["format_mbr_site"] + 4:#x}',
+    ]
 
 
 def make_port_source(out, plan, core, original, boot_site, *, application_identity=None, services=()):
@@ -597,8 +614,7 @@ def make_port_source(out, plan, core, original, boot_site, *, application_identi
         f'{ncpu["code_begin"]:#x},{info["nor_end"]:#x},{res["copy_xlate"]:#x}',
         'FX_CARD_NOR_CALLBACK_GATE',
         *(f'FX_CARD_NOR_MMU_GATE {k},{_u32_le(ncpu[f"mmu_{k}_before"])},{ncpu[f"mmu_{k}"] + 4:#x}' for k in ('unmap', 'map', 'protect')),
-        f'FX_CARD_SAFE_FORMAT_GATE fx_card_safe_format_gate,{_u32_le(fmt["format_before"])},{fmt["format_site"] + 4:#x}',
-        f'FX_CARD_SAFE_FORMAT_GATE fx_card_safe_format_mbr_gate,{_u32_le(fmt["format_mbr_before"])},{fmt["format_mbr_site"] + 4:#x}',
+        *_format_gates(target, fmt),
         *(f'FX_CARD_NVM_WRITE_GATE fx_card_nvm_{k}_gate,fx_card_port_nvm_{k},{_u32_le(nvm[f"{k}_before"])},{nvm[f"{k}_site"] + 4:#x}'
           for k in ('write_schema', 'write_block', 'erase_block')),
         f'FX_CARD_NVM_READ_SCHEMA_GATE {_u32_le(nvm["read_schema_before"])},{nvm["read_schema_site"] + 4:#x}',
@@ -784,7 +800,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
         'src/platform/z63_c201/module_services/nraw_tier_ops.c',
         'src/platform/z63_c201/module_services/nraw_tier_gates.S',
         'src/platform/z63_c201/module_services/r3d_ne.c',
-        'src/platform/z63_c201/module_services/r3d_ne_cave.c',
+        'src/platform/z63_c201/module_services/r3d_ne_writer.c',
+        'src/platform/z63_c201/module_services/r3d_ne_gates.S',
         'src/platform/z63_c201/module_services/photo_enhance.c',
         'src/platform/z63_c201/module_services/photo_enhance_gates.S',
         'src/platform/z63_c201/module_services/photo_tools_svc.c',
@@ -843,7 +860,8 @@ def build_port(target, firmware, core_dir, destination, *, native_capture=True, 
     ) if target == 'z63-c201' else ()
     port_c_sources = (
         source, 'src/card_boot_native.c', 'src/card_port_install.c',
-        'src/card_safe_format.c', 'src/platform/common/port_safe_format_glue.c',
+        'src/card_safe_format.c',
+        'src/platform/z63_c201/safe_format.c' if target == 'z63-c201' else 'src/platform/common/port_safe_format_glue.c',
         'src/nvm_guard.c', 'src/platform/common/port_nvm_guard_glue.c',
         *(('src/platform/z63_c201/z63_page_undo.c',) if target == 'z63-c201' else ()),
         *z63_ms_sources,

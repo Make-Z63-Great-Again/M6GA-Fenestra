@@ -11,9 +11,26 @@
 
 /* A replacement card must never inherit this Port's handles or dirty shadows. */
 extern _Atomic uint32_t fx_port_media_lost;
+/* CardService temporarily unmounts the same boot volume. Only its protected
+ * operation can arm this window. A physical eject or an I/O error still wins. */
+#define FX_PORT_FORMAT_ACTIVE UINT32_MAX
+#define FX_PORT_FORMAT_SETTLE 200u /* loader polls every 10 ticks */
+extern _Atomic uint32_t fx_port_format_state;
+static inline int fx_port_format_busy(void) { return atomic_load(&fx_port_format_state) != 0u; }
 extern char fx_port_media_drive;
 static inline int fx_port_media_removed(void) {
     return atomic_load_explicit(&fx_port_media_lost, memory_order_acquire) != 0u;
+}
+
+/* Worker context only. A synthetic BUSY reply breaks pending menu and wait requests. */
+extern int fx_card_port_stopping(void);
+static inline FxResult fx_port_wait_format(FxResult (*delay)(uint32_t)) {
+    for (uint32_t n = 0; n < 2000u; ++n) {
+        if (fx_card_port_stopping()) return FX_INTERRUPTED;
+        if (!fx_port_format_busy()) return FX_OK;
+        if (delay(5u) != FX_OK) return FX_IO;
+    }
+    return FX_TIMEOUT;
 }
 
 static inline int fx_port_primary_media_event(const void *msg, uint32_t event) {
@@ -40,7 +57,15 @@ extern int fx_card_port_card_mounted(void);
 extern FxCardMountState fx_card_port_boot_status(void);
 static inline int fx_port_loader_ready(FxStartupService *startup, int seen_ready) {
     if (fx_port_media_removed() || fx_startup_service_shutting_down(startup)) return 0;
+    if (atomic_load(&fx_port_format_state) == FX_PORT_FORMAT_ACTIVE) return 0;
     FxCardMountState status = fx_card_port_boot_status();
+    uint32_t wait = atomic_load(&fx_port_format_state);
+    if (wait) {
+        if (wait == FX_PORT_FORMAT_ACTIVE) return 0;
+        uint32_t next = status == FX_CARD_MOUNT_PENDING ? wait - 1u : 0u;
+        if (!atomic_compare_exchange_strong(&fx_port_format_state, &wait, next) || next) return 0;
+        seen_ready = 1;
+    }
     /* PENDING is expected during the first mount. It also means no drive after eject. */
     if (status == FX_CARD_MOUNT_READY) return !fx_port_media_removed() && !fx_startup_service_shutting_down(startup);
     if (status == FX_CARD_MOUNT_PENDING && !seen_ready) return 0;
@@ -48,6 +73,7 @@ static inline int fx_port_loader_ready(FxStartupService *startup, int seen_ready
     return 0;
 }
 #else
+static inline int fx_port_format_busy(void) { return 0; }
 static inline int fx_port_media_removed(void) { return 0; }
 static inline int fx_port_primary_media_event(const void *msg, unsigned event) {
     (void)msg; (void)event; return 1;

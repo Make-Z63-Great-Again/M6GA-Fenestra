@@ -98,7 +98,7 @@ uintptr_t fx_z63_m3_proj_radio_events(uint32_t g, uint32_t p, uintptr_t stock_ev
     return (uintptr_t)slot->wrapped;
 }
 
-uint32_t fx_z63_m3_proj_find_splice_pos(const FxZ63Menu3RenderRow *rr,
+uint32_t fx_z63_m3_proj_find_splice_pos(const FxZ63Menu3ProjectionRow *rr,
                                         const FxNativeRow *dst_rows,
                                         uint32_t total, int preserve_base) {
     if (preserve_base) return total;
