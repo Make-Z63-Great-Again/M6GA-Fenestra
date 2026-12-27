@@ -1193,6 +1193,10 @@ static void test_native_override_and_live_page(void) {
     h = 0;
     FxNativePage *p = g_hooks.lookup_page(&g_port, 2u, 0xaa000000u | id, &h);
     assert(h && p && p != &g_override && p->identity == g_override.identity);
+    assert(fx_z63_is_projection_of(p, &g_override));
+    assert(!fx_z63_is_projection_of(p, &g_stock_native[i]));
+    FxNativePage copy = *p;
+    assert(!fx_z63_is_projection_of(&copy, &g_override));
     const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
     assert(d->count == 47u && desc.count == 46u);
     assert(!memcmp((const void *)d->rows, rows, sizeof(rows)));

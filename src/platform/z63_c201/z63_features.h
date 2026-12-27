@@ -196,8 +196,16 @@ typedef struct {
     FxNativePage page;
     FxNativeDescriptor descriptor;
     uintptr_t callbacks[5], original_open;
+    const FxNativePage *source;
     uint16_t base_count;
 } Z63ProjectedPage;
+
+#define Z63_DYNAMIC_ROW_CAP 64u
+typedef struct Z63DynamicPage {
+    Z63ProjectedPage projected;
+    uintptr_t events[Z63_DYNAMIC_ROW_CAP];
+    FxNativeRow rows[Z63_DYNAMIC_ROW_CAP];
+} Z63DynamicPage;
 
 typedef struct {
     Z63ProjectedPage fixed[Z63_NATIVE_PAGE_COUNT];

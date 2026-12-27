@@ -31,6 +31,7 @@ typedef FxNativePage *(*FxVideoPageOverrideFn)(void *owner, uint32_t page_id);
 __attribute__((weak)) extern int fx_z63_menu_register_page_override(uint32_t page_id,
                                                                     FxVideoPageOverrideFn fn);
 __attribute__((weak)) extern FxNativePage *fx_z63_page_original(uint32_t group, uint32_t id);
+__attribute__((weak)) extern int fx_z63_is_projection_of(const FxNativePage *, const FxNativePage *);
 __attribute__((weak)) extern int fx_z63_port_master_on(void);
 __attribute__((weak)) extern uint32_t fx_z63_recording_phase(void);
 
@@ -179,7 +180,6 @@ static void vn_move(FxNativePage **nav) {
 
 static uint64_t vn_file_entry(FxNativePage *p) {
     void *owner = s_vn.active_owner;
-    vn_sync_file_texts(owner);
     if (fx_z63_menu3_notify_page)
         fx_z63_menu3_notify_page(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE, 1);
     uint64_t r = fxi_vn_stock_file_entry(p);
@@ -211,9 +211,13 @@ static uint64_t vn_file_entry(FxNativePage *p) {
     return r;
 }
 
+static int vn_matches(const FxNativePage *page, const FxNativePage *source) {
+    return page == source || (fx_z63_is_projection_of && fx_z63_is_projection_of(page, source));
+}
+
 static void vn_file_pick(FxNativePage **nav) {
     void *owner = s_vn.active_owner;
-    if (nav && *nav == &s_vn.files.page &&
+    if (nav && vn_matches(*nav, &s_vn.files.page) &&
         !atomic_load_explicit(&s_vn_fault, memory_order_acquire) &&
         vn_master_on(owner) && !vn_record_busy(owner)) {
         uint32_t row = fx_native_page_row_index(*nav);
@@ -245,10 +249,9 @@ static void vn_file_pick(FxNativePage **nav) {
 }
 
 static uint64_t vn_tone_entry(FxNativePage *p) {
-    if (p != &s_vn.tones.page)
+    if (!vn_matches(p, &s_vn.tones.page))
         return 0u;
     void *owner = s_vn.active_owner;
-    vn_sync_tone_texts(owner);
     uint32_t parent = fxi_vn_stock_parent();
     if (fx_z63_menu3_set_parent_row) fx_z63_menu3_set_parent_row(parent);
     if (fx_z63_menu3_notify_page)
@@ -291,7 +294,7 @@ static uint64_t vn_tone_entry(FxNativePage *p) {
 
 static void vn_tone_pick(FxNativePage **nav) {
     void *owner = s_vn.active_owner;
-    if (!nav || *nav != &s_vn.tones.page ||
+    if (!nav || !vn_matches(*nav, &s_vn.tones.page) ||
         atomic_load_explicit(&s_vn_fault, memory_order_acquire) ||
         !vn_master_on(owner) || vn_record_busy(owner))
         return;
@@ -368,7 +371,7 @@ static void vn_tone_pick(FxNativePage **nav) {
 
 static uint64_t vn_file_refresh(FxNativePage *p) {
     uint64_t r = fxi_vn_stock_file_refresh(p);
-    if (p != &s_vn.files.page)
+    if (!vn_matches(p, &s_vn.files.page))
         return r;
     void *owner = s_vn.active_owner;
     vn_sync_file_texts(owner);
@@ -486,6 +489,9 @@ FxNativePage *fx_z63_video_native_project(void *owner, uint32_t page_id) {
         ? fx_z63_menu3_has_page_content(Z63_VN_MENU_GROUP, page_id) : 0;
     FxNativePage *out = stock;
     if (fxi_vn_custom_page(page_id, 1, ready, fault, grades, logs, single, m3_active)) {
+        /* Set text IDs before the menu projection copies the override rows. */
+        if (page_id == Z63_VN_PAGE_FILE) vn_sync_file_texts(owner);
+        else vn_sync_tone_texts(owner);
         out = (page_id == Z63_VN_PAGE_FILE) ? &s_vn.files.page : &s_vn.tones.page;
     }
     vn_unlock();

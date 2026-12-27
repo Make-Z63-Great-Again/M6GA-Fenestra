@@ -10,14 +10,7 @@
 #include "fenestra_memory.h"
 
 #define Z63_SOUND_PAGE_ID 0x2efu
-#define Z63_DYNAMIC_ROW_CAP 64u
 #define Z63_DYNAMIC_EXTRA_MAX 8u
-
-typedef struct Z63DynamicPage {
-    Z63ProjectedPage projected;
-    uintptr_t events[Z63_DYNAMIC_ROW_CAP];
-    FxNativeRow rows[Z63_DYNAMIC_ROW_CAP];
-} Z63DynamicPage;
 
 typedef struct {
     uint32_t page_id;
@@ -58,6 +51,15 @@ static int native_page_index(FxZ63FeatureState *fs, const FxNativePage *page) {
     return -1;
 }
 
+int fx_z63_is_projection_of(const FxNativePage *page, const FxNativePage *source) {
+    if (!page || !source || page->identity != source->identity) return 0;
+    FxZ63FeatureState *fs = fx_z63_fs(fx_port_state());
+    int i = native_page_index(fs, page);
+    if (i < 0) return 0;
+    const Z63ProjectedPage *p = projected(fs, i);
+    return p->source == source && page->descriptor == (uintptr_t)&p->descriptor;
+}
+
 static uint32_t page_place(uint32_t identity) {
     return FX_Z63_MENU_PLACE_NATIVE_PAGE(identity & 65535u, identity >> 16);
 }
@@ -73,11 +75,9 @@ static int native_map_index(uint32_t page_id) {
 #pragma weak fx_z63_nlog_nr_apply
 #pragma weak fx_z63_menu3_lookup_subpage
 #pragma weak fx_z63_menu3_has_child_for_row
-#pragma weak fx_z63_menu3_set_parent_row
 #pragma weak fx_z63_menu3_get_parent_row
 #pragma weak fx_z63_m3_proj_collect
 #pragma weak fx_z63_m3_proj_append_rows
-#pragma weak fx_z63_m3_proj_bind_slot
 #pragma weak fx_z63_m3_proj_is_row
 #pragma weak fx_z63_m3_proj_enabled
 #pragma weak fx_z63_m3_proj_action
@@ -445,6 +445,7 @@ static void fill_projected_rows(FxZ63FeatureState *fs, int map_idx, uint32_t gro
     p->base_count = (uint16_t)base_n;
     if (p->page.identity != identity) p->page = *base;
     bind_callbacks(p, base);
+    p->source = base;
     p->descriptor = *bd;
     p->descriptor.rows = (uintptr_t)dst_rows;
     p->descriptor.events = (uintptr_t)dst_events;
