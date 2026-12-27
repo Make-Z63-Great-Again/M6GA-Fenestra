@@ -44,6 +44,37 @@ static inline int fx_bootpkg_parse_stem(const uint8_t raw_name[FX_BOOTPKG_NAME_B
     return fx_service_name(file_out, FX_MODULE_FILE_BYTES, 1);
 }
 
+static inline FxResult fx_bootpkg_verify_digest(const uint8_t *data, uint32_t size, const uint8_t *expected) {
+    uint8_t digest[32];
+    fx_sha256(data, size, digest);
+    return fx_memcmp(digest, expected, 32u) ? FX_INTEGRITY : FX_OK;
+}
+
+static inline FxResult fx_bootpkg_verify_payload(const FxBootPkgEntry *e, const uint8_t *data) {
+    static const uint8_t portable[32] = FX_MODULE_PORTABLE_IDENTITY_INIT;
+    if (fx_bootpkg_verify_digest(data, e->size, e->sha256) != FX_OK) return FX_INTEGRITY;
+    /* Supplying the portable identity as the sole target also excludes native entries. */
+    return fx_module_preflight_header(data, e->size, portable, FX_SDK_CAPS, 0, 0);
+}
+
+static inline FxResult fx_bootpkg_decode_entry(const uint8_t *rec, FxBootPkgEntry *e,
+                                               uint32_t data_start, uint32_t total_bytes) {
+    if (!fx_bootpkg_parse_stem(rec, e->stem, e->file)) return FX_INTEGRITY;
+    e->offset = fx_bootpkg_rd_u32(rec + 32u);
+    e->size = fx_bootpkg_rd_u32(rec + 36u);
+    e->flags = fx_bootpkg_rd_u32(rec + 40u);
+    e->mtime_kind = fx_bootpkg_rd_u32(rec + 44u);
+    e->mtime = fx_bootpkg_rd_u64(rec + 48u);
+    if (fx_bootpkg_rd_u64(rec + 56u) != 0u) return FX_BOUNDS;
+    if (e->size <= FX_MODULE_HEADER || e->size > FX_NATIVE_MODULE_PACKAGE_LIMIT)
+        return FX_BOUNDS;
+    if (e->offset < data_start || e->offset > total_bytes ||
+        e->size > total_bytes - e->offset)
+        return FX_BOUNDS;
+    fx_memcpy(e->sha256, rec + 64u, 32u);
+    return FX_OK;
+}
+
 static inline FxResult fx_bootpkg_check_header(const uint8_t *hdr, uint32_t avail_bytes,
                                               const uint8_t identity[32], FxBootPkg *out, uint32_t *total) {
     if (avail_bytes < FX_BOOTPKG_HEADER_BYTES) return FX_BOUNDS;
@@ -69,11 +100,19 @@ static inline FxResult fx_bootpkg_check_header(const uint8_t *hdr, uint32_t avai
     out->flags = flags;
     out->menu_offset = fx_bootpkg_rd_u32(hdr + 116u);
     out->menu_bytes = fx_bootpkg_rd_u32(hdr + 120u);
-    if (out->static_gates && (flags != FX_BOOTPKG_FLAG_MENU_CACHE ||
-        fx_bootpkg_rd_u64(hdr + 104u) || fx_bootpkg_rd_u32(hdr + 112u) || fx_bootpkg_rd_u32(hdr + 124u) ||
-        out->menu_offset != FX_BOOTPKG_HEADER_BYTES + table_bytes ||
-        out->menu_bytes != FX_BOOTPKG_MENU_HEADER_BYTES + count * FX_BOOTPKG_MENU_ROW_BYTES ||
-        out->menu_bytes + count * (FX_MODULE_HEADER + 4u) > total_bytes - out->menu_offset)) return FX_BOUNDS;
+    if (out->static_gates) {
+        uint32_t asset = fx_bootpkg_rd_u32(hdr + 124u);
+        if (flags != (FX_BOOTPKG_FLAG_MENU_CACHE | (asset ? FX_BOOTPKG_FLAG_FONT : 0u)) ||
+            fx_bootpkg_rd_u64(hdr + 104u) || fx_bootpkg_rd_u32(hdr + 112u) ||
+            out->menu_offset != FX_BOOTPKG_HEADER_BYTES + table_bytes ||
+            out->menu_bytes != FX_BOOTPKG_MENU_HEADER_BYTES + count * FX_BOOTPKG_MENU_ROW_BYTES ||
+            (asset && asset < 52u) || asset > total_bytes) return FX_BOUNDS;
+        /* The optional digest is part of the verified directory, before the first WLM. */
+        out->directory_bytes = out->menu_offset + out->menu_bytes + (asset ? 32u : 0u);
+        out->asset_bytes = asset;
+        out->asset_offset = total_bytes - asset;
+        if (out->directory_bytes + count * (FX_MODULE_HEADER + 4u) > out->asset_offset) return FX_BOUNDS;
+    }
     fx_memcpy(out->identity, identity, 32u);
     *total = total_bytes;
     return FX_OK;

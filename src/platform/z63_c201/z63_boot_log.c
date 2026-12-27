@@ -24,6 +24,26 @@ static void reason(Text *t, const char *key, uint32_t code) {
 static uint32_t ms(uint64_t ticks, uint64_t hz) {
     return hz ? (uint32_t)(ticks / hz * 1000u + ticks % hz * 1000u / hz) : 0u;
 }
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+static void pre_load_timings(Text *t, const FxPortState *s, uint64_t gate, uint64_t hz) {
+    uint64_t queued = 0u, card = 0u;
+    uint64_t enter = s->boot_timing.loader_enter, ready = s->boot_timing.loader_card_ready;
+    if (s->loader_start <= enter && enter <= ready && ready <= s->load_start) {
+        queued = enter - s->loader_start;
+        card = ready - enter;
+    }
+    uint64_t total = s->load_start - s->loader_start;
+    uint64_t measured = queued + card + gate + s->boot_timing.slot_ticks[0] + s->boot_timing.slot_ticks[1];
+    field(t, "\r\npre_task_ms=", ms(queued, hz));
+    field(t, " pre_card_ready_ms=", ms(card, hz));
+    field(t, " pre_gate_ms=", ms(gate, hz));
+    field(t, " pre_slot0_ms=", ms(s->boot_timing.slot_ticks[0], hz));
+    field(t, " pre_slot0_attempts=", s->boot_timing.slot_reads[0]);
+    field(t, " pre_slot1_ms=", ms(s->boot_timing.slot_ticks[1], hz));
+    field(t, " pre_slot1_attempts=", s->boot_timing.slot_reads[1]);
+    field(t, " pre_other_ms=", ms(total > measured ? total - measured : 0u, hz));
+}
+#endif
 static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {
 #include "z63_install_log.h"
     const FxLoadTiming *l = fx_port_core_load_timing(s);
@@ -31,6 +51,9 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
     if (s->load_start) {
         field(t, " pre_load_ms=", ms(s->load_start - s->loader_start, hz));
         field(t, " load_ms=", ms(s->load_finish - s->load_start, hz));
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        pre_load_timings(t, s, fs->boot_log.gate_ticks, hz);
+#endif
         field(t, "\r\ndiscover_ms=", ms(l->discover_ticks, hz));
         field(t, " read_ms=", ms(l->io_ticks, hz));
         field(t, " preflight_ms=", ms(l->preflight_ticks, hz));
@@ -39,6 +62,11 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
         field(t, "\r\nnvm_guard_ms=", ms(s->guard_ticks, hz));
         field(t, " replay_pairs=", s->replay_pairs);
         field(t, " finish_ms=", ms(s->finish_ticks, hz));
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        uint64_t scan = s->boot_timing.nvm_scan_ticks;
+        field(t, "\r\nnvm_dir_scan_ms=", ms(scan, hz));
+        field(t, " nvm_other_ms=", ms(s->guard_ticks > scan ? s->guard_ticks - scan : 0u, hz));
+#endif
         field(t, "\r\nbootpkg_bytes=", l->bootpkg_bytes);
         field(t, " enumerated=", l->modules_enumerated);
         field(t, " accepted=", l->modules_accepted);
@@ -53,10 +81,12 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
     field(t, " cached=", log->font_cached);
     field(t, " open_ms=", ms(log->font_open, hz));
     field(t, " seek_ms=", ms(log->font_seek, hz));
-    field(t, " read_ms=", ms(log->font_read, hz));
+    field(t, " font_read_ms=", ms(log->font_read, hz));
     field(t, " close_ms=", ms(log->font_close, hz));
     field(t, " prepare_ms=", ms(log->font_prepare, hz));
     field(t, " publish_ms=", ms(log->font_publish, hz));
+    field(t, " font_verify_ms=", ms(log->font_verify, hz));
+    field(t, " font_ready_after_loader_ms=", ms(log->font_ready, hz));
 }
 static void diagnostics(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
     FxStartupService *st = fx_port_core_startup(s);

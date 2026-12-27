@@ -22,30 +22,22 @@ static void reset_package(FxBootPkg *p) {
 static FxResult parse_entries(const uint8_t *raw, uint32_t total_bytes, FxBootPkg *out) {
     uint32_t count = out->count;
     uint32_t data_start = FX_BOOTPKG_HEADER_BYTES + count * FX_BOOTPKG_ENTRY_BYTES;
-    if (out->static_gates) data_start += out->menu_bytes;
+    if (out->static_gates) {
+        data_start = out->directory_bytes;
+        total_bytes = out->asset_offset;
+    }
     FxBootPkgEntry *entries = out->entries;
     uint32_t max_end = data_start;
     for (uint32_t i = 0u; i < count; ++i) {
         if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
         const uint8_t *rec = raw + FX_BOOTPKG_HEADER_BYTES + i * FX_BOOTPKG_ENTRY_BYTES;
         FxBootPkgEntry *e = &entries[i];
-        if (!fx_bootpkg_parse_stem(rec, e->stem, e->file)) return FX_INTEGRITY;
+        FxResult r = fx_bootpkg_decode_entry(rec, e, data_start, total_bytes);
+        if (r != FX_OK) return r;
         for (uint32_t j = 0u; j < i; ++j)
             if (memcmp(entries[j].stem, e->stem, FX_BOOTPKG_NAME_BYTES) == 0)
                 return FX_INTEGRITY;
-        e->offset = fx_bootpkg_rd_u32(rec + 32u);
-        e->size = fx_bootpkg_rd_u32(rec + 36u);
-        e->flags = fx_bootpkg_rd_u32(rec + 40u);
-        e->mtime_kind = fx_bootpkg_rd_u32(rec + 44u);
-        e->mtime = fx_bootpkg_rd_u64(rec + 48u);
-        if (fx_bootpkg_rd_u64(rec + 56u) != 0u) return FX_BOUNDS;
-        if (e->size <= FX_MODULE_HEADER || e->size > FX_NATIVE_MODULE_PACKAGE_LIMIT)
-            return FX_BOUNDS;
-        if (e->offset < data_start || e->offset > total_bytes ||
-            e->size > total_bytes - e->offset)
-            return FX_BOUNDS;
         uint32_t end = e->offset + e->size;
-        memcpy(e->sha256, rec + 64u, 32u);
         if (out->static_gates) {
             static const uint8_t zero[32] = {0};
             if (e->offset != max_end || e->flags || e->mtime_kind || e->mtime ||
@@ -68,21 +60,11 @@ static FxResult parse_entries(const uint8_t *raw, uint32_t total_bytes, FxBootPk
 }
 
 static FxResult parse_static_directory(const uint8_t *raw, uint32_t total, FxBootPkg *p) {
-    uint8_t digest[32];
-    fx_sha256(raw + FX_BOOTPKG_HEADER_BYTES, p->menu_offset + p->menu_bytes - FX_BOOTPKG_HEADER_BYTES, digest);
-    if (memcmp(digest, raw + 72u, 32u)) return FX_INTEGRITY;
-    FxResult r = parse_entries(raw, total, p);
+    FxResult r = fx_bootpkg_verify_digest(raw + FX_BOOTPKG_HEADER_BYTES,
+                                         p->directory_bytes - FX_BOOTPKG_HEADER_BYTES, raw + 72u);
+    if (r == FX_OK) r = parse_entries(raw, total, p);
     if (r != FX_OK) return r;
     return fx_bootpkg_check_menu(raw + p->menu_offset, p);
-}
-
-static FxResult verify_payload(const FxBootPkgEntry *e, const uint8_t *data) {
-    static const uint8_t portable[32] = FX_MODULE_PORTABLE_IDENTITY_INIT;
-    uint8_t digest[32];
-    fx_sha256(data, e->size, digest);
-    if (memcmp(digest, e->sha256, sizeof(digest))) return FX_INTEGRITY;
-    /* Supplying the portable identity as the sole target also excludes native entries. */
-    return fx_module_preflight_header(data, e->size, portable, FX_SDK_CAPS, 0, 0);
 }
 
 FxResult fx_port_bootpkg_parse(const uint8_t *raw, uint32_t raw_bytes,
@@ -117,7 +99,7 @@ const uint8_t *fx_port_bootpkg_entry_data(const FxBootPkg *pkg, uint32_t index,
     if (e->offset < pkg->raw_offset || e->size > pkg->raw_bytes ||
         e->offset - pkg->raw_offset > pkg->raw_bytes - e->size) return 0;
     const uint8_t *data = pkg->raw + (e->offset - pkg->raw_offset);
-    if (pkg->static_gates && !pkg->directory && verify_payload(e, data) != FX_OK) return 0;
+    if (pkg->static_gates && !pkg->directory && fx_bootpkg_verify_payload(e, data) != FX_OK) return 0;
     if (size_out) *size_out = e->size;
     return data;
 }
@@ -353,6 +335,7 @@ static FxResult pkg_read(FxBootPkg *p, uint8_t *dst, uint32_t size, int eof) {
         if (p->consumed == p->buffered) {
             if (++calls > FX_READ_CALL_LIMIT * 64u) return FX_IO;
             p->consumed = 0u;
+            ++p->reads;
             uint32_t want = p->static_gates && size < READ_BYTES ? size : READ_BYTES;
             uint32_t error = fx_port_card_read_aligned(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
                                                         p->fd, bounce, want, &p->buffered);
@@ -373,13 +356,32 @@ static FxResult pkg_read(FxBootPkg *p, uint8_t *dst, uint32_t size, int eof) {
 }
 
 static FxResult start_static(FxBootPkg *p, const uint8_t *header, uint32_t total) {
-    uint32_t bytes = p->menu_offset + p->menu_bytes;
+    uint32_t bytes = p->directory_bytes;
     p->directory = fx_port_allocate(bytes);
     if (!p->directory) return FX_BUDGET;
     memcpy(p->directory, header, FX_BOOTPKG_HEADER_BYTES);
     FxResult r = pkg_read(p, p->directory + FX_BOOTPKG_HEADER_BYTES, bytes - FX_BOOTPKG_HEADER_BYTES, 0);
     if (r == FX_OK) r = pkg_seek(p, FX_SEEK_END, total);
     if (r == FX_OK) r = parse_static_directory(p->directory, total, p);
+    return r;
+}
+
+FxResult fx_port_bootpkg_read_asset(FxBootPkg *p, uint8_t *dst, uint32_t bytes) {
+    if (!p || !dst || !bytes || bytes != p->asset_bytes) return FX_ARGUMENT;
+    if (!p->directory || !p->bounce_raw || p->fd < 0) return FX_STATE;
+    FxResult r = pkg_seek(p, FX_SEEK_SET, p->asset_offset);
+    if (r != FX_OK) return r;
+    /* The font block is already DMA aligned. Bounce only a short read's tail. */
+    uint32_t got = 0u;
+    if (!((uintptr_t)dst & 511u) && bytes <= 512u * 1024u) {
+        ++p->reads;
+        uint32_t err = fx_port_card_read_aligned(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
+                                                  p->fd, dst, bytes, &got);
+        if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+        if (err || !got) return FX_IO;
+        p->position += got;
+    }
+    if (got < bytes) r = pkg_read(p, dst + got, bytes - got, 0);
     return r;
 }
 
@@ -395,7 +397,7 @@ static FxResult advance_static(FxBootPkg *p, const FxBootPkgEntry *e) {
         if (!p->raw) return FX_BUDGET;
     }
     r = pkg_read(p, p->raw, e->size, 0);
-    if (r == FX_OK) r = verify_payload(e, p->raw);
+    if (r == FX_OK) r = fx_bootpkg_verify_payload(e, p->raw);
     if (r == FX_OK && fx_card_port_boot_aborted()) return FX_INTERRUPTED;
     if (r == FX_OK) { p->raw_offset = e->offset; p->raw_bytes = e->size; }
     return r;

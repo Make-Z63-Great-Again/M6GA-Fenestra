@@ -305,6 +305,10 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
         launch = 0u;
         r = hooks && hooks->install_switches && pkg->count <= 64u
             ? hooks->install_switches(s, pkg->menu_rows, pkg->count, &launch) : FX_CAPABILITY;
+        if (r == FX_OK && pkg->asset_bytes && hooks->on_boot_asset) {
+            hooks->on_boot_asset(s, pkg);
+            lt->bootpkg_bytes = pkg->position;
+        }
     }
     if (r != FX_OK) { set_load_error(s, r); fx_port_bootpkg_release(pkg); return; }
     uint32_t started = 0u;

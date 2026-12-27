@@ -54,6 +54,23 @@ class StaticGatePackTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return self.out.read_bytes()
 
+    def test_font_digest_is_in_directory_and_payload_follows_modules(self):
+        self.module("a", "a")
+        font = self.folder / "ZH_CN.HIF"
+        font.write_bytes(b"hif\x01" + bytes(92))
+        raw = self.pack("--static-gates", "--font", str(font))
+        end = 128 + 128 + 408
+        self.assertEqual(struct.unpack_from("<I", raw, 32)[0], 12)
+        self.assertEqual(struct.unpack_from("<I", raw, 124)[0], 96)
+        self.assertEqual(raw[-96:], font.read_bytes())
+        self.assertEqual(raw[end:end+32], hashlib.sha256(raw[-96:]).digest())
+        self.assertEqual(raw[72:104], hashlib.sha256(raw[128:end+32]).digest())
+        self.assertEqual(struct.unpack_from("<I", raw, 160)[0], end+32)
+        self.out.write_bytes(b"previous")
+        self.pack("--font", str(font), fail=True)
+        font.write_bytes(b"broken")
+        self.pack("--static-gates", "--font", str(font), fail=True)
+
     def test_front_directory_follows_table_order_and_payload_alignment(self):
         self.module("a", "a")
         self.module("zed", "long_plugin")

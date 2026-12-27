@@ -162,7 +162,8 @@ typedef struct {
     uint32_t file_size;
     _Atomic uint32_t font_active;
     uint8_t autoload_done;
-    uint8_t autoload_handle, pad;
+    uint8_t autoload_handle, pending_handle;
+    uint8_t pending_digest[32];
     uint8_t attempts, retry_ticks;
     FxResult last_error;
 } FxZ63FontState;
@@ -233,7 +234,7 @@ typedef struct {
 typedef struct FxZ63DebugControlState FxZ63DebugControlState;
 
 typedef struct {
-    uint64_t gate_ticks, font_ticks, menu_ticks;
+    uint64_t gate_ticks, font_ticks, menu_ticks, font_ready, font_verify;
     uint64_t font_open, font_seek, font_read, font_close, font_prepare, font_publish;
     uint32_t font_opens, font_reads, font_bytes, font_cached;
     uint32_t ticks, written, retries;
@@ -318,6 +319,7 @@ void fx_z63_sync_text_styles(FxPortState *s);
 /* --- z63_font_runtime.c --- */
 void fx_z63_font_init(FxZ63FeatureState *fs);
 void fx_z63_font_autoload(FxPortState *s);
+void fx_z63_font_stage_asset(FxPortState *s, struct FxBootPkg *pkg);
 void fx_z63_font_detach(FxPortState *s);
 FxResult fx_z63_font_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
                               FxPlatformOwner *owner, uint64_t token, uint64_t *cookie,
