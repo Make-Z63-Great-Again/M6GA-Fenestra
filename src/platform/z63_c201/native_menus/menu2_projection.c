@@ -315,32 +315,6 @@ static void bind_callbacks(Z63ProjectedPage *p, const FxNativePage *base) {
     page->callbacks = (uintptr_t)p->callbacks;
 }
 
-/* Keep category switches first. Native rows only report their current state here. */
-uint32_t fx_z63_category_slots(FxZ63FeatureState *fs, uint32_t place, FxZ63Menu2Slot **slots) {
-    static const uint8_t native[][4] = {
-        [FX_Z63_MENU_PLACE_CAT_PHOTO] = {FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE, FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA,
-                                         FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE},
-        [FX_Z63_MENU_PLACE_CAT_VIDEO] = {FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW, FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA,
-                                         FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE, FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE},
-        [FX_Z63_MENU_PLACE_CAT_FOCUS] = {FX_Z63_MENU_PLACE_NATIVE_AF_ROW},
-        [FX_Z63_MENU_PLACE_CAT_SYSTEM] = {FX_Z63_MENU_PLACE_NATIVE_SETUP},
-        [FX_Z63_MENU_PLACE_CAT_ASSIST] = {FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST, FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW},
-    };
-    if (place >= sizeof(native) / sizeof(*native) || !native[place][0] || !atomic_load(&fs->gate.master_on))
-        return fx_z63_menu2_place_slots(fs, place, slots, Z63_MENU2_SLOTS);
-    FxZ63Menu2State *m = &fs->menu2;
-    if (atomic_exchange_explicit(&m->lock, 1u, memory_order_acquire)) {
-        atomic_store(&m->dirty, 1u);
-        return 0u;
-    }
-    uint32_t n = fx_z63_menu2_collect_locked(m, place, slots, 0u, Z63_MENU2_SLOTS);
-    uint32_t extra = 0u;
-    for (unsigned i = 0u; i < sizeof(native[place]) && native[place][i]; ++i)
-        extra = fx_z63_menu2_collect_locked(m, native[place][i], slots + n, extra, Z63_MENU2_SLOTS - n);
-    atomic_store_explicit(&m->lock, 0u, memory_order_release);
-    return n + extra;
-}
-
 static uint32_t collect_slots(FxZ63Menu2State *m, int np, uint32_t place, FxZ63Menu2Slot **slots) {
     if (np < 0) return fx_z63_menu2_collect_locked(m, place, slots, 0u, Z63_DYNAMIC_EXTRA_MAX);
     const Z63NativePageMap *map = &k_native_pages[np];

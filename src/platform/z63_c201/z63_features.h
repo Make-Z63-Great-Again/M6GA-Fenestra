@@ -66,8 +66,7 @@
 #define Z63_TEXT_HELP_BASE    (Z63_TEXT_BASE + 32u) /* 10 main help strings: 32..41 */
 #define Z63_TEXT_PHOTO_NATIVE_BASE (Z63_TEXT_BASE + 42u) /* 8 photo native labels: 42..49 */
 #define Z63_TEXT_HELP_BUILTIN_BASE (Z63_TEXT_BASE + 50u) /* 8 built-in row helps: 50..57 */
-#define Z63_TEXT_NATIVE_HELP  (Z63_TEXT_BASE + 58u)
-#define Z63_TEXT_PLUGIN_COUNT (Z63_TEXT_BASE + 59u)
+#define Z63_TEXT_PLUGIN_COUNT (Z63_TEXT_BASE + 63u) /* 58..62 belong to AF. */
 #define Z63_MENU2_SLOTS       128u
 #define Z63_TEXT_M2_STRIDE    6u
 #define Z63_TEXT_M2_OFFSET    64u

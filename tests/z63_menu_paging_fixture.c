@@ -1026,7 +1026,7 @@ static void test_native_back_routes(void) {
     fx_z63_menu_svc_free(&g_fs);
 }
 
-static void test_native_status_in_categories(void) {
+static void test_only_declared_category_rows(void) {
     setup_common();
     FxNativeMenuProfile profile = fx_port_make_menu_profile(&g_port, 0, 0, FX_PORT_SETUP_ID);
     FxNativeEntry root[7];
@@ -1044,24 +1044,18 @@ static void test_native_status_in_categories(void) {
     prepare_page(video, 1u);
     assert(find_text_row(video, slot_text(4)) == 0 && invoke_select(video, 0u));
     assert(g_fs.menu2.slots[4].event_count == 1u);
-    assert(find_text_row(video, slot_text(1)) == 1 && find_text_row(video, slot_text(0)) == 2);
-    assert(!g_row_visible[3]);
-    for (unsigned i = 1u; i <= 2u; ++i) {
-        h = 0;
-        fx_z63_row_value(&g_port, video, Z63_ROW_M2_BASE + i, &enabled, &h);
-        assert(h && !enabled && g_row_visible[i] && !g_arrow_visible[i]);
-        assert(!invoke_select(video, i));
-    }
-    assert(!g_fs.menu2.slots[1].event_count && !g_fs.menu2.own_origin);
-    g_fs.menu2.slots[1].visible = 0u;
-    prepare_page(video, 1u);
-    assert(find_text_row(video, slot_text(1)) < 0 && find_text_row(video, slot_text(0)) == 1);
+    /* Only a plugin's explicit category registration belongs here. */
+    assert(!g_row_visible[1] && find_text_row(video, slot_text(1)) < 0);
+    assert(find_text_row(video, slot_text(0)) < 0);
     FxNativePage *sys = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_SYSTEM, &h);
     prepare_page(sys, 2u);
-    assert(find_text_row(sys, slot_text(3)) == SYSTEM_BUILTINS);
+    assert(find_text_row(sys, slot_text(3)) < 0);
     FxNativePage *assist = fx_z63_lookup_page(&g_port, 2u, Z63_PAGE_CAT_ASSIST, &h);
     prepare_page(assist, 3u);
-    assert(find_text_row(assist, slot_text(5)) == 0 && !g_row_visible[1]);
+    assert(find_text_row(assist, slot_text(5)) < 0);
+    fx_z63_row_value(&g_port, assist, Z63_ROW_M2_BASE, &enabled, &h);
+    assert(h && !enabled && !invoke_select(assist, 0u));
+    assert(!g_fs.menu2.slots[5].event_count);
 }
 
 static void test_all_native_pages_projection(void) {
@@ -1469,7 +1463,7 @@ int main(void) {
     test_native_back_routes();
     test_protection_and_dynamic_gates();
     test_nr_native_choice();
-    test_native_status_in_categories();
+    test_only_declared_category_rows();
     test_all_native_pages_projection();
     test_native_override_and_live_page();
     test_native_capacity_and_gates();

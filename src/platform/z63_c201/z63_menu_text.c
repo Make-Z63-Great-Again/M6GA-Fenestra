@@ -251,8 +251,6 @@ static int resolve_help_label(uint32_t off, uint32_t li,
         u"清除本次執行的虛擬修改，恢復預設狀態。",
         u"重設啟動設定，下次開機恢復正常啟動。",
     };
-    if (off == Z63_TEXT_NATIVE_HELP - Z63_TEXT_BASE)
-        return (int)set_out(li ? u"請在原廠選單中設定。" : u"请在原厂菜单中设置。", text, bytes);
     if (off >= 50u && off < 58u)
         return (int)set_out((li ? builtin_tw : builtin_zh)[off - 50u], text, bytes);
     return 0;
@@ -326,8 +324,9 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
             (void)append_u16(sl->text_buf, 64u, pos, sl->value ? (li ? u"開啟" : u"开启") : (li ? u"關閉" : u"关闭"));
         } else if ((sl->control == FX_Z63_MENU2_CONTROL_CHOICE ||
+                    sl->control == FX_Z63_MENU2_CONTROL_RADIO ||
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&
-                   sl->option_count > 0u && sl->value < sl->option_count) {
+                   sl->value < sl->option_count && sl->options[sl->value][0]) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
             (void)append_u16(sl->text_buf, 64u, pos, sl->options[sl->value]);
         }

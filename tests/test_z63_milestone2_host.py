@@ -662,6 +662,17 @@ int main(void) {
     assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_PLUGIN_COUNT, &txt, &bytes));
     assert(u16_contains_ascii(txt, "1/2"));
 
+    FxZ63Menu2Slot *radio = &g_fs.menu2.slots[0];
+    radio->control = FX_Z63_MENU2_CONTROL_RADIO;
+    radio->option_count = 3u;
+    radio->title[0][0] = 'Q'; radio->title[0][1] = 0;
+    for (unsigned i = 0u; i < 3u; ++i) {
+        radio->options[i][0] = 'A' + i; radio->options[i][1] = 0;
+        radio->value = i;
+        assert(fx_z63_lookup_text_lang(&g_port, 8, Z63_TEXT_M2_BASE, &txt, &bytes));
+        assert(u16_contains_ascii(txt, i == 0u ? "Q: A" : i == 1u ? "Q: B" : "Q: C"));
+    }
+
     printf("Z63 MENU2 CONCURRENCY & STATUS DIAG PASS\n");
     return 0;
 }
