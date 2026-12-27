@@ -49,6 +49,15 @@ HARNESS = r'''
 #include <string.h>
 
 #include "video_color_internal.h"
+#include "../native_menus/video_native_pages.h"
+
+static FxZ63VideoNativeCallbacks g_captured_vn_cbs;
+static int g_vn_cbs_set;
+void fx_z63_video_native_set_callbacks(const FxZ63VideoNativeCallbacks *cbs) {
+    if (cbs) { g_captured_vn_cbs = *cbs; g_vn_cbs_set = 1; }
+}
+extern void fx_z63_video_color_bind_native(uint32_t text_slog3, uint32_t text_log3g10,
+                                           uint32_t text_help);
 
 extern const FxZ63ModuleService fx_z63_log_curve_query_service, fx_z63_video_photo_log_service;
 
@@ -472,6 +481,20 @@ static void test_video_color(void) {
     assert(fx_z63_video_color_routes_check(&detail) == 2u && detail == 11);
     g_fail_site = 0u;
     g_route_word = 0x14000000u;
+
+    /* Native 0x116/0x117 master gate must NOT be coupled to video_color_lut gate */
+    g_vn_cbs_set = 0;
+    memset(&g_captured_vn_cbs, 0, sizeof(g_captured_vn_cbs));
+    fx_z63_video_color_bind_native(100u, 101u, 102u);
+    assert(g_vn_cbs_set == 1 && g_captured_vn_cbs.is_master_on && g_captured_vn_cbs.logs_mask);
+    g_master_on = 1; g_color_gate = 0; g_kv_vals[0] = FX_Z63_VIDEO_COLOR_FILE_H265_10;
+    assert(g_captured_vn_cbs.is_master_on(NULL) == 1);
+    assert(g_captured_vn_cbs.logs_mask(NULL) == 0);
+    g_color_gate = 1;
+    assert(g_captured_vn_cbs.logs_mask(NULL) == 0x6);
+    g_master_on = 0;
+    assert(g_captured_vn_cbs.is_master_on(NULL) == 0);
+    g_master_on = 1;
 }
 
 static void test_copy_hooks(void) {

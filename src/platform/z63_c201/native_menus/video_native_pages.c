@@ -18,6 +18,8 @@
 #define Z63_VN_M3_GROUP_LOGS   1u
 
 __attribute__((weak)) extern int fx_z63_m3_proj_grade_labels(FxNativeRow *rows, uint32_t group_key);
+__attribute__((weak)) extern int fx_z63_m3_proj_mutex_label(
+    FxNativeRow *row, uint32_t page_id, uint32_t group_key, uint32_t option_id);
 #pragma weak fx_z63_menu3_has_page_content
 #pragma weak fx_z63_menu3_lookup_mutex_by_option
 #pragma weak fx_z63_menu3_dispatch_mutex_pick
@@ -95,9 +97,18 @@ static int vn_grades_avail(void *owner) {
            fx_z63_m3_proj_grade_labels(&s_vn.files.rows[4], Z63_VN_M3_GROUP_GRADES);
 }
 
+static FxNativeRow *vn_proj_rows(FxNativePage *p, const FxVideoList *list) {
+    if (!p || p == &list->page || !p->descriptor) return 0;
+    const FxNativeDescriptor *d = (const FxNativeDescriptor *)p->descriptor;
+    return (d->rows && d->count >= list->desc.count) ? (FxNativeRow *)d->rows : 0;
+}
+
 static int vn_single_avail(void *owner) {
     if (s_vn_cbs.single_available && s_vn_cbs.single_available(owner) != 0) return 1;
     if (s_vn_cbs.r3d_ne_available && s_vn_cbs.r3d_ne_available(owner) != 0) return 1;
+    if (fx_z63_m3_proj_mutex_label)
+        return fx_z63_m3_proj_mutex_label(&s_vn.files.rows[13u], Z63_VN_PAGE_FILE,
+                                          Z63_VN_M3_GROUP_SINGLE, Z63_VN_FILE_SINGLE_ID);
     if (fx_z63_menu3_lookup_mutex_by_option &&
         fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
                                             Z63_VN_M3_GROUP_SINGLE, Z63_VN_FILE_SINGLE_ID, 0))
@@ -123,31 +134,54 @@ static int vn_logs_mask(void *owner) {
 }
 
 /* --- Runtime UI callbacks --- */
-static void vn_sync_file_texts(void *owner) {
+static void vn_sync_file_texts(void *owner, FxNativePage *p) {
     if (s_vn_cbs.grades_option_text_id) {
+        uint32_t hid = s_vn_cbs.grades_help_text_id ? s_vn_cbs.grades_help_text_id(owner) : 0u;
         for (unsigned i = 0u; i < 3u; ++i) {
             uint32_t tid = s_vn_cbs.grades_option_text_id(owner, i + 1u);
-            if (tid)
-                s_vn.files.rows[4u + i].word[0] = tid;
+            if (tid) s_vn.files.rows[4u + i].word[0] = tid;
+            if (hid) s_vn.files.rows[4u + i].word[1] = hid;
         }
+    } else if (fx_z63_m3_proj_grade_labels) {
+        (void)fx_z63_m3_proj_grade_labels(&s_vn.files.rows[4], Z63_VN_M3_GROUP_GRADES);
     }
     if (s_vn_cbs.single_title_text_id) {
         uint32_t tid = s_vn_cbs.single_title_text_id(owner);
-        if (tid)
-            s_vn.files.rows[13u].word[0] = tid;
+        uint32_t hid = s_vn_cbs.single_help_text_id ? s_vn_cbs.single_help_text_id(owner) : 0u;
+        if (tid) s_vn.files.rows[13u].word[0] = tid;
+        if (hid) s_vn.files.rows[13u].word[1] = hid;
+    } else if (fx_z63_m3_proj_mutex_label) {
+        (void)fx_z63_m3_proj_mutex_label(&s_vn.files.rows[13u], Z63_VN_PAGE_FILE,
+                                         Z63_VN_M3_GROUP_SINGLE, Z63_VN_FILE_SINGLE_ID);
     }
+    FxNativeRow *pr = vn_proj_rows(p, &s_vn.files);
+    if (!pr) return;
+    for (unsigned i = 4u; i <= 6u; ++i) { pr[i].word[0] = s_vn.files.rows[i].word[0]; pr[i].word[1] = s_vn.files.rows[i].word[1]; }
+    pr[13u].word[0] = s_vn.files.rows[13u].word[0]; pr[13u].word[1] = s_vn.files.rows[13u].word[1];
 }
 
-static void vn_sync_tone_texts(void *owner) {
-    if (!s_vn_cbs.logs_option_text_id)
-        return;
+static void vn_sync_tone_texts(void *owner, FxNativePage *p) {
+    uint32_t hid = s_vn_cbs.logs_help_text_id ? s_vn_cbs.logs_help_text_id(owner) : 0u;
     for (unsigned i = 0u; i < 2u; ++i) {
-        uint32_t tid = s_vn_cbs.logs_option_text_id(owner, i + 1u);
+        uint32_t tid = s_vn_cbs.logs_option_text_id ? s_vn_cbs.logs_option_text_id(owner, i + 1u) : 0u;
         if (tid) {
-            s_vn.tones.rows[9u + i].word[0] = tid;
-            s_vn.tones.rows[11u + i].word[0] = tid;
+            s_vn.tones.rows[9u + i].word[0] = s_vn.tones.rows[11u + i].word[0] = tid;
+            if (hid) s_vn.tones.rows[9u + i].word[1] = s_vn.tones.rows[11u + i].word[1] = hid;
+        } else if (fx_z63_m3_proj_mutex_label) {
+            uint32_t ob = i ? Z63_VN_TONE_EXTRA_B2 : Z63_VN_TONE_EXTRA_B;
+            int a = fx_z63_m3_proj_mutex_label(&s_vn.tones.rows[9u + i], Z63_VN_PAGE_TONE,
+                                               Z63_VN_M3_GROUP_LOGS, Z63_VN_TONE_EXTRA_A + i);
+            int b = fx_z63_m3_proj_mutex_label(&s_vn.tones.rows[11u + i], Z63_VN_PAGE_TONE,
+                                               Z63_VN_M3_GROUP_LOGS, ob);
+            if (a != b) {
+                FxNativeRow *src = &s_vn.tones.rows[(a ? 9u : 11u) + i];
+                FxNativeRow *dst = &s_vn.tones.rows[(a ? 11u : 9u) + i];
+                dst->word[0] = src->word[0]; dst->word[1] = src->word[1];
+            }
         }
     }
+    FxNativeRow *pr = vn_proj_rows(p, &s_vn.tones);
+    if (pr) for (unsigned i = 9u; i <= 12u; ++i) { pr[i].word[0] = s_vn.tones.rows[i].word[0]; pr[i].word[1] = s_vn.tones.rows[i].word[1]; }
 }
 
 static void vn_help(FxNativePage *p) {
@@ -167,6 +201,8 @@ static void vn_help(FxNativePage *p) {
     } else if (id >= Z63_VN_TONE_EXTRA_A && s_vn_cbs.logs_help_text_id) {
         help_tid = s_vn_cbs.logs_help_text_id(s_vn.active_owner);
     }
+    if (!help_tid && (id == Z63_VN_FILE_SINGLE_ID || id >= Z63_VN_FILE_EXTRA_BASE))
+        help_tid = ((const FxNativeRow *)d->rows)[row].word[1];
     if (help_tid)
         fxi_vn_stock_help(p, help_tid, tone);
 }
@@ -184,7 +220,7 @@ static void vn_move(FxNativePage **nav) {
 static uint64_t vn_file_entry(FxNativePage *p) {
     if (!vn_owns(p, &s_vn.files)) return 0u;
     void *owner = s_vn.active_owner;
-    vn_sync_file_texts(owner);
+    vn_sync_file_texts(owner, p);
     int grades = vn_grades_avail(owner);
     if (fx_z63_menu3_notify_page)
         fx_z63_menu3_notify_page(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE, 1);
@@ -256,7 +292,7 @@ static uint64_t vn_tone_entry(FxNativePage *p) {
     if (!vn_owns(p, &s_vn.tones))
         return 0u;
     void *owner = s_vn.active_owner;
-    vn_sync_tone_texts(owner);
+    vn_sync_tone_texts(owner, p);
     uint32_t parent = fxi_vn_stock_parent();
     if (fx_z63_menu3_set_parent_row) fx_z63_menu3_set_parent_row(parent);
     if (fx_z63_menu3_notify_page)
@@ -380,7 +416,7 @@ static uint64_t vn_file_refresh(FxNativePage *p) {
     if (!vn_owns(p, &s_vn.files))
         return r;
     void *owner = s_vn.active_owner;
-    vn_sync_file_texts(owner);
+    vn_sync_file_texts(owner, p);
     int grades = vn_grades_avail(owner);
     int single = vn_single_avail(owner);
     for (unsigned i = 4u; i <= 6u; ++i)
@@ -490,7 +526,8 @@ FxNativePage *fx_z63_video_native_project(void *owner, uint32_t page_id) {
         ? fx_z63_menu3_has_page_content(Z63_VN_MENU_GROUP, page_id) : 0;
     FxNativePage *out = stock;
     if (fxi_vn_custom_page(page_id, 1, ready, fault, grades, logs, single, m3_active)) {
-        out = (page_id == Z63_VN_PAGE_FILE) ? &s_vn.files.page : &s_vn.tones.page;
+        if (page_id == Z63_VN_PAGE_FILE) { vn_sync_file_texts(owner, 0); out = &s_vn.files.page; }
+        else { vn_sync_tone_texts(owner, 0); out = &s_vn.tones.page; }
     }
     vn_unlock();
     return out;
