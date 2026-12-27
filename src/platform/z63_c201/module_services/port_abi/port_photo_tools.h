@@ -43,6 +43,8 @@ enum {
 #define FX_Z63_PT_F_BOOTED              128u
 #define FX_Z63_PT_F_SDR_WIRED           256u
 #define FX_Z63_PT_F_RAW_WIRED           512u /* Full-frame capture, not metadata alone. */
+#define FX_Z63_PT_F_SDR_COMPRESSED      1024u /* Both builders verified and a compressed output selected. */
+#define FX_Z63_PT_F_SDR_FAILED          2048u /* Synchronous encode or copy failed on our latest shot. */
 
 #define FX_Z63_PT_R_SDR_HEIF            1u
 #define FX_Z63_PT_R_RAW_UNCROPPED       2u

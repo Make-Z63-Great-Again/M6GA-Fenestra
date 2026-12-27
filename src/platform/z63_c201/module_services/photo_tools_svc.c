@@ -133,16 +133,39 @@ static int pt_menu_preimage_hw(void)
 
 static int pt_sdr_route_ok(void)
 {
-    return pt_installed(Z63_PT_SDR_CTX_SITE, Z63_PT_SDR_CTX_STOCK, 1u);
+    return pt_installed(Z63_PT_SDR_CTX_SITE, Z63_PT_SDR_CTX_STOCK, 1u) &&
+           pt_installed(Z63_PT_SDR_SHOT_SITE, Z63_PT_SDR_SHOT_STOCK, 1u) &&
+           pt_installed(Z63_PT_SDR_JOB_DISP_SITE, Z63_PT_SDR_JOB_DISP_WORD, 1u) &&
+           pt_installed(Z63_PT_SDR_JOB_COPY_SITE, Z63_PT_SDR_JOB_COPY_WORD, 1u);
 }
 
 static int pt_sdr_preimage_hw(void)
 {
-    if (!pt_sdr_route_ok())
-        return 0;
     if (!pt_check_r3d_ne_site(Z63_PT_SDR_NAMING_RANGE_SITE, Z63_PT_SDR_NAMING_RANGE_WORD))
         return 0;
     static const struct { uint64_t va; uint32_t word; } k_sdr_words[] = {
+        {Z63_PT_SDR_SHOT_ID_SITE, Z63_PT_SDR_SHOT_ID_WORD},
+        {Z63_PT_SDR_SHOT_OK_SITE, Z63_PT_SDR_SHOT_OK_WORD},
+        {Z63_PT_SDR_SHOT_CHECK_SITE, Z63_PT_SDR_SHOT_CHECK_WORD},
+        {Z63_PT_SDR_CONTAINER_SITE, Z63_PT_SDR_CONTAINER_WORD},
+        {Z63_PT_SDR_CONTAINER_ST_SITE, Z63_PT_SDR_CONTAINER_ST_WORD},
+        {Z63_PT_SDR_JOB_LOAD_SITE, Z63_PT_SDR_JOB_LOAD_WORD},
+        {Z63_PT_SDR_JOB_CTX_SITE, Z63_PT_SDR_JOB_CTX_WORD},
+        {Z63_PT_SDR_SYNC_RC_SITE, Z63_PT_SDR_SYNC_RC_WORD},
+        {Z63_PT_SDR_COPY_RC_SITE, Z63_PT_SDR_COPY_RC_WORD},
+        {Z63_PT_SDR_PARAM_BASE_SITE, Z63_PT_SDR_PARAM_BASE_WORD},
+        {Z63_PT_SDR_PARAM_CALL_SITE, Z63_PT_SDR_PARAM_CALL_WORD},
+        {Z63_PT_SDR_PARAM_LOAD_SITE, Z63_PT_SDR_PARAM_LOAD_WORD},
+        {Z63_PT_SDR_SHOT_BIND_SITE, Z63_PT_SDR_SHOT_BIND_WORD},
+        {Z63_PT_SDR_SHOT_ARG_SITE, Z63_PT_SDR_SHOT_ARG_WORD},
+        {Z63_PT_SDR_SHOT_READ_SITE, Z63_PT_SDR_SHOT_READ_WORD},
+        {Z63_PT_SDR_SHOT_COMBO_SITE, Z63_PT_SDR_SHOT_COMBO_WORD},
+        {Z63_PT_SDR_SHOT_MODE_SITE, Z63_PT_SDR_SHOT_MODE_WORD},
+        {Z63_PT_SDR_SHOT_KIND_SITE, Z63_PT_SDR_SHOT_KIND_WORD},
+        {Z63_PT_SDR_FMT_SITE, Z63_PT_SDR_FMT_WORD},
+        {Z63_PT_SDR_SYNC_PREP_SITE, Z63_PT_SDR_SYNC_PREP_WORD},
+        {Z63_PT_SDR_PARAM_INIT_SITE, Z63_PT_SDR_PARAM_INIT_WORD},
+        {Z63_PT_SDR_SYNC_DONE_SITE, Z63_PT_SDR_SYNC_DONE_WORD},
         {Z63_PT_SDR_DESC_COMBO_SITE,    Z63_PT_SDR_DESC_COMBO_WORD},
         {Z63_PT_SDR_DESC_MODE_SITE,     Z63_PT_SDR_DESC_MODE_WORD},
         {Z63_PT_SDR_DESC_CMP_SITE,      Z63_PT_SDR_DESC_CMP_WORD},
@@ -162,11 +185,9 @@ static int pt_sdr_preimage_hw(void)
         {Z63_PT_SDR_JOB_MODE_READ_SITE, Z63_PT_SDR_JOB_MODE_READ_WORD},
         {Z63_PT_SDR_JOB_MODE_CMP_SITE,  Z63_PT_SDR_JOB_MODE_CMP_WORD},
         {Z63_PT_SDR_JOB_MODE_BR_SITE,   Z63_PT_SDR_JOB_MODE_BR_WORD},
-        {Z63_PT_SDR_JOB_DISP_SITE,      Z63_PT_SDR_JOB_DISP_WORD},
         {Z63_PT_SDR_JOB_STAT_LD_SITE,   Z63_PT_SDR_JOB_STAT_LD_WORD},
         {Z63_PT_SDR_JOB_STAT_CMP_SITE,  Z63_PT_SDR_JOB_STAT_CMP_WORD},
         {Z63_PT_SDR_JOB_STAT_BR_SITE,   Z63_PT_SDR_JOB_STAT_BR_WORD},
-        {Z63_PT_SDR_JOB_COPY_SITE,      Z63_PT_SDR_JOB_COPY_WORD},
         {Z63_PT_SDR_WRK_LOOP_SITE,      Z63_PT_SDR_WRK_LOOP_WORD},
         {Z63_PT_SDR_WRK_A_SITE,         Z63_PT_SDR_WRK_A_WORD},
         {Z63_PT_SDR_WRK_B_SITE,         Z63_PT_SDR_WRK_B_WORD},
@@ -323,7 +344,7 @@ int fx_z63_photo_tools_routeb_preimage_ok(void)
 int fx_z63_photo_tools_sdr_wired(void)
 {
 #if defined(__aarch64__) && defined(FX_FREESTANDING)
-    return 1;
+    return pt_sdr_route_ok();
 #else
     return fx_test_z63_pt_sdr_wired() != 0;
 #endif
@@ -362,18 +383,33 @@ const uint8_t *fx_z63_photo_tools_xmp_packet(uint32_t *bytes, uint32_t *aspect)
     return fx_z63_pt_state.xmp_packet;
 }
 
-static int pt_sdr_heif_now(void)
+int pt_i_sdr_compressed(void)
 {
-    return fx_z63_pt_state.sdr_heif && !fx_z63_pt_state.raw_uncropped &&
+    const uint32_t quality = pt_i_setting_get(Z63_PT_KEY_QUALITY);
+    return quality == 0u || quality == 3u;
+}
+
+static int pt_sdr_heif_now(uint32_t combo)
+{
+    return (combo == 0u || combo == 3u) &&
            fx_z63_photo_tools_admitted() && fx_z63_photo_tools_sdr_wired() &&
            fx_z63_photo_tools_menu_preimage_ok() && fx_z63_photo_tools_sdr_preimage_ok() &&
+           pt_i_setting_get(Z63_PT_KEY_QUALITY) == combo &&
            pt_i_stock_area_valid(pt_i_setting_get(Z63_PT_KEY_IMAGE_AREA)) &&
            pt_i_setting_get(Z63_PT_KEY_TONE_MODE) == 0u &&
            fx_z63_photo_tools_release_mode() <= 2u &&
-           !fx_z63_photo_tools_record_busy();
+           !fx_z63_photo_tools_record_busy() && !fx_z63_pt_state.stop_pending &&
+           !fx_z63_pt_state.raw_uncropped;
 }
 
-uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx)
+void fx_z63_photo_tools_sdr_failed(uint32_t sequence)
+{
+    uint64_t expected = sequence;
+    if (sequence)
+        (void)atomic_compare_exchange_strong(&fx_z63_pt_state.sdr_arm, &expected, PT_SDR_FAILED);
+}
+
+static uint32_t pt_sdr_apply(void *ctx, uint32_t sequence)
 {
     if (!ctx)
         return FX_Z63_PHOTO_SDR_MODE_JPEG;
@@ -382,12 +418,15 @@ uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx)
     volatile uint32_t *mode = (volatile uint32_t *)(void *)(base + FX_Z63_PHOTO_CTX_MODE_OFFSET);
     const uint32_t stock = *mode;
     const uint32_t combo_value = *combo;
-    const int ready = pt_sdr_heif_now();
-    uint32_t effective = stock;
-    if (ready && (combo_value == 0u || combo_value == 3u) &&
-        (stock == FX_Z63_PHOTO_SDR_MODE_JPEG || stock == FX_Z63_PHOTO_SDR_MODE_HEIF)) {
-        effective = FX_Z63_PHOTO_SDR_MODE_HEIF;
+    uint64_t arm = fx_z63_pt_state.sdr_arm;
+    int ready = arm && arm != PT_SDR_FAILED && stock == FX_Z63_PHOTO_SDR_MODE_JPEG &&
+                pt_sdr_heif_now(combo_value);
+    /* A withdrawal or an error during the stock probes wins over this shot. */
+    if (ready) {
+        const uint64_t next = sequence ? sequence : arm;
+        ready = atomic_compare_exchange_strong(&fx_z63_pt_state.sdr_arm, &arm, next);
     }
+    const uint32_t effective = ready ? FX_Z63_PHOTO_SDR_MODE_HEIF : stock;
     atomic_fetch_add_explicit(&fx_z63_pt_state.diag_ctx_callbacks, 1u, memory_order_relaxed);
     atomic_store_explicit(&fx_z63_pt_state.diag_last_ctx_combo, combo_value, memory_order_relaxed);
     atomic_store_explicit(&fx_z63_pt_state.diag_last_ctx_mode, stock, memory_order_relaxed);
@@ -396,6 +435,23 @@ uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx)
     if (effective != stock)
         *mode = effective;
     return effective;
+}
+
+uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx)
+{
+    return pt_sdr_apply(ctx, 0u);
+}
+
+void fx_z63_photo_tools_sdr_apply_shot(void *ctx, const uint64_t *job)
+{
+    /* Only the freshly bound context, before either file or input is attached. */
+    if (!fx_z63_pt_state.sdr_arm || !ctx || !job ||
+        job[0x710/8] != (uintptr_t)ctx || job[0x600/8] || job[0x620/8]) return;
+    const uint32_t sequence = (uint32_t)job[0];
+    const uint32_t *shot = ctx;
+    if (!sequence || shot[0] || ((const uint8_t *)ctx)[0x71] || shot[0x2578/4] ||
+        !pt_i_stock_area_valid(shot[0x26c/4])) return;
+    (void)pt_sdr_apply(ctx, sequence);
 }
 
 const FxZ63ModuleService fx_z63_photo_tools_service = {

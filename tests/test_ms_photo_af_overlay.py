@@ -163,6 +163,7 @@ uint32_t fx_test_z63_pt_setting_set(uint32_t key, uint32_t value) {
     if (key == Z63_PT_KEY_IMAGE_AREA) g_pt_area = value;
     else if (key == Z63_PT_KEY_TONE_MODE) {
         ++tone_writes;
+        if (refuse_tone == 2 && !value) g_pt_tone = value; /* partial setter failure */
         if (refuse_tone) return 0u;
         g_pt_tone = value;
     }
@@ -631,6 +632,14 @@ static void test_photo_tools_and_nef(void) {
     fx_z63_photo_tools_tick();
     assert(g_pt_tone == 0u);
     pt->stop(); assert(g_pt_tone == 1u);
+    /* A failed write can change SDR before reporting failure. If its immediate
+     * rollback also fails, retain the original for the explicit RESTORE. */
+    refuse_tone = 2;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_INTEGRITY);
+    assert(g_pt_tone == 0u);
+    refuse_tone = 0;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_RESTORE, 0, 0, &rep) == FX_OK);
+    assert(g_pt_tone == 1u);
     g_pt_tone = 0u;
 
     /* SDR HEIF ctx mapping */
@@ -643,6 +652,9 @@ static void test_photo_tools_and_nef(void) {
 
     FxZ63PhotoToolsReport rpt = {FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_SDR_READY, FX_Z63_PHOTO_TOOLS_AREA_DX, 0u, 0u, 0u, 0u};
     g_pt_sdr_wired = 0;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_STATUS, 0, 0, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(!(st.flags & (FX_Z63_PT_F_SDR_WIRED | FX_Z63_PT_F_SDR_PREIMAGE | FX_Z63_PT_F_SDR_COMPRESSED)));
     assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_CAPABILITY);
     g_pt_sdr_wired = 1;
     rpt.flags = FX_Z63_PT_R_SDR_HEIF;
@@ -650,14 +662,86 @@ static void test_photo_tools_and_nef(void) {
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
     rpt.flags |= FX_Z63_PT_R_SDR_READY;
     assert(svc_call(&fx_z63_photo_tools_service, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
-    *combo = 0u; *mode = 0u;
+    g_quality = *combo = 0u; *mode = 0u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
-    *combo = 3u; *mode = 0u;
+    g_quality = *combo = 3u; *mode = 0u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u && *mode == 1u);
     *combo = 1u; *mode = 0u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && *mode == 0u); /* combo 1 untouched */
     *combo = 0u; *mode = 2u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 2u && *mode == 2u); /* mode 2 untouched */
+
+    /* A rejected replacement report must not leave the previous HEIF arm live. */
+    *combo = 3u; *mode = 0u;
+    rpt.flags |= FX_Z63_PT_R_RAW_UNCROPPED;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) != FX_OK);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && !*mode);
+    rpt.flags &= ~FX_Z63_PT_R_RAW_UNCROPPED;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    /* A JPEG request disarms the hook even before the next REPORT. */
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u && !*mode);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+
+    /* The second stock builder must finish on this job before planning files. */
+    uint64_t job[228] = {7u};
+    uint32_t shot[0x2580 / 4] = {0};
+    shot[0x26c/4] = FX_Z63_PHOTO_TOOLS_AREA_DX;
+    shot[0x294/4] = 3u;
+    fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(!shot[0x2fc/4]);
+    job[0x710/8] = (uintptr_t)shot;
+    job[0x600/8] = 1u;
+    fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(!shot[0x2fc/4]);
+    job[0x600/8] = 0u; job[0x620/8] = 1u;
+    fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(!shot[0x2fc/4]);
+    job[0x620/8] = 0u;
+    job[0] = 0u;
+    fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(!shot[0x2fc/4]);
+    job[0] = 7u;
+    shot[0x2578/4] = 0x11u;
+    fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(!shot[0x2fc/4]);
+    shot[0x2578/4] = 0u;
+    fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(shot[0x2fc/4] == 1u && shot[0x294/4] == 3u);
+    fx_z63_photo_tools_sdr_failed(6u); /* late failure from another shot */
+    *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u);
+    fx_z63_photo_tools_sdr_failed(7u);
+    *mode = 0u;
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_STATUS, 0, 0, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(st.flags & FX_Z63_PT_F_SDR_FAILED);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_CAPABILITY);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_OK);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    fx_z63_photo_tools_sdr_failed(7u); /* old selection, same job */
+    assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 1u);
+    shot[0x2fc/4] = 0u;
+    g_quality = 1u;
+    g_pt_tone = 1u;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_WRITE_TONE, &rq, sizeof(rq), &rep) == FX_CAPABILITY);
+    assert(g_pt_tone == 1u);
+    g_pt_tone = 0u;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_STATUS, 0, 0, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(!(st.flags & FX_Z63_PT_F_SDR_COMPRESSED));
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_CAPABILITY);
+    g_quality = 0u;
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_STATUS, 0, 0, &rep) == FX_OK);
+    memcpy(&st, rep.data, sizeof(st));
+    assert(st.flags & FX_Z63_PT_F_SDR_COMPRESSED);
+    assert(svc_call(pt, &own, FX_Z63_PHOTO_TOOLS_REPORT, &rpt, sizeof(rpt), &rep) == FX_OK);
+    fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(!shot[0x2fc/4]); /* stale combo */
+    shot[0x294/4] = 0u;
+    fx_z63_photo_tools_sdr_apply_shot(shot, job);
+    assert(shot[0x2fc/4] == 1u && !shot[0x294/4]);
 
     /* R3D NE compatibility for 0x408bc518: legal stub + non-zero cave stays HEIF! */
     g_mock_nam_word = Z63_PT_R3D_NE_NAMING_WORD;
@@ -690,7 +774,7 @@ static void test_photo_tools_and_nef(void) {
     g_mock_set_word = Z63_PT_MENU_SET_WORD;
 
     /* HLG, C30, and recording fall back to JPEG */
-    g_pt_tone = 1u; *combo = 0u; *mode = 0u;
+    g_pt_tone = 1u; g_quality = *combo = 3u; *mode = 0u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
     g_pt_tone = 0u; g_pt_drive = 1u; g_pt_release = 3u;
     assert(fx_z63_photo_tools_sdr_apply_ctx(ctx_words) == 0u);
@@ -1087,6 +1171,10 @@ class PhotoAndAfOverlayTests(unittest.TestCase):
                     'fx_z63_photo_lenr_should_run',
                     'fx_z63_photo_tools_service',
                     'fx_z63_photo_sdr_ctx_gate',
+                    'fx_z63_photo_sdr_shot_gate',
+                    'fx_z63_photo_sdr_sync_gate',
+                    'fx_z63_photo_sdr_copy_gate',
+                    'fx_z63_photo_tools_sdr_apply_shot',
                     'fx_z63_photo_tools_sdr_apply_ctx',
                     'fx_z63_photo_routeb_lv_gate',
                     'fx_z63_photo_routeb_af_gate',

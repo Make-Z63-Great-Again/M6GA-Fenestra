@@ -31,6 +31,51 @@ fx_z63_photo_sdr_ctx_gate:
     PIE_JUMP Z63_PT_SDR_STOCK_CTX
 .size fx_z63_photo_sdr_ctx_gate, .-fx_z63_photo_sdr_ctx_gate
 
+/* This builder writes the mode after computing dimensions. Wait for success. */
+.p2align 2
+.global fx_z63_photo_sdr_shot_gate
+.type fx_z63_photo_sdr_shot_gate,%function
+fx_z63_photo_sdr_shot_gate:
+    stp x1, x30, [sp, #-16]!
+    ldr x16, 2f
+    blr x16
+    cmp w0, #1
+    b.ne 1f
+    ldr x0, [sp]
+    mov x1, x19
+    bl fx_z63_photo_tools_sdr_apply_shot
+    mov w0, #1
+1:  ldp x1, x30, [sp], #16
+    ret
+    .balign 8
+2:  .quad Z63_PT_SDR_STOCK_SHOT
+.size fx_z63_photo_sdr_shot_gate, .-fx_z63_photo_sdr_shot_gate
+
+/* The stock synchronous calls return a boolean. On failure only, pass the
+ * sequence from the caller's job to the Port. Never touch the request. */
+.macro SDR_RESULT name, target
+.p2align 2
+.global \name
+.type \name,%function
+\name:
+    ldr w16, [x19]
+    stp x16, x30, [sp, #-16]!
+    ldr x16, 2f
+    blr x16
+    cbnz w0, 1f
+    ldr w0, [sp]
+    bl fx_z63_photo_tools_sdr_failed
+    mov w0, wzr
+1:  ldp x16, x30, [sp], #16
+    ret
+    .balign 8
+2:  .quad \target
+.size \name, .-\name
+.endm
+
+SDR_RESULT fx_z63_photo_sdr_sync_gate, Z63_PT_SDR_STOCK_SYNC
+SDR_RESULT fx_z63_photo_sdr_copy_gate, Z63_PT_SDR_STOCK_COPY
+
 /* Route B production gates (pass-through PIE_JUMP when Route B is compiled out). */
 .p2align 2
 .global fx_z63_photo_routeb_lv_gate

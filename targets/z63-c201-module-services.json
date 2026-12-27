@@ -840,6 +840,24 @@
       "symbol": "fx_z63_photo_sdr_ctx_gate"
     },
     {
+      "site": "0x40f78474",
+      "before": "0x97fcc7d9",
+      "link": true,
+      "symbol": "fx_z63_photo_sdr_shot_gate"
+    },
+    {
+      "site": "0x40e941dc",
+      "before": "0x97ff2e42",
+      "link": true,
+      "symbol": "fx_z63_photo_sdr_sync_gate"
+    },
+    {
+      "site": "0x40e9421c",
+      "before": "0x97ff2f35",
+      "link": true,
+      "symbol": "fx_z63_photo_sdr_copy_gate"
+    },
+    {
       "site": "0x411272d0",
       "before": "0x941450bc",
       "link": true,

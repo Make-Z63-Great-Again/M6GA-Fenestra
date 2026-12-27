@@ -1,68 +1,69 @@
-# Z6III C2.01 SDR HEIF camera bring-up
+# Z6III C2.01 SDR HEIF on Alpha 5
 
-This document records the physical-camera acceptance path for the SDR-J and
-SDR HEIF route. Host fixture and QEMU cold-boot evidence exist for the current
-source. Physical-camera acceptance remains pending and must follow the
-checklist in `z63-item51-sdr-heif-realcam.md`.
+The previous camera retest reported a stuck SDR-J selection. The plugin also
+records a failed HEIF capture. Neither record contains a trace tying a specific
+failed frame to a particular builder or writer. The older menu fix commits SDR
+on selection. The previous capture hook only covered snapshot conversion.
 
-## Hooks installed
+## Where the format changes
 
-- `0x41051CDC` (`BL 0x410520B0`, stock word `0x940000F5`) is replaced with a
-  Port wrapper. The wrapper preserves the stock context-copy arguments,
-  calls `fx_z63_photo_tools_sdr_apply_ctx(ctx=x19)` and then continues the
-  original context-copy call.
-- The helper reads `ctx+0x294` (combo) and `ctx+0x2FC` (mode). When the
-  master switch, `photo_tools`, wired flag, stock instruction preimages,
-  ordinary still mode, SDR tone (`0x07000593 == 0`), stock crop and
-  `sdr_heif` state all pass, it maps only stock JPEG mode `0` (combo `0` or
-  `3`) to HEIF mode `1` at `ctx+0x2FC`.
-- The context-copy wrapper does not write tone. The SDR-J menu entry commits
-  `0x07000593 = 0` through `fx_z63_photo_tools_select_sdr` before opening the
-  SDR format page, so the stock HEIF path is selected without switching to HLG.
-- Downstream stock reads remain untouched and preimage-gated: descriptor
-  `0x41040380/0x410403B4/0x410403BC`, admission and capacity reads,
-  DCF plan `0x40E818F8/0x40E818FC/0x40E81900`, naming
-  `0x408BC518/0x408BC558/0x442763D0`, container dispatch `0x40E91E44`,
-  encode job `0x40E94108/0x40E9410C/0x40E94110`, worker/encoder submit, and
-  BMFF writer `0x406F77E0/0x406F7804`.
-- `fx_z63_photo_tools_sdr_heif_wired()` is `1` on AArch64. Any mismatched
-  route word or pinned instruction still closes the route/menu and returns
-  the stock mode, which is stock JPEG when the gate fails.
+The original still builder at `0x40EAA3D8` writes its own quality combination
+and mode at `0x40EAACF8` and `0x40EAAEB0`. Its dimension call precedes the mode
+store. It can therefore produce JPEG without visiting the snapshot hook. The
+first downstream mode check in this caller is at `0x40F78568`. The Port now
+checks four installed BL routes and their stock instruction preimages.
 
-## Menu entry and camera test
+| Call site | Stock target | Port action |
+| --- | --- | --- |
+| `0x41051CDC` | `0x410520B0` | Check the loaded snapshot, then continue the stock dimension call with both arguments intact. |
+| `0x40F78474` | `0x40EAA3D8` | Let the builder finish. Require success, the same bound context and a fresh numbered job with no attached primary or file. |
+| `0x40E941DC` | `0x40E5FAE4` | Call the synchronous encoder once and observe its boolean return. |
+| `0x40E9421C` | `0x40E5FEF0` | Call stock stream copy once and observe its boolean return. |
 
-1. Enable the Extensions master switch and the `photo_tools` feature.
-2. Open photo shooting > tone mode (page 45). The SDR row is labelled
-   `SDR-H` or `SDR-J`; open it to reach the SDR format child page `0x700D`.
-3. Choose `HEIF`; the child page marks `✓ HEIF` and the tone row shows
-   `SDR-H`. Return and shoot an ordinary still.
-4. Check the card: expect a `.HIF` file, HEIF DCF type, 10-bit SDR output
-   (not HLG). Re-open the menu, choose `JPEG`, and confirm the next still is
-   stock `.JPG`.
-5. Also test the stock JPEG+RAW combo if available; the intended override
-   applies to stock combo `0` or `3` only. HLG and RAW modes must remain
-   stock.
+Only JPEG mode zero can change to one, in the local context. The selected
+quality must agree with the captured combination. Only 3 (compressed) and 0
+(NEF plus compressed) qualify. The job, snapshot, RAW settings, filenames,
+writer arguments and queue remain stock. A late shared request cannot establish
+ownership. The Port neither queues one nor holds any request pointer.
 
-## Still unproven on hardware
+The status and report remain 24 bytes each on `camera.photo.tools` v2. Core ABI
+3 is unchanged. The WLM requires the new `SDR_COMPRESSED` status bit and the
+existing permission, wiring and preimage checks. The native Tone mode row
+requests SDR for either format. Only a confirmed report can arm HEIF. A failed
+tone update is read back and rolled back, with a later RESTORE if necessary.
+Switching to JPEG disarms before the next report. Stock HLG and RAW-only cancel
+the choice. Recording, high-speed release and full-frame RAW preservation pause it.
 
-- Whether job-param `+0x18` is initialized to `1` on the HEIF path and is
-  sufficient for the encoder descriptor (the stock initializer is pinned
-  but not proven equal to `ctx+0x2FC`).
-- Whether the encoder and BMFF writer accept the forced SDR+HEIF state and
-  emit valid 10-bit SDR pixels, correct colour tags and DCF `.HIF` naming.
-- Whether any capture path reads the snapshot mode before `0x41051CDC` or
-  otherwise bypasses the context-copy hook.
+The Port retains only the latest converted job's sequence. A matching failure
+atomically blocks new overrides and sets `SDR_FAILED`. The WLM withdraws HEIF
+on its next status poll. The original return and cleanup path are preserved.
+Late failures from superseded shots, unnumbered snapshot-only work and card or
+writer failures cannot be attributed by this mechanism. The stock caller sets
+its completion byte even after a copy error. It does not prove a saved file.
+There is no retry or attempt to rewrite an in-flight frame as JPEG.
 
-## Likely failure signs and recovery
+## Repeatable host evidence
 
-- No SDR menu/row or selecting HEIF immediately bounces: the gate or
-  preimage failed; choose JPEG or disable `photo_tools`/the Extensions master
-  switch. If the Port fails installation, the camera stays on stock routes.
-- A `.HIF` is missing or has a `.JPG` name: the hook did not run or DCF/naming
-  rejected the state; switch the menu back to JPEG and replace the Port with
-  the previous known-good `P_236BBD.BIN` backup.
-- Black frame, encode failure, camera freeze or shutdown: turn the power off,
-  remove the modified card, and boot with the previous card backup or the
-  stock `P_236BBD.BIN` (or remove `A:\FENESTRA\PORTS\P_236BBD.BIN`). Do not
-  write Flash/NVM while recovering; use the camera's normal menu to set
-  Tone mode back to SDR/JPEG on stock firmware.
+Set `FENESTRA_Z63_ORIGINAL` to a local read-only C2.01 image. With LLVM and
+Unicorn installed, run `python -B -m unittest -v tests.test_ms_photo_af_overlay tests.test_photo_sdr_stock`.
+The replay uses the feature's AArch64 gates and C helpers with host service
+stubs. It models the installed branches in memory, with no full Port build.
+
+- The still builder reads the effective quality vector separately from the
+  configured quality. A mismatch or builder failure leaves mode zero intact.
+- The DCF planner reads the combination and mode at offsets `0x28` and `0x90`
+  relative to `ctx + 0x26C`. Replaying stock naming and container dispatch
+  yields JPG/type 0/job 0 or HIF/type 1/job 3. Paired NEF retains type 2/job 1.
+  RAW-only plans only NEF. The stock descriptor format changes from 0 to 3.
+- Mode one selects the synchronous call. The initializer receives `param + 8`
+  and writes 1 at offset `0x10`, yielding `param + 0x18`. The descriptor reads
+  this as a flag. This is an initialized constant, independent of the mode word.
+- Injected codec failure skips copy. Injected copy failure revokes the next
+  override. A stock HLG failure does not claim an SDR shot. A separate BMFF
+  window passes a synthetic pointer and byte count to the item writer after
+  successful initialization and skips the call on initialization failure.
+
+The fixture supplies settings, memory, RTOS results, capacity estimates and
+codec results. It does not run the sensor, hardware encoder, all tasks end to
+end, or card I/O. Check the installed build and actual files using
+[the camera checklist](z63-item51-sdr-heif-realcam.md) before release.
