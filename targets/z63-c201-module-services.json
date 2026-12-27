@@ -936,6 +936,48 @@
       "symbol": "fx_z63_view_assist_curves_gate"
     },
     {
+      "site": "0x402f844c",
+      "before": "0x9400033d",
+      "link": true,
+      "symbol": "fx_log_value1"
+    },
+    {
+      "site": "0x402f87dc",
+      "before": "0x940002c7",
+      "link": true,
+      "symbol": "fx_log_value2"
+    },
+    {
+      "site": "0x40329cb4",
+      "before": "0x94003f6b",
+      "link": true,
+      "symbol": "fx_log_index"
+    },
+    {
+      "site": "0x40336db4",
+      "before": "0x94000b2b",
+      "link": true,
+      "symbol": "fx_log_index"
+    },
+    {
+      "site": "0x40336f3c",
+      "before": "0x94000ac9",
+      "link": true,
+      "symbol": "fx_log_index"
+    },
+    {
+      "site": "0x4034eaec",
+      "before": "0x97ffabdd",
+      "link": true,
+      "symbol": "fx_log_index"
+    },
+    {
+      "site": "0x404310a8",
+      "before": "0x14000040",
+      "link": false,
+      "symbol": "fx_log_lv"
+    },
+    {
       "site": "0x4059037c",
       "before": "0x97f9d8d3",
       "link": true,

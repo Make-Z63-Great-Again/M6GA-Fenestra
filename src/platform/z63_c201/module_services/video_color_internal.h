@@ -26,6 +26,22 @@ void vc_i_log_io_reset(void);
 /* View Assist, photo_log cache & pipeline internal helpers (owned by video_color_pipe.c) */
 uint32_t vc_i_va_active_get(void);
 int vc_i_log_format_active(uint32_t file_type);
+
+typedef struct {
+    uint16_t flags, pad;
+    uint32_t bytes;
+    uint64_t reserved;
+    const unsigned char *data;
+} VcLogIndex;
+typedef struct {
+    const unsigned char *data;
+    uint32_t bytes;
+} VcLogValue;
+
+uint32_t fx_log_fill(void);
+void fx_log_index(const uint32_t *id, VcLogIndex *out);
+void fx_log_value(const uint32_t *obj, uint32_t kind, VcLogValue *out);
+
 int vc_i_log_hooks_ready(void);
 int vc_i_live_log_detect(void);
 uint32_t vc_i_live_log_type(void);
