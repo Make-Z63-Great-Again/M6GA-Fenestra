@@ -5,6 +5,7 @@
  * Zero .data.rel.ro: all state lives in zero-initialized .bss and runtime
  * callback/profile structs are constructed on the stack. */
 #include "monitor_native_pages.h"
+#include "../z63_features.h"
 #include "fenestra_memory.h"
 #include <stdatomic.h>
 
@@ -40,6 +41,20 @@ typedef struct {
 
 /* Pure zero-initialized .bss (no absolute pointer relocations). */
 static FxZ63MonitorNativeState s_mon;
+
+/* The stock cursor uses an unknown row's group as a header and cursor-cache index. */
+int32_t fx_z63_monitor_group_lookup(const void *table, uint32_t count, uint32_t stride,
+                                   uint32_t field, uint32_t width, const uint32_t *key,
+                                   int32_t fallback) {
+    typedef int32_t (*Lookup)(const void *, uint32_t, uint32_t, uint32_t, uint32_t,
+                              const uint32_t *, int32_t);
+    if (key && count == FX_Z63_MONITOR_STOCK_ROWS && width == sizeof(*key) &&
+        *key - Z63_ROW_M2_BASE < Z63_MENU2_SLOTS) {
+        const FxNativeRow *rows = (const FxNativeRow *)(uintptr_t)Z63_MNP_MONITOR_ROWS_ADDR;
+        key = &rows[FX_Z63_MONITOR_STOCK_ROWS - 1u].word[6];
+    }
+    return ((Lookup)(uintptr_t)Z63_MNP_GROUP_LOOKUP)(table, count, stride, field, width, key, fallback);
+}
 
 static uint32_t mnp_noop(void *context) {
     (void)context;

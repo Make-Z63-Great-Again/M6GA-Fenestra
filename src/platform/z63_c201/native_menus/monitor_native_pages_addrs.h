@@ -25,6 +25,11 @@
 #define Z63_MNP_MONITOR_ROW29_EVENTS    UINT64_C(0x43b827e8)
 #define Z63_MNP_MONITOR_ROW88_EVENTS    UINT64_C(0x43b8ca08)
 
+/* The final Custom Settings group starts at physical row 75 (zero-based). */
+#define Z63_MNP_GROUP_LOOKUP            UINT64_C(0x403fed44)
+#define Z63_MNP_LAST_GROUP              6u
+#define Z63_MNP_LAST_GROUP_FIRST        75u
+
 /* Common native UI addresses (verified in EG firmware). */
 #define Z63_MNP_NAV_EVENTS_ADDR         UINT64_C(0x43e5c558)
 #define Z63_MNP_PAGE_CLOSE_CB           UINT64_C(0x403c32c8)
