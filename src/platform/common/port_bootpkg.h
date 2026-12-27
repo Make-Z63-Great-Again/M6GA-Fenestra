@@ -11,6 +11,7 @@
 #define FX_BOOTPKG_MAX_ENTRIES       64u
 #define FX_BOOTPKG_MAX_BYTES         (4u * 1024u * 1024u)
 #define FX_BOOTPKG_FLAG_MENU_CACHE   4u
+#define FX_BOOTPKG_FLAG_FONT         8u
 #define FX_BOOTPKG_MENU_HEADER_BYTES 24u
 
 typedef struct {
@@ -24,11 +25,12 @@ typedef struct {
     uint8_t sha256[32];
 } FxBootPkgEntry;
 
-typedef struct {
+typedef struct FxBootPkg {
     uint8_t *raw;
     uint32_t raw_bytes, raw_offset;
     /* A nonzero window owns one sequential reader and at most one live batch. */
     uint32_t window, position, buffered, consumed;
+    uint32_t read_bytes, reads;
     uint8_t *bounce_raw;
     int32_t fd;
     FxFileObserver observer;
@@ -37,6 +39,7 @@ typedef struct {
     uint32_t flags;
     uint32_t menu_offset;
     uint32_t menu_bytes;
+    uint32_t asset_offset, asset_bytes;
     uint8_t identity[32];
     FxBootPkgEntry entries[FX_BOOTPKG_MAX_ENTRIES];
 } FxBootPkg;
@@ -63,7 +66,7 @@ FxResult fx_port_bootpkg_preflight(const FxBootPkg *pkg, uint32_t index,
 /* Populate a memory-backed FxModuleDirectory returning entry bytes from pkg->raw. */
 void fx_port_bootpkg_mem_io(const FxBootPkg *pkg, FxModuleDirectory *io);
 
-/* Read root BOOTPKG.BIN or the legacy module-directory copy using a 32 KiB 512 B-aligned heap
+/* Read root BOOTPKG.BIN or the legacy module-directory copy using a 32-64 KiB 512 B-aligned heap
  * bounce buffer. On error, free temporary buffers and zero *out. Never fall back
  * to directory enumeration after FX_INTERRUPTED or FX_CLOSE. */
 FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
@@ -72,6 +75,7 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
 /* Do not advance while any worker still reads the current window. Finish closes
  * the reader without invalidating the last window, including on cancellation. */
 FxResult fx_port_bootpkg_advance(FxBootPkg *pkg, uint32_t index);
+FxResult fx_port_bootpkg_read_asset(FxBootPkg *pkg, uint8_t *out, uint32_t bytes);
 FxResult fx_port_bootpkg_finish(FxBootPkg *pkg);
 
 /* Free pkg->raw (if allocated by fx_port_bootpkg_load) and zero *pkg. */

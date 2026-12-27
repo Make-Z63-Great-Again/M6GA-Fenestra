@@ -30,7 +30,7 @@ static int32_t mock_open(const char *p, unsigned f, unsigned a) {
 static unsigned mock_close(int32_t fd) { ++closes; return close_error; }
 static unsigned mock_read(int32_t fd, void *dst, unsigned n, unsigned *got) {
     ++reads;
-    assert(n <= 32768 && pos <= file_bytes);
+    assert(n <= ((pkg[32]&8) && pos && alloc_limit>65536 ? 65536 : 32768) && pos <= file_bytes);
     if (short_read && n > short_read) n = short_read;
     if (n > file_bytes - pos) n = file_bytes - pos;
     memcpy(dst, pkg + pos, n); pos += n; *got = n;
@@ -135,6 +135,38 @@ int main(void) {
     assert(open_count == before + 1 && out.position == 640+24004*3+24001 && !hashed);
     assert(fx_port_bootpkg_finish(&out)==FX_OK);
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
+    /* The trailing asset is not a module and never overwrites a live worker window. */
+    uint32_t size = 1024, at = sizeof(pkg)-size-32;
+    pkg[32] = 4|8; memcpy(pkg+124,&size,4);
+    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_BOUNDS); /* overlaps menu */
+    menu = at-24; memcpy(pkg+116,&menu,4); memcpy(pkg+menu,"FXMC01",6);
+    memset(pkg+at,42,size); fx_sha256(pkg+at,size,pkg+at+size);
+    unsigned char font[1024]; before=open_count;
+    assert(fx_port_bootpkg_parse(pkg,sizeof(pkg),pkg+40,&out)==FX_OK);
+    assert(fx_port_bootpkg_read_asset(&out,font,size-1)==FX_ARGUMENT);
+    assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_OK && !memcmp(font,pkg+at,size));
+    assert(open_count==before);
+    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK && out.count==4);
+    assert(fx_port_bootpkg_advance(&out,3)==FX_OK);
+    assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_OK);
+    assert(!memcmp(font,pkg+at,size) && fx_port_bootpkg_entry_data(&out,3,NULL)[0]==13);
+    fx_port_bootpkg_release(&out); assert(!allocs && open_count==before+1 && open_count==closes);
+    alloc_limit=UINT32_MAX; short_read=0; reads=0;
+    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
+    assert(fx_port_bootpkg_advance(&out,3)==FX_OK);
+    assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_OK && reads==3);
+    assert(peak_request>=65536 && !memcmp(font,pkg+at,size));
+    fx_port_bootpkg_release(&out);
+    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
+    cancel_at=polls+1;
+    assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_INTERRUPTED);
+    cancel_at=UINT32_MAX;
+    fx_port_bootpkg_release(&out);
+    pkg[at]++;
+    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
+    assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_INTEGRITY);
+    fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
+    pkg[32]=4; memset(pkg+124,0,4);
     short_read = 0; reads = 0;
     assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK && reads==1);
     for (uint32_t i=0; i<4; ++i) {
@@ -162,6 +194,32 @@ int main(void) {
 
 
 class BootPackageTests(unittest.TestCase):
+    def test_font_trailer(self):
+        import hashlib, runpy, struct
+        build = runpy.run_path(str(ROOT / 'tools/make-boot-package.py'))['build']
+        args = ([('test', bytes(800))], bytes(32))
+        old, _ = build(*args)
+        font = b'hif' + bytes([1]) + bytes(128)
+        new, _ = build(*args, font=font)
+        self.assertEqual(new[128:len(old)], old[128:])
+        self.assertEqual(new[len(old):], font + hashlib.sha256(font).digest())
+        self.assertEqual(struct.unpack_from('<I', new, 124)[0], len(font))
+        self.assertEqual(new[32], 8)
+        with self.assertRaises(ValueError):
+            build(*args, font=bytes(80))
+        read = runpy.run_path(str(ROOT / 'tools/menu-lint.py'))['package_font']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'BOOTPKG.BIN'
+            (path.parent / 'FONTS').mkdir()
+            (path.parent / 'FONTS/ZH_CN.HIF').write_bytes(b'legacy')
+            path.write_bytes(old)
+            self.assertEqual(read(path.parent), b'legacy')
+            path.write_bytes(new)
+            self.assertEqual(read(path.parent), font)
+            path.write_bytes(new[:-1] + bytes([new[-1] ^ 1]))
+            with self.assertRaises(ValueError):
+                read(path.parent)
+
     def test_container_and_wlm_target_different_identities(self):
         loader = (ROOT / 'src/platform/common/port_loader.c').read_text(encoding='utf8')
         self.assertIn('fx_port_bootpkg_load(&bootpkg, platform->identity,', loader)

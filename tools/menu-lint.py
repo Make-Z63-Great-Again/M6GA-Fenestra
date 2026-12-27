@@ -1,10 +1,23 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import argparse, json, re, struct, sys
+import argparse, hashlib, json, re, struct, sys
 from pathlib import Path
 
+def package_font(package: Path) -> bytes:
+    path = package / "BOOTPKG.BIN"
+    if path.is_file():
+        data = path.read_bytes()
+        if len(data) >= 128 and data[:8] == b"FXBPKG01" and data[32] & 8:
+            size = struct.unpack_from("<I", data, 124)[0]
+            font = data[-32-size:-32]
+            if (not 52 <= size <= len(data) - 160 or struct.unpack_from("<I", data, 28)[0] != len(data)
+                    or hashlib.sha256(font).digest() != data[-32:]):
+                raise ValueError(f"{path}: invalid font trailer")
+            return font
+    return (package / "FONTS" / "ZH_CN.HIF").read_bytes()
+
 def hif_cmap(path: Path) -> set[int]:
-    data = path.read_bytes()
+    data = package_font(path) if path.is_dir() else path.read_bytes()
     if data[:4] != b"hif\x01": raise ValueError(f"{path}: invalid HIF")
     flags = data[7]
     cmap = struct.unpack_from("<I", data, 0x28)[0]
@@ -30,7 +43,7 @@ def main() -> int:
     parser.add_argument("--hif", type=Path)
     parser.add_argument("--max-px", type=int, default=936)
     args = parser.parse_args()
-    hif = args.hif or args.package / "FONTS" / "ZH_CN.HIF"
+    hif = args.hif or args.package
     cmap = hif_cmap(hif)
     errors = []
     menus = [

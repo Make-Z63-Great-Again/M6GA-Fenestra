@@ -1,6 +1,7 @@
 #include "port_bootpkg.h"
 #include "fenestra_memory.h"
 #include "fenestra_module.h"
+#include "fenestra_sha256.h"
 #include "port_card_dma.h"
 #ifndef FX_BOOTPKG_HOST_TEST
 #include "port_state.h"
@@ -73,6 +74,12 @@ static FxResult check_header(const uint8_t *hdr, uint32_t avail_bytes,
     out->flags = flags;
     out->menu_offset = rd_u32(hdr + 116u);
     out->menu_bytes = rd_u32(hdr + 120u);
+    if (flags & FX_BOOTPKG_FLAG_FONT) {
+        uint32_t size = rd_u32(hdr + 124u);
+        if (size < 52u || size > total_bytes - 32u) return FX_BOUNDS;
+        out->asset_offset = total_bytes - 32u - size;
+        out->asset_bytes = size;
+    }
     memcpy(out->identity, identity, 32u);
     *total = total_bytes;
     return FX_OK;
@@ -83,6 +90,7 @@ static FxResult parse_entries(const uint8_t *raw, uint32_t total_bytes, FxBootPk
     uint32_t data_start = FX_BOOTPKG_HEADER_BYTES + count * FX_BOOTPKG_ENTRY_BYTES;
     FxBootPkgEntry *entries = out->entries;
     uint32_t max_end = data_start;
+    if (out->asset_bytes) total_bytes = out->asset_offset;
     for (uint32_t i = 0u; i < count; ++i) {
         if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
         const uint8_t *rec = raw + FX_BOOTPKG_HEADER_BYTES + i * FX_BOOTPKG_ENTRY_BYTES;
@@ -314,6 +322,7 @@ void fx_port_card_dir_io(FxPortCardDir *dir, FxModuleDirectory *io) {
 
 /* Each window stays immutable until its workers finish staging. */
 #define READ_BYTES 32768u
+#define BULK_BYTES 65536u
 #define SNAPSHOT_BYTES (64u * 1024u)
 
 static FxResult pkg_open(FxBootPkg *p) {
@@ -342,16 +351,26 @@ static FxResult pkg_close(FxBootPkg *p) {
     return closed ? FX_CLOSE : FX_OK;
 }
 
+static uint8_t *aligned_buffer(FxBootPkg *p) {
+    return (uint8_t *)(((uintptr_t)p->bounce_raw + 511u) & ~(uintptr_t)511u);
+}
+
 static FxResult pkg_read(FxBootPkg *p, uint8_t *dst, uint32_t size, int eof) {
-    uint8_t *bounce = (uint8_t *)(((uintptr_t)p->bounce_raw + 511u) & ~(uintptr_t)511u);
     /* Keep the unread tail across header, table, padding and worker windows. */
     for (uint32_t calls = 0u; size || eof; ) {
         if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
         if (p->consumed == p->buffered) {
             if (++calls > FX_READ_CALL_LIMIT * 64u) return FX_IO;
+            /* Upgrade only after draining the prefix, keeping the small buffer on low memory. */
+            if (p->window && p->asset_bytes && !p->read_bytes) {
+                uint8_t *bulk = fx_port_allocate(BULK_BYTES + 511u);
+                p->read_bytes = bulk ? BULK_BYTES : READ_BYTES;
+                if (bulk) { fx_port_release(p->bounce_raw); p->bounce_raw = bulk; }
+            }
             p->consumed = 0u;
+            ++p->reads;
             uint32_t error = fx_port_card_read_aligned(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
-                                                        p->fd, bounce, READ_BYTES, &p->buffered);
+                p->fd, aligned_buffer(p), p->read_bytes ? p->read_bytes : READ_BYTES, &p->buffered);
             if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
             if (error) return FX_IO;
             if (!p->buffered) return size ? FX_BOUNDS : FX_OK;
@@ -359,13 +378,34 @@ static FxResult pkg_read(FxBootPkg *p, uint8_t *dst, uint32_t size, int eof) {
         if (!size) return FX_BOUNDS;
         uint32_t n = p->buffered - p->consumed;
         if (n > size) n = size;
-        memcpy(dst, bounce + p->consumed, n);
-        dst += n;
+        if (dst) {
+            memcpy(dst, aligned_buffer(p) + p->consumed, n);
+            dst += n;
+        }
         size -= n;
         p->consumed += n;
         p->position += n;
     }
     return FX_OK;
+}
+
+/* Drain padding and optional menu data without touching the last worker window. */
+FxResult fx_port_bootpkg_read_asset(FxBootPkg *p, uint8_t *dst, uint32_t bytes) {
+    if (!p || !dst || !bytes || bytes != p->asset_bytes || !p->raw) return FX_ARGUMENT;
+    if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
+    uint8_t expected[32], actual[32];
+    if (p->window) {
+        if (!p->bounce_raw || p->fd < 0 || p->position > p->asset_offset) return FX_STATE;
+        FxResult r = pkg_read(p, 0, p->asset_offset - p->position, 0);
+        if (r == FX_OK) r = pkg_read(p, dst, bytes, 0);
+        if (r == FX_OK) r = pkg_read(p, expected, sizeof(expected), 0);
+        if (r != FX_OK) return r;
+    } else {
+        memcpy(dst, p->raw + p->asset_offset, bytes);
+        memcpy(expected, p->raw + p->asset_offset + bytes, sizeof(expected));
+    }
+    fx_sha256(dst, bytes, actual);
+    return memcmp(actual, expected, sizeof(actual)) ? FX_INTEGRITY : FX_OK;
 }
 
 static FxResult start_stream(FxBootPkg *p, uint8_t *prefix, uint32_t total) {

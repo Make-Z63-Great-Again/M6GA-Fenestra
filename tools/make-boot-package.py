@@ -1,4 +1,4 @@
-"""Build the Fenestra boot package: all .wlm files concatenated into one read.
+"""Build the Fenestra boot package from .wlm files and an optional Chinese font.
 
 The package is only a cache. Each entry is the byte-exact source .wlm, so the
 camera-side loader verifies the same embedded body SHA-256 it checks when it
@@ -6,7 +6,7 @@ loads a single file, and falls back to per-file loading whenever the package
 does not match what is on the card.
 
 Usage: python -B tools/make-boot-package.py --dir <FENESTRA dir> [--first a,b]
-       [--identity <64-hex> | --port <P_*.BIN>]
+       [--identity <64-hex> | --port <P_*.BIN>] [--font <ZH_CN.HIF>]
 """
 import argparse
 import hashlib
@@ -25,6 +25,7 @@ ENTRY = 128
 NAME = 32
 FLAG_MTIME = 1
 FLAG_MENU_CACHE = 4
+FLAG_FONT = 8
 MENU_FLAG_HAS_MENU = 1
 MENU_FLAG_ALWAYS_KEEP = 2
 MTIME_NONE = 0
@@ -153,7 +154,7 @@ def port_identity(port_path):
     return data[16:48]
 
 
-def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None):
+def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None, font=None):
     """Return (bytes, identity). files: ordered [(name, data)].
 
     identity: 32-byte target firmware identity expected by the runtime platform
@@ -217,11 +218,18 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
         body = table + payload + menu_blob
     else:
         body = table + payload
+    if font is not None:
+        if len(font) < 52 or font[:4] != b'hif\x01':
+            raise ValueError('invalid ZH_CN.HIF')
+        flags_hdr |= FLAG_FONT
+        body += font + hashlib.sha256(font).digest()
+    if HEADER + len(body) > 4 * 1024 * 1024:
+        raise ValueError('boot package exceeds the 4 MiB loader limit')
     header = MAGIC
     header += struct.pack("<IIIIIIII", 1, HEADER, len(files), ENTRY, len(table),
                           HEADER + len(body), flags_hdr, 0)
     header += identity + hashlib.sha256(body).digest()
-    header += struct.pack("<QIII", 0, 0, menu_offset, menu_bytes)
+    header += struct.pack("<QIIII", 0, 0, menu_offset, menu_bytes, len(font) if font else 0)
     header = header.ljust(HEADER, b"\0")
     return header + body, identity
 
@@ -239,6 +247,7 @@ def order(names, first):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", required=True, type=Path, help="FENESTRA directory holding .wlm files")
+    parser.add_argument("--font", type=Path, help="Embed ZH_CN.HIF after the module data and menu cache")
     parser.add_argument("--first", default="cfgmenu,dbgbrdg",
                         help="comma-separated module names loaded first")
     parser.add_argument("--identity", help="32-byte target firmware identity as 64 hex chars")
@@ -284,7 +293,7 @@ def main():
             menu_blob = build_menu_cache(mentries)
             menu_count = len(mentries)
     image, used_id = build(files, identity=identity, mtimes=mtimes, mtime_kind=kind,
-                           menu_blob=menu_blob)
+                           menu_blob=menu_blob, font=args.font.read_bytes() if args.font else None)
     out = args.out or directory / "BOOTPKG.BIN"
     tmp = out.with_suffix(".TMP")
     tmp.write_bytes(image)
