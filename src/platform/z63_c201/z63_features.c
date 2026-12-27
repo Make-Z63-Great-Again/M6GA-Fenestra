@@ -261,6 +261,8 @@ void fx_z63_sync_text_styles(FxPortState *s) {
             uint32_t tid = Z63_TEXT_M3_BASE + i * Z63_TEXT_M3_STRIDE;
             if (tid < bank->capacity) bank->fonts[tid] = row;
         }
+        if (bank->capacity >= Z63_TEXT_OG_BASE + 6u)
+            memset(bank->fonts + Z63_TEXT_OG_BASE, row, 6u);
         atomic_thread_fence(memory_order_release);
     }
     atomic_store_explicit(&s->text_lock, 0u, memory_order_release);
@@ -435,6 +437,7 @@ static void z63_on_loader_tick(FxPortState *s) {
     fx_z63_r3d_ne_tick();
     fx_z63_nlog_nr_tick();
     fx_z63_photo_tools_tick();
+    fx_z63_opengate_tick();
     if (atomic_load_explicit(&fs->gate.dirty, memory_order_acquire)) {
         if (fs->gate.retry_ticks) --fs->gate.retry_ticks;
         else {
@@ -446,7 +449,6 @@ static void z63_on_loader_tick(FxPortState *s) {
         atomic_load_explicit(&fs->gate.master_on, memory_order_acquire)) {
         if (fx_z63_m3_proj_tick_shortcuts) fx_z63_m3_proj_tick_shortcuts(&fs->fn3_edge_prev);
         fx_z63_module_services_tick();
-        fx_z63_opengate_tick();
     }
 #ifdef FX_CARD_PORT_INPUTS
     if (fs->boot_log.written != 7u && fs->boot_log.retries < 3u && !fx_startup_service_shutting_down(startup))

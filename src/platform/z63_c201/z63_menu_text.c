@@ -370,6 +370,13 @@ int fx_z63_lookup_text_lang(FxPortState *s, int32_t language, int32_t id,
         return 0;
     }
     uint32_t off = (uint32_t)id - Z63_TEXT_BASE;
+    if (off >= Z63_TEXT_OG_OFFSET) {
+        static const uint16_t labels[][24] = {
+            u"[FX 3:2] 6048x4032 30p", u"[FX 3:2] 6048x4032 25p", u"[FX 3:2] 6048x4032 24p",
+            u"[FX 3:2] 4032x2688 30p", u"[FX 3:2] 4032x2688 25p", u"[FX 3:2] 4032x2688 24p",
+        };
+        return (int)set_out(labels[off - Z63_TEXT_OG_OFFSET], text, bytes);
+    }
     if (id == (int32_t)(Z63_TEXT_PHOTO_NATIVE_BASE + 4u)) {
         for (uint32_t i = 0; i < Z63_MENU2_SLOTS; ++i) {
             const FxZ63Menu2Slot *sl = &fs->menu2.slots[i];

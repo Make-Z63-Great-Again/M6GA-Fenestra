@@ -29,9 +29,7 @@ static uint32_t og_row_kind(uint32_t row) {
 static int og_row_matches_type(uint32_t file_type, uint32_t row) {
     if (row >= 0x3109u && row <= 0x310bu) return file_type == FX_Z63_OG_FILE_H265_8BIT;
     if (row >= 0x311au && row <= 0x311cu) return file_type == FX_Z63_OG_FILE_H265_10BIT;
-    return file_type == FX_Z63_OG_FILE_NRAW ||
-           file_type == FX_Z63_OG_FILE_PRORES_422 ||
-           file_type == FX_Z63_OG_FILE_PRORES_RAW;
+    return file_type == FX_Z63_OG_FILE_NRAW;
 }
 
 static uint32_t og_row_id(uint32_t kind, uint32_t rate) {
@@ -111,7 +109,13 @@ static FxResult og_remap_rows(FxNativeRow *rows, uint32_t row_count,
     }
     for (uint32_t i = 0u; i < map_count; ++i) {
         const FxZ63OpenGateRowMap *m = &maps[i];
-        rows[m->index].word[0] = m->text_id;
+        /* v2 WLM text IDs overlap system strings. Resolve only qualified N-RAW pairs locally. */
+        uint32_t kind = og_row_kind(m->expected_id), rate = og_row_rate(m->expected_id);
+        uint32_t text = og_i_frame_text(kind, rate);
+        if (!text || !og_row_allowed(FX_Z63_OG_FILE_NRAW, m->expected_id)) continue;
+        uint32_t twin = (kind == FX_Z63_OG_KIND_6K ? 0x3201u : 0x3206u) + rate - FX_Z63_OG_RATE_59_94;
+        if (m->twin_id != twin) return FX_INTEGRITY;
+        rows[m->index].word[0] = text;
         rows[m->index].word[5] = rows[m->twin_index].word[5];
     }
     return FX_OK;
