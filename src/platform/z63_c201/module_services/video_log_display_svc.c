@@ -205,16 +205,11 @@ static uint32_t s_vn_text_slog3;
 static uint32_t s_vn_text_log3g10;
 static uint32_t s_vn_text_help;
 
-#pragma weak fx_z63_menu3_lookup_mutex_by_option
 static int vn_tone_master_on(void *owner)
 {
     (void)owner;
-    if (!fx_z63_port_master_on() || !fx_z63_app_ready()) return 0;
-    /* The R3D switch owns its file-type option independently of the LUT gate. */
-    return video_feature_on(Z63_FEATURE_VIDEO_COLOR_LUT) ||
-           (fx_z63_menu3_lookup_mutex_by_option &&
-            fx_z63_menu3_lookup_mutex_by_option(Z63_VN_MENU_GROUP, Z63_VN_PAGE_FILE,
-                                                Z63_VN_M3_GROUP_SINGLE, Z63_VN_FILE_SINGLE_ID, 0));
+    /* R3D and ProRes own their rows independently. Only the Log rows require LUT. */
+    return fx_z63_port_master_on() && fx_z63_app_ready();
 }
 
 static int vn_tone_record_busy(void *owner)
