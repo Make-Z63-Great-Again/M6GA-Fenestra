@@ -191,7 +191,6 @@ typedef struct {
     FxNativeRow rows[Z63_NATIVE_ROW_POOL];
     uintptr_t events[Z63_NATIVE_ROW_POOL];
     FxNativeEvent handlers[3][FX_NATIVE_EVENTS];
-    FxNativeEvent setup_entry[FX_NATIVE_EVENTS];
     uint8_t linked;
     Z63NativeBinding bindings[Z63_MENU2_SLOTS];
     uintptr_t *overflow[Z63_NATIVE_PAGE_COUNT];
@@ -253,10 +252,11 @@ int fx_z63_gate_record_decode(const uint8_t *raw, uint32_t bytes,
 uint32_t fx_z63_gate_lookup_code(FxZ63FeatureState *fs, const char *id);
 int fx_z63_gate_code_bit(uint32_t id_code, uint32_t *out_bit);
 static inline int fx_z63_gate_builtin_row(uint32_t code) {
+    /* Legacy cfgmenu can still register and update, but Setup owns the permanent entry. */
+    if (code == Z63_FEATURE_CFGMENU) return 1;
 #ifdef FX_CARD_PORT_INPUTS
     return code == Z63_FEATURE_SAFE_FORMAT;
 #else
-    (void)code;
     return 0;
 #endif
 }

@@ -437,7 +437,7 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     uint64_t mask_bit = UINT64_C(1) << bit;
     if (on) fs->gate.enabled_mask |= mask_bit;
     else fs->gate.enabled_mask &= ~mask_bit;
-    if (id_code == Z63_FEATURE_CFGMENU || id_code == Z63_FEATURE_NLOG_NR)
+    if (id_code == Z63_FEATURE_NLOG_NR)
         atomic_store(&fs->menu2.dirty, 1u);
     if (id_code == Z63_FEATURE_ZH_FONT) {
         if (!on) {

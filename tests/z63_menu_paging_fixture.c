@@ -807,10 +807,25 @@ static void test_setup_native_projection(void) {
     setup_ev0[0] = (FxNativeEvent){1u, (uintptr_t)fx_port_noop, 0u, FX_PORT_FENESTRA_ID};
     setup_ev0[1] = (FxNativeEvent){g_hal.menu.nav_terminal, 0u, 0u, 0u};
     g_port.events[0] = (uintptr_t)setup_ev0;
-    assert(fx_z63_config_menu_visible(&g_fs));
+    /* Legacy registrations and updates must never add a second entry or gate Extensions. */
     assert(register_row("cfgmenu.gate", FX_Z63_MENU_PLACE_NATIVE_SETUP, 0u) == 1u);
+    FxZ63Menu2Update upd = {.handle = 1u, .enabled = 1u, .visible = 1u};
+    FxServiceRequest q = {.bytes = sizeof(upd)};
+    FxServiceReply a = {0};
+    uint64_t cookie = 1u;
+    q.arg[2] = (FX_Z63_MENU2_VERSION << 8) | FX_Z63_MENU2_UPDATE;
+    for (int on = 0; on <= 1; ++on) {
+        assert(!fx_z63_gate_set_feature(&g_port, Z63_FEATURE_CFGMENU, on));
+        upd.value = (uint32_t)on;
+        memcpy(q.data, &upd, sizeof(upd));
+        assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, 0, 42u, &cookie, &q, &a) == FX_OK);
+        assert(!fx_z63_lookup_page(&g_port, 2u, FX_PORT_SETUP_ID, &handled) && !handled);
+        assert(fx_z63_gate_get_feature(&g_fs, Z63_FEATURE_CFGMENU) == on);
+    }
+    assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42u, &cookie, 0, 0) == FX_OK);
+    assert(!fx_z63_gate_set_feature(&g_port, Z63_FEATURE_CFGMENU, 0));
+    assert(register_row("theme.page", FX_Z63_MENU_PLACE_NATIVE_SETUP, 0u) == 1u);
     FxZ63Menu2Slot *sl = &g_fs.menu2.slots[0];
-    assert(sl->gate_code == Z63_FEATURE_CFGMENU);
 
     /* Must NEVER appear under CAT_SYSTEM. */
     FxZ63Menu2Slot *cat_slots[4];
@@ -837,14 +852,13 @@ static void test_setup_native_projection(void) {
     g_current = sp;
     g_config_visible = -1;
     fx_z63_refresh_pending_menu(&g_port);
-    assert(g_config_visible == 0 && g_row_visible[0] && g_widget_enabled[0]);
+    assert(g_config_visible == -1 && g_row_visible[0] && g_widget_enabled[0]);
     /* Root page lookup must never return NULL (stock 0x403c4a6c dereferences [x0, #80]). */
     int blocked = 0;
     assert(!fx_z63_lookup_page(&g_port, 2u, FX_PORT_FENESTRA_ID, &blocked) && !blocked);
-    /* Entry row condition vetoes navigation while cfgmenu is off. */
+    /* Preserve the existing entry events even with the legacy bit cleared. */
     const FxNativeEvent *ev0 = (const FxNativeEvent *)((const uintptr_t *)sd->events)[0u];
-    assert(ev0 && ev0[0].next == FX_PORT_FENESTRA_ID && ev0[0].condition != 0u);
-    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 0u);
+    assert(ev0 == setup_ev0 && ev0[0].next == FX_PORT_FENESTRA_ID && !ev0[0].condition);
     sp->selected = 3u;
     sp->tail = 0u;
     const FxNativeEvent *ev3 = (const FxNativeEvent *)((const uintptr_t *)sd->events)[3u];
@@ -853,21 +867,12 @@ static void test_setup_native_projection(void) {
     assert(sl->value == 1u);
     assert(sl->event_count == 1u);
     assert(sl->events[0].event == 1u && sl->events[0].value == 1u);
-    assert(!fx_z63_gate_set_feature(&g_port, sl->gate_code, 1));
-    fx_z63_refresh_pending_menu(&g_port);
-    assert(g_config_visible == 1 && g_row_visible[0]);
-    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 1u);
-    blocked = 0;
-    assert(!fx_z63_lookup_page(&g_port, 2u, FX_PORT_FENESTRA_ID, &blocked) && !blocked);
     assert(!fx_z63_gate_restore_factory(&g_port));
     fx_z63_refresh_pending_menu(&g_port);
-    assert(g_config_visible == 0 && g_row_visible[0] && !sl->value);
-    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 0u);
-    uint64_t cookie = 1u;
+    assert(g_config_visible == -1 && g_row_visible[0] && !ev0[0].condition);
     assert(fx_z63_menu_resource(0, FX_RESOURCE_DETACH, 0, 0, 42u, &cookie, 0, 0) == FX_OK);
     fx_z63_refresh_pending_menu(&g_port);
-    assert(g_config_visible == 1 && !g_row_visible[0]);
-    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 1u);
+    assert(g_config_visible == -1 && !g_row_visible[0]);
 
     /* Warm restart: cached Setup page rebinds same-ID row on next open even if another plugin registers first. */
     sp->surface = 102u;
@@ -885,11 +890,11 @@ static void test_setup_native_projection(void) {
     cookie = 1u;
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner2, 99u, &cookie, &q2, &a2) == FX_OK);
     assert(a2.value[0] == 2u);
-    FxZ63Menu2Row cfg2 = {.size = sizeof(cfg2), .version = FX_Z63_MENU2_VERSION,
+    FxZ63Menu2Row theme2 = {.size = sizeof(theme2), .version = FX_Z63_MENU2_VERSION,
         .place = FX_Z63_MENU_PLACE_NATIVE_SETUP, .control = FX_Z63_MENU2_CONTROL_TOGGLE,
         .enabled = 1u, .visible = 1u};
-    strcpy(cfg2.id, "cfgmenu.gate");
-    memcpy(q2.data, &cfg2, sizeof(cfg2));
+    strcpy(theme2.id, "theme.page");
+    memcpy(q2.data, &theme2, sizeof(theme2));
     assert(fx_z63_menu_resource(0, FX_RESOURCE_CALL, 0, &owner2, 100u, &cookie, &q2, &a2) == FX_OK);
     assert(a2.value[0] == 1u);
     handled = 0;
@@ -897,8 +902,7 @@ static void test_setup_native_projection(void) {
     g_current = sp;
     g_config_visible = -1;
     fx_z63_refresh_pending_menu(&g_port);
-    assert(g_row_visible[0] && g_config_visible == 0);
-    assert(((uint32_t (*)(void *))ev0[0].condition)(0) == 0u);
+    assert(g_row_visible[0] && g_config_visible == -1 && !ev0[0].condition);
 }
 
 static void init_mock_native_page(uint32_t id, uint16_t stock_count) {
