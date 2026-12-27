@@ -4,6 +4,31 @@
 /* Private helpers extracted from menu2_projection.c to keep SLOC/CC within
  * R-ARCH-06 ceilings. Zero mutable state (zero .bss). */
 
+static inline Z63ProjectedPage *projected(FxZ63FeatureState *fs, int np) {
+    if ((unsigned)np >= Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX) return 0;
+    if (np < (int)Z63_NATIVE_PAGE_COUNT) return &fs->projection.fixed[np];
+    Z63DynamicPage *d = fs->projection.dynamic[(unsigned)np - Z63_NATIVE_PAGE_COUNT];
+    return d ? &d->projected : 0;
+}
+
+static inline int native_page_index(FxZ63FeatureState *fs, const FxNativePage *page) {
+    if (!fs || !page) return -1;
+    for (int i = 0; i < (int)(Z63_NATIVE_PAGE_COUNT + Z63_DYNAMIC_PAGE_MAX); ++i) {
+        const Z63ProjectedPage *p = projected(fs, i);
+        if (p && page == &p->page) return i;
+    }
+    return -1;
+}
+
+static inline uint32_t page_place(uint32_t id) {
+    return FX_Z63_MENU_PLACE_NATIVE_PAGE(id & 65535u, id >> 16);
+}
+
+static inline int nr_choice(const FxZ63Menu2Slot *sl) {
+    return sl->gate_code == Z63_FEATURE_NLOG_NR && sl->place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE &&
+           sl->control == FX_Z63_MENU2_CONTROL_CHOICE && sl->option_count == FX_Z63_NLOG_NR_COUNT;
+}
+
 static inline int pixel_row(FxZ63FeatureState *fs, uint32_t identity, uint32_t slot) {
     return identity == Z63_RETOUCH_ID && slot < fs->menu2.catalog_count && slot + 1u == fs->pixel_slot &&
            fx_z63_pixel_pending && fx_z63_pixel_request;
@@ -41,6 +66,36 @@ static inline void pixel_leave(Z63DynamicPage *d) {
     if (atomic_exchange(&d->pixel_wait, 0u) && fx_z63_pixel_request) fx_z63_pixel_request(0);
 }
 
+static inline int pixel_idle_locked(FxPortState *s, FxZ63FeatureState *fs) {
+    FxZ63Menu2State *m = &fs->menu2;
+    uint32_t id = fs->pixel_slot;
+    if (!id || id > m->catalog_count || id > s->capacity || !s->owners || fs->projection.pending_open ||
+        !s->menu_attached || fx_port_media_removed() ||
+        fx_startup_service_shutting_down(fx_port_core_startup(s))) return 0;
+    const FxPlatformOwner *owner = atomic_load(&s->owners[id - 1u]);
+    if (!owner || owner->owner != id || owner->phase != FX_OWNER_RUNNING || owner->binding_lock) return 0;
+    uint32_t slot = z63_pixel_list(fs);
+    if (slot == Z63_MENU2_SLOTS || !m->slots[slot].list_labels || m->slots[slot].value != Z63_PIXEL_IDLE_ACK)
+        return 0;
+    /* Nikon can retain list_parent, widgets and the descriptor after Back. */
+    const FxPortHal *hal = fx_port_hal();
+    const FxNativePage *cur = hal && hal->ui.current_page ? hal->ui.current_page() : 0;
+    if (!cur || cur == &fs->list_menu.page || cur == &fs->own_menu.page || cur->identity == Z63_RETOUCH_ID ||
+        cur->previous == (uintptr_t)&fs->list_menu.page) return 0;
+    uint32_t page = cur->identity >> 16;
+    if (!page || (page >= FX_PORT_FENESTRA_ID && page < FX_NATIVE_EXTENSION_PAGE_LIMIT)) return 0;
+    for (uint32_t i = m->catalog_count; i < Z63_MENU2_SLOTS; ++i) {
+        const FxZ63Menu2Slot *sl = &m->slots[i];
+        if (sl->in_use && sl->owner == id && (sl->generation != owner->generation || sl->event_count)) return 0;
+    }
+    for (unsigned i = 0; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
+        const Z63DynamicPage *d = fs->projection.dynamic[i];
+        if (d && (d->pixel_wait || (d->projected.page.identity == Z63_RETOUCH_ID &&
+                                    cur->previous == (uintptr_t)&d->projected.page))) return 0;
+    }
+    return hal->ui.current_page() == cur;
+}
+
 static inline void pixel_resume(FxPortState *s, FxZ63FeatureState *fs) {
     for (unsigned i = 0; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
         Z63DynamicPage *d = fs->projection.dynamic[i];
@@ -56,13 +111,16 @@ static inline void pixel_resume(FxPortState *s, FxZ63FeatureState *fs) {
             uint32_t slot = z63_pixel_list(fs);
             int open = state == 2 && slot < Z63_MENU2_SLOTS && fx_z63_dispatch_m2_locked(fs, page, slot);
             if (!state) pixel_leave(d);
-            else if (open || state != 2) d->pixel_wait = 0u;
-            else if ((fs->pixel_ticket & 3u) == PX_STARTED && !--d->pixel_wait) {
+            else if (state != 2) d->pixel_wait = 0u;
+            else if (!open && (fs->pixel_ticket & 3u) == PX_STARTED && !--d->pixel_wait) {
                 fs->pixel_timeout = 1u;
                 fs->menu2.dirty = 1u;
             }
             atomic_store(&fs->menu2.lock, 0u);
-            if (open) FX_PORT_FN(FX_PORT_MENU_NAVIGATE_GROUP, uint64_t (*)(uint32_t, uint32_t))(2u, Z63_PAGE_LIST);
+            if (open) {
+                FX_PORT_FN(FX_PORT_MENU_NAVIGATE_GROUP, uint64_t (*)(uint32_t, uint32_t))(2u, Z63_PAGE_LIST);
+                d->pixel_wait = 0u;
+            }
         }
         FX_PORT_FN(FX_PORT_GUI_UNLOCK_FN, void (*)(void *))(mutex);
     }

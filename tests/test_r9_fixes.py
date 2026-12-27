@@ -539,7 +539,7 @@ int main(void) {{
                 sd_head = sd_head.replace('FxPlatformOwner *owner) {', 'void *owner) { (void)owner;', 1)
                 blk = grace_m.group(0) + '\n' + sd_head.replace('worker_step_shutdown', 'step_shutdown_impl')
                 blk = blk.replace('FxPortModuleWorker', 'Worker')
-                for mode in ('ok_wait_armed', 'ok_pending_expired', 'ok_grace_race', 'ok_path_a_grace_release', 'ok_clock_max_fault', 'ok_watchdog_panic_not_masked', 'mut_no_grace'):
+                for mode in ('ok_wait_armed', 'split_ack_timeout', 'ok_pending_expired', 'ok_grace_race', 'ok_path_a_grace_release', 'ok_clock_max_fault', 'ok_watchdog_panic_not_masked', 'mut_no_grace'):
                     b = blk
                     if mode == 'mut_no_grace':
                         old_call = f'fx_{prefix}_session_invoke_grace(w->session,w->stop_grace_deadline,&stop_res)'
@@ -574,7 +574,7 @@ typedef Fx{prefix.capitalize()}ModuleSession FxSess;
 typedef struct {{ void *api, *exchange; }} FakeBuf;
 typedef struct {{
     _Atomic uint32_t phase, shutdown;
-    uint32_t stop_notified, stop_steps;
+    uint32_t stop_notified, stop_steps, split_bytes, stop_timeout;
     uint64_t stop_deadline, stop_grace_deadline;
     FakeWait wait;
     FxSess *session;
@@ -664,6 +664,15 @@ int main(void) {{
         assert(w.stop_notified == 1u && w.service.events_count == 0u);
         step_shutdown(&w);
         assert(w.stop_notified == 2u && !w.faulted);
+    }} else if ({1 if mode == 'split_ack_timeout' else 0}) {{
+        g_step_mode = 1;
+        w.split_bytes = 4096u;
+        ex.reply.sequence = 1u;
+        step_shutdown(&w);
+        assert(!g_saw_zero_reply && w.stop_notified == 1u && !w.stop_timeout);
+        g_now = w.stop_grace_deadline;
+        step_shutdown(&w);
+        assert(!w.faulted && w.stop_timeout && w.stop_notified == 2u);
     }} else if ({1 if mode == 'ok_pending_expired' else 0}) {{
         g_step_mode = 2;
         sess.exec.continuation[34] = 1u;

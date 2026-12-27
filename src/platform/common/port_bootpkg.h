@@ -17,6 +17,9 @@
 #define FX_BOOTPKG_TRIGGER_OFFSET    380u
 #define FX_BOOTPKG_NATIVE_MENU       1u
 #define FX_BOOTPKG_DEV_USB           2u
+#define FX_BOOTPKG_PIXEL_IDLE        3u
+#define FX_BOOTPKG_USB_IDLE          4u
+#define FX_BOOTPKG_SCENE             5u
 
 typedef struct {
     char stem[FX_BOOTPKG_NAME_BYTES];

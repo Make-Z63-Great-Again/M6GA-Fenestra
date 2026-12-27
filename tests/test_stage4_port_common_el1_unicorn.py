@@ -653,6 +653,27 @@ uint32_t drv_exercise_session_and_worker(void) {
     (void)fx_port_worker_action(worker, 1u);
     fx_port_worker_shutdown(worker);
     (void)fx_port_worker_quiesced(worker);
+    uint32_t released = 0u;
+    if (fx_port_worker_reclaim(worker, &released) != FX_STATE || released) return 24u;
+
+    /* The retained task stack must never be part of a releasable allocation. */
+    FxExecLayout split;
+    if (fx_port_split_layout(dm.bytes, dm.image_bytes, dm.stacks, &split) != FX_OK ||
+        split.native_stack != split.api || split.bytes >= lay.bytes) return 25u;
+    uint32_t n = split.bytes + 4096u;
+    void *raw = fx_port_allocate(n);
+    void *stack = fx_port_allocate(dm.stacks.native_bytes + 8192u);
+    if (!raw || !stack) return 26u;
+    uintptr_t top = ((uintptr_t)stack + 8191u) & ~(uintptr_t)4095u;
+    FxPortModuleSession *refill = NULL;
+    if (fx_port_split_init(raw, n, &dm, (void *)(top + 1u), &refill, &sbufs) != FX_ARGUMENT ||
+        fx_port_split_init(raw, n, &dm, (void *)(((uintptr_t)raw + 4095u) & ~(uintptr_t)4095u),
+                           &refill, &sbufs) != FX_ARGUMENT || refill) return 27u;
+    *(volatile uint32_t *)top = 0x12563478u;
+    if (fx_port_split_init(raw, n, &dm, (void *)top, &refill, &sbufs) != FX_OK ||
+        sbufs.kernel_stack != (void *)top || fx_port_session_releasable(refill)) return 28u;
+    if (fx_port_session_close(refill) != FX_OK || !fx_port_session_releasable(refill) ||
+        fx_port_session_reopen(refill, &sbufs) != FX_STATE || *(volatile uint32_t *)top != 0x12563478u) return 29u;
     return 0u;
 }
 """, encoding='ascii', newline='\n')

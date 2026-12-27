@@ -86,7 +86,7 @@ struct FxPortState {
     FxResult bootpkg_result;
     uint32_t static_gates;
     uint32_t wlm_reads, wlm_seeks;
-    uint64_t deferred_slots; /* Boot-authorized, loader-owned, one start per slot. */
+    uint64_t deferred_slots, reclaim_slots; /* Loader-owned, verified package slots. */
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     struct {
         uint64_t loader_enter, loader_card_ready, nvm_scan_ticks;

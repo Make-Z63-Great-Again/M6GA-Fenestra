@@ -26,7 +26,7 @@ class StaticGatePackTests(unittest.TestCase):
         self.port = self.folder / "port.bin"
         self.port.write_bytes(b"FNP1" + bytes(12) + self.identity)
 
-    def module(self, stem, pid, *, target=PORTABLE_IDENTITY):
+    def module(self, stem, pid, *, target=PORTABLE_IDENTITY, trigger=None):
         code = b"test" + stem.encode()
         data = _emit_package([(0, code, len(code), 5, 16)], [], 0, target, 0x10000,
                              entry_abi=1, explicit_stacks=False)
@@ -38,6 +38,8 @@ class StaticGatePackTests(unittest.TestCase):
                    menus={"extensions_switch": {"place": "cat_assist", "control": "toggle"}},
                    menu={"id": "native.row", "place": "native_setup", "order": -4,
                          "title_zh": "构图辅助", "help_zh": "打开辅助", "help_en": "Show guide"})
+        if trigger is not None:
+            doc["lifecycle"] = {"mode": "on_demand", "triggers": [trigger]}
         path = self.folder / f"{stem}.manifest.json"
         path.write_text(json.dumps(doc), encoding="utf-8")
         return path, doc
@@ -50,6 +52,7 @@ class StaticGatePackTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("Traceback", result.stderr)
             self.assertEqual(self.out.read_bytes(), b"previous")
+            return result.stderr
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
             return self.out.read_bytes()
@@ -97,21 +100,59 @@ class StaticGatePackTests(unittest.TestCase):
 
     def test_only_explicit_static_on_demand_encodes_triggers(self):
         self.module("a", "a")
-        for stem, pid, trigger in (("pixshift", "pixel_shift", "native_menu"),
-                                   ("dbgbrdg", "debug_bridge", "dev_usb")):
-            path, doc = self.module(stem, pid)
-            doc["lifecycle"] = {"mode": "on_demand", "triggers": [trigger]}
-            path.write_text(json.dumps(doc), encoding="utf-8")
-        for args in ((), ("--static-gates",), ("--static-gates", "--on-demand")):
+        scenes = {
+            "photlook": "photo_look", "phottool": "photo_tools", "photenh": "photo_enhance",
+            "rawprec": "raw_precapture", "videocol": "video_color_lut", "vidrate": "vidrate",
+            "recfx": "recfx", "gyroside": "gyro_sidecar", "opengate": "opengate", "desq": "desqueeze",
+            "nrawtier": "nraw_tier", "r3d_ne": "r3d_ne", "nlog_nr": "nlog_nr", "vorient": "vorient",
+            "compose": "compose", "afoverly": "af_overlay", "guide": "guide", "shutter": "shutter",
+            "facereg": "facereg", "aimodels": "ai_model_switch",
+        }
+        for stem, pid in (("gridunlk", "grid_unlock"), ("langsw", "lang_switch"),
+                          ("hlrange", "hlrange"), ("theme", "theme")):
+            self.module(stem, pid)
+        self.module("pixshift", "pixel_shift", trigger="native_menu")
+        self.module("dbgbrdg", "debug_bridge", trigger="dev_usb")
+        for stem, pid in scenes.items():
+            self.module(stem, pid, trigger="scene")
+        for args, pixel, debug, scene in (
+            ((), 0, 0, 0),
+            (("--static-gates",), 0, 0, 0),
+            (("--static-gates", "--on-demand"), 1, 2, 0),
+            (("--static-gates", "--on-demand", "--tiered"), 3, 4, 5),
+        ):
             raw = self.pack(*args)
             start, size = struct.unpack_from("<II", raw, 116)
             rows = raw[start+24:start+size]
             self.assertEqual(struct.unpack_from("<I", raw, start+20)[0], zlib.crc32(rows))
-            codes = {name.rstrip(bytes(1)): code for name, code in struct.iter_unpack("<16s364xI", rows)}
-            enabled = "--on-demand" in args
-            self.assertEqual(codes, {b"a": 0, b"dbgbrdg": 2 if enabled else 0, b"pixshift": 1 if enabled else 0})
+            codes = {name.rstrip(bytes(1)).decode(): code for name, code in struct.iter_unpack("<16s364xI", rows)}
+            expected = dict.fromkeys(("a", "gridunlk", "langsw", "hlrange", "theme"), 0)
+            expected.update(dict.fromkeys(scenes, scene))
+            expected.update(pixshift=pixel, dbgbrdg=debug)
+            self.assertEqual(codes, expected, args)
             if args:
                 self.assertEqual(raw[72:104], hashlib.sha256(raw[128:start+size]).digest())
+
+    def test_tiered_requires_both_flags_and_matching_declarations(self):
+        args = ("--static-gates", "--on-demand", "--tiered")
+        path, doc = self.module("guide", "guide")
+        self.pack("--static-gates", "--on-demand")  # Pre-tiered manifest without lifecycle.
+        self.out.write_bytes(b"previous")
+        self.assertIn("missing lifecycle for guide", self.pack(*args, fail=True))
+        scene = {"mode": "on_demand", "triggers": ["scene"]}
+        path.write_text(json.dumps(dict(doc, lifecycle=scene)), encoding="utf-8")
+        for flags in ((), ("--static-gates",), ("--on-demand",)):
+            self.assertIn("--tiered requires", self.pack(*flags, "--tiered", fail=True))
+        for value in (None, dict(scene, mode="boot_oneshot"), dict(scene, idle=0),
+                      dict(scene, triggers=["native_menu"]), dict(scene, triggers=["scene", "dev_usb"])):
+            with self.subTest(value=value):
+                path.write_text(json.dumps(dict(doc, lifecycle=value)), encoding="utf-8")
+                self.assertIn("invalid lifecycle for guide", self.pack(*args, fail=True))
+        path.unlink()
+        self.assertIn("guide.manifest.json", self.pack(*args, fail=True))
+        for pid in ("other", "theme", "pixel_shift", "debug_bridge"):
+            self.module("guide", pid, trigger="scene")
+            self.assertIn(f"lifecycle for {pid}", self.pack(*args, fail=True))
 
     def test_reject_invalid_lifecycle_before_replacing_output(self):
         self.out.write_bytes(b"previous")

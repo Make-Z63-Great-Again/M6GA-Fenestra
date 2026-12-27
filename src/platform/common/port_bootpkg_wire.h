@@ -156,7 +156,7 @@ static inline int fx_bootpkg_row_matches(const FxBootPkg *p, uint32_t i) {
 static inline int fx_bootpkg_valid_row(const uint8_t *row, const FxBootPkgEntry *entry) {
     uint32_t place = fx_bootpkg_rd_u32(row + 80u), flags = fx_bootpkg_rd_u32(row + 88u);
     if (!((place >= 1u && place <= 4u) || (place >= 18u && place <= 20u)) ||
-        (flags != 1u && flags != 3u) || fx_bootpkg_rd_u32(row + FX_BOOTPKG_TRIGGER_OFFSET) > FX_BOOTPKG_DEV_USB) return 0;
+        (flags != 1u && flags != 3u) || fx_bootpkg_rd_u32(row + FX_BOOTPKG_TRIGGER_OFFSET) > FX_BOOTPKG_SCENE) return 0;
     if (entry->stem[8] || fx_memcmp(row, entry->stem, 16u) ||
         !fx_bootpkg_menu_identifier((const uint8_t *)entry->stem, 0) ||
         !fx_bootpkg_menu_identifier(row + 16u, 1) || !fx_bootpkg_menu_identifier(row + 48u, 0)) return 0;

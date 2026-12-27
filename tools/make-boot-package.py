@@ -5,7 +5,7 @@ requires matching <stem>.manifest.json files and an application identity.
 It writes FXBPKG02 with a front FXMC02 directory for selective loading.
 
 Usage: python -B tools/make-boot-package.py --dir <FENESTRA dir> [--first a,b]
-       [--identity <64-hex> | --port <P_*.BIN>] [--static-gates [--font <ZH_CN.HIF>] [--on-demand]]
+       [--identity <64-hex> | --port <P_*.BIN>] [--static-gates [--font <ZH_CN.HIF>] [--on-demand [--tiered]]]
 """
 import argparse
 import hashlib
@@ -35,6 +35,19 @@ MTIME_NONE = 0
 MTIME_UNIX_S = 1
 MTIME_FAT_DOS = 2
 NAME_OK = set("abcdefghijklmnopqrstuvwxyz0123456789_-.")
+
+# Trigger name, original on-demand code, tiered code. The Port decides when
+# each reviewed scene can safely defer loading and otherwise starts it early.
+LIFECYCLE = {
+    "pixel_shift": ("native_menu", 1, 3),
+    "debug_bridge": ("dev_usb", 2, 4),
+    **dict.fromkeys((
+        "photo_look", "photo_tools", "photo_enhance", "raw_precapture",
+        "video_color_lut", "vidrate", "recfx", "gyro_sidecar", "opengate", "desqueeze",
+        "nraw_tier", "r3d_ne", "nlog_nr", "vorient", "compose", "af_overlay",
+        "guide", "shutter", "facereg", "ai_model_switch",
+    ), ("scene", 0, 5)),
+}
 
 PLACE_MAP = {
     "cat_photo": 1, "photo": 1,
@@ -195,12 +208,13 @@ def static_menu_entry(stem, doc, data):
     return dict(mod_id=stem, feature_id=meta["feature_id"], menu=row, always_keep=doc.get("always_keep", False))
 
 
-def build_static_directory(directory, files, *, on_demand=False):
+def build_static_directory(directory, files, *, on_demand=False, tiered=False):
+    if tiered and not on_demand:
+        raise ValueError("--tiered requires --static-gates and --on-demand")
     expected = {f"{stem}.manifest.json" for stem, _ in files}
     for path in directory.iterdir():
         if path.name.lower().endswith(".manifest.json") and path.name not in expected:
             raise ValueError(f"unmatched or duplicate manifest: {path.name}")
-    allowed = {"pixel_shift": ("native_menu", 1), "debug_bridge": ("dev_usb", 2)}
     entries = []
     seen = set()
     for stem, data in files:
@@ -210,17 +224,18 @@ def build_static_directory(directory, files, *, on_demand=False):
         try:
             doc = json.loads(path.read_text(encoding="utf-8-sig"))
             entry = static_menu_entry(stem, doc, data)
-            if on_demand and doc["package_id"] in allowed and "lifecycle" not in doc:
-                raise ValueError("missing lifecycle for on-demand pilot")
+            pid = doc["package_id"]
+            trigger, original_code, tiered_code = LIFECYCLE.get(pid, (None, 0, 0))
+            code = tiered_code if tiered else original_code
             if "lifecycle" in doc:
-                pid = doc["package_id"]
-                if pid not in allowed:
+                if trigger is None:
                     raise ValueError(f"unsupported lifecycle for {pid}")
-                trigger, code = allowed[pid]
                 if doc["lifecycle"] != {"mode": "on_demand", "triggers": [trigger]}:
                     raise ValueError(f"invalid lifecycle for {pid}")
-                if on_demand:
-                    entry["trigger"] = code
+            elif on_demand and code:
+                raise ValueError(f"missing lifecycle for {pid}")
+            if on_demand:
+                entry["trigger"] = code
         except (OSError, KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"{path.name}: {exc}") from exc
         for field, value in (("package_id", doc["package_id"]), ("feature_id", entry["feature_id"]),
@@ -247,7 +262,8 @@ def port_identity(port_path):
     return data[16:48]
 
 
-def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None, *, static_dir=None, font=None, on_demand=False):
+def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=None, *,
+          static_dir=None, font=None, on_demand=False, tiered=False):
     """Return (bytes, identity). files: ordered [(name, data)].
 
     identity: 32-byte target firmware identity expected by the runtime platform
@@ -269,6 +285,8 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
         if not static or not 52 <= len(font) <= 4 * 1024 * 1024 or font[:4] != b"hif\x01":
             raise ValueError("--font requires --static-gates and a valid HIF file")
         font_digest = hashlib.sha256(font).digest()
+    if tiered and not (static and on_demand):
+        raise ValueError("--tiered requires --static-gates and --on-demand")
     if on_demand and not static:
         raise ValueError("--on-demand requires --static-gates")
     if static:
@@ -277,7 +295,7 @@ def build(files, identity=None, mtimes=None, mtime_kind=MTIME_NONE, menu_blob=No
             raise ValueError("--static-gates needs an application identity via --port or --identity")
         if menu_blob is not None or mtimes is not None or mtime_kind != MTIME_NONE:
             raise ValueError("static gates cannot use a legacy menu or mtimes")
-        menu_blob = build_static_directory(static_dir, files, on_demand=on_demand)
+        menu_blob = build_static_directory(static_dir, files, on_demand=on_demand, tiered=tiered)
     if identity is None:
         identities = {identity_of(data) for _, data in files}
         if len(identities) != 1:
@@ -372,7 +390,11 @@ def main():
     parser.add_argument("--font", type=Path, help="embed a Chinese HIF in a static gate package")
     parser.add_argument("--on-demand", action="store_true",
                         help="encode validated lifecycle triggers in FXMC02 (requires --static-gates)")
+    parser.add_argument("--tiered", action="store_true",
+                        help="encode reclaimable pilots and reviewed scenes (requires --static-gates --on-demand)")
     args = parser.parse_args()
+    if args.tiered and not (args.static_gates and args.on_demand):
+        parser.error("--tiered requires --static-gates and --on-demand")
     if args.on_demand and not args.static_gates:
         parser.error("--on-demand requires --static-gates")
     if args.static_gates and (args.exclude or args.no_menu_cache or args.mtime_kind != "none"):
@@ -418,7 +440,7 @@ def main():
     image, used_id = build(files, identity=identity, mtimes=mtimes, mtime_kind=kind,
                            menu_blob=menu_blob, static_dir=directory if args.static_gates else None,
                            font=args.font.read_bytes() if args.font else None,
-                           on_demand=args.on_demand)
+                           on_demand=args.on_demand, tiered=args.tiered)
     out = args.out or directory / "BOOTPKG.BIN"
     tmp = out.with_suffix(".TMP")
     tmp.write_bytes(image)

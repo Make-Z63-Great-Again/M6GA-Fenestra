@@ -14,6 +14,7 @@
 #include "native_menus/ai_native_pages.h"
 #include "native_menus/menu3_projection.h"
 #include "z63_debug_control.h"
+#include "native_menus/menu2_projection.h"
 #include "fenestra_memory.h"
 
 extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
@@ -395,6 +396,10 @@ static void z63_on_loader_ready(FxPortState *s) {
     fx_z63_gate_boot_from_card(s);
     fs->boot_log.gate_ticks += fx_load_ticks_now() - start;
 }
+
+#if defined(FX_CARD_PORT_INPUTS) && defined(FX_Z63_SHUTDOWN_CLEANUP)
+#include "z63_reclaim.h"
+#endif
 
 static void z63_on_loader_tick(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);

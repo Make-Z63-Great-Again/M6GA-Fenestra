@@ -2,60 +2,60 @@
  * Zero .data/.bss: all mutable state lives in FxZ63FeatureState. */
 #include "z63_features.h"
 #include "z63_menu_registry.h"
+#include "native_menus/menu2_projection.h"
 #include "native_menus/menu3_registry.h"
 #include "module_services/port_abi/port_nlog_nr.h"
 #include "native_menus/photo_sdr_slot.h"
 #include "fenestra_memory.h"
 
-#define Z63_MENU2_SUPPORTED_PLACES ( \
-    (1u << FX_Z63_MENU_PLACE_CAT_PHOTO) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_VIDEO) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_FOCUS) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_SYSTEM) | \
-    (1u << FX_Z63_MENU_PLACE_OWN_PAGE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_SETUP) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST) | \
-    (1u << FX_Z63_MENU_PLACE_RETIRED_12) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE) | \
-    (1u << FX_Z63_MENU_PLACE_NATIVE_AF_ROW) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_ASSIST) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_DEBUG) | \
-    (1u << FX_Z63_MENU_PLACE_CAT_OTHER))
-
-static int place_ok(const FxZ63Menu2Row *row) {
-    uint32_t place = row->place;
-    if (id_eq(row->id, "phototls.sdr"))
-        return place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE &&
-               row->control == FX_Z63_MENU2_CONTROL_CHOICE && row->option_count == 2u && row->value <= 1u;
-    if (FX_Z63_MENU_PLACE_IS_NATIVE_PAGE(place)) {
-        uint32_t group = FX_Z63_MENU_PLACE_PAGE_GROUP(place);
-        return group >= 1u && group <= 15u && FX_Z63_MENU_PLACE_PAGE_ID(place) != 0u;
+static Z63DynamicPage *retouch_page(FxZ63FeatureState *fs) {
+    for (unsigned i = 0; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
+        Z63DynamicPage *d = fs->projection.dynamic[i];
+        if (d && d->projected.page.identity == Z63_RETOUCH_ID) return d;
     }
-    return place > 0u && place < 32u && ((Z63_MENU2_SUPPORTED_PLACES >> place) & 1u) != 0u;
+    return 0;
+}
+
+static void clear_list(FxZ63FeatureState *fs, FxZ63Menu2Slot *sl) {
+    /* The catalog can be reinstalled while Nikon retains text pointers. */
+    if (sl->list_labels && z63_pixel_list_row(sl, fs->pixel_slot) &&
+        (fs->list_menu.page.surface || fs->list_menu.page.content)) {
+        Z63DynamicPage *d = retouch_page(fs);
+        if (d && !d->pixel_labels) {
+            d->pixel_labels = sl->list_labels;
+            sl->list_labels = 0;
+        }
+    }
+    if (sl->list_labels) fx_port_release(sl->list_labels);
+    sl->list_labels = 0;
+    sl->list_total = 0u;
+    sl->list_selected = FX_Z63_MENU2_LIST_NO_SELECTION;
 }
 
 static void free_slot(FxZ63FeatureState *fs, uint32_t idx) {
     FxZ63Menu2State *m = &fs->menu2;
     /* The same owner may immediately register the same ID in this slot. */
     fs->projection.bindings[idx].pages = 0u;
+    fs->projection.bindings[idx].token = 0u;
     if (m->own_title_id == Z63_TEXT_M2_BASE + idx * Z63_TEXT_M2_STRIDE) m->own_title_id = 0u;
-    if (m->list_slot_idx == idx) m->list_parent = 0u;
     m->indexed = 0u;
     FxZ63Menu2Slot *sl = &m->slots[idx];
+    if (m->list_slot_idx == idx) {
+        if (!m->list_m3_handle) m->list_parent = 0u;
+        if (z63_pixel_list_row(sl, fs->pixel_slot)) {
+            /* Text and paging index this field even after Back. Park it on the stable toggle. */
+            m->list_slot_idx = sl->owner - 1u;
+            if (!m->list_m3_handle) {
+                uint32_t empty = Z63_TEXT_EMPTY;
+                memcpy(fs->list_menu.header + 68u, &empty, sizeof(empty));
+                m->list_page = m->list_origin = fs->list_built = 0u;
+            }
+        }
+    }
     uint32_t bound = fx_z63_switch_index(m, idx);
     if (bound != UINT32_MAX && bound != idx) m->slots[bound].visible = 1u;
     if (fx_z63_menu2_sdr_choice(sl) && fx_z63_photo_tools_sdr_detach) fx_z63_photo_tools_sdr_detach();
-    if (sl->list_labels) {
-        fx_port_release(sl->list_labels);
-        sl->list_labels = 0;
-    }
+    clear_list(fs, sl);
     if (sl->gate_code >= Z63_MENU2_GATE_BASE && sl->gate_code < Z63_MENU2_GATE_BASE + Z63_MENU2_SLOTS) {
         uint32_t bit_idx = sl->gate_code - Z63_MENU2_GATE_BASE;
         uint64_t bit = UINT64_C(1) << (bit_idx & 63u);
@@ -88,6 +88,7 @@ void fx_z63_menu_svc_free(FxZ63FeatureState *fs) {
         if (fs->menu2.slots[i].in_use) free_slot(fs, i);
     for (uint32_t i = 0u; i < Z63_DYNAMIC_PAGE_MAX; ++i) {
         struct Z63DynamicPage *page = atomic_exchange(&fs->projection.dynamic[i], 0);
+        if (page && page->pixel_labels) fx_port_release(page->pixel_labels);
         if (page) fx_port_release(page);
     }
 }
@@ -376,16 +377,21 @@ static FxResult menu2_list_set(FxZ63FeatureState *fs, uint64_t token, const FxSe
         menu2_unlock(&fs->menu2);
         return FX_ARGUMENT;
     }
+    int pixel = z63_pixel_list_row(sl, fs->pixel_slot);
+    if (pixel) sl->value = 0u;
     if (!chunk.total) {
-        if (sl->list_labels) { fx_port_release(sl->list_labels); sl->list_labels = 0; }
-        sl->list_total = 0u;
-        sl->list_selected = FX_Z63_MENU2_LIST_NO_SELECTION;
+        clear_list(fs, sl);
         menu2_unlock(&fs->menu2);
         return FX_OK;
     }
     if (!sl->list_labels) {
         uint32_t bytes = FX_Z63_MENU2_LIST_MAX * FX_Z63_MENU2_LIST_LABEL_UTF16 * 2u;
-        sl->list_labels = fx_port_allocate(bytes);
+        Z63DynamicPage *d = pixel ? retouch_page(fs) : 0;
+        if (d) {
+            sl->list_labels = d->pixel_labels;
+            d->pixel_labels = 0;
+        }
+        if (!sl->list_labels) sl->list_labels = fx_port_allocate(bytes);
         if (!sl->list_labels) {
             menu2_unlock(&fs->menu2);
             return FX_BUDGET;
@@ -452,6 +458,8 @@ static FxResult menu2_call(FxZ63FeatureState *fs, FxPlatformOwner *owner,
                               sl->events[sl->event_head].value, 0u};
         sl->event_head = (sl->event_head + 1u) % Z63_MENU2_EVENTS;
         --sl->event_count;
+        /* Delivery starts work. Only a subsequent UPDATE can acknowledge completion. */
+        if (z63_pixel_list_row(sl, fs->pixel_slot)) sl->value = 0u;
         if (fx_z63_menu2_sdr_choice(sl) && fx_z63_photo_tools_sdr_input) fx_z63_photo_tools_sdr_input(0);
         menu2_unlock(&fs->menu2);
         memcpy(a->data, &ev, sizeof(ev));
@@ -468,9 +476,7 @@ static FxResult menu2_call(FxZ63FeatureState *fs, FxPlatformOwner *owner,
             menu2_unlock(&fs->menu2);
             return FX_STALE;
         }
-        if (sl->list_labels) { fx_port_release(sl->list_labels); sl->list_labels = 0; }
-        sl->list_total = 0u;
-        sl->list_selected = FX_Z63_MENU2_LIST_NO_SELECTION;
+        clear_list(fs, sl);
         menu2_unlock(&fs->menu2);
         return FX_OK;
     }
@@ -488,7 +494,8 @@ FxResult fx_z63_menu_resource(void *ctx, uint32_t op, const FxNamedBinding *b,
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (op == FX_RESOURCE_ATTACH) { *cookie = 1u; return FX_OK; }
     if (op == FX_RESOURCE_DETACH || op == FX_RESOURCE_PANIC) {
-        if (fs && menu2_lock(&fs->menu2, 500u)) {
+        if (fs) {
+            if (!menu2_lock(&fs->menu2, 500u)) return FX_BUSY;
             for (uint32_t i = fs->menu2.catalog_count; i < Z63_MENU2_SLOTS; ++i)
                 if (fs->menu2.slots[i].in_use && fs->menu2.slots[i].token == token)
                     free_slot(fs, i);

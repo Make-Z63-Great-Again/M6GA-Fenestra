@@ -14,16 +14,14 @@ static struct {
     int saved;
 } s = {.preset = LANG_PRESET_OFF};
 
-static void fill_status(LanguageStatus *st, uint32_t reason)
+static int fill_status(LanguageStatus *st, uint32_t reason)
 {
-    uint32_t prop = 0u, loc = 0u;
-    (void)fx_language_read_ram(&prop, &loc);
+    if (!fx_language_read_ram(&st->prop, &st->locale)) return 0;
     st->preset = s.preset;
     st->unlocked = atomic_load_explicit(&fx_lang_unlock_active, memory_order_acquire) ? 1u : 0u;
     st->reason = reason;
-    st->prop = prop;
-    st->locale = loc;
     st->reserved = 0u;
+    return 1;
 }
 
 static FxResult restore_locale(void)
@@ -76,9 +74,12 @@ FxResult fx_language_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRe
             const FxResult r = restore_locale();
             if (r != FX_OK) return r;
         } else if (set.preset == LANG_PRESET_UNLOCK_ONLY) {
-            if (s.saved) {
+            /* A selection in the stock menu can change RAM even without LANG_SET_CUSTOM. */
+            if (!s.saved) {
+                if (!fx_language_read_ram(&s.orig_prop, &s.orig_locale)) return FX_INTEGRITY;
+                s.saved = 1;
+            } else if (s.preset != LANG_PRESET_UNLOCK_ONLY) {
                 if (!fx_language_write_ram(s.orig_prop, s.orig_locale)) return FX_INTEGRITY;
-                s.saved = 0;
             }
             atomic_store_explicit(&fx_lang_unlock_active, 1u, memory_order_release);
             s.preset = LANG_PRESET_UNLOCK_ONLY;
@@ -99,7 +100,7 @@ FxResult fx_language_call(FxPlatformOwner *owner, uint32_t op, const FxServiceRe
         return FX_ARGUMENT;
     }
     LanguageStatus st;
-    fill_status(&st, reason);
+    if (!fill_status(&st, reason)) return FX_INTEGRITY;
     memcpy(a->data, &st, sizeof(st));
     a->bytes = (uint32_t)sizeof(st);
     return FX_OK;

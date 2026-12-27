@@ -21,6 +21,9 @@ FxResult fx_port_session_init(void *allocation,uint32_t bytes,uint32_t package_b
                               FxPortModuleSession **,FxPortSessionBuffers *);
 FxResult fx_port_session_init_stacks(void *allocation,uint32_t bytes,uint32_t package_bytes,uint32_t image_bytes,
                                      FxModuleStacks,FxPortModuleSession **,FxPortSessionBuffers *);
+FxResult fx_port_split_layout(uint32_t package,uint32_t image,FxModuleStacks,FxExecLayout *);
+FxResult fx_port_split_init(void *,uint32_t,const FxDiscoveredModule *,void *stack,FxPortModuleSession **,FxPortSessionBuffers *);
+int fx_port_session_releasable(const FxPortModuleSession *);
 FxResult fx_port_session_load(FxPortModuleSession *,const char *native_path,const char *logical_path,
                               uint32_t module_bytes,const uint8_t *digest,uint64_t capabilities);
 FxResult fx_port_session_load_mem(FxPortModuleSession *,const char *native_path,const char *logical_path,
@@ -53,11 +56,12 @@ FxResult fx_port_worker_start_wait_mem(void *worker_allocation,uint32_t worker_b
                                        const FxDiscoveredModule *,uint32_t owner,uint32_t generation,
                                        uint32_t verified_capabilities,FxServiceBackend,
                                        FxWorkerWait *ready_wait,
-                                       const uint8_t *pkg_data,uint32_t pkg_bytes,
+                                       const uint8_t *pkg_data,uint32_t pkg_bytes,void *stack,
                                        FxPortModuleWorker **out);
 FxResult fx_port_worker_action(FxPortModuleWorker *,uint32_t action);
 FxResult fx_port_worker_restart(FxPortModuleWorker *, const FxDiscoveredModule *, uint32_t generation,
                                 const uint8_t *pkg_data);
+FxResult fx_port_worker_reclaim(FxPortModuleWorker *,uint32_t *released);
 void fx_port_worker_park(FxPortModuleWorker *, int paused);
 void fx_port_worker_shutdown(FxPortModuleWorker *);
 int fx_port_worker_quiesced(const FxPortModuleWorker *);

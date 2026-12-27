@@ -95,16 +95,20 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
         return r;
     }
     FxExecLayout layout;
-    FxResult mod_r = fx_port_session_layout_stacks(entry->bytes, entry->image_bytes, entry->stacks, &layout);
+    int split = pkg_data && i < 64u && (s->reclaim_slots & (UINT64_C(1) << i));
+    FxResult mod_r = split ? fx_port_split_layout(entry->bytes, entry->image_bytes, entry->stacks, &layout)
+                            : fx_port_session_layout_stacks(entry->bytes, entry->image_bytes, entry->stacks, &layout);
     if (mod_r != FX_OK) {
         if (!late) atomic_store(&s->error, (uint32_t)mod_r);
         publish_slot(s, i);
         return mod_r;
     }
     uint32_t bytes = fx_port_worker_bytes(), session_bytes = layout.bytes + 4096u;
+    if (split) bytes += entry->stacks.native_bytes + 8192u;
     void *w = fx_port_allocate(bytes);
     FxPortServices *services = w ? fx_port_allocate((uint32_t)sizeof(*services)) : 0;
-    void *session = services ? fx_port_allocate_session(s, session_bytes) : 0;
+    /* Refillable blocks use the ordinary heap, never drain the boot-only priority allowance. */
+    void *session = services ? (split ? fx_port_allocate(session_bytes) : fx_port_allocate_session(s, session_bytes)) : 0;
     if (!w || !session || !services) {
         if (w) fx_port_release(w);
         if (services) fx_port_release(services);
@@ -113,8 +117,9 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
         return FX_BUDGET;
     }
     memset(w, 0, bytes);
+    void *stack = split ? (void *)(((uintptr_t)w + fx_port_worker_bytes() + 8191u) & ~(uintptr_t)4095u) : 0;
     uintptr_t sbase = ((uintptr_t)session + 4095u) & ~(uintptr_t)4095u;
-    memset(session, 0, (size_t)(sbase - (uintptr_t)session) + (size_t)layout.image);
+    if (!split) memset(session, 0, (size_t)(sbase - (uintptr_t)session) + (size_t)layout.image);
     memset(services, 0, sizeof(*services));
     uint32_t caps = (entry->required | entry->optional) & FX_SDK_CAPS;
     s->services[i] = services;
@@ -140,7 +145,7 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     FxPortModuleWorker *worker = 0;
     mod_r = pkg_data
         ? fx_port_worker_start_wait_mem(w, bytes, session, session_bytes, entry, i + 1u, gen, caps,
-                                        be, fx_port_core_loader_wait(s), pkg_data, pkg_bytes, &worker)
+                                        be, fx_port_core_loader_wait(s), pkg_data, pkg_bytes, stack, &worker)
         : fx_port_worker_start_wait(w, bytes, session, session_bytes, entry, i + 1u, gen, caps,
                                     be, fx_port_core_loader_wait(s), &worker);
     s->workers[i] = worker;
@@ -353,7 +358,7 @@ FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t ticket, FxD
 #endif
 
 void fx_port_load_once(FxPortState *s) {
-    s->deferred_slots = 0u;
+    s->deferred_slots = s->reclaim_slots = 0u;
     fx_port_seed_accounting(s);
     FxSharedAccounts *acc = fx_port_core_accounts(s);
     FxLoadTiming *lt = fx_port_core_load_timing(s);

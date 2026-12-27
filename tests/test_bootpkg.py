@@ -281,7 +281,7 @@ static void invalid_directory(void) {
         assert(p.static_gates && !p.menu_rows && !p.count);
         file_data[off] ^= 1;
     }
-    put32(file_data+ROWS+380,3); seal_directory(); rejected(FX_INTEGRITY);
+    put32(file_data+ROWS+380,6); seal_directory(); rejected(FX_INTEGRITY);
     put32(file_data+ROWS+380,0);
     seal_directory(); file_data[72] ^= 1; rejected(FX_INTEGRITY);
     file_data[MENU+20] ^= 1; fx_sha256(file_data+128,PREFIX-128,file_data+72); rejected(FX_INTEGRITY);

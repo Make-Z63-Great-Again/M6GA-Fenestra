@@ -270,9 +270,12 @@ typedef struct FxZ63FeatureState {
     /* One-based catalog slots, published only for the boot-authorized pilots. */
     _Atomic uint32_t pixel_slot, debug_slot, pixel_ticket, debug_ticket;
     _Atomic uintptr_t pixel_origin;
-    _Atomic uint32_t pixel_timeout;
+    _Atomic uint32_t pixel_timeout, pixel_stopping;
     uint32_t debug_attempt;
     uint64_t debug_session;
+    uint64_t scene_slots, scene_attempted, stopping_slots, isolated_slots;
+    uint64_t idle_since[2];
+    uint32_t reclaimed_bytes, reclaim_count;
 } FxZ63FeatureState;
 
 enum { PX_IDLE, PX_REQUEST, PX_STARTED, PX_FAILED };
