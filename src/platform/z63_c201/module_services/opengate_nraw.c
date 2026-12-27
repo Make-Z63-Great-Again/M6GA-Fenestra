@@ -184,6 +184,26 @@ static void og_rec6_rows(uint16_t value) {
     og_i_st16(Z63_OG_REC6 + 0x1f4u, value);
 }
 
+/* The plan records are separate from the sync table. Only retire our own
+ * unmodified projections, under the same fix lock used by the plan hook. */
+static uint32_t owned_plans;
+
+void og_i_restore_plans(uint32_t keep_kind) {
+    if (!owned_plans || og_i_record_busy()) return;
+    for (uint32_t kind = FX_Z63_OG_KIND_4K; kind <= FX_Z63_OG_KIND_6K; kind += 2u) {
+        if (kind == keep_kind || !(owned_plans & (1u << kind))) continue;
+        owned_plans &= ~(1u << kind);
+        uintptr_t record = kind == FX_Z63_OG_KIND_6K ? Z63_OG_REC6 : Z63_OG_REC4;
+        if (!og_i_block_known(record + OG_RECORD_BLOCK_OFF, Z63_OG_BLOCK_OPEN, Z63_OG_BLOCK_OPEN))
+            continue;
+        if (kind == FX_Z63_OG_KIND_6K) {
+            if (!og_rec6_known()) continue;
+            og_rec6_rows(3432u);
+        }
+        og_i_put_block(record + OG_RECORD_BLOCK_OFF, Z63_OG_BLOCK_STOCK);
+    }
+}
+
 int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
                                     uintptr_t open_block, uint32_t kind) {
     if (!record || !stock_block || !open_block || !og_i_policy_ready() ||
@@ -196,6 +216,9 @@ int fx_z63_opengate_fix_plan_record(uintptr_t record, uintptr_t stock_block,
             return 0;
         og_rec6_rows(4040u);
     }
+    if (record == (kind == FX_Z63_OG_KIND_6K ? Z63_OG_REC6 : Z63_OG_REC4) &&
+        stock_block == Z63_OG_BLOCK_STOCK && open_block == Z63_OG_BLOCK_OPEN)
+        owned_plans |= 1u << kind;
     og_i_put_block(record + OG_RECORD_BLOCK_OFF, open_block);
     return 1;
 }

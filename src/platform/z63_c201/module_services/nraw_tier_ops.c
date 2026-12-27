@@ -81,7 +81,7 @@ uint32_t fxi_nraw_bytes(const FxZ63NrawPolicySet *policy, uint32_t index, uint32
 }
 
 /* A request and the time table can still describe the stock 6K frame.
- * Use the live area for the cost decision only. Leave the stock inputs intact. */
+ * Use the live area for both index selection and the stock budget calculation. */
 static uint32_t nraw_cost_dims(const FxZ63NrawPolicySet *policy, uint32_t dims)
 {
     if (policy->open_rows && dims == (6060u | (3410u << 16)) &&
@@ -144,15 +144,17 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
         return stock_budget(a0, a1, a2, a3, a4, a5, a6, a7);
     /* The primary width/height pair is only halfword aligned. */
     uint32_t dims;
-    memcpy(&dims, (const void *)(request + (primary ? 0x1au : 0x78u)), sizeof(dims));
+    const uint32_t dims_offset = primary ? 0x1au : 0x78u;
+    memcpy(&dims, (const void *)(request + dims_offset), sizeof(dims));
     const uint32_t index = nraw_ld32(request + Z63_NRAW_REQUEST_FACTOR);
     if (index >= policy.index_count || !(dims & UINT16_MAX) || !(dims >> 16))
         return stock_budget(a0, a1, a2, a3, a4, a5, a6, a7);
+    const uint32_t request_dims = dims;
     dims = nraw_cost_dims(&policy, dims);
     uint32_t capped = 0u;
     const uint32_t next = nraw_mapped_index(&policy, tier, index, dims, &capped);
     uint64_t result;
-    if (next == index) {
+    if (next == index && request_dims == dims) {
         result = stock_budget(a0, a1, a2, a3, a4, a5, a6, a7);
     } else {
         NrawRequestCopy copy;
@@ -162,6 +164,7 @@ uint64_t fx_z63_nraw_budget(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
         memcpy(copy.bytes, (const void *)request, Z63_NRAW_REQUEST_BUDGET);
         memcpy(copy.bytes + after_budget, (const void *)(request + after_budget),
                sizeof(copy.bytes) - after_budget);
+        memcpy(copy.bytes + dims_offset, &dims, sizeof(dims));
         memcpy(copy.bytes + Z63_NRAW_REQUEST_FACTOR, &next, sizeof(next));
         memcpy(copy.bytes + Z63_NRAW_REQUEST_BUDGET, &sentinel, sizeof(sentinel));
         result = stock_budget((uint64_t)(uintptr_t)copy.bytes,

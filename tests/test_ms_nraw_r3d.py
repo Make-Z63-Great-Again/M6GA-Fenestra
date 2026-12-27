@@ -63,7 +63,7 @@ uint32_t fx_z63_recording_session(void) { return 0u; }
 uint64_t fx_test_ticks(void) { return 24000000u; }
 
 /* --- nraw_tier mocks --- */
-static uint32_t g_nraw_stock_index;
+static uint32_t g_nraw_stock_index, g_nraw_stock_dims;
 static uint32_t g_nraw_stock_calls;
 static uintptr_t g_nraw_original;
 static int g_nraw_original_untouched;
@@ -87,6 +87,9 @@ uint64_t fx_z63_nraw_host_stock(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
         *(const uint32_t *)(const void *)(g_nraw_original + 0xb8u) == 2u)
         ++g_nraw_original_untouched;
     if (a0) {
+        uint32_t active[2];
+        memcpy(active, (const void *)(uintptr_t)(a0 + 0x30u), sizeof(active));
+        memcpy(&g_nraw_stock_dims, (const void *)(uintptr_t)(a0 + ((active[0] || active[1]) ? 0x1au : 0x78u)), 4u);
         if (g_nraw_skip_store) {
             const uint32_t fresh = UINT32_C(0xabcd);
             memcpy((void *)(g_nraw_original + 0x88u), &fresh, 4u);
@@ -501,6 +504,7 @@ static void test_nraw_tier(void)
     assert(fx_z63_r3d_nraw_row_bps(4u, 4000u) == 4000u);
     g_slots_ok = 1;
     (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
+    assert(g_nraw_stock_dims == (6060u | (4040u << 16)));
     assert(g_nraw_stock_index == 1u && !memcmp(req + 0x78u, &v, sizeof(v)));
     assert(fx_z63_nraw_tier_service.shared(FX_RESOURCE_CALL, &owner1, 100u, &q, &a) == FX_OK);
     memcpy(&st, a.data, sizeof(st));
@@ -508,6 +512,13 @@ static void test_nraw_tier(void)
     assert(st.last_dims == (6060u | (4040u << 16)) && st.last_bytes == 6120960u);
     assert(fx_z63_r3d_nraw_row_bps(4u, 4000u) == 2000u);
     assert(fx_z63_r3d_nraw_row_bps(27u, 1000u) == 2000u);
+    source = 1u; memcpy(req + Z63_NRAW_REQUEST_FACTOR, &source, 4u);
+    req[0x30u] = 1u; memcpy(req + 0x1au, &v, 4u);
+    (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
+    assert(g_nraw_stock_index == 1u && g_nraw_stock_dims == (6060u | (4040u << 16)));
+    assert(!memcmp(req + 0x1au, &v, sizeof(v)));
+    req[0x30u] = 0u;
+    source = 7u; memcpy(req + Z63_NRAW_REQUEST_FACTOR, &source, 4u);
     g_file_type = 5u;
     (void)fx_z63_nraw_budget((uintptr_t)req, 0,0,0,0,0,0,0);
     assert(g_nraw_stock_index == 2u);

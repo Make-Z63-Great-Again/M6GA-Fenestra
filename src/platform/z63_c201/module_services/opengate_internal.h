@@ -77,6 +77,7 @@ int og_i_fix_enter(void);
 void og_i_fix_leave(void);
 int og_i_running_movie(const FxZ63OpenGatePolicy *p);
 void og_i_latch(uint32_t kind, uint32_t mode);
+void og_i_restore_plans(uint32_t keep_kind);
 void og_i_reset_geometry(void);
 int og_i_policy_restore(void);
 
