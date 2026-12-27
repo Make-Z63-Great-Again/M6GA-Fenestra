@@ -20,7 +20,7 @@ class StartRollback(unittest.TestCase):
         load = (COMMON / 'port_loader.c').read_text(encoding='utf8')
         start = life.index('void fx_port_ensure_loader_started(')
         funcs = life[start:life.index('\n}', start)+2]
-        funcs += load[load.index('static void publish_slot('):load.index('static int wait_workers_ready(', load.index('static void publish_slot('))]
+        funcs += load[load.index('static FxResult publish_slot('):load.index('static int wait_workers_ready(', load.index('static FxResult publish_slot('))]
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             (d/'platform_port_profile.h').write_text(STUB_PROFILE)
@@ -43,7 +43,7 @@ static FxLoadTiming timing;
 static unsigned mode, freed, charged;
 static void *allocated[3];
 static unsigned n;
-void *fx_port_allocate(uint32_t size){ assert(n<3);return allocated[n++]=calloc(1,size); }
+void *fx_port_allocate(uint32_t size){ assert(n<3);if(mode==5+n)return NULL;return allocated[n++]=calloc(1,size); }
 void fx_port_release(void *p){assert(p);++freed;free(p);}
 void *fx_port_allocate_session(FxPortState *s,uint32_t size){s->session_heap_left-=size;return fx_port_allocate(size);}
 #define fx_port_task_start(task,fn,s,sp,bytes) (assert((s)->task_stack==allocated[0]),(task)->id=mode?1:-1,FX_IO)
@@ -80,12 +80,20 @@ int main(void){
         assert(!!s.task_stack==mode && charged==mode && freed==1-mode);
         if(mode) free(allocated[0]);
     }
-    for(mode=0;mode<=4;++mode){
+    for(mode=0;mode<=7;++mode){
         _Atomic(FxPortModuleWorker*) workers[1]={0};
         _Atomic(FxPlatformOwner*) owners[1]={0};FxPortServices *services[1]={0};
         FxPortState s={.workers=workers,.owners=owners,.services=services,.session_heap_left=8192};
         FxDiscoveredModule e={0};n=freed=charged=0;
-        assert(start_worker_module(&s,0,&e,NULL,0)==FX_IO && n==3 && s.modules==1);
+        FxResult result=start_worker_module(&s,0,&e,NULL,0);
+        assert(s.modules==1);
+        if(mode>=5){
+            assert(result==FX_BUDGET && s.error==FX_BUDGET && n==mode-5 && freed==n);
+            assert(!owners[0] && !services[0] && !workers[0] && !charged && s.session_heap_left==8192);
+            continue;
+        }
+        assert(result==FX_IO && n==3);
+        assert(s.error==(mode<2?FX_IO:FX_OK));
         assert(freed==(mode<2?3:mode==4?0:2) && charged==3-freed);
         assert(!!workers[0]==(mode==4) && !!owners[0]==(mode>=2) && !!services[0]==(mode>=2));
         assert(s.session_heap_left==(mode==4?4032:8192));

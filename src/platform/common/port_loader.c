@@ -74,9 +74,11 @@ static void record_load(FxPortState *s, uint32_t i, const char *id, FxResult res
     s->boot_rows[i].result = result;
 }
 
-static void publish_slot(FxPortState *s, uint32_t i) {
+static FxResult publish_slot(FxPortState *s, uint32_t i, FxResult result, int report_error) {
+    if (report_error && result != FX_OK) atomic_store(&s->error, (uint32_t)result);
     /* The loader is the only writer. Never hide higher active slots during a late start. */
     if (i >= atomic_load(&s->modules)) atomic_store_explicit(&s->modules, i + 1u, memory_order_release);
+    return result;
 }
 
 static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModule *entry,
@@ -90,19 +92,13 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     uint32_t gen = s->warm_count + 1u;
     if (s->workers[i]) {
         FxResult r = fx_port_worker_restart(s->workers[i], entry, gen, pkg_data);
-        if (!late && r != FX_OK) atomic_store(&s->error, (uint32_t)r);
-        publish_slot(s, i);
-        return r;
+        return publish_slot(s, i, r, !late);
     }
     FxExecLayout layout;
     int split = pkg_data && i < 64u && (s->reclaim_slots & (UINT64_C(1) << i));
     FxResult mod_r = split ? fx_port_split_layout(entry->bytes, entry->image_bytes, entry->stacks, &layout)
                             : fx_port_session_layout_stacks(entry->bytes, entry->image_bytes, entry->stacks, &layout);
-    if (mod_r != FX_OK) {
-        if (!late) atomic_store(&s->error, (uint32_t)mod_r);
-        publish_slot(s, i);
-        return mod_r;
-    }
+    if (mod_r != FX_OK) return publish_slot(s, i, mod_r, !late);
     uint32_t bytes = fx_port_worker_bytes(), session_bytes = layout.bytes + 4096u;
     if (split) bytes += entry->stacks.native_bytes + 8192u;
     void *w = fx_port_allocate(bytes);
@@ -110,13 +106,8 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     uint32_t heap_before = s->session_heap_left;
     /* Refillable blocks use the ordinary heap, never drain the boot-only priority allowance. */
     void *session = services ? (split ? fx_port_allocate(session_bytes) : fx_port_allocate_session(s, session_bytes)) : 0;
-    if (!w || !session || !services) {
-        if (w) fx_port_release(w);
-        if (services) fx_port_release(services);
-        if (!late) atomic_store(&s->error, FX_BUDGET);
-        publish_slot(s, i);
-        return FX_BUDGET;
-    }
+    mod_r = FX_BUDGET;
+    if (!session) goto unclaimed;
     memset(w, 0, bytes);
     void *stack = split ? (void *)(((uintptr_t)w + fx_port_worker_bytes() + 8191u) & ~(uintptr_t)4095u) : 0;
     uintptr_t sbase = ((uintptr_t)session + 4095u) & ~(uintptr_t)4095u;
@@ -127,16 +118,7 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     mod_r = fx_runtime_accounts_init(&services->accounting, i + 1u, gen, mem);
     if (mod_r == FX_OK) services->accounting.state.shared = &fx_port_core_accounts(s)->state;
     if (mod_r == FX_OK) mod_r = fx_port_services_init(services, i + 1u, gen, caps);
-    if (mod_r != FX_OK) {
-        /* Static account rows and a failed platform init own no external allocations. */
-        fx_port_release(services);
-        fx_port_release(session);
-        fx_port_release(w);
-        s->session_heap_left = heap_before;
-        if (!late) atomic_store(&s->error, (uint32_t)mod_r);
-        publish_slot(s, i);
-        return mod_r;
-    }
+    if (mod_r != FX_OK) goto unclaimed;
     services->platform.accounting = &services->accounting.state;
     services->platform.capacity = fx_port_core_capacity(s);
     fx_account_owner_bind(&services->platform);
@@ -163,9 +145,16 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
         fx_port_release(w);
         s->session_heap_left = heap_before;
     }
-    publish_slot(s, i);
+    publish_slot(s, i, mod_r, 0);
     if (mod_r != FX_OK) fx_native_module_fault(&services->platform, mod_r);
     return mod_r;
+
+unclaimed:
+    if (session) fx_port_release(session);
+    if (services) fx_port_release(services);
+    if (w) fx_port_release(w);
+    s->session_heap_left = heap_before;
+    return publish_slot(s, i, mod_r, !late);
 }
 
 static int wait_workers_ready(FxPortState *s, uint32_t count) {
