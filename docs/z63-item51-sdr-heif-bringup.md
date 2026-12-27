@@ -11,7 +11,8 @@ The original still builder at `0x40EAA3D8` writes its own quality combination
 and mode at `0x40EAACF8` and `0x40EAAEB0`. Its dimension call precedes the mode
 store. It can therefore produce JPEG without visiting the snapshot hook. The
 first downstream mode check in this caller is at `0x40F78568`. The Port now
-checks four installed BL routes and their stock instruction preimages.
+checks four installed BL routes and their stock instruction preimages. It also
+requires the existing stock setter route for quality and tone notifications.
 
 | Call site | Stock target | Port action |
 | --- | --- | --- |
@@ -27,12 +28,24 @@ writer arguments and queue remain stock. A late shared request cannot establish
 ownership. The Port neither queues one nor holds any request pointer.
 
 The status and report remain 24 bytes each on `camera.photo.tools` v2. Core ABI
-3 is unchanged. The WLM requires the new `SDR_COMPRESSED` status bit and the
-existing permission, wiring and preimage checks. The native Tone mode row
-requests SDR for either format. Only a confirmed report can arm HEIF. A failed
+3 is unchanged. Both peers must support `FX_Z63_PT_F_SDR_CONFIRMED` (4096).
+This replaces the old compressed-output bit (1024). Mixed Alpha 5 pairs hide
+the SDR choice. The last REPORT word echoes 4096 for HEIF, including a paused
+choice, and stays zero otherwise. A legacy HEIF report is rejected.
+
+The current selector is an extra row after the two stock Tone mode choices.
+Integration into the stock SDR control, navigation and i-menu parity remain
+open release blockers. Only a confirmed report can arm HEIF. A failed
 tone update is read back and rolled back, with a later RESTORE if necessary.
 Switching to JPEG disarms before the next report. Stock HLG and RAW-only cancel
 the choice. Recording, high-speed release and full-frame RAW preservation pause it.
+
+The menu retains only the latest absolute SDR target. Clicking Off or changing
+the target disarms immediately. An older UPDATE cannot replace a queued click.
+Gate, setter and capture callbacks can revoke HEIF between polls. The next
+STATUS withholds eligibility, and the WLM retries a hide until it succeeds or
+the handle expires. A busy hide cannot turn into a show while stale input remains.
+An interrupted HEIF publication withdraws the preference and preserves the crop.
 
 The Port retains only the latest converted job's sequence. A matching failure
 atomically blocks new overrides and sets `SDR_FAILED`. The WLM withdraws HEIF
@@ -45,7 +58,7 @@ There is no retry or attempt to rewrite an in-flight frame as JPEG.
 ## Repeatable host evidence
 
 Set `FENESTRA_Z63_ORIGINAL` to a local read-only C2.01 image. With LLVM and
-Unicorn installed, run `python -B -m unittest -v tests.test_ms_photo_af_overlay tests.test_photo_sdr_stock`.
+Unicorn installed, run `python -B -m unittest -v tests.test_ms_photo_af_overlay tests.test_photo_sdr_stock tests.test_z63_milestone2_host`.
 The replay uses the feature's AArch64 gates and C helpers with host service
 stubs. It models the installed branches in memory, with no full Port build.
 
@@ -67,3 +80,33 @@ The fixture supplies settings, memory, RTOS results, capacity estimates and
 codec results. It does not run the sensor, hardware encoder, all tasks end to
 end, or card I/O. Check the installed build and actual files using
 [the camera checklist](z63-item51-sdr-heif-realcam.md) before release.
+
+## Replay an integrated pair
+
+Use the external Alpha 5 fixtures with Unicorn and LLVM on PATH. Set `$py` to
+the Python 3.12 executable.
+Set `FENESTRA_Z63_ORIGINAL` to the read-only C2.01 member. From the integrated
+Port checkout, set `$plugins` to the plugin checkout, `$port` to the directory
+containing `build.json`, `port.elf` and its matching Port binary, and `$fixtures`
+to the directory containing `joint.py`, `sweep.py` and `busy.py`. Use a freshly
+compiled `photo_tools.wlm` with its adjacent `module.json`. Leave assertions on.
+
+```powershell
+$env:JOINT_SDK = (Get-Location).Path
+$env:JOINT_WLM = (Resolve-Path (Join-Path $plugins 'build/photo_tools/photo_tools.wlm')).Path
+$env:JOINT_PORT = (Resolve-Path $port).Path
+foreach ($script in 'joint.py', 'sweep.py', 'busy.py') {
+    & $py -B (Join-Path $fixtures $script)
+    if ($LASTEXITCODE) { throw $script }
+}
+& $py -B tests/replay_photo_sdr_transitions.py $fixtures
+if ($LASTEXITCODE) { throw 'SDR transition replay failed' }
+```
+
+Check the printed paths and manifest IDs. The fixture expects Alpha 5 slot
+offsets, menu mutex and row order. Recheck those assumptions if the integrated
+layout changes. The five joint cases and 48 reversal offsets must pass. After
+nine busy hides, shot 70 must plan JPG and only a new click may select HIF for
+shot 71. The transition replay checks five worker phases against six changes,
+including the interval before GATE_SET. It models the setter notification and
+the shot paths separately. No Core boot or physical file write occurs.

@@ -1,6 +1,7 @@
 /* Z6III C2.01 Chinese UI text resolver (Simplified & Traditional) + About + menu2.
  * Zero .data/.bss: all dynamic buffers live in FxZ63FeatureState. */
 #include "z63_features.h"
+#include "module_services/port_abi/port_photo_tools.h"
 #include "fenestra_card_payload.h"
 #include "fenestra_startup_ui.h"
 
@@ -305,6 +306,20 @@ static int resolve_sys_label(FxPortState *s, FxZ63FeatureState *fs, uint32_t off
     return resolve_help_label(off, li, text, bytes);
 }
 
+/* Some reduced builds link only the text resolver. */
+#pragma weak fx_z63_photo_tools_sdr_shown
+__attribute__((weak)) extern int fx_z63_menu2_sdr_choice(const FxZ63Menu2Slot *);
+
+/* Keep the requested index for the next click. Render only the confirmed
+ * format, even if a busy UPDATE still has the label from before a pause. */
+static const uint16_t *choice_label(const FxZ63Menu2Slot *sl) {
+    if (!fx_z63_menu2_sdr_choice || !fx_z63_menu2_sdr_choice(sl)) return sl->options[sl->value];
+    const int shown = fx_z63_photo_tools_sdr_shown ? fx_z63_photo_tools_sdr_shown() : 0;
+    if (shown == 1) return u"HEIF";
+    if (shown == FX_Z63_PT_SDR_PAUSED && sl->options[1][4]) return sl->options[1];
+    return sl->options[0];
+}
+
 static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                             const uint16_t **text, uint32_t *bytes) {
     uint32_t idx = (off - Z63_TEXT_M2_OFFSET) / Z63_TEXT_M2_STRIDE;
@@ -322,7 +337,7 @@ static int resolve_m2_label(FxZ63FeatureState *fs, uint32_t off, uint32_t li,
                     sl->control == FX_Z63_MENU2_CONTROL_STATUS) &&
                    sl->option_count > 0u && sl->value < sl->option_count) {
             pos = append_u16(sl->text_buf, 64u, pos, u": ");
-            (void)append_u16(sl->text_buf, 64u, pos, sl->options[sl->value]);
+            (void)append_u16(sl->text_buf, 64u, pos, choice_label(sl));
         }
         return (int)set_out(sl->text_buf, text, bytes);
     }

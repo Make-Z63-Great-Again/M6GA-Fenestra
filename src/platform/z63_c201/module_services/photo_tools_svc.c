@@ -133,7 +133,8 @@ static int pt_menu_preimage_hw(void)
 
 static int pt_sdr_route_ok(void)
 {
-    return pt_installed(Z63_PT_SDR_CTX_SITE, Z63_PT_SDR_CTX_STOCK, 1u) &&
+    return pt_installed(Z63_PT_STOCK_SETTING_SET, Z63_PT_MENU_SET_WORD, 0u) &&
+           pt_installed(Z63_PT_SDR_CTX_SITE, Z63_PT_SDR_CTX_STOCK, 1u) &&
            pt_installed(Z63_PT_SDR_SHOT_SITE, Z63_PT_SDR_SHOT_STOCK, 1u) &&
            pt_installed(Z63_PT_SDR_JOB_DISP_SITE, Z63_PT_SDR_JOB_DISP_WORD, 1u) &&
            pt_installed(Z63_PT_SDR_JOB_COPY_SITE, Z63_PT_SDR_JOB_COPY_WORD, 1u);
@@ -305,6 +306,7 @@ void fx_z63_photo_tools_release(void *ptr)
 void fx_z63_photo_tools_set_enabled(int enabled)
 {
     atomic_store_explicit(&fx_z63_pt_state.feature_on, enabled ? 1u : 0u, memory_order_release);
+    if (!enabled) fx_z63_photo_tools_sdr_revoke();
 }
 
 int fx_z63_photo_tools_record_busy(void)
@@ -389,17 +391,60 @@ int pt_i_sdr_compressed(void)
     return quality == 0u || quality == 3u;
 }
 
+void fx_z63_photo_tools_sdr_revoke(void)
+{
+    fx_z63_pt_state.sdr_revoked = 1u;
+    fx_z63_pt_state.sdr_arm = 0u;
+    fx_z63_pt_state.sdr_paused = 0u;
+}
+
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
+/* Existing stock setter notification, before the write. Never read settings
+ * or take the menu mutex here. Even a failed switch may safely revoke HEIF. */
+void z63_svc_gate_publish_setting(uint32_t key, uint32_t value)
+{
+    if ((key == Z63_PT_KEY_QUALITY && value != 0u && value != 3u) ||
+        (key == Z63_PT_KEY_TONE_MODE && value != 0u))
+        fx_z63_photo_tools_sdr_revoke();
+}
+#endif
+
 static int pt_sdr_heif_now(uint32_t combo)
 {
-    return (combo == 0u || combo == 3u) &&
-           fx_z63_photo_tools_admitted() && fx_z63_photo_tools_sdr_wired() &&
-           fx_z63_photo_tools_menu_preimage_ok() && fx_z63_photo_tools_sdr_preimage_ok() &&
-           pt_i_setting_get(Z63_PT_KEY_QUALITY) == combo &&
+    if (!fx_z63_photo_tools_admitted() || !fx_z63_photo_tools_sdr_wired() ||
+        !fx_z63_photo_tools_menu_preimage_ok() || !fx_z63_photo_tools_sdr_preimage_ok()) {
+        fx_z63_photo_tools_sdr_revoke();
+        return 0;
+    }
+    const uint32_t quality = pt_i_setting_get(Z63_PT_KEY_QUALITY);
+    if ((quality != 0u && quality != 3u) || pt_i_setting_get(Z63_PT_KEY_TONE_MODE) != 0u) {
+        fx_z63_photo_tools_sdr_revoke();
+        return 0;
+    }
+    return quality == combo &&
            pt_i_stock_area_valid(pt_i_setting_get(Z63_PT_KEY_IMAGE_AREA)) &&
-           pt_i_setting_get(Z63_PT_KEY_TONE_MODE) == 0u &&
            fx_z63_photo_tools_release_mode() <= 2u &&
            !fx_z63_photo_tools_record_busy() && !fx_z63_pt_state.stop_pending &&
            !fx_z63_pt_state.raw_uncropped;
+}
+
+/* The UI can revoke the last selection immediately, but only the serialized
+ * WLM report after delivery can authorize a new one. No settings I/O here. */
+void fx_z63_photo_tools_sdr_input(int queued)
+{
+    if (queued) fx_z63_pt_state.sdr_queued = 1u;
+    fx_z63_pt_state.sdr_arm = 0u;
+    fx_z63_pt_state.sdr_paused = 0u;
+    if (!queued) fx_z63_pt_state.sdr_queued = 0u;
+}
+
+int fx_z63_photo_tools_sdr_shown(void)
+{
+    uint64_t arm = fx_z63_pt_state.sdr_arm;
+    if (fx_z63_pt_state.sdr_queued || fx_z63_pt_state.sdr_revoked ||
+        arm == PT_SDR_FAILED || !fx_z63_photo_tools_admitted()) return 0;
+    if (fx_z63_pt_state.sdr_paused) return FX_Z63_PT_SDR_PAUSED;
+    return arm && !fx_z63_photo_tools_record_busy() && fx_z63_photo_tools_release_mode() <= 2u;
 }
 
 void fx_z63_photo_tools_sdr_failed(uint32_t sequence)
@@ -419,8 +464,16 @@ static uint32_t pt_sdr_apply(void *ctx, uint32_t sequence)
     const uint32_t stock = *mode;
     const uint32_t combo_value = *combo;
     uint64_t arm = fx_z63_pt_state.sdr_arm;
-    int ready = arm && arm != PT_SDR_FAILED && stock == FX_Z63_PHOTO_SDR_MODE_JPEG &&
-                pt_sdr_heif_now(combo_value);
+    /* A shot can be the only observation of RAW-only or HLG between polls,
+     * including while the click is queued, being applied, or paused. */
+    if (!arm && fx_z63_pt_state.report_valid &&
+        ((combo_value != 0u && combo_value != 3u) || stock != FX_Z63_PHOTO_SDR_MODE_JPEG) &&
+        fx_z63_photo_tools_admitted() &&
+        (!pt_i_sdr_compressed() || pt_i_setting_get(Z63_PT_KEY_TONE_MODE) != 0u))
+        fx_z63_photo_tools_sdr_revoke();
+    int ready = arm && arm != PT_SDR_FAILED && !fx_z63_pt_state.sdr_queued &&
+                !fx_z63_pt_state.sdr_revoked && pt_sdr_heif_now(combo_value) &&
+                stock == FX_Z63_PHOTO_SDR_MODE_JPEG;
     /* A withdrawal or an error during the stock probes wins over this shot. */
     if (ready) {
         const uint64_t next = sequence ? sequence : arm;
@@ -445,7 +498,7 @@ uint32_t fx_z63_photo_tools_sdr_apply_ctx(void *ctx)
 void fx_z63_photo_tools_sdr_apply_shot(void *ctx, const uint64_t *job)
 {
     /* Only the freshly bound context, before either file or input is attached. */
-    if (!fx_z63_pt_state.sdr_arm || !ctx || !job ||
+    if ((!fx_z63_pt_state.sdr_arm && !fx_z63_pt_state.report_valid) || !ctx || !job ||
         job[0x710/8] != (uintptr_t)ctx || job[0x600/8] || job[0x620/8]) return;
     const uint32_t sequence = (uint32_t)job[0];
     const uint32_t *shot = ctx;
