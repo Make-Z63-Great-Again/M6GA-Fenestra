@@ -339,18 +339,21 @@ FxResult fx_port_start_deferred(FxPortState *s, uint32_t i, uint32_t ticket, FxD
     if (pkg.count != s->capacity || memcmp(pkg.entries[i].stem, s->boot_rows[i].id, FX_MODULE_ID_BYTES))
         r = FX_STALE;
     if (r == FX_OK && (!demand_live(s, epoch) || !valid(s, i, ticket))) r = FX_INTERRUPTED;
-    if (r == FX_OK) r = fx_port_bootpkg_advance(&pkg, i);
+    int updated = s->update_data && s->update_slot == i + 1u;
+    if (r == FX_OK && !updated) r = fx_port_bootpkg_advance(&pkg, i);
     if (fx_port_bootpkg_finish(&pkg) != FX_OK) r = FX_CLOSE;
     FxDiscoveredModule entry;
-    if (r == FX_OK) r = fx_port_bootpkg_preflight(&pkg, i, platform->module_identity, FX_SDK_CAPS, &entry);
+    if (updated) entry = s->update_entry;
+    else if (r == FX_OK) r = fx_port_bootpkg_preflight(&pkg, i, platform->module_identity, FX_SDK_CAPS, &entry);
     if (r == FX_OK && entry.entry_abi != FX_MODULE_ENTRY_SERVICES) r = FX_CAPABILITY;
     if (r == FX_OK && (!demand_live(s, epoch) || !valid(s, i, ticket))) r = FX_INTERRUPTED;
     if (r == FX_OK) {
         /* No replay after committing a task. health/stop owns the staging buffer until it is safe. */
         s->deferred_slots &= ~(UINT64_C(1) << i);
-        r = start_worker_module(s, i, &entry, pkg.raw, pkg.raw_bytes);
+        r = start_worker_module(s, i, &entry, updated ? s->update_data : pkg.raw, entry.bytes);
+        if (s->update_slot == i + 1u) s->update_started = fx_load_ticks_now();
         record_load(s, i, 0, r);
-        if (r == FX_OK) { s->pending_bootpkg = pkg.raw; pkg.raw = 0; }
+        if (r == FX_OK && !updated) { s->pending_bootpkg = pkg.raw; pkg.raw = 0; }
     }
     fx_port_bootpkg_release(&pkg);
     return r;

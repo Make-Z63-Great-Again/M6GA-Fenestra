@@ -280,7 +280,14 @@ typedef struct FxZ63FeatureState {
     uint64_t scene_slots, scene_attempted, stopping_slots, isolated_slots;
     uint64_t idle_since[2];
     uint32_t reclaimed_bytes, reclaim_count;
+    _Atomic uint32_t update_status;
 } FxZ63FeatureState;
+
+enum { Z63_UPDATE_IDLE, Z63_UPDATE_REQUEST, Z63_UPDATE_WAIT, Z63_UPDATE_STAGED,
+       Z63_UPDATE_LOADING, Z63_UPDATE_LOADED, Z63_UPDATE_SAME, Z63_UPDATE_MISSING,
+       Z63_UPDATE_BUSY, Z63_UPDATE_RESTART, Z63_UPDATE_INVALID, Z63_UPDATE_FAILED };
+int fx_z63_demand_allowed(FxZ63FeatureState *fs, uint32_t slot);
+void fx_z63_update_tick(FxPortState *s, FxZ63FeatureState *fs);
 
 enum { PX_IDLE, PX_REQUEST, PX_STARTED, PX_FAILED };
 static inline void fx_z63_cancel_pixel(FxZ63FeatureState *fs) {

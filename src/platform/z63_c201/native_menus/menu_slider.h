@@ -151,10 +151,28 @@ static inline void fx_z63_apply_cat_sliders(FxNativeMenu *menu, uint32_t cat_idx
     for (uint32_t r = fixed; r < FX_NATIVE_ROWS; ++r) fx_z63_make_slider_row(&menu->rows[r], 1);
 }
 
-static inline int fx_z63_sys_row_value(FxPortState *s, FxZ63FeatureState *fs, uint32_t row_id,
+static inline uint32_t plugin_update_action(void *p) {
+    (void)p;
+    FxPortState *s = fx_port_state();
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || !fs->gate.master_on || !fs->menu2.catalog_count || fx_port_media_removed() ||
+        fx_port_hal()->ui.current_page() != &fx_port_core_menu(s)->page) return 0u;
+    uint32_t old = atomic_load(&fs->update_status);
+    if (old != Z63_UPDATE_REQUEST && old != Z63_UPDATE_LOADING)
+        (void)atomic_compare_exchange_strong(&fs->update_status, &old, Z63_UPDATE_REQUEST);
+    return 1u;
+}
+
+static inline int fx_z63_sys_row_value(FxPortState *s, FxZ63FeatureState *fs,
+                                       const FxNativePage *page, uint32_t row_id,
                                        int *enabled) {
     int master_on = atomic_load_explicit(&fs->gate.master_on, memory_order_acquire) != 0u;
-    if (row_id == Z63_ROW_STATUS) { *enabled = 0; return 1; }
+    if (row_id == Z63_ROW_STATUS) {
+        uint32_t status = atomic_load(&fs->update_status);
+        *enabled = page == &fx_port_core_menu(s)->page && master_on && fs->menu2.catalog_count &&
+                   !fx_port_media_removed() && status != Z63_UPDATE_REQUEST && status != Z63_UPDATE_LOADING;
+        return 1;
+    }
     if (row_id == Z63_ROW_DEV_MODE) { *enabled = master_on; return 1; }
     if (row_id == 0x7ff7u) { *enabled = master_on && fx_port_menu_ptp_active(); return 1; }
     if (row_id == 0x7ff5u) {

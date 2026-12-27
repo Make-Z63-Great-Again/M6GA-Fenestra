@@ -320,6 +320,7 @@
       "z63_font_runtime.c",
       "z63_menu_svc.c",
       "z63_plugin_catalog.c",
+      "z63_plugin_update.c",
       "z63_core_svcs.c",
       "z63_menu_ui.c",
       "native_menus/menu2_projection.c",
