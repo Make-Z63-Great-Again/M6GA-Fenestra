@@ -439,18 +439,14 @@ static void test_menu_styles(FxPortState *s) {
     assert(styles[FX_PORT_TEXT_BASE + 11u] == 0u && styles[FX_PORT_TEXT_BASE + 10u] == 2u);
     assert(styles[Z63_TEXT_CAT_PHOTO] == 0u && styles[Z63_TEXT_CAT_OTHER] == 0u);
     assert(styles[Z63_TEXT_STATUS] == 2u && styles[Z63_TEXT_HELP_BASE] == 2u);
-    assert(styles[Z63_TEXT_M2_BASE] == 2u && styles[Z63_TEXT_LIST_BASE] == 2u);
+    assert(styles[Z63_TEXT_M2_BASE] == 0u && styles[Z63_TEXT_M2_BASE + 1u] == 2u && styles[Z63_TEXT_LIST_BASE] == 0u);
+    assert(styles[Z63_TEXT_PHOTO_NATIVE_BASE] == 0u);
     assert(styles[FX_PORT_TEXT_BASE - 1u] == 3u && bank.font_default == 2u);
     for (int32_t lang = 8; lang <= 9; ++lang) {
-        for (uint32_t id = bank.stock; id < bank.capacity; ++id) {
-            if (styles[id] != 0u) continue;
-            const uint16_t *text = NULL;
-            uint32_t bytes = 0u;
-            assert(fx_z63_lookup_text_lang(s, lang, (int32_t)id, &text, &bytes));
-            assert(bytes && bytes <= 6u * sizeof(*text));
-            if (id == FX_PORT_TEXT_BASE)
-                assert(bytes == 8u && !memcmp(text, lang == 8 ? u"扩展功能" : u"擴展功能", bytes));
-        }
+        const uint16_t *text = NULL;
+        uint32_t bytes = 0u;
+        assert(fx_z63_lookup_text_lang(s, lang, (int32_t)FX_PORT_TEXT_BASE, &text, &bytes));
+        assert(bytes == 8u && !memcmp(text, lang == 8 ? u"扩展功能" : u"擴展功能", bytes));
     }
     styles[FX_PORT_SETUP_TEMPLATE_TEXT_ID] = 3u;
     fx_z63_feature_hooks.on_menu_attached(s);

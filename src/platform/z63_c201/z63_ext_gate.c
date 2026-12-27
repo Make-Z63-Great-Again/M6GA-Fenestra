@@ -440,7 +440,7 @@ int fx_z63_gate_set_feature(FxPortState *s, uint32_t id_code, int on) {
     else fs->gate.enabled_mask &= ~mask_bit;
     if (id_code == Z63_FEATURE_PHOTO_TOOLS && !on && fx_z63_photo_tools_sdr_revoke)
         fx_z63_photo_tools_sdr_revoke();
-    if (id_code == Z63_FEATURE_CFGMENU || id_code == Z63_FEATURE_NLOG_NR)
+    if (id_code == Z63_FEATURE_NLOG_NR)
         atomic_store(&fs->menu2.dirty, 1u);
     if (id_code == Z63_FEATURE_ZH_FONT) {
         if (!on) {
