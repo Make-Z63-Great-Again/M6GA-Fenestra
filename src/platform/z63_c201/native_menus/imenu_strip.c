@@ -371,6 +371,12 @@ static int im_title_widget(uintptr_t widget) {
 
 static uint64_t im_bind(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                         uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    /* Release mode reuses both title widgets. Allow OG cleanup only on the
+     * projected movie list or its stock replacement after detach. */
+    const uint64_t labels = im_ld64((uintptr_t)Z63_IM_LABEL_LIST);
+    if (labels != Z63_IM_STOCK_LABELS && labels != (uint64_t)(uintptr_t)s_im.labels)
+        return im_stock_bind(a0, a1, a2, a3, a4, a5, a6, a7);
+
     uintptr_t widget = (uintptr_t)a0;
     uint32_t label = (uint32_t)a1;
     int title = im_title_widget(widget);
