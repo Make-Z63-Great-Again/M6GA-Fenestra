@@ -107,6 +107,7 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     if (split) bytes += entry->stacks.native_bytes + 8192u;
     void *w = fx_port_allocate(bytes);
     FxPortServices *services = w ? fx_port_allocate((uint32_t)sizeof(*services)) : 0;
+    uint32_t heap_before = s->session_heap_left;
     /* Refillable blocks use the ordinary heap, never drain the boot-only priority allowance. */
     void *session = services ? (split ? fx_port_allocate(session_bytes) : fx_port_allocate_session(s, session_bytes)) : 0;
     if (!w || !session || !services) {
@@ -122,34 +123,46 @@ static FxResult start_worker_module(FxPortState *s, uint32_t i, FxDiscoveredModu
     if (!split) memset(session, 0, (size_t)(sbase - (uintptr_t)session) + (size_t)layout.image);
     memset(services, 0, sizeof(*services));
     uint32_t caps = (entry->required | entry->optional) & FX_SDK_CAPS;
-    s->services[i] = services;
     FxIndexMemory mem = {0, fx_port_map_allocate, fx_port_map_release};
     mod_r = fx_runtime_accounts_init(&services->accounting, i + 1u, gen, mem);
     if (mod_r == FX_OK) services->accounting.state.shared = &fx_port_core_accounts(s)->state;
-    if (mod_r == FX_OK) (void)fx_account_acquire(&services->accounting.allocation,
-        (uint64_t)bytes + session_bytes + sizeof(*services), 3u, 1u);
     if (mod_r == FX_OK) mod_r = fx_port_services_init(services, i + 1u, gen, caps);
-    if (mod_r == FX_OK) services->platform.accounting = &services->accounting.state;
-    if (mod_r == FX_OK) services->platform.capacity = fx_port_core_capacity(s);
-    if (mod_r == FX_OK) fx_account_owner_bind(&services->platform);
-    if (mod_r == FX_OK) mod_r = fx_ui_dispatch_register(fx_port_core_ui_dispatch(s), &services->platform);
-    s->owners[i] = &services->platform;
     if (mod_r != FX_OK) {
+        /* Static account rows and a failed platform init own no external allocations. */
+        fx_port_release(services);
+        fx_port_release(session);
+        fx_port_release(w);
+        s->session_heap_left = heap_before;
+        if (!late) atomic_store(&s->error, (uint32_t)mod_r);
         publish_slot(s, i);
-        fx_native_module_fault(&services->platform, mod_r);
         return mod_r;
     }
+    services->platform.accounting = &services->accounting.state;
+    services->platform.capacity = fx_port_core_capacity(s);
+    fx_account_owner_bind(&services->platform);
+    mod_r = fx_ui_dispatch_register(fx_port_core_ui_dispatch(s), &services->platform);
+    s->services[i] = services;
+    s->owners[i] = &services->platform;
+    (void)fx_account_acquire(&services->accounting.allocation,
+        (uint64_t)bytes + session_bytes + sizeof(*services), 3u, 1u);
     FxLoadTiming *lt = fx_port_core_load_timing(s);
     FxServiceBackend be = {services, fx_port_service_call, fx_port_service_stop};
     uint64_t t_st = fx_load_ticks_now();
     FxPortModuleWorker *worker = 0;
-    mod_r = pkg_data
+    if (mod_r == FX_OK) mod_r = pkg_data
         ? fx_port_worker_start_wait_mem(w, bytes, session, session_bytes, entry, i + 1u, gen, caps,
                                         be, fx_port_core_loader_wait(s), pkg_data, pkg_bytes, stack, &worker)
         : fx_port_worker_start_wait(w, bytes, session, session_bytes, entry, i + 1u, gen, caps,
                                     be, fx_port_core_loader_wait(s), &worker);
     s->workers[i] = worker;
     if (!late) lt->start_ticks += fx_load_ticks_now() - t_st;
+    if (mod_r != FX_OK && !worker) {
+        /* Keep the published owner for fault reporting, release only unclaimed storage. */
+        (void)fx_account_release(&services->accounting.allocation, (uint64_t)bytes + session_bytes, 2u, 1u);
+        fx_port_release(session);
+        fx_port_release(w);
+        s->session_heap_left = heap_before;
+    }
     publish_slot(s, i);
     if (mod_r != FX_OK) fx_native_module_fault(&services->platform, mod_r);
     return mod_r;
