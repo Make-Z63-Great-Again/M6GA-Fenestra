@@ -52,6 +52,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\make-card-pkg.ps1 `
 
 C2.01 的 `LOADTIME.TXT` 中，`install_uptime_ms` 是进入 Port 安装时的系统运行时间。`parent_scans` 和 `parent_hits` 只统计 Port 启动时参与复用的 exFAT 父目录查找。`replay_opens` 记录参与该优化的影子文件只读打开次数，包含不存在的槽位。每组仍分别检查两个槽位。这些计数不能用作物理读卡次数。
 
+首次打开配置时，`gate_parent_ms` 记录原厂查找 FENESTRA 父目录的时间，`gate_other_open_ms` 记录打开调用中的其余时间，二者已包含在 `gate_open_ms` 内。仅在这次查找的文件系统锁内，512 字节扇区的 exFAT 卷可按簇预读。首次读一个扇区，第二次最多三个，之后每次最多 32 个。分配失败时仍逐扇区读，读错误交给原厂处理。查找返回即丢弃缓存。
+
+`root_reads` 统计该查找向原厂扇区读取函数提交的请求数，`root_sectors` 是请求扇区总数（含预读），`root_hits` 是由预读缓冲区满足的后续请求数。三项均不包括 Core 加载 Port、叶子文件或插件数据读取。
+
+`load_finish_after_loader_ms` 记录装载结束时刻，`font_ready_after_loader_ms` 记录字体就绪时刻，均从 Loader 启动起算。`report_after_load_ms` 包含装载结束至报告取时之间的其他工作和延迟。不能将 `report_after_loader_ms` 当成插件就绪耗时。
+
 ## 增量编译
 
 缓存位于 `<Worktree>\build\card-pkg`。脚本用源码、构建脚本和工具链的内容/版本指纹判断 `core`、`port`、15 个 WLM 是否需要重建；命中时直接复用，未命中只重建对应组件，不删除整个 `build` 目录。首次全量编译目标 5 分钟内，无改动或小改动目标 1 分钟内。

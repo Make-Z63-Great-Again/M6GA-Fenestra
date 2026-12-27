@@ -35,6 +35,8 @@ enum {
 #define Z63_C201_CARD_MKDIR_FN        UINT64_C(0x402e68cc)
 /* C2.01 exFAT first path component, directory-only branch of the stock resolver. */
 #define Z63_C201_EXFAT_PARENT         UINT64_C(0x408ff25c)
+#define Z63_C201_FS_VOLUME_TABLE      UINT64_C(0xa04d40ca8)
+#define Z63_C201_FS_READ_SECTORS      UINT64_C(0x4090d520)
 #define Z63_C201_FILE_RESULT          UINT64_C(0xa02fb5de8)
 #define Z63_C201_FILE_TRANSLATE       UINT64_C(0x402e4b84)
 

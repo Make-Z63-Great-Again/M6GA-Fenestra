@@ -52,15 +52,26 @@ static void pre_load_timings(Text *t, const FxPortState *s, const FxZ63BootLog *
     field(t, " parent_scans=", s->boot_timing.parent.lookups);
     field(t, " parent_hits=", s->boot_timing.parent.hits);
     field(t, " replay_opens=", s->boot_timing.parent.replay_opens);
+    const FxZ63RootScan *scan = &log->root_scan;
+    field(t, "\r\ngate_parent_ms=", ms(scan->ticks, hz));
+    field(t, " gate_other_open_ms=", ms(log->gate_open > scan->ticks ? log->gate_open - scan->ticks : 0u, hz));
+    field(t, " root_reads=", scan->reads);
+    field(t, " root_sectors=", scan->sectors);
+    field(t, " root_hits=", scan->hits);
 }
 #endif
 static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {
 #include "z63_install_log.h"
     const FxLoadTiming *l = fx_port_core_load_timing(s);
-    field(t, "report_after_loader_ms=", ms(fx_load_ticks_now() - s->loader_start, hz));
+    uint64_t report = fx_load_ticks_now();
+    field(t, "report_after_loader_ms=", ms(report - s->loader_start, hz));
     if (s->load_start) {
         field(t, " pre_load_ms=", ms(s->load_start - s->loader_start, hz));
         field(t, " load_ms=", ms(s->load_finish - s->load_start, hz));
+        if (s->load_finish >= s->load_start && report >= s->load_finish) {
+            field(t, " load_finish_after_loader_ms=", ms(s->load_finish - s->loader_start, hz));
+            field(t, " report_after_load_ms=", ms(report - s->load_finish, hz));
+        }
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
         pre_load_timings(t, s, &fs->boot_log, hz);
 #endif

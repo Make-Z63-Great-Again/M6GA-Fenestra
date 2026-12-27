@@ -25,6 +25,37 @@ DRIVER = r"""
 #include <assert.h>
 #include <string.h>
 #include "z63_boot_parent.h"
+#define FX_Z63_SHUTDOWN_CLEANUP 1
+#include "z63_boot_scan.h"
+_Atomic uint32_t fx_port_media_lost;
+static unsigned calls, error, length, eject;
+static uint32_t read_sectors(uint32_t volume, uint64_t first, uint32_t n, void *dst) {
+    assert(volume==1 && n && n<=Z63_SCAN_SECTORS);
+    ++calls; length=n;
+    if(eject) fx_port_media_lost=1;
+    for(unsigned i=0;i<n;++i) memset((char *)dst+512*i,(int)(first+i),512);
+    return error;
+}
+static void scan_root(void) {
+    uint8_t window[Z63_SCAN_BYTES], dst[512];
+    FxZ63RootScan scan={.buffer=window,.volume=1};
+    for(unsigned i=0;i<64;++i) {
+        assert(!fx_z63_scan_sector(&scan,read_sectors,100+i,dst,100,4096,64));
+        assert(dst[0]==100+i && dst[511]==100+i);
+        if (!i) assert(length==1);
+        if (i==1) assert(length==3);
+    }
+    assert(calls==4 && scan.reads==4 && scan.hits==60 && scan.sectors==64 && length==28);
+    assert(!fx_z63_scan_sector(&scan,read_sectors,289,dst,100,4096,64) && length==3);
+    assert(!fx_z63_scan_sector(&scan,read_sectors,90,dst,100,4096,64) && length==1);
+    assert(!fx_z63_scan_sector(&scan,read_sectors,292,dst,100,300,64) && length==1);
+    error=0x80005011u;
+    assert(fx_z63_scan_sector(&scan,read_sectors,292,dst,100,4096,64)==error && !scan.count);
+    error=0; eject=1;
+    assert(fx_z63_scan_sector(&scan,read_sectors,292,dst,100,4096,64)==0x80005011u && !scan.count);
+    eject=0; fx_port_media_lost=0; scan.buffer=0;
+    assert(!fx_z63_scan_sector(&scan,read_sectors,293,dst,100,4096,64) && length==1);
+}
 static unsigned scans, failure;
 static uint32_t stock(uint32_t volume, const char *name, uint32_t attr, uint32_t create,
                       void *file, uint64_t *cluster, uint64_t *cursor) {
@@ -49,6 +80,7 @@ static uint32_t request(unsigned stage, unsigned serial, unsigned volume, uint64
     return rc;
 }
 int main(void) {
+    scan_root();
     assert(!fx_boot_parent_begin(&p,0,1));
     assert(!fx_boot_loader_stack(100,99) && !fx_boot_loader_stack(100,65636));
     assert(fx_z63_parent_name("FENESTRA") && !fx_z63_parent_name("FENESTRA2") && !fx_z63_parent_name("FEN"));

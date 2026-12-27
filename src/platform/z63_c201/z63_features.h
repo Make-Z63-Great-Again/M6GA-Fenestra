@@ -3,6 +3,7 @@
 
 #include "../common/port_state.h"
 #include "z63_ext_abi.h"
+#include "z63_boot_scan.h"
 
 /* Page IDs in the free [0x7010..0x7019] gap inside [FX_NATIVE_FENESTRA_PAGE .. FX_NATIVE_MANAGER_PAGE_BASE). */
 #define Z63_PAGE_CAT_PHOTO  0x7010u
@@ -237,6 +238,7 @@ typedef struct FxZ63DebugControlState FxZ63DebugControlState;
 
 typedef struct {
     uint64_t gate_ticks, gate_open, font_ticks, menu_ticks, font_ready, font_verify;
+    FxZ63RootScan root_scan;
     uint64_t font_open, font_seek, font_read, font_close, font_prepare, font_publish;
     uint32_t font_opens, font_reads, font_bytes, font_cached;
     uint32_t ticks, written, retries;
@@ -336,12 +338,22 @@ int fx_z63_gate_toggle_safe_format(FxPortState *s);
 static inline int32_t fx_z63_boot_gate_open(FxPortState *s, const char *path) {
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     FxBootParent *parent = fx_port_boot_parent(s, FX_PARENT_GATE);
+#ifdef FX_CARD_PORT_INPUTS
+    uint8_t *raw = parent ? fx_port_allocate(Z63_SCAN_BYTES + 511u + 128u) : 0;
+    if (raw) fx_z63_fs(s)->boot_log.root_scan.buffer = (uint8_t *)(((uintptr_t)raw + 64u + 511u) & ~(uintptr_t)511u);
+#endif
     uint64_t start = fx_load_ticks_now();
 #endif
     int32_t fd = fx_port_card_open(path, 0u, 0u);
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     fx_boot_parent_end(parent);
     if (!s->load_start) fx_z63_fs(s)->boot_log.gate_open += fx_load_ticks_now() - start;
+#ifdef FX_CARD_PORT_INPUTS
+    if (raw) {
+        fx_z63_fs(s)->boot_log.root_scan.buffer = 0;
+        fx_port_release(raw);
+    }
+#endif
 #else
     (void)s;
 #endif

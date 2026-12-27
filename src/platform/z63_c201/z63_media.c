@@ -13,8 +13,32 @@ uint64_t fx_z63_media_error_gate(uint64_t drive) {
 }
 
 #ifdef FX_CARD_PORT_INPUTS
-#include "../common/port_state.h"
+#include "z63_features.h"
 #include "z63_boot_parent.h"
+
+static _Atomic uintptr_t scan_stack;
+
+/* This call site fills one stock cache line. Scope read-ahead to the synchronous
+ * parent lookup on the loader stack, under the original filesystem lock. */
+uint32_t fx_z63_root_sector_gate(uint32_t volume, uint64_t sector, uint32_t count, void *dst) {
+    FxZ63SectorRead read_sectors = (FxZ63SectorRead)(uintptr_t)Z63_C201_FS_READ_SECTORS;
+    uintptr_t stack = atomic_load_explicit(&scan_stack, memory_order_acquire);
+    if (!fx_boot_loader_stack(stack, (uintptr_t)&stack) || volume > 1u || count != 1u || !dst)
+        return read_sectors(volume, sector, count, dst);
+    FxPortState *s = fx_port_published_state();
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    if (!fs || fs->boot_log.root_scan.volume != volume) return read_sectors(volume, sector, count, dst);
+    if (fx_port_media_removed() || fx_startup_service_shutting_down(fx_port_core_startup(s)))
+        return UINT32_C(0x80005011);
+    const volatile uint8_t *v = (const volatile uint8_t *)(uintptr_t)Z63_C201_FS_VOLUME_TABLE + volume * 0xe0u;
+    uint16_t shift = *(const volatile uint16_t *)(v + 0x3e);
+    uint32_t spc = *(const volatile uint32_t *)(v + 0x80);
+    if (v[0x3c] != 9u || *(const volatile uint16_t *)(v + 0x74) != 512u ||
+        shift < 9u || shift > 25u || spc != (1u << (shift - 9u)))
+        return read_sectors(volume, sector, count, dst);
+    return fx_z63_scan_sector(&fs->boot_log.root_scan, read_sectors, sector, dst,
+        *(const volatile uint64_t *)(v + 0xa0), *(const volatile uint64_t *)(v + 0x90), spc);
+}
 
 /* The stock filesystem lock serializes parent resolution. Never call a file API here. */
 uint32_t fx_z63_boot_parent_gate(uint32_t volume, const char *name, uint32_t attr,
@@ -26,8 +50,22 @@ uint32_t fx_z63_boot_parent_gate(uint32_t volume, const char *name, uint32_t att
         FxPortState *s = fx_port_published_state();
         if (s && fx_boot_loader_stack((uintptr_t)atomic_load(&s->task_stack), (uintptr_t)cluster) &&
             !fx_startup_service_shutting_down(fx_port_core_startup(s))) {
-            return fx_z63_resolve_parent(&s->boot_timing.parent, serial, fx_load_ticks_now(), fx_load_frq_hz(),
-                                         lookup, volume, name, attr, create, file, cluster, cursor);
+            FxZ63FeatureState *fs = fx_z63_fs(s);
+            int gate = fs && s->boot_timing.parent.request == FX_PARENT_GATE && volume <= 1u &&
+                attr == 16u && !create && !file && cursor == cluster + 1;
+            uint64_t start = fx_load_ticks_now();
+            if (gate) {
+                fs->boot_log.root_scan.volume = volume;
+                atomic_store_explicit(&scan_stack, (uintptr_t)atomic_load(&s->task_stack), memory_order_release);
+            }
+            uint32_t rc = fx_z63_resolve_parent(&s->boot_timing.parent, serial, start, fx_load_frq_hz(),
+                                                lookup, volume, name, attr, create, file, cluster, cursor);
+            if (gate) {
+                atomic_store_explicit(&scan_stack, 0u, memory_order_release);
+                fs->boot_log.root_scan.count = 0u;
+                fs->boot_log.root_scan.ticks += fx_load_ticks_now() - start;
+            }
+            return rc;
         }
     }
     return lookup(volume, name, attr, create, file, cluster, cursor);
