@@ -322,7 +322,7 @@ void fx_port_card_dir_io(FxPortCardDir *dir, FxModuleDirectory *io) {
 
 /* Each window stays immutable until its workers finish staging. */
 #define READ_BYTES 32768u
-#define BULK_BYTES 65536u
+#define BULK_BYTES (512u * 1024u)
 #define SNAPSHOT_BYTES (64u * 1024u)
 
 static FxResult pkg_open(FxBootPkg *p) {
@@ -355,18 +355,32 @@ static uint8_t *aligned_buffer(FxBootPkg *p) {
     return (uint8_t *)(((uintptr_t)p->bounce_raw + 511u) & ~(uintptr_t)511u);
 }
 
+/* The prefix is drained. Keep the original buffer if larger allocations fail. */
+static void size_stream_buffer(FxBootPkg *p) {
+    uint32_t remaining = p->asset_offset + p->asset_bytes + 32u - p->position;
+    uint32_t cap = BULK_BYTES;
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxPortState *s = fx_port_state();
+    if (s && s->warm_count) cap = 65536u; /* Avoid reading through a retained font. */
+#endif
+    for (; cap > READ_BYTES; cap /= 2u) {
+        if (remaining <= cap / 2u) continue;
+        uint8_t *bulk = fx_port_allocate(cap + 511u);
+        if (!bulk) continue;
+        fx_port_release(p->bounce_raw);
+        p->bounce_raw = bulk;
+        break;
+    }
+    p->read_bytes = cap;
+}
+
 static FxResult pkg_read(FxBootPkg *p, uint8_t *dst, uint32_t size, int eof) {
     /* Keep the unread tail across header, table, padding and worker windows. */
     for (uint32_t calls = 0u; size || eof; ) {
         if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
         if (p->consumed == p->buffered) {
             if (++calls > FX_READ_CALL_LIMIT * 64u) return FX_IO;
-            /* Upgrade only after draining the prefix, keeping the small buffer on low memory. */
-            if (p->window && p->asset_bytes && !p->read_bytes) {
-                uint8_t *bulk = fx_port_allocate(BULK_BYTES + 511u);
-                p->read_bytes = bulk ? BULK_BYTES : READ_BYTES;
-                if (bulk) { fx_port_release(p->bounce_raw); p->bounce_raw = bulk; }
-            }
+            if (p->window && p->asset_bytes && !p->read_bytes) size_stream_buffer(p);
             p->consumed = 0u;
             ++p->reads;
             uint32_t error = fx_port_card_read_aligned(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),

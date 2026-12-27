@@ -15,7 +15,7 @@ DRIVER = r'''
 #include "fenestra_sha256.h"
 #include "port_bootpkg.h"
 
-static unsigned char pkg[256 + 98304];
+static unsigned char pkg[512 * 1024];
 static unsigned file_bytes = 49152;
 static unsigned reads, pos, closes, cancel_at, polls, allocs, close_error, hashed;
 static unsigned alloc_limit = UINT32_MAX, short_read, open_count, peak_request;
@@ -30,7 +30,10 @@ static int32_t mock_open(const char *p, unsigned f, unsigned a) {
 static unsigned mock_close(int32_t fd) { ++closes; return close_error; }
 static unsigned mock_read(int32_t fd, void *dst, unsigned n, unsigned *got) {
     ++reads;
-    assert(n <= ((pkg[32]&8) && pos && alloc_limit>65536 ? 65536 : 32768) && pos <= file_bytes);
+    unsigned limit = 512u * 1024u;
+    while (limit > 32768 && limit+511 > alloc_limit) limit /= 2;
+    assert(n <= ((pkg[32]&8) && pos ? limit : 32768) && pos <= file_bytes);
+    assert(!((uintptr_t)dst & 511u));
     if (short_read && n > short_read) n = short_read;
     if (n > file_bytes - pos) n = file_bytes - pos;
     memcpy(dst, pkg + pos, n); pos += n; *got = n;
@@ -151,12 +154,30 @@ int main(void) {
     assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_OK);
     assert(!memcmp(font,pkg+at,size) && fx_port_bootpkg_entry_data(&out,3,NULL)[0]==13);
     fx_port_bootpkg_release(&out); assert(!allocs && open_count==before+1 && open_count==closes);
-    alloc_limit=UINT32_MAX; short_read=0; reads=0;
+    short_read=0;
+    const unsigned caps[]={32768+511,65536+511,131072+511,262144+511,UINT32_MAX};
+    const unsigned expected_reads[]={16,9,5,3,2};
+    for (unsigned j=0;j<5;j++) {
+        alloc_limit=caps[j]; reads=0; before=open_count;
+        assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
+        for (unsigned i=0;i<4;i++) {
+            assert(fx_port_bootpkg_advance(&out,i)==FX_OK);
+            assert(!memcmp(fx_port_bootpkg_entry_data(&out,i,NULL),pkg+640+24004*i,24001));
+        }
+        assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_OK && reads==expected_reads[j]);
+        assert(open_count==before+1 && !memcmp(font,pkg+at,size));
+        assert(fx_port_bootpkg_entry_data(&out,3,NULL)[0]==13);
+        fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
+    }
+    short_read=65535; reads=0;
     assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
-    assert(fx_port_bootpkg_advance(&out,3)==FX_OK);
-    assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_OK && reads==3);
-    assert(peak_request>=65536 && !memcmp(font,pkg+at,size));
+    assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_OK && reads==9);
     fx_port_bootpkg_release(&out);
+    short_read=0; file_bytes--;
+    assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
+    assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_BOUNDS);
+    fx_port_bootpkg_release(&out); assert(!allocs && open_count==closes);
+    file_bytes++;
     assert(fx_port_bootpkg_load(&out,pkg+40,obs)==FX_OK);
     cancel_at=polls+1;
     assert(fx_port_bootpkg_read_asset(&out,font,size)==FX_INTERRUPTED);
