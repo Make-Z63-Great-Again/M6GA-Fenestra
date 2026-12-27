@@ -223,11 +223,23 @@ int fx_z63_debug_ctrl_quiesced(FxPortState *s) {
     return idle;
 }
 
+static int debug_owner_expected(FxPortState *s, FxZ63DebugControlState *d) {
+    if (atomic_load_explicit(&d->owner_attached, memory_order_acquire)) return 1;
+    FxZ63FeatureState *fs = fx_z63_fs(s);
+    uint32_t slot = fs ? atomic_load_explicit(&fs->debug_slot, memory_order_acquire) : 0u;
+    if (!slot || slot > 64u) return 0;
+    uint64_t mask = UINT64_C(1) << (slot - 1u);
+    if ((fs->isolated_slots | fs->stopping_slots) & mask) return 0;
+    return (atomic_load(&fs->gate.next_mask) & atomic_load(&fs->gate.enabled_mask) &
+            (UINT64_C(1) << 41)) != 0u;
+}
+
 int fx_z63_debug_ctrl_owns_queued(FxPortState *s, FxPtp *p) {
     FxZ63DebugControlState *d = dbg_of(s);
-    if (!d || !p || !debug_session(s) || !atomic_load_explicit(&d->owner_attached, memory_order_acquire)) return 0;
+    if (!d || !p || !debug_session(s) || !debug_owner_expected(s, d)) return 0;
+    if (atomic_load_explicit(&p->completed, memory_order_acquire)) return 0;
     uint16_t op = 0u;
-    return fx_ptp_peek_queued_op(p, &op) == FX_PTP_OK && op == FX_PTP_Z63_DEBUG;
+    return !(fx_ptp_peek_queued_op(p, &op) == FX_PTP_OK && op != FX_PTP_Z63_DEBUG);
 }
 
 uint32_t fx_z63_debug_ctrl_backend_extra(FxPortState *s, uint16_t op, const uint8_t *in,
@@ -254,7 +266,7 @@ void fx_z63_debug_ctrl_on_tick(FxPortState *s, uint64_t session, uint32_t genera
     }
     if (!live) return;
     FxPtp *ptp = fx_port_core_ptp(s);
-    if (ptp && atomic_load_explicit(&d->owner_attached, memory_order_acquire)) {
+    if (ptp && debug_owner_expected(s, d)) {
         uint16_t op = 0u;
         if (fx_ptp_peek_queued_op(ptp, &op) == FX_PTP_OK && op == FX_PTP_Z63_DEBUG) {
             uint32_t gen = 0u, req_id = 0u, copied = 0u, total = 0u;

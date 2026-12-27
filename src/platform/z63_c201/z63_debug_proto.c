@@ -220,13 +220,14 @@ uint32_t fx_z63_dbg_exec_sys_io(FxPortState *s, FxZ63DebugControlState *d,
     case FX_Z63_DBG_IO_REGISTERS: return sys_registers(out, cap, out_bytes);
     case FX_Z63_DBG_IO_READ_MEMORY: return sys_read_memory(c, out, cap, out_bytes);
     case FX_Z63_DBG_IO_MENU:
-        if (cap < 24u) return FX_Z63_DEBUG_ARGUMENT;
+        if (cap < 32u) return FX_Z63_DEBUG_ARGUMENT;
         dbg_put32(out + 0, atomic_load_explicit(&s->menu_attached, memory_order_acquire) != 0u);
         dbg_put32(out + 4, s->setup.count);
         dbg_put32(out + 8, atomic_load_explicit(&s->phase, memory_order_acquire));
-        dbg_put32(out + 12, FX_PORT_SETUP_ID);
-        dbg_put64(out + 16, (uint64_t)(uintptr_t)&s->setup);
-        *out_bytes = 24u;
+        dbg_put32(out + 12, 0u);
+        dbg_put64(out + 16, (uint64_t)FX_PORT_SETUP_ID);
+        dbg_put64(out + 24, (uint64_t)(uintptr_t)&s->setup);
+        *out_bytes = 32u;
         return FX_Z63_DEBUG_OK;
     case FX_Z63_DBG_IO_MODULES:
         if (cap < 8u) return FX_Z63_DEBUG_ARGUMENT;

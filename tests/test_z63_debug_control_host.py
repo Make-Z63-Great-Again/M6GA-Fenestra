@@ -306,10 +306,53 @@ int main(void) {
     atomic_store(&g_fs.gate.dev_mode, 0u);
     assert(!fx_z63_debug_session());
 
-    /* 1. No owner attached: op 10 returns UNSUPPORTED cleanly. */
+    /* 1. No owner attached: op 10 returns UNSUPPORTED cleanly, owns_queued fails closed. */
     int handled = 0; uint32_t out_n = 99u;
     assert(fx_z63_debug_ctrl_backend_extra(&g_port, FX_PTP_Z63_DEBUG, 0, 0, 0, &out_n, &handled) == FX_PTP_UNSUPPORTED);
     assert(handled == 1 && out_n == 0u);
+    atomic_store(&g_fs.gate.dev_mode, 1u);
+    assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 0);
+    /* 1b. On-demand startup window: debug_slot authorized (bit 41) before owner attach. */
+    g_fs.debug_slot = 2u;
+    g_fs.gate.enabled_mask = UINT64_C(1) << 41;
+    g_fs.gate.next_mask = UINT64_C(1) << 41;
+    assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 1);
+    {
+        uint64_t sess_w = fx_ptp_get64(hello + 8);
+        uint8_t sreq[FX_PTP_HEADER + 32]; memset(sreq, 0, sizeof(sreq));
+        memcpy(sreq, "FXP2", 4u);
+        fx_ptp_put32(sreq + 4, FX_PTP_VERSION | (FX_PTP_Z63_DEBUG << 16));
+        fx_ptp_put64(sreq + 8, sess_w);
+        fx_ptp_put32(sreq + 16, 1u); fx_ptp_put32(sreq + 20, 32u);
+        fx_ptp_put32(sreq + 28, fx_ptp_crc(sreq, sizeof(sreq)));
+        assert(fx_ptp_submit(&g_ptp, sreq, sizeof(sreq)) == FX_PTP_OK);
+        assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 1);
+        fx_ptp_disconnect(&g_ptp);
+        fx_ptp_enable(&g_ptp, 1);
+        assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
+        sess_w = fx_ptp_get64(hello + 8);
+        memset(sreq, 0, sizeof(sreq));
+        memcpy(sreq, "FXP2", 4u);
+        fx_ptp_put32(sreq + 4, FX_PTP_VERSION | (FX_PTP_STATUS << 16));
+        fx_ptp_put64(sreq + 8, sess_w);
+        fx_ptp_put32(sreq + 16, 1u); fx_ptp_put32(sreq + 20, 0u);
+        fx_ptp_put32(sreq + 28, fx_ptp_crc(sreq, FX_PTP_HEADER));
+        assert(fx_ptp_submit(&g_ptp, sreq, FX_PTP_HEADER) == FX_PTP_OK);
+        assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 0);
+        fx_ptp_disconnect(&g_ptp);
+        fx_ptp_enable(&g_ptp, 1);
+        assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
+    }
+    g_fs.isolated_slots = UINT64_C(1) << 1;
+    assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 0);
+    g_fs.isolated_slots = 0u;
+    g_fs.stopping_slots = UINT64_C(1) << 1;
+    assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 0);
+    g_fs.stopping_slots = 0u;
+    g_fs.debug_slot = 0u;
+    g_fs.gate.enabled_mask = 0u;
+    g_fs.gate.next_mask = 0u;
+    atomic_store(&g_fs.gate.dev_mode, 0u);
 
     /* 2. Attach owner; status reports dev_mode=0, attached=1. */
     uint64_t cookie = 0u, token = 0x5555u;
@@ -324,6 +367,37 @@ int main(void) {
     assert(fx_z63_debug_ctrl_resource(0, FX_RESOURCE_CALL, 0, 0, token, &cookie, &probe, &rep) == FX_STATE);
     atomic_store(&g_fs.gate.dev_mode, 1u);
     assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_EMPTY);
+
+    /* 2b. Attached owner owns EMPTY, BUSY, and op-10; yields on non-op-10 and completed. */
+    assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 1);
+    atomic_store(&g_ptp.locked, 1u);
+    assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 1);
+    atomic_store(&g_ptp.locked, 0u);
+    atomic_store(&g_ptp.completed, 1u);
+    assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 0);
+    atomic_store(&g_ptp.completed, 0u);
+    {
+        uint64_t sess_s = fx_ptp_get64(hello + 8);
+        uint8_t sreq[FX_PTP_HEADER]; memset(sreq, 0, sizeof(sreq));
+        memcpy(sreq, "FXP2", 4u);
+        fx_ptp_put32(sreq + 4, FX_PTP_VERSION | (FX_PTP_STATUS << 16));
+        fx_ptp_put64(sreq + 8, sess_s);
+        fx_ptp_put32(sreq + 16, 1u); fx_ptp_put32(sreq + 20, 0u);
+        fx_ptp_put32(sreq + 28, fx_ptp_crc(sreq, FX_PTP_HEADER));
+        assert(fx_ptp_submit(&g_ptp, sreq, FX_PTP_HEADER) == FX_PTP_OK);
+        assert(fx_z63_debug_ctrl_owns_queued(&g_port, &g_ptp) == 0);
+        fx_ptp_disconnect(&g_ptp);
+        fx_ptp_enable(&g_ptp, 1);
+        assert(fx_ptp_hello(&g_ptp, hello) == FX_PTP_OK);
+    }
+    assert(call_raw(token, &cookie, FX_Z63_DBG_IO_PTP_NEXT, 0, 0).value[0] == FX_PTP_EMPTY);
+
+    /* 2c. IO_MENU returns 32-byte <IIIIQQ matching host z63_debug_cli.py. */
+    assert(put_io(token, &cookie, FX_Z63_DBG_IO_MENU, 0, 0, 0, 0, 0, &rep) == FX_Z63_DEBUG_OK);
+    assert(rep.bytes == 32u);
+    assert(fx_ptp_get32(rep.data + 12u) == 0u);
+    assert(fx_ptp_get64(rep.data + 16u) == (uint64_t)FX_PORT_SETUP_ID);
+    assert(fx_ptp_get64(rep.data + 24u) == (uint64_t)(uintptr_t)&g_port.setup);
 
     /* 3. GATE_SET enforces feature_id < 24 in Port. */
     assert(put_io(token, &cookie, FX_Z63_DBG_IO_GATE_SET, 24u, 1u, 0, 0, 0, &rep) == FX_Z63_DEBUG_DENIED);
