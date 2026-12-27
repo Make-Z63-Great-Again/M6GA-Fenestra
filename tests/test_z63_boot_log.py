@@ -65,6 +65,10 @@ int main(void) {
     FxPortModuleWorker *workers[] = {(void *)1}; FxResident *residents[] = {0};
     state.workers=workers; state.residents=residents; state.modules=1;
     state.loader_start=2400; state.load_start=2600; state.load_finish=2800;
+    state.loader_enter=2420; state.loader_card_ready=2450;
+    fs.boot_log.gate_ticks=50;
+    state.startup_slot_ticks[0]=20; state.startup_slot_reads[0]=1;
+    state.startup_slot_ticks[1]=40; state.startup_slot_reads[1]=2;
     strcpy(state.boot_rows[0].id,"fixture"); fs.boot_log.register_error[0]=FX_STATE;
     loader_version = (1u << 24) | (2u << 16) | (3u << 8) | 65u;
     tick(); state.boot_settled=1; tick(); ready=1; aborting=1; tick(); assert(!closes);
@@ -73,6 +77,9 @@ int main(void) {
     for (int i=0; i<3; ++i) assert(strstr(logs[i], "versions port=v-test loader=v1.2.3-beta.2 core=unknown core_headers=1.0.0 core_port_abi_required=3"));
     assert(strstr(logs[0],"source=BOOTPKG.BIN") && strstr(logs[0],"bootpkg_bytes=146748"));
     assert(strstr(logs[0],"loader_start_uptime_ms=") && strstr(logs[0]," worker_start_ms="));
+    assert(strstr(logs[0],"\r\npre_task_ms=10 pre_card_ready_ms=15 pre_gate_ms=25 "
+                         "pre_slot0_ms=10 pre_slot0_attempts=1 pre_slot1_ms=20 "
+                         "pre_slot1_attempts=2 pre_other_ms=20\r\n"));
     assert(strstr(logs[0],"font_opens=0 reads=0 bytes=0 cached=0") && strstr(logs[0]," publish_ms="));
     assert(strstr(logs[0],"\r\ninstall_uptime_ms=1000 pre_claim_ms=10 claim_ms=40 routes_ms=30 "
                          "attach_uptime_ms=1100 attach_to_loader_ms=100\r\nreport_after_loader_ms=300"));

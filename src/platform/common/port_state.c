@@ -363,6 +363,22 @@ uint32_t fx_native_module_loaded(const char *id) {
     return 0u;
 }
 
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+static FxResult timed_startup_read(void *context, uint32_t id, uint8_t *data,
+                                   uint32_t capacity, uint32_t *bytes) {
+    FxPortState *s = fx_port_state();
+    if (!s) return FX_STATE;
+    if (s->load_start || (id != FX_STARTUP_CFG0 && id != FX_STARTUP_CFG1))
+        return s->startup_read_record(context, id, data, capacity, bytes);
+    uint64_t start = fx_load_ticks_now();
+    FxResult result = s->startup_read_record(context, id, data, capacity, bytes);
+    uint32_t slot = id == FX_STARTUP_CFG0 ? 0u : 1u;
+    s->startup_slot_ticks[slot] += fx_load_ticks_now() - start;
+    ++s->startup_slot_reads[slot];
+    return result;
+}
+#endif
+
 FxPortState *fx_port_ensure_early_state(void) {
     FxPortState *existing = fx_port_state();
     if (existing) return existing;
@@ -408,6 +424,10 @@ FxPortState *fx_port_ensure_early_state(void) {
         fx_port_release(s);
         return 0;
     }
+#endif
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    s->startup_read_record = startup->io.read;
+    startup->io.read = timed_startup_read;
 #endif
     fx_port_ptp_init(fx_port_core_ptp(s));
     fx_port_core_ui_dispatch(s)->text_regions = tr;

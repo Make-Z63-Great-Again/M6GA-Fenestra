@@ -84,6 +84,10 @@ struct FxPortState {
     uint32_t replay_pairs;
     FxResult bootpkg_result;
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
+    uint64_t loader_enter, loader_card_ready;
+    uint64_t startup_slot_ticks[2];
+    uint32_t startup_slot_reads[2];
+    FxResult (*startup_read_record)(void *, uint32_t, uint8_t *, uint32_t, uint32_t *);
     uint8_t retained_header[128];
 #endif
 };
