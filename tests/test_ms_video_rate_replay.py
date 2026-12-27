@@ -241,7 +241,7 @@ class RateReplay(rec.RecorderReplay):
             *rates.H265.glob('*.c'), *rates.PRORES.glob('*.c'), rates.PRORES / 'prores_grades_start_stub.S',
         ], defines=cls.facts,
             includes=(out, MS, MS.parent, MS / 'port_abi', rates.H265, rates.PRORES, MS / 'rewrite/common'))
-        return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability', 'video_page']
+        return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability', 'video_page', 'check_video_titles']
 
     def setUp(self):
         super().setUp()
@@ -378,6 +378,29 @@ class StockRates(RateReplay):
 
 class RateConsumers(RateReplay):
     facts = rates.SIMULATED_FACTS
+
+    def test_native_video_titles_and_no_triple_nlog(self):
+        """Real C2.01 0x116/0x117 descriptors + menu2_projection memcpy verify no triple N-Log and R3D NE title."""
+        from unicorn import UC_HOOK_CODE
+
+        u = self.cpu
+        for start, size in ((0x403ad000, 0x54000), (0x40403000, 0x1000), (0x4058f000, 0x3000),
+                            (0x42bd1000, 4096), (0x43cb5000, 8192), (0x43ceb000, 0x3000),
+                            (0xa028cb000, 4096), (0xa028f5000, 4096)):
+            u.mem_map(start, size)
+            source = start if start < 1 << 32 else 0x455018ac + start - 0xa02b148ac
+            off = source - rec.build.BASE
+            u.mem_write(start, self.image[off:off + size])
+
+        def stub_fw(cpu, pc, _size, _arg):
+            cpu.reg_write(X0, 0)
+            cpu.reg_write(rec.PC, cpu.reg_read(rec.LR))
+
+        for pc in (0x403ee108, 0x403ffcd0, 0x403ffcd4, 0x403ffcec, 0x403c0ffc, 0x403ada94,
+                   0x4058fe68, 0x405907dc, 0x40590c28, 0x403c2f78, 0x403bf168,
+                   0x403e5e70, 0x40403ad0, 0x403fba54, 0x403e6ea8, 0x403c2d14):
+            u.hook_add(UC_HOOK_CODE, stub_fw, begin=pc, end=pc)
+        self.call('check_video_titles', count=2500000)
 
     @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
     def test_native_grade_and_percent(self):

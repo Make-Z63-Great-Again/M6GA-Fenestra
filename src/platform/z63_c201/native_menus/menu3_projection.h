@@ -9,6 +9,8 @@ uint32_t fx_z63_m3_proj_collect(uint32_t group, uint32_t page_id, uint32_t paren
 uint32_t fx_z63_m3_proj_bind_slot(uint32_t handle, uint32_t group, uint32_t page_id);
 uint32_t fx_z63_m3_proj_bind_badge_slot(uint32_t group, uint32_t page_id, uint32_t row_id);
 int fx_z63_m3_proj_grade_labels(FxNativeRow *rows, uint32_t group_key);
+int fx_z63_m3_proj_mutex_label(FxNativeRow *row, uint32_t page_id,
+                               uint32_t group_key, uint32_t option_id);
 int fx_z63_m3_proj_is_row(uint32_t row_id);
 int fx_z63_m3_proj_is_mutex_row(uint32_t row_id);
 int fx_z63_m3_proj_is_mutex_active(uint32_t row_id);

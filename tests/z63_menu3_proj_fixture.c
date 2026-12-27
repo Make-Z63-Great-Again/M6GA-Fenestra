@@ -434,6 +434,31 @@ int main(void) {
     assert(fx_z63_m3_proj_resolve_text(grows[0].word[1] - Z63_TEXT_BASE, 0u, &ghelp, &ghb) == 1);
     assert(ghb == 8u && ghelp[0] == 'H' && ghelp[3] == 'p');
 
+    /* 5c. Single mutex label binds pure title + help (no donor word[0]) and VN labels resolve */
+    FxZ63Menu3Mutex r3dl = {
+        .size = sizeof(r3dl), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x116u,
+        .group_key = 7u, .option_id = 0x31e1u, .flags = FX_Z63_M3_FLAG_KEEP_GATE,
+        .id = "r3d.lbl", .badge = "R3D",
+        .title_zh = {'R','3','D',' ','N','E',0},
+        .help_zh = {0x5207, 0x6362, ' ', 'R','3','D',0},
+    };
+    assert(call_m3(TOK, FX_Z63_MENU3_MUTEX_OPTION, &r3dl, sizeof(r3dl), &rep) == FX_OK);
+    FxNativeRow rrow = {0};
+    rrow.word[0] = 0x1234u;
+    assert(fx_z63_m3_proj_mutex_label(&rrow, 0x116u, 7u, 0x31e1u) == 1);
+    assert(rrow.word[0] >= Z63_TEXT_M3_BASE && rrow.word[0] != 0x1234u);
+    assert(rrow.word[1] == rrow.word[0] + 1u);
+    assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)rrow.word[0], &txt, &tbytes) == 1);
+    assert(tbytes == 12u && txt[0] == 'R' && txt[4] == 'N' && txt[5] == 'E' && txt[6] == 0u);
+    assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)rrow.word[1], &txt, &tbytes) == 1);
+    assert(tbytes == 12u && txt[0] == 0x5207 && txt[1] == 0x6362 && txt[3] == 'R');
+    assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)(Z63_TEXT_VN_BASE + 0u), &txt, &tbytes) == 1);
+    assert(tbytes == 12u && txt[0] == 'S' && txt[5] == '3');
+    assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)(Z63_TEXT_VN_BASE + 1u), &txt, &tbytes) == 1);
+    assert(tbytes == 14u && txt[0] == 'L' && txt[6] == '0');
+    assert(fx_z63_lookup_text_lang(&g_port, 0, (int32_t)(Z63_TEXT_VN_BASE + 2u), &txt, &tbytes) == 1);
+    assert(tbytes > 0u);
+
     /* 6. PAGE_HOOK ENTER/EXIT + KEY_SHORTCUT edge */
     FxZ63Menu3PageHook ph = {
         .size = sizeof(ph), .version = FX_Z63_MENU3_VERSION, .group = 2u, .page_id = 0x119u,

@@ -208,7 +208,7 @@ static uint32_t s_vn_text_help;
 static int vn_tone_master_on(void *owner)
 {
     (void)owner;
-    return fx_z63_port_master_on() && video_feature_on(Z63_FEATURE_VIDEO_COLOR_LUT);
+    return fx_z63_port_master_on() != 0;
 }
 
 static int vn_tone_record_busy(void *owner)
