@@ -85,7 +85,7 @@ struct FxPortState {
     uint32_t replay_pairs;
     FxResult bootpkg_result;
     uint32_t static_gates;
-    uint64_t deferred_slots; /* Boot-authorized, loader-owned, one start per slot. */
+    uint64_t deferred_slots, reclaim_slots; /* Loader-owned, verified package slots. */
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     uint8_t retained_header[128];
 #endif

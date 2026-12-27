@@ -58,7 +58,8 @@ static FxResult fail(FxPortModuleSession *s,FxResult error) {
 }
 static int resolve_page(void *context,uintptr_t va,uint32_t flags,uint64_t *out_pa) {
     FxPortModuleSession *s=context;
-    int is_heap=(va>=s->base && va<=s->end-4096u);
+    int is_heap=(va>=s->base && va<=s->end-4096u) ||
+        (va>=(uintptr_t)s->native_stack && va-(uintptr_t)s->native_stack<s->layout.native_stack_bytes);
 #ifdef FX_CARD_PORT_INPUTS
     FxImageBounds b={0};
     fx_core_image_bounds(&b);
@@ -139,9 +140,44 @@ static void init_storage(FxPortModuleSession *s,uintptr_t base,FxExecLayout layo
     s->exec.diagnostics.magic=SESSION_MAGIC;s->exec.diagnostics.version=1u;
     *buffers=(FxPortSessionBuffers){s->api,s->exchange,s->native_stack,EXCHANGE,layout.native_stack_bytes,&s->stage.loader.module,s->image,layout.image_bytes};
 }
+/* A separate RTOS stack may need two L3 tables and an extra L2 in each view.
+ * Keep a guard immediately before the API page as well as below the real stack. */
+FxResult fx_port_split_layout(uint32_t package,uint32_t image,FxModuleStacks stacks,FxExecLayout *p) {
+    FxResult r=fx_port_session_layout_stacks(package,image,stacks,p);
+    if(r!=FX_OK)return r;
+    if(stacks.native_bytes<6u*4096u || stacks.native_bytes>2097152u || p->tables>253u)return FX_BOUNDS;
+    uint32_t delta=stacks.native_bytes-6u*4096u;
+    p->tables+=3u;p->user_tables+=3u*4096u;p->native_stack+=6u*4096u;
+    p->api-=delta;p->exchange-=delta;p->extra-=delta;p->user_stack-=delta;
+    p->expected-=delta;p->staging-=delta;p->image-=delta;p->bytes-=delta;
+    return p->native_stack==p->api?FX_OK:FX_INTEGRITY;
+}
+FxResult fx_port_split_init(void *raw,uint32_t bytes,const FxDiscoveredModule *e,void *stack,
+                            FxPortModuleSession **out,FxPortSessionBuffers *buffers) {
+    if(!e || !out || *out || !buffers || !raw || !stack || ((uintptr_t)stack&4095u))return FX_ARGUMENT;
+    FxExecLayout layout;
+    FxResult r=fx_port_split_layout(e->bytes,e->image_bytes,e->stacks,&layout);
+    if(r!=FX_OK)return r;
+    if(bytes!=layout.bytes+4096u || (uintptr_t)raw<FX_PORT_DDR_MIN || (uintptr_t)raw>FX_PORT_DDR_MAX-bytes ||
+       (uintptr_t)stack<FX_PORT_DDR_MIN+4096u || (uintptr_t)stack>FX_PORT_DDR_MAX-layout.native_stack_bytes ||
+       overlaps((uintptr_t)stack-4096u,4096u+layout.native_stack_bytes,(uintptr_t)raw,bytes) ||
+       overlaps((uintptr_t)raw,bytes,(uintptr_t)out,sizeof(*out)) ||
+       overlaps((uintptr_t)raw,bytes,(uintptr_t)buffers,sizeof(*buffers)))return FX_ARGUMENT;
+    uintptr_t base=align((uintptr_t)raw);
+    FxPortModuleSession *s=(FxPortModuleSession *)base;
+    memset(raw,0,bytes);
+    init_storage(s,base,layout,buffers);
+    s->native_stack=stack;buffers->kernel_stack=stack;
+    *out=s;return FX_OK;
+}
+int fx_port_session_releasable(const FxPortModuleSession *s) {
+    return s && s->phase==CLOSED && s->closed && !s->busy && !s->load_buffer.data &&
+           !s->load_buffer.retained && !s->exec.diagnostics.faults && !s->exec.continuation[34] &&
+           s->layout.native_stack==s->layout.api;
+}
 FxResult fx_port_session_reopen(FxPortModuleSession *s,FxPortSessionBuffers *buffers) {
     /* The dormant RTOS task still owns its native stack. Reset only private execution state. */
-    if(!s || !buffers || s->phase!=CLOSED || s->busy || !s->closed || s->load_buffer.data ||
+    if(!s || !buffers || s->layout.native_stack==s->layout.api || s->phase!=CLOSED || s->busy || !s->closed || s->load_buffer.data ||
        s->exec.diagnostics.faults || s->native_stack!=buffers->kernel_stack)return FX_STATE;
     init_storage(s,s->base,s->layout,buffers);
     return FX_OK;
@@ -195,7 +231,7 @@ static FxResult user_view(FxPortModuleSession *s) {
     if(trampoline&4095u)return FX_CAPABILITY;
     for(uintptr_t va=s->base;va<s->end;va+=4096u) {
         uint32_t flags=FX_PORT_MAP_READ|FX_PORT_MAP_WRITE;
-        if(va==(uintptr_t)s->native_stack-4096u ||
+        if(va==s->base+s->layout.native_stack-4096u ||
            va==(uintptr_t)s->user_stack-4096u ||
            va==(uintptr_t)s->user_stack+s->layout.user_stack_bytes)continue;
         if(va==(uintptr_t)s->api)flags=FX_PORT_MAP_READ|FX_PORT_MAP_USER;
@@ -208,6 +244,10 @@ static FxResult user_view(FxPortModuleSession *s) {
             if(!(pte&FX_EXEC_PXN))flags|=FX_PORT_MAP_EXECUTE;
         }
         r=fx_port_space_map(&s->user_space,va,4096u,flags);if(r!=FX_OK)return r;
+    }
+    if(s->layout.native_stack==s->layout.api) {
+        r=fx_port_space_map(&s->user_space,(uintptr_t)s->native_stack,s->layout.native_stack_bytes,FX_PORT_MAP_READ|FX_PORT_MAP_WRITE);
+        if(r!=FX_OK)return r;
     }
     r=map_port_images(&s->user_space,trampoline);
     if(r!=FX_OK)return r;
@@ -268,8 +308,11 @@ static FxResult session_load_impl(FxPortModuleSession *s,const char *native_path
     if(r==FX_OK && (s->stage.loader.module.stacks.native_bytes!=s->layout.native_stack_bytes ||
                    s->stage.loader.module.stacks.user_bytes!=s->layout.user_stack_bytes))r=FX_INTEGRITY;
     if(r==FX_OK)r=fx_port_space_init(&s->private_space,s->private_tables,s->layout.tables,s,identity);
-    if(r==FX_OK)r=fx_port_space_map(&s->private_space,s->base,(uint32_t)((uintptr_t)s->native_stack-4096u-s->base),FX_PORT_MAP_READ|FX_PORT_MAP_WRITE);
-    if(r==FX_OK)r=fx_port_space_map(&s->private_space,(uintptr_t)s->native_stack,(uint32_t)(s->end-(uintptr_t)s->native_stack),FX_PORT_MAP_READ|FX_PORT_MAP_WRITE);
+    uint32_t split=s->layout.native_stack;
+    if(r==FX_OK)r=fx_port_space_map(&s->private_space,s->base,split-4096u,FX_PORT_MAP_READ|FX_PORT_MAP_WRITE);
+    if(r==FX_OK)r=fx_port_space_map(&s->private_space,s->base+split,s->layout.bytes-split,FX_PORT_MAP_READ|FX_PORT_MAP_WRITE);
+    if(r==FX_OK && split==s->layout.api)
+        r=fx_port_space_map(&s->private_space,(uintptr_t)s->native_stack,s->layout.native_stack_bytes,FX_PORT_MAP_READ|FX_PORT_MAP_WRITE);
     if(r==FX_OK)r=map_port_images(&s->private_space,0u);
     if(r==FX_OK) {s->image_leaf=image_leaf(s);if(!s->image_leaf)r=FX_CAPABILITY;}
     if(r==FX_OK)r=fx_port_space_seal(&s->private_space,&s->private_root);

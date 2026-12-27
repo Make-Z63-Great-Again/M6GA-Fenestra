@@ -14,6 +14,7 @@
 #include "native_menus/ai_native_pages.h"
 #include "native_menus/menu3_projection.h"
 #include "z63_debug_control.h"
+#include "native_menus/menu2_projection.h"
 #include "fenestra_memory.h"
 
 extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
@@ -395,6 +396,10 @@ static void z63_on_loader_ready(FxPortState *s) {
     fs->boot_log.gate_ticks += fx_load_ticks_now() - start;
 }
 
+#if defined(FX_CARD_PORT_INPUTS) && defined(FX_Z63_SHUTDOWN_CLEANUP)
+#include "z63_reclaim.h"
+#endif
+
 static void z63_on_loader_tick(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs || fx_port_media_removed()) return;
@@ -453,9 +458,11 @@ static void z63_on_loader_tick(FxPortState *s) {
     uint32_t debug = atomic_load(&fs->debug_slot);
     if (debug && debug <= s->capacity && s->workers[debug - 1u])
         fx_port_worker_park(s->workers[debug - 1u], !fx_z63_debug_session());
-    if (s->deferred_slots && !s->pending_bootpkg && atomic_load(&s->boot_settled) &&
-        atomic_load(&startup->phase) == FX_STARTUP_RUNNING)
-        fx_z63_demand_tick(s, fx_port_start_deferred);
+    if (!s->pending_bootpkg && atomic_load(&s->boot_settled) && !startup->abnormal_flag &&
+        atomic_load(&startup->phase) == FX_STARTUP_RUNNING && s->nvm_guard_latched == 1u) {
+        if (s->reclaim_slots) fx_z63_reclaim_tick(s, fs, fx_load_ticks_now(), fx_load_frq_hz());
+        if (s->deferred_slots) fx_z63_demand_tick(s, fx_port_start_deferred);
+    }
 #endif
     if (fs->boot_log.written != 7u && fs->boot_log.retries < 3u && !fx_startup_service_shutting_down(startup))
         fx_z63_boot_log_tick(s, fs);
@@ -467,7 +474,7 @@ static void z63_on_shutdown_stop(FxPortState *s) {
     if (!fs) return;
     atomic_store(&fs->pixel_slot, 0u);
     atomic_store(&fs->debug_slot, 0u);
-    s->deferred_slots = 0u;
+    s->deferred_slots = s->reclaim_slots = 0u;
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
     atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
     fs->projection.pending_ticks = 0u;
