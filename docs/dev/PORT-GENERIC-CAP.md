@@ -69,7 +69,7 @@
 | P3 | **调用原厂函数** | `--defsym` 绝对跳板（`fx_z63_*_stock_*`） | 几乎全部 |
 | P4 | **改写数据 cave**（RX 区曲线、矩阵、slot） | `z63_log_curve.c`、`z63_view_assist.c`、`z63_dehaze.c` | video_color_lut、dehaze、log |
 | P5 | **读写相机属性**（DSID setting key） | `z63_tone.c`（白名单 key） | nlog_nr、video_color_lut、opengate |
-| P6 | **注册菜单行 / 扩展功能行** | `z63.menu` v1（按 id）/ v2（自声明，`docs/dev/MENU-V2-SELF-DECLARE.md`） | 全部有 UI 的插件 |
+| P6 | **注册菜单行 / 扩展功能行** | `z63.menu` v1（按 id）/ v2（自声明，`docs/dev/MENU-V2-SELF-DECLARE.md`）/ v3（原生菜单抽象原语，`docs/dev/MENU-V3-NATIVE-PRIMITIVES.md`） | 全部有 UI 的插件 |
 | P7 | **订阅事件**（录制起止、拍照、模式切换、关机、就绪） | `z63.callbacks`、`camera.video.record_session` | gyro_sidecar、thermal、raw_precap、blacklevel |
 | P8 | **分配内存与后台任务** | `module_worker.c`（`budget_ms≤100`、`period_ms 10..1000`） | 全部 EL0 插件 |
 | P9 | **限速的卡文件读写** | `z63.file`、`card.files`、`camera.card.*` | gyro_sidecar、video_color_lut、r3d_ne |

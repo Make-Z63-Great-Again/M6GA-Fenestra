@@ -1,5 +1,7 @@
 # z63.menu v2：插件自声明菜单
 
+> 提示：向原厂菜单（及 `i` 菜单）融入互斥选项、子页挂接、动态徽章、文案/状态覆盖、步进滑块或列表扩展时，请使用 **`z63.menu` v3 原生菜单抽象原语**，见 [MENU-V3-NATIVE-PRIMITIVES.md](MENU-V3-NATIVE-PRIMITIVES.md)。v2 仍保留用于「扩展功能」分类开关（`FX_Z63_MENU_PLACE_CAT_*`）与存量插件兼容。
+
 > 2026-12-23：下列功能已从本仓拿掉，本文提到它们的地方只作历史记录：3:2（Open Gate）录制、ProRes 422/LT/Proxy 档位、H.265 码率档、变形还原、黑电平修正、RAW 预拍、N-Log 高 ISO 降噪、S-Log3/Log3G10 监看还原表、自定义 Log 图标。见 [z63-removed-features.md](../z63-removed-features.md)。
 
 状态：已实现（基线 `0e7d887`，p4-menu-shrink 之后）。宿主测试 15 项通过；QEMU 冷启
