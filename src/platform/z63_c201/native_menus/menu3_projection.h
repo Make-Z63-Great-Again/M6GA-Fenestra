@@ -17,7 +17,7 @@ void fx_z63_m3_proj_notify_page(uint32_t group, uint32_t page_id, int enter);
 int fx_z63_m3_proj_has_content(uint32_t group, uint32_t page_id);
 void fx_z63_m3_proj_apply_stock_state(FxNativePage *page, uint32_t group, uint32_t page_id);
 uint32_t fx_z63_m3_proj_take_dirty(void);
-uint32_t fx_z63_m3_proj_append_rows(uint32_t group, uint32_t id, uint32_t parent_row,
+uint32_t fx_z63_m3_proj_append_rows(uint32_t group, uint32_t id, const FxZ63Menu3Link *links,
                                     const FxNativeRow *tmpl, FxNativeRow *dst_rows,
                                     uintptr_t *dst_events, uintptr_t handler,
                                     uintptr_t subpage_handler, uint32_t cap);

@@ -76,6 +76,27 @@ uint32_t fx_z63_menu3_collect_inserted(uint32_t g, uint32_t p,
     return n;
 }
 
+/* Mount all possible links once. Visibility and click admission use the current parent. */
+uint32_t fx_z63_menu3_page_links(uint32_t g, uint32_t p, FxZ63Menu3Link *out, uint32_t cap) {
+    if (!out || !cap || !fxi_m3_lock()) return 0;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (!s->in_use || s->group != g || s->page_id != p ||
+            (s->kind != FX_Z63_MENU3_INSERT_ROW && s->kind != FX_Z63_MENU3_VALUE_SLIDER)) continue;
+        uint32_t pos = n;
+        while (pos && s->order < out[pos - 1].order) {
+            if (pos < cap) out[pos] = out[pos - 1];
+            --pos;
+        }
+        if (pos < cap) out[pos] = (FxZ63Menu3Link){s->handle,
+            s->kind == FX_Z63_MENU3_INSERT_ROW && s->control == 5u, s->order};
+        if (n < cap) ++n;
+    }
+    fxi_m3_unlock();
+    return n;
+}
+
 uint32_t fx_z63_menu3_collect_page_slots(uint32_t g, uint32_t p,
                                          FxZ63Menu3RenderRow *out, uint32_t cap) {
     if (!out || !cap || !fxi_m3_lock()) return 0u;
@@ -134,6 +155,17 @@ int fx_z63_menu3_lookup_mutex_by_option(uint32_t g, uint32_t p, uint32_t group_k
     return ok;
 }
 
+int fx_z63_menu3_handle_retired(uint32_t handle) {
+    if (!handle || !fxi_m3_lock()) return 0;
+    int retired = 1;
+    for (uint32_t i = 0; i < M3_MAX_BINDINGS; ++i) {
+        const M3Slot *s = &fxi_m3_tab.slots[i];
+        if (s->in_use && s->handle == handle) { retired = 0; break; }
+    }
+    fxi_m3_unlock();
+    return retired;
+}
+
 int fx_z63_menu3_get_row(uint32_t handle, FxZ63Menu3RenderRow *out) {
     if (!handle || !out || !fxi_m3_lock()) return 0;
     int found = 0;
@@ -174,7 +206,8 @@ int fx_z63_menu3_dispatch_row_action(uint32_t handle) {
     int sent = 0;
     for (uint32_t i = 0u; i < M3_MAX_BINDINGS; ++i) {
         M3Slot *s = &fxi_m3_tab.slots[i];
-        if (!s->in_use || s->handle != handle || !s->enabled || !s->visible) continue;
+        if (!s->in_use || s->handle != handle || !s->enabled || !s->visible ||
+            !fxi_m3_eval_conds_locked(s->cond)) continue;
         if (s->kind == FX_Z63_MENU3_VALUE_SLIDER) {
             int32_t next = s->value + s->step;
             if (next > s->max_val) next = s->min_val;
