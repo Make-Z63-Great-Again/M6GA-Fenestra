@@ -609,6 +609,54 @@ static void test_raw_precapture(void) {
     fx_z63_pc_diag(&pv, &fm, &mc);
     assert(pv == 0u && mc == 3u && !fx_z63_pc_ring()->used);
 
+    /* Synthetic crop, not a claim about the sensor window. */
+    const uint32_t crop = (2688u << 16) | 4032u;
+    const uint32_t limit = 4032u * 2688u * 3u / 8u;
+    for (uint32_t pass = 0; pass < 3; ++pass) {
+        g_pc_release = plan.release = pass ? 4u : 5u; /* C120 / C60 */
+        g_pc_comp = plan.compression = pass == 2 ? 3u : 4u;
+        memcpy(q.data, &plan, sizeof(plan)); q.bytes = sizeof(plan);
+        assert(fx_z63_raw_precapture_service.call(&own, FX_Z63_RAW_PRECAPTURE_CONFIGURE, &q, &a) == FX_OK);
+        if (!pass) {
+            memcpy(strip + 0x38u, &crop, 4u);
+            memcpy(strip + 0x48u, &limit, 4u);
+            (void)fx_z63_pc_mark((uintptr_t)req, ids_addr, q_addr, 0, 0, 0, 0, 0);
+            assert(g_pc_mark_seen_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+            assert(fx_z63_pc_ring()->last_refused == 4u);
+        }
+        uint32_t length = pass ? limit - pass * 512u : 0u;
+        memcpy(strip + 0x38u, pass ? &crop : &dims, 4u);
+        memcpy(strip + 0x48u, &length, 4u);
+        assert(fx_z63_pc_mark((uintptr_t)req, ids_addr, q_addr, 0, 0, 0, 0, 0) == 0x42u);
+        assert(g_pc_mark_seen_mode == FX_Z63_RAW_PRECAPTURE_FRAME_RAW);
+        assert(fx_z63_pc_keep(s_addr, (uintptr_t)frame, (uintptr_t)&slot) == 0u);
+        memcpy(frame + 0x6c0u, &zero, 8u);
+        (void)fx_z63_pc_restore((uintptr_t)&slot, (uintptr_t)frame);
+        memset(ybuf, 0, sizeof(ybuf));
+        (void)fx_z63_pc_fill(0, (uintptr_t)frame, y_addr, 0, 0, (uintptr_t)entry, 0, 0);
+        memcpy(&got_bytes, ybuf + 0x58u + 0x18u, 8u);
+        memcpy(&got_pay, ybuf + 0x58u + 0x10u, 8u);
+        assert(got_bytes == (pass ? length : 9186816u) && got_pay == pay_addr);
+        assert(!fx_z63_pc_ring()->used);
+    }
+    /* Invalidated after pinning: never publish or strand the pin. */
+    assert(fx_z63_pc_keep(s_addr, (uintptr_t)frame, (uintptr_t)&slot) == 0u);
+    memcpy(strip + 0x48u, &zero, 4u);
+    memset(ybuf, 0, sizeof(ybuf));
+    (void)fx_z63_pc_fill(0, (uintptr_t)frame, y_addr, 0, 0, (uintptr_t)entry, 0, 0);
+    memcpy(&got_pay, ybuf + 0x58u + 0x10u, 8u);
+    assert(!got_pay && !fx_z63_pc_ring()->used);
+    const uint32_t bad[][2] = {{crop, 0}, {crop, limit + 1u}, {0, 512},
+                                {(2688u << 16) | 6065u, 512}};
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        memcpy(strip + 0x38u, &bad[i][0], 4u);
+        memcpy(strip + 0x48u, &bad[i][1], 4u);
+        (void)fx_z63_pc_mark((uintptr_t)req, ids_addr, q_addr, 0, 0, 0, 0, 0);
+        assert(g_pc_mark_seen_mode == FX_Z63_RAW_PRECAPTURE_FRAME_JPEG);
+        assert(fx_z63_pc_ring()->last_refused == (i < 2 ? 5u : 4u));
+    }
+    fx_z63_raw_precapture_service.stop();
+
     /* Route check detects stock word on site #11 (pc.tier) */
     g_route_fail_addr = Z63_PC_TIER_SITE;
     g_route_fail_word = Z63_PC_TIER_STOCK;
