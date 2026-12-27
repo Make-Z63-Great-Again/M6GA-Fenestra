@@ -69,5 +69,5 @@ class MonitorCursorTest(unittest.TestCase):
                             t / 'cursor.c', ROOT / 'src/memory.c', ROOT / 'src/native_menu.c',
                             z / 'native_menus/native_page_override.c', z / 'native_menus/menu2_projection.c',
                             z / 'native_menus/monitor_native_pages_layout.c', z / 'z63_menu_ui.c',
-                            z / 'z63_menu_svc.c', z / 'z63_ext_gate.c', '-o', exe], check=True)
+                            z / 'z63_menu_svc.c', z / 'z63_plugin_catalog.c', z / 'z63_ext_gate.c', '-o', exe], check=True)
             subprocess.run([exe], check=True)
