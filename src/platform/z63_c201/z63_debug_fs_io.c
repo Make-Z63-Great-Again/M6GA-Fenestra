@@ -20,7 +20,6 @@ FX_WEAK_DECL(int, fx_z63_test_raw_stat, (const char *rel, uint64_t *size));
 FX_WEAK_DECL(int, fx_z63_test_raw_unlink, (const char *rel));
 FX_WEAK_DECL(int, fx_z63_test_raw_rename, (const char *from, const char *to));
 FX_WEAK_DECL(int, fx_z63_test_raw_mkdir, (const char *rel));
-FX_WEAK_DECL(int, fx_z63_test_raw_dir, (const char *dir, uint32_t index, char *name, uint32_t cap, uint64_t *size, uint32_t *is_dir));
 #endif
 
 static uint32_t ascii_up(uint32_t c) { return (c >= 'a' && c <= 'z') ? c - 32u : c; }
@@ -61,7 +60,7 @@ static uint32_t parse_rel_cstr(const uint8_t *p, uint32_t bytes,
     return fx_z63_file_rel_allowed(out, bytes + 1u) ? FX_Z63_DEBUG_OK : FX_Z63_DEBUG_DENIED;
 }
 
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
+#if (defined(__aarch64__) && defined(FX_FREESTANDING)) || defined(FX_PORT_SHIM_TEST)
 static void build_path(char out[160], const char *rel) {
     static const char base[] = "A:\\FENESTRA\\";
     uint32_t pos = 0u;
@@ -73,6 +72,9 @@ static void build_path(char out[160], const char *rel) {
     out[pos] = '\0';
 }
 
+#endif
+
+#if defined(__aarch64__) && defined(FX_FREESTANDING)
 void fx_z63_dbg_os_raw_close(int32_t fd) {
     (void)FX_PORT_CLOSE_FILE(fd);
 }
@@ -343,59 +345,57 @@ static uint32_t fs_rename(FxPortState *s, const FxZ63DebugControlCall *c) {
 }
 
 static uint32_t fs_dir(const FxZ63DebugControlCall *c, uint8_t *out, uint32_t cap, uint32_t *ob) {
+#if (defined(__aarch64__) && defined(FX_FREESTANDING)) || defined(FX_PORT_SHIM_TEST)
     if (cap < sizeof(FxZ63DebugRawDirPage)) return FX_Z63_DEBUG_ARGUMENT;
     char dir[FX_Z63_DEBUG_FS_PATH_MAX];
     uint32_t chk = parse_rel_cstr(c->payload, c->bytes, dir, 1);
     if (chk != FX_Z63_DEBUG_OK) return chk;
     if (!fx_z63_dbg_card_mounted()) return FX_Z63_DEBUG_NOT_READY;
-    FxZ63DebugRawDirPage page;
-    memset(&page, 0, sizeof(page));
-    uint32_t cursor = c->arg0, total = 0u, got = 0u;
-#if defined(__aarch64__) && defined(FX_FREESTANDING)
+
     char path[160]; build_path(path, dir);
     uint32_t plen = 0u; while (path[plen]) ++plen;
     if (plen > 3u && path[plen - 1u] == '\\') path[plen - 1u] = '\0';
     int32_t dfd = -1;
     if (fx_port_card_dir_open(path, &dfd) || dfd < 0)
         return fx_port_media_removed() ? FX_Z63_DEBUG_NOT_READY : FX_Z63_DEBUG_NOT_FOUND;
-    uint8_t entry[0x220] __attribute__((aligned(8)));
+
+    FxZ63DebugRawDirPage page = {0};
+    uint32_t result = FX_Z63_DEBUG_OK;
     for (uint32_t idx = 0u; idx < 256u; ++idx) {
-        memset(entry, 0, sizeof(entry));
-        if (fx_port_card_dir_next(dfd, entry)) break;
-        const char *en = (const char *)(entry + 0x0cu);
-        if (!en[0] || (en[0] == '.' && (!en[1] || (en[1] == '.' && !en[2])))) continue;
-        if (total >= cursor && got < FX_Z63_DEBUG_RAW_DIR_PAGE) {
-            uint32_t attr = 0u; uint64_t sz = 0u;
-            memcpy(&attr, entry + 0x04u, 4u);
-            memcpy(&sz, entry + 0x110u, 8u);
-            FxZ63DebugFsListEntry *e = &page.entries[got++];
-            dbg_copy_cstr(e->name, sizeof(e->name), en);
-            e->flags = (attr & 0x10u) ? 1u : 0u;
-            e->size = e->flags ? 0u : sz;
+        if (fx_port_media_removed()) {
+            result = FX_Z63_DEBUG_NOT_READY;
+            break;
         }
-        ++total;
+        uint8_t raw[0x220] __attribute__((aligned(8))) = {0};
+        /* DevTools needs the on-card name, without the module catalog's .off translation. */
+        uint32_t rc = FX_PORT_SHIM_RAW_DIR_NEXT(dfd, raw);
+        if (rc == UINT32_C(0x80000030)) break;
+        if (rc || fx_port_media_removed()) {
+            result = FX_Z63_DEBUG_NOT_READY;
+            break;
+        }
+        uint8_t attr = raw[0x20e];
+        if (attr & 0x08u) continue;
+        char name[FX_Z63_DEBUG_FS_MAX_NAME];
+        fx_port_decode_module_dirent_name(raw, name, sizeof(name));
+        if (!name[0] || (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2])))) continue;
+        if (page.total++ < c->arg0 || page.count == FX_Z63_DEBUG_RAW_DIR_PAGE) continue;
+
+        FxZ63DebugFsListEntry *entry = &page.entries[page.count++];
+        dbg_copy_cstr(entry->name, sizeof(entry->name), name);
+        entry->flags = (attr & 0x10u) ? 1u : 0u;
+        if (!entry->flags) memcpy(&entry->size, raw + 0x218u, sizeof(entry->size));
     }
     if (fx_port_card_dir_close(dfd)) return FX_Z63_DEBUG_NOT_READY;
-#else
-    if (!FX_WEAK_HOOK_PRESENT(fx_z63_test_raw_dir)) return FX_Z63_DEBUG_NOT_READY;
-    for (uint32_t idx = 0u; idx < 256u; ++idx) {
-        char en[FX_Z63_DEBUG_FS_MAX_NAME]; uint64_t sz = 0u; uint32_t is_dir = 0u;
-        memset(en, 0, sizeof(en));
-        if (fx_z63_test_raw_dir(dir, idx, en, sizeof(en), &sz, &is_dir) != 0) break;
-        if (total >= cursor && got < FX_Z63_DEBUG_RAW_DIR_PAGE) {
-            FxZ63DebugFsListEntry *e = &page.entries[got++];
-            dbg_copy_cstr(e->name, sizeof(e->name), en);
-            e->flags = is_dir ? 1u : 0u;
-            e->size = is_dir ? 0u : sz;
-        }
-        ++total;
-    }
-#endif
-    page.total = total;
-    page.count = got;
-    memcpy(out, &page, sizeof(page));
-    *ob = (uint32_t)sizeof(page);
+    if (result != FX_Z63_DEBUG_OK) return result;
+
+    *ob = (uint32_t)(offsetof(FxZ63DebugRawDirPage, entries) + page.count * sizeof(page.entries[0]));
+    memcpy(out, &page, *ob);
     return FX_Z63_DEBUG_OK;
+#else
+    (void)c; (void)out; (void)cap; (void)ob;
+    return FX_Z63_DEBUG_NOT_READY;
+#endif
 }
 
 uint32_t fx_z63_dbg_exec_fs_io(FxPortState *s, FxZ63DebugControlState *d,
