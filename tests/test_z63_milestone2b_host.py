@@ -421,6 +421,7 @@ FxResult fx_z63_module_service_resource(void *c, uint32_t o, const FxNamedBindin
 uint32_t fx_port_worker_phase(const FxPortModuleWorker *worker) { (void)worker; return 0u; }
 uint32_t fx_port_worker_error(const FxPortModuleWorker *worker) { (void)worker; return 0u; }
 int fx_z63_override_core_menu(FxPortState *s, const FxNativeMenuProfile *p, const uintptr_t cb[5], FxNativeEntry *out, uint32_t cap, uint32_t *cnt) { (void)s;(void)p;(void)cb;(void)out;(void)cap;(void)cnt; return 0; }
+FxResult fx_z63_install_switches(FxPortState *s, const uint8_t *rows, uint32_t count, uint64_t *launch) { (void)s;(void)rows;(void)count;(void)launch; return FX_CAPABILITY; }
 FxNativePage *fx_z63_lookup_page(FxPortState *s, uint32_t g, uint32_t id, int *h) { (void)s;(void)g;(void)id;(void)h; return 0; }
 uint32_t fx_z63_row_value(FxPortState *s, const FxNativePage *pg, uint32_t r, int *en, int *h) { (void)s;(void)pg;(void)r;(void)en;(void)h; return 0; }
 FxResult fx_extensions_stop(FxPlatformOwner *o) { (void)o; return FX_OK; }
