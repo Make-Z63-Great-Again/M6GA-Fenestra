@@ -69,6 +69,14 @@ int main(void) {
     fs.boot_log.gate_ticks=50;
     state.startup_slot_ticks[0]=20; state.startup_slot_reads[0]=1;
     state.startup_slot_ticks[1]=40; state.startup_slot_reads[1]=2;
+    timing.discover_ticks=20;
+    state.guard_ticks=24; state.package_timing.nvm_scan=18;
+    state.package_timing.open=10; state.package_timing.open_calls=1;
+    state.package_timing.read=30; state.package_timing.read_calls=3;
+    state.package_timing.close=14; state.package_timing.close_calls=1;
+    state.package_timing.dispatch=40; state.package_timing.module_dispatch[0]=40;
+    state.package_timing.asset=50; state.package_timing.finish=16;
+    fs.boot_log.gate_open=18; fs.boot_log.gate_read=20; fs.boot_log.gate_close=10;
     strcpy(state.boot_rows[0].id,"fixture"); fs.boot_log.register_error[0]=FX_STATE;
     loader_version = (1u << 24) | (2u << 16) | (3u << 8) | 65u;
     tick(); state.boot_settled=1; tick(); ready=1; aborting=1; tick(); assert(!closes);
@@ -81,12 +89,19 @@ int main(void) {
                          "pre_slot0_ms=10 pre_slot0_attempts=1 pre_slot1_ms=20 "
                          "pre_slot1_attempts=2 pre_other_ms=20\r\n"));
     assert(strstr(logs[0],"font_opens=0 reads=0 bytes=0 cached=0") && strstr(logs[0]," publish_ms="));
+    assert(strstr(logs[0],"pkg_open_ms=5 pkg_open_calls=1 pkg_card_read_ms=15 pkg_read_calls=3 "
+                         "pkg_close_ms=7 pkg_close_calls=1"));
+    assert(strstr(logs[0],"nvm_dir_scan_ms=9 nvm_other_ms=3"));
+    assert(strstr(logs[0],"pkg_dispatch_ms=20 pkg_asset_stage_ms=25 pkg_finish_ms=8 pkg_load_other_ms=25"));
+    assert(strstr(logs[0],"gate_open_ms=9 gate_read_ms=10 gate_close_ms=5"));
     assert(strstr(logs[0],"\r\ninstall_uptime_ms=1000 pre_claim_ms=10 claim_ms=40 routes_ms=30 "
                          "attach_uptime_ms=1100 attach_to_loader_ms=100\r\nreport_after_loader_ms=300"));
     assert(reads==1 && !strstr(logs[1],"install_uptime") && !strstr(logs[2],"install_uptime"));
     assert(strstr(logs[1],"fixture") && strstr(logs[1],"rc=4/budget") && strstr(logs[1],"menu=2/state"));
+    assert(strstr(logs[1],"dispatch_ms=20"));
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.warm_count=1; state.bootpkg_result=FX_EMPTY;
     tick(); assert(closes==7 && strstr(logs[2],"warm cycle=1") && strstr(logs[2],"source=directory"));
+    assert(!strstr(logs[0],"pkg_load_other_ms=") && !strstr(logs[1],"dispatch_ms="));
     assert(reads==1 && strstr(logs[0],"\r\nearly=warm\r\n") && !strstr(logs[0],"claim_ms="));
     loader_version=0; state.warm_count=0; unavailable=1;
     memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.bootpkg_result=FX_CLOSE;

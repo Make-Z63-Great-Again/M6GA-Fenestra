@@ -76,6 +76,29 @@ static void pre_load_timings(Text *t, const FxPortState *s, uint64_t gate, uint6
     field(t, " pre_slot1_attempts=", s->startup_slot_reads[1]);
     field(t, " pre_other_ms=", ms(total > measured ? total - measured : 0u, hz));
 }
+
+static void load_details(Text *t, const FxPortState *s, const FxLoadTiming *l, uint64_t hz) {
+    field(t, "\r\npkg_open_ms=", ms(s->package_timing.open, hz));
+    field(t, " pkg_open_calls=", s->package_timing.open_calls);
+    field(t, " pkg_card_read_ms=", ms(s->package_timing.read, hz));
+    field(t, " pkg_read_calls=", s->package_timing.read_calls);
+    field(t, " pkg_close_ms=", ms(s->package_timing.close, hz));
+    field(t, " pkg_close_calls=", s->package_timing.close_calls);
+    uint64_t scan = s->package_timing.nvm_scan;
+    field(t, "\r\nnvm_dir_scan_ms=", ms(scan, hz));
+    field(t, " nvm_other_ms=", ms(s->guard_ticks > scan ? s->guard_ticks - scan : 0u, hz));
+    if (s->bootpkg_result != FX_OK || s->load_finish < s->load_start) return;
+    field(t, "\r\npkg_dispatch_ms=", ms(s->package_timing.dispatch, hz));
+    field(t, " pkg_asset_stage_ms=", ms(s->package_timing.asset, hz));
+    field(t, " pkg_finish_ms=", ms(s->package_timing.finish, hz));
+    /* Raw package I/O is already included in discovery, advance, asset or finish.
+     * Worker creation time is already included in package dispatch. */
+    uint64_t measured = l->discover_ticks + l->io_ticks + l->preflight_ticks + l->wait_ticks +
+        s->guard_ticks + s->finish_ticks + s->package_timing.dispatch +
+        s->package_timing.asset + s->package_timing.finish;
+    uint64_t total = s->load_finish - s->load_start;
+    field(t, " pkg_load_other_ms=", ms(total > measured ? total - measured : 0u, hz));
+}
 #endif
 static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {
 #include "z63_install_log.h"
@@ -98,11 +121,17 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
         field(t, "\r\nbootpkg_bytes=", l->bootpkg_bytes);
         field(t, " enumerated=", l->modules_enumerated);
         field(t, " accepted=", l->modules_accepted);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        load_details(t, s, l, hz);
+#endif
     }
     field(t, "\r\ngate_ms=", ms(fs->boot_log.gate_ticks, hz));
     field(t, " native_menu_ms=", ms(fs->boot_log.menu_ticks, hz));
     field(t, " font_ms=", ms(fs->boot_log.font_ticks, hz));
     const FxZ63BootLog *log = &fs->boot_log;
+    field(t, "\r\ngate_open_ms=", ms(log->gate_open, hz));
+    field(t, " gate_read_ms=", ms(log->gate_read, hz));
+    field(t, " gate_close_ms=", ms(log->gate_close, hz));
     field(t, "\r\nfont_opens=", log->font_opens);
     field(t, " reads=", log->font_reads);
     field(t, " bytes=", log->font_bytes);
@@ -131,7 +160,7 @@ static void diagnostics(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
     field(t, "\r\nphase=", atomic_load(&s->phase));
     reason(t, " loader_rc=", atomic_load(&s->error));
 }
-static void records(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
+static void records(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz) {
     uint32_t n = atomic_load(&s->modules);
     field(t, "count=", n);
     put(t, " worker=0:none,1:loading,2:active,3:stopping,4:stopped,5:fault,6:finished");
@@ -149,6 +178,12 @@ static void records(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
         }
         field(t, " rows=", atomic_load(&fs->boot_log.registered[i]));
         reason(t, " menu=", atomic_load(&fs->boot_log.register_error[i]));
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        if (s->bootpkg_result == FX_OK)
+            field(t, " dispatch_ms=", ms(s->package_timing.module_dispatch[i], hz));
+#else
+        (void)hz;
+#endif
     }
     if (n > FX_PORT_BOOT_ROWS) field(t, "\r\nomitted=", n - FX_PORT_BOOT_ROWS);
     put(t, "\r\nmenu: 1=bad descriptor or control for place 2=duplicate id 4=slots full 5=lock busy");
@@ -208,7 +243,7 @@ void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs) {
         put(&t, "\r\n");
         versions(&t);
         if (i == 0u) timings(&t, s, fs, hz);
-        if (i == 1u) records(&t, s, fs);
+        if (i == 1u) records(&t, s, fs, hz);
         if (i == 2u) diagnostics(&t, s, fs);
         put(&t, "\r\n");
         if (save(s, names[i], &t)) log->written |= 1u << i;

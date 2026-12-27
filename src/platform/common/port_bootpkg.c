@@ -330,12 +330,33 @@ static FxResult pkg_open(FxBootPkg *p) {
     /* The packager puts BOOTPKG beside BOOT.BIN even with loose WLMs in PLUGINS. */
     char path[96] = "A:\\FENESTRA\\BOOTPKG.BIN";
     path[0] = fx_port_active_drive();
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && !defined(FX_BOOTPKG_HOST_TEST)
+    FxPortState *state = fx_port_state();
+    uint64_t begin = fx_load_ticks_now();
+#endif
     p->fd = fx_port_card_open(path, 0, 0);
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && !defined(FX_BOOTPKG_HOST_TEST)
+    if (state) {
+        state->package_timing.open += fx_load_ticks_now() - begin;
+        ++state->package_timing.open_calls;
+    }
+#endif
     if (p->fd < 0) {
         char alt[96];
         fx_port_module_file_path(alt, (uint32_t)sizeof(alt), "BOOTPKG.BIN");
         if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
-        if (!fx_port_same_file_name(path, alt)) p->fd = fx_port_card_open(alt, 0, 0);
+        if (!fx_port_same_file_name(path, alt)) {
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && !defined(FX_BOOTPKG_HOST_TEST)
+            begin = fx_load_ticks_now();
+#endif
+            p->fd = fx_port_card_open(alt, 0, 0);
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && !defined(FX_BOOTPKG_HOST_TEST)
+            if (state) {
+                state->package_timing.open += fx_load_ticks_now() - begin;
+                ++state->package_timing.open_calls;
+            }
+#endif
+        }
     }
     p->claim = fx_file_observe_open(p->observer, p->fd);
     p->position = p->buffered = p->consumed = 0u;
@@ -345,7 +366,17 @@ static FxResult pkg_open(FxBootPkg *p) {
 
 static FxResult pkg_close(FxBootPkg *p) {
     if (p->fd < 0) return FX_OK;
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && !defined(FX_BOOTPKG_HOST_TEST)
+    FxPortState *state = fx_port_state();
+    uint64_t begin = fx_load_ticks_now();
+#endif
     uint32_t closed = FX_PORT_CLOSE_FILE(p->fd);
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && !defined(FX_BOOTPKG_HOST_TEST)
+    if (state) {
+        state->package_timing.close += fx_load_ticks_now() - begin;
+        ++state->package_timing.close_calls;
+    }
+#endif
     fx_file_observe_close(p->observer, &p->claim, closed);
     p->fd = -1;
     return closed ? FX_CLOSE : FX_OK;
@@ -383,8 +414,18 @@ static FxResult pkg_read(FxBootPkg *p, uint8_t *dst, uint32_t size, int eof) {
             if (p->window && p->asset_bytes && !p->read_bytes) size_stream_buffer(p);
             p->consumed = 0u;
             ++p->reads;
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && !defined(FX_BOOTPKG_HOST_TEST)
+            FxPortState *state = fx_port_state();
+            uint64_t begin = fx_load_ticks_now();
+#endif
             uint32_t error = fx_port_card_read_aligned(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
                 p->fd, aligned_buffer(p), p->read_bytes ? p->read_bytes : READ_BYTES, &p->buffered);
+#if defined(FX_Z63_SHUTDOWN_CLEANUP) && !defined(FX_BOOTPKG_HOST_TEST)
+            if (state) {
+                state->package_timing.read += fx_load_ticks_now() - begin;
+                ++state->package_timing.read_calls;
+            }
+#endif
             if (fx_card_port_boot_aborted()) return FX_INTERRUPTED;
             if (error) return FX_IO;
             if (!p->buffered) return size ? FX_BOUNDS : FX_OK;

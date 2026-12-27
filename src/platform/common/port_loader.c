@@ -343,22 +343,50 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
         if (nvm_rc != FX_OK) { set_load_error(s, (FxResult)nvm_rc); break; }
         ++lt->modules_accepted;
         if (entry.entry_abi == FX_MODULE_ENTRY_NATIVE) {
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+            uint64_t begin = fx_load_ticks_now();
+#endif
             r = start_resident_module(s, platform, i, &entry, &mem_io);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+            uint64_t elapsed = fx_load_ticks_now() - begin;
+            s->package_timing.dispatch += elapsed;
+            if (i < FX_PORT_BOOT_ROWS) s->package_timing.module_dispatch[i] = elapsed;
+#endif
             record_load(s, i, 0, r);
             if (r == FX_CLOSE) { set_load_error(s, FX_CLOSE); break; }
             continue;
         }
         uint32_t data_sz = 0u;
         const uint8_t *data = fx_port_bootpkg_entry_data(pkg, i, &data_sz);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        uint64_t begin = fx_load_ticks_now();
+#endif
         record_load(s, i, 0, start_worker_module(s, i, &entry, data, data_sz));
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        uint64_t elapsed = fx_load_ticks_now() - begin;
+        s->package_timing.dispatch += elapsed;
+        if (i < FX_PORT_BOOT_ROWS) s->package_timing.module_dispatch[i] = elapsed;
+#endif
     }
     const FxPortFeatureHooks *hooks = fx_port_hal()->features;
     if (pkg->asset_bytes && hooks && hooks->on_boot_asset && started == pkg->count &&
         !fx_startup_service_shutting_down(startup) && !atomic_load(&s->error)) {
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        uint64_t begin = fx_load_ticks_now();
+#endif
         hooks->on_boot_asset(s, pkg);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+        s->package_timing.asset = fx_load_ticks_now() - begin;
+#endif
         if (pkg->window) lt->bootpkg_bytes = pkg->position;
     }
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    uint64_t finish = fx_load_ticks_now();
+#endif
     if (fx_port_bootpkg_finish(pkg) != FX_OK) set_load_error(s, FX_CLOSE);
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    s->package_timing.finish = fx_load_ticks_now() - finish;
+#endif
     int still_loading = wait_workers_ready(s, started);
     uint32_t loading = 1u;
     (void)atomic_compare_exchange_strong(&s->phase, &loading, 2u);
@@ -439,6 +467,9 @@ FxResult fx_port_start_modules(void *context) {
     if (!atomic_compare_exchange_strong(&s->activation, &zero, 1u)) return FX_STATE;
     atomic_store(&s->phase, 1u);
     s->guard_ticks = s->finish_ticks = 0u;
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    memset(&s->package_timing, 0, sizeof(s->package_timing));
+#endif
     s->replay_pairs = 0u;
     s->load_start = fx_load_ticks_now();
     fx_port_load_once(s);

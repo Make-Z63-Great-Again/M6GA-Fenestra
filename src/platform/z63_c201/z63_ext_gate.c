@@ -254,16 +254,22 @@ void fx_z63_gate_boot_from_card(FxPortState *s) {
     if (!fs || atomic_load_explicit(&fs->gate.booted, memory_order_acquire)) return;
     char path[32];
     build_gate_path(path, "GATE.CFG");
+    uint64_t begin = fx_load_ticks_now();
     int32_t fd = fx_port_card_open(path, 0u, 0u);
+    fs->boot_log.gate_open += fx_load_ticks_now() - begin;
     int master_on = 1;
     uint64_t mask = Z63_GATE_DEFAULT_MASK;
     if (fd >= 0 && !fx_port_media_removed()) {
         uint8_t raw[32];
         uint32_t done = 0u;
+        begin = fx_load_ticks_now();
         uint32_t rc = fx_port_card_read_bounced(FX_PORT_FN(FX_PORT_CARD_READ, FxPortRawCardReadFn),
             fd, raw, (uint32_t)sizeof(raw), &done);
+        fs->boot_log.gate_read += fx_load_ticks_now() - begin;
         if (fx_port_media_removed()) return;
+        begin = fx_load_ticks_now();
         (void)FX_PORT_CLOSE_FILE(fd);
+        fs->boot_log.gate_close += fx_load_ticks_now() - begin;
         if (rc == 0u && fx_z63_gate_record_decode(raw, done, &master_on, &mask) == Z63_GATE_OK) {
             if (done == Z63_GATE_RECORD_BYTES) {
                 memcpy(fs->gate.on_card, raw, Z63_GATE_RECORD_BYTES);
