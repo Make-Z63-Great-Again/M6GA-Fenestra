@@ -13,12 +13,6 @@ static int fx_card_port_boot_aborted(void) { return 0; }
 
 static const uint8_t k_menu_magic[8] = {'F', 'X', 'M', 'C', '0', '1', 0, 0};
 
-static void reset_package(FxBootPkg *p) {
-    uint32_t gated = p->static_gates;
-    memset(p, 0, sizeof(*p));
-    p->static_gates = gated;
-}
-
 static FxResult parse_entries(const uint8_t *raw, uint32_t total_bytes, FxBootPkg *out) {
     uint32_t count = out->count;
     uint32_t data_start = FX_BOOTPKG_HEADER_BYTES + count * FX_BOOTPKG_ENTRY_BYTES;
@@ -84,7 +78,7 @@ FxResult fx_port_bootpkg_parse(const uint8_t *raw, uint32_t raw_bytes,
         if (r == FX_OK && (out->flags & FX_BOOTPKG_FLAG_MENU_CACHE) &&
             memcmp(raw + out->menu_offset, k_menu_magic, sizeof(k_menu_magic))) r = FX_BOUNDS;
     }
-    if (r != FX_OK) { reset_package(out); return r; }
+    if (r != FX_OK) { fx_bootpkg_reset_package(out); return r; }
     out->raw = (uint8_t *)raw;
     out->raw_bytes = raw_bytes;
     return FX_OK;
@@ -484,7 +478,7 @@ static FxResult read_package(FxBootPkg *out, const uint8_t identity[32], FxFileO
         package_changed(s->retained_header, r == FX_OK ? prefix : 0)) {
         FxResult closed = pkg_close(out);
         fx_port_latch_loss(fx_port_core_startup(s));
-        reset_package(out);
+        fx_bootpkg_reset_package(out);
         return closed == FX_OK ? FX_INTERRUPTED : closed;
     }
 #endif
@@ -513,36 +507,25 @@ static FxResult read_package(FxBootPkg *out, const uint8_t identity[32], FxFileO
     if (r != FX_OK) {
         if (raw) fx_port_release(raw);
         if (out->directory) fx_port_release(out->directory);
-        reset_package(out);
+        fx_bootpkg_reset_package(out);
     }
     return r;
 }
 
-FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer) {
-    return read_package(out, identity, observer, 0);
-}
-
-FxResult fx_port_bootpkg_reopen(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer,
-                                const uint8_t expected[FX_BOOTPKG_HEADER_BYTES]) {
-    if (!expected) return FX_ARGUMENT;
-    return read_package(out, identity, observer, expected);
-}
-
+FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer) { return read_package(out, identity, observer, 0); }
+FxResult fx_port_bootpkg_reopen(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer, const uint8_t expected[FX_BOOTPKG_HEADER_BYTES]) { return expected ? read_package(out, identity, observer, expected) : FX_ARGUMENT; }
 void fx_port_bootpkg_release(FxBootPkg *pkg) {
     if (!pkg) return;
     (void)fx_port_bootpkg_finish(pkg);
     if (pkg->raw && (!pkg->static_gates || pkg->directory)) fx_port_release(pkg->raw);
     if (pkg->directory) fx_port_release(pkg->directory);
-    reset_package(pkg);
+    fx_bootpkg_reset_package(pkg);
 }
 #else
-FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
-                              FxFileObserver observer) {
+FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32], FxFileObserver observer) {
     (void)identity; (void)observer;
     if (out) memset(out, 0, sizeof(*out));
     return FX_EMPTY;
 }
-void fx_port_bootpkg_release(FxBootPkg *pkg) {
-    if (pkg) reset_package(pkg);
-}
+void fx_port_bootpkg_release(FxBootPkg *pkg) { if (pkg) fx_bootpkg_reset_package(pkg); }
 #endif

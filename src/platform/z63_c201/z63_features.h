@@ -286,6 +286,8 @@ void fx_z63_pixel_request(int open);
 uint64_t fx_z63_debug_session(void);
 typedef FxResult (*FxZ63DemandStart)(FxPortState *, uint32_t, uint32_t, FxDemandCheck);
 void fx_z63_demand_tick(FxPortState *s, FxZ63DemandStart start);
+void fx_z63_demand_loader_tick(FxPortState *s, FxZ63FeatureState *fs);
+void fx_z63_demand_shutdown(FxPortState *s, FxZ63FeatureState *fs);
 void fx_z63_boot_log_tick(FxPortState *s, FxZ63FeatureState *fs);
 
 /* Accessor helper */

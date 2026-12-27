@@ -1,6 +1,7 @@
 /* The validated package supplies labels and positions. Only the Port assigns persistent gates. */
 #include "z63_menu_registry.h"
 #include "../common/port_bootpkg.h"
+#include "../common/port_worker.h"
 #include "module_services/opengate_glue.h"
 #include "fenestra_memory.h"
 
@@ -205,4 +206,24 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
     sl->value = next;
     fx_z63_menu2_push_event_locked(sl, 1u, next);
     return 1u;
+}
+
+void fx_z63_demand_loader_tick(FxPortState *s, FxZ63FeatureState *fs) {
+#ifdef FX_Z63_SHUTDOWN_CLEANUP
+    FxStartupService *startup = fx_port_core_startup(s);
+    uint32_t debug = atomic_load(&fs->debug_slot);
+    if (debug && debug <= s->capacity && s->workers[debug - 1u])
+        fx_port_worker_park(s->workers[debug - 1u], !(fx_z63_debug_session && fx_z63_debug_session()));
+    if (s->deferred_slots && !s->pending_bootpkg && atomic_load(&s->boot_settled) &&
+        atomic_load(&startup->phase) == FX_STARTUP_RUNNING)
+        fx_z63_demand_tick(s, fx_port_start_deferred);
+#else
+    (void)s; (void)fs;
+#endif
+}
+
+void fx_z63_demand_shutdown(FxPortState *s, FxZ63FeatureState *fs) {
+    atomic_store(&fs->pixel_slot, 0u);
+    atomic_store(&fs->debug_slot, 0u);
+    s->deferred_slots = 0u;
 }

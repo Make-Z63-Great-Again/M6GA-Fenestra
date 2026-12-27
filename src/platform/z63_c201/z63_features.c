@@ -18,6 +18,8 @@
 
 extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
 #pragma weak fx_z63_m3_proj_tick_shortcuts
+#pragma weak fx_z63_demand_loader_tick
+#pragma weak fx_z63_demand_shutdown
 
 static int binding_name_eq(const char *a, const char *b) {
     if (!a || !b) return 0;
@@ -448,14 +450,7 @@ static void z63_on_loader_tick(FxPortState *s) {
         fx_z63_module_services_tick();
     }
 #ifdef FX_CARD_PORT_INPUTS
-#ifdef FX_Z63_SHUTDOWN_CLEANUP
-    uint32_t debug = atomic_load(&fs->debug_slot);
-    if (debug && debug <= s->capacity && s->workers[debug - 1u])
-        fx_port_worker_park(s->workers[debug - 1u], !fx_z63_debug_session());
-    if (s->deferred_slots && !s->pending_bootpkg && atomic_load(&s->boot_settled) &&
-        atomic_load(&startup->phase) == FX_STARTUP_RUNNING)
-        fx_z63_demand_tick(s, fx_port_start_deferred);
-#endif
+    if (fx_z63_demand_loader_tick) fx_z63_demand_loader_tick(s, fs);
     if (fs->boot_log.written != 7u && fs->boot_log.retries < 3u && !fx_startup_service_shutting_down(startup))
         fx_z63_boot_log_tick(s, fs);
 #endif
@@ -464,9 +459,7 @@ static void z63_on_loader_tick(FxPortState *s) {
 static void z63_on_shutdown_stop(FxPortState *s) {
     FxZ63FeatureState *fs = fx_z63_fs(s);
     if (!fs) return;
-    atomic_store(&fs->pixel_slot, 0u);
-    atomic_store(&fs->debug_slot, 0u);
-    s->deferred_slots = 0u;
+    if (fx_z63_demand_shutdown) fx_z63_demand_shutdown(s, fs);
     atomic_store_explicit(&fs->gate.dev_mode, 0u, memory_order_release);
     atomic_store_explicit(&fs->projection.pending_open, 0u, memory_order_release);
     fs->projection.pending_ticks = 0u;
@@ -492,29 +485,19 @@ int fx_z63_resume(void) {
     if (!fx_startup_service_cancel_shutdown(startup)) return 0;
     fx_z63_set_loader_exited(0u);
     ++s->warm_count;
-    s->loader_start = fx_load_ticks_now();
-    s->load_start = s->load_finish = 0u;
-    memset(&s->boot_timing, 0, sizeof(s->boot_timing));
-    memset(&fs->boot_log, 0, sizeof(fs->boot_log));
+    s->loader_start = fx_load_ticks_now(); s->load_start = s->load_finish = 0u;
+    memset(&s->boot_timing, 0, sizeof(s->boot_timing)); memset(&fs->boot_log, 0, sizeof(fs->boot_log));
     fx_startup_init_profile(&startup->journal, 0, startup->journal.record_identity);
     startup->journal.skip_boot_flag = 1u;
     startup->automatic_attempted = startup->inspect_attempts = startup->progress_renewals = 0u;
-    atomic_store(&startup->command, 0u);
-    atomic_store(&startup->phase, FX_STARTUP_UNCHECKED);
-    atomic_store(&s->activation, 0u);
-    atomic_store(&s->phase, 0u);
-    atomic_store(&s->error, 0u);
-    atomic_store(&s->modules, 0u);
-    atomic_store(&s->boot_settled, 0u);
+    atomic_store(&startup->command, 0u); atomic_store(&startup->phase, FX_STARTUP_UNCHECKED);
+    atomic_store(&s->activation, 0u); atomic_store(&s->phase, 0u);
+    atomic_store(&s->error, 0u); atomic_store(&s->modules, 0u); atomic_store(&s->boot_settled, 0u);
     fs->plugins_dir_checked = fs->plugins_dir_exists = fs->first_boot_synced = 0u;
-    fs->menu_ticks = 0u;
-    fs->font.autoload_done = 0u;
-    fs->font.attempts = fs->font.retry_ticks = 0u;
-    fs->font.last_error = FX_OK;
+    fs->menu_ticks = 0u; fs->font.autoload_done = 0u;
+    fs->font.attempts = fs->font.retry_ticks = 0u; fs->font.last_error = FX_OK;
     atomic_store(&fs->native_reset, 1u);
-    fx_z63_gate_init(fs);
-    fx_card_port_cancel_shutdown();
-    s->workers_stopped = 0u;
+    fx_z63_gate_init(fs); fx_card_port_cancel_shutdown(); s->workers_stopped = 0u;
     return 1;
 }
 #endif
