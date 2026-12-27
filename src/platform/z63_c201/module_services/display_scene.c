@@ -3,6 +3,7 @@
 #include "firmware.h"
 #include "ms_addrs.h"
 #include "core/display_scene.h"
+#include "fenestra_memory.h"
 #include <stdatomic.h>
 
 enum { WIDTH = 1024u, HEIGHT = 682u, SHAPES = 5u, OUTPUTS = 3u };
@@ -40,8 +41,21 @@ static int layer_of(uint64_t u, DsLayer *l)
     *l = (DsLayer){plane(c - Z63_DS_BUS, WIDTH * 2u * HEIGHT), plane(a - Z63_DS_BUS, WIDTH * HEIGHT), WIDTH * 2u, WIDTH};
     return l->colour && l->alpha;
 }
+static int shooting_screen(void)
+{
+    return FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN) == 1u && FW_AT(uint32_t, Z63_DS_PIPE_STATE) == 2u;
+}
+static int grid_visible(void)
+{
+    const volatile uint8_t *evf = fw_view(Z63_DS_EVF_SELECTED, 1u);
+    if (!evf) return 0;
+    const volatile uint8_t *grid = fw_view(*evf ? Z63_DS_EVF_GRID : Z63_DS_LCD_GRID, 1u);
+    return grid && *grid;
+}
 int ds_cam_layer(uint64_t unit, DsLayer *l)
 {
+    /* Defer erasing old boxes while menus or playback own the same OSD memory. */
+    if (!shooting_screen()) return 0;
     if (unit) return (unit == Z63_DS_REAR || unit == Z63_DS_FRONT) && layer_of(unit, l);
     static const uint64_t units[2] = {Z63_DS_REAR, Z63_DS_FRONT};
     for (uint32_t i = 0u; i < 2u; ++i) {
@@ -64,7 +78,7 @@ static int marks_hidden(void)
 }
 int ds_cam_live(DsArea *picture)
 {
-    if (FW_AT(uint8_t, Z63_DS_SHOOTING_SCREEN) != 1u || FW_AT(uint32_t, Z63_DS_PIPE_STATE) != 2u || marks_hidden()) return 0;
+    if (!shooting_screen() || marks_hidden()) return 0;
     Window w = window_at(Z63_DS_LV_WINDOW);
     for (uint32_t i = SHAPES; i < SHAPES * OUTPUTS; ++i) {
         const Window t = window_at(Z63_DS_WINDOWS + i * 8u);
@@ -110,6 +124,12 @@ FxResult fx_z63_display_scene_resource(uint32_t op, FxPlatformOwner *owner, uint
         return FX_CAPABILITY;
     const uint64_t prev_cookie = cookie ? *cookie : 0u;
     FxResult r = ds_resource(op, owner, token, cookie, q, a);
+    /* Keep the v1 view flags intact for clients testing them for equality. */
+    if (r == FX_OK && op == FX_RESOURCE_CALL && q->arg[2] == FX_SCENE_VIEW) {
+        FxSceneView view;
+        memcpy(&view, a->data, sizeof view);
+        a->value[0] = (view.flags & FX_SCENE_VIEW_LIVE) && grid_visible();
+    }
     if (r == FX_OK && cookie) {
         if (op == FX_RESOURCE_ATTACH) {
             const uint64_t c = *cookie;

@@ -28,8 +28,11 @@ it painted and clears exactly that. At most 32 commands and 32768 pixels in a
 scene. `GLYPH`, `IMAGE`, `TEXT`, an opaque clear, any other page, `CAPACITY`
 and `SET_ZORDER` answer `FX_CAPABILITY`. A scene belongs to the picture area at
 the time of `SUBMIT` (`FX_STATE` without live view); when `VIEW` reports another
-area the module submits again. Lines are hidden in menus, the i menu, the
-information screen and playback. The common part is
+area the module submits again. On C2.01 the successful `VIEW` reply also sets
+`value[0]` to 1 when the stock framing grid is visible on the active LCD or EVF.
+It is zero otherwise, including on older Ports. The `FxSceneView` size and flags
+are unchanged. Menus and playback own the OSD until live view returns, so any
+pending erasure waits for the next live buffer. The common part is
 `src/services/display_scene.c`; the addresses, the layer checks and the branch
 at the layer switch are in `src/platform/z63_c201/module_services/display_scene.*`.
 

@@ -264,6 +264,10 @@
 #define Z63_DS_PIPE_STATE         MS_U64(0xa03d42100)
 #define Z63_DS_LV_WINDOW          MS_U64(0xa03d75e78)
 #define Z63_DS_WINDOWS            MS_U64(0x44b18bdc)
+/* C2.01 active display selector and stock layer 4 enable bytes for devices 1 and 4. */
+#define Z63_DS_EVF_SELECTED       MS_U64(0xa03395080)
+#define Z63_DS_LCD_GRID           MS_U64(0xa0306c5fc)
+#define Z63_DS_EVF_GRID           MS_U64(0xa0306f86c)
 
 /* --- camera.stabilizer.guide --- */
 #define Z63_SG_REPORT_SITE        MS_U64(0x40e9dc04)
