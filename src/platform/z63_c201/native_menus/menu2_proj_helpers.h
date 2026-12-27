@@ -4,16 +4,6 @@
 /* Private helpers extracted from menu2_projection.c to keep SLOC/CC within
  * R-ARCH-06 ceilings. Zero mutable state (zero .bss). */
 
-#define Z63_DYNAMIC_ROW_CAP 64u
-#define Z63_DYNAMIC_EXTRA_MAX 8u
-
-typedef struct Z63DynamicPage {
-    Z63ProjectedPage projected;
-    _Atomic uint32_t pixel_wait;
-    uintptr_t events[Z63_DYNAMIC_ROW_CAP];
-    FxNativeRow rows[Z63_DYNAMIC_ROW_CAP];
-} Z63DynamicPage;
-
 static inline int pixel_row(FxZ63FeatureState *fs, uint32_t identity, uint32_t slot) {
     return identity == Z63_RETOUCH_ID && slot < fs->menu2.catalog_count && slot + 1u == fs->pixel_slot &&
            fx_z63_pixel_pending && fx_z63_pixel_request;

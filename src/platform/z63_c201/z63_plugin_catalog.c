@@ -209,7 +209,7 @@ uint32_t fx_z63_toggle_locked(FxZ63FeatureState *fs, uint32_t slot) {
 }
 
 void fx_z63_demand_loader_tick(FxPortState *s, FxZ63FeatureState *fs) {
-#ifdef FX_Z63_SHUTDOWN_CLEANUP
+#if defined(FX_CARD_PORT_INPUTS) && defined(FX_Z63_SHUTDOWN_CLEANUP)
     FxStartupService *startup = fx_port_core_startup(s);
     uint32_t debug = atomic_load(&fs->debug_slot);
     if (debug && debug <= s->capacity && s->workers[debug - 1u])

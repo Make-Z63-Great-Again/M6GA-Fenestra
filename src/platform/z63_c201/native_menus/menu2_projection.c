@@ -10,6 +10,15 @@
 #include "fenestra_memory.h"
 
 #define Z63_SOUND_PAGE_ID 0x2efu
+#define Z63_DYNAMIC_ROW_CAP 64u
+#define Z63_DYNAMIC_EXTRA_MAX 8u
+
+typedef struct Z63DynamicPage {
+    Z63ProjectedPage projected;
+    _Atomic uint32_t pixel_wait;
+    uintptr_t events[Z63_DYNAMIC_ROW_CAP];
+    FxNativeRow rows[Z63_DYNAMIC_ROW_CAP];
+} Z63DynamicPage;
 
 typedef struct {
     uint32_t page_id, place0, place1;
