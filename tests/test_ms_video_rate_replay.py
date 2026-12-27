@@ -1,0 +1,405 @@
+"""Replay C2.01 video consumers in host RAM. No codec device or card access."""
+import os
+from pathlib import Path
+import struct
+import unittest
+import zlib
+
+if __package__:
+    from . import test_ms_recording_state as rec, test_ms_video_rates as rates
+else:
+    import test_ms_recording_state as rec, test_ms_video_rates as rates
+
+MS, PIE, STACK = rec.MS, rec.PIE, rec.STACK
+if rec.Uc:
+    X0 = rec.X0
+HOOKS = ['rwhq_copy_row', 'rwpr_start_stub', 'rwpr_on_describe']
+GRADES = [(b'apch', b'Apple ProRes 422 HQ'), (b'apcn', b'Apple ProRes 422'),
+          (b'apcs', b'Apple ProRes 422 LT'), (b'apco', b'Apple ProRes 422 Proxy')]
+
+# Simulated binding owner, APP_READY and unmodified geometry. The stock function
+# itself runs in the emulator. Only this isolated test image uses simulated facts.
+SHIM = r'''
+#include "services.h"
+#include "rewrite_port.h"
+#include "h265_quality_port.h"
+#include "prores_grades_firmware.h"
+#include "port_video_rates.h"
+#include "fenestra_resources.h"
+#include "fenestra_memory.h"
+#include "z63_ext_abi.h"
+int fx_z63_app_ready(void) { return 1; }
+static int master_off;
+int fx_z63_port_master_on(void) { return !master_off; }
+FxResult lose_capability(void) {
+    master_off = 1;
+    for (unsigned i = 0; i < 3; ++i) fx_z63_rewrite_tick();
+    master_off = 0;
+    return FX_OK;
+}
+uint64_t fx_z63_opengate_prores_container(uint64_t object) {
+    return ((uint32_t (*)(uint64_t))RWPR_DESCRIBE_FUNCTION)(object);
+}
+FxResult select_percent(uint32_t percent) {
+    RwhqStatus st;
+    FxResult r = rwhq_call(1, RWHQ_OP_STATUS, 0, 0, &st);
+    if (r != FX_OK) return r;
+    RwhqRequest q = {sizeof q, RWHQ_VERSION, st.revision, percent, RWHQ_FORMATS_ALL, 0};
+    return percent == 100 ? rwhq_call(1, RWHQ_OP_CLEAR, 0, 0, &st) :
+                            rwhq_call(1, RWHQ_OP_SET, &q, sizeof q, &st);
+}
+
+/* Drive the packaged module through its copied SDK requests. Only the scheduler,
+ * menu input and empty read-only card are simulated here. */
+FxResult run_plugin(FxModuleEntry entry, uint32_t presses) {
+    static FxServiceExchange exchange;
+    static uint32_t now;
+    FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof api}, .service_abi = FX_SERVICE_ABI,
+                           .owner = 1, .generation = 1, .exchange = &exchange};
+    FxServiceRequest *q = &exchange.request;
+    FxServiceReply *a = &exchange.reply;
+    enum { CARD = 1, MENU, QUALITY, GRADE };
+    for (unsigned tick = 0; tick < 60; ++tick) {
+        api.time_ms = (now += 100);
+        if (entry(&api.base)) return FX_STATE;
+        if (q->sequence == a->sequence) continue;
+        *a = (FxServiceReply){.sequence = q->sequence};
+        if (q->operation != FX_S_PLATFORM) return FX_ARGUMENT;
+        if (q->arg[0] == FX_BIND_OPEN) {
+            if (!memcmp(q->data, "card.files", sizeof "card.files")) a->value[0] = CARD;
+            else if (!memcmp(q->data, "z63.menu", sizeof "z63.menu")) a->value[0] = MENU;
+            else if (!memcmp(q->data, H265_RATE_NAME, sizeof H265_RATE_NAME) && q->arg[1] == H265_RATE_VERSION) {
+                a->value[0] = QUALITY;
+                a->result = fx_z63_h265_rate_service.shared(FX_RESOURCE_ATTACH, 0, QUALITY, 0, 0);
+            } else if (!memcmp(q->data, PRORES_GRADE_NAME, sizeof PRORES_GRADE_NAME) && q->arg[1] == PRORES_GRADE_VERSION)
+                a->value[0] = GRADE;
+            else return FX_CAPABILITY;
+            continue;
+        }
+        if (q->arg[0] != FX_BIND_CALL) return FX_ARGUMENT;
+        uint32_t op = (uint32_t)q->arg[2];
+        if (q->arg[1] == QUALITY) a->result = fx_z63_h265_rate_service.shared(FX_RESOURCE_CALL, 0, QUALITY, q, a);
+        else if (q->arg[1] == GRADE) a->result = fx_z63_prores_grade_service.call(0, op, q, a);
+        else if (q->arg[1] == CARD) {
+            if (op == FX_FILE_OPEN) a->result = FX_EMPTY;
+            else if (op != FX_FILE_QUERY) return FX_IO;
+        } else if (q->arg[1] == MENU && op >> 8 == FX_Z63_MENU2_VERSION) {
+            op &= 255u;
+            if (op == FX_Z63_MENU2_PLACE_INFO)
+                a->value[0] = (1u << FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE) | (1u << FX_Z63_MENU_PLACE_OWN_PAGE);
+            else if (op == FX_Z63_MENU2_REGISTER) {
+                FxZ63Menu2Row row;
+                if (q->bytes != sizeof row) return FX_ARGUMENT;
+                memcpy(&row, q->data, sizeof row);
+                if (row.place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE && row.control == FX_Z63_MENU2_CONTROL_SUBPAGE)
+                    a->value[0] = 4;
+                else if (row.place == FX_Z63_MENU_PLACE_OWN_PAGE && row.order >= 10 && row.order <= 30)
+                    a->value[0] = (uint32_t)row.order / 10;
+                else return FX_ARGUMENT;
+            } else if (op == FX_Z63_MENU2_EVENT) {
+                uint32_t handle;
+                memcpy(&handle, q->data, sizeof handle);
+                if (!handle || handle > 2) return FX_ARGUMENT;
+                uint32_t bit = 1u << (handle - 1);
+                if (!(presses & bit)) a->result = FX_EMPTY;
+                presses &= ~bit;
+            } else if (op != FX_Z63_MENU2_UPDATE) return FX_ARGUMENT;
+        } else return FX_ARGUMENT;
+    }
+    return presses ? FX_TIMEOUT : FX_OK;
+}
+'''
+
+
+class RateConsumers(rec.RecorderReplay):
+    @classmethod
+    def extra_hooks(cls, out):
+        shim = out / 'rates.c'
+        shim.write_text(SHIM, encoding='ascii')
+        objects = rec.build.compile_pie_sources(out, 'rates', [
+            shim, rec.ROOT / 'src/memory.c', MS / 'video_rates.c', MS / 'rewrite_port.c',
+            *rates.H265.glob('*.c'), *rates.PRORES.glob('*.c'), rates.PRORES / 'prores_grades_start_stub.S',
+        ], defines=rates.SIMULATED_FACTS,
+            includes=(MS, MS.parent, MS / 'port_abi', rates.H265, rates.PRORES, MS / 'rewrite/common'))
+        return objects, HOOKS + ['rwhq_attach', 'select_percent', 'rwpr_writer_enable', 'run_plugin', 'lose_capability']
+
+    def setUp(self):
+        super().setUp()
+        u = self.cpu
+        for page, size in ((0x402fb000, 0x6000), (0x40c32000, 0x7000), (0x40c61000, 0x9000),
+                           (0x40ca3000, 0x1000), (0x40cb3000, 0x3000), (0x40ce5000, 0x1000),
+                           (0x40cef000, 0x1000), (0x40d1b000, 0x1000), (0x40d22000, 0x2000),
+                           (0x4163b000, 0x1000), (0x4184b000, 0x3000), (0x41864000, 0x1000),
+                           (0x42ac0000, 0x2000), (0x42b65000, 0x1000), (0x42b6c000, 0x1000),
+                           (0x42b71000, 0x1000)):
+            u.mem_map(page, size)
+            start = page - rec.build.BASE
+            u.mem_write(page, self.image[start:start + size])
+        for page in (0xa02e61000, 0xa02e62000, 0xa02e63000, 0xa02e76000, 0xa02fcd000,
+                     0xa02fce000, 0xa03058000, 0xa03059000, 0xa03324000):
+            u.mem_map(page, 4096)
+        routes = rec.build._load_z63_module_service_routes(self.image)
+        hooks = {r['symbol']: r for r in routes if r['symbol'] in HOOKS}
+        for name in HOOKS:
+            r = hooks[name]
+            dest = PIE + self.symbols[name][0]
+            u.mem_write(r['site'], rec.build.branch(r['site'], dest, r['link']))
+
+    def call(self, name, *args, count=50000):
+        u = self.cpu
+        for i, arg in enumerate(args):
+            u.reg_write(X0 + i, arg)
+        u.reg_write(rec.LR, PIE + 0xf000)
+        self.run_to(PIE + self.symbols[name][0], PIE + 0xf000, count)
+        self.assertEqual(u.reg_read(X0), 0, name)
+
+    def word(self, address):
+        return struct.unpack('<I', self.cpu.mem_read(address, 4))[0]
+
+    def select_row(self, codec, depth, size, fps, index):
+        u = self.cpu
+        selector = 0xa02fcd270
+        u.mem_write(selector, struct.pack('<4I', codec, depth, size, fps))
+        u.reg_write(X0 + 28, selector)
+        self.run_to(0x402fd584, 0x402fd5b0, 10000)
+        stock = 0x42ac02fc + 36 * index
+        offset = stock - rec.build.BASE
+        expected = bytearray(self.image[offset:offset + 36])
+        self.assertEqual(u.mem_read(stock, 36), expected)
+        return u.mem_read(STACK + 0x110, 36), expected
+
+    def h265(self, depth, size, fps, percent):
+        u = self.cpu
+        encoder = 0xa02fce398
+        index = (13, 18, 21, 28)[size] + 24 * depth + fps - (4, 6, 2, 0)[size]
+        row, expected = self.select_row(1, depth, size, fps, index)
+        width_bits, height, num, den = struct.unpack_from('<4I', expected, 4)
+        bps, = struct.unpack_from('<I', expected, 28)
+        target = bps * percent // 100
+        if size == 1 or any(target < bound <= bps for bound in (240000000, 288000000)):
+            target = bps
+        struct.pack_into('<I', expected, 28, target)
+        self.assertEqual(row, expected)
+        # Preflight and encoder setup consume the very same stack copy, in different units.
+        self.run_to(0x402fd620, 0x40c32bd8)
+        self.assertEqual(self.word(STACK + 0xfc), target // 1000)
+        u.reg_write(rec.SP, STACK)
+        u.reg_write(X0 + 27, encoder)
+        self.run_to(0x402fd818, 0x40c334e8, 5000)
+        cfg = encoder + 0xf8
+        aligned = height if num >= 200000 else (height + 15) & ~15
+        self.assertEqual(struct.unpack('<8I', u.mem_read(cfg, 32)),
+                         (1, width_bits >> 16, aligned, den, num, 1000, target // 1200, width_bits & 65535))
+        # Supply the successful RTOS lock and a populated channel, stop before the device event.
+        u.reg_write(X0, 1)
+        u.mem_write(0xa02e61cc0, struct.pack('<60I', *([1] * 60)))
+        u.mem_write(0xa02e61ea0, struct.pack('<Q', 1))
+        self.run_to(0x40c334ec, 0x40c38194, 2000)
+        self.assertEqual(u.mem_read(0xa02e61eb0, 0x220), u.mem_read(cfg, 0x220))
+        u.reg_write(rec.SP, STACK)
+        return target != bps
+
+    def test_h265_config(self):
+        self.call('rwhq_attach', 1)
+        for percent in (60, 45, 30, 20, 100):
+            self.call('select_percent', percent)
+            self.begin()
+            changed = 0
+            for depth in range(2):
+                for size, first in enumerate((4, 6, 2, 0)):
+                    for fps in range(first, 9):
+                        with self.subTest(percent=percent, depth=depth, size=size, fps=fps):
+                            changed += self.h265(depth, size, fps, percent)
+            self.assertEqual(changed, {60: 24, 45: 20, 30: 20, 20: 20, 100: 0}[percent])
+            self.writer(False)
+            self.reply(True)
+            self.stop()
+
+    def test_h264_and_invalid_selectors_stay_stock(self):
+        self.call('rwhq_attach', 1)
+        self.call('select_percent', 20)
+        self.begin()
+        for fps in range(12):
+            row, expected = self.select_row(0, 0, 3, fps, fps + 1)
+            self.assertEqual(row, expected)
+        for args in ((0, 0, 3, 12), (1, 2, 3, 6), (1, 1, 4, 6), (2, 0, 0, 0)):
+            row, expected = self.select_row(*args, 0)
+            self.assertEqual(row, expected)
+
+    def test_h265_take_boundaries(self):
+        self.call('rwhq_attach', 1)
+        self.call('select_percent', 60)
+        self.h265(1, 2, 6, 100)
+        take = self.begin()
+        self.assertTrue(self.h265(1, 2, 6, 60))
+        self.writer(False)
+        self.reply(True)
+        self.assertEqual(self.snapshot(), (take, rec.ACTIVE))
+        self.assertTrue(self.h265(1, 2, 6, 60))
+        self.gate(0x407566d8)
+        self.assertEqual(self.snapshot(), (take, rec.FINISHING))
+        self.h265(1, 2, 6, 100)
+        self.stop()
+        self.assertEqual(self.snapshot(), (0, rec.IDLE))
+        self.h265(1, 2, 6, 100)
+
+    def encode_grade(self, grade):
+        u = self.cpu
+        context = STACK + 0x1800
+        u.mem_write(0xa03058568, struct.pack('<Q', context))
+        u.mem_write(0xa03324d70, struct.pack('<II', 1, 1))
+        self.run_to(0x40d22860, 0x40d2287c)
+        self.run_to(0x40d229b0, 0x40d22ae8, 20000)
+        self.assertEqual(self.word(0xa03324df4), grade)
+        u.reg_write(X0 + 21, 0xa03324e10)
+        self.run_to(0x40d22bd8, 0x40cb3d80)
+        self.assertEqual(self.word(0xa030585a0), grade)
+        u.reg_write(rec.SP, STACK)
+        u.reg_write(X0, 1)
+        self.run_to(0x40cb42a4, 0x40cb43fc)
+        self.assertEqual(u.reg_read(X0 + 7), 0)  # not the RAW arm
+        self.run_to(0x40cb4514, 0x40cb4520)
+        self.assertEqual(u.reg_read(X0), 1)
+        self.assertEqual(u.mem_read(context + 0x260, 1), bytes([grade]))
+        self.assertEqual(u.mem_read(0xa03059cec, 1), bytes([grade]))
+        # Follow both frame dispatchers as far as the register callback, without invoking it.
+        for start in (0x40cb5000, 0x40cb521c):
+            u.reg_write(rec.SP, STACK)
+            u.reg_write(X0 + 19, 0xa03058568)
+            self.run_to(start, 0x40c611f8)
+            u.mem_write(0xa02e76640, struct.pack('<Q', PIE + 0xf000))
+            self.run_to(0x40c614b8, 0x40c69a1c)
+            self.assertEqual((u.reg_read(X0), u.reg_read(X0 + 1)), (0x400, grade))
+        u.reg_write(rec.SP, STACK)
+
+    def description(self, code, name):
+        u = self.cpu
+        obj, out = STACK + 0x3000, STACK + 0x5000
+        self.cleaned.clear()
+        u.mem_write(obj + 0x248, struct.pack('<Q', out))
+        u.mem_write(obj + 0x4f8, struct.pack('<Q', 65536))
+        u.mem_write(obj + 0x5b8, struct.pack('<Q', 65536))
+        u.mem_write(obj + 0x518, struct.pack('<II', 3840, 2160))
+        u.reg_write(X0, obj)
+        self.run_to(0x40d1b770, 0x40d1b774, 20000)
+        self.assertEqual(u.reg_read(X0), 0)
+        self.assertEqual(u.mem_read(out + 4, 4), code)
+        self.assertEqual(u.mem_read(out + 32, 4), struct.pack('>HH', 3840, 2160))
+        self.assertEqual(u.mem_read(out + 50, 32), struct.pack('32p', name))
+        expected = [] if code == b'apch' else [(out, code), (out + 64, code)]
+        self.assertEqual(self.cleaned, expected)
+
+    def prepare_prores(self):
+        from unicorn import UC_HOOK_INSN
+        from unicorn.arm64_const import UC_ARM64_INS_MRS, UC_ARM64_INS_SYS
+
+        # Unicorn's identity mapping omits PAR memory attributes. Model normal RAM
+        # only for these fixture pages, retaining translation faults and addresses.
+        def normal_ram(cpu, reg, cp, _):
+            if (cp.op0, cp.op1, cp.crn, cp.crm, cp.op2) != (3, 0, 7, 4, 0):
+                return 0
+            par = cpu.cpr_read(3, 0, 7, 4, 0)
+            if par & 1 or (par & ~4095) not in (0xa03058000, 0xa03059000, 0xa03324000, STACK + 0x5000):
+                return 0
+            cpu.reg_write(reg, par | (0xff << 56))
+            return 1
+
+        self.cpu.hook_add(UC_HOOK_INSN, normal_ram, aux1=UC_ARM64_INS_MRS)
+        self.cleaned = []
+
+        def observe_clean(cpu, reg, cp, _):
+            if (cp.op1, cp.crn, cp.crm, cp.op2) == (3, 7, 14, 1):  # DC CIVAC
+                self.cleaned.append((cpu.reg_read(reg), bytes(cpu.mem_read(STACK + 0x5004, 4))))
+            return 0
+
+        self.cpu.hook_add(UC_HOOK_INSN, observe_clean, begin=PIE, end=PIE + 0xffff, aux1=UC_ARM64_INS_SYS)
+        # Follow the stock cache maintenance path without the RTOS CPU query.
+        self.cpu.mem_write(0x40d3230c, rec.build.branch(0x40d3230c, 0x40d3232c, False))
+
+    def test_prores_dispatch_and_sample(self):
+        self.prepare_prores()
+        policy = struct.pack('<IHHI', 0x33505250, 3, 192, 15)
+        for grade, (code, name) in enumerate(GRADES):
+            policy += struct.pack('<I4sI32p', grade, code, 4 - grade, name)
+        self.cpu.mem_write(STACK + 0x1000, policy + struct.pack('<I', zlib.crc32(policy)))
+        for grade in (1, 2, 3, 0):
+            self.call('rwpr_writer_enable', STACK + 0x1000, grade)
+            self.begin()
+            self.encode_grade(grade)
+            self.writer(True)
+            self.reply(True, 2)
+            self.description(*GRADES[grade])
+            self.gate(0x407566d8)
+            self.run_to(0x40d23b6c, 0x40d23b88)
+            self.description(*GRADES[grade])
+            self.stop()
+            self.description(*GRADES[0])
+
+    @unittest.skipUnless(os.getenv('FENESTRA_VIDRATE_WLM'), 'needs a local portable vidrate build')
+    def test_vidrate_wlm_to_encoder(self):
+        import module_header
+
+        self.prepare_prores()
+        data = Path(os.environ['FENESTRA_VIDRATE_WLM']).read_bytes()
+        info = module_header.validate_package(data, module_header.PORTABLE_IDENTITY)
+        base = 0x51000000
+        self.cpu.mem_map(base, (info['image_bytes'] + 4095) & ~4095)
+        cursor = info['header_bytes']
+        for _ in range(info['segments']):
+            start, offset, size = struct.unpack_from('<3I', data, cursor)
+            if size:
+                self.cpu.mem_write(base + start, data[offset:offset + size])
+            cursor += 24
+        for _ in range(info['relocations']):
+            at, kind, addend = struct.unpack_from('<IIQ', data, cursor)
+            self.assertEqual(kind, 1)
+            self.cpu.mem_write(base + at, struct.pack('<Q', base + addend))
+            cursor += 16
+
+        def tick(presses):
+            self.call('run_plugin', base + info['entry_offset'], presses, count=8000000)
+
+        tick(0)  # load without a saved preference
+        tick(3)  # one event per codec row
+        # H.265 has one more setting. On the last change, leave ProRes at HQ.
+        for percent, grade, next_press in ((60, 1, 3), (45, 2, 3), (30, 3, 3), (20, 0, 1), (100, 0, 0)):
+            self.begin()
+            self.h265(1, 2, 6, percent)
+            self.writer(False)
+            self.reply(True)
+            self.stop()
+            self.begin()
+            self.encode_grade(grade)
+            self.writer(True)
+            self.reply(True, 2)
+            # Both choices are deferred until the current recording ends.
+            tick(next_press)
+            self.description(*GRADES[grade])
+            self.stop()
+            tick(0)
+
+        # A transient loss between polls must preserve the confirmed clip's label
+        # through drain, yet revoke both policies before another take can start.
+        tick(3)
+        self.begin()
+        self.encode_grade(1)
+        self.writer(True)
+        self.reply(True, 2)
+        self.description(*GRADES[1])
+        self.call('lose_capability')
+        self.gate(0x407566d8)
+        tick(0)
+        self.description(*GRADES[1])
+        self.stop()
+        tick(0)
+        self.begin()
+        self.h265(1, 2, 6, 100)
+        self.writer(False)
+        self.reply(True)
+        self.stop()
+        self.begin()
+        self.encode_grade(0)
+        self.writer(True)
+        self.reply(True, 2)
+        self.description(*GRADES[0])
+        self.stop()

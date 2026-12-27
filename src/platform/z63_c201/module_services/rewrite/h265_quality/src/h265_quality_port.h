@@ -44,6 +44,7 @@ void *rwhq_copy_row_for(void *to, const void *from, uint64_t bytes, uint64_t ret
  * Without another call the rate still goes back to stock after that recording. */
 FxResult rwhq_attach(uint64_t lease);
 FxResult rwhq_detach(uint64_t lease);
+void rwhq_recheck(void);
 /* `reply` is always filled, also when the request is refused. */
 FxResult rwhq_call(uint64_t lease, uint32_t operation, const void *data, uint32_t bytes, RwhqStatus *reply);
 

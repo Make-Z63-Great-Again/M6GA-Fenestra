@@ -40,11 +40,11 @@ static RwhqState state;
 static SeenCell last_seen;
 static _Atomic uint32_t seen_busy;
 
-/* Only touched by service calls, which are serialized. */
+/* Service calls are serialized. A lost contact on a stock task also advances the revision. */
 static struct {
     uint64_t lease;              /* 0 = nobody */
     uint64_t leaving;            /* detached, but its setting is still in use */
-    uint32_t revision;
+    _Atomic uint32_t revision;
     uint32_t last_failure;
 } service;
 
@@ -72,6 +72,10 @@ static int table_row(const void *from, uint32_t *row) {
     return 1;
 }
 
+static void next_revision(void) {
+    if (atomic_fetch_add(&service.revision, 1u) == UINT32_MAX) atomic_fetch_add(&service.revision, 1u);
+}
+
 static uint32_t contact_failure(void) {
     if (!fx_z63_service_master_allowed() || !video_recorder_ready() || !rwhq_port_hook_installed())
         return RWHQ_REASON_NO_HOOK;
@@ -80,11 +84,22 @@ static uint32_t contact_failure(void) {
     return RWHQ_REASON_NONE;
 }
 
+/* A lost route must not leave a dormant setting which revives on the next take. */
+static uint32_t check_contact(void) {
+    const uint32_t reason = contact_failure();
+    if (reason && (atomic_fetch_and(&state, ~RWHQ_STATE_SETTING) & RWHQ_STATE_SETTING)) next_revision();
+    return reason;
+}
+
+void rwhq_recheck(void) {
+    if (!UNVERIFIED && (atomic_load(&state) & RWHQ_STATE_SETTING)) (void)check_contact();
+}
+
 /* `to` already holds the stock copy. The new rate is computed from the stock
  * table's own row, so reading a row many times never scales it twice. */
 static void scale_copy(uint8_t *to, const void *from, uint64_t bytes) {
     const uint32_t session = fx_z63_recording_preset_session();
-    if (!session || contact_failure() != RWHQ_REASON_NONE || session != fx_z63_recording_preset_session()) return;
+    if (!session || check_contact() != RWHQ_REASON_NONE || session != fx_z63_recording_preset_session()) return;
     const uint32_t setting = rwhq_state_use(&state, session);
     Seen seen = { .session = session, .result = RWHQ_ROW_NOT_FROM_TABLE, .percent = rwhq_setting_percent(setting) };
     if (!seen.percent) return;
@@ -96,6 +111,8 @@ static void scale_copy(uint8_t *to, const void *from, uint64_t bytes) {
             seen.result = RWHQ_ROW_KEEPS_CLASS;
             seen.target_bps = row.bps;
         }
+        if (session != fx_z63_recording_preset_session() ||
+            setting != rwhq_state_look(atomic_load(&state), session)) return;
         if (seen.result == RWHQ_ROW_SCALED)
             __builtin_memcpy(to + RWHQ_FW_RATE_OFFSET, &seen.target_bps, sizeof(seen.target_bps));
         seen.width = row.width_bits >> 16;
@@ -125,7 +142,7 @@ static int recording_now(void) { return rwhq_port_recording_session() != 0u; }
 static uint32_t blocked_by(uint32_t word) {
     if (word & RWHQ_STATE_CLOSED) return RWHQ_REASON_SHUTDOWN;
     if (UNVERIFIED) return RWHQ_REASON_UNVERIFIED;
-    const uint32_t failure = contact_failure();
+    const uint32_t failure = check_contact();
     if (failure) return failure;
     return recording_now() ? RWHQ_REASON_RECORDING : RWHQ_REASON_NONE;
 }
@@ -145,10 +162,6 @@ static FxResult result_of(uint32_t reason) {
     }
 }
 
-static void next_revision(void) {
-    if (!++service.revision) service.revision = 1u;
-}
-
 /* A new setting starts without the report of the old one. Skipped if a stock
  * task is reporting right now; `applied` compares the percentage anyway. */
 static void forget_last_row(void) {
@@ -159,8 +172,14 @@ static void forget_last_row(void) {
 static uint32_t change(uint32_t setting) {
     /* Order matters: load the word, then ask whether a recording runs. */
     const uint32_t word = atomic_load_explicit(&state, memory_order_acquire);
-    const uint32_t blocked = blocked_by(word);
-    if (blocked) return blocked;
+    if (setting) {
+        const uint32_t blocked = blocked_by(word);
+        if (blocked) return blocked;
+    } else {
+        /* CLEAR only discards our own policy. It needs no working encoder route. */
+        if (word & RWHQ_STATE_CLOSED) return RWHQ_REASON_SHUTDOWN;
+        if (recording_now()) return RWHQ_REASON_RECORDING;
+    }
     if (!rwhq_state_replace(&state, word, setting)) return RWHQ_REASON_RECORDING;
     next_revision();
     forget_last_row();
@@ -220,7 +239,11 @@ FxResult rwhq_call(uint64_t lease, uint32_t operation, const void *data, uint32_
 /* A detached owner's setting still serves the recording that began with it. */
 static int still_leaving(void) {
     const uint32_t word = atomic_load_explicit(&state, memory_order_acquire);
-    if (!(word & RWHQ_STATE_LEAVING) || !rwhq_state_look(word, rwhq_port_recording_session())) service.leaving = 0u;
+    if (!(word & RWHQ_STATE_LEAVING) || !rwhq_state_look(word, rwhq_port_recording_session())) {
+        /* No later take may inherit the setting when its 15-bit mark wraps. */
+        if (word & RWHQ_STATE_LEAVING) atomic_fetch_and(&state, RWHQ_STATE_CLOSED);
+        service.leaving = 0u;
+    }
     return service.leaving != 0u;
 }
 

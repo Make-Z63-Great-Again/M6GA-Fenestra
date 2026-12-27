@@ -59,16 +59,41 @@ changed. The firmware holds the sum of all shifts within 3 EV, and leaves the st
 | `camera.photo.finish` | 1 | the function that describes a finished picture, `0x41057aec` | `include/port_photo_finish.h` |
 | `camera.photo.log` | 1 | the tone mode at the start of a still's development, `0x4104bc5c` | `include/port_photo_finish.h` |
 | `camera.stabilizer.guide` | 1 | 14 places in the stabiliser and display tasks, see [STABILIZER-GUIDE.md](STABILIZER-GUIDE.md) | `include/port_stabilizer_guide.h` |
-| `camera.video.quality` | 2 | the copy of one row of the H.265 rate table, `0x402fbfcc` | `include/port_video_rates.h` |
-| `camera.video.prores` | 1 | the ProRes 422 encoder's start `0x40d22ae4` and the file's format description `0x40d1b770` | `include/port_video_rates.h` |
+| `camera.video.quality` | 2 | the copy of one row of the H.265 rate table, `0x402fbfcc` | `module_services/port_abi/port_video_rates.h` |
+| `camera.video.prores` | 1 | the ProRes 422 encoder's start `0x40d22ae4` and the file's format description `0x40d1b770` | `module_services/port_abi/port_video_rates.h` |
 
 | `camera.af.subjects` | 1 | none; reads the detection's table `*0xa03d927e0` and the ring of tracking images `0xa03d927e8` | `include/port_subjects.h` |
 | `camera.af.prefer` | 1 | the call at `0x410f4010`, with which the autofocus takes over the request for a frame | `include/port_subject_prefer.h` |
 
 The common parts are in `src/services/`, the Z6III parts in `module_services/`.
 
-The two rate services are `module_services/video_rates.c`; the features behind them are in `rewrite/` (see its
-README). Neither changes anything while a recording runs, and a binding that closes during one takes effect after it.
+The two rate services in `module_services/video_rates.c` share the recorder's session ID. An idle caller can select
+a preset or clear it. Preparation, recording and final drain reject edits. A lost capability revokes the pending
+selection, even if the route later recovers. H.265 advances its revision on revocation and permits an idle CLEAR
+with SET locked. Detaching cannot carry a setting into another take.
+
+* H.265 changes only the encoder caller's copy during preparation or recording. A rate crossing the 240 or
+  288 Mbit/s boundary stays stock. Queries, buffer sizing, playback and the original table stay unchanged.
+* ProRes 422 checks both the encoder's start copy and the grade used for frame dispatch before changing a MOV
+  description. The first verdict belongs to that encoder start. A confirmed grade survives the same take's drain.
+  Only a complete stock description can be relabelled. The Port cleans the modified cache lines and restores
+  only its own start value at idle. RAW grades and the HQ capacity and duration limits stay with the firmware.
+
+To replay these paths, point `FENESTRA_Z63_ORIGINAL` at a verified C2.01 member and install Unicorn and AArch64 LLVM.
+For the plugin test, set `FENESTRA_VIDRATE_WLM` to a local portable build of `vidrate.wlm`.
+Run `python -B -m unittest discover -s tests -p 'test_ms_recording_state.py' -v` and
+`python -B -m unittest discover -s tests -p 'test_ms_video_rate*.py' -v`. Check for skipped tests. The isolated
+replay supplies readiness, memory attributes, RTOS replies and recording events. It checks the stock H.265
+preflight (bit/s divided by 1000), encoder setup (divided by 1200) and submitted channel copy for 48 rows per
+setting. The 60%, 45%, 30%, 20% and stock settings change 24, 20, 20, 20 and 0 rows respectively. The 12 H.264
+rows and invalid selectors keep their original bytes. For ProRes it follows four grades to both frame dispatchers
+and checks the resulting MOV identifiers through drain and stop.
+
+The WLM test runs the packaged entry and both service callbacks with simulated scheduling, native menu events
+and an empty read-only file service. It changes settings during recording, checks subsequent encoder parameters
+and removes the master permission between polls. It exercises neither the Core loader nor the physical menu.
+Execution stops before device commands. Only tests simulate the missing capabilities. Alpha 5 keeps stock rates
+until camera timing, encoded output, dropped frames and playback have been verified on hardware.
 
 A name may be offered in several versions: a module gets the one it asks for. Version 1 of `camera.photo.wav_shutter`
 is unchanged.
