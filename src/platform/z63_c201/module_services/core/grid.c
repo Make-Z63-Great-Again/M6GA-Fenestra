@@ -6,7 +6,7 @@ static _Atomic uint32_t photo_sel = GRID_OFF;
 static _Atomic uint32_t video_sel = GRID_OFF;
 
 /* Extension rows match Nikon Z6III C2.01 stock menu ordering in d16/g17:
- * Photo stock (5): 3x3(0), 4x4(1), 5:4(4), 4:3(6), 1:1(7)
+ * Photo stock (5): 3x3(0), 4x4(1), 5:4(4), 1:1(6), 16:9(7)
  * Video stock (7): 3x3(0), 4x4(1), 2.35:1(2), 1.85:1(3), 4:3(5), 1:1(6), 90%(8) */
 static const uint8_t k_photo_is_ext[GRID_COUNT] = {0u, 0u, 1u, 1u, 0u, 1u, 0u, 0u, 1u};
 static const uint8_t k_video_is_ext[GRID_COUNT] = {0u, 0u, 0u, 0u, 1u, 0u, 0u, 1u, 0u};
