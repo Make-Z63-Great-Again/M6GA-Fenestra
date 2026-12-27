@@ -11,6 +11,7 @@
 #define FX_BOOTPKG_MAX_ENTRIES       64u
 #define FX_BOOTPKG_MAX_BYTES         (4u * 1024u * 1024u)
 #define FX_BOOTPKG_FLAG_MENU_CACHE   4u
+#define FX_BOOTPKG_FLAG_FONT         8u
 #define FX_BOOTPKG_MENU_HEADER_BYTES 24u
 #define FX_BOOTPKG_MENU_ROW_BYTES    384u
 
@@ -25,7 +26,7 @@ typedef struct {
     uint8_t sha256[32];
 } FxBootPkgEntry;
 
-typedef struct {
+typedef struct FxBootPkg {
     uint8_t *raw;
     uint32_t raw_bytes, raw_offset;
     /* V1 batches sequential reads. V2 position counts bytes read, excluding seeks. */
@@ -39,6 +40,7 @@ typedef struct {
     uint32_t menu_offset;
     uint32_t menu_bytes;
     uint32_t static_gates;
+    uint32_t directory_bytes, asset_bytes, asset_offset, reads;
     const uint8_t *menu_rows; /* Verified FXMC02 rows, in entry order, until release. */
     uint8_t *directory;       /* Owned v2 prefix, separate from a worker's raw window. */
     uint8_t identity[32];
@@ -80,6 +82,8 @@ FxResult fx_port_bootpkg_load(FxBootPkg *out, const uint8_t identity[32],
  * the reader without invalidating the last window, including on cancellation. */
 FxResult fx_port_bootpkg_advance(FxBootPkg *pkg, uint32_t index);
 FxResult fx_port_bootpkg_finish(FxBootPkg *pkg);
+/* Staging only. Verify the final 32 directory bytes against the asset before publication. */
+FxResult fx_port_bootpkg_read_asset(FxBootPkg *pkg, uint8_t *dst, uint32_t bytes);
 
 /* Release owned storage. Keep static_gates even on failure to forbid fallback. */
 void fx_port_bootpkg_release(FxBootPkg *pkg);

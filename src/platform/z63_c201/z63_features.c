@@ -19,10 +19,6 @@
 extern void fx_z63_blacklevel_set_monitor_cb(int (*cb)(uint64_t window));
 #pragma weak fx_z63_m3_proj_tick_shortcuts
 
-#ifdef FX_CARD_PORT_INPUTS
-extern int fx_card_port_card_mounted(void);
-#endif
-
 static int binding_name_eq(const char *a, const char *b) {
     if (!a || !b) return 0;
     for (uint32_t i = 0u; i < 64u; ++i) {
@@ -520,6 +516,7 @@ const FxPortFeatureHooks fx_z63_feature_hooks = {
     .row_value = fx_z63_row_value,
     .on_shutdown_stop = z63_on_shutdown_stop,
     .on_loader_ready = z63_on_loader_ready,
+    .on_boot_asset = fx_z63_font_stage_asset,
     .install_switches = fx_z63_install_switches,
 #ifdef FX_CARD_PORT_INPUTS
     .safe_format = fx_z63_gate_safe_format,

@@ -85,6 +85,8 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
     field(t, " close_ms=", ms(log->font_close, hz));
     field(t, " prepare_ms=", ms(log->font_prepare, hz));
     field(t, " publish_ms=", ms(log->font_publish, hz));
+    field(t, " font_verify_ms=", ms(log->font_verify, hz));
+    field(t, " font_ready_after_loader_ms=", ms(log->font_ready, hz));
 }
 static void diagnostics(Text *t, FxPortState *s, FxZ63FeatureState *fs) {
     FxStartupService *st = fx_port_core_startup(s);
