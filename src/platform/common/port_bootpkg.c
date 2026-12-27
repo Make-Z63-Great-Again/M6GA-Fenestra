@@ -316,6 +316,7 @@ static FxResult pkg_seek(FxBootPkg *p, uint32_t whence, uint32_t expected) {
             !fx_port_same_file_name(b->name, "camera.card.seek64")) continue;
         if (fx_port_media_removed() || fx_card_port_boot_aborted()) return FX_INTERRUPTED;
         uint64_t pos = UINT64_MAX;
+        ++p->seeks;
         uint32_t ok = ((Seek64)(uintptr_t)b->address)(p->fd, whence == FX_SEEK_END ? 0 : expected,
                                                      whence, &pos);
         if (fx_port_media_removed() || fx_card_port_boot_aborted()) return FX_INTERRUPTED;

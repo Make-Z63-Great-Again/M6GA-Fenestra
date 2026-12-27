@@ -70,6 +70,10 @@ static void timings(Text *t, FxPortState *s, FxZ63FeatureState *fs, uint64_t hz)
         field(t, "\r\nbootpkg_bytes=", l->bootpkg_bytes);
         field(t, " enumerated=", l->modules_enumerated);
         field(t, " accepted=", l->modules_accepted);
+        if (s->static_gates && s->bootpkg_result == FX_OK) {
+            field(t, " wlm_reads=", s->wlm_reads);
+            field(t, " wlm_seeks=", s->wlm_seeks);
+        }
     }
     field(t, "\r\ngate_ms=", ms(fs->boot_log.gate_ticks, hz));
     field(t, " native_menu_ms=", ms(fs->boot_log.menu_ticks, hz));

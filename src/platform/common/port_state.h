@@ -84,6 +84,7 @@ struct FxPortState {
     uint32_t replay_pairs;
     FxResult bootpkg_result;
     uint32_t static_gates;
+    uint32_t wlm_reads, wlm_seeks;
 #ifdef FX_Z63_SHUTDOWN_CLEANUP
     struct {
         uint64_t loader_enter, loader_card_ready, nvm_scan_ticks;

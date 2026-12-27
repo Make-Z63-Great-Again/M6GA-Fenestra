@@ -68,6 +68,7 @@ int main(void) {
     state.boot_timing.slot_ticks[1]=40; state.boot_timing.slot_reads[1]=2;
     state.guard_ticks=24; state.boot_timing.nvm_scan_ticks=18;
     timing.io_ticks=34; fs.boot_log.font_read=8;
+    state.static_gates=1; state.wlm_reads=13; state.wlm_seeks=10;
     strcpy(state.boot_rows[0].id,"fixture"); fs.boot_log.register_error[0]=FX_STATE;
     tick(); state.boot_settled=1; tick(); ready=1; aborting=1; tick(); assert(!closes);
     aborting=0; tick(); assert(closes==3 && fs.boot_log.written==5);
@@ -81,13 +82,14 @@ int main(void) {
     assert(strstr(logs[0],"nvm_dir_scan_ms=9 nvm_other_ms=3"));
     assert(strstr(logs[0]," read_ms=17 preflight_ms="));
     assert(strstr(logs[0]," font_read_ms=4 close_ms="));
+    assert(strstr(logs[0]," wlm_reads=13 wlm_seeks=10"));
     assert(strstr(logs[0],"font_opens=0 reads=0 bytes=0 cached=0") && strstr(logs[0]," publish_ms="));
     assert(!strstr(strstr(logs[0],"font_opens=")," read_ms="));
     assert(strstr(logs[0],"\r\ninstall_uptime_ms=1000 pre_claim_ms=10 claim_ms=40 routes_ms=30 "
                          "attach_uptime_ms=1100 attach_to_loader_ms=100\r\nreport_after_loader_ms=300"));
     assert(reads==1 && !strstr(logs[1],"install_uptime") && !strstr(logs[2],"install_uptime"));
     assert(strstr(logs[1],"fixture") && strstr(logs[1],"rc=4/budget") && strstr(logs[1],"menu=2/state"));
-    memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.warm_count=1; state.bootpkg_result=FX_EMPTY;
+    memset(&fs.boot_log,0,sizeof(fs.boot_log)); state.warm_count=1; state.static_gates=0; state.bootpkg_result=FX_EMPTY;
     tick(); assert(closes==7 && strstr(logs[2],"warm cycle=1") && strstr(logs[2],"source=directory"));
     assert(reads==1 && strstr(logs[0],"\r\nearly=warm\r\n") && !strstr(logs[0],"claim_ms="));
     state.guard_ticks=0; state.boot_timing.slot_ticks[0]=300;

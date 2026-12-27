@@ -40,7 +40,7 @@ typedef struct FxBootPkg {
     uint32_t menu_offset;
     uint32_t menu_bytes;
     uint32_t static_gates;
-    uint32_t directory_bytes, asset_bytes, asset_offset, reads;
+    uint32_t directory_bytes, asset_bytes, asset_offset, reads, seeks;
     const uint8_t *menu_rows; /* Verified FXMC02 rows, in entry order, until release. */
     uint8_t *directory;       /* Owned v2 prefix, separate from a worker's raw window. */
     uint8_t identity[32];

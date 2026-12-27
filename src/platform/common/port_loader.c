@@ -29,8 +29,7 @@ static FxResult single_open_close(SingleOpenCtx *sc) {
 
 static FxResult single_open_preflight(SingleOpenCtx *sc, FxPortCardDir *dir, FxDiscoveredModule *entry,
                                       const uint8_t firmware[32], uint64_t capabilities) {
-    memset(sc, 0, sizeof(*sc));
-    sc->dir = dir; sc->file = entry->file; sc->fd = -1;
+    *sc = (SingleOpenCtx){.dir = dir, .file = entry->file, .fd = -1};
     if (!fx_service_name(entry->file, FX_MODULE_FILE_BYTES, 1) ||
         entry->bytes <= FX_MODULE_HEADER || entry->bytes > FX_NATIVE_MODULE_PACKAGE_LIMIT)
         return FX_ARGUMENT;
@@ -40,15 +39,10 @@ static FxResult single_open_preflight(SingleOpenCtx *sc, FxPortCardDir *dir, FxD
     sc->claim = fx_file_observe_open(dir->observer, sc->fd);
     if (sc->fd < 0) return FX_IO;
     uint32_t want = entry->bytes < FX_MODULE_HEADER_MAX ? entry->bytes : FX_MODULE_HEADER_MAX;
-    if (fx_port_card_read_loop(sc->fd, sc->hdr, want, &sc->hdr_bytes, FX_READ_CALL_LIMIT, dir->bounce, dir->bounce_cap)) {
-        FxResult cr = single_open_close(sc);
-        return cr != FX_OK ? cr : FX_IO;
-    }
-    if (sc->hdr_bytes < FX_MODULE_HEADER) {
-        FxResult cr = single_open_close(sc);
-        return cr != FX_OK ? cr : FX_BOUNDS;
-    }
-    FxResult chk = fx_port_preflight_header(sc->hdr, sc->hdr_bytes, entry->bytes, firmware, capabilities, entry);
+    uint32_t error = fx_port_card_read_loop(sc->fd, sc->hdr, want, &sc->hdr_bytes,
+                                            FX_READ_CALL_LIMIT, dir->bounce, dir->bounce_cap);
+    FxResult chk = error ? FX_IO : sc->hdr_bytes < FX_MODULE_HEADER ? FX_BOUNDS :
+        fx_port_preflight_header(sc->hdr, sc->hdr_bytes, entry->bytes, firmware, capabilities, entry);
     if (chk != FX_OK) {
         FxResult cr = single_open_close(sc);
         return cr != FX_OK ? cr : chk;
@@ -312,6 +306,7 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
     }
     if (r != FX_OK) { set_load_error(s, r); fx_port_bootpkg_release(pkg); return; }
     uint32_t started = 0u;
+    pkg->reads = pkg->seeks = 0u;
     for (uint32_t i = 0u; i < pkg->count && !fx_startup_service_shutting_down(startup); ++i) {
         if (pkg->static_gates && !(launch & (UINT64_C(1) << i))) {
             record_load(s, i, pkg->entries[i].stem, FX_EMPTY);
@@ -351,6 +346,8 @@ static void load_from_bootpkg(FxPortState *s, const FxPlatform *platform, FxBoot
         const uint8_t *data = fx_port_bootpkg_entry_data(pkg, i, &data_sz);
         record_load(s, i, 0, start_worker_module(s, i, &entry, data, data_sz));
     }
+    s->wlm_reads = pkg->reads;
+    s->wlm_seeks = pkg->seeks;
     if (fx_port_bootpkg_finish(pkg) != FX_OK) set_load_error(s, FX_CLOSE);
     int still_loading = wait_workers_ready(s, started);
     uint32_t loading = 1u;
